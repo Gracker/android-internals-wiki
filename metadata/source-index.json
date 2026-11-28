@@ -6993,6 +6993,53 @@
         "juejin-android"
       ],
       "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-11-29-77116539-卡顿定位：从UI线程到RenderThr.md",
+      "title": "[技术文章] 卡顿定位：从 UI 线程到 RenderThread以 Android 帧绘制管线为主线，讲清 UI 线程记录绘制命令、",
+      "summary": "> 发布时间: 2026-11-24T12:47:39.000Z > 原文链接: https://juejin.cn/post/7711653983207964722 2026-11-24 307 阅读9分钟 Android开发专家秘籍 > 本文译自「Android UI thread vs. RenderThread: what actually happens whe...",
+      "chapter": "ch07",
+      "processed_at": "2026-11-29T06:20:19.177809+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-11-29-77117073-FlutterPerfetto：Dart.md",
+      "title": "[技术文章] Flutter Perfetto：Dart Heap Sampling 终于要接入 Android 原生内存分析了",
+      "summary": "> 发布时间: 2026-11-25T01:38:58.000Z > 原文链接: https://juejin.cn/post/7711707345664049195 2026-11-25 398 阅读5分钟 Flutter House 哇，Flutter PR #197182：heapprofd integration 终于进入 PR 阶段了，Flutter 终于开始把...",
+      "chapter": "ch04",
+      "processed_at": "2026-11-29T06:20:19.177809+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "route_confidence": 18,
+      "route_terms": [
+        "perfetto",
+        "heap",
+        "heapprofd",
+        "ch04-memory"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-11-29-77125616-JetpackCompose1.13.0.md",
+      "title": "[技术文章] Jetpack Compose 1.13.0 来了：大量 API 弃用，表单代码要重构近日，Jetpack Compos",
+      "summary": "> 发布时间: 2026-11-27T01:32:10.000Z > 原文链接: https://juejin.cn/post/7712561672913453083 2026-11-27 256 阅读6分钟 近日，Jetpack Compose 1.13.0 发布，Material 3 同期更新到 1.5.0。升级使用 BOM 2026.11.01，要求 Kotlin...",
+      "chapter": "ch16",
+      "processed_at": "2026-11-29T06:20:19.177809+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "api",
+        "compos",
+        "t01",
+        "bom",
+        "juejin-android"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
