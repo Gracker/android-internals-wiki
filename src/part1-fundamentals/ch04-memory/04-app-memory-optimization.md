@@ -1,11 +1,13 @@
 ---
-status: finalized
+status: ready-for-review
 title: App 内存优化与诊断
 section: '4.4'
 chapter: '4.4'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-11-04'
-last_source_verified_at: '2026-11-04'
+last_source_verified_at: '2026-11-29'
+verification_scope_note: '2026-11-29 核验 ART 分配采样限制、Dart 采样 API 与 Flutter PR #197182 原型的构建及 API 边界；其余技术内容沿用 2026-11-04 的核验记录。'
+last_body_apply_at: '2026-11-29T07:17:39+08:00'
 last_idle_audit_at: '2026-11-04T14:40:19+08:00'
 last_verified_against: AOSP android-17.0.0_r1; external/perfetto heapprofd data source; Android Developers 16 KB page-size and NDK sanitizer guidance
 confidence: medium
@@ -38,6 +40,16 @@ sources:
   path: https://developer.android.com/ndk/guides/asan
 - type: aosp
   path: frameworks/base/core/java/android/app/ApplicationExitInfo.java
+- type: article
+  path: https://juejin.cn/post/7711707345664049195
+- type: official
+  path: https://docs.flutter.dev/tools/devtools/memory
+- type: source
+  path: https://github.com/flutter/flutter/pull/197182
+- type: source
+  path: https://github.com/flutter/flutter/blob/643d225f4eab983ba17c63b01db45ed0719779b2/engine/src/flutter/shell/platform/android/android_dart_heap_profiler.cc
+- type: source
+  path: https://github.com/dart-lang/sdk/blob/5f75a68cbf19d61cc79bd66f3bea8175c40a2382/runtime/include/dart_api.h
 tags:
   - lru-cache
   - cache-pollution
@@ -457,7 +469,17 @@ data_sources {
 }
 ```
 
-Android 12+ 还可用 `heaps: "com.android.art"` 采样 Java 堆分配。它与完整堆转储的目标不同：采样更适合观察分配来源和趋势，堆转储更适合追踪具体对象引用。
+Android 12+ 还可用 `heaps: "com.android.art"` 采样 Java 堆分配。它只记录对象创建时的调用栈，不记录对象何时被删除或 GC 回收，适合查分配抖动；要看谁保留了对象，仍要查完整堆转储的引用图。[已验证: Perfetto `native-heap-profiler` 文档，ART Allocation Profiling 一节]
+
+### Flutter / Dart 堆的观察边界
+
+Flutter 应用还要单独看 Dart 堆。Dart 对象由 Dart VM 管理，默认的原生 `malloc/free` 采样与 ART 分配采样，都不能直接给出 `_GrowableList`、`Uint8List` 等对象的 Dart 分配路径。Dart 堆、类实例和 GC 可以从 DevTools Memory 查看。[来源: `2026-11-29-77117073-FlutterPerfetto：Dart.md`；已验证: Flutter DevTools Memory 文档]
+
+截至 2026-11-29，Flutter PR #197182 仍是未合并的 Draft，描述明确标为原型。该原型的 `flutter_enable_heapprofd` 默认关闭；Engine 构建参数 `--enable-heapprofd` 会同时启用 `dart_include_sampling_heap_profiler`，Android 端初始化入口要求 Android 13 / API 33。接入时要核对实际 Engine 的构建与实现，不能仅凭设备运行 Android 17 就认定普通 Release 包已有 Dart 采样能力。[已验证: Flutter PR #197182，提交 `643d225f4eab983ba17c63b01db45ed0719779b2` 的 `heapprofd.gni`、`tools/gn` 与 `InitializeAndroidDartHeapProfiler()`]
+
+原型通过 Dart VM 的创建、删除回调记录被抽中对象的分配与回收，再由 Engine 把记录送入 Perfetto。Dart 堆采样默认以 512 KiB 为每线程平均分配间隔，可用 `Dart_SetHeapSamplingPeriod` 调整；小于这个大小的对象也可能被抽中。创建回调的 `allocation_size` 是归因到样本的字节数，小对象可能按采样周期放大，不能直接当成单个对象的真实大小。[来源: `2026-11-29-77117073-FlutterPerfetto：Dart.md`；已验证: Dart `dart_api.h` 的 Heap Sampling 注释与原型 `dart_heap_profiler.cc`]
+
+排查长列表内存增长时，可以固定翻页、图片加载、页面进出这组操作，在可连接 DevTools 的构建中观察 Dart 堆和 GC。试用上述原型时，还要确认 trace 中确实有 Dart 样本、AOT 分配栈能否符号化，再对照同一时间窗的分配、回收与系统调度。累计分配高、随后回收也多，可作为分配抖动的排查入口；采样存活量持续增加时，继续追查对象保留原因。采样量不能直接当成完整堆大小或 PSS，增长本身也不足以确认泄漏。[来源: `2026-11-29-77117073-FlutterPerfetto：Dart.md`；已验证: Dart `Dart_ReportSurvivingAllocations()` 仅报告存活采样对象]
 
 ## `onTrimMemory`
 
@@ -795,6 +817,16 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 - [Coil ImageLoaders](https://coil-kt.github.io/coil/image_loaders/)
 - [Fresco caches](https://frescolib.org/docs/caching.html)
 - [LeakCanary](https://square.github.io/leakcanary/)
+
+### Flutter / Dart 采样资料
+
+- [Flutter Perfetto：Dart Heap Sampling 终于要接入 Android 原生内存分析了](https://juejin.cn/post/7711707345664049195)：对应材料 `2026-11-29-77117073-FlutterPerfetto：Dart.md`。
+- [Flutter PR #197182](https://github.com/flutter/flutter/pull/197182)。
+- [Flutter DevTools Memory](https://docs.flutter.dev/tools/devtools/memory)。
+- [Dart Heap Sampling C API](https://github.com/dart-lang/sdk/blob/5f75a68cbf19d61cc79bd66f3bea8175c40a2382/runtime/include/dart_api.h#L1221-L1322)。
+- [原型 DartHeapProfiler](https://github.com/flutter/flutter/blob/643d225f4eab983ba17c63b01db45ed0719779b2/engine/src/flutter/runtime/dart_heap_profiler.cc)。
+- [原型构建参数](https://github.com/flutter/flutter/blob/643d225f4eab983ba17c63b01db45ed0719779b2/engine/src/flutter/tools/gn#L499-L505)与[默认开关](https://github.com/flutter/flutter/blob/643d225f4eab983ba17c63b01db45ed0719779b2/engine/src/flutter/common/heapprofd.gni)。
+- [原型 Android 初始化入口](https://github.com/flutter/flutter/blob/643d225f4eab983ba17c63b01db45ed0719779b2/engine/src/flutter/shell/platform/android/android_dart_heap_profiler.cc#L702-L717)。
 
 ### 交叉阅读
 
