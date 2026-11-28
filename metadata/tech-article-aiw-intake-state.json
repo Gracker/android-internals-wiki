@@ -8678,6 +8678,66 @@
       "status": "appended",
       "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
     },
+    "source/juejin-android/2026-11-29-77116538-反编译后只剩2个类：一次自研DEX壳加固.md": {
+      "chapter": "待分类",
+      "entry_id": "8bb5b2436299baaa",
+      "last_appended": "2026-11-29T05:25:19.251845+08:00",
+      "last_seen": "2026-11-29T05:25:19.251845+08:00",
+      "mtime": 1795897069.9369097,
+      "score": 13,
+      "sha256": "0a2f8f28659360c34906de4278b7bd56cf5c9006e34c05ab197b8ef3172e2e9a",
+      "size": 15845,
+      "status": "appended",
+      "title": "反编译后只剩 2 个类：一次自研 DEX 壳加固的完整复盘一次真实的 Android 组件化 App 自研壳加固工程复盘"
+    },
+    "source/juejin-android/2026-11-29-77116539-卡顿定位：从UI线程到RenderThr.md": {
+      "chapter": "ch02-rendering",
+      "entry_id": "4269d94c72723a25",
+      "last_appended": "2026-11-29T05:25:19.251845+08:00",
+      "last_seen": "2026-11-29T05:25:19.251845+08:00",
+      "mtime": 1795897069.9305902,
+      "score": 20,
+      "sha256": "02b5ecabe9a14d59864b38658fab47c96f033314e9eda382fb8c7e727b65e7ca",
+      "size": 11577,
+      "status": "appended",
+      "title": "卡顿定位：从 UI 线程到 RenderThread以 Android 帧绘制管线为主线，讲清 UI 线程记录绘制命令、"
+    },
+    "source/juejin-android/2026-11-29-77117073-FlutterPerfetto：Dart.md": {
+      "chapter": "ch04-memory",
+      "entry_id": "0f7dcfa3a861cc6e",
+      "last_appended": "2026-11-29T05:25:19.251845+08:00",
+      "last_seen": "2026-11-29T05:25:19.251845+08:00",
+      "mtime": 1795897069.924682,
+      "score": 21,
+      "sha256": "7a76594294330722efc38e161ab5f41c565015120d9d0c2397721dc321381574",
+      "size": 7612,
+      "status": "appended",
+      "title": "Flutter Perfetto：Dart Heap Sampling 终于要接入 Android 原生内存分析了"
+    },
+    "source/juejin-android/2026-11-29-77119559-为什么成熟Android项目几乎看不到I.md": {
+      "chapter": "待分类",
+      "entry_id": "1c8c5e176704aba8",
+      "last_appended": "2026-11-29T05:25:19.251845+08:00",
+      "last_seen": "2026-11-29T05:25:19.251845+08:00",
+      "mtime": 1795897069.950768,
+      "score": 14,
+      "sha256": "dee33c381e2afd29842cb1c76d74a73e516050170107866d1be3ddc81626cc6c",
+      "size": 8461,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
+    },
+    "source/juejin-android/2026-11-29-77125616-JetpackCompose1.13.0.md": {
+      "chapter": "待分类",
+      "entry_id": "3a3e1e4875f361e2",
+      "last_appended": "2026-11-29T05:25:19.251845+08:00",
+      "last_seen": "2026-11-29T05:25:19.251845+08:00",
+      "mtime": 1795897069.943698,
+      "score": 12,
+      "sha256": "105868d1961465699c289e266aad82e8f61897d4670c24e5358d0de55d15ba28",
+      "size": 10348,
+      "status": "appended",
+      "title": "Jetpack Compose 1.13.0 来了：大量 API 弃用，表单代码要重构近日，Jetpack Compos"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12567,24 +12627,24 @@
     }
   },
   "last_report": {
-    "appended": 2,
-    "considered": 2,
-    "cutoff": "2026-11-27T05:20:19.470660+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-11-28.md",
+    "appended": 5,
+    "considered": 5,
+    "cutoff": "2026-11-28T05:20:19.181335+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-11-29.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2665,
+    "scanned": 2670,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 33,
-      "unchanged": 1189
+      "unchanged": 1191
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-11-28T05:25:19.181335+08:00",
+  "last_run_at": "2026-11-29T05:25:19.251845+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
