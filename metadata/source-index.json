@@ -7081,10 +7081,10 @@
       "summary": "# Contradictions 1. **日期**：body Release Date Nov 27 vs GitHub publishedAt Nov 28 03:20 UTC — 两者都保留，写「body 日期 / 发布时间」。 2. **第三方 changelog 站**扩写 OSC 细节：优先级低于 GitHub release body + 源码；正文以 GH+源码为准。 3. **idle compact 默认**：bod",
       "chapter": "ch05",
       "processed_at": "2026-11-30T06:20:19.149863+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-topic-mismatch",
       "score": 17,
       "target_path": "src/part5-app/ch25-power-size/10-apk-r8-resource-optimization.md",
-      "route_confidence": 22,
+      "route_confidence": 0,
       "route_terms": [
         "body",
         "release",
@@ -7093,7 +7093,31 @@
         "idle",
         "bod"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "status": "quarantined",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 22,
+      "quarantined_at": "2026-11-30T07:16:56+08:00",
+      "quarantined_run_id": "20261130-071520-da97c4aa",
+      "quarantine_reason": "所选材料只讨论 Hermes 研究稿的 release 日期、OSC 第三方表述与 idle compact 配置默认值，没有提供 DEX、R8、Native SO 或 Android 资源体积优化的新增证据。body/release/date/github/idle/bod 是通用文本匹配，不能支持当前路由。保留原 target_path 供追溯，不猜测替代章节，不标记 body-applied。",
+      "routing_finding": {
+        "id": "finding-8d9b4961eede",
+        "chapter": "src/part5-app/ch25-power-size/10-apk-r8-resource-optimization.md",
+        "scope": "source-index-item",
+        "severity": "P2",
+        "type": "routing-mismatch",
+        "summary": "Hermes v0.2.35 矛盾清单误路由到应用体积优化章节",
+        "details": "已通读所选材料第 1–5 行和指定章节全文第 1–1923 行。材料记录 release 日期口径、OSC 资料优先级和 idle compact 默认值的写作边界；章节解释 APK/AAB 交付口径、DEX/R8、ELF/ABI 和资源缩减。材料无法支持该章节的机制纠错、来源补全或 Android 17 版本边界，因此隔离本条索引，章节正文、YAML、状态和时间戳均不变。本 finding 属于选中材料的路由问题，不是章节技术缺陷。metadata/review-findings.json 不在写入白名单内，finding 保存在本条索引和本次证据中；没有改写全局 findings 文件。",
+        "status": "open",
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261130-071520-da97c4aa",
+        "created_at": "2026-11-30T07:16:56+08:00",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-11-29-evening-Hermes-v0235-研究材料/03-contradictions.md"
+        ],
+        "updated_at": "2026-11-30T07:16:56+08:00"
+      }
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
