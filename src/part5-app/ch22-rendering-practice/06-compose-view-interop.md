@@ -83,7 +83,7 @@ BOM（物料清单）只协调 Compose 库版本，依赖的添加和 Kotlin 编
 
 本文保留 1.11.4 的源码链接作版本对照，不表示推荐继续使用旧版本；互操作机制的源码基线为 1.12.0。
 
-本文固定的 `ui-android:1.12.0` AAR 元数据明确要求 `minCompileSdk=37`、`minAndroidGradlePluginVersion=9.1.0`；不能把任意 AGP 9.x 都当作满足要求。`compileSdk` 决定编译时能引用哪些平台 API，应用的 `targetSdk` 行为另由目标版本决定；构建工具一时升不上来的项目，就在自己当前能用的 Compose 版本上核验本文机制和基准数据。
+本文固定的 `ui-android:1.12.0` AAR 元数据明确要求 `minCompileSdk=37`、`minAndroidGradlePluginVersion=9.1.0`，AGP 是否达标要拿实际版本对照这两项下限，仅凭 9.x 大版本号判断不了。`compileSdk` 决定编译时能引用哪些平台 API，应用的 `targetSdk` 行为另由目标版本决定；构建工具一时升不上来的项目，就在自己当前能用的 Compose 版本上核验本文机制和基准数据。
 
 升级到 Compose 1.13 时，要单独核对构建要求：BOM `2026.11.01` 将 UI、Runtime、Foundation 映射到 `1.13.0`，官方要求 Kotlin 2.2 或更新版本及 `compileSdk 37.1`。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md] [已验证: [官方发布说明](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)、[BOM 2026.11.01 POM](https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.11.01/compose-bom-2026.11.01.pom)]
 
@@ -161,7 +161,7 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 
 这条链路上的角色，我们按出现顺序过一遍：`Snapshot` 是 Compose 跟踪状态变化的快照系统，RenderThread 是 HWUI 执行渲染工作的线程，`present` 表示缓冲区进入显示阶段；BLASTBufferQueue 管理应用窗口缓冲区的提交，HWC 是显示硬件合成器。
 
-只包装普通 View 时，互操作桥不会自动新增独立的 Surface 或 `BufferQueue`，内容仍提交到主窗口。桥接引起的重新测量、图层失效与绘制记录可能增加主线程、RenderThread 或 GPU 的工作，主窗口图层数量不变也不代表没有额外成本。
+只包装普通 View 时，互操作桥不会自动新增独立的 Surface 或 `BufferQueue`，内容仍提交到主窗口。桥接引起的重新测量、图层失效与绘制记录可能增加主线程、RenderThread 或 GPU 的工作；即便主窗口图层数量保持不变，这部分额外工作也可能发生。
 
 `SurfaceView` 会维护独立的内容 Surface、`BufferQueue` 和 SurfaceFlinger 子层；`TextureView` 的外部缓冲区由宿主 HWUI 采样进应用主窗口，输入流通常也合在宿主窗口里，看不到独立图层。`TextureView` 只支持硬件加速窗口，软件绘制时不会输出内容。
 
@@ -454,7 +454,7 @@ class ComposeItemHolder(
 }
 ```
 
-`setContent` 只执行一次，RecyclerView 的数据绑定转为状态更新；适配器应在合适的 `onViewRecycled(holder)` 路径调用 `clearBinding()`；它把 holder 的 model 引用置空，Composition 继续留在池中。示例假定 `ItemUiModel.id` 是稳定唯一的业务 ID，`key(item.id)` 使不同实体的组合身份分开；普通 `remember` 在实体切换时重建，但跨回收或进程重建保留的业务状态仍应提升。清空状态需要经过后续组合才会移除旧子树，不能代替资源组件立即停止旧会话的生命周期协议。若列表项含有通过 `remember` 保存的专属状态，应使用稳定 `key`、把状态提升到列表模型，或明确设计保存与恢复策略。
+`setContent` 只执行一次，RecyclerView 的数据绑定转为状态更新；适配器应在合适的 `onViewRecycled(holder)` 路径调用 `clearBinding()`；它把 holder 的 model 引用置空，Composition 继续留在池中。示例假定 `ItemUiModel.id` 是稳定唯一的业务 ID，`key(item.id)` 使不同实体的组合身份分开；普通 `remember` 在实体切换时重建，但跨回收或进程重建保留的业务状态仍应提升。清空状态要等后续组合执行才移除旧子树；资源组件要立即停止旧会话，仍走组件自己的生命周期协议。若列表项含有通过 `remember` 保存的专属状态，应使用稳定 `key`、把状态提升到列表模型，或明确设计保存与恢复策略。
 
 
 ### 多个 ComposeView 的内存模型
@@ -485,7 +485,7 @@ class ComposeItemHolder(
 共享范围受 View `Context`、`LifecycleOwner`、`SavedStateRegistryOwner` 和部分功能开关约束；Fragment 建立新的宿主边界后，查找会在这个边界停住，或者新建一个上下文。合在一起的只是宿主对象，每个 Composition 的业务状态仍归自己。
 
 
-该 API 还支持一种预热用法：先用一个已附着的 View 创建 `ComposeViewContext`，再为尚未附着的 `ComposeView` 调用 `createComposition(context)`，可用于 RecyclerView 预组合。`ComposeViewContext` 会延迟解析部分宿主值，不能把要求简化成“构造函数调用瞬间一律检查附着”。公开契约要求参考 View 在使用该上下文的 `ComposeView.setContent` 前已附着；`createComposition(context)` 还会明确检查参考 View 的 `isAttachedToWindow`，且该 View 必须在上下文有效期间保持附着。
+该 API 还支持一种预热用法：先用一个已附着的 View 创建 `ComposeViewContext`，再为尚未附着的 `ComposeView` 调用 `createComposition(context)`，可用于 RecyclerView 预组合。`ComposeViewContext` 会延迟解析部分宿主值，附着要求因此要按契约写明的时点核对：参考 View 需要在使用该上下文的 `ComposeView.setContent` 前已附着；`createComposition(context)` 还会明确检查参考 View 的 `isAttachedToWindow`，且该 View 必须在上下文有效期间保持附着。
 
 若预创建的 `ComposeView` 始终没有附着，调用方必须执行 `disposeComposition()`。这条预热路径的取消与销毁都要自行管理；所有 `ComposeView` 都会自动预取的保证，在这里并不存在。
 
@@ -508,7 +508,7 @@ class ComposeItemHolder(
 | 90 Hz | 11.11 ms |
 | 120 Hz | 8.33 ms |
 
-这些周期只提供刷新节奏参考，不是给每一阶段各发一份预算。Compose 与 View 的同帧 UI 工作通常共享主线程；RenderThread、GPU、SurfaceFlinger 之间则可能流水或重叠，不能把所有阶段墙钟简单相加。应从 FrameTimeline 的目标帧与期限，沿实际依赖、调度等待和同步栅栏判断关键路径；“Compose 8 ms + View 8 ms”本身不足以证明 60 Hz 下按时。
+这些周期只提供刷新节奏参考，整帧各阶段共用一份预算。Compose 与 View 的同帧 UI 工作通常共享主线程；RenderThread、GPU、SurfaceFlinger 之间则可能流水或重叠，各阶段的墙钟时间也就没有简单的相加关系。我们应从 FrameTimeline 的目标帧与期限出发，沿实际依赖、调度等待和同步栅栏判断关键路径；“Compose 8 ms + View 8 ms”本身不足以证明 60 Hz 下按时。
 
 
 ### `AndroidView` 放进 LazyColumn
@@ -541,15 +541,15 @@ RecyclerView 预取与 Compose 的组合、布局各有调度成本。Compose UI
 
 滚动衔接要先区分方向。View 子组件嵌入 Compose 时，`AndroidViewHolder` 实现了 `NestedScrollingParent3`：内部 View 开启嵌套滚动后，承载器会把滚动前、滚动后和惯性滑动数据交给 Compose 的调度器。
 
-这里的惯性滑动通知有一处限制：1.12.0 的 `onNestedPreFling` 和 `onNestedFling` 通过协程调用 Compose 调度器，两个 View 回调均返回 `false`。速度已经转发，不代表 View 侧同步获得了“已消费”的返回值；排查衔接时，要同时检查两边的速度消费与衰减动画是否继续运行。
+惯性滑动通知在这里有一处限制：1.12.0 的 `onNestedPreFling` 和 `onNestedFling` 通过协程调用 Compose 调度器，两个 View 回调均返回 `false`。速度已经转发过去，View 侧同步拿到的也只是这个返回值；排查衔接时，我们要同时检查两边的速度消费与衰减动画是否继续运行。
 
 反向把 Compose 滚动区域嵌入 View 父容器时，可以用 `rememberNestedScrollInteropConnection()` 配合 `Modifier.nestedScroll(...)`，把 Compose 滚动接到宿主 View。这条连接要求父容器实现 `NestedScrollingParent3`，`CoordinatorLayout` 是典型例子；接入前应确认父容器具备这个协作接口。
 
 Compose 1.13 的官方发布说明记录了这个方向上的速度计算修复。修复前，Compose 嵌入 `ScrollView`、`NestedScrollView` 或 `CoordinatorLayout` 等 View 滚动容器时，快速甩动可能算错交接速度，造成突然停止或滚动跳动。升级时应把原页面的这类交接纳入回归范围。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md] [已验证: [官方发布说明 — Accurate nested scroll velocity calculation](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)]
 
-看消费记录时，要分清两侧的表示方式：View 父容器用布尔值表示是否消费 fling，`NestedScrollInteropConnection.onPreFling` 再把结果映射为整份可用速度或 `Velocity.Zero`，交回 Compose。View 子组件嵌入 Compose 时，`AndroidViewHolder` 的 `onNestedPreFling/onNestedFling` 在 UI 1.13.0 中仍通过协程转发，并同步返回 `false`；不能把这项修复理解为它们改成了同步返回 Compose 的实际消费结果。[已验证: Compose UI Android 1.12.0/1.13.0 sources，`NestedScrollInteropConnection.android.kt` 的 `onPreFling` 与 `AndroidViewHolder.android.kt` 的两个 fling 回调]
+看消费记录时，要分清两侧的表示方式：View 父容器用布尔值表示是否消费 fling，`NestedScrollInteropConnection.onPreFling` 再把结果映射为整份可用速度或 `Velocity.Zero`，交回 Compose。View 子组件嵌入 Compose 时，`AndroidViewHolder` 的 `onNestedPreFling/onNestedFling` 在 UI 1.13.0 中仍通过协程转发，并同步返回 `false`；这项修复并没有把它们改成同步返回 Compose 的实际消费结果。[已验证: Compose UI Android 1.12.0/1.13.0 sources，`NestedScrollInteropConnection.android.kt` 的 `onPreFling` 与 `AndroidViewHolder.android.kt` 的两个 fling 回调]
 
-建议在升级前后用同一页面、同一数据和同一滚动脚本快甩，覆盖两个方向及子容器到达边界后的交接。分别记录 Compose 侧的可用与已消费速度、View 父容器的消费返回值和实际滚动位置，检查提前停止或跳动是否消失；仍有问题时，再对照两侧的衰减动画和下面的控制权清单。版本号不能代替原页面的实测结果。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md；速度观察入口见上述两份桥接源码，比较条件见后文“可复现的 A/B 记录”]
+建议在升级前后用同一页面、同一数据和同一滚动脚本快甩，覆盖两个方向及子容器到达边界后的交接。分别记录 Compose 侧的可用与已消费速度、View 父容器的消费返回值和实际滚动位置，检查提前停止或跳动是否消失；仍有问题时，再对照两侧的衰减动画和下面的控制权清单。升级有没有效果，最终以原页面的实测结果为准。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md；速度观察入口见上述两份桥接源码，比较条件见后文“可复现的 A/B 记录”]
 
 控制权的冲突要另外对待，以下情况仍需专项验证：
 
@@ -772,14 +772,14 @@ fun legacyButtonUpdatesComposeState() {
 }
 ```
 
-Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，不控制 Android 平台的 measure/draw 时钟；但这不等于测试规则完全不等布局绘制：`waitForIdle()` 也会等待待处理的布局与绘制。规则无法自动识别未注册的后台请求、播放器回调等外部工作，这些才需要额外的明确空闲条件。等待 View 或外部条件时，用能表达“何时空闲”的 `IdlingResource`，或用 `waitUntil` 轮询明确条件；固定时长的休眠只会把竞态盖住。
+Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平台的 measure/draw 时钟另由 `waitForIdle()` 这条路径来等：它会等待待处理的布局与绘制。未注册的后台请求、播放器回调等外部工作，规则识别不到，这些才需要额外的明确空闲条件。等待 View 或外部条件时，用能表达“何时空闲”的 `IdlingResource`，或用 `waitUntil` 轮询明确条件；固定时长的休眠只会把竞态盖住。
 
 
 ### Compose 1.13 的焦点回归边界
 
-混合页面升级到 Foundation 1.13.0 时，要检查 `Modifier.onFocusedBoundsChanged` 的使用位置。它在 1.12 已弃用；1.13.0 的 `FocusedBounds.kt` 将其标为 `DeprecationLevel.ERROR`，函数体直接返回 `this`，旧回调不会再执行。不能只压掉弃用错误后继续依赖回调。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md] [已验证: Foundation Android 1.13.0 sources，`commonMain/androidx/compose/foundation/FocusedBounds.kt`]
+混合页面升级到 Foundation 1.13.0 时，要检查 `Modifier.onFocusedBoundsChanged` 的使用位置。它在 1.12 已弃用；1.13.0 的 `FocusedBounds.kt` 将其标为 `DeprecationLevel.ERROR`，函数体直接返回 `this`，旧回调不会再执行，压掉弃用错误也换不回这个行为。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md] [已验证: Foundation Android 1.13.0 sources，`commonMain/androidx/compose/foundation/FocusedBounds.kt`]
 
-自定义容器可从 `Modifier.Node` 按需调用 `FocusTargetModifierNode.getFocusedRect()` 查询边界，用 `onFocusChanged` 响应焦点变化，并配合 `BringIntoViewRequester` 请求滚入可见区域。内置 `LazyColumn` 和 `Modifier.verticalScroll` 的焦点滚动不依赖旧 API。建议用键盘和无障碍操作覆盖 View/Compose 之间的焦点移动，断言目标节点可见，并检查实际滚动位置；旧回调是否触发不能再作为通过条件。[已验证: [官方发布说明 — onFocusedBoundsChanged 行为变更与迁移建议](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)；测试范围见本节后文]
+自定义容器可从 `Modifier.Node` 按需调用 `FocusTargetModifierNode.getFocusedRect()` 查询边界，用 `onFocusChanged` 响应焦点变化，并配合 `BringIntoViewRequester` 请求滚入可见区域。内置 `LazyColumn` 和 `Modifier.verticalScroll` 的焦点滚动不依赖旧 API。建议用键盘和无障碍操作覆盖 View/Compose 之间的焦点移动，断言目标节点可见，并检查实际滚动位置；通过条件以这些实际行为为准。[已验证: [官方发布说明 — onFocusedBoundsChanged 行为变更与迁移建议](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)；测试范围见本节后文]
 
 ### 互操作测试范围
 
