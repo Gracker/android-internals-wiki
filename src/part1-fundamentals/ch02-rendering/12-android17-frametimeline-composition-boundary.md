@@ -4,9 +4,10 @@ chapter: '2.12'
 section: '2.12'
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-08-30'
+last_verified: '2026-11-29'
 last_verified_against: AOSP android-17.0.0_r1
-last_idle_audit_at: '2026-08-30T14:42:08+08:00'
+last_idle_audit_at: '2026-11-29T10:41:28+08:00'
+last_source_verified_at: '2026-11-29T10:41:28+08:00'
 confidence: medium
 tags:
   - rendering
@@ -196,9 +197,11 @@ DisplayFrame 的 slice 时长包含 Composer、Display HAL 与 present 反馈，
 
 | 字段 | 回答的问题 | 常见误读 |
 |---|---|---|
-| `on_time_finish` | 该对象是否在预测 end 前 ready | `true` 不保证按时 present |
+| `on_time_finish` | 是否按当前分类采用的 deadline 与阈值判为 ready | `true` 不保证按时 present，也不保证早于原始 Expected end |
 | `present_type` | actual present 相对 predicted present 是 on-time、late、early、dropped 还是 unknown（按时、晚、早、丢弃或未知） | early 不自动等于 pacing bug（节奏控制错误） |
 | `prediction_type` | 用于比较的预测是否仍有效 | expired 仍直接比较两个 slice |
+
+应用侧的 `on_time_finish` 来自 ready 分类。Android 17 的 legacy 分类带有 `deadlineThreshold` 容差，识别为 `Buffer Stuffing` 后还会用上次 latch time 加一帧周期调整 deadline。要核对原始应用 deadline 是否被越过，仍需比较 Actual end 与 Expected end，不能只看该布尔值。[源码：应用侧 ready 分类](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#737)
 
 ## fence 与 BufferQueue：不要把三个方向混在一起
 
@@ -297,12 +300,14 @@ FrameTimeline 的 jank 定义围绕 predicted present 与 actual present 是否�
 | `App Deadline Missed` | SurfaceFrame ready 晚于应用 deadline，并影响 present | `doFrame`、RenderThread、acquire fence、dequeue wait（出队等待） |
 | `Buffer Stuffing` | Producer 持续提交，旧帧尚未 present，队列形成高延迟状态 | pending（待处理）buffer、queue、latch、present 序列，以及 dequeue 阻塞 |
 | `SurfaceFlinger CPU Deadline Missed` | SF 的就绪时间错过截止时间，且没有 client composition GPU fence 作为 GPU 分支依据 | SF 主线程运行与调度、HWC 阻塞调用 |
-| `SurfaceFlinger GPU Deadline Missed` | SF 使用 client composition，CPU end 尚可，但 client target GPU fence 迟到 | RenderEngine、GPU queue 与 fence、频率与带宽 |
+| `SurfaceFlinger GPU Deadline Missed` | SF 的组合就绪时间超期，且记录了 client composition GPU fence；单凭此项不能确认 CPU end 按时或 GPU fence 迟到 | SF CPU end、RenderEngine、GPU queue 与 fence、频率与带宽 |
 | `Display HAL` | SF ready 尚可，显示侧没有在预测 VSync 完成 present | HWC、DRM（Direct Rendering Manager，Linux 显示子系统）、厂商 display trace、模式与电源状态 |
 | `SurfaceFlinger Scheduling` | present 偏差符合 VSync cadence（显示节奏）等调度特征 | SF wakeup（唤醒）、VSync、线程调度 |
 | `Prediction Error` | predicted present 与显示反馈的偏差不符合当前预测 | VSync 预测、刷新率或模式切换；孤立样本不宜放大 |
 | `Dropped Frame` | App 或 SF 侧帧被丢弃 | 前后 token、layer 更新、是否被更新帧取代 |
 | `Unknown`、`Non Animating` | 当前证据不足，或不适合按动画连续性分类 | 先检查 prediction、display power、mode 与出图类型 |
+
+Android 17 先以 `max(SF CPU end, GPU fence signal time)` 判断 SF 是否 ready，再在迟完成、迟呈现等分类条件满足时，根据有无 client composition GPU fence 选择 GPU 或 CPU Deadline Missed。这里没有单独要求 CPU end 早于 deadline。因此，GPU 分类也可能伴随 CPU 超期；需要分别检查 CPU end 与 GPU fence，才能定位延误发生在哪一段。[源码：SF ready 与分类分支](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1537)
 
 Android 17 还包含 `App Resynced Jitter`、`SurfaceFlinger Stuffing`、`Display Not On`、`Display Mode Change In Progress`、`Display Power Mode Change In Progress` 等分类。显示模式或电源切换期间的样本不应直接归咎于业务渲染。
 
