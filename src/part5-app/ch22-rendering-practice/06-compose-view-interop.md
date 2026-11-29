@@ -1,7 +1,7 @@
 ---
 title: Compose First 与 View/Compose 互操作性能实战
 chapter: '22.6'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - compose
@@ -14,11 +14,11 @@ related_chapters:
 - '22.3'
 - '22.2'
 last_draft_polish_at: '2026-08-15T01:15:55+08:00'
-last_body_apply_at: '2026-11-24T07:19:45+08:00'
-last_source_verified_at: '2026-11-24'
-verification_scope_note: 按 android-17.0.0_r1 与 Compose 1.12.0 源码核验互操作、滚动桥与帧率请求；Compose 1.13.0 仅补充构建要求、重组跟踪和焦点 API 边界。未执行目标应用的编译、仪器化或性能测试。
+last_body_apply_at: '2026-11-29T09:18:04+08:00'
+last_source_verified_at: '2026-11-29'
+verification_scope_note: 互操作主体沿用 android-17.0.0_r1 与 Compose 1.12.0 基线；Compose 1.13.0 单列构建、重组跟踪、焦点与嵌套滚动速度修复边界。2026-11-29 复核官方嵌套滚动说明及 UI 1.12.0/1.13.0 的双向 fling 桥；未执行目标应用的编译、仪器化或性能测试。
 last_verified: '2026-11-24'
-last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; runtime-tracing 1.13.0 official documentation; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only
+last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only
 confidence: high
 last_review_finalize_at: '2026-11-24T08:16:52+08:00'
 sources:
@@ -30,6 +30,8 @@ sources:
   path: AOSP android-17.0.0_r1 ViewRootImpl, Choreographer, SurfaceView, TextureView, HWUI WebViewFunctor
 - type: reference
   path: 技术文章/source/juejin-android/2026-11-24-77097780-Jetpack Compose 1.13.md
+- type: reference
+  path: 技术文章/source/juejin-android/2026-11-29-77125616-JetpackCompose1.13.0.md
 - type: official
   path: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release
 - type: official
@@ -38,6 +40,8 @@ sources:
   path: Google Maven Compose BOM 2026.11.01 POM; UI Android 1.13.0 AAR metadata; Foundation Android 1.13.0 sources FocusedBounds.kt
 - type: official
   path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.13.0/ui-android-1.13.0-sources.jar
 - type: official
   path: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-android/1.12.0/foundation-android-1.12.0-sources.jar
 - type: aosp
@@ -62,7 +66,7 @@ Compose 与 View 互操作有两个方向：
 
 ## 版本基线与术语校正
 
-下表固定本文互操作机制的源码基线；Compose 1.13 的构建要求、跟踪与焦点行为差异在对应位置单列。Android 平台源码仍固定为 `android-17.0.0_r1`。
+下表固定本文互操作机制的源码基线；Compose 1.13 的构建要求、跟踪、焦点行为差异与嵌套滚动速度修复在对应位置单列。Android 平台源码仍固定为 `android-17.0.0_r1`。
 
 | 层级 | 基线 | 适用范围 |
 | --- | --- | --- |
@@ -541,6 +545,12 @@ RecyclerView 预取与 Compose 的组合、布局各有调度成本。Compose UI
 
 反向把 Compose 滚动区域嵌入 View 父容器时，可以用 `rememberNestedScrollInteropConnection()` 配合 `Modifier.nestedScroll(...)`，把 Compose 滚动接到宿主 View。这条连接要求父容器实现 `NestedScrollingParent3`，`CoordinatorLayout` 是典型例子；接入前应确认父容器具备这个协作接口。
 
+Compose 1.13 的官方发布说明记录了这个方向上的速度计算修复。修复前，Compose 嵌入 `ScrollView`、`NestedScrollView` 或 `CoordinatorLayout` 等 View 滚动容器时，快速甩动可能算错交接速度，造成突然停止或滚动跳动。升级时应把原页面的这类交接纳入回归范围。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md] [已验证: [官方发布说明 — Accurate nested scroll velocity calculation](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)]
+
+看消费记录时，要分清两侧的表示方式：View 父容器用布尔值表示是否消费 fling，`NestedScrollInteropConnection.onPreFling` 再把结果映射为整份可用速度或 `Velocity.Zero`，交回 Compose。View 子组件嵌入 Compose 时，`AndroidViewHolder` 的 `onNestedPreFling/onNestedFling` 在 UI 1.13.0 中仍通过协程转发，并同步返回 `false`；不能把这项修复理解为它们改成了同步返回 Compose 的实际消费结果。[已验证: Compose UI Android 1.12.0/1.13.0 sources，`NestedScrollInteropConnection.android.kt` 的 `onPreFling` 与 `AndroidViewHolder.android.kt` 的两个 fling 回调]
+
+建议在升级前后用同一页面、同一数据和同一滚动脚本快甩，覆盖两个方向及子容器到达边界后的交接。分别记录 Compose 侧的可用与已消费速度、View 父容器的消费返回值和实际滚动位置，检查提前停止或跳动是否消失；仍有问题时，再对照两侧的衰减动画和下面的控制权清单。版本号不能代替原页面的实测结果。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md；速度观察入口见上述两份桥接源码，比较条件见后文“可复现的 A/B 记录”]
+
 控制权的冲突要另外对待，以下情况仍需专项验证：
 
 - 两个同方向、都可无限滚动的容器；
@@ -895,6 +905,7 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，不控制 And
 - [Compose UI releases](https://developer.android.com/jetpack/androidx/releases/compose-ui)
 - [Jetpack Compose 2026 年 11 月官方发布说明](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)
 - [恋猫de小郭：Jetpack Compose 1.13 发布，憋了这么久终有交代了](https://juejin.cn/post/7709778061000441910)
+- [黄林晴：Jetpack Compose 1.13.0 来了：大量 API 弃用，表单代码要重构](https://juejin.cn/post/7712561672913453083)
 - [Compose BOM](https://developer.android.com/develop/ui/compose/bom)
 - [Compose dependencies and compiler setup](https://developer.android.com/develop/ui/compose/setup-compose-dependencies-and-compiler)
 - [Google Maven：Compose BOM 2026.08.00 POM](https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.08.00/compose-bom-2026.08.00.pom)
@@ -917,6 +928,7 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，不控制 And
 - [Slow rendering](https://developer.android.com/topic/performance/vitals/render)
 - [Macrobenchmark overview](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
 - [Compose UI Android 1.12.0 sources](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar)
+- [Compose UI Android 1.13.0 sources（含双向嵌套滚动桥）](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.13.0/ui-android-1.13.0-sources.jar)
 - [Compose UI ViewBinding 1.12.0 sources](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-viewbinding/1.12.0/ui-viewbinding-1.12.0-sources.jar)
 - [Compose Foundation Android 1.12.0 sources](https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-android/1.12.0/foundation-android-1.12.0-sources.jar)
 - [Compose UI Android 1.11.4 sources](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.11.4/ui-android-1.11.4-sources.jar)
