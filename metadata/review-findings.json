@@ -16567,6 +16567,170 @@
       "summary": "同步屏障防泄漏实现的版本归因需直接落到 r1 flag 分支",
       "type": "sync-barrier-version-attribution",
       "updated_at": "2026-11-28T08:16:13.882890+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:28.604781+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "正文 calculateInSampleSize 对 requiredWidth/Height 为 0 未设前置条件；从原文提取 Kotlin 并运行后已复现 ArithmeticException。原图小于目标时返回 1，也不能保证结果覆盖目标。应拒绝非正尺寸并明确不负责放大的边界。",
+      "id": "finding-aiw-4-4-sampling-input-contract",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/graphics/java/android/graphics/BitmapFactory.java",
+        "sampling-test-before.json"
+      ],
+      "status": "open",
+      "summary": "Bitmap 下采样函数未校验正尺寸，零目标可触发除零",
+      "type": "example-input-contract",
+      "updated_at": "2026-11-29T08:15:28.604781+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:28.676755+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "Android 17 android_os_Debug_getPssPid 在 smaps PSS 上加 SwapPss 和可取得的 memtrack；getRss 也加 memtrack。正文没有指出这一扩展口径。ActivityThread 的 Objects 区不枚举 Bitmap；Mapped Bitmaps 与有 nativeMetrics 开关时的 Native Allocations 不是 Java Bitmap 实例总数。",
+      "id": "finding-aiw-4-4-debug-metric-domains",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java"
+      ],
+      "status": "open",
+      "summary": "Debug 内存指标混同纯驻留口径，Bitmap 计数入口描述不准确",
+      "type": "incorrect-observation-contract",
+      "updated_at": "2026-11-29T08:15:28.676755+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:28.746718+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "正文把 all=true 描述为专门全量排查选项，但 Android 17 HeapprofdConfig 明确警告未修改的 userdebug 上可导致 Zygote/系统崩溃。还需区分 heap_profile 默认 4096 与 textproto 必须显式非零采样间隔，并保留旧版本 block_client 锁死及 ART 回溯限制。",
+      "id": "finding-aiw-4-4-heapprofd-safety-warnings",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto",
+        "https://perfetto.dev/docs/data-sources/native-heap-profiler"
+      ],
+      "status": "open",
+      "summary": "heapprofd 全进程配置缺少基线源码的系统崩溃警告",
+      "type": "omitted-source-warning",
+      "updated_at": "2026-11-29T08:15:28.746718+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:28.822947+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "章节面向 API 26-37，但 FrameTimeline 未写 Android 12 起可用及官方页面 SurfaceView 未覆盖限制；RGBA_1010102 未标 API 33。FrameTimeline 是应用与 SurfaceFlinger 轨迹，不能简单称为主线程和 RenderThread 各自的 FrameTimeline。",
+      "id": "finding-aiw-4-4-observer-api-availability",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://developer.android.com/reference/android/graphics/Bitmap.Config"
+      ],
+      "status": "open",
+      "summary": "FrameTimeline 与高精度 Bitmap 格式缺少 API 可用边界",
+      "type": "missing-version-boundary",
+      "updated_at": "2026-11-29T08:15:28.822947+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:28.895735+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "正文把排序和大集合转换与 derivedStateOf 直接并列，缺少官方 expensive 警告与输入变化频率高于结果变化频率的条件。应区分移出重组路径或按输入 key 使用 remember，与降低无效重组的 derivedStateOf。",
+      "id": "finding-aiw-4-4-compose-derived-state",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/ui/compose/side-effects#derivedstateof",
+        "https://developer.android.com/develop/ui/compose/performance/bestpractices#use-remember"
+      ],
+      "status": "open",
+      "summary": "Compose 重计算优化把 derivedStateOf 当成通用昂贵计算缓存",
+      "type": "misleading-optimization-guidance",
+      "updated_at": "2026-11-29T08:15:28.895735+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:28.970788+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "ApplicationExitInfo 需要保留不支持 LMK 上报时 REASON_SIGNALED+SIGKILL 的边界，不能反向把所有 SIGKILL 当 LMK。ProfilingTrigger 的系统采集需要预先注册 trigger 及全局 listener；ANOMALY 对同 UID 多包注册有产物限制。Recoverable GWP-ASan 还具有启动级抽样、never 退出和错误后不保证行为的边界。",
+      "id": "finding-aiw-4-4-production-diagnostics-boundaries",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java",
+        "https://developer.android.com/ndk/guides/gwp-asan"
+      ],
+      "status": "open",
+      "summary": "线上诊断省略低内存原因支持检查与系统触发采样限制",
+      "type": "omitted-source-warning",
+      "updated_at": "2026-11-29T08:15:28.970788+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:29.044766+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "官方文档要求分别检查 ELF LOAD/RELRO 与 ZIP 对齐。zipalign 通过不证明 ELF/RELRO 正确；兼容模式可使不兼容库暂时运行，不能作为真正支持 16 KB 的证据。保留 NDK/AGP 迁移条件，并补充可定位检查入口。",
+      "id": "finding-aiw-4-4-16kb-verification-domains",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/guide/practices/page-sizes#elf-alignment",
+        "https://developer.android.com/guide/practices/page-sizes#relro-flag",
+        "https://developer.android.com/guide/practices/page-sizes#16kb-backcompat"
+      ],
+      "status": "open",
+      "summary": "16 KB 验证只列 zipalign，未区分 ELF 与打包对齐及兼容模式",
+      "type": "incomplete-verification-guidance",
+      "updated_at": "2026-11-29T08:15:29.044766+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:15:29.116470+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "正文只强调逐出回调放在锁外，没有明确逐出不等于 Bitmap/句柄已无人使用。Bitmap.recycle 要求资源不再被其他地方使用；LruCache entryRemoved 只代表缓存移除。需补所有权或引用计数归零条件，并限定裸原生分配与平台包装对象的区别。",
+      "id": "finding-aiw-4-4-eviction-resource-ownership",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/LruCache.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/graphics/java/android/graphics/Bitmap.java"
+      ],
+      "status": "open",
+      "summary": "缓存逐出后的锁外释放缺少其他使用者仍持有资源的条件",
+      "type": "resource-lifetime-safety",
+      "updated_at": "2026-11-29T08:15:29.116470+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "created_at": "2026-11-29T08:18:49.927888+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-080519-a78e7055",
+      "details": "Android 17 基线 bionic malloc debug README 的 For app developers 明确保留 Android 12 起 wrap.<APP> 可能不工作的说明，示例执行后需要用 logcat 确认 malloc debug 实际启用；系统级 Zygote 绕过涉及重启运行环境，不适合作为普通应用的默认步骤。",
+      "id": "finding-aiw-4-4-malloc-wrap-version",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/memory/malloc_debug/README.md#for-app-developers"
+      ],
+      "status": "open",
+      "summary": "malloc debug 的 wrap 属性示例省略 Android 12 引入的失效边界",
+      "type": "omitted-source-warning",
+      "updated_at": "2026-11-29T08:18:49.927888+08:00"
     }
   ],
   "schema_version": 1
