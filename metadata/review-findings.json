@@ -16758,6 +16758,68 @@
       "summary": "malloc debug 的 wrap 属性示例省略 Android 12 引入的失效边界",
       "type": "omitted-source-warning",
       "updated_at": "2026-11-29T09:47:34.941624+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "已把逐帧固定顺序改为测量、放置、绘制与交互的阶段连接关系，并说明状态读集和失效范围决定需执行的工作；依据官方 Compose phases 与 UI 1.12.0 holder/handler。证据 SE03，源码与文档回归断言通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261129-100519-ac85d186",
+      "created_at": "2026-11-29T10:11:08.459506+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-100519-ac85d186",
+      "details": "原文“一帧之内，两者按下面的顺序配合”把按需执行的测量、放置、绘制及独立输入桥写成每帧完整流程；官方 Compose phases 明确可跳过无需重复的工作，1.12.0 holder 的 measure/layout/draw 是各自阶段的转发。需改为阶段连接关系，避免误估固定逐帧开销。",
+      "id": "finding-90b6146834a4",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/ui/compose/phases",
+        "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "AndroidView 桥接流程被写成每帧完整执行的固定顺序",
+      "type": "phase-scheduling",
+      "updated_at": "2026-11-29T10:16:18.937322+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "已把四级回退顺序限定为未显式传入 ComposeViewContext 的路径，并在离树预组合说明 CompositionContext、owners 与窗口信息由传入上下文提供，覆盖先前 parent 设置；证据 SE04/SE06，UI 1.12.0 契约和实现断言通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261129-100519-ac85d186",
+      "created_at": "2026-11-29T10:11:08.527927+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-100519-ac85d186",
+      "details": "普通路径的四级 CompositionContext 回退顺序被写成通用规则；createComposition(ComposeViewContext) 的契约明确覆盖先前 setParentCompositionContext，并从传入上下文取得 LifecycleOwner、SavedStateRegistryOwner 与窗口信息。需限定普通路径并补全离树预组合的宿主来源。",
+      "id": "finding-ee227fd59c01",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "ComposeView 父上下文解析未区分显式 ComposeViewContext 覆盖路径",
+      "type": "compose-view-context-precedence",
+      "updated_at": "2026-11-29T10:16:19.004073+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "已删除 Fragment 不再持有旧 View 树的越界保证，分别说明 ON_DESTROY 销毁 Composition 与 onDestroyView 清除外部 View/ViewBinding 引用；证据 SE05，官方示例显式将 _binding 置空。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261129-100519-ac85d186",
+      "created_at": "2026-11-29T10:11:08.598438+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261129-100519-ac85d186",
+      "details": "原文称 Fragment 实例仍存活时也不会继续持有销毁的 View 树，超出了 DisposeOnViewTreeLifecycleDestroyed 的保证；实现仅在 ON_DESTROY 调用 disposeComposition。Fragment 字段或 ViewBinding 的外部引用仍需在 onDestroyView 清理，官方互操作示例显式将 _binding 置空。",
+      "id": "finding-926fa01b44ed",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/ui/compose/migrate/interoperability-apis/compose-in-views",
+        "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "Composition 销毁策略被描述为能阻止 Fragment 持有旧 View 树",
+      "type": "fragment-view-reference-lifetime",
+      "updated_at": "2026-11-29T10:16:19.070486+08:00"
     }
   ],
   "schema_version": 1
