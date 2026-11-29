@@ -1,22 +1,25 @@
 ---
-status: ready-for-review
+status: finalized
 title: App 内存优化与诊断
 section: '4.4'
 chapter: '4.4'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-11-29'
 last_source_verified_at: '2026-11-29'
-verification_scope_note: '2026-11-29 核验 Bitmap 采样输入与资源所有权、Debug 指标口径、heapprofd 安全配置、FrameTimeline 与 Bitmap API 边界、Compose 缓存、线上诊断和 16 KB 验证；ART/Dart 采样及 Flutter 原型沿用同日记录，其余内容沿用 2026-11-04 的核验记录。'
+verification_scope_note: '2026-11-29 通读全篇，核对 Bitmap 与缓存所有权、ART/Dart 与 Flutter 原型、trim 分发、Debug 口径、原生工具、Compose、线上诊断、16 KB 与 PSS/card 边界；已执行主机侧采样函数和 Perfetto 配置检查，未做 Android 设备、Sanitizer 或 16 KB APK 测试。'
+last_review_finalize_at: '2026-11-29T12:20:19+08:00'
 last_body_apply_at: '2026-11-29T07:17:39+08:00'
 last_rework_at: '2026-11-29T09:41:11+08:00'
 last_idle_audit_at: '2026-11-04T14:40:19+08:00'
-last_verified_against: AOSP android-17.0.0_r1; external/perfetto heapprofd data source; Android Developers 16 KB page-size and NDK sanitizer guidance
+last_verified_against: AOSP android-17.0.0_r1; kernel android17-6.18; Perfetto and Android Developers guidance; Flutter PR 197182 prototype and pinned Dart API
 confidence: medium
 sources:
 - type: aosp
   path: frameworks/base/core/java/android/util/LruCache.java
 - type: official
   path: https://developer.android.com/topic/performance/memory
+- type: official
+  path: https://developer.android.com/topic/performance/memory/manage-app-memory
 - type: official
   path: https://developer.android.com/topic/performance/graphics/manage-memory
 - type: official
@@ -77,6 +80,14 @@ sources:
   path: https://developer.android.com/develop/ui/compose/performance/bestpractices
 - type: official
   path: https://developer.android.com/ndk/guides/gwp-asan
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/accounting/card_table.h
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/process_stats/process_stats_config.proto
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/sys_stats/sys_stats_config.proto
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java
 tags:
   - lru-cache
   - cache-pollution
@@ -317,7 +328,7 @@ val decoded = try {
 
 `Bitmap.recycle()` 会把该 Bitmap 标为不可再使用，并释放它持有的原生像素对象引用；若渲染端或其他原生对象仍持有后备，底层存储的最终释放还要等引用与渲染生命周期走完，此刻 RSS 未必下降。调用它的前提，是调用方能证明这块 Bitmap 此后不会再被 View、Drawable、Canvas、图片库、后台任务或其他线程使用，否则后续访问会失败。
 
-官方 Bitmap 内存指南把手动 `recycle()` 的重点放在 Android 2.3.3 / API 10 及更早版本；现代应用通常让清晰的所有权、GC 和图片库来管生命周期。图片变换产生的中间 Bitmap，若由当前函数独占、下游也已拿到新结果，可以及时回收；由 Glide 等库管理的 Bitmap，回收交给库自己。
+现代应用应先明确资源所有权，并使用图片库提供的释放接口。图片变换产生的中间 Bitmap，若由当前函数独占、下游也已拿到新结果，可以及时回收；由 Glide 等库管理的 Bitmap，回收交给库自己。
 
 ### Glide、Coil 与 Fresco
 
@@ -475,15 +486,20 @@ GWP-ASan 用抽样方式检测部分堆内存错误，开销更适合生产环�
 
 ### heapprofd
 
-要回答“哪条原生代码路径仍保留最多字节”，我们用 Perfetto 的 heapprofd：它采样原生内存的分配和释放，并聚合调用栈。Android 10+ 起可用；用户版系统通常要求目标应用可调试，或声明允许性能剖析。
+要回答“采集期间哪条原生代码路径仍保留最多字节”，我们用 Perfetto 的 heapprofd：它采样原生内存的分配和释放，并聚合调用栈。Android 10 / API 29 起可用；用户版系统要求目标应用可调试，或声明允许性能剖析。旧系统还有限制：Android 10 不支持 x86/x86_64，Android 10～11 不能在 64 位设备上采集 32 位进程。
 
 主机侧快速采集可使用当前 `heap_profile` 子命令：
 
 ```bash
 tools/heap_profile android \
   -n com.example.app \
-  --interval=16000
+  --interval=16000 \
+  --no-block-client
 ```
+
+工具默认开启 `block_client`；示例显式关闭它，使共享缓冲区写满时提前结束采集，避免为等待缓冲区而阻塞分配方。代价是结果可能只覆盖部分复现场景，需要检查采集是否提前终止。
+
+按进程名采集会匹配已经运行和随后启动的同名进程。运行中附加存在启用延迟，不会补录采样启用前已有的分配；追查启动阶段的增长，应先启动采集再重启目标进程，但 Zygote 特化早期的部分分配仍不可见。分析前要确认采样实际启用的时间，不能把这段窗口内的未释放采样量当作整个原生堆或 RSS 的全量快照。
 
 `heap_profile` 工具的默认采样间隔为 4096 字节；增大间隔会降低开销，也会降低小分配的可见性。这个默认值属于工具自身的约定，手写 textproto 时要另外显式配置：`HeapprofdConfig` 要求用 `sampling_interval_bytes` 或逐堆的 `heap_sampling_intervals` 为所有被采样堆显式指定非零间隔，否则生产者不会启动；Android 12 之前把间隔设为 0 还会导致目标进程崩溃。看采集结果时，尚未释放的采样大小（outstanding size）、分配次数和调用栈要放在一起读，只按累计分配量排序会得出误导性的热点。
 
@@ -806,7 +822,7 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 
 ### `largeHeap` 的适用条件
 
-`largeHeap` 只改变设备为应用提供的受管理堆等级，具体大小由设备决定。它不修复泄漏，不扩大文件描述符上限，也不消除原生、图形内存或 Android 17 MemoryLimiter 带来的进程压力。只有业务确有大 Java 堆需求，并经过多档设备验证时才应使用。
+`largeHeap` 只改变设备为应用提供的受管理堆等级，具体大小由设备决定。它不修复泄漏，不扩大文件描述符上限，也不消除原生、图形内存或设备已启用的 Android 17 `MemoryLimiter` 带来的进程压力；后者是否启用取决于功能开关与系统配置。只有业务确有大 Java 堆需求，并经过多档设备验证时才应使用。
 
 ### 设备档位与内存抖动
 
@@ -842,15 +858,19 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 - [android_os_Debug.cpp，277～390 行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#277)：`getPss()` 的 SwapPss、`memtrack` 扩展口径，以及 `getRss()` 的 VmRSS 来源。
 - [ActivityThread.java，1817～1845、1934～1956 行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#1817)：Mapped Bitmaps、Native Allocations 与 Objects 的统计边界。
 - [HeapprofdConfig，31～52、113～124、156～164 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto#31)：显式非零采样间隔、全进程采样崩溃警告与 `block_client`。
-- [heap_profile，779～784 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/tools/heap_profile#779)：工具默认采样间隔。
+- [heap_profile，779～784、854～870、998～1000 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/tools/heap_profile#779)：工具默认采样间隔、默认阻塞行为与 `--no-block-client`。
 - [malloc debug README，732～767 行](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/memory/malloc_debug/README.md#732)：Android 12 的包装属性问题、系统级绕过与启用日志。
 - [ProfilingManager，640～667 行](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#640)与 [ProfilingTrigger，85～115 行](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#85)：触发器注册、全局结果监听和 OOM/ANOMALY 条件。
+- [ProcessStatsConfig，48～69 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/process_stats/process_stats_config.proto#48)与 [SysStatsConfig，23～81 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/sys_stats/sys_stats_config.proto#23)：进程轮询、`smaps_rollup` 权限与系统计数器配置。
+- [ART CardTable，45～55 行](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/accounting/card_table.h#45)：引用写屏障与 `kCardShift = 10`。
+- [MemoryLimiter，72～99、296～305 行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#72)：进程内存限制的统计域与启用开关。
 
 以上源码均按 `android-17.0.0_r1` 核查。
 
 ### 官方文档
 
 - [Memory overview](https://developer.android.com/topic/performance/memory)
+- [Manage your app's memory](https://developer.android.com/topic/performance/memory/manage-app-memory)：对象池的同步、状态清理和存活集成本。
 - [Manage Bitmap memory](https://developer.android.com/topic/performance/graphics/manage-memory)
 - [BitmapFactory.Options.inBitmap](https://developer.android.com/reference/android/graphics/BitmapFactory.Options#inBitmap)
 - [Bitmap.Config.HARDWARE](https://developer.android.com/reference/android/graphics/Bitmap.Config#HARDWARE)
@@ -859,7 +879,7 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 - [HWAddressSanitizer](https://developer.android.com/ndk/guides/hwasan)
 - [AddressSanitizer（已停止支持）](https://developer.android.com/ndk/guides/asan)
 - [GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan)
-- [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler)
+- [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler)：启动与运行中采集的可见范围、采样口径，以及旧系统的 ABI 与已知问题。
 - [FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)：Android 12+、应用与 SurfaceFlinger 轨迹及 SurfaceView 覆盖限制。
 - [Bitmap.Config](https://developer.android.com/reference/android/graphics/Bitmap.Config#RGBA_1010102)：`RGBA_1010102` 从 API 33 起可用。
 - [Compose：缓存昂贵计算](https://developer.android.com/develop/ui/compose/performance/bestpractices#use-remember)与 [`derivedStateOf`](https://developer.android.com/develop/ui/compose/side-effects#derivedstateof)：输入 key、缓存成本与减少无效重组的适用条件。
