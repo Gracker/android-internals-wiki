@@ -16570,6 +16570,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "为四个尺寸增加正数前置条件，改用逐级除法避免采样倍率溢出，明确原图不足时返回 1 且不负责放大。 Evidence: BitmapFactory.java:119-139. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:28.604781+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16581,13 +16584,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/graphics/java/android/graphics/BitmapFactory.java",
         "sampling-test-before.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Bitmap 下采样函数未校验正尺寸，零目标可触发除零",
       "type": "example-input-contract",
-      "updated_at": "2026-11-29T08:15:28.604781+08:00"
+      "updated_at": "2026-11-29T09:47:34.407370+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "区分内核驻留指标与 Debug 扩展口径，补充 SwapPss 和 memtrack，移除 Objects 区可数 Bitmap 的错误建议，并同步后文 PSS 说明。 Evidence: android_os_Debug.cpp:192-246,277-300,343-390; ActivityThread.java:1817-1845,1934-1956. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:28.676755+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16599,13 +16605,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Debug 内存指标混同纯驻留口径，Bitmap 计数入口描述不准确",
       "type": "incorrect-observation-contract",
-      "updated_at": "2026-11-29T08:15:28.676755+08:00"
+      "updated_at": "2026-11-29T09:47:34.471599+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "移除全进程采样可直接用于专门排查的建议，补充 Zygote/系统崩溃警告；区分工具默认间隔与 textproto 显式非零配置，保留旧版 block_client 锁死及 ART 回溯限制。 Evidence: heapprofd_config.proto:31-52,96-108,113-124,156-164; heap_profile.py:779-784; native-heap-profiler:275-309,444-470. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:28.746718+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16617,13 +16626,16 @@
         "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto",
         "https://perfetto.dev/docs/data-sources/native-heap-profiler"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "heapprofd 全进程配置缺少基线源码的系统崩溃警告",
       "type": "omitted-source-warning",
-      "updated_at": "2026-11-29T08:15:28.746718+08:00"
+      "updated_at": "2026-11-29T09:47:34.534415+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "把 FrameTimeline 描述改为应用与 SurfaceFlinger 轨迹并关联主线程/RenderThread 切片，补充 Android 12+ 和 SurfaceView 覆盖限制；标注 RGBA_1010102 的 API 33 边界。 Evidence: frametimeline:1-55; bitmap-config-reference:332-344. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:28.822947+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16635,13 +16647,16 @@
         "https://perfetto.dev/docs/data-sources/frametimeline",
         "https://developer.android.com/reference/android/graphics/Bitmap.Config"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "FrameTimeline 与高精度 Bitmap 格式缺少 API 可用边界",
       "type": "missing-version-boundary",
-      "updated_at": "2026-11-29T08:15:28.822947+08:00"
+      "updated_at": "2026-11-29T09:47:34.600793+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "将昂贵计算移出重组或按输入 key 使用 remember，与 derivedStateOf 降低结果未变时的无效重组分开，保留成本警告。 Evidence: compose-performance:16-31,76-86,106-162; compose-side-effects:687-710. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:28.895735+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16653,13 +16668,16 @@
         "https://developer.android.com/develop/ui/compose/side-effects#derivedstateof",
         "https://developer.android.com/develop/ui/compose/performance/bestpractices#use-remember"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Compose 重计算优化把 derivedStateOf 当成通用昂贵计算缓存",
       "type": "misleading-optimization-guidance",
-      "updated_at": "2026-11-29T08:15:28.895735+08:00"
+      "updated_at": "2026-11-29T09:47:34.669316+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "补充 LMK 上报支持检查和 SIGKILL 非唯一归因、系统触发采集的注册与全局监听要求及同 UID 多包限制，明确可恢复 GWP-ASan 的启动抽样、never 退出和错误后行为边界。 Evidence: ApplicationExitInfo.java:78-100; ProfilingManager.java:67-78,433-448,640-667; ProfilingTrigger.java:85-115,285-299; gwp-asan:71-97,178-207. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:28.970788+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16673,13 +16691,16 @@
         "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java",
         "https://developer.android.com/ndk/guides/gwp-asan"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "线上诊断省略低内存原因支持检查与系统触发采样限制",
       "type": "omitted-source-warning",
-      "updated_at": "2026-11-29T08:15:28.970788+08:00"
+      "updated_at": "2026-11-29T09:47:34.739316+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "分别给出 ELF LOAD/RELRO、ZIP 打包和设备业务验证入口，解释 RELRO 尾页条件与例外，保留工具链迁移及预编译依赖限制，排除兼容模式启动作为原生支持证明。 Evidence: page-sizes-en:127-170,200-269,270-387,473-541,550-595,675-739,918-936,997-1020. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:29.044766+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16692,13 +16713,16 @@
         "https://developer.android.com/guide/practices/page-sizes#relro-flag",
         "https://developer.android.com/guide/practices/page-sizes#16kb-backcompat"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "16 KB 验证只列 zipalign，未区分 ELF 与打包对齐及兼容模式",
       "type": "incomplete-verification-guidance",
-      "updated_at": "2026-11-29T08:15:29.044766+08:00"
+      "updated_at": "2026-11-29T09:47:34.812221+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "明确缓存逐出只放弃自身持有，底层销毁须满足无其他使用者/独占或引用计数归零条件，并区分裸原生分配与平台注册清理对象。 Evidence: LruCache.java:24-31,198-224,257-272; Bitmap.java:153-195,427-451. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:15:29.116470+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16710,13 +16734,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/LruCache.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/graphics/java/android/graphics/Bitmap.java"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "缓存逐出后的锁外释放缺少其他使用者仍持有资源的条件",
       "type": "resource-lifetime-safety",
-      "updated_at": "2026-11-29T08:15:29.116470+08:00"
+      "updated_at": "2026-11-29T09:47:34.877530+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "close_note": "为 wrap 属性示例加入 Android 12 起可能失效的警告与启用日志确认，把 Zygote 配置和运行环境重启限制在专用测试环境之外，不作为普通应用默认步骤。 Evidence: malloc-debug-README.md:732-767. Log: logs/rework/2026-11-29-20261129-093519-rework-ee120f4d-rework.md. Android device test not performed; ready-for-review only.",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261129-093519-rework-ee120f4d",
       "created_at": "2026-11-29T08:18:49.927888+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261129-080519-a78e7055",
@@ -16727,10 +16754,10 @@
       "source_paths": [
         "https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/memory/malloc_debug/README.md#for-app-developers"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "malloc debug 的 wrap 属性示例省略 Android 12 引入的失效边界",
       "type": "omitted-source-warning",
-      "updated_at": "2026-11-29T08:18:49.927888+08:00"
+      "updated_at": "2026-11-29T09:47:34.941624+08:00"
     }
   ],
   "schema_version": 1
