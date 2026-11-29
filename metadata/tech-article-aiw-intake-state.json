@@ -8738,6 +8738,49 @@
       "status": "appended",
       "title": "Jetpack Compose 1.13.0 来了：大量 API 弃用，表单代码要重构近日，Jetpack Compos"
     },
+    "source/juejin-android/2026-11-30-76744618-千万别误用AndroidSkills.md": {
+      "chapter": "待分类",
+      "entry_id": "95da8a7eb27d7ed3",
+      "last_appended": "2026-11-30T05:25:19.137807+08:00",
+      "last_seen": "2026-11-30T05:25:19.137807+08:00",
+      "mtime": 1795983394.940714,
+      "score": 9,
+      "sha256": "0b679886285caab478d7b34cfd5680fba55fd66464e4869380d949bdcbab57f9",
+      "size": 11970,
+      "status": "appended",
+      "title": "千万别误用Android Skills解析谷歌最新发布的Android Skills，真正理解谷歌全新智能体系统背后的反"
+    },
+    "source/juejin-android/2026-11-30-77034742-FlutterAndroid性能修复：8.md": {
+      "chapter": "待分类",
+      "entry_id": "9a7c82fce1f36af5",
+      "last_appended": "2026-11-30T05:25:19.137807+08:00",
+      "last_seen": "2026-11-30T05:25:19.137807+08:00",
+      "mtime": 1795983394.9404266,
+      "score": 16,
+      "sha256": "fccbec1c7a180fc77e7eec79e929f59d0bed8b0eb7586c439c9f9c83c88b3f57",
+      "size": 7566,
+      "status": "appended",
+      "title": "Flutter Android 性能修复：8 个大核的手机，Raster 居然只跑在 2 个核上？最近 Flutter"
+    },
+    "source/juejin-android/2026-11-30-77079571-代码越来越便宜，判断力越来越贵：AI时代.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "d82f1b8b2826d5a8",
+      "last_appended": "2026-11-30T05:25:19.137807+08:00",
+      "last_seen": "2026-11-30T05:25:19.137807+08:00",
+      "mtime": 1795983394.9413702,
+      "score": 10,
+      "sha256": "6f22296cb95865c4c6035cfd1bd73f80dcba97afde8f9e9d105019f32f114f0b",
+      "size": 25164,
+      "status": "appended",
+      "title": "代码越来越便宜，判断力越来越贵：AI 时代的 Android 架构与协程避坑指南AI 正在改变软件开发。 以前，一个程序"
+    },
+    "source/juejin-android/2026-11-30-77107905-FlutterA2UI1.0，原来的ge.md": {
+      "last_seen": "2026-11-30T05:25:19.137807+08:00",
+      "mtime": 1795983394.9409559,
+      "sha256": "2f8fee406adf953b3a909c76b5b5cd8d9c3527cda8d6d8f1159153e994ae1719",
+      "size": 11366,
+      "status": "skipped-low-score"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12627,24 +12670,24 @@
     }
   },
   "last_report": {
-    "appended": 5,
-    "considered": 5,
-    "cutoff": "2026-11-28T05:20:19.181335+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-11-29.md",
+    "appended": 3,
+    "considered": 4,
+    "cutoff": "2026-11-29T05:20:19.251845+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-11-30.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2670,
+    "scanned": 2675,
     "skipped": {
       "existing_link": 0,
-      "low_score": 0,
+      "low_score": 1,
       "max_files": 0,
       "old_unseen": 1441,
-      "path": 33,
-      "unchanged": 1191
+      "path": 34,
+      "unchanged": 1196
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-11-29T05:25:19.251845+08:00",
+  "last_run_at": "2026-11-30T05:25:19.137807+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
