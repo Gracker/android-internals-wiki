@@ -7046,6 +7046,54 @@
         "juejin-android"
       ],
       "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-11-30-77034742-FlutterAndroid性能修复：8.md",
+      "title": "[技术文章] Flutter Android 性能修复：8 个大核的手机，Raster 居然只跑在 2 个核上？最近 Flutter",
+      "summary": "> 发布时间: 2026-11-03T00:53:12.000Z > 原文链接: https://juejin.cn/post/7703474285394657318 2026-11-03 1,080 阅读5分钟 Flutter House 最近 Flutter 刚刚合并了 PR #195071，这个 Bug 挺搞笑的，因为 Android Engine 一套沿用上古的...",
+      "chapter": "ch16",
+      "processed_at": "2026-11-30T06:20:19.149863+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization 2.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "flutter",
+        "juejin.cn",
+        "bug",
+        "engine"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-11-29-evening-Hermes-v0235-研究材料/02-coverage.md",
+      "title": "[DeepResearch] Coverage gate",
+      "summary": "# Coverage gate | 项 | 要求 | 实际 | 过？ | |----|------|------|------| | 查询 | deep ≥20 | 主查询十余 + 多文件水合；源码 8 文件全文 | 实质过（水合优先） | | 水合 | ≥20 页 | release+spec+8 source+issue+2 HN+config | 过 | | lanes | ≥4 + source-code | changelog",
+      "chapter": "ch05",
+      "processed_at": "2026-11-30T06:20:19.149863+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-11-29-evening-Hermes-v0235-研究材料/03-contradictions.md",
+      "title": "[DeepResearch] Contradictions",
+      "summary": "# Contradictions 1. **日期**：body Release Date Nov 27 vs GitHub publishedAt Nov 28 03:20 UTC — 两者都保留，写「body 日期 / 发布时间」。 2. **第三方 changelog 站**扩写 OSC 细节：优先级低于 GitHub release body + 源码；正文以 GH+源码为准。 3. **idle compact 默认**：bod",
+      "chapter": "ch05",
+      "processed_at": "2026-11-30T06:20:19.149863+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part5-app/ch25-power-size/10-apk-r8-resource-optimization.md",
+      "route_confidence": 22,
+      "route_terms": [
+        "body",
+        "release",
+        "date",
+        "github",
+        "idle",
+        "bod"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
