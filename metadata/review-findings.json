@@ -16820,6 +16820,46 @@
       "summary": "Composition 销毁策略被描述为能阻止 Fragment 持有旧 View 树",
       "type": "fragment-view-reference-lifetime",
       "updated_at": "2026-11-29T10:16:19.070486+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/12-android17-frametimeline-composition-boundary.md",
+      "close_note": "已改写 GPU Deadline Missed 分类行，补充组合 ready 与 fence 分支依据及源码链接；抽取 android-17.0.0_r1 原分类方法编译执行，CPU 超期/GPU 已完成与 GPU 超期两种输入均返回 jank=32，无 GPU fence 的 CPU 超期返回 jank=16。仅为分支测试，无设备性能结论。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261129-103519-idle-audit-c720f524",
+      "created_at": "2026-11-29T10:41:08.245851+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261129-103519-idle-audit-c720f524",
+      "details": "原分类表把 CPU end 尚可、client target GPU fence 迟到写成该分类的必要条件。android-17.0.0_r1 FrameTimeline.cpp:1537-1548、1587-1600、1696-1707 先以 max(CPU end, GPU fence) 判断 ready，再按有无 GPU fence 选择分支，未单独要求 CPU end 在 deadline 内。抽取原函数编译测试确认 CPU end 超期、GPU fence 已完成也可得到 GPU Deadline Missed。",
+      "id": "finding-08b73b9e774c",
+      "log_path": "logs/audit/2026-11-29-20261129-103519-idle-audit-c720f524-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1537"
+      ],
+      "status": "verified",
+      "summary": "SF GPU Deadline Missed 分类不保证 CPU 按时完成",
+      "type": "classification-evidence-boundary",
+      "updated_at": "2026-11-29T10:43:38.460809+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/12-android17-frametimeline-composition-boundary.md",
+      "close_note": "已将 on_time_finish 改为当前分类 deadline/阈值下的 ready 判定，补充 legacy 容差与 Buffer Stuffing deadline 调整；抽取原方法测试确认原 Expected end 已超期仍可为 OnTimeFinish。保留直接比较 Actual end/Expected end 的排查入口。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261129-103519-idle-audit-c720f524",
+      "created_at": "2026-11-29T10:41:08.310925+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261129-103519-idle-audit-c720f524",
+      "details": "原字段表把 on_time_finish 解释为在预测 end 前 ready，未保留分类阈值与 Buffer Stuffing 调整 deadline 的边界。android-17.0.0_r1 FrameTimeline.cpp:737-741、780-794 会在 Buffer Stuffing 状态用上次 latch time 加一帧周期调整 deadline；1234-1235 将分类 ready 结果写成 on_time_finish。抽取原函数测试 actual end=35、原 expected end=20 仍可返回 OnTimeFinish，数据仅为分支测试输入。",
+      "id": "finding-b7dcb7a53d95",
+      "log_path": "logs/audit/2026-11-29-20261129-103519-idle-audit-c720f524-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#780"
+      ],
+      "status": "verified",
+      "summary": "on_time_finish 不能一律等同于原始 Expected end 内 ready",
+      "type": "deadline-semantics",
+      "updated_at": "2026-11-29T10:43:38.523830+08:00"
     }
   ],
   "schema_version": 1
