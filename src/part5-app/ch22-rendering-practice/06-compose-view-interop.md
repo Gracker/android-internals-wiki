@@ -1,7 +1,7 @@
 ---
 title: Compose First 与 View/Compose 互操作性能实战
 chapter: '22.6'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - compose
@@ -16,11 +16,11 @@ related_chapters:
 last_draft_polish_at: '2026-08-15T01:15:55+08:00'
 last_body_apply_at: '2026-11-29T09:18:04+08:00'
 last_source_verified_at: '2026-11-29'
-verification_scope_note: 互操作主体沿用 android-17.0.0_r1 与 Compose 1.12.0 基线；Compose 1.13.0 单列构建、重组跟踪、焦点与嵌套滚动速度修复边界。2026-11-29 复核官方嵌套滚动说明及 UI 1.12.0/1.13.0 的双向 fling 桥；未执行目标应用的编译、仪器化或性能测试。
-last_verified: '2026-11-24'
-last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only
+verification_scope_note: android-17.0.0_r1 与 Compose 1.12.0 的互操作、宿主上下文、池化、Fragment 引用清理及显示路径；Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界。仅完成源码与官方文档核验，未执行目标应用的编译、仪器化或性能测试。
+last_verified: '2026-11-29'
+last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only
 confidence: high
-last_review_finalize_at: '2026-11-24T08:16:52+08:00'
+last_review_finalize_at: '2026-11-29T10:16:19+08:00'
 sources:
 - type: reference
   path: 'Android developer documentation: Views in Compose / Compose in Views / Compose testing interoperability'
@@ -48,6 +48,10 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Display.java
+- type: official
+  path: https://developer.android.com/develop/ui/compose/phases
+- type: official
+  path: https://developer.android.com/develop/ui/compose/migrate/interoperability-apis/compose-in-views
 consolidated_from:
 - src/part5-app/ch22-rendering-practice/15-compose-first-view-migration-performance.md
 ---
@@ -116,7 +120,7 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 
 ### `AndroidView`：一个 Compose 布局节点代理一个 View 承载器
 
-先看第一个方向。Compose UI 1.12.0 的 `AndroidView` 会创建 `ViewFactoryHolder`，它的父类 `AndroidViewHolder` 是一个 `ViewGroup`；这个承载器（holder）同时挂着一个 Compose `LayoutNode`，也就是 Compose 布局树里的节点。一帧之内，两者按下面的顺序配合：
+先看第一个方向。Compose UI 1.12.0 的 `AndroidView` 会创建 `ViewFactoryHolder`，它的父类 `AndroidViewHolder` 是一个 `ViewGroup`；这个承载器（holder）同时挂着一个 Compose `LayoutNode`，也就是 Compose 布局树里的节点。两者通过以下路径连接测量、放置、绘制与交互：
 
 1. Compose 测量策略把自身的 `Constraints`（可用尺寸约束）与 View 的 `LayoutParams` 合成为 `MeasureSpec`；
 2. 承载器调用被包装 View 的 `measure()`；
@@ -125,7 +129,7 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 5. Compose 绘制修饰符经 `AndroidViewsHandler` 调用承载器的 `draw()`；
 6. 指针输入、嵌套滚动、无障碍语义、窗口避让信息和“滚入可见区域”请求经过各自的互操作桥。
 
-这一整套流程里，View 始终是 View：它没有被转成可组合函数，自己的测量、布局、绘制和事件模型都还在；被接管的只是外层调度，现在归 Compose `LayoutNode` 管。
+这些路径不代表每帧都完整执行一次 View 测量、布局与绘制；Compose 会跳过无需重复的阶段，具体取决于状态读集和失效范围，见 [Compose phases](https://developer.android.com/develop/ui/compose/phases)。View 仍保留自己的测量、布局、绘制和事件模型，没有被转成可组合函数；外层调度由 Compose `LayoutNode` 管理。
 
 <!-- gracker-diagram: a237-04-measure-spec -->
 ![Constraints 与 LayoutParams 如何得到 MeasureSpec](../../assets/diagrams/ch22/a237-04-measure-spec.png)
@@ -139,7 +143,7 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 
 ### `ComposeView`：一个 ViewGroup 承载一个 Compose 根
 
-再看 ComposeView 方向。`AbstractComposeView` 是 `ViewGroup`，内部只允许 Compose 创建的 `AndroidComposeView` 子节点；`ComposeView.setContent` 会保存内容函数，View 已经附着到窗口时 Composition 立即建立，尚未附着时通常等到首次附着再建立。创建 Composition 时，Compose 按以下顺序解析父级 `CompositionContext`：
+再看 ComposeView 方向。`AbstractComposeView` 是 `ViewGroup`，内部只允许 Compose 创建的 `AndroidComposeView` 子节点；`ComposeView.setContent` 会保存内容函数，View 已经附着到窗口时 Composition 立即建立，尚未附着时通常等到首次附着再建立。未显式传入 `ComposeViewContext` 时，Compose 按以下顺序解析父级 `CompositionContext`：
 
 1. 显式设置的父级 `CompositionContext`；
 2. View 树中可找到的 `CompositionContext`；
@@ -411,7 +415,7 @@ override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
 }
 ```
 
-该策略在 Fragment 的 View 生命周期进入 `ON_DESTROY` 时销毁 Composition，Fragment 实例即使仍然存活，也不会继续持有已经销毁的 View 树。换成自定义宿主或手工创建的窗口时，我们要额外确认 `ViewTreeLifecycleOwner` 与 `SavedStateRegistryOwner` 是否存在。
+该策略在 Fragment 的 View 生命周期进入 `ON_DESTROY` 时销毁 Composition，不会替 Fragment 清空 ViewBinding 或其他 View 引用。Fragment 的 View 销毁后，实例仍可能存活，因此应在 `onDestroyView()` 清除自己保存的旧 View 引用；[官方 ViewBinding 示例](https://developer.android.com/develop/ui/compose/migrate/interoperability-apis/compose-in-views) 也显式将 `_binding` 设为 `null`。换成自定义宿主或手工创建的窗口时，我们要额外确认 `ViewTreeLifecycleOwner` 与 `SavedStateRegistryOwner` 是否存在。
 
 
 ### RecyclerView 临时回收时的 Composition 处理
@@ -486,6 +490,8 @@ class ComposeItemHolder(
 
 
 该 API 还支持一种预热用法：先用一个已附着的 View 创建 `ComposeViewContext`，再为尚未附着的 `ComposeView` 调用 `createComposition(context)`，可用于 RecyclerView 预组合。`ComposeViewContext` 会延迟解析部分宿主值，附着要求因此要按契约写明的时点核对：参考 View 需要在使用该上下文的 `ComposeView.setContent` 前已附着；`createComposition(context)` 还会明确检查参考 View 的 `isAttachedToWindow`，且该 View 必须在上下文有效期间保持附着。
+
+显式调用 `createComposition(context)` 后，`CompositionContext`、`LifecycleOwner`、`SavedStateRegistryOwner` 和窗口信息由传入的 `ComposeViewContext` 提供，并覆盖先前 `setParentCompositionContext` 的设置。因此预热时要核对参考 View 的宿主与生命周期，不能只检查尚未附着的 `ComposeView`。
 
 若预创建的 `ComposeView` 始终没有附着，调用方必须执行 `disposeComposition()`。这条预热路径的取消与销毁都要自行管理；所有 `ComposeView` 都会自动预取的保证，在这里并不存在。
 
@@ -918,7 +924,8 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平�
 - [`ViewCompositionStrategy` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/ViewCompositionStrategy)
 - [`ComposeViewContext` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/ComposeViewContext)
 - [`PausableComposition` API](https://developer.android.com/reference/kotlin/androidx/compose/runtime/PausableComposition)
-- [Compose phases](https://developer.android.com/develop/ui/compose/performance/phases)
+- [Compose phases](https://developer.android.com/develop/ui/compose/phases)
+- [Compose performance phases](https://developer.android.com/develop/ui/compose/performance/phases)
 - [Compose performance tracing](https://developer.android.com/develop/ui/compose/tooling/tracing)
 - [Define custom trace events](https://developer.android.com/topic/performance/tracing/custom-events)
 - [Compose testing interoperability](https://developer.android.com/develop/ui/compose/testing/interoperability)
