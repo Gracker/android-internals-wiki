@@ -4,8 +4,8 @@ chapter: '4.8'
 section: '4.8'
 status: finalized
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-13'
-last_verified_against: AOSP android-17.0.0_r1 system/memory/mmd + system/memory/lmkd + frameworks/base ZramMaintenance/CachedAppOptimizer/OomAdjuster；Android common kernel android17-6.18-2026-06_r6 zram；Android MMD/LMKD docs；Linux zram docs；Perfetto memory docs；ApplicationExitInfo/ActivityManager API reference；Android 16 KB page size docs；arXiv 2502.12826
+last_verified: '2026-11-30'
+last_verified_against: AOSP android-17.0.0_r1 system/memory/mmd + system/memory/lmkd + frameworks/base ZramMaintenance/CachedAppOptimizer/OomAdjuster/ComponentCallbacks2；Android common kernel android17-6.18-2026-06_r6 zram；Android MMD/LMKD docs；Linux zram docs；Perfetto memory docs；ApplicationExitInfo/ActivityManager/ComponentCallbacks2 API reference；Android 16 KB page size docs；arXiv 2502.12826
 confidence: medium-high
 sources:
 - type: aosp
@@ -29,6 +29,9 @@ sources:
 - type: aosp
   tag: android-17.0.0_r1
   path: frameworks/base/services/core/java/com/android/server/am/psc/OomAdjuster.java
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/base/core/java/android/content/ComponentCallbacks2.java
 - type: kernel
   tag: android17-6.18-2026-06_r6
   path: drivers/block/zram/zram_drv.c
@@ -52,6 +55,8 @@ sources:
   path: https://developer.android.com/reference/android/app/ApplicationExitInfo
 - type: official
   path: https://developer.android.com/reference/android/app/ActivityManager
+- type: official
+  path: https://developer.android.com/reference/android/content/ComponentCallbacks2
 - type: official
   path: https://developer.android.com/topic/performance/vitals/lmk
 - type: official
@@ -79,9 +84,9 @@ related_chapters:
 last_deep_review_at: '2026-08-26T12:39:47+08:00'
 last_review_finalize_at: '2026-08-26T16:05:14+08:00'
 last_body_apply_at: '2026-08-26T09:55:08+08:00'
-last_idle_audit_at: '2026-10-13T22:45:35+08:00'
-last_source_verified_at: '2026-10-13T22:45:35+08:00'
-verification_scope_note: 核验 Android 17 固定标签下的 LMKD 选进程、MMD 维护与按进程预取、ZRAM 统计，并复核退出原因 API、页大小和 Ariadne 实验边界；未进行设备性能实验。
+last_idle_audit_at: '2026-11-30T18:38:19+08:00'
+last_source_verified_at: '2026-11-30T18:38:19+08:00'
+verification_scope_note: 复核 Android 17 固定标签下的 LMKD 选进程、MMD 维护与按进程预取、ZRAM 统计，以及退出原因 API 和 Ariadne 实验边界；补核 ComponentCallbacks2 压力级别自 API 34 停派发、API 35 废弃的范围；未进行设备性能实验。
 ---
 
 # ZRAM 压缩交换与应用重启延迟
@@ -546,7 +551,9 @@ ZRAM 压缩器和 MMD 写回都由系统侧控制，应用没有直接选择的�
 - 多进程拆分前评估总 PSS、匿名页、Binder 成本和各进程重建成本。
 - 线上同时记录 PID、启动类型、后台时长、设备内存档位、页大小和最近退出原因。
 
-使用 `onTrimMemory()` 时也要考虑版本差异。缓存进程可能被冻结，内存压力到来时这个回调未必每次都能收到并及时处理。所以应用的内存预算要在常态运行中就成立，内存整理回调只算补充手段。
+Android 14（API 34）起，系统不再派发 `TRIM_MEMORY_RUNNING_*` 三个级别，以及 `TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE`；这五个常量在 Android 15（API 35）中废弃。`TRIM_MEMORY_UI_HIDDEN` 与 `TRIM_MEMORY_BACKGROUND` 仍用于通知 UI 隐藏和进程进入后台 LRU 的状态变化。使用 `onTrimMemory()` 时要区分这些级别，避免等待当前版本已不再派发的压力通知。[来源: `ComponentCallbacks2` API reference；AOSP `android-17.0.0_r1` `core/java/android/content/ComponentCallbacks2.java`]
+
+缓存进程还可能被冻结，不能依赖内存压力出现后再通过回调及时清理。应用的内存预算要在常态运行中就成立，回调中的内存整理只算补充手段。
 
 ## 系统调优检查表
 
@@ -579,6 +586,7 @@ Android 17 的 ZRAM 已经从单一的压缩交换设备，扩展为由 MMD、`s
 - Perfetto 内存分析：<https://perfetto.dev/docs/case-studies/memory>
 - Perfetto 内存计数器：<https://perfetto.dev/docs/data-sources/memory-counters>
 - `ApplicationExitInfo`：<https://developer.android.com/reference/android/app/ApplicationExitInfo>
+- `ComponentCallbacks2`（内存整理级别与版本边界）：<https://developer.android.com/reference/android/content/ComponentCallbacks2>
 - Ariadne / HPCA 2025 extended version：<https://arxiv.org/abs/2502.12826>
 - AOSP `android-17.0.0_r1`：
   - `system/memory/mmd/src/mmd_setup.rs`
