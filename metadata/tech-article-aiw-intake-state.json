@@ -8781,6 +8781,126 @@
       "size": 11366,
       "status": "skipped-low-score"
     },
+    "source/juejin-android/2026-12-01-76756264-三星安卓系统BUG排查记录：云闪付、铁路.md": {
+      "chapter": "待分类",
+      "entry_id": "a78432cf966b2410",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.018939,
+      "score": 24,
+      "sha256": "4d30c875ec5cbbdb7792fd3fe8f8744e491a3ca3cb1ec7dd9901167ad060bfc4",
+      "size": 33470,
+      "status": "appended",
+      "title": "三星安卓系统BUG排查记录：云闪付、铁路12306、个人所得税、中国移动等App，长期闪退的根本原因分析这次我在三星On"
+    },
+    "source/juejin-android/2026-12-01-76782605-我常用的 5 个 Kotlin 优化小技.md": {
+      "chapter": "待分类",
+      "entry_id": "e486a9114840ef73",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.0205805,
+      "score": 13,
+      "sha256": "6bf2296ca0138b416214f3a3de8520a17f957d7f40abe3a0775170e4b113a3c2",
+      "size": 10837,
+      "status": "appended",
+      "title": "我常用的 5 个 Kotlin 优化小技巧今天我先来分享一下最近几年常用的一些 Kotlin 代码优化小技巧，与君共享。"
+    },
+    "source/juejin-android/2026-12-01-76800243-曾经安卓开发人手一个的 EventBus.md": {
+      "chapter": "待分类",
+      "entry_id": "2bf006a1265ef834",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.0203211,
+      "score": 9,
+      "sha256": "f05c9f2d448b6a284450c49ee2af1d5efd210a2ebf5590848d4b8a4abcc00ec1",
+      "size": 9328,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？EventBus 的崛起，是因为它解决了当年安卓组件通信"
+    },
+    "source/juejin-android/2026-12-01-76809960-日常修改，3秒生效：腾讯音乐 Andro.md": {
+      "chapter": "待分类",
+      "entry_id": "91c7e7c5fbe8ec43",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.0193605,
+      "score": 19,
+      "sha256": "47dcef93c4e9b8357eef744637a06caa93743382d55613cad554e7bba7f2a837",
+      "size": 33789,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件"
+    },
+    "source/juejin-android/2026-12-01-76826281-AI时代下，Android的边界正在消失.md": {
+      "chapter": "待分类",
+      "entry_id": "f2d09212dfca82bf",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.020042,
+      "score": 16,
+      "sha256": "afdd3f4a62c17b9c1399e5552c70d0c2034daf906151ecc2196b4375af471388",
+      "size": 20509,
+      "status": "appended",
+      "title": "AI时代下，Android的边界正在消失写在前面 好久没发文章了，难得有空闲时间，那就坐下来好好和各位小伙伴聊聊天，聊聊"
+    },
+    "source/juejin-android/2026-12-01-76845736-Kotlin 2026：裁员、AI、Ru.md": {
+      "chapter": "待分类",
+      "entry_id": "eef452cdee50e4a1",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.0208015,
+      "score": 8,
+      "sha256": "e2c33335f3a1ecf99a907d2258f7fa9a47ab70b23697546ec665713c01d1796d",
+      "size": 7853,
+      "status": "appended",
+      "title": "Kotlin 2026：裁员、AI、Rust——黄金时代结束了吗？Jake Wharton 为你解答 > **前言：**"
+    },
+    "source/juejin-android/2026-12-01-76933584-AI 时代，我们都将成为通才型开发者：只.md": {
+      "chapter": "待分类",
+      "entry_id": "ed283f609541f526",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.0210745,
+      "score": 13,
+      "sha256": "4285b488050073aacc8ca368c375d8fa7d27a7ec2de7ce1e194f0010b89e2379",
+      "size": 8022,
+      "status": "appended",
+      "title": "AI 时代，我们都将成为通才型开发者：只懂 Android，已经不够了AI 时代，我们都将成为通才 大家好，今天分享的主"
+    },
+    "source/juejin-android/2026-12-01-76940645-Android 以后可能不会再有横竖屏适.md": {
+      "chapter": "待分类",
+      "entry_id": "f523a397091dd5ec",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.0195713,
+      "score": 15,
+      "sha256": "d34aa65c42cbbbe98efa31687007e1eadf52ac6049a16426f6d4c3922f29be2a",
+      "size": 15508,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了各位 Android 爱好者们，大家好。 多年来，几乎所有的 Android"
+    },
+    "source/juejin-android/2026-12-01-77005929-不想开会员，我写了一个记账 App.md": {
+      "chapter": "待分类",
+      "entry_id": "fbad588cab8dfde6",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.019833,
+      "score": 7,
+      "sha256": "170f81862191911fda39d6ec18fd7848e0c60b5cf093d11dabf4e68f8a351c6a",
+      "size": 11691,
+      "status": "appended",
+      "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
+    },
+    "source/juejin-android/2026-12-01-77086493-同一个 App，五种手机五种死法：202.md": {
+      "chapter": "待分类",
+      "entry_id": "bd3e136494bf521c",
+      "last_appended": "2026-12-01T05:25:19.363545+08:00",
+      "last_seen": "2026-12-01T05:25:19.363545+08:00",
+      "mtime": 1796069794.0191715,
+      "score": 22,
+      "sha256": "5af7f62f92984a47e706877333bbc6b27628cd6d555f24999ee36d92c2b9772d",
+      "size": 52265,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12670,24 +12790,24 @@
     }
   },
   "last_report": {
-    "appended": 3,
-    "considered": 4,
-    "cutoff": "2026-11-29T05:20:19.251845+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-11-30.md",
+    "appended": 10,
+    "considered": 10,
+    "cutoff": "2026-11-30T05:20:19.137807+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-01.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2675,
+    "scanned": 2685,
     "skipped": {
       "existing_link": 0,
-      "low_score": 1,
+      "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1196
+      "unchanged": 1200
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-11-30T05:25:19.137807+08:00",
+  "last_run_at": "2026-12-01T05:25:19.363545+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
