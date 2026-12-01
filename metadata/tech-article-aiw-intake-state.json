@@ -8901,6 +8901,66 @@
       "status": "appended",
       "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
     },
+    "source/juejin-android/2026-12-02-76782605-我常用的5个Kotlin优化小技巧.md": {
+      "chapter": "待分类",
+      "entry_id": "230e7ce4111ef728",
+      "last_appended": "2026-12-02T05:25:19.326057+08:00",
+      "last_seen": "2026-12-02T05:25:19.326057+08:00",
+      "mtime": 1796156051.8224778,
+      "score": 13,
+      "sha256": "7716f5b94099a0402c78c8e9fedda28ce937b03a8bad4aa7437d77ee9ca7ebf1",
+      "size": 10868,
+      "status": "appended",
+      "title": "我常用的 5 个 Kotlin 优化小技巧今天我先来分享一下最近几年常用的一些 Kotlin 代码优化小技巧，与君共享。"
+    },
+    "source/juejin-android/2026-12-02-76800243-曾经安卓开发人手一个的EventBus为.md": {
+      "chapter": "待分类",
+      "entry_id": "366be820b81c7104",
+      "last_appended": "2026-12-02T05:25:19.326057+08:00",
+      "last_seen": "2026-12-02T05:25:19.326057+08:00",
+      "mtime": 1796156051.8216193,
+      "score": 9,
+      "sha256": "5ff28dcdf528491722a3cf178f93fa9be434c15553a49f45f559a1b3f712bdb9",
+      "size": 9372,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？EventBus 的崛起，是因为它解决了当年安卓组件通信"
+    },
+    "source/juejin-android/2026-12-02-76826281-AI时代下Android的边界正在消失.md": {
+      "chapter": "待分类",
+      "entry_id": "ee59c5a0b769bd89",
+      "last_appended": "2026-12-02T05:25:19.326057+08:00",
+      "last_seen": "2026-12-02T05:25:19.326057+08:00",
+      "mtime": 1796156051.8228495,
+      "score": 16,
+      "sha256": "ebf3debd4b638367786574be3fc72652f580e31f7efb2930e3e33ad9edf81797",
+      "size": 20506,
+      "status": "appended",
+      "title": "AI时代下，Android的边界正在消失写在前面 好久没发文章了，难得有空闲时间，那就坐下来好好和各位小伙伴聊聊天，聊聊"
+    },
+    "source/juejin-android/2026-12-02-76845736-Kotlin2026裁员AIRust黄金.md": {
+      "chapter": "待分类",
+      "entry_id": "49ef761ee88adef8",
+      "last_appended": "2026-12-02T05:25:19.326057+08:00",
+      "last_seen": "2026-12-02T05:25:19.326057+08:00",
+      "mtime": 1796156051.8237865,
+      "score": 8,
+      "sha256": "05a36fc76d75c5743b8109c4d19891ecc8dc7c586983f886e4518ffc47191194",
+      "size": 7853,
+      "status": "appended",
+      "title": "Kotlin 2026：裁员、AI、Rust——黄金时代结束了吗？Jake Wharton 为你解答 > **前言：**"
+    },
+    "source/juejin-android/2026-12-02-76933584-AI时代我们都将成为通才型开发者.md": {
+      "chapter": "待分类",
+      "entry_id": "7e4f96e58f3baefa",
+      "last_appended": "2026-12-02T05:25:19.326057+08:00",
+      "last_seen": "2026-12-02T05:25:19.326057+08:00",
+      "mtime": 1796156051.8234103,
+      "score": 13,
+      "sha256": "c63a7bf5ab93eaa1da4a8a84192ff9cc49c51acb1b41df04e3ba2594c3c42fcd",
+      "size": 8003,
+      "status": "appended",
+      "title": "AI 时代，我们都将成为通才型开发者：只懂 Android，已经不够了AI 时代，我们都将成为通才 大家好，今天分享的主"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12790,24 +12850,24 @@
     }
   },
   "last_report": {
-    "appended": 10,
-    "considered": 10,
-    "cutoff": "2026-11-30T05:20:19.137807+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-01.md",
+    "appended": 5,
+    "considered": 5,
+    "cutoff": "2026-12-01T05:20:19.363545+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-02.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2685,
+    "scanned": 2690,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1200
+      "unchanged": 1210
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-01T05:25:19.363545+08:00",
+  "last_run_at": "2026-12-02T05:25:19.326057+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
