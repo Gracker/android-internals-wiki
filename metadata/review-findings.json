@@ -16944,6 +16944,86 @@
       "summary": "last source verification 2026-08-29 older than 90 days",
       "type": "stale-source-verification",
       "updated_at": "2026-12-02T09:43:46.415333+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "已按 r1 MemoryLimiter.java L296-305,L574-607,L898-908,L1052-1068 与 native L461-492,L841-850 修复 FGS 分类、cached 交换空间条件和 enabled/monitoring 区别；保留单进程与固定 r1 边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261202-100519-02e0a0b1",
+      "created_at": "2026-12-02T10:10:09.260641+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261202-100519-02e0a0b1",
+      "details": "visible 被泛化为用户可感知，未说明前台服务映射到 not-visible；cached 的 swap.max=max 和常规交换空间写入未保留 memoryLimiterSwap 条件，native 未监控时也不会实际施加限制。",
+      "id": "AIW-23-5-LIMITER-FLAGS-STATE",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#574"
+      ],
+      "status": "fixed",
+      "summary": "MemoryLimiter 状态分类与原生监控开关边界未交代完整",
+      "type": "version-boundary",
+      "updated_at": "2026-12-02T10:15:11.528139+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "已按 WebView API getWebViewRenderProcess、WebViewClient.onRenderProcessGone 与 Termination Handling 警告补齐 API 26/29、创建线程、null、逐实例返回 true、移除/清引用/destroy/重建要求；未声称设备实测。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261202-100519-02e0a0b1",
+      "created_at": "2026-12-02T10:10:09.326019+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261202-100519-02e0a0b1",
+      "details": "正文说明沙箱隔离和渲染句柄，但未保留 UI 创建线程、单进程返回 null 和每个共享 renderer 的 WebView 均须处理 onRenderProcessGone 的边界；未处理会连带终止宿主。",
+      "id": "AIW-23-5-WEBVIEW-RENDERER-RECOVERY",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/webkit/WebViewRenderProcess#terminate()"
+      ],
+      "status": "fixed",
+      "summary": "WebView 崩溃隔离缺少逐实例恢复条件",
+      "type": "lifecycle-warning",
+      "updated_at": "2026-12-02T10:15:11.594044+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "已按官方 TransactionTooLargeException L43-69 和 r1 类注释保留请求/响应两种失败可能，并给出按任务 ID 查询结果、去重与幂等重试；未将异常误判为服务未执行。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261202-100519-02e0a0b1",
+      "created_at": "2026-12-02T10:10:09.390550+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261202-100519-02e0a0b1",
+      "details": "TransactionTooLargeException 可由请求或响应失败触发。任务进程方案虽提到幂等重试，但未解释异常无法区分请求未到达与结果回传失败，容易导致重复导入或写入。",
+      "id": "AIW-23-5-BINDER-PARTIAL-FAILURE",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/TransactionTooLargeException"
+      ],
+      "status": "fixed",
+      "summary": "Binder 大事务异常不能证明服务端未执行",
+      "type": "failure-semantics",
+      "updated_at": "2026-12-02T10:15:11.662206+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "已按 manifest 文档 L108-123,L167-181 补齐 sharedUserId API 29 废弃、不能直接迁移、sharedUserMaxSdkVersion API 33 引入及 Android 13+ 仅新安装生效的边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261202-100519-02e0a0b1",
+      "created_at": "2026-12-02T10:10:09.455828+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261202-100519-02e0a0b1",
+      "details": "largeHeap 段落把 shared UID 共用进程作为条件说明，未标明 sharedUserId 已废弃、既有应用不能直接删属性迁移及新安装的 sharedUserMaxSdkVersion 建议。",
+      "id": "AIW-23-5-SHARED-UID-LIFECYCLE",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/guide/topics/manifest/manifest-element#uid"
+      ],
+      "status": "fixed",
+      "summary": "共享 UID 规则缺少 API 29 废弃与迁移限制",
+      "type": "deprecated-api-boundary",
+      "updated_at": "2026-12-02T10:15:11.729845+08:00"
     }
   ],
   "schema_version": 1
