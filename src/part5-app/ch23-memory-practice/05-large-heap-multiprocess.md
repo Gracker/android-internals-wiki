@@ -2,10 +2,12 @@
 title: 大内存与多进程策略
 chapter: '23.5'
 section: '23.5'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-08-29'
-last_source_verified_at: '2026-08-29'
+last_verified: '2026-12-02'
+last_source_verified_at: '2026-12-02'
+last_rework_at: '2026-12-02T09:38:48+08:00'
+verification_scope_note: 官方文档与 android-17.0.0_r1 源码复核；Play 内存指标覆盖 Android 13 及以上，平台实现仍固定于 Android 17 r1；未进行设备实测。
 last_verified_against: Android 17 / API 37 官方 App memory limits、source.android Memory Limiter、Manage memory、ComponentCallbacks2、Binder、WebView 与 Google Play 64 位文档；AOSP android-17.0.0_r1 ActivityThread、ActivityManager、ComponentCallbacks2、TransactionTooLargeException、MemoryLimiter、ActivityManagerShellCommand、ActivityManagerService、ART thread.cc；Google Play 2027-02 技术质量门槛文档（17492799）与 2026-08-26 Android Developers Blog
 last_review_finalize_at: '2026-08-29T08:14:48+08:00'
 confidence: high
@@ -239,11 +241,13 @@ adb shell su 0 cat "/proc/${editor_pid}/smaps_rollup"
 
 ### 把 Play 技术质量线纳入发布预算
 
-Google Play 在 2026-08-26 公告的新技术质量要求把内存使用纳入 Android vitals 核心指标：从 2027 年 2 月起，面向手机和平板发布的应用和游戏需要满足各自的内存 bad behavior thresholds；Play 使用最近 28 天的聚合数据，并用 90th percentile（P90）与阈值比较。这个门槛是发布与质量信号，既动不了本文的 Android 17 / `android-17.0.0_r1` 平台源码基线，也替代不了本机压力测试。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-10-25。）
+Google Play 在 2026-08-26 公告的新技术质量要求把内存使用纳入 Android vitals 核心指标：从 2027 年 2 月起，面向手机和平板发布的应用和游戏需要满足各自的内存 bad behavior thresholds；Play 使用最近 28 天的聚合数据，并用 90th percentile（P90）与阈值比较。这个门槛是发布与质量信号，既动不了本文的 Android 17 / `android-17.0.0_r1` 平台源码基线，也替代不了本机压力测试。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
-Play 的“Memory usage”指标是 Anonymous RSS + Swap：Anon RSS 包括 Java/Kotlin 堆、原生分配和匿名映射等在没有 swap 时换不到落盘文件的应用私有数据；Swap 包括压缩或换入 zRAM 的内存。这个指标和 ART `memoryClass`、PSS 以及 Android 17 `MemoryLimiter` 源码中的 `AnonSwap` 退出描述不是一回事。另一个单独指标是 Bitmap memory usage，用来发现后台或缓存状态下长期保留大图的问题。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-10-25。）
+Play 的评估覆盖有可用数据的全部应用版本，两个内存指标的数据覆盖 Android 13 及以上的手机和平板。发布检查应按应用版本、Android 版本、进程状态和 RAM 档分别筛选，不能只查看 Android 17。P90 描述内存采样值的分布，不代表 90% 的用户或会话达标。 （[Google Play 技术质量要求：Memory requirements](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
-Play Help Center 17492799 给出的 Apps 类 Anonymous RSS + Swap P90 阈值如下；每个 RAM 档包含下限，Total Memory 可能低于设备宣传的物理 RAM。（[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-10-25。）
+Play 的“Memory usage”指标是 Anonymous RSS + Swap：Anon RSS 包括 Java/Kotlin 堆、原生分配和匿名映射等在没有 swap 时换不到落盘文件的应用私有数据；Swap 包括压缩或换入 zRAM 的内存。这个指标和 ART `memoryClass`、PSS 以及 Android 17 `MemoryLimiter` 源码中的 `AnonSwap` 退出描述不是一回事。另一个单独指标是 Bitmap memory usage，用来发现后台或缓存状态下长期保留大图的问题。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
+
+Play Help Center 17492799 给出的 Apps 类 Anonymous RSS + Swap P90 阈值如下；每个 RAM 档包含下限，Total Memory 可能低于设备宣传的物理 RAM。（[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
 | Total Memory 档 | Foreground | User-perceived services | Background | Cached |
 | --- | --- | --- | --- | --- |
@@ -255,9 +259,9 @@ Play Help Center 17492799 给出的 Apps 类 Anonymous RSS + Swap P90 阈值如�
 | 14336–18432 MB | 4.25 GB | 2 GB | 2 GB | - |
 | Above 18432 MB | - | - | - | - |
 
-Bitmap memory usage 的 P90 阈值只在非前台状态给出：user-perceived services 与 background 为大于 200 MB，cached 为大于 400 MB。前台短时占用 Bitmap 是可以的，但进入后台或缓存状态后仍长时间保留大图，通常说明 `onTrimMemory()`、页面销毁或图片缓存策略没有把可重建资源释放出去。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-10-25。）
+Bitmap memory usage 的 P90 阈值只在非前台状态给出：user-perceived services 与 background 为大于 200 MB，cached 为大于 400 MB。前台短时占用 Bitmap 是可以的，但进入后台或缓存状态后仍长时间保留大图，通常说明 `onTrimMemory()`、页面销毁或图片缓存策略没有把可重建资源释放出去。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
-预算表之外，还要区分三类观察入口。Play Console / Developer Reporting API 看到的是按用户设备聚合的长期 P90 和 RAM 档；`dumpsys meminfo`、Perfetto、堆转储与 `/proc` 采样看到的是当前复现场景；Android 17 `MemoryLimiter` 则是在单台设备上按可见性和 cgroup 限制处理“此刻”的异常占用。三组数字回答的是不同问题：Play 阈值没法直接当某台设备的 `am memory-limiter manual` 参数用，本地 PSS 低于某个表格值，也跳不过 Play Console 的分桶检查。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-10-25。）
+预算表之外，还要区分三类观察入口。Play Console / Developer Reporting API 看到的是按用户设备聚合的长期 P90 和 RAM 档；`dumpsys meminfo`、Perfetto、堆转储与 `/proc` 采样看到的是当前复现场景；Android 17 `MemoryLimiter` 则是在单台设备上按可见性和 cgroup 限制处理“此刻”的异常占用。三组数字回答的是不同问题：Play 阈值没法直接当某台设备的 `am memory-limiter manual` 参数用，本地 PSS 低于某个表格值，也跳不过 Play Console 的分桶检查。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
 <!-- gracker-diagram: a257-07-metric-boundaries -->
 ![三种内存观察入口](../../assets/diagrams/ch23/a257-07-metric-boundaries.png)
@@ -311,7 +315,9 @@ override fun onTrimMemory(level: Int) {
 
 ### Android 17 应用内存限制
 
-应用内存限制属于 Android 17 对所有应用生效的行为变更，不按 `targetSdkVersion` 区分，但只在部分设备启用。AOSP r1 的实现要求功能标志开启，设备提供 `/vendor/etc/memory-limiter-config.xml`，并且配置中至少有一组限制与 `/proc/meminfo` 的设备总内存 `MemTotal` 匹配。配置分别定义 `visible`（用户仍可感知）和 `not-visible`（用户不可见）进程的限制；同一进程可能在前台低于限制，进入后台后因限制降低而超限。 这里的 `/vendor` 路径只描述固定的 r1 源码；[现行 AOSP 文档](https://source.android.com/docs/core/perf/memory-limiter)已使用 `/system/etc/memory-limiter-config.xml`，并列出 cached 状态的处理方式。部署和排障须核对目标构建，不能把当前文档路径回填为 r1 实现。
+应用内存限制属于 Android 17 对所有应用生效的行为变更，不按 `targetSdkVersion` 区分，但只在部分设备启用。AOSP r1 的实现要求功能标志开启，设备提供 `/vendor/etc/memory-limiter-config.xml`，并且配置中至少有一组限制与 `/proc/meminfo` 的设备总内存 `MemTotal` 匹配。配置分别定义 `visible`（用户仍可感知）和 `not-visible`（用户不可见）进程的限制；同一进程可能在前台低于限制，进入后台后因限制降低而超限。这里的 `/vendor` 路径只描述固定的 r1 源码；[现行 AOSP 文档](https://source.android.com/docs/core/perf/memory-limiter)已使用 `/system/etc/memory-limiter-config.xml`，并列出 cached 状态的处理方式。部署和排障须核对目标构建，不能把当前文档路径回填为 r1 实现。
+
+cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个 `PROCESS_STATE_CACHED_*` 状态映射为 `Limits(LIMIT_IS_IGNORED, LIMIT_IS_DISABLED)`；原生层跳过 `memory.high` 的更新，并把 `memory.swap.max` 写成 `max`。进入 cached 时，不能假定两个值都会重新套用 `not-visible` 配置。复现状态切换问题时，应在有权限的测试设备记录切换前后的 cgroup 值。对应代码见 [`MemoryLimiter.java` 第 574–607 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#574) 和[原生层第 461–492 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#461)。
 
 这套限制独立于 ART `memoryClass`、`largeHeap` 和 lmkd。原生层 `MemoryLimiter` 用 cgroup 约束单个进程：它监听 `memory.events` 中 `memory.high` 计数的变化，把交换区上限写入 `memory.swap.max`，再用这个统计量判断是否超过 `AnonSwap` 限制：
 
