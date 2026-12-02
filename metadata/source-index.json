@@ -7118,6 +7118,16 @@
         ],
         "updated_at": "2026-11-30T07:16:56+08:00"
       }
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-03-76704042-Android图形系统全景.md",
+      "title": "[技术文章] Android 图形系统全景Android 图形系统横跨应用、系统服务和硬件。本文从 View.draw 到屏幕像素，梳",
+      "summary": "> 发布时间: 2026-08-06T01:35:45.000Z > 原文链接: https://juejin.cn/post/7670404221932306474 2026-08-06 670 阅读11分钟 Android 图形系统横跨应用、系统服务和硬件，组件多、术语杂。本文从应用到硬件梳理一遍：六层分层、层间如何协作、典型场景如何接入，只讲整体，不深入实现细节。...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-03T06:20:18.928044+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
