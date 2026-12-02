@@ -2,18 +2,20 @@
 title: 大内存与多进程策略
 chapter: '23.5'
 section: '23.5'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-12-02'
 last_source_verified_at: '2026-12-02'
 last_rework_at: '2026-12-02T09:38:48+08:00'
 verification_scope_note: 官方文档与 android-17.0.0_r1 源码复核；Play 内存指标覆盖 Android 13 及以上，平台实现仍固定于 Android 17 r1；未进行设备实测。
-last_verified_against: Android 17 / API 37 官方 App memory limits、source.android Memory Limiter、Manage memory、ComponentCallbacks2、Binder、WebView 与 Google Play 64 位文档；AOSP android-17.0.0_r1 ActivityThread、ActivityManager、ComponentCallbacks2、TransactionTooLargeException、MemoryLimiter、ActivityManagerShellCommand、ActivityManagerService、ART thread.cc；Google Play 2027-02 技术质量门槛文档（17492799）与 2026-08-26 Android Developers Blog
-last_review_finalize_at: '2026-08-29T08:14:48+08:00'
+last_verified_against: Android 17 / API 37 官方 App memory limits、source.android Memory Limiter、Manage memory、ComponentCallbacks2、Binder、WebView 与 Google Play 64 位文档；AOSP android-17.0.0_r1 ActivityThread、ActivityManager、ComponentCallbacks2、TransactionTooLargeException、MemoryLimiter、ActivityManagerShellCommand、ActivityManagerService、ART thread.cc；Google Play 2027-02 技术质量门槛文档（17492799）与 2026-08-26 Android Developers Blog；Manifest sharedUserId、WebViewClient.onRenderProcessGone、WebViewRenderProcess 警告；android17-6.18-2026-06_r6 cgroup-v2.rst
+last_review_finalize_at: '2026-12-02T10:17:45+08:00'
 confidence: high
 sources:
 - type: official
   path: https://developer.android.com/guide/topics/manifest/application-element#largeHeap
+- type: official
+  path: https://developer.android.com/guide/topics/manifest/manifest-element#uid
 - type: official
   path: https://developer.android.com/reference/android/app/ActivityManager#getMemoryClass()
 - type: official
@@ -30,6 +32,12 @@ sources:
   path: https://developer.android.com/reference/android/os/TransactionTooLargeException
 - type: official
   path: https://developer.android.com/reference/android/webkit/WebView#getWebViewRenderProcess()
+- type: official
+  path: https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail)
+- type: official
+  path: https://developer.android.com/reference/android/webkit/WebViewRenderProcess#terminate()
+- type: official
+  path: https://developer.android.com/develop/ui/views/layout/webapps/managing-webview
 - type: official
   path: https://developer.android.com/guide/components/activities/process-lifecycle
 - type: aosp
@@ -58,6 +66,8 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/TransactionTooLargeException.java
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst
 - type: blog
   path: '[结构参考: Clippings/Android 性能优化 - 虚拟内存优化（上）：线程+多进程优化.md]'
 - type: blog
@@ -103,11 +113,13 @@ consolidated_from:
 
 选择方案之前，我们先按失败类型定位。Java 堆 OOM（内存不足异常） 可参阅 [23.1 Java Heap、GC 与 Compose 内存分配](01-java-heap-gc-compose-allocation.md)；进程被低内存终止，可参阅 [4.3 系统内存压力与 lmkd](../../part1-fundamentals/ch04-memory/03-lmkd-freezer-memory-pressure.md)，lmkd 是 Android 根据系统内存压力终止低优先级进程的守护进程。`pthread_create`、`mmap` 或动态链接器报错时，要检查线程数、映射布局、ABI 及资源限制——ABI 规定指令集、调用约定和二进制布局。WebView、图形内存或原生内存在增长，则要定位实际分配者。
 
-还有一类限制容易被忽略：Android 17 在部分设备上启用了按设备总 RAM 制定的应用内存限制，用来约束极端泄漏和异常占用。它对所有运行在 Android 17 上的应用生效，与 `targetSdkVersion` 无关；某台设备有没有启用、当前限制是多少，都要现场查询，`largeHeap` 和拆进程都绕不开它。怎么识别和归因这类退出，见“Android 17 应用内存限制”一节。
+还有一类限制容易被忽略：Android 17 在部分设备上启用了按设备总 RAM 制定的应用内存限制，用来约束极端泄漏和异常占用。这项行为变更与 `targetSdkVersion` 无关；某台设备有没有启用、当前限制是多少，都要现场查询。`largeHeap` 不会抬高这项限制，拆出的进程也仍受各自的设备策略约束。怎么识别和归因这类退出，见“Android 17 应用内存限制”一节。
 
 ## `largeHeap` 的使用场景与代价
 
 `android:largeHeap="true"` 写在 `<application>` 元素上。官方文档为它划了三条规则：设置作用于该应用创建的所有进程；同一进程以第一个载入应用的设置为准；共享 UID 且共用进程的多个应用必须保持设置一致。另外，设备给出的大堆内存等级（`large memory class`，大堆模式下建议的 Java 堆容量，单位 MB）可能与普通内存等级相同，开了这个属性未必多出固定容量。
+
+共享 UID 这条规则用于理解既有应用。[`android:sharedUserId`](https://developer.android.com/guide/topics/manifest/manifest-element#uid) 自 API 29 起废弃，新设计应通过 Service 或 ContentProvider 通信。已有应用不能直接移除该属性来完成迁移；官方建议设置 `android:sharedUserMaxSdkVersion="32"`。后者从 API 33 起支持，让 Android 13 及以上设备上的新安装不再使用共享 UID，不会迁移已有安装。
 
 在源码这一侧，`ActivityThread.handleBindApplication()` 检查 `ApplicationInfo.FLAG_LARGE_HEAP`：设了标志就调用 `VMRuntime.getRuntime().clearGrowthLimit()`，否则调用 `clampGrowthLimit()`。读数接口是 `ActivityManager.getMemoryClass()` 优先读取 `dalvik.vm.heapgrowthlimit`，该属性为空时回退到大堆等级；`getLargeMemoryClass()` 读取 `dalvik.vm.heapsize`。这些代码只调整 ART Java 堆限制，原生堆、图形内存、线程栈和文件映射都不会因此减少。
 
@@ -185,6 +197,8 @@ Android 默认让同一应用的组件共用一个 Linux 进程和一个主线�
 
 常见的拆分方式，是让主进程只保留任务调度和少量状态，独立进程处理范围明确的任务。服务按任务 ID 读取输入，将产物写入文件或数据库，Binder 只返回状态和结果引用。不过 Binder 事务缓冲区目前为每个进程固定 1 MB，并由该进程所有正在执行的事务共享；即使单次参数不大，并发事务也可能触发 `TransactionTooLargeException`，大数组和 Bitmap 因此别直接写入 `Parcel`。
 
+请求参数和返回值都可能超出事务缓冲区。抛出 [`TransactionTooLargeException`](https://developer.android.com/reference/android/os/TransactionTooLargeException) 时，客户端无法判断是请求没有送达，还是服务已执行但响应回传失败，必须按部分失败处理。前面的任务 ID 应同时用于查询执行结果和去重，让重试保持幂等，避免重复导入或写入。
+
 大数据可以改用句柄传递：`ContentProvider`、`ParcelFileDescriptor`、文件或 `SharedMemory` 共享内存接口都是现成通道，同时要规定关闭时机、访问权限和并发读写协议。句柄会减少 `Parcel` 内的数据量，但数据本身仍有内存和 I/O 成本。
 
 <!-- gracker-diagram: a257-04-ipc-task-boundary -->
@@ -192,7 +206,9 @@ Android 默认让同一应用的组件共用一个 Linux 进程和一个主线�
 
 图：大数据通过文件或共享内存通道传递，Binder 保留小消息；组件停止后，进程回收时机仍由系统决定。
 
-WebView 要单独统计。从 Android 8.0（API 26）起，WebView 可在多进程模式下使用与应用进程隔离的沙箱渲染进程。同一应用进程中的多个 WebView 可能共享渲染进程，该渲染进程不会与其他应用进程共享。把承载 WebView 的 `Activity` 放入应用自定义进程，只会再增加一个应用进程，合并或替代不了 WebView 渲染进程。`WebView.getWebViewRenderProcess()` 从 API 29 起可返回关联渲染进程的句柄；测量时我们要把主进程、WebView 宿主进程、渲染进程和 GPU 使用量分开记。
+WebView 要单独统计。从 Android 8.0（API 26）起，WebView 可在多进程模式下使用与应用进程隔离的沙箱渲染进程。同一应用进程中的多个 WebView 可能共享渲染进程，该渲染进程不会与其他应用进程共享。把承载 WebView 的 `Activity` 放入应用自定义进程，只会再增加一个应用进程，合并或替代不了 WebView 渲染进程。`WebView.getWebViewRenderProcess()` 从 API 29 起可返回关联渲染进程的句柄，必须在创建该 WebView 的线程调用；非多进程模式下返回 `null`。测量时我们要把主进程、WebView 宿主进程、渲染进程和 GPU 使用量分开记。
+
+沙箱隔离也需要配套的退出处理。API 26 起可用的 [`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail)) 会逐个通知受影响的 WebView；每个实例都要处理并返回 `true`，否则宿主应用仍会崩溃或被终止。回调只清理参数指向的实例：将它从视图树移除、清除持有引用并调用 `destroy()`，需要继续显示网页时再新建 WebView，不能复用已经失去渲染进程的实例。
 
 <!-- gracker-diagram: a257-05-webview-processes -->
 ![WebView 宿主与沙箱渲染进程](../../assets/diagrams/ch23/a257-05-webview-processes.png)
@@ -315,17 +331,19 @@ override fun onTrimMemory(level: Int) {
 
 ### Android 17 应用内存限制
 
-应用内存限制属于 Android 17 对所有应用生效的行为变更，不按 `targetSdkVersion` 区分，但只在部分设备启用。AOSP r1 的实现要求功能标志开启，设备提供 `/vendor/etc/memory-limiter-config.xml`，并且配置中至少有一组限制与 `/proc/meminfo` 的设备总内存 `MemTotal` 匹配。配置分别定义 `visible`（用户仍可感知）和 `not-visible`（用户不可见）进程的限制；同一进程可能在前台低于限制，进入后台后因限制降低而超限。这里的 `/vendor` 路径只描述固定的 r1 源码；[现行 AOSP 文档](https://source.android.com/docs/core/perf/memory-limiter)已使用 `/system/etc/memory-limiter-config.xml`，并列出 cached 状态的处理方式。部署和排障须核对目标构建，不能把当前文档路径回填为 r1 实现。
+应用内存限制属于 Android 17 对所有应用生效的行为变更，不按 `targetSdkVersion` 区分，但只在部分设备启用。AOSP r1 的实现要求功能标志开启，设备提供 `/vendor/etc/memory-limiter-config.xml`，并且配置中至少有一组限制与 `/proc/meminfo` 的设备总内存 `MemTotal` 匹配。配置分为 `visible` 和 `not-visible` 两组，由进程状态映射选择：例如 `TOP` 使用 `visible`，`FOREGROUND_SERVICE` 和 `BOUND_FOREGROUND_SERVICE` 都使用 `not-visible`，不能直接套用进程重要性文档中“用户可感知”的分类。同一进程可能在前台低于限制，进入后台后因限制降低而超限。这里的 `/vendor` 路径只描述固定的 r1 源码；[现行 AOSP 文档](https://source.android.com/docs/core/perf/memory-limiter)已使用 `/system/etc/memory-limiter-config.xml`，并列出 cached 状态的处理方式。部署和排障须核对目标构建，不能把当前文档路径回填为 r1 实现。
 
-cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个 `PROCESS_STATE_CACHED_*` 状态映射为 `Limits(LIMIT_IS_IGNORED, LIMIT_IS_DISABLED)`；原生层跳过 `memory.high` 的更新，并把 `memory.swap.max` 写成 `max`。进入 cached 时，不能假定两个值都会重新套用 `not-visible` 配置。复现状态切换问题时，应在有权限的测试设备记录切换前后的 cgroup 值。对应代码见 [`MemoryLimiter.java` 第 574–607 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#574) 和[原生层第 461–492 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#461)。
+cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个 `PROCESS_STATE_CACHED_*` 状态映射为 `Limits(LIMIT_IS_IGNORED, LIMIT_IS_DISABLED)`。原生监控开启时，前一个值表示跳过 `memory.high` 的更新；后一个值只有在交换空间监控也开启时，才会将 `memory.swap.max` 写成 `max`。进入 cached 时，不能假定两个值都会重新套用 `not-visible` 配置。复现状态切换问题时，应在有权限的测试设备记录切换前后的 cgroup 值。对应代码见 [`MemoryLimiter.java` 第 574–607 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#574)、[原生层第 461–492 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#461)与[监控开关分支](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#841)。
 
-这套限制独立于 ART `memoryClass`、`largeHeap` 和 lmkd。原生层 `MemoryLimiter` 用 cgroup 约束单个进程：它监听 `memory.events` 中 `memory.high` 计数的变化，把交换区上限写入 `memory.swap.max`，再用这个统计量判断是否超过 `AnonSwap` 限制：
+这套限制独立于 ART `memoryClass`、`largeHeap` 和 lmkd。r1 的 `memoryLimiterEnable` 决定是否创建启用的 Java 控制器，`memoryLimiterTrigger` 决定原生层是否实际监控和写入限制，`memoryLimiterSwap` 则决定是否写入交换空间上限。查询 `status` 时要一起看 `enabled`、`limits`、`monitoring` 和 `killing`，单看 `enabled` 判断不了实际执行状态。
+
+在相应监控开启的路径上，原生层 `MemoryLimiter` 用 cgroup 约束单个进程：监听 `memory.events` 中 `memory.high` 计数的变化，将交换空间上限写入 `memory.swap.max`，再用这个统计量判断是否超过 `AnonSwap` 限制：
 
 > `memory.stat` 中的 `anon + shmem`，再加 `memory.swap.current`
 
-其中 `anon` 是匿名页，`shmem` 是共享内存页，`memory.swap.current` 是该 cgroup 当前使用的交换空间。超过 `memory.high` 会促使内核回收页面并限制分配速度，`memory.swap.max` 则限制该 cgroup 可用的交换空间。`AnonSwap` 是源码为上述组合量起的名称，和 PSS、RSS 或 Java 堆各是各的指标。
+其中 `anon` 是匿名页，`shmem` 是共享内存页，`memory.swap.current` 是该 cgroup 当前使用的交换空间。超过 `memory.high` 会促使内核回收页面并限制分配速度；它本身不触发内核 OOM killer，也不是不可越过的硬上限。`memory.swap.max` 则限制该 cgroup 可用的交换空间。`AnonSwap` 是源码为上述组合量起的名称，和 PSS、RSS 或 Java 堆各是各的指标。
 
-确认 `AnonSwap` 超限后，Android 17 r1 先把当前进程的 `memory.high` 和 `memory.swap.max` 恢复为 `max`。相关剖析功能标志均开启且系统能取得包名时，系统再发送 `TRIGGER_TYPE_ANOMALY` 异常剖析触发器；无论是否成功生成剖析文件，控制器都会把终止请求排到 30 秒后；默认策略届时终止进程，但运行时 `disable_kill` 开关可抑制实际终止。这 30 秒只给系统剖析器预留处理时间，应用拿它当保存期限是靠不住的，业务状态仍应在正常流程中持续保存。
+确认 `AnonSwap` 超限后，Android 17 r1 请求将当前进程的 `memory.high` 和 `memory.swap.max` 恢复为 `max`，实际写入仍受前述监控开关控制。相关剖析功能标志均开启且系统能取得包名时，系统再发送 `TRIGGER_TYPE_ANOMALY` 异常剖析触发器；无论是否成功生成剖析文件，控制器都会把终止请求排到 30 秒后；默认策略届时终止进程，但运行时 `disable_kill` 开关可抑制实际终止。这 30 秒只给系统剖析器预留处理时间，应用拿它当保存期限是靠不住的，业务状态仍应在正常流程中持续保存。
 
 <!-- gracker-diagram: a257-09-limiter-enforcement -->
 ![Android 17 r1 MemoryLimiter 超限路径](../../assets/diagrams/ch23/a257-09-limiter-enforcement.png)
@@ -391,11 +409,13 @@ r1 的 Java 控制逻辑与命令解析见 [`MemoryLimiter.java`](https://androi
 - [Android Developers Blog：Elevating app quality](https://android-developers.googleblog.com/2026/08/app-quality-memory-optimization-secure-onboarding.html)
 - [Google Play Help：Play Console technical quality requirements](https://support.google.com/googleplay/android-developer/answer/17492799)
 - [`<application android:largeHeap>`](https://developer.android.com/guide/topics/manifest/application-element#largeHeap)
+- [`<manifest android:sharedUserId>`：废弃与迁移限制](https://developer.android.com/guide/topics/manifest/manifest-element#uid)
 - [`ActivityManager`：memory class API](https://developer.android.com/reference/android/app/ActivityManager)
 - [Processes and threads overview](https://developer.android.com/guide/components/processes-and-threads)
 - [Processes and app lifecycle](https://developer.android.com/guide/components/activities/process-lifecycle)
 - [`TransactionTooLargeException`](https://developer.android.com/reference/android/os/TransactionTooLargeException)
 - [`WebView` renderer process API](https://developer.android.com/reference/android/webkit/WebView)
+- [`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail))
 - [`WebViewRenderProcess`](https://developer.android.com/reference/android/webkit/WebViewRenderProcess)
 - [管理 WebView 对象](https://developer.android.com/develop/ui/views/layout/webapps/managing-webview)
 - [Manage your app's memory](https://developer.android.com/topic/performance/memory)
@@ -409,3 +429,4 @@ r1 的 Java 控制逻辑与命令解析见 [`MemoryLimiter.java`](https://androi
 - [AOSP `ActivityManagerShellCommand.java` @ `android-17.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java)
 - [AOSP `com_android_server_am_MemoryLimiter.cpp` @ `android-17.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp)
 - [AOSP `TransactionTooLargeException.java` @ `android-17.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/TransactionTooLargeException.java)
+- [cgroup v2 文档 @ `android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst)
