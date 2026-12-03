@@ -9033,6 +9033,90 @@
       "status": "appended",
       "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
     },
+    "source/juejin-android/2026-12-04-76748189-Android 版 MCP 正式登场：A.md": {
+      "chapter": "ch16-aosp",
+      "entry_id": "e434ed1e20c84383",
+      "last_appended": "2026-12-04T05:25:18.922731+08:00",
+      "last_seen": "2026-12-04T05:25:18.922731+08:00",
+      "mtime": 1796328912.1516933,
+      "score": 12,
+      "sha256": "8794edb69b4b126054736fdfd146a2c8ecfb457dd878986fcd4930b258ed511f",
+      "size": 16087,
+      "status": "appended",
+      "title": "Android 版 MCP 正式登场：AppFunctions前言 今日，Google 在 Android Develo"
+    },
+    "source/juejin-android/2026-12-04-76756264-三星安卓系统BUG排查记录：云闪付、铁路.md": {
+      "chapter": "待分类",
+      "entry_id": "bc328a844559e72d",
+      "last_appended": "2026-12-04T05:25:18.922731+08:00",
+      "last_seen": "2026-12-04T05:25:18.922731+08:00",
+      "mtime": 1796328912.1498632,
+      "score": 24,
+      "sha256": "8e57b184e553aff60ef9ad160e606240c4485f238a8d102e9b3339a2319d3ecc",
+      "size": 38289,
+      "status": "appended",
+      "title": "三星安卓系统BUG排查记录：云闪付、铁路12306、个人所得税、中国移动等App，长期闪退的根本原因分析这次我在三星On"
+    },
+    "source/juejin-android/2026-12-04-76809960-日常修改，3秒生效：腾讯音乐 Andro.md": {
+      "chapter": "待分类",
+      "entry_id": "1f1f7d9389dc78b5",
+      "last_appended": "2026-12-04T05:25:18.922731+08:00",
+      "last_seen": "2026-12-04T05:25:18.922731+08:00",
+      "mtime": 1796328912.1488929,
+      "score": 19,
+      "sha256": "5cb4d996d62f734f9a9b52164ceaf35069f0dda09d20e5dca7cf47cd1523199a",
+      "size": 36683,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件"
+    },
+    "source/juejin-android/2026-12-04-76940645-Android 以后可能不会再有横竖屏适.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "8c913ad7e7ad646a",
+      "last_appended": "2026-12-04T05:25:18.922731+08:00",
+      "last_seen": "2026-12-04T05:25:18.922731+08:00",
+      "mtime": 1796328912.1504133,
+      "score": 15,
+      "sha256": "8ed1d5e77e7d5d475c4f495c6875fa6597e2189577485ba11c971104ef4863a0",
+      "size": 15712,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了各位 Android 爱好者们，大家好。 多年来，几乎所有的 Android"
+    },
+    "source/juejin-android/2026-12-04-76948663-我开源了一个 Android_iOS 加.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "9283a9a77598befd",
+      "last_appended": "2026-12-04T05:25:18.922731+08:00",
+      "last_seen": "2026-12-04T05:25:18.922731+08:00",
+      "mtime": 1796328912.152347,
+      "score": 7,
+      "sha256": "3c72ba4e82c79c9675f890b1c75846cdd0df422bc3dd1f96404e4e73eea8d47b",
+      "size": 5051,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-04-77086493-同一个 App，五种手机五种死法：202.md": {
+      "chapter": "待分类",
+      "entry_id": "01ee861fd27cb31a",
+      "last_appended": "2026-12-04T05:25:18.922731+08:00",
+      "last_seen": "2026-12-04T05:25:18.922731+08:00",
+      "mtime": 1796328912.1513512,
+      "score": 22,
+      "sha256": "3de31aa0b7eb49619b1d2b897345c9d9be806350b934bc7903f89911978edd9e",
+      "size": 52261,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
+    "source/juejin-android/2026-12-04-77119559-为什么成熟 Android 项目几乎看不.md": {
+      "chapter": "待分类",
+      "entry_id": "7b8d855b4e179262",
+      "last_appended": "2026-12-04T05:25:18.922731+08:00",
+      "last_seen": "2026-12-04T05:25:18.922731+08:00",
+      "mtime": 1796328912.1530292,
+      "score": 14,
+      "sha256": "1412e98aedbbe1f396801c0d7304c1f9145d13262e1d04e7943c4cbd3aa709d8",
+      "size": 8444,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12922,24 +13006,24 @@
     }
   },
   "last_report": {
-    "appended": 6,
-    "considered": 6,
-    "cutoff": "2026-12-02T05:20:19.326057+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-03.md",
+    "appended": 7,
+    "considered": 7,
+    "cutoff": "2026-12-03T05:20:19.187864+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-04.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2696,
+    "scanned": 2703,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1215
+      "unchanged": 1221
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-03T05:25:19.187864+08:00",
+  "last_run_at": "2026-12-04T05:25:18.922731+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
