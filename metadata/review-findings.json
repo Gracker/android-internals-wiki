@@ -17024,6 +17024,69 @@
       "summary": "共享 UID 规则缺少 API 29 废弃与迁移限制",
       "type": "deprecated-api-boundary",
       "updated_at": "2026-12-02T10:15:11.729845+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/03-data-cache-offline-first.md",
+      "close_note": "按 RFC 9110 8.4/8.6 将 Content-Length 改为压缩后字节数，保留解码后限额；合成 gzip 样本验证编码与解码长度不同，不把样本当 Android 性能数据。；元数据、SUMMARY 链接、git diff --check 及新增中文硬门禁均通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261204-223518-idle-audit-df59ad2f",
+      "created_at": "2026-12-04T22:38:49.491599+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261204-223518-idle-audit-df59ad2f",
+      "details": "RFC 9110 8.4/8.6 规定编码后的表示元数据与长度；已应用 gzip 的普通响应 Content-Length 计压缩后字节，不能限制解压后大小。",
+      "id": "finding-ch24-3-compressed-content-length",
+      "log_path": "logs/audit/2026-12-04-20261204-223518-idle-audit-df59ad2f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://www.rfc-editor.org/rfc/rfc9110.html"
+      ],
+      "status": "verified",
+      "summary": "压缩炸弹防护误把 Content-Length 写成压缩前长度",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-04T22:41:05.064854+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/03-data-cache-offline-first.md",
+      "close_note": "删除仅使用稳定接口的笼统断言，明确 Paging 3.5.3 RemoteMediator 的 @ExperimentalPagingApi、Kotlin opt-in 与升级源码兼容风险；已核对官方 API 及固定版本 sources.jar。；元数据、SUMMARY 链接、git diff --check 及新增中文硬门禁均通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261204-223518-idle-audit-df59ad2f",
+      "created_at": "2026-12-04T22:38:49.563345+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261204-223518-idle-audit-df59ad2f",
+      "details": "官方 RemoteMediator API 与 Paging 3.5.3 sources.jar 均保留 @ExperimentalPagingApi；ExperimentalPagingApi 使用 @RequiresOptIn，明确可能发生源码不兼容变更。",
+      "id": "finding-ch24-3-paging-experimental-boundary",
+      "log_path": "logs/audit/2026-12-04-20261204-223518-idle-audit-df59ad2f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/libraries/architecture/paging/v3-network-db",
+        "https://developer.android.com/reference/kotlin/androidx/paging/RemoteMediator",
+        "https://dl.google.com/dl/android/maven2/androidx/paging/paging-common/3.5.3/paging-common-3.5.3-sources.jar"
+      ],
+      "status": "verified",
+      "summary": "AndroidX 接口全为稳定接口的断言遗漏 RemoteMediator 实验性标注",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-04T22:41:05.128975+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/03-data-cache-offline-first.md",
+      "close_note": "将 SingletonComponent 的绑定可见范围与对象生命周期分开，说明 @Singleton 非强制、无作用域绑定可每次注入创建新实例，保留 Worker 注入边界。；元数据、SUMMARY 链接、git diff --check 及新增中文硬门禁均通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261204-223518-idle-audit-df59ad2f",
+      "created_at": "2026-12-04T22:38:49.627979+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261204-223518-idle-audit-df59ad2f",
+      "details": "HiltWorker 只要求依赖可由 SingletonComponent 提供；Hilt Components 官方文档说明无作用域绑定每次请求可创建新实例，不能由所在组件直接推出对象的单例生命周期。",
+      "id": "finding-ch24-3-hilt-binding-scope",
+      "log_path": "logs/audit/2026-12-04-20261204-223518-idle-audit-df59ad2f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/hilt/work/HiltWorker",
+        "https://dagger.dev/hilt/components.html"
+      ],
+      "status": "verified",
+      "summary": "将 Hilt Worker 的 SingletonComponent 可见性等同于依赖实例的应用生命周期",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-04T22:41:05.193563+08:00"
     }
   ],
   "schema_version": 1
