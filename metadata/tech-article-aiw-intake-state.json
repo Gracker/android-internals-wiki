@@ -9117,6 +9117,30 @@
       "status": "appended",
       "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
     },
+    "source/juejin-android/2026-12-05-77125359-现代 Android 屏幕适配完全指南.md": {
+      "chapter": "待分类",
+      "entry_id": "5c45a52f62265bc6",
+      "last_appended": "2026-12-05T05:25:19.183809+08:00",
+      "last_seen": "2026-12-05T05:25:19.183809+08:00",
+      "mtime": 1796415481.3516738,
+      "score": 14,
+      "sha256": "541870d087feded7b5eb363862df616f32bcb007633e71ee31232c309ad1b90e",
+      "size": 33668,
+      "status": "appended",
+      "title": "现代 Android 屏幕适配完全指南现在的Android手机屏幕也太多了吧，这篇文章正是应对这种情况。现代 Andro"
+    },
+    "source/juejin-android/2026-12-05-77141826-一段 Kotlin 协程代码，藏着 5 .md": {
+      "chapter": "待分类",
+      "entry_id": "05116addfc3f0a3a",
+      "last_appended": "2026-12-05T05:25:19.183809+08:00",
+      "last_seen": "2026-12-05T05:25:19.183809+08:00",
+      "mtime": 1796415481.3520372,
+      "score": 10,
+      "sha256": "b9e681fd9908cec679d064d45795213c204a37726afb2efe609db494cac47b4e",
+      "size": 10211,
+      "status": "appended",
+      "title": "一段 Kotlin 协程代码，藏着 5 个问题：你能发现几个？先来看一段 Kotlin 协程代码。 这是一个文件导入场景"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13006,24 +13030,24 @@
     }
   },
   "last_report": {
-    "appended": 7,
-    "considered": 7,
-    "cutoff": "2026-12-03T05:20:19.187864+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-04.md",
+    "appended": 2,
+    "considered": 2,
+    "cutoff": "2026-12-04T05:20:18.922731+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-05.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2703,
+    "scanned": 2705,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1221
+      "unchanged": 1228
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-04T05:25:18.922731+08:00",
+  "last_run_at": "2026-12-05T05:25:19.183809+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
