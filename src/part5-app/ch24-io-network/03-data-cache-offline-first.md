@@ -4,10 +4,10 @@ chapter: '24.3'
 section: '24.3'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-19'
-last_verified_against: Android Developers app-specific storage, offline-first, manage-work, Room release notes and type converters, HiltWorker and Paging network-db docs; OkHttp parent-5.4.0 BridgeInterceptor, CompressionInterceptor, BrotliInterceptor, Cache and CacheStrategy; RFC 9110/9111; AOSP android-17.0.0_r1 Context.java and StorageManager.java (targeted recheck 2026-10-19; other listed sources retain 2026-08-15 verification scope)
-last_source_verified_at: '2026-10-19T18:38:37+08:00'
-last_idle_audit_at: '2026-10-19T18:38:37+08:00'
+last_verified: '2026-12-04'
+last_verified_against: 'Targeted recheck 2026-12-04: RFC 9110/9111; OkHttp parent-5.4.0 BridgeInterceptor, CompressionInterceptor, BrotliInterceptor, Cache and CacheStrategy; AOSP android-17.0.0_r1 Context.java and StorageManager.java; Android Developers app-specific storage, offline-first, manage-work, define-work, HiltWorker and Paging network-db/RemoteMediator; Paging 3.5.3 sources.jar; Dagger Hilt components. Other listed sources retain their prior verification scope, including the 2026-10-19 Room enum review.'
+last_source_verified_at: '2026-12-04T22:38:09+08:00'
+last_idle_audit_at: '2026-12-04T22:38:09+08:00'
 confidence: high
 sources:
 - type: official
@@ -98,6 +98,12 @@ sources:
   path: Clippings/Android 性能优化 - 原理：重新认识应用的速度优化.md
 - type: clippings
   path: Clippings/Android 性能优化 - 任务调度优化：线程+CPU，提升任务调度优先级.md
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/paging/RemoteMediator
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/paging/paging-common/3.5.3/paging-common-3.5.3-sources.jar
+- type: official
+  path: https://dagger.dev/hilt/components.html
 tags:
   - compression
   - caching
@@ -199,7 +205,7 @@ OkHttp 5.4.0 还提供通用 `CompressionInterceptor`。它把注册算法组成
 
 透明解压会让应用层看到的长度与线上传输长度对不上。传输字节从服务端、网络层观测或已验证口径的事件指标采集，解码后长度在消费响应体时计数，两套数字各记各的用途。
 
-客户端还要给解码后的数据量、集合元素数量和解析深度设上限。攻击者可以构造传输体积很小、解压后急剧膨胀的数据，也就是常说的“压缩炸弹”——压缩前的 `Content-Length` 挡不住这种放大。上限要在构建大型对象之前生效，超限就终止读取，并记录服务端、媒体类型和编码方式。
+客户端还要给解码后的数据量、集合元素数量和解析深度设上限。攻击者可以构造传输体积很小、解压后急剧膨胀的数据，也就是常说的“压缩炸弹”。携带压缩内容的普通响应中，`Content-Length`（若提供）计的是压缩后的字节数，不能用来限制解压后的大小。上限要在构建大型对象之前生效，超限就终止读取，并记录服务端、媒体类型和编码方式。
 
 ### 多级缓存设计：内存 / 磁盘 / 网络
 
@@ -389,7 +395,7 @@ HTTP、内存和可删除文件缓存都在减少重复工作，条目缺失时�
 
 离线优先把网络中断、变慢和暂时不可用当作数据层的常见条件。Android 官方给出的最低要求是：应用的主要内容在没有网络时仍可读取。至于写操作，离线提交只覆盖合适的部分——转账、权限授予或需要实时库存确认的操作，仍可采用仅在线写入。
 
-工具箱是三件 AndroidX 组件：Room 是基于 SQLite 的持久化库，WorkManager 用于持久后台调度，Paging 用于分页加载。它们的能力随库版本变化；本文示例只使用这些库的稳定公开接口，AndroidX 的行为也不归因到平台版本上。
+工具箱是三件 AndroidX 组件：Room 是基于 SQLite 的持久化库，WorkManager 用于持久后台调度，Paging 用于分页加载。它们的能力和 API 稳定性随库版本变化，不能归因到 Android 平台版本。下文涉及的 `RemoteMediator` 在 Paging 3.5.3 中仍标有 `@ExperimentalPagingApi`；Kotlin 调用处需要显式选择接受该实验性 API，例如使用 `@OptIn(ExperimentalPagingApi::class)`，升级时也要检查源码兼容性。
 
 前一部分区分了可删除缓存与持久数据；在此基础上，离线优先还要保存用户操作、同步进度、服务端版本和失败状态。
 
@@ -592,7 +598,7 @@ class OutboxSyncWorker @AssistedInject constructor(
 }
 ```
 
-带业务依赖的 `Worker` 需要 `HiltWorkerFactory` 或自定义 `WorkerFactory`。Hilt 是依赖注入库；使用 `@HiltWorker` 时采用“辅助注入”——`Context` 与 `WorkerParameters` 由 WorkManager 在运行时提供，其余应用依赖由 Hilt 注入。这些依赖要能由 `SingletonComponent` 提供，即处于应用生命周期范围。项目里没上 Hilt 时，让 `Worker` 从应用级依赖容器获取 `Repository` 即可。
+带业务依赖的 `Worker` 需要 `HiltWorkerFactory` 或自定义 `WorkerFactory`。Hilt 是依赖注入库；使用 `@HiltWorker` 时采用“辅助注入”——`Context` 与 `WorkerParameters` 由 WorkManager 在运行时提供，其余应用依赖由 Hilt 注入。这些依赖必须能由 `SingletonComponent` 提供；这个要求限制了可用绑定的范围，不要求每个依赖都加 `@Singleton`。无作用域绑定仍可能在每次注入时创建新实例，`Activity` 或 `ViewModel` 组件中的绑定不能直接注入 Worker。项目里没上 Hilt 时，让 `Worker` 从应用级依赖容器获取 `Repository` 即可。
 
 WorkManager 的输入与输出 `Data` 有序列化大小上限，由 `Data.MAX_DATA_BYTES` 定义。`Data` 用来传账号或队列标识就好；整批请求数据放 Room。队列内容进了 Room，重新安排工作、进程恢复和账号清理用的都是同一份状态。
 
@@ -756,8 +762,11 @@ WorkManager 对开始时间只有尽力而为的保证。要用户当场等结�
 - [Android Developers · Manage work](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/manage-work)
 - [Android Developers · Work states](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/states)
 - [Android Developers · HiltWorker](https://developer.android.com/reference/androidx/hilt/work/HiltWorker)
+- [Dagger Hilt · Components and binding scopes](https://dagger.dev/hilt/components.html)
 - [Android Developers · WorkManager Data](https://developer.android.com/reference/androidx/work/Data)
 - [Android Developers · Page from network and database](https://developer.android.com/topic/libraries/architecture/paging/v3-network-db)
+- [Android Developers · RemoteMediator API](https://developer.android.com/reference/kotlin/androidx/paging/RemoteMediator)
+- [Google Maven · Paging 3.5.3 sources.jar](https://dl.google.com/dl/android/maven2/androidx/paging/paging-common/3.5.3/paging-common-3.5.3-sources.jar)
 - [AndroidX · Room release notes](https://developer.android.com/jetpack/androidx/releases/room)
 - [AndroidX · WorkManager release notes](https://developer.android.com/jetpack/androidx/releases/work)
 - [AndroidX · Paging release notes](https://developer.android.com/jetpack/androidx/releases/paging)
