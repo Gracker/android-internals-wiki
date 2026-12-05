@@ -7128,6 +7128,63 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-06-77126937-后台内存 827MB，我一行业务逻辑都没.md",
+      "title": "[技术文章] 后台内存 827MB，我一行业务逻辑都没改就砍到 100MB一次 FlutterBoost 单引擎多容器的后台内存治理复",
+      "summary": "> 发布时间: 2026-11-27T08:12:34.000Z > 原文链接: https://juejin.cn/post/7712693734223675419 2026-11-27 516 阅读7分钟 > 这不是一篇「照着配置就能优化 90%」的速效文。这是一次**架构级内存治理的完整复盘**：一个 FlutterBoost 混合栈 App，进后台后 TOTAL...",
+      "chapter": "ch04",
+      "processed_at": "2026-12-06T06:20:19.109994+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "route_confidence": 18,
+      "route_terms": [
+        "t08",
+        "juejin.cn",
+        "app",
+        "ch04-memory"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-06-77138791-IdleHandler 一次都不跑，问题.md",
+      "title": "[技术文章] IdleHandler 一次都不跑，问题不在主线程忙热榜那篇把 IdleHandler 的条件说成「主线程空闲」。源码里",
+      "summary": "> 发布时间: 2026-12-01T01:09:03.000Z > 原文链接: https://juejin.cn/post/7713879164973056050 2026-12-01 4 阅读1分钟 昨天 Android 榜第一篇是「为什么成熟 Android 项目几乎看不到 IdleHandler？」。作者给的结论是「业务时机不该交给消息队列」，我同意。但支撑这个...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-06T06:20:19.109994+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-06-77149806-SPI、AutoService、KSP、.md",
+      "title": "[技术文章] SPI、AutoService、KSP、ASM：编译时与运行时各做哪一步SPI、AutoService、KSP、ASM：",
+      "summary": "> 发布时间: 2026-12-04T02:30:32.000Z > 原文链接: https://juejin.cn/post/7714980606443143210 2026-12-04 2 阅读13分钟 收银台要做三件事。支付类写在各自的模块里，收银台的源码里没有 WechatPay()，也没有 AlipayPay()。 时间顺序是下面这一条。列出名字和查出类名都要读...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-06T06:20:19.109994+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md",
+      "title": "[技术文章] Android 17 内存预算成为必修课解析 Android 17 的每应用内存限制：内核按匿名 RSS 与 swap",
+      "summary": "> 发布时间: 2026-12-04T13:20:43.000Z > 原文链接: https://juejin.cn/post/7715284568967282738 2026-12-04 0 阅读12分钟 > 本文译自「The New Android 17 Standard: Why Memory Budgeting is no Longer Optional」，原文链...",
+      "chapter": "ch04",
+      "processed_at": "2026-12-06T06:20:19.109994+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/01-android-linux-memory-overview.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "rss",
+        "swap",
+        "memory",
+        "juejin-android",
+        "ch04-memory"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
