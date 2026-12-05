@@ -1,14 +1,14 @@
 ---
 title: 跨进程内存共享与端侧推理预算
 chapter: '4.10'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 14 (API 34) - Android 17 (API 37)
 last_verified: '2026-11-07'
 last_verified_against: AOSP android-17.0.0_r1
 last_source_verified_at: '2026-11-07T10:17:30+08:00'
 last_deep_review_at: '2026-11-07T08:43:18+08:00'
 last_idle_audit_at: '2026-11-01T14:38:13+08:00'
-last_body_apply_at: '2026-11-07T07:18:27+08:00'
+last_body_apply_at: '2026-12-06T07:19:08+08:00'
 last_review_finalize_at: '2026-11-07T10:17:30+08:00'
 confidence: high
 sources:
@@ -54,6 +54,10 @@ sources:
   path: frameworks/native/libs/binder/Parcel.cpp
 - type: official
   path: https://perfetto.dev/docs/data-sources/native-heap-profiler
+- type: aosp
+  path: frameworks/base/core/java/android/app/Activity.java
+- type: article
+  path: https://juejin.cn/post/7712693734223675419
 tags:
 - ai-agent
 - memory
@@ -501,6 +505,16 @@ lmkd 终止日志还会读取 RSS、匿名 RSS、交换空间、dma-buf PSS 和 
 9. 进程退出。
 
 每个阶段都要记录延迟、RSS、PSS、匿名内存、文件映射、交换空间和 dma-buf，这样才能判断峰值来自权重驻留、KV 缓存、工作区还是驱动导入。
+
+### 后台样本先分清页面与共享引擎
+
+`onPause()`、`onStop()` 描述的是单个 Activity 的状态；在同一应用内打开另一个 Activity，也可能触发旧 Activity 的这些回调。因此，单个页面停止不能直接作为整个应用退后台、共享资源已无人使用的证据。[已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
+
+FlutterBoost 的一篇项目复盘记录了这种误判：多个容器共用一个引擎，首页打开另一个 Flutter 页面时，首页也会经历 `onPause → onStop`。作者在这个时机停止共用引擎的渲染，结果新页面不出帧；手动 detach 还破坏了容器栈记录。页面生命周期与共用资源的使用范围没有对齐，释放操作就影响了仍在使用引擎的其他容器。[来源: 2026-12-06-77126937-后台内存 827MB，我一行业务逻辑都没.md]
+
+该项目随后用 `Application.ActivityLifecycleCallbacks` 汇总 Activity 状态，把释放范围收窄到地图 PlatformView、图片缓存等可重建资源。作者观察到，`onPageHide` 到来时引擎仍能出帧，可以先让地图移出 Widget 树并完成 dispose，随后引擎再进入 paused。原文没有列出 Android、Flutter 或 FlutterBoost 的具体版本，也未附完整实现；这套释放时序在 Android 17 上是否成立，需要对照实际框架版本确认，节省幅度也要重新测量。[来源: https://juejin.cn/post/7712693734223675419]
+
+测量这类应用时，建议分别覆盖应用内页面切换、按 Home 退后台和返回前台，把 Activity 回调、引擎状态及地图 dispose/重建记录放在同一时间线上。按 PID 采集 `dumpsys meminfo`，对比 TOTAL PSS、Graphics 和原生堆，同时确认返回后页面能出帧、地图和手势可用。内存下降与界面可用性要一起验收，避免重现“清理资源时把其他容器也停掉”的故障。[来源: https://juejin.cn/post/7712693734223675419][已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
 
 ### 第三步：组合使用测量工具
 
