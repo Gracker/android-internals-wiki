@@ -9141,6 +9141,66 @@
       "status": "appended",
       "title": "一段 Kotlin 协程代码，藏着 5 个问题：你能发现几个？先来看一段 Kotlin 协程代码。 这是一个文件导入场景"
     },
+    "source/juejin-android/2026-12-06-77123667-重大变更！Android 将废弃WRIT.md": {
+      "chapter": "待分类",
+      "entry_id": "47e47578c890af32",
+      "last_appended": "2026-12-06T05:25:19.128049+08:00",
+      "last_seen": "2026-12-06T05:25:19.128049+08:00",
+      "mtime": 1796502008.2992864,
+      "score": 10,
+      "sha256": "0edf8b86d672a9d4d62b7282b4121f3686c7196855bcfe5e05f26d951cd053b7",
+      "size": 9659,
+      "status": "appended",
+      "title": "重大变更！Android 将废弃WRITE_CONTACTS权限，通讯录写入全面改方案昨日，Android 公布了联系人"
+    },
+    "source/juejin-android/2026-12-06-77126937-后台内存 827MB，我一行业务逻辑都没.md": {
+      "chapter": "ch04-memory",
+      "entry_id": "cb4fe52a7123234c",
+      "last_appended": "2026-12-06T05:25:19.128049+08:00",
+      "last_seen": "2026-12-06T05:25:19.128049+08:00",
+      "mtime": 1796502008.299527,
+      "score": 11,
+      "sha256": "60b77ce6ba6a197b7f2802770e2d3b024f9b4a3bb98f6ac70e1b5ec7ce696b92",
+      "size": 9991,
+      "status": "appended",
+      "title": "后台内存 827MB，我一行业务逻辑都没改就砍到 100MB一次 FlutterBoost 单引擎多容器的后台内存治理复"
+    },
+    "source/juejin-android/2026-12-06-77138791-IdleHandler 一次都不跑，问题.md": {
+      "chapter": "ch16-aosp",
+      "entry_id": "ae2a7ddc75949292",
+      "last_appended": "2026-12-06T05:25:19.128049+08:00",
+      "last_seen": "2026-12-06T05:25:19.128049+08:00",
+      "mtime": 1796502008.298807,
+      "score": 15,
+      "sha256": "5fbd7fb6a97077a8210fca2a3776762531ab1eb4508750eb58e6d0e39cedb9a3",
+      "size": 9288,
+      "status": "appended",
+      "title": "IdleHandler 一次都不跑，问题不在主线程忙热榜那篇把 IdleHandler 的条件说成「主线程空闲」。源码里"
+    },
+    "source/juejin-android/2026-12-06-77149806-SPI、AutoService、KSP、.md": {
+      "chapter": "ch16-aosp",
+      "entry_id": "31c215a1456622e5",
+      "last_appended": "2026-12-06T05:25:19.128049+08:00",
+      "last_seen": "2026-12-06T05:25:19.128049+08:00",
+      "mtime": 1796502008.2990487,
+      "score": 11,
+      "sha256": "9779229abcbaae9c83648bf10c51384aec726ddcb254184a3742b536f26af8c0",
+      "size": 19501,
+      "status": "appended",
+      "title": "SPI、AutoService、KSP、ASM：编译时与运行时各做哪一步SPI、AutoService、KSP、ASM："
+    },
+    "source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md": {
+      "chapter": "ch04-memory",
+      "entry_id": "339a447b39b7560b",
+      "last_appended": "2026-12-06T05:25:19.128049+08:00",
+      "last_seen": "2026-12-06T05:25:19.128049+08:00",
+      "mtime": 1796502008.2984965,
+      "score": 28,
+      "sha256": "c16d753225c1291420da6ab393dd4bb4d1b1a0694735c6f86ae98a023c8e246f",
+      "size": 22489,
+      "status": "appended",
+      "title": "Android 17 内存预算成为必修课解析 Android 17 的每应用内存限制：内核按匿名 RSS 与 swap"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13030,24 +13090,24 @@
     }
   },
   "last_report": {
-    "appended": 2,
-    "considered": 2,
-    "cutoff": "2026-12-04T05:20:18.922731+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-05.md",
+    "appended": 5,
+    "considered": 5,
+    "cutoff": "2026-12-05T05:20:19.183809+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-06.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2705,
+    "scanned": 2710,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1228
+      "unchanged": 1230
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-05T05:25:19.183809+08:00",
+  "last_run_at": "2026-12-06T05:25:19.128049+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
