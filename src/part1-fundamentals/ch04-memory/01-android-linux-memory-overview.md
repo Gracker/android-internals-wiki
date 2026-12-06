@@ -2,11 +2,11 @@
 title: Android 与 Linux 内存管理全景
 chapter: '4.1'
 section: '4.1'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-23'
-verification_scope_note: '2026-10-23 核对 MemoryLimiter ignore 的单 UID 覆盖、后续配置屏蔽与既有约束/监控/待终止消息边界，补明 ION 迁移页的 Deprecated 与 5.4 适用范围；通读全文并复核主要统计、回收机制、Perfetto 配置与 API 生命周期说明，未执行目标设备实验；2026-10-22 定点核对 tmpfs/shmem 的 Cached/file 重叠、VmSwap 与 smaps Swap/SwapPss 覆盖范围、cgroup 层级及共享页记账、Swap/noswap 回收条件；抽查 Android 17 r1 MemoryLimiter、Debug.MemoryInfo 与 Perfetto 统计配置，未扩大其余段落的来源核验范围；2026-10-20 定点复核 ZRAM mm_stat 的同值页、难压缩页、回写与内存池成本边界，以及 bd_stat 的固定 4 KiB 单位；限定 DMA-BUF 跨进程重复计算的共享条件；2026-10-19 定点复核 THP/mTHP 映射、按尺寸策略、defrag 与 MADV_COLLAPSE 边界、迁移类型及 onTrimMemory 的 API 34/35 生命周期说明；2026-10-18 定点复核 RSS/fault-around、Scudo/COW、ART 栈函数、保存状态、Perfetto 堆图及 MGLRU/SLUB；2026-10-17 的 ART 页释放、文件预取、MADV_COLD、匿名缺页/rmap 与 Debug.MemoryInfo 核验范围保留，其余来源沿用各段已有核验范围。'
-last_verified_against: AOSP android-17.0.0_r1 Debug.MemoryInfo / MemoryLimiter.java+JNI / ActivityManagerShellCommand+ActivityManagerService / ComponentCallbacks2.java / Perfetto ProcessStatsConfig+SysStatsConfig+JavaHprofConfig / Android common kernel android17-6.18-2026-06_r6 page_alloc+vmscan+compaction+gki_defconfig+MGLRU+DMA-BUF/ZRAM docs / Android 16 KB page size and memory docs / Tencent OOMDetector material / official Android 17 Memory Limiter+PMGD docs (retrieved 2026-09-15; current docs diverge from r1 source on Memory Limiter config path/manual units) / Android Developers ProfilingManager+ProfilingTrigger docs (API 35/36/37) / source-index material juejin-android 2026-09-11 Memory Limiter article / source-index material juejin-android 2026-09-15 low-memory APK list case / source-index material juejin-android 2026-09-23 Android 17 MemoryLimiter kill R8+onTrimMemory+ProfilingManager article / source-index material juejin-android 2026-10-09 Memory Limiter exemption article / Android common kernel android17-6.18-2026-06_r6 THP transhuge.rst+huge_memory.c+mmzone.h+compaction.c (retrieved 2026-10-19) / Android common kernel android17-6.18-2026-06_r6 ZRAM zram.rst+zram_drv.c and DMA-BUF sharing docs (retrieved 2026-10-20) / Android common kernel android17-6.18-2026-06_r6 proc.rst+tmpfs.rst+cgroup-v2.rst+fs/proc/meminfo.c (retrieved 2026-10-22) / AOSP android-17.0.0_r1 MemoryLimiter MESSAGE_START+MESSAGE_CONFIG+MESSAGE_IGNORE+MESSAGE_KILL+setManualLimit and AOSP ION migration Deprecated notice / android17-6.18-2026-06_r6 DMA-BUF Heaps docs (retrieved 2026-10-23)
+last_verified: '2026-12-06'
+verification_scope_note: '2026-12-06 核对 r1 MemoryLimiter 的 cgroup 联合量与 procfs RssAnon+VmSwap 的覆盖差异、事件后轮询与终止条件，以及 ApplicationExitInfo 原因常量和 killPids 路径；补充节点、限制日志与退出记录的交叉取证方法。通读全文检查结论一致性，未执行目标设备实验，其余来源核验范围沿用既有记录；2026-10-23 核对 MemoryLimiter ignore 的单 UID 覆盖、后续配置屏蔽与既有约束/监控/待终止消息边界，补明 ION 迁移页的 Deprecated 与 5.4 适用范围；通读全文并复核主要统计、回收机制、Perfetto 配置与 API 生命周期说明，未执行目标设备实验；2026-10-22 定点核对 tmpfs/shmem 的 Cached/file 重叠、VmSwap 与 smaps Swap/SwapPss 覆盖范围、cgroup 层级及共享页记账、Swap/noswap 回收条件；抽查 Android 17 r1 MemoryLimiter、Debug.MemoryInfo 与 Perfetto 统计配置，未扩大其余段落的来源核验范围；2026-10-20 定点复核 ZRAM mm_stat 的同值页、难压缩页、回写与内存池成本边界，以及 bd_stat 的固定 4 KiB 单位；限定 DMA-BUF 跨进程重复计算的共享条件；2026-10-19 定点复核 THP/mTHP 映射、按尺寸策略、defrag 与 MADV_COLLAPSE 边界、迁移类型及 onTrimMemory 的 API 34/35 生命周期说明；2026-10-18 定点复核 RSS/fault-around、Scudo/COW、ART 栈函数、保存状态、Perfetto 堆图及 MGLRU/SLUB；2026-10-17 的 ART 页释放、文件预取、MADV_COLD、匿名缺页/rmap 与 Debug.MemoryInfo 核验范围保留，其余来源沿用各段已有核验范围。'
+last_verified_against: AOSP android-17.0.0_r1 Debug.MemoryInfo / MemoryLimiter.java+JNI / ActivityManagerShellCommand+ActivityManagerService / ComponentCallbacks2.java / Perfetto ProcessStatsConfig+SysStatsConfig+JavaHprofConfig / Android common kernel android17-6.18-2026-06_r6 page_alloc+vmscan+compaction+gki_defconfig+MGLRU+DMA-BUF/ZRAM docs / Android 16 KB page size and memory docs / Tencent OOMDetector material / official Android 17 Memory Limiter+PMGD docs (retrieved 2026-09-15; current docs diverge from r1 source on Memory Limiter config path/manual units) / Android Developers ProfilingManager+ProfilingTrigger docs (API 35/36/37) / source-index material juejin-android 2026-09-11 Memory Limiter article / source-index material juejin-android 2026-09-15 low-memory APK list case / source-index material juejin-android 2026-09-23 Android 17 MemoryLimiter kill R8+onTrimMemory+ProfilingManager article / source-index material juejin-android 2026-10-09 Memory Limiter exemption article / Android common kernel android17-6.18-2026-06_r6 THP transhuge.rst+huge_memory.c+mmzone.h+compaction.c (retrieved 2026-10-19) / Android common kernel android17-6.18-2026-06_r6 ZRAM zram.rst+zram_drv.c and DMA-BUF sharing docs (retrieved 2026-10-20) / Android common kernel android17-6.18-2026-06_r6 proc.rst+tmpfs.rst+cgroup-v2.rst+fs/proc/meminfo.c (retrieved 2026-10-22) / AOSP android-17.0.0_r1 MemoryLimiter MESSAGE_START+MESSAGE_CONFIG+MESSAGE_IGNORE+MESSAGE_KILL+setManualLimit and AOSP ION migration Deprecated notice / android17-6.18-2026-06_r6 DMA-BUF Heaps docs (retrieved 2026-10-23) / AOSP android-17.0.0_r1 MemoryLimiter MemoryStat+getMetric+testAnonSwap+handle_timeout+onLimitExceeded / ApplicationExitInfo reason constants and ActivityManagerService.killPids / android17-6.18-2026-06_r6 proc.rst+cgroup-v2.rst Memory Ownership (retrieved 2026-12-06) / source-index material juejin-android 2026-12-06-77152845 memory budgeting article (r1-scoped corrections)
 confidence: medium-high
 sources:
 - type: official
@@ -177,7 +177,10 @@ sources:
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst
 - type: kernel
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/meminfo.c
-last_source_verified_at: '2026-10-23'
+- type: reference
+  path: 技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md
+  role: 内存统计口径、越界机制与退出诊断的二次材料；结论按 android-17.0.0_r1 源码核对，不采纳未核实的预算 API 和通用阈值
+last_source_verified_at: '2026-12-06'
 last_deep_review_at: '2026-10-19T08:37:07+08:00'
 tags:
   - android-memory
@@ -200,7 +203,7 @@ consolidated_from:
 - src/part1-fundamentals/ch04-memory/13-anon-vma-lazy-memory-optimization.md
 - src/part1-fundamentals/ch04-memory/01-memory-overview.md
 - src/part1-fundamentals/ch04-memory/02-linux-memory.md
-last_body_apply_at: '2026-10-14T07:22:27+08:00'
+last_body_apply_at: '2026-12-06T09:18:48+08:00'
 ---
 
 # Android 与 Linux 内存管理全景
@@ -529,7 +532,15 @@ Android 17 r1 源码中的关键流程如下：
 4. 联合判断会比较 `anon + shmem + swapCurrent` 与 `memHigh + swapMax`。 [已验证: AOSP android-17.0.0_r1 `com_android_server_am_MemoryLimiter.cpp`]
 5. 联合上限越界后，服务解除该进程的限制；相关系统开关启用时触发异常分析事件 `ProfilingTrigger.TRIGGER_TYPE_ANOMALY`，并安排在 30 秒后终止进程。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java`]
 
-应用侧可用 `ApplicationExitInfo` 区分这类退出：原因字段（reason）为 `REASON_OTHER`，描述字段（description）包含 `MemoryLimiter:AnonSwap`。以下命令中，`status` 查询状态，`ignore` 修改忽略设置，`manual` 请求写入手动限制；后两者应仅用于可重启的测试进程。r1 的 `manual 12345 10` 会按 10 MiB 向 JNI 传递内存和 Swap 两项限制，Swap 项是否写入还受开关控制；这个数值可能导致回收停顿或进程退出，别当成 10% 用。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` 与 `ActivityManagerShellCommand.java`]
+进程统计与 cgroup 记账要分开看。用 `/proc/<pid>/status` 的 `RssAnon + VmSwap` 观察匿名内存趋势时，两项之和仍漏掉 shmem 的驻留与换出量；r1 MemoryLimiter 的联合量则包含 cgroup 的 `shmem` 和相应 Swap。共享页的 cgroup 所有权与进程映射归因也不同，因此不能用 `RssAnon + VmSwap` 直接还原限制器读数，PSS 或 Java Heap 大小同样不能代替它。 [来源: 技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md §关键指标：匿名 RSS + 交换] [已验证: AOSP android-17.0.0_r1 JNI `MemoryStat::anonMetric()`、`Process::getMetric()`；android17-6.18-2026-06_r6 `proc.rst` 的 `RssShmem`、`VmSwap` 与 `cgroup-v2.rst` 的 `Memory Ownership`]
+
+r1 的联合越界判断不以 Swap 单项达到 `memory.swap.max` 或某次内存分配先失败为前提。JNI 在 `memory.high` 事件后轮询联合量，越界后回调 Java 服务；GC、直接回收和内存抖动可能伴随发生，排查时仍需分别取证，不能假定它们按固定顺序发生。 [已验证: AOSP android-17.0.0_r1 JNI `Process::testAnonSwap()`、`Monitor::handle_modify()`、`Monitor::handle_timeout()`；`MemoryLimiter.java` `onLimitExceeded()`]
+
+核对现场时，先读 `/proc/<pid>/cgroup`，结合该构建的挂载与 task profile 确认节点位置，再保存 `memory.stat`、`memory.swap.current`、`memory.high`、`memory.swap.max` 和 `memory.events`。同时保留采集时间、服务 `status` 和 `onLimitExceeded` 日志中的 `memHigh`、`swapHigh`，以便区分配置模板、实际节点和触发时的限制；节点读不到时保留权限错误或缺失信息，别填成零。 [来源: 技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md §在本地重现并测试限制] [已验证: AOSP android-17.0.0_r1 JNI `Process` 的 cgroup 路径与节点读取、`setLimit()`；`MemoryLimiter.java` `onLimitExceeded()` 与 `dump()`；本章 procfs 访问限制]
+
+应用侧可用 `ApplicationExitInfo` 区分这类退出：原因字段（reason）为 `REASON_OTHER`，描述字段（description）包含 `MemoryLimiter:AnonSwap`。这份 r1 的 `ApplicationExitInfo` 没有定义 `REASON_MEMORY_LIMITER` 常量；按 r1 基线接入时，应使用上述原因与描述的组合，并保留进程名称、重要性和描述，避免把不同进程或状态下的退出混在一起。 [已验证: AOSP android-17.0.0_r1 `ApplicationExitInfo.java` 的原因常量与诊断字段；`MemoryLimiter.java` `Injector.killProcess()`、`onLimitExceeded()`；`ActivityManagerService.killPids()`]
+
+以下命令中，`status` 查询状态，`ignore` 修改忽略设置，`manual` 请求写入手动限制；后两者应仅用于可重启的测试进程。r1 的 `manual 12345 10` 会按 10 MiB 向 JNI 传递内存和 Swap 两项限制，Swap 项是否写入还受开关控制；这个数值可能导致回收停顿或进程退出，别当成 10% 用。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` 与 `ActivityManagerShellCommand.java`]
 
 ```bash
 adb shell am memory-limiter status
