@@ -9201,6 +9201,18 @@
       "status": "appended",
       "title": "Android 17 内存预算成为必修课解析 Android 17 的每应用内存限制：内核按匿名 RSS 与 swap"
     },
+    "source/juejin-android/2026-12-07-77106574-差点格式化一台 Redmi K80：一次.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "bf4216c6c9512a52",
+      "last_appended": "2026-12-07T05:25:19.075436+08:00",
+      "last_seen": "2026-12-07T05:25:19.075436+08:00",
+      "mtime": 1796588303.4104996,
+      "score": 17,
+      "sha256": "1a871115185d85ecac34782db7757cf686d58868066ebb4c191af692c2a728d4",
+      "size": 16710,
+      "status": "appended",
+      "title": "差点格式化一台 Redmi K80：一次 WebView 翻车的无损救援实录手动 adb install 装 WebVi"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13090,24 +13102,24 @@
     }
   },
   "last_report": {
-    "appended": 5,
-    "considered": 5,
-    "cutoff": "2026-12-05T05:20:19.183809+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-06.md",
+    "appended": 1,
+    "considered": 1,
+    "cutoff": "2026-12-06T05:20:19.128049+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-07.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2710,
+    "scanned": 2711,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1230
+      "unchanged": 1235
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-06T05:25:19.128049+08:00",
+  "last_run_at": "2026-12-07T05:25:19.075436+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
