@@ -1,17 +1,21 @@
 ---
 title: 跨进程内存共享与端侧推理预算
 chapter: '4.10'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 14 (API 34) - Android 17 (API 37)
-last_verified: '2026-11-07'
+last_verified: '2026-12-06'
 last_verified_against: AOSP android-17.0.0_r1
-last_source_verified_at: '2026-11-07T10:17:30+08:00'
+last_source_verified_at: '2026-12-06T08:16:44+08:00'
 last_deep_review_at: '2026-11-07T08:43:18+08:00'
 last_idle_audit_at: '2026-11-01T14:38:13+08:00'
 last_body_apply_at: '2026-12-06T07:19:08+08:00'
-last_review_finalize_at: '2026-11-07T10:17:30+08:00'
+last_review_finalize_at: '2026-12-06T08:16:44+08:00'
 confidence: high
 sources:
+- type: aosp
+  path: frameworks/native/libs/nativewindow/include/android/hardware_buffer.h
+- type: aosp
+  path: frameworks/base/core/java/android/hardware/HardwareBuffer.java
 - type: aosp
   path: frameworks/base/core/java/android/os/SharedMemory.java
 - type: aosp
@@ -291,11 +295,15 @@ try (SharedMemory received = region) {
 
 图像帧、视频帧这类数据要在硬件组件之间流动时，我们会用 `HardwareBuffer`：它是可以通过 Parcelable 传递的硬件缓冲对象，格式与用途标志共同描述它的预期用法。GPU、传感器、编解码器或其他辅助处理单元都可以访问它，但“任意神经网络处理器（NPU）都能直接读取任意 `HardwareBuffer`”这件事并没有保证。用之前我们要逐项确认：
 
-1. 生产者（producer）与消费者（consumer）支持相同的格式、尺寸、层数和用途；
+1. 同一缓冲区的格式、尺寸、层数和用途标志满足生产者（producer）与消费者（consumer）各自的要求；
 2. HAL 或驱动能够导入该缓冲区；
 3. 接口能够正确处理缓存一致性和 fence 同步；
 4. 是否允许 CPU 映射，以及映射是否引入额外的缓存刷新/失效操作（flush/invalidate）；
 5. 消费者是否会因布局、量化或对齐要求，再分配一块内存。
+
+用途兼容还有安全边界：`AHardwareBuffer_allocate()` 的文档明确说明，访问方式与创建时的 usage 不兼容属于未定义行为，可能导致进程终止。走 NDK CPU 访问路径时，`AHardwareBuffer_lock()` 只接受与创建参数兼容的 `AHARDWAREBUFFER_USAGE_CPU_*` 标志，且只支持单层缓冲区；如果传入负值 fence，调用方须先自行确认之前的写入已经完成。lock 也可能等待硬件或缓存同步，CPU 映射不保证无等待。
+
+除 `AHARDWAREBUFFER_FORMAT_BLOB` 允许按共享内存方式访问的情况外，并发锁定写或读写属于未定义行为，不能依赖 lock 自动串行化。`AHardwareBuffer_unlock()` 返回有效 fence fd 时，要把它纳入后续消费者的同步协议，并在不再使用时关闭；只有完成信号到来，才表示解锁完成、缓冲区内容已更新。[已验证: frameworks/native/libs/nativewindow/include/android/hardware_buffer.h, 466-583 @ android-17.0.0_r1]
 
 如果图像帧已经位于 gralloc 图形缓冲区中，而且推理服务明确接受同一格式的 `HardwareBuffer`，那么它通常比“读回 CPU 字节数组、写进 Binder、服务端再上传”更合适。模型权重和通用文本上下文没有相应的硬件导入协议时，`SharedMemory` 或只读文件映射更简单。
 
@@ -304,7 +312,7 @@ try (SharedMemory received = region) {
 <!-- gracker-diagram: ch04-10-hardwarebuffer-import-and-fences -->
 ![HardwareBuffer 能否直达后端，要同时满足导入与同步契约](../../assets/diagrams/ch04/ch04-10-hardwarebuffer-import-and-fences.png)
 
-图：生产与消费双方要支持相同格式、尺寸、层数和 usage，目标 HAL/驱动还必须支持导入。数据可见性与所有权转移依赖缓存一致性和 fence 协议；CPU 映射也可能需要 flush/invalidate。布局、量化和对齐不匹配时仍可能复制。统一物理内存之下，哪个 NPU 能用哪个缓冲对象，仍由导入与同步契约决定。
+图：同一缓冲区的格式、尺寸、层数和 usage 要满足生产与消费双方的要求，目标 HAL/驱动还必须支持导入。数据可见性与所有权转移依赖缓存一致性和 fence 协议；CPU 映射也可能需要 flush/invalidate。布局、量化和对齐不匹配时仍可能复制。统一物理内存之下，哪个 NPU 能用哪个缓冲对象，仍由导入与同步契约决定。
 
 ## 4.10.6 ContentProvider：共享数据，不暴露进程内存
 
@@ -508,13 +516,13 @@ lmkd 终止日志还会读取 RSS、匿名 RSS、交换空间、dma-buf PSS 和 
 
 ### 后台样本先分清页面与共享引擎
 
-`onPause()`、`onStop()` 描述的是单个 Activity 的状态；在同一应用内打开另一个 Activity，也可能触发旧 Activity 的这些回调。因此，单个页面停止不能直接作为整个应用退后台、共享资源已无人使用的证据。[已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
+`onPause()`、`onStop()` 描述的是单个 Activity 的状态；在同一应用内打开另一个 Activity，也可能触发旧 Activity 的这些回调。多窗口模式下，paused Activity 仍可能可见；Android 10 起，系统还允许多个 Activity 同时处于 resumed 状态。因此，单个页面停止不能直接作为整个应用退后台、共享资源已无人使用的证据。汇总应用状态时，也不能把“没有 resumed Activity”当成“没有可见容器”，释放共享资源前仍要确认实际使用者。[已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
 
 FlutterBoost 的一篇项目复盘记录了这种误判：多个容器共用一个引擎，首页打开另一个 Flutter 页面时，首页也会经历 `onPause → onStop`。作者在这个时机停止共用引擎的渲染，结果新页面不出帧；手动 detach 还破坏了容器栈记录。页面生命周期与共用资源的使用范围没有对齐，释放操作就影响了仍在使用引擎的其他容器。[来源: 2026-12-06-77126937-后台内存 827MB，我一行业务逻辑都没.md]
 
 该项目随后用 `Application.ActivityLifecycleCallbacks` 汇总 Activity 状态，把释放范围收窄到地图 PlatformView、图片缓存等可重建资源。作者观察到，`onPageHide` 到来时引擎仍能出帧，可以先让地图移出 Widget 树并完成 dispose，随后引擎再进入 paused。原文没有列出 Android、Flutter 或 FlutterBoost 的具体版本，也未附完整实现；这套释放时序在 Android 17 上是否成立，需要对照实际框架版本确认，节省幅度也要重新测量。[来源: https://juejin.cn/post/7712693734223675419]
 
-测量这类应用时，建议分别覆盖应用内页面切换、按 Home 退后台和返回前台，把 Activity 回调、引擎状态及地图 dispose/重建记录放在同一时间线上。按 PID 采集 `dumpsys meminfo`，对比 TOTAL PSS、Graphics 和原生堆，同时确认返回后页面能出帧、地图和手势可用。内存下降与界面可用性要一起验收，避免重现“清理资源时把其他容器也停掉”的故障。[来源: https://juejin.cn/post/7712693734223675419][已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
+测量这类应用时，建议分别覆盖应用内页面切换、按 Home 退后台、返回前台，以及分屏窗口间的焦点切换，把 Activity 回调、引擎状态及地图 dispose/重建记录放在同一时间线上。按 PID 采集 `dumpsys meminfo`，对比 TOTAL PSS、Graphics 和原生堆，同时确认返回后页面能出帧、地图和手势可用。内存下降与界面可用性要一起验收，避免重现“清理资源时把其他容器也停掉”的故障。[来源: https://juejin.cn/post/7712693734223675419][已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
 
 ### 第三步：组合使用测量工具
 
@@ -585,7 +593,7 @@ Android 12 起，heapprofd 还可以通过 `heaps: "com.android.art"` 配置采�
 | Binder 推荐 IPC 大小 | [`frameworks/base/core/java/android/os/IBinder.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/IBinder.java) |
 | 大事务失败语义 | [`frameworks/base/core/java/android/os/TransactionTooLargeException.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/TransactionTooLargeException.java) |
 | 服务 A/B 分组中的内存样本条件 | [`frameworks/base/services/core/java/com/android/server/am/psc/OomAdjusterImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/psc/OomAdjusterImpl.java)，`SERVICE_ADJ` 分支 |
-| HardwareBuffer 格式与用途 | [`frameworks/base/core/java/android/hardware/HardwareBuffer.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/hardware/HardwareBuffer.java) |
+| HardwareBuffer 格式、用途与 CPU 同步 | [`frameworks/base/core/java/android/hardware/HardwareBuffer.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/hardware/HardwareBuffer.java)、[`frameworks/native/libs/nativewindow/include/android/hardware_buffer.h`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/nativewindow/include/android/hardware_buffer.h)，`AHardwareBuffer_allocate/lock/unlock` |
 | CursorWindow 远端只读与动态分配 | [`frameworks/base/core/java/android/database/CursorWindow.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/database/CursorWindow.java)、[`frameworks/base/libs/androidfw/CursorWindow.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/androidfw/CursorWindow.cpp) |
 | App Functions 服务保护与多服务路由 | [`frameworks/base/core/java/android/app/appfunctions/AppFunctionService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionService.java)、[`AppFunctionManagerServiceImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java)、[`ServiceHelperImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/ServiceHelperImpl.java) |
 | App Functions API 版本与执行入口 | [`AppFunctionManager` API reference](https://developer.android.com/reference/android/app/appfunctions/AppFunctionManager)、[`AppFunctionService` API reference](https://developer.android.com/reference/android/app/appfunctions/AppFunctionService)、[`AppFunctionManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionManager.java) |
