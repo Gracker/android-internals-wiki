@@ -7191,6 +7191,23 @@
         "ch04-memory"
       ],
       "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-06-evening-Qwen4-35B-A3B-研究材料/00-research-frame.md",
+      "title": "[DeepResearch] Frame",
+      "summary": "--- phase: 0 topic: Qwen4-35B-A3B 开源 MoE：参数账、混合注意力、Engram 内存墙与 AA 读法 intensity: deep topic_type: source-tech --- # Frame - **核心问题**：Qwen4-35B-A3B 作为 Qwen4 首个开源权重，名字里的 35B/A3B 和磁盘上的约 57B、本地常驻内存分别是什么关系？长上下文靠什么结构，独立评测与厂商叙事怎",
+      "chapter": "ch04",
+      "processed_at": "2026-12-07T06:20:19.094626+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization 2.md",
+      "route_confidence": 14,
+      "route_terms": [
+        "frame",
+        "topic",
+        "deep"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
