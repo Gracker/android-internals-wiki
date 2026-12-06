@@ -17127,6 +17127,48 @@
       "summary": "后台释放测量遗漏 paused 仍可见和多 resumed 边界，未覆盖分屏焦点切换",
       "type": "lifecycle-boundary",
       "updated_at": "2026-12-06T08:16:44.581288+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/01-android-linux-memory-overview.md",
+      "close_note": "已把确定在 30 秒后终止改为延迟终止请求，补明分析器用途、MESSAGE_KILL 不复查用量且不随 GC/状态变化自动撤销，并提供 onLimitExceeded 与 killing process 的 PID/时间核对方法；已对照 r1 源码并通过定点断言。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261206-100519-eafdcacd",
+      "created_at": "2026-12-06T10:12:21.509050+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261206-100519-eafdcacd",
+      "details": "关键流程只写联合越界后 30 秒终止，没有交代延迟用于给分析器留时间；r1 MESSAGE_KILL 仅检查 mDisableKill 后请求 AMS 终止，不因 GC、用量回落或进程状态改变而自动撤销。遗漏这一区别会让读者把它误当成可恢复宽限期。",
+      "id": "finding-189d41be03c9",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#512",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#813"
+      ],
+      "status": "fixed",
+      "summary": "MemoryLimiter 延迟终止缺少分析用途及不复查用量的边界",
+      "type": "lifecycle-boundary",
+      "updated_at": "2026-12-06T10:15:53.306784+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/01-android-linux-memory-overview.md",
+      "close_note": "已补 ApplicationExitInfo 的 API 30 可用性、isLowMemoryKillReportSupported 设备检查，以及 REASON_SIGNALED+SIGKILL 回退和日志交叉取证边界；API 日期从官方 HTML data-version-added 读取，设备限制与 r1 常量注释一致。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261206-100519-eafdcacd",
+      "created_at": "2026-12-06T10:12:21.578985+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261206-100519-eafdcacd",
+      "details": "章节覆盖 Android 8 至 17，但退出取证方法没有标明 ApplicationExitInfo 从 API 30 提供，也未保留 REASON_LOW_MEMORY 的设备支持限制。不支持低内存报告的设备会返回 REASON_SIGNALED 与 SIGKILL，需要先查 isLowMemoryKillReportSupported 并与日志及压力时间线交叉判断。",
+      "id": "finding-f98f14821fdb",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#85"
+      ],
+      "status": "fixed",
+      "summary": "退出诊断缺少 ApplicationExitInfo API 30 与低内存报告设备能力边界",
+      "type": "api-availability",
+      "updated_at": "2026-12-06T10:15:53.370837+08:00"
     }
   ],
   "schema_version": 1
