@@ -4,10 +4,10 @@ chapter: '23.1'
 section: '23.1'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-21'
-last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；ART Heap、ComponentCallbacks2、ProfilingTrigger、Compose Runtime 1.12.0 源码与官方状态及副作用文档
-last_source_verified_at: '2026-10-21'
-last_idle_audit_at: '2026-10-21T14:35:36+08:00'
+last_verified: '2026-12-06'
+last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；ART 分配慢路径、并发 GC 触发与请求去重、ComponentCallbacks2、ProfilingTrigger、Compose Runtime 1.12.0 源码与发布说明、Perfetto ART 分配画像
+last_source_verified_at: '2026-12-06'
+last_idle_audit_at: '2026-12-06T22:38:41+08:00'
 last_review_finalize_at: '2026-08-15T07:29:18+08:00'
 confidence: high
 sources:
@@ -528,11 +528,11 @@ GC 对帧率的影响主要来自两类成本：部分阶段短暂停顿应用�
 
 #### 并发 GC 请求如何判定和去重
 
-`ShouldConcurrentGCForJava()` 先受当前 feature flag 与非零时间阈值约束。时间路径仍保留 `concurrent_start_bytes_` 字节兜底；随后若启用 `time_based_gc_triggering_via_integral()`，用 `TimeIntegral::AddSample()` 累积分配增量的时间积分，否则使用“上次 GC 后新增 KiB × 距上次 GC 的毫秒数”。未进入时间路径时只比较字节阈值。
+`ShouldConcurrentGCForJava()` 只有在 `enable_time_based_gc_triggering()` 开启且 `time_based_gc_threshold_` 非零时才进入时间路径。该路径先检查 `concurrent_start_bytes_` 字节兜底；随后若启用 `time_based_gc_triggering_via_integral()`，用 `TimeIntegral::AddSample()` 累积分配增量的时间积分，否则使用“上次 GC 后新增 KiB × 距上次 GC 的毫秒数”。未进入时间路径时只比较字节阈值，分析时要按运行时配置区分。
 
-> ⚠️ 矛盾：旧稿将时间判断统一写为“分配增量 × 经过时间”；Android 17 r1 还包含受独立开关控制的累计积分模式，必须按运行时配置区分。它可能返回“不需要 GC”“请求 `ConcurrentGCTask`”或“安排 `TimeBasedGcThresholdCheckTask`”。`num_bytes_allocated_` 会把仍在使用的整块 TLAB 计入，因此是近似已分配字节数，不是逐对象精确值，也不是 PSS。
+函数可能返回“不需要 GC”“请求 `ConcurrentGCTask`”或“安排 `TimeBasedGcThresholdCheckTask`”。`num_bytes_allocated_` 会把仍在使用的整块 TLAB 计入，因此是近似已分配字节数，不是逐对象精确值，也不是 PSS。
 
-多个线程同时满足条件时，`RequestConcurrentGC()` 用原子 compare-and-set（仅当旧值未变化时更新）增加 `max_gc_requested_`，只有更新成功的线程把任务加入队列。任务执行时还会核对目标序号：其他路径已经完成更新的 GC，本次任务就跳过收集。去重依赖这个序号协议，而不是扫描（检查线程栈和全局引用等根对象）队列里是否已有同名任务。
+多个线程同时满足条件时，`RequestConcurrentGC()` 用原子 compare-and-set（仅当旧值未变化时更新）增加 `max_gc_requested_`，只有更新成功的线程把任务加入队列。任务执行时还会核对目标序号：其他路径已经完成所请求的 GC，本次任务就跳过收集。去重依赖请求序号和完成序号的比较，无需遍历（逐项检查）队列寻找同名任务。GC 扫描线程栈和全局引用等根对象是另一项工作。
 
 新对象在请求入队期间由 Handle 临时保护，因为 `TaskProcessor::AddTask()` 可能让线程挂起，移动式 GC 也可能在此时更新对象地址。这套 Handle 只保证 ART 内部引用的安全，应用代码接触不到，也无从复用。
 
