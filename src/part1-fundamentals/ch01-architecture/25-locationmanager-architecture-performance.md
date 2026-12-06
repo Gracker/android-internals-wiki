@@ -4,10 +4,10 @@ chapter: '1.25'
 section: '1.25'
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-10-13'
+last_verified: '2026-12-06'
 last_verified_against: AOSP android-17.0.0_r1
-last_source_verified_at: '2026-10-13T14:45:36+08:00'
-last_idle_audit_at: '2026-10-13T14:45:36+08:00'
+last_source_verified_at: '2026-12-06T18:40:30+08:00'
+last_idle_audit_at: '2026-12-06T18:40:30+08:00'
 confidence: high
 sources:
 - type: aosp
@@ -40,6 +40,8 @@ sources:
   path: frameworks/base/services/core/java/com/android/server/location/fudger/LocationFudger.java
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/location/gnss/GnssLocationProvider.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/location/gnss/GnssStatusProvider.java
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/location/gnss/GnssPsdsDownloader.java
 - type: aosp
@@ -511,13 +513,22 @@ PSDS 有助于缩短部分启动场景的捕获时间，却不是 TTFF 的唯一
 
 ### 9.2 framework 如何记录 TTFF
 
-`startNavigating()` 成功调用 HAL `start()` 后记录 `mFixRequestTime`。收到第一份含经纬度的有效 GNSS location 时：
+`GnssMetrics` 与 `GnssStatus.Callback.onFirstFix(ttffMillis)` 分别计算 TTFF，计时起点和处理阶段不同。
+
+`GnssLocationProvider.startNavigating()` 成功调用 `GnssNative.start()` 后记录 `mFixRequestTime`。随后，`handleReportLocation()` 处理第一份通过校验且含经纬度的位置时，用当时的 `SystemClock.elapsedRealtime()` 减去该起点；导航仍处于 started 状态时，把结果写入 `GnssMetrics`。
+
+`GnssNative.start()` 在调用底层 HAL `start()` 前记录 `mStartRealtimeMs`。`GnssNative.reportLocation()` 收到首份 `hasLatLong=true` 的上报时，在继续分发位置上报前算出 elapsed realtime 差值，经 `GnssStatusProvider` 和客户端 transport 传给 `onFirstFix(ttffMillis)`。应用实际执行回调的时刻还受 Binder 投递和指定 Executor 调度影响。
 
 ```text
-TTFF = first valid fix elapsed realtime - mFixRequestTime
+GnssMetrics TTFF = handleReportLocation() 处理首份合格位置时的 elapsed realtime
+                   - mFixRequestTime
+onFirstFix TTFF  = GnssNative.reportLocation() 收到首份 hasLatLong 上报时的 elapsed realtime
+                   - mStartRealtimeMs
 ```
 
-结果写入 `GnssMetrics`，`GnssStatus.Callback.onFirstFix(ttffMillis)` 也向有权限的监听者暴露相应事件。这个定义可以用于同设备、同场景的前后对比；“冷启动必为 30–60 秒”或“A-GPS 必为 1–5 秒”没有跨设备保证。
+HAL 启动调用耗时和后续排队、处理时序都可能影响两项指标的差值，不能预设哪项一定更大。两者使用的结束时刻都是 framework 处理上报时的单调时钟，不能直接替换为 `Location.getElapsedRealtimeNanos()` 中的位置时间戳。做同设备、同场景的前后对比时，应固定指标来源和计时口径；“冷启动必为 30–60 秒”或“A-GPS 必为 1–5 秒”没有跨设备保证。
+
+[源码依据：[GnssLocationProvider.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/location/gnss/GnssLocationProvider.java#1258) 的 `startNavigating()`、`handleReportLocation()` 与 `onReportLocation()`；[GnssNative.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/location/gnss/hal/GnssNative.java#613) 的 `start()` 与 `reportLocation()`；`GnssStatusProvider.onReportFirstFix()`、`LocationManager.GnssStatusTransport.onFirstFix()`，均为 `android-17.0.0_r1`。]
 
 做可重复测试时，至少记录：
 
