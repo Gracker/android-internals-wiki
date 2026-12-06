@@ -17087,6 +17087,46 @@
       "summary": "将 Hilt Worker 的 SingletonComponent 可见性等同于依赖实例的应用生命周期",
       "type": "source-mismatch",
       "updated_at": "2026-12-04T22:41:05.193563+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "已按 android-17.0.0_r1 hardware_buffer.h 466-583 补齐 usage 未定义行为、CPU lock 单层和 CPU 标志、负 fence 写完成前提、阻塞、并发写与 BLOB 例外、unlock 完成信号及 fd 关闭责任；同步修正清单、图注和源码索引。新增行中文门禁与 git diff --check 通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261206-080518-1aed31c4",
+      "created_at": "2026-12-06T08:10:22.483049+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261206-080518-1aed31c4",
+      "details": "4.10.5 只列格式、usage、缓存一致性和 fence 的抽象检查项；r1 hardware_buffer.h 466-480 明确与创建 usage 不兼容的访问可能终止进程，509-558 限定 CPU usage、单层、负 fence 前自行保证写入完成及可能阻塞，564-583 规定 unlock 完成信号与 fd 清理责任。应补充可直接用于实现检查的边界，不能把句柄导入成功当成同步已完成。",
+      "id": "AIW-4.10-P2-hardwarebuffer-usage-fence-contract",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/nativewindow/include/android/hardware_buffer.h"
+      ],
+      "status": "fixed",
+      "summary": "HardwareBuffer 的用途与同步清单遗漏不兼容 usage 的未定义行为及 CPU lock/unlock fence 条件",
+      "type": "lifecycle-warning",
+      "updated_at": "2026-12-06T08:16:44.513190+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "已按 r1 Activity.java 424-445、2683-2708 补充 paused 仍可见和 Android 10 起多 resumed 的边界，明确 resumed 数量不能替代可见容器与实际使用者判断；增加分屏焦点切换测量。保留 FlutterBoost 版本和复现缺口；新增行中文门禁与 git diff --check 通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261206-080518-1aed31c4",
+      "created_at": "2026-12-06T08:10:22.589227+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261206-080518-1aed31c4",
+      "details": "4.10.10 新增后台样本段已区分单页面和共享引擎，但从 Application.ActivityLifecycleCallbacks 汇总状态到释放共享资源之间仍缺可见性边界。r1 Activity.java 424-445、2683-2708 说明 paused Activity 在多窗口中可见，Android 10 起系统可有多个 resumed Activity；应避免把 resumed 计数为零直接当成无使用者，并把分屏焦点切换纳入返回可用性与内存测量。",
+      "id": "AIW-4.10-P2-background-visible-activity-boundary",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/Activity.java"
+      ],
+      "status": "fixed",
+      "summary": "后台释放测量遗漏 paused 仍可见和多 resumed 边界，未覆盖分屏焦点切换",
+      "type": "lifecycle-boundary",
+      "updated_at": "2026-12-06T08:16:44.581288+08:00"
     }
   ],
   "schema_version": 1
