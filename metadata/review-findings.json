@@ -7848,15 +7848,15 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch01-architecture/05-art-compilation-verification-deoptimization.md",
-      "close_note": "已对照 dex2oat.cc 的 kCompilerFilter 写入与 1562–1576 行降级注释和实现；同步收紧 pm art dump 过滤器描述，未保留相反结论。",
+      "close_note": "已统一修正正文五处过度承诺；dex2oat.cc 1562–1576 明示内部降级不回写过滤器，DumpHelper 203–213 仅输出包级状态。",
       "closed_by": "aiw-polish-idle-audit",
-      "closed_run_id": "20261021-183520-idle-audit-ef881f62",
+      "closed_run_id": "20261207-223519-idle-audit-ef881f62",
       "created_at": "2026-10-21T18:47:10.174627+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261021-183520-idle-audit-ef881f62",
-      "details": "dex2oat.cc 明确说明内部降级不回写此前保存的 compiler-filter。已补充启动镜像扩展豁免、区分实际 verify 级别工作与 OAT 状态字段，并以日志和方法级机器码检查作为观察入口。",
+      "details": "复核发现此前只修正了超大 DEX 专节，策略说明、强制编译、属性排查和常见误区仍把 pm art dump/OAT 字段写成最终 AOT 覆盖依据。已统一收窄为包级产物记录，并要求结合内部降级日志和方法级机器码检查。复用原 finding id。",
       "id": "finding-decafece65d9",
-      "log_path": "logs/audit/2026-10-21-20261021-183520-idle-audit-ef881f62-idle-audit.md",
+      "log_path": "logs/audit/2026-12-07-20261207-223519-idle-audit-ef881f62-idle-audit.md",
       "severity": "P2",
       "source_paths": [
         "https://android.googlesource.com/platform/art/+/android-17.0.0_r1/dex2oat/dex2oat.cc",
@@ -7865,7 +7865,7 @@
       "status": "fixed",
       "summary": "超大 DEX 内部降级没有说明 OAT 文件头仍保留原编译过滤器",
       "type": "compiler-filter-observability",
-      "updated_at": "2026-10-21T18:47:10.229619+08:00"
+      "updated_at": "2026-12-07T22:40:27.548001+08:00"
     },
     {
       "chapter": "src/part5-app/ch25-power-size/01-power-diagnosis-oem-background.md",
@@ -17214,6 +17214,26 @@
       "summary": "并发 GC 请求段混入旧稿勘误并将任务队列遍历误释为 GC 根扫描",
       "type": "misleading-explanation",
       "updated_at": "2026-12-06T22:41:04.302677+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/05-art-compilation-verification-deoptimization.md",
+      "close_note": "已对照 README Dexopt scenarios 与 Pre-reboot Dexopt 定位修正场景名；Android 15 引入、Android 16 起 OTA 异步化的来源边界未泛化到旧版本。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261207-223519-idle-audit-ef881f62",
+      "created_at": "2026-12-07T22:40:27.639934+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261207-223519-idle-audit-ef881f62",
+      "details": "场景表将 ab-ota 命名为更新应用前优化，混淆普通应用更新与 OTA/Mainline 系统更新。固定标签 ART Service README 明确 ab-ota 对应有待安装的 OTA/Mainline 更新，已将场景名改为系统更新重启前优化，保留其余条件与默认策略。",
+      "id": "finding-829a8227f59e",
+      "log_path": "logs/audit/2026-12-07-20261207-223519-idle-audit-ef881f62-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/android-17.0.0_r1/libartservice/service/README.md"
+      ],
+      "status": "fixed",
+      "summary": "ab-ota 场景被误标为更新应用前优化",
+      "type": "dexopt-scenario-boundary",
+      "updated_at": "2026-12-07T22:40:27.734188+08:00"
     }
   ],
   "schema_version": 1
