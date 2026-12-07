@@ -121,11 +121,11 @@ sources:
   path: https://github.com/google/perfetto/blob/v52.0/src/trace_processor/perfetto_sql/stdlib/slices/with_context.sql
 - type: official
   path: https://source.android.com/docs/core/runtime/art-ti
-last_verified: '2026-10-21'
-last_source_verified_at: '2026-10-21T18:44:35+08:00'
-last_idle_audit_at: '2026-10-21T18:44:35+08:00'
+last_verified: '2026-12-07'
+last_source_verified_at: '2026-12-07T22:39:10+08:00'
+last_idle_audit_at: '2026-12-07T22:39:10+08:00'
 last_verified_against: AOSP android-17.0.0_r1; ART Service; Android Developers; Perfetto slices.with_context
-verification_scope_note: 核验编译过滤器、ART Service 场景与命令、超大 DEX 降级、画像版本边界、JIT 热度与缓存、去优化作用域、ART TI 权限和 SIGQUIT 输出路径；Perfetto SQL 已做空轨迹语法与模块依赖检查，未做设备性能实测。
+verification_scope_note: 最新抽检覆盖 ART Service 场景与命令、超大 DEX 内部降级与过滤器记录边界、画像版本边界、JIT 缓存默认值、去优化原因枚举与单帧轨迹范围、ART TI 权限；既有 Perfetto SQL 空轨迹检查未复跑，未做设备性能实测。
 related_chapters:
 - '1.2'
 - '4.2'
@@ -245,7 +245,7 @@ pm.dexopt.inactive=verify
 pm.dexopt.cmdline=verify
 ```
 
-设备厂商（OEM）可以调整这些属性，ART Service 也会根据代码使用画像、共享代码、存储压力和编译原因选择或降低过滤器级别。所以设备上落到哪个级别，要以 `pm art dump` 的实际输出为准；“Android 17 安装后一定是 `speed-profile`（current profile）”只是想当然。
+设备厂商（OEM）可以调整这些属性，ART Service 也会根据代码使用画像、共享代码、存储压力和编译原因选择或降低过滤器级别。诊断时先用 `pm art dump` 核对包级产物记录；记录的过滤器能否代表实际 AOT 范围，还要检查超大 DEX 内部降级和方法级代码覆盖。“Android 17 安装后一定是 `speed-profile`（current profile）”只是想当然。
 
 ### dex2oat 做了什么
 
@@ -442,7 +442,7 @@ adb shell pm compile -f -m speed com.example.app
 adb shell pm compile --reset com.example.app
 ```
 
-`speed-profile` 没有可用画像时，结果会受 ART Service 策略影响；每次实验都要重新导出状态，命令退出码说明的问题有限，最终编译过滤器要以导出结果为准。
+`speed-profile` 没有可用画像时，结果会受 ART Service 策略影响；每次实验都要重新导出状态，并结合 `dexopt` 日志核对实际行为。命令退出码和状态中的过滤器字段都不能单独证明方法级 AOT 覆盖。
 
 #### `oatdump` 与画像导出的适用条件
 
@@ -602,7 +602,7 @@ Android 14 起，应用在设备端生成的 `dexopt` 产物由 ART Service 管�
 | Mainline 更新后首次开机 | `boot-after-mainline-update` | 重点处理 SystemUI 和桌面启动器；桌面启动器使用 `speed-profile`，SystemUI 由 `dalvik.vm.systemuicompilerfilter` 决定 | 不会对所有应用重新执行 AOT |
 | 应用安装 | `install`、`install-fast`、`install-bulk*` | DM 含 Cloud Profile 时用 `speed-profile`，否则用 `verify` | 快速安装场景或增量安装可以跳过安装期 `dexopt` |
 | 日常后台优化 | `bg-dexopt` / `inactive` | 每日空闲且充电时运行；对主 DEX 和次级 DEX 执行 profile 引导的 `dexopt` | 条件消失时任务会被取消；稍后重试不代表失败 |
-| 更新应用前优化 | `ab-ota` | OTA 或 Mainline 更新时，在空闲充电窗口针对新依赖环境执行重启前 Dexopt，目标为 `speed-profile` | 用户提前重启时可能尚未完成，剩余包先以 `verify` 运行 |
+| 系统更新重启前优化 | `ab-ota` | OTA 或 Mainline 更新时，在空闲充电窗口针对新依赖环境执行重启前 Dexopt，目标为 `speed-profile` | 用户提前重启时可能尚未完成，剩余包先以 `verify` 运行 |
 | 命令行 | `cmdline` | 默认 `verify`，可显式指定支持的 filter | 指定 `speed-profile` 不保证 profile 可用 |
 
 标准属性默认值是：
@@ -706,7 +706,7 @@ adb shell getprop |
   grep -E 'pm.dexopt|dalvik.vm.*compilerfilter|dalvik.vm.*dex2oat|dalvik.vm.usejit'
 ```
 
-属性反映的是默认策略；某个包最终用什么过滤器，还要以 `pm art dump` 为准。
+属性反映默认策略；`pm art dump` 可核对包级产物记录，超大 DEX 是否在内部降级还要结合 `dex2oat` 日志。
 
 #### 2. 查看包级最终状态
 
@@ -737,7 +737,7 @@ adb shell pm compile -m speed-profile -f -v com.example.app
 adb shell pm art dump com.example.app
 ```
 
-`-f` 表示即使现有产物“不差于”目标也强制执行。命令成功离“最终一定是 `speed-profile`”还差一步：没有可用 profile 时仍可能得到 `verify`，所以必须再次运行 `pm art dump` 查看结果。
+`-f` 表示即使现有产物“不差于”目标也强制执行。没有可用 profile 时仍可能得到 `verify`，所以命令成功后要再次运行 `pm art dump` 核对包级记录；遇到超大 DEX，还需检查内部降级日志和方法级机器码，不能仅凭记录中的 `speed-profile` 判断编译覆盖。
 
 如需建立“尽可能全面 AOT”的实验对照，可执行：
 
@@ -1209,7 +1209,7 @@ adb shell pidof com.example.app
 
 ### “存在 ODEX 就说明应用已经全量编译”
 
-ODEX 可以只包含部分方法的机器码，编译过滤器甚至可能只做验证。应以 `pm art dump` 和 OAT 文件头为准。
+ODEX 可以只包含部分方法的机器码，`verify` 也不生成应用方法的 AOT 代码。`pm art dump` 和 OAT 文件头可以查看记录的过滤器；超大 DEX 内部降级后，这个值可能仍是降级前的请求值。要确认关键路径是否已有机器码，还需结合 `dex2oat` 日志、匹配构建的 `oatdump` 方法级代码检查和实际运行轨迹。
 
 ### “基准画像会加速所有代码”
 
