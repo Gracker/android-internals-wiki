@@ -17276,6 +17276,68 @@
       "summary": "当前 unsignaled 官方页面未载明正文所归因的可能弃用警告",
       "type": "source-mismatch",
       "updated_at": "2026-12-08T10:42:32.661340+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/02-jank-methodology-scenarios-cases.md",
+      "close_note": "按 OnBackInvokedDispatcher API 与 android-17.0.0_r1 定义重写 Predictive Back 优先级段：overlay 指菜单和导航抽屉等 UI 浮层；补全观察者触发条件、API 36 单回调限制与 API 37 多回调顺序未定义。原位移除错误释义，保留 finalized。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-143518-idle-audit-1099e59d",
+      "created_at": "2026-12-08T14:39:26.792497+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-143518-idle-audit-1099e59d",
+      "details": "Predictive Back 段把 overlay 优先级解释为硬件叠加平面；固定基线 OnBackInvokedDispatcher 明确定义为菜单、导航抽屉等 UI 浮层的返回优先级。该段还遗漏观察者仅在其他默认及以上优先级回调未消费返回时调用，以及 API 36 单观察者 / API 37 多观察者且顺序未定义的边界。",
+      "id": "finding-b83771acef1b",
+      "log_path": "logs/audit/2026-12-08-20261208-143518-idle-audit-1099e59d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/window/OnBackInvokedDispatcher",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/OnBackInvokedDispatcher.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/WindowOnBackInvokedDispatcher.java"
+      ],
+      "status": "fixed",
+      "summary": "预测性返回将 PRIORITY_OVERLAY 误释为硬件叠加平面，观察回调边界不完整",
+      "type": "api-semantics",
+      "updated_at": "2026-12-08T14:40:55.405484+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/02-jank-methodology-scenarios-cases.md",
+      "close_note": "按已列来源现行逐行统计替换旧表，分列箭头区间与线程统计区间、不可中断等待总量与其中 Block I/O 子类，保留 D/K 语义并明确历史样本不构成单因素实验。未声称本次独立读取图片或重跑原设备。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-143518-idle-audit-1099e59d",
+      "created_at": "2026-12-08T14:42:25.153599+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-143518-idle-audit-1099e59d",
+      "details": "已列低内存来源的现行正文按原截图区分箭头选区和线程统计选区；线程统计 Running 为 682.137/624.278 ms，不可中断等待合计为 783.385/139.417 ms，其中 Block I/O 为 647.450/33.097 ms。章节仍用约 750/130 ms 的旧混合分类和 600–682 ms 来源差异，并未说明不是单因素受控对照。",
+      "id": "finding-297d0c1b3c9b",
+      "log_path": "logs/audit/2026-12-08-20261208-143518-idle-audit-1099e59d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://www.androidperformance.com/2019/09/18/Android-Jank-Due-To-Low-Memory/"
+      ],
+      "status": "fixed",
+      "summary": "低内存案例沿用旧近似数值并混淆不可中断等待与 Block I/O 分类",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-08T14:45:17.083046+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/02-jank-methodology-scenarios-cases.md",
+      "close_note": "三处二分改为来源实际记录的升级前后 APK 对比复测；SDK 修复只保留原文“修复后各项指标正常”，不再断言删除功能。责任表同步区分已披露 SDK 修复与移除无用工作/有界线程池等通用建议。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-143518-idle-audit-1099e59d",
+      "created_at": "2026-12-08T14:42:25.242188+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-143518-idle-audit-1099e59d",
+      "details": "QQ 音乐技术团队公开复盘只记载 adb 排查增量线程、TRTC 升级前后 APK 对比复测和 SDK 方修复，未披露版本二分步骤，也没有明确修复方式就是删除该功能。正文三处将二分归于原团队，并将修复动作写死为移除功能。",
+      "id": "finding-32c0f753dc61",
+      "log_path": "logs/audit/2026-12-08-20261208-143518-idle-audit-1099e59d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://cloud.tencent.com/developer/article/2372774"
+      ],
+      "status": "fixed",
+      "summary": "WeSing SDK 案例把升级前后复测写成版本二分并断言移除功能",
+      "type": "unsupported-attribution",
+      "updated_at": "2026-12-08T14:45:17.170058+08:00"
     }
   ],
   "schema_version": 1
