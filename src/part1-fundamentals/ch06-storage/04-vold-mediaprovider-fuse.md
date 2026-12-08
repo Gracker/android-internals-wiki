@@ -5,6 +5,8 @@ section: '6.4'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-10-23'
+last_source_verified_at: '2026-12-08T18:38:28+08:00'
+last_idle_audit_at: '2026-12-08T18:38:28+08:00'
 last_verified_against: Android Developers shared media docs; AOSP storage scoped/fuse-passthrough/sdcardfs-deprecate docs; AOSP android-17.0.0_r1 system/vold + packages/providers/MediaProvider; Android common kernel android17-6.18-2026-06_r6 FUSE sources; local ch24.4 related chapter
 confidence: medium
 sources:
@@ -294,7 +296,7 @@ Android common kernel 为 MediaProvider 的 mixed-mode（混合模式）用例�
 
 相册列表这类场景我们优先查 MediaStore，projection（查询返回列）只保留界面和分页要用的字段，例如 `_ID`、`DATE_TAKEN`、`MIME_TYPE`、`WIDTH`、`HEIGHT`；等用户打开详情、编辑或上传时，再通过 URI 打开具体文件。
 
-反过来，为了拿到“文件路径”先扫一遍整个媒体库、再对每个条目 `stat()` 一遍，会同时引入数据库查询、FUSE 元数据请求和缩略图解码，这条路径我们要避开。确有 native 库只接受 fd 时，可以用 ParcelFileDescriptor.detachFd() 明确移交 fd 所有权，并由接收方在不再使用时 close；库只接受路径时，再评估复制到私有工作目录的成本。
+反过来，为了拿到“文件路径”先扫一遍整个媒体库、再对每个条目 `stat()` 一遍，会叠加数据库查询和逐项属性查询的成本，这类重复查询应尽量避免。属性请求是否进入 FUSE daemon，还受缓存与实际挂载路径影响。`stat()` 本身不解码缩略图，界面加载缩略图的读取与解码耗时应单独统计。确有 native 库只接受 fd 时，可以用 ParcelFileDescriptor.detachFd() 明确移交 fd 所有权，并由接收方在不再使用时 close；库只接受路径时，再评估复制到私有工作目录的成本。
 
 
 ### 图片编辑、视频处理与断点续传
