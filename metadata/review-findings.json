@@ -17338,6 +17338,28 @@
       "summary": "WeSing SDK 案例把升级前后复测写成版本二分并断言移除功能",
       "type": "unsupported-attribution",
       "updated_at": "2026-12-08T14:45:17.170058+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch06-storage/04-vold-mediaprovider-fuse.md",
+      "close_note": "已按 r1 pf_getattr 的 lstat/fuse_reply_attr 路径和 openTypedAssetFileCommon 的 wantsThumb/ensureThumbnail 分支改写：分开数据库与属性查询成本、FUSE 请求的缓存/挂载边界，以及显式缩略图加载的读取和解码成本。正文门禁、元数据、SUMMARY 和 git diff --check 均通过；保留 fd 所有权与路径库建议。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-183518-idle-audit-3327e53b",
+      "created_at": "2026-12-08T18:38:28.860111+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-183518-idle-audit-3327e53b",
+      "details": "原文称扫描媒体库后逐项 stat 会同时引入数据库查询、FUSE 元数据请求和缩略图解码。android-17.0.0_r1 FuseDaemon.cpp pf_getattr 仅检查路径并执行 lstat/fuse_reply_attr；MediaProvider.java openTypedAssetFileCommon 在 wantsThumb 分支另行 ensureThumbnail。应分开属性查询与显式缩略图加载成本，并保留缓存及实际路径的边界。",
+      "id": "finding-ch06-04-stat-thumbnail-cost",
+      "log_path": "logs/audit/2026-12-08-20261208-183518-idle-audit-3327e53b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/jni/FuseDaemon.cpp#1091",
+        "https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/src/com/android/providers/media/MediaProvider.java#10830",
+        "https://developer.android.com/training/data-storage/shared/media#load-thumbnails"
+      ],
+      "status": "verified",
+      "summary": "相册扫描段把 stat 属性查询与缩略图解码混为同一条必经路径",
+      "type": "incorrect-cost-attribution",
+      "updated_at": "2026-12-08T18:39:39.316463+08:00"
     }
   ],
   "schema_version": 1
