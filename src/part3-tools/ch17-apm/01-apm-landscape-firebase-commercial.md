@@ -97,7 +97,7 @@ last_consolidated_at: '2026-08-24'
 
 # APM 全景、Firebase 与商业平台选型
 
-APM 在客户端采集启动、帧、网络、资源、Crash 和 ANR（Application Not Responding） 等应用可见信号，再由服务端聚合和归因。我们先建立客户端信号的总体图景，再看 Firebase 与商业平台在信号覆盖、数据模型、部署成本和生态集成上的差异。
+APM 在客户端采集启动、帧、网络、资源、Crash 和 ANR（Application Not Responding）这些应用看得见的信号，再交给服务端聚合和归因。我们先建立客户端信号的总体图景，再看 Firebase 与商业平台在信号覆盖、数据模型、部署成本和生态集成上的差异。
 
 ## 客户端信号、采集架构与选型维度
 
@@ -111,13 +111,15 @@ APM（Application Performance Monitoring，应用性能监控）负责回答三�
 - 影响面有多大，是否值得进入修复队列；
 - 能否保留一份足以继续诊断的现场样本。
 
-APM SDK 通常看得到的，是应用有权限采集的那部分信号。一份慢帧报告，首先说明它满足了该 SDK 的指标定义；帧范围、刷新率、报告丢失和采样这几项检查也要跟着做。至于责任段在主线程、RenderThread、CPU调度、Binder、I/O、GPU还是SurfaceFlinger，要等我们把同一事件的运行证据接回来才能判断。
+APM SDK 通常看得到的，是应用有权限采集的那部分信号。所以我们拿到一份慢帧报告时，先确认它满足了该 SDK 的指标定义，再依次核对帧范围、刷新率、报告丢失和采样这几项。至于责任段落在主线程、RenderThread、CPU 调度、Binder、I/O、GPU 还是 SurfaceFlinger，要等我们把同一事件的运行证据接回来才能判断。
 
 进程死亡同样有多种来源：Java crash、native（C/C++ 等本地代码） crash、ANR（Application Not Responding，应用无响应）、LMK（Low Memory Kill）、force-stop、安装更新或系统策略。光凭一个耗时数字或 `reason`（退出原因字段），我们还到不了根因；要往下走，手里得有一份能继续展开的现场。
 
-所以分工是：APM 负责发现问题和筛选样本，Perfetto、Android Studio Profiler、simpleperf（CPU 采样工具）、heap dump（堆对象快照）、AGI（Android GPU Inspector） 和 dumpsys（系统状态查询命令） 负责复现并定位原因。线上系统先给出分布和样本，我们再挑出样本，用线下及系统工具把它展开到线程、调用栈、资源、GPU 和显示路径。
+所以分工是：APM 负责发现问题和筛选样本，Perfetto、Android Studio Profiler、simpleperf（CPU 采样工具）、heap dump（堆对象快照）、AGI（Android GPU Inspector）和 dumpsys（系统状态查询命令）负责复现并定位原因。线上系统先给出分布和样本，我们再挑出样本，用线下及系统工具把它展开到线程、调用栈、资源、GPU 和显示路径。
 
 ### Android 17 复核基线
+
+先固定本章的复核基线。下面这张表把平台、内核、Jetpack、第三方 SDK 和 Play 五层分开，每层对应的版本，以及 APM 在这一层能看到的内容如下：
 
 
 | 层级 | 版本基线 | APM 能看到什么 |
@@ -132,7 +134,7 @@ APM SDK 通常看得到的，是应用有权限采集的那部分信号。一份
 
 表中的 jank 指渲染过慢造成的卡顿帧，UI state 是当时的页面与交互状态，wake lock 是阻止设备进入休眠的系统锁。
 
-Android 平台版本与 APM SDK 版本要分别记录。平台升级不会自动升级应用内的 Matrix、KOOM（Kwai 的内存监控项目）、JankStats（Jetpack 的逐帧卡顿统计库）、Firebase 或自研 SDK；反过来，升级 SDK 也不会改变设备的 framework（Android 框架层） 和 kernel（内核） 实现。
+Android 平台版本与 APM SDK 版本要分别记录。平台升级不会自动升级应用内的 Matrix、KOOM（Kwai 的内存监控项目）、JankStats（Jetpack 的逐帧卡顿统计库）、Firebase 或自研 SDK；反过来，升级 SDK 也不会改变设备的 framework（Android 框架层）和 kernel（内核）实现。
 
 ### 从异常指标到可验证结论
 
@@ -145,15 +147,15 @@ Android 平台版本与 APM SDK 版本要分别记录。平台升级不会自动
 
 图：先由指标定位影响面，再把场景、样本与深证据接回复现和修复对照。 箭头表示调查顺序；指标或时间接近，离判定根因还差一层证据。
 
-事件合同中的 `slow_frame_rate` 是慢帧占比，`stack`（线程调用栈）保存问题发生时的调用现场，`session_id`（使用会话标识） 用于关联同一次使用会话。这些字段负责把范围缩小到版本、设备和页面；至于慢帧发生在哪一行代码，要等后面的深证据才能回答。
+事件合同中的 `slow_frame_rate` 是慢帧占比，`stack`（线程调用栈）保存问题发生时的调用现场，`session_id`（使用会话标识）用于关联同一次使用会话。这些字段负责把范围缩小到版本、设备和页面；至于慢帧发生在哪一行代码，要等后面的深证据才能回答。
 
-举个完整例子。灰度发布的看板上，图片编辑页的慢帧率只在某个版本和一组低内存设备上升。JankStats 样本带有页面、操作和帧时长，但缺少主线程阻塞点，于是团队从该分组挑选可复现设备，采集 Perfetto，看到每次缩放都会在主线程同步解码大图并伴随 I/O 等待；simpleperf 或方法 trace 再把耗时集中的调用定位出来。
+举个完整例子。灰度发布的看板上，图片编辑页的慢帧率只在某个版本和一组低内存设备上升。JankStats 样本带有页面、操作和帧时长，但缺少主线程阻塞点，于是我们从该分组挑选可复现设备，采集 Perfetto，看到每次缩放都会在主线程同步解码大图并伴随 I/O 等待；simpleperf 或方法 trace 再把耗时集中的调用定位出来。
 
 修复后，用相同图片、相同操作序列和相同编译模式跑 Macrobenchmark（Jetpack 的端侧性能基准工具），再在小流量灰度中观察原指标、用于归并同类问题的堆栈特征，以及 crash/ANR 副作用。这次“改善”要成为相同统计规则下的结论，前提是分母、采样率和设备范围都保持不变；其中任何一项换过，对比就要重做。
 
 ### 四类性能工具的分工
 
-Android 性能工具至少分成四类，依据是采集位置、运行阶段、输出证据和工程成本。选型时我们按这四个维度对号入座，“都能看性能”这句话帮不上忙。
+Android 性能工具至少分成四类，依据是采集位置、运行阶段、输出证据和工程成本。选型时我们按这四个维度对号入座；“都能看性能”这句话帮不上忙。
 
 | 类别 | 代表能力 | <span style="white-space:nowrap">运行位置</span> | 主要输出 | 典型成本 |
 |---|---|---|---|---|
@@ -162,11 +164,11 @@ Android 性能工具至少分成四类，依据是采集位置、运行阶段、
 | 线下诊断 | Perfetto、Profiler、simpleperf、LeakCanary、AGI、dumpsys | Debug / QA / 实验室 | trace、调用栈、heap、GPU 命令流、系统状态 | 需要设备、复现和人工分析 |
 | Benchmark / CI | Macrobenchmark、Microbenchmark、PerfDog、设备 benchmark | CI / 实验室 | 可比较的耗时、帧、吞吐、功耗或分数 | 测试环境、预热、编译模式、设备与温度控制 |
 
-表里的 Release 指供用户安装的发布构建，Debug 指开发调试构建，QA 指测试阶段；CI（Continuous Integration，持续集成） 在代码变更后自动构建和测试。
+表里的 Release 指供用户安装的发布构建，Debug 指开发调试构建，QA 指测试阶段；CI（Continuous Integration，持续集成）在代码变更后自动构建和测试。
 
 这四类各有所长：客户端 APM 覆盖大量真实设备，代价是权限与采样预算；线下工具证据更深，覆盖的却是少量可复现场景；Benchmark 适合改动前后对比，结论限于测试环境；平台信号的指标口径更稳定，受制于版本、设备支持和数据可见性。
 
-Android vitals与自建APM的数值可能不同。Play数据受设备认证、安装来源、数据共享和隐私门槛约束；crash/ANR核心问题率常按DAU统计，启动和渲染另有事件/会话口径，一律称作DAU问题率会出错。比较之前，人群、窗口、分母、去重与定义先对齐。
+Android vitals 与自建 APM 的数值可能不同，原因我们要先找出来。Play 数据受设备认证、安装来源、数据共享和隐私门槛约束；crash/ANR 核心问题率常按 DAU 统计，启动和渲染则另有事件或会话口径，把两者都叫作 DAU 问题率，数字就对不上。所以比较之前，人群、窗口、分母、去重与定义要先对齐。
 
 ### 四类证据各有用途
 
@@ -185,7 +187,7 @@ Android vitals与自建APM的数值可能不同。Play数据受设备认证、�
 
 指标适合版本门禁、趋势和分组排序。我们在看板上追一个上升的 P95 时，它只说明分布尾部变差；要落到具体某一行代码，还需要样本和上下文。
 
-这些名称保留英文，便于和看板字段对应：`p50` 是中位数，`p95` / `p99` 是第 95 / 99 百分位，`ms` 是毫秒，`rate` 是发生率；TTFB（Time to First Byte） 表示从发起请求到收到首字节的时间。版本门禁指达到阈值后阻止继续发布。
+这些名称保留英文，便于和看板字段对应：`p50` 是中位数，`p95` / `p99` 是第 95 / 99 百分位，`ms` 是毫秒，`rate` 是发生率；TTFB（Time to First Byte）表示从发起请求到收到首字节的时间。版本门禁指达到阈值后阻止继续发布。
 
 #### 样本：保留一次现场
 
@@ -209,7 +211,7 @@ Android vitals与自建APM的数值可能不同。Play数据受设备认证、�
 - AGI 解释 GPU 命令、shader（着色器程序）、资源和渲染 pipeline（流水线）；
 - ProfilingManager 在受支持版本上提供受控的 system trace（系统时间线）、heap dump、heap profile（堆分配采样） 或 stack sample。
 
-这类文件较大、采集成本高，逐事件上传不现实。常见策略是先用轻量指标筛选，再对少量样本提升证据等级。
+这类文件较大、采集成本也高，逐事件上传不现实，所以常见策略是先用轻量指标筛选，再对少量样本提升证据等级。
 
 #### 上下文：决定样本能否比较
 
@@ -239,15 +241,15 @@ Android vitals与自建APM的数值可能不同。Play数据受设备认证、�
 | 系统 profiling | 调度、系统服务、heap、stack 等 | 少量高价值现场 | 受权限、频率限制、redaction（敏感字段裁剪）和系统支持约束 |
 | 外部测试采样 | FPS、CPU、内存、温度、功耗等 | QA、竞品或设备对比 | 不等于线上用户数据；采样源和指标定义要核对 |
 
-PLT/inline hook 改写 native 函数跳转，JVMTI（Java Virtual Machine Tool Interface）提供 Java 虚拟机观测接口，malloc hook 观察 native 内存分配。这三条路线能看到更底层的事件，代价是更依赖 ABI（应用二进制接口，此处主要指 `arm64-v8a` 等 CPU 架构）、动态链接器（linker）和设备 ROM（厂商系统） 的实现。
+PLT/inline hook 改写 native 函数跳转，JVMTI（Java Virtual Machine Tool Interface）提供 Java 虚拟机观测接口，malloc hook 观察 native 内存分配。这三条路线能看到更底层的事件，代价是更依赖 ABI（应用二进制接口，此处主要指 `arm64-v8a` 等 CPU 架构）、动态链接器（linker）和设备 ROM（厂商系统）的实现。
 
-采集代码也会改变被测系统。主线程抓栈、每帧序列化、Hprof dump、native allocation tracking（原生内存分配跟踪） 和长 trace 都可能造成额外卡顿、内存或 I/O。上线前，我们要在高端与低端设备上把 CPU 时间、主线程时间、内存、包体、磁盘、流量和电量都测一遍；确认“功能能否收到数据”只是起点。
+采集代码也会改变被测系统。主线程抓栈、每帧序列化、Hprof dump、native allocation tracking（原生内存分配跟踪）和长 trace 都可能造成额外卡顿、内存或 I/O。上线前，我们要在高端与低端设备上把 CPU 时间、主线程时间、内存、包体、磁盘、流量和电量都测一遍；确认“功能能否收到数据”只是起点。
 
 ### JankStats 与 FrameMetrics 的版本差异
 
-本篇固定核对`androidx.metrics:metrics-performance:1.0.0`；2026-10-26官方release页仍将其列为稳定版。JankStats在API24+使用FrameMetrics，更早版本使用OnPreDraw路径；同一API外观不保证各系统版本有相同字段和精度。
+本篇固定核对 `androidx.metrics:metrics-performance:1.0.0`；2026-10-26 官方 release 页仍将其列为稳定版。JankStats 在 API 24+ 使用 FrameMetrics，更早版本使用 OnPreDraw 路径。同一个 API 外观下，各系统版本的字段和精度仍可能不同，下面的表把这一点分开列出来。
 
-版本差异可按下面理解：
+版本差异按系统版本分三档：
 
 | <span style="white-space:nowrap">系统版本</span> | 主要来源 | 能力边界 |
 |---|---|---|
@@ -255,22 +257,22 @@ PLT/inline hook 改写 native 函数跳转，JVMTI（Java Virtual Machine Tool I
 | <span style="white-space:nowrap">API 24—30</span> | <code>Window.<wbr>OnFrameMetrics<wbr>AvailableListener</code> | 可获得 UI/CPU 相关耗时；回调由 FrameMetrics 线程交付 |
 | <span style="white-space:nowrap">API 31—37</span> | FrameMetrics + deadline（帧截止时间）信息 | 可使用 `frameOverrunNanos` / `DEADLINE` 判断超过目标帧期限的时长 |
 
-JankStats在启用跟踪并取得有效帧数据时才调用listener；回调一直静默，渲染和卡顿也可能照常发生。回调要快速返回，FrameData会复用，异步处理需复制所需数值与状态。固定1.0.0的isJank比较UI时长和乘过heuristic multiplier的预期时长（默认2.0）；API31+的frameOverrunNanos另由TOTAL_DURATION−DEADLINE计算，正overrun与isJank判为true是两条独立判定。
+JankStats 只在启用跟踪并取得有效帧数据时才调用 listener，所以回调一直静默时，渲染和卡顿也可能照常发生。回调要快速返回；FrameData 会被复用，异步处理前要先复制所需的数值与状态。固定 1.0.0 的 isJank 比较 UI 时长和乘过 heuristic multiplier 的预期时长（默认2.0）；API 31+ 的 frameOverrunNanos 另由 TOTAL_DURATION − DEADLINE 计算。正 overrun 和 isJank 判为 true 是两条独立判定，读数据时也要分开读。
 
 <!-- gracker-diagram: ch17-01-05-jank-and-deadline -->
 ![JankStats启发式判定与deadline超时](../../assets/diagrams/ch17/ch17-01-05-jank-and-deadline.png)
 
 图：固定JankStats1.0.0的isJank和API31+ overrun使用不同输入与边界。 默认multiplier为2.0；正overrun换算不出isJank，回调报告丢失也推不出显示丢帧数。
 
-FrameMetrics 的 `TOTAL_DURATION` 表示该帧从开始到提交给显示子系统的总时长；各 stage 可能重叠，子项之和与 total 对不上是正常现象。它也量不到物理屏幕真正 present 的时间——要回答这一段，我们转向 Perfetto FrameTimeline、SurfaceFlinger/HWC（Hardware Composer，显示硬件合成器） 和 GPU/display 证据，分析 display present。
+FrameMetrics 的 `TOTAL_DURATION` 表示该帧从开始到提交给显示子系统的总时长；各 stage 可能重叠，子项之和与 total 对不上是正常现象。它也量不到物理屏幕真正 present 的时间，要回答这一段，我们转向 Perfetto FrameTimeline、SurfaceFlinger/HWC（Hardware Composer，显示硬件合成器）和 GPU/display 证据，分析 display present。
 
-JankStats 的 UI state 需要由应用维护。页面、滚动、过渡、列表类型等状态没有及时清理时，慢帧会被关联到过期场景，服务端统计会很精确地计算出一个错误结论。
+JankStats 的 UI state 要由应用自己维护。页面、滚动、过渡、列表类型等状态没有及时清理时，慢帧就会被关联到过期场景，服务端会精确地算出一个错误结论。
 
 ### ApplicationExitInfo 的读取与归因
 
 #### 应用 API 与服务端路径
 
-API 30 起，应用可调用 `ActivityManager.getHistoricalProcessExitReasons()` 查询历史 `ApplicationExitInfo`，调用路径是：
+排查进程死亡时，我们先看系统能给出什么记录。API 30 起，应用可调用 `ActivityManager.getHistoricalProcessExitReasons()` 查询历史 `ApplicationExitInfo`，调用路径是：
 
 ```text
 App
@@ -281,9 +283,9 @@ App
   → NativeTombstoneManager 合并可访问 tombstone
 ```
 
-UID 是 Android 基于 Linux 用户标识实现的应用隔离身份。上面的路径说明查询会跨 Binder 进入 `system_server`（承载核心 Android 服务的进程），还可能合并 tombstone（native 崩溃记录）。这条查询要避开冷启动首帧：我们通过后台 executor（执行线程池） 查询最近记录，按 timestamp、process name 和 version/session 边界去重后再上报。
+UID 是 Android 基于 Linux 用户标识实现的应用隔离身份。上面的路径说明查询会跨 Binder 进入 `system_server`（承载核心 Android 服务的进程），还可能合并 tombstone（native 崩溃记录）。这条查询要避开冷启动首帧：我们通过后台 executor（执行线程池）查询最近记录，按 timestamp、process name 和 version/session 边界去重后再上报。
 
-`AppExitInfoTracker` 是独立顶层类，实例由 `ProcessList` 字段 `mAppExitInfoTracker` 创建并初始化。AOSP 基础配置为每个 package/UID 最多保留 16 条记录，设备厂商可通过资源 overlay（覆盖系统资源配置） 改变容量。记录通过 `AtomicFile` 写入 `procexitstore/procexitinfo`，这种写法可在失败时回滚，避免留下半份文件；非紧急更新按 30 分钟间隔调度写入，package/user 移除时会清理对应记录。
+`AppExitInfoTracker` 是独立顶层类，实例由 `ProcessList` 字段 `mAppExitInfoTracker` 创建并初始化。AOSP 基础配置为每个 package/UID 最多保留 16 条记录，设备厂商可以通过资源 overlay（覆盖系统资源配置）改变容量。记录通过 `AtomicFile` 写入 `procexitstore/procexitinfo`，这种写法可在失败时回滚，避免留下半份文件；非紧急更新按 30 分钟间隔调度写入，package/user 移除时会清理对应记录。
 
 <!-- gracker-diagram: ch17-01-06-exit-info-query -->
 ![历史退出查询经过UID过滤与记录补充](../../assets/diagrams/ch17/ch17-01-06-exit-info-query.png)
@@ -292,7 +294,7 @@ UID 是 Android 基于 Linux 用户标识实现的应用隔离身份。上面的
 
 #### reason 来自多路事实合并
 
-基础记录来自进程死亡与 AMS 的主动终止；lmkd（低内存管理守护进程） 和 zygote（应用进程孵化器） 的外部通知可以补充 status、RSS 或修正 reason。源码还会保护已经明确为 ANR、Java crash 或 native crash 的记录，让后到的模糊信号覆盖不了这些高价值原因。
+基础记录来自进程死亡与 AMS 的主动终止；lmkd（低内存管理守护进程）和 zygote（应用进程孵化器）的外部通知可以补充 status、RSS 或修正 reason。源码还会保护已经明确为 ANR、Java crash 或 native crash 的记录，让后到的模糊信号覆盖不了这些高价值原因。
 
 常见公开 reason 包括：
 
@@ -308,7 +310,7 @@ UID 是 Android 基于 Linux 用户标识实现的应用隔离身份。上面的
 | `REASON_FREEZER` | 14 | API 33+ 的 freezer（缓存进程冻结机制）相关退出 |
 | <code>REASON_<wbr>PACKAGE_<wbr>STATE_CHANGE</code> / `UPDATED` | 15 / 16 | API 34+ 区分组件状态变化与包更新 |
 
-`getPss()` 与 `getRss()` 取的是系统上一次采样值：可能为 0，也不是死亡瞬间的内存。`getTraceInputStream()` 通常用于 ANR；API 31+ 还可返回 native tombstone（native 崩溃转储文件） protobuf。进程曾发生并恢复的 ANR，其 trace 也可能附在之后因其他 reason 死亡的记录上。trace 和 tombstone 由独立循环存储管理，可能被更新事件覆盖，因此返回 `null` 是合法结果。
+`getPss()` 与 `getRss()` 取的是系统上一次采样值，可能为 0，也不是死亡瞬间的内存。`getTraceInputStream()` 通常用于 ANR；API 31+ 还可返回 native tombstone（native 崩溃转储文件）protobuf。进程曾发生并恢复的 ANR，其 trace 也可能附在之后因其他 reason 死亡的记录上。trace 和 tombstone 由独立循环存储管理，可能被更新事件覆盖，因此返回 `null` 是合法结果。
 
 
 下面的代码用于展示一次低优先级、可去重的历史退出查询；生产代码还要接入自己的持久化和上传队列。
@@ -336,13 +338,13 @@ executor.execute {
 }
 ```
 
-`packageName = null`时服务端按调用方UID过滤；过滤的单位是整个UID，其中可能还包含历史shared UID的包，要另作区分，isolated caller也在可调用范围之外。`timestamp + processName + reason/status` 作为去重基础已经够用；跨 reinstall（重装）、数据清除和时钟变化时，还要加入 install/build/session 标识。
+`packageName = null` 时服务端按调用方 UID 过滤；过滤的单位是整个 UID，其中可能还包含历史 shared UID 的包，要另作区分，isolated caller 也在可调用范围之外。`timestamp + processName + reason/status` 作为去重基础已经够用；跨 reinstall（重装）、数据清除和时钟变化时，还要加入 install/build/session 标识。
 
 ### ProfilingManager 的请求与触发器
 
-API 35 引入 `android.os.ProfilingManager`，支持四类请求：Java heap dump（Java 堆转储）、heap profile、stack sampling（调用栈采样） 和 system trace。请求受频率限制，执行没有保证；结果会裁剪敏感和无权限数据，只包含请求进程可访问的信息。
+除了翻历史记录，系统也允许应用主动请求一份现场。API 35 引入 `android.os.ProfilingManager`，支持四类请求：Java heap dump（Java 堆转储）、heap profile、stack sampling（调用栈采样）和 system trace。请求受频率限制，执行没有保证；结果会裁剪敏感和无权限数据，只包含请求进程可访问的信息。
 
-API 36 增加 `ProfilingTrigger`，应用可注册 ANR、`reportFullyDrawn()` 等系统触发事件。API 37 又增加 OOM、冷启动、应用兼容性异常和过量 CPU 使用等类型；不同 trigger 返回的文件不同，例如 OOM 返回 Java heap dump，冷启动返回 system trace 和 stack sampling。trigger 同样不保证产生结果。调用方要注册一个全局 result listener（接收该 UID 全部结果的回调），处理应用重启后的重新交付，并为文件过期、上传和去重设计流程。
+API 36 增加 `ProfilingTrigger`，应用可以注册 ANR、`reportFullyDrawn()` 等系统触发事件。API 37 又增加 OOM、冷启动、应用兼容性异常和过量 CPU 使用等类型；不同 trigger 返回的文件不同，例如 OOM 返回 Java heap dump，冷启动返回 system trace 和 stack sampling。trigger 同样不保证产生结果。调用方要注册一个全局 result listener（接收该 UID 全部结果的回调），处理应用重启后的重新交付，并为文件过期、上传和去重设计流程。
 
 <!-- gracker-diagram: ch17-01-08-profiling-requests-triggers -->
 ![主动profile与系统trigger的共同交付边界](../../assets/diagrams/ch17/ch17-01-08-profiling-requests-triggers.png)
@@ -356,9 +358,11 @@ API 36 增加 `ProfilingTrigger`，应用可注册 ANR、`reportFullyDrawn()` �
 - 远程配置选择的低比例实验人群；
 - 系统 trigger 返回的 ANR、OOM 或冷启动 profile。
 
-对每次慢帧都请求 system trace 是滥用；callback（回调） 迟迟未返回时，先别急着归咎于 API 故障——频率限制、资源状态、系统策略和进程生命周期都可能让请求空手而归。
+对每次慢帧都请求 system trace 是滥用；callback（回调）迟迟未返回时，我们先查频率限制、资源状态、系统策略和进程生命周期这几项，它们都可能让请求空手而归，API 故障排在后面。
 
 ### 线上现象与后续验证工具
+
+线上看到一种现象之后该拿什么工具去验证，我们按现象整理成下面这张表：
 
 | 线上现象 | APM 能提供的入口 | 后续验证工具 |
 |---|---|---|
@@ -374,7 +378,7 @@ API 36 增加 `ProfilingTrigger`，应用可注册 ANR、`reportFullyDrawn()` �
 
 表里的几个词先说清楚含义：thread state 是线程的运行、就绪、休眠或等待状态，binder transaction 是一次 Binder 跨进程请求，`cpufreq` 是 CPU 频率轨道，thermal 指温度与降频信息；PSI（Pressure Stall Information）描述 CPU、内存或 I/O 压力造成的停顿，endpoint 指网络请求目标，method trace 记录方法调用时间线，ftrace 是 Linux 内核跟踪机制。
 
-普通应用看不到完整系统和内核现场。需要 scheduler、driver、dma-fence、lmkd/PSI 或系统服务内部细节时，我们要在可控测试设备上采集 Perfetto/ftrace，或与平台/OEM（设备制造商） 团队协作。缺失字段明确标为未知即可；补成推测会在后续归因里埋进错误。
+普通应用看不到完整系统和内核现场。需要 scheduler、driver、dma-fence、lmkd/PSI 或系统服务内部细节时，我们要在可控测试设备上采集 Perfetto/ftrace，或与平台/OEM（设备制造商）团队协作。缺失的字段，明确标为未知就好；补成推测会在后续归因里埋进错误。
 
 ### 线上采样的数据合同
 
@@ -413,7 +417,7 @@ API 36 增加 `ProfilingTrigger`，应用可注册 ANR、`reportFullyDrawn()` �
 }
 ```
 
-`event_id`示例是ULID形状的占位文本，并非有效ULID；`schema_version`（事件结构版本） 表示事件结构版本。耗时字段要在名称或 schema 中固定单位。`sample_probability`记录所声明采样阶段的已知入选概率；联合采样和条件丢失仍须另记——采样是否无偏，要连同这两项一起判断。Mapping ID 与 Build-ID 用于还原 Java/Kotlin 和 native 栈。原始机型、URL、文件路径和用户信息取值多、识别风险高，应按数据最小化原则处理。
+`event_id` 示例是 ULID 形状的占位文本，不是有效的 ULID；`schema_version`（事件结构版本）表示事件结构版本。耗时字段要在名称或 schema 中固定单位。`sample_probability` 记录所声明采样阶段的已知入选概率；联合采样和条件丢失仍须另记，采样是否无偏，要连同这两项一起判断。Mapping ID 与 Build-ID 用于还原 Java/Kotlin 和 native 栈。原始机型、URL、文件路径和用户信息取值多、识别风险高，应按数据最小化原则处理。
 
 
 一份可执行的数据合同至少定义：
@@ -445,15 +449,15 @@ API 36 增加 `ProfilingTrigger`，应用可注册 ANR、`reportFullyDrawn()` �
 
 #### 本地缓冲
 
-缓冲区应有总字节、单事件、单文件、条数和年龄上限。临时文件完整写入后在同一文件系统原子rename，可减少读到半份文件；原子目录项替换之外，断电持久性仍需处理文件/目录同步、恢复和损坏校验，或使用事务存储。重文件与普通指标分目录管理，优先淘汰过期和低价值事件。
+缓冲区应有总字节、单事件、单文件、条数和年龄上限。临时文件完整写入后，在同一文件系统内原子 rename，可以减少读到半份文件；原子目录项替换之外，断电持久性仍需处理文件/目录同步、恢复和损坏校验，或使用事务存储。重文件与普通指标分目录管理，优先淘汰过期和低价值事件。
 
 敏感数据应在写盘前完成裁剪或脱敏。原始 URL、token（认证凭据）、日志和用户数据一旦落盘，进程死亡后就可能留在磁盘上，等上传阶段再处理已经晚了。
 
 #### 上传
 
-上传要成批量、做压缩，失败后按指数退避（失败越多，重试间隔越长）重试，并给重试时间加一点随机抖动（给重试时间加入随机偏移）；事件用幂等 event ID（重复上传仍识别为同一事件），服务端再做去重。网络、充电、温度、前后台等条件按文件价值设置，别让 APM 自身制造启动竞争、流量尖峰或发热。
+上传要成批量、做压缩，失败后按指数退避（失败越多，重试间隔越长）重试，并给重试时间加一点随机抖动（给重试时间加入随机偏移）；事件用幂等 event ID（重复上传仍识别为同一事件），服务端再做去重。网络、充电、温度、前后台等条件按文件价值设置，目的是不让 APM 自身制造启动竞争、流量尖峰或发热。
 
-服务端收到多少事件，取决于客户端还丢了多少。客户端要上报丢弃原因计数，例如 quota（配额耗尽）、serialization error（序列化失败）、disk full（磁盘已满）、expired（已过期）、rate limited（触发频率限制）、upload failed（上传失败）；缺了这些计数，看板就只描述“成功上传的人群”。
+服务端收到多少事件，取决于客户端丢了多少。所以客户端要上报丢弃原因计数，例如 quota（配额耗尽）、serialization error（序列化失败）、disk full（磁盘已满）、expired（已过期）、rate limited（触发频率限制）、upload failed（上传失败）；缺了这些计数，看板描述的就只是“成功上传的人群”。
 
 <!-- gracker-diagram: ch17-01-10-bounded-client-pipeline -->
 ![采样、缓冲和上传的失效边界](../../assets/diagrams/ch17/ch17-01-10-bounded-client-pipeline.png)
@@ -462,11 +466,11 @@ API 36 增加 `ProfilingTrigger`，应用可注册 ANR、`reportFullyDrawn()` �
 
 ### 选型：从团队约束推导组合
 
-选型之前先区分“构建工具能解析依赖”和“可以进入生产环境”。一个 APM artifact（发布的库产物）要过七层检查：构建、打包、启动、采集、失败降级、停用恢复与隐私；仓库 README、较低的 `minSdk`（最低支持 Android 版本）、一次启动成功或 AOSP 中仍存在同名私有字段，都替代不了这些证据。
+选型之前先区分“构建工具能解析依赖”和“可以进入生产环境”。一个 APM artifact（发布的库产物）要过七层检查：构建、打包、启动、采集、失败降级、停用恢复与隐私。仓库 README、较低的 `minSdk`（最低支持 Android 版本）、一次启动成功，或 AOSP 中仍存在同名私有字段，都替代不了这七层检查。
 
 #### 用成对变体测量 APM 自身开销
 
-同一 commit（源码版本） 至少准备以下 release（发布版本） 变体，R8、应用签名、ABI、资源和业务配置保持一致：
+同一 commit（源码版本）至少准备以下 release（发布版本）变体，R8、应用签名、ABI、资源和业务配置保持一致：
 
 | 变体 | 内容 | 用途 |
 |---|---|---|
@@ -476,11 +480,11 @@ API 36 增加 `ProfilingTrigger`，应用可注册 ANR、`reportFullyDrawn()` �
 | `production-set` | 生产计划中的模块、采样与上传配置 | 验证组合效应 |
 | `event-trigger` | 受控制造主线程阻塞、内存 dump、泄漏或上传失败 | 测量峰值和失败恢复 |
 
-测试至少覆盖冷启动、前台空闲、固定交互、高频 Looper Message、后台静置和受控异常；轮次按 baseline 与 variant（构建变体） 交替或随机排列，每轮使用相同的温度、电量、刷新率、网络和数据状态。还要覆盖 4 KB 环境，以及关闭 16 KB backcompat（向后兼容） 模式的 16 KB 环境；后者用于暴露真实16KB条件下的加载失败与运行错误。业务占比高的厂商 ROM 也要单独测试。
+测试至少覆盖冷启动、前台空闲、固定交互、高频 Looper Message、后台静置和受控异常；轮次按 baseline 与 variant（构建变体）交替或随机排列，每轮使用相同的温度、电量、刷新率、网络和数据状态。还要覆盖 4 KB 环境，以及关闭 16 KB backcompat（向后兼容）模式的 16 KB 环境，后者用于暴露真实 16 KB 条件下的加载失败与运行错误。业务占比高的厂商 ROM 也要单独测试。
 
-CPU 用 Perfetto 里的进程/线程 running time（实际占用 CPU 的时间）；帧用 FrameTimeline、JankStats 或 FrameMetrics；内存同时记录 PSS（Proportional Set Size，按共享比例分摊后的进程物理内存）、RSS、Java/native heap 和峰值；启动由 Macrobenchmark 固定测试模式。I/O、网络、唤醒、包体、事件丢失、关闭后残留线程和异常恢复也要进入结果。开销数字要来自实测：源码操作数估不出“低于 0.1%”这类结论；周期 tracker（定时采集器）和一次 heap dump 的量级也不同，要分别记录。
+开销怎么量，我们按资源分开：CPU 用 Perfetto 里的进程/线程 running time（实际占用 CPU 的时间）；帧用 FrameTimeline、JankStats 或 FrameMetrics；内存同时记录 PSS（Proportional Set Size，按共享比例分摊后的进程物理内存）、RSS、Java/native heap 和峰值；启动由 Macrobenchmark 固定测试模式。I/O、网络、唤醒、包体、事件丢失、关闭后残留线程和异常恢复也要进入结果。开销数字要来自实测，源码操作数估不出“低于 0.1%”这类结论；周期 tracker（定时采集器）和一次 heap dump 的量级也不同，要分别记录。
 
-发布表同时给绝对差值、相对差值、中位数、尾部值、最差有效轮和样本数。没有实测的数据保留为空；性能差但流程完整的轮次要保留在表里，按异常值删除会丢信息。最终 APK/AAB（Android 安装包/应用包） 中的所有 native 依赖，还要分别检查 ELF 的 LOAD segment（可加载段） 对齐、ZIP 内文件对齐和真机 page size（内存页大小）；三项检查回答的问题不同。
+发布表同时给绝对差值、相对差值、中位数、尾部值、最差有效轮和样本数。没有实测的数据保留为空；性能差但流程完整的轮次要留在表里，按异常值删除会丢信息。最终 APK/AAB（Android 安装包/应用包）中的所有 native 依赖，还要分别检查 ELF 的 LOAD segment（可加载段）对齐、ZIP 内文件对齐和真机 page size（内存页大小）；三项检查回答的问题不同，要逐项做。
 
 
 #### APM 接入准入清单
@@ -507,9 +511,9 @@ CPU 用 Perfetto 里的进程/线程 running time（实际占用 CPU 的时间�
 | 低端设备占比高 | 更低采样、更小缓冲、端侧聚合、严格 kill switch（远程紧急关闭开关） | APM 开销更容易污染被测性能 |
 | 隐私或合规限制严格 | 数据最小化、端侧聚合、短保留期、可审计 schema | 降低原始内容离开设备的范围 |
 
-Matrix、KOOM、btrace/RheaTrace、Measure、Firebase、Sentry、APMPlus 等工具各自覆盖一部分问题。项目活跃度、license（许可证）、版本兼容和维护者状态都会变化，接入前要查看对应仓库的 release 和最小验证应用，“主流/维护中”这类标签可能早已过时。
+Matrix、KOOM、btrace/RheaTrace、Measure、Firebase、Sentry、APMPlus 等工具各自覆盖一部分问题。项目活跃度、license（许可证）、版本兼容和维护者状态都会变化，所以接入前要查看对应仓库的 release 和最小验证应用，“主流/维护中”这类标签可能早已过时。
 
-具体工具的构建和运行边界留在各自正文：Matrix 看 17.2，KOOM 看 17.3，BlockCanary 与历史开源项目看 17.5。
+具体工具的构建要求和运行限制留在各自正文：Matrix 看 17.2，KOOM 看 17.3，BlockCanary 与历史开源项目看 17.5。
 
 ### 分阶段建设顺序
 
@@ -548,6 +552,8 @@ Matrix、KOOM、btrace/RheaTrace、Measure、Firebase、Sentry、APMPlus 等工�
 
 ### 常见误判
 
+下面这些误判在接入评审里反复出现，我们把误判和对应的修正放在一起：
+
 | 误判 | 修正 |
 |---|---|
 | 接入一个 SDK 就有完整 APM | SDK 只是采集端；还需要数据合同、缓存上传、符号化、聚合、查询、告警和验证 |
@@ -569,9 +575,9 @@ Matrix、KOOM、btrace/RheaTrace、Measure、Firebase、Sentry、APMPlus 等工�
 
 Firebase Performance Monitoring 是 Firebase 提供的托管型性能监控服务：数据接收、存储和控制台由 Firebase 运营，团队只需在应用中接入 SDK，无需自行部署采集服务器。它会采集启动、前后台、屏幕渲染和部分 HTTP/S 请求，也允许应用补充业务 trace。控制台按版本、设备、国家或地区等维度聚合数据。
 
-它适合中小团队快速建立基础性能看板（汇总关键指标的 dashboard），也可以补充成熟监控体系，用来观察各版本的长期变化。限制也要先说清：它没有自托管采集服务，端侧会采样和限流，控制台展示也到不了秒级。实时故障发现、还原单次请求的完整过程、解释每一帧为何变慢、诊断 native 问题，这些场景要与其他工具配合完成。
+它适合中小团队快速建立基础性能看板（汇总关键指标的 dashboard），也可以补充成熟监控体系，用来观察各版本的长期变化。限制也要先说清：它没有自托管采集服务，端侧会采样和限流，控制台展示也到不了秒级。所以实时故障发现、还原单次请求的完整过程、解释每一帧为何变慢、诊断 native 问题，这些场景要交给其他工具配合完成。
 
-本篇机制和源码分析固定使用下表版本。2026-10-26仓库最新BoM为35.1.0，对应Performance SDK23.0.1；Performance plugin仍为2.0.2、Google services plugin为4.5.0。下表22.0.6是可复核的分析基线，与前面查到的最新版本要区分开。
+本篇机制和源码分析固定使用下表版本。2026-10-26 仓库最新 BoM 为 35.1.0，对应 Performance SDK23.0.1；Performance plugin 仍为 2.0.2，Google services plugin 为 4.5.0。下表的 22.0.6 是可复核的分析基线，和上面查到的最新版本要分开看。
 
 | 组件 | 版本 | 说明 |
 | --- | --- | --- |
@@ -580,7 +586,7 @@ Firebase Performance Monitoring 是 Firebase 提供的托管型性能监控服�
 | Performance Gradle plugin | `2.0.2` | 网络请求和 `@AddTrace` 字节码插桩 |
 | Google services plugin | `4.5.0` | 处理 `google-services.json` |
 
-BoM（Bill of Materials）用于让一组 Firebase 库采用彼此兼容的版本。`firebase-perf:22.0.6` 的 AAR（Android Archive 库包） 声明最低支持 API 23；本文内容按 Android 8（API 26）到 Android 17（API 37）复核。本篇固定BoM34.17.0不列独立KTX构件；所用Kotlin扩展位于firebase-perf22.0.6主module，依赖写firebase-perf。
+BoM（Bill of Materials）用于让一组 Firebase 库采用彼此兼容的版本。`firebase-perf:22.0.6` 的 AAR（Android Archive 库包）声明最低支持 API 23；本文内容按 Android 8（API 26）到 Android 17（API 37）复核。本篇固定 BoM34.17.0，不列独立 KTX 构件；所用 Kotlin 扩展位于 firebase-perf 22.0.6 主 module，依赖写 firebase-perf。
 
 ### 数据模型：trace、metric、attribute
 
@@ -606,7 +612,7 @@ Performance Gradle plugin 与运行时 SDK 负责不同工作。字节码插桩�
 - `firebase-perf` 在进程中记录、采样、暂存并上传性能事件。
 - `com.google.gms.google-services` 读取 `google-services.json`，把 Firebase 项目配置转换成 Android resource（应用资源）。
 
-下面给出根脚本与app脚本两个Kotlin DSL模板，固定使用BoM34.17.0，对应本篇22.0.6分析基线。它不是当前最新版本的升级建议；AGP占位符须替换为项目已验证的实际版本，直接原样构建是跑不通的。
+下面给出根脚本与 app 脚本两个 Kotlin DSL 模板，固定使用 BoM34.17.0，对应本篇 22.0.6 分析基线。它不是当前最新版本的升级建议；AGP 占位符须替换为项目已验证的实际版本，直接原样构建是跑不通的。
 
 ```kotlin
 // 根 build.gradle.kts
@@ -634,7 +640,7 @@ dependencies {
 }
 ```
 
-代码中的 AGP 指 Android Gradle Plugin，其版本沿用项目现有配置。BoM 只管理 Firebase 库版本，不管 Gradle plugin 版本，因此两个 plugin 的版本仍要单独声明；使用 version catalog（版本目录） 或根构建脚本时，可以采用等价写法。
+代码中的 AGP 指 Android Gradle Plugin，其版本沿用项目现有配置。BoM 只管理 Firebase 库版本，不管 Gradle plugin 版本，所以两个 plugin 的版本仍要单独声明；使用 version catalog（版本目录）或根构建脚本时，可以采用等价写法。
 
 #### 构建插桩与运行采集的两套开关
 
@@ -657,7 +663,7 @@ dependencies {
 </application>
 ```
 
-此Manifest配置不关闭构建插桩。固定22.0.6先看deactivated，再看缓存的运行时enabled选择，之后才看Manifest enabled及高层默认配置；已有安装曾启用采集时，仅改默认值不保证立刻关闭。构建期Project Property又优先于variant Extension，两套开关须分别验收。
+注意这份 Manifest 配置只管运行时，不关闭构建插桩。固定 22.0.6 的读取顺序是：先看 deactivated，再看缓存的运行时 enabled 选择，之后才看 Manifest enabled 及高层默认配置；已有安装曾启用采集时，仅改默认值不保证立刻关闭。构建期 Project Property 又优先于 variant Extension，所以两套开关我们要分别验收。
 
 
 Firebase 没有“debug 构建默认关闭”的通用规则。可采用这样的发布策略：debug variant 明确关闭插桩与采集，内部测试包只对少量受控设备启用，release 再按产品政策开放。接入清单还应覆盖 Firebase IAM（Identity and Access Management，身份与权限管理）、BigQuery 数据仓库权限、服务可用地区、数据保留说明、用户同意机制和隐私政策。Google Analytics 权限不属于 Performance Monitoring 的基本接入条件。
@@ -678,7 +684,7 @@ Firebase 没有“debug 构建默认关闭”的通用规则。可采用这样�
 
 Firebase Performance 并没有随 Android 平台版本另立统计规则，我们以 SDK `22.0.6` 的官方文档和源码为准；跨版本比较时，还要记录 SDK 版本和采样策略是否变过，免得把采集方式的变化误判成应用性能变化。
 
-### App start：`_app_start` 的真实区间
+### App start：`_app_start` 的起止区间
 
 在 `firebase-perf:22.0.6` 中，SDK 内部把这条 trace 记为 `_as`，控制台显示为 `_app_start`。计时使用单调时钟 `elapsedRealtime`：它按设备启动后的经过时间递增，不受用户修改时间或网络校时影响。它的区间是：
 
@@ -686,7 +692,7 @@ Firebase Performance 并没有随 Android 平台版本另立统计规则，我�
 2. 终点：第一个 Activity 的 `onResume()` 回调时间。
 3. 子区间：到首次 `onCreate()`、`onStart()` 和 `onResume()` 的几个阶段耗时。
 
-公开app-start说明页将起点写作FirebasePerfProvider.onCreate完成；本篇固定22.0.6源码实际取class-load近似起点，图按该实现标注。这段区间覆盖不到此前全部进程时间，也等不到首帧或首屏内容。API24+的Process.getStartElapsedRealtime用于实验性TTID和相关子区间，稳定_app_start仍另取class-load起点。固定A17由ActivityThread.handleBindApplication调用Process.setStartTimes登记该值，这个时刻要与Zygote fork时间区分开；getStartRequestedElapsedRealtime另有起点，uptime与elapsedRealtime也各自独立，不可混算。
+公开 app-start 说明页把起点写作 FirebasePerfProvider.onCreate 完成；本篇固定 22.0.6 源码实际取的是 class-load 近似起点，图也按这个实现标注。这段区间覆盖不到此前全部进程时间，也等不到首帧或首屏内容。API 24+ 的 Process.getStartElapsedRealtime 用于实验性 TTID 和相关子区间，稳定的 _app_start 仍另取 class-load 起点。固定 A17 由 ActivityThread.handleBindApplication 调用 Process.setStartTimes 登记该值，这个时刻要与 Zygote fork 时间区分开；getStartRequestedElapsedRealtime 另有起点，uptime 与 elapsedRealtime 也各自独立，我们不要把它们混在一起算。
 
 <!-- gracker-diagram: ch17-01-15-firebase-start-boundaries -->
 ![固定Firebase启动区间与其他启动坐标](../../assets/diagrams/ch17/ch17-01-15-firebase-start-boundaries.png)
@@ -695,32 +701,32 @@ Firebase Performance 并没有随 Android 平台版本另立统计规则，我�
 
 SDK 会过滤后台触发的进程启动。`22.0.6` 修复了 Android 14（API 34）及以上版本的判断：在 Firebase 的早期初始化阶段调用 `ActivityManager.getMyMemoryState()`，只有 `IMPORTANCE_FOREGROUND` 才允许生成 `_app_start`。
 
-`_app_start` 可用于比较版本趋势；应用自己定义的启动完成点，比如 TTID 和 TTFD（Time to Full Display，完整内容可用时间），它替代不了。若“启动完成”的标准是首页骨架绘制、首批数据展示或页面可交互，就另建 custom trace，并用 Macrobenchmark 或 Perfetto 系统 trace 校验各阶段（stage）。
+`_app_start` 可用于比较版本趋势；应用自己定义的启动完成点，比如 TTID 和 TTFD（Time to Full Display，完整内容可用时间），要另外量。若“启动完成”的标准是首页骨架绘制、首批数据展示或页面可交互，就另建 custom trace，并用 Macrobenchmark 或 Perfetto 系统 trace 校验各阶段（stage）。
 
-### Screen rendering：指标是“屏幕实例比例”
+### Screen rendering 的屏幕实例比例
 
 Firebase 自动 screen trace 的时间窗口取决于页面类型：
 
 - Activity：`onActivityStarted()` 到 `onActivityStopped()`。
 - Fragment：`onFragmentResumed()` 到 `onFragmentPaused()`，需要 SDK `20.1.0+`。
 
-Fragment 不会独立读取一条 FrameMetrics 流。FrameMetrics 是 Android 提供的 `Window` 帧耗时数据；SDK 从宿主 Activity 的 `Window` 收集它，再计算 Fragment 生命周期区间内的计数差值。多个 Fragment 重叠、生命周期管理不规范，或使用单 Activity 的 Compose Navigation，都会让页面级结果更难解释，我们读这类数据时要带上这层背景。
+Fragment 不会独立读取一条 FrameMetrics 流。FrameMetrics 是 Android 提供的 `Window` 帧耗时数据；SDK 从宿主 Activity 的 `Window` 收集它，再计算 Fragment 生命周期区间内的计数差值。所以多个 Fragment 重叠、生命周期管理不规范，或使用单 Activity 的 Compose Navigation，都会让页面级结果更难解释，我们读这类数据时要带上这层背景。
 
-SDK `22.0.6` 对FrameMetricsAggregator收集的整数毫秒桶分类：
+SDK `22.0.6` 对 FrameMetricsAggregator 收集的整数毫秒桶分类：
 
 - slow frame：毫秒桶值 `> 16`；
 - frozen frame：毫秒桶值 `> 700`，同时计入slow frame。
 
-例如AndroidX core1.13.0先用`(durationNs + 500000) / 1000000`四舍五入到整数毫秒：16.4ms落在16桶，16.6ms落在17桶。实际应用可能解析到不同core版本，需保存依赖版本；“所有原始耗时大于16ms都会计入”这样的读法在这里立不住。
+例如 AndroidX core1.13.0 先用 `(durationNs + 500000) / 1000000` 四舍五入到整数毫秒：16.4 ms 落在 16 桶，16.6 ms 落在 17 桶。实际应用可能解析到不同的 core 版本，需保存依赖版本；“所有原始耗时大于 16 ms 都会计入”这个读法在这里会读错。
 
-官方文档明确指出，自动 screen rendering trace 按固定 60 Hz 阈值计算。在 60 Hz 屏幕上，每个刷新周期约为 16.67 ms；在 90/120 Hz 设备上，刷新周期缩短为约 11.11/8.33 ms。一帧即使错过设备的真实刷新周期，也可能没有超过 16 ms，因此 Firebase 可能低估高刷新率设备上的卡顿。
+官方文档明确指出，自动 screen rendering trace 按固定 60 Hz 阈值计算。在 60 Hz 屏幕上，每个刷新周期约为 16.67 ms；在 90/120 Hz 设备上，刷新周期缩短为约 11.11/8.33 ms。于是一帧即使已经错过设备的真实刷新周期，也可能没有超过 16 ms，Firebase 就可能低估高刷新率设备上的卡顿。
 
-控制台中的汇总百分比也不是“慢帧数除以总帧数”：
+控制台中的汇总百分比要按 screen instance 来读，它不是“慢帧数除以总帧数”：
 
 - slow rendering：slow frame 超过该 screen instance 总帧数 50% 的 screen instance 占比；
 - frozen frames：frozen frame 超过该 screen instance 总帧数 0.1% 的 screen instance 占比。
 
-这里的 screen instance 指一次 Activity 或 Fragment 展示区间，不是一帧；自动 screen trace 也挂不上 custom metric 或 custom attribute。单 Activity + Compose 应用要区分具体 route（导航目的地）、滚动阶段或业务动作时，用 JankStats 记录状态，并按需增加 custom trace。
+这里的 screen instance 指一次 Activity 或 Fragment 展示区间，不是一帧；自动 screen trace 也挂不上 custom metric 或 custom attribute。所以单 Activity + Compose 应用要区分具体 route（导航目的地）、滚动阶段或业务动作时，我们用 JankStats 记录状态，并按需增加 custom trace。
 
 <!-- gracker-diagram: ch17-01-16-firebase-screen-population -->
 ![从窗口帧到屏幕实例比例](../../assets/diagrams/ch17/ch17-01-16-firebase-screen-population.png)
@@ -740,7 +746,7 @@ custom trace 的命名要保持长期稳定，也要符合控制台和后端的�
 | attribute key | 文档口径最长 32 个字符，只使用英文字母与 `_` | 遵循文档口径，不依赖 SDK 的宽松校验 |
 | attribute value | 最长 100 个字符 | 不写 PII、认证 token 或自由文本 |
 
-公开资料与端侧校验之间存在差异。固定22.0.6允许attribute key最多40字符、首字母后的数字，并拒绝firebase_/google_/ga_前缀；专题文档则要求最多32字符、字母和下划线，开头避开下划线。两边都稳妥的共同范围，可取ASCII字母开头、后接字母/下划线、最多32字符且避开保留前缀。另有FAQ将trace/metric名称上限写成32，与专题页100及固定SDK校验对不上；我们要明确所用规则和SDK版本，别把不同资料拼成统一后端保证。
+公开资料与端侧校验之间存在差异。固定 22.0.6 允许 attribute key 最多 40 字符、首字母后的数字，并拒绝 firebase_/google_/ga_ 前缀；专题文档则要求最多 32 字符、字母和下划线，开头避开下划线。两边都稳妥的共同范围，可以取 ASCII 字母开头、后接字母或下划线、最多 32 字符且避开保留前缀。另有 FAQ 把 trace/metric 名称上限写成 32，与专题页的 100 及固定 SDK 校验都对不上；所以我们要明确所用规则和 SDK 版本，别把不同资料拼成一条“后端保证”。
 
 | <span style="white-space:nowrap">场景</span> | trace 名 | metric 名 | attribute | 不要写 |
 | --- | --- | --- | --- | --- |
@@ -780,7 +786,7 @@ Performance Gradle plugin `2.0.2` 的插桩类覆盖以下调用：
 - `HttpURLConnection` / `HttpsURLConnection`；
 - Apache HttpClient。
 
-官方文档明确列的是 OkHttp **3.x.x**。较新的 OkHttp 即使保持二进制兼容，也只是编译进去的调用通常还能找到相同方法，Performance plugin 认不认这些调用要另行确认；升级网络库或插件后，发几个测试请求、用 SDK debug log 核对有没有采集成功再下结论。Cronet（基于 Chromium 的网络引擎）、native 网络栈、自研协议栈以及插件未识别的封装，需要手工创建 `HttpMetric`。
+官方文档明确列的是 OkHttp **3.x.x**。较新的 OkHttp 即使保持二进制兼容，也只是编译进去的调用通常还能找到相同方法，Performance plugin 认不认这些调用要另行确认；所以升级网络库或插件后，我们先发几个测试请求，用 SDK debug log 核对有没有采集成功，再下结论。Cronet（基于 Chromium 的网络引擎）、native 网络栈、自研协议栈以及插件未识别的封装，需要手工创建 `HttpMetric`。
 
 #### 手工记录不受支持的网络栈
 
@@ -810,12 +816,12 @@ suspend fun executeWithMetric(request: ApiRequest): ApiResponse {
 }
 ```
 
-`HttpMetric` 不保证线程安全，一次请求应创建一个实例，避免放进 singleton（全局共享的单例对象） 反复使用。异常分支也要执行 `stop()`。若网络 client 能区分 DNS、TLS、timeout 等错误，可在应用自己的少量固定分类字段或错误监控中记录；`HttpMetric` 没有通用的 network-stage 字段。
+`HttpMetric` 不保证线程安全，一次请求应创建一个实例，避免放进 singleton（全局共享的单例对象）反复使用。异常分支也要执行 `stop()`。若网络 client 能区分 DNS、TLS、timeout 等错误，我们可以在应用自己的少量固定分类字段或错误监控中记录；`HttpMetric` 没有通用的 network-stage 字段。
 
 
-#### URL pattern 要在控制台中统一分组
+#### URL pattern 的分组规则
 
-固定22.0.6在HttpUrl可解析时移除URL的user-info、query和fragment，再限长2000字符并尽量保留完整path段；stripSensitiveInfo解析失败会返回原字符串。这层清理管的是可解析URL的传输内容：path中的订单号/用户信息仍会随URL保留下来，把它当全面的隐私保证是靠不住的。凭据要从URL里挡出去，attribute里也不写PII、token、签名或自由文本。
+固定 22.0.6 在 HttpUrl 可解析时移除 URL 的 user-info、query 和 fragment，再限长 2000 字符并尽量保留完整 path 段；stripSensitiveInfo 解析失败时会返回原字符串。这层清理管的是可解析 URL 的传输内容：path 中的订单号或用户信息仍会随 URL 保留下来，所以它给不了全面的隐私保证。凭据要从 URL 里挡出去，attribute 里也不写 PII、token、签名或自由文本。
 
 控制台会生成 automatic URL pattern，也允许创建 custom URL pattern。这里的 segment 指 URL path 中由 `/` 分隔的一段；pattern 语法不接受 `{id}` 这种参数写法：
 
@@ -831,7 +837,7 @@ api.example.com/api/item/*/detail
 
 这个 pattern 只归并一个动态 segment。若其后还可能出现任意数量的 path segment，才使用末尾 `**`。
 
-同一请求只映射到一个 URL pattern：Firebase 先尝试 custom pattern，再使用 automatic pattern；多个 custom pattern 同时命中时，从 path 左侧开始，按字面量、`*`、`**` 的顺序选择更具体的一条。这里还有两条时序特性要记牢：新增 pattern 不会追溯改写历史数据，新规则最多可能等待 12 小时才出现聚合结果。当前限制是每个 app 最多 400 个 custom pattern、每个 domain 最多 100 个；我们设计时应按同一类 API 资源归并，避免为每个具体 URL 单独创建 pattern。
+同一请求只映射到一个 URL pattern：Firebase 先尝试 custom pattern，再使用 automatic pattern；多个 custom pattern 同时命中时，从 path 左侧开始，按字面量、`*`、`**` 的顺序选择更具体的一条。这里还有两条时序特性要记牢：新增 pattern 不会追溯改写历史数据，新规则最多可能等待 12 小时才出现聚合结果。当前限制是每个 app 最多 400 个 custom pattern、每个 domain 最多 100 个；所以我们设计时按同一类 API 资源归并，避免为每个具体 URL 单独创建 pattern。
 
 <!-- gracker-diagram: ch17-01-19-firebase-url-contract -->
 ![URL清理与聚合规则的不同职责](../../assets/diagrams/ch17/ch17-01-19-firebase-url-contract.png)
@@ -840,7 +846,7 @@ api.example.com/api/item/*/detail
 
 payload size 通常依赖 `Content-Length` 等 HTTP header（请求或响应头）；该 header 缺失或填写不准时，控制台数值也可能不准，线路实际传输字节数要另行测量。缺少 Content-Type 可以被接受，格式非法的 Content-Type 则可能让请求不显示。长时间未完成、没有执行 `stop()` 或未被插桩命中的请求，也不会形成可用样本。
 
-排查采集时，可在测试构建的 Manifest 临时设置 `firebase_performance_logcat_enabled=true`，再到 Logcat（Android 设备日志） 检查 `FirebasePerformance` debug log 中是否出现已完成的 trace/request 和对应 URL；验证完成后移除该开关，避免增加生产日志。
+排查采集时，可在测试构建的 Manifest 临时设置 `firebase_performance_logcat_enabled=true`，再到 Logcat（Android 设备日志）检查 `FirebasePerformance` debug log 中是否出现已完成的 trace/request 和对应 URL；验证完成后移除该开关，避免增加生产日志。
 
 ### 采样、时效和排查边界
 
@@ -851,9 +857,9 @@ SDK 记录到事件，只是第一跳：采样按一定比例选择设备或事�
 | Android SDK `19.0.10+` 或 BoM `26.1.0+` | SDK 大约每 30 秒批量发送；控制台通常几分钟内出现 | 分阶段发布观察、当日回归、版本趋势 |
 | 旧 SDK | 大约 36 小时延迟 | 次日复盘、长期趋势 |
 
-`firebase-perf:22.0.6` 已进入近实时处理路径，含义是数据通常在采集后几分钟内显示。这几分钟只是常态而非承诺：设备离线、省电策略、初始化失败、上传失败或服务端处理都可能继续推迟数据，严格的实时 SLA（Service Level Agreement，服务时效约定） 要另找方案。
+`firebase-perf:22.0.6` 已进入近实时处理路径，含义是数据通常在采集后几分钟内显示。这几分钟只是常态而非承诺：设备离线、省电策略、初始化失败、上传失败或服务端处理都可能继续推迟数据，严格的实时 SLA（Service Level Agreement，服务时效约定）要另找方案。
 
-官方 troubleshooting 文档给出的设备限流数字是：code trace 和 network request trace 合计每台设备每 10 分钟最多发送 300 个事件。SDK 还会通过 Firebase Remote Config（远程配置服务） 取得针对该 app 的动态采样率，随机选择哪些设备发送 trace；服务端仍可能丢弃一部分已收到的事件。启用 BigQuery 集成的项目会获得较高的 network request trace 数量上限，全量采集仍然谈不上。因此：
+官方 troubleshooting 文档给出的设备限流数字是：code trace 和 network request trace 合计每台设备每 10 分钟最多发送 300 个事件。SDK 还会通过 Firebase Remote Config（远程配置服务）取得针对该 app 的动态采样率，随机选择哪些设备发送 trace；服务端仍可能丢弃一部分已收到的事件。启用 BigQuery 集成的项目会获得较高的 network request trace 数量上限，全量采集仍然谈不上。因此：
 
 - 高频轮询和图片请求不会保证逐条保留；
 - 小流量分阶段发布可能因为样本不足而看不出变化；
@@ -884,7 +890,7 @@ Performance alerts 也有样本门槛。App start、custom trace、network 和 s
 | FrameMetrics | `Window` 级帧阶段耗时 | 能观察 layout、draw、同步和 GPU 等阶段 | API 24+；数据较底层，需要自行解释 |
 | Android Vitals | Google Play 分发人群的慢帧、ANR 等质量数据 | 适合设定发布质量门槛和评估用户影响 | 只覆盖 Play 样本，业务上下文少 |
 
-Firebase 的 16/700 ms、screen instance 占比与 Android Vitals 的用户或会话统计口径对不上，直接相比会读出错误结论。看到百分比变化时，我们先确认分母是哪批样本、刷新率、版本分布和采样窗口，再决定用 JankStats、FrameMetrics、Macrobenchmark 或 Perfetto 继续定位。
+Firebase 的 16/700 ms、screen instance 占比与 Android Vitals 的用户或会话统计口径对不上，直接相比会读出错误结论。所以看到百分比变化时，我们先确认分母是哪批样本、刷新率、版本分布和采样窗口，再决定用 JankStats、FrameMetrics、Macrobenchmark 或 Perfetto 继续定位。
 
 ### 使用建议
 
@@ -928,9 +934,11 @@ Firebase 的 16/700 ms、screen instance 占比与 Android Vitals 的用户或�
 - SDK/plugin version、采样率、限流规则、客户端采集时间和服务端接收时间；
 - 错误类型、重试次数、服务端 request id 的脱敏规则，以及它与服务端日志的关联方式。
 
-把字段名、单位、计算公式、分母和采样规则写成可版本化的数据字典，一份说明每个字段含义和统计方式的规范。缺少它时，迁移前后的曲线即使同名，也可能没有可比性。
+我们还要把字段名、单位、计算公式、分母和采样规则写成可版本化的数据字典，也就是一份说明每个字段含义和统计方式的规范。缺少它时，迁移前后的曲线即使同名，也可能没有可比性。
 
 ### 源码核对点
+
+上面几条关于 Firebase 的结论，我们都能在固定版本的源码里找到对应位置：
 
 | 结论 | `firebase-perf:22.0.6` 对应实现 |
 | --- | --- |
@@ -952,7 +960,7 @@ APM 收集和分析的是 App 的稳定性、耗时与运行上下文；Sentry�
 
 选型前我们先确认团队缺少哪种能力：崩溃治理、性能指标、用户会话回看、跨端追踪、国内访问、合规审计、私有化部署，或数据迁移。商业 APM 接入后会进入 App 启动、异常捕获、网络、页面和用户标识等敏感路径，采购评审必须同时看能力、成本和退出方式。
 
-以下实现分析固定Sentry8.53.0及plugin6.19.0；厂商公开接入页于2026-10-26重核。当天Maven最新Sentry Android为8.61.1、Bugly Pro两组制品均为4.4.8.2。固定源码结论不自动适用于新版，PoC须保存实际artifact哈希、合同能力表与部署清单。
+以下实现分析固定 Sentry8.53.0 及 plugin6.19.0；厂商公开接入页于 2026-10-26 重核，当天 Maven 最新 Sentry Android 为 8.61.1，Bugly Pro 两组制品均为 4.4.8.2。固定源码的结论不会自动适用于新版，所以 PoC 要保存实际 artifact 哈希、合同能力表与部署清单。
 
 | 平台 | 核对的公开 Android 制品 | 版本边界 |
 |---|---|---|
@@ -961,10 +969,10 @@ APM 收集和分析的是 App 的稳定性、耗时与运行上下文；Sentry�
 | APMPlus 海外版 | `apm_insight:1.5.24.oversea`、`apm_insight_crash:1.5.21.oversea` | 当前公开接入页写明上报到马来西亚柔佛 |
 | Bugly Pro | 2026-10-26 Maven Central 最新为 `com.tencent.bugly:bugly-pro:4.4.8.2` | 16KB page size 要选择 `com.tencent.bugly_16kb` 下的同版本；公开更新日志目前只说明到 `4.4.7.8` |
 
-仓库元数据只说明发布坐标这一层，未公开的行为说明要另找证据补上。Bugly公开changelog仍只说明到4.4.7.8，而仓库已到4.4.8.2；其间新增/修复什么，须以实际AAR、厂商说明和PoC结果核对。
+仓库元数据只说明发布坐标这一层，未公开的行为说明要另找材料补上。比如 Bugly 公开 changelog 仍只说明到 4.4.7.8，而仓库已经到 4.4.8.2；这中间新增或修复了什么，我们要用实际 AAR、厂商说明和 PoC 结果来核对。
 
 
-Android 17 / API 37 没有一套通用于所有商业 APM 的新采集协议，所以要逐项验证厂商 SDK 在 API 37 上使用的公开 API、native library（C/C++ 等本地代码库）、前后台判断、网络插桩和采样行为。“兼容 Android 17”这句宣传本身形成不了可复现的验收结论。
+Android 17 / API 37 没有一套通用于所有商业 APM 的新采集协议，所以我们要逐项验证厂商 SDK 在 API 37 上使用的公开 API、native library（C/C++ 等本地代码库）、前后台判断、网络插桩和采样行为。“兼容 Android 17”这句宣传本身，形成不了一条可复现的验收结论。
 
 ### 三个平台的定位
 
@@ -978,14 +986,14 @@ Sentry Android 除了错误捕获，还支持 tracing、profiling（抽样调用
 - 需要异常、performance transaction、profiling 和 release health 放在一起看。
 - 面向海外用户，Sentry SaaS（由厂商托管的在线服务）可稳定访问。
 
-固定Sentry8.53.0沿用8.51.0的UI/continuous profiling分支：API35+通过ProfilingManager请求PROFILING_TYPE_STACK_SAMPLING，产生Perfetto格式的调用栈采样文件；完整的scheduler/Binder/system trace，这份文件还撑不起这样的承诺。API22–34默认使用legacy ART tracer；API21虽可接入core SDK，profiling路径会提前返回。enableLegacyProfiling=false关闭旧设备回退及全部transaction-based profiling，API35+的该系统采样在这个开关的作用范围之外。
+固定 Sentry8.53.0 沿用 8.51.0 的 UI/continuous profiling 分支：API 35+ 通过 ProfilingManager 请求 PROFILING_TYPE_STACK_SAMPLING，产生 Perfetto 格式的调用栈采样文件，并不是完整的 scheduler/Binder/system trace。API 22–34 默认使用 legacy ART tracer；API21 虽可接入 core SDK，profiling 路径会提前返回。enableLegacyProfiling=false 关闭旧设备回退及全部 transaction-based profiling，API 35+ 的这项系统采样在这个开关的作用范围之外。
 
 <!-- gracker-diagram: ch17-01-23-sentry-profiler-branch -->
 ![Sentry固定8.53的profiling分支](../../assets/diagrams/ch17/ch17-01-23-sentry-profiler-branch.png)
 
 图：固定8.53.0的UI/continuous profiling在API35+请求系统调用栈采样，旧系统走有条件的legacy profiler。 Perfetto格式离完整system trace还有距离；SDK core min21也说明不了profiling支持API21。
 
-两条profiling路径均需采样预算。系统会限制ProfilingManager请求，SDK命中采样不保证有profile，该后端也不支持app-start profiling。Sentry文档所述ART tracer崩溃风险属于legacy路径；若开启后runtime崩溃增加，先按SDK、系统与机型分组，关闭legacy或降低采样做受控对照，再核对设备是否收到相关runtime修复。仅凭runtime栈或时间接近，断定不了业务代码或SDK是根因。
+两条 profiling 路径都要采样预算。系统会限制 ProfilingManager 请求，SDK 命中采样也不保证有 profile，该后端还不支持 app-start profiling。Sentry 文档所述的 ART tracer 崩溃风险属于 legacy 路径；若开启后 runtime 崩溃增加，我们先按 SDK、系统与机型分组，关闭 legacy 或降低采样做受控对照，再核对设备是否收到相关 runtime 修复。只凭 runtime 栈或时间接近，我们还断定不了业务代码或 SDK 是根因。
 
 Sentry Android 各能力存在 SDK/API 版本门槛，接入前要按版本表核对：
 
@@ -998,7 +1006,7 @@ Sentry Android 各能力存在 SDK/API 版本门槛，接入前要按版本表�
 
 Sentry 的主 profiling 页和 `8.51.0` changelog 都把 `ProfilingManager` 的起始版本写为 `8.51.0`，但 legacy 页导语目前写成 `8.47.0`。我们采用有对应发布记录的 `8.51.0` 作为可验证依据。
 
-Session Replay需逐屏验证遮盖结果。默认PixelCopy先取截图，再按View hierarchy计算遮盖位置，时序差可使其错位；实验Canvas策略改为重绘时拦截文本与bitmap绘制，仍有未支持的绘制API，全部内容都可靠遮盖这一点还承诺不了，额外重绘开销也需实测。SurfaceView内容在独立surface中，实验采集须单独开启，也没法只遮盖其中某个标签或视频元素。支付、健康、聊天和身份页面应直接检查实际录制附件。固定8.53.0修复了一类硬件视频编码器卡住引发ANR的问题，仍须验证目标机型。
+Session Replay 的遮盖结果要逐屏验证。默认 PixelCopy 先取截图，再按 View hierarchy 计算遮盖位置，时序差可能让遮盖错位；实验 Canvas 策略改为重绘时拦截文本与 bitmap 绘制，但仍有未支持的绘制 API，所以“全部内容都可靠遮盖”这一点还承诺不了，额外的重绘开销也要实测。SurfaceView 的内容在独立 surface 中，实验采集须单独开启，也没法只遮盖其中某个标签或视频元素。支付、健康、聊天和身份页面，应直接检查实际录制附件。固定 8.53.0 修复了一类硬件视频编码器卡住引发 ANR 的问题，仍须验证目标机型。
 
 
 #### APMPlus：国内移动 APM 平台型方案
@@ -1007,22 +1015,24 @@ APMPlus 是火山引擎的应用性能监控产品，覆盖 Android、iOS、鸿�
 
 它适合国内业务、需要托管平台和移动端专项能力的团队。当前 Android 接入页把国内与海外 artifact 分开：国内版上报到中国，海外版上报到马来西亚柔佛。数据地域要以合同、网络抓包和实际项目配置三方核对，依赖后缀说明不了全部。
 
-公开验证页称crash不受采样控制；这不保证离线或故障时100%送达。其他监控项要命中平台采样配置；ANR 需要同时接入 crash 组件，只有性能组件时看不到 ANR 日志；网络自动监控依赖 Gradle plugin 和对应网络开关。PoC 设备应加入测试白名单，使其强制进入采集范围，或把目标模块临时调到 100%；否则“没有数据”可能只说明设备没有命中采样。
+公开验证页称 crash 不受采样控制，但离线或故障时仍不保证 100% 送达。其他监控项要命中平台采样配置；ANR 需要同时接入 crash 组件，只有性能组件时看不到 ANR 日志；网络自动监控依赖 Gradle plugin 和对应网络开关。所以 PoC 设备要加入测试白名单，让它强制进入采集范围，或把目标模块临时调到 100%；否则“没有数据”可能只是设备没有命中采样。
 
 进入选型核对时，我们要逐项验证：SDK 支持的 Android 版本、targetSdk、ABI（此处主要指 `arm64-v8a` 等 CPU 架构）、主流网络库，卡顿 / ANR / OOM / native crash 的采集口径，符号文件与版本的绑定方式，日志回捞授权流程，以及远程采样和阈值调整能力。若采购专有云或私有化形态，应让厂商给出采集网关、消息缓冲、计算、查询存储、对象存储、冷热分层（近期高频数据与历史低频数据分开存放）、备份恢复的实际 BOM（Bill of Materials，组件与资源清单）和容量模型；APMPlus 用了哪种数据库或流处理组件，答案就在这份 BOM 里，同厂商其他产品推测不出来。
 
 #### Bugly：普通版与 Pro 版的分界
 
-Bugly 普通版更偏 crash、ANR、符号文件和版本稳定性看板。公开普通版 Android changelog 的最新条目仍停留在 2021 年的 `3.4.4（2021 年）`，拿普通版文档推断 Bugly Pro `4.4.x` 的 API 或能力会出错。
+Bugly 普通版更偏 crash、ANR、符号文件和版本稳定性看板。公开普通版 Android changelog 的最新条目仍停留在 2021 年的 `3.4.4（2021 年）`，所以拿普通版文档去推断 Bugly Pro `4.4.x` 的 API 或能力会出错。
 
 Bugly Pro 要按 Pro 版自己的文档评估。Pro 版公开文档覆盖 crash、ANR、OOM、卡顿、FPS（Frames Per Second，每秒帧数）、内存、启动和页面回放等能力。ANR 有两组容易混淆的配置：
 
 - `enableAllThreadStackAnr=true`：ANR 发生时抓取线程堆栈，当前 builder 文档标为默认开启；`4.4.6.2` 的更新说明写明全线程抓取时不再重复抓主线程。
 - `setEnableRecordAnrMainStack(true)`：记录 ANR 发生前的主线程堆栈，`4.4.7.3` 新增，当前示例默认 `false`。
 
-这两者采集时点不同。控制台缺少某份线程 stack 时，要先核对配置、系统是否在采集完成前终止进程，以及当前机型能否取得 ANR trace。
+这两者的采集时点不同，所以控制台缺少某份线程 stack 时，我们先核对三项：配置、系统是否在采集完成前终止了进程、当前机型能否取得 ANR trace。
 
 ### 选型表
+
+三个平台的定位压成一张表，便于对照：
 
 | 平台 | 更适合 | 能力边界 | 数据与部署 | 成本和退出点 |
 |---|---|---|---|---|
@@ -1031,11 +1041,11 @@ Bugly Pro 要按 Pro 版自己的文档评估。Pro 版公开文档覆盖 crash�
 | Bugly Regular | 国内稳定性治理、崩溃 / ANR / 符号文件 | 偏稳定性入口，性能能力按套餐确认 | SaaS 为主，和腾讯生态流程结合较深 | 接入成本低；退出时要处理 crash issue、mapping、symbol、Webhook（HTTP 回调）和版本趋势 |
 | Bugly Pro | 需要卡顿、内存、启动 Span、页面回放等增强能力 | 2026-10-26 Maven 最新是 `4.4.8.2`，公开能力说明只到 `4.4.7.8`；远端配置要逐项验收，16KB 还要选对 groupId | 关注 ANR 诊断字段、replay、Span 数据和合同部署形态 | 费用和数据量、采样、保留周期相关；退出时迁移诊断字段、附件和 Span 数据 |
 
-选型结论不要只看功能列表。商业平台越深入 App 运行路径，越要确认数据归属、字段合规、留存周期、费用模型、16KB Page Size 适配和退出成本。
+选型结论不要只看功能列表。商业平台越深入 App 运行路径，我们越要确认数据归属、字段合规、留存周期、费用模型、16 KB Page Size 适配和退出成本。
 
 ### 商业 APM 的评审维度
 
-16KB静态检查包括ELF LOAD segment对齐和APK中未压缩.so的ZIP位置对齐，两者回答的问题不同，互相替代不了；AAB还需检查实际生成的APK。两项通过只是静态前提，仍须在真实16KB环境、关闭backcompat时验证安装、运行及采集路径，代码里的4KB假设也可能出问题。
+16 KB 静态检查包括 ELF LOAD segment 对齐和 APK 中未压缩 .so 的 ZIP 位置对齐，两者回答的问题不同，互相替代不了；AAB 还需检查实际生成的 APK。这两项通过只是静态前提，仍须在真实 16 KB 环境、关闭 backcompat 时验证安装、运行及采集路径，代码里的 4 KB 假设也可能出问题。
 
 
 | 维度 | 要问的问题 | 验收方式 |
@@ -1103,7 +1113,7 @@ fun loadHome(): Feed {
 
 漏掉任意一次 `finish()` 都可能让 span 缺失或 duration 失真。生产封装应把 `try/finally` 放进 facade（内部适配层），让业务调用者只提供待计时的代码 block。
 
-如果后端也接了 Sentry 或 OpenTelemetry（跨厂商的可观测数据标准），移动请求携带 trace headers（传播 trace 标识的 HTTP header）后，可以从 App span 关联到服务器路径。应通过 `tracePropagationTargets` 只允许自有 API host；host 在这里指服务器域名。`sentry-trace` 和 baggage（随 trace 传播的附加键值）不要发给广告、支付等第三方域名。客户端与后端的采样规则也要一起核对；一端有数据、另一端缺失，可能来自两端各自的采样决定。
+如果后端也接了 Sentry 或 OpenTelemetry（跨厂商的可观测数据标准），移动请求携带 trace headers（传播 trace 标识的 HTTP header）后，就可以从 App span 关联到服务器路径。应通过 `tracePropagationTargets` 只允许自有 API host；host 在这里指服务器域名。`sentry-trace` 和 baggage（随 trace 传播的附加键值）不要发给广告、支付等第三方域名。客户端与后端的采样规则也要一起核对；一端有数据、另一端缺失，可能来自两端各自的采样决定。
 
 
 Tracing、profiling、Session Replay 和附件要使用彼此独立的采样预算。接入评审里要单列 `tracesSampleRate` 与 sampler（按上下文决定是否采样的函数）、`profileSessionSampleRate`、replay 的 `sessionSampleRate` 与 `onErrorSampleRate`，还要记录回放时长、脱敏规则、附件大小、丢弃原因和上传失败策略。`1.0` 适合白名单验收设备，默认生产配置要另选。
@@ -1122,7 +1132,7 @@ APMPlus 公开文档中的“卡顿分析”监控的是主线程 message 执行
 - SDK 采样是否能按版本和灰度动态调整。
 - 私有化是否给出存储容量、查询 QPS（Queries Per Second，每秒查询数）、冷热分层、备份恢复和升级窗口。
 
-网络模块示例通过ApmPlugin.okHttp3Switch启用OkHttp3插桩。2026-10-26所读接入页仍把plugin支持上限写为AGP7.0.2；1.4.2在仓库里可下载，离适配当前AGP还隔着一层核对。现代构建链先核对厂商更新说明，必要时采用非插桩接入；OkHttp4/5、Cronet、native或自研client仍需真实请求验收。
+网络模块示例通过 ApmPlugin.okHttp3Switch 启用 OkHttp3 插桩。2026-10-26 所读接入页仍把 plugin 支持上限写为 AGP7.0.2；1.4.2 在仓库里可下载，离适配当前 AGP 还隔着一层核对。现代构建链要先核对厂商更新说明，必要时采用非插桩接入；OkHttp4/5、Cronet、native 或自研 client 仍需用真实请求验收。
 
 这些名词在不同平台里的口径可能不同。合同和接入文档里要写明起止点、阈值、采样、上报时机和聚合分母；写清楚了，多个控制台的同名指标才有可比性。
 
@@ -1137,9 +1147,9 @@ Bugly 普通版常见价值在：
 - mapping / symbol 管理。
 - Webhook 对接内部流程。
 
-Bugly Pro的评审范围还包括ANR发生时线程栈、发生前主线程记录、卡顿抓栈与启动Span，须分别构造样本。2026-10-26 Maven最新4.4.8.2与公开changelog截至4.4.7.8之间存在说明缺口；版本号说明不了其间的行为变化，须保存实际制品、远端开关、采样、开销、上报时机与留存配置并做PoC。
+Bugly Pro 的评审范围还包括 ANR 发生时的线程栈、发生前的主线程记录、卡顿抓栈与启动 Span，我们要分别构造样本。2026-10-26 Maven 最新 4.4.8.2 与公开 changelog 截至 4.4.7.8 之间存在说明缺口；版本号说明不了其间的行为变化，所以 PoC 要保存实际制品、远端开关、采样、开销、上报时机与留存配置。
 
-公开Android接入页称crash、ANR、OOM不受采样控制，其他性能项支持采样；这描述采样策略，不保证在进程死亡、离线或上传失败时100%送达。这个差异会直接影响事件费用、流量与隐私评审，估算 Bugly Pro 成本时要按这两类分开算。
+公开 Android 接入页称 crash、ANR、OOM 不受采样控制，其他性能项支持采样；这只描述采样策略，进程死亡、离线或上传失败时的 100% 送达并不在其中。这个差异会直接影响事件费用、流量与隐私评审，估算 Bugly Pro 成本时要按这两类分开算。
 
 如果团队只需要 crash / ANR 基础设施，普通版可能足够。如果要把 Bugly 当完整性能平台，要按 Pro 能力做 PoC，普通版经验推断不出 Pro 版边界。
 
@@ -1154,16 +1164,16 @@ Bugly Pro 各增强能力存在 SDK 版本门槛，PoC 前要确认当前集成�
 | 页面回放 | Android SDK `4.4.7.3+` | 检查二次启动后的附件上报、采样、敏感页面与数据遮盖 |
 | 16KB Page Size | `4.4.6.2+` 开始提供独立 16KB artifact；2026-10-26 Maven 版本为 `4.4.8.2` | 依赖必须来自 `com.tencent.bugly_16kb`；对 release APK 做 ELF/ZIP alignment 和运行验证 |
 
-Bugly的16KB文档存在历史措辞差异：changelog和Android接入页从4.4.6.2开始说明，升级指南以4.4.6.4举例。2026-10-26仓库已发布`com.tencent.bugly_16kb:bugly-pro:4.4.8.2`；这里只核对了元数据，实际接入还须固定AAR哈希、检查最终release包并运行验证。groupId是发布组织坐标，仅升级版本号而仍选com.tencent.bugly，证明不了选用了16KB制品。
+Bugly 的 16 KB 文档存在历史措辞差异：changelog 和 Android 接入页从 4.4.6.2 开始说明，升级指南以 4.4.6.4 举例。2026-10-26 仓库已发布 `com.tencent.bugly_16kb:bugly-pro:4.4.8.2`；这里我们只核对了元数据，实际接入还须固定 AAR 哈希、检查最终 release 包并运行验证。groupId 是发布组织坐标，仅升级版本号而仍选 com.tencent.bugly，证明不了选用了 16 KB 制品。
 
-页面回放在当前文档中仍标为完善中的功能。它每秒采集一张 view hierarchy 与 screenshot，crash 后缓存为附件，等 App 二次启动再上传；截图采用整图马赛克，敏感信息是否已被可靠识别要逐屏确认。默认采样率是 0，文档建议 `0.01～0.1`。PoC 应检查 `replay.zip` 中的 JPEG 和 JSON 原始内容、资源开销、附件权限与删除流程。
+页面回放在当前文档中仍标为完善中的功能。它每秒采集一张 view hierarchy 与 screenshot，crash 后缓存为附件，等 App 二次启动再上传；截图采用整图马赛克，敏感信息是否已被可靠识别，要逐屏确认。默认采样率是 0，文档建议 `0.01～0.1`。PoC 应检查 `replay.zip` 中的 JPEG 和 JSON 原始内容、资源开销、附件权限与删除流程。
 
 
 以上门槛来自 Bugly Pro 官方 Android 接入页、更新日志和功能页。Bugly 是商业 SDK，版本阈值由厂商制品控制；当前集成版本低于门槛时，应先在独立分支升级并做小流量验证。
 
 ### PoC 验收表
 
-商业APM要按受控小流量验证，覆盖发现、取样、定位、修复验证与告警关闭。下表30次、30分钟，以及前表1%用户、7天导出，均是试点规划示例，不保证尾部分位数精度、统计功效或稀有故障覆盖；实际样本量和窗口按流量、噪声、置信区间与风险确定。
+商业 APM 要按受控小流量验证，覆盖发现、取样、定位、修复验证与告警关闭。下表的 30 次、30 分钟，以及前表的 1% 用户、7 天导出，都只是试点规划示例，尾部分位数精度、统计功效和稀有故障覆盖并不在其中；实际样本量和窗口要按流量、噪声、置信区间与风险来确定。
 
 | 验收项 | 构造样本 | 通过标准 |
 |---|---|---|
@@ -1251,7 +1261,7 @@ interface AppMonitor {
 }
 ```
 
-实现层要保证 `finish()` 幂等，即重复调用也只结束一次，并提供内部 `try/finally` 包装，避免某个 vendor（平台供应商） 要求手工结束 span 时产生没有结束时间的数据。`anonymousId` 应是经过隐私评审的假名标识：它可以关联同一主体的事件，但不直接暴露真实身份。退出登录时调用 `clearUser()`，手机号、邮箱、广告标识符或可逆业务主键都不要直接传给厂商。
+实现层要保证 `finish()` 幂等，即重复调用也只结束一次，并提供内部 `try/finally` 包装，避免某个 vendor（平台供应商）要求手工结束 span 时产生没有结束时间的数据。`anonymousId` 应是经过隐私评审的假名标识：它可以关联同一主体的事件，但不直接暴露真实身份。退出登录时调用 `clearUser()`，手机号、邮箱、广告标识符或可逆业务主键都不要直接传给厂商。
 
 字段合同要比代码接口更早定下来：
 
@@ -1266,7 +1276,7 @@ interface AppMonitor {
 | `device.tier` | 低端 / 中端 / 高端规则固定，避免迁移后设备分桶（按规则分组）发生变化 |
 | `trace.name` | 由内部词典生成，不直接使用 vendor 自动名 |
 
-稳定字段合同和facade可把多数更换工作收敛到适配层；厂商独有能力、不同采样和生命周期语义仍需显式处理，任意平台完全互换的保证则给不了。
+稳定的字段合同和 facade 可以把多数更换工作收敛到适配层；厂商独有能力、不同采样和生命周期语义仍需显式处理，至于“任意平台完全互换”，这个保证谁也给不了。
 
 
 ### 退出成本与迁移失败样本
@@ -1281,7 +1291,7 @@ interface AppMonitor {
 | <span style="white-space:nowrap">符号文件断档</span> | 旧平台保存了 mapping / symbol，新平台只有新版本符号；历史 crash 无法还原 | mapping、native symbol、build id 和 release 元数据单独归档，不能只放在 vendor 平台 |
 | <span style="white-space:nowrap">告警规则丢失</span> | 迁移后阈值、负责人、工单状态无法搬迁；值班噪声暴涨 | 把告警规则导出成内部配置，迁移前做一次影子告警对照 |
 
-迁移前先做影子运行：两个平台接收受控人群的数据，旧平台继续报警，新平台仅记录；窗口可先按7天规划，再按流量和稀有事件覆盖延长。按相同人群、定义、分母、窗口和采样对齐crash、ANR、慢帧、网络错误、告警与缺失样本，确认迁移开销和字段差异后逐步切流。
+迁移前我们先做影子运行：两个平台接收受控人群的数据，旧平台继续报警，新平台只记录；窗口可以先按 7 天规划，再按流量和稀有事件覆盖延长。按相同人群、定义、分母、窗口和采样对齐 crash、ANR、慢帧、网络错误、告警与缺失样本，确认迁移开销和字段差异后再逐步切流。
 
 <!-- gracker-diagram: ch17-01-31-shadow-migration -->
 ![影子迁移先解释差异再切流](../../assets/diagrams/ch17/ch17-01-31-shadow-migration.png)
