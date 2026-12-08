@@ -3,8 +3,10 @@ title: 卡顿分析方法、典型场景与案例
 chapter: '7.2'
 section: '7.2'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-23'
-last_verified_against: AOSP android-17.0.0_r1 FrameMetrics/FrameTimeline/Perfetto stdlib, android17-6.18-2026-06_r6 Binder tracepoints, Perfetto/Android Developers 官方文档
+last_verified: '2026-12-08'
+last_verified_against: AOSP android-17.0.0_r1 FrameMetrics/FrameTimeline/Perfetto stdlib/OnBackInvokedDispatcher, android17-6.18-2026-06_r6 Binder tracepoints, Perfetto/Android Developers 官方文档
+last_source_verified_at: '2026-12-08T14:42:25+08:00'
+last_idle_audit_at: '2026-12-08T14:42:25+08:00'
 confidence: medium-high
 consolidated_from:
 - src/part2-performance/ch07-smoothness/15-scenario-playbooks.md
@@ -66,6 +68,10 @@ sources:
   path: obsidian/Personal-Knowlodge/source/Android-Jank-Due-To-System.md
 - type: blog
   path: obsidian/Personal-Knowlodge/source/Android-Jank-Due-To-Low-Memory.md
+- type: blog
+  path: https://www.androidperformance.com/2019/09/18/Android-Jank-Due-To-Low-Memory/
+- type: blog
+  path: https://cloud.tencent.com/developer/article/2372774
 - type: official
   path: https://developer.android.com/topic/performance/recycler-view
 - type: official
@@ -74,6 +80,12 @@ sources:
   path: https://developer.android.com/reference/android/window/OnBackAnimationCallback
 - type: official
   path: https://developer.android.com/reference/androidx/activity/OnBackPressedCallback
+- type: official
+  path: https://developer.android.com/reference/android/window/OnBackInvokedDispatcher
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/OnBackInvokedDispatcher.java
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/WindowOnBackInvokedDispatcher.java
 - type: official
   path: https://dl.google.com/dl/android/maven2/androidx/activity/activity/1.8.0/activity-1.8.0-sources.jar
 - type: official
@@ -670,7 +682,9 @@ Android 15 移除了预测性返回的开发者选项。应用完成 opt-in（�
 
 图：开始和进度回调要保持短小，取消时恢复状态，提交时执行导航。先查启用与消费规则，再查参与 surfaces 的帧记录；预测动画缺失与渲染掉帧是两类问题，要分开判断。
 
-Android 16（API 36）起，可以使用 `PRIORITY_SYSTEM_NAVIGATION_OBSERVER` 观察系统导航而不消费返回，Android 17 继续保留这一能力。默认优先级或 overlay（硬件叠加平面） 优先级回调会参与消费决策。注册方式错误时可能出现“没有预测动画”，这与渲染掉帧属于两类问题。
+Android 16（API 36）起，可以使用 `PRIORITY_SYSTEM_NAVIGATION_OBSERVER` 观察系统导航而不消费返回。只有其他默认或更高优先级回调没有消费返回、系统即将执行默认导航时，才会通知观察者。API 36 中，同一 dispatcher（返回回调分发器）同时只能注册一个观察回调；Android 17（API 37）取消了这一数量限制，多个观察回调的调用顺序未定义。
+
+`PRIORITY_OVERLAY`（菜单、导航抽屉等界面浮层的返回优先级）高于 `PRIORITY_DEFAULT`（默认优先级），两者都会参与返回消费。用这类回调做日志或状态观察，可能阻止系统预测动画；动画缺失与渲染掉帧要分开判断。优先级与观察者边界见 [OnBackInvokedDispatcher API 参考](https://developer.android.com/reference/android/window/OnBackInvokedDispatcher)和 [Android 17 基线定义](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/OnBackInvokedDispatcher.java)。
 
 返回预览的内容要从现场确认：跨 Activity、跨任务和返回桌面时，参与的 surfaces 由导航状态与 Shell transition 决定，我们以 Winscope 的参与者和 layer tree（图层树） 为准。
 
@@ -970,18 +984,18 @@ ART 的并发 GC 仍包含暂停阶段，但整个 Concurrent GC slice（并发�
 
 #### 整机低内存对照
 
-AndroidPerformance 还公开过一组整机低内存冷启动对照：
+AndroidPerformance 还公开过两份分别标为低内存与正常内存的冷启动截图：
 
-| 条件 | bindApplication 到第一帧 | Block I/O 与 Uninterruptible Sleep/WakeKill | Running |
-|---|---:|---:|---:|
-| 低内存 | 约 2.0 s | 约 750 ms | 约 600–682 ms |
-| 正常内存 | 约 1.22 s | 约 130 ms | 约 624 ms |
+| 条件 | 箭头区间（bindApplication 到首帧附近） | 线程状态统计区间 | 不可中断等待合计（其中带 Block I/O） | Running |
+|---|---:|---:|---:|---:|
+| 低内存 | 2.044 s | 2053.451 ms | 783.385 ms（647.450 ms） | 682.137 ms |
+| 正常内存 | 1.223 s | 1227.232 ms | 139.417 ms（33.097 ms） | 624.278 ms |
 
 ![低内存冷启动 trace](https://www.androidperformance.com/images/15688227815756.jpg)
 
 ![正常内存冷启动 trace](https://www.androidperformance.com/images/15688228638217.jpg)
 
-表中原文把两个等待类别合计：`Uninterruptible Sleep | WakeKill - Block I/O` 与普通 `Uninterruptible Sleep`。其中 `D` 表示不可中断等待，组合 `K` 才含“可被致命信号唤醒”的标志；解释 D 状态要按这些标志拆开，WakeKill 和存储 I/O 只是其中的可能项。Running 是线程实际执行时间；原文在低内存一节分别写了 682 ms 与约 600 ms，因此表格保留该来源差异。两次 Running 时间接近，提示优先排查额外等待与内存活动；要把调用路径、频率或计算量的变化一并排除，还需调用栈与同条件对照。
+表中的箭头区间和线程状态统计区间不同，不能混用；“首帧附近”也没有独立的实际呈现时间证据。不可中断等待合计已包含带 `Block I/O` 的子类，二者不能重复相加。`D` 表示不可中断等待，组合 `K` 才含“可被致命信号唤醒”的标志；WakeKill 和存储 I/O 只是其中的可能项。Running 是线程实际执行时间。两份样本的 Running 时间接近，可优先检查额外等待与内存活动；但温度、缓存和后台负载等条件未完整公开，截图不能把等待增量全部归因于内存压力，还需调用栈与同条件对照，核对调用路径、频率和计算量是否变化。
 
 
 整机内存的证据链上，我们查看 PSI memory（内存压力指标）、direct reclaim（内存回收）、kswapd（内核后台回收线程）、swap/zram（压缩内存交换区） I/O（交换空间/压缩内存读写）、major fault（需要从存储读取数据的主缺页）、lmkd（低内存终止守护进程） 事件和前台线程状态。现代 lmkd 主要依据 PSI 与进程优先级工作，旧内核中的 lowmemorykiller 日志和固定 minfree 阈值方案直接套用行不通。
@@ -1006,7 +1020,7 @@ WeSing 5.68 的版本对比发现：
 - file descriptor（文件描述符，简称 FD）增加约 250 个；
 - 团队使用的卡顿率从 15% 上升到 20%；
 - 增量线程在退出歌房后仍未减少；
-- APK/版本二分（在版本区间中反复折半定位变化）把问题定位到 TRTC SDK 升级；
+- 升级前后 APK 对比复测稳定复现了 TRTC SDK 升级后的退化；
 - Perfetto SQL 统计显示，升级后名为 DefaultDispatch 的线程 CPU 时间超过 UI Thread 和 RenderThread。
 
 ![SDK 升级后的一次线程 CPU 时间汇总](https://image.cubox.pro/cardImg/2023121920205064063/74508.jpg?imageMogr2/quality/90/ignore-error/1)
@@ -1015,7 +1029,7 @@ WeSing 5.68 的版本对比发现：
 
 #### 从相关性到根因
 
-线程数增加本身还只是间接现象；这个案例的价值来自版本二分、线程来源定位和 CPU 时间汇总——SDK 方移除与业务无关的功能后，相关指标恢复。
+线程数增加本身还只是间接现象；这个案例的价值来自升级前后的 APK 对比复测、线程来源定位和 CPU 时间汇总——SDK 方修复相关问题后，指标恢复。
 
 放到 Android 17 上，我们还要补两项记录：
 
@@ -1027,7 +1041,7 @@ WeSing 5.68 的版本对比发现：
 
 #### 修复
 
-团队把问题提交给 SDK 方，去掉升级时引入但当前业务不需要的功能。通用处理包括：
+团队把问题提交给 SDK 方，确认由升级时引入的业务无关功能导致；SDK 方修复后各项指标恢复正常，原文未披露具体代码改动。处理同类问题时，可以检查：
 
 - 为 SDK 和业务线程提供稳定、可聚合的名字；
 - 对线程池设置有界并发、队列和取消；
@@ -1039,7 +1053,7 @@ WeSing 5.68 的版本对比发现：
 
 #### 效果与证据边界
 
-原文只写了“修复后各项指标正常”，没有披露修复后的卡顿率、线程数和 FD 数。因此可复核的结论到此为止：SDK 升级稳定复现了资源占用和卡顿指标的退化，二分和 CPU 统计指向新增 worker，SDK 修复消除了这些变化。“20% 回到某个百分比”这类说法，我们不自行补造。
+原文只写了“修复后各项指标正常”，没有披露修复后的卡顿率、线程数和 FD 数。因此可复核的结论到此为止：SDK 升级稳定复现了资源占用和卡顿指标的退化，升级前后复测与 CPU 统计指向新增 worker，SDK 修复消除了这些变化。“20% 回到某个百分比”这类说法，我们不自行补造。
 
 来源：[Android 深入卡顿分析与实践](https://cloud.tencent.com/developer/article/2372774)。
 
@@ -1144,7 +1158,7 @@ Android 17 / API 37 继续提供 Thermal API、ADPF 与 CPU/GPU headroom 相关�
 |---|---|---|---|---|
 | WeSing 进房 | 进入阶段多次长停顿 | 一条 UI message 聚集 312 ms 创建及其他任务 | 应用主线程与初始化架构 | lazy、异步、预热、按依赖分阶段 |
 | 进退房内存 | 使用时间越长越卡 | 对象无法释放、GC/分配压力 | 应用生命周期；另查整机内存 | 断引用、停动画、限制缓存 |
-| SDK 线程退化 | 新版本卡顿率上升 | +30 个线程、+250 个 FD、worker CPU 上升 | SDK 并发与调度竞争 | 移除无关功能、有界线程池 |
+| SDK 线程退化 | 新版本卡顿率上升 | +30 个线程、+250 个 FD、worker CPU 上升 | SDK 并发与调度竞争 | SDK 方修复；移除无用工作、有界线程池等为通用建议 |
 | SF CLIENT/显示链 | 历史截图含 missed frame | hasClientComposition、SF/HWC 长区间；GPU 尚需补证 | SurfaceFlinger/HWC/GPU | 按最早依赖验证 layer 条件或 HWC/驱动 |
 | Netmarble 热限制 | 长会话帧率波动 | thermal headroom 与持续性能 | 应用负载、Power/Thermal HAL（功耗/温控硬件抽象层）、SoC | 动态分辨率与目标帧率 |
 
