@@ -105,13 +105,13 @@ last_consolidated_at: '2026-08-24'
 
 Camera 性能问题通常横跨 App、Framework、HAL（Hardware Abstraction Layer，硬件抽象层）、内核驱动和显示系统。预览卡顿、拍照慢、录像丢帧、内存上涨，要看的位置各不相同：有的看 `cameraserver` 和 HAL 的 slice，有的看 BufferQueue（图形缓冲队列），还有的要看 `CameraMetadataNative` 的引用保留和 native allocation（Java 对象关联的本地内存）。
 
-这篇文章先把这些问题拆成可排查的类别，再梳理管线里的 Buffer 流转，最后用 Perfetto Trace Processor（把 trace 转成可用 SQL 查询数据的分析引擎） 把对应指标量化。预览、拍照、录像和内存问题分别对应不同的 SQL、Track（时间轴） 与补充工具，我们逐个来看。
+这篇文章先把这些问题拆成可排查的类别，再把管线里的 Buffer 流转梳理一遍，最后用 Perfetto Trace Processor（把 trace 转成可用 SQL 查询数据的分析引擎） 把对应指标量化。预览、拍照、录像和内存问题各自对应不同的 SQL、Track（时间轴） 与补充工具，我们逐个来看。
 
 ## 基线、设备边界与四类问题
 
 > 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。CameraX 机制按已发布的 `1.6.1` source artifacts 核对；它独立于平台发布，实际实验仍记录所用库版本。GFXReconstruct 的动态 dev 文档仅代表本轮取回内容，复现时固定工具构建。
 
-Camera provider（向 framework 枚举并打开相机设备的 HAL 服务）、sensor driver（传感器驱动）、ISP（Image Signal Processor，图像信号处理器） 固件、算法库和 vendor tracepoint（厂商自定义追踪点） 都由设备厂商提供，这几部分的行为要以目标设备为准。AOSP 定义的是 framework 与 HAL 之间的公共接口；接口以内是什么样，还要靠目标设备上的实测来回答。
+我们先划一下哪些部分由谁决定。Camera provider（向 framework 枚举并打开相机设备的 HAL 服务）、sensor driver（传感器驱动）、ISP（Image Signal Processor，图像信号处理器） 固件、算法库和 vendor tracepoint（厂商自定义追踪点） 都由设备厂商提供，这几部分的行为以目标设备为准。AOSP 定义的是 framework 与 HAL 之间的公共接口；接口以内是什么样，还要到目标设备上实测才能回答。
 
 一次 Camera session（从配置一组输出到关闭的会话） 可能同时包含 preview（预览）、record（录像）、analysis（图像分析） 和 still capture（静态拍照） 四类输出。它们可由同一组 capture request（捕获请求） 驱动，但各有自己的 stream（输出流）、buffer pool（缓冲池）、consumer（消费方） 和归还节奏。所以预览稳定，录像或分析流未必就稳定：某一路 consumer 过慢时，压力还可能顺着共享的 ISP 处理阶段、有限的 buffer 和内存带宽传到其他输出。
 
@@ -125,11 +125,11 @@ Camera provider（向 framework 枚举并打开相机设备的 HAL 服务）、s
 
 这类问题的合格线要逐项来定：目标 fps、显示刷新率、曝光时间、timestamp base（时间戳所在的时钟域） 和产品交互预算共同决定 deadline（最晚完成时间），“帧间隔超过 40 ms 即 Camera 故障”或“标准差超过 5 ms 即用户可见”这样的固定判据，换一台设备、换一个场景就未必成立。30 fps 只给出约 33.33 ms 的名义周期；看到某个间隔偏长，我们还要判断下一帧有没有补回、显示端有没有重复上一帧，以及问题发生在哪一路 output（输出）。
 
-拍照延迟要分段记录，只记总数定位不到慢的那一段。按下快门到 shutter、shutter 到图像可读、图像可读到编码或保存完成，分别对应控制、sensor/ISP、consumer 和 I/O。Night（夜景多帧）、HDR（High Dynamic Range，高动态范围）、Ultra HDR（带 gain map 的 HDR 静态图）、RAW14（14 bit 紧凑 RAW） 与 ZSL 各有自己的处理流程，“普通拍照耗时范围”这样的固定数字，很快就失去参考价值。
+拍照延迟也一样，要分段记录，只记总数定位不到慢的那一段。按下快门到 shutter、shutter 到图像可读、图像可读到编码或保存完成，分别对应控制、sensor/ISP、consumer 和 I/O。Night（夜景多帧）、HDR（High Dynamic Range，高动态范围）、Ultra HDR（带 gain map 的 HDR 静态图）、RAW14（14 bit 紧凑 RAW） 与 ZSL 各有自己的处理流程，“普通拍照耗时范围”这样的固定数字，很快就失去参考价值。
 
 ## 分析所需的最小 Camera Buffer 模型
 
-HAL3（Camera HAL 的 request/result 模型） 把相机建模为多笔 request 在途的异步流水线。`CaptureRequest` 携带控制参数与目标 `Surface`；HAL 经 sensor 和 ISP 生成结果，再通过 `processCaptureResult()` 分批返回 metadata 和 output buffer。同一个 frame number（帧编号） 的 partial metadata（分段元数据）、final metadata（最终元数据） 和各路 buffer 可以在不同时刻到达，所以“result 到了”离“这帧完全就绪”可能还有距离。
+分析之前，我们先把 Buffer 在管线里怎么流转弄清楚。HAL3（Camera HAL 的 request/result 模型） 把相机建模为多笔 request 在途的异步流水线。`CaptureRequest` 携带控制参数与目标 `Surface`；HAL 经 sensor 和 ISP 生成结果，再通过 `processCaptureResult()` 分批返回 metadata 和 output buffer。同一个 frame number（帧编号） 的 partial metadata（分段元数据）、final metadata（最终元数据） 和各路 buffer 可以在不同时刻到达，所以“result 到了”离“这帧完全就绪”可能还有距离。
 
 下面的图用于区分四类 consumer 以及预览的三种 carrier。
 
@@ -165,11 +165,11 @@ flowchart TD
 
 ### `cameraserver` 与 Camera3 stream
 
-Camera2/CameraX 的调用经 Binder（Android 跨进程通信机制） 进入 `cameraserver`。在这里，`Camera3Device` 维护 request、in-flight（已提交但尚未完成） 状态与 stream，`RequestThread` 把 buffer 和 metadata 准备好，再走 HAL session 的 `processCaptureRequest` 路径。
+顺着图往下，Camera2/CameraX 的调用经 Binder（Android 跨进程通信机制） 进入 `cameraserver`。在这里，`Camera3Device` 维护 request、in-flight（已提交但尚未完成） 状态与 stream，`RequestThread` 把 buffer 和 metadata 准备好，再走 HAL session 的 `processCaptureRequest` 路径。
 
-从 Android 13 起，Camera HAL 接口开发转向 AIDL（Android Interface Definition Language），framework 仍支持 HIDL（HAL Interface Definition Language） 实现。Android 13 及之后新增的 Camera HAL 特性只通过 AIDL 提供，升级设备要用这些特性就得迁移。线程名和 transport（AIDL/HIDL 传输路径） 要从目标设备确认。
+从 Android 13 起，Camera HAL 接口开发转向 AIDL（Android Interface Definition Language），framework 仍支持 HIDL（HAL Interface Definition Language） 实现。Android 13 及之后新增的 Camera HAL 特性只通过 AIDL 提供，升级设备要用这些特性就得迁移。至于线程名和 transport（AIDL/HIDL 传输路径），要从目标设备上确认。
 
-每个 output 会映射到 Camera3 stream。`Camera3OutputStream` 负责把 HAL 返回的有效 buffer 送回对应的 `ANativeWindow` consumer；`ANativeWindow` 就是 native 层向 BufferQueue 生产缓冲用的接口，路径上还保留 HAL release fence（同步栅栏）。preview、record、analysis 和 still stream 的消费速度可以不同，每一路的完成时间都要分别确认，读数时认准对应那一路的 callback。
+每个 output 都会映射到一个 Camera3 stream。`Camera3OutputStream` 负责把 HAL 返回的有效 buffer 送回对应的 `ANativeWindow` consumer；`ANativeWindow` 是 native 层向 BufferQueue 生产缓冲用的接口，这条路径上还带着 HAL release fence（同步栅栏）。preview、record、analysis 和 still stream 的消费速度可以不同，所以每一路的完成时间要分别确认，读数时认准对应那一路的 callback。
 
 ### Buffer ownership（当前持有者）与三类 fence
 
@@ -198,9 +198,9 @@ Camera HAL3 buffer management（HAL 缓冲管理） 从 Android 10 起允许 req
 
 ### SurfaceView、TextureView 与自研预览
 
-`SurfaceView` 让 camera preview 进入独立 child Surface（宿主窗口的子图层）。SurfaceFlinger 同时看到 preview layer 与宿主 App Window；HWC 再依据格式、缩放、alpha（透明度）、crop（裁剪）、色彩空间和 plane（硬件合成平面） 资源选择 composition（由 HWC 硬件合成） type（合成类型）。独立 layer 省掉了宿主每帧采样相机纹理的工作，但每帧是否走 `DEVICE` composition，要看当次的合成结果。
+`SurfaceView` 让 camera preview 进入独立 child Surface（宿主窗口的子图层）。SurfaceFlinger 同时看到 preview layer 与宿主 App Window；HWC 再依据格式、缩放、alpha（透明度）、crop（裁剪）、色彩空间和 plane（硬件合成平面） 资源选择 composition（由 HWC 硬件合成） type（合成类型）。独立 layer 省掉了宿主每帧采样相机纹理的工作；至于每帧有没有走 `DEVICE` composition，要看当次的合成结果。
 
-`TextureView` 先让 camera buffer 进入 `SurfaceTexture`（把 BufferQueue 图像作为 GPU 外部纹理的 consumer），宿主 HWUI（Android View 的硬件加速渲染器） 在 View draw 中获取纹理，再把采样结果写进 App Window，于是形成 camera → SurfaceTexture 与 host HWUI → App Window 两段 BufferQueue。camera buffer ready 之后，还要等宿主 `Choreographer`（UI 帧节拍调度）、traversal（View 测量/布局/绘制遍历）、`RenderThread`（HWUI 渲染线程）、GPU 和窗口提交。这条路径的额外代价依分辨率、变换、GPU、画面覆盖和设备策略而变化，给不出固定的 5–10 ms。
+`TextureView` 走的是另一条路：camera buffer 先进入 `SurfaceTexture`（把 BufferQueue 图像作为 GPU 外部纹理的 consumer），宿主 HWUI（Android View 的硬件加速渲染器） 在 View draw 中取到纹理，再把采样结果写进 App Window，于是形成 camera → SurfaceTexture 与 host HWUI → App Window 两段 BufferQueue。camera buffer ready 之后，还要等宿主 `Choreographer`（UI 帧节拍调度）、traversal（View 测量/布局/绘制遍历）、`RenderThread`（HWUI 渲染线程）、GPU 和窗口提交。这条路径的额外代价随分辨率、变换、GPU、画面覆盖和设备策略变化，给不出固定的 5–10 ms。
 
 滤镜、分割、畸变矫正或 AR 常把 camera buffer 导入 OpenGL ES/Vulkan，再输出到另一个可见 Surface。HAL 是第一生产者，自研 renderer 同时是中间 consumer 与第二生产者。这时我们要在 trace 里分开测三段：camera release fence、App GPU 完成和 output Surface present。
 
@@ -209,18 +209,18 @@ Camera HAL3 buffer management（HAL 缓冲管理） 从 Android 10 起允许 req
 
 回压就是 consumer 处理速度低于产帧速度时，未归还的 buffer 向上游传导形成的阻塞。
 
-`ImageReader.acquireNextImage()` 保留顺序，consumer 跟不上时容易占满 `maxImages`；只关心最新结果时，`acquireLatestImage()` 可以丢掉旧帧。两个接口都要求持有者在处理结束后调用 `Image.close()`。 `acquireLatestImage()` 要有至少两个可 acquire 的余量（`maxImages - currentAcquiredImages >= 2`）才能按预期丢弃旧图；余量不足或图像被长期持有时，队列里可能仍压着旧图，要以实际 acquire/close 计数为准，接口名代表的只是丢旧策略。
+`ImageReader.acquireNextImage()` 保留顺序，consumer 跟不上时容易占满 `maxImages`；只关心最新结果时，`acquireLatestImage()` 可以丢掉旧帧。两个接口都要求持有者在处理结束后调用 `Image.close()`。 `acquireLatestImage()` 要按预期丢掉旧图，前提是至少留有两个可 acquire 的余量（`maxImages - currentAcquiredImages >= 2`）；余量不足或图像被长期持有时，队列里可能仍压着旧图，这时以实际 acquire/close 计数为准，接口名代表的只是丢旧策略。
 
-CameraX `ImageAnalysis` 的 `STRATEGY_KEEP_ONLY_LATEST` 使用 latest-only（只保留最新帧） 的非阻塞策略；`STRATEGY_BLOCK_PRODUCER` 会在队列满时阻塞 camera device 范围内的其他 use case。`ImageProxy.close()` 才是把底层图像归还 CameraX 的接口，不要直接关闭包装对象中的 `Media.Image`。
+CameraX `ImageAnalysis` 的 `STRATEGY_KEEP_ONLY_LATEST` 使用 latest-only（只保留最新帧） 的非阻塞策略；`STRATEGY_BLOCK_PRODUCER` 会在队列满时阻塞 camera device 范围内的其他 use case。`ImageProxy.close()` 才是把底层图像归还 CameraX 的接口；包装对象里的 `Media.Image`，我们不直接去关。
 
 扩大队列换来的是更多缓冲时间和内存，处理吞吐还是要跟上产帧速率；长期跟不上时，应减少分析分辨率、降低分析频率、缩短持有时间或选择丢旧帧策略。
 
 
 ### metadata 也会跟随 Java 引用生存
 
-`CameraMetadataNative` 仍持有 native 指针 `mMetadataPtr`，private `close()` 由 `finalize()` 调用；`updateNativeAllocation()` 会向 `VMRuntime` 登记这块 native allocation 的大小，让运行时在 GC 决策中考虑 Java heap 外的内存。这个 private `close()` 没有对外暴露，metadata 何时具备清理条件仍由 Java 对象可达性决定，native 内存的释放时机也就跟着 Java 引用走，`finalize()` 给不出确定的时间点。
+内存这一路，还要看 metadata 跟着谁生存。`CameraMetadataNative` 仍持有 native 指针 `mMetadataPtr`，private `close()` 由 `finalize()` 调用；`updateNativeAllocation()` 会向 `VMRuntime` 登记这块 native allocation 的大小，让运行时在 GC 决策中考虑 Java heap 外的内存。这个 private `close()` 没有对外暴露，metadata 何时具备清理条件仍由 Java 对象可达性决定，native 内存的释放时机也就跟着 Java 引用走，`finalize()` 给不出确定的时间点。
 
-大量长期保留的 `TotalCaptureResult`、`CaptureResult` 或带 result 的业务消息，会让对应 native metadata 一起存活。处理时我们可以把实际需要的字段提取到轻量对象，避免把完整 result 无上限地放入缓存或跨线程队列。内存结论还要结合 Java heap、native heap、dma-buf 与 vendor pool 一起看，RSS（Resident Set Size，进程常驻物理内存） 增长有多少该记在 metadata 头上，要分开算。
+大量长期保留的 `TotalCaptureResult`、`CaptureResult` 或带 result 的业务消息，会让对应的 native metadata 一起存活。处理时我们可以把实际需要的字段提取到轻量对象，避免把完整 result 无上限地放进缓存或跨线程队列。下内存结论时，要把 Java heap、native heap、dma-buf 与 vendor pool 放在一起看：RSS（Resident Set Size，进程常驻物理内存） 增长里有多少该记在 metadata 头上，要分开算。
 
 <!-- gracker-diagram: ch15-14-07-metadata-lifetime -->
 ![Java 结果引用与 native metadata 生存期](../../assets/diagrams/ch15/ch15-14-07-metadata-lifetime.png)
@@ -231,7 +231,7 @@ CameraX `ImageAnalysis` 的 `STRATEGY_KEEP_ONLY_LATEST` 使用 latest-only（只
 
 ### 抓取配置
 
-采集前先记录 camera id、logical/physical（逻辑多摄与实体摄像头）关系、所有 output 的 format/size/fps range、dynamic range（动态范围配置）、stream use case（输出流的长期用途提示）、timestamp base、CameraX 版本、preview carrier、ZSL/Extensions（CameraX 对厂商增强拍照模式的封装） 状态和 thermal（设备热状态） 条件。缺了这些信息，同一条 trace 就很难解释目标周期和 consumer 拓扑。
+动手采集之前，我们先把这次的配置记下来：camera id、logical/physical（逻辑多摄与实体摄像头）关系、所有 output 的 format/size/fps range、dynamic range（动态范围配置）、stream use case（输出流的长期用途提示）、timestamp base、CameraX 版本、preview carrier、ZSL/Extensions（CameraX 对厂商增强拍照模式的封装） 状态和 thermal（设备热状态） 条件。缺了这些信息，同一条 trace 的目标周期和 consumer 拓扑就很难解释清楚。
 
 下面的 textproto（Perfetto 文本配置格式） 配置用于抓取 30 秒 Camera 诊断基线。把 `com.example.camera` 替换成目标包名；vendor HAL 有自己的 trace category（ATRace 类别） 或 ftrace event（内核追踪事件） 时，再按设备文档添加。
 
@@ -277,7 +277,7 @@ data_sources {
 duration_ms: 30000
 ```
 
-该配置覆盖 AOSP camera ATrace（用户空间追踪标记）、线程调度、Binder 与 SurfaceFlinger frame 数据；ISP、SOF/EOF（Start/End of Frame，帧起始/结束时刻）、IOMMU（设备 I/O 内存管理单元）、内存带宽和 vendor pipeline node（厂商处理节点） 要靠设备专用的 Perfetto producer（追踪数据源） 或厂商 tracepoint 补充。长时间高帧率场景还要按事件量调整 buffer，防止 ring buffer（环形缓冲区） 覆盖掉问题复现的时段。
+这份配置覆盖了 AOSP camera ATrace（用户空间追踪标记）、线程调度、Binder 与 SurfaceFlinger frame 数据。ISP、SOF/EOF（Start/End of Frame，帧起始/结束时刻）、IOMMU（设备 I/O 内存管理单元）、内存带宽和 vendor pipeline node（厂商处理节点） 要靠设备专用的 Perfetto producer（追踪数据源） 或厂商 tracepoint 补充。长时间高帧率场景还要按事件量调整 buffer，防止 ring buffer（环形缓冲区） 覆盖掉问题复现的时段。
 
 
 ### 关键 Track 和 Slice（时间区间）
@@ -296,12 +296,12 @@ AOSP 侧常用的搜索线索包括：
 | <code>Stream N: first full buffer</code> | 某 stream 首次有效 output buffer 进入 consumer 入队尝试前的标记 | SF latch 与 display present |
 | <code>Preview<wbr>Spacer-&lt;stream<wbr>Id&gt;</code> | 固定帧率预览可能使用的显示节奏线程 | 所有设备的稳定 ABI |
 
-`frame capture` 的异步 begin 位于 `sendRequestsBatch()` 内、调用 HAL 批量提交之前。成功请求在 metadata、shutter 和全部 input/output buffer 返回条件满足时结束；失败请求可走错误通知与跳过 metadata 的分支。这里的 buffer 返回仍可携带未完成的 release fence，不能理解成像素已可读或 consumer 已消费完。`still capture` 的 begin 出现得更早，位于 still intent 的请求准备阶段；把它和 `frame capture` 当成同一起点，分段就会算错。`Stream N: first full buffer` 的短 `ATRACE_NAME` 位于首次有效 buffer 的 consumer 入队尝试之前，可用的是这个尝试的时间戳；queue 是否成功、fence 是否完成、图像是否上屏，都要沿后续事件继续追。
+拿这几个线索去读 trace 时，起止点要分清。`frame capture` 的异步 begin 位于 `sendRequestsBatch()` 内、调用 HAL 批量提交之前；成功请求在 metadata、shutter 和全部 input/output buffer 返回条件满足时结束，失败请求可走错误通知与跳过 metadata 的分支。这时的 buffer 返回仍可携带未完成的 release fence：像素可读、consumer 消费完这两件事，要各自另行确认。`still capture` 的 begin 出现得更早，在 still intent 的请求准备阶段；把它和 `frame capture` 当成同一起点，分段就会算错。`Stream N: first full buffer` 的短 `ATRACE_NAME` 位于首次有效 buffer 的 consumer 入队尝试之前，可用的是这个尝试的时间戳；queue 是否成功、fence 是否完成、图像是否上屏，都要沿后续事件继续追。
 
 
-CamX/CHI（高通 Camera 软件栈常见的实现名）、MtkCam 及 P1/P2（联发科管线常见的阶段名）、ISP、JPEG 等 vendor 名称只能当作目标设备线索，它们不在 Android 公共 ABI（Application Binary Interface，二进制接口） 里。我们先把 frame number、sensor timestamp、request id、stream id、buffer id 与 AOSP slice 对齐，再去解释 vendor node。
+CamX/CHI（高通 Camera 软件栈常见的实现名）、MtkCam 及 P1/P2（联发科管线常见的阶段名）、ISP、JPEG 这些 vendor 名称只能当作目标设备线索，Android 公共 ABI（Application Binary Interface，二进制接口） 并没有定义它们。我们先把 frame number、sensor timestamp、request id、stream id、buffer id 与 AOSP slice 对齐，再去解释 vendor node。
 
-SurfaceFlinger 的 `BufferTX - <layer>` counter 表示 server 收到 pending buffer update（待处理缓冲更新） 的变化，把它当作到达信号就好，latch 和 present 要另查。官方 FrameTimeline 文档明确列出 SurfaceView 不受支持的限制，独立 preview layer 上有没有可用的 App FrameTimeline，要以实际 trace 为准。我们继续追 BufferQueue、layer、fence、composition type 与 display present；某设备出现相关轨道时，仍须确认其实际覆盖对象。
+SurfaceFlinger 的 `BufferTX - <layer>` counter 表示 server 收到 pending buffer update（待处理缓冲更新） 的变化，把它当作到达信号就好，latch 和 present 要另查。官方 FrameTimeline 文档明确列出 SurfaceView 不受支持的限制，独立 preview layer 上有没有可用的 App FrameTimeline，要以实际 trace 为准。我们继续追 BufferQueue、layer、fence、composition type 与 display present；某台设备上出现相关轨道时，仍要确认它实际覆盖的是什么。
 
 ### SQL：先发现 Track，再算指标
 
@@ -326,12 +326,12 @@ GROUP BY s.track_id, t.name, s.name
 ORDER BY samples DESC, s.track_id;
 ```
 
-查询结果用于选择“每个目标帧恰好出现一次”的事件。`frame capture` begin timestamp 描述 request 提交节奏；preview `queueBuffer` 或目标 layer 的 buffer update 才接近预览交付节奏。两类事件回答不同问题。
+拿到查询结果，我们就可以选出“每个目标帧恰好出现一次”的事件了。`frame capture` begin timestamp 描述 request 提交节奏；preview `queueBuffer` 或目标 layer 的 buffer update 才接近预览交付节奏。两类事件回答的是不同问题。
 
 
 ### SQL：量化帧间隔
 
-下面以 track id `1234` 为示例。把它改成上一条查询确认的单一 preview 事件 track；把示例的精确 `name = 'queueBuffer'` 改成发现查询中的实际事件名；同名事件仍涉及多路输出时，还要按 stream/layer 等身份进一步拆分；通用线程 track 里可能混着多路输出，直接当单路预览用，会把几路算到一起。
+下面以 track id `1234` 为示例，使用时把它改成上一条查询确认的单一 preview 事件 track，把示例里的精确 `name = 'queueBuffer'` 改成发现查询中的实际事件名。同名事件仍涉及多路输出时，还要按 stream/layer 等身份进一步拆分：通用线程 track 里可能混着多路输出，直接当单路预览用，会把几路算到一起。
 
 ```sql
 WITH ordered AS (
@@ -352,10 +352,10 @@ SELECT
 FROM ordered;
 ```
 
-`average_fps` 只有在所选事件与目标 preview buffer 一一对应时才成立。空集合返回 `frame_count=0`、`interval_count=0`，只有一个事件时帧数为1而间隔指标为NULL；这两种情况下先补样本，再谈帧率。重复时间戳或多流混合应先检查事件选择。报告保留 gap 分布和原始时间窗，平均值会隐藏长间隔与随后补帧。
+`average_fps` 要在所选事件与目标 preview buffer 一一对应时才成立。空集合返回 `frame_count=0`、`interval_count=0`，只有一个事件时帧数为1而间隔指标为NULL；这两种情况下先补样本，再谈帧率。遇到重复时间戳或多流混合，先回去检查事件选择。报告里要保留 gap 分布和原始时间窗，因为平均值会隐藏长间隔与随后补帧。
 
 <!-- gracker-diagram: ch15-14-11-frame-count-edge-cases -->
-![帧数与相邻间隔的 SQL 边界](../../assets/diagrams/ch15/ch15-14-11-frame-count-edge-cases.png)
+![帧数与相邻间隔的 SQL 计数规则](../../assets/diagrams/ch15/ch15-14-11-frame-count-edge-cases.png)
 
 图：对全部匹配事件计帧数，对非空gap计间隔数，保留无样本和单样本结果。 只有事件与目标buffer一一对应时才可解释成预览帧率；重复与多流混合先排查。
 
@@ -392,16 +392,16 @@ WHERE s.track_id = 1234
 ORDER BY s.ts;
 ```
 
-一条查询返回空结果时再试另一条。PID/TID（进程/线程号） 会被系统复用，跨表关联请用 Perfetto 的 `upid`/`utid`（trace 内部唯一进程/线程 ID）；对外报告可以同时保留原始 pid/tid，方便对着设备日志查。
+一条查询返回空结果时再试另一条。PID/TID（进程/线程号） 会被系统复用，跨表关联时用 Perfetto 的 `upid`/`utid`（trace 内部唯一进程/线程 ID）；对外报告可以同时保留原始 pid/tid，方便对着设备日志查。
 
 <!-- gracker-diagram: ch15-14-12-track-ownership -->
 ![thread track、process track 与归属限制](../../assets/diagrams/ch15/ch15-14-12-track-ownership.png)
 
-图：同步线程事件与进程级异步事件使用不同归属表，关联时保留内部唯一ID。 pid/tid可复用；没有某种归属的结果不等于事件不存在。
+图：同步线程事件与进程级异步事件使用不同归属表，关联时保留内部唯一ID。 pid/tid 可复用；一张归属表查不到结果时，事件本身仍可能存在。
 
 ### SQL：观察 request-to-result
 
-下面的查询按已发现的目标 track 汇总 AOSP `frame capture` 或 `still capture` 已闭合区间。替换 `1234`，分别选择各自 track；正常与错误请求须结合日志/参数分类，事件名只标出区间类型，成败要从日志和参数里读。
+下面的查询按已发现的目标 track 汇总 AOSP `frame capture` 或 `still capture` 已闭合区间。替换 `1234`，分别选择各自 track。正常与错误请求要结合日志/参数分类：事件名只标出区间类型，成败要从日志和参数里读。
 
 ```sql
 SELECT
@@ -417,7 +417,7 @@ WHERE track_id = 1234
 GROUP BY name;
 ```
 
-`frame capture` 量的是 HAL 批量提交前到 framework 请求移出 in-flight 的条件区间；`still capture` 还包含更早的 still 请求准备。这两个区间都到 framework 请求闭合为止，但两者都不能代替 HAL release fence 完成、consumer 处理结束、preview present 或文件保存时间，后者要另行测量。回压可能影响请求提交和 buffer 归还路径，归因时把 consumer 侧的影响也列入候选。跨场景比较前，我们要保持 output 组合、曝光、算法模式和热状态一致。
+`frame capture` 量的是 HAL 批量提交前到 framework 请求移出 in-flight 的条件区间；`still capture` 还包含更早的 still 请求准备。这两个区间都到 framework 请求闭合为止；HAL release fence 完成、consumer 处理结束、preview present 与文件保存时间要各自另行测量，这两个区间替代不了它们。回压可能影响请求提交和 buffer 归还路径，所以归因时把 consumer 侧的影响也列入候选。跨场景比较前，我们要保持 output 组合、曝光、算法模式和热状态一致。
 
 
 ### Python SDK 自动化分析
@@ -471,7 +471,7 @@ print(f"p95_gap_ms={ordered[p95_index]:.3f}")
 print(f"max_gap_ms={ordered[-1]:.3f}")
 ```
 
-脚本默认事件已经选对，事件选择的把关要靠我们；接入自动化回归前，先在 Perfetto UI 里抽查该 track，确认精确事件名的每个样本都对应同一路 preview buffer。命令行依次传入 trace、track id 和完整事件名。输出的 p95 是帧间隔的第 95 百分位，用来观察长尾，合格线仍要按设备与产品预算另定。Trace Processor 版本也要随报告记录；升级 Python 包可能同时升级 SQL 引擎。
+脚本默认事件已经选对，事件选择的把关要靠我们：接入自动化回归前，先在 Perfetto UI 里抽查该 track，确认精确事件名的每个样本都对应同一路 preview buffer。命令行依次传入 trace、track id 和完整事件名。输出的 p95 是帧间隔的第 95 百分位，用来观察长尾，合格线仍要按设备与产品预算另定。Trace Processor 版本也要随报告记录，因为升级 Python 包可能同时升级 SQL 引擎。
 
 
 ## Camera 预览卡顿分析
@@ -495,12 +495,12 @@ print(f"max_gap_ms={ordered[-1]:.3f}")
 | TextureView input 已到，host window 晚 | SurfaceTexture acquire、主线程、RenderThread、GPU、host queue |
 | preview 正常，record 或 analysis 掉帧 | 对应 stream consumer、codec 或 ImageAnalysis 回压 |
 
-`CONTROL_AE_TARGET_FPS_RANGE` 是请求范围，实际 sensor cadence（传感器出帧节奏）还受曝光与设备策略影响。暗光下曝光时间增长、帧率随之走低，可能正是相机控制的正常结果；这时要结合 `SENSOR_EXPOSURE_TIME`、`SENSOR_FRAME_DURATION`、sensor timestamp 和 result metadata 来判断。
+读这张表时还要记得，`CONTROL_AE_TARGET_FPS_RANGE` 是请求范围，实际 sensor cadence（传感器出帧节奏）还受曝光与设备策略影响。暗光下曝光时间增长、帧率随之走低，可能正是相机控制的正常结果；这时要结合 `SENSOR_EXPOSURE_TIME`、`SENSOR_FRAME_DURATION`、sensor timestamp 和 result metadata 来判断。
 
 
 ### Buffer 耗尽与 consumer 回压
 
-看到 `dequeueBuffer`、stream buffer request 或 fence wait 变长，先检查本次 configure 返回的 `maxBuffers`、HAL buffer management 模式、ImageReader `maxImages`、CameraX backpressure strategy 和 vendor cache；buffer 有几块以这次配置为准，“Camera 只有三块 buffer”是常见误设。
+在 trace 里看到 `dequeueBuffer`、stream buffer request 或 fence wait 变长，我们先去查本次 configure 返回的 `maxBuffers`、HAL buffer management 模式、ImageReader `maxImages`、CameraX backpressure strategy 和 vendor cache；buffer 有几块以这次配置为准，“Camera 只有三块 buffer”是常见误设。
 
 常见的组合有：
 
@@ -511,7 +511,7 @@ print(f"max_gap_ms={ordered[-1]:.3f}")
 - `requestStreamBuffers()` 在 HAL 侧变长：可用 buffer、首次分配、请求批量或 framework 调度；
 - 多路输出同时恶化：共享 ISP、内存带宽、thermal 或 session 级 pipeline stall（管线停顿）。
 
-修复要从当前持有 buffer 的 owner 下手。缩短 Image 持有、改用 latest-only 策略、稳定 session 配置、降低某一路分辨率或帧率、调整编码参数，都可能有效；单纯增大 queue depth（队列深度） 往往只是把卡顿推迟，还把内存抬上去。
+修复时，我们从当前持有 buffer 的 owner 下手。缩短 Image 持有、改用 latest-only 策略、稳定 session 配置、降低某一路分辨率或帧率、调整编码参数，都可能有效；单纯增大 queue depth（队列深度） 往往只是把卡顿推迟，还把内存抬上去。
 
 
 ### Camera 启动性能的分段测量
@@ -538,9 +538,9 @@ Camera 启动建议按下面的时间点分段：
 
 有些量 AOSP 已经替我们记好了。`SessionStatsBuilder` 按 stream 记录 requested frame（已请求帧）、dropped frame（丢弃帧）、capture latency histogram（捕获延迟直方图），以及第一个未 drop request 的 capture latency。这里的 capture latency 由 request time 到 `stream->returnBuffer()` 返回后的 framework 时间差计算，直方图的固定 bin（分箱边界） 为 100、200、300、400、500、700、900、1300、2100 ms。
 
-这些 bin 只是平台统计结构，体验合格线要另外定义。`mStartLatencyMs` 是该统计窗口内首个未 drop buffer 的 request-to-buffer latency，量的是另一段路径；点击到首帧显示有多快，要按启动分段的口径另算。设备进入 idle（当前捕获已处理完） 时，这组统计经 listener（回调接收方） 上报；能否直接查看、怎么导出，依系统组件、权限和设备实现而定。 `incCounter()` 还会把 dropped 样本写入同一 histogram，部分错误归还可用0ms计数；直方图里因此混着成功与 dropped 两类样本，读数时分开口径。
+这些 bin 只是平台统计结构，体验合格线要另外定义。`mStartLatencyMs` 是该统计窗口内首个未 drop buffer 的 request-to-buffer latency，量的是另一段路径；点击到首帧显示有多快，要按启动分段的起止点另算。设备进入 idle（当前捕获已处理完） 时，这组统计经 listener（回调接收方） 上报；能否直接查看、怎么导出，依系统组件、权限和设备实现而定。 `incCounter()` 还会把 dropped 样本写入同一 histogram，部分错误归还可用0ms计数，所以直方图里混着成功与 dropped 两类样本，读数时我们把两类分开算。
 
-RequestThread 还用 `mRequestLatency` 记录 `sendRequestsBatch()` 调入 HAL 的耗时，并以 `ProcessCaptureRequest latency histogram` 标签 dump。它量的是 `sendRequestsBatch()` 同步调用范围，包含 HAL 批量提交和函数内的后处理；完整的 sensor/ISP 执行节奏要回到 sensor timestamp 与 HAL result 间隔这些证据上看，而且其中等待可能与设备流水线重叠。`dumpsys media.camera` 里的 histogram 可以辅助判断 HAL 入队调用有没有长尾；阈值应来自同设备正常基线与产品预算。
+RequestThread 还用 `mRequestLatency` 记录 `sendRequestsBatch()` 调入 HAL 的耗时，并以 `ProcessCaptureRequest latency histogram` 标签 dump。它量的是 `sendRequestsBatch()` 同步调用范围，包含 HAL 批量提交和函数内的后处理；完整的 sensor/ISP 执行节奏，要回到 sensor timestamp 与 HAL result 间隔上去看，而且其中的等待可能与设备流水线重叠。`dumpsys media.camera` 里的 histogram 可以辅助判断 HAL 入队调用有没有长尾；阈值应来自同设备正常基线与产品预算。
 
 
 ### 拍照与 ZSL 的耗时分段
@@ -552,7 +552,7 @@ RequestThread 还用 `mRequestLatency` 记录 `sendRequestsBatch()` 调入 HAL �
 3. shutter 到 still buffer 可读；
 4. still buffer 到编码、回调或文件落盘。
 
-`CONTROL_ENABLE_ZSL` 允许 device 使用历史帧生成 still result，但不保证每次命中。应用自管 ZSL 则需要 reprocessable session（可重处理会话）、input stream（送回历史图像的输入流）与候选帧 buffer。CameraX 的 ZSL 封装和 fallback（回退到普通拍照） 条件受库版本、flash（闪光灯）、Extensions、`VideoCapture` 与设备 capability（能力集） 影响。callback 到达顺序和采集顺序是两回事，对齐要用 frame number 和 source sensor timestamp。
+`CONTROL_ENABLE_ZSL` 允许 device 使用历史帧生成 still result，但不保证每次命中。应用自管 ZSL 则需要 reprocessable session（可重处理会话）、input stream（送回历史图像的输入流）与候选帧 buffer。CameraX 的 ZSL 封装和 fallback（回退到普通拍照） 条件受库版本、flash（闪光灯）、Extensions、`VideoCapture` 与设备 capability（能力集） 影响。还有一点要留意：callback 到达顺序和采集顺序是两回事，对齐时用 frame number 和 source sensor timestamp。
 
 <!-- gracker-diagram: ch15-14-19-zsl-reprocessing -->
 ![ZSL 历史源帧与后续重处理](../../assets/diagrams/ch15/ch15-14-19-zsl-reprocessing.png)
@@ -569,14 +569,14 @@ callback_latency = image_callback_time - user_trigger_time
 save_latency = file_complete_time - image_callback_time
 ```
 
-这里的 `user_trigger_time` 是应用记录的按键/业务触发时刻，`image_callback_time` 是图像交付回调进入时刻，二者都用 `elapsedRealtimeNanos()`；`source_sensor_timestamp` 来自最终图像对应的源帧。`source_age > 0` 表示源曝光早于用户触发，负值则表示触发后曝光。HAL shutter/`onCaptureStarted()` 的 timestamp 对普通请求表示曝光开始，对 reprocess 请求表示输入图像的曝光开始，对照用户按键时刻时要留意这一差别。`callback_latency` 量触发到图像交付，可能含重处理、编码、排队和调度；`save_latency` 才量该回调之后到文件完成的阶段。API 的回调本来就发生在文件保存之后时，这个差值就不能再解释成完整保存耗时。
+这里的 `user_trigger_time` 是应用记录的按键/业务触发时刻，`image_callback_time` 是图像交付回调进入时刻，二者都用 `elapsedRealtimeNanos()`；`source_sensor_timestamp` 来自最终图像对应的源帧。`source_age > 0` 表示源曝光早于用户触发，负值则表示触发后曝光。HAL shutter/`onCaptureStarted()` 的 timestamp 对普通请求表示曝光开始，对 reprocess 请求表示输入图像的曝光开始，对照用户按键时刻时我们要留意这一差别。`callback_latency` 量触发到图像交付，可能含重处理、编码、排队和调度；`save_latency` 量的是该回调之后到文件完成的阶段。API 的回调本来就发生在文件保存之后时，这个差值和完整保存耗时就是两回事，后者要另行测量。
 
-只有 `SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME` 才能把 `SENSOR_TIMESTAMP` 直接与 `elapsedRealtimeNanos()` 比较。时间戳来源为 `UNKNOWN` 时，两者可能不在同一个时钟域，要先在设备上完成校准，才能把它与应用触发时刻相减。REALTIME 只解决时钟域对齐这一件事；相减前还要确认，用的是所选历史源帧的 timestamp——换成另一帧、或用转换过 timestamp base 的预览 buffer，算出的源帧年龄就是错的。
+`SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME` 是把 `SENSOR_TIMESTAMP` 直接与 `elapsedRealtimeNanos()` 比较的前提。时间戳来源为 `UNKNOWN` 时，两者可能不在同一个时钟域，我们要先在设备上完成校准，再把它与应用触发时刻相减。REALTIME 只解决时钟域对齐这一件事；相减前还要确认用的是所选历史源帧的 timestamp，换成另一帧、或用转换过 timestamp base 的预览 buffer，算出的源帧年龄就是错的。
 
 <!-- gracker-diagram: ch15-14-20-zsl-time-definitions -->
 ![source age、回调延迟与保存延迟](../../assets/diagrams/ch15/ch15-14-20-zsl-time-definitions.png)
 
-图：以真实业务触发为基准区分历史源帧年龄、图像交付延迟与后续保存阶段。 先确认同一时钟域和同一源帧；HAL shutter timestamp并非按键时刻，保存后回调不能再量完整保存耗时。 时间轨道为同一时钟下的合成ZSL示例，非实测时长或通用预算。
+图：以真实业务触发为基准区分历史源帧年龄、图像交付延迟与后续保存阶段。 先确认同一时钟域和同一源帧；HAL shutter timestamp 和按键时刻分开记，回调发生在保存之后时，保存耗时要另行测量。 时间轨道为同一时钟下的合成ZSL示例，非实测时长或通用预算。
 
 ## Camera 功耗优化
 
@@ -605,7 +605,7 @@ dma-buf、sync_file（把 fence 封装为文件描述符的内核机制）、调
 
 ## Camera2 与 CameraX 的性能差异
 
-Camera2 是平台 API，App 直接管理 device、session、request、Surface 和 callback。CameraX 是独立发布的 Jetpack 库，在 Camera2 之上提供 lifecycle（按 Activity/Fragment 生命周期管理相机） 管理、use case binding（绑定 Preview、ImageAnalysis 等用例）、分辨率协商、quirk（针对特定设备的兼容规则）与 `PreviewView`。两者最终仍进入 Camera service 与 HAL3。
+比较两者的差异，先从它们各自负责的范围看起。Camera2 是平台 API，App 直接管理 device、session、request、Surface 和 callback。CameraX 是独立发布的 Jetpack 库，在 Camera2 之上提供 lifecycle（按 Activity/Fragment 生命周期管理相机） 管理、use case binding（绑定 Preview、ImageAnalysis 等用例）、分辨率协商、quirk（针对特定设备的兼容规则）与 `PreviewView`。两者最终仍进入 Camera service 与 HAL3。
 
 CameraX 的开销随配置浮动，写不成固定的“多 80–150 ms”：差异取决于库版本、首次初始化、`ProcessCameraProvider` 获取、use case 数量、分辨率协商、设备 quirk（针对特定设备问题的兼容规则）、Extensions 和 session 重配。比较时，我们要保持 camera id、output 组合、format、size、fps range、dynamic range、carrier、预热状态与启动定义一致。
 
@@ -618,11 +618,11 @@ CameraX 的开销随配置浮动，写不成固定的“多 80–150 ms”：差
 | 设备兼容 | App 维护 capability 与 workaround | CameraX quirk 和版本参与 |
 | 诊断记录 | 平台 build 与 App 配置 | 还要记录 CameraX artifact 版本与实际 carrier |
 
-本轮核对的 Android 17 公开变更与 CameraX 发布说明没有给出本章场景通用的 CameraX 最低版本；该结论限于这些资料和场景。就算平台固定在 API 37，CameraX 行为仍随库版本变化；所以报告中要记录实际 artifact（Maven 库构件） 版本，库升级后重跑启动、预览、拍照与分析回归。
+本轮核对的 Android 17 公开变更与 CameraX 发布说明没有给出对本章场景通用的 CameraX 最低版本，这个结论也就限于这些资料和场景。就算平台固定在 API 37，CameraX 的行为仍随库版本变化；所以报告中要记录实际 artifact（Maven 库构件） 版本，库升级后重跑启动、预览、拍照与分析回归。
 
 ## HAL3 管线延迟的深度分析
 
-一次 request 的公共路径可以写成：
+要解释延迟落在哪一段，先把一次 request 的公共路径写出来：
 
 1. App/CameraX 构建并提交 capture request；
 2. cameraserver RequestThread 准备 settings 与 output buffer；
@@ -632,7 +632,7 @@ CameraX 的开销随配置浮动，写不成固定的“多 80–150 ms”：差
 6. framework 把各 buffer 送往 Surface、ImageReader、codec 或 App GPU；
 7. consumer 处理并归还 buffer，preview 继续进入 SF/HWC/display。
 
-流水线允许多帧重叠。曝光时间、frame duration（一帧的传感器周期）、pipeline depth（同时在途的管线深度）、partial result 和多路 output 加在一起，让 callback 顺序比线性调用复杂。我们分析单帧时至少保留：
+流水线允许多帧重叠。曝光时间、frame duration（一帧的传感器周期）、pipeline depth（同时在途的管线深度）、partial result 和多路 output 加在一起，让 callback 顺序比线性调用复杂。所以我们分析单帧时，至少要把下面这些信息保留下来：
 
 - frame number、request id 与 request type；
 - sensor/readout timestamp 和对应 time base；
@@ -641,9 +641,9 @@ CameraX 的开销随配置浮动，写不成固定的“多 80–150 ms”：差
 - consumer acquire/release；
 - preview layer、SF latch、composition type 和 present。
 
-`frame capture` 是跨线程的异步请求区间，多笔请求还可重叠。区间变长时，我们分别定位提交阶段的 `RequestThread`、provider/HAL 与 result/buffer 回调线程，检查各段的 Running、Runnable 和等待；RequestThread 当时处理的可能已是另一笔请求，它的线程状态要按请求边界拆开，再归给对应的帧。同步 `sendRequestsBatch` 区间较长，候选原因包括 HAL Binder/AIDL 调用和 HAL 入队；调用很短但 result 晚，候选原因转向 sensor/ISP/vendor queue、曝光、算法和 output buffer；result 按时但画面晚，就到 consumer 或显示端去找。
+`frame capture` 是跨线程的异步请求区间，多笔请求还可重叠。区间变长时，我们分别定位提交阶段的 `RequestThread`、provider/HAL 与 result/buffer 回调线程，检查各段的 Running、Runnable 和等待。RequestThread 当时处理的可能已是另一笔请求，所以它的线程状态要按请求边界拆开，再归给对应的帧。同步 `sendRequestsBatch` 区间较长，候选原因包括 HAL Binder/AIDL 调用和 HAL 入队；调用很短但 result 晚，候选原因就转向 sensor/ISP/vendor queue、曝光、算法和 output buffer；result 按时但画面晚，就到 consumer 或显示端去找。
 
-厂商 slice 的 node 名与拓扑不在 Android ABI 范围内。高通 CamX/CHI（高通 Camera 软件栈中常见的实现名）、MTK P1/P2（联发科管线中常见的阶段名） 或其他 ISP stage 要用 frame number、SOF、request/result 与 buffer 对齐。缺 vendor ATrace 时，Binder flow、thread state、fence、dma-buf、HAL dump 和 camera event log 仍能划出时间范围。
+厂商 slice 的 node 名与拓扑不在 Android ABI 范围内，所以高通 CamX/CHI（高通 Camera 软件栈中常见的实现名）、MTK P1/P2（联发科管线中常见的阶段名） 或其他 ISP stage 要用 frame number、SOF、request/result 与 buffer 对齐。缺 vendor ATrace 时，Binder flow、thread state、fence、dma-buf、HAL dump 和 camera event log 仍能划出时间范围。
 
 
 ### Android 17 的版本边界
@@ -659,9 +659,11 @@ Android 17 / API 37 与 Camera 性能相关的公开变化包括：
 
 ## GFXReconstruct 辅助检查花屏和 YUV 帧问题
 
-GFXReconstruct 在 Android 上通过 `VK_LAYER_LUNARG_gfxreconstruct` 这个 Vulkan layer（夹在 App 与驱动之间的拦截层）捕获和回放 Vulkan API 调用。它适用于自研 Vulkan 预览，或 camera `AHardwareBuffer`（Android 跨组件共享的 native 图形缓冲）已进入 Vulkan 的阶段，可以检查 image import（外部图像导入）、format、layout（Vulkan image 布局）、barrier（GPU 同步屏障）、descriptor（shader 资源绑定） 和 draw/compute 调用。
+花屏和 YUV 帧问题里，落在 Vulkan 这一段的部分，可以用 GFXReconstruct 来看。它在 Android 上通过 `VK_LAYER_LUNARG_gfxreconstruct` 这个 Vulkan layer（夹在 App 与驱动之间的拦截层）捕获和回放 Vulkan API 调用。它适用于自研 Vulkan 预览，或 camera `AHardwareBuffer`（Android 跨组件共享的 native 图形缓冲）已进入 Vulkan 的阶段，可以检查 image import（外部图像导入）、format、layout（Vulkan image 布局）、barrier（GPU 同步屏障）、descriptor（shader 资源绑定） 和 draw/compute 调用。
 
-它的视野是 Vulkan API 调用，OpenGL ES、sensor、ISP、Camera HAL 或 SurfaceView 直送 SF/HWC 的内部工作，要换别的工具去看。外部 producer 写入的 `AHardwareBuffer` 内容、protected memory（不允许普通 CPU/工具读取的内存）和厂商 extension 还会限制回放。`gfxrecon-convert --include-binaries` 导出 capture 中记录的二进制参数，并在 JSON 中引用相应文件；Camera HAL 的 YUV plane 要走 HAL 侧的 dump 途径。GFXReconstruct 还支持重放时的资源 dump，按命令、对象和 aspect 选择资源，能转成 32-bit RGBA 的输出图像，其余可用 `.bin` 输出。外部 Camera producer 的每一帧像素是否都被捕获到，同样要单独确认；protected memory、格式、同步和工具/驱动支持仍要分别验证。
+它的视野是 Vulkan API 调用；OpenGL ES、sensor、ISP、Camera HAL 或 SurfaceView 直送 SF/HWC 的内部工作，要换别的工具去看。外部 producer 写入的 `AHardwareBuffer` 内容、protected memory（不允许普通 CPU/工具读取的内存）和厂商 extension 还会限制回放。
+
+`gfxrecon-convert --include-binaries` 导出 capture 中记录的二进制参数，并在 JSON 中引用相应文件；Camera HAL 的 YUV plane 要走 HAL 侧的 dump 途径。GFXReconstruct 还支持重放时的资源 dump，按命令、对象和 aspect 选择资源，能转成 32-bit RGBA 的输出图像，其余可用 `.bin` 输出。外部 Camera producer 的每一帧像素是否都被捕获到，同样要单独确认；protected memory、格式、同步和工具/驱动支持仍要分别验证。
 
 <!-- gracker-diagram: ch15-14-25-vulkan-capture-boundary -->
 ![GFXReconstruct 在 Camera 链上的位置](../../assets/diagrams/ch15/ch15-14-25-vulkan-capture-boundary.png)
