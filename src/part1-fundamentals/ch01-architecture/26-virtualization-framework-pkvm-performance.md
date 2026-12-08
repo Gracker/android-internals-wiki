@@ -16,8 +16,11 @@ related_chapters:
 - '1.1'
 - '1.9'
 - '4.1'
-last_verified: '2026-08-16'
+last_verified: '2026-12-08'
+last_source_verified_at: '2026-12-08'
+last_idle_audit_at: '2026-12-08T22:41:30+08:00'
 last_verified_against: AOSP android-17.0.0_r1 + kernel android17-6.18-2026-06_r6
+verification_scope_note: 固定版本源码与官方文档核验；未执行实机性能、安全攻击或厂商集成测试。
 confidence: high
 sources:
 - type: official
@@ -39,6 +42,10 @@ sources:
 - type: aosp
   path: packages/modules/Virtualization/libs/framework-virtualization/src/android/system/virtualmachine/
 - type: aosp
+  path: packages/modules/Virtualization/libs/framework-virtualization/README.md
+- type: aosp
+  path: packages/modules/Virtualization/tests/libs/device/src/java/com/android/microdroid/test/device/MicrodroidDeviceTestBase.java
+- type: aosp
   path: packages/modules/Virtualization/tests/benchmark/
 - type: aosp
   path: external/crosvm/
@@ -53,6 +60,8 @@ sources:
 Android Virtualization Framework（Android 虚拟化框架，AVF）从 Android 13 开始提供受保护虚拟机能力。它面向敏感工作负载：这类负载要抵御的威胁，是宿主（host）Android 被攻破。宿主照样创建、调度和终止虚拟机，但读不到 protected VM（受保护虚拟机，pVM）的私有内存，也无法悄悄替换通过验证的 Microdroid 和其中运行的载荷（payload）。
 
 “运行在虚拟机里会慢多少”没有跨设备的固定答案。AVF 的成本分散在 vCPU（虚拟 CPU）调度、VM exit（执行从客户机退出到虚拟机监控器或宿主）、共享内存窗口、virtio 虚拟 I/O、验证启动和 payload 行为里；可复现的测量，要先建立在这套组件关系和安全边界之上。
+
+版本与接入权限要分开看：AVF 从 Android 13 开始存在，本文使用的 `android.system.virtualmachine` Java API 则从 Android 14（API 34）引入。在 `android-17.0.0_r1` 中，这些接口仍标为 `@SystemApi`，创建和运行 VM 需要受限的 `android.permission.MANAGE_VIRTUAL_MACHINE` 权限，普通第三方应用不能直接按公共 SDK API 使用。设备还必须提供 AVF；取得 `VirtualMachineManager` 后，应通过 `getCapabilities()` 分别检查 protected 与 non-protected VM 支持情况，系统版本本身不保证两种模式都可用。
 
 ## 一、AVF 的组件构成
 
@@ -126,7 +135,7 @@ payload 通常是 APK 内嵌的原生共享库，由 Microdroid payload launcher
 
 这套机制从开机就排好了序：Android 启动之初，除虚拟机监控器保留区外的内存都归宿主所有；创建 pVM 时，宿主把页面 donate（捐赠）给客户机，EL2 随即从宿主 Stage-2 里撤销这些页的访问权限。crosvm 进程手里仍留着建立 KVM memslot（客户机内存槽）用的虚拟地址区间和内存记账关系，但这些地址对应的物理页，已经落在宿主 Stage-2 的可访问映射之外。
 
-所以宿主 CPU 或受宿主控制的设备，就算拿着这段用户空间地址，也绕不过 EL2 去读 pVM 私有页。
+宿主 CPU 即使保留这段用户空间地址，也会受到宿主 Stage-2 的访问限制。设备的直接内存访问（DMA）还需要单独保护：CPU 页表中撤销映射不足以阻止设备读取物理页，pKVM 必须配合 IOMMU（I/O 内存管理单元）及厂商实现，约束宿主控制下的 DMA 设备。设备复位等操作也不能绕过这些权限检查；评估产品隔离保证时，要同时核对 CPU 与 DMA 两条访问路径。
 
 当前内核把宿主 Stage-2 标记为 `KVM_PGTABLE_S2_IDMAP`，并在 `host_stage2_set_owner_locked()` 中按所有者 ID 建立宿主映射或记录其他所有者。保护作用来自 EL2 管理的权限，用户空间 `shared_buf` 起什么名字在这里不起作用。
 
@@ -283,22 +292,21 @@ connectToVsockServer(port)
 - `testVsockTransferFromHostToVM()`：48 MiB 连续发送，报告吞吐；
 - `testVirtioBlkSeqReadRate()` / `RandReadRate()`：区分顺序与随机读，并丢弃首次受宿主页缓存冷启动影响的样本。
 
-这些用例始终没有把某一台实验设备的结果固化成平台常量。复用时我们保留原始样本，报告 P50 / P90 / P99 分位数，并记录 protected 模式、调试级别、内存、vCPU 数量与拓扑、huge page、uclamp、温度和 CPU 频点。
+这些测试也有环境前提：virtio-blk 读取基准仅在可调试的系统构建（debuggable build）上运行，与 VM 自身的 `NONE` / `FULL` 调试级别是两个条件。这些用例没有把某一台实验设备的结果固化成平台常量。复用时我们保留原始样本，报告 P50 / P90 / P99 分位数，并记录 protected 模式、调试级别、内存、vCPU 数量与拓扑、huge page、uclamp、温度和 CPU 频点。
 
 ## 七、VM 生命周期语义
 
 ### 7.1 `run()` 返回与 payload 就绪
 
-`VirtualMachine.run()` 完成启动请求后即可返回。VM 是否开始运行、OS 是否启动、payload 是否就绪，我们用 `VirtualMachineCallback` 观察，常用节点包括：
+`VirtualMachine.run()` 返回时，VM 可能尚未开始执行，OS 也可能尚未启动。宿主应在调用 `run()` 前注册 `VirtualMachineCallback`，通过回调观察 payload 状态。计时节点要区分来源：
 
-- API 调用开始；
-- vCPU 开始；
-- 引导加载程序 / pvmfw 完成；
-- 客户机内核运行 `/init`；
-- `onPayloadStarted()`；
-- `onPayloadReady()`。
+- API 调用开始：由调用方记录时间；
+- `onPayloadStarted()`：payload 已开始执行；
+- `onPayloadReady()`：payload 已报告服务就绪。
 
-AOSP 启动基准测试将总时长分成 `VM_START`、`BOOTLOADER`、`KERNEL` 和 `USERSPACE`。更细的分段依赖 `FULL` 调试输出中的日志标记；调试配置本身会改变启动路径，因此总时长与分段测试应分别标注配置。
+vCPU 开始、引导加载程序 / pvmfw 完成、客户机内核运行 `/init` 没有对应的上述 Java 回调。AOSP 的 `MicrodroidDeviceTestBase` 在 `FULL` 调试输出中，用首条输出估计 vCPU 起点，用 `Starting payload...` 估计 pvmfw 结束 / 内核起点，用 `Run /init as init process` 标记内核到用户空间的转换；non-protected 模式没有 pvmfw 日志时，内核起点回退到估计的 vCPU 起点。这些都是宿主接收日志时的观测值。
+
+AOSP 启动基准测试将总时长分成 `VM_START`、`BOOTLOADER`、`KERNEL` 和 `USERSPACE`。分段依赖这些日志标记，不能当作硬件级精确时间；调试配置本身也会改变启动路径，因此总时长与分段测试应分别标注配置。
 
 ### 7.2 `stop()` 的强制停止语义
 
@@ -331,7 +339,7 @@ API 文档把 `VirtualMachine.stop()` 比作拔电源：客户机软件收不到
 - pKVM 固件、IOMMU（I/O 内存管理单元）和可分配设备资源；
 - 前后台管理策略。
 
-AOSP 基准测试里有同时创建 8 台 VM 的测试路径，说明“每个应用默认只能运行 1 台”的概括站不住脚；至于一台设备该以几台为目标，回到上面这些条件来定。
+AOSP 基准测试里有同时创建 8 台 VM 的测试路径，说明“每个应用默认只能运行 1 台”的概括站不住脚。该路径仅在支持 updatable VM（可更新虚拟机）、且 8 台 VM 的配置总内存不超过当时可用内存一半时执行。这条测试路径针对特定条件下的并发使用，一台产品设备该以几台为目标，仍需按上述资源和策略条件评估。
 
 ## 八、protected 与 non-protected 模式的选择
 
@@ -345,6 +353,8 @@ AOSP 基准测试里有同时创建 8 台 VM 的测试路径，说明“每个�
 | 远程证明 | 依赖设备和 AVF 能力，可用于 pVM | 不提供同等级 pVM 证明 |
 
 pKVM 保障机密性和完整性，但客户机相对宿主的可用性不在承诺范围：宿主调度器可以压缩甚至暂停 vCPU 时间，宿主也可以直接终止 crosvm。做安全设计时，我们要把“数据受保护”与“服务持续可用”当成两件事来写。
+
+这些隔离保证还依赖设备的受信启动链和厂商安全集成。引导加载程序解锁后，设备所有者可以重刷包含 pKVM 的分区，不能再把该设备上的 pKVM 当作可信隔离根；远程验证方应检查设备证明中的启动时验证状态。生产环境也应使用不可调试的 VM（`NONE`），`FULL` 调试配置用于日志、adb 和崩溃诊断，不能把它的观测能力与生产安全配置混在一起。
 
 TrustZone 的位置同样还在：可信执行环境（TEE）继续承载 KeyMint、Gatekeeper 等依赖安全世界（secure world）的设备能力，pVM 则提供更丰富、可动态创建的隔离执行环境。两者的信任根、设备访问和攻击面各不相同，固定的强弱排序或世界切换微秒数在这里说明不了问题。
 
@@ -401,8 +411,10 @@ TrustZone 的位置同样还在：可信执行环境（TEE）继续承载 KeyMin
   - `packages/modules/Virtualization/android/virtmgr/src/main.rs`
   - `packages/modules/Virtualization/android/virtmgr/src/virtualmachine.rs`
   - `packages/modules/Virtualization/libs/framework-virtualization/src/android/system/virtualmachine/VirtualizationService.java`
-  - `.../VirtualMachineManager.java`、`VirtualMachine.java`、`VirtualMachineConfig.java`
+  - `.../VirtualMachineManager.java`、`VirtualMachine.java`、`VirtualMachineConfig.java`、`VirtualMachineCallback.java`
+  - [Java API 的版本、权限与设备支持边界](https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/tags/android-17.0.0_r1/libs/framework-virtualization/README.md)
   - `packages/modules/Virtualization/tests/benchmark/src/java/com/android/microdroid/benchmark/MicrodroidBenchmarks.java`
+  - [启动分段日志与计时实现](https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/tags/android-17.0.0_r1/tests/libs/device/src/java/com/android/microdroid/test/device/MicrodroidDeviceTestBase.java)
   - `external/crosvm/`
 - 内核 `android17-6.18-2026-06_r6`
   - `arch/arm64/kvm/hyp/nvhe/mem_protect.c`
