@@ -6309,7 +6309,7 @@
       "summary": "MindStudio 实测 RTX Spark 笔记本（MSI Prestige、Asus ProArt、Dell XPS 同款 DGX Spark GPU 设计）双系统装 Linux：固件默认给 GPU 预留 96GB 统一内存且只有 Windows 能改，改到 4GB 后 Linux 才看得到 120GB；固件功耗表加密、只有 Windows 驱动能解密，插电时 GPU 锁在 790MHz，GPT-OSS-120B 原生 Linux 只有 13.9 token/s，Windows 65.4、WSL 65.1，长跑 37 分钟对 8 分钟，WSL 是当下可行的路。",
       "chapter": "ch04",
       "processed_at": "2026-11-05T06:20:19.999948+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-non-aiw",
       "score": 15,
       "target_path": "src/part1-fundamentals/ch05-cpu-power/04-adpf.md",
       "route_confidence": 16,
@@ -6319,7 +6319,28 @@
         "works",
         "gpu"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-off-topic",
+      "status": "quarantined",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "quarantined_at": "2026-12-08T21:17:50.842735+08:00",
+      "quarantined_run_id": "20261208-211520-f193a78b",
+      "quarantine_reason": "已读取原文。材料讨论 RTX Spark 笔记本在 Windows、原生 Linux 与 WSL 下的驱动、固件和推理性能，没有提供 Android ADPF、PerformanceHintManager、Thermal/Headroom API 或 android-17.0.0_r1 的证据，不能补充目标章节的来源、纠错或版本边界。保留原 target_path 供追溯，不猜测新目标，不标记 body-applied。",
+      "routing_finding": {
+        "id": "AIW-ROUTE-6ad7cdbd0b60d15b",
+        "type": "source-target-topic-mismatch",
+        "severity": "P2",
+        "status": "open",
+        "summary": "RTX Spark 的 Windows/Linux/WSL 材料被误路由到 Android ADPF 章节",
+        "details": "原路由词为 linux、the、works、gpu；这些通用词不足以证明材料与 ADPF 相关。已隔离本条来源。重新启用前需提供与 Android ADPF 直接相关的证据并复核显式目标。该问题针对来源路由，不代表章节新增技术缺陷。",
+        "target_path": "src/part1-fundamentals/ch05-cpu-power/04-adpf.md",
+        "source_paths": [
+          "https://www.mindstudio.ai/blog/linux-nvidia-rtx-spark-laptop"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261208-211520-f193a78b",
+        "created_at": "2026-12-08T21:17:50.842735+08:00"
+      }
     },
     {
       "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/Android 17 ProfilingManager 新触发器概.md",
