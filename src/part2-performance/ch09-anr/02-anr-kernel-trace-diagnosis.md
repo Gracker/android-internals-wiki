@@ -2,9 +2,12 @@
 title: ANR 与 Kernel Trace 联合诊断
 chapter: '9.2'
 section: '9.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-10-23'
+last_source_verified_at: '2026-12-08'
+verification_scope_note: '2026-12-08 核验范围为 ProfilingManager 触发类型、采集方式、API 级别与结果边界；其余来源核验日期仍为 2026-10-23。未做设备采集或开销实测。'
+last_body_apply_at: '2026-12-08T19:22:37+08:00'
 last_verified_against: "AOSP android-17.0.0_r1（AnrHelper、ProcessErrorStateRecord、StackTracesDumpHelper、AppExitInfoTracker、ProfilingManager、ProfilingTrigger、PerfettoCategories）；Android Common Kernel android17-6.18-2026-06_r6（sched、binder、block、futex、PSI）；Android Developers ApplicationExitInfo、ProfilingTrigger、ANR vitals docs checked 2026-10-23；Perfetto v58.2 与 android-17.0.0_r1 stdlib 实测查询"
 last_idle_audit_at: '2026-09-02T10:46:17+08:00'
 confidence: medium
@@ -25,6 +28,14 @@ sources:
   path: https://developer.android.com/reference/android/os/ProfilingManager
 - type: official
   path: https://developer.android.com/reference/android/os/ProfilingTrigger
+- type: research
+  path: DeepResearch/Android 17 ProfilingManager 新触发器概.md
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingResult.java
 - type: aosp
   path: frameworks/base/core/java/com/android/internal/os/ProcessCpuTracker.java
 - type: aosp
@@ -315,7 +326,7 @@ Perfetto 配置决定 trace 包含哪些数据；bugreport 补充 ANR 报告、E
 | `D` 等待 | 不可中断内核等待 | kernel callstack（内核调用栈）、I/O/驱动事件、等待对象 |
 | Blocked monitor | Java 锁未取得 | 持锁线程、锁序、持锁区工作 |
 
-CPU 饥饿要用“Runnable 区间远大于 Running 区间”和显著的 wakeup-to-run（线程被唤醒到真正运行） 延迟来证明。
+CPU 饥饿要用“Runnable 区间远大于 Running 区间”和显著的唤醒后调度延迟来证明。
 
 
 整机 CPU 百分比高只能提供环境背景。大小核调度、cpuset（允许线程运行的 CPU 集合） 限制、uclamp（调度器利用率约束）、温控降频或一个高优先级线程，都可能让主线程得不到 CPU，即使整机仍有空闲核。
@@ -610,7 +621,19 @@ if (Build.VERSION.SDK_INT >= 30) {
 
 图：API35主动采集、API36 ANR trigger；图不保证trigger先于进程终止，r1报告路径与公开注释存在已标明差异。
 
-下面的代码在 API 36 及以上注册 ANR trigger，并通过全局结果 listener（监听器） 接收系统返回的 profiling 文件：
+排查启动期卡死或异常退出时，先核对触发类型和产物。几种相关触发器的采集方式如下；API 级别按 `ProfilingTrigger` 官方参考标注，机制以 `android-17.0.0_r1` 为准。[来源: DeepResearch/Android 17 ProfilingManager 新触发器概.md][已验证: Android Developers ProfilingTrigger；AOSP android-17.0.0_r1，ProfilingTrigger.java、ProfilingService.java#getProfilingTypeForTrigger]
+
+| 触发器 | 最低 API | 采集方式与产物 | 诊断边界 |
+|---|---|---|---|
+| `TRIGGER_TYPE_ANR` | 36 | 截取正在运行的后台系统 trace | 没有运行中的后台 trace，就拿不到触发前的历史 |
+| `TRIGGER_TYPE_APP_FULLY_DRAWN` | 36 | 冷启动调用 `reportFullyDrawn()` 后截取后台系统 trace | 它在完成时取快照，不会从冷启动起点新开采集 |
+| `TRIGGER_TYPE_COLD_START` | 37 | 新开系统 trace 并采样调用栈 | 调用 `reportFullyDrawn()` 时停止，否则默认采集 5 秒；开始采集可能有延迟 |
+| `TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE` | 37 | 截取正在运行的后台系统 trace | 对应因过量 CPU 使用被杀、退出原因为 `REASON_EXCESSIVE_RESOURCE_USAGE` 的事件，CPU 占比高本身不够 |
+| `TRIGGER_TYPE_OOM` | 37 | 新采集 Java heap dump | 自定义未捕获异常处理器须调用默认处理器；堆转储不提供 ANR 前的调度时间线 |
+
+`COLD_START` 使用 discard 缓冲区：写满后丢弃新事件，保留已经采到的早期事件。它与 ANR 后台 trace 的环形缓冲策略不同，不能把两者的覆盖范围混用。r1 的 `isValidRequestTriggerType()` 还会检查 Android 17 新类型对应的 feature flag；源码定义了常量，不代表每台设备都启用了该能力。[已验证: AOSP android-17.0.0_r1，ProfilingTrigger.java#isValidRequestTriggerType、ProfilingService.java#getParamsForTriggerType]
+
+下面的代码在 API 36 及以上注册 ANR trigger，通过全局结果 listener（监听器）接收结果，并在成功、类型匹配且路径非空时记录文件位置。实际文件校验、压缩与上传应放到后台任务中。[来源: DeepResearch/Android 17 ProfilingManager 新触发器概.md][已验证: AOSP android-17.0.0_r1，ProfilingManager.java#registerForAllProfilingResults、ProfilingResult.java]
 
 ```kotlin
 if (Build.VERSION.SDK_INT >= 36) {
@@ -620,8 +643,17 @@ if (Build.VERSION.SDK_INT >= 36) {
     profilingManager.registerForAllProfilingResults(
         context.mainExecutor
     ) { result ->
-        val resultPath = result.resultFilePath
-        // 在回调外执行校验、压缩与合规上传。
+        if (result.errorCode != ProfilingResult.ERROR_NONE) {
+            Log.w(
+                "AnrProfiling",
+                "profiling failed: ${result.errorCode}, ${result.errorMessage}"
+            )
+        } else if (result.triggerType == ProfilingTrigger.TRIGGER_TYPE_ANR) {
+            val resultPath = result.resultFilePath
+            if (resultPath != null) {
+                Log.i("AnrProfiling", "ANR profile saved: $resultPath")
+            }
+        }
     }
 
     profilingManager.addProfilingTriggers(
@@ -638,7 +670,11 @@ if (Build.VERSION.SDK_INT >= 36) {
 
 ⚠️ 矛盾：[`ProfilingTrigger` 的公开注释](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR) 描述 ANR trigger 发生在系统尝试杀应用之前；但 [Android 17 r1 `AnrHelper`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java) 在 `r.appNotResponding()` 返回后发送 trigger，而该调用中的 `ProcessErrorStateRecord` 已可能执行 `killLocked()`。因此不要把 trigger 当作“应用尚未被杀”或“原现场仍保留”的保证；结果回调可能要等应用下次启动并注册监听器。
 
-触发式结果只会投递给通过 `registerForAllProfilingResults()` 注册的全局 listener。生产代码还要检查 `ProfilingResult` 的 error code（错误码）、文件生命周期，并避免重复注册，同时按隐私规范处理产物。Android 17（API 37）新增的 `TRIGGER_TYPE_ANOMALY` 面向系统检测到的通用异常，产物类型取决于 anomaly tag；ANR 采集应继续使用含义明确的 `TRIGGER_TYPE_ANR`。
+触发式结果只会投递给通过 `registerForAllProfilingResults()` 注册的全局 listener。生产代码还要检查 `ProfilingResult` 的 error code（错误码）、文件生命周期，并避免重复注册，同时按隐私规范处理产物。Android 17（API 37）的 `TRIGGER_TYPE_ANOMALY` 面向系统检测到的通用异常，产物类型取决于异常类型，`getTag()` 提供补充信息；区分触发来源应读取 `getTriggerType()`，ANR 采集继续使用 `TRIGGER_TYPE_ANR`。[已验证: AOSP android-17.0.0_r1，ProfilingManager.java、ProfilingTrigger.java#TRIGGER_TYPE_ANOMALY、ProfilingResult.java#getTriggerType]
+
+`setRateLimitingPeriodHours(24)` 设置同一触发器两次结果之间的最短等待时间，叠加在系统限流之上；设为 `0` 只取消应用指定的冷却时间。这个参数不控制调用栈采样频率或文件大小，也不会强制启动后台 trace。[已验证: AOSP android-17.0.0_r1，ProfilingTrigger.java#Builder.setRateLimitingPeriodHours]
+
+应用收到的结果经过脱敏，只包含请求进程的特定信息，不能替代完整的跨进程系统 trace。验收时记录错误码、触发类型、tag 和文件是否可读，再打开产物核对采集起止与 ANR 窗口；缺少 Binder 对端或系统事件时，回到有权限采集的 Perfetto 和 bugreport 补证据。文件存在不代表超时现场已采完整。[来源: DeepResearch/Android 17 ProfilingManager 新触发器概.md][已验证: AOSP android-17.0.0_r1，ProfilingManager.java 类注释、ProfilingResult.java]
 
 公开 SDK 中没有 `android.os.PerfettoManager`：开发调试用 Perfetto CLI，普通应用的系统触发入口是 `ProfilingManager`。
 
@@ -689,7 +725,7 @@ Google Play Android vitals 按每日活跃用户与设备组合计数（同一�
 - **Android 11（API 30）**：加入 `ActivityManager.getHistoricalProcessExitReasons()` 与 `ApplicationExitInfo`，应用可查询 `REASON_ANR` 并尝试读取保留 trace。
 - **Android 15（API 35）**：加入 `ProfilingManager`，应用可以请求 profiling（性能剖析）并注册接收结果的全局 listener。
 - **Android 16（API 36）**：加入 `ProfilingTrigger`、`TRIGGER_TYPE_ANR` 与触发式 profiling 注册，系统检测到 ANR 后可以自动采集指定产物。
-- **Android 17（API 37）**：加入通用 `TRIGGER_TYPE_ANOMALY`，用于系统检测到的多类异常；ANR 仍有专用的 `TRIGGER_TYPE_ANR`。
+- **Android 17（API 37）**：加入通用 `TRIGGER_TYPE_ANOMALY`，以及冷启动、OOM、过量 CPU 使用被杀的触发器。它们分别新开采集或截取已有 trace，不能按同一种方式解读；ANR 继续使用专用的 `TRIGGER_TYPE_ANR`，产物与条件见上表。[已验证: Android Developers ProfilingTrigger；AOSP android-17.0.0_r1，ProfilingTrigger.java]
 
 文件名、dump 进程范围和日志格式属于实现细节，应以目标构建源码为准。
 
@@ -707,7 +743,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 
 ### 1. ANR trace 能回答什么
 
-`StackTracesDumpHelper` 对 Java 进程调用 tombstoned/ART 的 Java backtrace（调用栈） 接口，Java 转储失败时才回退到 native backtrace。一份转储可以包含线程状态、Java 帧、进入 native 的位置和调度统计，但它仍然是某个时间点附近的样本：等待从什么时候开始、由谁唤醒、在 run queue（CPU 运行队列） 里排了多久、此前经历过哪些 Binder 事务，都不在文件里。
+`StackTracesDumpHelper` 对 Java 进程调用 tombstoned/ART 的 Java backtrace（调用栈） 接口，Java 转储失败时才回退到 native backtrace。一份转储可以包含线程状态、Java 帧、进入 native 的位置和调度统计，但它仍然是某个时间点附近的样本：等待从什么时候开始、由谁唤醒、在 CPU 运行队列里排了多久、此前经历过哪些 Binder 事务，都不在文件里。
 
 一份 ANR trace 可以可靠提供：
 
@@ -1330,7 +1366,7 @@ BPF 程序仍会在事件路径上执行，事件频率、map（BPF 键值存储
 6. 对长 Running 检查用户态 slice、CPU sampling（定期采样调用栈）、GC 和业务阶段；
 7. 输出证据、反证、置信度及仍缺的数据。
 
-分类结果止步于“Binder ANR”“I/O ANR”这样的标签，指导修复的力度有限。更便于采取行动的描述是：“主线程在输入期限的 4.2 秒内等待同步 Binder；server 线程晚 3.6 秒开始运行；同一窗口 server 的全部 Binder 线程持续处理请求；未发现客户端长 Runnable。”这样的结论能指向服务端线程池、共享锁或请求合并策略，也保留后续验证空间。
+分类结果止步于“Binder ANR”“I/O ANR”这样的标签，指导修复的力度有限。报告还应写清主线程等待同步 Binder 的时长、server 线程开始运行的时刻、同一窗口 Binder 线程池的占用情况，以及客户端是否存在长 Runnable；这些字段都要来自同一事件的 trace。再据此验证服务端线程池、共享锁或请求合并策略的假设，证据不足时保留为候选解释。
 
 
 ### 12. 生产采集策略
@@ -1425,6 +1461,8 @@ Load 同时统计可运行任务和不可中断等待任务，常见的 1、5、
 - [AOSP android-17.0.0_r1：ApplicationExitInfo](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)
 - [AOSP android-17.0.0_r1：ProfilingManager](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java)
 - [AOSP android-17.0.0_r1：ProfilingTrigger](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java)
+- [AOSP android-17.0.0_r1：ProfilingService](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java)
+- [AOSP android-17.0.0_r1：ProfilingResult](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingResult.java)
 - [Android Common Kernel android17-6.18-2026-06_r6：PSI](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/accounting/psi.rst)
 - [Android Common Kernel android17-6.18-2026-06_r6：task state](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/linux/sched.h)
 - [Android Common Kernel android17-6.18-2026-06_r6：futex wait/wake](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/futex/waitwake.c)
