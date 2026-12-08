@@ -17449,6 +17449,46 @@
       "summary": "Java dump 主路径仍发送 SIGQUIT，不能与文件组织方式一并视为旧实现",
       "type": "technical-accuracy",
       "updated_at": "2026-12-08T20:18:43.223833+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "created_at": "2026-12-08T20:28:11.487563+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261208-200519-c621ff9b",
+      "details": "原文将 setRateLimitingPeriodHours 的最短等待表述用于同一触发器，紧接通用异常介绍，未保留 anomaly-specific rate limiting 的例外。r1 performTriggerRegistrationCheckAndRateLimiting 在异常分支使用专用 memory limiter 或直接返回，早于普通应用冷却检查；官方触发式采集文档也说明采集方式和限流取决于具体异常。应限定 ANR 示例的解释，避免外推到所有异常触发。",
+      "id": "AIW-9.2-20261208-anomaly-rate-limit",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java",
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#anomaly-triggers"
+      ],
+      "status": "open",
+      "summary": "ANR 的应用冷却规则未与 ANOMALY 的专用限流路径区分",
+      "type": "lifecycle-boundary",
+      "updated_at": "2026-12-08T20:28:11.487563+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "已同步修正 12.3 节、RenderThread 观测建议和 FrameMetrics 解释。明确 Android 17 的 GPU_COMPLETED-COMMAND_SUBMISSION_COMPLETED、SurfaceStats/acquire fence 来源、无统计时 FrameCompleted 回填、不可用指标 -1 及 FLAG_JANK_API 条件；全部本地 gate 与源码契约断言通过，未做设备性能实测。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261208-203519-deep-review-440b6bfb",
+      "created_at": "2026-12-08T20:39:05.068980+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261208-203519-deep-review-440b6bfb",
+      "details": "claim：12.3 节把 GPU duration 解释为 GPU 实际执行时长，版本演进节把 FrameMetrics.GPU_DURATION 列为确认 GPU 工作量的依据。evidence：android-17.0.0_r1 FrameMetrics.java:311-312 计算 GPU_COMPLETED-COMMAND_SUBMISSION_COMPLETED；CanvasContext.cpp:790-791、1031-1061 以提交端点和 acquire fence 完成信号填入时间，无 GPU 实际开始时间；885-909 在无 SurfaceStats 时以本地 FrameCompleted 回退。target_range：原章节 832、1064、1094-1099 行。recommended_action：同步纠正各处口径，补充回退和不可用返回值，依 GPU slices/counter 区分排队与硬件执行。",
+      "id": "finding-ch02-01-gpu-duration-boundary",
+      "log_path": "logs/deep-review/2026-12-08-20261208-203519-deep-review-440b6bfb-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#311",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#1031",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#885"
+      ],
+      "status": "fixed",
+      "summary": "FrameMetrics.GPU_DURATION 被当作 GPU 实际执行时长，遗漏提交端点与统计回退边界",
+      "type": "metric-semantics",
+      "updated_at": "2026-12-08T20:42:52.565730+08:00"
     }
   ],
   "schema_version": 1
