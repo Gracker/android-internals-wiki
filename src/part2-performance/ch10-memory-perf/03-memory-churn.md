@@ -61,7 +61,7 @@ related_chapters:
 内存抖动（allocation churn）描述的是高频分配与回收：对象通常很快失去引用，堆曲线反复上升和回落。它和内存泄漏是两回事。泄漏对象超过预期生命周期仍被引用，持续累积时，GC 后的堆基线可能上升，单个泄漏或有界泄漏也可能表现为平台。两种现象也可能同时存在，例如一个页面既在每帧创建临时对象，又把少量对象留在错误的生命周期里。
 
 
-一次 GC 事件本身只是线索。要把 GC 和卡顿联系起来，诊断要证明三件事：目标场景的分配速率异常；GC 或分配等待与慢帧时间重叠；减少热点分配后，同场景指标改善。热点分配指在目标时间窗中反复出现、或累计字节数较高的分配调用栈。抖动和泄漏要分开取证：前者看时间窗内的分配速率与调用栈，后者看 GC 之后仍然存活的对象数量和引用关系。
+一次 GC 事件本身只是线索。要把 GC 和卡顿联系起来，我们得在诊断里证明三件事：目标场景的分配速率异常；GC 或分配等待与慢帧时间重叠；减少热点分配后，同场景指标改善。热点分配指在目标时间窗中反复出现、或累计字节数较高的分配调用栈。抖动和泄漏要分开取证：前者看时间窗内的分配速率与调用栈，后者看 GC 之后仍然存活的对象数量和引用关系。
 
 
 ## 从分配到慢帧发生了什么
@@ -70,7 +70,7 @@ related_chapters:
 
 ### 分配的快路径与后续成本
 
-ART 给小对象留了一条线程本地的快路径。TLAB（Thread-Local Allocation Buffer，线程本地分配缓冲区）让线程在自己的缓冲区里推进分配指针，省去了每次分配抢堆全局锁的开销。这条快路径受收集器和 `use_tlab` 配置共同控制：固定 r1 的 CC 在开启 TLAB 时选择 RegionTLAB，关闭时选择 Region；CMC 分别选择 TLAB 或 BumpPointer。大对象空间、插桩和慢路径还有各自的条件，画分配路径时要把它们分开，别统一成一次线程本地指针移动。
+我们先看一次小对象分配在 ART 里走哪条路。ART 给小对象留的是一条线程本地的快路径：TLAB（Thread-Local Allocation Buffer，线程本地分配缓冲区）让线程在自己的缓冲区里推进分配指针，省去了每次分配抢堆全局锁的开销。这条快路径具体用哪个实现，由收集器和 `use_tlab` 配置共同决定：固定 r1 的 CC 在开启 TLAB 时选择 RegionTLAB，关闭时选择 Region；CMC 分别选择 TLAB 或 BumpPointer。大对象空间、插桩和慢路径各有自己的进入条件，所以我们画分配路径时，要把它们和这次线程本地指针移动分开画。
 
 <!-- gracker-diagram: ch10-03-03-tlab-pointer -->
 ![TLAB 快路径推进线程自己的指针](../../assets/diagrams/ch10/ch10-03-03-tlab-pointer.png)
@@ -91,35 +91,37 @@ ART 给小对象留了一条线程本地的快路径。TLAB（Thread-Local Alloc
 <!-- gracker-diagram: ch10-03-05-gc-frame-timeline -->
 ![并发 GC 仍可通过不同路径影响帧](../../assets/diagrams/ch10/ch10-03-05-gc-frame-timeline.png)
 
-图：示意轨道分别标出 mutator 暂停、并发 GC 的资源竞争与分配等待；不表示它们每次都同时发生，条宽不代表测量时长。
+图：示意轨道分别标出 mutator 暂停、并发 GC 的资源竞争与分配等待三条路径，它们在真实 trace 里未必同时出现；条宽只是示意，时长以实测 trace 为准。
 
 ### CMC 的源码路径与配置条件
 
-先看源码里有什么。固定 r1 的 `collector_type.h` 把 `kCollectorTypeCMC` 定义为 **Concurrent mark-compact**；`heap.cc` 在 `gUseUserfaultfd` 为真时校验前台收集器为 CMC、后台收集器为 CMCBackground，启用 generational GC（分代垃圾回收）时还会创建负责年轻代的 `YoungMarkCompact`。`runtime.cc` 选择 generational GC 时，同时检查 collector 能力、`-Xgc` 选项和 `ShouldUseGenerationalGC()`。
+回到源码。固定 r1 的 `collector_type.h` 把 `kCollectorTypeCMC` 定义为 **Concurrent mark-compact**；`heap.cc` 在 `gUseUserfaultfd` 为真时校验前台收集器为 CMC、后台收集器为 CMCBackground，启用 generational GC（分代垃圾回收）时还会创建负责年轻代的 `YoungMarkCompact`。`runtime.cc` 选择 generational GC 时，同时检查 collector 能力、`-Xgc` 选项和 `ShouldUseGenerationalGC()`。
 
 
-这几处源码说明 Android 17 具备 CMC 与 generational CMC 路径。要判断手上的设备实际走了哪条，我们看 ART 启动日志里的 collector 描述：源码里存在 `YoungMarkCompact` 只说明平台支持，OEM 配置、ART Mainline 模块和进程选项仍可能影响每个进程的实际选择。
+这几处合起来说明，这套源码里 CMC 与 generational CMC 两条路径都在。手上的设备实际走了哪条，我们看 ART 启动日志里的 collector 描述：源码里存在 `YoungMarkCompact` 只说明平台支持，OEM 配置、ART Mainline 模块和进程选项仍可能影响每个进程的实际选择。
 
 <!-- gracker-diagram: ed10-03-cmc-config-and-process-evidence -->
 ![CMC 可选配置与进程实际收集器需要两组证据](../../assets/diagrams/ch10/ed10-03-cmc-config-and-process-evidence.png)
 
-图：固定r1配置/证据关系示意，不是完整ART启动算法。左侧核对ART模块、构建/OEM、进程-Xgc、属性和内核能力；gUseUserfaultfd为真时heap校验CMC/CMCBackground，分代还需collector能力、generational选项及ShouldUseGenerationalGC，强制STW是另一路例外。右侧独立看目标进程启动collector描述，再看这一轮GC/等待trace的实际阶段、pause、allocation wait和CPU。源码存在YoungMarkCompact或平台API相同，不保证每个进程启用分代CMC，也不能由启动collector名称推每轮固定停顿；静态条件需和目标进程运行证据对齐。
+图：固定 r1 里的配置条件，和目标进程的实际运行记录，是两组要分开核对的信息；这里只画两者的对应关系，ART 启动时的完整选择算法不在图中。左侧核对 ART 模块、构建/OEM、进程 -Xgc、属性和内核能力：gUseUserfaultfd 为真时 heap 校验 CMC/CMCBackground，分代还需要 collector 能力、generational 选项及 ShouldUseGenerationalGC，强制 STW 是另一路例外。右侧单独看目标进程启动时的 collector 描述，再看这一轮 GC/等待 trace 的实际阶段、pause、allocation wait 和 CPU。源码里存在 YoungMarkCompact、或平台 API 相同，只说明平台支持分代 CMC；每个进程是否启用、每轮停顿多长，都以目标进程的运行记录为准。
 
-常规 UFFD 路径在 `mark_compact.cc` 中检查 `UFFD_FEATURE_SIGBUS` 与 `MREMAP_DONTUNMAP`；显式 GC 选项、系统属性、内核能力和强制 STW 压缩选项都会影响选择。`SigbusHandler()` 只处理符合条件的故障：检查信号原因、压缩状态与地址范围后，按页推进处理。也就是说，只有部分对象访问会触发 SIGBUS，ART 接管的也只是命中条件的那些故障。kernel 侧按 `android17-6.18-2026-06_r6` 的 `fs/userfaultfd.c` 与 `mm/mremap.c` 核对。
+再看 UFFD 这条路。常规 UFFD 路径在 `mark_compact.cc` 中检查 `UFFD_FEATURE_SIGBUS` 与 `MREMAP_DONTUNMAP`；显式 GC 选项、系统属性、内核能力和强制 STW 压缩选项都会影响选择。`SigbusHandler()` 只处理符合条件的故障：检查信号原因、压缩状态与地址范围后，按页推进处理。也就是说，只有部分对象访问会触发 SIGBUS，ART 接管的也只是命中条件的那些故障。kernel 侧按 `android17-6.18-2026-06_r6` 的 `fs/userfaultfd.c` 与 `mm/mremap.c` 核对。
 
 <!-- gracker-diagram: ch10-03-08-uffd-fault -->
 ![UFFD 页面故障只在有效范围内处理](../../assets/diagrams/ch10/ch10-03-08-uffd-fault.png)
 
-图：只画常规 SIGBUS/UFFD 机制；强制 STW 是独立配置例外。并非所有对象访问都会触发故障，也不是每轮 GC 都进入压缩。
+图：只画常规 SIGBUS/UFFD 机制，强制 STW 是独立的配置例外。只有命中条件的对象访问才会触发故障；也有的 GC 轮次会整个跳过压缩。
 
-`RunPhases()` 包含并发标记、MarkingPause、回收与压缩准备；需要压缩时还执行线程根翻转暂停，之后仅在 UFFD 有效时进入并发 `CompactionPhase()`。某轮可以不压缩，强制 STW 是另一条配置路径。这些机制缩小的是部分 mutator（执行应用代码的线程）的停顿范围，GC 工作量本身还在：应用持续制造短命对象时，我们仍要测量年轻代回收、CPU 占用和 allocation stall（分配等待）。
+最后看一轮 GC 的阶段划分。`RunPhases()` 包含并发标记、MarkingPause、回收与压缩准备；需要压缩时还执行线程根翻转暂停，之后仅在 UFFD 有效时进入并发 `CompactionPhase()`。某轮可以不压缩，强制 STW 是另一条配置路径。这些机制缩小的是部分 mutator（执行应用代码的线程）的停顿范围，GC 工作量本身还在：应用持续制造短命对象时，我们仍要测量年轻代回收、CPU 占用和 allocation stall（分配等待）。
 
 <!-- gracker-diagram: ch10-03-09-cmc-phases -->
 ![CMC 的暂停和压缩都有实际分支](../../assets/diagrams/ch10/ch10-03-09-cmc-phases.png)
 
-图：阶段名按固定 r1 RunPhases 核对。标记暂停和根翻转暂停仍存在，不捏造每轮固定时长或所有阶段必经关系。
+图：阶段名按固定 r1 的 RunPhases 核对。标记暂停和根翻转暂停都还在；每轮哪些阶段会执行、各占多长时间，以那一轮的实际 trace 为准。
 
 ## 识别抖动、泄漏与正常波动
+
+拿到一段堆曲线，我们先按形态归类，再看该拿什么数据确认、往哪个方向处理：
 
 | 现象 | 常见曲线 | 优先证据 | 主要处理方向 |
 | --- | --- | --- | --- |
@@ -129,12 +131,12 @@ ART 给小对象留了一条线程本地的快路径。TLAB（Thread-Local Alloc
 | 大对象突发 | 单次或少数分配拉高曲线 | 分配大小、调用栈、业务事件 | 复用 buffer、分块或移出关键路径 |
 | 正常预热 | 启动阶段增长，随后稳定 | 类加载、资源初始化、后续稳态 | 通常不改，保留基线 |
 
-读这张表时，我们先按曲线形态归类，再拿对应的证据确认。“锯齿形”只是线索：每次 GC 后基线也在上升，就要同时排查存活对象；分配很高但帧时间、CPU 和 GC 等待都没有退化，优化优先级可以往后放。
+“锯齿形”只是线索：每次 GC 后基线也在上升，就要同时排查存活对象；分配很高但帧时间、CPU 和 GC 等待都没有退化，优化优先级可以往后放。
 
 
 ## 用证据定位
 
-定位靠工具拿数据：Studio 负责录制 Java/Kotlin 分配，heapprofd 负责调用栈采样，系统 trace 把分配、GC 和帧放进同一窗口。
+慢帧和 GC 活动在时间上重叠之后，下一步是拿分配数据。定位靠工具：Studio 负责录制 Java/Kotlin 分配，heapprofd 负责调用栈采样，系统 trace 把分配、GC 和帧放进同一窗口。
 
 ### Android Studio：记录 Java/Kotlin 分配
 
@@ -153,7 +155,7 @@ Android Studio 的 “Track Memory Consumption (Java/Kotlin Allocations)” 可�
 <!-- gracker-diagram: ch10-03-11-studio-columns -->
 ![Studio 的净值列有记录区间边界](../../assets/diagrams/ch10/ch10-03-11-studio-columns.png)
 
-图：所选区间的创建减释放用于解读这次录制；它不自动包含录制外的全部存活对象，引用关系仍由 heap dump 取证。
+图：所选区间的创建减释放用于解读这次录制；录制区间之外仍存活的对象，不会自动全部计入这一列，引用关系仍由 heap dump 取证。
 
 ### Perfetto heapprofd：调用栈采样
 
@@ -178,7 +180,7 @@ user build（日常发布版本的系统镜像）只允许分析 manifest 标记
 <!-- gracker-diagram: ed10-03-profile-modes-and-art-creation-window -->
 ![按数据语义选择 native profile、ART 创建采样或 heap dump](../../assets/diagrams/ch10/ed10-03-profile-modes-and-art-creation-window.png)
 
-图：三个分支是工具选择而非采集阶段。Android10+ native profile采样对应allocator的malloc/free及new/delete，自定义allocator需集成；Android12+ com.android.art只记录对象创建调用栈；heap dump提供某时刻对象引用用于持有分析。user-build采样目标需profileable或debuggable，Studio Java/Kotlin allocation recording另要求debuggable。图下半仅展开ART：附加前、Zygote及未覆盖allocator不会自动补录，Total allocation size/count是累计创建估算，窗口对象即使后来回收也没有删除时间可扣，不能当当前live set或完整引用图。先确认真实覆盖/结束状态，突发溢出可能提前结束，按sampling interval/缓冲配置处理并保存符号和启动时机；缺口不等零分配，Java/native像素/graphics仍按域区分。
+图：三个分支是工具选择，各自对应一种采集方式。Android 10+ 的 native profile 采样对应 allocator 的 malloc/free 及 new/delete，自定义 allocator 需要先集成；Android 12+ 的 com.android.art 只记录对象创建调用栈；heap dump 提供某一时刻的对象引用，用于持有分析。user build 上采样目标需 profileable 或 debuggable，Studio 的 Java/Kotlin allocation recording 另要求 debuggable。图下半只展开 ART：附加前、Zygote 及未覆盖 allocator 的分配不会自动补录；Total allocation size/count 是累计创建的估算，窗口内对象后来回收了也没有删除时间可扣，所以它是累计量，当前 live set 和完整引用图要另取。先确认真实覆盖范围和结束状态；突发溢出可能让 profile 提前结束，按 sampling interval 和缓冲配置处理，并保存符号和启动时机。缺口只表示这一段没有记录，分配本身可能仍在发生；Java/native 像素/graphics 仍按域区分。
 
 ### Perfetto：把分配、GC 和帧放进同一窗口
 
@@ -190,27 +192,27 @@ user build（日常发布版本的系统镜像）只允许分析 manifest 标记
 4. 用 allocation profile 找到同一场景的高频调用栈。
 5. 排除锁竞争、I/O、Binder、thermal throttling（温控限频）等同时发生的原因。
 
-`HeapTaskDaemon`（ART 堆任务线程）活跃且附近出现慢帧，只说明两者时间相近。要判断因果关系，还得结合线程状态、GC slice（GC 轨迹片段）和修复前后的对照一起看。
+`HeapTaskDaemon`（ART 堆任务线程）活跃且附近出现慢帧，只说明两者时间相近。要判断因果关系，我们还得结合线程状态、GC slice（GC 轨迹片段）和修复前后的对照一起看。
 
 
 ### framework 的 `GcWatcher` 机制
 
-framework 内部有一套现成的 GC 感知机制：Android 17 的 `BinderInternal.GcWatcher` 仍通过 `WeakReference` 与 `finalize()` 感知 GC，并向 framework 内部 watcher（观察者）分发回调。它依赖的两个条件到了应用侧都靠不住——`BinderInternal` 属于隐藏 API，finalization（终结处理）的执行时间也没有确定性。所以线上 GC 计数要避开这种模式，watcher 的 `finalize()` 也当不了每次 GC 的精确通知。
+framework 内部有一套现成的 GC 感知机制：Android 17 的 `BinderInternal.GcWatcher` 仍通过 `WeakReference` 与 `finalize()` 感知 GC，并向 framework 内部 watcher（观察者）分发回调。它依赖的两个条件到了应用侧都靠不住——`BinderInternal` 属于隐藏 API，finalization（终结处理）的执行时间也没有确定性。所以线上的 GC 计数要在应用侧另找来源，watcher 的 `finalize()` 给不出每次 GC 的精确通知。
 
 <!-- gracker-diagram: ch10-03-16-gcwatcher -->
 ![GcWatcher 的回调来自终结处理链](../../assets/diagrams/ch10/ch10-03-16-gcwatcher.png)
 
-图：按 BinderInternal 固定 r1 的 finalize / watcher / rearm 逻辑说明边界；不把内部实现包装成可用的 App GC 通知协议。
+图：按 BinderInternal 固定 r1 的 finalize / watcher / rearm 逻辑画出这条内部链路。它只服务 framework 自己的 watcher，App 侧没有对应的 GC 通知协议可用。
 
-开发期我们用 Android Studio、Perfetto 和 ART 日志；线上只保留经过开销评估的场景指标。Android 17 的 `ProfilingManager` 可提供受系统控制的 profile artifact（分析产物），但同样不构成实时 GC 回调 API。
+开发期我们用 Android Studio、Perfetto 和 ART 日志；线上只保留经过开销评估的场景指标。平台的 `ProfilingManager` 可提供受系统控制的 profile artifact（分析产物），它同样不是实时 GC 回调 API。
 
 ## 常见分配热点
 
-拿到 allocation profile 之后，我们可以先按下面几类位置找候选。
+拿到 allocation profile 之后，我们先按下面几类常见位置找候选，再回到调用栈逐个确认。
 
 ### `onDraw()`、布局和动画回调
 
-每帧回调会让同一处分配随帧数重复执行。`Paint`、`Path`、`Rect`、数组、Lambda 和临时集合是不是热点，要靠 allocation profile（分配记录）说话，代码外观只能用来圈候选。
+先看每帧都会执行的回调。同一处分配放在这里，就会随帧数重复执行。`Paint`、`Path`、`Rect`、数组、Lambda 和临时集合是不是热点，要靠 allocation profile（分配记录）说话，代码外观只能用来圈候选。
 
 下面的示例用于说明如何把可复用的绘制状态移出 `onDraw()`。
 
@@ -236,11 +238,11 @@ class MeterView @JvmOverloads constructor(
 <!-- gracker-diagram: ch10-03-17-view-reuse -->
 ![绘制状态随 View 保存而非逐帧重建](../../assets/diagrams/ch10/ch10-03-17-view-reuse.png)
 
-图：示例每个 View 创建一组 Paint 和 RectF；各帧更新同一个 RectF，再传给 Canvas。这里只减少显式绘制状态的重建，不能代表整帧零分配。
+图：示例里每个 View 创建一组 Paint 和 RectF；各帧更新同一个 RectF，再传给 Canvas。这一步省掉的是显式绘制状态的重建，整帧是否还有其他分配，要另行测量。
 
 ### 循环、列表绑定与流式转换
 
-循环内部创建集合、正则、格式化器或中间 DTO（数据传输对象），分配次数会随元素数增加。Kotlin collection pipeline（集合操作链）也可能创建中间集合；Sequence 能减少部分中间集合，但迭代器和间接调用有成本，短小集合未必受益。
+列表绑定和流式转换的分配藏在循环里。循环内部创建集合、正则、格式化器或中间 DTO（数据传输对象），分配次数会随元素数增加。Kotlin collection pipeline（集合操作链）也可能创建中间集合；Sequence 能减少部分中间集合，但迭代器和间接调用有成本，短小集合未必受益。
 
 修复时先问三个问题：
 
@@ -253,7 +255,7 @@ class MeterView @JvmOverloads constructor(
 
 ### 字符串与日志
 
-循环中的 `result += item` 会反复生成新的 String 内容。日志参数在调用前就求值了；等日志方法内部再判断开关，文本已经构造完成。
+字符串和日志的分配藏在两处：循环内拼接和日志参数。循环中的 `result += item` 会反复生成新的 String 内容。日志参数在调用前就求值了；等日志方法内部再判断开关，文本已经构造完成。
 
 下面的示例把多次不可变字符串拼接改成使用同一个 builder（可变构建器）完成。
 
@@ -292,13 +294,15 @@ fun joinNames(items: List<String>): String = buildString {
 
 ### 大型 buffer 与图像
 
-相机、编解码、Bitmap 和序列化常产生大数组或 native buffer。这类问题的 Java 对象数可能不高，allocation bytes（累计分配字节数）却很大，只按对象数排序会漏掉它们。优化方向包括固定数量的 buffer 轮转、按目标尺寸解码、分块处理和遵守库的 buffer pool（缓冲池）所有权。
+最后一类热点，单个对象就很大。相机、编解码、Bitmap 和序列化常产生大数组或 native buffer。这类问题的 Java 对象数可能不高，allocation bytes（累计分配字节数）却很大，只按对象数排序会漏掉它们。优化方向包括固定数量的 buffer 轮转、按目标尺寸解码、分块处理和遵守库的 buffer pool（缓冲池）所有权。
 
 
 Android 8.0（API 26）起，普通软件 Bitmap 的像素位于 native heap；`Bitmap.Config.HARDWARE` 的像素保存在图形内存中，归类时要把这两种分开。图片库管理的 Bitmap 应归还给库自己的池；业务代码在未知调用方仍可能使用 Bitmap 时，要避免提前 `recycle()`。
 
 
 ## 优化策略
+
+热点确认之后，这一节我们按收益和风险排一个顺序：先看哪些分配可以直接删掉，再判断对象池值不值得引入，最后说清 `System.gc()` 实际做了什么。
 
 ### 优先删除分配
 
@@ -316,16 +320,16 @@ Android 8.0（API 26）起，普通软件 Bitmap 的像素位于 native heap；`
 <!-- gracker-diagram: ch10-03-23-preallocation -->
 ![预分配把代价移到更早并延长持有](../../assets/diagrams/ch10/ch10-03-23-preallocation.png)
 
-图：两条示意轨道比较成本落点。预分配可能改善目标操作，也可能拖慢启动并扩大存活集；这里没有推定净收益或测量时长。
+图：两条示意轨道比较成本落点。预分配可能改善目标操作，也可能拖慢启动并扩大存活集；净收益和时长都以实测为准。
 
 ### 对象池的适用条件
 
-Android framework 自己的池化也有版本条件。固定 r1 的 `Message.obtain()` 仅在 `MessageQueue.getUseConcurrent()` 为假时尝试全局池；并发队列路径直接创建新 Message，`recycleUnchecked()` 只清理引用并标记使用状态。`MotionEvent.obtain()/recycle()` 仍有自身的 recycler。所以拿到 obtain 这样的 API 名称，别急着假定总会命中池，也别替 framework 提前归还仍在使用的对象。业务对象要放进对象池，先过下面这些条件：
+Android framework 自己的池化也有版本条件。固定 r1 的 `Message.obtain()` 仅在 `MessageQueue.getUseConcurrent()` 为假时尝试全局池；并发队列路径直接创建新 Message，`recycleUnchecked()` 只清理引用并标记使用状态。`MotionEvent.obtain()/recycle()` 仍有自身的 recycler。所以看到 obtain 这样的 API 名称，我们先确认当前路径会不会命中池；归还时机也按 framework 自己的规则来，仍在使用的对象留给它。业务对象要放进对象池，先过下面这些条件：
 
 <!-- gracker-diagram: ch10-03-24-framework-pool-branches -->
 ![Message 的并发队列路径不使用旧全局池](../../assets/diagrams/ch10/ch10-03-24-framework-pool-branches.png)
 
-图：固定 r1 的 Message 池受 MessageQueue.getUseConcurrent() 控制。MotionEvent 有独立 recycler，不能据 obtain 名称推断所有模式都池化。
+图：固定 r1 的 Message 池受 MessageQueue.getUseConcurrent() 控制。MotionEvent 有独立 recycler；obtain 这个名称本身说明不了当前模式是否池化，要看各自的实现路径。
 
 - profiler 已确认分配点占据显著成本；
 - 对象构造或 backing storage（底层存储）成本较高；
@@ -339,11 +343,13 @@ Android framework 自己的池化也有版本条件。固定 r1 的 `Message.obt
 <!-- gracker-diagram: ed10-03-buffer-pool-return-and-reset -->
 ![以 buffer 为例画出业务池的归还与重置闭环](../../assets/diagrams/ch10/ed10-03-buffer-pool-return-and-reset.png)
 
-图：以buffer为例的业务所有权协议，不假定所有库同实现，也不是建议所有对象池化。先用profiler确认热点和收益，定义owner、容量及同时在用数上限、可靠重置与观测。acquire只复用已归还空闲实例，未命中按业务容量策略创建/等待，不默认把等待放主线程。生产者交接后不能覆盖；同步或异步消费者实际全部完成才能归还，投递任务不是完成。release后按类型协议重置引用、数据、错误与外部资源，再按容量留空闲池或丢弃；虚线表示完成归还/清理后可下一次acquire。持续观察命中率、并发峰值、在用字节、存活集、同步/清理成本，池会延长持有且可能增锁或泄漏，小对象仍可能直接分配更合适；库资源按库协议归还，不提前recycle。
+图：以 buffer 为例画一套业务池的所有权协议。各库实现不同，这里只针对适合池化的对象：先用 profiler 确认热点和收益，再定义 owner、容量与同时在用数上限、可靠的重置与观测手段。acquire 只复用已归还的空闲实例，未命中时按业务容量策略创建或等待，等待不默认放在主线程。生产者交接后不再写入；同步或异步消费者全部完成才算归还，投递任务只算交接。
+
+release 后按类型协议重置引用、数据、错误与外部资源，再按容量留在空闲池或丢弃；虚线表示完成归还/清理后可以进入下一次 acquire。运行中持续观察命中率、并发峰值、在用字节、存活集和同步/清理成本。库资源按库自己的协议归还，避免提前 recycle。
 
 ### `System.gc()` 的实际作用
 
-`System.gc()` 只是向虚拟机提出 GC 请求：执行时机没有保证，分配源也原样还在。主动请求还可能让回收落在用户操作期间。测试工具可以在明确目的下触发 GC；产品代码要修正的还是分配速率、生命周期和容量。
+我们调用 `System.gc()`，只是向虚拟机提出一个 GC 请求：执行时机没有保证，分配源也原样还在。主动请求还可能让回收落在用户操作期间。测试工具可以在明确目的下触发 GC；产品代码要修正的还是分配速率、生命周期和容量。
 
 
 ## Kotlin value class 的边界
@@ -364,12 +370,12 @@ Kotlin 官方文档说明，泛型、接口和可空使用可能要求 wrapper�
 
 ## Jetpack Compose 中的分配
 
-以本文核验的 Compose Runtime 1.12.0-rc01 为例，默认 GapComposer 使用 SlotTable 保存组合结构，配合 RecomposeScope（重组作用域）与 snapshot state（快照状态）。LinkTable/LinkComposer 从 1.11 起属于实验路径；该制品的 `ComposeRuntimeFlags.isLinkBufferComposerEnabled` 默认值为 `false`，还受构建期 flag/R8 规则影响。两者是按条件选择的实现，别画成每个 composition 必然依次经过的两张表。结构本身会占用内存；业务里更常见的 churn 来自重组时重复执行的构造代码、不断变化的参数身份和不必要的状态派生。
+先看框架这一层。以本文核验的 Compose Runtime 1.12.0-rc01 为例，默认的 GapComposer 用 SlotTable 保存组合结构，配合 RecomposeScope（重组作用域）与 snapshot state（快照状态）。LinkTable/LinkComposer 从 1.11 起属于实验路径；该制品的 `ComposeRuntimeFlags.isLinkBufferComposerEnabled` 默认值为 `false`，还受构建期 flag/R8 规则影响。所以两者是按条件选择的实现，画图时应当画成一个二选一的分叉。结构本身会占用内存；不过业务里更常见的 churn 来自重组时重复执行的构造代码、不断变化的参数身份和不必要的状态派生，下面几小节主要看这一层。
 
 <!-- gracker-diagram: ch10-03-28-compose-engines -->
 ![组合结构的两个实现是条件选择](../../assets/diagrams/ch10/ch10-03-28-compose-engines.png)
 
-图：固定核验 RC 的实验 flag 默认 false，默认使用 GapComposer / SlotTable；LinkComposer / LinkTable 是可选择的实验路径，不能串成必经两级。
+图：固定核验 RC 的实验 flag 默认 false，默认使用 GapComposer / SlotTable；LinkComposer / LinkTable 是可选择的实验路径，图中画成并列的两个分支。
 
 ### `remember` 与重组期重建
 
@@ -395,7 +401,7 @@ fun PriceText(
 <!-- gracker-diagram: ch10-03-29-remember-lifetime -->
 ![remember 缓存位置与 key 决定 formatter 生命周期](../../assets/diagrams/ch10/ch10-03-29-remember-lifetime.png)
 
-图：缓存的是 formatter 实例。只有组保留且 key 未变才复用，不能把 remember 画成持久缓存或整段函数永不执行。
+图：缓存的是 formatter 实例。只有组保留且 key 未变才复用；remember 是组合期缓存，整段函数在重组时仍可能执行。
 
 `remember` 会延长对象的存活时间，不适合缓存无限增长的数据。key 过于频繁变化时，缓存会反复失效；key 缺失时，又可能读到与新输入不匹配的旧对象。
 
@@ -409,7 +415,7 @@ Kotlin 2.0.20 起，Compose compiler 默认启用 strong skipping（强跳过模
 <!-- gracker-diagram: ed10-03-strong-skip-and-lambda-rules -->
 ![强跳过的函数资格与 Lambda 记忆是两个并列机制](../../assets/diagrams/ch10/ed10-03-strong-skip-and-lambda-rules.png)
 
-图：Kotlin2.0.20起默认strong skipping，目标工程仍核对编译配置/报告。左支函数资格：restartable默认可跳过，NonSkippable可退出，不可重启不因此变可跳过；参数unstable按===、stable按equals，参数相等仍可被读取state有效失效、首次插入或强制重组要求执行，资格/参数/运行条件合适才可能跳过函数体。右支为并列自动Lambda记忆：不稳定capture===、稳定equals，DontMemoize退出。右下手写remember所有key==仅作独立规则对照，没有从自动Lambda到它的执行箭头，不把unstable手写key改按身份比较。Stable是行为契约，误标可漏UI更新，实际分配与重组效果继续由编译报告和目标allocation profile确认。
+图：Kotlin 2.0.20 起默认 strong skipping，目标工程仍要核对编译配置和报告。左支是函数资格：restartable 默认可跳过，NonSkippable 可退出，不可重启的函数不会因此变为可跳过；参数 unstable 按 ===、stable 按 equals，参数相等之后仍可能因为读取的 state 有效失效、首次插入或强制重组而要求执行，资格、参数、运行条件都合适才可能跳过函数体。右支是并列的自动 Lambda 记忆：不稳定 capture 按 ===、稳定按 equals，DontMemoize 可退出。右下角手写 remember 所有 key 按 == 仅作独立规则对照，没有从自动 Lambda 指向它的执行箭头，unstable 的手写 key 也不改按身份比较。Stable 是行为契约，误标可能漏掉 UI 更新；实际分配与重组效果继续由编译报告和目标 allocation profile 确认。
 
 `@Stable` 是一份行为契约：公开属性变化必须能被 Compose 感知，`equals()` 也要满足约定；为了跳过重组随意添加，标注错了 UI 可能漏掉更新。我们通过 Compose compiler reports（编译器报告）检查稳定性推断，再去优化频繁重组的节点。
 
@@ -422,11 +428,11 @@ Kotlin 2.0.20 起，Compose compiler 默认启用 strong skipping（强跳过模
 
 图：逻辑值序列只是示例。derivedStateOf 不承诺永不重算；有无 mutation policy 的重载与观察者等价判断需分别解释。
 
-Compose 官方示例也把 `derivedStateOf` 放在 `remember` 中，这个位置有实际依据：Compose Runtime 1.12.0-beta01 修复了一个潜在保留问题——未正确 remember 的 derived state（派生状态）在 forward write（前向写入）路径上可能被 composition 持有到销毁。该修复包含在 2026-07-29 的 1.12.0-rc01，以及后续 1.12.0 稳定版（2026-08-12）与 1.12.1（2026-09-09；相对 1.12.0 无改动）。本文以 RC 制品作机制核验，不把 RC 当作当前最新或统一生产升级目标。
+Compose 官方示例也把 `derivedStateOf` 放在 `remember` 中，这个位置有实际依据：Compose Runtime 1.12.0-beta01 修复了一个潜在保留问题——未正确 remember 的 derived state（派生状态）在 forward write（前向写入）路径上可能被 composition 持有到销毁。该修复包含在 2026-07-29 的 1.12.0-rc01，以及后续 1.12.0 稳定版（2026-08-12）与 1.12.1（2026-09-09；相对 1.12.0 无改动）。本文只拿 RC 制品做机制核验；它是否为当前最新版本、是否适合作为统一的生产升级目标，另行判断。
 
 ### 原始类型 state
 
-计数器等状态可使用 `mutableIntStateOf()`、`mutableLongStateOf()` 等原始类型 state API，并通过 `intValue`、`longValue` 访问，减少 `MutableState<Int>` 在 JVM 路径上的装箱机会。热点仍要用 allocation profile 验证；UI 状态读写频率和重组范围通常比单个 wrapper 更值得先看。
+计数器等状态可使用 `mutableIntStateOf()`、`mutableLongStateOf()` 等原始类型 state API，并通过 `intValue`、`longValue` 访问，减少 `MutableState<Int>` 在 JVM 路径上的装箱机会。热点仍要用 allocation profile 验证；我们通常先看 UI 状态读写频率和重组范围，再看单个 wrapper。
 
 <!-- gracker-diagram: ch10-03-33-primitive-state -->
 ![原始类型 state 的存储和访问要配套](../../assets/diagrams/ch10/ch10-03-33-primitive-state.png)
@@ -435,7 +441,7 @@ Compose 官方示例也把 `derivedStateOf` 放在 `remember` 中，这个位置
 
 ### Compose 与 Android 17 的版本关系
 
-Compose 通过 AndroidX 发布，不跟 platform API 一一绑定。⚠ 这里有一处证据差异：1.12.0-alpha01 发布说明写了 compileSdk 37 与最低 AGP（Android Gradle Plugin）9.2.0；但本次下载的 `runtime-android:1.12.0-rc01` AAR 中，`aar-metadata.properties` 声明的是 `minCompileSdk=34`、`minAndroidGradlePluginVersion=8.1.1`，对应 Gradle module 的 Android 变体也指向该 AAR。所以最低工具链要按实际解析到的制品、其他依赖和构建结果核对，alpha 发布说明代表不了所有 RC 消费者。库自身 compileSdk、消费者最低构建要求、设备运行 API 和 ART collector 是不同维度，由此推不出 Android 17 专属的 SlotTable、LinkTable 或 Lazy list GC 行为。
+Compose 通过 AndroidX 发布，不跟 platform API 一一绑定。⚠ 这里有一处两份资料说法不一致：1.12.0-alpha01 发布说明写了 compileSdk 37 与最低 AGP（Android Gradle Plugin）9.2.0；但本次下载的 `runtime-android:1.12.0-rc01` AAR 中，`aar-metadata.properties` 声明的是 `minCompileSdk=34`、`minAndroidGradlePluginVersion=8.1.1`，对应 Gradle module 的 Android 变体也指向该 AAR。所以最低工具链要按实际解析到的制品、其他依赖和构建结果核对，alpha 发布说明只覆盖它自己那一版。库自身 compileSdk、消费者最低构建要求、设备运行 API 和 ART collector 是不同维度，光凭这几个维度推不出 Android 17 专属的 SlotTable、LinkTable 或 Lazy list GC 行为。
 
 
 ## 验证优化
@@ -470,7 +476,7 @@ Compose 通过 AndroidX 发布，不跟 platform API 一一绑定。⚠ 这里�
 
 - **4.2 ART 虚拟机内存管理**：CC、CMC、TLAB、RegionTLAB 与 GC 日志。
 - **7.1/7.2 卡顿分析**：Frame Timeline、线程状态与 CPU 竞争。
-- [10.1 App 内存分析与案例](01-app-memory-analysis-cases.md)：Java、native、graphics 与 mmap 的分类工具，缓存、pool、碎片和虚拟地址空间的增长诊断，以及 MemoryThrashing 的平台边界与差分采样。
+- [10.1 App 内存分析与案例](01-app-memory-analysis-cases.md)：Java、native、graphics 与 mmap 的分类工具，缓存、pool、碎片和虚拟地址空间的增长诊断，以及 MemoryThrashing 的平台适用范围与差分采样。
 - [23.2 内存泄漏检测与治理](../../part5-app/ch23-memory-practice/02-memory-leak-governance.md)：存活对象、GC Root 与引用所有权。
 - **10.2 低内存影响**：进程内 GC 与整机回收压力的区别。
 
