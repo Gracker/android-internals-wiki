@@ -15627,6 +15627,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch01-architecture/26-virtualization-framework-pkvm-performance.md",
+      "close_note": "2026-12-08 重新抓取并核对已列的六份官方 AVF 文档、固定 android-17.0.0_r1 的管理/API/benchmark 源码，以及 android17-6.18-2026-06_r6 的 mem_protect.c 与 kvm_pkvm.h；新发现问题已修复，核验日期同步更新。仅静态来源核验，未执行实机性能或安全攻击测试。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-223518-idle-audit-01a94a36",
       "created_at": "2026-11-18T02:00:19.433422+08:00",
       "created_by": "hermes-aiw-weekly-source-audit",
       "created_run_id": "freshness-2026-11-18",
@@ -15637,10 +15640,10 @@
       "source_paths": [
         "src/part1-fundamentals/ch01-architecture/26-virtualization-framework-pkvm-performance.md"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "last source verification 2026-08-16 older than 90 days",
       "type": "stale-source-verification",
-      "updated_at": "2026-11-18T02:00:19.433422+08:00"
+      "updated_at": "2026-12-08T22:46:10.558811+08:00"
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/07-flutter-rendering-pipeline.md",
@@ -17569,6 +17572,88 @@
       "summary": "Android vitals 活跃用户口径遗漏共享设备计数与样本范围",
       "type": "incorrect-metric-scope",
       "updated_at": "2026-12-08T22:16:42.380623+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/26-virtualization-framework-pkvm-performance.md",
+      "close_note": "已据 android-17.0.0_r1 Java API README 与 VirtualMachineManager/VirtualMachine 源码，补全 API 34 起始版本、SystemApi、MANAGE_VIRTUAL_MACHINE 及设备能力检查边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-223518-idle-audit-01a94a36",
+      "created_at": "2026-12-08T22:41:07.073822+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-223518-idle-audit-01a94a36",
+      "details": "固定 android-17.0.0_r1 的 libs/framework-virtualization/README.md 明确 Java API 从 API 34 引入，均为 SystemApi 且需要 MANAGE_VIRTUAL_MACHINE；VirtualMachineManager.java 以 FEATURE_VIRTUALIZATION_FRAMEWORK 和 getCapabilities 区分设备与 protected/non-protected 能力。原文从 Android 13 的框架存在直接讲到 Java API，未交代上述限制。",
+      "id": "finding-69f9634235b9",
+      "log_path": "logs/audit/2026-12-08-20261208-223518-idle-audit-01a94a36-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "packages/modules/Virtualization/libs/framework-virtualization/README.md@android-17.0.0_r1"
+      ],
+      "status": "fixed",
+      "summary": "AVF Java API 缺少 Android 14 起始版本与 SystemApi/权限/设备能力边界",
+      "type": "api-availability-boundary",
+      "updated_at": "2026-12-08T22:46:10.207073+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/26-virtualization-framework-pkvm-performance.md",
+      "close_note": "已在 3.1 区分 CPU Stage-2 与 DMA/IOMMU 保护，在第八节补全引导加载程序解锁后的信任边界、远程验证入口与生产 NONE 配置要求。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-223518-idle-audit-01a94a36",
+      "created_at": "2026-12-08T22:41:07.161841+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-223518-idle-audit-01a94a36",
+      "details": "3.1 节把宿主 CPU 与设备访问一起归结为 EL2 Stage-2，官方 architecture#dma-protection 明确 CPU 页表撤销不足以防 DMA，须受保护的 IOMMU 及厂商集成。security#unlocked_devices 明确解锁后不能信任 pKVM；原文开头与模式选择未给此边界。",
+      "id": "finding-5f624fa78aa9",
+      "log_path": "logs/audit/2026-12-08-20261208-223518-idle-audit-01a94a36-idle-audit.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://source.android.com/docs/core/virtualization/architecture#dma-protection",
+        "https://source.android.com/docs/core/virtualization/security#unlocked_devices"
+      ],
+      "status": "fixed",
+      "summary": "pVM 安全保证遗漏 DMA/IOMMU 与设备锁定信任链前提",
+      "type": "security-prerequisite-boundary",
+      "updated_at": "2026-12-08T22:46:10.294978+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/26-virtualization-framework-pkvm-performance.md",
+      "close_note": "7.1 已拆开调用方时钟、payload 回调和 FULL 日志分段；保留 vCPU/pvmfw/init 主题，增加日志估计方式与 non-protected 回退边界，明确 run 前注册回调。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-223518-idle-audit-01a94a36",
+      "created_at": "2026-12-08T22:41:07.248138+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-223518-idle-audit-01a94a36",
+      "details": "7.1 节把 API 调用起点、vCPU、pvmfw 和 /init 都列为 VirtualMachineCallback 观察节点。固定标签的接口只有 payload started/ready/finished、error、stopped 及 guest agent 注册；启动分段来自 FULL 调试日志。需要分清调用方计时、日志和回调，并在 run 前注册回调。",
+      "id": "finding-493d07d14e2d",
+      "log_path": "logs/audit/2026-12-08-20261208-223518-idle-audit-01a94a36-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "packages/modules/Virtualization/libs/framework-virtualization/src/android/system/virtualmachine/VirtualMachineCallback.java@android-17.0.0_r1",
+        "packages/modules/Virtualization/tests/benchmark/src/java/com/android/microdroid/benchmark/MicrodroidBenchmarks.java@android-17.0.0_r1"
+      ],
+      "status": "fixed",
+      "summary": "启动阶段列表混淆 Java 回调与调试日志可观测节点",
+      "type": "lifecycle-observability",
+      "updated_at": "2026-12-08T22:46:10.381274+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/26-virtualization-framework-pkvm-performance.md",
+      "close_note": "6.3 已说明 virtio-blk 要求可调试系统构建，7.4 已补充 8 VM 路径要求 updatable VM 与配置总内存不超过可用内存一半；未将测试代码当作实机性能保证。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261208-223518-idle-audit-01a94a36",
+      "created_at": "2026-12-08T22:44:43.516622+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261208-223518-idle-audit-01a94a36",
+      "details": "固定标签 MicrodroidBenchmarks.java:402-405 要求 virtio-blk 基准运行于 debuggable 系统构建；1026-1038 的 8 VM 路径要求支持 updatable VM，且 VM 配置总内存不超过当时可用内存一半。原文描述测试却未保留这些 availability 条件。",
+      "id": "finding-dc5940f90843",
+      "log_path": "logs/audit/2026-12-08-20261208-223518-idle-audit-01a94a36-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "packages/modules/Virtualization/tests/benchmark/src/java/com/android/microdroid/benchmark/MicrodroidBenchmarks.java@android-17.0.0_r1"
+      ],
+      "status": "fixed",
+      "summary": "AOSP virtio-blk 与 8 VM 测试缺少执行条件",
+      "type": "benchmark-applicability",
+      "updated_at": "2026-12-08T22:46:10.468199+08:00"
     }
   ],
   "schema_version": 1
