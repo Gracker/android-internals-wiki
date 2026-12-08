@@ -2,14 +2,14 @@
 title: ANR 与 Kernel Trace 联合诊断
 chapter: '9.2'
 section: '9.2'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-12-08'
 last_source_verified_at: '2026-12-08'
-verification_scope_note: '2026-12-08 核验范围为 ProfilingManager 触发类型、采集方式、API 级别与结果边界，以及 ANR 报告时间参照、Java dump 的 SIGQUIT 路径、首进程延迟段范围、ApplicationExitInfo 与触发器生命周期、异常限流；其余来源核验日期仍为 2026-10-23。未做设备采集或开销实测。'
+verification_scope_note: '2026-12-08 核验覆盖 ANR 转储路径与时间参照、ApplicationExitInfo 回捞边界、ProfilingManager 触发类型与生命周期、native poll 等待/回调分支、CPU/PSI 与调度/Binder/block 关键字段，以及 Android vitals 统计范围。Perfetto SQL 在公开历史 trace 上执行，配置按 android-17.0.0_r1 schema 解析；Binder 顶层模块取自该 tag，传递依赖来自主机 Perfetto v58.2。未做设备采集、Kotlin 编译或开销实测。'
 last_rework_at: '2026-12-08T21:38:57+08:00'
 last_body_apply_at: '2026-12-08T19:22:37+08:00'
-last_verified_against: "AOSP android-17.0.0_r1（AnrHelper、ProcessErrorStateRecord、StackTracesDumpHelper、AppExitInfoTracker、ProfilingManager、ProfilingTrigger、PerfettoCategories）；Android Common Kernel android17-6.18-2026-06_r6（sched、binder、block、futex、PSI）；Android Developers ApplicationExitInfo、ProfilingTrigger、ANR vitals docs checked 2026-10-23；Perfetto v58.2 与 android-17.0.0_r1 stdlib 实测查询"
+last_verified_against: "AOSP android-17.0.0_r1（ANR/Java dump/CPU/Profiling/native Looper/atrace）；Android Common Kernel android17-6.18-2026-06_r6（sched、binder、block、futex、PSI）；Android Developers ApplicationExitInfo、ProfilingTrigger 与 trigger-based capture、Google Play Console Help Android vitals，2026-12-08 核对；Perfetto v58.2 与 android-17.0.0_r1 Binder 顶层 stdlib 查询执行"
 last_idle_audit_at: '2026-09-02T10:46:17+08:00'
 confidence: medium
 sources:
@@ -21,6 +21,8 @@ sources:
   path: Personal-Knowlodge/source/2026-03-06_wechat_ANR-分类以及分析流程.md
 - type: official
   path: developer.android.com/topic/performance/anrs
+- type: official
+  path: https://support.google.com/googleplay/android-developer/answer/9844486?hl=en
 - type: official
   path: https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)
 - type: official
@@ -51,6 +53,10 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_MessageQueue.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libutils/Looper.cpp
 - type: aosp
   path: https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp
 - type: aosp
@@ -209,6 +215,8 @@ Android 17 r1 由 `system_server` 创建并组织 ANR 文件，Java 转储仍使
 
 这份栈说明的只是 dump 那一刻主线程在等下一条消息。超时窗口里发生过什么，要回到时间线上看：上一条消息可能刚刚执行完，ANR 检测器等的也可能是窗口焦点、广播的异步完成信号、Service 工作或另一个进程。这时我们在 Perfetto 里找到采样点，再向前看完整超时窗口。
 
+判断等待要看完整的 native 栈，不能只匹配 `nativePollOnce`。Android 17 r1 中，它经 `NativeMessageQueue::pollOnce()` 调用 `Looper::pollOnce()`；`Looper::pollInner()` 除了进入 `epoll_wait()`，还会执行 native 消息和文件描述符事件的回调。上例的 epoll 等待帧支持“采样时在等待事件”；若栈落在回调内部，就要继续检查回调工作，并结合同一时间的 `thread_state` 区分执行、等待和未获调度。[JNI：android_os_MessageQueue.cpp L123–135、L223–227](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_MessageQueue.cpp#123)；[Looper.cpp L244–251、L316–384](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libutils/Looper.cpp#316)
+
 反过来，主线程停在业务方法里，同样是采样瞬间的一幕。要认定责任，还要知道这次调用何时进入、持续多久、是否覆盖了对应 ANR 的期限。
 
 #### 区分三类“状态”
@@ -302,7 +310,7 @@ AOSP 没有“采样延迟低于 500 ms 就可信”一类通用阈值；栈还�
 
 `T_report` 与 `T_log` 是两处报告动作；early dump 可以与排队、消费过程交叠，这张表不规定所有时间点的先后顺序。
 
-若 `T_dump_main` 时主线程已经进入 `nativePollOnce`，但 Perfetto 显示它在 `T_deadline`（完成期限） 前连续执行同一条耗时消息，时间线就补回了栈中已经消失的现场。若采样时主线程仍停在同一路径，点状快照与连续时间线会互相印证。若两者冲突且采集窗口不完整，我们就把结论降级为“疑似”，并列出缺失证据。
+若 `T_dump_main` 时主线程的 native 栈已停在 epoll 等待，但 Perfetto 显示它在 `T_deadline`（完成期限） 前连续执行同一条耗时消息，时间线就补回了栈中已经消失的现场。若采样时主线程仍停在同一路径，点状快照与连续时间线会互相印证。若两者冲突且采集窗口不完整，我们就把结论降级为“疑似”，并列出缺失证据。
 
 <!-- gracker-diagram: ed09-02-sampling-latency-and-scope -->
 ![把抓栈时间差和可见进程范围一起核对](../../assets/diagrams/ch09/ed09-02-sampling-latency-and-scope.png)
@@ -706,6 +714,8 @@ if (Build.VERSION.SDK_INT >= 36) {
 
 触发式结果只会投递给通过 `registerForAllProfilingResults()` 注册的全局 listener。触发器注册跨应用进程重启和系统重启保留，直到显式移除或卸载应用；listener 随进程消失，需要在每次进程启动后重新注册，同一进程内则应避免重复注册。生产代码还要检查 `ProfilingResult` 的 error code（错误码）、文件生命周期，并按隐私规范处理产物。[官方文档：Trigger lifecycle 与 Callback lifecycle](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#trigger-lifecycle)
 
+未投递结果有保留期限。Android 17 r1 的常规清理策略以 profiling 开始时间计算，超过 7 天的排队结果会在清理时丢弃；投递重试达到上限也会清理，不能把 7 天理解为一定可取回的保证。应用应在启动完成后恢复全局 listener，并及时保存或上传收到的可读产物。[官方文档：Callback lifecycle](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#callback-lifecycle)；[源码：ProfilingService.java L142–145、L3609–3645](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#3609)
+
 关闭远程开关、设备退出灰度分组或结束诊断时，应显式调用 `removeProfilingTriggersByType(intArrayOf(ProfilingTrigger.TRIGGER_TYPE_ANR))` 移除 ANR 注册；需要停止本应用全部触发类型时调用 `clearProfilingTriggers()`。后续启动时跳过 `addProfilingTriggers()`，不会撤销已经保存的注册。[源码：ProfilingManager.java L754–834](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#754)
 
 Android 17（API 37）的 `TRIGGER_TYPE_ANOMALY` 面向系统检测到的通用异常，产物类型取决于异常类型，`getTag()` 提供补充信息；区分触发来源应读取 `getTriggerType()`，ANR 采集继续使用 `TRIGGER_TYPE_ANR`。同一 UID 的多个包都注册 `TRIGGER_TYPE_ANOMALY` 时，系统可能不提供部分异常产物；这项可用性限制不能由单个包注册成功来排除。[源码：ProfilingTrigger.java L103–115](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#103)
@@ -731,7 +741,9 @@ Android 17（API 37）的 `TRIGGER_TYPE_ANOMALY` 面向系统检测到的通用�
 - **受影响会话率**：发生过至少一次 ANR 的会话数 / 会话数；
 - **受影响用户率**：发生过至少一次 ANR 的用户数 / 活跃用户数。
 
-Google Play Android vitals 按每日活跃用户与设备组合计数（同一用户同一天使用多台设备会分别贡献活跃数）：ANR rate 的分子是当天至少遇到一次任意 ANR 的用户；user-perceived ANR rate 的分子是当天至少遇到一次用户感知 ANR 的用户。当前公开定义把 `Input dispatching timed out` 计入用户感知 ANR。厂商平台和自建 APM 可能使用会话、事件或设备作为分母，因此报表必须标注去重周期、前后台过滤条件和分母。只按事件总量排序会掩盖低频但影响面大的问题，也会让单个高频触发用户放大计数。
+Google Play Android vitals 按日统计活跃用户：同一用户同一天使用多台设备时分别计数，同一设备同一天有多名用户使用时只计一个活跃用户。ANR rate 的分子是当天至少遇到一次任意 ANR 的用户；user-perceived ANR rate 的分子是当天至少遇到一次用户感知 ANR 的用户。当前公开定义把 `Input dispatching timed out` 计入用户感知 ANR。[官方定义：ANR rate metrics](https://support.google.com/googleplay/android-developer/answer/9844486?hl=en#anr)
+
+这组数据来自选择共享使用情况与诊断数据的用户，只覆盖部分 Android 设备和系统版本；指标排除未认证机型，以及未通过 Google Play 安装的应用版本。厂商平台和自建 APM 可能使用会话、事件或设备作为分母，因此对比报表时要同时核对样本覆盖、去重周期、前后台过滤条件和分母。只按事件总量排序会掩盖低频但影响面大的问题，也会让单个高频触发用户放大计数。[官方说明：Data types and metrics](https://support.google.com/googleplay/android-developer/answer/9844486?hl=en)
 
 聚类是把原因相近的 ANR 合并为一组。聚类键可以按稳定程度分层：
 
@@ -1451,7 +1463,7 @@ ANR 分析里有几个反复出现的误判，把它们集中列出来，方便�
 
 ### 看到 `nativePollOnce` 就排除应用责任
 
-`nativePollOnce` 表示 Looper 在采样时正通过 native poll 等待新事件，只能证明该采样点空闲。回看 `T_deadline` 前的主线程消息、输入流和 ANR 类型，才能判断耗尽期限的工作是否已经结束。
+`nativePollOnce` 这个栈帧本身不能证明主线程空闲：它的下游既可能在 epoll 等待，也可能在执行 native 回调。先看完整 native 栈和采样点附近的调度状态；确认当时在等待事件后，仍要回看 `T_deadline` 前的主线程消息、输入流和 ANR 类型，判断耗尽期限的工作是否已经结束。
 
 ### 应用 CPU 占比最高就直接优化 CPU
 
@@ -1487,6 +1499,7 @@ Load 同时统计可运行任务和不可中断等待任务，常见的 1、5、
 
 - [Android Developers：诊断和修复 ANR](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs)
 - [Android Developers：Android vitals 的 ANR 指标](https://developer.android.com/topic/performance/vitals/anr)
+- [Google Play Console Help：Android vitals 统计口径与数据范围](https://support.google.com/googleplay/android-developer/answer/9844486?hl=en)
 - [Android Developers：ApplicationExitInfo](https://developer.android.com/reference/android/app/ApplicationExitInfo)
 - [Android Developers：ProfilingTrigger](https://developer.android.com/reference/android/os/ProfilingTrigger)
 - [Android Developers：trigger-based capture](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)
@@ -1498,6 +1511,8 @@ Load 同时统计可运行任务和不可中断等待任务，常见的 1、5、
 - [AOSP android-17.0.0_r1：AnrHelper](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java)
 - [AOSP android-17.0.0_r1：TimeoutRecord](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/TimeoutRecord.java)
 - [AOSP android-17.0.0_r1：Java dump JNI](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp)
+- [AOSP android-17.0.0_r1：MessageQueue JNI](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_MessageQueue.cpp)
+- [AOSP android-17.0.0_r1：native Looper](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libutils/Looper.cpp)
 - [AOSP android-17.0.0_r1：debuggerd client](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp)
 - [AOSP android-17.0.0_r1：AnrLatencyTracker](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/anr/AnrLatencyTracker.java)
 - [AOSP android-17.0.0_r1：AppExitInfoTracker](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java)
