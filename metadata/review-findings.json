@@ -17507,6 +17507,68 @@
       "summary": "FrameMetrics.GPU_DURATION 被当作 GPU 实际执行时长，遗漏提交端点与统计回退边界",
       "type": "metric-semantics",
       "updated_at": "2026-12-08T20:42:52.565730+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "已按 Android 17 r1 JNI 和 native Looper 的 epoll/消息回调/FD 回调分支修正三个相关位置，要求完整 native 栈与同窗 thread_state 联合判断。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261208-220518-3c4ac29b",
+      "created_at": "2026-12-08T22:09:05.208628+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261208-220518-3c4ac29b",
+      "details": "常见误区段将 nativePollOnce 等同于采样点空闲，采样延迟段也未区分 native poll 的等待与回调执行。Android 17 r1 NativeMessageQueue::pollOnce 调用 Looper::pollOnce；Looper::pollInner 在 epoll_wait 之外会调用 handleMessage 和 handleEvent。应以 native 顶层栈和同窗 thread_state 区分等待、回调执行与调度。",
+      "id": "finding-d7c74398ae3b",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_MessageQueue.cpp#123",
+        "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libutils/Looper.cpp#316"
+      ],
+      "status": "fixed",
+      "summary": "nativePollOnce 栈帧不能单独证明主线程空闲",
+      "type": "incorrect-state-inference",
+      "updated_at": "2026-12-08T22:16:42.205761+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "补充 profiling 开始时间起算的七天排队保留策略和重试耗尽清理边界，保留启动完成后恢复全局 listener 与及时搬运产物的操作建议。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261208-220518-3c4ac29b",
+      "created_at": "2026-12-08T22:10:58.297721+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261208-220518-3c4ac29b",
+      "details": "正文说明结果可能等下次进程启动再投递，但未交代未投递结果并非无限期保留。官方 Callback lifecycle 标明最多七天；android-17.0.0_r1 ProfilingService 的清理逻辑按 getProfilingStartTimeMs 加七天判定排队结果过期。需要将注册持久性与产物保留边界分别写清。",
+      "id": "finding-b97555c1fdb0",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#callback-lifecycle",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#3637"
+      ],
+      "status": "fixed",
+      "summary": "ProfilingManager 回调生命周期缺少未投递结果的保留期限",
+      "type": "missing-lifecycle-boundary",
+      "updated_at": "2026-12-08T22:16:42.295603+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "补齐同一设备同一天多用户只计一次的官方口径，以及 opt-in、设备/OS 子集、认证机型和 Google Play 安装范围；增加就近官方引用。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261208-220518-3c4ac29b",
+      "created_at": "2026-12-08T22:12:59.186594+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261208-220518-3c4ac29b",
+      "details": "正文按用户与设备组合计数的概括未保留官方特例：同一设备同一天多个用户只计一个活跃用户。也未说明数据来自选择共享诊断的部分设备/OS，并排除未认证机型及非 Google Play 安装版本。两者影响与自建 APM 的分母和覆盖范围对比。",
+      "id": "finding-7344e55defe7",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://support.google.com/googleplay/android-developer/answer/9844486?hl=en"
+      ],
+      "status": "fixed",
+      "summary": "Android vitals 活跃用户口径遗漏共享设备计数与样本范围",
+      "type": "incorrect-metric-scope",
+      "updated_at": "2026-12-08T22:16:42.380623+08:00"
     }
   ],
   "schema_version": 1
