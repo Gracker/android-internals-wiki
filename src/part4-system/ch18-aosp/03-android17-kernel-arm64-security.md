@@ -97,16 +97,16 @@ GKI（Generic Kernel Image，通用内核镜像）把通用内核与板级 vendo
 
 ### 平台与内核的版本基线
 
-本文选择 `android17-6.18-2026-06_r6` 作为固定源码与 profile 核对快照，官方 release 表中仍有后续构建。README 的 Pixel 8 初步数据与其中的 profile 标识分别保存，不能把外部博客、后续 tag 或设备自定义构建的数字统统记成 r6 实测结果。比较后续构建时，重新确认实现、最终配置、profile 与 release artifact，而不只比较功能名字。
+本文把 `android17-6.18-2026-06_r6` 固定为源码与 profile 的核对快照，官方 release 表在它之后还有后续构建。数字的归属要先讲清：README 的 Pixel 8 初步数据和其中的 profile 标识是单独记录的，外部博客、后续 tag 或设备自定义构建跑出来的数字，我们按各自的来源记，r6 实测结果只收 r6 构建上测到的数据。比较后续构建时同样按这个顺序，先重新确认实现、最终配置、profile 与 release artifact，再比功能名字。
 
-`android15-6.6` 与 `android16-6.12` 只用于解释 EEVDF、sched_ext 和 AutoFDO 的演进脉络，不作为 r6 的实现结论。平台行为同样要分层次看：Android 17 的 generational CMC 与 lock-free `MessageQueue` 位于 ART 和 `frameworks/base`，属于用户态改动，与 Linux 6.18 的调度或存储改动是两回事。
+`android15-6.6` 与 `android16-6.12` 在本文里只用来讲 EEVDF、sched_ext 和 AutoFDO 的演进脉络，r6 的实现结论一律回到 r6 源码。平台行为同样分层次看：Android 17 的 generational CMC 与 lock-free `MessageQueue` 位于 ART 和 `frameworks/base`，属于用户态改动，和 Linux 6.18 的调度或存储改动是两回事。
 
 设备真正采用 `android17-6.18-2026-06_r6` release build，还需要相容的 vendor modules、产品配置和启动参数。所以源码 tag 里存在某个功能，只说明代码在仓库里；设备有没有启用它，要按后面各节给出的入口逐项核实。
 
 
 ### 6.18 功能核查表
 
-先把这张表当过滤器：不同来源的性能数据带着不同的机制、启用条件和测试设置，直接汇成一项「Android 17 总收益」会互相污染，逐项确认之后再引用。
+我们先把这张表当过滤器：不同来源的性能数据带着不同的机制、启用条件和测试设置，直接汇成一项「Android 17 总收益」会互相污染，逐项确认之后再引用。
 
 | 主题 | `android17-6.18-2026-06_r6` 或平台证据 | 结论边界 |
 |---|---|---|
@@ -148,7 +148,7 @@ sched_ext 在 Linux 6.12 进入上游 mainline，思路是让一组 BPF 程序�
 - `tools/sched_ext/` 提供示例调度器和状态工具；
 - `Documentation/scheduler/sched-ext.rst` 描述启用条件、DSQ 与故障回退。
 
-BPF scheduler 通过 `struct sched_ext_ops` 提供 `select_cpu()`、`enqueue()`、`dispatch()` 等可选回调，必填字段是合法的 `ops.name`。加载时若未设 `SCX_OPS_SWITCH_PARTIAL`，普通、batch、idle 与 SCHED_EXT 任务可进入 sched_ext；设了该标志则只接管显式 SCHED_EXT 策略任务，RT/DL 等其他类不因此全部转入。`select_cpu()` 的 CPU 选择仍受 cpumask 与调度核心约束；回调也可直接向本地 DSQ 插入任务并跳过 enqueue，不能把所有任务画成必经同一组回调。
+BPF scheduler 通过 `struct sched_ext_ops` 提供 `select_cpu()`、`enqueue()`、`dispatch()` 等可选回调，必填字段是合法的 `ops.name`。加载时若未设 `SCX_OPS_SWITCH_PARTIAL`，普通、batch、idle 与 SCHED_EXT 任务可进入 sched_ext；设了该标志则只接管显式 SCHED_EXT 策略任务，RT/DL 等其他类并不会因此全部转入。`select_cpu()` 的 CPU 选择仍受 cpumask 与调度核心约束；回调也可以直接向本地 DSQ 插入任务、跳过 enqueue，所以不同任务经过的回调可以不一样，梳理路径时我们按实际走法画。
 
 <!-- gracker-diagram: ch18-03-03-scx-scope -->
 ![sched_ext 加载模式决定任务范围](../../assets/diagrams/ch18/ch18-03-03-scx-scope.png)
@@ -162,9 +162,9 @@ BPF scheduler 通过 `struct sched_ext_ops` 提供 `select_cpu()`、`enqueue()`�
 <!-- gracker-diagram: ch18-03-04-scx-dsq -->
 ![DSQ 与可跳过 enqueue 的分支](../../assets/diagrams/ch18/ch18-03-04-scx-dsq.png)
 
-图：sched_ext 用 DSQ 组织待运行任务，CPU 优先消费本地队列。 这是一组允许路径；不是每个任务必经全部回调，自定义队列是否使用由 BPF 策略决定。
+图：sched_ext 用 DSQ 组织待运行任务，CPU 优先消费本地队列。 这是一组允许路径；每个任务实际经过哪些回调、用不用自定义队列，由 BPF 策略决定。
 
-BPF scheduler 退出、runnable task stall、内部错误或 `SysRq-S` 可终止该调度器，把原由 sched_ext 管理的任务退回 fair class；其他调度类不是先全部被接管再回退。`sched_ext_dump` 提供错误/主动 dump 的诊断，`SysRq-D` 仅触发 dump，不终止调度器。
+BPF scheduler 退出、runnable task stall、内部错误或 `SysRq-S` 可终止该调度器，原本由 sched_ext 管理的任务会退回 fair class；其他调度类谈不上先被全部接管再回退。`sched_ext_dump` 提供错误/主动 dump 的诊断，`SysRq-D` 只触发 dump，调度器照常运行。
 
 GKI 开启了 `CONFIG_SCHED_CLASS_EXT=y`，但文档写明：**BPF scheduler 加载并运行后，sched_ext 才会使用**。也就是说，看到配置项或 `kernel/sched/ext.c`，只说明框架编进去了；设备是否真被自定义调度器接管，用下面的命令确认，量产设备可能因权限或裁剪读不到这些节点。
 
@@ -176,14 +176,14 @@ adb shell 'for scx_node in state root/ops enable_seq; do
 done'
 ```
 
-`state` 表示当前启停状态，`root/ops` 是当前调度器名称，`enable_seq` 大于零只说明本次开机后加载过调度器，不证明它现在仍运行，也不证明目标线程已切入。目标任务可再核对 `/proc/<pid>/sched` 的 ext 状态。以上读取不是原子快照，动态切换时要结合加载序号和采集时刻复查；unavailable 只表示当前无法读到，不能直接推成框架未编入。
+`state` 表示当前启停状态，`root/ops` 是当前调度器名称。`enable_seq` 大于零，说明本次开机后加载过调度器；它现在是否仍在运行，要看 `state`，目标任务是否已切入，再核对 `/proc/<pid>/sched` 的 ext 状态。这几项是分次读出的，拼在一起时不算原子快照，动态切换过程中要结合加载序号和采集时刻复查。读到 unavailable，只说明当前读不到这个节点，框架是否编入要回到内核配置去确认。
 
 
 ### 存储栈三项核查
 
 存储这块我们分三层看：F2FS 是面向闪存设计的文件系统，dm-verity 在块设备层校验数据完整性，io_uring 是 Linux 异步 I/O 接口。三个子系统都在 6.18 tag 里；但某项上游补丁从「上游存在」到「r6 合入」，再到设备与应用真正走到那条路径，每一步都要单独核实。
 
-#### F2FS checkpoint merge：先确认挂载选项
+#### F2FS checkpoint merge 的启用条件
 
 `fsync()` 按文件与文件系统契约请求数据/必要元数据同步，checkpoint 则保存文件系统的可恢复一致状态；F2FS 的一次 fsync 不必触发完整 checkpoint。启用 checkpoint merge 后，符合条件的并发 CP_SYNC 请求可交给 checkpoint kthread 合并处理，减少重复工作并避免完全受调用进程所在 cgroup 的低 I/O/CPU 份额拖延；它不绕过存储写入、系统总资源约束或持久化错误。
 
@@ -192,14 +192,14 @@ r6 的 super.c 解析 `checkpoint_merge`/`nocheckpoint_merge`，默认选项设�
 <!-- gracker-diagram: ch18-03-06-f2fs-merge -->
 ![F2FS checkpoint merge 的条件与等待](../../assets/diagrams/ch18/ch18-03-06-f2fs-merge.png)
 
-图：只有满足合并条件的 CP_SYNC 请求才入 checkpoint 队列，并由线程完成后唤醒调用方。 一次 fsync 不必产生完整 checkpoint；合并线程不是提交即返回，也不免除存储持久化成本。
+图：只有满足合并条件的 CP_SYNC 请求才入 checkpoint 队列，并由线程完成后唤醒调用方。 一次 fsync 只在条件满足时才走到 checkpoint；调用方提交后要等合并线程完成才被唤醒，存储持久化的成本照付。
 
-先从 `/proc/mounts` 或 mountinfo 确认目标 data 路径实际使用的文件系统及挂载选项。SQLite WAL 的 commit 是否执行同步取决于 synchronous、事务与 VFS：FULL 通常每次提交同步 WAL，NORMAL 可将主要同步放在 checkpoint 等边界，不能把每次 WAL commit 都等同 fsync。SQLite checkpoint 与 F2FS filesystem checkpoint 也不是同一个动作。即使捕获 fsync，还须经过 `f2fs_do_sync_file()` 的条件判断才能谈文件系统 checkpoint merge。
+我们先从 `/proc/mounts` 或 mountinfo 确认目标 data 路径实际使用的文件系统及挂载选项。再往上一层，SQLite WAL 的 commit 是否执行同步取决于 synchronous、事务与 VFS：FULL 通常每次提交同步 WAL，NORMAL 可将主要同步放在 checkpoint 等边界，所以 WAL commit 和 fsync 是两个要分开数的量。SQLite checkpoint 与 F2FS filesystem checkpoint 也是两个动作。即使捕获到了 fsync，它还要经过 `f2fs_do_sync_file()` 的条件判断，才轮到文件系统决定做不做 checkpoint merge。
 
 <!-- gracker-diagram: ch18-03-07-wal -->
 ![SQLite WAL 与文件系统 checkpoint 分层](../../assets/diagrams/ch18/ch18-03-07-wal.png)
 
-图：SQLite FULL 与 NORMAL 的 WAL 同步策略不同，文件系统再判断是否需要自己的 checkpoint。 SQLite checkpoint 与 F2FS checkpoint 是两个动作；commit、VFS sync、fsync 和 merge 不可直接画成一条必经链。
+图：SQLite FULL 与 NORMAL 的 WAL 同步策略不同，文件系统再判断是否需要自己的 checkpoint。 SQLite checkpoint 与 F2FS checkpoint 是两个动作；commit、VFS sync、fsync 和 merge 之间每一层都有自己的条件，画成一条必经链会画错。
 
 #### io_uring 在应用层的可用性
 
@@ -208,7 +208,7 @@ r6 的 super.c 解析 `checkpoint_merge`/`nocheckpoint_merge`，默认选项设�
 AOSP 的 `external/liburing` 提供 native（原生） 静态库构建规则，这只说明平台把库准备好了；SQLite、Cronet、OkHttp 或 Java I/O 是否默认使用 io_uring，要另行确认。普通应用这条路上还排着 syscall 可用性、seccomp（系统调用过滤）、SELinux、NDK API 与设备内核配置这些关卡。没有调用栈或 syscall 级别的记录，我们就不把 io_uring 计入应用收益。
 
 
-#### dm-verity multi-buffer hashing：r6 未合入
+#### dm-verity multi-buffer hashing 的合入状态
 
 逐行核对 r6 的 `drivers/md/dm-verity-target.c`，当前实现是 `verity_hash()` 配合 `crypto_shash_finup()` 等单请求接口，该文件没有 `verity_hash_mb()`，也没有调用补丁路径使用的 `crypto_shash_finup_mb()`。
 
@@ -227,14 +227,14 @@ AOSP 的 `external/liburing` 提供 native（原生） 静态库构建规则，�
 
 ### AutoFDO Profile-Guided Optimization 的内核应用
 
-AutoFDO 用执行样本指导 Clang 的内联、分支权重与布局，成本与收益发生在所构建代码中。r6 gki_defconfig 设置 `CONFIG_AUTOFDO_CLANG=y`，BUILD.bazel 的 aarch64 kernel 目标将 `clang_autofdo_profile` 指向 tag 内的 kernel.afdo；README 又标明 profile 对应 Linux 6.18.21、SHA 与采集 build ID。配置、构建规则、profile 三者都要绑定；这些源码证据仍不能替代目标设备所运行 release artifact 的构建记录。
+AutoFDO 用执行样本指导 Clang 的内联、分支权重与布局，成本与收益发生在所构建代码中。我们在 r6 里能看到三样东西绑在一起：gki_defconfig 设置 `CONFIG_AUTOFDO_CLANG=y`，BUILD.bazel 的 aarch64 kernel 目标把 `clang_autofdo_profile` 指向 tag 内的 kernel.afdo，README 标明 profile 对应 Linux 6.18.21、SHA 与采集 build ID。源码里能查到的到此为止，目标设备上运行的 release artifact 是否照此构建，以它自己的构建记录为准。
 
 r6 README 中 Pixel 8 的 boot、cold launch 与 Binder 数据都标为初步结果，Binder 项还采用多轮最佳值，引用时守住这个范围，跨 SoC（System on Chip，系统级芯片） 或跨产品先不外推。设备侧要做的是把 release artifact、build config、kernel build ID 与 Profile 对齐，再做只改变 Profile 的 A/B。
 
 <!-- gracker-diagram: ch18-03-10-autofdo -->
 ![AutoFDO 的配置、profile、构建和产物绑定](../../assets/diagrams/ch18/ch18-03-10-autofdo.png)
 
-图：将配置、BUILD.bazel 的 profile 绑定、采集版本和实际内核产物对应，再做单因素 A/B。 README 标记 preliminary，Binder 采用多轮最佳值；源码内有 profile 仍不证明某设备 release 使用它。
+图：将配置、BUILD.bazel 的 profile 绑定、采集版本和实际内核产物对应，再做单因素 A/B。 README 标记 preliminary，Binder 采用多轮最佳值；源码内有 profile，某设备 release 用没用它还要看构建记录。
 
 Profile 的采集、ETM/ETE/TRBE 数据转换、`vmlinux` 构建接入、质量控制和完整 A/B 方法统一由 [18.4 AutoFDO 反馈导向优化与 Android 验证](04-autofdo-feedback-directed-optimization.md) 展开，本节只看它在 GKI 6.18 功能集合中的启用状态和核查范围。记账时也要分层：ART AOT、Baseline Profile、generational CMC 和 DeliQueue 属于用户态或 Framework，Kernel 6.18 的账上不该有它们。
 
@@ -242,16 +242,16 @@ Profile 的采集、ETM/ETE/TRBE 数据转换、`vmlinux` 构建接入、质量�
 
 MGLRU 即 Multi-Gen LRU，按多个代际管理「最近最少使用」页面的回收。r6 的 `gki_defconfig` 同时设置 `CONFIG_LRU_GEN=y` 与 `CONFIG_LRU_GEN_ENABLED=y`，GKI 默认配置已经选了它；具体设备仍可能经产品配置或运行时开关走出差异。
 
-#### generation 表示访问时间窗口
+#### generation 与访问时间窗口
 
-MGLRU 按 memcg（内存资源组）与 NUMA node 组织页面代际，aging 结合页表访问位等信号将近期访问页纳入较新 generation，reclaim 从较老代际挑选候选。文档里的 min_gen_nr～max_gen_nr histogram 是实验性 `/sys/kernel/debug/lru_gen` 工作集估计接口，反映不同访问时间窗口的匿名/文件页数量；它不等于稳定 sysfs 主开关，也不是 ART 对象代际或进程重要性队列。
+MGLRU 按 memcg（内存资源组）与 NUMA node 组织页面代际，aging 结合页表访问位等信号将近期访问页纳入较新 generation，reclaim 从较老代际挑选候选。文档里的 min_gen_nr～max_gen_nr histogram 是实验性 `/sys/kernel/debug/lru_gen` 工作集估计接口，反映不同访问时间窗口的匿名/文件页数量；稳定的主开关在 sysfs，和这个接口是分开的；它和 ART 的对象代际、进程重要性队列也各管各的。
 
-generation 表达 recency（最近访问窗口），不是每秒访问次数。refault 指回收后再次访问，swappiness 调整匿名页与文件页的回收倾向；访问渠道、swap 与工作负载仍影响结果。`min_ttl_ms` 保护近期工作集时，若内存无法容纳该集合还可能触发内核 OOM，不能把保护窗口理解成必然减少所有进程退出。
+generation 表达 recency（最近访问窗口），和每秒访问次数是两个概念。refault 指回收后再次访问，swappiness 调整匿名页与文件页的回收倾向；访问渠道、swap 与工作负载仍影响结果。`min_ttl_ms` 用来保护近期工作集，内存装不下这个集合时，它还可能触发内核 OOM，所以开了保护窗口之后进程退出会不会变少，要回到实际负载上看。
 
 <!-- gracker-diagram: ch18-03-11-mglru -->
 ![MGLRU 的页面代际与回收选择](../../assets/diagrams/ch18/ch18-03-11-mglru.png)
 
-图：MGLRU 按 memcg 与 NUMA node 管理近期访问窗口，aging 与 reclaim 共同改变页面回收。 generation 不是访问频率、ART 对象代际或进程优先级；min_ttl_ms 保护工作集时也可能触发内核 OOM。
+图：MGLRU 按 memcg 与 NUMA node 管理近期访问窗口，aging 与 reclaim 共同改变页面回收。 generation 表达的是访问时间窗口，与访问频率、ART 对象代际、进程优先级分属不同概念；min_ttl_ms 保护工作集时也可能触发内核 OOM。
 
 运行时 stable ABI（用户态可读取的稳定接口） 位于 `/sys/kernel/mm/lru_gen/`，读主开关用下面的命令；权限不足时，回到内核配置和厂商诊断产物核查。
 
@@ -340,11 +340,11 @@ lmkd 仍按 Android 的压力与进程优先级策略决策；MGLRU 在页面回
 
 ## ARM64 缓解机制、开销与验证
 
-内核基线定了，我们再看安全这一侧：ARM64 每项缓解是否生效、代价多大，要按 CPU 能力、内核配置和实际启用状态逐项测量，配置、硬件能力和运行时策略共同决定安全机制是否生效。关掉安全机制测出的数字，代表不了量产配置。
+内核基线定了，我们再看安全这一侧。ARM64 的每项缓解是否生效、代价多大，由配置、硬件能力和运行时策略三方面共同决定，测量也按这三项逐一做。测试时有一点先讲清楚：关掉安全机制测出来的数字只属于那台关了机制的设备，量产配置的性能要从开着机制的构建上测。
 
 > MTE 的应用实践见 [§4.9](../../part1-fundamentals/ch04-memory/09-android17-memory-tagging-extension-mte.md)，Rust 系统组件的范围见 [§18.7](07-rust-system-services-performance.md)。
 
-### 1. 先确认三个条件
+### 1. 机制生效的三个条件
 
 这一节先回答一个问题：看到源码里的配置项，怎么判断它在某台设备上真的生效。Kconfig 是 Linux 内核描述配置选项、依赖关系和默认值的系统，`default y` 的含义有限——依赖满足且没有其他配置覆盖时默认取 `y`，仅此而已。设备结论需要同时满足三个条件：
 
@@ -379,7 +379,7 @@ GKI 的基准配置 `gki_defconfig` 明确设置了 `CONFIG_RANDOMIZE_BASE=y`、
 
 KASLR（Kernel Address Space Layout Randomization）在启用并获得有效随机种子后，启动时改变内核及模块的基地址，让攻击者更难预先知道内核对象的位置；ARM64 上由 `CONFIG_RANDOMIZE_BASE` 控制。
 
-`arch/arm64/Kconfig` 规定 bootloader 可通过设备树 `/chosen/kaslr-seed` 传入随机 u64；经 UEFI stub 启动时可由 EFI_RNG_PROTOCOL 提供熵。r6 的 `arch/arm64/kernel/pi/kaslr_early.c` 读取并清除设备树种子，未取得有效种子时还可尝试 CPU RNDR，再计算内核镜像偏移。`kaslr.c` 检查并报告启用状态；模块区域的随机范围则看独立配置与分配路径，不能把两者都归为 kaslr.c 计算。
+随机种子从哪来？`arch/arm64/Kconfig` 规定 bootloader 可通过设备树 `/chosen/kaslr-seed` 传入随机 u64；经 UEFI stub 启动时可由 EFI_RNG_PROTOCOL 提供熵。r6 的 `arch/arm64/kernel/pi/kaslr_early.c` 读取并清除设备树种子，未取得有效种子时还可尝试 CPU RNDR，再计算内核镜像偏移。`kaslr.c` 负责检查并报告启用状态；模块区域的随机范围走独立的配置与分配路径，我们把它和 kaslr.c 分开看。
 
 `CONFIG_RELOCATABLE` 让 AArch64 内核保留运行时重定位所需的信息；重定位是按实际加载基址修正代码或数据中的地址引用，发生在启动阶段。这部分成本要在同一构建、同一设备上实测，从镜像体积推不出固定毫秒数；KASLR 也不会因为地址变化就给每次间接调用附加一项固定成本。
 
@@ -391,45 +391,45 @@ KASLR（Kernel Address Space Layout Randomization）在启用并获得有效随�
 <!-- gracker-diagram: ch18-03-16-kaslr -->
 ![KASLR 从早期种子到状态与模块范围](../../assets/diagrams/ch18/ch18-03-16-kaslr.png)
 
-图：内核镜像偏移由早期种子计算，后续状态检查和模块随机区域各有独立入口。 r6 关闭 full module region 不等于模块地址固定；kallsyms 全零也可能只是指针暴露受限。
+图：内核镜像偏移由早期种子计算，后续状态检查和模块随机区域各有独立入口。 r6 关闭 full module region 后模块地址并不因此固定；kallsyms 全零也可能只是指针暴露受限。
 
-量产设备常用 `kptr_restrict` 限制内核指针暴露，`/proc/kallsyms` 可能把地址显示为全零——看到全零就断言 KASLR 失效，会误判。工程构建可结合最终配置、启动日志和多次冷启动后的符号地址检查；量产结论以厂商构建产物与启动链配置为依据。
+量产设备常用 `kptr_restrict` 限制内核指针暴露，`/proc/kallsyms` 可能把地址显示为全零。我们看到全零时，先把它当作指针暴露受限的一种表现，KASLR 是否生效另找依据：工程构建结合最终配置、启动日志和多次冷启动后的符号地址检查；量产结论以厂商构建产物与启动链配置为依据。
 
-### 3. KPTI：是否执行页表切换由 CPU 判定
+### 3. KPTI：页表切换的启用判定
 
 KPTI（Kernel Page Table Isolation）用于隔离用户态与内核态页表。`CONFIG_UNMAP_KERNEL_AT_EL0` 的帮助文本描述了 ARM64 实现：CPU 在 EL0 运行时取消大部分内核映射；发生系统调用、中断或异常后，CPU 经 exception vector table（异常向量表） 找到入口，再由 trampoline page（仅保留入口所需映射的跳板页）恢复内核映射。
 
-Android 17 的内核仍把该选项设为 `default y`。运行时策略比 Kconfig 值更具体，6.18 的启动参数文档对 `kpti=` 的定义是：
+6.18 的 Kconfig 仍把该选项设为 `default y`。设备上实际生效的取值由运行时策略决定，6.18 的启动参数文档对 `kpti=` 的定义是：
 
 - 默认只在需要缓解的核心上启用；
 - `kpti=0` 强制关闭；
 - `kpti=1` 强制开启。
 
-默认策略按 CPU capability、MIDR 型号/修订、架构特性与勘误选择，不能仅按产品名或上市年份列一张必定启停表。异构 SoC 还涉及系统能力合并与内核策略，不能把文档中的“需要缓解的核心”机械理解成每个核心独立采用完全不同的页表方案。用实际配置、启动日志、漏洞状态与能力匹配共同确认。
+默认策略按 CPU capability、MIDR 型号/修订、架构特性与勘误来选；按产品名或上市年份排出来的启停表，我们只拿它当线索定位方向，结论以设备上的实际状态为准。异构 SoC 还涉及系统能力合并与内核策略，文档里“需要缓解的核心”这句话要放在这个合并过程里理解：页表方案落在合并后的系统能力与内核策略上，单看某一个核心会读偏。确认时把实际配置、启动日志、漏洞状态与能力匹配放在一起看。
 
-KPTI 的开销热点在用户态与内核态的往返路径上：系统调用、缺页异常和中断密集的负载优先测；纯用户态计算的数字，放到 Binder、网络或存储负载上会失真。TLB（Translation Lookaside Buffer） 缓存虚拟地址到物理地址的转换，ASID（Address Space Identifier） 用于区分不同地址空间的缓存项；页表切换对 TLB 的影响取决于 ASID、CPU 特性和内核实现，别按「每次都完整刷新 TLB」来推。
+KPTI 的开销热点在用户态与内核态的往返路径上，测的时候也就优先挑系统调用、缺页异常和中断密集的负载；纯用户态计算的数字，放到 Binder、网络或存储负载上会失真。TLB（Translation Lookaside Buffer） 缓存虚拟地址到物理地址的转换，ASID（Address Space Identifier） 用于区分不同地址空间的缓存项；页表切换对 TLB 的影响取决于 ASID、CPU 特性和内核实现，推 TLB 影响时按这三项来看，「每次都完整刷新 TLB」这种算法可以放下。
 
 <!-- gracker-diagram: ch18-03-17-kpti -->
 ![KPTI 在用户态与内核入口的映射切换](../../assets/diagrams/ch18/ch18-03-17-kpti.png)
 
-图：KPTI 生效时，用户态只保留入口所需内核映射，异常入口再恢复内核映射。 这是启用路径示意；CPU capability 和启动策略决定采用，ASID 与 TLB 行为不能简化为每次完整刷新。
+图：KPTI 生效时，用户态只保留入口所需内核映射，异常入口再恢复内核映射。 这是启用路径示意；CPU capability 和启动策略决定采用，ASID 与 TLB 的实际行为取决于具体实现。
 
 ### 4. ARM64 投机执行漏洞缓解
 
 #### 4.1 Spectre v1：局部代码修复
 
-Spectre v1 属于 bounds-check bypass（边界检查绕过）：CPU 可能在边界判断完成前推测执行后续访问。通用 `array_index_nospec()` 会调用架构提供的 mask 实现，6.18 ARM64 的 `array_index_mask_nospec()` 用比较结果生成全零或全一掩码，使越界索引失去可用值，并在返回前执行 `CSDB`，限制后续指令提前使用推测得到的数据。
+Spectre v1 属于 bounds-check bypass（边界检查绕过）：CPU 可能在边界判断完成前推测执行后续访问。我们先看通用的 `array_index_nospec()`：它会调用架构提供的 mask 实现，6.18 ARM64 的 `array_index_mask_nospec()` 用比较结果生成全零或全一掩码，使越界索引失去可用值，并在返回前执行 `CSDB`，限制后续指令提前使用推测得到的数据。
 
 <!-- gracker-diagram: ch18-03-18-spectre-v1 -->
 ![Spectre v1 在索引数据依赖处局部限制](../../assets/diagrams/ch18/ch18-03-18-spectre-v1.png)
 
-图：array_index_nospec 经架构掩码与 CSDB 限制越界推测索引的继续使用。 这是局部代码修复；SSBS 处理推测存储绕过，不能当作这条路径的通用替代。
+图：array_index_nospec 经架构掩码与 CSDB 限制越界推测索引的继续使用。 这是局部代码修复；SSBS 针对的是推测存储绕过，属于另一条路径。
 
 `SSBS`（Speculative Store Bypass Safe）管的是 Spectre v4 相关的推测存储绕过，与这条数组索引修复路径是两码事。局部修复分布在各子系统中，开销跟着命中这些路径的次数走；如果性能回退集中在一个驱动或系统调用，我们就去检查该路径生成的指令和采样结果，把整机差异笼统归到 Spectre v1，定位就停在这里了。
 
 #### 4.2 Spectre v2：CPU、固件和运行时代码选择
 
-ARM64 的主实现位于 `arch/arm64/kernel/proton-pack.c`：内核先识别 CPU 是否受影响，再选择架构提供的硬件行为、固件调用、CPU 专用回调或内核指令序列。ARM64 alternatives 是其中一项启动期代码选择机制，内核启动时按 CPU 能力改写预留的指令片段；它参与部分异常入口和 BHB 缓解路径，代表不了 Spectre v2 处理方式的全貌。
+我们从 `arch/arm64/kernel/proton-pack.c` 读起，ARM64 的主实现就在这里：内核先识别 CPU 是否受影响，再选择架构提供的硬件行为、固件调用、CPU 专用回调或内核指令序列。ARM64 alternatives 是其中一项启动期代码选择机制，内核启动时按 CPU 能力改写预留的指令片段；它参与部分异常入口和 BHB 缓解路径，代表不了 Spectre v2 处理方式的全貌。
 
 Retpoline 是 x86 中常见的返回跳板软件方案，套到 Android ARM64 的 Spectre v2 主路径上会张冠李戴；`CONFIG_ARM64_BTI_KERNEL` 也不承担「替换 Retpoline」的职责——BTI 检查计算分支能否到达目标位置，Spectre v2 缓解约束的是推测执行利用分支预测状态的方式。
 
@@ -455,7 +455,7 @@ done
 if test "$vuln_seen" = 0; then echo "vulnerability status unavailable" >&2; fi'
 ```
 
-`/proc/cmdline` 与漏洞节点是内核报告的状态证据，不是全量固件或启动链证明；支持 bootconfig 的设备还可能从 `/proc/bootconfig` 接收附加参数。缺少或无权读取某节点时保留 unavailable，并按实际构建和厂商实现补证。报告某漏洞为 mitigated 不表示其他控制流/内存安全机制也已启用。
+`/proc/cmdline` 与漏洞节点是内核自己报告的状态，固件和启动链的全貌还要另找依据；支持 bootconfig 的设备还可能从 `/proc/bootconfig` 接收附加参数。缺少或无权读取某节点时保留 unavailable，并按实际构建和厂商实现补证。某漏洞报告为 mitigated，说明的只是这一项；其他控制流/内存安全机制是否启用，要分别核对。
 
 ### 5. PAC、BTI、SCS 与 KCFI：四条控制流防线
 
@@ -474,12 +474,12 @@ PAC（Pointer Authentication Code）把密钥、指针值及上下文计算成�
 
 #### 5.3 Shadow Call Stack
 
-SCS 为返回地址维护独立 shadow stack，提供后向控制流保护。r6 GKI 不仅设 `CONFIG_SHADOW_CALL_STACK=y`，还设 `CONFIG_UNWIND_PATCH_PAC_INTO_SCS=y`：早期 map_kernel 根据内核配置和 CPU PAC/BTI 支持决定是否启用动态 SCS；满足相应 PAC 或 BTI 条件时不改写，否则可把 PACIASP/AUTIASP 改为影子栈 push/pop。不能把配置表中的 PAC、BTI、SCS 简单当作同一条返回路径上始终叠加的三份成本。该内核路径与用户态 GCS ABI 仍分开。
+SCS 为返回地址维护独立 shadow stack，提供后向控制流保护。r6 GKI 不仅设 `CONFIG_SHADOW_CALL_STACK=y`，还设 `CONFIG_UNWIND_PATCH_PAC_INTO_SCS=y`：早期 map_kernel 根据内核配置和 CPU PAC/BTI 支持决定是否启用动态 SCS；满足相应 PAC 或 BTI 条件时保留原指令，否则可把 PACIASP/AUTIASP 改为影子栈 push/pop。回到配置表，PAC、BTI、SCS 三项同时出现时，一条返回路径上到底叠了几份成本，我们按早期启动实际选中的方案来算。该内核路径与用户态 GCS ABI 仍分开。
 
 <!-- gracker-diagram: ch18-03-22-dynamic-scs -->
 ![r6 动态 SCS 按 PAC/BTI 能力选择](../../assets/diagrams/ch18/ch18-03-22-dynamic-scs.png)
 
-图：r6 早期启动按内核配置与 CPU PAC/BTI 支持，选择保留指令还是动态改写为 SCS。 不能把 PAC、BTI、SCS 配置项当作同一返回路径始终叠加三份成本；该路径不等于用户态 GCS。
+图：r6 早期启动按内核配置与 CPU PAC/BTI 支持，选择保留指令还是动态改写为 SCS。 返回路径上的成本按实际选中的方案算；该路径与用户态 GCS 是两套东西。
 
 #### 5.4 KCFI
 
@@ -503,12 +503,12 @@ ELF note 描述构建属性，反汇编仅抽查若干 BTI/PAC/认证返回形�
 
 ### 6. MTE 标签粒度与内存开销
 
-MTE 对每 16 字节 allocation granule 保存 4 位 allocation tag，指针携带 logical tag，访问时比较匹配关系。同步 fault 可给出故障地址与精确指令，异步 SIGSEGV 可汇报此前一次或多次错误且 si_addr 为 0，不能据异步崩溃现场反推唯一出错指令。asymmetric 模式读同步、写异步；最终模式还取决于请求集合、CPU 能力与每 CPU 的偏好。
+MTE 对每 16 字节 allocation granule 保存 4 位 allocation tag，指针携带 logical tag，访问时比较匹配关系。同步 fault 可给出故障地址与精确指令；异步 SIGSEGV 可汇报此前一次或多次错误且 si_addr 为 0，从异步崩溃现场往回找，能定位到的只是一次或多次访问，精确到某一条指令要靠同步 fault。asymmetric 模式读同步、写异步；最终模式还取决于请求集合、CPU 能力与每 CPU 的偏好。
 
 <!-- gracker-diagram: ch18-03-24-mte-tags -->
 ![MTE 的标签匹配与故障报告模式](../../assets/diagrams/ch18/ch18-03-24-mte-tags.png)
 
-图：MTE 比较指针 logical tag 与每 16 字节 granule 的 4 位 allocation tag，报告模式决定定位精度。 硬件、映射和线程模式共同生效；异步信号可合并此前错误，不能从崩溃现场推出唯一故障指令。
+图：MTE 比较指针 logical tag 与每 16 字节 granule 的 4 位 allocation tag，报告模式决定定位精度。 硬件、映射和线程模式共同生效；异步信号可合并此前错误，唯一故障指令要从同步 fault 拿。
 
 内核支持由 `CONFIG_ARM64_MTE` 控制，硬件与内核同时支持时通过 `HWCAP2_MTE` 告知用户空间。带标签的页只能来自使用 `PROT_MTE` 的匿名映射或 RAM-backed 文件映射，例如 tmpfs 或 `memfd`——RAM-backed 表示内容由内存页支撑，不是普通持久化文件。线程还要通过 `PR_SET_TAGGED_ADDR_CTRL` 设置 tagged-address ABI（允许地址高位携带标签的约定） 与 fault mode（标签错误的报告模式），前者允许地址高位携带标签，后者决定标签错误怎么报告。Android 应用通常由 `android:memtagMode`、runtime（运行时） 和 Scudo 分配器完成进程级原生堆配置，不要求业务代码逐个调用 `mmap()`。
 
@@ -520,23 +520,23 @@ MTE 对每 16 字节 allocation granule 保存 4 位 allocation tag，指针携�
 - 异步 fault 的发现延迟与崩溃归因；
 - 同一业务脚本下的 CPU time、帧时间和功耗。
 
-PSS 按页共享关系分摊驻留页，RSS 统计驻留集合；Swap/SwapPss 则分别反映换出页与其比例分摊口径，匿名页之外还需留意 tmpfs/shmem 等可交换页。这些指标口径不同，应同时查看；Scudo 是 Android 使用的强化型原生堆分配器，分配与释放策略也会影响 MTE 的观测结果。
+PSS 按页共享关系分摊驻留页，RSS 统计驻留集合；Swap/SwapPss 则分别反映换出页与其按比例分摊的量，匿名页之外还需留意 tmpfs/shmem 等可交换页。这几个指标的统计方式不同，要放在一起看；Scudo 是 Android 使用的强化型原生堆分配器，分配与释放策略也会影响 MTE 的观测结果。
 
 
 [§4.9](../../part1-fundamentals/ch04-memory/09-android17-memory-tagging-extension-mte.md) 讨论 MTE 的进程配置，[§20.11](../../part5-app/ch20-stability/11-mte-gwp-asan-native-memory-safety.md) 讨论崩溃检测与治理；本节只限定内核能力与性能测量的范围。
 
-### 7. GCS：Android 17 内核提供用户态 ABI
+### 7. GCS：内核提供的用户态返回地址栈 ABI
 
 GCS（Guarded Control Stack）为用户态线程维护一份受硬件保护的返回地址栈；`CONFIG_ARM64_GCS` 位于 ARMv9.4 架构特性菜单，6.18 Kconfig 将其设为 `default y`。这个配置让内核在硬件存在时提供 GCS 用户 ABI，Linux 内核函数并不会自动改用 GCS。
 
-AArch64 用户态用 AT_HWCAP 的 `HWCAP_GCS` 探测支持，再按线程通过 `PR_SET_SHADOW_STACK_STATUS` 启用。新线程继承创建者配置，exec 会关闭；应由运行库/加载器在合适的早期时点接入，普通函数里突然开启后通常无法沿未建立 GCS 记录的旧调用栈正常返回。GCS 控制保护错误可报 SIGSEGV/SEGV_CPERR，普通内存访问 fault 仍按相应内存异常处理；smaps 的 ss 标志只说明映射具有 shadow-stack 属性，不独立证明每个目标线程当前已开启检查。
+AArch64 用户态用 AT_HWCAP 的 `HWCAP_GCS` 探测支持，再按线程通过 `PR_SET_SHADOW_STACK_STATUS` 启用。新线程继承创建者配置，exec 会关闭；接入点应放在运行库/加载器的合适早期时点，因为旧调用栈上没有 GCS 记录，在普通函数里突然开启后，沿旧栈的返回通常就会出错。GCS 控制保护错误可报 SIGSEGV/SEGV_CPERR，普通内存访问 fault 仍按相应内存异常处理；smaps 的 ss 标志只说明映射具有 shadow-stack 属性，每个目标线程当前是否开启了检查，要另找线程侧的记录。
 
-所以这里拆成三件独立的事：`CONFIG_ARM64_GCS=y`、CPU 支持 GCS、Android runtime 或 native 程序启用 GCS。进程侧的记录拿不到时，GCS 开销先别计入应用，每次调用的固定周期数也给不出来。
+所以这里我们拆成三件独立的事：`CONFIG_ARM64_GCS=y`、CPU 支持 GCS、Android runtime 或 native 程序启用 GCS。进程侧的记录拿不到时，GCS 开销先别计入应用，每次调用的固定周期数也给不出来。
 
 <!-- gracker-diagram: ch18-03-26-gcs -->
 ![GCS 的用户态线程启用与返回检查](../../assets/diagrams/ch18/ch18-03-26-gcs.png)
 
-图：GCS 从 CPU 和内核 ABI 到线程启用，再建立受保护返回地址记录。 应在运行库或加载器的合适早期时点接入；新线程继承而 exec 关闭，smaps 的 ss 不能独立证明线程开启。
+图：GCS 从 CPU 和内核 ABI 到线程启用，再建立受保护返回地址记录。 接入点在运行库或加载器的合适早期时点；新线程继承而 exec 关闭；smaps 的 ss 只描述映射属性，线程是否开启要另找记录。
 
 ### 8. 设备核查方法
 
@@ -556,12 +556,12 @@ adb shell 'cat /proc/cmdline'
 adb shell 'grep -E "paca|pacg|bti|mte|gcs" /proc/cpuinfo'
 ```
 
-这些只读命令分别读取编译配置、启动命令行和内核公布的 CPU feature。压缩配置不可用时不能当作选项全关；`# CONFIG_… is not set` 与没有输出也要区分。用户态实际能力还应以目标架构进程的 ELF auxiliary vector 为准，PAC/BTI/MTE/GCS 的线程与映射状态需继续核实，不能从 cpuinfo 一步推出执行覆盖。
+这三组只读命令分别读取编译配置、启动命令行和内核公布的 CPU feature。读不到压缩配置时，选项状态按未知处理，离「全关」还差一步确认；`# CONFIG_… is not set` 与没有输出也要区分。cpuinfo 回答的是内核公布了哪些 feature；用户态实际能力以目标架构进程的 ELF auxiliary vector 为准，PAC/BTI/MTE/GCS 的线程与映射状态还要继续往下核实，走到「执行覆盖」这一步需要这几层都查过。
 
 
 #### 8.2 为工作负载建立归因
 
-归因按路径选指标。下表中的 PMU（Performance Monitoring Unit） 事件指 CPU 硬件计数器记录的周期、分支、缓存或 TLB 等事件，事件名称和可用范围由 SoC 决定。
+归因这一步我们按路径选指标。下表中的 PMU（Performance Monitoring Unit） 事件指 CPU 硬件计数器记录的周期、分支、缓存或 TLB 等事件，事件名称和可用范围由 SoC 决定。
 
 | 怀疑对象 | 适合的负载 | 需要记录 |
 |---|---|---|
@@ -610,7 +610,7 @@ AndroidX Security 发布说明显示，`androidx.security:security-state:1.1.0` 
 这组 API 适合回答设备当前补丁状态、是否存在可安装的安全更新，以及某个 CVE 是否已由厂商补充补丁记录（vendor supplemental patch records）覆盖；`areCvesPatched()` 会把这类补充记录纳入判断。它接替不了本节前面的 `.config`、启动参数、CPU capability、漏洞状态节点和负载测试：Security State 给出的是软件补丁合规性与可用更新状态，KPTI、BTI、MTE、GCS 等机制在当前内核路径或进程里的启用细节和运行成本，都在它的回答范围之外。
 
 
-### 9. 应用与系统性能优化边界
+### 9. 应用与系统侧可控的优化路径
 
 内核缓解策略通常轮不到应用开发者改，拿关闭安全机制换分数更不可取；性能工作从可控路径入手：
 
@@ -657,7 +657,7 @@ Android NDK 的 Native APIs 文档没有把 `io_uring` 列为 Android 原生 API
 
 ## 小结
 
-GKI 6.18 的调度、存储、页面回收和构建优化，要分别确认配置与运行状态，源码中存在某个机制，离设备采用它还隔着验证；ARM64 安全特性又受最终 `.config`、CPU/固件能力、启动参数和进程启用方式共同约束。性能对照必须保持这些条件一致，以目标工作负载的调度、I/O、PMU、内存与安全状态判断成本；关闭缓解的工程镜像替代不了量产结论。
+GKI 6.18 的调度、存储、页面回收和构建优化，我们要分别确认配置与运行状态：源码中存在某个机制，离设备采用它还隔着一步验证。ARM64 安全特性又受最终 `.config`、CPU/固件能力、启动参数和进程启用方式共同约束。做性能对照时把这些条件保持一致，再以目标工作负载的调度、I/O、PMU、内存与安全状态判断成本；关闭缓解的工程镜像上得到的数字属于那次实验，量产结论要从量产配置的构建上取。
 
 ## 参考资料
 
