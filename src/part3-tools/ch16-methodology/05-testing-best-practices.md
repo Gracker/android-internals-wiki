@@ -134,7 +134,7 @@ Macrobenchmark 的目标应用要尽量接近 release：`debuggable=false`；启
 <!-- gracker-diagram: ch16-05-03-reset-data-boundary -->
 ![编译重置何时会清掉应用数据](../../assets/diagrams/ch16/ch16-05-03-reset-data-boundary.png)
 
-图：先按固定库和平台版本确认编译重置路径，再重新准备测量需要的数据与缓存。 1.4.1在API24～33非root会卸载重装；None不是禁用JIT，也不是只改编译且保留数据的保证。
+图：先按固定库和平台版本确认编译重置路径，再重新准备测量需要的数据与缓存。 1.4.1在API24～33非root会卸载重装；None同样走平台重置路径、数据可能随之清掉，运行中仍允许JIT。
 
 ### 温度状态门控
 
@@ -201,20 +201,22 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 ### 专用设备与全局设置
 
-用一揽子脚本关闭定位、同步、动画和所有后台应用，问题在于这些设置可能改变待测路径，也容易污染后续测试。更稳妥的隔离方式包括：
+用一揽子脚本关闭定位、同步、动画和所有后台应用，问题在于这些设置可能改变待测路径，也容易污染后续测试，所以我们改用下面这些更稳妥的隔离方式：
 
 - 使用无个人账号、无消息推送的专用用户或专用设备；
 - 固定安装清单和系统更新窗口；
 - 按目标启动/交互模式准备状态；冷启动可由库终止进程，WARM/HOT 要避免在每轮正式启动前额外 `force-stop`，它会破坏要保留的进程或 Activity；
 - 串行运行性能任务，禁止同设备并行测试；
-- 记录 `top`、I/O、thermal 和异常系统任务作为数据质量证据；
+- 记录 `top`、I/O、thermal 和异常系统任务作为数据质量的依据；
 - 所有变更都有 tear-down（测试后的恢复动作），设备重启后重新验收状态。
 
 `adb shell am kill-all` 只处理符合条件的后台进程，系统服务、前台服务或维护工作不在其中，仍可能在设备上运行。隔离有没有生效，要靠明确的设备协议和实际的 Trace/任务记录来验证。
 
 ### AndroidX SideEffectRunListener
 
-当前 Macrobenchmark 参数文档提供可选的 `SideEffectRunListener`。固定 1.4.1 的 listener 委托 `DisablePackages` 和 `DisableDexOpt`：前者按预置名单 force-stop/disable-user，正常结束时对名单执行 enable；后者禁用后台 dexopt，结束时再 enable。它做的恢复止于名单内的包和后台 dexopt 开关，覆盖范围有限；默认名单里还有 Play services、输入法这些可能被目标路径依赖的包，使用前要核对场景。测试进程被杀或准备阶段失败时，结束回调可能来不及执行；所以 CI 要保留外层恢复与设备复验。
+当前 Macrobenchmark 参数文档提供可选的 `SideEffectRunListener`。固定 1.4.1 的 listener 委托 `DisablePackages` 和 `DisableDexOpt`：前者按预置名单 force-stop/disable-user，正常结束时对名单执行 enable；后者禁用后台 dexopt，结束时再 enable。它做的恢复止于名单内的包和后台 dexopt 开关，覆盖范围有限。
+
+默认名单里还有 Play services、输入法这些可能被目标路径依赖的包，所以我们使用前先核对场景。测试进程被杀或准备阶段失败时，结束回调可能来不及执行，CI 要保留外层恢复与设备复验。
 
 CI 里通过 instrumentation（插桩测试运行） argument（插桩测试参数）启用：
 
@@ -274,7 +276,7 @@ Microbenchmark 用 `AndroidBenchmarkRunner`，这个 runner（插桩测试运行
 <!-- gracker-diagram: ch16-05-08-sampling-hierarchy -->
 ![独立运行、迭代与帧不是同一层](../../assets/diagrams/ch16/ch16-05-08-sampling-hierarchy.png)
 
-图：先区分独立CI运行、单次运行中的迭代和迭代内样本，再设计检出目标与不确定性评估。 十次启动P90不代表线上用户P90；相邻帧不能一律当成独立实验重复。
+图：先区分独立CI运行、单次运行中的迭代和迭代内样本，再设计检出目标与不确定性评估。 十次启动的P90只描述这十次启动；相邻帧属于同一轮内的样本，独立重复按轮计。
 
 ### Macrobenchmark 两类指标的聚合方式
 
@@ -388,7 +390,7 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 
 ## 排除规则与异常值
 
-排除/失败分类必须在运行前定义。我们先把三类情况分开：实验装置失效、被测目标失败、有效慢样本；应用崩溃、错误页或动作未完成属于目标失败，把它们按“环境无效”删掉再判通过，失败就被记成了环境问题。可预定义的无效条件或失败类别包括：
+样本里出现慢值、崩溃或错误页时，该剔除还是该判失败，要在运行前就定好规则。我们先分开三类情况：实验装置失效、被测目标失败、有效慢样本。应用崩溃、错误页或动作未完成属于目标失败；把它们按“环境无效”删掉再判通过，失败就被记成了环境问题。可预定义的无效条件或失败类别包括：
 
 - 热状态门控失败；
 - 目标页面断言失败；
@@ -396,12 +398,12 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 - trace 缺失、metric 无样本或脚本未完成目标动作；
 - 已识别的设备池故障。
 
-看到慢值后再以“可能遇到 GC”删掉，会系统性美化结果。有效慢样本应保留并用 trace 调查；每次排除或失败都保存原因、原始记录与前后样本量，样本不足或选择性缺失时标为证据不足——幸存样本只代表幸存的轮次，总体是否通过要等补齐的证据。
+看到慢值后再以“可能遇到 GC”删掉，等于系统性美化结果，所以有效慢样本要保留并用 trace 调查。每次排除或失败，我们都保存原因、原始记录与前后样本量；样本不足或选择性缺失时先不下结论——幸存样本只代表幸存的轮次，总体是否通过要等补齐样本再判。
 
 <!-- gracker-diagram: ch16-05-15-invalid-failed-slow-samples -->
 ![无效环境、目标失败与有效慢样本](../../assets/diagrams/ch16/ch16-05-15-invalid-failed-slow-samples.png)
 
-图：先按预定义规则区分环境无效、目标失败和有效慢值，再决定统计、阻断与补证。 不能把崩溃或错误页删掉后宣称通过；缺失不填零，排除数量和原始记录都需保留。
+图：先按预定义规则区分环境无效、目标失败和有效慢值，再决定统计、阻断与补证。 崩溃或错误页记为目标失败，判通过时要把它们算在内；缺失不填零，排除数量和原始记录都需保留。
 
 ## 性能基线与回归检测
 
@@ -409,7 +411,7 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 
 ### 基线是一份版本化合同
 
-基线至少绑定：
+一份能用来比较的基线，至少要绑定下面这些内容：
 
 - 目标 Git SHA（提交标识）、APK 与 AAB（Android App Bundle） 摘要和构建工具版本；
 - Benchmark、AGP（Android Gradle Plugin）、Kotlin、R8 与 ProfileInstaller 版本；
@@ -418,13 +420,13 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 - 环境状态与排除规则；
 - 原始 JSON、trace 和统计脚本版本。
 
-只存一个 median 数字，应用、设备、Benchmark 升级和统计脚本的变化就都挤在一个数里，分不出彼此。
+如果我们只存一个 median 数字，应用、设备、Benchmark 升级和统计脚本的变化就都挤在一个数里，分不出彼此。
 
 ### 同机配对与交错运行
 
-候选版本和基线版本放在同一台设备上跑，能减少设备间的差异。温度或后台活动随时间漂移时，我们按 A/B/B/A（基线、候选、候选、基线）或随机顺序交错运行，免得先跑完全部基线再跑全部候选，把时间偏差引进来。
+候选版本和基线版本放在同一台设备上跑，先减少设备间的差异。温度或后台活动还会随时间漂移，所以我们按 A/B/B/A（基线、候选、候选、基线）或随机顺序交错运行，免得先跑完全部基线再跑全部候选，把时间偏差引进来。
 
-配对比较要保留每个 block（成组执行批次）的顺序、环境状态和两侧结果；多台设备各自算变化，再按设备层次汇总，不同机型的原始毫秒留在各自的设备层里。
+配对比较时，我们保留每个 block（成组执行批次）的顺序、环境状态和两侧结果；多台设备各自算变化，再按设备层次汇总，不同机型的原始毫秒留在各自的设备层里。
 
 <!-- gracker-diagram: ch16-05-16-paired-versioned-baseline -->
 ![版本化基线与同机交错对照](../../assets/diagrams/ch16/ch16-05-16-paired-versioned-baseline.png)
@@ -433,7 +435,7 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 
 ### 阈值来自 SLO 与噪声下限
 
-“P50 回归 10%、P90 回归 20%”这样的比例，要按 workload 分别标定，跨 workload 直接套用会失真。先检查数据质量与目标完成，再分别设置两个可独立阻断的条件：绝对 SLO 违约，以及相对基线达到预定义工程幅度且超出噪声的劣化。两个条件各自独立：相对劣化达到工程幅度就该处理，等 SLO 被突破再处理就晚了；基线本身同样差时，绝对违约也不能因此自动放行。
+“P50 回归 10%、P90 回归 20%”这样的比例，要按 workload 分别标定，跨 workload 直接套用会失真。定阈值时，我们先检查数据质量与目标完成，再分别设置两个可独立阻断的条件：绝对 SLO 违约，以及相对基线达到预定义工程幅度且超出噪声的劣化。两个条件各管各的：相对劣化达到工程幅度就该处理，等 SLO 被突破再处理就晚了；基线本身同样差时，绝对违约同样按违约处理。
 
 1. 数据质量、覆盖与成功条件先通过；无效/失败即便数字好看，也按无效/失败记录。
 2. 按预定规则检查绝对 SLO；违约可独立阻断。
@@ -441,16 +443,16 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 4. 用预定的区间或重复 job 评估不确定性，并达到预定工程意义；多个指标的判定与错误率控制也应事先定义。
 5. 输出通过、阻断或证据不足；数据不足时回归与否仍属未知，留待补样判定。
 
-样本量不足时标成 inconclusive（证据不足）。若要自动增加独立运行，需预先固定追加批次、最大样本数、停止规则与最终判定；反复查看结果、一直加到显著会改变错误率。p-value 回答的是“零假设及模型成立时，出现相应极端数据的概率”，与“没有回归的概率”是两个问题；效应量和区间仍要报告，统计显著之后还要过一道工程意义的判断，才决定是否阻断。
+样本量不足时标成 inconclusive（证据不足）。若要自动增加独立运行，追加批次、最大样本数、停止规则与最终判定都要预先固定，因为反复查看结果、一直加到显著会改变错误率。读 p-value 时我们留意，它回答的是“零假设及模型成立时，出现相应极端数据的概率”，与“没有回归的概率”是两个问题；效应量和区间仍要报告，统计显著之后还要过一道工程意义的判断，才决定是否阻断。
 
 <!-- gracker-diagram: ch16-05-17-absolute-relative-gates -->
 ![SLO违约与相对回归独立判定](../../assets/diagrams/ch16/ch16-05-17-absolute-relative-gates.png)
 
-图：质量检查后分别评估绝对SLO和相对回归，再按预定义规则形成通过、阻断或证据不足。 相对劣化不必先突破SLO；基线已违约也不能自动放行，反复加样到显著会改变错误率。
+图：质量检查后分别评估绝对SLO和相对回归，再按预定义规则形成通过、阻断或证据不足。 相对劣化不必先突破SLO；基线已违约时，绝对条件照样判违约，反复加样到显著会改变错误率。
 
 ### 趋势与单次闸门并用
 
-PR 闸门拦截明确的回归，长期趋势负责发现一次次小幅累积。趋势面板应展示：
+PR 闸门拦截明确的回归，长期趋势负责发现一次次小幅累积，两者要并用。趋势面板里我们展示：
 
 - 每台参考设备的原始 run 与 median；
 - 控制限（历史波动边界）或历史噪声带；
@@ -485,7 +487,7 @@ PR 闸门拦截明确的回归，长期趋势负责发现一次次小幅累积�
 
 ### 相关性与根因的区分
 
-“候选版本更慢”是测量结果，“某次慢样本同时出现了 GC”只是相关现象。要写成已验证原因，中间还差 trace、源码改动、对照实验或回滚验证这一步。
+“候选版本更慢”是测量结果，“某次慢样本同时出现了 GC”只是相关现象；要把它写成已验证原因，中间还差 trace、源码改动、对照实验或回滚验证这一步。
 
 根因段落应区分：
 
@@ -494,12 +496,12 @@ PR 闸门拦截明确的回归，长期趋势负责发现一次次小幅累积�
 - hypothesis（假设）：尚需实验验证的解释；
 - decision（决策）：下一项实验或修复。
 
-截图只作辅助；报告还要保存可查询的 trace、时间范围、process/thread 和 SQL/metric 定义，让另一位工程师能复核。
+截图只作辅助；报告里我们还要保存可查询的 trace、时间范围、process/thread 和 SQL/metric 定义，让另一位工程师能复核。
 
 
 ## Macrobenchmark 在 CI 中的集成
 
-把 Macrobenchmark 放进 CI，runner 选择、产物归档和错误策略是三件主要的事。
+把 Macrobenchmark 放进 CI，我们主要处理三件事：runner 选择、产物归档和错误策略。
 
 ### runner 与构建产物
 
@@ -514,9 +516,9 @@ CI 至少归档：
 - 设备与环境 manifest（清单）；
 - 统计与报告程序版本。
 
-Gradle 会把额外测试输出复制到 `build/outputs/connected_android_test_additional_output/...`。目录层次随 module、构建变体和工具版本变化，CI 应从任务输出或 artifact glob（产物路径通配模式）定位当前目录。
+Gradle 会把额外测试输出复制到 `build/outputs/connected_android_test_additional_output/...`。目录层次随 module、构建变体和工具版本变化，我们从任务输出或 artifact glob（产物路径通配模式）定位当前目录。
 
-### 真机负责数值，模拟器负责流程
+### 真机与模拟器的分工
 
 | 环境 | 适用任务 |
 |---|---|
@@ -528,7 +530,7 @@ Gradle 会把额外测试输出复制到 `build/outputs/connected_android_test_a
 
 ### suppressErrors 的使用限制
 
-Macrobenchmark instrumentation arguments 支持 `androidx.benchmark.suppressErrors`，可压掉的包括 `DEBUGGABLE`、`LOW-BATTERY`、`EMULATOR`、`NOT-PROFILEABLE` 和 `METHOD-TRACING-ENABLED`。这些条件每一个都影响结果可信度，正式闸门该做的是修复环境，而不是把错误降级成 warning。
+Macrobenchmark instrumentation arguments 支持 `androidx.benchmark.suppressErrors`，可压掉的包括 `DEBUGGABLE`、`LOW-BATTERY`、`EMULATOR`、`NOT-PROFILEABLE` 和 `METHOD-TRACING-ENABLED`。这些条件每一个都影响结果可信度；正式闸门里我们选择修复环境，把错误降级成 warning 只是绕过检查。
 
 CI 还要限制同一设备上的并发，定期运行固定的 calibration workload（用于监测设备漂移的校准负载） 监测设备漂移，并在设备更换、电池老化、系统更新或 Benchmark 升级后重建噪声模型。
 
@@ -548,7 +550,7 @@ CI 自己计算 P90 或置信区间时，插值方法和 bootstrap（有放回�
 <!-- gracker-diagram: ch16-05-19-ci-artifact-pipeline -->
 ![CI将流程检查和数值门禁分开](../../assets/diagrams/ch16/ch16-05-19-ci-artifact-pipeline.png)
 
-图：流程smoke、真机数值测试、产物校验和分层判定使用明确的版本与数据协议。 dry run和模拟器结果不入性能基线；suppressErrors不能替代修复环境，缺失/失败不补零。
+图：流程smoke、真机数值测试、产物校验和分层判定使用明确的版本与数据协议。 dry run和模拟器结果留给流程检查、不入性能基线；suppressErrors只压掉报错，环境修复仍要单独做；缺失/失败不补零。
 
 ## 扩展：Firebase Performance Monitoring 的边界
 
@@ -561,16 +563,16 @@ Firebase Performance Monitoring（FPM）提供线上启动、网络和 custom co
 - trace name 最长 100 个字符，无首尾空白，且不以下划线开头；
 - metric name 最长 100 个字符，无首尾空白，且不以下划线开头；
 - 每条 custom code trace 最多 32 个 metrics，包含默认 Duration；
-- attribute name 最长 32 个字符，只允许 `A-Z`、`a-z`、`_`，不含空格或首尾空白，也不能以下划线开头；
+- attribute name 最长 32 个字符，只允许 `A-Z`、`a-z`、`_`，不含空格或首尾空白，首字符要避开下划线；
 - 每条 trace 最多 5 个 custom attributes；
 - attribute 不得包含可识别个人的信息；
 - 高频创建 trace 会增加资源开销，应避免逐帧创建。
 
-FPM 的服务端采样和聚合由服务端决定，客户端拿到的只是它的结果，达不到 benchmark 实验协议那种精确控制。它能按版本、设备、国家等维度做分析，也提供 session（一次应用使用会话）时间线；读数时留意，session 数据和 Perfetto system trace 记录的对象不同，前者是应用会话，后者是系统时间线。
+FPM 的服务端采样和聚合由服务端决定，客户端拿到的只是它的结果，精确控制达不到 benchmark 实验协议那个程度。它能按版本、设备、国家等维度做分析，也提供 session（一次应用使用会话）时间线；读数时我们留意，session 数据和 Perfetto system trace 记录的对象不同，前者是应用会话，后者是系统时间线。
 
 ### 延迟与报警
 
-截至本轮核对，FPM 文档将兼容 SDK 的处理称为 near real-time（近实时），通常采集后几分钟可显示；Android 实时兼容最低版本由文档列为 19.0.10（对应 BoM 26.1.0）。这里的“近实时”只描述通常的展示延迟，别当成上传或告警时限承诺：首次检测、离线/批量上传和服务故障都可能带来延迟，旧非兼容 SDK 的显示还可能约延迟 36 小时。发布监控应同时报告数据新鲜度、覆盖与 SDK 组成。
+截至本轮核对，FPM 文档将兼容 SDK 的处理称为 near real-time（近实时），通常采集后几分钟可显示；Android 实时兼容最低版本由文档列为 19.0.10（对应 BoM 26.1.0）。这里的“近实时”只描述通常的展示延迟，上传或告警时限要另看：首次检测、离线/批量上传和服务故障都可能带来延迟，旧非兼容 SDK 的显示还可能约延迟 36 小时。发布监控时我们同时报告数据新鲜度、覆盖与 SDK 组成。
 
 
 ### 与其他数据源的分工
@@ -583,7 +585,7 @@ FPM 的服务端采样和聚合由服务端决定，客户端拿到的只是它�
 | 自建遥测 | 自定义业务终点、采样与低延迟诊断 |
 | Perfetto / ProfilingManager | 按权限、配置、API支持与预算获得单次系统/进程现场；不保证每个异常都有artifact |
 
-实验室与线上数据对不上时，先比较设备分布、入口、缓存、编译和指标定义——两个系统可能都是对的，只是观测对象不同。
+实验室与线上数据对不上时，我们先比较设备分布、入口、缓存、编译和指标定义——两个系统可能都是对的，只是观测对象不同。
 
 ## 在 Perfetto 中复核 benchmark
 
@@ -595,11 +597,11 @@ Macrobenchmark 为每个 measured iteration 生成独立 Perfetto trace，我们
 - I/O 与 ART：`dex2oat`（ART 的 DEX 编译工具）、JIT、GC、文件系统和 Binder（Android 跨进程调用机制）；
 - 测试动作：目标控件是否出现、滚动区间是否一致。
 
-TTID 与 TTFD 分别保留来源和缺失。`StartupTimingMetric.timeToFullDisplayMs` 依赖 `reportFullyDrawn()`，测量止于该声明所在或之后首个匹配帧的完成边界；调用瞬间只是声明发出的时刻。固定 1.4.1 源码注释提示 API 29 之前可能无结果，实际还取决于所需 slice 是否存在并能匹配——“API 29 及以下一律不支持”这样的概括过宽，缺失样本照实记为缺失，补零会把缺失混进测量值。Fully-drawn 声明之后业务是否都可交互，要另设区间与断言确认。
+TTID 与 TTFD 我们分别保留来源和缺失。`StartupTimingMetric.timeToFullDisplayMs` 依赖 `reportFullyDrawn()`，测量止于该声明所在或之后首个匹配帧的完成边界，调用瞬间只是声明发出的时刻。固定 1.4.1 源码注释提示 API 29 之前可能无结果，实际还取决于所需 slice 是否存在并能匹配，所以“API 29 及以下一律不支持”这样的概括过宽；缺失样本照实记为缺失，补零会把缺失混进测量值。Fully-drawn 声明之后业务是否都可交互，要另设区间与断言确认。
 
-API 31+ 可将 `frameOverrunMs` 与目标 Layer 的 FrameTimeline 作为帧时序证据，再沿相关线程、GPU、fence 与显示路径验证原因；库的匹配过滤、Surface覆盖和缺失仍要记录。动态刷新与预测 deadline 都在变，`DrawFrame > 16 ms` 这样的统一阈值在它们面前站不住；根因要多条证据合起来看，单条 `DrawFrame` slice 或一个 jank 分类都只是线索。
+API 31+ 可将 `frameOverrunMs` 与目标 Layer 的 FrameTimeline 作为帧时序的依据，再沿相关线程、GPU、fence 与显示路径验证原因；库的匹配过滤、Surface覆盖和缺失仍要记录。动态刷新与预测 deadline 都在变，`DrawFrame > 16 ms` 这样的统一阈值在它们面前站不住，所以根因要多条依据合起来看，单条 `DrawFrame` slice 或一个 jank 分类都只是线索。
 
-trace 和结果对不上时，按顺序检查 metric 语义、测量范围、应用断言、编译/启动模式和环境。后台 I/O 只是可能原因之一，把它写进结论之前，先在 trace 里找到依据。
+trace 和结果对不上时，我们按顺序检查 metric 语义、测量范围、应用断言、编译/启动模式和环境。后台 I/O 只是可能原因之一，把它写进结论之前，先在 trace 里找到依据。
 
 
 ## 常见误区
