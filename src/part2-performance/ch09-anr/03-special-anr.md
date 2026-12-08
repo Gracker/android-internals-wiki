@@ -85,7 +85,7 @@ last_rework_at: '2026-08-16T17:35:57+08:00'
 
 # 特殊与跨边界 ANR
 
-[§9.1 ANR 类型与触发条件](01-anr-mechanism-types-triggers.md) 和 [§9.2 ANR 分析方法](02-anr-kernel-trace-diagnosis.md) 说明了 detector（负责启动计时并判定超时的系统检测器）、时间点和证据等级，下面沿用这些定义，把它们用到几类容易被误判的场景上。
+[§9.1 ANR 类型与触发条件](01-anr-mechanism-types-triggers.md) 和 [§9.2 ANR 分析方法](02-anr-kernel-trace-diagnosis.md) 说明了 detector（负责启动计时并判定超时的系统检测器）、时间点和依据等级；这一篇我们沿用这些定义，把它们用到几类容易被误判的场景上。
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。设备可能使用其他内核分支或带厂商改动，以目标设备源码、DeviceConfig 与 trace 为准。
 
@@ -102,12 +102,12 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 - GC、reclaim（内存页回收）、page fault（缺页异常）和低频 CPU 同时消耗主线程的时间预算；
 - SQLite 调用卡在连接池、事务、checkpoint（WAL 检查点回写）或文件系统中的某一层。
 
-调查别停在“系统问题”还是“应用问题”这样的定性上。每个结论都应写清 detector、等待者、资源拥有者、时间区间和可实施的修复点——定性是这些信息齐了之后的结果。
+调查别停在“系统问题”还是“应用问题”这样的定性上。我们写每个结论时，都先写清 detector、等待者、资源拥有者、时间区间和可实施的修复点——定性是这些信息齐了之后的结果。
 
 
 ## CPU 饥饿、I/O 等待与 freezer
 
-这一节处理三种容易混淆的状态：CPU 饥饿、不可中断等待、freezer 冻结。不可中断等待可能涉及 I/O、回收、驱动或内核锁；三者的证据与判定条件需要分别核对。
+这一节处理三种容易混淆的状态：CPU 饥饿、不可中断等待、freezer 冻结。不可中断等待可能涉及 I/O、回收、驱动或内核锁；三者要用不同的信号来判定，我们分别核对。
 
 ### 判断 CPU 饥饿，先看主线程是否长期 Runnable
 
@@ -130,7 +130,7 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 
 ### 判断 `D` 状态需要等待位置与同期事件
 
-6.18 内核中的 `TASK_UNINTERRUPTIBLE` 会在常见工具里显示为 `D`。它表示不可中断等待，文件系统、驱动、内核锁或内存回收等路径都可能涉及这种状态；具体原因要查等待位置、内核栈和同期事件。普通 futex 等待通常使用 `TASK_INTERRUPTIBLE | TASK_FREEZABLE`，应按 `S` 分析；freezer 另有独立的 `TASK_FROZEN`，把二者直接列成 `D` 的同义原因就归错类了。参见 [futex 等待实现](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/futex/waitwake.c) 与 [任务状态](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/linux/sched.h)。
+在常见工具里显示为 `D` 的，是 6.18 内核中的 `TASK_UNINTERRUPTIBLE`，也就是不可中断等待。文件系统、驱动、内核锁或内存回收等路径都可能让线程进入这种状态，所以看到 `D` 先查等待位置、内核栈和同期事件，再判断具体原因。有两种状态容易和它混在一起：普通 futex 等待通常使用 `TASK_INTERRUPTIBLE | TASK_FREEZABLE`，应按 `S` 分析；freezer 另有独立的 `TASK_FROZEN`。把这两者直接列成 `D` 的同义原因，就归错类了。参见 [futex 等待实现](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/futex/waitwake.c) 与 [任务状态](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/linux/sched.h)。
 
 
 要把 `D` 归到 I/O，我们至少要凑齐一组相互支持的信号：
@@ -139,7 +139,7 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 - 同一时间段存在 block I/O（块设备读写）、`fsync()`、major fault（需要从存储载入页面的缺页）或 I/O PSI 增量；PSI（Pressure Stall Information）记录资源压力导致任务等待的时间；
 - 请求提交、设备服务和线程唤醒在时间线上能够对齐。
 
-`loadavg`（系统平均负载）把 Runnable 与不可中断等待任务都计入。所以 8 核设备的 Load 为 16，不能直接换算成“CPU 使用 200%”；Load 与 CPU 时间占比是不同的量。要区分可运行任务和不可中断等待，并判断后者是否涉及 I/O，还得看各线程的状态与等待路径。
+`loadavg`（系统平均负载）把 Runnable 与不可中断等待任务都计入。所以 8 核设备的 Load 为 16，只说明可运行加不可中断等待的任务加起来多，换算不出“CPU 使用 200%”；Load 与 CPU 时间占比是两个不同的量。要区分可运行任务和不可中断等待，并判断后者是否涉及 I/O，还得看各线程的状态与等待路径。
 
 
 ### freezer 要用冻结状态确认
@@ -151,7 +151,7 @@ Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 - `BroadcastQueueImpl` 发现目标是 warm process（已经存在、无需冷启动的进程）时，会在投递前请求临时解冻；
 - 进程进入 running broadcast queue（正在执行的广播队列）时，系统通过 process state controller 更新接收状态，旧开关路径也会显式解冻；
 - `BroadcastAnrTimer` 使用 `AnrTimer.Args().extend(true)`，允许根据软超时窗口内测得的 CPU delay 延长等待；
-- 当前核对版本没有为这个 timer 配置 `freeze(true)`，因此不能套用其他计时器的冻结规则。
+- 当前核对版本没有为这个 timer 配置 `freeze(true)`，其他计时器的冻结规则在它身上用不上。
 
 这些规则只约束 Broadcast；Input、execute-service、Provider 和应用自建 Binder 协议各有自己的冻结与进程状态路径。写报告时，我们应同时给出目标 PID 的冻结区间、unfreeze reason、receiver（广播接收器）调度时间和 ANR timer 起点。
 
@@ -160,7 +160,7 @@ Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 
 ### 按进程组织的广播队列
 
-广播这一侧的组织方式，从 `BroadcastQueueImpl` 看起：它为每个目标进程维护一个 `BroadcastProcessQueue`，再按优先级、可运行时间和全局并行度选择要执行的队列。
+排查 Broadcast ANR 时，我们要把两件事分开：广播为什么这么晚才派到，以及 receiver 为什么没在期限内完成。先看队列是怎么组织的：`BroadcastQueueImpl` 为每个目标进程维护一个 `BroadcastProcessQueue`，再按优先级、可运行时间和全局并行度选择要执行的队列。
 
 普通广播默认可同时运行的进程队列数在低内存设备上为 2，其他设备上为 4，DeviceConfig（系统可动态调整的配置）可以改写该值。系统还限制单个 running process queue 连续投递的 active broadcast（当前活跃广播）数量，以便其他进程获得调度机会。
 
@@ -227,7 +227,7 @@ Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 
 ### Provider 早于 `Application.onCreate()`
 
-`ActivityThread.handleBindApplication()` 的顺序是：先创建 `Application` 对象，再调用 `installContentProviders()` 安装清单中声明的 Provider，之后才通过 `Instrumentation.callApplicationOnCreate()` 执行 `Application.onCreate()`。
+Provider 初始化占住主线程时，超时可能以其他组件的名义报出来，所以我们先看它在冷启动里的位置：`ActivityThread.handleBindApplication()` 的顺序是，先创建 `Application` 对象，再调用 `installContentProviders()` 安装清单中声明的 Provider，之后才通过 `Instrumentation.callApplicationOnCreate()` 执行 `Application.onCreate()`。
 
 Provider 的 `attachInfo()` 会进入其 `onCreate()`，所以清单注册的 Provider 会在应用冷启动的主线程早期完成初始化。
 
@@ -244,7 +244,7 @@ Provider 的 `attachInfo()` 会进入其 `onCreate()`，所以清单注册的 Pr
 
 系统只在存在等待发布的 launching provider 时，才从 attach 阶段安排 Provider publish guard，默认 10 秒再乘硬件超时倍率，声明了 Provider 的进程并不会每次启动都挂上这只 timer。到期仍未完成发布时，系统以 `REASON_INITIALIZATION_FAILURE`（初始化失败）移除进程，这条处理路径不生成 Provider ANR。
 
-远程调用是否受这类探测，取决于客户端是否配置 `ContentProviderClient.setDetectNotResponding()`。它是带 `@SystemApi` 和 `REMOVE_TASKS` 权限要求的特权接口，普通第三方应用无法把它当作公开 SDK 的 CRUD 超时保证；客户端探测到期后才报告远端 Provider 无响应。三条路径的 reason（系统记录的原因字段）和被归责进程各不相同，详见 [§9.1 的 Provider 边界](01-anr-mechanism-types-triggers.md#contentprovider发布保护与调用-anr-要分开)。
+远程调用是否受这类探测，取决于客户端是否配置 `ContentProviderClient.setDetectNotResponding()`。它是带 `@SystemApi` 和 `REMOVE_TASKS` 权限要求的特权接口，普通第三方应用拿不到这份保证，公开 SDK 里也没有等价的 CRUD 超时保证；客户端探测到期后才报告远端 Provider 无响应。三条路径的 reason（系统记录的原因字段）和被归责进程各不相同，详见 [§9.1 的 Provider 边界](01-anr-mechanism-types-triggers.md#contentprovider发布保护与调用-anr-要分开)。
 
 
 ### 诊断 Provider 冷启动
@@ -263,7 +263,7 @@ Provider 的 `attachInfo()` 会进入其 `onCreate()`，所以清单注册的 Pr
 
 ### App Startup 能解决哪部分
 
-Jetpack App Startup 让多个初始化组件共享一个 `InitializationProvider`，并用 `Initializer.dependencies()` 声明依赖顺序。通过 manifest 注册的 initializer（初始化器）仍在 Provider 初始化阶段执行；共享 Provider 可以减少多个 Provider 实例化与初始化发现相关开销，但收益要测量；各 Initializer 的实际初始化工作不会因合并自动消失。
+Jetpack App Startup 让多个初始化组件共享一个 `InitializationProvider`，并用 `Initializer.dependencies()` 声明依赖顺序。通过 manifest 注册的 initializer（初始化器）仍在 Provider 初始化阶段执行。共享 Provider 能减少多个 Provider 实例化与初始化发现的开销，但收益要测量；各 Initializer 的实际初始化工作不会因合并自动消失。
 
 收益来自两点：
 
@@ -298,12 +298,12 @@ Runnable postWriteRunnable = () -> {
 enqueueDiskWrite(mcr, postWriteRunnable);
 ```
 
-`apply()` 返回时，新的内存值已经可见，磁盘写入却可能仍未结束——这正是它“返回快”却仍会拖住组件完成信号的原因。`enqueueDiskWrite()` 用实例级写盘锁串行处理结果：需要持久化时才写 XML、调用 `FileUtils.sync()` 并通知结果；已有文件且 generation 已持久化或被更新的异步 generation 替代时，可能直接跳过物理写入。存储拥塞、文件过大或频繁修改仍可能拖慢组件完成回执。
+`apply()` 返回时，新的内存值已经可见，磁盘写入却可能仍未结束；它“返回快”，却仍会拖住组件完成信号，原因就在这里。写盘由 `enqueueDiskWrite()` 用实例级写盘锁串行处理：需要持久化时才写 XML、调用 `FileUtils.sync()` 并通知结果；已有文件且 generation 已持久化或被更新的异步 generation 替代时，可能直接跳过物理写入。存储拥塞、文件过大或频繁修改仍可能拖慢组件完成回执。
 
 
 ### 不同组件边界有两种等待方式
 
-这些等待发生在不同的组件边界，需要逐条区分：
+这些等待发生在不同的组件边界上，我们逐条区分：
 
 - **Activity stop**：现代应用在 `handleStopActivity()` 的主线程调用 `QueuedWork.waitToFinish()`；pre-Honeycomb（Android 3.0 之前）的兼容路径在 pause 阶段调用。
 - **Service start/stop**：`handleServiceArgs()` 与 `handleStopService()` 在向 AMS（ActivityManagerService）报告执行完成前调用 `waitToFinish()`。
@@ -363,7 +363,7 @@ Broadcast 路径中，主线程可能已经回到 `nativePollOnce`，但完成�
 
 图：箭头含等待边及锁到持有者的分配边；示例假定没有超时或取消出口。
 
-另一种循环来自有限线程槽位：A 的 Binder workers 都在等待 B，而 B 从独立工作线程发出的回调无法沿原事务栈重入，只能等待 A 中可服务的线程；这些回调又阻止 B 释放处理槽位。要确认死锁，还须核对实际可服务线程、驱动增线程请求及退出机制；看到一组嵌套同步调用占满线程时，也要先把 Binder 的定向重入规则核对完。
+另一种循环来自有限线程槽位：A 的 Binder workers 都在等待 B，而 B 从独立工作线程发出的回调在原事务栈上重入不了，只能等待 A 中可服务的线程；这些回调又阻止 B 释放处理槽位。要确认死锁，我们还须核对实际可服务线程、驱动增线程请求及退出机制；看到一组嵌套同步调用占满线程时，也要先把 Binder 的定向重入规则核对完。
 
 <!-- gracker-diagram: ch09-03-20-nested-reentry -->
 ![嵌套同步回调不必切到另一条池线程](../../assets/diagrams/ch09/ch09-03-20-nested-reentry.png)
@@ -372,7 +372,7 @@ Broadcast 路径中，主线程可能已经回到 `nativePollOnce`，但完成�
 
 ### “默认 15”的含义
 
-libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，并通过 `BINDER_SET_MAX_THREADS` 告诉驱动最多可以按需请求多少个线程。进程还可能显式加入 thread pool（线程池）、修改上限或采用系统进程专用配置，所以 15 条 Binder 栈本身说明不了线程池已耗尽，判定要结合显式加入情况和进程配置。
+libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，并通过 `BINDER_SET_MAX_THREADS` 告诉驱动最多可以按需请求多少个线程。进程还可能显式加入 thread pool（线程池）、修改上限或采用系统进程专用配置，所以 15 条 Binder 栈本身说明不了线程池已耗尽，我们判定时要结合显式加入情况和进程配置。
 
 
 诊断时记录：
@@ -399,7 +399,7 @@ libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，�
 
 ### GC 要拆成暂停、分配等待和 CPU 竞争
 
-分析 ANR 窗口里的 GC，先把 collector 认清楚。从历史演进看，Android 8 的 ART 默认转向 Concurrent Copying（并发复制），Android 10 起 CC 支持分代收集；Android 17 固定源码同时含 CC 与 Concurrent Mark Compact（CMC，并发标记整理）等分支，`gUseReadBarrier` 与 `gUseUserfaultfd` 对应不同 collector，诊断时应记录目标进程实际的 collector 名称和配置。并发收集仍有暂停；time to suspend（等线程到达可暂停点）已包含在相应 GC pause 统计中，直接读统计即可。
+分析 ANR 窗口里的 GC，我们先把 collector 认清楚。从历史演进看，Android 8 的 ART 默认转向 Concurrent Copying（并发复制），Android 10 起 CC 支持分代收集；Android 17 固定源码同时含 CC 与 Concurrent Mark Compact（CMC，并发标记整理）等分支，`gUseReadBarrier` 与 `gUseUserfaultfd` 对应不同 collector。所以诊断时要记录目标进程实际的 collector 名称和配置。并发收集仍有暂停；time to suspend（等线程到达可暂停点）已包含在相应 GC pause 统计中，直接读统计即可。
 
 ⚠️ 矛盾：[GC 调试文档](https://source.android.com/docs/core/runtime/gc-debug) 仍以 CC/CMS 说明默认计划；[Android 17 Heap 源码](https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/gc/heap.cc) 已有 CMC 与 CC 的配置分支。文档历史默认不能替代当前进程的实际 collector。
 
@@ -452,7 +452,7 @@ LMKD（Low Memory Killer Daemon，低内存终止守护进程）会根据压力�
 
 ## 前台服务附近的四条结果
 
-FGS（Foreground Service，前台服务）日志经常与 ANR 同时出现，但四条规则的结果各不相同，边界如下：
+FGS（Foreground Service，前台服务）日志经常与 ANR 同时出现，但四条规则各自通向的结果不同，我们逐条对照：
 
 | 场景 | Android 17 计时或入口 | 结果 |
 |---|---|---|
@@ -461,10 +461,12 @@ FGS（Foreground Service，前台服务）日志经常与 ANR 同时出现，但
 | `shortService` 到期未停止 | 默认到期点为本轮起点 + 3 分钟，ANR 点为该起点 + 3 分钟 + 10 秒；迟到的 `onTimeout(int, int)` 不重新获得 10 秒 | ANR |
 | targetSdk 35+ 的 `dataSync` / `mediaProcessing` 用尽后台额度仍未停止 | 按 UID 与类型共享 24 小时统计中的默认 6 小时额度；系统安排 `onTimeout(int, int)` 后另发默认 10 秒 crash 消息，排队也消耗这段清理期 | `ForegroundServiceDidNotStopInTimeException` 崩溃 |
 
-源码里的内部 30 秒配置解释的是设备侧行为，SDK 文档要求应用遵守的 5 秒约束依然有效。DeviceConfig、HW timeout multiplier（硬件超时倍数）、targetSdk 和 compat change（按目标版本启用的兼容性变更）可能改变设备行为，报告应记录原始原因字段与实际观测时长。
+源码里的内部 30 秒配置解释的是设备侧行为；SDK 文档要求应用遵守的 5 秒约束依然有效。DeviceConfig、HW timeout multiplier（硬件超时倍数）、targetSdk 和 compat change（按目标版本启用的兼容性变更）可能改变设备行为，所以报告里我们记原始原因字段与实际观测时长。
 
 
-服务 transaction 交付后的主线程排队、数据库迁移或同步 I/O 都可能延迟晋升或停止。若要把 `bindApplication`、Provider 初始化算进同一期限，须先核对 finish-attach 配置及具体 timer：默认待处理服务执行 timer 通常晚于这些初始化步骤，FGS 晋升与启动保护则是另外的时钟。修复时先构造最小合规通知并及时调用 `startForeground()`，再启动耗时工作；收到 `onTimeout()` 后只执行限制时长的清理，并尽快停止服务。
+服务 transaction 交付后的主线程排队、数据库迁移或同步 I/O 都可能延迟晋升或停止。若要把 `bindApplication`、Provider 初始化算进同一期限，须先核对 finish-attach 配置及具体 timer：默认待处理服务执行 timer 通常晚于这些初始化步骤，FGS 晋升与启动保护则是另外的时钟。
+
+修复时我们先构造最小合规通知并及时调用 `startForeground()`，再启动耗时工作；收到 `onTimeout()` 后只执行限制时长的清理，并尽快停止服务。
 
 <!-- gracker-diagram: ch09-03-31-short-fgs-absolute -->
 ![shortService 的 ANR 点锚定本轮起点](../../assets/diagrams/ch09/ch09-03-31-short-fgs-absolute.png)
@@ -480,15 +482,15 @@ FGS（Foreground Service，前台服务）日志经常与 ANR 同时出现，但
 
 ## SQLite：连接池、WAL、checkpoint 与 I/O
 
-数据库这一侧的等待往往叠了好几层：框架连接池、WAL 锁、checkpoint、存储 I/O。我们逐层拆开看。
+数据库这一侧的等待往往叠了好几层：框架连接池、WAL 锁、checkpoint、存储 I/O。同一份栈可能落在任何一层，我们逐层拆开看。
 
 ### 先确认 journal mode（日志模式）
 
-Rollback journal（回滚日志）的 `UNLOCKED/SHARED/RESERVED/PENDING/EXCLUSIVE` 五种锁状态，描述的是回滚模式下的加锁；WAL（Write-Ahead Logging，预写日志）换了一套协调方式——共享内存中的 read mark（读者位置标记），加上写入、checkpoint（检查点回写）、recovery（恢复）等锁：
+查数据库等待之前，我们先确认数据库用的是哪种 journal mode。Rollback journal（回滚日志）的 `UNLOCKED/SHARED/RESERVED/PENDING/EXCLUSIVE` 五种锁状态，描述的是回滚模式下的加锁；WAL（Write-Ahead Logging，预写日志）换了一套协调方式，靠的是共享内存中的 read mark（读者位置标记），再加上写入、checkpoint（检查点回写）、recovery（恢复）等锁：
 
 - 多个 reader（读事务）可以按各自的 end mark（快照末尾位置）读取一致快照；
 - 同一 WAL 同时只有一个 writer（写事务）；
-- checkpoint 可以与 reader 并行，但不能越过仍被 reader 使用的 end mark；
+- checkpoint 可以与 reader 并行，只是推进到仍被 reader 使用的 end mark 就得停下；
 - 长 reader 可能限制 checkpoint 的推进或 WAL 复用；当持续写入越过其所需快照边界时，WAL 可能继续增长。
 
 <!-- gracker-diagram: ch09-03-34-wal-reader-checkpoint -->
@@ -496,14 +498,14 @@ Rollback journal（回滚日志）的 `UNLOCKED/SHARED/RESERVED/PENDING/EXCLUSIV
 
 图：这是机制阶段示意；WAL通常允许reader与writer并发，但同一WAL同时只有一个writer，也仍可能返回BUSY。
 
-Android framework 还通过 `SQLiteConnectionPool` 管理数据库连接。主线程可能等待可用连接、唯一 writer 或应用 Java 锁，也可能进入 `fsync()`、checkpoint 或文件系统等待。把所有栈都归为“文件锁”，修复位置就丢了——我们关心的恰恰是它卡在哪一层。
+Android framework 还通过 `SQLiteConnectionPool` 管理数据库连接。主线程可能等待可用连接、唯一 writer 或应用 Java 锁，也可能进入 `fsync()`、checkpoint 或文件系统等待。把这些栈统一归为“文件锁”，修复位置就丢了；我们关心的恰恰是它卡在哪一层。
 
 
 ### 多进程场景
 
 多进程直接打开同一数据库时，writer、reader 和 checkpoint 分布在不同进程。一个后台进程持有长事务，主进程可能经历：
 
-- 本进程连接被已有任务占用，新请求在本地 `SQLiteConnectionPool` 等待；远端事务不会直接占据这组 Java 连接对象，但可能让持有本地连接的操作等待数据库锁；
+- 本进程连接被已有任务占用，新请求先在本地 `SQLiteConnectionPool` 等待；远端事务不会直接占据这组 Java 连接对象，但可能让持有本地连接的操作去等数据库锁；
 - 新 writer 等待当前 writer；
 - 长 reader 阻止 checkpoint 前进；
 - WAL 变大增加读取和恢复成本；
@@ -518,7 +520,7 @@ ContentProvider 可以把跨进程数据库访问集中到一个所有者进程�
 
 ### 16 KB 内核页与 SQLite 页的层级
 
-Android 15 起，AOSP 支持采用 16 KB 内存页的设备，Android 17 继续支持。内核 page size（内存页大小）、文件系统 block size（块大小）、SQLite `PRAGMA page_size`（数据库页大小）和 WAL frame size（日志帧大小）属于不同层级，其中 WAL frame 由 24 字节帧头加一页数据库内容组成，跟着 SQLite 页大小走。16 KB 内核页不会自动把既有数据库页改成 16 KB，“checkpoint 固定放大四倍”的平台规律也不存在。参见 [WAL 文件格式](https://www.sqlite.org/fileformat.html#walformat)。
+Android 15 起，AOSP 支持采用 16 KB 内存页的设备，Android 17 继续支持。看到“16 KB”，我们要先分清它说的是哪一层：内核 page size（内存页大小）、文件系统 block size（块大小）和 SQLite `PRAGMA page_size`（数据库页大小）各管各的，WAL frame size（日志帧大小）则跟着 SQLite 页大小走，因为一个 WAL frame 由 24 字节帧头加一页数据库内容组成。内核页变成 16 KB，既有数据库页不会自动跟着变成 16 KB，“checkpoint 固定放大四倍”的平台规律也不存在。参见 [WAL 文件格式](https://www.sqlite.org/fileformat.html#walformat)。
 
 
 下面的命令用于记录设备与数据库的现场配置：
@@ -534,9 +536,9 @@ sqlite3 app.db 'PRAGMA wal_autocheckpoint;'
 sqlite3 app.db 'PRAGMA synchronous;'
 ```
 
-`getconf PAGE_SIZE` 用于确认设备基础内存页大小；`smaps` 需要相应读取权限，且这里 `-m 1` 只查看首个匹配映射的 KernelPageSize，全部 VMA（虚拟内存区域）的页配置是否一致还要再核对。PRAGMA 查询用于确认数据库层设置；本地 `sqlite3 app.db` 需要可访问的一致数据库环境，复制时分离了 WAL 的裸文件算不上完整现场。
+`getconf PAGE_SIZE` 确认的是设备基础内存页大小。`smaps` 需要相应读取权限，而且这里 `-m 1` 只查看首个匹配映射的 KernelPageSize，所以还要再核对全部 VMA（虚拟内存区域）的页配置是否一致。PRAGMA 查询确认的是数据库层设置；本地 `sqlite3 app.db` 需要可访问的一致数据库环境，复制时分离了 WAL 的裸文件算不上完整现场。
 
-还要测量 WAL 大小、checkpoint 返回值与耗时、connection wait（等待连接）、数据库返回 busy/locked 的次数和块设备延迟。凑齐这些指标仍不足以认定 16 KB 兼容性是根因；还须证明页配置相关行为如何延长目标线程的关键依赖并导致超时，再用受控对照验证。
+还要测量 WAL 大小、checkpoint 返回值与耗时、connection wait（等待连接）、数据库返回 busy/locked 的次数和块设备延迟。这些指标凑齐了，我们手里也只是线索：要把 16 KB 兼容性定为根因，还须证明页配置相关行为如何延长目标线程的关键依赖并导致超时，再用受控对照验证。
 
 
 ### 修复顺序
@@ -548,7 +550,7 @@ sqlite3 app.db 'PRAGMA synchronous;'
 5. 仅在工作负载测试表明有效时，调整 autocheckpoint（自动触发检查点的页数阈值）或同步策略；
 6. 多进程数据库建立单一所有者或明确的进程间访问协议。
 
-`beginTransactionNonExclusive()` 在 WAL 下可以提高读写并发，但它不能让两个 writer 同时提交，也不能解决长事务和 I/O 拥塞。
+`beginTransactionNonExclusive()` 在 WAL 下可以提高读写并发；两个 writer 同时提交它做不到，长事务和 I/O 拥塞也还得另外处理。
 
 
 ## 快速判断表
