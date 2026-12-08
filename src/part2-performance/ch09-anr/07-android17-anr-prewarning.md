@@ -108,7 +108,7 @@ Android 17 / API 37 增加了公开的 ANR warning（预警） API。应用可�
 <!-- gracker-diagram: ch09-07-01-warning-outcomes -->
 ![warning 与最终 ANR 的两种结果](../../assets/diagrams/ch09/ch09-07-01-warning-outcomes.png)
 
-图：预警不是已发生ANR；没有匹配退出记录也不能单独证明恢复。
+图：预警只是一条提前的提示，和已发生的 ANR 是两回事；缺少匹配的退出记录只是一条线索，确认恢复要有别的依据。
 
 ANR 的 timeout 与报告流程见 [9.1 ANR 机制、类型与触发条件](01-anr-mechanism-types-triggers.md)，线程转储和 Perfetto 联合分析见 [§9.2 ANR 与 Kernel Trace 联合诊断](02-anr-kernel-trace-diagnosis.md)。
 
@@ -128,18 +128,18 @@ ANR 的 timeout 与报告流程见 [9.1 ANR 机制、类型与触发条件](01-a
 | `ActivityManager.unregisterAnrWarningListener()` | 用同一个 listener 对象注销 |
 
 
-`IAnrWarningCallback.aidl` 是 ActivityManager 与 AMS（ActivityManagerService）之间的 hidden（隐藏） Binder 接口，应用不需要直接实现它。同一个 `ActivityManager` 实例首次注册 listener 时会创建 Binder stub（接收系统跨进程调用的入口），该实例后续 listener 共用这个 callback。映射和 callback 是实例字段；`ContextImpl` 的服务缓存也按 Context 实例保存，不能把它扩大成整个进程只存在一个 callback。注册、注销应保留同一 `ActivityManager` 与 listener 实例。
+`IAnrWarningCallback.aidl` 是 ActivityManager 与 AMS（ActivityManagerService）之间的 hidden（隐藏） Binder 接口，应用不需要直接实现它。同一个 `ActivityManager` 实例首次注册 listener 时会创建 Binder stub（接收系统跨进程调用的入口），该实例后续 listener 共用这个 callback。映射和 callback 都是实例字段；`ContextImpl` 的服务缓存也按 Context 实例保存，所以一个进程里有几个 `ActivityManager` 实例，就可能各有各的映射和 callback。注册、注销应保留同一 `ActivityManager` 与 listener 实例。
 
 <!-- gracker-diagram: ch09-07-03-instance-scope -->
 ![Context 缓存与 callback 的作用域](../../assets/diagrams/ch09/ch09-07-03-instance-scope.png)
 
-图：应用侧映射是实例字段；系统侧按注册calling UID归组，两种作用域不能混成一个。
+图：应用侧映射是实例字段；系统侧按注册的 calling UID 归组，两种作用域要分开看。
 
 这些 API 都在 API 37 加入，接入时要做的事情也清楚：使用 API 37 SDK 编译，并在运行时检查设备版本；`targetSdkVersion >= 37` 在公开文档里没有这条要求。`android-17.0.0_r1` 源码还保留 `@FlaggedApi` 注解：`AnrTypes` 与 `ApplicationExitInfo.AnrInfo` 对应 `Flags.FLAG_INCLUDE_ANR_INFO`，warning callback 相关类与注册方法对应 `Flags.FLAG_ENABLE_ANR_WARNING_CALLBACK`。所以在 AOSP 派生或厂商调试 build（系统构建版本） 上做兼容性验证时，要把源码 flag 状态和运行平台版本一起核对。
 
 ### 2. `AnrTypes` 的完整枚举
 
-`AnrTypes` 使用 `@IntDef`，也就是由注解约束取值范围的一组整数常量，按 int 传值使用，Java/Kotlin `enum` 的写法在这里用不上。Android 17 定义了 11 个常量：
+`AnrTypes` 使用 `@IntDef`，也就是由注解约束取值范围的一组整数常量，按 int 传值使用，Java/Kotlin `enum` 的写法在这里用不上。枚举里一共定义了 11 个常量：
 
 | 值 | 常量 | 含义 |
 |---:|---|---|
@@ -173,7 +173,7 @@ ANR 的 timeout 与报告流程见 [9.1 ANR 机制、类型与触发条件](01-a
 
 InputDispatcher 的 `processPreAnrsLocked()` 在该 tag（源码版本） 中只调用了 `processNoFocusedWindowPreAnrLocked()`，普通 input connection（输入连接） timeout（输入连接超时）也就没有沿这段代码发送 warning。ContentProvider call detector、JobService、application start 和 app-triggered ANR 都有对应常量，但常量只是 API 层面的名字，系统是否真的投递过 warning，要看 producer 实现。
 
-warning 覆盖还受 feature flag（功能开关）与计时器实现影响。统计时应分别保留“最终 ANR 无已记录 warning”“有恢复证据的 warning”和“尚未匹配的 warning”。listener 记录量还受注册、排队和丢弃策略影响，不能直接充当全量 ANR 分母。
+warning 覆盖还受 feature flag（功能开关）与计时器实现影响。统计时我们分三类保留：“最终 ANR 无已记录 warning”“有恢复依据的 warning”和“尚未匹配的 warning”。listener 记录量还受注册、排队和丢弃策略影响，它只代表 listener 实际记到的数量；要全量 ANR 的分母，就得另找来源。
 
 ### 3. `AnrWarningResult` 只有五项数据
 
@@ -275,10 +275,10 @@ class AnrWarningRecorder(context: Context) : Closeable {
 }
 ```
 
-`WarningSnapshot` 是示例自定义的不可变类型；只保留最后一条内存快照，进程退出就会丢失，尚不能完成下节所说的跨启动关联。调用方须在 `SDK_INT >= 37` 的分支内创建和使用此类，并处理平台 API 不可用或注册异常。容量 16 是示例取舍，不是系统阈值：队列满或已关闭时静默丢弃，统计必须允许漏样本。
+`WarningSnapshot` 是示例自定义的不可变类型，只保留最后一条内存快照，进程退出就会丢失；下节那种跨启动关联，要靠下次启动时读取的退出记录来补。调用方须在 `SDK_INT >= 37` 的分支内创建和使用此类，并处理平台 API 不可用或注册异常。容量 16 是示例取舍，不是系统阈值：队列满或已关闭时静默丢弃，统计时要把漏样本算进去。
 
 
-若 recorder 与进程同寿命，可在 `Application` 初始化时长期保留；短生命周期持有者使用同一实例调用 `close()`。注销不撤回已提交任务，`shutdownNow()` 也不保证中断已执行的回调；接受开关只是减少关闭后的记录，已开始的短任务仍可能完成。需要跨启动诊断时，应另设计经过开销验证的有界持久化流程。
+recorder 若与进程同寿命，可在 `Application` 初始化时长期保留；短生命周期持有者使用同一实例调用 `close()`。注销不撤回已提交的任务，`shutdownNow()` 也未必中断已执行的回调；接受开关只是减少关闭后的记录，已开始的短任务仍可能完成。需要跨启动诊断时，应另设计经过开销验证的有界持久化流程。
 
 
 executor 怎么选？官方文档要求避开应用主线程：主线程可能正是被监视的阻塞线程，把回调再次排到主线程会失去预警机会。容易排满的业务线程池同样不适合。
@@ -286,13 +286,13 @@ executor 怎么选？官方文档要求避开应用主线程：主线程可能�
 <!-- gracker-diagram: ed09-07-recorder -->
 ![recorder 注册、排队与关闭边界](../../assets/diagrams/ch09/ed09-07-recorder.png)
 
-图：把注册、执行与关闭放在同一视图；close 由拥有者触发，不是每个 callback 结束后自动执行。
+图：把注册、执行与关闭放在同一视图；close 由拥有者触发，callback 结束后不会自动执行。
 
 ### 5. 系统如何投递
 
 #### 5.1 应用进程内
 
-每个 `ActivityManager` 实例维护自己的 `Consumer<AnrWarningResult> → Executor` 映射：
+先看应用进程内这一段。每个 `ActivityManager` 实例维护自己的 `Consumer<AnrWarningResult> → Executor` 映射：
 
 1. 该实例的第一个 listener 注册时，向 AMS 注册一个 `IAnrWarningCallback`；
 2. AMS 经 oneway Binder 调用 `onAnrImminent(result)`；这表示可能接近 ANR，仍是尽力投递；
@@ -301,12 +301,12 @@ executor 怎么选？官方文档要求避开应用主线程：主线程可能�
 5. 该实例最后一个 listener 移除时，向 AMS 注销其 Binder callback。
 
 
-在同一 `ActivityManager` 实例上重复注册同一个 listener，不会新增记录或替换原 executor；注销未注册的 listener 直接返回。`dispatchAnrWarning()` 在遍历处没有捕获 executor 的拒绝异常，应用要避免把已经关闭、会抛异常的 executor 留在映射中；示例的丢弃策略只是在容量或关闭边界静默漏样本。
+在同一 `ActivityManager` 实例上重复注册同一个 listener，不会新增记录或替换原 executor；注销未注册的 listener 直接返回。`dispatchAnrWarning()` 在遍历处没有捕获 executor 的拒绝异常，应用要避免把已经关闭、会抛异常的 executor 留在映射中；示例的丢弃策略只会在容量满或已关闭时静默漏样本。
 
 
 #### 5.2 system_server 内
 
-投递走的是 `AnrWarningController`。它按 calling UID（注册方的应用身份）保存 callback 列表，并为每个 Binder callback 注册 death recipient（进程死亡通知）。producer 调用 `ActivityManagerService.notifyAnrWarning()` 时，AMS 先用 `anrId` 获取或创建 error id，再交给 controller，由它依次执行：
+再看 system_server 这一侧。投递走的是 `AnrWarningController`。它按 calling UID（注册方的应用身份）保存 callback 列表，并为每个 Binder callback 注册 death recipient（进程死亡通知）。producer 调用 `ActivityManagerService.notifyAnrWarning()` 时，AMS 先用 `anrId` 获取或创建 error id，再交给 controller，由它依次执行：
 
 
 1. 若该 UID 有 callback，发出 `debug.anr` category 的 `AnrWarningDetected` Perfetto instant（瞬时事件）；
@@ -338,7 +338,7 @@ AMS 的 callback 表按 UID 分组。一个包的主进程和 `:remote` 进程�
 ### 6. warning 的预定时点与实际交付
 
 
-标准 ANR 路径在 detector 报告后才请求其 early dump 与完整转储；取样时现场可能已经变化。warning 的预定触发点更早，但实际交付可能延迟。下图表示两种互斥结果：条件及时恢复，或最终进入 timeout 路径；已发出的 warning 不会被撤回：
+标准 ANR 路径要等 detector 报告后才请求 early dump 与完整转储，取样时现场可能已经变化。warning 的预定触发点更早，但实际交付可能延迟。我们用下图表示两种互斥结果：条件及时恢复，或最终进入 timeout 路径；已发出的 warning 不会被撤回：
 
 ```text
 计时器开始
@@ -351,7 +351,7 @@ AMS 的 callback 表按 UID 分组。一个包的主进程和 `:remote` 进程�
     └── deadline 到期：进入对应 timeout/ANR 处理
 ```
 
-图中的 app executor 任务可能晚于 Binder 回调执行。`getConsumedMillis()` 来自 producer 计时回报的采样值，可能早于 Java 构造载荷的时刻；`callbackUptimeMs` 是应用代码开始处理的本地时间。consumed 是时长，callbackUptime 是绝对 uptime，二者不能直接相减得到投递延迟或 warning 的绝对生成时间。
+图中的 app executor 任务可能晚于 Binder 回调执行。`getConsumedMillis()` 来自 producer 计时回报的采样值，可能早于 Java 构造载荷的时刻；`callbackUptimeMs` 是应用代码开始处理的本地时间。consumed 是 producer 那边的时长，callbackUptime 是应用这边开始处理的绝对 uptime；投递延迟和 warning 的绝对生成时间，要在这两个值之外另算。
 
 #### 6.1 Service timer
 
@@ -360,12 +360,12 @@ AMS 的 callback 表按 UID 分组。一个包的主进程和 `:remote` 进程�
 <!-- gracker-diagram: ed09-07-service-timer -->
 ![Service timer 的原生 split 与降级分支](../../assets/diagrams/ch09/ed09-07-service-timer.png)
 
-图：在一个分支图中说明 split warning 如何产生、哪些检查会跳过，以及 native 失败时为何只有最终超时。
+图：split warning 的产生路径、会被跳过的检查，以及 native 计时失败时只剩最终超时的那条分支。
 
 50% 是 native timer 的预定 split point，通知还要经过 Java Handler、producer 状态检查、Binder 与 app executor。原生计时不可用而降级为 `FeatureDisabled` 时，只投递最终超时消息，没有这套 split warning；即使已排队，producer 也可能因计时对象已结束而返回。系统延迟可能让 warning 晚于 deadline 才处理。
 
 
-也不要直接用 `timeout-consumed` 当作统一的剩余时间：short FGS 的 timer 在 `onTimeout()` 通知后按剩余宽限启动，warning 的 consumed 来自这段 timer，timeout 却由 `getAnrTime()-getStartTime()` 计算；Broadcast 的可扩展 timer 也可能改变最终到期时长。字段须结合具体 producer 的起点、配置和扩展解释。
+`timeout-consumed` 这个差值在不同 producer 之间含义并不统一。short FGS 的 timer 在 `onTimeout()` 通知后按剩余宽限启动，warning 的 consumed 来自这段 timer，timeout 却由 `getAnrTime()-getStartTime()` 计算；Broadcast 的可扩展 timer 也可能改变最终到期时长。所以这两个字段要结合具体 producer 的起点、配置和扩展来解释。
 
 <!-- gracker-diagram: ch09-07-17-short-fgs-bases -->
 ![short FGS 两个计时基准](../../assets/diagrams/ch09/ch09-07-17-short-fgs-bases.png)
@@ -415,12 +415,12 @@ if (Build.VERSION.SDK_INT >= 37) {
 ```
 
 
-同一次等待在最终 detector 检查前恢复，可以没有对应 ANR；但“没有匹配退出记录”本身只应标为 unmatched（未匹配）。历史条数与保留窗口、进程继续存活、重启、结构化信息缺失、跨 UID 改归责和本地 warning 丢样，都可能造成关联缺口。反过来，有 ANR exit 而没有已记录 warning，也可能是 producer 未覆盖、开关关闭、尚未注册、投递或 executor 未执行；不能单凭缺失记录推断恢复或系统没有预警。
+同一次等待在最终 detector 检查前恢复，可以没有对应 ANR；但“没有匹配退出记录”本身只应标为 unmatched（未匹配）。历史条数与保留窗口、进程继续存活、重启、结构化信息缺失、跨 UID 改归责和本地 warning 丢样，都可能造成关联缺口。反过来，有 ANR exit 而没有已记录 warning，也可能是 producer 未覆盖、开关关闭、尚未注册、投递或 executor 未执行。所以单看缺失的记录，我们既判断不了恢复，也判断不了系统有没有发过预警。
 
 <!-- gracker-diagram: ed09-07-warning-match -->
 ![warning 关联候选与最终分类](../../assets/diagrams/ch09/ed09-07-warning-match.png)
 
-图：合并退出候选的查找和 matched / recovered / unmatched 分类，明确“没有匹配”不等于“已恢复”。
+图：合并退出候选的查找和 matched / recovered / unmatched 分类；没有匹配记录的 warning 先归入 unmatched，确认“已恢复”要另有依据。
 
 `isUserPerceptible()` 表示系统记录的用户可感知性。把它读成“进程一定展示了某种固定样式的对话框”就过了；后台 silent ANR 与设备 UI 策略，仍由最终 ANR 处理流程决定。
 
@@ -458,7 +458,7 @@ Android 16（API 36）的 `ProfilingTrigger.TRIGGER_TYPE_ANR` 会在系统识别
 <!-- gracker-diagram: ch09-07-22-profiling-order -->
 ![ProfilingManager 的内部注册顺序](../../assets/diagrams/ch09/ch09-07-22-profiling-order.png)
 
-图：图表示r1调用顺序；服务不可用或注册失败时可提前返回，不把调用一次API画成已具备内部标记。
+图：r1 的调用顺序；服务不可用或注册失败时可能提前返回，调用过一次 API，内部标记也未必已经就位。
 
 若只依赖 all triggers 来获得内部 warning trace 标记，保守顺序是先设置 all triggers，再注册全局 profiling result listener；或者直接通过 `addProfilingTriggers()` 注册 `TRIGGER_TYPE_ANR`。
 
@@ -499,7 +499,7 @@ warning listener 本身不会启动系统 trace，也补不回注册前的历史
 4. early dump（优先线程转储）与完整 ANR trace；
 5. 最终退出或恢复事件。
 
-只有 warning instant 而缺少最终 instant 时，同时核对恢复证据、最终 ANR 日志、AnrInfo 条件、trace 采集范围和缓冲是否完整，不能仅凭缺失标记认定恢复。应用 breadcrumb 缺失而系统 instant 存在时，再查 Binder、具体 ActivityManager 实例的注册、executor 排队/丢弃及进程存活。
+只有 warning instant 而缺少最终 instant 时，我们把恢复依据、最终 ANR 日志、AnrInfo 条件、trace 采集范围和缓冲完整性一起核对，再下结论；缺失标记本身说明不了恢复。应用 breadcrumb 缺失而系统 instant 存在时，再查 Binder、具体 ActivityManager 实例的注册、executor 排队/丢弃及进程存活。
 
 ### 11. `description` 与类型的使用方式
 
@@ -517,32 +517,32 @@ warning listener 本身不会启动系统 trace，也补不回注册前的历史
 | `evidence_refs` | trace、breadcrumb、日志文件的索引 |
 
 
-warning 可提示耗时压力，但应按 producer 的预警点、执行延迟与恢复证据解释。反复出现有明确恢复证据的样本，值得核对该阶段耗时；自定义短 timeout 可让 no-focus warning 在首次检查就满足，也不能一概把所有 warning 解释为已经消耗一半期限。
+warning 可提示耗时压力，解释时要结合 producer 的预警点、执行延迟与恢复依据。反复出现、且有明确恢复依据的样本，我们就回头核对该阶段的耗时；自定义短 timeout 可让 no-focus warning 在首次检查就满足，所以一条 warning 只说明到了该 producer 的预警点，期限已经消耗了多少要按预警点另算。
 
 ### 12. 常见误解
 
 
-#### 收到 warning 就一定会 ANR
+#### warning 与最终 ANR 的关系
 
-计时对象可以在 deadline 前完成，producer 会取消 timer。记录中应把 warning 标为“可能发生 ANR 的事件”，已发生 ANR 要以最终判定为准。
+收到 warning 之后，计时对象仍可以在 deadline 前完成，producer 会取消 timer。记录中应把 warning 标为“可能发生 ANR 的事件”，已发生 ANR 要以最终判定为准。
 
-#### 所有 `AnrTypes` 都会触发 listener
+#### 类型常量与实际覆盖
 
-类型集合比 Android 17 当前 producer 覆盖范围更广。统计平台要按实际收到的 type 记录覆盖率。
+`AnrTypes` 的类型集合比当前 producer 覆盖范围更广。统计平台要按实际收到的 type 记录覆盖率。
 
-#### listener 收到 warning 的进程就是目标进程
+#### 接收 warning 的进程
 
 AMS 按 UID 分发。同 UID 的多个已注册进程都可能收到同一 warning。
 
-#### warning 载荷带线程栈和组件
+#### 载荷内容
 
 载荷只有 id、type、consumed、timeout 和 description。组件可能出现在不稳定的 description 中。
 
-#### 回调能给 ANR deadline 续时
+#### 回调与 timeout
 
 原计时器继续运行。回调耗时不会改变 timeout。
 
-#### `targetSdkVersion` 决定能否注册
+#### `targetSdkVersion` 与注册条件
 
 公开 API 的版本门槛是运行平台 API 37；官方签名没有 target SDK 条件。feature flag 和设备实现仍可能影响 warning producer。
 
@@ -556,13 +556,13 @@ AMS 按 UID 分发。同 UID 的多个已注册进程都可能收到同一 warni
 - 回调只复制轻量内存状态；
 - 多进程按 UID 投递语义去重；
 - warning 与 `ApplicationExitInfo.AnrInfo` 双向匹配；
-- 分别统计有恢复证据的 warning、matched ANR、unmatched warning 和没有已记录 warning 的最终 ANR；
+- 分别统计有恢复依据的 warning、matched ANR、unmatched warning 和没有已记录 warning 的最终 ANR；
 - 对 description 只做原文保留或容错聚类；
 - 在目标 build 上验证 feature flag、覆盖类型和剩余窗口。
 
-### 公开预警 API 的版本与实现边界
+### 公开预警 API 的版本与实现范围
 
-API 37 把 ANR 类型、预警载荷和 listener 注册放进了公开 API：它在 deadline 前提供 best-effort（尽力而为、不保证到达） 信号，也让 warning id 能与事后的 `ApplicationExitInfo.AnrInfo` 对齐。系统 ANR trace 仍是主线，类型覆盖也要按前文的 producer 清单来读：Android 17 的全部 ANR 类型并没有都在其中。
+API 37 把 ANR 类型、预警载荷和 listener 注册放进了公开 API：它在 deadline 前提供 best-effort（尽力而为、不保证到达） 信号，也让 warning id 能与事后的 `ApplicationExitInfo.AnrInfo` 对齐。系统 ANR trace 仍是主线，类型覆盖要按前文的 producer 清单来读：11 个类型常量里，接入 warning producer 的只是清单中的那几条。
 
 这项能力适合补充已有监控：平时维护轻量 breadcrumbs，收到 warning 时复制一份小型状态快照，ANR 后再与 system trace 和退出记录合并。
 
@@ -593,7 +593,7 @@ InputDispatcher 处理的两类超时都表现为“输入没有按期完成”�
 
 #### 1.1 no focused window
 
-先看 no focused window 这一路。`findFocusedWindowTargetLocked()` 只有在事件需要焦点目标时才启动这次倒计时，源码注释以 KeyEvent 为例：若 focused application 和 focused window 都为空，事件直接失败；若窗口已存在，则走正常派发。
+我们先看 no focused window 这一路。`findFocusedWindowTargetLocked()` 只有在事件需要焦点目标时才启动这次倒计时，源码注释以 KeyEvent 为例：若 focused application 和 focused window 都为空，事件直接失败；若窗口已存在，则走正常派发。
 
 状态首次建立时保存：
 
@@ -609,7 +609,7 @@ InputDispatcher 处理的两类超时都表现为“输入没有按期完成”�
 <!-- gracker-diagram: ed09-07-focus-lifecycle -->
 ![no-focus 从建立等待到预警、恢复或正式到期](../../assets/diagrams/ch09/ed09-07-focus-lifecycle.png)
 
-图：用一张状态图连接 no-focus 等待的建立、一次预警、条件恢复与正式到期，避免四图反复介绍同一状态。
+图：no-focus 等待从建立、一次预警、条件恢复到正式到期的状态变化。
 
 #### 1.2 window unresponsive
 
@@ -630,12 +630,12 @@ nextWakeupTime = std::min({
 });
 ```
 
-这里的一次迭代不是 UI frame。两个检查在持有 dispatcher lock 时依次执行；它们只把 policy 通知排进 command queue，command 会在后续运行并在调用 policy 时暂时释放该锁。若本轮已晚于 deadline，pre 与正式 ANR 可在同一轮都被排队；不能把“pre 检查在前”画成 App 一定先完成回调。返回值用于决定下一次 pollOnce 唤醒。
+这里的一次迭代不是 UI frame。两个检查在持有 dispatcher lock 时依次执行；它们只把 policy 通知排进 command queue，command 会在后续运行并在调用 policy 时暂时释放该锁。若本轮已晚于 deadline，pre 与正式 ANR 可在同一轮都被排队；所以“pre 检查在前”说的只是排队顺序，App 先完成哪条回调，要看各自的执行情况。返回值用于决定下一次 pollOnce 唤醒。
 
 <!-- gracker-diagram: ch09-07-32-dispatcher-queue -->
 ![锁内检查与后续 command 执行](../../assets/diagrams/ch09/ch09-07-32-dispatcher-queue.png)
 
-图：若检查已晚于deadline，两条通知可在同轮排队；函数调用顺序不保证App先完成warning回调。
+图：若检查已晚于 deadline，两条通知可在同轮排队；函数调用顺序不保证 App 先完成 warning 回调。
 
 `processPreAnrsLocked()` 当前只有一个具体分支：
 
@@ -682,9 +682,9 @@ consumed   = actual_timeout - (timeout_end - now)
 
 ### 4. pre-ANR 会直接到达公开 warning API
 
-旧资料常把 Native pre-ANR 和 `ActivityManager.registerAnrWarningListener()` 写成两套无关机制。Android 17 源码给出了直接调用关系，其中 JNI（Java Native Interface）负责连接 native 与 Java 层。
+旧资料常把 Native pre-ANR 和 `ActivityManager.registerAnrWarningListener()` 写成两套无关机制。源码给出的却是直接调用关系，中间由 JNI（Java Native Interface）负责连接 native 与 Java 层。
 
-预警的主链是 `InputDispatcher command → NativeInputManager JNI → InputManagerService → InputManagerCallback → WMS AnrController → AMS → AnrWarningController`。WMS 可选追踪与向原 Activity UID 发出 warning 是两项动作，均须保留各自条件。
+预警的主链是 `InputDispatcher command → NativeInputManager JNI → InputManagerService → InputManagerCallback → WMS AnrController → AMS → AnrWarningController`。链上 WMS 有两项动作：可选的追踪，以及向原 Activity UID 发出 warning，它们各有各的触发条件。
 
 
 这里要区分两个 flag。Native producer 由 `enable_anr_warning_callback_input_dispatcher` 控制；Java 公开接入也带 `@FlaggedApi(Flags.FLAG_ENABLE_ANR_WARNING_CALLBACK)`，覆盖 `ActivityManager.registerAnrWarningListener()`、`unregisterAnrWarningListener()` 和 `AnrWarningResult`。因此，平台集成时要分别确认 InputDispatcher producer 与 framework API 暴露状态；App 端即使用 API 37 编译，也要把 API/flag 不可用、无 warning 投递作为正常分支。
@@ -692,9 +692,9 @@ consumed   = actual_timeout - (timeout_end - now)
 <!-- gracker-diagram: ch09-07-37-flags -->
 ![API、producer 与诊断数据开关](../../assets/diagrams/ch09/ch09-07-37-flags.png)
 
-图：图中的分行是同一个Native flag名称；API37不是这些路径在每个派生build都工作且交付的证明。
+图：图中分行的几项是同一个 Native flag 名称；API 37 本身证明不了这些路径在每个派生 build 上都能工作并交付。
 
-`AnrTypes` 和 `ApplicationExitInfo.AnrInfo` 又由 `FLAG_INCLUDE_ANR_INFO` 标注。Android 17 `AnrTypes` 共 11 个取值（含 `ANR_TYPE_OTHER`），但这条 no-focused-window producer 只发送 `ANR_TYPE_INPUT_DISPATCH_NO_FOCUSED_WINDOW`。
+`AnrTypes` 和 `ApplicationExitInfo.AnrInfo` 又由 `FLAG_INCLUDE_ANR_INFO` 标注。`AnrTypes` 共 11 个取值（含 `ANR_TYPE_OTHER`），但这条 no-focused-window producer 只发送 `ANR_TYPE_INPUT_DISPATCH_NO_FOCUSED_WINDOW`。
 
 `AnrController.notifyPreAppUnresponsive()` 先解析 `InputApplicationHandle` 对应的 Activity。Activity 不存在、已经 stopped（停止） 或没有进程时，部分动作会被跳过。存在进程时，AMS warning 使用以下数据：
 
@@ -704,20 +704,20 @@ consumed   = actual_timeout - (timeout_end - now)
 - type：`ANR_TYPE_INPUT_DISPATCH_NO_FOCUSED_WINDOW`；
 - consumed time：InputDispatcher 计算的已消耗时间；
 - timeout：本次实际 timeout；
-- description：Android 17 该调用点传空字符串。
+- description：该调用点传空字符串。
 
-`AnrWarningController` 再向该 UID 下已经注册 listener 的进程投递。warning payload 没有目标 PID 或 Activity token；多进程去重可用 `(type,id,boot/session)` 并保留 receiver process、身份与时间证据。这个 key 用于关联，不会自动识别真正阻塞或最终被归责的进程。
+`AnrWarningController` 再向该 UID 下已经注册 listener 的进程投递。warning payload 没有目标 PID 或 Activity token；多进程去重可用 `(type,id,boot/session)` 并保留 receiver process、身份与时间依据。这个 key 用于关联，不会自动识别真正阻塞或最终被归责的进程。
 
 公开 API、类型清单和载荷字段见本章前文“公开回调、类型与交付约束”。
 
 <!-- gracker-diagram: ed09-07-input-bridge -->
 ![Input pre-ANR 到公开 warning 的完整投递链](../../assets/diagrams/ch09/ed09-07-input-bridge.png)
 
-图：合并 Native 与 Java 两段桥接链；JNI、WMS 和按 UID 分发均保留。
+图：Native 与 Java 两段桥接链，经 JNI、WMS，最后按 UID 分发。
 
 ### 5. warning 时可选的 Long Method Trace
 
-WMS 的 `enableInputDispatcherLongMethodTracing` flag 开启时，pre-ANR 还会尝试调用 `LongMethodTracer.trigger(pid, 3000)`。`LongMethodTracer` 自身又受 `com.android.server.utils` 的 `longMethodTrace` flag 控制，因此只有两个开关都启用时，系统才会尝试这项诊断，结果仍不保证成功。
+除了发 warning，WMS 在 pre-ANR 时还有一项可选动作：`enableInputDispatcherLongMethodTracing` flag 开启时，会尝试调用 `LongMethodTracer.trigger(pid, 3000)`。`LongMethodTracer` 自身又受 `com.android.server.utils` 的 `longMethodTrace` flag 控制，因此只有两个开关都启用时，系统才会尝试这项诊断，结果仍不保证成功。
 
 
 目标 PID 的选择有两种：
@@ -732,7 +732,7 @@ warning callback 与 Long Method Trace 是相互独立的动作：应用收到 c
 <!-- gracker-diagram: ed09-07-wms-two-actions -->
 ![WMS 的公开 warning 与可选追踪分别判断](../../assets/diagrams/ch09/ed09-07-wms-two-actions.png)
 
-图：在一张图中分开两个可独立成功或缺席的动作：warning 用原 UID，追踪可选另一 PID。
+图：两个可以各自成功或缺席的动作：warning 用原 UID，追踪可能选另一个 PID。
 
 ### 6. 到期路径仍有两条
 
@@ -779,7 +779,7 @@ warning callback 与 Long Method Trace 是相互独立的动作：应用收到 c
 <!-- gracker-diagram: ch09-07-43-fence-context -->
 ![unsignaled fence 是附加诊断线索](../../assets/diagrams/ch09/ch09-07-43-fence-context.png)
 
-图：no-focus调用传空PID，不能把这项补充画成每条输入超时都执行的GPU检查。
+图：no-focus 调用传空 PID；fence 检查是一条附加的诊断线索，只在部分输入超时路径上出现。
 
 ### 8. `TimeoutRecord` 与 `ExpiredTimer` 的准确关系
 
@@ -808,12 +808,12 @@ timeoutRecord.setExpiredTimer(expiredTimer);
 - no focused window 传入配置的 timeout threshold（超时阈值）；
 - window unresponsive 传入最老 entry 自 `deliveryTime` 起至 `onAnrLocked()` 的等待时长，并保留该 entry 原始 `eventTime` 作为 start 字段。
 
-no-focus 的 deadline 从建立等待状态的 `currentTime` 计算，ExpiredTimer 却保存原输入 eventTime；两者可能不同。window 分支的 start 与 duration 也不是同一起点，不能用 `mStartMs + mDurationMs` 还原精确 detector deadline，更不能把所有 AnrInfo timeout 都读成固定配置值。
+no-focus 的 deadline 从建立等待状态的 `currentTime` 计算，ExpiredTimer 却保存原输入 eventTime；两者可能不同。window 分支的 start 与 duration 也各有起点。所以 `mStartMs + mDurationMs` 还原不出精确的 detector deadline；AnrInfo 里的 timeout 也要按路径读，有的来自配置，有的来自实际等待时长。
 
 <!-- gracker-diagram: ch09-07-45-timestamp-bases -->
 ![输入事件时间与检测时间分开](../../assets/diagrams/ch09/ch09-07-45-timestamp-bases.png)
 
-图：两种detector条带是对照，不表示同一事件必同时走两条路径；不能用start+duration伪造精确deadline。
+图：两种 detector 条带只是对照，同一事件未必同时走两条路径；start+duration 拼不出精确的 deadline。
 
 后续 `ProcessErrorStateRecord.createAnrInfo()` 读取这个对象，生成 API 37 `ApplicationExitInfo.AnrInfo`。`includeAnrInfo` 关闭时不影响 ANR 检测，只会失去这份结构化关联数据。
 
@@ -829,10 +829,10 @@ no-focused-window warning 会先投给候选 Activity UID。到期后，`AnrCont
 
 - warning 的 `(type, id)` 属于原 Activity UID；
 - 正式 ANR 可能归到另一个 PID/UID；
-- 同 UID 内可尝试用 `ApplicationExitInfo.AnrInfo` 加身份、会话与时间证据关联，仍允许记录缺失；
+- 同 UID 内可尝试用 `ApplicationExitInfo.AnrInfo` 加身份、会话与时间依据关联，仍允许记录缺失；
 - 跨 UID 改归因时，普通 App 端读不到另一方退出历史。
 
-系统/OEM 平台应保留 event id、原 application token、focus target 和责任判断过程。普通应用的 APM 应先把缺乏匹配证据的 warning 标成 unmatched；有独立证据时再标 recovered 或 possible-reattribution。不要由缺少退出记录直接判断恢复，也不要强行归给接收回调的进程。
+系统/OEM 平台应保留 event id、原 application token、focus target 和责任判断过程。普通应用的 APM 应先把缺乏匹配依据的 warning 标成 unmatched；有独立依据时再标 recovered 或 possible-reattribution。缺少退出记录时就先停在 unmatched，恢复与否、归责给谁，都等有了独立依据再定。
 
 <!-- gracker-diagram: ed09-07-attribution -->
 ![正式归责变化与 warning 的关联边界](../../assets/diagrams/ch09/ed09-07-attribution.png)
@@ -856,7 +856,7 @@ WMS 解析出 Activity 或 PID 后，调用 `ActivityManagerInternal.inputDispat
 
 ### 11. 一条正确的时序
 
-在实际 timeout 恰为 5 秒、HW=1、相关 flag 开启且调度及时的示意中，T0 指建立本次等待状态的时刻，原输入事件的 eventTime 可能更早：
+我们用一个理想示意把前面的环节串起来：实际 timeout 恰为 5 秒、HW=1、相关 flag 开启且调度及时，T0 指建立本次等待状态的时刻，原输入事件的 eventTime 可能更早：
 
 
 ```text
@@ -882,11 +882,11 @@ T0+5.0s+ WMS / AMS / AnrHelper 处理栈、报告、UI 或 kill
 <!-- gracker-diagram: ed09-07-timeliness -->
 ![及时与延迟检查的两种预警时序](../../assets/diagrams/ch09/ed09-07-timeliness.png)
 
-图：把正常算例和迟到检查并排对照：有预定点，不代表 App 能得到固定长度的诊断窗口。
+图：把正常算例和迟到检查并排对照：预定点是定好的，App 实际得到的诊断窗口长短不一。
 
 ### 12. `2s / 5s / 10s` 各自的计时对象
 
-pre-ANR 代码附近还有两个常量：
+pre-ANR 代码附近还有两个常量，我们先记住它们的值：
 
 - `SLOW_EVENT_PROCESSING_WARNING_TIMEOUT = 2s`；
 - `STALE_EVENT_TIMEOUT = 10s × HwTimeoutMultiplier()`。
@@ -896,7 +896,7 @@ pre-ANR 代码附近还有两个常量：
 <!-- gracker-diagram: ch09-07-51-timeout-objects -->
 ![2 秒、5 秒、10 秒的不同对象](../../assets/diagrams/ch09/ch09-07-51-timeout-objects.png)
 
-图：这些常量不构成2秒预警、5秒ANR、10秒丢弃的统一状态机；先确认每条路径监视的对象。
+图：这些常量拼不成“2 秒预警、5 秒 ANR、10 秒丢弃”的统一状态机；先确认每条路径监视的对象。
 
 - slow-event warning 用于记录事件处理过慢的日志；
 - pre-ANR 的 2 秒指 deadline 前最小剩余 window；
@@ -929,7 +929,7 @@ Perfetto 不会自动生成固定的 `/data/anr` 产物。需要预先配置持�
 <!-- gracker-diagram: ed09-07-evidence -->
 ![从预警载荷到 Input 现场的证据关联](../../assets/diagrams/ch09/ed09-07-evidence.png)
 
-图：用一条取证流程连接通用 key 与 Input 特有线索，避免两套步骤重复铺陈。
+图：一条取证流程把通用 key 与 Input 特有线索连起来。
 
 ### 14. 工程接入建议
 
@@ -965,7 +965,7 @@ Perfetto 不会自动生成固定的 `/data/anr` 产物。需要预先配置持�
 - deadline 前 `system_server` 被 CPU 或锁延迟；
 - `ApplicationExitInfo.AnrInfo` 存在与缺失两条分支。
 
-### Input pre-ANR 的版本与实现边界
+### Input pre-ANR 的版本与实现范围
 
 | 平台 | 已核对结论 |
 |---|---|
