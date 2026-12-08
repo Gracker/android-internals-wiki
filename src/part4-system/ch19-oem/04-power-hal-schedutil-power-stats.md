@@ -178,7 +178,7 @@ last_consolidated_at: '2026-08-24'
 ### 先分清四层职责
 
 
-功耗问题适合按四层排查：应用层、Framework / HAL 层、内核层、固件 / 硬件层。表格列出了每一层的典型接口和职责，我们先借助它把层次分清，再进入各层的细节。governor 是 CPU 调频策略，HAL 负责连接系统与厂商实现。把层次混在一起，很容易把提示、调度和硬件动作误写成一条固定调用链。
+排查功耗问题时，先把层次分清：应用层、Framework / HAL 层、内核层、固件 / 硬件层各管一段。下表列出每一层的典型接口和职责，我们借助它先分清层次，再进入各层细节。这里的 governor 指 CPU 调频策略，HAL 则是系统与厂商实现之间的连接层。把层次混在一起，很容易把提示、调度和硬件动作误写成一条固定调用链。
 
 | 层次 | 典型接口或组件 | 谁能直接使用 | 可确认的职责 |
 |---|---|---|---|
@@ -187,13 +187,13 @@ last_consolidated_at: '2026-08-24'
 | 内核层 | 调度器、`schedutil`、cpufreq/devfreq、cpuidle、thermal | 内核及特权调试工具 | 根据负载和约束选择任务位置、CPU/GPU 性能级别与空闲状态 |
 | 固件 / 硬件层 | 电源控制器、DVFS 控制器、PMIC、片上热传感器 | 厂商固件与驱动 | 执行电压、时钟、电源域和过热保护动作 |
 
-表里几个组件先交代一下：cpufreq、devfreq 和 cpuidle 分别管理 CPU 频率、其他设备频率与 CPU 空闲状态，thermal 是内核温控子系统，DVFS（Dynamic Voltage and Frequency Scaling） 配合负载调整电压和频率，PMIC（Power Management Integrated Circuit） 是电源管理芯片。这四层不是各干各的：每层都会改变下一层收到的输入或约束，再根据温度、性能和能耗结果继续调整。
+表里几个组件先交代一下：cpufreq、devfreq 和 cpuidle 分别管理 CPU 频率、其他设备频率与 CPU 空闲状态，thermal 是内核温控子系统，DVFS（Dynamic Voltage and Frequency Scaling） 配合负载调整电压和频率，PMIC（Power Management Integrated Circuit） 是电源管理芯片。这四层相互牵连：每层都会改变下一层收到的输入或约束，再根据温度、性能和能耗结果继续调整。
 
 可选能力要看设备实现：`IPower.aidl` 明确允许平台忽略某个 `Mode` 或 `Boost`，调用前先用 `isModeSupported()`、`isBoostSupported()` 查询支持情况。看到 AIDL（Android Interface Definition Language，Android 接口定义语言） 枚举，我们知道的只是接口契约存在；往下每一层都要重新确认。
 
 ### 冻结的 Power AIDL 契约
 
-系统与厂商实现之间的跨进程接口契约由 AIDL 描述。`android-17.0.0_r1` 冻结的 `android.hardware.power` AIDL 是 v7：`Mode.aidl` 定义 19 个持续状态，包括 `LOW_POWER`、`SUSTAINED_PERFORMANCE`、`LAUNCH`、`GAME` 与多档相机流模式；`Boost.aidl` 定义 6 个短时提示，包括 `INTERACTION`、`DISPLAY_UPDATE_IMMINENT`、`ML_ACC`、音频和相机提示。
+系统与厂商实现之间隔着一层跨进程接口，接口契约由 AIDL 描述，并且是冻结的。`android-17.0.0_r1` 冻结的 `android.hardware.power` AIDL 是 v7：`Mode.aidl` 定义 19 个持续状态，包括 `LOW_POWER`、`SUSTAINED_PERFORMANCE`、`LAUNCH`、`GAME` 与多档相机流模式；`Boost.aidl` 定义 6 个短时提示，包括 `INTERACTION`、`DISPLAY_UPDATE_IMMINENT`、`ML_ACC`、音频和相机提示。
 
 Hint Session 让一组线程持续报告目标时长和实际用时，`IPower` 还定义 FMQ（Fast Message Queue，快速消息队列）Session Channel、CPU/GPU headroom 和显示合成反馈等接口；headroom 是当前还能分配多少 CPU 或 GPU 资源的估计值。FMQ（Fast Message Queue） 基于共享内存，可减少高频 Binder 调用。
 
@@ -201,9 +201,9 @@ Hint Session 让一组线程持续报告目标时长和实际用时，`IPower` �
 
 `IPower.setMode()` 与 `setBoost()` 是 Framework 到厂商 HAL 的接口，普通应用 SDK 里没有这两个入口。应用侧能用的是 `PowerManager.isPowerSaveMode()` 读取省电模式，或动态注册 `ACTION_POWER_SAVE_MODE_CHANGED` 后调整自己的同步、动画和预取策略。`setPowerSaveModeEnabled()` 则是隐藏的 `@SystemApi`，还要求 `DEVICE_POWER` 或 `POWER_SAVER` 权限，留给系统组件使用。
 
-厂商 Power HAL 收到提示后可以调整 CPU、GPU、内存总线或空闲策略，也可以按本机策略忽略它。要判断某次提示落在哪条硬件路径上，需要目标设备的 HAL 源码、厂商 trace marker 或寄存器级证据；“`LAUNCH` 一定调用 Qualcomm 的 RPMh 硬件资源请求通道”“`GAME` 一定锁定某档 GPU 频率”这类固定映射，要拿到证据才写得出来。
+厂商 Power HAL 收到提示后可以调整 CPU、GPU、内存总线或空闲策略，也可以按本机策略忽略它。要判断某次提示落在哪条硬件路径上，需要目标设备的 HAL 源码、厂商 trace marker 或寄存器级的记录；“`LAUNCH` 一定调用 Qualcomm 的 RPMh 硬件资源请求通道”“`GAME` 一定锁定某档 GPU 频率”这类固定映射，要拿到其中一种依据才写得出来。
 
-#### Mode/Boost 与 Hint Session 是两条入口
+#### Mode/Boost 与 Hint Session 两条入口
 
 
 `Mode` 和 `Boost` 由系统场景或特权调用触发，Hint Session 则由应用主动创建。我们先看系统侧这条：`PowerManagerService` 中的交互、亮灭屏、Device Idle 等事件进入 `setPowerModeInternal()` 或 `setPowerBoostInternal()`，Binder 对外暴露的相应方法要求 `DEVICE_POWER` 权限。省电策略禁用启动加速时，Framework 会过滤 `LAUNCH`：
@@ -249,7 +249,7 @@ flowchart TD
 ### schedutil 的频率决策
 
 
-`schedutil` 是基于调度器负载的 CPU 调频策略。在内核标签 `android17-6.18-2026-06_r6` 中，它已通过 `sugov_get_util()` 接入 `sched_ext` 的 CPU 性能目标。`sched_ext` 简称 SCX，允许用 BPF 程序定义调度策略，这些 BPF 程序在受约束的内核执行环境中运行；CFS/fair class 是 Linux 普通任务使用的公平调度类。看频率决策时，我们要同时知道 CFS 与 SCX 各自给了多少利用率。
+到了内核这一层，频率决策由 governor 负责；`schedutil` 就是其中基于调度器负载的 CPU 调频策略。在内核标签 `android17-6.18-2026-06_r6` 中，它已通过 `sugov_get_util()` 接入 `sched_ext` 的 CPU 性能目标。`sched_ext` 简称 SCX，允许用 BPF 程序定义调度策略，这些 BPF 程序在受约束的内核执行环境中运行；CFS/fair class 是 Linux 普通任务使用的公平调度类。看频率决策时，我们要同时知道 CFS 与 SCX 各自给了多少利用率。
 
 下面的节选展示 CFS 与 SCX 同时参与时的计算入口。
 
@@ -260,9 +260,9 @@ if (!scx_switched_all())
     util += cpu_util_cfs_boost(sg_cpu->cpu);
 ```
 
-SCX BPF 调度器通过 `scx_bpf_cpuperf_set(cpu, perf)` 写入相对于该 CPU 最大性能的线性目标，范围为 `[0, SCX_CPUPERF_ONE]`，并触发 `cpufreq_update_util()`。SCX 启用时先把每个 CPU 的 target 初始化为 `SCX_CPUPERF_ONE`，运行后再由 BPF 策略更新。这个目标是归一化性能值，单位既非 kHz，也非 OPP（Operating Performance Point，运行性能点）序号；OPP 指一组可用的频率与电压配置。再往下一层，CPU 怎么分组、每个 cpufreq policy（共用一次调频决策的 CPU 组）覆盖哪些核、驱动、频率上下限和温控约束，都会改变最终结果。
+SCX BPF 调度器通过 `scx_bpf_cpuperf_set(cpu, perf)` 写入相对于该 CPU 最大性能的线性目标，范围为 `[0, SCX_CPUPERF_ONE]`，并触发 `cpufreq_update_util()`。SCX 启用时先把每个 CPU 的 target 初始化为 `SCX_CPUPERF_ONE`，运行后再由 BPF 策略更新。这个目标是归一化性能值，和 kHz、OPP（Operating Performance Point，运行性能点）序号不在一个尺度上；OPP 指一组可用的频率与电压配置。再往下一层，CPU 怎么分组、每个 cpufreq policy（共用一次调频决策的 CPU 组）覆盖哪些核、驱动、频率上下限和温控约束，都会改变最终结果。
 
-三种运行状态应分开解释：
+三种运行状态下，`schedutil` 拿到的输入各不相同，我们分开看：
 
 | SCX 状态 | SCX target | fair-class 利用率 | `schedutil` 输入 |
 | --- | ---: | ---: | --- |
@@ -272,7 +272,7 @@ SCX BPF 调度器通过 `scx_bpf_cpuperf_set(cpu, perf)` 写入相对于该 CPU 
 
 iowait boost 会在任务等待 I/O 后唤醒时临时抬高利用率，uclamp（utilization clamp）则给任务或任务组设置利用率上下限。在 partial switch 下，fair-class 利用率仍会加入；fair class 是和 SCX 并存的调度路径，SCX 在场时它也在工作。
 
-频率更新的节奏是设备相关的，没有跨设备统一的 10 ms 一类约定。`sugov_should_update_freq()` 会检查 policy 是否可以更新以及频率上下限是否变化，普通更新还受 `freq_update_delay_ns` 的速率限制，初值来自 `cpufreq_policy_transition_delay_us(policy)`。`get_next_freq()` 经 `map_util_freq()` 或厂商钩子给出原始频率，再由 `cpufreq_driver_resolve_freq()` 解析成驱动支持的档位；支持 fast switch（快速切换） 时直接更新，否则由工作线程延后执行。还有一点读源码时容易漏：共用一个 policy 的多个 CPU 会取处理后的最大利用率，所以给某个 CPU 写入 target，硬件改变的可能是一组 CPU 的频率。
+频率更新的节奏是设备相关的，没有跨设备统一的 10 ms 一类约定。一次更新从 `sugov_should_update_freq()` 开始：它检查 policy 当前是否可以更新、频率上下限有没有变化，普通更新还受 `freq_update_delay_ns` 的速率限制，这个初值来自 `cpufreq_policy_transition_delay_us(policy)`。通过之后，`get_next_freq()` 经 `map_util_freq()` 或厂商钩子算出原始频率，`cpufreq_driver_resolve_freq()` 再把它解析成驱动支持的档位；支持 fast switch（快速切换） 时直接更新，否则交给工作线程延后执行。读这段源码时还有一点容易漏：共用一个 policy 的多个 CPU 会取处理后的最大利用率，所以我们给某个 CPU 写入 target，硬件改变的可能是一组 CPU 的频率。
 
 <!-- gracker-diagram: a202-05-frequency-request -->
 ![从性能目标到频率执行](../../assets/diagrams/ch19/a202-05-frequency-request.png)
@@ -298,16 +298,18 @@ iowait boost 会在任务等待 I/O 后唤醒时临时抬高利用率，uclamp�
 
 `android17-6.18-2026-06_r6/include/trace/hooks/sched.h` 中，名称含 `android_vh_scx_` 的钩子声明共 11 个，覆盖启用状态、异常退出、CPU 可运行性、迁移、入队、时间片和调度类切换修正。它们供 GKI（Generic Kernel Image，通用内核镜像）的厂商模块扩展调度行为，不是 Power HAL 到 SCX 的标准协议；数量和函数签名也只对应这个内核标签。
 
-SCX 遇到 BPF 错误、可运行任务长时间得不到执行（runnable task stall）或 `SysRq-S` 时，会终止调度器并把任务交回 fair class；`SysRq-D` 只输出诊断 dump。退出后 `scx_cpuperf_target()` 返回 0，`scx_switched_all()` 为 false，下次 `schedutil` 更新会重新加入 fair-class 利用率。到这里要分清两条恢复路径：SCX 退出由内核自己完成，设备厂商在 SCX 之外保留的 Boost、uclamp 或固件状态仍需自行设计超时和清理；Power HAL 服务死亡后的封装层（wrapper）重连是另一条，两者互不替代。
+SCX 遇到 BPF 错误、可运行任务长时间得不到执行（runnable task stall）或 `SysRq-S` 时，会终止调度器并把任务交回 fair class；`SysRq-D` 只输出诊断 dump。退出后 `scx_cpuperf_target()` 返回 0，`scx_switched_all()` 为 false，下次 `schedutil` 更新会重新加入 fair-class 利用率。
+
+到这里要分清两条恢复路径。一条在内核侧：SCX 退出由内核自己完成，设备厂商在 SCX 之外保留的 Boost、uclamp 或固件状态仍需自行设计超时和清理。另一条在 HAL 侧：Power HAL 服务死亡后的封装层（wrapper）负责重连。两条路径各管各的，互不替代。
 
 ### 三类厂商公开驱动能证明什么
 
 
-公开内核树提供了部分厂商硬件的基础驱动。这些代码能说明某类控制器怎样接入 Linux，也能限定本文可以确认的范围；量产手机的厂商模块、Power HAL 和固件往往还有额外实现。
+这一节我们看三类公开驱动。公开内核树提供了部分厂商硬件的基础驱动，这些代码能说明某类控制器怎样接入 Linux，也能限定本文可以确认的范围；量产手机的厂商模块、Power HAL 和固件往往还有额外实现。
 
 #### Qualcomm：RPMh 与硬件 cpufreq
 
-内核树中的 `drivers/soc/qcom/rpmh.c` 和 `drivers/soc/qcom/rpmh-rsc.c` 实现 RPMh/RSC 的内核消息通道。RPMh（Resource Power Manager hardware）负责接收资源状态请求，RSC（Resource State Coordinator）是向 RPMh 发送这些请求的控制器；`rpmh_write()`、`rpmh_write_async()` 与批量 API 把资源命令送入控制器。这些源码能证明的是“Linux 驱动可通过 RPMh 请求资源状态”；要断言“用户空间 Power HAL 直接调用某个内核函数”，还差目标机的证据。
+内核树中的 `drivers/soc/qcom/rpmh.c` 和 `drivers/soc/qcom/rpmh-rsc.c` 实现 RPMh/RSC 的内核消息通道。RPMh（Resource Power Manager hardware）负责接收资源状态请求，RSC（Resource State Coordinator）是向 RPMh 发送这些请求的控制器；`rpmh_write()`、`rpmh_write_async()` 与批量 API 把资源命令送入控制器。这些源码能证明的是“Linux 驱动可通过 RPMh 请求资源状态”；要断言“用户空间 Power HAL 直接调用某个内核函数”，还差目标机上的依据。
 
 `drivers/cpufreq/qcom-cpufreq-hw.c` 则展示一条硬件 cpufreq 路径：
 
@@ -324,7 +326,7 @@ SCX 遇到 BPF 错误、可运行任务长时间得不到执行（runnable task 
 
 `mediatek-cpufreq.c` 会协调 CPU 核心电压 Vproc、可选的 SRAM 电压 Vsram、CPU 时钟与 PLL（Phase-Locked Loop，锁相环）。regulator 是内核中的稳压器接口；升频和降频阶段要按电压约束安排顺序，切换 PLL 时还会使用稳定的中间时钟。另一条路径 `mediatek-cpufreq-hw.c` 从最多 32 项的硬件 LUT 建表，并包含 Energy Model（内核能耗模型）注册和软硬件混合 DVFS 变体支持。
 
-这些源码可以证明 MediaTek 平台存在多种 cpufreq 实现。再往前一步就要靠目标内核或跟踪证据：所有 Dimensity 产品是否使用同一个“硬件预测器”、Power HAL 是否固定经过 `mtlp`、`hw_flower` 这类用户空间或固件路径，都要逐台核实。CorePilot 是厂商品牌名，task packing（把可运行任务集中到较少 CPU 上）、核心选择和 Boost 策略也一样，具体实现从品牌名推不出来。
+这些源码可以证明 MediaTek 平台存在多种 cpufreq 实现。再往前一步就要靠目标内核或跟踪记录：所有 Dimensity 产品是否使用同一个“硬件预测器”、Power HAL 是否固定经过 `mtlp`、`hw_flower` 这类用户空间或固件路径，都要逐台核实。CorePilot 是厂商品牌名，task packing（把可运行任务集中到较少 CPU 上）、核心选择和 Boost 策略也一样，具体实现从品牌名推不出来。
 
 #### Samsung：ASV 和 TMU 的公开边界
 
@@ -352,7 +354,7 @@ Xclipse GPU 的 DVFS、固件和产品策略要以相应设备的公开驱动、
 #### 用 `PerformanceHintManager` 描述周期工作
 
 <!-- gracker-diagram: a202-08-hint-session-lifetime -->
-![Hint Session 的周期工作闭环](../../assets/diagrams/ch19/a202-08-hint-session-lifetime.png)
+![Hint Session 的生命周期与周期反馈](../../assets/diagrams/ch19/a202-08-hint-session-lifetime.png)
 
 图：会话把目标预算与实际用时交给系统；实际频率、核心和功耗由设备结合温控预算决定，应用仍需减少无效工作。
 
@@ -395,7 +397,7 @@ ADPF（Android Dynamic Performance Framework，Android 动态性能框架）提�
 
 接口可能返回 `NaN`（Not a Number，表示当前没有有效数值），例如设备不支持或调用过快。首次调用后的几秒内，如果温度样本还不足以预测，系统会返回当前 headroom，暂不使用 `forecastSeconds` 指定的预测时间。AOSP 文档建议调用频率不超过约每秒一次；更频繁地读取慢变化传感器没有收益。我们把 headroom 与 `getCurrentThermalStatus()` 放在一起用，可以决定何时降低画质、减小批量任务或延后预取。
 
-`getThermalHeadroomThresholds()` 从 API 35 开始提供，用于读取设备为各温控状态定义的 headroom 阈值；返回的映射只包含厂商已定义的阈值。API 36 起，阈值可能在两次调用之间变化，应用可通过 `addThermalHeadroomListener()` 接收变化通知，不能把首次查询结果当作永久配置。该功能未启用时会抛出 `UnsupportedOperationException`，温控服务尚未就绪时会抛出 `IllegalStateException`。不同设备的传感器和阈值模型可能不同，跨机比较原始 headroom 数字时要保留这项限制。[来源：PowerManager API](https://developer.android.com/reference/android/os/PowerManager#getThermalHeadroomThresholds())
+`getThermalHeadroomThresholds()` 从 API 35 开始提供，用于读取设备为各温控状态定义的 headroom 阈值；返回的映射只包含厂商已定义的阈值。API 36 起，阈值可能在两次调用之间变化，应用可通过 `addThermalHeadroomListener()` 接收变化通知；首次查询到的阈值只代表查询当时的情况。该功能未启用时会抛出 `UnsupportedOperationException`，温控服务尚未就绪时会抛出 `IllegalStateException`。不同设备的传感器和阈值模型可能不同，跨机比较原始 headroom 数字时要保留这项限制。[来源：PowerManager API](https://developer.android.com/reference/android/os/PowerManager#getThermalHeadroomThresholds())
 
 #### CPU/GPU headroom 的含义
 
@@ -408,7 +410,7 @@ API 36 起，`SystemHealthManager` 提供可选的 `getCpuHeadroom()` 与 `getGp
 
 CPU 参数可指定属于本进程的 TID，这些线程还必须具有相同的 CPU affinity（允许线程运行的 CPU 集合）。接口契约里没有固定的 100 ms 轮询间隔，具体数值以查询结果为准。
 
-CPU/GPU headroom 主要反映近期历史负载，查询后可用容量仍可能变化，不能当作下一周期的性能保证。负载稀疏或不稳定时，读数可能不足以指导调整；避免每次轮询都激进地增减工作量，以免产生振荡。[来源：SystemHealthManager 源码说明（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java)
+CPU/GPU headroom 主要反映近期历史负载，查询后可用容量仍可能变化；它说明的是最近这段时间的情况，下一周期的性能还要以届时的读数为准。负载稀疏或不稳定时，读数可能不足以指导调整；避免每次轮询都激进地增减工作量，以免产生振荡。[来源：SystemHealthManager 源码说明（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java)
 
 #### 应用与调度策略的分工
 
@@ -461,7 +463,7 @@ ODPM rail 在电池输出的下游测量子系统能量，充电状态对它的�
 
 ### 按控制链路做运行态排查
 
-排查前要固定产品配置：软件构建指纹、内核版本（kernel release）、`CONFIG_SCHED_CLASS_EXT`、调频策略、cpufreq policy 分组和当前温控状态。这里最容易想当然的是 SCX 的启用层级：内核包含 SCX 支持，不代表设备已经加载 BPF 调度器；加载调度器后，也未必进入 full switch。
+排查前要固定产品配置：软件构建指纹、内核版本（kernel release）、`CONFIG_SCHED_CLASS_EXT`、调频策略、cpufreq policy 分组和当前温控状态。这里最容易想当然的是 SCX 的启用层级：内核包含 SCX 支持，只说明内核有这项能力；设备上是否已经加载 BPF 调度器，加载后是否进入 full switch，要靠下面的 sysfs 节点分别确认。
 
 sched_ext 的运行状态从两组 sysfs 节点读取：顶层节点描述全局启用情况，`root/` 描述当前活动的 BPF 调度器。
 
@@ -493,7 +495,7 @@ sched_ext 的运行状态从两组 sysfs 节点读取：顶层节点描述全局
 
 #### 2. 固定可控变量
 
-屏幕亮度应按实测 nit 对齐；nit 是亮度单位，1 nit 等于 1 cd/m²。系统百分比刻度不可跨设备直接比较。分辨率、刷新率、色彩模式、网络、账号同步、定位、音量、工作负载数据、起始电量和起始温度都要记录。运行前等待温度回到预设范围。
+屏幕亮度应按实测 nit 对齐；nit 是亮度单位，1 nit 等于 1 cd/m²。系统百分比刻度在不同设备上对应的亮度可能不同，跨设备比较要以实测值为准。分辨率、刷新率、色彩模式、网络、账号同步、定位、音量、工作负载数据、起始电量和起始温度都要记录。运行前等待温度回到预设范围。
 
 主动风冷会改变真实用户场景的热稳态。若目标是分离芯片计算成本，可以增设恒温或主动冷却组；若目标是评估手持设备持续性能，应保留原机散热条件。两组数据要分开报告。
 
@@ -515,7 +517,7 @@ Perfetto 至少同时观察：
 - 应用自定义时间片（slice）、FrameTimeline 或业务阶段；
 - 设备支持时的电池计数器与 power rail。
 
-频率升高和功率尖峰是相关证据，要证明因果还需要更多东西。我们可以对齐唤醒、等待运行的任务队列（runnable backlog）、Hint 标记、频率、rail 能量和任务阶段，再用对照实验逐步缩小原因。没有厂商标记时，结论写成“观察到的系统响应”即可，不要给闭源模块强行命名。
+频率升高和功率尖峰同时出现，只能说明两者相关；要证明因果还需要更多东西。我们可以对齐唤醒、等待运行的任务队列（runnable backlog）、Hint 标记、频率、rail 能量和任务阶段，再用对照实验逐步缩小原因。没有厂商标记时，结论写成“观察到的系统响应”即可，不要给闭源模块强行命名。
 
 ### 面向不同角色的检查表
 
@@ -537,15 +539,15 @@ Perfetto 至少同时观察：
 #### 性能分析工程师
 
 - 记录完整设备和实验环境，而非只记录 SoC 品牌；
-- 区分电池计数器、片上 rail 和外部功耗仪的测量边界；
+- 区分电池计数器、片上 rail 和外部功耗仪的测量范围；
 - 对比功耗时同时对齐工作量和完成时间；
 - 把源码可证事实、目标机观测和推断分栏记录。
 
 ### 结语
 
-这一部分我们看到，平台为各厂商提供同一套 Power AIDL 契约，厂商仍可按硬件、固件和整机目标选择实现方式。公开源码能够确认接口、通用调度逻辑和部分硬件驱动，却无法替代目标设备验证。
+这一部分我们看到，平台为各厂商提供同一套 Power AIDL 契约，厂商仍可按硬件、固件和整机目标选择实现方式。公开源码能够确认接口、通用调度逻辑和部分硬件驱动；目标设备上的实际表现，还要在目标设备上验证。
 
-应用侧较稳妥的路径是使用 `PerformanceHintManager`、温控状态、资源余量和功耗监视器等公开能力，并通过减少工作量改善能效。系统侧排查要分层观察 Framework 提示、内核调度与频率、温控约束和固件响应。控制变量、记录测量范围并保留跟踪证据，才能让跨 SoC 功耗结论经得起复查。
+应用侧较稳妥的路径是使用 `PerformanceHintManager`、温控状态、资源余量和功耗监视器等公开能力，并通过减少工作量改善能效。系统侧排查要分层观察 Framework 提示、内核调度与频率、温控约束和固件响应。控制变量、记录测量范围并保留跟踪记录，才能让跨 SoC 功耗结论经得起复查。
 
 ## Power Stats 能量实体、驻留与归因
 
@@ -587,7 +589,7 @@ OEM 差异也从这里开始：
 
 - 厂商只接入少量 rail 时，系统服务诊断命令 `dumpsys powerstats` 仍会列出对象，但覆盖范围有限。
 - 厂商没有提供 `EnergyConsumerAttribution[]` 时，PowerStats 数据给不出该组件的 UID 分摊。
-- 计数器复位、时间戳错误或单位换算错误，会让上层工具读到格式正确但无法比较的数据。
+- 计数器复位、时间戳错误或单位换算错误，会让上层工具读到格式正确、却已经失去可比性的数据。
 
 #### Framework 的三条数据使用路径
 
@@ -647,7 +649,7 @@ BatteryTrigger 在系统报告的电池百分比下降时记录状态驻留。Ti
 
 公开 Power Monitor API 从 API 35 开始提供。`getSupportedPowerMonitors()` 异步返回两类对象：直接测得的 `POWER_MONITOR_TYPE_MEASUREMENT` 与直接测量或模型计算的 `POWER_MONITOR_TYPE_CONSUMER`；空列表是合法结果。有一个坑：PowerMonitor 的 index 在重启后不保证稳定，应用只能使用本次查询返回的对象，index 不要持久化。
 
-`ACCESS_FINE_POWER_MONITORS` 是 `signature|privileged|development` 级别权限，普通第三方应用通常无法获得。服务为两类调用方维护独立缓存：
+`ACCESS_FINE_POWER_MONITORS` 是 `signature|privileged|development` 级别权限，普通第三方应用通常不在它的授权范围内。服务为两类调用方维护独立缓存：
 
 - 无该权限时，缓存最长复用 20 秒，结果标为 `GRANULARITY_UNSPECIFIED`；
 - 有该权限时，缓存最长复用 250 毫秒，结果标为 `GRANULARITY_FINE`。
@@ -660,7 +662,7 @@ BatteryTrigger 在系统报告的电池百分比下降时记录状态驻留。Ti
 
 #### 按能力描述 OEM 实现
 
-闭源实现无法从 AOSP 主线核对时，我们可以按观测到的能力给设备分级。L0–L4 是本文使用的验收约定，不是 Android 官方等级：
+对于 AOSP 主线里核对不到的闭源实现，我们可以按观测到的能力给设备分级。L0–L4 是本文使用的验收约定，不是 Android 官方等级：
 
 | 能力等级 | 典型表现 | 适合的分析场景 |
 |---|---|---|
@@ -681,7 +683,7 @@ BatteryTrigger 在系统报告的电池百分比下降时记录状态驻留。Ti
 2. **使用累计值差分**：一次任务的能量取结束累计值减去开始累计值。若计数器下降，先排查重启、HAL 复位、回绕或对象映射变化，负差值要在排查清楚后才能使用。
 3. **区分两种时间戳**：原始 HAL 结果使用 `CLOCK_BOOTTIME`；Logger 的落盘数据转换为 Unix 时间。混合两条路径时要先转换到同一时间轴。
 4. **对齐实验窗口**：保持工作负载、屏幕状态、电量区间、温度和网络条件一致。平均功率可用能量差除以同一窗口的时长计算。
-5. **单独标注 UID 分摊**：组件总能量与 UID 分摊的证据强度不同。分摊缺失只说明 HAL 没有返回这项数据，据此说某个应用没有耗电就过头了。
+5. **单独标注 UID 分摊**：组件总能量与 UID 分摊的可信程度不同。分摊缺失只说明 HAL 没有返回这项数据，据此说某个应用没有耗电就过头了。
 6. **用外部仪器校验**：片上 rail 可能漏掉屏幕、射频或 PMIC 转换损耗。跨设备总能量结论应同时给出外部功耗仪或电池侧测量的校验结果。
 7. **记录来源**：报告中写明机型、软件构建指纹、内核版本、HAL 路径、对象清单、采样时长、权限与 Power Monitor granularity。
 
@@ -724,7 +726,7 @@ adb shell dumpsys powerstats --proto residency
 1. **确认 HAL 路径**：区分 AIDL v2、HIDL 1.0 与未初始化状态，记录服务是否使用默认 fake 实现。
 2. **检查对象清单**：对象数量、名称或类型不同，统计覆盖范围已经不同。
 3. **核对累计值**：用同一对象的结束值减开始值，排除重启、复位、回绕和对象 ID 变化。
-4. **检查 UID 分摊**：缺少 UID 分摊数据的设备无法仅靠 PowerStats 给出组件内的应用分摊。
+4. **检查 UID 分摊**：缺少 UID 分摊数据的设备，PowerStats 这条路只到组件总量，组件内按应用拆分的数据要靠别的来源。
 5. **区分采集路径**：Logger 的默认 2 分钟/1 小时周期、BatteryTrigger、公开 Power Monitor 的缓存是三种不同节奏。
 6. **确认权限和扰动**：系统组件记录隐藏 `@SystemApi` 的 `PowerMonitorReadings.getGranularity()`；普通应用通过公开的 `getTimestampMillis()` 核对读数时间。公开读数还包含按 UID 生成的随机扰动。
 7. **比较业务代码**：测量范围和时间窗口一致后，再分析线程、网络、渲染或媒体行为。
