@@ -58,11 +58,13 @@ sources:
 
 建立一条新连接前通常要先解析域名，但一次 HTTP 请求未必触发解析：连接池能复用现有连接，HTTP/2、HTTP/3 也能在同一连接上承载多次请求。所以诊断 DNS 问题要先回答三个问题：本次请求有没有触发解析、解析绑定在哪条网络、后续连接实际用了哪个结果。这些答案也决定了我们往下该看系统 resolver（解析器）还是应用侧的 HTTPDNS（通过 HTTP API 获取解析结果的应用侧方案）。
 
-[12.1 Android 网络与 TLS 性能优化](01-android-network-tls-performance.md)介绍请求阶段、连接和传输协议，[1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)说明平台网络状态与系统如何选择默认网络。诊断时，我们要做的就是把这两章的应用侧事件对应到系统调用路径上，让每一步都落到可核对的系统证据。
+> 源码基线：AOSP `android-17.0.0_r1`；下文“固定 r1”均指这个版本。
+
+[12.1 Android 网络与 TLS 性能优化](01-android-network-tls-performance.md)介绍请求阶段、连接和传输协议，[1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)说明平台网络状态与系统如何选择默认网络。诊断时，我们要做的就是把这两章里的应用侧事件对应到系统调用路径上，弄清楚每一步分别该核对什么。
 
 ## 一、四层边界：调用方、框架、resolver、netd
 
-Android 应用常用的解析入口包括：
+要回答“解析绑定在哪条网络”这个问题，先得分清一条查询从应用到 netd 要经过哪几方。先看调用方：Android 应用常用的解析入口包括：
 
 - `InetAddress.getAllByName()` 与 `Network.getAllByName()`；
 - API 29 起提供的 `android.net.DnsResolver`；
@@ -74,7 +76,7 @@ Android 应用常用的解析入口包括：
 <!-- gracker-diagram: ch12-02-02-dns-socket-network -->
 ![解析网络与后续 socket 的网络选择](../../assets/diagrams/ch12/ch12-02-02-dns-socket-network.png)
 
-图：解析与连接两侧分别确定Network，不能只绑定DNS就推断后续路由。 未指定网络还受进程绑定与入口规则影响；数值地址、localhost、.local有专门路径。
+图：解析用哪条网络、连接用哪条网络，是两侧分别确定的；只绑定了 DNS，后续路由仍要另看。未指定网络时，还受进程绑定与入口规则影响；数值地址、localhost、.local 有专门路径。
 
 | 层级 | 典型组件 | 主要职责 | 应用侧证据 |
 |---|---|---|---|
@@ -83,12 +85,12 @@ Android 应用常用的解析入口包括：
 | DNS Resolver 模块 | `com.android.resolv`、`IDnsResolver` | 按 `netId`（系统分配的网络标识）保存配置与缓存，执行 DNS 查询和 Private DNS | `dumpsys dnsresolver` |
 | native 网络管理 | `netd`（Android 原生网络管理服务） | 创建网络、路由、接口、权限、转发规则 | `dumpsys connectivity`、平台日志 |
 
-“netd 负责 Android DNS”这个说法把两个服务混成了一个。resolver 源码在 `packages/modules/DnsResolver`，native `netd` 在 `system/netd`；`ConnectivityService` 在同一个网络生命周期里分别调用它们，我们看证据时也要分别对号。
+“netd 负责 Android DNS”这个说法把两个服务混成了一个。resolver 源码在 `packages/modules/DnsResolver`，native `netd` 在 `system/netd`；`ConnectivityService` 在同一个网络生命周期里分别调用它们，我们核对时也要分别对号。
 
 <!-- gracker-diagram: ch12-02-01-resolver-control-query -->
 ![应用查询路径与系统配置路径分工](../../assets/diagrams/ch12/ch12-02-01-resolver-control-query.png)
 
-图：区分应用查询数据通路、系统配置Binder和native网络管理。 App连线是概念调用路径，省略Bionic/兼容代理细节；IDnsResolver是系统受权配置入口，不是普通应用查询Binder。
+图：应用查询的数据通路、系统配置的 Binder 通路和 native 网络管理，是三条要分开看的线。App 连线只是概念上的调用路径，省略了 Bionic 与兼容代理的细节；IDnsResolver 是系统受权的配置入口，普通应用的查询不走这条 Binder。
 
 ## 二、版本迁移：从 netd 内部代码到独立主线模块
 
@@ -113,7 +115,7 @@ Android 应用常用的解析入口包括：
 
 ### 3.1 Looper、Executor 与取消信号分别控制什么
 
-Android 17 新增 `DnsResolver(Context, Looper)`；API 29 的 `DnsResolver.getInstance()` 在 API 37 被标记为废弃。`Context` 用于访问系统服务；可空的 `Looper` 监视查询文件描述符事件，传 `null` 时使用主 Looper；传入的 `Executor` 则在普通 `query()` / `rawQuery()` 的 FD 就绪路径上读取结果并执行回调。业务回调跑在哪个线程由 `Executor` 决定，Looper 只管监视，两者要分开看。组合查询的额外等待超时存在下述固定 r1 例外。
+Android 17 新增 `DnsResolver(Context, Looper)`；API 29 的 `DnsResolver.getInstance()` 在 API 37 被标记为废弃。我们先分清各个参数的分工：`Context` 用于访问系统服务；可空的 `Looper` 监视查询文件描述符事件，传 `null` 时使用主 Looper；传入的 `Executor` 则在普通 `query()` / `rawQuery()` 的 FD 就绪路径上读取结果并执行回调。所以业务回调跑在哪个线程由 `Executor` 决定，Looper 只管监视，两者要分开看。组合查询的额外等待超时有一个固定 r1 的例外，下一段展开。
 
 
 查询应绑定 `CancellationSignal`。普通 FD 路径的取消会移除监听并关闭查询 fd，已经进入业务层的回调照常走完。固定 r1 的组合查询还多一层：额外等待到期后，`HttpsEndpointAccumulator` 在 Handler 线程直接调用 `reportResult()`，没有重新经过传入的 Executor，报告入口也不会再检查用户取消信号。所以我们在最终回调入口自己重新检查取消和网络会话代次，再自行切换到所需执行环境；“取消后绝不回调”“所有结果均在同一 Executor”这两条假设，一条都靠不住。这是固定源码的控制流核对，未以真机复现代替实际模块验证。[来源：r1 组合查询聚合器](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/util/HttpsEndpointAccumulator.java)。
@@ -121,7 +123,7 @@ Android 17 新增 `DnsResolver(Context, Looper)`；API 29 的 `DnsResolver.getIn
 <!-- gracker-diagram: ed12-02-callback-paths-and-session-guard -->
 ![普通 FD 与组合超时回调走不同线程，业务入口统一检查会话](../../assets/diagrams/ch12/ed12-02-callback-paths-and-session-guard.png)
 
-图：固定r1两条调度路径与业务取消保护合图：普通FD就绪由Looper监听后交Executor读取/回调，nullLooper用主Looper；组合HTTPS额外等待到期时Handler直接reportResult，未重进Executor，也未再核用户取消。因此最终业务入口自行检查CancellationSignal和网络会话代次，再决定丢旧结果或切换到需要的执行环境。取消底层监听/关闭查询不能追溯终止已进入的业务回调，自有Looper待查询收尾后退出。三轨只示源码可能交错，不声称真机已复现或每次取消后必回调。
+图：固定 r1 下的两条调度路径，以及业务侧的取消保护。普通 FD 就绪时由 Looper 监听，再交给 Executor 读取和回调，Looper 传 null 时用主 Looper；组合查询的 HTTPS 额外等待到期时，Handler 线程直接调用 reportResult，既没有重新经过 Executor，也不再核对用户取消。所以最终的业务回调入口要自己检查 CancellationSignal 和网络会话代次，再决定丢弃旧结果，还是切换到需要的执行环境。已经进入业务层的回调，在底层监听取消、查询关闭之后仍会走完；自有 Looper 所在的线程要等查询收尾后再退出。图中的三条轨道只表示源码上可能的交错，并不表示真机已复现，也不表示每次取消后一定回调。
 
 迁移到新构造方法后，可按应用生命周期复用 resolver，避免每次创建线程；长期实例使用适当生命周期的 Context。提供自有 Looper 时，要在待处理查询取消或收尾后再退出线程。API 级别或扩展版本判断仍须保留：targetSdk 升级并不会让旧系统自动获得新 API。
 
@@ -153,14 +155,14 @@ API 37 与 S 扩展版本 22 增加了 `TYPE_HTTPS`、`HttpsEndpoint` 和 A/AAAA
 <!-- gracker-diagram: ch12-02-09-https-wait-policy -->
 ![HTTPS 额外等待与提前返回路径](../../assets/diagrams/ch12/ch12-02-09-https-wait-policy.png)
 
-图：足够地址信息就绪后，按HTTPS已完成与等待策略决定交付。 AUTO固定r1默认50ms是额外等待参数，不是完整查询timeout；HTTPS先到且hints足够可早返并取消剩余查询。轨道非实测。
+图：足够的地址信息就绪后，按 HTTPS 查询是否已完成、以及所选的等待策略决定何时交付。AUTO 在固定 r1 的默认值是 50 ms，它只是额外等待的时长，完整的查询 timeout 要另算；HTTPS 先到且 hints 足够时，可以提前返回并取消剩余查询。图中的轨道只是示意，不是实测数据。
 
 OkHttp 5.3 的 `Dns.lookup()` 只返回 `List<InetAddress>`，`HttpsEndpoint` 上的 ALPN、端口、优先级或 ECH 配置，经自定义 `Dns` 传不过去；要用这些元数据，网络库的连接实现必须显式支持它们。
 
 <!-- gracker-diagram: ed12-02-endpoint-records-and-connector -->
 ![Endpoint 地址集合、逐记录服务参数与连接实现分别接入](../../assets/diagrams/ch12/ed12-02-endpoint-records-and-connector.png)
 
-图：API37/S扩展22的数据层次与连接接口合图：Endpoint的可用地址按RFC6724和当前网络地址族形成，逐条HttpsRecord按SvcPriority排序并保存端口/ALPN/target/ECH等；原始hints可能含当前不支持的地址族，AliasMode优先级0不能当普通ServiceMode完整参数。传统OkHttp5.3Dns.lookup只交ListInetAddress，服务元数据须连接实现显式接入；解析成功或得到IP不证明已使用相应协议/ECH，最终以实际路由和握手为准。
+图：API 37 与 S 扩展 22 的数据层次，以及它们与连接接口的关系。Endpoint 的可用地址按 RFC6724 和当前网络支持的地址族形成；每条 HttpsRecord 按 SvcPriority 排序，各自保存端口、ALPN、target、ECH 等服务参数；原始 hints 里可能含有当前网络不支持的地址族，AliasMode 优先级 0 的记录缺少普通 ServiceMode 的完整服务参数。OkHttp 5.3 的 Dns.lookup 只交出 InetAddress 列表，服务元数据要由连接实现显式接入；解析成功或拿到 IP，都不证明已经用上相应的协议或 ECH，最终以实际路由和握手为准。
 
 ## 四、系统调用路径
 
@@ -207,11 +209,11 @@ DNS 配置变化时，`ConnectivityService.updateDnses()` 还会调用 `DnsManag
 <!-- gracker-diagram: ed12-02-config-update-and-cache-lifetimes -->
 ![配置更新与 VM 刷新分两路，自建缓存和 socket 独立管理](../../assets/diagrams/ch12/ed12-02-config-update-and-cache-lifetimes.png)
 
-图：固定r1配置与失效范围合图：LP的DNS变化经updateDnses交DnsManager，ResolverParamsParcel通过IDnsResolver写入对应netId；另以flushVmDnsCache受保护广播通知Java运行时丢弃进程DNS结果。两路不是App全部缓存/连接统一清理：resolver nativecache、Java结果、自建缓存依各自规则核实，App缓存按网络会话和TTL管理。单独DNS刷新不自动关闭连接池socket；完整网络销毁的socket清理是另一条路径。联合记录connect目标与绑定网络，不由解析配置已变推断请求已换路径。
+图：固定 r1 下的配置路径与失效范围。LinkProperties 的 DNS 变化经 updateDnses 交给 DnsManager，ResolverParamsParcel 再通过 IDnsResolver 写入对应 netId；另一路由 flushVmDnsCache 发出受保护的广播，通知 Java 运行时丢弃进程内的 DNS 结果。这两路各管各的范围：resolver 的 native cache、Java 结果、应用自建缓存各自按规则核实，App 缓存按网络会话和 TTL 管理。单独的 DNS 刷新不会自动关闭连接池里的 socket；完整网络销毁时的 socket 清理是另一条路径。要把 connect 目标与绑定网络一起记录：解析配置变了，请求未必已经换了路径。
 
 ### 4.3 服务接口与源码位置
 
-关键源码锚点如下。模块根目录分别为 `packages/modules/Connectivity`、`packages/modules/DnsResolver` 与 `system/netd`；文件链接保留固定 r1 的完整路径，避免长路径撑宽表格。
+关键源码文件的位置如下。模块根目录分别是 `packages/modules/Connectivity`、`packages/modules/DnsResolver` 与 `system/netd`；文件链接保留固定 r1 的完整路径，免得长路径把表格撑宽。
 
 | 职责 | 模块 | 源码文件 |
 |---|---|---|
@@ -237,7 +239,7 @@ Android 的公开 Private DNS 设置向用户展示的是 DoT 模式和 provider
 
 Private DNS 保护的是系统 resolver 到上游 DNS provider 之间的 DNS 流量；HTTPS 流量本身和 TLS ClientHello 中的服务器名称不在它的覆盖范围内，ECH 的适用条件见 12.1。
 
-### 5.2 应用 DoH 是另一套解析策略
+### 5.2 应用自带 DoH 的解析策略
 
 应用自带 DoH 后，上游、缓存、bootstrap 和 fallback 都由应用维护，可能不使用系统 Private DNS、VPN DNS 命名空间、企业 split DNS 与门户网络的解析策略。DoH 数据流是否绕过 VPN 隧道是另一个问题，取决于进程/socket 绑定、VPN 覆盖和系统规则。安全收益、泄露面与兼容成本应分别核实：
 
@@ -256,13 +258,13 @@ targetSdk 37 的广泛本地网络访问需要 `ACCESS_LOCAL_NETWORK` 运行时�
 <!-- gracker-diagram: ch12-02-16-mdns-nsd-permission -->
 ![一次性 mDNS、持续 NSD 与局域网授权](../../assets/diagrams/ch12/ch12-02-16-mdns-nsd-permission.png)
 
-图：分开已知名字解析、服务发现生命周期和实际访问授权。 系统.local mDNS排除VPN/蜂窝；picker授予限定设备访问，不能推广为任意LAN或任意.local解析权限。
+图：已知名字的解析、服务发现的生命周期、实际的访问授权，是三件要分开看的事。系统对 .local 的 mDNS 查询排除了 VPN 和蜂窝网络；picker 授予的是对所选设备的限定访问，任意 LAN 访问或任意 .local 查询都不在它的授权范围内。
 
 ## 六、从业务错误到系统证据的诊断顺序
 
 ### 6.1 先确认请求是否停在 DNS
 
-一次请求至少记录这些相邻事件：
+排查一个网络错误，第一步是确认请求有没有停在 DNS 这一段。为此，一次请求至少记录这些相邻事件：
 
 1. DNS 开始、结束或失败；
 2. connect（连接）开始、目标地址与结束；
@@ -270,12 +272,12 @@ targetSdk 37 的广泛本地网络访问需要 `ACCESS_LOCAL_NETWORK` 运行时�
 4. HTTP 请求头发送、库读到响应头的事件与响应消费终态；若测 wire 首字节，另记对应数据源，OkHttp `responseHeadersStart` 对应的是库读到响应头，代替不了 wire 首字节；
 5. 取消、网络切换和进程生命周期事件。
 
-把这些事件摆到同一时间线上，请求停在哪一段就清楚了：复用已有连接时，没有 DNS 与 connect 事件属于正常现象；DNS 很快而 connect 超时，查路由、地址族与目标 IP；TLS 慢，回到 12.1 查握手与证书；首字节慢，查服务端、CDN 与回源链路。
+我们把这些事件摆到同一时间线上，请求停在哪一段就清楚了：复用已有连接时，没有 DNS 与 connect 事件属于正常现象；DNS 很快而 connect 超时，查路由、地址族与目标 IP；TLS 慢，回到 12.1 查握手与证书；首字节慢，查服务端、CDN 与回源链路。
 
 <!-- gracker-diagram: ch12-02-17-failure-stage-routing -->
-![先定位请求阶段，再选择 DNS 或连接证据](../../assets/diagrams/ch12/ch12-02-17-failure-stage-routing.png)
+![先定位请求停在哪一阶段，再决定查 DNS 还是连接](../../assets/diagrams/ch12/ch12-02-17-failure-stage-routing.png)
 
-图：从实际阶段事件分流DNS、路由、TLS与服务端问题。 复用可能跳过阶段，跨主机合并仍可能先解析；OkHttp头事件不等于wire首字节，缺席也不能填0ms。
+图：按实际发生的阶段事件，把问题分到 DNS、路由、TLS 或服务端。复用连接时可能跳过一些阶段，跨主机合并时却仍可能先做一次解析；OkHttp 的响应头事件对应的是库读到响应头的时刻，和 wire 首字节是两个时间点，某个阶段的事件缺席时，就记为未发生，不填 0 ms。
 
 ### 6.2 记录故障对应的网络上下文
 
@@ -291,7 +293,7 @@ targetSdk 37 的广泛本地网络访问需要 `ACCESS_LOCAL_NETWORK` 运行时�
 `netId` 只是平台内部标识：它由系统重复分配，同一个值可能先后属于不同网络。线上长期聚合要换稳定的维度，可以用进程内递增的网络会话号，或带定期更换盐值的标识。
 
 
-### 6.3 三组 shell 证据
+### 6.3 三组 shell 命令
 
 下面三条命令用于受控测试设备，或已经获准收集 bugreport（系统诊断包）的环境；resolver dump（状态转储）需要 `DUMP` 权限，普通第三方应用在生产设备中执行不了。
 
@@ -307,21 +309,21 @@ adb shell dumpsys dnsresolver querylog
 <!-- gracker-diagram: ch12-02-20-querylog-scope-redaction -->
 ![querylog 的记录条件与残留字段](../../assets/diagrams/ch12/ch12-02-20-querylog-scope-redaction.png)
 
-图：先检查查询是否进入日志，再理解遮蔽后的信息与局限。 固定r1跳过反向查询，纯缓存命中不记该日志；hostname首字符和地址前缀、时间/UID/PID等仍可识别关联。
+图：先确认一条查询有没有进入这份日志，再看遮蔽之后还剩下什么信息。固定 r1 跳过反向查询，纯缓存命中的查询也不记录；hostname 首字符、地址前缀、时间、UID/PID 等字段虽然经过遮蔽，仍留着可用于关联的线索。
 
 `ResolverController::dump()` 的 server 数字由 resolver 保存的样本聚合，包含成功、错误、超时、内部错误、平均 RTT、最近样本时间和可用状态；样本受配置的有效期与数量约束，“total”对应的也只是这些样本，而非设备生命周期内的全部 DNS 请求。它适合观察对应网络和上游的集中失败；应用耗时和分位数要应用侧自己测——应用可能命中其他缓存、等待调度或复用连接。
 
 
 ### 6.4 NetworkDiagnostics 的探测范围
 
-固定 r1 的 `NetworkDiagnostics` 将探测 socket 绑定到指定 Network，按其 LinkProperties、路由和 Private DNS 配置准备 ICMP、UDP DNS 与 DoT 检查。DoT 检查确实包含到 853 端口的连接、TLS 握手和 DNS 报文交换；但它并不构成对业务 HTTPS、ECH、DoH 或企业域名语义的完整验证，某类检查未出现，只说明这项探测没做，推不出该协议不可用。
+固定 r1 的 `NetworkDiagnostics` 将探测 socket 绑定到指定 Network，按其 LinkProperties、路由和 Private DNS 配置准备 ICMP、UDP DNS 与 DoT 检查。DoT 检查包含到 853 端口的连接、TLS 握手和 DNS 报文交换；但它并不构成对业务 HTTPS、ECH、DoH 或企业域名语义的完整验证，某类检查未出现，只说明这项探测没做，推不出该协议不可用。
 
-这类平台探测能把系统网络故障的范围收窄；业务域名、CDN 地址或应用 HTTPDNS 是否正常，还是要靠应用自己的证据——把平台探测结果与同一时间的 hostname 类别、查询来源和 connect 目标关联起来看。
+这类平台探测能把系统网络故障的范围收窄；业务域名、CDN 地址或应用 HTTPDNS 是否正常，还是要靠应用自己的记录——把平台探测结果与同一时间的 hostname 类别、查询来源和 connect 目标关联起来看。
 
 <!-- gracker-diagram: ch12-02-22-network-diagnostics-probes -->
 ![NetworkDiagnostics 的绑定探测与证明范围](../../assets/diagrams/ch12/ch12-02-22-network-diagnostics-probes.png)
 
-图：平台在指定Network上执行配置相关的探测，业务端点仍需自己的证据。 固定r1按LinkProperties/路由/PrivateDNS准备ICMP、UDP DNS、DoT；不是业务HTTPS、DoH、ECH或HTTPDNS成功证明。
+图：平台在指定 Network 上执行与配置相关的探测；业务端点的情况，仍要应用自己的记录来说明。固定 r1 按 LinkProperties、路由和 Private DNS 配置准备 ICMP、UDP DNS、DoT 检查；这些检查说明的只是系统侧探测的结果，业务 HTTPS、DoH、ECH 或 HTTPDNS 是否成功，要靠另外的记录。
 
 ### 6.5 常见现象的证据分流
 
@@ -352,7 +354,7 @@ OkHttp 的 `Dns.lookup(hostname)` 是同步接口，并且可能被多个请求�
 <!-- gracker-diagram: ed12-02-app-resolver-cache-bootstrap-policy -->
 ![同步自定义解析先查分区缓存，上游 bootstrap 与回退单独管理](../../assets/diagrams/ch12/ed12-02-app-resolver-cache-bootstrap-policy.png)
 
-图：应用自定义解析的建议职责图：同步且可能并发的lookup先查按host/网络会话分区并检查TTL的线程安全缓存；miss才用独立最小bootstrap访问上游，不能递归调用同一Dns，同步上游耗时计入DNS。有效地址、NXDOMAIN/NODATA权威否定与超时/SERVFAIL/取消/权限等分类，不统一负缓存期限。失败后是否fallback取决于隐私、可用性、企业/VPN/门户策略，解析命名空间与VPN数据路由分别核查。按实际结果交地址或错误，总期限、取消、预取、有界过期续用和来源标记分别管理；不是完整可执行状态机，也不保证解析成功即connect成功。
+图：应用自定义解析的建议职责划分。同步且可能并发的 lookup 先查线程安全的缓存，缓存按 host 和网络会话分区并检查 TTL；未命中时才经独立、最小化的 bootstrap 路径访问上游，该路径避开对同一自定义 Dns 的递归调用，同步访问上游的耗时计入 DNS。有效地址、NXDOMAIN/NODATA 权威否定与超时/SERVFAIL/取消/权限等分别归类，负缓存期限不作统一设置。失败后是否 fallback 取决于隐私、可用性和企业/VPN/门户策略；解析命名空间与 VPN 数据路由分别核查。按实际结果交出地址或错误，总期限、取消、预取、有界过期续用和来源标记分别管理。这张图只画职责，还算不上完整可执行的状态机；解析成功后 connect 仍可能失败。
 
 使用解析得到的 IP 建立连接时，URL 仍应保留原始 hostname，让 TLS SNI（握手中携带的目标主机名）、证书主机名校验和 HTTP Host 保持一致。直接把 URL 改为 IP，再关闭主机名校验，属于安全缺陷。
 
@@ -362,11 +364,11 @@ OkHttp 的 `Dns.lookup(hostname)` 是同步接口，并且可能被多个请求�
 <!-- gracker-diagram: ch12-02-25-dns-before-coalescing -->
 ![有 DNS 事件仍可能复用 HTTP/2 连接](../../assets/diagrams/ch12/ch12-02-25-dns-before-coalescing.png)
 
-图：跨主机HTTP/2合并可能先解析路由，再判断已有连接是否可用。 固定OkHttp5.3.0；同host直接复用可跳过解析，但有DNS不能推出必然新connect，实际顺序以事件为准。
+图：跨主机 HTTP/2 合并时，OkHttp 可能先解析路由，再判断已有连接能否复用。按 OkHttp 5.3.0 的实现，同一 host 的直接复用可以跳过解析；反过来，看到了 DNS 事件，也未必有新的 connect，实际顺序以事件为准。
 
 ## 八、指标、日志与告警
 
-### 8.1 分位数应服务于 SLO
+### 8.1 分位数与 SLO
 
 中位数、p90、p95 和 p99 描述的是不同百分位的延迟，p90 表示 90% 的样本延迟不超过该值。分位数按业务请求量和 SLO（Service Level Objective，服务等级目标）来选；低流量域名的 p99 波动很大，固定套用只会制造噪声。聚合时至少要区分：
 
@@ -382,7 +384,7 @@ DNS 分位数以实际发生的解析事件为样本；未解析而复用连接�
 <!-- gracker-diagram: ed12-02-upstream-samples-and-app-denominators -->
 ![上游有限样本、实际 DNS 事件与全部业务请求使用不同分母](../../assets/diagrams/ch12/ed12-02-upstream-samples-and-app-denominators.png)
 
-图：两类统计与业务发生率合图：resolver上游的total/成功错误超时/平均RTT描述受配置有效期和数量限制的保存样本，不是设备所有请求；应用DNS分布只以实际发生的解析事件为样本，未发生阶段单列而不填0ms。按来源/cache/Network/类型/结果分组，报告分位数、样本数和失败率，另报触发率与命中率并关联connect。系统和应用只在同网络同窗关联，不混分母；上游均值非应用p99，低流量尾分位配样本量，失败不能从整体体验结论中消失。
+图：resolver 上游统计、应用 DNS 分布与业务发生率，三者的分母各不相同。resolver 上游的 total、成功/错误/超时和平均 RTT，描述的只是受配置有效期与数量限制的保存样本，覆盖不到设备上的全部请求；应用的 DNS 分布只以实际发生的解析事件为样本，未发生的阶段单列，不填 0 ms。应用侧按来源、缓存状态、Network、查询类型和结果分组，报告分位数、样本数和失败率，另报触发率与命中率，并关联 connect 结果。系统和应用两侧只在同一网络、同一时间窗内关联，分母各算各的；上游的平均值和应用 p99 说的是两回事，低流量的尾部分位数要配上样本数，失败样本也要留在整体体验的结论里。
 
 ### 8.2 最小事件字段
 
@@ -403,7 +405,7 @@ DNS 分位数以实际发生的解析事件为样本；未解析而复用连接�
 完整 hostname、DNS server、返回 IP 和 provider name 都可能成为敏感网络信息。生产埋点可使用服务端分配的域名类别、受控 allowlist（明确允许采集的列表）、轮换 HMAC（使用定期更换的密钥生成消息认证码）或网段级分类；诊断包的访问权限、保留时间和导出范围也要受控。哈希前若候选域名很少，攻击者仍可能离线枚举并恢复原值，所以无盐散列算不上匿名化。
 
 
-### 8.3 告警要能指向动作
+### 8.3 告警信号与处置动作
 
 | 告警信号 | 关联证据 | 可能的处置方向 |
 |---|---|---|
@@ -423,11 +425,11 @@ DNS 分位数以实际发生的解析事件为样本；未解析而复用连接�
 <!-- gracker-diagram: ch12-02-29-tethering-dns-offload -->
 ![本机解析、热点 DNS 转发与硬件 offload](../../assets/diagrams/ch12/ch12-02-29-tethering-dns-offload.png)
 
-图：本机API解析与下游DNS转发、IP数据加速分别定位。 固定r1可见legacy DNS proxy和IDnsResolver转发接口，具体启用路径依Tethering配置；硬件offload不等于执行本机DNS查询。
+图：本机 API 解析、下游设备的 DNS 转发、IP 数据加速，三件事分别定位。固定 r1 里同时能看到 legacy DNS proxy 和 IDnsResolver 的转发接口，具体启用哪条路径取决于 Tethering 配置；硬件 offload 加速的是转发的 IP 流量，本机的 DNS 查询并不由它执行。
 
 ## 小结
 
-DNS 诊断以 `Network` 为主线串起证据链：`ConnectivityService` 协调网络生命周期，netd 管理平台内部网络，DNS Resolver 主线模块维护每个 `netId` 的配置、缓存和 Private DNS，应用网络库决定查询时机、连接复用与自定义解析策略。
+DNS 诊断以 `Network` 为主线，把各阶段的记录串成一条链：`ConnectivityService` 协调网络生命周期，netd 管理平台内部网络，DNS Resolver 主线模块维护每个 `netId` 的配置、缓存和 Private DNS，应用网络库决定查询时机、连接复用与自定义解析策略。
 
 排查时我们先确认请求是否发生 DNS，再记录对应的网络会话和解析来源；随后用客户端阶段事件、`dumpsys connectivity`、`dumpsys dnsresolver` 与脱敏 query log（查询日志）相互印证。HTTPDNS 或应用 DoH 能补充业务调度与安全策略，接入时仍要设计好 TTL、网络隔离、bootstrap、企业网络兼容和隐私保护。
 
@@ -449,7 +451,7 @@ DNS 诊断以 `Network` 为主线串起证据链：`ConnectivityService` 协调�
 - [`PrivateDnsConfiguration.cpp`（Android 17）](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/android-17.0.0_r1/PrivateDnsConfiguration.cpp)
 - [`NetdNativeService.cpp`（Android 17）](https://android.googlesource.com/platform/system/netd/+/android-17.0.0_r1/server/NetdNativeService.cpp)
 - [OkHttp `Dns.kt`（5.3.0）](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Dns.kt)
-- [`HttpsEndpointAccumulator.java`（固定 r1，额外等待、回调与取消边界）](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/util/HttpsEndpointAccumulator.java)
+- [`HttpsEndpointAccumulator.java`（固定 r1，额外等待、回调与取消）](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/util/HttpsEndpointAccumulator.java)
 - [`HttpsRecord` API](https://developer.android.com/reference/android/net/dns/HttpsRecord)
 - [`DnsProxyListener.cpp`（固定 r1，查询 socket 与 querylog 范围）](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/DnsProxyListener.cpp)
 - [`res_cache.cpp`（固定 r1，网络缓存与 mDNS 网络限制）](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/res_cache.cpp)
