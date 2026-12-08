@@ -17234,6 +17234,27 @@
       "summary": "ab-ota 场景被误标为更新应用前优化",
       "type": "dexopt-scenario-boundary",
       "updated_at": "2026-12-07T22:40:27.734188+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
+      "close_note": "已在 ANR CPU 段落补齐 TOTAL 分子包含 iowait、百分比截断可打印非零为 0%、固定内核对多核 iowait 归属和计数回退的限制，以及按时间窗复核线程/I/O 的入口。新增已核验 proc.rst 引用。直接提取 r1 printRatio/printProcessCPU 方法编译并运行合成计数器单元测试，两项断言通过；测试数据仅用于格式化语义，不是实际 ANR 性能现场。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261208-080518-b383288d",
+      "created_at": "2026-12-08T08:15:29.068910+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261208-080518-b383288d",
+      "details": "当前正文解释了 Load 与 CPU 的时间口径、进程行与 TOTAL 分母，但尚未说明 printProcessCPU 对 TOTAL 把 iowait 纳入分子，且 printRatio 截断后可把非零 iowait 打印成 0%。固定内核 proc.rst 还明确 iowait 多核归属与计数回退限制；将 TOTAL 当作代码执行占比或凭 0% 排除目标线程 I/O 等待会误判。应在同一 ANR CPU 段落补齐判读与按时间窗查线程/I/O 的入口，不改历史案例数据。",
+      "id": "finding-474f95ac6cf9",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-08-080518-20261208-080518-b383288d-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst"
+      ],
+      "status": "fixed",
+      "summary": "ANR CPU 日志遗漏 TOTAL 的 iowait 计入与零值精度边界",
+      "type": "anr-cpu-accounting-boundary",
+      "updated_at": "2026-12-08T08:17:33.118243+08:00"
     }
   ],
   "schema_version": 1
