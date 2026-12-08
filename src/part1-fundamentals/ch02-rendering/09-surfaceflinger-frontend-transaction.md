@@ -4,10 +4,11 @@ chapter: '2.9'
 section: '2.9'
 status: finalized
 applicable_versions: Android 12 (API S) - Android 17 (API 37)
-last_verified: '2026-10-19'
+last_verified: '2026-12-08'
 last_verified_against: AOSP android-17.0.0_r1 frameworks/native SurfaceFlinger/FrontEnd/CompositionEngine/HWComposer, hardware/interfaces Composer3; android17-6.18-2026-06_r6 dma-buf/dma-fence; Android 11-16 tags only for version evolution
-last_source_verified_at: '2026-10-19T14:15:46+08:00'
-verification_scope_note: '已核验 Android 17 事务队列、两类 barrier、unsignaled 条件与配置、FrontEnd 锁顺序、snapshot 快路径及合并快照分支、Output/HWC 调用、present/release fence 和 Perfetto 采集边界；Android 11-16 tag 仅用于版本演进，ARR 按官方设备支持条件解释。未执行目标设备采集或厂商实现验证。'
+last_source_verified_at: '2026-12-08T10:40:38+08:00'
+verification_scope_note: '2026-12-08 通读正文，抽检 Android 17 事务队列、两类 barrier、unsignaled 配置、FrontEnd 锁顺序、snapshot 快路径及合并分支、Scheduler/Output/HWC 调用和 present fence 语义；复查官方 unsignaled 风险说明、FrameTimeline 可用性及 ARR 设备支持条件。内核、Android 11-16 历史 tag 及其余未抽检源码沿用 2026-10-19 核验，未重新逐项核对。未执行目标设备采集或厂商实现验证。'
+last_idle_audit_at: '2026-12-08T10:40:38+08:00'
 last_rework_at: '2026-10-19T09:36:56+08:00'
 last_deep_review_at: '2026-10-19T14:15:46+08:00'
 confidence: medium
@@ -997,7 +998,7 @@ Android 17 的 `addTransactionReadyFilters()` 按顺序注册：
 
 `isSimpleBufferUpdate()` 还会拒绝 reparent（更换父图层）、relative layer（相对 Z 轴参照图层）、layer stack、透明区域、blur region（模糊区域）等变化，以及 position、alpha、color transform、crop、matrix（变换矩阵）等会改变显示语义的字段。
 
-官方 unsignaled 文档围绕 Android 13 介绍 `AutoSingleLayer`，并警告旧 `Always` 模式可能破坏同步事务、冻结整屏，且可能被弃用。这份说明到 Android 17 已经对不上：`android-17.0.0_r1` 的 `getLatchUnsignaledConfig()` 只读取 `debug.sf.auto_latch_unsignaled`，在 `AutoSingleLayer` 与 `Disabled` 之间选择，不再用旧 `debug.sf.latch_unsignaled` 属性选择 `Always`。
+官方 unsignaled 文档围绕 Android 13 介绍 `AutoSingleLayer`，并警告旧 `Always` 模式可能破坏同步事务、冻结整屏。文档仍列出通过 `debug.sf.latch_unsignaled` 启用 `Always` 的方式；`android-17.0.0_r1` 的 `getLatchUnsignaledConfig()` 只读取 `debug.sf.auto_latch_unsignaled`，在 `AutoSingleLayer` 与 `Disabled` 之间选择，不再用旧 `debug.sf.latch_unsignaled` 属性选择 `Always`。
 
 #### 6.4 Android 17 的两类 barrier
 
