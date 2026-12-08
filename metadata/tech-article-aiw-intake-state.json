@@ -9309,6 +9309,42 @@
       "status": "appended",
       "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
     },
+    "source/juejin-android/2026-12-09-76803899-2026年Android中高级面试题专栏.md": {
+      "chapter": "待分类",
+      "entry_id": "07ae3fdbffce958b",
+      "last_appended": "2026-12-09T05:25:19.018539+08:00",
+      "last_seen": "2026-12-09T05:25:19.018539+08:00",
+      "mtime": 1796761088.0706306,
+      "score": 25,
+      "sha256": "86977d7585b39bef2c8fc6e4a4e3d5340cfcc4571cd009d5593559759ed55036",
+      "size": 16775,
+      "status": "appended",
+      "title": "2026年Android中高级面试题专栏（Android进阶篇）欢迎来到 2026年Android中高级面试题专栏 的第"
+    },
+    "source/juejin-android/2026-12-09-76859369-拒绝重复造轮子：我写了一个生产级的 Ko.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "aeb792f19cc198f2",
+      "last_appended": "2026-12-09T05:25:19.018539+08:00",
+      "last_seen": "2026-12-09T05:25:19.018539+08:00",
+      "mtime": 1796761088.0697243,
+      "score": 7,
+      "sha256": "20f4a958d3825a4cf8daedafba914e46b17be9b9bbe65d2ed1d6588c846d3e99",
+      "size": 6016,
+      "status": "appended",
+      "title": "拒绝重复造轮子：我写了一个生产级的 Kotlin 协程与 Flow 工具库（CoroutineKit）拒绝重复造轮子：我"
+    },
+    "source/juejin-android/2026-12-09-76957327-记账 App 我装了删、删了装，最后自.md": {
+      "chapter": "待分类",
+      "entry_id": "c68525a89ec53999",
+      "last_appended": "2026-12-09T05:25:19.018539+08:00",
+      "last_seen": "2026-12-09T05:25:19.018539+08:00",
+      "mtime": 1796761095.43872,
+      "score": 17,
+      "sha256": "85bc2e89709e701630a7a7e82e5178f2add2185dec62a5672d1f87481d2b7090",
+      "size": 13870,
+      "status": "appended",
+      "title": "记账 App 我装了删、删了装，最后自己写了一个：本地语音识别 + R8 踩坑复盘记账 App 我装了删、删了装，最后自"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13198,24 +13234,24 @@
     }
   },
   "last_report": {
-    "appended": 8,
-    "considered": 8,
-    "cutoff": "2026-12-07T05:20:19.075436+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-08.md",
+    "appended": 3,
+    "considered": 3,
+    "cutoff": "2026-12-08T05:20:19.172298+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-09.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2719,
+    "scanned": 2722,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1236
+      "unchanged": 1244
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-08T05:25:19.172298+08:00",
+  "last_run_at": "2026-12-09T05:25:19.018539+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
