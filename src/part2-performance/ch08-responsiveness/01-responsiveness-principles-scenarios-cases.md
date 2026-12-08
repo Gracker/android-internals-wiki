@@ -2,7 +2,7 @@
 title: 响应速度原理、场景与案例
 chapter: '8.1'
 section: '8.1'
-status: ready-for-review
+status: finalized
 last_body_apply_at: '2026-12-08T07:17:54+08:00'
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
@@ -66,6 +66,9 @@ sources:
   verified_at: '2026-12-08'
 - type: aosp
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/loadavg.c
+  verified_at: '2026-12-08'
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst
   verified_at: '2026-12-08'
 - type: aosp
   path: https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/Object.java
@@ -133,12 +136,12 @@ sources:
   path: https://blog.duolingo.com/android-app-performance/
 - type: reference
   path: https://web.dev/articles/inp
-last_verified: '2026-11-28'
-last_source_verified_at: '2026-11-28T08:16:13+08:00'
-last_review_finalize_at: '2026-11-28T08:16:13+08:00'
+last_verified: '2026-12-08'
+last_source_verified_at: '2026-12-08T08:18:04+08:00'
+last_review_finalize_at: '2026-12-08T08:18:04+08:00'
 last_deep_review_at: '2026-11-13T08:42:16+08:00'
-last_verified_against: AOSP android-17.0.0_r1 Object/Monitor/InputDispatcher/Looper/ViewRootImpl/View/MotionEvent/MotionPredictor/JNI and ART thread/heap; android17-6.18-2026-06_r6 schedstat; pinned Perfetto android.input; Android Developers TTID/TTFD/Baseline Profiles build and installation channels/Display/Vitals/ANR/MessageQueue/Fragment/ViewPager2 docs; Perfetto FrameTimeline; Reddit/Gmail Wear OS/Disney+/Duolingo primary case reports
-verification_scope_note: 已核对 wait 的 monitor 释放与重新获取、ANR 状态机和累计统计、同步屏障 flag 分支、Profile 构建与安装渠道边界，并复核全文关键来源；SQL 在官方历史测试 trace 上分别用 v58.2 内置库和 r1 模块执行，搜索 Flow 通过 JVM 虚拟时间测试。未在 Android 设备上复现实验，未验证具体渠道安装后的编译状态，历史案例比例不代表当前平台收益。
+last_verified_against: AOSP android-17.0.0_r1 ProcessCpuTracker/Object/Monitor/InputDispatcher/Looper/ViewRootImpl/View/MotionEvent/MotionPredictor/JNI and ART thread/heap; android17-6.18-2026-06_r6 loadavg/proc/schedstat; pinned Perfetto android.input; Android Developers TTID/TTFD/Baseline Profiles build and installation channels/Display/Vitals/ANR/MessageQueue/Fragment/ViewPager2 docs; Perfetto FrameTimeline; Reddit/Gmail Wear OS/Disney+/Duolingo primary case reports
+verification_scope_note: 已核对全文关键来源，复核 Load/CPU 分母、TOTAL 的 iowait 计入及截断精度，并执行 r1 原样格式化方法的合成计数器测试；输入 SQL 在官方历史测试 trace 上用 v58.2 内置库和 r1 模块执行，搜索 Flow 通过 JVM 虚拟时间测试。未在 Android 设备上复现实验，未验证具体安装渠道的编译状态；历史日志与案例比例不代表 Android 17 实测收益。
 last_idle_audit_at: '2026-10-12T10:35:33+08:00'
 related_chapters:
 - '2.3'
@@ -471,6 +474,8 @@ Android 17 的 debuggable 应用可用 `adb shell am compat enable ENFORCE_THREA
 案例一的 `Load: 27.91 / 26.13 / 25.27` 和 `41% TOTAL` 统计的对象与时间范围不同。r1 的 `ProcessCpuTracker` 读取 `/proc/loadavg` 的 1、5、15 分钟负载值；内核对可运行（含正在运行）任务与不可中断等待任务的数量作指数衰减平均。CPU 百分比则来自两次采样之间的计数差值。高 Load 可以和未满载的区间 CPU 统计同时出现，负载数不能单独证明焦点窗口因 CPU 争用而迟到。[来源: 技术文章/source/juejin-android/2026-12-08-76741036-主线程明明是空闲的，为什么仍然 ANR？3 个真实 Trace.md，案例一；已验证: AOSP `android-17.0.0_r1`，`frameworks/base/core/java/com/android/internal/os/ProcessCpuTracker.java` 的 `updateLocked()`；内核 `android17-6.18-2026-06_r6`，`kernel/sched/loadavg.c`]
 
 进程行和 `TOTAL` 的百分比分母也不同：r1 的 `ProcessCpuTracker.printCurrentState()` 对进程行使用该进程采样间隔的 uptime，对 `TOTAL` 使用全机 CPU 的 user、kernel、iowait、irq、softirq 和 idle 时间增量之和。因此，不能把 `63% system_server` 读成占用了整机 63% 的 CPU，也不能与 `41% TOTAL` 直接相减。验证争用时，先保留 CPU 段的起止时间，再在 Perfetto 中对齐目标线程的 Runnable 等待、各 CPU 的运行任务和焦点切换，检查延迟是否落在窗口建立的依赖路径上。[来源: 上述材料，案例一的 CPU 日志与补采项；已验证: AOSP `android-17.0.0_r1`，`ProcessCpuTracker.collectStats()`、`printCurrentState()` 与 `printProcessCPU()`；Android Developers《Diagnose and fix ANRs》的线程调度排查建议]
+
+读取 `TOTAL` 时还要核对分子：r1 使用 `user + kernel + iowait + irq + softirq`，把 `iowait` 也加了进去，不能把整项百分比都当成 CPU 执行代码的时间。`printRatio()` 会截断百分比，很小的非零值也可能显示为 `0%`。内核文档还提醒，`/proc/stat` 的 iowait 在多核环境下难以准确归属，特定条件下计数甚至会下降。因此，`0% iowait` 不能排除目标线程在超时区间内等过 I/O；仍需对齐线程等待、I/O 事件与窗口建立的依赖关系。[已验证: AOSP `android-17.0.0_r1`，`ProcessCpuTracker.printCurrentState()`、`printProcessCPU()` 与 `printRatio()`；内核 `android17-6.18-2026-06_r6`，`Documentation/filesystems/proc.rst` 的 `/proc/stat` 说明]
 
 案例二还展示了两个 worker 在同一对象上 `Object.wait()` 的片段。`wait()` 会释放该对象的 monitor（对象监视器），返回前再重新获得它；线程已持有的其他对象 monitor 仍保持锁定。因此，多个线程等待同一条件对象，不能单独证明它们互相持锁，也不能排除其他锁依赖。[来源: 技术文章/source/juejin-android/2026-11-28-76741036-主线程明明是空闲的，为什么仍然.md，案例二；已验证: AOSP `android-17.0.0_r1`，`libcore/ojluni/src/main/java/java/lang/Object.java` 的 `wait(long, int)` 约定、`art/runtime/monitor.cc` 的 `Monitor::Wait()`]
 
@@ -1432,6 +1437,7 @@ minify 开关、默认规则文件、full mode 属性和 keep rules 会共同影
 - [`heap.cc`](https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/gc/heap.cc)：GC 累计统计与 `ResetGcPerformanceInfo()`。
 - [`ProcessCpuTracker.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java)：Load 的读取、CPU 采样差值，以及进程行与 `TOTAL` 的百分比分母。
 - [内核基线的 `loadavg.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/loadavg.c)：可运行与不可中断等待任务计数的指数衰减平均。
+- [内核基线的 `/proc` 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst)：`/proc/stat` 的 CPU 字段，以及 iowait 的多核计量与计数回退限制。
 - [内核基线的 Scheduler Statistics](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-stats.rst)：调度计数器的字段与差值读取方法。
 
 #### 官方文档
