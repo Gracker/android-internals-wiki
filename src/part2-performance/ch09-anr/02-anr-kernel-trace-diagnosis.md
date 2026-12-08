@@ -4,9 +4,10 @@ chapter: '9.2'
 section: '9.2'
 status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-23'
+last_verified: '2026-12-08'
 last_source_verified_at: '2026-12-08'
-verification_scope_note: '2026-12-08 核验范围为 ProfilingManager 触发类型、采集方式、API 级别与结果边界；其余来源核验日期仍为 2026-10-23。未做设备采集或开销实测。'
+verification_scope_note: '2026-12-08 核验范围为 ProfilingManager 触发类型、采集方式、API 级别与结果边界，以及 ANR 报告时间参照、Java dump 的 SIGQUIT 路径、首进程延迟段范围、ApplicationExitInfo 与触发器生命周期、异常限流；其余来源核验日期仍为 2026-10-23。未做设备采集或开销实测。'
+last_rework_at: '2026-12-08T21:38:57+08:00'
 last_body_apply_at: '2026-12-08T19:22:37+08:00'
 last_verified_against: "AOSP android-17.0.0_r1（AnrHelper、ProcessErrorStateRecord、StackTracesDumpHelper、AppExitInfoTracker、ProfilingManager、ProfilingTrigger、PerfettoCategories）；Android Common Kernel android17-6.18-2026-06_r6（sched、binder、block、futex、PSI）；Android Developers ApplicationExitInfo、ProfilingTrigger、ANR vitals docs checked 2026-10-23；Perfetto v58.2 与 android-17.0.0_r1 stdlib 实测查询"
 last_idle_audit_at: '2026-09-02T10:46:17+08:00'
@@ -36,6 +37,26 @@ sources:
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java
 - type: aosp
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingResult.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/TimeoutRecord.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/anr/AnrLatencyTracker.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java
 - type: aosp
   path: frameworks/base/core/java/com/android/internal/os/ProcessCpuTracker.java
 - type: aosp
@@ -110,15 +131,20 @@ ANR 的判定信息本身很薄：系统认定某项关键响应超过了期限�
 
 ### ANR trace 是怎样生成的
 
-“系统向进程发送 `SIGQUIT`，ART 写出 `traces.txt`”——这句流传很广的描述来自旧版本。当前主路径由 `system_server` 创建 ANR 文件，再通过 `Debug.dumpJavaBacktraceToFileTimeout()` 或 native backtrace 接口，请求 tombstoned/debuggerd（负责进程转储的系统组件） 写入；`ProcessErrorStateRecord` 直接向目标进程发送 `SIGQUIT` 信号的路径，只在 trace 文件创建失败等降级场景才会走到。
+Android 17 r1 由 `system_server` 创建并组织 ANR 文件，Java 转储仍使用 `SIGQUIT`：`Debug.dumpJavaBacktraceToFileTimeout()` 经 JNI 选择 `kDebuggerdJavaBacktrace`，再由 `debuggerd_client` 向目标进程发送 `SIGQUIT`，请求 ART 转储。输出通过 tombstoned（负责进程转储的系统组件）的 intercept FD（拦截输出文件描述符）和管道汇入系统指定的文件；native backtrace 路径则使用 `BIONIC_SIGNAL_DEBUGGER`。文件组织方式与信号触发方式要分别看。[JNI：android_os_Debug.cpp L616–624](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#616)；[client：debuggerd_client.cpp L117–128、L166–203、L234–250](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp#234)
 
-`StackTracesDumpHelper` 为正式多进程 dump 设置默认 20 秒的共享预算，native dump 默认上限为 2 秒；这些值都会乘以 HW timeout multiplier（硬件超时倍数）。它是控制采集成本的预算，不是整条 ANR 处理严格不超过 20 秒的保证：独立 early dump 默认最多 10 秒；Java dump 失败后补做 native dump 还可能额外消耗时间，CPU/DropBox 等处理也在这笔预算之外。文件可能按顺序包含：
+`ProcessErrorStateRecord` 中直接调用 `Process.sendSignal(pid, Process.SIGNAL_QUIT)` 的代码只在没有 trace 文件时降级使用；这与 Java 转储主路径中由 `debuggerd_client` 发送的信号是两处调用。[源码：ProcessErrorStateRecord.java L656–668](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#656)
 
-- `Subject`、超时起止时间、额外诊断头和 CriticalEventLog；
-- `firstPids` 中优先采集的各进程线程栈；
+`StackTracesDumpHelper` 为正式多进程 dump 设置默认 20 秒的共享预算，native dump 默认上限为 2 秒；这些值都会乘以 HW timeout multiplier（硬件超时倍数）。它是控制采集成本的预算，不是整条 ANR 处理严格不超过 20 秒的保证：独立 early dump 默认最多 10 秒；Java dump 失败后补做 native dump 还可能额外消耗时间，CPU/DropBox 等处理也在这笔预算之外。正常完成时，文件中的主要区段依次为：
+
+- `Subject`、可用的超时计时信息、额外诊断头和 CriticalEventLog；
+- 目标进程第一段线程栈，可能复制自 early dump；
+- 紧接首段追加的 `AnrLatencyTracker` 延迟数组 `DurationsV5`；
+- `firstPids` 中其余优先采集进程的线程栈；
 - 条件允许时的 `nativePids`；
-- `ProcessCpuTracker` 根据 CPU 活动选出的 `extraPids`；
-- 目标进程第一段 dump 之后附加的 `AnrLatencyTracker` 延迟数据。
+- `ProcessCpuTracker` 根据 CPU 活动选出的 `extraPids`。
+
+`firstPidEnd` 在追加 `DurationsV5` 之前记录，应用侧保存的 ANR 子集到这里结束，不含这份延迟数组。[源码：StackTracesDumpHelper.java L298–358](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java#298)
 
 所以拿到文件后，我们要逐段确认：文件头之后未必紧跟 PID 段；超时、进程退出、权限问题或整轮预算耗尽，都可能留下失败标记或截断结果，文件读到结尾，也还要确认每个候选进程是否都成功完成了 dump。
 
@@ -142,7 +168,7 @@ ANR 的判定信息本身很薄：系统认定某项关键响应超过了期限�
 
 #### 应用能回捞到哪一段
 
-`AppExitInfoTracker` 保存 ANR trace 时，只复制从文件开头到目标进程第一段结束位置的区间，再压缩。应用经 `ApplicationExitInfo.getTraceInputStream()` 读到的就是这个子集，`system_server`、native daemon（原生守护进程） 和额外热点进程可能已经被截掉；文件也可能已被覆盖、清理或没有保存成功，所以 API 允许返回 `null`。
+`AppExitInfoTracker` 保存 ANR trace 时，只复制从文件开头到目标进程第一段结束位置的区间，再压缩。应用经 `ApplicationExitInfo.getTraceInputStream()` 读取 ANR 文本时，拿到的是这个子集：它不含首段之后的 `DurationsV5`，也不含后续的 `system_server`、native daemon（原生守护进程）和额外热点进程线程栈。文件也可能已被覆盖、清理或没有保存成功，所以 API 允许返回 `null`。需要完整延迟数组或跨进程栈时，应检查 bugreport 或有权限取得的原始 ANR 文件。[源码：ProcessErrorStateRecord.java L660–668、AppExitInfoTracker.java L1163–1200](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java#1163)
 
 <!-- gracker-diagram: ch09-02-04-exit-trace-subset -->
 ![历史退出 API 只拿到第一目标段的子集](../../assets/diagrams/ch09/ch09-02-04-exit-trace-subset.png)
@@ -153,7 +179,7 @@ ANR 的判定信息本身很薄：系统认定某项关键响应超过了期限�
 
 #### 从文件头部定位问题
 
-拿到文件先看头部。我们把 `Subject`、`Reason`、`Timeout`、进程名、PID、时间戳和触发组件记下来：输入分发与广播超时即使留下相似的主线程栈，分析窗口和责任链也不同。头部若包含 `TimeoutStart`，它在这条 timer 路径上是 MONOTONIC/uptime 系的毫秒起点；需要先换算单位，并按 trace 的 clock snapshot 处理与 Trace Processor 时间基准的偏移，跨休眠时尤其要先换算、后相减，再用它辅助定位受监控窗口；目标构建缺少该字段时，就改用 `am_anr`、bugreport 时间戳和业务日志，建立带误差范围的时间区间。
+拿到文件先看头部。我们把 `Subject`、`Reason`、`Timeout`、进程名、PID、时间戳和触发组件记下来：输入分发与广播超时即使留下相似的主线程栈，分析窗口和责任链也不同。头部若包含 `TimeoutStart`，它在这条 timer 路径上是 MONOTONIC/uptime 系的毫秒起点；需要先换算单位，并按 trace 的 clock snapshot 处理与 Trace Processor 时间基准的偏移，跨休眠时尤其要先换算、后相减，再用它辅助定位受监控窗口。缺少该字段时，优先检查完整文件的 `DurationsV5` 首值或系统侧 `TimeoutRecord`；这些证据也缺失时，再用 bugreport 和业务起点建立带误差范围的宽窗口。`am_anr` 用来确认事件身份和报告位置，不能直接当作检测器的到期时刻。
 
 随后我们确认文件是否完整：
 
@@ -259,18 +285,22 @@ Binder 分析应闭合四段证据：
 - `dumpingPid#<pid>`；
 - `dumpingFirstPids`、`dumpingNativePids`、`dumpingExtraPids`。
 
-这些字段回答报告何时排队、何时开始处理、各组 dump 花了多久。AOSP 也没有“采样延迟低于 500 ms 就可信”一类通用阈值；栈还对应不对应触发现场，看的是应用执行路径在触发时刻和采样时刻之间有没有变过。
+这些字段回答报告何时排队、何时开始处理、各组 dump 花了多久；其中 Perfetto 标记可用于追踪后续阶段，文件中的 `DurationsV5` 是追加当时记录的数组，不能当作整轮处理完成后的汇总。`DurationsV5` 的首值是 `TimeoutRecord.mEndUptimeMillis` 传入的超时触发 uptime（毫秒），后面依次包含进入处理入口、入队、排队和开始 dump 等阶段的耗时；解析列序应对应目标版本源码。它不在应用侧保存的首进程子集中。[源码：AnrLatencyTracker.java L461–517](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/anr/AnrLatencyTracker.java#461)
 
+AOSP 没有“采样延迟低于 500 ms 就可信”一类通用阈值；栈还对应不对应触发现场，看的是应用执行路径在触发时刻和采样时刻之间有没有变过。
 
 推荐给每份证据标记以下时间：
 
 | 时间点 | 用途 |
 |---|---|
-| `T_deadline` | 监视器判定超时的时刻 |
+| `T_deadline` | 检测器记录的超时触发时刻；与理论到期点之间仍可能有调度误差 |
 | `T_queue` | ANR 记录进入 system_server 处理队列 |
 | `T_process` | ANR 消费者开始处理 |
+| `T_report` | 消费阶段发出 `ANR Detected` instant 的时刻；不能直接代替 `T_deadline` |
 | `T_dump_main` | 目标进程线程栈完成采样 |
 | `T_log` | `ANR in` 等报告写入日志 |
+
+`T_report` 与 `T_log` 是两处报告动作；early dump 可以与排队、消费过程交叠，这张表不规定所有时间点的先后顺序。
 
 若 `T_dump_main` 时主线程已经进入 `nativePollOnce`，但 Perfetto 显示它在 `T_deadline`（完成期限） 前连续执行同一条耗时消息，时间线就补回了栈中已经消失的现场。若采样时主线程仍停在同一路径，点状快照与连续时间线会互相印证。若两者冲突且采集窗口不完整，我们就把结论降级为“疑似”，并列出缺失证据。
 
@@ -291,7 +321,7 @@ Binder 分析应闭合四段证据：
 - `linux.process_stats`：进程、线程和部分计数器；
 - 设备支持时的内存、I/O、thermal（温控）与 power 数据源。
 
-`system_server` 在相应功能开关启用时，还会发出名为 `ANR Detected` 的 Perfetto SDK instant（瞬时事件），并携带 `anrId`、`errorId`。这个信号取决于系统构建和开关，各设备未必有固定的对应轨道。
+`system_server` 在相应功能开关启用时，还会发出名为 `ANR Detected` 的 Perfetto SDK instant（瞬时事件），并携带 `anrId`、`errorId`。它在 `AnrHelper` 队列的消费阶段发出，时间戳记为 `T_report`；它没有回填检测器的历史触发时间，排队与锁等待都可能拉大它和 `T_deadline` 的距离。这个信号取决于系统构建和开关，各设备未必有固定的对应轨道。[源码：AnrHelper.java L173–178、L235–241；ProcessErrorStateRecord.java L449–474](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#449)
 
 
 离线复现时，下面三条命令分别采集 Perfetto、生成 bugreport，并在有权限时列出原始 ANR trace：
@@ -594,7 +624,11 @@ if (Build.VERSION.SDK_INT >= 30) {
 }
 ```
 
-`traceInputStream` 允许为 `null`，代码必须分别处理“退出记录存在”和“trace 仍可读取”。保存的内容是目标进程第一段及其前置头部，内容范围小于完整 bugreport。上线后还要限制文件保留数量、大小和上传网络条件，并按隐私规范清洗用户数据。
+这段示例只查找退出原因为 `REASON_ANR` 的记录，不会找全所有经历过 ANR 的进程：应用可能在 ANR 后恢复，稍后因其他原因退出，保留的 ANR trace 仍可能附在那条退出记录上。`exit.timestamp`（`getTimestamp()`）是进程退出的 epoch 毫秒时间，示例用它命名文件，不能把它当成 ANR 触发时间。[源码：ApplicationExitInfo.java L943–949、L999–1010](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999)
+
+若要扩大回捞范围，需要按退出原因和产物格式分流。Android 12（API 31）起，`REASON_CRASH_NATIVE` 的 `getTraceInputStream()` 返回 native tombstone 的 protobuf（结构化二进制格式），应交给对应 schema 的解析器，不能把任意非空流按 ANR 文本解码。流仍可能为 `null`，打开或读取也可能抛出 `IOException`；记录存在不保证产物仍可读取。[源码：ApplicationExitInfo.java L999–1038](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999)
+
+对可读的 ANR 文本，保存的内容是目标进程第一段及其前置头部，不含 `DurationsV5` 和后续进程栈，内容范围小于完整 bugreport。上线后还要限制文件保留数量、大小和上传网络条件，并按隐私规范清洗用户数据。
 
 
 #### Watchdog 与业务埋点
@@ -670,9 +704,15 @@ if (Build.VERSION.SDK_INT >= 36) {
 
 ⚠️ 矛盾：[`ProfilingTrigger` 的公开注释](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR) 描述 ANR trigger 发生在系统尝试杀应用之前；但 [Android 17 r1 `AnrHelper`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java) 在 `r.appNotResponding()` 返回后发送 trigger，而该调用中的 `ProcessErrorStateRecord` 已可能执行 `killLocked()`。因此不要把 trigger 当作“应用尚未被杀”或“原现场仍保留”的保证；结果回调可能要等应用下次启动并注册监听器。
 
-触发式结果只会投递给通过 `registerForAllProfilingResults()` 注册的全局 listener。生产代码还要检查 `ProfilingResult` 的 error code（错误码）、文件生命周期，并避免重复注册，同时按隐私规范处理产物。Android 17（API 37）的 `TRIGGER_TYPE_ANOMALY` 面向系统检测到的通用异常，产物类型取决于异常类型，`getTag()` 提供补充信息；区分触发来源应读取 `getTriggerType()`，ANR 采集继续使用 `TRIGGER_TYPE_ANR`。[已验证: AOSP android-17.0.0_r1，ProfilingManager.java、ProfilingTrigger.java#TRIGGER_TYPE_ANOMALY、ProfilingResult.java#getTriggerType]
+触发式结果只会投递给通过 `registerForAllProfilingResults()` 注册的全局 listener。触发器注册跨应用进程重启和系统重启保留，直到显式移除或卸载应用；listener 随进程消失，需要在每次进程启动后重新注册，同一进程内则应避免重复注册。生产代码还要检查 `ProfilingResult` 的 error code（错误码）、文件生命周期，并按隐私规范处理产物。[官方文档：Trigger lifecycle 与 Callback lifecycle](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#trigger-lifecycle)
 
-`setRateLimitingPeriodHours(24)` 设置同一触发器两次结果之间的最短等待时间，叠加在系统限流之上；设为 `0` 只取消应用指定的冷却时间。这个参数不控制调用栈采样频率或文件大小，也不会强制启动后台 trace。[已验证: AOSP android-17.0.0_r1，ProfilingTrigger.java#Builder.setRateLimitingPeriodHours]
+关闭远程开关、设备退出灰度分组或结束诊断时，应显式调用 `removeProfilingTriggersByType(intArrayOf(ProfilingTrigger.TRIGGER_TYPE_ANR))` 移除 ANR 注册；需要停止本应用全部触发类型时调用 `clearProfilingTriggers()`。后续启动时跳过 `addProfilingTriggers()`，不会撤销已经保存的注册。[源码：ProfilingManager.java L754–834](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#754)
+
+Android 17（API 37）的 `TRIGGER_TYPE_ANOMALY` 面向系统检测到的通用异常，产物类型取决于异常类型，`getTag()` 提供补充信息；区分触发来源应读取 `getTriggerType()`，ANR 采集继续使用 `TRIGGER_TYPE_ANR`。同一 UID 的多个包都注册 `TRIGGER_TYPE_ANOMALY` 时，系统可能不提供部分异常产物；这项可用性限制不能由单个包注册成功来排除。[源码：ProfilingTrigger.java L103–115](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#103)
+
+对上面的 ANR 示例，`setRateLimitingPeriodHours(24)` 设置同一触发类型的应用侧最短冷却时间，叠加在系统限流之上；设为 `0` 只取消应用指定的冷却时间。它不保证间隔结束就能收到文件，也不控制调用栈采样频率或文件大小，更不会强制启动后台 trace。[源码：ProfilingTrigger.java L221–242](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#221)
+
+这套冷却解释不能外推到所有异常触发器。r1 的 `performTriggerRegistrationCheckAndRateLimiting()` 先处理 anomaly 分支：内存限制异常走专用 limiter（限流器）分支，其他异常在这个检查中直接放行，均先于普通应用冷却和普通系统配额检查返回。异常的采集方式和限流要按具体异常核对，不能依赖这个参数统一控制所有异常产物的频率。[源码：ProfilingService.java L2727–2801](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#2727)；[官方文档：Anomaly triggers](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#anomaly-triggers)
 
 应用收到的结果经过脱敏，只包含请求进程的特定信息，不能替代完整的跨进程系统 trace。验收时记录错误码、触发类型、tag 和文件是否可读，再打开产物核对采集起止与 ANR 窗口；缺少 Binder 对端或系统事件时，回到有权限采集的 Perfetto 和 bugreport 补证据。文件存在不代表超时现场已采完整。[来源: DeepResearch/Android 17 ProfilingManager 新触发器概.md][已验证: AOSP android-17.0.0_r1，ProfilingManager.java 类注释、ProfilingResult.java]
 
@@ -680,7 +720,7 @@ if (Build.VERSION.SDK_INT >= 36) {
 
 #### SIGQUIT hook 的适用范围
 
-部分 APM 会拦截或旁路观察 `SIGQUIT`，再自行采集线程栈。这类 hook 依赖 ART、信号处理、tombstoned 路径和厂商改动，可能与系统 dump 竞争，也可能在目标版本失效；在 Android 17 的 ANR 主路径上，第三方也未必总能收到可供 hook 的 `SIGQUIT`。经过版本验证后，它可以作为 `ApplicationExitInfo`、Perfetto 和系统事件之外的补充信号。
+部分 APM 会拦截或旁路观察 `SIGQUIT`，再自行采集线程栈。Android 17 r1 的 Java 转储主路径仍由 `debuggerd_client` 发送 `SIGQUIT`；观察到这个信号，只能说明进程收到了转储请求，不能单独证明系统已经判定 ANR，也不能确定对应的检测器、期限或原始阻塞点。这类 hook（挂接系统行为）依赖 ART、信号处理、tombstoned 路径和厂商改动，可能与系统 dump 竞争，也可能在目标版本失效。经过版本验证后，它可以作为 `ApplicationExitInfo`、Perfetto 和系统事件之外的补充信号；判定事件身份和窗口仍要依赖对应的系统报告与时间线。[源码：debuggerd_client.cpp L234–250](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp#234)
 
 
 ### 线上指标与聚类
@@ -924,21 +964,21 @@ adb shell atrace -z -b 32768 -t 30 \
 
 ### 4. 建立可靠的时间参照
 
-`ProcessErrorStateRecord` 在 ANR 处理中写入 `AM_ANR` EventLog，并通过 Perfetto SDK 发出名为 `ANR Detected` 的 instant（没有持续时间的瞬时事件），参数可以包含 `anrId`、`errorId`、timeout、PID。这个 instant 比“猜一个 `am_anr` slice 名”可靠，但它仍可能受 feature flag（功能开关）、ANR 路径和 trace category 影响。
+`ProcessErrorStateRecord` 在 ANR 处理中写入 `AM_ANR` EventLog，并通过 Perfetto SDK 发出名为 `ANR Detected` 的 instant（没有持续时间的瞬时事件），参数可以包含 `anrId`、`errorId`、timeout、PID。这两处标记都发生在异步消费阶段；instant 没有设置历史 timestamp，它的 `ts` 只能标记 `T_report`。是否能采到该事件，还受 feature flag（功能开关）、ANR 路径和 trace category 影响。[源码：ProcessErrorStateRecord.java L449–474](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#449)
 
-我们建议按下面的优先级定位：
+对齐时分开处理事件身份和检测器窗口：
 
-1. 在 Perfetto 中搜索 `ANR Detected`，核对 PID、ANR id 或 error id；
-2. 用 `AM_ANR`、stats atom（系统统计事件）、系统日志和 timeout reason 交叉确认；
-3. 用 ANR 文件 header 辅助对齐，不把文件写入时间当成检测时刻；
-4. 缺少系统 instant 时，用应用自定义 Track Event 标记输入、生命周期或任务起点。
+1. 搜索 `ANR Detected`，核对 PID、ANR id 或 error id，再用 `AM_ANR`、stats atom（系统统计事件）、系统日志和 timeout reason 确认是同一次事件，并记录 `T_report`。
+2. 用 `TimeoutRecord.mEndUptimeMillis` 或完整 ANR 文件 `DurationsV5` 的首值定位检测器记录的触发时刻，再按对应类型的原始事件、业务起点和计时规则还原窗口。`mEndTakenBeforeLocks` 表示记录时间是否取在潜在锁等待之前，应保留它所反映的精度边界。[源码：TimeoutRecord.java L76–110](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/TimeoutRecord.java#76)
+3. 文件头有 `TimeoutStart`、`Timeout` 时，用它们核对 timer 的起点和配置期限，再与实际触发记录交叉确认；起点加期限给出理论到期点，不保证检测代码当时已经得到调度。[源码：StackTracesDumpHelper.java L240–250](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java#240)
+4. 缺少触发记录时，用输入、生命周期或任务起点与日志建立带误差范围的宽窗口，标明 `T_deadline` 尚未精确定位。应用侧 ANR 子集不含 `DurationsV5`；不能仅从 `T_report` 倒扣固定期限来填补它。
 
-Perfetto SQL 的 `ts` 使用 trace 内部时钟，EventLog 和日志文件常带 wall clock（日期时间）。手工对齐不同产物时，应使用 trace 中的 clock snapshot（时钟对应关系快照） 或同一个业务标记做换算；“纳秒 ts”和日期字符串直接相减得不出有效结果。
+Perfetto SQL 的 `ts` 使用 trace 内部时钟，`mEndUptimeMillis` 与 `DurationsV5` 首值使用 uptime 毫秒，EventLog 和日志文件常带 wall clock（日期时间）。手工对齐不同产物时，应先换算单位，再使用 trace 中的 clock snapshot（时钟对应关系快照）或同一个业务标记换算时钟；“纳秒 ts”和日期字符串直接相减得不出有效结果。
 
 <!-- gracker-diagram: ch09-02-38-cross-clock-alignment -->
 ![TimeoutStart、uptime、日期与 trace ts 先做时钟对齐](../../assets/diagrams/ch09/ch09-02-38-cross-clock-alignment.png)
 
-图：没有系统instant时，用业务起点和日志建立带误差范围的时间参照；应用标记不等于系统detector到期记录。
+图：`ANR Detected` 标记报告时刻；无论有没有这个 instant，都要另行校准检测器窗口。缺少触发记录时，用业务起点和日志建立带误差范围的时间参照；应用标记不等于系统 detector 到期记录。
 
 ### 5. 从主线程状态开始
 
@@ -1358,7 +1398,7 @@ BPF 程序仍会在事件路径上执行，事件频率、map（BPF 键值存储
 
 自动分类可以按下面的顺序产出“候选原因”：
 
-1. 用 ANR instant、reason 和 PID 定义窗口；
+1. 用 ANR instant、reason 和 PID 确认事件身份，单独记录 `T_report`；再按超时记录、计时头和原始事件校准 `T_deadline` 与窗口，不能用 instant 的发出时刻代替检测器触发时刻；
 2. 计算主线程 `thread_state` 分布；
 3. 对长 `S` 检查 monitor、Binder flow 和嵌套调用；
 4. 对长 `R` 检查 CPU 竞争、优先级、频率上限与 thermal 状态；
@@ -1456,6 +1496,9 @@ Load 同时统计可运行任务和不可中断等待任务，常见的 1、5、
 - [AOSP android-17.0.0_r1：ResourcePressureUtil](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/ResourcePressureUtil.java)
 - [AOSP android-17.0.0_r1：StackTracesDumpHelper](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java)
 - [AOSP android-17.0.0_r1：AnrHelper](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java)
+- [AOSP android-17.0.0_r1：TimeoutRecord](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/TimeoutRecord.java)
+- [AOSP android-17.0.0_r1：Java dump JNI](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp)
+- [AOSP android-17.0.0_r1：debuggerd client](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp)
 - [AOSP android-17.0.0_r1：AnrLatencyTracker](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/anr/AnrLatencyTracker.java)
 - [AOSP android-17.0.0_r1：AppExitInfoTracker](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java)
 - [AOSP android-17.0.0_r1：ApplicationExitInfo](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)
