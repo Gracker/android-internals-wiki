@@ -3,8 +3,8 @@ title: Android 渲染架构与版本演进
 chapter: '2.1'
 section: '2.1'
 applicable_versions: Android 3.0 (API 11) - Android 17 (API 37)
-last_verified: '2026-10-22'
-last_verified_against: 'AOSP android-17.0.0_r1: View/ViewRootImpl/Choreographer/ThreadedRenderer/HardwareRenderer/BaseRecordingCanvas, HWUI RenderNode/DrawFrameTask/CanvasContext/Properties/Skia pipelines, BufferQueue/IGraphicBufferProducer/BLASTBufferQueue, SurfaceFlinger FrontEnd/Scheduler/HWComposer/HWC2/ComposerHal/CompositionEngine Output/RenderEngine, hwcomposer2 and Composer3 DisplayCommand/PresentFence contracts; Android 16/17 CDD Vulkan clauses and Implement Vulkan discrepancy; kernel android17-6.18-2026-06_r6 boundary; Writer rendering_pipelines S01/S02'
+last_verified: '2026-12-08'
+last_verified_against: 'AOSP android-17.0.0_r1: View/ViewRootImpl/Choreographer/ThreadedRenderer/HardwareRenderer/BaseRecordingCanvas, HWUI RenderNode/DrawFrameTask/CanvasContext/Properties/Skia pipelines, FrameMetrics GPU duration endpoints and CanvasContext SurfaceStats/fallback, BufferQueue/IGraphicBufferProducer/BLASTBufferQueue, SurfaceFlinger FrontEnd/Scheduler/HWComposer/HWC2/ComposerHal/CompositionEngine Output/RenderEngine, hwcomposer2 and Composer3 DisplayCommand/PresentFence contracts; Android 16/17 CDD Vulkan clauses and Implement Vulkan discrepancy; kernel android17-6.18-2026-06_r6 boundary; Writer rendering_pipelines S01/S02'
 confidence: medium
 sources:
 - type: official
@@ -228,9 +228,9 @@ related_chapters:
 - '2.7'
 status: ready-for-review
 last_rework_at: '2026-10-20T09:39:58+08:00'
-last_deep_review_at: '2026-10-22T08:38:41+08:00'
-last_source_verified_at: '2026-10-22'
-verification_scope_note: '2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
+last_deep_review_at: '2026-12-08T20:39:05+08:00'
+last_source_verified_at: '2026-12-08'
+verification_scope_note: '2026-12-08 核对 Android 17 FrameMetrics 的 TOTAL_DURATION、GPU_DURATION 与 DEADLINE 端点，沿 CanvasContext 的 SurfaceStats 回调及无统计回退分支追踪 GPU 完成时间，修正把 GPU_DURATION 当作硬件执行时长或工作量的解释；补明不可用指标返回 -1 与 VSyncId 的 FLAG_JANK_API 条件。另复核 Display 的建议帧率参数、当前 Display 速度映射与重新查询契约，以及 Perfetto 的 Android 12 起始版本、SurfaceView 覆盖限制和 App actual timeline 结束点。其余条目保留既有核验范围，未作全篇逐项重新认证，confidence 维持 medium。2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part1-fundamentals/ch02-rendering/01-rendering-overview.md
@@ -829,7 +829,7 @@ Display present
 - GPU queue、GPU completion（完成时间）与相关 fence；
 - 资源上传、shader（GPU 着色程序）/pipeline（图形 API 的渲染状态与处理阶段组合） 编译和缓存抖动。
 
-RenderThread 的 CPU slice 长度说明的是 CPU 侧这段工作；GPU 侧要看 GPU 实际执行时长（GPU duration），二者可能重叠，也可能通过 fence 形成依赖。
+RenderThread 的 CPU slice 长度记录的是 CPU 侧这段工作的跨度。GPU 是否在排队、何时开始执行和完成，要结合 GPU slices、队列事件和 fence 判断；CPU 与 GPU 的工作可能重叠，也可能通过 fence 形成依赖。`FrameMetrics.GPU_DURATION` 的统计端点与 GPU 硬件执行区间不同，见下文 FrameMetrics 一节。
 
 #### 12.4 第四步：检查 BufferQueue 与 BLAST
 
@@ -1061,7 +1061,7 @@ Android 5.0 的 `libs/hwui/renderthread/RenderThread.cpp` 已包含独立 Render
 - `dequeueBuffer`、fence 或 buffer back-pressure（下游不释放 buffer，反压上游）；
 - GPU 命令提交与 GPU 完成等待。
 
-要进一步确认 GPU 工作量，要用 GPU slices（Trace 中记录 GPU 工作的时间片）、completion fence、`FrameMetrics.GPU_DURATION`、设备 counter（硬件计数器）或 Android GPU Inspector（AGI）。
+要区分 GPU 排队与执行，应结合 GPU slices（Trace 中记录 GPU 工作的时间片）、completion fence、设备 counter（硬件计数器）或 Android GPU Inspector（AGI）。`FrameMetrics.GPU_DURATION` 可以提供提交后完成时间的线索，但还需核对统计端点，不能单独用来量化 GPU 工作量。
 
 #### RenderThread 动画有明确范围
 
@@ -1093,10 +1093,14 @@ API 24 增加 `Window.addOnFrameMetricsAvailableListener()` 和 `FrameMetrics`�
 
 API 31 又增加：
 
-- `GPU_DURATION`：该帧在 GPU 上完成所需时间；
+- `GPU_DURATION`：在 Android 17 中按 `GPU_COMPLETED - COMMAND_SUBMISSION_COMPLETED` 计算的纳秒跨度，记录命令提交完成端点到 GPU 完成端点之间的时间；
 - `DEADLINE`：系统分配给 App 生产该帧的时间预算。
 
-API 36 增加 `FRAME_TIMELINE_VSYNC_ID`，可与 compositor（SurfaceFlinger 等显示合成组件） 的帧时间线数据关联。Listener 回调还会给出自上次回调以来丢弃的报告数量；`FrameMetrics` 对象会被重复利用，需要跨线程保存时应先复制。
+`GPU_DURATION` 的端点定义见 Android 17 的 [`FrameMetrics.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#311)。[`CanvasContext::onSurfaceStatsAvailable()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#1031) 根据 SurfaceStats 的 acquire 时间或 acquire fence 的 signal time 推导 GPU 完成端点，并取不早于命令提交完成的值；不期待 SurfaceStats 的分支则用本地 `FrameCompleted` 时间回填 `GpuCompleted`，见同文件的 [`draw()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#885)。
+
+因此，这个跨度可能包含排队等待，也可能不包含提交结束前已执行的 GPU 工作。它不能单独给出 GPU busy time（硬件忙碌时长）或着色器执行耗时；定位这两类成本，还要结合 GPU slices、队列和硬件计数器。上述端点是 Android 17 的实现，分析旧版本时需查对应源码。
+
+API 36 增加 `FRAME_TIMELINE_VSYNC_ID`，可与 compositor（SurfaceFlinger 等显示合成组件） 的帧时间线数据关联；Android 17 源码中该指标还受 `FLAG_JANK_API` 控制。`getMetric()` 对不可用指标返回 `-1`，采集时应保留不可用状态，不能当成零耗时。Listener 回调还会给出自上次回调以来丢弃的报告数量；`FrameMetrics` 对象会被重复利用，需要跨线程保存时应先复制。
 
 #### Android 7.0：Vulkan 进入 NDK
 
