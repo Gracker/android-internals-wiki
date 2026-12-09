@@ -17676,6 +17676,112 @@
       "summary": "候选帧时间线说明遗漏一次性回调和 FrameData/FrameTimeline 的回调内有效期",
       "type": "lifecycle-boundary",
       "updated_at": "2026-12-09T08:12:17.471421+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已删除 Android 17/更高版本自动完整支持的结论，改为截至 2026-12-09 的官方 beta、internal/closed testing 与 CAL API 8 边界；补 AAOS host 特征和单 APK 兼容回退。官方指南/概览交叉核验与本地三 gate 通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261209-083518-deep-review-a652c959",
+      "created_at": "2026-12-09T08:43:22.881937+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261209-083518-deep-review-a652c959",
+      "details": "claim: 发布阶段段落称 Car App Library 媒体体验在 Android 17 及更高版本 AAOS 上完整支持，仅 Android Auto 受早期访问与测试轨道限制。evidence: 官方 apps/media 指南当前明确 Templated media apps are in beta，发布限 internal/closed testing；MediaPlaybackTemplate 要求 CAL API >=8；AAOS 按 android.software.car.templates_host.media 特征与 host 判断并提供 MediaBrowserService/MediaLibraryService 回退，不以 Android 17 单独保证。target_range: 车载应用的版本轴，原第128行；媒体应用首段。recommended_action: 删除 Android 17 完整支持与跨更高版本推论，按 beta、测试轨道、CAL API 与 AAOS host 特征分别交代，补直接来源。",
+      "id": "finding-26f474684275",
+      "log_path": "logs/deep-review/2026-12-09-20261209-083518-deep-review-a652c959-deep-review.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/training/cars/apps/media",
+        "https://developer.android.com/training/cars#supported-app-categories"
+      ],
+      "status": "fixed",
+      "summary": "模板媒体把 Android 17 写成 AAOS 完整支持条件，遗漏 beta 发布限制与 host 条件",
+      "type": "availability-version-mismatch",
+      "updated_at": "2026-12-09T08:50:56.648355+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已原位补第五步必须为允许的收尾类型，以及 pop 回 Screen 必须保持该 Screen 上次模板类型的约束，附边界测试建议与官方来源；本地 gate 通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261209-083518-deep-review-a652c959",
+      "created_at": "2026-12-09T08:43:23.127501+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261209-083518-deep-review-a652c959",
+      "details": "claim: 模板配额段仅说明五步、刷新、back/reset，未说明第五步类型与回退类型强约束。evidence: 官方 Template restrictions 与 Screen.onGetTemplate 要求第五个模板为允许的收尾类型；pop 回旧 Screen 时必须返回该 Screen 上次同类型模板，否则报错。target_range: 模板配额和内容限制，原第154行；工具选择的模板测试项。recommended_action: 原位补充约束及边界测试，不把 Screen 数当模板数，不引入未经 host 兼容性检查的模板。",
+      "id": "finding-3c552746885a",
+      "log_path": "logs/deep-review/2026-12-09-20261209-083518-deep-review-a652c959-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/training/cars/apps/library/template-restrictions",
+        "https://developer.android.com/reference/androidx/car/app/Screen#onGetTemplate()"
+      ],
+      "status": "fixed",
+      "summary": "模板配额说明遗漏第五步收尾类型与回退模板类型约束",
+      "type": "incomplete-api-contract",
+      "updated_at": "2026-12-09T08:50:56.733690+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已补 visible/stable Rect.isEmpty() 表示区域未知的边界及保守布局建议；保留原有非空 visibleArea 的无遮挡保证、Surface release 和括注。API 参数契约与本地 gate 通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261209-083518-deep-review-a652c959",
+      "created_at": "2026-12-09T08:43:52.261845+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261209-083518-deep-review-a652c959",
+      "details": "claim: Surface 生命周期段把 visible/stable area 直接作为布局边界，遗漏二者可能未知的条件。evidence: SurfaceCallback.onVisibleAreaChanged 与 onStableAreaChanged 参数契约均注明 Rect.isEmpty() 为 true 表示当前区域未知，而非整个 Surface 保证可见。target_range: Surface 生命周期，原第189行。recommended_action: 保留非空 visibleArea 的无遮挡保证及 stableArea 的持续内容用途，补空 Rect 判定与保守布局/等待后续有效回调的建议，不反转原本正确的保证语义。",
+      "id": "finding-89706073f529",
+      "log_path": "logs/deep-review/2026-12-09-20261209-083518-deep-review-a652c959-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/car/app/SurfaceCallback#onVisibleAreaChanged(android.graphics.Rect)",
+        "https://developer.android.com/reference/androidx/car/app/SurfaceCallback#onStableAreaChanged(android.graphics.Rect)"
+      ],
+      "status": "fixed",
+      "summary": "地图区域布局未处理空 Rect 表示区域未知的 API 边界",
+      "type": "missing-api-boundary",
+      "updated_at": "2026-12-09T08:50:56.822490+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已区分本文 AIDL 基线与旧 HIDL 存量后端；据 android-17.0.0_r1 VehicleStub 第250–273行补 AIDL 优先/HIDL 回退，保留新实现必须 AIDL、旧实现建议迁移的边界，并补固定 tag 来源。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261209-083518-deep-review-a652c959",
+      "created_at": "2026-12-09T08:43:52.359392+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261209-083518-deep-review-a652c959",
+      "details": "claim: VHAL 章节只按 Android 17 的 AIDL 接口描述后端，没有区分规范接口与现存产品可能沿用的 HIDL 后端。evidence: 官方 VHAL 概览说明 CarService 同时支持 HIDL/AIDL、有 AIDL 时优先 AIDL，新实现必须 AIDL，旧 HIDL 强烈建议迁移；android-17.0.0_r1 VehicleStub.newVehicleStub 第250–273行先构建 AidlVehicleStub，未找到则回退 HidlVehicleStub。target_range: VHAL、车辆属性与 ADAS 首段，原第299行。recommended_action: 原位明确本文采用 AIDL 基线、旧 HIDL 的兼容边界及排查需记录后端和接口版本，增加固定 tag 源码。",
+      "id": "finding-8be75539b326",
+      "log_path": "logs/deep-review/2026-12-09-20261209-083518-deep-review-a652c959-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/automotive/vhal",
+        "https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/VehicleStub.java#250"
+      ],
+      "status": "fixed",
+      "summary": "Android 17 VHAL 描述遗漏旧 HIDL 后端保留与 AIDL 迁移边界",
+      "type": "missing-migration-boundary",
+      "updated_at": "2026-12-09T08:50:56.913715+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已替换 future 非空等同服务端等待的错误段落：说明 CPMS 在 SHUTDOWN_PREPARE 排除经 Binder 注册的完成监听器，内部监听器另行等待；保留权限边界，改用可等待状态限时清理并补 elapsedRealtime 毫秒期限。核验 CPMS 第1719–1776行与 CarPowerManager 第268–334、699–712、777–794行，本地 gate 通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261209-083518-deep-review-a652c959",
+      "created_at": "2026-12-09T08:44:19.612005+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261209-083518-deep-review-a652c959",
+      "details": "claim: 原第288行称仅在允许等待的状态传入非空 future，并把 STATE_SHUTDOWN_PREPARE 列入可等待完成状态，随后要求按 getExpirationTime 完成清理。evidence: android-17.0.0_r1 CarPowerManager.isCompletionAllowed 第699–712行包含 SHUTDOWN_PREPARE，故客户端仍构造 future；但 CPMS.sendPowerManagerEvent 第1719–1776行对 SHUTDOWN_PREPARE 只把内部监听器加入等待集合，对 Binder 完成监听器传 INVALID_TIMEOUT 且排除等待。官方 power 文档也明确该阶段不允许应用异步 preparation。target_range: 车辆电源状态，原第286–288行。recommended_action: 区分客户端 future 存在与服务端等待资格，说明外部特权应用不能在 SHUTDOWN_PREPARE 延后流程，把限时异步清理放到 PRE_SHUTDOWN_PREPARE/SUSPEND_ENTER/HIBERNATION_ENTER 等可等待状态，并说明期限的 elapsedRealtime 毫秒时基。",
+      "id": "finding-d6ccf68038f0",
+      "log_path": "logs/deep-review/2026-12-09-20261209-083518-deep-review-a652c959-deep-review.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/power/CarPowerManagementService.java#1709",
+        "https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/car-lib/src/android/car/hardware/power/CarPowerManager.java#699",
+        "https://source.android.com/docs/automotive/power/power#message"
+      ],
+      "status": "fixed",
+      "summary": "把 SHUTDOWN_PREPARE 非空 future 误写为特权应用可延后电源转换",
+      "type": "incorrect-power-completion-semantics",
+      "updated_at": "2026-12-09T08:50:57.006533+08:00"
     }
   ],
   "schema_version": 1
