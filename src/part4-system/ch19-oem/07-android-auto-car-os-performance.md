@@ -90,7 +90,7 @@ last_rework_at: '2026-10-31T17:36:49+08:00'
 
 Android Auto 和 Android Automotive OS（AAOS）都能把应用体验送上车载屏幕，但两者在执行位置、界面生成、网络归属和电源生命周期上走的是不同的路。做性能分析时，我们要先把平台分清：把手机投射延迟归到车机应用，或把 AAOS 的车辆接口套到 Android Auto 客户端，都是常见的归因错误。
 
-> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37），内核分析基线为 `android17-6.18-2026-06_r6`，核对范围是 AAOS 系统侧。这里的内核标签不代表目标手机或车机的实际版本，排查量产设备时应另行记录。Android Auto 客户端运行在手机，车机投射接收端使用什么操作系统和内核，取决于具体产品，普通应用检查或控制不了。
+> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37），内核 `android17-6.18-2026-06_r6`；核对范围是 AAOS 系统侧。内核标签只是分析基线，目标手机或车机实际运行的内核版本，排查量产设备时另行记录；Android Auto 客户端运行在手机，车机投射接收端使用什么操作系统和内核取决于具体产品，普通应用既检查不了也控制不了。
 
 ## 两种平台，三种 UI 责任
 
@@ -100,13 +100,13 @@ Android Auto 和 Android Automotive OS（AAOS）都能把应用体验送上车�
 
 Android Auto 平台运行在手机上，再把体验投射到兼容车机。Car App Library 是用于构建车载模板应用的 Jetpack 库；它所说的 host（宿主）由手机上的 Android Auto 实现，负责发现应用、管理生命周期，并把应用返回的 `Template` 数据转换成符合驾驶限制的界面。在这条链路里，车机只承担显示、输入和音频端点的角色。
 
-媒体应用还可以通过 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 暴露内容，并通过 `MediaSession` 提供播放状态和控制。投射连接由手机上的 Android Auto 与车机接收端协作管理，业务应用不控制这部分协议或接收端的重连逻辑。排查连接时要区分 USB 有线连接与无线连接，后者的蓝牙配对和 Wi-Fi 条件应分别检查，具体步骤见[官方设置指南](https://support.google.com/androidauto/answer/6348029?hl=en)。我们能优化的是自己的会话恢复、模板生成、业务网络、地图 Surface 和媒体处理流程。
+媒体应用还可以通过 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 暴露内容，并通过 `MediaSession` 提供播放状态和控制。投射连接由手机上的 Android Auto 与车机接收端协作管理，业务应用不控制这部分协议和接收端的重连逻辑。排查连接时，先分清 USB 有线连接还是无线连接，无线的蓝牙配对和 Wi-Fi 条件要分别检查，具体步骤见[官方设置指南](https://support.google.com/androidauto/answer/6348029?hl=en)。能下手优化的，是我们自己的会话恢复、模板生成、业务网络、地图 Surface 和媒体处理流程。
 
 ### AAOS：应用安装在车机
 
-AAOS 则是直接运行在车载硬件上的 Android 系统，应用进程、存储、网络和系统服务都在车辆端，Car App Library 的 host 也换成车机中的系统应用。模板应用照样向 host 提供界面模型；导航、POI（Point of Interest，兴趣点）、天气等允许绘图的类别可以取得 host 提供的 `Surface` 来绘制地图。允许停驻使用的 Activity 在 AAOS 上走的是常规 Android 渲染路径。
+和 Android Auto 不同，AAOS 是直接运行在车载硬件上的 Android 系统，应用进程、存储、网络和系统服务都在车辆端，Car App Library 的 host 也换成车机中的系统应用。模板应用照样向 host 提供界面模型；导航、POI（Point of Interest，兴趣点）、天气等允许绘图的类别可以取得 host 提供的 `Surface` 来绘制地图。允许停驻使用的 Activity 在 AAOS 上走的是常规 Android 渲染路径。
 
-AAOS 还包含 CarService、VHAL、CarWatchdog 和车辆电源状态机这一层系统设施。CarService 是车载系统服务入口；VHAL（Vehicle Hardware Abstraction Layer，车辆硬件抽象层）把车辆网络能力表示为属性；CarWatchdog 监测进程健康与闪存写入。启动、休眠、I/O 和车辆属性访问都会受到它们影响，而其中多数控制接口受签名或特权权限保护。
+再往下，AAOS 还有一层系统设施：CarService 是车载系统服务入口，VHAL（Vehicle Hardware Abstraction Layer，车辆硬件抽象层）把车辆网络能力表示成属性，CarWatchdog 监测进程健康与闪存写入，再加上一套车辆电源状态机。启动、休眠、I/O 和车辆属性访问都受这一层影响，其中多数控制接口要有签名或特权权限才能调用。
 
 下面的图用于定位应用进程、host、网络和车辆接口。Android Auto 子图中的 host 位于手机，末端节点才代表车机显示、输入与音频。
 
@@ -136,7 +136,7 @@ flowchart LR
 
 </details>
 
-定位卡顿时，先把问题归入模板模型、host 绘制、投射传输或应用自己的 Surface 中的一类。上面的图把两种平台的责任落点并排放到了一起：Android Auto 的模板模型与 host 绘制都在手机，车机负责投射接收、显示、输入和音频；AAOS 的应用与 host 则都在车机内。
+定位卡顿时，我们先把问题归入模板模型、host 绘制、投射传输或应用自己的 Surface 中的一类。上面的图把两种平台的责任落点并排放到了一起：Android Auto 的模板模型与 host 绘制都在手机，车机负责投射接收、显示、输入和音频；AAOS 的应用与 host 则都在车机内。
 
 ## 车载应用的版本轴
 
@@ -149,16 +149,16 @@ flowchart LR
 | `androidx.car.app` 版本 | 客户端库 API 与兼容修复 | Gradle 依赖版本和发布说明（release notes） |
 | host / 整车厂（OEM）软件版本 | 模板渲染、输入、投射和车辆集成 | Android Auto/host 版本、车机软件版本 |
 
-这四条轴相互独立：升级到 Android 17 并不会自动开启某个 Car App Library 模板，Jetpack 库升级也改不了旧 host 的能力，host 支持什么、内容限制在哪里，要靠产品代码在运行时查询。
+这四条轴相互独立：系统升到 Android 17，不会自动开启某个 Car App Library 模板；Jetpack 库升级也改不了旧 host 的能力。host 支持什么、内容限制在哪里，要靠产品代码在运行时查询。
 
-发布阶段同样要单独核对。截至 2026 年 12 月 9 日，官方[模板媒体指南](https://developer.android.com/training/cars/apps/media)仍将 Car App Library 媒体体验列为 beta，发布限内部测试和封闭测试轨道。`MediaPlaybackTemplate` 要求 Car App API 8 及以上；AAOS 还要具备模板媒体 host，Android 17 本身不保证这项能力。停驻游戏已于 2026 年 9 月 14 日在 Android Auto 与 AAOS 上正式开放，可发布到所有 Play 轨道；浏览器仍仅支持 AAOS 的内部测试轨道。判断类别可用性，要看发布阶段和 host 能力，Android API level 只是四条轴之一。
+发布阶段同样要单独核对。截至 2026 年 12 月 9 日，官方[模板媒体指南](https://developer.android.com/training/cars/apps/media)仍将 Car App Library 媒体体验列为 beta，发布限内部测试和封闭测试轨道。`MediaPlaybackTemplate` 要求 Car App API 8 及以上；AAOS 还要具备模板媒体 host，系统到了 Android 17 也不保证有这项能力。停驻游戏已于 2026 年 9 月 14 日在 Android Auto 与 AAOS 上正式开放，可发布到所有 Play 轨道；浏览器仍仅支持 AAOS 的内部测试轨道。所以我们判断类别可用性时，看的是发布阶段和 host 能力，Android API level 只是四条轴之一。
 
 
 ## 模板应用的性能重点
 
 ### 冷启动路径
 
-一个典型模板应用的冷启动，要经过 `CarAppService` 绑定、`Session` 创建、首个 `Screen` 创建和 `Screen.onGetTemplate()` 返回这几步。`Screen` 是管理一页模板及其生命周期的对象；host 只有拿到首个合法模板后才能呈现内容。
+排查模板应用，我们先从冷启动看起。一个典型的冷启动要经过 `CarAppService` 绑定、`Session` 创建、首个 `Screen` 创建和 `Screen.onGetTemplate()` 返回这几步。`Screen` 是管理一页模板及其生命周期的对象；host 只有拿到首个合法模板后才能呈现内容。
 
 `onGetTemplate()` 是同步取模接口，网络、数据库迁移、图片解码和路线计算这类等待，我们都要放到回调之外。更稳妥的结构是：
 
@@ -177,11 +177,11 @@ flowchart LR
 
 ### 模板配额和内容限制
 
-host 会限制一个任务中的模板步数，最多显示五个模板。第五个模板必须属于允许的收尾类型，例如 `NavigationTemplate`、`PaneTemplate` 或 `MessageTemplate`；不能把任意列表或网格页当作第五步。配额按 Template 数量计算，与 `Screen` 实例数无关；同类内容刷新、返回上一级（back）和结束一项任务后重置（reset）各有专门规则。配额耗尽后还继续发送新模板，host 可以显示错误并关闭应用。
+host 会限制一个任务中的模板步数，最多显示五个模板。第五个模板必须属于允许的收尾类型，例如 `NavigationTemplate`、`PaneTemplate` 或 `MessageTemplate`，列表或网格页只能放在前四步。配额按 Template 数量计算，与 `Screen` 实例数无关；同类内容刷新、返回上一级（back）和结束一项任务后重置（reset）各有专门规则。配额耗尽后还继续发送新模板，host 可以显示错误并关闭应用。
 
 回退还有类型约束：从返回栈弹回某个 `Screen` 时，必须返回该 Screen 上次发送的同类模板；内容可以改变，类型换掉会报错。测试任务流程时，除了正常前进，还要覆盖第五步收尾、同类刷新和回退恢复，具体规则见 [Template restrictions](https://developer.android.com/training/cars/apps/library/template-restrictions)。
 
-不同车辆允许展示的条目数量也不同，所以下面的代码按 host 的网格限制裁剪业务数据。[`ConstraintManager`](https://developer.android.com/reference/androidx/car/app/constraints/ConstraintManager) 从 `androidx.car.app` 1.1.0 提供，要求 Car App API 2 及以上；代码假定这两项条件都已满足，不能仅凭 Android SDK 版本判断可用性。
+不同车辆允许展示的条目数量也不同，所以下面的代码按 host 的网格限制裁剪业务数据。[`ConstraintManager`](https://developer.android.com/reference/androidx/car/app/constraints/ConstraintManager) 从 `androidx.car.app` 1.1.0 提供，要求 Car App API 2 及以上；代码假定这两项条件都已满足，可用性要按这两项判断，单看 Android SDK 版本判断不出来。
 
 ```kotlin
 val constraints = carContext.getCarService(ConstraintManager::class.java)
@@ -196,7 +196,7 @@ val visibleItems = items.take(gridLimit)
 
 ### 模板生成应测什么
 
-模板 UI 由 host 绘制，这带来一个观测问题：FrameTimeline 是 Android 记录应用帧生命周期与延迟的工具，但客户端进程中的 FrameTimeline 覆盖不到 host 的完整绘制和车端显示。所以这些数据要靠客户端自己记录：
+模板 UI 由 host 绘制，这带来一个观测问题：FrameTimeline 是 Android 记录应用帧生命周期与延迟的工具，但客户端进程中的 FrameTimeline 覆盖不到 host 的完整绘制和车端显示。所以这些数据要靠我们自己在客户端记录：
 
 - service 绑定到首个模板返回的时间；
 - 每次 `onGetTemplate()` 的执行时间分布；
@@ -210,13 +210,13 @@ val visibleItems = items.take(gridLimit)
 
 ### Surface 生命周期
 
-导航、POI 和天气类模板要取得地图 Surface，前提是声明相应模板权限以及 `androidx.car.app.ACCESS_SURFACE`。之后应用通过 `AppManager.setSurfaceCallback()` 接收 `onSurfaceAvailable()` 与 `onSurfaceDestroyed()`。
+导航、POI 和天气类模板要取得地图 Surface 才能绘图，这块 Surface 什么时候可用、什么时候收回，由 host 通过回调告知。前提是声明相应模板权限以及 `androidx.car.app.ACCESS_SURFACE`；之后应用通过 `AppManager.setSurfaceCallback()` 接收 `onSurfaceAvailable()` 与 `onSurfaceDestroyed()`。
 
 每次 `onSurfaceAvailable()` 到达，都要以 `SurfaceContainer` 提供的宽、高、DPI（每英寸像素数）和 `Surface` 为准；尺寸或 DPI 变化时，即使底层 Surface 尚未销毁，也可能再次收到这个回调。每个收到的 `Surface` 实例都必须调用 `release()`。`onSurfaceDestroyed()` 到达后，我们要停止提交帧，并释放实现中创建的 `VirtualDisplay`（虚拟显示）、`Presentation`（显示内容容器）、EGL 图形接口关联的绘图表面、图形缓冲区和地图引擎引用。
 
 Surface 改变的原因很多：投射断开、host 重建、昼夜模式或配置变化都可能触发。区域信息也随回调更新——host 通过 `onVisibleAreaChanged()` 告知当前保证无遮挡的 visible area，用 `onStableAreaChanged()` 给出考虑动态遮挡后长期稳定的最小区域。布局时按内容性质分配：当前必须可见的重要内容放 visible area；要停在固定位置、避免跟着 host 控件显隐移动的持续内容放 stable area。固定安全边距这套做法，会在超宽屏、远端屏和不同旋转输入布局上出错。
 
-使用这两个区域前，要先检查 `Rect.isEmpty()`。[SurfaceCallback 的参数约定](https://developer.android.com/reference/androidx/car/app/SurfaceCallback)中，空 Rect 表示区域当前未知，不能据此假定整个 Surface 都无遮挡。区域未知时，应用应保守布局，不把关键内容的可见性建立在猜测的边距上；后续收到有效区域再重新布局。
+使用这两个区域前，要先检查 `Rect.isEmpty()`。[SurfaceCallback 的参数约定](https://developer.android.com/reference/androidx/car/app/SurfaceCallback)中，空 Rect 表示区域当前未知，整个 Surface 是否无遮挡并不确定，这时应用应保守布局，关键内容的可见性不要建立在猜测的边距上；后续收到有效区域再重新布局。
 
 <!-- gracker-diagram: a205-05-surface-lifecycle -->
 ![每次 Surface 回调都重新确认几何与资源](../../assets/diagrams/ch19/a205-05-surface-lifecycle.png)
@@ -233,14 +233,14 @@ Surface 改变的原因很多：投射断开、host 重建、昼夜模式或配�
 - 地图引擎渲染线程、GPU（图形处理器）提交与 BufferQueue；
 - host 覆盖层（overlay）与显示呈现。
 
-BufferQueue 在图形生产者和显示消费者之间传递缓冲区，渲染线程则要按地图实现定位：使用 View/HWUI（Android 的硬件加速 UI 渲染器）路径时，可以观察 RenderThread；直接向 Surface 绘图的实现不能一律套用这个线程名。路线计算、瓦片解码和图标生成不应阻塞渲染线程。快速拖动时可以取消已经离开当前地图范围的请求，合并重复瓦片，限制正在解码的任务数，并复用图形资源。热压力较高或 GPU 可用性能余量（headroom）不足时，可以优先减少非导航覆盖物、阴影和预取范围；路线、下一转向和安全相关提示仍要保持可读。
+BufferQueue 在图形生产者和显示消费者之间传递缓冲区，渲染线程则要按地图实现定位：使用 View/HWUI（Android 的硬件加速 UI 渲染器）路径时，可以观察 RenderThread；直接向 Surface 绘图的实现，线程名要按实现另找。路线计算、瓦片解码和图标生成都不要挡住渲染线程。快速拖动时可以取消已经离开当前地图范围的请求，合并重复瓦片，限制正在解码的任务数，并复用图形资源。热压力较高或 GPU 可用性能余量（headroom）不足时，可以优先减少非导航覆盖物、阴影和预取范围；路线、下一转向和安全相关提示仍要保持可读。
 
 每帧可用时间由 Surface 尺寸、host 显示模式和车辆产品配置共同决定，所以地图刷新率以设备报告和 trace 为准，固定写 60 Hz 行不通。记录时分别记平均帧率、jank（迟到或丢失的帧）、帧呈现时间与功耗。
 
 
 ### 导航状态和语音
 
-Car App Library 导航应用通过 `NavigationManager` 更新 `Trip`、`TravelEstimate` 和逐向导航状态；host 也可能调用 `onStopNavigation()` 叫停导航。路线会话是否活跃要持久记录下来，不能只依赖当前 `Screen` 是否存在。
+Car App Library 导航应用通过 `NavigationManager` 更新 `Trip`、`TravelEstimate` 和逐向导航状态；host 也可能调用 `onStopNavigation()` 叫停导航。路线会话是否活跃要持久记录下来，当前 `Screen` 是否存在只能作参考。
 
 导航语音需要请求 audio focus（音频焦点，决定多个声音如何协调），并使用 `AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE`。官方建议的短时焦点类型是 `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`，允许其他媒体暂时降低音量；duck 就是这类自动压低音量。语音生成、媒体降音量和播放完成事件要带会话 ID，避免重算路线后播出旧指令。
 
@@ -248,7 +248,7 @@ Car App Library 导航应用通过 `NavigationManager` 更新 `Trip`、`TravelEs
 
 ## 媒体应用
 
-媒体浏览和播放围绕 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 与 `MediaSession` 组织。内容浏览树（browse tree）是供 host 分层浏览的目录；MediaSession 提供播放状态、队列、元数据（metadata，例如标题和封面）以及播放、暂停、跳转等控制。Car App Library 模板媒体仍须提供 `MediaSession` 以及 `MediaBrowserService` 或 `MediaLibraryService`，后两者还供推荐等体验使用。
+媒体应用的工作分浏览和播放两段，都围绕 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 与 `MediaSession` 组织。内容浏览树（browse tree）是供 host 分层浏览的目录；MediaSession 提供播放状态、队列、元数据（metadata，例如标题和封面）以及播放、暂停、跳转等控制。Car App Library 模板媒体仍须提供 `MediaSession` 以及 `MediaBrowserService` 或 `MediaLibraryService`，后两者还供推荐等体验使用。
 
 AAOS 的模板媒体 host 能力由 `android.software.car.templates_host.media` 特征标识。用同一个 APK 兼容模板媒体和传统媒体浏览时，按[官方 AAOS 配置](https://developer.android.com/training/cars/apps/media#automotive-support)将该特征设为 `android:required="false"`，在缺少模板 host 的车机上保留 `MediaBrowserService` 或 `MediaLibraryService` 回退路径；不要仅凭系统版本切断兼容入口。
 
@@ -266,7 +266,7 @@ AAOS 的模板媒体 host 能力由 `android.software.car.templates_host.media` 
 
 图：用同一命令标识关联状态和缓冲区事件，声学终点需要外部或平台观测补齐。
 
-视频、游戏和浏览器这些停驻体验，要按当前平台支持、车辆状态和发布轨道分别处理。截至 2026 年 10 月 25 日：游戏可在 Android Auto 与 AAOS 上停驻使用，并发布到所有 Play 轨道；浏览器仅支持 AAOS 停驻使用，限内部测试轨道；视频类别支持 AAOS 的所有轨道，主要在停驻时使用。官方允许的行驶中有限使用是音频能力，不能据此在行驶中显示视频。详见[当前支持类别](https://developer.android.com/training/cars#supported-app-categories)与[2026 年 9 月发布更新](https://developer.android.com/training/cars/whats-new)。
+视频、游戏和浏览器这些停驻体验，要按当前平台支持、车辆状态和发布轨道分别处理。截至 2026 年 10 月 25 日：游戏可在 Android Auto 与 AAOS 上停驻使用，并发布到所有 Play 轨道；浏览器仅支持 AAOS 停驻使用，限内部测试轨道；视频类别支持 AAOS 的所有轨道，主要在停驻时使用。官方允许的行驶中有限使用只有音频，行驶中不显示视频画面。详见[当前支持类别](https://developer.android.com/training/cars#supported-app-categories)与[2026 年 9 月发布更新](https://developer.android.com/training/cars/whats-new)。
 
 ## 网络与断线恢复
 
@@ -274,7 +274,7 @@ AAOS 的模板媒体 host 能力由 `android.software.car.templates_host.media` 
 
 Android Auto 的投射传输由手机上的 Android Auto 与车机接收端管理；客户端的业务请求则通常走手机网络，我们可以通过 `ConnectivityManager` 观察网络是否可用、是否按流量计费。AAOS 应用用的是车机网络，来源可能是蜂窝、Wi-Fi、以太网或厂商网关。
 
-投射连接的重建留给系统，应用不应通过私有 Wi-Fi 或蓝牙自行操作；我们要处理的是 host 会话生命周期和标准网络变化。这两件事可能独立发生：投射仍在但业务网络断开，或业务网络可用但 host 已离开。
+投射连接的重建留给系统，应用不去自行操作私有 Wi-Fi 或蓝牙；我们要处理的是 host 会话生命周期和标准网络变化。这两件事可能独立发生：投射仍在但业务网络断开，或业务网络可用但 host 已离开。
 
 
 ### 可恢复的数据管线
@@ -291,6 +291,8 @@ Android Auto 的投射传输由手机上的 Android Auto 与车机接收端管�
 Android Auto 和 AAOS 的账号状态同步宜以服务端版本号或只增不减的修订号（revision）为准；播放、收藏、路线目的地等命令应设计成幂等操作，即同一请求重复执行也不会产生额外副作用。业务状态的唯一来源，交给一条永久存活的手机到车机 socket（网络连接）是靠不住的。另外，AAOS power policy（电源策略）可以按车辆状态关闭网络、显示、音频或定位等组件。
 
 ## AAOS 的资源与电源约束
+
+到了 AAOS，应用自身的开销之外，还要面对系统侧的资源配额和电源状态。我们先看 CarWatchdog 怎么管磁盘写入。
 
 ### CarWatchdog 与磁盘写入
 
@@ -317,45 +319,45 @@ CarWatchdog 在 AAOS 上跟踪应用和服务的磁盘写入，依据是内核 `
 
 `CarPowerManager` 的多项状态与完成回调属于仅面向系统组件的受权限保护 System API。`setListenerWithCompletion()` 需要 `CONTROL_SHUTDOWN_PROCESS` 权限，电源切换的延长只属于持有该权限的系统组件，普通第三方应用用不上。我们能做的是按常规 Android 生命周期持久化最小恢复状态，接受进程随时被终止，并在网络、位置或音频能力恢复后重建会话。
 
-在 `android-17.0.0_r1` 中，非空 `CompletablePowerStateChangeFuture` 不保证 CPMS 会等待这个应用。客户端实现会为 `STATE_SHUTDOWN_PREPARE` 创建 future，但 CPMS 的 `sendPowerManagerEvent()` 在该状态只等待 CarService 内部监听器：对经 Binder 注册的完成监听器，它传入无效期限，并把这些监听器排除在等待集合之外。特权应用也不能借这个回调延后 `STATE_SHUTDOWN_PREPARE`。
+在本书的源码基线上，`CompletablePowerStateChangeFuture` 非空，CPMS 也未必会等这个应用：客户端实现会为 `STATE_SHUTDOWN_PREPARE` 创建 future，但 CPMS 的 `sendPowerManagerEvent()` 在该状态只等待 CarService 内部监听器，对经 Binder 注册的完成监听器，它传入无效期限，并把这些监听器排除在等待集合之外。特权应用同样借这个回调延后不了 `STATE_SHUTDOWN_PREPARE`。
 
-`STATE_PRE_SHUTDOWN_PREPARE`、`STATE_SUSPEND_ENTER` 和 `STATE_HIBERNATION_ENTER` 等允许 CPMS 等待应用完成的状态，才适合安排限时清理。特权服务应在 `getExpirationTime()` 给出的期限前调用 `complete()`；期限采用 `SystemClock.elapsedRealtime()` 的毫秒时基，不能与日历时间比较。超时后系统仍会继续转换，大规模同步与缓存整理应另择时机。
+`STATE_PRE_SHUTDOWN_PREPARE`、`STATE_SUSPEND_ENTER` 和 `STATE_HIBERNATION_ENTER` 这类允许 CPMS 等待应用完成的状态，才适合安排限时清理。特权服务应在 `getExpirationTime()` 给出的期限前调用 `complete()`；期限采用 `SystemClock.elapsedRealtime()` 的毫秒时基，比较时也用这个时基的读数，日历时间对不上。超时后系统仍会继续转换，大规模同步与缓存整理应另择时机。
 
 
 ### 热环境与充电
 
 车内的热负载常常是多因素叠加：高温、阳光直射、无线投射、手机充电和持续导航可能同时起作用。测试至少覆盖冷车（车辆静置并降至环境温度）、热浸后启动（在高温环境静置到座舱和部件充分升温）、持续导航加充电、弱信号和昼夜模式切换。
 
-运行时，应用可以结合 `PowerManager` 的温控状态与 thermal headroom（接近严重温控阈值的归一化指标）调整地图细节、预取、后台同步和动画。`getThermalHeadroom(0)` 可读取当前估计：`1.0` 对应严重温控阈值，数值还可能超过 `1.0`，不能把它当成剩余性能百分比。设备不支持这项能力时返回 `NaN`，轮询频率明显超过每秒一次时也可能返回 `NaN`；取不到有效值时，应回退到温控状态判断，不把缺失值当成温度正常。
+运行时，应用可以结合 `PowerManager` 的温控状态与 thermal headroom（接近严重温控阈值的归一化指标）调整地图细节、预取、后台同步和动画。`getThermalHeadroom(0)` 可读取当前估计：`1.0` 对应严重温控阈值，数值还可能超过 `1.0`，所以它表示的是离阈值有多近，别把它换算成剩余性能百分比。设备不支持这项能力时返回 `NaN`，轮询频率明显超过每秒一次时也可能返回 `NaN`；取不到有效值时就回退到温控状态来判断，这个缺失值本身说明不了温度正常。
 
 测持续负载下温度趋于稳定的热稳态时，要保留原有散热条件；主动风冷只用于组件隔离实验，其结果要与原机分开看。
 
 ## VHAL、车辆属性与 ADAS
 
-本文按 Android 17 的 AIDL（Android Interface Definition Language，用于定义跨进程接口）VHAL 接口分析，接口文件是 `IVehicle.aidl`；它把车速、挡位、空调等车辆属性转换成 Android 侧的统一接口。应用侧的入口是 CarService 的 `CarPropertyManager`，读取属性时接受相应的权限检查；普通应用没有绕过 CarService 直连车内总线的路径。
+VHAL 这一层，我们按 AIDL（Android Interface Definition Language，用于定义跨进程接口）接口来看，接口文件是 `IVehicle.aidl`；它把车速、挡位、空调这些车辆属性转换成 Android 侧的统一接口。应用侧的入口是 CarService 的 `CarPropertyManager`，每次读取属性都要过一遍权限检查；普通应用没有绕过 CarService 直连车内总线的路径。
 
-AIDL 迁移并未移除全部旧后端。在 `android-17.0.0_r1` 中，`VehicleStub.newVehicleStub()` 先尝试 AIDL VHAL，未找到可用服务时仍会回退到 HIDL VHAL。[官方 VHAL 指南](https://source.android.com/docs/automotive/vhal)要求新实现使用 AIDL，并强烈建议已有 HIDL 实现迁移。因此排查存量车机时，要记录实际后端和接口版本；系统升级到 Android 17，不能单独证明底层已改用 AIDL。
+AIDL 迁移也没有把旧后端全部移除：到 Android 17，`VehicleStub.newVehicleStub()` 仍先尝试 AIDL VHAL，未找到可用服务时会回退到 HIDL VHAL。[官方 VHAL 指南](https://source.android.com/docs/automotive/vhal)要求新实现使用 AIDL，并强烈建议已有 HIDL 实现迁移。因此排查存量车机时，我们要把实际后端和接口版本记下来；系统升级到 Android 17，本身证明不了底层已改用 AIDL。
 
-在 `android-17.0.0_r1` 中，旧的 `registerCallback()` 已弃用。设备开放相应功能开关时，新代码宜使用 `subscribePropertyEvents()`；需要兼容旧系统或未开放该接口的产品时，仍要保留旧订阅路径。连续属性的采样率是请求值，VHAL 不保证按精确频率回调。新接口默认请求启用可变更新率（variable update rate），但只有属性对应区域支持该能力时，才会省略数值未变的重复回调；不支持时仍按更新率接收事件。需要重复值样本的业务可以显式关闭它，但关闭后也不能把请求采样率当成精确时钟。
+旧的 `registerCallback()` 已弃用。设备开放相应功能开关时，新代码宜使用 `subscribePropertyEvents()`；需要兼容旧系统或未开放该接口的产品时，仍要保留旧订阅路径。连续属性的采样率只是一个请求值，VHAL 的回调频率未必和它一致。新接口默认请求启用可变更新率（variable update rate），属性对应区域支持该能力时，数值未变的重复回调会被省略；不支持时仍按更新率接收事件。需要重复值样本的业务可以显式关闭它，只是关掉以后，请求采样率同样不是精确时钟。
 
 同步 `getProperty()` 和各类型的同步读取方法可能耗时数秒，调用位置要放在主线程之外；一次读取多个属性时可以使用 `getPropertiesAsync()`，或在受控后台线程执行兼容路径。订阅回调若未显式指定 `Executor`（负责调度回调任务的执行器），会使用创建 `Car` 时传入的事件线程；没有提供该线程时通常落到主线程。所以回调里我们只保存快照并投递后续任务，解析、聚合和网络上传放到有队列上限的线程池。单次回调数据量过大，或 OEM 自定义车辆属性更新过于频繁，都会挤占车辆属性通道。
 
-消费订阅事件时，先检查 `CarPropertyValue.getStatus()`，仅在 `STATUS_AVAILABLE` 时使用 `getValue()`；其他状态应显示为数据不可用，不能继续拿其中的值作有效读数。属性状态变化未必触发变更事件，依赖电源开关的属性还要订阅对应的电源属性，并为缓存快照定义过期规则。可变更新率开启时，没有重复回调可能只是数值未变，不能仅凭回调间隔判定 VHAL 失联。
+消费订阅事件时，先检查 `CarPropertyValue.getStatus()`，仅在 `STATUS_AVAILABLE` 时使用 `getValue()`；其他状态按数据不可用显示，其中的值不当成有效读数。属性状态变化未必触发变更事件，依赖电源开关的属性还要订阅对应的电源属性，并为缓存快照定义过期规则。可变更新率开启时，没有重复回调可能只是数值未变，单凭回调间隔判定不出 VHAL 失联。
 
 <!-- gracker-diagram: a205-11-vehicle-data -->
 ![车辆属性先过权限，再以有界任务消费](../../assets/diagrams/ch19/a205-11-vehicle-data.png)
 
-图：同步属性读取可能阻塞，回调线程也不宜承载重任务；请求采样率不代表精确回调频率。
+图：同步属性读取可能阻塞，回调线程也不宜承载重任务；请求采样率是期望值，回调频率由 VHAL 决定。
 
 Android Auto 客户端没有直接访问 AAOS VHAL 的通道。跨平台需要有限车辆信息时，应使用 [Car App Library 的 Car Hardware API](https://developer.android.com/training/cars/apps/library/car-hardware-api)；这组入口从 Car App API 3 起提供，具体数据仍可能因 host、车辆实现或权限而不可用。
 
-ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他安全相关控制不应依赖普通应用的网络、模板或地图渲染时序。保护是分层的：AAOS 通过 CarService 权限、SELinux 和 VHAL 过滤保护车辆系统，SELinux 会按进程身份与资源标签执行强制访问控制，车辆控制器自身还应具备独立的安全机制。信息娱乐应用可以显示经过授权的数据，前提是定义好时间戳、过期判定和数据不可用状态，确保界面上的陈旧数据不参与车辆控制。
+ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他安全相关控制，依赖项里要排除普通应用的网络、模板和地图渲染时序。我们看保护是怎么分层的：AAOS 通过 CarService 权限、SELinux 和 VHAL 过滤保护车辆系统，SELinux 会按进程身份与资源标签执行强制访问控制，车辆控制器自身还应具备独立的安全机制。信息娱乐应用可以显示经过授权的数据，前提是定义好时间戳、过期判定和数据不可用状态，确保界面上的陈旧数据不参与车辆控制。
 
 ## 端到端诊断
 
 ### 分段定义延迟
 
-同一个“点击后卡了”在两种平台上的阶段不同：
+同一个“点击后卡了”，我们在两种平台上拆出的阶段不同：
 
 | 场景 | 建议拆分的时间段 |
 |---|---|
@@ -365,7 +367,9 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 | 媒体控制 | host 命令 → MediaSession 回调 → 播放器状态 → 首个音频缓冲区 → 扬声器输出 |
 | AAOS 启动/恢复 | 点火或系统恢复 → Android 系统可用 → 用户解锁或切换 → 应用会话 → 可用首屏 |
 
-打点从应用侧开始：用 `Trace.beginSection()` 标记业务阶段和模板构建，网络层记录请求 ID 与状态版本，媒体层记录 MediaSession 命令与播放器事件；Android Auto 场景还要在手机与 DHU 或车机日志中记录同一个测试事件。合并这些时间线时，我们要小心时钟：本机单调时钟适合计算本机阶段耗时，不同设备的起点和漂移却各不相同，两端读数直接相减并不可靠，跨设备合并轨迹前需要共同事件或显式时钟同步，并记录偏移、漂移与对齐误差。Perfetto 的[时钟同步模型](https://perfetto.dev/docs/concepts/clock-sync)说明了以时钟快照建立时间域映射的方式；映射建立不起来时，就分别报告各端耗时和外部端到端测量。
+打点从应用侧开始：用 `Trace.beginSection()` 标记业务阶段和模板构建，网络层记录请求 ID 与状态版本，媒体层记录 MediaSession 命令与播放器事件；Android Auto 场景还要在手机与 DHU 或车机日志中记录同一个测试事件。
+
+合并这些时间线时，我们要小心时钟。本机单调时钟适合算本机阶段耗时，但不同设备的起点和漂移各不相同，两端读数直接相减并不可靠。跨设备合并轨迹前，先找一个共同事件或做显式时钟同步，并把偏移、漂移与对齐误差记下来。Perfetto 的[时钟同步模型](https://perfetto.dev/docs/concepts/clock-sync)讲的就是用时钟快照建立时间域映射；映射建立不起来时，就分别报告各端耗时和外部端到端测量。
 
 
 ### 工具选择
@@ -373,16 +377,16 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 
 - **Android Auto**：先用 Desktop Head Unit（DHU，在电脑上模拟兼容车机的测试程序）验证连接、旋钮或触摸等输入和 host 行为，再到多款量产车机做只能从外部观察结果的黑盒延迟与断线实验。
 - **AAOS**：用通用 Automotive Emulator 覆盖 API 和屏幕形态，用 OEM 系统镜像验证 CarService 与 VHAL 差异；GPU、音频、启动、休眠和高温表现仍需在量产硬件上测量。
-- **Perfetto**：在应用所在设备采集 `sched`（线程调度）、Binder（进程间调用）、CPU 频率、FrameTimeline（帧生命周期）、SurfaceFlinger（系统合成显示服务）、网络和应用自定义轨道。FrameTimeline 的[官方说明](https://perfetto.dev/docs/data-sources/frametimeline)要求 Android 12 及以上，并仍将 SurfaceView 列为不支持的路径。采集后先确认目标图层是否有 FrameTimeline 数据；缺失时，结合地图引擎自定义轨道、GPU/缓冲区事件和外部端到端测量补齐，不能把缺轨道当成没有卡顿。模板 host 的进程轨道或车端接收与呈现轨道无法采集时，在报告中标出观测缺口。
+- **Perfetto**：在应用所在设备采集 `sched`（线程调度）、Binder（进程间调用）、CPU 频率、FrameTimeline（帧生命周期）、SurfaceFlinger（系统合成显示服务）、网络和应用自定义轨道。FrameTimeline 的[官方说明](https://perfetto.dev/docs/data-sources/frametimeline)要求 Android 12 及以上，并仍将 SurfaceView 列为不支持的路径。采集后先确认目标图层是否有 FrameTimeline 数据；缺失时，结合地图引擎自定义轨道、GPU/缓冲区事件和外部端到端测量补齐；缺了轨道就先记成观测缺口，别直接当成没有卡顿。模板 host 的进程轨道或车端接收与呈现轨道采集不到时，在报告中标出观测缺口。
 - **CarWatchdog / `dumpsys`**：在 AAOS 上检查资源超限、CarService、电源策略、VHAL 和音频状态。`dumpsys` 用于输出系统服务的当前状态；可用命令和字段会随产品构建版本变化，需要在目标车机上确认。
 - **Car App Library 测试**：单元测试 `Screen` 返回栈、模板类型、配额流程，以及不同 host 能力下的分支。
 
-模拟器和 DHU 擅长重现逻辑与协议问题，量产车的 GPU、DSP、触控、无线干扰和散热则要真车才能代表。性能结论至少要在一台目标硬件上复核。
+模拟器和 DHU 擅长重现逻辑与协议问题，量产车的 GPU、DSP、触控、无线干扰和散热则要真车才能代表，所以性能结论至少要在一台目标硬件上复核。
 
 
 ### 建议指标
 
-平均值会掩盖尾部慢请求，报告时对每项指标记录 p50、p95、p99、样本数和异常条件。p50 是中位数，p95 和 p99 分别表示 95% 和 99% 的样本不超过该值，能够暴露少量慢请求：
+平均值会掩盖尾部慢请求，所以我们报告每项指标时都记 p50、p95、p99、样本数和异常条件。p50 是中位数，p95 和 p99 分别表示 95% 和 99% 的样本不超过该值，能够暴露少量慢请求：
 
 - 首个模板可用时间（time to first template）；
 - `onGetTemplate()` 执行时间；
@@ -394,6 +398,8 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 - 温控状态、温控余量与开始降低画质或任务频率的节点。
 
 ## 跨车机适配检查表
+
+两类工程师各有各的检查项，我们按角色分开列：
 
 ### 客户端工程师
 
@@ -415,7 +421,7 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 
 ## 结语
 
-回到两条平台主线：Android Auto 的性能重心在手机客户端、投射 host 和车端呈现之间的衔接；AAOS 的范围还要算上车机 SoC（集成 CPU、GPU 等部件的主芯片）、CarService、VHAL、CarWatchdog 和车辆电源状态。分工上，模板应用负责快速提供稳定模型，host 负责生成符合驾驶限制的 UI，导航地图 Surface 和停驻 Activity 才进入应用自己的持续渲染流程。
+我们回到两条平台主线：Android Auto 的性能重心在手机客户端、投射 host 和车端呈现之间的衔接；AAOS 的范围还要算上车机 SoC（集成 CPU、GPU 等部件的主芯片）、CarService、VHAL、CarWatchdog 和车辆电源状态。分工上，模板应用负责快速提供稳定模型，host 负责生成符合驾驶限制的 UI，导航地图 Surface 和停驻 Activity 才进入应用自己的持续渲染流程。
 
 车载性能优化应从责任划分和可观测范围开始：记录 Android、Car App、Jetpack 与 host 四类版本，按阶段测量模板、地图、网络、媒体和恢复路径，并为不支持、断线、休眠、热压力与进程死亡设计可恢复状态。这样得到的结论，才能跨车辆复查。
 
