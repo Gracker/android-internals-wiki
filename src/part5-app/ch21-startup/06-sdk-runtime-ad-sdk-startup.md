@@ -59,7 +59,7 @@ consolidated_from:
 
 # Privacy Sandbox 退场与广告 SDK 启动治理
 
-Android 上的 Privacy Sandbox 曾是一组用于隐私广告与第三方 SDK 隔离的平台技术：Topics 提供粗粒度兴趣主题，Protected Audience 负责设备端广告受众与选取，Attribution Reporting 负责广告归因，SDK Runtime 用独立进程承载适配后的 SDK。Google 已决定让这四项技术退出。我们翻旧文章和设计页时，仍会看到 `getTopics()`、`selectAds()`、`registerSource()`、`SdkSandboxManager.loadSdk()` 与独立 sandbox（隔离运行环境） 进程的写法；在面向 Android 17 的新代码里，这些已经是历史方案，不再是可采用的平台路径。
+Android 上的 Privacy Sandbox 曾是一组用于隐私广告与第三方 SDK 隔离的平台技术：Topics 提供粗粒度兴趣主题，Protected Audience 负责设备端广告受众与选取，Attribution Reporting 负责广告归因，SDK Runtime 用独立进程承载适配后的 SDK。Google 已决定让这四项技术退出。我们翻旧文章和设计页时，仍会看到 `getTopics()`、`selectAds()`、`registerSource()`、`SdkSandboxManager.loadSdk()` 与独立 sandbox（隔离运行环境） 进程的写法；写新代码时，这些已经是历史方案，不再是可采用的平台路径。
 
 讨论分为两部分：
 
@@ -81,12 +81,12 @@ Android 上的 Privacy Sandbox 曾是一组用于隐私广告与第三方 SDK �
 - `sandbox_app_flags.aconfig` 定义 `sdk_sandbox_no_op_impl` 和 `sdk_sandbox_api_deprecation`；
 - `loadSdk()` 走到 no-op（不执行实际加载）分支时，会在调用方传入的 Executor（回调执行线程）上返回 `LoadSdkException(LOAD_SDK_SDK_SANDBOX_DISABLED, ...)`。
 
-API 符号仍然存在，只说明代码可以编译；设备上的能力是否可用，`SDK_INT >= 34` 判断不了，要以 API 37 的废弃说明和运行期行为为准。Android 17 新项目的广告架构要避开 `SdkSandboxManager`、runtime-enabled SDK（为 SDK Runtime 改造的 SDK）交付包和旧 sandbox 生命周期。
+API 符号仍然存在，只说明代码可以编译；设备上的能力是否可用，`SDK_INT >= 34` 判断不了，要以 API 37 的废弃说明和运行期行为为准。所以新项目的广告架构要避开 `SdkSandboxManager`、runtime-enabled SDK（为 SDK Runtime 改造的 SDK）交付包和旧 sandbox 生命周期。
 
 
-### 1.2 其他 AdServices API 也不能作为新依赖
+### 1.2 其他 AdServices API 的退场状态
 
-Google 在 2025 年 10 月 17 日公告退役相关技术，官方状态页把 Android 上的 Topics、Protected Audience、Attribution Reporting、SDK Runtime 等能力列为“Deprecate and remove”，但没有给出一个对所有这些能力都适用的 Android 移除版本。对新业务来说，源码存在、manager 对象可以取得、旧接入文档仍在线，这些都只是退场过程中的中间状态，说明不了能力可用。
+SDK Runtime 的三个类看完，其余 AdServices API 我们也过一遍。Google 在 2025 年 10 月 17 日公告退役相关技术，官方状态页把 Android 上的 Topics、Protected Audience、Attribution Reporting、SDK Runtime 等能力列为“Deprecate and remove”，但没有给出一个对所有这些能力都适用的 Android 移除版本。对新业务来说，源码存在、manager 对象可以取得、旧接入文档仍在线，这些都只是退场过程中的中间状态，说明不了能力可用。
 
 Android 17 Framework 源码里的行为更具体：
 
@@ -100,7 +100,7 @@ Android 17 Framework 源码里的行为更具体：
 旧 Topics epoch（主题更新周期）、竞价 JavaScript、registration（注册） URI（注册端点地址）的网络获取与延迟报告，如今只用来解释遗留流量，算不上还要继续优化的高频启动路径。
 
 
-标识符这边要单独对待：Privacy Sandbox 退场并不会自动扩大 GAID（Google Advertising ID，广告标识符）、App Set ID（同一开发者应用集合标识）或第一方标识的用途，替代方案仍要重新通过隐私、政策、安全和性能评审。
+标识符这边要单独对待：Privacy Sandbox 退场，并不会自动给 GAID（Google Advertising ID，广告标识符）、App Set ID（同一开发者应用集合标识）和第一方标识带来新的用途，替代方案仍要重新通过隐私、政策、安全和性能评审。
 
 ### 1.3 版本表
 
@@ -155,11 +155,13 @@ App process
 同步适合少量稳定标量，也就是字符串、数字、布尔值这类单个值，不适合复制整份业务配置。每个 key 都应有数据所有者、默认值、版本与隐私用途。
 
 
-高频状态走一次调用，接口本身携带完整的业务含义；大对象则用文件描述符或受支持的数据通道传递，避免在 Binder 与 `Bundle` 中反复复制。
+至于高频状态，走一次调用，接口本身携带完整的业务含义；大对象则用文件描述符或受支持的数据通道传递，避免在 Binder 与 `Bundle` 中反复复制。
 
 ### 2.3 遗留能力探测
 
-维护 Android 14–16 时，能力判断需要同时约束系统版本和 sandbox 状态。下面的 `34..36` 是本文迁移层主动维护的基础系统区间，不是完整的 SDK Extensions 能力矩阵：官方 `loadSdk()` 参考同时列出基础 API 34 和 Ad Services Extensions 4，扩展版本元数据也不保证每台旧设备实际可用。若产品必须覆盖其他扩展设备，应另行验证扩展、接口和供应方支持；API 37 仍明确关闭旧路径。下面的代码只用于现有迁移层：面向 API 37 编译时会产生 deprecated 警告，所以用局部 `Suppress` 抑制，并把这段仍需移除的兼容代码标成技术债。
+维护 Android 14–16 时，能力判断要同时约束系统版本和 sandbox 状态。下面的 `34..36` 只是本文迁移层主动维护的基础系统区间，完整的 SDK Extensions 能力矩阵要另算：官方 `loadSdk()` 参考同时列出基础 API 34 和 Ad Services Extensions 4，扩展版本元数据也不保证每台旧设备实际可用。若产品必须覆盖其他扩展设备，应另行验证扩展、接口和供应方支持；API 37 仍明确关闭旧路径。
+
+落到代码上，下面这段只用于现有迁移层：面向 API 37 编译时会产生 deprecated 警告，所以用局部 `Suppress` 抑制，并把这段仍需移除的兼容代码标成技术债。
 
 ```kotlin
 @Suppress("DEPRECATION")
@@ -213,9 +215,11 @@ SDK Runtime 退场后，广告 SDK 的常见形态回到宿主进程：AAR、dyn
 | 数据 | 读取字段、同意状态、上传时机、保留与删除策略 |
 | 控制 | 负责人、分批放量开关、关闭广告位和回滚 SDK 的路径 |
 
-即使 SDK 文档声称“异步初始化”，也要在 trace（系统时间线） 里验证：异步 API 可能在返回前就同步执行类加载、Manifest 查询、Preferences 读取和线程创建，完成回调也可能回到主线程。
+即使 SDK 文档声称“异步初始化”，我们也要在 trace（系统时间线） 里验证：异步 API 可能在返回前就同步执行类加载、Manifest 查询、Preferences 读取和线程创建，完成回调也可能回到主线程。
 
 ### 3.2 把广告能力拆成阶段
+
+清单列完，我们再按启动阶段给这些工作划界，每个阶段只放当时该做的事：
 
 | 阶段 | 允许的工作 | 禁止依赖 |
 | --- | --- | --- |
@@ -226,7 +230,7 @@ SDK Runtime 退场后，广告 SDK 的常见形态回到宿主进程：AAR、dyn
 | 临近广告入口 | 初始化、请求、素材准备 | 阻塞页面主线程 |
 | 广告位可见 | 展示已 ready 内容，或按产品规则占位/跳过 | 同步执行备用初始化路径 |
 
-“首帧后”仍可能影响 TTFD（Time to Full Display，主要内容完整可用时间）和第一段交互。在低端设备、首屏动画或 Jetpack Compose 首次生成并稳定 UI 期间，初始化要延迟到明确的空闲窗口或临近广告入口，并用实验确认首个广告可用率与启动体验之间的取舍。
+表里的“首帧后”仍可能影响 TTFD（Time to Full Display，主要内容完整可用时间）和第一段交互。遇到低端设备、首屏动画或 Jetpack Compose 首次生成并稳定 UI 的阶段，我们就把初始化推迟到明确的空闲窗口或临近广告入口，并用实验确认首个广告可用率与启动体验之间的取舍。
 
 
 ### 3.3 用状态机管理一次会话的初始化
@@ -306,23 +310,23 @@ class AdSdkGateway(
 }
 ```
 
-`appScope` 由 App 管理并包含受控的 `Job`，通常使用 `SupervisorJob`。普通初始化异常作为 `Result.failure` 缓存；`CancellationException` 继续传播，致命 `Error` 不被包装成普通业务失败。完成钩子也处理“任务体尚未开始就取消”的情况，避免状态停在 `Initializing`。`StateFlow` 更新可在线程安全的完成钩子中进行，钩子里不调用 SDK 或操作 UI。
+读完代码，我们把几个设计点说清楚。`appScope` 由 App 管理并包含受控的 `Job`，通常使用 `SupervisorJob`。异常在这里分开处理：普通初始化异常作为 `Result.failure` 缓存；`CancellationException` 继续传播；致命 `Error` 保持原样，不包装成普通业务失败。完成钩子也处理“任务体尚未开始就取消”的情况，避免状态停在 `Initializing`。`StateFlow` 更新可在线程安全的完成钩子中进行，钩子里只做状态更新，SDK 调用和 UI 操作都留在外面。
 
-调用方自己的等待超时返回 `null`，共享初始化仍由 `appScope` 持有；调用方取消或共享任务取消则传播取消异常，不能统统计成普通超时。这个 deadline 依赖协作式取消，不能中断供应方在主线程上的阻塞调用，也不能承诺页面一定按时放行。如果产品需要停止真实 SDK 工作，供应方必须提供可验证的取消协议。
+再看等待这一侧。调用方自己的等待超时返回 `null`，共享初始化仍由 `appScope` 持有；调用方取消或共享任务取消时，传播出来的是取消异常，归类时要和普通超时分开。这个 deadline 依赖协作式取消，只对会响应取消信号的代码起作用；供应方在主线程上的阻塞调用、页面能否按时放行，都在它的保证范围之外。如果产品需要停止真实 SDK 工作，供应方必须提供可验证的取消协议。
 
 <!-- gracker-diagram: a227-10-shared-waiters -->
 ![页面等待有自己的时限，共享初始化由 App 持有](../../assets/diagrams/ch21/a227-10-shared-waiters.png)
 
 图：页面只得到等待结果，不得到可任意取消的共享任务；某个页面超时不会自动终止 SDK 初始化。
 
-示例把失败与已取消任务都保留在本会话内，不自动重试；`Failed.cause` 仍要区分普通错误与取消。代码没有公开 reset 接口，若业务允许重试，应由网关在旧任务完全终止后按错误类型和退避策略开启新会话。`Ready` 仅表示初始化成功，后续请求仍须处理 SDK 生命周期和远端死亡；`initializer` 不得递归等待同一网关的 `awaitReady()`。
+失败和已取消的任务，示例都保留在本会话内，不自动重试；`Failed.cause` 仍要区分普通错误与取消。代码没有公开 reset 接口，业务若允许重试，就由网关在旧任务完全终止后按错误类型和退避策略开启新会话。拿到 `Ready` 也只说明初始化成功，后续请求仍要处理 SDK 生命周期和远端死亡；写 `initializer` 时要避免递归等待同一网关的 `awaitReady()`。
 
 <!-- gracker-diagram: a227-09-gateway-states -->
 ![网关只创建一次初始化任务并缓存会话结果](../../assets/diagrams/ch21/a227-09-gateway-states.png)
 
 图：只有普通 Exception 包装为 Result.failure；取消与致命 Error 从 await 传播，Failed.cause 保留分类。
 
-若供应方要求主线程调用 init，`initializer` 可以只在主线程提交轻量入口，后续重工作是否异步仍由 trace 验证。`Dispatchers.IO` 是 Kotlin 协程面向阻塞 I/O 的共享线程池；把整个 gateway 切到这里，也改不了内部实现不可见的 SDK 自己的线程行为。
+若供应方要求主线程调用 init，`initializer` 可以只在主线程提交轻量入口，后续重工作是否异步，仍由 trace 验证。`Dispatchers.IO` 是 Kotlin 协程面向阻塞 I/O 的共享线程池；把整个 gateway 切到这里，SDK 自己的线程行为仍藏在内部实现里，我们从外面改不了它。
 
 
 ## 4. 首屏广告怎样取舍
@@ -356,7 +360,7 @@ class AdSdkGateway(
 
 ### 5.2 自有远程进程与 SDK Runtime 的差异
 
-把广告 Service 或宿主组件声明到 `android:process=":ads"`，得到的是 App 私有远程进程：
+我们如果把广告 Service 或宿主组件声明到 `android:process=":ads"`，得到的是 App 私有远程进程：
 
 - 通常仍使用 App 的 UID（Linux 用户身份）与权限；
 - SDK 能否在该进程工作取决于 SDK 自身实现与许可；
@@ -369,6 +373,8 @@ class AdSdkGateway(
 
 ## 6. 失败与回退策略
 
+失败怎么处理，我们分会话策略和启动约束两栏来看：
+
 | 失败 | 会话策略 | 启动约束 |
 | --- | --- | --- |
 | Android 17 平台 sandbox 不受支持 | 不调用 deprecated load；使用受支持的嵌入式 SDK 或关闭能力 | 不尝试循环探测 |
@@ -379,7 +385,7 @@ class AdSdkGateway(
 | 配置或 SDK 缺失 | 关闭对应广告源并上报构建/配置错误 | 用户路径不负责下载修复 |
 | 同意状态未满足 | 不发起受限制的初始化或请求，按产品合规策略展示 | 不用旧缓存绕过状态 |
 
-业务页面只依赖 `Disabled / Idle / Initializing / Ready / Failed` 这组稳定状态，不直接认识某家 SDK 的错误码。网关保留原始错误码供诊断，再映射成跨 SDK 都能理解的业务分类。
+这样，业务页面只依赖 `Disabled / Idle / Initializing / Ready / Failed` 这组稳定状态，不直接认识某家 SDK 的错误码。网关保留原始错误码供诊断，再映射成跨 SDK 都能理解的业务分类。
 
 ## 7. 观测与验收
 
@@ -422,7 +428,7 @@ PSS（Proportional Set Size）按比例分摊进程间共享的内存页，RSS�
 
 A/B 实验是随机把条件相同的用户分到基准组与改动组，再对比两组结果。启动类型也要固定：cold 表示需要创建 App 进程，warm 表示保留部分状态但仍需重建一部分启动路径，hot 表示进程和目标 Activity 仍在内存中。
 
-广告初始化实验至少固定：
+我们做广告初始化实验时，至少固定：
 
 - 相同 App 与 SDK 版本；
 - 相同同意状态、广告位和服务端配置；
@@ -486,7 +492,7 @@ A/B 实验是随机把条件相同的用户分到基准组与改动组，再对�
 Android 17 已终止 SDK sandbox 的平台支持，旧的 `loadSdk()` 启动隔离方案只剩下维护 Android 14–16 遗留产品这个用途。API 37 新代码应停止探测和调用已废弃的平台路径，AndroidX 向后兼容库也接替不了长期维护职责。
 
 
-广告 SDK 的启动问题随之回到常规工程：检查最终 Manifest，控制 Provider 和 Application 的工作，合并并发初始化，明确首帧、TTFD 与广告可用时间的关系，处理失败与重试，并把主线程、帧、内存、稳定性和广告指标放进同一次实验。隔离能力退场不影响这些原则，团队要做的是重新选择受支持的 SDK 交付和运行方式。
+广告 SDK 的启动问题随之回到常规工程：检查最终 Manifest，控制 Provider 和 Application 的工作，合并并发初始化，明确首帧、TTFD 与广告可用时间的关系，处理失败与重试，并把主线程、帧、内存、稳定性和广告指标放进同一次实验。隔离能力退场不影响这些原则，我们要做的是重新选择受支持的 SDK 交付和运行方式。
 
 ## 参考资料
 
