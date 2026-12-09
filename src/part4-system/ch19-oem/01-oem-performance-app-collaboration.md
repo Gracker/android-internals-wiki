@@ -140,7 +140,9 @@ consolidated_from:
 
 # OEM 性能优化与应用协作
 
-OEM 在调度、内存、功耗、温控和后台策略上拥有设备实现空间，应用只能通过公开 API、性能 hint 和可复现证据协作。优化案例要区分平台公共能力与厂商私有策略。
+OEM 在调度、内存、功耗、温控和后台策略上拥有设备实现空间，应用只能通过公开 API、性能 hint 和可复现的数据与它协作。这篇先讲清这些厂商改动落在哪一层、怎么验证，再讲应用一侧该用什么表达需求、怎么读行业案例；读案例时，我们要分清哪些是平台公共能力，哪些只是厂商私有策略。
+
+> 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
 ## 设备约束、厂商策略与公共接口
 
@@ -154,11 +156,9 @@ OEM 在调度、内存、功耗、温控和后台策略上拥有设备实现空�
 2. 改动通过哪一层影响了目标进程；
 3. 这项改动改善了哪个指标，又把成本转移到了哪里。
 
-> 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
+开头那行基线定义的是我们对照哪份源码；商品设备未必运行相同的提交。设备的 `ro.build.fingerprint`（构建指纹）、APEX 模块版本、vendor 分区、内核配置、设备树、固件和产品资源 overlay 都可能改变运行结果。其中 APEX 是可独立更新的系统模块，vendor 分区存放厂商实现，overlay 覆盖 AOSP 的资源默认值。
 
-这份基线定义的是我们对照哪份源码；商品设备未必运行相同的提交。设备的 `ro.build.fingerprint`（构建指纹）、APEX 模块版本、vendor 分区、内核配置、设备树、固件和产品资源 overlay 都可能改变运行结果。其中 APEX 是可独立更新的系统模块，vendor 分区存放厂商实现，overlay 覆盖 AOSP 的资源默认值。
-
-Pixel 设备的 trace 适合当一组对照数据，当不了所有设备的“标准答案”。可靠的归因要同时有源码位置、设备配置和运行证据；缺哪一项，结论就只能写到哪一步为止。
+Pixel 设备的 trace 适合当一组对照数据，换到别的设备上，它只是参照。可靠的归因要同时有源码位置、设备配置和运行证据；缺哪一项，结论就只能写到哪一步为止。
 
 
 ### 五类目标共享同一组资源
@@ -184,7 +184,7 @@ OEM 优化通常覆盖启动、流畅性、内存、功耗和温控五类目标�
 - 编译产物和 ART profile（记录已执行代码、用于指导编译的数据）是否发生变化；
 - 首帧前线程获得了多少 CPU，是否遭遇 I/O 或 Binder（Android 进程间通信） 等待。
 
-TTID 是首次画面显示耗时，TTFD 是完整内容显示耗时。只拿一次 TTID 比较两台设备，等于把进程状态和缓存状态的差异都记到厂商账上。更完整的应用启动方法见[启动优化](../../part2-performance/ch08-responsiveness/03-launch-optimization.md)。
+TTID 是首次画面显示耗时，TTFD 是完整内容显示耗时。拿一次 TTID 去比两台设备，进程状态和缓存状态的差异会一起被记到厂商账上，所以先把上面几项固定住，再比数字。更完整的应用启动方法见[启动优化](../../part2-performance/ch08-responsiveness/03-launch-optimization.md)。
 
 
 #### 流畅性：从 deadline（帧完成时限） 反推瓶颈
@@ -196,23 +196,23 @@ TTID 是首次画面显示耗时，TTFD 是完整内容显示耗时。只拿一�
 
 #### 内存：保留、压缩、冻结与回收是四种动作
 
-内存治理要做的取舍远多过调大 `lmkd` 阈值。面对一个 cached（缓存）进程，可以按四类动作分析：保留、页面回收或交换、冻结、终止。将匿名页换入 ZRAM 时，页面通常压缩后仍保存在 DRAM 中的块设备上，节省量取决于压缩率与元数据成本，不是把全部页面移出内存。这些动作还可以组合，代价各不相同：
+内存治理要做的取舍远多过调大 `lmkd` 阈值。面对一个 cached（缓存）进程，可以按四类动作分析：保留、页面回收或交换、冻结、终止。将匿名页换入 ZRAM 时，页面通常压缩后仍保存在 DRAM 中的块设备上，节省量取决于压缩率与元数据成本；换出的是压缩后的体积，页面本身还留在内存里。这些动作还可以组合，代价各不相同：
 
 - 保留进程减少重建成本，但继续占用物理页和内核对象；
 - 文件页回收或匿名页交换可减少进程驻留页；ZRAM 仍占压缩后的 DRAM，切回时可能需要重新读文件、解压或换入；
 - 冻结停止 CPU 执行，内存仍可被回收或交换；
 - 终止进程释放范围最广，下一次进入要重新创建进程和应用状态。
 
-`oom_score_adj` 表示进程在内存压力下的终止优先级，数值越高，越容易被 `lmkd` 选中。PSI（Pressure Stall Information） 记录任务因资源压力而停顿的时间，thrashing 指页面反复回收与换入，watermark 是内核触发内存回收的水位线。相关主线见[`lmkd` 与低内存回收](../../part1-fundamentals/ch04-memory/03-lmkd-freezer-memory-pressure.md)。
+看这四类动作时，我们会一起看几个量。`oom_score_adj` 表示进程在内存压力下的终止优先级，数值越高，越容易被 `lmkd` 选中；PSI（Pressure Stall Information） 记录任务因资源压力而停顿的时间；页面反复回收与换入就是 thrashing，而内核触发内存回收的水位线叫 watermark。相关主线见[`lmkd` 与低内存回收](../../part1-fundamentals/ch04-memory/03-lmkd-freezer-memory-pressure.md)。
 
 
 #### 功耗与温控的测试窗口
 
 内核里的 EAS（Energy Aware Scheduling，能效感知调度）在 `kernel/sched/fair.c` 中通过 `find_energy_efficient_cpu()` 比较候选 CPU，再由 `compute_energy()` 按 Energy Model（能耗模型） 估算能耗。`schedutil` 是根据调度器利用率选择 CPU 频率的 governor（调频策略）。
 
-capacity 表示 CPU 的相对算力，uclamp 限制任务的利用率请求，cpuset 限定任务可运行的 CPU 集合。设备拓扑、这些参数和驱动响应都会改变结果；旧资料里的 `sched_energy_cost`，在这套内核里已经不是通用调参入口。
+读这部分代码时会反复碰到三个量：capacity 表示 CPU 的相对算力，uclamp 限制任务的利用率请求，cpuset 限定任务可运行的 CPU 集合。设备拓扑、这些参数和驱动响应都会改变结果；旧资料里的 `sched_energy_cost`，在这套内核里已经不是通用调参入口。
 
-这些机制都工作在当前功率和温度的约束之内。Android Thermal HAL 报告的 severity（温控严重等级） 会影响系统服务、任务调度和冷却动作。所以我们测试游戏或相机时，要同时给出冷机阶段、升温过程和稳态窗口：只截取开局几十秒，测到的只是短时提频与调度加速，说明不了持续性能。
+这些机制都工作在当前功率和温度的约束之内。Android Thermal HAL 报告的 severity（温控严重等级） 会影响系统服务、任务调度和冷却动作。所以我们测试游戏或相机时，要同时给出冷机阶段、升温过程和稳态窗口：只截取开局几十秒，测到的就只有短时提频与调度加速；持续性能要看稳态窗口。
 
 
 调度、调频和温控的基础可继续阅读[Linux 调度](../../part1-fundamentals/ch05-cpu-power/01-linux-eas-big-little-scheduling.md)、[DVFS](../../part1-fundamentals/ch05-cpu-power/02-dvfs-thermal-android-power.md)与[温控机制](../../part1-fundamentals/ch05-cpu-power/02-dvfs-thermal-android-power.md)。
@@ -235,7 +235,7 @@ OEM 可能通过内核补丁、Kconfig 编译选项、设备树、内核模块�
 
 #### Native 层：跨进程通信与硬件合成
 
-Native 用户空间包括 C/C++ 或 Rust 系统服务、运行库和 HAL，常见位置有 Binder 用户态库、SurfaceFlinger、RenderEngine、HWC、AudioFlinger 和媒体服务；Binder 驱动本身位于内核。显示路径的差异往往来自 HWC 能力、图形缓冲区格式、合成策略或驱动同步 fence。遇到 Binder 延迟，我们要把它分解成客户端 runnable delay、事务排队、服务端执行和回复四段；看到等待时间长就推断厂商改了线程池，跳步了。
+Native 用户空间包括 C/C++ 或 Rust 系统服务、运行库和 HAL，常见位置有 Binder 用户态库、SurfaceFlinger、RenderEngine、HWC、AudioFlinger 和媒体服务；Binder 驱动本身位于内核。显示路径的差异往往来自 HWC 能力、图形缓冲区格式、合成策略或驱动同步 fence。遇到 Binder 延迟，我们把它分解成客户端 runnable delay、事务排队、服务端执行和回复四段，先看时间花在哪一段，再谈厂商线程池。
 
 #### Framework 层：策略决策
 
@@ -243,16 +243,16 @@ Framework 层主要指 `system_server` 里的 Java 系统服务：AMS/ATMS 负�
 
 #### 应用与系统应用：公开 API 和产品能力
 
-应用侧能稳定依赖的是 SDK 行为，例如 WorkManager、JobScheduler、前台服务（foreground service，FGS）、`PerformanceHintManager`、Game Mode 或厂商公开 SDK；cached freezer 没有面向第三方应用的公开控制 API。产品宣传里的“预启动”“内存扩展”“性能引擎”都只是名称，我们要分别查清它控制的到底是编译、缓存、进程、调度、存储还是 UI 展示，名称本身说明不了技术行为。
+应用侧能稳定依赖的是 SDK 行为，例如 WorkManager、JobScheduler、前台服务（foreground service，FGS）、`PerformanceHintManager`、Game Mode 或厂商公开 SDK；cached freezer 没有面向第三方应用的公开控制 API。产品宣传里的“预启动”“内存扩展”“性能引擎”都只是名称；它控制的到底是编译、缓存、进程、调度、存储还是 UI 展示，我们要分别查清，查清之前，这些名称在报告里只能当名称用。
 
 
-### Cached Apps Freezer：Android 17 的源码边界
+### Cached Apps Freezer：源码中的冻结流程
 
 #### Frozen Process 指什么
 
 Android 文档里说的 frozen process（冻结进程） 通常就是 cached 进程：Linux 进程和内存状态都还在，线程已经暂停执行，拿不到 CPU 时间，但仍可能持有内存、文件描述符和部分内核资源。内存压力到来时，`lmkd` 照样可以终止它。
 
-Android 14 起，当一个应用的全部进程都进入 frozen 状态，系统还会终止其活动 TCP socket（套接字连接）。想靠冻结实现后台网络保活，是行不通的。
+Android 14 起，当一个应用的全部进程都进入 frozen 状态，系统还会终止其活动 TCP socket（套接字连接）。所以后台网络保活要在冻结之外另行安排。
 
 #### SIGSTOP 方案为什么不够用
 
@@ -263,9 +263,9 @@ Android 14 起，当一个应用的全部进程都进入 frozen 状态，系统�
 
 #### cgroup v2 freezer 的语义
 
-内核的 `cgroup.freeze` 接收 `1` 或 `0`。冻结请求可能需要一段时间才完成，完成状态要从 `cgroup.events` 的 `frozen` 字段读取。冻结一个 cgroup 会暂停其中及其子 cgroup 的进程；进程迁入 frozen cgroup 后也会停下，迁出后可以重新运行。所以“写入以后瞬间、原子地冻结整个应用”是过度描述。
+内核的 `cgroup.freeze` 接收 `1` 或 `0`。冻结请求可能需要一段时间才完成，完成状态要从 `cgroup.events` 的 `frozen` 字段读取。冻结一个 cgroup 会暂停其中及其子 cgroup 的进程；进程迁入 frozen cgroup 后也会停下，迁出后可以重新运行。所以写入 `1` 只是发出请求，整个应用是否已经冻住，要以 `cgroup.events` 的 `frozen` 字段为准。
 
-Framework 按 `ProcessRecord` 发起冻结。`android.os.Process.setProcessFrozen(pid, uid, true)` 的 JNI 实现给目标 pid 应用 `Frozen` task profile；该 profile 把目标 pid cgroup 的 `FreezerState` 写为 `1`。同一 UID 的多个进程会分别进入冻结流程，Framework 在这些 ProcessRecord 全部被标记为 frozen 后更新 `UidRecord`；这个判断不读取或等待 `cgroup.events.frozen=1`。内核实际完成时点仍需另查，不能把 Framework 记账当成等待内核确认。
+Framework 按 `ProcessRecord` 发起冻结。`android.os.Process.setProcessFrozen(pid, uid, true)` 的 JNI 实现给目标 pid 应用 `Frozen` task profile；该 profile 把目标 pid cgroup 的 `FreezerState` 写为 `1`。同一 UID 的多个进程会分别进入冻结流程，Framework 在这些 ProcessRecord 全部被标记为 frozen 后更新 `UidRecord`；这个判断不读取或等待 `cgroup.events.frozen=1`，所以 Framework 这边记完账，只说明请求都已发出；内核实际完成的时点，要另外读 `cgroup.events`。
 
 <!-- gracker-diagram: ch19-01-09-pid-cgroup -->
 ![Framework 按 PID 应用 Frozen/Unfrozen profile](../../assets/diagrams/ch19/ch19-01-09-pid-cgroup.png)
@@ -288,12 +288,12 @@ public void setProcessFrozen(int pid, int uid, boolean frozen) {
 }
 ```
 
-成功路径上，Framework 先协调 Binder 冻结，再应用进程 freezer，随后还查询一次 Binder 状态防止事务竞态。`freezeBinder()` 返回非零会进入失败处理并返回；r1 的 RuntimeException 分支会排队终止进程，但代码仍可能继续尝试进程冻结，不能把摘录当作完整异常路径。正常解冻先查 Binder freeze info，检测到冻结期间同步事务或查询失败可终止目标进程；其余路径先解冻 Binder，再撤销进程 freezer。这些状态与失败处理，是 cached freezer 和 SIGSTOP 的主要工程差别。
+成功路径上，Framework 先协调 Binder 冻结，再应用进程 freezer，随后还查询一次 Binder 状态防止事务竞态。`freezeBinder()` 返回非零会进入失败处理并返回。r1 的 RuntimeException 分支会排队终止进程，但代码仍可能继续尝试进程冻结；这段摘录只覆盖成功路径，异常分支要看完整源码。正常解冻先查 Binder freeze info，检测到冻结期间同步事务或查询失败可终止目标进程；其余路径先解冻 Binder，再撤销进程 freezer。这些状态与失败处理，是 cached freezer 和 SIGSTOP 的主要工程差别。
 
 <!-- gracker-diagram: ch19-01-10-binder-freeze-order -->
 ![Binder 协调的成功顺序与失败分支](../../assets/diagrams/ch19/ch19-01-10-binder-freeze-order.png)
 
-图：冻结先协调 Binder，再请求进程 freezer，随后复查事务；正常解冻先查状态，再解冻 Binder 和进程。 这是成功路径的骨架。非零、异常与竞态各有失败处理；r1 的冻结 RuntimeException 分支排队 kill 后仍可能继续尝试，不能从节选推完整控制流。
+图：冻结先协调 Binder，再请求进程 freezer，随后复查事务；正常解冻先查状态，再解冻 Binder 和进程。 这是成功路径的骨架。非零、异常与竞态各有失败处理；r1 的冻结 RuntimeException 分支排队 kill 后仍可能继续尝试，完整控制流要看源码。
 
 #### 默认值、覆盖项与豁免
 
@@ -305,7 +305,7 @@ public void setProcessFrozen(int pid, int uid, boolean frozen) {
 - `activity_manager_native_boot/use_freezer` 与 `freezer_debounce_timeout` 可通过 DeviceConfig 调整；
 - 设备还要通过 `Freezer.isFreezerSupported()` 的内核能力检查。
 
-这组默认值仍允许产品 overlay 和运行配置调整。官方文档列出的豁免有条件：文件锁需要阻塞其他非 cached 进程；带 `BIND_WAIVE_PRIORITY` 的入向绑定，在仍有非 cached client 时可阻止 server 冻结，并非任意文件锁或任意这种绑定都永久豁免。至于进程进入 cached 状态后是否真在十秒左右冻结，我们以目标系统版本的 dumpsys 和事件记录为准。
+这组默认值仍允许产品 overlay 和运行配置调整。官方文档列出的豁免是有条件的：文件锁需要阻塞其他非 cached 进程；带 `BIND_WAIVE_PRIORITY` 的入向绑定，在仍有非 cached client 时可阻止 server 冻结。两种豁免都只在各自条件成立期间有效。至于进程进入 cached 状态后是否真在十秒左右冻结，我们以目标系统版本的 dumpsys 和事件记录为准。
 
 
 #### 如何确认设备发生了冻结
@@ -328,7 +328,7 @@ adb logcat -b events -s am_freeze am_unfreeze
 
 `device_config get` 返回 `null` 只说明这一项没有配置，源码默认值仍可能生效。debounce timeout 是进程具备冻结资格后、系统实际执行冻结前的宽限时间。`Apps frozen` 来自 `CachedAppOptimizer.mFrozenProcesses`，比“线程一段时间没跑”更有判别力。
 
-在 userdebug 调试版本或已经取得 root 权限的设备上，还可以检查 Android 17 r1 的 PID 级 cgroup 文件。下面的 UID 和 PID 仅作路径示例。
+在 userdebug 调试版本或已经取得 root 权限的设备上，还可以按 r1 的布局检查 PID 级 cgroup 文件。下面的 UID 和 PID 仅作路径示例。
 
 ```bash
 adb shell su 0 cat /sys/fs/cgroup/apps/uid_10123/pid_23456/cgroup.freeze
@@ -337,7 +337,7 @@ adb shell su 0 cat /sys/fs/cgroup/apps/uid_10123/pid_23456/cgroup.events
 
 量产 user build（面向用户的发布版本） 通常不允许 shell 读取这些节点，厂商也可能用 task profile overlay 改变布局。这时读不到节点，说明的是权限或路径不匹配；要判断 freezer 是否关闭，还得回到上面的开关与事件日志。
 
-Perfetto 中可以把 `Freezer` 轨道、进程调度 slice、已采集的 `am_freeze`/`am_unfreeze` 事件一起判断。r1 还在 `perfettoSdkTracingV3()` 开关开启且类别被采集时发出含 `AndroidFreezerEvent` 的 TrackEvent；freeze 记录此前未冻结时长，unfreeze 记录冻结时长，并带 PID、UID。slice 是带起止时间的区间，TrackEvent 可以是瞬时事件；这些记录都不能假定每份 trace 已采到。线程长期没有 slice 也可能只是正常睡眠，我们要再找显式状态来互证。
+Perfetto 中可以把 `Freezer` 轨道、进程调度 slice、已采集的 `am_freeze`/`am_unfreeze` 事件一起判断。r1 还在 `perfettoSdkTracingV3()` 开关开启且类别被采集时发出含 `AndroidFreezerEvent` 的 TrackEvent；freeze 记录此前未冻结时长，unfreeze 记录冻结时长，并带 PID、UID。slice 是带起止时间的区间，TrackEvent 可以是瞬时事件；用这些记录之前，先确认本次 trace 已经采到了它们。线程长期没有 slice 也可能只是正常睡眠，我们要再找显式状态来互证。
 
 
 ### 预加载、USAP 与预测启动
@@ -357,7 +357,7 @@ Zygote 在系统启动时读取 `/system/etc/preloaded-classes`，预加载 Fram
 只优化一个高频应用，可能把成本分摊给每次开机和每个应用进程。
 
 
-#### USAP Pool 只提前创建进程
+#### USAP Pool 与专门化时机
 
 USAP 池里存的是尚未专门化的进程，由主 Zygote 或次 Zygote 预先 `fork()` 得到。启动请求满足条件时，`ZygoteProcess` 连接 USAP socket，把 UID/GID（用户和组身份）、SELinux 标签、数据目录和运行参数交给池成员；池成员再通过 `Zygote.specializeAppProcess()` 绑定应用身份和运行环境。
 
@@ -379,7 +379,7 @@ private boolean shouldAttemptUsapLaunch(
 <!-- gracker-diagram: ch19-01-14-usap-launch -->
 ![USAP 预先 fork，合格请求到来后才专门化](../../assets/diagrams/ch19/ch19-01-14-usap-launch.png)
 
-图：主或次 Zygote 预先创建未专门化池成员，合格请求经 socket 传参后绑定应用身份；发参 I/O 异常可退回普通 Zygote。 support、enabled、policy 和命令参数必须同时满足；child Zygote 不支持池，wrapper 或不支持参数会走普通路径，USAP 不是目标应用已初始化。
+图：主或次 Zygote 预先创建未专门化池成员，合格请求经 socket 传参后绑定应用身份；发参 I/O 异常可退回普通 Zygote。 support、enabled、policy 和命令参数必须同时满足；child Zygote 不支持池，wrapper 或不支持参数会走普通路径；池成员只完成了 fork，目标应用尚未初始化。
 
 两项属性可以帮我们区分“源码支持”和“当前系统版本已经启用”：
 
@@ -388,14 +388,14 @@ adb shell getprop dalvik.vm.usap_pool_enabled
 adb shell device_config get runtime_native usap_pool_enabled
 ```
 
-r1 的 `ZygoteConfig.getBool()` 先读取 `persist.device_config.runtime_native.usap_pool_enabled` 这一 DeviceConfig 镜像属性；非空时优先于 `dalvik.vm.usap_pool_enabled`，最后才用默认 `false`。排查配置同步时还可只读检查该镜像属性；不能只凭 DeviceConfig 查询为空就断言 Zygote 当前读到的镜像也为空。trace 里的 `Zygote:FillUsapPool` 能证明填池动作发生过；而某次启动没看到普通 Zygote 的 fork，离“厂商预测启动”的结论还差 PID 创建时间和 USAP 专门化路径两步验证。
+r1 的 `ZygoteConfig.getBool()` 先读取 `persist.device_config.runtime_native.usap_pool_enabled` 这一 DeviceConfig 镜像属性；非空时优先于 `dalvik.vm.usap_pool_enabled`，最后才用默认 `false`。排查配置同步时，还可以只读检查一遍这个镜像属性：DeviceConfig 查询为空，Zygote 读到的镜像未必为空，两者要分别确认。trace 里的 `Zygote:FillUsapPool` 能证明填池动作发生过；而某次启动没看到普通 Zygote 的 fork，还要补上 PID 创建时间和 USAP 专门化路径两项验证，才谈得上“厂商预测启动”。
 
 <!-- gracker-diagram: ch19-01-15-usap-property-order -->
 ![Zygote 实际读的是 DeviceConfig 镜像属性](../../assets/diagrams/ch19/ch19-01-15-usap-property-order.png)
 
-图：ZygoteConfig 先读 persist.device_config.runtime_native 镜像，再读 dalvik.vm 属性，最后用 r1 默认 false。 DeviceConfig 查询值与消费者镜像值需分别确认；配置开关开启也不证明某次启动满足 USAP 的全部条件。
+图：ZygoteConfig 先读 persist.device_config.runtime_native 镜像，再读 dalvik.vm 属性，最后用 r1 默认 false。 DeviceConfig 查询值与消费者镜像值需分别确认；开关开启之后，某次启动是否满足 USAP 的全部条件，还要看上面四项。
 
-#### 预测启动要按执行动作验证
+#### 预测启动的执行动作
 
 “智能预测下一应用”说的是决策输入，动作是什么还要另看。产品可能基于时间、位置、前一应用、使用频率或桌面交互做预测，命中之后可以选择：
 
@@ -406,7 +406,7 @@ r1 的 `ZygoteConfig.getBool()` 先读取 `persist.device_config.runtime_native.
 - 创建产品私有的预热进程；
 - 调整短时调度或 I/O 优先级。
 
-这些动作的成本差异很大。提前创建目标应用进程还牵涉组件生命周期、权限、存储解锁、隐私和内存压力，仅凭“点击后很快”就断定系统预先创建了进程，是站不住的。
+这些动作的成本差异很大。提前创建目标应用进程还牵涉组件生命周期、权限、存储解锁、隐私和内存压力，“点击后很快”只是一个结果，系统是否预先创建了进程，要按上面的动作逐项验证。
 
 验证预测策略时，我们设计命中组和未命中组，固定网络、温度、编译状态与页缓存条件，并记录预测前后的进程、I/O、CPU 和内存。策略来自哪里，只有产品文档、系统日志或逆向得到的调用链能回答；trace 主要负责证明动作及其效果。
 
@@ -415,7 +415,7 @@ r1 的 `ZygoteConfig.getBool()` 先读取 `persist.device_config.runtime_native.
 
 后台治理要在三个目标之间取舍：用户可感知功能的连续性、延迟任务的完成率、整机功耗与内存。AOSP 已经给出 Doze、App Standby buckets、后台执行限制、JobScheduler、AlarmManager、前台服务和 cached freezer 这套工具；其中 App Standby bucket 按应用近期活跃程度划分待机等级，等级不同，对应的任务与网络配额也不同。OEM 在兼容性约束内配置产品策略，也可能因实现缺陷造成额外的延迟或进程终止。
 
-拿品牌和地区当依据，替代不了具体设备上的实测。同一品牌下，系统版本、机型、内存档位、用户省电设置和应用使用频率任何一个不同，结果都可能不同；用“某厂商一定杀后台”指导代码，排障就会变成长期维护的例外清单。
+品牌和地区只能当线索，结论要落在具体设备上的实测。同一品牌下，系统版本、机型、内存档位、用户省电设置和应用使用频率任何一个不同，结果都可能不同；用“某厂商一定杀后台”指导代码，排障就会变成长期维护的例外清单。
 
 #### 应用应该怎样选 API
 
@@ -428,9 +428,9 @@ r1 的 `ZygoteConfig.getBool()` 先读取 `persist.device_config.runtime_native.
 | 用户持续可感知的工作 | 前台服务（FGS） | 类型、权限、后台启动和超时均受版本限制 |
 | 消息送达 | 平台可用的推送通道 | 推送唤醒后仍要遵守后台启动规则 |
 
-前台服务只适合用户能持续感知的工作。Android 12 起，`targetSdk 31+` 的应用从后台启动 FGS 会受到限制；Android 14 起，`targetSdk 34+` 的应用还必须声明正确的服务类型，系统会在创建服务时检查对应权限。相机、麦克风和位置等 while-in-use 权限还要满足当前使用资格；后台创建相关 FGS 时，即使权限检查显示已授予，也可能抛出 `SecurityException`。后台启动豁免和 while-in-use 豁免是不同条件，位置还需结合后台位置授权与对应规则判断。
+前台服务只适合用户能持续感知的工作。Android 12 起，`targetSdk 31+` 的应用从后台启动 FGS 会受到限制。Android 14 起，`targetSdk 34+` 的应用还必须声明正确的服务类型，系统会在创建服务时检查对应权限。相机、麦克风和位置等 while-in-use 权限还要满足当前使用资格；后台创建相关 FGS 时，即使权限检查显示已授予，也可能抛出 `SecurityException`。后台启动豁免和 while-in-use 豁免是不同条件，位置还需结合后台位置授权与对应规则判断。
 
-FGS 也当不了“所有后台任务最稳”的替代品：持久、可延期任务优先用 WorkManager；要精确的用户提醒，再评估 AlarmManager。
+其余后台工作各有更合适的入口：持久、可延期任务优先用 WorkManager；要精确的用户提醒，再评估 AlarmManager。
 
 厂商推送通道属于产品集成选项，接不接入按目标市场、系统服务可用性、送达率与隐私要求决策。至于进程互相唤醒、静音音频、透明 Activity、周期性自唤醒这类绕过系统策略的做法，普通应用不要依赖。
 
@@ -447,7 +447,7 @@ adb shell cmd appops get com.example.app RUN_ANY_IN_BACKGROUND
 adb shell dumpsys package com.example.app
 ```
 
-这组输出分别覆盖 standby bucket、JobScheduler、Doze、后台运行 AppOp 和包配置；AppOp 记录敏感操作的授权状态和调用结果，`ApplicationExitInfo` 记录进程退出原因。它们要与 logcat、Perfetto 和服务端请求日志按时间对齐。任务延迟的候选原因很多——约束未满足、配额、Doze、网络、进程退出或应用异常——只看“预定时间没执行”就把账算给 OEM，太早了。
+这组输出分别覆盖 standby bucket、JobScheduler、Doze、后台运行 AppOp 和包配置；AppOp 记录敏感操作的授权状态和调用结果，`ApplicationExitInfo` 记录进程退出原因。它们要与 logcat、Perfetto 和服务端请求日志按时间对齐。任务延迟的候选原因很多——约束未满足、配额、Doze、网络、进程退出或应用异常——“预定时间没执行”只是起点，先逐项排除这些原因，再轮到 OEM。
 
 若设备行为偏离公开 SDK 规则，就准备最小复现、系统版本信息、完整 bugreport、trace 和同版本对照机结果。bugreport 由 `adb bugreport` 收集，包含服务状态、日志和关键配置。这样一套材料，比要求用户手动加白名单更容易定位问题，也能分清是产品设计还是系统缺陷。
 
@@ -464,7 +464,7 @@ adb shell dumpsys package com.example.app
 
 #### 3. 读取目标设备配置
 
-接着读目标设备的配置：Settings、DeviceConfig、resource overlay、task profiles、系统属性、HAL 服务和内核配置。user build 上读不到的内容就标成未知，不靠猜测填补。
+接着读目标设备的配置：Settings、DeviceConfig、resource overlay、task profiles、系统属性、HAL 服务和内核配置。user build 上读不到的内容就标成未知，留空好过猜一个值。
 
 #### 4. 用 trace 确认执行动作
 
@@ -570,9 +570,9 @@ freezer 的直接作用是停止执行。匿名页是否被压缩、换出或回
 | 设备实现 | OEM（设备厂商）如何响应提示、配置频率或温控 | 设备厂商文档、设备配置、厂商 trace |
 | 本地复现 | 在自己的应用和设备上是否成立 | Perfetto、Macrobenchmark、计数器、A/B 对照实验（两组只改一个变量） |
 
-公开案例给出的百分比，要放回原案例的分母里理解：设备分布、样本数、统计区间和版本信息这四样凑不齐，它就成不了项目排期或行业基准。
+公开案例给出的百分比，要放回原案例的分母里理解：设备分布、样本数、统计区间和版本信息这四样凑齐，它才够得上项目排期或行业基准的参考。
 
-本篇对 API 语义和建议的核对，以 Android 17（API 37）和 AOSP `android-17.0.0_r1` 为准；旧案例保留历史背景，API 层面的结论都按这个版本重新检查过。
+旧案例保留各自的历史背景；API 层面的结论，本篇都按开头那行基线重新检查过。
 
 
 ### Samsung：用户模式与合作接口是两条路径
@@ -605,11 +605,11 @@ Android Game Mode 里有三个容易混淆的角色，我们按用户、应用�
 
 1. **用户选择**：Standard（标准）、Performance（性能）、Battery Saver（省电），以及 Android 14 引入的 Custom（自定义）。
 2. **应用适配**：游戏读取 `GameManager.getGameMode()`，调整自己的分辨率、画质、帧率或后台工作。
-3. **厂商干预**：OEM intervention 指系统或设备厂商按游戏配置施加的策略。官方文档列出 backbuffer resize（后缓冲区缩放）、ANGLE 和 FPS throttling（帧率限制）。ANGLE 可把 OpenGL ES 调用转到另一种图形后端，但 r1 的 `GameManagerService.updateUseAngle()` 仍是空占位方法，不能据文档列表断言该服务已实施 ANGLE 切换。
+3. **厂商干预**：OEM intervention 指系统或设备厂商按游戏配置施加的策略。官方文档列出 backbuffer resize（后缓冲区缩放）、ANGLE 和 FPS throttling（帧率限制）。ANGLE 可把 OpenGL ES 调用转到另一种图形后端，但 r1 的 `GameManagerService.updateUseAngle()` 仍是空占位方法，文档列表里的 ANGLE 一项，在 r1 这个服务里只有一个空的更新入口。
 
 按 Android Developers 文档的说法，Game Mode API 与厂商干预可用于部分 Android 12 设备以及 Android 13 及以上设备。范围之外，返回值也要留意：`getGameMode()` 仍可能返回 `GAME_MODE_UNSUPPORTED`，应用要备好默认策略。
 
-Android 17 的 `GameManager.java` 还保留 Custom 的兼容处理：当模式为 `GAME_MODE_CUSTOM`，而应用 `targetSdkVersion` 不高于 Android 13 时，`getGameMode()` 返回 Standard。游戏应在 Activity 每次进入 `onResume()` 时重新读取模式，未知值走安全分支。
+`GameManager.java` 还保留 Custom 的兼容处理：当模式为 `GAME_MODE_CUSTOM`，而应用 `targetSdkVersion` 不高于 Android 13 时，`getGameMode()` 返回 Standard。游戏应在 Activity 每次进入 `onResume()` 时重新读取模式，未知值走安全分支。
 
 下面的配置用于声明游戏自行处理 Performance 与 Battery 模式：
 
@@ -626,12 +626,12 @@ Android 17 的 `GameManager.java` 还保留 Custom 的兼容处理：当模式�
     android:supportsPerformanceGameMode="true" />
 ```
 
-在普通配置路径中声明 `supports*GameMode="true"` 后，游戏负责对应模式策略，平台重置或跳过相关干预；但 r1 的特权 Game Mode config override 会提升覆盖优先级，不能把应用声明视为对所有系统测试或产品覆盖均不可更改的保证。`allowGameDownscaling` 和 `allowGameFpsOverride` 则是两项独立的 opt-out 退出开关（opt-out），分别控制画面降分辨率和帧率覆盖，与 `supports*` 属性各管各的。
+在普通配置路径中声明 `supports*GameMode="true"` 后，游戏负责对应模式策略，平台重置或跳过相关干预；但 r1 的特权 Game Mode config override 会提升覆盖优先级，所以在系统测试或产品覆盖面前，应用声明是可以被改写的。`allowGameDownscaling` 和 `allowGameFpsOverride` 则是两项独立的 opt-out 退出开关（opt-out），分别控制画面降分辨率和帧率覆盖，与 `supports*` 属性各管各的。
 
 
 #### 厂商干预的测量方法
 
-三项干预各有作用点。WindowManager 的 backbuffer resize 改变游戏后缓冲区尺寸，再由系统缩放到显示尺寸，GPU 的像素处理量可能因此下降，清晰度也会受影响；FPS throttling 从 Android 13 起可用，目标是让帧率更稳定、功耗更低。ANGLE 是另一种 GLES 实现路径，但本文 r1 GameManagerService 的更新入口尚未实现；若产品采用其他路径，要另取设备证据，不能把 `useAngle` 配置值当成已切换的证明。下调分辨率还需重启应用，FPS throttling 只能限制帧率，不能把原本 60 fps 的负载提升到 120 fps。
+三项干预各有作用点。WindowManager 的 backbuffer resize 改变游戏后缓冲区尺寸，再由系统缩放到显示尺寸，GPU 的像素处理量可能因此下降，清晰度也会受影响；FPS throttling 从 Android 13 起可用，目标是让帧率更稳定、功耗更低。ANGLE 是另一种 GLES 实现路径，但本文 r1 GameManagerService 的更新入口尚未实现；若产品采用其他路径，要另取设备证据，`useAngle` 配置值本身只说明配置写了什么。下调分辨率还需重启应用；FPS throttling 做的是限制帧率，原本 60 fps 的负载不会被它提到 120 fps。
 
 我们对比有无厂商干预时，先把这些条件固定住：
 
@@ -645,13 +645,13 @@ Android 文档里的节能或 GPU 降幅，是文档给定设备与条件下的�
 
 ### ADPF：用反馈调节负载与温控余量
 
-ADPF（Android Dynamic Performance Framework，Android 动态性能框架）让应用把工作目标和运行状态告诉系统，也把温控信号读回来。它给的是反馈信号；拿它去锁定 CPU 或 GPU 频率，接口就用错了。
+ADPF（Android Dynamic Performance Framework，Android 动态性能框架）让应用把工作目标和运行状态告诉系统，也把温控信号读回来。它给的是反馈信号，我们用它来调节负载；锁定 CPU 或 GPU 频率不在它的工作方式里。
 
 #### Thermal API（温控 API）
 
 `PowerManager.getThermalHeadroom(int)` 从 API 30 提供，参数范围 0～60 秒，返回的是无单位的当前或预测温控压力值，下文简称 headroom。注意它不是摄氏温度：`1.0` 对应 `THERMAL_STATUS_SEVERE` 阈值，数值也可以大于 `1.0`。设备不支持时返回 `NaN`，调用明显快于每秒一次也可能得到 `NaN`。
 
-`getThermalHeadroomThresholds()` 从 API 35 提供，返回设备为温控状态定义的 headroom 阈值映射表；设备没有定义的状态不一定出现在表中。调用可能抛出 `UnsupportedOperationException` 或 `IllegalStateException`。从 API 36 起这份映射表还可能在运行时变化，Android 17 应用可按设备支持情况用 `addThermalHeadroomListener()` 接收显著 headroom 或阈值变化；它不因预测值每次变化都回调，不能完全替代低频预测轮询。
+`getThermalHeadroomThresholds()` 从 API 35 提供，返回设备为温控状态定义的 headroom 阈值映射表；设备没有定义的状态不一定出现在表中。调用可能抛出 `UnsupportedOperationException` 或 `IllegalStateException`。从 API 36 起这份映射表还可能在运行时变化，应用可按设备支持情况用 `addThermalHeadroomListener()` 接收显著 headroom 或阈值变化；它只在显著变化时回调；要不要再做低频预测轮询，看应用是否需要持续读取预测值。
 
 下面的代码用于 Android 12～17 共用模块以较低频率采样，并为 API 35 以下设备保留 `SEVERE == 1.0f` 的定义：
 
@@ -680,14 +680,14 @@ fun sampleThermalBudget(powerManager: PowerManager): ThermalSample? {
 }
 ```
 
-这段代码只读取信号，降级幅度由调用方决定。参数 `10` 请求预测十秒后的 headroom，不设置调用间隔。首次调用后，系统需要积累多个温度样本；样本不足期间会忽略这一预测参数，只返回当前 headroom，不能把这些初始读数当作十秒后的预测值。API 35 以下也不应假定能从 `1.0` 外推每个温控等级。调用方应按秒级节奏运行，并给画质或帧率切换加上滞回控制（降低与恢复使用不同阈值）和最短保持时间，免得 headroom 在阈值附近波动时频繁切档。返回 `null` 时退回保守的默认策略，并记录设备信息。
+这段代码只读取信号，降级幅度由调用方决定。参数 `10` 请求预测十秒后的 headroom，不设置调用间隔。首次调用后，系统需要积累多个温度样本；样本不足期间会忽略这一预测参数，只返回当前 headroom，这些初始读数要按当前值来读。API 35 以下只认 `1.0` 这一个定义，其余温控等级的阈值留作未知。调用方应按秒级节奏运行，并给画质或帧率切换加上滞回控制（降低与恢复使用不同阈值）和最短保持时间，免得 headroom 在阈值附近波动时频繁切档。返回 `null` 时退回保守的默认策略，并记录设备信息。
 
-验证温控策略时，我们核对三个时间关系：headroom 何时接近阈值、应用何时降低负载、帧时间与频率何时稳定。只看温度值或平均 FPS，说明不了反馈有没有生效。
+验证温控策略时，我们核对三个时间关系：headroom 何时接近阈值、应用何时降低负载、帧时间与频率何时稳定。只看温度值或平均 FPS 看不出反馈有没有生效，这三个时间关系才是判断依据。
 
 <!-- gracker-diagram: ch19-01-24-thermal-feedback -->
 ![温控预测经有效性检查和滞回驱动负载适配](../../assets/diagrams/ch19/ch19-01-24-thermal-feedback.png)
 
-图：低频读取当前或预测 headroom，过滤不可用值，按阈值与滞回调整负载，再观察稳定帧与温控响应。 10 是预测秒数，非采样定时器；headroom 无单位，1.0 对应 SEVERE。监听回调不能完整替代预测轮询，也不保证锁频或降温幅度。
+图：低频读取当前或预测 headroom，过滤不可用值，按阈值与滞回调整负载，再观察稳定帧与温控响应。 10 是预测秒数，采样节奏由调用方自己控制；headroom 无单位，1.0 对应 SEVERE。监听回调只覆盖显著变化，需要持续读预测值时仍要轮询；锁频和降温幅度都不在它的承诺之内。
 
 #### Performance Hint API
 
@@ -695,7 +695,7 @@ fun sampleThermalBudget(powerManager: PowerManager): ThermalSample? {
 
 HintSession 传递的是工作目标；用哪个 CPU 核、什么频率、要不要特定调频动作，决定权在系统一侧。系统框架（Android framework）通过 native 接口把会话交给设备实现，Power HAL 与厂商策略决定怎么响应。`createHintSession()` 可能返回 `null`，会话结束时还要调用 `close()`。
 
-以 60 Hz 游戏为例，目标值可以从一个周期的预算出发，但机械地写成整帧 `16.67 ms` 并不合适。会话若只覆盖模拟线程（simulation）或渲染提交线程（render-submit），目标时长和实际时长就都应描述这组线程负责的周期工作；`reportActualWorkDuration(long)` 记录这组线程完成一个工作周期所用的经过时长，不能把它直接当作纯 CPU running 时间；GPU 完成时间、UI 线程和其他进程的工作另行关联。若使用更丰富的 `WorkDuration` 接口，还要核对对应 API、flag 和设备支持。
+以 60 Hz 游戏为例，目标值可以从一个周期的预算出发，但机械地写成整帧 `16.67 ms` 并不合适。会话若只覆盖模拟线程（simulation）或渲染提交线程（render-submit），目标时长和实际时长就都应描述这组线程负责的周期工作；`reportActualWorkDuration(long)` 记录这组线程完成一个工作周期所用的经过时长，它和纯 CPU running 时间是两个量；GPU 完成时间、UI 线程和其他进程的工作另行关联。若使用更丰富的 `WorkDuration` 接口，还要核对对应 API、flag 和设备支持。
 
 评估 HintSession 时，我们做只改变会话开关的 A/B 对照，同时观察：
 
@@ -710,7 +710,7 @@ API 调用成功，只说明信号送到了系统框架；资源有没有响应�
 <!-- gracker-diagram: ch19-01-25-hint-session -->
 ![HintSession 报告目标与实际周期时间，系统决定响应](../../assets/diagrams/ch19/ch19-01-25-hint-session.png)
 
-图：为本进程线程组创建会话，设置目标并报告周期完成时长，系统根据设备策略作出调度或频率响应。 创建可返回 null；周期经过时长不等于纯 CPU running 时间，GPU 扩展上报另查 API/flag。关闭会话并用同条件实验验证实际效果。
+图：为本进程线程组创建会话，设置目标并报告周期完成时长，系统根据设备策略作出调度或频率响应。 创建可返回 null；周期经过时长和纯 CPU running 时间是两个量，GPU 扩展上报另查 API/flag。关闭会话并用同条件实验验证实际效果。
 
 #### Game State API
 
@@ -760,7 +760,7 @@ Android Developers 2022 年发布的 TikTok 案例报告的是一次单项目的
 
 ### 启动源码中的 ContentProvider（内容提供者组件，下文简称 provider）
 
-`ActivityThread.handleBindApplication()` 决定了 ContentProvider 初始化与 `Application.onCreate()` 的先后关系。下面的 Android 17 源码摘录只说明正常执行顺序：provider 安装与 Application 回调位于不同的异常处理边界，摘录省略了中间的框架设置与错误处理。若 provider 初始化失败，不能据此推断 Application.onCreate 仍会执行。
+`ActivityThread.handleBindApplication()` 决定了 ContentProvider 初始化与 `Application.onCreate()` 的先后关系。下面的源码摘录只说明正常执行顺序：provider 安装与 Application 回调位于不同的异常处理边界，摘录省略了中间的框架设置与错误处理。provider 初始化失败时 Application.onCreate 是否执行，要看摘录之外的异常处理代码。
 
 ```java
 if (!data.restrictedBackupMode) {
@@ -784,7 +784,7 @@ mInstrumentation.callApplicationOnCreate(app);
 
 抖音归档文章描述过一项历史字节码方案：临时修改 `ProviderInfo.grantUriPermissions`，利用当时 FileProvider 的安全检查顺序中断 `attachInfo()`，再把路径策略（path strategy，即内容 URI 与本地文件路径之间的映射规则）推迟到首次文件访问。
 
-这项技巧要过完下面的核对，才谈得上进 Android 17 项目：
+这项技巧要过完下面的核对，才谈得上进现在的项目：
 
 - `exported=false` 和 `grantUriPermissions=true` 是 FileProvider 要求的安全配置，绕过检查会增加升级与安全风险；
 - 本文固定的 AndroidX commit `4ea31479e2bd` 中，`attachInfo()` 先调用父类，再校验 exported、URI grant 和非空 authority（内容 URI 中标识 provider 的字段），保存 authority 并清理缓存。实例方法按需经 `getLocalPathStrategy()` 解析；静态 `getUriForFile()` 也可经全局 cache 触发解析，不必等 provider 实例首次收到请求；
@@ -796,15 +796,15 @@ mInstrumentation.callApplicationOnCreate(app);
 <!-- gracker-diagram: ch19-01-30-fileprovider-lazy -->
 ![实例访问与静态 URI 生成都可能触发路径解析](../../assets/diagrams/ch19/ch19-01-30-fileprovider-lazy.png)
 
-图：固定 AndroidX commit 中，attachInfo 保留父类与安全检查；路径策略在静态 URI 生成或实例访问需要时解析并缓存。 AndroidX 依赖版本独立于系统 Android 版本；延后解析会转移首次使用成本，修改 grantUriPermissions 或忽略安全异常不能当通用优化。
+图：固定 AndroidX commit 中，attachInfo 保留父类与安全检查；路径策略在静态 URI 生成或实例访问需要时解析并缓存。 AndroidX 依赖版本独立于系统 Android 版本；延后解析会转移首次使用成本；修改 grantUriPermissions 或忽略安全异常，不适合当通用优化。
 
 #### Rhea / btrace 的可复用部分
 
 归档 Rhea 的静态字节码插桩与 btrace 3 / RheaTrace3 需要按版本区分。本文固定 btrace commit `2ae621f2d84a`，其 README 描述的是同步采样方案，默认最小采样间隔为 1 ms，使用 ProGuard mapping，而非 btrace 2 的 methodMapping。它把调用栈样本与可采集的 Perfetto 系统轨道关联，样本不是每个方法入口与退出的完整事件记录。
 
-这份固定版本的 README 还列出支持限制：Android 8.0 及以上系统，且设备与应用均须为 64 位；不支持 Perfetto 的设备无法采集 CPU 调度等系统信息，可使用 `simple` 模式采集其支持的记录。Java 对象创建监控尚未适配 Android 15 及以上系统，Android 17 项目不能把这项功能当成可用的分配观测入口。
+这份固定版本的 README 还列出支持限制：Android 8.0 及以上系统，且设备与应用均须为 64 位；不支持 Perfetto 的设备采集不到 CPU 调度等系统信息，可使用 `simple` 模式采集其支持的记录。Java 对象创建监控尚未适配 Android 15 及以上系统，这项功能在我们这里当不了分配观测入口。
 
-旧式方法插桩会改变包体和编译过程；btrace 3 的 SDK、采样、缓冲和导出同样有观测成本，但成本模型不同。诊断包应记录具体 commit、SDK/脚本版本、采样间隔或插桩范围和额外开销。聚合栈样本不能直接还原每次方法的精确墙钟耗时；仍要结合调度、I/O 和同步事件区分执行、Runnable 等待与锁阻塞。
+旧式方法插桩会改变包体和编译过程；btrace 3 的 SDK、采样、缓冲和导出同样有观测成本，但成本模型不同。诊断包应记录具体 commit、SDK/脚本版本、采样间隔或插桩范围和额外开销。聚合栈样本看到的是采样层面的分布；每次方法的精确墙钟耗时，仍要结合调度、I/O 和同步事件来区分执行、Runnable 等待与锁阻塞。
 
 
 ### 大型应用与 OEM 的协作方式
@@ -840,10 +840,10 @@ Samsung SceneSDK 与 TikTok 案例展示了两种合作关系：前者把应用�
 4. 首个正确内容帧与后续稳定帧；
 5. 媒体、相机或游戏状态是否连续。
 
-Jetpack WindowManager 提供 `FoldingFeature`（折叠区域及其姿态信息），Compose 自适应布局 API 用窗口尺寸和姿态信息选择布局。这些 API 并不会自动减少 Compose 重组、图片解码或 GPU 像素处理量，所以大型资源要按当前窗口需求加载，状态恢复也要避免在主线程重复 I/O。
+Jetpack WindowManager 提供 `FoldingFeature`（折叠区域及其姿态信息），Compose 自适应布局 API 用窗口尺寸和姿态信息选择布局。这些 API 负责提供窗口尺寸和姿态，Compose 重组、图片解码和 GPU 像素处理量仍要应用自己控制：大型资源按当前窗口需求加载，状态恢复避开主线程重复 I/O。
 
 
-多窗口的 GPU 工作量也换算不成固定倍数：每个窗口的可见面积、刷新节奏、内容复杂度、遮挡关系和硬件合成能力，都会改变 SurfaceFlinger 与 GPU 的负载。我们验证时记录各窗口的 bounds 边界尺寸（bounds）、合成层（Layer）、FrameTimeline、GPU 频率、内存和温控状态，再比较单窗口与多窗口。
+多窗口的 GPU 工作量取决于每个窗口的可见面积、刷新节奏、内容复杂度、遮挡关系和硬件合成能力，窗口数量本身给不出一个固定倍数；这些因素都会改变 SurfaceFlinger 与 GPU 的负载。我们验证时记录各窗口的 bounds 边界尺寸（bounds）、合成层（Layer）、FrameTimeline、GPU 频率、内存和温控状态，再比较单窗口与多窗口。
 
 折叠后我们仍靠 `Choreographer` 驱动帧回调，手写的 `16.6 ms` 定时器顶替不了它。Activity 或 ViewRoot 是否重建取决于配置与设备行为，帧回调要随其生命周期注册和清理；目标帧率、Surface 的 frame-rate vote 帧率请求、动画参数与媒体策略，则要按新的 Display 和窗口状态重算。
 
