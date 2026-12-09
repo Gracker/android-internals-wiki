@@ -68,7 +68,9 @@ consolidated_from:
 
 # 触摸延迟、预测与低延迟渲染
 
-触摸体验由采样、事件分发、应用处理、渲染和显示共同决定，单看回调耗时会漏掉前后两端。我们先把“从输入到显示”的测量方式定下来，再判断问题出在采样密度、批处理（batching）、主线程、帧调度还是显示提交。
+触摸体验由采样、事件分发、应用处理、渲染和显示共同决定。排查“手指动了、画面跟不上”这类问题时，单看回调耗时会漏掉前后两端。我们先把“从输入到显示”的测量方式定下来，再判断问题出在采样密度、批处理（batching）、主线程、帧调度还是显示提交。
+
+> 源码基线：AOSP android-17.0.0_r1。
 
 ## 为什么需要关注触摸响应
 
@@ -94,7 +96,7 @@ consolidated_from:
 | 读取到呈现（read-to-present） | `EventHub` 记录的 `RawEvent.readTime` | 关联帧的呈现时间 | 触控 IC 扫描前段与面板光学响应 |
 | 触摸到光子（touch-to-photon） | 物理接触 | 目标像素实际变化 | 原则上覆盖整条链，通常需要外部仪器 |
 
-要做出可执行的阶段预算，每一段都要写明依据来源，几个经验数直接相加是不够的：
+要做出可执行的阶段预算，我们给每一段都写明取自哪个时间点，几个经验数直接相加是不够的：
 
 | 阶段 | 常用时间点 | 责任边界 |
 |---|---|---|
@@ -104,22 +106,22 @@ consolidated_from:
 | 生产与合成 | 帧开始、完成与呈现时间 | `Choreographer`、`RenderThread`、GPU、BufferQueue、SurfaceFlinger |
 | 面板输出 | 从系统呈现到光学变化 | HWC、显示时序和面板响应 |
 
-CPU 与 GPU 可能并行，多个样本也可能合并到同一帧；FrameTimeline 的呈现时刻还可能早于面板上某个像素完成响应。所以这张预算表用来划分调查责任；把各段经验值加成一个看似精确的总数，会掩盖上面这些并行与合并带来的重叠。
+CPU 与 GPU 可能并行，多个样本也可能合并到同一帧；FrameTimeline 的呈现时刻还可能早于面板上某个像素完成响应。所以这张预算表用来划分调查责任；我们把各段经验值加成一个看似精确的总数时，上面这些并行与合并带来的重叠就被掩盖了。
 
 <!-- gracker-diagram: ch03-02-latency-measurement-boundaries -->
 ![读取、完成确认、呈现、光学变化是不同终点](../../assets/diagrams/ch03/ch03-02-latency-measurement-boundaries.png)
 
-图：物理接触、设备事件、EventHub 读取、分发确认、目标帧呈现和光学变化各有证据来源。dispatch-to-ACK 只量消息处理往返；真实 read-to-present 需要 RawEvent.readTime 与对应帧；touch-to-photon 还需外部触发和像素测量。图只表示边界先后和关联，不给出固定阶段耗时。
+图：物理接触、设备事件、EventHub 读取、分发确认、目标帧呈现和光学变化各有自己的取数位置。dispatch-to-ACK 只量消息处理往返；真实 read-to-present 需要 RawEvent.readTime 与对应帧；touch-to-photon 还需外部触发和像素测量。图只表示先后顺序和关联，不给出固定阶段耗时。
 
 ### 人机交互的感知阈值
 
-直接操控的感知敏感度与离散点击差别很大。UIST 2012 的连续拖动实验里，参与者在该装置和 1 ms 参照延迟下的差别阈限（JND）约为 2.38–11.36 ms，也就是刚好能察觉差异的最小变化；CHI 2013 的落点反馈实验则得到更宽的 20–100 ms 范围。这些数字说明任务类型会改变人的感知敏感度，把它们直接当成 Android 17 设备的通用验收线并不合适。
+直接操控的感知敏感度与离散点击差别很大。UIST 2012 的连续拖动实验里，参与者在该装置和 1 ms 参照延迟下的差别阈限（JND）约为 2.38–11.36 ms，也就是刚好能察觉差异的最小变化；CHI 2013 的落点反馈实验则得到更宽的 20–100 ms 范围。两组数字相差这么大，是因为任务类型改变了人的感知敏感度。给自己的产品定验收线时，我们要按交互类型来定，直接套用这几组数字并不合适。
 
-产品指标应按照交互类型建立：点击关注首个可见反馈；拖动与书写同时关注时间滞后、空间偏差、步幅波动和预测误差；游戏还要分开统计本地判定、渲染帧和网络确认。同一脚本至少覆盖 P50、P90、P95、刷新率、温控和电源模式。
+所以产品指标按交互类型建立：点击关注首个可见反馈；拖动与书写同时关注时间滞后、空间偏差、步幅波动和预测误差；游戏还要分开统计本地判定、渲染帧和网络确认。同一脚本至少覆盖 P50、P90、P95、刷新率、温控和电源模式。
 
 ## 触摸响应延迟的组成
 
-从手指触碰屏幕到画面更新，触摸事件要依次经过七个阶段。我们按时间顺序把每一段过一遍：先看这一段有哪些可用的时间点，再看这些时间点各自能说明什么、又有什么局限。七段证据最后汇总成本节的“延迟全景图”。
+从手指触碰屏幕到画面更新，触摸事件要依次经过七个阶段。我们按时间顺序把每一段过一遍：先看这一段有哪些可用的时间点，再看这些时间点各自能说明什么、又有什么局限。这七段最后汇总成本节的“延迟全景图”。
 
 ### 1. 硬件采样（触摸屏 → 驱动）
 
@@ -129,7 +131,7 @@ CPU 与 GPU 可能并行，多个样本也可能合并到同一帧；FrameTimeli
 - **240 Hz**：约 4.17 ms 一个采样周期
 - **480 Hz**：约 2.08 ms 一个采样周期
 
-采样周期只给出相位等待的上界模型，控制器内部的滤波和上报策略要在设备上另查。更高的采样率通常能减小首次检测等待，也为轨迹重建提供更密集的 `MOVE` 样本；即使这些样本被批量放进同一个 `MotionEvent`，应用仍可以读取历史样本，系统也可以用它们做重采样。采样率高于显示帧率并不就是浪费，画面能否改善，取决于应用是否消费历史点、是否走无缓冲分发路径，以及渲染和显示是否及时。
+采样周期只给出相位等待的上界模型，控制器内部的滤波和上报策略要在设备上另查。更高的采样率通常能减小首次检测等待，也为轨迹重建提供更密集的 `MOVE` 样本；即使这些样本被批量放进同一个 `MotionEvent`，应用仍可以读取历史样本，系统也可以用它们做重采样。所以采样率高于显示帧率时，画面能否因此改善，取决于应用是否消费历史点、是否走无缓冲分发路径，以及渲染和显示是否及时。
 
 ### 2. 内核处理（驱动 → EventHub）
 
@@ -179,9 +181,9 @@ void InputReader::loopOnce() {
 2. **输出队列（OutboundQueue，计数器 `oq`）**：每个目标 `Connection` 都有一条输出队列。事件被包装成 `DispatchEntry` 后进入此队列，等待发布到 `InputChannel`；
 3. **等待队列（WaitQueue，计数器 `wq`）**：发布成功后，条目从输出队列移到等待队列，等待应用返回 `FINISHED`。回收路径由 `handleReceiveCallback()` 接收响应，再经 `finishDispatchCycleLocked()` 和 `doDispatchCycleFinishedCommand()` 按序列号删除等待队列条目。
 
-`FINISHED` 表示应用结束了这枚输入事件的分发责任，不表示相应画面已经呈现。若事件触发了异步 `InputStage`，或应用主线程迟迟没有执行到 `finishInputEvent()`，等待队列会保持非空；渲染也可以在完成确认之后继续。因此，输入确认延迟与触摸到显示延迟需要分开测量。
+`FINISHED` 表示应用结束了这枚输入事件的分发责任，此时相应画面可能还没呈现。若事件触发了异步 `InputStage`，或应用主线程迟迟没有执行到 `finishInputEvent()`，等待队列会保持非空；渲染也可以在完成确认之后继续。所以我们把输入确认延迟和触摸到显示延迟分开测量。
 
-在 Perfetto 里，这三个队列以计数器轨道出现，数值来自 `ATRACE_INT` 写入的 `iq`、`oq:<channel>`、`wq:<channel>`，反映的是数量变化，没有执行片段那样的起止时间。`iq` 描述尚未处理的输入事件，`oq` 描述尚未发布到通道的连接事件，`wq` 描述已发布但尚未完成的事件。
+在 Perfetto 里，我们看到的这三个队列是计数器轨道，数值来自 `ATRACE_INT` 写入的 `iq`、`oq:<channel>`、`wq:<channel>`，反映的是数量变化，没有执行片段那样的起止时间。`iq` 描述尚未处理的输入事件，`oq` 描述尚未发布到通道的连接事件，`wq` 描述已发布但尚未完成的事件。
 
 这些判断都要结合持续时间看：队列长度在事件发布与完成确认之间短暂变为 1 属于正常状态，连续增长或长时间不归零才提示背压。`wq` 增长只说明有事件在等应用的完成确认；要判断主线程是否阻塞，还要看应用主线程、异步 `InputStage` 和套接字回写的时序。
 
@@ -197,7 +199,7 @@ void InputReader::loopOnce() {
 
 `NativeInputEventReceiver` 把事件转换成 Java `InputEvent` 后，`WindowInputEventReceiver` 会将其加入 `ViewRootImpl` 的待处理队列，队列长度由 `aq:pending:<window>` 计数器记录，同步和异步 `deliverInputEvent` 区段则标记整段处理。触摸这类指针事件通常从 IME 后处理链进入 `EarlyPostImeInputStage`、`NativePostImeInputStage` 和 `ViewPostImeInputStage`，再由 View 树处理。
 
-`DOWN` 时，ViewGroup 可能检查并尝试分发给多个候选子节点；建立 `TouchTarget` 后，后续事件通常沿目标分支分发，整棵 View 树不会被每个 `MOVE` 无条件扫一遍。事件可能只更新滚动偏移或状态，也可能触发 `invalidate()`、`requestLayout()` 或动画；前者通常只要求重绘，后者可能让下一次遍历执行测量、布局与绘制。
+`DOWN` 时，ViewGroup 可能检查并尝试分发给多个候选子节点；建立 `TouchTarget` 后，后续事件通常沿目标分支分发，每个 `MOVE` 通常只经过这条分支。事件可能只更新滚动偏移或状态，也可能触发 `invalidate()`、`requestLayout()` 或动画；前者通常只要求重绘，后者可能让下一次遍历执行测量、布局与绘制。
 
 ### 7. 渲染上屏
 
@@ -231,11 +233,11 @@ void InputReader::loopOnce() {
 - **触摸采样率**：触摸屏硬件每秒检测手指位置的次数。120 Hz 表示每秒检测 120 次；
 - **屏幕刷新率**：屏幕每秒更新画面的次数。120 Hz 表示每秒刷新 120 次。
 
-采样率影响坐标的时间密度，刷新率限定显示更新的机会。两者独立运行，相位也未必对齐：240 Hz 触控配 120 Hz 显示，理想情况下每个显示周期约有两个触控样本；120 Hz 触控配 60 Hz 显示也约有两个。前一种组合的采样周期和显示周期都更短，但事件能不能赶上最近一帧，还是要看到达时刻与整条处理路径；频率比本身回答不了端到端延迟。
+采样率影响坐标的时间密度，刷新率限定显示更新的机会。两者独立运行，相位之间也未必同步：240 Hz 触控配 120 Hz 显示，理想情况下每个显示周期约有两个触控样本；120 Hz 触控配 60 Hz 显示也约有两个。前一种组合的采样周期和显示周期都更短，不过事件能否赶上最近一帧，还是要看到达时刻与整条处理路径，频率比本身回答不了端到端延迟。
 
 ### 采样率和渲染帧率的匹配
 
-判断高采样率有没有用，先看两个前提：应用怎么消费样本、设备每秒能显示多少帧。
+判断高采样率有没有用，我们先看两个前提：应用怎么消费样本、设备每秒能显示多少帧。
 
 - **60 fps + 120 Hz 触控**：按理想固定频率估算，一个显示周期约有两个样本。它们可以合并到一个 `MotionEvent` 中，较早的点通过历史样本接口读取；
 - **60 fps + 240 Hz 触控**：一个显示周期约有四个样本。列表仍然只能每帧呈现一次位置，但笔迹拟合、速度估计和轨迹预测可以使用更密集的数据；
@@ -245,9 +247,9 @@ void InputReader::loopOnce() {
 上面的样本数是按理想频率比估出来的，每个周期实际收到的样本数以设备行为为准：触控控制器可能动态调整报告率，显示器也可能运行在 VRR（可变刷新率）模式。验证设备规格时，我们应根据驱动事件时间或结构化输入跟踪统计相邻样本间隔。
 
 <!-- gracker-diagram: ch03-02-sampling-display-phases -->
-![240 Hz 采样与 120 Hz 显示：频率比不等于每帧延迟](../../assets/diagrams/ch03/ch03-02-sampling-display-phases.png)
+![240 Hz 采样与 120 Hz 显示的相位关系](../../assets/diagrams/ch03/ch03-02-sampling-display-phases.png)
 
-图：理想示例中，240 Hz 采样间隔约 4.17 ms，120 Hz 显示周期约 8.33 ms。多个真实样本可以参与同一帧的 MotionEvent 历史点、速度估计或轨迹拟合；实际采样与刷新相位不必对齐，事件还要及时经过处理与渲染才能赶上显示机会。
+图：理想示例中，240 Hz 采样间隔约 4.17 ms，120 Hz 显示周期约 8.33 ms。多个真实样本可以参与同一帧的 MotionEvent 历史点、速度估计或轨迹拟合；实际采样与刷新相位未必同步，事件还要及时经过处理与渲染才能赶上显示机会。
 
 ## 输入事件批处理与 Choreographer 的配合
 
@@ -255,7 +257,7 @@ void InputReader::loopOnce() {
 
 当触摸采样率高于渲染帧率时，一个 VSYNC 周期内可能到达多个 `ACTION_MOVE` 样本。若每个样本都立即唤醒应用并执行完整的 View 分发，会增加 Looper 和业务回调压力；即使多次重绘请求最终合并到一帧，前面的 CPU 工作也可能重复。批处理把多个样本合并成更少的事件交给应用。
 
-Android 的输入批处理会合并交付，中间坐标并没有被直接删除。应用侧的 `InputConsumer` 会把相互兼容的 `ACTION_MOVE` 或 `ACTION_HOVER_MOVE` 消息组成一批；消费时，第一条样本初始化 `MotionEvent`，后续样本通过 `addSample()` 加入历史记录。当前坐标用 `getX()` 和 `getY()` 读取，较早的样本用 `getHistorySize()` 和 `getHistorical*()` 读取。
+Android 的输入批处理只合并交付，中间坐标都保留在历史样本里。应用侧的 `InputConsumer` 会把相互兼容的 `ACTION_MOVE` 或 `ACTION_HOVER_MOVE` 消息组成一批；消费时，第一条样本初始化 `MotionEvent`，后续样本通过 `addSample()` 加入历史记录。当前坐标用 `getX()` 和 `getY()` 读取，较早的样本用 `getHistorySize()` 和 `getHistorical*()` 读取。
 
 下面的代码按时间顺序处理一个包含历史样本的 `MotionEvent`，适合画笔和轨迹记录；列表滚动通常只需使用当前坐标。
 
@@ -270,13 +272,13 @@ float latestX = event.getX();
 float latestY = event.getY();
 ```
 
-这些历史点属于同一个事件，因此 Perfetto 中通常只会看到一次 Java `deliverInputEvent`；原生区段 `dispatchInputEvent MotionEvent ... historySize=N` 会直接给出历史样本数量。不要把一个事件中的 N 个历史点误判为 N 次 View 分发。
+这些历史点属于同一个事件，因此 Perfetto 中通常只会看到一次 Java `deliverInputEvent`；原生区段 `dispatchInputEvent MotionEvent ... historySize=N` 会直接给出历史样本数量。一个事件里的 N 个历史点，对应的是一次 View 分发。
 
 ### 批处理之外还有重采样
 
 批处理决定样本怎样合并交付；重采样负责让轨迹时间更接近显示帧时序。常规 `ViewRootImpl` 路径在应用进程 JNI 中持有 `InputConsumer`，消费一批事件时，如果 `frameTimeNanos` 有效、厂商也没有关闭 `ro.input.resampling`，就会以 `frameTimeNanos - 5 ms` 为目标时间，在真实样本之间插值，或者根据最近两个样本做受限外推。
 
-这 5 ms 是重采样目标相对于帧时间的相位偏移，用途是给插值预留后续样本并限制错误外推；把它单独计入触摸到显示耗时，或者写成“系统额外等待 5 ms”，都是误读。有效帧时间、样本间隔、工具类型或厂商开关不满足条件时，重采样会跳过。
+这 5 ms 是重采样目标相对于帧时间的相位偏移，用途是给插值预留后续样本并限制错误外推；拆延迟时，我们把它看作目标点的位置，触摸到显示耗时的各段里并没有一项“系统额外等待 5 ms”。有效帧时间、样本间隔、工具类型或厂商开关不满足条件时，重采样会跳过。
 
 API 35+ 可用 `MotionEvent.PointerCoords.isResampled()` 判断指定坐标是否由重采样生成。这个方法属于 `PointerCoords`，调用方式如下：
 
@@ -291,11 +293,11 @@ for (int h = 0; h < event.getHistorySize(); h++) {
 }
 ```
 
-重采样坐标会作为这一批中的新样本加入，事件里至少保留一个来自设备的真实样本。无缓冲分发使用 `consumeBatchedInputEvents(-1)` 立即取走所有待处理样本；旧的 `InputConsumer::consumeBatch()` 在 `frameTime < 0` 时直接返回，不执行重采样。
+重采样坐标会作为这一批中的新样本加入，事件里至少保留一个来自设备的真实样本。无缓冲分发使用 `consumeBatchedInputEvents(-1)` 立即取走所有待处理样本；旧的 `InputConsumer::consumeBatch()` 在 `frameTime < 0` 时直接返回，跳过重采样。
 
 ### Choreographer 中输入回调的优先级
 
-在 android-17.0.0_r1 的 `Choreographer#doFrame()` 里，回调顺序是：
+在 `Choreographer#doFrame()` 里，回调顺序是：
 
 1. `CALLBACK_INPUT`
 2. `CALLBACK_ANIMATION`
@@ -303,7 +305,7 @@ for (int h = 0; h < event.getHistorySize(); h++) {
 4. `CALLBACK_TRAVERSAL`
 5. `CALLBACK_COMMIT`
 
-`CALLBACK_COMMIT` 运行在遍历之后，负责这一帧的绘制后工作和时间基准修正，不负责测量、布局或绘制。分析输入延迟时，主要检查前四段：输入处理排在最前面，后续动画和遍历都基于最新输入状态。
+`CALLBACK_COMMIT` 运行在遍历之后，负责这一帧的绘制后工作和时间基准修正，测量、布局和绘制都由前面的回调完成。我们分析输入延迟时，主要看前四段：输入处理排在最前面，后续动画和遍历都基于最新输入状态。
 
 连续 `MOVE` 事件默认使用缓冲路径。`ViewRootImpl.WindowInputEventReceiver#onBatchedInputEventPending()` 会检查 `mUnbufferedInputDispatch` 和 `mUnbufferedInputSource`：当前序列请求无缓冲分发时，直接调用 `consumeBatchedInputEvents(-1)`；否则调用 `scheduleConsumeBatchedInput()`，让事件在接近下一帧输入阶段时被消费。
 
@@ -314,11 +316,11 @@ for (int h = 0; h < event.getHistorySize(); h++) {
 <!-- gracker-diagram: ch03-02-batched-versus-unbuffered -->
 ![批处理保留历史点，无缓冲分发改变交付时机](../../assets/diagrams/ch03/ch03-02-batched-versus-unbuffered.png)
 
-图：兼容 MOVE / HOVER_MOVE 样本可进入批处理。默认路径安排 CALLBACK_INPUT，携有效 frameTime 消费并保留重采样机会；无缓冲请求则立即以 -1 消费待处理样本，常规实现跳过重采样。无缓冲不是系统通用性能开关，普通滚动仍要考虑唤醒、分发压力和抖动。
+图：兼容 MOVE / HOVER_MOVE 样本可进入批处理。默认路径安排 CALLBACK_INPUT，携有效 frameTime 消费并保留重采样机会；无缓冲请求则立即以 -1 消费待处理样本，常规实现跳过重采样。无缓冲是给特定场景用的开关，普通滚动仍要考虑唤醒、分发压力和抖动。
 
 ### 批处理与等待队列在 Perfetto 中的表现
 
-批处理与应用处理能力要分开看，它们在 Perfetto 中对应不同的轨道与执行片段。
+批处理和应用处理能力是两件事，在 Perfetto 里对应不同的轨道与执行片段。
 
 **InputDispatcher 侧——分发与完成确认的背压**：
 
@@ -334,16 +336,16 @@ for (int h = 0; h < event.getHistorySize(); h++) {
 4. 观察 `aq:pending:<window>`，判断事件是否在 `ViewRootImpl` 待处理队列中等待；
 5. 将事件 ID 与 FrameTimeline 和应用帧关联，确认输入更新进入哪一帧，以及该帧何时呈现。
 
-两条证据链要分别解读：`InputDispatcher` 的 `wq:*` 用于判断分发与完成确认的背压；`historySize` 和 `MotionEvent` 历史样本才是批处理的直接证据。`Choreographer` 的输入回调通常显示为 `input` 阶段，具体界面名称会随 Perfetto 版本和采集配置变化。
+两组信号要分别解读：`InputDispatcher` 的 `wq:*` 用于判断分发与完成确认的背压；`historySize` 和 `MotionEvent` 历史样本才是批处理的直接信号。`Choreographer` 的输入回调通常显示为 `input` 阶段，具体界面名称会随 Perfetto 版本和采集配置变化。
 
 ## 输入重采样的源码边界
 
-`android-17.0.0_r1` 同时保留两套相关代码：
+排查重采样问题时，先要弄清应用实际调用的是哪一套：`android-17.0.0_r1` 同时保留两套相关代码：
 
 - `libs/input/InputConsumer.cpp`：当前 `android_view_InputEventReceiver.cpp` 的 `NativeInputEventReceiver` 直接构造并使用这套 `InputConsumer`，重采样逻辑仍在该文件内。
 - `libs/input/InputConsumerNoResampling.cpp` 与 `libs/input/Resampler.cpp`：把批处理与传输和 `LegacyResampler`、`FilteredLegacyResampler` 分开，Android 17 源树已经编译并测试这些实现，但常规 `ViewRootImpl` JNI 代码尚未改用它。
 
-分析应用行为时，以第一条实际调用链为准；第二套代码用来看清重构方向，把“所有应用已经切换”当成现状就错了。两套实现沿用同一组旧算法的常量，算法上的限制也一致：
+分析应用行为时，我们以第一条实际调用链为准；第二套代码用来看清重构方向，常规 `ViewRootImpl` 路径目前还没有切过去。两套实现沿用同一组旧算法的常量，算法上的限制也一致：
 
 - 目标时间为 `sampleTime = frameTime - 5 ms`；
 - 若一批事件中还有目标时间之后的未来样本，则在当前样本与未来样本之间线性插值；两点间隔至少为 2 ms；
@@ -364,29 +366,31 @@ evdev → EventHub → InputReader → TouchInputMapper → InputDispatcher
     → WindowInputEventReceiver → ViewRootImpl InputStage → View
 ```
 
-重采样发生在目标应用进程中，不在 `InputReader` 或 `InputDispatcher` 中。它通过插值或受限外推，让 `MOVE` 坐标更接近帧时序，但急转弯、速度突变和稀疏样本仍可能产生偏差。评估时要同时比较真实样本、重采样标记与最终笔迹，不要只看坐标是否更接近帧时间。
+重采样发生在目标应用进程中，`InputReader` 和 `InputDispatcher` 都不做这一步。它通过插值或受限外推，让 `MOVE` 坐标更接近帧时序，但急转弯、速度突变和稀疏样本仍可能产生偏差。评估时我们要同时比较真实样本、重采样标记与最终笔迹，只看坐标是否更贴近帧时间是不够的。
 
 <!-- gracker-diagram: ch03-02-resampling-time-target -->
 ![重采样对齐目标时间：插值或有边界的外推](../../assets/diagrams/ch03/ch03-02-resampling-time-target.png)
 
-图：常规 ViewRootImpl JNI 的 InputConsumer 在条件满足时取 sampleTime = frameTime − 5 ms。有后续真实样本时线性插值；没有时用最近两个真实样本受限外推，最远不超过最新样本 eventTime + min(delta / 2, 8 ms)。5 ms 是目标相位偏移，不是额外睡眠。
+图：常规 ViewRootImpl JNI 的 InputConsumer 在条件满足时取 sampleTime = frameTime − 5 ms。有后续真实样本时线性插值；没有时用最近两个真实样本受限外推，最远不超过最新样本 eventTime + min(delta / 2, 8 ms)。5 ms 是目标相位偏移，并不对应系统里的一段等待。
 
 ## 触摸场景的性能分析方法
 
+前面把七个阶段的时间点过了一遍，这一节把它们用到一份真实的触摸 trace 上：先沿事件路径定位瓶颈，再采集结构化输入事件，然后用标准库拆分延迟，最后用 `dumpsys` 看输入系统的实时状态。
+
 ### 从 Input 事件路径定位瓶颈
 
-我们先确定问题属于“事件晚到”“应用晚处理”还是“画面晚出现”，再沿事件 ID 和帧 ID 追踪，按下面的顺序排查：
+拿到一份触摸卡顿的 trace，我们先确定问题属于“事件晚到”“应用晚处理”还是“画面晚出现”，再沿事件 ID 和帧 ID 追踪，按下面的顺序排查：
 
 1. **确认设备事件时间**：比较 evdev 事件时间与 `EventHub` 读取时间，排除触控固件、驱动和读取延迟；
 2. **检查 InputDispatcher**：观察结构化输入事件、`iq`、目标连接的 `oq:*` 与 `wq:*`，确认窗口选择、发布和完成确认；
 3. **检查应用主线程**：从套接字可读或原生分发到 `deliverInputEvent`，区分 Running、Runnable、Sleeping 和锁等待；
 4. **检查批处理**：读取 `historySize`，确认事件是否在 `CALLBACK_INPUT` 中消费，以及业务是否遗漏历史样本；
 5. **检查目标帧**：用输入事件 ID、应用 FrameTimeline 和 SurfaceFlinger FrameTimeline 关联到呈现时间；
-6. **归因资源瓶颈**：根据调度器、CPU 频率、GPU 和内存轨道解释等待，避免根据一个函数名直接猜测原因。
+6. **归因资源瓶颈**：根据调度器、CPU 频率、GPU 和内存轨道解释等待；一个函数名只告诉我们代码在哪，原因要到调度和频率轨道上找。
 
 ### 采集结构化 Input Trace
 
-InputFlinger 注册了 `android.input.inputevent` Perfetto 数据源，只允许在可调试的 userdebug 或 eng 构建上采集。它可以记录分发器输入事件和窗口分发信息；配置支持完整或脱敏级别，也可以按安全窗口、IME 状态和目标包规则过滤。完整记录可能包含敏感坐标，只应在本地测试设备上使用，现场采集必须使用严格规则。
+要走完上面的步骤，先得有一份带输入事件的 trace。InputFlinger 注册了 `android.input.inputevent` Perfetto 数据源，只允许在可调试的 userdebug 或 eng 构建上采集。它可以记录分发器输入事件和窗口分发信息；配置支持完整或脱敏级别，也可以按安全窗口、IME 状态和目标包规则过滤。完整记录可能包含敏感坐标，只应在本地测试设备上使用，现场采集必须使用严格规则。
 
 下面的最小配置用于在本地测试机上短时间抓取完整输入事件。若还要看到线程调度、CPU 频率和 ATRACE 轨迹，需要同时启用 `linux.ftrace`。
 
@@ -405,7 +409,7 @@ data_sources: {
 }
 ```
 
-`TRACE_MODE_TRACE_ALL` 不适合现场或用户数据采集。正式配置应改用过滤规则，并验证输出已经脱敏。
+`TRACE_MODE_TRACE_ALL` 只适合本地测试机。正式配置改用过滤规则，并验证输出已经脱敏。
 
 ### 案例：输入提频未生效导致响应变慢
 
@@ -415,7 +419,7 @@ data_sources: {
 - 第二次触摸没有复现该设备第一次触摸时的频率变化，主线程以较低频率执行；
 - 同时唤醒的硬件服务计时器线程占用了 CPU，应用主线程因此延后获得运行机会。
 
-这里的结论只适用于当时的设备实现：厂商输入或触摸提频没有按预期触发，再叠加线程竞争，放大了墙钟耗时。AOSP 不保证所有设备都有同名的 CPU 提频机制，也不规定输入后必须在几毫秒内升到某个频点。排查时应把执行片段拆成 Running 时间和非 Running 时间，再用频率、调度与厂商策略解释差值。
+这里的结论只适用于当时的设备实现：厂商输入或触摸提频没有按预期触发，再叠加线程竞争，放大了墙钟耗时。AOSP 并没有要求所有设备都实现同名的 CPU 提频机制，也没有规定输入后必须在几毫秒内升到某个频点。排查时我们把执行片段拆成 Running 时间和非 Running 时间，再用频率、调度与厂商策略解释差值。
 
 ### Perfetto 中的关键轨道与执行片段
 
@@ -446,14 +450,14 @@ Perfetto 标准库的 `android_input_events` 会把套接字往返与关联帧�
 - `total_latency_dur = finish_ack.ts - dispatch.ts`；
 - `end_to_end_latency_dur = frame.present_time - frame.read_time`。
 
-`total_latency_dur` 只计算到 `FINISHED` 完成确认，不表示画面已经显示。在 `android-17.0.0_r1` 附带的 `android.input` 实现中，`read_time` 取自 `UnwantedInteractionBlocker::notifyMotion...` 区段的起始时间，作为读取阶段的代理时间点；它没有直接使用 `EventHub` 记录的 `RawEvent.readTime`。`end_to_end_latency_dur` 表示这个代理点到关联帧呈现的区间，不包含触控 IC 前段和面板光学响应。若要精确测量从设备节点读取到呈现的耗时，需要另行取得真实 `RawEvent.readTime`，再按同一事件关联呈现时间。
+`total_latency_dur` 只计算到 `FINISHED` 完成确认，画面此时可能还没显示。在 `android-17.0.0_r1` 附带的 `android.input` 实现中，`read_time` 取自 `UnwantedInteractionBlocker::notifyMotion...` 区段的起始时间，是一个读取阶段的代理时间点，和 `EventHub` 记录的 `RawEvent.readTime` 是两个量。`end_to_end_latency_dur` 表示这个代理点到关联帧呈现的区间，触控 IC 前段和面板光学响应都在它之外。要精确测量从设备节点读取到呈现的耗时，需要另行取得真实 `RawEvent.readTime`，再按同一事件关联呈现时间。
 
-标准库会把同线程区间相交的 `doFrame` 作为规则匹配，否则选择随后一帧并标记 `is_speculative_frame`。这些都是待核验的帧候选，不能直接用来证明输入触发了画面。固定 r1 最终仅按通道内序号连接附件，还存在全局未丢弃帧选择缺少进程过滤和排序的限制；已在两个独立通道的合成 Trace 中复现两次投递扩成四行，并污染输入 ID、读取时间与帧。因此，推测样本不能直接汇入“真实输入到呈现”的总体分布，往返统计也必须先按消息身份去重，详见 §14.5。
+标准库会把同线程区间相交的 `doFrame` 作为规则匹配，否则选择随后一帧并标记 `is_speculative_frame`。这些都是待核验的帧候选，要证明输入触发了画面，还得逐个核对。固定 r1 最终仅按通道内序号连接附件，还存在全局未丢弃帧选择缺少进程过滤和排序的限制；已在两个独立通道的合成 Trace 中复现两次投递扩成四行，并污染输入 ID、读取时间与帧。因此，推测样本要先核验再汇入“真实输入到呈现”的总体分布，往返统计也要先按消息身份去重，详见 §14.5。
 
 <!-- gracker-diagram: ch03-02-perfetto-ack-and-present -->
 ![Perfetto total_latency 到 ACK，end_to_end 使用读取代理点](../../assets/diagrams/ch03/ch03-02-perfetto-ack-and-present.png)
 
-图：android.input 的 total_latency_dur 是 dispatch 到 finish_ack；end_to_end_latency_dur 是 frame.present_time − frame.read_time。Android17 随附 SQL 的 read_time 来自 UnwantedInteractionBlocker::notifyMotion 区段起点，属于读取阶段代理，不能冒充真实 RawEvent.readTime。帧侧公式表达的是候选区间；推测标记、附件歧义和底层事件/帧身份需共同核验，字段非空不能证明关联正确。
+图：android.input 的 total_latency_dur 是 dispatch 到 finish_ack；end_to_end_latency_dur 是 frame.present_time − frame.read_time。Android17 随附 SQL 的 read_time 来自 UnwantedInteractionBlocker::notifyMotion 区段起点，属于读取阶段代理，和真实 RawEvent.readTime 是两个量。帧侧公式表达的是候选区间；推测标记、附件歧义和底层事件/帧身份需共同核验，字段非空只说明有候选，关联是否正确仍要核验。
 
 ```sql
 INCLUDE PERFETTO MODULE android.input;
@@ -481,9 +485,9 @@ ORDER BY total_latency_dur DESC, upid, dispatch_ts, event_channel
 LIMIT 50;
 ```
 
-`android_motion_events`、`android_key_events` 和 `android_input_event_dispatch` 来自结构化 `android.input.inputevent` 数据源。后者用 `event_id`、`vsync_id` 和 `window_id` 表达投递关系，本身不包含分发开始、结束或完成确认耗时。
+`android_motion_events`、`android_key_events` 和 `android_input_event_dispatch` 来自结构化 `android.input.inputevent` 数据源。后者用 `event_id`、`vsync_id` 和 `window_id` 表达投递关系，分发开始、结束或完成确认耗时不在其中。
 
-FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高延迟状态。典型的 Buffer Stuffing（缓冲区持续排队）会让应用在旧缓冲区呈现之前持续提交新缓冲区；单帧工作虽然按时结束，可见内容仍然落后。此时要同时检查 `on_time_finish`、`present_type`、`jank_type`、SurfaceFlinger `DisplayFrame` 和实际呈现时间，单凭“没有慢帧”下不了输入延迟正常的结论。
+FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高延迟状态。典型的 Buffer Stuffing（缓冲区持续排队）会让应用在旧缓冲区呈现之前持续提交新缓冲区；单帧工作虽然按时结束，可见内容仍然落后。此时要同时检查 `on_time_finish`、`present_type`、`jank_type`、SurfaceFlinger `DisplayFrame` 和实际呈现时间，只凭“没有慢帧”就判断输入延迟正常，依据是不够的。
 
 ### 用 dumpsys input 辅助排查
 
@@ -495,9 +499,11 @@ FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高
 - `PendingEvent`、`InboundQueue`；
 - 每个连接的状态、是否可响应、输出队列和等待队列；非空条目会附带事件年龄等描述。
 
-`age` 是执行 `dumpsys` 时计算的瞬时年龄，不存在通用的“正常必须小于 16 ms”阈值。等待队列的 ANR 截止时间在事件发布时按连接设置：默认基值为 5000 ms，再乘 `HwTimeoutMultiplier()`；窗口或应用可以覆盖分发超时。判断风险时，应查看该连接的超时设置、是否可响应，以及连续多次采样的变化趋势。
+`age` 是执行 `dumpsys` 时计算的瞬时年龄，并没有一个通用的“正常必须小于 16 ms”阈值可以套。等待队列的 ANR 截止时间在事件发布时按连接设置：默认基值为 5000 ms，再乘 `HwTimeoutMultiplier()`；窗口或应用可以覆盖分发超时。判断风险时，我们看该连接的超时设置、是否可响应，以及连续多次采样的变化趋势。
 
 ## 常见触摸卡顿原因
+
+落到具体案例，触摸卡顿常见的来源有下面几类，我们逐个看它们在 Perfetto 里的表现。
 
 ### 1. 主线程阻塞
 
@@ -517,9 +523,9 @@ FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高
 
 ### 2. 过深的 View 层级
 
-触摸分发从根 View 进入 `dispatchPointerEvent()`，随后沿命中的子树和当前 `TouchTarget` 路径执行 `dispatchTouchEvent()`。每一层 `ViewGroup` 都可能执行拦截判断、坐标变换和监听器，但 `MOVE` 不会无条件扫描整棵树。层级深度会增加固定调用成本，复杂的自定义命中测试、监听器和手势识别通常更值得优先检查。
+触摸分发从根 View 进入 `dispatchPointerEvent()`，随后沿命中的子树和当前 `TouchTarget` 路径执行 `dispatchTouchEvent()`。每一层 `ViewGroup` 都可能执行拦截判断、坐标变换和监听器，而 `MOVE` 会扫到多深，取决于命中的子树和当前 `TouchTarget` 路径。层级深度会增加固定调用成本，复杂的自定义命中测试、监听器和手势识别通常更值得优先检查。
 
-批处理后的一个 `MotionEvent` 只做一次 View 分发；只有应用主动遍历历史样本，或使用无缓冲分发收到更多事件时，才会按照更多样本执行自身的轨迹逻辑。不要用“采样点数量 × 整棵 View 树深度”估算开销。
+批处理后的一个 `MotionEvent` 只做一次 View 分发；只有应用主动遍历历史样本，或使用无缓冲分发收到更多事件时，才会按照更多样本执行自身的轨迹逻辑。估算开销时，我们以事件数和实际命中的路径深度为准；“采样点数量 × 整棵 View 树深度”这个公式两者都用错了。
 
 优化思路：
 - 用系统跟踪或方法级采样确认 `dispatchTouchEvent()`、手势检测器和业务监听器的耗时；
@@ -529,9 +535,9 @@ FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高
 
 ### 3. 事件分发冲突
 
-嵌套滚动、`ViewPager` 与横向列表、自定义手势识别器可能对方向和触摸位移阈值作出不同判断。View 分发不是跨进程的多轮协商：父 View 在当前 `dispatchTouchEvent()` 中调用 `onInterceptTouchEvent()`；若中途接管手势，原子 View 目标会收到 `ACTION_CANCEL`。
+嵌套滚动、`ViewPager` 与横向列表、自定义手势识别器可能对方向和触摸位移阈值作出不同判断。View 分发走的是同进程内的一条调用链：父 View 在当前 `dispatchTouchEvent()` 中调用 `onInterceptTouchEvent()`；若中途接管手势，原子 View 目标会收到 `ACTION_CANCEL`。
 
-这类问题常表现为首段位移未被业务采用、父子控件反复切换状态，或者收到 `CANCEL` 后仍继续绘制，看起来像“慢半拍”。排查时应记录动作类型、触点 ID、拦截决策和 `CANCEL`，不要仅凭耗时把问题归类为系统触摸延迟。对于 `RecyclerView` 和 `NestedScrolling` 体系，应优先使用现有的嵌套滚动协议，减少重复的手势归属逻辑。
+这类问题常表现为首段位移未被业务采用、父子控件反复切换状态，或者收到 `CANCEL` 后仍继续绘制，看起来像“慢半拍”。排查时记录动作类型、触点 ID、拦截决策和 `CANCEL`，先在应用内确认归属，耗时本身说明不了这是系统触摸延迟。对于 `RecyclerView` 和 `NestedScrolling` 体系，应优先使用现有的嵌套滚动协议，减少重复的手势归属逻辑。
 
 ### 4. CPU 频率和调度问题
 
@@ -539,7 +545,7 @@ FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高
 
 不少设备实现了 Input Boost、Touch Boost 或类似的输入提频策略，在输入到来后短时间调整 CPU、GPU 性能状态或线程所在的 CPU。这些名称、触发条件和持续时间属于 SoC 与厂商实现，不属于 Android 17 系统框架的统一约定。
 
-验证时应比较同一设备上的正常样本与异常样本：输入之后是否出现预期的频率或调度变化，主线程的 Runnable 延迟是否同步变长，温控或功耗策略是否正在限频。没有升频只是一种现象；设备也可能使用 uclamp 利用率限制、任务放置或其他机制达到相同目标。
+验证时我们比较同一设备上的正常样本与异常样本：输入之后是否出现预期的频率或调度变化，主线程的 Runnable 延迟是否同步变长，温控或功耗策略是否正在限频。没有升频只是一种现象；设备也可能使用 uclamp 利用率限制、任务放置或其他机制达到相同目标。
 
 ### 5. GPU 渲染瓶颈
 
@@ -551,11 +557,11 @@ FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高
 - `dequeueBuffer` 长时间等待可用缓冲区；具体原因还要结合 BufferQueue 和消费方状态；
 - SurfaceFlinger FrameTimeline 显示合成帧错过截止时间，或者目标图层的缓冲区没有赶上锁存。
 
-`GPU Completion` 不表示用户看到画面的时间，显示侧要以呈现时间为准。判断“慢了两帧”也要按当时的实际刷新周期算，固定写成 32 ms 就错了。
+`GPU Completion` 结束时，用户可能还没看到画面，显示侧要以呈现时间为准。判断“慢了两帧”也要按当时的实际刷新周期算，固定写成 32 ms 就错了。
 
 ### 6. 系统低内存
 
-内存压力会间接放大输入和渲染延迟，例如 Java 垃圾回收停顿、重大缺页（major fault）、内存回收或压缩线程占用 CPU，以及重新读取文件页。是否由内存压力导致，要以同一时间窗口内的垃圾回收、缺页、内存回收、I/O 和调度证据为准。
+内存压力会间接放大输入和渲染延迟，例如 Java 垃圾回收停顿、重大缺页（major fault）、内存回收或压缩线程占用 CPU，以及重新读取文件页。判断是否由内存压力导致，要看同一时间窗口内的垃圾回收、缺页、内存回收、I/O 和调度记录。
 
 在 Perfetto 中表现为：
 - 主线程或 `RenderThread` 的 Runnable 延迟增加；
@@ -571,17 +577,17 @@ FrameTimeline 还可能出现“帧率稳定，但内容整体晚一帧”的高
 - **低延迟输入**：`requestUnbufferedDispatch()` 让真实样本更早到达应用。
 - **低延迟绘制**：前缓冲（front-buffer）等方案缩短笔迹从提交到显示的路径。
 
-这几层可以组合使用，但各自解决各自的问题。预测减少的是“已知真实轨迹落后于笔尖”的感知差距；它管不了真实事件什么时候到达，也解决不了主线程阻塞、丢帧和 SurfaceFlinger 合成延迟。
+这几层可以组合使用，各自解决各自的问题。预测减少的是“已知真实轨迹落后于笔尖”的感知差距；真实事件什么时候到达、主线程阻塞、丢帧和 SurfaceFlinger 合成延迟，都要回到前面几节的方法去处理。
 
-### Android 17 framework 实现边界
+### Framework 层 `MotionPredictor` 的启用条件
 
-`android-17.0.0_r1` 的 `MotionPredictor` 是 Java 到原生层的轻量封装。设备资源 `config_enableMotionPrediction` 决定 Java API 是否启用，AOSP 基础值为 `false`，厂商需要在确认模型适配设备后覆盖；原生层还会检查可在运行时关闭功能的系统属性 `enable_motion_prediction`。`isPredictionAvailable(deviceId, source)` 同时受这些开关约束，当前原生实现只接受手写笔来源。API 存在不表示所有 Android 17 设备都默认可用。
+`android-17.0.0_r1` 的 `MotionPredictor` 是 Java 到原生层的轻量封装。设备资源 `config_enableMotionPrediction` 决定 Java API 是否启用，AOSP 基础值为 `false`，厂商需要在确认模型适配设备后覆盖；原生层还会检查可在运行时关闭功能的系统属性 `enable_motion_prediction`。`isPredictionAvailable(deviceId, source)` 同时受这些开关约束，当前原生实现只接受手写笔来源。所以这个 API 在具体设备上是否可用，要看厂商有没有覆盖这个资源。
 
 原生 `TfLiteMotionPredictorModel` 优先加载 `/vendor/etc/motion_predictor_model.tflite`，否则使用 `/system/etc/motion_predictor_model.tflite`；同目录的 XML 提供预测间隔、噪声下限和急转阈值等配置。
 
 输入张量包括相对轨迹的半径 `r`、角度 `phi`、压力、倾斜和方向，输出为 `r`、`phi` 与压力。平台还包含受功能开关控制的急转点裁剪；无论该开关是否启用，模型的噪声下限、输出长度和请求时间都可能让 `predict()` 返回 `null`，或使结果停在早于请求时间的位置。
 
-源码没有为预测事件定义 `FLAG_PREDICTED`。应用需要分层管理真实笔迹与临时预测笔迹：下一批真实事件到达后，删除或修正尚未确认的预测段，再继续绘制。
+源码没有为预测事件定义 `FLAG_PREDICTED`，所以真实笔迹和临时预测笔迹要由应用分层管理：下一批真实事件到达后，删除或修正尚未确认的预测段，再继续绘制。
 
 ### 调用与绘制约束
 
@@ -611,7 +617,7 @@ void onStylusEvent(MotionEvent event, long targetTimeNanos) {
 
 ## 前缓冲与低延迟图形
 
-传统多缓冲路径要等待应用渲染、缓冲区交换、SurfaceFlinger 合成和显示刷新。整屏 UI 需要这条稳定路径；对于手写场景中的局部增量笔迹，等待完整的多缓冲提交会让墨迹持续落后于笔尖。
+传统多缓冲路径要等待应用渲染、缓冲区交换、SurfaceFlinger 合成和显示刷新。整屏 UI 需要这条稳定路径；但在手写场景里，我们画的是局部增量笔迹，等待完整的多缓冲提交会让墨迹持续落后于笔尖。
 
 Jetpack 低延迟图形组件会把短生命周期的增量内容放到专用前缓冲图层（front-buffered layer），以可能短暂出现画面撕裂的风险换取更早可见：
 
@@ -626,20 +632,22 @@ Jetpack 低延迟图形组件会把短生命周期的增量内容放到专用前
 | 普通按钮反馈 | 通常不适合 | 需要与 View 状态、无障碍和动画系统保持一致 |
 | 画笔、游戏准星 | 取决于引擎 | 只有引擎能正确管理局部增量层才适用 |
 
-手写场景的完整链路是：读取真实样本及历史点；必要时用无缓冲分发缩短到达等待；用 `MotionPredictor` 只产生短时间窗口内的临时点，并在前缓冲层绘制；真实样本到达后修正预测段；抬笔或分段结束时通过 `commit()` 提交到多缓冲层，并清理临时内容。只增加预测而不修正，会在轨迹急转时出现回弹；只增加前缓冲却不限制更新区域，画面撕裂可能比延迟更显眼。 对 `CanvasFrontBufferedRenderer`，收到 `ACTION_CANCEL` 时应调用 `cancel()` 撤回临时绘制；取消不应当作正常抬笔去 `commit()`，预测段也不能成为永久笔迹。[API 约定](https://developer.android.com/reference/androidx/graphics/lowlatency/CanvasFrontBufferedRenderer#cancel())
+手写场景的完整链路是：读取真实样本及历史点；必要时用无缓冲分发缩短到达等待；用 `MotionPredictor` 只产生短时间窗口内的临时点，并在前缓冲层绘制；真实样本到达后修正预测段；抬笔或分段结束时通过 `commit()` 提交到多缓冲层，并清理临时内容。预测和修正要成对出现，缺少修正时，轨迹急转会出现回弹；前缓冲要配着更新区域的限制，范围一大，画面撕裂可能比延迟更显眼。
+
+对 `CanvasFrontBufferedRenderer`，收到 `ACTION_CANCEL` 时应调用 `cancel()` 撤回临时绘制；这是撤回，不是抬笔，`commit()` 只留给正常结束，预测段也随临时绘制一起撤回。[API 约定](https://developer.android.com/reference/androidx/graphics/lowlatency/CanvasFrontBufferedRenderer#cancel())
 
 <!-- gracker-diagram: ch03-02-prediction-frontbuffer-lifecycle -->
 ![真实点保留，预测点临时显示，结束时提交稳定内容](../../assets/diagrams/ch03/ch03-02-prediction-frontbuffer-lifecycle.png)
 
-图：手写组件先消费真实点与历史点；可选无缓冲优化交付，预测只补短时临时轨迹，前缓冲承载局部增量。新真实点到来要撤换旧预测，正常结束可 commit 稳定多缓冲内容。ACTION_CANCEL 应取消临时绘制并回滚对应段，不能把尚未确认的预测永久提交。
+图：手写组件先消费真实点与历史点；可选无缓冲优化交付，预测只补短时临时轨迹，前缓冲承载局部增量。新真实点到来要撤换旧预测，正常结束可 commit 稳定多缓冲内容。ACTION_CANCEL 应取消临时绘制并回滚对应段，尚未确认的预测在提交前清掉。
 
 ## 厂商触控优化方案
 
-这里只讨论可从系统行为验证的共性做法，不把某个厂商的营销规格写成通用结论。
+这一节我们只讨论能从系统行为上验证的共性做法；厂商的营销规格只当线索，结论以设备上的 trace 为准。
 
 ### 高刷新率屏幕
 
-更高的刷新率会缩短刷新周期：60 Hz 约为 16.67 ms，120 Hz 约为 8.33 ms，144 Hz 约为 6.94 ms。当应用和系统能按期生成帧时，它可以缩短等待显示机会的时间。VRR 设备可能根据内容、触摸、功耗和温控状态切换刷新率，所以分析时要读取系统跟踪里该时段的实际 FrameTimeline，以它为准；设置页或规格表里的最高值只能当参考。
+更高的刷新率会缩短刷新周期：60 Hz 约为 16.67 ms，120 Hz 约为 8.33 ms，144 Hz 约为 6.94 ms。当应用和系统能按期生成帧时，它可以缩短等待显示机会的时间。VRR 设备可能根据内容、触摸、功耗和温控状态切换刷新率，所以分析时我们读取系统跟踪里该时段的实际 FrameTimeline，以它为准；设置页或规格表里的最高值只能当参考。
 
 ### 触控固件与控制器调校
 
@@ -647,7 +655,7 @@ Jetpack 低延迟图形组件会把短生命周期的增量内容放到专用前
 
 ### 调度与提频策略
 
-厂商系统常会在输入到来后短时间提高 CPU 或 GPU 频率，或者提高 UI 相关线程的调度优先级；同一类策略在不同平台的名字、触发条件和覆盖范围都不一样，原理与判读边界见上文“4. CPU 频率和调度问题”。策略是否存在、持续多长、是否把线程放到高性能核心，都要以目标设备的系统跟踪、内核和系统实现为准，写成固定数值就失去了意义。排查时直接看 Perfetto 中的 CPU 频率、线程调度、SurfaceFlinger 与 `RenderThread` 行为。
+厂商系统常会在输入到来后短时间提高 CPU 或 GPU 频率，或者提高 UI 相关线程的调度优先级；同一类策略在不同平台的名字、触发条件和覆盖范围都不一样，原理与判读方法见上文“4. CPU 频率和调度问题”。策略是否存在、持续多长、是否把线程放到高性能核心，都要以目标设备的系统跟踪、内核和系统实现为准，写成固定数值就失去了意义。排查时直接看 Perfetto 中的 CPU 频率、线程调度、SurfaceFlinger 与 `RenderThread` 行为。
 
 ### 交互提示与自适应刷新率（ARR）的边界
 
@@ -675,11 +683,11 @@ Jetpack 低延迟图形组件会把短生命周期的增量内容放到专用前
 
 ### 误区：触摸卡顿一定是应用的问题
 
-事件可以在触控固件、驱动、InputFlinger、应用、GPU、SurfaceFlinger 或显示阶段延后。只有事件到达应用后的处理器或遍历阶段明显超时，才能把责任范围缩小到应用侧。CPU 频率低或某个提频信号没有出现，也必须结合调度、温控和对照样本解释。
+事件可以在触控固件、驱动、InputFlinger、应用、GPU、SurfaceFlinger 或显示阶段延后。只有事件到达应用后的处理器或遍历阶段明显超时，我们才能把责任范围缩小到应用侧。CPU 频率低或某个提频信号没有出现，也必须结合调度、温控和对照样本解释。
 
 ### 误区：输入 ANR 等于应用卡死
 
-连接型输入 ANR 检查等待队列条目的 `timeoutTime`。Android 17 默认分发超时尚未乘系数时的基值为 5000 ms，运行时还会应用 `HwTimeoutMultiplier()`，窗口或应用可以覆盖此值。超时表示系统没有按期收到相应的完成确认；原因可能是主线程长任务、Runnable 饥饿、锁等待、Binder 或 I/O、异步 `InputStage` 或进程异常。完成确认也不表示画面已经呈现；ANR 指标和跟手性测量各管各的，要分开做。
+连接型输入 ANR 检查等待队列条目的 `timeoutTime`。Android 17 默认分发超时尚未乘系数时的基值为 5000 ms，运行时还会应用 `HwTimeoutMultiplier()`，窗口或应用可以覆盖此值。超时表示系统没有按期收到相应的完成确认；原因可能是主线程长任务、Runnable 饥饿、锁等待、Binder 或 I/O、异步 `InputStage` 或进程异常。完成确认和画面呈现是两个时刻；ANR 指标和跟手性测量各管各的，要分开做。
 
 ## 参考资料
 
