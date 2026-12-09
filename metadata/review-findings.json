@@ -18119,6 +18119,90 @@
       "summary": "地图渲染观测未区分引擎线程与 FrameTimeline 覆盖范围",
       "type": "missing-rendering-observability-boundary",
       "updated_at": "2026-12-09T12:26:46.572313+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/08-appflow-large-app-cold-launch-memory-scheduling.md",
+      "close_note": "按 android17-6.18-2026-06_r6 zram.rst 8-15、260-295、344-350 行改正压缩数据仍驻 DRAM、换出到 zRAM 的方向，并补充 mm_stat/bd_stat 观察入口及 writeback 前提；未执行设备配置或收益复现。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-140519-187aeae4",
+      "created_at": "2026-12-09T14:11:27.896616+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-140519-187aeae4",
+      "details": "冷启动机制段声称 swap 把匿名页移出 DRAM，同时写匿名页换入 zRAM。Linux 6.18 zram 文档明确 RAM-based block device 将压缩数据存于内存本身，需区分原始物理页释放、压缩后备驻留与 swap-in/out，并区分可选 writeback 的存储 I/O。",
+      "id": "AIW-18.8-ZRAM-SWAP-RESIDENCY",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://docs.kernel.org/6.18/admin-guide/blockdev/zram.html"
+      ],
+      "status": "fixed",
+      "summary": "zRAM swap 被写成匿名页移出 DRAM，且换入换出方向不清",
+      "type": "memory-mechanism",
+      "updated_at": "2026-12-09T14:19:47.674327+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/08-appflow-large-app-cold-launch-memory-scheduling.md",
+      "close_note": "按 Macrobenchmark StartupMode COLD/WARM/HOT 与 AppFlow v1 §2.1.2、§6.1 分离进程/Activity 状态和 page-cache 冷热，限定论文标签与 am start -W 耗时不等于 TTFD/业务可用；保留摘要原报 66.5%，在同一表行注明 2s→690ms 按列示值为 65.5%。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-140519-187aeae4",
+      "created_at": "2026-12-09T14:11:27.991299+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-140519-187aeae4",
+      "details": "固定启动口径段按进程与 page-cache 条件混合分组；AppFlow v1 §2.1.2 用进程停止而缓存保留描述 warm，§6.1 使用 am start -W。需将 Macrobenchmark 的进程/Activity 状态与缓存冷热作为独立维度，并明确论文 latency 不能当作 TTFD 或模型可用时延。摘要 66.5% 与 2s→690ms 的列示值也不能视为精确等价。",
+      "id": "AIW-18.8-STARTUP-MEASUREMENT-CONTRACT",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://arxiv.org/html/2603.17259v1#S2.SS1.SSS2",
+        "https://arxiv.org/html/2603.17259v1#S6.SS1",
+        "https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode"
+      ],
+      "status": "fixed",
+      "summary": "启动样本把 page-cache 条件与 cold/warm 分类混用，论文时延口径未充分分离",
+      "type": "measurement-boundary",
+      "updated_at": "2026-12-09T14:19:47.763786+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/08-appflow-large-app-cold-launch-memory-scheduling.md",
+      "close_note": "按 r1 ProcessList.java 1544-1586 与 lmkd.cpp 1250-1295、3118-3124、4141-4143 行补全批量 ptype/for_lmkd_only 固定 0，以及 lowmem_min_oom_score 下限 201、仅 LOW_MEM 兜底、超过 1000 跳过该分支的限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-140519-187aeae4",
+      "created_at": "2026-12-09T14:11:28.083636+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-140519-187aeae4",
+      "details": "r1 ProcessList.batchSetOomAdj 将 ptype 与 for_lmkd_only 固定为 0，并不支持批量仅更新 LMKD；lmkd.update_props 将 lowmem_min_oom_score 下限钳在 PERCEPTIBLE_APP_ADJ+1，LOW_MEM 分支还要求该值不超过 OOM_SCORE_ADJ_MAX。仅写调低扩大候选会漏掉这两个限制。",
+      "id": "AIW-18.8-LMKD-CONTROL-BOUNDARIES",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java#1578",
+        "https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp#4141"
+      ],
+      "status": "fixed",
+      "summary": "LMKD 批量标志与 lowmem_min_oom_score 生效范围缺少源码限制",
+      "type": "source-boundary",
+      "updated_at": "2026-12-09T14:19:47.854702+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/08-appflow-large-app-cold-launch-memory-scheduling.md",
+      "close_note": "按 r6 workingset.c 284-304、535-574 行，改为 refault 计数包含非 recent 情况，并要求看启动窗口增量及 PSI/存储证据；同步修正文内另一处过强释义，未改变有明确很快条件的 refault 成本讨论。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-140519-187aeae4",
+      "created_at": "2026-12-09T14:19:47.579597+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-140519-187aeae4",
+      "details": "android17-6.18-r6 workingset.c 的 classic 路径先累加 WORKINGSET_REFAULT 再调用 workingset_test_recent；MGLRU 先得到 recent 判定，但同样在按 recent 退出之前累计 WORKINGSET_REFAULT。因此两条路径的该计数都包含非 recent 情况，不能单凭累计 refault 证明短时抖动，需按启动窗口增量与 PSI/存储读取交叉判断。",
+      "id": "AIW-18.8-REFAULT-COUNTER-SEMANTICS",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/workingset.c#284",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/workingset.c#566"
+      ],
+      "status": "fixed",
+      "summary": "workingset refault 被直接等同于页面很快再次访问",
+      "type": "metric-semantics",
+      "updated_at": "2026-12-09T14:19:47.946895+08:00"
     }
   ],
   "schema_version": 1
