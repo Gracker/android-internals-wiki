@@ -17785,6 +17785,68 @@
       "summary": "把 SHUTDOWN_PREPARE 非空 future 误写为特权应用可延后电源转换",
       "type": "incorrect-power-completion-semantics",
       "updated_at": "2026-12-09T08:50:57.006533+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/04-adpf.md",
+      "close_note": "已按官方 Unity 指南 adpf_performance_hint_api 段明确 CPU/GPU 时长相加形成 actual、按帧率设置 target；保留包版本和工作边界复核要求，不再暗示 provider 使用分项 WorkDuration。并按 android-17.0.0_r1 performance_hint.h:316-338,557-577 补明分项 0 表示未测量。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-100518-9324df4a",
+      "created_at": "2026-12-09T10:10:35.485363+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-100518-9324df4a",
+      "details": "游戏引擎接入段落将 provider 表述为上报 CPU/GPU actual duration，容易被理解为沿用前文的分项 WorkDuration 契约。官方 Unity 指南的 Performance hint 段落实际描述 CPU 与 GPU duration 相加作为 actual，并从渲染帧率产生 target。应明确此归因与版本范围，并补充同版 NDK 中分项 0 表示未测量的契约。",
+      "id": "finding-20ad8a3207ff",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/games/engines/unity/unity-adpf#adpf_performance_hint_api",
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/performance_hint.h#316"
+      ],
+      "status": "fixed",
+      "summary": "Unity provider 的 actual 汇总口径未与 WorkDuration 分项上报区分",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-09T10:12:31.351512+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/04-adpf.md",
+      "close_note": "已重写能效模式说明：POWER_EFFICIENCY 是工作对可感知性能不敏感时的节能偏好，r1 native setPreferPowerEfficiency 仅调用 setMode，不修改 target。业务允许延长时，应用仍独立 updateTargetWorkDuration 并报告 actual。证据为 performance_hint.cpp:571-594,748-760 与 SessionMode.aidl:22-27。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-100518-9324df4a",
+      "created_at": "2026-12-09T10:10:35.310460+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-100518-9324df4a",
+      "details": "setPreferPowerEfficiency 段落称工作稍慢也能接受，却未说明此调用只切换 POWER_EFFICIENCY 模式，不更改 target；允许延长预算时仍须显式 updateTargetWorkDuration，不能把节能偏好解释为自动放宽 deadline。核对 r1 PerformanceHintManager.java:268-275、performance_hint.cpp:571-594,748-760 以及 SessionMode.aidl:22-27。",
+      "id": "finding-973dcc98e486",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/native/android/performance_hint.cpp#748",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/power/aidl/android/hardware/power/SessionMode.aidl#22"
+      ],
+      "status": "fixed",
+      "summary": "能效模式未说明 target 仍需由应用独立更新",
+      "type": "api-contract",
+      "updated_at": "2026-12-09T10:12:31.437413+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/04-adpf.md",
+      "close_note": "已补入 NDK APerformanceHint_getPreferredUpdateRateNanos 自 API 36 起弃用、限流由框架处理、APerformanceHint_isFeatureSupported(APERF_HINT_SESSIONS) 迁移及 API 33—35 创建回退边界。明确 Java 同名方法无同样弃用标记。证据为 r1 performance_hint.h:211-224,458-518 与 core/api/current.txt:35976-35988；初次 metadata/summary/diff gates 均通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-100518-9324df4a",
+      "created_at": "2026-12-09T10:10:35.397280+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-100518-9324df4a",
+      "details": "调用链和图注介绍 native preferred rate 批处理，但没有保留 NDK APerformanceHint_getPreferredUpdateRateNanos 自 API 36 起弃用的说明。r1 头文件要求限流交给框架，支持性检查改用 APerformanceHint_isFeatureSupported；应说明每周期上报不需要应用据 preferred rate 自行跳过。Java 同名方法不可连带宣称弃用。",
+      "id": "finding-f320765e3bc1",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/performance_hint.h#211"
+      ],
+      "status": "fixed",
+      "summary": "preferred rate 说明缺少 NDK API 36 弃用与能力查询迁移边界",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-09T10:12:31.522387+08:00"
     }
   ],
   "schema_version": 1
