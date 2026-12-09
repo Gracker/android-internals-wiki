@@ -1,5 +1,5 @@
 ---
-status: ready-for-review
+status: finalized
 title: ADPF 自适应性能框架
 chapter: '5.4'
 section: '5.4'
@@ -17,7 +17,7 @@ related_chapters:
 - '14.10'
 confidence: medium
 last_verified: '2026-12-09'
-last_source_verified_at: '2026-12-09T09:43:11+08:00'
+last_source_verified_at: '2026-12-09T10:11:59+08:00'
 last_verified_against: android-17.0.0_r1
 last_rework_at: '2026-12-09T09:43:11+08:00'
 verification_scope_note: 公开 API、AOSP 调用链与官方引擎接入说明；未进行真机性能测量。
@@ -47,6 +47,14 @@ sources:
   path: frameworks/base/core/java/android/os/health/SystemHealthManager.java
 - type: aosp
   path: frameworks/base/core/java/android/os/PowerManager.java
+- type: aosp
+  path: frameworks/base/core/java/android/os/WorkDuration.java
+- type: aosp
+  path: frameworks/native/include/android/performance_hint.h
+- type: aosp
+  path: hardware/interfaces/power/aidl/android/hardware/power/SessionMode.aidl
+- type: official
+  path: https://developer.android.com/games/engines/unity/unity-adpf
 last_idle_audit_at: '2026-08-08T18:35:19+08:00'
 ---
 
@@ -128,7 +136,7 @@ try {
 
 事后上报救不回已经超时的工作。负载突增如果可以预测，应用要提前调整自身策略；用 NDK 的应用还可以发送 Android 16 新增的工作负载提示（workload hint）。
 
-目标改变时就调用 `updateTargetWorkDuration()`。帧率、渲染比例或流水线（pipeline）分工一变，这组线程可用的工作预算就要重新测量；`1000 / fps` 算出的是整帧周期，直接拿来生成固定数值，就会重复前面高估余量的问题。
+目标改变时就调用 `updateTargetWorkDuration()`。帧率、渲染比例或流水线分工一变，这组线程可用的工作预算就要重新测量；`1000 / fps` 算出的是整帧周期，直接拿来生成固定数值，就会重复前面高估余量的问题。
 
 ### TID、协程与 `setThreads()`
 
@@ -172,6 +180,8 @@ PerformanceHintManager.Session
 
 无论上报路径走 FMQ 还是 `oneway` Binder，应用侧代码都要经过 JNI、锁、参数校验和客户端批处理。合适的调用频率是“每帧或每个任务周期一次”，为每个很小的子任务单独创建 session 或反复上报并不划算。
 
+这里的 preferred rate 由 native 客户端用于批处理，应用不必据此自行跳过周期报告。NDK `APerformanceHint_getPreferredUpdateRateNanos()` 从 API 36 起已弃用，限流交给框架处理；检查 HintSession 支持性可改用 API 36 新增的 `APerformanceHint_isFeatureSupported(APERF_HINT_SESSIONS)`。API 33—35 仍须根据 manager / session 的创建结果处理回退。这个弃用说明只针对 NDK 方法，Java `getPreferredUpdateRateNanos()` 没有同样的弃用标记。
+
 <!-- gracker-diagram: ch05-04-per-cycle-report-client-batching-and-transport -->
 ![每周期上报一次，未必对应一次 HAL Binder 事务](../../assets/diagrams/ch05/ch05-04-per-cycle-report-client-batching-and-transport.png)
 
@@ -181,7 +191,7 @@ PerformanceHintManager.Session
 
 要把一个周期里 CPU 和 GPU 各占多少分开看，就要用 Android 15（API 35）公开的 `reportActualWorkDuration(WorkDuration)`。`WorkDuration` 把一个工作周期拆成工作周期开始时间、总墙钟时长（wall time）、CPU wall time 和 GPU wall time，系统据此区分 CPU-bound、GPU-bound，以及 CPU/GPU 阶段重叠的流水线。上报接口本身是公开能力；设备能否据此产生明显收益，仍取决于系统和 Power HAL 支持。
 
-这组字段的时间基准与 `SystemClock.uptimeNanos()` 一致。开始时间和总时长必须大于 0，CPU / GPU 时长取非负值，且两者至少有一个大于 0。下面的代码分别填写这四项数据并完成一次上报：
+这组字段的时间基准与 `SystemClock.uptimeNanos()` 一致。开始时间和总时长必须大于 0，CPU / GPU 时长取非负值，且两者至少有一个大于 0。同版 NDK 契约还规定，CPU / GPU 分项为 0 表示该项未测量，不能据此判断这个周期没有相应工作。下面的代码分别填写这四项数据并完成一次上报：
 
 ```java
 // API 35+
@@ -202,7 +212,7 @@ session.reportActualWorkDuration(duration);
 
 ### 能效模式：`Session#setPreferPowerEfficiency()`
 
-除了上报时长，session 还能声明节能偏好：`Session#setPreferPowerEfficiency(boolean)` 从 API 35 起公开。开启后表示这组线程可以优先采用节能调度，工作完成得稍慢也能接受。它适合周期明确、允许延长完成时间的任务；视频处理、同步或推理是否适用，要按产品的延迟目标判断，业务名称本身说明不了问题。
+除了上报时长，session 还能声明节能偏好：`Session#setPreferPowerEfficiency(boolean)` 从 API 35 起公开。开启后表示这组线程可以安全地优先采用节能调度；电源 AIDL 将它描述为对用户可感知性能不敏感的工作。r1 的 native 实现只切换 `POWER_EFFICIENCY` 模式，不修改 target。业务确实允许延长完成时间时，应用仍需用 `updateTargetWorkDuration()` 更新预算，并继续报告 actual。视频处理、同步或推理是否适用，要按产品的延迟目标判断，业务名称本身说明不了问题。
 
 
 ### Android 16 workload hint
@@ -395,6 +405,8 @@ ADPF 没有向所有设备承诺提供固定名为 `power.hint_session` 或 `pow
 - thermal 相关 counter，或应用自行记录的 thermal status / headroom。
 - 应用自定义 trace slice（带开始和结束时间的事件区间），用于标出 target 更新、actual 上报和质量 profile 切换。
 
+若采集到了 r1 libandroid 的应用 trace，还可以查找 `ADPF Session <id> target duration`、`ADPF Session <id> actual duration`、`ADPF Session <id> batch size` 和 `ADPF Session <id> TID: <tid>` 这些客户端 counter，核对目标、测量值、缓存样本数与线程集合。它们记录的是客户端状态，不证明 Power HAL 已执行了相应策略；没有这些数据时，先核对应用 trace 采集是否开启以及 session 是否创建成功。
+
 自定义 slice 用于对齐事件时间；Power HAL 在同一时刻采取了什么具体动作，从这里推断不出来。
 
 ### 怎样判断结果
@@ -457,7 +469,9 @@ Performance Hint API 可服务相机预览、视频编辑、AR、地图和周期
 
 Unity 和 Unreal 都有官方接入件，我们先看它们各自提供什么。
 
-Unity 官方 Android provider（平台适配组件） 支持 Unity 2021.3 及以上、Adaptive Performance 5.0 及以上；Unity 2021 / 2022 的包管理器可能默认安装 4.0，需要手动升级。官方还建议使用较新的 Android provider 1.2；1.0 只在 Pixel 设备上启用。provider 会逐帧上报 target 和 CPU / GPU actual duration；项目仍要根据自身内容调校分辨率、细节层级（LOD）、阴影和帧率调节器（scaler）。
+Unity 官方 Android provider（平台适配组件） 支持 Unity 2021.3 及以上、Adaptive Performance 5.0 及以上；Unity 2021 / 2022 的包管理器可能默认安装 4.0，需要手动升级。官方还建议使用较新的 Android provider 1.2；1.0 只在 Pixel 设备上启用。
+
+该指南描述的 provider 会逐帧把 CPU 与 GPU 时长相加后作为 actual 上报，并按渲染帧率设置 target。接入时要核对所用包版本和 session 覆盖的工作边界；不能据此推断 provider 已分别填写 `WorkDuration` 的 CPU / GPU 字段。项目仍要根据自身内容调校分辨率、细节层级（LOD）、阴影和帧率调节器（scaler）。
 
 Android Developers 提供 Unreal ADPF 插件（plugin）；当前引擎支持表列出 Unreal Engine 4.25 及以上。插件分别为游戏线程（game thread）与渲染 / RHI 线程建立 hint session，并结合 thermal 信号调整 Unreal 的可扩展画质系统（Scalability）。默认设置只适合作为起点，项目应保留同机基线和自定义质量档位。
 
@@ -504,3 +518,7 @@ Android Developers 提供 Unreal ADPF 插件（plugin）；当前引擎支持表
 - [AOSP NDK `performance_hint.h`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/performance_hint.h)
 - [AOSP 电源 AIDL `IPower.aidl`（android-17.0.0_r1）](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/power/aidl/android/hardware/power/IPower.aidl)
 - [AOSP 电源 AIDL `IPowerHintSession.aidl`（android-17.0.0_r1）](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/power/aidl/android/hardware/power/IPowerHintSession.aidl)
+- [AOSP `WorkDuration.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/WorkDuration.java)：四项时间字段的墙钟时间基准。
+- [AOSP 电源 AIDL `SessionMode.aidl`（android-17.0.0_r1）](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/power/aidl/android/hardware/power/SessionMode.aidl)：`POWER_EFFICIENCY` 的工作语义。
+- [AOSP `ThermalManagerService.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/thermal/ThermalManagerService.java#397)：普通应用热状态与 SKIN 传感器的关系。
+- [Game Engine Support](https://developer.android.com/games/optimize/adpf/game-engine-support)：Unity / Unreal 接入件的引擎版本范围。
