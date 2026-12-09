@@ -4,8 +4,10 @@ chapter: '1.15'
 section: '1.15'
 status: finalized
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-07-25'
+last_verified: '2026-12-09'
 last_verified_against: AOSP android-17.0.0_r1 + Android Developers
+last_source_verified_at: '2026-12-09T10:48:36+08:00'
+last_idle_audit_at: '2026-12-09T10:48:36+08:00'
 confidence: high
 sources:
 - type: aosp
@@ -13,9 +15,19 @@ sources:
 - type: aosp
   path: frameworks/base/core/java/android/content/ContentProvider.java @ android-17.0.0_r1
 - type: aosp
+  path: frameworks/base/core/java/android/content/ContentProviderOperation.java @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/libs/androidfw/CursorWindow.cpp @ android-17.0.0_r1
+- type: official
+  path: https://developer.android.com/reference/android/content/ContentProvider
+- type: official
+  path: https://developer.android.com/reference/android/content/ContentProviderOperation
+- type: aosp
   path: frameworks/base/core/java/android/content/ContentResolver.java @ android-17.0.0_r1
 - type: aosp
   path: frameworks/base/core/java/android/content/ContentProviderClient.java @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/core/java/android/os/CancellationSignal.java @ android-17.0.0_r1
 - type: aosp
   path: frameworks/base/core/java/android/content/IContentProvider.java @ android-17.0.0_r1
 - type: aosp
@@ -78,7 +90,7 @@ ContentProvider（内容提供组件，下文简称 Provider）同时出现在�
 
 前一条路径影响冷启动；后一条路径容易造成主线程阻塞、Binder 线程池排队和数据库 I/O。我们分析 ContentProvider 问题时，先确认调用发生在同一进程还是跨进程、提供方已经运行还是正在冷启动，再检查具体 URI 和查询参数。
 
-> 源码基线：AOSP `android-17.0.0_r1`；Android 8～16 的差异只在“版本演进”一节说明。
+> 源码基线：AOSP `android-17.0.0_r1`；Android 8～16 涉及的 API 可用性与版本差异在相应正文和“版本演进”一节说明。
 
 ---
 
@@ -178,7 +190,7 @@ fork 进程
 
 跨进程 Cursor 的结果按 `CursorWindow` 分批传递，并不会无条件把整个结果集一次性序列化。原生窗口有两种传输形态：初始使用轻量 inline 分配，空间不足时才膨胀为共享区域。`CursorWindow::writeToParcel()` 对已使用共享区域的非空窗口写入文件描述符和元数据；对非共享窗口，则把压紧后的行数据直接写入 Parcel。调用方一侧由 `BulkCursorToCursorAdaptor` 管理当前窗口，所以小窗口的行数据仍可能占 Binder 事务空间，这也是一条实际路径。参见 [CursorWindow.cpp @ android-17.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/androidfw/CursorWindow.cpp)。
 
-窗口的大小由配置决定：`config_cursorWindowSize` 在 AOSP 中默认为 2048 KiB，产品配置可以覆盖该值，公开构造函数 `CursorWindow(String, long)` 也允许调用方为单个窗口指定容量，所以这是一层可调的默认配置。原生窗口初始只分配配置容量与 `kInlineSize = 16384` 字节中的较小值，需要更多空间时才扩展到配置的共享区域；映射大小和实际物理驻留量还要分开观察。这里的 16 KiB 是源码中的 inline 初始容量，与 Binder 单笔事务上限是两回事。
+窗口的大小由配置决定：`config_cursorWindowSize` 在 AOSP 中默认为 2048 KiB，产品配置可以覆盖该值；Android 9（API 28）起公开的构造函数 `CursorWindow(String, long)` 也允许调用方为单个窗口指定容量。所以这里的 2048 KiB 是默认配置，不能当成所有窗口的固定容量。原生窗口初始只分配配置容量与 `kInlineSize = 16384` 字节中的较小值，需要更多空间时才扩展到配置的共享区域；映射大小和实际物理驻留量还要分开观察。这里的 16 KiB 是源码中的 inline 初始容量，与 Binder 单笔事务上限是两回事。
 
 <!-- gracker-diagram: ch01-15-cursor-window-encoding -->
 ![CursorWindow 的共享 fd 与 inline 两种编码](../../assets/diagrams/ch01/ch01-15-cursor-window-encoding.png)
@@ -228,9 +240,9 @@ LIMIT ?
 - 返回的元数据、异常和文件描述符；
 - 同一进程并发进行的其他 Binder 请求。
 
-`applyBatch()` 的批次大小是个权衡：增大批次能减少往返次数，却可能让单笔 Parcel 序列化数据过大，并触发 `TransactionTooLargeException`。具体取值应根据真实数据分布测试确定。
+`applyBatch()` 的批次大小是个权衡：增大批次能减少往返次数，却可能让单笔 Parcel 序列化数据过大，并触发 `TransactionTooLargeException`。具体取值应根据真实数据分布测试确定。[官方异常说明](https://developer.android.com/reference/android/os/TransactionTooLargeException)还指出，调用方无法仅凭这个异常区分“请求没有发出去”和“提供方已执行，但响应没有发回来”。写操作可能已经部分完成，重试前要核对执行结果，或通过幂等设计避免重复写入。
 
-图片、视频和大文件应通过 `openFile()`、`openAssetFile()` 或 `openTypedAssetFile()` 返回 `ParcelFileDescriptor`，避免塞进 `Bundle` 或 `ContentValues`。
+图片、视频和大文件应通过文件描述符提供，避免塞进 `Bundle` 或 `ContentValues`。按 [ContentProvider 的接口签名](https://developer.android.com/reference/android/content/ContentProvider)，`openFile()` 返回 `ParcelFileDescriptor`，`openAssetFile()` 和 `openTypedAssetFile()` 返回封装了文件描述符的 `AssetFileDescriptor`。
 
 ---
 
@@ -263,13 +275,13 @@ Provider 相关的超时按路径分成四类，各有各的触发场景和后�
 
 ### Android 17 对取消请求的无响应监测
 
-Android 17 在受权限保护的系统 API 中补充了两种监测入口，普通应用的统一 CRUD（增删改查）超时并没有因此出现：
+Android 17 在受权限保护的系统 API 中补充了取消后无响应监测，相关逻辑受 `enableContentProviderClientAnrOnCancel()` 功能开关控制；普通应用的统一 CRUD（增删改查）超时并没有因此出现：
 
-- `setDetectNotRespondingOnCancel()` 从调用方发出取消后开始计时；
+- `setDetectNotRespondingOnCancel()` 为支持取消的调用配置取消后监测窗口；不带取消信号的调用仍可使用固定时长检测；
 - `setCallNotCancelledTimeout()` 是测试入口，用来设置“调用开始后迟迟没有取消”的监测窗口；
 - 原有 `setDetectNotResponding(fixed)` 在对应功能开关（feature flag）开启时仍保持固定时长语义。
 
-计时到期后，`NotRespondingRunnable` 会通过 `ContentResolver.appNotRespondingViaProvider()` 通知系统处理已经连接但无响应的 Provider。这套机制供系统识别和处理故障，普通应用不会从中收到自动抛出的 `TimeoutException`。
+固定时长或取消后无响应监测到期时，`NotRespondingRunnable` 会通过 `ContentResolver.appNotRespondingViaProvider()` 通知系统处理已经连接但无响应的 Provider。测试用的“调用尚未取消”窗口使用 `CallNotCancelledRunnable`，到期记录 `Provider call is not cancelled` 的 `Log.wtf` 日志，不经这条入口通知系统处理 Provider ANR。普通应用不会从这些机制中收到自动抛出的 `TimeoutException`。
 
 ### `setDetectNotResponding()` 的适用范围
 
@@ -284,15 +296,16 @@ Android 17 在受权限保护的系统 API 中补充了两种监测入口，普�
 
 取消采用协作方式：Provider 和数据库执行路径只有主动检查取消信号，操作才会及时停止。
 
-下面的 Kotlin 代码让调度器在 5 秒后主动取消远程查询；这 5 秒是业务选择，Android 平台并没有对应的常量：
+下面的 Kotlin 代码让调度器在 5 秒后请求取消，并在读取前后检查信号；这 5 秒是业务选择，Android 平台并没有对应的常量：
 
 ```kotlin
-suspend fun queryWithTimeout(
+suspend fun <T> queryWithTimeout(
     resolver: ContentResolver,
     uri: Uri,
     projection: Array<String>,
     scheduler: ScheduledExecutorService,
-): Cursor? {
+    read: (Cursor) -> T,
+): T? {
     return withContext(Dispatchers.IO) {
         val signal = CancellationSignal()
         val timeout = scheduler.schedule(
@@ -301,7 +314,12 @@ suspend fun queryWithTimeout(
             TimeUnit.SECONDS,
         )
         try {
-            resolver.query(uri, projection, null, null, null, signal)
+            resolver.query(uri, projection, null, null, null, signal)?.use { cursor ->
+                signal.throwIfCanceled()
+                val result = read(cursor)
+                signal.throwIfCanceled()
+                result
+            }
         } catch (_: OperationCanceledException) {
             null
         } finally {
@@ -311,7 +329,7 @@ suspend fun queryWithTimeout(
 }
 ```
 
-调用方还要用 Kotlin 的 `use` 或其他资源管理方式及时关闭 Cursor，避免长期占用窗口和 Provider 引用。
+调用方在 `read` 中把行数据转换成业务结果，不把 Cursor 带出回调；`use` 会在正常返回或异常时关闭 Cursor，避免长期占用窗口和 Provider 引用。这个定时器不能强制结束同步 Binder 调用：提供方不响应取消时，后台线程仍会等待，直到调用返回后再拒收已取消请求的结果。
 
 ---
 
@@ -395,7 +413,7 @@ Provider 进程中的 GC 不会直接暂停主进程的 ART 线程，但可能�
 
 Jetpack App Startup 使用一个 `InitializationProvider` 发现多个 `Initializer`，并根据 `dependencies()` 声明的依赖确定初始化顺序。它可以避免每个库各自声明一个初始化 Provider，但初始化代码本身仍然运行在启动路径上。
 
-要让某个组件不自动初始化，需要从合并后的 Manifest 中移除对应的 `<meta-data>` 节点，再在真正需要时调用 `AppInitializer.initializeComponent()`——App Startup 的延迟初始化指的就是这套手动流程；框架里没有一个能自动把耗时任务移出启动路径的 `lazy` 标记。
+要让某个组件不自动初始化，需要从合并后的 Manifest 中移除对应的 `<meta-data>` 节点，并检查它是否仍出现在其他自动初始化组件的 `dependencies()` 依赖链中；只要还能沿依赖链到达，它仍会在启动时初始化。[App Startup 的发现规则](https://developer.android.com/topic/libraries/app-startup#manifest-entries)包含这两种入口。关闭这些自动触发路径后，再在业务需要时调用 `AppInitializer.initializeComponent()`，才是手动延迟初始化；框架里没有一个能自动把耗时任务移出启动路径的 `lazy` 标记。
 
 收益必须用目标应用实测；“每减少一个 Provider 固定节省 2 ms”“必然提升 35%”这类没有设备、构建和样本条件的数字，不能拿来当优化依据。
 
@@ -429,13 +447,23 @@ ContentProviderResult[] results =
 
 这段代码减少的只是调用次数。`ContentProvider.applyBatch()` 的默认实现只是逐个调用 `ContentProviderOperation.apply()`：它既不会自动开启 SQLite 事务，也不保证失败时回滚前面已经完成的操作。
 
-若 Provider 要提供“全部成功或全部回滚”的原子批处理，必须在自己的存储层实现事务。下面的实现用 SQLite 事务包住整批操作：
+若 Provider 要提供“全部成功或全部回滚”的原子批处理，必须在自己的存储层实现事务。Android 11（API 30）起，操作可以用 `withExceptionAllowed(true)` 把异常放入 `ContentProviderResult.exception`，让批次继续；仅用事务包住 `super.applyBatch()`，这种失败也可能走到提交。参见 [ContentProviderOperation 的异常处理契约](https://developer.android.com/reference/android/content/ContentProviderOperation#isExceptionAllowed())。
+
+下面的入口先拒绝允许吞掉异常的操作，再开启事务。示例要求所有数据库修改都在同一线程、同一个 `SQLiteDatabase` 的事务内完成，且中途不调用 `yieldIfContendedSafely()` 让出事务；文件、网络等外部副作用不在 SQLite 的回滚范围内。
 
 ```java
 @Override
 public ContentProviderResult[] applyBatch(
         ArrayList<ContentProviderOperation> operations)
         throws OperationApplicationException {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        for (ContentProviderOperation operation : operations) {
+            if (operation.isExceptionAllowed()) {
+                throw new OperationApplicationException(
+                        "Atomic batches do not allow per-operation exceptions");
+            }
+        }
+    }
     SQLiteDatabase db = helper.getWritableDatabase();
     db.beginTransaction();
     try {
@@ -448,7 +476,7 @@ public ContentProviderResult[] applyBatch(
 }
 ```
 
-只有在 `setTransactionSuccessful()` 执行后，`endTransaction()` 才会提交这批修改，否则会回滚。调用方使用第三方 Provider 前，应查阅它的 `applyBatch()` 接口约定，确认原子性是否成立。
+在上述条件下，执行到 `setTransactionSuccessful()` 后，`endTransaction()` 才会提交这批修改；任一操作抛出异常并离开事务块时，这批数据库修改会回滚。调用方使用第三方 Provider 前，应查阅它的 `applyBatch()` 接口约定，确认原子性是否成立。
 
 ---
 
@@ -508,7 +536,7 @@ public ContentProviderResult[] applyBatch(
 
 | 版本 | 已确认变化 | 使用边界 |
 |---|---|---|
-| Android 9（API 28） | 公开 `CursorWindow(String, long)`，旧的本地/远程（local/remote）构造语义废弃 | 可指定窗口容量，但不能替代分页和索引 |
+| Android 9（API 28） | 公开 `CursorWindow(String, long)`，允许指定单个窗口容量 | `CursorWindow(boolean)` 的本地/远程（local/remote）构造语义已在 API 15 弃用，改用 `CursorWindow(String)`；调大容量不能替代分页和索引 |
 | Android 11（API 30） | 固定 tag 中可见 `ContentProviderClient.setDetectNotResponding()` 的系统/测试能力 | 需要系统权限，不属于普通应用 CRUD 超时 API |
 | Android 12（API 31） | `ContentResolver.getType()` 内部使用 `getTypeAsync()` 回调 | 公开 API 仍是同步 `getType()`；应用仍应自行选择线程 |
 | Android 17（API 37） | 当前实现基线，保留 10 秒发布、20 秒就绪等待、3 秒已连接异步回调的分层语义 | 数值受 `Build.HW_TIMEOUT_MULTIPLIER` 影响，CRUD 仍无统一 Provider 超时 |
@@ -537,7 +565,7 @@ public ContentProviderResult[] applyBatch(
 
 ### “App Startup 会自动延迟所有初始化”
 
-它默认仍在 `InitializationProvider` 中运行 `Initializer`。要真正延迟初始化，需要从合并后的 Manifest 中移除对应的 `<meta-data>` 注册项，并在业务入口手动初始化。
+它默认仍在 `InitializationProvider` 中运行 `Initializer`。要延迟初始化，需要从合并后的 Manifest 中移除对应的 `<meta-data>` 注册项，并确保其他自动初始化组件的 `dependencies()` 依赖链不会触发它，再在业务入口手动初始化。
 
 ### “批处理天然具有事务性”
 
