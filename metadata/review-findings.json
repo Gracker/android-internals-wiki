@@ -17991,6 +17991,110 @@
       "summary": "未取消调用的测试窗口与 Provider ANR 检测到期后果未分开",
       "type": "provider-monitoring-runnable-conflation",
       "updated_at": "2026-12-09T10:52:01.122339+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已将 android17-6.18-2026-06_r6 明确为内核分析基线，要求另记量产手机/车机实际版本，保留 Android Auto 客户端与接收端分离的责任模型；未冒充完成设备或内核实测。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-120519-2f3916db",
+      "created_at": "2026-12-09T12:13:24.178407+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-120519-2f3916db",
+      "details": "章节基线提示称 Android Auto 场景中指定 android17-6.18 标签描述运行手机客户端的一端，但本章没有设备内核核验，Android Auto 官方模型仅确定客户端运行在手机，不能据此推定所有手机使用该内核。应将标签明确为分析基线，要求另记目标设备实际版本，保留接收端由产品决定的范围。",
+      "id": "finding-cb0e42b6b70c",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/training/cars",
+        "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md:75"
+      ],
+      "status": "fixed",
+      "summary": "将章节内核分析标签等同 Android Auto 手机实际内核",
+      "type": "baseline-scope-mismatch",
+      "updated_at": "2026-12-09T12:17:53.749364+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已删除三种协议并列和手机 Android Auto 管理接收端重连算法的断言，改为手机与接收端协作、USB有线/无线分开排查、蓝牙配对和Wi-Fi条件分别检查；补官方设置与兼容性来源。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-120519-2f3916db",
+      "created_at": "2026-12-09T12:13:24.261279+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-120519-2f3916db",
+      "details": "原文把 USB、Wi-Fi、蓝牙并列为投射协议且称接收端重连算法由 Android Auto 管理。官方指南区分 USB 有线与无线模式；无线首次连接需蓝牙配对并有 Wi-Fi 与车机兼容性条件，接收端行为还依赖产品实现。应区分连接条件与业务应用边界，不替车机实现作保证。",
+      "id": "finding-e058bcf6db41",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://support.google.com/androidauto/answer/6348029?hl=en",
+        "https://support.google.com/androidauto/answer/6348019?hl=en"
+      ],
+      "status": "fixed",
+      "summary": "将蓝牙并列为独立投射传输，并把车机重连算法归于手机 Android Auto",
+      "type": "projection-transport-ownership",
+      "updated_at": "2026-12-09T12:17:53.920417+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已为 ConstraintManager 代码段补 androidx.car.app 1.1.0 与 Car App API 2 前提，为 Car Hardware API 补 Car App API 3 起与车辆/host/权限数据可用性边界；原 Kotlin 片段未改。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-120519-2f3916db",
+      "created_at": "2026-12-09T12:13:24.348289+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-120519-2f3916db",
+      "details": "ConstraintManager 示例没有交代 androidx.car.app 1.1.0 / Car App API 2 的适用前提；跨平台 Car Hardware API 推荐没有交代 Car App API 3 起的边界。两项都不能仅凭 Android 14–17 SDK 区间推定可用。应就地补版本前提和官方来源，不改写原有代码片段。",
+      "id": "finding-5a5eb32edb36",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/car/app/constraints/ConstraintManager",
+        "https://developer.android.com/training/cars/apps/library/car-hardware-api"
+      ],
+      "status": "fixed",
+      "summary": "约束查询与跨平台车辆数据入口未标注最低 Car App API",
+      "type": "missing-car-app-api-boundary",
+      "updated_at": "2026-12-09T12:17:54.065190+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "据 android-17.0.0_r1 CarPropertyManager 第1478–1488、1511–1533行及 IVehicle 第175–202行，补属性区域支持条件、STATUS_AVAILABLE 后才读值、电源依赖订阅、快照过期与无重复回调不等于失联；移除固定频率可精确保证的歧义。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-120519-2f3916db",
+      "created_at": "2026-12-09T12:13:24.431817+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-120519-2f3916db",
+      "details": "android-17.0.0_r1 CarPropertyManager 第1478–1488行要求属性区域支持可变更新率才过滤重复值；第1511–1521行要求仅在 STATUS_AVAILABLE 时消费 getValue，且状态变化不保证产生事件，依赖电源状态的属性应另订阅依赖项。原文只说默认启用、保存快照，可能让读者误用不可用样本或把无重复回调当成通道失联。应原位补完整消费与诊断条件。",
+      "id": "finding-63dd745707c0",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/car-lib/src/android/car/hardware/property/CarPropertyManager.java#1478",
+        "https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/car-lib/src/android/car/hardware/property/CarPropertyManager.java#1511"
+      ],
+      "status": "fixed",
+      "summary": "车辆属性订阅遗漏可变更新率支持条件及不可用值处理",
+      "type": "incomplete-property-subscription-contract",
+      "updated_at": "2026-12-09T12:17:54.215109+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "据 android-17.0.0_r1 PowerManager 第3294–3329行，补 getThermalHeadroom(0)、1.0 对应严重温控且可超出1、设备不支持/高频轮询可能返回NaN与回退温控状态；保留热稳态实测的原散热条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-120519-2f3916db",
+      "created_at": "2026-12-09T12:13:24.521459+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-120519-2f3916db",
+      "details": "android-17.0.0_r1 PowerManager 第3294–3329行表明 headroom 数值是热包络占用，1.0 为 SEVERE 且可超过1；不支持时返回NaN，明显快于每秒一次的调用也可能返回NaN。原文泛称归一化指标，未说明不可当剩余性能百分比及缺失值处理。应补当前值 getThermalHeadroom(0) 的解释和回退到温控状态的建议。",
+      "id": "finding-f70af91daf8b",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PowerManager.java#3294"
+      ],
+      "status": "fixed",
+      "summary": "温控余量建议未交代阈值方向、NaN 与轮询限制",
+      "type": "missing-thermal-api-boundary",
+      "updated_at": "2026-12-09T12:17:54.374034+08:00"
     }
   ],
   "schema_version": 1
