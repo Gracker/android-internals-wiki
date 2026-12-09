@@ -74,7 +74,7 @@ Profiler 的 IDE 视图围绕所选 App 展开，System Trace 本身仍可包含
 
 ## 当前界面与任务入口
 
-从 `View > Tool Windows > Profiler` 打开面板，在 Home 页选择进程，再从 Tasks 区域启动任务。录制既可以覆盖进程启动，也可以附加到已经运行的进程。任务结束后，记录会保留在当前 Android Studio 会话的 Past Recordings 中；需要跨会话保存时就显式导出，部分记录类型没有导出能力。
+我们先把入口认清楚：从 `View > Tool Windows > Profiler` 打开面板，在 Home 页选择进程，再从 Tasks 区域启动任务。录制既可以覆盖进程启动，也可以附加到已经运行的进程。任务结束后，记录会保留在当前 Android Studio 会话的 Past Recordings 中；需要跨会话保存时就显式导出，部分记录类型没有导出能力。
 
 
 常用入口与问题类型如下：
@@ -96,30 +96,30 @@ Profiler 的 IDE 视图围绕所选 App 展开，System Trace 本身仍可包含
 
 ### System Trace（系统追踪）
 
-Android 10（API 29）及以上的系统追踪文件采用 Perfetto 格式，更早的设备使用旧版 Systrace 格式。Perfetto 可接收多种数据源：内核调度等事件来自 ftrace（Linux 内核跟踪机制）；Framework 和 App 的标记可经 atrace（Android trace 标记通道）或 Perfetto SDK TrackEvent 写入。
+System Trace 回答的是第一类问题，先看它的数据从哪来。Android 10（API 29）及以上的系统追踪文件采用 Perfetto 格式，更早的设备使用旧版 Systrace 格式。Perfetto 可接收多种数据源：内核调度等事件来自 ftrace（Linux 内核跟踪机制）；Framework 和 App 的标记可经 atrace（Android trace 标记通道）或 Perfetto SDK TrackEvent 写入。
 
-TrackEvent 这一路要额外准备：目标进程接入 SDK、选择合适后端，并在采集配置中启用对应数据源。只在 IDE 中启动 System Trace 时，这些条件未必已经满足，事件有没有采到，要按接入条件确认。设备支持时，记录还可包含 FrameTimeline、进程内存和 power rail 数据。
+TrackEvent 这一路要额外准备：目标进程接入 SDK、选择合适后端，并在采集配置中启用对应数据源。只在 IDE 中启动 System Trace 时，这些条件未必已经满足，事件有没有采到，要按接入条件确认。设备支持时，记录还可包含 FrameTimeline、进程内存和 power rail 数据。有这几路数据源，把 System Trace 概括成“只通过 atrace 抓点”就会漏掉大量调度方面的信息。
 
-FrameTimeline 提供 App 与 SurfaceFlinger 帧的预测、实际区间和分类，按 token 等标识关联；每个 GPU 内部阶段它独自补齐不了，从输入到面板发光的完整测量也要另外的手段。所以把 System Trace 概括成“只通过 atrace 抓点”，会漏掉大量调度方面的信息。
+FrameTimeline 提供 App 与 SurfaceFlinger 帧的预测、实际区间和分类，按 token 等标识关联；GPU 内部的每个阶段，仅靠它自己补不齐，从输入到面板发光的完整测量也要另外的手段。
 
 <!-- gracker-diagram: ch15-01-02-system-source-coverage -->
 ![System Trace 的数据源与覆盖边界](../../assets/diagrams/ch15/ch15-01-02-system-source-coverage.png)
 
-图：内核、应用标记与平台数据源共同形成 system trace。 TrackEvent 需要 SDK/后端和数据源配置；FrameTimeline 不能替代完整输入到光学测量。
+图：内核、应用标记与平台数据源共同形成 system trace。 TrackEvent 需要 SDK/后端和数据源配置；从输入到光学测量的完整链路，要在 FrameTimeline 之外另行测量。
 
 System Trace 通常比全量方法插桩轻，开销却随配置浮动：启用的数据源、事件频率、缓冲区大小、自定义标记密度和设备实现共同决定成本，跨设备和配置通用的“每个事件固定耗时”并不存在。在高频循环里写入成千上万个 tracepoint，同样可能扰动调度和缓存。我们可以在相同设备、相同构建和相同操作脚本下分别运行未录制基线与录制版本，检查指标是否出现一致偏移。
 
-它擅长回答线程状态和系统上下文。Running 表示线程正在 CPU 上执行；Runnable 表示已经具备运行条件，只是还在排队等 CPU；Sleeping（S）表示可中断睡眠，常见于等待条件、锁或事件；Uninterruptible Sleep（D）表示不可中断睡眠。状态描述的是线程当下的处境，线程是否“主动”让出 CPU、D 状态具体在等什么，要靠阻塞调用栈、唤醒与依赖事件确认，磁盘 I/O 之类的判断也一样。
+System Trace 擅长回答线程状态和系统上下文，我们先看线程状态。Running 表示线程正在 CPU 上执行；Runnable 表示已经具备运行条件，只是还在排队等 CPU；Sleeping（S）表示可中断睡眠，常见于等待条件、锁或事件；Uninterruptible Sleep（D）表示不可中断睡眠。状态描述的是线程当下的处境，线程是否“主动”让出 CPU、D 状态具体在等什么，要靠阻塞调用栈、唤醒与依赖事件确认，判断是不是磁盘 I/O，同样要靠这些记录。
 
 状态之外，我们还可以检查任务运行在哪个 CPU 核、是否被更高优先级线程抢占，以及一帧在 App、RenderThread、GPU 和 SurfaceFlinger 各阶段花了多久。普通 Java/Kotlin 方法在这里展开的前提是埋了 tracepoint；还没埋的方法，要结合调用栈采样，或只为待查代码添加少量自定义标记。
 
-Android 10 及以上设备的 System Trace 使用 Perfetto 格式，导出的记录可在 [Perfetto UI](https://ui.perfetto.dev/) 打开；Android Studio 也能导入它支持的既有记录。导出和导入改变的只是分析入口：采集时未启用的数据源，事后补不回来，缺事件时要修改配置后重新录制。
+System Trace 导出的 Perfetto 格式记录可在 [Perfetto UI](https://ui.perfetto.dev/) 打开，Android Studio 也能导入它支持的既有记录。导出和导入改变的只是分析入口：采集时未启用的数据源，事后补不回来，缺事件时要修改配置后重新录制。
 
 平台 tracing 的实现在 `android-17.0.0_r1` 的 `external/perfetto`，App 侧同步 trace 标记的入口见 `frameworks/base/core/java/android/os/Trace.java`。前者提供采集基础设施与数据源，后者是 App 和 Framework 写入同步区间标记的一条入口。
 
 ### Java Method Trace（方法追踪）
 
-Java/Kotlin 方法记录通过运行时插桩，在每次方法进入和退出时写入时间戳。它能呈现录制窗口内的调用事件及其层级，适合回答“这次调用依次进入了哪些方法”“递归或重复调用发生了多少次”。
+想回答“这次调用依次进入了哪些方法”“递归或重复调用发生了多少次”，就轮到 Record Java/Kotlin Methods。它靠运行时插桩，在每次方法进入和退出时写入时间戳，所以能呈现录制窗口内的调用事件及其层级。
 
 插桩逻辑会增加每次方法调用的工作量，并可能改变线程调度、缓存行为和运行时优化状态。方法越短、调用越密集，扰动占原始工作量的比例越高。Android 官方文档明确提示 trace 中的时间读数会偏离生产环境，并建议把录制控制在 5 秒以内。
 
@@ -130,7 +130,9 @@ Java/Kotlin 方法记录通过运行时插桩，在每次方法进入和退出�
 
 ### Callstack Sample（调用栈采样）
 
-调用栈采样要求设备至少为 Android 8.0（API 26）。它周期性截取线程当时的调用栈，再按调用路径聚合：一个调用路径在样本中占比高，表示它在所选线程、时间窗与过滤范围内经常被命中。读数时我们分清两件事：一是 Self（仅自身）与 Total（包含子调用）的统计口径，父子 Total 直接相加会重复计算；二是样本分布回答的是命中频率，某方法的调用次数、单次墙上耗时、整个 App 的 CPU 使用率，要分别用对应的读数回答。采样给出的是统计画面；完整的调用事件流，要看 Record Java/Kotlin Methods 那一类记录。
+调用栈采样回答的是第二类问题，设备要求至少为 Android 8.0（API 26）。它周期性截取线程当时的调用栈，再按调用路径聚合：一个调用路径在样本中占比高，表示它在所选线程、时间窗与过滤范围内经常被命中。
+
+读数时我们分清两件事。一是 Self（仅自身）与 Total（包含子调用）各自怎么算，父子 Total 直接相加会重复计算；二是样本分布回答的是命中频率，某方法的调用次数、单次墙上耗时、整个 App 的 CPU 使用率，要分别用对应的读数回答。采样给出的是统计画面；完整的调用事件流，要看 Record Java/Kotlin Methods 那一类记录。
 
 
 采样省去了每个方法入口和出口的插桩，开销通常低于方法记录。短于采样间隔的调用可能完全缺席；大量短调用若累计占用 CPU，仍可能通过调用方或偶尔命中的栈表现出来，这类结果受采样时机影响，称为 sampling bias（采样偏差）。采样间隔越短，样本越密，文件增长和采集开销也越高。
@@ -146,7 +148,7 @@ Android Studio 对 App 的原生代码采样使用 Simpleperf，可以把它看�
 <!-- gracker-diagram: ch15-01-05-cpu-decision -->
 ![按线程状态选择下一项证据](../../assets/diagrams/ch15/ch15-01-05-cpu-decision.png)
 
-图：先用 System Trace 固定线程和时间窗，再按执行、排队或等待补齐证据。 S/D 不能独自说明等待对象；只有调用顺序仍不清时，再短录方法插桩并复核时长。
+图：先用 System Trace 固定线程和时间窗，再按执行、排队或等待补下一项信息。 S/D 状态只说明线程在等待，等待对象要靠另外的记录确认；只有调用顺序仍不清时，再短录方法插桩并复核时长。
 
 1. 用 System Trace 判断问题属于执行、等待、调度、渲染还是系统竞争，并圈定线程和时间窗。
 2. 时间主要消耗在 Running 状态且缺少方法级标记时，用 Callstack Sample 找高占比调用路径。
@@ -160,34 +162,38 @@ Android Studio 对 App 的原生代码采样使用 Simpleperf，可以把它看�
 
 ## Memory Profiler：从实时曲线到堆快照
 
-Memory Profiler 把 Java、Native、Graphics、Stack、Code 和余下未细分的内存放在同一条时间轴上，任务侧提供 Java/Kotlin allocation、heap dump 与 Native allocation 等。我们先要弄清顶部分类统计的来源：它统计系统报告的 App 私有已提交内存页，与系统或其他 App 共享的页面不计在内，因此和完整的 RSS 或 PSS 对不上。RSS（Resident Set Size）统计进程当前驻留的物理页，PSS（Proportional Set Size）按比例分摊共享页。
+排查内存增长这类问题时，我们打开 Memory Profiler。它把 Java、Native、Graphics、Stack、Code 和余下未细分的内存放在同一条时间轴上，任务侧提供 Java/Kotlin allocation、heap dump 与 Native allocation 等。读数之前先要弄清顶部分类统计的来源：它统计系统报告的 App 私有已提交内存页，与系统或其他 App 共享的页面不计在内，因此和完整的 RSS 或 PSS 对不上。RSS（Resident Set Size）统计进程当前驻留的物理页，PSS（Proportional Set Size）按比例分摊共享页。
 
 Graphics 一类装的是图形缓冲区队列、GL surface、GL texture 等 CPU/GPU 共享内存，并不是独立的 GPU 显存。来源弄清之后，曲线用来发现异常时段，引用链和分配调用栈用来解释原因。
 
 <!-- gracker-diagram: ch15-01-06-memory-evidence-types -->
 ![曲线、堆快照与分配栈回答不同问题](../../assets/diagrams/ch15/ch15-01-06-memory-evidence-types.png)
 
-图：先区分分类内存曲线、托管堆快照与分配事件，再选择解释路径。 顶部分类口径不等于 RSS/PSS；Graphics 包括共享图形内存，不能直接视为独立 GPU 显存。
+图：先区分分类内存曲线、托管堆快照与分配事件，再选择解释路径。 顶部分类的统计方式与 RSS/PSS 不同；Graphics 包括共享图形内存，理解为 CPU/GPU 共享内存更准确。
 
 ### 实时内存曲线
 
-一次跳升表示该时间段内进程持有的内存增加，下降常与 GC（Garbage Collection，垃圾回收）、对象释放或分配器行为有关。曲线持续抬高值得追，但形状本身定不了性：缓存扩容、延迟 GC、原生分配器保留空闲页、Bitmap 或图形缓冲区的生命周期，以及测试路径未回到同一状态，都可能产生相似曲线。
+我们先看曲线。一次跳升表示该时间段内进程持有的内存增加，下降常与 GC（Garbage Collection，垃圾回收）、对象释放或分配器行为有关。曲线持续抬高值得追，但形状本身定不了性：缓存扩容、延迟 GC、原生分配器保留空闲页、Bitmap 或图形缓冲区的生命周期，以及测试路径未回到同一状态，都可能产生相似曲线。
 
 排查时我们固定设备和构建，重复同一段用户路径，并在每轮回到等价界面状态，关注对象数、分类内存、GC 事件和多轮操作后的稳定区间。若 Java 对象数或某类实例在多轮 GC 后仍单调增长，再抓 heap dump 检查引用链。进程 RSS 没有立即下降时，先想想堆内的空闲空间：它可能被保留给后续分配，RSS 读数和 Java 对象的存活性是两回事。
 
 
-Java/Kotlin allocation 任务默认使用 Full，记录全部分配；也可以切换为 Sampled，按固定间隔抽样。Android 7.1 及以下最多保存最近 65,535 条分配记录；Android 8.0 及以上取消了这项上限——这是平台行为，LeakCanary 的专用任务属于 Android Studio 集成能力，两者是两回事。关于首发版本，当前 heap dump 指南写作 Panda，2026-07-16 的 Quail 2 发布说明则写作从 Quail 2 开始；两份官方资料表述有差异，本文不据此断定最早版本，使用时以所装 IDE 的任务列表为准。
+Java/Kotlin allocation 任务默认使用 Full，记录全部分配；也可以切换为 Sampled，按固定间隔抽样。Android 7.1 及以下最多保存最近 65,535 条分配记录；Android 8.0 及以上取消了这项上限，这是平台侧的行为。
+
+LeakCanary 的专用任务则是另一回事，它属于 Android Studio 的集成能力，和这项平台上限无关。这项集成最早出现在哪个 Android Studio 版本，两份官方资料表述有差异：当前 heap dump 指南写作 Panda，2026-07-16 的 Quail 2 发布说明则写作从 Quail 2 开始；本文不据此断定最早版本，使用时以所装 IDE 的任务列表为准。
 
 ### Heap Dump（堆快照）
 
-`Analyze Memory Usage (Heap Dump)` 会生成 heap dump，也就是抓取时刻 Java 托管堆的对象快照。类表中的 Shallow Size 是该类全部实例自身占用的 Java 内存总量，Retained Size 是该类实例所保留内存的聚合读数；实例面板中的 Shallow Size 才是单个对象自身的 Java 内存。Retained Size 来自 dominator tree（支配树）：如果其他对象必须经过某个实例才能从 GC Root 到达，这些对象就受该实例支配。两项数值都要结合具体实例和引用图解释；父子对象的 retained 集合可能重叠，把多行 Retained Size 相加当作堆总量，重叠部分会被算两遍。抓取发生在 App 进程内，会临时增加 Java 内存并扰动执行，性能时延的评价要避开抓取的同一时段。
+`Analyze Memory Usage (Heap Dump)` 会生成 heap dump，也就是抓取时刻 Java 托管堆的对象快照。拿到快照，我们先看类表：Shallow Size 是该类全部实例自身占用的 Java 内存总量，Retained Size 是该类实例所保留内存的聚合读数；切到实例面板，Shallow Size 才是单个对象自身的 Java 内存。Retained Size 来自 dominator tree（支配树）：如果其他对象必须经过某个实例才能从 GC Root 到达，这些对象就受该实例支配。两项数值都要结合具体实例和引用图解释；父子对象的 retained 集合可能重叠，把多行 Retained Size 相加当作堆总量，重叠部分会被算两遍。
+
+抓取发生在 App 进程内，会临时增加 Java 内存并扰动执行，性能时延的评价要避开抓取的同一时段。
 
 <!-- gracker-diagram: ch15-01-08-retained-dominance -->
 ![引用可达性与 Retained Size 的支配边界](../../assets/diagrams/ch15/ch15-01-08-retained-dominance.png)
 
-图：示例中 Activity 支配其独占子图，共享对象 R 还能沿独立 Cache 路径到达。 普通强引用示意，非实测堆图；Retained 不是所有可达对象之和，父子 retained 也不能重复相加。
+图：示例中 Activity 支配其独占子图，共享对象 R 还能沿独立 Cache 路径到达。 普通强引用示意，非实测堆图；Retained 只计受该实例支配的对象，父子 retained 集合可能重叠，多行相加会把重叠部分算两遍。
 
-检查顺序可从“本应结束生命周期的对象”开始，例如退出页面后仍保留的 Activity、Fragment、View 树、`CoroutineScope`（协程作用域）、监听器或大型业务对象。多个 Activity 实例也可能来自配置变化、返回栈或多窗口，数量多寡还要结合来源看。选中实例后沿 References 追到 GC Root——它是垃圾回收器直接认定为可达的起点，例如活动线程栈、静态字段或 JNI 全局引用；只要对象仍能从这些根到达，GC 就不会回收它。最后判断这条持有关系是否符合生命周期设计。
+检查时我们从“本应结束生命周期的对象”入手，例如退出页面后仍保留的 Activity、Fragment、View 树、`CoroutineScope`（协程作用域）、监听器或大型业务对象。多个 Activity 实例也可能来自配置变化、返回栈或多窗口，数量多寡还要结合来源看。选中实例后沿 References 追到 GC Root——它是垃圾回收器直接认定为可达的起点，例如活动线程栈、静态字段或 JNI 全局引用；只要对象仍能从这些根到达，GC 就不会回收它。最后判断这条持有关系是否符合生命周期设计。
 
 Profiler 的 `Show activity/fragment leaks` 过滤器会列出可疑实例，帮我们缩小候选集合，引用链和复现步骤仍要人工核对。支持 LeakCanary 集成的 Android Studio 版本会把检测结果带到 Profiler 专用任务中，项目要先按 LeakCanary 的接入要求运行检测。
 
@@ -195,7 +201,7 @@ Android Studio 中的 Heap Dump 和 Java/Kotlin allocation 任务要求 debuggab
 
 ### Allocation Tracking（分配追踪）
 
-分配追踪回答“哪些调用栈在创建对象”。锯齿状曲线和密集 GC 常提示短生命周期对象很多，但还要检查分配速率、对象类型和用户可见时延是否同窗出现。
+曲线呈锯齿状、GC 很密集，常提示短生命周期对象很多，这时要问的是：哪些调用栈在创建对象。分配追踪回答的正是这个问题；读数时还要检查分配速率、对象类型和用户可见时延是否同窗出现。
 
 `Track Memory Consumption (Java/Kotlin Allocations)` 可显示对象类型、分配大小、线程、调用栈和释放时间。Full 模式记录全部分配，分配密集时可能让 App 明显变慢；Sampled 按间隔收集，开销较低，结果是估计值。
 
@@ -206,7 +212,7 @@ Android Studio 中的 Heap Dump 和 Java/Kotlin allocation 任务要求 debuggab
 <!-- gracker-diagram: ch15-01-09-allocation-coverage -->
 ![全量分配记录与两种采样口径](../../assets/diagrams/ch15/ch15-01-09-allocation-coverage.png)
 
-图：Java/Kotlin 与 Native 任务的记录粒度不同，先核对采集模式再解释分配读数。 Native 默认采样阈值为累计分配 2,048 字节；选定窗口净变化与泄漏结论仍是两回事。
+图：Java/Kotlin 与 Native 任务的记录粒度不同，先核对采集模式再解释分配读数。 Native 默认采样阈值为累计分配 2,048 字节；选定窗口净变化与泄漏结论要分开下。
 
 ## 各 Profiler 模式的性能开销与适用场景
 
@@ -230,7 +236,7 @@ Native allocation 和 power rail 的可用性还受设备、系统及硬件数�
 
 ## Profiler 与 Perfetto 的互补关系
 
-Android Studio 的优势是任务入口、App 筛选、源码跳转和较低的操作成本；Perfetto UI 更适合系统范围浏览、Track（同类事件的时间轨）分组、自定义 SQL、Trace Processor 指标和跨数据源关联。Profiler 的 System Trace 同样能展示系统活动，两者的差异主要在展示范围和查询能力。
+同一份 system trace，Android Studio 和 Perfetto UI 各有分工。Android Studio 的优势是任务入口、App 筛选、源码跳转和较低的操作成本；Perfetto UI 更适合系统范围浏览、Track（同类事件的时间轨）分组、自定义 SQL、Trace Processor 指标和跨数据源关联。Profiler 的 System Trace 同样能展示系统活动，两者的差异主要在展示范围和查询能力。
 
 我们可以按问题逐步升级：
 
@@ -244,7 +250,7 @@ Android Studio 的优势是任务入口、App 筛选、源码跳转和较低的�
 
 ## Power Profiler（Android Studio Hedgehog+）
 
-Android Studio Hedgehog 开始提供 Power Profiler。System Trace 负责记录并显示功耗数据，Power Profiler 用于浏览 On-Device Power Rails Monitor（ODPM，设备端电源轨监控器）的结果。它和旧 Energy Profiler 的数据来源与含义不同：历史估算曲线和 power rail 测量值来自两套体系，对比时要分开解读。
+排查耗电异常、想知道功耗峰值落在哪条硬件供电轨上时，我们会用 Power Profiler 浏览 On-Device Power Rails Monitor（ODPM，设备端电源轨监控器）的结果。这个工具从 Android Studio Hedgehog 开始提供，记录和显示功耗数据的则是 System Trace。Power Profiler 和旧 Energy Profiler 的数据来源与含义不同：历史估算曲线和 power rail 测量值来自两套体系，对比时要分开解读。
 
 ODPM 把设备级功耗分成若干 rail，可能包括 CPU Big/Mid/Little、GPU、Display、Camera、Cellular、WLAN、GPS、UFS（闪存存储） 和 Memory，具体 rail 由设备实现决定。数据表示整个设备子系统的功耗，前台 App、后台进程、系统服务和硬件自身活动都可能贡献读数。
 
@@ -255,9 +261,9 @@ ODPM 把设备级功耗分成若干 rail，可能包括 CPU Big/Mid/Little、GPU
 
 ## 生产设备中的受限采集入口
 
-Android Studio Profiler 主要服务于连接设备上的交互式分析。若问题只在真实用户设备或接近发布的构建中出现，可考虑 `ProfilingManager`：Android 15（API 35）的 `requestProfiling()` 支持由 App 主动申请采集，Android 16（API 36）再加入系统事件触发器。请求会被限流，执行与否没有保证；结果类型和隐私处理要分别判断。例如，脱敏后的 system trace 保留申请进程的详细信息，其他进程的 CPU 活动则出现在 OtherProcesses 聚合轨道里，两类信息都在同一份文件中。结果回调、文件存储和隐私约束都独立于 IDE 任务。
+Android Studio Profiler 主要服务于连接设备上的交互式分析。若问题只在真实用户设备或接近发布的构建中出现，我们可以考虑 `ProfilingManager`：Android 15（API 35）的 `requestProfiling()` 支持由 App 主动申请采集，Android 16（API 36）再加入系统事件触发器。请求会被限流，执行与否没有保证；结果类型和隐私处理要分别判断。例如，脱敏后的 system trace 保留申请进程的详细信息，其他进程的 CPU 活动则出现在 OtherProcesses 聚合轨道里，两类信息都在同一份文件中。结果回调、文件存储和隐私约束都独立于 IDE 任务。
 
-完整的 API 35—37 演进、`requestProfiling()`、后台 system trace、触发器矩阵、结果文件管理，以及系统不支持或拒绝请求时的处理方式，统一见 [15.7 ProfilingManager](07-profiling-manager.md)。本节只保留工具选择层面的结论，避免两处维护同一套 API 细节。
+完整的 API 35—37 演进、`requestProfiling()`、后台 system trace、触发器矩阵、结果文件管理，以及系统不支持或拒绝请求时的处理方式，统一见 [15.7 ProfilingManager](07-profiling-manager.md)。
 
 ## 常见问题与误区
 
@@ -265,7 +271,7 @@ Android Studio Profiler 主要服务于连接设备上的交互式分析。若�
 
 **把样本百分比当成某次调用耗时。** Callstack Sample 结果描述选定窗口内的命中分布。一次短调用可能缺席，同一个方法的多次调用也已经聚合。
 
-**看到内存曲线上升就宣布泄漏。** 曲线只提供候选时段。泄漏结论要有可重复路径、明确的生命周期预期、GC 后对象存活和 GC Root 引用链。
+**看到内存曲线上升就宣布泄漏。** 曲线只提供候选时段。要下泄漏结论，我们得有可重复路径、明确的生命周期预期、GC 后对象存活和 GC Root 引用链。
 
 **把 power rail 峰值归到前台 App。** ODPM 是设备级测量。需要用对照实验和同窗 trace 逐步排除其他进程与硬件状态。
 
