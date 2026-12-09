@@ -149,11 +149,9 @@ last_body_apply_at: '2026-11-24T09:23:38+08:00'
 
 # Compose 性能、Compiler 与 Modifier.Node 诊断
 
-Compose 性能优化要回答两个问题：哪一段工作错过了本帧 deadline（必须完成提交的截止点），以及哪些状态（能被 Compose 观察的快照状态）或输入让这段工作反复发生。只统计重组次数，容易漏掉 Layout、Drawing、RenderThread（执行渲染命令的专用线程） 和显示系统；只看整帧耗时，又定位不到具体的 Composable。
+排查 Compose 性能问题时，我们要回答两个问题：哪一段工作错过了本帧 deadline（必须完成提交的截止点），以及哪些状态（能被 Compose 观察的快照状态）或输入让这段工作反复发生。只统计重组次数，容易漏掉 Layout、Drawing、RenderThread（执行渲染命令的专用线程） 和显示系统；只看整帧耗时，又定位不到具体的 Composable。Compose `1.13.0` 新增的能力在对应小节单列，其余示例和编译器报告沿用下面的固定复现版本。
 
-> 源码基线，复核于 2026-10-25：Android 17 / API 37 / `android-17.0.0_r1`，内核参考标签 `android17-6.18-2026-06_r6`（不代表所有设备的内核）；Compose BOM `2026.08.00`，POM 把 Runtime、Foundation、UI 约束到 `1.12.0`，另保留 BOM `2025.12.00` / Compose `1.10.0` 与 Foundation `1.10.6`，用于 Pausable Composition 的历史变化和复现实验；Compose Compiler 随 Kotlin `2.4.10` Gradle plugin 使用。
->
-> Compose `1.13.0` 的新增能力与迁移边界在对应小节单列，其余示例和编译器报告保留上述固定复现版本。Android 平台锚点仍为 `android-17.0.0_r1`。[来源: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release]
+> 源码基线，复核于 2026-10-25：Android 17 / API 37 / `android-17.0.0_r1`，内核参考标签 `android17-6.18-2026-06_r6`（各设备的内核可能不同）；Compose BOM `2026.08.00`，POM 把 Runtime、Foundation、UI 约束到 `1.12.0`；Pausable Composition 的历史变化和复现实验另保留 BOM `2025.12.00` / Compose `1.10.0` 与 Foundation `1.10.6`；Compose Compiler 随 Kotlin `2.4.10` Gradle plugin 使用。[来源: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release]
 
 普通 `ComposeView` 不会单独创建 Surface，内容仍由当前应用窗口的 HWUI（Android 硬件加速 UI 渲染器）路径输出。我们顺着这条路径走一遍：UI 线程完成 Composition（根据状态生成或更新 UI 树）、Layout（测量与摆放）和 Drawing（记录绘制命令），经 `HardwareRenderer.syncAndDrawFrame()` 交给 RenderThread；随后图形缓冲区经 BLAST BufferQueue 提交、SurfaceFlinger 合成，再交给 HWC（Hardware Composer，硬件合成器）上屏。页面嵌入 `SurfaceView`、`TextureView`、WebView 或视频组件后，还要跟踪这些组件自己的图像生产者（producer）和 Surface layer（合成图层）。完整管线可结合 [Compose 渲染管线架构](../../part2-performance/ch13-rendering-pipelines/08-compose-rendering-pipeline.md) 阅读。
 
@@ -162,7 +160,7 @@ Compose 性能优化要回答两个问题：哪一段工作错过了本帧 deadl
 
 图：普通 ComposeView 共用宿主窗口 HWUI；视频等独立生产者还需追踪自身 layer。
 
-这条窗口链路和 Compose Runtime 的内部结构是两层概念。`SlotTable` 保存组合的 group、key、`remember` 值和调用结构，承载 Compose 测量、摆放与绘制节点的则是 `LayoutNode`。重组只重新执行失效的重启作用域，整页并不会重建；大多数普通 `LayoutNode` 的绘制通常记录到最近的图层边界，并不会各自创建一个 Android `RenderNode`。另外，Strong Skipping（强跳过模式）属于编译器行为，Lazy 预取属于 Foundation 行为，两者都由应用依赖决定，平台源码标签里查不到——这也是基线行把依赖版本一并列出的原因。
+这条窗口链路和 Compose Runtime 的内部结构是两回事。`SlotTable` 保存组合的 group、key、`remember` 值和调用结构，承载 Compose 测量、摆放与绘制节点的则是 `LayoutNode`。重组只重新执行失效的重启作用域，整页并不会重建；大多数普通 `LayoutNode` 的绘制通常记录到最近的图层边界，并不会各自创建一个 Android `RenderNode`。另外，Strong Skipping（强跳过模式）属于编译器行为，Lazy 预取属于 Foundation 行为，两者都由应用依赖决定，平台源码标签里查不到——这也是基线行把依赖版本一并列出的原因。
 
 我们的排查顺序也是这样：先从状态读取、重组范围、测量和绘制判断责任阶段，再用 Compiler 报告和 Runtime Tracing 解释可跳过性与实际重组；Modifier.Node 则改变修饰符节点的生命周期和更新成本。
 
@@ -170,7 +168,7 @@ Compose 性能优化要回答两个问题：哪一段工作错过了本帧 deadl
 
 ### 从状态读取阶段控制工作范围
 
-Compose 把 UI 更新分成 Composition、Layout 和 Drawing 三个阶段。状态在哪个阶段被读取，运行时就在哪里记录依赖；状态变化后，工作从对应的重启作用域（restart scope，可被单独标记失效并重新执行的范围）开始。
+排查一次 Compose 更新时，我们先把它放回发生的阶段。Compose 把 UI 更新分成 Composition、Layout 和 Drawing 三个阶段；状态在哪个阶段被读取，运行时就在哪里记录依赖，状态变化后，工作从对应的重启作用域（restart scope，可被单独标记失效并重新执行的范围）开始。
 
 | 读取位置 | 状态变化后的起点 | 适合的变化 |
 | --- | --- | --- |
@@ -206,26 +204,26 @@ fun ParallaxHeader(
 }
 ```
 
-`offset { ... }` 的状态读取发生在 placement 阶段，`graphicsLayer { ... }` 的读取用于更新图层属性。若位置变化会改变兄弟节点的测量约束，仍应使用能表达该约束关系的布局——视觉平移替代不了布局位置。
+回到示例：`offset { ... }` 的状态读取发生在 placement 阶段，`graphicsLayer { ... }` 的读取用于更新图层属性。若位置变化会改变兄弟节点的测量约束，仍应使用能表达该约束关系的布局——视觉平移替代不了布局位置。
 
 状态影响节点数量、文本或语义属性时，Composition 省不掉。这时优化的方向是缩小读取范围：把状态读取封装进 lambda、移到更靠近使用位置的 Composable，或把过大的重组作用域拆成输入清晰的子函数。
 
 ### Strong Skipping 与 Stability
 
-#### 跳过条件要分函数和参数
+#### 函数与参数的跳过条件
 
-Kotlin 2.0.20 起默认启用 Strong Skipping，本文基线 Kotlin `2.4.10` 已经不用再设置旧选项 `enableStrongSkippingMode`。它改变两项编译结果：
+Kotlin 2.0.20 起默认启用 Strong Skipping，本文基线 Kotlin `2.4.10` 已经不用再设置旧选项 `enableStrongSkippingMode`。它改变两项编译结果，我们分开看：
 
 - 所有 restartable（可单独重新执行）的 Composable 默认也可标记为 skippable（参数满足条件时可跳过）；non-restartable（没有独立重启组）函数仍不可跳过，`@NonSkippableComposable` 可以显式禁止跳过。
 - Composable 内部创建的 lambda 会自动 memoize。捕获值用作缓存 key：stable 捕获值按 `equals()` 比较，unstable 捕获值按 `===` 比较。`@DontMemoize` 可以让某个 lambda 退出自动缓存。
 
 Stability（稳定性）是编译器对“参数能否可靠比较、属性变化能否被观察”的判定。进入重组时，skippable 函数还要比较本次与上次的参数：`stable` 参数使用 `equals()`，`unstable` 参数使用实例相等 `===`。参数相等拦住的只是父级重组向下传播；函数内部读取的 Snapshot 状态或动态 `CompositionLocal`（沿 Composition 树向下提供的值） 发生变化时，对应重组作用域仍会失效。
 
-Strong Skipping 之后，Stability 依然在起作用：它决定参数采用哪种比较方式，也约束可变对象如何通知 Compose。
+Strong Skipping 之后，Stability 依然在起作用：它决定参数采用哪种比较方式，也约束可变对象如何通知 Compose。落到集合上，我们要留意几点：
 
-
-- 普通 `List`、`Set`、`Map` 接口并不能保证底层不可变。本文 2.3.20 样例被判为已知 unstable，而 2.4.10 新产物中的集合与 `Snack` 出现 runtime / `Uncertain` 分类；应区分已知不稳定与运行时不确定，不能把旧报告标签直接套到当前编译器。同一个可变集合实例原地修改时，实例比较可能让调用被跳过，集合本身也不会发送 Snapshot 通知。稳定类型的 `equals()` 也有成本：为大集合加包装或稳定注解后，结构相等比较可能逐项扫描，未必比实例比较或局部重组便宜，仍须以目标热点测量。
-- `SnapshotStateList`、`SnapshotStateMap` 能通知运行时；不可变 UI 数据模型配合新集合实例，则能提供边界清晰的新旧快照。
+- 普通 `List`、`Set`、`Map` 接口保证不了底层不可变。本文 2.3.20 样例被判为已知 unstable，2.4.10 新产物中的集合与 `Snack` 则出现 runtime / `Uncertain` 分类；我们要把已知不稳定和运行时不确定分开看，旧报告标签别直接套到当前编译器上。
+- 同一个可变集合实例原地修改时，实例比较可能让调用被跳过，集合本身也不会发送 Snapshot 通知。稳定类型的 `equals()` 也有成本：为大集合加包装或稳定注解后，结构相等比较可能逐项扫描，未必比实例比较或局部重组便宜，仍须以目标热点测量。
+- `SnapshotStateList`、`SnapshotStateMap` 能通知运行时；不可变 UI 数据模型配合新集合实例，则能提供一份清晰的新旧快照。
 - `@Stable` 与 `@Immutable` 是开发者向编译器作出的契约。对象含有不可观察的可变字段时，就要避开这两个注解；错误契约可能让 UI 漏掉更新。
 - 手写 `remember` lambda 可能包含特定 key 或生命周期语义，升级 Kotlin 后也应对照编译器生成规则和调用方需求逐处确认，再决定去留。
 
@@ -240,13 +238,13 @@ composeCompiler {
 }
 ```
 
-应在 release variant（发布构建变体） 上生成报告。`reportsDestination` 输出 `*-classes.txt`、`*-composables.txt` 和 `*-composables.csv`；`metricsDestination` 另行输出模块统计。Strong Skipping 开启后，`restartable` 函数通常也会显示 `skippable`，所以还要检查参数比较、状态读取位置和现场重组次数；追求“全模块全部 skippable”只会增加错误标注和维护成本。
+报告应在 release variant（发布构建变体） 上生成。`reportsDestination` 输出 `*-classes.txt`、`*-composables.txt` 和 `*-composables.csv`；`metricsDestination` 另行输出模块统计。Strong Skipping 开启后，`restartable` 函数通常也会显示 `skippable`，所以我们还要检查参数比较、状态读取位置和现场重组次数；追求“全模块全部 skippable”只会增加错误标注和维护成本。
 
 ### `remember`、`derivedStateOf` 与副作用
 
 #### `remember` 的缓存职责
 
-`remember(keys...)` 在 key 相等时复用缓存值，key 变化时丢弃旧值并重新计算。key 表达的是缓存身份，别从业务列表里随手挑字段；输入要能表达一份稳定快照。它适合缓存排序结果、状态容器和创建成本较高的对象。
+`remember(keys...)` 在 key 相等时复用缓存值，key 变化时丢弃旧值并重新计算。key 表达的是缓存身份，要从能表达一份稳定快照的输入里选，业务列表里的字段也按这个标准挑。它适合缓存排序结果、状态容器和创建成本较高的对象。
 
 下面的写法假定 `items` 是不可变列表，数据更新时会提交新实例。
 
@@ -269,7 +267,7 @@ fun SortedFeed(items: List<FeedItem>) {
 }
 ```
 
-如果调用方原地修改同一个普通列表，`remember(items)` 不会重新排序，Lazy 列表也拿不到可靠的新旧输入。修复点在数据所有权和可观察性，叠加更多 `remember` 解决不了。
+如果调用方原地修改同一个普通列表，`remember(items)` 不会重新排序，Lazy 列表也拿不到可靠的新旧输入。这时要修的是数据所有权和可观察性，叠加更多 `remember` 帮不上忙。
 
 #### `derivedStateOf` 的适用频率场景
 
@@ -314,13 +312,13 @@ val showScrollToTop by remember(listState) {
 }
 ```
 
-计算函数必须只读且没有副作用。`1.13.0` 的实现通过只读 Snapshot 执行计算，在其中写 State 会抛出 `IllegalStateException`；有效性检查也可能额外调用计算函数。因此，计算次数不能充当重组次数。自定义 `policy` 时也要保留结果等价的判断；源码明确把 `neverEqualPolicy()` 列为错误用法，因为相等的计算结果也会被判为不等。排序、过滤等昂贵计算若需要反复读取同一结果，仍应保留 `derivedStateOf` 的缓存。[已验证: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.13.0/runtime-1.13.0-sources.jar，`ComputedState.kt`、`DerivedState.kt`]
+计算函数必须只读且没有副作用。`1.13.0` 的实现通过只读 Snapshot 执行计算，在其中写 State 会抛出 `IllegalStateException`；有效性检查也可能额外调用计算函数。所以计算次数和重组次数要分开记。自定义 `policy` 时也要保留结果等价的判断；源码明确把 `neverEqualPolicy()` 列为错误用法，因为相等的计算结果也会被判为不等。排序、过滤等昂贵计算若需要反复读取同一结果，仍应保留 `derivedStateOf` 的缓存。[已验证: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.13.0/runtime-1.13.0-sources.jar，`ComputedState.kt`、`DerivedState.kt`]
 
-验证这个条件时，先确认解析后的 Runtime 版本，再在阈值两侧及同侧分别滚动，用 Layout Inspector 观察按钮所在作用域的重组计数。把其他输入保持不变，才能区分条件结果变化与其他状态导致的重组；帧耗时仍按后文的 Macrobenchmark 流程另测。[来源: https://juejin.cn/post/7709778061000441910；来源: https://developer.android.com/develop/ui/compose/performance/stability/diagnose]
+验证这个条件时，我们先确认解析后的 Runtime 版本，再在阈值两侧及同侧分别滚动，用 Layout Inspector 观察按钮所在作用域的重组计数。把其他输入保持不变，才能区分条件结果变化与其他状态导致的重组；帧耗时仍按后文的 Macrobenchmark 流程另测。[来源: https://juejin.cn/post/7709778061000441910；来源: https://developer.android.com/develop/ui/compose/performance/stability/diagnose]
 
 #### `rememberCoroutineScope` 面向事件，`produceState` 面向外部数据
 
-`rememberCoroutineScope()` 返回与调用点 Composition 生命周期绑定的 `CoroutineScope`；调用点离开 Composition 后，其中的协程会收到取消信号。它适合点击、拖动结束、Snackbar 等事件回调。不要在 Composable 函数体中直接 `launch`；每次函数执行都可能启动新任务。
+`rememberCoroutineScope()` 返回与调用点 Composition 生命周期绑定的 `CoroutineScope`；调用点离开 Composition 后，其中的协程会收到取消信号。它适合点击、拖动结束、Snackbar 等事件回调。直接在 Composable 函数体里 `launch` 则要避开：每次函数执行都可能启动新任务。
 
 `produceState` 用协程把外部数据转成 Compose `State`，其中 producer（产出状态值的协程代码块）负责持续产出。Compose Runtime `1.12.0` 的带 key 重载使用 `remember { mutableStateOf(initialValue) }` 保存结果，并用 `LaunchedEffect(key)` 运行 producer：key 变化会取消旧 producer 并启动新 producer，离开 Composition 也会取消。返回的 `State` 会合并相等值；连续快速写入时，观察者也可能跳过中间值，只读到较新的结果。
 
@@ -355,7 +353,7 @@ Strong Skipping 不管理 producer 协程。跳过规则作用于 Composable 调
 
 #### `key` 保持列表项身份，`contentType` 约束复用兼容性
 
-Lazy 列表未提供业务 key 时按位置维护身份；显式使用 index 基本等同于位置身份。列表头部插入或中间删除后，位置身份本身仍可能保留，但同一位置对应了另一业务实体，`remember` / `rememberSaveable` 状态可能跟错数据；不能推导成所有后续组合都销毁。
+Lazy 列表未提供业务 key 时按位置维护身份；显式使用 index 基本等同于位置身份。列表头部插入或中间删除后，位置身份本身仍可能保留，但同一位置对应了另一业务实体，`remember` / `rememberSaveable` 状态可能跟错数据；由此推出“所有后续组合都销毁”就过头了。
 
 业务 key 应稳定且唯一。列表项使用 `rememberSaveable` 时，key 还要满足 Android `Bundle` 可保存类型的要求。`contentType` 用于告诉 Lazy 布局哪些列表项的组合结构可以复用；广告、标题、普通卡片结构不同，就应使用不同类型。
 
@@ -370,12 +368,12 @@ Lazy 列表未提供业务 key 时按位置维护身份；显式使用 index 基
 3. 开关启用时，预组合调用 `PausedComposition.resume(shouldPause)`。暂停请求只在运行时提供的可暂停点生效：回调返回 `true` 后，代码会走到下一个可暂停点再停。
 4. 组合完成后单独 `apply()`，把结果提交到 Composition，再按约束执行 premeasure。Pausable Composition 切分的只有 precompose；apply、measure 和已进入可见窗口的同步工作，仍按原有路径一次做完。
 
-这个默认值经历过反复：Foundation `1.10.0` 默认开启，`1.10.6` 因稳定性问题改为默认关闭，`1.12.0` 源码又恢复为默认开启。所以现场行为取决于 Foundation 的精确版本和该版本中的开关值，看“Compose 1.x”这样的大版本号是不够的。`ComposeFoundationFlags` 的源码注释还提醒：调试环境应尽早设置开关，发布环境若要改写默认值需配合 R8；因此本文只用它界定版本默认行为，不把它当作稳定的应用配置 API。本文保留 BOM `2025.12.00` / Foundation `1.10.0` 作为历史复现点。
+这个默认值经历过反复：Foundation `1.10.0` 默认开启，`1.10.6` 因稳定性问题改为默认关闭，`1.12.0` 源码又恢复为默认开启。所以现场行为取决于 Foundation 的精确版本和该版本中的开关值，只看“Compose 1.x”这样的大版本号定位不到它。`ComposeFoundationFlags` 的源码注释还提醒：调试环境应尽早设置开关，发布环境若要改写默认值需配合 R8；因此本文只用它界定版本默认行为，不把它当作稳定的应用配置 API。本文保留 BOM `2025.12.00` / Foundation `1.10.0` 作为历史复现点。
 
 
-Foundation `1.13.0` 已移除这个临时开关，Lazy 预取源码直接使用可暂停组合路径。前面的开关取值只适用于 `1.12.0` 及对应历史版本；升级代码时应删除对该字段的读写，不能继续用它切换预取实现。[来源: https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0-alpha03；已验证: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.13.0/foundation-1.13.0-sources.jar，`ComposeFoundationFlags.kt`、`LazyLayoutPrefetchState.kt`]
+Foundation `1.13.0` 已移除这个临时开关，Lazy 预取源码直接使用可暂停组合路径。前面的开关取值只适用于 `1.12.0` 及对应历史版本；升级代码时应删除对该字段的读写，`1.13.0` 的预取实现不再由它切换。[来源: https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0-alpha03；已验证: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.13.0/foundation-1.13.0-sources.jar，`ComposeFoundationFlags.kt`、`LazyLayoutPrefetchState.kt`]
 
-这项能力的覆盖面要限定到本文讨论的 Foundation 默认 Lazy 预取路径：它不会自动把普通首帧 Composition、常规重组或非 Lazy 子树切分。Runtime 的公开可暂停子组合 API 可被其他调度器使用，不能据此说该 API 只能用于 Lazy。拆分重组作用域、降低列表项的组合成本、提供稳定 key 和控制状态读取范围，这些手段仍然有效。
+这项能力在本文里只覆盖 Foundation 默认的 Lazy 预取路径：普通首帧 Composition、常规重组和非 Lazy 子树都不在它的自动切分范围内。Runtime 的公开可暂停子组合 API 也开放给其他调度器，Lazy 只是本文讨论的使用者。拆分重组作用域、降低列表项的组合成本、提供稳定 key 和控制状态读取范围，这些手段仍然有效。
 
 #### `LazyLayoutCacheWindow` 同时控制 ahead 与 behind
 
@@ -408,13 +406,15 @@ fun TunedFeed(items: List<FeedItem>) {
 
 调参时我们同时观察 `compose:lazy:prefetch:compose`、`compose:lazy:prefetch:apply`、`compose:lazy:prefetch:measure` 这些 trace slice（时间轴上的工作片段）、目标列表项首次可见帧的成本和内存峰值。窗口设置有没有收益，要看预取工作是否前移、后续关键帧是否变轻；预取片段增加、关键帧不变或内存明显上升时，多半是窗口过大、命中不准，或列表项的工作仍留在可见帧里。
 
-升级到 Foundation `1.13.0` 时，缓存窗口的配置入口有变化：`LazyLayoutCacheWindow` 已稳定，应把窗口传给 `LazyColumn(cacheWindow = ...)` 或 `LazyRow(cacheWindow = ...)`；上面的 `rememberLazyListState(cacheWindow = ...)` 是 `1.12.0` 的写法。`1.13.0` 仍保留旧 State 重载，但已标记 `@Deprecated`，不能把配置入口迁移写成旧 API 已删除。[来源: https://juejin.cn/post/7709778061000441910；已验证: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.13.0/foundation-1.13.0-sources.jar，`LazyDsl.kt`、`LazyListState.kt`、`LazyLayoutCacheWindow.kt`]
+升级到 Foundation `1.13.0` 时，缓存窗口的配置入口有变化：`LazyLayoutCacheWindow` 已稳定，应把窗口传给 `LazyColumn(cacheWindow = ...)` 或 `LazyRow(cacheWindow = ...)`；上面的 `rememberLazyListState(cacheWindow = ...)` 是 `1.12.0` 的写法。`1.13.0` 仍保留旧 State 重载，但已标记 `@Deprecated`；迁移说明里写“旧 API 已删除”就与事实不符。[来源: https://juejin.cn/post/7709778061000441910；已验证: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.13.0/foundation-1.13.0-sources.jar，`LazyDsl.kt`、`LazyListState.kt`、`LazyLayoutCacheWindow.kt`]
 
-还要核对缓存何时填充：`1.13.0` 显式构造的窗口默认 `isNonScrollCachingEnabled = true`，布局的默认窗口则为 `false`。只抄 ahead / behind 比例会漏掉这个差异；迁移后应按前述方法重测预取工作、首次可见帧和内存，不能假定旧配置与新默认策略等价。[已验证: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.13.0/foundation-1.13.0-sources.jar，`LazyLayoutCacheWindow.kt`]
+还要核对缓存何时填充：`1.13.0` 显式构造的窗口默认 `isNonScrollCachingEnabled = true`，布局的默认窗口则为 `false`。只抄 ahead / behind 比例会漏掉这个差异；迁移后应按前述方法重测预取工作、首次可见帧和内存，旧配置与新默认策略是否等价，以重测结果为准。[已验证: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.13.0/foundation-1.13.0-sources.jar，`LazyLayoutCacheWindow.kt`]
 
 ### 工具：从重组证据走到实际显示
 
 #### Layout Inspector、Composition Tracing 与 Macrobenchmark 分工
+
+定位到可疑的 Composable 之后，我们要靠几样工具分工配合：
 
 - Layout Inspector 的重组与跳过计数适合确认失效范围。Debug 构建和 Inspector 本身会改变耗时，它的时间数据只用于定位范围；发布版本的帧耗时基线，交给列表末尾的 Macrobenchmark。
 - Compose compiler report 适合核对 restartable、skippable 和 Stability 推断；运行时哪一帧发生了什么，要看下一项的 Composition Tracing。
@@ -438,11 +438,11 @@ implementation("androidx.compose.runtime:runtime-tracing")
 3. **HWUI 与 buffer 提交**：UI 线程按时完成后，检查 `syncAndDrawFrame()`、RenderThread `DrawFrame`、`dequeueBuffer`（申请可写缓冲区）、GPU 工作和 `queueBuffer()`（提交完成的缓冲区）。
 4. **显示出口**：用目标应用窗口的 FrameTimeline（把应用帧与实际显示结果关联起来的时间线）、`BufferTX - <layerName>` 图层事务片段、latch（SurfaceFlinger 选中并接收该缓冲区）、HWC composition 与 actual present（真正上屏的时间）判断应用提交之后的延迟。
 
-刷新率决定单帧预算，`16.67 ms` 或任意一条固定毫秒线都套不到所有设备上。Compose 工作片段变短也说明不了屏幕更早显示；比较要追到同一帧的 actual present。
+刷新率决定单帧预算，`16.67 ms` 或任意一条固定毫秒线都套不到所有设备上。Compose 工作片段变短，屏幕也未必更早显示；比较要追到同一帧的 actual present。
 
 ### Compose 与 View 互操作
 
-这里只保留互操作对重组和诊断边界的影响；容器所有权、生命周期、状态与复用协议见 [22.6 Compose / View 互操作](06-compose-view-interop.md)。
+这里只保留互操作对重组和诊断的影响；容器所有权、生命周期、状态与复用协议见 [22.6 Compose / View 互操作](06-compose-view-interop.md)。
 
 #### RecyclerView 中的 `ComposeView`
 
@@ -477,11 +477,11 @@ class ComposeItemHolder(
 }
 ```
 
-`onViewRecycled()` 里可以清空业务数据和外部资源，`disposeComposition()` 别无条件调用——默认策略保留池内 Composition 正是为了复用。Fragment XML 中的一对一 `ComposeView` 更适合 `DisposeOnViewTreeLifecycleDestroyed`，它会跟随下一次 attach 所在 View tree 的 `LifecycleOwner`（提供生命周期的所有者） 销毁。
+`onViewRecycled()` 里可以清空业务数据和外部资源；`disposeComposition()` 的调用要看策略——默认策略保留池内 Composition 正是为了复用。Fragment XML 中的一对一 `ComposeView` 更适合 `DisposeOnViewTreeLifecycleDestroyed`，它会跟随下一次 attach 所在 View tree 的 `LifecycleOwner`（提供生命周期的所有者） 销毁。
 
 #### Lazy 列表中的 `AndroidView`
 
-`AndroidView.factory` 在 UI 线程创建 View，并且对当前实例只调用一次；`update` 会在 factory 后调用，后续还会随其中读取的 `State` 变化而运行。重操作别塞进 `update`，View 属性修改仍应留在 UI 线程。
+`AndroidView.factory` 在 UI 线程创建 View，并且对当前实例只调用一次；`update` 会在 factory 后调用，后续还会随其中读取的 `State` 变化而运行。重操作要留在 `update` 之外，View 属性修改仍应留在 UI 线程。
 
 Lazy 列表中要使用带非空 `onReset` 的重载，才能让兼容的 View 实例参与复用。下面的例子在旧数据解绑、新数据绑定之前清理瞬时状态，并在永久离开 Composition 时释放资源。
 
@@ -515,7 +515,7 @@ LazyColumn {
 
 `produceState` 由 `remember` 保留的 `MutableState` 和带 key 的 `LaunchedEffect` 组成，这套实现与 key 语义前面已经交代；它的生命周期还留有两个盲区。长期 Flow 依靠 `collect` 自身的取消与 `finally` 结束，无限收集不会自然返回，把 `awaitDispose` 写在它后面就永远执行不到；需要在切换用户或请求时立即显示“加载中”，producer 必须显式赋值，key 变化本身不会把 `State` 重置成 `initialValue`。
 
-`State` 的 conflation（合并更新） 只会过滤相等结果，或让观察者跳过来不及读取的中间值；上游的网络请求、解析和每次赋值一点都不会少。高频源要在数据层按语义选择 `sample`（按周期取样）、`conflate`（消费跟不上时保留较新值）、`distinctUntilChanged`（过滤连续相等值），或做领域聚合。这些操作只影响其下游；若要少做昂贵解析或转换，要把合适的节流放在重工作之前。多个数据源必须共同满足一条业务约束时，应先在 ViewModel 产出一份不可变 `UiState`，别指望两个独立 producer 恰好在同一帧完成。
+`State` 的 conflation（合并更新） 只会过滤相等结果，或让观察者跳过来不及读取的中间值；上游的网络请求、解析和每次赋值一点都不会少。高频源要在数据层按语义选择 `sample`（按周期取样）、`conflate`（消费跟不上时保留较新值）、`distinctUntilChanged`（过滤连续相等值），或做领域聚合。这些操作只影响其下游；若要少做昂贵解析或转换，要把合适的节流放在重工作之前。多个数据源必须共同满足一条业务约束时，应先在 ViewModel 产出一份不可变 `UiState`，两个独立 producer 恰好在同一帧完成是靠不住的。
 
 Strong Skipping 只改变可组合调用和 lambda 的跳过机会；作用域中的 Job、Effect key、状态变更策略（State mutation policy，判断新旧值是否等价）和 producer 取消语义都不受它影响。Pausable Composition 也只切分尚未 apply 的 Composition，已经启动的网络请求、Flow 收集协程和回调不会随它自动暂停。
 
@@ -539,15 +539,15 @@ Strong Skipping 只改变可组合调用和 lambda 的跳过机会；作用域�
 
 BOM 只约束它声明的 Compose artifacts（依赖模块），不会自动添加依赖，也管不到 Kotlin plugin。版本确认后再做同机对比，避免把 Kotlin 编译器、Foundation 预取、Baseline Profile 或业务代码的变化混成一个结果。
 
-#### Kotlin 升级时把 classpath 故障与 Compose 诊断分开
+#### Kotlin 升级时的 classpath 故障
 
 Kotlin/Compose 升级验收还应记录第三方 AAR/JAR 的 POM 与 class 签名：`firebase-auth:24.2.0` 的 Google Maven POM 未声明 `org.checkerframework` / `checker-qual`，但其 `classes.jar` 中至少 `FirebaseAuth$IdTokenListener.class`、`FirebaseAuth.class`、`zzbm.class`、`zzca.class` 和 `zzcj.class` 的签名字符串包含 `org/checkerframework/checker/initialization/qual/UnknownInitialization`。[已验证: https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-auth/24.2.0/firebase-auth-24.2.0.pom；已验证: https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-auth/24.2.0/firebase-auth-24.2.0.aar；来源: https://juejin.cn/post/7678586341090803748]
 
-以下 FlutterFire 故障经过来自二手案例记录，本文没有复现其完整构建矩阵，不能据此泛化所有 Kotlin 2.4 项目。在 FlutterFire `firebase_auth 6.6.0` 的 Kotlin 重写中，`FirebaseAuth.IdTokenListener { auth -> ... }` 这类 Java SAM lambda 让 `auth` 参数由 Kotlin 推断；材料记录 Kotlin 2.4 会把缺失注解类导致的 “inferred type is inaccessible” 路径表现为编译错误，而 Kotlin 2.3 主要表现为警告。[来源: https://juejin.cn/post/7678586341090803748]
+以下 FlutterFire 故障经过来自二手案例记录，本文没有复现其完整构建矩阵，所以它只是这一个案例的记录，其他 Kotlin 2.4 项目要以各自的构建结果为准。在 FlutterFire `firebase_auth 6.6.0` 的 Kotlin 重写中，`FirebaseAuth.IdTokenListener { auth -> ... }` 这类 Java SAM lambda 让 `auth` 参数由 Kotlin 推断；材料记录 Kotlin 2.4 会把缺失注解类导致的 “inferred type is inaccessible” 路径表现为编译错误，而 Kotlin 2.3 主要表现为警告。[来源: https://juejin.cn/post/7678586341090803748]
 
 把这个故障算到 Compose Runtime、Stability 或 `Modifier.Node` 头上是误诊：它是 Kotlin 前端读取依赖 class 元数据时暴露出的 classpath / 发布元数据问题，排查顺序是先锁定 Kotlin、AGP、Firebase 与 FlutterFire 版本，再看报错中的 annotation class、来源 artifact 和 POM 依赖。[来源: https://juejin.cn/post/7678586341090803748；已验证: https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-auth/24.2.0/firebase-auth-24.2.0.pom]
 
-处置时别把 `skippable`、重组次数或 FrameTimeline 当主证据。对这个案例，材料记录的 FlutterFire 侧修复是把 `FirebaseAuth.IdTokenListener` / `AuthStateListener` 的 lambda 参数写成显式 `FirebaseAuth` 类型，并在测试工程覆盖 Kotlin `2.4.10`、AGP `8.11.1`、Gradle `8.14`。[来源: https://juejin.cn/post/7678586341090803748]
+处置这个案例时，`skippable`、重组次数和 FrameTimeline 都不是该看的主线。对这个案例，材料记录的 FlutterFire 侧修复是把 `FirebaseAuth.IdTokenListener` / `AuthStateListener` 的 lambda 参数写成显式 `FirebaseAuth` 类型，并在测试工程覆盖 Kotlin `2.4.10`、AGP `8.11.1`、Gradle `8.14`。[来源: https://juejin.cn/post/7678586341090803748]
 
 
 验收可以按下面的顺序执行：
@@ -567,7 +567,7 @@ Kotlin/Compose 升级验收还应记录第三方 AAR/JAR 的 POM 与 class 签�
 | `ComposeView` 列表反复创建 | `setContent()` 次数、`ViewCompositionStrategy`、列表项身份 | 每次回收都调用 `disposeComposition()` |
 | UI 线程正常仍有卡顿（jank） | RenderThread、缓冲区、SurfaceFlinger、HWC、actual present | 把所有慢帧归到重组 |
 
-这五类现象都要先定位工作发生在哪个阶段，再决定改状态读取、列表身份、预取参数还是显示链；单看重组次数或某一个开关，完成不了验收。
+这五类现象都要先定位工作发生在哪个阶段，再决定改状态读取、列表身份、预取参数还是显示链；重组次数或某一个开关单独拿出来，撑不起一次验收。
 
 ### 源码与文档
 
@@ -588,7 +588,7 @@ Kotlin/Compose 升级验收还应记录第三方 AAR/JAR 的 POM 与 class 签�
 
 Compiler 报告说明静态稳定性，Runtime Tracing 说明实际执行次数和时间。Compose 性能排查常把三类材料混在一起：编译器生成了什么代码、运行时执行了哪些组合函数、用户看到的帧是否按时显示。这三条线索各答各的问题，谁也顶替不了谁，我们按这个拆法往下展开。
 
-可复现的诊断链路如下：
+我们要走的诊断链路是这样的：
 
 1. 用 Compose 编译器报告检查稳定性推断、重启组和可跳过性。
 2. 用 Layout Inspector 观察目标交互期间的重组与跳过计数。
@@ -597,7 +597,7 @@ Compiler 报告说明静态稳定性，Runtime Tracing 说明实际执行次数�
 
 ### 版本基线与核查范围
 
-配置、输出格式和运行时行为按以下版本核查：
+这一节的配置、输出格式和运行时行为，都按下面的版本核查：
 
 | 层级 | 固定锚点 | 使用范围 |
 | --- | --- | --- |
@@ -607,11 +607,11 @@ Compiler 报告说明静态稳定性，Runtime Tracing 说明实际执行次数�
 | Compose Runtime / UI / Runtime Tracing | 1.12.0 稳定版 | 重组、运行时跟踪与 UI 执行行为 |
 | 报告样本 | Kotlin 2.3.20 | 固定的最小源码、报告文本与 CI 解析器输入 |
 
-Compose 编译器从 Kotlin 2.0 起随 Kotlin 一同发布，`org.jetbrains.kotlin.plugin.compose` 的版本必须与 Kotlin 插件一致。Compose 库独立于 Android 平台发布；API 37 不会自动决定项目使用哪个 Compose 版本。当前 BOM `2026.08.00` 将 `runtime-tracing` 与 Runtime 约束为 1.12.0。
+Compose 编译器从 Kotlin 2.0 起随 Kotlin 一同发布，`org.jetbrains.kotlin.plugin.compose` 的版本必须与 Kotlin 插件一致。Compose 库独立于 Android 平台发布；项目用哪个 Compose 版本由自己的依赖声明决定，API 37 只是平台版本。当前 BOM `2026.08.00` 将 `runtime-tracing` 与 Runtime 约束为 1.12.0。
 
 文中的 2.3.20 代码块和报告输出是一组固定实验样本，保留它们才能逐字复现 CSV、JSON 和标签解释；复现本文工具链基线时，应把 Kotlin 与 Compose 插件同时设为 2.4.10。[Kotlin 发布记录](https://kotlinlang.org/docs/releases.html)已列出 2026-10-08 发布的 2.4.21，该版本不在本文的报告与源码核查范围内。2.3.20 与 2.4.10 的 `BuildMetrics.kt` 使用相同的 CSV 表头和模块 JSON 键，但 CI 仍要记录编译器版本与 `featureFlags`，因为字段相同，代码生成行为仍可能有差别。
 
-### 一、先分清四层证据
+### 一、四层材料各答什么问题
 
 | 证据 | 能回答的问题 | 不能据此断言的结论 |
 | --- | --- | --- |
@@ -620,7 +620,7 @@ Compose 编译器从 Kotlin 2.0 起随 Kotlin 一同发布，`org.jetbrains.kotl
 | Layout Inspector | 连接期间，界面节点观察到的重组与跳过计数 | 发布构建的精确耗时；线上用户的慢帧比例 |
 | Composition Tracing、FrameTimeline | 组合函数何时执行、执行多久；帧是否错过截止时间 | 类型为什么被判为 `unstable`；改动后代码生成是否发生变化 |
 
-我们把三个层次分开看：“`unstable` 数量下降”属于静态证据，“重组次数下降”属于运行时证据，“慢帧下降”才对应用户结果。优化结论至少应包含一项静态证据和一项运行时证据。
+我们把三个层次分开看：“`unstable` 数量下降”是静态层面的变化，“重组次数下降”是运行时观察到的变化，“慢帧下降”才对应用户看到的结果。下优化结论时，至少要同时拿出一条静态记录和一条运行时记录。
 
 
 ### 二、按 Kotlin 2.3.20 生成编译器报告
@@ -655,7 +655,7 @@ composeCompiler {
 }
 ```
 
-`reportsDestination` 生成函数和类型级报告，`metricsDestination` 生成模块级 JSON。旧文章中常见的自定义 `-P composeCompilerReportsDestination=...`，只有在项目脚本主动读取该属性时才有效；Compose 插件没有提供这个通用 Gradle 参数。
+两个目录各管一类产物：`reportsDestination` 生成函数和类型级报告，`metricsDestination` 生成模块级 JSON。旧文章里常见的自定义 `-P composeCompilerReportsDestination=...`，只有项目脚本主动读取该属性时才有效，Compose 插件本身并没有提供这个通用 Gradle 参数。
 
 #### 2. 固定构建变体和编译输入
 
@@ -669,13 +669,13 @@ composeCompiler {
 
 `clean` 可避免把旧编译任务留下的报告误当成本次结果。大型工程可以清理目标模块的输出目录并执行对应编译任务，无须每次清空全仓库缓存。
 
-下面的命令用于确认实际生成的文件，别靠假定固定的变体子目录。
+下面的命令用来确认实际生成的文件，变体子目录以它的输出为准。
 
 ```bash
 find app/build/compose_compiler -type f -print | sort
 ```
 
-Kotlin Gradle 插件会按编译目标（target）和编译单元（compilation）组织部分指标目录，多模块工程也会产生不同文件前缀。CI 应从构建产物中发现文件，再按模块和变体归档。
+之所以要这样找，是因为 Kotlin Gradle 插件会按编译目标（target）和编译单元（compilation）组织部分指标目录，多模块工程还会产生不同文件前缀。CI 应从构建产物中发现文件，再按模块和变体归档。
 
 
 #### 3. Kotlin 2.3.20 样本的输出文件
@@ -767,7 +767,7 @@ fun lab.NonUnitResult(
 ): Int
 ```
 
-各标签应逐项解读：
+这些标签我们逐项解读：
 
 - `restartable`：编译器为该函数建立可独立重新执行的组合组；组是 Compose 记录调用身份和状态读取的运行时单元。
 - `skippable`：父级重组调用到这里时，运行时允许在参数满足比较规则后跳过函数体。
@@ -804,7 +804,7 @@ runtime class lab.Snack {
 }
 ```
 
-函数报告中的 `snacks` 行变成 `snacks: List<Snack>`，没有静态 `stable` / `unstable` 前缀；`UnstableList` 这个示例函数名不代表当前推断结果。模块的 `inferredUnstableClasses` 从 1 变为 0，`inferredUncertainClasses` 从 0 变为 1。CSV 表头、模块字段和四项默认 `featureFlags` 保持一致，四个函数的 restartable / skippable 标签也保持不变。生成字节码对该参数包含按稳定性位选择 `changed()` 或 `changedInstance()` 的分支，因此不应对所有 2.4.10 集合统一声称“必定引用比较”。分类变了也不代表普通可变集合突然具有 Snapshot 通知能力。
+函数报告中的 `snacks` 行变成 `snacks: List<Snack>`，没有静态 `stable` / `unstable` 前缀；`UnstableList` 这个示例函数名只是样例取的名字，当前推断结果以报告行为准。模块的 `inferredUnstableClasses` 从 1 变为 0，`inferredUncertainClasses` 从 0 变为 1。CSV 表头、模块字段和四项默认 `featureFlags` 保持一致，四个函数的 restartable / skippable 标签也保持不变。生成字节码对该参数包含按稳定性位选择 `changed()` 或 `changedInstance()` 的分支，所以对 2.4.10 的集合参数，比较分支要按生成代码逐个确认，“必定引用比较”这种统一说法站不住。分类变了，也不说明普通可变集合就具有了 Snapshot 通知能力。
 
 <!-- gracker-diagram: a234-35-report-version-diff -->
 ![同一源码在两个编译器中的稳定性报告不同](../../assets/diagrams/ch22/a234-35-report-version-diff.png)
@@ -844,11 +844,11 @@ package,name,composable,skippable,restartable,readonly,inline,isLambda,hasDefaul
 
 - 稳定参数使用对象相等，即 `equals()`。
 - 不稳定参数使用引用相等，即 `===`。
-- 父级调用传播到未被自身状态失效的可跳过作用域时，各参数还须满足各自的“未变化”条件；内部读取的 Snapshot 状态已经使该组失效时，不能只凭参数相等跳过。
+- 父级调用传播到未被自身状态失效的可跳过作用域时，各参数还须满足各自的“未变化”条件；内部读取的 Snapshot 状态已经使该组失效时，参数相等也拦不住这次重组。
 
-这组规则带出两个容易漏掉的边界。
+这组规则带出两个容易漏掉的点。
 
-在 2.3.20 这个已知不稳定参数样例中，传入内容相同但新创建的 `List`，引用不同，`UnstableList` 仍会重组。2.4.10 的运行时不确定参数还需结合稳定性位与生成代码判断，不能只由集合接口名推断比较分支。每次在调用点执行 `items.map { ... }` 或 `items.toList()`，都可能制造新容器。
+在 2.3.20 这个已知不稳定参数样例中，传入内容相同但新创建的 `List`，引用不同，`UnstableList` 仍会重组。2.4.10 的运行时不确定参数要结合稳定性位与生成代码判断，集合接口名本身推不出比较分支。每次在调用点执行 `items.map { ... }` 或 `items.toList()`，都可能制造新容器。
 
 把普通 `MutableList` 原地修改后继续传入同一引用，引用比较可能允许跳过；普通集合的修改又不会通知 Snapshot 系统，界面可能保留旧内容。解决方向是不可变 UI 模型、可观察的 Snapshot 状态或明确的新值流转；用虚假的稳定性注解盖住可变对象，只是把问题藏起来。
 
@@ -886,7 +886,7 @@ Lambda 是可以作为值传递的函数表达式；它引用外部变量时，�
 
 #### 2. 集合与跨模块模型
 
-标准库的 `List`、`Set`、`Map` 都是接口，不能证明底层不可变；精确报告可能是已知不稳定，也可能像本篇 2.4.10 样例一样标为运行时不确定，具体按该编译器的产物核对。我们常用的处理方式包括：
+标准库的 `List`、`Set`、`Map` 都是接口，底层是否不可变要另找依据；精确报告可能是已知不稳定，也可能像本篇 2.4.10 样例一样标为运行时不确定，具体按该编译器的产物核对。我们常用的处理方式包括：
 
 - 在 UI 边界转换为持久不可变集合；
 - 用满足不可变契约的包装类型承载集合；
@@ -913,11 +913,11 @@ com.example.model.ImmutableFromAnotherModule
 
 优先列出精确类型。大范围通配符会把后续新增类型一并视为稳定，代码评审很难发现契约已经失效。
 
-#### 3. 不要追求“全部可跳过”
+#### 3. 可跳过性的适用范围
 
 非 `Unit` 返回值、显式 `@NonSkippableComposable`、不可重启函数和部分内联结构本来就不该生成相同的跳过代码。可跳过性还会增加少量代码体积。
 
-静态检查应关注“与基线相比为什么变化”，避免把“所有组合函数必须 `skippable`”设成门禁。修复优先级由运行时热点、调用频率、参数分配和帧结果共同决定。
+静态检查应关注“与基线相比为什么变化”，门禁里不设“所有组合函数必须 `skippable`”这条。修复优先级由运行时热点、调用频率、参数分配和帧结果共同决定。
 
 ### 六、Layout Inspector 观察次数
 
@@ -960,7 +960,7 @@ Kotlin 2.4.10 的 Compose 插件仍默认注入组合跟踪标记和源码信息
 </application>
 ```
 
-`non-debuggable` 保留发布构建的优化与运行方式，`profileable` 则允许 shell 和受信任工具在不打开调试器的情况下采集性能数据。Debug 构建的额外检查、调试器和编译差异都会改变耗时，发布性能结论别建立在它上面。
+`non-debuggable` 保留发布构建的优化与运行方式，`profileable` 则允许 shell 和受信任工具在不打开调试器的情况下采集性能数据。Debug 构建的额外检查、调试器和编译差异都会改变耗时，发布性能结论要以发布配置构建的数据为准。
 
 #### 3. 正确阅读系统跟踪
 
@@ -975,7 +975,7 @@ Kotlin 2.4.10 的 Compose 插件仍默认注入组合跟踪标记和源码信息
 <!-- gracker-diagram: a234-16-trace-install -->
 ![逐函数切片需要标记、运行时与采集会话](../../assets/diagrams/ch22/a234-16-trace-install.png)
 
-图：API 30+ 按受支持采集方式启用；安装跟踪器只提供写入能力，不代表已录制。
+图：API 30+ 按受支持采集方式启用；安装跟踪器只提供写入能力，是否已录制要看采集会话。
 
 #### 4. 控制采集成本
 
@@ -1000,7 +1000,7 @@ vsync-app
 
 这条路径用来分清各环节的责任。Compose 的组合优化主要减少应用主线程生成 UI 更新的工作；RenderThread、GPU、SurfaceFlinger 和显示硬件有没有按时完成，要回到各自环节核对。
 
-诊断时可以按以下证据相互核对：
+诊断时我们按下面四条线索相互核对：
 
 1. FrameTimeline 标出目标交互中的慢帧，并区分 App 与 SurfaceFlinger 侧截止时间。
 2. 主线程轨道检查 `Choreographer#doFrame`、`Recomposer:recompose` 和目标组合函数切片。
@@ -1030,7 +1030,7 @@ vsync-app
 <!-- gracker-diagram: a234-18-snapshot-invalidation -->
 ![从状态写入到必要更新的因果链](../../assets/diagrams/ch22/a234-18-snapshot-invalidation.png)
 
-图：父级参数传播还会比较与跳过；已经由自身状态失效的作用域不能只凭参数相等跳过。
+图：父级参数传播还会比较与跳过；已经由自身状态失效的作用域，参数相等也拦不住它重组。
 
 我们回到调用点，重点检查：
 
@@ -1041,7 +1041,7 @@ vsync-app
 - `derivedStateOf` 是否只在“输入变化频率高于派生结果变化频率”时使用；
 - 普通可变对象是否绕过 Snapshot 通知。
 
-报告指出参数类型，Layout Inspector 指出作用域，系统跟踪指出耗时。三类证据摆到一起再改代码，比看到 `unstable` 就添加注解更容易找到实际原因。
+报告指出参数类型，Layout Inspector 指出作用域，系统跟踪指出耗时。三类材料摆到一起再改代码，比看到 `unstable` 就添加注解更容易找到实际原因。
 
 ### 十、CI 中保存可解释的语义快照
 
@@ -1210,7 +1210,7 @@ if __name__ == "__main__":
     main()
 ```
 
-脚本在表头、行列数、布尔编码或计数类型不符时直接失败，避免 Kotlin 升级或产物损坏后继续生成错误统计。CSV 的函数全名仍不能独自区分所有重载，因此此脚本保留行计数，不能把函数名集合当作完整签名索引。它列出“可重启但不可跳过”的函数供评审，不把这类函数自动判为失败。
+脚本在表头、行列数、布尔编码或计数类型不符时直接失败，避免 Kotlin 升级或产物损坏后继续生成错误统计。CSV 的函数全名独自区分不了所有重载，所以脚本保留行计数，函数名集合也就当不了完整的签名索引。它列出“可重启但不可跳过”的函数供评审，这类函数不会被自动判为失败。
 
 
 下面的命令用于从应用构建目录生成快照。
@@ -1242,34 +1242,34 @@ python3 tools/compose_metrics_snapshot.py \
 
 帧预算受刷新率、设备性能、热状态和同一帧其他工作影响。项目应围绕关键用户旅程（Critical User Journey，CUJ）——冷启动、打开会话和滚动列表——在受控实验中建立各自阈值；适用于所有设备的统一常数并不存在。
 
-### 十一、K2 / Compose Compiler 迁移：先固定构建语义
+### 十一、K2 / Compose Compiler 迁移：构建语义与运行时表现
 
-Kotlin 2.0 起，Compose 编译器随 Kotlin 一同发布，项目应应用与 Kotlin 完全同版本的 `org.jetbrains.kotlin.plugin.compose`。K2 负责 Kotlin 源码的前端解析和语义分析；Compose 编译器插件仍负责改写 `@Composable` 参数、生成组合组、生成记录参数变化的掩码（change mask）、记住 Lambda，并注入跟踪标记。K2 本身不承诺自动改善 Compose UI 的运行时性能。
+先把两边的分工说清楚。Kotlin 2.0 起，Compose 编译器随 Kotlin 一同发布，项目要用与 Kotlin 完全同版本的 `org.jetbrains.kotlin.plugin.compose`。K2 负责 Kotlin 源码的前端解析和语义分析；Compose 编译器插件仍负责改写 `@Composable` 参数、生成组合组、生成记录参数变化的掩码（change mask）、记住 Lambda，并注入跟踪标记。所以 K2 本身不承诺自动改善 Compose UI 的运行时性能。
 
 迁移时应删除旧 `androidx.compose.compiler:compiler` 依赖、`kotlinCompilerExtensionVersion` 和重复的 `freeCompilerArgs` 插件参数，再在 Compose DSL 中配置报告目录、指标目录和稳定性配置文件。Android 17 / targetSdk 37 不决定 Kotlin 或 Compose 编译器版本；AGP 内置 Kotlin 支持、kapt/KSP 注解处理和 Compose Multiplatform 也要分别核对兼容性表。
 
 增量编译性能可用 Gradle Profiler 或可重复脚本分别测量全量构建、无改动构建、单个 Kotlin 文件变更、公共模型变更和资源变更。实验要固定 Gradle、AGP、Kotlin、JDK、守护进程与 JVM 参数、配置缓存、远程缓存和机器负载，并保存构建扫描或任务失效原因。IDE 构建面板里的一次主观感受，证明不了 K2 或 Compose 插件改善了构建速度。
 
-编译成功离运行时性能改善还有一步。迁移前后应使用同一业务代码、Release/R8 设置、Baseline Profile、设备与用户旅程，比较启动时间和帧耗时分位数。编译器报告只能解释代码生成属性，推导不出重组次数或帧截止时间。值类（value class）、Kotlin 元数据、R8、Live Edit 与 kapt 故障属于构建兼容问题，应单独记录，别混入 Compose 帧归因。
+编译成功离运行时性能改善还有一步。迁移前后应使用同一业务代码、Release/R8 设置、Baseline Profile、设备与用户旅程，比较启动时间和帧耗时分位数。编译器报告只能解释代码生成属性，推导不出重组次数或帧截止时间。值类（value class）、Kotlin 元数据、R8、Live Edit 与 kapt 故障属于构建兼容问题，应单独记录，和 Compose 帧归因分开。
 
 
-### 十二、Runtime Tracing 的采集与解释边界
+### 十二、Runtime Tracing 的采集与解读
 
 本文 `runtime-tracing:1.12.0` 的安装路径通过 AndroidX Startup 设置全局跟踪器，把编译器注入的可组合函数标记送到 Perfetto SDK。激活跟踪器只是让进程具备写入能力，何时收集数据由录制会话（session）决定。该版本从终端采集时，目标进程要成功加载匹配的 `tracing-perfetto` 二进制库，跟踪配置还要订阅用于记录应用事件的 `track_event` 数据源；完整渲染调查还需要 FrameTimeline、内核调度事件（ftrace/sched）、图形与 View 事件、RenderThread 和 SurfaceFlinger 数据源。[已验证: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-tracing/1.12.0/runtime-tracing-1.12.0-sources.jar；来源: https://developer.android.com/develop/ui/compose/tooling/tracing]
 
 用于诊断的构建应可被性能工具分析，且不可调试。`tracing-perfetto-binary` 会明显增加体积，只应放进基准测试或诊断变体；通过 adb 广播激活 `TracingReceiver` 需要 `android.permission.DUMP`，普通线上应用拿它当远程开关是行不通的。API 35 及以上的 `ProfilingManager` 可以请求经过隐私删减的系统跟踪，但请求受限流且不保证获准。能否看到逐个可组合函数，仍取决于目标构建是否保留标记、运行时跟踪是否激活——Runtime Tracing 那套配置要求还是要自己满足。
 
-一条可组合函数切片表示同一线程上的同步区间。`dur` 是切片从开始到结束的墙钟时间，既包含线程正在运行（Running）的时间，也包含已经就绪但等待 CPU（Runnable）和阻塞的时间。父切片包含子切片，把所有包含耗时（`inclusive duration`）直接相加会重复计数；分析时按名称、线程和时间筛选候选，再统计出现次数，分别计算包含耗时与扣除直接子切片后的自耗时（`self time`）。仅有这类区间切片时，可以确认函数在该时间窗执行过，无法从切片本身确定哪个 State 导致失效；它也不覆盖布局、绘制、RenderThread 或 GPU 工作。[来源: https://developer.android.com/develop/ui/compose/tooling/tracing]
+一条可组合函数切片表示同一线程上的同步区间。`dur` 是切片从开始到结束的墙钟时间，既包含线程正在运行（Running）的时间，也包含已经就绪但等待 CPU（Runnable）和阻塞的时间。父切片包含子切片，把所有包含耗时（`inclusive duration`）直接相加会重复计数；分析时按名称、线程和时间筛选候选，再统计出现次数，分别计算包含耗时与扣除直接子切片后的自耗时（`self time`）。仅有这类区间切片时，我们可以确认函数在该时间窗执行过；哪个 State 导致了失效，切片本身给不出答案；它也不覆盖布局、绘制、RenderThread 或 GPU 工作。[来源: https://developer.android.com/develop/ui/compose/tooling/tracing]
 
 #### Compose 1.13：从 State 写入追到重组
 
-Runtime Tracing `1.13.0` 的 Recomposition tracing 在函数区间之外，增加影响 Composition 的 State 读写记录。它记录状态的字符串表示与调用栈，并用 flow 箭头关联写入和相关重组。官方将这套重组因果采集的设备门槛列为 API 29；前面函数区间型 Composition Tracing 的既有采集方式仍按其文档要求使用 API 30 或更高，不能把两个门槛混为一谈。[来源: https://juejin.cn/post/7709778061000441910；来源: https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing；来源: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release]
+Runtime Tracing `1.13.0` 的 Recomposition tracing 在函数区间之外，增加影响 Composition 的 State 读写记录。它记录状态的字符串表示与调用栈，并用 flow 箭头关联写入和相关重组。官方将这套重组因果采集的设备门槛列为 API 29；前面函数区间型 Composition Tracing 的既有采集方式仍按其文档要求使用 API 30 或更高；两个门槛各管各的采集方式。[来源: https://juejin.cn/post/7709778061000441910；来源: https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing；来源: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release]
 
 排查时，先把应用模块的 `runtime-tracing` 解析到 `1.13.0`，启动应用并停在目标交互前，再在配好 adb 和 Python 3.10+ 的主机上使用[官方示例中的 `record_recomposition_trace.py`](https://github.com/android/performance-samples/tree/main/RecompositionTracing)。参数模板为 `record_recomposition_trace.py -p <应用包名> -t 10`，其中 `-t` 的单位是秒；也可以不传时长，复现后按 Control+C 停止。脚本负责启用两类跟踪、录制、停用并输出 ZIP；在 Perfetto 中选中 State 写入，查看修改调用栈，再沿箭头找对应重组。[来源: https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing；已验证: https://raw.githubusercontent.com/android/performance-samples/main/RecompositionTracing/record_recomposition_trace.py，脚本说明与 `--help`]
 
-State 字符串和调用栈的额外记录开销较高。这份跟踪用于回答“谁改了状态、引发了哪些重组”；测真实帧耗时前应停用 Recomposition tracing，再按相同操作另采 Macrobenchmark 或系统跟踪，不能把带因果记录的耗时直接当作发布性能。[来源: https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing；已验证: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-tracing/1.13.0/runtime-tracing-1.13.0-sources.jar，`RecompositionTracingReceiver.kt`]
+State 字符串和调用栈的额外记录开销较高。这份跟踪用于回答“谁改了状态、引发了哪些重组”；测真实帧耗时前应停用 Recomposition tracing，再按相同操作另采 Macrobenchmark 或系统跟踪，带因果记录的耗时也就当不了发布性能数据。[来源: https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing；已验证: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-tracing/1.13.0/runtime-tracing-1.13.0-sources.jar，`RecompositionTracingReceiver.kt`]
 
-停用还需要确认成功。`1.13.0` 把重组跟踪的启用状态保存在组件的 enabled setting 中，应用重启后，初始化器会按这个标志重新安装状态观察器；杀进程或重启应用都不能代替停用。官方脚本收尾时会发送重组跟踪和进程内跟踪的 STOP 广播，但停用失败后仍可能继续保存 ZIP，文件生成不证明清理成功。[已验证: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-tracing/1.13.0/runtime-tracing-1.13.0-sources.jar，`RecompositionTracingEnabledReceiver.kt`、`ComposeTracingInitializer.kt`、`RecompositionTracerState.kt`；已验证: https://raw.githubusercontent.com/android/performance-samples/main/RecompositionTracing/record_recomposition_trace.py，`stop_in_process_tracing()`]
+停用还需要确认成功。`1.13.0` 把重组跟踪的启用状态保存在组件的 enabled setting 中，应用重启后，初始化器会按这个标志重新安装状态观察器；杀进程或重启应用都代替不了停用。官方脚本收尾时会发送重组跟踪和进程内跟踪的 STOP 广播，但停用失败后仍可能继续保存 ZIP，文件生成了，清理是否成功仍要另外确认。[已验证: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-tracing/1.13.0/runtime-tracing-1.13.0-sources.jar，`RecompositionTracingEnabledReceiver.kt`、`ComposeTracingInitializer.kt`、`RecompositionTracerState.kt`；已验证: https://raw.githubusercontent.com/android/performance-samples/main/RecompositionTracing/record_recomposition_trace.py，`stop_in_process_tracing()`]
 
 若 adb 中断或脚本报告停用失败，恢复连接并启动目标应用后，可以补发下面两条清理命令。把 `com.example.app` 换成实际应用包名，并确认两条广播都返回 `result=1`，再开始性能测量；第一条取消重组观察并清除持久启用标志，第二条停止该脚本使用的进程内跟踪。
 
@@ -1372,7 +1372,7 @@ adb shell am broadcast \
 | 重组计数下降就证明帧性能改善 | 仍需 FrameTimeline 或 Macrobenchmark 验证用户结果 |
 | 内核调度记录能解释稳定性 | 内核只提供线程运行、唤醒和同步证据，不包含 Compose 类型语义 |
 
-这些误判的共同点是把手头的证据用到了它回答不了的问题上：静态报告代替不了运行时计数，组合切片代替不了整帧结果，内核调度也解释不了类型稳定性。
+这些误判的共同点是把手头的材料用到了它回答不了的问题上：静态报告代替不了运行时计数，组合切片代替不了整帧结果，内核调度也解释不了类型稳定性。
 
 ## Modifier.Node 生命周期与迁移成本
 
@@ -1492,7 +1492,7 @@ fun Modifier.circle(color: Color): Modifier =
 
 1. Element 的 `equals()` 与 `hashCode()` 必须覆盖所有会改变 Node 行为的输入。
 2. `update()` 必须把这些输入同步到现有 Node。
-3. 不要把会频繁变化的运行状态放进 Element；它应留在 Node，或由节点观察外部状态。
+3. 频繁变化的运行状态留在 Node 里，或由节点观察外部状态，Element 只放配置。
 
 参数型 Element 使用 `data class` 通常最安全。无参数 Element 可以使用单例，并提供稳定的相等与散列语义。错误的 `equals()` 会让运行时错误地跳过 `update()`；遗漏字段则可能让界面保留旧配置。
 
@@ -1619,7 +1619,7 @@ private class SelectableNode : Modifier.Node() {
 `EntranceOverlayNode` 每次附着都在新作用域中重置并启动动画；解除附着后，作用域由 Node 自动取消。`Animatable.value` 在绘制阶段读取，快照变化会使绘制阶段重新执行。`SelectableNode` 则在进入复用流程时清除与旧数据项绑定的选择状态。
 
 
-### 6. Modifier.composed 与 @Composable 工厂的准确边界
+### 6. Modifier.composed 与 @Composable 工厂
 
 `Modifier.composed {}` 可以保存实例专属状态。块中的 `remember` 在组合槽位保持不变时会复用；组合槽位是 Compose 在内部用来标识一次 `@Composable` 调用位置及其状态的记录。`composed` 的成本主要来自这些方面：
 
@@ -1628,11 +1628,11 @@ private class SelectableNode : Modifier.Node() {
 - 状态和副作用依赖组合槽位生命周期，而非 Node 的附着与复用生命周期；
 - 相比 Node，会增加组合工作和中间对象。
 
-官方文档目前把 `composed {}` 标为“不再推荐”，但重载仍在公开 API 里。维护旧代码时按热点数据安排迁移就好，别把“不推荐”放大成“运行即错误”。
+官方文档目前把 `composed {}` 标为“不再推荐”，但重载仍在公开 API 里。维护旧代码时按热点数据安排迁移就好，“不推荐”和“运行即错误”之间还隔着一层。
 
 `@Composable` Modifier 工厂也有相似限制。返回值不是 `Unit` 的 Composable 函数没有跳过资格，这种工厂即使输入稳定，也会在调用者重组时执行。它读取的 `CompositionLocal` 值来自工厂调用位置，而普通 Node 工厂可在使用位置读取附着环境。
 
-下面这段代码只用于说明调用位置语义，别当推荐模板抄。
+下面这段代码只用于说明调用位置语义，不作为推荐模板。
 
 ```kotlin
 @Composable
@@ -1668,7 +1668,7 @@ private class LocalBackgroundNode :
 }
 ```
 
-`currentValueOf()` 本身不会像 `CompositionLocal.current` 那样让调用处参与重组。在 `measure()`、`draw()` 等受快照观察的阶段内调用时，Compose 会记录读取依赖；对应 `CompositionLocal` 改变后，该阶段会失效。若同时存在组合读取者、静态 Local 的 Provider 更新或结构变化，仍可能发生组合等其他工作，不能据此保证整棵子树只绘制而不重组。
+`currentValueOf()` 本身不会像 `CompositionLocal.current` 那样让调用处参与重组。在 `measure()`、`draw()` 等受快照观察的阶段内调用时，Compose 会记录读取依赖；对应 `CompositionLocal` 改变后，该阶段会失效。若同时存在组合读取者、静态 Local 的 Provider 更新或结构变化，仍可能发生组合等其他工作，整棵子树是否只绘制而不重组，要看这些条件。
 
 如果读取发生在这些阶段之外，需要同时实现 `ObserverModifierNode`，并在每次通知后重新进入 `observeReads`。
 
@@ -1753,7 +1753,7 @@ fun Modifier.horizontalInset(inset: Dp): Modifier {
 }
 ```
 
-默认自动失效会在 `inset` 更新后安排重新测量。示例只接受有限非负 Dp，并用精确整数运算拒绝像素乘加溢出；生产实现还应按产品允许尺寸限制范围，避免无法表示或不合理的测量结果。
+默认自动失效会在 `inset` 更新后安排重新测量。示例只接受有限非负 Dp，并用精确整数运算拒绝像素乘加溢出；生产实现还应按产品允许尺寸限制范围，避免出现超出可表示范围或不合理的测量结果。
 
 这段代码用于解释测量协议。业务仅需水平内边距时，应直接使用 `Modifier.padding(horizontal = inset)`；只有内置 Modifier 表达不了这种布局语义时，才值得保留自定义节点。
 
@@ -1869,20 +1869,20 @@ Node 本身拦不住父 Composable 重组。性能收益来自把状态读取放
 | 与复用数据项绑定的临时状态 | Node，并在 `onReset()` 清理 |
 | 应用位置的 CompositionLocal | `CompositionLocalConsumerModifierNode` |
 
-Element 应保持轻量与不可变。Node 中不要保存 Activity、View 或长生命周期对象，除非拥有明确的释放规则。
+Element 应保持轻量与不可变。Node 中保存 Activity、View 或长生命周期对象的前提，是有明确的释放规则。
 
 
 #### 11.3 保持 Element 类型稳定
 
-同一链位置在两个不同 Element 子类之间切换会导致 Node 替换。可选行为如果能够由同一个 Element 的参数表达，通常更利于复用；但不要为此制造包含大量互斥字段的通用 Node。类型设计仍应以职责清晰为前提。
+同一链位置在两个不同 Element 子类之间切换会导致 Node 替换。可选行为如果能够由同一个 Element 的参数表达，通常更利于复用；为此塞进大量互斥字段的通用 Node 则是另一个极端。类型设计仍应以职责清晰为前提。
 
 #### 11.4 选择失效策略
 
-先使用默认自动失效，确认功能和阶段行为正确。若节点实现多个接口且更新非常频繁，再通过跟踪记录观察是否存在多余测量或绘制。只有证据充分时才关闭自动失效，并为每个输入写出对应的 `invalidateDraw()`、`invalidateMeasurement()`、`invalidatePlacement()` 或语义失效调用。
+先使用默认自动失效，确认功能和阶段行为正确。若节点实现多个接口且更新非常频繁，再通过跟踪记录观察是否存在多余测量或绘制。只有跟踪记录能说明问题时才关闭自动失效，并为每个输入写出对应的 `invalidateDraw()`、`invalidateMeasurement()`、`invalidatePlacement()` 或语义失效调用。
 
 ### 12. 性能验证：测什么，怎样解释
 
-迁移前后要使用同一构建类型、设备状态、操作脚本和样本窗口，至少观察以下四类证据：
+迁移前后要使用同一构建类型、设备状态、操作脚本和样本窗口，至少观察以下四类材料：
 
 | 证据 | 工具 | 可回答的问题 |
 | --- | --- | --- |
@@ -1912,15 +1912,15 @@ same runtime type, not equals -> reuse node and update
 different runtime type -> replace node
 ```
 
-这段规则适合帮助解释 `create()` 与 `update()` 的调用次数。它属于 Compose UI 内部实现，升级 Compose 后仍应回到目标版本源码复核，别把它当成跨所有未来版本不变的二进制契约。
+这段规则适合帮助解释 `create()` 与 `update()` 的调用次数。它属于 Compose UI 内部实现，升级 Compose 后仍应回到目标版本源码复核，它不是跨所有未来版本不变的二进制契约。
 
-### 13. Android 17 与多平台边界
+### 13. 平台版本与多平台
 
 Android 17 不改变 `ModifierNodeElement` 的复用协议。它可能通过平台输入、窗口、渲染、无障碍或硬件加速行为影响具体组件，但这些影响要在对应 Android API 章节单独验证。
 
 `Modifier.Node` 与主要节点接口位于 Compose UI 的 `commonMain` 源码，因此 Compose Multiplatform 也共享这套抽象。但各平台的渲染后端、输入接入和窗口系统不同，Android 的 HardwareRenderer 行为推不出 iOS、Desktop 或 Web 的帧表现。跨平台项目应在各目标平台分别测量。
 
-Linux 内核锚点 `android17-6.18-2026-06_r6` 不参与 Node 链差分。只有分析调度、频率、GPU 驱动或输入延迟的系统跟踪时，内核版本才进入证据范围。
+Linux 内核参考标签 `android17-6.18-2026-06_r6` 不参与 Node 链差分。只有分析调度、频率、GPU 驱动或输入延迟的系统跟踪时，内核版本才进入核查范围。
 
 ### 14. 源码导航与核查清单
 
@@ -1957,6 +1957,6 @@ Linux 内核锚点 `android17-6.18-2026-06_r6` 不参与 Node 链差分。只有
 
 ## 全文小结
 
-全篇的线索到这里可以收拢：Compose 性能诊断的起点是状态在组合、布局还是绘制阶段被读取，其次才轮得到“全部可跳过”这类指标。Compiler 报告解释稳定性、重启组和跳过条件，Layout Inspector 与 Runtime Tracing 说明实际执行范围，FrameTimeline 和 Macrobenchmark 才证明用户可见的帧结果。
+全篇的线索到这里可以收拢。回顾一下我们的排查顺序：Compose 性能诊断的起点是状态在组合、布局还是绘制阶段被读取，其次才轮得到“全部可跳过”这类指标。Compiler 报告解释稳定性、重启组和跳过条件，Layout Inspector 与 Runtime Tracing 说明实际执行范围，FrameTimeline 和 Macrobenchmark 才证明用户可见的帧结果。
 
 `Modifier.Node` 是这条链上的运行时扩展点：Element 表达配置，Node 保留运行状态并参与具体阶段。迁移只有在节点复用、失效范围和热路径分配都得到同条件数据支持时才算完成；若 UI 线程已按时提交，还要继续追到 RenderThread、缓冲区、SurfaceFlinger 和 actual present。
