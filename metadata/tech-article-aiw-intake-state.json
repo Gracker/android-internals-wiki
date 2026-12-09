@@ -9345,6 +9345,30 @@
       "status": "appended",
       "title": "记账 App 我装了删、删了装，最后自己写了一个：本地语音识别 + R8 踩坑复盘记账 App 我装了删、删了装，最后自"
     },
+    "source/juejin-android/2026-12-10-77097780-Jetpack Compose 1.13.md": {
+      "chapter": "待分类",
+      "entry_id": "7ce372c4b9c8f2a5",
+      "last_appended": "2026-12-10T05:25:19.080471+08:00",
+      "last_seen": "2026-12-10T05:25:19.080471+08:00",
+      "mtime": 1796847521.1607194,
+      "score": 18,
+      "sha256": "b14321a5ac77a5fe444b6be79790f71516d9415e69b2dc62f9b9b43deea69036",
+      "size": 12036,
+      "status": "appended",
+      "title": "Jetpack Compose 1.13 发布，憋了这么久终有交代了Jetpack Compose 1.13 终于来了，"
+    },
+    "source/juejin-android/2026-12-10-77113053-Android Keep Rules 解.md": {
+      "chapter": "待分类",
+      "entry_id": "706e5d9abc95240c",
+      "last_appended": "2026-12-10T05:25:19.080471+08:00",
+      "last_seen": "2026-12-10T05:25:19.080471+08:00",
+      "mtime": 1796847521.156157,
+      "score": 8,
+      "sha256": "a1704f93269068f9ca12df041af0c58fcfb3f015767262cda9103fb478a3be8f",
+      "size": 4976,
+      "status": "appended",
+      "title": "Android Keep Rules 解读，直接影响 Google Play 上架和曝光Google 最近发的 《Shi"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13234,24 +13258,24 @@
     }
   },
   "last_report": {
-    "appended": 3,
-    "considered": 3,
-    "cutoff": "2026-12-08T05:20:19.172298+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-09.md",
+    "appended": 2,
+    "considered": 2,
+    "cutoff": "2026-12-09T05:20:19.018539+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-10.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2722,
+    "scanned": 2724,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1244
+      "unchanged": 1247
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-09T05:25:19.018539+08:00",
+  "last_run_at": "2026-12-10T05:25:19.080471+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
