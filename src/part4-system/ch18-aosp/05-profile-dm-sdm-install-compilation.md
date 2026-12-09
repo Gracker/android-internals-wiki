@@ -81,13 +81,13 @@ consolidated_from:
 
 # Profile、DM 与 Secure Dex Metadata 安装编译
 
-Profile、Dex Metadata 与 Secure Dex Metadata 三样东西名称接近，交付与校验的阶段却各不相同。要判断安装编译的收益，我们要沿安装会话、ART Service 和运行时消费路径走一遍，弄清元数据在什么条件下被接受、验证并实际用上；云端如何选择设备配置并生成 SDM 属于分发侧实现，不在本文核对的设备端源码之内。
+Profile、Dex Metadata 与 Secure Dex Metadata 三样东西名称接近，交付与校验的阶段却各不相同。要判断安装编译的收益，我们沿安装会话、ART Service 和运行时消费路径走一遍，弄清元数据在什么条件下被接受、验证并实际用上。云端怎样选择设备配置、怎样生成 SDM 属于分发侧实现，本文核对的是设备端源码。
 
 > 源码基线：AOSP `android-17.0.0_r1`。
 
 ## SDM 的定义与收益边界
 
-先看 SDM 本身。它的全名是 **Secure Dex Metadata**，Android 16 引入了这种文件，用它携带面向特定 ISA 的云端 AOT（ahead-of-time）产物，ISA（instruction set architecture）指 `arm64` 这类 CPU 指令集。它的来源约束很硬：必须由与 APK 相同的 signer（签名证书身份）签名。另外，AOSP `android-17.0.0_r1` 中没有名为 “Staged Dalvik Compilation” 的架构，安装流程里也没有把 SDM 解包到应用 `oat` 目录这一步——运行时是直接从 ZIP 内部打开它的。
+先看 SDM 本身。它的全名是 **Secure Dex Metadata**，Android 16 引入了这种文件，用它携带面向特定 ISA 的云端 AOT（ahead-of-time）产物，ISA（instruction set architecture）指 `arm64` 这类 CPU 指令集。它对来源的要求很严：必须由与 APK 相同的 signer（签名证书身份）签名。另外，我们在 AOSP `android-17.0.0_r1` 里查不到 “Staged Dalvik Compilation” 这个架构名；安装流程也不把 SDM 解包到应用 `oat` 目录，运行时是直接从 ZIP 内部打开它的。
 
 一组可供 ART 使用的云端产物由三个文件配合：
 
@@ -97,12 +97,12 @@ Profile、Dex Metadata 与 Secure Dex Metadata 三样东西名称接近，交付
 | `.sdm` | 至少包含供运行时打开的 `primary.odex` | 云端编译服务 | 提供指定 ISA 的 AOT 代码 |
 | `.sdc` | SDM 时间戳与 boot classpath 相关 APEX 环境标识 | 设备端 `artd` | 记录 SDM 文件代际与设备 ART 环境 |
 
-SDM 的作用对象是已安装 base/split APK 的 primary dex 容器：primary 按容器界定，同一 APK 内的 classes.dex、classes2.dex 等条目都在其列。一个 dex 算 primary 还是 secondary，依据是代码容器与包的对应关系，与 ClassLoader 的类型无关。APK 之外另外生成或加载的 secondary dex 就落在这套机制之外，r1 ArtFileManager 也明确限定 SDM 只用于 primary dex files。
+SDM 的作用对象是已安装 base/split APK 的 primary dex 容器。primary 按容器界定：同一 APK 内的 classes.dex、classes2.dex 等条目都在其列。一个 dex 算 primary 还是 secondary，看的是代码容器与包的对应关系，与 ClassLoader 的类型无关；所以 APK 之外另外生成或加载的 secondary dex 落在这套机制之外，r1 ArtFileManager 也明确限定 SDM 只用于 primary dex files。
 
 
-收益的成立条件同样明确：当 SDM、DM、SDC 与当前 APK、ISA、boot classpath 和编译目标都兼容时，安装期可以直接复用云端产物，省掉为同一目标在设备上再跑一次 `dex2oat`。`dex2oat` 是 ART 把 DEX 编译为本地产物的工具；boot classpath 则是应用运行时依赖的框架核心类集合。
+有了这三份文件，我们就能把收益成立的条件说清楚：当 SDM、DM、SDC 与当前 APK、ISA、boot classpath 和编译目标都兼容时，安装期可以直接复用云端产物，省掉为同一目标在设备上再跑一次 `dex2oat`。`dex2oat` 是 ART 把 DEX 编译为本地产物的工具；boot classpath 则是应用运行时依赖的框架核心类集合。
 
-省掉的只有安装期编译这一段：安装会话写盘、APK 与 SDM 签名校验、包扫描、原生库处理、`fsync`、SELinux 检查以及首次启动的其余工作照常发生，`fsync` 负责把文件数据及相关元数据同步到稳定存储。AOSP 也没有承诺过固定的安装或启动提升百分比。
+省掉的是安装期编译这一段。安装会话写盘、APK 与 SDM 签名校验、包扫描、原生库处理、`fsync`、SELinux 检查以及首次启动的其余工作照常发生，其中 `fsync` 负责把文件数据及相关元数据同步到稳定存储。至于固定的安装或启动提升百分比，AOSP 源码里没有这样的承诺，第 4 节再谈这些数字从哪来。
 
 ## 1. 先分清 Profile、DM、SDM 与 SDC
 
@@ -110,7 +110,7 @@ SDM 的作用对象是已安装 base/split APK 的 primary dex 容器：primary 
 
 ### 1.1 三类 Profile 解决不同问题
 
-Profile 为 ART 提供热点方法、类使用与布局等信息。speed-profile 根据有效 Profile 和编译策略挑选 AOT 工作，记录在案的方法未必各自得到一段独立机器码，类记录也不等于“把类整体编译成一个函数”；verify 主要验证 DEX。SDM 则携带已经生成好的指定 ISA AOT 产物。所以我们说 Profile 是输入、SDM 是交付产物，两者的生成方、校验和采用证据要分别追踪。
+Profile 为 ART 提供热点方法、类使用与布局等信息，是编译的输入。speed-profile 拿到有效 Profile 后，结合编译策略挑选 AOT 工作：记录在案的方法未必各自得到一段独立机器码，类记录也只是记下这个类，谈不上“把类整体编译成一个函数”；verify 则主要验证 DEX。SDM 走的是另一条路，它携带的是已经生成好的指定 ISA AOT 产物。所以我们说 Profile 是输入、SDM 是交付产物，两者的生成方、校验和采用依据要分别追踪。
 
 | 类型 | 生产者与位置 | 主要作用 | 开发者控制度 |
 | --- | --- | --- | --- |
@@ -118,10 +118,10 @@ Profile 为 ART 提供热点方法、类使用与布局等信息。speed-profile
 | [Startup Profile](https://developer.android.com/topic/performance/startupprofiles/dex-layout-optimizations) | 由构建流程交给 R8/AGP 使用 | 调整 DEX layout，即类和方法在 DEX 文件内的排列，减少启动期跨页和跨 DEX 读取 | 中，结果体现在 DEX 布局而非运行时独立 Profile |
 | Cloud Profile | 分发侧依据用户样本生成，经 DM 等安装输入交付 | 为新设备提供更接近真实热路径的 profile | 低，取决于渠道、样本与设备 ART 策略 |
 
-Baseline Profile 面向 Day-0，也就是新安装或更新后、设备还没有积累本地运行样本的阶段；Startup Profile 只负责构建期布局；Cloud Profile 提供 Profile 输入，设备仍可能需要运行 `dex2oat`。Cloud Compilation/SDM 分发的才是预生成编译产物。这几种机制可以同时存在，但职责各管一段，谁也顶替不了谁。
+回到表里的三类 Profile，它们各自对应的阶段不同。Baseline Profile 面向 Day-0，也就是新安装或更新后、设备还没有积累本地运行样本的阶段；Startup Profile 只负责构建期布局；Cloud Profile 提供 Profile 输入，设备仍可能需要运行 `dex2oat`。Cloud Compilation/SDM 分发的才是预生成编译产物。这几种机制可以同时存在，但职责各管一段，谁也顶替不了谁。
 
 
-按照 [Baseline Profile 调试文档](https://developer.android.com/topic/performance/baselineprofiles/debug-baseline-profiles)，APK 中的稳定检查点是 `assets/dexopt/baseline.prof`，AAB 中则是 `BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof`。Startup Profile 的源规则通常是 `startup-prof.txt`；[现行验证文档](https://developer.android.com/topic/performance/baselineprofiles/confirm-startup-profiles)建议检查最终 DEX 布局，或在 AGP 8.8 及以上检查 AAB 中的 `BUNDLE-METADATA/com.android.tools/r8.json`。另外，安装后的文件系统里没有一个叫 `startup.prof` 的文件可供查找。
+按照 [Baseline Profile 调试文档](https://developer.android.com/topic/performance/baselineprofiles/debug-baseline-profiles)，APK 中的稳定检查点是 `assets/dexopt/baseline.prof`，AAB 中则是 `BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof`。Startup Profile 的源规则通常是 `startup-prof.txt`；[现行验证文档](https://developer.android.com/topic/performance/baselineprofiles/confirm-startup-profiles)建议检查最终 DEX 布局，或在 AGP 8.8 及以上检查 AAB 中的 `BUNDLE-METADATA/com.android.tools/r8.json`。Startup Profile 在构建期就交给了 R8/AGP，所以安装后的文件系统里也就没有 `startup.prof` 这个文件可查。
 
 ### 1.2 `.dm`：Dex Metadata
 
@@ -132,21 +132,21 @@ Baseline Profile 面向 Day-0，也就是新安装或更新后、设备还没有
 | `base.apk` | `base.dm` |
 | `split_feature.apk` | `split_feature.dm` |
 
-r1 的 getType() 只看 ZIP 里有没有 primary.prof 与 primary.vdex 条目，据此返回 PROFILE、VDEX、PROFILE_AND_VDEX 或 NONE，条目里的二进制内容它并不检查。getDexMetadataInfo() 负责打开归档与解析可选 config.pb：缺配置用默认值，文件不存在按 NONE，其他读取或解析错误按 ERROR。所以类型分类、Profile/VDEX 语义校验和最终采用是三件独立的事。
+r1 的 getType() 只看 ZIP 里有没有 primary.prof 与 primary.vdex 条目，据此返回 PROFILE、VDEX、PROFILE_AND_VDEX 或 NONE；至于条目里的二进制内容，这个方法并不看。getDexMetadataInfo() 负责打开归档与解析可选 config.pb：缺配置用默认值，文件不存在按 NONE，其他读取或解析错误按 ERROR。所以我们拿到一个类型值时，它只回答了“ZIP 里有哪些条目”；类型分类、Profile/VDEX 语义校验和最终采用是三件独立的事。
 
 <!-- gracker-diagram: ch18-05-03-dm-classification -->
 ![DM 分类只说明 ZIP 条目存在](../../assets/diagrams/ch18/ch18-05-03-dm-classification.png)
 
-图：DM 读取与 config 解析先处理错误，getType 再按两个 ZIP 条目的存在性分类。 PROFILE/VDEX 类型不证明条目内容可用；缺 config 用默认值，缺文件与读取失败也不能混成一种状态。
+图：DM 读取与 config 解析先处理错误，getType 再按两个 ZIP 条目的存在性分类。 PROFILE/VDEX 类型只说明条目存在，内容是否可用要看后面的校验；缺 config 用默认值，缺文件与读取失败各算一种状态。
 
 这两部分内容分工不同：
 
 - `primary.prof` 列出适合 `speed-profile` 的方法和类，可作为本机 dexopt 输入；
 - `primary.vdex` 保存验证相关数据。SDM 路径打开 AOT 代码时，运行时会从配套 DM 读取它。
 
-平台层的 `android.content.pm.dex.DexMetadataHelper.validateDexMetadataFile()` 在 r1 中通过 `StrictJarFile` 打开归档，确认文件结构可读。这个方法的 JavaDoc 仍提到 manifest，但 r1 的方法体没有读取 `manifest.json`，r1 里也找不到 `pm.dexopt.dm.require_manifest` 与 `pm.dexopt.dm.require_fsverity` 属性，`pm install` 同样没有受支持的 `--dm` 参数。判断 DM 状态时，这三项都要排除在依据之外。
+平台层的 `android.content.pm.dex.DexMetadataHelper.validateDexMetadataFile()` 在 r1 中通过 `StrictJarFile` 打开归档，确认文件结构可读。这个方法的 JavaDoc 仍提到 manifest，但 r1 的方法体没有读取 `manifest.json`，r1 里也找不到 `pm.dexopt.dm.require_manifest` 与 `pm.dexopt.dm.require_fsverity` 属性，`pm install` 同样没有受支持的 `--dm` 参数。所以判断 DM 状态时，我们以方法体实际做的事为准，这三项都不算依据。
 
-AOSP 的 [Configure ART](https://source.android.com/docs/core/runtime/configure) 文档描述了常见的 Pixel 策略：Play 分发的 DM 可携带 cloud profile，ART 对其中列出的方法做 AOT 编译；没有 DM 时，该策略可能在安装期不做 AOT。这描述的是一种产品配置，OEM 仍可以通过 ART Service 配置选择不同的安装 compiler filter。
+AOSP 的 [Configure ART](https://source.android.com/docs/core/runtime/configure) 文档描述了常见的 Pixel 策略：Play 分发的 DM 可携带 cloud profile，ART 对其中列出的方法做 AOT 编译；没有 DM 时，该策略可能在安装期不做 AOT。这只是一种产品配置，OEM 可以通过 ART Service 配置换一种安装 compiler filter。
 
 ### 1.3 `.sdm`：Secure Dex Metadata
 
@@ -169,7 +169,7 @@ SDM 的文件名多一段指令集名称，`artd/path_utils.cc` 的构造规则�
 - APK 与 SDM 的 signer 集合不完全相同。
 
 
-新 API 把上述 SDM 错误返回为 RESULT_SHOULD_DELETE_AND_CONTINUE：PackageInstallerSession 删除成功后保存 warning 并继续安装，若删除抛 IOException，安装仍会失败。旧分支走的是另一套逻辑，verifySdmSignatures() 对 SDM 要求至少 v3，再与安装会话已获得的 APK SigningDetails 比较，新 helper 对 APK 做的那套 v3 最低方案检查并不重复执行。无效 SDM 在旧分支可能直接拒绝安装，所以我们先核对设备实际 flag 与分支，再解释日志。
+新 API 把上述 SDM 错误返回为 RESULT_SHOULD_DELETE_AND_CONTINUE：PackageInstallerSession 删除成功后保存 warning 并继续安装，若删除抛 IOException，安装仍会失败。旧分支走的是另一套逻辑，verifySdmSignatures() 对 SDM 要求至少 v3，再与安装会话已获得的 APK SigningDetails 比较，新 helper 对 APK 做的那套 v3 最低方案检查在旧分支里并不重复执行；无效 SDM 在旧分支可能直接拒绝安装。所以解释日志之前，我们先核对设备实际的 flag 与分支。
 
 <!-- gracker-diagram: ch18-05-06-installer-branches -->
 ![新旧验证分支与删除失败分别处理](../../assets/diagrams/ch18/ch18-05-06-installer-branches.png)
@@ -180,7 +180,7 @@ SDM 的签名约束让安装会话能验证它的来源，调用方也不限于 
 
 ### 1.4 `.sdc`：Secure Dex Metadata Companion
 
-SDC 由设备自己生成，应用商店不下发它。`PrimaryDexopter.onDexoptStart()` 会在 Android 16 及以上、非 pre-reboot 流程中，按 primary dex 的每个 ABI 请求 `artd.maybeCreateSdc()`。ABI（application binary interface）定义二进制调用约定等接口，ART 再把 ABI 映射到对应 ISA；pre-reboot 指系统更新生效前、为下次重启预先准备编译产物的流程。
+SDC 由设备自己生成，应用商店不下发它。生成时机在 `PrimaryDexopter.onDexoptStart()`：Android 16 及以上、非 pre-reboot 流程中，它按 primary dex 的每个 ABI 请求 `artd.maybeCreateSdc()`。ABI（application binary interface）定义二进制调用约定等接口，ART 再把 ABI 映射到对应 ISA；pre-reboot 指系统更新生效前、为下次重启预先准备编译产物的流程。
 
 下面这一行展示 ART Service 到 `artd` 的调用位置：
 
@@ -190,14 +190,14 @@ mInjector.getArtd().maybeCreateSdc(outputSdc);
 
 调用发生在 dexopt 决策之前。设备上没有 SDM 时，`artd` 照样返回成功，源码注释把这种情况称为常态——缺 SDM 本身不算安装错误。
 
-SDC 是两行文本，内容形式如下：
+SDC 是两行文本，分别记录 SDM 的时间和设备当时的 APEX 环境，形式如下：
 
 ```text
 sdm-timestamp-ns=<SDM 的 mtime，纳秒>
 apex-versions=<当前设备 ART 看到的 APEX 版本串>
 ```
 
-运行时把 SDC 保存的正整数纳秒时间戳与 SDM 的 st_mtim 比较，失配就拒绝这份伴随记录。apex-versions 来自 SDM 首次被设备看到时的 Runtime::GetApexVersions：按 boot classpath 涉及的活动 APEX 组织标识，非 factory APEX 优先用 lastUpdateMillis，缺少时才用 versionCode，factory 等情况用空标记。版本号不变但更新时间改变的 samegrade placebo 正是靠这层细节识别的，所以单个 ART APEX versionCode 概括不了它。
+运行时把 SDC 保存的正整数纳秒时间戳与 SDM 的 st_mtim 比较，失配就拒绝这份伴随记录。apex-versions 来自 SDM 首次被设备看到时的 Runtime::GetApexVersions：按 boot classpath 涉及的活动 APEX 组织标识，非 factory APEX 优先用 lastUpdateMillis，缺少时才用 versionCode，factory 等情况用空标记。版本号不变但更新时间改变的 samegrade placebo 正是靠这层细节识别的，所以这个字段记的东西比单个 ART APEX versionCode 更细。
 
 <!-- gracker-diagram: ch18-05-08-apex-context -->
 ![SDC 的时间戳与 APEX 环境如何参与验证](../../assets/diagrams/ch18/ch18-05-08-apex-context.png)
@@ -209,7 +209,7 @@ apex-versions=<当前设备 ART 看到的 APEX 版本串>
 <!-- gracker-diagram: ch18-05-07-sdc-lifecycle -->
 ![SDC 的缺失、复用与重建条件](../../assets/diagrams/ch18/ch18-05-07-sdc-lifecycle.png)
 
-图：PrimaryDexopter 提前触发 SDC 准备，artd 按 SDM 与已有 SDC 的状态决定返回、复用或重建。 SDM 缺失是常态；已有相同 mtime 的 SDC 保留首次上下文，不能通过再次调用把它刷新成任意当前环境。
+图：PrimaryDexopter 提前触发 SDC 准备，artd 按 SDM 与已有 SDC 的状态决定返回、复用或重建。 SDM 缺失是常态；已有相同 mtime 的 SDC 保留首次上下文，再次调用只是复用它。
 
 SDC 的位置由目标 OAT 位置决定：常见情况是应用旁 `oat/<isa>/` 下的 `.sdc`，需要 dalvik-cache 时则使用共享的 ART 编译产物缓存目录。它解决的是设备环境与文件代际的匹配；签名验证在安装阶段就已完成。
 
@@ -221,7 +221,7 @@ SDC 的位置由目标 OAT 位置决定：常见情况是应用旁 `oat/<isa>/` 
 
 `PackageInstallerSession` 把 `.dm`、`.sdm` 等识别为 ART-managed install files，并在提交前校验文件名映射与 SDM 签名。它处理的一直是会话中的独立文件，并不会从 APK 内部“提取 SDM”。
 
-文件名映射与安装过程中的重命名要配套。验证器从 base.arm64.sdm 反推同目录 base.apk；getTargetPathForApk() 还负责把伴随文件重写为目标 APK 的对应名称。安装器正常协调的重命名并不自动出错，出错的是映射、目录或伴随命名没有一起更新。
+文件名映射与安装过程中的重命名要配套。验证器从 base.arm64.sdm 反推同目录 base.apk；getTargetPathForApk() 还负责把伴随文件重写为目标 APK 的对应名称。安装器正常协调的重命名本身没有问题，会出问题的是映射、目录或伴随命名没有一起更新的情况。
 
 在具备合法测试产物时，可用下面的命令验证安装器是否接受三类文件：
 
@@ -261,7 +261,7 @@ Android 14 起，应用 dexopt 的调度入口已经迁到 ART Service。r1 中�
 
 图：ART Service 先准备 SDC 与目标输入，再结合 trigger 判断是否需要本机编译。 存在 SDM 不保证跳过；force、Profile 缺失降级、取消和存储条件都要按目标分别解释。
 
-OatFileAssistant 组织多个编译产物候选，SDM 是其中一种。AIDL 的 SDM_DALVIK_CACHE 与 SDM_NEXT_TO_DEX 区分的是 SDC 位于全局缓存还是 APK 旁——这两个常量说的只是 SDC 的位置，SDM 与 DM 本身两种情况下都留在对应 APK 旁，并没有随之搬进 dalvik-cache。调度器再继续判断这些候选能否满足当前目标。
+OatFileAssistant 组织多个编译产物候选，SDM 是其中一种。AIDL 的 SDM_DALVIK_CACHE 与 SDM_NEXT_TO_DEX 区分的是 SDC 位于全局缓存还是 APK 旁——这两个常量说的只是 SDC 的位置，SDM 与 DM 本身两种情况下都留在对应 APK 旁。调度器再继续判断这些候选能否满足当前目标。
 
 若本机编译已执行，`PrimaryDexopter` 会尽早删除对应 SDM 与 SDC，释放空间。相关源码条件可缩写为：
 
@@ -271,14 +271,14 @@ if (status == DexoptResult.DEXOPT_PERFORMED && !mInjector.isPreReboot()) {
 }
 ```
 
-删除的范围只覆盖本次 dexopt target 的 primary dex、ISA 和对应 SDC，某一个 ABI 成功，推不出整个包的 SDM 都已清掉；它表示云端产物可被本机结果替代，后续 ART 文件 GC 也会再检查失效产物。另外，SDC 缺失在安装准备阶段可能只是暂态，到了运行时却会把该 SDM 视为不完整，这两个观察时点要分开。
+删除的范围限于本次 dexopt target 的 primary dex、ISA 和对应 SDC：某一个 ABI 成功，只能说明这个 ABI 下的情况，推不出整个包的 SDM 都已清掉；这次删除表示的是云端产物可以由本机结果接替，后续 ART 文件 GC 也会再检查失效产物。另外，SDC 缺失在安装准备阶段可能只是暂态，到了运行时却会把该 SDM 视为不完整，这两个观察时点要分开。
 
 
 ### 2.4 安装编译与后台 dexopt 是两个时点
 
 Android 14 之后，ART Service 负责应用设备端 AOT 编译的调度与策略。首次开机或 OTA 后第一次启动会优先保证系统可用，后续后台任务再按 Profile 编译；产品可以覆盖这些 compiler filter，Pixel 的默认策略只是其中一种，其他 OEM 未必相同。
 
-[ART Service 配置文档](https://source.android.com/docs/core/runtime/configure/art-service)写明，默认后台 dexopt 每日运行一次，条件是设备空闲且充电；设备退出空闲状态时，任务会立即取消。新安装后立即启动时，后台 dexopt 可能还未发生；多次启动后的编译状态也可能已经被本地 JIT（just-in-time） Profile 和后台编译改变。所以比较 Profile 或 SDM 收益时，应固定安装来源和编译状态，把“安装结束”“首次启动”“后台 dexopt 后启动”分成三组。
+[ART Service 配置文档](https://source.android.com/docs/core/runtime/configure/art-service)写明，默认后台 dexopt 每日运行一次，条件是设备空闲且充电；设备退出空闲状态时，任务会立即取消。新安装后立即启动时，后台 dexopt 可能还未发生；多次启动后的编译状态也可能已经被本地 JIT（just-in-time） Profile 和后台编译改变。所以我们比较 Profile 或 SDM 收益时，先固定安装来源和编译状态，把“安装结束”“首次启动”“后台 dexopt 后启动”分成三组。
 
 
 speed-profile 自己分辨不出 Baseline、Cloud 还是本地 Profile 来源；install-dm 只在安装 reason 下标记传给 dex2oat 的 DM，甚至可能是内容未使用的空 DM。请求 speed-profile 而有效 Profile 缺位时，r1 Dexopter 会显式降到 verify；-f 强制重编同样说明不了 Baseline 被消费。所以我们要同时记录请求与最终 filter、Profile 来源、reason、产物和 trace。
@@ -300,7 +300,7 @@ ret->vdex_ = VdexFile::OpenFromDm(dm_filename, error_msg);
 
 ODEX 来自 SDM，VDEX 来自同 APK 的 DM。这条运行时加载路径要凑齐两样东西：可用的 DM/VDEX，加上 APK 自身校验 dex checksum 与依赖关系；仅有 SDM 时它走不通。
 
-OatFile::OpenFromSdm() 的 ScopedTrace 名为 Open sdm file <path>，在检查 DM 是否存在之前就开始。所以该 slice 只说明进入了尝试打开路径，SDM 加载或机器码执行是否成功还要看后续证据；它甚至可能来自 artd 的产物检查。分析应用启动时，我们先对应进程、包和时间窗，再结合成功加载日志、实际映射及必要的执行采样确认采用。
+OatFile::OpenFromSdm() 的 ScopedTrace 名为 Open sdm file <path>，在检查 DM 是否存在之前就开始。所以该 slice 只说明进入了尝试打开路径，SDM 加载或机器码执行是否成功还要看后续依据；它甚至可能来自 artd 的产物检查。分析应用启动时，我们先对应进程、包和时间窗，再结合成功加载日志、实际映射及必要的执行采样确认采用。
 
 <!-- gracker-diagram: ch18-05-13-zip-load -->
 ![运行时组合 SDM、DM、SDC 和 APK](../../assets/diagrams/ch18/ch18-05-13-zip-load.png)
@@ -318,25 +318,25 @@ OatFile::OpenFromSdm() 的 ScopedTrace 名为 Open sdm file <path>，在检查 D
 - SDM 与 SDC 的时间戳关系；
 - SDC 保存的 ART APEX 版本上下文。
 
-候选格式、DEX/依赖与 SDC 检查决定产物是否有效；compiler filter 比较影响的则是要不要安排更合适的本机编译——这是两类判断，合不成一个全有全无的开关。系统可能使用其他已有产物、解释/JIT 或重新 dexopt，取决于现场状态。SDM 文件存在同样只说明文件当前存在；安装签名验证、运行时加载与实际执行云端代码，每一步都需要各自的证据。
+候选格式、DEX/依赖与 SDC 检查决定产物是否有效；compiler filter 比较影响的则是要不要安排更合适的本机编译——这是两类判断，各自成立，合不成一个全有全无的开关。系统可能使用其他已有产物、解释/JIT 或重新 dexopt，取决于现场状态。SDM 文件存在同样只说明文件当前存在；安装签名验证、运行时加载与实际执行云端代码，每一步都需要各自的依据。
 
 
 ### 3.3 确认内容被采用的三类证据
 
-`ReasonMapping` 中存在 `cloud` reason，也存在带 `-dm` 后缀的安装 reason。`Dexopter` 源码注释明确提示：`-dm` 只表示本次调用传入过 DM，空 DM 或内容未被使用时也可能出现该后缀。
+`ReasonMapping` 中存在 `cloud` reason，也存在带 `-dm` 后缀的安装 reason。`Dexopter` 源码注释明确提示：`-dm` 只表示本次调用传入过 DM，空 DM 或内容未被使用时也可能出现该后缀。所以单看 reason 不够，还要组合下面三类依据。
 
-我们判断云端产物是否生效，要组合三类证据：
+我们判断云端产物是否生效，要组合三类依据：
 
 1. `pm art dump <package>` 的 compiler filter、reason 与 location；location 是供人阅读的调试字符串，格式不保证稳定，脚本不宜依赖它；
 2. trace 中是否出现本机 `dex2oat`，以及是否出现 `Open sdm file`；
 3. 安装日志中的 SDM validation warning、artd 错误和 dexopt 结果；若结论需要精确到“应用已执行 SDM 机器码”，还要补目标进程成功映射/选用记录或对应代码地址的执行证据。
 
-三类证据分别对应接收、候选有效、尝试加载与成功采用四个层次；install-dm、文件存在、入口 slice 或安装总耗时，任一单个信号都确认不了应用执行了 SDM 代码。
+三类依据分别对应接收、候选有效、尝试加载与成功采用四个层次；install-dm、文件存在、入口 slice 或安装总耗时，任一单个信号都确认不了应用执行了 SDM 代码。
 
 
 ## 4. 性能收益来自哪里
 
-评估 SDM 的收益，要把省掉的成本和照付的成本分开算，再谈百分比有没有依据。
+评估 SDM 的收益，我们把省掉的成本和照付的成本分开算，再谈百分比有没有依据。
 
 ### 4.1 能省掉的工作
 
@@ -366,12 +366,14 @@ OatFile::OpenFromSdm() 的 ScopedTrace 名为 Open sdm file <path>，在检查 D
 
 ### 4.3 固定百分比的来源与测量
 
-AOSP r1 源码没有给出 “安装时间减少 40%～60%”“冷启动减少 30%～45%” 或 “体积减少 15%～25%” 的保证，也没有定义可推出这些数字的基准。一个百分比要进入工程结论，得先交代测试设备、APK、compiler filter、采样次数与置信区间。
+AOSP r1 源码没有给出 “安装时间减少 40%～60%”“冷启动减少 30%～45%” 或 “体积减少 15%～25%” 的保证，也没有定义可推出这些数字的基准。所以一个百分比要进入工程结论，得先交代测试设备、APK、compiler filter、采样次数与置信区间。
 
 冷启动还可能出现方向不同的变化：省掉安装期编译通常有利于安装体验，SDM 的映射、ZIP 访问和页缺失特征却可能与本地产物不同。我们把安装 wall time、首次启动与后续启动分开测量。
 
 
 ## 5. 建立可复现的 A/B/C 实验
+
+前面的检查回答的是 SDM 有没有被用上；它到底带来了多少收益，要靠一组可复现的对照实验来回答。这一节我们先把实验搭起来：三组输入、固定条件、分开统计。
 
 ### 5.1 三组输入
 
@@ -410,6 +412,8 @@ AOSP r1 源码没有给出 “安装时间减少 40%～60%”“冷启动减少 
 
 ## 6. 用命令与 Perfetto 定位问题
 
+实验结果和预期对不上时，要回到设备上定位：先读 ART Service 记录的状态，再到 trace 里对时间点。
+
 ### 6.1 读取 ART Service 状态
 
 下面的命令查看单个包的 dexopt 状态，并保留安装与 ART 相关日志：
@@ -436,7 +440,7 @@ pm art dump 列出 dex container、ABI、compiler filter、reason 与 location�
 
 trace 里没有 dex2oat，可能来自 verify、兼容本地产物或采集窗口/数据缺口；Open sdm file 又只是入口尝试。我们先核对采集是否覆盖目标安装与启动，再把编译进程、ART 状态、运行时结果和目标包关联起来——任一事件缺失，单独都证明不了 SDM 生效。
 
-先查询编译进程，再查询线程 slice；分别执行下方两条 SELECT。只在 slice.name 搜 dex2oat 会遗漏没有同名 slice 的编译进程，名称大小写也要考虑。进程起止时刻可能为 NULL，表示 trace 未提供完整生命周期，不能补成零时长。
+先查询编译进程，再查询线程 slice；分别执行下方两条 SELECT。只在 slice.name 搜 dex2oat 会遗漏没有同名 slice 的编译进程，名称大小写也要考虑。进程起止时刻可能为 NULL，表示 trace 未提供完整生命周期；这类行的时长是未知值，按未知处理。
 
 ```sql
 SELECT upid, pid, name, start_ts, end_ts
@@ -470,6 +474,8 @@ ORDER BY s.ts;
 
 ## 7. 分发与应用开发的职责
 
+SDM 这条链路横跨分发侧和设备侧，这一节按角色拆开：分发系统要保证什么，应用工程师要做什么。
+
 ### 7.1 分发系统需要保证什么
 
 能生成 SDM 的分发系统需要同时解决：
@@ -481,7 +487,7 @@ ORDER BY s.ts;
 - 在应用更新、签名轮换、split 变化和 ART 环境变化时避免投递陈旧产物；
 - 监控设备端 validation warning 与本机 dexopt 回退率。
 
-本文核对的 AOSP 设备端源码只定义接收、验证与消费条件；商店的服务端生成、机型覆盖、分发时机和目标 filter 属于分发侧，要另向分发侧核实。客户端具备 SDM 支持，也推导不出某渠道已经给所有用户投递了可用产物——覆盖与发布证据得看分发侧自己的数据。
+本文核对的 AOSP 设备端源码只定义接收、验证与消费条件；商店的服务端生成、机型覆盖、分发时机和目标 filter 属于分发侧，要另向分发侧核实。客户端具备 SDM 支持，只说明设备这一端准备好了；某渠道是否已经给所有用户投递了可用产物，覆盖与发布情况得看分发侧自己的数据。
 
 ### 7.2 应用工程师需要做什么
 
@@ -527,7 +533,7 @@ adb shell pm art dump com.example.app
 | Android 16 / API 36 | `ArtManagedInstallFileHelper` 源码注释标记 SDM 格式从此版本引入 |
 | Android 17 / API 37 | `android-17.0.0_r1` 延续 SDM/SDC，并明确 primary dex、v3 signer、运行时 ZIP 加载与本机 dexopt 后清理行为 |
 
-判断 r1 行为要以 r1 源码为准，`main` 分支上的实验 flag 是另一回事：核对的 r1 Package Manager 与 ART 源码中找不到 `cloudCompilationPm()` 和 `FLAG_ART_SERVICE_V3` 这些名称，所以这里没有采用它们。secondary dex 支持、默认开启比例和商店覆盖率，在 r1 里同样找不到依据，还算不上 Android 17 的已有能力。
+判断 r1 行为要以 r1 源码为准，`main` 分支上的实验 flag 是另一回事：核对的 r1 Package Manager 与 ART 源码中找不到 `cloudCompilationPm()` 和 `FLAG_ART_SERVICE_V3` 这些名称，所以我们没有采用它们。secondary dex 支持、默认开启比例和商店覆盖率，在 r1 里同样找不到依据，还算不上 Android 17 的已有能力。
 
 ## 源码索引
 
@@ -548,10 +554,10 @@ adb shell pm art dump com.example.app
 - [PackageManagerShellCommand.java：安装命令如何提交伴随文件](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)
 - [DexOptHelper.java：Package Manager 发起安装 dexopt](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/pm/DexOptHelper.java)
 - [DexMetadataHelper.java：平台侧 DM 归档验证](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/pm/dex/DexMetadataHelper.java)
-- [installd/dexopt.cpp：旧 dexopt 边界的对照源码](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/cmds/installd/dexopt.cpp)
+- [installd/dexopt.cpp：旧 dexopt 流程的对照源码](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/cmds/installd/dexopt.cpp)
 - [Configure ART：cloud profile、编译产物与 compiler filter](https://source.android.com/docs/core/runtime/configure)
 - [ART Service configuration：后台 dexopt 的调度条件](https://source.android.com/docs/core/runtime/configure/art-service)
-- [Baseline Profiles overview：Baseline、Cloud 与 Startup Profile 边界](https://developer.android.com/topic/performance/baselineprofiles/overview)
+- [Baseline Profiles overview：Baseline、Cloud 与 Startup Profile 的区别](https://developer.android.com/topic/performance/baselineprofiles/overview)
 - [Create Startup Profiles：构建期 DEX layout 优化](https://developer.android.com/topic/performance/startupprofiles/dex-layout-optimizations)
 - [Confirm Startup Profiles optimization：DEX 与 R8 元数据检查](https://developer.android.com/topic/performance/baselineprofiles/confirm-startup-profiles)
 - [Debug Baseline Profiles：APK/AAB 内的 Baseline Profile 路径](https://developer.android.com/topic/performance/baselineprofiles/debug-baseline-profiles)
