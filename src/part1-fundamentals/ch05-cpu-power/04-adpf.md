@@ -1,5 +1,5 @@
 ---
-status: finalized
+status: ready-for-review
 title: ADPF 自适应性能框架
 chapter: '5.4'
 section: '5.4'
@@ -16,7 +16,11 @@ related_chapters:
 - '7.2'
 - '14.10'
 confidence: medium
-last_verified: '2026-08-08'
+last_verified: '2026-12-09'
+last_source_verified_at: '2026-12-09T09:43:11+08:00'
+last_verified_against: android-17.0.0_r1
+last_rework_at: '2026-12-09T09:43:11+08:00'
+verification_scope_note: 公开 API、AOSP 调用链与官方引擎接入说明；未进行真机性能测量。
 consolidated_from:
 - src/part1-fundamentals/ch05-cpu-power/5.19-ondevice-ai-adpf-intelligent-scheduling.md
 - src/part1-fundamentals/ch05-cpu-power/5.29-android17-gpu-dvfs-headroom-power-advisor.md
@@ -39,6 +43,10 @@ sources:
   path: frameworks/base/core/jni/android_os_PerformanceHintManager.cpp
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/power/hint/HintManagerService.java
+- type: aosp
+  path: frameworks/base/core/java/android/os/health/SystemHealthManager.java
+- type: aosp
+  path: frameworks/base/core/java/android/os/PowerManager.java
 last_idle_audit_at: '2026-08-08T18:35:19+08:00'
 ---
 
@@ -218,6 +226,8 @@ Java `sendHint()` 及 `CPU_LOAD_*`、`GPU_LOAD_*` 常量属于测试 API（`@Tes
 
 调用间隔过短时可能拿到缓存值。要指定计算窗口或 CPU TID，先查询设备支持的窗口范围，再处理参数、TID 归属和 CPU 亲和性（affinity，即线程允许运行在哪些 CPU 上）校验的异常。CPU / GPU Headroom 适合在场景切换时或以较低频率调整质量，不适合放进渲染关键路径。
 
+这些数值主要反映过去一段时间的使用情况。调度与频率会在查询后继续变化，存在检查时与使用时状态不同的问题（TOCTOU）。零散或低负载场景里的读数更适合监测，单次高余量不能保证下一周期仍有同样的容量。持续负载应结合连续读数和实际工作时长判断，避免每次轮询后都调整画质。
+
 ## Thermal API：先读懂状态，再决定降级
 
 ### Thermal Status 的语义
@@ -268,7 +278,9 @@ thermalWorker.scheduleWithFixedDelay(() -> {
 
 图：采样时始终处理当前 thermal status。预测为 NaN 时保留未知状态，SEVERE 等当前等级照常处理，NaN 也保持未知而非填成零。有效预测可辅助提前减载；恢复应使用更低阈值、冷却确认和逐档策略。10 秒轮询只是指南起点，策略动作需交给所属工作线程执行。
 
-API 35 的 `getThermalHeadroomThresholds()` 返回设备定义的状态阈值。Android 16 起，这张阈值表可能在运行期间变化；Java `addThermalHeadroomListener()` 与 NDK `AThermal_registerThermalHeadroomListener()` 可以接收 headroom 或阈值的显著变化。不过监听器（listener）不会仅因预测值变化就持续回调，主动预测还是要靠低频轮询。
+API 35 的 `getThermalHeadroomThresholds()` 返回设备定义的状态阈值，Map 只包含设备已定义的等级，不能假定每个等级都有条目。热服务尚未就绪时可抛出 `IllegalStateException`，能力未启用时可抛出 `UnsupportedOperationException`；读取失败时仍需依据当前 Thermal Status 处理降级。
+
+Android 16 起，这张阈值表可能在运行期间变化；Java `addThermalHeadroomListener()` 与 NDK `AThermal_registerThermalHeadroomListener()` 可以接收 headroom 或阈值的显著变化。不过监听器（listener）不会仅因预测值变化就持续回调，主动预测还是要靠低频轮询。
 
 ## Thermal、CPU/GPU Headroom 与 Performance Hint 的分工
 
@@ -487,6 +499,8 @@ Android Developers 提供 Unreal ADPF 插件（plugin）；当前引擎支持表
 - [AOSP `android_os_PerformanceHintManager.cpp`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_PerformanceHintManager.cpp)
 - [AOSP `performance_hint.cpp`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/native/android/performance_hint.cpp)
 - [AOSP `HintManagerService.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/hint/HintManagerService.java)
+- [AOSP `SystemHealthManager.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java#75)：CPU / GPU Headroom 的历史采样、TOCTOU 与调用开销。
+- [AOSP `PowerManager.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerManager.java#3341)：Thermal Headroom 阈值的条目范围、可用性和动态变化。
 - [AOSP NDK `performance_hint.h`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/performance_hint.h)
 - [AOSP 电源 AIDL `IPower.aidl`（android-17.0.0_r1）](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/power/aidl/android/hardware/power/IPower.aidl)
 - [AOSP 电源 AIDL `IPowerHintSession.aidl`（android-17.0.0_r1）](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/power/aidl/android/hardware/power/IPowerHintSession.aidl)
