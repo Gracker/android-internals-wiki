@@ -2,7 +2,7 @@
 title: Android Auto 与 Android Automotive OS 性能优化
 chapter: '19.7'
 section: '19.7'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 14 (API 34) - Android 17 (API 37)
 tags:
   - android-auto
@@ -25,9 +25,11 @@ sources:
   - https://developer.android.com/training/cars/apps/library
   - https://developer.android.com/training/cars/apps/library/refresh-template
   - https://developer.android.com/training/cars/apps/library/constraints-api
+  - https://developer.android.com/reference/androidx/car/app/constraints/ConstraintManager
   - https://developer.android.com/training/cars/apps/library/template-restrictions
   - https://developer.android.com/training/cars/apps/library/draw-maps
   - https://developer.android.com/training/cars/apps/library/glossary-concepts
+  - https://developer.android.com/training/cars/apps/library/car-hardware-api
   - https://developer.android.com/training/cars/whats-new
   - https://developer.android.com/reference/androidx/car/app/Screen
   - https://developer.android.com/reference/androidx/car/app/SurfaceCallback
@@ -51,6 +53,16 @@ sources:
   - https://source.android.com/docs/automotive/power/power
   - https://source.android.com/docs/automotive/power/power_policy
   - https://source.android.com/docs/automotive/tools/sys-perf
+- type: official
+  path: Android Auto wired and wireless setup / compatibility requirements
+  urls:
+  - https://support.google.com/androidauto/answer/6348029?hl=en
+  - https://support.google.com/androidauto/answer/6348019?hl=en
+- type: official
+  path: Perfetto clock synchronization and FrameTimeline observation boundaries
+  urls:
+  - https://perfetto.dev/docs/concepts/clock-sync
+  - https://perfetto.dev/docs/data-sources/frametimeline
 - type: aosp
   path: packages/services/Car car-lib and service sources @ android-17.0.0_r1
   urls:
@@ -63,8 +75,14 @@ sources:
 - type: aosp
   path: hardware/interfaces/automotive/vehicle/aidl IVehicle.aidl @ android-17.0.0_r1
   url: https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/automotive/vehicle/aidl/android/hardware/automotive/vehicle/IVehicle.aidl
+- type: aosp
+  path: frameworks/base/core/java/android/os/PowerManager.java @ android-17.0.0_r1
+  url: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PowerManager.java
+- type: aosp
+  path: frameworks/base/libs/hwui/renderthread/RenderThread.h @ android-17.0.0_r1
+  url: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/RenderThread.h
 last_deep_review_at: '2026-12-09T08:46:09+08:00'
-last_review_finalize_at: 2026-08-09 04:17:59+08:00
+last_review_finalize_at: '2026-12-09T12:29:41+08:00'
 last_rework_at: '2026-10-31T17:36:49+08:00'
 ---
 
@@ -72,7 +90,7 @@ last_rework_at: '2026-10-31T17:36:49+08:00'
 
 Android Auto 和 Android Automotive OS（AAOS）都能把应用体验送上车载屏幕，但两者在执行位置、界面生成、网络归属和电源生命周期上走的是不同的路。做性能分析时，我们要先把平台分清：把手机投射延迟归到车机应用，或把 AAOS 的车辆接口套到 Android Auto 客户端，都是常见的归因错误。
 
-> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37），内核标签 `android17-6.18-2026-06_r6`，核对范围是 AAOS 系统侧。Android Auto 场景中，该内核标签只描述运行手机客户端的一端；车机投射接收端使用什么操作系统和内核，取决于具体产品，普通应用检查或控制不了。
+> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37），内核分析基线为 `android17-6.18-2026-06_r6`，核对范围是 AAOS 系统侧。这里的内核标签不代表目标手机或车机的实际版本，排查量产设备时应另行记录。Android Auto 客户端运行在手机，车机投射接收端使用什么操作系统和内核，取决于具体产品，普通应用检查或控制不了。
 
 ## 两种平台，三种 UI 责任
 
@@ -82,7 +100,7 @@ Android Auto 和 Android Automotive OS（AAOS）都能把应用体验送上车�
 
 Android Auto 平台运行在手机上，再把体验投射到兼容车机。Car App Library 是用于构建车载模板应用的 Jetpack 库；它所说的 host（宿主）由手机上的 Android Auto 实现，负责发现应用、管理生命周期，并把应用返回的 `Template` 数据转换成符合驾驶限制的界面。在这条链路里，车机只承担显示、输入和音频端点的角色。
 
-媒体应用还可以通过 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 暴露内容，并通过 `MediaSession` 提供播放状态和控制。这条链路里有一块我们动不了：USB、Wi-Fi 或蓝牙投射协议归 Android Auto 所有，车机接收端的重连算法也由它管理。我们能优化的是自己的会话恢复、模板生成、业务网络、地图 Surface 和媒体处理流程。
+媒体应用还可以通过 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 暴露内容，并通过 `MediaSession` 提供播放状态和控制。投射连接由手机上的 Android Auto 与车机接收端协作管理，业务应用不控制这部分协议或接收端的重连逻辑。排查连接时要区分 USB 有线连接与无线连接，后者的蓝牙配对和 Wi-Fi 条件应分别检查，具体步骤见[官方设置指南](https://support.google.com/androidauto/answer/6348029?hl=en)。我们能优化的是自己的会话恢复、模板生成、业务网络、地图 Surface 和媒体处理流程。
 
 ### AAOS：应用安装在车机
 
@@ -163,7 +181,7 @@ host 会限制一个任务中的模板步数，最多显示五个模板。第五
 
 回退还有类型约束：从返回栈弹回某个 `Screen` 时，必须返回该 Screen 上次发送的同类模板；内容可以改变，类型换掉会报错。测试任务流程时，除了正常前进，还要覆盖第五步收尾、同类刷新和回退恢复，具体规则见 [Template restrictions](https://developer.android.com/training/cars/apps/library/template-restrictions)。
 
-不同车辆允许展示的条目数量也不同，所以下面的代码按 host 的网格限制裁剪业务数据。
+不同车辆允许展示的条目数量也不同，所以下面的代码按 host 的网格限制裁剪业务数据。[`ConstraintManager`](https://developer.android.com/reference/androidx/car/app/constraints/ConstraintManager) 从 `androidx.car.app` 1.1.0 提供，要求 Car App API 2 及以上；代码假定这两项条件都已满足，不能仅凭 Android SDK 版本判断可用性。
 
 ```kotlin
 val constraints = carContext.getCarService(ConstraintManager::class.java)
@@ -212,10 +230,10 @@ Surface 改变的原因很多：投射断开、host 重建、昼夜模式或配�
 - 路线和定位状态更新；
 - 地图瓦片（按区域切分的小块地图数据）请求、缓存命中与磁盘读取；
 - 矢量解析、文字标签排布（label placement）和图标纹理集（atlas）；
-- RenderThread、GPU（图形处理器）提交与 BufferQueue；
+- 地图引擎渲染线程、GPU（图形处理器）提交与 BufferQueue；
 - host 覆盖层（overlay）与显示呈现。
 
-这条流水线要先认清两个角色：RenderThread 是 Android 提交绘制命令的专用线程，BufferQueue 在图形生产者和显示消费者之间传递缓冲区。路线计算、瓦片解码和图标生成不应阻塞渲染线程。快速拖动时可以取消已经离开当前地图范围的请求，合并重复瓦片，限制正在解码的任务数，并复用图形资源。热压力较高或 GPU 可用性能余量（headroom）不足时，可以优先减少非导航覆盖物、阴影和预取范围；路线、下一转向和安全相关提示仍要保持可读。
+BufferQueue 在图形生产者和显示消费者之间传递缓冲区，渲染线程则要按地图实现定位：使用 View/HWUI（Android 的硬件加速 UI 渲染器）路径时，可以观察 RenderThread；直接向 Surface 绘图的实现不能一律套用这个线程名。路线计算、瓦片解码和图标生成不应阻塞渲染线程。快速拖动时可以取消已经离开当前地图范围的请求，合并重复瓦片，限制正在解码的任务数，并复用图形资源。热压力较高或 GPU 可用性能余量（headroom）不足时，可以优先减少非导航覆盖物、阴影和预取范围；路线、下一转向和安全相关提示仍要保持可读。
 
 每帧可用时间由 Surface 尺寸、host 显示模式和车辆产品配置共同决定，所以地图刷新率以设备报告和 trace 为准，固定写 60 Hz 行不通。记录时分别记平均帧率、jank（迟到或丢失的帧）、帧呈现时间与功耗。
 
@@ -308,7 +326,9 @@ CarWatchdog 在 AAOS 上跟踪应用和服务的磁盘写入，依据是内核 `
 
 车内的热负载常常是多因素叠加：高温、阳光直射、无线投射、手机充电和持续导航可能同时起作用。测试至少覆盖冷车（车辆静置并降至环境温度）、热浸后启动（在高温环境静置到座舱和部件充分升温）、持续导航加充电、弱信号和昼夜模式切换。
 
-运行时，应用可以结合 `PowerManager` 的温控状态与 thermal headroom（接近严重温控阈值的归一化指标）调整地图细节、预取、后台同步和动画。测持续负载下温度趋于稳定的热稳态时，要保留原有散热条件；主动风冷只用于组件隔离实验，其结果要与原机分开看。
+运行时，应用可以结合 `PowerManager` 的温控状态与 thermal headroom（接近严重温控阈值的归一化指标）调整地图细节、预取、后台同步和动画。`getThermalHeadroom(0)` 可读取当前估计：`1.0` 对应严重温控阈值，数值还可能超过 `1.0`，不能把它当成剩余性能百分比。设备不支持这项能力时返回 `NaN`，轮询频率明显超过每秒一次时也可能返回 `NaN`；取不到有效值时，应回退到温控状态判断，不把缺失值当成温度正常。
+
+测持续负载下温度趋于稳定的热稳态时，要保留原有散热条件；主动风冷只用于组件隔离实验，其结果要与原机分开看。
 
 ## VHAL、车辆属性与 ADAS
 
@@ -316,16 +336,18 @@ CarWatchdog 在 AAOS 上跟踪应用和服务的磁盘写入，依据是内核 `
 
 AIDL 迁移并未移除全部旧后端。在 `android-17.0.0_r1` 中，`VehicleStub.newVehicleStub()` 先尝试 AIDL VHAL，未找到可用服务时仍会回退到 HIDL VHAL。[官方 VHAL 指南](https://source.android.com/docs/automotive/vhal)要求新实现使用 AIDL，并强烈建议已有 HIDL 实现迁移。因此排查存量车机时，要记录实际后端和接口版本；系统升级到 Android 17，不能单独证明底层已改用 AIDL。
 
-在 `android-17.0.0_r1` 中，旧的 `registerCallback()` 已弃用。设备开放相应功能开关时，新代码宜使用 `subscribePropertyEvents()`；需要兼容旧系统或未开放该接口的产品时，仍要保留旧订阅路径。连续属性的采样率是请求值，VHAL 不保证按精确频率回调。新接口默认启用可变更新率（variable update rate），数值没有变化时可以省略重复回调；只有业务需要固定频率样本时才关闭它。
+在 `android-17.0.0_r1` 中，旧的 `registerCallback()` 已弃用。设备开放相应功能开关时，新代码宜使用 `subscribePropertyEvents()`；需要兼容旧系统或未开放该接口的产品时，仍要保留旧订阅路径。连续属性的采样率是请求值，VHAL 不保证按精确频率回调。新接口默认请求启用可变更新率（variable update rate），但只有属性对应区域支持该能力时，才会省略数值未变的重复回调；不支持时仍按更新率接收事件。需要重复值样本的业务可以显式关闭它，但关闭后也不能把请求采样率当成精确时钟。
 
 同步 `getProperty()` 和各类型的同步读取方法可能耗时数秒，调用位置要放在主线程之外；一次读取多个属性时可以使用 `getPropertiesAsync()`，或在受控后台线程执行兼容路径。订阅回调若未显式指定 `Executor`（负责调度回调任务的执行器），会使用创建 `Car` 时传入的事件线程；没有提供该线程时通常落到主线程。所以回调里我们只保存快照并投递后续任务，解析、聚合和网络上传放到有队列上限的线程池。单次回调数据量过大，或 OEM 自定义车辆属性更新过于频繁，都会挤占车辆属性通道。
+
+消费订阅事件时，先检查 `CarPropertyValue.getStatus()`，仅在 `STATUS_AVAILABLE` 时使用 `getValue()`；其他状态应显示为数据不可用，不能继续拿其中的值作有效读数。属性状态变化未必触发变更事件，依赖电源开关的属性还要订阅对应的电源属性，并为缓存快照定义过期规则。可变更新率开启时，没有重复回调可能只是数值未变，不能仅凭回调间隔判定 VHAL 失联。
 
 <!-- gracker-diagram: a205-11-vehicle-data -->
 ![车辆属性先过权限，再以有界任务消费](../../assets/diagrams/ch19/a205-11-vehicle-data.png)
 
 图：同步属性读取可能阻塞，回调线程也不宜承载重任务；请求采样率不代表精确回调频率。
 
-Android Auto 客户端没有直接访问 AAOS VHAL 的通道。跨平台需要有限车辆信息时，应使用 Car App Library 对应的 Car Hardware API，并处理 host 不支持该能力或权限受限的情况。
+Android Auto 客户端没有直接访问 AAOS VHAL 的通道。跨平台需要有限车辆信息时，应使用 [Car App Library 的 Car Hardware API](https://developer.android.com/training/cars/apps/library/car-hardware-api)；这组入口从 Car App API 3 起提供，具体数据仍可能因 host、车辆实现或权限而不可用。
 
 ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他安全相关控制不应依赖普通应用的网络、模板或地图渲染时序。保护是分层的：AAOS 通过 CarService 权限、SELinux 和 VHAL 过滤保护车辆系统，SELinux 会按进程身份与资源标签执行强制访问控制，车辆控制器自身还应具备独立的安全机制。信息娱乐应用可以显示经过授权的数据，前提是定义好时间戳、过期判定和数据不可用状态，确保界面上的陈旧数据不参与车辆控制。
 
@@ -351,7 +373,7 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 
 - **Android Auto**：先用 Desktop Head Unit（DHU，在电脑上模拟兼容车机的测试程序）验证连接、旋钮或触摸等输入和 host 行为，再到多款量产车机做只能从外部观察结果的黑盒延迟与断线实验。
 - **AAOS**：用通用 Automotive Emulator 覆盖 API 和屏幕形态，用 OEM 系统镜像验证 CarService 与 VHAL 差异；GPU、音频、启动、休眠和高温表现仍需在量产硬件上测量。
-- **Perfetto**：在应用所在设备采集 `sched`（线程调度）、Binder（进程间调用）、CPU 频率、FrameTimeline（帧生命周期）、SurfaceFlinger（系统合成显示服务）、网络和应用自定义轨道。模板 host 的进程轨道或车端接收与呈现轨道无法采集时，在报告中标出观测缺口。
+- **Perfetto**：在应用所在设备采集 `sched`（线程调度）、Binder（进程间调用）、CPU 频率、FrameTimeline（帧生命周期）、SurfaceFlinger（系统合成显示服务）、网络和应用自定义轨道。FrameTimeline 的[官方说明](https://perfetto.dev/docs/data-sources/frametimeline)要求 Android 12 及以上，并仍将 SurfaceView 列为不支持的路径。采集后先确认目标图层是否有 FrameTimeline 数据；缺失时，结合地图引擎自定义轨道、GPU/缓冲区事件和外部端到端测量补齐，不能把缺轨道当成没有卡顿。模板 host 的进程轨道或车端接收与呈现轨道无法采集时，在报告中标出观测缺口。
 - **CarWatchdog / `dumpsys`**：在 AAOS 上检查资源超限、CarService、电源策略、VHAL 和音频状态。`dumpsys` 用于输出系统服务的当前状态；可用命令和字段会随产品构建版本变化，需要在目标车机上确认。
 - **Car App Library 测试**：单元测试 `Screen` 返回栈、模板类型、配额流程，以及不同 host 能力下的分支。
 
@@ -402,12 +424,16 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 ### Android for Cars
 
 - [Android for Cars 概览](https://developer.android.com/training/cars)
+- [Android Auto：有线与无线连接设置](https://support.google.com/androidauto/answer/6348029?hl=en)
+- [Android Auto：设备与无线连接条件](https://support.google.com/androidauto/answer/6348019?hl=en)
 - [使用 Android for Cars App Library](https://developer.android.com/training/cars/apps/library)
 - [Car App Library 术语与 host 模型](https://developer.android.com/training/cars/apps/library/glossary-concepts)
 - [Android for Cars 最新变化](https://developer.android.com/training/cars/whats-new)
 - [刷新 Template](https://developer.android.com/training/cars/apps/library/refresh-template)
 - [`Screen`：刷新、配额与回退约束](https://developer.android.com/reference/androidx/car/app/Screen)
 - [Constraints API](https://developer.android.com/training/cars/apps/library/constraints-api)
+- [`ConstraintManager`：客户端库与 Car App API 版本要求](https://developer.android.com/reference/androidx/car/app/constraints/ConstraintManager)
+- [Car Hardware APIs：API 级别、权限与数据可用性](https://developer.android.com/training/cars/apps/library/car-hardware-api)
 - [Template restrictions](https://developer.android.com/training/cars/apps/library/template-restrictions)
 - [Draw maps：Surface 与可见区域](https://developer.android.com/training/cars/apps/library/draw-maps)
 - [`SurfaceCallback`：区域未知与资源释放约定](https://developer.android.com/reference/androidx/car/app/SurfaceCallback)
@@ -435,3 +461,7 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 - [`CarPowerManagementService.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/power/CarPowerManagementService.java)
 - [`VehicleStub.java`：AIDL 与旧 HIDL 后端选择（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/VehicleStub.java)
 - [`IVehicle.aidl`（android-17.0.0_r1）](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/automotive/vehicle/aidl/android/hardware/automotive/vehicle/IVehicle.aidl)
+- [`PowerManager.java`：温控余量取值与不可用条件（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PowerManager.java)
+- [`RenderThread.h`：HWUI 渲染线程（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/RenderThread.h)
+- [Perfetto：多时钟域同步与 ClockSnapshot](https://perfetto.dev/docs/concepts/clock-sync)
+- [Perfetto：FrameTimeline 与 SurfaceView 覆盖限制](https://perfetto.dev/docs/data-sources/frametimeline)
