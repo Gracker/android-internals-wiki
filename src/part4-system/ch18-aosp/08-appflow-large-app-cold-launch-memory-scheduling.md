@@ -2,10 +2,12 @@
 title: AppFlow 研究原型：GB 级应用冷启动内存联合调度
 chapter: '18.8'
 section: '18.8'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 15 - Android 17（研究原型，非 AOSP 主线）
-last_verified: '2026-08-14'
-last_verified_against: AppFlow arXiv 2603.17259v1; Android Developers startup/ComponentCallbacks2/LMK docs; AOSP android-17.0.0_r1 lmkd/ProcessList/CachedAppOptimizer/UsageStatsManager/ApplicationExitInfo; Android Common Kernel android17-6.18-2026-06_r6 mm/vmscan.c; Linux PSI docs
+last_verified: '2026-12-09'
+last_source_verified_at: '2026-12-09'
+last_rework_at: '2026-12-09T13:35:19+08:00'
+last_verified_against: AppFlow arXiv 2603.17259v1; Android Developers startup/ComponentCallbacks2/LMK/UsageStatsManager docs; AOSP android-17.0.0_r1 lmkd/ProcessList/CachedAppOptimizer/UsageStatsManager/ApplicationExitInfo/ComponentCallbacks2/ActivityManagerShellCommand; Android Common Kernel android17-6.18-2026-06_r6 mm/vmscan.c; Linux PSI docs
 confidence: high
 sources:
 - type: paper
@@ -24,6 +26,8 @@ sources:
   path: https://developer.android.com/topic/performance/vitals/lmk
 - type: official
   path: https://developer.android.com/reference/android/content/ComponentCallbacks2
+- type: official
+  path: https://developer.android.com/reference/android/app/usage/UsageStatsManager
 - type: kernel-doc
   path: https://docs.kernel.org/accounting/psi.html
 - type: aosp
@@ -277,7 +281,9 @@ Android 17 r1 的 `LMK_PROCS_PRIO` 是 framework 到 `lmkd` 控制 socket（进�
 | Context-Aware Process Killer | AMS adj、`lmkd`、cached LRU、PSS/RSS 采样 | relaunch 基线、返回概率、净释放排序 | Framework 与 `lmkd` 策略改动 |
 | 验证与回滚 | Perfetto、statsd（系统指标收集服务）、<code>Application<wbr>ExitInfo</code>、系统属性 | AppFlow 专用原因码、命中率和页保护统计 | 指标记录、实验开关、版本化访问记录 |
 
-`UsageStatsManager.queryEvents()` 需要 `PACKAGE_USAGE_STATS`，在 `AndroidManifest.xml` 声明后还需用户到设置中授予 usage access（使用情况访问权）；只查询本包事件的接口不需要该权限。论文使用后台采集应用，这层授权到普通三方应用这里就没有了：无提示收集整台设备的应用使用序列行不通；系统镜像内的预测服务也要遵守多用户、工作资料、访客和数据保留期限。
+`UsageStatsManager.queryEvents()` 的跨包事件查询需要 `PACKAGE_USAGE_STATS`，在 `AndroidManifest.xml` 声明后还需用户到设置中授予 usage access（使用情况访问权）；`queryEventsForSelf()` 只返回本包事件，无需该权限。论文使用后台采集应用，普通三方应用采用同样方式也要取得授权，不能无提示收集整台设备的应用使用序列；系统镜像内的预测服务还要遵守多用户、工作资料、访客和数据保留期限。
+
+采集历史还有时间与状态边界。[r1 的接口文档](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java#575)只承诺保留数天事件，并注明从 Android 11 起，用户尚未解锁时查询可返回 `null`。100 天 trace 需要持续采集并在授权范围内自行保存，不能等到实验结束后一次补查。r1 源码对旧的 `queryEvents(long, long)` 重载同时标注 `@Deprecated` 与 `@FlaggedApi`，[迁移提示指向 `queryEvents(UsageEventsQuery)`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java#588)，后者可按事件类型和包名过滤；具体可用性和弃用标记仍应核对产品 SDK。采集器应处理 `null` 和空事件集，记录解锁状态、授权状态及查询错误，避免把缺失事件当成应用未被使用。
 
 
 ## 三种实施权限下的可做范围
@@ -428,6 +434,7 @@ Profile 与 AppFlow 处理的是不同成本：
 - [Android Developers：App startup time](https://developer.android.com/topic/performance/vitals/launch-time)
 - [Android Developers：Low memory killers](https://developer.android.com/topic/performance/vitals/lmk)
 - [Android Developers：ComponentCallbacks2](https://developer.android.com/reference/android/content/ComponentCallbacks2)
+- [Android Developers：UsageStatsManager](https://developer.android.com/reference/android/app/usage/UsageStatsManager)
 - [Linux kernel：Pressure Stall Information](https://docs.kernel.org/accounting/psi.html)
 - [AOSP r1：lmkd.cpp](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp)
 - [AOSP r1：lmkd.h](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/include/lmkd.h)
