@@ -72,7 +72,7 @@ last_idle_audit_at: '2026-11-09T14:39:34+08:00'
 
 ## 存储栈全景：从闪存芯片到应用 API
 
-Android 存储栈按职责分为应用与 framework、VFS 与文件系统、块设备映射与调度、主机控制器和闪存器件几层。ext4、f2fs、FUSE、fscrypt 和 device-mapper 各居一层，我们分析 I/O 问题时会把它们分别对待，把笼统的“文件系统开销”落到具体一层。
+排查 I/O 问题时，我们先把 Android 存储栈按职责分层：应用与 framework、VFS 与文件系统、块设备映射与调度、主机控制器和闪存器件。ext4、f2fs、FUSE、fscrypt 和 device-mapper 各居一层，分别对待之后，笼统的“文件系统开销”才能落到具体一层。
 
 下面的简图用于标出常见读写路径；括号中的层只在相应场景出现。
 
@@ -97,7 +97,7 @@ UFS 或 eMMC host controller → storage device
 <!-- gracker-diagram: ch06-01-storage-path-optional-frontends -->
 ![存储路径中的可选入口与公共底层](../../assets/diagrams/ch06/ch06-01-storage-path-optional-frontends.png)
 
-图：本图按职责压缩层级，不是每次 I/O 都经过所有节点。内部文件不经共享存储 FUSE；授权 fd、直接路径、passthrough 可能不同，缓存命中也可能提前返回。dm 目标及叠加顺序按卷和更新状态核对。
+图：本图按职责压缩层级，一次 I/O 未必经过所有节点。内部文件不经共享存储 FUSE；授权 fd、直接路径、passthrough 可能不同，缓存命中也可能提前返回。dm 目标及叠加顺序按卷和更新状态核对。
 
 先看最底层的物理存储器件。
 
@@ -105,7 +105,7 @@ UFS 或 eMMC host controller → storage device
 
 ### 总线、并发和软件栈
 
-eMMC 和 UFS 都是管理型闪存器件，封装里包含 NAND 闪存、控制器和 FTL（Flash Translation Layer，闪存转换层）。FTL 把主机看到的逻辑块地址映射到 NAND 物理位置。两类器件都向 Linux 暴露块设备，差别集中在主机接口和并发能力上。
+eMMC 和 UFS 都是管理型闪存器件，封装里包含 NAND 闪存、控制器和 FTL（Flash Translation Layer，闪存转换层）。FTL 把主机看到的逻辑块地址映射到 NAND 物理位置。两类器件都向 Linux 暴露块设备，我们分析时要看的差别集中在主机接口和并发能力上。
 
 eMMC 使用并行总线，数据传输为半双工。旧式 eMMC 请求模型的并发能力有限，但 eMMC 5.1 已经定义了 Command Queuing（命令排队），控制器同一时刻能排几个命令，要看主机驱动、器件是否支持 CQE（Command Queue Engine）、队列深度和固件质量。
 
@@ -125,7 +125,7 @@ UFS 使用 MIPI M-PHY 差分串行链路和 UniPro 协议，UTP 负责承载 UFS
 └─────────────────────────┘
 ```
 
-应用调用 `read()` 时，请求并不会直接变成 UFS Command Set 命令：文件系统与块层先把文件偏移翻译成块请求，按需要合并或拆分，最后由 UFS host driver（主机驱动） 把请求映射为 UTP transfer request。
+所以应用调用 `read()` 时，请求要先经过几道转换才变成 UFS Command Set 命令：文件系统与块层先把文件偏移翻译成块请求，按需要合并或拆分，最后由 UFS host driver（主机驱动） 把请求映射为 UTP transfer request。
 
 
 ### 版本号与实际性能
@@ -174,14 +174,16 @@ Android 常用的 dm target（映射目标类型） 包括：
 - **dm-snapshot / dm-user**：用于 Virtual A/B 的快照路径，但具体职责要按 Android 版本区分：Android 11 使用 `dm-snapshot` 和 kernel COW；Android 12 compressed snapshots 引入 Android COW format 与 `snapuserd`，但仍需转换到 kernel COW / `dm-snapshot`；Android 13+ 的 userspace merge 才移除对 kernel COW 和 `dm-snapshot` 的依赖。
 - **dm-default-key**：用于 metadata encryption，在 `data` 分区的块设备层执行加密。
 
-这些 dm 目标可以叠加，形成 Android 的分区布局。各分区的职责、挂载方式和性能影响需要分别分析。
+这些 dm 目标可以叠加，叠加出来的就是 Android 的分区布局；各分区的职责、挂载方式和性能影响，下一节我们分别看。
 
 
 ### I/O 调度器
 
 I/O 调度器负责块 request 的排序、合并与派发。Android 设备可能选择 `mq-deadline`、BFQ（Budget Fair Queueing）或 `none`，UFS MCQ 与设备厂商配置都会影响最终选择。`mq-deadline` 同时维护排序队列和 FIFO（先进先出） 到期约束；BFQ 根据预算和权重分配设备服务时间，启用相应 cgroup（控制组） 支持时可以体现组级权重。调度器名字只是起点，前台请求是否真的优先，取决于后面的分组配置。
 
-手机上经常出现前台随机读与后台顺序写竞争。AOSP `android-17.0.0_r1` 的 `libprocessgroup/profiles/cgroups.json` 仍把 v1 `blkio`（块 I/O 控制组）挂载到 `/dev/blkio`；在 `task_profiles.json` 中，`LowIoPriority` 进入 `blkio/background`，`SCHED_SP_FOREGROUND` 与 `SCHED_SP_TOP_APP` 分别组合 `HighIoPriority`、`MaxIoPriority`。这个基线的 `HighIoPriority` 与 `MaxIoPriority` 都加入 blkio 根组，单看名字分不出两个 I/O 优先级档位。我们把这些 profile 理解为用户空间的分组意图；它要转化为实际的设备服务差异，还取决于 active scheduler（当前启用的调度器）、内核 cgroup 支持和厂商的 blkio 属性。
+手机上经常出现前台随机读与后台顺序写竞争。AOSP `android-17.0.0_r1` 的 `libprocessgroup/profiles/cgroups.json` 仍把 v1 `blkio`（块 I/O 控制组）挂载到 `/dev/blkio`；在 `task_profiles.json` 中，`LowIoPriority` 进入 `blkio/background`，`SCHED_SP_FOREGROUND` 与 `SCHED_SP_TOP_APP` 分别组合 `HighIoPriority`、`MaxIoPriority`。
+
+这个基线里，`HighIoPriority` 与 `MaxIoPriority` 都加入 blkio 根组，单看名字分不出两个 I/O 优先级档位。我们把这些 profile 理解为用户空间的分组意图；它要转化为实际的设备服务差异，还取决于 active scheduler（当前启用的调度器）、内核 cgroup 支持和厂商的 blkio 属性。
 
 核对时我们可以结合 `/sys/block/<dev>/queue/scheduler`、`/proc/cgroups`、`/dev/blkio` 与设备配置。
 
@@ -229,7 +231,7 @@ Physical Partition: super
 
 ### 挂载流程：从 bootloader 到用户空间
 
-Android 10+ 设备的常见启动链远比“bootloader 挂分区”复杂。bootloader 完成 Verified Boot 和硬件初始化后，加载 kernel 与启动所需的 ramdisk。首发 Android 13+ 的 GKI 设备把 generic ramdisk 放入独立的 `init_boot`，vendor ramdisk 则来自 `vendor_boot`；核对 ramdisk 位置时别只盯着 `boot.img`。
+Android 10+ 设备的常见启动链远比“bootloader 挂分区”复杂。bootloader 完成 Verified Boot 和硬件初始化后，加载 kernel 与启动所需的 ramdisk。首发 Android 13+ 的 GKI 设备把 generic ramdisk 放入独立的 `init_boot`，vendor ramdisk 则来自 `vendor_boot`；我们核对 ramdisk 位置时，别只盯着 `boot.img`。
 
 内核启动后进入 ramdisk 中的 `first-stage init`；`first-stage init` 解析 `super` 分区 metadata，创建 `dm-linear` 逻辑设备，并挂载 `system`、`vendor`、`product` 等 `first_stage_mount` 分区。
 
@@ -244,7 +246,7 @@ Android 10+ 设备的常见启动链远比“bootloader 挂分区”复杂。boo
 
 ### ext4 的同步写成本
 
-ext4 和 f2fs 都是 Android 17 GKI（Generic Kernel Image，通用内核镜像）支持的文件系统，量产设备可以选择其中之一作为 `userdata`。ext4 在 Android 上仍是现役方案，它的日志、一致性保证与同步写时机，要结合应用的事务模型来分析。
+ext4 和 f2fs 都是 GKI（Generic Kernel Image，通用内核镜像）支持的文件系统，量产设备可以选择其中之一作为 `userdata`。ext4 在 Android 上仍是现役方案，我们分析它的日志、一致性保证与同步写时机时，要结合应用的事务模型。
 
 应用的普通 buffered I/O（缓冲 I/O） 会先进入 page cache（页缓存），落盘的时机则常由 SQLite、SharedPreferences、文件下载器或系统服务调用 `fsync()` / `fdatasync()` 决定。手机还同时面对进程频繁启动、后台回写、突然掉电保护、热约束和共享闪存队列竞争，这些因素都可能放大一次同步写的尾延迟。
 
@@ -279,12 +281,12 @@ f2fs 的关键设计包括：
 
 **冷热数据分离**：f2fs 会根据更新模式给数据与 node 标记不同温度，尽量把更新频率相近的数据放入相应 segment。这样可以降低 GC 搬移仍然有效的冷数据的概率。这种分类属于启发式策略，热写入仍有可能影响冷数据。
 
-**SQLite batch atomic write（批量原子写）**：`android-17.0.0_r1` 的 `external/sqlite/dist/Android.bp` 明确定义了 `SQLITE_ENABLE_BATCH_ATOMIC_WRITE`。只有当 VFS 与文件系统报告相应能力、事务满足限制且采用 rollback-journal 相关路径时，SQLite 才可能通过 batch atomic write 减少 journal 工作。WAL 有自己的追加与 checkpoint 语义，用不上这项优化；设备文件系统和运行时 journal mode 都需要单独确认。
+**SQLite batch atomic write（批量原子写）**：`android-17.0.0_r1` 的 `external/sqlite/dist/Android.bp` 明确定义了 `SQLITE_ENABLE_BATCH_ATOMIC_WRITE`。这个编译开关要生效，还要同时满足三个条件：VFS 与文件系统报告相应能力、事务满足限制、采用 rollback-journal 相关路径。三条都满足时，SQLite 才可能通过 batch atomic write 减少 journal 工作。WAL 有自己的追加与 checkpoint 语义，用不上这项优化；所以设备文件系统和运行时 journal mode 都需要单独确认。
 
 <!-- gracker-diagram: ch06-01-sqlite-batch-atomic-gates -->
 ![SQLite 批量原子写的启用条件](../../assets/diagrams/ch06/ch06-01-sqlite-batch-atomic-gates.png)
 
-图：编译选项不代表每笔 SQLite 事务都减少日志。先确认运行时 journal mode、VFS/device characteristics 和实际原子写支持，再比较同步次数、延迟与写入量。
+图：编译选项打开之后，每笔 SQLite 事务是否减少日志还要看运行时条件。先确认运行时 journal mode、VFS/device characteristics 和实际原子写支持，再比较同步次数、延迟与写入量。
 
 在 Perfetto 里看到 `data` partition 上大量 `fsync()` 延迟时，我们先确认 filesystem type（文件系统类型）。分析 ext4，要关注 `jbd2`（ext4 日志线程）和 `ext4_sync_file_*` 等同步写路径；分析 f2fs，则要检查 writeback（脏页回写）、checkpoint 或 GC 是否与 foreground I/O 争用 device queue（设备队列）。f2fs 的 GC 多数时间在后台完成，但可用空间紧张时也会拖慢前台读写。
 
@@ -304,21 +306,23 @@ Android 10 引入 Scoped Storage（分区存储），并允许应用通过兼容
 1. App 可以直接访问自己的专属目录（`Android/data/<package_name>/` 和 `Android/media/<package_name>/`），不需要申请存储权限；
 2. 共享媒体通常先通过 MediaStore 查询和定位，再按 Android 版本取得媒体权限或用户选择授权；Android 11+ 获得访问权后，也可以用直接路径的 File / fopen() 访问媒体；
 3. 访问用户的 PDF、文档等任意文件时，通常通过 Storage Access Framework（SAF，存储访问框架）让用户选择；应用自己的专属目录，以及自己通过 MediaStore.Downloads 创建的文件，按相应规则访问；
-4. 遵循 scoped storage 的普通 App 写共享存储应使用相应媒体集合、SAF 或自己的专属目录，`/sdcard` 根路径没有留任意直接写的入口；特殊的 All Files access 另有权限边界。
+4. 遵循 scoped storage 的普通 App 写共享存储应使用相应媒体集合、SAF 或自己的专属目录，`/sdcard` 根路径没有留任意直接写的入口；特殊的 All Files access 另有一套权限规则。
 
 
 ### FUSE 层的性能开销
 
 共享存储的权限策略需要一个执行点，Android 11 重新引入 FUSE 来承担：MediaProvider 充当 userspace FUSE handler（用户态 FUSE 处理程序），可以允许、拒绝或按策略对文件访问结果脱敏。首发搭载 Android 11 且使用 5.4 及以上内核的设备改用了 FUSE 路径，不再有 SDCardFS；从旧版本升级的设备则可能在 SDCardFS 上叠加 FUSE。应用内部目录 `/data/user/<user_id>/<package>/` 走的是另一条路径，不经由共享存储的 FUSE 挂载。
 
-Android 11 新增了 shared media 的 direct file paths（直接文件路径）访问方式。取得相应权限后，App 可以继续使用 `File` API 或 `fopen()` 访问媒体文件，从而兼容大量第三方媒体库。它解决的是 API 兼容问题，本身没有承诺绕过 FUSE。官方文档在 Android 11 的调优 Pixel 2 对比中，记录了 direct file path 与 MediaStore 顺序读取性能接近、随机读写耗时可能接近后者 2 倍的结果。这组结果取决于设备与访问模式，不能据此给 Android 12–17 设定统一倍率；重度随机读写应优先评估 MediaStore。
+Android 11 新增了 shared media 的 direct file paths（直接文件路径）访问方式。取得相应权限后，App 可以继续使用 `File` API 或 `fopen()` 访问媒体文件，从而兼容大量第三方媒体库。它解决的是 API 兼容问题，本身并不保证绕过 FUSE。官方文档在 Android 11 的调优 Pixel 2 对比中，记录了 direct file path 与 MediaStore 顺序读取性能接近、随机读写耗时可能接近后者 2 倍的结果。这组结果取决于设备与访问模式，Android 12–17 设备的倍率得看各自机型的实测；重度随机读写应优先评估 MediaStore。
 
-Android 12 增加了 FUSE passthrough（直通路径），设备需要匹配的 official kernel、MediaProvider 实现与产品属性。文件通过权限与 redaction（内容脱敏）检查后，FUSE driver 可以在 `open()` 之后把后续读写直接转发到 lower file system（底层文件系统）。`android-17.0.0_r1` 的 `MediaProvider/jni/FuseDaemon.cpp` 仍会检查 `persist.sys.fuse.passthrough.enable`、内核 capability（能力支持） 以及文件是否需要 redaction/transform，再决定能否启用 passthrough；源码里还有 FUSE BPF（通过内核 BPF 程序处理部分 FUSE 操作） 路径，由内核 BPF 程序处理部分 FUSE 操作。MediaStore API、Android 11 direct file path、FUSE passthrough 和 FUSE BPF 分属四个不同层次，我们分析共享存储性能时，先要弄清请求落在哪一层。
+Android 12 增加了 FUSE passthrough（直通路径），设备需要匹配的 official kernel、MediaProvider 实现与产品属性。文件通过权限与 redaction（内容脱敏）检查后，FUSE driver 可以在 `open()` 之后把后续读写直接转发到 lower file system（底层文件系统）。
+
+passthrough 要满足几个条件才会开启。`android-17.0.0_r1` 的 `MediaProvider/jni/FuseDaemon.cpp` 仍会检查 `persist.sys.fuse.passthrough.enable`、内核 capability（能力支持） 以及文件是否需要 redaction/transform，再决定能否启用；源码里还有 FUSE BPF（通过内核 BPF 程序处理部分 FUSE 操作） 路径。所以我们分析共享存储性能时，先要弄清请求落在哪一层：MediaStore API、Android 11 direct file path、FUSE passthrough 和 FUSE BPF 分属四个不同层次。
 
 <!-- gracker-diagram: ch06-01-fuse-open-and-passthrough -->
 ![FUSE open 检查与后续数据直通](../../assets/diagrams/ch06/ch06-01-fuse-open-and-passthrough.png)
 
-图：r1 create_handle_for_node 要求无需 redaction 且 transform 已完成，才能在允许的路径上启用 passthrough；首次读才做转码时不能直接返回尚未转换的数据。MediaStore API、直接路径、passthrough 与 FUSE BPF 不是同一开关。 未获授权的 open 会失败，不进入这两条数据读写分支。
+图：r1 create_handle_for_node 要求无需 redaction 且 transform 已完成，才能在允许的路径上启用 passthrough；首次读才做转码时，返回的必须是转换后的数据。MediaStore API、直接路径、passthrough 与 FUSE BPF 各是各的开关。未获授权的 open 会失败，不进入这两条数据读写分支。
 
 ### 对 App I/O 行为的实际影响
 
@@ -346,7 +350,7 @@ Android 12 增加了 FUSE passthrough（直通路径），设备需要匹配的 
 
 ### 从全盘加密到文件级加密
 
-Android 的存储加密经历了从全盘加密（Full-Disk Encryption，FDE）到文件级加密（File-Based Encryption，FBE）的演进。FDE 在块设备层用一套 volume key（卷密钥） 保护 `userdata`，早期密码启动流程会把整卷解锁与用户凭据绑定。FBE 则通过 fscrypt policy（文件系统加密策略） 把不同目录树归入可以独立解锁的加密类，由此形成 DE（Device Encrypted，设备加密）与 CE（Credential Encrypted，凭据加密）存储。内容密钥是否按文件派生，还取决于 policy 版本和 inlinecrypt 优化模式。
+分析加密开销之前，我们先弄清手上的设备用的是哪一代方案。Android 的存储加密经历了从全盘加密（Full-Disk Encryption，FDE）到文件级加密（File-Based Encryption，FBE）的演进，两者的区别在于密钥作用在哪一层。FDE 在块设备层用一套 volume key（卷密钥） 保护 `userdata`，早期密码启动流程会把整卷解锁与用户凭据绑定；FBE 则通过 fscrypt policy（文件系统加密策略） 把不同目录树归入可以独立解锁的加密类，DE（Device Encrypted，设备加密）与 CE（Credential Encrypted，凭据加密）存储就是这么来的。内容密钥是否按文件派生，还取决于 policy 版本和 inlinecrypt 优化模式。
 
 **DE 存储**：class key（加密类密钥）不依赖用户凭据解锁，但仍受 KeyMint、Verified Boot 与硬件信任根保护。系统完成 Direct Boot（用户解锁前启动）所需准备后，direct-boot-aware 组件就可以访问 DE 数据。
 
@@ -387,22 +391,24 @@ fscrypt policy 设置在加密目录上，并保存在文件系统 metadata 中�
 <!-- gracker-diagram: ch06-01-fbe-system-user-key-classes -->
 ![System DE、User DE 与 User CE 存储类](../../assets/diagrams/ch06/ch06-01-fbe-system-user-key-classes.png)
 
-图：图不是密码学派生树，也不把 /data/user 父目录本身当某个用户的 CE。各类 key 的落盘保护和安装时机不同；文件内容密钥是否按文件派生，还受 policy、inlinecrypt 优化模式与 key 类型影响。
+图：图按存储类划分，密码学派生树不在图内，/data/user 父目录本身也不算某个用户的 CE。各类 key 的落盘保护和安装时机不同；文件内容密钥是否按文件派生，还受 policy、inlinecrypt 优化模式与 key 类型影响。
 
 ### 加密的 I/O 性能影响
 
 加密路径会增加密钥准备、crypto mapping（加密映射） 和数据加解密工作，成本取决于设备是否具备 CPU crypto acceleration（加密指令加速）、inline crypto、hardware-wrapped key（硬件封装密钥）以及匹配的驱动。
 
-inline encryption hardware（内联加密硬件） 通常由 UFS 或 eMMC host controller 实现，在数据往返存储器件的路径上执行块加解密。`android17-6.18-2026-06_r6` 的 arm64 GKI 打开了 `CONFIG_BLK_INLINE_ENCRYPTION`、`CONFIG_FS_ENCRYPTION_INLINE_CRYPT`、`CONFIG_DM_DEFAULT_KEY`、`CONFIG_SCSI_UFS_CRYPTO`，也打开了 `CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK`。这些配置说明内核具备相应接口与软件 fallback（回退实现），实际能否使用还取决于密钥类型、算法、设备驱动和 fstab（文件系统挂载配置）。`blk-crypto-fallback` 只支持 raw key（原始密钥），不支持 hardware-wrapped keys。在这个内核基线中，`blk_crypto_start_using_key()` 遇到设备不支持的 wrapped key 配置会返回 `-EOPNOTSUPP`，不会把同一密钥交给 CPU 软件回退。
+inline encryption hardware（内联加密硬件） 通常由 UFS 或 eMMC host controller 实现，在数据往返存储器件的路径上执行块加解密。`android17-6.18-2026-06_r6` 的 arm64 GKI 打开了 `CONFIG_BLK_INLINE_ENCRYPTION`、`CONFIG_FS_ENCRYPTION_INLINE_CRYPT`、`CONFIG_DM_DEFAULT_KEY`、`CONFIG_SCSI_UFS_CRYPTO`，也打开了 `CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK`。这些配置说明内核具备相应接口与软件 fallback（回退实现），实际能否使用还取决于密钥类型、算法、设备驱动和 fstab（文件系统挂载配置）。
 
-Android 17 还把当前版 hardware-wrapped keys 命名为 `wrappedkey`，与旧版 `wrappedkey_v0` 区分。前者使用 android17 内核的 blk-crypto key generate/import/prepare 接口，并与 mainline Linux 方向兼容。首发 Android 17 的设备可优先选择 `wrappedkey`；已经以 `wrappedkey_v0` 出货的设备应继续使用旧格式以兼容既有数据，决定磁盘格式的 `fileencryption=` 选项不能通过 OTA 更改。是否启用，可从 userdata 的 fstab `fileencryption=` 选项、内核日志和加密测试确认。
+软件 fallback 有自己的适用范围：`blk-crypto-fallback` 只支持 raw key（原始密钥），hardware-wrapped keys 走不了这条路。在这个内核基线中，`blk_crypto_start_using_key()` 遇到设备不支持的 wrapped key 配置会返回 `-EOPNOTSUPP`，同一把密钥也就不会交给 CPU 软件回退。
 
-性能分析时，我们先把加密路径确认一遍：软件 fallback 可能增加 CPU 时间；inline crypto 也会受 keyslot（硬件密钥槽）编程、host reset、队列和内存带宽影响。最小验证应包含 fstab、`dmctl table userdata`、内核配置和 `vts_kernel_encryption_test`，再把 CPU 活动与 block trace 对齐。核对 VTS 日志时，还要确认 hardware-wrapped key 用例未因未检测到支持而跳过；整体测试通过不能单独证明该能力已启用。
+Android 17 还把当前版 hardware-wrapped keys 命名为 `wrappedkey`，与旧版 `wrappedkey_v0` 区分。前者使用 android17 内核的 blk-crypto key generate/import/prepare 接口，并与 mainline Linux 方向兼容。首发 Android 17 的设备可优先选择 `wrappedkey`；已经以 `wrappedkey_v0` 出货的设备应继续使用旧格式以兼容既有数据，决定磁盘格式的 `fileencryption=` 选项在 OTA 前后保持原值。是否启用，可从 userdata 的 fstab `fileencryption=` 选项、内核日志和加密测试确认。
+
+性能分析时，我们先把加密路径确认一遍：软件 fallback 可能增加 CPU 时间；inline crypto 也会受 keyslot（硬件密钥槽）编程、host reset、队列和内存带宽影响。最小验证应包含 fstab、`dmctl table userdata`、内核配置和 `vts_kernel_encryption_test`，再把 CPU 活动与 block trace 对齐。核对 VTS 日志时，还要确认 hardware-wrapped key 用例未因未检测到支持而跳过；整体测试通过，再加上这条用例确实执行过的记录，才能说明该能力已启用。
 
 <!-- gracker-diagram: ch06-01-inlinecrypto-hardware-fallback -->
 ![Inline crypto 与软件路径的能力边界](../../assets/diagrams/ch06/ch06-01-inlinecrypto-hardware-fallback.png)
 
-图：r6 GKI 同时启用 inline 接口与 fallback；实际路径还要看 fstab 和驱动。blk-crypto-fallback 不支持 hardware-wrapped keys；设备不支持相应 wrapped key 配置时，内核会拒绝使用该密钥，不能回退到 CPU 解密文件内容。dm-default-key 单独证明不了 FBE 已硬件卸载。
+图：r6 GKI 同时启用 inline 接口与 fallback；实际路径还要看 fstab 和驱动。blk-crypto-fallback 不支持 hardware-wrapped keys；设备不支持相应 wrapped key 配置时，内核会拒绝使用该密钥，CPU 软件回退对它并不适用。dm-default-key 单独证明不了 FBE 已硬件卸载。
 
 ## Dynamic Partition 与 Virtual A/B 的存储布局
 
@@ -425,7 +431,9 @@ Android 11 引入了 Virtual A/B 的早期形态。更新差异使用 kernel COW
 
 ### Android 13+：userspace merge
 
-Android 13 把 compressed snapshot 的 mount 与 merge 移入用户态的 `snapuserd`，移除了对 kernel COW format 和 `dm-snapshot` 的依赖。首发搭载 Android 13 及以上版本的设备默认启用 userspace merge；从旧版本升级的设备则需要显式启用。Android 17 延续 userspace merge，但 r1 还提供 `dm-user` 与 `ublk` 两种 snapshot 后端，`snapuserd` 挂在哪一侧由后面的条件决定。`IsUblkEnabled()` 同时检查 `ro.virtual_ab.ublk.enabled`、`vabc_with_ublk_support` flag 和内核版本门槛（6.6+），测试模式可覆盖属性；更新 manifest 还可禁用 ublk。实际还须具备内核驱动及相应设备节点。新 slot 确认成功后才启动合并；进入 merge 后，回退到未修改旧系统的承诺不再有效，合并中断则会在后续启动恢复。
+Android 13 把 compressed snapshot 的 mount 与 merge 移入用户态的 `snapuserd`，移除了对 kernel COW format 和 `dm-snapshot` 的依赖。首发搭载 Android 13 及以上版本的设备默认启用 userspace merge；从旧版本升级的设备则需要显式启用。Android 17 延续 userspace merge，但 r1 还提供 `dm-user` 与 `ublk` 两种 snapshot 后端，`snapuserd` 挂在哪一侧由后面的条件决定。`IsUblkEnabled()` 同时检查 `ro.virtual_ab.ublk.enabled`、`vabc_with_ublk_support` flag 和内核版本门槛（6.6+），测试模式可覆盖属性；更新 manifest 还可禁用 ublk。实际还须具备内核驱动及相应设备节点。
+
+新 slot 确认成功之后才会启动合并。进入 merge 后，回退到未修改旧系统的承诺不再有效；合并中断则会在后续启动恢复。
 
 <!-- gracker-diagram: ch06-01-android17-ublk-selection -->
 ![Android 17 r1 的快照后端选择](../../assets/diagrams/ch06/ch06-01-android17-ublk-selection.png)
@@ -448,7 +456,7 @@ Android 13+(userspace merge):
   Android 17 r1 后端按条件选择 dm-user 或 ublk
 ```
 
-图中 Android 12 这一行是格式转换的过渡期，读它时按混合路径来；Android 13+ 才有的 userspace merge，在这一版还没有出现。compressed snapshots 会使用 `/data` 的临时空间，升级完成并合并后可以回收；安装阶段的 COW 写入以及 merge 期间的底层设备流量，都可能与前台 I/O 竞争。
+图中 Android 12 这一行是格式转换的过渡期，我们读它时按混合路径来；Android 13+ 才有的 userspace merge，在这一版还没有出现。compressed snapshots 会使用 `/data` 的临时空间，升级完成并合并后可以回收；安装阶段的 COW 写入以及 merge 期间的底层设备流量，都可能与前台 I/O 竞争。
 
 
 在 Perfetto trace 中，OTA 升级期间的 Virtual A/B 活动主要集中在三组进程：
@@ -459,7 +467,7 @@ Android 13+(userspace merge):
 | `snapuserd` | Android 12 compressed snapshots 的 COW 处理；Android 13+ 的 userspace merge | 按 snapshot 读视图与 merge 阶段产生 CPU、COW 和 base device I/O；r1 后端可能为 dm-user 或 ublk |
 | 前台 App | 受影响方 | 主线程 `fsync()` / `read()` 延迟明显增加，时间与 `snapuserd` / `update_engine` 活动对齐 |
 
-Android 13+ 的 userspace merge 大多在后台完成；Android 12 设备还要单独分析 `dm-snapshot` merge 路径。存储空间紧张或后台写入密集时，`snapuserd` 的 COW/base I/O 与 App 数据 I/O 可能落到同一物理器件并争用带宽、队列和 CPU，即使逻辑分区不同也会相互影响；是否拉长前台等待，要结合实际 trace 与对照负载确认。
+Android 13+ 的 userspace merge 大多在后台完成；Android 12 设备还要单独分析 `dm-snapshot` merge 路径。存储空间紧张或后台写入密集时，`snapuserd` 的 COW/base I/O 与 App 数据 I/O 可能落到同一物理器件并争用带宽、队列和 CPU，即使逻辑分区不同也会相互影响；是否拉长前台等待，我们要结合实际 trace 与对照负载确认。
 
 <!-- gracker-diagram: ch06-01-snapshot-view-and-merge -->
 ![快照读取视图与后续 merge 阶段](../../assets/diagrams/ch06/ch06-01-snapshot-view-and-merge.png)
@@ -470,7 +478,7 @@ Android 13+ 的 userspace merge 大多在后台完成；Android 12 设备还要�
 
 谈存储寿命，我们先从“一次应用写入最终落到 NAND 多少字节”这个问题入手。NAND 闪存单元只能承受有限次数的 program/erase cycle（编程/擦除循环）。SLC、MLC、TLC、QLC 每个单元存储的位数不同，耐久度趋势也不同；同一类型还会因工艺、纠错、预留空间和厂商分级产生很大差异。手机存储器件还常使用动态 SLC cache（用单层单元模式提供的高速缓存）、磨损均衡和 over-provisioning（预留空间），寿命估算要落到具体器件的规格上。
 
-**写入放大（Write Amplification Factor，WAF）**的测量先把两段路径分开。器件 WAF 是 NAND 实际写入字节数除以主机提交给器件的写入字节数；数据库日志、文件系统 metadata 与 F2FS GC 放大的是前一段“应用有效写入 → 主机块写入”，这些额外字节已经算进器件 WAF 的分母；FTL GC、磨损均衡、SLC 数据搬移影响的则是后一段“主机块写入 → NAND program”。所以算这个比值，我们要分别取得主机与 NAND 两侧的计数：应用写入的 4 KiB 处在主机侧放大之前，固定 erase block（擦除块）大小也推算不出它。
+**写入放大（Write Amplification Factor，WAF）**的测量，我们先把两段路径分开：前一段是“应用有效写入 → 主机块写入”，后一段是“主机块写入 → NAND program”。数据库日志、文件系统 metadata 与 F2FS GC 放大的是前一段，这些额外字节也就算进了主机提交给器件的写入量；FTL GC、磨损均衡、SLC 数据搬移影响的则是后一段。器件 WAF 的定义是 NAND 实际写入字节数除以主机提交给器件的写入字节数。所以算这个比值，我们要分别取得主机与 NAND 两侧的计数：应用写入的 4 KiB 处在主机侧放大之前，拿固定的 erase block（擦除块）大小也推算不出它。
 
 <!-- gracker-diagram: ch06-01-write-amplification-boundaries -->
 ![应用、主机与 NAND 的写入放大边界](../../assets/diagrams/ch06/ch06-01-write-amplification-boundaries.png)
@@ -485,7 +493,7 @@ Android 13+ 的 userspace merge 大多在后台完成；Android 12 设备还要�
 
 可用空间下降时，文件系统和 FTL 可选择的空闲区域减少，GC 更容易进入前台路径，尾延迟和 WAF 都可能上升。设备使用时间只是相关变量，应用数据增长、温度、后台任务、OTA merge、器件固件和电池策略也会改变性能；排查“用久变慢”时，我们把这些变量一起过一遍再下结论。
 
-应用侧可以合并状态更新、避免无变化重写、控制日志与缓存规模，并把持久化移出关键交互路径。`SharedPreferences.apply()` 先更新内存再排队持久化，并不保证每次调用都对应一次完整 XML 写盘。r1 的 `writeToFile()` 会跳过磁盘已有的代次，也可能略过已被更新状态取代的异步中间代次；真正持久化最新状态时仍需写 XML 和同步，生命周期切换还可能等待 queued work（排队写入）。若目标是降低总写入与磨损，应先减少逻辑重写，再分别测量主机写入量与器件 WAF；异步 API 本身不保证更少写入。
+应用侧可以合并状态更新、避免无变化重写、控制日志与缓存规模，并把持久化移出关键交互路径。以 `SharedPreferences.apply()` 为例，它先更新内存再排队持久化，一次调用未必对应一次完整 XML 写盘。r1 的 `writeToFile()` 会跳过磁盘已有的代次，也可能略过已被更新状态取代的异步中间代次；等到要持久化最新状态时，仍然要写 XML 并同步，生命周期切换还可能等待 queued work（排队写入）。所以若目标是降低总写入与磨损，应先减少逻辑重写，再分别测量主机写入量与器件 WAF；异步 API 本身未必带来更少写入。
 
 <!-- gracker-diagram: ch06-01-sharedprefs-async-generations -->
 ![SharedPreferences 异步写入的代次跳过](../../assets/diagrams/ch06/ch06-01-sharedprefs-async-generations.png)
@@ -496,15 +504,15 @@ Android 13+ 的 userspace merge 大多在后台完成；Android 12 设备还要�
 
 **“手机变慢是因为闪存老化了吗？”**
 
-回答这个问题，要同时查看可用空间、器件寿命指标、后台写入、温度、文件系统 GC、I/O 错误与同机型基线。闪存磨损可能参与性能下降，也可能只是应用数据和并发负载增加。
+回答这个问题，我们要同时查看可用空间、器件寿命指标、后台写入、温度、文件系统 GC、I/O 错误与同机型基线。闪存磨损可能参与性能下降，也可能只是应用数据和并发负载增加。
 
 **“f2fs 一定比 ext4 快吗？”**
 
-答案要落到具体负载和机型上。f2fs 的 out-of-place update、冷热分离和 segment 管理适合部分闪存工作负载，ext4 的成熟日志与分配策略也可能在另一些负载上更稳定。两者都受 mount option（挂载选项）、内核版本、可用空间、GC、checkpoint、设备 cache 与 flush 语义影响。结论应来自目标机型的 p50/p95/p99（第 50/95/99 百分位）延迟、吞吐、CPU 和写入量，“低于 80%”一类阈值并没有源码依据。
+答案要落到具体负载和机型上。f2fs 的 out-of-place update、冷热分离和 segment 管理适合部分闪存工作负载，ext4 的成熟日志与分配策略也可能在另一些负载上更稳定。两者都受 mount option（挂载选项）、内核版本、可用空间、GC、checkpoint、设备 cache 与 flush 语义影响。我们的结论应来自目标机型的 p50/p95/p99（第 50/95/99 百分位）延迟、吞吐、CPU 和写入量；“低于 80%”一类阈值在源码里找不到依据。
 
 **“FBE 加密会拖慢存储性能吗？”**
 
-在支持 inline encryption 的设备上，FBE 额外带来的 CPU 成本通常不大；如果设备缺少这类硬件能力，软件加密会让 CPU 承担一部分加解密工作。排查 FBE 要检查 fstab 的 `fileencryption=`、`inlinecrypt`、fscrypt/blk-crypto 能力与驱动实际路径；`dm-default-key` 只说明 metadata encryption，FBE 是否使用硬件加密要由这些检查来回答。再结合 `vold` / kernel 日志、CPU 活动与块层等待分析具体成本。
+在支持 inline encryption 的设备上，FBE 额外带来的 CPU 成本通常不大；如果设备缺少这类硬件能力，软件加密会让 CPU 承担一部分加解密工作。排查 FBE 时，我们要检查 fstab 的 `fileencryption=`、`inlinecrypt`、fscrypt/blk-crypto 能力与驱动实际路径；`dm-default-key` 只说明 metadata encryption，FBE 是否使用硬件加密要由这些检查来回答。再结合 `vold` / kernel 日志、CPU 活动与块层等待分析具体成本。
 
 ## 存储问题观测地图
 
@@ -520,7 +528,7 @@ Android 13+ 的 userspace merge 大多在后台完成；Android 12 设备还要�
 
 `block_rq_issue` 到 `block_rq_complete` 只覆盖请求下发后的区间，不包含全部用户态、文件系统或下发前排队等待，一次 `fsync()` / `read()` 的总耗时要把调用区间另算进去。缓存命中可能不产生 block 事件；要分析调度器中的排队，还需相应的 insert/requeue 等事件与调用区间。
 
-除 Perfetto 外，还应结合 `logcat`、`dmesg`、`mount`、`getprop` 交叉验证。存储问题经常横跨内核、init、`vold`、MediaProvider 和 App 线程，把这几层串起来看，结论才站得住。
+除 Perfetto 外，还应结合 `logcat`、`dmesg`、`mount`、`getprop` 交叉验证。存储问题经常横跨内核、init、`vold`、MediaProvider 和 App 线程，我们把这几层串起来看，结论才站得住。
 
 ## 从存储架构定位性能问题
 
@@ -534,7 +542,7 @@ Android 13+ 的 userspace merge 大多在后台完成；Android 12 设备还要�
 5. **共享存储层**：涉及 `/storage/emulated` 时，核对 MediaProvider/FUSE、passthrough、权限检查与 redaction。
 6. **器件层**：记录 UFS/eMMC 型号、MCQ、可用空间、温度和设备健康信息，用同机型基线解释数据。
 
-按这套顺序走下来，Perfetto 里的“I/O wait”才能落到同步点、文件系统、块队列、共享存储或器件层面的可验证原因上。
+按这套顺序走下来，我们才能把 Perfetto 里的“I/O wait”落到同步点、文件系统、块队列、共享存储或器件层面的可验证原因上。
 
 第 6.2 节继续分析文件系统选择、I/O 调度和调优；存储与内存压力共同放大卡顿的案例见第 7.2 节。
 
