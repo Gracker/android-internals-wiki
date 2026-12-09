@@ -2,12 +2,12 @@
 title: AppFlow 研究原型：GB 级应用冷启动内存联合调度
 chapter: '18.8'
 section: '18.8'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 15 - Android 17（研究原型，非 AOSP 主线）
 last_verified: '2026-12-09'
 last_source_verified_at: '2026-12-09'
 last_rework_at: '2026-12-09T13:35:19+08:00'
-last_verified_against: AppFlow arXiv 2603.17259v1; Android Developers startup/ComponentCallbacks2/LMK/UsageStatsManager docs; AOSP android-17.0.0_r1 lmkd/ProcessList/CachedAppOptimizer/UsageStatsManager/ApplicationExitInfo/ComponentCallbacks2/ActivityManagerShellCommand; Android Common Kernel android17-6.18-2026-06_r6 mm/vmscan.c; Linux PSI docs
+last_verified_against: AppFlow arXiv 2603.17259v1; Android Developers startup/StartupMode/Baseline Profile/ComponentCallbacks2/LMK/UsageStatsManager docs; AOSP android-17.0.0_r1 lmkd/ProcessList/CachedAppOptimizer/UsageStatsManager/ApplicationExitInfo/ComponentCallbacks2/ActivityManagerShellCommand; Android Common Kernel android17-6.18-2026-06_r6 mm/vmscan.c, mm/workingset.c and zram documentation; Linux 6.18 zram docs; Linux PSI docs
 confidence: high
 sources:
 - type: paper
@@ -23,6 +23,10 @@ sources:
 - type: official
   path: https://developer.android.com/topic/performance/vitals/launch-time
 - type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode
+- type: official
+  path: https://developer.android.com/topic/performance/baselineprofiles/overview
+- type: official
   path: https://developer.android.com/topic/performance/vitals/lmk
 - type: official
   path: https://developer.android.com/reference/android/content/ComponentCallbacks2
@@ -30,6 +34,8 @@ sources:
   path: https://developer.android.com/reference/android/app/usage/UsageStatsManager
 - type: kernel-doc
   path: https://docs.kernel.org/accounting/psi.html
+- type: kernel-doc
+  path: https://docs.kernel.org/6.18/admin-guide/blockdev/zram.html
 - type: aosp
   path: https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp
 - type: aosp
@@ -42,8 +48,16 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ComponentCallbacks2.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
 - type: kernel
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/vmscan.c
+- type: kernel
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/workingset.c
+- type: kernel-doc
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/blockdev/zram.rst
 tags:
 - aosp-performance
 - cold-start
@@ -71,7 +85,7 @@ AppFlow 是 MobiCom 2026 论文提出的研究原型，同时协调文件预读�
 - 原型的设计与实验数字，以 [AppFlow 论文](https://arxiv.org/html/2603.17259v1) 为准；
 - 平台已有能力，以 `android-17.0.0_r1` 与 kernel `android17-6.18-2026-06_r6` 为准。
 
-128KB 文件分界、100MB 预加载预算、每 100ms 统计 12,800 个分配页等值来自论文参数搜索。66.5%、67.9%、95% 等结果同样只描述论文设备、应用集合和测试方式；Android 17 上有没有对应配置和收益，要另回到源码与实测确认。
+128KB 文件分界、100MB 预加载预算、100ms 分配统计窗口与 12,800 页触发门槛等值来自论文设定及参数搜索。66.5%、67.9%、95% 等结果同样只描述论文设备、应用集合和测试方式；Android 17 上有没有对应配置和收益，要另回到源码与实测确认。
 
 
 ## 冷启动为什么会变成系统问题
@@ -86,11 +100,11 @@ Android 官方把 cold start（冷启动）定义为从头创建应用进程，�
 | 文件 I/O | APK、DEX、SO、资源、模型、贴图或数据库页不在 page cache（文件页缓存） | 目标文件映射的 major fault、块设备 I/O、线程 D 状态与文件系统 trace 交叉核对 |
 | 内存分配与回收 | 新分配触发 `kswapd`、direct reclaim、内存规整或 swap | PSI、`pgscan_*`、`allocstall`、zRAM、workingset refault |
 
-这几段成本要用内核侧的几个概念来读。`kswapd` 是内核后台回收线程；direct reclaim 表示发起内存分配的线程同步参与回收，应用可能直接等待。PSI（Pressure Stall Information，压力停顿信息）报告任务因资源不足而停顿的情况。内存规整（compaction）尝试得到连续物理页，和 zRAM 的数据压缩是两回事；swap 会把匿名页移出 DRAM，Android 常把它们压入 zRAM。
+这几段成本要用内核侧的几个概念来读。`kswapd` 是内核后台回收线程；direct reclaim 表示发起内存分配的线程同步参与回收，应用可能直接等待。PSI（Pressure Stall Information，压力停顿信息）报告任务因资源不足而停顿的情况。内存规整（compaction）尝试得到连续物理页，和 zRAM 的数据压缩是两回事。匿名页换出到 swap 后，原先占用的物理页可以释放；若后备是 zRAM，数据通常压缩后仍存放在 DRAM 中，实际节省量还取决于压缩率、分配器碎片和元数据开销。
 
-线程处于 D 状态时正在不可中断睡眠，常见原因是等待块设备或内核 I/O；D 状态本身只说明线程在等内核，要定位等待对象，需要与文件系统等 trace 交叉核对。major fault 也可能来自匿名页的 swap-in；zRAM 换入会产生缺页与解压成本，不自动代表访问 UFS。`pgscan_*` 统计回收器扫描的页面数，`allocstall` 统计内存分配因同步回收而停顿的次数；workingset refault 表示工作集页面逐出后很快又被访问，常用来识别缓存抖动。
+线程处于 D 状态时正在不可中断睡眠，常见原因是等待块设备或内核 I/O；D 状态本身只说明线程在等内核，要定位等待对象，需要与文件系统等 trace 交叉核对。major fault 也可能来自匿名页的 swap-in；zRAM 换入会产生缺页与解压成本，不自动代表访问 UFS。`pgscan_*` 统计回收器扫描的页面数，`allocstall` 统计内存分配因同步回收而停顿的次数。`workingset_refault_*` 记录逐出页再次被访问的情况；r6 的该计数也包含未被判为 recent 的 refault，因此单看累计值不能证明短时缓存抖动。排查时应看启动窗口内的增量，再结合 PSI 和存储读取判断。
 
-多任务会让三段成本互相影响：预读会占用 page cache；内存回收可能在使用前逐出刚读入的页；匿名页换入 zRAM 会争用 CPU 与 DRAM 带宽，只有实际使用块设备 swap 或启用 zRAM writeback 等路径时，才会直接增加与预读竞争的存储 I/O。低内存终止守护进程 `lmkd` 终止后台应用后，用户返回时还要重新创建进程并加载文件。只分析 `Application.onCreate()` 会漏掉这些系统等待，所以我们要把视野放宽到文件、页面和进程三层。
+多任务会让三段成本互相影响：预读会占用 page cache；内存回收可能在使用前逐出刚读入的页；匿名页换出到 zRAM 和后续换入会争用 CPU 与 DRAM 带宽。只有实际使用存储后备的 swap，或配置 `CONFIG_ZRAM_WRITEBACK`、后备设备并执行 writeback 等路径时，才会直接增加与预读竞争的存储 I/O，不能把 zRAM 的块设备统计直接当作 UFS 流量。低内存终止守护进程 `lmkd` 终止后台应用后，用户返回时还要重新创建进程并加载文件。只分析 `Application.onCreate()` 会漏掉这些系统等待，所以我们要把视野放宽到文件、页面和进程三层。
 
 论文用 `T_cold = T_I/O + T_cpu + T_alloc` 表示问题，并把系统可调部分放在 I/O 与分配等待上。这是个分析模型：三段在设备上可能并行或互相阻塞，把 trace 中的 wall time（端到端经过时间）直接按公式相加会算错，耗时还是要沿关键路径解释。
 
@@ -141,7 +155,7 @@ AppFlow 的设计来自论文样本中的四组测量，我们引用这些数据
 - 用户登录态、语言、主题、A/B 实验改变启动路径；
 - 低内存模式、车载用户切换或屏幕形态改变资源选择；
 - 加密状态、文件系统、page size 或存储固件发生变化；
-- 预读命中后仍出现较高 refault（文件页逐出后很快又被访问）或前台 I/O 延迟。
+- 预读命中后仍出现较高 refault（文件页逐出后再次被访问）或前台 I/O 延迟。
 
 记录键至少包含包版本、build fingerprint（系统构建标识）、ABI（应用所用指令集接口）、page size 与资源版本。回滚时应能立即停用预测与预读，恢复靠停用开关完成，不能依赖清空用户数据。
 
@@ -243,7 +257,7 @@ adj 表达的是 Android 组件此刻的重要性。若把“预计稍后会打�
 Android 17 r1 的 `LMK_PROCS_PRIO` 是 framework 到 `lmkd` 控制 socket（进程间通信通道）的内部批量协议：
 
 - `include/lmkd.h` 把每个控制包的记录上限定为 3；
-- `ProcessList.batchSetOomAdj()` 读取每个 `ProcessRecordInternal.getCurAdj()`，跳过无有效 PID 或 adj 未知的记录，按最多 3 条有效记录分包；每条携带 PID、UID、adj、ptype 和 `for_lmkd_only` 这 5 个字段；
+- `ProcessList.batchSetOomAdj()` 读取每个 `ProcessRecordInternal.getCurAdj()`，跳过无有效 PID 或 adj 未知的记录，按最多 3 条有效记录分包；每条携带 PID、UID、adj、ptype 和 `for_lmkd_only` 这 5 个字段。当前发送端把 ptype 固定为 `PROC_TYPE_APP`（0）、`for_lmkd_only` 固定为 0，不支持批量仅更新 LMKD 而跳过 `/proc/<pid>/oom_score_adj` 的写入；
 - `lmkd.cpp::cmd_procs_prio()` 在收包线程内循环调用 `apply_proc_prio()`；
 - r1 `lmkd.cpp` 没有 io_uring 处理器，也没有 32 条记录的主线协议。
 
@@ -256,7 +270,7 @@ Android 17 r1 的 `LMK_PROCS_PRIO` 是 framework 到 `lmkd` 控制 socket（进�
 
 ### 全局 LMKD 属性与预测器的分工
 
-`ro.lmk.lowmem_min_oom_score`、`ro.lmk.kill_heaviest_task`、thrashing 门槛等属性影响的是整台设备。以 `lowmem_min_oom_score` 为例，它在 r1 新策略的 `LOW_MEM` 兜底原因分支设置 `min_score_adj`，管到的只是这个分支，谈不上覆盖所有 kill reason 的统一门槛。在使用该值的分支内，调高它会缩小候选集合、调低则扩大；过度缩小可能加剧 direct reclaim、系统 stall 或 kernel OOM。也正因为作用于整台设备，按应用或启动窗口动态表达预测结果，超出了这些全局属性的能力范围。
+`ro.lmk.lowmem_min_oom_score`、`ro.lmk.kill_heaviest_task`、thrashing 门槛等属性影响的是整台设备。以 `lowmem_min_oom_score` 为例，r1 读取属性时先把值的下限钳在 `PERCEPTIBLE_APP_ADJ + 1`，即 201；新策略仅在尚无其他终止原因、水位低于 high watermark、且该值不超过 1000 时，才进入 `LOW_MEM` 兜底分支并用它设置 `min_score_adj`。在这段有效范围内，调高它会缩小该分支的候选集合、调低则扩大；设成 0 仍按 201 处理，超过 1000 则跳过这个兜底分支。它不覆盖其他 kill reason，过度缩小候选集合也可能加剧 direct reclaim、系统 stall 或 kernel OOM。按应用或启动窗口动态表达预测结果，超出了这些全局属性的能力范围。
 
 我们再看 shell 命令这条路：所核对的 r1 `ActivityManagerShellCommand.java` 命令分发与帮助中没有 `set-isolated-process-uid-list`，这条路走不通；`get-isolated-pids <UID>` 倒是存在，但它只查询关联 isolated process 的 PID，后台应用保护、文件页预读或 LMKD 排序都在它的能力之外。
 
@@ -283,14 +297,14 @@ Android 17 r1 的 `LMK_PROCS_PRIO` 是 framework 到 `lmkd` 控制 socket（进�
 
 `UsageStatsManager.queryEvents()` 的跨包事件查询需要 `PACKAGE_USAGE_STATS`，在 `AndroidManifest.xml` 声明后还需用户到设置中授予 usage access（使用情况访问权）；`queryEventsForSelf()` 只返回本包事件，无需该权限。论文使用后台采集应用，普通三方应用采用同样方式也要取得授权，不能无提示收集整台设备的应用使用序列；系统镜像内的预测服务还要遵守多用户、工作资料、访客和数据保留期限。
 
-采集历史还有时间与状态边界。[r1 的接口文档](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java#575)只承诺保留数天事件，并注明从 Android 11 起，用户尚未解锁时查询可返回 `null`。100 天 trace 需要持续采集并在授权范围内自行保存，不能等到实验结束后一次补查。r1 源码对旧的 `queryEvents(long, long)` 重载同时标注 `@Deprecated` 与 `@FlaggedApi`，[迁移提示指向 `queryEvents(UsageEventsQuery)`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java#588)，后者可按事件类型和包名过滤；具体可用性和弃用标记仍应核对产品 SDK。采集器应处理 `null` 和空事件集，记录解锁状态、授权状态及查询错误，避免把缺失事件当成应用未被使用。
+采集历史还有时间与状态边界。[r1 的接口文档](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java#575)只承诺保留数天事件，并注明从 Android 11 起，用户尚未解锁时查询可返回 `null`。100 天 trace 需要持续采集并在授权范围内自行保存，不能等到实验结束后一次补查。r1 源码对旧的 `queryEvents(long, long)` 重载同时标注 `@Deprecated` 与 `@FlaggedApi`，[迁移提示指向 `queryEvents(UsageEventsQuery)`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java#588)，后者可按事件类型和包名过滤。r1 注释还提醒，未来版本可能不再支持旧重载；具体可用性和弃用标记仍应核对产品 SDK。采集器应处理 `null` 和空事件集，记录解锁状态、授权状态及查询错误，避免把缺失事件当成应用未被使用。
 
 
 ## 三种实施权限下的可做范围
 
 ### 普通应用
 
-没有平台权限的普通应用，能做的是自己这一侧的事：优化初始化、生成 Baseline Profile、记录 TTID/TTFD、采样自己的文件访问，并控制自己的资源读取。`TRIM_MEMORY_UI_HIDDEN` 表示应用 UI 从可见变为不可见，应用可在该回调中释放能够重建的界面缓存。从 API 34 起，RUNNING_MODERATE/LOW/CRITICAL 与 MODERATE/COMPLETE 这些等级不再通知应用，API 35 将它们标记为 deprecated；`TRIM_MEMORY_UI_HIDDEN` 和 `TRIM_MEMORY_BACKGROUND` 仍保留——它们是状态提示，覆盖面到不了全局压力监视的程度。应用还可用 `ApplicationExitInfo` 查询此前的退出原因。
+没有平台权限的普通应用，能做的是自己这一侧的事：优化初始化、生成 Baseline Profile、记录 TTID/TTFD、采样自己的文件访问，并控制自己的资源读取。`TRIM_MEMORY_UI_HIDDEN` 表示应用 UI 从可见变为不可见，应用可在该回调中释放能够重建的界面缓存。从 API 34 起，RUNNING_MODERATE/LOW/CRITICAL 与 MODERATE/COMPLETE 这五个等级不再通知应用；[`android-17.0.0_r1` 的 `ComponentCallbacks2`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ComponentCallbacks2.java) 已将五者标为 `@Deprecated`。`TRIM_MEMORY_UI_HIDDEN` 和 `TRIM_MEMORY_BACKGROUND` 仍保留，用于应用状态变化提示，不能承担全局内存压力监视。应用还可用 `ApplicationExitInfo` 查询此前的退出原因。
 
 另一面是权限限制：普通应用访问不了 `lmkd` 控制 socket，写不了其它进程的 `oom_score_adj`，改不了 `vmscan`，保护不了 page cache 中的指定文件，也默认读取不了其它应用的使用历史。应用内预读可能有收益，但它与 AppFlow 的联合调度分属两个层次。
 
@@ -313,9 +327,11 @@ GKI（Generic Kernel Image，通用内核镜像）允许 vendor module 通过受
 
 ### 固定启动口径
 
-设计实验的第一步是把启动状态固定下来：测试脚本应记录目标应用在每轮前的进程状态和 page-cache 条件。cold 表示应用进程不存在；hot 表示进程和 Activity 都仍在内存中，只需回到前台；warm 处于两者之间，例如进程仍在但 Activity 要重建。三类样本必须分组，分组依据是进程与 page-cache 条件，`am start -W` 的 ActivityManager 时间输出回答不了这个问题；Android 官方的 TTID/TTFD、Jetpack Macrobenchmark 的启动模式和 Perfetto launch slice 可以互相校验。
+设计实验的第一步是把启动状态固定下来。按 [Jetpack Macrobenchmark 的 `StartupMode`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode)，COLD 表示应用进程不存在，需要创建进程和 Activity；WARM 表示进程仍在、需要创建 Activity；HOT 表示两者都仍在，只需把现有 Activity 带回前台。测试脚本应记录每轮前的进程和 Activity 状态，再把 page-cache 冷热作为独立维度记录。进程已不存在时，即使文件页仍命中缓存，按这套口径仍属于 COLD；不能仅凭文件缓存命中把它归入 WARM。
 
-清空全局 page cache 只适合受控实验室镜像，因为它会改变所有进程和文件系统状态；线上制造 cold 样本没有这条路，应观察自然发生的冷启动，并按上次退出原因、包版本、设备 uptime（自开机起的运行时间）和内存压力分层。
+论文 §2.1.2 把“进程已停止但缓存仍在”称为 warm launch，和上述测试口径不同；§6.1 又使用 `am start -W` 测量启动耗时。因此，本文结果表保留论文的 cold-launch/relaunch 标签及其设备、负载条件，不把它们直接转换为 Macrobenchmark 启动模式。`am start -W` 输出的是 ActivityManager 的启动计时；TTFD 还依赖应用主动上报，模型、游戏或编辑器的关键功能可用时刻也须另行测量。复现实验应同时保存命令输出、Perfetto launch slice 与应用上报时刻，分别比较同一指标。
+
+清空全局 page cache 只适合受控实验室镜像，因为它会改变所有进程和文件系统状态；线上不应靠清缓存制造实验样本，应观察自然发生的冷启动，并按上次退出原因、包版本、设备 uptime（自开机起的运行时间）和内存压力分层。
 
 
 ### 建立负载组合
@@ -340,6 +356,8 @@ GKI（Generic Kernel Image，通用内核镜像）允许 vendor module 通过受
 | 内存更稳 | memory PSI、`pgscan_direct`、allocstall、zRAM、swap-in/out | stall 下降但 swap 或功耗大增 |
 | 多任务可接受 | LMK 次数、后台存活、短时间 relaunch、用户可感知 LMK | 保护目标应用后其它任务更早被终止 |
 
+平台权限允许时，可对照 `/sys/block/zram<id>/mm_stat`：`orig_data_size` 是所存数据的未压缩大小，`compr_data_size` 是压缩数据大小，`mem_used_total` 才包含分配器碎片与元数据开销。若配置了后备设备，再用 `bd_stat` 核对后备存储读写；节点能否访问取决于产品配置和权限。不能把 zRAM 的逻辑换出量直接当作释放的 DRAM，或当作写入 UFS 的字节数。
+
 `ApplicationExitInfo.REASON_LOW_MEMORY` 可用于应用侧回看，但设备支持有差异：`ActivityManager.isLowMemoryKillReportSupported()` 返回 false 时，低内存终止可能只记录为 `REASON_SIGNALED` 和 `SIGKILL`。`ApplicationExitInfo` 也不包含完整的 LMKD 候选评分，平台实验仍需结合 `lmkd` 日志、statsd 和 trace。
 
 
@@ -361,7 +379,7 @@ AppFlow 论文在 Pixel 8（6GB）的组件实验给了参照：只开 Selective
 
 | 场景 | 论文报告结果 | 限定条件 |
 |---|---|---|
-| 论文摘要 | cold-launch latency（冷启动耗时）最多下降 66.5%，示例从 2s 降到 690ms；100 天中 95% 的启动小于 1s | 作者原型与工作负载 |
+| 论文摘要 | cold-launch latency（冷启动耗时）最多下降 66.5%，并列举 2s→690ms；100 天中 95% 的启动小于 1s | 作者原型与工作负载；2s→690ms 按列示时间计算为 65.5%，不能与 66.5% 精确配对 |
 | Pixel 8 cold launch | 相对 Android 平均下降 33.7%～43.6%；6GB 高负载个例最多下降 57% | 8 个 GB 级应用，三档负载 |
 | 17 应用多任务 | 保留后台应用从 7/17 增到 13/17，平均 relaunch 时间下降 37.6% | Pixel 7，6GB/8GB，高负载 |
 | 高压力机制指标 | direct reclaim 次数下降 67.9%，LMK 事件下降 33.7% | Pixel 8 6GB 高负载 |
@@ -382,7 +400,9 @@ Profile 与 AppFlow 处理的是不同成本：
 | Cloud Profile | 用户群聚合后的 ART profile 与 dexopt | 编译 artifact（编译产物）、启动 CPU 和代码布局 | 当前设备的内存压力与后台存活 |
 | AppFlow | 启动文件页、回收窗口、后台进程选择 | major fault、I/O wait、refault、LMK、relaunch | 应用自身重初始化与低效业务逻辑 |
 
-同一次启动可能同时受 CPU 和 I/O 限制。做 A/B 实验时，我们应先固定 dexopt 状态和 Profile 版本，再比较预读策略；评估 Profile 时也要记录 page-cache 和后台进程状态。这些控制变量缺一个，收益来自代码编译、文件缓存还是后台进程存活，就说不清了。
+同一次启动可能同时受 CPU 和 I/O 限制。Baseline Profile 主要指导 ART 预编译，Startup Profile 则在构建时优化 DEX 布局，后者也可能改善代码页的访问局部性，不能把两者收益都简单归入 CPU 执行时间。Cloud Profile 依赖 Google Play 聚合和分发，也依赖足够的用户样本；它支持 Android 9（API 28）及以上，更新后可能需要数小时到数天才可用；非 Play 分发渠道也未必支持安装时应用 Baseline Profile。
+
+做 A/B 实验时，我们应先固定 dexopt 状态、Profile 版本与安装渠道，再比较预读策略；评估 Profile 时也要记录 page-cache 和后台进程状态。这些控制变量缺一个，收益来自代码编译、文件缓存还是后台进程存活，就说不清了。
 
 
 ## 车载、端侧模型和大型游戏
@@ -417,6 +437,8 @@ Profile 与 AppFlow 处理的是不同成本：
 - [`android-17.0.0_r1/frameworks/base/.../UsageStatsManager.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java)：使用历史接口与权限说明。
 - [`android-17.0.0_r1/frameworks/base/.../ApplicationExitInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)：低内存退出原因和设备支持差异。
 - [`android17-6.18-2026-06_r6/mm/vmscan.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/vmscan.c)：classic LRU、MGLRU 和回收扫描选择。
+- [`android17-6.18-2026-06_r6/mm/workingset.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/workingset.c)：refault 计数与 recent 判定的区别。
+- [`android17-6.18-2026-06_r6/.../zram.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/blockdev/zram.rst)：zRAM 数据驻留、`mm_stat`、`bd_stat` 和可选 writeback 的条件。
 
 ## 与其他章节的边界
 
@@ -432,16 +454,23 @@ Profile 与 AppFlow 处理的是不同成本：
 - [AppFlow 论文摘要与版本信息](https://arxiv.org/abs/2603.17259)
 - [AOSP：Low memory killer daemon](https://source.android.com/docs/core/perf/lmkd)
 - [Android Developers：App startup time](https://developer.android.com/topic/performance/vitals/launch-time)
+- [Android Developers：Macrobenchmark StartupMode](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode)
+- [Android Developers：Baseline Profiles overview](https://developer.android.com/topic/performance/baselineprofiles/overview)
 - [Android Developers：Low memory killers](https://developer.android.com/topic/performance/vitals/lmk)
 - [Android Developers：ComponentCallbacks2](https://developer.android.com/reference/android/content/ComponentCallbacks2)
 - [Android Developers：UsageStatsManager](https://developer.android.com/reference/android/app/usage/UsageStatsManager)
 - [Linux kernel：Pressure Stall Information](https://docs.kernel.org/accounting/psi.html)
+- [Linux 6.18：zram](https://docs.kernel.org/6.18/admin-guide/blockdev/zram.html)
 - [AOSP r1：lmkd.cpp](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp)
 - [AOSP r1：lmkd.h](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/include/lmkd.h)
 - [AOSP r1：ProcessList.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java)
 - [AOSP r1：CachedAppOptimizer.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/CachedAppOptimizer.java)
 - [AOSP r1：UsageStatsManager.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java)
 - [AOSP r1：ApplicationExitInfo.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)
+- [AOSP r1：ComponentCallbacks2.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ComponentCallbacks2.java)
+- [AOSP r1：ActivityManagerShellCommand.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java)
 - [Android kernel：android17-6.18-2026-06_r6 vmscan.c](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/vmscan.c)
+- [Android kernel：android17-6.18-2026-06_r6 workingset.c](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/workingset.c)
+- [Android kernel：android17-6.18-2026-06_r6 zram.rst](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/blockdev/zram.rst)
 - 本地精读笔记：`Android-2026-05-23-AppFlow-ColdLaunch/03-精读.md`
 - 研究采集稿：`intake/research-feeds/2026-04-02-15-ch05-appflow-cold-launch-scheduler.md`
