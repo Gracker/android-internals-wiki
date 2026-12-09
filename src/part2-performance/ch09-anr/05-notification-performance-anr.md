@@ -72,7 +72,7 @@ last_idle_audit_at: '2026-08-29T18:35:04+08:00'
 
 ## 为什么 Notification 会引发 ANR
 
-「通知导致 ANR」背后至少有四条执行链：它们处理同一份 Notification 数据，却运行在不同进程，线程与超时检测器也各不相同。先约定两个缩写：NMS 是 `NotificationManagerService`，负责系统侧的通知管理；NLS 是 `NotificationListenerService`，供获得授权的监听器接收通知事件。
+「通知导致 ANR」背后至少有四条执行链：它们处理同一份 Notification 数据，却运行在不同进程，线程与超时检测器也各不相同。先约定两个缩写：NMS 是 `NotificationManagerService`，负责系统侧的通知管理；NLS 是 `NotificationListenerService`，供获得授权的监听器接收通知事件。下表把四条链各自同步到哪一步、可能出现的故障排开：
 
 | 执行链 | 同步边界 | 可能出现的故障 |
 |---|---|---|
@@ -82,9 +82,9 @@ last_idle_audit_at: '2026-08-29T18:35:04+08:00'
 | NLS 接收回调 | 监听器的 Binder stub（接收跨进程调用的入口）把消息转给主线程 `MyHandler` | 监听器回调积压；进程持有窗口且输入超时时可能形成自己的 Input ANR |
 
 
-前台服务还有一条相邻的超时：调用 `startForegroundService()` 之后，服务要是在期限内没有完成 `Service.startForeground()`，AMS（ActivityManagerService）的 `serviceForegroundTimeout()` 会为该服务构造 timeout record（超时记录）、停止仍在等待的服务，并延迟派发 `SERVICE_FOREGROUND_TIMEOUT_ANR_MSG`；`serviceForegroundCrash()` 则用 `ForegroundServiceDidNotStartInTimeException` 报告崩溃路径。
+前台服务还有一条相邻的超时。调用 `startForegroundService()` 之后，服务要是在期限内没有完成 `Service.startForeground()`，AMS（ActivityManagerService）的 `serviceForegroundTimeout()` 会为该服务构造 timeout record（超时记录）、停止仍在等待的服务，并延迟派发 `SERVICE_FOREGROUND_TIMEOUT_ANR_MSG`；`serviceForegroundCrash()` 则用 `ForegroundServiceDidNotStartInTimeException` 报告崩溃路径。
 
-复杂通知经常吃掉这段时间预算，所以诊断报告仍会把它和通知性能放在一起讨论；归类时按前台服务转换超时单独记。
+复杂通知经常吃掉这段时间预算，所以诊断报告里，它和通知性能还是会放在一起讨论；我们归类时，把它按前台服务转换超时单独记一笔。
 
 ## 通知发布流程与 ANR 触发点
 
@@ -102,7 +102,7 @@ last_idle_audit_at: '2026-08-29T18:35:04+08:00'
 3. NMS 校验调用 UID、包名、用户、受限类别、通知渠道和前台服务策略。
 4. NMS 修正通知、创建 `StatusBarNotification` / `NotificationRecord`，再检查通知数量和更新速率。
 5. NMS 为 PendingIntent 设置临时 allowlist（允许后台启动等受限操作的名单）等状态，然后把 `EnqueueNotificationRunnable` post（投递）到 handler。
-6. 允许的发布路径在投递后进入返回流程，不再等待 handler 后续的入队、正式发布、listener 回调与 SystemUI 呈现；这些工作与 Binder 返回可以交叠，我们画链路图时按交叠关系画，别画成严格串行。
+6. 走到这里，允许的发布路径就进入返回流程，不再等 handler 后续的入队、正式发布、listener 回调与 SystemUI 呈现；这些工作与 Binder 返回可以交叠。我们画链路图时按交叠关系画，别画成严格串行。
 
 下面的源码片段标出同步 Binder 入口和异步分界：
 
@@ -119,12 +119,12 @@ mHandler.post(new EnqueueNotificationRunnable(
 return true;
 ```
 
-普通同步发布路径中，NMS 投递 handler 前的处理都在这次 Binder 服务端调用内，工作量远多于“权限校验后立刻入队”；投递后的任务可能在客户端收到返回之前就已经开跑。`INotificationListener.aidl` 声明为 `oneway interface`，所以 listener 回调和 SystemUI 显示通知都不在发布者这次调用的返回路径上，各走各的调度。
+从这段源码回到 trace 上：普通同步发布路径中，NMS 在投递 handler 之前做的处理都算在这次 Binder 服务端调用里，工作量远多于“权限校验后立刻入队”；投递之后的任务，可能在客户端收到返回之前就已经开跑。`INotificationListener.aidl` 声明为 `oneway interface`，所以 listener 回调和 SystemUI 显示通知都排在发布者这次调用的返回路径之外，各走各的调度。
 
 <!-- gracker-diagram: ed09-05-notify-prefix-and-fanout -->
 ![notify 的同步返回与后续分发共享 post 起点](../../assets/diagrams/ch09/ed09-05-notify-prefix-and-fanout.png)
 
-图：固定r1普通允许发布路径中，应用构造、NotificationManager修正/Parcel和NMS身份/渠道/策略、记录构造/配额、PendingIntent准备都在post之前的同步调用链内；拒绝或异常可提前结束。post EnqueueNotificationRunnable后，Binder回复到达与handler开始没有固定先后，发布者不等待用户回调或上屏。handler入队之后还有正式发布、锁内各listener可见数据/ranking准备、各runnable和oneway投递；oneway仍有序列化/背压/失败成本，SystemUI和NLS各自继续调度。图为关系而非耗时比例，不把入队当呈现。
+图：普通允许发布路径里，应用构造、NotificationManager 的修正与 Parcel 写入、NMS 的身份/渠道/策略检查、记录构造与配额、PendingIntent 准备，都在 post 之前的同步调用链内；被拒绝或抛异常时可能提前结束。post `EnqueueNotificationRunnable` 之后，Binder 回复到达和 handler 开始没有固定先后，发布者也不等用户回调或上屏。handler 入队之后还有正式发布、锁内为各 listener 准备可见数据和 ranking、各 runnable 以及 oneway 投递；oneway 仍有序列化、背压和失败成本，SystemUI 和 NLS 各自继续调度。图画的是各段关系，不是耗时比例；入队之后才有呈现。
 
 发布应用主线程停在 `notify()` 时，我们接着判断耗时落在哪一侧：
 
@@ -154,14 +154,14 @@ backgroundExecutor.execute(() -> {
 });
 ```
 
-前台转换、通知校验和屏幕呈现是三个不同阶段。AMS 在转换路径上清除 `fgRequired/fgWaiting` 并取消前台转换 timer；`ServiceRecord.postNotification()` 则向 AMS handler 投递通知处理，之后仍可能因渠道或图标等错误走 `CannotPostForegroundServiceNotificationException` 崩溃路径。所以不能只凭 `startForeground()` 正常返回断言前台状态已经接受、全部校验通过或通知已上屏；转换状态、等待标志和后续通知结果要分别确认。增强通知也要检查任务代次和 Service 生命周期，避免停止后补发过期内容。
+前台转换、通知校验和屏幕呈现是三个不同阶段。AMS 在转换路径上清除 `fgRequired/fgWaiting` 并取消前台转换 timer；`ServiceRecord.postNotification()` 则是向 AMS handler 投递通知处理，之后仍可能因渠道或图标等错误走 `CannotPostForegroundServiceNotificationException` 崩溃路径。所以 `startForeground()` 正常返回之后，前台状态是否已被接受、校验是否全部通过、通知是否上屏，我们都要分别确认：看转换状态、等待标志和后续通知结果。增强通知还要检查任务代次和 Service 生命周期，避免停止后补发过期内容。
 
 <!-- gracker-diagram: ed09-05-fgs-minimal-and-later-outcomes -->
 ![FGS 最小转换、增强内容与异步通知结果分开核对](../../assets/diagrams/ch09/ed09-05-fgs-minimal-and-later-outcomes.png)
 
-图：最小合规前台通知仍先满足channel/图标、真实服务类型、权限和启动资格；DATA_SYNC仅教学类型。正常教学调用返回后再后台构造增强内容，生产要按Service生命周期和任务代次防止过期补发。AMS转换路径清fgRequired/fgWaiting和取消独立timer，与ServiceRecord向AMS handler投递通知处理是不同观察点；图不承诺二者内部固定先后。后续channel/图标等错误仍可触发CannotPostForegroundServiceNotificationException，NMS/消费者再决定更晚结果与呈现；仅凭调用正常返回不能判全部接受/校验/上屏。转换ANR、DidNotStartInTime和异步坏通知崩溃按各自原因分别核对。
+图：最小合规前台通知同样要先满足 channel、图标、真实服务类型、权限和启动资格；DATA_SYNC 只是教学类型。教学代码在调用正常返回之后再于后台构造增强内容，生产环境要按 Service 生命周期和任务代次防止过期补发。AMS 在转换路径上清除 fgRequired/fgWaiting、取消独立 timer，与 ServiceRecord 向 AMS handler 投递通知处理，是两个不同的观察点，图上不表示二者内部有固定先后。后续 channel、图标等错误仍可能触发 CannotPostForegroundServiceNotificationException，更晚的结果与呈现由 NMS 和消费者决定；调用正常返回，说明不了全部接受、校验和上屏。转换 ANR、DidNotStartInTime 和异步坏通知崩溃，按各自原因分别核对。
 
-故障日志含 `Context.startForegroundService() did not then call Service.startForeground()`、`ForegroundServiceDidNotStartInTimeException` 或 service foreground timeout ANR 时，按前台转换超时处理。同一窗口内若还有输入 ANR 或普通 Service 执行 ANR，就分别保留时间线、分别归因。
+故障日志里出现 `Context.startForegroundService() did not then call Service.startForeground()`、`ForegroundServiceDidNotStartInTimeException` 或 service foreground timeout ANR 时，我们就按前台转换超时处理。同一窗口内若还有输入 ANR 或普通 Service 执行 ANR，就分别保留时间线、分别归因。
 
 ## NotificationManagerService 内部机制
 
@@ -181,7 +181,7 @@ NMS Binder 线程负责检查调用身份、渠道和策略，修正对象，并
 
 ### 通知排序与分发的开销
 
-`NotificationListeners.prepareNotifyPostedLocked()` 会遍历已注册 listener，按用户、可见性、敏感信息与版本规则准备各自的数据。`makeRankingUpdateLocked(info)` 遍历当前通知列表，只把该 listener 可见的记录写进 `NotificationRankingUpdate`（通知排序与状态快照）。这项工作在通知锁内完成，每个 listener 得到的 map（映射表）可能不同。
+进入 handler 之后，通知锁里的主要工作是排序和分发。`NotificationListeners.prepareNotifyPostedLocked()` 会遍历已注册 listener，按用户、可见性、敏感信息与版本规则准备各自的数据。`makeRankingUpdateLocked(info)` 遍历当前通知列表，只把该 listener 可见的记录写进 `NotificationRankingUpdate`（通知排序与状态快照）。这项工作在通知锁内完成，每个 listener 得到的 map（映射表）可能不同。
 
 准备完成后，NMS 把 listener runnable 投递到 handler，再调用 `oneway` Binder 接口。异步省掉的只是“等客户端执行完”这一段，下面这些成本仍由 `system_server` 承担：
 
@@ -190,19 +190,19 @@ NMS Binder 线程负责检查调用身份、渠道和策略，修正对象，并
 - 把通知与 ranking update 写入 Binder Parcel；
 - 处理 Binder driver 背压（接收端来不及处理时发送端受限）、失败与 listener 生命周期。
 
-通知总数、listener 数量和更新频率，共同决定 fan-out（一次更新向多个监听器分发）的成本；要量化它，还是在目标场景里用 Perfetto 实测，固定的“通知超过多少条”阈值给不了这个答案。
+通知总数、listener 数量和更新频率，共同决定 fan-out（一次更新向多个监听器分发）的成本。要量化它，我们还是在目标场景里用 Perfetto 实测，固定的“通知超过多少条”阈值给不出这个答案。
 
 
 ### 通知限流策略
 
-更新速率限制位于 `checkDisqualifyingFeatures()`：它按应用包统计 enqueue rate（入队速率），channel（通知渠道）不单独计数。默认配置值是 `DEFAULT_MAX_NOTIFICATION_ENQUEUE_RATE = 5f`，系统可以从 `Settings.Global.MAX_NOTIFICATION_ENQUEUE_RATE` 覆盖，所以 `5` 只是默认值，按可被系统调整来设计。
+更新速率限制位于 `checkDisqualifyingFeatures()`：它按应用包统计 enqueue rate（入队速率），channel（通知渠道）不单独计数。默认配置值是 `DEFAULT_MAX_NOTIFICATION_ENQUEUE_RATE = 5f`，系统可以从 `Settings.Global.MAX_NOTIFICATION_ENQUEUE_RATE` 覆盖，所以 `5` 只是默认值，设计时按它可以被系统调整来考虑。
 
-下面摘录 `android-17.0.0_r1` 的更新速率分支；其外层只对非 system/phone/android 通知、且不是已注册 listener 包的发布者执行该配额检查：
+下面摘录 `checkDisqualifyingFeatures()` 里的更新速率分支。它的外层只对非 system/phone/android 通知、且发布者不是已注册 listener 包的情况执行这项配额检查：
 
 <!-- gracker-diagram: ch09-05-09-rate-gates -->
 ![包级更新速率的适用条件](../../assets/diagrams/ch09/ch09-05-09-rate-gates.png)
 
-图：任一条件不成立只会跳过这段速率检查；权限、渠道、数量等校验仍然有效。
+图：任一条件不成立，只会跳过这段速率检查；权限、渠道、数量等校验仍然有效。
 
 ```java
 NotificationRecord previous = findPreviousNotificationLocked(r.getKey());
@@ -217,22 +217,25 @@ if (previous != null
 }
 ```
 
-在该外层适用范围内，首次发布还没有 `previous`，走不到这段更新速率检查；新旧 progress state 不同或 `isAutogroup` 为真也会跳过这一分支——跳过的只是速率检查，渠道、权限与数量等其他校验仍然有效，照样可能拒绝。状态取自 progress/max/indeterminate extras，进度数值的每次变化未必都构成一次状态转换。
+在这个外层范围内，有三种情况走不到这段检查：首次发布还没有 `previous`；新旧 progress state 不同；或者 `isAutogroup` 为真。跳过的只是速率检查，渠道、权限与数量等其他校验照样有效，通知仍可能被拒绝。这里的 progress state 取自 progress/max/indeterminate extras，所以进度数值的每一次变化，未必都构成一次状态转换。
+
+走到适用分支又超限时，NMS 返回 `false`，并按日志时间间隔的限制记录 `Shedding <notification-key>`；一条日志对应一次丢弃，而这种日志按时间间隔节流输出，搜不到它，也说明不了没有发生限流。
+
+这个速率由 `NotificationUsageStats` / `RateEstimator` 估算：拿已接受的入队事件去更新到达间隔的指数加权估计，和“每个整秒精确准许五次”的计数器是两回事。对外 AIDL 的返回类型是 `void`，发布应用通常收不到异常或失败回调，所以界面上进度值可能直接跳跃。限流本身不会触发 ANR，它起到的作用是阻止高频更新继续推高 NMS 与消费者的负载。
 
 
-适用分支超限时，NMS 返回 `false`，并按日志时间间隔的限制记录 `Shedding <notification-key>`；一条日志对应一次丢弃，日志里搜不到，也说明不了没有发生限流。速率由 `NotificationUsageStats` / `RateEstimator` 估算：拿已接受的入队事件去更新到达间隔的指数加权估计，它与“每个整秒精确准许五次”的计数器是两回事。外部 AIDL 返回类型是 `void`，发布应用通常收不到异常或失败回调，所以界面上进度值可能直接跳跃。限流本身不会触发 ANR，它的作用是阻止高频更新继续推高 NMS 与消费者的负载。
 
 <!-- gracker-diagram: ch09-05-11-rate-estimator -->
 ![速率是估算值](../../assets/diagrams/ch09/ch09-05-11-rate-estimator.png)
 
-图：数值来自固定源码内部实现，不是应用发布频率契约；速率限制本身不是ANR detector。
+图：这些数值只是源码内部实现，不是写给应用的发布频率契约；速率限制本身也不是 ANR detector。
 
-同一方法还限制普通应用保留的未完成通知数量；前台服务、user-initiated job（由用户主动发起的任务）和聚合组各有例外。速率配额、数量配额和 channel 限制是三个概念，排查时分开核对。
+同一方法还限制普通应用保留的未完成通知数量，前台服务、user-initiated job（由用户主动发起的任务）和聚合组各有例外。速率配额、数量配额和 channel 限制是三个概念，我们排查时分开核对。
 
 
 ## RemoteViews 的性能开销
 
-`RemoteViews` 是通知跨进程展示的载体。先弄清它传输的到底是什么，再看布局、reapply 和图片把成本加在哪几段。
+`RemoteViews` 是通知跨进程展示的载体。我们先弄清它传输的到底是什么，再看布局、reapply 和图片把成本加在哪几段。
 
 ### 传输的是布局标识和 action
 
@@ -249,34 +252,36 @@ private View apply(Context context, ViewGroup parent, ...) {
 }
 ```
 
-`writeToParcel()` 会写入 bitmap cache、应用信息、layout ID 和逐个 action。`mActions` 是内存字段，Parcel 中保存的是 action count（数量）、tag（类型标记）和各 action 数据，名为 `mActions` 的 Parcel 字段并不存在。
+`writeToParcel()` 写入的是 bitmap cache、应用信息、layout ID 和逐个 action。`mActions` 只是一个内存字段；Parcel 里保存的是 action count（数量）、tag（类型标记）和各 action 数据，Parcel 字段里没有 `mActions` 这一项。
 
 <!-- gracker-diagram: ch09-05-13-rv-transport -->
 ![RemoteViews 跨进程传什么](../../assets/diagrams/ch09/ch09-05-13-rv-transport.png)
 
-图：传输的是布局描述及操作数据，不是发布端已构建的整棵View树；mActions不是Parcel字段名。
+图：跨进程传输的是布局描述及操作数据；发布端构建好的整棵 View 树留在发布端，mActions 只是内存字段名，Parcel 里没有同名字段。
 
 ### 布局复杂度与 SystemUI 的工作量
 
-自定义布局可能把成本加在两端：发布端要构造 action 并写入 Parcel；SystemUI 侧创建或复用 View、应用 action，再由实际窗口 UI 线程做测量、布局和绘制。正常通知的异步绑定在 `@NotifInflation` worker 与 UI 回调之间交接：RemoteViews 的部分准备在 worker，剩余 action 与完成回调落在其 Context 的主 looper，同步 fallback 又会加重 UI 回调耗时。读 trace 时把绑定拆成 worker 段和回调段分别算；整段记成主线程同步 `apply()`，或凭窗口线程 flag 断定回调已全部迁移，都会误判。
+自定义布局可能把成本加在两端：发布端要构造 action 并写入 Parcel；SystemUI 侧创建或复用 View、应用 action，再由实际窗口 UI 线程做测量、布局和绘制。
+
+正常通知的异步绑定在 `@NotifInflation` worker 与 UI 回调之间交接：RemoteViews 的部分准备在 worker，剩余 action 与完成回调落在其 Context 的主 looper，同步 fallback 又会加重 UI 回调耗时。所以我们读 trace 时，把绑定拆成 worker 段和回调段分别计时；整段记成主线程同步 `apply()`，或者凭窗口线程 flag 断定回调已全部迁移，都会误判。
 
 <!-- gracker-diagram: ch09-05-14-rv-async -->
 ![SystemUI 的异步绑定与回调](../../assets/diagrams/ch09/ch09-05-14-rv-async.png)
 
-图：阶段可交叠且不是实测比例；窗口线程归属需按目标build确认，把所有绑定都算成main同步apply会误判。
+图：各阶段可以交叠，长度只是示意，未按实测比例画；窗口线程归属要按目标 build 确认，把所有绑定都算成 main 线程同步 apply 会误判。
 
 工程上我们优先用 `BigTextStyle`、`BigPictureStyle`、`MessagingStyle`、`ProgressStyle` 或 `MetricStyle` 等系统样式。标准样式同样走框架生成的 `RemoteViews` 渲染，布局和 action 由系统控制、适配更一致；`RemoteViews` 本身的处理开销则依然在。
 
 ### RemoteViews 的 reapply 机制
 
-SystemUI 会先检查复用条件，通过后才调用 `reapply()` / `reapplyAsync()`。固定版本 `canReapplyRemoteView(newView, oldView)` 在二者非空时比较非空包名、layout ID，并要求旧对象未带 `FLAG_REAPPLY_DISALLOWED`；新对象这一侧则跳过了同一 flag 检查。预检查通过后，RemoteViews 还要对多布局、View ID 等条件做校验，执行中仍可能失败并回退——预检查通过只代表“可以尝试 reapply”，离必然成功还隔着后面的校验。
+SystemUI 会先检查复用条件，通过后才调用 `reapply()` / `reapplyAsync()`。`canReapplyRemoteView(newView, oldView)` 在新旧对象都非空时比较包名和 layout ID，并要求旧对象未带 `FLAG_REAPPLY_DISALLOWED`；新对象这一侧则跳过了同一 flag 检查。预检查通过之后，RemoteViews 还要校验多布局、View ID 等条件，执行中仍可能失败并回退。所以预检查通过只说明“可以尝试 reapply”，能否成功还要看后面的校验。
 
 <!-- gracker-diagram: ch09-05-15-rv-reapply-guard -->
 ![reapply 的预检查](../../assets/diagrams/ch09/ch09-05-15-rv-reapply-guard.png)
 
-图：固定canReapplyRemoteView还有双方皆null的判等分支；可尝试复用只到预检查为止，成功与否与action成本另算。
+图：canReapplyRemoteView 还有双方皆 null 的判等分支；预检查通过只说明可以尝试复用，成功与否和 action 成本另行计算。
 
-`reapply()` 跳过的是根布局 inflate，新对象中的 action 仍要逐个执行。频繁更新进度时，把模板和布局标识保持不变，有助于满足复用预检查；是否实际复用仍取决于其余条件和执行结果。`setText`、`setImageViewBitmap` 等 action 的成本照样发生。我们在目标 build（系统构建版本）的 SystemUI trace 里，对 inflate、async apply、reapply 和主线程提交分别测量。
+`reapply()` 跳过的是根布局 inflate，新对象中的 action 仍要逐个执行。频繁更新进度时，把模板和布局标识保持不变，有助于满足复用预检查；实际是否复用，还要看其余条件和执行结果。`setText`、`setImageViewBitmap` 等 action 的成本照样发生。我们在目标 build（系统构建版本）的 SystemUI trace 里，对 inflate、async apply、reapply 和主线程提交分别测量。
 
 ### 图片通知的开销落在三段
 
@@ -299,22 +304,22 @@ SystemUI 会先检查复用条件，通过后才调用 `reapply()` / `reapplyAsy
 <!-- gracker-diagram: ch09-05-18-bitmap-shared -->
 ![asShared 何时返回自身](../../assets/diagrams/ch09/ch09-05-18-bitmap-shared.png)
 
-图：gainmap需要替换时，bitmap已共享还不足以断言返回自身；共享化之外，整条通知路径仍有其他拷贝成本。
+图：gainmap 需要替换时，即使 bitmap 已经共享，也断言不了它会返回自身；共享化之外，整条通知路径仍有其他拷贝成本。
 
 AOSP 并未规定通知 bitmap 必须用 `ARGB_8888`；我们按图像内容选合适格式，并在发布前把图缩放到实际需要的尺寸。
 
 ## NotificationListenerService 与性能
 
-这一节站在监听器应用一边看性能：回调跑在哪个线程、回调里该做什么、完成回执覆盖到哪一步。
+这一节我们站在监听器应用一边看性能：回调跑在哪个线程、回调里该做什么、完成回执覆盖到哪一步。
 
 ### NLS 回调的线程模型
 
-`NotificationListenerService.attachBaseContext()` 用 `getMainLooper()` 创建 `MyHandler`。在固定版本的 posted 入口，Binder stub 先做旧客户端兼容处理——包括可能的图标加载、RemoteViews 补建与 people 转换——再在锁内应用 ranking 更新并投递消息；公开 `onNotificationPosted()` 随后在这个主 looper 上执行。也就是说，Binder 接收端做的事比“空转交接”多，兼容处理成本我们要单独采集。
+`NotificationListenerService.attachBaseContext()` 用 `getMainLooper()` 创建 `MyHandler`。在 posted 入口，Binder stub 先做旧客户端兼容处理——包括可能的图标加载、RemoteViews 补建与 people 转换——再在锁内应用 ranking 更新并投递消息；公开的 `onNotificationPosted()` 随后在这个主 looper 上执行。也就是说，Binder 接收端做的事比“空转交接”多，兼容处理的成本要单独采集。
 
 <!-- gracker-diagram: ch09-05-19-nls-thread-model -->
 ![NLS 接收端先兼容再转主线程](../../assets/diagrams/ch09/ch09-05-19-nls-thread-model.png)
 
-图：兼容工作只对旧客户端执行；Binder接收段与主线程回调段需要分别测量。
+图：兼容工作只对旧客户端执行；Binder 接收段与主线程回调段要分别测量。
 
 下面的实现把数据库、网络和分析都留在主线程，容易让后续通知回调与应用 UI 消息排队：
 
@@ -331,16 +336,16 @@ public class MyNotificationListener extends NotificationListenerService {
 }
 ```
 
-这段代码既延长本次回调的执行时间，也推迟后续主线程消息，最先表现出来的可能是后续回调与主线程消息积压。要把积压定成 Input ANR，还得有本次等待中的输入连接，再配上对应的输入事件、连接身份和 detector 到期证据；光有 NLS 长回调还不够。其他组件的超时，也按各自的证据核对。
+这段代码既延长本次回调的执行时间，也推迟后续主线程消息，最先表现出来的可能是后续回调与主线程消息积压。要把积压定成 Input ANR，我们还要找到本次正在等待的输入连接，配上对应的输入事件、连接身份和 detector 到期的记录；只有 NLS 长回调，还定不了 Input ANR。其他组件的超时，同样按各自的记录核对。
 
 <!-- gracker-diagram: ch09-05-20-nls-backlog -->
 ![长回调如何推迟主线程消息](../../assets/diagrams/ch09/ch09-05-20-nls-backlog.png)
 
-图：图只说明队列依赖，不给出虚构延迟；NLS长任务本身说明不了本次Input ANR成立。
+图：只说明队列依赖，不给出虚构的延迟数值；NLS 长任务本身还定不了本次 Input ANR。
 
 ### 回调中的快照与转交
 
-NLS 回调的参数来自系统状态，转给后台任务前应复制所需字段，定义好队列容量、覆盖和去重策略。下面的示例用一个 worker 按接受顺序处理允许丢弃的分析样本，并设置有界等待队列；这里的容量 64 由示例选择，不是本章核对的 Android 通知机制给出的系统阈值。示例需要导入 `java.util.concurrent` 中的对应类型和 `android.util.Log`，业务 DTO 与分析方法由应用自己提供：
+NLS 回调的参数来自系统状态，转给后台任务之前先复制需要的字段，再定义好队列容量、覆盖和去重策略。下面的示例用一个 worker 按接受顺序处理允许丢弃的分析样本，并设置有界等待队列；这里的容量 64 是示例自己选的，本章核对的 Android 通知机制里没有这个系统阈值。示例需要导入 `java.util.concurrent` 中的对应类型和 `android.util.Log`，业务 DTO 与分析方法由应用自己提供：
 
 ```java
 public class MyNotificationListener extends NotificationListenerService {
@@ -372,45 +377,47 @@ public class MyNotificationListener extends NotificationListenerService {
 }
 ```
 
-`NotificationSnapshot` 是应用自定义 DTO（只承载数据的对象）。复制时只取业务需要的 key、package、post time（发布时间）、文本摘要和当前通知的 ranking；图片、完整 extras、历史 `RankingMap` 与大 `RemoteViews` 默认都留在后台队列之外。本例在队列满或已关闭时丢弃样本，销毁时取消排队并中断运行任务；业务工作要响应中断，`shutdownNow()` 返回时运行中的任务可能还在收尾。业务若必须保留移除和最终状态，要另行实现按 key 合并、持久化或重新同步协议——这个分析示例按设计就允许丢样本，当不了无损事件通道。
+`NotificationSnapshot` 是应用自定义 DTO（只承载数据的对象）。复制时只取业务需要的 key、package、post time（发布时间）、文本摘要和当前通知的 ranking；图片、完整 extras、历史 `RankingMap` 与大 `RemoteViews` 默认都留在后台队列之外。本例在队列满或已关闭时丢弃样本，销毁时取消排队并中断运行任务；业务工作要响应中断，`shutdownNow()` 返回时运行中的任务可能还在收尾。
+
+业务若必须保留移除和最终状态，要另行实现按 key 合并、持久化或重新同步协议；这个分析示例按设计就允许丢样本，承担不了无损事件通道的角色。
 
 <!-- gracker-diagram: ch09-05-21-nls-bounded-worker -->
 ![有界队列的接受与拒绝](../../assets/diagrams/ch09/ch09-05-21-nls-bounded-worker.png)
 
-图：64是教学容量；该示例允许丢弃，不提供移除或最终状态无损保证，业务需另行实现合并/持久化/重同步。
+图：64 是教学容量；该示例允许丢弃，对移除或最终状态没有无损保证，业务需要另行实现合并、持久化或重新同步。
 
 
 ### 回调完成回执与进程冻结
 
-对带 `IBinderSession` 的绑定，系统还跟踪 dispatch token。NLS 的 MyHandler 在公开回调正常返回后发送完成回执；NMS 收到回执，再按可配置的 `mNlsCompletionDurationMs` 延迟关闭 session 中该次调用，默认延迟 10 秒。这 10 秒是回调完成之后的状态记账宽限；把它读成“回调允许执行 10 秒”的 NLS ANR timer 是误读。
+对带 `IBinderSession` 的绑定，系统还跟踪 dispatch token。NLS 的 MyHandler 在公开回调正常返回后发送完成回执；NMS 收到回执，再按可配置的 `mNlsCompletionDurationMs` 延迟关闭 session 中该次调用，默认延迟 10 秒。这 10 秒是回调完成之后的状态记账宽限；把它读成“回调允许执行 10 秒”的 NLS ANR timer，就读错了。
 
 
-这个 session 与允许冻结的绑定及进程状态更新相关，系统直接注册的 listener 可能就没有它。把工作交给自己的 executor 之后，公开回调已经返回，框架的完成回执也只覆盖到回调返回这一刻，后台持久化或网络请求的完成情况都在回执范围之外。需要持久执行保证的业务，必须使用相应的任务与生命周期协议。
+这个 session 与允许冻结的绑定及进程状态更新相关，系统直接注册的 listener 可能就没有它。我们把工作交给自己的 executor 之后，公开回调随即返回，框架的完成回执也就只覆盖到回调返回这一刻；后台持久化或网络请求什么时候完成，都在回执范围之外。需要持久执行保证的业务，必须使用相应的任务与生命周期协议。
 
 <!-- gracker-diagram: ed09-05-session-ack-and-independent-worker -->
 ![NLS 回执后记账与应用 worker 不共享完成条件](../../assets/diagrams/ch09/ed09-05-session-ack-and-independent-worker.png)
 
-图：仅带IBinderSession的绑定按dispatch token跟踪，系统直接注册可能无session。NLS公开回调正常返回后MyHandler发完成回执，NMS收到后按可配置mNlsCompletionDurationMs延迟结束这次session调用，默认10秒，更新计数和相关进程状态；这不是回调允许执行10秒的独立ANR timer。图中的应用worker仅示被执行器接受的样本，拒绝处理见前述教学代码。worker可以早于或晚于session任务结束，轨道只画较晚的一种无实测比例交叠；框架回执不等待数据库/网络，不提供普通executor的持久执行保证。
+图：只有带 IBinderSession 的绑定按 dispatch token 跟踪，系统直接注册的 listener 可能没有 session。NLS 公开回调正常返回后，MyHandler 发出完成回执；NMS 收到后按可配置的 mNlsCompletionDurationMs 延迟结束这次 session 调用，默认 10 秒，并更新计数和相关进程状态。它和“回调允许执行 10 秒”的独立 ANR timer 是两回事。图中的应用 worker 只画被执行器接受的样本，拒绝处理见前面的教学代码。worker 可以早于或晚于 session 任务结束，轨道只画了较晚的一种交叠，没有实测比例；框架回执不等待数据库和网络，也不为普通 executor 提供持久执行保证。
 
 ### RankingMap 的成本与可见性
 
-每次 posted callback（通知已发布回调）携带的是该 listener 当前可见通知的 ranking map。NMS 会按 listener 过滤用户、通知类型、锁定模式与敏感内容，再构造 `Ranking[]`。因此：
+最后看回调参数本身的成本。每次 posted callback（通知已发布回调）携带的是该 listener 当前可见通知的 ranking map。NMS 会按 listener 过滤用户、通知类型、锁定模式与敏感内容，再构造 `Ranking[]`。因此：
 
 <!-- gracker-diagram: ed09-05-per-listener-ranking-fanout -->
 ![每个 listener 的可见 ranking 独立构造并发送](../../assets/diagrams/ch09/ed09-05-per-listener-ranking-fanout.png)
 
-图：A/B仅为两个listener的支路示意，非设备条目数或数量上限。NMS锁内按各自用户、类型、锁定模式、可见性与敏感内容规则构造Ranking数组，再post各自runnable并oneway发送通知和ranking Parcel；每份map只是该listener当前可见快照，集合与内容可以不同，不能当系统全部通知。消费者按本次key提取必要ranking，缓存每代整份map会延长整批对象存活。频率、可见通知数与listener数增加工作量机会，仍不能推出统一阈值或固定线性耗时；序列化、背压/失败和消费阶段分别实测。
+图：A/B 只是两个 listener 的支路示意，设备上的条目数和数量上限要另算。NMS 在锁内按各自的用户、类型、锁定模式、可见性与敏感内容规则构造 Ranking 数组，再 post 各自的 runnable，并通过 oneway 发送通知和 ranking Parcel。每份 map 只是该 listener 当前可见的快照，集合与内容可以不同，其他记录都留在 map 之外。消费者按本次 key 提取必要的 ranking；缓存每一代整份 map，会延长整批对象的存活。频率、可见通知数与 listener 数增加的是工作量机会，由此推不出统一阈值或固定的线性耗时；序列化、背压/失败和消费阶段要分别实测。
 
-- map 只包含该 listener 可见的通知，其他记录不进入这份 map；不能据此把它当作系统全部通知；
+- map 只包含该 listener 可见的通知，系统里的其他记录都留在 map 之外；
 - 不同 listener 的条目数和内容可能不同；
 - 构造和 Parcel 成本随可见通知数量与 listener 数量增长；
 - 应用缓存旧 map，会拖住整批 ranking 对象的释放。
 
-如果业务只关心本次 `sbn.getKey()`，在回调里调用 `rankingMap.getRanking(key, reusableRanking)` 取出需要的字段就够了；“以后也许会用”而留下的每一代 map，代价就是上一条说的拖住释放。
+如果业务只关心本次 `sbn.getKey()`，我们在回调里调用 `rankingMap.getRanking(key, reusableRanking)` 取出需要的字段就够了；“以后也许会用”而留下的每一代 map，代价就是上一条说的拖住释放。
 
 ## 通知与 ANR 的典型模式
 
-下面六个模式对应前文各条链路的常见故障形态。对照时先确认证据落在哪条链，再按该模式的顺序取证。
+下面六个模式对应前文各条链路的常见故障形态。我们对照时先确认手头的记录落在哪条链上，再按该模式的顺序取证。
 
 ### 模式一：发布应用主线程卡在同步 Binder
 
@@ -423,7 +430,7 @@ trace 停在 `NotificationManager.notify*()`、`BinderProxy.transactNative()` �
 
 ### 模式三：NLS 主线程回调积压
 
-监听器自己的主线程栈落在数据库、JSON、锁或网络等待上。要定成 Input ANR，还需证明该进程存在等待中的输入事件；拿不出这项证据时，结论就写成 NLS 主线程长任务和回调积压。
+监听器自己的主线程栈落在数据库、JSON、锁或网络等待上。要定成 Input ANR，还要有该进程正在等待输入事件的记录；拿不到时，结论就写成 NLS 主线程长任务和回调积压。
 
 
 ### 模式四：高频 update 被限流丢弃
@@ -438,7 +445,7 @@ trace 停在 `NotificationManager.notify*()`、`BinderProxy.transactNative()` �
 
 ### 模式六：渠道创建进入首次关键启动路径
 
-`createNotificationChannel()` 与 `notify()` 都会进入 NMS。固定 channel 可以幂等创建（重复执行不会改变最终结果），放在可控的初始化阶段完成；首次启动前台服务时，大量 channel 迁移、图片读取和通知发布都压进这一段，等于给前台转换窗口加负载。必需 channel 要提前就绪；为省启动耗时把它延后，首个通知会因 channel 缺失被拒绝。
+`createNotificationChannel()` 与 `notify()` 都会进入 NMS。固定 channel 可以幂等创建（重复执行不会改变最终结果），我们把它放在可控的初始化阶段完成；首次启动前台服务时，大量 channel 迁移、图片读取和通知发布都压进这一段，等于给前台转换窗口加负载。必需 channel 要提前就绪；为省启动耗时把它延后，首个通知会因 channel 缺失被拒绝。
 
 
 ## Android 17 通知性能变更
@@ -453,18 +460,18 @@ trace 停在 `NotificationManager.notify*()`、`BinderProxy.transactNative()` �
 | Android 17（API 37） | `Notification.MetricStyle`、Metric value 类型、Semantic Coloring | 指标场景新增系统样式，语义颜色由状态栏等系统 surface（展示区域）解释 |
 
 
-“后台 NLS 统一按包限频”的说法，目前没有 Android 17 一手证据支持，本章未采用。
+“后台 NLS 统一按包限频”的说法，目前在 Android 17 的一手资料里找不到依据，本章没有采用。
 
 ### ProgressStyle 与 Live Update 是两个概念
 
 `ProgressStyle` 描述通知内容；Live Update 讲的是另一件事：系统把 ongoing（持续进行中）通知提升为 promoted ongoing、放到更显眼的 surface。提升要满足 manifest permission（清单声明的权限）、channel importance（渠道重要性）、样式和用户设置等条件，OEM 还可以追加资格规则。
 
-当前官方指南列出 Standard、`BigTextStyle`、`CallStyle`、`ProgressStyle`、`MetricStyle` 等可申请样式，并要求 ongoing、请求提升、相应权限及其他展示资格。固定源码还排除 group summary、自定义视图和 colorized 请求，并检查 channel importance 大于 MIN、非 bundle channel；MetricStyle 的标题资格可由指标提供，显式 `contentTitle` 并非一概必需。内容资格只是第一关：最终是否提升、展示位置是否固定，还看用户——用户可以降级或移除；执行优先级和性能收益要另行验证，从这里推导不出来。
+当前官方指南列出 Standard、`BigTextStyle`、`CallStyle`、`ProgressStyle`、`MetricStyle` 等可申请样式，并要求 ongoing、请求提升、相应权限及其他展示资格。源码这边还排除 group summary、自定义视图和 colorized 请求，并检查 channel importance 大于 MIN、非 bundle channel；MetricStyle 的标题资格可以由指标提供，显式 `contentTitle` 则不一定需要。内容资格只是第一关：最终是否提升、展示位置是否固定，还看用户——用户可以降级或移除；执行优先级和性能收益要另行验证，从资格规则推导不出来。
 
 <!-- gracker-diagram: ch09-05-32-live-eligibility -->
 ![Live Update 的资格与最终展示](../../assets/diagrams/ch09/ch09-05-32-live-eligibility.png)
 
-图：ProgressStyle是内容样式，Live Update是提升展示；固定源码的禁止阈值是MIN而非LOW，提升也不带来确定的性能收益。
+图：ProgressStyle 是内容样式，Live Update 是提升展示；源码里的禁止阈值是 MIN，而非 LOW，提升也不带来确定的性能收益。
 
 > ⚠️ 矛盾：本章引用的旧研究摘要把 ProgressStyle 与自动提升混在一起，并把 LOW importance 写为禁止条件；当前源码检查的是 `importance <= MIN`，且提升还受权限、用户与产品规则约束。原始摘要保留，本章按固定源码和当前指南说明。
 
@@ -492,10 +499,10 @@ if (Build.VERSION.SDK_INT >= 37) {
 `MetricStyle` 至少要包含一个 metric（指标），否则 `build()` 会抛出 `IllegalArgumentException`。源码只绑定前三个 metric，多出来的条目进不了展开布局，所以我们在构造前就把列表限制为三个。
 
 
-Android 17 的 semantic style 常量包括 `UNSPECIFIED`、`INFO`、`SAFE`、`CAUTION` 和 `DANGER`。它们表达信息、安全、警示与危险等语义，颜色由系统 surface 挑选；应用想用这几个值直接指定绿、红、蓝，是行不通的。源码只在满足 feature flag（功能开关）、promoted ongoing 和非 unspecified 等条件时，才给 metric value 应用语义色。
+Android 17 的 semantic style 常量包括 `UNSPECIFIED`、`INFO`、`SAFE`、`CAUTION` 和 `DANGER`。它们表达信息、安全、警示与危险等语义，颜色由系统 surface 挑选；应用拿这几个值去直接指定绿、红、蓝，是行不通的。源码只在满足 feature flag（功能开关）、promoted ongoing 和非 unspecified 等条件时，才给 metric value 应用语义色。
 
 
-`getProgressState()` 读取的是进度 extras，MetricStyle 指标列表不在它的读取范围内。只更新指标、未另外设置进度 extras 时，状态通常保持 NONE；新旧状态相同且符合外层条件的更新，仍可进入包级速率检查——系统样式本身没有配额豁免这条通道。
+`getProgressState()` 读取的是进度 extras，MetricStyle 指标列表不在它的读取范围内。只更新指标、未另外设置进度 extras 时，状态通常保持 NONE；新旧状态相同且符合外层条件的更新，仍可进入包级速率检查——系统样式本身没有配额豁免。
 
 ## 在 Perfetto 中诊断通知 ANR
 
@@ -566,9 +573,12 @@ duration_ms: 30000
 <!-- gracker-diagram: ch09-05-37-buffer-window -->
 ![会话时长与保留历史分开看](../../assets/diagrams/ch09/ch09-05-37-buffer-window.png)
 
-图：图只说明可能的覆盖关系；不声称该配置一定丢失多少秒，也不把duration当成保证留存时长。
+图：只说明可能的覆盖关系；既不表示该配置一定丢失多少秒，也不把 duration 当成保证留存的时长。
 
-这里的 30 秒只是采集时长的设定值；实际能保留多久历史，受事件量、覆盖写和丢包影响，故障前因有没有被覆盖，要看目标 detector、触发前数据与 buffer 实际的丢失/覆盖情况。`atrace_apps` 当前只选了目标应用；想观察 SystemUI 的 APP-tag 自定义 section 或其他系统 tag，就按目标构建追加相应进程和类别，并在结果里确认确实采到了，别默认它们已经进来。
+这里的 30 秒只是采集时长的设定值。实际能保留多久历史，受事件量、覆盖写和丢包影响；故障前因有没有被覆盖，我们要看目标 detector、触发前数据与 buffer 实际的丢失/覆盖情况。
+
+`atrace_apps` 当前只选了目标应用；想观察 SystemUI 的 APP-tag 自定义 section 或其他系统 tag，就按目标构建追加相应进程和类别，并在结果里确认确实采到了，别默认它们已经进来。
+
 
 
 ### 查询应用 section
@@ -606,7 +616,7 @@ ORDER BY slice.dur DESC;
 <!-- gracker-diagram: ch09-05-38-sql-identity -->
 ![从 slice 追到线程与进程身份](../../assets/diagrams/ch09/ch09-05-38-sql-identity.png)
 
-图：同名section可能来自不同进程或线程；查询只是耗时排序入口，跨进程关联要靠upid/utid与时间。
+图：同名 section 可能来自不同进程或线程；查询只是耗时排序的入口，跨进程关联要靠 upid/utid 与时间。
 
 
 ### 查询主线程状态
@@ -656,7 +666,7 @@ adb logcat -b system -d | grep -E \
   'Package enqueue rate|Shedding .* package='
 ```
 
-`dumpsys` 适合确认当前活跃记录、listener、channel 与策略状态；某次超速更新有没有被丢弃，以 NMS 日志和 trace 时间线为准。快照若采在故障之后，已经移除的通知和短暂积压可能已经看不到了；Shedding 日志还受输出节流与日志保留限制；搜索结果为空时，继续结合 trace、状态和可用统计核对。若所采数据没有覆盖拒绝分支，结论应保留缺口，不能保证仅凭 trace 就能判明每次丢弃。
+`dumpsys` 适合确认当前活跃记录、listener、channel 与策略状态；某次超速更新有没有被丢弃，我们以 NMS 日志和 trace 时间线为准。快照若采在故障之后，已经移除的通知和短暂积压可能已经看不到了；Shedding 日志还受输出节流与日志保留限制；搜索结果为空时，继续结合 trace、状态和可用统计核对。若所采数据没有覆盖拒绝分支，结论就保留这个缺口：仅凭 trace 判明每一次丢弃，是保证不了的。
 
 
 ## 与其他机制的关系
@@ -671,7 +681,7 @@ adb logcat -b system -d | grep -E \
 
 ### 「通知 ANR 只发生在使用 NotificationListenerService 的 App」
 
-发布应用、SystemUI 和带 UI 的监听器，都可能因各自主线程阻塞而触发 Input ANR，范围比“用 NLS 的 App”大得多。NLS dispatch completion 的默认 10 秒，是回调完成后延迟更新 Binder session 的记账宽限，把它读成独立的“通知 ANR timer”就错了。前台转换超时在本章固定源码中有 ANR 及崩溃相关路径，另有异步坏通知崩溃；统计时按原始 reason/异常和 detector 分开，ANR 归 ANR、崩溃归崩溃。
+发布应用、SystemUI 和带 UI 的监听器，都可能因各自主线程阻塞而触发 Input ANR，范围比“用 NLS 的 App”大得多。NLS dispatch completion 的默认 10 秒，是回调完成后延迟更新 Binder session 的记账宽限，把它读成独立的“通知 ANR timer”就错了。前台转换超时在本章核对的源码里有 ANR 及崩溃相关路径，另有异步坏通知崩溃；我们统计时按原始 reason/异常和 detector 分开，ANR 归 ANR、崩溃归崩溃。
 
 ### 「`notify()` 是异步的，不会阻塞主线程」
 
@@ -679,7 +689,7 @@ adb logcat -b system -d | grep -E \
 
 ### 「更新被限流时会抛异常」
 
-超速 update 在 NMS 内部返回 `false` 并写系统日志，外部 `enqueueNotificationWithTag()` 的返回值里看不到这次拒绝，应用通常只会看到某次进度没有展示。要可靠发布最终状态，靠的是降低更新频率、并在状态转换时明确发出终态通知；不能把捕获异常重试当作识别这次速率拒绝的机制；其他权限、参数或策略错误仍可能有自己的异常路径。
+超速 update 在 NMS 内部返回 `false` 并写系统日志，外部 `enqueueNotificationWithTag()` 的返回值里看不到这次拒绝，应用通常只会看到某次进度没有展示。要可靠发布最终状态，我们靠的是降低更新频率、并在状态转换时明确发出终态通知；捕获异常再重试，识别不出这类速率拒绝，其他权限、参数或策略错误则仍可能有自己的异常路径。
 
 ### 「自定义通知布局比标准模板性能更好」
 
@@ -687,7 +697,7 @@ adb logcat -b system -d | grep -E \
 
 ### 「Icon 构造方式对性能没影响」
 
-resource、URI 和 bitmap 的成本分别落在资源解析、延迟读取与解码、共享内存复制上。bitmap 预先缩放；URI 的授权要覆盖通知存活期；resource 要保证接收端能解析对应包和资源。三者怎么选，看图片来源、更新频率和目标尺寸；适用于所有来源的统一性能排序，这里是给不出来的。
+resource、URI 和 bitmap 的成本分别落在资源解析、延迟读取与解码、共享内存复制上。bitmap 预先缩放；URI 的授权要覆盖通知存活期；resource 要保证接收端能解析对应包和资源。三者怎么选，我们看图片来源、更新频率和目标尺寸；适用于所有来源的统一性能排序，这里是给不出来的。
 
 
 ## 参考资料
