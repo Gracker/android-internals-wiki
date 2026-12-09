@@ -137,9 +137,9 @@ consolidated_from:
 | 可用的内存证据 | `pss`、`rss` 与应用最近一次资源摘要 | PSS 是按比例分摊共享页后的物理内存，RSS 是包含共享页的驻留物理内存；两者都是最近一次系统采样，可能为 0 |
 | 是否有系统附件 | `traceInputStream`、Android 17 的 `AnrInfo` | 补充 ANR 跟踪记录或 tombstone（系统生成的原生崩溃现场文件）；附件和结构化信息都可能缺失 |
 
-表里的UID是Linux身份，PID是进程标识。package UID是安装时分配给包的身份，并不意味着多个包必然共享一个身份，real UID 是进程实际运行使用的内核 UID，隔离进程里两者可能不同；defining UID 则在外部服务使用应用 Zygote（预先加载运行环境并派生应用进程的模板进程）时标识服务提供方。普通单进程应用里这些值常常相同，到了多进程和外部服务场景就要分别保留。
+表里的 UID 是 Linux 身份，PID 是进程标识。package UID 是安装时分配给包的身份，不同包可以各不相同；real UID 是进程实际运行使用的内核 UID，隔离进程里两者可能不同；defining UID 则在外部服务使用应用 Zygote（预先加载运行环境并派生应用进程的模板进程）时标识服务提供方。普通单进程应用里这些值常常相同，到了多进程和外部服务场景，我们就要把它们分别保留下来。
 
-公开 `ApplicationExitInfo` 没有 `getSubReason()`：AOSP 服务内部的细分原因（subreason）不在第三方应用可读取的 SDK 合约里，普通应用的数据结构把它设成必填字段就会落空。`description` 只供人阅读，它在不同设备、不同版本上的格式都没有稳定保证，想靠解析这段字符串恢复内部subreason，拿不到稳定结果。
+公开 `ApplicationExitInfo` 没有 `getSubReason()`：AOSP 服务内部的细分原因（subreason）不在第三方应用可读取的 SDK 合约里，普通应用的数据结构把它设成必填字段就会落空。`description` 只供人阅读，它在不同设备、不同版本上的格式都没有稳定保证，想靠解析这段字符串恢复内部 subreason，拿不到稳定结果。
 
 归因之外，我们还要把事件分类和产品严重度分开：`REASON_CRASH`、`REASON_CRASH_NATIVE` 和 `REASON_ANR` 通常可直接进入内部稳定性事件流；`REASON_LOW_MEMORY` 要结合 `importance` 和场景判断；用户、包更新、权限与多用户状态变化通常作为时间线背景。计算指标前必须跨来源去重，并明确分子、分母和“用户可感知”的定义。
 
@@ -155,7 +155,7 @@ Android 11 引入 `ActivityManager.getHistoricalProcessExitReasons(packageName, 
 
 公开文档只承诺历史信息放在环形缓冲区里，容量满后淘汰旧记录。AOSP `android-17.0.0_r1` 的默认资源 `config_app_exit_info_history_list_size` 是每包 16 条，设备厂商可以覆盖这个资源值，它同样不在 SDK 合约里。我们再往下看实现：该标签下 `AppExitInfoContainer` 用 `ArrayList<ApplicationExitInfo>` 保存记录，容量超限时删掉时间最早的记录，同一 PID 可以保留多次退出。所以“以 PID 为键、同一 PID 必然覆盖”只是旧实现的结论，放到这个标签上并不成立。
 
-这段代码只读取轻量元数据，trace 也不会在调用线程里复制，但调用仍要放到应用自己的 executor 里。`maxNum = 0` 读的是系统当前保留的记录，本地按版本化来源指纹持久化与upsert，并重扫重叠窗口；摘要已ACK不应阻止之后补到的附件更新。不能只按严格递增wall-clock时间戳跳过已处理记录，系统也没有公开唯一事件ID。
+这段代码只读取轻量元数据，trace 也不会在调用线程里复制，但调用仍要放到应用自己的 executor 里。`maxNum = 0` 读到的是系统当前保留的记录，本地要按版本化的来源指纹持久化并 upsert，再重扫一遍重叠窗口；一条摘要已经 ACK，之后补到的附件更新照样要写进去。系统也没有公开唯一事件 ID，我们不能只按严格递增的 wall-clock 时间戳跳过已处理的记录。
 
 ```kotlin
 import android.app.ActivityManager
@@ -197,7 +197,7 @@ fun readExitSummaries(context: Context, maxNum: Int = 0): List<ExitSummary> {
 }
 ```
 
-`ExitSummary`是本例自定义DTO。调用方先做API30+分支，再在受控后台executor里处理服务缺失、权限/远端异常，并记录`query_failed`；不要把失败转为空列表。该函数只读取元数据，不负责持久队列或去重。`description` 只用于受控明细，稳定分组不要依赖它；`processStateSummary` 与 ANR 字段都可能为 `null`。查询要经 Binder 跨进程调用，批量返回的对象也会占用内存，所以别把它放进首帧关键路径同步执行。
+`ExitSummary` 是本例自定义的 DTO。调用方先做 API 30+ 分支，再在受控的后台 executor 里处理服务缺失、权限或远端异常，并把 `query_failed` 记下来；失败就按失败上报，别把它转成空列表。这个函数只读取元数据，持久队列和去重都不在它的职责里。`description` 只用于受控明细，稳定分组时我们不要依赖它；`processStateSummary` 与 ANR 字段都可能为 `null`。查询要经 Binder 跨进程调用，批量返回的对象也会占用内存，所以别把它放进首帧关键路径同步执行。
 
 `reason` 是分类主字段，`status` 怎么解释取决于 `reason`：进程调用 `exit()` 时，`status` 保存退出码；进程因操作系统信号结束时，保存的是信号编号。业务协议应保存 SDK 枚举值与采集设备的 API 级别，不要自行复制 `reason` 的整数常量。
 
@@ -261,7 +261,7 @@ API 30+ 上轻量状态机仍值得保留，用来提供业务场景和发现系
 <!-- gracker-diagram: a291-05-koom-fork-dump-versioned-mechanism -->
 ![KOOM 2.2.2：fork dump 的父子职责和私有依赖](../../assets/diagrams/ch26/a291-05-koom-fork-dump-versioned-mechanism.png)
 
-图：按固定commit画出fork后两分支：父进程恢复ART并等待，子进程转储后退出。调用者仍会等待结果，暂停和fork也有成本。
+图：按固定 commit 画出 fork 后两分支：父进程恢复 ART 并等待，子进程转储后退出。调用者仍会等待结果，暂停和 fork 也有成本。
 
 #### 低版本证据等级与统一事件模型
 
@@ -278,7 +278,7 @@ Android 5–10 的退出推断，我们要把结论、置信度和原始证据�
 
 统一数据域中，`system_reason_code` 只接收 API 30+ `ApplicationExitInfo` 的公开 `reason`；`legacy_reason` 只接收应用规则结论；`reason_source` 区分 `android_system`、`external_platform`、`app_confirmed` 和 `app_inferred`。
 
-`coalesce()`（返回第一个非空值的数据库函数） 把两类原因合成一个字段时，会丢掉证据来源。事件还应保留 `session_id`、`process_name`、设备启动周期、前一进程启动的单调时间、发现旧会话的时间、`confidence`、原始证据数组 `evidence[]`、附件引用、采集器与规则版本。
+用 `coalesce()`（返回第一个非空值的数据库函数）把两类原因合成一个字段，会丢掉证据来源。事件还应保留 `session_id`、`process_name`、设备启动周期、前一进程启动的单调时间、发现旧会话的时间、`confidence`、原始证据数组 `evidence[]`、附件引用、采集器与规则版本。
 
 低版本没有可靠的退出时间，下一次启动时间只表示何时发现旧会话未闭合；PID 还会复用。关联时用会话、进程、构建、设备启动周期和证据指纹（evidence fingerprint，由多项稳定特征生成的匹配键）。外部 ANR 或崩溃记录匹配不上唯一来源时，保留候选及分数，别为了凑一个统一事件而丢掉来源关系。
 
@@ -291,12 +291,12 @@ Android 5–10 的退出推断，我们要把结论、置信度和原始证据�
 
 下面的流程图里，我们把元数据与大附件分开处理：trace 复制失败不挡退出摘要进队列；上传成功后仍保留来源键（key），避免下一次启动重复计数。图中的 upsert 表示“来源指纹已存在则更新，不存在则插入”。
 
-退出元数据按来源指纹upsert后独立排队；符合采样和字节预算时再读取、校验并原子发布附件。摘要和附件各自ACK，服务端保存来源关系后再跨来源关联。
+退出元数据按来源指纹 upsert 后独立排队；符合采样和字节预算时，再读取、校验并原子发布附件。摘要和附件各自 ACK，服务端保存来源关系后再做跨来源关联。
 
 <!-- gracker-diagram: a291-06-metadata-and-attachment-independent-spools -->
 ![摘要先入队，后补附件按来源身份独立更新](../../assets/diagrams/ch26/a291-06-metadata-and-attachment-independent-spools.png)
 
-图：摘要持久化、附件生成、上传与跨来源归并分别记状态；已见过元数据不代表之后无需检查新附件。
+图：摘要持久化、附件生成、上传与跨来源归并分别记状态；已经见过的元数据，之后仍要检查有没有新附件。
 
 系统稍后可能为已有记录补上 ANR trace，所以这里需要 upsert。若本地只保存“已看过 `timestamp`”并永久跳过该记录，就可能漏掉后来出现的附件。
 
@@ -385,7 +385,9 @@ GWP-ASan 抽样检测堆内存越界与释放后使用，MTE 是硬件内存标�
 | 应用请求采集 | App 已知问题正在复现，能否请求一次 profile | Android 15 / API 35 | `ProfilingManager#requestProfiling()`，或 AndroidX Profiling | system trace、Java heap dump、heap profile、stack sampling |
 | 系统事件触发采集 | 系统识别到特定事件时，能否保存事件前后的 profile | Android 16 / API 36 | `addProfilingTriggers()`、全局结果监听器 | 后台 trace 快照、Java heap dump、stack sample 等 |
 
-三条路径各有分工。退出追溯记录的是进程终点，适合确认由 ANR、原生崩溃、用户操作或系统资源处置引起的退出，但通常缺少故障前的完整运行时序；应用请求采集针对我们可以控制的复现时段；系统事件触发采集按trigger各自契约运行且受限流；需要历史trace的类型依赖后台采样，OOM可请求heap dump，cold-start会新建采集，用来捕获难以预测的事件。
+三条路径各有分工。退出追溯记录的是进程终点，适合确认由 ANR、原生崩溃、用户操作或系统资源处置引起的退出，但通常缺少故障前的完整运行时序；应用请求采集针对我们可以控制的复现时段；系统事件触发采集则按每种 trigger 各自的契约运行，并受系统限流。
+
+再看触发式采集内部：需要历史 trace 的类型依赖后台采样；OOM 可以请求 heap dump；cold-start 则新建一份采集，用来捕获难以预测的事件。
 
 一次问题可以关联多条路径。例如，ANR 发生时系统可能生成触发式 system trace；进程随后被杀，下次启动又能读到 `ApplicationExitInfo`。两者要作为独立来源归档，再通过时间、进程和事件语义建立关联——时间相近，不构成覆盖其中一份的理由。
 
@@ -404,7 +406,7 @@ GWP-ASan 抽样检测堆内存越界与释放后使用，MTE 是硬件内存标�
 
 API 36.1 是 Android 16 的 minor SDK release（次版本 SDK 发布），同一大版本内也可以新增 API；它和 `SdkExtensions.getExtensionVersion()` 表示的 Mainline SDK Extension（可由模块更新提供的扩展版本）是两套版本机制。
 
-调用36.1新API前，先检查`Build.VERSION.SDK_INT >= 36`，再检查`Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1`；`SDK_INT` 只记录大版本，靠 `SDK_INT >= 36` 分不出 36.0 和 36.1。Android 17 的 `SDK_INT_FULL` 高于该值，同样满足条件。
+调用 36.1 新 API 之前，我们先检查 `Build.VERSION.SDK_INT >= 36`，再检查 `Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1`。`SDK_INT` 只记录大版本，靠 `SDK_INT >= 36` 分不出 36.0 和 36.1；Android 17 的 `SDK_INT_FULL` 高于该值，同样满足条件。
 
 
 ### Android 10–14：沿用前文退出证据
@@ -428,7 +430,7 @@ Android 15 / API 35 引入公开的 `ProfilingManager`，实现位于 Mainline P
 | stack sampling | 定期抽取线程调用栈，用较低成本观察 CPU 热点 | 短函数和瞬态热点可能未被采到 |
 | system trace | 记录调度、Binder、应用 trace 等系统时间线，用于分析启动和卡顿 | 缓冲区和时长影响文件大小与覆盖范围 |
 
-请求通过异步回调返回，并且可能不执行。系统级与应用级rate limiter（频率限制器）、已有任务、执行或后处理错误、磁盘不足、非法参数都可能使请求失败，系统也可能延后开始。应用要归档 `ProfilingResult#getErrorCode()` 和可选的 `getErrorMessage()`，并把“请求已发出”和“结果已生成”作为两个状态。
+请求通过异步回调返回，并且可能不执行。系统级与应用级的 rate limiter（频率限制器）、已有任务、执行或后处理错误、磁盘不足、非法参数都可能使请求失败，系统也可能延后开始。应用要归档 `ProfilingResult#getErrorCode()` 和可选的 `getErrorMessage()`，并把“请求已发出”和“结果已生成”作为两个状态。
 
 结果回调有两个入口：
 
@@ -437,14 +439,14 @@ Android 15 / API 35 引入公开的 `ProfilingManager`，实现位于 Mainline P
 
 如果请求没有同时提供专用 listener / executor，进程也没有已注册的全局 listener / executor 组合，系统会丢弃该请求，不会启动采集。系统触发的结果没有请求现场的 callback（回调），只能经全局监听器交付；应用若在生成结果时未运行，下次启动并重新注册监听器后仍可能收到该结果。
 
-成功文件的位置必须读取 `ProfilingResult#getResultFilePath()`；目录结构和文件命名属于实现细节，上传器不要自行拼接 `/data/user/0/<package>/files/profiling/...`。`ProfilingResult`在API35提供error code、error message、结果路径与tag；`getTriggerType()`从API36才加入，要单独做版本检查。仅`ERROR_NONE`才进入成功文件处理；tag是调用方附加的短标识；它没有 `getProfilingType()`。
+成功文件的位置必须读 `ProfilingResult#getResultFilePath()`；目录结构和文件命名属于实现细节，上传器不要自行拼接 `/data/user/0/<package>/files/profiling/...` 这样的路径。`ProfilingResult` 在 API 35 提供 error code、error message、结果路径与 tag；`getTriggerType()` 从 API 36 才加入，要单独做版本检查。只有 `ERROR_NONE` 才进入成功文件处理；tag 是调用方附加的短标识；它也没有 `getProfilingType()`。
 
 主动请求时，应用要把请求类型和自有 request ID 一起保存。系统触发时，应根据 trigger type、tag 和收到的文件类型归档，数据模型中不要虚构 profiling type 字段。
 
 
 ### Android 16-17：系统事件触发 profiling
 
-trigger注册表达应用对某类事件结果的兴趣，不保证一定有产物。需要历史trace快照的类型，要求事件发生时系统抽样后台trace正在运行、注册有效且预算允许；其ring buffer满后覆盖旧事件。OOM heap dump与cold-start新建trace/stack采样按各自机制处理，不能套用同一后台trace前提。
+注册 trigger 表达的是应用对某类事件结果的兴趣；产物要等条件满足才会出现。需要历史 trace 快照的类型，要求事件发生时系统抽样的后台 trace 正在运行、注册有效且预算允许；它的 ring buffer 满了就覆盖旧事件。OOM heap dump 与 cold-start 新建的 trace/stack 采样各有各的机制，我们要分别对待，不能套用同一个“已有后台 trace 正在运行”的前提。
 
 #### API 36
 
@@ -479,14 +481,14 @@ trigger注册表达应用对某类事件结果的兴趣，不保证一定有产�
 
 #### MemoryLimiter 的退出与触发证据
 
-Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVersion` 限制。被其终止的进程表现为 `REASON_OTHER`，`getDescription()` 包含精确字符串 `"MemoryLimiter:AnonSwap"`；命中限制时，`TRIGGER_TYPE_ANOMALY` 还可能提供 Java heap dump，但仍受设备覆盖、相应功能flag与配置、资源及限流约束；这类heap dump不能简单套用“已有后台system trace”的前提。
+Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVersion` 限制。被它终止的进程表现为 `REASON_OTHER`，`getDescription()` 包含精确字符串 `"MemoryLimiter:AnonSwap"`；命中限制时，`TRIGGER_TYPE_ANOMALY` 还可能提供 Java heap dump，但仍受设备覆盖、相应功能 flag 与配置、资源及限流约束。这类 heap dump 的前提要单独看，“已有后台 system trace”那一套在这里并不适用。
 
 机器判断只认文档明确保证的完整标记：宽泛的 `"MemoryLimiter"` 匹配不了，把所有 `REASON_OTHER` 都归入内存限制同样行不通。MemoryLimiter kill 与 Java `OutOfMemoryError` 是两回事：前者走 anomaly trigger，后者才对应 `TRIGGER_TYPE_OOM`。
 
 `TRIGGER_TYPE_OOM` 依赖默认未捕获异常处理路径。`UncaughtExceptionHandler` 是线程异常无人处理时的末端回调；自定义 handler 如果不继续调用原默认 handler，系统就用不上这个 trigger。应用仍可在合适时机主动请求 Java heap dump，但要评估进程当时是否还有足够资源完成请求。
 
 
-`TRIGGER_TYPE_ANOMALY` 的产物没有固定格式。Android 17 文档列出的场景包括：命中系统内存限制时返回 heap dump，过量 Binder 调用时返回 stack sample；采集和处置的先后安排不能当作“应用回调必在终止前执行”的保证。该tag的MemoryLimiter含触发、延迟和可禁用kill等配置；结果投递还可能跨进程重启，应独立记录触发、文件生成和回调交付。
+`TRIGGER_TYPE_ANOMALY` 的产物没有固定格式。Android 17 文档列出的场景包括：命中系统内存限制时返回 heap dump，过量 Binder 调用时返回 stack sample。采集和处置的先后安排由系统决定，我们不能把它当作“应用回调必在终止前执行”的保证。该 tag 的 MemoryLimiter 含触发、延迟和可禁用 kill 等配置；结果投递还可能跨进程重启，触发、文件生成和回调交付要分别记成独立状态。
 
 多个 package 共享同一 UID、并同时注册某些异常 trigger 时，系统可能不提供附件。这时结果处理器先看 trigger type、tag 和文件，再选择解析器。
 
@@ -497,7 +499,7 @@ Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVe
 <!-- gracker-diagram: a291-14-cold-start-discard-buffer-and-fully-drawn -->
 ![冷启动触发新建采集，discard buffer 保留最早事件](../../assets/diagrams/ch26/a291-14-cold-start-discard-buffer-and-fully-drawn.png)
 
-图：冷启动触发可延迟开始；fully-drawn停止采集，未报告时默认5秒。discard满后丢新事件，不能保证捕获进程起点。
+图：冷启动触发可能延迟开始；fully-drawn 停止采集，未报告时默认 5 秒。discard 满后丢新事件，所以进程起点未必被捕获。
 
 ### 系统事实与应用推断的归档
 
@@ -517,7 +519,7 @@ Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVe
 | `traceKind`、`traceHash` | `anr_trace`、`native_tombstone_proto` 或 `none`；hash 是按文件内容计算的摘要 |
 | `appVersion`、`device`、`osBuild`、`apiLevel` | 解释版本差异所需环境 |
 
-退出指纹可将包名、进程名、UID、PID、时间戳、reason与status做带版本的无歧义编码，再取摘要；null与空串也要区分。它是尽力身份而非SDK唯一事件ID。后补附件独立upsert；若平台后续修订分类导致指纹变化，保留候选关联与规则版本，不能声称从此绝不重复。系统会在进程退出后复用 PID，主键里只有 PID，两次退出就区分不开。读取窗口可能重复返回同一条历史记录，因此应先按完整系统字段去重，再与客户端案例做候选关联。
+退出指纹可以把包名、进程名、UID、PID、时间戳、reason 与 status 做带版本的无歧义编码，再取摘要；null 与空串也要区分。它只是尽力匹配用的身份，SDK 并没有提供唯一事件 ID。后补附件走独立的 upsert；若平台后续修订分类导致指纹变化，就保留候选关联与规则版本，重复仍然可能发生，我们不能声称从此绝不重复。系统会在进程退出后复用 PID，主键里只有 PID 的话，两次退出就区分不开。读取窗口可能重复返回同一条历史记录，所以要先按完整系统字段去重，再与客户端案例做候选关联。
 
 #### profiling 结果字段
 
@@ -533,7 +535,7 @@ Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVe
 | `artifactMime`、`artifactHash`、`artifactSize` | 按收到的文件计算；MIME 表示文件内容类型，hash 用于校验内容与去重 |
 | `caseId`、`sessionId` | 应用侧关联字段 |
 
-主动请求按应用持久化的request ID建立请求身份；同一结果可能同时到专用与全局listener，文件hash作为附件去重键。系统trigger没有公开稳定结果ID或结果时间戳；相同非空产物可用trigger type、tag与内容hash尽力去重，首次接收时间另存，不能把每次重投递的接收时间放进稳定键。无文件的错误回调保留本地接收ID和error code；未收到回调另记未知。缺少稳定平台身份时保留重复/冲突计数和来源，不通过立即重复请求掩盖限流。
+主动请求按应用持久化的 request ID 建立请求身份；同一结果可能同时到达专用与全局 listener，文件 hash 作为附件去重键。系统 trigger 没有公开稳定的结果 ID 或结果时间戳；相同非空产物可以用 trigger type、tag 与内容 hash 尽力去重，首次接收时间另存，稳定键里则不要放入每次重投递的接收时间。无文件的错误回调保留本地接收 ID 和 error code；未收到回调另记未知。缺少稳定平台身份时，我们保留重复/冲突计数和来源，别用立即重复请求去掩盖限流。
 
 
 #### 常见事件的关联规则
