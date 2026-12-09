@@ -3,8 +3,10 @@ title: FrameTracer 与 FrameTimeline 分析
 chapter: '14.13'
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-08-13'
-last_verified_against: AOSP android-17.0.0_r1 / Perfetto v57.2 / official FrameTimeline and Android graphics sync docs
+last_verified: '2026-12-09'
+last_source_verified_at: '2026-12-09'
+last_idle_audit_at: '2026-12-09T14:44:52+08:00'
+last_verified_against: AOSP android-17.0.0_r1 / Perfetto v57.2 and v58.2 / official FrameTimeline and Android graphics sync docs
 confidence: high
 sources:
 - type: aosp
@@ -56,7 +58,7 @@ consolidated_from:
 
 排查卡顿时，我们手里常有两条数据：FrameTimeline 判断某个 SurfaceFrame 或 DisplayFrame 是否按预测时间完成——SurfaceFrame 是某个 layer 提交的一帧，DisplayFrame 是 SurfaceFlinger 把一个或多个 SurfaceFrame 合成后送去显示的一帧；FrameTracer 则记录 buffer 从 Producer（生成并提交 buffer 的一方）持有，经过提交、可供读取，到 latch（SurfaceFlinger 选中该 buffer 用于合成）和 present（显示系统给出呈现反馈）的各个时间点。
 
-> 源码基线：AOSP `android-17.0.0_r1`，内核 `android17-6.18-2026-06_r6`（Android 17 / API 37）。FrameTracer 事件在 `frameworks/native` 的 SurfaceFlinger 里解读；追查 DMA-BUF（跨驱动共享的 buffer）、`sync_file`（把 fence 暴露为文件描述符的内核接口） 或 `dma-fence`（同步栅栏） 时以该内核版本为准。本轮 SQL 以 native Perfetto v57.2 `trace_processor_shell` 为主并与 v58.2 对照，实际执行边界和合成输入见文末说明；平台 producer、proto 与主机 importer 的版本分别固定。
+> 源码基线：AOSP `android-17.0.0_r1`，内核 `android17-6.18-2026-06_r6`（Android 17 / API 37）。FrameTracer 事件在 `frameworks/native` 的 SurfaceFlinger 里解读；追查 DMA-BUF（跨驱动共享的 buffer）、`sync_file`（把 fence 暴露为文件描述符的内核接口） 或 `dma-fence`（同步栅栏） 时以该内核版本为准。文中的 SQL 以 native Perfetto v57.2 `trace_processor_shell` 为主，并与 v58.2 对照；平台 producer、proto 与主机 importer 的版本分别固定。
 
 两套数据经常出现在同一条 trace 中，却使用不同的 ID 和时间含义，中间还隔着三种 fence：acquire fence（限制 Consumer 读取时机的同步栅栏） 约束 Consumer（读取 buffer 的一方） 何时可以读取 buffer，present fence 标记显示设备何时完成该帧的 present，release fence 通知 Producer 何时可以安全复用旧 buffer。一旦混用 `frame_number`、FrameTimeline token 和这三种 fence，语法正确的查询也会得出错误归因。
 
@@ -94,6 +96,8 @@ SurfaceFlinger（下文简称 SF）注册了两条独立的 Perfetto 数据源�
 | `LATCH`<br>发射：`Layer::`<br>`latchBufferImpl()` 附近 | SF 采纳该 buffer 的 latch 时间 | Android 13+ 允许特定 unsignaled buffer 先 latch，读取前仍须遵守 fence |
 | `FALLBACK_COMPOSITION`<br>发射：`OutputLayer::`<br>`requiresClientComposition()` 为真时 | 该 layer 被加入 client composition 的时间戳 | client composition 指 RenderEngine 使用 GPU 合成；这里记录的是任务被安排进入该路径的时间，不是 GPU 完成时间 |
 | `PRESENT_FENCE`<br>发射：post-composition 路径 | display present fence signal；无有效 fence 时使用 HWC present timestamp 推导值 | HWC 是 Hardware Composer（硬件合成器）；present fence 按 display 和 frame 生成，FrameTracer 把同一个 display 反馈记到相关 layer 上 |
+
+这六类是该 tag 的事件集合，不保证每条路径、每一帧都有完整记录。`Layer::setRenderCommandBufferFrameId()` 仍留有补齐 `setBuffer()` 中 dequeue 记录逻辑的 TODO，latch 统计处也标注 OOPR 路径的 acquire fence 可能为 `SIGNAL_TIME_INVALID`。遇到这类路径时，先核对提交分支与 fence 有效性，缺少事件不能直接推断 Producer 没有工作。
 
 下面这张图把六个事件放回 Producer、SurfaceFlinger 与显示系统的公共路径。Producer 生成并提交图像内容，BufferQueue 在 Producer 与 Consumer 之间传递 buffer；在这条路径中，SF 选择要使用的 buffer，RenderEngine 或 HWC 再负责后续合成。虚线 release 路径只用于说明真实的 buffer 回收关系，不属于 AOSP FrameTracer 的 emit 集合。
 
@@ -384,10 +388,12 @@ DisplayFrame 的 protobuf 记录只有自己的 display token，没有 surface t
 #### 应用侧
 
 - Expected slice 的起点是 Choreographer 回调被计划运行的时刻；slice 表示系统为应用准备该帧安排的时间窗口。
-- Actual slice 的起点是 `Choreographer#doFrame` 或 `AChoreographer_vsyncCallback` 开始运行的时刻。
-- 对有buffer且完成信号有效的SurfaceFrame，Actual终点取producer acquire fence signal与queue/post时刻的较晚者；固定17实现遇到pending acquire fence时先回退到queue时刻。bufferless记录另有路径；把这一终点统一读成“GPU已完成”，超出了它承载的信息。
+- Actual slice 通常从 `Choreographer#doFrame` 或 `AChoreographer_vsyncCallback` 开始运行的时刻起算，但实际起点不可用或预测过期时有替代路径。
+- 对未丢弃、带 buffer 且完成信号有效的 SurfaceFrame，Actual 终点取 producer acquire fence signal 与 queue/post 时刻的较晚者；固定 Android 17 实现遇到 pending acquire fence 时先回退到 queue 时刻。Dropped 帧以 `mDropTime` 结束，bufferless 记录另有路径，Actual 终点不能统一读成“GPU 已完成”。
 
-`Choreographer#doFrame` 只覆盖主线程回调区间，Actual SurfaceFrame 还考虑异步 GPU 工作和提交时刻，所以 `doFrame` 较短只说明主线程回调占用短；该帧有没有赶在 ready（应当就绪）deadline（必须准备完成的时间）之前就绪，要由 Actual 的终点回答。Android 17 的 trace 名为 `Choreographer#doFrame <vsyncId>`，例如 `Choreographer#doFrame 12345`；方括号形式不符合该 tag 的源码。
+Android 17 的 `SurfaceFrame::traceActuals()` 在实际起点尚不可用时使用预测起点；预测过期时，使用该帧终点之前的替代时间作为起点，`trace()` 也不输出该帧的 Expected。遇到 `Expired Prediction` 时，Actual 宽度不能直接当成实测的回调到完成时长。缺少 Expected 还可能来自数据覆盖不足，需结合 `prediction_type` 判断。
+
+`Choreographer#doFrame` 只覆盖主线程回调区间，正常出帧路径的 Actual SurfaceFrame 还考虑异步 GPU 工作和提交时刻，所以 `doFrame` 较短只说明主线程回调占用短；判断该帧有没有赶在 ready（应当就绪）deadline（必须准备完成的时间）之前就绪，还需核对 Actual 起止点的来源与完成信号状态。Android 17 的 trace 名为 `Choreographer#doFrame <vsyncId>`，例如 `Choreographer#doFrame 12345`；方括号形式不符合该 tag 的源码。
 
 <!-- gracker-diagram: ch14-13-17-app-expected-actual -->
 ![App预期窗口与实际ready端点](../../assets/diagrams/ch14/ch14-13-17-app-expected-actual.png)
@@ -715,7 +721,7 @@ FrameTimeline trace 的最低平台是 Android 12，API 33 只限定应用代码
 ### 使用限制
 
 - Expected 是调度预测窗口，不是刷新周期的同义词。
-- Actual 应用 slice 覆盖回调起点到 GPU/post 的较晚时刻，范围不止 `doFrame` CPU 时长。
+- Actual 应用 slice 的常规终点取 acquire fence signal 与 queue/post 的较晚时刻；pending acquire、dropped、bufferless 和替代起点需分别解释，不能把所有 Actual 宽度都当成实测 GPU 或回调耗时。
 - `on_time_finish`、`present_type`、`jank_type`、`jank_tag` 要联合判断。
 - `surface_frame_token` 对齐同一应用帧；`display_frame_token` 连接应用帧与显示帧。
 - 一个 display frame 可以组合许多 layer，重复的 display token 不表示重复采样。
@@ -728,8 +734,6 @@ FrameTimeline trace 的最低平台是 Android 12，API 33 只限定应用代码
 ## 小结
 
 回到开头的问题：FrameTimeline 用 expected/actual 时间和 frame token 选出异常帧、区分 App 与 SurfaceFlinger 侧原因，FrameTracer 用 BufferQueue frame number 和 Graphics Frame Event 补充 queue、acquire、latch、composition 与 present 阶段。两套 ID 各自独立，各阶段时长也只覆盖自己那段路径，端到端可见延迟要把整条链路组合起来看。我们的使用顺序是先用 FrameTimeline 定帧，再用 FrameTracer、线程状态、GPU/HWC 和 fence 数据解释等待，这样才不会把颜色或单个时间点直接写成根因。
-
-本轮验收范围：native Trace Processor57.2/58.2对受控protobuf输入执行全部5条SQL；同帧号多buffer、提前acquire、缺queue、开放phase、共享Expected去重、同名进程、缺Expected、零/开放帧、Yes/No/Unspecified、SF唯一/缺失/多匹配均有固定预期。Expected异常重复另用兼容表模型检验守卫。Java仅用固定API37公共SDK离线编译；两段配置按固定17描述符编码，adb命令仅查bash语法。没有执行Android设备录制、SF/内核构建、API回调实机运行或光学/性能因果实验。
 
 ## FrameTimeline 参考源码与验证材料
 
