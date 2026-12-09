@@ -130,9 +130,9 @@ ANR（Application Not Responding，应用无响应）是系统判定应用在特
 | `FOREGROUND_SERVICE_TYPE_SHORT_SERVICE` | `mShortFgsTimeoutDuration` 默认约 3 分钟；`onTimeout()` 后还有 `mShortFgsAnrExtraWaitDuration` 默认 10 秒 | 仍未停止服务时触发 ANR。 |
 | 以 Android 15 及以上为目标平台的 `dataSync` / `mediaProcessing` | 应用处于后台时，每种类型在 24 小时内累计约 6 小时；用户把应用带到前台会重置额度 | 收到 `onTimeout()` 后仍不停止会抛出内部 `RemoteServiceException` 并导致崩溃，不能归类为 ANR。 |
 
-这些默认值来自 `android-17.0.0_r1` 源码，产品代码仍应在业务可接受的时间内结束工作；拿系统超时减去一小段时间当日常预算，执行时仍贴着系统上限，稍有波动就越界。
+表里的默认值描述的是 AOSP 行为，产品代码仍应在业务可接受的时间内结束工作；拿系统超时减去一小段时间当日常预算，执行时仍贴着系统上限，稍有波动就越界。
 
-版本边界必须保留：本篇固定标签里的 `ActiveServices.serviceForegroundTimeout()` 停止服务后，延迟进入 `serviceForegroundTimeoutANR()`；当前 [FGS 故障排查文档](https://developer.android.com/develop/background-work/services/fgs/troubleshooting) 仍说明 `ForegroundServiceDidNotStartInTimeException` 崩溃路径。旧版本或厂商实现不能直接套用本表的 Android 17 默认值与结果，报告分类应结合系统构建、退出原因和实际堆栈确认。
+这里有一处版本差异要留意：本篇固定标签里的 `ActiveServices.serviceForegroundTimeout()` 停止服务后，延迟进入 `serviceForegroundTimeoutANR()`；当前 [FGS 故障排查文档](https://developer.android.com/develop/background-work/services/fgs/troubleshooting) 仍说明 `ForegroundServiceDidNotStartInTimeException` 崩溃路径。旧版本或厂商实现未必与表一致，套用前先核对系统构建、退出原因和实际堆栈；报告分类也以这些信息为准。
 
 
 ### 从类型进入修复路径
@@ -156,6 +156,8 @@ ANR（Application Not Responding，应用无响应）是系统判定应用在特
 主线程要处理 Looper 消息、组件回调、窗口与输入相关的工作，治理的目标是：每个同步阶段都有明确的耗时预算，每个等待都能找到所有者，超出预算的工作可以取消、降级或延后。这一节我们按“先选执行位置、再立预算”的顺序展开。
 
 ### 先按工作性质选择执行位置
+
+主线程上一项工作该挪到哪里，先看它的性质：
 
 | 工作 | 合适的执行位置 | 约束 |
 |---|---|---|
@@ -203,14 +205,14 @@ class ArticleViewModel(
 
 这段代码把线程选择作为依赖传入，测试时可以替换调度器。取消协程能拦住后续步骤，但 Java 阻塞 I/O、JNI 或同步 Binder 能否立刻停下来，要看底层 API 响应中断还是提供取消接口。
 
-### 启动阶段不要制造“异步假象”
+### 启动阶段的“异步假象”
 
 `Application.onCreate()`、Activity 创建和 provider 安装共享主线程。启动管理框架能整理依赖顺序，但把初始化移到后台这件事它不会替我们做：
 
 - **[AndroidX App Startup](https://developer.android.com/topic/libraries/app-startup)**：`InitializationProvider` 仍在启动时同步执行 `Initializer.create()`。它解决的是合并 provider、声明依赖和按需关闭自动初始化；初始化本身耗不耗时，仍要组件作者自己设计异步接口。
 - **第三方 SDK**：先确认 SDK 是否允许延迟或后台初始化。擅自换线程可能违反其线程约束，造成更晚出现的崩溃或数据缺失。
 - **StrictMode**：`detectDiskReads()`、`detectDiskWrites()` 等负责检测，`penaltyLog()`、`penaltyDeath()` 等策略决定处理方式，两者要配齐——只加检测不加策略，主线程 I/O 不会自己抛异常。
-- **[SharedPreferences](https://developer.android.com/reference/android/content/SharedPreferences.Editor)**：`apply()` 把磁盘写入排队，但 Android 框架会在部分组件生命周期边界等待尚未完成的 queued work（框架登记的待完成任务）。短时间大量 `apply()` 可能把阻塞推迟到 Activity 或 Service 回调，批量写入和减少频率比机械替换 `commit()` 更可靠。
+- **[SharedPreferences](https://developer.android.com/reference/android/content/SharedPreferences.Editor)**：`apply()` 把磁盘写入排队，但 Android 框架会在部分组件生命周期的特定时刻等待尚未完成的 queued work（框架登记的待完成任务）。短时间大量 `apply()` 可能把阻塞推迟到 Activity 或 Service 回调，批量写入和减少频率比机械替换 `commit()` 更可靠。
 - **WorkManager**：适合需要持久化、满足约束后再执行的工作。页面打开后立刻需要的结果仍要使用明确的异步接口和界面状态。
 
 启动优化要记录每个初始化项的调用线程、依赖、可延迟条件、失败处理与完成时刻；只记一句“已经异步”，说明不了主线程预算有任何改善。
@@ -232,7 +234,7 @@ class ArticleViewModel(
 
 Binder 是 Android 的主要 IPC（inter-process communication，进程间通信）机制，同步调用会让调用线程一直等到对端处理完成。而 Binder 驱动没有为每笔普通同步事务提供应用可配置的通用超时，对端进程 CPU 饥饿、Binder 线程池占满、锁等待或再次调用其他进程，都可能把等待拉长。这一节我们就看在调用方和服务端两侧怎么管住这种等待。
 
-### 调用方要控制等待位置与协议
+### 调用方的等待位置与协议
 
 主线程上的同步 Binder 只适合经过测量、结果稳定又没有替代方案的轻量操作，更常见的做法是我们都熟悉的几条：
 
@@ -283,6 +285,8 @@ Binder 是 Android 的主要 IPC（inter-process communication，进程间通信
 
 ### 锁设计的工程约束
 
+落到锁的设计上，我们按下面几条约束来检查：
+
 - **固定获取顺序**：需要多把锁时，在模块内规定稳定顺序，并用代码审查或测试检查反向获取。
 - **临界区只保留内存状态变更**：磁盘、网络、Binder、等待 future（代表尚未完成结果的句柄）和外部回调都放到锁外；需要一致视图时，在锁内生成不可变快照，锁外执行耗时操作。
 - **明确数据所有者**：单线程所有权、不可变对象或消息传递常比多处共享可变状态更容易验证。
@@ -293,7 +297,7 @@ Binder 是 Android 的主要 IPC（inter-process communication，进程间通信
 
 `Thread.getStackTrace()` 能从监测线程拿到处于 `BLOCKED` 状态的主线程栈。线上样本还要同时抓锁持有者和相邻线程——只抓主线程的话，我们只能看到“主线程在等”，看不到等待为什么没有结束。
 
-### 把跨进程调用纳入锁图
+### 跨进程调用与锁图
 
 下面这个顺序单进程审查很容易漏，跨进程看才明显：
 
@@ -302,7 +306,7 @@ Binder 是 Android 的主要 IPC（inter-process communication，进程间通信
 3. 应用 Binder 线程处理回调时也需要锁 A。
 4. 主线程等远端返回，Binder 线程等主线程释放锁 A。
 
-这里锁 A 只存在于应用进程，等待环却跨过了 Binder。规则还是那条：持锁期间不调用未知代码，也不做同步 IPC（inter-process communication）。 普通同步嵌套事务可能由 Binder 重入原调用线程，Java monitor 又允许同线程重入，因此不能仅凭“服务端会回调”就断言形成上述环；要确认实际回调线程与等待关系，见 [Binder 线程与嵌套事务](https://source.android.com/docs/core/architecture/ipc/binder-threading)。
+这里锁 A 只存在于应用进程，等待环却跨过了 Binder。规则还是那条：持锁期间不调用未知代码，也不做同步 IPC（inter-process communication）。普通同步嵌套事务可能由 Binder 重入原调用线程，Java monitor 又允许同线程重入，所以仅凭“服务端会回调”还推不出这样的环；要确认实际回调线程与等待关系，见 [Binder 线程与嵌套事务](https://source.android.com/docs/core/architecture/ipc/binder-threading)。
 
 <!-- gracker-diagram: a210-07-binder-lock-cycle -->
 ![一把应用内锁也能形成跨进程等待环](../../assets/diagrams/ch20/a210-07-binder-lock-cycle.png)
@@ -364,7 +368,7 @@ trace 只负责测量，初始化不会因此变快，决定预算的是 `instal
 验证时各工具分工明确：Macrobenchmark 批量测量启动性能分布，Perfetto 用时间线确认主线程区间，`ApplicationStartInfo` 对齐系统记录的启动节点，`ApplicationExitInfo` 和 ANR traces 复核进程退出与现场栈。最后还要看质量指标：P95、P99 等高百分位启动延迟降了，SDK 初始化失败率却升了，这个修复不算合格。
 
 
-### BroadcastReceiver：`goAsync()` 不增加时间
+### BroadcastReceiver：`goAsync()` 与广播窗口
 
 清单注册的 receiver 通常由主线程执行；动态注册时，可通过 `Context.registerReceiver()` 的 `scheduler: Handler` 参数指定接收线程，见 [BroadcastReceiver 线程说明](https://developer.android.com/reference/android/content/BroadcastReceiver)。换到后台线程保护了 UI 响应，但 receiver 仍受广播期限约束，线程池排队也要消耗时间——线程换掉了，期限没换。
 
@@ -406,7 +410,7 @@ class SyncReceiver(
 
 这里的内部预算必须短于对应广播窗口，由线上基线确定；排队时间仍会消耗广播窗口，协程内的计时把这一段落在账外。`processor.handle()` 还要能响应取消——一旦它进入不可取消的阻塞调用，`withTimeout` 也拦不住这段代码，按时完成任务并调用 `finish()` 就失去了保证。超过广播窗口或要求进程重建后继续的任务，在 `onReceive()` 里只入队持久任务即可。
 
-### Service：生命周期回调必须很短
+### Service：生命周期回调与超时窗口
 
 `Service.onCreate()`、`onStartCommand()`、`onBind()` 和 `onDestroy()` 默认都在应用主线程。执行 Service ANR 的窗口还可能包含进程冷启动，所以 Service 自身方法看起来再快，我们也要回头检查 `Application` 和 provider：
 
@@ -420,9 +424,9 @@ class SyncReceiver(
 
 ## ANR Watchdog（看门狗）搭建
 
-应用侧的 Watchdog 思路很简单：后台线程按固定周期向主 Looper 投一个探针（供主线程执行的轻量 `Runnable`），量它多久才被执行，主 Looper 长时间没有响应就能靠它发现。不过系统判定 ANR 的条件分散在 InputDispatcher、广播、Service、provider 和 `system_server` 各处，Watchdog 复刻不了这些，我们把它当补充证据用。
+应用侧的 Watchdog 思路很简单：后台线程按固定周期向主 Looper 投一个探针（供主线程执行的轻量 `Runnable`），量它多久才被执行，主 Looper 长时间没有响应就能靠它发现。不过系统判定 ANR 的条件分散在 InputDispatcher、广播、Service、provider 和 `system_server` 各处，Watchdog 复刻不了这些，我们把它当补充信号用。
 
-### 避免探针互相确认
+### 单探针设计
 
 常见示例的做法是每个周期把共享计数标记（tick）清零，再投递同一个 `Runnable`。这样旧探针晚到时可能替新周期盖章成功，连续阻塞时探针也会在主队列里越堆越多。生产实现应该始终只保留一个待确认 token（本轮探针的唯一标识），让 `Runnable` 只能确认自己的 token。
 
@@ -493,7 +497,7 @@ class MainLooperWatchdog(
 }
 ```
 
-旧 `Runnable` 的 token 与当前 token 不同时，`compareAndSet()` 不会替新周期盖章；当前 token 未完成前也不再投递探针（供主线程执行的轻量 `Runnable`）。同一个 `Thread` 实例只能 `start()` 一次，重复调用会抛出 `IllegalThreadStateException`；应用仍需统一管理实例，防止创建多个独立 Watchdog。示例省略了应用退出处理、采样频率上限和持久队列。`onStall` 是发现长时间无响应后的回调，里面别同步做网络或大文件写入。
+旧 `Runnable` 带的 token 与当前 token 对不上时，`compareAndSet()` 就不会替新周期盖章；当前 token 未完成前也不再投新的探针。同一个 `Thread` 实例只能 `start()` 一次，重复调用会抛出 `IllegalThreadStateException`，所以应用仍需统一管理实例，防止创建多个独立 Watchdog。示例省略了应用退出处理、采样频率上限和持久队列。`onStall` 是发现长时间无响应后的回调，里面别同步做网络或大文件写入。
 
 <!-- gracker-diagram: a210-12-watchdog-token -->
 ![单探针避免堆积与旧探针误确认](../../assets/diagrams/ch20/a210-12-watchdog-token.png)
@@ -531,7 +535,7 @@ Watchdog 报告应包含 token、投递时间、延迟、主线程栈、若干�
 
 ### Android 17：`registerAnrWarningListener`
 
-API 37 的 `ActivityManager.registerAnrWarningListener()` 在应用接近 ANR 超时时通知监听器。官方要求 executor 别用主线程；系统既不保证一定回调，也不保证回调后还留有足够时间，接入时要按“尽力而为”设计。
+API 37 的 `ActivityManager.registerAnrWarningListener()` 会在应用接近 ANR 超时时通知监听器。官方要求 executor 别用主线程；系统既不保证一定回调，也不保证回调后还留有足够时间，所以接入时按“尽力而为”设计。
 
 下面的接入示例只保存小型结构化记录，`AnrWarningStore` 代表项目自定义的有界存储接口。监听器对象要留着，注销时用的是同一个实例。
 
@@ -571,9 +575,11 @@ class AnrWarningCollector(
 }
 ```
 
-`AnrWarningResult` 给出 `anrId`、`anrType`、已消耗时间和总时限，已消耗时间用的就是 `uptimeMillis()` 那套基准。`description` 面向诊断且格式不稳定，存下来或给相似报告分组可以，解析成长期协议不行。监听器里只采集有限信息、追加到预分配或有界存储，远端上报留给进程恢复后再做。
+回调到手后，`AnrWarningResult` 里有 `anrId`、`anrType`、已消耗时间和总时限，其中已消耗时间用的就是 `uptimeMillis()` 那套基准。`description` 面向诊断且格式不稳定，我们把它存下来或用于相似报告分组，不把它解析成长期协议。监听器里只采集有限信息、追加到预分配或有界存储，远端上报留给进程恢复后再做。
 
-如果预警最终发展成 ANR，可用 `anrType + anrId` 与 API 37 的 `ApplicationExitInfo.AnrInfo` 关联；官方只保证 `anrId` 在同一 ANR 类型内唯一，不能把 ID 单独作为全局主键。读取退出记录时还要处理 `getAnrInfo()` 返回 `null` 的情况。`AnrInfo` 还包含 ANR 类型、系统等待时限和 `isUserPerceptible()`。这里的 user-perceptible（用户可感知）按系统是否展示 ANR 对话框定义，Google Play 的 user-perceived core vital（用户可感知的主要质量指标）当前只统计 input dispatch ANR，两个统计的算法不同，对照数据时留意。
+如果预警最终发展成 ANR，我们可以用 `anrType + anrId` 与 API 37 的 `ApplicationExitInfo.AnrInfo` 关联。官方只保证 `anrId` 在同一 ANR 类型内唯一，所以关联时要把类型和 ID 一起用，单独的 ID 当不了全局主键；读取退出记录时还要处理 `getAnrInfo()` 返回 `null` 的情况。
+
+`AnrInfo` 还包含 ANR 类型、系统等待时限和 `isUserPerceptible()`。这里的 user-perceptible（用户可感知）按系统是否展示 ANR 对话框定义；Google Play 的 user-perceived core vital（用户可感知的主要质量指标）当前只统计 input dispatch ANR。两个统计的算法不同，我们对照数据时要留意这一点。
 
 ### Android 16 及以上：ANR Profiling Trigger
 
@@ -587,22 +593,22 @@ API 36 的 `ProfilingTrigger.TRIGGER_TYPE_ANR` 在系统识别 ANR 后、可能�
 | `AnrWarningResult` | API 37，接近系统时限 | 系统正在观察哪种 ANR、已经消耗多少预算 |
 | `ApplicationExitInfo.AnrInfo` / profiling 结果 | 系统认定 ANR 后，或进程退出后 | ANR 类型、ID、系统时限、用户可感知状态和 system trace |
 
-同一个事件用 `anrType + anrId`、进程启动标识、单调时钟时间和堆栈签名关联。单调时钟的绝对值不能跨设备重启直接比较，关联进程重启前后的记录时还要保存启动会话或其他时钟锚点。这里用单调时钟是有讲究的：Wall clock 是可被用户或网络校时调整的日历时间，单调时钟只向前累计，计算同一进程内的时间间隔更适合用它。
+同一个事件用 `anrType + anrId`、进程启动标识、单调时钟时间和堆栈签名关联。这里用单调时钟是有讲究的：Wall clock 是可被用户或网络校时调整的日历时间，单调时钟只向前累计，计算同一进程内的时间间隔更适合用它。它的绝对值只在同一次设备启动内可比，所以关联进程重启前后的记录时，我们还要保存启动会话或其他可对照的时间基准。
 
 
 ### Looper 与 Binder 的主动监测
 
 `Looper.setMessageLogging()` 可以通过 `Printer` 回调接口观察消息分发前后的文本，但有三个限制要记牢：每个 Looper 只有一个 `Printer` 槽位且没有公开的读取方法，文本格式属于诊断输出，持续解析会增加主线程成本。所以接入时由一个组件统一持有 `Printer`，把其他消费者加入内部观察者列表，并在目标 Android 版本验证格式；线上使用要配采样、频率限制和远程开关。
 
-单条消息的风险阈值应来自场景基线，统一写成 500 毫秒并不可取：总延迟里还有消息排队、同步屏障（临时阻止普通同步消息通过、让异步消息先执行的队列标记）、渲染工作、Binder 和锁等待，Looper 分发时长只覆盖其中一部分。
+有了分发时长，还得给单条消息定风险阈值。阈值应来自场景基线，统一写成 500 毫秒并不可取：总延迟里还有消息排队、同步屏障（临时阻止普通同步消息通过、让异步消息先执行的队列标记）、渲染工作、Binder 和锁等待，Looper 分发时长只覆盖其中一部分。
 
-Binder 监测优先在自有接口的调用点记录开始、结束和请求 ID。隐藏 API Hook 依赖未公开接口，系统升级后可能失效，也很难区分对端排队与执行阶段，因此改不了的系统调用我们用 Perfetto、采样栈和 ANR traces 交叉判断。
+再看 Binder。监测优先放在自有接口的调用点，记录开始、结束和请求 ID。隐藏 API Hook 依赖未公开接口，系统升级后可能失效，也很难区分对端排队与执行阶段，因此改不了的系统调用我们用 Perfetto、采样栈和 ANR traces 交叉判断。
 
 ## 后台 ANR 与前台 ANR 的差异化治理
 
 谈差异化治理之前，我们先把前台、后台和 Google Play 三套统计的算法分开说清，混在一起会把问题规模看错。
 
-Google Play 当前提供三项以 DAU（daily active users，当日活跃用户）为分母的指标。这里按用户与设备组合计数：同一人在同一天使用两台设备，两台都会贡献活跃用户数，不能当作跨设备去重的人数：
+Google Play 当前提供三项以 DAU（daily active users，当日活跃用户）为分母的指标。这里按用户与设备组合计数：同一人在同一天使用两台设备，两台都会各贡献一个活跃用户数：
 
 - **ANR rate**：当天至少经历一次任意类型 ANR 的活跃用户占比。
 - **User-perceived ANR rate**：当天至少经历一次 user-perceived ANR 的活跃用户占比；当前只把 `Input dispatching timed out` 计入该指标。
@@ -643,13 +649,15 @@ User-perceived ANR rate 是 Google Play 用于影响曝光判断的 core vital�
 
 ### 容易误判的信号
 
+有几个信号容易被读成“系统负载”的结论，我们先看它们各自能说明什么：
+
 - **主线程 `nativePollOnce`**：它只说明采样时主 Looper 正在等待。广播可能在自定义 `Handler` 或工作线程上，快照也可能晚于阻塞点，要按 ANR 类型查看相关线程。对于 executing service 的大量同堆栈晚采样，官方文档允许结合其他信号降低问题组的优先级；换到其他 ANR 类型，这条经验未必仍然成立。
 - **`am_proc_died` / `am_kill` 密集**：这两个事件分别记录进程死亡和系统终止进程，短时间大量出现支持“系统内存压力高”的判断，但要证明本次 ANR 与应用代码无关，还得回到应用自己的栈。
 - **cached app freezer（缓存应用冻结器）**：系统暂时冻结不活跃的缓存进程，减少其 CPU 使用。应用侧没有可靠的“刚解冻”通用 API，凭时间差跳过必要的状态恢复并不安全，把 freezer 当删除记录的理由同样站不住。
 - **`getRunningAppProcesses()`**：这是采样时刻的进程列表，证明不了先前的 ANR 为假，拿来当上报有效性过滤同样不合适。
 - **设备启动后不久**：系统服务可能繁忙，但应用冷启动和同步 IPC 同样可能有优化空间，要与同设备基线和系统 traces 一起判断，再下归因结论。
 
-工程上，监控平台可以增加 `system_load_suspected`（疑似系统负载）及证据字段，降低这类事件在告警列表中的排序优先级，或放入单独队列；原始事件、分母和系统确认状态照常保留。多次版本对比后，如果问题只出现在某个设备系统构建、应用栈又分散，我们再把线索交给设备厂商或平台团队联合排查。
+工程上，监控平台可以增加 `system_load_suspected`（疑似系统负载）及记录依据的字段，降低这类事件在告警列表中的排序优先级，或放入单独队列；原始事件、分母和系统确认状态照常保留。多次版本对比后，如果问题只出现在某个设备系统构建、应用栈又分散，我们再把线索交给设备厂商或平台团队联合排查。
 
 
 ## 治理与验证流程
@@ -657,7 +665,7 @@ User-perceived ANR rate 是 Google Play 用于影响曝光判断的 core vital�
 最后我们把流程串起来。一个 ANR 修复要能回答三个问题：系统在等什么、哪条线程没有前进、改动如何证明有效。代码改了却没有同场景回归，风险只是换了个位置。
 
 1. **建立事件关联标识**：组合应用版本、进程启动标识、ANR 类型、单调时钟、场景和可用的 `anrId`，用来判断不同记录是否属于同一次事件。
-2. **保全证据**：系统 traces、ANR 主题、事件日志、`ApplicationExitInfo`、性能采集结果、Watchdog 连续栈和设备状态分别存储。
+2. **保全现场**：系统 traces、ANR 主题、事件日志、`ApplicationExitInfo`、性能采集结果、Watchdog 连续栈和设备状态分别存储。
 3. **还原计时区间**：确认计时开始、结束与已消耗预算，标出冷启动、排队、执行和等待阶段。
 4. **找到等待所有者**：主线程卡住时继续查锁持有者、Binder 对端或工作线程；主线程空闲时转向 receiver 线程、焦点窗口和系统状态。
 5. **选择可验证的修改**：移出主线程、减少工作、改变 IPC 协议、缩短锁区，或调整需要在进程重启后继续执行的任务方案；每次修改对应一个可观察指标。
@@ -665,12 +673,12 @@ User-perceived ANR rate 是 Google Play 用于影响曝光判断的 core vital�
 7. **覆盖慢设备与压力状态**：低 RAM、CPU 受限、存储繁忙、冷热启动和前后台切换都要进入回归测试。
 8. **观察发布前后趋势**：同时看事件数、受影响用户、会话风险事件、设备分组和堆栈问题组，避免分母变化掩盖回归。
 
-每个高频问题组都应有负责人、证据、修复版本和验证结果。材料不齐时标“原因待确认”即可，为了报表整洁直接归入“系统原因”，是把未知当成了已知。
+每个高频问题组都应有负责人、现场材料、修复版本和验证结果。材料不齐时标“原因待确认”即可，为了报表整洁直接归入“系统原因”，是把未知当成了已知。
 
 
 ## 小结
 
-ANR 治理从系统类型和计时窗口开始：主线程、Binder、锁和组件回调各有各的等待关系，Watchdog、API 37 预警、profiling 与 `ApplicationExitInfo` 提供的是互补证据，拼在一起才是一次完整的现场。
+ANR 治理从系统类型和计时窗口开始：主线程、Binder、锁和组件回调各有各的等待关系，Watchdog、API 37 预警、profiling 与 `ApplicationExitInfo` 提供的是互补的线索，拼在一起才是一次完整的现场。
 
 工程动作可以压缩成四条：让主线程同步阶段可测且短；让跨线程、跨进程等待可取消或可降级；让组件生命周期遵守系统协议；让每次修复都能在同场景和慢设备上复现、对比。系统负载只用来解释和分组，原始 ANR 记录与用户分母始终保留。
 
