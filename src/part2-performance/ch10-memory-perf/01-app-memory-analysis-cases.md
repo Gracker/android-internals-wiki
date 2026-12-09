@@ -2,8 +2,10 @@
 title: App 内存分析与案例
 chapter: '10.1'
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-24'
-last_verified_against: AOSP android-17.0.0_r1 / kernel android17-6.18-2026-06_r6; Android Developers memory/profiling/trim docs and Perfetto heapprofd docs checked 2026-10-24
+last_verified: '2026-12-09'
+last_verified_against: 'AOSP android-17.0.0_r1 / kernel android17-6.18-2026-06_r6; scoped recheck 2026-12-09: Debug.java, ComponentCallbacks2.java, ProfilingTrigger.java, Android Developers ComponentCallbacks2 and Perfetto heapprofd docs; kernel and remaining sources retain 2026-10-24 verification'
+last_source_verified_at: '2026-12-09T22:38:04+08:00'
+last_idle_audit_at: '2026-12-09T22:38:04+08:00'
 confidence: medium
 sources:
 - type: aosp
@@ -282,7 +284,7 @@ Android 8.0 / API 26 及以上，普通软件 Bitmap 的像素位于 native heap
 
 #### 4.1 heapprofd 用于分配调用栈
 
-heapprofd 在 Android 10 及以上跟踪 `malloc/free`、`new/delete` 分配，并用抽样记录降低目标进程开销。user build（日常发布版本的系统镜像） 只能分析声明为 `profileable` 或 `debuggable` 的 App。
+heapprofd 在 Android 10 及以上跟踪 `malloc/free`、`new/delete` 分配，并用抽样记录降低目标进程开销。user build（日常发布版本的系统镜像） 只能分析声明为 `profileable` 或 `debuggable` 的 App。旧版本还有 ABI 限制：Android 10/11 无法在 64 位设备上采集 32 位进程，Android 10 不支持 x86/x86_64；采集前应按系统版本与 ABI 核对官方文档的 Known Issues。
 
 下面的命令使用 Perfetto 仓库中的推荐脚本，按进程名启动 native heap profiling：
 
@@ -302,7 +304,9 @@ tools/heap_profile android -n com.example.app
 | Total malloc count | 窗口内全部估算分配次数，包含已经 `free` 的分配 |
 
 
-heapprofd 默认观测开始采样后的分配；启动前分配，以及绕过被跟踪 allocator 的直接 `mmap`、graphics buffer 和 GPU private allocation，通常不在该 native malloc profile 的覆盖范围。它也支持另行配置 ART allocation profiling，两种模式的结果要分开读。buffer overrun 会令会话提前结束，提前结束留下的覆盖缺口要如实记录；采样间隔、符号与进程启动方式也要随结果保存。
+heapprofd 默认观测开始采样后的分配；启动前分配，以及绕过被跟踪 allocator 的直接 `mmap`、graphics buffer 和 GPU private allocation，通常不在该 native malloc profile 的覆盖范围。buffer overrun 会令会话提前结束，提前结束留下的覆盖缺口要如实记录；采样间隔、符号与进程启动方式也要随结果保存。
+
+另行配置的 ART allocation profiling 从 Android 12 起可用，可用 `heaps: "com.android.art"` 选择。它只采样对象创建时的调用栈，不跟踪对象释放或 GC；累计分配量与次数无法用来计算存活对象量或 Retained Size，引用保留问题仍需 heap dump。Android 12 和部分 Android 13 的 ART 模块还可能无法正确展开 Java 栈，栈顶显示单个 `unknown` 帧；官方文档注明该问题在 Android 13 QPR1 修复，分析前需核对设备的 ART 模块版本。
 
 <!-- gracker-diagram: ed10-01-native-profile-window-counters -->
 ![在实际观测窗口内解释 Total 与 Unreleased](../../assets/diagrams/ch10/ed10-01-native-profile-window-counters.png)
