@@ -1,7 +1,7 @@
 ---
 title: Compose First 与 View/Compose 互操作性能实战
 chapter: '22.6'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - compose
@@ -14,11 +14,11 @@ related_chapters:
 - '22.3'
 - '22.2'
 last_draft_polish_at: '2026-08-15T01:15:55+08:00'
-last_body_apply_at: '2026-11-29T09:18:04+08:00'
-last_source_verified_at: '2026-11-29'
-verification_scope_note: android-17.0.0_r1 与 Compose 1.12.0 的互操作、宿主上下文、池化、Fragment 引用清理及显示路径；Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界。仅完成源码与官方文档核验，未执行目标应用的编译、仪器化或性能测试。
+last_body_apply_at: '2026-12-10T07:18:14+08:00'
+last_source_verified_at: '2026-12-10'
+verification_scope_note: 原有核验覆盖 android-17.0.0_r1 与 Compose 1.12.0 的互操作、宿主上下文、池化、Fragment 引用清理及显示路径，以及 Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界；2026-12-10 补核 Web 1.0.0-alpha01 的状态保留、运行时特性检查、挂载与释放契约及 2026 年 11 月发布说明中的 WebSurface 可用性边界。仅完成源码与官方文档核验，未执行目标应用的编译、仪器化或性能测试。
 last_verified: '2026-11-29'
-last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only
+last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only; androidx.web web 1.0.0-alpha01 POM and sources WebContent.kt WebContentView.kt WebFeature.kt, with November 2026 official WebContent/WebSurface release snapshot checked on 2026-12-10
 confidence: high
 last_review_finalize_at: '2026-11-29T10:16:19+08:00'
 sources:
@@ -32,6 +32,12 @@ sources:
   path: 技术文章/source/juejin-android/2026-11-24-77097780-Jetpack Compose 1.13.md
 - type: reference
   path: 技术文章/source/juejin-android/2026-11-29-77125616-JetpackCompose1.13.0.md
+- type: reference
+  path: 技术文章/source/juejin-android/2026-12-10-77097780-Jetpack Compose 1.13.md
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01.pom
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01-sources.jar
 - type: official
   path: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release
 - type: official
@@ -245,6 +251,15 @@ fun LegacyChartHost(
 
 因此，普通 XML 列表项可以按 `AndroidView` 的复用方法处理；包含 Fragment 的布局则应优先保证 FragmentManager、状态保存和销毁顺序正确，View 创建次数只是其中一个观察维度。
 
+### WebContent 的状态保留与 AndroidView 桥接
+
+2026 年 11 月的 Compose 1.13 发布说明介绍了独立的 `androidx.web:web:1.0.0-alpha01`。其中 `WebContent` 把网页会话状态与承载 View 分开；保留该对象后，网页状态可以跨越 View 或 Activity 的重建。发布说明列出的状态包括滚动位置、表单输入、导航历史与 JavaScript 状态。这项能力来自 Web 库的 alpha01，项目仍需单独引入该依赖。[来源: 2026-12-10-77097780-Jetpack Compose 1.13.md] [已验证: [官方发布说明 — New Compose Web library](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)、[Web alpha01 POM](https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01.pom)]
+
+使用前还要检查 `WebFeature.isFeatureSupported(WebFeature.WEB_CONTENT)`。源码在创建 `WebContent.Builder` 时检查这项特性，当前 WebView APK 不支持时会抛出 `UnsupportedOperationException`；Android 平台版本本身不能替代这项检查。[已验证: `androidx.web:web:1.0.0-alpha01` sources，`androidx/web/WebContent.kt` 的 `Builder` 构造器与 `androidx/web/WebFeature.kt` 的 `checkSupported`]
+
+发布说明的示例仍在 `AndroidView.factory` 内通过 `webContent.attach(context, ::WebContentView)` 建立承载 View。释放时先将 View 移出层级，再调用 `webContent.detach()`；`detach()` 保留网页引擎，永久停用这份内容时还需在主线程调用 `close()`，之后该对象不能再使用。承载 View 的解绑与网页引擎的最终销毁，要按各自的寿命安排。[已验证: 官方发布说明的 `WebContentPage` 示例；Web alpha01 sources，`WebContent.kt` 的 `attach`、`detach`、`close` 与 `internalAttach`]
+
+`WebSurface` 在这份发布说明中仍标为“Available soon”，不能据此把 alpha01 当成已经绕过 `AndroidView` 的方案。试用时应分别验证配置变更和导航后的网页状态、旧 View 的移除与解绑，以及最终的引擎释放；性能侧继续记录 `factory`、测量/布局/绘制与 FrameTimeline，比较条件沿用后文的 A/B 记录。状态保留是否正确、桥接耗时有没有变化，要分开判断。[来源: 2026-12-10-77097780-Jetpack Compose 1.13.md] [已验证: 官方发布说明的 WebContent/WebSurface 可用性与示例；Web alpha01 sources 的生命周期契约；性能观察入口见本章计数与跟踪方法]
 
 ### 状态变化到 View 工作的传导
 
@@ -910,6 +925,8 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平�
 - [Compose in Views](https://developer.android.com/develop/ui/compose/migrate/interoperability-apis/compose-in-views)
 - [Compose UI releases](https://developer.android.com/jetpack/androidx/releases/compose-ui)
 - [Jetpack Compose 2026 年 11 月官方发布说明](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)
+- [AndroidX Web 1.0.0-alpha01 POM](https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01.pom)
+- [AndroidX Web 1.0.0-alpha01 sources（WebContent、WebContentView 与运行时特性检查）](https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01-sources.jar)
 - [恋猫de小郭：Jetpack Compose 1.13 发布，憋了这么久终有交代了](https://juejin.cn/post/7709778061000441910)
 - [黄林晴：Jetpack Compose 1.13.0 来了：大量 API 弃用，表单代码要重构](https://juejin.cn/post/7712561672913453083)
 - [Compose BOM](https://developer.android.com/develop/ui/compose/bom)
