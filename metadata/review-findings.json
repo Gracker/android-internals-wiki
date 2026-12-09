@@ -18095,6 +18095,27 @@
       "summary": "温控余量建议未交代阈值方向、NaN 与轮询限制",
       "type": "missing-thermal-api-boundary",
       "updated_at": "2026-12-09T12:17:54.374034+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/07-android-auto-car-os-performance.md",
+      "close_note": "已按官方 Draw maps 与 android-17.0.0_r1 RenderThread.h 区分 View/HWUI 与引擎渲染线程；据 Perfetto FrameTimeline 官方说明保留 Android12+ 和 SurfaceView 不支持的边界，要求先确认目标图层数据，缺失时补引擎/GPU/缓冲区和外部测量。未将当前文档提示扩张为所有 Android17 产品的实测结论。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261209-120519-2f3916db",
+      "created_at": "2026-12-09T12:25:21.293479+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261209-120519-2f3916db",
+      "details": "地图渲染预算统一列 RenderThread，工具列表统一推荐 FrameTimeline，未交代渲染路径条件。官方 Draw maps 同时支持直接 Canvas 和 VirtualDisplay/Presentation 的 View 路径；Perfetto FrameTimeline 文档当前明确 Android 12+且SurfaceView不受支持。应按实际引擎定位渲染线程，并先确认目标图层是否生成FrameTimeline，缺轨道时补引擎/GPU/缓冲区与外部测量，不能把缺失当成无卡顿。",
+      "id": "finding-e59311b30cd9",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/training/cars/apps/library/draw-maps",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "地图渲染观测未区分引擎线程与 FrameTimeline 覆盖范围",
+      "type": "missing-rendering-observability-boundary",
+      "updated_at": "2026-12-09T12:26:46.572313+08:00"
     }
   ],
   "schema_version": 1
