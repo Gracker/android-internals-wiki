@@ -10,12 +10,12 @@ build-dir = "book"
 create-missing = false
 
 [output.html]
-default-theme = "latte"
+default-theme = "editorial"
 preferred-dark-theme = "mocha"
 git-repository-url = "https://github.com/Gracker/android-internals-wiki"
 edit-url-template = "https://github.com/Gracker/android-internals-wiki/edit/master/{path}"
 site-url = "/"
-additional-css = ["theme/catppuccin.css", "theme/book-parchment.css"]
+additional-css = ["theme/catppuccin.css", "theme/book-parchment.css", "theme/editorial.css"]
 additional-js = ["theme/book-enhance.js"]
 no-section-label = true
 
