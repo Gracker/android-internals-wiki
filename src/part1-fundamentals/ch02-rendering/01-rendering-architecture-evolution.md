@@ -3,7 +3,7 @@ title: Android 渲染架构与版本演进
 chapter: '2.1'
 section: '2.1'
 applicable_versions: Android 3.0 (API 11) - Android 17 (API 37)
-last_verified: '2026-12-08'
+last_verified: '2026-12-09'
 last_verified_against: 'AOSP android-17.0.0_r1: View/ViewRootImpl/Choreographer/ThreadedRenderer/HardwareRenderer/BaseRecordingCanvas, HWUI RenderNode/DrawFrameTask/CanvasContext/Properties/Skia pipelines, FrameMetrics GPU duration endpoints and CanvasContext SurfaceStats/fallback, BufferQueue/IGraphicBufferProducer/BLASTBufferQueue, SurfaceFlinger FrontEnd/Scheduler/HWComposer/HWC2/ComposerHal/CompositionEngine Output/RenderEngine, hwcomposer2 and Composer3 DisplayCommand/PresentFence contracts; Android 16/17 CDD Vulkan clauses and Implement Vulkan discrepancy; kernel android17-6.18-2026-06_r6 boundary; Writer rendering_pipelines S01/S02'
 confidence: medium
 sources:
@@ -122,6 +122,10 @@ sources:
 - type: official
   path: developer.android.com/reference/android/view/Choreographer.FrameTimeline
 - type: official
+  path: https://developer.android.com/reference/android/view/Choreographer#postVsyncCallback(android.view.Choreographer.VsyncCallback)
+- type: official
+  path: https://developer.android.com/reference/android/view/Choreographer.VsyncCallback#onVsync(android.view.Choreographer.FrameData)
+- type: official
   path: developer.android.com/reference/android/view/Display
 - type: official
   path: developer.android.com/reference/android/view/FrameMetrics
@@ -229,8 +233,8 @@ related_chapters:
 status: ready-for-review
 last_rework_at: '2026-10-20T09:39:58+08:00'
 last_deep_review_at: '2026-12-08T20:39:05+08:00'
-last_source_verified_at: '2026-12-08'
-verification_scope_note: '2026-12-08 核对 Android 17 FrameMetrics 的 TOTAL_DURATION、GPU_DURATION 与 DEADLINE 端点，沿 CanvasContext 的 SurfaceStats 回调及无统计回退分支追踪 GPU 完成时间，修正把 GPU_DURATION 当作硬件执行时长或工作量的解释；补明不可用指标返回 -1 与 VSyncId 的 FLAG_JANK_API 条件。另复核 Display 的建议帧率参数、当前 Display 速度映射与重新查询契约，以及 Perfetto 的 Android 12 起始版本、SurfaceView 覆盖限制和 App actual timeline 结束点。其余条目保留既有核验范围，未作全篇逐项重新认证，confidence 维持 medium。2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
+last_source_verified_at: '2026-12-09'
+verification_scope_note: '2026-12-09 核对 android-17.0.0_r1 Choreographer 的一次性 VsyncCallback、Looper 线程归属、FrameData/FrameTimeline 有效期和纳秒时基，并与官方回调契约交叉核对。用保持源码类实现不变的主机 JVM 探针验证回调外访问、数组浅拷贝和对象复用，补明异步处理应在回调内复制 long 值；该探针使用依赖桩和测试输入，不代表设备调度或 GPU 实测。另核对 FrameRateVelocityPoint 阈值示例和 Perfetto FrameTimeline 覆盖限制；未重新认证其余历史里程碑、兼容条款及 kernel 结论，status 保持 ready-for-review，confidence 维持 medium。2026-12-08 核对 Android 17 FrameMetrics 的 TOTAL_DURATION、GPU_DURATION 与 DEADLINE 端点，沿 CanvasContext 的 SurfaceStats 回调及无统计回退分支追踪 GPU 完成时间，修正把 GPU_DURATION 当作硬件执行时长或工作量的解释；补明不可用指标返回 -1 与 VSyncId 的 FLAG_JANK_API 条件。另复核 Display 的建议帧率参数、当前 Display 速度映射与重新查询契约，以及 Perfetto 的 Android 12 起始版本、SurfaceView 覆盖限制和 App actual timeline 结束点。其余条目保留既有核验范围，未作全篇逐项重新认证，confidence 维持 medium。2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part1-fundamentals/ch02-rendering/01-rendering-overview.md
@@ -1179,7 +1183,11 @@ API 33 增加：
 
 一份 `FrameData` 可以包含多个候选 timeline，并标出平台偏好的 timeline；不同候选项代表系统允许应用瞄准的不同呈现时刻。native 应用有对应的 AChoreographer frame callback data API，可以为 Surface transaction 选择 frame timeline。
 
-这些 API 提供的是时间目标；应用是否真的在 deadline 前完成，还是要看 buffer/fence/present 的直接观测。
+[`postVsyncCallback()`](https://developer.android.com/reference/android/view/Choreographer#postVsyncCallback(android.view.Choreographer.VsyncCallback)) 每次注册只执行一次，执行后自动移除。持续自绘时需继续注册下一帧回调，停止时用 `removeVsyncCallback()` 移除尚未执行的回调；`onVsync()` 在该 `Choreographer` 所属的 Looper 线程上执行。
+
+`FrameData` 和其中的 `FrameTimeline` 只在 `onVsync()` 内有效。Android 17 的 getter 通过 `checkInCallback()` 检查这一条件，回调外读取会抛出 `IllegalStateException`。异步记录或跨线程处理前，应在回调内把选定时间线的 VSyncId、deadline 和期望呈现时间复制为 `long` 值；只保存对象引用或浅拷贝 `FrameTimeline[]` 都不能延长有效期。见 [`VsyncCallback.onVsync()` 的有效期约定](https://developer.android.com/reference/android/view/Choreographer.VsyncCallback#onVsync(android.view.Choreographer.FrameData)) 与 [`Choreographer.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java#1353)。
+
+这里的 deadline 与期望呈现时间使用 `System.nanoTime()` 时基，都是绝对时刻；估算剩余预算时，要用 deadline 减去当前同一时基的时间，不能把 deadline 本身当作耗时。这些 API 提供的是时间目标；应用是否真的在 deadline 前完成，还是要看 buffer/fence/present 的直接观测。
 
 #### Android 13–16：AGSL 扩展 Canvas 效果
 
