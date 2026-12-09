@@ -10046,6 +10046,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已重新读取 android-17.0.0_r1 固定源码和 Android Developers；核对关键机制、API 可用性与弃用边界，修复本轮发现的问题后更新核验日期，详见本轮 audit log。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
       "created_at": "2026-10-26T02:00:20.367683+08:00",
       "created_by": "hermes-aiw-weekly-source-audit",
       "created_run_id": "freshness-2026-10-26",
@@ -10056,10 +10059,10 @@
       "source_paths": [
         "src/part1-fundamentals/ch01-architecture/15-content-provider.md"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "last source verification 2026-07-25 older than 90 days",
       "type": "stale-source-verification",
-      "updated_at": "2026-10-26T02:00:20.367683+08:00"
+      "updated_at": "2026-12-09T10:48:37.300426+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/14-multiwindow-desktop-rendering.md",
@@ -17847,6 +17850,147 @@
       "summary": "preferred rate 说明缺少 NDK API 36 弃用与能力查询迁移边界",
       "type": "api-lifecycle",
       "updated_at": "2026-12-09T10:12:31.522387+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已修改唯一目标章节并逐项比对原始来源；API 30 Java/Kotlin 编译与显式测试替身控制流用例通过（不是设备/Binder 集成测试）。详见本轮 audit log 与 evidence。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
+      "created_at": "2026-12-09T10:44:29.596830+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261209-103518-idle-audit-c118be95",
+      "details": "原正文将三个文件入口都写为返回 ParcelFileDescriptor。android-17.0.0_r1 的 openFile 返回 ParcelFileDescriptor，openAssetFile/openTypedAssetFile 返回 AssetFileDescriptor。已按源码及官方签名修正。",
+      "id": "finding-18b7673fdec3",
+      "log_path": "logs/audit/2026-12-09-20261209-103518-idle-audit-c118be95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/content/ContentProvider"
+      ],
+      "status": "fixed",
+      "summary": "openAssetFile/openTypedAssetFile 返回类型被写成 ParcelFileDescriptor",
+      "type": "incorrect-api-return-type",
+      "updated_at": "2026-12-09T10:48:36.775605+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已修改唯一目标章节并逐项比对原始来源；API 30 Java/Kotlin 编译与显式测试替身控制流用例通过（不是设备/Binder 集成测试）。详见本轮 audit log 与 evidence。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
+      "created_at": "2026-12-09T10:44:29.684620+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261209-103518-idle-audit-c118be95",
+      "details": "原两处说明仅要求删除 meta-data 后手动初始化。官方发现规则同时包含自动发现组件的 dependencies；目标仍能经依赖链被初始化。已同时修正正文与常见误区，保留手动初始化流程。",
+      "id": "finding-42a11fabe884",
+      "log_path": "logs/audit/2026-12-09-20261209-103518-idle-audit-c118be95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/libraries/app-startup#manifest-entries"
+      ],
+      "status": "fixed",
+      "summary": "App Startup 延迟初始化遗漏 dependencies 传递触发路径",
+      "type": "startup-transitive-dependency-boundary",
+      "updated_at": "2026-12-09T10:48:36.864090+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已修改唯一目标章节并逐项比对原始来源；API 30 Java/Kotlin 编译与显式测试替身控制流用例通过（不是设备/Binder 集成测试）。详见本轮 audit log 与 evidence。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
+      "created_at": "2026-12-09T10:44:29.775113+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261209-103518-idle-audit-c118be95",
+      "details": "AOSP ContentProviderOperation.apply 在 mExceptionAllowed 为 true 时捕获异常并返回 ContentProviderResult(exception)。原示例会继续标记事务成功。已在 API 30+ 入口拒绝 isExceptionAllowed 操作，并说明同线程同库、不 yield 及外部副作用的事务边界。",
+      "id": "finding-27de96fb7ae4",
+      "log_path": "logs/audit/2026-12-09-20261209-103518-idle-audit-c118be95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProviderOperation.java#342"
+      ],
+      "status": "fixed",
+      "summary": "事务包裹 applyBatch 的示例未处理允许异常继续执行的操作",
+      "type": "batch-atomicity-exception-allowed",
+      "updated_at": "2026-12-09T10:48:36.948499+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已修改唯一目标章节并逐项比对原始来源；API 30 Java/Kotlin 编译与显式测试替身控制流用例通过（不是设备/Binder 集成测试）。详见本轮 audit log 与 evidence。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
+      "created_at": "2026-12-09T10:44:29.867054+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261209-103518-idle-audit-c118be95",
+      "details": "官方 data-version-deprecated=15 用于 CursorWindow(boolean)，data-version-added=28 用于 CursorWindow(String,long)。已分开弃用时间与新构造器可用时间，并在正文补明 API 28 可用边界。",
+      "id": "finding-ac73370cf3d0",
+      "log_path": "logs/audit/2026-12-09-20261209-103518-idle-audit-c118be95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/database/CursorWindow#CursorWindow(boolean)"
+      ],
+      "status": "fixed",
+      "summary": "CursorWindow 旧构造器弃用被错放在 API 28 版本行",
+      "type": "api-lifecycle-version-mismatch",
+      "updated_at": "2026-12-09T10:48:37.034605+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已修改唯一目标章节并逐项比对原始来源；API 30 Java/Kotlin 编译与显式测试替身控制流用例通过（不是设备/Binder 集成测试）。详见本轮 audit log 与 evidence。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
+      "created_at": "2026-12-09T10:44:29.955913+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261209-103518-idle-audit-c118be95",
+      "details": "官方异常说明要求按部分失败处理：无法区分请求未送达和已执行但回复失败。已补入写操作结果可能已生效、重试前确认或幂等保护的边界，不把异常解释成未执行。",
+      "id": "finding-4b4b2f4475e9",
+      "log_path": "logs/audit/2026-12-09-20261209-103518-idle-audit-c118be95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/TransactionTooLargeException"
+      ],
+      "status": "fixed",
+      "summary": "TransactionTooLargeException 说明遗漏请求或响应失败不可区分的风险",
+      "type": "missing-official-partial-failure-warning",
+      "updated_at": "2026-12-09T10:48:37.123634+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已修改唯一目标章节并逐项比对原始来源；API 30 Java/Kotlin 编译与显式测试替身控制流用例通过（不是设备/Binder 集成测试）。详见本轮 audit log 与 evidence。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
+      "created_at": "2026-12-09T10:46:21.434700+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261209-103518-idle-audit-c118be95",
+      "details": "ContentResolver.query 在调用前检查 CancellationSignal，返回 Cursor 前不再次检查。原示例仅定时 cancel，Provider 忽略取消时仍返回迟到 Cursor；跨 withContext 直接交接 Cursor 也使资源清理依赖调用方拿到结果。已改为 use 内读取业务值，读取前后 throwIfCanceled，明确取消不是同步 Binder 的硬中断。",
+      "id": "finding-2801bb619011",
+      "log_path": "logs/audit/2026-12-09-20261209-103518-idle-audit-c118be95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentResolver.java#1262",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/CancellationSignal.java#57"
+      ],
+      "status": "fixed",
+      "summary": "取消示例直接返回 Cursor，未拒收迟到结果或在切换协程上下文前关闭资源",
+      "type": "cancellation-late-result-ownership",
+      "updated_at": "2026-12-09T10:48:37.207798+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch01-architecture/15-content-provider.md",
+      "close_note": "已逐行核对 NotRespondingRunnable 与 CallNotCancelledRunnable 的固定源码实现，并直接修正原段落；保留权限、系统接口与普通应用无自动 TimeoutException 的边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261209-103518-idle-audit-c118be95",
+      "created_at": "2026-12-09T10:52:01.035861+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261209-103518-idle-audit-c118be95",
+      "details": "原文在列出 setCallNotCancelledTimeout 后笼统说明到期由 NotRespondingRunnable 上报 Provider ANR。固定源码中的测试窗口使用独立 CallNotCancelledRunnable，仅记录 Log.wtf；真正的无响应路径才调用 appNotRespondingViaProvider。已分开说明，并补明取消后检测的功能开关边界。",
+      "id": "finding-e53a747362fe",
+      "log_path": "logs/audit/2026-12-09-20261209-103518-idle-audit-c118be95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProviderClient.java#870"
+      ],
+      "status": "fixed",
+      "summary": "未取消调用的测试窗口与 Provider ANR 检测到期后果未分开",
+      "type": "provider-monitoring-runnable-conflation",
+      "updated_at": "2026-12-09T10:52:01.122339+08:00"
     }
   ],
   "schema_version": 1
