@@ -13,8 +13,10 @@ related_chapters:
 - '19.3'
 - '25.2'
 confidence: medium-high
-last_verified: '2026-10-25'
-last_verified_against: Android for Cars docs current on 2026-10-25; AOSP android-17.0.0_r1 Car APIs/services and AIDL VHAL; android17-6.18-2026-06_r6
+last_verified: '2026-12-09'
+last_source_verified_at: '2026-12-09'
+last_verified_against: Android for Cars / AAOS docs checked 2026-12-09; AOSP android-17.0.0_r1 CarPropertyManager / CarPowerManager / CarPowerManagementService / VehicleStub; kernel baseline android17-6.18-2026-06_r6
+verification_scope_note: 核查限官方文档与列出的固定标签源码；未做车机性能实测，未复核内核实现。
 sources:
 - type: official
   path: Android for Cars App Library official docs
@@ -27,11 +29,14 @@ sources:
   - https://developer.android.com/training/cars/apps/library/draw-maps
   - https://developer.android.com/training/cars/apps/library/glossary-concepts
   - https://developer.android.com/training/cars/whats-new
+  - https://developer.android.com/reference/androidx/car/app/Screen
+  - https://developer.android.com/reference/androidx/car/app/SurfaceCallback
 - type: official
   path: Android for Cars media/navigation/testing official docs
   urls:
   - https://developer.android.com/training/cars/apps/navigation
   - https://developer.android.com/training/cars/media
+  - https://developer.android.com/training/cars/apps/media
   - https://developer.android.com/docs/quality-guidelines/car-app-quality
   - https://developer.android.com/training/cars/testing/dhu
   - https://developer.android.com/training/cars/testing/emulator
@@ -54,10 +59,11 @@ sources:
   - https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/watchdog/CarWatchdogService.java
   - https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/car-lib/src/android/car/hardware/power/CarPowerManager.java
   - https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/power/CarPowerManagementService.java
+  - https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/VehicleStub.java
 - type: aosp
   path: hardware/interfaces/automotive/vehicle/aidl IVehicle.aidl @ android-17.0.0_r1
   url: https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/automotive/vehicle/aidl/android/hardware/automotive/vehicle/IVehicle.aidl
-last_deep_review_at: 2026-07-31
+last_deep_review_at: '2026-12-09T08:46:09+08:00'
 last_review_finalize_at: 2026-08-09 04:17:59+08:00
 last_rework_at: '2026-10-31T17:36:49+08:00'
 ---
@@ -125,7 +131,9 @@ flowchart LR
 | `androidx.car.app` 版本 | 客户端库 API 与兼容修复 | Gradle 依赖版本和发布说明（release notes） |
 | host / 整车厂（OEM）软件版本 | 模板渲染、输入、投射和车辆集成 | Android Auto/host 版本、车机软件版本 |
 
-这四条轴相互独立：升级到 Android 17 并不会自动开启某个 Car App Library 模板，Jetpack 库升级也改不了旧 host 的能力，host 支持什么、内容限制在哪里，要靠产品代码在运行时查询。发布阶段同样要单独核对：Car App Library 媒体体验在 Android 17 及更高版本 AAOS 上获得完整支持，在 Android Auto 上仍受早期访问与测试轨道限制；停驻游戏已于 2026 年 9 月 14 日在 Android Auto 与 AAOS 上正式开放，可发布到所有 Play 轨道；浏览器仍仅支持 AAOS 的内部测试轨道。判断类别可用性，要看发布阶段和 host 能力，Android API level 只是四条轴之一。
+这四条轴相互独立：升级到 Android 17 并不会自动开启某个 Car App Library 模板，Jetpack 库升级也改不了旧 host 的能力，host 支持什么、内容限制在哪里，要靠产品代码在运行时查询。
+
+发布阶段同样要单独核对。截至 2026 年 12 月 9 日，官方[模板媒体指南](https://developer.android.com/training/cars/apps/media)仍将 Car App Library 媒体体验列为 beta，发布限内部测试和封闭测试轨道。`MediaPlaybackTemplate` 要求 Car App API 8 及以上；AAOS 还要具备模板媒体 host，Android 17 本身不保证这项能力。停驻游戏已于 2026 年 9 月 14 日在 Android Auto 与 AAOS 上正式开放，可发布到所有 Play 轨道；浏览器仍仅支持 AAOS 的内部测试轨道。判断类别可用性，要看发布阶段和 host 能力，Android API level 只是四条轴之一。
 
 
 ## 模板应用的性能重点
@@ -151,7 +159,9 @@ flowchart LR
 
 ### 模板配额和内容限制
 
-host 会限制一个任务中的模板步数，最多显示五个模板。配额按 Template 数量计算，与 `Screen` 实例数无关；同类内容刷新、返回上一级（back）和结束一项任务后重置（reset）各有专门规则。配额耗尽后还继续发送新模板，host 可以显示错误并关闭应用。
+host 会限制一个任务中的模板步数，最多显示五个模板。第五个模板必须属于允许的收尾类型，例如 `NavigationTemplate`、`PaneTemplate` 或 `MessageTemplate`；不能把任意列表或网格页当作第五步。配额按 Template 数量计算，与 `Screen` 实例数无关；同类内容刷新、返回上一级（back）和结束一项任务后重置（reset）各有专门规则。配额耗尽后还继续发送新模板，host 可以显示错误并关闭应用。
+
+回退还有类型约束：从返回栈弹回某个 `Screen` 时，必须返回该 Screen 上次发送的同类模板；内容可以改变，类型换掉会报错。测试任务流程时，除了正常前进，还要覆盖第五步收尾、同类刷新和回退恢复，具体规则见 [Template restrictions](https://developer.android.com/training/cars/apps/library/template-restrictions)。
 
 不同车辆允许展示的条目数量也不同，所以下面的代码按 host 的网格限制裁剪业务数据。
 
@@ -188,6 +198,8 @@ val visibleItems = items.take(gridLimit)
 
 Surface 改变的原因很多：投射断开、host 重建、昼夜模式或配置变化都可能触发。区域信息也随回调更新——host 通过 `onVisibleAreaChanged()` 告知当前保证无遮挡的 visible area，用 `onStableAreaChanged()` 给出考虑动态遮挡后长期稳定的最小区域。布局时按内容性质分配：当前必须可见的重要内容放 visible area；要停在固定位置、避免跟着 host 控件显隐移动的持续内容放 stable area。固定安全边距这套做法，会在超宽屏、远端屏和不同旋转输入布局上出错。
 
+使用这两个区域前，要先检查 `Rect.isEmpty()`。[SurfaceCallback 的参数约定](https://developer.android.com/reference/androidx/car/app/SurfaceCallback)中，空 Rect 表示区域当前未知，不能据此假定整个 Surface 都无遮挡。区域未知时，应用应保守布局，不把关键内容的可见性建立在猜测的边距上；后续收到有效区域再重新布局。
+
 <!-- gracker-diagram: a205-05-surface-lifecycle -->
 ![每次 Surface 回调都重新确认几何与资源](../../assets/diagrams/ch19/a205-05-surface-lifecycle.png)
 
@@ -218,7 +230,9 @@ Car App Library 导航应用通过 `NavigationManager` 更新 `Trip`、`TravelEs
 
 ## 媒体应用
 
-媒体浏览和播放围绕 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 与 `MediaSession` 组织。内容浏览树（browse tree）是供 host 分层浏览的目录；MediaSession 提供播放状态、队列、元数据（metadata，例如标题和封面）以及播放、暂停、跳转等控制。按 host 能力和发布要求保留这些组件或兼容路径，是 Car App Library 媒体体验的前提。
+媒体浏览和播放围绕 `MediaBrowserService` 或 Media3 的 `MediaLibraryService` 与 `MediaSession` 组织。内容浏览树（browse tree）是供 host 分层浏览的目录；MediaSession 提供播放状态、队列、元数据（metadata，例如标题和封面）以及播放、暂停、跳转等控制。Car App Library 模板媒体仍须提供 `MediaSession` 以及 `MediaBrowserService` 或 `MediaLibraryService`，后两者还供推荐等体验使用。
+
+AAOS 的模板媒体 host 能力由 `android.software.car.templates_host.media` 特征标识。用同一个 APK 兼容模板媒体和传统媒体浏览时，按[官方 AAOS 配置](https://developer.android.com/training/cars/apps/media#automotive-support)将该特征设为 `android:required="false"`，在缺少模板 host 的车机上保留 `MediaBrowserService` 或 `MediaLibraryService` 回退路径；不要仅凭系统版本切断兼容入口。
 
 从性能角度看，这类应用的工作可以分为四块：
 
@@ -285,7 +299,9 @@ CarWatchdog 在 AAOS 上跟踪应用和服务的磁盘写入，依据是内核 `
 
 `CarPowerManager` 的多项状态与完成回调属于仅面向系统组件的受权限保护 System API。`setListenerWithCompletion()` 需要 `CONTROL_SHUTDOWN_PROCESS` 权限，电源切换的延长只属于持有该权限的系统组件，普通第三方应用用不上。我们能做的是按常规 Android 生命周期持久化最小恢复状态，接受进程随时被终止，并在网络、位置或音频能力恢复后重建会话。
 
-在 `android-17.0.0_r1` 中，`CarPowerStateListenerWithCompletion` 只会为允许等待完成的状态传入非空 `CompletablePowerStateChangeFuture`，其中包括 `STATE_SHUTDOWN_PREPARE`、`STATE_SUSPEND_ENTER` 和 `STATE_HIBERNATION_ENTER` 等状态。特权服务完成清理后，要在 `getExpirationTime()` 给出的期限前调用 `complete()`，到期后系统仍会继续转换。因此挂起或关机准备阶段，大规模同步与缓存整理应另择时机。
+在 `android-17.0.0_r1` 中，非空 `CompletablePowerStateChangeFuture` 不保证 CPMS 会等待这个应用。客户端实现会为 `STATE_SHUTDOWN_PREPARE` 创建 future，但 CPMS 的 `sendPowerManagerEvent()` 在该状态只等待 CarService 内部监听器：对经 Binder 注册的完成监听器，它传入无效期限，并把这些监听器排除在等待集合之外。特权应用也不能借这个回调延后 `STATE_SHUTDOWN_PREPARE`。
+
+`STATE_PRE_SHUTDOWN_PREPARE`、`STATE_SUSPEND_ENTER` 和 `STATE_HIBERNATION_ENTER` 等允许 CPMS 等待应用完成的状态，才适合安排限时清理。特权服务应在 `getExpirationTime()` 给出的期限前调用 `complete()`；期限采用 `SystemClock.elapsedRealtime()` 的毫秒时基，不能与日历时间比较。超时后系统仍会继续转换，大规模同步与缓存整理应另择时机。
 
 
 ### 热环境与充电
@@ -296,7 +312,9 @@ CarWatchdog 在 AAOS 上跟踪应用和服务的磁盘写入，依据是内核 `
 
 ## VHAL、车辆属性与 ADAS
 
-Android 17 的 VHAL 接口由 AIDL（Android Interface Definition Language，用于定义跨进程接口）定义，接口文件是 `IVehicle.aidl`，它把车速、挡位、空调等车辆属性转换成 Android 侧的统一接口。应用侧的入口是 CarService 的 `CarPropertyManager`，读取属性时接受相应的权限检查；普通应用没有绕过 CarService 直连车内总线的路径。
+本文按 Android 17 的 AIDL（Android Interface Definition Language，用于定义跨进程接口）VHAL 接口分析，接口文件是 `IVehicle.aidl`；它把车速、挡位、空调等车辆属性转换成 Android 侧的统一接口。应用侧的入口是 CarService 的 `CarPropertyManager`，读取属性时接受相应的权限检查；普通应用没有绕过 CarService 直连车内总线的路径。
+
+AIDL 迁移并未移除全部旧后端。在 `android-17.0.0_r1` 中，`VehicleStub.newVehicleStub()` 先尝试 AIDL VHAL，未找到可用服务时仍会回退到 HIDL VHAL。[官方 VHAL 指南](https://source.android.com/docs/automotive/vhal)要求新实现使用 AIDL，并强烈建议已有 HIDL 实现迁移。因此排查存量车机时，要记录实际后端和接口版本；系统升级到 Android 17，不能单独证明底层已改用 AIDL。
 
 在 `android-17.0.0_r1` 中，旧的 `registerCallback()` 已弃用。设备开放相应功能开关时，新代码宜使用 `subscribePropertyEvents()`；需要兼容旧系统或未开放该接口的产品时，仍要保留旧订阅路径。连续属性的采样率是请求值，VHAL 不保证按精确频率回调。新接口默认启用可变更新率（variable update rate），数值没有变化时可以省略重复回调；只有业务需要固定频率样本时才关闭它。
 
@@ -388,11 +406,14 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 - [Car App Library 术语与 host 模型](https://developer.android.com/training/cars/apps/library/glossary-concepts)
 - [Android for Cars 最新变化](https://developer.android.com/training/cars/whats-new)
 - [刷新 Template](https://developer.android.com/training/cars/apps/library/refresh-template)
+- [`Screen`：刷新、配额与回退约束](https://developer.android.com/reference/androidx/car/app/Screen)
 - [Constraints API](https://developer.android.com/training/cars/apps/library/constraints-api)
 - [Template restrictions](https://developer.android.com/training/cars/apps/library/template-restrictions)
 - [Draw maps：Surface 与可见区域](https://developer.android.com/training/cars/apps/library/draw-maps)
+- [`SurfaceCallback`：区域未知与资源释放约定](https://developer.android.com/reference/androidx/car/app/SurfaceCallback)
 - [构建导航应用](https://developer.android.com/training/cars/apps/navigation)
 - [车载媒体应用](https://developer.android.com/training/cars/media)
+- [模板媒体：beta、host 能力与兼容分发](https://developer.android.com/training/cars/apps/media)
 - [Car app quality](https://developer.android.com/docs/quality-guidelines/car-app-quality)
 - [Desktop Head Unit 测试](https://developer.android.com/training/cars/testing/dhu)
 - [AAOS Emulator 测试](https://developer.android.com/training/cars/testing/emulator)
@@ -412,4 +433,5 @@ ADAS（Advanced Driver Assistance Systems，高级驾驶辅助系统）和其他
 - [`CarWatchdogManager.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/car-lib/src/android/car/watchdog/CarWatchdogManager.java)
 - [`CarWatchdogService.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/watchdog/CarWatchdogService.java)
 - [`CarPowerManagementService.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/power/CarPowerManagementService.java)
+- [`VehicleStub.java`：AIDL 与旧 HIDL 后端选择（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/services/Car/+/android-17.0.0_r1/service/src/com/android/car/VehicleStub.java)
 - [`IVehicle.aidl`（android-17.0.0_r1）](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/automotive/vehicle/aidl/android/hardware/automotive/vehicle/IVehicle.aidl)
