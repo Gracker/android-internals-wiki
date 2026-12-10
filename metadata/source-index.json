@@ -7295,10 +7295,11 @@
       "summary": "--- phase: 1 sub_question: 官方发布机制与性能 lane: news-changelog --- # Dump · Android Developers Blog 2026-12-08 ## 主张 1. 只要 boolean / category / 1–5 分，不应等 LM 写完整句。 2. ML Kit Decisions API **Alpha**，**Gemini Nano 4（Gemma 4）+ An",
       "chapter": "ch16",
       "processed_at": "2026-12-10T06:20:19.021469+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
+      "status": "quarantined",
       "score": 17,
       "target_path": "src/part3-tools/ch14-perfetto/12-perfetto-sdk-in-app-tracing.md",
-      "route_confidence": 19,
+      "route_confidence": 0,
       "route_terms": [
         "developers",
         "blog",
@@ -7306,7 +7307,29 @@
         "kit",
         "api"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 19,
+      "quarantined_at": "2026-12-10T09:17:53.564583+08:00",
+      "quarantined_run_id": "20261210-091521-7508ee5c",
+      "quarantine_reason": "材料讨论 ML Kit Decisions、AICore 与端侧分类打分，未提供 Perfetto SDK、TrackEvent、TraceConfig、数据源生命周期或 Android 17 tracing 边界的新证据。原 route_terms 只有 developers/blog/category/kit/api 等通用词，不能证明主题匹配。保留 target_path 仅用于追溯被拒绝的路由，不代表可应用；未猜测其他章节，未消费材料。",
+      "routing_finding": {
+        "id": "finding-16112fae10fc",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "ML Kit Decisions 官方博客摘录误路由至 Perfetto SDK 章节",
+        "details": "01-dump-official-blog.md 第 10–19 行只给出 ML Kit Decisions 的主张和限制；目标章节第 55–421 行讨论 Perfetto 埋点、backend、custom data source、startup tracing、ProfilingManager 与 SQL 验收。材料没有支撑目标章节的纠错、补来源或补版本边界，故隔离该路由并保持章节正文及 frontmatter 不变。后续须依据资料实际内容确认明确的既有 target_path 后再评估，不能仅凭 ch16 或通用词重路由。",
+        "chapter": "src/part3-tools/ch14-perfetto/12-perfetto-sdk-in-app-tracing.md",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-09-morning-MLKit-Decisions-研究材料/01-dump-official-blog.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261210-091521-7508ee5c",
+        "created_at": "2026-12-10T09:17:53.564583+08:00"
+      }
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
