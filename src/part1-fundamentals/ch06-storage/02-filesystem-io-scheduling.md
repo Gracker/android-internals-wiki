@@ -96,7 +96,7 @@ consolidated_from:
 
 # 文件系统与 I/O 调度
 
-应用 I/O 从系统调用进入 VFS、页缓存和具体文件系统；缓存未满足或需要回写、同步时，才可能继续由块层和设备队列提交给存储。这一篇我们讲两件事：文件系统解释数据怎样组织和持久化，I/O 调度解释多个请求如何排序、合并与限流。
+应用的 I/O 从系统调用进入 VFS、页缓存和具体文件系统；缓存没命中，或者需要回写、同步时，才可能继续交给块层和设备队列，提交给存储。这一篇我们讲两件事：文件系统怎样组织和持久化数据，I/O 调度怎样给多个请求排序、合并与限流。
 
 > 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；Android Common Kernel `android17-6.18-2026-06_r6`。
 
@@ -104,7 +104,7 @@ consolidated_from:
 
 ### VFS 与 Page Cache（页缓存）：统一接口之下的差异
 
-VFS（Virtual File System，虚拟文件系统）通过 `super_block`、`inode`（索引节点）、`dentry` 和 `file` 等内核对象向上提供统一接口：它们分别描述挂载的文件系统、文件元数据、目录项和已打开文件。App 调用同一套 `open()`、`read()`、`write()` 和 `fsync()`，VFS 再把操作分发到具体文件系统的 `file_operations`、`address_space_operations` 等实现。接口统一，行为各不相同，这也是我们分析 I/O 问题时总要落到具体文件系统上的原因。
+我们先看 I/O 进入内核后的第一层。VFS（Virtual File System，虚拟文件系统）通过 `super_block`、`inode`（索引节点）、`dentry` 和 `file` 等内核对象向上提供统一接口：它们分别描述挂载的文件系统、文件元数据、目录项和已打开文件。App 调用同一套 `open()`、`read()`、`write()` 和 `fsync()`，VFS 再把操作分发到具体文件系统的 `file_operations`、`address_space_operations` 等实现。接口是统一的，各家文件系统的行为却各不相同，所以我们分析 I/O 问题时，最后总要落到具体文件系统上。
 
 <!-- gracker-diagram: ch06-02-vfs-objects -->
 ![VFS 对象与操作分发](../../assets/diagrams/ch06/ch06-02-vfs-objects.png)
@@ -125,9 +125,9 @@ Page Cache 命中会掩盖很多读取差异。分析随机读时，我们先区
 
 图：write 返回通常只表示数据进入缓存；fsync 要等待对应持久化工作，flush/FUA 的使用由文件系统与块层条件决定。
 
-### 先把 `fsync` 卡顿放回完整 I/O 路径
+### `fsync` 卡顿的完整 I/O 路径
 
-在 Perfetto 里，我们偶尔会看到主线程进入一段不可中断睡眠，调用栈停在 `fsync()`、`fdatasync()` 或文件关闭附近。这是持久化相关等待的一条线索，仍需调用栈和事件确认；文件关闭本身不等同于一次 fsync，不可中断等待也可能来自其他内核资源。要判断问题出在哪一层，得把这一次同步写放回完整的 I/O 路径。它可能经过这些层次：
+在 Perfetto 里，我们偶尔会看到主线程进入一段不可中断睡眠，调用栈停在 `fsync()`、`fdatasync()` 或文件关闭附近。这是持久化等待的一条线索，具体还要靠调用栈和事件来确认：文件关闭本身和一次 fsync 是两回事，不可中断等待也可能来自其他内核资源。要判断问题出在哪一层，我们得把这一次同步写放回完整的 I/O 路径。它可能经过这些层次：
 
 1. App 或数据库提交修改。
 2. VFS 把脏页交给 ext4 或 F2FS；脏页就是内存中已修改、还没写回存储的数据页。
@@ -135,11 +135,11 @@ Page Cache 命中会掩盖很多读取差异。分析随机读时，我们先区
 4. 块层处理请求合并、调度、加密与 device-mapper（设备映射层） 映射。
 5. UFS 控制器和设备内部 FTL 完成写入与缓存刷新。
 
-`fsync()` 的返回语义还受挂载参数和写屏障影响；存储设备怎样实现 flush（刷新设备写缓存）与 FUA（Force Unit Access，要求本次写入到达非易失介质），同样会改变它。文件系统能改变这条路径上的一部分成本；器件尾延迟、温度降频、磨损控制和队列拥塞，它消除不了。
+`fsync()` 的返回语义还受挂载参数和写屏障影响；存储设备怎样实现 flush（刷新设备写缓存）与 FUA（Force Unit Access，要求本次写入到达非易失介质），同样会改变它。文件系统能改变这条路径上的一部分成本。器件尾延迟、温度降频、磨损控制和队列拥塞，它消除不了。
 
-SQLite 的同步次数同样要看条件：事务边界、journal 模式、`PRAGMA synchronous`、是否发生 cache spill（缓存页提前写出），以及文件系统是否提供 SQLite 能识别的原子批写能力，一起决定一次修改要同步几次；“每执行一条 SQL 就调用一次 `fsync()`”这样的固定对应，在这里套不上。
+SQLite 的同步次数同样要看条件：事务怎么划分、journal 模式、`PRAGMA synchronous`、是否发生 cache spill（缓存页提前写出），以及文件系统是否提供 SQLite 能识别的原子批写能力，一起决定一次修改要同步几次。所以“每执行一条 SQL 就调用一次 `fsync()`”这种固定对应，在这里套不上。
 
-SharedPreferences 的 `apply()` 会先更新内存并把磁盘写入排到后台；它减少了调用线程的直接等待，但排队写入仍可能在组件生命周期切换时参与 ANR（应用无响应）。
+SharedPreferences 的 `apply()` 会先更新内存，再把磁盘写入排到后台；调用线程的直接等待因此变少，但排队写入仍可能在组件生命周期切换时参与 ANR（应用无响应）。
 
 ### ext4：成熟的通用读写文件系统
 
@@ -155,7 +155,7 @@ ext4 在 arm64 GKI（Generic Kernel Image，通用内核镜像）中仍为内建
 - **jbd2 journal**：记录维持一致性所需的文件系统修改。常见 `data=ordered` 模式主要记录元数据，并要求相关数据先于元数据提交完成。
 - **fast commit（快速提交）**：条件允许时只记录较小的增量；遇到不支持的操作会回退到完整 journal commit。
 
-“就地更新”说的是 ext4 在逻辑块分配上的倾向。NAND 的物理擦除、搬移和磨损均衡由 UFS/eMMC 内部的 FTL（闪存转换层）处理，固定的 NAND erase block（擦除块）只出现在 FTL 内部，ext4 面对的是逻辑块。把每次 ext4 小写入都描述成一次固定大小的“读—改—擦—写”，就把逻辑写入和 NAND 物理操作绑得太死了。
+“就地更新”说的是 ext4 在逻辑块分配上的倾向。NAND 的物理擦除、搬移和磨损均衡由 UFS/eMMC 内部的 FTL（闪存转换层）处理，固定的 NAND erase block（擦除块）只出现在 FTL 内部。ext4 面对的是逻辑块，所以把每一次 ext4 小写入都描述成一次固定大小的“读—改—擦—写”，就把逻辑写入和 NAND 物理操作绑得太死了。
 
 <!-- gracker-diagram: ch06-02-ext4-allocation -->
 ![ext4 缓冲写分配与有序日志](../../assets/diagrams/ch06/ch06-02-ext4-allocation.png)
@@ -209,7 +209,7 @@ F2FS 的空间分配单位是 segment，默认含 512 个 block；一个 section
 <!-- gracker-diagram: ch06-02-f2fs-metadata-roles -->
 ![F2FS 的日志、有效性与恢复结构](../../assets/diagrams/ch06/ch06-02-f2fs-metadata-roles.png)
 
-图：active logs 分流 node/data 与冷热写入；NAT 定位 node，SIT 记录有效块，SSA 提供归属摘要，checkpoint 固化可恢复状态。 箭头表示状态协作，不代表每次 GC 后立即 checkpoint。
+图：active logs 分流 node/data 与冷热写入；NAT 定位 node，SIT 记录有效块，SSA 提供归属摘要，checkpoint 固化可恢复状态。 箭头表示状态之间的协作，GC 之后未必马上就有一次 checkpoint。
 
 容易搞错的是 NAT 的分工：NAT 只负责 `nid → node block address`，文件数据块地址放在 inode 或其他 node 的地址数组里。要是把 NAT 说成“文件逻辑块到数据块的直接映射”，就漏掉了 F2FS 解决 wandering tree 的关键一层。
 
@@ -222,7 +222,7 @@ F2FS 的空间分配单位是 segment，默认含 512 个 block；一个 section
 
 追加式写入是 F2FS 的默认倾向，但也有例外。默认的 adaptive（自适应） 模式会在 LFS 分配与 SSR（Selective Segment Reuse，选择性复用分段）之间选择：空间宽裕时，out-of-place update（异地更新）更容易保持追加式写入；空间紧张时，SSR 可以复用已用 segment 中的空洞。挂载为 `mode=lfs` 时，主区域不采用随机覆盖分配，代价是需要更多连续空闲空间。
 
-F2FS 还存在 IPU（in-place update，就地更新）路径。内核的 `f2fs_do_sync_file()` 会在 `fdatasync()` 或脏页较少时设置 `FI_NEED_IPU`，随后执行范围写回。所以，“F2FS 的每一次数据修改都是 CoW（写时复制）”属于过度简化。
+F2FS 还有一条 IPU（in-place update，就地更新）路径。内核的 `f2fs_do_sync_file()` 会在 `fdatasync()` 或脏页较少时设置 `FI_NEED_IPU`，随后执行范围写回。所以“F2FS 的每一次数据修改都是 CoW（写时复制）”是一个过度简化的说法。
 
 <!-- gracker-diagram: ch06-02-f2fs-opu-ipu-ssr -->
 ![OPU / IPU 与 LFS / SSR 的两个维度](../../assets/diagrams/ch06/ch06-02-f2fs-opu-ipu-ssr.png)
@@ -251,7 +251,7 @@ F2FS 还存在 IPU（in-place update，就地更新）路径。内核的 `f2fs_d
 
 图：正常启用 checkpoint 的路径先写数据，再按恢复条件选择完整 checkpoint 或 fsync node；没有新增修改时还可能提前结束。
 
-以上描述针对正常启用 checkpoint 的可写文件系统；checkpoint disabled 时，`f2fs_do_sync_file()` 在范围写回后会提前返回，不能沿用普通 checkpoint/roll-forward 的持久化推断。没有新增修改等情况也可能跳过恢复信息写入。较短的 roll-forward 路径可以减少恢复信息和等待范围，但仍需满足掉电恢复语义。设备 cache flush、node writeback（节点回写）、checkpoint 以及 GC 都可能成为尾延迟来源，所以“F2FS 上的 `fsync()` 没有成本”是错误结论。
+以上描述针对正常启用 checkpoint 的可写文件系统；checkpoint disabled 时，`f2fs_do_sync_file()` 在范围写回后会提前返回，这时的持久化语义，要和普通 checkpoint/roll-forward 路径分开推断。没有新增修改等情况也可能跳过恢复信息写入。较短的 roll-forward 路径可以减少恢复信息和等待范围，但仍需满足掉电恢复语义。设备 cache flush、node writeback（节点回写）、checkpoint 以及 GC 都可能成为尾延迟来源，所以“F2FS 上的 `fsync()` 没有成本”是错误结论。
 
 #### 原子文件写与 Android SQLite
 
@@ -269,9 +269,9 @@ F2FS 还存在 IPU（in-place update，就地更新）路径。内核的 `f2fs_d
 
 图：START 为普通可写文件准备 COW inode；COMMIT 安装修改并执行 atomic 同步，随后清理原子状态。
 
-AOSP SQLite 在 `external/sqlite/dist/Android.bp` 中启用了 `SQLITE_ENABLE_BATCH_ATOMIC_WRITE`，编译期开关提供了使用机会。但 Unix VFS（Unix 平台的虚拟文件系统适配层）先用 `F2FS_IOC_GET_FEATURES` 查询 `F2FS_FEATURE_ATOMIC_WRITE`，成功且包含该位时才报告 `SQLITE_IOCAP_BATCH_ATOMIC`；实际开始批写时才发出 `F2FS_IOC_START_ATOMIC_WRITE`。SQLite pager（页面缓存与事务管理模块）还会检查数据库状态和事务条件——要断言一个事务真的走了 F2FS 原子写，这几层都要确认。
+AOSP SQLite 在 `external/sqlite/dist/Android.bp` 中启用了 `SQLITE_ENABLE_BATCH_ATOMIC_WRITE`，编译期开关提供了使用机会。但 Unix VFS（Unix 平台的虚拟文件系统适配层）先用 `F2FS_IOC_GET_FEATURES` 查询 `F2FS_FEATURE_ATOMIC_WRITE`，成功且包含该位时才报告 `SQLITE_IOCAP_BATCH_ATOMIC`；实际开始批写时才发出 `F2FS_IOC_START_ATOMIC_WRITE`。SQLite pager（页面缓存与事务管理模块）还会检查数据库状态和事务条件。所以要断言一个事务真的走了 F2FS 原子写，这几层我们都要确认。
 
-在这个 r1 pager 中，WAL 走独立分支；batch atomic 的候选提交要求没有 super-journal、VFS 报告能力、未关闭同步，而且 journal 仍在内存中。条件满足后才尝试 BEGIN / 写页 / COMMIT；执行出错还可能回退到普通 journal 或向上报告错误。编译宏、文件系统类型和事务实际路径不能画等号。
+在这个 r1 pager 中，WAL 走独立分支；batch atomic 的候选提交要求没有 super-journal、VFS 报告能力、未关闭同步，而且 journal 仍在内存中。条件满足后才尝试 BEGIN / 写页 / COMMIT；执行出错还可能回退到普通 journal 或向上报告错误。编译宏、文件系统类型和事务实际路径，中间还隔着上面这几层条件。
 
 <!-- gracker-diagram: ch06-02-sqlite-batch-decision -->
 ![SQLite F2FS batch atomic 的实际门槛](../../assets/diagrams/ch06/ch06-02-sqlite-batch-decision.png)
@@ -370,11 +370,11 @@ dm-verity 会按需读取哈希树并验证数据，挂载时并不会重新计�
 
 图：读取从文件系统经 dm-verity、逻辑分区映射到 super；AVB 提供可信校验根，文件系统压缩和 OTA COW 压缩处于不同层。
 
-Virtual A/B OTA 的 snapshot（快照）读取与合并阶段还可能插入 `snapuserd` 服务的用户态后端；Android 17 r1 支持按条件选择 `dm-user` 或 `ublk`，实际以本次更新状态为准，后端选择见 6.1。AOSP 从 Android 13 起完整支持 EROFS 与 Virtual A/B，并能在生成增量 OTA 时处理 LZ4 数据流。这里容易混淆的是两个“压缩”：EROFS 镜像压缩缩小只读文件系统镜像，Virtual A/B snapshot 压缩缩小更新期间暂存的 COW 数据，属于不同层次。
+Virtual A/B OTA 的 snapshot（快照）读取与合并阶段还可能插入 `snapuserd` 服务的用户态后端；r1 支持按条件选择 `dm-user` 或 `ublk`，实际以本次更新状态为准，后端选择见 6.1。AOSP 从 Android 13 起完整支持 EROFS 与 Virtual A/B，并能在生成增量 OTA 时处理 LZ4 数据流。这里有两个容易混淆的“压缩”：EROFS 镜像压缩缩小的是只读文件系统镜像，Virtual A/B snapshot 压缩缩小的是更新期间暂存的 COW 数据，两者属于不同层次。
 
 ### 文件系统如何影响随机 I/O
 
-下表比较的是机制与风险点，不是脱离设备和负载的性能排名：
+下表比较的是机制与风险点；谁快谁慢，要放到具体设备和负载里测：
 
 | 场景 | ext4 | F2FS | EROFS |
 |---|---|---|---|
@@ -394,13 +394,13 @@ POSIX（可移植操作系统接口）语义可以简化为：
 - `fdatasync(fd)`：可以跳过不影响后续数据读取的元数据，例如仅修改时间戳；文件大小变化仍需持久化。
 
 
-“`fdatasync()` 固定少一次元数据写”是常见的预期，实际两者最终走到哪些写回和 flush，取决于文件修改类型与文件系统实现。F2FS 甚至会在 `fdatasync()` 路径设置 `FI_NEED_IPU`——前面我们已经见过这个标志——单看 syscall（系统调用） 名称，估不出一次调用的成本。
+常见的预期是“`fdatasync()` 固定少一次元数据写”。实际两者最终走到哪些写回和 flush，取决于文件修改类型与文件系统实现；F2FS 甚至会在 `fdatasync()` 路径设置 `FI_NEED_IPU`——前面我们已经见过这个标志。所以单看 syscall（系统调用） 名称，我们估不出一次调用的成本。
 
-SQLite 在 rollback journal、WAL 和不同 `synchronous` 配置下会安排不同的同步操作。要求断电恢复的安全配置需要保留相应同步保证；修改 PRAGMA 来换取性能前，必须先定义允许丢失多少数据，以及是否允许数据库损坏。业务层更稳妥的优化通常是减少事务数量和主线程等待，而非关闭同步保证。
+SQLite 在 rollback journal、WAL 和不同 `synchronous` 配置下会安排不同的同步操作。要求断电恢复的安全配置需要保留相应同步保证；修改 PRAGMA 来换取性能前，必须先定义允许丢失多少数据，以及是否允许数据库损坏。业务层更稳妥的优化通常是减少事务数量和主线程等待，把同步保证留在原地。
 
 #### App 侧能做的事
 
-1. **批量提交数据库修改**：把同一业务动作的多条写入放在一个明确事务中，避免在循环内反复提交。Room 可以用 `@Transaction` 或批量 DAO（数据访问对象）方法表达边界。
+1. **批量提交数据库修改**：把同一业务动作的多条写入放在一个明确事务中，避免在循环内反复提交。Room 可以用 `@Transaction` 或批量 DAO（数据访问对象）方法表达事务范围。
 2. **谨慎选择 WAL**：WAL 通常可以改善读写并发，但仍有 WAL sync、checkpoint 和文件增长成本。收益要用目标 workload（真实工作负载） 验证；同步保证该留的还得留，WAL 换不来“免同步”。
 3. **避免主线程等待持久化**：文件写、数据库事务和 `SharedPreferences.commit()` 要避开 UI 关键路径。
 4. **理解 `SharedPreferences.apply()` 的限制**：它会立即更新进程内视图并异步写磁盘；连续 `apply()` 仍产生磁盘工作，生命周期切换可能等待排队任务。
@@ -426,7 +426,7 @@ Perfetto/ftrace（内核跟踪） 可以按设备开放情况观察：
 - `block_rq_issue` / `block_rq_complete`
 - UFS host（主机控制器） controller（控制器）、device-mapper 和 writeback（回写） 事件
 
-我们先用 sync_file 的 enter/exit 事件确认文件系统层的等待区间，再看时间消耗在 writeback、journal/checkpoint、GC、块队列，还是设备完成阶段。判定时不要用统一的 10 ms 阈值，应与同机型正常场景的分位数比较。
+我们先用 sync_file 的 enter/exit 事件确认文件系统层的等待区间，再看时间消耗在 writeback、journal/checkpoint、GC、块队列，还是设备完成阶段。判定时拿同机型正常场景的分位数做基线，比套一个统一的 10 ms 阈值可靠。
 
 ### 厂商选型：以设备事实为准
 
@@ -456,7 +456,7 @@ F2FS 的更新会产生旧的无效块，GC 随后搬移 victim 中仍然有效�
 
 保留一定空闲空间通常有利于文件系统和 FTL 回收；具体保留多少，系统开发者应结合 `/sys/fs/f2fs/<dev>/` 统计、GC trace、块层延迟和产品容量策略建立阈值，“至少 10%”这类跨设备的统一数字只适合当参考。普通 App 要避免用 root 工具对用户设备定期强制 defrag（碎片整理）。
 
-恢复出厂设置会重建或清空用户数据，短期内改变空间与布局状态。持续制造高频小写、无边界缓存或过多事务提交的业务模式如果继续存在，重置后的空间与布局收益仍可能逐渐消失；恢复出厂设置不能根治这种负载来源。
+恢复出厂设置会重建或清空用户数据，短期内改变空间与布局状态。但如果持续制造高频小写、不设上限的缓存或过多事务提交的业务模式还在，重置后的空间与布局收益仍可能逐渐消失；这种负载来源，恢复出厂设置解决不了，得回到业务模式里去改。
 
 ### 版本脉络：AOSP 能力与设备事实
 
@@ -514,7 +514,7 @@ ext4 是成熟的通用读写文件系统；F2FS 使用 segment、NAT/SIT、冷�
 
 ## 块层队列、调度与延迟分析
 
-上一节结束时，文件系统已经把读写请求交给了块层；这一节要解决的是合并、优先级和设备队列。我们在这段路上关心的两个量——吞吐和尾延迟——都要结合请求大小、同步方式和存储介质来判断。
+上一节结束时，文件系统已经把读写请求交给了块层；这一节我们接着往下走，看这些请求怎样被合并、排定优先级、送进设备队列。这段路上我们关心两个量：吞吐和尾延迟。两个都要结合请求大小、同步方式和存储介质来判断。
 
 ### D 状态：I/O 排查的起点
 
@@ -528,11 +528,11 @@ ext4 是成熟的通用读写文件系统；F2FS 使用 segment、NAT/SIT、冷�
 4. device-mapper、inline crypto（内联加密）、UFS host 与设备内部队列。
 5. UFS 固件的 cache flush、FTL GC、磨损控制和温度策略。
 
-I/O scheduler（I/O 调度器） 管的是块层请求进入设备前的一段路径：请求顺序、带宽份额和队列深度它都能影响；已经发给设备的命令它抢不回来，主线程上设计不当的同步写，也还是要回到 App 侧去改。
+I/O scheduler（I/O 调度器） 能影响的是块层请求进入设备前的一段路径：请求顺序、带宽份额和队列深度。已经发给设备的命令它抢不回来；主线程上设计不当的同步写，也还是要回到 App 侧去改。
 
 ### blk-mq 与 I/O scheduler 的位置
 
-先看清块层自己的形状：现代 Linux 块层使用 blk-mq（多队列块层），软件提交队列把请求分发到一个或多个硬件队列，驱动再把命令交给控制器。可选的 elevator（块 I/O 调度器） 挂在 request queue（请求队列） 上，负责合并、排序或限流尚未 dispatch 的请求——后面讨论的每一种调度器，都工作在这个位置上。
+我们先看清块层自己的形状。现代 Linux 块层使用 blk-mq（多队列块层）：软件提交队列把请求分发到一个或多个硬件队列，驱动再把命令交给控制器。可选的 elevator（块 I/O 调度器） 挂在 request queue（请求队列） 上，负责合并、排序或限流尚未 dispatch 的请求；后面讨论的每一种调度器，都工作在这个位置上。
 
 <!-- gracker-diagram: ch06-02-blk-mq-elevator -->
 ![blk-mq 中 elevator 的位置](../../assets/diagrams/ch06/ch06-02-blk-mq-elevator.png)
@@ -546,11 +546,11 @@ UFS 没有机械磁头，但 scheduler 仍可能有价值：
 - 多个进程或 cgroup（控制组） 需要隔离。
 - 相邻请求合并可减少软件和设备命令开销。
 
-“闪存随机访问很快”推不出“请求顺序不再重要”：UFS 的读写不对称、SLC cache（以单层单元模式工作）、内部并行单元与 FTL 回收，都会让尾延迟随队列形态变化。
+闪存随机访问很快，但请求顺序仍然重要：UFS 的读写不对称、SLC cache（以单层单元模式工作）、内部并行单元与 FTL 回收，都会让尾延迟随队列形态变化。
 
 ### CFQ、BFQ、mq-deadline、Kyber 与 `none`
 
-先把这串调度器名称放回各自的位置：CFQ 属于旧 single-queue（单队列） 块层，BFQ、mq-deadline 和 Kyber 都可以工作在 blk-mq 上，`none` 表示目标 request queue 没有挂载可选 elevator。把它们拼成一张固定的 Android 版本替换表，是排查时最容易踩的坑；Android 版本、GKI 能力、vendor kernel 配置与块设备的最终选择，要分开判断。
+我们先把这串调度器名称放回各自的位置：CFQ 属于旧 single-queue（单队列） 块层，BFQ、mq-deadline 和 Kyber 都可以工作在 blk-mq 上，`none` 表示目标 request queue 没有挂载可选 elevator。把它们拼成一张固定的 Android 版本替换表，是排查时最容易踩的坑；Android 版本、GKI 能力、vendor kernel 配置与块设备的最终选择，要分开判断。
 
 #### CFQ：历史背景
 
@@ -585,7 +585,7 @@ static const int writes_starved = 2;
 static const int fifo_batch = 16;
 ```
 
-`read_expire=500ms` 和 `write_expire=5s` 是 FIFO 防饥饿检查所用的软到期时间，请求可以在到期之前正常 dispatch；它们既不是最短等待时间，也不是设备完成期限。设备完成延迟要用另一条时间线衡量。`writes_starved=2` 表示连续优先处理一定次数的读批次后要照顾写队列，讲的是批次的交替节奏；“读写 2:1”带宽比例是另一个概念，从这里读不出来。
+`read_expire=500ms` 和 `write_expire=5s` 是 FIFO 防饥饿检查所用的软到期时间，请求可以在到期之前正常 dispatch；最短等待时间、设备完成期限则是另外两个量，设备完成延迟要用另一条时间线衡量。`writes_starved=2` 表示连续优先处理一定次数的读批次后要照顾写队列，讲的是批次的交替节奏；“读写 2:1”带宽比例是另一个概念，从这里读不出来。
 
 <!-- gracker-diagram: ch06-02-mq-deadline-dispatch -->
 ![mq-deadline 的索引与派发选择](../../assets/diagrams/ch06/ch06-02-mq-deadline-dispatch.png)
@@ -601,13 +601,13 @@ Kyber 把请求分成 READ、WRITE、DISCARD 和 OTHER 域，用 token 限制各
 <!-- gracker-diagram: ch06-02-kyber-feedback -->
 ![Kyber 的 token 与延迟反馈](../../assets/diagrams/ch06/ch06-02-kyber-feedback.png)
 
-图：Kyber 用域 token 控制在途深度，再根据完成延迟直方图调整；target 是控制目标，不能当作每个请求的完成保证。
+图：Kyber 用域 token 控制在途深度，再根据完成延迟直方图调整；target 是控制目标，每个请求的完成时间并不以它为保证。
 
 Linux 的通用 I/O priority 文档把 BFQ 和 mq-deadline 列为支持者；需要 `ionice` 或 cgroup I/O class 时，Kyber 能否提供相同效果要单独确认。
 
 #### `none`：不挂 elevator
 
-`none` 跳过的是可选 scheduler 的排序和 QoS（服务质量） 策略；blk-mq、plugging（暂存请求以便批量提交）、request 构造、硬件 tag（队列槽位标识） 与驱动队列都还在，部分合并也可能发生。把 `none` 说成“完全没有块层处理”，会误导排查方向。
+`none` 跳过的只是可选 scheduler 的排序和 QoS（服务质量） 策略；blk-mq、plugging（暂存请求以便批量提交）、request 构造、硬件 tag（队列槽位标识） 与驱动队列都还在，部分合并也可能发生。把 `none` 理解成“完全没有块层处理”，排查方向从一开始就偏了。
 
 #### 平台提供什么，设备选择什么
 
@@ -625,7 +625,7 @@ done'
 方括号包围的名称是当前选择。某个设备只显示 `[none]`，可能源于驱动能力、queue 类型或内核配置；要谈“Android 17 的统一默认值”，得先把多台设备的读数摆在一起。
 
 
-### I/O priority：先问谁消费它
+### I/O priority：谁设置，谁消费
 
 Linux 的 `ioprio_set()` 和 `ionice` 使用三种通用 I/O priority class：
 
@@ -653,7 +653,7 @@ Android init service 还支持 `ioprio <rt|be|idle> <0-7>`，最终通过 `SYS_i
 
 #### AOSP tag 中的基线
 
-`android-17.0.0_r1` 的 `system/core/libprocessgroup/profiles/cgroups.json` 仍把 `blkio` 配置为 cgroup v1，并挂载在 `/dev/blkio`。同一份文件的 cgroup v2 基线只列出 freezer（进程冻结控制器） 和可选的 memory controller（内存控制器），因此“Android 17 已把 I/O 全部迁到 cgroup v2”与这个版本标签不符。
+`android-17.0.0_r1` 的 `system/core/libprocessgroup/profiles/cgroups.json` 仍把 `blkio` 配置为 cgroup v1，并挂载在 `/dev/blkio`。同一份文件的 cgroup v2 基线只列出 freezer（进程冻结控制器） 和可选的 memory controller（内存控制器），所以“Android 17 已把 I/O 全部迁到 cgroup v2”这个说法，和这个版本标签对不上。
 
 `task_profiles.json` 的关键动作是：
 
@@ -668,7 +668,7 @@ Android init service 还支持 `ioprio <rt|be|idle> <0-7>`，最终通过 `SYS_i
 <!-- gracker-diagram: ch06-02-aosp-blkio-profiles -->
 ![AOSP task profile 的 blkio 分组](../../assets/diagrams/ch06/ch06-02-aosp-blkio-profiles.png)
 
-图：r1 的 Normal/High/MaxIoPriority 都加入根组；LowIoPriority 进入 background，不能按名字推断设置了 RT 或不同前台 I/O 层级。
+图：r1 的 Normal/High/MaxIoPriority 都加入根组；LowIoPriority 进入 background；名字里的 High/Max 只是名字，看不出设置了 RT 或不同前台 I/O 层级。
 
 下面的 init 配置摘录固定了 AOSP 对后台 blkio 组的初始设置，来自 `system/core/rootdir/init.rc`：
 
@@ -692,16 +692,18 @@ Android 允许 API-level 和 vendor 文件覆盖默认 `cgroups.json` / `task_pr
 - `/dev/blkio/` 或 `/sys/fs/cgroup/` 下实际存在的控制文件；
 - 叶子块设备的 `/sys/block/<dev>/queue/scheduler`。
 
-不要混用 blkio v1 的 `blkio.*` 示例和 cgroup v2 的 `io.*` 示例。应先确认层级版本，再解释 `blkio.weight`、`io.weight`、`io.max`、`io.prio.class` 或 `io.pressure`。
+blkio v1 的 `blkio.*` 示例和 cgroup v2 的 `io.*` 示例要分开用：先确认层级版本，再解释 `blkio.weight`、`io.weight`、`io.max`、`io.prio.class` 或 `io.pressure`。
 
 
 ### Buffered I/O、Page Cache 与 cgroup writeback
 
 #### 读路径
 
-普通 `read()` 会先查询 Page Cache：命中时不访问存储；未命中时，文件系统读取 folio（由内核管理的一组连续内存页），并可能触发 readahead。App 冷启动中的 DEX、资源和数据库读取是否命中缓存，会显著改变耗时；“同一文件第二次读更快”这样的观察，衡量的是缓存行为，而非 UFS 性能。
+普通 `read()` 会先查询 Page Cache：命中时数据直接来自内存；未命中时，文件系统读取 folio（由内核管理的一组连续内存页），并可能触发 readahead。App 冷启动中的 DEX、资源和数据库读取是否命中缓存，会显著改变耗时；“同一文件第二次读更快”这样的观察，衡量的是缓存行为，UFS 性能要另测。
 
-Page Cache 属于可回收的 file-backed memory（有文件作为后备的数据页）。内存压力出现时，内核会在文件页与匿名页之间选择回收对象，并考虑 swap（交换空间）成本；该 6.18 GKI 基线还启用了 MGLRU（多代 LRU），不能只按经典活跃/非活跃两条 file LRU 链表解释所有设备；后台大范围扫描可能挤出前台仍需使用的数据，增加 refault（回收后很快再次缺页）。回收决策还受 memcg（内存控制组） 保护、访问频率、working set（工作集） 检测和 swap 成本影响。
+Page Cache 属于可回收的 file-backed memory（有文件作为后备的数据页）。内存压力出现时，内核会在文件页与匿名页之间选择回收对象，并考虑 swap（交换空间）成本；该 6.18 GKI 基线还启用了 MGLRU（多代 LRU），只拿经典活跃/非活跃两条 file LRU 链表去解释所有设备，是解释不全的。
+
+后台大范围扫描可能挤出前台仍需使用的数据，增加 refault（回收后很快再次缺页）。回收决策还受 memcg（内存控制组） 保护、访问频率、working set（工作集） 检测和 swap 成本影响。
 
 <!-- gracker-diagram: ch06-02-pagecache-reclaim-refault -->
 ![Page Cache、MGLRU 与 refault](../../assets/diagrams/ch06/ch06-02-pagecache-reclaim-refault.png)
@@ -719,12 +721,12 @@ Buffered write（缓冲写） 会先把 folio 标为 dirty，writeback 随后把
 
 缓冲写转交给后台线程后，原进程的 cgroup 信息并不一定丢失。支持 cgroup writeback 的路径会把 `bio` 关联到 inode owner 所属的 blkcg。
 
-多个 cgroup 同时写同一个 inode 时，可能有相当一部分 I/O 被记到其他组；多个组交叠修改相同页面时，即使按页面归属记账也难以准确区分。[内核文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst)建议避免这种写入模式。分析共享文件负载时，要结合实际写入方判断，不能把各组的回写统计当作每个写入方的精确写入量。
+多个 cgroup 同时写同一个 inode 时，可能有相当一部分 I/O 被记到其他组；多个组交叠修改相同页面时，即使按页面归属记账也难以准确区分。[内核文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst)建议避免这种写入模式。分析共享文件负载时，各组的回写统计只能当近似值看，每个写入方的精确写入量还要结合实际写入方来判断。
 
 <!-- gracker-diagram: ch06-02-cgroup-writeback-owner -->
 ![缓冲回写的 memory 与 blkcg 归属](../../assets/diagrams/ch06/ch06-02-cgroup-writeback-owner.png)
 
-图：内存按页归属，回写按 inode owner 关联 blkcg；回写线程身份不能直接替代原始写入归属。
+图：内存按页归属，回写按 inode owner 关联 blkcg；回写线程身份和原始写入归属要分开看。
 
 #### dirty sysctl 与 swappiness
 
@@ -732,7 +734,7 @@ Buffered write（缓冲写） 会先把 folio 标为 dirty，writeback 随后把
 
 AOSP 只在 low-RAM（低内存） 或 batteryless（无电池） 等特定条件下写入部分参数，例如 low-RAM 分支把 `dirty_background_ratio` 设为 5。某台设备用不用 5，取决于它是否命中这些条件。
 
-`swappiness` 描述 swap I/O 与 filesystem paging（文件页换入换出） 的相对成本，范围为 0–200，100 表示两者成本相同。它影响匿名页与 file-backed page 的回收权衡，并不表示 Page Cache 的最大占比。Android 通常使用 zram（内存压缩交换设备），合适的取值仍要结合压缩成本、refault 和产品内存容量测量。
+`swappiness` 描述 swap I/O 与 filesystem paging（文件页换入换出） 的相对成本，范围为 0–200，100 表示两者成本相同。它影响的是匿名页与 file-backed page 之间的回收权衡，而不是 Page Cache 的最大占比。Android 通常使用 zram（内存压缩交换设备），合适的取值仍要结合压缩成本、refault 和产品内存容量测量。
 
 
 下面的命令用于采集现场内存与 I/O 控制参数：
@@ -751,13 +753,13 @@ adb shell cat /proc/pressure/io
 
 ### Direct I/O 与 Buffered I/O
 
-#### Buffered I/O 适合多数 App
+#### Buffered I/O 的适用场景
 
-Page Cache 可以合并小写、提供 readahead，并让热点数据复用，数据库、配置、资源和代码文件普遍依赖这些能力。写入先返回到用户态，这本身说明不了持久化已经完成：崩溃一致性仍由事务、`fsync()` 和文件系统语义保证。
+Page Cache 可以合并小写、提供 readahead，并让热点数据复用，数据库、配置、资源和代码文件普遍依赖这些能力。写入先返回到用户态，持久化有没有完成，从这次返回里看不出来：崩溃一致性仍由事务、`fsync()` 和文件系统语义保证。
 
 #### `O_DIRECT` 的适用条件
 
-`O_DIRECT` 尝试让文件数据 I/O 绕过 Page Cache。它适合自身管理缓存、访问模式明确、能够满足对齐约束的系统软件。Linux 6.18 可以通过 `statx(..., STATX_DIOALIGN)` 请求文件系统报告 direct-I/O 对齐要求；还要检查返回的 `stx_mask` 是否包含该位，再解释 `stx_dio_mem_align` 和 `stx_dio_offset_align`。接口存在不保证每种文件系统都返回这组信息。
+`O_DIRECT` 尝试让文件数据 I/O 绕过 Page Cache。它适合自身管理缓存、访问模式明确、能够满足对齐约束的系统软件。Linux 6.18 可以通过 `statx(..., STATX_DIOALIGN)` 请求文件系统报告 direct-I/O 对齐要求；还要检查返回的 `stx_mask` 是否包含该位，再解释 `stx_dio_mem_align` 和 `stx_dio_offset_align`。接口存在，每种文件系统返回不返回这组信息，要看各自的实现。
 
 
 使用时要记住几个限制：
@@ -772,9 +774,9 @@ AOSP SQLite 的 Unix VFS 以普通缓冲文件 I/O 为基线，F2FS batch atomic
 
 ### Perfetto：从线程等待走到块设备
 
-#### 录制数据要够
+#### 需要录制的 trace 数据
 
-要分析这条路径，trace 至少需要 scheduler 数据；进一步定位还要按设备开放情况加入：
+我们要分析这条路径，trace 至少需要 scheduler 数据；进一步定位还要按设备开放情况加入：
 
 - `sched_switch`、`sched_wakeup`、`sched_blocked_reason`；
 - `block_rq_insert`、`block_rq_issue`、`block_rq_complete`；
@@ -842,7 +844,9 @@ GROUP BY dev
 ORDER BY max_ops DESC;
 ```
 
-这个 stdlib view（Perfetto 标准库视图） 输出计数变化的时间点，而不是等间隔采样，因此查询先用 LEAD 得到每个计数持续多久，再计算整个 trace 时间窗的加权均值；未出现 I/O 的时间按零贡献处理，不能直接 AVG 这些变化点。它基于 `track.type='block_io'` 的 slice，事件缺失或不完整时，队列深度统计也可能不完整。录制中没有 block issue/complete 数据时，查询不会凭空生成结果；device id 还要映射到实机的 major:minor（主/次设备号） 和 device-mapper 层。
+这个 stdlib view（Perfetto 标准库视图） 输出的是计数变化的时间点，而不是等间隔采样。因此查询先用 LEAD 得到每个计数持续多久，再计算整个 trace 时间窗的加权均值；未出现 I/O 的时间按零贡献处理，直接对这些变化点取 AVG，得到的就不是时间均值了。
+
+它基于 `track.type='block_io'` 的 slice，事件缺失或不完整时，队列深度统计也可能不完整。录制中没有 block issue/complete 数据时，查询不会凭空生成结果；device id 还要映射到实机的 major:minor（主/次设备号） 和 device-mapper 层。
 
 <!-- gracker-diagram: ch06-02-perfetto-time-weighted-depth -->
 ![变化点队列计数要按时间加权](../../assets/diagrams/ch06/ch06-02-perfetto-time-weighted-depth.png)
@@ -862,13 +866,13 @@ ORDER BY max_ops DESC;
 <!-- gracker-diagram: ch06-02-perfetto-latency-windows -->
 ![调用、文件系统与块请求的不同区间](../../assets/diagrams/ch06/ch06-02-perfetto-latency-windows.png)
 
-图：先对齐同一时间窗，再区分调用区间、文件系统同步区间与单个 block 请求区间；相邻或重叠不能单独证明归因。
+图：先对齐同一时间窗，再区分调用区间、文件系统同步区间与单个 block 请求区间；相邻或重叠的关系只够当线索，单凭它下不了归因结论。
 
 跨设备固定的“fsync 超过 5 ms”“随机读超过 1 ms”“iowait 超过 5%”这类异常线，我们都不要用。UFS 代际、容量、温度、文件系统、队列深度和 trace 开销都会改变分布；更可靠的基线来自同机型、同镜像、同电量与温度，以及相同 workload（工作负载） 下的 P50/P95/P99。
 
 #### CPU iowait 的含义
 
-CPU iowait 是 CPU idle 记账中的一个状态，记的是 CPU 的时间，叠加不出各线程的 I/O 等待，也切分不到单个 App 头上。异步 writeback 可能让设备很忙而 CPU iowait 很低；一个线程等 I/O 时，其他 runnable（可运行） 线程也可能让 CPU 保持忙碌。
+CPU iowait 是 CPU idle 记账中的一个状态，记的是 CPU 的时间；各线程的 I/O 等待从它里面拆不出来，它也切分不到单个 App 头上。异步 writeback 可能让设备很忙而 CPU iowait 很低；一个线程等 I/O 时，其他 runnable（可运行） 线程也可能让 CPU 保持忙碌。
 
 <!-- gracker-diagram: ch06-02-cpu-thread-psi-scopes -->
 ![CPU iowait、线程等待与 I/O PSI](../../assets/diagrams/ch06/ch06-02-cpu-thread-psi-scopes.png)
@@ -877,13 +881,13 @@ CPU iowait 是 CPU idle 记账中的一个状态，记的是 CPU 的时间，叠
 
 CPU iowait 因此适合作为系统级线索；定位时还要结合线程 `io_wait`、I/O PSI、block queue、文件系统事件和应用调用栈。
 
-### SQLite、Room 与 SharedPreferences：优先减少同步工作
+### SQLite、Room 与 SharedPreferences：同步工作的来源
 
-调度策略能减轻竞争，但一次本就多余的主线程事务，还是要回到 App 侧解决。优先检查：
+调度策略能减轻竞争，但一次本就多余的主线程事务，还是得回到 App 侧解决。我们优先检查：
 
-1. **事务边界**：把同一业务动作的多条数据库修改放在一个事务中，避免循环自动提交。
-2. **线程边界**：Room 默认拒绝主线程数据库访问；应使用 `suspend`、Flow、RxJava 或 executor（任务执行器） 等异步 DAO，不要开启 `allowMainThreadQueries()` 绕过限制。
-3. **WAL 条件**：WAL 常能改善读写并发，但仍有 WAL sync、checkpoint、文件增长和多进程边界。应按真实 workload 验证。
+1. **事务划分**：把同一业务动作的多条数据库修改放在一个事务中，避免循环自动提交。
+2. **线程安排**：Room 默认拒绝主线程数据库访问；应使用 `suspend`、Flow、RxJava 或 executor（任务执行器） 等异步 DAO，不要开启 `allowMainThreadQueries()` 绕过限制。
+3. **WAL 条件**：WAL 常能改善读写并发，但仍有 WAL sync、checkpoint、文件增长和多进程场景下的限制。应按真实 workload 验证。
 4. **SharedPreferences**：`apply()` 把磁盘写排到后台，连续调用仍制造 I/O，生命周期切换也可能等待排队任务。
 5. **开发期检查**：StrictMode 可以发现主线程磁盘访问；release（发布版本） 的性能仍需通过 Perfetto、数据库统计和现场分位数验证。
 
@@ -914,7 +918,7 @@ AOSP SQLite 编译了 F2FS batch atomic write 支持，运行时还要由 Unix V
 
 #### Android 17 / kernel 6.18 源码
 
-- `kernel/common/block/Kconfig.iosched`：mq-deadline、Kyber、BFQ 配置边界。
+- `kernel/common/block/Kconfig.iosched`：mq-deadline、Kyber、BFQ 的配置项。
 - `kernel/common/block/mq-deadline.c`：deadline 队列、软期限与 I/O class。
 - `kernel/common/block/kyber-iosched.c`：调度域、token 与 latency target。
 - `kernel/common/block/blk-ioprio.c`：cgroup I/O priority policy 与 `prio.class`。
@@ -948,9 +952,11 @@ AOSP SQLite 编译了 F2FS batch atomic write 支持，运行时还要由 Unix V
 
 GKI 提供 mq-deadline、Kyber 和多种 blk-cgroup QoS 能力，BFQ 仍是可选项；AOSP task profile 基线继续使用 blkio v1 区分 background 与根组。vendor 可以覆盖这些配置，所以“Android 17 默认 scheduler”这类结论，都要回到实机上验证。
 
-应用配置持久化的同步边界见 6.3，MediaProvider/FUSE 共享存储路径见 6.4。
+应用配置持久化在哪些时机同步，见 6.3；MediaProvider/FUSE 共享存储路径见 6.4。
 
 ## 常见误区
+
+下面几条说法在前面都拆开讲过，这里集中列出来，方便对照。
 
 ### “F2FS 一定比 ext4 快”
 
@@ -966,4 +972,4 @@ EROFS 提供只读文件系统语义和压缩访问；dm-verity 是独立的 dev
 
 ### “`fsync()` 慢就换文件系统”
 
-把 `/data` 从 ext4 换成 F2FS，属于设备级的格式化、升级和数据迁移设计，运行时的 App 改写不了它。发现同步操作缓慢后，我们先确认调用者、事务边界、文件系统内部等待和设备 I/O，再判断应该修改 App、framework、kernel 还是产品分区配置。
+把 `/data` 从 ext4 换成 F2FS，属于设备级的格式化、升级和数据迁移设计，运行时的 App 改写不了它。发现同步操作缓慢后，我们先确认调用者、事务怎么划分、文件系统内部等待和设备 I/O，再判断应该修改 App、framework、kernel 还是产品分区配置。
