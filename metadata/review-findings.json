@@ -18518,6 +18518,68 @@
       "summary": "将系统 FrameTimeline 的 Android 12 采集边界误用为 Choreographer 公开 Java deadline API 的可用版本",
       "type": "api-availability",
       "updated_at": "2026-12-10T18:41:06.031134+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "已删除各独立 Surface 必然存在完整 timeline 的断言，按 Perfetto 官方 Android 12 与 SurfaceView 覆盖提示收窄，并写入 Layer 逐一确认及 BufferQueue/事务/fence 对照 DisplayFrame 的替代检查路径；全文相关段落一致，标题与代码保持原样。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261210-220518-9d7c9078",
+      "created_at": "2026-12-10T22:10:44.783894+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261210-220518-9d7c9078",
+      "details": "原文“怎样用版本信息读 Perfetto / Android 12+”断言另一半在各自 Surface 的 timeline 上，但前文引用的 Perfetto 文档明确说明 SurfaceView 尚不支持。应按实际 Layer 记录判断覆盖，没有独立时间线时沿 BufferQueue、事务和 fence 对照 DisplayFrame，不能以无轨道认定未绘制。",
+      "id": "finding-aae95f3c7190",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "多 Surface 排查步骤把独立 Surface 时间线写成必然存在，与 SurfaceView 覆盖限制冲突",
+      "type": "coverage-boundary",
+      "updated_at": "2026-12-10T22:18:08.389202+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "已依据 android-17.0.0_r1 FrameTimeline.cpp 的 traceActuals()/trace() 补明实际起点缺失、预测失效、expected 缺失及 mDropTime 结束点；补入 Layer、Is Buffer、Prediction type、Present Type、On time finish 的读取顺序。用原始三个方法加依赖桩编译运行主机探针，11 个用例通过；不代表设备或 GPU 测量。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261210-220518-9d7c9078",
+      "created_at": "2026-12-10T22:10:44.875291+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261210-220518-9d7c9078",
+      "details": "Android 17 SurfaceFrame::traceActuals 在没有实际开始时间时回退预测起点，预测失效时使用人工回退起点；dropped 帧结束于 mDropTime。原有常规 buffer post/GPU completion 概括缺少这些条件，排查步骤也未提示先看 Prediction type 与 Present Type，应补明这些区间不能当作实测 CPU 执行跨度，并区分 On time finish 与实际上屏。",
+      "id": "finding-362b8ed08d28",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1172",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "FrameTimeline 判读未交代预测失效、缺少实际起点与 dropped 帧的区间例外",
+      "type": "observability-boundary",
+      "updated_at": "2026-12-10T22:18:08.481401+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "已对照 Android 17 Window.java:724-748/1038-1055 与 FrameMetrics.java:323-335，补明硬件渲染前提、目标 Window 范围、回调内复制和对象有效期；区分 dropCountSinceLastInvocation 的报告丢失与屏幕掉帧，新增已核验 Window 来源。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261210-220518-9d7c9078",
+      "created_at": "2026-12-10T22:10:44.963979+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261210-220518-9d7c9078",
+      "details": "android-17.0.0_r1 Window.addOnFrameMetricsAvailableListener Javadoc 要求 hardware rendering mode；OnFrameMetricsAvailableListener 约定引用仅在回调内有效，慢回调会丢报告。需说明该入口不能当作软件窗口或独立 SurfaceView 的通用帧回调，回调后保留数据应在回调内复制，不依赖是否换线程。",
+      "id": "finding-b714c50a8474",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Window.java#1038",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Window.java#724"
+      ],
+      "status": "fixed",
+      "summary": "FrameMetrics 说明遗漏 Window 硬件渲染前提，且把对象复制要求缩窄为跨线程保存",
+      "type": "api-contract",
+      "updated_at": "2026-12-10T22:18:08.570480+08:00"
     }
   ],
   "schema_version": 1
