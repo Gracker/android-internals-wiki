@@ -157,17 +157,17 @@ consolidated_from:
 
 # 应用体积分析与优化：DEX（Dalvik Executable，Dalvik 可执行格式）、Native（本地代码） SO 与资源
 
-应用体积主要由 DEX、Native SO 与资源文件组成。同一应用可以通过完整 APK 或 feature split（功能拆分包）等形式交付；比较大小时要区分上传、下载、安装与运行时映射。我们先固定交付制品和设备条件，再沿字节码、原生库与资源三条路径归因，最后回到下载、安装、运行时和功能兼容验证。
+应用体积主要由 DEX、Native SO 与资源文件组成。同一个应用可以用完整 APK 交付，也可以用 feature split（功能拆分包）等形式拆开交付，所以比较大小时，我们要先分清上传、下载、安装与运行时映射这四件事。这篇文章的顺序是：先固定交付制品和设备条件，再沿字节码、原生库与资源三条路径归因，最后回到下载、安装、运行时和功能兼容验证。
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。构建工具语义于 2026 年 10 月 25 日按文中指定版本及官方文档复核；平台版本与 AGP/NDK/R8 版本是两条独立的轴。
 
 ## 先统一制品与体积口径
 
-体积治理的第一步是固定四件事：用户拿到哪组 APK（如基础 APK 和 configuration APK，即配置 APK）、下载多少字节、安装后占用多少空间、运行时映射了哪些页。这四个结果可能沿不同方向变化，先记录、再谈删哪个目录。
+做体积治理，我们先把四件事固定下来：用户拿到的是哪组 APK（如基础 APK 和 configuration APK，即配置 APK）、下载了多少字节、安装后占了多少空间、运行时映射了哪些页。这四个结果可能朝不同方向变化，所以先记录，再谈删哪个目录。
 
-### APK（包括 universal APK）是带平台约束的 ZIP
+### APK（包括 universal APK）的 ZIP 结构与平台约束
 
-APK（包括按 ABI 单独构建的 per-ABI APK）使用 ZIP 组织文件，但在这套 ZIP 之上，Android 还有自己的安装和加载语义：
+APK（包括按 ABI 单独构建的 per-ABI APK）用 ZIP 组织文件；在这套 ZIP 之上，Android 还有自己的一套安装和加载语义，看目录结构时我们要把它们一起考虑：
 
 - `classes*.dex` 保存字节码。单个 DEX 的 `method_ids`（方法引用 ID 表） 上限是 65,536 个条目，约束的是单个 DEX 的引用表，整个应用的方法总数可以随 multidex（在一个 APK 中放置多个 DEX） 突破它；
 - `resources.arsc` 与 `res/` 组成编译资源，`assets/` 保存按原始文件接口读取的内容。asset 是否仍被使用，静态缩减器仅凭业务代码难以判断，要靠运行时引用验证；
@@ -185,7 +185,7 @@ APK（包括按 ABI 单独构建的 per-ABI APK）使用 ZIP 组织文件，但�
 | 安装占用 | 已安装 APK、提取的原生库、ART 编译产物、应用数据与缓存共占多少 | 认为下载减少 1 MB，安装空间必然同步减少 1 MB |
 | 运行时映射 | DEX、SO、资源的文件页、私有脏页和共享页如何进入进程 | 用磁盘文件大小直接推导 PSS（按共享比例分摊的物理内存） |
 
-普通单 APK 渠道交付一个完整 APK；App Bundle 渠道会生成基础 APK、按 ABI、语言或密度拆分的配置 APK，以及承载动态功能的 Dynamic Feature APK（动态功能模块包）。比较 AAB（Android App Bundle，供 Google Play 生成设备 APK 的发布包） 必须固定设备规格（device spec）和模块集合。上传制品、设备下载量、安装占用和运行时内存是四个不同目标，我们应分别记录。
+普通单 APK 渠道交付一个完整 APK；App Bundle 渠道则会生成基础 APK、按 ABI、语言或密度拆分的配置 APK，以及承载动态功能的 Dynamic Feature APK（动态功能模块包）。比较 AAB（Android App Bundle，供 Google Play 生成设备 APK 的发布包） 必须固定设备规格（device spec）和模块集合。上传制品、设备下载量、安装占用和运行时内存是四个不同目标，我们分别记录。
 
 <!-- gracker-diagram: a283-01-four-size-boundaries -->
 ![同一应用的四种体积，需要四套可比口径](../../assets/diagrams/ch25/a283-01-four-size-boundaries.png)
@@ -194,28 +194,26 @@ APK（包括按 ABI 单独构建的 per-ABI APK）使用 ZIP 组织文件，但�
 
 ### 先做整包归因，再进入专项
 
-[APK Analyzer](https://developer.android.com/studio/debug/apk-analyzer) 可查看 APK/AAB 的文件构成、DEX 包结构、资源和编译后的 manifest（应用清单），并比较两版制品。界面中的两个尺寸要分开解释：
+进入专项之前，我们先用 [APK Analyzer](https://developer.android.com/studio/debug/apk-analyzer) 做一次整包归因：它可以查看 APK/AAB 的文件构成、DEX 包结构、资源和编译后的 manifest（应用清单），也能比较两版制品。界面里的两个尺寸要分开解释：
 
 - **Raw File Size** 是文件压缩后写入 APK ZIP 的大小，即它对当前 APK 文件大小的贡献；解压后的大小是另一个数字；
 - **Download Size** 是工具对 Google Play 压缩传输大小的估算，适合观察变化方向；针对某个设备配置的精确结果，要看 Play Console。
 
 我们先按增长目录选择后续路径：`classes*.dex` 看依赖、生成代码和 R8；`resources.arsc`、`res/` 与 `assets/` 看引用图、替代资源和素材；`lib/<abi>/` 看 ABI、符号、链接与页对齐。
 
-签名、压缩、加固和渠道重签也会改变产物，基线与候选必须使用同一发布变体（release variant）、构建工具、签名流程和设备规格。每次只改变一类变量，重新生成 release（发布） 制品，才能把收益归到具体机制。
+签名、压缩、加固和渠道重签也会改变产物，基线与候选必须使用同一发布变体（release variant）、构建工具、签名流程和设备规格。每次只改一类变量，再重新生成 release（发布） 制品，我们才能把收益归到具体机制。
 
 后文依次进入 DEX、Native SO 与资源三类专项；App Bundle 与按需分发的完整机制见 [25.11 App Bundle 与按需分发](11-app-bundle-delivery.md)。
 
 ## 字节码、依赖与 Profile 交付
 
-发布包变大时，DEX 往往是第一嫌疑。这一节我们按“确定对象、看清 DEX 内部、走一遍构建路径、用 R8 与依赖治理收口、建立测量流程”的顺序展开：先把优化对象和口径定住，再进入具体手段。
+发布包变大时，DEX 往往是第一嫌疑。这一节我们按“确定对象、看清 DEX 内部、走一遍构建路径、用 R8 与依赖治理收口、建立测量流程”的顺序走一遍：先把优化对象定住、说清各个数字怎么算，再进入具体手段。
 
 ### 先确定 DEX 的优化对象
 
-先把优化对象定清楚。DEX 是 Android 保存类定义、字节码和相关数据的文件。
+我们先把优化对象定清楚。DEX 是 Android 保存类定义、字节码和相关数据的文件；ART（Android Runtime，Android 运行时） 还会在安装和运行过程中围绕它生成一批验证或编译辅助产物：`.vdex` 保存验证及相关 DEX 数据，`.odex`/`.oat` 保存设备侧编译结果，`.art` 是 App Image（把预初始化类和对象状态映射进内存的镜像）。这些文件占设备存储，不计入商店下载的 DEX 字节。
 
-ART（Android Runtime，Android 运行时） 还会在安装和运行过程中围绕它生成一批验证或编译辅助产物：`.vdex` 保存验证及相关 DEX 数据，`.odex`/`.oat` 保存设备侧编译结果，`.art` 是 App Image（把预初始化类和对象状态映射进内存的镜像）。这些文件占设备存储，不计入商店下载的 DEX 字节。
-
-DEX 优化容易被“方法数”“DEX 个数”带偏：用户感知到的是下载、安装、启动和运行时内存，我们手里操作的却是另一组产物指标：
+做 DEX 优化时，“方法数”“DEX 个数”这类数字很容易把人带偏：用户感知到的是下载、安装、启动和运行时内存，我们手里操作的却是另一组产物指标。两边的对应关系如下：
 
 | 指标 | 回答的问题 | 不能单独证明什么 |
 |---|---|---|
@@ -225,7 +223,7 @@ DEX 优化容易被“方法数”“DEX 个数”带偏：用户感知到的是
 | `classes.dex` 的启动代码覆盖 | 启动路径是否集中在首个 DEX | 整体 DEX 是否足够小 |
 | 设备上的 `.vdex`、`.odex`、`.art` | 安装后验证、编译和 App Image 成本 | 商店下载大小 |
 
-平台版本和 AGP 版本是两条独立的轴：升级 `targetSdk` 与缩小 DEX 之间没有必然联系；工具链升级之后，发布产物的回归测试仍要照跑。
+平台版本和 AGP 版本是两条独立的轴：升级 `targetSdk` 之后 DEX 是否变小，要另外测量；工具链升级之后，发布产物的回归测试也仍要照跑。
 
 一个可执行的目标通常写成三组预算：
 
@@ -233,7 +231,7 @@ DEX 优化容易被“方法数”“DEX 个数”带偏：用户感知到的是
 - 代码预算：各模块 DEX 原始字节数、压缩字节数、引用数和增量归属；
 - 性能预算：启动路径是否落在主 DEX、TTID、TTFD、类加载与安装后编译成本；其中缺页指进程访问的代码页尚未驻留内存、需要从文件映射载入。
 
-方法引用下降而 DEX 变大，或者 DEX 变小而启动变慢，都可能发生。CI 应同时保存体积与启动结果，避免用一个间接指标替代用户结果。
+方法引用下降而 DEX 变大，或者 DEX 变小而启动变慢，这两种情况都可能发生。所以 CI 要同时保存体积与启动结果，避免拿一个间接指标去替代用户结果。
 
 ### DEX 文件里哪些内容占空间
 
@@ -252,7 +250,7 @@ DEX 040 及更早格式的文件头是 112 字节，DEX 041 文件头是 120 字
 | `method_ids` | 8 字节 | 声明类、方法原型与方法名 |
 | `class_defs` | 32 字节 | 类、父类、接口、注解、类数据和静态值入口 |
 
-索引区增长常由依赖、生成代码和宽泛的 keep 规则（R8 保留规则）推动。即使某个方法体很短，它仍可能增加 method、type、proto 和 string 等多处数据。跨 DEX 拆分时，每个逻辑 DEX 拥有自己的索引表，常用类型（type）与字符串可能在不同文件重复出现。
+索引区增长常由依赖、生成代码和宽泛的 keep 规则（R8 保留规则）推动：一个方法哪怕方法体很短，也可能在 method、type、proto 和 string 等多处增加数据。跨 DEX 拆分时，每个逻辑 DEX 拥有自己的索引表，常用类型（type）与字符串可能在不同文件重复出现。
 
 #### 变长的数据区
 
@@ -265,11 +263,11 @@ DEX 040 及更早格式的文件头是 112 字节，DEX 041 文件头是 120 字
 - `code_item`：寄存器、参数、返回值、异常处理区间与 16 位指令单元；
 - `debug_info_item`：源码行号、参数名和局部变量事件。
 
-大型业务通常由 `code_item`、字符串、注解和类数据共同决定体积。只统计“定义方法数”会漏掉方法体大小、长字符串、泛型/注解数据和重复索引。
+大型业务的 DEX 体积通常由 `code_item`、字符串、注解和类数据共同决定，只统计“定义方法数”会漏掉方法体大小、长字符串、泛型/注解数据和重复索引。
 
-#### 64K 限制是引用表限制
+#### `method_ids` 的 64K 上限
 
-单个 DEX 的 `method_ids` 最多有 65,536 个条目。计数包含应用代码、依赖和该 DEX 引用的 Android/Java 平台方法；它与源代码中声明的方法数量是两回事。`field_ids` 也使用 16 位索引并有同级上限。
+单个 DEX 的 `method_ids` 最多有 65,536 个条目，计数范围包含应用代码、依赖和该 DEX 引用的 Android/Java 平台方法，所以它和源代码里声明的方法数量是两回事。`field_ids` 也使用 16 位索引，并有同级上限。
 
 APK Analyzer 同时显示 Defined Methods（定义的方法） 与 Referenced Methods（引用的方法），两者要分开看：
 
@@ -277,7 +275,7 @@ APK Analyzer 同时显示 Defined Methods（定义的方法） 与 Referenced Me
 - Referenced Methods 统计该 DEX 的方法 ID 表，决定是否触发方法引用上限；
 - 一个定义在其他 DEX 或平台中的方法，仍可能占当前 DEX 的引用条目。
 
-这个上限解释了 multidex（将代码分布到多个 DEX）需求的由来；旧版 Dalvik 的次级 DEX 安装与加载兼容只是它的一条历史路径。它约束的是正确性；体积要看另一组数字——两个版本的引用数相同，方法体、字符串和调试信息的差异仍可让字节数相差很大。
+这个上限就是 multidex（将代码分布到多个 DEX）需求的由来；旧版 Dalvik 的次级 DEX 安装与加载兼容只是它的一条历史路径。它管的是正确性，体积要看另一组数字：两个版本的引用数相同，方法体、字符串和调试信息的差异仍可让字节数相差很大。
 
 
 ### 从源码到发布 DEX 的构建路径
@@ -291,11 +289,11 @@ APK Analyzer 同时显示 Defined Methods（定义的方法） 与 Referenced Me
 
 图：开启裁剪的release由R8直接生成DEX；D8负责其他转换或合并路径，ART辅助文件不计入商店DEX字节。
 
-启用代码裁剪的 `release` 构建由 R8 完成整程序分析、代码改写、重命名和 DEX 生成；未启用裁剪的构建、增量中间产物和部分 DEX 合并路径使用 D8。R8 可以直接生成 DEX，当前发布流程已经不走“R8 输出 `.class`，再由 D8 固定转换一次”这条老路。
+启用代码裁剪的 `release` 构建由 R8 完成整程序分析、代码改写、重命名和 DEX 生成；未启用裁剪的构建、增量中间产物和部分 DEX 合并路径则使用 D8。R8 自己就能直接生成 DEX，“R8 输出 `.class`，再由 D8 固定转换一次”这条老路在当前发布流程里已经不走了。
 
-AGP 负责编排 desugaring（把较新的 Java/Kotlin 字节码特性转换为目标 Android 版本可执行的形式）、依赖输入、默认规则、资源处理、性能配置文件（profile）改写和打包。应用项目通常交给 AGP 编排即可，独立调用 D8/R8 更适合复现实验和工具开发。
+至于 AGP，它负责编排 desugaring（把较新的 Java/Kotlin 字节码特性转换为目标 Android 版本可执行的形式）、依赖输入、默认规则、资源处理、性能配置文件（profile）改写和打包。应用项目通常交给 AGP 编排即可；独立调用 D8/R8 更适合复现实验和工具开发。
 
-### R8：主要体积收益来自可删除、可改写、可重命名
+### R8 的三类体积优化
 
 R8 能做三类与 DEX 大小直接相关的工作：
 
@@ -303,7 +301,7 @@ R8 能做三类与 DEX 大小直接相关的工作：
 2. optimization（代码优化）：内联、常量传播、类合并、枚举优化、去虚化和其他代码改写；去虚化是把目标可确定的虚调用改成更直接的调用；
 3. obfuscation/minification（混淆与名称压缩）：缩短类、包、字段和方法名，减少字符串与描述符占用。
 
-R8 Full Mode（全模式） 会采用更积极的整程序分析假设，自 AGP 8.0 起已经是默认模式。旧项目若仍有 `android.enableR8.fullMode=false`，删除该兼容开关才能恢复 Full Mode；无需再添加早期文档里的 `android.enableR8.fullMode=true`。
+R8 Full Mode（全模式） 会采用更积极的整程序分析假设，自 AGP 8.0 起已经是默认模式。旧项目里如果还留着 `android.enableR8.fullMode=false`，删掉这个兼容开关就恢复了 Full Mode；早期文档里的 `android.enableR8.fullMode=true` 现在也用不着再加。
 
 #### 发布构建配置
 
@@ -326,20 +324,20 @@ android {
 }
 ```
 
-`proguard-android-optimize.txt` 启用适合应用发布的优化默认值。AGP 9.3 及以上还提供 `optimization { enable = true }` 和 `keepRules` source set（源码集目录）；旧版 DSL 仍受支持。团队应按当前 AGP 版本选择一种配置，不要在同一份说明中混用两套目录约定。
+`proguard-android-optimize.txt` 启用适合应用发布的优化默认值。AGP 9.3 及以上还提供 `optimization { enable = true }` 和 `keepRules` source set（源码集目录），旧版 DSL 仍受支持。团队按当前 AGP 版本选定一种配置就好，同一份说明里只用一套目录约定。
 
-优化开关只决定 R8 是否有机会工作。若应用规则或消费端规则保留了大部分代码——consumer rules 指库随 AAR（Android 库包） 交给应用合并的规则——开关打开了，R8 能动的范围也有限，预期收益会大打折扣。
+优化开关只决定 R8 是否有机会工作。如果应用规则或消费端规则保留了大部分代码——consumer rules 指库随 AAR（Android 库包） 交给应用合并的规则——那么开关即使打开了，R8 能动的范围也有限，预期收益会大打折扣。
 
 #### Keep 规则的四个维度
 
-一条裸 `-keep` 同时阻止 shrinking、obfuscation 和 optimization。`allowshrinking`、`allowobfuscation`、`allowoptimization` 用于放开对应能力。规则设计应回答四个问题：
+一条裸 `-keep` 会同时阻止 shrinking、obfuscation 和 optimization，`allowshrinking`、`allowobfuscation`、`allowoptimization` 则用于放开对应能力。设计规则时，我们先回答四个问题：
 
 1. 哪个类或成员通过反射、JNI（Java Native Interface，Java 与原生代码的调用接口）、序列化、WebView bridge（JavaScript 与应用代码之间的桥接对象） 或框架回调访问？
 2. 运行时依赖的是存在性、名称、签名、注解，还是可见性？
 3. 类自身是否已有静态引用，只需保护动态访问的成员？
 4. 这项约束应放在应用规则中，还是由库的消费端规则随 AAR 提供？
 
-WebView bridge 已由静态代码创建，这条规则只保留其中带注解的方法，同时允许 R8 优化方法体：
+拿 WebView bridge 做例子：它已由静态代码创建，下面这条规则只保留其中带注解的方法，同时允许 R8 优化方法体：
 
 ```proguard
 -keepclassmembers,allowoptimization class com.example.web.AppBridge {
@@ -347,7 +345,7 @@ WebView bridge 已由静态代码创建，这条规则只保留其中带注解�
 }
 ```
 
-这条规则既不保留整个业务包，也不禁止 AppBridge 之外的代码重命名。若 JavaScript 还通过字符串查找 bridge 类名，类名本身也需要单独保护；规则范围应由调用协议决定。
+这条规则既不保留整个业务包，也不禁止 AppBridge 之外的代码重命名。如果 JavaScript 还通过字符串查找 bridge 类名，类名本身也要单独保护；所以规则范围应由调用协议决定。
 
 
 这类包级规则适合作为短期止崩手段，长期留在发布配置里就要付出体积代价：
@@ -356,18 +354,18 @@ WebView bridge 已由静态代码创建，这条规则只保留其中带注解�
 -keep class com.example.** { *; }
 ```
 
-它会阻止匹配代码被删除、改名和优化。缩小范围前需要补齐反射、序列化、JNI（Java Native Interface，Java/Kotlin 与 Native 代码的调用边界）、动态加载与关键业务测试；“删掉规则后能启动”只算过了第一关，离充分验证还差得远。
+这条规则会让匹配到的代码保持原样：删不掉、改不了名、也优化不了。要缩小它的范围，我们先补齐反射、序列化、JNI（Java Native Interface，Java/Kotlin 与 Native 代码的调用边界）、动态加载与关键业务测试；“删掉规则后能启动”只算过了第一关，离充分验证还差得远。
 
-#### `@Keep` 的使用边界
+#### `@Keep` 的适用范围
 
-`androidx.annotation.Keep` 通过 AndroidX 随库提供的消费端规则形成强保留约束。它适合表达静态调用图推不出来的稳定运行时协议，但容易把约束藏在源码中：
+`androidx.annotation.Keep` 是另一种写法：它通过 AndroidX 随库提供的消费端规则形成强保留约束，适合表达静态调用图推不出来的稳定运行时协议，但也容易把约束藏在源码里：
 
 - 公共 SDK 回调、反射入口或工具生成代码可使用；
 - 普通业务类要避免为了消除一次 R8 崩溃就整类标记；
 - 注解落在类上还是成员上，会改变保留范围；
 - 清理 `@Keep` 前要找到运行时入口并写出更精确的规则。
 
-第三方库中的消费端规则与应用规则会汇总进同一个 R8 配置。一个依赖携带的包级 `-keep` 可能保留其传递依赖，所以 keep 配置是否健康，要看合并后的完整配置；“应用自己的规则很少”可能只是规则转移到了依赖里。
+第三方库中的消费端规则与应用规则会汇总进同一个 R8 配置。一个依赖携带的包级 `-keep` 可能连同它的传递依赖一起保留，所以我们判断 keep 配置是否健康，要看合并后的完整配置；“应用自己的规则很少”可能只是规则转移到了依赖里。
 
 #### 找出是谁保留了代码
 
@@ -386,11 +384,11 @@ WebView bridge 已由静态代码创建，这条规则只保留其中带注解�
 - `usage.txt`：R8 删除的类、字段和方法；
 - `mapping.txt`：原始符号到发布符号的映射，以及行号、内联等 Retrace（混淆堆栈还原）元数据。
 
-遇到“某个 SDK 占了 2 MB”时，我们先看发布 DEX 中仍存活的包，再用 `-whyareyoukeeping` 找到使代码存活的根节点。源码依赖大小、AAR/JAR 文件大小与 R8 后的 DEX 贡献是三项不同指标。
+遇到“某个 SDK 占了 2 MB”时，我们先看发布 DEX 中仍存活的包，再用 `-whyareyoukeeping` 找到使代码存活的根节点。源码依赖大小、AAR/JAR 文件大小和 R8 后的 DEX 贡献，这三项要分开记。
 
 #### R8 Configuration Analyzer
 
-R8 Configuration Analyzer 把最终合并到应用发布变体上的 keep 配置量化成三项分数：Shrinking Score、Optimization Score 和 Obfuscation Score。它们分别表示当前存活的类、字段和方法中仍允许 R8 做裁剪、优化或混淆的比例；最终能省多少字节，要另看发布产物对比。一次依赖升级后若 shrinking/optimization 分数明显下降、obfuscation 基本不变，排查方向应先落在让代码继续存活、或禁止内联与类合并的规则上。[来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md；已验证: Android Developers R8 Configuration Analyzer]
+R8 Configuration Analyzer 把最终合并到应用发布变体上的 keep 配置量化成三项分数：Shrinking Score、Optimization Score 和 Obfuscation Score，分别表示当前存活的类、字段和方法中仍允许 R8 做裁剪、优化或混淆的比例。分数之外，最终能省多少字节，要另看发布产物对比。如果一次依赖升级后 shrinking/optimization 分数明显下降、obfuscation 基本不变，我们先查让代码继续存活、或禁止内联与类合并的规则。[来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md；已验证: Android Developers R8 Configuration Analyzer]
 
 分析器要求 AGP 9.3.0 或 R8 9.3.7-dev 及以上；独立 Gradle 任务由 AGP 9.3.0 及以上提供，可以不先生成完整 APK 或 App Bundle：[来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md；已验证: Android Developers R8 Configuration Analyzer]
 
@@ -400,20 +398,20 @@ R8 Configuration Analyzer 把最终合并到应用发布变体上的 keep 配置
 
 独立任务的 HTML 报告写到 `app/build/reports/r8/r8-config-analyzer-release.html`；完整 R8 发布构建也会在 `build/outputs/mapping/release/configanalyzer.html` 生成报告。
 
-AGP 9.2 及更早版本可按官方“Replacing R8 in AGP”临时使用兼容的新 R8，再以 `-Dcom.android.tools.r8.dumpkeepradiushtmltodirectory=<output_directory>` 运行启用 R8 的发布构建，直接生成 HTML 报告；这仍会构建应用，并非独立分析任务。当前官方示例使用 R8 9.4.14，升级前需验证项目兼容。`dumpkeepradiustodirectory` 则输出底层 keep-radius protobuf，适合按 Google `android/skills` 的对应 schema 转换和进一步分析，不应与 HTML 输出属性混淆。两种导出都要求工具链支持；不支持时先用合并规则与保留原因排查。[已验证: https://developer.android.com/topic/performance/app-optimization/r8-configuration-analyzer；https://github.com/android/skills/tree/main/performance/r8-analyzer]
+AGP 9.2 及更早版本可以按官方“Replacing R8 in AGP”的做法临时换用兼容的新 R8，再以 `-Dcom.android.tools.r8.dumpkeepradiushtmltodirectory=<output_directory>` 运行启用 R8 的发布构建，直接生成 HTML 报告；这条路径仍然会构建应用，和独立分析任务是两回事。当前官方示例使用 R8 9.4.14，升级前要先验证项目兼容。`dumpkeepradiustodirectory` 输出的则是底层 keep-radius protobuf，适合按 Google `android/skills` 的对应 schema 转换和进一步分析，我们把它和 HTML 输出属性分开记。两种导出都要求工具链支持；工具链还不支持时，先用合并规则与保留原因排查。[已验证: https://developer.android.com/topic/performance/app-optimization/r8-configuration-analyzer；https://github.com/android/skills/tree/main/performance/r8-analyzer]
 
-Blast Radius 明细可帮助按规则的静态影响范围排序。在底层 protobuf/JSON schema 中，`keep_rule_blast_radius_table` 的每条规则通过其 `blast_radius` 子对象关联 `class_blast_radius`、`field_blast_radius` 和 `method_blast_radius`；`kept_class_info_table`、`kept_field_info_table`、`kept_method_info_table` 的 `kept_by` 则回指规则 ID。再结合 constraints、origin 和 file/Maven 信息定位来源。这些字段名来自 Google `android/skills` 的原始导出 schema，不能把它们当成所有版本 HTML 报告的固定列名。[已验证: https://raw.githubusercontent.com/android/skills/main/performance/r8-analyzer/references/CONFIGURATION-ANALYZER.md]
+Blast Radius 明细可以帮我们按规则的静态影响范围排序。在底层 protobuf/JSON schema 中，`keep_rule_blast_radius_table` 的每条规则通过其 `blast_radius` 子对象关联 `class_blast_radius`、`field_blast_radius` 和 `method_blast_radius`；`kept_class_info_table`、`kept_field_info_table`、`kept_method_info_table` 的 `kept_by` 则回指规则 ID。再结合 constraints、origin 和 file/Maven 信息，就能定位来源。这些字段名来自 Google `android/skills` 的原始导出 schema，各版本 HTML 报告的列名可能不同，以导出 schema 为准。[已验证: https://raw.githubusercontent.com/android/skills/main/performance/r8-analyzer/references/CONFIGURATION-ANALYZER.md]
 
-报告还可以暴露 subsumed rules（被更宽规则覆盖的规则）：例如包级 `-keep class com.example.package.** { *; }` 已覆盖整个包时，单独保留 `com.example.package.User` 的窄规则可能没有额外效果。排查时先确认反射、JNI、序列化或注解扫描需要保护哪些类、字段、方法、名称或注解，再把宽规则改成更窄的协议规则。改完重新生成 Analyzer 报告、合并配置、`seeds.txt`/`usage.txt` 和发布 APK 对比。[来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md]
+报告还可以暴露 subsumed rules（被更宽规则覆盖的规则）：例如包级 `-keep class com.example.package.** { *; }` 已经覆盖整个包时，单独保留 `com.example.package.User` 的窄规则可能没有额外效果。排查时我们先确认反射、JNI、序列化或注解扫描需要保护哪些类、字段、方法、名称或注解，再把宽规则改成更窄的协议规则；改完重新生成 Analyzer 报告、合并配置、`seeds.txt`/`usage.txt`，并和发布 APK 做对比。[来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md]
 
-删除或放宽 keep 规则之前，要把 Analyzer 的“影响范围”与运行时语义分开：它能说明哪些类、字段或方法因为某条规则失去裁剪、优化或混淆机会。至于这些对象在生产环境是否被字符串反射、`Class.forName()`、`getDeclaredField()`、JNI 注册、序列化框架、WebView bridge、服务端协议或动态加载路径访问，答案是运行时验证给出的；Analyzer 的分数停留在静态配置这一层。规则改动后至少覆盖对应动态入口测试、分批发布和线上崩溃监控。[来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md]
+删除或放宽 keep 规则之前，我们要把 Analyzer 的“影响范围”和运行时语义分开看：它能说明哪些类、字段或方法因为某条规则失去了裁剪、优化或混淆的机会。至于这些对象在生产环境里是否被字符串反射、`Class.forName()`、`getDeclaredField()`、JNI 注册、序列化框架、WebView bridge、服务端协议或动态加载路径访问，要靠运行时验证来回答，Analyzer 的分数只停留在静态配置这一层。规则改动之后，至少覆盖对应动态入口的测试、分批发布和线上崩溃监控。[来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md]
 
 
 工具链还不支持该分析器时，`configuration.txt`、`seeds.txt`、`usage.txt`、APK Analyzer 和 `-whyareyoukeeping` 仍能完成保留原因与发布贡献排查；Analyzer 的三项分数、Blast Radius 表和 subsumed rules 关系，仍要靠支持该功能的工具链生成。[已验证: Android Developers Troubleshoot R8 rules；来源: 技术文章/source/juejin-android/2026-09-04-76760926-R8 Configuration Analyzer，优化 App 大小和内存.md]
 
 ### 依赖与生成代码：先看发布贡献
 
-DEX 增长常见来源包括：
+keep 规则收口之后，剩下的增长往往来自依赖本身和生成代码。DEX 增长的常见来源包括：
 
 - 新增 SDK 带入大量传递依赖；
 - 库通过反射、`ServiceLoader`、JNI 或消费端规则保留宽泛代码；
@@ -430,15 +428,15 @@ R8 能删除不可达代码，但有几处例外：
 - 一个小入口可能静态引用完整实现树；
 - 多模块重复声明依赖，最终是否重复进入发布 DEX，取决于构建变体的解析和打包——variant 指构建类型与产品配置组合出的具体产物版本；
 
-依赖治理应以相同发布构建变体的产物差异为依据。源码行数、Maven 包大小或调试 APK 只能作为线索。
+所以依赖治理我们以相同发布构建变体的产物差异为依据，源码行数、Maven 包大小或调试 APK 只能作为线索。
 
-### D8 选项的适用边界
+### D8 选项的适用范围
 
 #### `--release`
 
 独立 D8 的 `--release` 会减少调试信息，并在存在主 DEX 类清单（main dex list）时尝试把更多类填入主 DEX；整程序代码裁剪、重命名和高级优化属于 R8 的职责范围。
 
-AGP 已按构建变体选择 D8/R8 模式。应用发布构建无需额外执行一次 `d8 --release`；对 R8 输出再做第三方 DEX 重写，还可能破坏性能配置文件、布局和 Retrace（混淆堆栈还原）映射。
+AGP 已经按构建变体选好了 D8/R8 模式，应用发布构建用不着再额外执行一次 `d8 --release`；对 R8 输出再做一次第三方 DEX 重写，还可能破坏性能配置文件、布局和 Retrace 映射。
 
 #### `--min-api`
 
@@ -451,24 +449,24 @@ DEX 版本同样写不成“037 比 038 小”这种固定关系：
 - DEX 040 扩展 SimpleName（标识符简单名称）的允许字符范围；
 - DEX 041 引入可容纳多个逻辑 DEX、共享后续数据的容器格式。
 
-具体输出由 D8/R8、`minSdk`、启用特性和工具支持共同选择。修改文件魔数（magic）、强制私有试验开关或对 DEX 做二次拼接，都算不上应用体积优化方案。
+具体输出由 D8/R8、`minSdk`、启用特性和工具支持共同决定。修改文件魔数（magic）、强制私有试验开关或对 DEX 做二次拼接，都不算应用体积优化方案。
 
 #### DexArchive 与逐类 DEX
 
-DexArchive 是增量构建中保存中间 DEX 结果的形式。`--intermediate`、`--file-per-class` 和 AGP 的增量 DEX 编译服务于构建缓存与增量速度。中间目录里大量逐类小 DEX 会在完整构建中合并，它们的总大小或文件数属于构建中间态，发布指标要看合并后的最终产物。
+DexArchive 是增量构建中保存中间 DEX 结果的形式：`--intermediate`、`--file-per-class` 和 AGP 的增量 DEX 编译服务于构建缓存与增量速度。中间目录里大量逐类小 DEX 会在完整构建中合并，它们的总大小或文件数属于构建中间态，所以我们看发布指标时，只看合并后的最终产物。
 
-若 CI 只想提高构建速度，应分析 Gradle 任务、缓存命中和 D8 合并；若目标是用户下载大小，应只检查签名、优化后的 APK/AAB 或设备专用 APK 集。
+如果 CI 只想提高构建速度，就去分析 Gradle 任务、缓存命中和 D8 合并；如果目标是用户下载大小，就只检查签名、优化后的 APK/AAB 或设备专用 APK 集。
 
 
 ### 调试信息与可追溯性
 
-#### DEX 里没有 JVM（Java Virtual Machine，Java 虚拟机） 的 LineNumberTable
+#### `LineNumberTable` 与 `debug_info_item`
 
-`LineNumberTable`、`LocalVariableTable` 是输入 `.class` 文件的 JVM 属性；D8/R8 转成 DEX 后，行号、参数名和局部变量事件位于 `debug_info_item`。把 APK 中的 DEX 描述成“包含大量 LineNumberTable”会混淆两种格式。
+`LineNumberTable`、`LocalVariableTable` 是输入 `.class` 文件的 JVM（Java Virtual Machine，Java 虚拟机） 属性；经过 D8/R8 转成 DEX 后，行号、参数名和局部变量事件改存放在 `debug_info_item` 里。所以把 APK 里的 DEX 描述成“包含大量 LineNumberTable”，是把两种格式混在一起了。
 
-D8 `--release` 会移除调试所需的大部分信息，但保留生成异常堆栈所需的部分。R8 还能对行号和内联调用做编码，并把还原信息写进 `mapping.txt`。现代 R8 已改进发布构建的行号与文件名还原，无需用一个非标准的 `-strip-debug` 规则手工破坏栈信息。
+D8 `--release` 会移除调试所需的大部分信息，但保留生成异常堆栈所需的部分。R8 还能对行号和内联调用做编码，并把还原信息写进 `mapping.txt`。现代 R8 已经改进了发布构建的行号与文件名还原，我们无需再用一个非标准的 `-strip-debug` 规则去手工破坏栈信息。
 
-体积与可诊断性的合理分工是：
+体积和可诊断性可以这样分工：
 
 - 发布 DEX 不保留局部变量调试体验；
 - 发布构建保留必要的行号映射能力；
@@ -488,30 +486,30 @@ D8 `--release` 会移除调试所需的大部分信息，但保留生成异常�
 
 ### Kotlin 元数据与编译器版本
 
-Kotlin 编译器把可空性、扩展函数、协程签名等语言信息写进 `@kotlin.Metadata`。它对普通 Kotlin 调用不是运行时必需项；`kotlin.reflect`、按 Kotlin 声明结构扫描的框架和部分序列化工具会在运行时读取。
+Kotlin 编译器会把可空性、扩展函数、协程签名等语言信息写进 `@kotlin.Metadata`。对普通的 Kotlin 调用来说，它不是运行时的必需项；读取它的是 `kotlin.reflect`、按 Kotlin 声明结构扫描的框架和部分序列化工具。
 
-R8 Full Mode 会依据存活代码与 keep 约束处理注解和元数据。产品只有在运行时使用 Kotlin 反射等元数据读取路径时，才应按当前官方指导保留所需的 `RuntimeVisibleAnnotations` 与 `kotlin.Metadata`，并为被反射的类或成员添加精确规则和测试。没有运行时读取时，仅凭“项目使用 Kotlin”给所有类加强 keep，属于无依据的体积让步。
+R8 Full Mode 会依据存活代码与 keep 约束处理注解和元数据。只有当产品在运行时走了 Kotlin 反射等元数据读取路径，我们才按当前官方指导保留所需的 `RuntimeVisibleAnnotations` 与 `kotlin.Metadata`，并为被反射的类或成员添加精确规则和测试。运行时如果不读这些元数据，只凭“项目使用 Kotlin”就给所有类加强 keep，属于没有依据的体积让步。
 
 Kotlin 元数据大小只是 Kotlin 代码体积的一部分。数据类生成成员、默认参数桥接、协程状态机、lambda（匿名函数）、Compose 和代码生成都可能贡献 DEX；R8 后的发布结果才是比较对象。
 
 #### Inline 与编译器版本
 
-Kotlin `inline` 会在调用点展开函数体，可能减少 lambda 对象和调用，也可能因调用点很多而增加输入字节码。R8 还会做自己的内联与去重，因此拿源代码中的 `inline` 数量推算发布 DEX 并不可靠。
+Kotlin `inline` 会在调用点展开函数体，可能减少 lambda 对象和调用，也可能因调用点很多而增加输入字节码。R8 还会做自己的内联与去重，所以拿源代码中的 `inline` 数量去推算发布 DEX，结果不可靠。
 
-K2 是新版 Kotlin 编译器前端。K2 或其他 Kotlin 编译器版本可能改变生成字节码、元数据与 R8 可优化性。迁移评估应固定 AGP、R8、Kotlin、JDK、依赖锁文件和构建变体，对发布 DEX、构建时间、启动与功能测试做成组比较，避免把“升级 K2 固定节省多少”写成长期结论。
+K2 是新版 Kotlin 编译器前端。K2 或其他 Kotlin 编译器版本可能改变生成字节码、元数据与 R8 可优化性，所以迁移评估时我们要固定 AGP、R8、Kotlin、JDK、依赖锁文件和构建变体，对发布 DEX、构建时间、启动与功能测试做成组比较，免得把“升级 K2 固定节省多少”写成长期结论。
 
 
 ### 字符串、资源 ID 与注解
 
-DEX 的 `string_ids` 会引用类/方法/字段名称、类型描述符、源码字符串、注解值及其他常量。同一逻辑 DEX 内的相同字符串可以复用，跨传统 DEX 文件仍可能重复。
+看完依赖，我们再回到 DEX 内部，看三类容易占空间的内容：字符串、资源 ID 引用和注解。DEX 的 `string_ids` 会引用类/方法/字段名称、类型描述符、源码字符串、注解值及其他常量。同一逻辑 DEX 内的相同字符串可以复用，跨传统 DEX 文件仍可能重复。
 
 R8 缩短和重打包符号后，类名、包名、字段名与方法名字符串会变短。AGP 9.1 起应用构建默认启用 class repackaging（类重打包，把类移动到更短的包路径）；旧工具链可由 R8 配置控制。反射、序列化和 JNI 若依赖原始名称，必须提供精确规则。
 
 `R.string.title` 在 DEX 中主要表现为资源 ID 的字段/整数引用；字符串内容保存在 `resources.arsc` 或资源拆分 APK 中。把 UI 文案从代码字面量迁到资源，可改善本地化与复用，但 DEX 与资源表的总变化需要用 APK/AAB 测量。
 
-`@StringRes`、`@DrawableRes` 等类型提示注解不自动形成 R8 keep 入口。只有 R8 规则、工具默认规则或运行时可达关系会决定保留。`@Keep` 具有专门的消费端规则语义，两类注解要分开对待。
+`@StringRes`、`@DrawableRes` 这类类型提示注解不会自动形成 R8 keep 入口，决定保留的只有 R8 规则、工具默认规则或运行时可达关系。`@Keep` 有专门的消费端规则语义，所以两类注解我们要分开对待。
 
-常量折叠也有边界：
+常量折叠能做的同样有限：
 
 - `const val` 和可证明的常量表达式可能在编译/R8 阶段内联；
 - 反射访问字段名会限制删除或改名；
@@ -519,7 +517,7 @@ R8 缩短和重打包符号后，类名、包名、字段名与方法名字符�
 - 资源 ID 在非 `final` 场景、动态特性模块（Dynamic Feature）或共享资源中不一定成为编译期常量。
 
 
-### Multidex：正确性、体积与启动分别处理
+### Multidex 的正确性、体积与启动
 
 #### Android 5.0/API 21 以后已原生支持 multidex
 
@@ -551,7 +549,7 @@ Android 5.0 / API 21 起，ART 原生加载 APK 中的 `classes.dex`、`classes2
 
 #### 主 DEX 与 Startup Profile
 
-Baseline Profile（基准配置文件）列出高频类和方法，供 ART 在安装或设备空闲时选择验证与编译内容。Startup Profile（启动配置文件）是它的子集，由 R8 在构建时调整 DEX 内和 DEX 间布局，使启动关键类与方法尽量进入 `classes.dex`。这种代码局部性把启动路径排在相邻位置，减少跨页和跨 DEX 访问。
+我们把主 DEX 布局和两个 Profile 的关系理一下。Baseline Profile（基准配置文件）列出高频类和方法，供 ART 在安装或设备空闲时选择验证与编译内容；Startup Profile（启动配置文件）是它的子集，由 R8 在构建时调整 DEX 内和 DEX 间布局，使启动关键类与方法尽量进入 `classes.dex`。这样启动路径上的代码排在相邻位置，跨页和跨 DEX 访问就会减少。
 
 它与旧版主 DEX 类清单的目标不同：
 
@@ -562,9 +560,9 @@ Baseline Profile（基准配置文件）列出高频类和方法，供 ART 在�
 
 AGP 8.8 及以上可从 AAB 中的 `r8.json` 检查带 `"startup": true` 的 DEX。所有版本都可用 APK Analyzer 检查启动类是否进入 `classes.dex`，并用 Macrobenchmark（宏基准测试） 和 Perfetto 系统跟踪验证收益。
 
-Startup Profile 可能改变各 DEX 的字节分布，只比较 `classes.dex` 大小容易看偏；应同时记录 DEX 总量、首个 DEX 大小、启动类覆盖和 TTID/TTFD。
+Startup Profile 可能改变各 DEX 的字节分布，只比较 `classes.dex` 大小容易看偏，所以我们要同时记录 DEX 总量、首个 DEX 大小、启动类覆盖和 TTID/TTFD。
 
-### Baseline Profile、`.art` 与 `.oat` 的体积边界
+### Baseline Profile、`.art` 与 `.oat` 的体积成本
 
 Baseline Profile 会作为发布材料随应用分发，ART 或安装基础设施用它选择验证、AOT 编译和 App Image 内容。安装后可能产生 `.vdex`、`.odex`/`.oat` 与 `.art`，它们占设备存储，是 APK 内 DEX 字节之外的另一笔开销。
 
@@ -573,16 +571,16 @@ Baseline Profile 会作为发布材料随应用分发，ART 或安装基础设�
 - 分发报告：APK/AAB、设备专用 APK 集、配置文件元数据和 DEX 大小；
 - 安装报告：`pm path` 对应 APK、`/data/app` 产物、ART 编译状态和应用数据占用。
 
-扩大 Baseline Profile 可能增加配置文件与设备侧编译产物，也可能改善启动和高频路径。缩小 DEX 不足以成为删掉有效配置文件的理由；两者用“下载字节 + 安装字节 + 性能”共同评估。
+扩大 Baseline Profile 可能增加配置文件与设备侧编译产物，也可能改善启动和高频路径。单凭 DEX 变小这一个理由，还不足以删掉有效的配置文件；两者我们要用“下载字节 + 安装字节 + 性能”一起评估。
 
-对 R8 输出做字节级后处理风险很高。类名、方法签名、DEX 校验和（checksum）、配置文件规则、符号映射和签名互相对应；修改 DEX 后即使能够安装，配置文件覆盖与 Retrace 仍可能失效。
+对 R8 输出做字节级后处理，风险很高：类名、方法签名、DEX 校验和（checksum）、配置文件规则、符号映射和签名互相对应，修改 DEX 之后即使还能安装，配置文件覆盖与 Retrace 仍可能失效。
 
 <!-- gracker-diagram: a283-08-startup-profile-versus-baseline-profile -->
 ![Startup Profile 改布局，Baseline Profile 指导编译](../../assets/diagrams/ch25/a283-08-startup-profile-versus-baseline-profile.png)
 
-图：启动优化看TTID/TTFD、类加载和缺页；不要把DEX布局优化直接当作压缩。
+图：启动优化看TTID/TTFD、类加载和缺页；DEX布局优化和压缩是两件事。
 
-### 动态特性模块与交付边界
+### 动态特性模块的交付时机
 
 Dynamic Feature Module（动态特性模块）可以把非安装时功能的代码与资源放入功能拆分 APK——feature split——从而减少基础模块的初次下载和主安装 DEX；用户获取全部功能后，总代码量只是分次到达。
 
@@ -594,7 +592,7 @@ Dynamic Feature Module（动态特性模块）可以把非安装时功能的代�
 - 各动态特性模块的依赖与消费端规则仍需审计；
 - 入口 Activity、Provider、序列化模型和导航协议要在动态特性模块未安装时安全处理。
 
-模块化的判断依据是交付时机和依赖方向。只为减少基础模块 DEX 数字而拆模块，可能把复杂度转移到下载状态处理与跨模块接口。
+所以我们判断要不要模块化，看的是交付时机和依赖方向；只为了减少基础模块 DEX 数字而拆模块，可能只是把复杂度转移到了下载状态处理与跨模块接口上。
 
 ### 建立可复现的测量流程
 
@@ -607,7 +605,7 @@ Dynamic Feature Module（动态特性模块）可以把非安装时功能的代�
 3. 依赖锁文件、消费端规则与生成代码输入；
 4. 签名配置、Baseline/Startup Profile 与构建开关；
 5. 对比产物来自执行 `clean` 后可重复的 CI 构建；
-6. Android 17 设备配置或 `device-spec.json`。这个 JSON 描述设备的 SDK 版本、ABI、屏幕密度和语言等交付条件。
+6. 设备配置，或 `device-spec.json`。这个 JSON 描述设备的 SDK 版本、ABI、屏幕密度和语言等交付条件。
 
 调试 APK、未签名 universal APK（包含多种设备配置的通用 APK） 与 Play 设备专用 APK，三者的大小口径不同，应分别画趋势线。
 
@@ -642,7 +640,7 @@ apkanalyzer -h apk download-size app-release.apk
 
 #### 用 bundletool 检查 App Bundle 交付
 
-APK Set（针对一份设备规格生成的一组 APK） 是以 `.apks` 为扩展名的归档，其中包含面向一种或多种设备配置的 APK 集合。这些命令生成 APK Set，并按指定 Android 17 设备规格估算首次安装下载量：
+APK Set（针对一份设备规格生成的一组 APK） 是以 `.apks` 为扩展名的归档，其中包含面向一种或多种设备配置的 APK 集合。下面的命令先生成 APK Set，再按指定的设备规格估算首次安装下载量：
 
 ```bash
 bundletool build-apks \
@@ -675,7 +673,7 @@ bundletool get-size total \
 
 门禁可以同时设置绝对预算和相对增量预算。阈值应来自本产品的历史波动、发布节奏和下载目标；统一规定“每次代码变更只能增加 10 KB”容易被生成代码、配置文件或依赖升级噪声干扰。
 
-超过预算时，代码变更说明需要提供增长来源、用户价值、可替代方案和后续削减项。仅写“方法数增加不多”不足以解释 DEX 字节增长。
+超过预算时，代码变更说明要写清增长来源、用户价值、可替代方案和后续削减项；只写一句“方法数增加不多”，解释不了 DEX 字节为什么增长。
 
 
 ### 一次完整的回归排查
@@ -692,17 +690,17 @@ bundletool get-size total \
 8. 用同一设备规格比较下载量，并用同一设备集执行启动基准测试；
 9. 归档二进制、报告与符号映射文件。
 
-如果增长来自合法功能，我们不必为了回到旧数字而使用脆弱的手工 DEX 改写。可以接受 300 KB 的必要代码，同时删除 500 KB 的宽泛 keep 规则或不再使用的 SDK。
+如果增长来自合法功能，我们不必为了回到旧数字去用脆弱的手工 DEX 改写；可以接受 300 KB 的必要代码，同时删除 500 KB 的宽泛 keep 规则或不再使用的 SDK。
 
-### Android 17 源码边界
+### DEX 相关的平台源码
 
-Android 17 ART 的 [`standard_dex_file.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libdexfile/dex/standard_dex_file.cc) 识别 DEX 035、037、038、039、040 与 041；官方 DEX 格式文档把 041 容器格式标为实验性支持，应用生产代码仍应使用稳定格式。[`dex_file.h`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libdexfile/dex/dex_file.h) 定义了 v41 容器/文件头边界和传统 DEX 访问结构。
+ART 的 [`standard_dex_file.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libdexfile/dex/standard_dex_file.cc) 识别 DEX 035、037、038、039、040 与 041；官方 DEX 格式文档把 041 容器格式标为实验性支持，应用的生产代码仍应使用稳定格式。[`dex_file.h`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libdexfile/dex/dex_file.h) 定义了 v41 容器/文件头边界和传统 DEX 访问结构。
 
 运行时能读取这些 DEX 版本，只说明兼容范围；应用默认输出哪个版本，仍由当前 D8/R8 与 AGP 选择，公开工具配置优先于 ART 读取器的能力上限。
 
-Android Framework 的 [`DexPathList.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/dalvik/src/main/java/dalvik/system/DexPathList.java) 管理类加载器（class loader）的 DEX 元素和原生库元素。它没有为应用定义“DEX 越少越快”或“并行加载 N 个 DEX”的性能契约。
+Android Framework 的 [`DexPathList.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/dalvik/src/main/java/dalvik/system/DexPathList.java) 管理类加载器（class loader）的 DEX 元素和原生库元素；“DEX 越少越快”或“并行加载 N 个 DEX”这类性能契约，它都没有向应用定义。
 
-Android 17 / API 37 也没有新增面向应用的 DEX 体积 API。平台继续执行安装、验证、性能配置文件处理与 dexopt（DEX 验证和编译优化）；体积削减仍发生在源码依赖、R8 配置、D8/R8 输出和 App Bundle 交付阶段。
+Android 17 / API 37 在面向应用的 DEX 体积 API 上同样没有新增：平台继续执行安装、验证、性能配置文件处理与 dexopt（DEX 验证和编译优化），体积削减仍发生在源码依赖、R8 配置、D8/R8 输出和 App Bundle 交付阶段。
 
 DEX 结论不涉及内核专有机制，也不关联特定 Linux 内核源码标签。`.dex`、`.vdex`、`.oat` 和 `.art` 的读取最终依赖文件映射与页面缓存，但应用侧体积策略无需以某个内核调节器或文件系统实现为前提。
 
@@ -742,7 +740,7 @@ Startup Profile 调整布局，目标是启动局部性。它可能改变各 DEX
 
 #### 把动态特性模块当成总量删除
 
-按需模块能减少首次交付，用户安装该功能后仍会获得对应代码。基础模块、安装时模块与按需模块三种口径需要分开报告。
+按需模块能减少首次交付，用户安装该功能后仍会获得对应代码。基础模块、安装时模块与按需模块三种数字要分开报告。
 
 ### DEX 部分的延伸阅读与源码锚点
 
@@ -770,7 +768,7 @@ Startup Profile 调整布局，目标是启动局部性。它可能改变各 DEX
 - [`StandardDexFile` @ Android 17](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libdexfile/dex/standard_dex_file.cc)：ART 支持的 DEX 魔数与版本。
 - [`DexFile` @ Android 17](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libdexfile/dex/dex_file.h)：DEX 文件头、容器与数据访问边界。
 
-### DEX 版本与实现边界
+### DEX 相关的平台与工具链版本
 
 | 版本 | 与 DEX 体积和布局相关的边界 |
 |---|---|
@@ -787,7 +785,7 @@ Startup Profile 调整布局，目标是启动局部性。它可能改变各 DEX
 | AGP 9.3 | 新 `optimization {}` DSL 同时启用代码与资源优化，并提供独立的 R8 Configuration Analyzer 任务 |
 | Android 17（API 37） | ART `android-17.0.0_r1` 识别 DEX 035—041；没有应用侧“自动瘦 DEX”平台 API |
 
-Android 平台版本表与 AGP 版本表放在一起是为了说明边界变化，两表并排只是方便对照，行与行之间没有一一对应。Android 17 应用可以使用不同受支持的 AGP/R8 组合，构建结果以实际工具版本为准。
+把 Android 平台版本表和 AGP 版本表放在一起，是为了看清两边各自怎么变；两表并排只是方便对照，行与行之间没有一一对应。应用可以使用不同受支持的 AGP/R8 组合，构建结果以实际工具版本为准。
 
 ## ABI、符号、链接与 ELF 段
 
@@ -795,9 +793,9 @@ DEX 那条线处理的是 Java/Kotlin 代码和依赖；轮到 Native 库，我�
 
 Native 库是应用随包交付、由 C/C++ 等语言编译出的 `.so` 共享库。它的优化常被简化成“做一次 `strip`，再删一个 ABI”两步：`strip` 从发布二进制中移除不再需要的普通符号和调试信息，ABI 则约定指令集、调用方式和数据布局。
 
-只做这两步，我们会漏掉三类成本：ELF（Executable and Linkable Format，可执行与可链接格式）里仍存活的代码和数据、同一份库在不同交付配置中的副本，以及安装后由动态链接器（dynamic linker）映射的页面与重定位。只看仓库里 `.so` 文件的大小，很容易把上传包、用户下载、安装占用和运行时内存混在一起。
+只做这两步，我们会漏掉三类成本：ELF（Executable and Linkable Format，可执行与可链接格式）里仍存活的代码和数据、同一份库在不同交付配置中的副本，以及安装后由动态链接器（dynamic linker）映射的页面与重定位。同样，只看仓库里 `.so` 文件的大小，很容易把上传包、用户下载、安装占用和运行时内存混在一起，所以这一节我们先把这几个数字拆开。
 
-### 先建立四种体积口径
+### Native 库的四种体积数字
 
 同一个 `libcodec.so` 至少有四个值得记录的数字：
 
@@ -816,7 +814,7 @@ Native 库是应用随包交付、由 C/C++ 等语言编译出的 `.so` 共享�
 - 二进制预算：每个 ABI、模块和 `.so` 经过 `strip` 后的文件大小，以及主要节区（section）增量；
 - 运行预算：加载耗时、重定位数、文件页、匿名脏页、PSS 和 Native 崩溃可还原率。
 
-只有三组结果一起保存，团队才能判断某次“缩小”有没有把代价转移到安装空间、启动时间或故障定位。
+三组结果一起保存，团队才判断得出某次“缩小”有没有把代价转移到安装空间、启动时间或故障定位。
 
 ### ELF 中哪些字节会进入发布库
 
@@ -841,7 +839,7 @@ ELF 有两套描述同一文件的视图：
 | `.eh_frame*` | C++ 异常、栈展开（unwind）与回溯元数据 | 删除前要核对异常和回溯需求 |
 | `.debug_*` | DWARF 调试信息格式保存的文件、行号、类型和变量信息 | 应进入独立符号制品，不应留在发布 APK |
 
-`.bss` 是我们最容易读错的一项：`llvm-size` 报出的 BSS 数值可能很大，但 APK 并不会因此多出同样多的字节，它提示的是零初始化内存的规模。反过来，`.rodata` 里的大模型常量、查表数据或内嵌证书会直接扩大 ELF 和交付产物。
+`.bss` 是我们最容易读错的一项：`llvm-size` 报出的 BSS 数值可能很大，APK 文件里却没有多出同样多的字节，它提示的是零初始化内存的规模。反过来，`.rodata` 里的大模型常量、查表数据或内嵌证书会直接扩大 ELF 和交付产物。
 
 
 #### 用 NDK 工具检查结构
@@ -883,7 +881,7 @@ AGP 默认会对发布版 Native 库执行 `strip`，移除完整符号表与调
 <!-- gracker-diagram: a283-11-same-link-release-and-symbol-artifact -->
 ![同一次链接产物，分开交付库与离线符号](../../assets/diagrams/ch25/a283-11-same-link-release-and-symbol-artifact.png)
 
-图：strip-all不会删除运行链接必需的全部动态符号；同名文件不代表可用于该次崩溃的符号。
+图：strip-all不会把运行链接必需的动态符号删光；文件名相同，也未必对应那次崩溃所用的符号。
 
 这条流水线要求符号制品和发布 `.so` 来自同一次链接。重新链接会改变地址布局和 build ID；即使源码提交、`versionName` 与 ABI 相同，换一份 ELF 就还原不了线上地址。
 
@@ -912,9 +910,9 @@ android {
 - `--strip-debug` 移除 DWARF 等调试节区，仍可能留下 `.symtab`；
 - `--strip-all` 会进一步移除不需要的普通符号，但必须保留动态装载、重定位和 ABI 所需的数据；
 - `.dynsym`、`.dynstr`、版本信息和必要重定位属于可运行 ELF 的一部分；
-- `packaging.jniLibs.keepDebugSymbols` 会阻止匹配库被 `strip`，只适合有明确发布协议的特殊库，当全局诊断开关长期留在发布构建里并不合适。
+- `packaging.jniLibs.keepDebugSymbols` 会阻止匹配库被 `strip`，只适合有明确发布协议的特殊库，拿它当全局诊断开关长期留在发布构建里并不合适。
 
-若构建系统绕开 AGP，可用 NDK 随附的 `llvm-objcopy --only-keep-debug` 和 `llvm-strip` 建立分离流程。此时要验证调试文件关联信息（debug link）、build ID、签名输入和崩溃平台格式；不要在已签名 APK 上直接替换 `.so`。
+如果构建系统绕开 AGP，可以用 NDK 随附的 `llvm-objcopy --only-keep-debug` 和 `llvm-strip` 建立分离流程。这时要验证调试文件关联信息（debug link）、build ID、签名输入和崩溃平台格式；`.so` 的替换放在签名之前，已签名的 APK 保持原样。
 
 #### 栈回溯还依赖 unwind 数据
 
@@ -925,7 +923,7 @@ android {
 - 崩溃时从 PC（program counter，程序计数器）逐帧恢复调用链；
 - 手写汇编和省略帧指针（frame pointer）的函数。
 
-删除 `.eh_frame`、`.ARM.exidx`（32 位 ARM 的异常展开索引）或紧凑栈展开（compact unwind）相关节区前，应先用发布构建制造一次受控 Native 崩溃，确认 tombstone 帧、离线符号化和 profiler 都能工作，再评估体积收益。Android 17 的 [`ElfInterfaceArm`](https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/ElfInterfaceArm.cpp) 基于 `ElfInterface32` 读取 `PT_ARM_EXIDX`；`.ARM.exidx` 的节区命名由 [Arm EHABI](https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst) 定义。
+删除 `.eh_frame`、`.ARM.exidx`（32 位 ARM 的异常展开索引）或紧凑栈展开（compact unwind）相关节区之前，我们先用发布构建制造一次受控 Native 崩溃，确认 tombstone 帧、离线符号化和 profiler 都能工作，再评估体积收益。平台的 [`ElfInterfaceArm`](https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/ElfInterfaceArm.cpp) 基于 `ElfInterface32` 读取 `PT_ARM_EXIDX`；`.ARM.exidx` 的节区命名由 [Arm EHABI](https://github.com/ARM-software/abi-aa/blob/main/ehabi32/ehabi32.rst) 定义。
 
 ### ABI：构建集合与单设备交付要分开
 
@@ -956,7 +954,7 @@ AAB 把模块内的 `lib/<abi>/` 交给 Play 生成配置 APK。交付时，设�
 - arm64、ARMv7 与 x86_64 代表设备的 APK Set 下载体积；
 - 每个 ABI 中同名库的 `strip` 后大小。
 
-普通 APK 渠道不具备 Play 的服务端 ABI 拆分能力时，可以为每个 ABI 分别构建 APK。多个 APK 的 `versionCode`、签名、升级兼容和渠道选择必须由发布系统管理；`abiFilters` 的职责止步于构建侧打包。
+普通 APK 渠道拿不到 Play 的服务端 ABI 拆分，这时可以为每个 ABI 分别构建 APK。多个 APK 的 `versionCode`、签名、升级兼容和渠道选择要由发布系统管理；`abiFilters` 的职责止步于构建侧打包。
 
 #### 安装期如何选择 ABI
 
@@ -964,9 +962,9 @@ AAB 把模块内的 `lib/<abi>/` 交给 Play 生成配置 APK。交付时，设�
 
 - 需要提取时，它调用 `NativeLibraryHelper.copyNativeBinariesForSupportedAbi()`；该流程先用 `findSupportedAbi()` 选择设备 ABI 列表中排名最靠前的匹配项，再创建目录并复制、校验；
 - `extractNativeLibs=false` 时，安装流程仍会选择并校验 ABI，但不会把 `.so` 复制到应用原生库目录；
-- multi-arch 包会分别检查设备支持的 32 位和 64 位 ABI，“primary ABI 找不到再尝试 secondary ABI”这一条固定路径概括不了它的分支。
+- multi-arch 包会分别检查设备支持的 32 位和 64 位 ABI，它的分支比“primary ABI 找不到再尝试 secondary ABI”这一条固定路径要多。
 
-这些分支可在 Android 17 的 [`NativeLibraryHelper`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/content/NativeLibraryHelper.java) 中交叉核对。未压缩且满足 ZIP/ELF 对齐要求的 `.so` 可以从 APK 直接映射，减少安装后的提取副本；对应 APK 可能因为不使用 ZIP 压缩而变大，所以发布报告必须同时保留下载量与安装占用。
+这些分支可以在 [`NativeLibraryHelper`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/content/NativeLibraryHelper.java) 中交叉核对。未压缩且满足 ZIP/ELF 对齐要求的 `.so` 可以从 APK 直接映射，减少安装后的提取副本；对应的 APK 可能因为不使用 ZIP 压缩而变大，所以发布报告要同时保留下载量与安装占用。
 
 
 #### 跨 ABI 对比的固定条件
@@ -981,11 +979,11 @@ AArch64 使用固定 32 位指令；ARMv7 常使用编码更紧凑的 Thumb-2。
 - `strip` 级别和 16 KB 对齐；
 - 功能测试与性能基准。
 
-ARMv7 的 `.so` 大小预算约束不了 arm64；为了数字更小让 arm64 路径退回标量（scalar）实现，同样要避免。
+ARMv7 的 `.so` 大小预算约束不了 arm64；为了数字更小让 arm64 路径退回标量（scalar）实现，同样是我们要避免的做法。
 
 ### 编译和链接：让不可达代码有机会消失
 
-Native 体积收益大多发生在链接前后：编译器要把函数和数据放进可独立回收的单元，静态链接器（static linker）再根据可达关系丢弃未使用节区。`strip` 只移除符号与调试元数据，不会替我们删除仍在 `PT_LOAD` 中的业务代码。
+Native 体积收益大多发生在链接前后：编译器把函数和数据放进可独立回收的单元，静态链接器（static linker）再根据可达关系丢弃未使用节区。`strip` 只移除符号与调试元数据，仍在 `PT_LOAD` 中的业务代码，要靠这一步来删。
 
 #### `-Os`、`-Oz` 与热路径
 
@@ -996,11 +994,11 @@ Clang 的语义是：
 - `-Oz` 比 `-Os` 更积极压缩代码；
 - `-O3` 可能为了运行速度生成更多代码。
 
-应按模块选择优化级别，并用性能剖析数据（profile）确认冷热路径。协议解析、冷门格式转换或错误处理适合评估 `-Oz`；音视频内核、图形、推理和高频循环需要同时跑性能、功耗与热测试。不要对整个工程一次性切换优化级别后只看文件大小。
+优化级别我们按模块选择，并用性能剖析数据（profile）确认冷热路径。协议解析、冷门格式转换或错误处理适合评估 `-Oz`；音视频内核、图形、推理和高频循环则要同时跑性能、功耗与热测试。也就是说，整个工程一次性切换优化级别、再只看文件大小，这种做法要避开。
 
 #### 函数/数据独立节区与 GC
 
-`-ffunction-sections` 和 `-fdata-sections` 让函数、数据各自成为更容易回收的输入节区（input section）；链接阶段的 `--gc-sections` 从入口和保留根出发，删除不可达节区，这里的 GC 指链接期垃圾回收，不是运行时内存回收。Android NDK 构建系统可能已经启用了其中一部分，我们应从详细构建命令里确认，避免靠重复参数推断收益。
+`-ffunction-sections` 和 `-fdata-sections` 让函数、数据各自成为更容易回收的输入节区（input section）；链接阶段的 `--gc-sections` 从入口和保留根出发，删除不可达节区。这里的 GC 指的是链接期垃圾回收，和运行时内存回收是两回事。Android NDK 构建系统可能已经启用了其中一部分，我们要从详细构建命令里确认，而不是靠重复参数去推断收益。
 
 下面的 CMake 片段展示尺寸优化、节区 GC 与 ThinLTO 的作用位置：
 
@@ -1024,7 +1022,7 @@ target_link_options(app_native PRIVATE
 LTO（Link Time Optimization，链接时优化）参数必须同时到达编译与链接阶段。ThinLTO 是更利于并行和增量构建的 LTO 模式，可跨编译单元（translation unit，即一个源文件经过预处理后的编译输入）做内联、去虚化和删除，也会增加链接时间、缓存和调试复杂度。不同代码库的结果方向不固定；启用前后要保存 linker map、`.text/.rodata`、构建时长、峰值内存和性能数据。
 
 
-#### 导出符号会成为保留边界
+#### 导出符号与保留范围
 
 默认可见符号可能被其他动态共享对象（DSO，本节可理解为另一份 `.so`）或 `dlsym()` 按名称查找，静态链接器不能随意删除。`-fvisibility=hidden` 可以改变当前编译单元的默认符号可见性（visibility）；版本脚本（version script）在最终链接层控制整个 DSO 的公开接口，还能覆盖来自静态归档库的符号，因此更适合作为发布 ABI 清单。
 
@@ -1058,9 +1056,9 @@ set_target_properties(app_native PROPERTIES
 
 `LINK_DEPENDS` 保证清单变化会触发重新链接。version script 不作用于 `.a` 文件本身；它在静态库被链接进最终 `.so` 时统一裁定可见性。
 
-#### ICF、模板和内联的边界
+#### ICF、模板和内联的影响
 
-ICF（Identical Code Folding，相同代码折叠）可以合并机器码完全相同的函数。激进模式可能让两个函数地址变成相同值，影响依赖函数地址唯一性的注册表、调试器或业务逻辑。它属于需要专项测试的链接器优化，把 `--icf=all` 照搬到通用配置，要冒函数地址唯一性方面的风险。
+ICF（Identical Code Folding，相同代码折叠）可以合并机器码完全相同的函数。激进模式可能让两个函数地址变成相同值，进而影响依赖函数地址唯一性的注册表、调试器或业务逻辑。所以它属于需要专项测试的链接器优化；把 `--icf=all` 照搬到通用配置，要冒函数地址唯一性方面的风险。
 
 C++ 模板、仅由头文件提供实现的库（header-only）、虚函数、异常、RTTI 和大量内联常让 `.text`、`.rodata`、`.eh_frame` 增长。处理顺序建议是：
 
@@ -1070,7 +1068,7 @@ C++ 模板、仅由头文件提供实现的库（header-only）、虚函数、�
 4. 审查虚表、typeinfo 与异常路径；
 5. 再评估 LTO、ICF 或禁用特性。
 
-`-fno-exceptions` 和 `-fno-rtti` 会改变 C++ 语言/ABI 能力。只有整个边界不抛异常、不用 `dynamic_cast`/`typeid`，并且依赖采用兼容配置时才可启用。它们不适合在顶层 Gradle 配置里强压所有三方源码。
+`-fno-exceptions` 和 `-fno-rtti` 会改变 C++ 语言/ABI 能力，只有整个边界都不抛异常、不用 `dynamic_cast`/`typeid`，并且依赖采用兼容配置时才可启用。它们不适合在顶层 Gradle 配置里强压所有三方源码。
 
 
 ### 静态库、共享库与 `libc++` 的取舍
@@ -1101,7 +1099,7 @@ NDK r28+ 默认生成 16 KB 对齐 ELF。NDK r27 及更低版本需要显式传�
 
 #### 对齐为什么可能增大文件
 
-较大的段对齐可能在两个 `PT_LOAD` 之间增加文件空隙，未压缩 ZIP 条目也可能需要更多起始填充（padding）。增量由段布局、原始边界、库数量和打包顺序决定，没有“小型 SO 固定增加 5%—15%”这一通用比例。
+较大的段对齐可能在两个 `PT_LOAD` 之间增加文件空隙，未压缩 ZIP 条目也可能需要更多起始填充（padding）。增量由段布局、原始边界、库数量和打包顺序逐个决定，套不上“小型 SO 固定增加 5%—15%”这样的通用比例。
 
 减少这部分开销可考虑这些做法：
 
@@ -1124,7 +1122,7 @@ bundletool dump config --bundle=app-release.aab | grep alignment
 <!-- gracker-diagram: a283-16-elf-and-zip-independent-16kb-alignment -->
 ![16KB 兼容要同时检查 ELF 布局与 APK ZIP 偏移](../../assets/diagrams/ch25/a283-16-elf-and-zip-independent-16kb-alignment.png)
 
-图：PAGE_ALIGNMENT_16K是AAB的ZIP对齐声明；它不能替代每个ELF或设备运行的兼容检查。
+图：PAGE_ALIGNMENT_16K是AAB的ZIP对齐声明；每个ELF和设备运行的兼容检查要另外做。
 
 #### 兼容模式与失败路径
 
@@ -1187,7 +1185,7 @@ Safer Native DCL 是 Android 对动态代码加载（Dynamic Code Loading）的�
 
 远程下载可执行代码还涉及代码注入、完整性、回滚和 Google Play 政策。Android 官方建议尽量避免动态代码加载。若业务确有需要，至少要使用应用私有目录、可信传输、签名校验、ABI/版本绑定和失败回退；外部存储里未验证的文件不要直接交给 `dlopen()`。
 
-Android 17 的只读要求也不会自动让动态库可信。它缩小“加载时仍可写”的攻击面；来源认证、版本选择和完整性验证仍由应用负责。
+Android 17 的只读要求只是缩小了“加载时仍可写”的攻击面；动态库是否可信，仍要看来源认证、版本选择和完整性验证，这三件事由应用负责。
 
 <!-- gracker-diagram: a283-17-native-dcl-readonly-publication -->
 ![Native 动态加载先建立只读可信文件，再发布并加载](../../assets/diagrams/ch25/a283-17-native-dcl-readonly-publication.png)
@@ -1208,7 +1206,7 @@ ARM64 NEON 或手写汇编可以减少某些热点的指令数，也可能因为
 
 LLVM `opt` 处理 LLVM IR（中间表示），常规 NDK/Clang 已按优化级别和 LTO 执行受支持的优化阶段（pass），也就是一条 pass 流水线。手工对发布版 IR 再跑一套不受构建系统管理的 pass，会增加复现、调试和升级风险。
 
-BOLT 是 post-link binary optimizer，在链接完成后重新布局二进制；它还不是 Android NDK 应用构建的稳定默认阶段。只有工具链版本、AArch64/ELF 特性、重定位、unwind、签名、16 KB 对齐、性能剖析数据（profile）和符号化都能在 CI 中复现时，才适合做专项实验；桌面 Linux 的 BOLT 收益，直接写不进 Android 发布结论。
+BOLT 是 post-link binary optimizer，在链接完成后重新布局二进制；它目前还不是 Android NDK 应用构建的稳定默认阶段。只有工具链版本、AArch64/ELF 特性、重定位、unwind、签名、16 KB 对齐、性能剖析数据（profile）和符号化都能在 CI 中复现时，才适合做专项实验；桌面 Linux 上测到的 BOLT 收益，要等 Android 发布构建自己测过，才能写进结论。
 
 ### 建立可复现的 SO 回归报告
 
@@ -1263,15 +1261,15 @@ map 文件可追踪输入节区来自哪个目标文件或归档库。它可能�
 7. 运行 ABI、JNI、异常、动态加载、16 KB、启动与 Native 崩溃符号化测试；
 8. 归档二进制、build ID、map、符号包和报告。
 
-如果新增代码属于合法功能，可以接受有证据的增长，再从过量导出、重复模板或不用的 SDK 中寻找更安全的削减项。对成品 ELF 做未知二进制重写，不该成为常规补救。
+如果新增代码属于合法功能，可以接受有证据的增长，再从过量导出、重复模板或不用的 SDK 中寻找更安全的削减项。对成品 ELF 做未知二进制重写，我们不把它当作常规补救。
 
-### Android 17 源码边界
+### Native 相关的平台源码
 
-Android 17 bionic 的 [`linker_phdr.cpp`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker_phdr.cpp) 读取程序头、检查 LOAD 对齐、映射段并处理 RELRO。[`linker.cpp`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker.cpp) 解析 `DT_NEEDED`、动态符号、重定位和依赖图。这些源码说明运行时消费哪些 ELF 元数据；编译器会不会删业务代码，答案在编译与链接配置里。
+bionic 的 [`linker_phdr.cpp`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker_phdr.cpp) 读取程序头、检查 LOAD 对齐、映射段并处理 RELRO，[`linker.cpp`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker.cpp) 解析 `DT_NEEDED`、动态符号、重定位和依赖图。这两份源码说明的是运行时消费哪些 ELF 元数据；编译器会不会删业务代码，答案在编译与链接配置里。
 
-Android 17 的 [`Runtime.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/Runtime.java) 区分按绝对路径加载与按库名加载；最终 Native 加载仍进入平台动态链接器。目标 API 37 的 Safer Native DCL 是 Java `System.load()` 路径的公开行为变化，管的是这一条加载路径，说成“所有 APK 内库都要由应用手工 `chmod`”就扩大了范围。
+[`Runtime.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/Runtime.java) 区分按绝对路径加载与按库名加载，最终的 Native 加载仍进入平台动态链接器。目标 API 37 的 Safer Native DCL 是 Java `System.load()` 路径上的公开行为变化，管的是这一条加载路径；说成“所有 APK 内库都要由应用手工 `chmod`”，范围就扩大了。
 
-内核 `android17-6.18-2026-06_r6` 负责 VMA、文件映射、基础页与缺页。应用能控制的是 ELF 布局、打包对齐、装载时机和代码路径；内核不会替发布包执行 `strip`，也不会合并重复 ABI。
+内核 `android17-6.18-2026-06_r6` 负责 VMA、文件映射、基础页与缺页；`strip` 与合并重复 ABI 这两件事，内核都不参与。应用能控制的是 ELF 布局、打包对齐、装载时机和代码路径。
 
 ### 常见错误
 
@@ -1341,7 +1339,7 @@ AAB 是上传制品。用户交付要用代表设备的 APK Set 与 `bundletool 
 - [AOSP `linker.cpp` @ Android 17](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker.cpp)：动态表、依赖图、符号与重定位。
 - [Android Common Kernel `mm/mmap.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/mmap.c)：`android17-6.18-2026-06_r6` 的 VMA 与文件映射锚点。
 
-### Native SO 版本与实现边界
+### Native SO 相关的平台与工具链版本
 
 | 版本 | 与 Native 体积和交付相关的边界 |
 |---|---|
@@ -1362,7 +1360,7 @@ Android 平台、NDK、AGP 与 Play 发布政策四条线各自独立，谁也�
 
 资源优化很容易退化成一张格式替换清单：PNG 转 WebP、删几套屏幕密度资源、打开 `shrinkResources`。不过，清单之外还有三个工程问题要回答：引用图能否证明待删除的资源不可达、最低系统版本能否解码新格式、AAB 上传体积与单设备下载量是否按同一套数字比较。
 
-AAPT2（Android Asset Packaging Tool（AAPT，资源打包工具） 2，Android 资源编译与链接工具）、AGP 与 R8 的版本同样独立于 Android 平台版本；系统只消费构建后的资源表，不会替应用压缩图片或删除无用资源。
+AAPT2（Android Asset Packaging Tool（AAPT，资源打包工具） 2，Android 资源编译与链接工具）、AGP 与 R8 的版本同样独立于 Android 平台版本；系统只消费构建后的资源表，图片压缩和无用资源删除都发生在构建侧。
 
 ### 先把资源字节分成四类
 
@@ -1375,7 +1373,7 @@ AAPT2（Android Asset Packaging Tool（AAPT，资源打包工具） 2，Android 
 | `assets/` | 保留目录层级和文件名的原始素材 | 压缩方式、运行时读取协议、是否可按需交付 |
 | APK/AAB 元数据 | 应用清单（manifest）、Protocol Buffer 编码的资源表、拆分配置和签名 | 上传包、设备 APK Set 与安装字节口径 |
 
-资源 ID 本身是定长的 32 位整数，常用形式可写作 `0xpptteeee`：`pp`、`tt`、`eeee` 分别对应 package 资源包、type 类型和 entry 条目三个字段。ID 长度固定，不会因为资源命名而变大；体积通常来自条目数量、每个条目的配置变体、字符串池（string pool）、文件内容和表中空洞或编码方式。
+资源 ID 本身是定长的 32 位整数，常用形式可写作 `0xpptteeee`：`pp`、`tt`、`eeee` 分别对应 package 资源包、type 类型和 entry 条目三个字段。ID 长度固定，资源命名再长也改变不了它；体积通常来自条目数量、每个条目的配置变体、字符串池（string pool）、文件内容和表中空洞或编码方式。
 
 同一个图片还可能出现三种不同数字：
 
@@ -1393,7 +1391,7 @@ AAPT2 的主流程可拆成三个阶段：
 2. `link`：合并应用、构建变体覆盖层（variant overlay）与依赖资源，分配资源 ID，解析引用，生成应用清单、资源表和 APK/AAB 模块输入；
 3. `optimize`：根据构建配置执行表编码、资源路径缩短、配置拆分等优化。
 
-下面的图用于区分 AAPT2、R8/资源缩减、App Bundle 和 Android 17 运行时的职责：
+下面的图用于区分 AAPT2、R8/资源缩减、App Bundle 和运行时各自的职责：
 
 `res/` 经过 AAPT2 compile/link 与代码/资源可达性分析；`assets/` 以原始路径内容接入打包，不经过 `res/` 的逐文件编译和资源 ID 分配。模块随后按设备生成 APK 集，运行时再选择资源配置。
 
@@ -1402,9 +1400,9 @@ AAPT2 的主流程可拆成三个阶段：
 
 图：AAB以protobuf资源输入生成设备APK；APK中的resources.arsc是运行时表，assets不经过同样的资源编译链。
 
-`compile` 的逐文件中间产物有利于增量构建，`.flat` 目录总量属于中间产物，发布体积要看最终 APK/AAB。`link` 处理资源覆盖（overlay）与 ID；资源缩减处理可达性；App Bundle 决定某个设备获取哪些配置。四个阶段的问题要分别定位。
+`compile` 的逐文件中间产物有利于增量构建，`.flat` 目录总量属于中间产物，发布体积要看最终 APK/AAB。`link` 处理资源覆盖（overlay）与 ID；资源缩减处理可达性；App Bundle 决定某个设备获取哪些配置。所以这四个阶段出了问题，我们要分别定位。
 
-#### AOSP Soong 与应用 AGP 的配置边界
+#### AOSP Soong 与应用 AGP 的配置差异
 
 AOSP 的 `android-17.0.0_r1` 平台模块使用 Soong 构建系统。源码中的关键调用形态能说明平台构建如何串联 AAPT2、R8 和诊断产物：
 
@@ -1419,11 +1417,11 @@ r8 ... --no-data-resources \
 
 第一条来自 Soong 的 [`java/aapt2.go`](https://android.googlesource.com/platform/build/soong/+/android-17.0.0_r1/java/aapt2.go)，第二条来自 [`java/dex.go`](https://android.googlesource.com/platform/build/soong/+/android-17.0.0_r1/java/dex.go)。启用协同资源缩减时，Soong 还会向 R8 传递 `--resource-input`、`--resource-output` 和 `--optimized-resource-shrinking`；[`java/app.go`](https://android.googlesource.com/platform/build/soong/+/android-17.0.0_r1/java/app.go) 则配合 non-final resource ID（非编译期常量的资源 ID）调整旧的 AAPT2 规则接入方式。
 
-这些参数只约束 AOSP 平台模块。Soong 的 `Optimize.*` 属性、`RELEASE_*` 变量和 `R8_DUMP_*` 环境变量不是普通应用的 Gradle DSL；应用工程仍应按所用 AGP/R8 版本配置 `optimization` 或 legacy build type，并以最终 release APK/APKS 验证结果。
+这些参数只约束 AOSP 平台模块。Soong 的 `Optimize.*` 属性、`RELEASE_*` 变量和 `R8_DUMP_*` 环境变量属于平台构建自己的配置，应用工程里对应的是按所用 AGP/R8 版本配置的 `optimization` 或 legacy build type，最终以 release APK/APKS 验证结果。
 
 #### 资源合并与内容去重
 
-AGP 遇到名称、类型和目录限定符（qualifier）完全相同的资源时，会按依赖、主源码集（main source set）、构建类型和产品变体覆盖层的优先级选择一个定义，再交给 AAPT2。它不会扫描所有不同名称的 PNG/WebP，再按内容哈希自动改写引用并合并文件。另需区分 AAPT2 对兼容配置下相同资源值的去重：`--no-resource-deduping` 可关闭这类值去重，它不等于把所有异名图片自动合并。
+AGP 遇到名称、类型和目录限定符（qualifier）完全相同的资源时，会按依赖、主源码集（main source set）、构建类型和产品变体覆盖层的优先级选择一个定义，再交给 AAPT2。至于名称不同的 PNG/WebP，它不会扫描一遍、再按内容哈希自动改写引用并合并文件。另外要分清 AAPT2 对兼容配置下相同资源值的去重：`--no-resource-deduping` 关闭的也只是这类值去重，和“把所有异名图片自动合并”是两回事。
 
 重复资源应分成两类：
 
@@ -1435,7 +1433,7 @@ AGP 遇到名称、类型和目录限定符（qualifier）完全相同的资源�
 
 ### `resources.arsc` 的体积从哪里来
 
-Android 17 的 `ResourceTypes.h` 定义了资源表常见二进制块（chunk）：
+我们先看资源表由哪些二进制块组成。`ResourceTypes.h` 定义了资源表常见二进制块（chunk）：
 
 - `ResStringPool`：资源值、路径、类型名和 entry 名等字符串；
 - `ResTable_package`：一个资源包的边界；
@@ -1456,7 +1454,7 @@ Android 17 的 `ResourceTypes.h` 定义了资源表常见二进制块（chunk）
 - 最小宽度/方向：`values-sw600dp`、`layout-land`；
 - API 级别：`values-v31`、`drawable-v31`。
 
-限定符不是冗余的同义词；它们表达运行时选择规则。删掉某个候选后，Resources 会回退到其他匹配项，可能产生缩放、布局、颜色或语言错误。每次裁剪都要在对应配置设备上验证。
+每个限定符都表达一条运行时选择规则，各有各的用处。删掉某个候选后，Resources 会回退到其他匹配项，可能产生缩放、布局、颜色或语言错误，所以每次裁剪我们都要在对应配置的设备上验证。
 
 #### 字符串池与资源名
 
@@ -1486,7 +1484,7 @@ APK_PATH="app/build/outputs/apk/release/app-release.apk"
 
 `aapt2` 位于 SDK Build Tools，`apkanalyzer` 则由 SDK Command-Line Tools 提供，两者不在同一个目录。这里的 `37.0.0` 与 `latest` 都是路径占位；AGP 9.3 发布说明列出的 Build Tools 最低和默认版本均为 36.0.0，项目应替换成已安装并固定的实际版本。
 
-我们可以用 `dump resources` 核对资源包、类型、条目和配置，用 `xmltree` 确认 APK 中的 XML 已被编译，用文件列表找大文件与意外目录。大规模 CI 应保存结构化报告，不要依赖面向人工阅读的完整 dump 文本。
+我们可以用 `dump resources` 核对资源包、类型、条目和配置，用 `xmltree` 确认 APK 中的 XML 已被编译，用文件列表找大文件与意外目录。大规模 CI 应保存结构化报告，面向人工阅读的完整 dump 文本留给排查时临时看。
 
 下面的命令用于比较两个 APK 的资源与文件差异：
 
@@ -1537,13 +1535,13 @@ android {
 }
 ```
 
-这个配置同时启用代码与资源优化。团队应按当前 AGP 选择一种 DSL，不要把 9.3 的 `optimization` 配置块复制到旧插件项目。
+这个配置同时启用代码与资源优化。团队按当前 AGP 选择一种 DSL 就好；9.3 的 `optimization` 配置块只用在 9.3 及以上的插件项目里。
 
 #### 协同资源缩减改变了什么
 
 传统流程更容易把代码与资源当成分开的引用图，两张图的交界处需要保守的保留规则（keep rule）。协同资源缩减把代码和资源引用放进同一张图，可以识别“只被已删除代码引用”的资源，也能避免某些代码与资源互相保留。
 
-这不会消除动态协议风险。以下入口仍要单独审计：
+动态协议风险仍然存在，以下入口仍要单独审计：
 
 - `Resources.getIdentifier()`；
 - 拼接 `drawable_`、`layout_` 等资源名；
@@ -1595,11 +1593,11 @@ Android 8 / API 26 及以上平台均支持有损、无损与透明 WebP。常�
 - 保留 9-patch PNG 中定义拉伸区和内容区的元数据，不做普通格式替换；
 - 动画资源单独评估帧数、解码器与播放需求。
 
-“质量 80”没有跨编码器、跨图片的统一视觉含义。CI 可以保存编码器版本与参数，视觉验收使用代表图片集合、设备截图和必要的像素差阈值。
+“质量 80”的视觉含义会随编码器和图片而变。CI 可以保存编码器版本与参数，视觉验收使用代表图片集合、设备截图和必要的像素差阈值。
 
-#### AVIF 的版本边界
+#### AVIF 的版本支持
 
-Android 12 / API 31 起支持基线配置的 8 位 AVIF 解码；10 位解码是可选能力，不能仅按 API 级别判断，具体边界见 [Supported media formats](https://developer.android.com/guide/topics/media/media-formats#image-formats)。对 `minSdk 26` 的应用，把唯一一份首屏图片直接换成无限定 AVIF 是不安全的；低版本需要可解码的回退资源（fallback）。
+Android 12 / API 31 起支持基线配置的 8 位 AVIF 解码；10 位解码是可选能力，API 级别只是判断依据之一，具体支持范围见 [Supported media formats](https://developer.android.com/guide/topics/media/media-formats#image-formats)。对 `minSdk 26` 的应用，把唯一一份首屏图片直接换成无限定 AVIF 是不安全的；低版本需要可解码的回退资源（fallback）。
 
 下面的目录结构为 Android 12+ 提供 8 位 AVIF，Android 8—11 继续使用 WebP：
 
@@ -1608,7 +1606,7 @@ src/main/res/drawable/hero.webp
 src/main/res/drawable-v31/hero.avif
 ```
 
-两份文件对应同一个 `R.drawable.hero`，`Resources` 按 API 级别限定符选择。这样会增加 AAB 上传总量，并让同一个 universal APK 同时携带两份；Google Play 的屏幕密度/语言拆分不会按 API 级别自动删除所有带版本限定符的回退资源，是否值得要用设备 APK Set 测量。
+两份文件对应同一个 `R.drawable.hero`，`Resources` 按 API 级别限定符选择。这样会增加 AAB 上传总量，并让同一个 universal APK 同时携带两份；Google Play 的屏幕密度/语言拆分不会按 API 级别自动删除所有带版本限定符的回退资源，所以值不值得，我们要用设备 APK Set 测量。
 
 AVIF 的编码收益与解码代价依图片、编码器和设备实现变化。启动页、大图列表与动画要跑冷解码、滚动和内存测试；桌面编码器的单张文件比值，最终要以 Android 设备结果为准。
 
@@ -1621,7 +1619,7 @@ VectorDrawable 适合图标、简单线条和少量路径（path）的可缩放�
 - 多尺寸缓存与频繁着色（tint）的运行开销；
 - 不同渲染器（renderer）和设备上的边缘与抗锯齿差异。
 
-简单图形还可用 shape 形状、gradient 渐变、selector 状态选择器（selector）与内嵌 Drawable 表达。选择标准是“发布字节 + 首次显示 + 滚动/动画 + 视觉结果”，见到 SVG 就统一转换并不可取。
+简单图形还可用 shape 形状、gradient 渐变、selector 状态选择器（selector）与内嵌 Drawable 表达。选择标准是“发布字节 + 首次显示 + 滚动/动画 + 视觉结果”；见到 SVG 就统一转换，未必符合这个标准。
 
 #### 屏幕密度资源
 
@@ -1653,9 +1651,9 @@ android {
 }
 ```
 
-`localeFilters` 自 AGP 8.8 起是应用语言过滤的当前 DSL。旧 `defaultConfig.resourceConfigurations` 已弃用，后续会移除。列表必须与产品翻译、`localeConfig` 支持语言清单和应用内语言选择一致；它会过滤依赖翻译，不会自动生成缺少的译文。误删后，`Resources` 会回退到默认字符串，造成界面混用语言。
+`localeFilters` 自 AGP 8.8 起是应用语言过滤的当前 DSL。旧 `defaultConfig.resourceConfigurations` 已弃用，后续会移除。列表必须与产品翻译、`localeConfig` 支持语言清单和应用内语言选择一致；它只负责过滤依赖翻译，缺少的译文仍要自己补。误删后，`Resources` 会回退到默认字符串，造成界面混用语言。
 
-`layout-land`、`values-night`、`sw600dp` 和版本限定符通常表达设备运行配置，套用语言过滤的思路并不合适。AAB 默认针对语言、屏幕密度和 ABI 生成配置 APK；屏幕方向、夜间模式或最小宽度等资源仍可能随目标模块交付。
+`layout-land`、`values-night`、`sw600dp` 和版本限定符通常表达设备运行配置，语言过滤的思路套不到它们身上。AAB 默认针对语言、屏幕密度和 ABI 生成配置 APK；屏幕方向、夜间模式或最小宽度等资源仍可能随目标模块交付。
 
 #### 应用内语言选择与语言拆分
 
@@ -1687,7 +1685,7 @@ android {
 
 ### `assets/`、`res/raw/` 与压缩策略
 
-`assets/` 保留目录和文件名，通过 `AssetManager` 按路径读取；`res/raw/` 生成资源 ID，通过 `Resources` 打开。放在哪个目录不会自动让内容变小，差异在寻址协议、限定符、资源缩减可见性和打包压缩。
+`assets/` 保留目录和文件名，通过 `AssetManager` 按路径读取；`res/raw/` 生成资源 ID，通过 `Resources` 打开。目录本身不改变内容字节，差异在寻址协议、限定符、资源缩减可见性和打包压缩。
 
 #### 已压缩格式的打包策略
 
@@ -1701,7 +1699,7 @@ JPEG、WebP、AVIF、MP3/AAC、部分视频、ZIP 等格式内部已经压缩，
 - 是否需要随机定位（seek）、内存映射（`mmap`）或流式访问；
 - Google Play 或 Play Asset Delivery（PAD）是否会重新压缩或分包。
 
-不要把“7zip 重压签名 APK”当作标准发布阶段。APK 是有签名、对齐和安装语义的 ZIP；改写条目后必须重新执行受支持的打包、`zipalign` 与签名流程。把资产改为 Zstandard（zstd）还会引入解码器代码、内存和解压协议，只有成组测量有收益时才采用。
+“7zip 重压签名 APK”不适合作为标准发布阶段。APK 是有签名、对齐和安装语义的 ZIP；改写条目后必须重新执行受支持的打包、`zipalign` 与签名流程。把资产改为 Zstandard（zstd）还会引入解码器代码、内存和解压协议，只有成组测量有收益时才采用。
 
 #### JSON、词典与模型数据
 
@@ -1736,11 +1734,11 @@ JPEG、WebP、AVIF、MP3/AAC、部分视频、ZIP 等格式内部已经压缩，
 
 可变字体用一个文件承载字重、字宽和倾斜度等变化轴（axis），可能小于多份静态字体的总量，也可能因保留大量字形（glyph）和变化表而仍然较大。要比较产品实际使用的字形与变化轴；文件数量和大小是两回事。
 
-Downloadable Fonts 把字体从 APK 转由字体提供方交付，成本并没有消失：首次请求、提供方可用性、证书、缓存、离线与隐私或渠道限制都要测试。
+Downloadable Fonts 把字体从 APK 转由字体提供方交付，成本只是换了地方：首次请求、提供方可用性、证书、缓存、离线与隐私或渠道限制都要测试。
 
 ### 资源路径缩短与第三方混淆
 
-AndResGuard 等工具通常改写资源路径、名称、`resources.arsc` 与 ZIP 压缩。它们不是 R8 的同义词，也不是 Android 运行时的公开优化 API。引入前至少验证：
+官方工具链之外，还有一类第三方混淆工具，代表是 AndResGuard。它通常改写资源路径、名称、`resources.arsc` 与 ZIP 压缩，和 R8 是两类工具，也不属于 Android 运行时的公开优化 API。引入前至少验证：
 
 - 启动器、通知、App Widget、应用快捷方式与清单资源；
 - `getIdentifier()`、反射 R 字段、JNI 与 WebView 协议；
@@ -1763,13 +1761,13 @@ aapt2 optimize \
   linked-unsigned.apk
 ```
 
-输出仍是未签名中间 APK。AGP 已生成并签名的发布包，就不要盲目再跑一次；Gradle 任务的输入输出、资源保留配置、`zipalign`、签名和安装测试都要纳入流水线。
+输出仍是未签名中间 APK。AGP 已生成并签名的发布包，就不需要再跑一次；Gradle 任务的输入输出、资源保留配置、`zipalign`、签名和安装测试都要纳入流水线。
 
 ### Dynamic Feature 与 Play Asset Delivery
 
 动态特性模块可以包含代码、资源和 Native `.so` 库，适合完整的低频功能。基础模块只引用已经安装的特性模块实现；资源与页面代码应一起移动，避免基础模块仍保留一份占位大图或完整文案。
 
-Play Asset Delivery 面向游戏和大型应用素材，可执行代码不在资产包的承载范围内。三种模式的边界是：
+Play Asset Delivery 面向游戏和大型应用素材，可执行代码不在资产包的承载范围内。三种模式分别是：
 
 | 模式 | 交付时机 | 应用假设 |
 |---|---|---|
@@ -1777,7 +1775,7 @@ Play Asset Delivery 面向游戏和大型应用素材，可执行代码不在资
 | fast-follow（安装后自动下载） | 安装完成后自动开始 | 不阻塞进入应用，文件未必已到 |
 | on-demand（按需） | 应用请求后 | 必须处理下载、失败、网络与空间 |
 
-fast-follow 与 on-demand 资产包以归档文件（archive）交付，并在应用内部存储中展开；应用不要假定路径永远不变，也不要修改资产包内容。素材更新、清理和增量补丁（patch）依赖其完整性。
+fast-follow 与 on-demand 资产包以归档文件（archive）交付，并在应用内部存储中展开；应用要按路径可能变化来处理，并保持资产包内容原样。素材更新、清理和增量补丁（patch）依赖其完整性。
 
 PAD、Dynamic Feature 和 CDN 是交付策略，资源缩减处理的是可达性。把未使用素材放进按需资产包仍然浪费全量下载和存储；应先删除无用素材，再决定剩余内容何时交付。
 
@@ -1822,13 +1820,13 @@ PAD、Dynamic Feature 和 CDN 是交付策略，资源缩减处理的是可达�
 7. 优化后运行低版本、语言、密度、夜间模式、平板、动态资源和离线测试；
 8. 保存 APK Set、映射表、报告与视觉基准。
 
-大图来自明确的产品功能时，可以接受有证据的增长，再从重复素材、未使用翻译或过宽的保留规则中削减。直接修改 `resources.arsc` 二进制字节，不该成为常规补救措施。
+大图来自明确的产品功能时，可以接受有证据的增长，再从重复素材、未使用翻译或过宽的保留规则中削减。直接修改 `resources.arsc` 二进制字节，我们不把它当作常规补救措施。
 
-### Android 17 源码边界
+### 资源相关的平台源码
 
-Android 17 的 [`ResourceTypes.h`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/androidfw/include/androidfw/ResourceTypes.h) 定义二进制 XML、字符串池与资源表数据块（resource table chunk）。[`AssetManager2.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/androidfw/AssetManager2.cpp) 组合 APK 资产、加载资源表，并按设备配置查找资源值。
+[`ResourceTypes.h`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/androidfw/include/androidfw/ResourceTypes.h) 定义二进制 XML、字符串池与资源表数据块（resource table chunk）。[`AssetManager2.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/androidfw/AssetManager2.cpp) 组合 APK 资产、加载资源表，并按设备配置查找资源值。
 
-AAPT2 的 [`ResourceTable.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/tools/aapt2/ResourceTable.cpp) 管理资源包、类型、资源项和按配置区分的值。它属于构建期工具源码；设备上的 `AssetManager2` 读取编译结果。AAPT2 的增量编译优化不等同于 Android 17 应用运行时行为变化。
+AAPT2 的 [`ResourceTable.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/tools/aapt2/ResourceTable.cpp) 管理资源包、类型、资源项和按配置区分的值。它属于构建期工具源码，设备上的 `AssetManager2` 读取编译结果；AAPT2 的增量编译优化属于构建期，和设备上的运行时行为变化是两回事。
 
 Android 17 / API 37 没有向应用提供一个“调用后自动缩小资源”的 API。体积优化发生在素材、引用图、AAPT2/AGP/R8 和分发阶段，运行时只按已安装资源表与配置选择候选。
 
@@ -1866,7 +1864,7 @@ VectorDrawable 适合路径图形。复杂路径可能扩大 XML，并增加资�
 
 #### 把 `assets/` 改名成 `res/raw/` 当作压缩
 
-目录改变寻址和编译语义，内容字节不会因此自动变小。
+目录改变的是寻址和编译语义，内容字节保持原样。
 
 #### 对签名 APK 再跑 7zip 或 AAPT2
 
@@ -1901,7 +1899,7 @@ ZIP 条目发生变化会破坏签名和对齐。所有转换必须进入受支�
 - [AOSP `AssetManager2.cpp` @ Android 17](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/androidfw/AssetManager2.cpp)：运行时资源表加载与配置选择。
 - [AOSP `ResourceTable.cpp` @ Android 17](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/tools/aapt2/ResourceTable.cpp)：AAPT2 构建期资源模型。
 
-### 资源版本与实现边界
+### 资源相关的平台与工具链版本
 
 | 版本 | 与资源体积相关的边界 |
 |---|---|
@@ -1915,9 +1913,9 @@ ZIP 条目发生变化会破坏签名和对齐。所有转换必须进入受支�
 | AGP 9.3 | 新的 `optimization` DSL 同时启用代码与资源优化 |
 | Android 17（API 37） | `android-17.0.0_r1` 延续二进制资源表和 `AssetManager2` 配置选择模型，没有应用侧自动缩减资源的 API |
 
-版本表同时包含平台和构建工具，是为了说明资源格式兼容与构建能力的不同边界。AGP 版本推导不出设备解码格式，Android 版本也推导不出项目是否打开资源缩减。
+版本表同时包含平台和构建工具，是为了说明资源格式兼容与构建能力各看各的版本。AGP 版本推导不出设备解码格式，Android 版本也推导不出项目是否打开资源缩减。
 
 ## 全文小结
 
 
-应用体积不是一个可以靠单项压缩解释的数字。DEX 要从可达性、保留规则和设备交付集合分析；Native SO 要区分 ELF 文件、符号制品、ABI 与页对齐；资源则要同时检查资源表、文件内容、限定符和拆分策略。三条链路最终都应落到同一套发布基线、代表设备 APK Set 和可追溯的差异报告上，我们再据此决定删除、压缩还是延迟交付。
+应用体积没法用一个单项压缩来解释。DEX 要从可达性、保留规则和设备交付集合分析；Native SO 要区分 ELF 文件、符号制品、ABI 与页对齐；资源则要同时检查资源表、文件内容、限定符和拆分策略。三条链路最终都应落到同一套发布基线、代表设备 APK Set 和可追溯的差异报告上，我们再据此决定删除、压缩还是延迟交付。
