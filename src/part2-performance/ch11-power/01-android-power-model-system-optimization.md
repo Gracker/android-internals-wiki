@@ -180,13 +180,13 @@ consolidated_from:
 
 # Android 功耗模型与系统级优化
 
-“某应用耗了多少电”看似只有一个数字，平台内部却要依次完成三件不同的工作：
+“某应用耗了多少电”这个问题听起来只有一个数字，平台内部却要依次做完三件不同的工作：
 
 1. 记录 CPU、屏幕、网络、传感器、WakeLock（阻止设备进入部分休眠状态的锁） 等资源的活动；
 2. 把活动时间或硬件能量读数换算成组件耗电；
 3. 把共享组件的成本分配给 UID（Linux 用户标识），再生成 Settings 和 bugreport 使用的结果。
 
-这三层的数据源、单位和误差各不相同：BatteryStats 里的活动时长、PowerStats HAL（硬件抽象层） 的能量读数、ODPM rail（设备级电源轨计量） 和设置页里的应用百分比，属于不同层面的数字，比较之前要先想清楚各自代表什么。
+这三层的数据源、单位和误差各不相同。BatteryStats 里的活动时长、PowerStats HAL（硬件抽象层） 的能量读数、ODPM rail（设备级电源轨计量） 和设置页里的应用百分比，说的是不同层面的数字；把它们放到一起比较之前，我们先要想清楚各自代表什么。
 
 
 > 源码基线：AOSP `android-17.0.0_r1`，对应 Android 17 / API 37；内核 `android17-6.18-2026-06_r6`。Fuel Gauge（电量计）、PMIC 与 rail（电源轨） 的具体名称由设备厂商实现。
@@ -208,22 +208,22 @@ consolidated_from:
 | 对外结果 | `BatteryUsageStats`、`UidBatteryConsumer` | 查询窗口内的组件与 UID 归因 | mAh、百分比 |
 | 诊断工具 | bugreport、Battery Historian、Perfetto、Power Profiler | 时间线、统计结果、rail 变化 | 取决于数据源 |
 
-先分清单位：`µWs` 表示能量，`µAh` 和 `mAh` 表示电荷量；功率还需要能量除以时间。百分比必须注明分母：`BatteryManager.BATTERY_PROPERTY_CAPACITY` 是剩余容量比例，设置页的应用占比则受归因窗口和展示口径影响。能量与电荷量互相换算还需要对应电压，不能只因两项都用百分比或 mAh 就视为同一测量。
+看这张表先看单位：`µWs` 是能量，`µAh` 和 `mAh` 是电荷量，功率还要再除以时间。百分比要连同分母一起看：`BatteryManager.BATTERY_PROPERTY_CAPACITY` 表示的是剩余容量比例；设置页的应用占比，则随归因窗口和设置页自己的展示规则变化。能量与电荷量之间隔着电压，两项即便都写成百分比或 mAh，单位相同本身也说明不了它们是同一种测量，换算时先把对应的电压带上。
 
 
-数据从硬件进入 Framework 后，每一层能走到哪一步取决于设备。缺少 energy consumer 时，组件归因可能退回 controller activity（控制器活动统计） 或 `power_profile.xml` 估算；energy meter 的原始 rail 主要用于观测，参与归因的输入由组件 collector 和 processor 组织，任意 rail 直接按 UID（Linux 用户标识，Android 用它归集应用资源） 时间分配，在归因管线里并没有这样一条现成路径。
+数据从硬件进入 Framework 之后，每一层能走多远，取决于设备提供了什么。设备缺少 energy consumer 时，组件归因可能退回到 controller activity（控制器活动统计） 或 `power_profile.xml` 估算；energy meter 读出的原始 rail 主要用于观测，参与归因的输入由各组件的 collector 和 processor 组织。至于把任意一条 rail 直接按 UID（Linux 用户标识，Android 用它归集应用资源） 时间分配，归因管线里并没有这样一条现成路径。
 
 ### 2. `power_profile.xml`：软件估算的设备参数
 
-`frameworks/base/core/res/res/xml/power_profile.xml` 的多数功耗参数是组件在特定状态下的增量电流，单位为 mA，按标称电压测量。电池侧参数与 rail 参数需按字段注释区分；例如 `memory.bandwidths` 明确使用 rail 侧 mA，`battery.capacity` 使用 mAh，controller voltage 使用 mV。对于以 mA 表示的活动电流，Framework 与活动时长相乘，得到电荷量：
+`frameworks/base/core/res/res/xml/power_profile.xml` 里的多数功耗参数，是组件在特定状态下的增量电流，单位 mA，按标称电压测量。电池侧参数和 rail 侧参数要按字段注释区分：`memory.bandwidths` 明确用的是 rail 侧 mA，`battery.capacity` 用 mAh，controller voltage 用 mV。对以 mA 表示的活动电流，Framework 拿它和活动时长相乘，得到的就是电荷量：
 
 `charge(mAh) = current(mA) × duration(ms) / 3_600_000`
 
-向 profile 填值时，我们先把字段的测量口径查清楚：PMIC（电源管理芯片）的不同 rail 处于不同电压域，相同电流对应的功率不同，要求电池侧电流的字段就只认电池侧电流，其他电压域的 rail 电流直接填进去，数值就是错的。
+所以往 profile 里填值之前，我们先弄清楚每个字段要的是哪一侧的电流：PMIC（电源管理芯片）的不同 rail 处在不同的电压域，同样的电流对应的功率并不一样。要求电池侧电流的字段，就只认电池侧的测量值；把其他电压域的 rail 电流填进去，数值就是错的。
 
 #### 2.1 AOSP 默认文件与设备参数
 
-AOSP 默认文件明确声明数值是故意设置的错误值，OEM 出货前必须用目标设备测量值覆盖。下面摘录的 `0.1` 来自 `android-17.0.0_r1`，用于展示字段形态。
+AOSP 默认文件里写明，这些数值是故意设置的错误值，OEM 出货前必须用目标设备的测量值覆盖。下面摘录的 `0.1` 来自 `android-17.0.0_r1`，只用来看字段形态。
 
 ```xml
 <device name="Android">
@@ -249,58 +249,58 @@ AOSP 默认文件明确声明数值是故意设置的错误值，OEM 出货前�
 </device>
 ```
 
-这段 XML 说明 display、Wi-Fi 和 CPU cluster 的键如何组织。性能报告若拿这些默认电流计算真实设备耗电，结果没有测量意义。
+这段 XML 展示了 display、Wi-Fi 和 CPU cluster 三类键的组织方式，读的时候只看结构就好。拿这些默认电流去算真实设备的耗电，算出来的数字没有测量意义。
 
 
 #### 2.2 CPU 参数按 scaling policy（策略） 与频点组织
 
-异构 CPU 要写清 cluster（核簇）的核数、频点和对应活动电流。`CpuPowerStatsProcessor` 从 `CpuScalingPolicies` 取得 scaling policy（共享调频策略的一组 CPU）与频点，再从 `PowerProfile` 读取三类参数：
+异构 CPU 的参数要按 cluster（核簇）写清核数、频点和对应的活动电流。到了归因这一侧，`CpuPowerStatsProcessor` 先从 `CpuScalingPolicies` 拿到 scaling policy（共享调频策略的一组 CPU）和频点，再从 `PowerProfile` 读三类参数：
 
 - CPU 整体 active 的基础电流；
 - scaling policy 活跃的附加电流；
 - scaling step，也就是某个具体频点的附加电流。
 
-常规 time-in-state（各频点驻留时间）路径没有 CPU energy consumer 时，处理器具备按 uptime（不含深度休眠的运行时间）、policy 运行时间与频点时间计算的 profile 项。⚠ 采集实现边界：固定 r1 的 `CpuTimeInStateCollector.collectStats()` 清零数组后填入频点时间、uptime 差值和能量等字段，尚未填入 time-in-cluster，源码留有相应 TODO；不能因模型有 policy 项就认定当前采集路径已提供该项时长（见 [固定 collector](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/CpuTimeInStateCollector.java)）。有 hardware energy（硬件能量读数）时，常规处理器仍利用 profile 的 power bracket（相近功耗档位分组）与 UID 时间分配总量。支持 x86 cycle/RAPL 的设备还可能采用下文 §3.1 的另一条路径。
+常规 time-in-state（各频点驻留时间）路径在没有 CPU energy consumer 时靠 profile 项计算，模型里备有按 uptime（不含深度休眠的运行时间）、policy 运行时间与频点时间计算的项目。⚠ 采集实现上有一点要留意：固定 r1 的 `CpuTimeInStateCollector.collectStats()` 先清零数组，再填入频点时间、uptime 差值和能量等字段，time-in-cluster 还没填，源码里留着相应的 TODO。模型里有 policy 项是一回事，当前采集路径读到的结果里还没有这项时长（见 [固定 collector](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/CpuTimeInStateCollector.java)）。有 hardware energy（硬件能量读数）时，常规处理器仍会利用 profile 的 power bracket（相近功耗档位分组）和 UID 时间来分配总量。支持 x86 cycle/RAPL 的设备，还可能走下文 §3.1 的另一条路径。
 
-因此，相同 CPU time 不保证相同耗电。任务运行在哪个 policy、哪些频点，以及设备是否提供 measured energy，都会改变结果。
+所以同样的 CPU time，耗电未必相同：任务跑在哪个 policy、哪些频点上，以及设备是否提供 measured energy，都会改变结果。
 
 
 #### 2.3 modem、Wi-Fi 与 Bluetooth 的 controller 数据
 
-现代 profile 同时保留 legacy（兼容旧实现） 项和 controller 项。Wi-Fi 可提供 idle（空闲）、rx、不同 tx level（发射功率档位）及工作电压；modem 配置可区分 RAT（无线接入技术）、NR（5G New Radio） 频段和发射等级；Bluetooth controller 也可提供 idle、rx、tx 统计。
+现在的 profile 同时保留两组参数：legacy（兼容旧实现） 项和 controller 项。Wi-Fi 可提供 idle（空闲）、rx、不同 tx level（发射功率档位）及工作电压；modem 配置可区分 RAT（无线接入技术）、NR（5G New Radio） 频段和发射等级；Bluetooth controller 也可提供 idle、rx、tx 统计。
 
-具体用哪组数据，取决于芯片、HAL 和 Framework collector（统计采集器） 的能力。同一网络制式的发射功率、驻留状态和 tail（传输结束后保持高功耗状态的一段时间） 行为也由基带、运营商与设备策略决定，把所有设备简化成“开启时间 × 一个固定 mA”，估算就会失真。
+具体用哪组数据，看芯片、HAL 和 Framework collector（统计采集器） 的能力。就算是同一网络制式，发射功率、驻留状态和 tail（传输结束后保持高功耗状态的一段时间） 行为也由基带、运营商与设备策略决定；把所有设备简化成“开启时间 × 一个固定 mA”，估算就会失真。
 
 ### 3. 组件功耗如何进入归因
 
 #### 3.1 CPU
 
-Android 17 不再使用顶层 `CpuPowerCalculator`。入口变为：
+Android 17 已经不再使用顶层 `CpuPowerCalculator`，CPU 归因的入口变成：
 
 `BatteryUsageStatsProvider → PowerAttributor → MultiStatePowerAttributor → CpuPowerStatsProcessor`
 
-`CpuPowerStatsProcessor` 会按设备状态、屏幕状态和 UID 进程状态聚合 CPU 统计。在常规 time-in-state 路径中，缺少 measured energy（实测能量）时使用 profile；存在 CPU cluster energy consumer 时，以硬件能量校正各 power bracket，再按 UID 在 bracket 中的活动比例分配。若已提供 WakeLock 聚合统计，这条常规路径还会从设备与 UID 的 CPU 估算中扣除对应 WakeLock 估算，并以 0 为下限，避免重复计入（见 [固定 r1 CPU 处理器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java)）。
+`CpuPowerStatsProcessor` 先按设备状态、屏幕状态和 UID 进程状态把 CPU 统计聚合起来，再分情况取数：常规 time-in-state 路径缺少 measured energy（实测能量）时用 profile；有 CPU cluster energy consumer 时，用硬件能量校正各 power bracket，再按 UID 在 bracket 中的活动比例分配。如果已经提供了 WakeLock 聚合统计，这条常规路径还会从设备与 UID 的 CPU 估算中扣除对应的 WakeLock 估算，并以 0 为下限，这样同一份耗电就不会被记两次（见 [固定 r1 CPU 处理器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java)）。
 
 
-平台还提供 x86 CPU cycle/RAPL 路径。`BatteryStatsImpl` 在 `x86CpuEnergyAttribution` 开关启用且不支持 time-in-state 时选择 `CpuCyclePerUidCollector`；collector 需要底层支持，会把 RAPL 的 CPU package 能量按 UID CPU cycle 占比归因，再结合电压换成 µC。处理器的 `computePowerFromEnergyConsumers()` 直接将设备和 UID 的 µC 转为 mAh，不再经过 profile/bracket 分配。
+x86 设备还有一条 CPU cycle/RAPL 路径。`BatteryStatsImpl` 在 `x86CpuEnergyAttribution` 开关启用、且设备不支持 time-in-state 时，会选择 `CpuCyclePerUidCollector`；这个 collector 需要底层支持，它把 RAPL 的 CPU package 能量按 UID 的 CPU cycle 占比归因，再结合电压换成 µC。到了处理器这一步，`computePowerFromEnergyConsumers()` 直接把设备和 UID 的 µC 转成 mAh，跳过了 profile/bracket 分配。
 
 <!-- gracker-diagram: ed11-01-cpu-attribution-paths -->
 ![常规 bracket 分配与 x86 采集侧 cycle 分配在不同位置发生](../../assets/diagrams/ch11/ed11-01-cpu-attribution-paths.png)
 
-图：固定r1两路径：常规profile具有整体active、policy及频点成本，但CpuTimeInStateCollector尚未填time-in-cluster；无CPUconsumer用profile，有硬件能量则校正bracket，随后processor按UIDbracket活动分配。提供WakeLock聚合时，常规设备/UIDCPU估算扣对应项并以0为下限。x86开关启用且无time-in-state时选择需底层支持的cyclecollector，先把RAPLpackage能量按UIDcycles分摊并以有效电压转µC，processor只转mAh，不再profile/bracket分配。两者都不是逐App独立硬件测量。
+图：固定 r1 上的两条路径。常规路径的 profile 带有整体 active、policy 和频点三类成本，但 CpuTimeInStateCollector 尚未填入 time-in-cluster；没有 CPU consumer 时用 profile，有硬件能量则先校正 bracket，再由 processor 按 UID 在 bracket 中的活动分配。提供 WakeLock 聚合时，常规路径从设备和 UID 的 CPU 估算中扣除对应项，并以 0 为下限。x86 路径在开关启用且没有 time-in-state 时，选择需要底层支持的 cycle collector，先把 RAPL package 能量按 UID cycle 分摊，并以有效电压转成 µC，processor 只负责转成 mAh，跳过 profile/bracket 分配。两条路径给出的 UID 数值都来自按活动比例分摊，没有哪一条是逐 App 的独立硬件测量。
 
-两条路径都要靠活动记录来归属共享的 CPU 能量：前者在 processor 中按 bracket 时间分配，后者在采集侧按 cycle 分配。所以我们把后者的 UID 数值读作按活动比例分摊的结果就好，逐 App 各自的独立硬件测量，它提供不了。
+两条路径都要靠活动记录来分摊共享的 CPU 能量：前者在 processor 里按 bracket 时间分配，后者在采集侧按 cycle 分配。所以我们读后者的 UID 数值时，把它当作按活动比例分摊的结果就好；逐 App 各自的独立硬件测量，这条路径提供不了。
 
 #### 3.2 Display
 
-`ScreenPowerStatsProcessor` 先计算设备级屏幕耗电：
+`ScreenPowerStatsProcessor` 分两步走，先算设备级的屏幕耗电：
 
 - 有 screen energy consumer 时，使用累计能量；
 - 没有时，使用 screen-on、doze（低功耗显示状态）、亮度档位时长与 profile。
 
-UID 分配阶段按 top（最前台） activity duration（最前台 Activity 时长）占比分配亮屏耗电。总 top activity duration（应用处于最前台的 Activity 时长） 为 0 时，处理器跳过 UID 分配；Android 16 `ScreenPowerCalculator` 里 10 分钟的 smear（按时长摊分）门槛已经移除。
+第二步是 UID 分配：按 top（最前台） activity duration（最前台 Activity 时长）的占比，把亮屏耗电分给各个 UID。总 top activity duration（应用处于最前台的 Activity 时长） 为 0 时，处理器就跳过 UID 分配。Android 16 `ScreenPowerCalculator` 里那道 10 分钟的 smear（按时长摊分） 门槛，到了 Android 17 已经移除。
 
-硬件 screen energy consumer 仍然是设备级输入：它提高屏幕总量的测量质量，每个应用的屏幕电量依旧来自前台活动时长比例。
+硬件 screen energy consumer 仍是设备级输入，作用在第一步：它让屏幕总量的测量更准。到了第二步，每个应用分到的屏幕电量，仍然按前台活动时长的比例来。
 
 <!-- gracker-diagram: ch11-01-07-screen-attribution -->
 ![屏幕总量与 UID 分配分两步完成](../../assets/diagrams/ch11/ch11-01-07-screen-attribution.png)
@@ -309,31 +309,31 @@ UID 分配阶段按 top（最前台） activity duration（最前台 Activity �
 
 #### 3.3 GPU
 
-标准的 `BatteryConsumer.POWER_COMPONENT_*` 集合没有 GPU，`EnergyConsumerType.aidl` 也没有 GPU 专用枚举。GPU rail 可通过下列入口观察：
+GPU 在标准归因里没有自己的位置：`BatteryConsumer.POWER_COMPONENT_*` 集合里没有 GPU，`EnergyConsumerType.aidl` 也没有 GPU 专用枚举。想看 GPU 的耗电，我们要换几个入口去观察：
 
 - Pixel 6 及后续 Pixel 的 ODPM / Power Profiler；
 - 厂商 PowerMonitor measurement 或 consumer；
 - Perfetto 中设备提供的 GPU rail；
-- GPU frequency、busy 和调度 trace，用作负载代理指标；它们描述活跃程度，不直接等于能量。
+- GPU frequency、busy 和调度 trace，用作负载代理指标；它们描述的是活跃程度，和能量是两回事。
 
-`PowerMonitor` consumer 名称可以出现 GPU，但名称和组合方式允许 OEM 自定义。这与 `BatteryConsumer` 是否有标准 GPU 组件是两个不同的 API 层面。
+`PowerMonitor` 的 consumer 名称里可以出现 GPU，不过名称和组合方式都允许 OEM 自定义。所以 `PowerMonitor` 里有 GPU，和 `BatteryConsumer` 有标准 GPU 组件，是两个不同 API 层面的事。
 
 
 #### 3.4 Cellular、Wi-Fi 与 Bluetooth
 
-通信组件可能组合使用：
+通信组件的归因可能混合下面几类输入：
 
 - controller activity：idle、rx、tx 及发射等级时长；
 - network bytes、packets、scan 和连接状态；
 - PowerStats energy consumer；
 - `power_profile.xml` 回退参数。
 
-共享 controller 或共享 rail 需要二次分配。网络字节多，未必代表 radio（无线通信模块）耗电高——短而分散的传输还可能增加唤醒和高功耗状态驻留时间。诊断时我们要同时观察传输窗口、网络状态、controller activity 与 rail。
+共享 controller 或共享 rail 的耗电，还要再做一次二次分配。这里容易看错的一点是：网络字节多，radio（无线通信模块）耗电未必高——短而分散的传输还可能增加唤醒和高功耗状态的驻留时间。所以诊断时，我们把传输窗口、网络状态、controller activity 与 rail 放在一起看。
 
 <!-- gracker-diagram: ch11-01-09-radio-residency -->
 ![传输间隔会影响高功率状态驻留](../../assets/diagrams/ch11/ch11-01-09-radio-residency.png)
 
-图：示意分散传输可能反复触发唤醒与 tail，批处理可能减少切换。条宽不按比例，不能由此预测固定节电百分比；实际还取决于网络、芯片、信号和业务延迟约束。
+图：示意分散传输可能反复触发唤醒与 tail，批处理可能减少切换。条宽不按比例，实际能省多少电取决于网络、芯片、信号和业务延迟约束，图上读不出固定的节电百分比。
 
 #### 3.5 GNSS、Camera、Audio、Video 与 Sensor
 
@@ -347,15 +347,15 @@ UID 分配阶段按 top（最前台） activity duration（最前台 Activity �
 | Bluetooth | scan、controller rx/tx/idle | controller activity、energy consumer、profile | BLE、经典连接和音频链路不能混为一类 |
 | Sensor | 注册 UID 与活跃时间 | sensor power 参数或 vendor 数据 | batching（批量上报）会改变唤醒成本 |
 
-profile 数字反映特定设备测量条件。Camera、GPS 或 Bluetooth 没有跨设备通用电流值。
+profile 里的数字反映的是特定设备、特定条件下的测量结果，Camera、GPS 或 Bluetooth 都没有跨设备通用的电流值。
 
 ### 4. BatteryStats：活动记账层
 
-`BatteryStatsService` 运行在 `system_server`，主要状态由 `BatteryStatsImpl` 维护。它负责记录活动与归属线索，并不会持续读取整机电流。
+归因要用的活动记录，都记在 BatteryStats 这一层。`BatteryStatsService` 运行在 `system_server` 里，主要状态由 `BatteryStatsImpl` 维护；它负责记录活动与归属线索，整机电流并不在它的持续读取范围内。
 
 #### 4.1 Push 与 Pull
 
-控制组件状态的系统服务会在状态变化时推送事件，例如屏幕、Wi-Fi、定位和 WakeLock（防止设备休眠的锁）；CPU 等累计统计则在状态切换或采样点拉取快照。Android 官方将两者称为 push（推送） 和 pull（拉取）。
+控制组件状态的系统服务会在状态变化时推送事件，屏幕、Wi-Fi、定位和 WakeLock（防止设备休眠的锁）都是这样；CPU 这类累计统计，则在状态切换或采样点拉取快照。Android 官方把前一种叫 push（推送），后一种叫 pull（拉取）。
 
 一次 UID 归因可能依赖多种线索：
 
@@ -366,16 +366,16 @@ profile 数字反映特定设备测量条件。Camera、GPS 或 Bluetooth 没有
 - EnergyConsumer 累计值；
 - BatteryStats history 中的状态变化。
 
-`BatteryStatsImpl` 记录的是 UID 级统计，而一个 UID 未必对应单个进程。共享 UID、多进程应用、系统 UID 和 SDK sandbox（SDK 沙箱进程） 等场景，都要先弄清楚这次统计的 UID 里包含哪些进程。
+`BatteryStatsImpl` 记的是 UID 级统计，而一个 UID 未必只对应一个进程。共享 UID、多进程应用、系统 UID 和 SDK sandbox（SDK 沙箱进程） 这些场景下，我们先把这次统计的 UID 里到底装了哪些进程弄清楚，再去读数字。
 
 
 #### 4.2 时间窗口与持久化
 
-BatteryStats 会持久化统计，跨重启保留需要的历史信息。`/data/system/batterystats.bin` 是当前实现中的存储文件，不属于应用可依赖的公开接口。
+BatteryStats 会把统计持久化，跨重启保留需要的历史信息。`/data/system/batterystats.bin` 是当前实现里的存储文件，属于内部实现，应用可以依赖的公开接口里没有它。
 
-拔掉充电器并不会无条件重置所有统计。`shouldResetOnUnplugLocked()` 在允许自动重置、系统就绪且 history 允许重置的前提下，根据满电、高电量、一次明显充电和累计放电量等条件决定是否 reset；它不按 session（统计会话）时长判断。高电量阈值由 `BatteryStatsConfig.getHighBatteryLevelAfterCharge()` 提供，默认值为 90，OEM 可以配置。
+拔掉充电器时，统计并不是无条件全部重置。`shouldResetOnUnplugLocked()` 先看三个前提：允许自动重置、系统就绪、history 允许重置；满足之后再根据满电、高电量、一次明显充电和累计放电量这些条件决定要不要 reset，session（统计会话）时长不在判断依据里。高电量阈值由 `BatteryStatsConfig.getHighBatteryLevelAfterCharge()` 提供，默认值为 90，OEM 可以配置。
 
-实验前执行 `dumpsys batterystats --reset`，是人为建立一个采集窗口，和系统自动 reset 的策略不同。重置会影响整机统计，不要在用户设备或多人共享测试环境随意执行。
+我们做实验前手动执行 `dumpsys batterystats --reset`，是人为划出一个采集窗口，和系统自动 reset 的策略是两回事。重置影响的是整机统计，所以在用户设备或多人共享的测试环境里，这条命令要慎用。
 
 <!-- gracker-diagram: ch11-01-11-reset-window -->
 ![自动 reset 与实验窗口是不同操作](../../assets/diagrams/ch11/ch11-01-11-reset-window.png)
@@ -394,27 +394,27 @@ adb shell dumpsys batterystats > batterystats.txt
 adb bugreport bugreport.zip
 ```
 
-`dumpsys` 适合核对 UID 活动、WakeLock、网络、Job 和组件统计；bugreport 可交给 Battery Historian（将 BatteryStats 历史数据可视化的工具），把 BatteryStats 历史数据可视化。官方文档已警告 Battery Historian 不再积极维护；新建诊断流程可优先评估系统跟踪、Macrobenchmark 功耗指标或 Power Profiler，已有 Historian 流程需先验证目标版本的解析兼容性。命令结果属于统计与归因，外接功耗仪给出的是瞬时电流曲线，两类数据回答的问题不同。
+`dumpsys` 的输出适合核对 UID 活动、WakeLock、网络、Job 和组件统计；bugreport 则可以交给 Battery Historian（将 BatteryStats 历史数据可视化的工具），把 BatteryStats 历史数据可视化。不过官方文档已经说明 Battery Historian 不再积极维护，新建诊断流程时，可以优先评估系统跟踪、Macrobenchmark 功耗指标或 Power Profiler；手头已有的 Historian 流程，要先验证它对目标版本的解析兼容性。还要记住，这几条命令给出的是统计与归因结果，外接功耗仪给出的是瞬时电流曲线，两类数据回答的是不同的问题。
 
 ### 5. Coulomb Counter、Fuel Gauge 与 Framework 归因
 
 #### 5.1 Coulomb Counter
 
-Coulomb Counter 对电池充放电电流做时间积分，得到 charge（电荷量）变化。Android 设备常通过 Fuel Gauge 和 Health HAL 暴露剩余 charge、current、capacity 等属性。`BatteryManager` 中常见单位包括：
+Coulomb Counter 对电池的充放电电流做时间积分，得到 charge（电荷量）的变化。Android 设备通常通过 Fuel Gauge 和 Health HAL 暴露剩余 charge、current、capacity 等属性，`BatteryManager` 里常见的单位有：
 
 - `BATTERY_PROPERTY_CHARGE_COUNTER`：µAh；
 - `BATTERY_PROPERTY_CURRENT_NOW`：µA；
 - `BATTERY_PROPERTY_CAPACITY`：百分比；
 - `BATTERY_PROPERTY_ENERGY_COUNTER`：nWh，设备支持情况不同。
 
-`BATTERY_PROPERTY_CURRENT_NOW` 与 `BATTERY_PROPERTY_CURRENT_AVERAGE` 的公开契约都规定：正值表示净电流流入电池，负值表示净放电。设备实现决定属性是否可用、采样更新节奏与平均电流的计算窗口；我们遇到符号与契约不符的读数时，按设备实现的问题去核对；把它解释成另一种合法约定，是没有依据的。
+`BATTERY_PROPERTY_CURRENT_NOW` 与 `BATTERY_PROPERTY_CURRENT_AVERAGE` 的公开契约一致：正值表示净电流流入电池，负值表示净放电。属性是否可用、采样更新节奏、平均电流的计算窗口，则由设备实现决定。所以我们遇到符号和契约对不上的读数时，按设备实现的问题去核对；把它解释成另一种合法约定，是没有依据的。
 
-读取前还要处理不支持属性的返回值：`getLongProperty()` 返回 `Long.MIN_VALUE`；`getIntProperty()` 对 targetSdk 28 及以上应用返回 `Integer.MIN_VALUE`，对更低 targetSdk 返回 `0`，这时“不支持”和有效零值看上去没有区别。精度结论要以目标 Fuel Gauge 的数据手册和整机验证为准，Coulomb Counter 没有跨设备通用的误差范围。
+读之前还要先处理不支持属性的返回值：`getLongProperty()` 返回 `Long.MIN_VALUE`；`getIntProperty()` 对 targetSdk 28 及以上应用返回 `Integer.MIN_VALUE`，对更低 targetSdk 返回 `0`，这时“不支持”和有效的零值看上去没有区别。精度结论以目标 Fuel Gauge 的数据手册和整机验证为准，Coulomb Counter 没有跨设备通用的误差范围。
 
 
 #### 5.2 Fuel Gauge
 
-Fuel Gauge 通常结合 Coulomb counting（库仑计量）、电压、温度、电池模型和校准状态估计 State of Charge（SOC，剩余电量比例），部分实现还提供 State of Health（SOH，电池健康状态）。它面对的是整块电池，某次电流由哪个 UID 引起，它分辨不出来。
+Fuel Gauge 通常结合 Coulomb counting（库仑计量）、电压、温度、电池模型和校准状态来估计 State of Charge（SOC，剩余电量比例），部分实现还提供 State of Health（SOH，电池健康状态）。它面对的是整块电池：某次电流由哪个 UID 引起，它分辨不出来。
 
 `android17-6.18-2026-06_r6` 中，`include/linux/power_supply.h` 和 `drivers/power/supply/power_supply_core.c` 定义了通用 power_supply 框架。具体 Gauge 驱动、属性集合和校准算法位于厂商实现，Android common kernel 在这里只提供接口。
 
@@ -428,12 +428,12 @@ Fuel Gauge 通常结合 Coulomb counting（库仑计量）、电压、温度、�
 | 哪个 UID 被归因了多少 mAh | BatteryUsageStats / UidBatteryConsumer |
 | 某代码改动是否降低整机平均功率 | 外接仪表或稳定 rail delta，加受控 A/B |
 
-Framework 不会简单地把 Coulomb Counter 总差值按应用比例切分。BatteryUsageStats 的组件算法可能使用 measured energy、controller 数据或 profile，再依据 UID 活动分配；电池总差值还包含系统、屏幕、基带、供电转换损耗和未归因部分。所以我们核对总趋势时可以把两类结果放在一起看，要拆到每个应用，还得回到归因结果。
+Framework 不会把 Coulomb Counter 的总差值直接按应用比例切分。BatteryUsageStats 的组件算法可能用 measured energy、controller 数据或 profile，再依据 UID 活动分配；而电池总差值里还混着系统、屏幕、基带、供电转换损耗和未归因的部分。所以我们核对总趋势时，可以把两类结果放在一起看；要拆到每个应用，还得回到归因结果。
 
 <!-- gracker-diagram: ch11-01-13-battery-vs-uid -->
 ![电池总变化与 Framework 归因分别取证](../../assets/diagrams/ch11/ch11-01-13-battery-vs-uid.png)
 
-图：Coulomb Counter 与 Fuel Gauge 面向整块电池，不能直接识别 UID。整机趋势可交叉检查，不能把总差值按一个统一比例切成各 App。
+图：Coulomb Counter 与 Fuel Gauge 面向整块电池，识别不到 UID。两类结果可以交叉检查整机趋势；把总差值按一个统一比例切成各 App，超出了这些数据能支撑的范围。
 
 ### 6. 归因管线
 
@@ -449,27 +449,27 @@ Framework 不会简单地把 Coulomb Counter 总差值按应用比例切分。Ba
 | 计算 | `processor/*PowerStatsProcessor` | 计算设备组件和 UID 的 mAh |
 | 输出 | `BatteryUsageStats.Builder` | 生成设备与 UID consumer |
 
-`PowerAttributor` 是接口，默认实现使用 `MultiStatePowerAttributor`。不同 processor 的算法各自决定 measured energy、profile 和活动时长的组合方式，因此写不出一条覆盖所有组件的统一分摊公式。
+`PowerAttributor` 是接口，默认实现是 `MultiStatePowerAttributor`。每个 processor 的算法各自决定 measured energy、profile 和活动时长怎么组合，所以写不出一条覆盖所有组件的统一分摊公式，要理解某个组件的数字，得进它自己的 processor。
 
 <!-- gracker-diagram: ed11-01-activity-to-uid-pipeline -->
 ![状态推送与累计快照怎样进入组件和 UID 归因](../../assets/diagrams/ch11/ed11-01-activity-to-uid-pipeline.png)
 
-图：职责与数据流合图：Push状态和Pull累计快照进入BatteryStatsImpl/history，AggregatedPowerStatsConfig独立定义聚合维度，默认PowerAttributor实现组织窗口/状态，再由各组件processor和exporter等职责生成设备/UID consumer。图不表示逐行同步调用；BatteryStats不持续测整机瞬时电流，一个UID可含多进程。输入按collector/设备能力组织，不存在任意rail按UID时间统一分配的公式；设置页百分比还需窗口、分母与展示规则。
+图：职责与数据流画在一起。Push 状态和 Pull 累计快照进入 BatteryStatsImpl/history，AggregatedPowerStatsConfig 单独定义聚合维度，默认的 PowerAttributor 实现负责组织窗口和状态，最后由各组件 processor、exporter 等生成设备和 UID consumer。图不表示逐行同步调用；BatteryStats 不持续测整机瞬时电流，一个 UID 可含多进程。输入按 collector 和设备能力组织，任意 rail 按 UID 时间统一分配的公式并不存在；设置页百分比还要另看窗口、分母与展示规则。
 
 #### 6.2 Android 16 到 17 的变化
 
-Android 16 是迁移阶段：`BatteryUsageStatsProvider` 对已支持的组件调用 `PowerAttributor`，其余组件保留 `*PowerCalculator`。在 `android-17.0.0_r1` 中，`BatteryUsageStatsProvider` 已移除这组顶层 calculator 回退，委托 `PowerAttributor` 生成组件结果。
+Android 16 是迁移阶段：`BatteryUsageStatsProvider` 对已支持的组件调用 `PowerAttributor`，其余组件仍保留 `*PowerCalculator`。到了 `android-17.0.0_r1`，`BatteryUsageStatsProvider` 已经移除这组顶层 calculator 回退，组件结果委托 `PowerAttributor` 生成。
 
-阅读 Android 17 源码时，应从 `PowerAttributor`、`MultiStatePowerAttributor` 和 `processor/` 目录进入；使用 Android 16 或更早 tag 讨论历史行为时，仍需查看 `CpuPowerCalculator`、`ScreenPowerCalculator` 等旧实现。
+所以我们读 Android 17 源码时，从 `PowerAttributor`、`MultiStatePowerAttributor` 和 `processor/` 目录进入；用 Android 16 或更早的 tag 讨论历史行为时，才去看 `CpuPowerCalculator`、`ScreenPowerCalculator` 这些旧实现。
 
 <!-- gracker-diagram: ch11-01-15-provider-migration -->
 ![Android 16 与 17 的 provider 分工不同](../../assets/diagrams/ch11/ch11-01-15-provider-migration.png)
 
-图：图只对比 provider 的顶层 calculator 回退。使用历史 tag 时保留原实现语义，不能把旧 CpuPowerCalculator 或 ScreenPowerCalculator 的细节套到 r1。
+图：只对比 provider 的顶层 calculator 回退。使用历史 tag 时按当时的实现语义理解；旧 CpuPowerCalculator 或 ScreenPowerCalculator 的细节，对应的是那些旧 tag 上的行为。
 
 #### 6.3 设置页百分比
 
-Settings 展示的是 Framework 归因结果，和 HAL 原始 rail 表是两条线。应用百分比受以下因素影响：
+Settings 里展示的百分比，是 Framework 归因的结果，和 HAL 的原始 rail 表是两条线。它受下面这些因素影响：
 
 - 查询窗口与 BatteryStats reset 时点；
 - measured energy 是否可用；
@@ -479,7 +479,7 @@ Settings 展示的是 Framework 归因结果，和 HAL 原始 rail 表是两条�
 - 系统组件、未归因量和 reattribution（重新归因）；
 - Settings 自身的分组和展示策略。
 
-这个百分比适合排序和寻找异常组件。它达不到实验室仪表的绝对精度，所有 UID 百分比相加也未必覆盖电池端观测到的全部消耗。
+所以我们拿这个百分比来排序、找异常组件是合适的；要实验室仪表那样的绝对精度，它达不到，所有 UID 百分比相加也未必覆盖电池端观测到的全部消耗。
 
 
 ### 7. PowerStats HAL、ODPM 与 PowerMonitor
@@ -498,7 +498,7 @@ Android 12 起的 AIDL `android.hardware.power.stats.IPowerStats` 包含三组�
 - `getEnergyConsumerInfo()` / `getEnergyConsumed()` 返回逻辑 consumer 与 `EnergyConsumerResult.energyUWs`；
 - `getEnergyMeterInfo()` / `readEnergyMeter()` 返回 Channel 与 `EnergyMeasurement.energyUWs`。
 
-这三组累计数据都从开机开始记录。接口契约允许某次查询缺少部分对象的结果，调用方需要按返回 ID 匹配并处理缺失。AIDL consumer 可以附带 UID attribution（UID 归因），但供应商是否提供、如何划分均由硬件与 HAL 决定。Channel 更接近物理或逻辑 meter（计量通道），名称不具备跨设备稳定性。
+这三组累计数据都从开机开始记。接口契约允许某次查询缺少部分对象的结果，所以调用方要按返回的 ID 去匹配，并处理缺失项。AIDL consumer 可以附带 UID attribution（UID 归因），但供应商是否提供、怎么划分，由硬件与 HAL 决定。Channel 更接近物理或逻辑 meter（计量通道），名称不具备跨设备稳定性。
 
 
 #### 7.2 ODPM 与 Pixel
@@ -507,7 +507,7 @@ Android Studio 官方 Power Profiler 文档说明，ODPM（On-Device Power Monit
 
 ODPM 测的是设备级 rail。测试期间其他应用、系统服务、亮度和网络活动都会进入读数；rail 的名称、划分与采样行为也由设备实现决定，所以我们做对比测试时，报告要同时记录机型、构建号和 rail 名。
 
-不支持 ODPM 的设备仍可提供 battery gauge、Coulomb counter、BatteryStats 和其他代理指标；看不到 rail 只是少了这条观测路径，并不能据此认为该模块不耗电。
+不支持 ODPM 的设备仍可提供 battery gauge、Coulomb counter、BatteryStats 和其他代理指标；看不到 rail 只是少了这一条观测路径，该模块耗不耗电，还要靠这些代理指标去判断。
 
 #### 7.3 API 35 `PowerMonitor`
 
@@ -517,7 +517,7 @@ Android 15 / API 35 增加 `PowerMonitor`、`PowerMonitorReadings` 和 `SystemHe
 - `POWER_MONITOR_TYPE_CONSUMER`：子系统 consumer，可能直接对应 rail，也可能经过模型计算或组合。
 
 
-下面的读取函数保留 monitor 名称、类型、累计能量和各自时间戳，并处理设备不支持与能量不可用。
+下面这个读取函数会保留 monitor 名称、类型、累计能量和各自的时间戳，同时处理设备不支持与能量不可用两种情况。
 
 
 ```kotlin
@@ -576,14 +576,14 @@ fun readSupportedPowerMonitors(
 }
 ```
 
-`getConsumedEnergy()` 的公开契约是自开机以来的累计 µWs，包含插电期间的能量，重启后不保留；`getTimestampMillis()` 使用 elapsed realtime（含休眠的开机时间）基准。比较场景要用同一次开机中同一 monitor 的有效前后读数：`ΔE = E₂ − E₁`；只有 `Δt = t₂ − t₁ > 0` 且累计值未重置时才计算区间平均功率，`P(mW) = ΔE(µWs) / Δt(ms)`。同时间戳不能被解释为已测得 0 功率；跨重启、负差值或缺项应重新建立基线。设备不支持 ODPM 时，supported monitor 列表可能为空。
+`getConsumedEnergy()` 的公开契约是自开机以来的累计 µWs，包含插电期间的能量，重启后不保留；`getTimestampMillis()` 用 elapsed realtime（含休眠的开机时间）做基准。所以做比较时，我们取同一次开机中同一 monitor 的有效前后读数：`ΔE = E₂ − E₁`；只有 `Δt = t₂ − t₁ > 0` 且累计值未重置时，才计算区间平均功率，`P(mW) = ΔE(µWs) / Δt(ms)`。两次时间戳相同时没有可用的区间，平均功率无从算起，和“测得 0 功率”是两回事；跨重启、负差值或缺项，则应重新建立基线。设备不支持 ODPM 时，supported monitor 列表可能为空。
 
-⚠ 实现边界补充：固定 r1 的 `com/android/server/powerstats/PowerStatsService.java` 根据 `ACCESS_FINE_POWER_MONITORS` 权限选择两组缓存，最大缓存年龄候选分别为 20 秒和 250 毫秒；这不是硬件采样频率承诺。有前后有效值时，服务还会按调用 UID 对返回能量加入区间随机扰动，时间戳仍取底层读数。更频繁调用或获得 fine 粒度，都不能直接推出无缓存、无扰动的 HAL 原始值。短窗口回归应先核对时间戳是否推进、实际粒度与噪声，再结合长窗口及独立参考测量（见 [固定 r1 服务实现](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java)）。
+⚠ 实现细节补充：固定 r1 的 `com/android/server/powerstats/PowerStatsService.java` 根据 `ACCESS_FINE_POWER_MONITORS` 权限选择两组缓存，最大缓存年龄候选分别为 20 秒和 250 毫秒；这组数字描述的是服务侧的缓存策略，和硬件采样频率是两回事。有前后有效值时，服务还会按调用 UID 对返回能量加入区间随机扰动，时间戳仍取底层读数。所以调用更频繁、或者拿到 fine 粒度，要确认返回值是不是无缓存、无扰动的 HAL 原始值，还得另行核实。做短窗口回归时，先核对时间戳是否推进、实际粒度与噪声，再结合长窗口及独立参考测量（见 [固定 r1 服务实现](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java)）。
 
 <!-- gracker-diagram: ch11-01-20-monitor-cache-delta -->
 ![缓存、扰动与累计差值需共同核对](../../assets/diagrams/ch11/ch11-01-20-monitor-cache-delta.png)
 
-图：固定 r1 按权限选择缓存年龄候选，并可能对返回能量加入 UID 相关扰动；两种粒度都不能推出无扰动原始值。只有同次开机、同一 monitor、有效且推进的时间戳才支持区间平均功率。
+图：固定 r1 按权限选择缓存年龄候选，并可能对返回能量加入 UID 相关扰动；两种粒度下，返回值是否无缓存、无扰动都要另行核实。只有同次开机、同一 monitor、有效且推进的时间戳才支持区间平均功率。
 
 ### 8. Perfetto、Power Profiler 与 Battery Historian
 
@@ -612,7 +612,7 @@ data_sources {
 duration_ms: 60000
 ```
 
-`collect_power_rails` 只会输出设备提供的 rail。`battery_poll_ms` 是 trace 采样配置，Fuel Gauge 硬件更新频率是另一回事。长窗口需要我们评估 trace buffer（轨迹缓冲区） 占用、文件大小与设备扰动，生产设备采集还要遵守权限和隐私约束。
+`collect_power_rails` 只输出设备提供的 rail。`battery_poll_ms` 是 trace 这一侧的采样配置，Fuel Gauge 硬件的更新频率是另一回事。窗口拉长时，我们要评估 trace buffer（轨迹缓冲区） 占用、文件大小与设备扰动；生产设备上采集还要遵守权限和隐私约束。
 
 <!-- gracker-diagram: ch11-01-21-perfetto-power-clock -->
 ![Perfetto 轮询与硬件更新不是同一频率](../../assets/diagrams/ch11/ch11-01-21-perfetto-power-clock.png)
@@ -645,7 +645,7 @@ duration_ms: 60000
 - 某 UID 的归因结果；
 - 用户任务完成所需的总能量。
 
-测量对象不同，结论的适用范围也不同：降低 UID 归因值未必降低整机能量，rail 降低也可能被其他 rail 抵消。
+测量对象不同，结论能推广的范围也不同：UID 归因值降了，整机能量未必跟着降；某条 rail 降了，也可能被其他 rail 抵消。
 
 #### 9.2 控制实验条件
 
@@ -657,22 +657,22 @@ duration_ms: 60000
 - 对 idle baseline（空闲基线）单独采样，避免把系统后台活动归给应用；
 - 记录失败、重试、未完成任务和输出质量。
 
-短测试中，电池百分比粒度通常过粗，可以改用 charge counter、rail delta 或外接仪表，同时验证读数的更新周期和噪声。
+测试很短时，电池百分比的粒度通常过粗，可以改用 charge counter、rail delta 或外接仪表，同时验证读数的更新周期和噪声。
 
 #### 9.3 校准的适用范围
 
-校准检查的是 profile 或工具与受控参考测量之间的偏差。一个场景得到的校准系数，换到其他组件、温度和设备上就未必成立。
+校准检查的是 profile 或工具与受控参考测量之间的偏差。一个场景下得到的校准系数，换到其他组件、温度和设备上就未必成立。
 
 
-OEM 制作 `power_profile.xml` 时，应按官方 Power Values 指导在目标硬件上测量组件增量电流。应用团队做回归时，更适合保持工具、设备和条件一致，比较同一指标的差值；用整机系数修正所有 UID 归因，并不可取。
+所以 OEM 制作 `power_profile.xml` 时，按官方 Power Values 指导在目标硬件上测量组件增量电流；应用团队做回归时，更适合保持工具、设备和条件一致，比较同一指标的差值。拿一个整机系数去修正所有 UID 归因，并不合适。
 
 ### 10. 与内核调度和 ADPF 的关系
 
-Linux EAS（Energy-Aware Scheduling，能耗感知调度）使用 Energy Model 评估任务放在哪个 CPU 上；BatteryStats 使用 `power_profile.xml`、energy consumer 和活动统计计算查询窗口内的耗电。两者都涉及能量模型，但数据结构、时间尺度和用途不同。
+Linux EAS（Energy-Aware Scheduling，能耗感知调度）用 Energy Model 评估任务该放在哪个 CPU 上；BatteryStats 用 `power_profile.xml`、energy consumer 和活动统计计算查询窗口内的耗电。两者都涉及能量模型，不过数据结构、时间尺度和用途各不相同。
 
-在 `android17-6.18-2026-06_r6` 中，EAS 调度路径使用内核 Energy Model 与调度利用率；AOSP 没有标准调用链把 ODPM rail 实时写回 EAS cost table（调度成本表）。PowerStats 与 PowerMonitor 用于观测能量，ADPF（Android Dynamic Performance Framework）`PerformanceHintManager` 则由应用提供工作负载提示。
+在 `android17-6.18-2026-06_r6` 中，EAS 调度路径用的是内核 Energy Model 与调度利用率；AOSP 里没有一条标准调用链把 ODPM rail 实时写回 EAS cost table（调度成本表）。PowerStats 与 PowerMonitor 是用来观测能量的，ADPF（Android Dynamic Performance Framework）`PerformanceHintManager` 则由应用提供工作负载提示。
 
-厂商可以在 Power HAL、调度器和固件中实现额外联动。缺少 vendor 源码和设备 trace 时，这些联动只能标记为设备特性，推广成平台通用机制缺乏依据。
+厂商可以在 Power HAL、调度器和固件里实现额外的联动。手头缺少 vendor 源码和设备 trace 时，这些联动只能先记为设备特性；要说成平台通用机制，依据还不够。
 
 
 ### 11. 源码阅读入口
@@ -716,7 +716,7 @@ Linux EAS（Energy-Aware Scheduling，能耗感知调度）使用 Energy Model �
 | Android 16 / API 36 | `BatteryUsageStatsProvider` 处于 calculator 与 `PowerAttributor` 并存的迁移阶段 |
 | Android 17 / API 37 | provider 委托 `PowerAttributor`；`MultiStatePowerAttributor` 配置组件 processor；screen UID 分配移除旧 10 分钟 smear 门槛；unplug reset 高电量阈值改为 `BatteryStatsConfig` 配置 |
 
-版本迭代解释历史报告时很有用。分析 Android 17 时应优先使用 `processor/*PowerStatsProcessor`，避免把 Android 16 calculator 的实现细节当作当前源码。
+解释历史报告时，这张版本表很有用。分析 Android 17 时优先使用 `processor/*PowerStatsProcessor`，Android 16 calculator 的实现细节对应的是当时的源码。
 
 ## 调度、休眠与硬件状态控制
 
@@ -724,7 +724,7 @@ Linux EAS（Energy-Aware Scheduling，能耗感知调度）使用 Energy Model �
 
 ### 系统为什么要限制后台工作
 
-单个 App 只知道自己的任务是否紧急，系统还要综合考虑电量、充电状态、屏幕、移动状态、温度、内存压力、网络和其他 App。Android 因此把后台资源分配分为多组可叠加的策略：
+单个 App 只知道自己的任务急不急；系统要综合考虑电量、充电状态、屏幕、移动状态、温度、内存压力、网络和其他 App。所以 Android 把后台资源分配拆成了多组可以叠加的策略：
 
 | 决策维度 | 主要机制 | 影响对象 |
 | --- | --- | --- |
@@ -759,14 +759,14 @@ Android 7.0 / API 24 加入限制较轻的 Light Doze。Light Doze 与 Deep Doze
 
 #### 维护窗口的节奏
 
-维护窗口会短暂恢复网络，并分发积压的 Sync、Job 和 Alarm。设备持续空闲时，维护窗口之间的休眠间隔会逐步增长。具体时长由平台版本、资源 overlay（资源覆盖配置）、DeviceConfig（系统动态配置） 与设备实现决定；App 在某款手机上量到的窗口间隔描述的是那台设备的行为，成不了调度 SLA（服务时限承诺）。
+维护窗口会短暂恢复网络，分发积压的 Sync、Job 和 Alarm。设备持续空闲时，维护窗口之间的休眠间隔会逐步拉长。具体时长由平台版本、资源 overlay（资源覆盖配置）、DeviceConfig（系统动态配置） 与设备实现决定；App 在某款手机上量到的窗口间隔，描述的只是那台设备的行为，当不了调度 SLA（服务时限承诺）。
 
-维护窗口到来，只是限制暂时放宽；某个任务要不要马上跑，还要依次满足它自身的约束、standby bucket（待机分组）、quota 和并发调度条件。
+维护窗口到来，只是 Doze 的限制暂时放宽；某个任务要不要马上跑，还要依次过它自身的约束、standby bucket（待机分组）、quota 和并发调度条件这几关。
 
 <!-- gracker-diagram: ed11-01-maintenance-and-job-gates -->
 ![Doze 维护期只放宽一部分限制，Job 还要同时满足其他条件](../../assets/diagrams/ch11/ed11-01-maintenance-and-job-gates.png)
 
-图：设备轨道仅示idle与维护期交替，无固定时长比例或SLA；间隔由版本、overlay、DeviceConfig及设备现场决定。维护期只放宽相应Doze限制，显式业务约束、适用bucket/quota/用户限制、用户包Service与并发等条件仍需按Job类型/deadline/例外分别判断。三路箭头是并行资格输入，不是固定逐行检查顺序；具备机会也需执行日志确认实际开始，pending原因可同时重叠。
+图：设备轨道只示意 idle 与维护期交替，没有固定时长比例或 SLA；间隔由版本、overlay、DeviceConfig 和设备现场决定。维护期只放宽相应的 Doze 限制，显式业务约束、适用的 bucket/quota/用户限制、用户包 Service 与并发等条件，仍要按 Job 类型、deadline 和例外分别判断。三路箭头是并行的资格输入，没有固定的逐行检查顺序；具备机会之后，还要用执行日志确认任务实际开始，pending 原因也可以同时重叠。
 
 #### Doze 中哪些能力会被限制
 
@@ -778,10 +778,10 @@ Android 7.0 / API 24 加入限制较轻的 Light Doze。Light Doze 与 Deep Doze
 - FGS 可以提高进程重要性；设备级 Doze 豁免来自电池优化豁免列表，FGS 换不来。
 
 
-FCM 交付行为需注明发送配置和客户端版本。旧 `AndroidConfig` v1 的 high / normal priority 分别用于紧急可见通知与普通同步，高优先级处理可能获得临时网络及 partial WakeLock 机会。⚠ 文档版本差异：当前 Android Doze 指南已引导到 `AndroidConfigV2` 的 `RemoteNotification` / `BackgroundSync`；Firebase 迁移页在 2026-10-22 更新时仍列出 `26.1.0-eap01` 和 GA 前可变策略。新方案中，默认不可变通知可由 GMS Core 直接展示而不执行应用后台代码；后台同步允许批处理或延迟。不能把 v1 的回调和优先级假设直接套到 v2，也不能由通知及时展示推导 App 获得持续后台执行资格（见 [Firebase 官方迁移说明](https://firebase.google.com/docs/cloud-messaging/send/v2-api)）。
+FCM 的交付行为要连同发送配置和客户端版本一起注明。旧 `AndroidConfig` v1 的 high / normal priority 分别用于紧急可见通知与普通同步，高优先级处理可能获得临时网络及 partial WakeLock 机会。⚠ 文档版本差异：当前 Android Doze 指南已经引导到 `AndroidConfigV2` 的 `RemoteNotification` / `BackgroundSync`；Firebase 迁移页在 2026-10-22 更新时仍列出 `26.1.0-eap01` 和 GA 前可变策略。新方案里，默认不可变通知可以由 GMS Core 直接展示，而不执行应用后台代码；后台同步允许批处理或延迟。所以读 v2 时要按 v2 自己的规则来，v1 的回调和优先级假设只代表 v1；App 是否获得持续后台执行资格要另外核对，通知及时展示本身说明不了这一点（见 [Firebase 官方迁移说明](https://firebase.google.com/docs/cloud-messaging/send/v2-api)）。
 
 
-`setAndAllowWhileIdle()`、`setExactAndAllowWhileIdle()` 和 `setAlarmClock()` 能在空闲期间交付。前两者有频率限制：每个 App 约九分钟一次，系统还可以延长间隔。它们适合用户感知的关键事件；高频轮询不在适用范围里。
+`setAndAllowWhileIdle()`、`setExactAndAllowWhileIdle()` 和 `setAlarmClock()` 能在空闲期间交付。前两者有频率限制：每个 App 约九分钟一次，系统还可以把间隔拉长。它们适合用户感知的关键事件，高频轮询不在其列。
 
 #### Android 17 的 listener（监听器） 型 allow-while-idle Alarm
 
@@ -810,7 +810,7 @@ Doze 状态本身说明的是策略进入了 idle 阶段；设备有没有实际
 <!-- gracker-diagram: ed11-01-doze-policy-and-suspend-evidence -->
 ![Light 与 Deep 的策略状态，和设备实际 suspend 分开确认](../../assets/diagrams/ch11/ed11-01-doze-policy-and-suspend-evidence.png)
 
-图：固定r1中Light/Deep独立维护状态，DeepSTATE_IDLE将Light设OVERRIDE并取消Lightalarm；设备不必先走完Light流程，motion/quickdoze依实现和配置。策略idle与PMS/SystemSuspend协调条件、内核实际suspend是不同证据层：虚线仅表示减少活动可以提供休眠机会，不表示每次idle同步调用内核，也不保证挂起。驱动wakeupsource、timer、IRQ和系统工作可阻止或打断休眠；同窗查看suspend_resume、wakeupsource与CPUidle，后者与整机suspend也须分开。
+图：固定 r1 中 Light 与 Deep 独立维护状态，Deep 进入 STATE_IDLE 时会把 Light 设为 OVERRIDE 并取消 Light alarm；设备不必先走完 Light 流程，motion 和 quick-doze 依实现与配置而定。策略 idle、PMS/SystemSuspend 的协调条件、内核实际 suspend 是三个层面，要分别确认：虚线仅表示减少活动可以提供休眠机会，不表示每次 idle 同步调用内核，也不保证挂起。驱动的 wakeup source、timer、IRQ 和系统工作都可能阻止或打断休眠；在同一窗口里查看 suspend_resume、wakeup source 与 CPU idle，而 CPU idle 和整机 suspend 也要分开看。
 
 #### 强制进入 Doze 的测试方法
 
@@ -828,7 +828,7 @@ adb shell dumpsys deviceidle unforce
 adb shell dumpsys battery reset
 ```
 
-`force-idle` 会绕过正常等待时间，适合验证功能恢复和任务延迟；自然进入 Doze 的时延，要用屏幕关闭、设备静止的自然路径来测。性能与续航测试还要覆盖这条路径。
+`force-idle` 会绕过正常的等待时间，适合验证功能恢复和任务延迟；自然进入 Doze 的时延，要用屏幕关闭、设备静止的自然路径来测，性能与续航测试也要覆盖这条路径。
 
 
 ### App Standby Buckets：按使用关系分配配额
@@ -837,7 +837,7 @@ App Standby（应用待机）不要求整台设备空闲。Android 9 / API 28 �
 
 #### 当前官方指导额度
 
-下表是 Android 官方在 2026 年提供的近似资源额度。这些数字不承诺任务一定执行；设备状态、进程可见性、充电、用户限制、bucket 变化和未来系统更新都可能改变结果。
+下表是 Android 官方在 2026 年给出的近似资源额度，可以当参照值看，但它并不承诺任务一定执行：设备状态、进程可见性、充电、用户限制、bucket 变化和未来的系统更新都可能改变结果。
 
 | Bucket（待机分组） | Regular jobs（普通任务） | Expedited jobs（加急任务） | Alarms（闹钟） | 后台网络 |
 | --- | --- | --- | --- | --- |
@@ -856,7 +856,7 @@ App Standby（应用待机）不要求整台设备空闲。Android 9 / API 28 �
 
 Android 12/12L 的无互动阈值为 45 天；Android 13+ 缩短为 8 天，关机时间不计入。Android 13+ 还可能因为 24 小时内广播或 binding（服务绑定）次数过多，把 App 放入 Restricted。设备厂商能调整非 Active App 的分类标准。
 
-Companion Device（配套设备应用）、device/profile owner（设备或工作资料所有者）、persistent（常驻系统应用）、VPN、默认拨号、活动 widget（桌面小组件），以及具备部分官方列出权限或被用户设为“无限制”的 App，可能获得 Restricted 豁免。这里 device/profile owner 指设备或工作资料所有者，persistent 指常驻系统应用，widget 指桌面小组件；豁免条件应以运行设备和当前官方文档为准。
+Companion Device（配套设备应用）、device/profile owner（设备或工作资料所有者）、persistent（常驻系统应用）、VPN、默认拨号、活动 widget（桌面小组件），以及具备部分官方列出权限或被用户设为“无限制”的 App，可能获得 Restricted 豁免。豁免条件以运行设备和当前官方文档为准。
 
 #### Adaptive Battery 的公开契约
 
@@ -867,7 +867,7 @@ AOSP 和公开文档没有规定统一的模型框架、网络结构、特征集
 
 #### 检查 bucket、quota 与 pending reason（待处理原因）
 
-pending reason 指 Job 仍在等待的原因。下面的命令把测试 App 设为不同 bucket，并对照 UsageStats 与 JobScheduler。
+pending reason 指 Job 仍在等待的原因。下面的命令把测试 App 设为不同 bucket，再对照 UsageStats 与 JobScheduler 两边的输出。
 
 ```bash
 bucket_before=$(adb shell am get-standby-bucket com.example.app | tr -d '\r')
@@ -889,7 +889,7 @@ API 34 提供单个 pending reason，API 36 增加 `getPendingJobReasons()` 与 
 <!-- gracker-diagram: ch11-01-37-pending-overlap -->
 ![多个 pending reason 的累计时长可以重叠](../../assets/diagrams/ch11/ch11-01-37-pending-overlap.png)
 
-图：API 37 reason stats 累计每个原因的时长，重叠区间会分别计入；因此不能把各项直接相加当总等待。轨道是机制示意，不含虚构实测时长。
+图：API 37 reason stats 累计每个原因的时长，重叠区间会分别计入；各项直接相加可能偏大，总等待时间要单独看。轨道是机制示意，不含虚构实测时长。
 
 诊断时区分这几类：
 
@@ -921,7 +921,7 @@ PendingIntent 与 IntentSender 的授权逐步改为 opt-in（显式选择启用
 <!-- gracker-diagram: ch11-01-38-bal-eligibility -->
 ![BAL opt-in 必须依附实际已有的资格](../../assets/diagrams/ch11/ch11-01-38-bal-eligibility.png)
 
-图：mode 不会凭空产生后台启动资格。按具体调用链分别核对 sender、creator、IntentSender 和平台例外，不能把双方开关简单当作通用双重授权公式。
+图：mode 不会凭空产生后台启动资格。按具体调用链分别核对 sender、creator、IntentSender 和平台例外；双方开关各管一段，拼不成一个通用的双重授权公式。
 
 #### 后台位置
 
@@ -946,7 +946,7 @@ Android 8.0+ 对后台 Service 的创建和存活施加限制。可延迟任务�
 <!-- gracker-diagram: ed11-01-bucket-classification-and-fgs-exception -->
 ![动态 bucket、FGS 首次提升例外与资源限制分层判断](../../assets/diagrams/ch11/ed11-01-bucket-classification-and-fgs-exception.png)
 
-图：分类实现可预测、最近使用排序或OEM策略，不规定统一模型。右侧仅固定r1 reportEventLocked的FGS_START分支：原Never临时Active并设保留期，其他bucket不走此提升，但其他用户行为仍可改变。App读取自身当前bucket，另看进程重要性；各资源控制器结合Job普通/加急、Alarm、网络及充电/可见性/用户限制/Doze/并发和自身约束判断。近似配额不保证开始；FGS不维持所有App永远Active，也不是Doze、Jobquota、BAL、while-in-use、LPS通用豁免。
+图：分类实现可以用预测、最近使用排序或 OEM 策略，平台不规定统一模型。右侧只画固定 r1 reportEventLocked 的 FGS_START 分支：原来在 Never 的 App 被临时提升为 Active 并设有保留期，其他 bucket 不走这条提升，但其他用户行为仍然可以改变 bucket。App 读取自己的当前 bucket，进程重要性要另外看；各资源控制器结合 Job 的普通/加急类型、Alarm、网络，以及充电、可见性、用户限制、Doze、并发和自身约束做出判断。近似配额不保证任务开始；FGS 既不维持所有 App 永远 Active，也不是 Doze、Job quota、BAL、while-in-use、LPS 的通用豁免。
 
 ### Hibernation 与 Archiving
 
@@ -976,14 +976,14 @@ Battery Saver 并不会把所有 App 一律改成 Rare bucket。Job、Alarm、�
 
 #### Low Power Standby 的直接限制
 
-Android 13 / API 33 公开 Low Power Standby（低功耗待机）状态。开启功能不等于限制此刻已经激活：固定 r1 的 `updateActiveLocked()` 还要求非交互、已过配置的 standby timeout，并检查维护窗口；`mActiveDuringMaintenance` 可改变维护期是否继续激活，调试强制状态另有分支。限制激活后，非豁免 App 的网络访问被禁用，WakeLock 被忽略，FGS 也不自动豁免。系统角色、ongoing call（进行中的通话）、临时 allowlist（允许列表）或设备 policy 可以提供例外（见 [固定 r1 控制器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/LowPowerStandbyController.java)）。
+Android 13 / API 33 公开 Low Power Standby（低功耗待机）状态。功能开关打开只是前提，限制此刻是否激活还要看另一组条件：固定 r1 的 `updateActiveLocked()` 还要求非交互、已过配置的 standby timeout，并检查维护窗口；`mActiveDuringMaintenance` 可改变维护期是否继续激活，调试强制状态另有分支。限制激活后，非豁免 App 的网络访问被禁用，WakeLock 被忽略，FGS 也不自动豁免。系统角色、ongoing call（进行中的通话）、临时 allowlist（允许列表）或设备 policy 可以提供例外（见 [固定 r1 控制器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/LowPowerStandbyController.java)）。
 
 App 可用 `isLowPowerStandbyEnabled()` 检查功能是否开启，并监听 `ACTION_LOW_POWER_STANDBY_ENABLED_CHANGED`。排查“FGS 明明活着却断网”时，我们先把 Low Power Standby 与 Doze、Data Saver 分开确认。
 
 <!-- gracker-diagram: ch11-01-42-saver-vs-standby -->
 ![Battery Saver 全局策略与 LPS 激活条件分开看](../../assets/diagrams/ch11/ch11-01-42-saver-vs-standby.png)
 
-图：固定 r1 的 LPS enabled 不等于此刻 active；维护期可受配置影响，调试 force 分支另计。激活时非豁免 App 的网络与 WakeLock 受限，FGS 也在范围内。
+图：固定 r1 的 LPS 处于 enabled 时，active 还要另过一组条件；维护期可受配置影响，调试 force 分支另计。激活时非豁免 App 的网络与 WakeLock 受限，FGS 也在范围内。
 
 #### Adaptive Battery 与 Routine Battery Saver
 
@@ -1051,11 +1051,13 @@ AOSP 允许厂商调整 bucket 分类和低功耗策略。ROM 还可能提供自
 <!-- gracker-diagram: ch11-01-46-delivery-time-evidence -->
 ![推送链路保存发送、到达与展示的不同时间](../../assets/diagrams/ch11/ch11-01-46-delivery-time-evidence.png)
 
-图：同一消息保存服务端发送、设备到达、通知展示与用户交互证据。轨道表示可独立观测的阶段，并不保证所有消息都有 App 回调或可见通知；时间基准必须先对齐。
+图：同一条消息要保存服务端发送、设备到达、通知展示与用户交互这几类记录。轨道表示可独立观测的阶段，并不保证所有消息都有 App 回调或可见通知；时间基准必须先对齐。
 
 删除系统包、禁用电源管理服务或要求所有用户打开“无限制”，都不适合作为产品修复：前两项会改变系统安全与兼容性，后一项会增加用户电量成本。
 
 ### 统一诊断：按控制器收集证据
+
+同一个“后台任务没跑”的现象，可能出自下面任何一层。排查时我们先在表里找到对应的控制器，再到各自的调试入口去取证。
 
 | 需要回答的问题 | Framework 入口 | 调试入口 |
 | --- | --- | --- |
