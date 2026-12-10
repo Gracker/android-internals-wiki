@@ -129,7 +129,7 @@ last_consolidated_at: '2026-08-24'
 
 ### 分析目标：把异常帧变成可复核因果链
 
-这一节要解决的问题是：拿到 trace 之后，怎样把观察写成别人可以复核的结论。只写“主线程有一个长 slice”或“CPU 频率较低”，别人复核不了；要把结论写扎实，就得记录复现场景、目标 SurfaceFrame（某个 Surface 的一帧） 与 DisplayFrame（一次显示合成帧）、责任落在哪个阶段、关键线程或 fence（同步栅栏），以及修复后的同场景对照。
+这一节要解决的问题是：拿到 trace 之后，怎样把观察写成别人可以复核的结论。一条能复核的记录，要写清复现场景、目标 SurfaceFrame（某个 Surface 的一帧） 与 DisplayFrame（一次显示合成帧）、责任落在哪个阶段、关键线程或 fence（同步栅栏），以及修复后的同场景对照。只写“主线程有一个长 slice”或“CPU 频率较低”，别人拿着这条记录没法复核。
 
 我们按下面的顺序收集和使用信息：
 
@@ -140,7 +140,7 @@ last_consolidated_at: '2026-08-24'
 5. 在帧窗口内分析线程状态、Binder、GC（垃圾回收）、I/O、GPU 与 fence；
 6. 用相同设备状态和操作脚本验证修复。
 
-每一步都要记下帧 token（标识）、进程、线程、layer 和时间区间；界面里位置相邻的 slice 可能属于后台事件，凭位置归组容易误归因。
+每一步我们都记下帧 token（标识）、进程、线程、layer 和时间区间；界面里位置相邻的 slice 可能属于后台事件，所以归组按 token 和时间区间来，光凭位置容易误归因。
 
 
 ### 抓取前先固定现场
@@ -197,9 +197,9 @@ data_sources: {
 duration_ms: 15000
 ```
 
-该配置提供 FrameTimeline、应用/系统 atrace（Android 跟踪标记）、调度、blocked reason（阻塞原因）、CPU 频率和 Binder 基线。GPU render stages（GPU 渲染阶段）、memory counters（内存计数器）、heapprofd（堆分析数据源）、thermal 或厂商图形数据源，要不要加取决于设备支持情况和问题类型；一次加入所有高频 probe 会增加采集开销并缩短有效窗口。
+该配置提供 FrameTimeline、应用/系统 atrace（Android 跟踪标记）、调度、blocked reason（阻塞原因）、CPU 频率和 Binder 基线。GPU render stages（GPU 渲染阶段）、memory counters（内存计数器）、heapprofd（堆分析数据源）、thermal 或厂商图形数据源则按设备支持情况和问题类型决定；一次加入所有高频 probe 会增加采集开销并缩短有效窗口。
 
-采集结束后要检查 `traced` / `traced_probes` 错误、数据源是否启动、目标 App 是否出现在 atrace 中、FrameTimeline 表是否有记录，以及 trace buffer 是否发生 overwrite（旧数据被覆盖）。某项数据缺失时，先检查数据源支持、采集配置、目标时间窗口、过滤条件，以及该路径是否在工具覆盖范围内；现场也可能没有触发相应事件。空轨道只说明这一列没有数据；结论里应写清哪些数据暂时拿不到，以及下一步补采什么。
+采集结束后，我们先核对 `traced` / `traced_probes` 有没有报错、数据源是否启动、目标 App 是否出现在 atrace 中、FrameTimeline 表是否有记录，以及 trace buffer 是否发生 overwrite（旧数据被覆盖）。某项数据缺失时，先检查数据源支持、采集配置、目标时间窗口、过滤条件，以及这条路径是否在工具覆盖范围内；另一种可能是现场本来就没有触发相应事件。一条空轨道说明的只是这一列没有数据；结论里写清哪些数据暂时拿不到，以及下一步补采什么。
 
 
 ### 帧级定位：Expected、Actual 与两类 token（帧标识）
@@ -217,7 +217,9 @@ duration_ms: 15000
 颜色只用于导航。红色、黄色或浅绿色都只是界面提示，我们读取的是字段本身：`JankType` 是位标志，同一帧可能有多个原因。分析 `BufferStuffing`、Dropped、PredictionError 和显示模式切换时，还要读取相邻帧。
 
 
-SurfaceView、视频 overlay（硬件叠加层）、Camera 和某些引擎路径可能没有完整的 App FrameTimeline。这时我们改从目标 layer、buffer update、acquire fence（等待生产完成的同步栅栏）、SF latch（锁定本帧 buffer）、composition type（合成类型）、present fence（显示呈现栅栏）与 release fence（buffer 可复用栅栏）把这条链上的记录组织起来。这几个对象各管一段：acquire fence（缓冲区可读栅栏）等的是生产完成，SF latch 把本帧 buffer 锁定下来。present fence 按 HWC 接口定义，常见物理屏上对应本帧开始扫描显示、或开始向面板内存传送的 VSync，全屏扫描在这之后才结束；虚拟显示则对应输出 buffer 写完。release fence 表示相应消费者已读完 buffer，随后才可安全重写，实际仍要遵守缓冲队列的所有权规则。接口语义见 [HWC 基线头文件](https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h)。出图类型识别参见 [渲染管线总览](../ch13-rendering-pipelines/01-android-view-pipeline-analysis.md)。
+SurfaceView、视频 overlay（硬件叠加层）、Camera 和某些引擎路径可能没有完整的 App FrameTimeline。这时我们改从目标 layer、buffer update、acquire fence（等待生产完成的同步栅栏）、SF latch（锁定本帧 buffer）、composition type（合成类型）、present fence（显示呈现栅栏）与 release fence（buffer 可复用栅栏）把这条链上的记录组织起来。
+
+这几个对象各管一段：acquire fence（缓冲区可读栅栏）等的是生产完成，SF latch 把本帧 buffer 锁定下来。present fence 按 HWC 接口定义，常见物理屏上对应本帧开始扫描显示、或开始向面板内存传送的 VSync，全屏扫描在这之后才结束；虚拟显示则对应输出 buffer 写完。release fence 表示相应消费者已读完 buffer，随后才可安全重写，实际仍要遵守缓冲队列的所有权规则。接口语义见 [HWC 基线头文件](https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h)。出图类型识别参见 [渲染管线总览](../ch13-rendering-pipelines/01-android-view-pipeline-analysis.md)。
 
 ### 从帧回到线程与系统
 
@@ -225,7 +227,7 @@ SurfaceView、视频 overlay（硬件叠加层）、Camera 和某些引擎路径
 
 #### MainThread 与 RenderThread（渲染线程）
 
-`Choreographer#doFrame` 是应用帧调度入口，常见 callback（回调） 顺序为 Input（输入）、Animation（动画）、Insets Animation（系统栏等区域的动画）、Traversal（测量、布局和绘制遍历）、Commit（提交），其中 Traversal 覆盖测量、布局和绘制，Commit 处理 traversal 之后的 post-draw 回调，并可能校正回调可见的 frame time，是应用侧帧工作的收尾阶段。GPU 提交与显示 present 是否完成，要另外确认。`DrawFrame` 位于 RenderThread，覆盖 HWUI 的渲染准备与提交工作。这两个 slice 适合作为回溯的起点，帧的完成与呈现结论仍要看 FrameTimeline。
+`Choreographer#doFrame` 是应用帧调度入口，常见 callback（回调） 顺序为 Input（输入）、Animation（动画）、Insets Animation（系统栏等区域的动画）、Traversal（测量、布局和绘制遍历）、Commit（提交）。其中 Traversal 覆盖测量、布局和绘制；Commit 处理 traversal 之后的 post-draw 回调，并可能校正回调可见的 frame time，是应用侧帧工作的收尾阶段。GPU 提交与显示 present 是否完成，要另外确认。`DrawFrame` 位于 RenderThread，覆盖 HWUI 的渲染准备与提交工作。这两个 slice 适合作为回溯的起点，帧的完成与呈现结论仍要看 FrameTimeline。
 
 <!-- gracker-diagram: ch07-02-choreographer-boundaries -->
 ![doFrame、DrawFrame 与帧完成边界](../../assets/diagrams/ch07/ch07-02-choreographer-boundaries.png)
@@ -322,7 +324,9 @@ WHERE a.dur >= 0
 ORDER BY a.ts;
 ```
 
-`finish_delta_ms` 比较的是 actual end（实际结束时间） 与 expected end（预期结束时间），只表示该 SurfaceFrame 的窗口偏差；最终责任仍以 `jank_type`、DisplayFrame 和 flow 为准。`android_frames_layers` 适合分析关联到 HWUI doFrame/DrawFrame 的逐 layer 记录，`android_frames` 则按进程与 frame 聚合；两者覆盖的都是加工后的视角，全部 producer 的原始 FrameTimeline 数据，要回到未聚合的 timeline 记录去看。基线模块对 DrawFrame 与 layer 的匹配仍有 TODO，同一 actual slice 可能因多个 DrawFrame 重复出现。上述查询按 actual slice 身份去重；缺少 expected 或有效配对时，偏差为 NULL，读作缺失，别补成 0。
+`finish_delta_ms` 比较的是 actual end（实际结束时间） 与 expected end（预期结束时间），给出的是该 SurfaceFrame 自己的窗口偏差；要定最终责任，仍以 `jank_type`、DisplayFrame 和 flow 为准。选表时注意，`android_frames_layers` 适合分析关联到 HWUI doFrame/DrawFrame 的逐 layer 记录，`android_frames` 则按进程与 frame 聚合，两者覆盖的都是加工后的视角；要看全部 producer 的原始 FrameTimeline 数据，得回到未聚合的 timeline 记录去看。
+
+读结果时有两点要留意。基线模块对 DrawFrame 与 layer 的匹配仍有 TODO，同一 actual slice 可能因多个 DrawFrame 重复出现，所以上面的查询按 actual slice 身份去重；缺少 expected 或有效配对时，偏差为 NULL，按缺失处理，保留 NULL，不填成 0。
 
 <!-- gracker-diagram: ch07-02-sql-frame-identity -->
 ![帧查询的联结、去重与缺失值](../../assets/diagrams/ch07/ch07-02-sql-frame-identity.png)
@@ -365,7 +369,7 @@ LIMIT 100;
 
 #### 把 Binder 限制在 AppDeadlineMissed 帧内
 
-下面的查询只保留目标应用 UI/RenderThread 与 `App Deadline Missed` 实际帧窗口有重叠的同步 Binder，包括窗口之前发起、窗口内仍未返回的事务；它用来找依赖候选；从全局慢事务走到帧责任，中间要经过这道帧窗口重叠。
+下面的查询只保留目标应用 UI/RenderThread 与 `App Deadline Missed` 实际帧窗口有重叠的同步 Binder，包括窗口之前发起、窗口内仍未返回的事务。它的用途是找依赖候选：从全局慢事务走到帧责任，中间要经过这道帧窗口重叠。
 
 ```sql
 INCLUDE PERFETTO MODULE android.frames.timeline;
@@ -416,7 +420,7 @@ WHERE b.is_sync = 1 AND b.client_dur > 0
 ORDER BY b.client_dur DESC;
 ```
 
-查询结果只能证明 Binder 与责任线程的帧窗口重叠。要解释延迟来源，还要包含 `android.binder_breakdown`，按 `binder_txn_id` 汇总 `android_binder_client_breakdown` 和 `android_binder_server_breakdown` 中的 `reason`。`server_ts - client_ts` 比较客户端事务 slice 与服务端处理 slice 的起点；这段差值可能含传输和调度等阶段，线程池排队时间、服务线程首次获得 CPU 的时刻，都要从其他记录里读。判断线程池是否饱和，看服务端 worker（工作线程）、Runnable、嵌套 Binder 与队列状态；固定毫秒阈值替代不了它们。
+查询结果只能证明 Binder 与责任线程的帧窗口重叠。要解释延迟来源，还要包含 `android.binder_breakdown`，按 `binder_txn_id` 汇总 `android_binder_client_breakdown` 和 `android_binder_server_breakdown` 中的 `reason`。`server_ts - client_ts` 比较客户端事务 slice 与服务端处理 slice 的起点；这段差值可能含传输和调度等阶段，线程池排队时间、服务线程首次获得 CPU 的时刻，都要从其他记录里读。判断线程池是否饱和，要看的正是服务端 worker（工作线程）、Runnable、嵌套 Binder 与队列状态，固定毫秒阈值只能当参考。
 
 <!-- gracker-diagram: ch07-02-binder-frame-overlap -->
 ![同步 Binder 与实际帧窗口的交集](../../assets/diagrams/ch07/ch07-02-binder-frame-overlap.png)
@@ -428,6 +432,8 @@ ORDER BY b.client_dur DESC;
 分析大型 trace 时，我们先用时间窗口、进程/线程条件和 `LIMIT` 缩小查询范围，再考虑使用 `MATERIALIZED` CTE（物化公共表表达式）或临时表。命令行 `trace_processor_shell trace.pb --query-file analysis.sql` 适合离线批处理；SQL 文件与 trace、Trace Processor 版本和查询参数一起归档，结果才可以重放。
 
 ### 标准化分析检查清单
+
+前面的步骤在这里汇成一份清单，四组分别对应现场、帧、线程和结论四个环节；每轮分析收尾时，我们按它逐项确认。
 
 #### 现场与 trace 完整性
 
@@ -463,6 +469,8 @@ ORDER BY b.client_dur DESC;
 
 
 ### 常见失误
+
+前面各节提到的判断坑，这里集中列成一张表，写结论前可以对照一遍。
 
 | 失误 | 修正 |
 |------|------|
@@ -515,7 +523,7 @@ ORDER BY b.client_dur DESC;
 | 帧结果 | expected/actual（预期/实际）、present type（呈现类型）、jank type（卡顿类型）、dropped/duplicated（丢弃/重复） | FrameTimeline、FrameTracer、fence |
 | 责任边界 | 应用、SystemUI、Launcher、system_server、SF/HWC（SurfaceFlinger/Hardware Composer，系统合成服务/硬件合成器）、内核/驱动 | sched（调度）、Binder、GPU/HWC、kernel trace（内核跟踪） |
 
-### 列表滑动：先区分拖动与 fling
+### 列表滑动：拖动与 fling 两种驱动方式
 
 列表滑动至少有两段不同的驱动方式。
 
@@ -547,7 +555,7 @@ AndroidX RecyclerView 在系统跟踪中留下了自己的一组 slice；不同�
 布局容器没有固定的性能排名。ConstraintLayout 可以减少某些嵌套，也可能因约束求解、helper（辅助对象） 或频繁变化增加工作。我们优化时依据的是目标 item 的 measure/layout 次数和耗时，先把这个量出来，再谈选哪个容器。
 
 
-#### 图片完成后仍可能影响三条路径
+#### 图片加载完成后的显示成本
 
 成熟的图片库通常会把网络请求和解码移到后台线程，但显示阶段仍会回到用户可见的渲染链路：
 
@@ -599,7 +607,7 @@ Activity 跳转可能发生在同一进程，也可能拉起已有进程或新�
 
 #### Fragment transaction
 
-AndroidX Fragment 的 `commit()` 会把事务加入 FragmentManager 队列：它经 `enqueueAction()` / `scheduleCommit()`，通过宿主的 `Handler` 调用 `post`，投递一个 `mExecCommit`，随后由宿主主线程执行 pending actions（待处理操作）。`mExecCommit` 与 Choreographer 帧回调共享同一个主 Looper，实际执行顺序取决于主 MessageQueue（消息队列） 中已有消息、同步屏障、异步 Choreographer 消息，以及 `commit()` 的发生时刻。这条链路与 VSync 之间同样没有对齐承诺，“`execPendingActions()` 必定早于或晚于某次 `doFrame`”的固定顺序并不存在。
+AndroidX Fragment 的 `commit()` 会把事务加入 FragmentManager 队列：它经 `enqueueAction()` / `scheduleCommit()`，通过宿主的 `Handler` 调用 `post`，投递一个 `mExecCommit`，随后由宿主主线程执行 pending actions（待处理操作）。`mExecCommit` 与 Choreographer 帧回调共享同一个主 Looper，实际执行顺序取决于主 MessageQueue（消息队列） 中已有消息、同步屏障、异步 Choreographer 消息，以及 `commit()` 的发生时刻。这条链路和 VSync 之间同样没有对齐承诺，`execPendingActions()` 与某次 `doFrame` 谁先谁后并不固定。
 
 使用 `commitNow()` 会把工作放进当前调用栈，改变这一相对位置。一次切换可能把 Fragment 状态推进、View 创建/移除、SpecialEffectsController（转场与动画效果控制器）、measure/layout 和动画准备集中到相邻几帧。
 
@@ -630,7 +638,7 @@ AndroidX Fragment 的 `commit()` 会把事务加入 FragmentManager 队列：它
 - 源窗口、目标窗口与 transition leash 的时序没有对齐；
 - alpha（透明度）、圆角、模糊或遮罩改变了合成条件。
 
-应同时记录元素准备回调、目标页首个 traversal、窗口 transition 和对应 layer present。源窗口迟到或显示合成迟到时，优化目标 Activity 的 XML 覆盖不到这两处，要把排查范围扩到源窗口和显示端。
+这里我们要同时记录元素准备回调、目标页首个 traversal、窗口 transition 和对应 layer present。源窗口迟到或显示合成迟到时，排查范围要扩到源窗口和显示端，目标 Activity 的 XML 优化只覆盖目标页自己的构建。
 
 <!-- gracker-diagram: ch07-02-shared-element-dependencies -->
 ![共享元素转场的多项依赖](../../assets/diagrams/ch07/ch07-02-shared-element-dependencies.png)
@@ -673,7 +681,7 @@ Android 15 移除了预测性返回的开发者选项。应用完成 opt-in（�
 - 当前回调是否消费了系统返回，让系统预测动画失去运行机会；
 - 当前窗口、目标窗口或 home/task surface（桌面/任务 Surface） 的 leash 与 display frame 是否按时。
 
-不要预设现场存在名为 `predictive_back_progress` 的标准 counter。返回手势的输入、进度和参与者可沿 SystemUI `EdgeBackGestureHandler`、WindowManager Shell transition 与 Winscope 的相关记录追踪；Perfetto 中可见的事件取决于平台版本、插桩和已启用的数据源。
+名为 `predictive_back_progress` 的标准 counter 未必存在，返回手势的输入、进度和参与者，我们沿 SystemUI `EdgeBackGestureHandler`、WindowManager Shell transition 与 Winscope 的相关记录追踪；Perfetto 中可见的事件取决于平台版本、插桩和已启用的数据源。
 
 需要验证 progress 回调时序时，用应用自身插桩（例如 `Trace.beginSection("onBackProgressed")`）或 Winscope 的 Shell 参与者。
 
@@ -684,7 +692,7 @@ Android 15 移除了预测性返回的开发者选项。应用完成 opt-in（�
 
 Android 16（API 36）起，可以使用 `PRIORITY_SYSTEM_NAVIGATION_OBSERVER` 观察系统导航而不消费返回。只有其他默认或更高优先级回调没有消费返回、系统即将执行默认导航时，才会通知观察者。API 36 中，同一 dispatcher（返回回调分发器）同时只能注册一个观察回调；Android 17（API 37）取消了这一数量限制，多个观察回调的调用顺序未定义。
 
-`PRIORITY_OVERLAY`（菜单、导航抽屉等界面浮层的返回优先级）高于 `PRIORITY_DEFAULT`（默认优先级），两者都会参与返回消费。用这类回调做日志或状态观察，可能阻止系统预测动画；动画缺失与渲染掉帧要分开判断。优先级与观察者边界见 [OnBackInvokedDispatcher API 参考](https://developer.android.com/reference/android/window/OnBackInvokedDispatcher)和 [Android 17 基线定义](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/OnBackInvokedDispatcher.java)。
+`PRIORITY_OVERLAY`（菜单、导航抽屉等界面浮层的返回优先级）高于 `PRIORITY_DEFAULT`（默认优先级），两者都会参与返回消费。用这类回调做日志或状态观察，可能阻止系统预测动画；动画缺失与渲染掉帧要分开判断。优先级与观察者的规则见 [OnBackInvokedDispatcher API 参考](https://developer.android.com/reference/android/window/OnBackInvokedDispatcher)和 [基线源码定义](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/OnBackInvokedDispatcher.java)。
 
 返回预览的内容要从现场确认：跨 Activity、跨任务和返回桌面时，参与的 surfaces 由导航状态与 Shell transition 决定，我们以 Winscope 的参与者和 layer tree（图层树） 为准。
 
@@ -706,7 +714,7 @@ Dialog 和 PopupWindow 都会向 WindowManager 增加窗口对象，并拥有各
 
 图：Dialog / PopupWindow 的新 ViewRoot 通常仍与宿主共用 UI Looper。新 layer 既可能增加主线程与渲染工作，也可能改变 HWC 分配；是否 CLIENT 必须看实际合成类型和显示结果。
 
-### Notification 展开与折叠：责任进程在 SystemUI
+### Notification 展开与折叠的责任进程
 
 通知面板的展开、折叠、分组和 Quick Settings（快捷设置） 动画，主要由 SystemUI 生成 UI 帧。普通应用在发布或更新通知时通过 Binder 提交 Notification；动画期间如果通知内容没有更新，应用进程可能完全不在关键路径上，关键路径基本落在 SystemUI 一侧。
 
@@ -723,14 +731,14 @@ Dialog 和 PopupWindow 都会向 WindowManager 增加窗口对象，并拥有各
 
 以 Android 12（API 31）及更高版本为目标的应用，自定义通知会被系统放入标准模板，以保持图标、展开区域和操作的一致性。自定义内容的处理成本仍然存在：复杂 RemoteViews、图片尺寸、更新频率和分组规模依旧作用在 SystemUI 上。
 
-如果 SystemUI 的 SurfaceFrame 按时而 DisplayFrame 迟到，我们再检查遮罩、壁纸、状态栏、导航栏、当前 App 和通知面板的合成。应用自己的 App FrameTimeline 代表不了通知面板。
+如果 SystemUI 的 SurfaceFrame 按时而 DisplayFrame 迟到，我们再检查遮罩、壁纸、状态栏、导航栏、当前 App 和通知面板的合成。应用自己的 App FrameTimeline 看到的只是应用自己的帧。
 
 <!-- gracker-diagram: ch07-02-notification-systemui-path -->
 ![通知发布与面板动画的责任进程](../../assets/diagrams/ch07/ch07-02-notification-systemui-path.png)
 
 图：应用提交通知数据，SystemUI 负责面板内容应用与动画。通知未更新时，普通应用可能不在展开动画的关键路径上；应看 SystemUI 的帧以及整屏合成。
 
-### 桌面滑动与多任务切换：以 OEM（设备厂商） 现场为准
+### 桌面滑动与多任务切换：OEM（设备厂商）实现差异
 
 #### Launcher 桌面
 
@@ -746,7 +754,7 @@ AOSP 的 Launcher3 提供 Workspace、CellLayout、Widget 与 Quickstep（手势
 5. SurfaceFlinger 的可见 layers、composition 与 present；
 6. sched、CPU frequency、thermal 和 GPU 记录。
 
-发现 RenderThread 位于小核时，还要继续验证唤醒等待、CPU capacity、频率与同帧工作量。单凭一帧的 CPU 编号，还撑不起“调度器导致卡顿”的结论。
+发现 RenderThread 位于小核时，还要继续验证唤醒等待、CPU capacity、频率与同帧工作量。一帧的 CPU 编号只是一条线索，要下“调度器导致卡顿”的结论，得把这几项一起看。
 
 #### Recents / Overview
 
@@ -762,7 +770,7 @@ AOSP Quickstep 由 Launcher3 实现，窗口组织和动画还依赖 WindowManag
 
 Task snapshot 通过 `TaskSnapshot` 携带 HardwareBuffer（硬件图形缓冲区）、色彩空间、方向和裁剪等信息。Launcher 采样硬件 buffer，与执行普通图片文件解码是两回事；压力更多来自 snapshot 获取时机、卡片数量、纹理采样、显存/带宽和整屏合成。某些阶段会继续使用 live task surface（实时任务 Surface），把每张卡片都解释成静态截图会出错。
 
-在 Winscope 中，应检查 Shell transition 的参与者、WindowManager 状态、SurfaceFlinger layers 和 transactions；再在 Perfetto 中对齐 Launcher/SystemUI/system_server 的线程、输入、snapshot 相关 Binder、GPU 与 DisplayFrame。若动画卡片移动正常而内容停住，需要辨别当前看到的是 snapshot、旧 buffer 还是 live surface。
+我们在 Winscope 中先查 Shell transition 的参与者、WindowManager 状态、SurfaceFlinger layers 和 transactions，再到 Perfetto 中对齐 Launcher/SystemUI/system_server 的线程、输入、snapshot 相关 Binder、GPU 与 DisplayFrame。若动画卡片移动正常而内容停住，需要辨别当前看到的是 snapshot、旧 buffer 还是 live surface。
 
 <!-- gracker-diagram: ch07-02-recents-snapshot-live -->
 ![Recents 中实时画面与任务快照](../../assets/diagrams/ch07/ch07-02-recents-snapshot-live.png)
@@ -820,7 +828,7 @@ WebView 是可以独立更新的组件。平台源码可以锚定 `android-17.0.
 | 视频晚而页面滚动正常 | 独立媒体 layer、codec（编解码器）、fence、HWC |
 | host buffer（宿主缓冲区）已提交但屏幕晚 | SurfaceFlinger/HWC、DisplayFrame |
 
-Renderer 退出应结合进程生命周期、LMK（低内存终止）/OOM（内存不足） 记录与 `WebViewClient.onRenderProcessGone()` 判断。除非应用自行插桩，别预设 trace 中存在名为 `render_process_gone` 的 slice。完整结构见 [WebView 渲染管线](../ch13-rendering-pipelines/09-webview-rendering.md) 和 [WebView 性能优化实战](../../part5-app/ch22-rendering-practice/16-webview-optimization.md)。
+Renderer 退出应结合进程生命周期、LMK（低内存终止）/OOM（内存不足） 记录与 `WebViewClient.onRenderProcessGone()` 判断。除非应用自行插桩，trace 里未必有名为 `render_process_gone` 的 slice。完整结构见 [WebView 渲染管线](../ch13-rendering-pipelines/09-webview-rendering.md) 和 [WebView 性能优化实战](../../part5-app/ch22-rendering-practice/16-webview-optimization.md)。
 
 <!-- gracker-diagram: ch07-02-webview-host-boundary -->
 ![WebView 网页、宿主与独立媒体层](../../assets/diagrams/ch07/ch07-02-webview-host-boundary.png)
@@ -849,7 +857,7 @@ Renderer 退出应结合进程生命周期、LMK（低内存终止）/OOM（内�
 
 RecyclerView、Fragment、WebView provider 和地图 SDK 都可以独立更新，所以复现报告要相应记录它们的版本。厂商 Launcher、SystemUI、HWC、GPU 驱动与调度策略也可能偏离 AOSP 参考实现。
 
-内核侧通用的记录包括 sched wakeup/switch（调度唤醒/切换）、CPU frequency/idle（频率/空闲状态）、thermal、dma-buf（设备间共享缓冲区） 与 dma-fence；设备可见的 GPU、display、HWC 和厂商调度事件由 SoC 与构建配置决定。缺少某个厂商 tracepoint 时，就承认“不足以继续归因”，线程名称或 CPU 编号补不出这个结论。
+内核侧通用的记录包括 sched wakeup/switch（调度唤醒/切换）、CPU frequency/idle（频率/空闲状态）、thermal、dma-buf（设备间共享缓冲区） 与 dma-fence；设备可见的 GPU、display、HWC 和厂商调度事件由 SoC 与构建配置决定。缺少某个厂商 tracepoint 时，结论就停在“不足以继续归因”，线程名称或 CPU 编号替不了这个 tracepoint。
 
 ### 复盘模板
 
@@ -957,7 +965,7 @@ RecyclerView、Fragment、WebView provider 和地图 SDK 都可以独立更新�
 
 图：原文另列的 TypedArray 回收问题，截图展示 finally 中补充 recycle() 的处理；图内未展示内存增长曲线或动画泄漏引用链。
 
-公开材料没有给出该泄漏修复前后的 GC pause（垃圾回收暂停） 分位值或 JankStats 对照。因此这里只保留“修复引用链与生命周期”这一结论，该动画泄漏修复前后的堆大小、GC 次数和卡顿率缺少对应公开数据，不采用。
+公开材料没有给出该泄漏修复前后的 GC pause（垃圾回收暂停） 分位值或 JankStats 对照。所以这里只保留“修复引用链与生命周期”这一结论；该动画泄漏修复前后的堆大小、GC 次数和卡顿率没有对应的公开数据，我们就不写数字。
 
 #### 从现象到根因
 
@@ -995,10 +1003,12 @@ AndroidPerformance 还公开过两份分别标为低内存与正常内存的冷�
 
 ![正常内存冷启动 trace](https://www.androidperformance.com/images/15688228638217.jpg)
 
-表中的箭头区间和线程状态统计区间不同，不能混用；“首帧附近”也没有独立的实际呈现时间证据。不可中断等待合计已包含带 `Block I/O` 的子类，二者不能重复相加。`D` 表示不可中断等待，组合 `K` 才含“可被致命信号唤醒”的标志；WakeKill 和存储 I/O 只是其中的可能项。Running 是线程实际执行时间。两份样本的 Running 时间接近，可优先检查额外等待与内存活动；但温度、缓存和后台负载等条件未完整公开，截图不能把等待增量全部归因于内存压力，还需调用栈与同条件对照，核对调用路径、频率和计算量是否变化。
+读这张表时，我们先把两个区间分开：箭头区间量的是 bindApplication 到首帧附近，线程状态统计区间是另一段，两者各算各的；“首帧附近”这个终点，也没有独立的实际呈现时间记录可以核对。再看等待列：不可中断等待合计已经把带 `Block I/O` 的子类算在里面，直接读合计即可。`D` 表示不可中断等待，组合 `K` 才含“可被致命信号唤醒”的标志；WakeKill 和存储 I/O 只是其中的可能项。Running 是线程实际执行时间。
+
+两份样本的 Running 时间接近，所以我们先查额外的等待与内存活动。不过温度、缓存和后台负载等条件并没有完整公开，内存压力此时只是等待增量的候选原因；要坐实，还得有调用栈与同条件对照，核对调用路径、频率和计算量是否变化。
 
 
-整机内存的证据链上，我们查看 PSI memory（内存压力指标）、direct reclaim（内存回收）、kswapd（内核后台回收线程）、swap/zram（压缩内存交换区） I/O（交换空间/压缩内存读写）、major fault（需要从存储读取数据的主缺页）、lmkd（低内存终止守护进程） 事件和前台线程状态。现代 lmkd 主要依据 PSI 与进程优先级工作，旧内核中的 lowmemorykiller 日志和固定 minfree 阈值方案直接套用行不通。
+整机内存这条线，我们查看 PSI memory（内存压力指标）、direct reclaim（内存回收）、kswapd（内核后台回收线程）、swap/zram（压缩内存交换区） I/O（交换空间/压缩内存读写）、major fault（需要从存储读取数据的主缺页）、lmkd（低内存终止守护进程） 事件和前台线程状态。现代 lmkd 主要依据 PSI 与进程优先级工作，旧内核中的 lowmemorykiller 日志和固定 minfree 阈值方案直接套用行不通。
 
 #### 修复与效果
 
@@ -1006,7 +1016,7 @@ AndroidPerformance 还公开过两份分别标为低内存与正常内存的冷�
 
 Android 14 起，应用不再收到部分旧的 `TRIM_MEMORY_RUNNING_*（运行中内存压力）` 回调；对应常量在 API 35 被弃用。应用仍可结合 `TRIM_MEMORY_UI_HIDDEN`（界面进入后台）、后台状态和自身内存预算释放可重建资源；旧式“运行中低内存”通知在当前版本已经收不到，释放时机由应用自己掌握。
 
-验收至少包含重复进退房的 heap 曲线、GC pause、FrameTimeline、native/graphics 内存、PSI 和热状态。只看到 Java heap 下降，还证明不了 GPU buffer（图形缓冲区） 或整机内存压力已经改善。
+验收至少包含重复进退房的 heap 曲线、GC pause、FrameTimeline、native/graphics 内存、PSI 和热状态。Java heap 降了，说明的也只是 Java 堆这一项；GPU buffer（图形缓冲区） 和整机内存压力是否改善，要分别看它们各自的记录。
 
 来源：[WeSing 复盘](https://cloud.tencent.com/developer/article/2372774)、[Android 低内存案例](https://www.androidperformance.com/2019/09/18/Android-Jank-Due-To-Low-Memory/)、[ComponentCallbacks2](https://developer.android.com/reference/android/content/ComponentCallbacks2)。
 
@@ -1143,12 +1153,12 @@ ADPF Performance Hint Session（性能提示会话） 可以报告参与周期�
 
 官方最佳实践建议进行长时间运行测试，至少覆盖 15 分钟，以观察温度和性能趋于稳定后的状态。测试还要固定亮度、充电状态、环境温度、网络和游戏内容。
 
-#### 效果与 Android 17 边界
+#### 效果比较与平台能力差异
 
 这个案例的收益来自提前降低长期维持不住的负载，画质和目标帧率本身也发生了变化。比较时要同时报告画质档位、实际 render scale、目标/显示/提交帧率、功耗和 thermal headroom，只比较平均 FPS 会漏掉关键差异。
 
 
-Android 17 / API 37 继续提供 Thermal API、ADPF 与 CPU/GPU headroom 相关能力。设备支持和厂商映射仍有差异；`getThermalHeadroom()` 返回 NaN（无有效数值） 时，要考虑调用间隔或设备不支持。相同的热状态等级也换算不成统一的 CPU/GPU 频率。
+Android 17 / API 37 继续提供 Thermal API、ADPF 与 CPU/GPU headroom 相关能力。设备支持和厂商映射仍有差异；`getThermalHeadroom()` 返回 NaN（无有效数值） 时，要考虑调用间隔或设备不支持。同一个热状态等级，对应的 CPU/GPU 频率也因设备而异。
 
 来源：[Netmarble ADPF 案例](https://developer.android.com/stories/games/netmarble-got-adpf)、[ADPF Thermal API](https://developer.android.com/games/optimize/adpf/thermal)、[ADPF 最佳实践](https://developer.android.com/games/optimize/adpf/best-practices-adpf)。
 
@@ -1162,9 +1172,9 @@ Android 17 / API 37 继续提供 Thermal API、ADPF 与 CPU/GPU headroom 相关�
 | SF CLIENT/显示链 | 历史截图含 missed frame | hasClientComposition、SF/HWC 长区间；GPU 尚需补证 | SurfaceFlinger/HWC/GPU | 按最早依赖验证 layer 条件或 HWC/驱动 |
 | Netmarble 热限制 | 长会话帧率波动 | thermal headroom 与持续性能 | 应用负载、Power/Thermal HAL（功耗/温控硬件抽象层）、SoC | 动态分辨率与目标帧率 |
 
-表中的“责任边界”不表示团队归属。应用 layer 属性可能增加显示侧成本，系统内存压力也会放大应用 I/O；这个字段提示下一步要找哪类记录、动用哪一侧的修改权限。
+表中的“责任边界”一栏标的是机制所在的一侧，团队归属要另外判断：应用 layer 属性可能增加显示侧成本，系统内存压力也会放大应用 I/O。这一栏提示的是下一步找哪类记录、动用哪一侧的修改权限。
 
-### Android 17 复现实验清单
+### 复现实验清单
 
 #### App 主线程、GC 与调度
 
