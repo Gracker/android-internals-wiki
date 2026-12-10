@@ -9,7 +9,7 @@
 <!-- gracker-diagram: ch10-index-01-three-questions -->
 ![从增长、持有到体验影响](../../assets/diagrams/ch10/ch10-index-01-three-questions.png)
 
-图：三个问题互相补充：分类指标定位增长范围，所有权证据说明谁仍持有资源，同一业务窗口的时间线检验体验影响。
+图：三个问题互相补充：分类指标定位增长范围，持有关系说明谁仍持有资源，同一业务窗口的时间线检验体验影响。
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；涉及 PSI（资源压力导致任务停顿的时间）、cgroup v2（控制组机制）、回收与内核内存统计时，内核核对版本为 `android17-6.18-2026-06_r6`；旧版本差异保留在对应专题中，结论范围不超过 Android 17。
 
@@ -23,7 +23,7 @@
 <!-- gracker-diagram: ch10-index-02-topic-navigation -->
 ![四篇专题按现场问题选读](../../assets/diagrams/ch10/ch10-index-02-topic-navigation.png)
 
-图：10.1 提供 App 排障主线；按低内存、分配抖动或图形资源线索进入 10.2–10.4。专题之间可以交叉取证，不是固定执行顺序。
+图：10.1 提供 App 排障主线；按低内存、分配抖动或图形资源线索进入 10.2–10.4。专题之间可以交叉取证，先后顺序按现场问题来定。
 
 ## 按现象选择入口
 
@@ -50,11 +50,11 @@
 <!-- gracker-diagram: ch10-index-03-business-window -->
 ![先固定现场条件，再对齐阶段](../../assets/diagrams/ch10/ch10-index-03-business-window.png)
 
-图：先定义可重复操作与等待区间，保存设备、构建、ART 模块、应用、ABI、负载和前后台状态。轨道仅示意按共同时间基准对齐；不同统计值不因此变成同一计量口径。
+图：先定义可重复操作与等待区间，保存设备、构建、ART 模块、应用、ABI、负载和前后台状态。轨道只表示各阶段按共同时间基准对齐，各个统计值仍按各自的统计范围来算。
 
 ### 2. 确定内存域
 
-窗口固定后，接下来确定增长落在哪个内存域。我们至少从以下视角调查；这些视角互相交叉，统计时按域分别记录与比较。其中线程和文件描述符是资源线索，PSI 衡量资源压力造成的任务停顿，属于时间维度的压力信号（见 [PSI 官方说明](https://docs.kernel.org/accounting/psi.html)）：
+窗口固定后，接下来要确定增长落在哪个内存域。我们至少从下面几个视角去看，它们互相交叉，所以统计时按域分别记录、分别比较。这里面线程和文件描述符属于资源线索，PSI 衡量的是资源压力造成的任务停顿，算时间维度上的压力信号（见 [PSI 官方说明](https://docs.kernel.org/accounting/psi.html)）：
 
 - ART managed heap（由 ART 管理的 Java/Kotlin 对象堆）；
 - Native heap；
@@ -66,32 +66,32 @@
 <!-- gracker-diagram: ch10-index-04-investigation-views -->
 ![容量、资源与压力分别解释](../../assets/diagrams/ch10/ch10-index-04-investigation-views.png)
 
-图：这些是交叉的调查视角：ART 与 Native 堆可由匿名映射承载，图形资源也可能进入其他统计；线程数、FD 数和 PSI 不是另一套堆字节数。
+图：这些是交叉的调查视角：ART 与 Native 堆可由匿名映射承载，图形资源也可能进入其他统计；线程数、FD 数和 PSI 属于资源线索与压力信号，和堆字节数分开记。
 
-视角确定之后，还要弄清各域的回收责任。GC 主要回收 managed heap 中不可达对象占用的堆空间。部分 Java 对象关联的 Native 分配通过 `NativeAllocationRegistry` 登记，对象不可达后由清理机制调用登记的释放函数（见 [固定 r1 源码](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/luni/src/main/java/libcore/util/NativeAllocationRegistry.java)）。这条清理路径只覆盖登记过的分配，所以其余的 Native、Surface、codec（编解码器）、GPU 或内核资源，要逐类核对 owner（资源持有者）、关闭责任、共享引用和异步工作完成条件。
+视角确定之后，我们还要弄清各域由谁负责回收。GC 主要回收 managed heap 中不可达对象占用的堆空间。部分 Java 对象关联的 Native 分配通过 `NativeAllocationRegistry` 登记，对象不可达后由清理机制调用登记的释放函数（见 [固定 r1 源码](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/luni/src/main/java/libcore/util/NativeAllocationRegistry.java)）。这条清理路径只覆盖登记过的分配，所以其余的 Native、Surface、codec（编解码器）、GPU 或内核资源，要逐类核对 owner（资源持有者）、关闭责任、共享引用和异步工作完成条件。
 
 <!-- gracker-diagram: ch10-index-05-gc-native-boundary -->
 ![Java 可达性可以关联已登记 Native 清理](../../assets/diagrams/ch10/ch10-index-05-gc-native-boundary.png)
 
-图：部分 Native 分配登记了与 Java 对象关联的释放函数；对象不可达后可经清理机制触发释放。图中不承诺执行时机，也不表示所有 Native 或 GPU backing 已同步回收。
+图：部分 Native 分配登记了与 Java 对象关联的释放函数；对象不可达后可经清理机制触发释放。图里只画到可以触发释放这一步，具体什么时候执行、Native 和 GPU backing 有没有同步回收，都要另外确认。
 
 ### 3. 区分 live set、churn 与峰值
 
-确定内存域之后，我们用不同工具区分 live set、churn 与峰值：
+内存域确定之后，我们接着把 live set、churn 与峰值分开看，不同的问题对应不同的工具：
 
 - heap dump（堆转储）用于分析转储中的对象与引用链；记录采集工具是否先触发 GC 及其对象过滤策略，转储也会扰动进程内存（见 [官方工具说明](https://developer.android.com/studio/profile/capture-heap-dump)）；
 - ART allocation profile（分配剖析）用于分析分配调用栈与分配速率；
 - Native heap profile 用于分析 `malloc`/`free`；
 - Perfetto 用于对齐 GC、调度、frame（帧）、fault（缺页）、PSI 与业务阶段；
 - `dumpsys meminfo` 和 smaps（进程内存映射明细）用于确定统计分类与映射归属；
-- DMA-BUF、memtrack 和 GpuService 分别提供图形对象、分类或驱动上报证据；先确认设备支持、权限、覆盖范围与采集完整性，缺的数据按未知处理，不计成 0。
+- DMA-BUF、memtrack 和 GpuService 分别提供图形对象、分类或驱动上报的数据；用之前先确认设备支持、权限、覆盖范围与采集完整性，缺的数据记为未知，不填成 0。
 
-工具标签能把调查范围缩小到具体的内存域和分配路径；要提出可验证的修复方案，我们还要拿到 owner、对象生命周期或调用栈。
+这些工具标签能把调查范围缩小到具体的内存域和分配路径；要提出可验证的修复方案，我们还要拿到 owner、对象生命周期或调用栈。
 
 <!-- gracker-diagram: ch10-index-06-tool-evidence -->
 ![按问题选择工具，区分创建与持有](../../assets/diagrams/ch10/ch10-index-06-tool-evidence.png)
 
-图：heap dump 查对象引用；分配剖析查创建热点和速率；时间线检验体验相关性；映射与图形统计限定增长范围。工具提供的证据不同，创建栈不能代替保留引用图。
+图：heap dump 查对象引用；分配剖析查创建热点和速率；时间线检验体验相关性；映射与图形统计限定增长范围。几种工具给出的材料各不相同，创建栈说明对象在哪里创建，保留引用图才说明对象为什么还在。
 
 ### 4. 做单变量对照实验
 
@@ -102,15 +102,15 @@
 <!-- gracker-diagram: ch10-index-07-single-variable -->
 ![单变量实验同时观察收益与代价](../../assets/diagrams/ch10/ch10-index-07-single-variable.png)
 
-图：保留同一负载和现场条件，一次调整一个变量；同时比较内存、CPU、I/O、GC、帧超期、命中率与尾延迟。根据证据选择保留或继续调整，不预设缓存越小越好。
+图：保留同一负载和现场条件，一次调整一个变量；同时比较内存、CPU、I/O、GC、帧超期、命中率与尾延迟。保留还是继续调整，以这些数据为准；缓存越小越好这类预设，留给实验结果来检验。
 
 ## 阅读建议
 
-入口表按现象分流，这里再补充几条跨专题的读法：
+入口表按现象分流；跨专题的读法，我们再补几条：
 
 - App 侧排障从 10.1 开始，再按内存域进入对应小节。
 - OOM、GC 抖动和前后台恢复问题，建议与第 4 章的 ART、lmkd、MemoryLimiter、内核回收章节对照。
-- 图形与渲染问题要把 10.4 和渲染专题放在同一时间线分析，避免只看 Java heap。
+- 图形与渲染问题要把 10.4 和渲染专题放在同一时间线分析，Java heap 之外还要看图形内存。
 - 平台或 OEM（设备厂商）调试还应保存 cgroup、PSI、lmkd（低内存终止守护进程）、MemoryLimiter 与 ART 配置，设备实际状态以这些现场配置为准，API level 说明的是框架版本。
 
 ## 证据边界
@@ -118,13 +118,13 @@
 全章的结论，我们按这几条标准把关：
 
 - 数据要有源码路径、官方文档或可复现实验支撑。
-- PSS、RSS、Java heap、Native allocated 和 GPU memory 维持各自的统计范围，合计之前先核对口径。
+- PSS、RSS、Java heap、Native allocated 和 GPU memory 各有各的统计范围，合计之前先核对它们是怎么算的。
 - `System.gc()`、`WeakReference`、对象池、WebP、SparseArray、异步线程的讨论都限定在具体场景，是否适用要看场景条件。
-- 证明泄漏要靠重复观察，一次快照不够；确认资源已经释放，一次 GC 之后仍要继续观察。
+- 证明泄漏要靠重复观察，一次快照只能算一个时间点；确认资源已经释放，一次 GC 之后仍要继续观察。
 - 性能收益必须注明设备、构建、负载、指标和对照条件。
 
 
 <!-- gracker-diagram: ch10-index-08-evidence-boundaries -->
 ![结论保留口径、重复性与对照条件](../../assets/diagrams/ch10/ch10-index-08-evidence-boundaries.png)
 
-图：快照、GC 和工具标签都只是一段证据。泄漏与释放结论需结合重复业务、持有关系及资源生命周期；性能收益需保存可复查的现场条件。
+图：快照、GC 和工具标签各自只是其中一段材料。泄漏与释放结论需结合重复业务、持有关系及资源生命周期；性能收益需保存可复查的现场条件。

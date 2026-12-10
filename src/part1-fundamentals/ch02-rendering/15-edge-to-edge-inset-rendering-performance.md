@@ -77,9 +77,9 @@ related_chapters:
 
 # Android 17 Edge-to-Edge 渲染与 WindowInsets 处理性能
 
-Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edge（内容延伸到系统栏和屏幕缺口后方）。它改变的是窗口布局、系统栏背景和 Insets（系统界面占用或建议避让的边缘区域）的责任边界，不会为应用更换渲染管线。
+Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edge（内容延伸到系统栏和屏幕缺口后方）。它改变的是三件事：窗口布局、系统栏背景，以及 Insets（系统界面占用或建议避让的边缘区域）由谁负责。应用自己的渲染管线原样保留。
 
-普通 View 或 Compose 页面仍沿 `ViewRootImpl → HWUI RenderThread（硬件加速渲染线程）→ App Window BLAST（应用窗口缓冲队列）→ SurfaceFlinger → HWC（Hardware Composer，硬件合成器）` 生成并显示；状态栏、导航栏、桌面 caption（标题栏）和 IME（输入法窗口）则作为系统 UI 或受控 Surface 参与同一 Display 的合成。
+所以普通 View 或 Compose 页面仍沿 `ViewRootImpl → HWUI RenderThread（硬件加速渲染线程）→ App Window BLAST（应用窗口缓冲队列）→ SurfaceFlinger → HWC（Hardware Composer，硬件合成器）` 生成并显示；状态栏、导航栏、桌面 caption（标题栏）和 IME（输入法窗口）则作为系统 UI 或受控 Surface 参与同一 Display 的合成。
 
 我们做性能分析时，先把问题分到三类里：
 
@@ -87,18 +87,18 @@ Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edg
 2. **Insets 数据**：哪些系统区域与当前窗口相交，何时分发给 View 树；
 3. **像素与 layer（合成图层）**：当前帧哪些内容重绘，SurfaceFlinger 与 HWC 最终如何合成。
 
-这三层要分开查，混在一起容易看错对象：透明系统栏会被当成新增 GPU 合成层，Insets 动画会被当成每帧完整重新布局。
+这三层要分开查。混在一起容易看错对象：透明系统栏会被当成新增 GPU 合成层，Insets 动画会被当成每帧完整重新布局。
 
 <!-- gracker-diagram: ch02-15-three-responsibility-boundaries -->
 ![Edge-to-Edge 的三层责任：几何、数据、像素](../../assets/diagrams/ch02/ch02-15-three-responsibility-boundaries.png)
 
-图：窗口是否延伸到系统栏后方属于几何策略；WindowInsets 告知各组件需要避让的区域；应用和系统窗口最终各自产生像素并参与合成。DecorView color view 画入当前 App Window buffer，透明配置本身不能证明新增 Layer 或 HWC CLIENT 回退。
+图：窗口是否延伸到系统栏后方属于几何策略；WindowInsets 告知各组件需要避让的区域；应用和系统窗口最终各自产生像素并参与合成。DecorView color view 画入当前 App Window buffer，透明配置本身说明不了新增 Layer 或 HWC CLIENT 回退。
 
-## 1. Android 15 到 Android 17 的行为边界
+## 1. Android 15 到 Android 17 的行为变化
 
 ### 1.1 Edge-to-Edge 由运行平台和 target SDK 共同决定
 
-我们先把版本边界划清楚：在 Android 15 及更高版本设备上，target SDK 35 及以上的应用默认使用 Edge-to-Edge。Android 15 为 target 35 留过 `windowOptOutEdgeToEdgeEnforcement` 临时退出项；Android 16 上，target SDK 36 及以上时该退出项被禁用。Android 17 延续这条边界，Edge-to-Edge 模型仍是这一套。
+我们先把版本条件说清楚：在 Android 15 及更高版本设备上，target SDK 35 及以上的应用默认使用 Edge-to-Edge。Android 15 为 target 35 留过 `windowOptOutEdgeToEdgeEnforcement` 临时退出项；Android 16 上，target SDK 36 及以上时该退出项被禁用。Android 17 沿用这套模型。
 
 落到源码上，`PhoneWindow` 里对应两项兼容性变更：
 
@@ -107,7 +107,7 @@ Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edg
 
 强制条件成立后，`PhoneWindow` 会设置 `PRIVATE_FLAG_EDGE_TO_EDGE_ENFORCED`，把 `mDecorFitsSystemWindows` 置为 `false`，并把状态栏颜色和导航栏分隔线颜色置为透明。`mDecorFitsSystemWindows = false` 之后，Decor 不再把内容自动限制在系统栏以内；此时再调用 `Window.setDecorFitsSystemWindows()`，也换不回旧布局策略。
 
-> 版本判断应同时记录 Android 设备版本和 target SDK，不能只看 `compileSdk`（编译时使用的 API 级别）或设备系统版本。
+> 版本判断要同时记录 Android 设备版本和 target SDK，只看 `compileSdk`（编译时使用的 API 级别）或设备系统版本是不够的。
 
 ### 1.2 四类可见变化
 
@@ -118,15 +118,15 @@ Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edg
 | 三键导航栏 | 内容仍画到其后；默认可有 80% 不透明的对比度保护 | 手势导航和三键导航的颜色行为应分别处理 |
 | Display cutout（屏幕缺口） | 非浮动窗口的 `DEFAULT`、`SHORT_EDGES`、`NEVER` 按 `ALWAYS` 处理 | 用 `displayCutout()` 保护关键内容，不能依靠黑边 |
 
-同一批变化里还有 `Configuration` 尺寸：Android 15 起，target 35 及以上应用的 `screenWidthDp`、`screenHeightDp` 不再排除系统栏，尺寸与系统栏 Insets 解耦。资源限定符仍可使用这些值；运行时要拿布局几何，就改用实际容器、`WindowMetrics`（窗口边界指标）和 `WindowInsets`。
+同一批变化里还有 `Configuration` 尺寸。Android 15 起，target 35 及以上应用的 `screenWidthDp`、`screenHeightDp` 不再排除系统栏，尺寸与系统栏 Insets 解耦。资源限定符仍可使用这些值；运行时要拿布局几何，就改用实际容器、`WindowMetrics`（窗口边界指标）和 `WindowInsets`。
 
 ### 1.3 `enableEdgeToEdge()` 实际做了什么
 
-`WindowCompat.enableEdgeToEdge(window)` 从 AndroidX Core 1.17.0 开始提供。按 [Core 1.17.0 源码包](https://dl.google.com/dl/android/maven2/androidx/core/core/1.17.0/core-1.17.0-sources.jar) 中的 `androidx/core/view/WindowCompat.java`，它会让内容延伸到窗口边缘、请求透明系统栏颜色，并按运行平台设置 cutout 模式；API 29 及以上还会关闭状态栏与导航栏对比度保护。系统栏图标明暗和三键导航保护背景不在它的工作范围内：应用要根据栏后内容通过 `WindowInsetsControllerCompat` 自己配置图标明暗，并按需处理三键导航背景。
+`WindowCompat.enableEdgeToEdge(window)` 从 AndroidX Core 1.17.0 开始提供。按 [Core 1.17.0 源码包](https://dl.google.com/dl/android/maven2/androidx/core/core/1.17.0/core-1.17.0-sources.jar) 中的 `androidx/core/view/WindowCompat.java`，它会让内容延伸到窗口边缘、请求透明系统栏颜色，并按运行平台设置 cutout 模式；API 29 及以上还会关闭状态栏与导航栏对比度保护。剩下两件事要应用自己做：系统栏图标明暗由应用根据栏后内容通过 `WindowInsetsControllerCompat` 配置，三键导航的保护背景也按需处理。
 
-它在不同系统版本上走不同的兼容路径，把它当成一组固定的 legacy flag（旧版窗口标志）来理解，跨版本就会出错：Android 15 及以上的强制场景中，平台自身的 `PhoneWindow` 已经决定 `decorFitsSystemWindows = false`，状态栏颜色和手势导航栏颜色的设置 API 已弃用且不再生效；三键导航的颜色设置仍要与手势导航分开判断。
+它在不同系统版本上走不同的兼容路径，我们按版本拆开看。把它当成一组固定的 legacy flag（旧版窗口标志）来理解，跨版本就会出错：Android 15 及以上的强制场景中，平台自身的 `PhoneWindow` 已经决定 `decorFitsSystemWindows = false`，状态栏颜色和手势导航栏颜色的设置 API 已弃用且不再生效；三键导航的颜色设置仍要与手势导航分开判断。
 
-## 2. Edge-to-Edge 没有改变标准 App Window 出图拓扑
+## 2. Edge-to-Edge 与标准 App Window 出图拓扑
 
 普通硬件加速 Activity 的出图主线维持原样，我们先把它摆出来对照：
 
@@ -177,7 +177,7 @@ SurfaceFlinger → HWC / RenderEngine → Display present
 
 评估 Edge-to-Edge 的 GPU 成本，对比的是同一设备、页面和导航模式下的 App GPU 与 RenderThread、SurfaceFlinger composition 和功耗；系统栏高度乘屏幕宽度代替测量并不合适。
 
-## 3. Android 17 的 WindowInsets 分发链
+## 3. WindowInsets 分发链
 
 ### 3.1 系统状态到 View 树
 
@@ -229,7 +229,7 @@ val safe = insets.getInsets(
 
 `ViewCompat.setOnApplyWindowInsetsListener()` 提供 AndroidX 兼容层和统一 API；“它能带来纳秒级调度优化”的说法缺乏依据。选 listener 还是 override（重写）方法，看组件封装方式和生命周期即可。
 
-### 3.4 消费语义要区分后代和兄弟节点
+### 3.4 消费语义中的后代与兄弟节点
 
 消费语义最要紧的区别在后代和兄弟节点。一个 `ViewGroup` 自身返回 consumed（已消费）时，分发会在进入其子树前停止；Android 11（API 30）及以上，`ViewGroup` 把相同输入 Insets 分别交给兄弟节点，前一个子节点消费与否，后一个拿到的输入都一样。target SDK 低于 30 的兼容路径仍保留旧的顺序消费行为。
 
@@ -246,19 +246,19 @@ val safe = insets.getInsets(
 
 图：当前 View 有 listener 时调用 listener，否则调用 onApplyWindowInsets。ViewGroup 自身返回 consumed 会停止其子树分发；现代路径把相同输入分别交给兄弟节点，前一个子节点的返回值不会覆盖后一个节点的输入。target < 30 的兼容路径仍会顺序消费。
 
-## 4. Insets Animation：两条路径不能混写
+## 4. Insets Animation 的两条分发路径
 
-`Choreographer` 按下面的顺序执行回调，Insets 动画的调度位置由此决定：
+排查 Insets 动画的开销时，我们先要知道动画帧落在 `Choreographer` 的哪个阶段。`Choreographer` 按下面的顺序执行回调，Insets 动画的调度位置由此决定：
 
 ```text
 INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT
 ```
 
-`InsetsController` 把动画帧安排到 `CALLBACK_INSETS_ANIMATION`，所以同一帧里的 Insets 动画工作排在普通 animation 之后、traversal 之前。这个顺序描述的只是回调阶段，布局是否发生要看该帧的实际请求。
+`InsetsController` 把动画帧安排到 `CALLBACK_INSETS_ANIMATION`，所以同一帧里的 Insets 动画工作排在普通 animation 之后、traversal 之前。这个顺序只说明回调阶段；布局发不发生，要看该帧的实际请求。
 
 ### 4.1 有动画回调：分发 `onProgress()`
 
-设置 `WindowInsetsAnimation.Callback` 后，动画生命周期包含四个阶段：
+窗口注册了 `WindowInsetsAnimation.Callback` 之后，走的是回调这条路，动画生命周期包含四个阶段：
 
 - `onPrepare()`：布局切换前记录起始状态；
 - `onStart()`：布局已切到结束状态后记录结束位置和 bounds（动画边界）；
@@ -271,13 +271,13 @@ INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT
 
 ### 4.2 同步 Insets 动画的启用条件
 
-`android-17.0.0_r1` 已包含同步 Insets 动画机制，窗口要走这条路，得先满足下面这些开关和条件：
+没有注册 View 动画 callback 的窗口，还有第二条路：同步 Insets 动画。`android-17.0.0_r1` 已包含这套机制，窗口要走这条路，得先满足下面这些开关和条件：
 
 1. `ActivityInfo.ENABLE_SYNCHRONIZED_INSETS_ANIMATION` 是从 Android 16 target 开始启用、允许设备覆盖的 compat change（兼容性变更开关）；
 2. `WindowState` 计算窗口是否允许同步动画，并把结果随 add 与 relayout result（窗口创建或重布局结果）交给 `ViewRootImpl`；
 3. `InsetsController` 的 `synced_insets_animation` aconfig flag（平台配置开关）必须开启；
 4. `ViewRootImpl` 还要求设备满足 high-end graphics（高性能图形设备）条件；
-5. 当前动画不能是 user-controlled（用户直接控制）或 resize animation，也不能已经注册 View 动画 callback。
+5. 当前动画由系统推进：user-controlled（用户直接控制）动画和 resize animation 都排除在外；窗口已经注册了 View 动画 callback 时，同样排除。
 
 这些条件全部成立时，`dispatchWindowInsetsAnimationProgress()` 会走 `notifyInsetsChanged()`，把动画进度 Insets 放入普通 apply 与 traversal 路径。源码注释说明这条路径资源开销更高，因此低端设备被排除在外。
 
@@ -290,7 +290,7 @@ INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT
 
 ### 4.3 IME 动画的时长与回调次数
 
-IME 动画的 duration（时长）、interpolator（插值器）、刷新率和实际回调数量，由系统实现、控制方式、掉帧和设备状态共同决定；“默认 300 ms、60 Hz 一定回调 18 次”在 Android 17 上当不了固定结论。
+IME 动画的 duration（时长）、interpolator（插值器）、刷新率和实际回调数量，由系统实现、控制方式、掉帧和设备状态共同决定；“默认 300 ms、60 Hz 一定回调 18 次”当不了固定结论。
 
 View 布局如果在动画开始时就已切到结束状态，就可以按官方建议用起点与终点的差值设置位移，避免在 `onProgress()` 中反复修改布局。下面的代码只展示关键状态；实际组件还要保存和恢复已有 translation。
 
@@ -345,11 +345,11 @@ Android 17 还改动了应用未自行处理的配置变更行为：例如旋转
 
 这会直接影响测试序列：旋转后的“IME 没有再次出现”不一定是 Insets 动画丢帧，我们先确认新 Activity 是否请求了 IME，再分析动画和布局性能。
 
-## 5. 正确处理静态 Insets
+## 5. 静态 Insets 的处理
 
-### 5.1 保留组件原始 padding，并只在值变化时更新
+### 5.1 组件原始 padding 与更新时机
 
-监听器可能因 attach（挂接到 View 树）、可见性、窗口移动、系统栏变化或应用主动请求而多次执行，所以下面的写法把每次读到的系统栏 Insets 都叠加到组件原始 padding 上，回调重复执行也不会累加。
+监听器可能因 attach（挂接到 View 树）、可见性、窗口移动、系统栏变化或应用主动请求而多次执行，所以我们下面的写法每次都用组件原始 padding 加上当前读到的系统栏 Insets，回调重复执行也不会累加。
 
 ```kotlin
 val initialLeft = list.paddingLeft
@@ -391,10 +391,10 @@ ViewCompat.setOnApplyWindowInsetsListener(list) { view, windowInsets ->
 - 列表背景和滚动内容可以延伸到系统栏后方，常见做法是设置内边距并关闭 `clipToPadding`（不按 padding 裁剪滚动内容）；
 - FAB（悬浮操作按钮）、输入框、底部操作按钮等交互控件应避开 `systemBars()`；
 - 依赖边缘滑动的 carousel（轮播控件）、bottom sheet（底部抽屉）或游戏控制区还要考虑 `systemGestures()`；
-- 三键导航栏背景保护可参考 `tappableElement()`，不要把手势 handle 高度硬编码成导航栏高度；
-- cutout、瀑布屏和圆角屏应按页面内容选择 `displayCutout()`、`waterfall()` 或 `safeDrawing()`，不能用统一的 24 dp 或 48 dp 常量。
+- 三键导航栏背景保护可参考 `tappableElement()`；手势 handle 高度要单独取，硬编码成导航栏高度会出错；
+- cutout、瀑布屏和圆角屏应按页面内容选择 `displayCutout()`、`waterfall()` 或 `safeDrawing()`，统一的 24 dp 或 48 dp 常量覆盖不了这些屏幕。
 
-### 5.3 Compose 的边界
+### 5.3 Compose 中的 Insets 处理
 
 标准 `ComposeView` 宿主仍画入当前 App Window，使用 `WindowInsets` modifier（布局修饰符）并不会让它变成独立 Surface。Compose 官方 Insets API 把消费关系纳入 modifier 布局，并可随 IME Insets 动画更新。
 
@@ -408,31 +408,31 @@ ViewCompat.setOnApplyWindowInsetsListener(list) { view, windowInsets ->
 
 ## 6. 多窗口、桌面窗口化与浮动 IME
 
-到了多窗口和桌面窗口化，单窗口下的结论要重新对一遍。每个顶层 Window 都有自己的 `ViewRootImpl`、Insets 状态、Surface 和 BLAST 队列；同一进程的 Activity、Dialog 或其他窗口如果共享 UI Looper（主线程消息循环），traversal 会在同一主线程串行执行。“两个窗口的 Insets 相互独立”只覆盖数据层面，主线程和 RenderThread 仍是共享资源，争用随时可能发生。
+到了多窗口和桌面窗口化，单窗口下的结论我们要重新对一遍。每个顶层 Window 都有自己的 `ViewRootImpl`、Insets 状态、Surface 和 BLAST 队列；同一进程的 Activity、Dialog 或其他窗口如果共享 UI Looper（主线程消息循环），traversal 会在同一主线程串行执行。“两个窗口的 Insets 相互独立”只覆盖数据层面，主线程和 RenderThread 仍是共享资源，争用随时可能发生。
 
 桌面窗口化还要处理 caption：
 
 - caption bar（窗口标题栏）即使在 immersive（沉浸式）模式下也可能保持可见；
 - 使用 `systemBars()` 时已包含 caption，也可以单独读取 `captionBar()`；
-- 自定义 header（标题区域）要结合 `WindowInsets.getBoundingRects()` 返回的系统控件边界，避开关闭、最大化等按钮；
+- 自定义 header（标题区域）要结合 `WindowInsets.getBoundingRects()` 返回的系统控件矩形，避开关闭、最大化等按钮；
 - resize 期间同时核对 Window bounds、Insets source 与 control、App traversal、Shell transition leash 和 App Window buffer geometry（缓冲区几何）。
 
 浮动 IME 场景里，`ime()` 的值按“相对于当前窗口”计算：IME 未遮挡窗口时可以为 0，与窗口相交、或系统选择 resize（调整窗口大小）或 pan（平移内容）时可以非 0。我们记录当前 windowing mode（窗口模式）、IME window 与 leash 的几何以及实际 Insets 再下判断，“桌面模式”这个标签本身给不出 `ime()` 的值。
 
 ## 7. Predictive Back 与 Insets 的关系
 
-Predictive Back（预测性返回）让用户在完成返回手势前预览目的地。Android 15 起，back-to-home（返回桌面）、cross-task（跨任务）、cross-activity（跨 Activity）系统动画不再依赖开发者选项；Android 16 上，target SDK 36 及以上的应用默认启用这些系统动画，并提供迁移或临时退出边界。
+Predictive Back（预测性返回）让用户在完成返回手势前预览目的地。它和 Insets 有没有关系、手势卡顿时该查哪里，是这一节要回答的两个问题。Android 15 起，back-to-home（返回桌面）、cross-task（跨任务）、cross-activity（跨 Activity）系统动画不再依赖开发者选项；Android 16 上，target SDK 36 及以上的应用默认启用这些系统动画，并提供迁移或临时退出选项。
 
-它不要求每个应用在同一 Window 内固定绘制返回前后的两份页面内容：
+它并不要求每个应用在同一 Window 内固定绘制返回前后的两份页面内容，系统动画和应用的进度动画分开组织：
 
 - back-to-home、cross-task、cross-activity 可以由系统基于窗口、Task 和 transition leash 组织动画；
 - Fragment、Navigation 或 Compose 的自定义进度动画可以在应用内部更新 UI；
 - 应用回调是否触发 composition、layout、draw，取决于具体导航库和页面实现；
-- 没有 Android 17 证据表明 Predictive Back 会自动逐帧调用 `requestApplyInsets()`。
+- 没有 Android 17 的依据表明 Predictive Back 会自动逐帧调用 `requestApplyInsets()`。
 
 返回手势卡顿时，我们先把系统 transition（转场）与应用自定义动画分开。系统路径检查 WM Shell、SurfaceFlinger 的 layer 与 transaction，以及 DisplayFrame；应用路径检查返回进度回调、Compose 或 Fragment 状态变化、`doFrame` 和 App SurfaceFrame。详见 22.11。
 
-## 8. Perfetto：按证据定位 Insets 成本
+## 8. Perfetto：定位 Insets 成本
 
 ### 8.1 应用回调的 trace 标注
 
@@ -494,7 +494,7 @@ LIMIT 40;
 
 查询结果给出慢帧的实际持续时间及关联 token。`jank_type` 只用于缩小范围；要证明 Insets 是根因，还要让慢帧与 `dispatchApplyInsets` callback、traversal 子段、RenderThread 和 SurfaceFlinger DisplayFrame 在时间上对应。
 
-### 8.4 合成结论必须看整个 Display
+### 8.4 整个 Display 的合成对照
 
 要验证“Edge-to-Edge 导致 CLIENT composition”，至少完成以下对照：
 
@@ -519,11 +519,11 @@ LIMIT 40;
 | Predictive Back 卡顿 | 应用固定双份渲染页面 | 系统 transition 与应用自定义 progress 分开 |
 | `doFrame` 超过 16.67 ms | 所有刷新率下都已超时 | FrameTimeline expected 与 actual deadline |
 
-## 10. Android 17 源码入口
+## 10. 源码入口
 
 以下平台入口按 Android 17（API 37）的 `android-17.0.0_r1` 核对：
 
-- [`PhoneWindow.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/policy/PhoneWindow.java)：Edge-to-Edge compat change、opt-out 边界、`decorFitsSystemWindows` 和系统栏颜色；
+- [`PhoneWindow.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/policy/PhoneWindow.java)：Edge-to-Edge compat change、opt-out 的版本条件、`decorFitsSystemWindows` 和系统栏颜色；
 - [`DecorView.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/policy/DecorView.java)：color view、三键导航 scrim、系统栏消费；
 - [`ViewRootImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java)：Insets 状态变化、`dispatchApplyInsets`、同步动画条件与 traversal；
 - [`InsetsController.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/InsetsController.java) 和 [`ViewRootInsetsControllerHost.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootInsetsControllerHost.java)：动画 runner（执行器）、`CALLBACK_INSETS_ANIMATION`、progress 分发；
@@ -531,7 +531,7 @@ LIMIT 40;
 - [`Choreographer.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java)：Input、Animation、Insets Animation、Traversal、Commit 的帧内顺序；
 - [`ActivityInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/content/pm/ActivityInfo.java)、[`WindowState.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/WindowState.java)、[`WindowRelayoutResult.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/WindowRelayoutResult.java) 和 [`WindowManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/WindowManagerService.java)：同步 Insets 动画 compat change、窗口资格计算，以及 add/relayout result 如何把 `usesSyncedInsetsAnimation` 传给 `ViewRootImpl`。
 
-这章不涉及新的 kernel（内核）算法。CPU 调度、频率或 fence 分析如需深入内核，kernel 版本仍固定为 `android17-6.18-2026-06_r6`，不能用旧 kernel tag（版本标签）推断 Android 17 设备行为。
+这章不涉及新的 kernel（内核）算法。CPU 调度、频率或 fence 分析如果要深入内核，我们仍以 `android17-6.18-2026-06_r6` 为 kernel 版本；拿旧 kernel tag（版本标签）去推断 Android 17 设备行为，得不出可靠结论。
 
 ## 11. 检查清单
 
@@ -539,16 +539,16 @@ LIMIT 40;
 - [ ] 是否分别处理手势导航、三键导航、status bar、caption 和 cutout？
 - [ ] 是否避免用 `Configuration.screenHeightDp` 推导系统栏后的可用高度？
 - [ ] Insets listener 是否保留原始 padding 与 margin，避免重复累加？
-- [ ] 是否在明确责任边界后才消费 Insets？
-- [ ] IME 动画是否区分 callback progress 与 Android 17 同步 apply 路径？
+- [ ] 是否在明确了负责避让的容器之后才消费 Insets？
+- [ ] IME 动画是否区分 callback progress 与同步 apply 路径？
 - [ ] 是否记录实际动画 duration、刷新率和回调次数，而非套用 300 ms/18 帧？
 - [ ] 多窗口是否按 Window、ViewRoot、layer、Display 分组？
 - [ ] Predictive Back 是否区分系统 transition 与应用自定义动画？
-- [ ] HWC `CLIENT` 与 `DEVICE` 结论是否有同帧 composition 证据？
+- [ ] HWC `CLIENT` 与 `DEVICE` 结论是否有同一帧的 composition 记录支持？
 - [ ] 是否使用 FrameTimeline expected 与 actual deadline 判断卡顿？
 
 ## 总结
 
 Edge-to-Edge 把“避开系统栏”的责任从窗口默认留白转给了应用布局，标准 App Window 的生产与显示主线保持原样。性能风险主要来自 Insets 变化后的主线程工作、错误的布局更新范围、动画期间逐帧 apply 或 progress，以及实际 Display layer 集合对 HWC 策略的影响。
 
-排查时我们先识别路径：普通状态变化、动画 callback、同步 Insets 动画、桌面窗口 resize 和 Predictive Back 各有不同的调度与 layer 证据。把路径分清，再用 `dispatchApplyInsets`、traversal 子段、FrameTimeline 和 composition type（合成类型）对齐同一帧，才能判断该修 View 层、动画逻辑、窗口策略还是显示合成。
+排查时我们先识别路径：普通状态变化、动画 callback、同步 Insets 动画、桌面窗口 resize 和 Predictive Back 各有不同的调度时机与 layer 记录。把路径分清，再用 `dispatchApplyInsets`、traversal 子段、FrameTimeline 和 composition type（合成类型）对齐同一帧，才能判断该修 View 层、动画逻辑、窗口策略还是显示合成。

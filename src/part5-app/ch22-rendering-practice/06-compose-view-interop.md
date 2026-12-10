@@ -14,13 +14,13 @@ related_chapters:
 - '22.3'
 - '22.2'
 last_draft_polish_at: '2026-08-15T01:15:55+08:00'
-last_body_apply_at: '2026-11-29T09:18:04+08:00'
-last_source_verified_at: '2026-11-29'
-verification_scope_note: android-17.0.0_r1 与 Compose 1.12.0 的互操作、宿主上下文、池化、Fragment 引用清理及显示路径；Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界。仅完成源码与官方文档核验，未执行目标应用的编译、仪器化或性能测试。
-last_verified: '2026-11-29'
-last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only
+last_body_apply_at: '2026-12-10T07:18:14+08:00'
+last_source_verified_at: '2026-12-10'
+verification_scope_note: 源码与官方文档核验覆盖 android-17.0.0_r1、Compose 1.12.0 的互操作、宿主上下文、复用、池化、Fragment 引用清理与显示路径，Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界，Web 1.0.0-alpha01 的运行时特性检查、状态保留、Activity Context、单 View 挂载、内容身份切换和释放契约，以及 UI Test 1.12.0 的测试时钟、同步测量布局、绘制等待和 autoAdvance。WebSurface 可用性以 2026 年 11 月发布说明为界。未执行示例编译、目标应用仪器化或性能测试。
+last_verified: '2026-12-10'
+last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only; androidx.web web 1.0.0-alpha01 POM and sources WebContent.kt WebContentView.kt WebFeature.kt, with November 2026 official WebContent/WebSurface release snapshot checked on 2026-12-10; UI Test Android 1.12.0 MainTestClock.kt and ComposeUiTest.android.kt for synchronous measurement/layout, Choreographer draw waiting and autoAdvance behavior
 confidence: high
-last_review_finalize_at: '2026-11-29T10:16:19+08:00'
+last_review_finalize_at: '2026-12-10T08:16:57+08:00'
 sources:
 - type: reference
   path: 'Android developer documentation: Views in Compose / Compose in Views / Compose testing interoperability'
@@ -32,6 +32,12 @@ sources:
   path: 技术文章/source/juejin-android/2026-11-24-77097780-Jetpack Compose 1.13.md
 - type: reference
   path: 技术文章/source/juejin-android/2026-11-29-77125616-JetpackCompose1.13.0.md
+- type: reference
+  path: 技术文章/source/juejin-android/2026-12-10-77097780-Jetpack Compose 1.13.md
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01.pom
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01-sources.jar
 - type: official
   path: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release
 - type: official
@@ -52,25 +58,29 @@ sources:
   path: https://developer.android.com/develop/ui/compose/phases
 - type: official
   path: https://developer.android.com/develop/ui/compose/migrate/interoperability-apis/compose-in-views
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0/ui-test-android-1.12.0-sources.jar
+- type: official
+  path: https://developer.android.com/develop/ui/compose/testing/synchronization
 consolidated_from:
 - src/part5-app/ch22-rendering-practice/15-compose-first-view-migration-performance.md
 ---
 
 # Compose First 与 View/Compose 互操作性能实战
 
-Compose 与 View 互操作有两个方向：
+排查混合页面的性能问题，我们先分清方向。Compose 与 View 互操作有两个方向：
 
 - `AndroidView` 把一个传统 `View` 接入 Compose 的布局、绘制、输入与生命周期；
 - `ComposeView` 把一个 Compose 根接入既有 View 树。
 
-两种方向的桥接成本来源不同，我们排查混合页面的性能问题时，要先分清自己面对的是哪个方向：`AndroidView` 这一侧的成本在 View 创建、`measure/layout/draw`、事件转发和实例复用；`ComposeView` 这一侧的成本在 Composition（组合）根、宿主提供的生命周期与状态保存能力、状态恢复，以及池化容器中的销毁时机。
+两种方向的桥接成本来源不同：`AndroidView` 这一侧的成本在 View 创建、`measure/layout/draw`、事件转发和实例复用；`ComposeView` 这一侧的成本在 Composition（组合）根、宿主提供的生命周期与状态保存能力、状态恢复，以及池化容器中的销毁时机。
 
 池化容器会暂存离屏子项以便再次使用，`RecyclerView` 是典型例子。把混合页面笼统概括成“更慢”，会盖掉几处关键差异：实例有没有复用、属性设置调用是否重复，嵌套滚动和独立 Surface 也各有各的机制。本文就沿着这几处差异展开。
 
 
 ## 版本基线与术语校正
 
-下表固定本文互操作机制的源码基线；Compose 1.13 的构建要求、跟踪、焦点行为差异与嵌套滚动速度修复在对应位置单列。Android 平台源码仍固定为 `android-17.0.0_r1`。
+先把版本钉住。下表是本文互操作机制对照的源码基线；Compose 1.13 的构建要求、跟踪、焦点行为差异与嵌套滚动速度修复，放在各自对应的小节里单列。Android 平台源码基线是 `android-17.0.0_r1`。
 
 | 层级 | 基线 | 适用范围 |
 | --- | --- | --- |
@@ -79,15 +89,15 @@ Compose 与 View 互操作有两个方向：
 | Kotlin / Compose 编译器 | Kotlin 2.4.10 / Compose Compiler Gradle 插件 2.4.10 | 编译报告与生成代码边界 |
 | Android 公共内核参考 | `android17-6.18-2026-06_r6`；设备记录实际内核及厂商配置 | 调度、同步栅栏（fence）等设备侧机制；不决定互操作 API 语义 |
 
-Compose 与 Android 平台分别发布，所以两边的源码要分开核对：`android-17.0.0_r1` 能固定 `ViewRootImpl`、`SurfaceView`、`TextureView` 和 HWUI 的平台实现；AndroidX Compose 的实现不在其中，要按对应构件的源码核查。
+表里把两边分开列，是因为 Compose 与 Android 平台分别发布，源码也要分开核对：`android-17.0.0_r1` 固定的是 `ViewRootImpl`、`SurfaceView`、`TextureView` 和 HWUI 的平台实现；AndroidX Compose 的实现要按对应构件的源码核查。
 
 截至 2026 年 8 月 15 日，Google Maven 中最新的稳定 Compose BOM 是 2026.08.00，其中 `androidx.compose.ui`、`androidx.compose.runtime` 和 `androidx.compose.foundation` 都映射到 1.12.0。
 
 BOM（物料清单）只协调 Compose 库版本，依赖的添加和 Kotlin 编译器插件仍由项目自己管理。Kotlin 2.0 起，Compose Compiler Gradle 插件与 Kotlin 使用同一版本，因此这里都取 2.4.10。
 
-本文保留 1.11.4 的源码链接作版本对照，不表示推荐继续使用旧版本；互操作机制的源码基线为 1.12.0。
+参考资料里保留的 1.11.4 源码链接只用于版本对照，互操作机制的源码基线以 1.12.0 为准。
 
-本文固定的 `ui-android:1.12.0` AAR 元数据明确要求 `minCompileSdk=37`、`minAndroidGradlePluginVersion=9.1.0`，AGP 是否达标要拿实际版本对照这两项下限，仅凭 9.x 大版本号判断不了。`compileSdk` 决定编译时能引用哪些平台 API，应用的 `targetSdk` 行为另由目标版本决定；构建工具一时升不上来的项目，就在自己当前能用的 Compose 版本上核验本文机制和基准数据。
+本文依据的 `ui-android:1.12.0` AAR 元数据写明了两个下限：`minCompileSdk=37` 和 `minAndroidGradlePluginVersion=9.1.0`。AGP 是否达标，要拿实际版本号逐项对照，光看 9.x 大版本号分不出来。`compileSdk` 决定编译时能引用哪些平台 API，应用的 `targetSdk` 行为另由目标版本决定；构建工具一时升不上来的项目，就在自己当前能用的 Compose 版本上核验本文机制和基准数据。
 
 升级到 Compose 1.13 时，要单独核对构建要求：BOM `2026.11.01` 将 UI、Runtime、Foundation 映射到 `1.13.0`，官方要求 Kotlin 2.2 或更新版本及 `compileSdk 37.1`。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md] [已验证: [官方发布说明](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)、[BOM 2026.11.01 POM](https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.11.01/compose-bom-2026.11.01.pom)]
 
@@ -95,11 +105,11 @@ BOM（物料清单）只协调 Compose 库版本，依赖的添加和 Kotlin 编
 
 ### Compose First 路线下的新页面与存量应用
 
-先看官方路线的取向。在 Compose First 路线里，新的 UI 能力、示例和工具投入都优先落在 Compose 上；以 `android.widget` 控件为代表的 View 工具包，以及 Fragment、RecyclerView 等官方列出的基于 View 的库已进入维护模式，继续接收关键修复，但不再有显著功能更新；`android.view` 仍作为 Compose 等 UI 工具包的底层设施受到支持。对存量应用，这条路给出的是渐进迁移的建议：官方仍支持 View/Compose 互操作，既有页面的支持照旧。
+先看官方路线的取向。在 Compose First 路线里，新的 UI 能力、示例和工具投入都优先落在 Compose 上。以 `android.widget` 控件为代表的 View 工具包，以及 Fragment、RecyclerView 等官方列出的基于 View 的库，已进入维护模式：继续接收关键修复，但不再有显著功能更新。`android.view` 仍作为 Compose 等 UI 工具包的底层设施受到支持。对存量应用，这条路给出的是渐进迁移的建议：官方仍支持 View/Compose 互操作，既有页面的支持照旧。
 
 那么存量页面按什么顺序迁？我们把迁移候选按业务改版计划、状态模型、平台适配收益和当前性能基线排序；统一技术栈本身，撑不起一次性重写的理由。
 
-新页面可以默认使用 Compose，但相机、地图、广告、WebView、播放器和厂商 SDK 仍可能只提供 View 或独立 Surface，所以每个长期共存的互操作交界，都要记录宿主归属、替换条件、生命周期、状态来源和性能负责人。页面已经稳定、指标达标，又依赖复杂 View SDK 时，没有性能基线就贸然迁移，往往不如保留 View 可控。
+新页面可以默认使用 Compose，但相机、地图、广告、WebView、播放器和厂商 SDK 仍可能只提供 View 或独立 Surface，所以每个长期共存的互操作交界，我们都要记下宿主归属、替换条件、生命周期、状态来源和性能负责人。页面已经稳定、指标达标，又依赖复杂 View SDK 时，手里没有性能基线就贸然迁移，往往不如先保留 View 可控。
 
 迁移工具能覆盖的范围也有限：它们完成 XML、主题和组件结构转换，导航、状态保存、焦点、输入法（IME）、无障碍、资源释放与帧性能是否等价，要靠逐项验证来回答。所以每批只动一个范围清楚的区域，保留旧实现的截图、发布构建基准结果和性能跟踪，验证通过后再扩大范围。
 
@@ -120,7 +130,7 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 
 ### `AndroidView`：一个 Compose 布局节点代理一个 View 承载器
 
-先看第一个方向。Compose UI 1.12.0 的 `AndroidView` 会创建 `ViewFactoryHolder`，它的父类 `AndroidViewHolder` 是一个 `ViewGroup`；这个承载器（holder）同时挂着一个 Compose `LayoutNode`，也就是 Compose 布局树里的节点。两者通过以下路径连接测量、放置、绘制与交互：
+先看第一个方向：`AndroidView` 把一个 View 放进 Compose 布局树时，两边各自持有什么对象。Compose UI 1.12.0 的 `AndroidView` 会创建 `ViewFactoryHolder`，它的父类 `AndroidViewHolder` 是一个 `ViewGroup`；这个承载器（holder）同时挂着一个 Compose `LayoutNode`，也就是 Compose 布局树里的节点。两者通过以下路径连接测量、放置、绘制与交互：
 
 1. Compose 测量策略把自身的 `Constraints`（可用尺寸约束）与 View 的 `LayoutParams` 合成为 `MeasureSpec`；
 2. 承载器调用被包装 View 的 `measure()`；
@@ -129,12 +139,12 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 5. Compose 绘制修饰符经 `AndroidViewsHandler` 调用承载器的 `draw()`；
 6. 指针输入、嵌套滚动、无障碍语义、窗口避让信息和“滚入可见区域”请求经过各自的互操作桥。
 
-这些路径不代表每帧都完整执行一次 View 测量、布局与绘制；Compose 会跳过无需重复的阶段，具体取决于状态读集和失效范围，见 [Compose phases](https://developer.android.com/develop/ui/compose/phases)。View 仍保留自己的测量、布局、绘制和事件模型，没有被转成可组合函数；外层调度由 Compose `LayoutNode` 管理。
+这些路径是按需走的。Compose 会跳过无需重复的阶段，具体取决于状态读集和失效范围，见 [Compose phases](https://developer.android.com/develop/ui/compose/phases)，所以一帧之内未必把 View 的测量、布局与绘制完整跑一遍。View 这一侧照旧走自己的测量、布局、绘制和事件模型，并没有被改写成可组合函数；外层调度由 Compose `LayoutNode` 管理。
 
 <!-- gracker-diagram: a237-04-measure-spec -->
 ![Constraints 与 LayoutParams 如何得到 MeasureSpec](../../assets/diagrams/ch22/a237-04-measure-spec.png)
 
-图：固定外框可以减少尺寸波动；不因此跳过 View 自己的测量工作。
+图：固定外框能减少尺寸波动，View 自己的测量工作照常进行。
 
 <!-- gracker-diagram: a237-03-androidview-bridge -->
 ![AndroidView 的布局与绘制桥](../../assets/diagrams/ch22/a237-03-androidview-bridge.png)
@@ -150,12 +160,12 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 3. 仍然有效的缓存 `CompositionContext`；
 4. 当前窗口的 `Recomposer`。`Recomposer` 负责接收状态变化并安排重组。
 
-同一窗口中的多个 `ComposeView` 通常会找到相同的窗口 `Recomposer`，但这只是共享了 `Recomposer`；每个实例仍是独立的 Compose 根，有自己的 Composition、`AndroidComposeView`、`LayoutNode` 树、语义管理对象、状态注册和 View 测量边界。
+同一窗口中的多个 `ComposeView` 通常会找到相同的窗口 `Recomposer`，但共享的只有 `Recomposer`；每个实例仍是独立的 Compose 根，有自己的 Composition、`AndroidComposeView`、`LayoutNode` 树、语义管理对象、状态注册和各自的 View 测量范围。
 
 <!-- gracker-diagram: a237-05-parent-context -->
 ![ComposeView 解析父级 CompositionContext](../../assets/diagrams/ch22/a237-05-parent-context.png)
 
-图：解析优先级不合并各个 ComposeView 的 Composition、节点和状态。
+图：解析优先级只决定父级上下文，各个 ComposeView 的 Composition、节点和状态仍然各自独立。
 
 ### 普通互操作的出图路径
 
@@ -165,20 +175,20 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 
 这条链路上的角色，我们按出现顺序过一遍：`Snapshot` 是 Compose 跟踪状态变化的快照系统，RenderThread 是 HWUI 执行渲染工作的线程，`present` 表示缓冲区进入显示阶段；BLASTBufferQueue 管理应用窗口缓冲区的提交，HWC 是显示硬件合成器。
 
-只包装普通 View 时，互操作桥不会自动新增独立的 Surface 或 `BufferQueue`，内容仍提交到主窗口。桥接引起的重新测量、图层失效与绘制记录可能增加主线程、RenderThread 或 GPU 的工作；即便主窗口图层数量保持不变，这部分额外工作也可能发生。
+只包装普通 View 时，内容仍提交到主窗口，互操作桥自己并不另起独立的 Surface 或 `BufferQueue`。多出来的工作在别处：桥接引起的重新测量、图层失效与绘制记录，可能增加主线程、RenderThread 或 GPU 的负担；主窗口图层数量保持不变时，这部分额外工作照样可能出现。
 
 `SurfaceView` 会维护独立的内容 Surface、`BufferQueue` 和 SurfaceFlinger 子层；`TextureView` 的外部缓冲区由宿主 HWUI 采样进应用主窗口，输入流通常也合在宿主窗口里，看不到独立图层。`TextureView` 只支持硬件加速窗口，软件绘制时不会输出内容。
 
 标准硬件加速 WebView 的页面主体同样通过 HWUI 接口合入宿主窗口；网页视频、受保护内容或自定义 Surface 等内容可能额外使用覆盖层，是否出现独立图层，要从实际图层树确认。
 
-地图、视频、相机控件走哪种结构，取决于控件自身的实现，控件名字说明不了出图结构。排查时要看的，是帧生产者（Producer）、缓冲队列和图层树。
+地图、视频、相机控件走哪种结构，取决于控件自身的实现，控件名字说明不了出图结构。排查时我们要看的，是帧生产者（Producer）、缓冲队列和图层树。
 
 
 ## 二、`AndroidView` 的成本模型
 
 ### `factory`、`update`、`onReset` 与 `onRelease`
 
-成本从哪来，先看四个回调。官方契约和 1.12.0 源码给出的生命周期如下：
+`AndroidView` 这一侧的成本，我们从四个回调看起。官方契约和 1.12.0 源码给出的生命周期如下：
 
 | 回调 | 调用语义 | 适合执行的工作 |
 | --- | --- | --- |
@@ -232,7 +242,7 @@ fun LegacyChartHost(
 
 还有一个配套条件：如果模型是可变对象、只在原对象上更新内容，引用比较就识别不出变化，这时应改用不可变界面模型、版本号或字段比较。
 
-### `AndroidViewBinding` 沿用同一套桥接与复用语义
+### `AndroidViewBinding` 的桥接与复用语义
 
 `AndroidViewBinding` 来自 `androidx.compose.ui:ui-viewbinding:1.12.0`。它调用生成的 ViewBinding 工厂函数加载 XML，把绑定对象保存在根 View 上，再用 `AndroidView` 承载这个根节点。省掉的是手写 `findViewById` 和类型转换；XML 加载、View 测量/布局/绘制和输入桥的成本，原来有多少现在还是多少。
 
@@ -245,6 +255,19 @@ fun LegacyChartHost(
 
 因此，普通 XML 列表项可以按 `AndroidView` 的复用方法处理；包含 Fragment 的布局则应优先保证 FragmentManager、状态保存和销毁顺序正确，View 创建次数只是其中一个观察维度。
 
+### WebContent 的状态保留与 AndroidView 桥接
+
+2026 年 11 月的 Compose 1.13 发布说明介绍了独立的 `androidx.web:web:1.0.0-alpha01`。其中 `WebContent` 把网页会话状态与承载 View 分开；保留该对象后，网页状态可以跨越 View 或 Activity 的重建。发布说明列出的状态包括滚动位置、表单输入、导航历史与 JavaScript 状态。这项能力来自 Web 库的 alpha01，项目仍需单独引入该依赖。[来源: 2026-12-10-77097780-Jetpack Compose 1.13.md] [已验证: [官方发布说明 — New Compose Web library](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)、[Web alpha01 POM](https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01.pom)]
+
+使用前还要检查 `WebFeature.isFeatureSupported(WebFeature.WEB_CONTENT)`。源码在创建 `WebContent.Builder` 时检查这项特性，当前 WebView APK 不支持时会抛出 `UnsupportedOperationException`；这项能力由 WebView APK 决定，Android 平台版本号本身说明不了支持与否。[已验证: `androidx.web:web:1.0.0-alpha01` sources，`androidx/web/WebContent.kt` 的 `Builder` 构造器与 `androidx/web/WebFeature.kt` 的 `checkSupported`]
+
+发布说明的示例仍在 `AndroidView.factory` 内通过 `webContent.attach(context, ::WebContentView)` 建立承载 View。`attach`、`detach`、`close` 都标为 `@UiThread`；`attach` 要求传入可解包为 `Activity` 的 `Context`，并用同一个 `Context` 构造返回的 `WebContentView`，`applicationContext` 在这里派不上用场。一份 `WebContent` 在同一时间只挂一个 View，重新绑定会销毁旧承载 View。调用 `attach` 或 `detach` 前，旧 View 要先满足两个条件：已经脱离窗口，`parent` 也为 `null`。[已验证: Web alpha01 sources，`WebContent.kt` 的 `attach` 契约与 `internalAttach` 检查]
+
+官方示例还用 `key(webContent)` 包住 `AndroidView`。更换 `WebContent` 对象时，要让旧宿主退出并建立新宿主；同一 View 实例的 `factory` 只调用一次，所以只更换 `factory` 捕获的变量，`factory` 并不会重新执行。[已验证: 官方发布说明的 `WebContentPage` 示例；Compose UI 1.12.0 sources，`AndroidView.android.kt` 的 `factory` 契约]
+
+释放承载 View 时先将它移出层级，再调用 `webContent.detach()`，这样网页内容得以保留，旧 Activity 的 Context 也随之放开。`detach()` 保留网页引擎；永久停用这份内容时还要在主线程调用 `close()`，之后这个对象就作废了。承载 View 的解绑与网页引擎的最终销毁，按各自的寿命分别安排。[已验证: 官方发布说明的 `WebContentPage` 示例；Web alpha01 sources，`WebContent.kt` 的 `detach`、`close` 与 `internalAttach`]
+
+`WebSurface` 在这份发布说明中仍标为“Available soon”，所以仅凭这份发布说明，alpha01 还算不上已经绕过 `AndroidView` 的方案。试用时应分别验证配置变更和导航后的网页状态、旧 View 的移除与解绑，以及最终的引擎释放；性能侧继续记录 `factory`、测量/布局/绘制与 FrameTimeline，比较条件沿用后文的 A/B 记录。状态保留是否正确、桥接耗时有没有变化，要分开判断。[来源: 2026-12-10-77097780-Jetpack Compose 1.13.md] [已验证: 官方发布说明的 WebContent/WebSurface 可用性与示例；Web alpha01 sources 的生命周期契约；性能观察入口见本章计数与跟踪方法]
 
 ### 状态变化到 View 工作的传导
 
@@ -256,12 +279,12 @@ fun LegacyChartHost(
 - View 的测量尺寸变化：Compose 在重新测量后再次放置受影响节点；
 - 状态只在父级修饰符或布局中读取：可能改变 Compose 布局，却不会运行无关的 View 属性设置。
 
-Compose UI 1.12.0 还处理了绘制期间发生的 View 失效请求。`AndroidViewHolder` 若正在绘制，会用 `postOnAnimation` 把图层失效延后到下一帧，让本次绘制中发生的失效请求能在后续动画回调重新请求图层绘制；这不是保证每帧只调用一次 draw 的全局去重机制。
+Compose UI 1.12.0 还处理了绘制期间发生的 View 失效请求。`AndroidViewHolder` 若正在绘制，会用 `postOnAnimation` 把图层失效延后到下一帧，让本次绘制中发生的失效请求能在后续动画回调重新请求图层绘制。它做的是顺延，每帧只调用一次 draw 这样的全局去重，1.12.0 的源码并没有做。
 
-所以分析性能时，我们要区分四个计数：`update` 次数、View `requestLayout` 次数、View `invalidate` 次数和最终帧数；后三项是重组计数替代不了的。
+所以分析性能时，我们要分开记四个计数：`update` 次数、View `requestLayout` 次数、View `invalidate` 次数和最终帧数。后三项在重组计数里看不到，要各自去数。
 
 
-### 避免 View → Compose → View 的反馈循环
+### View → Compose → View 的反馈循环
 
 双向控件容易形成下面的循环：
 
@@ -458,7 +481,9 @@ class ComposeItemHolder(
 }
 ```
 
-`setContent` 只执行一次，RecyclerView 的数据绑定转为状态更新；适配器应在合适的 `onViewRecycled(holder)` 路径调用 `clearBinding()`；它把 holder 的 model 引用置空，Composition 继续留在池中。示例假定 `ItemUiModel.id` 是稳定唯一的业务 ID，`key(item.id)` 使不同实体的组合身份分开；普通 `remember` 在实体切换时重建，但跨回收或进程重建保留的业务状态仍应提升。清空状态要等后续组合执行才移除旧子树；资源组件要立即停止旧会话，仍走组件自己的生命周期协议。若列表项含有通过 `remember` 保存的专属状态，应使用稳定 `key`、把状态提升到列表模型，或明确设计保存与恢复策略。
+`setContent` 只执行一次，RecyclerView 的数据绑定转为状态更新；适配器应在合适的 `onViewRecycled(holder)` 路径调用 `clearBinding()`；它把 holder 的 model 引用置空，Composition 继续留在池中。
+
+示例里假定 `ItemUiModel.id` 是稳定唯一的业务 ID，`key(item.id)` 使不同实体的组合身份分开；普通 `remember` 在实体切换时重建，但跨回收或进程重建保留的业务状态仍应提升。清空状态要等后续组合执行才移除旧子树；资源组件要立即停止旧会话，仍走组件自己的生命周期协议。若列表项含有通过 `remember` 保存的专属状态，应使用稳定 `key`、把状态提升到列表模型，或明确设计保存与恢复策略。
 
 
 ### 多个 ComposeView 的内存模型
@@ -468,7 +493,7 @@ class ComposeItemHolder(
 - 自己的 Composition 和槽位表（slot table）；槽位表是 Compose 运行时记录组合结构与 `remember` 数据的内部表；
 - `AndroidComposeView` 与 LayoutNode 树；
 - 无障碍语义、焦点、指针输入和 Snapshot 状态观察；
-- 每个根各自的测量、布局和绘制边界；
+- 每个根各自的测量、布局和绘制范围；
 - `SaveableStateRegistry` 的接入与注册内容；
 - 业务层 `remember`、副作用、图片和缓存对象。
 
@@ -486,19 +511,19 @@ class ComposeItemHolder(
 - 无障碍、剪贴板、触觉反馈和窗口信息相关对象；
 - 共享绘制作用域、`CanvasHolder` 等绘制辅助结构。
 
-共享范围受 View `Context`、`LifecycleOwner`、`SavedStateRegistryOwner` 和部分功能开关约束；Fragment 建立新的宿主边界后，查找会在这个边界停住，或者新建一个上下文。合在一起的只是宿主对象，每个 Composition 的业务状态仍归自己。
+共享范围受 View `Context`、`LifecycleOwner`、`SavedStateRegistryOwner` 和部分功能开关约束；Fragment 建立新的宿主范围后，查找会在这个范围停住，或者新建一个上下文。合在一起的只是宿主对象，每个 Composition 的业务状态仍归自己。
 
 
 该 API 还支持一种预热用法：先用一个已附着的 View 创建 `ComposeViewContext`，再为尚未附着的 `ComposeView` 调用 `createComposition(context)`，可用于 RecyclerView 预组合。`ComposeViewContext` 会延迟解析部分宿主值，附着要求因此要按契约写明的时点核对：参考 View 需要在使用该上下文的 `ComposeView.setContent` 前已附着；`createComposition(context)` 还会明确检查参考 View 的 `isAttachedToWindow`，且该 View 必须在上下文有效期间保持附着。
 
-显式调用 `createComposition(context)` 后，`CompositionContext`、`LifecycleOwner`、`SavedStateRegistryOwner` 和窗口信息由传入的 `ComposeViewContext` 提供，并覆盖先前 `setParentCompositionContext` 的设置。因此预热时要核对参考 View 的宿主与生命周期，不能只检查尚未附着的 `ComposeView`。
+显式调用 `createComposition(context)` 后，`CompositionContext`、`LifecycleOwner`、`SavedStateRegistryOwner` 和窗口信息由传入的 `ComposeViewContext` 提供，并覆盖先前 `setParentCompositionContext` 的设置。因此预热时，宿主与生命周期要到参考 View 上核对，只盯着尚未附着的 `ComposeView` 会看漏。
 
-若预创建的 `ComposeView` 始终没有附着，调用方必须执行 `disposeComposition()`。这条预热路径的取消与销毁都要自行管理；所有 `ComposeView` 都会自动预取的保证，在这里并不存在。
+若预创建的 `ComposeView` 始终没有附着，调用方必须执行 `disposeComposition()`。这条预热路径的取消与销毁都要自行管理，预取也要由调用方安排。
 
 <!-- gracker-diagram: a237-18-precompose-lifetime -->
 ![离树预组合的资源寿命](../../assets/diagrams/ch22/a237-18-precompose-lifetime.png)
 
-图：预热由调用方安排和取消，不是所有 ComposeView 都自动预取。
+图：预热由调用方安排和取消，ComposeView 并不会一律自动预取。
 
 ## 五、RecyclerView 与 Lazy 容器混合滚动
 
@@ -553,7 +578,7 @@ RecyclerView 预取与 Compose 的组合、布局各有调度成本。Compose UI
 
 Compose 1.13 的官方发布说明记录了这个方向上的速度计算修复。修复前，Compose 嵌入 `ScrollView`、`NestedScrollView` 或 `CoordinatorLayout` 等 View 滚动容器时，快速甩动可能算错交接速度，造成突然停止或滚动跳动。升级时应把原页面的这类交接纳入回归范围。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md] [已验证: [官方发布说明 — Accurate nested scroll velocity calculation](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)]
 
-看消费记录时，要分清两侧的表示方式：View 父容器用布尔值表示是否消费 fling，`NestedScrollInteropConnection.onPreFling` 再把结果映射为整份可用速度或 `Velocity.Zero`，交回 Compose。View 子组件嵌入 Compose 时，`AndroidViewHolder` 的 `onNestedPreFling/onNestedFling` 在 UI 1.13.0 中仍通过协程转发，并同步返回 `false`；这项修复并没有把它们改成同步返回 Compose 的实际消费结果。[已验证: Compose UI Android 1.12.0/1.13.0 sources，`NestedScrollInteropConnection.android.kt` 的 `onPreFling` 与 `AndroidViewHolder.android.kt` 的两个 fling 回调]
+看消费记录时，要分清两侧的表示方式：View 父容器用布尔值表示是否消费 fling，`NestedScrollInteropConnection.onPreFling` 再把结果映射为整份可用速度或 `Velocity.Zero`，交回 Compose。View 子组件嵌入 Compose 时，`AndroidViewHolder` 的 `onNestedPreFling/onNestedFling` 在 UI 1.13.0 中仍通过协程转发，并同步返回 `false`；这项修复改的是另一个方向的速度计算，这两个回调的返回值里看不到 Compose 的实际消费结果。[已验证: Compose UI Android 1.12.0/1.13.0 sources，`NestedScrollInteropConnection.android.kt` 的 `onPreFling` 与 `AndroidViewHolder.android.kt` 的两个 fling 回调]
 
 建议在升级前后用同一页面、同一数据和同一滚动脚本快甩，覆盖两个方向及子容器到达边界后的交接。分别记录 Compose 侧的可用与已消费速度、View 父容器的消费返回值和实际滚动位置，检查提前停止或跳动是否消失；仍有问题时，再对照两侧的衰减动画和下面的控制权清单。升级有没有效果，最终以原页面的实测结果为准。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md；速度观察入口见上述两份桥接源码，比较条件见后文“可复现的 A/B 记录”]
 
@@ -666,18 +691,18 @@ Compose 运行时跟踪能提供可组合函数级跟踪信息，但某个 `Andr
 
 ## 七、Compose UI 1.12 相关机制的适用边界
 
-本节只解释这些 Compose 机制会怎样影响互操作边界；编译器诊断、稳定性判定和 Modifier 节点迁移的完整方法由 [Compose 编译器、稳定性与 Modifier.Node 性能诊断](03-compose-compiler-modifier-diagnostics.md) 展开。
+读到这里，我们先把几个常被寄予厚望的 Compose 机制过一遍，看它们各自能帮到互操作的哪一段。本节只解释这些 Compose 机制会怎样影响互操作边界；编译器诊断、稳定性判定和 Modifier 节点迁移的完整方法由 [Compose 编译器、稳定性与 Modifier.Node 性能诊断](03-compose-compiler-modifier-diagnostics.md) 展开。
 
 ### PausableComposition
 
 先看 `PausableComposition`。这个 API 从 `androidx.compose.runtime` 1.8.0 起存在；Foundation 1.12.0 的 `ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled` 默认值为 `true`，Lazy 预取可以把一个列表项的预组合分段执行，避免复杂列表项的全部 Composition 集中在同一个调度片段。
 
-`ComposeFoundationFlags` 带有 `ExperimentalFoundationApi` 标记，其中的开关用于出现回归时暂时关闭新路径，后续版本可能移除。若需要切换，应按源码建议在应用初始化时尽早设置；Compose 库代码加载后再修改，可能产生未定义行为。发布构建还要核对 R8 优化后的实际路径。性能报告应记录 Compose 版本、实际开关值和相关优化规则，不要把该机制推广到所有 Composition。
+`ComposeFoundationFlags` 带有 `ExperimentalFoundationApi` 标记，其中的开关用于出现回归时暂时关闭新路径，后续版本可能移除。若需要切换，应按源码建议在应用初始化时尽早设置；Compose 库代码加载后再修改，可能产生未定义行为。发布构建还要核对 R8 优化后的实际路径。性能报告应记录 Compose 版本、实际开关值和相关优化规则，结论也只限定在实际验证过的 Composition 上。
 
 以下成本仍需单独处理：
 
 - `AndroidView.factory` 开始执行后，View 构造和 XML 加载仍占用 UI 线程；
-- View 的测量、布局和绘制不会被可暂停组合拆分；
+- 可暂停组合拆分的只是 Composition，View 的测量、布局和绘制照旧整段执行；
 - 复用仍要求非空 `onReset` 和兼容的 Compose 分组结构；
 - WebView、地图、视频等组件的内部线程与原生资源不受 Compose 暂停语义管理；
 - 预组合但未附着的 `ComposeView` 仍要遵守主动销毁规则。
@@ -709,14 +734,14 @@ View 侧仍会收到标准 `MotionEvent`，继续执行 `dispatchTouchEvent`、�
 | TextureView | 外部缓冲区被 HWUI 采样进 App Window | 外部流通常没有独立可见图层 | 内容生产与宿主绘制两段工作、纹理采样、宿主帧依赖 |
 | SurfaceView | 帧生产者提交到独立 Surface | 宿主图层加 SurfaceView 子层树 | 两条帧节奏、几何事务、同步栅栏与 HWC 合成 |
 
-`AndroidView` 只描述 UI 宿主方式；出图类型要看内嵌内容本身——包装普通 TextView 与包装视频 SurfaceView 的性能模型相差很大。另一个独立边界是裁剪：`AndroidView` 不会自动把内容裁到 Compose 布局边界；需要时应按官方契约在子 View 设置 `clipToOutline` 并确认有效 outline，SurfaceView 子类尤其要验证实际内容是否越界。
+`AndroidView` 只描述 UI 宿主方式；出图类型要看内嵌内容本身——包装普通 TextView 与包装视频 SurfaceView 的性能模型相差很大。另一个独立的问题是裁剪：`AndroidView` 不会自动把内容裁到 Compose 布局边界；需要时应按官方契约在子 View 设置 `clipToOutline` 并确认有效 outline，SurfaceView 子类尤其要验证实际内容是否越界。
 
 
 ### 自适应刷新率的请求边界
 
 Android 15 QPR1（首个季度平台更新）起，受支持设备可以使用自适应刷新率（Adaptive Refresh Rate，ARR），让系统根据可见内容调整刷新率；Android 17 上仍要先用 `Display.hasArrSupport()` 确认设备支持。请求的入口分两侧：View 可以通过 `requestedFrameRate` 发出请求，Compose 从 1.9 起提供 `Modifier.preferredFrameRate`。
 
-混合树中应遵守这些边界：
+混合树中，请求按下面几条来发：
 
 - View 的偏好在失效重绘时参与投票，Compose 的偏好在对应内容绘制时生效，并影响后续帧；设置偏好不会让静止内容自动持续出帧；
 - ViewGroup 的帧率请求不会自动传播给子 View；
@@ -778,7 +803,9 @@ fun legacyButtonUpdatesComposeState() {
 }
 ```
 
-Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平台的 measure/draw 时钟另由 `waitForIdle()` 这条路径来等：它会等待待处理的布局与绘制。未注册的后台请求、播放器回调等外部工作，规则识别不到，这些才需要额外的明确空闲条件。等待 View 或外部条件时，用能表达“何时空闲”的 `IdlingResource`，或用 `waitUntil` 轮询明确条件；固定时长的休眠只会把竞态盖住。
+`MainTestClock` 驱动重组、Compose 动画及 `LaunchedEffect` 中的协程。UI Test 1.12.0 在 Android 上推进时钟后，还会同步执行 Compose 的测量与布局；绘制由 `Choreographer` 驱动，光推进虚拟时间走不到这一步。做截图或像素断言时，推进所需时间后还要调用 `waitForIdle()`，等待待处理的布局与绘制。[已验证: Compose UI Test Android 1.12.0 sources，`MainTestClock.kt` 的 Android 平台说明，以及 `ComposeUiTest.android.kt` 的 `waitForIdle` / `waitForNextChoreographerFrame`]
+
+`autoAdvance` 默认是 `true`，`waitForIdle()` 会按需推进虚拟时钟；设为 `false` 后，它仍等待待处理的布局、绘制和已注册的空闲资源，推进重组与动画则要由测试自己来。未注册的后台请求、播放器回调等外部工作，规则识别不到，需要额外的明确空闲条件。等待 View 或外部条件时，用能表达“何时空闲”的 `IdlingResource`，或用 `waitUntil` 轮询明确条件；固定时长的休眠只会把竞态盖住。[已验证: `MainTestClock.autoAdvance` 契约；[Compose test synchronization](https://developer.android.com/develop/ui/compose/testing/synchronization)]
 
 
 ### Compose 1.13 的焦点回归边界
@@ -853,6 +880,8 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平�
 
 ## 十一、排查清单
 
+排查混合页面时，下面三张清单按方向分开用：先看 `AndroidView` 侧，再看 `ComposeView` 侧，最后核对性能记录。
+
 ### `AndroidView`
 
 - [ ] View 在 `factory` 内创建；
@@ -893,7 +922,7 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平�
 
 `ComposeView` 在同一窗口中通常共享窗口 `Recomposer`，但每个实例仍是独立的 Composition 与布局/语义根。Fragment 应按 View 树生命周期销毁 Composition；RecyclerView 应保留能识别对象池的策略，并避免每次数据绑定都重新调用 `setContent`。Compose UI 1.12 的稳定版 `ComposeViewContext` 能共享部分宿主对象并支持离树预组合，每个根的业务状态和布局成本则仍归各自实例。
 
-互操作性能优化可以按这个顺序进行：确认出图结构，测量创建、数据绑定、更新、测量与绘制，修复状态反馈和生命周期问题，再比较不同迁移阶段。`PausableComposition`、`Modifier.Node`、运行时跟踪与 ARR 各自只覆盖一段链路，整帧的结论仍要靠完整测量来建立。
+互操作性能优化，我们可以按这个顺序进行：确认出图结构，测量创建、数据绑定、更新、测量与绘制，修复状态反馈和生命周期问题，再比较不同迁移阶段。`PausableComposition`、`Modifier.Node`、运行时跟踪与 ARR 各自只覆盖一段链路，整帧的结论仍要靠完整测量来建立。
 
 ## 相关章节
 
@@ -910,6 +939,8 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平�
 - [Compose in Views](https://developer.android.com/develop/ui/compose/migrate/interoperability-apis/compose-in-views)
 - [Compose UI releases](https://developer.android.com/jetpack/androidx/releases/compose-ui)
 - [Jetpack Compose 2026 年 11 月官方发布说明](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)
+- [AndroidX Web 1.0.0-alpha01 POM](https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01.pom)
+- [AndroidX Web 1.0.0-alpha01 sources（WebContent、WebContentView 与运行时特性检查）](https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01-sources.jar)
 - [恋猫de小郭：Jetpack Compose 1.13 发布，憋了这么久终有交代了](https://juejin.cn/post/7709778061000441910)
 - [黄林晴：Jetpack Compose 1.13.0 来了：大量 API 弃用，表单代码要重构](https://juejin.cn/post/7712561672913453083)
 - [Compose BOM](https://developer.android.com/develop/ui/compose/bom)
@@ -930,6 +961,7 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平�
 - [Define custom trace events](https://developer.android.com/topic/performance/tracing/custom-events)
 - [Compose testing interoperability](https://developer.android.com/develop/ui/compose/testing/interoperability)
 - [Compose test synchronization](https://developer.android.com/develop/ui/compose/testing/synchronization)
+- [Compose UI Test Android 1.12.0 sources（MainTestClock 与绘制等待）](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0/ui-test-android-1.12.0-sources.jar)
 - [Adaptive refresh rate](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate)
 - [`Modifier.preferredFrameRate` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/preferredFrameRate.modifier)
 - [Slow rendering](https://developer.android.com/topic/performance/vitals/render)

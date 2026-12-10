@@ -209,21 +209,21 @@ last_consolidated_at: '2026-08-24'
 Camera 不是单 Producer 到单 Surface 的线性管线：同一 request 可以生成多个 buffer，由预览、拍照、分析或编码按各自的节奏接收。本文把 HAL3 request-result、逐 stream buffer 所有权、ZSL 重处理和预览显示放在一条责任链上讲；我们诊断时，沿 request、result、buffer、fence 与时间戳分别追踪。
 
 
-> 源码基线：AOSP `android-17.0.0_r1` / API 37；内核研究样本 `android17-6.18-2026-06_r6`，设备可能使用其他内核分支。CameraX 实现固定官方 Maven `camera-camera2`、`camera-core`、`camera-camera2-pipe` 1.6.1 源码包（camera-core 发布 AAR 声明 minSdk 23），库版本与设备 HAL、平台版本分别记录；Android 5 / API 21 仅用于 Camera2 / HAL3 历史主线。本次核对于 2026-10-24 完成。
+> 源码基线：AOSP `android-17.0.0_r1` / API 37，内核研究样本 `android17-6.18-2026-06_r6`，设备可能使用其他内核分支；CameraX 取官方 Maven `camera-camera2`、`camera-core`、`camera-camera2-pipe` 1.6.1 源码包（camera-core 发布 AAR 声明 minSdk 23），库版本与设备 HAL、平台版本分开记录；Android 5 / API 21 只作 Camera2 / HAL3 历史主线；核对日期 2026-10-24。
 
 
 ## Camera 管线和普通 UI 有什么不同
 
-Camera 预览里的像素，通常不经过宿主 View 的绘制逻辑：sensor 完成曝光后，ISP（Image Signal Processor，图像信号处理器）与 vendor pipeline（厂商算法处理链）处理图像，Camera HAL 把结果写进多个输出 buffer。宿主 App 要做的是配置 Surface、下发拍摄控制、消费分析结果，并为预览选择进入窗口系统的承载方式。
+我们看 Camera 预览时，先要看它的像素从哪里来：Camera 预览里的像素通常不经过宿主 View 的绘制逻辑，sensor 完成曝光后，ISP（Image Signal Processor，图像信号处理器）与 vendor pipeline（厂商算法处理链）处理图像，Camera HAL 把结果写进多个输出 buffer。宿主 App 要做的是配置 Surface、下发拍摄控制、消费分析结果，并为预览选择进入窗口系统的承载方式。
 
 同一个 session 可以配置 preview、record、analysis 和 still capture 等多路输出，每一笔 request 只要求它实际选中的目标 Surface 产生结果。常规多流各有格式、尺寸、buffer pool 和归还节奏；Surface sharing 或兼容流内存复用要另核对。某路 consumer 长时间占用 buffer 时，还可能通过共享 ISP stage、HAL pipeline 或内存预算拖慢其他输出，这种下游变慢牵制上游的现象称为 backpressure（反压）。
 
 
-本文的公共机制依据固定平台源码、官方接口契约与上述 CameraX 发布包。AOSP 覆盖 framework、cameraserver、HAL 接口和显示系统；Camera provider 的 AIDL / HIDL 实现、ISP firmware、sensor driver、vendor tag、算法和 tracepoint 则属于设备侧实现。所以文中给出的是目标设备的核对方法，测量结论要在具体设备上取得。
+本文讲的公共机制来自 AOSP 的 framework、cameraserver、HAL 接口和显示系统，以及官方接口契约和上面那版 CameraX 发布包。Camera provider 的 AIDL / HIDL 实现、ISP firmware、sensor driver、vendor tag、算法和 tracepoint 属于设备侧实现，所以文中给出的是到目标设备上核对的方法，测量结论要在具体设备上取得。
 
 ## HAL3 的 request-result 与多消费者
 
-Camera2 允许多笔 request 同时在途：CaptureRequest 指定控制参数和目标 Surface，CaptureResult 返回 metadata，HAL StreamBuffer 携带 buffer 标识与 fence。同帧 partial / final metadata 和不同 stream 的 buffer 可以分批返回，但有效结果通常仍要遵守同一 stream 内的 FIFO 等顺序契约，ZSL 与错误返回存在特定例外。我们追踪一笔结果时，要区分三个边界：收到 metadata、收到 buffer 描述、图像写入完成——buffer 已返回时，release fence 仍可能尚未 signal。
+我们追一笔拍摄结果时，先要看清 Camera2 允许多笔 request 同时在途：CaptureRequest 指定控制参数和目标 Surface，CaptureResult 返回 metadata，HAL StreamBuffer 携带 buffer 标识与 fence。同帧 partial / final metadata 和不同 stream 的 buffer 可以分批返回，但有效结果通常仍要遵守同一 stream 内的 FIFO 等顺序契约，ZSL 与错误返回存在特定例外。所以一笔结果要拆成三个时刻来看：收到 metadata、收到 buffer 描述、图像写入完成——buffer 已返回时，release fence 仍可能尚未 signal。
 
 
 下面的图把 preview、record、analysis 和 still capture 放在同一组 HAL3 输出里。
@@ -254,9 +254,9 @@ flowchart TD
     Preview --> Carrier --> Display
 ```
 
-图中的多路输出通常各自使用一组 stream buffer，并不依赖同一块 GraphicBuffer 在多个 consumer 之间顺序传递。HAL 可以让同一次曝光和 ISP 中间结果同时服务多路输出，每个 consumer 仍要独立归还所属 stream 的 buffer。
+图中的多路输出可以共用同一次曝光和 ISP 中间结果，stream buffer 则通常各用一组，每个 consumer 独立归还所属 stream 的 buffer；这里并不依赖同一块 GraphicBuffer 在多个 consumer 之间顺序传递。
 
-### 配置阶段决定这组输出能不能成立
+### 配置阶段：输出组合能否成立
 
 App 创建 CameraCaptureSession 时提供 OutputConfiguration，framework 将输出属性交给 Camera3Device::configureStreamsLocked()，再经 AIDL configureStreams / configureStreamsV2 等接口协商。stream 是逻辑通道，输出属性受配置约束：常规路径按具体目标消费；启用 Surface sharing 等机制时，一组配置可以关联多个 Surface，consumer 数量要按实际关联的 Surface 重新数。
 
@@ -297,11 +297,11 @@ mTotalBufferCount =
 这两项的来历不同：消费方要留下自己仍在读取或显示的缓冲区（对应 `maxConsumerBuffers`），HAL 也要有缓冲空间推进它的处理流水线（pipeline，对应 `camera_stream::max_buffers`）。算出的值描述该输出 `Surface` 的基础队列容量；预览显示同步或 `PreviewFrameSpacer` 路径还可能在此基础上追加额外缓冲或 framework 缓存。`Camera3Stream::getBuffer()` 还会检查 HAL 已取走的缓冲区数量，达到 `max_buffers` 时就等缓冲区返回，并把等待时间记进 `wait on max_buffers` 延迟直方图。
 
 
-想靠增大 `maxBuffers` 掩盖消费方处理缓慢，通常行不通：加大它也许让处理流水线暂时不阻塞，代价是该流中可同时驻留的图像内存随之增加；何况这个字段由 HAL 根据流水线需求声明，随手填一个数值，还可能破坏系统框架与 HAL 之间的流量控制约定。我们把它当作 HAL 声明的协商结果来读就好。
+想靠增大 `maxBuffers` 掩盖消费方处理缓慢，通常行不通。加大它也许让处理流水线暂时不阻塞，代价是该流中可同时驻留的图像内存随之增加。何况这个字段由 HAL 按流水线需求声明，随手填一个数值，还可能破坏系统框架与 HAL 之间的流量控制约定。我们把它当作 HAL 声明的协商结果来读就好。
 
 #### `Camera3BufferManager` 与 HAL buffer management
 
-Camera3BufferManager 属于 CameraService 内部，用于在符合 stream set、尺寸、usage 等要求的流之间调度 GraphicBuffer，并以 attachBuffer() 接入具体 BufferQueue；成功注册后，该队列改由它统一分配。固定实现对普通 display / texture 异步流另有排除条件，多分辨率路径有例外；它服务的是满足条件的那部分流，别把它当成所有相机 stream 共用的一个池。
+Camera3BufferManager 属于 CameraService 内部，用于在符合 stream set、尺寸、usage 等要求的流之间调度 GraphicBuffer，并以 attachBuffer() 接入具体 BufferQueue；成功注册后，该队列改由它统一分配。它服务的是满足条件的那部分流：实现对普通 display / texture 异步流另有排除条件，多分辨率路径还有例外，所以这是一个按条件共享的池，覆盖范围由这些条件决定。
 
 HAL 缓冲区管理 API 则由 HAL 通过 `requestStreamBuffers()` 向 CameraService 取得缓冲区。两套机制可以出现在同一条调用路径中，但调用方、接口和目标都不同：
 
@@ -324,12 +324,14 @@ Android 17 / API 37 新增 `CameraCaptureSession.updateOutputConfigurations(List
 - 调用会停止仍以旧 Surface 为目标的 active request，应用随后需要提交指向新 Surface 的 request；
 - framework 会继续跟踪旧 Surface，待在途 buffer 全部返回后才断开旧连接。
 
-CameraCaptureSessionImpl 把调用交给 CameraDeviceImpl.updateOutputConfigurations()，先按配置属性映射现有 stream id，再调用 camera service；mReplacedOutputs 以 WeakReference<Surface> 辅助识别旧目标。Java 弱引用只负责识别，native buffer 的保活在另一侧：在途对象和旧队列连接由相应原生生命周期管理，旧 buffer 返回须走对应旧 Surface 的回收路径。这个 API 省掉的是整组 session 重建；等待是否为零，契约里没有承诺，数量和属性匹配、配置校验以及新目标 request 都还要满足契约。
+这个 API 省掉的是整组 session 重建；等待是否为零，契约里没有承诺，数量和属性匹配、配置校验以及新目标 request 都还要满足契约。调用链上，CameraCaptureSessionImpl 把调用交给 CameraDeviceImpl.updateOutputConfigurations()，先按配置属性映射现有 stream id，再调用 camera service。
+
+旧目标这一侧，mReplacedOutputs 以 WeakReference<Surface> 辅助识别。Java 弱引用只负责识别，native buffer 的保活在另一侧：在途对象和旧队列连接由相应原生生命周期管理，旧 buffer 返回须走对应旧 Surface 的回收路径。
 
 <!-- gracker-diagram: ed13-10-dynamic-output-and-old-surface-return -->
 ![新目标提交与旧 Surface 回收分支分别推进](../../assets/diagrams/ch13/ed13-10-dynamic-output-and-old-surface-return.png)
 
-图：固定API37 updateOutputConfigurations需output数量不变、size/format等可映射现有配置，允许补deferred Surface或替换/退回deferred，不允许任意增删output或改属性。CameraDeviceImpl映射已有stream id并更新，针对旧目标active request停止；应用重新提交新Surface目标，同时旧在途buffer依原Surface队列/fence归还后再断连接。mReplacedOutputs的WeakReference只辅助旧目标识别，native引用/旧队列管理在途对象，不靠Java弱引用保活。新提交与旧回收无固定先后，也不保证零停顿。
+图：API37 updateOutputConfigurations需output数量不变、size/format等可映射现有配置，允许补deferred Surface或替换/退回deferred，不允许任意增删output或改属性。CameraDeviceImpl映射已有stream id并更新，针对旧目标active request停止；应用重新提交新Surface目标，同时旧在途buffer依原Surface队列/fence归还后再断连接。mReplacedOutputs的WeakReference只辅助旧目标识别，native引用/旧队列管理在途对象，不靠Java弱引用保活。新提交与旧回收无固定先后，也不保证零停顿。
 
 ### Stream Use Case 与 capture intent
 
@@ -342,7 +344,7 @@ Android 13 / API 33 引入 `OutputConfiguration.setStreamUseCase()`，让 App �
 - 设备必须声明 `REQUEST_AVAILABLE_CAPABILITIES_STREAM_USE_CASE`，并公布可用 use case 与 mandatory combinations；
 - 非 mandatory 组合中的 use case 可能因硬件约束被忽略，帧率或延迟也就无从保证。
 
-所以 Stream Use Case 的延迟收益或切换帧数，要在具体 HAL 与拍摄场景里测量：流配置是否触发 sensor mode 切换、切换需要多久，取决于这两者。
+所以 Stream Use Case 能带来多少延迟收益、切换要几帧，我们要在具体 HAL 和拍摄场景里测量：流配置会不会触发 sensor mode 切换、切换要多久，都由这两者决定。
 
 
 ## Request 与 buffer 的生命周期
@@ -361,7 +363,7 @@ Camera3OutputStream::getBufferLockedCommon() 在普通队列路径调用 ANative
 <!-- gracker-diagram: ch13-10-14-dequeue-paths -->
 ![取得输出 buffer 的实际分支](../../assets/diagrams/ch13/ch13-10-14-dequeue-paths.png)
 
-图：普通 dequeue、共享池 attach 与批量预取是不同取得方式。 这些分支都不能省略 buffer 的同步依赖。
+图：普通 dequeue、共享池 attach 与批量预取是不同取得方式。 三条分支都要带上 buffer 的同步依赖。
 
 - 一个 `ANativeWindowBuffer`，它的 handle 指向 `GraphicBuffer`；
 - 一个 fence fd，表示上一个消费方何时结束对该缓冲区的使用。
@@ -392,13 +394,13 @@ release fence 为空，表示调用 `processCaptureResult()` 时 HAL 已经完�
 <!-- gracker-diagram: ch13-10-17-queue-cancel -->
 ![CameraService 正常交付与丢弃分支](../../assets/diagrams/ch13/ch13-10-17-queue-cancel.png)
 
-图：CameraService 按状态、丢帧标志与时间戳选择 queue 或 cancel。 两条路径都须保留 HAL release fence，读取不能越过依赖。
+图：CameraService 按状态、丢帧标志与时间戳选择 queue 或 cancel。 两条路径都带上 HAL release fence，读取要等依赖满足之后。
 
 - 缓冲区正常且时间戳有效时，调用 `queueBuffer()` 交给 `Surface` 消费方；
 - 缓冲区状态为错误、流正在丢帧或时间戳为 0 时，调用 `cancelBuffer()`；
 - 两条路径都会传递 HAL release fence；queue / cancel 的 CPU 调用可以在 fence signal 前返回，真正读取或再次写入仍须满足这条完成依赖。
 
-正常 queue 路径将 HAL release fence 传为消费侧 acquire 依赖；fd 可以复制或转交，命名变化并不意味着新增一次硬件写入。调试、格式修补等特殊路径可能另有等待，必须按实际调用链检查。
+正常 queue 路径将 HAL release fence 传为消费侧 acquire 依赖；fd 可以复制或转交，单凭名字变化推不出这里多了一次硬件写入。调试、格式修补等特殊路径可能另有等待，必须按实际调用链检查。
 
 #### consumer 释放后才能再次出队
 
@@ -454,7 +456,7 @@ CameraService 会逐条流检查：
 <!-- gracker-diagram: ed13-10-buffer-management-request-timing -->
 ![按流管理模式决定 request 何时携带真实 buffer](../../assets/diagrams/ch13/ed13-10-buffer-management-request-timing.png)
 
-图：固定r1未启用HAL管理的流先getBuffer并随request带真实buffer/acquire；启用输出流的request先带stream占位bufferId0/空handle与acquire，HAL接近输出时同步requestStreamBuffers。CameraService检查流/管理模式/重复id/连接/配额/configure，返回的buffer不预先绑定capture，HAL之后选择frame；多流批量或失败须单独处理，专用线程建议不表示固定开销。SESSION_CONFIGURABLE逐流选，AIDL_DEVICE管理全部输出。空handle也可能缓存省略，不能只看空句柄判占位；所有真实访问遵守fence，已使用与额外buffer归还路径另核。
+图：未启用HAL管理的流先getBuffer并随request带真实buffer/acquire；启用输出流的request先带stream占位bufferId0/空handle与acquire，HAL接近输出时同步requestStreamBuffers。CameraService检查流/管理模式/重复id/连接/配额/configure，返回的buffer不预先绑定capture，HAL之后选择frame；多流批量或失败须单独处理，专用线程建议不表示固定开销。SESSION_CONFIGURABLE逐流选，AIDL_DEVICE管理全部输出。空handle也可能只是缓存省略了句柄，判定占位要连同上下文一起看；所有真实访问遵守fence，已使用与额外buffer归还路径另核。
 
 - 流是否存在且启用了 HAL 缓冲区管理；
 - 是否重复请求同一个流 ID；
@@ -462,7 +464,7 @@ CameraService 会逐条流检查：
 - “当前尚未归还数 + 本次请求数”是否超过 `maxBuffers`；
 - 当前是否正在 `configureStreams()`。
 
-返回结果有两层：调用级 BufferRequestStatus（如 OK、FAILED_PARTIAL、FAILED_CONFIGURING）与逐流 StreamBufferRequestError（如 STREAM_DISCONNECTED、NO_BUFFER_AVAILABLE、MAX_BUFFER_EXCEEDED）。读这些错误时，我们把超出 HAL handout 配额的 MAX_BUFFER_EXCEEDED，与超时、分配失败等造成的 NO_BUFFER_AVAILABLE 分开归因。requestStreamBuffers 是同步调用，固定 AIDL 契约建议使用专用线程，并避免在延迟敏感路径一次请求大量 buffer。
+返回结果有两层：调用级 BufferRequestStatus（如 OK、FAILED_PARTIAL、FAILED_CONFIGURING）与逐流 StreamBufferRequestError（如 STREAM_DISCONNECTED、NO_BUFFER_AVAILABLE、MAX_BUFFER_EXCEEDED）。读这些错误时，我们把超出 HAL handout 配额的 MAX_BUFFER_EXCEEDED，与超时、分配失败等造成的 NO_BUFFER_AVAILABLE 分开归因。requestStreamBuffers 是同步调用，AIDL 契约建议使用专用线程，并避免在延迟敏感路径一次请求大量 buffer。
 
 
 #### `bufferId`、handle 与 cache 生命周期
@@ -480,7 +482,7 @@ CameraService 会逐条流检查：
 
 #### `returnStreamBuffers()` 归还未关联 capture 结果的额外 buffer
 
-某个 buffer 一旦作为特定 capture 的输出，就随对应的 processCaptureResult 返回；未关联具体 capture 输出的额外 buffer，则经 returnStreamBuffers 退回。固定源码还允许 HAL 把额外取得的 buffer 用于内部用途，所以这一路退回的像素可能被访问过，解读日志时要留这个余地。返回同样要保留同步依赖。CameraService 将其按错误状态、时间戳 0 归还输出流，通常走 cancel，这条路径不会把有效新图像送给 consumer。
+某个 buffer 一旦作为特定 capture 的输出，就随对应的 processCaptureResult 返回；未关联具体 capture 输出的额外 buffer，则经 returnStreamBuffers 退回。源码还允许 HAL 把额外取得的 buffer 用于内部用途，所以这一路退回的像素可能被访问过，解读日志时要留这个余地。返回同样要保留同步依赖。CameraService 将其按错误状态、时间戳 0 归还输出流，通常走 cancel，这条路径不会把有效新图像送给 consumer。
 
 <!-- gracker-diagram: ch13-10-23-extra-buffer-return -->
 ![capture 结果与额外 buffer 的归还](../../assets/diagrams/ch13/ch13-10-23-extra-buffer-return.png)
@@ -497,21 +499,23 @@ CameraService 会逐条流检查：
 | `signalStreamFlush()` | 为流的重新配置回收 HAL 手中的缓冲区 | HAL 应正常完成已有请求，并及时归还指定流的缓冲区 |
 | `flush()` | 尽快清空整个捕获流水线 | 允许把未完成缓冲区标为 `ERROR`，返回时不得再有尚未完成的请求或尚未归还的缓冲区 |
 
-`signalStreamFlush()` 是异步提示，`streamConfigCounter` 用来判断它是否晚于相应的 `configureStreams()` 到达；HAL 只看 Binder 调用的到达顺序，是判断不出配置代次的。
+`signalStreamFlush()` 是异步提示，`streamConfigCounter` 用来判断它是否晚于相应的 `configureStreams()` 到达；单看 Binder 调用的到达顺序，HAL 分不出配置代次。
 
 <!-- gracker-diagram: ch13-10-25-configuration-generation -->
 ![streamConfigCounter 防止迟到提示误用](../../assets/diagrams/ch13/ch13-10-25-configuration-generation.png)
 
-图：并发调用按配置代次判断，不能只看 Binder 到达顺序。 旧 counter 的 stream flush 提示可被识别为过期。
+图：并发调用按配置代次判断，单看 Binder 到达顺序不足以判断。 旧 counter 的 stream flush 提示可被识别为过期。
 
 ### `maxBuffers` 由 HAL 逐流返回
 
-camera_stream::max_buffers 在 Camera3Stream 构造时为 0，configure 之后由 HAL 逐流声明。getBuffer() 里的 outstanding 指交给 HAL 尚未归还的 buffer；这里的 cached 指 CameraService 暂存、尚未 queue 给最终 consumer 的图像（例如 PreviewFrameSpacer），与 bufferId → handle 缓存是两回事。HAL outstanding 达到上限，或 outstanding + framework cached 达到组合上限时就会等待；普通 returnBuffer() 归还、cached buffer 真正入队之后，会按相应路径通知等待方。
+camera_stream::max_buffers 在 Camera3Stream 构造时为 0，configure 之后由 HAL 逐流声明。读 getBuffer() 的等待逻辑时，我们会碰到两个计数：outstanding 指交给 HAL 尚未归还的 buffer；cached 指 CameraService 暂存、尚未 queue 给最终 consumer 的图像（例如 PreviewFrameSpacer），它与 bufferId → handle 缓存是两回事。
+
+HAL outstanding 达到上限，或 outstanding + framework cached 达到组合上限时，getBuffer() 就会等待；普通 returnBuffer() 归还、cached buffer 真正入队之后，再按相应路径通知等待方。
 
 <!-- gracker-diagram: ed13-10-capacity-and-handout-limits -->
 ![基础队列容量、HAL 持有与 framework 暂存分别计算](../../assets/diagrams/ch13/ed13-10-capacity-and-handout-limits.png)
 
-图：固定r1：Consumer最小不可出队保留量由NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS查询，基础mTotalBufferCount加HAL逐stream声明max_buffers；显示同步/PreviewFrameSpacer等路径可再加缓冲或framework暂存。HAL outstanding是交给HAL尚未归还，framework cached image是未queue最终consumer的图像，两类进入相应handout/组合上限判断；普通归还或cached实际queue才通知相应等待。bufferId→handle映射不等持有图像数，ImageReader.maxImages另有独立额度。
+图：Consumer最小不可出队保留量由NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS查询，基础mTotalBufferCount加HAL逐stream声明max_buffers；显示同步/PreviewFrameSpacer等路径可再加缓冲或framework暂存。HAL outstanding是交给HAL尚未归还，framework cached image是未queue最终consumer的图像，两类进入相应handout/组合上限判断；普通归还或cached实际queue才通知相应等待。bufferId→handle映射不等持有图像数，ImageReader.maxImages另有独立额度。
 
 input stream 也按 HAL 返回的 `max_buffers` 控制 handout（已交出但尚未收回）的数量。这里的 `maxBuffers` 属于 HAL stream 配置，`ImageReader.maxImages` 则限制应用可同时取得且尚未关闭的 `Image` 数量，二者会相互影响，却是两个独立的参数。某台设备或某个 CameraX 版本上的观察值，只代表那台设备；要推 HAL3 通用规则，或估算另一台设备的 ZSL 内存，还得按它自己的配置重新算。
 
@@ -526,7 +530,7 @@ Camera3Device::mInFlightMap 按 frame number 跟踪 metadata、shutter、未归�
 | HAL 随 result 返回的 release fence | 图像写入何时完成，consumer 何时可以读取 | BufferQueue、ImageReader、MediaCodec、App GPU |
 | SF / HWC 对预览 layer 的 release fence | 显示 consumer 何时不再读取该预览 buffer | BufferQueue / 后续 producer |
 
-acquire 与 release 的命名取决于 buffer 正在跨越哪一次所有权交接；要判断一条 fence 属于 Camera 端还是显示端，得看它挂在哪次交接上，光看名字是分不出来的。display present fence 描述一轮显示帧的 present 边界，camera capture completion 要另找对应证据；analysis、record 和 still buffer 可能完全不进显示链路，自然也就没有对应的 display present fence。
+acquire 与 release 的命名取决于 buffer 正在跨越哪一次所有权交接；要判断一条 fence 属于 Camera 端还是显示端，得看它挂在哪次交接上，光看名字是分不出来的。display present fence 标记的是一轮显示帧的 present 时刻，camera capture completion 要另找对应的记录；analysis、record 和 still buffer 可能完全不进显示链路，自然也就没有对应的 display present fence。
 
 
 ### 错误、重配置与关闭时的所有权
@@ -606,7 +610,7 @@ RAW14 的公开打包规则是每 4 像素 7 字节，宽度为 4 的倍数、�
 `TextureView` 涉及两条 BufferQueue：camera → SurfaceTexture 负责交付相机纹理，HWUI → App Window 负责提交合成后的应用窗口。所以 camera buffer 到达只说明纹理可供宿主获取，画面还要经过宿主 `Choreographer`、traversal（View 树遍历）、RenderThread 和 host window queue。
 
 
-TextureView 的 frame-available 回调先标记更新并 invalidate；Main draw 记录 drawTextureLayer，RenderThread 的 DeferredLayerUpdater::apply() 再经 ASurfaceTexture_dequeueBuffer() 获取 image / AHardwareBuffer 并处理 fence，后续由 GPU 采样进宿主窗口。输入通知、Java 记录、RT 取图和 GPU 读取各自落在不同的时刻，Java 调用栈里看不到 updateTexImage，也完全可以是一条正常路径。
+TextureView 的 frame-available 回调先标记更新并 invalidate；Main draw 记录 drawTextureLayer，RenderThread 的 DeferredLayerUpdater::apply() 再经 ASurfaceTexture_dequeueBuffer() 获取 image / AHardwareBuffer 并处理 fence，后续由 GPU 采样进宿主窗口。输入通知、Java 记录、RT 取图和 GPU 读取各自落在不同的时刻；所以 Java 调用栈里看不到 updateTexImage，也可能是一条正常路径。
 
 
 自研滤镜、畸变矫正、分割或 AR 管线还会增加一个 App GPU pass，也就是由应用执行的额外渲染阶段。排查时我们分别测量 camera release fence、App GPU completion 与 output Surface present，免得把应用渲染阶段的延迟误判成 ISP 延迟。
@@ -614,7 +618,7 @@ TextureView 的 frame-available 回调先标记更新并 invalidate；Main draw 
 <!-- gracker-diagram: ed13-10-texture-input-and-app-output -->
 ![TextureView 与自研 GPU 都要区分 Camera 输入和 App 输出](../../assets/diagrams/ch13/ed13-10-texture-input-and-app-output.png)
 
-图：Camera是第一Producer，queue相机图像及HAL完成fence。TextureView路线先SurfaceTexture消费输入，frameavailable只标记更新/invalidate，Main draw记录drawTextureLayer，RT DeferredLayerUpdater::apply经ASurfaceTexture_dequeueBuffer取image/AHB并处理fence，GPU满足输入依赖后采样进HWUI宿主窗口；Java栈不必有updateTexImage。自研GL/Vulkan可从OES/AHB/ImageReader导入，满足输入依赖后做滤镜/分割/AR等App GPU pass，再向自己的output Surface生产。二者都另有App输出buffer/完成fence及显示反馈，相机输入到达不等App已绘制/显示，不能将App GPU等待全归ISP；不保证逐输入对应逐显示帧。
+图：Camera是第一Producer，queue相机图像及HAL完成fence。TextureView路线先SurfaceTexture消费输入，frameavailable只标记更新/invalidate，Main draw记录drawTextureLayer，RT DeferredLayerUpdater::apply经ASurfaceTexture_dequeueBuffer取image/AHB并处理fence，GPU满足输入依赖后采样进HWUI宿主窗口；Java栈不必有updateTexImage。自研GL/Vulkan可从OES/AHB/ImageReader导入，满足输入依赖后做滤镜/分割/AR等App GPU pass，再向自己的output Surface生产。二者都另有App输出buffer/完成fence及显示反馈，相机输入到达之后App还要绘制和显示，App GPU的等待要和ISP分开归因；逐输入不保证对应逐显示帧。
 
 ### Recording：MediaCodec 是独立 consumer
 
@@ -623,7 +627,7 @@ TextureView 的 frame-available 回调先标记更新并 invalidate；Main draw 
 <!-- gracker-diagram: ch13-10-39-recording-consumer -->
 ![录像 buffer 与码流输出的后半段](../../assets/diagrams/ch13/ch13-10-39-recording-consumer.png)
 
-图：编码与存储是独立于预览显示的消费链路。 预览平滑不能证明 codec、muxer 或 storage 正常。
+图：编码与存储是独立于预览显示的消费链路。 预览平滑时，codec、muxer 或 storage 仍可能出问题。
 
 录制与预览可以来自同一组 repeating request，但二者持有不同 stream buffer。encoder 不及时消费会耗尽 recording stream 的可用 buffer；某些 HAL 能隔离该 stream，另一些 pipeline 会因为共享 ISP stage 或资源预算影响后续 request，结论要按设备 trace 判断。
 
@@ -655,7 +659,7 @@ imageReader.setOnImageAvailableListener({ reader ->
 
 ## ZSL 的两种机制
 
-“Zero Shutter Lag”（ZSL，零快门延迟）的做法，是尽量拿按下快门前后已经采集的候选帧缩短等待；至于端到端耗时，名字里并没有这个承诺。Camera2 与 CameraX 至少涉及两种控制机制，把它们看成一条固定处理链，很容易误判设备能力。
+按下快门后，普通拍照通常要等一次新的曝光和处理；“Zero Shutter Lag”（ZSL，零快门延迟）的做法，是尽量拿按下快门前后已经采集的候选帧缩短这段等待，至于端到端耗时，名字里并没有这个承诺。Camera2 与 CameraX 至少涉及两种控制机制，我们把它们分开讲，混成一条固定处理链很容易误判设备能力。
 
 
 ### ZSL 省掉了哪一段延迟
@@ -697,7 +701,7 @@ CameraX ZSL 的成功路径是：
 ```
 
 
-成功复用候选帧时，这次输出无需再采一张新的 sensor 图像，重处理和 JPEG 等工作仍然存在。固定 CameraX 1.6.1 的 ring 容量为 3，读图额度 MAX_IMAGES 为 9；ZslRingBuffer 只接受 AF 已对焦、AE / AWB 收敛的帧。ArrayRingBuffer 以 addFirst 入队、removeLast 出队，取当前 ring 中最旧的合格帧，并非按快门时间搜索全局最近帧。三帧、九图额度和 HAL maxBuffers 分属三个层次，估算 ZSL 内存时要分别取数，哪一个都代表不了总驻留。
+成功复用候选帧时，这次输出无需再采一张新的 sensor 图像，重处理和 JPEG 等工作仍然存在。CameraX 1.6.1 的 ring 容量为 3，读图额度 MAX_IMAGES 为 9；ZslRingBuffer 只接受 AF 已对焦、AE / AWB 收敛的帧。ArrayRingBuffer 以 addFirst 入队、removeLast 出队，取到的是当前 ring 中最旧的合格帧，这里没有按快门时间搜索全局最近帧这一步。三帧、九图额度和 HAL maxBuffers 分属三个层次，估算 ZSL 内存时我们要分别取数，总驻留要另外再算。
 
 
 ### Device-operated ZSL：`CONTROL_ENABLE_ZSL`
@@ -707,7 +711,7 @@ CameraX ZSL 的成功路径是：
 <!-- gracker-diagram: ch13-10-48-device-zsl-hint -->
 ![CONTROL_ENABLE_ZSL 的能力边界](../../assets/diagrams/ch13/ch13-10-48-device-zsl-hint.png)
 
-图：key 可用且 STILL_CAPTURE 时，设备可以选择历史图像。 设为 true 并不保证选历史图，也不能证明 App reprocess。
+图：key 可用且 STILL_CAPTURE 时，设备可以选择历史图像。 设为 true 后选不选历史图由设备决定，它也说明不了 App 有没有做 reprocess。
 
 这条机制由设备内部管理候选帧，不要求 App 创建 reprocessable session。它还会带来一个诊断特征：ZSL still 的图像内容与 result metadata 可能对应更早的 sensor 时刻，shutter / result 顺序也遵循专门规则。我们对齐时同时使用该 result 的 `SENSOR_TIMESTAMP` 和 frame number，只按 callback 到达顺序排列会出错。
 
@@ -726,7 +730,7 @@ CameraX 对这条路径的 1.6.1 实现、三帧 ring、禁用条件和 CameraPi
 <!-- gracker-diagram: ed13-10-zsl-pairing-ring-and-quotas -->
 ![图像与 metadata 配对、状态过滤、FIFO 取帧分别发生](../../assets/diagrams/ch13/ed13-10-zsl-pairing-ring-and-quotas.png)
 
-图：固定CameraX1.6.1 PRIVATE image与TotalCaptureResult按timestamp配对后由ZslRingBuffer检查AF已对焦、AE/AWB收敛，合格才进入容量3的ring，不合格/淘汰图像close。ArrayRingBuffer addFirst/removeLast取当前最旧合格帧，不按快门时间全局搜索最近帧。该reader MAX_IMAGES9限制acquire，可有未配对及在途持有；HAL maxBuffers逐stream由HAL声明，三层不等于总驻留/实际分配数。HAL不执行App三帧策略；支持、当前允许使用ZSL、这次候选可用仍分别核对，具体flash/Video/Extensions影响见正文。
+图：CameraX 1.6.1 PRIVATE image与TotalCaptureResult按timestamp配对后由ZslRingBuffer检查AF已对焦、AE/AWB收敛，合格才进入容量3的ring，不合格/淘汰图像close。ArrayRingBuffer addFirst/removeLast取当前最旧合格帧，不按快门时间全局搜索最近帧。该reader MAX_IMAGES9限制acquire，可有未配对及在途持有；HAL maxBuffers逐stream由HAL声明，三层各自计数，总驻留/实际分配数要另算。HAL不执行App三帧策略；支持、当前允许使用ZSL、这次候选可用仍分别核对，具体flash/Video/Extensions影响见正文。
 
 #### HAL 以 `inputBuffer` 识别重处理请求
 
@@ -749,12 +753,12 @@ CameraService 的 AIDL 适配层再把原生请求转换为 `android.hardware.ca
 - `inputWidth` 与 `inputHeight` 描述实际输入尺寸；
 - outputBuffers[] 至少有一个输出 stream 项；framework-managed 流携带有效 buffer 标识，HAL-managed 输出项可为 bufferId=0 的占位，之后再按需取图像存储。
 
-AIDL CaptureRequest 的有效 input 表示已有图像重处理，没有 input 表示采集类请求。固定 AidlCamera3Device 的缓存实现还需注意：重复输入 buffer 可以只带有效 streamId / bufferId 而省去 handle；无 input 才设置 streamId=-1、bufferId=0。因此识别有效 input 时，要把 ID、缓存映射和原生 input_buffer 放在一起看，序列化 handle 是否为空，单独说明不了问题。
+AIDL CaptureRequest 的有效 input 表示已有图像重处理，没有 input 表示采集类请求。AidlCamera3Device 的缓存实现还需注意：重复输入 buffer 可以只带有效 streamId / bufferId 而省去 handle；无 input 才设置 streamId=-1、bufferId=0。因此识别有效 input 时，要把 ID、缓存映射和原生 input_buffer 放在一起看，序列化 handle 是否为空，单独说明不了问题。
 
 <!-- gracker-diagram: ed13-10-cached-ids-and-valid-input -->
 ![有效 ID 的缓存省略与没有 input 分别识别](../../assets/diagrams/ch13/ed13-10-cached-ids-and-valid-input.png)
 
-图：固定StreamBuffer首次交接携streamId/bufferId+handle，HAL保存映射；重复有效buffer可只传ID省handle，CaptureResult通常只回已知标识，framework按frame/stream/buffer记录找回对象。cachesToRemove、移除流/关闭按契约失效，不能跨会话复用。识别input还看原生input_buffer与输入流：AIDL无input用streamId=-1/bufferId=0，有效缓存input可无handle仍是reprocess；没有appinput是采集类但deviceZSL仍可能选历史图像。实际input读取前等acquire、随result归还；缓存记录本身不是图像占用或访问权限证明。
+图：StreamBuffer首次交接携streamId/bufferId+handle，HAL保存映射；重复有效buffer可只传ID省handle，CaptureResult通常只回已知标识，framework按frame/stream/buffer记录找回对象。cachesToRemove、移除流/关闭按契约让缓存失效，这些映射只在本次会话内有效。识别input还看原生input_buffer与输入流：AIDL无input用streamId=-1/bufferId=0，有效缓存input可无handle仍是reprocess；没有appinput是采集类但deviceZSL仍可能选历史图像。实际input读取前等acquire、随result归还；缓存记录本身不是图像占用或访问权限证明。
 
 - 无有效 inputBuffer：采集类请求，设备内部仍可按 CONTROL_ENABLE_ZSL 策略使用历史图像；
 - 有有效 `inputBuffer`：重处理该图像；
@@ -776,14 +780,14 @@ CameraX InputRequest
 
 重处理在 HAL 内部会再次经过 ISP 的哪些处理模块、是否使用专用硬件、怎样执行降噪或 JPEG 编码，都属于设备实现；公共接口只约束输入缓冲区、元数据、输出缓冲区、栅栏、结果和错误行为，从接口名称推断不出厂商算法阶段。
 
-#### 输入 buffer 的所有权与 sensor 边界
+#### 输入 buffer 的所有权与 sensor 时刻
 
 ImageWriter.queueInputImage() 将已有图像交给 session input Surface，下游 CameraService / HAL 读取前须满足 acquire fence，访问完成再以 result / release fence 归还。对 App 来说，交接之后原 Image 就到此为止：fence signal 也换不回这个 Java 对象的访问权，后续复用要走池中经正确归还、重新取得的 buffer。调用也可能因 ImageWriter 无空闲输入额度而阻塞。
 
 <!-- gracker-diagram: ed13-10-reprocess-handoff-and-image-validity -->
 ![先创建请求，再交接 input；原 Image 有效期到此结束](../../assets/diagrams/ch13/ed13-10-reprocess-handoff-and-image-validity.png)
 
-图：固定CameraX/CameraPipe1.6.1从合格图像及FrameInfo形成InputRequest，先基于TotalCaptureResult创建reprocess builder并设置已有output target，再queueInputImage交接到session input Surface，之后提交capture request。queueInputImage可能因输入额度阻塞；交接后原Image不可访问，HAL读取前满足input acquire fence，再随result/release fence归还。后续复用须池中正确归还后重新取得，不会因fence signal恢复原Java Image。input已交接后的失败不保证透明重试普通拍照；reprocess不为该输出采集新sensor数据，但仍可等input/输出/JPEG/fence。
+图：CameraX/CameraPipe 1.6.1从合格图像及FrameInfo形成InputRequest，先基于TotalCaptureResult创建reprocess builder并设置已有output target，再queueInputImage交接到session input Surface，之后提交capture request。queueInputImage可能因输入额度阻塞；交接后原Image不可访问，HAL读取前满足input acquire fence，再随result/release fence归还。后续复用须池中正确归还后重新取得，不会因fence signal恢复原Java Image。input已交接后的失败不保证透明重试普通拍照；reprocess不为该输出采集新sensor数据，但仍可等input/输出/JPEG/fence。
 
 内核的 `dma-fence` 和 `sync_file` 只提供同步原语，CameraX 的三帧策略、AF、AE、AWB 过滤、降级条件和重处理元数据都在用户空间。所以我们分析 ZSL 失败时，先在用户空间找原因，别急着归因于内核。
 
@@ -808,7 +812,7 @@ ImageWriter.queueInputImage() 将已有图像交给 session input Surface，下�
 
 ## 时间戳：先确认每一路的 time base
 
-timestamp base 表示时间戳采用哪一套参考时钟；参考时钟不同，两个数值直接相减没有意义。Android 13 起 `OutputConfiguration` 可以选择 timestamp base，Android 17 的默认值按输出目标调整：
+把 request、result、buffer 和显示记录摆到同一条时间线上之前，我们先确认每一路 timestamp 用的是哪套参考时钟，也就是 timestamp base；参考时钟不同，两个数值直接相减没有意义。Android 13 起 `OutputConfiguration` 可以选择 timestamp base，Android 17 的默认值按输出目标调整：
 
 
 - SurfaceView 默认选 CHOREOGRAPHER_SYNCED；固定相机帧率下会把图像时间改写为显示节奏相关时间。其时钟域大致对应 uptime，但差异不止是换一个时钟偏移：它已不再直接代表原始曝光时间，靠固定换算恢复不了 sensor timestamp；
@@ -819,35 +823,35 @@ timestamp base 表示时间戳采用哪一套参考时钟；参考时钟不同�
 `onCaptureStarted()` 给出曝光开始时间，支持 readout timestamp 的设备还可以使用 `onReadoutStarted()` 观察传感器开始读出的时刻。`onCaptureCompleted()` 只表示 final result metadata 已回到 framework；各 consumer 可能仍在等待或处理 buffer，预览也可能尚未 present。
 
 <!-- gracker-diagram: ed13-10-metadata-inflight-and-device-completion -->
-![metadata、request 收尾与图像完成是三组证据](../../assets/diagrams/ch13/ed13-10-metadata-inflight-and-device-completion.png)
+![metadata、request 收尾与图像完成是三组记录](../../assets/diagrams/ch13/ed13-10-metadata-inflight-and-device-completion.png)
 
-图：固定HAL3同frame partial/final metadata和各stream buffer可分批返回，仍遵守相应FIFO及ZSL/错误例外契约。mInFlightMap按frame跟踪metadata/shutter/input-output归还和请求类型，满足源码条件可移除，此时带回buffer的HAL release fence仍可能未signal。onCaptureStarted/ReadoutStarted描述sensor阶段，onCaptureCompleted是final metadata，buffer实际读取须满足依赖；只有进入显示的输出另追present，analysis/record/still可能完全不进SF。轨道仅普通成功预览一种允许样例，不能推所有callback固定先后或ZSL源图时刻，其他分支各自取证。
+图：HAL3同frame partial/final metadata和各stream buffer可分批返回，仍遵守相应FIFO及ZSL/错误例外契约。mInFlightMap按frame跟踪metadata/shutter/input-output归还和请求类型，满足源码条件可移除，此时带回buffer的HAL release fence仍可能未signal。onCaptureStarted/ReadoutStarted描述sensor阶段，onCaptureCompleted是final metadata，buffer实际读取须满足依赖；只有进入显示的输出另追present，analysis/record/still可能完全不进SF。轨道只是普通成功预览的一种允许样例；其他分支的callback先后和ZSL源图时刻要各自取证。
 
-复原单帧至少保留 frame number、request id、sensor / readout timestamp、stream、buffer 标识、result 到达、queue / acquire / release 和显示关联对象。换算只用于可校准的时钟域差异；遇到 CHOREOGRAPHER_SYNCED 改写时间的输出，我们改用 buffer、stream 与 trace flow 关联帧，单凭时间值相等认不出帧。Camera frame number、BufferQueue frame number 和显示 token 是三套编号，相互对应要靠证据关联。
+复原单帧至少保留 frame number、request id、sensor / readout timestamp、stream、buffer 标识、result 到达、queue / acquire / release 和显示关联对象。换算只用于可校准的时钟域差异；遇到 CHOREOGRAPHER_SYNCED 改写时间的输出，我们改用 buffer、stream 与 trace flow 关联帧，单凭时间值相等认不出帧。Camera frame number、BufferQueue frame number 和显示 token 是三套编号，三者的对应关系要靠记录来关联。
 
 <!-- gracker-diagram: ed13-10-timestamp-policy-and-frame-association -->
 ![先按输出选择 time base，再区分校准时钟与图像时间重写](../../assets/diagrams/ch13/ed13-10-timestamp-policy-and-frame-association.png)
 
-图：固定r1默认策略：SurfaceView用CHOREOGRAPHER_SYNCED，固定fps时改写图像时间为显示节奏相关值，非单纯偏移；SurfaceTexture可调整交付间隔但timestamp保留sensor域；MediaCodec/Recorder或video-encode usage目标用MONOTONIC；其他通常SENSOR。sensor真实域查询SENSOR_INFO_TIMESTAMP_SOURCE，REALTIME对应elapsed，UNKNOWN按契约检查精度/范围；可校准时钟域差异才按单位和依据换算，改写的图像时间不能用固定偏移还原曝光。Camera frame number、BufferQueue frame number、显示token也不直接相等，需stream/buffer/flow关联。
+图：默认策略：SurfaceView用CHOREOGRAPHER_SYNCED，固定fps时改写图像时间为显示节奏相关值，非单纯偏移；SurfaceTexture可调整交付间隔但timestamp保留sensor域；MediaCodec/Recorder或video-encode usage目标用MONOTONIC；其他通常SENSOR。sensor真实域查询SENSOR_INFO_TIMESTAMP_SOURCE，REALTIME对应elapsed，UNKNOWN按契约检查精度/范围；可校准时钟域差异才按单位和依据换算，改写后的图像时间用固定偏移也还原不了曝光时刻。Camera frame number、BufferQueue frame number、显示token也不直接相等，需stream/buffer/flow关联。
 
 ## Secure Camera Path
 
-`REQUEST_AVAILABLE_CAPABILITIES_SECURE_IMAGE_DATA` 表示 camera device 能把图像写入受保护内存：这片内存只对 TEE（Trusted Execution Environment，可信执行环境）等受信任组件开放，Android userspace 和普通 Android kernel 都访问不到。普通 App 在窗口上设置 `FLAG_SECURE`，主要限制的是截图和非安全显示，与 secure camera memory 属于两套机制；普通 DRM video Surface 的处理方式，也套不到 secure camera 上来。
+相机流走 secure path 时，图像会写进一片普通 userspace 看不到的内存，排查思路也要跟着换。`REQUEST_AVAILABLE_CAPABILITIES_SECURE_IMAGE_DATA` 表示 camera device 能把图像写入受保护内存：这片内存只对 TEE（Trusted Execution Environment，可信执行环境）等受信任组件开放，Android userspace 和普通 Android kernel 都访问不到。普通 App 在窗口上设置 `FLAG_SECURE`，主要限制的是截图和非安全显示，与 secure camera memory 属于两套机制；普通 DRM video Surface 的处理方式，也套不到 secure camera 上来。
 
 
-SECURE_IMAGE_DATA 设备若公布 SCALER_DEFAULT_SECURE_IMAGE_SIZE，仅保证该尺寸的 PRIVATE / YUV secure 输出，其他配置在支持查询时调用 isSessionConfigurationSupported。该 key 可为空；固定契约允许此时按 StreamConfigurationMap 公布的输出尺寸判断，key 为空并不说明设备缺少 secure 能力。像素访问范围还受以下限制：
+SECURE_IMAGE_DATA 设备若公布 SCALER_DEFAULT_SECURE_IMAGE_SIZE，仅保证该尺寸的 PRIVATE / YUV secure 输出，其他配置在支持查询时调用 isSessionConfigurationSupported。该 key 可为空；此时契约允许按 StreamConfigurationMap 公布的输出尺寸判断，key 为空并不说明设备缺少 secure 能力。像素访问范围还受以下限制：
 
 <!-- gracker-diagram: ch13-10-59-secure-size -->
 ![Secure 默认尺寸的查询分支](../../assets/diagrams/ch13/ch13-10-59-secure-size.png)
 
-图：secure 默认尺寸 key 与 secure capability 应分别查询。 key 为空不能直接判断不支持 secure camera。
+图：secure 默认尺寸 key 与 secure capability 应分别查询。 key 为空时，是否支持 secure camera 要按 StreamConfigurationMap 另查。
 
 - 标准 CPU `ImageReader` / `Image.Plane` 读取通常不属于允许的 consumer 路径；
 - buffer 内容不得进入截图、dump 或普通内存分析；
 - Perfetto 仍可观察 request、HAL callback、调度、fence 和显示 transaction，但看不到受保护像素；
 - 具体 permission、TEE consumer、protected usage 与显示限制由产品和 vendor 实现决定。
 
-排障文档应明确标记 secure session，避免把“mmap（映射到进程地址空间）失败、截图不可用”误记成普通 buffer 损坏。
+我们写排障文档时应明确标记 secure session，避免把“mmap（映射到进程地址空间）失败、截图不可用”误记成普通 buffer 损坏。
 
 ## Perfetto：从 request 追到 present
 
@@ -877,7 +881,7 @@ SECURE_IMAGE_DATA 设备若公布 SCALER_DEFAULT_SECURE_IMAGE_SIZE，仅保证�
 | consumer | Surface、codec、ImageReader、App GPU acquire / release | Image 未关、encoder 慢、纹理或 GPU pass 晚 |
 | display | preview buffer、SF latch、composition type、present | acquire fence、geometry transaction、HWC / display 晚 |
 
-Perfetto slice 是带起止时间的区间事件，可用来观察一次调用或任务占用了多久。线程名和 slice 前缀受 HAL transport 与厂商实现影响。Android 17 的 AIDL 设备可优先搜索 `ICameraDeviceSession`、`processCaptureRequest`、`requestStreamBuffers`、`processCaptureResult`；升级设备仍可能使用兼容的 HIDL HAL。没有 camera atrace slice 时，还可以通过 binder flow（跨进程调用关联）、BufferQueue、dma-buf、fence、thread state 和 SF layer 还原路径。
+Perfetto slice 是带起止时间的区间事件，可用来观察一次调用或任务占用了多久。线程名和 slice 前缀受 HAL transport 与厂商实现影响。AIDL 设备可优先搜索 `ICameraDeviceSession`、`processCaptureRequest`、`requestStreamBuffers`、`processCaptureResult`；升级设备仍可能使用兼容的 HIDL HAL。没有 camera atrace slice 时，还可以通过 binder flow（跨进程调用关联）、BufferQueue、dma-buf、fence、thread state 和 SF layer 还原路径。
 
 
 ### 单帧复原顺序
@@ -892,7 +896,7 @@ Perfetto slice 是带起止时间的区间事件，可用来观察一次调用�
 5. SurfaceView preview 交独立显示队列；TextureView / 自研 renderer 先消费相机输入，再生产并提交宿主或自有输出 Surface；
 6. SF 对实际显示输入采纳、合成并取得 present 反馈；consumer release 与 buffer 复用要另行追踪，别统一归到 queue 之前。
 
-各 output 要分别关联取证：analysis callback 只说明 analysis 这一路有了结果，preview 或 JPEG 是否到达要另查；capture metadata callback 同样说明不了 Image 可读或显示完成。采集覆盖按对象核对，官方 Perfetto FrameTimeline 页面仍注明不支持 SurfaceView；宿主 HWUI timeline 也替代不了相机输入和独立 preview layer，这部分要用 buffer / transaction / fence 证据补齐。
+各 output 要分别关联取证：analysis callback 只说明 analysis 这一路有了结果，preview 或 JPEG 是否到达要另查；capture metadata callback 同样说明不了 Image 可读或显示完成。采集覆盖按对象核对，官方 Perfetto FrameTimeline 页面仍注明不支持 SurfaceView；宿主 HWUI timeline 也替代不了相机输入和独立 preview layer，这部分要用 buffer / transaction / fence 记录补齐。
 
 
 ### CPU 工作、调度等待和 fence 等待
@@ -907,9 +911,9 @@ slice 很长时，要结合线程状态区分实际执行与等待：
 只量 callback 的 wall time（从入口到出口的总耗时）的话，队列等待、CPU 计算和硬件执行会混进同一个数值。
 
 
-### CameraService 直接证据与 ANR 边界
+### CameraService 的直接记录与 ANR 判定
 
-#### cameraserver 的源码与 dump 锚点
+#### cameraserver 的源码与 dump 核对点
 
 CameraService 源码包含以下可核对点：
 
@@ -941,7 +945,7 @@ CameraService 源码包含以下可核对点：
 <!-- gracker-diagram: ed13-10-cross-stream-pressure-and-anr-proof -->
 ![跨流反压与 App ANR 要用两组依赖分别证明](../../assets/diagrams/ch13/ed13-10-cross-stream-pressure-and-anr-proof.png)
 
-图：consumer处理/归还变慢导致某stream图像滞留，可耗尽可用buffer并出现get/request buffer等待。只有目标设备共享ISP stage、request多目标、带宽/内部池等实际耦合被证实时，才能关联其他stream迟到；独立队列不证明隔离，也不意味着一定全局堵塞。App ANR还需主线程/广播/服务/输入等关键路径实际依赖该相机操作，调用栈/Binder等待与buffer/fence阻塞区间对齐并满足对应detector超时。两种后果分开取证，CameraService线程等待本身不足以证明AppANR或ISP硬件根因。
+图：consumer处理/归还变慢导致某stream图像滞留，可耗尽可用buffer并出现get/request buffer等待。只有目标设备共享ISP stage、request多目标、带宽/内部池等实际耦合被证实时，才能关联其他stream迟到；独立队列不证明隔离，全局堵塞也要另行证实。App ANR还需主线程/广播/服务/输入等关键路径实际依赖该相机操作，调用栈/Binder等待与buffer/fence阻塞区间对齐并满足对应detector超时。两种后果分开取证，CameraService线程等待本身不足以证明AppANR或ISP硬件根因。
 
 ## 常见掉帧场景与修复方向
 
@@ -976,12 +980,12 @@ SurfaceView preview buffer 已 ready 但迟迟没有 present 时，继续检查 
 
 ### 内存、带宽与热限制
 
-多流会增加 GraphicBuffer / dma-buf 占用以及 ISP、内存带宽压力，10-bit、RAW14、高 fps 和大尺寸输出尤其明显。我们诊断时结合 dma-buf 总量、page allocation、IOMMU map、PSI memory（内存压力指标）、direct reclaim（同步内存回收）、GPU / ISP / memory frequency 和 thermal throttling。固定 buffer 数乘以分辨率算不出真实占用：row stride（每行实际字节跨度）、format、HAL cache、中间 buffer 和 vendor algorithm 都会引入额外空间。
+多流会增加 GraphicBuffer / dma-buf 占用以及 ISP、内存带宽压力，10-bit、RAW14、高 fps 和大尺寸输出尤其明显。我们诊断时结合 dma-buf 总量、page allocation、IOMMU map、PSI memory（内存压力指标）、direct reclaim（同步内存回收）、GPU / ISP / memory frequency 和 thermal throttling。固定 buffer 数乘以分辨率估不出真实占用：row stride（每行实际字节跨度）、format、HAL cache、中间 buffer 和 vendor algorithm 都会引入额外空间。
 
 
 ## Android 12—17 的版本演进
 
-下面保留平台能力变化；每项能力都要以 `CameraCharacteristics`、session support query 和设备 HAL 为准。
+这一节列出平台能力变化；每一项都要以 `CameraCharacteristics`、session support query 和设备 HAL 为准。
 
 - **Android 10 / API 29**：引入可选的 HAL3 buffer management，request 可以先进入 pipeline，HAL 再按需取得 output buffer。
 - **Android 12 / API 31**：Camera2 vendor extensions 进入公开平台，Bokeh、HDR、Night 等模式可以通过 `CameraExtensionSession` 查询；maximum-resolution stream configuration 给出了超高分辨率 sensor 的公开配置范围。
@@ -1020,7 +1024,7 @@ Android 17 AOSP 发布说明要求删除厂商代码中的 ION 调用。Android 
 - dma-buf 文件描述符让 HAL、GPU、编解码器、HWC 等组件共享同一块分配；
 - dma-fence 与 sync_file 文件描述符传递访问完成关系。
 
-`ashmem` 也不是相机 `GraphicBuffer` 的可选“内存类型”。它用于普通共享内存，不提供 Camera HAL 图形流所需的 gralloc 元数据、用途标志协商和设备导入语义。
+`ashmem` 用于普通共享内存，它提供不了 Camera HAL 图形流所需的 gralloc 元数据、用途标志协商和设备导入语义，所以相机 `GraphicBuffer` 的可选“内存类型”里没有它。
 
 
 ## Android 17 / kernel 6.18 源码入口

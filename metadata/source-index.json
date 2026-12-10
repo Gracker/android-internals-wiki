@@ -7267,6 +7267,46 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-10-77097780-Jetpack Compose 1.13.md",
+      "title": "[技术文章] Jetpack Compose 1.13 发布，憋了这么久终有交代了Jetpack Compose 1.13 终于来了，",
+      "summary": "> 发布时间: 2026-11-20T01:03:32.000Z > 原文链接: https://juejin.cn/post/7709778061000441910 2026-11-20 1,750 阅读8分钟 Jetpack Compose 1.13 终于来了，对应 BOM 是 2026.11.01，需要 Kotlin 2.2 或更新版本 和 compileSdk 3...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-10T06:20:19.021469+08:00",
+      "action": "body-applied",
+      "status": "body-applied",
+      "applied_at": "2026-12-10T07:18:14+08:00",
+      "applied_run_id": "20261210-071521-0a14d152",
+      "score": 19,
+      "target_path": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "t01",
+        "bom",
+        "kotlin",
+        "juejin-android"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-09-morning-MLKit-Decisions-研究材料/01-dump-official-blog.md",
+      "title": "[DeepResearch] Dump · Android Developers Blog 2026-12-08",
+      "summary": "--- phase: 1 sub_question: 官方发布机制与性能 lane: news-changelog --- # Dump · Android Developers Blog 2026-12-08 ## 主张 1. 只要 boolean / category / 1–5 分，不应等 LM 写完整句。 2. ML Kit Decisions API **Alpha**，**Gemini Nano 4（Gemma 4）+ An",
+      "chapter": "ch16",
+      "processed_at": "2026-12-10T06:20:19.021469+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part3-tools/ch14-perfetto/12-perfetto-sdk-in-app-tracing.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "developers",
+        "blog",
+        "category",
+        "kit",
+        "api"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",

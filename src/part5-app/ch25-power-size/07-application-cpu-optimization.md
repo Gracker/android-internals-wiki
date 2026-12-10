@@ -107,9 +107,9 @@ sources:
 
 1. 哪一段用户路径受影响：启动、首帧、滚动、输入、后台同步，还是持续计算？
 2. 损失表现在哪个维度：延迟、CPU 时间、能耗、温升，还是后台执行额度？
-3. 证据能否归因到具体任务、线程和调用栈？
+3. 手里的数据能否归因到具体任务、线程和调用栈？
 
-常见指标的含义并不相同：
+几种常见指标回答的是不同的问题：
 
 | 指标 | 回答的问题 | 容易误读的地方 |
 | --- | --- | --- |
@@ -136,21 +136,21 @@ sources:
 2. 否则尝试把任务放入 `workQueue`，入队后还会复查池状态；
 3. 队列拒绝入队时，尝试创建非核心 worker；仍失败才调用拒绝策略。
 
-这解释了一个常见疑问：使用容量很大的队列时，任务会长时间停在第 2 步，`maximumPoolSize` 很少参与调度；换成 `SynchronousQueue` 这种没有存储槽位的队列，提交方就更容易触发创建非核心 worker。两种队列没有固定优劣，差别在于系统选择“排队”还是“增加并发”。
+这就解释了一个常见疑问。队列容量很大时，任务会长时间停在第 2 步，`maximumPoolSize` 很少参与调度；换成 `SynchronousQueue` 这种没有存储槽位的队列，提交方就更容易触发创建非核心 worker。两种队列各有合适的场景，差别在于系统选择“排队”还是“增加并发”。
 
 <!-- gracker-diagram: a280-02-executor-three-step-decision -->
 ![execute先尝试核心worker，再入队，再扩非核心](../../assets/diagrams/ch25/a280-02-executor-three-step-decision.png)
 
 图：大队列优先积压，maximumPoolSize可能很少参与；SynchronousQueue没有可存储任务槽位。
 
-默认配置下，核心线程不会因 `keepAliveTime` 到期而退出，`keepAliveTime` 只约束超出核心数量的 worker。要让核心线程也超时退出，先把 `keepAliveTime` 设为正值，再调用 `allowCoreThreadTimeOut(true)`；存活时间为零时这样调用会抛 `IllegalArgumentException`。本文的示例工厂把该值设为 `0L`，所以启用核心线程超时前要先给出正的存活时间。对应实现可在 [`ThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java) 中核对。
+创建之外还有回收。默认配置下，核心线程不会因 `keepAliveTime` 到期而退出，`keepAliveTime` 只约束超出核心数量的 worker。要让核心线程也超时退出，先把 `keepAliveTime` 设为正值，再调用 `allowCoreThreadTimeOut(true)`，因为存活时间为零时这样调用会抛 `IllegalArgumentException`。本文的示例工厂把该值设为 `0L`，所以启用核心线程超时前要先给出正的存活时间。对应实现可在 [`ThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java) 中核对。
 
 ### 线程数从任务模型来
 
-`Runtime.availableProcessors()` 的 API 契约描述 JVM 可用的处理器数，但在此 Android 17 基线上，[`Runtime.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/Runtime.java#728) 实际读取 `_SC_NPROCESSORS_CONF`；bionic 的 [`get_nprocs_conf()`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/sysinfo.cpp#62) 又从 `/sys/devices/system/cpu/possible` 取得数量。它不反映应用线程当前的亲和性或在线 CPU 数，也不能说明性能核有几个、应用能长期占满几个核、合适的 worker 数量是多少。任务内部还可能调用并行库，设备也会受前台状态、温度、功耗策略和其他进程影响。
+先看 `Runtime.availableProcessors()` 返回的到底是什么。它的 API 契约说的是 JVM 可用的处理器数，而在这个基线上，[`Runtime.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/Runtime.java#728) 实际读取 `_SC_NPROCESSORS_CONF`；bionic 的 [`get_nprocs_conf()`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/sysinfo.cpp#62) 又从 `/sys/devices/system/cpu/possible` 取得数量。所以我们拿到的只是内核配置里的 CPU 个数。应用线程当前的亲和性、在线 CPU 数、性能核有几个、应用能长期占满几个核、合适的 worker 数量是多少，这些都要另找依据；何况任务内部还可能调用并行库，设备也会受前台状态、温度、功耗策略和其他进程影响。
 
 
-线程数需要从任务模型出发：
+所以我们定线程数时，从任务模型出发：
 
 - 纯计算任务先用较小的受控并行度做基线，再观察吞吐（单位时间完成的任务数）、P95、P99 尾延迟（P95、P99 等较慢请求的耗时）、Runnable 等待、温度和前台流畅度；
 - 阻塞任务的并发上限取决于下游容量、连接池、内存、文件描述符和超时策略，要逐项分析后再定；
@@ -227,7 +227,7 @@ fun newBoundedCpuExecutor(
 
 ### 线程池至少记录哪些数据
 
-只看 `activeCount` 说明不了池子的健康状况，定位问题还需要更多记录。建议为稳定的任务类型记录：
+只看 `activeCount` 说明不了池子的健康状况，定位问题还需要更多记录。我们为稳定的任务类型记录：
 
 - 提交时间、开始时间和结束时间；
 - 排队时长、墙钟执行时长、线程 CPU 时间；
@@ -286,14 +286,14 @@ fun calculateCpuWindow(
 }
 ```
 
-`equivalentCores` 就是这个“等效占用核数”：1.0 表示窗口内累计使用了约一个核的 CPU 时间，多线程并行时可以大于 1.0。再除以 `availableProcessors()`，得到的值只能作为按配置处理器数归一化的粗略提示；它不反映线程当前可用的 CPU 集合，各核性能差异、频率、温控和调度限制也没有计入。
+`equivalentCores` 就是这个“等效占用核数”：1.0 表示窗口内累计使用了约一个核的 CPU 时间，多线程并行时可以大于 1.0。再除以 `availableProcessors()`，得到的值只能作为按配置处理器数归一化的粗略提示；线程当前可用的 CPU 集合、各核性能差异、频率、温控和调度限制，它都没有计入。
 
 
 采样窗口太短会受毫秒精度影响，太长又会掩盖尖峰，所以窗口长度跟着要观察的用户路径走。告警线同理：来自场景基线、用户影响和设备分层；适用于所有设备的“高 CPU 阈值”，别写死在监控代码里。
 
 ### `/proc/stat` 的整机视角
 
-Linux 6.18 的 `/proc/stat` 首行按 `USER_HZ` 输出累计时间；`USER_HZ` 是内核通过用户空间接口公开的计时单位频率，字段值表示这种单位的累计个数。常见字段顺序为：
+整机视角的数据来自 `/proc/stat`。在 Linux 6.18 上，它的首行按 `USER_HZ` 输出累计时间；`USER_HZ` 是内核通过用户空间接口公开的计时单位频率，字段值表示这种单位的累计个数。常见字段顺序为：
 
 ```text
 cpu  user nice system idle iowait irq softirq steal guest guest_nice
@@ -307,7 +307,7 @@ cpu  user nice system idle iowait irq softirq steal guest guest_nice
 
 读 `/proc/self/stat` 时有个细节：进程名字段 `comm` 位于括号内且可能包含空格，直接对整行 `split(" ")` 取固定下标会取错字段，应先识别 `comm` 的结束括号，再解析其后的字段；`utime` 和 `stime` 分别记录用户态与内核态 CPU 时间，是文档中的第 14、15 字段。访问本身也可能因设备策略、SELinux（Linux 的强制访问控制机制） 或未来平台限制而失败，所以采样器要能返回“无数据”，别让业务跟着崩溃。
 
-`/proc/stat` 是整机聚合数据。整机采样显示较多 idle，只说明此刻 CPU 有富余；用户是否即将触摸屏幕、前台应用是否临近帧期限、设备是否处于热约束、自己的任务会不会引起缓存和内存压力，它一个都回答不了。所以我们用它做诊断，单独拿它决定业务时机就走偏了。
+`/proc/stat` 是整机聚合数据。整机采样显示较多 idle，只说明此刻 CPU 有富余；用户是否即将触摸屏幕、前台应用是否临近帧期限、设备是否处于热约束、自己的任务会不会引起缓存和内存压力，这些都要另外找依据。所以我们的用法是拿它做诊断，单独拿它决定业务时机就走偏了。
 
 
 ### `times()` 的 USER_HZ 语义
@@ -373,7 +373,7 @@ std::optional<double> EquivalentCores(
 
 ## 预加载：由收益与生命周期决定，不由“空闲百分比”决定
 
-预加载是把 CPU、I/O、内存和缓存成本提前支付；结果没有被使用，这些成本就全部成了浪费。设计之前先明确：
+预加载是把 CPU、I/O、内存和缓存成本提前支付；结果没有被使用，这些成本就全部成了浪费。所以我们设计之前先明确：
 
 - 预加载命中率与节省的用户等待时间；
 - 结果的有效期、取消点和去重键；
@@ -391,9 +391,11 @@ std::optional<double> EquivalentCores(
 
 ## 周期任务：避免固定频率补跑制造恢复尖峰
 
-`scheduleAtFixedRate()` 按预定起点维持固定节拍，而 `scheduleWithFixedDelay()` 从上一次执行结束后再等待指定间隔。任务因进程冻结、长时间未获调度或单次执行过长而错过周期后，旧实现可能连续补跑；面向 Android 16、API 36 及以上版本的应用默认启用 `STPE_SKIP_MULTIPLE_MISSED_PERIODIC_TASKS`，回到可执行的进程生命周期后跳过中间漏期，官方概括为“最多立即补一次”，详见官方[行为变更说明](https://developer.android.com/about/versions/16/behavior-changes-16)。`android-17.0.0_r1` 的 [`ScheduledThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ScheduledThreadPoolExecutor.java) 已直接采用这套时间校正逻辑，不再保留按 target SDK 分支选择旧行为的代码。 当前已到期的调用仍会执行；如果单次工作持续超过周期，后续项仍可能连续处于到期状态。跳过历史漏期不能保证恢复后只调用一次，也不能替代业务限流与取消。
+进程冻结一段时间后恢复，周期任务可能连续补跑好几次，把恢复瞬间变成一个 CPU 尖峰。这一节我们看这类尖峰从哪里来，平台又替我们处理了多少。`scheduleAtFixedRate()` 按预定起点维持固定节拍，`scheduleWithFixedDelay()` 则从上一次执行结束后再等待指定间隔。任务因进程冻结、长时间未获调度或单次执行过长而错过周期后，旧实现可能连续补跑。
 
-进程冻结和整机深度睡眠要分开判断：此执行器用 `System.nanoTime()` 维护到期时间，Android 上这个时间基准不计深度睡眠，见 [`SystemClock.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemClock.java#58)。不能把设备睡眠的墙钟时长直接算成漏掉的周期数。
+面向 Android 16、API 36 及以上版本的应用默认启用 `STPE_SKIP_MULTIPLE_MISSED_PERIODIC_TASKS`，回到可执行的进程生命周期后跳过中间漏期，官方概括为“最多立即补一次”，详见官方[行为变更说明](https://developer.android.com/about/versions/16/behavior-changes-16)；`android-17.0.0_r1` 的 [`ScheduledThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ScheduledThreadPoolExecutor.java) 已直接采用这套时间校正逻辑，按 target SDK 分支选择旧行为的代码已经去掉。注意当前已到期的调用仍会执行；如果单次工作持续超过周期，后续项仍可能连续处于到期状态。所以这套校正只跳过历史漏期：恢复后只调用一次并没有保证，业务限流与取消仍然要自己做。
+
+进程冻结和整机深度睡眠要分开判断：此执行器用 `System.nanoTime()` 维护到期时间，Android 上这个时间基准不计深度睡眠，见 [`SystemClock.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemClock.java#58)。所以设备睡了多久，要和漏掉了几个周期分开算。
 
 <!-- gracker-diagram: a280-09-fixed-rate-catchup-and-delay -->
 ![固定频率漏期校正与固定延迟从结束起算不同](../../assets/diagrams/ch25/a280-09-fixed-rate-catchup-and-delay.png)
@@ -415,15 +417,15 @@ std::optional<double> EquivalentCores(
 
 ## Android 17：CPU 使用过量终止与取证
 
-这一节处理一类特殊事件：进程因 CPU 使用过量被系统终止之后，怎么留下证据。`ProfilingTrigger` 是应用预先登记“发生指定事件时采集性能资料”的配置；Android 17 新增的 `ProfilingTrigger.TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE` 把既有的资源使用过量终止路径接入事后性能分析，只负责采集，任务能否执行仍由原有路径决定。终止记录本身早就有：`ApplicationExitInfo` 是系统保存的应用进程退出记录，其中 `REASON_EXCESSIVE_RESOURCE_USAGE` 从 API 30 已公开。接口语义可在 [`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger) 与 [`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo) 中核对。
+这一节我们处理一类特殊事件：进程因 CPU 使用过量被系统终止之后，怎么留下证据。`ProfilingTrigger` 是应用预先登记“发生指定事件时采集性能资料”的配置；Android 17 新增的 `ProfilingTrigger.TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE` 把既有的资源使用过量终止路径接入事后性能分析，只负责采集，任务能否执行仍由原有路径决定。终止记录本身早就有：`ApplicationExitInfo` 是系统保存的应用进程退出记录，其中 `REASON_EXCESSIVE_RESOURCE_USAGE` 从 API 30 已公开。接口语义可在 [`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger) 与 [`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo) 中核对。
 
-AOSP r1 用 `setProcState >= PROCESS_STATE_HOME` 筛选受检进程，Home（桌面进程） 及更低重要级的进程都在范围内。系统用检查窗口内的进程累计 CPU 时间除以 `SystemClock.uptimeMillis()` 的增量，再乘以 100 与上限比较，并在终止前再次确认进程仍处于该状态。注意这个分母：它不计深度睡眠，而前文的 `elapsedRealtime()` 采样计入深度睡眠，两边的百分比直接混用会出错；时钟语义见 [`SystemClock`](https://developer.android.com/reference/android/os/SystemClock)。
+在 AOSP 实现里，`setProcState >= PROCESS_STATE_HOME` 筛选出受检进程，Home（桌面进程） 及更低重要级的进程都在范围内。系统用检查窗口内的进程累计 CPU 时间除以 `SystemClock.uptimeMillis()` 的增量，再乘以 100 与上限比较，并在终止前再次确认进程仍处于该状态。留意这个分母：它不计深度睡眠，而前文的 `elapsedRealtime()` 采样计入深度睡眠，所以两边的百分比要分开看；时钟语义见 [`SystemClock`](https://developer.android.com/reference/android/os/SystemClock)。
 
 检查间隔和四档上限来自可配置常量，设备厂商可以修改。这个百分比还容易和性能面板混淆：多线程累计 CPU 时间可以超过单核窗口时长，所以源码中的百分比和性能面板显示的整机 CPU 占比是两回事。实现见 [`ActivityManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java) 与 [`ActivityManagerConstants.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerConstants.java)。JobScheduler/WorkManager 的后台配额（系统允许后台任务使用的调度机会与运行额度）和这条 CPU 终止路径之间，则没有直接的调用关系。
 
-后台任务的常见问题发生在 Worker 已结束或被停止之后：协程、独立线程、JNI（Java/Kotlin 与 C/C++ 互调接口）、子进程或 Binder 循环仍在工作，进程随后转为缓存状态。处理时避免重复任务，根据失败类型逐步延长重试间隔，让取消信号传到所有子任务，并用有界并发、可分批执行的工作单元和进度检查点控制成本；围着某个 AOSP 默认阈值持续轮询，没有意义。
+回到后台任务本身，常见问题发生在 Worker 已结束或被停止之后：协程、独立线程、JNI（Java/Kotlin 与 C/C++ 互调接口）、子进程或 Binder 循环仍在工作，进程随后转为缓存状态。处理时避免重复任务，根据失败类型逐步延长重试间隔，让取消信号传到所有子任务，并用有界并发、可分批执行的工作单元和进度检查点控制成本；围着某个 AOSP 默认阈值持续轮询，没有意义。
 
-在 Android 17（API 37）上，应用可预注册此触发器，并通过全局结果监听器接收系统触发的产物；系统会限频，不能保证每次事件都有结果。若进程死亡导致回调失败，后续进程启动时应重新注册监听器，系统可能重投结果，详见 [`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager)。先检查错误码；`getResultFilePath()` 在错误码不是 `ERROR_NONE` 时为 `null`，不能直接当作可读文件路径。
+应用可以在 Android 17（API 37）上预注册此触发器，并通过全局结果监听器接收系统触发的产物。系统会限频，每次事件都有结果并没有保证。若进程死亡导致回调失败，后续进程启动时应重新注册监听器，系统可能重投结果，详见 [`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager)。先检查错误码：错误码不是 `ERROR_NONE` 时，`getResultFilePath()` 返回的是 `null`，所以错误码是读文件的前提。
 
 `ProfilingResult` 公开的业务信息只有触发类型、文件路径、应用 tag、错误码和错误信息，进程 ID、WorkManager 的 Work ID 都不在其中。保存结果时，把它与时间邻近的 `ApplicationExitInfo`、`processStateSummary`（退出前保存的自定义状态摘要）、任务起止时间、停止原因和线程名放在一起，标记为“可能关联”；这些字段不足以给出精确映射。字段定义见 [`ProfilingResult`](https://developer.android.com/reference/android/os/ProfilingResult)。
 
@@ -444,7 +446,7 @@ Java/Kotlin 的 `synchronized` 在 ART 中由 monitor（与对象关联的互斥
 
 ### 优化顺序
 
-锁问题应按证据处理：
+处理锁问题，我们按 trace 里看到的现象来，顺序是：
 
 1. 用 Perfetto 或应用自己添加的 trace 标记，找到等待时间长、调用频繁的临界区（同一时刻只允许一个线程进入的共享代码段）；
 2. 缩短持锁范围，避免在锁内执行 I/O、Binder 调用、回调和重计算；
@@ -461,7 +463,7 @@ Java/Kotlin 的 `synchronized` 在 ART 中由 monitor（与对象关联的互斥
 
 ## 协程：控制并发，不隐藏成本
 
-协程把并发的表达变简单了，该付的成本并没有变少。`Dispatchers.Default` 面向 CPU 计算，`Dispatchers.IO` 面向阻塞 I/O，dispatcher（协程调度器） 决定协程在哪组线程资源上执行。两者在 JVM 上共享线程资源，切换 dispatcher 未必创建新线程。`Dispatchers.IO.limitedParallelism(n)` 创建的受限并行视图具有弹性扩容语义：每个视图有自己的并行上限，这个上限独立于 `Dispatchers.IO` 的常规上限，线程和资源仍然共享。具体语义见 kotlinx.coroutines 的 [`Dispatchers.IO` 文档](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-dispatchers/-i-o.html)。
+协程把并发的表达变简单了，该付的成本一样也没少。我们分两件事看：线程从哪来，并行上限怎么算。`Dispatchers.Default` 面向 CPU 计算，`Dispatchers.IO` 面向阻塞 I/O，dispatcher（协程调度器） 决定协程在哪组线程资源上执行；两者在 JVM 上共享线程资源，切换 dispatcher 未必创建新线程。`Dispatchers.IO.limitedParallelism(n)` 创建的受限并行视图具有弹性扩容语义：每个视图有自己的并行上限，这个上限独立于 `Dispatchers.IO` 的常规上限，线程和资源仍然共享。具体语义见 kotlinx.coroutines 的 [`Dispatchers.IO` 文档](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-dispatchers/-i-o.html)。
 
 下面的封装同样要求调用方根据计算预算和下游容量显式给出并行度：
 
@@ -486,7 +488,7 @@ class WorkDispatchers(
 }
 ```
 
-`limitedParallelism()` 限制该视图同时执行代码的并行度，不承诺固定数量的物理线程，也不限制排队的协程数。协程挂起后，其他协程仍可进入该视图，所以 `limitedParallelism(1)` 也可能同时保留多个未完成的请求。跨挂起点限制在途请求时，可用 `Semaphore` 在请求开始前取得许可、结束时释放；生产端还要限制积压、合并重复工作或拒绝过期任务。这个边界见官方 [`limitedParallelism()` 文档的 “It is not a mutex!”](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-dispatcher/limited-parallelism.html)。
+`limitedParallelism()` 限制该视图同时执行代码的并行度，不承诺固定数量的物理线程，也不限制排队的协程数。协程挂起后，其他协程仍可进入该视图，所以 `limitedParallelism(1)` 也可能同时保留多个未完成的请求。跨挂起点限制在途请求时，可用 `Semaphore` 在请求开始前取得许可、结束时释放；生产端还要限制积压、合并重复工作或拒绝过期任务。这层限制的官方说明见 [`limitedParallelism()` 文档的 “It is not a mutex!”](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-dispatcher/limited-parallelism.html)。
 
 <!-- gracker-diagram: a280-12-coroutine-parallelism-versus-inflight -->
 ![limitedParallelism限制执行片段，不限制在途请求](../../assets/diagrams/ch25/a280-12-coroutine-parallelism-versus-inflight.png)
@@ -497,13 +499,13 @@ class WorkDispatchers(
 
 主线程上用 `runBlocking` 阻塞等待后台结果，是要避开的做法。结构化并发让父任务统一管理子任务的生命周期、取消与错误传播，但它补偿不了不受控的工作量。
 
-## Android 17 上应用能控制什么
+## 应用在调度上能控制什么
 
 ### 优先级与选核的关系
 
-在内核基线 `android17-6.18-2026-06_r6` 上，公平调度类用 EEVDF（Earliest Eligible Virtual Deadline First，最早符合条件虚拟截止时间优先）选择下一个可运行线程或进程；线程最终在哪里运行、以什么资源水平运行，还要结合调度组（按进程角色应用资源策略）、cpuset（内核允许线程运行的一组 CPU）、uclamp（为调度器提供利用率上下限提示），以及功耗和温度策略。
+先看内核这一层。在内核基线 `android17-6.18-2026-06_r6` 上，公平调度类用 EEVDF（Earliest Eligible Virtual Deadline First，最早符合条件虚拟截止时间优先）选择下一个可运行线程或进程；线程最终在哪里运行、以什么资源水平运行，还要结合调度组（按进程角色应用资源策略）、cpuset（内核允许线程运行的一组 CPU）、uclamp（为调度器提供利用率上下限提示），以及功耗和温度策略。
 
-普通应用调用 `Process.setThreadPriority()` 表达 nice 级别的相对优先级；下面这些能力它给不了：
+我们普通应用能调用的是 `Process.setThreadPriority()`，用它表达 nice 级别的相对优先级；下面这些能力它给不了：
 
 - 指定线程必须运行在性能核或能效核；
 - 把线程移入系统 cpuset；
@@ -514,9 +516,11 @@ class WorkDispatchers(
 
 ### ADPF 是持续负载的协作接口
 
-持续负载还有一条协作通道：ADPF（Android Dynamic Performance Framework，Android 动态性能框架），应用向系统反馈持续负载的性能目标就靠它。API 31 起，`PerformanceHintManager` 允许应用为一组工作线程创建 hint session（性能提示会话），持续报告目标工作时长和实际工作时长；设备不支持 hint session，或线程不属于本应用时，创建调用可以返回 `null`；线程列表为空或初始目标时长不为正则会抛 `IllegalArgumentException`，不能都按“不支持”处理。游戏、相机、音视频这类有重复工作周期且能反馈实际耗时的负载最适合它：系统据此调整资源策略，但它不是核心绑定或固定频率接口。接口语义见 [`PerformanceHintManager`](https://developer.android.com/reference/android/os/PerformanceHintManager)。
+持续负载还有一条协作通道：ADPF（Android Dynamic Performance Framework，Android 动态性能框架），应用向系统反馈持续负载的性能目标就靠它。API 31 起，`PerformanceHintManager` 允许应用为一组工作线程创建 hint session（性能提示会话），持续报告目标工作时长和实际工作时长；设备不支持 hint session，或线程不属于本应用时，创建调用可以返回 `null`；线程列表为空或初始目标时长不为正则会抛 `IllegalArgumentException`。所以 `null` 和异常要分开处理：异常出在线程列表和目标时长上，和设备支不支持是两回事。
 
-如果工作没有明确周期、线程集合不稳定，或应用难以可靠报告实际时长，先减少工作与并发通常更有效。使用 ADPF 后，仍要在多档设备、持续温升和前后台切换条件下测量。
+游戏、相机、音视频这类有重复工作周期且能反馈实际耗时的负载最适合它：系统据此调整资源策略；核心绑定、固定频率这类保证它并不提供。接口语义见 [`PerformanceHintManager`](https://developer.android.com/reference/android/os/PerformanceHintManager)。
+
+如果工作没有明确周期、线程集合不稳定，或应用难以可靠报告实际时长，先减少工作与并发通常更有效。用上 ADPF 之后，我们仍要在多档设备、持续温升和前后台切换条件下测量。
 
 
 ## 一套可执行的检查流程
@@ -555,16 +559,16 @@ CPU 优化的完成标准应落在明确场景中：以更少设备成本达到�
 
 ## 源码与文档索引
 
-- Android 17 [`ThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java)
-- Android 17 [`android.os.Process`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Process.java)
-- Android 17 6.18 内核 [`kernel/sys.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sys.c)
-- Android 17 6.18 内核 [`proc.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst)
+- AOSP [`ThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java)
+- AOSP [`android.os.Process`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Process.java)
+- 6.18 内核 [`kernel/sys.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sys.c)
+- 6.18 内核 [`proc.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst)
 - Linux 6.18 [`EEVDF 调度文档`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-eevdf.rst)
 - Android Developers [`优化后台任务`](https://developer.android.com/topic/performance/background-optimization)
 - Android Developers [`PerformanceHintManager`](https://developer.android.com/reference/android/os/PerformanceHintManager)
 - Kotlin [`Dispatchers.IO`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-dispatchers/-i-o.html)
 - Android Developers [Android 16 固定频率任务行为变更](https://developer.android.com/about/versions/16/behavior-changes-16)
-- Android 17 [`ScheduledThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ScheduledThreadPoolExecutor.java)
+- AOSP [`ScheduledThreadPoolExecutor.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ScheduledThreadPoolExecutor.java)
 - Android Developers [`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger)、[`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager)、[`ProfilingResult`](https://developer.android.com/reference/android/os/ProfilingResult) 与 [`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo)
-- Android 17 [`ActivityManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java) 与 [`ActivityManagerConstants.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerConstants.java)
-- Android 17 Profiling [`ProfilingTrigger.java`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java) 与 [Android 17 功能页](https://developer.android.com/about/versions/17/features)
+- AOSP [`ActivityManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java) 与 [`ActivityManagerConstants.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerConstants.java)
+- Profiling 模块 [`ProfilingTrigger.java`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java) 与 [Android 17 功能页](https://developer.android.com/about/versions/17/features)

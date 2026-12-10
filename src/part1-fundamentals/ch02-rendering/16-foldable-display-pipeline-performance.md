@@ -117,7 +117,7 @@ last_deep_review_at: '2026-10-18T12:42:42+08:00'
 - SurfaceFlinger 为目标 Display 重新构建可见 layer（合成图层） 集合；
 - HWC（Hardware Composer，硬件合成器） 针对新 Display、mode（显示模式） 和 layer 属性重新选择合成策略。
 
-这些阶段分属不同进程、各有各的时间边界。我们排查时要先判断问题落在哪一层，再去讨论 GPU、Activity 重建或铰链传感器。
+这些阶段分属不同进程、各有各的时序。我们排查时要先判断问题落在哪一层，再去讨论 GPU、Activity 重建或铰链传感器。
 
 > 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；Android 12～16 仅用于说明演进。
 
@@ -151,7 +151,7 @@ Android 显示框架把物理设备和系统对外使用的逻辑 Display 分开
 /vendor/etc/displayconfig/display_layout_configuration.xml
 ```
 
-`getConfigFile()` 在 data 文件存在时直接选择它，否则选择 vendor（设备厂商） 文件；两份配置不会合并。排查配置未生效时，先核对 `Loading display layouts from ...` 日志中的实际路径。[源码：`DeviceStateToLayoutMap.java` L90–98、L137–144]
+拿到一台设备，我们先看 `getConfigFile()` 选了哪份：data 文件存在时直接选它，否则选 vendor（设备厂商） 文件；两份配置不会合并。所以配置没生效时，第一步是核对 `Loading display layouts from ...` 日志里的实际路径。[源码：`DeviceStateToLayoutMap.java` L90–98、L137–144]
 
 选中的文件按 device state（设备状态） 描述显示布局。每个 layout 可以为 Display 配置：
 
@@ -163,7 +163,7 @@ Android 显示框架把物理设备和系统对外使用的逻辑 Display 分开
 - lead display（联动显示中的主显示）；
 - brightness、refresh-rate、thermal、power（电源） throttling（亮度、刷新率、热管理和功耗限制） 策略 ID。
 
-logical display ID 由框架分配：`Layout.createDisplayLocked()` 调用 `DisplayIdProducer.getId(isDefault)`，把结果保存在 layout 中；`LogicalDisplayMapper` 再为默认 Display 返回 `DEFAULT_DISPLAY`，为非默认 Display 递增分配 ID。我们分析状态切换时，就用 `dumpsys display` 核对 layout 保存的 ID 与物理地址映射。[源码：`DeviceStateToLayoutMap.java` L168–179；`Layout.java` L155–163；`LogicalDisplayMapper.java` L223–224]
+logical display ID 由框架分配：`Layout.createDisplayLocked()` 调用 `DisplayIdProducer.getId(isDefault)`，把结果保存在 layout 中；`LogicalDisplayMapper` 再为默认 Display 返回 `DEFAULT_DISPLAY`，为非默认 Display 递增分配 ID。所以我们分析状态切换时，用 `dumpsys display` 核对的就是 layout 保存的 ID 与物理地址映射。[源码：`DeviceStateToLayoutMap.java` L168–179；`Layout.java` L155–163；`LogicalDisplayMapper.java` L223–224]
 
 刷新率和亮度策略可以随 layout 改变，但 AOSP 没有“展开态固定 120 Hz、折叠态固定低刷新率”的通用规则。具体 mode 还要经过 `DisplayModeDirector`、设备配置、内容帧率投票、热限制和用户设置。
 
@@ -230,7 +230,7 @@ flowchart TD
 - DisplayDevice 只出现在新旧 layout 的一侧；
 - LogicalDisplay 已有切换标记（`mIsInTransition == true`，由 `isInTransitionLocked()` 读取）。
 
-这里记录的是 `LogicalDisplay` 的布尔标记，由 `resetLayoutLocked()` 设置或清除。排查黑场时看该标记与物理设备的 `OFF` 状态；WMS `Transition` 的 `STATE_COLLECTING`、`STATE_STARTED` 另用于窗口转场的收集与启动。[源码：`LogicalDisplayMapper.java` L1280–1338；`LogicalDisplay.java` L197–200、L1192–1206；`Transition.java` L165–175]
+上面这几种情况，标的都是 `LogicalDisplay` 的布尔标记，由 `resetLayoutLocked()` 设置或清除。我们排查黑场时看的是这个标记和物理设备的 `OFF` 状态；WMS `Transition` 的 `STATE_COLLECTING`、`STATE_STARTED` 管的是窗口转场的收集与启动，是另一组状态。[源码：`LogicalDisplayMapper.java` L1280–1338；`LogicalDisplay.java` L197–200、L1192–1206；`Transition.java` L165–175]
 
 系统先发送 transition 阶段更新，让相关 Display 关闭。正常推进要求所有 transitioning Display（正在切换的显示设备） 确认 `OFF`，且没有待完成的设备唤醒或休眠——`finishStateTransitionLocked(false)` 检查的就是 `displaysOff && !waitingToWakeDevice && !waitingToSleepDevice`。后两项由设备状态、`mIsInteractive`、启动完成情况及折叠休眠设置等条件决定。这些条件满足后，系统才清除 transition 标记、应用新 layout 并发出后续更新；500 ms 超时则以 `force=true` 强制推进。[源码：`LogicalDisplayMapper.java` L116、L683–705、L720–835、L1748–1752]
 
@@ -272,7 +272,7 @@ RootWindowContainer
 
 Shell transition 可以创建 leash（转场期间使用的临时父 Surface），把 Task 或窗口 Surface reparent（更换父节点）到 leash 上，再对 leash 设置 matrix（变换矩阵）、crop（裁剪）、corner radius（圆角）和 position。
 
-所以折叠动画期间看到 task leash 在缩放，还说明不了 App 在每次 progress（进度回调） 回调时都重新提交了完整 buffer，两件事要分别确认。
+所以折叠动画期间看到 task leash 在缩放，App 有没有在每次 progress（进度回调） 回调时重新提交完整 buffer，要另外确认。
 
 ### 3.2 可选的 unfold 动画
 
@@ -314,7 +314,7 @@ WMS 在 `system_server`，WM Shell 通常运行在 SystemUI 进程内。`ITransi
 - `requestStartTransition(token, request)`：WMS 发送 transition 标识和请求信息。`Transition.mToken` 由 `new Token(this)` 创建，`Token` 继承 `Binder`，内部以弱引用关联 `Transition`。
 - `onTransitionReady(token, info, startT, finishT)`：WMS 发送 `TransitionInfo`（包含 Roots、每个参与容器的 Changes、leash Surface） 中的动画目标、root leash 和变化信息，以及动画初态事务 `startT`、结束时恢复父子关系与层级等状态的 `finishT`。
 
-Shell 的 `TransitionPlayerImpl` 收到 Binder 通知后，将处理投递到 `mMainExecutor`。在未启用 `transitMixpatcherBase` 的分支中，`Transitions.requestStartTransition()` 先分发请求、处理 Display 变化，再调用 `mOrganizer.startTransition()` 回告 WMS；启用该标志时则转交 Mixpatcher。WMS 的 `WindowOrganizerController` 也可能将 `transition.start()` 与窗口事务应用投递到 Handler。因此，一次 Binder 调用返回只能证明消息送达，两端状态是否同步推进，要以两侧各自的观测为准。[源码：`ITransitionPlayer.aidl` L42–66；`Transitions.java` L1337–1418、L2036–2052；`WindowOrganizerController.java` L397–444；`Transition.java` L410–416、L4955–4959]
+Shell 的 `TransitionPlayerImpl` 收到 Binder 通知后，将处理投递到 `mMainExecutor`。在未启用 `transitMixpatcherBase` 的分支中，`Transitions.requestStartTransition()` 先分发请求、处理 Display 变化，再调用 `mOrganizer.startTransition()` 回告 WMS；启用该标志时则转交 Mixpatcher。WMS 的 `WindowOrganizerController` 也可能将 `transition.start()` 与窗口事务应用投递到 Handler。所以 Binder 调用返回时，我们能确认的只是消息送达；两端状态有没有同步推进，要看两侧各自的记录。[源码：`ITransitionPlayer.aidl` L42–66；`Transitions.java` L1337–1418、L2036–2052；`WindowOrganizerController.java` L397–444；`Transition.java` L410–416、L4955–4959]
 
 #### 3.5.2 Transition 状态机
 
@@ -329,7 +329,7 @@ STATE_PENDING / STATE_COLLECTING / STATE_STARTED → STATE_ABORT
 
 非中止路径的 `onTransactionReady()` 先提交可见性，再设置 `STATE_PLAYING`、保存初态事务，随后计算动画目标与 `TransitionInfo`、分配 track、调用 `moveToPlaying()`，最后通知 Shell。WMS 进入 `PLAYING` 与 Shell 开始执行动画仍有时间间隔。
 
-动画结束时，Shell 的普通完成路径应用合并后的结束事务，再调用 `mOrganizer.finishTransition(token, wct)`。WMS 经 `WindowOrganizerController.finishTransition()` 和 `TransitionController.finishTransition()` 完成窗口状态清理。`abort()` 只允许在 `PENDING`、`COLLECTING` 或 `STARTED` 阶段中止；播放后不能再沿这条路径中止。[源码：`Transition.java` L165–199、L832–898、L1949–1977、L2034–2128、L2247–2284；`Transitions.java` L1276–1325；`WindowOrganizerController.java` L514–535]
+动画结束时，Shell 的普通完成路径应用合并后的结束事务，再调用 `mOrganizer.finishTransition(token, wct)`。WMS 经 `WindowOrganizerController.finishTransition()` 和 `TransitionController.finishTransition()` 完成窗口状态清理。`abort()` 只在 `PENDING`、`COLLECTING` 或 `STARTED` 阶段有效；进入播放后，这条中止路径就关闭了。[源码：`Transition.java` L165–199、L832–898、L1949–1977、L2034–2128、L2247–2284；`Transitions.java` L1276–1325；`WindowOrganizerController.java` L514–535]
 
 <!-- gracker-diagram: ch02-16-transition-handshake -->
 ![WMS 状态推进与 Shell 播放之间还有 Binder 和队列](../../assets/diagrams/ch02/ch02-16-transition-handshake.png)
@@ -351,9 +351,9 @@ STATE_PENDING / STATE_COLLECTING / STATE_STARTED → STATE_ABORT
 
 这些步骤分别对应 `WindowContainer.java` L2852–2860、L3415–3420、L3454–3505，`WindowState.java` L6048–6129，以及 `BLASTSyncEngine.java` L166–177、L219–291。
 
-`TransitionController.SYNC_METHOD` 在类初始化时读取 `persist.wm.debug.shell_transit_blast`：`true` 选择 `METHOD_BLAST`（完整 BLAST 同步），应用交出 buffer，由同步事务统一应用；`false` 选择 `METHOD_NONE`（仅 App 内部绘制报告，不做 BLAST 级 buffer 同步），应用自行绘制和显示并报告完成。所以看到 SyncGroup 存在，还要先确认这条属性选出的 sync method，再谈 buffer 同步。
+`TransitionController.SYNC_METHOD` 在类初始化时读取 `persist.wm.debug.shell_transit_blast`：`true` 选择 `METHOD_BLAST`（完整 BLAST 同步），应用交出 buffer，由同步事务统一应用；`false` 选择 `METHOD_NONE`（仅 App 内部绘制报告，不做 BLAST 级 buffer 同步），应用自行绘制和显示并报告完成。所以我们看到 SyncGroup 存在时，先确认这条属性选出的 sync method，再谈 buffer 同步。
 
-同步等待还有超时路径。该基线给 `TRANSIT_CHANGE` 配置 2000 ms，其余类型配置 5000 ms；超时会记录未完成容器或依赖，调用 `onSyncGroupTimeout()` 后执行 `finishNow()`。它可能使 transition 在绘制尚未全部就绪时推进到播放，这是超时兜底，与 `abort()` 语义不同；这两个数值只约束同步等待，不表示动画时长。[源码：`TransitionController.java` L116–124、L443–447；`BLASTSyncEngine.java` L90–94、L408–457；`Transition.java` L880–887、L4424–4436]
+同步等待还有超时路径。该基线给 `TRANSIT_CHANGE` 配置 2000 ms，其余类型配置 5000 ms；超时会记录未完成容器或依赖，调用 `onSyncGroupTimeout()` 后执行 `finishNow()`。它可能使 transition 在绘制尚未全部就绪时推进到播放，这是超时兜底，与 `abort()` 语义不同；这两个数值约束的是同步等待，动画时长要另看。[源码：`TransitionController.java` L116–124、L443–447；`BLASTSyncEngine.java` L90–94、L408–457；`Transition.java` L880–887、L4424–4436]
 
 <!-- gracker-diagram: ch02-16-blast-sync-join -->
 ![SyncGroup 完成的是同步条件，不是所有窗口的新内容已显示](../../assets/diagrams/ch02/ch02-16-blast-sync-join.png)
@@ -366,11 +366,11 @@ STATE_PENDING / STATE_COLLECTING / STATE_STARTED → STATE_ABORT
 
 - `mCollectingTransition`：当前接收新变化的 transition，可处于 `COLLECTING` 或 `STARTED`。
 - `mWaitingTransitions`：已 populated（`isPopulated()=true`）、为新的 collecting transition 让出位置，但仍在等待同步完成的 transition。
-- `mQueuedTransitions`：尚不能开始收集的条目。普通条目已经持有 `Transition` 对象；legacy 同步条目持有 SyncGroup，`mTransition` 可以为空。
+- `mQueuedTransitions`：还没轮到开始收集的条目。普通条目已经持有 `Transition` 对象；legacy 同步条目持有 SyncGroup，`mTransition` 可以为空。
 
 `startCollectOrQueue()` 先保持已有队列顺序；没有活跃同步时直接开始收集；存在 collecting transition 时，只有 `canStartCollectingNow()` 允许，才把旧的移入 waiting、让新的开始收集。该检查要求当前 collecting 已 populated，并对它及所有 waiting transition 调用 `TransitionController.getCanBeIndependent(collecting, queued)`。
 
-`getCanBeIndependent()` 默认返回 false。该基线的放行分支针对测试用的双方 `PARALLEL_TYPE_MUTUAL`，以及带附加限制的 `PARALLEL_TYPE_RECENTS` 场景；跨 Display 检查位于 recents 分支内部。所以存在第二个 Display，离“允许并行收集”还差得远：即使 `getCanBeIndependent()` 返回 true，SyncGroup 依赖仍可能让它等待；播放阶段还要经 `getIsIndependent()` 判断与已播放 transition 的独立性（`true` 表示可独立播放），`assignTrack()` 据此分配 track 或设置同步标记。[源码：`TransitionController.java` L188–229、L1303–1364、L1406–1542、L1766–1798]
+`getCanBeIndependent()` 默认返回 false。该基线的放行分支针对测试用的双方 `PARALLEL_TYPE_MUTUAL`，以及带附加限制的 `PARALLEL_TYPE_RECENTS` 场景；跨 Display 检查位于 recents 分支内部。所以只凭存在第二个 Display，我们还到不了“允许并行收集”：即使 `getCanBeIndependent()` 返回 true，SyncGroup 依赖仍可能让它等待；播放阶段还要经 `getIsIndependent()` 判断与已播放 transition 的独立性（`true` 表示可独立播放），`assignTrack()` 据此分配 track 或设置同步标记。[源码：`TransitionController.java` L188–229、L1303–1364、L1406–1542、L1766–1798]
 
 <!-- gracker-diagram: ch02-16-transition-collection-queues -->
 ![当前收集、等待同步、排队：三种等待位置](../../assets/diagrams/ch02/ch02-16-transition-collection-queues.png)
@@ -381,7 +381,7 @@ STATE_PENDING / STATE_COLLECTING / STATE_STARTED → STATE_ABORT
 
 折叠与展开常伴随 Task、Display、窗口尺寸及 starting window（启动窗口） 的变化，我们排查时按下面几类分别记录：
 
-- 收集与启动：对齐 transition token、sync ID、Shell 收到请求与 WMS 执行 `start()` 的时间。`start()` 遇到已启动、已播放或已中止状态会提前返回；结合超时日志判断原因；状态不再是 `COLLECTING`，本身证明不了回告顺序错误。
+- 收集与启动：对齐 transition token、sync ID、Shell 收到请求与 WMS 执行 `start()` 的时间。`start()` 遇到已启动、已播放或已中止状态会提前返回，原因要结合超时日志判断；回告顺序有没有错，光看状态是否还停在 `COLLECTING` 是判断不出来的。
 - 同步就绪：确认实际 sync method，再检查 ready 条件、依赖和未完成容器；把 `WindowState.finishDrawing()` 的序号与应用 `Choreographer#doFrame` 对照。
 - 队列等待：区分 queued、waiting 和 playing，检查 `isPopulated()` 与 controller 的独立性判断，避免把所有等待都归为应用绘制慢。
 - 动画与显示：Shell 收到 ready 后仍可能等待 track 或同步屏障；继续核对 Handler、leash 事务、目标 buffer 的 latch 与 present。
@@ -453,7 +453,7 @@ lifecycleScope.launch(Dispatchers.Main) {
 
 这段代码在 Activity 低于 `STARTED` 状态时停止收集，再次进入 `STARTED` 时重新订阅。官方 [Lifecycle 协程文档](https://developer.android.com/topic/libraries/architecture/views/coroutines-views#restartable-lifecycle-aware) 提醒，`launchWhenX` 在停止时只挂起协程，上游 Flow 可能仍在后台运行；收集 Flow 应优先使用 `repeatOnLifecycle()`。生命周期绑定不限制重组或 View layout 成本，回调里可先把姿态归一化为小而稳定的 UI 状态，再让受影响的区域读取它。
 
-该 Flow 关联传入的 Activity，跨重建持有它会出问题——例如把旧 Activity 的 Flow 存入保留的 ViewModel，可能泄漏或收到错误窗口信息；新 Activity 应重新创建订阅。[`WindowInfoTracker.windowLayoutInfo(Activity)` API](https://developer.android.com/reference/androidx/window/layout/WindowInfoTracker#windowLayoutInfo(android.app.Activity)) 明确列出了首值交付和重建边界。
+该 Flow 关联传入的 Activity，跨重建持有它会出问题——例如把旧 Activity 的 Flow 存入保留的 ViewModel，可能泄漏或收到错误窗口信息；新 Activity 应重新创建订阅。[`WindowInfoTracker.windowLayoutInfo(Activity)` API](https://developer.android.com/reference/androidx/window/layout/WindowInfoTracker#windowLayoutInfo(android.app.Activity)) 明确列出了首值交付时机和重建时的限制。
 
 能力查询另有版本要求：`supportedPostures` 自 Jetpack WindowManager 1.4.0 提供，要求设备的 `WindowSdkExtensions.extensionVersion >= 6`，低于 6 会抛出 `UnsupportedOperationException`；派生测试类未实现该方法时会抛出 `NotImplementedError`。能力集合在运行期间不变，当前姿态仍从 `WindowLayoutInfo` 读取。调用前检查库版本与扩展版本，只看 Android 平台版本会漏判。[`getSupportedPostures()` API](https://developer.android.com/reference/androidx/window/layout/WindowInfoTracker#getSupportedPostures())
 
@@ -496,7 +496,7 @@ Perfetto 中出现 `DeviceStateChanged`，只证明 DeviceState 已提交；原�
 <!-- gracker-diagram: ch02-16-hinge-three-consumers -->
 ![同一铰链角度，可以进入三条不同消费链](../../assets/diagrams/ch02/ch02-16-hinge-three-consumers.png)
 
-图：DeviceStateProvider 可把传感器条件归纳成设备状态；可选 SystemUI unfold 模块把角度映射为平滑进度，再由 Shell 更新 leash；应用也能自行订阅并按 UI 帧采样。三条链路各自调度，DeviceStateChanged 不能代替原始采样时间。
+图：DeviceStateProvider 可把传感器条件归纳成设备状态；可选 SystemUI unfold 模块把角度映射为平滑进度，再由 Shell 更新 leash；应用也能自行订阅并按 UI 帧采样。三条链路各自调度，DeviceStateChanged 只对应 DeviceState 的提交，原始采样时间要回到 sensor 侧的记录里找。
 
 ## 6. 应用连续性与布局成本
 
@@ -504,7 +504,7 @@ Perfetto 中出现 `DeviceStateChanged`，只证明 DeviceState 已提交；原�
 
 ### 6.1 Activity 重建与 ViewModel
 
-默认 configuration handling（配置变化处理） 会销毁并重建 Activity，但 `ViewModel` 通常不会被一起重建：Architecture Components 通过 `ViewModelStore`（保存 ViewModel 实例的容器） 跨 configuration change 保留实例。系统回收应用进程时，`ViewModel` 也会丢失；`SavedStateHandle`、`rememberSaveable` 等保存状态 API 用于保存恢复 UI 所需的少量数据。
+配置变化发生时，默认的 configuration handling（配置变化处理） 会销毁旧 Activity 再新建一个，但 `ViewModel` 通常会留下来：Architecture Components 通过 `ViewModelStore`（保存 ViewModel 实例的容器） 跨 configuration change 保留实例。换成系统回收应用进程的情况，`ViewModel` 也随之丢失；`SavedStateHandle`、`rememberSaveable` 这类保存状态 API 保存的是恢复 UI 所需的少量数据。
 
 需要保留的状态通常包括：
 
@@ -517,12 +517,12 @@ Perfetto 中出现 `DeviceStateChanged`，只证明 DeviceState 已提交；原�
 
 这些状态应与窗口尺寸和姿态分离：折叠或展开只改变布局，业务状态应原样保留，导航也停在原来的 destination（目的页面） 上。
 
-保存状态时只记录恢复所需的 ID、滚动位置或少量输入。大型草稿、图片和其他业务数据应持久化到数据库或文件，保存状态中保留读取它们所需的标识；复杂对象的序列化发生在主线程，可能增加配置变化时的卡顿。`SavedStateHandle` 和 `rememberSaveable` 只管恢复这少量数据，长期存储要交给数据库或文件。
+我们保存状态时只记录恢复所需的 ID、滚动位置或少量输入。大型草稿、图片和其他业务数据应持久化到数据库或文件，保存状态里只留读取它们所需的标识；复杂对象的序列化发生在主线程，可能增加配置变化时的卡顿。`SavedStateHandle` 和 `rememberSaveable` 管的就是这少量数据。
 
 <!-- gracker-diagram: ch02-16-continuity-state-lifetimes -->
 ![窗口重排与业务状态按不同生命周期保存](../../assets/diagrams/ch02/ch02-16-continuity-state-lifetimes.png)
 
-图：折叠引发配置重建时，ViewModel 通常跨重建保留，但它不能跨进程死亡保存。保存状态 API 承载少量恢复数据；大型草稿和业务内容持久化到数据库或文件。窗口大小、姿态与 pane 策略应驱动布局，不能覆盖用户导航和编辑状态。
+图：折叠引发配置重建时，ViewModel 通常跨重建保留，进程死亡时它也随之消失。保存状态 API 承载少量恢复数据；大型草稿和业务内容持久化到数据库或文件。窗口大小、姿态与 pane 策略只驱动布局，用户导航和编辑状态保持原样。
 
 保存状态的持久化有自己的节奏。官方 [Save UI states](https://developer.android.com/topic/libraries/architecture/saving-states#savedstateregistry) 明确说明：Activity 已停止期间的写入，需再次经历 `onStart()`、`onStop()` 才会保存。用户划掉任务、强行停止应用或结束 Activity 后，原有保存记录未必还能恢复出编辑内容。这些 AndroidX/Compose 机制使用 `Bundle`，用 `PersistableBundle` 替代它来实现长期保存同样行不通。
 
@@ -541,7 +541,7 @@ android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
 - 处理 display、density、Insets 与 camera preview（相机预览） 等派生状态；
 - 验证资源限定符是否重新生效。
 
-这是一项生命周期选择，不是通用性能开关。Activity 重建较慢时，先检查视图加载、同步 I/O、重复初始化或状态恢复成本；这些成本加 `configChanges` 是盖不住的。
+这是一项生命周期选择，不是通用性能开关。Activity 重建较慢时，我们先检查视图加载、同步 I/O、重复初始化或状态恢复成本；这些成本加 `configChanges` 是盖不住的。
 
 ### 6.3 Compose 的失效范围与重组成本
 
@@ -549,7 +549,7 @@ Compose 中 window size 或 posture state 改变后，读取该 state 的 compos
 
 成本取决于依赖范围与布局结构：“`BoxWithConstraints` 必然慢”“Crossfade 在 RenderThread 上所以更快”这类通用结论都立不住。
 
-建议：
+我们的建议：
 
 - 在靠近自适应布局决策的位置读取 `WindowSizeClass` 与 posture；
 - 传递稳定、语义化的 compact、medium、expanded（紧凑、中等、展开） 或 pane strategy（窗格策略）；
@@ -576,18 +576,18 @@ Android 17 对 target SDK 37 应用移除该 opt-out（临时退出项）；`Dis
 
 ## 7. SurfaceFlinger、HWC 与像素成本
 
-窗口与 layer 状态到位后，剩下的合成与上屏都发生在 SurfaceFlinger 和 HWC。
+窗口与 layer 状态到位后，剩下的合成与上屏都发生在 SurfaceFlinger 和 HWC。这一节我们先看它们为一个新 Display 建立了哪些合成状态，再看展开后像素面积变大影响到哪些环节，最后把几何、buffer 与 present 三条线索合起来，用来判断“第一帧已适配”。
 
 ### 7.1 目标 Display 与 Output
 
-SurfaceFlinger FrontEnd 接收 App、WMS 和 Shell 的 layer transaction。CompositionEngine 针对每个 Display 与 Output 构建可见 layer 集合，HWC 按 Display 处理合成校验与 present 请求。`validate` 并不是每帧必经：没有 `CLIENT` 合成且满足 present 时序条件时，`HWComposer::getDeviceCompositionChanges()` 可以调用 `presentOrValidate()`；直接 present 成功后会跳过独立的 validate。[源码：`HWComposer.cpp` L537–602]
+SurfaceFlinger FrontEnd 接收 App、WMS 和 Shell 的 layer transaction。CompositionEngine 针对每个 Display 与 Output 构建可见 layer 集合，HWC 按 Display 处理合成校验与 present 请求。`validate` 这一步可以跳过：没有 `CLIENT` 合成且满足 present 时序条件时，`HWComposer::getDeviceCompositionChanges()` 可以调用 `presentOrValidate()`；直接 present 成功后会跳过独立的 validate。[源码：`HWComposer.cpp` L537–602]
 
 分析并发内外屏时，需要分别记录：
 
 - display id 与物理地址；
 - active mode（当前显示模式）、resolution（分辨率）、density 与 refresh rate；
 - 目标 Output 的 visible layers（可见图层）；
-- `DEVICE` composition（由 HWC 合成） 与 `CLIENT` composition（由 RenderEngine 合成）——分别由 HWC 和 RenderEngine 合成；
+- `DEVICE` composition（由 HWC 合成） 与 `CLIENT` composition（由 RenderEngine 合成）；
 - 每个 Display 目标帧的 present fence（标记显示提交完成的同步栅栏） 及其 signal 时间。
 
 present 调用返回与 fence signal 是不同时间点。HWC 契约中，video-mode 面板的 present fence 在该帧合成结果开始出现的 VSync 触发，command-mode 面板在开始向面板内存传输时触发；虚拟 Display 则在输出 buffer 写入完成、可安全读取时触发。整屏内容完整可见的光学时间点，要另行测量。[源码：`IComposerClient.hal` L690–699]
@@ -614,7 +614,7 @@ present 调用返回与 fence signal 是不同时间点。HWC 契约中，video-
 - App 按新 bounds 提交的 BLAST buffer；
 - SF 与 HWC 针对目标 Display 的 present。
 
-新 geometry（几何状态） 可以暂时显示旧 buffer，系统也可能用 snapshot、starting window 或背景层遮住重绘间隙。判断“第一帧已适配”时，应同时确认：
+新 geometry（几何状态） 可以暂时显示旧 buffer，系统也可能用 snapshot、starting window 或背景层遮住重绘间隙。判断“第一帧已适配”时，下面四条要同时确认：
 
 1. 应用收到新 window bounds 与 configuration；
 2. 对应 App Window 提交了包含新布局内容的 buffer；
@@ -626,7 +626,7 @@ buffer 尺寸变了，内容未必完成适配；尺寸没变，内容也可能�
 <!-- gracker-diagram: ch02-16-first-adapted-frame-evidence -->
 ![第一帧已适配：内容、latch 与目标 Display present 要对齐](../../assets/diagrams/ch02/ch02-16-first-adapted-frame-evidence.png)
 
-图：先确认应用收到新窗口信息，再找包含新布局内容的 buffer、SF 对该 buffer 的 latch，以及目标 Display 对应帧的 present fence signal。Shell 几何更新、旧 buffer 缩放和 snapshot 都可能先出现；尺寸变化只能辅助判断，不能代替内容核对。
+图：先确认应用收到新窗口信息，再找包含新布局内容的 buffer、SF 对该 buffer 的 latch，以及目标 Display 对应帧的 present fence signal。Shell 几何更新、旧 buffer 缩放和 snapshot 都可能先出现；尺寸变化只能辅助判断，内容核对仍要做。
 
 ## 8. 性能测量的起点与终点
 
@@ -664,7 +664,7 @@ adb shell perfetto \
 - `DisplayThread` 上的 DeviceState、DisplayManagerService 和 WMS 工作；
 - `LogicalDisplayMapper`、display power state 与 logical display events；
 - WM Shell transition、task leash transaction；
-- 设备启用对应模块时的 `FoldUnfoldTransitionInProgress` 异步 slice 与 counter（时间片与计数器，设备启用对应模块时）；
+- `FoldUnfoldTransitionInProgress` 异步 slice 与 counter（时间片与计数器，设备启用对应模块时）；
 - App `onConfigurationChanged`、Activity recreation（重建）、`Choreographer#doFrame`、measure、layout、Compose recomposition；
 - App Window `BufferTX`、latch 与 FrameTimeline；
 - SurfaceFlinger 每个目标 Display 的 composition 与 present。
@@ -765,11 +765,11 @@ SF 的 `--display-id` 输出物理 Display ID、HWC display ID 与标识信息�
 - WMS 的 DisplayContent、Task 和窗口边界；
 - SF 侧物理 Display 与 HWC 标识的对应关系、显示设备与合成 Output 配置。
 
-快照没有时间信息，代替不了 Perfetto。我们最好在切换前、异常时、稳定后各保存一份，并用 display ID、physical address（物理地址） 和 layer stack 对齐。
+快照里没有时间信息，时序问题还是得交给 Perfetto。我们最好在切换前、异常时、稳定后各保存一份，并用 display ID、physical address（物理地址） 和 layer stack 对齐。
 
 ## 9. 常见故障模式
 
-前面各节的机制，落到具体故障上就是下面几类。
+前面各节的机制，落到具体故障上就是下面几类。排查时我们先判断手上的现象属于哪一类，再回到对应小节找线索。
 
 ### 9.1 切换后旧布局闪现
 
@@ -795,7 +795,7 @@ SF 的 `--display-id` 输出物理 Display ID、HWC display ID 与标识信息�
 - SF 与 HWC present 晚；
 - App 自己用 angle 驱动大范围 layout。
 
-只看 App `onSensorChanged()` 间隔，定位不到显示后段；后段的线索在上面五类里。
+只看 App `onSensorChanged()` 间隔，我们定位不到显示后段；后段的线索在上面五类里。
 
 Shell 端没有进度回调时，先沿同一个 transition token 与 sync ID 检查请求、同步就绪、动画分发和显示提交：
 
@@ -826,6 +826,8 @@ Shell 端没有进度回调时，先沿同一个 transition token 与 sync ID �
 随后再分别检查每个 Display 的 layer stack、Output 和 present。
 
 ## 10. 版本演进
+
+我们把前面提到的版本变化列在一张表里，方便对照：
 
 | 平台 | 相关变化 | 分析边界 |
 |---|---|---|

@@ -246,7 +246,7 @@ consolidated_from:
 
 # Perfetto 入门、Trace 抓取与可靠性
 
-Perfetto 把内核、系统服务、应用埋点和性能计数器写入统一时间线。可靠分析先定义问题窗口和数据源，再选择抓取方式；超大 Trace 的处理与采集可靠性属于同一证据链。
+Perfetto 把内核、系统服务、应用埋点和性能计数器写进同一条时间线，让我们能回答“多个执行主体在同一个时间窗里各自做了什么”。可靠的分析从采集前就开始：先定义问题窗口和数据源，再选择抓取方式；采到的数据完不完整、超大 Trace 怎么处理，和分析本身是同一条链上的事。
 
 
 ## 数据源、Tracing Service 与 Trace Processor
@@ -255,7 +255,7 @@ Perfetto 把内核、系统服务、应用埋点和性能计数器写入统一�
 
 日志和单次堆栈擅长记录局部状态，却很难回答跨线程、跨进程的时间关系。一次卡顿可能同时经过 App 主线程、RenderThread、GPU、SurfaceFlinger；一次 Binder 阻塞还要看调用方是否在运行、对端何时被唤醒、事务何时返回。我们只看其中一层，就很容易把等待时间算到错误的模块上。
 
-Perfetto 把所选 data source 的事件放进同一时间域，并提供时间线和 PerfettoSQL 两种观察方式。data source 是向 trace 写入某类数据的组件或能力。采集配置决定最终能看到什么：启用调度事件可以还原线程何时运行，启用 Binder、FrameTimeline、进程统计或堆 profiling 后，才能继续回答对应问题。空白轨道只说明这份 trace 没有采到该证据；系统是否发生过相应行为，要结合采集配置判断。
+Perfetto 把所选 data source 的事件放进同一时间域，并提供时间线和 PerfettoSQL 两种观察方式。data source 是向 trace 写入某类数据的组件或能力，而采集配置决定最终能看到什么：启用调度事件可以还原线程何时运行，启用 Binder、FrameTimeline、进程统计或堆 profiling 后，才能继续回答对应问题。所以看到空白轨道时，我们先回查采集配置：它只说明这份 trace 没采到这项数据，系统当时有没有发生相应行为要另行判断。
 
 Android 的系统追踪主线已经从 Systrace 转到 Perfetto。旧的 ftrace/atrace 经验仍然有用，但采集配置、二进制格式、分析引擎和长时录制模型都需要按 Perfetto 重新理解。
 
@@ -274,7 +274,7 @@ Perfetto 是 Google 开源的一套 tracing 基础设施，包括 SDK、守护�
 
 ### 复核基线
 
-本次复核日期为 2026-10-24：全文按固定 Android 17 源码核对；主机命令使用上游 v54.0 与官方启动脚本当前固定的 v58.2 分别验证。SQL 使用明确标注的合成输入，PBTX 按固定平台 schema 检查；这些验证不代表 Android 真机采集、内核/HAL 能力或业务性能实测。
+> 复核日期 2026-10-24：全文按 Android 17 源码核对；主机命令分别用上游 v54.0 和官方启动脚本当前固定的 v58.2 验证。SQL 使用明确标注的合成输入，PBTX 按平台 schema 检查。这些验证覆盖的是源码和主机工具，Android 真机采集、内核/HAL 能力和业务性能仍要实测。
 
 | 层级 | 锚点 | 分析边界 |
 | --- | --- | --- |
@@ -284,7 +284,7 @@ Perfetto 是 Google 开源的一套 tracing 基础设施，包括 SDK、守护�
 | Android 内核 | `android17-6.18-2026-06_r6` | 固定 common kernel 的 tracefs/ftrace 和通用调度 tracepoint；厂商事件及启用项以设备内核为准 |
 | 主机分析工具 | 与 trace 一起记录实际版本 | Perfetto UI、`trace_processor_shell`、Python API 和 `traceconv` 可独立于系统镜像升级 |
 
-只写“Android 17 + Perfetto”并不够：同一份 Android 17 镜像内有固定的平台采集端，浏览器 UI 和主机预编译工具仍在迭代，SQL 表、标准库模块和 UI 行为都可能随分析端版本变化。
+所以分析记录里要把设备平台和分析端分开写：同一份 Android 17 镜像内，平台采集端是固定的，浏览器 UI 和主机预编译工具却仍在迭代，SQL 表、标准库模块和 UI 行为都可能随分析端版本变化。
 
 ### 从 Systrace 到 Perfetto：为什么要换
 
@@ -315,11 +315,11 @@ Systrace 是 Android 4.1（2012 年）引入的 tracing 工具。它通过 Linux
 | 当前定位 | 兼容旧流程 | Android tracing 主线平台 |
 
 
-Perfetto UI 和 Trace Processor 可以读取 Systrace/ftrace 文本及旧 HTML 格式，旧文件仍可继续分析。反向转换时使用 `traceconv systrace`；转换只保留目标格式能表达的数据，不能把它当成无损往返。
+Perfetto UI 和 Trace Processor 可以读取 Systrace/ftrace 文本及旧 HTML 格式，旧文件仍可继续分析。反向转换时使用 `traceconv systrace`；转换只保留目标格式能表达的数据，往返转换的保真度以目标格式能表达的范围为准。
 
 ### Perfetto 的架构
 
-Perfetto 采用 service-based model。Producer 提供 data source 并写入 trace packet；Consumer 是发起和控制采集的一方，负责提交 `TraceConfig`、控制会话并读取结果；Android 上的 `traced` 是 tracing service，管理会话的 central buffer。
+Perfetto 采用 service-based model，我们先把其中的三个角色分清：Producer 提供 data source 并写入 trace packet；Consumer 是发起和控制采集的一方，负责提交 `TraceConfig`、控制会话并读取结果；Android 上的 `traced` 是 tracing service，管理会话的 central buffer。
 
 下面的图用于区分三层 buffer 和控制方向。配置经 `traced` 发给 Producer，trace packet 则沿相反方向进入 central buffer。
 
@@ -342,7 +342,7 @@ flowchart LR
 
 #### traced：核心守护进程
 
-`traced` 是 Perfetto 的 tracing service。Android 17 的 `perfetto.rc` 让它以 `nobody` 用户运行，通过 consumer/producer UNIX socket 接收本机进程间的控制连接和 Producer 连接。它负责会话、data source 路由、central buffer 和结果读取。
+`traced` 是 Perfetto 的 tracing service。`perfetto.rc` 让它以 `nobody` 用户运行，通过 consumer/producer UNIX socket 接收本机进程间的控制连接和 Producer 连接。它负责会话、data source 路由、central buffer 和结果读取。
 
 它的工作可以分成三类：
 
@@ -355,7 +355,7 @@ flowchart LR
 
 1. **Producer shared memory**：每个 Producer 的低开销写入区。
 2. **central trace buffers**：`traced` 统一管理的会话 buffer。
-3. **输出文件**：普通会话通常在停止后读取输出。设置 `write_into_file: true` 后，service 会周期写文件；固定 Android 17 实现的默认写周期是 5 秒，`file_write_period_ms` 可调整它。
+3. **输出文件**：普通会话通常在停止后读取输出。设置 `write_into_file: true` 后，service 会周期写文件，默认写周期是 5 秒，`file_write_period_ms` 可调整它。
 
 这里有两个周期，分别管不同的事。`file_write_period_ms` 控制 service 把 central buffer 写入文件的频率；`flush_period_ms` 在采用模式允许时请求 Producer 提交尚未送达 service 的 writer 数据，控制数据进入 service 的新鲜度；提交单元是 chunk，不要求整页 SMB 写满。buffer 至少要容纳一个写文件周期内的峰值数据量。
 
@@ -366,7 +366,7 @@ flowchart LR
 
 `traced_probes` 是系统 probe Producer，也就是代替 tracing service 访问受权限保护数据的采集进程；它负责读取 ftrace、`/proc`、`/sys`、log 和部分 Android HAL（Hardware Abstraction Layer，硬件抽象接口） 数据源。
 
-Android 17 的 `traced` 与 `traced_probes` 都以 `nobody` 用户运行，权限差异来自进程所属 group、Linux capability 和 SELinux domain 策略。`traced_probes` 额外加入 `readproc`、`log`、`readtracefs`，拥有 `DAC_READ_SEARCH`、`SYS_NICE` 与 `shared_kallsyms`；其中 log 访问在 `perfetto.rc` 注释中明确受 SELinux 限制，只对 userdebug/eng 等调试系统镜像放行。把这套模型记成“`traced_probes` 以 root 运行”，会直接读错权限来源。
+`traced` 与 `traced_probes` 都以 `nobody` 用户运行，权限差异来自进程所属 group、Linux capability 和 SELinux domain 策略。`traced_probes` 额外加入 `readproc`、`log`、`readtracefs`，拥有 `DAC_READ_SEARCH`、`SYS_NICE` 与 `shared_kallsyms`；其中 log 访问在 `perfetto.rc` 注释中明确受 SELinux 限制，只对 userdebug/eng 等调试系统镜像放行。所以看权限来源时，我们查的是 group、capability 和 SELinux domain 这三项；“`traced_probes` 以 root 运行”这种记法会把权限来源读错。
 
 
 `traced_probes` 支持的主要数据源包括：
@@ -382,7 +382,7 @@ Android 17 的 `traced` 与 `traced_probes` 都以 `nobody` 用户运行，权�
 
 `traced_probes` 负责通用系统数据源，但 Perfetto 的 profiling 能力还有一组独立组件：
 
-- `heapprofd`：负责 Native heap allocation sampling，也就是按采样规则记录原生内存分配调用栈。Android 17 的同一二进制还编入 `JavaHprofProducer`，所以它不是第三个独立守护进程。该进程会为 native heap Producer 与 JavaHprofProducer 分别建立 tracing service 连接。
+- `heapprofd`：负责 Native heap allocation sampling，也就是按采样规则记录原生内存分配调用栈。同一个二进制还编入 `JavaHprofProducer`，所以它不是第三个独立守护进程。该进程会为 native heap Producer 与 JavaHprofProducer 分别建立 tracing service 连接。
 - `JavaHprofProducer`：处理 `android.java_hprof`。它在发送 `__SIGRTMIN+6` 实时信号前调用 `CanProfile(...)`，检查目标 App 的 `profileable`、`debuggable` 属性，以及安装来源策略 installer gate（安装来源是否允许 profiling 的策略门槛） 是否允许 profiling。目标进程中的 ART Perfetto 插件捕获信号，生成表示对象保留关系的引用图，并写回 tracing shared memory。结果是 retained graph（对象引用和保留关系图），用于分析哪些对象仍被引用；它不包含传统 HPROF 文件中的完整对象字段数据。
 - `traced_perf` / `perf_producer`：通过 Linux `perf_event_open` 周期采样 CPU，并记录采样点对应的调用栈；源码位于 `external/perfetto/src/profiling/perf/`。
 
@@ -409,14 +409,14 @@ Trace Processor 是 Perfetto 的分析核心。它检测输入格式，分块解
 <!-- gracker-diagram: ch14-01-10-processor-stages -->
 ![Trace Processor 的摄取与查询](../../assets/diagrams/ch14/ch14-01-10-processor-stages.png)
 
-图：输入格式检测、分块处理、排序和存储共同建立查询模型。 不同格式和模块有各自解析步骤；分块摄取不代表恒定内存流式查询。
+图：输入格式检测、分块处理、排序和存储共同建立查询模型。 不同格式和模块有各自的解析步骤；输入是分块读入的，内存占用仍随建起来的查询模型增长。
 
 Trace Processor 的分析能力分为三层，从高层到底层依次是：
 
 
 1. **内置 Metrics**：`trace_processor_shell --run-metrics android_cpu,android_startup,android_frame_timeline_metric` 可以输出 CPU、启动和 FrameTimeline 等结构化结果。Android 17 对应源码中可核到 `android_frame_timeline_metric`、`android_hwui_metric`、`android_jank_cuj`；`android_jank` 不是同目录下的 metric 名。
 2. **PerfettoSQL Standard Library 与 Trace Summary v2**：Standard Library 把常用分析逻辑封装成可复用模块。Trace Summary v2 是按规范运行查询并输出批量摘要的框架，可以引用这些模块生成结构化结果。模块和命令行参数会随主机 Trace Processor 版本演进，自动化脚本应固定工具版本。
-3. **原始表查询**：直接查询 `slice`、`sched`、`counter`、`thread_state` 等表，适合验证高层 metric 没覆盖的边界，但调用方要自己处理进程筛选、时间窗口、丢包和版本差异。
+3. **原始表查询**：直接查询 `slice`、`sched`、`counter`、`thread_state` 等表，适合补高层 metric 没覆盖到的情况，代价是调用方要自己处理进程筛选、时间窗口、丢包和版本差异。
 
 下面的查询只用于统计名字包含 `doFrame` 的完整 Slice，重点是确认时间单位和过滤条件；它不等价于 FrameTimeline 的 jank 判定。
 
@@ -433,7 +433,7 @@ WHERE dur > 0
 GROUP BY name;
 ```
 
-结果只说明这些 Slice 自身的持续时间。判断掉帧还要关联目标进程、FrameTimeline expected/actual slice、Vsync 和显示路径；Trace Processor 可通过 `trace_processor_shell`、Python/C++ API 或 UI 查询页执行同一类 PerfettoSQL。
+结果只说明这些 Slice 自身的持续时间。我们判断掉帧时，还要把它和目标进程、FrameTimeline expected/actual slice、Vsync 和显示路径放在一起看；同一类 PerfettoSQL 可以通过 `trace_processor_shell`、Python/C++ API 或 UI 查询页执行。
 
 ### 核心概念
 
@@ -476,9 +476,9 @@ data_sources {
 duration_ms: 10000
 ```
 
-`DISCARD` 会在 buffer 满后丢弃新 packet，保留会话开始时的较早事件；默认的 `RING_BUFFER` 会复用旧空间，更适合保留停止采集前的一段滚动时间窗。选择策略前要先确定希望保留问题发生前的证据，还是会话启动后的早期证据。
+`DISCARD` 会在 buffer 满后丢弃新 packet，保留会话开始时的较早事件；默认的 `RING_BUFFER` 会复用旧空间，更适合保留停止采集前的一段滚动时间窗。选择策略前我们先想清楚：要留下的是问题发生前的数据，还是会话启动后的早期数据。
 
-下面的命令展示 Android 9、10/11 与 12+ 的输入差异。Android 9 示例刻意不引用不存在的“PBTX 转换工具”。
+下面的命令展示 Android 9、10/11 与 12+ 的输入差异。Android 9 只接受序列化后的 binary protobuf，所以它的示例里没有 PBTX 转换这一步。
 
 
 ```bash
@@ -515,7 +515,7 @@ Data Source 是 Perfetto 对“可采集能力”的抽象。一个 data source 
 - **logcat in trace**：把日志写进同一时间窗里，方便和 Binder、调度、渲染事件一起读；官方 `android.log` data source 标注为 Android userdebug builds 支持，普通 user build 上是否可用以设备实测为准。
 - **power / rail counters**：能否抓到，要看设备和 HAL 是否实现了对应能力。
 
-只知道 data source 名称还不够，排查前要确认目标设备能否采集。下表先列出常见能力的版本与权限门槛：
+知道了 data source 名称，接下来要确认目标设备是否采得到它。下表先列出常见能力的版本与权限门槛：
 
 
 #### 常见 data source 可用性对照表
@@ -533,7 +533,7 @@ Data Source 是 Perfetto 对“可采集能力”的抽象。一个 data source 
 <!-- gracker-diagram: ch14-01-15-availability-gates -->
 ![数据源有名字之后还要检查什么](../../assets/diagrams/ch14/ch14-01-15-availability-gates.png)
 
-图：配置、Producer 注册、授权和设备实现共同约束可采性。 没有输出不直接证明系统没有行为；先按数据源逐层定位。
+图：配置、Producer 注册、授权和设备实现共同约束可采性。 没有输出时先按数据源逐层定位，系统当时有没有发生对应行为要另找依据。
 
 这张表只回答设备是否提供采集入口。选择采集方式时还要考虑 Consumer：Traceur、`adb shell perfetto`、`record_android_trace` 和 Android Studio Profiler 使用的配置、权限与目标范围并不完全相同。
 
@@ -541,7 +541,7 @@ Data Source 是 Perfetto 对“可采集能力”的抽象。一个 data source 
 
 Perfetto 可以追踪 lmkd（Low Memory Killer Daemon） 的杀死行为，但观测路径取决于 Android 版本和内核配置。
 
-**Legacy kernel LMK（Android 9 及更早，部分设备延续到 Android 10）**：旧实现主要在内核中选择并杀死进程，通过 ftrace 事件 `lowmemorykiller/lowmemory_kill` 记录。⚠️ 解析器版本差异：Android 10 tag 的 [旧 ProtoTraceParser](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-10.0.0_r1/src/trace_processor/proto_trace_parser.cc) 会把该事件转为 `instant` 表中的 `mem.lmk`。本次按 [v54 事件 schema](https://raw.githubusercontent.com/google/perfetto/v54.0/protos/perfetto/trace/ftrace/ftrace_event.proto) 编码相同合成事件，输入 v54.0 与 v58.2 主机 TP 后，两者都在 `ftrace_event` 保留 `lowmemory_kill` 与参数，而 `instant / slice` 未生成 `mem.lmk`。这项主机试验不代表设备采集；实际分析应先查当前工具的表与参数，不能把历史映射当成跨版本保证。下面的命令只用于确认目标内核是否注册旧 tracepoint。
+**Legacy kernel LMK（Android 9 及更早，部分设备延续到 Android 10）**：旧实现主要在内核中选择并杀死进程，通过 ftrace 事件 `lowmemorykiller/lowmemory_kill` 记录。⚠️ 解析器版本差异：Android 10 tag 的 [旧 ProtoTraceParser](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-10.0.0_r1/src/trace_processor/proto_trace_parser.cc) 会把该事件转为 `instant` 表中的 `mem.lmk`。本次按 [v54 事件 schema](https://raw.githubusercontent.com/google/perfetto/v54.0/protos/perfetto/trace/ftrace/ftrace_event.proto) 编码相同合成事件，输入 v54.0 与 v58.2 主机 TP 后，两者都在 `ftrace_event` 保留 `lowmemory_kill` 与参数，而 `instant / slice` 未生成 `mem.lmk`。这项试验只覆盖主机解析器，真机采集要另算；实际分析时我们先查当前工具的表与参数，历史映射只在它对应的版本里有依据。下面的命令只用于确认目标内核是否注册旧 tracepoint。
 
 ```bash
 adb shell cat /sys/kernel/tracing/events/lowmemorykiller/enable
@@ -549,7 +549,7 @@ adb shell cat /sys/kernel/tracing/events/lowmemorykiller/enable
 
 路径不存在只能说明该内核没有暴露旧 `lowmemorykiller` tracepoint；还要通过进程、属性和源码确认设备使用哪套 lmkd 实现。
 
-**Modern lmkd（Android 10+）**：用户空间的 lmkd 位于 `system/memory/lmkd/`，主要结合 PSI（Pressure Stall Information，系统因资源压力而停顿的统计）和进程状态做决策。Android 17 的 `kill_one_process()` 在 `reaper.kill(...)` 成功返回后，会调用 `ATRACE_INSTANT_FOR_TRACK(LOG_TAG, desc)`、写入 event log，并把 `LMK_KILL_OCCURRED` 数据包交给 AMS（ActivityManagerService） 和 statsd 统计服务。Perfetto 没有名为 `android_lmk_proc_state` 或 `linux.lowmemorykiller` 的独立 data source，诊断时要组合以下证据：
+**Modern lmkd（Android 10+）**：用户空间的 lmkd 位于 `system/memory/lmkd/`，主要结合 PSI（Pressure Stall Information，系统因资源压力而停顿的统计）和进程状态做决策。`kill_one_process()` 在 `reaper.kill(...)` 成功返回后，会调用 `ATRACE_INSTANT_FOR_TRACK(LOG_TAG, desc)`、写入 event log，并把 `LMK_KILL_OCCURRED` 数据包交给 AMS（ActivityManagerService） 和 statsd 统计服务。Perfetto 没有名为 `android_lmk_proc_state` 或 `linux.lowmemorykiller` 的独立 data source，诊断时我们要把下面几路信息组合起来看：
 
 - trace 中的 lmkd instant event：只有采集窗口和 atrace 配置覆盖 kill 时才会出现；
 - event log/logcat 的 kill 描述：用于核对 pid、`oom_adj`（低内存回收优先级）、RSS（当前驻留在物理内存中的页量） 和 kill reason；
@@ -557,12 +557,12 @@ adb shell cat /sys/kernel/tracing/events/lowmemorykiller/enable
 - `/proc/pressure/memory` 的 `some` / `full` 指标与内存、swap、进程 RSS：`some` 表示至少有任务因内存压力停顿，`full` 表示所有非 idle 任务同时因内存压力停顿，用于还原 kill 前的压力环境；
 - `sched` 和进程生命周期事件：用于确认 lmkd 何时运行、目标进程何时退出。
 
-`onTrimMemory()` 回调与 lmkd 随后的 kill 之间还要靠其他证据关联，厂商和版本也可能改变回调策略。分析卡顿与低内存的关系时，我们先确认压力、回收、GC、调度和帧超时的先后顺序，再判断它们是否属于同一条因果链。
+`onTrimMemory()` 回调与 lmkd 随后的 kill 之间还要靠其他记录关联，厂商和版本也可能改变回调策略。分析卡顿与低内存的关系时，我们先确认压力、回收、GC、调度和帧超时的先后顺序，再判断它们是否属于同一条因果链。
 
 <!-- gracker-diagram: ch14-01-16-lmk-evidence -->
 ![旧 LMK 事件与现代 LMKD 证据](../../assets/diagrams/ch14/ch14-01-16-lmk-evidence.png)
 
-图：内存压力、回调与 kill 需要由多路证据联系起来。 旧内核事件与解析器版本分别核对；本次合成旧事件在当前主机保留 raw 记录，kill 标记也不证明全部内存已回收。
+图：内存压力、回调与 kill 需要由多路记录联系起来。 旧内核事件与解析器版本分别核对；本次合成旧事件在当前主机保留 raw 记录，kill 标记也不证明全部内存已回收。
 
 详细源码分析见 §7.2「卡顿分析方法论」。
 
@@ -607,10 +607,10 @@ FrameTimeline / flow
 
 #### Counter：随时间变化的数值
 
-Counter 由一组“时间戳 + 数值”样本组成，没有 Slice 那样明确的起止区间。UI 会把相邻样本连成折线或阶梯图，但这不代表数据源在两个采样点之间进行了连续测量。
+Counter 由一组“时间戳 + 数值”样本组成，没有 Slice 那样明确的起止区间。UI 会把相邻样本连成折线或阶梯图，但这条线只是画法，数据源在两个采样点之间是否做了连续测量，要另行确认。
 
 
-在 Perfetto UI 中，Counter 以折线图的形式显示。常见的 Counter 包括：
+UI 里常见的 Counter 包括：
 
 - CPU 频率（每个核心独立追踪）；
 - 进程的内存使用量（RSS，以及按共享页比例分摊后的 PSS）；
@@ -621,7 +621,7 @@ Counter 和 Slice 通常要配合分析。若长帧期间 CPU 频率较低，我
 
 ### 哪些问题优先使用 Perfetto
 
-Perfetto 最适合回答“多个执行主体在同一个时间窗里各自做了什么”。它不能替代 heap 内容检查、网络抓包、GPU shader profiler 或业务日志，但可以先确定问题处在哪一层，再选择更专用的工具。
+Perfetto 最适合回答“多个执行主体在同一个时间窗里各自做了什么”。heap 内容检查、网络抓包、GPU shader profiler 和业务日志各有专用工具；Perfetto 先帮我们确定问题处在哪一层，再按层挑工具。
 
 **流畅性分析。** FrameTimeline、Choreographer、RenderThread、GPU、BufferQueue 和 SurfaceFlinger 分布在多条轨道。采集到相应 data source 后，可以区分 App 未按期产出、GPU 未完成、SurfaceFlinger 未及时 latch（选定本轮要合成的 buffer）或显示末端延迟。缺少 FrameTimeline 或 GPU producer 时，只能对 trace 中已有的区间下结论。
 
@@ -633,14 +633,14 @@ Perfetto 最适合回答“多个执行主体在同一个时间窗里各自做�
 
 **内存分析。** heapprofd 的 Native/ART allocation profile 回答“采样窗口内哪些调用栈发生分配”，`android.java_hprof` 回答“快照时哪些对象保留了其他对象”。两者都可以与 GC、调度、PSI 和进程内存计数器对齐，各答各的问题。
 
-问题跨越线程、进程或系统层时，Perfetto 通常是第一轮定位工具。日志、FrameMetrics、Android Studio Profiler、AGI 和 heap analyzer 再对已经定位到具体模块的问题补证据。
+问题跨越线程、进程或系统层时，Perfetto 通常是第一轮定位工具。日志、FrameMetrics、Android Studio Profiler、AGI 和 heap analyzer 再对已经定位到具体模块的问题补充细节。
 
 
 ### Perfetto 的跨平台能力
 
 Perfetto 的 SDK、service model、Trace Processor 和 UI 也用于 Android 之外的平台，但系统级 data source 仍依赖操作系统集成。
 
-Chrome 使用 Perfetto tracing 基础设施采集浏览器进程、渲染、网络和 GPU 等事件。Perfetto UI 能直接分析 Chrome trace；`chrome://tracing` 还涉及历史格式和旧查看入口，不应把两者描述成完全相同的前端。
+Chrome 使用 Perfetto tracing 基础设施采集浏览器进程、渲染、网络和 GPU 等事件。Perfetto UI 能直接分析 Chrome trace；`chrome://tracing` 还涉及历史格式和旧查看入口，两者要分开描述。
 
 在 Linux 桌面/服务器上，Perfetto 可以采集 ftrace、`/proc` 和 `/sys` 轮询数据，也能分析 Native 应用的 CPU 与堆 profiling。`tracebox` 把常用采集组件封装为单文件可执行程序，便于在不同 Linux 机器上部署；实际可用的数据源仍取决于内核、权限和构建配置。
 
@@ -656,10 +656,10 @@ Perfetto 提供 C++17 Tracing SDK，允许 App 在代码中写入自定义 trace
   - *In-process 模式*：Perfetto 服务运行在 App 进程内部，只采集 App 自己的事件，不需要系统 tracing 权限。支持 Android、Linux、macOS、Windows。
   - *System backend*：Producer 连接系统 `traced`，自定义事件可以进入设备级 trace；Android 上能否连接以及可以暴露哪些类别，仍受系统 socket、SELinux、应用可分析资格和版本约束。
 
-大多数应用先使用 SDK 的 Track Event API，Perfetto UI 和 Trace Processor 已理解通用 Track Event schema。只有通用事件无法表达业务数据时，才继承 `perfetto::DataSource` 定义自有 protobuf。
+大多数应用先使用 SDK 的 Track Event API，Perfetto UI 和 Trace Processor 已理解通用 Track Event schema。等通用事件表达不了业务数据时，再继承 `perfetto::DataSource` 定义自有 protobuf。
 
 
-完全自定义的 packet 字段还需要 Trace Processor importer 或 UI 插件理解其 schema，否则只能看到原始 packet，无法自动生成对应的分析表和轨道。若只需记录方法区间并兼容 Android Java/Kotlin 代码，`android.os.Trace` 通常接入成本更低；需要跨平台 C++、结构化参数、Counter 或 flow 时，再评估 Perfetto SDK。
+完全自定义的 packet 字段，要有 Trace Processor importer 或 UI 插件理解其 schema 才行；否则我们只能看到原始 packet，对应的分析表和轨道都不会自动出现。若只需记录方法区间并兼容 Android Java/Kotlin 代码，`android.os.Trace` 通常接入成本更低；需要跨平台 C++、结构化参数、Counter 或 flow 时，再评估 Perfetto SDK。
 
 ### 版本演进与抓取入口对照表
 
@@ -685,7 +685,7 @@ Android 17 的 `traced` / `traced_probes` 仍由 `external/perfetto` 构建为 `
 <!-- gracker-diagram: ch14-01-23-trigger-capture -->
 ![系统触发不保证每次有产物](../../assets/diagrams/ch14/ch14-01-23-trigger-capture.png)
 
-图：触发类型、后台活跃窗口和限流共同决定是否交付 artifact。 输出可能是 trace、stack 或 heap 等不同数据，不能把所有 trigger 视作完整系统 trace。
+图：触发类型、后台活跃窗口和限流共同决定是否交付 artifact。 输出可能是 trace、stack 或 heap 等不同数据，拿到 artifact 先确认类型，再决定它能回答什么。
 
 #### 常见抓取入口对照表
 
@@ -717,11 +717,11 @@ Android 17 的 `traced` / `traced_probes` 仍由 `external/perfetto` 构建为 `
 
 ## 配置、触发与设备侧采集
 
-理解 Producer、缓冲区和 Consumer 后，抓取配置才能对应到具体信号。配置过宽会放大开销，配置过窄会丢失因果关系。
+知道了 Producer、缓冲区和 Consumer 各管什么，接下来就是在设备上把 trace 抓回来。这一节我们按“先写问题、再配 data source 和 buffer、最后选入口”的顺序走；配置过宽会放大开销，过窄会把因果关系丢掉。
 
 ### 抓取配置决定分析上限
 
-一份 trace 能回答哪些问题，由时间窗口、data source、目标进程和 buffer 完整性共同决定。若卡顿发生在采集结束之后，或配置里缺少 FrameTimeline、Binder、调度事件，这些证据在之后的分析里就补不回来了。
+一份 trace 能回答哪些问题，由时间窗口、data source、目标进程和 buffer 完整性共同决定。若卡顿发生在采集结束之后，或配置里缺少 FrameTimeline、Binder、调度事件，这些数据在之后的分析里就补不回来了。
 
 我们抓取前先写下一句待验证的问题。例如：“主线程长帧来自 CPU 执行、Binder 等待，还是长期处于 Runnable 状态却得不到 CPU？”Runnable 表示线程已经可以运行，但仍在调度队列中等待 CPU。这句话会直接决定是否采集 App atrace、Binder tracepoint、`sched_switch`、`sched_wakeup`、线程状态和 FrameTimeline。
 
@@ -737,7 +737,7 @@ Android 17 的 `traced` / `traced_probes` 仍由 `external/perfetto` 构建为 `
 | Framework Native | `frameworks/native` 提交 `ae266dcb706d083868578cfedce381ef44488a07` | atrace category、SurfaceFlinger FrameTimeline |
 | Android 内核 | `android17-6.18-2026-06_r6` | `sched_switch`、`sched_wakeup`、`cpu_frequency`、`cpu_idle` 等通用 tracepoint |
 
-设备平台和主机脚本要分别记录版本。本文的源码字段固定到 Android 17 平台；浏览器 UI、主机 `trace_processor` 和上游脚本仍会继续变化。
+设备平台和主机脚本要分别记录版本：源码字段以 Android 17 平台为准，浏览器 UI、主机 `trace_processor` 和上游脚本则以实际使用的版本为准。
 
 Android 9 到 17 的设备端入口有三处分界：
 
@@ -772,7 +772,7 @@ adb shell perfetto \
 adb pull /data/misc/perfetto-traces/trace.perfetto-trace .
 ```
 
-simple mode 会根据短参数生成受限的 `TraceConfig`，仍依赖 `traced` tracing service 和负责系统数据采集的 `traced_probes`。输出路径位于 `/data/misc/perfetto-traces/`；Android 9 若无法直接 `adb pull`，可用 `adb shell cat` 把文件重定向到主机。
+simple mode 会根据短参数生成受限的 `TraceConfig`，仍依赖 `traced` tracing service 和负责系统数据采集的 `traced_probes`。输出路径位于 `/data/misc/perfetto-traces/`；Android 9 上 `adb pull` 可能被权限挡住，这时可用 `adb shell cat` 把文件重定向到主机。
 
 
 `adb shell perfetto` 在非交互 ADB 会话里不一定能可靠接收 `Ctrl+C`。可复现问题宜设置 `-t`；后台会话则要按 Perfetto background tracing 文档保存 PID（进程 ID），并通过该 ID 显式停止采集进程。
@@ -860,7 +860,7 @@ cat config.pbtx | adb shell perfetto \
 <!-- gracker-diagram: ed14-01-configuration-input-and-output -->
 ![按设备版本送入配置，结果沿另一方向导出](../../assets/diagrams/ch14/ed14-01-configuration-input-and-output.png)
 
-图：simple用flags生成ftrace/atrace受限配置仍连service；normal接收binaryprotobuf，Android10+可--txtPBTX。Android9系统CLI无--txt，binary需匹配schema预先生成，可stdin；10/11非root宜stdin，12+可专用configs目录。输出走traces目录或ConsumerFD，Android9pull权限不允许时可shellcat。设备CLI与主机脚本sideload路径分别记版本，配置不绕过Producer注册/权限/内核/HAL能力。
+图：simple mode 用 flags 生成 ftrace/atrace 受限配置，仍然连着 service；normal mode 接收 binary protobuf，Android 10+ 可以用 --txt 送 PBTX。Android 9 的系统 CLI 没有 --txt，binary 要按匹配的 schema 预先生成，可经 stdin 送入；10/11 的非 root 设备宜走 stdin，12+ 可以用专用的 configs 目录。输出走 traces 目录或 Consumer 提供的 FD，Android 9 上 pull 权限不允许时可用 shell cat。设备 CLI 与主机脚本的 sideload 路径分别记版本；配置绕不过 Producer 注册、权限和内核/HAL 能力。
 
 #### `buffers`：容量和保留方向
 
@@ -871,7 +871,7 @@ cat config.pbtx | adb shell perfetto \
 <!-- gracker-diagram: ch14-01-28-buffer-fill-policy -->
 ![Ring 与 Discard 的保留方向](../../assets/diagrams/ch14/ch14-01-28-buffer-fill-policy.png)
 
-图：容量不足时，Ring 倾向保留靠近结束的窗口，Discard 保留较早数据。 Discard 拒收新 chunk 不等于自动停止会话；UI 文案与 proto 枚举要分开核对。
+图：容量不足时，Ring 倾向保留靠近结束的窗口，Discard 保留较早数据。 Discard 拒收新 chunk 之后会话照常运行；UI 文案与 proto 枚举要分开核对。
 
 - `RING_BUFFER` 是默认策略。新 packet 覆盖较旧的未读 packet，适合保留停止前的一段时间窗。
 - `DISCARD` 在 service 的新写入会覆盖未读 chunk 时拒收新 chunk，保留较早数据；会话仍可继续运行，不要把它理解成“buffer 满后立刻停止 tracing”。
@@ -885,7 +885,7 @@ cat config.pbtx | adb shell perfetto \
 <!-- gracker-diagram: ch14-01-29-duration-clock -->
 ![Duration 是否计入 Suspend](../../assets/diagrams/ch14/ch14-01-29-duration-clock.png)
 
-图：期限时钟和是否累计 suspend 会改变墙上经过时间。 这里描述会话期限；它不能自动替代 CPU / GPU 事件的 clock domain 映射。
+图：期限时钟和是否累计 suspend 会改变墙上经过时间。 这里只描述会话期限；CPU / GPU 事件的 clock domain 映射要另行处理。
 
 未设置 `duration_ms` 时，会话由 Consumer 显式停止。自动化采集应提供时长、trigger 或清晰的停止路径，避免遗留后台会话。
 
@@ -908,7 +908,7 @@ cat config.pbtx | adb shell perfetto \
 - `atrace_categories` 选择 Android 平台预定义的 category。一个 category 可能打开 ATRACE tag（用户空间写 trace 时的类别位）、若干 tracefs event，或同时打开两者。
 - `atrace_apps` 指定哪些 App 的 `ATRACE_TAG_APP` 标记可见，值可以是包名，也可以按官方约定使用 `*`。
 
-Android 17 的 `frameworks/native/cmds/atrace/atrace.cpp` 把 `sched` 映射到调度 tracepoint，把 `freq` 映射到 `power/cpu_frequency` 等事件，把 `binder_driver` 映射到 Binder 驱动 tracepoint。common kernel `android17-6.18-2026-06_r6` 的 `sched.h` 和 `power.h` 提供通用定义；设备是否启用某个事件还受内核配置和厂商实现影响。
+`frameworks/native/cmds/atrace/atrace.cpp` 把 `sched` 映射到调度 tracepoint，把 `freq` 映射到 `power/cpu_frequency` 等事件，把 `binder_driver` 映射到 Binder 驱动 tracepoint。common kernel `android17-6.18-2026-06_r6` 的 `sched.h` 和 `power.h` 提供通用定义；设备是否启用某个事件还受内核配置和厂商实现影响。
 
 
 下面的命令用于查看当前设备能够启用的 category。
@@ -960,7 +960,7 @@ python3 ./record_android_trace \
   sched freq view ss input
 ```
 
-Android 17 tag 的脚本要求提供至少一个 event/category，或使用 `-c/--config` 指定配置文件。它会调用设备端 `perfetto`、把结果拉回主机，并默认打开 Perfetto UI；远程主机可以加 `--no-open` 跳过打开浏览器。
+这个版本的脚本要求至少提供一个 event/category，或使用 `-c/--config` 指定配置文件。它会调用设备端 `perfetto`、把结果拉回主机，并默认打开 Perfetto UI；远程主机可以加 `--no-open` 跳过打开浏览器。
 
 
 已经准备好 PBTX 时，使用配置模式。下面的命令让时长、buffer、App 和 data source 全部由文件控制。
@@ -983,7 +983,7 @@ Recording Settings 主要控制三件事：
 <!-- gracker-diagram: ed14-01-recording-frontends-and-saved-config -->
 ![短参数、配置文件与 UI 录制汇到实际执行的配置](../../assets/diagrams/ch14/ed14-01-recording-frontends-and-saved-config.png)
 
-图：固定record_android_trace短参数分支根据events/categories、-t/-b/-a生成配置；-c分支直接读取文件，额外短参数不改写PBTX。UI先验证实际transport授权连接再选probes/buffer/mode/duration，导出Recordingcommand保存PBTX可用-c复现。脚本记录版本，固定Android17脚本API29以下可sideloadtracebox，否则调用设备采集路径；等待停止/pull后默认可开UI，--no-open可跳过。入口不能补齐未启用事件和采集资格。
+图：固定版本的 record_android_trace 在短参数分支里根据 events/categories 和 -t/-b/-a 生成配置；-c 分支直接读取文件，额外的短参数不改写 PBTX。UI 先验证实际 transport 的授权连接，再选 probes、buffer、mode 和 duration；导出 Recording command 保存成 PBTX 后可用 -c 复现。脚本要记录版本：固定版本的脚本在 API 29 以下会 sideload tracebox，否则调用设备端的采集路径；等待停止并 pull 之后默认打开 UI，--no-open 可跳过。入口本身不会补上未启用的事件和采集资格。
 
 - **Recording mode**：`Stop when full` 保留较早数据，`Ring buffer` 循环覆盖旧数据以保留停止前的时间窗，`Long trace` 周期写入文件。
 - **In-memory buffer size / Max duration**：定义 central buffer 和会话期限。
@@ -1011,7 +1011,7 @@ try {
 `finally` 保证异常路径也能关闭最近打开的 section。抓取配置还要把包名放进 `atrace_apps`，否则 App 的 `ATRACE_TAG_APP` 标记不会进入这次 system trace。
 
 
-Android 17 的 `Trace.beginSection()` 在 App trace tag 启用时检查名称长度，上限为 127 个 UTF-16 code unit；补充平面字符占两个单位，超长会抛出 `IllegalArgumentException`。未启用该 tag 时，固定实现会直接跳过这一检查。`|`、换行和空字符由底层协议占用，API 会把它们替换为空格。名称宜使用稳定操作名，动态 ID 放进异步 cookie（整数关联标识） 或 Counter，避免产生大量难以聚合的 Slice 名称。
+`Trace.beginSection()` 在 App trace tag 启用时检查名称长度，上限为 127 个 UTF-16 code unit；补充平面字符占两个单位，超长会抛出 `IllegalArgumentException`。未启用该 tag 时，这项检查会直接跳过。`|`、换行和空字符由底层协议占用，API 会把它们替换为空格。名称宜使用稳定操作名，动态 ID 放进异步 cookie（整数关联标识） 或 Counter，避免产生大量难以聚合的 Slice 名称。
 
 
 格式化 section name 可能创建临时字符串。API 29 及以上可以先用 `Trace.isEnabled()` 判断是否值得构造这类字符串；低版本代码需要按 SDK 版本分支处理。Trace API 内部已经检查开关，普通常量名称不需要重复判断。
@@ -1057,7 +1057,7 @@ ATrace_endSection();
 <!-- gracker-diagram: ed14-01-instrumentation-backend-routes -->
 ![公开 Trace API 与 SDK 后端沿各自路径进入分析](../../assets/diagrams/ch14/ed14-01-instrumentation-backend-routes.png)
 
-图：JavaTrace同步API18、异步/counter29；公开NDKandroid/trace.h同步23、异步/counter29，普通App不使用平台cutils宏。两者Apptrace tag需atrace_apps和覆盖窗口，经tracefs由ftrace源读取。SDKC++17TrackEvent支持category/flow/counter/annotation，可inprocess仅当前App或systembackend连接设备traced受socket/SELinux/资格约束。自定义DataSourceprotobuf需TPimporter/UI理解，schema写入不自动成轨道。
+图：Java Trace 的同步 API 从 API 18 起可用，异步区间和 Counter 从 API 29 起可用；公开的 NDK android/trace.h 同步从 API 23 起、异步和 Counter 从 API 29 起，普通 App 不使用平台的 cutils 宏。两条路径都依赖 App trace tag，需要 atrace_apps 和覆盖窗口，经 tracefs 由 ftrace 数据源读取。SDK 的 C++17 Track Event 支持 category、flow、counter 和 annotation，可以在进程内只采当前 App，也可以用 system backend 连接设备 traced，受 socket、SELinux 和资格约束。自定义 DataSource 的 protobuf 需要 Trace Processor importer 或 UI 理解，schema 写进 trace 不会自动变成轨道。
 
 Perfetto C++ SDK 的 Track Event 可以提供 category、flow、显式轨道和结构化 annotation。它是另一套埋点路径，具体集成见 §14.6 和 §14.12；若只需要 Java/Kotlin 方法区间，`android.os.Trace` 接入更直接。
 
@@ -1065,7 +1065,7 @@ Perfetto C++ SDK 的 Track Event 可以提供 category、flow、显式轨道和�
 
 默认会话把 packet 留在 central buffer，Consumer 在结束时读取。Long trace 设置 `write_into_file: true`，让 tracing service 周期性把已提交数据写入 Consumer 提供的文件描述符；文件描述符是进程引用已打开输出文件的整数句柄。
 
-下面的 Android 17 配置演示 1 小时墙上时间、5 秒写文件周期和 2 GiB 文件上限。32 MiB buffer 仍是示例起点，必须用目标设备的事件速率复核。
+下面的配置演示 1 小时墙上时间、5 秒写文件周期和 2 GiB 文件上限。32 MiB buffer 仍是示例起点，必须用目标设备的事件速率复核。
 
 ```textproto
 buffers {
@@ -1098,7 +1098,7 @@ data_sources {
 
 `file_write_period_ms` 的有效最小值是 100 ms。写文件周期越短，磁盘唤醒和 I/O 越频繁；周期越长，central buffer 越要覆盖这一段时间内的峰值写入量。`max_file_size_bytes` 达到上限时会停止 tracing，即使 `duration_ms` 尚未结束。
 
-`flush_period_ms` 在采用模式允许时要求 Producer 定期提交尚未填满的 shared-memory page，和 `file_write_period_ms` 的 central buffer 写文件动作不同。Android 17 的 service 会为 long trace 自动处理周期 flush，大多数配置无需手动设置；过于频繁的 flush 会增加开销。
+`flush_period_ms` 在采用模式允许时要求 Producer 定期提交尚未填满的 shared-memory page，和 `file_write_period_ms` 的 central buffer 写文件动作不同。service 会为 long trace 自动处理周期 flush，大多数配置无需手动设置；过于频繁的 flush 会增加开销。
 
 
 这些字段生成一个持续增长的文件，不提供自动轮转。需要多个独立文件时，可以运行一组有时长上限的连续会话，或采用 trigger、clone/periodic snapshot：trigger 在条件满足时执行预设动作，clone/snapshot 在不停止原后台会话的情况下复制当时的 buffer 内容。采集设计要明确分段之间是否允许空窗或重叠。
@@ -1108,7 +1108,7 @@ data_sources {
 
 ### Heap profiling 与 Callstack sampling
 
-profiling 数据量和运行开销通常高于普通调度 trace。应先确定目标进程和问题类型，再设置采样间隔、频率、buffer 与会话时长。
+profiling 的数据量和运行开销通常高于普通调度 trace。我们先把目标进程和问题类型定下来，再设置采样间隔、频率、buffer 与会话时长。
 
 | 目标 | Data source | 平台边界 | user build 的 App 门槛 |
 | --- | --- | --- | --- |
@@ -1121,7 +1121,7 @@ PMU（Performance Monitoring Unit）是 CPU 的硬件性能计数单元。userde
 
 #### Native 与 ART allocation sampling
 
-heapprofd 是进程外守护进程。目标进程内的 client 在分配路径采样，经 client 与 heapprofd 之间的 shared ring buffer 传递记录；守护进程异步 unwinding、统计，再通过自己的 tracing Producer SMB 写入 service。前一条采样记录通道与后一条 tracing SMB 是不同缓冲区，不能画成同一块共享内存。
+heapprofd 是进程外守护进程。目标进程内的 client 在分配路径采样，经 client 与 heapprofd 之间的 shared ring buffer 传递记录；守护进程异步 unwinding、统计，再通过自己的 tracing Producer SMB 写入 service。前一条采样记录通道和后一条 tracing SMB 是两块不同的缓冲区，画图时要分开画。
 
 <!-- gracker-diagram: ch14-01-42-heap-transports -->
 ![Heapprofd 的两段共享内存通道](../../assets/diagrams/ch14/ch14-01-42-heap-transports.png)
@@ -1175,11 +1175,11 @@ duration_ms: 10000
 <!-- gracker-diagram: ed14-01-profiling-components-and-results -->
 ![先选问题，再区分分配采样、对象图与 CPU 栈采样](../../assets/diagrams/ch14/ed14-01-profiling-components-and-results.png)
 
-图：Native/ARTallocation采样由目标client与heapprofd处理，ART配置heapscom.android.art；JavaHprofProducer编入同一heapprofd二进制但另建Producer连接，CanProfile检查目标资格和installer等条件后发实时信号，目标ART插件生成引用图并写tracingSMB。traced_perf经perf_event_open按timebase/scope采CPU栈。三者目标资格、平台支持、采样/暂停/符号条件分别核对；retainedgraph不含完整HPROF字段，也不是allocationprofile。
+图：Native 和 ART 的 allocation 采样由目标进程的 client 与 heapprofd 配合完成，ART 需要配置 heaps com.android.art；JavaHprofProducer 编在同一个 heapprofd 二进制里，但另建 Producer 连接，CanProfile 检查目标资格和 installer 等条件后再发实时信号，目标进程的 ART 插件生成引用图并写入 tracing SMB。traced_perf 经 perf_event_open 按 timebase 和 scope 采集 CPU 调用栈。三者的目标资格、平台支持、采样、暂停和符号条件要分别核对；retained graph 只含对象引用关系，没有完整的 HPROF 字段，也不是 allocation profile。
 
 #### `linux.perf` 调用栈采样
 
-Android 17 的 `PerfEventConfig` 已把新配置分成 `timebase` 和 `callstack_sampling`。下面的配置使用 `SW_CPU_CLOCK` 软件 CPU 时钟作为采样源，在每个 CPU 上请求 100 Hz 采样，只保留目标 App 的用户空间调用栈。
+`PerfEventConfig` 已把新配置分成 `timebase` 和 `callstack_sampling`。下面的配置使用 `SW_CPU_CLOCK` 软件 CPU 时钟作为采样源，在每个 CPU 上请求 100 Hz 采样，只保留目标 App 的用户空间调用栈。
 
 ```textproto
 data_sources {
@@ -1223,7 +1223,7 @@ Android 13+ 的 `target_cmdline` 支持一个 `*` 通配符，Android 12 则按�
 
 ### 抓取后的质量检查
 
-分析前先确认这五项：
+拿到 trace 后，我们先确认这五项：
 
 
 1. trace 的起止时间覆盖了复现动作，设备时间轴上能找到触发点。
@@ -1254,7 +1254,7 @@ ORDER BY severity, name;
 
 ### 常见误区
 
-**category 越多越好。** 多余事件会提高写入速率和解析成本，还可能覆盖真正需要的时间窗。先使用由待验证问题决定的最小集合，证据不足时再补充。
+**category 越多越好。** 多余事件会提高写入速率和解析成本，还可能覆盖真正需要的时间窗。先使用由待验证问题决定的最小集合，数据不够时再补充。
 
 **文件生成就代表数据完整。** 会话可以在部分 data source 空结果或 buffer 丢包的情况下正常产出文件。`stats`、轨道、目标进程和采集窗口都要检查。
 
@@ -1266,7 +1266,7 @@ ORDER BY severity, name;
 
 ## 超大 Trace 的存储、裁剪与查询
 
-Trace 超出浏览器和内存承载能力时，应在采集端控制窗口，并用 trace_processor_shell 或本地后端查询，避免把加载失败误判成数据损坏。
+trace 抓回来了，浏览器却打不开，长时录制后常会碰到这种情况。这一节我们先看大 trace 的压力从哪来，再把查询搬到本机 Trace Processor 上，装不下时再回到采集端控制窗口；遇到加载失败，先查主机资源和 Trace 质量，再判断是不是数据损坏。
 
 ### 大 Trace 的压力来自运行时表示
 
@@ -1296,7 +1296,7 @@ chmod +x ./trace_processor
 <!-- gracker-diagram: ch14-01-48-host-version-pin -->
 ![工具名、启动脚本与原生版本](../../assets/diagrams/ch14/ch14-01-48-host-version-pin.png)
 
-图：启动脚本选择带版本和校验和的原生程序。 平台 Android 17、上游 v54.0 和当前 v58.2 是不同基线，不能按近似版本名互推全部行为。
+图：启动脚本选择带版本和校验和的原生程序。 平台 Android 17、上游 v54.0 和当前 v58.2 是不同基线，版本名相近，行为也要各自按版本核对。
 
 若流水线要求长期复现，可以把审核过的原生程序放入受控工具目录，并记录其校验和，再让 Python API 的 `bin_path` 指向它。临时探索可以使用官方启动脚本；正式基线应固定到具体版本，在没有版本记录的情况下长期跟随“latest”，复现就无从谈起。
 
@@ -1308,7 +1308,7 @@ chmod +x ./trace_processor
 ./trace_processor trace.perfetto-trace
 ```
 
-程序完成解析后会显示 SQL 提示符。输入文件也可以是包含多份 Trace 的 ZIP 或 TAR；此时 Trace Processor 会把它们合并到同一时间轴上。分析前必须确认各文件的时钟同步、机器或进程归属信息足以支持合并。
+程序完成解析后会显示 SQL 提示符。输入文件也可以是包含多份 Trace 的 ZIP 或 TAR；此时 Trace Processor 会把它们合并到同一时间轴上。合并之前我们先确认各文件的时钟同步、机器或进程归属信息足够支撑这次合并。
 
 交互终端可先输入 `.help` 确认该版本支持的命令。以下是固定 Android 17 实现、上游 v54.0 与本次 v58.2 主机核对均支持的几项：
 
@@ -1342,7 +1342,7 @@ WHERE type IN ('table', 'view') ORDER BY name;
 <!-- gracker-diagram: ed14-01-browser-native-parsing-memory -->
 ![同一 Trace 可用浏览器或原生解析，完整状态仍占内存](../../assets/diagrams/ch14/ed14-01-browser-native-parsing-memory.png)
 
-图：UI默认浏览器本地WASM解析不自动上传，浏览器站点内存限制与文件字节数不同。serverhttp默认127.0.0.1:9001让本机原生TP负责完整摄取/SQL，UI经RPC查询展示，仍需所有解析状态。protobuf经验2–4倍非固定比例，格式/事件密度/工具版本影响；输入可分块读不代表恒定内存或只加载查询Track。UI/native不改变采集质量，SQL过滤减少结果不减少所有原始摄取内存。
+图：UI 默认在浏览器本地用 WASM 解析，不会自动上传；浏览器站点的内存限制和文件字节数是两回事。server http 默认监听 127.0.0.1:9001，让本机原生 Trace Processor 负责完整摄取和 SQL，UI 经 RPC 查询展示，解析状态仍要全部驻留内存。protobuf 的经验值是 2～4 倍，不是固定比例，格式、事件密度和工具版本都会影响它；输入可以分块读，但内存占用不是恒定的，也不会只加载查询涉及的 Track。换用 UI 或 native 后端都不改变采集质量；SQL 过滤减少的是结果，所有原始摄取内存一点不少。
 
 ### PerfettoSQL 的数据模型
 
@@ -1435,7 +1435,7 @@ LIMIT 20;
 <!-- gracker-diagram: ch14-01-51-table-identities -->
 ![从线程 Slice 关联到进程实例](../../assets/diagrams/ch14/ch14-01-51-table-identities.png)
 
-图：线程 Slice 可沿线程轨道、线程和进程表关联到进程实例。 这是本节线程 Slice 查询的链路；非线程轨道要用各自关联表，pid 与名称也不能替代 upid / utid。
+图：线程 Slice 可沿线程轨道、线程和进程表关联到进程实例。 这是本节线程 Slice 查询的链路；非线程轨道要用各自的关联表，pid 与名称只作参考，实例以 upid / utid 为准。
 
 #### 按进程实例统计 CPU 运行时间
 
@@ -1464,7 +1464,7 @@ LIMIT 20;
 
 #### 用真实区间计算线程状态交集
 
-固定“Trace 第 10～20 秒”或“启动后 5 秒”容易把无关工作算入指标。更稳妥的做法是让被测应用写入边界明确的自定义 Trace 标记。下面按进程名限定目标，且只在恰有一个正时长 `cold_start` Slice 时统计其线程状态交集。实际运行先确认并替换 `com.example.myapp`；缺失、重复或跨进程同名标记不会静默选第一条。
+固定“Trace 第 10～20 秒”或“启动后 5 秒”容易把无关工作算入指标。更稳妥的做法是让被测应用写入起止明确的 Trace 标记。下面我们按进程名限定目标，且只在恰有一个正时长 `cold_start` Slice 时统计其线程状态交集。实际运行先确认并替换 `com.example.myapp`；缺失、重复或跨进程同名标记不会静默选第一条。
 
 
 ```sql
@@ -1508,12 +1508,12 @@ GROUP BY state, io_wait, blocked_function
 ORDER BY overlap_ms DESC;
 ```
 
-区间相交条件使用半开时间窗 `[start_ts, end_ts)`，只累计目标 Slice 内真正重叠的状态片段。Linux 的 `D` 表示不可中断睡眠，磁盘 I/O 只是可能原因之一；我们要结合 `io_wait`、`blocked_function`、内核事件和调用栈确认阻塞来源。目标标记缺失或不唯一时，查询返回空集；即使标记唯一，缺少重叠的 `thread_state` 记录也会为空。流水线须分别检查标记计数与状态覆盖，不能把空集当作各状态耗时均为 0。
+区间相交条件使用半开时间窗 `[start_ts, end_ts)`，只累计目标 Slice 内真正重叠的状态片段。Linux 的 `D` 表示不可中断睡眠，磁盘 I/O 只是可能原因之一；我们要结合 `io_wait`、`blocked_function`、内核事件和调用栈确认阻塞来源。目标标记缺失或不唯一时，查询返回空集；即使标记唯一，缺少重叠的 `thread_state` 记录也会为空。所以流水线要分别检查标记计数与状态覆盖，空集按“没有结果”记录，各状态耗时留空。
 
 <!-- gracker-diagram: ed14-01-unique-window-coverage-and-result -->
 ![唯一目标窗口与状态覆盖都成立后才计算交集](../../assets/diagrams/ch14/ed14-01-unique-window-coverage-and-result.png)
 
-图：先在目标进程实例内找cold_start正dur，0为缺失、多为歧义，不静默第一条；恰1后还要同utid正durthread_state有实际覆盖，空集不等各state0。交集min(st.end,target.end)-max(st.start,target.start)，仅累计正重叠半开窗；D仅不可中断sleep需io_wait/blocked_function/栈补因。合法输入结果0、未采到、SQL/schema失败分开存。原生SQL38行完整保留。
+图：先在目标进程实例内查找正时长的 cold_start；0 条算缺失，多条算歧义，都不会静默取第一条。恰好 1 条之后，还要同一 utid 下有正时长的 thread_state 实际覆盖，否则空集只是没有结果，各状态耗时按缺失处理。交集按 min(st.end, target.end) - max(st.start, target.start) 计算，只累计正重叠的半开窗口；D 只表示不可中断睡眠，要靠 io_wait、blocked_function 和调用栈补充原因。合法输入结果为 0、未采到、SQL/schema 失败要分开存放。原生 SQL38 行完整保留。
 
 ### 非交互查询与导出
 
@@ -1533,19 +1533,19 @@ ORDER BY overlap_ms DESC;
 SQL 可以包含多条以分号分隔的语句。`android-17.0.0_r1` 的 `query.cc` 会检查前序语句是否产生结果行：只有末尾语句可以返回结果，前面可放不返回行的建表、插入或模块加载语句。非交互结果按 CSV（逗号分隔的结构化文本） 输出，字段可能包含引号、逗号或换行，解析时应使用 CSV 库。
 
 
-⚠️ 版本差异（2026-10-24 复核）：固定 Android 17 的 `query.cc` 与上游 v54.0 shell 要求仅末尾语句返回结果；今天官方启动脚本固定的 v58.2 已能依次输出多个 CSV 结果集。本次对两个主机二进制执行了相同的两条 `SELECT`。原文的 v57.2 记录属于旧版边界，当前自动化应保存实际版本并按其行为拆分或解析结果。
+⚠️ 版本差异（2026-10-24 复核）：固定 Android 17 的 `query.cc` 与上游 v54.0 shell 要求仅末尾语句返回结果；今天官方启动脚本固定的 v58.2 已能依次输出多个 CSV 结果集。本次对两个主机二进制执行了相同的两条 `SELECT`。原文的 v57.2 记录对应的是旧版行为，当前自动化应保存实际版本并按其行为拆分或解析结果。
 
 <!-- gracker-diagram: ed14-01-query-version-and-csv -->
 ![先固定单／多结果集契约，再按 CSV 边界解析](../../assets/diagrams/ch14/ed14-01-query-version-and-csv.png)
 
-图：固定Android17query.cc/上游v54仅末尾语句可返回行，前序可DDL/include；v58.2本次原文两SELECT试验可依次多个结果集，不能当一张普通CSV。当前任务仅保留原文试验结论未重新跑TP。固定版本/查询文件，保存exitcode/stdout/stderr；CSV字段可引号逗号换行应库解析，核对schema/单位/缺失及结果集边界后入库。DataExplorerQuery节点单SELECT是独立契约。
+图：固定 Android 17 的 query.cc 和上游 v54 只允许末尾语句返回行，前面的语句可以用来建表或 include；v58.2 在原文的两条 SELECT 试验里可以依次输出多个结果集，解析时要按结果集分开，别当成一张普通 CSV。当前任务只保留原文的试验结论，没有重新运行 TP。自动化要固定版本和查询文件，保存 exit code、stdout 和 stderr；CSV 字段可能带引号、逗号或换行，应该用库解析，核对 schema、单位、缺失和结果集分界后再入库。Data Explorer 的 Query 节点只接受一条 SELECT，是另一套独立契约。
 
 同一份大 Trace 要连续执行很多查询时，本次核对的 v58.2 可以使用 warm session，避免每条命令都重新解析。`./trace_processor server unix --name mysession --daemonize trace.pftrace` 会在 Linux、macOS 等 POSIX 系统上创建名为 `mysession` 的后台 Unix socket 通信端点；随后用 `./trace_processor query --remote mysession "SELECT COUNT(*) FROM slice"` 查询，完成后执行 `./trace_processor server kill mysession`。会话会一直占用已解析 Trace 所需内存，脚本要处理命名冲突、超时和异常退出后的清理。
 
 <!-- gracker-diagram: ch14-01-49-warm-session -->
 ![重复查询复用已加载的 Trace](../../assets/diagrams/ch14/ch14-01-49-warm-session.png)
 
-图：v58.2 warm session 将一次摄取的状态留给多次查询。 会话持续占用解析内存；结束与异常路径需要清理，不能据此声称低内存。
+图：v58.2 warm session 将一次摄取的状态留给多次查询。 会话持续占用解析内存，它省掉的是重复解析；结束与异常路径都需要清理。
 
 #### 给批处理建立固定质量输出
 
@@ -1563,7 +1563,7 @@ FROM stats
 WHERE severity IN ('data_loss', 'error');
 ```
 
-这两个字段是非零统计条目数，覆盖采集记录与分析阶段报告；它们不是丢失事件总数，也不包含所有 `info` 级覆盖项。流水线还须保存带 `name / idx / source / value` 的明细，并检查必需表、标记、场景日志和时间边界。
+这两个字段数的是非零统计条目，覆盖采集记录与分析阶段报告；它们不是丢失事件总数，`info` 级覆盖项也没有全部计入。流水线还须保存带 `name / idx / source / value` 的明细，并检查必需表、标记、场景日志和时间范围。
 
 
 下面的脚本逐份处理 `./traces` 中的 Trace，并把结果写到独立文件：
@@ -1591,7 +1591,7 @@ done
   trace.pftrace "SELECT COUNT(*) AS slice_count FROM slice"
 ```
 
-`export sqlite` 便于交给 SQLite 工具继续处理，导出前仍需完整解析输入。⚠️ 版本更新：v57.2 的旧版记录只列出 SQLite；本次 v58.2 的 `export --help` 已列出 `sqlite`、`arrow_tar` 和 `perfetto`。`perfetto` 归档可由同版 Trace Processor 重新加载；`arrow_tar` 面向外部 Arrow 消费端，不能重新载入 Trace Processor，不能把两者当同一种归档。格式转换都不消除原始解析内存需求。`--no-ftrace-raw` 可关闭类型化 ftrace 额外进入通用原始表的路径；`--perf-file` 用于区分解析与查询成本，`--full-sort` 则可能增加排序内存。
+`export sqlite` 便于交给 SQLite 工具继续处理，导出前仍需完整解析输入。⚠️ 版本更新：v57.2 的旧版记录只列出 SQLite；本次 v58.2 的 `export --help` 已列出 `sqlite`、`arrow_tar` 和 `perfetto`。`perfetto` 归档可由同版 Trace Processor 重新加载；`arrow_tar` 面向外部 Arrow 消费端，Trace Processor 读不了这种归档，两者要按不同的归档对待。格式转换都不消除原始解析内存需求。`--no-ftrace-raw` 可关闭类型化 ftrace 额外进入通用原始表的路径；`--perf-file` 用于区分解析与查询成本，`--full-sort` 则可能增加排序内存。
 
 <!-- gracker-diagram: ch14-01-59-export-format-boundaries -->
 ![三种导出格式的消费方](../../assets/diagrams/ch14/ch14-01-59-export-format-boundaries.png)
@@ -1734,7 +1734,7 @@ chmod +x ./traceconv
 <!-- gracker-diagram: ed14-01-python-batch-and-result-memory -->
 ![同时驻留的 Trace 数量与 Python 结果大小分别控制](../../assets/diagrams/ch14/ed14-01-python-batch-and-result-memory.png)
 
-图：TraceProcessor加载完整Trace，Batch同时保有多份完整解析状态，顺序/小批减少同时驻留数量但仍有重复摄取成本。SQL在native执行先过滤聚合列裁剪，再经RPC交Python迭代行或DataFrame，返回行列影响Python内存而非只加载涉及Track。query列表与输入一一对应，flatten纵向合并需保留来源身份。rough2×平均文件×N/约千份示例不是容量保证；单份native过大需重采缩窗/删无关事件或更大资源，批大小按输入峰值测。
+图：TraceProcessor 加载完整 Trace，BatchTraceProcessor 同时保有多份完整的解析状态；顺序或小批加载能减少同时驻留的数量，但重复摄取的成本还在。SQL 在 native 侧先做过滤、聚合和列裁剪，再经 RPC 交给 Python 迭代行或 DataFrame；返回的行列数决定 Python 侧内存；Trace 本身是完整加载的，不会只加载查询涉及的 Track。query 返回的列表与输入一一对应，flatten 纵向合并时要保留来源身份。粗略的 2 × 平均文件大小 × N，以及约千份的示例，都只是量级参考，不是容量保证；单份在 native 侧过大时需要重采、缩窗、删无关事件或换更大资源，批大小按输入峰值实测。
 
 ### Android 17 源码落点
 
@@ -1769,11 +1769,11 @@ SQL 解析和执行在原生进程完成，结果传输与 DataFrame 物化仍�
 
 **Slice 名称匹配到就能作为跨版本指标吗？**
 
-单靠名称还不够。名称可能来自平台实现、atrace 类别、Track Event 或应用自定义标记。指标必须说明来源、版本边界、线程归属和缺失时的处理规则。
+单靠名称还不够。名称可能来自平台实现、atrace 类别、Track Event 或应用自定义标记。指标必须说明来源、适用版本、线程归属和缺失时的处理规则。
 
 ## 丢包、时钟、开销与可复现性
 
-能够载入 Trace 只说明分析器处理了输入，不能据此证明文件完整或所有记录都有效。还要检查 buffer 丢包、数据源启停、时钟域和采集开销，确认这份证据可以支撑结论。
+Trace 能载入，只说明分析器处理了输入；文件是否完整、记录是否有效，还要检查 buffer 丢包、数据源启停、时钟域和采集开销，确认这份 trace 撑得住结论。
 
 > 平台基线是 Android 17 / API 37 / `android-17.0.0_r1`，工具基线是该平台 `external/perfetto` 中包含的 Perfetto v54.0。CUJ（Critical User Journey）是启动、滚动或页面切换等用户能直接感知的关键操作；界面操作、SQL 节点图与 Jank CUJ 指标口径见 [14.7 Perfetto SQL、SPAN_JOIN 与 Jank CUJ](07-perfetto-sql-span-join-jank-cuj.md)。
 
@@ -1837,7 +1837,7 @@ producer 中的 `TraceWriter` 取得一个 SMB chunk 后，用 ProtoZero（Perfe
 <!-- gracker-diagram: ch14-01-66-chunk-state -->
 ![共享内存 Chunk 的状态交接](../../assets/diagrams/ch14/ch14-01-66-chunk-state.png)
 
-图：Producer 写入与 service 读取按 ABI 状态交接，完成后复用空间。 这是常规共享内存路径；传输仿真模式可跳过 BeingRead，数值顺序不代表状态流转顺序。
+图：Producer 写入与 service 读取按 ABI 状态交接，完成后复用空间。 这是常规共享内存路径；传输仿真模式可跳过 BeingRead，图中的数字只是标号，状态流转顺序以正文为准。
 
 | 状态 | 含义 |
 | --- | --- |
@@ -1885,7 +1885,7 @@ CPU、GPU 和不同数据源可能采用不同的 clock domain。时间戳同为
 
 图：writersequence保持自身packet写入顺序但事件timestamp不额外单调，多writer并发提交无全局文件时间序。低频writer旧事件延后提交扩大乱序窗口，flush可促提交但增加开销。timestamp_clock_id+ClockSnapshot可解析映射统一trace时域，单位ns/业务id不代clock；BOOTTIME含suspend/MONOTONIC不含，GPU可能独立clock。TP排序窗口或fullsort处理到达乱序，fullsort增加内存不补丢失事件/缺clock映射。
 
-Android 上常见的 `CLOCK_BOOTTIME` 包含 suspend，`CLOCK_MONOTONIC` 不累计这段休眠；GPU 还可能使用独立硬件时钟。先确认 clock ID、快照与转换，再讨论先后和耗时。`--full-sort` 调整事件排序，不能补出丢失事件或缺失的时钟映射。参见 [Clock synchronization](https://perfetto.dev/docs/concepts/clock-sync)。
+Android 上常见的 `CLOCK_BOOTTIME` 包含 suspend，`CLOCK_MONOTONIC` 不累计这段休眠；GPU 还可能使用独立硬件时钟。先确认 clock ID、快照与转换，再讨论先后和耗时。`--full-sort` 调整的只是事件排序，丢失的事件和缺失的时钟映射都要回到采集端解决。参见 [Clock synchronization](https://perfetto.dev/docs/concepts/clock-sync)。
 
 #### 3.2 环形覆盖为何会破坏后续解释
 
@@ -1898,7 +1898,7 @@ Trace Processor 会检测部分无效增量状态，并跳过依赖缺失 intern
 <!-- gracker-diagram: ed14-01-incremental-state-loss-and-recovery -->
 ![后续 Packet 依赖早期描述，覆盖后只能从有效新状态继续](../../assets/diagrams/ch14/ed14-01-incremental-state-loss-and-recovery.png)
 
-图：TrackEventinterning把字符串等映射登记后用ID引用，processstats也提供进线程关系；ring覆盖早期描述可使后续packet缺解释状态，TP可能跳过整段sequence而非仅空名。clear_period_ms仅对handles_incremental_state_clear数据源有效，周期重新发描述增加数据量，不自动由覆盖触发，也不修复旧packet。低频解释数据targetbuffer隔离可降低被高频源覆盖概率，容量仍需复核。
+图：Track Event 用 interning 把字符串等映射登记后以 ID 引用，process stats 也提供进程与线程的对应关系；ring buffer 覆盖了早期的描述，后续 packet 就缺少解释状态，Trace Processor 可能把整段 sequence 都跳过，影响不止名称为空。clear_period_ms 只对声明了 handles_incremental_state_clear 的数据源有效，周期性重发描述会增加数据量，它不会由覆盖自动触发，也修复不了旧 packet。把低频的解释性数据放到独立的 target buffer，可以降低被高频数据源覆盖的概率，容量仍要复核。
 
 - 设置 `incremental_state_config.clear_period_ms`，让支持该协议的 data source 周期重置增量状态并重新发出描述；
 - 把低频、但决定解释关系的数据源放入单独 target buffer（指定的 central buffer 下标），减少被高频 ftrace 数据覆盖的机会。
@@ -1984,7 +1984,7 @@ ORDER BY
 <!-- gracker-diagram: ed14-01-stats-two-gates-and-loss-scope -->
 ![严重程度与覆盖统计都检查，再限定结论范围](../../assets/diagrams/ch14/ed14-01-stats-two-gates-and-loss-scope.png)
 
-图：stats含trace自带采集与analysis导入/建表统计，analysis也可能由采集损失/插桩导致不等解析器bug。第一级非零data_loss/error，第二级按名称检查v54info级overwritten/discarded/overrundelta及正常byteswritten；idx按CPU/buffer解释。非零统计条目数不是事件总损失，不同单位/重复描述不能相加。再检查窗口对象标记clock/data source实际覆盖，按受影响CPU/buffer/sequence/尾部依赖限结论；finalflush失败未见end不证明未结束，无关损失不必废全trace。
+图：stats 表既含 trace 自带的采集统计，也含 analysis 阶段导入和建表时发现的问题；analysis 来源的记录也可能出自采集损失或插桩，解析器有 bug 只是可能性之一。第一级查非零的 data_loss/error，第二级按名称检查 v54 里仍为 info 级的 overwritten、discarded、overrun delta，以及正常写入量的 bytes written；idx 按 CPU 或 buffer 解释。非零统计条目数是条目数，不是事件损失总数，不同单位或重复描述的数值不能相加。接着检查窗口内的对象、标记、clock 和 data source 的实际覆盖，按受影响的 CPU、buffer、sequence 和尾部依赖限定结论；final flush 失败时没看到 end，不证明操作没有结束，无关的损失也不必废掉整份 trace。
 
 - 目标是主线程锁等待，而目标 CPU 的 sched 事件有丢失，调度因果的强结论先缓一缓；
 - 只分析一个应用 Track Event 区间，而丢失发生在无关 target buffer，结论可能仍可用；
@@ -2002,7 +2002,7 @@ ORDER BY
 <!-- gracker-diagram: ed14-01-buffer-owners-and-backlogs -->
 ![三层 Buffer 按各自所有者与积压窗口调容量](../../assets/diagrams/ch14/ed14-01-buffer-owners-and-backlogs.png)
 
-图：内核ftrace每CPU一份，buffer_size_kb/drain_period_ms控制目标容量/读取周期，总内存随CPU数；并发会话实际大小不保证等请求。Producer连接SMB，shmem_size_hint_kb是hint，同一进程可多个连接/每连接多datasource，吸收service调度延迟和突发。central由buffers/targetbuffer路由服务持有，非流式容量÷聚合速率≈保留窗口，2MiB/s和32MiB约16s为正文假例；流式覆盖写周期峰值。源每10s写2MiB平均.2MiB/s仍可能瞬时耗尽SMB。三层独立调参并stats验证。
+图：内核 ftrace buffer 每个 CPU 一份，buffer_size_kb 和 drain_period_ms 分别控制目标容量与读取周期，总内存随 CPU 数增长；存在并发会话时，实际大小不保证等于请求值。Producer 一侧是连接用的 SMB，shmem_size_hint_kb 只是 hint，同一进程可以有多个连接、每个连接可以有多个 data source，用来吸收 service 的调度延迟和突发写入。central buffer 由服务持有，按 buffers 和 target buffer 路由；非流式采集下，容量 ÷ 聚合速率 ≈ 可保留窗口，正文里 2 MiB/s 和 32 MiB 约 16 秒是假设例子；流式采集要覆盖一个写周期的峰值。一个数据源每 10 秒写 2 MiB，平均只有 0.2 MiB/s，仍可能瞬时耗尽 SMB。三层各自调参，并用 stats 验证。
 
 ```text
 可保留时长 ≈ central buffer 字节数 ÷ 聚合写入速率
@@ -2037,7 +2037,7 @@ SMB 要吸收 producer 的峰值写入，而非平均值。一个 data source �
 <!-- gracker-diagram: ch14-01-75-smb-exhaustion -->
 ![Drop、Stall 与突发写入](../../assets/diagrams/ch14/ch14-01-75-smb-exhaustion.png)
 
-图：SDK 数据源的缓冲耗尽策略影响 trace 损失和业务时序。 固定默认是 kDrop；kStall 会等待且可能最终中止进程，不能把无丢失当无扰动。
+图：SDK 数据源的缓冲耗尽策略影响 trace 损失和业务时序。 默认是 kDrop；kStall 会等待且可能最终中止进程，trace 里即便没有丢失，业务时序也可能已经被改动。
 
 ### 6. 一份可解释的 Android 17 短 trace 配置
 
@@ -2136,7 +2136,7 @@ v54 用 `write_flush_mode` 替换已移除的 `no_flush_before_write_into_file`�
 | `WRITE_FLUSH_DISABLED` | 周期写文件前不强制 flush；允许较新数据暂留 SMB |
 | `WRITE_FLUSH_ENABLED` | 每次周期写前都 flush；数据更新更及时，开销更高 |
 
-在 AUTO 下，`file_write_period_ms <= 5s` 时不会每次写都 flush，而是每 5 秒发起一次周期 flush；write period 大于 5 秒时，每次写文件前 flush。这个规则来自 v54 `TraceConfig` 注释，脚本迁移时不要再使用已经移除的旧字段。 固定 Android 17 的 AUTO 会忽略手动 `flush_period_ms`；需要使用该周期时，service 提示改用 `WRITE_FLUSH_DISABLED`。flush 周期是否生效应连同模式检查。
+在 AUTO 下，`file_write_period_ms <= 5s` 时不会每次写都 flush，而是每 5 秒发起一次周期 flush；write period 大于 5 秒时，每次写文件前 flush。这个规则来自 v54 `TraceConfig` 注释，脚本迁移时不要再使用已经移除的旧字段。 AUTO 会忽略手动 `flush_period_ms`；需要使用该周期时，service 提示改用 `WRITE_FLUSH_DISABLED`。flush 周期是否生效，要连同模式一起检查。
 
 <!-- gracker-diagram: ch14-01-76-flush-auto-modes -->
 ![AUTO 与文件写周期的关系](../../assets/diagrams/ch14/ch14-01-76-flush-auto-modes.png)
@@ -2148,7 +2148,7 @@ v54 用 `write_flush_mode` 替换已移除的 `no_flush_before_write_into_file`�
 <!-- gracker-diagram: ed14-01-producer-flush-file-and-durability -->
 ![Producer 提交、周期写文件与存储同步是三个边界](../../assets/diagrams/ch14/ed14-01-producer-flush-file-and-durability.png)
 
-图：flush请求Producer提交可交付writer数据，service接收已提交chunk到central，完整packet还需分片/patch。file_write_period_ms周期读central写同一输出文件，固定默认5s、有效最小100ms，central需容纳写周期峰值且磁盘跟上。flush_period_ms是否生效取决write_flush_mode，AUTO/ENABLED/DISABLED由保留专图解释。达到max_file_size_bytes停止会话不自动轮转；Consumerduration/stop也可结束。fflush_post_writeFFLUSH_ENABLED在Android/Linux周期写后调用fdatasync，停止写时service还FlushFile；同步增I/O且不保证任意掉电无损。
+图：flush 请求 Producer 提交可交付的 writer 数据，service 把已提交的 chunk 收进 central buffer，完整 packet 还要经过分片和 patch。file_write_period_ms 周期性地把 central buffer 写进同一个输出文件，默认 5 秒、有效最小 100 ms；central buffer 要容纳一个写周期的峰值，磁盘也要跟得上。flush_period_ms 是否生效取决于 write_flush_mode，AUTO、ENABLED 和 DISABLED 由专门的图解释。达到 max_file_size_bytes 会停止会话，不会自动轮转；Consumer 的 duration 或 stop 也可以结束会话。fflush_post_write 设为 FFLUSH_ENABLED 时，Android/Linux 上每轮写入后会调用 fdatasync，停止写入时 service 还会 FlushFile；同步会增加 I/O，也不保证任意掉电场景都无损。
 
 ### 8. 诊断流程：从问题窗口到证据
 
@@ -2217,7 +2217,7 @@ trace 只能解释已经采到的数据。要把调度时长换算成毫瓦时�
 - release/user build（面向用户发布的生产构建） 上是否允许该数据源；
 - 关闭 tracing 时高频调用路径的开销是否可接受。
 
-`misplaced_end_event` 增长时，应检查 begin/end 配对和线程迁移。单靠名称搜到一段 slice，还确认不了异步任务的边界。
+`misplaced_end_event` 增长时，应检查 begin/end 配对和线程迁移。单靠名称搜到一段 slice，还确认不了异步任务从哪里开始、到哪里结束。
 
 ### 10. 观测开销怎么评估
 
@@ -2238,7 +2238,7 @@ trace 只能解释已经采到的数据。要把调度时长换算成毫瓦时�
 
 通过完整性检查后，可以用 Data Explorer 构造查询图。按 2026-10-24 的官方文档，Table、Slices 或 Query 提供数据，Time Range 提供区间，再通过 Filter During / Interval Intersect 等节点限定或计算时间关系；Join 按键连接，Aggregation 按维度聚合，Charts 可显示 bar 或 histogram。节点名称和配置仍须按实际 UI 版本核对。
 
-⚠️ 接口边界：当前文档中的 Query 节点只接受一条 SELECT，前面可带 INCLUDE PERFETTO MODULE；这与 v58.2 命令行可输出多个结果集是不同契约。图内探索有价值时，保存生成的 SQL 或带版本的查询图供复核。适合的事情有：
+⚠️ 契约不同：当前文档中的 Query 节点只接受一条 SELECT，前面可带 INCLUDE PERFETTO MODULE；v58.2 命令行则可以输出多个结果集。图内探索有价值时，保存生成的 SQL 或带版本的查询图供复核。适合的事情有：
 
 - 从 Table 或 Query 源快速确认字段；
 - 用 Time Range 与问题窗口对齐；
@@ -2304,14 +2304,14 @@ Android 17 平台源码用于确认设备侧包含的 Perfetto 能力，v54 标�
 
 ## 小结
 
-可复核的 Perfetto 分析从采集前就开始：我们先用问题选择 data source、权限和时间窗，再记录设备与工具版本。大文件优先依靠本地 Trace Processor 和受控查询，不靠转换成更大的文本规避浏览器限制。拿到结果后，还必须检查 `stats`、buffer 覆盖、时钟域和观测开销；只有采集完整性与分析边界同时成立，trace 才能支撑因果判断或回归比较。
+可复核的 Perfetto 分析从采集前就开始：我们先用问题选择 data source、权限和时间窗，再记录设备与工具版本。大文件优先依靠本地 Trace Processor 和受控查询，把 trace 转成更大的文本规避浏览器限制是走不通的。拿到结果后，还要回头检查 `stats`、buffer 覆盖、时钟域和观测开销；采集完整性和分析范围都站得住，trace 才能支撑因果判断或回归比较。
 
 ## 参考资料
 
 ### 架构、版本与可靠性
 
 - [Perfetto documentation](https://perfetto.dev/docs/)：平台定位、组件与跨平台范围。
-- [Service-based model](https://perfetto.dev/docs/concepts/service-model) 与 [Buffers and dataflow](https://perfetto.dev/docs/concepts/buffers)：Producer/Consumer、三层 buffer 与丢包边界。
+- [Service-based model](https://perfetto.dev/docs/concepts/service-model) 与 [Buffers and dataflow](https://perfetto.dev/docs/concepts/buffers)：Producer/Consumer、三层 buffer 与丢包判定。
 - [Trace Processor Architecture](https://perfetto.dev/docs/design-docs/trace-processor-architecture) 与 [PerfettoSQL Syntax](https://perfetto.dev/docs/analysis/perfetto-sql-syntax)：解析、排序、列式存储与 SQL 方言。
 - [ProfilingTrigger API](https://developer.android.com/reference/android/os/ProfilingTrigger) 与 [Trigger-based profiling](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)：API 36/37 trigger、后台采样、artifact 和限流。
 - Android 17 `external/perfetto` 的 [`CHANGELOG`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/CHANGELOG) 与 [`perfetto.rc`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/perfetto.rc)：平台 Perfetto 基线、进程身份、socket、启停和目录。
@@ -2322,7 +2322,7 @@ Android 17 平台源码用于确认设备侧包含的 Perfetto 能力，v54 标�
 
 ### 采集、配置与数据源
 
-- [Recording system traces with Perfetto](https://perfetto.dev/docs/getting-started/system-tracing) 与 [Advanced System Tracing on Android](https://perfetto.dev/docs/learning-more/android)：设备端 CLI、`record_android_trace`、Android 9-12 输入和服务边界。
+- [Recording system traces with Perfetto](https://perfetto.dev/docs/getting-started/system-tracing) 与 [Advanced System Tracing on Android](https://perfetto.dev/docs/learning-more/android)：设备端 CLI、`record_android_trace`、Android 9-12 输入和服务启用条件。
 - [Trace configuration](https://perfetto.dev/docs/concepts/config) 与 [TraceConfig reference](https://perfetto.dev/docs/reference/trace-config-proto)：buffer、duration、long trace、heapprofd、JavaHprofConfig 和 PerfEventConfig。
 - [Instrumenting Android apps/platform with atrace](https://perfetto.dev/docs/getting-started/atrace)、[Android `Trace` API](https://developer.android.com/reference/android/os/Trace) 与 [NDK tracing API](https://developer.android.com/ndk/reference/group/tracing)：App 标记、包名、配对、名称长度和 API level。
 - [Native/ART allocation profiling](https://perfetto.dev/docs/data-sources/native-heap-profiler)、[ART heap graph](https://perfetto.dev/docs/data-sources/java-heap-profiler)、[`linux.perf` callstack sampling](https://perfetto.dev/docs/quickstart/callstack-sampling) 与 [Power data sources](https://perfetto.dev/docs/data-sources/battery-counters)：profiling 与功耗数据源的形态、配置和权限。
@@ -2333,7 +2333,7 @@ Android 17 平台源码用于确认设备侧包含的 Perfetto 能力，v54 标�
 
 ### 大文件分析与格式转换
 
-- [固定 Android 17 交互 shell 实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/shell/interactive.cc)、[共享内存 ABI](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/include/perfetto/ext/tracing/core/shared_memory_abi.h)、[service 的 chunk 搬运与 flush](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/tracing/service/tracing_service_impl.cc)、[stats 定义](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/storage/stats.h)和 [Clock synchronization](https://perfetto.dev/docs/concepts/clock-sync)：本文对象、命令、质量和时钟边界的补充依据。
+- [固定 Android 17 交互 shell 实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/shell/interactive.cc)、[共享内存 ABI](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/include/perfetto/ext/tracing/core/shared_memory_abi.h)、[service 的 chunk 搬运与 flush](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/tracing/service/tracing_service_impl.cc)、[stats 定义](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/storage/stats.h)和 [Clock synchronization](https://perfetto.dev/docs/concepts/clock-sync)：本文对象、命令、质量和时钟判定的补充依据。
 - [Visualising large traces](https://perfetto.dev/docs/visualization/large-traces)
 - [Trace Processor（C++）](https://perfetto.dev/docs/analysis/trace-processor)
 - [PerfettoSQL 入门](https://perfetto.dev/docs/analysis/perfetto-sql-getting-started)

@@ -117,11 +117,13 @@ consolidated_from:
 
 打开一份 trace，我们面对的是 track、slice、counter 和 flow 这些对象，它们把线程、进程或系统组件在某段时间内的离散状态直接摆上时间轴。同一个位置上的轨道，含义会随版本和数据源变化，所以读图先读语义，颜色只用来快速定位。
 
+> 源码基线：Android 17 / API 37 / `android-17.0.0_r1`，内核 `android17-6.18-2026-06_r6`。UI 交互按 2026-10-24 官方文档及上游 v58.2 源码核对；state track 的历史行为按 v57.2 发布 SDK 和 v57.2/v58.2 主机分析器验证。网页 UI、主机工具和设备组件分别记录版本；以上核查都在主机侧完成，真机采集另算。
+
 ## 轨道、切片、计数器与因果连接
 
 ### 一轮分析的读图顺序
 
-Perfetto UI 把多个 data source 的事件放在同一时间轴上，data source 指产生某类 trace 数据的采集组件。录制时缺了调度事件、FrameTimeline、Binder 或应用标记，UI 这边补不回来，因果关系还得我们自己顺着事件去查。所以读图时，先把“轨道上发生了什么”和“为什么发生”当成两个问题。
+拿到一份 trace，我们先把轨道上的对象认清楚。Perfetto UI 把多个 data source 的事件放在同一时间轴上，data source 指产生某类 trace 数据的采集组件。录制时缺了调度事件、FrameTimeline、Binder 或应用标记，UI 这边补不回来，因果关系还得沿着事件一路查回去。所以读图时，先把“轨道上发生了什么”和“为什么发生”当成两个问题。
 
 一轮可靠分析按下面的顺序推进：
 
@@ -132,16 +134,13 @@ Perfetto UI 把多个 data source 的事件放在同一时间轴上，data sourc
 5. 沿 Binder、Flow、waker 或帧 token 检查跨线程、跨进程和显示下游。
 6. 需要批量比较时，把 UI 观察写成 PerfettoSQL。
 
-
-> 源码基线：平台结论固定到 Android 17 / API 37 / `android-17.0.0_r1`，内核 `android17-6.18-2026-06_r6`。交互说明按 2026-10-24 官方文档及上游 v58.2 源码核对；state track 的历史行为另按 v57.2 发布 SDK 和 v57.2/v58.2 主机分析器验证。网页 UI、主机工具和设备组件分别记录版本；这些主机核查不代表 Android 真机采集。
-
 ### 打开并整理 Trace
 
 #### 加载方式与大文件
 
 [Perfetto UI](https://ui.perfetto.dev/) 可以通过侧边栏的 “Open trace file” 或拖放加载本地 trace。一次选择多个文件时，当前 UI 会进入合并配置流程，把它们放到共享时间轴；合并前要确认各文件的时钟来源和对齐依据。
 
-浏览器能流畅处理多大的 trace，取决于 trace 内容、主机内存、浏览器限制和查询复杂度，并没有一个固定的体积门槛。加载或交互开始受限时，我们可以换后端：运行 `./trace_processor server http <trace>`，让本机原生 Trace Processor 作为 UI 后端，也可以直接用 `trace_processor_shell` 查询，具体流程见 §14.1。把二进制 trace 全量转成文本通常会让体积先涨一截，还会失去 UI 的索引优势，所以大文件默认保持二进制形态。
+浏览器能流畅处理多大的 trace，取决于 trace 内容、主机内存、浏览器限制和查询复杂度，门槛因 trace 而异。加载或交互开始受限时，我们可以换后端：运行 `./trace_processor server http <trace>`，让本机原生 Trace Processor 作为 UI 后端，也可以直接用 `trace_processor_shell` 查询，具体流程见 §14.1。把二进制 trace 全量转成文本通常会让体积先涨一截，还会失去 UI 的索引优势，所以大文件默认保持二进制形态。
 
 
 #### 时间轴、选择与详情抽屉
@@ -173,7 +172,7 @@ Area Selection 除了起止时间，还包含所选轨道。修改 track shell�
 分析一帧时，我们常用的组合是 App 主线程、RenderThread、FrameTimeline、`surfaceflinger` 主线程和相关 CPU。分析同步 Binder 时，把客户端线程与服务端 Binder 线程一起 Pin。Pin 只挪动显示位置，数据和时间对齐保持原样。
 
 
-Omnibox 是页面顶部的统一搜索和命令输入框，输入 `:` 进入 SQL 模式。查询结果能否生成 Debug Track 取决于列的语义：Slice Track 至少要选名称、非空时间戳和 duration 列，Counter Track 至少要选时间戳和数值列；列名可以在创建界面里映射，`name`、`ts`、`dur` 或 `value` 只是几种常见写法。复杂查询留到 §14.7，这里先把它当作“将查询结果放回时间轴”的入口。
+Omnibox 是页面顶部的统一搜索和命令输入框，输入 `:` 进入 SQL 模式。查询结果能否生成 Debug Track 取决于列的语义：Slice Track 至少要选名称、非空时间戳和 duration 列，Counter Track 至少要选时间戳和数值列。列名可以在创建界面里映射，`name`、`ts`、`dur` 或 `value` 只是几种常见写法。复杂查询留到 §14.7，这里先把它当作“将查询结果放回时间轴”的入口。
 
 <!-- gracker-diagram: ch14-02-05-sql-debug-tracks -->
 ![查询结果返回时间轴](../../assets/diagrams/ch14/ch14-02-05-sql-debug-tracks.png)
@@ -186,7 +185,7 @@ Omnibox 是页面顶部的统一搜索和命令输入框，输入 `:` 进入 SQL
 
 CPU Scheduling 轨道来自内核调度事件。每个 Slice 表示某个线程在一颗 CPU 上运行的区间；详情中的 `priority`、线程身份和 `end_state` 可以帮助解释这次运行如何结束，`end_state` 就是线程被切出 CPU 后进入的调度状态。这条轨道回答“哪条线程在何时占用哪颗 CPU”；至于线程执行了哪一行代码，我们还要靠应用 Slice、采样调用栈或方法跟踪来回答。
 
-CPU Frequency 轨道来自设备提供的频率事件，能看到记录到的频率变化，但频率值本身证明不了某段代码变慢：CPU 微架构、单核处理能力、热限制、空闲状态、调度放置和内存等待都会影响完成时间。判断线程迁移到另一颗 CPU 是否有害，还要结合 Runnable 延迟、各 CPU 的并发负载和设备拓扑；主线程也无需始终固定在某颗“大核”上。
+CPU Frequency 轨道来自设备提供的频率事件，能看到记录到的频率变化。不过单凭频率值，还说明不了某段代码是不是变慢了：CPU 微架构、单核处理能力、热限制、空闲状态、调度放置和内存等待都会影响完成时间。判断线程迁移到另一颗 CPU 是否有害，还要结合 Runnable 延迟、各 CPU 的并发负载和设备拓扑；主线程也无需始终固定在某颗“大核”上。
 
 CPU Idle 轨道描述 CPU 的空闲状态。线程处于 Sleeping 或 D 状态时本来就没有资格运行，此时看到部分 CPU idle 属于正常；只有线程已经 Runnable，并且在 affinity（线程允许运行的 CPU 集合）和 cpuset（系统为一组任务限定的 CPU 集合）等约束下有可用 CPU，却长期没有进入 Running，我们才需要继续查优先级、系统负载和调度策略。
 
@@ -201,20 +200,20 @@ CPU Idle 轨道描述 CPU 的空闲状态。线程处于 Sleeping 或 D 状态�
 App 主线程负责 Looper 消息、输入分发、生命周期和 View/Compose 工作；`Choreographer#doFrame` 是传统 View/HWUI 帧的重要入口。RenderThread 负责 HWUI 渲染工作的记录、准备与图形提交，其中可能包含 CPU 执行、GPU 工作排队和 fence（表示前序图形工作何时完成的同步对象）等待。名称相同的 Slice 在不同 Android 版本、渲染后端和厂商实现中可能覆盖不同子阶段，要结合子 Slice 与源码核对。
 
 
-Binder 线程名能帮助我们定位服务端执行线程；至于服务端在执行哪个方法，要看平台或业务有没有在服务端路径添加 ATrace / Track Event 标记，Binder transaction 本身并不保证携带 Java 方法名。
+Binder 线程名能帮助我们定位服务端执行线程。服务端在执行哪个方法，则要看平台或业务有没有在服务端路径添加 ATrace / Track Event 标记；Binder transaction 本身未必携带 Java 方法名。
 
 #### Counter Track
 
-Counter 由一组“时间戳 + 数值”样本组成，例如频率、RSS（进程驻留在物理内存中的页量）、堆大小、BufferQueue 积压量或自定义队列深度。UI 会把离散样本画成折线或阶梯图；Counter 的来源、单位和采样间隔由数据源决定，图形上升本身还证明不了泄漏或性能退化。
+Counter 由一组“时间戳 + 数值”样本组成，例如频率、RSS（进程驻留在物理内存中的页量）、堆大小、BufferQueue 积压量或自定义队列深度。UI 会把离散样本画成折线或阶梯图。Counter 的来源、单位和采样间隔由数据源决定，曲线上升本身还说明不了泄漏或性能退化。
 
-内存 Counter 持续上升时，要区分采样区间、GC、缓存上限、映射文件、共享内存和进程生命周期。GPU Counter 是否存在、含义是什么，也受 GPU 数据源和厂商支持限制。报告中应记录 Counter 名称、单位、数据源和比较窗口。
+内存 Counter 持续上升时，我们先区分采样区间、GC、缓存上限、映射文件、共享内存和进程生命周期。GPU Counter 是否存在、含义是什么，也受 GPU 数据源和厂商支持限制。报告里记下 Counter 名称、单位、数据源和比较窗口。
 
 
 ### Slice 的三种时间
 
 #### Wall Duration
 
-`slice.dur` 是 Slice 起点到终点的墙上时长，对应时间轴上的宽度。线程在这段时间里可能运行、等待 CPU、休眠或阻塞，所以长 Slice 只说明命名区间长，还不足以判定 CPU 计算重。
+先看最常用的 `slice.dur`：它是 Slice 起点到终点的墙上时长，对应时间轴上的宽度。线程在这段时间里可能运行、等待 CPU、休眠或阻塞，所以长 Slice 只说明命名区间长，还不足以判定 CPU 计算重。
 
 #### Thread Duration / CPU 时间
 
@@ -225,7 +224,7 @@ Counter 由一组“时间戳 + 数值”样本组成，例如频率、RSS（进
 <!-- gracker-diagram: ch14-02-09-running-intersection -->
 ![CPU 估计使用半开区间求交](../../assets/diagrams/ch14/ch14-02-09-running-intersection.png)
 
-图：把目标 Slice 与同一线程的 Running 区间求交。 未知、丢失和边界不完整不能自动补成零或已知状态。 时序条长与间隔为示意，非设备测量。
+图：把目标 Slice 与同一线程的 Running 区间求交。 未知、丢失和边界不完整的区间要原样保留、单独列出。 时序条长与间隔为示意，非设备测量。
 
 #### Self Duration
 
@@ -234,7 +233,7 @@ Self Duration 是轨道嵌套概念：完整、正确嵌套的父 Slice 扣除�
 <!-- gracker-diagram: ch14-02-10-three-durations -->
 ![墙上、线程和自身墙上时间](../../assets/diagrams/ch14/ch14-02-10-three-durations.png)
 
-图：三种时长需要分别解释，不能相互替代。 self 库按父 dur 减直接子 dur 之和计算，要求完整且正确嵌套。 时序条长与间隔为示意，非设备测量。
+图：三种时长各有各的含义，要分别解释。 self 库按父 dur 减直接子 dur 之和计算，要求完整且正确嵌套。 时序条长与间隔为示意，非设备测量。
 
 下面的查询用于比较 `doFrame` 的墙上时长、自身墙上时长和可选线程时长。
 
@@ -256,13 +255,13 @@ ORDER BY s.dur DESC
 LIMIT 20;
 ```
 
-`thread_ms` 为 `NULL` 表示缺失或未确定的线程时间；CPU 消耗需要其他证据。该查询只保留完整父区间和数值在合理范围内的 self duration，属于初筛；子事件是否完整、等待原因是什么，仍要回到 `thread_state` 查询补齐。
+`thread_ms` 为 `NULL` 表示缺失或未确定的线程时间，CPU 消耗要另找依据。该查询只保留完整父区间和数值在合理范围内的 self duration，属于初筛。子事件是否完整、等待原因是什么，仍要回到 `thread_state` 查询补齐。
 
 ### 线程状态与颜色编码
 
 #### 从内核状态到 UI 颜色
 
-Android 17 Trace Processor 按内核 `prev_state` 解码调度状态，`android17-6.18-2026-06_r6/include/linux/sched.h` 定义了 `TASK_RUNNING`、`TASK_INTERRUPTIBLE`、`TASK_UNINTERRUPTIBLE` 等状态位。UI 颜色只是帮我们快速浏览，主题、轨道类型和 UI 版本都可能调整配色，所以结论里应写状态名或 SQL 值，“绿色段”“橙色段”这类说法留在口头浏览就好。
+在时间轴上看到一段绿色或橙色时，我们先想知道它对应哪个内核状态。Android 17 Trace Processor 按内核 `prev_state` 解码调度状态，`android17-6.18-2026-06_r6/include/linux/sched.h` 定义了 `TASK_RUNNING`、`TASK_INTERRUPTIBLE`、`TASK_UNINTERRUPTIBLE` 等状态位。UI 颜色只是帮我们快速浏览，主题、轨道类型和 UI 版本都可能调整配色，所以结论里应写状态名或 SQL 值，“绿色段”“橙色段”这类说法留在口头浏览就好。
 
 | UI / SQL 状态 | 内核或处理器含义 | 可以确认 | 仍需补证据 |
 | --- | --- | --- | --- |
@@ -272,7 +271,7 @@ Android 17 Trace Processor 按内核 `prev_state` 解码调度状态，`android1
 | `S` / Sleeping | 可中断睡眠，等待显式唤醒 | 线程不在运行队列 | Binder、futex（用户态锁进入内核等待时使用的机制）、条件变量、定时器或其他等待对象 |
 | `D` / Uninterruptible Sleep | 不可中断睡眠 | 线程等待内核条件 | 是否为 I/O、具体 `blocked_function`、设备驱动或内存回收 |
 
-当前稳定版 UI 通常用不同深浅的绿色区分 Running 与 Runnable，Sleeping/Idle 显示为低对比度色块，D 状态用暖色。具体色值随主题和 UI 实现变化，谈不上稳定的数据接口；FrameTimeline 的绿、浅绿、红、黄、蓝是另一套帧结果编码，与线程状态分开理解。分析结论记录状态值和详情字段即可。
+当前稳定版 UI 通常用不同深浅的绿色区分 Running 与 Runnable，Sleeping/Idle 显示为低对比度色块，D 状态用暖色。具体色值随主题和 UI 实现变化，只是展示约定；FrameTimeline 的绿、浅绿、红、黄、蓝是另一套帧结果编码，与线程状态分开理解。分析结论记录状态值和详情字段即可。
 
 
 #### D 状态的常见来源
@@ -282,36 +281,36 @@ Android 17 Trace Processor 按内核 `prev_state` 解码调度状态，`android1
 采集了 `sched/sched_blocked_reason` 时，`thread_state` 可以提供 `blocked_function`，部分 trace 还会给出 `io_wait`。缺少这些字段时，我们能下的结论只有“Uninterruptible Sleep，原因未由本次 trace 识别”；要坐实磁盘瓶颈，还得等这些字段出现。
 
 <!-- gracker-diagram: ch14-02-12-d-state-evidence -->
-![D 状态的原因需要具体证据](../../assets/diagrams/ch14/ch14-02-12-d-state-evidence.png)
+![D 状态的原因需要具体依据](../../assets/diagrams/ch14/ch14-02-12-d-state-evidence.png)
 
-图：D 表示不可中断等待，具体条件需要本次 trace 的证据。 缺少 blocked_function 或 I/O 证据时保留原因未知。
+图：D 表示不可中断等待，具体原因要由本次 trace 给出。 缺少 blocked_function 或 I/O 方面的依据时，原因保持未知。
 
 #### 红色锁竞争标记的来源
 
-`Lock contention on a monitor lock` 等红色 Slice 来自 ART/平台锁竞争埋点；monitor lock 是 Java 对象监视器对应的互斥锁。等待线程的内核状态在同一时间窗内通常是 Sleeping，也可能随实现变化。红色说明 trace 提供了更具体的锁证据，Linux `thread_state` 并没有因此新增一个 Blocked 状态。
+`Lock contention on a monitor lock` 等红色 Slice 来自 ART/平台锁竞争埋点；monitor lock 是 Java 对象监视器对应的互斥锁。等待线程的内核状态在同一时间窗内通常是 Sleeping，也可能随实现变化。红色说明 trace 里多了一层更具体的锁信息；Linux `thread_state` 的状态集合里依旧没有 Blocked。
 
 详情面板若提供 owner、blocking thread 或关联跳转，应切到持锁线程检查：
 
 <!-- gracker-diagram: ch14-02-13-lock-owner-chain -->
 ![锁竞争要回到持锁线程](../../assets/diagrams/ch14/ch14-02-13-lock-owner-chain.png)
 
-图：从等待者找到 owner，再核对 owner 的工作和依赖。 埋点提供锁证据，Linux 调度状态仍需独立检查。
+图：从等待者找到 owner，再核对 owner 的工作和依赖。 埋点给出的是锁这一层的信息，Linux 调度状态仍要单独检查。
 
 1. 持锁线程是否在 Running。
 2. 持锁线程是否又在等 Binder、I/O 或另一把锁。
 3. 锁持有区间是否覆盖昂贵操作。
 4. 这段等待是否位于当前帧、启动或 ANR 的时间窗内。
 
-红色 Slice 本身还证明不了优先级反转。判定依据是高优先级任务等待低优先级任务持有的资源；中等优先级工作抢占低优先级持锁者，只是把等待进一步拉长的典型放大路径。判断时确认同一资源、等待者和持锁者的优先级、持锁范围及调度状态，再核对延迟来源，而不能把第三个抢占者当成所有反转场景都必须具备的条件。参见 [Android 避免优先级反转](https://source.android.com/docs/core/audio/avoiding_pi)。
+红色 Slice 本身还证明不了优先级反转。判定依据是高优先级任务等待低优先级任务持有的资源；中等优先级工作抢占低优先级持锁者，只是把等待进一步拉长的典型放大路径。判断时我们先确认同一资源、等待者和持锁者的优先级、持锁范围及调度状态，再核对延迟来源；中等优先级的第三个抢占者只是常见放大因素，有些反转场景里并没有它。参见 [Android 避免优先级反转](https://source.android.com/docs/core/audio/avoiding_pi)。
 
 <!-- gracker-diagram: ch14-02-14-priority-inversion -->
 ![中等优先级工作放大锁等待的路径](../../assets/diagrams/ch14/ch14-02-14-priority-inversion.png)
 
-图：高优先级任务等待低优先级持锁者时，其他工作可能继续延迟持锁者。 这是典型放大路径；先核对同一资源、优先级和状态，不能凭颜色证明反转。 时序条长与间隔为示意，非设备测量。
+图：高优先级任务等待低优先级持锁者时，其他工作可能继续延迟持锁者。 这是典型放大路径；判定先核对同一资源、优先级和状态，颜色本身说明不了反转。 时序条长与间隔为示意，非设备测量。
 
 #### Waker 与唤醒路径
 
-采集 `sched_waking` 或相关 wakeup 事件后，线程状态详情可以关联 waker，也就是发起本次唤醒的线程。waker 未必是最初的业务事件源；被唤醒线程也不会因此立刻获得 CPU，要看唤醒后的调度等待，就看从 wakeup 到 Running 的区间。
+采集 `sched_waking` 或相关 wakeup 事件后，线程状态详情可以关联 waker，也就是发起本次唤醒的线程。waker 未必是最初的业务事件源；被唤醒线程也不会因此立刻获得 CPU，唤醒后的调度等待，就从 wakeup 到 Running 这段区间里看。
 
 跨 CPU 唤醒时，`sched_waking` 记录在发起唤醒的一侧，`sched_wakeup` 的记录位置受唤醒路径影响。普通延迟分析优先保证 `sched_waking` 存在；若要区分 IPI（Inter-Processor Interrupt，CPU 核之间发送的中断）和调度器唤醒路径的各段耗时，再同时检查更底层事件。
 
@@ -354,12 +353,14 @@ Flow 与 BufferQueue frame number 是两套标识；同步信息要以 acquire�
 
 FrameTimeline 从 Android 12 / API 31 起可用。Android 9-11 没有 Expected / Actual 主轨道，我们要从 `Choreographer#doFrame`、RenderThread、调度事件和 SurfaceFlinger 时间窗建立关联。
 
-Expected Timeline 表示调度器为这一帧安排的预计时间窗。App Actual Timeline 从 `Choreographer#doFrame` 或 NDK Choreographer 回调开始，结束点取 GPU 完成时间与帧提交给 SurfaceFlinger 的 post time 中较晚的一个；SurfaceFlinger Actual Timeline 表达这套帧追踪定义中的合成与显示栈呈现结果，整屏扫描完成和光学响应测量是另外的量。读 Actual Slice 的 `dur` 时要记住：它只是这套 FrameTimeline 定义下的墙上区间，既算不上主线程 CPU 时间，也概括不了所有显示路径的端到端延迟。
+Expected Timeline 表示调度器为这一帧安排的预计时间窗。App Actual Timeline 从 `Choreographer#doFrame` 或 NDK Choreographer 回调开始，结束点取 GPU 完成时间与帧提交给 SurfaceFlinger 的 post time 中较晚的一个；SurfaceFlinger Actual Timeline 表达这套帧追踪定义中的合成与显示栈呈现结果，整屏扫描完成和光学响应测量是另外的量。
+
+读 Actual Slice 的 `dur` 时，我们要记住：它只是这套 FrameTimeline 定义下的墙上区间，既算不上主线程 CPU 时间，也概括不了所有显示路径的端到端延迟。
 
 <!-- gracker-diagram: ch14-02-19-expected-actual -->
 ![Expected 与 Actual 的端点不同](../../assets/diagrams/ch14/ch14-02-19-expected-actual.png)
 
-图：App Actual 终点取 GPU 完成与 post 中较晚者。 FrameTimeline 的定义不等于主线程 CPU 时长或光学响应。 时序条长与间隔为示意，非设备测量。
+图：App Actual 终点取 GPU 完成与 post 中较晚者。 FrameTimeline 定义的区间、主线程 CPU 时长和光学响应各是各的量。 时序条长与间隔为示意，非设备测量。
 
 选中 Actual Slice 后，按下面的字段读：
 
@@ -394,13 +395,13 @@ Expected Timeline 表示调度器为这一帧安排的预计时间窗。App Actu
 官方文档仍提示 SurfaceView 不在 FrameTimeline 的完整支持范围内。Camera、视频、游戏和跨进程嵌入常有独立的 Producer / Surface / layer，宿主窗口的帧 token 代替不了这些路径的逐帧信息。
 
 <!-- gracker-diagram: ed14-02-frame-identities-and-independent-surfaces -->
-![先识别目标 Surface，再分帧关联与资源同步两路证据](../../assets/diagrams/ch14/ed14-02-frame-identities-and-independent-surfaces.png)
+![先识别目标 Surface，再分帧关联与资源同步两路线索](../../assets/diagrams/ch14/ed14-02-frame-identities-and-independent-surfaces.png)
 
-图：FrameTimeline按surfaceframe token关联AppActual与SFdisplayframe，displayframe可含多Appframe；它是消费关系不是同步信号，token非BQframenumber。独立SurfaceView/Camera/video/game/嵌入Producer需自己的Surface/layer/buffer/queue身份，官方FrameTimeline不完整覆盖下不能以宿主token代替。Flow只声明端点相关，不证明同步阻塞/唯一因果/完整链。acquire/present/release fences分别给可读/呈现/复用同步，API返回与显示光学另界。
+图：FrameTimeline 按 surface frame token 关联 App Actual 与 SF display frame，一个 display frame 可含多个 App frame；这是消费关系，同步信号另看 fence，token 也不同于 BufferQueue frame number。独立的 SurfaceView / Camera / video / game / 嵌入 Producer 需要自己的 Surface / layer / buffer / queue 身份；官方 FrameTimeline 覆盖不完整的路径，宿主 token 顶替不了。Flow 只声明两端相关，同步阻塞、唯一因果和完整链路都要另行核实。acquire / present / release fence 分别给出可读、呈现、复用的同步点，API 返回与显示光学响应是两回事。
 
 ### Android 17 SurfaceFlinger 轨道
 
-Android 17 的主循环由 `Scheduler::onFrameSignal()` 组织。`Scheduler.cpp` 在同一帧信号中调用 `compositor.commit()` 处理事务、layer 状态和本帧准备工作；满足合成条件后，再调用 `compositor.composite()` 组织合成。对应实现位于 `SurfaceFlinger::commit()` 和 `SurfaceFlinger::composite()`。显示输出阶段继续进入 CompositionEngine 的 `Output::present()` 与 `presentFrameAndReleaseLayers()`。
+我们顺着一次帧信号往下看：Android 17 的主循环由 `Scheduler::onFrameSignal()` 组织。`Scheduler.cpp` 在同一帧信号中调用 `compositor.commit()` 处理事务、layer 状态和本帧准备工作；满足合成条件后，再调用 `compositor.composite()` 组织合成。对应实现位于 `SurfaceFlinger::commit()` 和 `SurfaceFlinger::composite()`。显示输出阶段继续进入 CompositionEngine 的 `Output::present()` 与 `presentFrameAndReleaseLayers()`。
 
 
 旧 trace 的 Slice 名称因版本而异，对照下表：
@@ -417,11 +418,11 @@ Slice 名称受埋点和版本影响，字面为 `presentFrameAndReleaseLayers` 
 <!-- gracker-diagram: ed14-02-sf-frame-loop-and-composition-evidence -->
 ![先按帧循环分阶段，再验证 GPU 合成候选](../../assets/diagrams/ch14/ed14-02-sf-frame-loop-and-composition-evidence.png)
 
-图：Android17ScheduleronFrameSignal先compositor.commit处理事务/layer准备，满足条件才composite，再CompositionEngineOutputpresent及presentFrameAndReleaseLayers。源码不保证每个函数有同名slice，12/12L旧onMessage入口不能机械套新版本。composite长可能事务/准备/latch、RenderEngineGPU、HWCvalidate/present或显示提交等；GPUClient需drawLayers/RE、compositiontype、layer特征及fence共同支持。条件不满足时不执行composite，不把长composite当自动CLIENT。
+图：Android 17 的 Scheduler 由 onFrameSignal 先调 compositor.commit 处理事务和 layer 准备，满足合成条件才调 composite，再进入 CompositionEngine 的 Output present 与 presentFrameAndReleaseLayers。源码不保证每个函数都有同名 slice，12/12L 的旧 onMessage 入口别直接套到新版本上。composite 变长，可能是事务、准备、latch、RenderEngine GPU、HWC validate/present 或显示提交；要判成 GPU Client Composition，需要 drawLayers、RenderEngine、composition type、layer 特征和 fence 一起支持。条件不满足时就没有 composite 这一步，composite 变长也不会自动就是 CLIENT。
 
 ### 日志与原始事件
 
-只有采集配置包含 Android log 数据源时，UI 才能显示抓取窗口内的日志；只有保留相应 ftrace event 时，原始事件表才有对应记录。看不到 Android Logs 或 Ftrace Events 时，先回查配置与数据完整性——“UI 没有轨道”和“系统没有发生事件”是两回事。
+只有采集配置包含 Android log 数据源时，UI 才能显示抓取窗口内的日志；只有保留相应 ftrace event 时，原始事件表才有对应记录。看不到 Android Logs 或 Ftrace Events 时，我们先回查配置与数据完整性——“UI 没有轨道”和“系统没有发生事件”是两回事。
 
 日志适合标记业务阶段和错误点，时间线用于验证线程、调度与依赖关系。日志时间戳、trace 时钟和跨文件合并可能使用不同时间基准；要先确认时钟转换和对齐误差，再做毫秒级因果判断。
 
@@ -498,6 +499,8 @@ Android Studio 的 System Trace 与 Java Method Trace 是不同的录制类型�
 
 #### Slice、counter 和 state 各自回答什么
 
+选轨道类型时，我们先对照三种轨道各自适合回答的问题：
+
 | 轨道类型 | 数据形态 | 适合回答的问题 | 常见误用 |
 |---|---|---|---|
 | Slice | 开始、结束、可嵌套 | “这个操作执行了多久？” | 用大量首尾相接的 slice 模拟长期状态 |
@@ -548,7 +551,7 @@ v57.2 的 `StateTracker::UpdateState()` 展示了几条容易遗漏的语义：
 
 #### C++ SDK
 
-下面的片段展示一个状态轨道上的三次转换。类别注册、Tracing 初始化和 session 配置沿用 Perfetto SDK 的常规写法，此处省略：
+写 state 事件，我们从 C++ SDK 的一个片段开始，它展示一个状态轨道上的三次转换。类别注册、Tracing 初始化和 session 配置沿用 Perfetto SDK 的常规写法，此处省略：
 
 ```cpp
 perfetto::StateTrack player_state("Player state");
@@ -565,7 +568,7 @@ TRACE_STATE("player", nullptr, player_state);  // 清空当前状态，进入 id
 <!-- gracker-diagram: ed14-02-state-encoding-and-update-branches -->
 ![同一 StateTrack 按不同值、同值与省略名三路更新](../../assets/diagrams/ch14/ed14-02-state-encoding-and-update-branches.png)
 
-图：StateTrack同一时刻至多一个当前值，稳定trackuuid指向带StateDescriptor的TrackDescriptor，v57.1/57.2descriptor为空消息类型标记。TYPE_STATE5使用name/name_iid事件名字段，字段51reserved不是现行state字段。新不同值关旧行并新建dur-1；同值只附args不重建起点；省略name/name_iid或原文验证的C++nullptr关旧不建idle。显式空串在原文v57.2/v58.2形成状态行，不能当清空。尚未下一次转换/清空关闭的行dur-1；不要LEAD重算忽略同值/idle/open语义，独立并行活动用多轨/slice。
+图：StateTrack 同一时刻至多一个当前值；稳定的 track uuid 指向带 StateDescriptor 的 TrackDescriptor，v57.1/57.2 的 descriptor 是只做类型标记的空消息。TYPE_STATE 5 把状态值放在 name / name_iid 事件名字段里，枚举注释提到的 state 字段，其编号 51 已被 reserved。新值不同于当前值时关闭旧行、新建一行 dur 为 -1；同值只附加 args，不重建起点；省略 name / name_iid，或按原文用 C++ nullptr，关闭旧行但不建 idle 行。显式空串在原文验证的 v57.2/v58.2 分析器里形成的是一行状态，清空要靠省略事件名。尚未被下一次转换或清空关闭的行 dur 为 -1；不要用 LEAD 重算而忽略同值、idle 和开放区间的语义；独立并行的活动用多条轨道或 slice。
 
 #### C high-level API：v57.2 与 v58.2
 
@@ -635,7 +638,7 @@ WHERE end_ts > start_ts
 ORDER BY ts;
 ```
 
-`CROSS JOIN trace_bounds` 把同一 trace 范围附到每条记录。结果是从已记录状态事件开始、落在边界内的观测时长；开放状态可能在 trace 结束后继续，第一条已知状态之前则保持未知。即便业务早已进入该状态，分析器也推不出其真实开始时间，观测只能从已记录的状态事件起算。更细的业务比较应把这里的边界改为明确的目标窗口，并验证事件与增量状态未丢失。
+`CROSS JOIN trace_bounds` 把同一 trace 范围附到每条记录。结果是从已记录状态事件开始、落在边界内的观测时长；开放状态可能在 trace 结束后继续，第一条已知状态之前则保持未知。即便业务早已进入该状态，分析器也推不出其真实开始时间，观测只能从已记录的状态事件起算。更细的业务比较应把这里的范围改为明确的目标窗口，并验证事件与增量状态未丢失。
 
 
 #### 汇总各状态占比
@@ -676,7 +679,7 @@ ORDER BY total_ms DESC;
 <!-- gracker-diagram: ed14-02-state-window-and-denominator -->
 ![先固定唯一轨道与窗口，再分有值、idle 和未知计算占比](../../assets/diagrams/ch14/ed14-02-state-window-and-denominator.png)
 
-图：先PRAGMAtable_info(state)，v57.2view有id/ts/dur/track_id/category/value/arg_set_id，状态列value不是state。按trackid/UUID/process/args选唯一实例，同名多匹配/缺失返回空保留歧义。正区间裁剪max(s.ts,start)到min(s.ts+dur,end)，dur-1仅暂裁窗口末尾，非业务结束，第一事件前未知。当前SUMdur分母仅选定有state行的正交集，显式空串也入；省略名清空无idle行不入。完整窗口占比需另取窗口长度，已知idle与首事件前/丢失未知分别统计；丢失/增量状态完整性须验证。
+图：先用 PRAGMA table_info(state) 确认表结构，v57.2 的 view 有 id / ts / dur / track_id / category / value / arg_set_id，状态列叫 value，不叫 state。按 track id / UUID / process / args 选定唯一实例；同名多匹配或缺失时查询返回空集，歧义原样保留。正区间从 max(s.ts, start) 裁到 min(s.ts + dur, end)；dur 为 -1 的行只是暂时裁到窗口末尾，裁剪点说明不了业务已经结束，第一条事件之前保持未知。当前 SUM(dur) 的分母只覆盖选定轨道上有 state 行的正交集，显式空串也在其中；省略事件名的清空没有 idle 行，所以不在分母里。完整窗口的占比要另取窗口长度做分母，已知的 idle 与首条事件前、丢包造成的未知区间分别统计；丢包和增量状态的完整性须先验证。
 
 ### 在 Android 17 上采用 v57 能力
 
@@ -722,11 +725,11 @@ backend 是 SDK 写入 trace 的目标：in-process backend 在本进程管理�
 <!-- gracker-diagram: ed14-02-versioned-state-adoption-and-backends -->
 ![分析器升级、原生 State 与平台兼容表达走不同验证路径](../../assets/diagrams/ch14/ed14-02-versioned-state-adoption-and-backends.png)
 
-图：固定Android17platformv54+补丁proto无TYPE_STATE，v57.1引入state/v57.2沿用，本文历史v57.2与复核v58.2不混最新。仅升级TP/UI能新解析/SQL但不能生成旧Producer没录的state；新版SDKstate按实际语言release/artifact编译。原文v57.2C++nullptr主机inprocess验证，v57.2C/Java高层缺口，v58.2C11片段编译/Java仅tag源码不等项目Android构建。Systembackend需目标镜像注册/socket/SELinux/buffer/stats，PerfettoIPCprotobuf-overUnixsocket与SMB按ABI维护，非Binder/AIDL或泛称SDK编译ABI。旧表达slice/counter/instant维护转换字典/区间并标注，不冒充state表。
+图：固定的基线是 Android 17 平台 v54 加平台补丁，proto 里没有 TYPE_STATE；v57.1 引入 state，v57.2 沿用；本文历史示例用 v57.2、复核用 v58.2，两者不与最新版本混用。只升级 Trace Processor/UI，能获得新的解析和 SQL，但生成不了旧 producer 没录到的 state；新版 SDK 的 state 按实际语言的 release / artifact 编译。原文的 v57.2 C++ nullptr 只在主机 in-process 验证过；v57.2 的 C / Java 高层 API 有缺口，v58.2 的 C11 片段编译通过，Java 只核对到 tag 源码，这些都和项目里的 Android 构建是两回事。System backend 需要在目标镜像上验证注册、socket、SELinux、buffer 和 stats；Perfetto IPC 的 protobuf-over-Unix-socket 与共享内存布局（SMB）按 ABI 维护，和 Binder / AIDL 是两套，也不是泛称的 SDK 编译 ABI。旧的 slice / counter / instant 表达要维护好转换字典和区间并加标注，别冒充 state 表。
 
 ### v57 系列的其他变化
 
-- `linux.systemd_journald` data source 采集使用 systemd 的 Linux 系统日志 journald，并在统一日志表中用 `log_source` 标明来源。Android 使用 logcat；在 Android 17 上，日志采集仍由 logcat 负责。
+- `linux.systemd_journald` data source 采集使用 systemd 的 Linux 系统日志 journald，并在统一日志表中用 `log_source` 标明来源。Android 这边的日志采集仍由 logcat 负责。
 - JSON Trace Event Format 用 `"ph": "X"` 表示完整区间；同线程同步事件可以正确嵌套。v57.2 合成测试中，完整父子区间留在同一轨道；交叉重叠（A 开始、B 开始、A 结束、B 结束）则被分配到 overflow track，并记录 `slice_spill_overlapping_complete_event`。需要表达独立、可交叉的活动时，生产端使用异步 `"b"` / `"e"` 事件。
 - 查询结果网格增加列排序、重排、隐藏和更清楚的 SQL 错误显示。这些是 UI 操作能力，表结构和 SQL 计算结果保持原样。
 - `heapprofd.process_cmdline` 是按进程命令行选择 native heap profiler（C/C++ 堆分析器）目标的配置项。它支持部分通配符，但通配符只能匹配已经运行的进程；配置必须设置 `no_startup = true`，明确禁用“从进程启动时开始 profiling”的模式。
@@ -773,7 +776,7 @@ backend 是 SDK 写入 trace 的目标：in-process backend 在本进程管理�
 
 **Runnable 长就提高线程优先级。** Runnable 只证明线程在等 CPU。优先级、负载、affinity、cpuset、热限制和调度策略都要核对，盲目提权还会伤害其他线程和功耗。
 
-**D 状态就是磁盘慢。** D 表示不可中断等待。没有 `blocked_function`、`io_wait` 或驱动证据时，先别把原因限定为磁盘。
+**D 状态就是磁盘慢。** D 表示不可中断等待。没有 `blocked_function`、`io_wait` 或驱动方面的依据时，先别把原因限定为磁盘。
 
 **红色都代表同一种问题。** Thread State、锁竞争 Slice 和 FrameTimeline 各有自己的颜色语义。结论应写轨道类型和字段值。
 

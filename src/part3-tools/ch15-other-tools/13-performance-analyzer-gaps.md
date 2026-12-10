@@ -112,11 +112,11 @@ System Profiler 负责录制 system trace（系统追踪）、在 Project（组�
 
 ## 统一性能检查与系统证据
 
-这一大节回答的问题很实际：拿到一个卡顿、变慢或耗电的现场，怎样用 APA 把系统证据采全、读对。我们从前到后走一遍：先确认 APA 在工具链中的位置，再装好环境、选对构建、走完录制流程，最后在 Trace View 里把线程、帧、内存三类线索对上。
+这一大节回答的问题很实际：拿到一个卡顿、变慢或耗电的现场，怎样用 APA 把系统侧的数据采全、读对。我们从前到后走一遍：先确认 APA 在工具链中的位置，再装好环境、选对构建、走完录制流程，最后在 Trace View 里把线程、帧、内存三类线索对上。
 
 ### 1. APA 在工具链中的位置
 
-APA 的 System Profiler 依赖 Perfetto 采集 system trace。我们先分清设备侧和桌面侧各自的职责：设备侧的 tracing service 协调录制，producer 注册并写入数据，data source 表示可采集的数据类型，trace buffer 暂存生成的 trace packet（追踪数据包）；桌面端 APA 负责配置录制、取回 trace、展示时间轨道和执行查询。AGI 文档仍把 APA 列为 system profiling 的推荐工具。逐帧问题还要区分 APA canary Frame Profiler 的 GFXR 性能测量、AGI Frame Profiler 的 `.gfxtrace` 命令/资源分析，以及 RenderDoc 图形调试；它们不是同一种捕获文件或重放引擎。
+APA 的 System Profiler 依赖 Perfetto 采集 system trace，所以我们先分清设备侧和桌面侧各自的职责。设备这一侧，tracing service 协调录制，producer 注册并写入数据，data source 表示可采集的数据类型，trace buffer 暂存生成的 trace packet（追踪数据包）；桌面端 APA 则负责配置录制、取回 trace、展示时间轨道和执行查询。AGI 文档仍把 APA 列为 system profiling 的推荐工具。碰到逐帧问题，我们还要再分清三样东西：APA canary Frame Profiler 的 GFXR 性能测量、AGI Frame Profiler 的 `.gfxtrace` 命令/资源分析，以及 RenderDoc 图形调试，三者的捕获文件和重放引擎各不相同。
 
 | 层次 | 组件 | 职责 |
 |---|---|---|
@@ -131,7 +131,7 @@ APA 的 System Profiler 依赖 Perfetto 采集 system trace。我们先分清设
 <!-- gracker-diagram: ch15-13-03-device-desktop-dataflow -->
 ![设备产出与桌面查询的分工](../../assets/diagrams/ch15/ch15-13-03-device-desktop-dataflow.png)
 
-图：App、framework与内核提供事件，设备Perfetto协调并保存，APA取回展示和查询。 同一时间轴不能自动补齐未采集数据或把相邻事件变成因果。
+图：App、framework 与内核提供事件，设备侧 Perfetto 协调并保存，APA 取回后展示和查询。没采到的数据在时间轴上留空，时间上相邻的两个事件先只当线索看。
 
 这也划定了 APA 能证明什么：时间上相邻的两个事件，我们先当相关线索看；要写成因果结论，还要核对线程状态、flow（跨时间轨道的事件关联）、fence（GPU 或 buffer 的异步完成信号）、调用栈、源码或可重复实验。
 
@@ -144,7 +144,7 @@ APA 首页提供 Windows、macOS 和 Linux 安装包。Quickstart 给出的主�
 - Linux：64 位环境需要相应的 64 位运行库；
 - 所有平台都要安装 Android SDK Platform-Tools（包含 `adb` 等设备工具），并把 `ANDROID_HOME` 指向 Android SDK 根目录。
 
-设备侧的要求是“受支持的 Android 设备 + Android 12 或更高版本 + USB + 可用 adb debugging（通过 Android Debug Bridge 调试）”。Android 版本达标只是入场条件，过不过支持检查要看具体机型。首次连接新设备时，APA 会跑一次 device validation（设备兼容性检查），期间先把设备放在一边；通过后，Configure a Recording 的设备项旁会出现绿色标记。
+设备侧的要求是“受支持的 Android 设备 + Android 12 或更高版本 + USB + 可用 adb debugging（通过 Android Debug Bridge 调试）”。Android 版本达标只是入场条件，过不过支持检查要看具体机型。首次连接新设备时，APA 会跑一次 device validation（设备兼容性检查），这段时间我们先把设备放在一边；通过后，Configure a Recording 的设备项旁会出现绿色标记。
 
 不同设备、GPU 与驱动暴露的数据各不相同。GPU counter（周期采样的硬件指标）、GPU queue（GPU 硬件执行队列） 或 Vulkan 信息缺失时，先检查设备支持、驱动、App 构建和录制配置；轨道空着只说明这条数据没采到，要下“GPU 没有工作”的结论，光靠一条空轨道还不够。
 
@@ -192,7 +192,7 @@ launch mode 决定 APA 是否负责启动 App，trigger 决定录制何时开始
 <!-- gracker-diagram: ch15-13-07-launch-and-triggers -->
 ![launch mode 与录制触发条件](../../assets/diagrams/ch15/ch15-13-07-launch-and-triggers.png)
 
-图：先选是否由APA启动App，再按启动或稳态问题选择录制触发。 Record a running app只允许Manual起始；结束触发另选Manual或Duration。
+图：先选是否由 APA 启动 App，再按启动问题或稳态问题选择录制触发方式。Record a running app 只允许 Manual 起始；结束触发另选 Manual 或 Duration。
 
 #### 4.2 默认配置与自定义 `TraceConfig`
 
@@ -236,7 +236,7 @@ APA 把每条时间轨道（track）上的 trace event 分为三类；我们先�
 - counter 是时点数值，例如频率、内存或电流；
 - flow 连接不同 track 上有关联的 slice，用来表示一次工作如何跨线程或子系统传递。
 
-进下表之前先把几个词认全：command buffer 是提交给 GPU 的命令列表；render pass 定义一组渲染附件及其处理范围；framebuffer 是本次渲染使用的颜色、深度等图像附件集合；submission 是一次 GPU 队列提交。stall 是硬件单元在等数据或资源时的停顿，async event 则是起止可能落在不同时间或线程上的异步事件。
+进下表之前先把几个词认全。GPU 相关的几行会用到四个词：command buffer 是提交给 GPU 的命令列表，submission 是一次 GPU 队列提交；render pass 定义一组渲染附件及其处理范围，framebuffer 则是本次渲染使用的颜色、深度等图像附件集合。另外两个词描述的是状态：stall 是硬件单元在等数据或资源时的停顿，async event 则是起止可能落在不同时间或线程上的异步事件。
 
 
 当前官方文档列出的主要区域包括：
@@ -278,7 +278,7 @@ ORDER BY ts.dur DESC;
 
 查出来的每一行都在说同一件事：线程已经可运行，但在该区间内没有执行。`R` 与 `R+` 都纳入查询，后者表示被抢占后仍可运行；两类的来源可继续分开分析。原因可能在 CPU 竞争、优先级、调度约束或更高优先级工作上，仅凭一行结果还定不了根因。下一步我们回到对应时间窗，检查 CPU Scheduling、wakeup、当前运行线程、频率与相关 slice。更多查询模式见 14.7 的 Perfetto SQL 查询手册。
 
-APA `1.0.0-Stable` 已内置分析代理与 `android-profiler` skill，也可通过 ACP（Agent Client Protocol，代理客户端协议）连接外部代理。打开侧栏 Agent、菜单 View > Tool Windows > Agent 或 Trace View 的 Ask AI，即可进入代理面板，再按所选代理完成认证。官方指南把这些能力限定在 System Profiler 里，Frame Profiler 不在这份指南的覆盖范围内。独立安装的 `perfetto-sql`、`perfetto-trace-analyzer` 等外部 skill 属于另一种接入方式，需要分别配置。无论采用哪种入口，生成的 SQL 都要对照当前 trace 核对表、字段、单位和进程范围，自然语言解释仍需 trace 证据支持。
+APA `1.0.0-Stable` 已内置分析代理与 `android-profiler` skill，也可通过 ACP（Agent Client Protocol，代理客户端协议）连接外部代理。打开侧栏 Agent、菜单 View > Tool Windows > Agent 或 Trace View 的 Ask AI，即可进入代理面板，再按所选代理完成认证。官方指南把这些能力限定在 System Profiler 里，Frame Profiler 不在这份指南的覆盖范围内。独立安装的 `perfetto-sql`、`perfetto-trace-analyzer` 等外部 skill 属于另一种接入方式，需要分别配置。无论走哪个入口，我们都要拿生成的 SQL 对照当前 trace 核对表、字段、单位和进程范围；自然语言解释同样要有 trace 数据作依据。
 
 ### 8. 三类常用分析
 
@@ -289,24 +289,24 @@ APA `1.0.0-Stable` 已内置分析代理与 `android-profiler` skill，也可通
 - Vulkan 场景可用相邻 `vkQueuePresentKHR` 之间的区间估算 CPU total frame time；其中包含等待 GPU 或 buffer 的时间；
 - CPU active time 要统计该帧窗口内相关主线程、render thread 和 worker 的 Running 区间；先裁剪到目标帧窗口，再注明如何聚合。跨线程求和得到的是 CPU 工作量，线程并行时可大于窗口墙钟时长；端到端关键路径是另一回事，要按时间轴单独对齐；
 - GPU slice 可用时，它比 counter 更适合估算 GPU frame time；
-- GPU slice 缺失时，可以用 GPU utilization（利用率）、instruction（指令活动） 或 queue counter 的周期模式估算边界，但精度较低；
+- GPU slice 缺失时，可以用 GPU utilization（利用率）、instruction（指令活动） 或 queue counter 的周期模式估算出大致范围，但精度较低；
 - 一帧可能包含多次 Vulkan submission，应使用 Vulkan Events 与 `submission_id` 关联同一帧的 GPU 工作；
 - Actual Timeline 的 jank（卡顿帧） slice（卡顿帧区间）、SurfaceFlinger On Display 和 expected/actual present（预期/实际显示时间）用来确认用户是否晚看到这一帧。
 
-Perfetto 的 FrameTimeline 指南要求 Android 12 及以上，并仍注明 SurfaceView 暂不支持。分析 Vulkan 或游戏时，我们先用目标 layer 名称、`surface_frame_token` 和 `display_frame_token` 确认目标 surface 的帧已进入 trace，再关联 expected/actual 与 SurfaceFlinger。单凭 Android 版本达标，或进程下挂着 Actual Timeline，还确认不了这层覆盖；反过来，这条指南提示也说明不了所有 Android 17 构建都缺少支持。缺少目标帧时，继续使用 GPU queue、buffer/fence 和呈现证据，并记录缺失的数据。
+Perfetto 的 FrameTimeline 指南要求 Android 12 及以上，并仍注明 SurfaceView 暂不支持。所以分析 Vulkan 或游戏时，我们先用目标 layer 名称、`surface_frame_token` 和 `display_frame_token` 确认目标 surface 的帧已经进入 trace，再去关联 expected/actual 与 SurfaceFlinger；Android 版本达标，或者进程下挂着 Actual Timeline，都还确认不了这层覆盖。反过来，这条提示也说明不了所有 Android 17 构建都缺少支持。缺少目标帧时，我们继续使用 GPU queue、buffer/fence 和呈现侧的记录，并记下缺失的数据。
 
-CPU submit 返回、GPU producer completion fence、SurfaceFlinger latch、display present fence 和 layer release fence 是五个不同的时序边界，我们逐个对齐。completion fence 表示 producer 已完成 buffer 写入，consumer 可以安全读取；latch 表示 SurfaceFlinger 选中该 buffer 参与本轮合成；present fence 是本轮 display present 的系统时间基准；release fence 则通知 producer 何时可以复用旧 buffer。把这五个边界对齐之后再回到 APA：`vkQueuePresentKHR` 调用完成、GPU queue slice 结束，都还证明不了一帧已经显示，接下来要沿 submission ID、buffer/layer、fence 与 FrameTimeline 继续对齐。队列中存在多帧 in flight（已提交、尚未显示）时，FPS 稳定也可能伴随较高的输入到显示延迟。
+CPU submit 返回、GPU producer completion fence、SurfaceFlinger latch、display present fence 和 layer release fence 是五个不同的时间节点，我们逐个对齐。completion fence 表示 producer 已完成 buffer 写入，consumer 可以安全读取；latch 表示 SurfaceFlinger 选中该 buffer 参与本轮合成；present fence 是本轮 display present 的系统时间基准；release fence 则通知 producer 何时可以复用旧 buffer。这五个节点对齐之后，我们再回到 APA：`vkQueuePresentKHR` 调用完成、GPU queue slice 结束，都还证明不了一帧已经显示，接下来要沿 submission ID、buffer/layer、fence 与 FrameTimeline 继续对齐。队列中存在多帧 in flight（已提交、尚未显示）时，FPS 稳定也可能伴随较高的输入到显示延迟。
 
 <!-- gracker-diagram: ch15-13-12-cpu-gpu-display-times -->
 ![CPU 工作量与窗口、GPU、呈现边界](../../assets/diagrams/ch15/ch15-13-12-cpu-gpu-display-times.png)
 
-图：CPU窗口、跨线程工作量、GPU完成与显示反馈分别统计和关联。 下方为合成示意：8ms窗口内两线程各运行6ms，CPU总工作量12ms不能当作端到端12ms。
+图：CPU 窗口、跨线程工作量、GPU 完成与显示反馈分别统计和关联。下方为合成示意：8ms 窗口内两线程各运行 6ms，12ms 只是 CPU 总工作量，端到端时长要按时间轴单独对齐。
 
 #### 8.2 GPU 内存效率与带宽
 
 APA 官方的 Memory Efficiency 分析主要讨论 GPU counter 与 memory bandwidth（单位时间通过内存总线的数据量）；Java heap allocation（堆对象分配） 与泄漏分析属于另一套方法，都不在这条主线上。我们按以下顺序读取：
 
-1. 用 counter 周期确定单帧窗口，避免把独立采集的 GPU slice 边界直接套到 counter；
+1. 用 counter 周期确定单帧窗口，避免把独立采集的 GPU slice 的起止时间直接套到 counter；
 2. 查看总 read/write bandwidth；
 3. 再区分 texture（纹理）、vertex（顶点）、cache（缓存） 与 fetch stall（取数等待）；
 4. 将峰值与 render pass、GPU queue 和帧耗时对齐；
@@ -345,13 +345,13 @@ Java/Kotlin 对象增长、GC（垃圾回收） 与调用栈，交给 Android St
 
 Battery Historian 可用于查看已有的历史报告，但官方已明确提示它不再积极维护，并建议尽可能改用 system tracing、Macrobenchmark power metric 或 Power Profiler。选择替代工具时仍需核对设备支持和测试时长，短时 trace 顶替不了长时间离线功耗实验。
 
-表中几个工具先认一下：Winscope 用来看 WindowManager 与 SurfaceFlinger 状态；Macrobenchmark（Jetpack 的可重复性能测试框架）负责可重复的基准测试；CI（Continuous Integration） 是持续集成流水线；`ProfilingManager` 是面向真实用户设备采集脱敏 profile 的 Android API；statsd 是 Android 系统统计守护进程。它们各管一段，APA 主要承担本地 system trace 的交互分析。
+表中几个工具先认一下。要看 WindowManager 与 SurfaceFlinger 的状态，用 Winscope；要跑可重复的基准测试，用 Macrobenchmark（Jetpack 的可重复性能测试框架）；CI（Continuous Integration） 是持续集成流水线；`ProfilingManager` 是面向真实用户设备采集脱敏 profile 的 Android API；statsd 是 Android 系统统计守护进程。它们各管一段，本地 system trace 的交互分析主要交给 APA。
 
 官方仍推荐 APA 做 system profiling；AGI Frame Profiler、Android Studio Profiler、Perfetto CLI、Trace Processor 也都还没有停用的说法。
 
 ### 10. Android 17 平台边界
 
-评审 APA 结论时，版本要分三层记录：
+评审一条 APA 结论时，我们先把版本分三层记下来：
 
 - APA 桌面版本：决定 GUI、默认配置、Vulkan layer、SQL 与文件管理能力；
 - Android build fingerprint（系统构建指纹） / `android-17.0.0_r1`：决定 framework trace event、Perfetto producer、FrameTimeline 和系统服务行为；
@@ -370,7 +370,7 @@ APA 安装包不属于 `android-17.0.0_r1` framework 源码，在平台 tag 里�
 4. 切换到 Use custom trace configuration，复制并保存界面生成的 `TraceConfig`；
 5. 固定 launch mode、trigger、duration、测试数据和操作脚本；
 6. 录制基线 trace，标记异常帧和时间窗；
-7. 用 track、flow、详情面板与 SQL 形成一个能被后续证据验证或推翻的原因假设；
+7. 用 track、flow、详情面板与 SQL 形成一个能被后续结果验证或推翻的原因假设；
 8. 修改后用同一配置、同一场景重录；
 9. 并排打开两份 trace，再用同一 SQL 或 Macrobenchmark metric 做 A/B 对照；
 10. 保存 trace、查询、截图、结论、反例和仍未验证的部分。
@@ -426,7 +426,7 @@ GAPS 把一次查询分成静态分析与动态执行两半，处理链如下。
 <!-- gracker-diagram: ch15-13-16-gaps-static-pipeline -->
 ![GAPS 的静态表示与指令生成](../../assets/diagrams/ch15/ch15-13-16-gaps-static-pipeline.png)
 
-图：从APK/DEX反向恢复候选入口、条件和GUI触发，再生成可执行交互指令。 分析受字节码、回调映射、资源ID与运行时状态限制，不要求源码也不自动恢复全部语义。
+图：从 APK/DEX 反向恢复候选入口、条件和 GUI 触发点，再生成可执行交互指令。分析受字节码、回调映射、资源 ID 和运行时状态约束；它不要求源码，完整语义也不会自动恢复。
 
 `目标方法` → `目标导向的反向调用图` → `入口、条件和 GUI 触发点` → `JSON 交互指令` → `设备执行` → `运行时触达证据`
 
@@ -535,12 +535,12 @@ uv run gaps run \
 
 ### Runtime monitor 的触达判定
 
-论文使用了两种目标方法触达证据：
+论文用两种方式判定目标方法已被触达：
 
 - AndroTest 应用可重新打包，使用 AndroLog 在方法中插入日志；
-- 真实应用无法稳定通过 AndroLog 重新打包时，使用 GAPS 的 Frida integration（Frida 集成模块） 动态 Hook 目标方法。
+- 对 AndroLog 重新打包得不到稳定结果的真实应用，使用 GAPS 的 Frida integration（Frida 集成模块） 动态 Hook 目标方法。
 
-这两种证据都比“页面已经打开”严格——页面完成未必意味着特定方法执行。它们回答的只是“到没到”：一次 hook 命中说明方法执行过；至于耗时多少、调用是否落在 missed frame、ANR 前兆或功耗尖峰内，还在它们的回答范围之外。
+这两种判据都比“页面已经打开”严格：页面完成未必意味着特定方法执行。它们回答的只是“到没到”——一次 hook 命中说明方法执行过；至于耗时多少、调用是否落在 missed frame、ANR 前兆或功耗尖峰内，还在它们的回答范围之外。
 
 Frida Hook 本身会改变执行时间，短方法、锁竞争、JIT（运行时即时编译）/AOT（预先编译） 边界和高频调用尤其容易受探针开销干扰。所以做性能实验时，我们把“无 Hook 的基线 trace”和“带 Hook 的定位 trace”分开录，必要时改用应用源码中的 `Trace.beginSection()` 或 Perfetto SDK 埋点做低扰动复测。
 
@@ -560,7 +560,7 @@ GAPS 论文没有把 Perfetto 纳入路径生成、动态执行或 reachability�
 
 1. 记录 APK SHA-256、包名、`versionCode`、完整 smali 方法签名与 GAPS 快照文件哈希。
 2. 运行静态阶段，人工检查 entry point（入口）、条件和 GUI ID 是否符合目标应用。
-3. 准备独立测试账号、权限、网络响应与初始数据库；记录哪些状态无法由 GAPS 生成。
+3. 准备独立测试账号、权限、网络响应与初始数据库；记录哪些状态要在 GAPS 之外准备。
 4. 在交互前启动 Perfetto，配置容量足够的 ring buffer（写满后覆盖最旧数据的环形缓冲区），并包含目标应用的 atrace、FrameTimeline、调度、CPU 频率及场景所需数据源。
 5. 安装 runtime monitor，再运行 GAPS 动态阶段。每轮同时记录 `REACHED`/`FAILED`、采用的候选路径、PHIL 是否介入和 marker 时间。
 6. 只在 `REACHED` 样本内对齐目标 marker 与性能异常；`FAILED` 样本用来分析自动化可靠性，要和 P50/P95 等性能分位数分开算。
@@ -574,7 +574,7 @@ GAPS 论文没有把 Perfetto 纳入路径生成、动态执行或 reachability�
 <!-- gracker-diagram: ch15-13-22-reset-and-state-lifetime -->
 ![run、目标方法与候选路径的重置范围](../../assets/diagrams/ch15/ch15-13-22-reset-and-state-lifetime.png)
 
-图：按run起始、方法处理和候选路径三个层次记录生命周期与初始状态。 候选路径间启动主Activity不等于完整冷启动；缺包安装的-r -g也会改变权限条件。
+图：按 run 起始、方法处理和候选路径三个层次记录生命周期与初始状态。候选路径之间只是重启主 Activity，与完整冷启动是两回事；缺包时安装命令的 -r -g 也会改变权限条件。
 
 #### 用 Frida 注入时间锚点
 
@@ -620,7 +620,7 @@ Java.perform(() => {
 | 三轮动态触达率均值 | 54.80% |
 | 动态执行平均时间 | 4 分 48 秒 |
 
-真实应用实验用 Frida 作为触达证据。62.03% 与 54.80% 之间的差值另有解释，我们先别急着叫“静态误报率”：有些静态路径成立，但运行期需要登录、支付、特定文本、动态内容、权限或 Intent 参数，执行器没能构造出对应状态。
+真实应用实验用 Frida 作为触达判据。62.03% 与 54.80% 之间的差值另有解释，我们先别急着叫“静态误报率”：有些静态路径成立，但运行期需要登录、支付、特定文本、动态内容、权限或 Intent 参数，执行器没能构造出对应状态。
 
 把这些数字直接外推成 Android 17 应用的成功率是要冒险的：样本、目标选择、应用版本、设备、模型和时间预算都会改变结果；Compose 在现代应用中的占比还会进一步影响 GUI ID 提取。
 
@@ -692,12 +692,12 @@ GAPS（Graph-based Automated Path Synthesizer，基于图的自动路径合成�
 
 以下说明依据 2026 年 7 月 17 日发布的论文 v3 与 2026-11-26 取回的 4open.science 公开复现快照。v3 已更名为 *GAPS: Targeted Execution of Android Apps via Static Path Reconstruction*，作者也从 v1 的 2 人扩展为 5 人；实验环境、动态基线、运行时间和 PHIL 代理模块数据均有更新。57.44%、Guardian 17.12%、静态分析 4.27 秒及 Android 13 模拟器等数字来自 v1，描述不了 v3 的表现。
 
-平台集成部分以 Android 17 / API 37 / `android-17.0.0_r1` 为知识库基线。论文自身的动态实验使用 Android 16 x86-64 模拟器；需要 ARM 架构时使用 Pixel 2 / Android 11。论文没有报告过 Android 17 实验；文中的 Android 17 + Perfetto 流程属于工程扩展，其适用性需要在目标设备上单独验证。
+本文的平台集成部分按 Android 17 / API 37 / `android-17.0.0_r1` 讲，论文自身的动态实验用的是 Android 16 x86-64 模拟器，需要 ARM 架构时使用 Pixel 2 / Android 11。论文没有报告过 Android 17 实验；文中的 Android 17 + Perfetto 流程属于工程扩展，其适用性需要在目标设备上单独验证。
 
 
 ## 小结
 
-APA 和 GAPS 的共同点，是帮自动化工作流拿到“实际发生了什么”的证据，但两者要证明的东西不同。APA 用 system trace 定位线程、帧、内存和功耗异常；GAPS 用静态路径重建加动态触达，验证目标方法是否可达。“已触达方法”离“方法造成性能问题”还差一整段因果链，两类结果要用不同字段、版本范围和复现记录分开存放。
+APA 和 GAPS 的共同点，是帮自动化工作流拿到“实际发生了什么”的记录，但两者要证明的东西不同。APA 用 system trace 定位线程、帧、内存和功耗异常；GAPS 用静态路径重建加动态触达，验证目标方法是否可达。“已触达方法”离“方法造成性能问题”还差一整段因果链，两类结果要用不同字段、版本范围和复现记录分开存放。
 
 
 ## 参考资料

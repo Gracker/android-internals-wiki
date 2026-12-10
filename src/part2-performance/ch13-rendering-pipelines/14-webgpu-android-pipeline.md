@@ -22,8 +22,10 @@ related_chapters:
 - '13.5'
 - '13.6'
 - '13.9'
-last_verified: '2026-10-24'
-last_verified_against: androidx.webgpu 1.0.0-alpha06 release notes and alpha05/alpha06 artifacts rechecked 2026-10-24 + AAR manifest / alpha05 source baseline AndroidX c48b772dd76241af6af60bee13d3cad0e4520306 / Dawn 9d41fdf36977cca92361c6ae2769129bbaaafd9b / android-17.0.0_r1 / Writer rendering_pipelines S01、S03、S04 / android17-6.18-2026-06_r6
+last_verified: '2026-12-09'
+last_verified_against: androidx.webgpu alpha05/alpha06 release notes, getting-started, AAR manifests and Dawn metadata, ABI ZIP sizes, source JARs, alpha05 AndroidX c48b772dd76241af6af60bee13d3cad0e4520306, Dawn 9d41fdf36977cca92361c6ae2769129bbaaafd9b WSI, Perfetto GPU/FrameTimeline and NNAPI migration guide rechecked 2026-12-09; platform baseline android-17.0.0_r1 / android17-6.18-2026-06_r6
+verification_scope_note: 版本、发布产物体积、Kotlin API/helper、Compose Surface 生命周期及固定 Dawn WSI 的静态核对；Android 17 平台与内核沿用既有基线，未执行目标设备 benchmark。
+last_idle_audit_at: '2026-12-09'
 confidence: medium
 sources:
 - type: internal-reference
@@ -124,7 +126,7 @@ sources:
   role: GPU counter 与 render-stage 数据源
 - type: official
   path: https://perfetto.dev/docs/data-sources/frametimeline
-  role: FrameTimeline expected/actual 与 jank 观察口径
+  role: Android 12 起的可用范围、SurfaceView 当前不受支持的提示及 expected/actual 与 jank 观察口径
 - type: official
   path: https://developer.android.com/ndk/guides/neuralnetworks/migration-guide
   role: NNAPI 自 Android 15 废弃后的生产 ML 迁移方向
@@ -173,7 +175,7 @@ alpha06 的 HardwareBuffer 导入仍需匹配 feature、格式与 usage。`GPUHa
 | Android 平台 | Android 17 / API 37 / `android-17.0.0_r1` | `Surface`、`ANativeWindow`、BufferQueue、SurfaceFlinger、HWC |
 | Android 内核 | `android17-6.18-2026-06_r6` | CPU 调度、用于共享 buffer 的 dma-buf、表示同步完成状态的 dma-fence 与 sync_file；厂商 GPU/display 调度由具体驱动实现 |
 
-alpha05 的 AAR 在 `assets/dawn_build_metadata.json` 中记录上述 Dawn SHA。下载到的 AAR SHA-256 为 `f977680085599a1cdfd4f8c5b0289d1fda905e33bcf4f5238042849bee74d1c0`，包含四个 ABI（Application Binary Interface，应用二进制接口）的 `libwebgpu_c_bundled.so`：解压后 arm64-v8a 约 5.8 MiB、armeabi-v7a 约 3.7 MiB、x86 约 6.5 MiB、x86_64 约 6.3 MiB。安装体积要按应用实际包含的 ABI、压缩方式和 App Bundle 拆分结果计算；四个解压尺寸相加得到的是 AAR 总体积，单台设备的安装增量要按实际下发内容另算。
+alpha05 的 AAR 在 `assets/dawn_build_metadata.json` 中记录上述 Dawn SHA。下载到的 AAR SHA-256 为 `f977680085599a1cdfd4f8c5b0289d1fda905e33bcf4f5238042849bee74d1c0`，包含四个 ABI（Application Binary Interface，应用二进制接口）的 `libwebgpu_c_bundled.so`：解压后 arm64-v8a 约 5.8 MiB、armeabi-v7a 约 3.7 MiB、x86 约 6.5 MiB、x86_64 约 6.3 MiB。安装体积要按应用实际包含的 ABI、压缩方式和 App Bundle 拆分结果计算；四个尺寸之和仅表示这些原生库的未压缩大小总和，不能当作 AAR 下载大小或单台设备的安装增量。
 
 
 alpha06 的 AAR SHA-256 为 `10aa7861c4c45796d58040fd2a94b55eae0ab1328daf46c01bf01701a269a02a`；其 `AndroidManifest.xml` 写明 `minSdkVersion="26"`，`assets/dawn_build_metadata.json` 写明 Dawn SHA 为 `4b959fbe989d529e1eee839c48cda465cc1195fe`。因此，API 24 结论只适用于本文的 alpha05 固定基线；换到 alpha06 当前 artifact，就按 API 26 重新核对。⚠️ 文档矛盾：本次入门页仍写最低 API 24，而 alpha06 release notes 与 manifest 均为 API 26；当前项目应按采用产物核对后再取配置。
@@ -431,7 +433,7 @@ status 枚举是跨后端的结果分类，每个后端产生哪些结果、返�
 
 ### 独立 Surface 的 FrameTimeline 边界
 
-在 trace 里找这块独立 layer 的时间线，先有个背景：普通 App Window 常有完整的 expected/actual FrameTimeline，用来关联一帧的预期时间与实际时间；`AndroidExternalSurface` 是独立 layer，WebGPU producer 是否为每个 buffer 传递标准 App FrameTimeline token 和 desired-present 信息，要看 Dawn backend、Android WSI 和具体版本实现。
+Perfetto 的 FrameTimeline 文档要求 Android 12 及以上，并注明 SurfaceView 当前不受支持。普通 App Window 常有完整的 expected/actual FrameTimeline，用来关联一帧的预期时间与实际时间；`AndroidExternalSurface` 是 SurfaceView 独立 layer，不能预设它具备相同时间线。WebGPU producer 是否为每个 buffer 传递标准 App FrameTimeline token 和 desired-present 信息，仍要核对 Dawn backend、Android WSI 和具体版本实现。
 
 trace 里看不到这块独立 layer 的 expected slice，也说明不了内容没有显示；这时要结合 layer 名称、BufferQueue frame number、BLAST transaction、acquire fence、SurfaceFlinger latch、HWC composition 和 present fence 还原时序，宿主 Compose App Window 的 vsync token 套不到 WebGPU layer 上。跨工具关联时还要记下时钟域与共同的时间参照；统一的 frame id 单独消除不了时间偏移。
 
@@ -714,15 +716,15 @@ Jetpack WebGPU 在应用进程中加载 AndroidX AAR 内的 Dawn；WebView 是�
 | 协程依赖说明 GPU 命令默认跑主线程 | coroutine 是 callback 适配；命令在哪个线程调用由应用决定 |
 | `surface.present()` 返回即表示上屏 | 提交、GPU 写完成、安全读取、SF/HWC 反馈与光学响应分别取证 |
 | SurfaceView 上的 WebGPU 也属于宿主 HWUI 帧 | `AndroidExternalSurface` 使用独立 layer，producer 和 timeline 要分开看 |
-| WebView 支持 WebGPU 就等于原生库可用 | 两者由不同依赖、进程和能力检测控制 |
+| WebView 支持 WebGPU 就等于原生库可用 | AndroidX 与 WebView provider 分别发布、分别检测能力；同处宿主进程也不能直接互换 WebGPU 对象 |
 | WebGPU 固定达到 Vulkan 90%—95% | 没有跨设备、跨 workload 的官方固定比例 |
 | alpha05 的 Dawn commit 无法追踪 | AAR 的 `dawn_build_metadata.json` 给出精确 SHA |
 
 ## 小结
 
-回到这一章的主线：Jetpack WebGPU 的价值是用统一对象模型组织渲染与计算，同时保留对 adapter、feature、limit 和后端的显式查询；Dawn、驱动、Android Surface 和系统显示链路仍然都在链路上，一层也绕不过去。采用之前，把 API 稳定性、AAR 体积、资源生命周期和设备覆盖纳入选型，再用同设备、同画质、同同步点的 trace 与 GPU counter 验证性能。WebView WebGPU 是另一条由 Chromium 管理的运行时路径，能力与生命周期假设要和 AndroidX WebGPU 分开维护。
+Jetpack WebGPU 用统一对象模型组织渲染与计算，同时保留对 adapter、feature、limit 和后端的显式查询。可见渲染仍要经过 Dawn、驱动、Android Surface 和系统显示链路；纯计算可以不创建 Surface。采用之前，把 API 稳定性、AAR 体积、资源生命周期和设备覆盖纳入选型，再用同设备、同画质、同同步点的 trace 与 GPU counter 验证性能。WebView WebGPU 是另一条由 Chromium 管理的运行时路径，能力与生命周期假设要和 AndroidX WebGPU 分开维护。
 
-## 本轮配图补充依据
+## 显示、同步与生命周期参考
 
 - [当前 alpha06 source JAR](https://dl.google.com/dl/android/maven2/androidx/webgpu/webgpu/1.0.0-alpha06/webgpu-1.0.0-alpha06-sources.jar)：显式启动 `processEventsLoop()`、单线程 `execute()`、16 ms delay、dispatcher 所有权与 close 的阻塞边界。
 - [Dawn SwapChain.cpp](https://dawn.googlesource.com/dawn/+/9d41fdf36977cca92361c6ae2769129bbaaafd9b/src/dawn/native/SwapChain.cpp)、[Vulkan WSI](https://dawn.googlesource.com/dawn/+/9d41fdf36977cca92361c6ae2769129bbaaafd9b/src/dawn/native/vulkan/SwapChainVk.cpp)、[GLES WSI](https://dawn.googlesource.com/dawn/+/9d41fdf36977cca92361c6ae2769129bbaaafd9b/src/dawn/native/opengl/SwapChainEGL.cpp)：current texture 引用与失效、获取时的同步、可选 blit 和 GLES 呈现中间纹理。
