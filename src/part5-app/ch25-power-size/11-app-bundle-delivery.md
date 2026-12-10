@@ -4,9 +4,10 @@ chapter: '25.11'
 section: '25.11'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: Android Developers App Bundle/Feature Delivery/Asset Delivery/bundletool and SplitInstallManager API, AGP built-in Kotlin, Play policy and AOSP android-17.0.0_r1 reviewed 2026-10-25; host-only state-machine adapter validation, no Android/Play/device test
+last_verified: '2026-12-10'
+last_source_verified_at: '2026-12-10'
+last_verified_against: Android Developers App Bundle/Feature Delivery/Asset Delivery/bundletool and SplitInstallManager API, AGP built-in Kotlin, Play policy and AOSP android-17.0.0_r1 reviewed 2026-12-10; 14 host-only Kotlin state-machine adapter cases passed, no Android/Play/device test
+last_idle_audit_at: '2026-12-10T22:40:52+08:00'
 confidence: high
 sources:
 - type: official
@@ -257,6 +258,23 @@ class FeatureInstallGate(
         }
     }
 
+    private fun followSession(id: Int, token: Long) {
+        pending = false
+        activeSessionId = id
+        if (installed()) { ready(); return }
+        // 先绑定ID再查询，补回绑定前已被过滤的通知。
+        manager.getSessionState(id).addOnSuccessListener { state ->
+            if (current(token)) {
+                if (installed()) ready() else accept(state)
+            }
+        }.addOnFailureListener { error ->
+            if (current(token)) {
+                if (installed()) ready()
+                else fail("状态查询失败：${error.message}")
+            }
+        }
+    }
+
     fun startOrRestore() {
         check(!closed)
         if (delivered || pending || activeSessionId != null) return
@@ -267,9 +285,7 @@ class FeatureInstallGate(
             if (!current(token)) return@addOnSuccessListener
             val existing = states.firstOrNull { module in it.moduleNames() }
             if (existing != null) {
-                pending = false
-                activeSessionId = existing.sessionId()
-                accept(existing)
+                followSession(existing.sessionId(), token)
             } else {
                 val request = SplitInstallRequest.newBuilder()
                     .addModule(module).build()
@@ -279,16 +295,7 @@ class FeatureInstallGate(
                         if (id == 0 || installed()) {
                             ready() // ID 0：模块已安装，没有后续安装会话。
                         } else {
-                            activeSessionId = id
-                            // 弥补会话ID返回前已到达而被过滤的状态通知。
-                            manager.getSessionState(id).addOnSuccessListener { state ->
-                                if (current(token)) accept(state)
-                            }.addOnFailureListener { error ->
-                                if (current(token)) {
-                                    if (installed()) ready()
-                                    else fail("状态查询失败：${error.message}")
-                                }
-                            }
+                            followSession(id, token)
                         }
                     }
                 }.addOnFailureListener { error ->
@@ -312,6 +319,8 @@ class FeatureInstallGate(
 `startInstall()` 成功只表示请求结果：ID 为 0 时模块已安装、没有会话创建，正 ID 才用于后续跟踪。上面的 gate 在同一主线程使用，一次只管理一个模块请求。
 
 使用时还有几处状态细节。`onState` 要把 `REQUIRES_USER_CONFIRMATION` 接到当前页面的确认 API，并处理取消结果；下载进度本身还触发不了导航，导航要等安装状态确认。页面释放时调用 `close()` 成对注销，已提交的安装会继续执行；新页面或新进程创建 gate 后调用 `startOrRestore()`，先检查 `installedModules`，再接回该模块的活动会话。`SERVICE_DIED` 可能以会话 ID -1 上报，要在普通 ID 过滤之前单独处理。
+
+恢复已有会话和新建会话都通过 `followSession()` 先绑定 ID，再检查 `installedModules`、查询 `getSessionState()`。会话列表查询期间，终态通知可能已经到达并因 ID 尚未绑定而被过滤，不能只依赖列表里的旧快照继续等待。查询返回时再检查 `installedModules`，已经可访问的模块直接放行；查询结果为失败或取消时，清理会话并允许重试。
 
 `deferredInstall()` 是后台尽力预取，进度跟踪和立即可用性都没有保证；需要立即使用时仍走 `startInstall()`。库依赖、imports、具体 UI/确认回调和生命周期接线由工程补齐。完整流程见 [Configure on-demand delivery](https://developer.android.com/guide/playcore/feature-delivery/on-demand) 与 [SplitInstallManager API](https://developer.android.com/reference/com/google/android/play/core/splitinstall/SplitInstallManager)。
 
