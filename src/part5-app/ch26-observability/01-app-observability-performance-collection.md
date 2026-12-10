@@ -110,7 +110,9 @@ consolidated_from:
 
 # App 可观测性架构与性能数据采集
 
-新版本的崩溃（Crash）率异常时，我们要依次回答四个问题：影响了多少用户、现场留下了哪些证据、可能由哪个模块负责、修复上线后同口径指标是否恢复——先确认受影响的用户、机型和版本，再关联崩溃堆栈、发布记录与经过控制的用户操作摘要。回答靠三类信号：指标观察群体趋势，日志还原单次事件，追踪解释耗时路径。三者共享同一套事件模型，把性能、稳定性、资源和业务上下文关联到会话、设备和版本；客户端采集还要控制线程、序列化、存储、网络和隐私开销。全章先建立信号模型与端云职责，再展开端侧的采样、缓冲、序列化与上传，服务端处理与问题流转随相应环节一并交代。
+新版本的崩溃（Crash）率异常时，我们要依次回答四个问题：影响了多少用户、现场留下了哪些证据、可能由哪个模块负责、修复上线后同口径指标是否恢复——先确认受影响的用户、机型和版本，再关联崩溃堆栈、发布记录与经过控制的用户操作摘要。回答靠三类信号：指标观察群体趋势，日志还原单次事件，追踪解释耗时路径。
+
+这三类信号共享同一套事件模型，把性能、稳定性、资源和业务上下文关联到会话、设备和版本；客户端采集还要控制线程、序列化、存储、网络和隐私开销。全章先建立信号模型与端云职责，再展开端侧的采样、缓冲、序列化与上传，服务端处理与问题流转随相应环节一并交代。
 
 可观测性协议大多由应用与服务端共同定义，第三方 SDK（Software Development Kit，软件开发工具包） 的字段不属于 Android 平台保证。时间基准和线上性能剖析资料的用法，分别以 `SystemClock` 与 `ProfilingManager` 的实现为准。
 
@@ -128,7 +130,7 @@ consolidated_from:
 | 日志（Logs） | 业务日志、诊断日志、Crash 附加信息、用户反馈时间窗日志 | 这个用户的操作路径、请求参数摘要、错误码、降级原因 | 长期保存全部明细并做高频聚合 |
 | 追踪（Traces） | Perfetto（Android 系统追踪工具）数据、方法耗时片段、网络阶段耗时、会话时间线 | 一次启动、卡顿或网络请求慢在哪个阶段 | 替代日常指标看板，或面向全部用户长期采集 |
 
-先看指标这一侧。Android vitals 在用户允许采集的前提下，由 Google Play 汇总稳定性、性能、电量和权限等质量数据；当前核心指标包括用户感知崩溃率（user-perceived crash rate）、用户感知 ANR 率（user-perceived ANR rate）、部分唤醒锁使用过量（excessive partial wake locks）、内存使用（Anonymous RSS + Swap）及位图内存使用；表盘应用另有电池使用过量指标。内存指标按RAM层和应用状态区分阈值，不能用PSS替代；相关内存与代码优化指标的商店可见性影响按当前官方说明从2027年2月开始。评估窗口是最近 28 天，Play 每天检查一次 28 天平均值。我们把它当作 Play 分发侧的质量基线；页面、场景、构建版本与渠道这些内部维度，仍要团队自己补。[Android Vitals 官方说明](https://developer.android.com/topic/performance/vitals)
+先看指标这一侧。Android vitals 在用户允许采集的前提下，由 Google Play 汇总稳定性、性能、电量和权限等质量数据；当前核心指标包括用户感知崩溃率（user-perceived crash rate）、用户感知 ANR 率（user-perceived ANR rate）、部分唤醒锁使用过量（excessive partial wake locks）、内存使用（Anonymous RSS + Swap）及位图内存使用；表盘应用另有电池使用过量指标。内存指标按 RAM 层和应用状态区分阈值，PSS 替代不了这一项；相关内存与代码优化指标的商店可见性影响按当前官方说明从 2027 年 2 月开始。评估窗口是最近 28 天，Play 每天检查一次 28 天平均值。我们把它当作 Play 分发侧的质量基线；页面、场景、构建版本与渠道这些内部维度，仍要团队自己补。[Android Vitals 官方说明](https://developer.android.com/topic/performance/vitals)
 
 Firebase Performance Monitoring 更接近应用内部性能观测：自动采集启动、HTTP/S 请求和按屏幕统计的渲染数据，也允许添加自定义代码追踪（custom code trace）、自定义指标（custom metrics）与筛选属性（attributes）。注意它说的 trace 指两个时间点之间的任务记录及其指标，和 Perfetto 文件是两回事；控制台可按国家、设备、应用版本和系统版本等内置维度筛选，自定义 trace 还可添加受限制的自定义 attributes；这两类属性不要混为一谈。[Firebase Performance Monitoring 官方说明](https://firebase.google.com/docs/perf-mon)
 
@@ -165,7 +167,7 @@ Firebase Performance Monitoring 更接近应用内部性能观测：自动采集
 }
 ```
 
-我们给每条事件同时带两种时间。`wall_time_ms` 是现实时间（wall clock），用于和发布、告警对时，但用户或网络都可能调整它；会话内排序与耗时计算用单调递增的 `elapsed_realtime_ns`。`SystemClock.elapsedRealtimeNanos()` 包含深度睡眠时间，适合测量间隔，但设备重启后会归零——所以还要靠 `session_id`（会话标识）和 `scene_seq`（场景内顺序号）划定范围，并在重启后开启新的时钟区间。持久化跨重启会话时另记录可重置的开机/进程序列；不同设备或不同开机区间的 elapsed 值不能直接相减。剩下三个字段各管一件事：`event_id` 用于重试去重，`trace_id` 用于关联不同信号，`schema_version` 表示事件结构版本。
+我们给每条事件同时带两种时间。`wall_time_ms` 是现实时间（wall clock），用于和发布、告警对时，但用户或网络都可能调整它；会话内排序与耗时计算用单调递增的 `elapsed_realtime_ns`。`SystemClock.elapsedRealtimeNanos()` 包含深度睡眠时间，适合测量间隔，但设备重启后会归零——所以还要靠 `session_id`（会话标识）和 `scene_seq`（场景内顺序号）划定范围，并在重启后开启新的时钟区间。持久化跨重启会话时另记录可重置的开机/进程序列；elapsed 值只在同一设备、同一开机区间之内相减。剩下三个字段各管一件事：`event_id` 用于重试去重，`trace_id` 用于关联不同信号，`schema_version` 表示事件结构版本。
 
 接着看启动事件的指标片段。为节省篇幅，`$common` 只保留 `event_type`；生产事件仍应携带完整公共信封。
 
@@ -213,7 +215,7 @@ Firebase Performance Monitoring 更接近应用内部性能观测：自动采集
 }
 ```
 
-普通上报优先使用枚举模板和允许列表字段。对原始文本直接计算 SHA-256 摘要，得到的并不是匿名化结果：低熵内容的可能取值很少，错误消息、手机号或 URL 仍可能被枚举猜出。需要稳定聚合时，先移除敏感字段，再用受控密钥生成 HMAC（Hash-based Message Authentication Code，基于哈希的消息认证码）指纹。详细日志要按目标取回（回捞），前提是明确的数据政策、用户告知或同意、目标时间窗、配额和自动过期约束。
+普通上报优先使用枚举模板和允许列表字段。对原始文本直接计算 SHA-256 摘要，算不上匿名化：低熵内容的可能取值很少，错误消息、手机号或 URL 仍可能被枚举猜出。需要稳定聚合时，先移除敏感字段，再用受控密钥生成 HMAC（Hash-based Message Authentication Code，基于哈希的消息认证码）指纹。详细日志要按目标取回（回捞），前提是明确的数据政策、用户告知或同意、目标时间窗、配额和自动过期约束。
 
 追踪片段来自应用埋点生成的 span 摘要。span 表示追踪中一个有起点和持续时间的工作区间；它可以与日志共享 `trace_id`，和系统追踪是两回事。
 
@@ -241,7 +243,7 @@ Firebase Performance Monitoring 更接近应用内部性能观测：自动采集
 
 Android 15 / API 35 起，普通应用可通过 `ProfilingManager` 请求系统追踪（system trace）、Java 堆转储（heap dump）、原生堆采样（heap profile）或调用栈采样（stack sampling）；请求受系统限流且不保证执行，结果会脱敏并只包含请求应用的相关信息。Android 16 / API 36 起可注册系统触发器；Android 17 / API 37 又增加冷启动（`TRIGGER_TYPE_COLD_START`）、异常行为（`TRIGGER_TYPE_ANOMALY`）等类型。异常发生后想拿完整设备 Perfetto 数据，这条能力给不了保证；回调失败、文件配额、用户数据政策与上传策略都要单独处理。
 
-数据模型的兼容靠版本机制维持，而非“字段永不删除”的约定。每条事件都要携带数据结构（schema）版本；服务端至少兼容当前版本和迁移窗口内的旧版本。新增字段必须有缺省语义；废弃字段应先让服务端同时读取新旧格式，验证新格式数据后再停止发送旧字段。
+数据模型的兼容靠版本机制维持，“字段永不删除”这类约定代替不了它。每条事件都要携带数据结构（schema）版本；服务端至少兼容当前版本和迁移窗口内的旧版本。新增字段必须有缺省语义；废弃字段应先让服务端同时读取新旧格式，验证新格式数据后再停止发送旧字段。
 
 
 最小版本只需要事件类型、双时钟、构建版本、会话/场景 ID、采样纳入概率与业务核心字段；取值数量庞大的高基数字段，要放在指标标签集合之外。
@@ -305,7 +307,7 @@ Crash 还要走一条独立于普通异步队列的最小保全路径：进程�
 
 采样配置要有版本号。客户端每次成功上报时带上本地配置版本，服务端可以随响应返回新配置；新配置走的是“下次上报才可能拿到”的路径，所以客户端还要为配置过期、长期离线和签名校验失败定义保守缺省值。配置应支持紧急关闭开关（kill switch），用于迅速停用异常或成本失控的采集能力；可关闭范围必须受限，保住 Crash / ANR 等最低诊断能力。
 
-采样后的数据必须携带 `sampling_rule_id`、分层字段和该事件的 `inclusion_probability`（纳入样本的概率）。服务端要按权重估计总体，前提就是抽样设计与纳入概率已知；异常补采、失败全量和成功抽样混在一起时，必须按层分别计算，总体估计靠“所有样本除以一个采样率”是得不到的。单用户排查界面还要显示采样命中与丢弃原因，别把“没有采到”误判成“没有发生”。
+采样后的数据必须携带 `sampling_rule_id`、分层字段和该事件的 `inclusion_probability`（纳入样本的概率）。服务端要按权重估计总体，前提就是抽样设计与纳入概率已知；异常补采、失败全量和成功抽样混在一起时，必须按层分别计算，“所有样本除以一个采样率”这条路算不出总体估计。单用户排查界面还要显示采样命中与丢弃原因，让看的人分得清“没有采到”和“没有发生”。
 
 
 ### 可观测性建设的常见陷阱
@@ -356,16 +358,16 @@ Crash 还要走一条独立于普通异步队列的最小保全路径：进程�
 - 远程诊断命令：对网络、存储、权限、配置和缓存状态执行允许列表内的只读检查，结果以结构化字段上报。命令必须带过期时间、设备配额、重放保护和服务端签名；任意 shell 命令、任意文件读取和动态代码执行入口一概不提供。
 - 异常触发补采：Crash、ANR、冻帧或启动超出产品阈值后，下一次启动优先上传摘要；命中灰度策略时，再请求受平台限制的性能剖析资料或目标日志。
 
-隐私处理可以参考 Firebase Performance Monitoring 的做法：对 HTTP 请求使用不含查询参数的 URL 构造聚合模式，并声明不永久保存个人可识别信息。自建系统也应在采集前完成字段允许列表、脱敏与用途分级；个人信息的删除流程无法用哈希替代。[Firebase Performance Monitoring：User data](https://firebase.google.com/docs/perf-mon/#user_data)
+隐私处理可以参考 Firebase Performance Monitoring 的做法：对 HTTP 请求使用不含查询参数的 URL 构造聚合模式，并声明不永久保存个人可识别信息。自建系统也应在采集前完成字段允许列表、脱敏与用途分级；个人信息的删除流程要单独设计，哈希顶替不了它。[Firebase Performance Monitoring：User data](https://firebase.google.com/docs/perf-mon/#user_data)
 
 
-### 平台源码基线
+### 平台时钟与性能剖析的源码依据
 
-[`SystemClock.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemClock.java) 区分三种时间：可被调整的现实时间（wall clock）、深度睡眠期间暂停的运行时间（uptime clock），以及包含深度睡眠且单调递增的经过时间（elapsed realtime）。事件协议同时保留现实时间和单调时间，分别用于跨系统对时与本机会话排序；一次 `System.currentTimeMillis()` 只能满足前一种用途。
+先看时间基准。[`SystemClock.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemClock.java) 区分三种时间：可被调整的现实时间（wall clock）、深度睡眠期间暂停的运行时间（uptime clock），以及包含深度睡眠且单调递增的经过时间（elapsed realtime）。事件协议同时保留现实时间和单调时间，分别用于跨系统对时与本机会话排序；一次 `System.currentTimeMillis()` 只能满足前一种用途。
 
-[`ProfilingManager.java`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java) 写明请求受限流且不保证执行，返回结果经过脱敏并限定到请求进程。线上架构应把性能剖析资料视为稀缺的补充证据，按顺序花：先用指标确定目标群体，再用 span 和日志摘要缩小范围，最后在系统允许时采集。没有回调或没有制品都是正常分支，诊断流程要按“它可能失败”设计。
+再看性能剖析这一侧。[`ProfilingManager.java`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java) 写明请求受限流且不保证执行，返回结果经过脱敏并限定到请求进程。线上架构应把性能剖析资料视为稀缺的补充证据，按顺序花：先用指标确定目标群体，再用 span 和日志摘要缩小范围，最后在系统允许时采集。没有回调或没有制品都是正常分支，诊断流程要按“它可能失败”设计。
 
-应用协议既不用 Linux 内核私有接口，也不从 eBPF（extended Berkeley Packet Filter，内核可编程追踪机制）、`/proc`（内核导出的进程与系统状态伪文件系统）或调度器实现推导，因此这里不引入内核源码标签；涉及内核采集路径的专题统一以 `android17-6.18-2026-06_r6` 为准。
+至于应用协议本身，它既不用 Linux 内核私有接口，也不从 eBPF（extended Berkeley Packet Filter，内核可编程追踪机制）、`/proc`（内核导出的进程与系统状态伪文件系统）或调度器实现推导。
 
 ### 最小可用架构
 
@@ -385,21 +387,21 @@ Crash 还要走一条独立于普通异步队列的最小保全路径：进程�
 
 数据模型确定后，我们回到客户端本身：按信号价值分配采样和缓冲预算，并在离线、弱网和进程退出时保证可控降级。
 
-### 平台能力分层与采集边界
+### 平台能力的分层与可用范围
 
-先明确一件事：Android 没有一个面向普通 App、涵盖所有性能问题的“统一性能指标 Atom”。StatsD 是 Android 的系统统计收集与聚合服务，atom 是它数据结构定义中字段固定的一类统计事件。我们实际能用到哪些能力，要看权限和用途：StatsD 面向系统和特权组件；AndroidX `JankStats` 在 App 进程内提供帧级卡顿数据；网络调用前后的计时插桩、`Debug.MemoryInfo` 与业务埋点补充 App 自身指标；上传与服务端统计由 APM（Application Performance Monitoring，应用性能监控）系统负责。
+先明确一件事：Android 没有一个面向普通 App、涵盖所有性能问题的“统一性能指标 Atom”。StatsD 是 Android 的系统统计收集与聚合服务，atom 是它数据结构定义中字段固定的一类统计事件。我们实际能用到哪些能力，要看权限和用途：StatsD 面向系统和特权组件；AndroidX `JankStats` 在 App 进程内提供帧级卡顿数据；网络调用前后的计时插桩、`Debug.MemoryInfo` 与业务埋点补充 App 自身指标；上传与服务端统计则交给 APM 系统负责。
 
-缓存进程内存整理（Compaction）和冻结缓存进程执行的 Freezer 机制在 Android 17 之前就已存在；Android 17 新增的 `MemoryLimiter` 还受功能开关（feature flag）、设备能力和厂商（vendor）配置控制。我们看到内存曲线变化时，要分清两件事：公开 App API 能确认的事实，和 Android 核心系统服务进程 system_server 的源码解释——单凭 PSS（Proportional Set Size，按共享页面比例分摊后的驻留内存）曲线，证明不了某项系统策略已经触发。
+还有一件事先说在前头，细节放到内存监控一节。缓存进程内存整理（Compaction）和冻结缓存进程执行的 Freezer 机制在 Android 17 之前就已存在；Android 17 新增的 `MemoryLimiter` 还受功能开关（feature flag）、设备能力和厂商（vendor）配置控制。所以我们看到内存曲线变化时，要分清两件事：公开 App API 能确认的事实，和 Android 核心系统服务进程 system_server 的源码解释——单凭 PSS（Proportional Set Size，按共享页面比例分摊后的驻留内存）曲线，某项系统策略是否已经触发还判断不了。
 
 ---
 
-### 1. 系统级指标采集：StatsD 的能力与权限边界
+### 1. 系统级指标采集：StatsD 的能力与权限要求
 
-StatsD 模块位于 `packages/modules/StatsD`。它的 statsd 后台守护进程（daemon）有两条输入：pushed atom 由事件发生方主动推送，结构来自 `atoms.proto`；pulled atom 由 statsd 按采集配置（config）向已注册的数据提供方发起拉取，数据在回调函数（callback）中返回。聚合结果由具备权限的客户端通过报告或受限查询 API 读取。
+系统级指标先看 StatsD，模块位于 `packages/modules/StatsD`。它的 statsd 后台守护进程（daemon）有两条输入：pushed atom 由事件发生方主动推送，结构来自 `atoms.proto`；pulled atom 由 statsd 按采集配置（config）向已注册的数据提供方发起拉取，数据在回调函数（callback）中返回。聚合结果由具备权限的客户端通过报告或受限查询 API 读取。
 
 #### 1.1 StatsManager 客户端 API
 
-Android 17 (`android-17.0.0_r1`) 中，`StatsManager` 类标记 `@hide` / `@SystemApi`；以下是源码中与配置、读取和 pull 数据提供相关的 public 方法子集，属于系统API，不是普通应用可编译使用的公共SDK API：
+`StatsManager` 类标记 `@hide` / `@SystemApi`；下面是从源码中摘出的与配置、读取和 pull 数据提供相关的 public 方法子集。它们属于系统 API，普通应用没有可编译使用的公共 SDK 入口：
 
 ```java
 // packages/modules/StatsD/framework/java/android/app/StatsManager.java
@@ -425,9 +427,9 @@ public byte[] getReports(long configId)
 
 拉取的具体过程是：statsd 需要某个原子事件时，调用已注册的 `StatsPullAtomCallback.onPullAtom(int atomTag, List<StatsEvent> data)`，其中 atom tag 是原子事件编号；客户端把 `StatsEvent` 加入 `data` 列表并返回 `StatsManager.PULL_SUCCESS` / `StatsManager.PULL_SKIP` 等结果，`StatsManager` 内部的 `PullAtomCallbackInternal` 再调用 `resultReceiver.pullFinished()` 把结果交回 statsd。
 
-`PullAtomMetadata` 的默认冷却间隔为1000 ms、超时为1500 ms，分别控制拉取冷却和允许等待时间，并不是应用侧固定采样周期。回调由statsd依据配置、事件或定时拉取需要触发；配置可以导致周期性拉取，但不能把这两个默认值当成每秒或每1.5秒必定回调的承诺。
+`PullAtomMetadata` 的默认冷却间隔为 1000 ms、超时为 1500 ms，分别控制拉取冷却和允许等待时间，和应用侧的固定采样周期是两回事。回调由 statsd 依据配置、事件或定时拉取的需要触发；配置可以导致周期性拉取，但这两个默认值只约束冷却与等待，每秒或每 1.5 秒是否回调，要看 statsd 手里的配置。
 
-再看三个接口。`addConfig()` 返回 `void`（而非 boolean），用于向 statsd 注册 `StatsdConfig`，该配置描述要收集的原子事件与聚合方式；`getReports(long configId)` 读取 statsd 已收集的报告，是特权 App 获取聚合数据的主要接口；`query()` 需要 `READ_RESTRICTED_STATS` 权限，签名为 `query(long configKey, String configPackage, StatsQuery query, Executor executor, OutcomeReceiver<StatsCursor, StatsQueryException> outcomeReceiver)`。
+我们再看三个接口。`addConfig()` 返回 `void`（而非 boolean），用于向 statsd 注册 `StatsdConfig`，该配置描述要收集的原子事件与聚合方式；`getReports(long configId)` 读取 statsd 已收集的报告，是特权 App 获取聚合数据的主要接口；`query()` 需要 `READ_RESTRICTED_STATS` 权限，签名为 `query(long configKey, String configPackage, StatsQuery query, Executor executor, OutcomeReceiver<StatsCursor, StatsQueryException> outcomeReceiver)`。
 
 **权限要求：**
 - 注册 pull atom 数据提供方（`setPullAtomCallback`）需要 `REGISTER_STATS_PULL_ATOM` 权限（位于 `frameworks/base/core/res/AndroidManifest.xml`）
@@ -468,11 +470,11 @@ StatsPullAtomCallback.onPullAtom(int atomTag, List<StatsEvent> data) → statsd 
 <!-- gracker-diagram: a286-09-pull-provider-request-reply-and-cooldown -->
 ![Pull 是 statsd 请求提供方，不是提供方订阅读数](../../assets/diagrams/ch26/a286-09-pull-provider-request-reply-and-cooldown.png)
 
-图：配置可周期性拉取；metadata只调节冷却/超时，不是App端“每秒采集器”。
+图：配置可周期性拉取；metadata 只调节冷却/超时，拉取时机由 statsd 决定。
 
 特权系统组件提供 pulled atom，只能用 `setPullAtomCallback()` 注册已经定义并获准使用的 atom tag；statsd 调用 `StatsPullAtomCallback.onPullAtom()` 时，提供方把符合数据结构定义（schema）的 `StatsEvent` 加入列表并返回结果码。atom ID、字段顺序、字段类型和可累加字段（additive field）必须来自同一次平台发布的 schema，业务自定义常量替代不了平台定义。
 
-回到开头的问题：当前 `atoms.proto`（android-17.0.0_r1）定义了大量系统健康原子（如 `AppStartOccurred`（ID 48）、`AnrOccurred`、`BatteryLevelChanged` 等），却始终没有那个覆盖全部性能问题的“统一性能指标 Atom”。我们收集系统级指标时，优先走 AndroidX API（如 `JankStats`）和 `Debug.MemoryInfo` 等公开接口，直接依赖 StatsD 这条路走不通。
+回到开头的问题：当前 `atoms.proto`（android-17.0.0_r1）定义了大量系统健康原子（如 `AppStartOccurred`（ID 48）、`AnrOccurred`、`BatteryLevelChanged` 等），却始终没有那个覆盖全部性能问题的“统一性能指标 Atom”。所以我们收集系统级指标时，优先走 AndroidX API（如 `JankStats`）和 `Debug.MemoryInfo` 等公开接口；直接依赖 StatsD 这条路走不通。
 
 <!-- gracker-diagram: a286-08-statsd-three-directions-and-permissions -->
 ![StatsD 三条方向不同，普通 App 不获得系统报告](../../assets/diagrams/ch26/a286-08-statsd-three-directions-and-permissions.png)
@@ -481,15 +483,15 @@ StatsPullAtomCallback.onPullAtom(int atomTag, List<StatsEvent> data) → statsd 
 
 以 `AppStartOccurred`（`app_start_occurred`）为例，字段包含 `transition_delay_millis`、`starting_window_delay_millis`、`bind_application_delay_millis`、`windows_drawn_delay_millis` 等，没有 `latencyMillis` 字段。
 
-`StatsCompanionService` 运行在system_server，通过`IStatsd`辅助statsd设置/接收拉取和订阅告警、交换UID/包信息并处理连接与死亡重连。配置注册、报告读取和pull provider注册由`StatsManagerService`等桥接给statsd，不能把它们概括成StatsCompanionService的主要职责。事件写入经`StatsLog`的JNI/生成日志代码与`libstatssocket`进入本地socket；守护进程侧由`StatsSocketListener`或所选io_uring监听器读取并送入`LogEventQueue`，这不是system_server里一个读取`statsdw`的JNI桥。[已验证: StatsCompanionService.java、StatsManagerService.java、StatsD main.cpp @ android-17.0.0_r1]
+我们再看 system_server 这一侧的分工。`StatsCompanionService` 运行在 system_server，通过 `IStatsd` 辅助 statsd 设置/接收拉取和订阅告警、交换 UID/包信息并处理连接与死亡重连；配置注册、报告读取和 pull provider 注册这几件事则由 `StatsManagerService` 等桥接给 statsd，两部分各管一段。事件写入经 `StatsLog` 的 JNI/生成日志代码与 `libstatssocket` 进入本地 socket；守护进程侧由 `StatsSocketListener` 或所选 io_uring 监听器读取并送入 `LogEventQueue`——读取发生在 statsd 守护进程一侧，system_server 里并没有一个读取 `statsdw` 的 JNI 桥。[已验证: StatsCompanionService.java、StatsManagerService.java、StatsD main.cpp @ android-17.0.0_r1]
 
-#### 1.3 系统指标采集边界与 App 侧替代方案
+#### 1.3 App 侧的三条替代路径
 
 小结这一节：pull atom 数据提供、config 注册/报告读取、SQL query 都是特权路径，分别需要 `REGISTER_STATS_PULL_ATOM`、`DUMP` + `PACKAGE_USAGE_STATS`、`READ_RESTRICTED_STATS`，普通 App 拿不到。所以实际工程中，App 侧采集系统级指标走的是另外三条路：
 
 **路径 1：AndroidX JankStats — 帧级实时诊断**
 
-下面的最小示例读取帧时长、卡顿判定和 UI 状态。
+我们先看帧这一路。下面的最小示例读取帧时长、卡顿判定和 UI 状态。
 
 ```java
 // AndroidX metrics-performance 库
@@ -505,7 +507,7 @@ JankStats jankStats = JankStats.createAndTrack(window, frameData -> {
 });
 ```
 
-回调会在每帧触发，业务不能在这里直接序列化或上传；对象复用与线程边界详见 §6。
+回调会在每帧触发，所以这里只读字段，序列化和上传放到回调之外；对象复用与回调线程详见 §6。
 
 **路径 2：Debug.MemoryInfo — 进程级内存采集**
 
@@ -517,7 +519,7 @@ Debug.MemoryInfo[] info = am.getProcessMemoryInfo(new int[]{Process.myPid()});
 int totalPss = info[0].getTotalPss();
 ```
 
-UID（用户标识）与频率限制详见§3；这段代码只请求当前PID，接口边界是同UID进程，而不是只能传自己的PID。普通应用不能借它轮询其他UID应用。
+UID（用户标识）与频率限制详见 §3；这段代码只请求当前 PID，接口的范围是同 UID 的进程，不止自己的 PID，至于其他 UID 的应用，普通应用靠它轮询不到。
 
 **路径 3：Firebase Performance / 自建 APM SDK**
 
@@ -527,7 +529,7 @@ UID（用户标识）与频率限制详见§3；这段代码只请求当前PID�
 
 ### 2. 电池感知采样：App 层实现策略
 
-StatsD 在 daemon 层并不随电池状态自动调节采样率；电池感知采样要 App 侧基于 `PowerManager` / `BatteryManager` 自己实现。
+电池状态是采样策略的另一个输入，而 StatsD 在 daemon 层并不随电池状态自动调节采样率；电池感知采样要 App 侧基于 `PowerManager` / `BatteryManager` 自己实现。
 
 #### 2.1 电量状态作为策略输入
 
@@ -552,13 +554,13 @@ StatsD 在 daemon 层并不随电池状态自动调节采样率；电池感知�
 
 ---
 
-### 3. 内存监控：公开 API 与 Android 17 系统策略
+### 3. 内存监控：公开 API 与系统侧策略
 
-内存监控要分清两个观察层：App 可见的 PSS、Java/Native 堆和 GC（Garbage Collection，垃圾回收）统计，和 system_server 的 Compaction、Freezer、MemoryLimiter。前一层通过公开 API 采集；后一层通常只能靠系统 trace（按时间记录系统行为的追踪数据）、`dumpsys` 诊断输出或源码解释。两层可以做时间关联，但一次 PSS 变化直接标成某个系统事件，这个结论下不了。
+内存监控这一块，我们要分清两个观察层：App 可见的 PSS、Java/Native 堆和 GC（Garbage Collection，垃圾回收）统计，和 system_server 的 Compaction、Freezer、MemoryLimiter。前一层通过公开 API 采集；后一层通常只能靠系统 trace（按时间记录系统行为的追踪数据）、`dumpsys` 诊断输出或源码解释。两层可以做时间上的关联，但要把一次 PSS 变化归到某个系统事件头上，光靠这条曲线还下不了结论。
 
 #### 3.1 Debug.MemoryInfo 进程级采集
 
-下面的示例读取当前进程的 PSS 与 private dirty 分类。private dirty 指进程私有且已被修改、无法直接与其他进程共享的内存页。
+我们先看 App 自己能看到什么。下面的示例读取当前进程的 PSS 与 private dirty 分类。private dirty 指进程私有且已被修改的内存页，这类页面归本进程独占。
 
 ```java
 ActivityManager activityManager =
@@ -574,7 +576,7 @@ int totalPss   = memInfo.getTotalPss();
 int dalvikPrivateDirty = memInfo.dalvikPrivateDirty;
 ```
 
-`getProcessMemoryInfo()` 返回的 `Debug.MemoryInfo` 包含 `getMemoryStat(String)` 方法（API 23+），可按 `summary.java-heap`、`summary.native-heap`、`summary.code`、`summary.stack`、`summary.graphics` 等关键字查询子类明细。ART（Android Runtime，Android 运行时）的 GC 行为通过 `Debug.getRuntimeStat()` 查询（如 `art.gc.gc-count`、`art.gc.gc-time`），`getMemoryStat()` 只覆盖进程级分类，不含 ART 内部堆分区明细。
+`getProcessMemoryInfo()` 返回的 `Debug.MemoryInfo` 包含 `getMemoryStat(String)` 方法（API 23+），可按 `summary.java-heap`、`summary.native-heap`、`summary.code`、`summary.stack`、`summary.graphics` 等关键字查询子类明细。ART（Android Runtime，Android 运行时）的 GC 行为通过 `Debug.getRuntimeStat()` 查询（如 `art.gc.gc-count`、`art.gc.gc-time`）；`getMemoryStat()` 覆盖的是进程级分类，ART 内部堆分区的明细则不在它的范围内。
 
 调用有两条限制：Android 10 起，普通 App 只能取得与调用者相同 UID 的进程数据；采样频率也受限，调用过快时可能返回与上次相同的数据。所以它适合低频诊断和趋势采样；想近似实时 RSS（Resident Set Size，进程当前驻留在物理内存中的页面总量，不按共享比例分摊），紧密轮询这个接口就选错了工具。
 
@@ -596,7 +598,7 @@ String gcTime  = Debug.getRuntimeStat("art.gc.gc-time");
 
 #### 3.3 Compaction、Freezer 与 Android 17 MemoryLimiter
 
-先把版本结论摆清楚：`CachedAppOptimizer` 仍把 Compaction 和 Freezer 的构建默认值设为开启，但这两项机制在更早版本就有，运行时状态也会受配置与设备条件影响；`MemoryLimiter` 是 Android 17 新出现的，有独立功能开关、`/vendor/etc/memory-limiter-config.xml` 厂商配置文件和设备内存条件。源码里存在，不代表所有 Android 17 设备都会启用。
+我们先把版本上的来龙去脉摆清楚：`CachedAppOptimizer` 仍把 Compaction 和 Freezer 的构建默认值设为开启，但这两项机制在更早版本就有，运行时状态也会受配置与设备条件影响；`MemoryLimiter` 则是 Android 17 才出现的，并且受独立的功能开关、`/vendor/etc/memory-limiter-config.xml` 厂商配置文件和设备内存条件约束。所以源码里有它只是第一步，一台 Android 17 设备是否真的启用，还要看上面这几项条件。
 
 ##### Compaction 状态机与 RSS 节流
 
@@ -612,7 +614,7 @@ enum CompactProfile {
 }
 ```
 
-源码中的四个默认节流值分别约束 Some→Some、Some→Full、Full→Some 和 Full→Full 请求，它们是最短间隔，并非固定调度周期。这也解释了为什么 PSS 轮询只能看到采样点之间的结果变化：变化发生时刻确认不了，单凭曲线也判断不出是不是 compaction 引起；系统级验证要结合对应 trace、dumpsys 或日志事件。
+源码中的四个默认节流值分别约束 Some→Some、Some→Full、Full→Some 和 Full→Full 请求，它们是最短间隔，起的是限速作用，和固定调度周期是两回事。这也解释了为什么 PSS 轮询只能看到采样点之间的结果变化：变化发生的时刻确认不了，单凭曲线也判断不出是不是 compaction 引起，系统级验证要结合对应的 trace、dumpsys 或日志事件。
 
 ##### Freezer 冻结器子系统
 
@@ -623,22 +625,22 @@ enum CompactProfile {
 `MemoryLimiter` 由 system_server 的 Java 控制层与 JNI / Native 监控层组成。启用时，它为目标进程配置 cgroup v2 内存控制组（memcg）的 `memory.high`、`memory.swap.high` 等限制，并监听越界事件。启用条件有四项：功能开关开启、代码运行在系统用户标识（system UID）下、存在有效厂商配置、设备内存满足条件。
 
 
-内核语义以 `android17-6.18-2026-06_r6` 为准。该版本的 [cgroup v2 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst) 把 `memory.high` 定义为内存使用节流线：超过后进程承受回收压力，但内核不会仅因越过 `memory.high` 就调用 OOM killer（内存耗尽时选择进程终止的内核机制）。MemoryLimiter 在此基础上监控事件，并在匿名内存与交换空间总量（anon+swap）分支由 system_server 另行安排进程终止。所以这里的完整链条是“节流靠内核、终止由 system_server 安排”，合并描述成“内核越界后自动终止”就错了。
+内核语义以 `android17-6.18-2026-06_r6` 为准。该版本的 [cgroup v2 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst) 把 `memory.high` 定义为内存使用节流线：超过后进程承受回收压力，但内核不会仅因越过 `memory.high` 就调用 OOM killer（内存耗尽时选择进程终止的内核机制）。MemoryLimiter 在此基础上监控事件，并在匿名内存与交换空间总量（anon+swap）分支由 system_server 另行安排进程终止。所以完整链条分两段：“节流靠内核、终止由 system_server 安排”；“内核越界后自动终止”这种说法把两段并成了一段。
 
 **对监控采集的三类影响：**
 
 1. **指标含义不同**：PSS 按共享页面比例分摊；cgroup memory charge（记入该控制组的内存用量）、anon（匿名内存）与 swap（换出到交换空间的内存）采用另一套归属规则。PSS 未达到某个数值，进程也可能已经触及限制。
-2. **越界后可能先采性能剖析数据再终止**：`LIMIT_TYPE_ANON_SWAP` 分支在额外剖析开关开启且包信息可用时请求异常性能剖析（anomaly profiling），并通过`KILL_DELAY_MS`排队延迟终止请求；剖析不保证成功，真正终止还受disable-kill等控制，不能把延迟理解为已确认完成剖析。这个延迟不属于 App 的轮询或上传时限。
-3. **退出原因要读记录，不要预设**：进程恢复后查询 `ApplicationExitInfo`，记录实际 `reason`、`status`、描述和可用 trace，再与 SDK 样本关联；把所有 MemoryLimiter 终止预先写成 `REASON_LOW_MEMORY` 会掩盖真实原因。
+2. **越界后可能先采性能剖析数据再终止**：`LIMIT_TYPE_ANON_SWAP` 分支在额外剖析开关开启且包信息可用时请求异常性能剖析（anomaly profiling），并通过 `KILL_DELAY_MS` 排队延迟终止请求；剖析不保证成功，真正的终止还受 disable-kill 等控制，所以这段延迟只说明终止被往后排了，剖析是否完成要看实际结果。这个延迟不属于 App 的轮询或上传时限。
+3. **退出原因以记录为准**：进程恢复后查询 `ApplicationExitInfo`，记录实际 `reason`、`status`、描述和可用 trace，再与 SDK 样本关联；把所有 MemoryLimiter 终止预先写成 `REASON_LOW_MEMORY` 会掩盖真实原因。
 
 <!-- gracker-diagram: a286-12-memory-limiter-kernel-throttle-system-kill -->
 ![memory.high 先由内核节流，anon+swap 终止由系统安排](../../assets/diagrams/ch26/a286-12-memory-limiter-kernel-throttle-system-kill.png)
 
-图：退出后读取ApplicationExitInfo的实际reason/status/描述，不预设所有此类终止都为LOW_MEMORY。
+图：退出后读取 ApplicationExitInfo 的实际 reason/status/描述；这类终止的原因以记录为准，事先一律当成 LOW_MEMORY 只是预设。
 
 #### 3.4 原生内存跟踪架构
 
-系统侧的内存跟踪分两条路径：图形内存由 memtrack HAL 汇总，进程内存来自内核导出的 smaps 统计；两边的统计方式不同。
+系统侧的内存跟踪有两条路径，我们分开看：图形内存由 memtrack HAL 汇总，进程内存来自内核导出的 smaps 统计；两边的统计方式不同。
 
 下面的结构展示 framework 汇总 memtrack 图形内存时使用的三个分类。
 
@@ -652,7 +654,7 @@ struct graphics_memory_pss {
 
 这三个值来自 memtrack HAL 和驱动实现。HAL（Hardware Abstraction Layer，硬件抽象层）把设备相关实现接到 Android 框架，因此分类精度和可用性因设备而异，跨机型恒定的数值拿不到。
 
-下面的片段调用`ProcMemInfo::SmapsOrRollup()`。固定r1实现先在当前读取者的`/proc/self/smaps_rollup`探测支持并缓存结果，据此选择目标PID的`smaps_rollup`或`smaps`；选定文件读取失败时返回false，并不会在每次目标PID读取失败后自动重试另一文件。
+下面的片段调用 `ProcMemInfo::SmapsOrRollup()`。我们看的 r1 实现先在当前读取者的 `/proc/self/smaps_rollup` 上探测支持并缓存结果，据此选择目标 PID 的 `smaps_rollup` 或 `smaps`；选定的文件读取失败时返回 false，这次失败之后也不会改去重试另一个文件。
 
 ```cpp
 ::android::meminfo::ProcMemInfo proc_mem(pid);
@@ -664,18 +666,18 @@ if (proc_mem.SmapsOrRollup(&stats)) {
 }
 ```
 
-支持性探测让不支持rollup的环境选择传统smaps；读取失败仍需单独处理。图形memtrack则是另一条统计路径，厂商分类精度和可用性不能由smaps选路推导。
+有了这次支持性探测，不支持 rollup 的环境会落到传统的 smaps；读取失败仍要单独处理。图形 memtrack 走的是另一条统计路径，厂商分类的精度和可用性要从 HAL 和驱动那一侧看，smaps 的选路结果说明不了它。
 
 | Android 版本 | 内存分类口径 | 说明 |
 |-------------|--------------|------|
 | Android 14–17 | graphics / gl / other 三类 memtrack PSS | `android_os_Debug.cpp` 中 `graphics_memory_pss` 与 `memtrack_proc_graphics_pss()` / `memtrack_proc_gl_pss()` / `memtrack_proc_other_pss()` 在这些版本均存在 |
 | Android 17 | 同一分类口径，叠加 MemoryLimiter / Freezer 影响 | 三分类不是 Android 17 新增能力；精度取决于 HAL / 驱动实现，这些源码没有给出 ±5% 平台保证 |
 
-#### 3.5 `libmeminfo` 与 `libmemevents` 的系统侧边界
+#### 3.5 `libmeminfo` 与 `libmemevents` 的服务对象
 
-`Debug.getMemoryInfo()` 的 JNI 最终用 `libmeminfo` 汇总进程内存。`ProcMemInfo::SmapsOrRollup()` 根据缓存的支持性探测选择`smaps_rollup`或逐VMA的`smaps`，目标文件读取失败返回false；VMA（Virtual Memory Area，虚拟内存区域）是进程地址空间中属性连续的一段映射。平台组件还可以用 pagemap、kpageflags 与 kpagecount 做成本更高的 VMA 或 working set（近期活跃内存页集合）诊断。这些 Native 类服务的是平台代码、厂商组件与 APEX（可独立更新的系统组件包格式）模块集成，普通 App 的对象跟踪 API 里没有它们；应用侧继续以 `Debug.MemoryInfo`、`ActivityManager.MemoryInfo` 和调试工具为兼容范围。
+`Debug.getMemoryInfo()` 的 JNI 最终用 `libmeminfo` 汇总进程内存。`ProcMemInfo::SmapsOrRollup()` 根据缓存的支持性探测选择 `smaps_rollup` 或逐 VMA 的 `smaps`，目标文件读取失败返回 false；VMA（Virtual Memory Area，虚拟内存区域）是进程地址空间中属性连续的一段映射。平台组件还可以用 pagemap、kpageflags 与 kpagecount 做成本更高的 VMA 或 working set（近期活跃内存页集合）诊断。所以这些 Native 类的服务对象是平台代码、厂商组件与 APEX（可独立更新的系统组件包格式）模块集成；普通 App 的对象跟踪 API 里没有它们，应用侧继续以 `Debug.MemoryInfo`、`ActivityManager.MemoryInfo` 和调试工具为兼容范围。
 
-本轮确认的`android-17.0.0_r1`源码中，`libmemevents`用eBPF环形缓冲区接收 OOM killer 选中的进程、直接内存回收、内核回收线程 kswapd 与厂商低内存终止机制（LMK）等事件；这些是固定17r1系统路径的能力，不构成Android14–17所有设备都提供同一事件集合的保证。eBPF 是在内核受控环境中运行观测程序的机制，环形缓冲区把事件按固定容量传给读取方。
+在 `android-17.0.0_r1` 源码中，`libmemevents` 用 eBPF 环形缓冲区接收 OOM killer 选中的进程、直接内存回收、内核回收线程 kswapd 与厂商低内存终止机制（LMK）等事件。这些能力对应的是 17r1 这一条系统路径；换一台 Android 14–17 的设备，事件集合可能就不一样。eBPF 是在内核受控环境中运行观测程序的机制，环形缓冲区把事件按固定容量传给读取方。
 
 这条路径依赖内核 tracepoint（事件观测点）、BPF 能力、受信任的加载器和 SELinux（Android 强制访问控制机制）策略。设备上有这份源码，普通 App 也订阅不了，各台 Android 14–17 设备暴露的事件也未必相同。所以线上 SDK 只保存自身公开指标，把这类事件与 App 快照放到同一时间线的，只能是平台或设备厂商（OEM）组件。
 
@@ -688,9 +690,9 @@ if (proc_mem.SmapsOrRollup(&stats)) {
 
 Battery Historian 是离线功耗分析工具，读取 Batterystats 记录的系统电量账目和 bugreport（系统诊断包），把设备的电池历史转换为 HTML 时间线。时间线适合关联唤醒锁（wakelock，阻止 CPU 进入休眠的持锁记录）、Android 后台任务调度器 JobScheduler 的任务、进程状态和网络活动。不过 Android 官方已注明它不再积极维护：新的分析优先考虑 Android Studio 功耗分析器 Power Profiler、AndroidX 宏基准测试 Macrobenchmark 的功耗指标或系统追踪，历史问题和已有流程继续用 Battery Historian。
 
-#### 4.1 采集与分析边界
+#### 4.1 采集与分析的分工
 
-先分清它和线上 APM 的关系：Battery Historian 分析的是开发者从测试设备导出的系统级记录；想靠 `StatsManager` 让普通 App 持续拿到性能报告，这条路径并不存在。采集前应清理或标记历史窗口，复现场景后再生成 bugreport，免得把前一次测试的残留事件混进结论。
+我们先分清它和线上 APM 的关系：Battery Historian 分析的是开发者从测试设备导出的系统级记录；想靠 `StatsManager` 让普通 App 持续拿到性能报告，这条路径并不存在。采集前应清理或标记历史窗口，复现场景后再生成 bugreport，免得把前一次测试的残留事件混进结论。
 
 下面的命令通过 ADB（Android Debug Bridge，Android 调试桥）生成 Battery Historian 可读取的 bugreport。
 
@@ -720,7 +722,7 @@ App 侧对 URL 做模板归一化，按 endpoint（表示同一类业务接口�
 归一化:   /v2/user/{id}/order/{id}
 ```
 
-Firebase Performance Monitoring 会先匹配项目配置的 custom URL pattern，再回退到自动 pattern。其自定义语法使用单段通配符 `*` 和后缀通配符 `**`，并不是 `{id}`。自建系统也要让规则版本化；规则版本发生变化时，历史数据不会自动变成同一口径。
+Firebase Performance Monitoring 会先匹配项目配置的 custom URL pattern，再回退到自动 pattern。其自定义语法使用单段通配符 `*` 和后缀通配符 `**`，和上面示例里的 `{id}` 写法不同。自建系统也要让规则版本化；规则版本一变，历史数据不会自动跟着变成同一种统计方式下的结果。
 
 #### 5.2 HTTP 状态码分组
 
@@ -742,7 +744,7 @@ Firebase Performance Monitoring 会先匹配项目配置的 custom URL pattern�
 <!-- gracker-diagram: a286-15-network-stage-route-and-bytes -->
 ![网络观测分阶段、逻辑请求与实际尝试次数](../../assets/diagrams/ch26/a286-15-network-stage-route-and-bytes.png)
 
-图：传输字节要标网络层与编码；只知道Content-Length不能直接与解码后大小相除声称压缩比。
+图：传输字节要标明网络层与编码；只有 Content-Length 一个数时，它和解码后大小之比说明不了压缩比。
 
 ---
 
@@ -751,6 +753,8 @@ Firebase Performance Monitoring 会先匹配项目配置的 custom URL pattern�
 `JankStats`（AndroidX `metrics-performance` 库）和 StatsD 各管一段：Jank 指未在目标时间内完成绘制、造成视觉卡顿的帧，JankStats 逐帧报告耗时、卡顿判定和当时的 UI 状态；StatsD 管系统级聚合。
 
 #### 6.1 职责分工对比
+
+两者的分工可以从几个维度对照：
 
 | 维度 | JankStats（端侧） | StatsD（系统级） |
 |------|-----------------|----------------|
@@ -824,22 +828,22 @@ LeakCanary 官方建议通过 `debugImplementation` 引入完整的 `leakcanary-
 
 #### 7.2 架构特点
 
-- **自动安装**：以官方当前示例的LeakCanary 2.14为例，默认`leakcanary-object-watcher-android`通过清单中的`MainProcessAppWatcherInstaller` ContentProvider安装观察器；另有可选的AndroidX Startup集成artifact，不能把它说成默认依赖路径，正常接入不要求在 `Application.onCreate()` 前手动调用配置。
-- **分析与停顿分开看**：Shark 可以在后台执行分析，但生成堆转储时会暂停虚拟机（VM），全程“非阻塞”的说法不成立。
+- **自动安装**：以官方当前示例的 LeakCanary 2.14 为例，默认的 `leakcanary-object-watcher-android` 通过清单中的 `MainProcessAppWatcherInstaller` ContentProvider 安装观察器；另有可选的 AndroidX Startup 集成 artifact，它是可选项，不属于默认依赖路径；正常接入也不需要在 `Application.onCreate()` 之前手动调用配置。
+- **分析与停顿分开看**：Shark 可以在后台执行分析，但生成堆转储时会暂停虚拟机（VM），所以它做不到全程“非阻塞”。
 - **结果需要人工解释**：retained object 是候选证据；已知库泄漏（library leak）、测试框架持有和应用自身泄漏需要结合引用链分类。
 
-#### 7.3 线上边界
+#### 7.3 线上构建的使用条件
 
 LeakCanary 官方不建议把完整 `leakcanary-android` 放入发布构建（release build），库还会阻止误装到不可调试 APK。生产环境若只需要 retained object 计数，可单独评估 `leakcanary-object-watcher-android`，并用远程开关、设备条件和隐私规则限制范围。生产环境生成堆转储会造成明显停顿，也可能包含敏感数据，所以要配专门的授权诊断方案；照搬调试构建的默认配置，等于把停顿和敏感数据这两类风险直接带上线。
 
 <!-- gracker-diagram: a286-17-leakcanary-retained-dump-and-reference-path -->
 ![弱引用观察只是候选，堆转储与分析才找保留路径](../../assets/diagrams/ch26/a286-17-leakcanary-retained-dump-and-reference-path.png)
 
-图：后台分析不等于全程无停顿；堆内容和详细引用链也须配独立的数据使用与保留规则。
+图：后台分析只覆盖分析这一步，堆转储仍会停顿；堆内容和详细引用链也须配独立的数据使用与保留规则。
 
 ---
 
-### 8. 线上采集的边界条件
+### 8. 线上采集的约束条件
 
 #### 8.1 性能开销
 
@@ -857,7 +861,7 @@ StatsD 的 config 订阅机制按 `StatsdConfig` 定义的周期聚合原子事�
 **开销门禁：**
 固定 CPU 或内存比例当不了所有设备的安全线。我们对关闭与开启监控的两组构建执行 Macrobenchmark 或可重复的内部基准，比较 CPU 时间、内存分配、启动、帧超时、耗电和上传字节，再按设备层与场景设定预算。SDK 版本或采样策略改变后重新测量，超出预算就减字段、减附件或降样本纳入率。
 
-#### 8.2 权限边界
+#### 8.2 权限分层
 
 性能监控的权限分层很清楚：
 
@@ -896,7 +900,7 @@ StatsD 的 config 订阅机制按 `StatsdConfig` 定义的周期聚合原子事�
 
 ### 9. 数据处理与上报策略
 
-以下策略基于工程实践总结，不绑定 Android 17 StatsD 平台的特定配置项。
+以下策略来自工程实践总结，和 StatsD 平台的具体配置项没有绑定关系。
 
 #### 9.1 本地缓存机制
 
@@ -916,7 +920,7 @@ StatsD 的 config 订阅机制按 `StatsdConfig` 定义的周期聚合原子事�
 <!-- gracker-diagram: a286-19-durable-batches-ack-retry-and-isolation -->
 ![持久化批次按 ID 幂等确认，ACK 后回收](../../assets/diagrams/ch26/a286-19-durable-batches-ack-retry-and-isolation.png)
 
-图：SDK业务优先级不意味着崩溃现场发网；约束失效后允许任务停止并在系统许可时恢复。
+图：SDK 业务优先级推不出崩溃现场发网；约束失效后允许任务停止并在系统许可时恢复。
 
 ---
 
@@ -938,7 +942,7 @@ StatsD 的 config 订阅机制按 `StatsdConfig` 定义的周期聚合原子事�
 - 内存使用率和 GC 频率
 - 网络时延与错误率
 
-摘要按设备层、版本和场景确定性采样，服务端保留纳入概率。启动“慢”的阈值要有出处：Android Vitals 定义、产品 SLO（Service Level Objective，服务等级目标）和分位数基线，无来源的固定秒数不写。
+摘要按设备层、版本和场景确定性采样，服务端保留纳入概率。启动“慢”的阈值要有出处：Android Vitals 定义、产品 SLO 和分位数基线，无来源的固定秒数不写。
 
 **按需诊断附件：**
 - Perfetto trace、heap dump、详细行为窗口；
@@ -952,7 +956,7 @@ StatsD 的 config 订阅机制按 `StatsdConfig` 定义的周期聚合原子事�
 1. 敏感数据在写入本地缓冲前完成最小化与脱敏。
 2. 网络上报使用 TLS；服务端身份、证书策略和失败模式都要测试。
 3. 日志、URL、UI 状态标签（如页面或交互阶段）和业务标签不嵌入原始用户标识或用户内容。
-4. 跨事件关联用有明确保留期的假名标识；哈希算过也不等于匿名化。
+4. 跨事件关联用有明确保留期的假名标识；哈希过的标识仍是假名，算不上匿名化。
 5. heap dump、trace 和原始日志采用更严格的授权、访问审计与删除策略。
 
 #### 10.3 数据生命周期
@@ -967,13 +971,13 @@ StatsD 的 config 订阅机制按 `StatsdConfig` 定义的周期聚合原子事�
 
 ---
 
-### 11. Android 17 内存监控适配建议
+### 11. 内存监控的版本适配
 
 #### 11.1 普通 App 的连续监控
 
-Android 14–17 都可以用 `Debug.MemoryInfo` 采集同 UID 进程的低频内存快照，这条路径跨版本一致，没必要为 Android 17 单写一条内容相同的版本分支。采样记录至少包含系统日期时间（wall clock）、不受系统校时影响的单调时间 `elapsedRealtime`、进程启动序列、前后台状态和最近一次内存压力等级（trim level）。长时间没有样本，说明的只是进程没执行采样，原因可能是冻结、调度延迟、进程退出或任务被取消。
+Android 14–17 上，我们都可以用 `Debug.MemoryInfo` 采集同 UID 进程的低频内存快照，这条路径跨版本一致，没必要为 Android 17 单写一条内容相同的版本分支。采样记录至少包含系统日期时间（wall clock）、不受系统校时影响的单调时间 `elapsedRealtime`、进程启动序列、前后台状态和最近一次内存压力等级（trim level）。长时间没有样本，说明的只是进程没执行采样，原因可能是冻结、调度延迟、进程退出或任务被取消。
 
-`ComponentCallbacks2.onTrimMemory()`应按版本和level解释。API34起，RUNNING_*、MODERATE、COMPLETE等若干旧内存压力等级不再通知，并在API35弃用；不能在Android14–17把最近一次旧trim level当作持续、实时压力信号。UI_HIDDEN等回调描述生命周期/可释放资源机会，也不证明每次回收或compaction发生。按实际收到的适用level和业务状态释放可重建缓存；运行策略依赖明确生命周期与可用公开信号，不靠高频PSS轮询推断系统事件。[已验证: https://developer.android.com/reference/android/content/ComponentCallbacks2]
+`ComponentCallbacks2.onTrimMemory()` 要按版本和 level 来解释。API34 起，RUNNING_*、MODERATE、COMPLETE 等若干旧的内存压力等级不再通知，并在 API35 弃用；所以在 Android 14–17 上，最近一次收到的旧 trim level 只是一个历史值，当作持续、实时的压力信号会出错。UI_HIDDEN 等回调描述的是生命周期和可释放资源的机会，每次回收或 compaction 是否真的发生，它也证明不了。按实际收到的适用 level 和业务状态释放可重建缓存；运行策略依赖明确的生命周期与可用的公开信号，高频 PSS 轮询推断不出系统事件。[已验证: https://developer.android.com/reference/android/content/ComponentCallbacks2]
 
 #### 11.2 Android 17 新字段与退出补偿
 
