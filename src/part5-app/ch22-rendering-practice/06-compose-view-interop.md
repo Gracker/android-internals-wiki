@@ -1,7 +1,7 @@
 ---
 title: Compose First 与 View/Compose 互操作性能实战
 chapter: '22.6'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - compose
@@ -16,11 +16,11 @@ related_chapters:
 last_draft_polish_at: '2026-08-15T01:15:55+08:00'
 last_body_apply_at: '2026-12-10T07:18:14+08:00'
 last_source_verified_at: '2026-12-10'
-verification_scope_note: 原有核验覆盖 android-17.0.0_r1 与 Compose 1.12.0 的互操作、宿主上下文、池化、Fragment 引用清理及显示路径，以及 Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界；2026-12-10 补核 Web 1.0.0-alpha01 的状态保留、运行时特性检查、挂载与释放契约及 2026 年 11 月发布说明中的 WebSurface 可用性边界。仅完成源码与官方文档核验，未执行目标应用的编译、仪器化或性能测试。
-last_verified: '2026-11-29'
-last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only; androidx.web web 1.0.0-alpha01 POM and sources WebContent.kt WebContentView.kt WebFeature.kt, with November 2026 official WebContent/WebSurface release snapshot checked on 2026-12-10
+verification_scope_note: 源码与官方文档核验覆盖 android-17.0.0_r1、Compose 1.12.0 的互操作、宿主上下文、复用、池化、Fragment 引用清理与显示路径，Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界，Web 1.0.0-alpha01 的运行时特性检查、状态保留、Activity Context、单 View 挂载、内容身份切换和释放契约，以及 UI Test 1.12.0 的测试时钟、同步测量布局、绘制等待和 autoAdvance。WebSurface 可用性以 2026 年 11 月发布说明为界。未执行示例编译、目标应用仪器化或性能测试。
+last_verified: '2026-12-10'
+last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only; androidx.web web 1.0.0-alpha01 POM and sources WebContent.kt WebContentView.kt WebFeature.kt, with November 2026 official WebContent/WebSurface release snapshot checked on 2026-12-10; UI Test Android 1.12.0 MainTestClock.kt and ComposeUiTest.android.kt for synchronous measurement/layout, Choreographer draw waiting and autoAdvance behavior
 confidence: high
-last_review_finalize_at: '2026-11-29T10:16:19+08:00'
+last_review_finalize_at: '2026-12-10T08:16:57+08:00'
 sources:
 - type: reference
   path: 'Android developer documentation: Views in Compose / Compose in Views / Compose testing interoperability'
@@ -58,6 +58,10 @@ sources:
   path: https://developer.android.com/develop/ui/compose/phases
 - type: official
   path: https://developer.android.com/develop/ui/compose/migrate/interoperability-apis/compose-in-views
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0/ui-test-android-1.12.0-sources.jar
+- type: official
+  path: https://developer.android.com/develop/ui/compose/testing/synchronization
 consolidated_from:
 - src/part5-app/ch22-rendering-practice/15-compose-first-view-migration-performance.md
 ---
@@ -257,7 +261,11 @@ fun LegacyChartHost(
 
 使用前还要检查 `WebFeature.isFeatureSupported(WebFeature.WEB_CONTENT)`。源码在创建 `WebContent.Builder` 时检查这项特性，当前 WebView APK 不支持时会抛出 `UnsupportedOperationException`；Android 平台版本本身不能替代这项检查。[已验证: `androidx.web:web:1.0.0-alpha01` sources，`androidx/web/WebContent.kt` 的 `Builder` 构造器与 `androidx/web/WebFeature.kt` 的 `checkSupported`]
 
-发布说明的示例仍在 `AndroidView.factory` 内通过 `webContent.attach(context, ::WebContentView)` 建立承载 View。释放时先将 View 移出层级，再调用 `webContent.detach()`；`detach()` 保留网页引擎，永久停用这份内容时还需在主线程调用 `close()`，之后该对象不能再使用。承载 View 的解绑与网页引擎的最终销毁，要按各自的寿命安排。[已验证: 官方发布说明的 `WebContentPage` 示例；Web alpha01 sources，`WebContent.kt` 的 `attach`、`detach`、`close` 与 `internalAttach`]
+发布说明的示例仍在 `AndroidView.factory` 内通过 `webContent.attach(context, ::WebContentView)` 建立承载 View。`attach`、`detach`、`close` 都标为 `@UiThread`；`attach` 要求传入可解包为 `Activity` 的 `Context`，并用同一个 `Context` 构造返回的 `WebContentView`，不能用 `applicationContext` 代替。重新绑定会销毁旧承载 View，同一份 `WebContent` 不能同时挂到多个 View。调用 `attach` 或 `detach` 前，旧 View 必须既不再附着窗口，`parent` 也为 `null`。[已验证: Web alpha01 sources，`WebContent.kt` 的 `attach` 契约与 `internalAttach` 检查]
+
+官方示例还用 `key(webContent)` 包住 `AndroidView`。更换 `WebContent` 对象时，要让旧宿主退出并建立新宿主；只更换 `factory` 捕获的变量不会让它重新执行，因为同一 View 实例的 `factory` 只调用一次。[已验证: 官方发布说明的 `WebContentPage` 示例；Compose UI 1.12.0 sources，`AndroidView.android.kt` 的 `factory` 契约]
+
+释放承载 View 时先将它移出层级，再调用 `webContent.detach()`，避免保留网页内容的同时继续持有旧 Activity 的 Context。`detach()` 保留网页引擎，永久停用这份内容时还需在主线程调用 `close()`，之后该对象不能再使用。承载 View 的解绑与网页引擎的最终销毁，要按各自的寿命安排。[已验证: 官方发布说明的 `WebContentPage` 示例；Web alpha01 sources，`WebContent.kt` 的 `detach`、`close` 与 `internalAttach`]
 
 `WebSurface` 在这份发布说明中仍标为“Available soon”，不能据此把 alpha01 当成已经绕过 `AndroidView` 的方案。试用时应分别验证配置变更和导航后的网页状态、旧 View 的移除与解绑，以及最终的引擎释放；性能侧继续记录 `factory`、测量/布局/绘制与 FrameTimeline，比较条件沿用后文的 A/B 记录。状态保留是否正确、桥接耗时有没有变化，要分开判断。[来源: 2026-12-10-77097780-Jetpack Compose 1.13.md] [已验证: 官方发布说明的 WebContent/WebSurface 可用性与示例；Web alpha01 sources 的生命周期契约；性能观察入口见本章计数与跟踪方法]
 
@@ -793,7 +801,9 @@ fun legacyButtonUpdatesComposeState() {
 }
 ```
 
-Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平台的 measure/draw 时钟另由 `waitForIdle()` 这条路径来等：它会等待待处理的布局与绘制。未注册的后台请求、播放器回调等外部工作，规则识别不到，这些才需要额外的明确空闲条件。等待 View 或外部条件时，用能表达“何时空闲”的 `IdlingResource`，或用 `waitUntil` 轮询明确条件；固定时长的休眠只会把竞态盖住。
+`MainTestClock` 驱动重组、Compose 动画及 `LaunchedEffect` 中的协程。UI Test 1.12.0 在 Android 上推进时钟后，还会同步执行 Compose 的测量与布局；绘制由 `Choreographer` 驱动，单靠推进虚拟时间不会完成。做截图或像素断言时，推进所需时间后还要调用 `waitForIdle()`，等待待处理的布局与绘制。[已验证: Compose UI Test Android 1.12.0 sources，`MainTestClock.kt` 的 Android 平台说明，以及 `ComposeUiTest.android.kt` 的 `waitForIdle` / `waitForNextChoreographerFrame`]
+
+`autoAdvance` 默认是 `true`，`waitForIdle()` 会按需推进虚拟时钟；设为 `false` 后，它仍等待待处理的布局、绘制和已注册的空闲资源，但不会替你推进重组与动画。未注册的后台请求、播放器回调等外部工作，规则识别不到，需要额外的明确空闲条件。等待 View 或外部条件时，用能表达“何时空闲”的 `IdlingResource`，或用 `waitUntil` 轮询明确条件；固定时长的休眠只会把竞态盖住。[已验证: `MainTestClock.autoAdvance` 契约；[Compose test synchronization](https://developer.android.com/develop/ui/compose/testing/synchronization)]
 
 
 ### Compose 1.13 的焦点回归边界
@@ -947,6 +957,7 @@ Compose 的虚拟 `MainTestClock` 驱动组合、动画与手势，Android 平�
 - [Define custom trace events](https://developer.android.com/topic/performance/tracing/custom-events)
 - [Compose testing interoperability](https://developer.android.com/develop/ui/compose/testing/interoperability)
 - [Compose test synchronization](https://developer.android.com/develop/ui/compose/testing/synchronization)
+- [Compose UI Test Android 1.12.0 sources（MainTestClock 与绘制等待）](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0/ui-test-android-1.12.0-sources.jar)
 - [Adaptive refresh rate](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate)
 - [`Modifier.preferredFrameRate` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/preferredFrameRate.modifier)
 - [Slow rendering](https://developer.android.com/topic/performance/vitals/render)
