@@ -87,7 +87,7 @@ consolidated_from:
 
 ## SQL Metric、批处理与回归比较
 
-把一次能用的查询变成团队长期依赖的资产，要经过几步：选对机制、定义指标和宏、接入 Python 批处理与持续集成门禁，再加上埋点设计和团队知识库。这几步贯穿同一个要求——换个人、换台机器、隔一次工具升级，结果仍然对得上。下面我们按这条线索依次展开。
+把一次能用的查询变成团队长期依赖的资产，要经过几步：选对机制、定义指标和宏、接入 Python 批处理与持续集成门禁，再加上埋点设计和团队知识库。这几步贯穿同一个要求——换个人、换台机器、隔一次工具升级，结果仍然对得上。我们先从机制的分工说起。
 
 ### 四种可复用能力
 
@@ -109,9 +109,9 @@ PerfettoSQL 还定义了 `CREATE PERFETTO MACRO`，在查询执行前展开表�
 
 #### v1 指标的现状与选择顺序
 
-Android 17 标签和 v57.2 命令帮助都把 v1 指标标为 soft deprecated：已有指标与命令行兼容接口继续工作，但官方不再为这套体系增加新功能或新指标。新项目应使用 Trace Summarization。两者的 SQL 能力接近，输出契约差异很大，这正是我们选型时要看的部分。
+本文源码基线和 v57.2 的命令帮助都把 v1 指标标为 soft deprecated：已有指标与命令行兼容接口继续工作，官方不再为这套体系增加新功能或新指标，新项目应使用 Trace Summarization。两者的 SQL 能力接近，输出契约差异很大，我们选型时主要看这一部分。
 
-v1 指标要求每个团队维护独立的输出 protobuf（消息类型由 `.proto` 文件定义，textproto 是消息实例的文本表示）；Trace Summarization 统一输出 `TraceSummary`，并在规格中声明维度、数值列、单位和极性——维度是进程名、场景这类分组字段，极性说明数值升高或降低哪一侧更好。有了统一的结构，批量处理、仪表板和长期性能回归追踪才好接上。
+v1 指标要求每个团队维护独立的输出 protobuf（消息类型由 `.proto` 文件定义，textproto 是消息实例的文本表示）；Trace Summarization 则统一输出 `TraceSummary`，并在规格中声明维度、数值列、单位和极性。这里的维度是进程名、场景这类分组字段，极性说明数值升高或降低哪一侧更好。有了统一的结构，批量处理、仪表板和长期性能回归追踪才好接上。
 
 一个可维护的选择顺序如下：
 
@@ -156,7 +156,7 @@ metric_spec {
 
 图：以区间持续时间作为权重，计算 Σ(value × dur) / Σ(dur)。 9∶1 是正文的教学例子；缺失区间与 NULL 的覆盖另行检查。
 
-规格同时按 `upid` 和名称分组，避免同名进程、重启或 PID 复用被合并；`upid` 只在当前 Trace 内有效，跨 Trace 要另行对齐业务身份。这里求的是模块中可用内存区间的 `Σ(value × dur) / Σ(dur)`，没有限定某个业务窗口，采样缺失的区间也依然没被测到。固定模块中 anon/file RSS 缺失会传播为 NULL，shmem/swap 则按模块约定可补零；上线前应另外检查覆盖时间与数据源，分清每个缺项的含义再决定怎么补，不要把所有缺项都补成零。
+规格同时按 `upid` 和名称分组，避免同名进程、重启或 PID 复用被合并；`upid` 只在当前 Trace 内有效，跨 Trace 要另行对齐业务身份。这里求的是模块中可用内存区间的 `Σ(value × dur) / Σ(dur)`，没有限定某个业务窗口，采样缺失的区间也依然没被测到。固定模块中 anon/file RSS 缺失会传播为 NULL，shmem/swap 则按模块约定可补零。所以上线前我们还要另外检查覆盖时间与数据源，先分清每个缺项的含义再决定怎么补；零值只是选项之一，留给按模块约定可以补零的那类缺项。
 
 这份规格可以用子命令接口执行：
 
@@ -272,7 +272,7 @@ SELECT TopFiveProcesses(
 
 `upid` 是 Perfetto 在当前 Trace 内分配的进程唯一标识。按 `upid` 分组，可以避开系统进程号 PID 复用和同名进程合并的问题。`thread.is_idle` 标识内核空闲任务（Linux 上 PID 为 0），示例用 `t.is_idle = 0` 将它排除，避免把 CPU 空闲时间列入进程 CPU 消耗榜。
 
-榜单按原始纳秒总量排序，`cpu_time_ms` 只在展示时截为整数毫秒；多核上并行运行的 CPU 时间会相加，可能大于 Trace 的墙钟时长。`scheduled_thread_count` 统计的是 Trace 中出现过正时长、已闭合 `sched` 时间片的非空闲线程，进程创建过的全部线程要另行统计；`top_five_processes_output` 必须采用 `{TraceMetrics 扩展字段名}_output` 的形式，Trace Processor 靠这个命名约定找到根消息。
+榜单按原始纳秒总量排序，`cpu_time_ms` 只在展示时截为整数毫秒。多核上并行运行的 CPU 时间会相加，所以它可能大于 Trace 的墙钟时长。`scheduled_thread_count` 统计的是 Trace 中出现过正时长、已闭合 `sched` 时间片的非空闲线程，进程创建过的全部线程要另行统计。最后是视图名：`top_five_processes_output` 必须采用 `{TraceMetrics 扩展字段名}_output` 的形式，Trace Processor 靠这个命名约定找到根消息。
 
 <!-- gracker-diagram: ch14-04-05-cpu-ranking -->
 ![CPU 榜单保留实例与排序精度](../../assets/diagrams/ch14/ch14-04-05-cpu-ranking.png)
@@ -339,7 +339,7 @@ LIMIT 20;
 `TableOrSubquery` 和 `Expr` 是宏参数类型，分别表示表或子查询、普通 SQL 表达式；宏调用以 `!` 结尾，参数在查询真正执行前展开。查询里的 8 ms 只是筛选条件的示例值，判断一帧是否超期，要比较该帧自己的显示期限。
 
 
-供多人使用的 SQL，值得从查询页里拿出来，组织成自定义 SQL 包，再用 `TraceProcessorConfig.add_sql_packages` 或命令行 `--add-sql-package` 注册。包名相当于模块命名空间，用来避免团队模块与标准库或其他团队重名；包名、查询接口和测试 Trace 都应纳入版本控制。
+供多人使用的 SQL，我们会把它从查询页里拿出来，组织成自定义 SQL 包，再用 `TraceProcessorConfig.add_sql_packages` 或命令行 `--add-sql-package` 注册。包名相当于模块命名空间，用来避免团队模块与标准库或其他团队重名；包名、查询接口和测试 Trace 都应纳入版本控制。
 
 #### UI 命令宏
 
@@ -374,7 +374,9 @@ Perfetto UI 的宏是命名后的稳定命令序列。当前配置入口为 `Set
 ]
 ```
 
-`AddDebugSliceTrackWithPivot` 要求查询返回 `ts`、`dur`、`name` 和分组列。Pivot 表示按某列的不同取值拆成多条调试轨道；示例用包含 `upid` 的 `process_key` 区分当前 Trace 内的进程实例。我们再留意执行语义：固定版本 UI 的 `registerMacro()` 逐条 `await runCommand()`，没有逐条捕获异常，命令抛错或返回 rejected Promise 时当前宏会中断；命令内部自行处理错误并正常返回时才会继续。所以共享前要用代表性 Trace 检查每一步及失败路径。命令 ID 还要出现在 Perfetto 的稳定自动化参考中，避免依赖插件私有命令。
+`AddDebugSliceTrackWithPivot` 要求查询返回 `ts`、`dur`、`name` 和分组列。Pivot 表示按某列的不同取值拆成多条调试轨道；示例用包含 `upid` 的 `process_key` 区分当前 Trace 内的进程实例。
+
+我们再留意执行语义：固定版本 UI 的 `registerMacro()` 逐条 `await runCommand()`，没有逐条捕获异常，所以命令抛错或返回 rejected Promise 时当前宏会中断，命令内部自行处理错误并正常返回时才会继续。共享一个宏之前，我们要用代表性 Trace 检查每一步和失败路径。命令 ID 还要出现在 Perfetto 的稳定自动化参考中，避免依赖插件私有命令。
 
 <!-- gracker-diagram: ed14-04-sql-and-ui-macro-execution -->
 ![SQL 宏在查询前展开，UI 宏逐条执行命令](../../assets/diagrams/ch14/ed14-04-sql-and-ui-macro-execution.png)
@@ -409,7 +411,9 @@ Perfetto UI 擅长对一份轨迹做交互诊断。工作区、查询页和调�
 
 #### 固定二进制与工具版本记录
 
-Python 侧的入口是 `pip`：`pip install perfetto` 会安装 Perfetto Python 客户端。客户端默认按包内 prebuilt manifest 下载固定的 Trace Processor，也允许显式指定二进制；Python 包版本号与原生二进制版本号是两回事。例如本次复核的 `perfetto==0.57.2` 包内清单固定的是原生 v56.1；实际运行哪个版本，要看显式指定的二进制。本文示例的 `tools/perfetto/trace_processor` 应放置并验证所选 v57.2 二进制；Pandas 示例还需安装 `pandas`。CI（持续集成） 更适合固定 Python 依赖和二进制摘要；摘要就是用来确认文件内容未变的哈希值，应与版本一起写入报告。
+Python 侧的入口是 `pip`：`pip install perfetto` 会安装 Perfetto Python 客户端。客户端默认按包内 prebuilt manifest 下载固定的 Trace Processor，也允许显式指定二进制。Python 包版本号与原生二进制版本号是两回事：例如本次复核的 `perfetto==0.57.2` 包内清单固定的是原生 v56.1；实际运行哪个版本，要看显式指定的二进制。
+
+所以本文示例的 `tools/perfetto/trace_processor` 应放置并验证所选 v57.2 二进制；Pandas 示例还需安装 `pandas`。CI（持续集成） 更适合固定 Python 依赖和二进制摘要；摘要就是用来确认文件内容未变的哈希值，应与版本一起写入报告。
 
 
 下面的示例使用指定二进制查询 `slice` 表中最长的正时长事件：
@@ -472,7 +476,9 @@ with BatchTraceProcessor(trace_paths, config=config) as batch:
 
 图：slice 是通用事件视图，嵌套与并行会重复覆盖相同墙钟。 图中条长只示意包含关系；SUM(dur) 不自动得到业务独占耗时。
 
-来源列的名称取决于所用 Trace 地址 resolver，读取结果的代码要先确认实际列名，再决定怎么引用 `source` 这类名字。`BatchTraceProcessor` 会加载并保留本批所有 Trace 实例；worker 数量限制的只是加载与查询的并发，驻留实例数并不受它控制。内存不足时应先拆分输入批次，完成一批并关闭实例后再处理下一批。单批规模与并发数要按 Trace 内容和机器内存实测，压缩文件大小只能作为参考。官方文档给出的 `2 × 平均文件大小 × Trace 数量` 适合粗略起步，数据类型和压缩率会让实际占用明显偏离。
+来源列的名称取决于所用 Trace 地址 resolver，所以我们读取结果的代码要先确认实际列名，再决定怎么引用 `source` 这类名字。
+
+再看内存：`BatchTraceProcessor` 会加载并保留本批所有 Trace 实例；worker 数量限制的只是加载与查询的并发，驻留实例数并不受它控制。内存不足时，我们应先拆分输入批次，完成一批并关闭实例后再处理下一批。单批规模与并发数要按 Trace 内容和机器内存实测，压缩文件大小只能作为参考。官方文档给出的 `2 × 平均文件大小 × Trace 数量` 适合粗略起步，数据类型和压缩率会让实际占用明显偏离。
 
 <!-- gracker-diagram: ch14-04-12-batch-memory -->
 ![批处理实例与结果合并的生命周期](../../assets/diagrams/ch14/ch14-04-12-batch-memory.png)
@@ -483,7 +489,7 @@ with BatchTraceProcessor(trace_paths, config=config) as batch:
 
 #### 远程 Trace Processor 服务
 
-v57.2 与 Android 17 标签都已提供服务子命令。下面的命令在本机 9001 端口启动原生 Trace Processor，开放 RPC（Remote Procedure Call，远程过程调用） 接口供 Perfetto UI 探测：
+v57.2 和本文源码标签都已提供服务子命令。下面的命令在本机 9001 端口启动原生 Trace Processor，开放 RPC（Remote Procedure Call，远程过程调用） 接口供 Perfetto UI 探测：
 
 ```bash
 trace_processor server http --ip-address 127.0.0.1 --port 9001 trace.perfetto-trace
@@ -498,13 +504,13 @@ trace_processor server http --ip-address 127.0.0.1 --port 9001 trace.perfetto-tr
 
 图：UI 或封装客户端把查询交给本机原生进程，Trace 数据驻留在主机。 原生进程仍受主机内存限制；版本与 RPC 协议需成套验证。
 
-服务应只监听回环地址，即仅本机可访问的 `127.0.0.1` 或 `::1`。Trace 可能包含进程名、文件路径、埋点文本和业务标识，9001 端口要留在本机，避免直接暴露到共享网络。UI 和服务器版本相差过大时还可能出现 RPC 版本不匹配，升级时要成套验证。
+服务应只监听回环地址，即仅本机可访问的 `127.0.0.1` 或 `::1`。Trace 可能包含进程名、文件路径、埋点文本和业务标识，所以 9001 端口要留在本机，避免直接暴露到共享网络。UI 和服务器版本相差过大时还可能出现 RPC 版本不匹配，我们升级时要成套验证。
 
 ### 把 Perfetto 放进持续集成
 
 #### 测量值与诊断证据的分工
 
-AndroidX Macrobenchmark 是在 Android 设备上重复执行启动、滚动等场景的基准测试库。它会输出 Benchmark JSON，并为每次测量保存一份 Perfetto Trace。持续集成中的门禁是根据测量结果自动决定构建是否允许继续；可以分两层处理：
+AndroidX Macrobenchmark 是在 Android 设备上重复执行启动、滚动等场景的基准测试库。它会输出 Benchmark JSON，并为每次测量保存一份 Perfetto Trace。持续集成中的门禁，是根据测量结果自动决定构建是否允许继续；我们把它分两层处理：
 
 - Benchmark JSON 作为门禁的主要数值来源；
 - Perfetto SQL 或 Trace Summarization 生成诊断指标，并保留异常样本的原始轨迹。
@@ -523,7 +529,7 @@ AndroidX Macrobenchmark 是在 Android 设备上重复执行启动、滚动等�
 5. Perfetto Python 包、Trace Processor 二进制版本与摘要；
 6. 指标规格、SQL 包和门禁策略的版本。
 
-官方文档不建议用模拟器数值代表用户设备。固定真机适合代码合并前的自动门禁；共享设备池更适合趋势观察和夜间复测。低电量、可调试 APK、未配置为 profileable（允许性能分析）的 APK，这类 Macrobenchmark 配置错误要逐项处理；统一忽略的话，不同运行可能处于不同测量条件，比较就失真了。
+官方文档不建议用模拟器数值代表用户设备，固定真机适合代码合并前的自动门禁，共享设备池更适合趋势观察和夜间复测。Macrobenchmark 的配置错误要逐项处理，低电量、可调试 APK、未配置为 profileable（允许性能分析）的 APK 都在这一类里；统一忽略的话，不同运行可能处于不同测量条件，比较就失真了。
 
 按官方示例模块名，本地连接真机时可以这样运行整组基准：
 
@@ -539,7 +545,9 @@ Gradle（Android 项目常用的构建系统） 会把 Benchmark JSON 和每次�
 
 “变慢 10%”或“p 值小于 0.05”这类通用数字，我们要先问它在自己的设备上是否成立。p 值来自假设检验，只有结合实验设计、样本数和预先选择的检验方法才有意义。做法是在固定设备和固定构建条件下反复运行未改代码，测出设备与场景自身的自然波动，再为每个场景制定阈值和复测策略。
 
-下面的脚本只读取 Macrobenchmark JSON 中 `metrics.<指标>.runs` 的每次迭代标量，例如非负、越低越好的启动耗时；帧采样等 `sampledMetrics.<指标>.runs` 是嵌套数组，需要单独的聚合与实验单位设计。脚本先检查当前报告和基线的机型与系统指纹，再比较指定标量指标的中位数。这里的基线指已批准、用于比较的历史结果，中位数是样本排序后的中间值。阈值由调用者从版本库中的场景策略传入。
+下面的脚本只读取 Macrobenchmark JSON 中 `metrics.<指标>.runs` 的每次迭代标量，例如非负、越低越好的启动耗时；帧采样等 `sampledMetrics.<指标>.runs` 是嵌套数组，需要单独的聚合与实验单位设计。
+
+脚本先检查当前报告和基线的机型与系统指纹，再比较指定标量指标的中位数。这里的基线指已批准、用于比较的历史结果，中位数是样本排序后的中间值。阈值由调用者从版本库中的场景策略传入。
 
 ```python
 #!/usr/bin/env python3
@@ -632,7 +640,9 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-脚本不内置阈值，拒绝空样本、非数值/非有限/负样本、非法阈值与零基线中位数；无效输入以非零状态失败，超过阈值返回 2，通过返回 0。业务要求的最小样本数要由正式流水线另行校验。比值计算适用于“数值越低越好”且基线中位数大于零的指标；基线为零、可能为负或方向相反的指标要改用对应规则。首次超过阈值后，应在同一设备复测，并把两轮报告与 Trace 一起交给评审，场景参数、编译模式和样本数的校验也放在正式流水线里。
+脚本本身不内置阈值，也会拒绝空样本、非数值/非有限/负样本、非法阈值与零基线中位数；无效输入以非零状态失败，超过阈值返回 2，通过返回 0。业务要求的最小样本数，要由正式流水线另行校验。
+
+比值计算适用于“数值越低越好”且基线中位数大于零的指标；基线为零、可能为负或方向相反的指标要改用对应规则。首次超过阈值后，我们应在同一设备复测，并把两轮报告与 Trace 一起交给评审；场景参数、编译模式和样本数的校验，同样放在正式流水线里。
 
 <!-- gracker-diagram: ch14-04-15-finite-gate -->
 ![标量门禁先验证输入，再比较中位数](../../assets/diagrams/ch14/ch14-04-15-finite-gate.png)
@@ -744,7 +754,7 @@ void ConfigureDisplay(Display& display) {
 }
 ```
 
-`libcutils/include/cutils/trace.h` 还提供 `ATRACE_BEGIN` / `ATRACE_END` 宏，使用编译单元里定义的 `ATRACE_TAG`。这套接口属于平台私有 API，普通应用应使用 SDK `Trace` 或 NDK `ATrace_*`，不要把 `libcutils` 头文件当作稳定的 NDK 接口。
+`libcutils/include/cutils/trace.h` 还提供 `ATRACE_BEGIN` / `ATRACE_END` 宏，使用编译单元里定义的 `ATRACE_TAG`。这套接口属于平台私有 API；普通应用应使用 SDK `Trace` 或 NDK `ATrace_*`，`libcutils` 头文件则不在稳定的 NDK 接口之列。
 
 应用 Trace Point 只有被采集配置允许时才会出现在系统 Trace 中。下面的 Android Perfetto 配置通过 `atrace_apps` 包名允许列表，启用目标应用的 `TRACE_TAG_APP` 分类事件：
 
@@ -794,7 +804,9 @@ void RenderFrame() {
 }
 ```
 
-`kSystemBackend` 连接系统中的 Perfetto 追踪服务 `traced`，采集会话由外部 Perfetto 客户端控制。`Initialize()` 与 `Register()` 只注册能力，外部会话还需启用 `track_event` 数据源并允许相应 category；前面的 `linux.ftrace/atrace_apps` 配置只管平台 ATrace，TrackEvent 走的是另一套配置。该模式适合能控制设备和部署的本地调试或实验室环境。`kInProcessBackend`（进程内后端） 则要在本进程创建、配置并启动 tracing session，所得 Trace 只包含本进程数据，系统调度要另外采；两种后端可以同时注册，输出仍然按各自会话分开。
+`kSystemBackend` 连接系统中的 Perfetto 追踪服务 `traced`，采集会话由外部 Perfetto 客户端控制。`Initialize()` 与 `Register()` 只注册能力，外部会话还需启用 `track_event` 数据源并允许相应 category；前面的 `linux.ftrace/atrace_apps` 配置只管平台 ATrace，TrackEvent 走的是另一套配置。该模式适合能控制设备和部署的本地调试或实验室环境。
+
+`kInProcessBackend`（进程内后端） 则要在本进程创建、配置并启动 tracing session，所得 Trace 只包含本进程数据，系统调度要另外采。两种后端可以同时注册，输出仍然按各自会话分开。
 
 <!-- gracker-diagram: ed14-04-event-source-and-session-matching -->
 ![埋点接口、数据源与会话控制者按三条路径匹配](../../assets/diagrams/ch14/ed14-04-event-source-and-session-matching.png)
@@ -805,7 +817,7 @@ TrackEvent 已支持时间片、计数器、Flow（事件之间的因果连线�
 
 自定义 `perfetto::DataSource<T>` 的门槛更高。它能写自定义数据包，但 Trace Processor 也要具备对应导入逻辑。
 
-只定义一个独立 `.proto`，指望代码生成器产生的 setter（字段写入方法） 自动进入上游 `TracePacket`，这条路走不通；`TracePacket` 是 Perfetto Trace 的顶层数据包容器，缺少平台 protobuf 扩展、descriptor 或自定义导入器，这类代码就形成不了可查询的结构化数据。
+只定义一个独立 `.proto`，指望代码生成器产生的 setter（字段写入方法） 自动进入上游 `TracePacket`，这条路走不通；`TracePacket` 是 Perfetto Trace 的顶层数据包容器，这类代码要形成可查询的结构化数据，还需要平台 protobuf 扩展、descriptor 或自定义导入器其中之一。
 
 <!-- gracker-diagram: ch14-04-22-typed-import -->
 ![结构化业务字段需要可识别的导入路径](../../assets/diagrams/ch14/ch14-04-22-typed-import.png)
@@ -911,14 +923,14 @@ Android 版本与 host 工具版本是两条独立的版本线，要分开对待
 | HTML 报告 | 分享一次完整调查 | 保留结论、限制和证据入口 |
 | analysis result snapshot（分析结果快照） | 跨窗口、跨人员、跨版本比较 | 保存标准化指标、证据引用和报告身份 |
 
-四类产物的保存周期不同。聊天答案可以随会话结束；snapshot 和报告则要携带指标来源、证据引用、运行模式、provider（模型服务提供方）、runtime 和部分失败原因。团队做回归分析时应优先保存 snapshot 或报告——后来的人如果只有一句模型结论，就无从确认它来自 trace 数据、外部知识，还是模型推断。
+四类产物的保存周期不同。聊天答案可以随会话结束；snapshot 和报告则要携带指标来源、证据引用、运行模式、provider（模型服务提供方）、runtime 和部分失败原因。团队做回归分析时，我们应优先保存 snapshot 或报告，因为后来的人如果只有一句模型结论，就分不清它来自 trace 数据、外部知识，还是模型推断。
 
 
-SmartPerfetto 处理的是单条和少量 trace，线上性能平台另有分工。线上第 90 / 99 百分位值（P90 / P99（第 90 / 99 百分位值））、慢帧率和启动耗时用于判断影响范围与趋势；少量代表性 trace 用于解释阶段耗时、线程状态和资源竞争怎样变化。两类材料的采样方式不同，复盘时应并列呈现；拿一条 trace 推导全量用户分布，结论是站不住的。
+SmartPerfetto 处理的是单条和少量 trace，线上性能平台另有分工。线上第 90 / 99 百分位值（P90 / P99（第 90 / 99 百分位值））、慢帧率和启动耗时用于判断影响范围与趋势；少量代表性 trace 用于解释阶段耗时、线程状态和资源竞争怎样变化。两类材料的采样方式不同，复盘时我们应把它们并列呈现；拿一条 trace 去推导全量用户分布，结论是站不住的。
 
 ### Perfetto AI Assistant 的最小工作流
 
-一次最小分析包含五个动作：加载 `.pftrace` 或 `.perfetto-trace`，说明包名与问题，限定场景或时间窗，选择分析模式，检查报告中的证据。如果已经在 Perfetto UI 选中 area（时间区间） 或 track event（时间线事件），前端可以只把该选区作为上下文提交给后端。选区只缩小查询范围，根因是否就在其中，还要靠进一步的查证。
+一次最小分析包含五个动作：加载 `.pftrace` 或 `.perfetto-trace`，说明包名与问题，限定场景或时间窗，选择分析模式，检查报告中的依据。如果已经在 Perfetto UI 选中 area（时间区间） 或 track event（时间线事件），前端可以只把该选区作为上下文提交给后端。选区只缩小查询范围，根因是否就在其中，还要靠进一步的查证。
 
 `fast`、`full`、`auto` 控制分析 Agent 可以使用的工具范围、运行时间和模型调用量：
 
@@ -931,15 +943,15 @@ SmartPerfetto 处理的是单条和少量 trace，线上性能平台另有分工
 引用 reference trace（对照轨迹）、已注册源码或私有知识源时，后端会把 `fast` / `auto` 解析为 `full`，以便调用这些材料所需的工具。
 
 
-Smart Profile 负责选择分析场景：preview 阶段先识别可分析的时间段，用户选中启动、滑动、点击、导航、设备状态或 ANR 后，系统再创建对应的深度分析 run（一次分析执行）。Smart Profile 决定“分析哪段场景”，`fast` / `full` 决定“投入多少工具和运行时间”，两者是不同设置。
+Smart Profile 负责选择分析场景：preview 阶段先识别可分析的时间段，我们选中启动、滑动、点击、导航、设备状态或 ANR 后，系统再创建对应的深度分析 run（一次分析执行）。Smart Profile 决定“分析哪段场景”，`fast` / `full` 决定“投入多少工具和运行时间”，两者是不同设置。
 
-模型并不直接读取整份 trace 字节。后端先通过 `trace_processor_shell`、SQL 和 Skill 取数，再把结构化结果、经过行列截断的表格片段、选区上下文及允许使用的报告片段交给 runtime；这样既限制了模型上下文大小，也让诊断先经过查询接口。数据外发的风险仍然存在：工具结果可能包含进程名、线程名、slice 文本或业务标识，使用外部 provider 前要评估脱敏与合规要求。
+整份 trace 字节并不直接交给模型。后端先通过 `trace_processor_shell`、SQL 和 Skill 取数，再把结构化结果、经过行列截断的表格片段、选区上下文及允许使用的报告片段交给 runtime；这样既限制了模型上下文大小，也让诊断先经过查询接口。数据外发的风险仍然存在：工具结果可能包含进程名、线程名、slice 文本或业务标识，使用外部 provider 前我们要先评估脱敏与合规要求。
 
-复核时要记录 Result ID（一次分析结果的标识）、`evidenceRefId`（证据引用标识）、表格行列、查询限制和 runtime 身份。只反馈“回答不对”不足以定位缺陷；这些字段能帮维护者区分 SQL 条件或单位错误、Skill 兼容问题、trace 数据源缺失、模型推断过度，以及报告展示错误。
+我们复核时要记录 Result ID（一次分析结果的标识）、`evidenceRefId`（证据引用标识）、表格行列、查询限制和 runtime 身份。只反馈“回答不对”还不足以定位缺陷；这些字段能帮维护者区分 SQL 条件或单位错误、Skill 兼容问题、trace 数据源缺失、模型推断过度，以及报告展示错误。
 
 ### YAML Skill 与场景策略的分层设计
 
-把可复用分析写成一段提示词，还是写成可执行的定义，直接决定它能否被测试。SmartPerfetto 把可复用分析分成 Skill、strategy 和 template 三层；v1.3.0 仓库中的 Skill 是可执行的 YAML 分析定义，和一段提示词是两回事。
+我们把可复用分析写成一段提示词，还是写成可执行的定义，直接决定它能否被测试。SmartPerfetto 把可复用分析分成 Skill、strategy 和 template 三层；v1.3.0 仓库中的 Skill 是可执行的 YAML 分析定义，和一段提示词是两回事。
 
 Skill 可以声明参数、SQL、其他 Skill 引用、迭代、并行、条件分支、诊断输出和展示 schema，目录按 atomic（单项查询）、composite（组合查询）、comparison（对比）、deep（深入分析）、pipelines（多步流程）、modules（共用模块） 与 vendor（厂商扩展） 七类组织；文件数量会随版本变化，以仓库实际结构为准。
 
@@ -959,7 +971,7 @@ Skill 输出经兼容适配器转换为 `DataEnvelope`，即 SmartPerfetto 的�
 
 ### SQL guardrail（规则式风险检查）、stdlib 文档与证据来源索引
 
-写 Perfetto SQL 时有几类高频错误：工具升级后表或字段发生变化；漏写 stdlib module（PerfettoSQL 标准库模块）；忽略 `dur = -1` 表示事件尚未闭合；混用 Trace Processor 内部的 `utid/upid`（Trace Processor 内部唯一 ID） 和操作系统的 `tid/pid`（操作系统线程/进程 ID）；没有限制时间窗；以及在大表上执行没有范围限制的 JOIN。
+我们写 Perfetto SQL 时有几类高频错误：工具升级后表或字段发生变化；漏写 stdlib module（PerfettoSQL 标准库模块）；忽略 `dur = -1` 表示事件尚未闭合；混用 Trace Processor 内部的 `utid/upid`（Trace Processor 内部唯一 ID） 和操作系统的 `tid/pid`（操作系统线程/进程 ID）；没有限制时间窗；以及在大表上执行没有范围限制的 JOIN。
 
 SmartPerfetto 对用户直接提交的 raw SQL（用户直接提交的 SQL） 和 Skill SQL 使用不同的 include 构建路径：raw SQL 根据生成的 stdlib symbol index（标准库符号索引）分析依赖，按固定顺序补入 `INCLUDE PERFETTO MODULE ...;`；Skill 执行器则按 Skill 声明构造 include。自动补全只覆盖索引中已知的符号，symbol index 为空或语句识别不出来时，查询仍要显式写出 include。
 
@@ -985,7 +997,7 @@ guardrail 覆盖的是规则里已经列出的风险，规则之外的正确性�
 
 ### 多 Trace 对比与性能回归判断
 
-SmartPerfetto 支持两类对比。raw reference trace 对比要求当前会话同时能够访问 current 与 reference 两份原始 trace，适合围绕同一问题继续写查询。analysis result snapshot 对比读取已经完成的分析产物，适合版本回归、A/B、多候选结果和跨窗口复盘；这项对比只使用快照中保存的标准化指标与证据引用，不会重新查询原始 trace。
+比较两份 trace 时，SmartPerfetto 支持两类对比。raw reference trace 对比要求当前会话同时能够访问 current 与 reference 两份原始 trace，适合围绕同一问题继续写查询。analysis result snapshot 对比读取已经完成的分析产物，适合版本回归、A/B、多候选结果和跨窗口复盘；这项对比只使用快照中保存的标准化指标与证据引用，不会重新查询原始 trace。
 
 <!-- gracker-diagram: ch14-04-32-two-comparisons -->
 ![原始对照与快照对照的两条路径](../../assets/diagrams/ch14/ch14-04-32-two-comparisons.png)
@@ -999,14 +1011,20 @@ SmartPerfetto 支持两类对比。raw reference trace 对比要求当前会话�
 - CPU：主线程 Running/Runnable、大核占比、平均频率；
 - 环境：trace 时长、设备型号、Android 版本和抓取配置摘要。
 
-标准回填的范围更窄，只包含 `startup.total_ms`、`scrolling.avg_fps`、`scrolling.frame_count`、`scrolling.jank_count` 和 `scrolling.jank_rate_pct`。特别要注意 v1.3.0 的默认回填 SQL：启动从整份 Trace 的 `android_startups` 中取最大非 NULL `dur`，没有包名或场景窗口过滤；滑动读取整份 Trace 所有正时长 `actual_frame_timeline_slice`，没有进程、Layer、token 去重或场景窗口限制。因此这些回填值只能先作为全局候选，“目标应用启动耗时”或“某次滑动 FPS”这样的命名要等校验之后才能用。正式回归要改用已校验身份、窗口和帧口径的 Skill/SQL，并在 golden Trace 上验证。TTFD（Time to Full Display，完全显示耗时）、PSS（按共享比例分摊的内存）、Java/Native Heap、DMA-BUF（Linux 设备驱动间共享的缓冲区）、bitmap、RSS 和 swap 等指标可以由 Skill、SQL 或报告模板提供，不在 v1.3.0 的内置回填集合里。缺失字段要显示为 missing metric，按零值参与比较会制造假象。
+标准回填的范围更窄，只包含 `startup.total_ms`、`scrolling.avg_fps`、`scrolling.frame_count`、`scrolling.jank_count` 和 `scrolling.jank_rate_pct`。
+
+我们要先看清 v1.3.0 默认回填 SQL 的取数范围：启动从整份 Trace 的 `android_startups` 中取最大非 NULL `dur`，没有包名或场景窗口过滤；滑动读取整份 Trace 所有正时长 `actual_frame_timeline_slice`，没有进程、Layer、token 去重或场景窗口限制。因此这些回填值只能先作为全局候选，“目标应用启动耗时”或“某次滑动 FPS”这样的命名要等校验之后才能用。正式回归要改用已校验身份、窗口和帧统计方式的 Skill/SQL，并在 golden Trace 上验证。
+
+TTFD（Time to Full Display，完全显示耗时）、PSS（按共享比例分摊的内存）、Java/Native Heap、DMA-BUF（Linux 设备驱动间共享的缓冲区）、bitmap、RSS 和 swap 等指标可以由 Skill、SQL 或报告模板提供，不在 v1.3.0 的内置回填集合里。缺失字段要显示为 missing metric；按零值参与比较会制造假象。
 
 <!-- gracker-diagram: ch14-04-33-global-backfill -->
 ![v1.3.0 默认回填是全局候选](../../assets/diagrams/ch14/ch14-04-33-global-backfill.png)
 
 图：默认 SQL 未限制应用、Layer 和业务窗口，需验证后才可用于场景回归。 启动取全局最大 dur，帧统计可混入多进程、多 Layer 与 SF 行。
 
-v1.3.0 的变化高亮同时使用相对阈值和按单位设置的绝对阈值。通用相对阈值为 5%；`ms` 为 5 ms，`fps` 为 1 fps，百分比为 1 个百分点，计数为 1，字节为 1 MiB，纳秒为 5,000,000 ns。规则比较绝对变化幅度和相对变化幅度，增加与减少都可能高亮。当数值有效且 assessment 不是 `same/unknown` 时，时间、FPS、字节与纳秒指标需达到绝对阈值，并在相对变化有限时同时达到 5%；相对变化为 NULL 或非有限数时仅检查绝对阈值。百分比和计数满足绝对或相对幅度阈值之一即可。未匹配绝对单位时，有有限相对变化用 5%，否则用绝对变化幅度大于 `1e-9` 的兜底。
+v1.3.0 的变化高亮同时使用相对阈值和按单位设置的绝对阈值。通用相对阈值为 5%；`ms` 为 5 ms，`fps` 为 1 fps，百分比为 1 个百分点，计数为 1，字节为 1 MiB，纳秒为 5,000,000 ns。规则比较绝对变化幅度和相对变化幅度，增加与减少都可能高亮。
+
+具体到分支：当数值有效且 assessment 不是 `same/unknown` 时，时间、FPS、字节与纳秒指标需达到绝对阈值，并在相对变化有限时同时达到 5%；相对变化为 NULL 或非有限数时仅检查绝对阈值。百分比和计数满足绝对或相对幅度阈值之一即可。未匹配绝对单位时，有有限相对变化用 5%，否则用绝对变化幅度大于 `1e-9` 的兜底。
 
 <!-- gracker-diagram: ch14-04-34-highlight-threshold -->
 ![变化高亮按单位选择判断分支](../../assets/diagrams/ch14/ch14-04-34-highlight-threshold.png)
@@ -1044,7 +1062,7 @@ v1.3.0 注册了五种可用于正式运行的 runtime：
 | `opencode` | 隔离的 OpenCode server / SDK | 仅 custom provider；不读取用户本机 OpenCode 项目状态 |
 | `qoder-agent-sdk` | Qoder Agent SDK / `qodercli` | custom provider 或显式 env；SDK 为可选依赖 |
 
-Qoder SDK 不随默认 Docker、portable 或 npm 安装提供，启用前要审阅它的独立条款，并显式安装 optional peer（可选的同级依赖） 依赖。Pi、OpenCode、Qoder 在 SmartPerfetto 里拿到的只是按请求生成的分析工具，别按通用 coding agent 的文件、shell 或网络权限去理解。
+Qoder SDK 不随默认 Docker、portable 或 npm 安装提供，启用前要审阅它的独立条款，并显式安装 optional peer（可选的同级依赖） 依赖。Pi、OpenCode、Qoder 在 SmartPerfetto 里拿到的只是按请求生成的分析工具，和通用 coding agent 的文件、shell 或网络权限是两回事。
 
 新建 session 时，系统依次检查请求指定的 `providerId`、Provider Manager 当前 active provider、`SMARTPERFETTO_AGENT_RUNTIME`，最后回到默认的 `claude-agent-sdk`。请求明确指定的 provider 不存在时会 fail-fast，即立即返回明确错误。这段顺序针对未传 `runtimeOverride`、未显式传 `providerId: null`、未启用 experimental runtime 的常规新请求；选择器对这些显式选项另有分支。
 
@@ -1058,13 +1076,13 @@ v1.3.0 的会话快照还有一个缺口。常规 runtime 选择器已经接受 
 
 图：原文SmartPerfettov1.3.0常规新请求限定未传runtimeOverride/未显式providerId:null/未启experimental，依请求providerId→activeprofile→runtimeenv→默认Claude选择，不适用才下一层，显式provider不存在failfast。历史用已保存provider/runtime，绑定provider删除立即失败，env/default保存override优先当前env，不受后来active影响。纯envQoder选择器可运行但snapshot解析没Qoder，身份保存情况存疑，应在修复版本上回归或新建。真实身份用鉴权/api/runtime-health核验，公开/health仅存活，backendtoken与providerkey不同。
 
-排障时要读取需要鉴权的 `GET /api/runtime-health`，检查 runtime、模型和 credential source（凭证来源）。公开的 `GET /health` 只表示服务进程存活；要确认分析 runtime 已按预期切换，仍以 `GET /api/runtime-health` 的结果为准。
+我们排障时要读取需要鉴权的 `GET /api/runtime-health`，检查 runtime、模型和 credential source（凭证来源）。公开的 `GET /health` 只表示服务进程存活；要确认分析 runtime 已按预期切换，仍以 `GET /api/runtime-health` 的结果为准。
 
 ### 运行分发、权限与隐私
 
 运行方式应按维护责任选择。Docker 适合服务端部署；三平台 portable（免安装便携版）自带 Node.js 24、后端、预构建前端和固定的 trace processor；源码运行适合维护 Skill、strategy 与后端；npm CLI 提供 `smp` / `smartperfetto`，复用同一套 runtime、MCP（Model Context Protocol） 工具、报告和 session snapshot，但不启动 Web UI。批处理、CI 或内部服务可以使用 CLI / API / MCP。
 
-部署者设置 `SMARTPERFETTO_API_KEY` 后，受保护 API 要携带相应凭证；企业用户还可以使用带角色与 scope（权限范围） 的持久 API key。后端 API key 保护的是 SmartPerfetto 服务入口，provider key 授权的是模型服务，两者不可混用。把服务暴露到非可信网络时，还要限制上传大小、代理超时、报告下载与管理接口。
+部署者设置 `SMARTPERFETTO_API_KEY` 后，受保护 API 要携带相应凭证；企业用户还可以使用带角色与 scope（权限范围） 的持久 API key。后端 API key 保护的是 SmartPerfetto 服务入口，provider key 授权的是模型服务，各管各的。把服务暴露到非可信网络时，还要限制上传大小、代理超时、报告下载与管理接口。
 
 trace 可能含有进程名、线程名、业务路径、URL 片段、用户操作节奏、设备信息与 slice 参数。上传给 provider 的内容片段、Result ID、HTML 报告、日志、workspace（隔离的工作空间） 分享和过期清理都应按敏感数据管理。
 
@@ -1090,7 +1108,7 @@ SmartPerfetto 只能分析调用方有权提供的 trace。Perfetto SDK 或 Andr
 | ProfilingManager | Android 15（API 35）起的受控 profiling 请求 | 系统返回的 profiling 结果 |
 | APM 平台 | 长期线上趋势、分位值、告警 | 指标、事件、抽样现场 |
 
-开发期可以分析单条 trace，专项排障可以积累 Skill 与模板，灰度回归可以把异常样本与 baseline snapshot 比较。Agent 生成的因果结论，最终仍要回到 Perfetto UI 或 SQL 结果复核。涉及渲染链时，还要按 App、BufferQueue、SurfaceFlinger、HWC（Hardware Composer，硬件合成器） 和显示设备五段组织材料、逐段判断，而不是用一个长 slice 代替整条链。
+开发期可以分析单条 trace，专项排障可以积累 Skill 与模板，灰度回归可以把异常样本与 baseline snapshot 比较。Agent 生成的因果结论，最终仍要回到 Perfetto UI 或 SQL 结果复核。涉及渲染链时，还要按 App、BufferQueue、SurfaceFlinger、HWC（Hardware Composer，硬件合成器） 和显示设备五段组织材料、逐段判断；一个长 slice 代替不了整条链。
 
 ### Skill 质量评估与回归测试
 
@@ -1110,7 +1128,7 @@ Skill 进入团队流程后，我们就要按可执行代码来维护它。最�
 
 ### 企业内部 Trace 分析平台接入清单
 
-企业接入前要确定 trace 存储、留存周期、报告可见范围、provider 凭证归属、模型请求出网策略、脱敏规则和审计范围。tenant 表示租户，workspace 表示租户内隔离的工作空间。表中的项目应落实到部署配置、权限测试和删除演练，写进文档只是第一步。
+企业接入前，我们先要确定 trace 存储、留存周期、报告可见范围、provider 凭证归属、模型请求出网策略、脱敏规则和审计范围。tenant 表示租户，workspace 表示租户内隔离的工作空间。表中的项目应落实到部署配置、权限测试和删除演练，写进文档只是第一步。
 
 | 维度 | 建议检查项 |
 | --- | --- |
@@ -1151,7 +1169,7 @@ SmartPerfetto 的企业迁移阶段决定 trace metadata（文件路径、归属
 
 该启动检查只验证确认开关，数据一致性要靠切换前的准备来保证。运维人员应在设置确认开关前完成 filesystem 与 DB 的 reconciliation（逐项比对并处理不一致记录），并验证可用于恢复的快照。
 
-诊断环境阶段时，可用下面的命令只打印两个迁移开关，不要把数据库口令或 provider key 写入工单：
+诊断环境阶段时，我们用下面的命令只打印两个迁移开关，工单里也只贴这两行就够；数据库口令和 provider key 都不在输出里。
 
 ```bash
 printf 'phase=%s\n' "${SMARTPERFETTO_ENTERPRISE_MIGRATION_PHASE:-<unset>}"
@@ -1162,7 +1180,7 @@ printf 'cutover_confirmed=%s\n' "${SMARTPERFETTO_ENTERPRISE_CUTOVER_CONFIRMED:-<
 
 `cutover` 阶段的 `readTraceMetadataForContext()` 只按当前 RequestContext 中的 tenant、workspace 和 owner 权限范围查询 `trace_assets`；查不到就返回 `null`，不会改查旧文件系统。
 
-RequestContext 表示这次请求携带的身份与授权信息，RBAC（Role-Based Access Control） 表示按角色授予访问权限。假如这一步失败后悄悄改查文件系统，就可能绕过 DB 上的 RBAC 检查，还会掩盖尚未迁移的数据，所以别把这种回退当成修复 404 的手段。
+RequestContext 表示这次请求携带的身份与授权信息，RBAC（Role-Based Access Control） 表示按角色授予访问权限。假如这一步失败后悄悄改查文件系统，就可能绕过 DB 上的 RBAC 检查，还会掩盖尚未迁移的数据，所以这种回退要排除在 404 的修复手段之外。
 
 遇到切换后的 404，可按以下顺序排查：
 
@@ -1195,7 +1213,7 @@ RequestContext 表示这次请求携带的身份与授权信息，RBAC（Role-Ba
 
 ## 小结
 
-Perfetto 自动化要从一条可复用 SQL 开始，再逐步扩展到 Trace Summary、批处理、CI 回归和团队分析平台。扩展过程中，每个数值都要保留 trace 身份、查询、单位、样本数和工具版本；Agent、provider 或企业存储只是执行与治理层，改变不了 trace 缺字段、缺因果链时的证据上限。
+Perfetto 自动化要从一条可复用 SQL 开始，再逐步扩展到 Trace Summary、批处理、CI 回归和团队分析平台。扩展过程中，每个数值都要保留 trace 身份、查询、单位、样本数和工具版本。结论能有多少依据，由 trace 本身决定；Agent、provider 或企业存储只是执行与治理层，trace 缺字段、缺因果链时，它们也补不出新的依据。
 
 
 ## 参考资料
