@@ -9369,6 +9369,66 @@
       "status": "appended",
       "title": "Android Keep Rules 解读，直接影响 Google Play 上架和曝光Google 最近发的 《Shi"
     },
+    "source/juejin-android/2026-12-11-76756264-三星安卓系统BUG排查记录：云闪付、铁路.md": {
+      "chapter": "待分类",
+      "entry_id": "350aad60fe88de7a",
+      "last_appended": "2026-12-11T05:25:19.048080+08:00",
+      "last_seen": "2026-12-11T05:25:19.048080+08:00",
+      "mtime": 1796933666.8317823,
+      "score": 24,
+      "sha256": "ce69aefee8550f02b0c21705e4106fdba1ace62d5d2ae0ec13cb1bcf20ea8506",
+      "size": 33470,
+      "status": "appended",
+      "title": "三星安卓系统BUG排查记录：云闪付、铁路12306、个人所得税、中国移动等App，长期闪退的根本原因分析这次我在三星On"
+    },
+    "source/juejin-android/2026-12-11-76809960-日常修改，3秒生效：腾讯音乐 Andro.md": {
+      "chapter": "待分类",
+      "entry_id": "0f6a58aee00c259d",
+      "last_appended": "2026-12-11T05:25:19.048080+08:00",
+      "last_seen": "2026-12-11T05:25:19.048080+08:00",
+      "mtime": 1796933666.831262,
+      "score": 19,
+      "sha256": "bba3419e5c8774a31624fe71bf53b01a466af0e314ffc690242613ed2b23495f",
+      "size": 33822,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件"
+    },
+    "source/juejin-android/2026-12-11-76940645-Android 以后可能不会再有横竖屏适.md": {
+      "chapter": "待分类",
+      "entry_id": "83632614f7621e73",
+      "last_appended": "2026-12-11T05:25:19.048080+08:00",
+      "last_seen": "2026-12-11T05:25:19.048080+08:00",
+      "mtime": 1796933666.832079,
+      "score": 15,
+      "sha256": "bc315d213ae744106969e07b4ef17342857187bb689a2fe8cd53c0611afc5347",
+      "size": 15505,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了各位 Android 爱好者们，大家好。 多年来，几乎所有的 Android"
+    },
+    "source/juejin-android/2026-12-11-77086493-同一个 App，五种手机五种死法：202.md": {
+      "chapter": "待分类",
+      "entry_id": "f62090092a9329a1",
+      "last_appended": "2026-12-11T05:25:19.048080+08:00",
+      "last_seen": "2026-12-11T05:25:19.048080+08:00",
+      "mtime": 1796933666.8315473,
+      "score": 22,
+      "sha256": "f649769bf1179d775a5d9348f4211153380803e32bdf7da81441c7b9f7fb16ee",
+      "size": 52265,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
+    "source/juejin-android/2026-12-11-77119559-为什么成熟 Android 项目几乎看不.md": {
+      "chapter": "待分类",
+      "entry_id": "a677ebeaddf3e6e3",
+      "last_appended": "2026-12-11T05:25:19.048080+08:00",
+      "last_seen": "2026-12-11T05:25:19.048080+08:00",
+      "mtime": 1796933666.8323193,
+      "score": 14,
+      "sha256": "03e1265cd3f405b8326d24c16f74fb836fbc1a655d2bec0f7e0ef8a367ec1eaa",
+      "size": 8463,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13258,24 +13318,24 @@
     }
   },
   "last_report": {
-    "appended": 2,
-    "considered": 2,
-    "cutoff": "2026-12-09T05:20:19.018539+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-10.md",
+    "appended": 5,
+    "considered": 5,
+    "cutoff": "2026-12-10T05:20:19.080471+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-11.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2724,
+    "scanned": 2729,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1247
+      "unchanged": 1249
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-10T05:25:19.080471+08:00",
+  "last_run_at": "2026-12-11T05:25:19.048080+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
