@@ -18368,6 +18368,48 @@
       "summary": "heapprofd 小节遗漏 ART 模式版本、回收可见性与旧版 ABI 限制",
       "type": "api-availability",
       "updated_at": "2026-12-09T22:40:38.922381+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "已补齐 @UiThread、Activity Context 与同 Context 构造要求、旧 View 离窗且 parent 为 null、重新挂载销毁旧 View，以及官方 key(webContent) 的内容身份边界。Web alpha01 WebContent.kt 76-146 与官方 WebContentPage 逐条核对；来源/正文契约断言通过，见 SE11。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261210-080518-a0e03f55",
+      "created_at": "2026-12-10T08:11:46.412103+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261210-080518-a0e03f55",
+      "details": "Web alpha01 WebContent.kt 76-103 明确要求可解包到 Activity 的 Context，并用同一 Context 构造返回 View；internalAttach 133-146 要求旧 View 已离窗且 parent 为 null，重新 attach 会替换并销毁旧承载 View。官方 WebContentPage 示例还用 key(webContent) 隔开内容身份。正文只写 attach/detach/close 顺序，遗漏这些条件，读者可能用 applicationContext 或把同一对象挂到多个仍存活的 View，也可能误以为更换捕获对象会重跑 AndroidView.factory。",
+      "id": "finding-bff8cd8493e3",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01-sources.jar",
+        "https://developer.android.com/blog/posts/jetpack-compose-november-2026-release"
+      ],
+      "status": "fixed",
+      "summary": "WebContent 挂载说明缺少 Activity Context、单 View 绑定与内容身份切换条件",
+      "type": "webcontent-attachment-contract",
+      "updated_at": "2026-12-10T08:17:10.435889+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "已分别说明 MainTestClock 推进重组和同步测量布局、Choreographer 绘制，以及截图前推进虚拟时间后 waitForIdle 的顺序；补齐 autoAdvance 默认 true 与 false 时不推进重组/动画的边界，保留外部空闲资源要求。依据 UI Test 1.12.0 MainTestClock.kt 25-78/101-113、ComposeUiTest.android.kt 712-740；来源/正文契约断言通过，见 SE18。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261210-080518-a0e03f55",
+      "created_at": "2026-12-10T08:11:46.585788+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261210-080518-a0e03f55",
+      "details": "UI Test 1.12.0 MainTestClock.kt 25-78 明确指出推进虚拟时钟会同步执行 Android 上的 Compose 测量和布局，但不会推动 Choreographer 绘制；autoAdvance=false 时 waitForIdle 不会推进重组或动画。原文把 measure/draw 统称为另一个平台时钟，只说明 waitForIdle 等待，缺少手动推进后再等绘制及 autoAdvance 的边界，容易把未完成的重组误判为空闲。",
+      "id": "finding-85f0d4c99ab6",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0/ui-test-android-1.12.0-sources.jar",
+        "https://developer.android.com/develop/ui/compose/testing/synchronization"
+      ],
+      "status": "fixed",
+      "summary": "测试时钟说明未区分 Compose 同步测量布局与 Choreographer 绘制",
+      "type": "compose-test-clock-boundary",
+      "updated_at": "2026-12-10T08:17:10.526082+08:00"
     }
   ],
   "schema_version": 1
