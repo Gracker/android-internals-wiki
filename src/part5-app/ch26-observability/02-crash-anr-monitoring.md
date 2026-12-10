@@ -137,7 +137,7 @@ consolidated_from:
 
 # Crash 与 ANR（Application Not Responding，应用无响应） 监控体系
 
-线上应用崩溃（Crash）时，进程马上就要退出，定位证据要尽量抢在退出前保存下来；归集、符号化和告警，都放到之后还有可用执行窗口的时候再做。Java Crash 指未处理的 Java/Kotlin 异常，Native Crash 指 C/C++ 等原生代码触发的致命信号，捕获机制见 20.2、20.3 和 17.9。符号化是把混淆名或二进制地址还原成可读的函数名、文件名和行号的过程；这一节我们要讲的是，本地留存、多进程归集、符号化、告警和发布门禁这一整套体系怎么搭。
+线上应用崩溃（Crash）时，进程马上就要退出，定位要用的信息得尽量抢在退出前保存下来；归集、符号化和告警，都放到之后还有可用执行窗口的时候再做。Java Crash 指未处理的 Java/Kotlin 异常，Native Crash 指 C/C++ 等原生代码触发的致命信号，捕获机制见 20.2、20.3 和 17.9。符号化是把混淆名或二进制地址还原成可读的函数名、文件名和行号的过程。这一节我们要讲的是，本地留存、多进程归集、符号化、告警和发布门禁这一整套体系怎么搭。
 
 > 源码基线：AOSP（Android Open Source Project，Android 开源项目） `android-17.0.0_r1`，平台上界 Android 17 / API 37。Crash 与 ANR 的主路径都位于 Android 框架、ART（Android Runtime，Android 运行时）、bionic C 库与 debuggerd（系统崩溃和线程转储服务） 等用户空间组件，不依赖内核专有实现，因此不附加内核标签。
 
@@ -158,7 +158,7 @@ Crash 监控依赖异常或信号处置路径，ANR 监控依赖主线程、系�
 
 图：两行之间没有“故障进程一定继续运行”的箭头；上报失败保留稳定事件ID，ACK后再回收。
 
-图中现场保全阶段的堆、锁和线程是否健康未知；网络、数据库索引与复杂序列化都移到下一次健康执行窗口，不能依赖故障进程后台队列及时执行。
+图中现场保全阶段的堆、锁和线程是否健康未知；故障进程的后台队列靠不住，网络、数据库索引与复杂序列化因此都移到下一次健康执行窗口。
 
 #### 捕获：Java 与 Native 的执行环境
 
@@ -166,21 +166,21 @@ Java 未捕获异常的公开入口是 `Thread.UncaughtExceptionHandler`。在 A
 
 自定义 Java handler（处理器） 应在安装时保存前一个处理器，并在最小记录逻辑结束后调用它。调用要放在 `finally` 中且只发生一次——跳过这一步，平台的日志、报告与进程退出语义就变了。处理器运行在发生异常的线程上，所以 Java 路径同样不适合等待网络、获取业务锁或遍历大型对象图。
 
-Android 平台的 Native Crash 路径约束更多。debuggerd 是 Android 的原生崩溃诊断机制；它的 [`debuggerd_handler.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp) 预先准备辅助伪线程所用栈，并以`SA_RESTART | SA_SIGINFO | SA_ONSTACK | SA_EXPOSE_TAGBITS`注册信号处理；`SA_ONSTACK`是在当前线程具备alternate signal stack时请求使用它，不能把这份辅助线程栈直接等同备用信号栈。
+Native Crash 这边，Android 平台的路径约束更多。debuggerd 是 Android 的原生崩溃诊断机制；它的 [`debuggerd_handler.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp) 预先准备辅助伪线程所用栈，并以 `SA_RESTART | SA_SIGINFO | SA_ONSTACK | SA_EXPOSE_TAGBITS` 注册信号处理。`SA_ONSTACK` 是在当前线程具备 alternate signal stack 时请求使用它，这份辅助线程栈要和备用信号栈分开看。
 
-收到致命信号后，它在专门准备的环境中启动辅助进程 `crash_dump`，读取崩溃进程的状态。[`crash_dump.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) 通过Linux进程追踪接口`ptrace`读取线程状态，并使用tombstoned（系统转储存储服务）提供的输出文件描述符写出文本/protobuf tombstone，完成后通知tombstoned；tombstone 是包含信号、寄存器、线程栈和内存映射等信息的原生崩溃诊断记录，由 tombstoned 集中保存。
+收到致命信号后，它在专门准备的环境里启动辅助进程 `crash_dump`，读取崩溃进程的状态。[`crash_dump.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) 通过 Linux 进程追踪接口 `ptrace` 读取线程状态，并使用 tombstoned（系统转储存储服务） 提供的输出文件描述符写出文本/protobuf tombstone，完成后通知 tombstoned。tombstone 是包含信号、寄存器、线程栈和内存映射等信息的原生崩溃诊断记录，由 tombstoned 集中保存。
 
 这条路径有两个容易踩错的地方：
 
-- 信号处理代码在目标进程一侧初始化；debuggerd 守护进程不会替应用注册 `sigaction`，`crash_dump` 与 tombstoned 只参与后续抓取和保存。
+- 信号处理代码在目标进程自己这一侧初始化，debuggerd 守护进程不会代为注册 `sigaction`；`crash_dump` 与 tombstoned 只参与后续抓取和保存。
 - 平台处理器依赖预分配栈、管道、专用辅助进程和平台权限，普通 Crash SDK 照搬不来。自定义信号处理函数只能使用经过审计的异步信号安全（async-signal-safe）操作和预分配内存；构造 JSON、申请堆内存、获取普通互斥锁、发起网络请求，这些都要避开。
 
-第三方应用通常无权读取 `/data/tombstones`。应用侧一般通过经过验证的 Native Crash SDK 生成 minidump（只保存诊断所需线程、寄存器和选定内存信息的小型转储），或在后续启动时查询系统 API `ApplicationExitInfo`，由它返回近期进程退出原因。tombstone、bugreport（系统诊断包）、logcat（Android 日志工具） 与 `ndk-stack` 主要用于开发和平台诊断；`ndk-stack` 是 NDK（Native Development Kit，Android 原生开发工具包） 自带的地址符号化工具。
+第三方应用通常读不到 `/data/tombstones`，所以应用侧一般通过经过验证的 Native Crash SDK 生成 minidump（只保存诊断所需线程、寄存器和选定内存信息的小型转储），或在后续启动时查询系统 API `ApplicationExitInfo`，由它返回近期进程退出原因。tombstone、bugreport（系统诊断包）、logcat（Android 日志工具） 与 `ndk-stack` 主要用于开发和平台诊断；`ndk-stack` 是 NDK（Native Development Kit，Android 原生开发工具包） 自带的地址符号化工具。
 
 <!-- gracker-diagram: a287-03-debuggerd-crash-dump-and-tombstoned-fds -->
 ![crash_dump 负责抓取和写入，tombstoned 管理输出 FD](../../assets/diagrams/ch26/a287-03-debuggerd-crash-dump-and-tombstoned-fds.png)
 
-图：公开ExitInfo的native trace需按reason和版本解码；不能把protobuf tombstone直接当Java文本栈。
+图：公开 ExitInfo 的 native trace 需按 reason 和版本解码；protobuf tombstone 要先解码，和 Java 文本栈是两种数据。
 
 
 #### 最小记录的字段设计
@@ -213,7 +213,7 @@ Crash 样本不宜直接复用普通业务埋点格式。它的单条价值更�
 
 #### 持久化：按捕获环境选择写入方式
 
-“临时文件→同步数据（例如`fsync`）→原子重命名”的提交协议适合健康执行环境或受约束的Java记录，但不能据此证明完整Native信号处理代码安全。POSIX把若干相关系统调用列为异步信号安全；路径构造、缓冲区、FD、分配/锁、errno保存和可能的阻塞仍要逐步审计。原子名称切换不保证整条处理路径有界完成，也不单独保证掉电持久化。
+“临时文件→同步数据（例如`fsync`）→原子重命名”的提交协议适合健康执行环境或受约束的 Java 记录，拿它来证明完整的 Native 信号处理代码安全，还不够。POSIX 把若干相关系统调用列为异步信号安全；路径构造、缓冲区、FD、分配/锁、errno 保存和可能的阻塞仍要逐步审计。原子名称切换只管改名这一步；整条处理路径是否有界完成、掉电后数据是否还在，都不在它的保证范围内。
 
 对 Java 路径和后续整理进程，可以采用以下规则：
 
@@ -262,7 +262,7 @@ SQLite 适合在进程恢复后做索引，记录“待上传、上传中、已�
 
 WebView 渲染进程由系统和 WebView 实现管理，应用没有在里面安装普通 Crash SDK 的入口。API 26 起，[`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail)) 会把渲染进程退出通知宿主应用，并提供 `RenderProcessGoneDetail`（包含是否崩溃及渲染进程优先级等退出信息）。
 
-回调送达时，这个 `WebView` 已经没法继续使用。宿主必须把它从视图层级移除、销毁并清理引用，再决定是否创建新实例。返回 `true` 表示应用已经处理该退出；只要任一共享该渲染进程的 `WebView` 返回 `false`，系统就会按渲染进程的退出情况终止应用，崩溃退出会表现为应用崩溃。多个 `WebView` 可能共享同一个渲染进程，所以每个受影响实例都要正确处理回调。上报字段用宿主回调提供的 `RenderProcessGoneDetail`（是否崩溃、渲染进程优先级等退出信息）、页面的脱敏标识和宿主版本就够了——至于渲染进程内部的 Java 栈，不要假设应用读得到。
+回调送达时，这个 `WebView` 已经没法继续使用。宿主必须把它从视图层级移除、销毁并清理引用，再决定是否创建新实例。返回 `true` 表示应用已经处理该退出；只要任一共享该渲染进程的 `WebView` 返回 `false`，系统就会按渲染进程的退出情况终止应用，崩溃退出会表现为应用崩溃。多个 `WebView` 可能共享同一个渲染进程，所以每个受影响实例都要正确处理回调。上报字段用宿主回调提供的 `RenderProcessGoneDetail`（是否崩溃、渲染进程优先级等退出信息）、页面的脱敏标识和宿主版本就够了；渲染进程内部的 Java 栈，我们就不用指望了。
 
 <!-- gracker-diagram: a287-06-renderer-gone-cleanup-all-affected-webviews -->
 ![renderer 退出后清理每个受影响 WebView，再决定重建](../../assets/diagrams/ch26/a287-06-renderer-gone-cleanup-all-affected-webviews.png)
@@ -288,7 +288,7 @@ API 30 起，应用可以通过 [`ActivityManager.getHistoricalProcessExitReason
 
 这项 API 是一份有界、会过期也会被覆盖的退出历史，用的时候要记住四点：
 
-- 返回值来自有界历史记录，按时间从新到旧排列；调用方保存处理指纹与进度，但不能只用严格递增时间戳作唯一游标：同毫秒记录、日期校准和重试都可能重叠。每次重扫受限历史窗口并按多字段指纹幂等，持久化成功后再推进进度，同时容忍旧记录淘汰。
+- 返回值来自有界历史记录，按时间从新到旧排列；调用方保存处理指纹与进度，游标单靠严格递增的时间戳不够，同毫秒记录、日期校准和重试都可能重叠。每次重扫受限历史窗口并按多字段指纹幂等，持久化成功后再推进进度，同时容忍旧记录淘汰。
 - `ApplicationExitInfo` 的 trace（线程转储） 存放在单独的全局循环存储中，可能被包括其他应用在内的后续记录覆盖；`getTraceInputStream()` 允许返回 `null`。
 - API 30 的 trace 主要用于 ANR；API 31 起，`REASON_CRASH_NATIVE` 可以返回以 Protocol Buffers 编码的 tombstone 数据流。Protocol Buffers 是一种结构化二进制序列化格式。
 - 同一个事件可能同时被 Crash SDK 和系统历史发现。去重应综合应用构建、进程名、相近的发生时间、退出原因、SDK 事件 ID，以及可用的致命信号、Build ID 或栈顶帧；只拼接“进程 ID + 时间戳”是靠不住的。
@@ -431,7 +431,7 @@ ANR 监控要回答两个问题：用户遇到无响应时，我们是否统计�
 
 ### 能力与证据分层
 
-同一个“ANR 监控 SDK”，装在不同权限和系统版本的设备上，能拿到的证据差别很大。主线程哨兵是定期向 Looper 投递标记任务、再检查任务是否按期执行的端侧监控；breadcrumb 则是记录关键操作或阶段的轻量事件。每个事件都要写明证据来自哪一层，缺什么就记什么，不要把缺失字段伪装成同一套数据：
+同一个“ANR 监控 SDK”，装在不同权限和系统版本的设备上，能拿到的信息差别很大。主线程哨兵是定期向 Looper 投递标记任务、再检查任务是否按期执行的端侧监控；breadcrumb 则是记录关键操作或阶段的轻量事件。每个事件都要写明信息来自哪一层，缺什么就记什么，别把缺失字段伪装成同一套数据：
 
 | 部署层级 | 可用入口 | 能证明什么 | 主要边界 |
 |---|---|---|---|
@@ -451,11 +451,11 @@ API 37 的 `ActivityManager.registerAnrWarningListener()` 会在应用接近 ANR
 
 ### 系统侧 ANR 记录与 trace 采集
 
-系统 ANR 的触发点不在 App SDK 里。输入派发、Service 执行、广播、ContentProvider 查询、JobService 响应，这些超时沿着各自路径进入 system_server（Android 核心系统服务进程） 的 ANR 处理逻辑，具体时限随 ANR 类型、平台版本和 OEM 实现变化。我们跟到 AOSP `android-17.0.0_r1` 的源码里看：`AnrHelper.appNotResponding()` 先挡掉同一 PID（进程标识） 正在预抓取、排队或处理的重复记录，然后提交目标进程的 early dump（提前线程转储），最后由 `AnrConsumer` 串行调用 `ProcessErrorStateRecord.appNotResponding()`。
+系统 ANR 的触发点不在 App SDK 里。输入派发、Service 执行、广播、ContentProvider 查询、JobService 响应，这些超时沿着各自路径进入 system_server（Android 核心系统服务进程） 的 ANR 处理逻辑，具体时限随 ANR 类型、平台版本和 OEM 实现变化。我们跟着源码看这段处理：`AnrHelper.appNotResponding()` 先挡掉同一 PID（进程标识） 正在预抓取、排队或处理的重复记录，然后提交目标进程的 early dump（提前线程转储），最后由 `AnrConsumer` 串行调用 `ProcessErrorStateRecord.appNotResponding()`。
 
 下面的时序图只画 system_server 里的主要职责；trace 文件写入和退出历史记录是两个动作，图中分开表示。
 
-超时来源进入AnrHelper后先去重和提交目标PID的early dump，再由AnrConsumer串行执行完整ANR处理；线程转储、DropBox与退出历史更新各自保留边界。
+超时来源进入 AnrHelper 后，先去重并提交目标 PID 的 early dump，再由 AnrConsumer 串行执行完整 ANR 处理；线程转储、DropBox 与退出历史更新各自是独立的动作。
 
 <!-- gracker-diagram: a287-12-early-dump-serialized-anr-and-recording -->
 ![early dump 抢现场，完整 ANR 处理由消费者串行执行](../../assets/diagrams/ch26/a287-12-early-dump-serialized-anr-and-recording.png)
@@ -470,16 +470,18 @@ API 37 的 `ActivityManager.registerAnrWarningListener()` 会在应用接近 ANR
 
 `Debug.dumpJavaBacktraceToFileTimeout()` 经 JNI（Java Native Interface，Java 原生接口） 调用 debuggerd 的 Java backtrace 路径。ART 的 `SignalCatcher` 线程通过 `sigwait()` 等待 `SIGQUIT` 信号，随后执行 `Runtime::DumpForSigQuit()` 并把结果交给 tombstoned。主线程上并没有安装普通的信号处理函数，App SDK 也拿不到“ANR 已确认”回调。
 
-第三方SDK应保持ART的SIGQUIT屏蔽、专用SignalCatcher/sigwait消费与tombstoned输出路径，不擅自改线程信号掩码或截断消费链。这里并非一个可简单“保存旧sigaction再转发”的主线程处理器；收到SIGQUIT也不能自行解释为“ANR已确认”。新系统会把 ANR trace 写入 `/data/anr/anr_*`，这个目录普通应用读不到；具备 root 或调试条件的设备可以用 ADB（Android Debug Bridge，Android 调试桥）获取。生产环境 App 应把系统确认与端侧预警分开处理：API 30 及以上查询 `ApplicationExitInfo`，运行期靠低成本主线程监控保存自己的现场信息。
+第三方 SDK 要让 ART 的 SIGQUIT 屏蔽、专用 SignalCatcher / sigwait 消费与 tombstoned 输出路径保持原样，线程信号掩码和消费链都交给平台自己管理。“保存旧 sigaction 再转发”的写法在这里用不上，因为主线程上并没有这样一处可以包装的普通处理器；收到 SIGQUIT 说明平台正在抓栈，系统有没有确认 ANR，要看后面的退出记录。
+
+新系统会把 ANR trace 写入 `/data/anr/anr_*`，这个目录普通应用读不到；具备 root 或调试条件的设备可以用 ADB（Android Debug Bridge，Android 调试桥）获取。生产环境 App 应把系统确认与端侧预警分开处理：API 30 及以上查询 `ApplicationExitInfo`，运行期靠低成本主线程监控保存自己的现场信息。
 
 <!-- gracker-diagram: a287-13-sigquit-signal-catcher-and-output -->
 ![SIGQUIT 由 ART 专用线程等待，不是主线程普通 handler](../../assets/diagrams/ch26/a287-13-sigquit-signal-catcher-and-output.png)
 
-图：普通应用不能读取/data/anr；收到SIGQUIT、捕获到线程栈、系统确认ANR是三件不同的事。
+图：普通应用读不到 /data/anr；收到 SIGQUIT、捕获到线程栈、系统确认 ANR 是三件不同的事。
 
 ### Android 11+：用 ApplicationExitInfo 补系统确认
 
-Android 11 引入 `ApplicationExitInfo` 后，App 可以在后续进程启动时通过 `ActivityManager.getHistoricalProcessExitReasons()` 查询退出历史。`REASON_ANR` 是系统确认 ANR 的直接证据，`getTraceInputStream()` 则可能返回进程死亡前保存的 trace。这两者要分开判断，别用一条 `reason == REASON_ANR` 分支绑死：如果进程从 ANR 中恢复，后来又因其他原因退出，ANR trace 可能附在后一次退出记录上。采集器按时间倒序检查尚未处理的记录，保留系统给出的实际 reason，再独立判断 trace 是否存在。
+Android 11 引入 `ApplicationExitInfo` 后，App 可以在后续进程启动时通过 `ActivityManager.getHistoricalProcessExitReasons()` 查询退出历史。`REASON_ANR` 是系统确认 ANR 的直接依据，`getTraceInputStream()` 则可能返回进程死亡前保存的 trace。这两个信号要分开看，别用一条 `reason == REASON_ANR` 分支绑死：如果进程从 ANR 中恢复，后来又因其他原因退出，ANR trace 可能附在后一次退出记录上。所以采集器按时间倒序检查尚未处理的记录，先保留系统给出的实际 reason，再独立判断 trace 是否存在。
 
 这条路径有四件事要记住：
 
@@ -492,7 +494,7 @@ Android 11 引入 `ApplicationExitInfo` 后，App 可以在后续进程启动时
 
 ANR 指标我们分两套用：内部治理一套，Google Play Android vitals 一套。内部指标面向排查，关注版本、场景、页面、设备和线程状态；vitals 面向分发质量，关注 user-perceived ANR rate（用户感知 ANR 率）。
 
-Play 当前把用户感知 ANR 率列为 core vital（会影响应用可发现性的核心质量指标）。官方口径中，只有 `Input dispatching timed out` 计入用户感知 ANR，而它只覆盖应用全部 ANR 的一部分。公开的不良行为阈值为：全设备维度至少 0.47% 的日活用户遇到用户感知 ANR，手机型号维度至少8%（手表型号另为5%）。Android vitals每日更新；Google Play通常依据最近28天数据评估质量；Reporting API的28天率为按每日distinctUsers加权的滚动平均，不能先平均每日百分比或把28天distinctUsers简单相加。指标突增时可能提前采取措施。超过阈值可能降低应用在 Google Play 的可发现性，也可能在商品详情中显示警告。
+Play 当前把用户感知 ANR 率列为 core vital（会影响应用可发现性的核心质量指标）。按官方口径，计入用户感知 ANR 的只有 `Input dispatching timed out`，它覆盖的是应用全部 ANR 的一部分。公开的不良行为阈值是：全设备维度，至少 0.47% 的日活用户遇到用户感知 ANR；手机型号维度，至少 8%（手表型号另为 5%）。Android vitals 每日更新，Google Play 通常依据最近 28 天数据评估质量，指标突增时也可能提前采取措施。Reporting API 给出的 28 天率是按每日 distinctUsers 加权的滚动平均，先平均每日百分比、或把 28 天 distinctUsers 简单相加，都算不出它。超过阈值可能降低应用在 Google Play 的可发现性，也可能在商品详情中显示警告。
 
 Play 的“用户”按设备和自然日去重：同一账号在两台设备上会计为两个日活用户，同一设备上的多个账号计为一个。Android vitals 的数据又只来自满足这些条件的设备：从 Google Play 安装、通过 Play 认证，且用户选择共享使用情况与诊断信息。内部用户 ANR 率可以用相同的分子和分母去比趋势；逐条对齐 Play Console 的数值，这个预期本身就不成立。
 
@@ -508,17 +510,17 @@ Play 的“用户”按设备和自然日去重：同一账号在两台设备上
 | 设备 ANR 率 | 设备型号 + Android 版本维度的用户 ANR 率 | 发现厂商系统（ROM）、低端机和特定芯片问题 |
 | 可恢复长卡顿率 | 主线程卡住超过阈值但未形成系统 ANR 的会话占比 | 提前预警输入超时风险 |
 
-表中的 DAU（Daily Active Users）指日活用户数。告警规则分成“全量 + 维度分组”两层：全量指标观察版本发布质量，分组指标观察机型、系统版本、页面和实验组。0.47% 与 8% 是 Play 的不良行为阈值，直接拿来当企业内部一级、二级事故的分级线并不合适。内部告警应结合历史基线、版本增量、曝光量与统计置信度设定，并在指标逼近 Play 阈值前触发人工判断；要不要暂停发布，还得结合增量版本、实验组和场景分布确认影响范围。
+表中的 DAU（Daily Active Users）指日活用户数。告警规则分成“全量 + 维度分组”两层：全量指标观察版本发布质量，分组指标观察机型、系统版本、页面和实验组。0.47% 与 8% 是 Play 的不良行为阈值，企业内部一级、二级事故的分级线要另定。内部告警应结合历史基线、版本增量、曝光量与统计置信度设定，并在指标逼近 Play 阈值前触发人工判断；要不要暂停发布，还得结合增量版本、实验组和场景分布确认影响范围。
 
 ### 主线程卡顿监控与 ANR 预警
 
-主线程监控的任务是在系统 ANR 发生前把现场存下来，判定 ANR 是系统的事。工程上通常把三类信号组合起来用：
+我们做主线程监控，任务是在系统 ANR 发生前把现场存下来；判定 ANR 是系统的事。工程上通常把三类信号组合起来用：
 
 - Looper 消息耗时：`Looper.setMessageLogging(Printer)` 可以观察消息派发的开始和结束，但打印文本不是稳定的结构化协议，后安装的 `Printer` 也可能与已有监控冲突。需要 `what`、`callback`、`target` 等字段时，应使用经过版本验证的框架埋点或应用自己的调度包装，并准备降级路径。
 - Choreographer / FrameMetrics / JankStats：这些帧级 API 记录帧延迟与页面状态，补充用户看到的渲染表现。它们只覆盖参与渲染的帧，每次长卡顿是否已达系统 ANR 条件，从这里看不出来。
 - 轻量线程快照：在主线程超出阈值时抓取主线程栈、Binder 线程栈和业务线程池栈，适合还原锁等待、Binder 同步调用、磁盘 I/O（输入 / 输出） 和数据库事务等现场。
 
-阈值要分层，但没有哪张时间表适合所有应用。可以依次设置“记录慢任务”“抓主线程栈”“补充有限的相关线程”“持久化疑似事件”几个阶段，具体时限由消息或任务预算、设备性能分布、屏幕刷新率、系统 ANR 类型和误报成本共同决定。官方给出的 AOSP/Pixel 输入派发默认超时可帮助理解系统行为，OEM 仍可能调整；端侧采集器别把它当成唯一的五秒倒计时。
+阈值要分层，时间表按自己的应用定：可以依次设置“记录慢任务”“抓主线程栈”“补充有限的相关线程”“持久化疑似事件”几个阶段，具体时限由消息或任务预算、设备性能分布、屏幕刷新率、系统 ANR 类型和误报成本共同决定。官方给出的 AOSP/Pixel 输入派发默认超时可帮助理解系统行为，OEM 仍可能调整；端侧采集器别把它当成唯一的五秒倒计时。
 
 监控时长要用单调时钟，免得系统日期时间被校准后出现跳变。看门狗线程自己也可能因 CPU 饥饿或调度延迟而晚醒，所以“观察到的阻塞时长”要连同进程 CPU、系统负载和采样延迟一起解释。
 
@@ -542,13 +544,13 @@ ANR 现场还原依赖快照质量。只上传一段主线程栈，很多问题�
 | `build_bucket` | App 版本、灰度批次、实验组、设备型号、系统版本 | 支持发布回滚和按维度告警 |
 | `system_exit_info` | `ApplicationExitInfo` 的实际 `reason`、`status`、`description`、时间戳和 trace 摘要 | 补系统确认并防止误标事件类型 |
 
-这些字段不要求每次都全量上报。运行期可先写本地环形缓冲区（ring buffer，容量固定、写满后覆盖最旧记录）；疑似 ANR 出现时，按可配置的时间窗与字节上限截取关键记录。后续拿到退出历史时，再以进程、时间戳、session_id 和 trace 摘要做关联；关联不上的记录保持独立，为了凑出“完整事件”而强行拼接并不可取。
+这些字段可以按需裁剪，每次上报不必全量。运行期可先写本地环形缓冲区（ring buffer，容量固定、写满后覆盖最旧记录）；疑似 ANR 出现时，按可配置的时间窗与字节上限截取关键记录。后续拿到退出历史时，再以进程、时间戳、session_id 和 trace 摘要做关联；关联不上的记录保持独立，硬凑成“完整事件”并不可取。
 
 ### 事件、落盘与去重
 
-设备侧应把“事实”和“推断”分开保存。最小事件外层记录（envelope）包含稳定的 `event_id`、`schema_version`、`event_kind`、`authority`、设备与应用构建、进程身份、观测时间、原始附件摘要，以及独立的 `derived` 区域；`derived` 专门保存服务端根据原始证据推导出的结果。服务端解析器只能按版本填写这一区域，退出原因、原始时间戳，以及校验附件内容是否相同的摘要（digest），都要保持原样。
+我们在设备侧要把“事实”和“推断”分开保存。最小事件外层记录（envelope）包含稳定的 `event_id`、`schema_version`、`event_kind`、`authority`、设备与应用构建、进程身份、观测时间、原始附件摘要，以及独立的 `derived` 区域；`derived` 专门保存服务端根据原始数据推导出的结果。服务端解析器只能按版本填写这一区域，退出原因、原始时间戳，以及校验附件内容是否相同的摘要（digest），都要保持原样。
 
-ANR 发生时主线程已经指望不上，进程也可能很快被终止。所以平稳期就要维护好有界环形缓冲区，故障时只固定索引与少量元数据；本地持久化队列（spool）按证据价值分级：
+ANR 发生时主线程已经指望不上，进程也可能很快被终止。所以平稳期就要维护好有界环形缓冲区，故障时只固定索引与少量元数据；本地持久化队列（spool）按诊断价值分级：
 
 | 优先级 | 内容 | 策略 |
 |---|---|---|
@@ -558,7 +560,7 @@ ANR 发生时主线程已经指望不上，进程也可能很快被终止。所�
 
 本地持久化队列还要限制总容量、单文件大小、文件数和保留期，提供校验和（checksum）、数据结构版本、截断恢复与多进程写入策略。上传使用至少一次（at-least-once）语义：同一记录可能重传，服务端必须去重。连续失败时采用指数退避并加入随机偏移；收到服务端确认后再删除本地记录，响应丢失时依靠稳定的事件 ID 安全重传。
 
-去重分三层进行：传输层按事件 ID 与附件内容摘要做幂等处理，即重复提交不会新增记录；事故层用 `(anrType, anrId)` 或带时间约束的进程身份，关联预警、主线程哨兵与系统退出；问题层在符号化后按检测规则、主线程卡点、锁或 Binder 对端和构建版本聚类。关联后的信号仍保留各自证据来源，避免把同一次事故的预警、疑似卡顿和系统退出计成三次 ANR。
+去重分三层进行：传输层按事件 ID 与附件内容摘要做幂等处理，即重复提交不会新增记录；事故层用 `(anrType, anrId)` 或带时间约束的进程身份，关联预警、主线程哨兵与系统退出；问题层在符号化后按检测规则、主线程卡点、锁或 Binder 对端和构建版本聚类。关联后的信号仍保留各自的来源，避免把同一次事故的预警、疑似卡顿和系统退出计成三次 ANR。
 
 
 ### 服务端处理与治理
@@ -571,7 +573,7 @@ ANR 发生时主线程已经指望不上，进程也可能很快被终止。所�
 
 trace、breadcrumb、URL、文件路径、Intent 和线程名都可能含敏感信息。设备侧优先保存枚举化的场景 ID，去除 URL 查询参数和片段，不上传输入文本、账号、认证令牌或完整的 Intent extras（附加参数）；原始 trace、R8 mapping 和 Native 符号使用独立权限、保留期、下载审计与删除流程。远程诊断配置必须带签名、TTL（Time To Live，配置有效期）、目标 cohort（指定的用户或设备群）、采样和资源上限，并且只能执行预编译的允许列表（allowlist）能力。
 
-建设顺序上，先把证据来源、事件 ID、隐私字段与原始事件库稳定下来，再接入 `ApplicationExitInfo`、有界 breadcrumb / 主线程哨兵、符号化服务与聚类，随后关联 Play 发布维度。API 36 可以按需接入 `ProfilingTrigger.TRIGGER_TYPE_ANR`，API 37 再接入 ANR warning 与 `ApplicationExitInfo.AnrInfo`；OEM trace、DropBox 和 Perfetto 放在独立的特权能力层。验证清单至少覆盖 CPU 循环、Java monitor 锁、Binder、I/O 与内存回收、各类组件超时、ANR 后恢复或被终止、多进程、离线重传、trace 被覆盖，以及 SDK 自身的资源回归。
+建设顺序上，先把数据来源、事件 ID、隐私字段与原始事件库稳定下来，再接入 `ApplicationExitInfo`、有界 breadcrumb / 主线程哨兵、符号化服务与聚类，随后关联 Play 发布维度。API 36 可以按需接入 `ProfilingTrigger.TRIGGER_TYPE_ANR`，API 37 再接入 ANR warning 与 `ApplicationExitInfo.AnrInfo`；OEM trace、DropBox 和 Perfetto 放在独立的特权能力层。验证清单至少覆盖 CPU 循环、Java monitor 锁、Binder、I/O 与内存回收、各类组件超时、ANR 后恢复或被终止、多进程、离线重传、trace 被覆盖，以及 SDK 自身的资源回归。
 
 ### 现场还原的分析顺序
 
@@ -579,7 +581,7 @@ trace、breadcrumb、URL、文件路径、Intent 和线程名都可能含敏感�
 
 1. 确认事件来源：Android vitals、`ApplicationExitInfo.REASON_ANR`、端侧疑似 ANR 三者分开标记。只有端侧疑似事件时，先按长卡顿处理。
 2. 看 ANR 类型：输入派发、广播、Service、ContentProvider 的排查入口不同。类型判断详见 9.1 节。
-3. 看主线程状态：Java栈里的`RUNNABLE`是虚拟机线程状态，不等于Linux当前running/runnable；线程也可能在等操作系统资源。要判断实际占用CPU、可运行排队或native等待，需结合Perfetto线程状态/调度切片、CPU计数与完整调用栈。`BLOCKED` 指向 Java monitor 锁竞争，`WAITING` / `TIMED_WAITING` 则需结合栈顶调用判断是在等锁、Binder、条件变量、数据库连接还是线程池结果。
+3. 看主线程状态：Java 栈里的 `RUNNABLE` 是虚拟机层面的线程状态，和 Linux 当前是 running 还是 runnable 是两回事；线程也可能在等操作系统资源。要判断实际占用 CPU、可运行排队或 native 等待，需结合 Perfetto 线程状态/调度切片、CPU 计数与完整调用栈。`BLOCKED` 指向 Java monitor 锁竞争，`WAITING` / `TIMED_WAITING` 则需结合栈顶调用判断是在等锁、Binder、条件变量、数据库连接还是线程池结果。
 4. 找等待对端：主线程等待 Binder 时查对端处理线程；等待锁时查持锁线程；等待 I/O 时查文件、数据库、网络和调用栈。
 5. 回到发布维度：按版本、实验组、页面、设备、系统版本聚合，确认是新增问题、存量问题恶化，还是特定机型问题。
 
@@ -594,7 +596,7 @@ trace、breadcrumb、URL、文件路径、Intent 和线程名都可能含敏感�
 
 多进程 App 只在主进程装 ANR SDK 是不够的。播放器、推送、插件容器和图片编辑等应用进程都可能触发系统 ANR，也可能拖住主进程。对允许执行应用初始化代码的普通子进程，可以安装最小采集器：进程名、任务类型、主线程慢消息、线程池状态和最近一次跨进程调用。isolated process（隔离进程）还受文件访问约束，应通过受控 IPC 把必要摘要交给宿主，别默认它和主进程共享全部采集能力。
 
-上报侧按 `process_name` 聚合，不要把子进程 ANR 直接归到主进程页面。主进程等待子进程 Binder 返回时，主进程记录的是等待现场，子进程记录的是执行现场，两条记录通过调用 ID、`session_id` 或时间窗口关联。
+上报侧按 `process_name` 聚合，子进程的 ANR 记在子进程自己名下。主进程等待子进程 Binder 返回时，主进程记录的是等待现场，子进程记录的是执行现场，两条记录通过调用 ID、`session_id` 或时间窗口关联。
 
 WebView renderer（WebView 渲染进程，负责解析和绘制网页内容的独立进程） 是另一条单独的线：应用没法在该进程内安装通用采集器。API 29 及以上可在宿主侧通过 `WebViewRenderProcessClient.onRenderProcessUnresponsive()` 观察 renderer 对某个 WebView 未响应，并用 `onRenderProcessResponsive()` 识别恢复；回调可能重复，同一 renderer 也可能被多个 WebView 共享。这条信号来自 WebView 渲染进程，system_server 确认宿主 App 发生 ANR 是另一回事。若选择终止 renderer，还必须为所有受影响的 WebView 正确处理 `WebViewClient.onRenderProcessGone()`。
 
@@ -602,7 +604,9 @@ WebView renderer（WebView 渲染进程，负责解析和绘制网页内容的�
 
 协程不改变 ANR 的系统判定：主线程没能及时处理输入或生命周期回调，仍可能触发系统 ANR。排查时要区分线程阻塞与协程挂起。`runBlocking` 会阻塞调用线程，在主线程使用时可能妨碍 Looper 处理消息；`Deferred.await()`、`Mutex.lock()` 等等待操作可以挂起协程，让出线程；`withContext(Dispatchers.IO)` 可以把阻塞 I/O 移到后台。协程回到主线程后执行的长计算或阻塞调用，仍可能造成无响应。
 
-协程项目的 ANR 快照至少保留主线程栈，并在可观测时补充调度线程栈与自定义 dispatcher（协程调度器） / executor（任务执行器） 的队列摘要。Kotlin 公共 API 不保证应用可以在发布构建中安全枚举全部活跃协程；没有稳定观测接口时，应保留线程栈和业务任务标识，避免把调试探针设为生产环境必选项。`Dispatchers.IO`或`Default`饱和本身不是ANR类型；但它既可能让主线程同步等结果，也可能推迟广播`goAsync()`后的`PendingResult.finish()`、JobService回调或其他组件期限内必须完成的工作。后一类超时即使主线程仍能处理消息，也可能形成系统ANR；应按实际超时来源判断，不能只看主线程是否阻塞。Java 崩溃与协程异常处理详见 20.2 节，ANR 治理策略详见 20.4 节。
+协程项目的 ANR 快照至少保留主线程栈，并在可观测时补充调度线程栈与自定义 dispatcher（协程调度器） / executor（任务执行器） 的队列摘要。Kotlin 公共 API 不保证应用可以在发布构建中安全枚举全部活跃协程；没有稳定观测接口时，就保留线程栈和业务任务标识，调试探针不设为生产环境必选项。
+
+`Dispatchers.IO` 或 `Default` 饱和本身不是 ANR 类型，但它既可能让主线程同步等结果，也可能推迟广播 `goAsync()` 后的 `PendingResult.finish()`、JobService 回调或其他组件期限内必须完成的工作。后一类超时即使主线程仍能处理消息，也可能形成系统 ANR，所以判断时按实际超时来源来，主线程阻不阻塞只是其中一项。Java 崩溃与协程异常处理详见 20.2 节，ANR 治理策略详见 20.4 节。
 
 
 ### ANR 部分小结
@@ -611,7 +615,7 @@ ANR 监控要把系统确认、端侧预警和现场快照分层处理。Android
 
 ## 全文小结
 
-Crash 与 ANR 可以共享事件信封、构建标识、附件存储、符号化和告警平台，现场假设却要各用各的：Crash 路径只在受约束的退出窗口保存最小证据，ANR 路径则要区分运行期疑似卡顿、系统预警与正式确认。最终事件始终保留证据来源，再通过 `ApplicationExitInfo`、R8/Native 符号产物和发布维度完成去重、归因与门禁。
+Crash 与 ANR 可以共享事件信封、构建标识、附件存储、符号化和告警平台，现场假设却要各用各的：Crash 路径只在受约束的退出窗口保存最小现场，ANR 路径则要区分运行期疑似卡顿、系统预警与正式确认。最终事件始终带着各自的来源，再通过 `ApplicationExitInfo`、R8/Native 符号产物和发布维度完成去重、归因与门禁。
 
 ## 参考资料
 
