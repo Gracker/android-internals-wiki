@@ -18580,6 +18580,27 @@
       "summary": "FrameMetrics 说明遗漏 Window 硬件渲染前提，且把对象复制要求缩窄为跨线程保存",
       "type": "api-contract",
       "updated_at": "2026-12-10T22:18:08.570480+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/11-app-bundle-delivery.md",
+      "close_note": "恢复及新建会话统一先绑定 ID，再检查 installedModules 并查询 getSessionState；查询回调重查已安装集合并保留 generation 失效保护。直接抽取正文 Kotlin，用同一主机适配器回归：修复前 11 通过/3 失败，修复后 14 通过/0 失败。仅主机确定性时序测试，未做 Android/Play/设备验证。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261210-223518-idle-audit-63d8d451",
+      "created_at": "2026-12-10T22:39:40.307319+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261210-223518-idle-audit-63d8d451",
+      "details": "startOrRestore 等待 sessionStates 时 activeSessionId 尚为空；已取得的 DOWNLOADING 快照回调前，INSTALLED/FAILED/CANCELED 通知被 accept 的会话 ID 过滤丢弃。恢复分支只接收旧快照，没有复查 installedModules 或 getSessionState，导致导航或重试停滞。主机 Kotlin 适配器测试实际复现 3 个失败用例；不声称已在 Android/Play/设备复现。",
+      "id": "finding-df7c47efef4d",
+      "log_path": "logs/audit/2026-12-10-20261210-223518-idle-audit-63d8d451-idle-audit.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/com/google/android/play/core/splitinstall/SplitInstallManager",
+        "/Users/gracker/.hermes/cache/scratch/aiw-63d8d451-before-tests.txt"
+      ],
+      "status": "verified",
+      "summary": "FeatureInstallGate 恢复会话时可能丢失提前到达的终态通知",
+      "type": "state-machine-race",
+      "updated_at": "2026-12-10T22:40:52.560059+08:00"
     }
   ],
   "schema_version": 1
