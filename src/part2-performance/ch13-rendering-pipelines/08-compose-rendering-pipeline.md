@@ -5,8 +5,10 @@ section: '13.8'
 section_title: Android 17 Jetpack Compose 渲染管线架构
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-10-24'
+last_verified: '2026-12-10'
 last_verified_against: Compose BOM 2026.06.01 / Runtime、UI、Foundation 1.11.4 at AndroidX commit 854220f44ea8ea80fee824a6c5a045f39bede289 / android-17.0.0_r1 / Writer rendering_pipelines S01、S02、S05 / android17-6.18-2026-06_r6
+last_source_verified_at: '2026-12-10'
+last_idle_audit_at: '2026-12-10'
 confidence: high
 sources:
 - type: internal-reference
@@ -105,6 +107,12 @@ sources:
 - type: official
   path: https://perfetto.dev/docs/data-sources/frametimeline
   role: expected/actual SurfaceFrame、DisplayFrame 与 jank 证据边界
+- type: official
+  path: https://developer.android.com/reference/android/view/Choreographer.FrameData
+  role: FrameData 与 getPreferredFrameTimeline 的公开 Java API 从 API 33 起可用
+- type: official
+  path: https://developer.android.com/reference/android/view/Choreographer.FrameTimeline
+  role: getDeadlineNanos 的公开 Java API 从 API 33 起可用，deadline 使用 System.nanoTime 时基
 - type: kernel
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/core.c
   role: Main、RenderThread 与 SurfaceFlinger 的调度机制锚点
@@ -189,7 +197,7 @@ Compose 改变了 UI 的声明方式、状态追踪和节点更新，却仍使�
 
 ## 复核基线与阅读边界
 
-本次图文复核日期为 2026-10-24，仍固定使用下列 Compose 1.11.4 与 Android 17 源码基线；这不是“当前最新版”的声明。Android 平台、Jetpack Compose、Kotlin 编译器与内核版本分别记录；Android 版本不能代替 Compose 依赖版本。
+本文固定使用下列 Compose 1.11.4 与 Android 17 源码基线，不代表当前最新版。Android 平台、Jetpack Compose、Kotlin 编译器与内核版本分别记录；Android 版本不能代替 Compose 依赖版本。
 
 
 | 层级 | 基线 | 说明 |
@@ -544,7 +552,9 @@ Lazy 请求还会把剩余时间与该步骤的历史平均成本比较；urgent
 
 图：固定Foundation默认Android预取调度器：View.display.refreshRate估算并静态缓存frameIntervalNs，普通available=max(0,max(frameStartTimeNanos,viewDrawTimeNanos)+frameIntervalNs-now)。距上次draw超过两个缓存间隔时首个请求可按idle Long.MAX_VALUE，执行一个请求后重置idle。普通步骤要求可用时间超过历史平均成本，urgent只需正值。暂停边界与非分段步骤仍可超估算；这里不直接读取preferred frame deadline，也不是实时刷新率逐帧预算或硬时限。
 
-这套调度没有直接读取 `Choreographer.FrameData.getPreferredFrameTimeline().getDeadlineNanos()`。因此，`availableTimeNanos()` 只是 Compose Foundation 当前实现对剩余时间的估算，不能当作 Android 12+ 提供的精确 frame deadline。
+这套调度没有直接读取 `Choreographer.FrameData.getPreferredFrameTimeline().getDeadlineNanos()`。`availableTimeNanos()` 只是 Compose Foundation 当前实现对剩余时间的估算，不能当作平台提供的 frame deadline。
+
+上述公开 Java API 从 Android 13（API 33）起可用；Android 12 起可采集系统 FrameTimeline，二者的版本边界不同。Android 17 中的 `FrameData` 与 `FrameTimeline` 对象只在 `VsyncCallback.onVsync()` 回调内有效，需要留存时应在回调中复制 deadline 等数值。
 
 ## 互操作：按 Surface 拓扑分类
 
@@ -685,6 +695,7 @@ queue 之后仍有 SurfaceFlinger latch、合成决策、HWC/RenderEngine 工作
 | 结论 | 基线源码 |
 | --- | --- |
 | 一次性 frame callback | Compose UI 1.11.4 [`AndroidUiFrameClock.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidUiFrameClock.android.kt) |
+| 公开 frame deadline API 的版本与有效期 | Android API 文档 [`FrameData`](https://developer.android.com/reference/android/view/Choreographer.FrameData) 与 [`FrameTimeline`](https://developer.android.com/reference/android/view/Choreographer.FrameTimeline)：API 33 起可用；AOSP Android 17 [`Choreographer.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java)：对象只在 vsync callback 内有效 |
 | AndroidComposeView 的 measure/layout/draw 接缝 | Compose UI 1.11.4 [`AndroidComposeView.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidComposeView.android.kt) |
 | Android 17 主 graphics layer | Compose UI 1.11.4 [`GraphicsLayerOwnerLayer.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/GraphicsLayerOwnerLayer.android.kt)；UI Graphics 1.11.4 [`GraphicsLayerV29.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui-graphics/src/androidMain/kotlin/androidx/compose/ui/graphics/layer/GraphicsLayerV29.android.kt) |
 | offscreen 策略 | Compose UI Graphics 1.11.4 [`GraphicsLayer.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui-graphics/src/commonMain/kotlin/androidx/compose/ui/graphics/layer/GraphicsLayer.kt) 与 [`CompositingStrategy.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui-graphics/src/commonMain/kotlin/androidx/compose/ui/graphics/layer/CompositingStrategy.kt) |
