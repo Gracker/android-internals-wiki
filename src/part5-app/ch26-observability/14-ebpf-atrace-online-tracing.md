@@ -122,11 +122,11 @@ consolidated_from:
 
 # eBPF、ATrace（用户态埋点 API 与事件协议） 与线上系统追踪
 
-线上排障通常从日志、应用埋点和短时间的 system trace 入手，可系统调用和 Binder 这一段，常规手段看不全。在具备系统权限的设备上，我们可以用 ftrace 或 eBPF 补上这一段：ftrace 是 Linux 内核自带的事件追踪框架；eBPF 是在内核内运行、先经安全校验的受限程序；Binder 则是 Android 最主要的进程间通信（IPC）机制。这里的“在线”指设备运行期间持续或按条件追踪；商店发布包里的普通应用，仍拿不到自行加载 BPF 程序的权限。
+线上排障，我们通常从日志、应用埋点和短时间的 system trace 入手，但系统调用和 Binder 这一段，常规手段看不全。在具备系统权限的设备上，可以用 ftrace 或 eBPF 补上这一段：ftrace 是 Linux 内核自带的事件追踪框架，eBPF 是在内核内运行、先经安全校验的受限程序，Binder 则是 Android 最主要的进程间通信（IPC）机制。这里的“在线”指设备运行期间持续或按条件追踪；商店发布包里的普通应用，仍拿不到自行加载 BPF 程序的权限。
 
-> 源码基线：AOSP `android-17.0.0_r1`；内核 Binder 接口与追踪事件核对到 `android17-6.18-2026-06_r39`，适用 Android 12～17。文末保留的 r6 链接是原历史锚点，经复核三个 Binder 文件与 r39 一致。
+> 源码基线：AOSP android-17.0.0_r1；内核 Binder 接口与追踪事件核对到 `android17-6.18-2026-06_r39`，适用 Android 12～17。文末保留的 r6 链接是原历史锚点，经复核三个 Binder 文件与 r39 一致。
 
-WOOTdroid 的正式实验跑在两台已 root（取得超级用户权限） 的 Pixel 9 上，系统为 Android 16；论文另用 Pixel 7 和 Pixel 9 检查逐系统调用 tracepoint 的可用性。要把这些结果挪到 Android 17 量产 user build、其他 SoC 或厂商内核上，得重新验证一遍。
+WOOTdroid 的正式实验跑在两台已 root（取得超级用户权限）的 Pixel 9 上，系统为 Android 16；论文另用 Pixel 7 和 Pixel 9 检查逐系统调用 tracepoint 的可用性。要把这些结果挪到 Android 17 量产 user build、其他 SoC 或厂商内核上，得重新验证一遍。
 
 设备厂商的系统集成、开放额外调试能力的 userdebug 测试机和经过授权的安全实验，用得上这类能力；普通应用的线上诊断，优先用应用日志、系统管理的性能分析 API `ProfilingManager`、Android Vitals，以及用户授权生成的 bugreport（系统诊断包）。
 
@@ -141,9 +141,7 @@ WOOTdroid 的正式实验跑在两台已 root（取得超级用户权限） 的 
 
 调度、频率、Binder 和 I/O 这些内核事件，我们最常用 ftrace 来观察——它是 Android / Perfetto 系统追踪的重要数据源。事件通常写进“每 CPU 缓冲区”，即每个处理器核心各自维护的环形存储区；读取端消费不及时、空间又耗尽时，较早的事件就可能被覆盖。做短时间人工诊断时，扩大缓冲区、缩小事件集、控制复现步骤，就能把丢失风险压低；换成常驻审计，还要管住持续事件率、读取阻塞、存储占用和耗电。
 
-Binder 驱动自带 `binder_transaction`、`binder_transaction_received`、`binder_command`、`binder_return` 等 tracepoint——内核预先定义、供追踪工具订阅的事件点。要看事务路由和驱动阶段，用它们正合适；只是它们不带完整的 `Parcel` 参数，也谈不上 Android 应用 SDK 的稳定契约。
-
-所以若要还原方法含义，还得建立 transaction code（接口内的方法编号）与具体接口版本之间的映射。
+Binder 驱动自带 `binder_transaction`、`binder_transaction_received`、`binder_command`、`binder_return` 等 tracepoint——内核预先定义、供追踪工具订阅的事件点。要看事务路由和驱动阶段，用它们正合适；只是它们不带完整的 `Parcel` 参数，也谈不上 Android 应用 SDK 的稳定契约。所以若要还原方法含义，还得建立 transaction code（接口内的方法编号）与具体接口版本之间的映射。
 
 WOOTdroid 关注的系统调用审计是另一条路：WDSys 在 eBPF 侧过滤并编码事件，再通过 perf buffer（BPF 的事件传输缓冲区）交给用户态进程。论文让它与基于 ftrace 的系统调用追踪同时运行，比较两份日志。这个实验说明缓冲和读取架构会影响观察结果；至于哪个方案拿到了全部事件，还缺一份独立真值——一份能确认所有应出现事件的第三方记录，实验里并没有。
 
@@ -169,22 +167,22 @@ Android 平台自己就在用 eBPF。按 AOSP 文档的说法，系统镜像中�
 
 WDSys 的论文原型可以拆成五个阶段：
 
-1. **入口**：论文作者在 Pixel 7 和 Pixel 9 上没有找到可用的逐系统调用 tracepoint，于是改挂 `raw_syscalls:sys_enter` 与 `raw_syscalls:sys_exit`，再按 syscall id（系统调用编号）分派。这个观察只代表这两台设备；Android 12～17 的其他内核是什么情况，部署前要先枚举目标内核实际提供哪些 tracepoint 才知道。
-2. **过滤与配对**：enter 事件保存参数，exit 事件保存返回值。过滤器按UID、TGID（线程组/通常为进程）、syscall id与项目规则筛选；TGID只是筛选维度，不能单独作为enter/exit配对键。实现还须保留线程TID、进程/线程生命周期与调用实例，防止同进程并发线程覆盖状态或TID复用串线。配对并不总成功：线程提前退出、tail call（从一个 BPF 程序直接跳到另一个程序） 失败，或 map 更新与查询失败，都可能让记录只剩进入或退出一侧。
-3. **复杂度分段**：论文用 program array（一张保存 BPF 程序引用的 map） 和 tail call 拆分逻辑，以满足 verifier 的限制——verifier 是内核在加载前执行的安全检查器，对栈空间和程序复杂度设有上限。tail call 只是这个原型的程序组织方式，Android 系统调用追踪协议并没有规定必须这样实现。
-4. **传输**：WOOTdroid 使用 perf buffer，论文也称它 perf ring buffer。`BPF_MAP_TYPE_RINGBUF` 是另一种 BPF map 类型；两者在空间预留、事件提交、跨 CPU 顺序和丢失统计上都不同，设计文档应写明用的是哪一种。
+1. **入口**：论文作者在 Pixel 7 和 Pixel 9 上没有找到可用的逐系统调用 tracepoint，于是改挂 `raw_syscalls:sys_enter` 与 `raw_syscalls:sys_exit`，再按 syscall id（系统调用编号）分派。这个观察只代表这两台设备；换成 Android 12～17 里的其他内核，部署前要先枚举目标内核实际提供哪些 tracepoint。
+2. **过滤与配对**：enter 事件保存参数，exit 事件保存返回值。过滤器按 UID、TGID（线程组/通常为进程）、syscall id 与项目规则筛选；TGID 只是筛选维度，单凭它配对 enter / exit 并不可靠。实现还要保留线程 TID、进程/线程生命周期和调用实例，用来防止同进程的并发线程互相覆盖状态，或者 TID 复用时串线。配对并不总成功：线程提前退出、tail call（从一个 BPF 程序直接跳到另一个程序）失败，或 map 更新与查询失败，都可能让记录只剩进入或退出一侧。
+3. **复杂度分段**：论文用 program array（一张保存 BPF 程序引用的 map）和 tail call 拆分逻辑，以满足 verifier 的限制——verifier 是内核在加载前执行的安全检查器，对栈空间和程序复杂度设有上限。tail call 只是这个原型的程序组织方式，Android 系统调用追踪协议并没有规定必须这样实现。
+4. **传输**：WOOTdroid 使用 perf buffer，论文也称它 perf ring buffer。`BPF_MAP_TYPE_RINGBUF` 是另一种 BPF map 类型；两者在空间预留、事件提交、跨 CPU 顺序和丢失统计上各不相同，所以设计文档要写明用的是哪一种。
 5. **用户态消费**：读取进程负责拼接分片、统一时间表示、落盘和审计。内核程序成功输出，只说明事件进了传输缓冲区；读取进程有没有消费并持久化这些数据，还要单独确认。
 
-读取带 tag 的用户地址是另一个设备相关的问题。论文的 Pixel 原型为此用了固定按位掩码：tag 指 arm64 可以放在地址高位的标记，TBI（Top Byte Ignore）让处理器忽略地址最高字节，MTE（Memory Tagging Extension）用标签检测内存访问错误。这个掩码常量依赖所测设备的虚拟地址布局，直接当成 Android 17 的通用方案是有风险的。
+读取带 tag 的用户地址是另一个设备相关的问题。论文的 Pixel 原型为此用了固定按位掩码：tag 指 arm64 可以放在地址高位的标记，TBI（Top Byte Ignore）让处理器忽略地址最高字节，MTE（Memory Tagging Extension）用标签检测内存访问错误。这个掩码常量依赖所测设备的虚拟地址布局，直接当成通用方案是有风险的。
 
 <!-- gracker-diagram: a299-02-wd-sys-filter-tail-call-reader -->
 ![WDSys：内核筛选、分段逻辑、传输与持久化分开验收](../../assets/diagrams/ch26/a299-02-wd-sys-filter-tail-call-reader.png)
 
-图：map、tail call、输出、解码、落盘分别留错误；缺一端保partial，不补造时长。
+图：map、tail call、输出、解码、落盘各环节分别记录错误；缺了一端的事件标为 partial，时长不补造。
 
-去除地址标签之前，要把目标 arm64 内核、TBI/MTE 配置、BPF helper（内核提供给 BPF 程序的受控函数） 的行为和进程 ABI（应用二进制接口） 放在一起验证；验证失败时只记元数据，用户缓冲区一概不读。
+去除地址标签之前，要把目标 arm64 内核、TBI/MTE 配置、BPF helper（内核提供给 BPF 程序的受控函数）的行为和进程 ABI（应用二进制接口）放在一起验证；验证失败时只记元数据，用户缓冲区一概不读。
 
-把这些环节串起来看，eBPF 在这里扮演的是内核侧筛选器：尽早排除无关事件，只送出长度有上限的结构化数据。字符串、用户栈和可变长 payload（事件携带的数据内容） 都会推高校验、内存读取、传输带宽和隐私成本；程序跑在内核里，这部分开销省不掉。
+把这些环节串起来看，eBPF 在这里扮演的是内核侧筛选器：尽早排除无关事件，只送出长度有上限的结构化数据。字符串、用户栈和可变长 payload（事件携带的数据内容）都会推高校验、内存读取、传输带宽和隐私成本；程序跑在内核里，这部分开销省不掉。
 
 ### Binder 语义重建的关键问题
 
@@ -215,12 +213,12 @@ WDBind 在 `raw_syscalls:sys_enter` 事件中运行于内核态，读到的数�
 4. 检查 `data_size`、`offsets_size` 和对象位置是否满足大小上限及 ABI 要求的内存边界。读取失败时保留 transaction code、大小与错误类型。
 5. 用与 `Build.FINGERPRINT`（完整系统构建标识）、AIDL 接口版本和采集器版本绑定的签名表解码；同一个 transaction code 换个系统版本，可能就对应另一个方法，这层对应交给签名表兜底。
 
-WOOTdroid 论文在设备上用 Java reflection（运行时反射）生成 Android framework（系统框架） 的 AIDL 签名表。原型能解析基本类型、`String` 和部分 Binder 对象，也就到此为止：fd 或指针指向的内容不再展开，事务回复（transaction reply）同样不处理；复杂 `Parcelable`（可写入 `Parcel` 的结构化对象）、厂商接口和动态注册接口都没有系统性覆盖，论文因此把 WDBind 的完整性和性能评估列为后续工作。
+WOOTdroid 论文在设备上用 Java reflection（运行时反射）生成 Android framework（系统框架）的 AIDL 签名表。原型能解析基本类型、`String` 和部分 Binder 对象，也就到此为止：fd 或指针指向的内容不再展开，事务回复（transaction reply）同样不处理；复杂 `Parcelable`（可写入 `Parcel` 的结构化对象）、厂商接口和动态注册接口都没有系统性覆盖，论文因此把 WDBind 的完整性和性能评估列为后续工作。
 
 <!-- gracker-diagram: a299-04-binder-user-memory-to-signatures -->
 ![Binder 语义：用户内存快照不等于驱动接受的事务](../../assets/diagrams/ch26/a299-04-binder-user-memory-to-signatures.png)
 
-图：图示对比观察与使用的边界；并非WDBind v1已经完整实现全部校验或所有命令。
+图：对比采集器观察到的用户内存与驱动实际使用的事务；WDBind v1 还没有完整实现全部校验，也没有覆盖所有命令。
 
 如果我们要的只是路由和时序、用不着参数内容，Binder tracepoint 反而更合适：`binder_transaction` 给出事务调试编号、目标进程或线程、reply 标记、code 和 flags，`binder_transaction_received` 表示目标侧收到事务。只是别忘了它们的限制：仍受 ftrace 权限和缓冲区约束，而且这些字段属于内核追踪接口，应用 API 的稳定性保证罩不到它们。
 
@@ -229,7 +227,7 @@ WOOTdroid 论文在设备上用 Java reflection（运行时反射）生成 Andro
 <!-- gracker-diagram: a299-05-binder-rpc-observation-tracks -->
 ![Binder RPC 要拼多侧区间，单次 ioctl 不代表往返时长](../../assets/diagrams/ch26/a299-05-binder-rpc-observation-tracks.png)
 
-图：同步调用需关联request、received与reply；单次BINDER_WRITE_READ可批量写入或等待读工作，不能等同一次RPC。
+图：同步调用要把 request、received 与 reply 关联起来才能拼出一次 RPC；单次 BINDER_WRITE_READ 可以批量写入多条命令，也可以在读取路径上等待工作，它的时长和一次 RPC 的往返是两回事。
 
 ### 性能开销与完整性指标
 
@@ -253,13 +251,13 @@ ftrace 的 UER 非零，说明有些事件只出现在 ftrace 日志里；WDSys 
 
 ### 用于 ANR、隐私审计和冷启动回溯
 
-这一节我们把内核侧这条线放进三个具体场景：ANR 回放、隐私审计、冷启动回溯。eBPF 与 Binder 语义只在权限和数据治理都允许的受控设备上补证据。
+这一节我们把内核侧这条线放进三个具体场景：ANR 回放、隐私审计、冷启动回溯。eBPF 与 Binder 语义只在权限和数据治理都允许的受控设备上补内核侧数据。
 
 #### ANR 与卡死回放
 
 排查 ANR 或卡死时，主线程栈停在 Binder 等待只说明采样那一刻在等 IPC。要把客户端调用前耗时、驱动路由、服务端排队、服务端执行、回复这五段拆开看，就得有多侧时间点。
 
-在受控设备上，我们可以组合这几类证据：
+在受控设备上，我们可以组合这几类数据：
 
 - App slice：调用点、线程、业务阶段和客户端总耗时。
 - Binder tracepoint：transaction code、目标进程/线程、事务发送与接收阶段。
@@ -287,7 +285,7 @@ WDBind v1 不处理 reply，ioctl enter / exit 又可能混合 write 与 read，
 
 #### 冷启动回溯
 
-冷启动回溯要拼的东西不少：进程创建、dex/oat 代码加载、资源与文件 I/O、`ContentProvider` 初始化、Binder 查询、权限检查和应用初始化；dex 是 Android 字节码格式，oat 是 Android Runtime（ART） 为安装或运行准备的编译产物。系统调用追踪能看到 `openat`（打开文件）、`mmap`（建立内存映射）、`read`、`futex`、`ioctl` 这些调用，但每段应用代码的业务含义，从这里面看不出来。
+冷启动回溯要拼的东西不少：进程创建、dex/oat 代码加载、资源与文件 I/O、`ContentProvider` 初始化、Binder 查询、权限检查和应用初始化；dex 是 Android 字节码格式，oat 是 Android Runtime（ART）为安装或运行准备的编译产物。系统调用追踪能看到 `openat`（打开文件）、`mmap`（建立内存映射）、`read`、`futex`、`ioctl` 这些调用，但每段应用代码的业务含义，从这里面看不出来。
 
 较稳妥的组合是：
 
@@ -354,7 +352,7 @@ WDBind v1 不处理 reply，ioctl enter / exit 又可能混合 write 与 read，
 - [Android 17 common kernel 6.18 `binder.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder.c)：原文保留的 r6 历史锚点；复核时与 r39 内容一致。
 - [Android 17 common kernel 6.18 `binder_trace.h`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder_trace.h)：原文保留的 r6 历史锚点；复核时与 r39 内容一致。
 - [WOOTdroid v1](https://arxiv.org/html/2604.27830v1)：WDSys/WDBind 设计、Android 16 实验数据和作者列出的限制。
-- [Android Developers：App-driven profiling](https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture)：`ProfilingManager` profile 类型、频控和配置边界。
+- [Android Developers：App-driven profiling](https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture)：`ProfilingManager` profile 类型、频控和配置上的限制。
 - [Android Developers：Log Info Disclosure](https://developer.android.com/privacy-and-security/risks/log-info-disclosure)：日志敏感数据泄露风险与端侧处理建议。
 
 ## ATrace 采集与 Profilo 数据源、触发和文件管理
@@ -385,11 +383,7 @@ Profilo 包含多个协作组件。官方[架构文档](https://github.com/faceb
 | `MmapBufferManager` | 分配匿名缓冲区或映射到文件的缓冲区，并登记进程与容量 | 不负责上传 |
 | `TraceWriter` / `FileManager` | 从缓冲区生成 trace 文件，并管理待处理文件 | 不内置通用加密或 HTTPS 服务端 |
 
-内存侧使用固定容量的并发环形缓冲区。
-
-并发语义见源码 [`LockFreeRingBuffer.h`](https://github.com/facebookarchive/profilo/blob/main/cpp/logger/lfrb/LockFreeRingBuffer.h)。
-
-写线程通常不等读线程，读线程落后时能发现数据已被覆盖；但写线程绕回同一槽位、该槽位上一次写入还没完成时，仍可能等一等。“完全无锁、永不阻塞”会盖住这个例外。
+内存侧使用固定容量的并发环形缓冲区，并发语义见源码 [`LockFreeRingBuffer.h`](https://github.com/facebookarchive/profilo/blob/main/cpp/logger/lfrb/LockFreeRingBuffer.h)。写线程通常不等读线程，读线程落后时能发现数据已被覆盖；但写线程绕回同一槽位、该槽位上一次写入还没完成时，仍可能等一等。“完全无锁、永不阻塞”的说法会盖住这个例外。
 
 这张关系图区分应用内 Profilo 数据与系统 trace 数据：
 
@@ -420,9 +414,9 @@ Profilo 包含多个协作组件。官方[架构文档](https://github.com/faceb
 
 ### ATrace 事件的写入路径
 
-先看libcutils的ATrace兼容写入路径：它向内核ftrace的trace_marker提交文本事件；这不代表Android17所有公共Trace调用最终都会写这个文件，后面的tracing_perfetto还可能走Track Event。平台基线为android-17.0.0_r1。初始化代码见 [`libcutils/trace-dev.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libcutils/trace-dev.cpp)：它优先打开 `/sys/kernel/tracing/trace_marker`，失败后再尝试 `/sys/kernel/debug/tracing/trace_marker`。
+我们先把 ATrace 兼容写入路径走一遍。libcutils 的这条路径向内核 ftrace 的 trace_marker 提交文本事件；Android 17 的公共 Trace 调用则不一定都写进这个文件，后面的 tracing_perfetto 还可能走 Track Event。初始化代码见 [`libcutils/trace-dev.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libcutils/trace-dev.cpp)：它优先打开 `/sys/kernel/tracing/trace_marker`，失败后再尝试 `/sys/kernel/debug/tracing/trace_marker`。
 
-状态定义见 [`trace-dev.inc`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libcutils/trace-dev.inc)，其中保存 `atrace_marker_fd` 与 `atrace_enabled_tags`，再用 `write()` 写入格式化事件；`fd`是进程内标识已打开文件的整数句柄，`atrace_marker_fd` 存的就是该接口文件的句柄。
+状态定义见 [`trace-dev.inc`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libcutils/trace-dev.inc)，其中保存 `atrace_marker_fd` 与 `atrace_enabled_tags`，再用 `write()` 写入格式化事件；`fd` 是进程内标识已打开文件的整数句柄，`atrace_marker_fd` 存的就是该接口文件的句柄。
 
 用户态格式包含以下前缀：
 
@@ -438,7 +432,9 @@ Profilo 包含多个协作组件。官方[架构文档](https://github.com/faceb
 
 Java API 见 [`android.os.Trace`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Trace.java)，JNI 是 Java/Kotlin 调用 native C/C++ 实现的桥接接口；android.os.Trace 的 JNI 在 Android 17 进入 native tracing 实现。
 
-[`tracing_perfetto`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/tracing_perfetto/tracing_perfetto.cpp) 按启用状态选择 ATrace 兼容路径或 Perfetto Track Event 路径，Track Event 是 Perfetto 表示 slice、instant 与 counter 等事件的结构化数据模型。`Trace.beginSection()` 仍是公共同步 slice API，必须在同一线程按嵌套顺序调用 `endSection()`；名称上限为 127 个 UTF-16 code unit——code unit 是 Java `String.length()` 使用的计数单位：常见基本平面字符占一个，部分 emoji 等补充字符由代理对表示，会占两个。竖线、换行和空字符会在 trace 中替换为空格。
+[`tracing_perfetto`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/tracing_perfetto/tracing_perfetto.cpp) 按启用状态选择 ATrace 兼容路径或 Perfetto Track Event 路径，Track Event 是 Perfetto 表示 slice、instant 与 counter 等事件的结构化数据模型。
+
+`Trace.beginSection()` 仍是公共同步 slice API，必须在同一线程按嵌套顺序调用 `endSection()`；名称上限为 127 个 UTF-16 code unit——code unit 是 Java `String.length()` 使用的计数单位：常见基本平面字符占一个，部分 emoji 等补充字符由代理对表示，会占两个。竖线、换行和空字符会在 trace 中替换为空格。
 
 这段写法适合给名称固定的业务阶段添加公共 trace 标记：
 
@@ -462,13 +458,13 @@ val result = traceSection("Feed.bindVisibleItems") {
 <!-- gracker-diagram: a299-10-android17-trace-backend-branches -->
 ![Android 17：公共 Trace 调用不能一概视为 trace_marker 写入](../../assets/diagrams/ch26/a299-10-android17-trace-backend-branches.png)
 
-图：Profilo单库PLT hook只观察命中该入口的写入；API存在与目标构建实际被捕获是两个验收项。
+图：Profilo 只在单个库上做 PLT hook，只观察命中该入口的写入；API 存在，与目标构建上实际被捕获，是两个验收项。
 
 `finally` 保证异常路径也能关闭 slice。高基数指可能出现的取值特别多，例如 URL、账号与订单号；把这些值放进 section name 会撑大 trace 体积，还可能暴露敏感信息。线上事件名保持固定，必要参数等采样命中后再交给受控日志。
 
 ### Profilo ATrace provider 的精确行为
 
-下述上游行为固定在Profilo提交`5a66b9372c137be036403d9c6f89a57ce4111d0a`，native逻辑见[该提交Atrace.cpp](https://github.com/facebookarchive/profilo/blob/5a66b9372c137be036403d9c6f89a57ce4111d0a/cpp/atrace/Atrace.cpp)；移动main链接仅用于导航。
+下面的上游行为固定在 Profilo 提交 `5a66b9372c137be036403d9c6f89a57ce4111d0a`，native 逻辑见[该提交的 Atrace.cpp](https://github.com/facebookarchive/profilo/blob/5a66b9372c137be036403d9c6f89a57ce4111d0a/cpp/atrace/Atrace.cpp)；文中指向 main 分支的链接只用于导航。
 
 Java 生命周期入口见 [`SystraceProvider.java`](https://github.com/facebookarchive/profilo/blob/main/java/main/com/facebook/profilo/provider/atrace/SystraceProvider.java)。
 
@@ -482,7 +478,7 @@ Java 生命周期入口见 [`SystraceProvider.java`](https://github.com/facebook
 
 这里还有一项私有 ABI 假设：`trace-dev.inc` 把 `atrace_enabled_tags` 定义为普通 `uint64_t`，Profilo 却把 `dlsym()` 返回的地址转换为 `std::atomic<uint64_t>*` 后执行 `exchange()` 与 `store()`。
 
-私有 ABI 指源码未向应用承诺稳定的二进制布局和调用约定。符号还在源码里，只说明它没被删掉；这种类型与对齐假设在所有构建上都安全，它证明不了。
+私有 ABI 指源码未向应用承诺稳定的二进制布局和调用约定。符号还在源码里，只说明它没被删掉；这种类型与对齐假设是否在所有构建上都安全，源码本身给不出保证。
 
 命中 API 27+ 的 `__write_chk_hook()` 后，hook 直接返回 `count`，原始 `__write_chk()` 不会再被调用；事件转写进 Profilo 缓冲区，内核 ftrace 缓冲区里不会再有这一笔。这段伪代码只保留该控制流：
 
@@ -505,13 +501,15 @@ hook 对 `S/F/G/H/I/N/C` 同样返回成功，对应记录却没有写进 Profil
 
 先回答一个常见疑问：这套 hook 能看到哪些进程？PLT relocation 是动态加载器填入的函数地址槽位，Profilo 修改的是当前应用进程内 `libcutils.so` 的这个槽位；其他进程各有自己的地址空间，不会随之改变。
 
-tag mask全1也只改变本进程状态；framework、ART、HWUI或native事件还必须实际经过被hook的libcutils入口才可能捕获，直接Track Event或其他写入路径不会自动被拦截；承载系统服务的 `system_server`、负责显示合成的 SurfaceFlinger、窗口管理服务 WindowManager，它一个都触达不了，`sched`、Binder、块 I/O 这些内核 tracepoint 也不会记录。
+tag mask 全 1 也只改变本进程状态。framework、ART、HWUI 或 native 事件要实际经过被 hook 的 libcutils 入口才可能被捕获，直接走 Track Event 或其他写入路径的调用不会自动被拦截。至于承载系统服务的 `system_server`、负责显示合成的 SurfaceFlinger、窗口管理服务 WindowManager，它一个都触达不了；`sched`、Binder、块 I/O 这些内核 tracepoint 也不会记录。
 
-所以这只是“本进程、命中hook路径、被保存的B/E同步slice记录”；还须核对名称记录完整性与缓冲覆盖，不能承诺覆盖本进程所有同步slice。systrace 是 Android 早期系统追踪工具和格式的常用称呼；完整的系统时间线还需要跨进程事件与内核调度数据，碰到跨进程因果关系，我们改采 Perfetto system trace。
+所以我们能拿到的只是“本进程、命中 hook 路径、被保存的 B/E 同步 slice 记录”；名称记录是否完整、缓冲有没有覆盖，都要另外核对，覆盖面是否到得了本进程的全部同步 slice，要等这两项核对完才知道。
+
+systrace 是 Android 早期系统追踪工具和格式的常用称呼；完整的系统时间线还需要跨进程事件与内核调度数据，碰到跨进程因果关系，我们改采 Perfetto system trace。
 
 #### B/E 如何配对
 
-Profilo 在 hook 执行时直接调用 `threadID()`。TID 是内核分配给线程的标识；Profilo 把 `B` 转成 `MARK_PUSH`，把 `E` 转成 `MARK_POP`，并在每条记录中保存 TID。解析器按进程实例和线程生命周期中的TID分别维护调用栈；TID来自写入记录，无需借sched_switch猜归属。长窗口若不能识别TID复用，应在生命周期/缺失边界截断，避免与旧线程栈拼接：
+Profilo 在 hook 执行时直接调用 `threadID()`。TID 是内核分配给线程的标识；Profilo 把 `B` 转成 `MARK_PUSH`，把 `E` 转成 `MARK_POP`，并在每条记录中保存 TID。解析器按进程实例和线程生命周期内的 TID 分别维护调用栈；TID 直接来自写入记录，归属无需借 sched_switch 去猜。长窗口里一旦识别不出 TID 复用，就该在生命周期或数据缺失处截断，避免把新旧线程的栈拼到一起：
 
 ```text
 tid 4101: PUSH Activity.onCreate
@@ -523,25 +521,21 @@ tid 4178: PUSH decodeThumbnail
 tid 4178: POP
 ```
 
-每个进程/线程生命周期内的PUSH与POP按嵌套独立配对。缓冲区回绕指写指针走完一圈后复用旧槽位，可能盖掉还没读取的开始事件；采集正好从一段未结束 slice 的中间开始、进程异常退出，或调用方漏掉配对调用，栈同样会不平衡。分析端要把对应区间标成不完整数据，时长一律不补造。
+每个进程/线程生命周期内的 PUSH 与 POP 按嵌套独立配对。缓冲区回绕指写指针走完一圈后复用旧槽位，可能盖掉还没读取的开始事件；采集正好从一段未结束 slice 的中间开始、进程异常退出，或调用方漏掉配对调用，栈同样会不平衡。所以分析端要把对应区间标成不完整数据，时长一律不补造。
 
 
 ### ATrace provider 与 stack provider 的分工
 
-Profilo 的堆栈采样由另一个 provider 完成，native 入口见 [`SamplingProfiler.cpp`](https://github.com/facebookarchive/profilo/blob/main/cpp/profiler/SamplingProfiler.cpp)。
+Profilo 的堆栈采样由另一个 provider 完成，native 入口见 [`SamplingProfiler.cpp`](https://github.com/facebookarchive/profilo/blob/main/cpp/profiler/SamplingProfiler.cpp)。它为目标线程建立 CPU-time 或 wall-time timer：前者只累计线程占用 CPU 的时间，后者按经过的现实时间计时。
 
-它为目标线程建立 CPU-time 或 wall-time timer：前者只累计线程占用 CPU 的时间，后者按经过的现实时间计时。
+timer 到期后发送 profiler signal——由操作系统异步送达的采样信号；信号处理函数接着执行 unwind，从当前寄存器和栈内存中恢复调用帧。[`TimerManager.cpp`](https://github.com/facebookarchive/profilo/blob/main/cpp/profiler/TimerManager.cpp) 周期性扫描 `/proc` 暴露的线程列表，为新增线程创建 timer，并删除已经退出线程的 timer。
 
-timer 到期后发送 profiler signal——由操作系统异步送达的采样信号；信号处理函数接着执行 unwind，从当前寄存器和栈内存中恢复调用帧。
-
-[`TimerManager.cpp`](https://github.com/facebookarchive/profilo/blob/main/cpp/profiler/TimerManager.cpp) 周期性扫描 `/proc` 暴露的线程列表，为新增线程创建 timer，并删除已经退出线程的 timer。
-
-源码中找不到名为“Quicken”的采样模式，也没有通过 PLT hook `pthread_create` 来维护线程清单。
+源码里找不到名为“Quicken”的采样模式，也没有靠 PLT hook `pthread_create` 来维护线程清单。
 
 版本上的限制更具体：
 
 - [`CPUProfiler.java`](https://github.com/facebookarchive/profilo/blob/main/java/main/com/facebook/profilo/provider/stacktrace/CPUProfiler.java) 中基于 ART 内部布局的 Java unwinder 版本表只列到 Android 9；
-- API 26 及更高版本会把 native tracer 加入候选集合，这只表示代码允许选择该实现；上游二进制在 Android 17 上验证过没有，从这里看不出来；
+- API 26 及更高版本会把 native tracer 加入候选集合，这只表示代码允许选择该实现；上游二进制在 Android 17 上有没有做过验证，从这里看不出来；
 - signal handler、Java 与 native unwinder，以及其他 SDK 注册的信号处理函数可能互相影响，需要独立压力测试。
 
 ART/DEX/JIT unwind 指跨越 ART 运行时、DEX 字节码和即时编译代码恢复 Java 调用帧。Profilo 的旧 Java unwinder 依赖特定版本的 ART 字段偏移；把 Android 9 的偏移表直接用于 Android 17，可能读到错误地址。
@@ -553,7 +547,7 @@ JVMTI 是虚拟机提供的调试与插桩接口，attach 指运行中把 agent 
 
 ### Android 17 兼容性审计
 
-把前面的线索放到 Android 17 上核对：Profilo 主分支最近一次提交和 release 均为 2023-02-24，早于 Android 17；源码审计只能找出依赖，仍需在目标 APK、系统镜像与设备上验证。
+我们把前面的线索放到 Android 17 上逐项核对：Profilo 主分支最近一次提交和 release 均为 2023-02-24，早于 Android 17；源码审计只能找出依赖，仍需在目标 APK、系统镜像与设备上验证。
 
 | 能力 | Android 17 源码现状 | 结论 |
 |---|---|---|
@@ -564,11 +558,7 @@ JVMTI 是虚拟机提供的调试与插桩接口，attach 指运行中把 agent 
 | Java stack sampling | 上游 ART unwinder 版本表截止 Android 9 | Android 17 不可按上游能力宣称支持 |
 | 维护状态 | 官方仓库已归档 | 移植、安全修复和回归由采用方负责 |
 
-这里涉及的限制机制各不相同。hidden API 通常指 Android 对非 SDK Java 接口的访问限制；W^X 要求内存页不同时具备可写和可执行两种属性。
-
-Profilo 的这段 ATrace 代码更直接地依赖 native 私有符号、变量布局和 PLT relocation。
-
-现有证据不足以断言 hidden API、SELinux 与 W^X 在所有 Android 17 设备上都会阻断该流程。
+这里涉及的限制机制各不相同。hidden API 通常指 Android 对非 SDK Java 接口的访问限制；W^X 要求内存页不同时具备可写和可执行两种属性。Profilo 的这段 ATrace 代码更直接地依赖 native 私有符号、变量布局和 PLT relocation；手头的核对结果还不足以断言 hidden API、SELinux 与 W^X 在所有 Android 17 设备上都会阻断这条流程。
 
 ELF 是 Android native 可执行文件与共享库常用的二进制格式，`.bss` 是其中保存未初始化全局变量的区域。扫描它来猜测私有变量地址可能误识别并修改无关内存，风险很高。hook 失败时应关闭 provider、记录失败阶段，并保持应用主流程可用。
 
@@ -629,29 +619,27 @@ RSS 是进程当前驻留在物理内存中的页总量。P50、P95、P99 分别
 
 ### 新项目的选型路径
 
+选型时，我们先看自己需要哪一层能力：只写公共业务标记、要应用内 trace，还是要系统级的因果分析。
+
 #### 只需要公共业务标记
 
-只写系统轨迹标记时，Java/Kotlin可用android.os.Trace或AndroidX旧Trace兼容API，native用NDK ATrace；它们本身不启动保存system trace，需采集端启用对应类别。AndroidX 2.0的Tracer/tracing-wire应用内链路另有自动初始化，不能把“不自动采集”一概套给它。
+只写系统轨迹标记时，Java/Kotlin 侧可以用 android.os.Trace 或 AndroidX 旧 Trace 兼容 API，native 侧用 NDK ATrace；这几个 API 本身不会启动或保存 system trace，保存要靠采集端启用对应类别。AndroidX 2.0 的 Tracer / tracing-wire 应用内链路另有自动初始化，所以“不自动采集”这句话只说到上面这几个 API 为止，这条链路要单独看。
 
-截至2026-10-25，[AndroidX Tracing release notes](https://developer.android.com/jetpack/androidx/releases/tracing)列出的最新稳定版为2.0.5（2026-10-21）；2.0.0已于2026-08-12稳定发布。1.3.0保留为旧Trace兼容路径的版本背景，不再称当前最新稳定版。
+截至 2026-10-25，[AndroidX Tracing release notes](https://developer.android.com/jetpack/androidx/releases/tracing)列出的最新稳定版为 2.0.5（2026-10-21）；2.0.0 已于 2026-08-12 稳定发布。1.3.0 保留为旧 Trace 兼容路径的版本背景，不再称当前最新稳定版。
 
 #### 需要线上应用内 trace
 
 官方用法见 [AndroidX Tracing 的 in-process tracing](https://developer.android.com/topic/performance/tracing/in-process-tracing)。
 
-稳定版2.0.5提供可插拔backend与sink，可把应用内事件写成Perfetto trace packet。trace packet 是 Perfetto 文件中承载事件、时间戳与关联字段的序列化记录单元。
+稳定版 2.0.5 提供可插拔 backend 与 sink，可把应用内事件写成 Perfetto trace packet。trace packet 是 Perfetto 文件中承载事件、时间戳与关联字段的序列化记录单元。
 
-Android应用若加入tracing-wire，默认通过AndroidX Startup自动建立TraceDriver与全局Tracer，把文件写到noBackupFilesDir/perfetto_traces；可用AbstractTraceDriver.Factory定制。仅引入轻量tracing API不等于已经配置输出；部署时核对实际初始化、sink路径、flush与关闭行为。2.0.5修复并发flush/release包池潜在死锁，升级仍需回归。
+Android 应用若加入 tracing-wire，默认通过 AndroidX Startup 自动建立 TraceDriver 与全局 Tracer，把文件写到 noBackupFilesDir/perfetto_traces；可用 AbstractTraceDriver.Factory 定制。只引入轻量 tracing API，并不表示输出已经配置好；部署时要核对实际初始化、sink 路径、flush 与关闭行为。2.0.5 修复了并发 flush/release 包池的潜在死锁，升级仍需回归。
 
-[Perfetto Tracing SDK 的 in-process backend](https://perfetto.dev/docs/instrumentation/tracing-sdk) 面向 C++17 客户端，也能由应用自行控制采集。
-
-in-process 表示采集服务与应用数据源都运行在同一个应用进程内，不连接系统 `traced`。
-
-trace session 是一次有明确开始、配置、停止和输出结果的采集。backend 决定事件送往进程内服务还是系统 `traced`，sink 则决定数据写到何处。
+[Perfetto Tracing SDK 的 in-process backend](https://perfetto.dev/docs/instrumentation/tracing-sdk) 面向 C++17 客户端，也能由应用自行控制采集。in-process 表示采集服务与应用数据源都运行在同一个应用进程内，不连接系统 `traced`；trace session 则是一次有明确开始、配置、停止和输出结果的采集。backend 决定事件送往进程内服务还是系统 `traced`，sink 决定数据写到何处。
 
 两种 in-process 方案都只包含应用注册的数据源，不会自动加入调度器、系统调用或其他系统进程。Perfetto 官方也建议：Android 应用若只需简单时间区间和 counter，继续使用 `android.os.Trace` 或 NDK ATrace 即可。
 
-选择应用内采集后，仍需实现抽样、大小与频率限制、脱敏、加密、上传和服务端保留策略。Perfetto 格式解决数据模型与工具兼容问题，不会替应用决定哪些用户、哪些场景允许采集。
+选择应用内采集后，我们仍要实现抽样、大小与频率限制、脱敏、加密、上传和服务端保留策略。Perfetto 格式解决数据模型与工具兼容问题，不会替应用决定哪些用户、哪些场景允许采集。
 
 #### 需要系统级因果分析
 
@@ -675,8 +663,8 @@ Profilo 的 provider 组织方式、触发控制、固定容量缓冲区与异�
 
 ## 全文小结
 
-eBPF 能在具备系统权限的设备上补充系统调用与 Binder 的证据，但完整事件、稳定的方法语义、普通应用权限，这些它都不会自动带来。我们做设计时，应同时核对 AOSP BPF loader、6.18 Binder UAPI / tracepoint、目标系统镜像权限和实际丢失计数；WOOTdroid 的数据，只当 Android 16 研究原型参考。
+eBPF 能在具备系统权限的设备上补上系统调用与 Binder 这一段的数据，但完整事件、稳定的方法语义、普通应用权限，这些它都不会自动带来。我们做设计时，应同时核对 AOSP BPF loader、6.18 Binder UAPI / tracepoint、目标系统镜像权限和实际丢失计数；WOOTdroid 的数据，只当 Android 16 研究原型参考。
 
 ATrace 与 Profilo 代表应用进程内的另一条采集路径：前者提供公共事件协议，后者的会话、触发和环形缓冲架构仍可参考，只是上游实现已经归档，并依赖私有符号、PLT hook 和旧 ART 布局。新项目应优先选择公共 ATrace、Perfetto、AndroidX Tracing 或 `ProfilingManager`；继续维护 Profilo fork 的团队，则必须把事件子集、安装失败和缓冲区覆盖写进能力协议。
 
-普通应用的线上诊断以公开 API 和应用自有观测为主；只有 OEM、userdebug 或授权研究环境需要更深的内核证据时，才启用版本绑定的 BPF / Binder 方案，并默认停在元数据层。无论选哪条路径，权限、丢失、采集成本与隐私约束，我们都要分别记录。
+普通应用的线上诊断以公开 API 和应用自有观测为主；只有 OEM、userdebug 或授权研究环境需要更深的内核侧数据时，才启用版本绑定的 BPF / Binder 方案，并默认停在元数据层。无论选哪条路径，权限、丢失、采集成本与隐私约束，我们都要分别记录。
