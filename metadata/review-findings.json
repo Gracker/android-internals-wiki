@@ -18452,6 +18452,29 @@
       "summary": "SQL 验证范围混入内部轮次与回执复用叙述",
       "type": "publication-prose",
       "updated_at": "2026-12-10T10:43:19.237456+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "已同步纠正 Android 15 速查表、ARR 标题/机制/排查段及 FAQ，明确同一模式下 VSync/TE 与呈现节奏解耦，区分 vsyncPeriod、minFrameIntervalNs 和 frameIntervalNs；保留 QPR1/设备能力边界并补充 kernel/system 与 Composer3 API v3 条件。官方 240 Hz/120 Hz 示例换算已校验，未冒充实测。FrameMetrics 与 Display 查询契约另行复核；源码断言、中文新增行及全文保护、元数据、SUMMARY 和 git diff --check 全部通过。章节保持 ready-for-review / medium，未作全篇发布晋级。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261210-123518-deep-review-440b6bfb",
+      "created_at": "2026-12-10T12:40:26.630832+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261210-123518-deep-review-440b6bfb",
+      "details": "claim: Android 15 时间线与 ARR 专节把 ARR 概括为改变固定 VSync 间隔，并把 8.33/16.67 ms 一类间隔统一称为 VSync 间隔。target_range: 修改前第 986、1200–1206、1386–1388 行。evidence: 官方 ARR 概览明确 display VSync rate 与 refresh rate 解耦、同一模式内刷新率可变；android-17.0.0_r1 DisplayConfiguration.aidl:56–71 分开 vsyncPeriod 与可空 vrrConfig，VrrConfig.aidl:21–25 定义最短呈现间隔，DisplayCommand.aidl:179–188 把 frameIntervalNs 定义为内容 cadence hint。recommended_action: 同步修正速查表、ARR 标题/机制段和 FAQ，区分硬件 VSync/TE、应用回调与内容 present；按目标模式、FrameTimeline 与 fence 识别轨道，不用呈现间隔反推基础 VSync 周期。",
+      "id": "finding-ch02-01-arr-vsync-decoupling",
+      "log_path": "logs/deep-review/2026-12-10-20261210-123518-deep-review-440b6bfb-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/core/graphics/arr?hl=en",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/DisplayConfiguration.aidl#56",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/VrrConfig.aidl#21",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/DisplayCommand.aidl#179"
+      ],
+      "status": "fixed",
+      "summary": "ARR 将基础 VSync 周期与内容呈现间隔混为一谈",
+      "type": "timing-contract",
+      "updated_at": "2026-12-10T12:44:48.420654+08:00"
     }
   ],
   "schema_version": 1
