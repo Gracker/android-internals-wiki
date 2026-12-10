@@ -4,8 +4,10 @@ chapter: '14.11'
 section: '14.11'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: android/skills fixed4328beaf source and six domain hints; Perfetto pinned v57.2 CHANGELOG (skill introduced57.0,wrapper fix57.1,descriptor fix57.2); fixed17 public prelude/stdlibs; native57/58 synthetic SQL coverage and boundary tests; unchanged prior source/host receipts reused by SHA (2026-10-25)
+last_verified: '2026-12-10'
+last_verified_against: Perfetto pinned v57.1/v57.2 release availability and fixes; android/skills fixed4328beaf investigation protocol; Android17 slices.time_in_state filtering and availability; official SQL schema and diff-test docs; exact chapter SQL on native v57.2/v58.2 synthetic regressions (2026-12-10)
+last_idle_audit_at: '2026-12-10T10:41:26+08:00'
+last_source_verified_at: '2026-12-10T10:41:26+08:00'
 last_rework_at: '2026-08-08T09:36:00+08:00'
 confidence: medium-high
 tags:
@@ -66,7 +68,7 @@ last_review_finalize_at: '2026-08-04T14:07:05+08:00'
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；`platform/external/perfetto` 固定在提交 `ece66975738007dd0978b911d8a2077e49b8f31e`；涉及调度和内核等待时，内核用 `android17-6.18-2026-06_r6`；主机侧 SQL 在 Perfetto v57.2（提交 `da1d152cff27890903d158fe96751de3aab883cc`）的 Trace Processor 上验证，并覆盖 Android 17 标签中的标准库。
 
-工具版本的历史也交代一句：Perfetto v57.0 引入了官方 Agent skill，v57.1 修复安装包遗漏内置 Trace Processor wrapper 的问题，v57.2 修复 Trace Processor 解析带内嵌 proto descriptor（trace 自带的 Protocol Buffers 字段定义）的部分 trace 时出现的兼容问题。
+工具版本的历史也交代一句：Perfetto 在 v57.0 中加入了官方 Agent skill，但该版本因 skill 安装问题未正式发布。v57.1 补齐安装包内的 Trace Processor wrapper 并发布该 skill；v57.2 修复 Trace Processor 解析带内嵌 proto descriptor（trace 自带的 Protocol Buffers 字段定义）的部分 trace 时出现的兼容问题。
 
 平台标签和工具版本是两条线。Android 17 标签指向的 Perfetto 目标提交时间为 2026 年 4 月 3 日，其中包含 v54.0 之后的提交，“Android 17 等于 Perfetto v54”这个简写并不成立。我们能升级的只是主机侧：新 Trace Processor 读取旧设备 trace 时，解析的仍然是 trace 已经采到的数据——表结构、标准库和分析能力可以更好，设备当时未记录的 FrameTimeline、ftrace、调用栈或厂商事件则要靠补采。
 
@@ -86,7 +88,7 @@ last_review_finalize_at: '2026-08-04T14:07:05+08:00'
 
 先看这套协议从哪里来。`android/skills/profilers` 在 commit `4328beaf36f00265db107eb316f9add6b8764144` 下包含两个 skill 目录：`perfetto-sql` 负责把取数意图转换成可执行的 PerfettoSQL；`perfetto-trace-analysis` 面向开放式 trace 调查，要求 Agent 建立 scratchpad（调查过程中的工作记录）、读取 CPU / Graphics / I/O / IPC / Memory / Power 六类提示，并在结论前追踪依赖关系、检查全局时间窗。
 
-另一套是 Perfetto 官方发布的 Agent skill，也就是导语里 v57.0 引入、v57.1 补齐 wrapper 的那个。它教 Agent 调用 `trace_processor`、编写 PerfettoSQL、录制 Android trace，并提供 Android 内存与 GPU 调查流程，安装包内含可工作的 Trace Processor 包装脚本。两套 skill 的目录结构和指令各不相同；我们从中提炼可复查原则，某个 skill 的内部文件名只当作当前版本的实现细节。
+另一套是 Perfetto 官方发布的 Agent skill，也就是 v57.1 修复 wrapper 后发布的那个。它教 Agent 调用 `trace_processor`、编写 PerfettoSQL、录制 Android trace，并提供 Android 内存与 GPU 调查流程，安装包内含可工作的 Trace Processor 包装脚本。两套 skill 的目录结构和指令各不相同；我们从中提炼可复查原则，某个 skill 的内部文件名只当作当前版本的实现细节。
 
 普通 Perfetto 教程讲概念、UI 操作和案例；这套协议约束的是 Agent 怎样调查、怎样留存结果。一次合格的 Agent 调查至少要留下四类材料：输入条件、查询语句、查询结果、排除过的方向。材料齐了，“主线程卡在 Binder”“GPU 阻塞”“I/O 竞争”这类结论才立得住；缺了它们，报告里剩下的只是口头判断。
 
@@ -133,7 +135,7 @@ scratchpad 分成三张表：
 <!-- gracker-diagram: ch14-11-05-facts-hypotheses -->
 ![假设、事实、排除与待验证项分开流转](../../assets/diagrams/ch14/ch14-11-05-facts-hypotheses.png)
 
-图：假设经实际查询后转为事实或有范围的排除，证据不足保留待验证项。 工作记录放获准目录并绑定Trace散列；外部要求同目录不覆盖只读/正文目录约束。
+图：假设经实际查询后转为事实或有范围的排除，证据不足时保留待验证项。工作记录放在获准目录并绑定 trace 散列；trace 目录只读或由外部系统管理时，另选获准的工作目录。
 
 ## Perfetto SQL：先查表结构，再写查询
 
@@ -380,7 +382,7 @@ Perfetto SQL 模板进入团队工作流后要像代码一样测试。字段变�
 - **边界测试**：覆盖空结果、未闭合 slice、跨窗口相交、缺少 `sched`、缺少 FrameTimeline 等情况。
 - **语义测试**：使用可审计的合成 trace 或固定 golden trace（作为预期基准的参考 trace）验证输出，例如状态区间要落在目标窗口内、父子 slice 要按嵌套关系处理，避免被误加为独立耗时。
 
-空 trace 只能证明 SQL 在零行输入下可解析，关联、单位和归因正确与否要靠语义用例回答。Perfetto 的差分测试会把输入 trace、查询或 metric 的输出与固定预期结果比较；项目模板至少要为启动、帧、Binder、I/O 与功耗查询保留代表性 trace、预期输出、Trace Processor 版本和标准库提交。本轮示例仅在 native Trace Processor57.2/58.2 导入受控合成输入，并复用输入/依赖 SHA 未变的前节通过记录；固定 17 顶层模块与主机依赖分别注明。Android 设备录制、Framework/内核构建和性能因果实验均未执行。
+空 trace 只能证明 SQL 在零行输入下可解析，关联、单位和归因正确与否要靠语义用例回答。Perfetto 的差分测试会把输入 trace、查询或 metric 的输出与固定预期结果比较；项目模板至少要为启动、帧、Binder、I/O 与功耗查询保留代表性 trace、预期输出、Trace Processor 版本和标准库提交。本文两条 SQL 已在原生 Trace Processor v57.2 / v58.2 上用受控合成输入验证，覆盖空结果、缺少调度数据、开放区间与父子嵌套；重叠状态的防护分支另用单独构造的 SQL 测试输入验证。这些检查只验证主机侧查询行为，不涵盖 Android 设备录制、Framework/内核构建或性能因果实验。
 
 
 ## 源码与 trace 关联
