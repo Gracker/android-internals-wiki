@@ -149,26 +149,26 @@ consolidated_from:
 
 数据持久化链路上的每一环都有成本：对象序列化、数据库事务、索引查询、结果反序列化。我们排查“数据库慢”时，SQL 本身往往只是嫌疑之一，格式转换、对象分配和主线程等待占掉主要时间的情况同样常见。
 
+> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；涉及 WAL 同步与文件持久性时，内核基线为 `android17-6.18-2026-06_r6`，见 [24.1 文件 I/O、SAF 与 ContentResolver 性能](01-file-io-saf-contentresolver.md)。Room 是独立发布的 AndroidX 组件，本文实现细节固定到 Room 2.8.4、Room 3.0.1 与 SQLite 2.7.0 的源码包；2026-10-25 核对时稳定版已是 [Room 2.8.5](https://developer.android.com/jetpack/androidx/releases/room)、[Room 3.0.3](https://developer.android.com/jetpack/androidx/releases/room3) 和 [SQLite 2.7.1](https://developer.android.com/jetpack/androidx/releases/sqlite)，行为以项目锁定的版本为准，升级后要重新核对实现与基线。
+
 ## 事务、索引、查询计划与并发
 
 ### 数据库性能问题的等待位置
 
-> 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；涉及 WAL 同步与文件持久性时，内核基线为 `android17-6.18-2026-06_r6`，见 [24.1 文件 I/O、SAF 与 ContentResolver 性能](01-file-io-saf-contentresolver.md)。Room 是独立发布的 AndroidX 组件，行为以项目锁定的 Room 版本为准。 本文的实现细节固定到 Room 2.8.4、Room 3.0.1 与 SQLite 2.7.0 的源码包，不表示最新发布版本。2026-10-25 核对，当前稳定版分别为 [Room 2.8.5](https://developer.android.com/jetpack/androidx/releases/room)、[Room 3.0.3](https://developer.android.com/jetpack/androidx/releases/room3) 和 [SQLite 2.7.1](https://developer.android.com/jetpack/androidx/releases/sqlite)；升级后应重新核对实现与基线。
-
-数据库慢不一定表现为 CPU 满载，也可能停在等待路径：主线程等查询返回，工作线程排队等连接，首次打开被 Migration（数据库迁移）拖长，或者列表滚动时 `CursorWindow`（承载查询结果的内存窗口）反复重填。落到 Perfetto 和线程栈上，常见的名字是 `SQLiteConnectionPool.waitForConnection()`、`SQLiteSession.executeForCursorWindow()`、Room 生成的 DAO（Data Access Object，数据访问对象） 代码，以及 `ContentResolver.query()` 的 Binder 跨进程等待。
+数据库慢不一定表现为 CPU 满载，也可能停在等待路径：主线程等查询返回，工作线程排队等连接，首次打开被 Migration（数据库迁移）拖长，或者列表滚动时 `CursorWindow`（承载查询结果的内存窗口）反复重填。落到 Perfetto 和线程栈上，常见的名字是 `SQLiteConnectionPool.waitForConnection()`、`SQLiteSession.executeForCursorWindow()`、Room 生成的 DAO（Data Access Object，数据访问对象）代码，以及 `ContentResolver.query()` 的 Binder 跨进程等待。
 
 我们排查的第一步，是确认线程停在哪一种等待上：执行 SQL、等连接、等 Binder，还是等数据库首次打开。位置确定后，再结合 SQLite 并发、`CursorWindow`（分段保存查询结果的内存窗口）、Room 执行模型和 ANR 现场决定动什么——日志模式、查询、索引、事务或迁移。
 
 ### SQLite WAL 模式与并发优化
 
-回滚日志模式的思路，是先把旧内容保存下来再修改主库页；提交阶段需要取得排他锁时，读写访问可能相互等待。WAL（Write-Ahead Logging，预写式日志）换了一个方向：新页追加进 `-wal` 文件。读事务记下自己的 end mark（当前快照可见的 WAL 终点），再用主库加上该位置之前的 WAL frame（记录一次数据库页变更的帧）拼出一致快照；读者还在读旧快照时，写者可以继续追加。两种模式都只有一个活跃写者——WAL 给的是读写并发，写入始终是串行的。
+等锁和等连接两类等待都跟日志模式有关，所以我们先看 WAL。回滚日志模式的思路，是先把旧内容保存下来再修改主库页；提交阶段需要取得排他锁时，读写访问可能相互等待。WAL（Write-Ahead Logging，预写式日志）换了一个方向：新页追加进 `-wal` 文件。读事务记下自己的 end mark（当前快照可见的 WAL 终点），再用主库加上该位置之前的 WAL frame（记录一次数据库页变更的帧）拼出一致快照；读者还在读旧快照时，写者可以继续追加。两种模式都只有一个活跃写者——WAL 给的是读写并发，写入始终是串行的。
 
 <!-- gracker-diagram: a262-01-wal-snapshot -->
 ![WAL 的单写者与读快照](../../assets/diagrams/ch24/a262-01-wal-snapshot.png)
 
-图：读者按各自 end mark 读取一致快照，写者继续追加；增加读连接不会增加同库并行写者。
+图：读者按各自 end mark 读取一致快照，写者继续追加；读连接再多，同库的并行写者仍然只有一个。
 
-Android 官方性能文档的建议是：除 `ATTACH DATABASE` 场景外启用 WAL，并在 WAL 下使用 `synchronous=NORMAL`。代价在持久性上：应用进程崩溃后事务仍可恢复，但设备断电或内核崩溃可能回滚已经返回成功的事务。订单、支付或跨库依赖这类场景，我们先把这一点的优先级放到吞吐量前面，再选同步级别。
+Android 官方性能文档的建议是：除 `ATTACH DATABASE` 场景外启用 WAL，并在 WAL 下使用 `synchronous=NORMAL`。代价在持久性上：应用进程崩溃后事务仍可恢复，但设备断电或内核崩溃可能回滚已经返回成功的事务。订单、支付或跨库依赖这类场景，持久性的优先级要排在吞吐量前面，我们再据此选同步级别。
 
 #### Android 9 的 Compatibility WAL 到 Android 17 的变化
 
@@ -179,11 +179,11 @@ Android 9 引入 Compatibility WAL 时，[官方历史文档](https://source.and
 - `SQLiteDatabaseConfiguration.resolveJournalMode()` 会把它解析成 WAL；
 - `SQLiteConnectionPool` 看到解析结果为 WAL 后，使用 `SQLiteGlobal.getWALConnectionPoolSize()`，而 `android-17.0.0_r1` 的资源默认值是 4，厂商和调试属性仍可覆盖。
 
-所以“Compatibility WAL 永远单连接”只适用于 Android 9 的历史说明。调查 Android 17 设备时，我们直接读当前连接池的诊断输出和生效配置，不按旧文档猜连接数。这个全局兼容开关属于平台内部配置，应用可依赖的做法，是通过实际使用的数据库 API 明确选择日志模式。
+所以“Compatibility WAL 永远单连接”只适用于 Android 9 的历史说明。到 Android 17 设备上，连接数我们直接读当前连接池的诊断输出和生效配置，旧文档只当背景。这个全局兼容开关属于平台内部配置，应用可依赖的做法，是通过实际使用的数据库 API 明确选择日志模式。
 
 [源码锚点：[`SQLiteCompatibilityWalFlags.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteCompatibilityWalFlags.java)、[`SQLiteDatabaseConfiguration.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteDatabaseConfiguration.java)、[`SQLiteConnectionPool.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteConnectionPool.java)]
 
-#### Android 17 的 WAL 默认参数
+#### WAL 的 AOSP 默认参数
 
 在 `android-17.0.0_r1` 中：
 
@@ -193,13 +193,13 @@ Android 9 引入 Compatibility WAL 时，[官方历史文档](https://source.and
 | `db_wal_autocheckpoint` | 100 | 自动 checkpoint 阈值，单位是数据库页 |
 | `db_connection_pool_size` | 4 | framework WAL 连接池资源默认值 |
 
-把这些当作 AOSP 资源默认值就好：系统属性、资源覆盖、应用显式配置和 AndroidX 驱动都可能改写它们，Room 驱动路径另有自己的数值。100 页也只是页数，换算内存前要先查这个库的 `PRAGMA page_size`。
+表里这些是 AOSP 资源默认值：系统属性、资源覆盖、应用显式配置和 AndroidX 驱动都可能改写它们，Room 驱动路径另有自己的数值。100 页只是页数，换算内存前要先查这个库的 `PRAGMA page_size`。
 
 [源码锚点：[`SQLiteGlobal.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteGlobal.java)、[`config.xml`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/config.xml)]
 
 #### Checkpoint（检查点）、长读事务与生效值
 
-checkpoint 负责把已提交的 WAL frame 写回主库，`PASSIVE` checkpoint 可以推进到活跃读事务允许的位置；持有较老 end mark 的长读事务会让它提前停下，而后续写入还在继续追加，`-wal` 文件于是可能持续增长。要止住这种增长，先得找到迟迟不结束的读事务或仍持有活动语句的连接，调小自动 checkpoint 阈值结束不了它们。Cursor 对象长期存在本身不是证据：framework 的 [SQLiteSession.executeForCursorWindow()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteSession.java)在填窗后会走 `finally` 释放本次连接使用，是否仍持有事务还取决于外层事务和实际驱动。
+checkpoint 负责把已提交的 WAL frame 写回主库，`PASSIVE` checkpoint 可以推进到活跃读事务允许的位置；持有较老 end mark 的长读事务会让它提前停下，而后续写入还在继续追加，`-wal` 文件于是可能持续增长。要止住这种增长，先得找到迟迟不结束的读事务或仍持有活动语句的连接；调小自动 checkpoint 阈值，这两类持有者都结束不了。找的时候，Cursor 对象长期存在本身说明不了什么：framework 的 [SQLiteSession.executeForCursorWindow()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteSession.java)在填窗后会走 `finally` 释放本次连接使用，是否仍持有事务还取决于外层事务和实际驱动。
 
 ```sql
 PRAGMA journal_mode;
@@ -208,14 +208,14 @@ PRAGMA wal_autocheckpoint;
 PRAGMA wal_checkpoint(PASSIVE);
 ```
 
-`wal_checkpoint` 返回三列：第一列表示调用是否遇到阻止完成的 busy 情况，后两列分别为 WAL frame 总数与已写回主库的 frame 数。**`PASSIVE` 不等待所有读者，第一列为 `0` 也可能没有全部写回**；FULL、RESTART 或 TRUNCATE 被阻止完成时才可能以第一列 `1` 报告 busy。没有 WAL 时后两列可能为 `-1`。因此后两列长期拉开时，要结合长读事务、写入批次和 checkpoint 时机判断，不能只看第一列（[SQLite PRAGMA 契约](https://sqlite.org/pragma.html#pragma_wal_checkpoint)）。普通 checkpoint 使用 WAL 相关锁和读标记协调，并非先取得主库 EXCLUSIVE 锁；日志模式切换、恢复或截断的加锁路径应另行核对。
+`wal_checkpoint` 返回三列：第一列表示调用是否遇到阻止完成的 busy 情况，后两列分别为 WAL frame 总数与已写回主库的 frame 数。**`PASSIVE` 不等待所有读者，第一列为 `0` 也可能没有全部写回**；FULL、RESTART 或 TRUNCATE 被阻止完成时才可能以第一列 `1` 报告 busy。没有 WAL 时后两列可能为 `-1`。所以后两列长期拉开时，我们要结合长读事务、写入批次和 checkpoint 时机来判断，第一列只是其中一项（[SQLite PRAGMA 契约](https://sqlite.org/pragma.html#pragma_wal_checkpoint)）。普通 checkpoint 靠 WAL 相关锁和读标记协调，主库 EXCLUSIVE 锁不是它最先取的锁；日志模式切换、恢复或截断的加锁路径要另行核对。
 
 
 #### Room 怎样选择日志模式
 
 判断 Room 2.8.4 的日志模式，我们先要分清看的是哪个 `source set`（Kotlin Multiplatform 按目标平台区分的源码集合）。Android `actual` 实现有 `AUTOMATIC`、`TRUNCATE` 和 `WRITE_AHEAD_LOGGING` 三档，Builder 默认 `AUTOMATIC`：普通设备解析为 WAL，低内存设备解析为 `TRUNCATE`。common/KMP（Kotlin Multiplatform）声明只有后两项，Builder 默认 WAL。官网聚合 API 可能把不同 `source set` 的说明混在一起，所以 Android 项目核对 `RoomDatabase.android.kt`，KMP 或自定义驱动项目核对实际目标和依赖源码。
 
-下面这段配置展示一个可审计的 Room 打开入口：日志模式和 Migration（数据库结构迁移） 都在同一个 builder 里明确声明；执行器先保留 Room 默认值，等追踪结果证明默认调度不合适，再自定义。
+下面这段配置把 Room 的打开入口写得足够明确：日志模式和 Migration（数据库结构迁移）都在同一个 builder 里声明；执行器先保留 Room 默认值，等追踪结果证明默认调度不合适，再自定义。
 
 ```kotlin
 val database = Room.databaseBuilder(
@@ -228,26 +228,26 @@ val database = Room.databaseBuilder(
     .build()
 ```
 
-注意这段代码并未保证启用 WAL，低内存设备拿到的可能是 `TRUNCATE`。若自定义执行器，Room 文档的要求是：查询执行器有线程上限、避开主线程；事务最多同时执行一个；共享事务执行器还要遵守文档中的死锁约束。固定线程数不要原样复制到所有应用。
+这段代码并没有保证启用 WAL，低内存设备拿到的可能是 `TRUNCATE`。若自定义执行器，Room 文档的要求是：查询执行器有线程上限、避开主线程；事务最多同时执行一个；共享事务执行器还要遵守文档中的死锁约束。固定线程数要按应用自己的情况定，别原样复制。
 
-使用 Room 3 / `SQLiteDriver`（连接具体 SQLite 引擎的接口）的项目，framework `SQLiteConnectionPool` 的连接数和 `CursorWindow` 结论要重新验证——驱动换掉了 Room 使用的 SQLite 实现与数据传递路径。具体差异见 [Room 3 与 SQLiteDriver（Room 连接具体 SQLite 引擎的驱动接口） 迁移边界](#room-3-与-sqlitedriver-迁移边界)。
+换到 Room 3 / `SQLiteDriver`（连接具体 SQLite 引擎的接口）的项目，framework `SQLiteConnectionPool` 的连接数和 `CursorWindow` 结论要重新验证——驱动换掉了 Room 使用的 SQLite 实现与数据传递路径。具体差异见 [Room 3 与 SQLiteDriver（Room 连接具体 SQLite 引擎的驱动接口） 迁移边界](#room-3-与-sqlitedriver-迁移边界)。
 
 #### Session、连接池与等待对象
 
-Android framework 的 `SQLiteDatabase` 为每个线程保存一个 `SQLiteSession`。Session 只维护事务与连接使用状态，执行语句时仍要向 `SQLiteConnectionPool` 申请连接。线程停在 `waitForConnection()`，表示它在等一个符合要求的连接；这一停顿与保护连接池状态的 Java 对象监视器锁是两回事。
+线程栈上出现 `waitForConnection()` 时，我们得先知道它在等什么。Android framework 的 `SQLiteDatabase` 为每个线程保存一个 `SQLiteSession`；Session 只维护事务与连接使用状态，执行语句时仍要向 `SQLiteConnectionPool` 申请连接。线程停在 `waitForConnection()`，表示它在等一个符合要求的连接；这一停顿与保护连接池状态的 Java 对象监视器锁是两回事。
 
-WAL 下，平台池用非主连接服务只读工作，写事务通常走主连接——所以增加只读连接并不会增加 SQLite 的写连接数量。Room 2.8.4 的默认 SupportSQLite 兼容路径使用 passthrough pool（只转交连接请求、不自行管理物理连接的池），物理连接仍由 Android framework 管理；驱动本身没有连接池时，`RoomConnectionManager` 才自建池，把 WAL 映射为最多 4 个只读连接加 1 个写连接，`TRUNCATE` 下各 1 个。
+WAL 下，平台池用非主连接服务只读工作，写事务通常走主连接——所以多加只读连接，改变的只是读侧，写连接数量保持原样。Room 2.8.4 的默认 SupportSQLite 兼容路径使用 passthrough pool（只转交连接请求、不自行管理物理连接的池），物理连接仍由 Android framework 管理；驱动本身没有连接池时，`RoomConnectionManager` 才自建池，把 WAL 映射为最多 4 个只读连接加 1 个写连接，`TRUNCATE` 下各 1 个。
 
-这些数字属于特定路径的当前实现，随时可能变化。看到连接等待，我们排的顺序是：先查长事务、耗时过长的读取、未关闭资源、写入队列和首次打开，最后才考虑扩池。
+这些数字属于特定路径的当前实现，随时可能变化。看到连接等待，我们排的顺序是：先查长事务、耗时过长的读取、未关闭资源、写入队列和首次打开，扩池放在最后再考虑。
 
 <!-- gracker-diagram: a262-03-connection-pool-path -->
 ![Room 连接池先判断驱动是否自带池](../../assets/diagrams/ch24/a262-03-connection-pool-path.png)
 
 图：先确认驱动、source set 和生效日志模式，再解释连接等待；长事务与慢查询优先于扩池。
 
-2026-10-25 核对[SQLite WAL 文档](https://sqlite.org/wal.html#the_wal_reset_bug)，上游还记录了多连接同时写入与 checkpoint 特定竞态下可能造成损坏的 WAL-reset bug。修复进入 SQLite 3.51.3 及以后版本，并回移到 3.44.6、3.50.7 等分支。部署前应核对实际引擎及厂商补丁；不能只凭 Android API、Room 版本或连接池数量认定已修复，也不能假定所有较旧分支都未回移补丁。
+2026-10-25 核对[SQLite WAL 文档](https://sqlite.org/wal.html#the_wal_reset_bug)，上游还记录了多连接同时写入与 checkpoint 特定竞态下可能造成损坏的 WAL-reset bug。修复进入 SQLite 3.51.3 及以后版本，并回移到 3.44.6、3.50.7 等分支。部署前我们要核对实际引擎及厂商补丁，Android API、Room 版本和连接池数量只能当参考；较旧分支里也可能已经回移了补丁，同样以实际引擎为准。
 
-WAL 的应用侧检查项：
+落到应用侧，WAL 这一块按下面的清单检查：
 
 - 在目标设备读取实际生效的日志/同步模式，Builder 选项只是意图，运行结果以设备为准。
 - 如果使用 `ATTACH DATABASE`，重新评估 WAL——官方文档把 `ATTACH DATABASE` 列为启用 WAL 的例外条件。
@@ -261,7 +261,7 @@ WAL 的应用侧检查项：
 
 Room 提供编译期 SQL 校验、DAO 生成、迁移管理和异步 API 适配，这些便利都不会自动降低 SQL、连接等待和事务提交本身的成本。`allowMainThreadQueries()` 只关闭主线程保护，查询耗时原封不动；它可以用于受控测试，发布配置里则要避免出现。
 
-Room 的性能问题集中在四类位置：同步 DAO 被界面路径调用、首次打开落在启动主线程、事务范围过大，以及可观察查询在表失效后反复执行。
+看 Room 这一层，问题集中在四类位置：同步 DAO 被界面路径调用、首次打开落在启动主线程、事务范围过大，以及可观察查询在表失效后反复执行。
 
 DAO 方法按执行模型分开设计：
 
@@ -272,7 +272,7 @@ DAO 方法按执行模型分开设计：
 | `Flow`（异步数据流） | 观察表失效后重新查询 | UI 订阅数据变化 | 表中任意行变化都可能触发重查 |
 | `PagingSource`（分页数据源） | 分页列表 | 大列表、离线缓存 | 深 offset（跳过大量前置行）仍可能扫描许多行，游标分页需按查询设计 |
 
-Room 2.8.4 另外提供显式连接入口：`useReaderConnection()` 与 `useWriterConnection()` 让调用方直接申请读连接或写连接；`suspend` DAO 通过 Room 的协程上下文申请连接，`Flow` 在开始收集后才查询。Android 兼容路径仍保留 `queryExecutor` / `transactionExecutor`，驱动路径和 common/KMP 路径要另行分析。排障时以项目实际 `source set`、驱动、生成代码和 `sources.jar`（依赖附带的源码包）为准。
+Room 2.8.4 另外提供显式连接入口：`useReaderConnection()` 与 `useWriterConnection()` 让调用方直接申请读连接或写连接；`suspend` DAO 通过 Room 的协程上下文申请连接，`Flow` 在开始收集后才查询。Android 兼容路径仍保留 `queryExecutor` / `transactionExecutor`，驱动路径和 common/KMP 路径要另行分析。排障时我们以项目实际 `source set`、驱动、生成代码和 `sources.jar`（依赖附带的源码包）为准。
 
 下面的 DAO 演示列表查询与详情查询的分工：列表只取渲染所需的列（投影），正文等大字段留给详情查询；调用方还要限制 `limit` 的合法范围。
 
@@ -304,7 +304,7 @@ interface MessageDao {
 }
 ```
 
-在 framework SQLite 驱动下，少读列能直接降低 `CursorWindow` 填充、跨 JNI（Java Native Interface，Java 与原生代码的调用接口） 复制和对象构造成本；换用其他 AndroidX SQLite 驱动后，保存查询结果的数据结构可能不同，但“少读行、少读列”始终成立。过滤、排序和聚合也尽量交给 SQL 完成。
+在 framework SQLite 驱动下，这样少读列能直接降低 `CursorWindow` 填充、跨 JNI（Java Native Interface，Java 与原生代码的调用接口）复制和对象构造成本；换用其他 AndroidX SQLite 驱动后，保存查询结果的数据结构可能不同，但“少读行、少读列”始终成立。过滤、排序和聚合也尽量交给 SQL 完成。
 
 可观察查询按“引用到的表”失效，与结果集里的具体行无关。表内任意相关写入都可能让查询重跑；`distinctUntilChanged()` 能减少相同结果向下游发射，已经发生的 SQL 查询省不掉。高频更新的表，要么拆小观察范围，要么减少无关写入。
 
@@ -313,7 +313,7 @@ interface MessageDao {
 
 图：distinctUntilChanged 减少相同结果的下游发射，省不掉已经发生的 SQL 与对象构造。
 
-事务范围画在不可分割的数据变更上：批量插入、删除和状态切换适合放进一个事务，网络请求、文件读取和复杂计算留在事务外。同一个 RoomDatabase 的 `withTransaction` 等写事务入口会串行调度；事务内等待外部工作，会让后续写事务持续排队，需要连接的查询也可能被拖住。这不等于 WAL 下所有只读事务都不能并行，实际读写连接与作用域仍由所用驱动和连接池决定。
+事务范围画在不可分割的数据变更上：批量插入、删除和状态切换适合放进一个事务，网络请求、文件读取和复杂计算留在事务外。同一个 RoomDatabase 的 `withTransaction` 等写事务入口会串行调度；事务内等待外部工作，会让后续写事务持续排队，需要连接的查询也可能被拖住。至于 WAL 下的只读事务能并行到什么程度，仍由所用驱动和连接池决定，读写连接与作用域都看它们。
 
 下面的代码展示批量替换的事务范围。传入的 `rows` 应在进入事务前完成网络读取、解码和业务校验。
 
@@ -343,15 +343,15 @@ class MessageRepository(
 - 对高频 Flow 查询统计重查次数。某张表每秒多次更新时，观察者可能被重复触发。
 - 记录连接池等待栈。Perfetto 里看到 `waitForConnection()` 时，要能反查当前持有写连接的任务。
 
-Android 17 的 `dumpsys meminfo <package>` 在 `DATABASES` 和 `POOL STATS` 中提供 SQLite 页、连接与语句缓存统计。该版本的单连接行与池汇总行中，`cache size` 都表示当前缓存的预编译语句数量。Android 16 的单连接行也是这个含义，但 `POOL STATS` 中的同名列是累计 prepare 次数，也就是命中与未命中之和；跨版本监控要按行类型和平台版本解释字段。
+Android 17 的 `dumpsys meminfo <package>` 在 `DATABASES` 和 `POOL STATS` 中提供 SQLite 页、连接与语句缓存统计。这一版的单连接行与池汇总行中，`cache size` 都表示当前缓存的预编译语句数量。Android 16 的单连接行也是这个含义，但 `POOL STATS` 中的同名列是累计 prepare 次数，也就是命中与未命中之和；所以跨版本监控要按行类型和平台版本解释字段。
 
 #### CursorWindow 与窗口重填
 
-framework 驱动下，`SQLiteCursor` 不要求一次把全部结果装进内存。目标行离开现有窗口时，`SQLiteCursor.onMove()` 经 `fillWindow()`、`SQLiteQuery.fillWindow()` 进入 `SQLiteSession.executeForCursorWindow()`，大结果集于是在 trace（可在 Perfetto 时间轴上定位的事件区间） 里可能表现为多轮 SQL 步进与窗口重填。窗口容量取 Android 17 的系统资源默认值 2048 KB；OEM 资源覆盖和显式构造仍可能改变它。
+列表滚动时反复出现的窗口重填，在 trace 里长什么样、该怎么处理，是这一节要回答的问题。framework 驱动下，`SQLiteCursor` 不要求一次把全部结果装进内存。目标行离开现有窗口时，`SQLiteCursor.onMove()` 经 `fillWindow()`、`SQLiteQuery.fillWindow()` 进入 `SQLiteSession.executeForCursorWindow()`，大结果集于是在 trace（可在 Perfetto 时间轴上定位的事件区间）里可能表现为多轮 SQL 步进与窗口重填。窗口容量取系统资源默认值 2048 KB；OEM 资源覆盖和显式构造仍可能改变它。
 
-窗口装得下多行，未必装得下任意大的单行。单行文本或 BLOB（二进制大对象）放不进窗口时，减少总行数没有帮助，该做的是缩小这一行的宽度、收紧投影列集合。窗口创建成功、滚动时却不断跨出窗口重填，则要减少结果宽度、改进分页，并在 trace 里统计 refill（窗口重新填充） 次数——先别急着放大窗口。调用方还应及时关闭 Cursor，给允许取消的查询传入 `CancellationSignal`。
+窗口装得下多行，未必装得下任意大的单行。单行文本或 BLOB（二进制大对象）放不进窗口时，减少总行数没有帮助，该做的是缩小这一行的宽度、收紧投影列集合。窗口创建成功、滚动时却不断跨出窗口重填，则要减少结果宽度、改进分页，并在 trace 里统计 refill（窗口重新填充）次数——放大窗口放到最后再考虑。调用方还应及时关闭 Cursor，给允许取消的查询传入 `CancellationSignal`。
 
-ContentProvider 跨进程返回 Cursor 时，Provider 侧的 `CursorToBulkCursorAdaptor` 按位置获取或重新填充窗口。原生函数 `CursorWindow::writeToParcel()` 会为基于 ashmem（匿名共享内存）的窗口传递一份文件描述符副本；没有 ashmem（anonymous shared memory，匿名共享内存） FD（file descriptor，文件描述符） 时，则按已用容量把数据写进 Parcel（Binder 传输的数据容器）。所以 `TransactionTooLargeException`、单行过宽和窗口反复填充是三类不同的问题，都归因到“2 MB Binder 限制”会把三类问题混成一类。
+ContentProvider 跨进程返回 Cursor 时，Provider 侧的 `CursorToBulkCursorAdaptor` 按位置获取或重新填充窗口。原生函数 `CursorWindow::writeToParcel()` 会为基于 ashmem（匿名共享内存）的窗口传递一份文件描述符副本；没有 ashmem（anonymous shared memory，匿名共享内存） FD（file descriptor，文件描述符）时，则按已用容量把数据写进 Parcel（Binder 传输的数据容器）。所以 `TransactionTooLargeException`、单行过宽和窗口反复填充是三类不同的问题，我们要分开归因；“2 MB Binder 限制”这个说法会把它们混成一类。
 
 
 #### 从 ANR 还原数据库等待
@@ -364,13 +364,13 @@ ContentProvider 跨进程返回 Cursor 时，Provider 侧的 `CursorToBulkCursor
 4. 写连接遇到 `SQLITE_BUSY` / `SQLITE_LOCKED`：结合另一连接或进程的事务、WAL 与 checkpoint 时间判断锁的来源。
 5. Cursor 移动时卡住：确认是否跨窗口触发重新填充，以及 Provider 端是否重新执行或继续步进 SQL。
 
-`StrictMode.detectDiskReads()` / `detectDiskWrites()` 能提前暴露主线程磁盘访问，发现不了“主线程等待后台数据库”的所有间接路径；Perfetto 的 Java 对象锁竞争也看不见 SQLite 文件锁、WAL 共享内存锁或 `waitForConnection()` 里的线程挂起等待。下结论时至少保存 trace 时间戳、SQL、查询计划、数据库与 Room 版本、日志模式、数据库页大小和数据规模。
+`StrictMode.detectDiskReads()` / `detectDiskWrites()` 能提前暴露主线程磁盘访问，但“主线程等待后台数据库”的间接路径它未必都能发现；Perfetto 的 Java 对象锁竞争也看不到 SQLite 文件锁、WAL 共享内存锁或 `waitForConnection()` 里的线程挂起等待。所以下结论前，我们至少保存 trace 时间戳、SQL、查询计划、数据库与 Room 版本、日志模式、数据库页大小和数据规模。
 
 [官方文档：[异步 DAO 查询](https://developer.android.com/training/data-storage/room/async-queries)、[`RoomDatabase.Builder`](https://developer.android.com/reference/androidx/room/RoomDatabase.Builder)、[SQLite 性能排查工具](https://developer.android.com/topic/performance/sqlite-performance-best-practices)]
 
 ### 索引设计与查询优化
 
-索引跟着查询形状和数据分布走：查询形状指过滤、排序、分组用到哪些列、按什么顺序。查询同时按 `conversation_id` 等值过滤、按 `sent_at` 排序时，两个互不相关的单列索引通常只有一个能派上用场，过滤与排序难以同时完成。`EXPLAIN QUERY PLAN` 能显示 `SCAN`、`SEARCH`、`USING INDEX` 和 `USING COVERING INDEX` 等策略，输出格式则不属于稳定的应用接口。
+查询慢而 SQL 本身没有问题时，下一步看索引。索引跟着查询形状和数据分布走：查询形状指过滤、排序、分组用到哪些列、按什么顺序。查询同时按 `conversation_id` 等值过滤、按 `sent_at` 排序时，两个互不相关的单列索引通常只有一个能派上用场，过滤与排序难以同时完成。`EXPLAIN QUERY PLAN` 能显示 `SCAN`、`SEARCH`、`USING INDEX` 和 `USING COVERING INDEX` 等策略，输出格式则不属于稳定的应用接口。
 
 下面的 Room 实体展示与前述查询配套的复合索引：等值过滤列放在索引前缀，排序列跟在后面；SQLite 支持反向扫描 B-tree（按键有序组织数据的树形索引），所以同一索引也能服务 `sent_at DESC`。
 
@@ -400,9 +400,9 @@ data class MessageEntity(
 )
 ```
 
-`conversation_id, sent_at` 适合“某个会话内按时间取消息”的查询。`server_id` 的唯一索引让数据库执行唯一性约束。每个索引都会占用空间并增加插入、更新和删除成本，因此要用查询记录确认它确实被用到。
+`conversation_id, sent_at` 适合“某个会话内按时间取消息”的查询。`server_id` 的唯一索引让数据库执行唯一性约束。每个索引都会占用空间并增加插入、更新和删除成本，所以我们要用查询记录确认它确实被用到。
 
-索引和查询优化按这张清单检查：
+索引和查询优化的检查项汇总在下面这张表里：
 
 | 检查项 | 做法 | 目标 |
 | --- | --- | --- |
@@ -426,13 +426,13 @@ LIMIT 50;
 
 输出里出现 `SCAN`，我们先结合被扫描的对象判断：小表扫描、覆盖索引扫描或统计信息变化都可能让扫描成为合理选择。同时检查扫描对象、临时 B-tree、返回行数和实际耗时；空库或均匀小样本代表不了线上的偏斜分布。
 
-查询回归可以进 CI（Continuous Integration，持续集成）：为关键 DAO 准备有代表性的规模与分布，验证结果正确性、索引是否存在，并对明显的计划退化和耗时变化报警。断言完整的 `EXPLAIN QUERY PLAN` 文本不可取——SQLite 明确表示不保证该输出格式跨版本稳定。
+查询回归可以进 CI（Continuous Integration，持续集成）：为关键 DAO 准备有代表性的规模与分布，验证结果正确性、索引是否存在，并对明显的计划退化和耗时变化报警。完整的 `EXPLAIN QUERY PLAN` 文本不适合拿来断言——SQLite 明确表示不保证该输出格式跨版本稳定。
 
 #### Paging 的 OFFSET 与基于排序键的分页
 
-Room 2.8.4 的 `LimitOffsetPagingSource` 包装 DAO 原查询并使用 `LIMIT ... OFFSET ...`。Paging 负责加载、刷新、预取和失效通知；读深页时，SQLite 仍要扫描并跳过前面的行，投影里的正文或 BLOB 也照样写入查询结果。
+列表分页是另一个容易漏掉扫描成本的地方。Room 2.8.4 的 `LimitOffsetPagingSource` 包装 DAO 原查询并使用 `LIMIT ... OFFSET ...`。Paging 负责加载、刷新、预取和失效通知；读深页时，SQLite 仍要扫描并跳过前面的行，投影里的正文或 BLOB 也照样写入查询结果。
 
-列表有稳定的复合排序键时，可以在 DAO 里显式提供基于排序键的查询——以上一页末行的排序键作为下一页边界，也就是 `keyset` 分页：
+列表有稳定的复合排序键时，可以在 DAO 里显式提供基于排序键的查询——上一页末行的排序键就是下一页的取数起点，也就是 `keyset` 分页：
 
 ```sql
 SELECT id, conversation_id, sent_at, preview
@@ -451,25 +451,25 @@ LIMIT :limit;
 
 #### `WITHOUT ROWID` 与 PRAGMA 的生效范围
 
-普通表的 `INTEGER PRIMARY KEY` 已是 rowid 别名。`WITHOUT ROWID` 更适合较短的非整数或复合主键、查询频繁沿主键访问的表；它不支持 `AUTOINCREMENT`，大主键还会复制进二级索引。迁移前用真实数据比较库大小与读写耗时，它当不了通用的省空间开关。
+普通表的 `INTEGER PRIMARY KEY` 已是 rowid 别名。`WITHOUT ROWID` 更适合较短的非整数或复合主键、查询频繁沿主键访问的表；它不支持 `AUTOINCREMENT`，大主键还会复制进二级索引。迁移前我们要用真实数据比较库大小与读写耗时，它当不了通用的省空间开关。
 
-PRAGMA 同时包含持久状态与每连接状态。`journal_mode`、`synchronous`、`wal_autocheckpoint`、`busy_timeout`、`cache_size` 和 `page_size` 的生效范围各不相同；Room 或平台连接池建了多个连接后，在一个临时连接上执行 per-connection PRAGMA（仅对当前连接生效的配置），改到的只有这个连接，其余连接维持原样。配置统一下发要走受支持的 Builder、驱动或数据库打开回调，并逐连接验证。`busy_timeout` 只是把锁冲突改成等待，长事务还在那里；UI 或 Binder 路径上的快速失败，被它改写后可能变成长卡顿。
+PRAGMA 同时包含持久状态与每连接状态，改之前先分清它属于哪一种。`journal_mode`、`synchronous`、`wal_autocheckpoint`、`busy_timeout`、`cache_size` 和 `page_size` 的生效范围各不相同；Room 或平台连接池建了多个连接后，在一个临时连接上执行 per-connection PRAGMA（仅对当前连接生效的配置），改到的只有这个连接，其余连接维持原样。要让所有连接的配置一致，走受支持的 Builder、驱动或数据库打开回调，并逐连接验证。`busy_timeout` 只是把锁冲突改成等待，长事务还在那里；UI 或 Binder 路径上的快速失败，被它改写后可能变成长卡顿。
 
 [SQLite 文档：[`EXPLAIN QUERY PLAN`](https://sqlite.org/eqp.html)、[Query Planner](https://sqlite.org/queryplanner.html)、[`WITHOUT ROWID`](https://sqlite.org/withoutrowid.html)]
 
 ### 调度、多进程与加密数据库
 
-SQLite 在同一数据库上同一时间只允许一个写事务，这项约束不替应用安排业务写入的先后顺序和优先级。高频写入可以先进入一个有容量上限的队列；队列接近满载时，让生产者减速或拒绝新任务，这就是背压。若同一对象的旧状态可由较新状态覆盖，等待中的更新还可以合并。
+写入串行这件事定下来之后，调度是应用自己的事。SQLite 在同一数据库上同一时间只允许一个写事务，这项约束不替应用安排业务写入的先后顺序和优先级。高频写入我们可以先放进一个有容量上限的队列；队列接近满载时，让生产者减速或拒绝新任务，这就是背压。若同一对象的旧状态可由较新状态覆盖，等待中的更新还可以合并。
 
 事务只包住不可分割的数据变更，网络、结果不确定的回调或无关锁都等在事务外面。
 
-读连接数同样要看目标设备：吞吐、P95/P99 延迟、I/O 和数据库页缓存一起决定上限；盲目同时启动更多读连接，可能只是让多次大表扫描一起争用存储。
+读连接数同样要看目标设备：吞吐、P95/P99 延迟、I/O 和数据库页缓存一起决定上限；同时启动更多读连接，可能只是让多次大表扫描一起争用存储。
 
-多个进程打开同一数据库文件时，日志模式（例如 WAL）、数据库结构版本（`schema version`）和连接配置必须一致，SQLite 文件锁与 WAL 负责数据库级协调。Room 的多实例失效通知（`multi-instance invalidation`）只告诉其他数据库实例“哪些表发生了变化”；跨进程事务它不提供，不同进程写入的先后顺序它也不规定。高频写入宜交给一个职责明确的进程统一接收；数据库迁移、备份、恢复和清库同样只能有一个协调者。
+多个进程打开同一数据库文件时，日志模式（例如 WAL）、数据库结构版本（`schema version`）和连接配置必须一致，SQLite 文件锁与 WAL 负责数据库级协调。Room 的多实例失效通知（`multi-instance invalidation`）只告诉其他数据库实例“哪些表发生了变化”；跨进程事务和写入的先后顺序，仍然要应用自己安排。所以我们把高频写入交给一个职责明确的进程统一接收；数据库迁移、备份、恢复和清库同样只能有一个协调者。
 
 客户端线程停在 Binder 调用时，要同时采集实际访问数据库的 ContentProvider 所在进程，只看调用端调用栈会漏掉真正干活的一方。
 
-SQLCipher 会在数据库打开、密钥派生和数据页读写路径上增加工作，代价取决于 SQLCipher 版本、加密页大小（`cipher_page_size`）、密钥派生函数（KDF，Key Derivation Function）参数、硬件、短期频繁访问的数据页、页缓存与索引，套用固定百分比得不出结论。对比实验至少覆盖冷打开、热查询、批量事务、WAL 检查点、数据库迁移和低端设备，持久性配置保持相同。Android Keystore 可以保护或封装密钥材料；数据库页面是否透明加密，仍由 SQLCipher 这类数据库实现负责。
+SQLCipher 会在数据库打开、密钥派生和数据页读写路径上增加工作，代价取决于 SQLCipher 版本、加密页大小（`cipher_page_size`）、密钥派生函数（KDF，Key Derivation Function）参数、硬件、短期频繁访问的数据页、页缓存与索引，套用固定百分比得不出结论。我们的对比实验至少覆盖冷打开、热查询、批量事务、WAL 检查点、数据库迁移和低端设备，持久性配置保持相同。Android Keystore 可以保护或封装密钥材料；数据库页面是否透明加密，仍由 SQLCipher 这类数据库实现负责。
 
 ### 数据库迁移与版本管理
 
@@ -502,7 +502,7 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
 }
 ```
 
-创建索引和重建表都可能扫描或重写大量数据。把首次开放给工作线程，避免的只是主线程直接执行迁移；I/O 还在，与冷启动争用 CPU 和存储的可能也还在。应用应明确数据库何时可用；大迁移若超出可接受的启动时间，就走兼容新旧字段的分阶段版本加可恢复回填。
+创建索引和重建表都可能扫描或重写大量数据。把首次打开交给工作线程，省掉的只是主线程直接执行迁移这一段；I/O 还在，与冷启动争用 CPU 和存储的可能也还在。应用要明确数据库何时可用；大迁移若超出可接受的启动时间，我们就走兼容新旧字段的分阶段版本加可恢复回填。
 
 下面的设备端测试（`instrumented test`，真机或模拟器内运行）验证 8→9 的数据库结构和数据：`runMigrationsAndValidate()` 校验目标结构，测试代码再查询旧行，确认默认值与用户数据都被保留。
 
@@ -545,7 +545,7 @@ class AppDatabaseMigrationTest {
 }
 ```
 
-这个测试只覆盖一条相邻迁移。发布检查还要从所有受支持的历史版本打开当前数据库，走完每条升级路径，并验证关键业务数据。缺少路径时 Room 会在打开阶段抛出异常——分阶段发布已经出现崩溃才发现缺路径，就太晚了。
+这个测试只覆盖一条相邻迁移。发布检查还要从所有受支持的历史版本打开当前数据库，走完每条升级路径，并验证关键业务数据。缺少路径时 Room 会在打开阶段抛出异常，所以我们要在发布前把路径补齐，等到分阶段发布出现崩溃才发现就太晚了。
 
 Room 2.8.4 的无参 `fallbackToDestructiveMigration()` 已弃用，应使用显式指定 `dropAllTables` 的重载。缺少迁移路径时，`dropAllTables = false` 只删除 Room 管理的表，可能遗留已不受当前实体管理的旧表；`dropAllTables = true` 还会删除非 Room 管理的表。这个选项只适合经过产品确认可以丢弃并重建的数据，用户草稿、离线内容、支付状态和消息记录应保留完整迁移路径。缓存库也要逐表确认可重建范围，并记录触发版本和重建成本（[Room 2.8.4 源码包中的 `RoomDatabase.android.kt`](https://dl.google.com/dl/android/maven2/androidx/room/room-runtime-android/2.8.4/room-runtime-android-2.8.4-sources.jar)）。
 
@@ -561,7 +561,7 @@ Room 2.8.4 的无参 `fallbackToDestructiveMigration()` 已弃用，应使用显
 
 ### Room 3 与 SQLiteDriver 迁移边界
 
-Room 3 不是 Room 2 的一次普通小版本升级。`@Database`、`@Entity`、`@Dao` 与 `@Query` 的基本模型还在，换掉的是 Maven 坐标（依赖的 `group:artifact` 标识）、运行期 SQLite 接口、代码生成链和异步 API。截至 2026-08-15，稳定版本是 [Room 3.0.1](https://developer.android.com/jetpack/androidx/releases/room3) 与 [SQLite 2.7.0](https://developer.android.com/jetpack/androidx/releases/sqlite)；两个库要分别固定版本；它们同属 AndroidX，版本号却各走各的。
+Room 3 相对 Room 2 的变化，超出了一次普通小版本升级的范围。`@Database`、`@Entity`、`@Dao` 与 `@Query` 的基本模型还在，换掉的是 Maven 坐标（依赖的 `group:artifact` 标识）、运行期 SQLite 接口、代码生成链和异步 API。截至 2026-08-15，稳定版本是 [Room 3.0.1](https://developer.android.com/jetpack/androidx/releases/room3) 与 [SQLite 2.7.0](https://developer.android.com/jetpack/androidx/releases/sqlite)；两个库要分别固定版本；它们同属 AndroidX，版本号却各走各的。
 
 | 维度 | Room 2.x 常见用法 | Room 3.0.1 | 迁移检查 |
 | --- | --- | --- | --- |
@@ -572,11 +572,11 @@ Room 3 不是 Room 2 的一次普通小版本升级。`@Database`、`@Entity`、
 | 失效通知 | `InvalidationTracker.Observer` | `InvalidationTracker.createFlow()` | 改写观察者注册与注销 |
 | 多平台 | 以 Android 为主 | Android、Apple、JVM、JS、WasmJS | 每个平台分别选择驱动与建立基线 |
 
-Room 3 只生成 Kotlin，KSP（Kotlin Symbol Processing，Kotlin 符号处理） 仍能处理 Java 编写的数据库、DAO 和实体，Java 调用方也可调用生成代码；包含这些声明的模块仍要启用 Kotlin 编译器与 KSP。`androidx.room` 与 `androidx.room3` 可以同时出现在依赖图中，主要用途是避免 WorkManager 等库间接引入旧 Room 后造成类冲突；至于两个 Room 实例并发打开同一个数据库文件，这层保证它给不了。
+Room 3 只生成 Kotlin，KSP（Kotlin Symbol Processing，Kotlin 符号处理）仍能处理 Java 编写的数据库、DAO 和实体，Java 调用方也可调用生成代码；包含这些声明的模块仍要启用 Kotlin 编译器与 KSP。`androidx.room` 与 `androidx.room3` 可以同时出现在依赖图中，主要用途是避免 WorkManager 等库间接引入旧 Room 后造成类冲突；至于两个 Room 实例并发打开同一个数据库文件，这层保证它给不了。
 
 #### 固定依赖、驱动与数据库结构输出
 
-下面的最小配置选择平台 `AndroidSQLiteDriver`。若使用 `BundledSQLiteDriver`，替换为 `androidx.sqlite:sqlite-bundled:2.7.0`；不要同时引入两个实现，再让不同模块各自选择引擎。
+下面的最小配置选择平台 `AndroidSQLiteDriver`。若使用 `BundledSQLiteDriver`，替换为 `androidx.sqlite:sqlite-bundled:2.7.0`；别同时引入两个实现、再让不同模块各自选择引擎。
 
 ```kotlin
 plugins {
@@ -600,9 +600,9 @@ room3 {
 }
 ```
 
-Room Gradle Plugin 要求配置 `schemaDirectory`。带构建变体（build type、product flavor 等组合出的构建版本）的项目会在对应目录生成数据库结构 JSON；这些文件是自动迁移与迁移测试的输入，必须提交仓库，并由 CI 检查有没有未提交的结构变化。构建性能分开测：完整构建、DAO/Entity 增量构建、普通 Kotlin 增量构建和远端构建缓存命中。只有 Gradle、JDK、Kotlin、KSP 与缓存条件相同，测量结果才可比。
+Room Gradle Plugin 要求配置 `schemaDirectory`。带构建变体（build type、product flavor 等组合出的构建版本）的项目会在对应目录生成数据库结构 JSON；这些文件是自动迁移与迁移测试的输入，必须提交仓库，并由 CI 检查有没有未提交的结构变化。构建性能分开测：完整构建、DAO/Entity 增量构建、普通 Kotlin 增量构建和远端构建缓存命中。比较这些数字时，Gradle、JDK、Kotlin、KSP 与缓存条件要保持相同。
 
-Android 上的两种驱动各有实现，性能结论要分别验证后再通用：
+Android 上的两种驱动各有实现，性能结论我们先分别验证，再谈通用：
 
 | 项目 | `AndroidSQLiteDriver` | `BundledSQLiteDriver` |
 | --- | --- | --- |
@@ -612,7 +612,7 @@ Android 上的两种驱动各有实现，性能结论要分别验证后再通用
 | 线程边界 | 平台连接池处理并发 | 单个连接不能被多个线程同时使用 |
 | 工程代价 | 不增加一份 SQLite 原生库 | 增加安装包体积、动态库装载和不同 CPU 架构的兼容成本 |
 
-`AndroidSQLiteDriver.hasConnectionPool` 为 `true`，Room 的 `setSingleConnectionPool()` 与 `setMultipleConnectionPool(...)` 对它不生效。`BundledSQLiteDriver.hasConnectionPool` 为 `false`；默认情况下，Room 对 `TRUNCATE` 使用单连接，对 WAL 使用读写连接池。连接数加上去，吞吐未必跟着涨——写入仍受 SQLite 串行化约束，配置不当还可能撞上 `SQLITE_BUSY`。Android 专用应用应在相同数据库、日志模式、设备和构建类型下比较两种驱动，再决定是否接受随库 SQLite 的体积与初始化代价。
+`AndroidSQLiteDriver.hasConnectionPool` 为 `true`，Room 的 `setSingleConnectionPool()` 与 `setMultipleConnectionPool(...)` 对它不生效。`BundledSQLiteDriver.hasConnectionPool` 为 `false`；默认情况下，Room 对 `TRUNCATE` 使用单连接，对 WAL 使用读写连接池。连接数加上去，吞吐未必跟着涨——写入仍受 SQLite 串行化约束，配置不当还可能撞上 `SQLITE_BUSY`。Android 专用应用要先在相同数据库、日志模式、设备和构建类型下比较两种驱动，再决定是否接受随库 SQLite 的体积与初始化代价。
 
 
 ```kotlin
@@ -626,7 +626,7 @@ fun buildAppDatabase(context: Context): AppDatabase =
         .build()
 ```
 
-若配置 `setQueryCoroutineContext(...)`，上下文必须包含决定协程在哪些线程执行的 `CoroutineDispatcher`。增加调度器线程数修不好慢查询、长事务或连接长期占用。
+若配置 `setQueryCoroutineContext(...)`，上下文必须包含决定协程在哪些线程执行的 `CoroutineDispatcher`。慢查询、长事务或连接长期占用，靠增加调度器线程数修不好。
 
 #### 直接查询与兼容包装层
 
@@ -646,34 +646,34 @@ suspend fun findUserName(
 }
 ```
 
-参数绑定一方面避免把外部值直接拼进 SQL 的注入风险，另一方面让同一种查询保持稳定的 SQL 文本，便于复用预编译语句；索引、数据分布或事务范围的问题它解决不了。等待连接超过内部期限会抛出 `SQLiteException`，要纳入稳定性监控。跨数据库事务也要明确规定调用顺序——SQLite 的单库事务，保证不了多个数据库同时提交或同时回滚。
+参数绑定一方面避免把外部值直接拼进 SQL 的注入风险，另一方面让同一种查询保持稳定的 SQL 文本，便于复用预编译语句；索引、数据分布或事务范围的问题，要回到查询和事务设计上去解决。等待连接超过内部期限会抛出 `SQLiteException`，要纳入稳定性监控。跨数据库事务也要明确规定调用顺序——SQLite 的单库事务，保证不了多个数据库同时提交或同时回滚。
 
-Room 3 移除了 Room 接口中的 `SupportSQLiteDatabase`、`SupportSQLiteOpenHelper` 和 Android `Cursor`。`androidx.room3:room3-sqlite-wrapper:3.0.1` 可在迁移期通过 `getSupportWrapper()` 提供临时兼容层，适配调试面板、一次性导出或尚未改造的第三方库。`Migration`、`Callback`、高频查询和批量写入应迁移到 `SQLiteConnection`、DAO 或受连接池管理的 API；这个兼容层不进新的全局工具类，免得新代码继续依赖旧接口。
+Room 3 移除了 Room 接口中的 `SupportSQLiteDatabase`、`SupportSQLiteOpenHelper` 和 Android `Cursor`。`androidx.room3:room3-sqlite-wrapper:3.0.1` 可在迁移期通过 `getSupportWrapper()` 提供临时兼容层，适配调试面板、一次性导出或尚未改造的第三方库。`Migration`、`Callback`、高频查询和批量写入应迁移到 `SQLiteConnection`、DAO 或受连接池管理的 API；这个兼容层我们只放在迁移期，别进新的全局工具类，免得新代码继续依赖旧接口。
 
 #### 数据库结构、跨平台与回退验收
 
 每个仍受支持的历史数据库结构都要经过 `MigrationTestHelper`。测试除确认目标结构完全一致外，还应覆盖非空列、默认值、索引、外键、触发器、FTS5 全文检索表、`WITHOUT ROWID` 表、复合关系键、大数据集重建与迁移中断。Room 2 与 Room 3 包名可以共存，迁移同一个数据库文件时只能有一个打开者。
 
-应用版本回退比改回 Maven 依赖版本更困难。新应用把设备上的数据库结构从 N 升到 N+1 后，旧应用必须能识别 N+1，或提供验证过的降级迁移；远程开关撤销不了已经写入数据库的结构变化。`fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)` 只适用于整个库都允许丢弃并重建的场景。Room 3.0.1 的 `dropAllTables` 默认就是 `true`，会连同非 Room 管理的表一起删除，不能沿用 Room 2.8.4 无参方法的删表范围假设（[Room 3.0.1 源码包中的 `RoomDatabase.kt`](https://dl.google.com/dl/android/maven2/androidx/room3/room3-runtime-android/3.0.1/room3-runtime-android-3.0.1-sources.jar)）。分阶段发布前执行“旧版本写入 → 新版本迁移并读写 → 旧版本重新打开”的完整测试。
+应用版本回退比改回 Maven 依赖版本更困难。新应用把设备上的数据库结构从 N 升到 N+1 后，旧应用必须能识别 N+1，或提供验证过的降级迁移；远程开关撤销不了已经写入数据库的结构变化。`fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)` 只适用于整个库都允许丢弃并重建的场景。Room 3.0.1 的 `dropAllTables` 默认就是 `true`，会连同非 Room 管理的表一起删除，Room 2.8.4 无参方法那套删表范围的假设，到这里要放下（[Room 3.0.1 源码包中的 `RoomDatabase.kt`](https://dl.google.com/dl/android/maven2/androidx/room3/room3-runtime-android/3.0.1/room3-runtime-android-3.0.1-sources.jar)）。分阶段发布前，我们还要执行“旧版本写入 → 新版本迁移并读写 → 旧版本重新打开”的完整测试。
 
 <!-- gracker-diagram: a262-07-staged-migration -->
 ![大表迁移与应用回退分开验证](../../assets/diagrams/ch24/a262-07-staged-migration.png)
 
-图：数据库结构升级后，应用回退必须能再次打开新结构，或拥有验证过的降级路径；删回依赖版本无济于事。
+图：数据库结构升级后，应用回退必须能再次打开新结构，或拥有验证过的降级路径；删回依赖版本解决不了这个问题。
 
-Room 3 支持 JavaScript 与 WasmJS（面向浏览器等 JavaScript 环境的 Kotlin/Wasm 目标，区别于编译为 JavaScript 的 Kotlin/JS）。SQLite 2.7.0 的 `WebWorkerSQLiteDriver` 可把数据库操作放进 Web Worker，并将文件保存到 OPFS（浏览器为站点提供的私有文件系统），Worker 脚本符合消息协议这一项由项目自行提供。Web 与非 Web 平台共用代码时，可以评估异步 SQLite 接口 `androidx.sqlite:sqlite-async:2.7.0`；Android、Web、Apple 与桌面 JVM 分别建立性能基线——共享 DAO 消不掉驱动、文件系统和线程模型的差异。
+Room 3 支持 JavaScript 与 WasmJS（面向浏览器等 JavaScript 环境的 Kotlin/Wasm 目标，区别于编译为 JavaScript 的 Kotlin/JS）。SQLite 2.7.0 的 `WebWorkerSQLiteDriver` 可把数据库操作放进 Web Worker，并将文件保存到 OPFS（浏览器为站点提供的私有文件系统），Worker 脚本符合消息协议这一项由项目自行提供。Web 与非 Web 平台共用代码时，可以评估异步 SQLite 接口 `androidx.sqlite:sqlite-async:2.7.0`；Android、Web、Apple 与桌面 JVM 的性能基线要分别建立——共享 DAO 消不掉驱动、文件系统和线程模型的差异。
 
-迁移性能分段观察：应用启动、数据库首次打开、每段 `Migration`、首个关键 DAO、稳定期查询和连接等待。为这些阶段添加自定义 trace 区段（可在 Perfetto 时间轴上定位的事件区间），再用固定数据集的 Macrobenchmark（宏基准测试）、Perfetto、查询计划和数据库测试交叉验证。
+迁移性能我们分段观察：应用启动、数据库首次打开、每段 `Migration`、首个关键 DAO、稳定期查询和连接等待。为这些阶段添加自定义 trace 区段（可在 Perfetto 时间轴上定位的事件区间），再用固定数据集的 Macrobenchmark（宏基准测试）、Perfetto、查询计划和数据库测试交叉验证。
 
 记录表行数、索引、数据库/WAL 大小、驱动、日志模式、Room 版本、设备、构建类型、R8 代码优化状态与 Baseline Profile（预先指定热点代码的编译配置）；平均值替代不了 P95/P99 延迟和迁移失败率。
 
-迁移时依次检查：固定 Room 3.0.1 与 SQLite 2.7.0；启用 Kotlin/KSP 和数据库结构输出；选择并验证一种驱动；改造同步 DAO、回调以及直接使用 SupportSQLite 接口的代码；从每个受支持版本执行升级与应用版本回退测试；分阶段发布期间观察迁移失败、`SQLiteException`、ANR、数据库损坏与关键操作耗时。
+迁移时我们依次检查：固定 Room 3.0.1 与 SQLite 2.7.0；启用 Kotlin/KSP 和数据库结构输出；选择并验证一种驱动；改造同步 DAO、回调以及直接使用 SupportSQLite 接口的代码；从每个受支持版本执行升级与应用版本回退测试；分阶段发布期间观察迁移失败、`SQLiteException`、ANR、数据库损坏与关键操作耗时。
 
 ### SQLite、Realm 与 ObjectBox 选型
 
 SQLite/Room 仍是 Android 本地结构化数据的常用选择：SQL 语义稳定、迁移路径明确，也能结合 SQLite shell（命令行客户端）、数据库检查器、Perfetto 追踪和 ANR 栈排查。表结构、索引、迁移和查询性能，仍然要团队自己负责。
 
-Realm 与 ObjectBox 换了一套对象存储和查询接口，随之而来的是专有文件格式、原生库、迁移工具和版本兼容责任。本项目没有针对它们当前版本的同机、同数据、同查询基准，性能排名给不出来。
+Realm 与 ObjectBox 换了一套对象存储和查询接口，随之而来的是专有文件格式、原生库、迁移工具和版本兼容责任。本项目没有针对它们当前版本的同机、同数据、同查询基准，所以我们给不出性能排名。
 
 Realm 还有产品生命周期问题。MongoDB 已在 2025 年 9 月 30 日终止 Atlas Device SDKs 和 Device Sync；本地 Realm 数据库继续以开源项目存在。复核时，Realm Kotlin 仓库建议无同步功能的项目使用 3.0.0 以上版本或 `community` 分支。新项目若仍考虑 Realm，先确认所选依赖包、维护分支、Kotlin/Gradle 兼容范围和升级负责人；已终止的云端同步能力，要从方案里划掉。
 
@@ -686,27 +686,27 @@ Realm 还有产品生命周期问题。MongoDB 已在 2025 年 9 月 30 日终�
 | 升级与恢复 | 覆盖历史迁移、备份和损坏恢复 | 演练文件迁移、回滚和导出 | 演练模型 UID（模型属性的稳定标识）、文件迁移和回滚 |
 | 性能验证 | 用目标查询和数据分布建立基线 | 使用相同数据、事务边界与持久性配置 | 使用相同数据、事务边界与持久性配置 |
 
-选型依据数据关系、查询复杂度、持久性要求和团队维护周期。涉及订单、支付状态、用户草稿或消息记录时，先验证迁移、回滚、损坏恢复和监控手段，再比较接口代码量。任何带原生库的方案，还要针对 Android 17 支持的目标 CPU 架构和 16 KiB 内存页设备，执行安装、打开、读写、升级与恢复测试。
+选型依据数据关系、查询复杂度、持久性要求和团队维护周期。涉及订单、支付状态、用户草稿或消息记录时，先验证迁移、回滚、损坏恢复和监控手段，再比较接口代码量。任何带原生库的方案，我们还要针对目标 CPU 架构和 16 KiB 内存页设备，执行安装、打开、读写、升级与恢复测试。
 
 [生命周期资料：[Atlas Device SDKs 弃用说明](https://www.mongodb.com/docs/atlas/device-sdks/deprecation/)、[Realm Kotlin 仓库说明](https://github.com/realm/realm-kotlin)]
 
 ### 数据库小结
 
-WAL 给的是读写并发，写入始终串行；Android 17 的 Compatibility WAL、连接池和 checkpoint 参数，按源码与设备生效值解释。Room 要分清 AndroidX 版本与平台版本：用异步 DAO、控制事务范围、观察查询失效与连接等待。索引对应查询和数据分布，`EXPLAIN QUERY PLAN` 里的一个词定不了对错。数据库升级覆盖所有受支持的升级路径；大表转换让新旧结构分阶段共存、支持中断后继续，用户数据的迁移、回滚和恢复能力同时验证。
+WAL 给的是读写并发，写入始终串行；Compatibility WAL、连接池和 checkpoint 参数，我们按源码与设备生效值解释。Room 要分清 AndroidX 版本与平台版本：用异步 DAO、控制事务范围、观察查询失效与连接等待。索引对应查询和数据分布，`EXPLAIN QUERY PLAN` 里的一个词说明不了对错。数据库升级要覆盖所有受支持的升级路径；大表转换让新旧结构分阶段共存、支持中断后继续，用户数据的迁移、回滚和恢复能力同时验证。
 
 ## 编码格式、对象分配与兼容性
 
 数据库访问确定行和列之后，序列化接手，把数据转换成内存或网络格式；我们选择格式时，同时比较体积、CPU、分配和 schema 演进。
 
-### 序列化成本出现在哪里
-
 > 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；涉及 Binder 驱动时，内核基线 `android17-6.18-2026-06_r6`。JSON、Protocol Buffers、FlatBuffers 等库独立于 Android 平台发布，行为以项目锁定的依赖版本为准。
+
+### 序列化成本出现在哪里
 
 序列化把内存中的对象编码成可传输或保存的数据，反序列化把它们还原成运行时对象。两步都消耗 CPU、产生临时对象，还会波及安装包体积、代码优化规则和协议升级方式。
 
 问题通常这样浮现：冷启动解析配置时，Perfetto（Android 系统追踪工具）里出现较长区段；网络响应后频繁分配对象并触发 GC（Garbage Collection，垃圾回收）；Binder 调用两侧花时间编解码；或者字段只在经过 R8 缩减、优化与混淆的发布包中丢失。
 
-选型先确定数据怎么流动：
+选型时我们先确定数据怎么流动：
 
 - 进程内函数调用直接传对象，序列化用不上。
 - 网络与持久化需要可演进、跨版本的格式，例如 JSON 或 Protocol Buffers。
@@ -727,7 +727,7 @@ JSON 便于抓包、日志检查和跨语言协作，解析端要做的事却一
 
 [Gson 项目说明](https://github.com/google/gson)
 
-Moshi 同时支持 Java 和 Kotlin。Kotlin 类可以用反射适配器，也可以通过 KSP 在编译期生成适配器；`@JsonClass(generateAdapter = true)` 会让 Moshi 选择生成代码。代码生成减少运行时反射依赖，R8 规则也更容易审计；它在每种数据形状上都比其他库快，这一点倒没有保证。迁移 Gson 时逐项验证空值、默认值、枚举、时间格式和自定义适配器——方法名和用法看起来相近，直接替换有风险。
+Moshi 同时支持 Java 和 Kotlin。Kotlin 类可以用反射适配器，也可以通过 KSP 在编译期生成适配器；`@JsonClass(generateAdapter = true)` 会让 Moshi 选择生成代码。代码生成减少运行时反射依赖，R8 规则也更容易核对；它在每种数据形状上都比其他库快，这一点没有保证。迁移 Gson 时逐项验证空值、默认值、枚举、时间格式和自定义适配器——方法名和用法看起来相近，直接替换有风险。
 
 [Moshi 项目说明](https://github.com/square/moshi)
 
@@ -754,7 +754,7 @@ Moshi 同时支持 Java 和 Kotlin。Kotlin 类可以用反射适配器，也可
 <!-- gracker-diagram: a262-09-json-cost-pipeline -->
 ![JSON 解码的工作与可选树结构](../../assets/diagrams/ch24/a262-09-json-cost-pipeline.png)
 
-图：缺失字段、null、默认值、数字和枚举等行为先对齐；否则耗时差异里会混入协议语义差异。
+图：缺失字段、null、默认值、数字和枚举等行为先一致；否则耗时差异里会混入协议语义差异。
 
 应用场景按下面的顺序筛选：
 
@@ -766,7 +766,7 @@ Moshi 同时支持 Java 和 Kotlin。Kotlin 类可以用反射适配器，也可
 | 大响应，只读取少量字段 | 流式读取或拆分接口 | 避免构造完整 JSON 树和全部传输对象 |
 | 客户端与服务端共同维护协议 | Protocol Buffers | 评估字段演进、运行库、压缩后大小和调试工具 |
 
-这张表只用于缩小候选范围。项目仍要用相同数据、相同发布配置和相同设备验证结果。
+这张表只用于缩小候选范围。具体项目仍要用相同数据、相同发布配置和相同设备验证结果。
 
 #### 用可复现的基准测试比较
 
@@ -825,7 +825,7 @@ class FeedJsonBenchmark {
 }
 ```
 
-这段测试没有测首次类加载、读取文件、网络等待或对象到业务模型的转换，也没有比较编码。它适合隔离解码函数，代表不了启动或接口从输入到结果的完整耗时。项目还应分别建立编码用例、小型与大型测试样本、正常与缺字段样本；库配置与发布代码保持一致。
+这段测试没有测首次类加载、读取文件、网络等待或对象到业务模型的转换，也没有比较编码。它适合隔离解码函数；启动或接口从输入到结果的完整耗时，要靠另外的用例。我们还要分别建立编码用例、小型与大型测试样本、正常与缺字段样本；库配置与发布代码保持一致。
 
 Jetpack Microbenchmark 会预热代码，记录执行时间和对象分配次数，并把明细写入 JSON 报告。使用 Benchmark 1.3.0-beta01 以上和 Android Gradle Plugin 8.4.0 以上版本时，`androidx.benchmark` 插件默认对基准测试 APK 做 AOT（Ahead-of-Time，运行前）完整编译；这与 R8 缩减与混淆是两回事。要验证 R8 处理后的差异，库模块用 AGP 8.3 以上并单独启用测试最小化。
 
@@ -877,15 +877,15 @@ FlatBuffers 的目标是直接从序列化字节中读取字段，省去先解�
 | Android 代价 | 解析、字符串和对象分配 | 运行库、生成代码和消息分配 | 原生/Java 依赖包、构建器与缓冲区生命周期 |
 | 适用判断 | 协议变化快、可读性重要 | 跨端稳定协议、高频编解码 | 大型稳定数据、局部读取 |
 
-把现有 JSON 传输对象逐字段改写成 `.proto` 或 `.fbs` 后直接复用为界面对象，这条路不要走。网络协议、持久化结构和界面状态的升级周期各不相同；在仓储层（连接数据来源与业务模型的边界）显式转换，由哪一层处理默认值和兼容逻辑才清楚。
+把现有 JSON 传输对象逐字段改写成 `.proto` 或 `.fbs` 后直接复用为界面对象，这条路我们要避开。网络协议、持久化结构和界面状态的升级周期各不相同；在仓储层（连接数据来源与业务模型的边界）显式转换，由哪一层处理默认值和兼容逻辑才清楚。
 
 ### Parcelable 与 Serializable
 
-`Parcel` 是 Android 为 IPC（Inter-Process Communication，进程间通信）设计的高效传输容器，当通用序列化格式用则不行。Android 17 的 `Parcel.java` 明确禁止把 Parcel 数据写入持久化存储——底层实现一变，旧数据可能读不出来。磁盘缓存和网络协议需要的是有版本规则的持久化格式；在 Parcelable 与 Serializable 之间二选一，挑的是另一件事。
+`Parcel` 是 Android 为 IPC（Inter-Process Communication，进程间通信）设计的高效传输容器，当通用序列化格式用则不行。`Parcel.java` 明确禁止把 Parcel 数据写入持久化存储——底层实现一变，旧数据可能读不出来。磁盘缓存和网络协议需要的是有版本规则的持久化格式；在 Parcelable 与 Serializable 之间二选一，挑的是另一件事。
 
 组件参数或跨进程接口中，我们优先使用 Android SDK 和 AIDL 直接支持的基础类型，或明确的 Parcelable。`writeParcelable()` 会同时写类名和数据；`writeTypedObject()`、`writeTypedList()` 等类型明确的 API 由读取方提供 `Parcelable.Creator`，不写对象类信息，因此更紧凑。AIDL 已知参数类型时会生成相应编解码代码，业务层就不必再把对象包进 `Serializable` 或无类型的嵌套容器。
 
-Android 17 的 `writeValue()` 在其他已支持类型都不匹配时才处理 `Serializable`，并注明通用 Java 序列化开销很大：要处理类描述和对象图（对象及其互相引用形成的结构），还受类结构、`serialVersionUID`（Java 序列化版本标识）与混淆影响。已有低频接口可以在测量后保留；新接口只因为 `implements Serializable` 写起来短就选它，这个理由不成立。
+`writeValue()` 在其他已支持类型都不匹配时才处理 `Serializable`，并注明通用 Java 序列化开销很大：要处理类描述和对象图（对象及其互相引用形成的结构），还受类结构、`serialVersionUID`（Java 序列化版本标识）与混淆影响。已有低频接口可以在测量后保留；新接口若只因为 `implements Serializable` 写起来短就选它，这个理由不成立。
 
 下面的代码展示 `@Parcelize` 数据对象和一个调试期大小估算函数。`writeTypedObject()` 与读取端已知类型的场景一致；`Parcel.dataSize()` 给出本地编码后的字节数。
 
@@ -908,7 +908,7 @@ fun parcelSizeBytes(card: UserCard): Int {
 }
 ```
 
-这个数值用于观察对象随数据增长的趋势。它不包括 Binder 命令元数据、标记 Binder 对象和文件描述符位置的偏移表、同一进程正在处理的其他事务或返回值，当安全阈值用不合适。`@Parcelize` 也只生成读写代码，持久化版本协议它不提供。使用 `@RawValue` 时，插件改用 `Parcel.writeValue()`；高频 IPC 中要确认该属性在运行时进入哪一种类型分支。
+这个数值用于观察对象随数据增长的趋势。它不包括 Binder 命令元数据、标记 Binder 对象和文件描述符位置的偏移表、同一进程正在处理的其他事务或返回值，拿它当安全阈值并不合适。`@Parcelize` 也只生成读写代码，持久化版本协议要另外设计。使用 `@RawValue` 时，插件改用 `Parcel.writeValue()`；高频 IPC 中要确认该属性在运行时进入哪一种类型分支。
 
 [Android 17 `Parcel.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Parcel.java) · [Parcelize 文档](https://developer.android.com/kotlin/parcelize)
 
@@ -924,13 +924,13 @@ fun parcelSizeBytes(card: UserCard): Int {
 - 在真实冷启动中测首次类加载、生成序列化器初始化、磁盘读取、解析和业务模型转换。
 - 解析后的内容要跨启动复用时，写成有版本的数据库或文件格式——Parcel 持久化不了。
 
-Microbenchmark 的预热与完整编译，适合比较预热后的函数；“这次解析是否延迟初始画面或可交互状态”，要靠 Macrobenchmark（Android 宏基准测试） 和 Perfetto 回答。可以添加只包围解析调用的自定义追踪区段，再结合采样调用栈、对象分配与 GC，判断时间花在 JSON 扫描、对象构造还是业务转换。
+Microbenchmark 的预热与完整编译，适合比较预热后的函数；“这次解析是否延迟初始画面或可交互状态”，要靠 Macrobenchmark（Android 宏基准测试）和 Perfetto 回答。我们可以添加只包围解析调用的自定义追踪区段，再结合采样调用栈、对象分配与 GC，判断时间花在 JSON 扫描、对象构造还是业务转换。
 
 [应用启动性能](https://developer.android.com/topic/performance/vitals/launch-time)
 
-#### Android 17 Binder 缓冲区容量
+#### Binder 缓冲区容量
 
-“Binder 每笔事务有 1 MB”的说法不准确。Android 17 的 `ProcessState.cpp` 把普通 `/dev/binder` 映射大小定义为 `1 MiB - 2 × 运行时页大小`（MiB 是二进制兆字节，1 MiB 等于 1,048,576 字节）；`android17-6.18-2026-06_r6` 的 `binder_alloc.c` 允许的映射上限是 4 MiB，实际缓冲区取用户空间请求值与该上限的较小者。Android 平台原生层请求约 1 MiB，`TransactionTooLargeException` 文档因此把当前容量概括为 1 MB；在 16 KiB 内存页设备上，表达式还会扣除两个 16 KiB 页。
+“Binder 每笔事务有 1 MB”的说法不准确。`ProcessState.cpp` 把普通 `/dev/binder` 映射大小定义为 `1 MiB - 2 × 运行时页大小`（MiB 是二进制兆字节，1 MiB 等于 1,048,576 字节）；`android17-6.18-2026-06_r6` 的 `binder_alloc.c` 允许的映射上限是 4 MiB，实际缓冲区取用户空间请求值与该上限的较小者。Android 平台原生层请求约 1 MiB，`TransactionTooLargeException` 文档因此把当前容量概括为 1 MB；在 16 KiB 内存页设备上，表达式还会扣除两个 16 KiB 页。
 
 这块空间属于进程，由该进程正在处理的 Binder 事务共享，单次调用拿不到独占配额。单个参数看起来很小，并发调用、返回值和其他系统交互同时发生时也可能失败。`TransactionTooLargeException` 不会指出失败发生在发送请求还是返回结果；重试会修改数据的调用前，先采用幂等协议（同一请求重复执行不产生重复副作用），或先查询提交状态。
 
@@ -967,7 +967,7 @@ Microbenchmark 的预热与完整编译，适合比较预热后的函数；“�
 
 ### 序列化小结
 
-JSON 库先比较协议语义和发布包稳定性，再比较速度；Gson 存量代码渐进迁移，新 Kotlin 模块优先评估生成代码。Protocol Buffers 靠严格的字段编号与兼容测试；FlatBuffers 的直接访问优势，只在目标数据形状中成立。Parcelable 服务于 Android 瞬时传输，持久化轮不到它；Android 17 的 Binder 容量，始终是进程共享资源。优化顺序从减少数据、延迟非必要解析、分页和调整接口开始；换库，要有同一业务路径上的测量结果支持。
+JSON 库先比较协议语义和发布包稳定性，再比较速度；Gson 存量代码渐进迁移，新 Kotlin 模块优先评估生成代码。Protocol Buffers 靠严格的字段编号与兼容测试；FlatBuffers 的直接访问优势，只在目标数据形状中成立。Parcelable 服务于 Android 瞬时传输，持久化轮不到它；Binder 容量始终是进程共享资源。优化顺序从减少数据、延迟非必要解析、分页和调整接口开始；换库，要有同一业务路径上的测量结果支持。
 
 ## 全文小结
 
