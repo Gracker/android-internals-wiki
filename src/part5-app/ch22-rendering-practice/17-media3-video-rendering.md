@@ -44,7 +44,7 @@ consolidated_from:
 
 decoder（解码器）解出视频帧，离用户看见这一帧还有一整条链路：普通 Media3 播放要经过帧时序判断、`releaseOutputBuffer()`、输出 `Surface`、BufferQueue、SurfaceFlinger、HWC 和面板扫描。任一阶段延迟，都可能表现为首帧慢、画面卡住、声音继续或掉帧。
 
-这些阶段分属不同组件，我们排查时要先说清证据指向哪一层：播放器事件解释 Media3 做了什么；Android 平台 trace 解释帧怎样到达合成器；present fence 或设备显示证据才接近“画面何时显示”。三类证据各管一段。
+这些阶段分属不同组件，所以我们排查时要先说清手头的依据指向哪一层：播放器事件解释 Media3 做了什么；Android 平台 trace 解释帧怎样到达合成器；present fence 或设备显示侧的依据才接近“画面何时显示”。三类依据各管一段。
 
 
 正文保留源码、日志和 Perfetto 中可检索的英文名，含义统一如下：
@@ -71,7 +71,7 @@ Media3 与 Android 平台独立发布。Android 17 设备可以运行较早的 M
 
 截至 2026-10-25，Google Maven 与官方发布页的最新稳定版是 Media3 1.11.1（2026-09-10 发布），另有 1.12.0-alpha01。本文机制与阈值仍固定在 1.11.0 标签；“最新版本”是另一条线索，引用时与该源码基线分开记。1.11.1 已修复 secondary renderer 预热导致的停播、seek 后 Surface 未归还主 renderer，以及 scrubbing 旧帧问题，遇到这些症状应同时核对修复版本。
 
-系统路径同时沿用 SurfaceView、TextureView 与 video overlay 的通用结论。公开源码能给出 Android 17 侧的强证据；vendor codec、HWC plane、secure video path 和驱动等待要靠目标设备补证。
+系统路径同时沿用 SurfaceView、TextureView 与 video overlay 的通用结论。公开源码能给出 Android 17 侧的有力依据；vendor codec、HWC plane、secure video path 和驱动等待，则要在目标设备上补齐。
 
 ## 二、普通播放的分层模型
 
@@ -122,7 +122,7 @@ Android 侧负责：
 - SurfaceFlinger 的 latch、layer composition 与 HWC 提交；
 - fence 在 codec、GPU、合成器、HWC 之间传递完成状态。
 
-`releaseOutputBuffer(index, timestampNs)` 返回，只说明 client 已请求把 buffer 按给定时间送往输出 Surface；BufferQueue consumer 是否已 acquire、HWC 是否已提交、面板是否已经扫描，都要另找平台侧证据。
+`releaseOutputBuffer(index, timestampNs)` 返回，只说明 client 已请求把 buffer 按给定时间送往输出 Surface。至于 BufferQueue consumer 是否已 acquire、HWC 是否已提交、面板是否已经扫描，我们要另找平台侧的依据。
 
 ## 三、Media3 的异步 codec adapter
 
@@ -130,13 +130,13 @@ adapter 是播放器与 codec 之间的封装层，它的线程模型决定了 t
 
 ### API 31 及以上的默认行为
 
-Media3 1.11.0 的 `DefaultMediaCodecAdapterFactory` 在 API 31 及以上默认创建 `AsynchronousMediaCodecAdapter`。较早系统通常创建同步 adapter，但带 Context 的默认 factory 对具有 `com.amazon.hardware.tv_screen` feature 的 API 28+ 设备也启用异步；无参旧构造函数没有这个 Context 检查；应用可以从 API 23 起强制启用异步模式，也可以强制关闭。
+Media3 1.11.0 的 `DefaultMediaCodecAdapterFactory` 在 API 31 及以上默认创建 `AsynchronousMediaCodecAdapter`。较早的系统通常创建同步 adapter。带 Context 的默认 factory 对具有 `com.amazon.hardware.tv_screen` feature 的 API 28+ 设备也会启用异步；无参的旧构造函数没有这项 Context 检查。应用可以从 API 23 起强制启用异步模式，也可以强制关闭。
 
 
 异步 adapter 包含两组不同工作：
 
 1. `MediaCodec.Callback` 在专用 callback thread 接收 input/output buffer 可用、format change 与 codec error；
-2. 常规配置中 input buffer 通过另一个 queueing thread 提交；下文 API36+ crypto-async 配置改用同步 enqueuer，独立输入排队线程只属于常规配置。
+2. 常规配置中 input buffer 由另一个 queueing thread 提交；下文 API 36+ 的 crypto-async 配置改用同步 enqueuer，所以独立的输入排队线程只属于常规配置。
 
 播放器的 playback thread 仍会从 adapter 的内部队列取 index，并执行 renderer 状态机；异步 callback 只把事件送进内部队列，完整播放器逻辑留在 playback thread 上。
 
@@ -147,18 +147,18 @@ Media3 1.11.0 的 `DefaultMediaCodecAdapterFactory` 在 API 31 及以上默认�
 
 Media3 1.11.0 还默认启用 dynamic scheduling（动态调度）：播放器工作循环尽量等到 renderer 可以继续推进时再唤醒，不再只按固定间隔运行。它控制的是 playback thread 的唤醒时机，与 `MediaCodec.Callback` 的异步 adapter 是两套机制；排查线程调度时要分别记录。
 
-### Android 17 的 crypto async 分支
+### 异步 adapter 的 crypto async 分支
 
-Media3 1.11.0 在异步 adapter 中还处理 `CONFIGURE_FLAG_USE_CRYPTO_ASYNC`。`DefaultMediaCodecAdapterFactory(Context)` 默认启用这项实验配置，但源码只在 API 36 及以上设置 flag；此时 input buffer 改由同步 enqueuer 提交，crypto 工作交给 codec 的异步路径。它属于 secure input queueing 行为，图形输出 Surface 的异步状态要另行确认。
+Media3 1.11.0 的异步 adapter 还处理 `CONFIGURE_FLAG_USE_CRYPTO_ASYNC`。`DefaultMediaCodecAdapterFactory(Context)` 默认启用这项实验配置，不过源码只在 API 36 及以上设置 flag；这时 input buffer 改由同步 enqueuer 提交，crypto 工作交给 codec 的异步路径。这条分支属于 secure input queueing 行为，图形输出 Surface 的异步状态我们要另行确认。
 
 
-### Android 17 `MediaCodec.Callback` 的回调边界
+### `MediaCodec.Callback` 的回调线程
 
-Android 17 framework 里的 buffer 回调不是直接在 codec 组件线程执行完整播放器逻辑。native `MediaCodec` 初始化独立的 `mCodecLooper`，把 `CodecBase::BufferCallback` 接到 `kWhatCodecNotify`；`onInputBufferAvailable()` / `onOutputBufferAvailable()` 分别投递 `kWhatFillThisBuffer` / `kWhatDrainThisBuffer`，Java `MediaCodec.EventHandler` 再按 `CB_INPUT_AVAILABLE`、`CB_OUTPUT_AVAILABLE`、`CB_OUTPUT_FORMAT_CHANGE`、`CB_ERROR` 分发到应用注册的 `Callback`。[来源: DeepResearch/2026-07-17-android17-media3-video-rendering-pipeline-sourcecode.md §1.1、§2.1、§2.2；Android 17 `MediaCodec.java` / `MediaCodec.cpp`]
+framework 里的 buffer 回调并不会直接在 codec 组件线程上执行完整的播放器逻辑。native `MediaCodec` 初始化的是一条独立的 `mCodecLooper`，把 `CodecBase::BufferCallback` 接到 `kWhatCodecNotify`；`onInputBufferAvailable()` / `onOutputBufferAvailable()` 分别投递 `kWhatFillThisBuffer` / `kWhatDrainThisBuffer`，Java `MediaCodec.EventHandler` 再按 `CB_INPUT_AVAILABLE`、`CB_OUTPUT_AVAILABLE`、`CB_OUTPUT_FORMAT_CHANGE`、`CB_ERROR` 分发到应用注册的 `Callback`。[来源: DeepResearch/2026-07-17-android17-media3-video-rendering-pipeline-sourcecode.md §1.1、§2.1、§2.2；Android 17 `MediaCodec.java` / `MediaCodec.cpp`]
 
 Media3 的异步 adapter 在应用侧拿到的，是 framework 整理后的 buffer index、format 与 error 事件。Perfetto 排查时我们同时标出 Media3 playback thread、adapter callback thread、adapter queueing thread，以及 framework/native codec looper，把每个等待归到所属线程；renderer 决策只是其中一类。[来源: DeepResearch/2026-07-17-android17-media3-video-rendering-pipeline-sourcecode.md §2.1、§2.2]
 
-Android 17 `MediaCodec.java` 还定义了 `CB_LARGE_FRAME_OUTPUT_AVAILABLE`、`CB_REQUIRED_RESOURCES_CHANGE` 等事件码；所选源码调研只核到定义，未追踪常规 Media3 视频播放的触发链路。因此它们先当排查时的版本线索用；默认播放路径的结论要等触发链路核实。[来源: DeepResearch/2026-07-17-android17-media3-video-rendering-pipeline-sourcecode.md §1.1、未验证/待深入]
+Android 17 `MediaCodec.java` 还定义了 `CB_LARGE_FRAME_OUTPUT_AVAILABLE`、`CB_REQUIRED_RESOURCES_CHANGE` 等事件码。所选源码调研只核到了定义，没有追踪常规 Media3 视频播放中的触发链路，所以这些事件码先当排查时的版本线索用；默认播放路径上的结论，要等触发链路核实后再下。[来源: DeepResearch/2026-07-17-android17-media3-video-rendering-pipeline-sourcecode.md §1.1、未验证/待深入]
 
 ### 与 BufferQueue asyncMode 的区别
 
@@ -205,7 +205,7 @@ val player = ExoPlayer.Builder(context, renderersFactory)
 
 `earlyUs = (framePresentationTimeUs - playerPositionUs) / playbackSpeed - loopElapsedUs`
 
-公式的 `loopElapsedUs` 只在 renderer 已 started 时扣除；实现先按 double 倍速计算后转 long，再按显示节奏调整 release time。首帧、无 Surface、decode-only、是否 started 和 joining 等分支先后参与决策；这个差值只是第一道输入，丢帧判断要沿完整决策链往下看。
+公式里的 `loopElapsedUs` 只在 renderer 已 started 时才扣除。实现先按 double 倍速计算再转成 long，然后按显示节奏调整 release time。首帧、无 Surface、decode-only、是否 started 和 joining 这些分支会先后参与决策，所以这个差值只是第一道输入，丢帧判断要沿完整决策链往下看。
 
 正值表示该帧还早，负值表示已经晚。随后 `VideoFrameReleaseHelper` 根据已观测到的帧间隔、播放倍速与显示 VSync 估计调整 release time。
 
@@ -281,7 +281,7 @@ framework 的 `BufferQueueConsumer::acquireBuffer()` 根据 consumer 的 `expect
 `onDroppedVideoFrames()` 统计的是 renderer 记录的 dropped input/output buffers；系统从解码到显示的总丢帧，还要结合表中“不可见”的那几层才能拼全。
 
 
-### `KEY_ALLOW_FRAME_DROP` 的准确语义
+### `KEY_ALLOW_FRAME_DROP` 的语义
 
 Android 10 起，Surface 输出默认允许在消费不及时的时候丢弃过量帧。配置格式中没有 `MediaFormat.KEY_ALLOW_FRAME_DROP` 时，framework 的 `MediaCodec` 把 `mAllowFrameDroppingBySurface` 设为 `true`；字段存在时，变量读取字段的整数值。
 
@@ -298,7 +298,7 @@ Android 10 起，Surface 输出默认允许在消费不及时的时候丢弃过�
 
 `MediaFormat.KEY_ALLOW_FRAME_DROP = 0`
 
-原因是效果管线要在自己的输入端判断晚帧。若 decoder 输出 Surface 提前丢帧，`VideoGraph` 无法按媒体时间掌握完整输入。Media3 同时限制 decoder 允许积压的输出帧数，避免无限背压。
+原因是效果管线要在自己的输入端判断晚帧。decoder 输出 Surface 一旦提前丢帧，`VideoGraph` 这边按媒体时间来看，输入就缺了帧。Media3 同时限制 decoder 允许积压的输出帧数，避免无限背压。
 
 `KEY_ALLOW_FRAME_DROP` 决定由哪一层做帧取舍；画质增强、HWC overlay 开关归其他机制管。
 
@@ -315,7 +315,7 @@ Media3 1.11.0 的 `PlayerView` 把 `surface_type` 默认设为 `surface_view`。
 - HDR、secure output 与电视端全分辨率路径通常更合适；
 - 视频与宿主 UI 可以按各自的出帧节奏工作。
 
-独立 layer 只提供 HWC overlay 的候选条件。缩放、旋转、alpha、HDR/SDR 混合、protected usage、plane 数量、带宽和其他 layer 都会改变最终 composition type。
+不过独立 layer 只是拿到了 HWC overlay 的候选资格，缩放、旋转、alpha、HDR/SDR 混合、protected usage、plane 数量、带宽和其他 layer 都会改变最终的 composition type。
 
 ### TextureView 增加宿主采样阶段
 
@@ -323,9 +323,9 @@ TextureView 路径为：
 
 `decoder → SurfaceTexture BufferQueue → app HWUI / RenderThread → App Window BufferQueue → SurfaceFlinger`
 
-它适合普通 View 级的旋转、裁剪、alpha、圆角和复杂层叠。代价包括受宿主帧截止点约束、增加 GPU 纹理采样与 App Window 提交，以及失去独立视频 layer。SurfaceFlinger 看到的是已经包含视频像素的宿主窗口。
+它适合普通 View 级的旋转、裁剪、alpha、圆角和复杂层叠这些变换。代价是受宿主帧截止点约束、增加 GPU 纹理采样与 App Window 提交，以及失去独立视频 layer——SurfaceFlinger 看到的是一个已经包含视频像素的宿主窗口。
 
-SurfaceTexture/HWUI 可取最近输入并丢弃中间帧，所以 renderer 释放的帧还要经宿主采样，进窗口的帧数可能少于释放的帧数。SurfaceView 在现代版本也支持同步位移、一定范围的 alpha 与裁剪，“有动画”单独构不成选 TextureView 的理由；选型按实际变换、secure/HDR 与设备代价验证。
+SurfaceTexture/HWUI 可以取最近一次输入并丢弃中间帧，所以 renderer 释放的帧还要经过宿主采样，进窗口的帧数可能少于释放的帧数。SurfaceView 在现代版本也支持同步位移、一定范围的 alpha 与裁剪，单凭“有动画”还构不成选 TextureView 的理由；我们选型时按实际变换、secure/HDR 与设备代价逐项验证。
 
 开启视频特效未必需要 TextureView：Media3 的 effects 管线可以用独立输入 Surface 和输出 Surface 完成 GPU 处理；是否选 TextureView，由最终 UI 变换需求决定。
 
@@ -355,7 +355,7 @@ PlayerView.switchTargetView(
 <!-- gracker-diagram: a248-15-surface-owner-transfer -->
 ![Player与输出Surface的生命周期](../../assets/diagrams/ch22/a248-15-surface-owner-transfer.png)
 
-图：switchTargetView缩短无有效输出窗口，不能证明新画面立刻可见。
+图：switchTargetView缩短无有效输出窗口；新画面何时可见，要另看显示侧。
 
 ### Android 14—17 的 Surface 生命周期
 
@@ -365,9 +365,9 @@ API 34 及以上，Media3 1.11.0 创建默认 `SurfaceView` 时把 Surface 生�
 
 ### Compose 中使用 PlayerView
 
-`PlayerView` 放入 `AndroidView` 时，SurfaceView 会跨 View/Compose 与 SurfaceFlinger 的同步边界。Media3 提供 `setEnableComposeSurfaceSyncWorkaround()` 处理 API 34 的特定兼容问题，但该兼容方案默认关闭，因为它会影响 XML View 的 shared element transition。
+`PlayerView` 放入 `AndroidView` 时，SurfaceView 的同步要横跨 View/Compose 与 SurfaceFlinger 两侧。Media3 提供 `setEnableComposeSurfaceSyncWorkaround()` 处理 API 34 的特定兼容问题，但该兼容方案默认关闭，因为它会影响 XML View 的 shared element transition。
 
-只需要视频承载面时，Media3 1.11.0 的 `media3-ui-compose` 已提供 `PlayerSurface`；需要宽高比、shutter（首帧前的遮挡层）等基础容器能力时可使用 `ContentFrame`。`PlayerSurface` 仍在内部通过 `AndroidView` 创建 SurfaceView 或 TextureView，并负责调用 Player 的 set/clear API；decoder buffer 的终点是 Surface，变成 Compose 纹理这一步并不存在。其 SurfaceView 分支会在 API 34 自动使用 `SurfaceSyncGroup` 规避尺寸同步问题，API 35 及以上不走该兼容分支。
+只需要视频承载面时，Media3 1.11.0 的 `media3-ui-compose` 已提供 `PlayerSurface`；需要宽高比、shutter（首帧前的遮挡层）等基础容器能力时可使用 `ContentFrame`。`PlayerSurface` 仍在内部通过 `AndroidView` 创建 SurfaceView 或 TextureView，并负责调用 Player 的 set/clear API；decoder buffer 的终点是 Surface，中间并没有“变成 Compose 纹理”这一步。它的 SurfaceView 分支会在 API 34 自动使用 `SurfaceSyncGroup` 规避尺寸同步问题，API 35 及以上则不走这条兼容分支。
 
 Media3 1.11.0 还修复了 `ContentFrame` 在播放中途重组时首帧尺寸错误的问题。这个修复只覆盖对应库内缺陷；应用自己的布局变化、Surface 重建和新尺寸首帧仍要按事件时间线验证。
 
@@ -408,7 +408,7 @@ framework 的 `MediaCodec::connectToSurface()` 为每次连接生成：
 
 低 10 bit 是进程内递增计数，高位来自 PID。连接时还会 disconnect/reconnect 并安装 `OnBufferReleasedListener`。generation number 用于防止旧连接留下的 free buffer 被错误附着到新连接。它管的是 buffer 身份归属；新 Surface 何时有内容，要看解码与渲染的进度。[来源: DeepResearch/2026-07-17-android17-media3-video-rendering-pipeline-sourcecode.md §2.3；Android 17 `MediaCodec.cpp`]
 
-低10bit会按1024次循环，PID也可能复用；generation是连接期的归属检查，跨进程重启、跨无限次连接的永久唯一业务ID要另行设计。日志仍需结合进程生命期、Surface身份与连接序号。
+低 10 bit 计数到 1024 就会绕回，PID 也可能被复用，所以 generation 只负责连接期间的归属检查。要跨进程重启、跨无限次连接仍然永久唯一的业务 ID，我们得另行设计；日志里仍要结合进程生命期、Surface 身份与连接序号。
 
 
 ### 复用 codec 的格式条件
@@ -434,7 +434,7 @@ Media3 1.11.0 提供实验性的 secondary `MediaCodecVideoRenderer` prewarming�
 - transition 失败后的清理与回退；
 - 前台功耗和热稳定性。
 
-常规场景先依赖 codec reuse 与准备下一段媒体；transition 尾部延迟仍达不到产品要求时，再评估 prewarming。1.11.0 新增的实验 API `ExoPlayer.Builder.enablePerStreamMediaProgression(true)` 允许音视频流分别向后推进，可减少部分短内容或列表转场等待；它不创建 secondary renderer，与 prewarming 要分开做 A/B 实验。secondary renderer prewarming 在1.11.0中的缺陷需结合1.11.1修复记录复测；转场停播先对照修复清单，再谈设备 decoder 容量问题。
+常规场景先依赖 codec reuse 与准备下一段媒体；transition 尾部延迟仍达不到产品要求时，再评估 prewarming。1.11.0 新增的实验 API `ExoPlayer.Builder.enablePerStreamMediaProgression(true)` 允许音视频流分别向后推进，可减少部分短内容或列表转场等待；它不创建 secondary renderer，与 prewarming 要分开做 A/B 实验。secondary renderer prewarming 在 1.11.0 里的缺陷，要结合 1.11.1 的修复记录复测；转场停播先对照修复清单，再谈设备 decoder 容量问题。
 
 
 ## 八、Codec2/CCodec 与 OMX/ACodec
@@ -449,7 +449,7 @@ Stagefright 根据 codec 名称和 owner 字段（组件归属类型）创建 na
 - 没有已识别的 owner 时，名称以 `c2.` 开头创建 CCodec；
 - 没有已识别的 owner 时，名称以 `omx.` 开头创建 ACodec。
 
-Android17公开源码保留CCodec/Codec2与ACodec/OMX两条路径，设备实际使用哪条按codec owner/名称与日志确认。手头材料只有 ACodec 的 port 配置时，我们看到的只是两条路径之一，离完整的视频 decoder 路径还差另一半。
+所以公开源码里 CCodec/Codec2 与 ACodec/OMX 两条路径并存，设备实际走哪条，要按 codec owner/名称与日志确认。手头材料只有 ACodec 的 port 配置时，我们看到的只是两条路径之一，离完整的视频 decoder 路径还差另一半。
 
 
 ### CCodec 的输出 Surface 路径
@@ -481,7 +481,7 @@ Android 17 的 `MediaCodec` 支持 `BUFFER_MODE_BLOCK`、`QueueRequest` 与 bloc
 
 ### 启用效果后多了一次应用侧处理
 
-我们先看启用后的拓扑：调用 `ExoPlayer.setVideoEffects()` 后，Media3 通过 `PlaybackVideoGraphWrapper`、`VideoSink` 与 `VideoFrameProcessor` 建立处理图；应用还要包含对应的 `media3-effect` 依赖，否则 1.11.0 会在设置 effects 时抛出 `IllegalStateException`。典型拓扑为：
+我们先看启用后的拓扑。调用 `ExoPlayer.setVideoEffects()` 后，Media3 通过 `PlaybackVideoGraphWrapper`、`VideoSink` 与 `VideoFrameProcessor` 建立处理图；应用还要包含对应的 `media3-effect` 依赖，否则 1.11.0 会在设置 effects 时抛出 `IllegalStateException`。典型拓扑为：
 
 `decoder → input Surface → VideoGraph / GL processing → display Surface → SurfaceFlinger`
 
@@ -505,7 +505,7 @@ Android 17 的 `MediaCodec` 支持 `BUFFER_MODE_BLOCK`、`QueueRequest` 与 bloc
 
 Media3 1.11.0 的 `PlaybackVideoGraphWrapper` 默认把预计晚 15 ms 以上的输入帧作为可丢候选。这个值是效果输入侧门槛，与普通 renderer 的输出晚 30 ms 门槛属于两个位置。
 
-其实际输入决策还会先预测 early time 并校验对应输入路径；15ms是可配置策略值，效果帧的实际去留由完整决策给出，显示截止时间另有定义。
+实际做输入决策时，它还会先预测 early time 并校验对应的输入路径；15 ms 是可配置的策略值，效果帧最终去留由完整决策给出，显示截止时间另有定义。
 
 1.11.0 还修复了效果管线在 flush 时未清除 redraw 标记（待重绘状态），可能导致 seek 后播放器停住的问题。升级后仍出现同类现象时，用 input/output Surface 与 GPU 时间线确认是否是新的等待点；旧缺陷清单只能排除已知问题。
 
@@ -517,7 +517,7 @@ Media3 1.11.0 的 `PlaybackVideoGraphWrapper` 默认把预计晚 15 ms 以上的
 4. output Surface queue 晚；
 5. SurfaceFlinger/HWC 没赶上目标 present。
 
-只看 renderer dropped counter，定位 shader 或输出 Surface 的等待还不够，要沿上面这几个迟到点查。
+我们只看 renderer dropped counter 还不够，定位 shader 或输出 Surface 的等待，要沿上面这几个迟到点查。
 
 ### ANGLE 命中的确认
 
@@ -562,7 +562,7 @@ Media3 1.11.0 能在支持的 codec 上通过 `PARAMETER_KEY_HDR10_PLUS_INFO` �
 
 ### secure decoder 与 secure Surface 要成组验证
 
-DRM 内容可能要求 secure decoder、protected graphic buffer、secure Surface 与受保护的 HWC 路径。普通应用的 GPU 不能任意读取 protected 视频纹理，因此以下组合必须在目标设备核查：
+DRM 内容可能要求 secure decoder、protected graphic buffer、secure Surface 与受保护的 HWC 路径。普通应用的 GPU 读取 protected 视频纹理是受限的，因此以下组合必须在目标设备上核查：
 
 - secure decoder + SurfaceView；
 - secure decoder + TextureView；
@@ -570,7 +570,7 @@ DRM 内容可能要求 secure decoder、protected graphic buffer、secure Surfac
 - secure HDR + tunnel；
 - secure playback + screenshot、casting 或外接显示。
 
-遇到黑屏时要记录 DRM security level、codec 名、`secure` 后缀、Surface secure 状态、HDCP 与显示路由；decoder 初始化成功只是起点，这些字段补齐后证据链才完整。
+遇到黑屏时要记录 DRM security level、codec 名、`secure` 后缀、Surface secure 状态、HDCP 与显示路由；decoder 初始化成功只是起点，这些字段补齐了，依据链才算完整。
 
 ### SurfaceView 与 HDR overlay
 
@@ -606,7 +606,7 @@ val player = ExoPlayer.Builder(context)
     .build()
 ```
 
-上线前应按 codec、DRM、HDR、音频 route、倍速和显示设备建立允许列表。Media3 1.11.0 修复了一项 audio session id 竞态：应用调用 `setAudioSessionId()` 后，初始自动生成的 ID 不应覆盖应用设置值。使用更早版本时要核对实际 ID 与对应发布说明。
+上线前应按 codec、DRM、HDR、音频 route、倍速和显示设备建立允许列表。Media3 1.11.0 修复了一项 audio session id 竞态：应用调用 `setAudioSessionId()` 后，以应用设置的 ID 为准，初始自动生成的 ID 不再覆盖它。使用更早版本时要核对实际 ID 与对应发布说明。
 
 ### sideband 仍由 SurfaceFlinger 管理
 
@@ -630,7 +630,7 @@ tunnel 仍要经过 SurfaceFlinger。Surface 的 sideband stream（旁带流）�
 
 `OnFirstTunnelFrameReadyListener` 表示第一帧已解码并达到 tunnel render 条件。`OnFrameRenderedListener` 表示 codec/HAL 上报 frame rendered。暂停态 tunnel peek、HWC 提交和面板扫描仍可能在它们之后。
 
-这是框架codec事件语义；系统提供该listener，默认Media3是否为应用暴露并注册它还要核对。1.11.0的tunnel renderer使用自己的frame-rendered listener推进状态，诊断需核对实际注册者与事件来源。
+这两条是 framework 的 codec 事件语义。系统提供了这些 listener，默认 Media3 有没有把它们暴露并注册给应用，我们还要核对：1.11.0 的 tunnel renderer 用的是自己的 frame-rendered listener 来推进状态，诊断时要核对实际的注册者与事件来源。
 
 
 产品首帧指标应把“播放器首帧事件”与“用户可见首帧”命名为两个指标，避免把 callback 时间当作显示完成。
@@ -645,7 +645,7 @@ API 30 及以上，`VideoFrameReleaseHelper` 根据 format frame rate 或帧时�
 
 Media3 1.11.0 的默认 `videoChangeFrameRateStrategy` 是 `VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS`。传入非零帧率时使用 `FRAME_RATE_COMPATIBILITY_FIXED_SOURCE`；停止渲染或 Surface 更换时会清除旧声明。
 
-TextureView路径声明作用于输入Surface时，独立SF视频layer并不会因此自动出现；实际显示投票还需核查宿主窗口/TextureView向系统传播的路径。倍速变化、估计器收敛和Surface变更都需确认旧声明已清除或更新。
+TextureView 路径上，这个声明作用在输入 Surface 时，独立的 SF 视频 layer 并不会因此自动出现；实际的显示投票，我们还要核查宿主窗口/TextureView 向系统传播的路径。倍速变化、估计器收敛和 Surface 变更之后，都要确认旧声明已清除或更新。
 
 这只是给系统的 mode selection 提示。系统还会综合：
 
@@ -690,9 +690,9 @@ decoder 在目标倍速下处理不足时，显示刷新率提高也补不上这
 | renderer release | first frame 调用 render=true 或 timestamp release |
 | display present | layer latch、HWC present 或设备可见性证据 |
 
-Media3 的 `onRenderedFirstFrame()` 普通直接输出在 renderer 释放首帧后上报；tunnel/effects等由各自事件路径推进。1.11.0 源码中的 event dispatcher 仍留有 TODO：回调时间使用派发时的 `elapsedRealtime()`，对应的是派发时刻，display present time 要另取显示侧。
+Media3 的 `onRenderedFirstFrame()` 在普通直接输出下，是 renderer 释放首帧后上报；tunnel、effects 等路径由各自的事件推进。1.11.0 源码中的 event dispatcher 仍留有 TODO：回调时间用的是派发时的 `elapsedRealtime()`，对应的是派发时刻，display present time 要另取显示侧。
 
-重新设置同一个非空输出时，`setOutput()` 还能重新通知已报告的first-frame事件；事件次数与新的物理首帧次数是两个量，指标要按会话、导航/内容、Surface身份和状态去重。
+重新设置同一个非空输出时，`setOutput()` 还能重新通知已经报告过的 first-frame 事件。事件次数和新的物理首帧次数是两个量，指标要按会话、导航/内容、Surface 身份和状态去重。
 
 
 ### joining 的 5 秒窗口
@@ -797,7 +797,7 @@ player.addAnalyticsListener(object : AnalyticsListener {
 
 这些回调应带同一个 playback session id，并与 `SystemClock.elapsedRealtimeNanos()` 或 Perfetto 可对齐的单调时间配对。日志里的 `onRenderedFirstFrame` 命名为 renderer first frame；display first frame 这个名字留给显示侧指标。
 
-PTS是媒体时间（微秒）；计划release使用`nanoTime()`时基（纳秒）；事件中的`renderTimeMs`使用`elapsedRealtime()`（毫秒）。这些时基和休眠语义不同，直接乘1000相减会算错；与Perfetto关联需记录时基映射/同步点。offset正值表示提前、负值表示迟到；平均值应为各批total之和除以各批count之和，逐帧P95要回原始批次数据取。监听回调要轻量有界，owner结束时移除listener。
+这里有三套时基：PTS是媒体时间（微秒），计划release使用`nanoTime()`时基（纳秒），事件中的`renderTimeMs`使用`elapsedRealtime()`（毫秒）。它们的时基和休眠语义各不相同，直接乘1000相减会算错；要与Perfetto关联，需要先记录时基映射或同步点。offset正值表示提前、负值表示迟到。平均值应该用各批total之和除以各批count之和；要逐帧的P95，得回原始批次数据里取。监听回调要轻量有界，owner结束时移除listener。
 
 
 ### DecoderCounters 怎么读
@@ -814,7 +814,7 @@ PTS是媒体时间（微秒）；计划release使用`nanoTime()`时基（纳秒�
 - `droppedToKeyframeCount`：严重追帧次数；
 - `totalVideoFrameProcessingOffsetUs` / count：处理提前量。
 
-这些 counter 为调试用途，更新线程写后与读取线程读前都按契约调用 `ensureUpdated()`；其同步屏障提供可见性，各字段各自更新，读到的并不是一次统一的事务快照。线上指标更适合通过 AnalyticsListener 聚合，避免任意线程持续轮询可变对象。 `droppedBufferCount`已包含`droppedInputBufferCount`，总掉帧直接读前者。
+这些 counter 是给调试用的。更新线程写完、读取线程读之前，都按契约调用 `ensureUpdated()`，它的同步屏障负责可见性；不过各字段是各自更新的，我们读到的并不是一次统一的事务快照。线上指标更适合通过 AnalyticsListener 聚合，避免任意线程持续轮询可变对象。`droppedBufferCount` 已包含 `droppedInputBufferCount`，总掉帧直接读前者。
 
 
 ### 每个 session 至少记录什么
@@ -854,7 +854,7 @@ PTS是媒体时间（微秒）；计划release使用`nanoTime()`时基（纳秒�
 
 我们按同一媒体 PTS 串起整条链路查：
 
-PTS、codec output index、Surface frame number与SF frame token是四套ID；实际关联靠应用标记、元数据或平台可用的映射，时间接近只算线索。fence signal与latch可因latch-unsignaled策略重叠，以下是取证项目，串行时序以设备实际表现为准。
+PTS、codec output index、Surface frame number 与 SF frame token 是四套 ID，实际关联要靠应用标记、元数据或平台可用的映射，时间接近只算线索。fence signal 与 latch 可能因为 latch-unsignaled 策略而重叠，下面列的是取证项目，串行时序以设备实际表现为准。
 
 1. input sample 何时进入 decoder；
 2. output 何时可处理；
@@ -890,11 +890,11 @@ PTS、codec output index、Surface frame number与SF frame token是四套ID；�
 - output acquire fence；
 - SF latch → present。
 
-ANGLE 进入 GPU backend 分析的前提，是同进程 GL_RENDERER / 后端库指纹证明命中。
+要把 ANGLE 纳入 GPU backend 分析，前提是同进程的 GL_RENDERER / 后端库指纹证明命中。
 
 ### tunnel 要换证据
 
-tunnel 不依赖普通逐帧 `queueBuffer()` 作为主证据。采样重点转向：
+tunnel 不依赖普通逐帧 `queueBuffer()` 作为主要依据。采样重点转向：
 
 - codec input PTS；
 - AudioTrack timestamp 与 HW sync；
@@ -903,7 +903,7 @@ tunnel 不依赖普通逐帧 `queueBuffer()` 作为主证据。采样重点转�
 - HWC/vendor tunnel track；
 - seek、pause、peek、route change。
 
-缺少 vendor trace 时，结论标为“framework 已完成配置，设备侧逐帧时序不可见”即可，display 时间等证据到位再补。
+缺少 vendor trace 时，结论标为“framework 已完成配置，设备侧逐帧时序不可见”即可，display 时间等依据到位后再补。
 
 
 ## 十六、常见症状的排查路线
@@ -1058,7 +1058,7 @@ tunnel 不依赖普通逐帧 `queueBuffer()` 作为主证据。采样重点转�
 
 回到全文的线索：Media3 1.11.0 在 API 31+ 默认采用异步 codec adapter，并由 `MediaCodecVideoRenderer` 根据媒体时钟和 VSync 安排输出。这个异步 adapter、BufferQueue asyncMode 与 EGL swap interval 是三套机制，诊断时分开记录；1.11.0 默认启用的动态调度又是播放器工作循环的第四个维度。
 
-普通帧从 `releaseOutputBuffer(timestampNs)` 到可见画面，还要经过 Surface queue、fence、SurfaceFlinger、HWC 与 display present。renderer first-frame 和 dropped-frame 事件只覆盖播放器侧边界；端到端结论需要平台 trace 与显示证据。
+普通帧从 `releaseOutputBuffer(timestampNs)` 到可见画面，还要经过 Surface queue、fence、SurfaceFlinger、HWC 与 display present。renderer first-frame 和 dropped-frame 事件只覆盖播放器侧这一段；端到端结论需要平台 trace 与显示侧的依据。
 
 SurfaceView 给视频独立 layer 与 HWC 评估机会，TextureView 把视频采样进宿主窗口，effects 又增加一套输入/输出 Surface 和 GPU 处理。HDR、DRM、tunnel、ANGLE 与 vendor codec 都会改变路径。稳定的优化来自版本固定、责任分层、同一时间轴取证和目标设备组合测试。
 
