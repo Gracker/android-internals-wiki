@@ -65,7 +65,7 @@ ContentProvider 的发布、引用计数和 Binder Transport 结构见 [§1.15 C
 
 ## 1. 四个常量，四种语义
 
-四个常量都定义在 `ContentResolver`，但生效层次各不相同：有的挂在 AMS Handler（ActivityManagerService 的消息处理器）的延迟消息上，有的只是应用侧单次等待的参数；到期动作也不一样——四条预算里没有一条直接产生 ANR，能做到这一点的只有表里第五行的 call detector。
+四个常量都定义在 `ContentResolver`，生效层次却各不相同。有的挂在 AMS Handler（ActivityManagerService 的消息处理器）的延迟消息上，有的只是应用侧单次等待的参数。到期动作也不一样：四条预算里没有一条直接产生 ANR，能做到这一点的只有表里第五行的 call detector。
 
 我们先用一段源码确认四个预算之间的计算关系：
 
@@ -107,7 +107,7 @@ public static final int HW_TIMEOUT_MULTIPLIER =
         SystemProperties.getInt("ro.hw_timeout_multiplier", 1);
 ```
 
-它是整数，默认值为 1。源码注释写明，它是给速度远低于真机的软件模拟器准备的，真机和硬件加速虚拟设备保持默认即可。这段 r1 实现没有按 Android Performance Class（设备性能等级）自动换算，也没有定义统一的 1.5 倍档位。
+它是整数，默认值为 1。源码注释写明，它是给速度远低于真机的软件模拟器准备的，真机和硬件加速虚拟设备保持默认即可。在 r1 这段实现里，它没有按 Android Performance Class（设备性能等级）自动换算，也没有定义统一的 1.5 倍档位。
 
 我们可以在测试设备上直接读这个属性：
 
@@ -132,7 +132,7 @@ AMS 启动承载 Provider 的进程后，先把对应的 `ContentProviderRecord`
 - delay：`CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS`；
 - `obj`：宿主 `ProcessRecord`。
 
-这个 10 秒参数从 attach 处理内实际发送该消息的位置开始计时，Zygote fork（由 Zygote 创建应用进程）到 attach 之前的时间都算在参数之外；attach 的入口日志只能证明流程开始了，精确的 timer 安装时刻以消息发送位置为准。参数覆盖的是 attach 之后的 `bindApplication` 准备、Application 实例创建、Provider 安装及各 Provider 的 `onCreate()`。
+这个 10 秒参数从 attach 处理内实际发送该消息的位置开始计时，Zygote fork（由 Zygote 创建应用进程）到 attach 之前的时间都算在参数之外。所以 attach 的入口日志只能证明流程开始了，精确的 timer 安装时刻，我们要以消息发送位置为准。这段参数覆盖的是 attach 之后的 `bindApplication` 准备、Application 实例创建、Provider 安装及各 Provider 的 `onCreate()`。
 
 普通、非 restricted-backup 启动且有 Provider 列表时，`ActivityThread.handleBindApplication()` 的顺序如下：
 
@@ -141,7 +141,9 @@ AMS 启动承载 Provider 的进程后，先把对应的 `ContentProviderRecord`
 3. `publishContentProviders()` 把 holder 列表交给 AMS；
 4. 随后才调用 `Application.onCreate()`。
 
-所以一次普通启动里，Provider 全部发布成功之后，AMS 已移除该进程的 publish guard（发布保护计时器），随后执行的 `Application.onCreate()` 都在这段预算之外；更早的 Application 类加载、构造、attach 和 bind 初始化仍可能消耗这段预算。另外，Provider 已发布后，远程 query 可能与尚未结束的 `Application.onCreate()` 并发，这部分时间会计入远程调用等待。
+所以一次普通启动里，Provider 全部发布成功之后，AMS 已移除该进程的 publish guard（发布保护计时器），随后执行的 `Application.onCreate()` 都在这段预算之外。更早的 Application 类加载、构造、attach 和 bind 初始化仍可能消耗这段预算。
+
+另外，Provider 已发布后，远程 query 可能与尚未结束的 `Application.onCreate()` 并发，这部分时间会计入远程调用等待。
 
 <!-- gracker-diagram: ed09-06-publish-guard-lifecycle -->
 ![批量发布成功与发布保护到期是两条后继](../../assets/diagrams/ch09/ed09-06-publish-guard-lifecycle.png)
@@ -208,7 +210,9 @@ initializationFailures.forEach { exit ->
 
 ## 4. Ready timeout：获取失败，不是 Provider ANR
 
-当调用方请求一个尚未发布的远程 Provider 时，AMS 可以先返回 `provider == null` 的 `ContentProviderHolder`。`ActivityThread.acquireProvider()` 在 holder 非空、provider 为空且走远程路径时，进入 `ProviderKey.mLock`；发布回报尚未收到，就用 `CONTENT_PROVIDER_READY_TIMEOUT_MILLIS` 做一次 `wait()`，随后重新检查 holder。已经存在的 Provider 和本地路径会跳过这次等待；进入等待分支要求 AMS 返回的 holder 非空、其中 provider 为空，且尚未收到发布回报。20 秒乘 HW 是这一次 wait 的参数，回报也可能先到或提前唤醒，不能画成固定等待时长。
+当调用方请求一个尚未发布的远程 Provider 时，AMS 可以先返回 `provider == null` 的 `ContentProviderHolder`。拿到这种 holder 之后，`ActivityThread.acquireProvider()` 在 holder 非空、provider 为空且走远程路径时进入 `ProviderKey.mLock`：发布回报尚未收到，就用 `CONTENT_PROVIDER_READY_TIMEOUT_MILLIS` 做一次 `wait()`，随后重新检查 holder。
+
+已经存在的 Provider 和本地路径会跳过这次等待；进入等待分支的条件是 AMS 返回的 holder 非空、其中 provider 为空，且尚未收到发布回报。20 秒乘 HW 是这一次 wait 的参数，回报也可能先到或提前唤醒，所以画时序图时，它是一段带上限的等待，长度并不固定。
 
 
 system_server 同时为该 `ContentProviderRecord` 安排 `WAIT_FOR_CONTENT_PROVIDER_TIMEOUT_MSG`：
@@ -231,7 +235,7 @@ Ready 参数比 publish 参数多 `10s × HW`，源码只要求前者更长。�
 
 图：条长不表示固定比例；较晚attach、队列或调度延迟均可能改变实际到期处理先后。
 
-这里还有一个同时运行的计时器：调用方在 UI 线程同步执行 `ContentResolver.query()` 时，ready timeout 尚未到达，输入事件、Service 或 Broadcast 的期限可能先到，发生的是调用方 ANR，栈中常见 `ActivityThread.acquireProvider()`、`Object.wait()` 或 AMS Binder 调用。我们把这类栈归因为“调用方主线程同步等待 Provider 发布”，与 call detector 触发的 Provider ANR 分开记录。
+这里还有一个同时运行的计时器。调用方在 UI 线程同步执行 `ContentResolver.query()` 时，ready timeout 尚未到达，输入事件、Service 或 Broadcast 的期限可能先到，这时发生的是调用方 ANR，栈中常见 `ActivityThread.acquireProvider()`、`Object.wait()` 或 AMS Binder 调用。我们把这类栈归因为“调用方主线程同步等待 Provider 发布”，与 call detector 触发的 Provider ANR 分开记录。
 
 <!-- gracker-diagram: ch09-06-13-caller-anr -->
 ![调用方自己的 deadline 是另一条路径](../../assets/diagrams/ch09/ch09-06-13-caller-anr.png)
@@ -240,7 +244,7 @@ Ready 参数比 publish 参数多 `10s × HW`，源码只要求前者更长。�
 
 ## 5. Async callback timeout：结果降级
 
-`CONTENT_PROVIDER_TIMEOUT_MILLIS` 对应表里的 connected callback，管的是已取得 Provider 之后的短异步回调，例如：
+Provider 已经拿到手之后，还有一类短异步回调也在计时。`CONTENT_PROVIDER_TIMEOUT_MILLIS` 对应表里的 connected callback，管的就是这一段，例如：
 
 - `getTypeAsync()`；
 - `canonicalizeAsync()`；
@@ -249,7 +253,9 @@ Ready 参数比 publish 参数多 `10s × HW`，源码只要求前者更长。�
 `REMOTE_CONTENT_PROVIDER_TIMEOUT_MILLIS` 对应表里的 remote callback，用于通过 ActivityManager 异步获取远程 MIME type 等结果，预算在 ready timeout 之上再加 3 秒回调等待。
 
 
-`ResultListener.waitForResult()` 在尚未完成时做一次带 timeout 的等待；超时还没等到结果，通常读到 `null`，回调记录的异常再由各调用点传播或捕获。`getType()` 会捕获并降级多类异常，`canonicalize()` / `uncanonicalize()` 的异常处理不同。这段等待不会主动取消远端操作，也没有调用 `appNotRespondingViaProvider()`。3 秒或 23 秒只覆盖这一段等待，前面的 Provider 获取、请求发送和调度另有耗时；trace 中出现这类等待，只能说明调用方曾进入等待阶段；正常回调、打断或虚假唤醒都可能让它提前结束。是否确实等到预算、结果是否缺失，以及宿主是否异常，还要结合回调状态、日志和其他证据判断。
+`ResultListener.waitForResult()` 在尚未完成时做一次带 timeout 的等待。超时还没等到结果，通常读到 `null`，回调记录的异常再由各调用点传播或捕获：`getType()` 会捕获并降级多类异常，`canonicalize()` / `uncanonicalize()` 的异常处理不同。这段等待不会主动取消远端操作，也没有调用 `appNotRespondingViaProvider()`。
+
+回到 trace 上，我们看到这类等待时要注意两点。第一，3 秒或 23 秒只覆盖这一段等待，前面的 Provider 获取、请求发送和调度另有耗时。第二，等待出现只说明调用方曾进入等待阶段，正常回调、打断或虚假唤醒都可能让它提前结束。所以是否确实等到预算、结果是否缺失，以及宿主是否异常，我们要结合回调状态、日志和其他证据一起判断。
 
 <!-- gracker-diagram: ch09-06-15-callback-result -->
 ![ResultListener 等待返回不等于取消远端](../../assets/diagrams/ch09/ch09-06-15-callback-result.png)
@@ -262,7 +268,7 @@ detector 由特权调用方开启，我们依次看它的权限与计时方式�
 
 ### 6.1 API 权限与计时方式
 
-`ContentProviderClient.setDetectNotResponding(long)` 是 `@SystemApi`、`@hide`，并要求 `android.permission.REMOVE_TASKS`；对普通 SDK 应用来说，它算不上公开的 CRUD（增、删、改、查）通用 timeout API。期限由调用方传入，`HW_TIMEOUT_MULTIPLIER` 在这里不起作用；向 AMS 报告时，`ContentProviderHelper.appNotRespondingViaProvider()` 还会检查 `REMOVE_TASKS`——注解标在 API 上，权限校验发生在报告入口，这两件事我们分开看。
+`ContentProviderClient.setDetectNotResponding(long)` 是 `@SystemApi`、`@hide`，并要求 `android.permission.REMOVE_TASKS`，对普通 SDK 应用来说，它算不上公开的 CRUD（增、删、改、查）通用 timeout API。期限由调用方传入，`HW_TIMEOUT_MULTIPLIER` 在这里不起作用。权限这件事我们要分开看两处：注解标在 API 上，权限校验则发生在报告入口——向 AMS 报告时，`ContentProviderHelper.appNotRespondingViaProvider()` 还会检查 `REMOVE_TASKS`。
 
 
 启用后，`ContentProviderClient` 的远程方法经 `execute()` 包装：
@@ -287,7 +293,7 @@ detector 由特权调用方开启，我们依次看它的权限与计时方式�
 
 ### 6.2 AMS 如何找到被归责进程
 
-`ActivityThread.appNotRespondingViaProvider()` 沿着 Provider binder 找到本进程持有的 `ProviderRefCount`（引用计数记录），再把 holder 中的 connection（跨进程连接）传给 AMS。`ContentProviderHelper.appNotRespondingViaProvider()` 随后执行：
+`ActivityThread.appNotRespondingViaProvider()` 沿着 Provider binder 找到本进程持有的 `ProviderRefCount`（引用计数记录），再把 holder 中的 connection（跨进程连接）传给 AMS。我们跟着报告走到 AMS 这一侧，`ContentProviderHelper.appNotRespondingViaProvider()` 随后执行：
 
 
 1. 校验调用方具有 `REMOVE_TASKS`；
@@ -295,7 +301,9 @@ detector 由特权调用方开启，我们依次看它的权限与计时方式�
 3. 创建 reason（超时原因）为 `ContentProvider not responding` 的 `TimeoutRecord`；
 4. 调用 `mAnrHelper.appNotResponding(host, timeoutRecord)`。
 
-这条报告路径归责的目标是 Provider 宿主；发起报告并不会主动结束调用方的原 Binder 操作，报告与调用返回仍可能竞态。Provider 引用已消失、connection 为空或宿主记录不存在时，前面的路径可能就此不再报告；`AnrHelper` 还会过滤零 PID、重复或已换进程实例的记录。后续处置看前台、后台和系统设置：后台 silent ANR（不显示前台 ANR 对话框的处理）可以直接终止进程，前台记录则可能进入 ANR UI——会不会弹框，要按当时的场景写。
+这条报告路径归责的目标是 Provider 宿主。发起报告并不会主动结束调用方的原 Binder 操作，报告与调用返回仍可能竞态。Provider 引用已消失、connection 为空或宿主记录不存在时，前面的路径可能就此不再报告；`AnrHelper` 还会过滤零 PID、重复或已换进程实例的记录。
+
+报告之后的处置，要看前台、后台和系统设置：后台 silent ANR（不显示前台 ANR 对话框的处理）可以直接终止进程，前台记录则可能进入 ANR UI——会不会弹框，要按当时的场景写。
 
 <!-- gracker-diagram: ed09-06-privileged-host-report -->
 ![从调用方引用到宿主 ANR 的权限、身份与后续处置](../../assets/diagrams/ch09/ed09-06-privileged-host-report.png)
@@ -380,7 +388,9 @@ WHERE process.name = 'com.example.provider'
 ORDER BY slice.ts;
 ```
 
-本查询保留已结束及零时长区间，排除 `dur=-1` 未结束项；要分析仍在挂起的区间，按 §9.2 的观测窗口裁剪。包名和 section 名只是检索入口，实例身份要靠 upid/utid、PID/TID 与时段确认，名称过滤也可能命中无关代码。用户未给每个 Provider 打标时，结果可能只有 framework（系统框架）阶段，此时用调度、CPU sampling、文件事件与启动日志补足；空白区间要用这些来源解释，凭它猜耗时没有依据。
+本查询保留已结束及零时长区间，排除 `dur=-1` 未结束项；要分析仍在挂起的区间，按 §9.2 的观测窗口裁剪。查出来的行还要再过一遍身份：包名和 section 名只是检索入口，实例要靠 upid/utid、PID/TID 与时段确认，名称过滤也可能命中无关代码。
+
+如果应用没有给每个 Provider 打标，结果里可能只有 framework（系统框架）阶段。这时我们就用调度、CPU sampling、文件事件与启动日志来补足；空白区间要用这些来源解释，单凭空白去猜耗时是没有依据的。
 
 
 ### 8.2 Call hang 路径
@@ -441,7 +451,9 @@ ORDER BY client_dur DESC;
 
 图：同坐标轨道仅示一个已闭合同步事务，client跨窗口两端而server位于其内，没有实测时间或耗时比例。原SQL用is_sync=1、client_dur>0、server_dur>=0及client_ts<window_end、client_ts+client_dur>window_start筛选，server零时长允许；仅按起点BETWEEN会漏跨左事务。返回client_dur/server_dur是双方整笔墙钟毫秒，第四轨道窗口交集要另算，CPU时间也另查，排序未定义统一慢阈值。oneway/未完成事务排除，示例时间戳需替换为同trace故障窗口；继续按server_upid/PID代次、双方TID和事务ID对齐，并结合方法栈或请求标记确认目标query，不能用同名宿主或事务身份代替方法级证据。
 
-查询返回整笔已结束事务的 client/server（调用方/服务端）墙钟时长，窗口内裁剪时长和 CPU 时间都要另行计算；同名宿主可能有多个进程实例，应继续按 server_upid/PID 筛定。oneway 与未完成事务被排除在外，它们的积压情况要换别的查询确认。`aidl_name` 能否解析出 `IContentProvider` 方法，取决于 trace 与解析器；方法名缺失时，仍可用事务 ID、双方 PID/TID、调度和栈追踪关联事务；认定它就是目标 query，还需要对应方法栈、请求标记或其他方法级证据，事务身份和宿主进程名本身不说明调用了哪个方法。
+查询返回的是整笔已结束事务的 client/server（调用方/服务端）墙钟时长，窗口内的裁剪时长和 CPU 时间都要另行计算；同名宿主可能有多个进程实例，还要继续按 server_upid/PID 筛定。oneway 与未完成事务被排除在外，它们的积压情况要换别的查询确认。
+
+拿到结果之后，还有一步是确认事务对应的方法。`aidl_name` 能否解析出 `IContentProvider` 方法，取决于 trace 与解析器；方法名缺失时，我们仍可用事务 ID、双方 PID/TID、调度和栈追踪关联事务。但要认定它就是目标 query，还需要对应方法栈、请求标记或其他方法级证据——事务身份和宿主进程名本身，说明不了调用了哪个方法。
 
 
 ### 8.3 `am_anr` 字符串 SQL 的局限
