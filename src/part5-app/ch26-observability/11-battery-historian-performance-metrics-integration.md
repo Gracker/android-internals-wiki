@@ -13,9 +13,10 @@ related_chapters:
 - '26.1'
 - '26.8'
 - '26.5'
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: Android Developers Battery Historian docs updated 2026-05-19; PowerMonitorReadings and BatteryManager API references updated 2026-08-03; current Power Profiler, Macrobenchmark PowerMetric, WakeLock, and Android vitals docs; AOSP android-17.0.0_r1 power and battery sources; android17-6.18 kernel refs, reviewed 2026-10-25; PowerMonitor sample timestamps/cache, HealthStats since-charged counters and energy/work denominators additionally audited; source/documentation review only
+last_verified: '2026-12-10'
+last_source_verified_at: '2026-12-10'
+last_idle_audit_at: '2026-12-10T14:40:43+08:00'
+last_verified_against: AOSP android-17.0.0_r1 PowerStatsLogger, PowerStatsDataStorage and FileRotator log retention; TimerTrigger, BatteryTrigger, PowerStatsService, BatteryStatsService, SystemHealthManager, HealthStatsBatteryStatsWriter and BATTERY_STATS permission; Android Developers Battery Historian lifecycle/capture, Power Profiler, Macrobenchmark PowerMetric, PowerMonitorReadings, SystemHealthManager, BatteryManager and WakeLock/vitals docs rechecked 2026-12-10; source/documentation review only, no device power experiment; android17-6.18 retained as kernel baseline
 confidence: high
 sources:
 - type: legacy-reference-preserved
@@ -34,6 +35,10 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/BatteryTrigger.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsLogger.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsDataStorage.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/util/FileRotator.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerAttributor.java
 - type: aosp
@@ -138,7 +143,7 @@ Wi-Fi 与移动网络的归因同样结合控制器活动、网络字节、进�
 
 ### PowerStatsLogger 的内部周期
 
-`com.android.server.powerstats.TimerTrigger` 保留高频与低频触发器，默认周期可由资源配置覆盖；`BatteryTrigger` 在观察到电池整数电量下降时记录状态驻留时间。数据由 `PowerStatsLogger` 分别写入计量、模型与状态驻留三类轮转文件，达到容量上限后覆盖旧记录，供系统诊断或 incident 报告（系统故障事件包）使用。
+`com.android.server.powerstats.TimerTrigger` 保留高频与低频触发器，默认周期可由资源配置覆盖；`BatteryTrigger` 在观察到电池整数电量下降时记录状态驻留时间。数据由 `PowerStatsLogger` 分别写入计量、模型与状态驻留三类文件，供系统诊断或 incident 报告（系统故障事件包）使用。底层 [`PowerStatsDataStorage`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsDataStorage.java) 通过 `FileRotator` 按文件年龄轮转和清理：该源码基线的轮转阈值为 4 小时，已结束文件的删除阈值为 48 小时，检查随日志写入触发。要保留较早的现场，应及时导出日志；磁盘仍有空间也不能保证旧记录还在。
 
 这些触发器属于 `PowerStatsService` 的内部日志策略。Battery Historian 展示的是 bugreport 里可解析的 Batterystats 与系统材料，我们拿它能看历史，却定不下它的采集节奏，也就谈不上它按某个周期“实时采集”。所以 App 的监控协议要落在公开输出语义上；内部周期、保留量与文件格式，都在公开承诺之外。
 
