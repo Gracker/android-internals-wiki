@@ -138,11 +138,11 @@ consolidated_from:
 
 ## 指标定义、分位数与场景基线
 
-一个数字要能跟另一个数字比较，前提是两个指标的定义对得上。这一节先把量什么对象、怎么算、跟谁比定下来，再谈分位数与场景基线。
+把两个数字放在一起比较之前，我们先确认它们背后的指标定义对得上：量什么对象、怎么算、跟谁比。这一节把这些定下来，再谈分位数与场景基线。
 
 ### 指标合同
 
-“启动耗时”“掉帧率”“OOM（Out of Memory，内存分配失败） 率”都只是名字；名字相同、定义不同，两块看板上的数字可能根本是两回事。团队要拿到可比较的数据，就得把事件、分母、统计窗口和排除条件一并定义。
+“启动耗时”“掉帧率”“OOM（Out of Memory，内存分配失败） 率”都只是名字；名字相同、定义不同，两块看板上的数字可能是两回事。团队要拿到可比较的数据，就得把事件、分母、统计窗口和排除条件一并定义。
 
 每个长期指标至少包含以下字段：
 
@@ -160,10 +160,11 @@ consolidated_from:
 | 数据源版本 | Android、SDK、Benchmark/Perfetto、schema（字段结构）与采集配置 |
 | 负责人 | 谁解释异常、谁维护埋点、谁批准口径变化 |
 
-这里的“合同”指一份可审查、可复现的指标定义。合同一旦改变，我们就新建 schema/version（字段结构及口径版本） 版本，让新旧两套定义分开累计，避免拼进同一条趋势线。
+这里的“合同”指一份可审查、可复现的指标定义。合同一旦改变，我们就新建一个 schema/version（字段结构及口径版本），让新旧两套定义分开累计，避免拼进同一条趋势线。
 
 
 ### 指标的四种职责
+同一个数字，回答的问题不同，承担的职责就不同。我们按它回答的问题，把指标分成四类：
 
 | 类型 | 用途 | 示例 |
 |---|---|---|
@@ -172,14 +173,15 @@ consolidated_from:
 | 门禁指标 | 判断候选版本是否允许发布 | 固定 CUJ 的 Macrobenchmark 分布、内存峰值、功耗区间 |
 | 诊断指标 | 解释为何回退 | thread state、frame overrun、Binder latency、RSS/heap、energy consumer |
 
-先看用户结果指标：TTFD（Time to Full Display）由 App 报告主要内容完成，click-to-display 量的是从选定点击边界到选定显示边界的延迟。是否可交互还要写成可验证的业务条件。健康指标里的 user-perceived 是具体平台算法的分类，不是所有故障的同义词；ANR、slow startup 和 excessive wake lock 分别有自己的事件与分母。
+先看用户结果指标：TTFD（Time to Full Display）由 App 报告主要内容完成，click-to-display 量的是从选定的点击起点到选定的显示终点的延迟。是否可交互，还要写成可验证的业务条件。健康指标里的 user-perceived 是具体平台算法给出的分类，说的是这个算法判定出来的那类事件；ANR、slow startup 和 excessive wake lock 则各有各的事件与分母。
 
-门禁指标用的 Macrobenchmark（跨进程测量完整用户流程的 Jetpack 基准测试库） 在真实设备上跑完整用户流程，产出用于发布判断的分布。诊断指标负责解释为什么回退，保留 thread state（线程运行或等待状态）、frame overrun（帧超出时限的时间）、Binder（Android 跨进程调用机制） latency（跨进程调用延迟）、RSS/heap（进程驻留内存/堆内存） 和 energy consumer（逻辑耗能单元） 这类归因线索——线程当时处于什么状态、一次跨进程调用延迟多少、内存落在哪、耗能算到哪个单元。
+再看另外两类。门禁指标用的 Macrobenchmark（跨进程测量完整用户流程的 Jetpack 基准测试库） 在真实设备上跑完整用户流程，产出用于发布判断的分布；诊断指标负责解释为什么回退，保留 thread state（线程运行或等待状态）、frame overrun（帧超出时限的时间）、Binder（Android 跨进程调用机制） latency（跨进程调用延迟）、RSS/heap（进程驻留内存/堆内存） 和 energy consumer（逻辑耗能单元） 这类归因线索——线程当时处于什么状态、一次跨进程调用延迟多少、内存落在哪、耗能算到哪个单元。
 
 同一数值可以承担不同职责，但合同通常不同。Play 的 bad-behavior threshold（平台定义的不良行为阈值） 是平台画的一条外部健康线；App 团队仍要另定更严、更贴合自身用户场景的发布目标。
 
 
 ### 流畅性指标
+流畅性这一节，我们把几个容易混在一起的量拆开看：FPS、Play 报表里的慢帧与冻结帧、FrameMetrics 的分项和 Macrobenchmark 的帧指标，它们各自量的是不同的一段。
 
 #### FPS（Frames Per Second，每秒帧数）
 
@@ -199,14 +201,14 @@ FPS 表示单位时间内实际呈现或生成的帧数。我们定义这个指�
 - slow frame：官方当前页面定义为渲染时间超过 16 ms；
 - frozen frame：渲染时间超过 700 ms。
 
-这组数字是 Play 的报表阈值，逐帧判断要看目标设备自己的实时 deadline。冻结帧属于极慢的渲染现象，两类计数合并前要先去重。统计范围限于该 View/Canvas 渲染体系；Vulkan、Unity、Unreal、OpenGL 等自绘主画面落在范围之外，游戏另看 Slow Sessions。
+这组数字是 Play 报表上的阈值。换到目标设备上逐帧判断，要看的就是这台设备当下的实时 deadline。冻结帧属于极慢的渲染现象，两类计数合并前要先去重。统计范围也要看清楚：它只限于 View/Canvas 这一套渲染体系，Vulkan、Unity、Unreal、OpenGL 等自绘主画面落在范围之外，游戏另看 Slow Sessions。
 
-16 ms 同样是这组报表定义里的数字；90 Hz、120 Hz 与可变刷新率设备要判断有没有错过平台预测的帧窗口，应结合 FrameTimeline 或 frame overrun，并核对目标 Layer、token、prediction 与实际完成范围。
+16 ms 同样只是这组报表定义里的数字。到了 90 Hz、120 Hz 和可变刷新率的设备上，要判断一帧有没有错过平台预测的帧窗口，就结合 FrameTimeline 或 frame overrun 来看，并核对目标 Layer、token、prediction 与实际完成范围。
 
 
 #### FrameMetrics
 
-`FrameMetrics` 从 API 24 起提供窗口帧耗时。`TOTAL_DURATION` 在 API 24 可用，`GPU_DURATION` 与 `DEADLINE` 在 API 31 加入；`FRAME_TIMELINE_VSYNC_ID` 要按字段自己的 API/flag 逐个核对，当成 API 24 字段用会出错。源码把 `TOTAL_DURATION < DEADLINE` 作为 App 命中 intended deadline（预定完成时限）的条件，判的是 App 这一侧；SurfaceFlinger、HWC 或面板是否按时完成，要另外核对。
+`FrameMetrics` 从 API 24 起提供窗口帧耗时，不过各个字段的起点不同，用之前我们先确认手上的字段在目标 API level 是否存在：`TOTAL_DURATION` 在 API 24 可用，`GPU_DURATION` 与 `DEADLINE` 在 API 31 加入；`FRAME_TIMELINE_VSYNC_ID` 同样要按它自己的 API/flag 核对，当成 API 24 字段用会出错。源码把 `TOTAL_DURATION < DEADLINE` 作为 App 命中 intended deadline（预定完成时限）的条件，判的是 App 这一侧；SurfaceFlinger、HWC 或面板有没有按时完成，要另外核对。
 
 使用 `Window.OnFrameMetricsAvailableListener` 时，我们要跟着记录：
 
@@ -223,15 +225,15 @@ FPS 表示单位时间内实际呈现或生成的帧数。我们定义这个指�
 下面按固定 Macrobenchmark 1.4.1 的 `FrameTimingMetric` 实现解释字段；当前官方 API 页仅作对照。1.4.1 不是当前稳定版，升级后应重新核对查询和匹配规则：
 
 - `frameOverrunMs`：API 31+ 可用；正值表示错过 deadline，负值表示仍有余量；
-- `frameDurationCpuMs`：固定 1.4.1 查询为匹配的 RenderThread slice 结束减去 UI `doFrame` slice 开始，是跨 UI/RT 生产路径的经过时间，可能包含等待；它不是两线程 Running 区间之和，也不是线程 CPU 计时器；
+- `frameDurationCpuMs`：固定 1.4.1 查询为匹配的 RenderThread slice 结束减去 UI `doFrame` slice 开始，是跨 UI/RT 生产路径的经过时间，可能包含等待；它和两线程 Running 区间之和、线程 CPU 计时器分别是不同的量；
 - `frameCount`：满足该版本查询与帧匹配条件的帧数；窗口内全部实际呈现帧的计数要另外做。
 
-官方文档建议在可用时优先用 `frameOverrunMs` 检测回归，因为它更适合高刷和可变刷新率。`frameCount` 也要一起观察：移除大量无意义的轻量帧后，剩余帧的分位数可能变差，但总工作量和功耗已经改善。
+官方文档建议在可用时优先用 `frameOverrunMs` 检测回归，因为它更适合高刷和可变刷新率。`frameCount` 我们也要一起看：移除大量无意义的轻量帧后，剩余帧的分位数可能变差，但总工作量和功耗已经改善。
 
 <!-- gracker-diagram: ch16-03-04-benchmark-frame-interval -->
 ![Macrobenchmark帧指标的固定实现](../../assets/diagrams/ch16/ch16-03-04-benchmark-frame-interval.png)
 
-图：固定1.4.1用UI/RT匹配区间计算生产时间，并结合expected/actual判断overrun。 frameDurationCpuMs是经过时间，不是sched Running之和；frameCount只计通过该版匹配条件的帧。
+图：固定 1.4.1 用 UI/RT 匹配区间计算生产时间，并结合 expected/actual 判断 overrun。frameDurationCpuMs 是经过时间，和 sched Running 之和是两个量；frameCount 只计通过该版匹配条件的帧。
 
 #### Frame Time 分位数与 jank rate
 
@@ -280,30 +282,31 @@ Click-to-display（点击到画面可见的延迟） 是自定义的端到端指
 - 起点可选 input reader（系统从触摸设备读取输入）、input dispatch（系统把输入分发给目标窗口）、App 收到事件或业务点击回调；
 - 终点可选 App 提交帧、SurfaceFlinger（负责图层合成与呈现的系统服务） present（系统实际呈现该帧） 或外部光学传感器检测到屏幕变化；
 
-软件 Trace 通常盖不住触控控制器之前和面板 scanout（逐行扫描点亮像素）之后的物理延迟。跨版本比较时应固定起止层级：“点击回调到 App 提交帧”和“手指接触到屏幕发光”是两项指标。没有公开依据时，我们不为它写统一的 100 ms/200 ms 阈值。
+软件 Trace 通常只看得到触控控制器之后、面板 scanout（逐行扫描点亮像素）之前的那一段，两头的物理延迟都在它之外。跨版本比较时，起止层级要固定：“点击回调到 App 提交帧”和“手指接触到屏幕发光”是两项指标。统一的 100 ms/200 ms 阈值，我们只在有公开依据时才写。
 
 
 ### 稳定性指标
+稳定性指标看上去只是一个比率，但分母是谁，决定了它回答的是哪个问题。这一节我们先看 Play 怎么定义分母，再看内部看板该保留什么，以及退出记录能补充什么。
 
 #### Android Vitals 的分母
 
 Play Console 的 ANR/crash rate 按 daily active users（每日活跃用户） 归一化：一个单位表示某一天在某台设备上使用 App 的独立用户，可跨多个 session。同一用户当天用了两台设备，贡献两个单位；同一设备当天换了多个用户，Play 仍只计一个单位。次数、受影响用户比例、受影响 session 比例是三种不同的分母。
 
-截至 2026-10-26，下面只列 Play 手机应用的两项稳定性 core-vital bad-behavior thresholds（不良行为阈值）；Wear OS 的按表型阈值不同，partial wake lock、内存等其他项目另有口径：
+截至 2026-10-26，下面只列 Play 手机应用的两项稳定性 core-vital bad-behavior thresholds（不良行为阈值）；Wear OS 的按表型阈值不同，partial wake lock、内存等其他项目另有各自的定义：
 
 | 手机稳定性指标 | Overall | Per phone model |
 |---|---:|---:|
 | User-perceived ANR rate | ≥ 0.47% | ≥ 8% |
 | User-perceived crash rate | ≥ 1.09% | ≥ 8% |
 
-Play 当前说明中，user-perceived ANR rate 只计入 `input dispatching timed out` 类别。Service、Broadcast 等其他系统 ANR 仍要监控；前台服务故障要先区分 shortService ANR 与启动转前台等异常/崩溃再归类，把全部 FGS 超时都算进 ANR 会混入不同性质的问题。Play 的总体 ANR 与内部 watchdog 候选同样要分开统计。
+Play 当前说明中，user-perceived ANR rate 只计入 `input dispatching timed out` 类别。所以 Service、Broadcast 等其他系统 ANR 仍要我们自己监控；前台服务故障要先区分 shortService ANR 与启动转前台等异常/崩溃再归类，把全部 FGS 超时都算进 ANR 会混入不同性质的问题。Play 的总体 ANR 与内部 watchdog 候选同样要分开统计。
 
 Play 用最近 28 天数据评估 core vitals。数据只来自允许共享 usage and diagnostics（使用情况和诊断数据） 的用户、认证设备以及通过 Google Play 安装的 App；为保护隐私，样本量不足时报告不展示。所以这组数字只代表这部分用户。
 
 <!-- gracker-diagram: ch16-03-06-play-population-denominators -->
 ![Play稳定性的人群与分母](../../assets/diagrams/ch16/ch16-03-06-play-population-denominators.png)
 
-图：Play先限定可观测人群，再按日活用户设备单位计算稳定性，并用滚动窗口评估。 user-perceived ANR当前只计输入分发超时；手机阈值与手表不同，退出事件率不能直接替换它。
+图：Play 先限定可观测人群，再按日活用户设备单位计算稳定性，并用滚动窗口评估。user-perceived ANR 当前只计输入分发超时；手机阈值与手表不同，退出事件率和它也是两回事，要并列对照。
 
 #### Crash/ANR 内部指标
 
@@ -332,9 +335,10 @@ API 30+ 的 `ActivityManager.getHistoricalProcessExitReasons()` 可以在后续�
 <!-- gracker-diagram: ch16-03-07-exit-evidence-lifecycle -->
 ![退出历史如何成为补充证据](../../assets/diagrams/ch16/ch16-03-07-exit-evidence-lifecycle.png)
 
-图：下次运行读取保留的退出记录，按reason、现场时间和可用artifact补充诊断。 历史记录和artifact都会被覆盖；内存值是最近采样，不能当死亡瞬间峰值，恢复后的ANR也可能附在其他退出记录上。
+图：下次运行读取保留的退出记录，按 reason、现场时间和可用 artifact 补充诊断。历史记录和 artifact 都会被覆盖；内存值是最近一次采样，和死亡瞬间的峰值是两回事；恢复后的 ANR 也可能附在其他退出记录上。
 
 ### 内存指标
+内存指标有好几个名字相近的量，各自覆盖的范围不同。我们先把 PSS、RSS、Java heap 和 native heap 放在一起对照：
 
 #### PSS 与 RSS
 
@@ -345,13 +349,13 @@ API 30+ 的 `ActivityManager.getHistoricalProcessExitReasons()` 可以在后续�
 | Java heap | ART（Android Runtime）管理的对象堆 | 分配速率、GC（Garbage Collection，垃圾回收）、存活对象与 heap 趋势 | 不包含完整 native、graphics、mmap 与共享内存 |
 | Native heap | native allocator（C/C++ 内存分配器）管理的分配 | JNI（Java 与 native 代码的调用接口）/C++ 分配与泄漏诊断 | 不等同于进程所有 native、mmap（内存映射）、GPU 内存 |
 
-PSS/RSS 是占用指标，只是 lmkd（low memory killer daemon，低内存终止守护进程） 杀进程排序的依据之一；Android 17 `lmkd.cpp` 还会结合 PSI、内存状态、`oom_score_adj`（内核的进程 OOM 优先级修正值）与设备策略选择候选进程。
+PSS/RSS 是占用指标，只是 lmkd（low memory killer daemon，低内存终止守护进程） 杀进程排序的依据之一；`lmkd.cpp` 还会结合 PSI、内存状态、`oom_score_adj`（内核的进程 OOM 优先级修正值）与设备策略选择候选进程。
 
 #### Play 的匿名内存与 Bitmap 指标
 
 当前 Play 还单列 Memory usage（Anonymous RSS + Swap）与 Bitmap memory usage：前者把匿名驻留页与已换出的匿名页合并观察，量的是匿名内存这一块，总 RSS、PSS 或 Java heap 要另外看；后者是另一项 Bitmap 占用指标。它们需按进程状态区分，匿名内存还按设备 RAM 档位和 App/游戏类别解释，MB 预算也按同样的分层制定。
 
-截至本次核对，官方说明这些内存项目越线可能从 2027 年 2 月起影响商店可见度。指标、阈值和生效时间分别维护；不要把未来的可见度处理写成当前已经实施。具体表格以当前 Play 指标页为准，内部场景预算仍由项目制定。
+截至本次核对，官方说明这些内存项目越线可能从 2027 年 2 月起影响商店可见度。指标、阈值和生效时间分别维护，可见度处理在文档里按未来生效项记录。具体表格以当前 Play 指标页为准，内部场景预算仍由项目制定。
 
 #### PSI 与系统压力
 
@@ -383,6 +387,7 @@ GC 次数本身说明不了性能好坏，要结合暂停时间、分配速率�
 
 
 ### 功耗指标
+功耗这一节先看电量消耗率，再看能量计数怎样换算成功率，最后是 Active/Idle 基线与 wake lock。
 
 #### Battery drain rate
 
@@ -394,14 +399,14 @@ GC 次数本身说明不了性能好坏，要结合暂停时间、分配速率�
 
 当 Δenergy 使用 uWs、Δtime 使用秒时，结果单位就是微瓦，记作 uW；若时间差用毫秒，则 `average power (uW) = Δenergy (uWs) × 1000 / Δtime (ms)`。
 
-Android 17 Power Stats 的 AIDL（Android Interface Definition Language，Android 接口定义语言） 中，`EnergyMeasurement` 记录 `durationMs` 时段内累积的 `energyUWs`，并带 `timestampMs`；`EnergyConsumerResult` 记录从开机起累计的 `energyUWs`，另有 `timestampMs` 与可选的 UID attribution（按 UID 归因），没有 `durationMs`。时间戳来自 `CLOCK_BOOTTIME`；能量单位为 microwatt-seconds（uWs，微瓦秒）。
+Power Stats 的 AIDL（Android Interface Definition Language，Android 接口定义语言） 中，`EnergyMeasurement` 记录 `durationMs` 时段内累积的 `energyUWs`，并带 `timestampMs`；`EnergyConsumerResult` 记录从开机起累计的 `energyUWs`，另有 `timestampMs` 与可选的 UID attribution（按 UID 归因），没有 `durationMs`。时间戳来自 `CLOCK_BOOTTIME`；能量单位为 microwatt-seconds（uWs，微瓦秒）。
 
 对 `EnergyConsumerResult` 这类累计 counter，我们要先取同一设备、同次开机、同一 consumer ID 的差值，再用同源时间换算功率；counter reset（重置）、wrap（回绕）、缺失和设备不支持都要显式处理。Power Rails 与 Energy Consumer 可描述重叠的能量，存在重叠时直接相加会重复计量；整机或逻辑单元能量里能算给 App 的部分，按 UID attribution 核对覆盖范围后再定。
 
 <!-- gracker-diagram: ch16-03-10-energy-counter-power -->
 ![累计能量怎样换算平均功率](../../assets/diagrams/ch16/ch16-03-10-energy-counter-power.png)
 
-图：同设备、同次开机和同ID取累计能量与同源时间差，处理计数异常后再换算平均功率。 uWs除秒为uW；rail与consumer可重叠，整机能量不等于App能量，UID归因覆盖需另查。
+图：同设备、同次开机和同 ID 取累计能量与同源时间差，处理计数异常后再换算平均功率。uWs 除秒为 uW；rail 与 consumer 可重叠；整机能量中能算给 App 的部分，要核对 UID 归因覆盖范围后再定。
 
 #### Active/Idle power
 
@@ -417,7 +422,7 @@ Power Rails 与 Energy Consumer 的可用项、命名和精度取决于设备硬
 
 #### Excessive partial wake locks
 
-Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CPU 可运行、避免进入 suspend；不表示 CPU 始终在执行 App 指令。Android Vitals 当前把 App 位于后台或运行前台服务期间的非豁免 partial wake lock 累计时长纳入统计：
+Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CPU 可运行、避免进入 suspend；它做到的是让 CPU 保持可运行，App 的指令有没有在执行是另一回事。Android Vitals 当前把 App 位于后台或运行前台服务期间的非豁免 partial wake lock 累计时长纳入统计：
 
 - 24 小时内合计达到 2 小时或更多，session 被标记为 excessive；
 - 最近 28 天内超过 5% 的 App sessions 命中时，可能影响 Play 可见度；
@@ -428,7 +433,7 @@ Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CP
 <!-- gracker-diagram: ch16-03-11-wake-lock-reporting -->
 ![唤醒锁持有、会话分类与健康率](../../assets/diagrams/ch16/ch16-03-11-wake-lock-reporting.png)
 
-图：先按官方规则累计非豁免partial wake lock，再按其session分母与28天窗口解释过量比例。 后台或FGS持有、官方豁免与session口径都要保留；保持CPU可运行不等于CPU一直执行App工作。
+图：先按官方规则累计非豁免 partial wake lock，再按其 session 分母与 28 天窗口解释过量比例。后台或 FGS 持有、官方豁免与 session 分母的算法都要保留；它让 CPU 保持可运行，App 的工作未必一直在执行。
 
 ### 线上与线下怎样配合
 
@@ -450,11 +455,11 @@ Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CP
 
 看板应标明分位数基于 frame、launch、session 还是 user 聚合。高频用户产生更多事件，event-level（按事件） P99 会因此偏向高频用户；user-level（按用户） 指标要先在用户内聚合，再在用户间聚合。
 
-#### 均值仍有用途
+#### 均值与分位数的分工
 
 均值适合可加总的成本指标，例如 CPU time、energy、bytes 和基础设施成本。对长尾敏感的交互延迟，应同时提供分位数、超阈值比例和样本量。不要把“永远不用均值”写成规则。
 
-#### 采样率由误差预算决定
+#### 采样率与误差预算
 
 “高频事件采 1%—10%、启动 100%”这类固定建议缺少业务、样本量和隐私背景。采样设计本身应记录：
 
@@ -464,7 +469,7 @@ Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CP
 - 客户端丢弃、限流和上传失败；
 - 指标要求的最小样本与误差范围。
 
-异常触发采样会改变分布。若慢事件更容易被上传，合同里必须注明，也不要与均匀采样数据直接合并。
+异常触发采样会改变分布。若慢事件更容易被上传，合同里必须注明，这批数据要和均匀采样的数据分开来看。
 
 
 #### 维度与基数
@@ -525,7 +530,7 @@ Play 阈值用于平台健康评估，且可能更新。内部预算需要绑定
 
 ## 采样、聚合、告警与版本归因
 
-指标定义稳定之后，线上系统才能决定采什么、采多少、怎么比较版本。不同人群和不同窗口的数字，直接横向比较没有意义。
+指标定义稳定之后，线上系统才能决定采什么、采多少、怎么比较版本。这一节我们先说线下与线上怎么分工，再把系统分成三层，然后看帧、启动和 ANR 三类监控，最后是采样、聚合、报警与版本归因。比较数字之前，先把人群和窗口对齐；人群不同、窗口不同的数字直接横向比较，得不出结论。
 
 ### 线下测试与线上监控的分工
 
@@ -543,6 +548,7 @@ Perfetto（Android 系统时间线分析工具）、Macrobenchmark 和稳定的�
 帧回调、启动埋点或 ANR watchdog（定期探测主线程是否响应的监视线程） 只能提供局部信号。这些信号未经统一定义时，容易被误称为“掉帧”“冷启动”或“系统 ANR”，统计结果也就失去了可比性。
 
 ### 监控系统的三个层次
+按开销和用途，我们把监控系统拆成三层：
 
 | <span style="white-space: nowrap">层次</span> | 产物 | 适合的实现 |
 |---|---|---|
@@ -557,11 +563,11 @@ Perfetto（Android 系统时间线分析工具）、Macrobenchmark 和稳定的�
 <!-- gracker-diagram: ch16-03-13-three-monitoring-layers -->
 ![信号、证据与分析的分工](../../assets/diagrams/ch16/ch16-03-13-three-monitoring-layers.png)
 
-图：轻量信号记录事件，有限证据解释异常，分析层负责分母、分群与版本比较。 信号来源要区分系统、库启发式和业务规则；聚合曲线不能独自恢复完整现场。
+图：轻量信号记录事件，有限证据解释异常，分析层负责分母、分群与版本比较。信号来源要区分系统、库启发式和业务规则；聚合曲线给的是汇总结果，完整现场要回到信号与证据层里去找。
 
 #### 事件协议与字段设计
 
-这里的 schema 指事件字段结构及其版本约定。每类事件至少携带以下字段：
+事件协议里说的 schema，指的是事件字段结构及其版本约定。每类事件至少携带以下字段：
 
 | 字段 | 作用 |
 |---|---|
@@ -574,7 +580,7 @@ Perfetto（Android 系统时间线分析工具）、Macrobenchmark 和稳定的�
 | <code>sample_<wbr>probability</code> | 服务端计算抽样权重 |
 | `device`、`os`、`display_mode` | 支持机型、版本和刷新率分群 |
 
-同一时长的起点与终点必须来自同一时间域，或先有可验证的转换。记录单调时钟是否包含深度休眠；`ApplicationStartInfo` 的时间戳为 CLOCK_MONOTONIC 纳秒，与 `elapsedRealtime()` 的 CLOCK_BOOTTIME 值分属不同时间域，直接相减得到的是错值。自然日和发布时间用 wall clock，跨设备即使用 UTC 也要计入校时误差；各自的本地单调时间戳仅在本设备内有序，跨设备排序要先完成时钟换算。
+时间字段要多留心。同一时长的起点与终点必须来自同一时间域，或先有可验证的转换。记录单调时钟是否包含深度休眠；`ApplicationStartInfo` 的时间戳为 CLOCK_MONOTONIC 纳秒，与 `elapsedRealtime()` 的 CLOCK_BOOTTIME 值分属不同时间域，直接相减得到的是错值。自然日和发布时间用 wall clock，跨设备即使用 UTC 也要计入校时误差；各自的本地单调时间戳仅在本设备内有序，跨设备排序要先完成时钟换算。
 
 
 ### 帧监控的观测对象
@@ -590,7 +596,7 @@ Perfetto（Android 系统时间线分析工具）、Macrobenchmark 和稳定的�
 
 #### Choreographer.FrameCallback：VSync（显示垂直同步） 邻近信号
 
-`Choreographer` 负责按显示刷新节奏组织界面工作。`FrameCallback.doFrame(frameTimeNanos)` 提供该帧使用的调整后帧时间；这个参数用于观察帧节奏，回调实际进入 CPU 的时刻、原始硬件 VSync 到达时间是另外的量，这里读不到。在主线程取得 Choreographer 并持续注册回调后，可观察这个 Looper 的帧回调节奏：
+`Choreographer` 负责按显示刷新节奏组织界面工作。`FrameCallback.doFrame(frameTimeNanos)` 提供该帧使用的调整后帧时间，我们拿它观察帧节奏；回调实际进入 CPU 的时刻、原始硬件 VSync 到达时间是另外的量，这里读不到。在主线程取得 Choreographer 并持续注册回调后，就能观察这个 Looper 的帧回调节奏：
 
 ```java
 Choreographer.FrameCallback callback = new Choreographer.FrameCallback() {
@@ -622,7 +628,7 @@ Choreographer.getInstance().postFrameCallback(callback);
 <!-- gracker-diagram: ch16-03-15-framecallback-probe -->
 ![FrameCallback是节奏探针](../../assets/diagrams/ch16/ch16-03-15-framecallback-probe.png)
 
-图：在正确Looper上注册一次性回调，记录调整后的帧时间差，按需续订并在停止监控时移除。 回调到达不证明新buffer或实际present；时间参数不等于回调上CPU时刻，也不能直接推出GPU耗时。
+图：在正确的 Looper 上注册一次性回调，记录调整后的帧时间差，按需续订，并在停止监控时移除。回调到了，窗口未必有新 buffer，也未必已经 present；时间参数和回调上 CPU 的时刻是两个量，GPU 耗时也不在它的读数里。
 
 #### FrameMetrics：窗口内的帧耗时分项
 
@@ -643,7 +649,7 @@ Android 7（API 24）加入 `Window.OnFrameMetricsAvailableListener`。硬件加
 | `GPU_DURATION` | GPU 完成该帧工作的时长 | API 31+ |
 | `DEADLINE` | 系统分配给该帧的完成预算 | API 31+ |
 
-`COMMAND_ISSUE_DURATION` 长表示该阶段的经过时间较长，要拆开线程执行和阻塞再看；它按经过时间计量，纯 CPU 指令时间只是其中一部分。`TOTAL_DURATION` 由帧边界时间戳求差，部分分项并行，表内 duration 直接相加会重复计入重叠部分。API 31+ 再结合 `GPU_DURATION`；这些窗口指标覆盖的是应用窗口这一段，SurfaceFlinger、HWC 与光学显示的完整链路要另行核对。
+表里有两项要结合计量方式来读。`COMMAND_ISSUE_DURATION` 长表示该阶段的经过时间较长，要拆开线程执行和阻塞再看；它按经过时间计量，纯 CPU 指令时间只是其中一部分。`TOTAL_DURATION` 由帧边界时间戳求差，部分分项并行，表内 duration 直接相加会重复计入重叠部分。API 31+ 再结合 `GPU_DURATION`；这些窗口指标覆盖的是应用窗口这一段，SurfaceFlinger、HWC 与光学显示的完整链路要另行核对。
 
 API 31 起，可用如下关系判断应用是否在预算内完成：
 
@@ -654,7 +660,7 @@ miss_deadline = TOTAL_DURATION >= DEADLINE
 
 这里用严格小于：`FrameMetrics` 文档把 `TOTAL_DURATION < DEADLINE` 定义为按期完成，等于 deadline 的帧要记到超期一边。
 
-API 24—30 没有公开 `DEADLINE`，用 `1 / display.refreshRate` 只能得到当前显示模式的名义周期，既还原不出系统给某帧的精确预算，也盖不住刷新率切换与不同流水线深度。低版本可以保留“超过名义周期”这个独立指标，字段名里写清它是估算值。
+API 24—30 没有公开 `DEADLINE`。`1 / display.refreshRate` 只能给出当前显示模式的名义周期：它和系统给某帧的精确预算是两个量，也顾及不到刷新率切换与不同流水线深度。低版本上，我们可以保留“超过名义周期”这个独立指标，字段名里写清它是估算值。
 
 监听器的回调跑在注册时传入的 `Handler`（把任务投递到指定线程消息队列的对象） 上。回调里应复制必需字段，做不随历史样本数增长的轻量聚合；序列化、压缩、落盘和网络发送都放到工作线程。`dropCountSinceLastInvocation`——两次回调之间丢掉的样本数——也要记，否则回调积压会让样本看起来比现场更平稳。
 
@@ -688,7 +694,7 @@ fun onFeedScrollStarted() {
 }
 ```
 
-`FrameSample`、`StateSample` 和 `frameBuffer` 是项目内的数据结构，不是 JankStats API。缓冲区要有容量上限和丢弃计数；状态值用低基数枚举，也就是只允许少量固定取值，商品 ID、URL 或用户输入都不要放进聚合维度。
+`FrameSample`、`StateSample` 和 `frameBuffer` 是我们项目里自己定义的数据结构。缓冲区要有容量上限和丢弃计数；状态值用低基数枚举，也就是只允许少量固定取值，商品 ID、URL 或用户输入这类自由取值留在聚合维度之外。
 
 JankStats 的回调线程有版本差异：API 23 及以下在主线程，API 24+ 在 FrameMetrics 使用的线程。两个分支都要尽快返回；示例中的对象构造和 `map` 仍有分配成本，需按状态数量、采样和缓存预算实测。创建时要求有效的 Window/decorView；代码放在 Activity 里时，要等 Window 就绪后再创建和注册。
 
@@ -701,7 +707,7 @@ JankStats 的 `isJank` 属于库的启发式分类，FrameMetrics 的 duration �
 
 FrameMetrics、JankStats 以及 Android Vitals 的慢帧/冻结帧统计，面向的都是使用 View/Canvas UI Toolkit 的窗口；直接用 OpenGL、Vulkan、Unity 或 Unreal 渲染的主画面不在该套 Vitals 渲染统计范围内，要另看为游戏提供的 Slow Sessions。
 
-Google Play 为游戏提供 Slow Sessions（慢会话） 指标，从 SurfaceFlinger 所见的 App surface（应用提交图形内容的渲染目标） 估算相邻呈现帧率，覆盖 OpenGL、Vulkan 与 Android UI Toolkit，当前只面向游戏。Play 会在游戏运行满一分钟后开始监控；当前 20 FPS 口径下，一次 session 中超过 25% 的帧呈现间隔达到 50 ms 或更长，就算 slow session，另有 34 ms/30 FPS 口径。
+Google Play 为游戏提供 Slow Sessions（慢会话） 指标，从 SurfaceFlinger 所见的 App surface（应用提交图形内容的渲染目标） 估算相邻呈现帧率，覆盖 OpenGL、Vulkan 与 Android UI Toolkit，当前只面向游戏。Play 会在游戏运行满一分钟后开始监控；按当前 20 FPS 的判定规则，一次 session 中超过 25% 的帧呈现间隔达到 50 ms 或更长，就算 slow session，另有一套 34 ms/30 FPS 的规则。
 
 应用若同时包含普通 View 页面和游戏 surface，要分别定义两套指标与分母；View 帧时长和游戏 session FPS 各看各的趋势图。
 
@@ -717,7 +723,7 @@ Google Play 为游戏提供 Slow Sessions（慢会话） 指标，从 SurfaceFli
 
 系统 SplashScreen（启动画面）先于 App 首帧出现，TTID 仍以 App 首帧为终点——这一帧可能是 App 自己的过渡页，也可能是内容还不完整的页面。TTFD 依赖 App 在合适时机调用 `reportFullyDrawn()`；业务可用时间由产品语义决定，平台推断不了。三者可以同时采集，字段名与终点语义必须分开。
 
-冷、温、热启动也应保存系统返回的分类（cold/warm/hot 的定义见前文“响应速度指标 > TTID”）。三类启动各有各的分布，不放在同一个分布里比较。
+冷、温、热启动也应保存系统返回的分类（cold/warm/hot 的定义见前文“响应速度指标 > TTID”）。三类启动各有各的分布，分开比较。
 
 #### API 35+：ApplicationStartInfo 是系统启动记录
 
@@ -748,7 +754,7 @@ TTFD = START_TIMESTAMP_FULLY_DRAWN - START_TIMESTAMP_LAUNCH
 
 `Process.getStartUptimeMillis()` 从 API 24 可用，可以当进程启动的单调时钟起算点。它早于 App 代码，但标记的是进程启动时间，替代不了系统收到 Activity launch 请求的时刻；`Application.attachBaseContext()` 更晚，只能说明 App 代码已经开始执行。
 
-`Activity.onWindowFocusChanged()` 同样当不了 TTID：窗口可能多次获得焦点，焦点到达与首帧呈现也没有固定的先后关系。拿它定义某项业务交互指标可以，事件名不要写成 TTID。
+`Activity.onWindowFocusChanged()` 同样当不了 TTID：窗口可能多次获得焦点，焦点到达与首帧呈现之间先后不定。拿它定义某项业务交互指标可以，事件名就按它的实际含义来起。
 
 低版本线上数据可以拆成以下区间：
 
@@ -769,7 +775,7 @@ Jetpack App Startup 用单个 `InitializationProvider`（基于 ContentProvider 
 
 ### ANR 监控：区分预警、系统判定与退出证据
 
-系统 ANR 的判定覆盖输入分发、Broadcast、Service 执行、JobService、ContentProvider 等路径，各自的起点、预算和完成条件不同；FGS 的 shortService ANR 与启动转前台等异常/崩溃也应先分类。“主线程连续数秒没有处理消息”描述的是 Looper stall（消息循环停顿）这一现象，系统有没有判定 ANR，以系统记录为准。
+关于 ANR，线上能拿到的信号来自不同的判定方，我们先分清每一种在说什么。系统 ANR 的判定覆盖输入分发、Broadcast、Service 执行、JobService、ContentProvider 等路径，各自的起点、预算和完成条件不同；FGS 的 shortService ANR 与启动转前台等异常/崩溃也应先分类。“主线程连续数秒没有处理消息”描述的是 Looper stall（消息循环停顿）这一现象；系统有没有判定 ANR，以系统记录为准。
 
 我们建议线上事件至少分成三类：
 
@@ -779,7 +785,7 @@ Jetpack App Startup 用单个 `InitializationProvider`（基于 ContentProvider 
 | `anr_warning` | API 37 <code>Anr<wbr>Warning<wbr>Result</code> | 系统认为当前路径接近 ANR timeout |
 | <code>process_<wbr>exit_<wbr>anr</code> | <code>Application<wbr>Exit<wbr>Info.<wbr>REASON_<wbr>ANR</code> | 历史记录显示进程因 ANR 被终止 |
 
-Android Vitals 另有一套统计分母与用户感知口径。客户端记录、进程退出历史和 Play 指标要并列展示，谁也替换不了谁。
+Android Vitals 另有一套统计分母和用户感知分类。客户端记录、进程退出历史和 Play 指标要并列展示，各自回答各自的问题。
 
 #### Watchdog：主 Looper 停顿候选
 
@@ -834,14 +840,14 @@ fun registerAnrWarning(
 }
 ```
 
-回调里不要做网络请求、压缩、大范围线程遍历或同步磁盘 IO。`description` 是面向调试的非稳定字符串，拿来辅助聚类可以，不要解析成长期兼容协议。
+网络请求、压缩、大范围线程遍历或同步磁盘 IO，都放到回调之外去做。`description` 是面向调试的非稳定字符串，拿来辅助聚类可以，长期兼容的协议不要建立在它上面。
 
 如果进程随后以 `REASON_ANR` 退出，API 37 的 `getAnrInfo()` 可提供结构化 `AnrInfo`，但仍按可空结果处理。字段包括 ANR type、ID、timeout 与 `isUserPerceptible()`；后者按该 API 语义表示是否展示 ANR 对话框，与 Play 的 user-perceived ANR 分类是两套定义。warning 与 exit 在同一设备、系统运行期和目标 App/进程语境内用 type + ID 关联；这个组合只在同一语境内成立。预警后没有退出记录，可能是恢复、未退出或记录尚未读取，报表里如实标注这一状态即可。
 
 <!-- gracker-diagram: ch16-03-19-anr-three-signals -->
 ![停顿候选、预警和退出证据](../../assets/diagrams/ch16/ch16-03-19-anr-three-signals.png)
 
-图：watchdog、API37预警与退出历史分别描述停顿、接近超时和最终退出，按现场键关联。 三者没有一一对应；warning尽力而为，getAnrInfo可空，对话框字段不等于Play用户感知分类。
+图：watchdog、API 37 预警与退出历史分别描述停顿、接近超时和最终退出，按现场键关联。三者之间没有一一对应；warning 尽力而为，getAnrInfo 可空，对话框字段和 Play 用户感知分类是两套定义。
 
 #### FileObserver 监听 traces.txt 的历史方案
 
@@ -873,7 +879,7 @@ fun registerAnrWarning(
 
 每条基线记录保存入选概率 `p`。在入选概率已知且大于 0、目标单位可被随机抽中的前提下，可用 `1 / p` 权重估计总体计数；例如 10% 入选概率对应权重 10。会话级抽样按会话入选概率解释其中事件；不同机型或版本有不同概率时分别加权。选择性丢弃、上传失败或未知入选概率影响的是覆盖，这个权重修正不了，报告里要单独给出覆盖与缺失情况。
 
-采样决定要在看到性能值之前做出。只采“启动很慢”的会话估计不出慢启动率——正常会话根本没进分母。
+采样决定要在看到性能值之前做出。只采“启动很慢”的会话，估不出慢启动率，因为正常的会话没有进分母。
 
 #### 异常触发的诊断样本
 
@@ -889,7 +895,7 @@ ANR warning、严重主线程停顿、极端启动或用户反馈，都可以触
 <!-- gracker-diagram: ch16-03-21-baseline-and-diagnostics -->
 ![概率基线与异常诊断两条通道](../../assets/diagrams/ch16/ch16-03-21-baseline-and-diagnostics.png)
 
-图：基线在看到结果之前做概率入选，异常通道额外保存条件证据，两者分别计算和展示。 已知非零p才支持概率加权；异常集合的机型占比不是全体占比，重复进入两通道的事件还需去重。
+图：基线在看到结果之前做概率入选，异常通道额外保存条件证据，两者分别计算和展示。已知非零 p 才支持概率加权；异常集合里的机型占比只代表这个集合，重复进入两通道的事件还需去重。
 
 #### 设备端聚合
 
@@ -901,12 +907,12 @@ ANR warning、严重主线程停顿、极端启动或用户反馈，都可以触
 - watchdog 候选次数与最长持续时间；
 - 本地缓冲、FrameMetrics 回调和上传队列的丢弃计数。
 
-直方图把数值按固定区间计数，桶边界和算法版本属于 schema。修改桶边界后要升级版本，旧数据未经说明不与新数据合并。高基数字段会产生大量不同取值，应放在诊断样本中，不宜作为常规聚合标签。
+直方图把数值按固定区间计数，桶边界和算法版本属于 schema。修改桶边界后要升级版本，旧数据要写明差异之后才与新数据合并。高基数字段会产生大量不同取值，放进诊断样本保存，常规聚合标签留给低基数字段。
 
 
 ### 聚合：分母、分群与延迟
 
-每项指标要写清分母。常见口径包括：
+聚合时我们先定分母：每项指标都要写明分母是谁。常见的几种算法：
 
 | 指标 | 示例分子 | 示例分母 |
 |---|---|---|
@@ -920,7 +926,7 @@ ANR warning、严重主线程停顿、极端启动或用户反馈，都可以触
 
 分群是按版本、设备或场景把总体样本分组。应从可行动维度开始：app version、Android version、device model/SoC、RAM 档位、启动类型、入口、scene、渲染栈和前后台状态。分群样本低于最小有效量时，不触发自动结论。
 
-P50、P90、P95、P99 用于观察分布；均值能算某些可加总成本，单独描述长尾就不够了。任何分位数都要附上样本量、覆盖率和采样口径。数据到达可能延迟，Play Vitals 也按日更新，跨系统对比时要等各自窗口稳定。
+P50、P90、P95、P99 用于观察分布；均值适合某些可加总成本，长尾则要靠分位数来描述。任何分位数都要附上样本量、覆盖率和采样方式。数据到达可能延迟，Play Vitals 也按日更新，跨系统对比时要等各自窗口稳定。
 
 ### 报警：SLO、回归与数据质量
 
@@ -931,7 +937,7 @@ SLO 把团队承诺维持的性能要求写成可检查的数值。可执行的�
 3. 最小数据量：满足统计条件的用户、会话或帧达到统计要求；
 4. 数据健康：覆盖率、延迟、schema 分布和丢弃率正常。
 
-多窗口 burn-rate（错误预算消耗速度）适用于已经定义 good/bad 事件、分母和允许失败比例的 SLI：比较实际坏事件比例与允许比例，同时观察短、长窗口。它不是直接把 P99 除以延迟目标。发布告警还需关联 rollout 比例、同分群对照和数据健康；阈值来自指标合同、当前平台口径或团队 SLO，不另设通用 P0/P1 数字。
+多窗口 burn-rate（错误预算消耗速度）适用于已经定义 good/bad 事件、分母和允许失败比例的 SLI：比较实际坏事件比例与允许比例，同时观察短、长窗口；P99 除以延迟目标得到的比值，和它是两个量。发布告警还需关联 rollout 比例、同分群对照和数据健康；阈值只取自指标合同、当前平台定义或团队 SLO，通用的 P0/P1 数字不在这里另设。
 
 报警事件应附带：
 
@@ -942,12 +948,12 @@ SLO 把团队承诺维持的性能要求写成可检查的数值。可执行的�
 - 可回查的诊断样本、trace 或 ANR cluster（按相似堆栈或特征聚合的问题组）；
 - 数据延迟与完整性状态。
 
-趋势告警不带可回查的样本链接，只会换来一次次人工查询；不做数据健康检查的告警，容易把 SDK 关闭、字段缺失或上传故障误判成性能改善。
+趋势告警要带上可回查的样本链接，否则只会换来一次次人工查询；告警也要做数据健康检查，否则 SDK 关闭、字段缺失或上传故障容易被误读成性能改善。
 
 <!-- gracker-diagram: ch16-03-23-slo-alert-gates -->
 ![告警先验证数据健康与分母](../../assets/diagrams/ch16/ch16-03-23-slo-alert-gates.png)
 
-图：目标或回归判据结合有效样本、覆盖与发布对照后形成告警，并附带诊断样本和负责人。 burn-rate基于坏事件比例和允许失败比例；不能把P99直接除以延迟目标，也不能把SDK关闭当作性能改善。
+图：目标或回归判据结合有效样本、覆盖与发布对照后形成告警，并附带诊断样本和负责人。burn-rate 比的是坏事件比例和允许失败比例；指标变好时，先确认 SDK 仍在正常上报，再当作性能改善。
 
 ### ProfilingManager：由系统提供重型证据
 
@@ -968,7 +974,7 @@ Android 16（API 36）加入 `ProfilingTrigger`，App 可以登记关注的系�
 
 `COLD_START` 触发会持续到 `reportFullyDrawn()`，未调用时默认在 5 秒后停止；它使用 discard buffer（写满后丢弃新事件的缓冲区），因此优先保留启动早期的 Trace。`ANR` 触发表示系统已识别 ANR，但不保证进程随后被终止。
 
-Android 17 源码位于 `packages/modules/Profiling`。该能力由可通过 Google Play 系统更新独立演进的 Mainline Profiling 模块提供：主动 `requestProfiling()` 从 API 35 可用，trigger 注册从 API 36 可用；部分后续方法属于 Android 16 的 minor SDK version（次版本 SDK 号）36.1，例如 `requestRunningSystemTrace()` 和 `addAllProfilingTriggers()`；更多 trigger 类型在 API 37 加入。
+源码位于 `packages/modules/Profiling`。该能力由可通过 Google Play 系统更新独立演进的 Mainline Profiling 模块提供：主动 `requestProfiling()` 从 API 35 可用，trigger 注册从 API 36 可用；部分后续方法属于 Android 16 的 minor SDK version（次版本 SDK 号）36.1，例如 `requestRunningSystemTrace()` 和 `addAllProfilingTriggers()`；更多 trigger 类型在 API 37 加入。
 
 接入时按调用的方法或 trigger 检查 API level、可表达次版本的 `SDK_INT_FULL`、flag 与运行时支持，并处理错误或无结果；只看 `SDK_INT` 会看漏次版本差异。低版本无需无条件读取新字段：访问 `SDK_INT_FULL` 本身也要有对应版本保护。`addAllProfilingTriggers()` 仍受系统限制、客户端采样和本地预算约束。
 
@@ -981,7 +987,7 @@ Android 17 源码位于 `packages/modules/Profiling`。该能力由可通过 Goo
 - 与轻量事件关联的 session、process、ANR ID 或 startup ID。
 
 
-### 扩展：Perfetto SDK 的线上边界
+### 扩展：Perfetto SDK 的适用范围
 
 Perfetto Tracing SDK 是 C++17 库，用 Track Event（按时间记录的事件） 或自定义 data source（Trace 数据源） 记录 App 事件。它有两种 backend（数据写入后端）：
 
@@ -990,7 +996,7 @@ Perfetto Tracing SDK 是 C++17 库，用 Track Event（按时间记录的事件�
 | in-process | 只采当前进程，应用控制 session 和 trace 数据 | 受采样与隐私约束的应用内诊断 |
 | system | 连接 `traced`（Perfetto 系统守护进程），将 App 事件与调度、syscall（系统调用）等系统事件放到同一时间线 | 本地调试、实验室和受控测试 |
 
-in-process backend 不需要特殊 OS 权限，适合保存 App 自己的短窗口 trace。system backend 的 session 必须从进程外部控制；写入事件的数据 producer 也读不回包含其他进程信息的 system trace，以免信息泄露和侧信道风险（从时间或资源差异间接推断敏感信息）。所以“线上远程让普通 App 自行抓取完整 system trace 并上传”，并不是 SDK system mode 的通用工作方式。
+in-process backend 不需要特殊 OS 权限，适合保存 App 自己的短窗口 trace。system backend 的 session 必须从进程外部控制；写入事件的数据 producer 也读不回包含其他进程信息的 system trace，以免信息泄露和侧信道风险（从时间或资源差异间接推断敏感信息）。所以 SDK system mode 的通用工作方式是 session 由进程外部控制，用在本地调试、实验室和受控测试；“线上远程让普通 App 自行抓取完整 system trace 并上传”并不在其中。
 
 Android 侧若只需要 slice（有起止时间的区间）、async slice（可跨线程结束的区间） 或随时间变化的 counter，Perfetto 官方建议继续用 `android.os.Trace` 或 NDK `ATrace_*`：这些事件同样能进 Perfetto，接入成本也低于引入完整 C++ SDK。等已有 native 子系统、需要自定义 protobuf data source 或独立 in-process session 时，再评估 Perfetto SDK。
 
@@ -998,12 +1004,13 @@ Android 侧若只需要 slice（有起止时间的区间）、async slice（可�
 
 
 ### 可视化与归因平台
+指标采上来之后，要有地方看，也要能把异常归到版本和分群上。先看 Android Vitals，再看第三方 APM 和自建系统。
 
 #### Android Vitals
 
 Android Vitals 的覆盖范围前文说过：同意共享使用与诊断数据的用户、认证设备、Play 安装的 App，样本量不足时不展示报告。看它的数字时，要记得这层筛选。
 
-它适合提供统一的外部口径：
+它适合提供一套统一的外部参照：
 
 - 用户感知 ANR 率、ANR 率与 cluster；
 - 冷、温、热启动 TTID；
@@ -1011,7 +1018,7 @@ Android Vitals 的覆盖范围前文说过：同意共享使用与诊断数据�
 - 游戏的 Slow Sessions；
 - crash、LMK 和部分电量指标。
 
-当前 Play 的 user-perceived ANR 只计入 `Input dispatching timed out`，分母按日活用户定义。这个口径可能演进，数据字典里要保存外部文档的版本号。bad behavior threshold 统一在前文的指标合同里维护，避免多处复制后出现不一致。
+当前 Play 的 user-perceived ANR 只计入 `Input dispatching timed out`，分母按日活用户定义。这套定义可能演进，数据字典里要保存外部文档的版本号。bad behavior threshold 统一在前文的指标合同里维护，避免多处复制后出现不一致。
 
 Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游戏应看由 SurfaceFlinger 数据计算的 Slow Sessions。数据按日更新且可能晚到，发布当天的早期结论需要结合覆盖率。
 
@@ -1055,7 +1062,7 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 <!-- gracker-diagram: ch16-03-26-monitoring-to-reproduction -->
 ![线上聚合怎样回到可复查现场](../../assets/diagrams/ch16/ch16-03-26-monitoring-to-reproduction.png)
 
-图：用版本化关联键把线上分群、诊断artifact、Perfetto现场和同条件复测连接起来。 单条帧时长不能定位GPU/SF，watchdog不能证明系统ANR；聚合和现场证据各自保留覆盖范围。
+图：用版本化关联键把线上分群、诊断 artifact、Perfetto 现场和同条件复测连接起来。单条帧时长只覆盖客户端这一段，GPU 或 SurfaceFlinger 的情况要到 Perfetto 现场里看；watchdog 记录的是停顿候选，系统是否判定 ANR 以系统记录为准；聚合和现场证据各自保留覆盖范围。
 
 ### 接入顺序
 
