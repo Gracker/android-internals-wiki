@@ -68,11 +68,11 @@ consolidated_from:
 
 # 内存泄漏检测与治理
 
-这篇文章处理内存治理中最容易混为一谈的两个判断：占用是不是在泄漏，以及一条泄漏结论需要什么证据。内存上涨只反映占用在变化，离泄漏结论还有一段距离；OOM（内存耗尽） 报错的位置，和增长源可能是两回事。反过来，一个对象仍然可达，也回答不了它是否已经越过业务生命周期——这正是要先定义“泄漏”的原因。Android 应用的内存由 ART（Android 运行时） 托管堆（managed heap）、原生堆（native heap）、线程栈、代码与文件映射、图形缓冲区等部分组成，增长可能落在其中任何一段。
+排查内存问题时，我们最先要分开两个判断：占用是不是在泄漏，以及一条泄漏结论需要什么证据。内存上涨说明占用在变，离泄漏结论还有一段距离；OOM（内存耗尽） 报错的位置，和增长源可能是两回事。反过来，一个对象仍然可达，也说明不了它有没有越过业务生命周期，所以这篇文章从“泄漏”的定义讲起。Android 应用的内存由 ART（Android 运行时） 托管堆（managed heap）、原生堆（native heap）、线程栈、代码与文件映射、图形缓冲区等部分组成，增长可能落在其中任何一段。
 
 > 源码基线：Android 17 / API 37 / `android-17.0.0_r1`。
 
-排查要依次回答三个问题：
+排查时我们要依次回答三个问题：
 
 1. 怎样证明对象已经失去业务用途，却仍被强引用链保留？
 2. 怎样区分托管堆泄漏、原生分配增长和正常缓存？
@@ -91,7 +91,7 @@ consolidated_from:
 | RSS / PSS | RSS 是进程驻留页总量；PSS 会按共享者数量分摊共享页。它们是进程内存统计，不是某一个堆的大小。 |
 | fork / COW | fork 创建子进程；COW（Copy-on-Write，写时复制）让父子进程先共享物理页，任一方写入时才复制对应页。 |
 
-工具选择跟随增长所在的内存分区：对象图用于判断 Java 引用，原生分配调用栈用于判断 C/C++ 增长，退出记录只说明进程如何结束。Android 17 起，`ProfilingManager` 增加了 OOM 与 anomaly 两类系统事件 trigger。`ApplicationExitInfo`、LeakCanary 和 KOOM 各自回答不同的问题——退出记录、对象保留和泄漏结论，排查时按问题选工具，让它们各管一段。
+工具选择跟随增长所在的内存分区：对象图用于判断 Java 引用，原生分配调用栈用于判断 C/C++ 增长，退出记录用于还原进程如何结束。`ApplicationExitInfo`、LeakCanary 和 KOOM 各自回答不同的问题——退出记录、对象保留和泄漏结论，排查时我们按问题选工具，让它们各管一段。线上取证则多了系统入口：Android 17 起，`ProfilingManager` 增加了 OOM 与 anomaly 两类系统事件 trigger。
 
 ## 1. 先定义“泄漏”
 
@@ -119,19 +119,19 @@ consolidated_from:
 
 ### 1.2 retained object 的核查
 
-页面收到 `onDestroy()`、Fragment view 收到 `onDestroyView()` 或 ViewModel 收到 `onCleared()` 后，我们让工具延迟观察对应对象是否仍存在。对象经过一个观察窗口仍未回收，先记作 retained object。它离泄漏结论还差一步，因为有四种常见解释：
+页面收到 `onDestroy()`、Fragment view 收到 `onDestroyView()` 或 ViewModel 收到 `onCleared()` 后，我们让工具延迟观察对应对象是否仍存在。对象经过一个观察窗口仍未回收，先记作 retained object。到这一步它还只是候选，我们要先排除四种常见解释：
 
 - GC 可能尚未发生；
 - 测试框架、调试器或系统组件可能暂时持有对象；
 - 异步任务可能仍在合法完成阶段；
 - 设备厂商修改过的系统框架（framework）可能存在已知泄漏。
 
-我们把生命周期事件、引用路径、持有者语义和重复复现放在一起看，结论才算可靠。
+排除这些解释时，我们把生命周期事件、引用路径、持有者语义和重复复现放在一起看，结论才算可靠。
 
 <!-- gracker-diagram: a254-01-leak-conditions -->
 ![可达性和业务生命周期必须同时核验](../../assets/diagrams/ch23/a254-01-leak-conditions.png)
 
-图：观察延迟、GC 尚未发生、调试器和合法异步任务都可能解释 retained，单次内存上涨与 OOM 栈本身都不构成泄漏结论。
+图：观察延迟、GC 尚未发生、调试器和合法异步任务都可能解释 retained；单次内存上涨和 OOM 栈只是线索，泄漏结论要等引用路径和重复复现都到位。
 
 ### 1.3 OOM 的来源
 
@@ -146,11 +146,11 @@ consolidated_from:
 | RSS/PSS 上升但 Java heap 稳定 | `dumpsys meminfo`、maps/smaps（进程虚拟内存映射）、Perfetto | `mmap`、共享页、native/graphics |
 | 分配速率过高但回落正常 | allocation recording（分配记录）、GC 事件 | 内存抖动，不一定是泄漏 |
 
-`ActivityManager.getMemoryClass()` 可以读取当前设备为普通应用配置的 Java Heap 上限等级（近似值）。我们拿它做预算参考就好，“安全缓存容量”是过度解读：它只覆盖 Java 堆，原生和图形内存要另行统计。
+`ActivityManager.getMemoryClass()` 可以读取当前设备为普通应用配置的 Java Heap 上限等级（近似值）。我们拿它当 Java 堆的预算参考，范围也就到 Java 堆为止：原生和图形内存要另行统计，按“安全缓存容量”来读会把这两部分漏掉。
 
 ## 2. Android 常见泄漏路径
 
-定义清楚了，我们来看最常见的泄漏路径。它们分布在 Context、监听器、异步任务、Fragment、Compose、协程和 JNI 各处，结构却是同一个：引用的存活范围，比被引用对象应有的生命周期长。排查时拿这份清单对照引用链逐条排除。
+定义清楚了，我们来看最常见的泄漏路径。它们分布在 Context、监听器、异步任务、Fragment、Compose、协程和 JNI 各处，结构却是同一个：引用的存活范围，比被引用对象应有的生命周期长。排查时我们拿这份清单对照引用链逐条排除。
 
 ### 2.1 长生命周期对象持有短生命周期 Context
 
@@ -242,7 +242,7 @@ Fragment 有两个生命周期：本体可以留在 back stack（返回栈） �
 <!-- gracker-diagram: a254-03-fragment-view-tracks -->
 ![Fragment 本体可以跨越多代 View](../../assets/diagrams/ch23/a254-03-fragment-view-tracks.png)
 
-图：Fragment 仍在返回栈不能作为保留旧 View 的理由。旧 View 的 binding、Adapter 回调和 viewLifecycleOwner 收集任务应在相应生命周期结束时释放。
+图：Fragment 留在返回栈期间，旧 View 的 binding、Adapter 回调和 viewLifecycleOwner 收集任务仍应在相应生命周期结束时释放。
 
 ### 2.5 Compose effect 与外部订阅
 
@@ -270,20 +270,20 @@ fun NetworkState(source: NetworkStateSource) {
 <!-- gracker-diagram: a254-04-compose-subscription -->
 ![DisposableEffect 的 key 与注销边界](../../assets/diagrams/ch23/a254-04-compose-subscription.png)
 
-图：source 身份变化时，remember(source) 重新读取初始状态；DisposableEffect(source) 管理旧 listener 的注销和新 listener 的注册，两种职责要同时对齐。
+图：source 身份变化时，remember(source) 重新读取初始状态；DisposableEffect(source) 管理旧 listener 的注销和新 listener 的注册，两种职责各管一段，要一起核对。
 
 ### 2.6 `observeForever()`、静态集合与无界缓存
 
 `observeForever()` 的 observer（观察者） 不受 Lifecycle 自动管理，调用方必须保存同一个 observer 并执行 `removeObserver()`。RxJava subscription（订阅）、Flow 转换后自建的 scope（协程作用域）、广播接收器和 SDK callback（回调） 遵循同一原则：谁注册，谁在对应的生命周期注销。
 
-静态集合和缓存还要回答：
+监听器之外，静态集合和缓存是另一类长期持有者，判断它们会不会泄漏，我们问四个问题：
 
 - key 是否会无限增长？
 - value 是否间接持有页面对象？
 - 淘汰策略依据数量、字节数还是业务代次？
 - 账号切换、退出登录和低内存事件是否会清理？
 
-这四个问题要靠缓存策略本身回答。`SoftReference` 把回收时机交给运行时，命中率和容量随之失去控制；弱引用同样顶替不了缓存策略。
+四个答案都落在缓存策略上。`SoftReference` 把回收时机交给运行时，命中率和容量随之失去控制；弱引用同样顶替不了缓存策略。
 
 ### 2.7 Kotlin Coroutine 与 Flow 的生命周期
 
@@ -307,7 +307,9 @@ class FeedFragment : Fragment(R.layout.feed) {
 
 ### 2.8 JNI 引用与显式关闭资源
 
-原生代码通过 `NewGlobalRef()` 创建的引用会让 Java 对象跨调用持续可达。每条成功创建的 global reference 都要有明确持有者，并在会话结束、模块卸载或原生对象析构时调用 `DeleteGlobalRef()`。从 Java 进入的一次 JNI 方法调用中，local reference 通常在返回时自动释放，不能带到其他线程或后续调用继续使用。自行 `AttachCurrentThread()` 的原生线程没有同样的逐次方法返回清理点，local reference 需用 `DeleteLocalRef()` 或 `PushLocalFrame()` / `PopLocalFrame()` 控制，并在退出前 `DetachCurrentThread()`。跨线程或跨调用持有对象时，应按业务所有权选择 global 或 weak global reference。
+前面几类泄漏都出在 Java 层的引用链上，原生侧还有自己的持有方式，先看 JNI 引用。原生代码通过 `NewGlobalRef()` 创建的引用会让 Java 对象跨调用持续可达。每条成功创建的 global reference 都要有明确持有者，并在会话结束、模块卸载或原生对象析构时调用 `DeleteGlobalRef()`。
+
+local reference 则是另一套规则。从 Java 进入的一次 JNI 方法调用中，local reference 通常在返回时自动释放，有效范围就是这一次调用。自行 `AttachCurrentThread()` 的原生线程没有同样的逐次方法返回清理点，local reference 需用 `DeleteLocalRef()` 或 `PushLocalFrame()` / `PopLocalFrame()` 控制，并在退出前 `DetachCurrentThread()`。跨线程或跨调用持有对象时，应按业务所有权选择 global 或 weak global reference。
 
 `Cursor`、`ParcelFileDescriptor`、`MediaCodec`、`Image`、`Surface` 等对象还带有显式关闭协议。Java wrapper（包装对象） 本身可能很小，背后连着的却是原生分配、图形缓冲区或内核对象。持有者应按各自 API 在业务生命周期终点显式释放：`Cursor`、`ParcelFileDescriptor`、`Image` 使用 `close()`，支持 `Closeable` / `AutoCloseable` 的对象可配合 `use` 或 try-with-resources；[`MediaCodec.release()`](https://developer.android.com/reference/android/media/MediaCodec#release()) 与 [`Surface.release()`](https://developer.android.com/reference/android/view/Surface#release()) 则调用各自的释放方法。finalizer 或 Cleaner 只能当延迟兜底，资源的及时归还靠显式关闭。
 
@@ -333,11 +335,13 @@ heap dump 进一步显示 `SolverVariable[]`、`SolverVariable`、`ArrayRow` 等
 <!-- gracker-diagram: a254-06-dialog-observer-case -->
 ![常驻 Activity 的观察者表如何留住弹窗](../../assets/diagrams/ch23/a254-06-dialog-observer-case.png)
 
-图：Dialog 初始化 addObserver(this)，dismiss 时未 removeObserver(this)，使旧弹窗随展示次数累积。原复盘的数字仅属于当时测试，不能外推为当前设备测量。
+图：Dialog 初始化 addObserver(this)，dismiss 时未 removeObserver(this)，使旧弹窗随展示次数累积。原复盘的数字只对应当时的测试条件和设备。
 
 缺陷的根源在这里看得很清楚：注册方、注销方和资源生命周期终点没有对上。同一套排查方法也适用于监听器、回调、Flow collector（收集器） 和外部 SDK observer。
 
 ## 3. 证据链：从“内存上涨”到引用路径
+
+看到内存上涨时，这一节我们把现象变成一条能指向修复点的引用路径：先固定复现条件，再按内存分区选工具，最后读对象图或分配调用栈。
 
 ### 3.1 固定复现场景
 
@@ -442,9 +446,9 @@ LeakCanary 给出的 leak trace 是定位入口，修复前还要确认：
 
 到生产环境，我们再看 KOOM 这类线上方案。KOOM 官方仓库提供 Java Heap、Native Heap 和 Thread 三类监控模块。Java leak 模块包含基于 fork/COW 的 heap dump 方案；native 模块和 thread 模块则通过 hook（拦截目标函数以记录事件） 来记录事件，各有自己的分析路径。
 
-截至 2026-11-08，KOOM 仓库未归档，最新正式版为 2026-11-03 发布的 [v2.2.3](https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3)。发布说明列出 Android 15、16、17 的 ForkDump 支持，以及原生库的 16 KB 页大小支持。选型时应核对这些变更，固定依赖版本或提交，并在目标 Android 版本、ABI、页大小和厂商设备上实测；上游的支持声明不等于应用已完成兼容性验证。
+截至 2026-11-08，KOOM 仓库未归档，最新正式版为 2026-11-03 发布的 [v2.2.3](https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3)。发布说明列出 Android 15、16、17 的 ForkDump 支持，以及原生库的 16 KB 页大小支持。选型时我们核对这些变更，固定依赖版本或提交，并在目标 Android 版本、ABI、页大小和厂商设备上实测；兼容性结论以应用自己的实测结果为准。
 
-把 KOOM 简化成“计数器推断泄漏”，或者用一张固定的“精度高低”表格给 KOOM 和 LeakCanary 排名，都偏离了选型该做的事。是否接入取决于：
+选型时我们逐项核对下面的条件；把 KOOM 简化成“计数器推断泄漏”，或者用一张固定的“精度高低”表格给 KOOM 和 LeakCanary 排名，都跳过了这一步。是否接入取决于：
 
 - 目标 Android 版本、ABI 与厂商设备兼容性；
 - native hook、fork/dump 策略对稳定性和时延的影响；
@@ -465,7 +469,7 @@ LeakCanary 给出的 leak trace 是定位入口，修复前还要确认：
 Android 17 / API 37 新增了与内存诊断直接相关的 trigger：
 
 - `ProfilingTrigger.TRIGGER_TYPE_OOM`：应用抛出 `OutOfMemoryError` 时采集 Java heap dump；若应用设置了自定义 `Thread.UncaughtExceptionHandler`，该处理器必须继续调用系统默认处理器，否则这个 trigger 不会生效；
-- `ProfilingTrigger.TRIGGER_TYPE_ANOMALY`：系统检测到过量内存使用等异常时，可在系统采取处置前提供相应 profile；Android 17 MemoryLimiter 达到上限时，可通过该 trigger 获取 Java heap dump。同一 UID（用户标识）下多个包都注册该 trigger 时，部分异常可能不提供产物。
+- `ProfilingTrigger.TRIGGER_TYPE_ANOMALY`：系统检测到过量内存使用等异常时，可在系统采取处置前提供相应 profile；MemoryLimiter 达到上限时，可通过该 trigger 获取 Java heap dump。同一 UID（用户标识）下多个包都注册该 trigger 时，部分异常可能不提供产物。
 
 请求受系统 rate limiter（采集频率限制器）、设备状态和采集条件约束，结果交付按“尽力而为”预期：OOM 发生时原进程通常已难以继续可靠工作；如果结果生成时应用不在运行，系统会等到应用下次启动并注册 listener 后再交付。
 
@@ -478,7 +482,9 @@ Android 17 / API 37 新增了与内存诊断直接相关的 trigger：
 
 Native heapprofd 走另一条数据源和 `__SIGRTMIN + 4`；Java HeapGraph 能采集，native profile 的权限和运行条件仍要单独确认。
 
-完整 HPROF 的写出分两遍：先遍历堆计算输出长度，第二遍才写出，segment（输出分段）通过 `CheckHeapSegmentConstraints()` 检查：当前对象数达到 128 或当前输出长度达到 4096 字节时开启新段。它是在对象记录之间检查的切段阈值，不把大数组等单条记录硬拆成不超过 4 KiB 的块，因此不能据此宣称每段最多 4 KiB。直接流式写入避免了为整个 dump 再持有一份大缓冲区，但 dump 仍会暂停、遍历并输出大量数据。Perfetto HeapGraph 这边同样有 fork、页表、COW、trace buffer（轨迹缓冲区） 和子进程序列化的成本。
+完整 HPROF 的写出分两遍：先遍历堆计算输出长度，第二遍才写出。segment（输出分段） 的切分由 `CheckHeapSegmentConstraints()` 检查决定：当前对象数达到 128 或当前输出长度达到 4096 字节时开启新段。这个阈值只在对象记录之间检查，大数组这类单条记录照样整条写出，所以 4 KiB 只是开新段的触发点，并不是每段的上限。
+
+两条管线的开销也要算进去。HPROF 直接流式写入，省掉了为整个 dump 再持有一份大缓冲区，但 dump 仍会暂停、遍历并输出大量数据。Perfetto HeapGraph 这边同样有 fork、页表、COW、trace buffer（轨迹缓冲区） 和子进程序列化的成本。
 
 两类产物的采集限定在调试、灰度或系统受控触发下；常规高频监控交给轻量信号。
 
@@ -489,7 +495,7 @@ Native heapprofd 走另一条数据源和 `__SIGRTMIN + 4`；Java HeapGraph 能�
 
 ### 6.3 注册 trigger 和结果监听
 
-下面的 Kotlin 示例只在 API 37 及以上注册 OOM 与 anomaly trigger（系统事件触发器），并在采集成功时把系统生成的文件路径交给应用自己的上传调度器：
+分清两条管线之后，我们把 trigger 接进应用。下面的 Kotlin 示例只在 API 37 及以上注册 OOM 与 anomaly trigger（系统事件触发器），并在采集成功时把系统生成的文件路径交给应用自己的上传调度器：
 
 ```kotlin
 @RequiresApi(37)
@@ -533,7 +539,9 @@ class MemoryProfileRegistrar(
 }
 ```
 
-trigger 配置会跨应用重启和设备重启保留，结果 listener 则需要在每个新进程中重新注册。应用应在稳定的进程入口尽早注册全局 listener，以接收先前事件的结果。示例的 `unregister()` 只解除结果 listener，不删除触发配置；设备退出抽样范围或采集开关关闭时，仅停止调用 `register()` 无法撤销旧配置，还应调用 `removeProfilingTriggersByType(intArrayOf(...))` 显式移除相应 trigger。上传任务还要检查文件存在性、网络与电量条件、用户同意和服务端去重。不要在回调线程同步上传大型产物。
+trigger 配置会跨应用重启和设备重启保留，结果 listener 则需要在每个新进程中重新注册，所以应用应在稳定的进程入口尽早注册全局 listener，以接收先前事件的结果。示例的 `unregister()` 只解除结果 listener，触发配置会留下来；设备退出抽样范围或采集开关关闭时，停掉 `register()` 之后旧配置仍在，要调用 `removeProfilingTriggersByType(intArrayOf(...))` 显式移除相应 trigger。
+
+拿到文件路径之后，上传任务还要检查文件存在性、网络与电量条件、用户同意和服务端去重；大型产物交给独立调度上传。
 
 同一种 trigger 只能保留一个注册项；重复添加会覆盖先前配置。业务若设置 `setRateLimitingPeriodHours()`，该限制会叠加在系统 rate limiter 之上，数值应由样本预算和事件频率确定。
 
@@ -546,9 +554,9 @@ trigger 配置会跨应用重启和设备重启保留，结果 listener 则需�
 
 采集之外，退出记录是另一条常用线索：`ApplicationExitInfo` 从 API 30 起记录历史进程退出信息。它回答的是“进程为何退出、退出前系统最近采样到多少 PSS/RSS”；“哪条引用造成泄漏”要靠前文的 heap dump 与引用路径分析来回答。
 
-MemoryLimiter 目前只在部分设备启用。按 Android 17 行为变更文档，受限进程的 `reason` 是 `REASON_OTHER`，`description` 包含 `MemoryLimiter:AnonSwap`；同一页还建议注册 `TRIGGER_TYPE_ANOMALY` 获取达到上限时的 heap dump。API 参考中 `REASON_MEMORY_LIMITER` 标为 37.2 版本加入；在 Android 17 上识别受限进程，以上行为变更文档的规则为准。
+退出记录里还要认得 MemoryLimiter。它目前只在部分设备启用。按 Android 17 行为变更文档，受限进程的 `reason` 是 `REASON_OTHER`，`description` 包含 `MemoryLimiter:AnonSwap`；同一页还建议注册 `TRIGGER_TYPE_ANOMALY` 获取达到上限时的 heap dump。API 参考中 `REASON_MEMORY_LIMITER` 标为 37.2 版本加入；在 Android 17 上识别受限进程时，以这份行为变更文档的规则为准。
 
-我们在生产记录里同时保存 reason、status 和 description。`getDescription()` 仅供人阅读，格式不保证跨设备或 Android 版本稳定；`MemoryLimiter:AnonSwap` 的识别规则应限定在核验过的系统构建上，并保留原始字段供复查。
+我们在生产记录里同时保存 reason、status 和 description。`getDescription()` 仅供人阅读，格式可能随设备或 Android 版本变化；`MemoryLimiter:AnonSwap` 的识别规则应限定在核验过的系统构建上，并保留原始字段供复查。
 
 下面的代码读取最近退出记录，并提取内存诊断需要的基础字段：
 
@@ -583,16 +591,16 @@ fun readRecentExits(context: Context): List<ExitSnapshot> {
 }
 ```
 
-`getPss()` 和 `getRss()` 是系统退出前最近一次采样值：可能为零，也未必等于死亡瞬间。`REASON_LOW_MEMORY` 说明系统在低内存情境下终止了进程，具体判断还要结合设备压力、进程重要性和内存分区；部分设备不支持该原因码，可用 `ActivityManager.isLowMemoryKillReportSupported()` 查询。`getTraceInputStream()` 主要用于 ANR（应用无响应） trace 和 API 31 起的 native tombstone（原生崩溃转储）；低内存记录并不保证附带 heap dump。
+`getPss()` 和 `getRss()` 是系统退出前最近一次采样值：可能为零，也未必等于死亡瞬间。`REASON_LOW_MEMORY` 说明系统在低内存情境下终止了进程，具体判断还要结合设备压力、进程重要性和内存分区；部分设备不支持该原因码，可用 `ActivityManager.isLowMemoryKillReportSupported()` 查询。`getTraceInputStream()` 主要用于 ANR（应用无响应） trace 和 API 31 起的 native tombstone（原生崩溃转储）；低内存记录可能附带 heap dump，也可能没有。
 
 <!-- gracker-diagram: a254-10-exitinfo-boundaries -->
 ![退出原因、内存采样与泄漏证据的边界](../../assets/diagrams/ch23/a254-10-exitinfo-boundaries.png)
 
-图：退出记录用于还原终止背景，不指出哪条引用导致增长。REASON_LOW_MEMORY 不保证有 heap dump，getTraceInputStream 的产物类型也要按退出场景核对。
+图：退出记录用于还原终止背景，哪条引用导致增长要回到 heap dump 与引用路径。REASON_LOW_MEMORY 记录可能附带 heap dump，也可能没有；getTraceInputStream 的产物类型要按退出场景核对。
 
 ## 8. 生产治理：信号、采集与验证分层
 
-本节只说明泄漏问题怎样进入生产治理；跨 Java、Native、Graphics、退出原因和采集产物的统一监控架构由 [内存监控与线上治理](07-memory-monitoring.md) 展开。
+泄漏问题进入生产环境后，我们要回答三件事：日常盯哪些信号，什么时候该触发高成本采集，修复后怎样确认。本节只讲泄漏问题这一条线；跨 Java、Native、Graphics、退出原因和采集产物的统一监控架构由 [内存监控与线上治理](07-memory-monitoring.md) 展开。
 
 ### 8.1 低成本信号
 
@@ -645,6 +653,8 @@ heap dump、native allocation profile（原生分配分析产物） 和长时间
 
 ## 10. 排查清单
 
+把前面的内容收成一份清单，排查时按顺序过一遍。
+
 ### 现象确认
 
 - 内存增长位于 Java 堆、原生堆、图形内存、线程还是 `mmap`？
@@ -669,7 +679,7 @@ heap dump、native allocation profile（原生分配分析产物） 和长时间
 
 内存泄漏治理要凑齐三样东西：已结束的业务生命周期、不必要的强引用路径、可重复的保留现象。OOM、PSS 上涨、retained object 和 `REASON_LOW_MEMORY` 都是线索，泄漏定性要等三样东西同时成立。
 
-本地开发优先用 LeakCanary 与 Android Studio heap dump 找对象路径，原生增长交给 heapprofd 等 allocation profile；生产环境先用低成本趋势筛选样本，再用 Android 17 `ProfilingManager` 的 OOM/anomaly trigger 或经过验证的生产工具采集产物。修复点要回到所有权和生命周期本身，GC、弱引用和固定阈值都到不了这一层。
+本地开发我们优先用 LeakCanary 与 Android Studio heap dump 找对象路径，原生增长交给 heapprofd 等 allocation profile；生产环境先用低成本趋势筛选样本，再用 `ProfilingManager` 的 OOM/anomaly trigger 或经过验证的生产工具采集产物。修复点要回到所有权和生命周期本身，GC、弱引用和固定阈值都到不了这一层。
 
 ## 参考资料
 
