@@ -18475,6 +18475,27 @@
       "summary": "ARR 将基础 VSync 周期与内容呈现间隔混为一谈",
       "type": "timing-contract",
       "updated_at": "2026-12-10T12:44:48.420654+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
+      "close_note": "已删除容量满后覆盖的错误说法，按 android-17.0.0_r1 的 PowerStatsDataStorage/FileRotator 明确 4 小时轮转阈值、已结束文件 48 小时删除阈值及写入时检查，并保留内部实现不构成公开承诺的边界。metadata、SUMMARY 链接与 diff 检查均通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261210-143518-idle-audit-3e02a799",
+      "created_at": "2026-12-10T14:41:15.307977+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261210-143518-idle-audit-3e02a799",
+      "details": "正文 PowerStatsLogger 的内部周期将三类诊断日志描述为容量满后覆盖；android-17.0.0_r1 的 PowerStatsDataStorage 实际使用 FileRotator，ROTATE_AGE_MILLIS 为 4 小时、DELETE_AGE_MILLIS 为 48 小时，在 write 中按墙钟调用 maybeRotate。FileRotator 按活动文件开始时间轮转、按已结束文件结束时间清理，未以磁盘容量满作为保留触发条件。该错误会使读者误判旧现场可回溯时长。",
+      "id": "finding-ch26-11-powerstats-log-age-retention",
+      "log_path": "logs/audit/2026-12-10-20261210-143518-idle-audit-3e02a799-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsDataStorage.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/util/FileRotator.java"
+      ],
+      "status": "fixed",
+      "summary": "PowerStatsLogger 日志保留被误写为达到容量上限后覆盖",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-10T14:42:58.995258+08:00"
     }
   ],
   "schema_version": 1
