@@ -63,7 +63,7 @@ consolidated_from:
 
 # 内存分析、HPROF（Java 堆快照文件） 与 Heap Dump 工具
 
-内存工具按问题域选择：Heap Dump 观察 Java 对象和引用，heapprofd 采样 Native 分配，smaps 与 meminfo 描述映射和系统统计。HPROF 与 Perfetto java_hprof 都面向 Java 堆，但采集和分析路径不同。
+内存工具要按问题域来选：Java 对象和引用关系用 Heap Dump 看，Native 分配靠 heapprofd 采样，映射和系统统计交给 smaps 与 meminfo。HPROF 与 Perfetto java_hprof 同样面向 Java 堆，只是采集和分析路径不同，后文会把这两条管线分开讲。
 
 > 源码基线：AOSP（Android Open Source Project） `android-17.0.0_r1`；内核 `/proc`、dma-buf 与 MTE 相关说明以 `android17-6.18-2026-06_r6` 为准；较早版本只说明最低版本或行为差异。
 
@@ -86,12 +86,9 @@ consolidated_from:
 | 进程与 VMA 记账 | PSS/RSS/USS 如何变化，内存落在哪类映射 | `dumpsys meminfo`、`showmap`、`procrank`、libmeminfo |
 | 非法内存访问 | 哪里发生越界、释放后使用（use-after-free）或错误释放 | malloc debug、HWASan、MTE |
 
-下面的决策图从症状出发，帮我们选第一件工具。
+选第一件工具时，我们按下面的顺序走：先用记账与现场信息区分 Java 对象、native 分配、图形缓冲区、非法访问和系统压力，再沿对应路径去取对象图、分配栈，或者系统侧的记录。
 
-先用记账与现场信息区分 Java 对象、native 分配、图形缓冲区、非法访问和系统压力，再沿对应路径采集对象图、分配栈或系统证据。
-
-
-图里几个词先说清楚：OOM（Out of Memory） 是内存不足错误，native crash 指 C/C++ 代码或本地运行库中的崩溃；dma-buf 是内核中跨设备、跨进程共享缓冲区的机制，memtrack 是 Android 图形内存记账接口；LMKD（Low Memory Killer Daemon，低内存终止守护进程） 根据系统内存压力选择终止进程，PSI（Pressure Stall Information）记录任务因 CPU、内存或 I/O 资源紧张而停顿的时间。
+这里有几个词先说清楚：OOM（Out of Memory） 是内存不足错误，native crash 指 C/C++ 代码或本地运行库中的崩溃；dma-buf 是内核中跨设备、跨进程共享缓冲区的机制，memtrack 是 Android 图形内存记账接口；LMKD（Low Memory Killer Daemon，低内存终止守护进程） 根据系统内存压力选择终止进程，PSI（Pressure Stall Information）记录任务因 CPU、内存或 I/O 资源紧张而停顿的时间。
 
 同一个问题往往要走两步：先用记账工具确认“涨在哪里”，再让归因工具解释“由谁产生”；单次快照通常只能提出假设。
 
@@ -99,7 +96,7 @@ consolidated_from:
 
 #### 它观察的对象
 
-LeakCanary 适合开发与测试阶段。本文固定使用 2.14 API；其他版本的 API、默认值与接入方式应按各自源码核对。2.14 的默认观察器跟踪已经销毁的 `Activity`、`Fragment`、Fragment View 和 `Service`，以及已经执行 `onCleared()` 的 `ViewModel`。固定 2.14 源码还安装 `RootViewWatcher`，按窗口类型与资源配置观察部分移除的根 View，例如 Dialog、Toast 等；Activity 根 View 与 PopupWindow 的处理有各自分支。业务对象不在默认清单里时，我们可以在生命周期结束处把它交给 `ObjectWatcher`。
+LeakCanary 适合开发与测试阶段，本文固定使用 2.14 API，其他版本的 API、默认值与接入方式按各自源码核对。2.14 的默认观察器跟踪已经销毁的 `Activity`、`Fragment`、Fragment View 和 `Service`，以及已经执行 `onCleared()` 的 `ViewModel`；同一份源码还安装了 `RootViewWatcher`，按窗口类型与资源配置观察部分移除的根 View，例如 Dialog、Toast 等，Activity 根 View 与 PopupWindow 的处理各有分支。业务对象不在默认清单里时，我们可以在生命周期结束处把它交给 `ObjectWatcher`。
 
 它判断的是“对象在等待期和 GC 后仍被保留”，到“这个对象永远释放不掉”的结论还差一步：异步任务、动画、消息队列和测试操作尚未结束时，都可能让对象暂时存活。
 
@@ -202,7 +199,7 @@ LeakCanary 的默认观察范围有限，单例、缓存和业务容器要显式
 
 CI（Continuous Integration，持续集成）里的泄漏检查要靠可重复的操作和明确的断言，一次人工截图只能当线索。
 
-Quail 2 的官方发布公告（2026-07-16）介绍了专用的 LeakCanary Profiler task。当前 Heap Dump 文档又把集成标为 Panda 开始，官方资料的首发版本表述不一致，本文不据单页断言最早版本，实际入口以安装的 IDE 与对应发布说明为准。这项任务中，设备仍负责运行应用和生成堆现场，Shark 转到开发机分析，报告可以从可疑引用跳回工程源码。这项能力跟着 IDE（Integrated Development Environment，集成开发环境）发布线走，与 Android API 版本没有绑定关系。
+Quail 2 的官方发布公告（2026-07-16）介绍了专用的 LeakCanary Profiler task，当前的 Heap Dump 文档又把集成标为 Panda 开始，两份官方资料对首发版本的表述对不上；最早是哪个版本，本文不凭单页资料下判断，实际入口以安装的 IDE 与对应发布说明为准。这项任务里，设备仍负责运行应用和生成堆现场，Shark 转到开发机分析，报告可以从可疑引用跳回工程源码。这项能力跟着 IDE（Integrated Development Environment，集成开发环境）发布线走，和 Android API 版本没有绑定关系。
 
 几种入口的职责不同：
 
@@ -234,7 +231,7 @@ val detectLeaksAfterTestSuccess = DetectLeaksAfterTestSuccess()
 <!-- gracker-diagram: ch15-03-04-test-rule-order -->
 ![测试规则顺序决定泄漏断言发生在哪个生命周期点](../../assets/diagrams/ch15/ch15-03-04-test-rule-order.png)
 
-图：外层规则在 Activity 销毁后断言，内层规则可在销毁前检查保留关系。 固定 2.14 规则只在测试成功后分析，finally 清理观察表；需要覆盖两个时点时显式设置双断言。
+图：外层规则在 Activity 销毁后断言，内层规则可在销毁前检查保留关系。 固定 2.14 的规则只在测试成功后分析，并在 finally 里清理观察表；要覆盖两个时点，就显式设置双断言。
 
 对混淆 release 构建运行 instrumentation 测试，还要注意官方文档记录的 AGP 跨主 APK 与测试 APK 重写不一致问题；遇到相关运行时崩溃时，可按文档评估 Keeper 插件。
 
@@ -248,7 +245,7 @@ val detectLeaksAfterTestSuccess = DetectLeaksAfterTestSuccess()
 
 MAT（Eclipse Memory Analyzer）用来离线分析 HPROF。我们要回答“对象为何仍可达”“谁支配了大量 Java 对象”，靠的就是 HPROF 这份某一时刻的托管堆快照：类、对象、字段、数组、线程与 GC Root 等信息都在里面。它的范围也要先看清楚：历史分配时序、malloc 分配区、未映射的 dma-buf 和 GPU（Graphics Processing Unit，图形处理器） 驱动私有内存，都在这份快照之外。
 
-Android Studio 的 Heap Dump 页面能直接采集与浏览 Android HPROF。MAT 的 Dominator Tree、Path to GC Roots、OQL（Object Query Language，对象查询语言）和大堆处理更适合复杂离线分析。
+Android Studio 的 Heap Dump 页面能直接采集与浏览 Android HPROF；分析再复杂一些，比如要看 Dominator Tree、Path to GC Roots，用 OQL（Object Query Language，对象查询语言）查对象，或者处理大堆，就更适合交给 MAT 做离线分析。
 
 #### 采集与转换
 
@@ -263,7 +260,7 @@ adb shell am dumpheap -g "${APP_PID}" "${remote_hprof}" &&
 adb pull "${remote_hprof}" "${local_hprof}"
 ```
 
-`-g` 能减少已经不可达却尚未回收的对象，但 GC 时机与堆状态仍会受运行时影响。转储权限由 [`ActivityManagerService.enforceDebuggable()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#6922) 把关：面向量产设备的 user 构建上，转储资格只属于 debuggable 应用，`profileable` 声明换不到这项资格；userdebug/eng 这类可调试系统构建才允许转储其他目标。文件名中的 PID 有助于区分目标，但 PID 会复用；仍应保存采集时间、构建与进程身份，并检查返回码、文件大小和文件哈希。另外，采集过程会暂停应用并增加临时内存，是一次有扰动的观测。
+`-g` 能减少已经不可达却尚未回收的对象，GC 时机与堆状态仍然受运行时影响。转储权限由 [`ActivityManagerService.enforceDebuggable()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#6922) 把关：面向量产设备的 user 构建上，只有 debuggable 应用有转储资格，`profileable` 声明换不到这项资格；要转储其他目标，得用 userdebug/eng 这类可调试系统构建。文件名里的 PID 有助于区分目标，不过 PID 会复用，所以采集时间、构建与进程身份也要一起保存，返回码、文件大小和文件哈希同样要检查。采集过程会暂停应用并增加临时内存，是一次有扰动的观测。
 
 MAT 打不开 Android HPROF 时，可用 Android SDK（Software Development Kit） Platform-Tools 的 `hprof-conv` 转为标准 Java SE HPROF。下面的命令检查 SDK 根目录和本次 PID，再转换刚才拉取的文件。
 
@@ -287,12 +284,12 @@ output_hprof="./app-${APP_PID}-mat.hprof"
 - **Dominator**：从任意 GC Root 到目标对象的所有路径都经过的对象。
 - **Path to GC Roots**：目标对象到 GC Root 的引用路径；分析泄漏时通常排除 weak、soft 和 phantom references，这三类引用不会像普通强引用那样无条件阻止对象回收。
 
-Retained size 很大，说明该对象控制着大块对象图；这些字节最初由谁分配，应查相应的分配记录或已采集的分配调用栈；对象引用链本身只描述持有关系，不能还原创建它的调用路径。Histogram 中数量最多的类也只是嫌疑对象：缓存、预加载和池化对象都可能有着合法的生命周期。
+Retained size 很大，说明该对象控制着大块对象图。这些字节最初是谁分配的，要去查相应的分配记录或已采集的分配调用栈；对象引用链本身只描述持有关系，创建它的调用路径要从分配栈里找。Histogram 中数量最多的类也只是嫌疑对象：缓存、预加载和池化对象都可能有着合法的生命周期。
 
 <!-- gracker-diagram: ch15-03-05-reference-and-dominator -->
 ![对象引用、支配关系与分配来源是不同坐标](../../assets/diagrams/ch15/ch15-03-05-reference-and-dominator.png)
 
-图：示例中 Owner 支配自身和 Data，共享对象仍能沿 Cache 路径到达。 示意字节，非实测；Owner retained = 10 + 20，不能加上 Shared；引用链不能还原分配调用栈。
+图：示例中 Owner 支配自身和 Data，共享对象仍能沿 Cache 路径到达。 字节为示意，非实测；Owner retained = 10 + 20，Shared 那一份不计入；引用链只给出持有关系，分配调用栈要另找。
 
 #### 一套可复现的 MAT 流程
 
@@ -326,7 +323,7 @@ heapprofd 统计的是分配器请求与释放。分配器 arena（批量管理�
 <!-- gracker-diagram: ch15-03-07-allocator-versus-pages -->
 ![分配器存活字节与进程驻留页为什么不同](../../assets/diagrams/ch15/ch15-03-07-allocator-versus-pages.png)
 
-图：分配记录、分配器保留空间和内核页记账衡量不同层次的内存。 arena、碎片、独立 mmap、页粒度与 swap 都会造成差异；两种读数不能互相替代。
+图：分配记录、分配器保留空间和内核页记账衡量不同层次的内存。 arena、碎片、独立 mmap、页粒度与 swap 都会造成差异；两种读数各管一层，要分开看。
 
 #### 权限与目标
 
@@ -341,7 +338,7 @@ heapprofd 统计的是分配器请求与释放。分配器 arena（批量管理�
 </manifest>
 ```
 
-`<profileable>` 从 API 29 提供；`android:enabled` 从 API 30 提供且默认是 `true`。`android:shell="true"` 授权到的是分析器生成的调用栈和聚合统计这一层；它改不了应用的 debuggable 状态，本身也不授予主机直接读取进程内存的权限。userdebug/eng 对普通应用和多数系统进程更宽松，但 SELinux 仍会禁止一小组关键服务。
+`<profileable>` 从 API 29 提供；`android:enabled` 从 API 30 提供且默认是 `true`。`android:shell="true"` 授权到的只是分析器生成的调用栈和聚合统计这一层：应用的 debuggable 状态保持原样，主机直接读取进程内存的权限，它也给不了。userdebug/eng 对普通应用和多数系统进程更宽松，不过 SELinux 仍会禁止一小组关键服务。
 
 #### 推荐命令
 
@@ -391,7 +388,7 @@ write_into_file: true
 
 #### ART（Android Runtime，Android 运行时） 分配分析
 
-Android 12 起，heapprofd 还可选择 ART 注册的 `com.android.art` heap。它记录 Java 对象的分配调用栈、类型、累计字节和次数，用于分析频繁分配。
+Java 对象分配得太频繁时，我们也可以用 heapprofd 来看：Android 12 起，它还能选择 ART 注册的 `com.android.art` heap，记录 Java 对象的分配调用栈、类型、累计字节和次数。
 
 下面的命令要求调用方提供真实进程名，并一直采集到操作者中断。
 
@@ -494,7 +491,7 @@ PSS 一次没有回落，先别急着往泄漏上想：Java 堆会保留已提�
 adb shell showmap -a -v "${APP_PID}"
 ```
 
-`-a` 显示虚拟地址，`-v` 保留每个 VMA。`[anon:libc_malloc]` 变大通常指向分配器 heap；大型匿名 `mmap` 未必属于 malloc；`.so/.dex/.apk` 是文件映射。procfs 是内核导出进程和系统状态的伪文件系统，SELinux 执行强制访问控制。这条命令实际能读到哪些 `/proc/<pid>/smaps`，由 user 构建、SELinux 和 procfs 权限决定；商用设备上，shell 的可见范围以实际权限为准。
+`-a` 显示虚拟地址，`-v` 保留每个 VMA。读输出时，`[anon:libc_malloc]` 变大通常指向分配器 heap，`.so/.dex/.apk` 是文件映射，大型匿名 `mmap` 未必属于 malloc。这条命令的数据来自 procfs，也就是内核导出进程和系统状态的伪文件系统；SELinux 执行强制访问控制，所以实际能读到哪些 `/proc/<pid>/smaps`，由 user 构建、SELinux 和 procfs 权限决定，商用设备上 shell 的可见范围以实际权限为准。
 
 `showmap` 报告的是已经映射进该进程地址空间的页。只持有 dma-buf fd（file descriptor，文件描述符）、仅由 GPU/内核引用或映射在其他进程的缓冲区，可能就不会出现在目标 VMA 里。
 
@@ -530,7 +527,7 @@ libmeminfo 是平台内部的 C++ 库，应用 SDK 里没有这个 API。实现�
 
 ### Graphics 与 dma-buf：从 memtrack 转向缓冲区归因
 
-`dumpsys meminfo` 的 `Graphics` 与 `showmap` 中所有 `/dev` 映射是两回事：[`android_os_Debug.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#130) 会通过图形内存记账接口 libmemtrack 获取 smaps 未覆盖的 graphics、GL 和 other PSS，再合入 `Debug.MemoryInfo`。
+Graphics 这一项上涨时，我们要先弄清它和 `showmap` 的关系：`dumpsys meminfo` 的 `Graphics` 与 `showmap` 中所有 `/dev` 映射是两回事，[`android_os_Debug.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#130) 会通过图形内存记账接口 libmemtrack 获取 smaps 未覆盖的 graphics、GL 和 other PSS，再合入 `Debug.MemoryInfo`。
 
 图形内存上涨时，我们可以按以下顺序收集：
 
@@ -550,7 +547,7 @@ adb shell dmabuf_dump "${APP_PID}"
 adb shell dmabuf_dump -b
 ```
 
-带 PID 的输出只覆盖该进程持有 fd 或建立映射的缓冲区；`-b` 不接受 PID。工具可用性和可见范围取决于产品镜像、debugfs（内核调试伪文件系统）、procfs 与 SELinux。每进程总量会在共享缓冲区上重复显示，系统唯一总量要按 inode 去重。实现依据见 [`dmabuf_dump.cpp`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/libdmabufinfo/tools/dmabuf_dump.cpp)。
+带 PID 的输出只覆盖该进程持有 fd 或建立映射的缓冲区；`-b` 面向全系统，参数里不带 PID。工具可用性和可见范围取决于产品镜像、debugfs（内核调试伪文件系统）、procfs 与 SELinux。每进程总量会在共享缓冲区上重复显示，系统唯一总量要按 inode 去重。实现依据见 [`dmabuf_dump.cpp`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/libdmabufinfo/tools/dmabuf_dump.cpp)。
 
 <!-- gracker-diagram: ch15-03-10-graphics-shared-identity -->
 ![dma-buf 的 fd、映射与跨进程去重](../../assets/diagrams/ch15/ch15-03-10-graphics-shared-identity.png)
@@ -772,11 +769,11 @@ endfunction()
 
 ## HPROF 生成、传输与引用图
 
-工具选型确定要看 Java 对象之后，我们再来检查 dump 触发、停顿、文件传输和解析。Perfetto java_hprof 适合与时间线协同，与完整 HPROF 是两条不同的管线。
+工具选型定下来、确定要看 Java 对象之后，我们再来关心四件事：dump 怎么触发、停顿有多长、文件怎么传回主机、怎么解析。这里要分开讲两条管线：完整 HPROF 落成文件再离线分析，Perfetto java_hprof 则适合与时间线协同。
 
 Android 上的“Java 堆转储”至少包含两类产物：
 
-ART 负责执行应用的 Java/Kotlin 代码并管理对象内存；由 ART 分配、垃圾回收器自动回收的对象区域，就是这里的托管堆（managed heap）。HPROF 是记录类、对象及其引用关系的二进制堆快照格式。GC Root 是垃圾回收器开始可达性扫描的一组根：对象仍可沿 GC 保活语义下的强引用路径从 GC Root 到达时，就属于存活对象；weak、soft、phantom 等特殊引用要按各自语义分析。
+先交代三个词。ART 负责执行应用的 Java/Kotlin 代码并管理对象内存，由 ART 分配、垃圾回收器自动回收的对象区域，就是这里的托管堆（managed heap）。HPROF 是记录类、对象及其引用关系的二进制堆快照格式，我们读它时从 GC Root 出发，GC Root 是垃圾回收器开始可达性扫描的一组根：对象只要还能沿 GC 保活语义下的强引用路径从 GC Root 到达，就算存活对象；weak、soft、phantom 等特殊引用要按各自语义分析。
 
 | 产物 | 采集入口 | 主要数据 | 适合回答的问题 |
 | --- | --- | --- | --- |
@@ -787,7 +784,7 @@ ART 负责执行应用的 Java/Kotlin 代码并管理对象内存；由 ART 分�
 
 这两条管线都从 ART 的托管堆取快照，产物和暂停行为却不相同。`android.java_hprof` 这个名字容易造成误会：Perfetto 在目标进程中 fork（派生子进程）后，直接写入采用 Protocol Buffers（protobuf）编码的 `HeapGraph` 数据包，中间没有“先生成 HPROF 再解析”这一步。
 
-§23.2 讨论泄漏模型；本文前文介绍 Android Studio Memory Profiler 与 LeakCanary。这里聚焦采集管线、各自的数据范围，以及可以对着源码核对的行为。
+§23.2 讨论泄漏模型，Android Studio Memory Profiler 与 LeakCanary 本文前面已经介绍过；这一节我们只看采集管线、各自的数据范围，以及可以对着源码核对的行为。
 
 ### 完整 HPROF：从 Shell 到 ART
 
@@ -803,7 +800,7 @@ ART 负责执行应用的 Java/Kotlin 代码并管理对象内存；由 ART 分�
 | `-n` | 调用 `Debug.dumpNativeHeap()`，输出 native heap dump；native heap 指由 C/C++ 分配器管理的内存，这份产物不是 HPROF |
 | `-m` | 调用 `Debug.dumpNativeMallocInfo()`，输出 `malloc` 分配信息，不是 HPROF；Android 17 的帮助文本没有列出这个解析器仍接受的选项 |
 
-没有 `-g` 时，系统不会主动在转储前运行 GC。输出文件参数在解析器中可省略，省略后使用 `/data/local/tmp/heapdump-<时间>.prof`；自动化脚本宜显式给出设备侧路径，省得之后猜文件名。
+除非带了 `-g`，系统不会主动在转储前运行 GC。输出文件参数在解析器中可省略，省略后使用 `/data/local/tmp/heapdump-<时间>.prof`；自动化脚本宜显式给出设备侧路径，省得之后猜文件名。
 
 下面的命令用于抓取一次已回收明显垃圾、且包含 PNG 编码 Bitmap 内容的完整 HPROF：
 
@@ -817,7 +814,7 @@ adb pull /data/local/tmp/com.example.app.hprof
 
 #### 调用链中每一层做什么
 
-Android 17 的托管堆路径可以按下面的顺序阅读：
+一次托管堆转储要经过下面这几层，我们按调用顺序读：
 
 | 层 | 入口 | 职责 |
 | --- | --- | --- |
@@ -827,7 +824,7 @@ Android 17 的托管堆路径可以按下面的顺序阅读：
 | 应用进程 | `ActivityThread.handleDumpHeap()` | 按选项运行 GC，并选择 managed、native heap 或 malloc-info 路径 |
 | ART | `Debug.dumpHprofData()` → `art::hprof::DumpHeap()` | 停止托管线程，遍历堆并写 HPROF |
 
-`system_server` 是承载 Android 核心系统服务的进程；Binder 是 Android 的跨进程调用机制。按这张表读，两个常见现象就有了出处：Shell 命令会等待目标进程异步完成；遍历堆和写文件的工作发生在目标应用进程，`system_server` 不经手这部分。
+表里的 `system_server` 是承载 Android 核心系统服务的进程，Binder 是 Android 的跨进程调用机制。按这张表读，两个常见现象就有了出处：Shell 命令会等待目标进程异步完成；遍历堆和写文件的工作发生在目标应用进程，`system_server` 不经手这部分。
 
 <!-- gracker-diagram: ch15-03-13-dumpheap-control-data -->
 ![am dumpheap 的控制调用与文件数据路径](../../assets/diagrams/ch15/ch15-03-13-dumpheap-control-data.png)
@@ -854,7 +851,7 @@ System.runFinalization();
 System.gc();
 ```
 
-该序列发生在调用 `Debug.dumpHprofData()` 之前。它能减少等待回收对象对快照的干扰，也会增加采集前的停顿；业务层有没有泄漏，结论要等转储分析出来。
+该序列发生在调用 `Debug.dumpHprofData()` 之前：它能减少等待回收对象对快照的干扰，也会增加采集前的停顿。至于业务层有没有泄漏，要等转储分析出来才有结论。
 
 随后，`handleDumpHeap()` 根据模式选择一个入口：
 
@@ -875,18 +872,18 @@ HPROF record 是带类型标记和长度的记录单元。`Hprof::Dump()` 在这
 1. 用计数输出器运行 `ProcessHeap(false)`，计算整体大小和最大 record 大小；
 2. 清空访问状态，再由 `DumpToFile()` 或 DDMS（Dalvik Debug Monitor Service，Android 调试监控协议）路径写正式数据。
 
-暂停覆盖计数遍历、正式遍历和文件输出，代价不止一次“扫对象”。耗时受对象数、字段与数组数据量、存储速度、Bitmap 内容和设备状态影响；“每 100 MB 几秒”这类固定数字跨不了设备，采集方案应在目标机型和目标堆规模上实测。
+暂停覆盖计数遍历、正式遍历和文件输出，代价不止一次“扫对象”。耗时受对象数、字段与数组数据量、存储速度、Bitmap 内容和设备状态影响，“每 100 MB 几秒”这类固定数字换台设备就对不上，所以采集方案要在目标机型和目标堆规模上实测。
 
 <!-- gracker-diagram: ch15-03-14-two-pass-pause -->
 ![传统 HPROF 的暂停覆盖计数与正式输出](../../assets/diagrams/ch15/ch15-03-14-two-pass-pause.png)
 
-图：ART 在 GC 互斥与托管线程暂停范围内，先计数，再正式遍历并写文件。 暂停成本受对象、字段、数组、Bitmap 与 I/O 影响；不能用固定毫秒或每百 MB 经验值替代实测。
+图：ART 在 GC 互斥与托管线程暂停范围内，先计数，再正式遍历并写文件。 暂停成本受对象、字段、数组、Bitmap 与 I/O 影响；固定毫秒数或每百 MB 的经验值只能当参考，停顿要在目标机型上实测。
 
-#### Android 17 HPROF 的结构
+#### HPROF 的文件结构
 
-ART 写出的头部 magic（用于识别文件格式的固定字节序列）是 `JAVA PROFILE 1.0.3`，对象 ID 宽度为 4 字节。文件包含字符串与类定义、GC Root、类转储、实例转储、对象数组和基本类型数组等 record。
+我们先看文件头：ART 写出的头部 magic（用于识别文件格式的固定字节序列）是 `JAVA PROFILE 1.0.3`，对象 ID 宽度为 4 字节。文件主体则由字符串与类定义、GC Root、类转储、实例转储、对象数组和基本类型数组等 record 组成。
 
-可以用下面的结构理解文件；写解析器时仍要按 record 的长度和 tag 读取，示意图只用来建立整体印象：
+下面的结构图用来建立整体印象；真要写解析器，仍要按 record 的长度和 tag 读取：
 
 ```text
 Header
@@ -904,9 +901,9 @@ Header
 ART 的实现会在生成堆数据时收集字符串和类信息，再按分析工具需要的顺序组织输出。自行编写裁剪器时，还要处理 Android 扩展 tag（记录类型编号）、分段起止、对象 ID 和交叉引用。
 
 
-#### app、zygote 与 image 只是空间归类
+#### app、zygote 与 image 三类空间
 
-Android 的 `HPROF_HEAP_DUMP_INFO` record 标识对象所在的堆空间。app image 是 ART 为应用预先生成的对象镜像；Zygote space 保存从 Zygote 继承的对象；boot image space 保存核心类库预加载的镜像对象。
+Android 用 `HPROF_HEAP_DUMP_INFO` record 标识对象所在的堆空间，要认得的是三类：app image 是 ART 为应用预先生成的对象镜像，Zygote space 保存从 Zygote 继承的对象，boot image space 保存核心类库预加载的镜像对象。
 
 | 标识 | Android 17 归类规则 |
 | --- | --- |
@@ -914,7 +911,7 @@ Android 的 `HPROF_HEAP_DUMP_INFO` record 标识对象所在的堆空间。app i
 | `HPROF_HEAP_ZYGOTE` | Zygote space 与 Zygote large-object space 中的对象 |
 | `HPROF_HEAP_IMAGE` | boot image space 中的对象 |
 
-zygote 或 boot image 对象很少是应用泄漏的分配主体，但它们可能出现在 GC Root 路径中，相关类和字符串 record 也可能被其他对象引用，所以裁剪 HPROF 时要当心：KOOM 一类工具会用配套的裁剪器和补全器维护文件引用关系，跳过这层维护直接删除二进制区段，很容易得到解析不了、引用断裂的文件。
+zygote 或 boot image 对象很少是应用泄漏的分配主体，但它们可能出现在 GC Root 路径中，相关类和字符串 record 也可能被其他对象引用。所以裁剪 HPROF 时要留神：KOOM 一类工具会用配套的裁剪器和补全器维护文件引用关系，跳过这层维护直接删除二进制区段，很容易得到解析不了、引用断裂的文件。
 
 #### GC Root 和对象遍历
 
@@ -928,7 +925,7 @@ JNI 让 Java/Kotlin 代码与 C/C++ 代码互相调用；JNI global/local 是原
 
 #### 从 Android 11 起的采集链路
 
-`android.java_hprof` 支持 Android 11 及以上版本。管线由 heapprofd（Perfetto 的堆分析守护进程）中的 `JavaHprofProducer` 和目标进程中的 ART Perfetto 插件协作完成：
+完整 HPROF 看完，我们再看 Perfetto 这条管线。`android.java_hprof` 支持 Android 11 及以上版本，管线由 heapprofd（Perfetto 的堆分析守护进程）中的 `JavaHprofProducer` 和目标进程中的 ART Perfetto 插件协作完成：
 
 1. traced（Perfetto 的跟踪服务）把 `JavaHprofConfig` 交给 `JavaHprofProducer`；
 2. producer 根据 `pid` 或 `process_cmdline` 找到目标，读取有效 UID（Linux 用来标识用户身份的数字）并调用 `CanProfile()`；
@@ -938,18 +935,20 @@ JNI 让 Java/Kotlin 代码与 C/C++ 代码互相调用；JNI global/local 是原
 6. 第一次 fork 出来的子进程调用 `daemon()`，再次派生并脱离原会话；最终由孙进程遍历 fork 时刻的堆副本，用 trace writer（向 Perfetto trace 缓冲区写数据的接口） 把 `HeapGraph` 数据包写进 Perfetto trace 缓冲区；
 7. Trace Processor（Perfetto 的导入与 SQL 分析引擎）读取 protobuf 数据包，生成 `heap_graph_*` SQL 表。
 
-Java producer 只负责找进程、做授权和发信号。它不会接收 HPROF 文件描述符，也没有 `ArtHprofParser` 把临时 HPROF 转成 protobuf 的步骤。
+Java producer 只负责找进程、做授权和发信号：它不接收 HPROF 文件描述符，把临时 HPROF 转成 protobuf 的 `ArtHprofParser` 步骤也不存在。
 
-fork 把父进程的暂停范围缩到准备快照和创建子进程的阶段，图遍历由派生进程继续完成。父子进程起初共享物理内存页，某一方修改页面时才复制该页（Copy-on-Write）。因此采集仍有 fork、页表、页面复制、子进程内存和序列化开销，谈不上零成本。这里描述的是普通 `DumpPerfetto()` 信号路径。A17 的 `android.java_hprof.oom` 使用 `DumpPerfettoOutOfMemory()` 与 `ResumeParentPolicy::DEFERRED`，为避免进程组清理杀掉转储子进程，会等子进程完成后再恢复父进程；不能把普通路径的暂停边界推广到 OOME。
+fork 把父进程的暂停范围缩到准备快照和创建子进程的阶段，图遍历由派生进程继续完成。父子进程起初共享物理内存页，某一方修改页面时才复制该页（Copy-on-Write），所以采集仍有 fork、页表、页面复制、子进程内存和序列化开销，谈不上零成本。这里描述的是普通 `DumpPerfetto()` 信号路径。
+
+A17 的 `android.java_hprof.oom` 使用 `DumpPerfettoOutOfMemory()` 与 `ResumeParentPolicy::DEFERRED`：为避免进程组清理杀掉转储子进程，它要等子进程完成后再恢复父进程。所以 OOME 的暂停范围要按这条路径单独看，普通路径的结论套不过去。
 
 <!-- gracker-diagram: ch15-03-16-direct-heap-graph-fork -->
 ![普通 android.java_hprof 的信号与父子进程链路](../../assets/diagrams/ch15/ch15-03-16-direct-heap-graph-fork.png)
 
-图：普通信号路径由 producer 授权与通知，ART 派生进程后直接写 HeapGraph。 图只表示普通 DumpPerfetto()；OOME 另用 DEFERRED 等待子进程，fork/COW 也不等于零成本。
+图：普通信号路径由 producer 授权与通知，ART 派生进程后直接写 HeapGraph。 图只表示普通 DumpPerfetto()；OOME 另用 DEFERRED 等待子进程，fork/COW 同样有开销。
 
 #### TraceConfig 示例
 
-textproto 是 Protocol Buffers 的可读文本写法。下面的配置在数据源启动时立即发起一次采集请求，30 秒后计划第一次追加请求，此后每 60 秒追加一次。请求时点不保证每次都生成完整快照，权限、进程、沙箱和写入质量仍需检查：
+textproto 是 Protocol Buffers 的可读文本写法。下面的配置在数据源启动时立即发起一次采集请求，30 秒后计划第一次追加请求，此后每 60 秒追加一次。请求时点只是计划，每次能否生成完整快照，还要看权限、进程、沙箱和写入质量：
 
 ```protobuf
 buffers {
@@ -976,7 +975,7 @@ data_sources {
 duration_ms: 180000
 ```
 
-有效数据源实例的 `StartDataSource()` 会立即调用一次 `SendSignal()`；实例无效时则直接返回。`dump_interval_ms` 非零时，`dump_phase_ms` 是第一次追加采集前的延迟，只延迟追加采集，开头那份快照不受影响；后续每隔 `dump_interval_ms` 再采一份。
+有效数据源实例的 `StartDataSource()` 会立即调用一次 `SendSignal()`，实例无效时则直接返回。`dump_interval_ms` 非零时，`dump_phase_ms` 是第一次追加采集前的延迟；它只延迟追加采集，开头那份快照照常采集，之后每隔 `dump_interval_ms` 再采一份。
 
 <!-- gracker-diagram: ch15-03-17-continuous-request-times -->
 ![启动请求、phase 延迟与追加采集间隔](../../assets/diagrams/ch15/ch15-03-17-continuous-request-times.png)
@@ -995,11 +994,11 @@ duration_ms: 180000
 | `dump_smaps` | 附带经过路径过滤的 `/proc/self/smaps` 内存映射统计 |
 | `ignored_types` | repeated；从图中排除指定类型，可能改变引用图与 retained size 结果 |
 
-Android 12 及更早版本默认只在数据源启动时扫描 PID；Android 13 及以上默认每轮重扫。配置文件显式写出 `scan_pids_only_on_start`，能避免同一配置在跨版本设备上表现不同。
+Android 12 及更早版本默认只在数据源启动时扫描 PID，Android 13 及以上默认每轮重扫；所以在配置文件里显式写出 `scan_pids_only_on_start`，同一份配置到跨版本设备上就能避免表现不同。
 
 #### `CanProfile()` 如何决定能否采集
 
-`producer_support.cc` 按 build type（系统构建类型）、UID（系统服务使用的身份）、trace session initiator（跟踪会话发起者） 和 `packages.list` 联合判断。`packages.list` 是系统维护的已安装包及其 UID、调试和 profileable 属性清单：
+`producer_support.cc` 按 build type（系统构建类型）、UID（系统服务使用的身份）、trace session initiator（跟踪会话发起者） 和 `packages.list` 联合判断，其中 `packages.list` 是系统维护的已安装包及其 UID、调试和 profileable 属性清单。判断顺序如下：
 
 - 已知的非 `user` 构建（如 `userdebug`、`eng`）会提前允许；
 - user 构建的普通应用按去掉 Android 用户偏移后的 UID 查 `packages.list`；SDK sandbox UID 先映射回所属应用 UID；
@@ -1008,14 +1007,14 @@ Android 12 及更早版本默认只在数据源启动时扫描 PID；Android 13 
 - 平台 UID 提前返回，仅允许 trusted-system initiator，不再经过包与 installer 分支；
 - isolated UID 提前返回，要求 trusted-system 且 `packages.list` 中所有包均为 `profileable` 或 `debuggable`；其他未识别 UID 拒绝。
 
-`profileable_from_shell` 表示应用允许 Shell 发起性能分析，`profileable` 表示允许受信任的系统会话分析，`debuggable` 表示应用允许调试。这组检查与 `am dumpheap` 的 `SET_ACTIVITY_WATCHER`、`enforceDebuggable()` 不是同一套权限模型。排查“抓不到图”时，应同时确认 trace 发起者、应用 Manifest 中的 profileable/debuggable 属性、目标进程 UID 和 installer 条件。
+`profileable_from_shell` 表示应用允许 Shell 发起性能分析，`profileable` 表示允许受信任的系统会话分析，`debuggable` 表示应用允许调试。这组检查和 `am dumpheap` 的 `SET_ACTIVITY_WATCHER`、`enforceDebuggable()` 是两套权限模型，所以排查“抓不到图”时，我们要同时确认 trace 发起者、应用 Manifest 中的 profileable/debuggable 属性、目标进程 UID 和 installer 条件。
 
 
-ART 插件还会在 `DumpPerfetto()` 中检测 Chromium/WebView 的严格 seccomp（限制进程可执行系统调用的沙箱机制）沙箱。命中时会记录 `Chromium seccomp detected, skipping Perfetto heap dump` 并跳过采集，即使 `CanProfile()` 已允许目标也不会生成引用图。排查空报告时，应检查目标进程日志及沙箱类型。
+ART 插件还会在 `DumpPerfetto()` 中检测 Chromium/WebView 的严格 seccomp（限制进程可执行系统调用的沙箱机制）沙箱。命中时会记录 `Chromium seccomp detected, skipping Perfetto heap dump` 并跳过采集，哪怕 `CanProfile()` 已经放行，引用图也不会生成。所以排查空报告时，要同时看目标进程日志及沙箱类型。
 
 ### Perfetto 引用图和完整 HPROF 差在哪
 
-Perfetto 文档把 `android.java_hprof` 的结果称为 ART Heap Dump。它记录类型、对象、大小、root 和对象间引用；通用实例基本类型字段、字符串内容与基本类型数组原始字节不在普通 HeapGraph 中。固定 ART 实现会专项写入 `NativeAllocationRegistry.size`；启用 `bitmap_metadata_values` flag 时，还可写入 Bitmap 的 ID、来源、宽高等元数据，但固定 r1 的 HeapGraph 导入模块尚未消费这些新增 Bitmap 字段。元数据不等于像素：完整 HPROF 也需要显式使用 `-b` 等 Bitmap 转储入口，才会把编码图像带进文件。
+两条管线各自能给出什么，下面放在一起对照。Perfetto 文档把 `android.java_hprof` 的结果称为 ART Heap Dump。它记录类型、对象、大小、root 和对象间引用；通用实例基本类型字段、字符串内容与基本类型数组原始字节，普通 HeapGraph 里都没有。固定 ART 实现会专项写入 `NativeAllocationRegistry.size`；启用 `bitmap_metadata_values` flag 时，还可写入 Bitmap 的 ID、来源、宽高等元数据，不过固定 r1 的 HeapGraph 导入模块尚未消费这些新增 Bitmap 字段。元数据描述的是 Bitmap 本身，像素并不在其中：完整 HPROF 也要显式使用 `-b` 等 Bitmap 转储入口，才会把编码图像带进文件。
 
 Trace Processor 也能导入完整 ART HPROF，导入后填充 HPROF 专用的数据表。这是分析器多支持的一种输入格式；实时 `android.java_hprof` 采集产出的仍是 `HeapGraph` 数据包。
 
@@ -1050,14 +1049,14 @@ Trace Processor 也能导入完整 ART HPROF，导入后填充 HPROF 专用的�
 <!-- gracker-diagram: ch15-03-20-heap-graph-join-keys -->
 ![从目标快照的对象行关联类型与引用](../../assets/diagrams/ch15/ch15-03-20-heap-graph-join-keys.png)
 
-图：先选定对象的进程与快照，再用类型、对象和字段集合 ID 关联其他查询对象。 源对象地址、TP 对象行 id、type_id 与类名各有作用域；同名不同加载器的类型不能仅按名称混算。
+图：先选定对象的进程与快照，再用类型、对象和字段集合 ID 关联其他查询对象。 源对象地址、TP 对象行 id、type_id 与类名各有作用域；同名不同加载器的类型要分开统计，仅凭名称会把它们混在一起。
 
-没有一张名为 `heap_graph` 的采样元信息表。同一 `(upid, graph_sample_ts)` 的全部 `heap_graph_object` 行构成一次 dump，其中 `graph_sample_ts` 是采样时间戳。trace 中包含多次采集时，选图、比较与聚合必须保留进程和时间戳两个键。最大时间戳只表示已导入对象中最新的一份，不证明完整性；先检查 `heap_graph_*` 相关 stats、packet 连续性和采集日志，缺图或截断时不能直接下增长结论。
+采样元信息并没有一张名为 `heap_graph` 的表：同一 `(upid, graph_sample_ts)` 的全部 `heap_graph_object` 行构成一次 dump，`graph_sample_ts` 就是采样时间戳。所以 trace 里有多次采集时，我们选图、比较与聚合都要同时带上进程和时间戳两个键。最大时间戳只表示已导入对象中最新的一份，完整性要另行确认：先检查 `heap_graph_*` 相关 stats、packet 连续性和采集日志，排除了缺图或截断，再下增长结论。
 
 
 #### 统计最新快照中各类的 shallow size
 
-shallow size 只计算对象自身占用的 Java 堆空间。下面的查询为每个进程选取已导入对象中最新的一份图，再按 `type_id` 统计可达对象数与 `self_size`，使不同类加载器中的同名类保持分开：
+shallow size 只计算对象自身占用的 Java 堆空间。下面的查询先为每个进程选取已导入对象中最新的一份图，再按 `type_id` 统计可达对象数与 `self_size`；分组键是 `type_id`，不同类加载器中的同名类因此保持分开：
 
 ```sql
 WITH latest_dump AS (
@@ -1084,11 +1083,11 @@ GROUP BY o.upid, o.graph_sample_ts, o.type_id, class_name
 ORDER BY shallow_size_bytes DESC;
 ```
 
-这个结果回答“类实例自身占了多少 Java 堆”。retained size 还包括仅能通过该对象到达的被支配对象；查询没有计算这部分。
+这个结果回答的是“类实例自身占了多少 Java 堆”。retained size 则把仅能通过该对象到达的被支配对象也算在内，这部分查询没有计算。
 
 #### 用标准库计算 class-level dominated size
 
-retained size 要基于 dominator tree。Perfetto 已提供实现，下面的查询列出 trace 内各进程、各快照的标准库类聚合结果，`LIMIT 50` 为全局排名；若只调查某一份图，应再限定 `upid` 与 `graph_sample_ts`：
+retained size 要基于 dominator tree，Perfetto 已经提供了实现。下面的查询列出 trace 内各进程、各快照的标准库类聚合结果，`LIMIT 50` 是全局排名；只调查某一份图时，要再限定 `upid` 与 `graph_sample_ts`：
 
 ```sql
 INCLUDE PERFETTO MODULE android.memory.heap_graph.heap_graph_class_aggregation;
@@ -1107,11 +1106,11 @@ ORDER BY dominated_size_bytes DESC
 LIMIT 50;
 ```
 
-`dominated_size_bytes` 来自 dominator tree，并按类聚合。入边指其他对象指向当前对象的引用；用“只有一个入边”推算 retained size，碰到共享引用、root、引用环和不可达对象就会得出错误结果。
+`dominated_size_bytes` 来自 dominator tree，并按类聚合。入边指其他对象指向当前对象的引用；若用“只有一个入边”来推算 retained size，碰到共享引用、root、引用环和不可达对象就会得出错误结果。
 
 #### 查看按 root 路径聚合的类树
 
-定位某类对象经哪类 root 路径存活时，可以使用 class summary tree 模块。下例返回各图的路径树节点并作全局 Top 100 排序；比较某份图时仍须固定 `upid` 和 `graph_sample_ts`：
+要定位某类对象经哪类 root 路径存活，我们可以用 class summary tree 模块。下例返回各图的路径树节点并作全局 Top 100 排序；比较某份图时仍须固定 `upid` 和 `graph_sample_ts`：
 
 ```sql
 INCLUDE PERFETTO MODULE android.memory.heap_graph.class_summary_tree;
@@ -1132,14 +1131,14 @@ ORDER BY cumulative_size DESC
 LIMIT 100;
 ```
 
-表中的 `parent_id` 组成按最短 root 路径聚合后的树，`cumulative_size` 是节点及其后代的总和。flamegraph（火焰图） 会用层级块展示这些路径及其大小；这里的类路径树与单对象 dominator tree 含义不同，阅读时不要混用。
+表中的 `parent_id` 组成按最短 root 路径聚合后的树，`cumulative_size` 是节点及其后代的总和。flamegraph（火焰图） 会用层级块展示这些路径及其大小；不过这里的类路径树与单对象 dominator tree 含义不同，阅读时要把两者分开。
 
 
 ### 工具选择与采集流程
 
 #### 需要完整对象值
 
-在可控的调试环境中使用 Android Studio Memory Profiler、`am dumpheap` 或进程内 `Debug.dumpHprofData()`。采集前确认：
+需要完整的对象值时，我们在可控的调试环境里使用 Android Studio Memory Profiler、`am dumpheap` 或进程内 `Debug.dumpHprofData()`。采集前先确认：
 
 - 目标进程是否属于预期 Android 用户或工作资料（user/profile）；
 - 是否需要 `-g`，以及能否接受额外 GC；
@@ -1152,29 +1151,29 @@ LIMIT 100;
 
 #### 需要时间关联或较短的父进程停顿
 
-使用 `android.java_hprof`，并把采集点与这些事件放在同一条 Perfetto trace 中：
+这时改用 `android.java_hprof`，并把采集点与这些事件放在同一条 Perfetto trace 中：
 
 - `art`/GC 事件；
 - `process_stats`、内存计数器与 LMK 相关事件；
 - 主线程调度、Binder 和帧时间；
 - native heap 问题需要另行启用的 `android.heapprofd`。
 
-Java heap graph 和 native allocation profile（原生内存分配采样） 是两个数据源。Java 对象的 `native_size` 只反映 `NativeAllocationRegistry` 登记给该对象的近似原生内存值，替代不了 native heap 分配采样。
+Java heap graph 和 native allocation profile（原生内存分配采样） 是两个数据源：Java 对象的 `native_size` 只反映 `NativeAllocationRegistry` 登记给该对象的近似原生内存值，替代不了 native heap 分配采样。
 
 #### KOOM fork-dump 的适用条件
 
 KOOM 2.2.1 的 `ForkJvmHeapDumper` 源码执行 `suspendAndFork()`：子进程调用 `Debug.dumpHprofData(path)`，父进程走 `resumeAndWait(pid)`。`ForkStripHeapDumper` 在这条路径上安装 HPROF 裁剪逻辑，仓库同时提供用于处理裁剪产物的 `koom-fill-crop.jar`。
 
-这些代码依赖 ART 内部实现和版本适配。入口会调用 `sdkVersionMatch()` 读取 KOOM 公共配置中的版本检查结果，不支持时拒绝转储。源码中存在 fork 设计，但据此认定 KOOM 已适配 Android 17，或者推出一个固定的毫秒级停顿，都站不住。
+这些代码依赖 ART 内部实现和版本适配：入口会调用 `sdkVersionMatch()` 读取 KOOM 公共配置中的版本检查结果，不支持时拒绝转储。源码里是有 fork 设计的，但凭这一点既认定不了 KOOM 已适配 Android 17，也推不出一个固定的毫秒级停顿。
 
-接入 Android 17 时，要核对 KOOM 版本、ART 私有符号与实现、目标厂商 ROM（厂商定制的系统镜像）、子进程资源占用、文件可解析性和失败回退。
+接入 Android 17 时，我们要逐项核对 KOOM 版本、ART 私有符号与实现、目标厂商 ROM（厂商定制的系统镜像）、子进程资源占用、文件可解析性和失败回退。
 
 <!-- gracker-diagram: ch15-03-23-koom-adaptation-gates -->
 ![KOOM fork dump 的适配门槛与父子路径](../../assets/diagrams/ch15/ch15-03-23-koom-adaptation-gates.png)
 
-图：KOOM 固定版本先检查适配，再分别执行父进程恢复/等待与子进程堆转储。 图依据 2.2.1 源码，不证明已适配 Android 17；恢复托管线程不等于调用线程立即返回，也不保证固定停顿。
+图：KOOM 固定版本先检查适配，再分别执行父进程恢复/等待与子进程堆转储。 图依据 2.2.1 源码，是否已适配 Android 17 仍要核对；托管线程恢复后，调用线程未必立即返回，停顿时长也不保证固定。
 
-Perfetto ART Heap Graph 自身也使用 fork。只需要引用图和时间轴时，可先评估系统数据源；需要完整 HPROF、第三方告警策略或定制裁剪时，再评估 KOOM 一类方案。
+Perfetto ART Heap Graph 自身也使用 fork。只需要引用图和时间轴时，可以先评估系统数据源；需要完整 HPROF、第三方告警策略或定制裁剪时，再评估 KOOM 一类方案。
 
 ### 源码核对清单
 
@@ -1188,7 +1187,7 @@ Perfetto ART Heap Graph 自身也使用 fork。只需要引用图和时间轴时
 6. `art/perfetto_hprof/perfetto_hprof.cc`：pipe listener、fork、父进程恢复和派生进程写 packet；
 7. `profiler_tables.py` 与 `android.memory.heap_graph.*` SQL 模块：表列、采样键和 dominator 聚合。
 
-这条清单把“命令是否发出”“目标为何拒绝”“进程在哪里停”“产物含哪些数据”“SQL 为何算错”分到对应源码层，排查时不必把所有失败都归到 HPROF 解析器。
+这条清单把“命令是否发出”“目标为何拒绝”“进程在哪里停”“产物含哪些数据”“SQL 为何算错”分到对应源码层，排查时我们先问失败落在哪一层，也就不会把所有失败都归到 HPROF 解析器。
 
 
 ## 版本与实现边界
