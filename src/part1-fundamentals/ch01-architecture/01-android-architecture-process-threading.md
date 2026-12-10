@@ -231,17 +231,15 @@ consolidated_from:
 
 # Android 分层架构、进程模型与线程协作
 
-Android 的“五层架构”按职责划分系统组件，并不对应五个严格套叠的进程。我们从一个应用进程说起：它同时装着应用代码、Framework 客户端代码、ART 和原生库；`system_server` 既运行 Java 系统服务，也加载 JNI 庂；SurfaceFlinger 是独立的显示合成服务进程；HAL 既可能通过 Binder 提供跨进程服务，也可能在旧实现中作为共享库加载到调用方进程。
+Android 的“五层架构”按职责划分系统组件，而进程的划分是另一回事：同一个进程里常常横跨好几层。我们从一个应用进程说起：它同时装着应用代码、Framework 客户端代码、ART 和原生库；`system_server` 既运行 Java 系统服务，也加载 JNI 库；SurfaceFlinger 是独立的显示合成服务进程；HAL 既可能通过 Binder 提供跨进程服务，也可能在旧实现中作为共享库加载到调用方进程。
 
-这种分层仍适合用来确定排查方向。面对一次卡顿、启动慢或硬件访问延迟，我们先确定工作发生在哪个进程，再确认它通过 Binder、JNI、系统调用还是 HAL 接口进入下一个模块。进程、接口和调度状态共同构成证据，单看“属于哪一层”不足以定位问题。
+这套分层照样适合用来定排查方向。面对一次卡顿、启动慢或硬件访问延迟，我们先确定工作发生在哪个进程，再确认它通过 Binder、JNI、系统调用还是 HAL 接口进入下一个模块；进程、接口和调度状态放在一起看，“属于哪一层”只是起点。再往下，先确认一次调用跨越了哪些系统层，然后沿进程生命周期和线程调度去找等待、抢占或回收发生的位置。这三条线合起来，才能说清一次系统行为最后落在哪个进程、哪条线程、哪段资源范围上。
 
-定位架构问题时，先确认调用跨越了哪些系统层，再沿进程生命周期和线程调度寻找等待、抢占或回收发生的位置。三条线共同决定一次系统行为最终落在哪个进程、哪条线程以及哪个资源边界。
-
-> 源码基线：AOSP `android-17.0.0_r1`；内核 Android Common Kernel（ACK）`android17-6.18-2026-06_r6`。量产设备通常还会在 ACK 之上叠加片上系统（SoC）驱动、通用内核镜像（Generic Kernel Image，GKI）厂商模块与厂商调度策略，公共内核源码标签替代不了设备自己的内核提交版本与配置。
+> 源码基线：AOSP `android-17.0.0_r1`；内核 Android Common Kernel（ACK）`android17-6.18-2026-06_r6`。量产设备通常还会在 ACK 之上叠加片上系统（SoC）驱动、通用内核镜像（Generic Kernel Image，GKI）厂商模块与厂商调度策略，设备实际使用的内核提交版本与配置，以设备自己的构建为准。
 
 ## 系统分层、进程边界与跨层接口
 
-这一节先回答三个问题：五层各自解决什么，启动过程怎样把它们连成一个系统，跨层接口有哪几类。后面两节讨论进程与线程时，坐标仍从这里出发。
+这一节先回答三个问题：五层各自解决什么，启动过程怎样把它们连成一个系统，跨层接口有哪几类。后面两节讲进程与线程时，用的也是这里建立起来的那张图。
 
 ### 五层分别解决什么问题
 
@@ -279,7 +277,7 @@ flowchart TB
 
 ### 启动过程把这些层连在一起
 
-init 进程仍按 first stage、SELinux 访问控制初始化、second stage 三步执行。第二阶段的 init 解析 `.rc` 配置并启动 Zygote（预加载 Android 运行环境、用于派生应用进程的模板进程）、SurfaceFlinger 等服务；Zygote（用于派生应用进程的模板进程） 随后预加载常用类和资源，通过 `fork` 创建 `system_server`，再进入 socket 循环，等待创建应用进程的请求。
+开机后，init 进程按 first stage、SELinux 访问控制初始化、second stage 三步走完。第二阶段的 init 解析 `.rc` 配置，启动 Zygote（预加载 Android 运行环境、用于派生应用进程的模板进程）、SurfaceFlinger 等服务。Zygote 随后预加载常用类和资源，通过 `fork` 创建 `system_server`，再进入 socket 循环，等待创建应用进程的请求。
 
 `frameworks/base/core/java/com/android/internal/os/ZygoteInit.java` 的 `main()` 给出了这条顺序：
 
@@ -288,9 +286,9 @@ init 进程仍按 first stage、SELinux 访问控制初始化、second stage 三
 3. 主 Zygote 调用 `forkSystemServer()`。
 4. 父进程进入 `zygoteServer.runSelectLoop()` 接收后续进程创建（fork）请求。
 
-这一步里要分清两个层级的关系：“init 管理 Zygote”和“Zygote 创建 system_server”。`init.zygote64.rc` 把 `zygote` 服务定义为 `/system/bin/app_process64 ... --zygote --start-system-server --socket-name=zygote`，`init.rc` 的 `zygote-start` 再执行 `start zygote`——init 直接管理的是 Zygote 进程。[来源: https://juejin.cn/post/7679264879620374568；已验证: system/core/rootdir/init.zygote64.rc 与 init.rc @ android-17.0.0_r1] 而 `system_server` 的直接创建点在 Zygote：`ZygoteInit.main()` 完成预加载和 `new ZygoteServer(...)` 后，在进入 `zygoteServer.runSelectLoop()` 前执行 `forkSystemServer()`，并不走普通应用冷启动时由 `system_server` 请求 Zygote socket 的后续 fork 路径。[已验证: frameworks/base/core/java/com/android/internal/os/ZygoteInit.java @ android-17.0.0_r1]
+读这段顺序时，容易把两层关系混在一起：init 管的是 Zygote 进程，`system_server` 则是 Zygote 创建的。我们分开看。`init.zygote64.rc` 把 `zygote` 服务定义为 `/system/bin/app_process64 ... --zygote --start-system-server --socket-name=zygote`，`init.rc` 的 `zygote-start` 再执行 `start zygote`，所以 init 直接管理的是 Zygote 进程。[来源: https://juejin.cn/post/7679264879620374568；已验证: system/core/rootdir/init.zygote64.rc 与 init.rc @ android-17.0.0_r1] `system_server` 的创建点则在 Zygote 里：`ZygoteInit.main()` 完成预加载和 `new ZygoteServer(...)` 后，先执行 `forkSystemServer()`，再进入 `zygoteServer.runSelectLoop()`；由 `system_server` 向 Zygote socket 请求 fork 的那条路径，要到后面普通应用冷启动时才用得上。[已验证: frameworks/base/core/java/com/android/internal/os/ZygoteInit.java @ android-17.0.0_r1]
 
-`system_server` 子进程最终进入 `SystemServer.main()`。下面的 Android 17 服务启动骨架比旧资料常列的三组多出第四个 `startApexServices()`，对应 APEX 可更新系统模块的服务阶段。
+`system_server` 子进程最终进入 `SystemServer.main()`。Android 17 的服务启动骨架比旧资料常列的三组多出第四个 `startApexServices()`，对应 APEX 可更新系统模块的服务阶段。
 
 进入 `SystemServer.main()` 之前，子进程路径会先把 Zygote 模板进程改造成 `system_server` 身份。`nativeForkSystemServer()` 在 `pid == 0` 分支调用 `SpecializeCommon(..., is_system_server=true, ...)`，处理系统服务的控制组与 task profile、补充组和资源限制、seccomp、`setresgid()`/`setresuid()`、capabilities、SELinux context 和 post-fork hooks；`handleSystemServerProcess()` 随后经 `ZygoteInit.zygoteInit()`、`RuntimeInit.applicationInit()` 找到 `com.android.server.SystemServer.main()`。[来源: https://juejin.cn/post/7679264879620374568；已验证: frameworks/base/core/jni/com_android_internal_os_Zygote.cpp、ZygoteInit.java 与 RuntimeInit.java @ android-17.0.0_r1]
 
@@ -304,13 +302,13 @@ init 进程仍按 first stage、SELinux 访问控制初始化、second stage 三
 
 我们可以按四段读 `run()` 的骨架：先设置系统进程规则，例如 Binder 阻塞告警、SQLite/Parcel 策略、Binder 后台调度与最大线程数；再准备主线程 Looper 与 `SystemServerInitThreadPool`；随后加载 `android_servers`、建立 System Context/System UI Context 并执行每进程 Mainline 模块初始化；最后创建 `SystemServiceManager`，进入 `startBootstrapServices()`、`startCoreServices()`、`startOtherServices()`、`startApexServices()`。[来源: https://juejin.cn/post/7681897078311108623；已验证: frameworks/base/services/java/com/android/server/SystemServer.java @ android-17.0.0_r1]
 
-`SystemServiceManager` 建立后，只是 `system_server` 内部的 Java 管理对象和 `LocalServices` 条目。它的 `startService(Class<T>)` 用 `Context` 构造 `SystemService`、记录到 `mServices`，再调用该服务的 `onStart()`；它管的是已纳管 `SystemService` 的启动和 Boot Phase/User 生命周期分发，创建顺序仍由 `SystemServer.run()` 的调用序列决定，遗留服务的创建也未必经过它。[来源: https://juejin.cn/post/7681897078311108623；已验证: frameworks/base/services/core/java/com/android/server/SystemServiceManager.java @ android-17.0.0_r1]
+`SystemServiceManager` 建立后，是 `system_server` 内部的一个 Java 管理对象，同时登记为 `LocalServices` 条目。它的 `startService(Class<T>)` 用 `Context` 构造 `SystemService`、记录到 `mServices`，再调用该服务的 `onStart()`。它管的是已纳管 `SystemService` 的启动和 Boot Phase/User 生命周期分发；服务创建的顺序仍由 `SystemServer.run()` 的调用序列决定，遗留服务的创建也未必经过它。[来源: https://juejin.cn/post/7681897078311108623；已验证: frameworks/base/services/core/java/com/android/server/SystemServiceManager.java @ android-17.0.0_r1]
 
 排查 `system_server` 启动卡顿时，我们先分清三条执行路径：主线程按 `SystemServer.run()` 控制总体顺序，末尾进入 `Looper.loop()`；Binder 线程池接收远端 transaction，各自独立于主 Looper 的顺序；`SystemServerInitThreadPool` 和各服务自有线程承载允许并行或服务内部的工作。[来源: https://juejin.cn/post/7681897078311108623；已验证: frameworks/base/services/java/com/android/server/SystemServer.java 与 frameworks/base/services/core/java/com/android/server/SystemServiceManager.java @ android-17.0.0_r1]
 
-所以 `Looper.loop()` 只说明主启动控制流进入了长期消息循环；要判断“Framework 全部 ready”，我们还要结合 `SystemServerTiming`/trace tag、具体服务的 `StartService ...` 片段、Binder 线程状态和 Boot Phase/`systemReady()` 事件，单看某个线程是否活跃判断不了。[来源: https://juejin.cn/post/7681897078311108623；已验证: frameworks/base/services/java/com/android/server/SystemServer.java 与 frameworks/base/services/core/java/com/android/server/SystemServiceManager.java @ android-17.0.0_r1]
+所以看到 `Looper.loop()`，只说明主启动控制流进入了长期消息循环。要判断“Framework 全部 ready”，我们还要结合 `SystemServerTiming`/trace tag、具体服务的 `StartService ...` 片段、Binder 线程状态和 Boot Phase/`systemReady()` 事件一起看；某个线程是否活跃，本身只是一条线索。[来源: https://juejin.cn/post/7681897078311108623；已验证: frameworks/base/services/java/com/android/server/SystemServer.java 与 frameworks/base/services/core/java/com/android/server/SystemServiceManager.java @ android-17.0.0_r1]
 
-排查时可以把进程树、socket 和死亡重启分开取证：`ps -A -o PID,PPID,NAME,ARGS`（或 `/proc/<pid>/status` 的 `PPid`）用于确认 `system_server` 的父进程是否指向 Zygote；Zygote socket 只解释后续应用进程 fork 请求；若 `system_server` 退出，Zygote 的 SIGCHLD 处理路径会 `waitpid()` 匹配 `gSystemServerPid` 并杀死 Zygote，让 init 的 Zygote 服务监督链路接管后续重启。[已验证: frameworks/base/core/jni/com_android_internal_os_Zygote.cpp 与 system/core/rootdir/init.zygote64.rc @ android-17.0.0_r1]
+排查时，进程树、socket 和死亡重启可以分开看：`ps -A -o PID,PPID,NAME,ARGS`（或 `/proc/<pid>/status` 的 `PPid`）用来确认 `system_server` 的父进程是否指向 Zygote；Zygote socket 只解释后续应用进程的 fork 请求；`system_server` 一旦退出，Zygote 的 SIGCHLD 处理路径会 `waitpid()` 匹配 `gSystemServerPid` 并杀死 Zygote，后续重启交给 init 的 Zygote 服务监督链路接管。[已验证: frameworks/base/core/jni/com_android_internal_os_Zygote.cpp 与 system/core/rootdir/init.zygote64.rc @ android-17.0.0_r1]
 
 ```java
 // AOSP android-17.0.0_r1
@@ -321,15 +319,15 @@ startOtherServices(t);
 startApexServices(t);
 ```
 
-这段代码证明的是启动分组和调用顺序；各组内部允许并行的工作可以交给专门线程或 `SystemServerInitThreadPool`。排查开机耗时时，我们从 `SystemServerTiming`、init 服务事件和具体线程的时间片还原实际执行。
+这段代码给出的是启动分组和调用顺序；各组内部允许并行的工作，可以交给专门线程或 `SystemServerInitThreadPool`。排查开机耗时时，我们从 `SystemServerTiming`、init 服务事件和具体线程的时间片还原实际执行。
 
-应用冷启动还会经过另一个方向：应用或 Launcher 通过 Binder 请求 `system_server` 中的 Activity/Task 管理服务，系统服务通过 Zygote socket 请求创建进程，子进程进入 `ActivityThread.main()`，再通过 Binder 向 `system_server` 完成 attach。这条路径同时用了 Binder 和本地 socket，整条统称为“Binder 调用”并不准确。
+应用冷启动走的是另一个方向：应用或 Launcher 通过 Binder 请求 `system_server` 中的 Activity/Task 管理服务，系统服务再通过 Zygote socket 请求创建进程，子进程进入 `ActivityThread.main()`，最后通过 Binder 向 `system_server` 完成 attach。这条路径上 Binder 和本地 socket 各管一段，笼统叫成“Binder 调用”会把中间那段本地 socket 漏掉。
 
-### 三类跨边界接口
+### 三类跨层接口
 
 #### Binder：跨进程传递控制命令
 
-Binder 由用户态 `libbinder` 与内核 Binder 驱动共同完成。`frameworks/native/libs/binder/ProcessState.cpp` 定义了接收 Binder 事务的映射区，以及通过 `BINDER_SET_MAX_THREADS` 写入驱动的动态线程上限：
+Binder 由用户态 `libbinder` 与内核 Binder 驱动共同完成。要看 Binder 线程数是怎么长出来的，先看 `frameworks/native/libs/binder/ProcessState.cpp`：它定义了接收 Binder 事务的映射区，以及通过 `BINDER_SET_MAX_THREADS` 写入驱动的动态线程上限：
 
 ```cpp
 // AOSP android-17.0.0_r1
@@ -337,7 +335,9 @@ Binder 由用户态 `libbinder` 与内核 Binder 驱动共同完成。`framework
 #define DEFAULT_MAX_BINDER_THREADS 15
 ```
 
-`DEFAULT_MAX_BINDER_THREADS = 15` 限的是驱动允许动态请求的最大增线程数；进程内 Binder 线程总数要另算——`ProcessState::startThreadPool()` 启动的池中首个线程，以及手工调用 `IPCThreadState::joinThreadPool()` 的线程，都排在 15 个名额之外。默认路径下，内核通过 `BR_SPAWN_LOOPER` 请求用户态增加线程，前提是同时满足：没有等待线程、没有尚未完成的增线程请求、驱动已请求启动的线程数低于 `max_threads`，且当前线程已进入 Binder looper。ACK 还提供 `trace_android_vh_binder_spawn_new_thread()` 钩子；钩子设置 `force_spawn` 后，可以绕过这组默认判断，设备上的实际行为还要核对厂商实现。另外，`setThreadPoolMaxThreadCount()` 用 `BINDER_SET_MAX_THREADS` 配置驱动，线程池启动后，这个上限便失去了下调的空间。
+`DEFAULT_MAX_BINDER_THREADS = 15` 限的是驱动允许动态请求的最大增线程数；进程内 Binder 线程总数要另算——`ProcessState::startThreadPool()` 启动的池中首个线程，以及手工调用 `IPCThreadState::joinThreadPool()` 的线程，都排在 15 个名额之外。默认路径下，内核通过 `BR_SPAWN_LOOPER` 请求用户态增加线程，前提是同时满足：没有等待线程、没有尚未完成的增线程请求、驱动已请求启动的线程数低于 `max_threads`，且当前线程已进入 Binder looper。
+
+ACK 还提供 `trace_android_vh_binder_spawn_new_thread()` 钩子；钩子设置 `force_spawn` 后，可以绕过这组默认判断，设备上的实际行为还要核对厂商实现。另外，`setThreadPoolMaxThreadCount()` 用 `BINDER_SET_MAX_THREADS` 配置驱动，线程池启动后，这个上限便失去了下调的空间。
 
 “应用用 4 到 8 个、系统服务用 30 到 50 个”这类通用建议，这两个常量给不出来：线程数太少会让长事务阻塞后续请求，太多又会推高并发、锁竞争和内存成本。动手调整前，我们先用 Perfetto 系统跟踪和服务日志确认：
 
@@ -348,44 +348,44 @@ Binder 由用户态 `libbinder` 与内核 Binder 驱动共同完成。`framework
 
 Binder 事务数据由驱动从发送方用户空间复制到接收方可映射的 Binder 缓冲区，常被概括为“一次拷贝”。但端到端延迟由整条请求决定：文件描述符转换、对象解析、权限检查、线程调度和目标服务执行，都在“一次拷贝”之外各自产生开销。
 
-SELinux 也在 Binder 事务路径上参与授权。ACK `android17-6.18-2026-06_r6` 的 `security/selinux/hooks.c` 中，`selinux_binder_transaction()` 会检查 `BINDER__CALL`；当前线程的 SELinux 安全标识符（SID）与事务发起方凭据的 SID 不同时，还会先检查 `BINDER__IMPERSONATE`，通过后再检查 `BINDER__CALL`。这里比较的就是 SID，结论也就到 SID 为止，推广到任意凭据字段差异并不成立。源码能证明的，是这些检查与条件存在；要写出固定的纳秒开销，需要同设备、同策略与同负载的测量（measure）。
+SELinux 也在 Binder 事务路径上参与授权。ACK `android17-6.18-2026-06_r6` 的 `security/selinux/hooks.c` 中，`selinux_binder_transaction()` 会检查 `BINDER__CALL`；当前线程的 SELinux 安全标识符（SID）与事务发起方凭据的 SID 不同时，还会先检查 `BINDER__IMPERSONATE`，通过后再检查 `BINDER__CALL`。这里比较的只有 SID，结论也就只到 SID 这一层。所以这段源码能说明的，就是这几项检查及其触发条件；至于固定的纳秒开销，要在同一设备、同一策略和同一负载下测量（measure）才有依据。
 
-在启用 A/B 系统更新服务的设备上，`android.os.UpdateEngine` 是 Framework 客户端：它通过 `ServiceManager` 获取 `android.os.UpdateEngineService`，再经 Binder 转发请求。服务端由 init 启动为 `/system/bin/update_engine` 原生进程，并在 `DaemonAndroid::OnInit()` 中注册 Binder 服务，执行升级的服务端不在 `system_server`。该 Java 类带有 `@SystemApi` 和 `@hide`，不能按普通 SDK 公开 API 使用。排查时，先在设备进程列表中确认 `update_engine`，再沿 Binder 事务查看调用方和服务端线程；Java 包名不能代替进程证据。[来源: 2026-11-03-77028958-AOSP 14 OTA 升级指导（三）：.md；已验证: frameworks/base/core/java/android/os/UpdateEngine.java、system/update_engine/update_engine.rc 与 system/update_engine/aosp/daemon_android.cc @ android-17.0.0_r1]
+在启用 A/B 系统更新服务的设备上，`android.os.UpdateEngine` 是 Framework 客户端：它通过 `ServiceManager` 获取 `android.os.UpdateEngineService`，再经 Binder 转发请求。服务端由 init 启动为 `/system/bin/update_engine` 原生进程，并在 `DaemonAndroid::OnInit()` 中注册 Binder 服务，执行升级的服务端不在 `system_server`。该 Java 类带有 `@SystemApi` 和 `@hide`，使用时按 System API 对待，别当成普通 SDK 公开 API。排查时，先在设备进程列表中确认 `update_engine`，再沿 Binder 事务查看调用方和服务端线程；Java 包名只用来找线索。[来源: 2026-11-03-77028958-AOSP 14 OTA 升级指导（三）：.md；已验证: frameworks/base/core/java/android/os/UpdateEngine.java、system/update_engine/update_engine.rc 与 system/update_engine/aosp/daemon_android.cc @ android-17.0.0_r1]
 
 #### JNI：同一进程里的托管代码与原生代码边界
 
-JNI 是同一进程内从 ART 托管执行环境进入原生函数的应用二进制接口（ABI）边界——跨过这条边界，进程还是原来那个，Binder 与内核态切换也都不会自动发生。它的成本来自调用约定、线程状态转换、引用管理、参数转换、数组或字符串的复制或固定，以及原生函数自身的工作。
+JNI 是同一进程内从 ART 托管执行环境进入原生函数的应用二进制接口（ABI）。跨过这条线，进程还是原来那个，Binder 与内核态切换也都不会顺带发生。它的成本来自调用约定、线程状态转换、引用管理、参数转换、数组或字符串的复制或固定，以及原生函数自身的工作。
 
-优化 JNI 时优先减少跨边界次数和数据转换：
+优化 JNI 时，优先减少跨这条线的调用次数和数据转换：
 
 - 循环中的细粒度调用可以改成一次批量调用，但要同时评估额外内存与延迟。
 - 大块二进制数据可以评估直接缓冲区（direct buffer）或其他共享表示，避免反复构造 Java 对象。
-- `@FastNative` 与 `@CriticalNative` 从 Android 14（API 34）起是经 CTS 测试的公开 API，满足约束的应用代码可以使用；能省多少要靠目标设备实测，固定倍数估不出来。
+- `@FastNative` 与 `@CriticalNative` 从 Android 14（API 34）起是经 CTS 测试的公开 API，满足约束的应用代码可以使用；能省多少要靠目标设备实测，别引用固定倍数。
 
 两种注解互斥，同一个方法只选其一。`@CriticalNative` 只适用于没有托管对象参数、返回值或隐式 `this` 的原生方法，并改变 JNI ABI：原生实现的签名不带 `JNIEnv` 和 `jclass`。注解执行期间，GC 失去了按普通 JNI 路径挂起该线程的手段，可能因此受阻；所以方法要短小、耗时有界，大量 I/O 和可能长期持有的原生锁都要避开。
 
 兼容旧设备时还要区分 Android 系统版本：Android 8–13 已有相关实现，但没有 Android 14 起的 CTS 保证；Android 8–11 必须通过 `RegisterNatives` 显式注册，Android 12 起才支持动态查找，官方仍建议显式注册。Android 7 及以下会忽略这些注解，`@CriticalNative` 的 ABI 不匹配可能导致参数传递错误和崩溃。[JNI tips](https://developer.android.com/ndk/guides/jni-tips#fast_critical_native) 给出了这些限制。
 
-是否值得调整，要用目标设备上的基准和调用栈判断：空 JNI 基准测出的纳秒数，代表不了包含字符串、数组、锁和 I/O 的业务调用。
+是否值得调整，要用目标设备上的基准和调用栈判断：空 JNI 基准测出的纳秒数只对应空调用，包含字符串、数组、锁和 I/O 的业务调用要另外实测。
 
 #### 系统调用与共享缓冲区：大量数据通常走另一条路径
 
-高吞吐数据不适合反复塞进 Binder `Parcel`。图形、相机和音频通常用 Binder 传递控制命令，再用 BufferQueue、DMA-BUF、共享内存、FMQ 或硬件缓冲区传递数据和同步信息。
+高吞吐数据不适合反复塞进 Binder `Parcel`：图形、相机和音频通常用 Binder 传递控制命令，再用 BufferQueue、DMA-BUF、共享内存、FMQ 或硬件缓冲区传递数据和同步信息。
 
 这类问题要把控制命令、缓冲区生命周期和同步栅栏分开观察。一次相机请求可以很快完成 Binder 往返，却仍然长时间等待传感器、ISP 或缓冲区同步栅栏；一次显示提交也可能在 SurfaceFlinger 侧很短，而 GPU 或 HWC 的完成时间更晚。
 
 ### Treble、HIDL 与 Stable AIDL
 
-HIDL 与 AIDL 都用于定义跨进程或 HAL 接口，但生成的传输代码与兼容规则不同。Project Treble 从 Android 8.0 开始约束系统框架与厂商实现之间的接口。VINTF 清单描述一方提供的接口，兼容性矩阵描述另一方要求的接口：设备清单要匹配框架兼容性矩阵，框架清单要匹配设备兼容性矩阵。两组匹配共同约束 `system` 与 `vendor` 分区的组合。Treble 提供只更新系统框架所需的稳定接口，但不保证任意系统框架与任意厂商实现都能组合，具体组合仍要通过 VINTF 与兼容性测试。
+HIDL 与 AIDL 都用于定义跨进程或 HAL 接口，生成的传输代码与兼容规则各不相同。Project Treble 从 Android 8.0 开始约束系统框架与厂商实现之间的接口：VINTF 清单描述一方提供的接口，兼容性矩阵描述另一方要求的接口，设备清单要匹配框架兼容性矩阵，框架清单要匹配设备兼容性矩阵，两组匹配共同约束 `system` 与 `vendor` 分区的组合。所以 Treble 提供的是只更新系统框架所需的稳定接口；任意系统框架与任意厂商实现能否组合，仍要通过 VINTF 与兼容性测试来确认。
 
 HIDL 时代需要区分两种传输：
 
 - 服务化（binderized）HIDL HAL 以服务进程运行，常使用 `/dev/hwbinder`。
 - 直通式（passthrough）HIDL HAL 以共享库加载到调用方进程，调用路径中没有独立 HAL 服务进程。
 
-在 Android 17 基线下，HIDL 已废弃，既有实现仍受支持；新 HAL 接口应优先使用 Stable AIDL，上游接口仍为 HIDL 时则按该接口实现。用于 `system`/`vendor` 边界的 AIDL HAL 以 Binder 服务运行，需要在类型上声明 `@VintfStability`，在 `aidl_interface` 中设置 `stability: "vintf"`，加入 VINTF 清单并满足接口冻结等 VTS 检查。旧 HIDL HAL 仍可能为了兼容已有 vendor 镜像而保留；即便在 Android 17 设备上，仅凭系统版本也判断不了全部 HAL 是否都已迁移。
+在 Android 17 基线下，HIDL 已废弃，既有实现仍受支持；新 HAL 接口应优先使用 Stable AIDL，上游接口仍为 HIDL 时则按该接口实现。用于 `system` 与 `vendor` 分区之间的 AIDL HAL 以 Binder 服务运行，需要在类型上声明 `@VintfStability`，在 `aidl_interface` 中设置 `stability: "vintf"`，加入 VINTF 清单并满足接口冻结等 VTS 检查。旧 HIDL HAL 仍可能为了兼容已有 vendor 镜像而保留，所以就算是 Android 17 设备，HAL 是否已全部迁移，光凭系统版本号也看不出来。
 
-Stable AIDL 还约束接口所用的语言后端。vendor 原生代码应使用 NDK 后端并链接 `libbinder_ndk`，通过 `/dev/binder` 通信；不稳定的 `libbinder` C++ 接口只对 `system`/`system_ext` 开放。Java 后端从 vendor 分区连不到 ServiceManager；API 34 之后，新增的 System API 也对 vendor 分区关闭。这些分区与后端限制，接口稳定性声明替代不了。
+Stable AIDL 还约束接口所用的语言后端。vendor 原生代码应使用 NDK 后端并链接 `libbinder_ndk`，通过 `/dev/binder` 通信；不稳定的 `libbinder` C++ 接口只对 `system`/`system_ext` 开放。Java 后端从 vendor 分区连不到 ServiceManager；API 34 之后，新增的 System API 也对 vendor 分区关闭。声明了接口稳定性，这些分区与后端限制照样要遵守。
 
 排查 HAL 延迟时，我们按实际传输模式走：
 
@@ -394,7 +394,7 @@ Stable AIDL 还约束接口所用的语言后端。vendor 原生代码应使用 
 3. 直通式实现留在调用方进程，检查原生调用栈和共享库内部等待。
 4. 涉及大量数据传输的请求继续追踪缓冲区、FMQ、DMA-BUF 与驱动事件，控制命令的回复只是中途站。
 
-### Android 15 到 Android 17 的三个架构边界
+### Android 15 到 Android 17 的三个架构变化
 
 #### 16 KB 页大小
 
@@ -416,17 +416,17 @@ Mainline 把一部分系统组件封装为 APEX 或 APK，使它们可以通过 
 
 官方文档注明，Android 11 及以下版本的 Mainline 支持已于 2025 年第四季度结束。分析旧设备时，还要核对其模块更新支持状态。[Mainline 支持说明](https://source.android.com/docs/core/ota/modular-system)
 
-分析问题时，单看 Android 版本号确定不了 ART、Media、Wi-Fi、Bluetooth 等模块的实现，报告应同时记录构建指纹（build fingerprint）、相关 APEX/APK 版本和复现时间。模块更新可能改变实现，但仍受稳定 SDK/System API、稳定 C API 或 Stable AIDL 的约束。
+分析问题时，ART、Media、Wi-Fi、Bluetooth 等模块具体是哪一版实现，光看 Android 版本号还确定不了，所以要同时记下构建指纹（build fingerprint）、相关 APEX/APK 版本和复现时间。模块更新可能改变实现，但仍受稳定 SDK/System API、稳定 C API 或 Stable AIDL 的约束。
 
 #### VNDK 废弃与动态链接器命名空间
 
 VNDK 用于约束 `system` 与 `vendor` 分区之间可使用的原生库，从 Android 15 开始废弃。新的 `vendor` 或 `product` 分区不再声明 `ro.vndk.version`，原 VNDK 库按厂商分区可用库（vendor-available library）的方式安装到 `vendor` 或 `product` 镜像；为旧厂商镜像提供兼容性的 VNDK APEX 仍可能存在。
 
-VNDK 废弃没有删除动态链接器命名空间。`bionic/linker/linker_namespaces.cpp` 中，隔离命名空间仍通过 `android_namespace_t::is_accessible()` 检查 `allowed_libs_`、库搜索路径和 `permitted_paths_`。这段源码能支持的结论是“加载前存在可访问性校验”；要谈固定的启动耗时比例，得结合加载库数量、搜索路径、文件系统缓存、重定位、RELRO 只读重定位保护和构造函数，一起测量 `dlopen()` 成本。
+VNDK 废弃了，动态链接器命名空间还在。`bionic/linker/linker_namespaces.cpp` 中，隔离命名空间仍通过 `android_namespace_t::is_accessible()` 检查 `allowed_libs_`、库搜索路径和 `permitted_paths_`，所以这段源码能说明的是“加载前存在可访问性校验”。至于它占启动耗时的固定比例，要把加载库数量、搜索路径、文件系统缓存、重定位、RELRO 只读重定位保护和构造函数一起算进来，测量 `dlopen()` 成本。
 
 ### SurfaceFlinger 与系统服务的进程分工
 
-WindowManagerService 运行在 `system_server`，负责窗口容器、层级、焦点、配置和策略。SurfaceFlinger 是 init 启动的独立原生服务，负责接收 layer 状态与缓冲区，借助 CompositionEngine、RenderEngine 和 Composer HAL 生成显示输出。两者协作，但分属两个进程，归入同一个“应用框架进程”会丢掉这层区别。
+WindowManagerService 运行在 `system_server`，负责窗口容器、层级、焦点、配置和策略。SurfaceFlinger 是 init 启动的独立原生服务，负责接收 layer 状态与缓冲区，借助 CompositionEngine、RenderEngine 和 Composer HAL 生成显示输出。两者协作，但分属两个进程；把它们归入同一个“应用框架进程”，就丢掉了这层区别。
 
 `frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp` 的主刷新路径包含：
 
@@ -463,7 +463,7 @@ Perfetto 数据源与五层架构没有一一对应关系：
 5. Runnable 表示已经可运行但尚未获得 CPU，结合优先级、CPU 利用率、频率和温控信息判断调度延迟。
 6. Sleeping 可能是 Binder 回复、`futex` 锁等待、`epoll` 事件等待或定时等待；Uninterruptible Sleep 常见于不可中断的内核等待，但仍要用 `wchan` 记录的内核等待位置、I/O 与驱动事件确认对象。
 
-Binder flow 只说明事务关系；调用方时间片的持续时间、目标线程的排队时间和服务执行时间要分别计算，读图时别拿箭头的视觉长度当比例。
+Binder flow 只说明事务关系；调用方时间片的持续时间、目标线程的排队时间和服务执行时间要分别计算，读图时箭头的长短和时间比例是两回事。
 
 ### 三个常见排障场景
 
@@ -473,7 +473,7 @@ Binder flow 只说明事务关系；调用方时间片的持续时间、目标�
 | `surfaceflinger` 的 `composite` 变长 | SurfaceFlinger 主线程、CompositionEngine、HWC/RenderEngine 事件 | 合成类型（composition type）、同步栅栏、GPU/HWC、显示模式与图层变化 | “一定是应用绘制慢” |
 | Camera 请求返回慢 | 应用框架、CameraService 与 HAL 之间的事务及请求 ID | HAL 线程、FMQ/缓冲区、同步栅栏、驱动与传感器时间 | “HAL 只是接口，不会产生延迟” |
 
-定位时我们会继续往下找：从调用 API 的进程，到接收进程、执行线程和内核等待对象。每多跨一层边界，都保存事务 ID、线程 ID、时间范围或源码符号，避免只凭相邻事件建立因果关系。
+定位时我们会继续往下找：从调用 API 的进程，到接收进程、执行线程和内核等待对象。每往下跨一层，就记下事务 ID、线程 ID、时间范围或源码符号，因果关系靠这些记录一环一环接起来，光凭事件挨得近还不够。
 
 ### 源码入口
 
@@ -501,9 +501,9 @@ Binder flow 只说明事务关系；调用方时间片的持续时间、目标�
 
 ## 应用进程的创建、状态与回收
 
-分层描述解决组件归属问题，运行时故障还要落实到具体进程。应用进程从 Zygote 创建后，AMS、OomAdjuster、lmkd 与 Freezer 共同改变它的状态和可运行性。组件调度、adj 计算和 system_server 锁模型由 [1.12](12-activitymanager-process-lock-priority.md) 展开，具体 cgroup 落点由 [1.13](13-cgroup-v1-v2-process-isolation.md) 展开，Binder Freezer 的事务语义由 [1.10](10-binder-scheduling-freezer-threadpool.md) 展开。
+分层描述解决的是组件归属问题；真要排查运行时故障，还得落到具体进程上。一个应用进程从 Zygote 创建出来之后，AMS、OomAdjuster、lmkd 与 Freezer 会一起改变它的状态和可运行性，这一节我们就沿着这条线看进程从哪里来、重要性怎么算、什么时候被回收。组件调度、adj 计算和 system_server 锁模型由 [1.12](12-activitymanager-process-lock-priority.md) 展开，具体 cgroup 落点由 [1.13](13-cgroup-v1-v2-process-isolation.md) 展开，Binder Freezer 的事务语义由 [1.10](10-binder-scheduling-freezer-threadpool.md) 展开。
 
-Android 应用可以创建线程，却不能自行决定进程能活多久。系统根据进程中正在运行的组件、组件与其他进程的依赖关系、用户能否感知这些工作以及整机内存压力，持续计算进程重要性。内存紧张时，重要性较低的进程先成为回收候选。
+Android 应用可以创建线程，进程能活多久却由系统决定：系统根据进程中正在运行的组件、组件与其他进程的依赖关系、用户能否感知这些工作以及整机内存压力，持续计算进程重要性。内存紧张时，重要性较低的进程先成为回收候选。
 
 这个模型解释了三类常见问题：
 
@@ -515,30 +515,32 @@ Android 应用可以创建线程，却不能自行决定进程能活多久。系
 
 ### 应用进程从哪里来
 
-默认情况下，每个应用使用自己的 Linux 用户 ID（UID）和进程，Activity、Service、BroadcastReceiver、ContentProvider 等组件运行在默认进程中。fork 瞬间，子进程只保留执行 fork 的线程；但在普通应用进入 `ActivityThread.main()` 前，`ZygoteInit.zygoteInit()` 已经经 `nativeZygoteInit()` 启动 Binder 线程池——业务入口处的进程，从一开始就不止主线程一条。组件生命周期回调通常由主线程分发，但组件的方法也会落到其他线程上，例如远程 Binder 方法和来自其他进程的 ContentProvider 调用可以落在 Binder 线程池，相关实现仍要满足线程安全要求。
+默认情况下，每个应用使用自己的 Linux 用户 ID（UID）和进程，Activity、Service、BroadcastReceiver、ContentProvider 等组件运行在默认进程中。fork 瞬间，子进程只保留执行 fork 的线程；但在普通应用进入 `ActivityThread.main()` 前，`ZygoteInit.zygoteInit()` 已经经 `nativeZygoteInit()` 启动 Binder 线程池——业务入口处的进程，从一开始就不止主线程一条。
 
-`AndroidManifest.xml` 可以改变进程边界：
+组件生命周期回调通常由主线程分发，但组件的方法也会落到其他线程上，例如远程 Binder 方法和来自其他进程的 ContentProvider 调用可以落在 Binder 线程池，相关实现仍要满足线程安全要求。
+
+`AndroidManifest.xml` 可以改变组件所在的进程：
 
 - `<application android:process="...">` 为应用组件指定默认进程。
 - `<activity>`、`<service>`、`<receiver>`、`<provider>` 可以覆盖该值。
 - 以冒号开头的名字，例如 `:player`，表示应用私有进程，实际名字会带上包名前缀。
 - 不以冒号开头的全局进程名只在共享 Linux UID 且签名匹配时才可能跨应用共用。`android:sharedUserId` 从 API 29 起已经废弃，新应用要绕开这种设计。已安装的应用想靠直接删除该属性迁出共享 UID，这条路走不通；官方建议旧应用设置 `android:sharedUserMaxSdkVersion="32"`，让新用户的安装不再进入共享 UID。
 
-`android.os.Process.start()` 仍把 UID、GID、ABI、targetSdk、数据目录和运行时参数交给 `ZygoteProcess.start()`。fork 发生在 Zygote 一侧，`Process.start()` 只是应用框架的请求入口，并不直接调用 Linux `fork()`。应用进程创建后再经 Binder 向 `system_server` 回连，AMS 才能继续 `bindApplication` 和组件调度。
+`android.os.Process.start()` 仍把 UID、GID、ABI、targetSdk、数据目录和运行时参数交给 `ZygoteProcess.start()`。fork 发生在 Zygote 一侧，`Process.start()` 只是应用框架的请求入口，Linux `fork()` 由 Zygote 执行。应用进程创建后再经 Binder 向 `system_server` 回连，AMS 才能继续 `bindApplication` 和组件调度。
 
 #### 普通应用创建请求为什么走 Zygote socket
 
 普通应用冷启动时，`system_server` 负责决定是否需要目标进程、整理启动参数，fork 本身交给 Zygote。`ProcessList` 会把 UID/GID、运行时标志、目标 SDK、SELinux `seInfo`、ABI、数据目录、包名和入口类 `android.app.ActivityThread` 传给 `Process.start()`；`Process.start()` 再进入 `ZygoteProcess.startViaZygote()`，由后者把参数编码成换行分隔的 Zygote 命令并写入本地 `LocalSocket`。[来源: https://juejin.cn/post/7681511201547255842；已验证: frameworks/base/services/core/java/com/android/server/am/ProcessList.java、frameworks/base/core/java/android/os/Process.java 与 ZygoteProcess.java @ android-17.0.0_r1]
 
-服务端端点也不是 Zygote 临时绑定的 TCP 端口：`init.zygote64.rc` 为主 Zygote 声明 `socket zygote stream 660 root system` 和 `socket usap_pool_primary stream 660 root system`。Zygote 继承这些受 init 管理的 Unix domain socket 后，由 `ZygoteServer.runSelectLoop()` 轮询服务端和会话文件描述符；连接进入 `ZygoteConnection.processCommand()`，读取 peer credentials、解析 `ZygoteArguments`、执行参数/身份策略检查，再走 Zygote 侧的 fork 与 specialize 路径。[来源: https://juejin.cn/post/7681511201547255842；已验证: system/core/rootdir/init.zygote64.rc、frameworks/base/core/java/com/android/internal/os/ZygoteServer.java、ZygoteConnection.java 与 Zygote.java @ android-17.0.0_r1]
+服务端端点是 init 在 `init.zygote64.rc` 里为主 Zygote 声明的 socket：`socket zygote stream 660 root system` 和 `socket usap_pool_primary stream 660 root system`。Zygote 继承这些受 init 管理的 Unix domain socket，它和临时绑定的 TCP 端口是两回事。随后 `ZygoteServer.runSelectLoop()` 轮询服务端和会话文件描述符；连接进入 `ZygoteConnection.processCommand()`，读取 peer credentials、解析 `ZygoteArguments`、执行参数/身份策略检查，再走 Zygote 侧的 fork 与 specialize 路径。[来源: https://juejin.cn/post/7681511201547255842；已验证: system/core/rootdir/init.zygote64.rc、frameworks/base/core/java/com/android/internal/os/ZygoteServer.java、ZygoteConnection.java 与 Zygote.java @ android-17.0.0_r1]
 
 USAP（Unspecialized App Process）池复用 Zygote 预先 fork、尚未完成应用身份专化（specialize）的进程。`ZygoteProcess.startViaZygote()` 先通过 `openZygoteSocketIfNeeded(abi)` 选择支持目标 ABI 的主或次 Zygote；所选 `ZygoteState` 同时保存常规 socket 和对应的 USAP pool socket。只有池受支持、已启用、策略允许且命令形态受支持时，才尝试 USAP。
 
-未满足条件时，请求直接走所选 Zygote 的常规 socket；尝试 USAP 时，`zygoteSendArgsAndGetResult()` 只在捕获 `IOException` 后沿该连接状态回退。USAP 返回负 PID 会抛出 `ZygoteStartFailedEx("USAP specialization failed")` 并向上传播，不经过这条回退分支。排查时应区分通信 I/O 异常与身份专化失败，并核对目标 ABI 和对应的 Zygote，不能把回退目标固定为主 Zygote。[已验证: frameworks/base/core/java/android/os/ZygoteProcess.java 的 startViaZygote()、openZygoteSocketIfNeeded()、zygoteSendArgsAndGetResult() 与 attemptUsapSendArgsAndGetResult() @ android-17.0.0_r1]
+未满足条件时，请求直接走所选 Zygote 的常规 socket；尝试 USAP 时，`zygoteSendArgsAndGetResult()` 只在捕获 `IOException` 后沿该连接状态回退。USAP 返回负 PID 会抛出 `ZygoteStartFailedEx("USAP specialization failed")` 并向上传播，走的是另一条路，与这个回退分支无关。排查时我们把通信 I/O 异常和身份专化失败分开看，回退到哪个 Zygote 要按目标 ABI 和对应的 Zygote 核对，别默认它一定是主 Zygote。[已验证: frameworks/base/core/java/android/os/ZygoteProcess.java 的 startViaZygote()、openZygoteSocketIfNeeded()、zygoteSendArgsAndGetResult() 与 attemptUsapSendArgsAndGetResult() @ android-17.0.0_r1]
 
 无论走常规 Zygote socket 还是 USAP pool socket，AMS 仍要维护 `ProcessRecord`、启动序号和 PID 映射；客户端读到 PID，说明 Zygote/USAP 侧返回了创建结果；至于 `Application` 是否已绑定、组件是否已启动、首帧是否完成，这份结果里还没有答案。[来源: https://juejin.cn/post/7681511201547255842；已验证: frameworks/base/core/java/android/os/ZygoteProcess.java 与 frameworks/base/services/core/java/com/android/server/am/ProcessList.java @ android-17.0.0_r1]
 
-这条源码路径能证明的是：AOSP Android 17 的普通应用创建请求走 Zygote/USAP 本地 socket，Zygote 没有被暴露成一个普通 Binder 服务。至于“Binder 从原理上承载不了创建进程命令”，源码推不出这个结论；“启动更早”“socket 天然更安全”这类说法，同样缺少能立为唯一官方原因的依据。
+这条源码路径能说明的是：AOSP 的普通应用创建请求走 Zygote/USAP 本地 socket，Zygote 没有被暴露成一个普通 Binder 服务。至于“Binder 从原理上承载不了创建进程命令”，源码里找不到这种结论的依据；“启动更早”“socket 天然更安全”这类说法，在源码里同样找不到能立为唯一官方原因的依据。
 
 当前方案的安全性质来自 init socket 权限、SELinux 策略、peer credentials、Zygote 参数校验和 native specialize 的共同作用；Binder 本身也提供调用方身份并经过 Binder 驱动与 SELinux 检查。[来源: https://juejin.cn/post/7681511201547255842；已验证: frameworks/base/core/java/com/android/internal/os/ZygoteConnection.java、frameworks/base/cmds/app_process/app_main.cpp @ android-17.0.0_r1；drivers/android/binder.c 与 security/selinux/hooks.c @ android17-6.18-2026-06_r6]
 
@@ -547,13 +549,13 @@ USAP（Unspecialized App Process）池复用 Zygote 预先 fork、尚未完成�
 <!-- gracker-diagram: ch01-01-app-birth -->
 ![普通应用进程创建与回连](../../assets/diagrams/ch01/ch01-01-app-birth.png)
 
-图：以常规 Zygote 创建路径为主线。USAP 满足条件时可复用预先 fork 的进程；返回 PID、attach、应用绑定和首帧完成是不同边界。
+图：以常规 Zygote 创建路径为主线。USAP 满足条件时可复用预先 fork 的进程；返回 PID、attach、应用绑定和首帧完成则各有各的时点。
 
-多进程会带来额外的隔离成本。一个 `android:process=":remote"` 至少增加一套进程地址空间、ART 运行时状态、Java 与原生堆、线程栈、主线程消息循环和 `Application` 初始化；原来的进程内调用也可能变成 Binder IPC。
+多进程带来的隔离是有成本的。一个 `android:process=":remote"` 至少增加一套进程地址空间、ART 运行时状态、Java 与原生堆、线程栈、主线程消息循环和 `Application` 初始化；原来的进程内调用也可能变成 Binder IPC。
 
-普通 `android:process=":remote"` 默认仍使用应用的 UID 和权限，分开的只是地址空间以及一部分崩溃、内存故障；不可信代码的权限沙箱，它单独承担不了。若需要让服务不继承应用自身的权限，应评估 `<service android:isolatedProcess="true">` 等系统支持的隔离进程模型，并按该组件允许的 Service 接口交互。传给隔离服务的数据、文件描述符和 Binder 接口仍需限制，宿主权限不得经由接口重新开放给它。
+普通 `android:process=":remote"` 默认仍使用应用的 UID 和权限，分开的只是地址空间以及一部分崩溃、内存故障；要给不可信代码做权限沙箱，普通分进程自己做不到。若需要让服务不继承应用自身的权限，应评估 `<service android:isolatedProcess="true">` 等系统支持的隔离进程模型，并按该组件允许的 Service 接口交互。传给隔离服务的数据、文件描述符和 Binder 接口仍需限制，宿主权限不得经由接口重新开放给它。
 
-适合普通分进程的场景通常有明确的故障或内存边界，例如：
+适合普通分进程的场景，通常是故障或内存范围划得清的模块，例如：
 
 - 崩溃影响需要圈在自己进程内、避免拖垮主界面的独立模块；
 - 生命周期清楚、结束后希望通过终止整个进程释放大块原生或图形内存的模块。
@@ -585,13 +587,15 @@ USAP（Unspecialized App Process）池复用 Zygote 预先 fork、尚未完成�
 
 第二，重要性会沿依赖关系传播。高优先级进程绑定另一个进程的 Service，或正在使用另一个进程的 ContentProvider 时，被依赖进程需要获得足以完成请求的保护。绑定标志（flag）、依赖类型和能力传播规则都会影响最终结果，只看服务端自身的组件会漏掉这部分。
 
-第三，组件工作结束就可能撤销保护。没有调用 `goAsync()` 时，`BroadcastReceiver.onReceive()` 返回后，广播接收器通常不再被视为活跃；普通线程继续工作并不能保证进程存活。调用 `goAsync()` 可以在返回后暂时维持广播活跃，但必须在处理完成后调用 `PendingResult.finish()`，且整个异步区间仍受广播执行超时约束。这种有限延期不提供持久后台执行保证；需要可靠完成的任务应交给 JobScheduler、WorkManager 或其他与系统调度约束相匹配的接口。
+第三，组件工作结束就可能撤销保护。没有调用 `goAsync()` 时，`BroadcastReceiver.onReceive()` 返回后，广播接收器通常不再被视为活跃；普通线程还在跑，进程照样可能被终止。
 
-从 Android 13 开始，缓存进程在重新进入活跃生命周期状态前，可能只得到有限的执行时间，甚至得不到执行时间。应用必须把缓存态视为“可以立即停止”的状态，按低优先级后台运行模式来设计是靠不住的。
+调用 `goAsync()` 可以在返回后暂时维持广播活跃，但必须在处理完成后调用 `PendingResult.finish()`，且整个异步区间仍受广播执行超时约束。这种有限延期换不来持久后台执行的保证；需要可靠完成的任务应交给 JobScheduler、WorkManager 或其他与系统调度约束相匹配的接口。
 
-### Android 17 如何计算进程状态
+从 Android 13 开始，缓存进程在重新进入活跃生命周期状态前，可能只得到有限的执行时间，甚至得不到执行时间。应用必须把缓存态视为“可以立即停止”的状态来设计，按低优先级后台运行模式来设想它是靠不住的。
 
-进程状态相关实现已经进入 `com.android.server.am.psc`，还用“AMS 调用一个旧版 `OomAdjuster.java`”来概括就过时了：
+### 进程状态如何计算
+
+进程状态的实现现在放在 `com.android.server.am.psc`，再概括成“AMS 调用一个旧版 `OomAdjuster.java`”就过时了：
 
 1. Activity、Service、Broadcast 等管理模块把组件和依赖变化交给 `ProcessStateController`。
 2. `ProcessStateController` 提交待处理事件，并触发局部或全量的 OOM 优先级调整（adjustment）。
@@ -638,7 +642,7 @@ if (app == topApp && PROCESS_STATE_CUR_TOP == PROCESS_STATE_TOP) {
 
 ### `lmkd` 决定何时杀、杀谁
 
-Android 使用用户态守护进程 `lmkd` 监控内存压力。Android 10 及以上支持 PSI（Pressure Stall Information，资源压力停顿信息）模式：内核统计任务因 CPU、内存或 I/O 争用而停顿的时间，`lmkd` 订阅内存压力阈值。通用官方文档仍列出历史配置项 `ro.lmk.use_psi=true`；在本文固定的 `android-17.0.0_r1` 中，`lmkd.cpp` 已不读取该属性，`init_monitors()` 直接初始化 PSI 监视器，失败时返回 `false`，没有在这里回退到 vmpressure。排查 Android 17 设备时，我们应核对 PSI 内核支持、监视器初始化日志和产品源码；这个旧属性本身说明不了生效路径。
+Android 使用用户态守护进程 `lmkd` 监控内存压力。Android 10 及以上支持 PSI（Pressure Stall Information，资源压力停顿信息）模式：内核统计任务因 CPU、内存或 I/O 争用而停顿的时间，`lmkd` 订阅内存压力阈值。通用官方文档仍列出历史配置项 `ro.lmk.use_psi=true`；在本文固定的 `android-17.0.0_r1` 中，`lmkd.cpp` 已不读取该属性，`init_monitors()` 直接初始化 PSI 监视器，失败时返回 `false`，没有在这里回退到 vmpressure。排查时我们应核对 PSI 内核支持、监视器初始化日志和产品源码，生效路径要从这几处来确认，这个旧属性本身只是历史线索。
 
 这条路径可以在固定平台与内核源码版本下核对：
 
@@ -646,7 +650,7 @@ Android 使用用户态守护进程 `lmkd` 监控内存压力。Android 10 及�
 - `system/memory/lmkd/lmkd.cpp` 保存进程的 `oomadj`，读取 PSI、swap、页面缓存抖动（thrashing）、workingset refault 等信号后选择合格目标。
 - ACK `android17-6.18-2026-06_r6` 的 `kernel/sched/psi.c` 实现 PSI 触发器（trigger）的创建与轮询。
 
-下面这段代码只是在同步优先级，不表示进程会立即被杀：
+下面这段代码只是在同步优先级，离“杀进程”还有一步：
 
 ```java
 // frameworks/base/services/core/java/com/android/server/am/ProcessList.java
@@ -683,11 +687,11 @@ writeLmkd(buf, null);
 
 `CachedAppOptimizer.DEFAULT_USE_FREEZER` 为 `true`，但设备实际启用还要同时满足 DeviceConfig（可动态调整的系统参数）配置、内核和 `libprocessgroup` 对冻结功能的支持。`task_profiles.json` 中的 `Frozen`/`Unfrozen` 配置最终写入 `FreezerState`，ACK 的 `kernel/cgroup/freezer.c` 与 `kernel/cgroup/cgroup.c` 实现并暴露 `cgroup.freeze`。
 
-冻结与否也不只看 `adj >= 900`。常规默认冻结阈值来自 `ActivityManagerConstants.DEFAULT_FREEZER_CUTOFF_ADJ`：未启用 `Flags.prototypeAggressiveFreezing()` 时为 `CACHED_APP_MIN_ADJ`，启用该实验开关时可前移到 `HOME_APP_ADJ`；`freezer_cutoff_adj` 还允许产品配置调整。
+除了 `adj >= 900` 这个常见条件，冻结与否还取决于阈值来源和策略。常规默认冻结阈值来自 `ActivityManagerConstants.DEFAULT_FREEZER_CUTOFF_ADJ`：未启用 `Flags.prototypeAggressiveFreezing()` 时为 `CACHED_APP_MIN_ADJ`，启用该实验开关时可前移到 `HOME_APP_ADJ`；`freezer_cutoff_adj` 还允许产品配置调整。
 
 此外，`OomAdjuster.getFreezePolicy()` 还会检查进程是否持有显式或隐式 CPU 时间能力标志。AMS 只有在冻结功能已启用、进程达到阈值且策略认为可冻结时，才安排异步冻结；中间还存在为避免频繁切换状态而设置的 debounce 延迟、待处理消息、Binder 事务和解冻原因。
 
-同步 Binder 调用同样概括不成“自动解冻后一切正常”：系统会冻结 Binder 接口并处理待处理事务；如果应用通过持续 Binder 事务规避冻结，或者冻结状态下异步 Binder 缓冲区耗尽，系统可以终止进程。`ApplicationExitInfo.REASON_FREEZER` 表示进程因为冻结相关错误被终止，例如 Binder `ioctl`、同步事务或异步缓冲区问题；它既不表示一次普通冻结事件，也不是“解冻失败”的通用标签。
+同步 Binder 调用的行为也要说准，概括成“自动解冻后一切正常”就过头了：系统会冻结 Binder 接口并处理待处理事务；如果应用通过持续 Binder 事务规避冻结，或者冻结状态下异步 Binder 缓冲区耗尽，系统可以终止进程。`ApplicationExitInfo.REASON_FREEZER` 表示进程因为冻结相关错误被终止，例如 Binder `ioctl`、同步事务或异步缓冲区问题；一次普通冻结事件，或者笼统的“解冻失败”，都对应不到这个原因上。
 
 在 Perfetto 里，进程存在、线程长时间没有 `sched_switch` 记录，只能作为“可能被冻结”的线索；线程也可能只是睡眠、等待锁、等待 Binder 或没有任务。要确认冻结状态，我们组合检查：
 
@@ -712,7 +716,7 @@ Android 17 新增 `mmd`，用来集中处理 ZRAM 的配置、参数和持续维
 
 `CachedAppOptimizer` 还可以在缓存进程压缩后，经进程文件描述符（pidfd）请求 `mmd.asyncWritebackProcessZramMemory()`；用户重新启动已写回的缓存进程时，可以调用 `asyncPrefetchProcessZramMemory()`，减少从后备存储恢复页面造成的主要缺页（major fault，即需要存储 I/O 才能补回页面）。是否启用、是否有后备块设备以及具体参数都属于产品配置，按进程写回不是每台设备都有。
 
-这条新路径改变的是缓存进程的内存驻留和再次启动代价，并没有取消 OOM 优先级调整、冻结器或 `lmkd`。
+这条新路径改变的是缓存进程的内存驻留和再次启动代价；OOM 优先级调整、冻结器和 `lmkd` 照旧各管各的。
 
 ### 调度组与任务配置（task profile）
 
@@ -756,9 +760,9 @@ adb logcat -b events -b system | grep -Ei 'lmkd|lowmemory|freez'
 4. 进程是被冻结、被 `lmkd` 终止，还是因其他原因退出；
 5. 下次返回应用时，是原进程解冻、ZRAM 页面预取，还是创建了新进程。
 
-只存最终一张 `dumpsys` 快照，通常还原不了这条时序。
+只存最终一张 `dumpsys` 快照，这条时序通常就还原不出来。
 
-### 版本与实现边界
+### 各版本的变化与设备差异
 
 - Android 10：`lmkd` 支持 PSI 模式，默认配置为 `ro.lmk.use_psi=true`，内核需启用 `CONFIG_PSI=y`。
 - Android 11：AOSP 引入缓存应用冻结器代码路径，并改进基于 PSI、交换空间和页面缓存抖动的 `lmkd` 策略。
@@ -808,7 +812,7 @@ Android 应用的线程模型远比“主线程加几个后台线程”复杂。
 
 ### 主线程负责什么
 
-应用进程由 Zygote 通过 `fork()` 创建后，`ActivityThread.main()` 在进程初始线程上完成主消息循环的初始化。`ActivityThread` 是应用进程的调度中枢，本身并不是一个 `Thread` 对象。
+应用进程由 Zygote（用于派生应用进程的模板进程）通过 `fork()` 创建后，`ActivityThread.main()` 在进程初始线程上完成主消息循环的初始化。`ActivityThread` 是应用进程的调度中枢，本身并不是一个 `Thread` 对象。
 
 关键顺序如下，代码省略了参数解析、日志和调试初始化：
 
@@ -854,7 +858,7 @@ public static void main(String[] args) {
 - `MessageQueue` 保存尚未处理的消息，并计算下一次唤醒时间；
 - `Looper` 循环取出到期消息，调用消息对应 `Handler` 的 `dispatchMessage()`。
 
-`Looper` 通过线程局部变量 `ThreadLocal` 与当前线程关联。它不会自己创建线程，也不会自动改用后台线程。回调在哪个线程执行，只取决于 `Handler` 绑定的 `Looper`。
+`Looper` 通过线程局部变量 `ThreadLocal` 与当前线程关联。它自己不创建线程；回调在哪个线程执行，只取决于 `Handler` 绑定的 `Looper`。
 
 <!-- gracker-diagram: ch01-01-handler-looper -->
 ![Handler、消息队列与回调线程](../../assets/diagrams/ch01/ch01-01-handler-looper.png)
@@ -891,7 +895,7 @@ fun updateUiLater() {
 
 构造点已经把执行目标固定为主线程 `Looper`，因此调用方位于哪条线程都不会改变消息归属。它只解决投递位置问题，不保证任务能在某个固定时限内执行。
 
-#### Android 17 的 MessageQueue 分层实现
+#### MessageQueue 的分层实现
 
 经典 `LegacyMessageQueue` 以 `mMessages` 为头结点，维护按执行时间排序的单向链表。这个模型适合解释旧版本的插入、同步屏障（只放行异步消息）和 `next()`，但覆盖不了 Android 17 的全部实现。
 
@@ -910,7 +914,7 @@ Android 17 对以 API 37 为目标版本的应用启用新的并发 `MessageQueu
 
 新消息改变下一次到期时间时，投递消息的线程写入 `eventfd` 来唤醒 `Looper`。通过原生 `Looper` 或 `MessageQueue` 文件描述符监听接口注册的文件描述符（fd），也可以由同一轮 `epoll` 等待发现。线程此时处于阻塞睡眠，不会在 Java 层不断检查队列。
 
-Binder 线程池使用另一条等待路径：Binder 工作线程通过 Binder 驱动的 `ioctl` 等待事务，默认不依赖主线程 `Looper` 的 `epoll`。所以在 Perfetto 里看到主线程睡在 `epoll_wait`，说明不了 Binder 线程的等待方式。
+Binder 线程池使用另一条等待路径：Binder 工作线程通过 Binder 驱动的 `ioctl` 等待事务，默认不依赖主线程 `Looper` 的 `epoll`。所以在 Perfetto 里看到主线程睡在 `epoll_wait`，Binder 线程怎么等待还要另看。
 
 #### 延迟消息的执行时机
 
@@ -926,7 +930,7 @@ Binder 线程池使用另一条等待路径：Binder 工作线程通过 Binder �
 
 #### IdleHandler 的适用范围
 
-`MessageQueue.IdleHandler` 由所属 `Looper` 线程在消息队列满足空闲条件时调用。legacy 路径要求队列为空，或队首消息尚未到期；Android 17 的 `CombinedDeliMessageQueue` 还会分别检查同步与异步队列头。已到期的同步屏障可以使这些空闲检查失败，因此“暂时没有可分发消息”不足以保证回调运行。[已验证: frameworks/base/core/java/android/os/LegacyMessageQueue/MessageQueue.java 的 next()、CombinedMessageQueue/MessageQueue.java 的 next() 与 CombinedDeliMessageQueue/MessageQueue.java 的 looperCheckIsIdle() @ android-17.0.0_r1]
+`MessageQueue.IdleHandler` 由所属 `Looper` 线程在消息队列满足空闲条件时调用。legacy 路径要求队列为空，或队首消息尚未到期；`CombinedDeliMessageQueue` 还会分别检查同步与异步队列头。已到期的同步屏障可以使这些空闲检查失败，所以回调会不会跑，取决于上面这些条件，光“暂时没有可分发消息”还不够。[已验证: frameworks/base/core/java/android/os/LegacyMessageQueue/MessageQueue.java 的 next()、CombinedMessageQueue/MessageQueue.java 的 next() 与 CombinedDeliMessageQueue/MessageQueue.java 的 looperCheckIsIdle() @ android-17.0.0_r1]
 
 系统不会为 `IdleHandler` 预留一段保证可用的“空闲时间”。回调运行期间新消息可以入队，但当前回调返回前，所属线程不会开始分发这些消息。
 
@@ -978,7 +982,7 @@ void DrawFrameTask::postAndWait() {
 <!-- gracker-diagram: ch01-01-render-handoff -->
 ![主线程与 RenderThread 的同步交接](../../assets/diagrams/ch01/ch01-01-render-handoff.png)
 
-图：这里画出允许提前唤醒主线程的一种路径。真实唤醒位置取决于帧状态和纹理准备；主线程解除等待不代表 GPU 已完成。横条仅表示阶段关系。
+图：这里画出允许提前唤醒主线程的一种路径。真实唤醒位置取决于帧状态和纹理准备；主线程解除等待时，GPU 可能还没完成。横条仅表示阶段关系。
 
 Perfetto 中常见三种情况：
 
@@ -1002,7 +1006,7 @@ Perfetto 中常见三种情况：
 | 必须在约束满足后可靠执行的持久任务 | `WorkManager` | 调度时刻不精确，普通 `Worker` 有运行时长限制 |
 | 需要立即运行且用户可感知的长任务 | 前台服务及相应任务 API | 遵守后台启动和通知限制 |
 
-#### HandlerThread：仅在需要 Looper 时使用
+#### HandlerThread 的适用场景
 
 `HandlerThread` 适合任务必须固定在同一线程执行（线程亲和）、要求顺序处理，且依赖 `Handler`/`Looper` API 的组件。只为了“开一个后台线程”时，`Executor` 或协程通常更容易管理并发、返回值和取消。
 
@@ -1058,7 +1062,7 @@ class UserRepository(
 
 `WorkManager` 面向需要在应用退出、进程重建后仍应继续安排的持久后台任务。它会根据系统版本使用 `JobScheduler` 等调度设施，并在约束满足后尽力执行，但不保证精确启动时间，也不保证业务操作只生效一次。
 
-`Worker`（WorkManager 的任务执行单元）可能因为约束变化、进程终止或重试策略重复运行。上传、扣减、写入远端等操作应设计为重复执行也不改变最终结果的幂等操作，或者由服务端提供去重键。普通 `Worker` 单次最多运行 10 分钟，超过后会收到停止信号——可以无限阻塞的线程，它顶替不了。
+`Worker`（WorkManager 的任务执行单元）可能因为约束变化、进程终止或重试策略重复运行。上传、扣减、写入远端等操作应设计为重复执行也不改变最终结果的幂等操作，或者由服务端提供去重键。普通 `Worker` 单次最多运行 10 分钟，超过后会收到停止信号，所以它代替不了一个可以无限阻塞的线程。
 
 需要超过普通运行时限时，WorkManager 的长任务可通过 `setForegroundAsync()` 或 `CoroutineWorker.setForeground()` 由前台服务承载并展示通知，但仍依赖 JobScheduler 调度。从 Android 16 起，这类长任务可能耗尽应用的作业配额。符合条件的用户发起数据传输可评估相应 JobScheduler 任务；选择直接启动前台服务时，仍须遵守后台启动、通知、服务类型和权限限制。
 
@@ -1070,7 +1074,7 @@ class UserRepository(
 
 `AsyncTask` 在 API 30 已废弃。它把线程池、生命周期和主线程回调包装在一个类里，但容易造成 Android `Context` 对象泄漏、配置变更后回调错位、取消语义不完整和异常处理不一致。新代码应按任务性质选择协程或 `java.util.concurrent`。
 
-`IntentService` 同样在 API 30 废弃，原因是 Android 8.0 以后后台执行限制可能中断其工作。替代方案不是固定的：
+`IntentService` 同样在 API 30 废弃，原因是 Android 8.0 以后后台执行限制可能中断其工作。替代方案要看任务性质：
 
 - 需要持久、可延迟的工作，使用 WorkManager；
 - 需要立即执行且用户可感知的长工作，评估前台服务；
@@ -1091,7 +1095,7 @@ Android Java 层的 `Process.setThreadPriority()` 调整的是 Linux 的 `nice` 
 
 在 ACK `android17-6.18-2026-06_r6` 中，普通 `SCHED_NORMAL`/`SCHED_BATCH` 线程进入公平调度类。`kernel/sched/fair.c` 使用 EEVDF，根据任务何时具备调度资格和虚拟截止时间来选择下一个可运行任务。`nice` 值会改变调度权重和虚拟时间推进方式，不会把 CPU 简单切成固定份额。
 
-Android 还通过任务配置（task profile）、cgroup 和 cpuset 管理进程或线程。`task_profiles.json` 为后台、前台、顶层应用（top app）等组设置不同的性能、I/O、timer slack 和 CPU 容量配置；设备厂商可以覆盖这些配置。所以“前台组必定运行在某几颗大核”并不是跨设备成立的结论。
+Android 还通过任务配置（task profile）、cgroup 和 cpuset 管理进程或线程。`task_profiles.json` 为后台、前台、顶层应用（top app）等组设置不同的性能、I/O、timer slack 和 CPU 容量配置；设备厂商可以覆盖这些配置。所以“前台组必定运行在某几颗大核”这种说法，换台设备就不一定成立。
 
 #### 实时调度与 CPU 亲和性的适用场景
 
@@ -1131,17 +1135,17 @@ CPU 密集型任务应使用有界并行度，并以目标设备上的吞吐量�
 5. 阻塞时沿唤醒事件（wakeup）、futex、Binder、I/O 或锁持有者寻找真正负责唤醒它的线程或事件；
 6. 回到源码确认时间片段（slice）对应的执行边界，再决定优化业务、并行度还是跨线程协议。
 
-主线程睡在 `Looper` 的轮询等待（native poll）中，通常表示“当前没有到期消息”，本身不是卡顿证据。相反，如果关键消息已到期而主线程仍被前一条消息占用，才需要缩短那条消息的执行路径。
+主线程睡在 `Looper` 的轮询等待（native poll）中，通常表示“当前没有到期消息”，这本身是正常状态。需要警惕的是另一种情况：关键消息已到期，主线程却仍被前一条消息占用，这时要缩短的就是那条消息的执行路径。
 
-### Android 17 的虚拟线程边界
+### 虚拟线程的公开接口与运行时支持
 
-Android 17 的 `libcore/api/current.txt` 包含 `Thread.ofVirtual()`、`Thread.startVirtualThread()` 和 `Executors.newVirtualThreadPerTaskExecutor()`，这些工厂接口带有 `com.android.libcore.virtual_thread_api_v1` 发布开关；同一文件中的 `Thread.isVirtual()` 没有这个 `@FlaggedApi` 标记。两组接口的公开条件要分开看。
+`libcore/api/current.txt` 包含 `Thread.ofVirtual()`、`Thread.startVirtualThread()` 和 `Executors.newVirtualThreadPerTaskExecutor()`，这些工厂接口带有 `com.android.libcore.virtual_thread_api_v1` 发布开关；同一文件中的 `Thread.isVirtual()` 没有这个 `@FlaggedApi` 标记。两组接口的公开条件要分开看。
 
-API 是否公开与运行时是否支持可挂起、恢复的 continuation 是两层条件。`ContinuationSupport` 检查 ART 的 `virtualThreadImplV1()`；`ThreadBuilders.newVirtualThread()` 在支持时创建 `VirtualThread`，不支持且未指定自定义调度器时则退回由平台线程承载的 `BoundVirtualThread`。因此，工厂接口存在或 `isVirtual()` 返回 `true`，都不足以证明大量任务能复用少量操作系统线程。
+API 是否公开与运行时是否支持可挂起、恢复的 continuation 是两层条件。`ContinuationSupport` 检查 ART 的 `virtualThreadImplV1()`；`ThreadBuilders.newVirtualThread()` 在支持时创建 `VirtualThread`，不支持且未指定自定义调度器时则退回由平台线程承载的 `BoundVirtualThread`。所以判断大量任务能否复用少量操作系统线程，要看 `ContinuationSupport` 的结果，光看工厂接口或 `isVirtual()` 返回 `true` 还不够。
 
 应用要以实际 SDK 公开的接口、构建开关和目标设备行为为准，并准备兼容路径；评估资源成本时还应观察操作系统线程数和阻塞行为。具备相应运行时支持的虚拟线程适合表达大量阻塞式并发任务，但不会让 CPU 密集计算突破处理器上限，也不会替代主线程、`Looper`、生命周期作用域或 `WorkManager` 的持久调度语义。面向多个 Android 版本的应用，协程和有界 `Executor` 仍是更稳定的基础工具。
 
-### 版本与实现边界
+### 各版本的线程模型变化
 
 | 版本 | 与线程模型相关的变化 |
 |---|---|
@@ -1152,7 +1156,7 @@ API 是否公开与运行时是否支持可挂起、恢复的 continuation 是�
 | Android 17 / API 37 | 以 API 37 为目标的应用启用新的并发 MessageQueue 路径；私有字段反射存在兼容风险 |
 | Android 17 / API 37 | 虚拟线程工厂 API 的发布开关与 ART continuation 支持分开控制；`isVirtual()` 没有同一发布标记，不能据此推断线程复用能力 |
 
-分析线程问题时，先确认平台版本、应用 `targetSdk`、设备构建与实际调度配置，再解释系统跟踪数据。只凭线程名称、某个 `nice` 值或旧版 `MessageQueue` 字段，得不出可靠结论。
+分析线程问题时，先确认平台版本、应用 `targetSdk`、设备构建与实际调度配置，再解释系统跟踪数据；线程名称、某个 `nice` 值或旧版 `MessageQueue` 字段，单独拿出来都只是线索。
 
 ### 常见误区
 
