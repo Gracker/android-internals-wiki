@@ -98,16 +98,16 @@ Perfetto 界面里的调度 Slice（时间轴事件区间）、应用自定义�
 | Perfetto 数据生产者 | 数据生产者（`Producer`）与 `traced` 之间的共享内存 | `traced_probes`、应用 SDK 等数据生产者写入，`traced` 接收提交 | `traced_buf_trace_writer_packet_loss` 非零 |
 | Perfetto 服务 | `TraceConfig.buffers` 定义的中央缓冲区 | `traced` 汇集各数据源，数据使用方（`Consumer`）读取或写文件 | `traced_buf_chunks_overwritten` 或 `traced_buf_chunks_discarded` 非零 |
 
-采用覆盖策略的环形缓冲区写满后会覆盖最早数据。常规采集配置直接控制第一层和第三层；第二层也能由 Producer 初始化参数调节，例如 SDK 的 `TracingInitArgs.shmem_size_hint_kb`，平台内部初始化还会把共享内存提示设为 1024 KiB。这个提示只管 Producer 自己那块共享内存，中央缓冲区大小要由第三层的参数另调，逐份 ftrace 配置也调不到它。
+采用覆盖策略的环形缓冲区写满后会覆盖最早数据。常规采集配置直接控制的是第一层和第三层：`ftrace_config.buffer_size_kb` 管第一层，单位是“每个 CPU 的 KiB”，KiB 即 1024 字节；`TraceConfig.buffers.size_kb` 管第三层。两个参数名字相近，控制的内存和失效方式却完全不同，所以丢数时我们先按上表确定所在层，再决定动哪个。Perfetto 的[缓冲区说明](https://perfetto.dev/docs/concepts/buffers)给出了三类丢数统计及其语义。
 
-`ftrace_config.buffer_size_kb` 管第一层，单位是“每个 CPU 的 KiB”；KiB 是 1024 字节。`TraceConfig.buffers.size_kb` 管第三层。两个参数名字相近，控制的内存和失效方式却完全不同，丢数时先按上表确定所在层，再决定动哪个。Perfetto 的[缓冲区说明](https://perfetto.dev/docs/concepts/buffers)给出了三类丢数统计及其语义。
+第二层归 Producer 自己管。它能由 Producer 初始化参数调节，例如 SDK 的 `TracingInitArgs.shmem_size_hint_kb`，平台内部初始化还会把共享内存提示设为 1024 KiB。这个提示只管 Producer 自己那块共享内存，中央缓冲区大小要由第三层的参数另调，逐份 ftrace 配置也调不到它。
 
 
 ### ftrace：事件源与函数 tracer
 
 我们再从内核这层看起。ftrace 是 Linux 内核内置的可配置追踪框架，包含事件追踪、函数追踪、环形缓冲区和 tracefs 控制接口；“函数追踪器”只是其中一部分，Android 性能分析最常用的是事件追踪，也就是 tracepoint 路径。
 
-#### “三种模式”的准确边界
+#### tracer、tracepoint 与“三种模式”
 
 tracer 是由 `current_tracer` 选择的一套记录算法，tracepoint 则是内核源码预先声明的静态事件点。许多教程把 `function`、`function_graph`、tracepoint 称作 ftrace 的三种模式。这个说法便于入门，但内核接口的分类更精确：
 
@@ -115,19 +115,19 @@ tracer 是由 `current_tracer` 选择的一套记录算法，tracepoint 则是�
 - `function_graph` 也是 tracer。它在函数入口之外记录返回关系，因而能还原调用层级和耗时。过滤范围过宽时，事件量和对被测系统的扰动都会快速上升。
 - tracepoint 属于事件源。启用 `sched/sched_switch` 等事件时，`current_tracer` 通常仍是 `nop`；`nop` 表示不启用函数 tracer，tracepoint 继续由 `events/<group>/<name>/enable` 独立控制。
 
-因此“三种模式”指三种常见观测形态；tracepoint 在 `current_tracer` 之外，由独立的事件开关控制。日常系统性能采集我们优先选静态 tracepoint；函数 tracer 留给已经缩小到明确函数集合之后的内核调试。内核锚点的 [`ftrace.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/trace/ftrace.rst)记录了 tracer、动态 ftrace 和过滤接口的定义。
+所以“三种模式”说的是三种常见的观测形态；tracepoint 在 `current_tracer` 之外，由独立的事件开关控制。日常做系统性能采集，我们优先选静态 tracepoint；函数 tracer 留给已经缩小到明确函数集合之后的内核调试。tracer、动态 ftrace 和过滤接口的定义，可以查内核基线里的 [`ftrace.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/trace/ftrace.rst)。
 
 <!-- gracker-diagram: ch14-06-03-tracer-event-source -->
 ![函数 tracer 与静态事件源独立控制](../../assets/diagrams/ch14/ch14-06-03-tracer-event-source.png)
 
 图：current_tracer 选择函数追踪器，事件开关控制 tracepoint。 current_tracer 为 nop 时，已启用的 tracepoint 仍可记录。
 
-tracepoint 通过 `TRACE_EVENT` 等宏在源码中声明字段。未启用时走静态分支快速路径；在启用 jump label 且体系结构支持的构建中，关闭路径可被修补为 NOP（空操作指令），修补后的调用点走的就是空指令路径，普通条件判断被跳过。至于无 jump label 的回退、调用点参数求值和具体机器指令，开销随构建变化，零开销要按具体构建分别确认。启用后还要分配事件、复制字段并写入当前 CPU 的环形缓冲区，实际成本由事件频率、字段长度和读取方速度共同决定。
+tracepoint 通过 `TRACE_EVENT` 等宏在源码中声明字段。我们分关闭和启用两种状态看它的成本。未启用时走静态分支快速路径；在启用 jump label 且体系结构支持的构建中，关闭路径可被修补为 NOP（空操作指令），修补后的调用点走的就是空指令路径，普通条件判断被跳过。至于无 jump label 的回退、调用点参数求值和具体机器指令，开销随构建变化，“零开销”要按具体构建分别确认。启用后则要分配事件、复制字段并写入当前 CPU 的环形缓冲区，实际成本由事件频率、字段长度和读取方速度共同决定。
 
 <!-- gracker-diagram: ch14-06-04-disabled-fastpath -->
 ![tracepoint 的关闭与开启路径](../../assets/diagrams/ch14/ch14-06-04-disabled-fastpath.png)
 
-图：关闭路径使用静态分支，开启后才记录字段并写入当前 CPU 缓冲。 NOP 快速路径依赖架构与 jump label 配置，不能给固定条件判断次数。
+图：关闭路径使用静态分支，开启后才记录字段并写入当前 CPU 缓冲。 NOP 快速路径依赖架构与 jump label 配置，条件判断次数要按具体构建确认。
 
 #### tracefs 暴露了哪些控制点
 
@@ -146,7 +146,7 @@ tracepoint 通过 `TRACE_EVENT` 等宏在源码中声明字段。未启用时走
 | `per_cpu/cpu<N>/stats` | 单 CPU 缓冲区覆盖、丢弃和读取统计 |
 | `tracing_on` | 当前 tracefs 实例是否记录事件 |
 
-Perfetto 的 [`Tracefs::EnableEvent()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/ftrace/tracefs.cc)启用事件时先向单事件 `enable` 文件写 `1`，写入失败后才把 `group:name` 追加到 `set_event`；停用过程对称，回退内容是 `!group:name`。核对 `set_event` 内容时按这个顺序判断——“Perfetto 会把每个事件写入 `set_event`”的说法与当前源码对不上。
+Perfetto 的 [`Tracefs::EnableEvent()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/ftrace/tracefs.cc)启用事件时先向单事件 `enable` 文件写 `1`，写入失败后才把 `group:name` 追加到 `set_event`；停用过程对称，回退内容是 `!group:name`。所以我们核对 `set_event` 内容时按这个顺序判断：Perfetto 写进去的条目，对应的是当时单事件 `enable` 写入失败的那些事件。
 
 
 tracefs 还支持 `instances/<name>/` 下的命名实例；每个实例拥有自己的事件开关和缓冲区等状态。Perfetto 的 `FtraceController` 可以按 `FtraceConfig.instance_name` 创建并读取次级实例。次级实例可以隔离一部分内核追踪状态，Android atrace 配置则始终留在主实例：固定 `FtraceConfigMuxer` 会直接拒绝次级实例中的 `atrace_categories` 或 `atrace_apps` 请求，因为它们会影响全局状态。需要这些用户空间事件时，使用受支持的主实例配置即可。
@@ -165,7 +165,7 @@ tracefs 还支持 `instances/<name>/` 下的命名实例；每个实例拥有自
 | 中断 | `irq/*`、`ipi/*` | 高频事件应按问题范围选择 |
 | 厂商驱动 | GPU、显示、UFS 等驱动自定义组 | UFS 是移动设备常用闪存接口；不能把某款设备的事件名写成 Android 通用接口 |
 
-Binder 事件可以直接对照内核锚点的 [`drivers/android/binder_trace.h`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder_trace.h)，atrace 的事件组合则对照平台锚点的 [`cmds/atrace/atrace.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/cmds/atrace/atrace.cpp)。
+Binder 事件可以直接对照内核基线里的 [`drivers/android/binder_trace.h`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder_trace.h)，atrace 的事件组合则对照平台基线里的 [`cmds/atrace/atrace.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/cmds/atrace/atrace.cpp)。
 
 读 Trace 时，Perfetto 会把可识别的高价值事件转换成领域表：调度事件参与构造 `sched` 和 `thread_state`，频率事件进入计数器相关表。`ftrace_event` 保留原始事件索引，`arg_set_id` 指向该事件的键值参数集合；我们核对采集、查看尚无专用解析器的事件时用它们。正式分析优先用语义更稳定的派生表。
 
@@ -253,7 +253,7 @@ data_sources {
 <!-- gracker-diagram: ed14-06-shared-ftrace-requests-and-drain-choice -->
 ![共享实例合并活跃请求，读取周期另按显式请求和 poll 状态选择](../../assets/diagrams/ch14/ed14-06-shared-ftrace-requests-and-drain-choice.png)
 
-图：FtraceConfigMuxer同实例事件需求取并集，只有最后需求移除才停用；SDKoptout取并集，任一要求兼容atrace即不能保证另一prefer_sdk切换，函数图等共享状态不兼容可拒绝/独占。buffer_size_kb与drain_period_ms注释并发不保证请求值。显式活跃周期取最小合法值；无显式且非所有实例水位poll默认100ms，全部poll保底1000ms，6.18支持依赖6.9+接口。tick仅安排读取，实际唤醒/读完受调度数据量影响，不能解释为业务时长或保证不丢。
+图：FtraceConfigMuxer 对同一实例的事件需求取并集，最后一个需求移除时才停用；各会话的 SDK opt-out 同样取并集，只要有一个会话要求某类别走 atrace 兼容路径，另一会话的 prefer_sdk 就保证不了这次切换；函数图等共享状态不兼容时，Perfetto 可拒绝启用或要求独占会话。buffer_size_kb 与 drain_period_ms 的注释都写明并发时不保证请求值。读取周期：有显式值时取最小的合法值；没有显式值、且不是所有实例都用水位 poll 时默认 100 ms，全部实例都 poll 时保底 1000 ms，内核 6.18 已支持它依赖的 6.9+ 接口。tick 只负责安排读取，实际唤醒和读完的时刻还受调度与数据量影响，tick 间隔当不了业务时长，也不是不丢数的保证。
 
 ### 用户空间事件的两条路径
 
@@ -327,7 +327,7 @@ try {
 }
 ```
 
-同步区间必须在同一线程正确嵌套；它显示在调用线程自己的轨道上，主线程之外同样适用。API 29 及以上可以用 `beginAsyncSection(name, cookie)` 与 `endAsyncSection(name, cookie)` 表示跨线程工作；同名并发操作需要不同 cookie，并在结束时复用同一个整数 ID。持续数值适合 `setCounter()`；用大量零时长区间去模拟计数器属于误用。
+同步区间显示在调用线程自己的轨道上，主线程之外同样适用；begin/end 也必须在同一线程正确嵌套。跨线程的工作交给异步区间：API 29 及以上可以用 `beginAsyncSection(name, cookie)` 与 `endAsyncSection(name, cookie)` 表示，同名并发操作需要不同 cookie，并在结束时复用同一个整数 ID。持续数值则适合 `setCounter()`，用大量零时长区间去模拟计数器属于误用。
 
 动态拼接区间名称会产生字符串分配，还可能把用户数据写进 Trace；名称构造确有成本时，用 `Trace.isEnabled()` 避免未采集状态下的临时对象。公开 API 的同线程配对、异步 `cookie` 和名称限制可查 [`android.os.Trace`](https://developer.android.com/reference/android/os/Trace)，应用侧 API 的完整用法、命名约束和 PerfettoSQL 读法见后文《应用 Trace API、异步事件与计数器》。
 
@@ -352,7 +352,7 @@ void RenderEngine::drawLayers() {
 
 对极高频路径，区间边界要围住能回答问题的工作单元；把每次循环迭代、每个像素或每个小对象操作都写进系统 Trace，会同时推高目标线程成本和事件带宽。
 
-#### 内核：在 6.18 锚点添加静态 tracepoint
+#### 内核：在 6.18 内核上添加静态 tracepoint
 
 下面的头文件展示内核源码基线上可用的最小声明形式。include guard 是防止头文件在一次编译中被重复展开的预处理保护；`define_trace.h` 必须位于它外面，`__assign_str(name)` 使用 Linux 6.18 的单参数形式。
 
@@ -426,7 +426,7 @@ GROUP BY name
 ORDER BY event_count DESC;
 ```
 
-结果中的名称以 Perfetto 实际写入的事件描述为准，靠 `group_event` 之类的拼接规则猜是猜不出来的。确认名称后，再通过 `arg_set_id` 连接 `args` 键值表展开字段；下面的查询保留 CPU、线程和全部参数。
+结果中的名称以 Perfetto 实际写入的事件描述为准，`group_event` 之类的拼接规则推不出它，所以我们先查出实际名称，再通过 `arg_set_id` 连接 `args` 键值表展开字段；下面的查询保留 CPU、线程和全部参数。
 
 <!-- gracker-diagram: ch14-06-19-generic-event-check -->
 ![自定义内核事件先核对原始名称与参数](../../assets/diagrams/ch14/ch14-06-19-generic-event-check.png)
@@ -451,7 +451,7 @@ ORDER BY f.ts, a.key;
 
 ### 追踪开销的构成与实测
 
-开销问题我们单独拿出来讲。系统追踪对工作负载的影响由事件命中频率、每条事件的字段量、字符串构造、内核缓冲区写入、Producer 解析和读取周期共同决定；kprobe 观察内核函数，uprobe 观察用户空间函数，eBPF 是在内核受控环境中运行探针逻辑的机制。这些变量逐项不同，一张跨设备通用的纳秒数或百分比表回答不了 `function tracer`、tracepoint 或 uprobe 的真实成本。
+开销问题我们单独拿出来讲。系统追踪对工作负载的影响由事件命中频率、每条事件的字段量、字符串构造、内核缓冲区写入、Producer 解析和读取周期共同决定；kprobe 观察内核函数，uprobe 观察用户空间函数，eBPF 是在内核受控环境中运行探针逻辑的机制。这些变量逐项不同，一张跨设备通用的纳秒数或百分比表也就回答不了 `function tracer`、tracepoint 或 uprobe 的真实成本。下面的表只比较各机制在未启用和启用时各多做了哪些工作。
 
 | 机制 | 未启用时仍存在的工作 | 启用后的主要新增工作 | 使用建议 |
 |---|---|---|---|
@@ -461,12 +461,14 @@ ORDER BY f.ts, a.key;
 | Perfetto TrackEvent | category 状态检查 | 数据包构造、共享内存提交 | 使用 category 与轨道模型控制范围 |
 | eBPF kprobe/uprobe | 探针未挂载时无对应程序执行 | BPF 程序、map（内核中的键值数据结构）更新、可选环形缓冲区输出 | 根据命中率和程序内容实测 |
 
-所以开销要实测：同一设备、同一构建、同一温控条件和同一输入脚本，交替运行无采集与有采集样本，这里的 A/B 指关闭与开启追踪的两组对照。比较目标指标之外，还要记录采集进程 CPU、Trace 文件增长速率和丢数统计；只跑一轮，追踪扰动和温度、频率、后台任务造成的波动就分不开了。
+真实开销我们要在目标设备上实测：同一设备、同一构建、同一温控条件和同一输入脚本，交替运行无采集与有采集两组样本，也就是关闭与开启追踪的 A/B 对照。比较目标指标之外，还要记录采集进程 CPU、Trace 文件增长速率和丢数统计；只跑一轮的话，追踪扰动和温度、频率、后台任务造成的波动就分不开了。
 
 
 ### 丢数诊断与配置调整
 
-采集完成后，我们先用一条统一查询检查丢数。`stats` 是 Trace Processor 汇总采集与解析自诊断项的表，新版工具把当前会话内的 ftrace 计数增量放在 `*_delta`；其中 `ftrace_cpu_overrun_delta` 可能仍标为 `info`，只筛 `data_loss` / `error` 会漏掉它，也会漏掉中央缓冲区的 `traced_buf_chunks_overwritten` 和 `traced_buf_chunks_discarded`，它们在固定源码中同为 `info`。因此下面的显式名称列表同时覆盖内核与中央缓冲区；严重等级不是“是否丢数”的完整分类。
+采集完成后，我们先用一条统一查询检查丢数。`stats` 是 Trace Processor 汇总采集与解析自诊断项的表，新版工具把当前会话内的 ftrace 计数增量放在 `*_delta`。
+
+写查询时先留意严重等级这一列。`ftrace_cpu_overrun_delta` 可能仍标为 `info`，只筛 `data_loss` / `error` 会漏掉它，也会漏掉中央缓冲区的 `traced_buf_chunks_overwritten` 和 `traced_buf_chunks_discarded`，它们在固定源码中同为 `info`。因此下面的查询用显式名称列表同时覆盖内核与中央缓冲区，严重等级这一列只作参考。
 
 ```sql
 SELECT
@@ -505,11 +507,11 @@ ORDER BY name, idx;
 <!-- gracker-diagram: ed14-06-buffer-loss-and-retention-layers -->
 ![按内核、Producer 与中央缓冲分层定位丢数](../../assets/diagrams/ch14/ed14-06-buffer-loss-and-retention-layers.png)
 
-图：内核perCPUftrace由buffer_size_kb按每CPUKiB控制，traced_probes读前overrun覆盖/commit_overrun提交异常/dropped_events非覆盖模式满拒收；Producer各有独立SMB，初始化hint非每份ftrace配置，固定平台nativehelper1024KiB非全部实际分配值，traced_buf_trace_writer_packet_loss需查突发/包大小/阻塞/service调度。中央TraceConfig.buffers.size_kb由traced汇总，RINGchunks_overwritten覆盖旧chunk可能符合近期窗口设计，DISCARDchunks_discarded拒新chunk；不控制SMB等待丢弃策略。statsseverity不是完整丢数分类，overrun/中央覆盖丢弃可为info，应显式查名。只扩容不消除探针效应，固定复现改单变量再验窗口及丢数。
+图：内核每 CPU 的 ftrace 缓冲区由 buffer_size_kb 按每 CPU KiB 控制，traced_probes 读走前，overrun 表示旧事件被覆盖，commit_overrun 表示提交异常，dropped_events 表示非覆盖模式下写满后拒收新事件。Producer 各有独立 SMB，初始化 hint 来自 Producer 初始化参数，每份 ftrace 配置里没有它；平台侧固定的 nativehelper1024KiB 只是其中一种，实际分配值并不全是它。traced_buf_trace_writer_packet_loss 要查突发流量、包大小、阻塞和 service 调度。中央缓冲区 TraceConfig.buffers.size_kb 由 traced 汇总：RING 策略下 chunks_overwritten 表示旧 chunk 被覆盖，可能符合近期窗口的设计；DISCARD 策略下 chunks_discarded 表示新 chunk 被拒收，它不控制 SMB 的等待与丢弃策略。stats 的 severity 不是完整的丢数分类，overrun 和中央缓冲区的覆盖、丢弃都可能标为 info，按显式名称去查。只扩容消除不了探针效应；固定复现步骤，一次只改一个变量，再验证窗口和丢数。
 
 ### 生产环境抓取约束
 
-生产采集要把诊断价值、性能扰动和数据敏感性一起纳入配置。
+到了生产环境，我们把诊断价值、性能扰动和数据敏感性放在一起权衡，折算成下面这几条约束。
 
 - 按问题选择事件。调度延迟需要 `sched_switch` 和唤醒事件，未必需要所有 Binder、I/O、IRQ 和驱动事件。
 - 采集窗口围绕可识别触发点设置。固定宣称某个秒数适合所有问题没有依据；低频故障可以用长时环形缓冲区配合触发器保留故障前窗口。
@@ -522,7 +524,7 @@ ORDER BY name, idx;
 
 静态 tracepoint 适合长期保留的内核语义事件。字段布局随内核演进，但事件位置由维护者在源码中选择，通常比函数符号更稳定。eBPF 可以附着到现有 tracepoint，在内核侧过滤或聚合；也可以用 kprobe / uprobe 观察内核 / 用户函数入口，用 kretprobe / uretprobe 观察对应的函数返回。
 
-kprobe 与 uprobe 依赖函数符号、编译器内联（把函数体直接展开到调用点）、优化和二进制版本。平台升级后，探针位置与参数解释必须重新验证。BPF 程序若只在 map 中计数，与每次命中都向用户空间输出事件的成本差异很大。因此，静态 tracepoint、eBPF 聚合和 Perfetto 全量时间线要按问题组合选用，取舍依据是上面这些具体差异，固定开销表给不出答案。§15.16 会继续讨论 Android 动态探针的权限、版本边界和验证方法。
+kprobe 与 uprobe 依赖函数符号、编译器内联（把函数体直接展开到调用点）、优化和二进制版本，所以平台升级后，探针位置与参数解释必须重新验证。BPF 程序若只在 map 中计数，与每次命中都向用户空间输出事件的成本差异很大。因此，静态 tracepoint、eBPF 聚合和 Perfetto 全量时间线要按问题组合选用，取舍依据就是上面这些具体差异。§15.16 会继续讨论 Android 动态探针的权限、版本边界和验证方法。
 
 
 ### 启动期 Trace
@@ -581,7 +583,9 @@ adb pull /data/misc/perfetto-traces/boottrace.perfetto-trace
 
 数据路径清楚之后，剩下的问题都在应用和平台代码这一侧：埋点用哪个 API、事件在采集端怎么被识别、名称和生命周期怎么配对。
 
-`android.os.Trace` 给应用代码提供了一组精简的 ATrace 接口。ATrace 是 Android 把应用和系统事件写入系统 trace 的轻量标记机制，能记录三种东西：同步切片（sync slice，同一线程 begin/end 之间的时间区间）、跨线程异步切片（async slice，一项逻辑任务从开始到结束的区间）和数值 Counter（随时间变化的状态值）。抓取系统 trace 时，不同数据源可以使用不同原始时钟。Trace Processor 在具有必要 ClockSnapshot 映射时把事件端点换算到统一的 Trace 时间，随后才能比较业务区间和系统等待。我们在名称或 args 里自行携带的时间戳，要先确认时钟换算，再与 `slice.ts` 比较；§14.5 给出了输入事件的具体例子。
+应用侧的入口是 `android.os.Trace`，它给应用代码提供了一组精简的 ATrace 接口。ATrace 是 Android 把应用和系统事件写入系统 trace 的轻量标记机制，能记录三种东西：同步切片（sync slice，同一线程 begin/end 之间的时间区间）、跨线程异步切片（async slice，一项逻辑任务从开始到结束的区间）和数值 Counter（随时间变化的状态值）。
+
+还有一个前提是时钟。抓取系统 trace 时，不同数据源可以使用不同原始时钟，Trace Processor 要有必要的 ClockSnapshot 映射，才能把事件端点换算到统一的 Trace 时间，业务区间和系统等待才能放在一起比较。所以我们在名称或 args 里自行携带的时间戳，要先确认时钟换算，再与 `slice.ts` 比较；§14.5 给出了输入事件的具体例子。
 
 埋点只是往代码里插入观测点，本身既不启动采集，也不保存历史；设备上先有一场选中了目标应用的 Perfetto 或系统跟踪会话在运行，事件才会进入 trace。
 
@@ -589,7 +593,7 @@ adb pull /data/misc/perfetto-traces/boottrace.perfetto-trace
 
 #### 1.1 第三方应用能调用什么
 
-`android.os.Trace` 的公开 SDK 仍包含下面 6 个方法。这里的 trace tag（跟踪标签）是采集端可单独开关的一类事件；普通应用使用的是 app tag。
+写应用侧埋点之前，我们先确认手上有哪些接口。`android.os.Trace` 的公开 SDK 仍包含下面 6 个方法。这里的 trace tag（跟踪标签）是采集端可单独开关的一类事件；普通应用使用的是 app tag。
 
 | API | 引入版本 | 语义 |
 |---|---:|---|
@@ -609,11 +613,13 @@ adb pull /data/misc/perfetto-traces/boottrace.perfetto-trace
 - `registerWithPerfetto()`；
 - `setAppTracingAllowed()`。
 
-其中一部分带 `@SystemApi`，另一部分直接标记 `@hide`：`@SystemApi` 面向获准的系统组件，`@hide` 表示它不进入公开 SDK，平台模块、系统应用或 OEM 代码可在相应构建环境中使用。Play 应用想把它们当功能依赖，反射和 hidden-API 这两条路都被堵死。平台源码里的 `setAppTracingAllowed()` 仍调用 JNI；原来的布尔许可参数已不参与判断，native 端仍会执行 `atrace_update_tags()` 刷新缓存，让派生进程及时识别追踪状态。它比完全 no-op 多这一步，又管不了普通应用的业务 trace 开关。AndroidX `forceEnableAppTracing()` 在 API 31 及以上跳过调用，是另一层兼容封装的行为。
+其中一部分带 `@SystemApi`，面向获准的系统组件；另一部分直接标记 `@hide`，表示它不进入公开 SDK，平台模块、系统应用或 OEM 代码可在相应构建环境中使用。所以 Play 应用想把它们当功能依赖，反射和 hidden-API 这两条路都走不通。
+
+`setAppTracingAllowed()` 单独看一下：平台源码里它仍调用 JNI，原来的布尔许可参数已不参与判断，native 端仍会执行 `atrace_update_tags()` 刷新缓存，让派生进程及时识别追踪状态。它比完全 no-op 多的就是刷新这一步，普通应用的业务 trace 开关则轮不到它来管。AndroidX `forceEnableAppTracing()` 在 API 31 及以上跳过调用，是另一层兼容封装的行为。
 
 #### 1.2 应用工程优先使用 AndroidX
 
-截至 2026-10-25，AndroidX Tracing 的最新稳定版是 2.0.5，发布于 2026-10-21。为了复现经典 AndroidX 封装的系统 ATrace 路径，下面的依赖示例明确固定在 1.3.0；它负责低版本兼容，并提供自动配对 begin/end 的 Kotlin 扩展：
+应用工程里我们优先引 AndroidX Tracing。截至 2026-10-25，它的最新稳定版是 2.0.5，发布于 2026-10-21；为了复现经典 AndroidX 封装的系统 ATrace 路径，下面的依赖示例明确固定在 1.3.0。1.3.0 负责低版本兼容，并提供自动配对 begin/end 的 Kotlin 扩展：
 
 ```kotlin
 dependencies {
@@ -621,7 +627,7 @@ dependencies {
 }
 ```
 
-1.3.0 这组 API 把事件写入系统 trace；`trace` 与 suspend `traceAsync` 的实现已经合入 `tracing`，同版本 `tracing-ktx` 只传递依赖它。已核对发布的 Gradle module 元数据与 Android sources jar，而非只凭包名判断。2.0.0 起，AndroidX Tracing 新增稳定的进程内 Perfetto API，可在进程内缓冲 trace，并支持 flow、metadata（附在事件上的结构化说明）、Coroutine context propagation（协程切换线程时继续携带追踪上下文）和可插拔 sink（接收 trace 数据的输出端）。2.0.5 属于这条稳定线的后续修订。原有的 `android.os.Trace` 与 `trace {}` API 没有弃用，低频系统 trace 事件仍可继续使用，库代码尤其适合保留这条兼容路径。
+1.3.0 这组 API 把事件写入系统 trace；`trace` 与 suspend `traceAsync` 的实现已经合入 `tracing`，同版本 `tracing-ktx` 只传递依赖它——这一点有发布的 Gradle module 元数据与 Android sources jar 作依据。2.0.0 起，AndroidX Tracing 新增稳定的进程内 Perfetto API，可在进程内缓冲 trace，并支持 flow、metadata（附在事件上的结构化说明）、Coroutine context propagation（协程切换线程时继续携带追踪上下文）和可插拔 sink（接收 trace 数据的输出端）；2.0.5 属于这条稳定线的后续修订。原有的 `android.os.Trace` 与 `trace {}` API 没有弃用，低频系统 trace 事件仍可继续使用，库代码尤其适合保留这条兼容路径。
 
 两套路径的采集方式不同：2.0.x 的进程内 trace 暂时不会自动出现在 Android Studio System Trace 中，要与系统 trace 合并，就走 AndroidX/Benchmark 1.5 支持的采集与事后合并流程。升级时还要分别验证初始化时机、缓冲策略、输出格式和线上开销。
 
@@ -634,7 +640,7 @@ dependencies {
 
 #### 2.1 同步切片：当前线程做了什么
 
-同步切片表示一段严格嵌套、在同一线程开始和结束的执行区间。下面的代码把一次数据库查询标在执行它的线程上：
+最先用上的是同步切片，它表示一段严格嵌套、在同一线程开始和结束的执行区间。下面的代码把一次数据库查询标在执行它的线程上：
 
 ```kotlin
 import androidx.tracing.trace
@@ -650,7 +656,7 @@ fun readCachedFeed(): List<FeedItem> =
 <!-- gracker-diagram: ch14-06-28-sync-wall-cpu -->
 ![同步 Slice 的墙钟时长包含等待](../../assets/diagrams/ch14/ch14-06-28-sync-wall-cpu.png)
 
-图：同步区间的 ts 与 dur 表示线程时间轴上的跨度，需调度表拆分运行和等待。 Slice wall duration 不等于 CPU time，重叠子区间也不能简单再累加。
+图：同步区间的 ts 与 dur 表示线程时间轴上的跨度，要结合调度表才能拆分运行和等待。 Slice wall duration 和 CPU time 是两个不同的量，重叠子区间的时长也要避免直接累加。
 
 同步切片遵守三条硬约束：
 
@@ -663,11 +669,11 @@ fun readCachedFeed(): List<FeedItem> =
 <!-- gracker-diagram: ch14-06-29-suspend-sync-stack -->
 ![同步区间跨协程挂起会错位](../../assets/diagrams/ch14/ch14-06-29-suspend-sync-stack.png)
 
-图：同步 section 的配对属于线程栈，恢复到另一线程不能结束原线程的 begin。 整段逻辑任务用异步或挂起感知 API；同步埋点只围住确定不挂起的区间。
+图：同步 section 的配对属于线程栈，协程恢复到另一线程后，原线程的 begin 就等不到自己的 end。 整段逻辑任务用异步或挂起感知 API；同步埋点只围住确定不挂起的区间。
 
 #### 2.2 异步切片：一项工作经历了多条线程
 
-异步切片记录逻辑任务的开始到完成，适合队列任务、网络请求、图片加载和协程。下面的示例使用 AndroidX 的 suspend 扩展包住一次请求：
+一项工作跨了多条线程时，我们换异步切片。它记录逻辑任务的开始到完成，适合队列任务、网络请求、图片加载和协程。下面的示例使用 AndroidX 的 suspend 扩展包住一次请求：
 
 ```kotlin
 import androidx.tracing.traceAsync
@@ -685,14 +691,14 @@ suspend fun loadProfile(userKey: String): Profile {
 
 异步 begin/end 可以位于不同线程，名称和 cookie 必须一致。elapsed time 指从开始到结束经过的时钟时间，切片里可能装着排队、网络等待、锁等待和多次调度；它计量的是逻辑任务的跨度，某一条线程未必持续执行了这么久。
 
-示例中的 AtomicInteger 要交给全进程统一的 tracing 组件独占分配才成立：各模块自己从 0 开始数，重叠任务容易撞号；整数回绕之后，也要等旧 ID 的任务结束才轮到复用。同一个名称下可能同时有多项任务在跑，cookie 就是用来区分它们的整数标识。Perfetto 的 ATrace 文档把所有异步事件的 cookie 视为进程内共享的整数命名空间，即同一进程里各处代码共用一组整数 ID。所以我们让一个受控的 tracing 组件统一分配仍在使用的 cookie，任务完成后才允许复用。`name.hashCode()`、固定常量和多个互不协调的计数器都可能在重叠任务中碰撞。
+示例中的 AtomicInteger，要交给全进程统一的 tracing 组件独占分配才成立；原因在 cookie 的性质。同一个名称下可能同时有多项任务在跑，cookie 就是用来区分它们的整数标识；Perfetto 的 ATrace 文档把所有异步事件的 cookie 视为进程内共享的整数命名空间，即同一进程里各处代码共用一组整数 ID。所以我们让一个受控的 tracing 组件统一分配仍在使用的 cookie，任务完成后才允许复用。各模块自己从 0 开始数，重叠任务容易撞号；整数回绕之后，也要等旧 ID 的任务结束才轮到复用。`name.hashCode()`、固定常量和多个互不协调的计数器都可能在重叠任务中碰撞。
 
 <!-- gracker-diagram: ch14-06-30-async-cookie-lifetime -->
 ![异步 cookie 统一分配到任务结束](../../assets/diagrams/ch14/ch14-06-30-async-cookie-lifetime.png)
 
-图：同一逻辑任务跨线程时保持名称与 cookie，活跃 ID 在进程内统一管理。 局部计数器不自动全进程唯一，回绕时也不能复用仍活跃的 ID。
+图：同一逻辑任务跨线程时保持名称与 cookie，活跃 ID 在进程内统一管理。 各模块自己的局部计数器并不自动构成进程内唯一的 ID，回绕时也要等旧 ID 的任务结束再复用。
 
-公共 `beginAsyncSection()` 会创建进程范围的 async track，即在 Perfetto 时间线上承载逻辑任务区间的一行。多个切片在 UI 中上下排列只表示时间重叠，父子关系和因果关系从这里读不出来。需要 flow（用箭头表示事件间因果关系）、metadata 或可指定名称的 track 时，评估 Perfetto SDK 或 AndroidX Tracing 2.0。
+公共 `beginAsyncSection()` 会创建进程范围的 async track，即在 Perfetto 时间线上承载逻辑任务区间的一行。多个切片在 UI 中上下排列只表示时间重叠；父子关系和因果关系要靠 flow（用箭头表示事件间因果关系）、metadata 或可指定名称的 track 来表达，需要这些时，可以评估 Perfetto SDK 或 AndroidX Tracing 2.0。
 
 <!-- gracker-diagram: ch14-06-31-async-stacking -->
 ![异步轨道堆叠不表示父子关系](../../assets/diagrams/ch14/ch14-06-31-async-stacking.png)
@@ -701,7 +707,7 @@ suspend fun loadProfile(userKey: String): Profile {
 
 #### 2.3 Counter：某个状态在这一刻是多少
 
-Counter 适合队列深度、活动连接数、缓存条目数和解码中内存等状态量。下面的代码只在队列深度发生变化时打点：
+区间之外，我们还会关心某个状态量此刻是多少，这时用 Counter：队列深度、活动连接数、缓存条目数、解码中内存都适合。下面的代码只在队列深度发生变化时打点：
 
 ```kotlin
 import androidx.tracing.Trace
@@ -718,11 +724,11 @@ fun onDecodeQueueChanged(depth: Int) {
 
 图：队列深度、连接数等状态用 Counter 绝对值记录，变化率和增量由应用另算。 AndroidX 1.3.0 示例使用 Int 兼容封装；高频调用仍会增加事件带宽。
 
-### 3. 名称设计决定后续分析成本
+### 3. Trace 名称的设计
 
 #### 3.1 使用稳定、低 cardinality 名称
 
-cardinality（基数）是一个字段可能出现的不同取值数量。Trace 名称应从一组规模小、相对固定的值中选择，让同一类工作保持同一名称，例如：
+切片能否聚合，先看名称。cardinality（基数）是一个字段可能出现的不同取值数量；我们给 Trace 起名时，应从一组规模小、相对固定的值中选择，让同一类工作保持同一名称，例如：
 
 - `Startup.loadLocalConfig`
 - `FeedRepository.readCache`
@@ -734,14 +740,14 @@ cardinality（基数）是一个字段可能出现的不同取值数量。Trace 
 
 #### 3.2 长度和字符约束
 
-`beginSection()` 的公开约束是最多 127 个 Unicode code unit。这里的 code unit 是 Java UTF-16 字符串中的 16 位编码单元，也是 `String.length()` 计数的基本单位；一个增补平面字符会占两个 code unit，所以 127 这个上限落在编码单元上，可见字符数和字节数都要另行换算。JNI 层会把 `|` 与换行替换为空格，避免破坏 ATrace marker 文本协议。
+名称除了取值范围，还有长度上限。`beginSection()` 的公开约束是最多 127 个 Unicode code unit。这里的 code unit 是 Java UTF-16 字符串中的 16 位编码单元，也是 `String.length()` 计数的基本单位；一个增补平面字符会占两个 code unit，所以 127 这个上限落在编码单元上，可见字符数和字节数都要另行换算。JNI 层会把 `|` 与换行替换为空格，避免破坏 ATrace marker 文本协议。
 
 平台公开的异步与 Counter 方法不做 `beginSection()` 那套 127 code unit 检查，截断点要看 JNI 层和 marker 缓冲各自的容量。本文固定的 AndroidX 1.3.0 封装则会把同步、异步和 Counter 标签统一截到 127 个 code unit。长名称截断还可能把不同操作变成相同标签，应主动使用稳定短名称。
 
 <!-- gracker-diagram: ch14-06-34-name-boundaries -->
 ![平台、JNI、AndroidX 与 marker 的长度边界](../../assets/diagrams/ch14/ch14-06-34-name-boundaries.png)
 
-图：平台同步名按 UTF-16 检查 127，AndroidX 1.3.0 统一截标签，JNI 与 marker 另有限制。 不同长度单位不能混算；名称截断还可能把不同标签变成同名。
+图：平台同步名按 UTF-16 检查 127，AndroidX 1.3.0 统一截标签，JNI 与 marker 另有限制。 不同长度单位要先换算再比较；名称截断还可能把不同标签变成同名。
 
 #### 3.3 延迟构造动态标签
 
@@ -763,7 +769,7 @@ fun decode(source: EncodedImage): Bitmap =
 
 #### 4.1 Java 到 native 代码
 
-以 `Trace.beginSection("Feed.bind")` 为例，从 Java 到 native 的路径如下：
+想知道一次调用从 Java 一路走到哪里，我们就跟着 `Trace.beginSection("Feed.bind")` 往下看：
 
 ```text
 Trace.beginSection()
@@ -800,7 +806,7 @@ Trace.beginSection()
 
 #### 4.3 开销的量级与实测
 
-启用态开销应按实际 backend 测量。经典 ATrace 路径包含名称处理和 `trace_marker` 写入系统调用，Java 路径还包含 JNI；TrackEvent 路径则直接构造并提交数据包，开销模型与 marker 写入是两回事。begin/end 是两个事件，高频短函数容易让埋点开销接近业务工作；单事件耗时预算，要按设备和 backend 分别实测后再定。
+启用态开销我们按实际 backend 测量。经典 ATrace 路径包含名称处理和 `trace_marker` 写入系统调用，Java 路径还包含 JNI；TrackEvent 路径则直接构造并提交数据包，开销模型与 marker 写入是两回事。begin/end 是两个事件，高频短函数里埋点开销容易接近业务工作本身；单事件耗时预算，按设备和 backend 分别实测后再定。
 
 trace 关闭时走快速检查，成本低于写入态，但离“零开销”或固定 2–5 ns 还有一段距离——动态标签分配、调用层级、设备 SoC（System on Chip，片上系统）、ART（Android Runtime）编译状态和 backend 都会改变结果。高频路径上的埋点，我们在目标设备上做 A/B 测量：只改变是否启用该埋点，比较两组结果。
 
@@ -808,7 +814,7 @@ trace 关闭时走快速检查，成本低于写入态，但离“零开销”�
 
 #### 5.1 TraceConfig
 
-TraceConfig 是 Perfetto 对缓冲区、数据源和采集时长等参数的统一配置。应用 ATrace 事件由 `linux.ftrace` data source 采集；data source 是向 Perfetto 会话提供一类 trace 数据的组件，目标应用包名写在 `atrace_apps`。下面的 pbtxt 片段启用一个应用以及常用调度事件：
+埋点写好之后，还要有一场采集会话把它收进来，这就轮到 TraceConfig 了。TraceConfig 是 Perfetto 对缓冲区、数据源和采集时长等参数的统一配置。应用 ATrace 事件由 `linux.ftrace` data source 采集；data source 是向 Perfetto 会话提供一类 trace 数据的组件，目标应用包名写在 `atrace_apps`。下面的 pbtxt 片段启用一个应用以及常用调度事件：
 
 ```protobuf
 buffers {
@@ -852,7 +858,7 @@ python3 record_android_trace \
 <!-- gracker-diagram: ed14-06-enabled-label-and-retention-boundaries -->
 ![启用状态只控制额外观测工作，事件保留还要逐层核验](../../assets/diagrams/ch14/ed14-06-enabled-label-and-retention-boundaries.png)
 
-图：普通函数入参字符串先求值，关闭trace不能撤销分配；AndroidX懒标签在启用状态成立时才执行lambda，有限枚举避免高基数/敏感名。原文Android17isEnabled检查APP的atracetag或SDKcategory当前状态，不是采集启动/权限/隐私/容量证明；包装分别按真实begin/end生命周期。业务block不能因开关改变结果；已写事件仍可能被覆盖/丢弃，最终需检查窗口/track/字段/stats及sched/Binder/FT数据源。经典1.3API及Java内部backend分开固定，不向进程内新版自动系统合并泛化。
+图：普通函数的入参字符串会先求值，关闭 trace 也撤销不了这次分配；AndroidX 的懒标签只在启用状态成立时才执行 lambda，再配合有限枚举，避开高基数名称和敏感名称。isEnabled 检查的是 APP 的 atrace tag 或 SDK category 的当前状态，采集是否启动、权限、隐私和容量都要另行确认；各种包装分别按各自真实的 begin/end 生命周期工作。业务 block 的结果不能随开关变化；已经写出的事件仍可能被覆盖或丢弃，最终还要检查窗口、track、字段、stats，以及 sched、Binder、FT 数据源。经典 1.3 API 和 Java 内部 backend 是分别固定的，这里的行为不要推广到进程内新版的自动系统合并上。
 
 ### 6. 协程和线程池怎么埋
 
@@ -884,7 +890,7 @@ suspend fun loadFeed(cookie: Int): List<FeedItem> =
 <!-- gracker-diagram: ch14-06-38-coroutine-two-levels -->
 ![异步任务跨度与线程内同步阶段](../../assets/diagrams/ch14/ch14-06-38-coroutine-two-levels.png)
 
-图：整项协程使用异步区间，确定不挂起的 DAO 和映射阶段各在线程内标记。 示例 DAO 明确为同步方法；实际 suspend DAO 不能套同线程同步包装。
+图：整项协程使用异步区间，确定不挂起的 DAO 和映射阶段各在线程内标记。 示例 DAO 明确为同步方法；换成实际的 suspend DAO，同步包装就要改成别的写法。
 
 线程池任务也遵循同一原则。这里的 worker 是从线程池取出并执行任务的工作线程：
 
@@ -896,7 +902,7 @@ suspend fun loadFeed(cookie: Int): List<FeedItem> =
 <!-- gracker-diagram: ch14-06-39-queue-duration-boundary -->
 ![排队时间需要提交、出队与执行锚点](../../assets/diagrams/ch14/ch14-06-39-queue-duration-boundary.png)
 
-图：记录任务提交、出队和执行起点，才能将排队与其他等待分开。 异步总时长减执行片段一般还含网络、锁和调度等待，重叠区间不能重复相减。
+图：记录任务提交、出队和执行起点，才能将排队与其他等待分开。 异步总时长减执行片段一般还含网络、锁和调度等待，重叠的区间则要避免重复相减。
 
 UI 中异步轨道的上下排列只用于分开重叠区间，调用关系要从 flow edge 找；flow edge 是连接两个事件、表达先后或因果关系的有向边，公共 ATrace async event 并没有它。
 
@@ -945,7 +951,7 @@ DecodedFrame decodeFrame(const EncodedFrame& input) {
 
 #### 8.1 track、instant 与 tag
 
-API 37 的 `Trace.java` 包含 `asyncTraceForTrack*` 和 `instant*`。track 是 Perfetto 时间线上的命名行；前者允许平台代码指定 process track 并表达严格嵌套，后者写入 instant event，即只有时间点、没有持续时间的事件。这些能力停留在平台内部，第三方应用引用会编译失败，面向开发者的示例里也就见不到它们。
+读平台源码时，我们还会遇到几组只在平台内部使用的接口。API 37 的 `Trace.java` 包含 `asyncTraceForTrack*` 和 `instant*`。track 是 Perfetto 时间线上的命名行；前者允许平台代码指定 process track 并表达严格嵌套，后者写入 instant event，即只有时间点、没有持续时间的事件。这些能力停留在平台内部，第三方应用引用会编译失败，面向开发者的示例里也就见不到它们。
 
 同样，`TRACE_TAG_AIDL`、`TRACE_TAG_WINDOW_MANAGER` 等 tag 面向平台代码。应用公开 API 始终使用 `TRACE_TAG_APP`，采集端以包名选择应用事件。
 
@@ -1054,7 +1060,7 @@ Counter 的算术平均值会受到采样频率影响。时间加权平均应先
 <!-- gracker-diagram: ch14-06-44-counter-coverage -->
 ![时间加权 Counter 先还原有效区间](../../assets/diagrams/ch14/ch14-06-44-counter-coverage.png)
 
-图：按 track_id 还原阶梯值区间，并裁到场景、进程和 Trace 边界后加权。 首值前未知，末值保持是外推假设，缺口不能当连续观测。
+图：按 track_id 还原阶梯值区间，并裁到场景、进程和 Trace 边界后加权。 首值之前状态未知，末值保持属于外推假设，缺口期间按无观测处理。
 
 #### 9.4 `slice.category` 列的含义
 
@@ -1069,7 +1075,7 @@ Counter 的算术平均值会受到采样频率影响。时间加权平均应先
 
 #### 10.1 埋点粒度
 
-以下位置通常有分析价值：
+先决定埋点放在哪里。以下位置通常有分析价值：
 
 - 启动阶段的配置、数据库、依赖初始化；
 - 页面跳转中的数据准备与首帧前工作；
@@ -1168,7 +1174,7 @@ Macrobenchmark 会为每次测量保留 Perfetto trace，应用 section 因此�
 | `ATRACE_TAG_APP` 为 `1 << 12` | `system/core/libcutils/include/cutils/trace.h:50-78` |
 | AIDL server 事务由 tag 控制的 slice 包围 | `frameworks/native/libs/binder/Binder.cpp:479-500` |
 
-行号对应 `android-17.0.0_r1`，后续分支可能移动。评审结论应同时记录源码 tag 和文件路径，避免用持续变化的 `main` 分支行号解释量产系统。
+行号对应 `android-17.0.0_r1`，后续分支可能移动，所以引用时我们把源码 tag 和文件路径一起记下，免得拿持续变化的 `main` 分支行号去解释量产系统。
 
 ## 小结
 
