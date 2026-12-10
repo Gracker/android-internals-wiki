@@ -41,7 +41,7 @@ related_chapters:
 
 ## 从挂起到恢复的七个阶段
 
-以下七项是分析阶段，不是每次都会发生的固定七步。挂起调用也可能立即返回；只有实际挂起时，才会把后续执行交回恢复路径：
+在 trace 里看到一次 suspend 函数的墙钟时间很长，我们得先把它拆成阶段，才知道延迟落在哪一层。下面七项是分析用的阶段划分，一次具体调用不一定七步都会发生。挂起调用可能立即返回；只有实际挂起时，后续执行才会交回恢复路径：
 
 1. 业务到达可能挂起的位置；编译生成的状态机与 continuation 保留后续执行所需状态。
 2. I/O、计时器、锁或其他等待条件满足，恢复方提交结果。
@@ -51,7 +51,7 @@ related_chapters:
 6. 已在运行的目标线程从队列取出任务，并执行恢复与取消检查。
 7. 协程继续业务代码，或以取消 / 失败结束。
 
-直接恢复可以跳过排队阶段；已经在运行的 worker 直接复用即可，无须为每个任务重新唤醒。线程必须已经取得 CPU，才能执行出队代码，把“出队后才取得 CPU”画成固定顺序，方向就反了。
+直接恢复可以跳过排队阶段；已经在运行的 worker 直接复用即可，无须为每个任务重新唤醒。顺序上，线程先取得 CPU，才轮得到出队代码执行；一张图如果把出队画在取得 CPU 之前，顺序就画反了。
 
 <!-- gracker-diagram: ch08-04-01-resume-paths -->
 ![恢复路径先分直接执行与排队](../../assets/diagrams/ch08/ch08-04-01-resume-paths.png)
@@ -67,6 +67,8 @@ related_chapters:
 
 ## Dispatcher 选择：选执行约束，不按“前台/后台”命名
 
+选 Dispatcher 时，我们要看的是执行约束：在哪个线程上跑、并行度多大、阻塞之后会怎样。这一节先过一遍四个标准 Dispatcher 的执行模型，再逐个看 Main、Default、IO、Unconfined 容易写错的地方。
+
 ### 四个标准 Dispatcher
 
 
@@ -79,12 +81,12 @@ related_chapters:
 
 #### Main：Handler、Looper 与队列延迟
 
-Android 上的 Main Dispatcher 由 kotlinx-coroutines-android 提供：1.11.0 的 `AndroidDispatcherFactory` 用主 Looper 请求创建 async Handler（API 28+ 使用公开创建接口，较低版本反射失败时可回退到普通 Handler），`HandlerContext.dispatch()` 再调用 `handler.post(block)`。async message 可以越过 MessageQueue 的同步屏障，但仍要排队等主线程当前的回调，以及排在前面的其他可执行消息。协程路径上还有 Job、continuation、取消检查和上下文元素要处理，把这些环节都算上，再拿一次普通方法调用当参照就不合适了。
+Android 上的 Main Dispatcher 由 kotlinx-coroutines-android 提供：1.11.0 的 `AndroidDispatcherFactory` 用主 Looper 请求创建 async Handler（API 28+ 使用公开创建接口，较低版本反射失败时可回退到普通 Handler），`HandlerContext.dispatch()` 再调用 `handler.post(block)`。async message 可以越过 MessageQueue 的同步屏障，但仍要排队等主线程当前的回调，以及排在前面的其他可执行消息。我们量一次 Main dispatch 的开销时，要把协程路径上的 Job、continuation、取消检查和上下文元素一起算进去；只拿一次普通方法调用当参照，会漏掉这些环节。
 
 <!-- gracker-diagram: ch08-04-04-main-handler -->
 ![Main 从协程恢复到主 Looper](../../assets/diagrams/ch08/ch08-04-04-main-handler.png)
 
-图：Android Main 经 async Handler 投递；绕过同步屏障不等于抢占当前回调或绕过所有消息。
+图：Android Main 经 async Handler 投递；越过同步屏障之后，它仍然排在当前回调和其他可执行消息后面。
 
 `Dispatchers.Main.immediate` 在当前线程已经是目标 Looper 时，可以跳过一次重新投递；从其他线程进入时仍会 dispatch。直接执行会改变事件先后顺序，也可能发生同步重入，也就是当前调用尚未退出、就再次进入同一段状态逻辑。要不要用它，先看业务能否接受这两种行为；省一次 post 只是附带的好处，还够不上选择它的理由。
 
@@ -112,16 +114,18 @@ CPU 任务数量超过并行度后，新增任务排队属于预期行为。把�
 <!-- gracker-diagram: ch08-04-08-io-compensation -->
 ![IO 的 blocking 标记与补偿条件](../../assets/diagrams/ch08/ch08-04-08-io-compensation.png)
 
-图：TaskContext 是库方标记；释放 CPU permit 与条件性唤醒 / 建 worker 解释线程增加，不能凭线程数认定真实 I/O。
+图：TaskContext 是库方标记；释放 CPU permit 与条件性唤醒 / 建 worker 解释线程增加，线程数反映的是补偿机制，真实 I/O 要看 worker 的等待状态。
 
-调度器处理 blocking task 时，会先增加 blocking 计数；worker 执行 blocking task 前会进入 `BLOCKING` 状态并释放 CPU permit，随后 `signalCpuWork()` 可以唤醒或创建 worker 来保留 CPU 任务并行度。`tryCreateWorker()` 估算 `created - blocking` 后，如果可处理 CPU work 的 worker 少于 `corePoolSize`，且尚未达到 `maxPoolSize`，才会创建新 worker。这就解释了 IO 场景 worker 数可能超过 Default 并行度的原因。我们排查时除了数线程，还要同时看 IO 并行度、各个 `limitedParallelism` 视图、blocking 调用数量，以及 worker 是否真的处在 Sleep / I/O wait。[来源：固定版本的调度器与任务标记源码][coro-scheduler]。
+调度器处理 blocking task 时，会先增加 blocking 计数；worker 执行 blocking task 前会进入 `BLOCKING` 状态并释放 CPU permit，随后 `signalCpuWork()` 可以唤醒或创建 worker 来保留 CPU 任务并行度。`tryCreateWorker()` 估算 `created - blocking` 后，如果可处理 CPU work 的 worker 少于 `corePoolSize`，且尚未达到 `maxPoolSize`，才会创建新 worker。这就解释了 IO 场景 worker 数可能超过 Default 并行度的原因。
+
+我们排查时除了数线程，还要同时看 IO 并行度、各个 `limitedParallelism` 视图、blocking 调用数量，以及 worker 是否真的处在 Sleep / I/O wait。[来源：固定版本的调度器与任务标记源码][coro-scheduler]。
 
 `Dispatchers.IO.limitedParallelism(n)` 创建的是弹性视图：每个视图不受默认 IO 并行度上限约束，但仍共享底层线程和资源。如果同时创建并行度为 100 和 60 的两个视图，峰值阻塞并行度就可能叠加。它适合表达两个外部系统各自的并发预算，但我们要同时算清进程总并发量。
 
 <!-- gracker-diagram: ch08-04-09-io-elastic-views -->
 ![默认 IO 与弹性视图共享底层资源](../../assets/diagrams/ch08/ch08-04-09-io-elastic-views.png)
 
-图：每个 IO 视图有自己的执行上限；100 与 60 可叠加，默认 IO 的限制不是进程总线程或在途请求上限。
+图：每个 IO 视图有自己的执行上限；100 与 60 可叠加；默认 IO 的限制只约束默认视图，进程总线程或在途请求要另算。
 
 Default 与 IO 共享底层线程：协程当前已经在 Default worker 上时，切换到 IO 后可能用的还是同一条线程。官方把这种复用描述为 best effort（尽力而为）：线程可能保持一致，也可能随时换掉，业务代码要按“随时可能换线程”来设计。
 
@@ -174,6 +178,7 @@ class ThumbnailRepository(
 
 ### 三类事件：挂起恢复、dispatch 与内核切换
 
+量化协程的开销之前，我们先分清三类事件，它们在 trace 里的样子并不相同：
 
 - **挂起 / 恢复**：continuation 状态发生变化，但不一定更换 Dispatcher。
 - **dispatch**：Dispatcher 决定直接执行还是把任务放入队列。
@@ -214,7 +219,7 @@ class ThumbnailRepository(
 
 ### Job 树的规则
 
-`coroutineScope` 和普通父 Job 遵循以下规则：
+排查协程泄漏或进程崩溃时，我们先看 Job 树：谁是谁的父任务、失败怎么传播、取消怎么传播。`coroutineScope` 和普通父 Job 遵循以下规则：
 
 - 父 Job 取消时，子 Job 会被取消。
 - 父 Job 进入 completing（自身代码结束、等待子任务）状态后，会等待所有子 Job 结束。
@@ -223,7 +228,9 @@ class ThumbnailRepository(
 - 取消是协作式的。挂起函数通常会检查取消；长 CPU 循环和不响应中断的阻塞 API 需要主动配合。
 
 
-Android 的 `viewModelScope` 和生命周期 scope 使用 `SupervisorJob` 风格的根作用域，一个顶层 `launch` 失败，兄弟任务可以继续运行。进入普通 `coroutineScope` 后，内部又回到普通父子 Job 规则，失败照常传播。所以设计异常策略时，我们要把这两层分开对待。监督只规定 Job 传播这一层，异常要另行处理：顶层 `launch` 的未捕获异常仍可能交给 Android 的未捕获异常处理链并导致进程崩溃，需要显式捕获或配置合适的 `CoroutineExceptionHandler`。`async` 的异常在 `await()` 处重新抛出，调用方也要决定怎样处理。
+Android 的 `viewModelScope` 和生命周期 scope 使用 `SupervisorJob` 风格的根作用域，一个顶层 `launch` 失败，兄弟任务可以继续运行。进入普通 `coroutineScope` 后，内部又回到普通父子 Job 规则，失败照常传播。所以设计异常策略时，我们要把这两层分开对待。
+
+监督只规定 Job 传播这一层，异常要另行处理：顶层 `launch` 的未捕获异常仍可能交给 Android 的未捕获异常处理链并导致进程崩溃，需要显式捕获或配置合适的 `CoroutineExceptionHandler`。`async` 的异常在 `await()` 处重新抛出，调用方也要决定怎样处理。
 
 <!-- gracker-diagram: ed08-04-job-propagation-and-errors -->
 ![Job 失败传播与异常处理分开判断](../../assets/diagrams/ch08/ed08-04-job-propagation-and-errors.png)
@@ -248,7 +255,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 <!-- gracker-diagram: ch08-04-16-lifecycle-restart -->
 ![可见性收集与 View 所有权](../../assets/diagrams/ch08/ch08-04-16-lifecycle-restart.png)
 
-图：viewLifecycleOwner 管理旧 View；repeatOnLifecycle 在低于门槛时取消，再达到门槛时重建，不能补回无 replay 事件。
+图：viewLifecycleOwner 管理旧 View；repeatOnLifecycle 在低于门槛时取消，再达到门槛时重建；停订期间的事件能否补回，要看流有没有 replay。
 
 ### 结构化并发与并发上限
 
@@ -275,21 +282,23 @@ viewLifecycleOwner.lifecycleScope.launch {
 
 ### 默认 Flow 是顺序执行
 
-收集 Flow 时，我们最先要回答的问题是：生产快、消费慢时，多出来的值放到哪、要不要丢。普通冷 Flow 的答案是顺序执行：上游、中间操作和 collector 默认跑在同一个协程里，`emit()` 会按调用链执行下游 collector，处理完当前值才返回；只有下游实际挂起时，调用链才随之挂起。顺序路径没有额外队列，也不会主动丢中间值——多出来的值留在生产侧，靠调用链挂起形成天然背压，代价是每项串行处理成本会相加。交付仍可能被失败、取消或数据源本身丢值中止；事务和审计记录要的持久化或恰好一次保证，得由 collect 之外的机制提供。
+排查 Flow 的延迟或丢值时，我们最先要回答的问题是：生产快、消费慢时，多出来的值放到哪、要不要丢。普通冷 Flow 的答案是顺序执行。上游、中间操作和 collector 默认跑在同一个协程里，`emit()` 顺着调用链把值交给下游 collector，处理完当前值才返回；下游实际挂起时，整条调用链才随之挂起。所以顺序路径上没有额外队列，中间值也不会被主动丢掉：多出来的值留在生产侧，靠调用链挂起形成天然背压，代价是每项串行处理的成本会相加。
+
+顺序执行之外，交付仍可能被失败、取消或数据源本身丢值中止；事务和审计记录要的持久化或恰好一次保证，得由 collect 之外的机制提供。
 
 <!-- gracker-diagram: ch08-04-19-sequential-flow -->
 ![默认冷 Flow 顺序调用下游](../../assets/diagrams/ch08/ch08-04-19-sequential-flow.png)
 
 图：普通冷流的上游与 collector 默认在同一协程依次执行；同步 collector 可直接返回，实际挂起才释放线程。
 
-`buffer`、`conflate`、`channelFlow`、`flatMapMerge` 等操作会引入并发，或让值多经过一道 Channel。选它们之前，我们先分清冷流和热流：冷 Flow 通常在每次收集时开始执行；`StateFlow` 和 `SharedFlow` 这类热流的数据源独立于 collector，收集开始之前就已经存在。
+要改变这个默认行为，可以用 `buffer`、`conflate`、`channelFlow`、`flatMapMerge` 等操作，它们会引入并发，或让值多经过一道 Channel。选之前我们先分清冷流和热流：冷 Flow 通常在每次收集时开始执行；`StateFlow` 和 `SharedFlow` 这类热流的数据源独立于 collector，收集开始之前就已经存在。
 
 ### 三个操作符的语义表
 
 <!-- gracker-diagram: ch08-04-20-buffer-backpressure -->
 ![buffer 拆分生产者与消费者](../../assets/diagrams/ch08/ch08-04-20-buffer-backpressure.png)
 
-图：buffer 引入协程和 Channel；默认 SUSPEND 在容量满时让生产者等待，不自动选择后台线程。
+图：buffer 引入协程和 Channel；默认 SUSPEND 在容量满时让生产者等待，后台线程仍要另行指定。
 
 | 方案 | 是否丢值 | 是否增加并发 | 慢消费者时的行为 | 适用数据 |
 |---|---|---|---|---|
@@ -306,7 +315,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 <!-- gracker-diagram: ch08-04-23-channel-fusion -->
 ![相邻缓冲操作要按融合规则推导](../../assets/diagrams/ch08/ch08-04-23-channel-fusion.png)
 
-图：相邻边界可能共享一个 Channel；显式容量可相加，后置非 SUSPEND 策略会覆盖前面的等待缓冲。
+图：相邻的缓冲操作之间可能共享一个 Channel；显式容量可相加，后置非 SUSPEND 策略会覆盖前面的等待缓冲。
 
 ### 按数据语义选择
 
@@ -339,37 +348,37 @@ suspend fun collectPipelines(
 }
 ```
 
-三条路径对应三种语义。事件这一路：缓冲区满后让上游挂起，buffer 自身不主动丢值，但取消、失败及热上游仍可能影响交付。UI 快照这一路允许跳过中间值，新查询这一路则取消旧的 collector action。示例假定函数从 Main scope 调用，`persist()` 和 `repository.search()` 自己满足 main-safe 契约；`buffer()` 会增加协程和 Channel，后台 Dispatcher 要另行指定。第三条路能多快停下来，取决于搜索是否支持协作式取消：遇到不可中断的阻塞 SDK，即使放在 IO 中，也可能一直执行到调用返回。
+三条路径对应三种语义。事件这一路，缓冲区满后让上游挂起，buffer 自身保留每一个值，交付仍可能受取消、失败及热上游影响。UI 快照这一路允许跳过中间值；新查询这一路则取消旧的 collector action。示例假定函数从 Main scope 调用，`persist()` 和 `repository.search()` 自己满足 main-safe 契约；`buffer()` 会增加协程和 Channel，后台 Dispatcher 要另行指定。第三条路能多快停下来，取决于搜索是否支持协作式取消：遇到不可中断的阻塞 SDK，即使放在 IO 中，也可能一直执行到调用返回。
 
 <!-- gracker-diagram: ed08-04-conflate-versus-latest -->
 ![conflate 跳过待处理值，collectLatest 取消当前 action](../../assets/diagrams/ch08/ed08-04-conflate-versus-latest.png)
 
-图：两组轨道分别示意，不共用发射时刻或实测比例。conflate让当前值1的action继续完成，仅把待处理2替换为3；collectLatest在B到来时取消旧action A并等待其结束后启动B。非协作SDK和清理可能推迟B，取消不能撤回既有副作用；等待轨道表示后续处理等待，并非B的action已启动。
+图：上下两组轨道各自示意，发射时刻和比例都是示意值。上组里 conflate 让值 1 的 action 继续做完，只把待处理的 2 替换成 3；下组里 collectLatest 在 B 到来时取消旧 action A，等它结束后才启动 B。非协作 SDK 和清理可能推迟 B，已经产生的副作用在取消后依然存在；等待轨道表示后续处理还在等待，此时 B 的 action 尚未启动。
 
 ### StateFlow、SharedFlow 与 flatten 的资源语义
 
-`StateFlow` 是只保存一个当前值的状态容器，按照 `Any.equals` 合并相同值。有效状态更新的官方复杂度为 O(N)，N 为活跃订阅者数量；写入 equals 相同的值可直接返回，遍历只发生在值有变化的时候。订阅者翻倍时墙钟时间是否随之翻倍，要以实际测量为准。
+`StateFlow` 是只保存一个当前值的状态容器，新值按 `Any.equals` 与旧值比较，相同就合并。一次有效状态更新的官方复杂度为 O(N)，N 为活跃订阅者数量；写入 equals 相同的值可直接返回，只有值有变化时才会遍历订阅者。订阅者翻倍时墙钟时间是否随之翻倍，我们以实际测量为准。
 
 <!-- gracker-diagram: ch08-04-24-stateflow-equality -->
 ![StateFlow 的当前值、等值与慢订阅者](../../assets/diagrams/ch08/ch08-04-24-stateflow-equality.png)
 
-图：StateFlow 是状态容器；equals 相同值可早退，慢订阅者可跳过快速更新，不是逐事件队列。
+图：StateFlow 是状态容器；equals 相同值可早退，慢订阅者可跳过快速更新；订阅者读到的是当前值。
 
-`SharedFlow` 是广播流，`replay`（为新订阅者重放的值数量）、`extraBufferCapacity` 和 `onBufferOverflow` 共同决定慢订阅者如何影响 emitter。只有通过 `shareIn` / `stateIn` 从其他 Flow 共享而来时，上游运行才由相应 scope 和 `SharingStarted` 控制；直接构造 MutableStateFlow / MutableSharedFlow 时，生产者寿命由调用方自己管理。SharedFlow 没有订阅者时只保留 replay 个值，extraBufferCapacity 在这一阶段闲置，emit 也没有 SUSPEND 策略意义上的等待对象——它约束的是已经在收听的慢订阅者。
+`SharedFlow` 是广播流，`replay`（为新订阅者重放的值数量）、`extraBufferCapacity` 和 `onBufferOverflow` 共同决定慢订阅者如何影响 emitter。上游归谁管，要看它从哪来：通过 `shareIn` / `stateIn` 从其他 Flow 共享而来的，上游运行由相应 scope 和 `SharingStarted` 控制；直接构造 MutableStateFlow / MutableSharedFlow 的，生产者寿命由调用方自己管理。缓冲的行为则要看有没有订阅者：没有订阅者时，SharedFlow 只保留 replay 个值，extraBufferCapacity 在这一阶段闲置，emit 也没有 SUSPEND 策略意义上的等待对象；SUSPEND 这类策略约束的是已经在收听的慢订阅者。
 
 <!-- gracker-diagram: ch08-04-25-sharedflow-subscribers -->
 ![SharedFlow 缓冲要分有无订阅者](../../assets/diagrams/ch08/ch08-04-25-sharedflow-subscribers.png)
 
 图：有慢订阅者时才讨论溢出；无订阅者仅存 replay，默认 replay=0 的事件可直接消失。
 
-再看 flatten 这一层：`flatMapConcat` 按顺序处理内层流，`flatMapMerge(concurrency)` 允许多条内层流并发，`flatMapLatest` 则在新值到来时取消旧内层流。并发上限必须符合数据库连接数、HTTP client、文件描述符和内存预算。
+再看 flatten 这一层。三个操作符的差别在于怎么处理内层流：`flatMapConcat` 按顺序处理，`flatMapMerge(concurrency)` 允许多条内层流并发，`flatMapLatest` 则在新值到来时取消旧内层流。并发上限要按数据库连接数、HTTP client、文件描述符和内存预算来定。
 
 
 取消要及时生效，前提是内层操作支持协作取消。操作符链不会为每一级都创建 Job，但 `buffer`、`flowOn`、`channelFlow` 和并发 flatten（将内层流合并回外层）会让取消跨越额外的协程或 Channel。
 
 ### flowOn 只改变上游
 
-`flowOn(dispatcher)` 只改变它前方上游操作符的执行上下文，下游 collector 原样不动。跨 Dispatcher 时通常会加入 Channel 和额外协程，所以执行位置变了，缓冲和取消的传播也跟着变。只改变非 Dispatcher 上下文时不一定增加协程；相邻边界还会融合。跨 Dispatcher 的取消可能丢弃已经发出但尚未交给下游的在途元素，这个 Channel 当不了可靠的消息存储。数据层已经提供 main-safe suspend API 时，`flowOn(IO)` 留在数据层一处就够了，我们无须在每一层重复叠加。
+`flowOn(dispatcher)` 只改变它前方上游操作符的执行上下文，下游 collector 原样不动。跨 Dispatcher 时通常会加入 Channel 和额外协程，于是执行位置变了，缓冲和取消的传播也跟着变；只改变非 Dispatcher 上下文时不一定增加协程，相邻的这类操作之间还会融合。取消还有一处要留意：跨 Dispatcher 的取消可能丢弃已经发出、尚未交给下游的在途元素，这个 Channel 当不了可靠的消息存储。数据层已经提供 main-safe suspend API 时，`flowOn(IO)` 留在数据层一处就够了，我们无须在每一层重复叠加。
 
 <!-- gracker-diagram: ch08-04-28-flowon-upstream -->
 ![flowOn 的上游边界与取消损失](../../assets/diagrams/ch08/ch08-04-28-flowon-upstream.png)
@@ -389,6 +398,7 @@ StateFlow 和 SharedFlow 是热流，页面停止显示后，共享上游仍可�
 
 ### 三类工具回答不同问题
 
+拿到一份 trace，我们通常先用 Perfetto 看线程状态和时间关系，再用调试器解释 Job 状态，最后用 CPU Profiler 找出消耗 CPU 的调用栈；三者各回答一类问题：
 
 | 工具 | 擅长回答 | 不能单独证明 |
 |---|---|---|
@@ -396,7 +406,7 @@ StateFlow 和 SharedFlow 是热流，页面停止显示后，共享上游仍可�
 | Coroutine Debugger | Job 层级、状态、Dispatcher、挂起栈和创建栈 | release 构建中的真实耗时 |
 | CPU Profiler 采样 | 哪些 Java / Kotlin / native 调用栈消耗 CPU | 等待队列、跨线程墙钟路径和完整因果关系 |
 
-调试器暂停和 debug 构建都会扰动线程时序，所以性能结论要取自 profileable / release 构建；调试器留给解释 Job 状态用，暂停之后的时间线就别拿来当延迟基准了。
+调试器暂停和 debug 构建都会扰动线程时序，所以性能结论要取自 profileable / release 构建；调试器的用处是解释 Job 状态，它暂停过的时间线只拿来看状态。
 
 `CoroutineName` 有助于阅读调试器和日志，但 Perfetto 不会自动为它生成同名 slice；要把业务操作稳定地映射到 trace，我们应显式添加跟踪标记。
 
@@ -449,7 +459,9 @@ GROUP BY t.upid, t.utid, t.tid, t.name, p.name
 ORDER BY running_ms DESC;
 ```
 
-`sched` 的每一行记录线程的一段 Running 时间，所以 `scheduled_slices` 数的是调度片段，不是 coroutine resume 次数。这里按 trace 内部身份 upid / utid 分组；tid 可复用，名字也可重复或被平台截断，应先检查真实线程名，必要时调整过滤条件。`dur=-1` 等未闭合片段已排除，此查询覆盖的是 trace 边界之内的运行时间。要看一次业务操作，先选择正确进程和 async slice，取得半开窗口 `[t0,t1)`；对相交 Running 片段按 `min(ts+dur,t1)-max(ts,t0)` 裁剪后求和——只筛选起点会漏掉从窗口前开始、仍在窗口内运行的片段，把跨窗片段的整段 dur 直接相加又会算进窗口之外的时间。同一 worker 可能交替执行多个协程，时间重叠本身说明不了因果归属。
+`sched` 的每一行记录线程的一段 Running 时间，所以 `scheduled_slices` 数的是调度片段，不是 coroutine resume 次数。这里按 trace 内部身份 upid / utid 分组；tid 可复用，名字也可重复或被平台截断，应先检查真实线程名，必要时调整过滤条件。`dur=-1` 等未闭合片段已排除，此查询覆盖的是 trace 边界之内的运行时间。
+
+要看一次业务操作，先选择正确进程和 async slice，取得半开窗口 `[t0,t1)`；对相交 Running 片段按 `min(ts+dur,t1)-max(ts,t0)` 裁剪后求和——只筛选起点会漏掉从窗口前开始、仍在窗口内运行的片段，把跨窗片段的整段 dur 直接相加又会算进窗口之外的时间。同一 worker 可能交替执行多个协程，时间重叠本身说明不了因果归属。
 
 
 ### 识别常见 trace 形态
@@ -486,6 +498,8 @@ Android Studio 的 Java / Kotlin 方法 instrumentation（插桩跟踪）会引�
 
 ### 执行并行度优先使用视图
 
+需要固定线程或独立的并发预算时，我们先看标准 Dispatcher 能否复用，再考虑专用线程：并发预算靠 `limitedParallelism` 视图就能表达，线程亲和、Looper 语义这类要求才需要专用 Executor 或 HandlerThread。
+
 下面的代码复用标准 Dispatcher，分别限制图片解码和旧 SDK 的并发量，不创建新的线程池：
 
 ```kotlin
@@ -519,7 +533,9 @@ class NativeSessionExecutor : Closeable {
 }
 ```
 
-这个 Executor 默认按需启动单个 Java worker，首次提交后通常保留到关闭；它不提供 Looper，也不自动完成 JNI attach/detach 或 native 会话销毁。示例只封装同步调用的执行位置，完整 owner 仍须实现停止接单、等待 / 取消在途操作、在规定线程释放 native 会话、最后关闭 Dispatcher 的协议。worker 若被替换，还须重建依赖线程身份的资源。线程创建和销毁都有开销，所以它应由 Application 级服务、Repository 或其他明确的 owner 复用，并在 owner 生命周期结束时关闭。按请求新建 Executor、用 Java 的 `Thread.MAX_PRIORITY` 顶替 Android 线程优先级配置和负载测量，这两种做法都要避开。
+这个 Executor 默认按需启动单个 Java worker，首次提交后通常保留到关闭；它不提供 Looper，也不自动完成 JNI attach/detach 或 native 会话销毁。所以示例只封装同步调用的执行位置，完整 owner 仍须实现停止接单、等待 / 取消在途操作、在规定线程释放 native 会话、最后关闭 Dispatcher 的协议；worker 若被替换，还须重建依赖线程身份的资源。
+
+线程创建和销毁都有开销，所以我们让 Application 级服务、Repository 或其他明确的 owner 持有并复用它，在 owner 生命周期结束时关闭。按请求新建 Executor 会白白付这笔开销；线程优先级要按 Android 的方式配置并实测负载，Java 的 `Thread.MAX_PRIORITY` 顶替不了这两件事。
 
 <!-- gracker-diagram: ch08-04-36-affinity-owner -->
 ![专用线程的资源寿命由 owner 管理](../../assets/diagrams/ch08/ch08-04-36-affinity-owner.png)
@@ -528,7 +544,7 @@ class NativeSessionExecutor : Closeable {
 
 ### Executor、HandlerThread 与队列所有权
 
-自定义 `ExecutorCoroutineDispatcher` 的 owner 还要定义队列（queue）、拒绝新任务的策略（rejection）、停止接单、关闭超时（shutdown timeout）和未完成任务的处理方式。`Executors.newFixedThreadPool()` 使用无界队列，线程数固定不表示提交方会受到背压。需要限制队列容量时，应显式构造 `ThreadPoolExecutor`，并让 rejection 对应明确的业务失败或降级结果。通过 `asCoroutineDispatcher()` 提交而被 Executor 拒绝时，协程库会取消相应 Job，并把恢复任务转交 IO 以执行取消清理；到了关闭或队列拒绝之后，“finally 必定运行于原来的专用线程”这个假设就靠不住了。
+自定义 `ExecutorCoroutineDispatcher` 的 owner 还要定义队列（queue）、拒绝新任务的策略（rejection）、停止接单、关闭超时（shutdown timeout）和未完成任务的处理方式。`Executors.newFixedThreadPool()` 使用无界队列，线程数固定只约束线程，提交方面对的仍是无界队列。需要限制队列容量时，应显式构造 `ThreadPoolExecutor`，并让 rejection 对应明确的业务失败或降级结果。通过 `asCoroutineDispatcher()` 提交而被 Executor 拒绝时，协程库会取消相应 Job，并把恢复任务转交 IO 以执行取消清理；到了关闭或队列拒绝之后，“finally 运行于原来的专用线程”就只是一个假设了。
 
 <!-- gracker-diagram: ch08-04-37-executor-rejection -->
 ![Executor 队列与拒绝后的清理线程](../../assets/diagrams/ch08/ch08-04-37-executor-rejection.png)
@@ -540,7 +556,7 @@ API 明确要求 `Looper` / `Handler` 或 MessageQueue 语义时，可以使用 
 <!-- gracker-diagram: ch08-04-38-handlerthread-shutdown -->
 ![HandlerThread 的串行队列与退出](../../assets/diagrams/ch08/ch08-04-38-handlerthread-shutdown.png)
 
-图：要求 Looper 时才选择 HandlerThread；quitSafely 不是执行全部历史待办，关闭前先处理 owner 与资源。
+图：要求 Looper 时才选择 HandlerThread；quitSafely 只处理已到期的消息，关闭前先处理 owner 与资源。
 
 对于普通串行状态操作，可以优先比较 `limitedParallelism(1)`、Mutex、actor / Channel 和单线程 Executor。选 `limitedParallelism(1)` 时注意，固定 TID 和跨 suspension 的整个业务操作互斥，都超出它的保证范围。
 
@@ -564,12 +580,12 @@ ADPF（Android Dynamic Performance Framework）session 绑定一组长期存在�
 
 ## Android 17 与内核 6.18 下的边界
 
-- `Dispatchers.Main` 仍受单线程 Looper 约束。Android 17 target API 37+ 默认新队列减少了队列竞争，但没有消除长消息或改变帧预算。
+- `Dispatchers.Main` 仍受单线程 Looper 约束。Android 17 target API 37+ 默认新队列减少了队列竞争；长消息和帧预算照旧。
 - Default / IO 的队列和 work stealing 位于用户态，Linux 6.18 调度器只能看到 worker 线程。协程优先级不会自动转换成内核调度优先级。
 - Perfetto 中 `Runnable` 表示线程可运行却未获得 CPU；它与协程在 Dispatcher 队列中尚未出队是不同状态。
 - ADPF `PerformanceHintManager.Session` 绑定 TID，不绑定 coroutine ID。Default worker 之间可以迁移任务，因此一个静态 TID 列表不适合长期代表某条协程。
 - ADPF 适合持续、可度量的渲染或计算 work cycle（工作周期）。不要为每次 suspend / resume 发送 hint，也不要假设 hint 会让任务固定到某一类 CPU 核心。
-- 发现系统调度或 Binder 等待时，平台源码按 android-17.0.0_r1 核对，内核行为按 android17-6.18-2026-06_r6 核对；历史版本的 trace 不可直接代替。
+- 系统调度或 Binder 等待涉及平台与内核行为时，平台源码按 android-17.0.0_r1 核对，内核行为按 android17-6.18-2026-06_r6 核对；历史版本的 trace 不可直接代替。
 
 ## 排查清单
 
@@ -594,7 +610,7 @@ ADPF（Android Dynamic Performance Framework）session 绑定一组长期存在�
 - 中间值能否丢弃？
 - buffer 满时应挂起、丢旧值还是丢新值？
 - collectLatest 的 action 能否协作取消？
-- `flowOn` 放在了哪段上游，是否无意中增加了 Channel 边界？
+- `flowOn` 放在了哪段上游，是否无意中多加了一道 Channel？
 - StateFlow / SharedFlow 的共享 scope 在页面不可见时是否仍在工作？
 
 ### Trace
