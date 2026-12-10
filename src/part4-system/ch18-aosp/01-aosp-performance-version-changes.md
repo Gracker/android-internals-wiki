@@ -138,7 +138,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 ## 从现象到源码层级和责任模块
 
-排查走到最前面，有两个问题要先解决：现象该归应用还是归平台，改动面落在哪一层。我们先看一个判断标准，再套五层模型定位改动面，然后用三类证据约束结论，最后过一遍验证、交付和设备选样。
+排查走到最前面，有两个问题要先解决：现象该归应用还是归平台，改动面落在哪一层。这一节我们先看一个判断标准，再用五层模型定位改动面，接着看三类依据怎样一起约束结论，最后过一遍验证、交付和设备选样。
 
 ### 先判断问题是否属于平台
 
@@ -159,7 +159,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 <!-- gracker-diagram: ch18-01-01-platform-triage -->
 ![从公共路径证据决定排查层级](../../assets/diagrams/ch18/ch18-01-01-platform-triage.png)
 
-图：先复现用户动作，再用同机应用与平台变量对照判断公共路径是否可疑。 同一时间变慢只是候选线索，单次 trace 或跨设备差异只提供候选证据，坐实平台根因要靠同机对照和变量实验。
+图：先复现用户动作，再用同机应用与平台变量对照判断公共路径是否可疑。 同一时间变慢只是候选线索；单次 trace 或跨设备差异也一样，坐实平台根因要靠同机对照和变量实验。
 
 ### 用五层模型定位改动面
 
@@ -171,31 +171,31 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 4. **Kernel 与驱动**：调度、内存、Binder driver（Binder 的内核驱动）、文件系统、block I/O（面向存储块设备的读写） 和设备驱动。
 5. **硬件与产品策略**：SoC（System on Chip，片上系统）、固件、Power/Thermal HAL（电源与温控的硬件抽象层）、显示和厂商配置。
 
-一次等待还可能跨越多层。同步 Binder 的调用方等待回复时可能显示为 `Sleeping`，但线程状态本身只说明它在等：要确认等的是 Binder，得结合事务关联和调用栈，根因在调用方还是服务端，同样要到这一步才有答案。确定同步等待后，再追目标线程的 runnable delay（已可运行但仍等 CPU）、服务端锁、TEE（可信执行环境）、块设备或驱动。保留调用方、目标进程、内核等待和硬件状态，把成本落实到具体依赖，再决定修改哪层。
+一次等待还可能跨越多层。比如同步 Binder 的调用方等回复时，线程状态可能显示为 `Sleeping`，但线程状态本身只说明它在等；等的是不是 Binder，要结合事务关联和调用栈才能确认，根因在调用方还是服务端，也要到这一步才有答案。确定是同步等待之后，我们再往下追目标线程的 runnable delay（已可运行但仍等 CPU）、服务端锁、TEE（可信执行环境）、块设备或驱动。调用方、目标进程、内核等待和硬件状态都保留下来，把成本落实到具体依赖，最后才决定修改哪一层。
 
 
-### 三类证据共同约束结论
+### 公开约定、源码与设备数据
 
-往下查时，我们手上会同时积累三类材料：公开接口与行为约定、固定版本源码、设备运行证据。它们各回答一类问题，平台结论要同时经得起这三方面的对照。
+往下查时，我们手上会同时积累三类材料：公开接口与行为约定、固定版本源码，以及设备上跑出来的数据。它们各回答一类问题：约定划出外部可以依赖的范围，源码用来核查实现、默认值和失败路径，设备数据说明这次受测的工作负载实际走到了哪条路径。平台结论要同时经得起这三方面的对照。
 
 #### 公开接口与行为约定
 
-第一类材料是公开约定。release notes（版本说明）、behavior changes（行为变更文档）、SDK 文档和 source.android.com 说明外部可以依赖什么，这些约定同时划出兼容性和迁移的范围；目标设备上的实际启用状态，则要靠后面两类证据来补齐。
+第一类材料是公开约定。release notes（版本说明）、behavior changes（行为变更文档）、SDK 文档和 source.android.com 说明外部可以依赖什么，这些约定同时划出兼容性和迁移的范围；目标设备上的实际启用状态，则要靠后面两类材料来补齐。
 
 #### 固定版本源码
 
-第二类材料是固定版本源码，用于核查实现、gate（路径启用条件）、默认值和失败路径。本文固定在导语给出的基线 tag 上分析：tag 是可复查快照，main 是持续变化分支。设备结论还须对应其实际 build、内核 revision、最终配置与运行状态；tag 固定的是分析快照，各台设备仍要以自己的实际构建为准。
+第二类材料是固定版本源码，用来核查实现、gate（路径启用条件）、默认值和失败路径。我们按导语里那个固定 tag 读源码：tag 是可复查快照，main 是持续变化分支。设备结论还须对应其实际 build、内核 revision、最终配置与运行状态；tag 固定的是分析快照，各台设备仍要以自己的实际构建为准。
 
-#### 设备运行证据
+#### 设备运行数据
 
 第三类材料来自设备本身。最终产品还会受到 aconfig、DeviceConfig、Mainline（可独立更新的系统模块）模块、vendor（设备或芯片厂商）配置、kernel config、boot 参数和硬件能力的影响；aconfig 与 DeviceConfig 都能承载平台功能开关，只是生效阶段和更新方式不同。所以做设备结论时，我们至少要拿到 build fingerprint（唯一标识系统构建的一组属性）、target SDK、ART/APEX（系统模块容器）版本、kernel release 和相关功能状态，再用 trace、dump（状态或内存转储）与实验结果说明这次受测的工作负载实际走到了哪条路径。
 
-反过来也一样：源码里有某个函数、内核配置项默认 `y`，或系统版本号满足要求，都还证明不了目标设备真的启用了该功能，产品配置、模块版本或运行时开关都可能改变最终状态。
+反过来也一样：源码里有某个函数、内核配置项默认 `y`，或系统版本号满足要求，都只是平台侧的条件；目标设备是否真的启用了该功能，还要看产品配置、模块版本或运行时开关，它们都可能改变最终状态。
 
 
 ### 把版本与交付路径拆开
 
-层级和证据都固定之后，还剩一个容易漏掉的维度：交付路径。Android 大版本之外还有好几条版本轴，同一项优化走哪条路径交付，决定它能覆盖哪些设备、以及怎么回滚。我们按交付对象把这条轴拆开：
+层级和依据都定下来之后，还剩一个容易漏掉的维度：交付路径。Android 大版本之外还有好几条版本轴，同一项优化走哪条路径交付，决定它能覆盖哪些设备、以及怎么回滚。我们按交付对象把这条轴拆开：
 
 | 交付对象 | 常见载体 | 需要额外记录 |
 | --- | --- | --- |
@@ -205,9 +205,11 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 | Vendor service / HAL | vendor 分区或厂商 OTA | 接口版本、SoC/固件、产品配置 |
 | 应用编译输入 | APK/AAB、DM、Profile | 安装来源、compiler filter、产物位置 |
 
-表里的载体也有几个术语要交代：OTA（Over-the-Air）指设备通过网络接收的系统更新，product overlay 是产品对平台资源或配置的覆盖；`boot` 通常承载内核，`vendor_boot` 承载 vendor ramdisk、DTB 等启动数据，模块还可能位于 `system_dlkm`/`vendor_dlkm`；具体依设备布局，最终 `.config` 记录实际构建进内核的选项；APK 是 App 安装包，AAB 是供应用商店生成设备适配 APK 的 Android App Bundle；DM（Dex Metadata）和 Profile 为 ART 提供安装或编译输入，compiler filter 决定只做验证，还是采用不同强度的 AOT（Ahead-of-Time，运行前编译）。
+表里的载体也有几个术语要交代，先看系统侧。OTA（Over-the-Air）指设备通过网络接收的系统更新，product overlay 是产品对平台资源或配置的覆盖；`boot` 通常承载内核，`vendor_boot` 承载 vendor ramdisk、DTB 等启动数据，模块还可能位于 `system_dlkm`/`vendor_dlkm`；具体依设备布局，最终 `.config` 记录实际构建进内核的选项。
 
-再看版本轴本身：Android 17 的官方兼容矩阵包含多条受支持的 GKI 分支，光看大版本推不出设备内核版本；ART 又能作为 Mainline 模块独立更新，版本要单独读取。target SDK 37 只开启文档明确绑定 target 的行为，影响所有 Android 17 App 的变化还要查另一份行为变更清单。所以跨版本实验应把 OS、target、Mainline、kernel 和产品配置当作独立变量记录。
+再看应用侧的编译输入。APK 是 App 安装包，AAB 是供应用商店生成设备适配 APK 的 Android App Bundle；DM（Dex Metadata）和 Profile 为 ART 提供安装或编译输入，compiler filter 决定只做验证，还是采用不同强度的 AOT（Ahead-of-Time，运行前编译）。
+
+再看版本轴本身。Android 17 的官方兼容矩阵里有多条受支持的 GKI 分支，光看大版本推不出设备内核版本；ART 又能作为 Mainline 模块独立更新，版本要单独读取。target SDK 37 只开启文档明确绑定 target 的行为，影响所有 Android 17 App 的变化要查另一份行为变更清单。所以做跨版本实验时，我们把 OS、target、Mainline、kernel 和产品配置当作独立变量分别记录。
 
 
 ### 一轮平台优化怎样完成验证与交付
@@ -216,7 +218,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 #### 1. 定义用户动作和完成边界
 
-我们用可重复的动作描述问题，例如“点击图标到首个可交互页面”“触摸事件到对应帧的 present feedback（显示栈呈现反馈）”“提交安装会话到包可启动”，并把起点和终点写进指标定义。若测触摸到发光，还需外部光学测量；present feedback 只是显示栈层面的信号，面板像素是否完成响应要由测量确认。CPU 利用率、函数耗时或 trace slice（轨迹中的时间区间）只作阶段证据，端到端边界仍以指标定义为准。
+我们用可重复的动作描述问题，例如“点击图标到首个可交互页面”“触摸事件到对应帧的 present feedback（显示栈呈现反馈）”“提交安装会话到包可启动”，并把起点和终点写进指标定义。present feedback 只是显示栈层面的信号；要测“触摸到发光”，还得加上外部光学测量，由它确认面板像素是否完成响应。至于 CPU 利用率、函数耗时或 trace slice（轨迹中的时间区间），我们只用它们解释中间阶段，端到端的起止仍以指标定义为准。
 
 #### 2. 保存可复现实验环境
 
@@ -247,7 +249,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 ### 常见的平台优化模式
 
-落到具体改法，平台侧的优化大多可以归进四个模式：删除不必要的工作、把工作移出关键路径、增加并发但保留依赖、用反馈信号代替固定策略。逐个看它们的前提和代价。
+落到具体改法，平台侧的优化大多可以归进四个模式：删除不必要的工作、把工作移出关键路径、增加并发但保留依赖、用反馈信号代替固定策略。我们逐个看它们的前提和代价。
 
 #### 删除不必要的工作
 
@@ -263,7 +265,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 #### 用反馈信号代替固定策略
 
-另一类思路是用反馈信号代替固定策略：ADPF（Android Dynamic Performance Framework）让应用向系统提示性能需求，PSI（Pressure Stall Information）统计 CPU、内存或 I/O 压力造成的停顿，thermal（温度与热节流状态）和 headroom（距离温度或资源上限的余量）提供热状态与余量读数，profile-guided optimization（根据真实执行热点指导编译优化）则把真实热点用于指导编译。这些反馈信号可能延迟、缺失，也会受产品实现影响，所以控制逻辑要有静态回退、滞回和频率限制；滞回指进入和退出某状态使用不同阈值，能避免读数在阈值附近反复切换。
+最后一个模式是用反馈信号代替固定策略：ADPF（Android Dynamic Performance Framework）让应用向系统提示性能需求，PSI（Pressure Stall Information）统计 CPU、内存或 I/O 压力造成的停顿，thermal（温度与热节流状态）和 headroom（距离温度或资源上限的余量）提供热状态与余量读数，profile-guided optimization（根据真实执行热点指导编译优化）则把真实热点用于指导编译。这些反馈信号可能延迟、缺失，也会受产品实现影响，所以控制逻辑要有静态回退、滞回和频率限制；滞回指进入和退出某状态使用不同阈值，能避免读数在阈值附近反复切换。
 
 
 ### 设备样本按瓶颈维度选择
@@ -286,7 +288,7 @@ Android Go 能代表一类低资源配置，覆盖不了所有低性能或特殊
 ### 审查清单
 
 - [ ] 问题能跨应用或随平台变量稳定复现。
-- [ ] 公开接口与行为约定、固定 tag 源码和设备运行证据没有互相替代。
+- [ ] 公开接口与行为约定、固定 tag 源码和设备运行数据没有互相替代。
 - [ ] 平台、target、Mainline、kernel 和 vendor 版本分别记录。
 - [ ] 指标包含用户动作、起止边界、样本数和分位数。
 - [ ] trace 解释等待对象，统计证明总体变化。
@@ -304,7 +306,7 @@ Android Go 能代表一类低资源配置，覆盖不了所有低性能或特殊
 
 ## 版本演进与行为迁移
 
-定位好层级之后，我们把版本差异按模块和用户可见行为记录下来，避免把发布说明直接当成设备结论。
+层级定位好之后，我们按模块和用户可见行为来记录版本差异；发布说明只当线索，不当设备结论。
 
 ### 为什么版本号必须进入性能结论
 
@@ -381,7 +383,7 @@ ART 可以作为 Mainline 模块通过 Google Play 系统更新变化，设备�
 
 Android 13 优化了断字实现，官方文档给出的上限描述是“最多约 200%”。开发者可按排版质量与成本选择 `fullFast` 或 `normalFast` 两种快速断字频率。这个百分比来自平台说明，换一段文本、字体或语言就未必复现；正文排版性能还是要在目标语料上量。
 
-Android 13 为 Choreographer（UI 帧回调协调类）和 NDK `ASurfaceControl` 增加公开帧时间线能力：应用可读取多个候选呈现时间及对应 deadline，再把选择传给 SurfaceFlinger。Vsync ID 用于关联相应应用帧与显示流水线记录，不是跨进程、跨显示器通用的唯一端到端帧号。Perfetto 的系统 FrameTimeline 早在 Android 12 已出现；API 33 的扩展不能写成整个机制首次出现。按进程、Surface/Layer 和 token 的作用域对齐记录，避免仅凭时间戳邻近猜对应。
+Android 13 为 Choreographer（UI 帧回调协调类）和 NDK `ASurfaceControl` 增加公开帧时间线能力：应用可读取多个候选呈现时间及对应 deadline，再把选择传给 SurfaceFlinger。Vsync ID 用于关联相应应用帧与显示流水线记录；跨进程、跨显示器通用的唯一端到端帧号，它给不了。再往前看一步，Perfetto 的系统 FrameTimeline 早在 Android 12 就已出现，API 33 做的是在它之上扩展公开能力。所以记录时我们按进程、Surface/Layer 和 token 的作用域对齐；时间戳相邻只算线索，单凭它猜不出对应关系。
 
 
 ### Android 14（API 34）：缓存进程和前台服务约束
@@ -415,7 +417,7 @@ Android 15 交到我们手里的东西有两件：进程内 Profiling 把取数�
 
 #### ProfilingManager
 
-`ProfilingManager` 在 API 35 加入公开 SDK，`requestProfiling()` 可主动请求 Java heap dump、Native heap profile、stack sampling 或 system trace。Native heap profile 面向原生堆分配采样，不等同于 Java 对象堆快照。只注册结果 listener 不会开始采集，结果还受速率、设备与服务状态约束；独立产物也不会自动并入另一场 Perfetto 会话。
+`ProfilingManager` 在 API 35 加入公开 SDK，`requestProfiling()` 可主动请求 Java heap dump、Native heap profile、stack sampling 或 system trace。其中 Native heap profile 面向原生堆分配采样，和 Java 对象堆快照是两回事。只注册结果 listener 还不会开始采集，结果还受速率、设备与服务状态约束；独立产物也不会自动并入另一场 Perfetto 会话。
 
 它适合在用户同意、产品采样策略也允许的场景里取现场数据。系统仍会做速率限制，也可能拒绝请求，所以调用方要把“请求成功提交”“收到结果”“超时或失败”记成三种不同的状态。
 
@@ -455,15 +457,15 @@ Android 16 的主题是补全诊断信息：触发式 Profiling、启动组件�
 
 `ApplicationStartInfo.getStartComponent()` 在 API 36 加入，用于标识触发进程启动的组件类型。启动性能数据我们按 Activity、Service、BroadcastReceiver、ContentProvider（数据提供组件） 等入口分组，避免把不同启动原因混进同一组分位数。
 
-`FrameMetrics.FRAME_TIMELINE_VSYNC_ID` 也在 API 36 提供，返回当前帧 timeline 的 Vsync ID，用来关联 HWUI（Android 的硬件加速 UI 渲染管线）、SurfaceFlinger（系统图形合成服务） 和 Perfetto（Android 系统性能追踪工具） 里的帧记录。设备或窗口条件不支持时，分析工具要保留缺失值。
+帧这边，`FrameMetrics.FRAME_TIMELINE_VSYNC_ID` 同样在 API 36 提供，返回当前帧 timeline 的 Vsync ID，我们用它关联应用里的帧和 HWUI（Android 的硬件加速 UI 渲染管线）、SurfaceFlinger（系统图形合成服务） 和 Perfetto（Android 系统性能追踪工具） 里的帧记录。设备或窗口条件不支持时，分析工具要保留缺失值。
 
-`JobScheduler.getPendingJobReasons()` 返回一个作业当前可能存在的多个等待原因，`getPendingJobReasonsHistory()` 返回近期的约束变化。约束包括 App 显式要求的网络、电量条件，也包括系统隐式施加的配额或待机限制。后台任务“没运行”时，我们先读约束历史，再查配额、网络、电量和待机状态，比只看一次当前状态更可靠。
+后台任务这边，`JobScheduler.getPendingJobReasons()` 返回一个作业当前可能存在的多个等待原因，`getPendingJobReasonsHistory()` 返回近期的约束变化。约束包括 App 显式要求的网络、电量条件，也包括系统隐式施加的配额或待机限制。后台任务“没运行”时，我们先读约束历史，再查配额、网络、电量和待机状态，比只看一次当前状态更可靠。
 
 #### SystemHealthManager headroom
 
 Android 16 在 `SystemHealthManager` 提供 CPU 和 GPU headroom API，headroom 是指定时间窗口内还能使用多少处理能力的估计值。返回值适合让画质、工作量或并发度逐步调整，但既当不了固定频率预算，也顶替不了 Thermal API（系统温度与热节流接口）。
 
-调用方应读取 CPU/GPU 各自的最小查询间隔；API 不支持可抛 `UnsupportedOperationException`，暂时无有效样本可返回 `NaN`，两者与真实的零余量分别处理。合法 headroom 在 0～100，0 表示没有更多资源可授予。对连续读数平滑并设滞回和静态回退，避免根据一个读数反复切换重负载档位。
+用这个 API 之前，调用方先读取 CPU/GPU 各自的最小查询间隔。有两种情况要和真实的零余量分开处理：API 不支持时可抛 `UnsupportedOperationException`，暂时无有效样本可返回 `NaN`；合法 headroom 在 0～100，0 表示没有更多资源可授予。拿到连续读数后，我们再做平滑并设滞回和静态回退，避免根据一个读数反复切换重负载档位。
 
 
 #### 大屏自适应
@@ -489,7 +491,7 @@ Android 17 的变化深入平台内部：消息队列换了实现，ART 加了�
 
 运行在 Android 17 且 target 37 的 App 使用新的 lock-free（无锁）`MessageQueue` 实现。lock-free 指消息入队不再依赖一把全局锁：并发竞争时系统整体仍有线程能前进，每次操作的耗时并不因此固定。官方目标是减少锁竞争和漏帧；公开 API 语义保持兼容，依赖反射读取私有字段或方法的代码会先暴露问题。
 
-兼容层仍保留 `mMessages` 字段，但新实现下该字段始终为 `null`，已经反映不了队列是否为空。Espresso、Robolectric 和自研空闲判断等测试依赖需要升级，具体版本基线在后文「兼容性风险与测试方式」给出。我们可以在 debuggable（允许调试器附加的） 构建上用兼容性开关 `USE_NEW_MESSAGEQUEUE` 提前测试；测试范围要覆盖 Handler 密集场景、测试框架空闲判断和依赖反射的 SDK，也别漏掉 IdleHandler（消息队列空闲时的回调）和同步屏障（暂时只放行异步消息的队列标记）这两处细节。
+兼容层仍保留 `mMessages` 字段，但新实现下该字段始终为 `null`，已经反映不了队列是否为空。Espresso、Robolectric 和自研空闲判断等测试依赖需要升级，具体版本基线在后文「兼容性风险与测试方式」给出。我们可以在 debuggable（允许调试器附加的） 构建上用兼容性开关 `USE_NEW_MESSAGEQUEUE` 提前测试。测试范围要覆盖 Handler 密集场景、测试框架空闲判断和依赖反射的 SDK，也别漏掉 IdleHandler（消息队列空闲时的回调）和同步屏障（暂时只放行异步消息的队列标记）这两处细节。
 
 #### ART 分代 Concurrent Mark-Compact
 
@@ -519,9 +521,9 @@ Android 17 对所有 App 引入按设备总 RAM 设定的保守内存限制，�
 
 Android 17 要求 target 37 的 App 在直接访问 NPU（Neural Processing Unit，神经网络处理器）时声明 `FEATURE_NEURAL_PROCESSING_UNIT`。它约束的是设备能力声明与访问范围；模型会不会因此自动提速，还要另行验证。
 
-NNAPI（Neural Networks API）的 NDK App 接口从 Android 15 起已废弃，NN HAL（神经网络硬件抽象层）仍供系统和设备实现使用，NN HAL 1.3 也早于 Android 17。`android-17.0.0_r1` 里继续存在相关代码，说明的只是兼容实现还在源码树内；把旧接口写成 Android 17 新增能力就错了。
+NNAPI（Neural Networks API）的 NDK App 接口从 Android 15 起已废弃，NN HAL（神经网络硬件抽象层）仍供系统和设备实现使用，NN HAL 1.3 也早于 Android 17。`android-17.0.0_r1` 里继续存在相关代码，说明的只是兼容实现还在源码树内，它和 Android 17 新增能力是两回事。
 
-对端侧推理做版本比较时，至少固定模型、delegate（把算子交给特定加速后端的适配层）、runtime、驱动、量化方案、热状态和功耗窗口。编译缓存是否命中、burst execution（复用执行上下文以减少重复准备开销）是否可用，都要从目标实现和 trace 证据判断，通用的微秒级收益数字不要写。
+对端侧推理做版本比较时，至少固定模型、delegate（把算子交给特定加速后端的适配层）、runtime、驱动、量化方案、热状态和功耗窗口。编译缓存是否命中、burst execution（复用执行上下文以减少重复准备开销）是否可用，都要从目标实现和 trace 判断，通用的微秒级收益数字不要写。
 
 
 ### 新增性能 API 的演进脉络
@@ -617,7 +619,7 @@ NNAPI NDK 从 Android 15 起废弃。新推理方案应评估目标运行时及�
 - ProfilingManager 生成独立的 profile 产物，别假设它会自动出现在当前 Perfetto 会话里。
 - 前台服务配额、权限拒绝和 JobScheduler 等待原因要结合 `dumpsys`、API 返回和系统日志，trace 只覆盖其中一部分。
 
-一次跨版本实验固定 APK、数据集、操作、温度与电源条件，记录实际 OS build fingerprint、target、ART/Mainline、页大小和内核构建。本文内核分析快照沿用导语基线，设备若运行另一 revision，应记录并比对差异，各台 6.18 设备以实际 revision 为准。
+一次跨版本实验固定 APK、数据集、操作、温度与电源条件，记录实际 OS build fingerprint、target、ART/Mainline、页大小和内核构建。设备若运行另一内核 revision，要记录并比对差异，各台 6.18 设备以实际 revision 为准。
 
 
 
@@ -841,7 +843,7 @@ if (Build.VERSION.SDK_INT >= 37) {
 
 `setRateLimitingPeriodHours(24)` 表达应用的最短采集间隔，系统仍可能更严格或无产物。规则按进程注册，结果交给全局 listener；回调仅在 `ERROR_NONE` 时读取文件路径，并根据 trigger/tag 分型，失败与超时另记状态。不要把空路径当成功，也不要因注册成功就宣称每次事件都有产物。
 
-把 trigger 当作线上证据入口，不要把它写成常驻采样器。产物可能包含堆对象、调用栈和业务标识，上传与保留策略要遵守隐私、权限和数据最小化要求。完整使用方式参阅 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
+把 trigger 当作线上现场数据的入口，不要把它写成常驻采样器。产物可能包含堆对象、调用栈和业务标识，上传与保留策略要遵守隐私、权限和数据最小化要求。完整使用方式参阅 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
 
 <!-- gracker-diagram: ch18-01-25-profiling-trigger -->
 ![系统 trigger 从注册到产物的条件链](../../assets/diagrams/ch18/ch18-01-25-profiling-trigger.png)
@@ -1025,7 +1027,7 @@ target SDK 37 后，Android 14 对 DEX/JAR 的 Safer Dynamic Code Loading 保护
 
 ### Choreographer Buffer Stuffing Recovery
 
-这项机制早于 API 37 的迁移范围，但它仍存在于 `android-17.0.0_r1`，分析 Android 17 图形 trace 时容易和 DeliQueue 的效果混淆。buffer stuffing 指图形 buffer 的生产速度持续高于消费速度，把 buffer queue 塞满。
+这项机制早于 API 37 的迁移范围，但它仍存在于 `android-17.0.0_r1`，分析图形 trace 时容易和 DeliQueue 的效果混淆。buffer stuffing 指图形 buffer 的生产速度持续高于消费速度，把 buffer queue 塞满。
 
 `frameworks/base/core/java/android/view/Choreographer.java` 中：
 
@@ -1035,7 +1037,7 @@ target SDK 37 后，Android 14 对 DEX/JAR 的 Safer Dynamic Code Loading 保护
 - 多次 recovery 与累计阈值由不同 feature flag 控制；r1 的 `MAX_BUFFER_STUFFING_DELAY_NS` 为 100ms，按追加前的累计值决定是否再延迟一帧，最后一次追加可能跨过阈值，这个值只是名义上的总延迟上限。
 - trace 中可出现 `Buffer stuffing recovery`、`buffer stuffed` 和记录负偏移量的事件。
 
-`onWaitForBufferRelease()` 是隐藏接口，应用别把它当自定义调度 API。看到 recovery slice（trace 中带持续时间的事件片段）时，应继续查看 `dequeueBuffer` 等待、SurfaceFlinger、GPU completion、buffer 数量与主线程产出速率。recovery 是缓解 buffer stuffing 的时序策略，也可能主动延迟一帧；根因是否消失，要从这些证据另行确认。
+`onWaitForBufferRelease()` 是隐藏接口，应用别把它当自定义调度 API。看到 recovery slice（trace 中带持续时间的事件片段）时，应继续查看 `dequeueBuffer` 等待、SurfaceFlinger、GPU completion、buffer 数量与主线程产出速率。recovery 是缓解 buffer stuffing 的时序策略，也可能主动延迟一帧；根因是否消失，要从这些数据另行确认。
 
 DeliQueue 处理 Java 消息投递争用，Buffer Stuffing Recovery 处理图形 buffer queue 堵塞后的帧时序；两者都可能改善 missed frames，但要看的数据和要修的对象各不相同。
 
@@ -1071,7 +1073,7 @@ DeliQueue 处理 Java 消息投递争用，Buffer Stuffing Recovery 处理图形
 
 - [ ] 固定设备、系统 build、应用 build、场景、热状态与 Perfetto 配置。
 - [ ] 报告 P50/P95/P99、样本数和波动，不把官方内部百分比当成业务目标。
-- [ ] 将 Java 消息争用、GC、Activity 重建、buffer stuffing 和网络握手放到各自证据轨道。
+- [ ] 将 Java 消息争用、GC、Activity 重建、buffer stuffing 和网络握手放到各自的数据轨道。
 - [ ] 回归正确性、功耗、峰值 RSS 与崩溃，避免只看平均帧时间。
 
 系统与内核的分工参阅 [18.3 Android 17 Kernel 6.18 与 ARM64 安全开销](03-android17-kernel-arm64-security.md)，其中内核版本固定为 `android17-6.18-2026-06_r6`。这是 18.3 为复现实验固定的快照标签，后续发布序列已有更新；API 行为由 kernel tag 单独推导不出来。
@@ -1102,7 +1104,7 @@ userfaultfd 是 Concurrent Mark-Compact 的一条实现路径，分代是对象�
 
 ## 小结
 
-回到整条链路：我们做 AOSP 性能改动，要从公共路径证据出发，把平台、Mainline、kernel、vendor 与 target SDK 分成独立变量，用统计确认收益，用 trace 和源码解释原因。Android 12—17 的行为变化既包含面向所有应用的系统规则，也包含 target 触发的兼容变化和设备可选能力；迁移与性能回归只有把这些触发条件分别记录、分别验证，才能归因到正确的责任层。
+回到整条链路：我们做 AOSP 性能改动，要从公共路径的线索出发，把平台、Mainline、kernel、vendor 与 target SDK 分成独立变量，用统计确认收益，用 trace 和源码解释原因。Android 12—17 的行为变化既包含面向所有应用的系统规则，也包含 target 触发的兼容变化和设备可选能力；迁移与性能回归只有把这些触发条件分别记录、分别验证，才能归因到正确的责任层。
 
 
 ## 参考资料
