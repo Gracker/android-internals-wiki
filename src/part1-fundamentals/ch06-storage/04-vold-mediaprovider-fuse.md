@@ -121,7 +121,7 @@ MediaProvider 同时扮演两种角色：
 
 ### 直接文件路径
 
-下图把直接文件访问拆成路径检查与后续数据分流两段，BPF/backing 另在后文展开，下方折叠区保留简化路径的 Mermaid 源码。图里几个术语先说清楚：VFS 是 Linux 虚拟文件系统抽象层，FUSE driver 是对应的内核驱动；redaction（元数据脱敏）作用在敏感元数据上，transcode 负责兼容格式转码；lower file system 实际保存数据，backing path 是它对应的真实路径。
+我们沿着一次直接文件访问往下走，下图把它拆成路径检查与后续数据分流两段，BPF/backing 另在后文展开，下方折叠区保留简化路径的 Mermaid 源码。读图之前先把几个术语对上号：请求先经过 VFS，也就是 Linux 虚拟文件系统抽象层，以及对应的内核 FUSE driver；到了 MediaProvider 这一层，redaction（元数据脱敏）作用在敏感元数据上，transcode 负责兼容格式转码；最底下的 lower file system 实际保存数据，backing path 是它对应的真实路径。
 
 <!-- gracker-diagram: ch06-04-direct-path -->
 ![直接路径的打开与数据读写](../../assets/diagrams/ch06/ch06-04-direct-path.png)
@@ -142,11 +142,11 @@ flowchart LR
 
 </details>
 
-目录 lookup（名称查找）、`getattr()（读取属性）`、`readdir()（枚举目录项）`、打开文件和数据读写是不同类型的请求。passthrough 缩短的只是打开获准、条件满足之后该文件的数据传输；路径是否可见、能否打开、要不要脱敏或转码，仍由 MediaProvider 决定。
+回到这张图，我们先把几类请求分开：目录 lookup（名称查找）、`getattr()（读取属性）`、`readdir()（枚举目录项）`、打开文件和数据读写，它们是不同类型的请求。passthrough 缩短的只是打开获准、条件满足之后该文件的数据传输；路径是否可见、能否打开、要不要脱敏或转码，仍由 MediaProvider 决定。
 
 ### MediaStore 与其他 Provider URI
 
-MediaStore 查询先经 Binder 进入 MediaProvider 数据库。打开某个媒体 URI 时，Provider 可以根据访问模式、缓存一致性、脱敏和转码要求返回合适的 fd；`FuseDaemon.shouldOpenWithFuse()` 的存在也提醒我们，Provider 打开的 fd 是否还要回到 FUSE 路径，要看文件和锁状态。
+换成 MediaStore URI，入口就变了：查询先经 Binder 进入 MediaProvider 数据库。打开某个媒体 URI 时，Provider 可以根据访问模式、缓存一致性、脱敏和转码要求返回合适的 fd；`FuseDaemon.shouldOpenWithFuse()` 的存在也提醒我们，Provider 打开的 fd 是否还要回到 FUSE 路径，要看文件和锁状态。
 
 <!-- gracker-diagram: ch06-04-uri-open-fd -->
 ![MediaStore URI 打开的 fd 分流](../../assets/diagrams/ch06/ch06-04-uri-open-fd.png)
@@ -162,7 +162,9 @@ App 内部目录 `/data/user/<userId>/<package>/` 位于共享存储的 FUSE 挂
 
 ## FUSE 的成本出现在哪些操作
 
-要看 FUSE 的成本落在哪些操作上，我们不妨回到 Android 11 的那次 FUSE 调优。官方曾在调优后的 Pixel 2 上对比直接路径与 MediaStore：顺序读取接近，FUSE 顺序写略差，随机读写在该测试中最高慢了约两倍——这个数字说明的是随机小 I/O 更容易暴露用户态转发的成本。调优本身还涵盖 read-ahead、writeback cache（回写缓存）、权限缓存、App 专属目录绕过和 all-files（所有文件访问）批量操作优化；至于这组数字能不能外推成 Android 17 或任意设备的固定倍率，还要在目标设备上重新测。
+要看 FUSE 的成本落在哪些操作上，我们不妨回到 Android 11 的那次 FUSE 调优。官方曾在调优后的 Pixel 2 上对比直接路径与 MediaStore：顺序读取接近，FUSE 顺序写略差，随机读写在该测试中最高慢了约两倍。这个数字说明的是随机小 I/O 更容易暴露用户态转发的成本。
+
+调优本身还涵盖 read-ahead、writeback cache（回写缓存）、权限缓存、App 专属目录绕过和 all-files（所有文件访问）批量操作优化；至于这组数字能否外推成 Android 17 或任意设备的固定倍率，还要在目标设备上重新测。
 
 | 访问模式 | 可能放大的环节 | 优先检查 |
 | --- | --- | --- |
@@ -188,7 +190,7 @@ App 内部目录 `/data/user/<userId>/<package>/` 位于共享存储的 FUSE 挂
 | FUSE BPF + backing | 取决于操作 | BPF/backing 已处理的操作可以不交给 daemon | inode/dentry（索引节点/目录项）关联 backing path，BPF 决定保留、移除或替换 |
 
 
-`direct_io` 改变的只是 FUSE 页缓存语义：没有 passthrough 或 BPF backing 时，请求仍要经 `/dev/fuse` 到 MediaProvider。passthrough 缩短的则是数据搬运那一段，Scoped Storage（分区存储）的规则原样生效：open 会检查身份、访问权与脱敏/转码条件，决定本次打开能否直通；需要 daemon 的读取仍可能在 pf_read() 里执行转码和按区间脱敏，这部分处理落在 open 获准之后的读取阶段。
+我们先把 `direct_io` 和 passthrough 分开：`direct_io` 改变的只是 FUSE 页缓存语义，没有 passthrough 或 BPF backing 时，请求仍要经 `/dev/fuse` 到 MediaProvider。passthrough 缩短的则是数据搬运那一段；Scoped Storage（分区存储）的规则原样生效，open 会检查身份、访问权与脱敏/转码条件，决定本次打开能否直通。打开获准之后，需要 daemon 的读取仍可能在 pf_read() 里执行转码和按区间脱敏，这部分处理落在读取阶段。
 
 <!-- gracker-diagram: ch06-04-read-transform-redaction -->
 ![脱敏与转换可能延续到 read](../../assets/diagrams/ch06/ch06-04-read-transform-redaction.png)
@@ -233,14 +235,14 @@ bool direct_io = open_info_direct_io && !passthrough;
 
 图：r1 pf_open 主分支：未选用 passthrough 时按普通缓存策略建 handle；已选用后若注册/绑定失败，返回 EFAULT。
 
-MediaProvider 源码同时兼容 Android 早期 passthrough 接口与 upstream FUSE passthrough。上游协议中，daemon 把 lower-fs fd 注册到 FUSE connection（连接会话）并取得 backing_id，再在 open 回复中携带 FOPEN_PASSTHROUGH 与该 ID。r1 MediaProvider 将 ID 缓存在 node 上，可供后续打开复用；内核仍为每次 FUSE open 创建独立 backing file。关闭某次 open 会释放它这一次的引用；connection 上的 ID 登记要等 node 的 forget 清理等路径才关闭。
+MediaProvider 源码同时兼容 Android 早期 passthrough 接口与 upstream FUSE passthrough。我们按上游协议走一遍：daemon 先把 lower-fs fd 注册到 FUSE connection（连接会话）并取得 backing_id，再在 open 回复中携带 FOPEN_PASSTHROUGH 与该 ID。r1 MediaProvider 将 ID 缓存在 node 上，可供后续打开复用；内核仍为每次 FUSE open 创建独立 backing file。所以关闭某次 open 会释放它这一次的引用；connection 上的 ID 登记要等 node 的 forget 清理等路径才关闭。
 
 <!-- gracker-diagram: ch06-04-backing-lifetime -->
 ![backing ID 登记与每次打开的引用](../../assets/diagrams/ch06/ch06-04-backing-lifetime.png)
 
 图：一个 node 可复用 connection 中的 backing_id；每次 FUSE open 仍创建自己的 backing file。关闭一次 open 与撤销 ID 登记属于不同生命周期。
 
-内核的 `backing_file_read_iter()` / `backing_file_write_iter()` 省掉的是 FUSE 数据请求的往返；VFS、lower filesystem、fscrypt（Linux 文件系统加密层）、页缓存、块层和闪存都还在路径上。r6 的 passthrough read 还会先调用 write_inode_now(..., 1) 处理 FUSE 脏缓存；passthrough 写要拿 inode lock（文件对象锁），并更新 FUSE inode 属性、失效相应缓存范围。所以 passthrough 缩短的是主数据路径，缓存协调和附带的 FUSE 工作可能仍然存在；多个 writer（写入方） 访问同一个 inode 时，并发协调照样要做。
+backing file 建好之后，内核的 `backing_file_read_iter()` / `backing_file_write_iter()` 省掉的是 FUSE 数据请求的往返；VFS、lower filesystem、fscrypt（Linux 文件系统加密层）、页缓存、块层和闪存都还在路径上。而且短路径上也有缓存协调：r6 的 passthrough read 还会先调用 write_inode_now(..., 1) 处理 FUSE 脏缓存；passthrough 写要拿 inode lock（文件对象锁），并更新 FUSE inode 属性、失效相应缓存范围。所以 passthrough 缩短的是主数据路径，缓存协调和附带的 FUSE 工作可能仍然存在；多个 writer（写入方） 访问同一个 inode 时，并发协调照样要做。
 
 <!-- gracker-diagram: ch06-04-passthrough-cache-coordination -->
 ![passthrough 仍需缓存与锁协调](../../assets/diagrams/ch06/ch06-04-passthrough-cache-coordination.png)
@@ -256,7 +258,7 @@ MediaProvider 源码同时兼容 Android 早期 passthrough 接口与 upstream F
 
 ### `iomode` 保护缓存与 backing 一致性
 
-`iomode` 记录一次 FUSE 文件打开所用的 I/O 模式，内核的 `fuse_file` 据此区分 cached（缓存）、uncached（非缓存） 与 passthrough 三种模式。cached I/O 和会破坏缓存一致性的 direct write（直接写） 随意并发会出问题，内核为此做了限制；同一个 FUSE inode 上互相冲突的 backing file 同样会被拦下。
+一次 FUSE 文件打开用的是哪种 I/O 模式，由 `iomode` 记录下来，内核的 `fuse_file` 据此区分 cached（缓存）、uncached（非缓存） 与 passthrough 三种模式。有些组合随意并发会出问题，内核为此做了限制：cached I/O 和会破坏缓存一致性的 direct write（直接写） 是一类；同一个 FUSE inode 上互相冲突的 backing file 同样会被拦下。
 
 Android common kernel 为 MediaProvider 的 mixed-mode（混合模式）用例放宽了一条上游 `-ETXTBSY` 拒绝分支，但 backing file 冲突检查、direct-write 锁和 passthrough write 的 inode lock 都还在。
 
@@ -269,7 +271,7 @@ Android common kernel 为 MediaProvider 的 mixed-mode（混合模式）用例�
 
 ### FUSE BPF 当前主要服务 App 专属目录
 
-`android17-6.18-2026-06_r6` 的 GKI（Generic Kernel Image，通用内核镜像）配置同时包含 `CONFIG_FUSE_FS=y` 与 `CONFIG_FUSE_BPF=y`；MediaProvider 源码则注明，FUSE BPF 当前限制在 `Android/data` 与 `Android/obb`，通过 backing fd 把符合规则的请求交给底层文件系统。r1 的 fuse_bpf_install() 还限定 PRIMARY_VOLUME_PREFIX，覆盖到主卷的这两个目录为止；可移除卷和其他外部目录都在这套机制之外。
+`android17-6.18-2026-06_r6` 的 GKI（Generic Kernel Image，通用内核镜像）配置同时包含 `CONFIG_FUSE_FS=y` 与 `CONFIG_FUSE_BPF=y`；MediaProvider 源码则注明，FUSE BPF 当前限制在 `Android/data` 与 `Android/obb`，通过 backing fd 把符合规则的请求交给底层文件系统。路径范围上，r1 的 fuse_bpf_install() 还限定 PRIMARY_VOLUME_PREFIX，覆盖到主卷的这两个目录为止；可移除卷和其他外部目录都在这套机制之外。
 
 而且这些能力从源码配置到实机生效，中间还隔着几层条件：
 
@@ -278,10 +280,7 @@ Android common kernel 为 MediaProvider 的 mixed-mode（混合模式）用例�
 
 图：属性按优先级取首个已设置值；都未设置时才读 sysfs。关闭分支配置目录绑定；启用分支跳过绑定，并由 MediaProvider 安装符合路径的 BPF/backing 关系。
 
-- 内核里有编译开关，离产品运行时已经启用还差着好几步；
-- 别把当前源码注明的路径范围扩大到整个共享媒体目录；
-- 路径归属和 Zygote（Android 应用进程孵化器） 的 App data isolation（应用数据隔离）仍在参与访问控制；
-- `FuseDaemon.cpp` 在 lookup 返回里用 `FUSE_ACTION_KEEP`、`FUSE_ACTION_REMOVE` 或 `FUSE_ACTION_REPLACE` 安装、移除或替换 BPF/backing 关系。
+内核里有编译开关，离产品运行时已经启用还差着好几步。源码注明的路径范围只到 `Android/data` 与 `Android/obb`，不覆盖整个共享媒体目录。访问控制这一侧，路径归属和 Zygote（Android 应用进程孵化器） 的 App data isolation（应用数据隔离）仍在参与。MediaProvider 这边，`FuseDaemon.cpp` 在 lookup 返回里用 `FUSE_ACTION_KEEP`、`FUSE_ACTION_REMOVE` 或 `FUSE_ACTION_REPLACE` 安装、移除或替换 BPF/backing 关系。
 
 `vold` 负责与之配套的另一半配置：`IsFuseBpfEnabled()` 为 false 时，它把 lower fs 的 `Android/data` 和 `Android/obb` bind mount 到用户可见的目录树；启用 BPF 时跳过这组 bind mount，相应操作交给 FUSE BPF/backing 路径。这套机制服务的是受保护的 App 专属目录；DCIM、Pictures、Download 不在该 BPF/backing 优化范围，但仍可能使用独立的 passthrough 数据路径。
 
@@ -296,7 +295,9 @@ Android common kernel 为 MediaProvider 的 mixed-mode（混合模式）用例�
 
 相册列表这类场景我们优先查 MediaStore，projection（查询返回列）只保留界面和分页要用的字段，例如 `_ID`、`DATE_TAKEN`、`MIME_TYPE`、`WIDTH`、`HEIGHT`；等用户打开详情、编辑或上传时，再通过 URI 打开具体文件。
 
-反过来，为了拿到“文件路径”先扫一遍整个媒体库、再对每个条目 `stat()` 一遍，会叠加数据库查询和逐项属性查询的成本，这类重复查询应尽量避免。属性请求是否进入 FUSE daemon，还受缓存与实际挂载路径影响。`stat()` 本身不解码缩略图，界面加载缩略图的读取与解码耗时应单独统计。确有 native 库只接受 fd 时，可以用 ParcelFileDescriptor.detachFd() 明确移交 fd 所有权，并由接收方在不再使用时 close；库只接受路径时，再评估复制到私有工作目录的成本。
+反过来，为了拿到“文件路径”先扫一遍整个媒体库、再对每个条目 `stat()` 一遍，会叠加数据库查询和逐项属性查询的成本，这类重复查询应尽量避免。属性请求是否进入 FUSE daemon，还受缓存与实际挂载路径影响。`stat()` 本身不解码缩略图，界面加载缩略图的读取与解码耗时应单独统计。
+
+确有 native 库只接受 fd 时，可以用 ParcelFileDescriptor.detachFd() 明确移交 fd 所有权，并由接收方在不再使用时 close；库只接受路径时，再评估复制到私有工作目录的成本。
 
 
 ### 图片编辑、视频处理与断点续传
@@ -312,9 +313,9 @@ Android 10 及更高版本写媒体可以用 `IS_PENDING`：条目先保持待�
 
 ### 文档与 Downloads
 
-用户选择的 PDF、压缩包这类文档走 SAF；App 自己生成、希望用户长期保留的下载文件，可按官方 API 写入 Downloads。查找用户选中的文件时直接保存 URI；若 ACTION_OPEN_DOCUMENT 等返回可持久化授权，再按实际授予的读写 flags 调用 takePersistableUriPermission()。ACTION_GET_CONTENT 的临时授权不都能持久化，具体以实际授予的授权为准，文档被移动、删除或授权失效后仍需重新选择。
+用户选择的 PDF、压缩包这类文档走 SAF；App 自己生成、希望用户长期保留的下载文件，可按官方 API 写入 Downloads。查找用户选中的文件时，我们直接保存 URI；若 ACTION_OPEN_DOCUMENT 等返回可持久化授权，再按实际授予的读写 flags 调用 takePersistableUriPermission()。ACTION_GET_CONTENT 的临时授权不都能持久化，具体以实际授予的授权为准，文档被移动、删除或授权失效后仍需重新选择。
 
-Provider 可能返回管道 fd，它不支持 seek（随机定位）。调用前先确认业务是否需要随机访问；需要的话，复制到受控的临时文件，操作结束后清理掉。
+Provider 返回的可能是管道 fd，它不支持 seek（随机定位）。所以调用前我们先确认业务是否需要随机访问；需要的话，复制到受控的临时文件，操作结束后清理掉。
 
 <!-- gracker-diagram: ch06-04-saf-grant-seek -->
 ![SAF 的授权与随机访问能力](../../assets/diagrams/ch06/ch06-04-saf-grant-seek.png)
@@ -356,10 +357,10 @@ adb shell 'dumpsys -l | grep -i media'
 4. `block/block_rq_issue`、`block/block_rq_complete`，以及目标设备支持的 ext4/F2FS/writeback 事件。
 5. App 自定义 async slice（异步跟踪区间）：分别为查询、打开、首字节、完整读写和发布媒体计时。
 
-主线程进入 D（不可中断睡眠）状态，说明它在等内核资源；块 I/O、部分文件系统锁和驱动等待都可能如此，单凭 D 还定不到 FUSE。普通 Binder 回复等待通常走 TASK_INTERRUPTIBLE，与 D 不是同一种线程状态；远端 Binder 服务自身也可能卡在 I/O。要结合调用栈、Binder 对端、调度与块事件判断等待链。
+trace 里主线程进入 D（不可中断睡眠）状态，说明它在等内核资源；块 I/O、部分文件系统锁和驱动等待都可能如此，所以单凭 D 我们还定不到 FUSE。普通 Binder 回复等待通常走 TASK_INTERRUPTIBLE，与 D 不是同一种线程状态；远端 Binder 服务自身也可能卡在 I/O。这时我们把调用栈、Binder 对端、调度与块事件放在一起看，再判断等待链。
 
 <!-- gracker-diagram: ch06-04-diagnostic-alignment -->
-![用同一时间轴对齐 I/O 证据](../../assets/diagrams/ch06/ch06-04-diagnostic-alignment.png)
+![把 I/O 各层事件放到同一时间轴上](../../assets/diagrams/ch06/ch06-04-diagnostic-alignment.png)
 
 图：示意区间不按比例，耗时以实测为准。先把查询、打开、首字节和完整读写分开埋点，再对齐 Binder/FUSE、线程状态与块事件；单凭 D 状态定不到 FUSE。
 
@@ -382,10 +383,10 @@ grep "^fuse:" "$TRACE/available_events"
 '
 ```
 
-受控窗口出现 FUSE_READ / FUSE_WRITE 的 send 事件，可以确认请求进入了 FUSE 发送/排队路径。r6 在分配请求 unique 时记录这个事件，随后才入待处理队列，所以 send 只走到排队这一步，daemon 是否已经读取、处理或成功完成，要看 send 之后的事件。可按 connection + unique 配对 send/end，并检查 end.error；配对出来的区间还含排队和等待，属于端到端跨度，daemon CPU 时间、设备服务时间是另外两个量。
+受控窗口里出现 FUSE_READ / FUSE_WRITE 的 send 事件，我们可以确认请求进入了 FUSE 发送/排队路径。r6 在分配请求 unique 时记录这个事件，随后才入待处理队列，所以 send 只走到排队这一步；daemon 是否已经读取、处理或成功完成，要看 send 之后的事件。可按 connection + unique 配对 send/end，并检查 end.error；配对出来的区间还含排队和等待，属于端到端跨度，daemon CPU 时间、设备服务时间是另外两个量。
 
 <!-- gracker-diagram: ch06-04-fuse-send-end -->
-![FUSE send/end 事件的证明边界](../../assets/diagrams/ch06/ch06-04-fuse-send-end.png)
+![FUSE send/end 事件能说明什么](../../assets/diagrams/ch06/ch06-04-fuse-send-end.png)
 
 图：r6 send 在分配 unique 时记录，随后才入 pending 队列；end 记录结束与 error。配对区间包含排队和等待，读出来是端到端跨度。
 
@@ -419,7 +420,7 @@ adb shell su 0 strace -f -ttT \
 <!-- gracker-diagram: ch06-04-vold-triage -->
 ![何时优先调查 vold](../../assets/diagrams/ch06/ch06-04-vold-triage.png)
 
-图：挂载、用户切换和卷状态异常优先查会话控制链；挂载稳定的单文件慢读先查访问模式、FUSE/Provider 与下层 I/O，再用证据调整方向。
+图：挂载、用户切换和卷状态异常优先查会话控制链；挂载稳定的单文件慢读先查访问模式、FUSE/Provider 与下层 I/O，再按实测结果调整方向。
 
 ## FBE、16 KB 页与底层文件系统
 
@@ -439,7 +440,7 @@ adb shell su 0 strace -f -ttT \
 const size_t MAX_READ_SIZE = FUSE_MAX_MAX_PAGES * getpagesize();
 ```
 
-页大小改变的是 FUSE 连接协商的最大读取上限；单次请求仍受 App buffer（缓冲区）、read-ahead、内核限制和文件状态影响。所以 16 KB 页换不来自动提高四倍的共享存储吞吐，`MAX_READ_SIZE` 的变化也回答不了尾延迟问题——这两项都要在 4 KB 与 16 KB 设备上用相同 workload（工作负载） 实测。
+页大小改变的是 FUSE 连接协商的最大读取上限；单次请求仍受 App buffer（缓冲区）、read-ahead、内核限制和文件状态影响。所以 16 KB 页换不来自动提高四倍的共享存储吞吐，`MAX_READ_SIZE` 的变化也回答不了尾延迟问题——这两项我们都要在 4 KB 与 16 KB 设备上用相同 workload（工作负载） 实测。
 
 <!-- gracker-diagram: ch06-04-page-size-read-limit -->
 ![页大小改变读取上限而非固定请求](../../assets/diagrams/ch06/ch06-04-page-size-read-limit.png)
@@ -458,7 +459,7 @@ const size_t MAX_READ_SIZE = FUSE_MAX_MAX_PAGES * getpagesize();
 | Android 15—16 | Photo Picker（系统照片选择器）与局部媒体访问继续演进；支持 16 KB 页设备 | 复现条件应包含页大小、模块版本和授权状态 |
 | Android 17 | 当前平台仍沿用 MediaProvider FUSE；源码包含 passthrough、FUSE BPF、脱敏和转码分支 | 以 `android-17.0.0_r1`、内核配置、MediaProvider 模块与实机状态共同判断 |
 
-MediaProvider 是 Mainline 模块，同一个 Android 大版本也可能因模块更新而出现修复或行为差异。写性能报告时，除了 build fingerprint（系统构建指纹），把模块版本一并存下来。
+MediaProvider 是 Mainline 模块，同一个 Android 大版本也可能因模块更新而出现修复或行为差异。我们写性能报告时，除了记下 build fingerprint（系统构建指纹），也把模块版本一并存下来。
 
 
 ## 常见误区
@@ -493,7 +494,7 @@ SAF 可以连接本地或远端 Provider。URI 可能只支持流式读取，甚
 - passthrough 只缩短满足条件文件的后续数据请求，FUSE BPF 目前主要服务 `Android/data`、`Android/obb`；
 - FBE、文件系统、块调度和 UFS 仍在 FUSE 下层，策略层与设备层可能同时变慢。
 
-落到实践上，App 侧让数据归属与 API 匹配：媒体列表用 MediaStore，文档用 SAF，高频临时 I/O 放私有目录，成品完成后再发布。系统侧则沿着实际挂载、FuseDaemon、Binder、文件系统和块事件逐层取证，别只凭 Android 版本或一条总耗时下结论。
+落到实践上，我们在 App 侧让数据归属与 API 匹配：媒体列表用 MediaStore，文档用 SAF，高频临时 I/O 放私有目录，成品完成后再发布。系统侧则沿着实际挂载、FuseDaemon、Binder、文件系统和块事件逐层取证，别只凭 Android 版本或一条总耗时下结论。
 
 ## 参考资料
 
