@@ -53,7 +53,9 @@ status: finalized
 
 所以我们常拿它回答“当前焦点在哪个窗口”“进程现在处于哪个 OOM 调整级别”“最近保留了哪些 HWUI 帧”这类快照式问题。事件先后要交给 Perfetto、Winscope 和 bugreport；一份文本快照证明不了谁先谁后。
 
-具体到实现，[`dumpsys.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/cmds/dumpsys/dumpsys.cpp) 从 ServiceManager 取得服务列表，用 `checkService()` 找到目标 Binder，再调用 `IBinder::dump()`。全量模式按服务名排序后逐项执行，单个服务的默认超时为 10 秒；超时后 `dumpsys` 放弃等待并关闭输出管道的读端，服务内部可能仍在执行。该版本的主循环遇到服务超时或 dump 错误时仍可能返回 0；脚本要以 `DUMP TIMEOUT` 标记、权限拒绝提示、缺失分段和输出完整性为准，shell 退出码只当作其中一个信号。
+具体到实现，[`dumpsys.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/cmds/dumpsys/dumpsys.cpp) 从 ServiceManager 取得服务列表，用 `checkService()` 找到目标 Binder，再调用 `IBinder::dump()`。全量模式按服务名排序后逐项执行，单个服务的默认超时为 10 秒；超时后 `dumpsys` 放弃等待并关闭输出管道的读端，服务内部可能仍在执行。
+
+写脚本时还要留意退出码：该版本的主循环遇到服务超时或 dump 错误时仍可能返回 0。所以我们判断一次 dump 是否完整，以 `DUMP TIMEOUT` 标记、权限拒绝提示、缺失分段和输出完整性为准，shell 退出码只当作其中一个信号。
 
 <!-- gracker-diagram: ch15-04-01-binder-and-output -->
 ![dumpsys 的 Binder 调用与输出管道](../../assets/diagrams/ch15/ch15-04-01-binder-and-output.png)
@@ -76,7 +78,7 @@ adb shell dumpsys --pid SurfaceFlinger
 adb shell dumpsys --priority CRITICAL
 ```
 
-`-t` 的单位是秒，`-T` 的单位是毫秒；二者属于 `dumpsys` 的全局参数，应写在服务名之前。全量模式下，全局 `--proto` 会筛选注册时声明 `DUMP_FLAG_PROTO` 的服务，并向这些服务传入 proto 参数；指定单个服务时，要遵循该服务自己的参数顺序，例如 `dumpsys activity --proto`。proto 只表示 Protocol Buffers 编码，文本输出并不会因此变成字段稳定的 schema（结构定义）。
+超时参数先分清单位：`-t` 的单位是秒，`-T` 的单位是毫秒；二者属于 `dumpsys` 的全局参数，应写在服务名之前。`--proto` 在两种模式下的写法不同：全量模式下，全局 `--proto` 会筛选注册时声明 `DUMP_FLAG_PROTO` 的服务，并向这些服务传入 proto 参数；指定单个服务时，要遵循该服务自己的参数顺序，例如 `dumpsys activity --proto`。写解析脚本之前，我们先弄清一点：proto 只表示 Protocol Buffers 编码，文本输出并不会因此变成字段稳定的 schema（结构定义）。
 
 从 `adb shell` 发起的命令通常具备平台 `DUMP` 权限，但输出仍可能被裁剪：普通应用 UID、受限 user build、厂商服务的额外权限检查和 SELinux 策略都会起作用，SELinux 还会按进程域限制可访问的服务和文件。所以脚本应保存 build fingerprint（唯一标识这版系统构建的字符串）、命令行和采集时间；字段名称会随平台和厂商分支变化，脚本按可变文本对待。
 
@@ -158,7 +160,7 @@ Android 17 支持 `-a/-d/-c/-s/-S/-p/--unreachable/--oom/--local/--package/--che
 | Private Dirty | 进程私有且已修改的页 | 私有匿名内存、COW（Copy-on-Write，写时复制）后的变化 |
 | SwapPss | 换出页按共享关系分摊 | zRAM（在内存中压缩的交换设备）或其他 swap 参与后的进程归属 |
 
-读这份数据时记住，PSS 是共享页的归属模型，硬件并不直接计量它。`Debug.MemoryInfo.getTotalPss()` 在内核提供 SwapPss 时，会把按共享关系分摊的换出页纳入 total；单独的 SwapPss 列要排除在 `TOTAL PSS` 合计之外。内核的 smaps/PSS 生成路径可从固定 kernel tag 的 [`fs/proc/task_mmu.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/task_mmu.c) 核对。
+读这张表时我们先记住一点：PSS 是共享页的归属模型，硬件并不直接计量它。再看 SwapPss：`Debug.MemoryInfo.getTotalPss()` 在内核提供 SwapPss 时，会把按共享关系分摊的换出页纳入 total；单独的 SwapPss 列要排除在 `TOTAL PSS` 合计之外。内核的 smaps/PSS 生成路径可从固定 kernel tag 的 [`fs/proc/task_mmu.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/task_mmu.c) 核对。
 
 ### 分类行的含义
 
@@ -184,7 +186,7 @@ for round in $(seq 1 10); do
 done
 ```
 
-每轮的工作负载、前后台状态、设备温度和等待时间都要固定，并记录实际 PID 与进程重启；每轮是否为同一进程实例，以记录到的 PID 为准来确认。循环中的 10 秒是两次调用之间的等待，实际采样间隔还包含命令执行与传输时间。稳定增长只构成继续取证的条件：Java 类别转 HPROF/LeakCanary，Native Heap 转 heapprofd，Graphics 转 memtrack、`dmabuf_dump` 与 SurfaceFlinger。进程重启、GC、trim、缓存上限和 zRAM 变化都会改变曲线形状。
+跑这个循环时，每轮的工作负载、前后台状态、设备温度和等待时间都要固定，并记录实际 PID 与进程重启；每轮是否为同一进程实例，以记录到的 PID 为准来确认。循环中的 10 秒是两次调用之间的等待，实际采样间隔还包含命令执行与传输时间。稳定增长只构成继续取证的条件：Java 类别转 HPROF/LeakCanary，Native Heap 转 heapprofd，Graphics 转 memtrack、`dmabuf_dump` 与 SurfaceFlinger。读曲线时还要留意，进程重启、GC、trim、缓存上限和 zRAM 变化都会改变曲线形状。
 
 
 ## dumpsys gfxinfo：帧渲染统计与 Jank 定位
@@ -204,7 +206,7 @@ adb shell dumpsys gfxinfo com.example.app
 adb shell dumpsys gfxinfo com.example.app framestats
 ```
 
-[`ThreadedRenderer.dumpArgsToFlags()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ThreadedRenderer.java) 识别 `reset` 和 `framestats`。一个应用可能在多个进程中创建硬件加速 Window。A17 的 `gfxinfo com.example.app` 匹配精确进程名（或数字 PID）；`com.example.app:remote` 等其他进程属于另外的目标，要分别采集。每个命中的进程仍可有多个 Window 分段，脚本应保留 PID 与 Window 标题。
+[`ThreadedRenderer.dumpArgsToFlags()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ThreadedRenderer.java) 识别 `reset` 和 `framestats`。一个应用可能在多个进程中创建硬件加速 Window，所以要留意命令匹配到的是哪个进程：`gfxinfo com.example.app` 匹配精确进程名（或数字 PID）；`com.example.app:remote` 等其他进程属于另外的目标，要分别采集。每个命中的进程仍可有多个 Window 分段，所以我们保存输出时保留 PID 与 Window 标题。
 
 <!-- gracker-diagram: ch15-04-07-gfxinfo-data-path -->
 ![gfxinfo 跨进程采集的路径](../../assets/diagrams/ch15/ch15-04-07-gfxinfo-data-path.png)
@@ -215,7 +217,9 @@ adb shell dumpsys gfxinfo com.example.app framestats
 
 Android 17 的输出同时打印 deadline-aware 与 legacy 两套统计：前者使用每帧 deadline，后者保留旧版固定刷新间隔模型。当前 [`JankTracker::finishFrame()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/JankTracker.cpp) 以 `GpuCompleted` 是否越过调整后的 `FrameDeadline` 记录 `Janky frames`；legacy 路径使用旧的固定间隔、swap deadline 与 triple-buffering（三缓冲队列） 修正规则。VRR/ARR（可变/自适应刷新率）场景优先读 deadline-aware 这套，再用 legacy 行观察兼容指标。
 
-[`ProfileData.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/ProfileData.cpp) 输出以下分类。表中的 `Number Missed Vsync` 与三项 `Number Slow ...` 只在 `finishFrame()` 判定当前帧 deadline miss 后检查；带 `SurfaceCanvas` 标志的帧不参与这些 jank 判定，各阶段差值达到门槛且小于 10 秒才计数。同一帧可同时命中多项，这些分类要当作多标签来读，jank 总数以 `Janky frames` 行为准；要统计所有帧的阶段超时情况，用 `framestats` 的逐帧数据更合适。四项阶段比较使用 `FrameInfo::duration(start, end)`：起点非正时先把时长置 0，跨过 `SyncQueued` 边界的区间还会扣除正的 `SyncStart - SyncQueued` 等待，最后夹到不小于 0。下表列的是逻辑区间边界；特别是 Slow UI，直接拿原始端点相减，结果可能与输出计数有出入。
+[`ProfileData.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/ProfileData.cpp) 输出下面这些分类。读表之前我们先弄清计数门槛：表中的 `Number Missed Vsync` 与三项 `Number Slow ...` 只在 `finishFrame()` 判定当前帧 deadline miss 后检查；带 `SurfaceCanvas` 标志的帧不参与这些 jank 判定，各阶段差值达到门槛且小于 10 秒才计数。同一帧可同时命中多项，所以这些分类要当作多标签来读，jank 总数以 `Janky frames` 行为准；要统计所有帧的阶段超时情况，用 `framestats` 的逐帧数据更合适。
+
+四项阶段比较都经过 `FrameInfo::duration(start, end)` 修正：起点非正时先把时长置 0，跨过 `SyncQueued` 的区间还会扣除正的 `SyncStart - SyncQueued` 等待，最后夹到不小于 0。所以下表列的是逻辑区间的起止点；特别是 Slow UI，直接拿原始端点相减，结果可能与输出计数有出入。
 
 | 输出 | AOSP 中的区间或判定 | 解读边界 |
 |---|---|---|
@@ -227,7 +231,7 @@ Android 17 的输出同时打印 deadline-aware 与 legacy 两套统计：前者
 | `Number Slow issue draw commands` | `IssueDrawCommandsStart → FrameCompleted` 达到当前 frame interval 的 75% | RenderThread 后半段偏长，不直接区分 CPU、GPU、queue 或 fence wait |
 | `Number Frame deadline missed` | 当前 deadline miss 计数 | 与 `Janky frames` 的当前口径对应 |
 
-源码没有名为 `Number Slow RenderThread` 的固定输出。分位值来自 `FrameInfo::duration(IntendedVsync, FrameCompleted)` 的时长直方图，同样受上述等待扣除影响；bucket 是量化后的时间区间。99th percentile 为 50 ms，表示源码分位算法选中了标为 50 ms 的 bucket；样本数量、并列值和 bucket 量化都会影响比例；把它读成“恰好 1% 的帧达到 50 ms”，或者换算成“连续丢三帧”，都超出了直方图能分辨的精度。
+源码没有名为 `Number Slow RenderThread` 的固定输出。分位值来自 `FrameInfo::duration(IntendedVsync, FrameCompleted)` 的时长直方图，同样受上述等待扣除影响；bucket 是量化后的时间区间。99th percentile 为 50 ms，表示源码分位算法选中了标为 50 ms 的 bucket。样本数量、并列值和 bucket 量化都会影响比例；把它读成“恰好 1% 的帧达到 50 ms”，或者换算成“连续丢三帧”，都超出了直方图能分辨的精度。
 
 <!-- gracker-diagram: ch15-04-08-jank-classification-gate -->
 ![deadline-aware Jank 的门槛与多标签](../../assets/diagrams/ch15/ch15-04-08-jank-classification-gate.png)
@@ -240,7 +244,7 @@ Android 17 的输出同时打印 deadline-aware 与 legacy 两套统计：前者
 
 [`FrameInfo.h`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/FrameInfo.h) 包含 `IntendedVsync`、`Vsync`、`InputEventId`、`HandleInputStart`、`AnimationStart`、`PerformTraversalsStart`、`DrawStart`、`FrameDeadline`、`FrameStartTime`、`FrameInterval`、`WorkloadTarget`、`SyncQueued`、`SyncStart`、`IssueDrawCommandsStart`、`SwapBuffers`、`FrameCompleted`、`GpuCompleted` 等字段。`JankTracker` 使用固定容量为 120 项的环形缓冲区，写满后覆盖最早记录，所以这里只保留近期帧。
 
-解析时读取 `---PROFILEDATA---` 后的 header，按列名建索引。不同 Android 版本会增加字段，按固定列号解析会把后续时间戳整体错位；未填充字段还可能使用 0、负值或最大整数哨兵，计算差值前要过滤。
+解析时读取 `---PROFILEDATA---` 后的 header，按列名建索引——不同 Android 版本会增加字段，按固定列号解析会把后续时间戳整体错位；未填充字段还可能使用 0、负值或最大整数哨兵，计算差值前要过滤。
 
 下面列的是原始时间戳间的常用观察区间；若要复算上面的 HWUI 聚合计数，必须另外采用 `FrameInfo::duration()` 的修正规则：
 
@@ -256,11 +260,11 @@ Android 17 的输出同时打印 deadline-aware 与 legacy 两套统计：前者
 
 图：framestats 原始列用于观察时间线，聚合统计的 duration 还会扣除跨 SyncQueued 的正等待。 示意值：IntendedVsync=Vsync=1、SyncQueued=5、SyncStart=9、FrameCompleted=21 ms；这些不是实测数据。
 
-这些列能帮我们标出异常区间；方法级归因还是要回到 Perfetto 的 UI Thread、RenderThread、GPU、FrameTimeline、BufferQueue 和 fence 时间线。BufferQueue 连接画面生产者与消费者，fence 表示 GPU 或显示工作何时完成，BLAST 用来协调 buffer 与 SurfaceControl transaction。App/HWUI、BLAST、SurfaceFlinger FrontEnd、CompositionEngine 与 HWC 要分层观察，HWUI 的行覆盖前半段，显示后半段在这些层里。
+这些列能帮我们标出异常区间；方法级归因还是要回到 Perfetto 的 UI Thread、RenderThread、GPU、FrameTimeline、BufferQueue 和 fence 时间线。BufferQueue 连接画面生产者与消费者，fence 表示 GPU 或显示工作何时完成，BLAST 用来协调 buffer 与 SurfaceControl transaction。观察时把 App/HWUI、BLAST、SurfaceFlinger FrontEnd、CompositionEngine 与 HWC 分层来看：HWUI 的行覆盖前半段，显示后半段要到这几层里找。
 
 ## dumpsys cpuinfo：CPU 占用快速排查
 
-`cpuinfo` 输出 ActivityManager 后台维护的 `ProcessCpuTracker` 采样结果，展示的是最近两个采样点之间的增量；调用命令的时刻只是取走 tracker 已保存的结果，未必对应一段新开的测量窗口；把它当“瞬时 CPU”会高估它的时间精度。
+排查 CPU 占用时，我们先用 `cpuinfo` 看最近一个采样窗口。它的输出是 ActivityManager 后台维护的 `ProcessCpuTracker` 采样结果，展示的是最近两个采样点之间的增量。调用命令的时刻只是取走 tracker 已保存的结果，未必对应一段新开的测量窗口，所以把它当“瞬时 CPU”会高估它的时间精度。
 
 下面的命令用于取得最近窗口，并在确定目标 PID 后切换到连续线程观察。
 
@@ -333,7 +337,7 @@ dump 入口位于 [`WindowManagerService`](https://android.googlesource.com/plat
 
 ## dumpsys batterystats：电池使用与功耗分析
 
-`batterystats` 记录 UID、组件和系统事件在一段统计窗口内的活动及估算归属。power profile 是设备预置的功耗系数表，power stats 是平台提供的子系统能量或活动统计，两者都可能参与估算；输出并不是外接功率计的直接读数。
+想知道一段统计窗口内的电耗怎么归到 UID、组件和系统事件上，我们看 `batterystats`。它记录这些对象在窗口内的活动及估算归属。power profile 是设备预置的功耗系数表，power stats 是平台提供的子系统能量或活动统计，两者都可能参与估算；输出并不是外接功率计的直接读数。
 
 下面的命令用于建立测试窗口、保存历史并恢复详细 history 开关。
 
@@ -362,7 +366,7 @@ adb shell dumpsys batterystats --disable full-wake-history
 2. 充电状态与测试起止时刻；
 3. 前台/后台步骤、静置时长和重复次数；
 4. 目标 UID、进程重启和系统更新情况；
-5. 同期 Perfetto、bugreport 或 Power Profiler 证据。
+5. 同期的 Perfetto、bugreport 或 Power Profiler 数据。
 
 ### Wakelock 与功耗归因
 
@@ -398,11 +402,11 @@ adb shell dumpsys SurfaceFlinger --frametimeline
 adb shell dumpsys SurfaceFlinger --scheduler
 ```
 
-[`SurfaceFlinger::doDump()`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp) 注册了这些参数。pacesetter display 是 SurfaceFlinger 选作调度基准的显示器，VSync period 是它的垂直同步周期；目标不存在时，`--latency` 仍可能只输出这一行周期，脚本要验证后续三列是否存在。A17 的 `--list` 调用 `RequestedLayerState::getDebugString()`，行形如 `RequestedLayerState{name#sequence parentId=...}`；传给 `--latency` 的应是内部完整 `name#sequence`，整行调试包装和尾部属性要先剥掉。名称可含空格，应结合 `--frontend` 核对出完整名称再取用。
+[`SurfaceFlinger::doDump()`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp) 注册了这些参数。用 `--latency` 之前，我们先弄清它的第一行和 Layer 名称各从哪里来。pacesetter display 是 SurfaceFlinger 选作调度基准的显示器，VSync period 是它的垂直同步周期；目标不存在时，`--latency` 仍可能只输出这一行周期，脚本要验证后续三列是否存在。`--list` 调用 `RequestedLayerState::getDebugString()`，行形如 `RequestedLayerState{name#sequence parentId=...}`；传给 `--latency` 的应是内部完整 `name#sequence`，整行调试包装和尾部属性要先剥掉。名称可含空格，应结合 `--frontend` 核对出完整名称再取用。
 
 ### Layer 列表与合成方式
 
-在本轮核对的 Android 17 源码中，`dumpsys SurfaceFlinger` 默认输出以可见列表为主。默认路径调用 `dumpVisibleFrontEnd()` 生成可见的 `Composition list` 与 `Input list`，综合 dump 还会追加 display、HWC 和其他模块状态；snapshot 是 FrontEnd 根据请求状态算出的当前消费快照，hierarchy 是 Layer 的父子与前后层级。`--frontend` 调用 `dumpFrontEnd()`，输出全部 snapshot、主 hierarchy 与 offscreen hierarchy。
+`dumpsys SurfaceFlinger` 的默认输出以可见列表为主：默认路径调用 `dumpVisibleFrontEnd()` 生成可见的 `Composition list` 与 `Input list`，综合 dump 还会追加 display、HWC 和其他模块状态。读这两张列表先分清两个词：snapshot 是 FrontEnd 根据请求状态算出的当前消费快照，hierarchy 是 Layer 的父子与前后层级。`--frontend` 调用 `dumpFrontEnd()`，输出全部 snapshot、主 hierarchy 与 offscreen hierarchy。
 
 读 Layer 时先分清三个视角：
 
@@ -412,12 +416,12 @@ adb shell dumpsys SurfaceFlinger --scheduler
 | FrontEnd 快照 | `--frontend` 或默认输出中的 `Composition list` / `Input list` | 当前 snapshot 的可见性、层级、几何、buffer 与输入状态 |
 | HWC minidump | `--hwclayers` | 采集时刻 HWC/CompositionEngine 暴露的精简 layer 合成状态 |
 
-SurfaceControl transaction 是一批原子提交的 Layer 状态变化：`RequestedLayerState` 保存客户端 transaction 合入后的请求状态，`LayerSnapshot` 是 FrontEnd 为当前状态算出的消费快照。显示缺失时，我们检查 Composition list、可见性、bounds、transform、crop、alpha、buffer 和 display/layer stack；输入缺失时切到 Input list 与 WindowManager/InputDispatcher。两个列表用途不同。
+SurfaceControl transaction 是一批原子提交的 Layer 状态变化：客户端 transaction 合入后，请求状态保存在 `RequestedLayerState`；FrontEnd 再为当前状态算出消费快照，即 `LayerSnapshot`。排查显示缺失时，我们检查 Composition list、可见性、bounds、transform、crop、alpha、buffer 和 display/layer stack；输入缺失时则切到 Input list 与 WindowManager/InputDispatcher。两个列表用途不同，按现象选其中一张。
 
 
 HWC minidump 中，CLIENT 通常表示 SurfaceFlinger 通过 GPU/RenderEngine 合成，DEVICE 表示交给 HWC 硬件路径处理。这些选择只代表该次采集附近的状态：overlay 资源、圆角、混合、颜色空间、受保护内容、缩放旋转、带宽和厂商策略都可能改变选择；跨帧结论应使用 Perfetto、Winscope、HWC trace 或稳定复现实验。
 
-### Android 17 的输出边界
+### 默认 dump 的输出格式
 
 Android 17 默认 dump 的 Layer 主视角是 snapshot：`Composition list` 明确标为 top-to-bottom，Input list 由 `forEachInputSnapshot()` 生成。旧资料中的 `Source Crop`、`Display Frame` 和 composition type 表格，用来读旧版本或厂商扩展还有效，直接套在 Android 17 默认文本格式上会读错。
 
@@ -425,7 +429,7 @@ Android 17 默认 dump 的 Layer 主视角是 snapshot：`Composition list` 明�
 
 显示后半段可按 FrontEnd snapshot、CompositionEngine 与 AIDL Composer/HWC 三层观察：文本 dump 负责当前状态，Winscope 负责 transaction、Layer hierarchy、可见性和输入区域的跨帧变化，Perfetto 负责 FrameTimeline、scheduler、BufferQueue、fence 与合成耗时。
 
-### FrontEnd 架构补充（源码级）
+### FrontEnd 架构（源码级）
 
 FrontEnd dump 中的对象来自一条明确的数据转换链：
 
@@ -437,11 +441,11 @@ FrontEnd dump 中的对象来自一条明确的数据转换链：
 | `LayerHierarchyBuilder` | [`LayerHierarchy.h`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/FrontEnd/LayerHierarchy.h) | 建立 z-order hierarchy，并表示 mirror 等共享关系 |
 | `LayerSnapshotBuilder` | [`LayerSnapshotBuilder.h`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.h) | 根据 hierarchy、display 与全局状态生成 snapshot |
 
-这里的 handle 是外部持有 Layer 的标识；readiness 过滤会暂缓条件未满足的 transaction；flush 取出本轮已经可以应用的 transaction；mirror 表示一个 Layer 层级复用另一处内容。
+表里有几个词要先解释。handle 是外部持有 Layer 的标识；TransactionHandler 收集 transaction 之后先做 readiness 过滤，把条件未满足的暂缓，flush 再取出本轮已经可以应用的 transaction；mirror 表示一个 Layer 层级复用另一处内容。
 
-`LayerHierarchyBuilder` 的类定义就在 `LayerHierarchy.h`，源码树中没有 `LayerHierarchyBuilder.h`；写源码索引时应使用当前 tag 中存在的文件名。
+`LayerHierarchyBuilder` 的类定义就在 `LayerHierarchy.h`，源码树中没有 `LayerHierarchyBuilder.h`；按文件名找源码或建索引时，用当前 tag 中存在的文件名。
 
-下面是 `updateLayerSnapshots()` 的调用顺序示意，用于说明 `mStateLock` 边界；它省略了其他锁、tracing、display mirror、legacy layer、合成标志累计与 feature-flag 分支，并非可独立编译的完整源码。
+下面是 `updateLayerSnapshots()` 的调用顺序示意，用来说明 `mStateLock` 的加锁范围。它省略了其他锁、tracing、display mirror、legacy layer、合成标志累计与 feature-flag 分支，所以这段代码只够用来读调用顺序，单独编译不了。
 
 ```cpp
 mTransactionHandler.collectTransactions();
@@ -458,14 +462,14 @@ applyAndCommitDisplayTransactionStatesLocked(update.transactions);
 mLayerSnapshotBuilder.update(args);
 ```
 
-`mStateLock` 是保护 SurfaceFlinger 核心状态的互斥锁。事务收集、requested state 应用和 hierarchy 更新位于该锁之前；display transaction 提交与 `LayerSnapshotBuilder.update()` 仍在锁内——所以“FrontEnd 整条 snapshot 路径无锁”的说法与 Android 17 实现不符。完整顺序见 [`SurfaceFlinger::updateLayerSnapshots()`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)。
+对照这段示意，我们来看 `mStateLock` 的范围。它是保护 SurfaceFlinger 核心状态的互斥锁：事务收集、requested state 应用和 hierarchy 更新都在加锁之前完成；display transaction 提交与 `LayerSnapshotBuilder.update()` 仍在锁内。所以“FrontEnd 整条 snapshot 路径无锁”的说法与 Android 17 实现不符。完整顺序见 [`SurfaceFlinger::updateLayerSnapshots()`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)。
 
 <!-- gracker-diagram: ch15-04-15-frontend-lock-boundary -->
-![FrontEnd 状态转换与 mStateLock 边界](../../assets/diagrams/ch15/ch15-04-15-frontend-lock-boundary.png)
+![FrontEnd 状态转换与 mStateLock 的加锁范围](../../assets/diagrams/ch15/ch15-04-15-frontend-lock-boundary.png)
 
 图：事务收集和 requested state/hierarchy 更新在 mStateLock 之前，display 提交与 snapshot 更新在锁内。 图示 flushTransactions 分支；锁前仍使用其他局部锁；省略 feature 分支，整个 FrontEnd 无锁的说法与源码对不上。
 
-`RequestedLayerState::Changes` 在该 tag 中有 22 个 bit，下面的源码形状用于核对 dump/trace 中的变化类型。
+回到 dump/trace 上，`RequestedLayerState::Changes` 在该 tag 中有 22 个 bit，下面的源码形状用来对照 dump/trace 中出现的变化类型。
 
 ```cpp
 enum class Changes : uint32_t {
@@ -494,7 +498,7 @@ enum class Changes : uint32_t {
 };
 ```
 
-`kMustComposite` 包含 `Content`、`Buffer` 与 `PostProcess` 等变化，表示该轮变化会推动合成判断。snapshot 是否必须完整遍历 hierarchy 是另一件事：`tryFastUpdate()` 先 merge 发生变化的 snapshot，只在全局变化超出 `Content | Buffer` 时退出 fast path。
+读完枚举，接着看这些变化类型在源码里的两处用法。`kMustComposite` 包含 `Content`、`Buffer` 与 `PostProcess` 等变化，表示该轮变化会推动合成判断。snapshot 是否必须完整遍历 hierarchy 是另一件事：`tryFastUpdate()` 先 merge 发生变化的 snapshot，只在全局变化超出 `Content | Buffer` 时退出 fast path。
 
 ```cpp
 if ((args.layerLifecycleManager.getGlobalChanges().get() &
@@ -505,7 +509,7 @@ if ((args.layerLifecycleManager.getGlobalChanges().get() &
 return true;
 ```
 
-仅含 Content/Buffer 且没有 force/display change 时，`tryFastUpdate()` 可以返回 true；`update()` 还要求 `args.mergeableHierarchyManager == nullptr` 才会提前返回。若启用 `frontend_caching_v0`，该参数和 `forceUpdate` 会走另一组配置，是否跳过完整 hierarchy traversal，要把 caller 的配置条件一起算上。它缩小的是 snapshot 重算范围：本帧是否合成、性能收益多大，以目标设备的 `FastPath` trace、FrontEnd 工作量与整帧 deadline。
+反过来，仅含 Content/Buffer 且没有 force/display change 时，`tryFastUpdate()` 可以返回 true；`update()` 还要求 `args.mergeableHierarchyManager == nullptr` 才会提前返回。若启用 `frontend_caching_v0`，该参数和 `forceUpdate` 会走另一组配置，所以是否跳过完整 hierarchy traversal，要把 caller 的配置条件一起算上。fast path 缩小的是 snapshot 重算范围；本帧是否合成、性能收益多大，以目标设备的 `FastPath` trace、FrontEnd 工作量与整帧 deadline 为准。
 
 <!-- gracker-diagram: ch15-04-16-snapshot-fast-path -->
 ![Snapshot fast path 与本轮合成的分离](../../assets/diagrams/ch15/ch15-04-16-snapshot-fast-path.png)
@@ -524,7 +528,7 @@ return true;
 | 第二列 | `actual_present_time` | 系统记录的呈现时间 |
 | 第三列 | `frame_ready_time` | A17 FrameTimeline `SurfaceFrame.actuals.endTime`；通常取 queue 时间与 acquire fence 时间的较大值，pending 时回退到 queue 时间 |
 
-`frame_ready` 不是单独的 GPU completion 或 HWC present 调用时间。`actual - desired` 只负责标记晚呈现，归因要接着往下走：晚呈现可能来自 producer、acquire fence、transaction readiness、SurfaceFlinger 调度、client composition、HWC、present fence 或显示模式切换；`frame_ready` 较晚可把方向推向前半段，仍要用同帧 FrameTimeline 和 fence 交叉确认。
+读这三列时，我们先看 `actual - desired`：它只负责标记晚呈现，归因要接着往下走，晚呈现可能来自 producer、acquire fence、transaction readiness、SurfaceFlinger 调度、client composition、HWC、present fence 或显示模式切换。`frame_ready` 不是单独的 GPU completion 或 HWC present 调用时间；不过 `frame_ready` 较晚可把方向推向前半段，仍要用同帧 FrameTimeline 和 fence 交叉确认。
 
 第一行来自采集时刻的 pacesetter period。VRR/ARR、多 display、layer frame-rate override 与 frame-rate divisor 场景下，它只是采集时刻的周期值，未必是每一行各自的 deadline；解析器还要过滤 0、负值和未完成哨兵，三列都有效时才计算差值。
 
@@ -532,7 +536,7 @@ return true;
 
 1. 从 `--list` 调试行识别并核对内部完整 layer name，保留 `#sequence`，再保存 `--latency` 原文；
 2. 标记 actual 明显晚于 desired 的候选行；
-3. 结合进程、Layer 生命周期和采集窗口在 Perfetto FrameTimeline 找候选 display frame 与 surface frame；三元组里没有 frame token，时间相近只提供关联候选，确认要靠生命周期与采集窗口对上。对齐时还要用 trace 的 clock snapshot 核对 MONOTONIC 与 BOOTTIME 等时基；
+3. 结合进程、Layer 生命周期和采集窗口在 Perfetto FrameTimeline 找候选 display frame 与 surface frame。三元组里没有 frame token，时间相近只提供关联候选，确认要靠生命周期与采集窗口对上；对齐时还要用 trace 的 clock snapshot 核对 MONOTONIC 与 BOOTTIME 等时基；
 4. 检查 App/HWUI、BLAST/BufferQueue、acquire fence、SF scheduler、CompositionEngine/HWC 和 present fence；
 5. 动态 hierarchy 或输入问题转 Winscope。
 
@@ -593,7 +597,7 @@ adb shell dumpsys activity service \
 
 图：ActivityManager 找到运行中的 Service，经应用线程消息把 dump 请求交给实例方法。 应用 Service 不会自动注册为顶层命名 Binder 服务；主线程阻塞、实例不存在或匹配失败都会缺少客户端内容。
 
-dump 实现应先复制少量状态，再释放业务锁并格式化输出；回调里应避开这些事：等待网络、扫描大目录、打印认证 token、帐号或用户内容，以及持有核心锁执行长时间 I/O。面向自动化的字段要有版本号、明确单位和稳定键名；平台服务可用 `PriorityDumper` 按 CRITICAL/HIGH/NORMAL 拆分输出，或用 proto 提供机器读取入口。
+自己写 dump 实现时，我们先复制少量状态，再释放业务锁并格式化输出；回调里要避开这些事：等待网络、扫描大目录、打印认证 token、帐号或用户内容，以及持有核心锁执行长时间 I/O。面向自动化的字段要有版本号、明确单位和稳定键名；平台服务可用 `PriorityDumper` 按 CRITICAL/HIGH/NORMAL 拆分输出，或用 proto 提供机器读取入口。
 
 ## 取证时常犯的错误
 
