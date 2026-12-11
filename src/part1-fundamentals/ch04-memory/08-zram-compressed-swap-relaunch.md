@@ -104,7 +104,7 @@ ZRAM 用 CPU 换取匿名页的压缩驻留空间，为系统争取时间和容�
 | 进程存活，部分匿名页在 ZRAM | 不变 | 换入缺页（swap fault）、解压、可能的后备设备读取，以及恢复后的业务工作 | 直接相关 |
 | 进程已被 LMKD 或其他机制终止 | 改变 | 创建进程、初始化运行时、加载代码和资源、重建组件 | 新进程不会沿旧进程的 swap PTE 自动恢复状态；旧进程退出会解除其交换条目引用，共享条目仍可能因其他引用保留 |
 
-术语先约定清楚：Android 的冷启动、温启动和热启动是 Activity 启动分类；论文和系统优化语境中的“重新拉起”（relaunch）范围更宽，可能包含从后台任务恢复、Activity 重建或进程重建。本文用“换入恢复”表示 PID 不变、但需要重新访问已换出页面；用“冷启动”表示原进程已经终止。
+先把几个词分开。Android 的冷启动、温启动和热启动是 Activity 的启动分类；论文和系统优化语境里的“重新拉起”（relaunch）范围更宽，从后台任务恢复、Activity 重建到进程重建都可能算在内。本文用“换入恢复”指 PID 不变、只是需要重新访问已换出页面的情况；原进程已经终止的，我们叫它“冷启动”。
 
 用户说“感觉像冷启动”，描述的只是体验；判断进程是否真的重建过，要靠现场记录。先记下 PID、进程启动时间与 Activity 启动类型，避免 PID 复用造成误判；在 Android 11（API 30）及以上再结合 `ApplicationExitInfo`，低版本则需要日志、`dumpsys activity` 或自有启动埋点。
 
@@ -143,7 +143,7 @@ ZRAM 用 CPU 换取匿名页的压缩驻留空间，为系统争取时间和容�
 <!-- gracker-diagram: ch04-08-page-backing-and-restore -->
 ![文件页可重读原文件，匿名页要保存内容后才能回收](../../assets/diagrams/ch04/ch04-08-page-backing-and-restore.png)
 
-图：干净文件页丢弃后可从原文件重读；匿名页需要 swap 保存内容。ZRAM 存于内存池，配置写回后条目可能转移到后备设备；恢复时也可能命中交换缓存。相同 VmSwap 只说明归属规模相近，不等于存放位置、首帧前触碰量或恢复成本相同。
+图：干净文件页丢弃后可从原文件重读；匿名页需要 swap 保存内容。ZRAM 存于内存池，配置写回后条目可能转移到后备设备；恢复时也可能命中交换缓存。相同 VmSwap 只说明归属规模相近；存放位置、首帧前触碰量和恢复成本要分别看。
 
 ## Android 17 的管理者是 MMD
 
@@ -196,21 +196,21 @@ flowchart TD
 1. `system_server` 异步调用 `mmd.doZramMaintenanceAsync()`。
 2. 启用按进程写回工作队列时，MMD 把维护任务放入低优先级队列；未启用该队列时，服务直接调用维护实现。
 3. MMD 在同一个全局维护任务中先尝试写回，再尝试重新压缩。这里以执行代码为准：`service.rs` 的解释注释仍按未压缩写回描述，但 r6 驱动已有 `compressed_writeback` 分支，可直接读取压缩对象写回；`mmd_setup` 在相应功能启用且接口存在时会尝试打开它，服务也要求所有 ZRAM 设备开启压缩写回后，才对外宣告支持按进程操作。
-4. 队列取任务时，按进程预取优先；已在执行的整段全局维护不会被该队列中途抢占。按进程写回则可以分段让出工作线程，让待处理预取先执行。
+4. 队列取任务时，按进程预取优先；已经在执行的整段全局维护会照常占着工作线程直到做完。按进程写回则可以分段让出工作线程，让待处理预取先执行。
 
 维护按周期调度，而非持续扫描：官方默认的首次调度和后续周期均为一小时；重新压缩与写回还有各自的退避时间、空闲时长、容量门槛和每日写入预算。产品可以调整这些值。
 
 <!-- gracker-diagram: ch04-08-mmd-scheduling-and-queues -->
 ![MMD：系统服务安排时机，工作线程执行维护与预取](../../assets/diagrams/ch04/ch04-08-mmd-scheduling-and-queues.png)
 
-图：mmd_setup 按属性设置设备；ZramMaintenance 默认以空闲且电量不低为条件发起周期任务。启用工作队列时，预取优先于其他待处理任务；一项全局维护内部先写回、后重压。优先出队不等于中途抢占整段维护，按进程写回才有分段让出机制；未启用该队列时服务直接调用维护实现。
+图：mmd_setup 按属性设置设备；ZramMaintenance 默认以空闲且电量不低为条件发起周期任务。启用工作队列时，预取优先于其他待处理任务；一项全局维护内部先写回、后重压。预取优先出队，但在跑的整段维护照常做完，中途让出只发生在按进程写回里；未启用该队列时服务直接调用维护实现。
 
 ### 按进程写回与预取
 
 `CachedAppOptimizer` 把进程冻结器（freezer）与 MMD 接到一起：
 
 1. 缓存进程冻结成功后，可以先执行 `FULL` 级应用页面回收；`FULL` 是系统为该流程定义的完整回收档位名称。
-2. 页面回收完成后，延迟投递 `ZRAM_WRITEBACK_MSG`。消息处理阶段要求进程承载 Activity、交换空间占用量低于配置阈值，并且 GPU 内存和 DMA-BUF 共享缓冲区内存没有超过各自阈值。
+2. 页面回收完成后，延迟投递 `ZRAM_WRITEBACK_MSG`。消息处理阶段要求进程承载 Activity、交换空间占用量低于配置阈值，并且 GPU 内存和 DMA-BUF 共享缓冲区内存都在各自阈值以内。
 3. `system_server` 用 pidfd 标识目标进程，调用 `mmd.asyncWritebackProcessZramMemory()`。
 4. MMD 通过 Android ZRAM 的 ioctl 控制接口扫描该进程页表，选出指向目标 ZRAM 的交换条目。
 5. 回调成功后，ActivityManager 标记 `isZramWrittenBack`。下一轮 OOM 调整会用 `min(adj, zramWritebackAdj)` 计算进程优先级分值（`adj`），这个值只发送给 LMKD；AOSP 默认 `zramWritebackAdj` 为 `249`，因此该进程在已写回状态下得到更强的 LMKD 保护。解冻时此标记会被清除。
@@ -225,11 +225,11 @@ pidfd 是内核提供的进程文件描述符，可以避免只用整数 PID 时
 
 ## 恢复耗时为什么容易出现长尾
 
-前面已经出现过 `VmSwap` 相同、恢复耗时不同的情形。长尾的来源可以拆成三类：页面触碰顺序、命中位置，以及 CPU 与 I/O 的竞争。
+前面已经出现过 `VmSwap` 相同、恢复耗时不同的情形。我们可以把长尾的来源拆成三类：页面触碰顺序、命中位置，以及 CPU 与 I/O 的竞争。
 
 ### 页面触碰顺序比总量更重要
 
-应用恢复时并不会一次读回全部已换出页面：只有 CPU 执行到某条指令、访问到尚未驻留的虚拟页，内核才会处理缺页。下面这些页面若集中在首帧前被访问，延迟会更明显：
+应用恢复时，已换出的页面是按需读回来的：CPU 执行到某条指令、访问到尚未驻留的虚拟页，内核才处理这一页的缺页。下面这些页面若集中在首帧前被访问，延迟会更明显：
 
 - Activity 与 View 层级的状态对象；
 - 首屏 Bitmap、字体、Skia 或 GPU 资源相关的匿名数据；
@@ -262,7 +262,7 @@ pidfd 是内核提供的进程文件描述符，可以避免只用整数 PID 时
 <!-- gracker-diagram: ch04-08-prefetch-overlaps-app-execution -->
 ![预取与应用执行重叠，就绪条目仍需换入到进程页](../../assets/diagrams/ch04/ch04-08-prefetch-overlaps-app-execution.png)
 
-图：Activity 解冻后，应用立即按业务顺序执行；MMD 预取同时从 backing 异步读回条目到 ZRAM。赶在访问前就绪的条目可减少同步存储等待，但应用仍需缺页恢复到进程页；访问早于预取就绪时仍可能等待 I/O。总恢复时间取关键依赖路径，不能把两条轨道耗时简单相加。
+图：Activity 解冻后，应用立即按业务顺序执行；MMD 预取同时从 backing 异步读回条目到 ZRAM。赶在访问前就绪的条目可减少同步存储等待，但应用仍需缺页恢复到进程页；访问早于预取就绪时仍可能等待 I/O。总恢复时间取关键依赖路径；两条轨道的耗时直接相加，会把重叠的部分算两遍。
 
 ### CPU 与 I/O 竞争会放大延迟
 
@@ -338,11 +338,11 @@ drivers/block/zram/
 <!-- gracker-diagram: ch04-08-recompression-admission-and-gain -->
 ![重新压缩只有跨入更小尺寸类别才值得替换](../../assets/diagrams/ch04/ch04-08-recompression-admission-and-gain.png)
 
-图：多压缩器最多四个优先级槽位，不意味着每台设备都启用四种算法。候选筛选跳过写回、全同值、INCOMPRESSIBLE 等条目，再尝试更高优先级算法。只有跨入更小 zsmalloc class 且满足 threshold 才替换；无收益或分配失败保留旧对象，穷尽有效算法后可标记 INCOMPRESSIBLE。
+图：多压缩器最多四个优先级槽位，设备实际启用的算法可以少于四种。候选筛选跳过写回、全同值、INCOMPRESSIBLE 等条目，再尝试更高优先级算法。只有跨入更小 zsmalloc class 且满足 threshold 才替换；无收益或分配失败保留旧对象，穷尽有效算法后可标记 INCOMPRESSIBLE。
 
 ### 后处理串行化
 
-重新压缩、写回与预取都属于后处理。驱动使用 `pp_in_progress` 互斥后处理入口中的扫描与提交阶段，按进程预取遇到另一个后处理入口占用时返回 `EAGAIN`。这个标记并不覆盖预取 I/O 的全部生命周期：`zram_prefetch_slots()` 提交异步读取后即可返回，ioctl 随后清除标记，I/O 完成与延后回填仍可继续。回填依赖槽位锁及 `ZRAM_WB` 再检查处理并发变化，不能把入口互斥理解为所有后续工作都已完成。
+重新压缩、写回与预取都属于后处理。驱动用 `pp_in_progress` 这个标记互斥后处理入口里的扫描与提交阶段，按进程预取撞上另一个后处理入口正在占用时，就返回 `EAGAIN`。这个标记只覆盖入口这一段：`zram_prefetch_slots()` 提交异步读取后即可返回，ioctl 随后清除标记，之后的 I/O 完成与延后回填仍可继续；标记解除时后面的工作未必已经做完。回填阶段靠槽位锁及 `ZRAM_WB` 再检查来处理这期间的并发变化。
 
 槽位的选择靠 `ZRAM_PP_SLOT` 保护标记：按进程写回扫描页表时，即使页表项（PTE）快照在解锁后变旧，后续写回前仍会检查该标记；槽位被访问、释放或覆盖时会清掉标记，过期候选也就用不上了。
 
@@ -355,7 +355,7 @@ drivers/block/zram/
 - 兼容旧调用的 `ZRAM_ANDROID_IOC_PROCESS_WRITEBACK`；
 - `ZRAM_ANDROID_IOC_GET_VERSION`。
 
-`zram_ioctl.c` 要求调用方具备 `CAP_SYS_NICE` 权限，再通过 pidfd 获取目标任务和描述进程地址空间的 `mm_struct`。页表遍历器只选取属于当前 ZRAM 设备的交换页表项。范围写回支持 `start_addr`、候选未压缩字节数上限 `size` 和续扫位置 `next_addr`，便于分段处理较大的地址空间；`size` 统计合格的目标 ZRAM 交换页，不是地址范围长度，也不是压缩后的实际 I/O 字节数。
+`zram_ioctl.c` 要求调用方具备 `CAP_SYS_NICE` 权限，再通过 pidfd 获取目标任务和描述进程地址空间的 `mm_struct`。页表遍历器只选取属于当前 ZRAM 设备的交换页表项。范围写回支持 `start_addr`、候选未压缩字节数上限 `size` 和续扫位置 `next_addr`，便于分段处理较大的地址空间；`size` 统计的是合格的目标 ZRAM 交换页；地址范围长度和压缩后的实际 I/O 字节数则是另外两个量。
 
 预取的内核执行分为三段：
 
@@ -372,11 +372,11 @@ drivers/block/zram/
 
 ## `kswapd`、直接回收与 LMKD
 
-内存压力之下，内核回收与 Android 的进程终止策略可能交错运行；`lmkd` 根据压力证据独立决策，不必等待某个分配线程的直接回收结束。我们把相关机制放在一起看。
+内存压力之下，内核回收与 Android 的进程终止策略可能交错运行；`lmkd` 根据压力数据独立决策，不必等待某个分配线程的直接回收结束。我们把相关机制放在一起看。
 
 ### kswapd
 
-空闲页低于水位线后，`kswapd` 会在后台扫描可回收页面，尝试让内存区域（zone）恢复到目标水位。它不在应用主线程的调用栈上，但会消耗 CPU 和内存带宽，并与应用竞争最近最少使用链表（LRU）、内存控制组（memcg）、交换空间及文件系统资源。
+空闲页低于水位线后，`kswapd` 会在后台扫描可回收页面，尝试让内存区域（zone）恢复到目标水位。这些扫描发生在应用主线程之外，但会消耗 CPU 和内存带宽，并与应用竞争最近最少使用链表（LRU）、内存控制组（memcg）、交换空间及文件系统资源。
 
 ### 直接回收
 
@@ -386,7 +386,7 @@ drivers/block/zram/
 
 ### LMKD
 
-`lmkd` 默认通过 PSI（Pressure Stall Information，压力停顿信息）事件感知任务因内存争用而停顿，再结合内存水位、交换空间、文件缓存重新缺页（refault）、反复换入换出（thrashing）和进程优先级 `adj` 选择终止目标。ZRAM 为系统争取时间和容量，LMKD 则在内存压力不可接受时终止低优先级进程。
+`lmkd` 默认通过 PSI（Pressure Stall Information，压力停顿信息）事件感知任务因内存争用而停顿，再结合内存水位、交换空间、文件缓存重新缺页（refault）、反复换入换出（thrashing）和进程优先级 `adj` 选择终止目标。ZRAM 为系统争取时间和容量，LMKD 则在内存压力超出可接受范围时终止低优先级进程。
 
 `lmkd.cpp` 的 `get_free_swap()` 还有一个 Android 特有修正：
 
@@ -410,11 +410,11 @@ return std::min(
 
 ### PSI 事件如何进入 LMKD
 
-PSI 的工作机制比读取 `/proc/pressure/memory` 的 `avg10`/`avg60` 摘要值更细：Android common kernel 6.18 的 `kernel/sched/psi.c` 用每 CPU `psi_group_cpu` 中的 `state_start` 与 `state_mask` 记录任务处于 MEM SOME/FULL 等停顿状态的时间，再把结果聚合到 PSI group；Android 17 的 `libpsi` 会向 `/proc/pressure/memory` 写入 `some/full <threshold_us> <window_us>` 监视器，并让 `lmkd` 通过 `EPOLLPRI` 接收阈值事件。[来源: DeepResearch/2026-07-14-android17-zram-psi-pressure-management.md；已验证: android17-6.18-2026-06_r6 kernel/sched/psi.c；android-17.0.0_r1 system/memory/lmkd/libpsi/psi.cpp]
+PSI 的工作机制比读取 `/proc/pressure/memory` 的 `avg10`/`avg60` 摘要值更细。Android common kernel 6.18 的 `kernel/sched/psi.c` 用每 CPU `psi_group_cpu` 中的 `state_start` 与 `state_mask` 记录任务处于 MEM SOME/FULL 等停顿状态的时间，再把结果聚合到 PSI group；`libpsi` 则向 `/proc/pressure/memory` 写入 `some/full <threshold_us> <window_us>` 监视器，并让 `lmkd` 通过 `EPOLLPRI` 接收阈值事件。[来源: DeepResearch/2026-07-14-android17-zram-psi-pressure-management.md；已验证: android17-6.18-2026-06_r6 kernel/sched/psi.c；android-17.0.0_r1 system/memory/lmkd/libpsi/psi.cpp]
 
 `lmkd.cpp` 的默认 PSI 阈值表包含 low=`some 70ms/1s`、medium=`some 100ms/1s`、critical=`full 70ms/1s`；启用新策略时，low 阈值会被置为 0，medium 与 critical 改用 `ro.lmk.psi_partial_stall_ms` 和 `ro.lmk.psi_complete_stall_ms`。因此排查设备时，我们要同时记录 `/proc/pressure/memory` 的 `some/full` 增量、`ro.lmk.*` 实际属性和设备是否使用新策略；杀进程的时机要从这些现场数据判断，AOSP 默认阈值表只是起点。[来源: DeepResearch/2026-07-14-android17-zram-psi-pressure-management.md；已验证: android-17.0.0_r1 system/memory/lmkd/lmkd.cpp]
 
-PSI 事件触发的是一次评估，而非一次杀动作：`__mp_event_psi()` 会把 PSI 唤醒与内存水位、ZRAM-aware free swap、反复换入换出、进程 `oom_score_adj` 等状态合并后再选候选进程。`find_and_kill_process()` 从较大的 `adj` 开始向下遍历；启用 `kill_heaviest_task` 时，`proc_get_heaviest()` 在同一个 `adj` 内比较 `/proc/<pid>/statm` 的 RSS，并在可以读取 `dmabuf_pss` 时加上 DMA-BUF PSS。该比较不包含 swap 用量。即使 `kill_heaviest_task` 为 false，当遍历到当前 `adj <= 200`（`PERCEPTIBLE_APP_ADJ`）时，r1 也会切换为同分值内选择最重进程；它不会因此跳过从较大 `adj` 向下遍历的顺序。[来源: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp，`proc_get_size()`、`proc_get_heaviest()`、`find_and_kill_process()`]
+PSI 事件触发的是一次评估，而非一次杀动作：`__mp_event_psi()` 会把 PSI 唤醒与内存水位、ZRAM-aware free swap、反复换入换出、进程 `oom_score_adj` 等状态合并后再选候选进程。`find_and_kill_process()` 从较大的 `adj` 开始向下遍历；启用 `kill_heaviest_task` 时，`proc_get_heaviest()` 在同一个 `adj` 内比较 `/proc/<pid>/statm` 的 RSS，并在可以读取 `dmabuf_pss` 时加上 DMA-BUF PSS。该比较不包含 swap 用量。即使 `kill_heaviest_task` 为 false，当遍历到当前 `adj <= 200`（`PERCEPTIBLE_APP_ADJ`）时，r1 也会切换为同分值内选择最重进程；从较大 `adj` 向下遍历的顺序照旧。[来源: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp，`proc_get_size()`、`proc_get_heaviest()`、`find_and_kill_process()`]
 
 ## 16 KB 页大小的准确影响
 
@@ -426,7 +426,7 @@ Android 17 同时支持 4 KB 与 16 KB 基础页设备。ZRAM 驱动每次按 `P
 - 同样的虚拟地址范围需要的页表项和交换槽位更少；
 - 页面内部只使用一小部分数据时，换入的额外字节可能增加。
 
-不过恢复延迟并不会固定变成 4 KB 设备的四倍：页数减少、TLB（译址后备缓冲器）覆盖范围增加、算法吞吐、压缩率、访问局部性和存储队列都会影响结果。对比设备时我们至少记录：
+不过恢复延迟未必是 4 KB 设备的四倍：页数减少、TLB（译址后备缓冲器）覆盖范围增加、算法吞吐、压缩率、访问局部性和存储队列都会影响结果。对比设备时我们至少记录：
 
 ```bash
 adb shell getconf PAGE_SIZE
@@ -451,7 +451,7 @@ Ariadne 是 HPCA 2025 论文提出的研究系统。针对普通 ZRAM 不区分�
 2. **自适应压缩粒度（size-adaptive compression）**：热数据使用较小的压缩块，以缩短解压时间；冷数据使用较大的压缩块，以提高压缩率；
 3. **主动解压（proactive decompression）**：根据访问局部性预测下一批页面，并提前解压。
 
-论文报告称，在 Pixel 7 上，相比其实验基线 ZRAM，应用重新恢复的平均延迟降低了 50%，压缩和解压的 CPU 使用量降低了 15%。这些数字绑定在论文采用的设备、Android 14 软件栈、应用集合和实验配置上；换到 Android 17 产品，要重新验证。
+论文报告称，在 Pixel 7 上，相比其实验基线 ZRAM，应用重新恢复的平均延迟降低了 50%，压缩和解压的 CPU 使用量降低了 15%。这些数字绑定在论文采用的设备、Android 14 软件栈、应用集合和实验配置上；换到 Android 17 产品，我们要重新验证。
 
 Android 17 的按进程写回和预取与 Ariadne 的“提前准备热数据”方向相近，但实现机制不同：
 
@@ -462,7 +462,7 @@ Android 17 的按进程写回和预取与 Ariadne 的“提前准备热数据”
 | 压缩粒度 | 以基础页为一个条目，支持多个压缩器优先级 | 按热度使用自适应块大小（chunk size） |
 | 提前恢复 | 进程因 Activity 激活而解冻后，按进程预取已写回的条目 | 预测下一批将访问的数据并主动解压 |
 
-截至 Android 17 基线，没有证据表明 Ariadne 的完整论文设计已经合入 AOSP。它适合用来说明相关研究方向；性能数字方面，Android 系统并没有给出对应的承诺。
+截至 Android 17 基线，AOSP 里尚未见到 Ariadne 的完整论文设计。它适合用来说明相关研究方向；性能数字方面，Android 系统并没有给出对应的承诺。
 
 
 ## 观测：把交换、压力和启动放到同一时间窗
@@ -551,9 +551,9 @@ ZRAM 压缩器和 MMD 写回都由系统侧控制，应用没有直接选择的�
 - 多进程拆分前评估总 PSS、匿名页、Binder 成本和各进程重建成本。
 - 线上同时记录 PID、启动类型、后台时长、设备内存档位、页大小和最近退出原因。
 
-Android 14（API 34）起，系统不再派发 `TRIM_MEMORY_RUNNING_*` 三个级别，以及 `TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE`；这五个常量在 Android 15（API 35）中废弃。`TRIM_MEMORY_UI_HIDDEN` 与 `TRIM_MEMORY_BACKGROUND` 仍用于通知 UI 隐藏和进程进入后台 LRU 的状态变化。使用 `onTrimMemory()` 时要区分这些级别，避免等待当前版本已不再派发的压力通知。[来源: `ComponentCallbacks2` API reference；AOSP `android-17.0.0_r1` `core/java/android/content/ComponentCallbacks2.java`]
+Android 14（API 34）起，系统不再派发 `TRIM_MEMORY_RUNNING_*` 三个级别，以及 `TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE`；这五个常量在 Android 15（API 35）中废弃。`TRIM_MEMORY_UI_HIDDEN` 与 `TRIM_MEMORY_BACKGROUND` 仍用于通知 UI 隐藏和进程进入后台 LRU 的状态变化。所以我们用 `onTrimMemory()` 时要先区分这些级别，避免等待当前版本已不再派发的压力通知。[来源: `ComponentCallbacks2` API reference；AOSP `android-17.0.0_r1` `core/java/android/content/ComponentCallbacks2.java`]
 
-缓存进程还可能被冻结，不能依赖内存压力出现后再通过回调及时清理。应用的内存预算要在常态运行中就成立，回调中的内存整理只算补充手段。
+缓存进程还可能被冻结，等到内存压力出现再靠回调及时清理，未必来得及。所以应用的内存预算要在常态运行中就成立，回调中的内存整理只算补充手段。
 
 ## 系统调优检查表
 
@@ -562,7 +562,7 @@ Android 14（API 34）起，系统不再派发 `TRIM_MEMORY_RUNNING_*` 三个级
 - 读取 `mm_stat`，区分数据本身的压缩率与 zsmalloc 的实际内存占用。
 - 读取 `bd_stat` 和 MMD 日志，确认是否发生写回或预取，并检查失败原因。
 - 对按进程写回检查 pidfd、目标进程状态、等待时间和阈值。
-- 将 PSI、内存水位、反复换入换出、交换空间利用率与 LMKD 终止原因对齐。
+- 把 PSI、内存水位、反复换入换出、交换空间利用率与 LMKD 终止原因放到同一时间窗里对照。
 - 比较 4 KB 和 16 KB 设备时按字节归一化统计，不直接比较交换槽位数量。
 - 同时评估存储磨损预算、空闲空间和前台延迟，避免只追求更大的写回量。
 
