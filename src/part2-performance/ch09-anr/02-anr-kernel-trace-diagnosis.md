@@ -137,7 +137,7 @@ last_consolidated_at: '2026-08-24'
 
 ### ANR trace 是怎样生成的
 
-ANR 文件由 `system_server` 创建并组织，Java 转储走的仍是 `SIGQUIT`：`Debug.dumpJavaBacktraceToFileTimeout()` 经 JNI 选择 `kDebuggerdJavaBacktrace`，再由 `debuggerd_client` 向目标进程发送 `SIGQUIT`，请求 ART 转储。输出通过 tombstoned（负责进程转储的系统组件）的 intercept FD（拦截输出文件描述符）和管道汇入系统指定的文件；native backtrace 路径则使用 `BIONIC_SIGNAL_DEBUGGER`。文件怎么组织、信号怎么触发，是两件事，下面分开看。[JNI：android_os_Debug.cpp L616–624](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#616)；[client：debuggerd_client.cpp L117–128、L166–203、L234–250](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp#234)
+ANR 文件由 `system_server` 创建并组织，Java 转储走的仍是 `SIGQUIT`：`Debug.dumpJavaBacktraceToFileTimeout()` 经 JNI 选择 `kDebuggerdJavaBacktrace`，再由 `debuggerd_client` 向目标进程发送 `SIGQUIT`，请求 ART 转储。输出通过 tombstoned（负责进程转储的系统组件）的 intercept FD（拦截输出文件描述符）和管道汇入系统指定的文件；native backtrace 路径则使用 `BIONIC_SIGNAL_DEBUGGER`。文件怎么组织、信号怎么触发，是两件事，我们分开看。[JNI：android_os_Debug.cpp L616–624](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#616)；[client：debuggerd_client.cpp L117–128、L166–203、L234–250](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp#234)
 
 `ProcessErrorStateRecord` 里还有一处直接调用 `Process.sendSignal(pid, Process.SIGNAL_QUIT)`，它只在没有 trace 文件时降级使用，和 Java 转储主路径里由 `debuggerd_client` 发出的信号是两处调用。[源码：ProcessErrorStateRecord.java L656–668](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#656)
 
@@ -167,10 +167,10 @@ ANR 文件由 `system_server` 创建并组织，Java 转储走的仍是 `SIGQUIT
 - `lastPids` 收集剩余的 LRU（最近最少使用顺序） Java 进程，随后由 `ProcessCpuTracker` 根据本轮 CPU 活动挑选额外进程；
 - `nativePids` 来自 `NATIVE_STACKS_OF_INTEREST`（系统关心的原生进程清单），并受调用方、进程类型和系统配置限制。
 
-这份清单按本轮的采集候选规则圈定，某个进程出现在文件里，只说明它符合规则。要确认 Binder 因果关系，我们还要用事务 flow（因果连线）、双方调用栈、transaction log 或对端业务日志。
+这份清单是按本轮的采集候选规则圈定的，一个进程出现在文件里，说明它符合规则。Binder 因果关系我们还要靠另外几样材料来确认：事务 flow（因果连线）、双方调用栈、transaction log 或对端业务日志。
 
 
-后台 silent ANR（不显示对话框的后台 ANR）、系统启动早期和报告排队过久，这几种场景都会缩小采集范围：`AnrHelper` 发现 ANR 报告在处理队列里等了超过 10 秒，就把它视为已经积压，启用 `onlyDumpSelf`（只转储目标进程），只采集被归因进程；系统启动后的前 10 分钟也是同一策略。注意这个 10 秒量的是“报告在 `system_server` 队列里等了多久”，线程栈本身可不可信，要另外判断。
+后台 silent ANR（不显示对话框的后台 ANR）、系统启动早期和报告排队过久，这几种场景都会缩小采集范围：`AnrHelper` 发现 ANR 报告在处理队列里等了超过 10 秒，就把它视为已经积压，启用 `onlyDumpSelf`（只转储目标进程），只采集被归因进程；系统启动后的前 10 分钟也是同一策略。这里的 10 秒量的是“报告在 `system_server` 队列里等了多久”；线程栈本身可不可信，我们另外判断。
 
 #### 应用能回捞到哪一段
 
@@ -215,11 +215,11 @@ ANR 文件由 `system_server` 创建并组织，Java 转储走的仍是 `SIGQUIT
   at android.app.ActivityThread.main(ActivityThread.java:...)
 ```
 
-这份栈只说明 dump 那一刻主线程在等下一条消息。超时窗口里发生过什么，要回到时间线上看：上一条消息可能刚刚执行完，ANR 检测器等的也可能是窗口焦点、广播的异步完成信号、Service 工作或另一个进程。所以我们要到 Perfetto 里找到采样点，再向前看完整的超时窗口。
+这份栈记录的是 dump 那一刻主线程在等下一条消息。超时窗口里发生过什么，要回到时间线上看：上一条消息可能刚刚执行完，ANR 检测器等的也可能是窗口焦点、广播的异步完成信号、Service 工作或另一个进程。所以我们要到 Perfetto 里找到采样点，再向前看完整的超时窗口。
 
-判断等待要看完整的 native 栈，只匹配 `nativePollOnce` 是不够的。它经 `NativeMessageQueue::pollOnce()` 调用 `Looper::pollOnce()`；`Looper::pollInner()` 除了进入 `epoll_wait()`，还会执行 native 消息和文件描述符事件的回调。上例的 epoll 等待帧支持“采样时在等待事件”；若栈落在回调内部，就要继续检查回调里的工作，并结合同一时间的 `thread_state` 区分执行、等待和未获调度。[JNI：android_os_MessageQueue.cpp L123–135、L223–227](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_MessageQueue.cpp#123)；[Looper.cpp L244–251、L316–384](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libutils/Looper.cpp#316)
+判断等待要读完整的 native 栈，单看 `nativePollOnce` 这个帧名还不够：它经 `NativeMessageQueue::pollOnce()` 调用 `Looper::pollOnce()`；`Looper::pollInner()` 除了进入 `epoll_wait()`，还会执行 native 消息和文件描述符事件的回调。上例的 epoll 等待帧支持“采样时在等待事件”；若栈落在回调内部，我们就要继续检查回调里的工作，并结合同一时间的 `thread_state` 区分执行、等待和未获调度。[JNI：android_os_MessageQueue.cpp L123–135、L223–227](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_MessageQueue.cpp#123)；[Looper.cpp L244–251、L316–384](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/libutils/Looper.cpp#316)
 
-反过来，主线程停在业务方法里，看到的同样只是采样瞬间的一幕。要认定责任，还要知道这次调用何时进入、持续多久、是否覆盖了对应 ANR 的期限。
+反过来，主线程停在业务方法里，我们看到的同样是采样瞬间的一幕。要认定责任，还要知道这次调用何时进入、持续多久、是否覆盖了对应 ANR 的期限。
 
 #### 区分三类“状态”
 
@@ -231,7 +231,7 @@ ANR 文件由 `system_server` 创建并组织，Java 转储走的仍是 `SIGQUIT
 | Linux 状态 | `state=R/S/D` | 内核在采样点看到的 task state（任务状态） |
 | Java/native 栈 | `Object.wait`、`futex_wait`、`nativePollOnce` | 当前调用路径或正在使用的等待机制 |
 
-ART 状态 `Native` 表示线程正在原生代码中；至于有没有在消耗 CPU，要回到调度轨迹上确认——主线程在 epoll 中等待消息时，显示的同样是 `Native`。`sCount` 度量的是当前挂起的 suspend count（暂停请求计数）；线程历史上被 GC 或调试器暂停过几次，这个字段并不记录。
+ART 状态 `Native` 表示线程正在原生代码中；至于有没有在消耗 CPU，我们要回到调度轨迹上确认——主线程在 epoll 中等待消息时，显示的同样是 `Native`。`sCount` 度量的是当前挂起的 suspend count（暂停请求计数）；线程历史上被 GC 或调试器暂停过几次，这个字段并不记录。
 
 
 6.18 内核里，`D` 对应 `TASK_UNINTERRUPTIBLE` 一类不可中断等待，I/O、direct reclaim（线程同步参与内存回收）、驱动 completion、内核锁等待等路径都可能落到这一状态。状态字母本身不带等待原因，归因要靠后面的内核轨迹。
@@ -273,7 +273,7 @@ Freezer 还有独立的 `TASK_FROZEN` 状态；cgroup v2 通过 `cgroup.freeze` 
 
 #### 识别 Binder 等待
 
-主线程执行同步 Binder 调用时，堆栈常落在 `android.os.BinderProxy.transactNative()`、`IPCThreadState::transact()` 或 `IPCThreadState::waitForResponse()` 附近。`binder_thread_read` 则常见于 Binder 工作线程等待新事务。单看这个函数，定不了线程是不是在等某个已发出调用的返回，要结合调用方的栈和时间线确认。
+主线程执行同步 Binder 调用时，堆栈常落在 `android.os.BinderProxy.transactNative()`、`IPCThreadState::transact()` 或 `IPCThreadState::waitForResponse()` 附近。`binder_thread_read` 则常见于 Binder 工作线程等待新事务。要确定线程是不是在等某个已发出调用的返回，我们还得结合调用方的栈和时间线。
 
 Binder 分析要把下面四段材料对上：
 
@@ -282,7 +282,7 @@ Binder 分析要把下面四段材料对上：
 3. 对端 Binder 线程从收到事务到发送回复的运行、等待和嵌套调用；
 4. 回复到达后调用方何时重新获得 CPU。
 
-对端耗时可能来自 Binder 线程池排队、对端锁竞争、磁盘 I/O，或再次同步调用第三方进程；也可能是服务端早已回复，调用方却长期处于 Runnable，迟迟没有重新运行。这几种原因对应不同的修复方向，报告里要逐一拆开，“Binder 慢”三个字只够当现象记。
+对端耗时可能来自 Binder 线程池排队、对端锁竞争、磁盘 I/O，或再次同步调用第三方进程；也可能是服务端早已回复，调用方却长期处于 Runnable，迟迟没有重新运行。这几种原因对应不同的修复方向，所以我们在报告里逐一拆开，“Binder 慢”三个字只够当现象记。
 
 
 ### 用采集延迟校准线程栈
@@ -299,7 +299,7 @@ Binder 分析要把下面四段材料对上：
 
 AOSP 没有“采样延迟低于 500 ms 就可信”一类通用阈值。栈还对应不对应触发现场，看的是应用执行路径在触发时刻和采样时刻之间有没有变过。
 
-建议给每份材料标上下面的时间点：
+我们给每份材料标上下面的时间点：
 
 | 时间点 | 用途 |
 |---|---|
@@ -374,7 +374,7 @@ CPU 饥饿的判据有两条：Runnable 区间远大于 Running 区间，并且�
 
 #### 跟踪同步 Binder
 
-在 Perfetto 中沿调用方 Binder transaction 的 flow 跳到服务端线程，依次检查下面几个阶段：
+我们在 Perfetto 里沿调用方 Binder transaction 的 flow 跳到服务端线程，依次检查下面几个阶段：
 
 - 调用方发起事务前是否已经在主线程执行了耗时工作；
 - 事务是否排队等待对端 Binder 线程；
@@ -412,7 +412,7 @@ ORDER BY process.upid, thread_state.ts;
 
 ### 常见根因的证据链
 
-前面几节讲的是这些材料怎么读、怎么对齐，这一节把它们落到常见根因上：每一类根因有各自的证据形态和修复方向。
+前面几节讲的是这些材料怎么读、怎么对齐，这一节我们把它们落到常见根因上：每一类根因有各自的表现和修复方向。
 
 #### 主线程执行过久
 
@@ -423,7 +423,7 @@ ORDER BY process.upid, thread_state.ts;
 - 必须在主线程完成的 UI 状态读取与 View 更新留在主线程，并限制单次执行时间；
 - 可并行的计算、解析、解码移到后台，并在回主线程前处理取消、过期结果和生命周期。
 
-把一个长任务切成大量主线程消息，缩短的只是每条消息的占用时间；总工作量降不下来，消息积压仍可能拖过 deadline，所以整体完成时间也要量。
+把一个长任务切成大量主线程消息，缩短的只是每条消息的占用时间；总工作量并没有因此减少，消息积压仍可能拖过 deadline，所以整体完成时间也要量。
 
 
 #### 主线程 I/O
@@ -460,7 +460,7 @@ Java 栈可能出现 `FileInputStream.read()`、`FileOutputStream.write()`、SQL
 
 #### CPU 饥饿与系统负载
 
-CPU 饥饿的直接证据是目标线程已经可以运行，却迟迟没有进入 Running 状态。我们通常按以下顺序追查：
+CPU 饥饿的直接表现是目标线程已经可以运行，却迟迟没有进入 Running 状态。我们通常按以下顺序追查：
 
 1. 同一个 CPU 或 cpuset 上有哪些竞争线程；
 2. 目标线程的 nice（普通调度优先级） 值、调度组、uclamp（CPU 性能需求上下限） 和优先级是否异常；
@@ -508,7 +508,7 @@ CPU usage from 0ms to 13135ms later:
 
 `Load: 15.29 / 5.19 / 1.87` 是 1、5、15 分钟的指数移动平均，统计的对象是可运行任务加不可中断等待任务的数量，和 CPU 利用率属于两类指标。8 核设备的 Load 为 8，可能表示八个任务持续使用 CPU，也可能混着等待 I/O 的 `D` 状态任务；持续很短的 ANR 还可能被 1 分钟平均值稀释。
 
-Load 适合提示系统近期有多少任务正在争用 CPU 或不可中断地等待；要确认 CPU 是否满载，还要用 Perfetto 的 sched、CPU frequency（CPU 频率）/idle 和 I/O 轨迹区分来源。
+Load 适合提示系统近期有多少任务正在争用 CPU 或不可中断地等待；要确认 CPU 是否满载，我们还要用 Perfetto 的 sched、CPU frequency（CPU 频率）/idle 和 I/O 轨迹区分来源。
 
 
 #### PSI
@@ -531,7 +531,7 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=34803
 ----- End output from /proc/pressure/memory -----
 ```
 
-这里的 `full avg10=0.00` 只表示这项指数趋势按两位小数显示为 0.00，实际可能是低于显示精度的非零值；过去十秒是否完全没有 full stall，从它断定不了。累计 `total` 仍可能包含更早的 full stall（所有任务同时停顿）。判断当前事件时，比较相邻两次采样的 `total` 增量；系统启动以来的累计值只提供背景。
+这里的 `full avg10=0.00` 表示这项指数趋势按两位小数显示为 0.00，实际可能是低于显示精度的非零值；过去十秒是否完全没有 full stall，从它断定不了。累计 `total` 仍可能包含更早的 full stall（所有任务同时停顿）。判断当前事件时，我们比较相邻两次采样的 `total` 增量；系统启动以来的累计值提供的是背景。
 
 
 #### CPU 摘要的两种采样窗口
@@ -567,6 +567,8 @@ AOSP `ProcessCpuTracker` 的标准输出不附带 `R/S/D`，若报告中带有�
 
 ### 一套可复用的分析流程
 
+前面各节把材料和处理方法分开讲了；排查一个具体 ANR 时，我们按下面七步把它们串起来，从事件身份一直走到修复验收。
+
 #### 1. 固定事件身份
 
 我们先记录 build fingerprint（系统构建指纹）、Android 版本、进程、PID/UID、ANR 类型、`anrId/errorId`（若有）、组件、`T_deadline` 和用户动作。一个 bugreport 可能包含多次 ANR，PID 也会被新进程复用，因此时间与事件 ID 必须一起使用。
@@ -577,7 +579,7 @@ AOSP `ProcessCpuTracker` 的标准输出不附带 `R/S/D`，若报告中带有�
 
 #### 3. 按 ANR 类型划定期限
 
-从相应检测器的开始事件向后追到 deadline：
+我们从相应检测器的开始事件向后追到 deadline：
 
 - 输入：输入事件、焦点窗口、目标连接、主线程分发；
 - 广播：receiver 调度、`onReceive()`、异步 `PendingResult` 完成；
@@ -606,7 +608,7 @@ AOSP `ProcessCpuTracker` 的标准输出不附带 `R/S/D`，若报告中带有�
 
 ### 线上工具链
 
-开发阶段的证据链搭好之后，线上还要拿得到数据。这一节我们看应用侧可以自建的几类入口：系统回捞、Watchdog 探针、触发式采集，以及 SIGQUIT hook（挂接系统行为） 能覆盖到哪里。
+开发阶段把采集、对齐的流程跑通之后，线上还要拿得到数据。这一节我们看应用侧可以自建的几类入口：系统回捞、Watchdog 探针、触发式采集，以及 SIGQUIT hook（挂接系统行为） 能覆盖到哪里。
 
 #### `ApplicationExitInfo` 回捞
 
@@ -636,7 +638,7 @@ if (Build.VERSION.SDK_INT >= 30) {
 
 这段示例只查找退出原因为 `REASON_ANR` 的记录，经历过 ANR 的进程它找不全：应用可能在 ANR 后恢复，稍后因其他原因退出，保留的 ANR trace 仍可能附在那条退出记录上。`exit.timestamp`（`getTimestamp()`）是进程退出的 epoch 毫秒时间，示例用它命名文件；这个时间点记的是进程退出，ANR 触发时间要从 ANR 文件头部和时间线里定位。[源码：ApplicationExitInfo.java L943–949、L999–1010](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999)
 
-若要扩大回捞范围，先按退出原因和产物格式分流。Android 12（API 31）起，`REASON_CRASH_NATIVE` 的 `getTraceInputStream()` 返回 native tombstone 的 protobuf（结构化二进制格式），要交给对应 schema 的解析器；不要把任意非空流都当成 ANR 文本解码。流仍可能为 `null`，打开或读取也可能抛出 `IOException`；记录存在，产物也未必仍可读取。[源码：ApplicationExitInfo.java L999–1038](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999)
+若要扩大回捞范围，我们先按退出原因和产物格式分流。Android 12（API 31）起，`REASON_CRASH_NATIVE` 的 `getTraceInputStream()` 返回 native tombstone 的 protobuf（结构化二进制格式），要交给对应 schema 的解析器；不要把任意非空流都当成 ANR 文本解码。流仍可能为 `null`，打开或读取也可能抛出 `IOException`；记录存在，产物也未必仍可读取。[源码：ApplicationExitInfo.java L999–1038](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999)
 
 对可读的 ANR 文本，保存的内容是目标进程第一段及其前置头部，不含 `DurationsV5` 和后续进程栈，内容范围小于完整 bugreport。上线后还要限制文件保留数量、大小和上传网络条件，并按隐私规范清洗用户数据。
 
@@ -653,7 +655,7 @@ if (Build.VERSION.SDK_INT >= 30) {
 - 页面、输入动作、广播/Service/Job 生命周期；
 - build、设备、thermal 状态、内存等级和采样延迟。
 
-探针阈值要按业务场景和设备能力分组设置；线上上报还需要采样、限制频率和去重，避免监控本身造成负担。
+探针阈值我们要按业务场景和设备能力分组设置；线上上报还需要采样、限制频率和去重，避免监控本身造成负担。
 
 
 #### ProfilingManager 触发式采集
@@ -716,7 +718,7 @@ if (Build.VERSION.SDK_INT >= 36) {
 
 触发式结果只投递给通过 `registerForAllProfilingResults()` 注册的全局 listener。触发器注册跨应用进程重启和系统重启保留，直到显式移除或卸载应用；listener 却随进程消失，所以每次进程启动后都要重新注册，同一进程内则要避免重复注册。生产代码还要检查 `ProfilingResult` 的 error code（错误码）和文件生命周期，并按隐私规范处理产物。[官方文档：Trigger lifecycle 与 Callback lifecycle](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#trigger-lifecycle)
 
-未投递的结果有保留期限。常规清理策略以 profiling 开始时间计算，排队超过 7 天的结果会在清理时丢弃；投递重试达到上限也会清理，所以排队的 7 天并不意味着一定取得到。应用应在启动完成后恢复全局 listener，并及时保存或上传收到的可读产物。[官方文档：Callback lifecycle](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#callback-lifecycle)；[源码：ProfilingService.java L142–145、L3609–3645](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#3609)
+未投递的结果有保留期限。常规清理策略以 profiling 开始时间计算，排队超过 7 天的结果会在清理时丢弃；投递重试达到上限也会清理，所以排队 7 天之内，结果也不一定取得到。应用应在启动完成后恢复全局 listener，并及时保存或上传收到的可读产物。[官方文档：Callback lifecycle](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#callback-lifecycle)；[源码：ProfilingService.java L142–145、L3609–3645](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#3609)
 
 关闭远程开关、设备退出灰度分组或结束诊断时，应显式调用 `removeProfilingTriggersByType(intArrayOf(ProfilingTrigger.TRIGGER_TYPE_ANR))` 移除 ANR 注册；需要停止本应用全部触发类型时调用 `clearProfilingTriggers()`。后续启动时跳过 `addProfilingTriggers()`，已经保存的注册仍然有效。[源码：ProfilingManager.java L754–834](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#754)
 
@@ -726,13 +728,13 @@ Android 17（API 37）的 `TRIGGER_TYPE_ANOMALY` 面向系统检测到的通用�
 
 这套冷却解释不适用于全部异常触发器，它们在注册检查里走的是另一条路径。`performTriggerRegistrationCheckAndRateLimiting()` 先处理 anomaly 分支：内存限制异常走专用 limiter（限流器）分支，其他异常在这个检查中直接放行，两者都先于普通应用冷却和普通系统配额检查返回。所以异常的采集方式和限流要按具体异常核对，靠这个参数统一控制所有异常产物的频率是行不通的。[源码：ProfilingService.java L2727–2801](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#2727)；[官方文档：Anomaly triggers](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#anomaly-triggers)
 
-应用收到的结果经过脱敏，只包含请求进程的特定信息，完整的跨进程系统 trace 仍要靠有权限的 Perfetto 采集。验收时记录错误码、触发类型、tag 和文件是否可读，再打开产物核对采集起止与 ANR 窗口；缺少 Binder 对端或系统事件时，回到有权限采集的 Perfetto 和 bugreport 补材料。文件存在，只说明采集产出了文件，超时现场是否采完整还要打开看。[来源: DeepResearch/Android 17 ProfilingManager 新触发器概.md][已验证: AOSP android-17.0.0_r1，ProfilingManager.java 类注释、ProfilingResult.java]
+应用收到的结果经过脱敏，只包含请求进程的特定信息，完整的跨进程系统 trace 仍要靠有权限的 Perfetto 采集。验收时记录错误码、触发类型、tag 和文件是否可读，再打开产物核对采集起止与 ANR 窗口；缺少 Binder 对端或系统事件时，回到有权限采集的 Perfetto 和 bugreport 补材料。文件存在，说明的是采集产出了文件；超时现场是否采完整，我们还要打开看。[来源: DeepResearch/Android 17 ProfilingManager 新触发器概.md][已验证: AOSP android-17.0.0_r1，ProfilingManager.java 类注释、ProfilingResult.java]
 
 公开 SDK 中没有 `android.os.PerfettoManager`：开发调试用 Perfetto CLI，普通应用的系统触发入口是 `ProfilingManager`。
 
 #### SIGQUIT hook 的适用范围
 
-部分 APM 会拦截或旁路观察 `SIGQUIT`，再自行采集线程栈。Java 转储主路径仍由 `debuggerd_client` 发送 `SIGQUIT`；观察到这个信号，只说明进程收到了转储请求，系统是否已经判定 ANR、对应的检测器、期限和原始阻塞点，都要另外确认。这类 hook（挂接系统行为）依赖 ART、信号处理、tombstoned 路径和厂商改动，可能与系统 dump 竞争，也可能在目标版本失效。经过版本验证后，它可以作为 `ApplicationExitInfo`、Perfetto 和系统事件之外的补充信号；判定事件身份和窗口，仍以对应的系统报告与时间线为准。[源码：debuggerd_client.cpp L234–250](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp#234)
+部分 APM 会拦截或旁路观察 `SIGQUIT`，再自行采集线程栈。Java 转储主路径仍由 `debuggerd_client` 发送 `SIGQUIT`；观察到这个信号，说明进程收到了转储请求；系统是否已经判定 ANR、对应的检测器、期限和原始阻塞点，我们都要另外确认。这类 hook（挂接系统行为）依赖 ART、信号处理、tombstoned 路径和厂商改动，可能与系统 dump 竞争，也可能在目标版本失效。经过版本验证后，它可以作为 `ApplicationExitInfo`、Perfetto 和系统事件之外的补充信号；判定事件身份和窗口，仍以对应的系统报告与时间线为准。[源码：debuggerd_client.cpp L234–250](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/client/debuggerd_client.cpp#234)
 
 
 ### 线上指标与聚类
@@ -747,14 +749,14 @@ Google Play Android vitals 按日统计活跃用户：同一用户同一天使�
 
 这组数据来自选择共享使用情况与诊断数据的用户，只覆盖部分 Android 设备和系统版本；指标排除未认证机型，以及未通过 Google Play 安装的应用版本。厂商平台和自建 APM 可能使用会话、事件或设备作为分母，因此对比报表时要同时核对样本覆盖、去重周期、前后台过滤条件和分母。只按事件总量排序会掩盖低频但影响面大的问题，也会让单个高频触发用户放大计数。[官方说明：Data types and metrics](https://support.google.com/googleplay/android-developer/answer/9844486?hl=en)
 
-聚类是把原因相近的 ANR 合并为一组。聚类键可以按稳定程度分层：
+聚类这一步，我们把原因相近的 ANR 合并为一组；聚类键可以按稳定程度分层：
 
 
 1. ANR 类型、组件与规范化主线程栈；
 2. 第一条应用帧、等待对象或 Binder 接口；
 3. build、设备 SoC（片上系统）、Android 版本和厂商；
 4. 前台页面、业务动作与系统压力标签；
-5. 采样延迟、trace 完整度和证据等级。
+5. 采样延迟、trace 完整度和材料可信度。
 
 代码行号、混淆方法名和对象地址会随构建变化，不适合直接作为长期 fingerprint（特征签名）。修复验收应同时观察该聚类的发生率、影响用户数、P95/P99 超时路径耗时，以及新旧 build 的样本分布。P95/P99 表示 95%/99% 的样本不超过该耗时，用来观察长尾是否改善。
 
@@ -793,7 +795,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 - 主线程等待同步 Binder，瓶颈可能在调用方、对端用户空间代码、对端调度、嵌套 Binder 调用或驱动路径。
 - 线程处于 `D` 状态，说明它在不可中断睡眠中；块 I/O、direct reclaim（申请内存的线程同步回收页）、驱动等待都可能产生这种状态。
 
-所以，看到 native 帧就断言“内核故障”为时尚早；这些现象各自要回到后面的调度、Binder 和块设备轨迹里解释。
+所以，看到 native 帧，先别急着下“内核故障”的结论；这些现象我们要分别放回后面的调度、Binder 和块设备轨迹里解释。
 
 ### 1. ANR trace 能回答什么
 
@@ -814,7 +816,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 - 同步 Binder 的耗时属于驱动、对端排队还是对端业务代码；
 - 转储时看到的状态是否就是触发超时那一刻的状态。
 
-栈本身已经给出完整证据链时，例如主线程持锁做长计算、业务日志又覆盖了整个窗口，就不必为每个 ANR 补抓内核事件。下面这些情况更适合引入 Perfetto：
+栈本身已经足以说明问题时，例如主线程持锁做长计算、业务日志又覆盖了整个窗口，就不必为每个 ANR 补抓内核事件。下面这些情况更适合引入 Perfetto：
 
 - 主线程栈与超时原因对不上，怀疑 dump 到达时现场已经变化；
 - 主线程在同步 Binder、`fsync`、page fault、direct reclaim 或驱动等待附近；
@@ -832,7 +834,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 4. 想验证的假设，例如“主线程等 system_server 的同步 Binder”；
 5. 目标 build fingerprint（系统构建标识）、平台 tag 与 kernel release（内核版本）。
 
-不同 ANR 的 deadline 并不相同，窗口不该固定向前看 5 秒：输入超时、广播、Service、ContentProvider 和 Job 的计时起点各不相同，窗口应从对应 timeout record（超时记录） 或业务事件起点向后覆盖到系统识别 ANR。若起点未知，可以先抓取更宽的环形窗口，再靠到手的数据缩小范围。
+不同 ANR 的 deadline 并不相同，窗口不要一律向前看 5 秒：输入超时、广播、Service、ContentProvider 和 Job 的计时起点各不相同，窗口要从对应 timeout record（超时记录） 或业务事件起点向后覆盖到系统识别 ANR。起点未知时，可以先抓一段更宽的环形窗口，再靠到手的数据缩小范围。
 
 
 ### 3. Android 17 中可用的数据源
@@ -860,7 +862,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 
 #### 3.2 先检查设备暴露了哪些 tracepoint
 
-下面的命令用于检查目标设备是否暴露分析所需的 event，避免采集结束后才发现数据源缺失：
+目标设备是否暴露分析所需的 event，我们先用下面的命令检查，避免采集结束后才发现数据源缺失：
 
 ```bash
 adb shell '
@@ -980,7 +982,7 @@ adb shell atrace -z -b 32768 -t 30 \
 
 `ProcessErrorStateRecord` 在 ANR 处理中写入 `AM_ANR` EventLog，并通过 Perfetto SDK 发出名为 `ANR Detected` 的 instant（没有持续时间的瞬时事件），参数可以包含 `anrId`、`errorId`、timeout、PID。这两处标记都发生在异步消费阶段；instant 没有设置历史 timestamp，它的 `ts` 只能标记 `T_report`。能否采到该事件，还受 feature flag（功能开关）、ANR 路径和 trace category 影响。[源码：ProcessErrorStateRecord.java L449–474](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#449)
 
-对齐时分开处理事件身份和检测器窗口：
+对齐时我们分开处理事件身份和检测器窗口：
 
 1. 搜索 `ANR Detected`，核对 PID、ANR id 或 error id，再用 `AM_ANR`、stats atom（系统统计事件）、系统日志和 timeout reason 确认是同一次事件，并记录 `T_report`。
 2. 用 `TimeoutRecord.mEndUptimeMillis` 或完整 ANR 文件 `DurationsV5` 的首值定位检测器记录的触发时刻，再按对应类型的原始事件、业务起点和计时规则还原窗口。`mEndTakenBeforeLocks` 表示记录时间是否取在潜在锁等待之前，应保留它所反映的精度边界。[源码：TimeoutRecord.java L76–110](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/TimeoutRecord.java#76)
@@ -1043,7 +1045,9 @@ WHERE end_ts > ts
 ORDER BY ts;
 ```
 
-先从前面的结果选出事件所属进程的主线程 `utid`，再替换 `target_utid` 和两个时间端点；`utid/upid` 只在当前 trace 内有效。这里 `dur=-1` 表示缺少闭合终点，查询只把它统计到 `trace_bounds.end_ts` 与窗口终点中较早的一个，并用 `observed_open` 标记；线程后来有没有在该处恢复，从这里看不出来。未采到的时间、丢事件和数据源晚启动仍可能留下空洞，所以要把状态时长之和与窗口长度比一比，空洞保持未知就好，别补成 Sleeping。查询结果先描述“线程经历了什么状态”；根因还要把栈、Binder flow、reclaim、I/O 和 CPU 负载放到同一段时间上对齐。
+使用时，我们先从前面的结果选出事件所属进程的主线程 `utid`，再替换 `target_utid` 和两个时间端点；`utid/upid` 只在当前 trace 内有效。这里 `dur=-1` 表示缺少闭合终点，查询只把它统计到 `trace_bounds.end_ts` 与窗口终点中较早的一个，并用 `observed_open` 标记；线程后来有没有在该处恢复，从这里看不出来。未采到的时间、丢事件和数据源晚启动仍可能留下空洞，所以拿到结果后，我们把各状态时长之和与窗口长度比一比，空洞保持未知就好，别补成 Sleeping。
+
+这张表回答的是“线程经历了什么状态”；要解释原因，我们还得把栈、Binder flow、reclaim、I/O 和 CPU 负载放到同一段时间上对齐。
 
 <!-- gracker-diagram: ed09-02-state-window-and-open-tail -->
 ![选定线程实例后，区分运行、离开状态与窗口交集](../../assets/diagrams/ch09/ed09-02-state-window-and-open-tail.png)
@@ -1133,7 +1137,7 @@ ORDER BY cpu_ms DESC
 LIMIT 20;
 ```
 
-这里按 `upid` 区分同名进程的不同生命周期，并排除 idle 线程；无进程元数据的线程归入 unresolved，仅凭 NULL 还认定不了它是内核线程。`open_intervals` 标记统计到可观测末尾的未闭合运行。各 CPU 上运行时间相加后，多核设备的 `cpu_ms` 可以高于实际经过的窗口时长。排名只能说明同期有哪些 CPU 竞争者；指认“谁抢走了主线程的 CPU”，光靠 `sched_switch.next_pid` 一项还不够。
+这里按 `upid` 区分同名进程的不同生命周期，并排除 idle 线程；无进程元数据的线程归入 unresolved，仅凭 NULL 还认定不了它是内核线程。`open_intervals` 标记统计到可观测末尾的未闭合运行。各 CPU 上运行时间相加后，多核设备的 `cpu_ms` 可以高于实际经过的窗口时长。排名给出的是同期有哪些 CPU 竞争者；要指认“谁抢走了主线程的 CPU”，光靠 `sched_switch.next_pid` 一项还不够。
 
 
 #### 5.3 `sched_blocked_reason`
@@ -1146,7 +1150,7 @@ LIMIT 20;
 
 Perfetto 会把可解析结果放入 `thread_state.blocked_function` 和 `io_wait`。它不为普通的 `S` 状态 futex 等待提供通用调用栈，`futex_wait_queue_me` 也不算 D-state 的固定模式。
 
-`blocked_function` 只是等待位置线索。`io_schedule`、文件系统 wait、driver completion（驱动完成回调）或 reclaim 函数，都要结合相邻事件和符号化质量（地址能否正确解析为函数名）解释。`io_wait=1` 能增强 I/O 假设，却标识不了某个具体 request（请求）。
+`blocked_function` 给出的是等待位置线索。`io_schedule`、文件系统 wait、driver completion（驱动完成回调）或 reclaim 函数，都要结合相邻事件和符号化质量（地址能否正确解析为函数名）解释。`io_wait=1` 能增强 I/O 假设，却标识不了某个具体 request（请求）。
 
 
 #### 5.4 CPU 频率与 thermal
@@ -1178,7 +1182,7 @@ Perfetto 会把可解析结果放入 `thread_state.blocked_function` 和 `io_wai
 
 #### 6.1 优先使用 Perfetto Binder 标准库
 
-Perfetto 会根据 Binder tracepoint 生成 transaction slice 和 flow。下面的查询用于查看目标进程在窗口内发起的 Binder 调用：
+Perfetto 会根据 Binder tracepoint 生成 transaction slice 和 flow。我们用下面的查询查看目标进程在窗口内发起的 Binder 调用：
 
 ```sql
 INCLUDE PERFETTO MODULE android.binder;
@@ -1256,7 +1260,7 @@ ORDER BY duration_ms DESC;
 
 #### 6.2 用原始事件核对字段
 
-下面的查询用于确认 Binder 原始事件有哪些参数：
+Binder 原始事件有哪些参数，我们用下面的查询确认：
 
 ```sql
 SELECT
@@ -1289,11 +1293,11 @@ ORDER BY event.ts, args.key;
 - 多个调用方同时等待同一服务：检查服务端共享锁、全局队列和资源依赖。
 - trace 没有对应 transaction：核对采集窗口、PID/TID 复用、oneway（异步 Binder 事务）语义和 event 是否启用。
 
-Binder 线程名随 Java/native 实现和进程而变化，只用 `Binder:<N>` 过滤会漏掉目标。应以 flow、PID/TID 和事务 slice 为主。
+Binder 线程名随 Java/native 实现和进程而变化，只用 `Binder:<N>` 过滤会漏掉目标，所以我们以 flow、PID/TID 和事务 slice 为主。
 
 ### 7. I/O：区分调用点、文件系统和设备阶段
 
-Java 栈停在 `FileDescriptor.sync()`、SQLite checkpoint 或资源读取附近，只说明取样点接近 I/O。完整路径还可能经过 page cache（文件页缓存）、writeback、文件系统 journal（日记账）、dm-crypt/dm-default-key（块设备加密层）、device mapper（设备映射层）、blk-mq（多队列块层） 和 UFS 存储驱动。
+Java 栈停在 `FileDescriptor.sync()`、SQLite checkpoint 或资源读取附近，说明的是取样点接近 I/O。完整路径还可能经过 page cache（文件页缓存）、writeback、文件系统 journal（日记账）、dm-crypt/dm-default-key（块设备加密层）、device mapper（设备映射层）、blk-mq（多队列块层） 和 UFS 存储驱动。
 
 #### 7.1 `write()` 之后的等待位置
 
@@ -1422,7 +1426,7 @@ BPF 程序仍会在事件路径上执行，事件频率、map（BPF 键值存储
 6. 对长 Running 检查用户态 slice、CPU sampling（定期采样调用栈）、GC 和业务阶段；
 7. 输出证据、反证、置信度及仍缺的数据。
 
-分类结果止步于“Binder ANR”“I/O ANR”这样的标签，指导修复的力度有限。报告还应写清主线程等待同步 Binder 的时长、server 线程开始运行的时刻、同一窗口 Binder 线程池的占用情况，以及客户端是否存在长 Runnable；这些字段都要来自同一事件的 trace。再据此验证服务端线程池、共享锁或请求合并策略的假设，证据不足时保留为候选解释。
+分类结果止步于“Binder ANR”“I/O ANR”这样的标签，指导修复的力度有限。报告还应写清主线程等待同步 Binder 的时长、server 线程开始运行的时刻、同一窗口 Binder 线程池的占用情况，以及客户端是否存在长 Runnable；这些字段都要来自同一事件的 trace。再据此验证服务端线程池、共享锁或请求合并策略的假设，依据不足时保留为候选解释。
 
 
 ### 12. 生产采集策略
