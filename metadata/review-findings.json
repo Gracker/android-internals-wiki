@@ -18601,6 +18601,69 @@
       "summary": "FeatureInstallGate 恢复会话时可能丢失提前到达的终态通知",
       "type": "state-machine-race",
       "updated_at": "2026-12-10T22:40:52.560059+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/06-hybrid-webview-power.md",
+      "close_note": "已按官方流程拆分 USB 准备、电池供电操作和重新连接取数；热进程跳过 force-stop，并标明退出态 meminfo 不能代替运行峰值。Android17 BatteryStatsImpl 电池计时基准已核实；metadata、SUMMARY 链接、diff-check 与 Bash 语法检查通过，未声称设备实测。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261211-183518-idle-audit-ffa53e57",
+      "created_at": "2026-12-11T18:39:40.546406+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261211-183518-idle-audit-ffa53e57",
+      "details": "原命令连续通过 adb 重置、启动、交互和取数，没有建立电池供电窗口。官方 Gather data 步骤 5–7 要求断开 USB 后执行操作、完成后再连接；android-17.0.0_r1 BatteryStatsImpl.updateTimeBasesLocked 按 unplugged 控制 mOnBatteryTimeBase。需要拆分准备、设备端操作与取回数据，并明确热进程跳过 force-stop 和退出态内存快照边界。",
+      "id": "finding-5a191ab9e1a4",
+      "log_path": "logs/audit/2026-12-11-20261211-183518-idle-audit-ffa53e57-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/power/setup-battery-historian#gather-data",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java"
+      ],
+      "status": "fixed",
+      "summary": "Batterystats 手工采样遗漏断开供电步骤，固定 force-stop 也无法得到热进程样本",
+      "type": "benchmark-power-window",
+      "updated_at": "2026-12-11T18:42:30.769121+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/06-hybrid-webview-power.md",
+      "close_note": "已区分 Type.Energy、Type.Power 与 Type.Battery，补充 API29+、实验性、Macrobenchmark1.2.0/1.3.0 可用性及高精度模式 Pixel 电源轨范围；表格同步改为 Energy 模式，保留整机归因边界。本地验证通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261211-183518-idle-audit-ffa53e57",
+      "created_at": "2026-12-11T18:39:40.642288+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261211-183518-idle-audit-ffa53e57",
+      "details": "API reference 标明 @RequiresApi(29)、@ExperimentalMetricApi，提供 Type.Energy、Type.Power 和 Type.Battery；Pixel 电源轨限制适用于高精度 Power/Energy，Battery 返回电荷变化，不能写成所有 PowerMetric 都是能量。Power Profiler 的 ODPM 也要求 API29+、Pixel6及更新 Pixel，具体电源轨因设备而异。",
+      "id": "finding-8a1a73ac4bb5",
+      "log_path": "logs/audit/2026-12-11-20261211-183518-idle-audit-ffa53e57-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric",
+        "https://developer.android.com/studio/profile/power-profiler"
+      ],
+      "status": "fixed",
+      "summary": "PowerMetric 被统一描述为仅支持 Pixel 的整机能耗，遗漏 Battery 类型和 API 29 边界",
+      "type": "metric-availability-boundary",
+      "updated_at": "2026-12-11T18:42:30.864966+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/06-hybrid-webview-power.md",
+      "close_note": "已根据 GitHub API archived=true 明确上游仓库归档状态，并加入来源；保留读旧记录用途，未移入过时安装步骤。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261211-183518-idle-audit-ffa53e57",
+      "created_at": "2026-12-11T18:39:40.733028+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261211-183518-idle-audit-ffa53e57",
+      "details": "GitHub 上游仓库 API archived=true；正文应明确归档状态，并保留读旧 Batterystats 记录的用途，避免新平台继续按活跃工具选型。",
+      "id": "finding-ebee61067a7c",
+      "log_path": "logs/audit/2026-12-11-20261211-183518-idle-audit-ffa53e57-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/google/battery-historian",
+        "https://api.github.com/repos/google/battery-historian"
+      ],
+      "status": "fixed",
+      "summary": "Battery Historian 仍描述为维护尾声，未明确上游已归档",
+      "type": "tool-lifecycle-boundary",
+      "updated_at": "2026-12-11T18:42:30.961968+08:00"
     }
   ],
   "schema_version": 1
