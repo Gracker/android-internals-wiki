@@ -137,7 +137,7 @@ Native 性能问题通常跨过 Java/Native 调用边界、动态链接器和 li
 
 所以一次 JNI 调用没有固定的执行路径，方法属性、参数类型、编译状态和运行时挂起请求都会让它走上不同分支。
 
-`@FastNative` 与 `@CriticalNative` 让线程保持 `Runnable` 状态，省去普通 JNI 状态切换，但也推迟了线程响应垃圾回收暂停请求（GC suspend）的机会。`@CriticalNative` 进一步去掉 `JNIEnv*`、`jclass` 和对象参数能力。它们只适合执行时间短、最坏耗时有明确上限的原生方法，应避开显著 I/O 和可能长时间持有的锁；调用受控的辅助函数本身并非禁用条件。长计算即使平均耗时更短，也可能延长 GC 在 P95/P99 等尾部样本中的暂停时间。
+`@FastNative` 与 `@CriticalNative` 让线程保持 `Runnable` 状态，省去普通 JNI 状态切换，代价是线程响应垃圾回收暂停请求（GC suspend）的时机会被推迟。`@CriticalNative` 进一步去掉 `JNIEnv*`、`jclass` 和对象参数能力。两种注解都只适合执行时间短、最坏耗时有明确上限的原生方法，应避开显著 I/O 和可能长时间持有的锁；调用受控的辅助函数本身仍然可以。长计算即使平均耗时更短，也可能延长 GC 在 P95/P99 等尾部样本中的暂停时间。
 
 官方 `@CriticalNative` 文档保留了一组 2016 年 7 月、`angler-userdebug` 上的参考数据：
 
@@ -167,7 +167,7 @@ Native 性能问题通常跨过 Java/Native 调用边界、动态链接器和 li
 
 JNI 只负责跨语言调用；进入原生函数后，我们面对的还是普通的 C/C++ 性能问题：锁、I/O、内存分配、算法复杂度和缓存未命中。
 
-`SystemProperties.java` 在 `android-17.0.0_r1` 里留下了一个很好的边界示例：
+`SystemProperties.java` 在 `android-17.0.0_r1` 里留下了一个很能说明问题的例子：
 
 ```java
 // _NOT_ FastNative: native_set performs IPC and can block
@@ -182,20 +182,20 @@ private static native void native_set(String key, String def);
 
 #### 2.1 批量传输
 
-下面的对比说明为什么应按批次传递数据，而不是为每个元素调用一次原生方法：
+按批次传递数据的收益，看下面的对比：
 
 ```text
 差：4096 次 JNI，每次传 1 个 short
 好：1 次 JNI，传 short[] / DirectByteBuffer / native handle
 ```
 
-我们按数据主要由哪一侧访问来定接口形态；按批次传输并不等于无条件复制 100MB 数据：
+我们按数据主要由哪一侧访问来定接口形态。按批次传输减少的是调用次数；100MB 数据要不要整块复制，按下面的情形分别决定：
 
 - Java/Kotlin 侧读写更多：基本类型数组通常更自然；
 - C/C++ 侧长期处理：由原生代码拥有的缓冲区，或直接缓冲区（direct buffer）更合适；
 - 两侧只传控制信息：可以传 `long` 形式的原生句柄，但必须防止句柄指向的对象已释放、重复释放和跨实例误用。
 
-#### 2.2 少做跨语言异步回调
+#### 2.2 跨语言异步回调
 
 如果 Java 线程池与原生线程池为每个任务相互回调，线程附着、引用和生命周期管理就会分散到大量工作线程。更容易维护的设计是让其中一侧统一管理异步状态，JNI 只在边界传递批量输入和少量完成事件。
 
@@ -278,7 +278,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
 | 长 I/O / 可能长时间持有的原生锁 | 普通 JNI 仍应谨慎 | 禁止使用 | 禁止使用 |
 | Android 14+ CTS 公共保证 | 普通 JNI | 是 | 是 |
 
-#### 4.1 `@FastNative` 可以使用托管对象
+#### 4.1 `@FastNative` 与托管对象
 
 `Parcel.java` 直接提供了例子：
 
@@ -299,7 +299,7 @@ private static native void nativeWriteString16(
 
 最后一种模式可能让 GC、Java 线程和 FastNative 线程形成环形等待并死锁。
 
-#### 4.2 `@CriticalNative` 只能使用基本类型
+#### 4.2 `@CriticalNative` 的参数限制
 
 `Binder.java`：
 
@@ -308,7 +308,7 @@ private static native void nativeWriteString16(
 public static final native int getCallingUid();
 ```
 
-`@CriticalNative` 的签名里不允许出现任何托管对象参数、返回值或隐式 `this`。数组也是对象，所以 `byte[]`、`int[]`、`String`、`ByteBuffer` 都进不了 CriticalNative 签名。它适合基本类型标量，以及用 `long` 表示的原生句柄。
+`@CriticalNative` 的签名里只放得下基本类型标量，以及用 `long` 表示的原生句柄；托管对象参数、返回值和隐式 `this` 一概排除。数组也是对象，所以 `byte[]`、`int[]`、`String`、`ByteBuffer` 同样排除在外。
 
 Java 声明如下：
 
@@ -326,7 +326,7 @@ static jint NativeWriteInt(jlong ptr, jint value) {
 }
 ```
 
-两段代码的参数按位置直接对应，其中没有 `JNIEnv*`，也没有 `jclass`；实现里也就没有入口去调用 JNI API。CriticalNative 同样会阻止 GC 为关键工作挂起当前线程，所以只适合短、可预测且不阻塞的代码。
+两段代码的参数按位置直接对应：签名只剩业务参数，`JNIEnv*` 和 `jclass` 都被拿掉，实现里也就没有入口去调用 JNI API。CriticalNative 同样会阻止 GC 为关键工作挂起当前线程，所以只适合短、可预测且不阻塞的代码。
 
 #### 4.3 注解之外还有兼容性要求
 
@@ -370,7 +370,7 @@ JNI 规范只要求虚拟机保证至少 16 个本地引用槽位。Android 8 �
 
 #### 5.3 Attach、Detach 与操作系统线程的生命周期
 
-首次调用 `AttachCurrentThread()` 不只是返回一个指针。ART 还要建立 `Thread`、`JNIEnvExt`、本地引用表、与原生线程配对的 Java `Thread` 对象、线程组和运行时登记。已经附着的线程再次调用会返回当前环境，但把附着与分离放进每个小任务，仍会增加生命周期管理的复杂度。
+首次调用 `AttachCurrentThread()` 做的事情比返回一个指针多得多：ART 还要建立 `Thread`、`JNIEnvExt`、本地引用表、与原生线程配对的 Java `Thread` 对象、线程组和运行时登记。已经附着的线程再次调用会返回当前环境，但把附着与分离放进每个小任务，仍会增加生命周期管理的复杂度。
 
 可靠的做法是让一个明确的组件管理长期运行的操作系统线程或有上限的线程池：线程入口先调用 `GetEnv()`，只在线程由该组件首次附着时记录 `attached_here=true`，退出时也只分离这类线程。
 
@@ -379,13 +379,15 @@ JNI 规范只要求虚拟机保证至少 16 个本地引用槽位。Android 8 �
 <!-- gracker-diagram: ch01-06-native-thread-attachment -->
 ![原生线程的 JNI 附着与所有权](../../assets/diagrams/ch01/ch01-06-native-thread-attachment.png)
 
-图：每条操作系统线程查询自己的 JNIEnv。只有当前组件首次附着的线程，才由该组件在线程结束前分离；已附着线程的环境只借用。附着失败时不能继续调用 JNI。
+图：每条操作系统线程查询自己的 JNIEnv。只有当前组件首次附着的线程，才由该组件在线程结束前分离；已附着线程的环境只借用。附着失败时，后续的 JNI 调用都要停下。
 
 原生线程本身也有成本。bionic 的 `pthread_create()` 要建立线程栈、栈保护页（guard）和线程本地存储（TLS）映射，再通过 `clone` 创建内核任务；首次访问栈页还会触发缺页。默认栈预留的虚拟地址空间，和实际占用的驻留物理内存（RSS）是两回事，但高频创建线程仍会叠加内存映射、TLS、调度实体、ART 附着和缓存预热成本。我们应按真实栈深度测量所需的栈大小并复用线程，这通常比为每个数据块创建一个 pthread 更可靠。
 
 ### 6. 引用、异常与所有权
 
 #### 6.1 本地、全局与弱全局引用（weak global reference）
+
+JNI 的引用分三类，生命周期各不相同：
 
 - **本地引用**：只在当前线程、当前 JNI 本地引用帧内有效；
 - **全局引用**：跨调用、跨线程保持对象可达，直到调用 `DeleteGlobalRef()`；
@@ -447,7 +449,7 @@ CheckJNI 的额外检查会改变性能，开启它时采集的轨迹代表的�
 - `GetStringLength()` 返回 UTF-16 编码单元（code unit）数量，不是 Unicode 码点（code point）数量；
 - `GetStringUTFLength()` 返回的也不是标准 UTF-8 字节数。
 
-文件或网络收到的标准 UTF-8，即使编码合法，也不能直接视为 MUTF-8。传给 `NewStringUTF()` 前，应转换成合法 MUTF-8；也可以先解码成 UTF-16，再用 `NewString()` 和明确的长度创建字符串。标准 UTF-8 中的零字节与补充平面字符（码点大于 U+FFFF 的字符）需要特别处理。无效 MUTF-8 会产生错误结果，CheckJNI 还会直接终止虚拟机进程。
+文件或网络收到的标准 UTF-8，即使编码合法，和 MUTF-8 仍是两套编码。传给 `NewStringUTF()` 前，要先转换成合法 MUTF-8；也可以先解码成 UTF-16，再用 `NewString()` 和明确的长度创建字符串。标准 UTF-8 中的零字节与补充平面字符（码点大于 U+FFFF 的字符）需要特别处理。无效 MUTF-8 会产生错误结果，CheckJNI 还会直接终止虚拟机进程。
 
 Android 8 以后，ART 使用紧凑字符串表示，并采用可能移动对象位置的垃圾回收器（moving GC）。即使调用 `GetStringCritical()`，运行时也可能复制数据；API 名称里的 Critical 并未承诺零拷贝。每个 `Get*Chars()` 都必须与对应的 `Release*Chars()` 配对，原生方法返回时不会自动释放取得的字符指针。
 
@@ -487,7 +489,7 @@ JNI 规范允许 `Get<PrimitiveType>ArrayElements()`：
 - 在 Android 17 的 libcore 实现中，`ByteBuffer.allocateDirect()` 通过 `DirectByteBuffer.MemoryRef` 创建 ART 管理的不可移动 `byte[]`，再取得稳定地址；这块存储由 GC 管理，不能一概计作 `malloc` 分配的 Native Heap。
 - `NewDirectByteBuffer(address, capacity)` 包装调用方提供的地址，不分配或接管底层存储。若地址来自 `malloc` 或内存映射，释放责任仍由原生代码承担。
 
-前一条是 `android-17.0.0_r1` 的实现细节，不能推广成所有 JVM 的保证；“direct”也不保证存储一定在托管堆之外。
+前一条只是 `android-17.0.0_r1` 的实现细节，换一个 JVM 就要重新确认；“direct”也不保证存储一定在托管堆之外。
 
 适合：
 
@@ -592,7 +594,7 @@ Android 15 起支持使用 16KB 内存页的设备，内存页是操作系统管
 
 1. **ELF 可加载段对齐**：每个 `.so` 的 `LOAD` segment（装载到内存的文件区段）至少按 `2**14`，也就是 16KB 对齐。
 2. **APK ZIP 对齐**：未压缩的 `.so` 在 APK 这个 ZIP 容器中，也要从 16KB 对齐的文件位置开始存放。
-3. **RELRO 保护边界**：RELRO（重定位完成后设为只读的区域）若与后续可写数据共享同一个 `LOAD` 段，其结束地址也要按 16KB 对齐，避免 linker 把同页的可写数据一并设为只读。
+3. **RELRO 尾部对齐**：RELRO（重定位完成后设为只读的区域）若与后续可写数据共享同一个 `LOAD` 段，其结束地址也要按 16KB 对齐，避免 linker 把同页的可写数据一并设为只读。
 
 一个 `.so` 内部的 ELF 对齐正确，还保证不了 Android App Bundle（AAB）最终生成的 APK 打包布局；这些检查要分别完成。
 
@@ -633,7 +635,7 @@ llvm-readelf -Wl libexample.so
 
 #### 10.3 Android 17 的立即报错验证
 
-16KB 兼容模式（backcompat mode）可能让某些只按 4KB 对齐的应用暂时运行，能启动说明不了里面的原生库已经完成兼容。Android 17 可以在测试设备上关闭兼容模式，让不兼容的二进制文件在加载时立即终止进程：
+16KB 兼容模式（backcompat mode）可能让某些只按 4KB 对齐的应用暂时运行，能启动说明不了里面的原生库已经完成兼容。测试设备上可以关闭兼容模式，让不兼容的二进制文件在加载时立即终止进程：
 
 ```bash
 adb shell setprop bionic.linker.16kb.app_compat.enabled fatal
@@ -680,7 +682,7 @@ Bionic 位于 Android 原生运行时的公共路径上。系统调用封装、�
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；futex 与 MTE 的内核行为以 `android17-6.18-2026-06_r6` 为准，历史版本只用于解释兼容代码为何存在。
 
-### 1. Bionic 的职责边界
+### 1. Bionic 的职责
 
 Bionic 是 Android 的 C 库、数学库和动态链接器；NDK 使用的 C++ 标准库是 libc++，两者不是一回事。这里的动态链接器负责在进程启动或 `dlopen()` 时装载共享库、解析符号并完成重定位。
 
@@ -694,7 +696,7 @@ Bionic 是 Android 的 C 库、数学库和动态链接器；NDK 使用的 C++ �
 
 Bionic 源码也没有单一的“BSD 实现”来源。`libc/upstream-freebsd/`、`upstream-netbsd/`、`upstream-openbsd/` 保存可直接复用的上游代码；`libc/bionic/` 包含 Android 自己维护的实现；系统调用桩由描述文件生成；部分 arm/arm64 字符串、内存和数学例程来自 `external/arm-optimized-routines/` 或 `external/llvm-libc/`。“Bionic 比 glibc 小，所以一定更快”这句话在性能上站不住，结论要在目标 Android 设备和目标 API 上测出来。
 
-调用路径的边界如下：
+调用路径如下：
 
 ```text
 NDK / Framework JNI / native system service
@@ -726,9 +728,9 @@ NDK / Framework JNI / native system service
 
 #### 2.1 malloc dispatch 与默认分配器
 
-`bionic/libc/bionic/malloc_common.cpp` 定义 `MallocDispatch`，其中包含 `malloc`、`free`、`realloc`、`mallopt`、`malloc_info` 等函数指针。正常路径使用默认 dispatch（分派表）；malloc debug、hooks 和堆采样工具 heapprofd 等功能可以安装另一张表，在调用前后插入诊断或采样逻辑。
+`malloc` 的入口是一张函数指针表。`bionic/libc/bionic/malloc_common.cpp` 定义 `MallocDispatch`，其中包含 `malloc`、`free`、`realloc`、`mallopt`、`malloc_info` 等函数指针。正常路径使用默认 dispatch（分派表）；malloc debug、hooks 和堆采样工具 heapprofd 等功能可以安装另一张表，在调用前后插入诊断或采样逻辑。
 
-下面的 Android 17 构建片段用于确认默认分配器和低内存分支：
+下面的构建片段用于确认默认分配器和低内存分支：
 
 ```bp
 cc_defaults {
@@ -748,7 +750,7 @@ cc_defaults {
 }
 ```
 
-这段配置表明，Android 17 常规产品将 `libscudo` 链入 libc；启用 `malloc_low_memory` 的产品仍可选择 jemalloc。Bionic 的 README 也明确说明，堆实现位于 `external/scudo/`。
+这段配置表明，常规产品将 `libscudo` 链入 libc；启用 `malloc_low_memory` 的产品仍可选择 jemalloc。Bionic 的 README 也明确说明，堆实现位于 `external/scudo/`。
 
 可以把一次普通分配理解为：
 
@@ -772,7 +774,7 @@ malloc()
 
 这条时间线解释设计变化，基准测试仍然要自己做。分配器开销受对象尺寸分布、线程数、存活期、RSS（进程当前驻留在物理内存中的页面总量）压力、MTE 模式和采样工具影响，固定写成“增加 2%～5%”再套用到别的设备或工作负载上都会失真。
 
-Scudo 是面向堆漏洞的强化分配器。它能检测部分内存块头部损坏、重复释放（double free）、无效状态、未对齐指针和分配/释放类型不匹配。对没有触发这些检查的越界访问或释放后使用（use-after-free），Scudo 不一定能在第一次非法访问处报告。官方因此把它定义为安全缓解措施（mitigation），而不是 ASan/HWASan 那类覆盖范围更完整的错误检测器。出现 `Scudo ERROR:` 时，应把短错误摘要作为排查入口，再结合崩溃转储（tombstone）、HWASan、MTE 或可复现测试定位第一次非法访问。
+Scudo 是面向堆漏洞的强化分配器。它能检测部分内存块头部损坏、重复释放（double free）、无效状态、未对齐指针和分配/释放类型不匹配。对没有触发这些检查的越界访问或释放后使用（use-after-free），Scudo 不一定能在第一次非法访问处报告。官方因此把它定义为安全缓解措施（mitigation）；ASan/HWASan 那类错误检测器的覆盖范围更完整。出现 `Scudo ERROR:` 时，应把短错误摘要作为排查入口，再结合崩溃转储（tombstone）、HWASan、MTE 或可复现测试定位第一次非法访问。
 
 #### 2.3 API 37 的回收接口
 
@@ -786,11 +788,11 @@ Android 的 `mallopt` 提供若干分配器控制项：
 
 这些接口会改变 CPU 时间、锁持有时间、RSS 和后续缺页之间的平衡。purge 要避开每帧路径；观察时除了调用结束后的 RSS，还要同时记录 purge 时延、回收量、下一阶段 minor fault（无需从磁盘读取即可处理的次缺页）和用户可见延迟。
 
-### 3. pthread_create：默认栈只是线程成本的一部分
+### 3. pthread_create 的线程成本
 
-#### 3.1 子线程与主线程的栈来源不同
+#### 3.1 子线程与主线程的栈来源
 
-子线程的默认栈直接定义在 `pthread_internal.h`：
+先看子线程的默认栈，它直接定义在 `pthread_internal.h`：
 
 ```cpp
 #if defined(__LP64__)
@@ -803,7 +805,7 @@ Android 的 `mallopt` 提供若干分配器控制项：
     ((1 * 1024 * 1024) - SIGNAL_STACK_SIZE_WITHOUT_GUARD)
 ```
 
-因此，Bionic 创建的子线程默认 `pthread_attr_t::stack_size` 在指针和 `long` 都是 64 位的 LP64（指针和 `long` 都为 64 位的 ABI） 上是 992 KiB，在 32 位进程上是 1008 KiB。源码随后会从栈顶划出 `pthread_internal_t`，所以这两个数字离业务代码可用的最大栈深还要再减一块。
+因此，Bionic 创建的子线程默认 `pthread_attr_t::stack_size` 在 LP64（指针和 `long` 都为 64 位的 ABI）上是 992 KiB，在 32 位进程上是 1008 KiB。源码随后会从栈顶划出 `pthread_internal_t`，所以这两个数字离业务代码可用的最大栈深还要再减一块。
 
 主线程走另一条路径。`pthread_attr_getstack` 根据 `RLIMIT_STACK`（进程栈资源限制）和进程映射计算主栈；只有当限制为 `RLIM_INFINITY` 时，Bionic 才把报告值收敛为 8 MiB，避免调用者把无限值当成可用映射。“Android 主线程固定 8 MiB”并不成立。
 
@@ -821,17 +823,17 @@ Android 的 `mallopt` 提供若干分配器控制项：
 高地址
 ```
 
-之后才初始化 TCB（线程控制块）、DTV（动态 TLS 模块表）、stack canary（用于检测栈破坏的随机校验值） 校验值和 Bionic TLS，并通过带有 `CLONE_SETTLS` 等标志的 `clone` 路径创建内核线程。线程启动后还会建立处理信号时使用的备用栈（alternate signal stack）；arm64/riscv 构建还可能分配用于保护返回地址的 Shadow Call Stack 区域。
+之后才初始化 TCB（线程控制块）、DTV（动态 TLS 模块表）、stack canary（用于检测栈破坏的随机校验值）和 Bionic TLS，并通过带有 `CLONE_SETTLS` 等标志的 `clone` 路径创建内核线程。线程启动后还会建立处理信号时使用的备用栈（alternate signal stack）；arm64/riscv 构建还可能分配用于保护返回地址的 Shadow Call Stack 区域。
 
-这里有三个性能含义：
+落到性能上，我们要记住三点：
 
 1. 线程成本单看 `stack_size` 估不全：TLS、guard（不可访问的保护区）、signal stack、Shadow Call Stack、内核线程对象和调度数据都要计入。
 2. `MAP_NORESERVE` 以及按需缺页使虚拟地址空间增长与 RSS 增长不同步。只看 VSS（分配给进程的虚拟地址空间总量）容易高估物理内存，实际触碰大量栈页后 RSS 才会上升。
-3. 缩小栈能减少地址空间和最坏物理占用，但 `PTHREAD_STACK_MIN` 只是 ABI 下限。Android 17 中 LP64 为 16 KiB、32 位为 8 KiB；该下限不保证业务调用深度、信号处理、JNI 或第三方库安全。
+3. 缩小栈能减少地址空间和最坏物理占用，但 `PTHREAD_STACK_MIN` 只是 ABI 下限，LP64 为 16 KiB、32 位为 8 KiB；该下限不保证业务调用深度、信号处理、JNI 或第三方库安全。
 
 设置自有栈时，还必须满足运行时页大小对齐。递归、较大的栈上数组、复杂的调用栈展开（unwind）、信号处理和 Sanitizer 检测工具，都可能让“空载测试可用”的小栈在压力场景溢出。调优应使用目标构建测量实际最大用量，再预留 guard 与故障处理余量。
 
-#### 3.3 调度策略与 `top-app` 属于两套接口
+#### 3.3 Linux 调度策略与 `top-app`
 
 `pthread_attr_setschedpolicy` 接受的是 Linux 调度策略，例如 `SCHED_OTHER`/`SCHED_NORMAL`、`SCHED_BATCH`、`SCHED_IDLE`、`SCHED_FIFO` 和 `SCHED_RR`。实时策略还受权限、优先级范围与系统策略约束。
 
@@ -841,7 +843,7 @@ Android 的 `top-app` 属于 task profile（系统为一组线程应用的资源
 
 #### 4.1 普通 mutex
 
-锁的快慢，先看状态机：Android 17 的普通非 PI mutex 使用一个原子状态：
+锁的快慢，先看状态机。普通非 PI mutex 用一个原子状态表示：
 
 - `0`：未锁；
 - `1`：已锁、尚未发现竞争；
@@ -864,7 +866,7 @@ PI（Priority Inheritance，优先级继承）可以缓解高优先级线程等�
 
 #### 4.3 Condition variable
 
-`pthread_cond_t` 在 Android 17 中维护原子 `state` 计数；LP64 实现另有 `waiters` 字段记录等待者数量，使 `signal`/`broadcast` 在没有等待者时可以直接返回。以 LP64 为例，wait 路径的顺序是：
+`pthread_cond_t` 维护一个原子 `state` 计数；LP64 实现另有 `waiters` 字段记录等待者数量，使 `signal`/`broadcast` 在没有等待者时可以直接返回。以 LP64 为例，wait 路径的顺序是：
 
 1. 读取当前 state；
 2. 记录等待者；
@@ -889,7 +891,7 @@ pthread_mutex_unlock(&mutex);
 
 ### 5. TLS 寻址的开销构成
 
-arm64 的 `__get_tls()` 直接读取 `TPIDR_EL0`：
+先看线程指针本身怎么取。arm64 的 `__get_tls()` 直接读取 `TPIDR_EL0`：
 
 ```cpp
 static inline void** __get_tls(void) {
@@ -899,9 +901,9 @@ static inline void** __get_tls(void) {
 }
 ```
 
-这段代码只说明线程指针的获取方式。一次 C/C++ `thread_local` 访问还可能包含由编译和链接方式决定的 TLS model 地址计算、DTV 查询、模块初始化和数据访问，写不成一个统一的固定周期数。
+这段代码只说明线程指针的获取方式。我们做一次 C/C++ `thread_local` 访问时，还可能包含由编译和链接方式决定的 TLS model 地址计算、DTV 查询、模块初始化和数据访问，写不成一个统一的固定周期数。
 
-Android 17 在 arm/arm64 上保留的 Bionic TCB slot 包括：
+arm/arm64 上保留的 Bionic TCB slot 包括：
 
 | Slot | 用途 |
 |---|---|
@@ -918,9 +920,9 @@ Android 17 在 arm/arm64 上保留的 Bionic TCB slot 包括：
 
 这些定义位于私有头文件 `tls_defines.h`，不属于 NDK 公共 ABI。业务代码要避开对 slot（固定槽位）编号的依赖；普通线程局部数据用 C++ `thread_local`、编译器 ELF TLS 或 `pthread_key_create`。
 
-`TLS_SLOT_STACK_MTE` 也不表示“整个 TLS 区域被 MTE 标记”。Android 17 的 `pthread_create.cpp` 会在需要时让它指向栈 MTE 使用的环形缓冲区；线程主映射在 `__libc_memtag_stack` 开启时可带 `PROT_MTE`。这是栈内存标记支持，需要与 TLS 寻址机制分开说明。
+`TLS_SLOT_STACK_MTE` 也不表示“整个 TLS 区域被 MTE 标记”。`pthread_create.cpp` 会在需要时让它指向栈 MTE 使用的环形缓冲区；线程主映射在 `__libc_memtag_stack` 开启时可带 `PROT_MTE`。这是栈内存标记支持，和 TLS 寻址机制是两件事。
 
-### 6. MTE：诊断精度、运行成本和适用环境要一起看
+### 6. MTE：诊断精度、运行成本和适用环境
 
 给内存加标签，先要看清粒度和故障模式。Arm MTE 把内存划成 16 字节标记粒度（granule），为每个粒度保存 4 位 allocation tag；指针的 logical tag 位于地址高位。CPU 访问内存时比较指针标签与内存标签。两者不匹配时，Android 可按进程配置不同的故障报告模式（fault mode）：
 
@@ -930,9 +932,9 @@ Android 17 在 arm/arm64 上保留的 Bionic TCB slot 包括：
 | ASYNC | 记录标签不匹配，延迟到后续内核入口附近以 `SEGV_MTEAERR` 终止；故障地址和主回溯通常不精确 | 经过充分测试后的低开销生产监测 |
 | ASYMM | 读访问同步报告、写访问异步报告；系统可在应用请求 async 时按 CPU 首选模式升级 | 硬件支持时的生产候选 |
 
-ASYNC 并不会“只记录而不终止”。进程仍会收到 `SIGSEGV`，只是终止点可能靠近下一次系统调用或中断，主回溯通常对应报告时刻。
+ASYNC 照样会终止进程：`SIGSEGV` 仍会送达，只是终止点可能靠近下一次系统调用或中断，主回溯通常对应报告时刻。
 
-Android 17 的 Bionic 包含 `note_memtag_heap_async.S` 和 `note_memtag_heap_sync.S`，用于把构建时的 heap memtag 要求写入 ELF note（ELF 文件中的元数据记录）。当前控制边界如下：
+Bionic 包含 `note_memtag_heap_async.S` 和 `note_memtag_heap_sync.S`，用于把构建时的 heap memtag 要求写入 ELF note（ELF 文件中的元数据记录）。当前的控制方式如下：
 
 - Java 应用通过 `<application>` 或 `<process>` 的 `android:memtagMode` 请求 `off`、`default`、`sync` 或 `async`；
 - 原生可执行文件可由 Android 构建系统 Soong/Make 的 `memtag_heap` 配置启用；
@@ -940,7 +942,7 @@ Android 17 的 Bionic 包含 `note_memtag_heap_async.S` 和 `note_memtag_heap_sy
 - `MEMTAG_OPTIONS` 可覆盖原生进程设置；
 - 实际模式还受硬件、内核和设备策略影响。
 
-MTE 的成本与 CPU 实现、访问模式、Scudo 写入内存标签的工作、是否采集分配/释放调用栈以及系统首选模式有关。标签比较由硬件完成，也不表示分配、改标签和报告整条链路都没有成本。我们应在同一设备、同一温控和同一工作负载下对比 off/async/sync，并同时查看 CPU、功耗、帧延迟和 Native Heap 指标。
+MTE 的成本与 CPU 实现、访问模式、Scudo 写入内存标签的工作、是否采集分配/释放调用栈以及系统首选模式有关。标签比较由硬件完成，分配、改标签和报告这几步仍然要花时间。我们应在同一设备、同一温控和同一工作负载下对比 off/async/sync，并同时查看 CPU、功耗、帧延迟和 Native Heap 指标。
 
 更多配置和报告解析见 [AOSP MTE 文档](https://source.android.com/docs/security/test/memory-safety/arm-mte) 以及 **20.11 MTE 与 GWP-ASan Native 内存安全检测**。
 
@@ -948,7 +950,7 @@ MTE 的成本与 CPU 实现、访问模式、Scudo 写入内存标签的工作�
 
 #### 7.1 Bionic 获取页大小的方式
 
-Bionic 内部的 helper 如下：
+先看 Bionic 自己怎么拿到页大小，它内部的 helper 如下：
 
 ```cpp
 inline size_t page_size() {
@@ -969,7 +971,7 @@ Android 15 起，AOSP 支持配置为 16 KB 页的设备；4 KB 设备仍受支�
 
 #### 7.2 linker 兼容路径的适用条件
 
-`linker_phdr.h` 对 Android 17 兼容开关的注释很直接：
+`linker_phdr.h` 里对兼容开关的注释很直接：
 
 ```cpp
 // Use app compat mode when loading 4KiB max-page-size ELFs
@@ -990,9 +992,9 @@ bool should_use_16kib_app_compat_ = false;
 
 还要检查自定义链接脚本（linker script）、预编译 `.so`、直接使用 `mmap`/`mprotect` 的对齐计算，以及把 4096 当作 I/O block 大小的代码。构建通过后，应在 16 KB 模式设备上执行启动、`dlopen`、插件加载、解压、数据库和原生崩溃路径测试。完整检查方式见 [Android 16 KB page size 指南](https://developer.android.com/guide/practices/page-sizes)。
 
-### 8. arm64 字符串函数：Android 17 按硬件能力选择实现
+### 8. arm64 字符串函数：按硬件能力选择实现
 
-Android 17 将部分 arm64 字符串/内存例程链接自 `external/arm-optimized-routines/`，同时保留 Bionic 自有的检查封装、Oryon 例程和 IFUNC resolver。resolver 是进程装载期间运行的选择函数；`ifuncs.cpp` 会根据辅助向量中的硬件能力和 CPU 信息，解析出随后实际调用的实现。
+arm64 字符串/内存例程的实现是装载时按硬件能力选定的：一部分链接自 `external/arm-optimized-routines/`，Bionic 自有的检查封装、Oryon 例程和 IFUNC resolver 也保留在内。resolver 是进程装载期间运行的选择函数；`ifuncs.cpp` 会根据辅助向量中的硬件能力和 CPU 信息，解析出随后实际调用的实现。
 
 | 函数族 | Android 17 的选择依据 |
 |---|---|
@@ -1001,7 +1003,7 @@ Android 17 将部分 arm64 字符串/内存例程链接自 `external/arm-optimiz
 | `memchr`、`strchr`、`strlen` 等 | 支持 MTE 时选择能正确处理 tagged address 的 MTE 版本 |
 | `memcmp`、`strcmp`、`strcpy` 等 | 当前选择 arm64 实现；源码中的 SVE 可伸缩向量指令分支仍是待启用注释 |
 
-“所有大于 64 字节的拷贝都走 NEON”不符合源码。具体汇编内部可能使用成对加载/存储、SIMD 向量指令、预取（prefetch）或尽量减少缓存污染的 non-temporal store，但阈值和收益取决于最终选中的实现及 CPU 微架构，从 Bionic API 层推导不出来。
+“所有大于 64 字节的拷贝都走 NEON”这个说法与源码不符。具体汇编内部可能使用成对加载/存储、SIMD 向量指令、预取（prefetch）或尽量减少缓存污染的 non-temporal store；阈值和收益取决于最终选中的实现及 CPU 微架构，Bionic API 层看不到这些细节。
 
 我们排查 `memcpy` 热点时，要先判断：
 
@@ -1013,9 +1015,9 @@ Android 17 将部分 arm64 字符串/内存例程链接自 `external/arm-optimiz
 
 替换系统 `memcpy` 前必须在目标 SoC 上测量，并覆盖小块、大块、冷热缓存、对齐和重叠输入。系统 resolver 已经包含平台维护的硬件分支，自写版本很容易只在某一项微基准中占优。
 
-### 9. Bionic 与 glibc：API 可用性和性能边界
+### 9. Bionic 与 glibc：API 可用性与性能差异
 
-跨平台代码容易沿用旧版 Bionic 的印象。Android 17 的接口状态如下：
+我们写跨平台代码时，容易沿用旧版 Bionic 的印象。接口状态如下：
 
 | 接口 | Android 17 状态 |
 |---|---|
@@ -1034,6 +1036,8 @@ glibc 的 benchmark 拿来直接预测 Android 行不通。Android 设备的分�
 
 ### 10. 诊断工具如何选择
 
+我们先按现象找到对应的工具，再看读取重点：
+
 | 现象 | 首选工具 | 读取重点 |
 |---|---|---|
 | Native Heap 持续增长 | heapprofd / Perfetto、`malloc_info` | 调用栈聚合、仍未释放的分配、时间窗口；区分已分配字节数与 RSS |
@@ -1051,7 +1055,7 @@ malloc debug 通过 `libc.debug.malloc.options` 或对应环境配置安装 shim
 1. **记录分配尺寸与存活期。** 高频小对象不自动等于需要对象池。对象池会引入生命周期、峰值保留和并发管理成本，只有 benchmark 证明收益时再采用。
 2. **分开统计分配次数、已分配字节数和 RSS。** Scudo 缓存、匿名页、文件页和内核回收会让三个指标变化不同步。
 3. **控制线程数量，再调整栈。** 优先使用有界执行器；调整 `pthread_attr_setstacksize` 时覆盖递归、JNI、信号和 Sanitizer 场景。
-4. **保持条件变量谓词循环。** 任何依赖“不会虚假唤醒”的写法都不符合 Android 17 实现与 POSIX 约束。
+4. **保持条件变量谓词循环。** 任何依赖“不会虚假唤醒”的写法都不符合 Bionic 实现与 POSIX 约束。
 5. **不要伪造 `top-app` 策略。** 线程调度问题应分别检查 task profile、nice 优先级、uclamp、CPU affinity（允许运行的 CPU 集合）、实时权限和设备配置。
 6. **按运行时页大小计算映射。** 所有传给 `mmap`、`mprotect`、`munmap` 的地址和长度都要复核；ELF 则检查每个 `PT_LOAD` 的对齐。
 7. **把 MTE 模式纳入测试组合。** 开发阶段用 sync 获取精确报告，生产候选按安全与性能需求评估 async/asymm。
@@ -1072,7 +1076,7 @@ Bionic 的性能角色可以归纳为四层：
 Native Heap 与 Scudo 的进一步分析见 **23.3 Native 内存管理与优化**；16 KB 页的系统影响与兼容验收见 **4.5 16 KB Page Size 与 Android 性能**；MTE 检测见 **20.11 MTE 与 GWP-ASan Native 内存安全检测**；运行时下载或释放 `.so` 的发布协议见 **20.13 Native 动态库安全发布、装载与回滚**。
 
 
-## 版本与实现边界
+## 版本与实现差异
 
 | Android 版本 | JNI/NDK 相关变化 |
 | --- | --- |
@@ -1099,7 +1103,7 @@ Native Heap 与 Scudo 的进一步分析见 **23.3 Native 内存管理与优化*
 
 ### “`AttachCurrentThread()` 可以每个任务调一次”
 
-从接口行为看，对已经附着的线程再次调用只是空操作；但清晰的资源边界仍是在线程启动时附着、退出前分离。按任务反复管理，会让线程与虚拟机连接的所有权更难确认。
+从接口行为看，对已经附着的线程再次调用只是空操作；但清晰的资源管理方式仍是在线程启动时附着、退出前分离。按任务反复管理，会让线程与虚拟机连接的所有权更难确认。
 
 ### “`GetPrimitiveArrayCritical()` 一定零拷贝”
 
