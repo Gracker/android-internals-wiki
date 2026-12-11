@@ -96,7 +96,7 @@ TLB 表项数量不变时，16 KiB 叶子页映射的理论覆盖范围是 4 KiB
 <!-- gracker-diagram: ch04-05-page-count-and-tlb-reach -->
 ![同一 64 MiB 范围，16 KiB 基础页只需四分之一叶子页数](../../assets/diagrams/ch04/ch04-05-page-count-and-tlb-reach.png)
 
-图：仅用基础页覆盖同一 64 MiB 地址范围时，4 KiB 需要 16,384 页，16 KiB 需要 4,096 页。若 TLB 条目数相同，叶子页理论覆盖量可变为四倍；真实命中和启动收益仍看 TLB 结构、页表缓存、局部性、工作集与大页。TLB miss 先遍历页表，不自动等于进入内核缺页处理。
+图：仅用基础页覆盖同一 64 MiB 地址范围时，4 KiB 需要 16,384 页，16 KiB 需要 4,096 页。若 TLB 条目数相同，叶子页理论覆盖量可变为四倍；真实命中和启动收益仍看 TLB 结构、页表缓存、局部性、工作集与大页。TLB miss 先走的是遍历页表这一步，进入内核缺页处理是另一回事。
 
 另外，TLB 未命中和缺页（page fault）是两类事件，要分开看：
 
@@ -104,7 +104,7 @@ TLB 表项数量不变时，16 KiB 叶子页映射的理论覆盖范围是 4 KiB
 - **次缺页（minor page fault）**：页表映射尚未建立，但数据无需从块设备读入，例如匿名页首次访问，或者文件页已经在页缓存中。
 - **主缺页（major page fault）**：内核把本次处理标记为 `VM_FAULT_MAJOR`，常见于文件或交换数据需要恢复；交换后端可以是 ZRAM，所以看到主缺页时，先确认后端是 ZRAM 还是磁盘文件，再判断它是不是在等存储读取。
 
-缺页会进入内核异常处理路径，TLB 未命中则不会在 Perfetto 调度轨道里自然留下一个内核持续区间，所以这两类事件要用不同的工具和指标来看。
+缺页会进入内核异常处理路径；TLB 未命中通常由硬件处理，Perfetto 调度轨道上不会因此留下一段内核持续区间。所以这两类事件要用不同的工具和指标来看。
 
 ### 1.2 16 KiB 页为什么可能减少缺页
 
@@ -208,7 +208,7 @@ Android 官方提供 `check_elf_alignment.sh` 扫描 APK 内的共享库，并�
 llvm-objdump -p libyour.so | grep -A 1 LOAD
 ```
 
-官方检查标准要求可加载段的 `align` 至少为 `2**14`。这个结果只覆盖 `PT_LOAD` 的声明对齐，还要检查 `GNU_RELRO`（Relocation Read-Only，重定位后只读区域）与相邻可写数据的边界。以下命令同时列出可加载段和 RELRO，便于对照它们的虚拟地址与内存大小：
+官方检查标准要求可加载段的 `align` 至少为 `2**14`。这个结果只覆盖 `PT_LOAD` 的声明对齐；`GNU_RELRO`（Relocation Read-Only，重定位后只读区域）到哪里结束、后面的可写数据从哪里开始，还要另外检查。以下命令同时列出可加载段和 RELRO，便于对照它们的虚拟地址与内存大小：
 
 ```bash
 llvm-readelf -Wl libyour.so | grep -E 'Type|LOAD|GNU_RELRO'
@@ -279,7 +279,7 @@ static uintptr_t align_up(uintptr_t value, size_t alignment) {
 这个写法要求 `alignment` 是 2 的幂，Android 支持的 4 KiB 和 16 KiB 基础页都满足该条件。落到 `mprotect()` 上，起始地址必须按运行时页大小对齐，长度还要覆盖取整后的完整范围。
 
 <!-- gracker-diagram: ch04-05-runtime-page-alignment -->
-![保护范围必须按运行时页大小覆盖，不能把 4096 换成另一个常量](../../assets/diagrams/ch04/ch04-05-runtime-page-alignment.png)
+![保护范围按运行时页大小覆盖，页大小来自运行时查询](../../assets/diagrams/ch04/ch04-05-runtime-page-alignment.png)
 
 图：示例需要保护 [0x5100,0x6100)。4 KiB 页下应覆盖 [0x5000,0x7000)，16 KiB 页下则覆盖 [0x4000,0x8000)。应从 sysconf 获取 PAGE_SIZE，对起点向下、对原始终点向上取整，再计算覆盖长度；扩大的保护域可能包含相邻数据，必须先确认这些数据允许相同权限。
 
@@ -331,17 +331,17 @@ program alignment (4096) cannot be smaller than system page size (16384)
 
 ### 5.3 `CompatMapSegment()` 做了什么
 
-正常路径中的 `MapSegment()` 可以把 ELF 文件段直接映射到进程地址空间。兼容路径面对的是旧的 4 KiB 段边界与 16 KiB 基础页对不上的布局，只能换一种映射方式。`android-17.0.0_r1` 的主要步骤是：
+正常路径里，`MapSegment()` 可以把 ELF 文件段直接映射进进程地址空间。走兼容路径的 ELF，各段仍按 4 KiB 起止，和 16 KiB 基础页对不上，只能换一种映射方式。我们按 `android-17.0.0_r1` 的实现，把主要步骤过一遍：
 
 1. 为加载范围（load range）预留额外地址空间；
-2. `Setup16KiBAppCompat()` 检查能否形成单一的 RX/RW 权限边界；满足条件时调整加载偏移 `load_bias_`，让这个边界对齐到 16 KiB 页，否则转入 RWX 兼容路径；
-3. `CompatMapSegment()` 按旧的 4 KiB 段边界，通过 `pread64()` 把文件内容读入匿名映射；
+2. `Setup16KiBAppCompat()` 检查能否只形成一条 RX/RW 权限分界；满足条件时调整加载偏移 `load_bias_`，让这条分界按 16 KiB 页对齐，否则转入 RWX 兼容路径；
+3. `CompatMapSegment()` 按各段原来 4 KiB 的起止位置，通过 `pread64()` 把文件内容读入匿名映射；
 4. 完成重定位后，`protect_16kib_app_compat_code()` 设置兼容代码区域的权限；
 5. 若使用 RWX 路径，再对段内部的完整 16 KiB 页恢复权限，先处理 `PT_LOAD`，后处理 `PT_GNU_RELRO`。
 
 走哪条路径取决于第 2 步的检查结果，两条路径最后的保护范围也不同。RX/RW 路径把原来的只读段、代码段和 RELRO 前缀合并到 RX 区域，后面的可写数据位于 RW 区域。
 
-RWX 路径先把兼容区域设为可读、可写、可执行，再由 `protect_segment_middle_pages()` 对起点向上、终点向下取整后的完整页恢复权限；遇到 `PT_GNU_RELRO` 时，这些内部完整页会设为 `PROT_READ`。跨越权限边界的页则可能仍为 RWX。所以兼容加载之后，原来的 RELRO 与写入/执行隔离有可能只保留了一部分。排查时，我们可以核对链接器的 `falling back to RWX compat` 警告，并在有权限时检查 `/proc/<pid>/maps` 的映射权限。[r1 兼容加载实现](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker_phdr_16kib_compat.cpp)
+RWX 路径先把兼容区域设为可读、可写、可执行，再由 `protect_segment_middle_pages()` 对起点向上、终点向下取整后的完整页恢复权限；遇到 `PT_GNU_RELRO` 时，这些内部完整页会设为 `PROT_READ`。横跨两种权限的页则可能仍为 RWX。所以兼容加载之后，原来的 RELRO 与写入/执行隔离有可能只保留了一部分。排查时，我们可以核对链接器的 `falling back to RWX compat` 警告，并在有权限时检查 `/proc/<pid>/maps` 的映射权限。[r1 兼容加载实现](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker_phdr_16kib_compat.cpp)
 
 兼容模式让旧库有机会运行，但可能带来匿名拷贝、更多私有内存、额外读入和启动开销，具体增量取决于 ELF 布局和共享方式。系统依旧使用 16 KiB 基础页；TLB 事件、`Shared_Clean` 和 PSS 的变化仍需按实际映射测量。
 
@@ -358,18 +358,18 @@ flowchart TD
     D -- 否 --> W["匿名复制，重定位后设为 RWX 并恢复内部完整页权限"]
 ```
 
-图：r1 在 16 KiB 系统且修正后的 min_align 小于页大小时检查兼容开关。允许兼容时，按旧 4 KiB 段边界 pread 到匿名映射，再根据布局采用 RX/RW 或 RWX 权限处理；RWX 路径只恢复段内部完整页的权限。未允许兼容则报对齐错误，满足原生 16 KiB 布局要求的 ELF 可直接按文件映射。兼容路径不会把内核页大小变回 4 KiB。
+图：r1 在 16 KiB 系统且修正后的 min_align 小于页大小时检查兼容开关。允许兼容时，按各段原来 4 KiB 的起止位置 pread 到匿名映射，再根据布局采用 RX/RW 或 RWX 权限处理；RWX 路径只恢复段内部完整页的权限。未允许兼容则报对齐错误，满足原生 16 KiB 布局要求的 ELF 可直接按文件映射。兼容路径下，内核页大小仍是 16 KiB。
 
 ### 5.4 兼容模式的验证开关
 
-验证开关分全局和单应用两层。官方文档给出的全局开关需要成对设置，强制开启：
+验证开关分全局和单应用两层，我们先看全局的。官方文档给出的全局开关需要成对设置，强制开启：
 
 ```bash
 adb shell setprop bionic.linker.16kb.app_compat.enabled true
 adb shell setprop pm.16kb.app_compat.disabled false
 ```
 
-强制关闭：
+要强制关闭，两个值一起反过来：
 
 ```bash
 adb shell setprop bionic.linker.16kb.app_compat.enabled false
@@ -383,7 +383,7 @@ adb shell setprop bionic.linker.16kb.app_compat.enabled fatal
 adb shell setprop pm.16kb.app_compat.disabled true
 ```
 
-用 Android 16 SDK 或更高版本编译时，也可以通过 `<application>` 上的 `android:pageSizeCompat` 按应用控制兼容模式：
+再看单应用这一层：用 Android 16 SDK 或更高版本编译时，也可以通过 `<application>` 上的 `android:pageSizeCompat` 按应用控制兼容模式：
 
 ```xml
 <application
@@ -489,7 +489,7 @@ adb shell getprop ro.build.fingerprint
 - PSS/RSS；
 - 设备温度和 CPU 频率限制。
 
-如果同一份报告还要解释 Play Console 的内存告警，先按 Play 口径拆开：`Anonymous RSS + Swap` 统计动态内存，swap 包含 zRAM，以落盘文件映射为主的 code/assets 则不计入；bitmap 是单独维度，optimized DEX 又是包体优化维度。它们适合定位 Play 质量风险；本节的 `smaps` 配对、缺页计数和端到端启动耗时，仍然要自己测。[来源: DeepResearch/2026-08-28-evening-Android-App-memory-thresholds-2027-02/01-dump-play-thresholds.md]
+如果同一份报告还要解释 Play Console 的内存告警，先按 Play 的统计定义拆开：`Anonymous RSS + Swap` 统计动态内存，swap 包含 zRAM，以落盘文件映射为主的 code/assets 则不计入；bitmap 是单独维度，optimized DEX 又是包体优化维度。它们适合定位 Play 质量风险；本节的 `smaps` 配对、缺页计数和端到端启动耗时，仍然要自己测。[来源: DeepResearch/2026-08-28-evening-Android-App-memory-thresholds-2027-02/01-dump-play-thresholds.md]
 
 另外，`am force-stop` 后启动和清空页缓存后的存储冷启动是两种状态。报告中要写清采用的是哪种进程启动状态、文件缓存状态和重复次数，并优先比较中位数和长尾分位数。
 
@@ -512,7 +512,7 @@ TLB 指标降低而启动时间不变，说明 TLB 可能不在关键路径。�
 
 ## 9. 与 THP、mTHP、contpte 的关系
 
-16 KiB 基础页之外，内核还有几套放大映射粒度的机制，不分开看就没法归因。我们逐个来看：基础页、透明大页（Transparent Huge Pages，THP）和连续页表项（contpte）都能改变 TLB 覆盖范围与缺页行为，但生效粒度和条件不同。
+16 KiB 基础页之外，内核还有几套放大映射粒度的机制，归因之前要先分开看。我们逐个来看：基础页、透明大页（Transparent Huge Pages，THP）和连续页表项（contpte）都能改变 TLB 覆盖范围与缺页行为，但生效粒度和条件不同。
 
 ### 9.1 PMD 级 THP
 
@@ -586,7 +586,7 @@ CONT_PTE_SIZE = 128 × 16 KiB = 2 MiB
 
 ## 10. Android 15 到 Android 17 的里程碑
 
-把版本线索排成一条时间线，迁移计划就有了参照：
+排迁移计划时，我们先要把平台支持、构建期检查和 Play 提交要求的时间点对上。把版本线索排成一条时间线，就有了参照：
 
 - **Android 15 / API 35**：AOSP 开始支持 16 KiB 页设备；16 KiB ELF 对齐的用户空间产物可同时运行在 4 KiB 和 16 KiB 内核上。
 - **Android 16 / API 36**：平台构建可用 `PRODUCT_CHECK_PREBUILT_MAX_PAGE_SIZE := true` 检查预编译 ELF；`ignore_max_page_size: true` 和 `LOCAL_IGNORE_MAX_PAGE_SIZE := true` 只应用于临时豁免；`atest elf_alignment_test` 可检查设备上的 ELF。
