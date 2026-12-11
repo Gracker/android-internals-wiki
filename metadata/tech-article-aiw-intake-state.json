@@ -9429,6 +9429,26 @@
       "status": "appended",
       "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
     },
+    "source/juejin-android/2026-12-12-76782605-我常用的 5 个 Kotlin 优化小技.md": {
+      "chapter": "待分类",
+      "last_seen": "2026-12-12T05:25:19.105891+08:00",
+      "mtime": 1797020319.6067004,
+      "score": 13,
+      "sha256": "4bcd8fa7a057fad7c31a33be931213518f574e595fcbb215559b27d6d17b5e6f",
+      "size": 10865,
+      "status": "skipped-existing-link",
+      "title": "我常用的 5 个 Kotlin 优化小技巧今天我先来分享一下最近几年常用的一些 Kotlin 代码优化小技巧，与君共享。"
+    },
+    "source/juejin-android/2026-12-12-76826281-AI时代下，Android的边界正在消失.md": {
+      "chapter": "待分类",
+      "last_seen": "2026-12-12T05:25:19.105891+08:00",
+      "mtime": 1797020319.60823,
+      "score": 16,
+      "sha256": "d467dc32af6b77021ec7f094ad058771eac2f5e3b2779b2aec629019063335f4",
+      "size": 20506,
+      "status": "skipped-existing-link",
+      "title": "AI时代下，Android的边界正在消失写在前面 好久没发文章了，难得有空闲时间，那就坐下来好好和各位小伙伴聊聊天，聊聊"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13318,24 +13338,24 @@
     }
   },
   "last_report": {
-    "appended": 5,
-    "considered": 5,
-    "cutoff": "2026-12-10T05:20:19.080471+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-11.md",
+    "appended": 0,
+    "considered": 2,
+    "cutoff": "2026-12-11T05:20:19.048080+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-12.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2729,
+    "scanned": 2731,
     "skipped": {
-      "existing_link": 0,
+      "existing_link": 2,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 34,
-      "unchanged": 1249
+      "unchanged": 1254
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-11T05:25:19.048080+08:00",
+  "last_run_at": "2026-12-12T05:25:19.105891+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
