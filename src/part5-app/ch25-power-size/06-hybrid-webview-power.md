@@ -4,9 +4,9 @@ chapter: '25.6'
 section: '25.6'
 status: finalized
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 WebView loader + Android Developers WebView, power and Android vitals docs retrieved 2026-10-25 + arXiv:2308.16734
+last_verified: '2026-12-11'
+last_source_verified_at: '2026-12-11'
+last_verified_against: AOSP android-17.0.0_r1 WebView loader, renderer APIs and BatteryStatsImpl; Android Developers WebView, Android vitals, Batterystats, Power Profiler and PowerMetric docs; arXiv:2308.16734v1; google/battery-historian archive state retrieved 2026-12-11
 confidence: medium
 tags:
 - webview
@@ -56,6 +56,14 @@ sources:
   path: https://source.android.com/docs/core/power/values
 - type: aosp
   path: frameworks/base/native/webview/loader/loader.cpp
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#powermetric
+- type: official
+  path: https://github.com/google/battery-historian
 - type: clipping-structure
   path: Clippings/Android 性能优化 - 原理：重新认识应用的速度优化.md
 - type: clipping-structure
@@ -64,6 +72,7 @@ sources:
   path: Clippings/Android 性能优化 - 缓存优化：冷热端分离+重排序，提升缓存命中率.md
 last_draft_polish_at: '2026-08-15T15:12:52+08:00'
 last_review_finalize_at: '2026-08-15T15:12:52+08:00'
+last_idle_audit_at: '2026-12-11T18:38:51+08:00'
 ---
 
 # Hybrid/WebView 功耗与原生化取舍
@@ -151,39 +160,46 @@ CPU 时间、网络传输、内存压力、页面驻留、后台活动和屏幕�
 
 实验前先固定这些条件：设备型号、系统版本、WebView provider 包版本、电量区间、亮度、刷新率、网络类型、账号状态、内容集合、广告开关、地理位置、温度起点和后台应用数量。条件固定之后，每次采样只改一个变量，避免把页面版本、网络波动和设备温升混在一起。
 
-下面这组命令建立一轮手工采样窗口，每个方案都重复执行同一套步骤。进程状态和资源缓存状态要分别控制：冷启动指应用或浏览器进程未驻留，热进程指目标进程仍在内存；缓存状态看 HTTP 缓存、WebView 缓存或离线包能否复用。条件允许时，把“冷/热进程 × 无/有缓存”四种组合都测一遍；报告里至少写清本轮采用的是哪种组合。
+手工采样分为准备、执行和取回数据三个阶段，各方案保持相同的操作与采样边界。进程状态和资源缓存状态要分别控制：冷启动指应用或浏览器进程未驻留，热进程指目标进程仍在内存；缓存状态看 HTTP 缓存、WebView 缓存或离线包能否复用。条件允许时，把“冷/热进程 × 无/有缓存”四种组合都测一遍；报告里至少写清采用的是哪种组合。
 
 <!-- gracker-diagram: a279-06-benchmark-cache-and-process-matrix -->
 ![冷暖进程与缓存命中是两个独立实验维度](../../assets/diagrams/ch25/a279-06-benchmark-cache-and-process-matrix.png)
 
 图：分别控制Cookie、HTTP、DOM storage、Service Worker和离线包；清了一层，其余层的清空状态仍要单独看。
 
+先通过 USB 连接设备，准备冷进程样本；热进程样本跳过 `force-stop`，保留已预热的目标进程。
+
 ```bash
+adb shell am force-stop com.example.app
 adb shell dumpsys batterystats --reset
 adb shell dumpsys netstats > netstats-before.txt
+```
 
-adb shell am force-stop com.example.app
-adb shell am start -n com.example.app/.MainActivity
+随后断开 USB 和其他充电来源，让设备使用电池供电，再从设备上启动应用，按固定步骤打开页面、滚动、停留、退出；自动化操作需要预先部署可在断开 USB 后运行的设备端脚本。[官方采集流程](https://developer.android.com/topic/performance/power/setup-battery-historian#gather-data)要求在这段使用期间断开供电，`BatteryStatsImpl.updateTimeBasesLocked()` 也按 `unplugged` 状态控制电池计时基准。只重置 `batterystats` 并保持 USB 充电，不能建立同样的电池用量采样窗口。记录操作起止时间，完成后再接回 USB 取回数据：
 
-# 执行固定脚本：打开页面、滚动、停留、退出。
+```bash
 adb shell dumpsys meminfo --package com.example.app > meminfo-after.txt
 adb shell dumpsys netstats > netstats-after.txt
 adb bugreport bugreport-hybrid-power.zip
 ```
 
+这里的 `meminfo-after.txt` 是接回 USB 后的退出态快照；要比较页面运行中的内存，应另设相同的页面内采样点，不能把退出态读数当成运行峰值。
+
 `netstats` 是累计统计，比较时按目标 UID 计算前后差值，直接比较两个完整文件的总字节数会得出错误结论。系统按时间区间聚合数据，最近一段统计可能尚未写入，读数时要把聚合与写入延迟考虑进去。Android 8 设备可能还在用旧网络记账实现，Android 17 设备使用的底层实现则是另一套；应用层基准统一通过 NetworkStats API（按 UID 查询网络流量）或 `dumpsys netstats` 取数，`/proc/net/xt_qtaguid/stats` 留给单设备排查，跨版本基准里绕开它。
 
 这组 `meminfo --package` 提供的是对应包的内存快照，覆盖到哪些独立 renderer 要另行确认；缺的部分用本地进程关联补齐，同时避免共享 renderer 重复计数。外部浏览器对照组要替换被测包名和启动入口，并记录浏览器主进程与 renderer；浏览器组的结果从浏览器进程自己采，`com.example.app` 的统计放不到那一组里。UID 网络统计、宿主内存快照与整机能量三者各管一段，直接相加或相互替代都会算错。
 
-这组数据要与 Perfetto、Android Studio [Power Profiler](https://developer.android.com/studio/profile/power-profiler) 或 Jetpack Macrobenchmark（宏基准测试框架）的 [`PowerMetric`](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#powermetric) 交叉使用。ODPM（On Device Power Rails Monitor，设备上的电源轨监测）按硬件子系统记录整机能耗，归因只到子系统这一层；`PowerMetric` 也一样——它仍是实验性 API，返回的同样是整机能耗，当前官方支持 Pixel 6、Pixel 6 Pro 及更新的实体 Pixel 设备。使用整机能耗工具时，把其他进程、温度与屏幕状态一并固定。
+这组数据要与 Perfetto、Android Studio [Power Profiler](https://developer.android.com/studio/profile/power-profiler) 或 Jetpack Macrobenchmark（宏基准测试框架）的 [`PowerMetric`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric) 交叉使用。ODPM（On Device Power Rails Monitor，设备上的电源轨监测）按硬件子系统记录整机能耗，归因只到子系统这一层。Power Profiler 的电源轨数据要求 Android 10（API 29）及以上、Pixel 6 或更新的 Pixel 设备，可用电源轨因设备而异。
 
-Battery Historian 已进入维护尾声，读旧 Batterystats 记录时还能用；新基准平台的中心工具要另外选。
+`PowerMetric` 自 Macrobenchmark 1.2.0 提供，要求 API 29+，仍是实验性 API。高精度的 `Type.Energy` / `Type.Power` 分别记录能量与功率，官方硬件范围为 Pixel 6、Pixel 6 Pro 及更新的实体 Pixel 设备；Macrobenchmark 1.3.0+ 可先用 `deviceSupportsHighPrecisionTracking()` 检查支持情况。不支持高精度模式时，可检查并选用 `Type.Battery` 记录整机电荷变化，其 mAh 读数不能直接当成能量；使用前还要检查 `deviceBatteryHasMinimumCharge()`（1.3.0+）。这些模式都没有把消耗直接归到单个应用，测量时要控制其他进程、温度与屏幕状态。
+
+Battery Historian 的[上游仓库已归档](https://github.com/google/battery-historian)，读旧 Batterystats 记录时还能用；新基准平台不宜把它作为持续维护的中心工具。
 
 各指标按以下口径记录：
 
 | 指标 | 采集方式 | 用途 | 判读边界 |
 | --- | --- | --- | --- |
-| 整机能耗 | Power Profiler、Macrobenchmark `PowerMetric`、外部功率计 | 对比同机同脚本的能量变化 | `PowerMetric`/ODPM 是整机数据，外部功率计还要控制 USB 供电 |
+| 整机能耗 | Power Profiler、Macrobenchmark `PowerMetric` 的 `Type.Energy` 模式、外部功率计 | 对比同机同脚本的能量变化 | 电源轨数据是整机数据，`Type.Battery` 的电荷变化须另记；外部功率计还要控制 USB 供电 |
 | UID 功耗归因 | `BatteryStats` / `BatteryUsageStats`（查询电池用量估算的 API） | 判断 CPU、网络、WakeLock（阻止 CPU 过早休眠的唤醒锁）等责任归属 | 依赖设备统计与功耗模型，不等于电流实测 |
 | CPU 时间 | Perfetto、`simpleperf`（Android 原生 CPU 采样工具）、`top -H`、`/proc/<pid>/stat` | 判断脚本、布局、解码和桥调用成本 | 要覆盖应用与 renderer 进程，并按线程分析 |
 | 内存 | `dumpsys meminfo`、Perfetto 内存计数器 | 观察应用、renderer、图形与原生（native）内存增长 | PSS/RSS 不等于泄漏结论，虚拟地址 reservation 也不能算作物理占用 |
@@ -287,6 +303,9 @@ Hybrid/WebView 功耗要按页面、provider 与设备分组记录；同一内�
 - [AOSP: Measure power values](https://source.android.com/docs/core/power/values)
 - [AOSP: Power Stats HAL](https://source.android.com/docs/core/power/power-stats-hal)
 - [Android Developers: Macrobenchmark PowerMetric](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#powermetric)
+- [Android Developers: PowerMetric API（类型与可用性）](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric)
+- [AOSP Android 17: BatteryStatsImpl（电池供电计时基准）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java)
+- [Google: Battery Historian 上游仓库（已归档）](https://github.com/google/battery-historian)
 - [AOSP Android 17: frameworks/base/native/webview/loader/loader.cpp](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/native/webview/loader/loader.cpp)
 - [Android Developers: Power Profiler](https://developer.android.com/studio/profile/power-profiler)
 - [Android Developers: Access native APIs with JavaScript bridge](https://developer.android.com/develop/ui/views/layout/webapps/native-api-access-jsbridge)
