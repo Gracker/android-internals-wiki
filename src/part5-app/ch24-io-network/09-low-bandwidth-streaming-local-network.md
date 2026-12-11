@@ -127,9 +127,9 @@ Android 平台分三步向应用公开相关信号：
 | Android 16 / API 36 | `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED`；卫星管理器公开类型 | 网络是否受带宽约束；卫星状态监听受权限约束 |
 | Android 16 QPR2 至 Android 17 | constrained satellite network（约束卫星网络）产品能力与应用显式接入 | 在 `AndroidManifest.xml` 中声明已优化的应用，可以在仅有约束卫星网络时使用数据 |
 
-[`NetworkCapabilities.java`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/NetworkCapabilities.java) 中定义了 `TRANSPORT_SATELLITE = 10` 和 `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED = 37`，前者在 API 35 / U 扩展 12 公开，后者在 API 36 / U 扩展 16 公开。Android 17 功能页说明，约束卫星网络支持随 Android 16 QPR2 上线，17 延续并记录了这项能力。
+表里的 `TRANSPORT_SATELLITE = 10` 和 `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED = 37` 都定义在 [`NetworkCapabilities.java`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/NetworkCapabilities.java) 中：前者在 API 35 / U 扩展 12 公开，后者在 API 36 / U 扩展 16 公开。Android 17 功能页说明，约束卫星网络支持随 Android 16 QPR2 上线，17 延续并记录了这项能力。
 
-这两个信号各描述一个属性，放在一起用会出现下面几种情况：
+这两个信号各描述一个属性，我们分开读；放在一起用，会出现下面几种情况：
 
 - `hasTransport(TRANSPORT_SATELLITE)` 表示网络使用卫星传输。
 - 缺少 `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED` 表示网络受带宽约束。
@@ -160,7 +160,7 @@ Android 应用默认绕开约束卫星网络，完成数据预算适配之后，
 
 `INTERNET` 用于联网，`ACCESS_NETWORK_STATE` 用于注册网络回调；`android:value` 要替换为应用包名。根据 [`constrained satellite networks` 指南](https://developer.android.com/develop/connectivity/satellite/constrained-networks)，这项声明允许应用在约束卫星网络是唯一网络时使用该网络，也让系统设置页能够识别已经优化的应用。声明只说明应用一侧完成了适配；设备是否具备卫星功能、用户是否订阅、运营商是否放行、当前位置有没有覆盖，都要另行确认。
 
-遥测事件是应用为分析运行情况而记录并上传的行为或性能数据。这项元数据要由宿主应用自己加入：声明代表完整应用已经控制数据量和访问频率，而图片、视频、遥测事件和后台任务都握在宿主手里，网络库替它作不了这个承诺。
+这项元数据要由宿主应用自己加入。声明代表的是完整应用已经控制数据量和访问频率，而图片、视频、后台任务和遥测事件（应用为分析运行情况而记录并上传的行为或性能数据）都握在宿主手里，网络库替它作不了这个承诺。
 
 
 ### 以“最佳匹配网络”驱动应用预算
@@ -311,7 +311,7 @@ class ConstrainedNetworkMonitor(
 
 `NetworkRequest.Builder` 默认只匹配“不受带宽约束”的网络，代码里显式移除该能力，约束网络才能进入匹配范围。
 
-`onAvailable()` 先发布 `null` 使旧网络预算失效，消费者此时应暂停依赖预算的自动传输；随后等按序到达的 `onCapabilitiesChanged()`，再等 `onBlockedStatusChanged()` 报告的应用身份限制状态，两样都到齐才发布快照，避免回调与同步查询读取到不同时间点的状态；UID 是系统分配给应用的 Linux 用户标识，这里的 `blocked` 状态表示系统当前限制该 UID 使用这条网络。
+`onAvailable()` 先发布 `null`，让旧网络预算失效，消费者此时应暂停依赖预算的自动传输。接下来按序到达的是 `onCapabilitiesChanged()`，然后是 `onBlockedStatusChanged()` 报告的应用身份限制状态，两样都到齐才发布快照，避免回调与同步查询读取到不同时间点的状态。UID 是系统分配给应用的 Linux 用户标识，这里的 `blocked` 状态表示系统当前限制该 UID 使用这条网络。
 
 
 自动传输还要确认网络已通过公网验证、没有暂停，且当前 UID 未被限制。`onLost()` 只清除当前网络，防止旧网络的丢失事件覆盖刚出现的新网络。
@@ -320,7 +320,7 @@ class ConstrainedNetworkMonitor(
 
 这段实现面向 Android 17；放到旧系统上要同时核对编译 SDK、设备 API 级别与 SDK 扩展版本：编译 SDK 决定代码能否引用符号，API 级别和扩展版本决定运行设备是否提供该能力。不支持该能力的平台继续使用默认网络回调和应用实测指标。官方指南允许在较低版本上直接使用常量数值，但项目若没有跨 QPR 验证环境，这些数值就留在适配层，别放进业务逻辑。另外，Android 16 设备注册回调时要按官方建议处理 `ConnectivityManager` 抛出的异常。
 
-`registerBestMatchingNetworkCallback()` 反映的是请求的最佳匹配网络。若应用把某个 `Network` 显式绑定到专用客户端，我们应读取该绑定网络自己的能力，全局快照照搬过去会出错。请求还保留默认的 `NOT_VPN` 等能力，最佳匹配结果不保证就是应用默认网络或某个现有套接字的实际路径。VPN 场景不能把这个非 VPN 候选快照直接当作隧道真实预算；应结合默认网络回调、绑定关系和实际路径验证，测试覆盖 VPN 开关。
+另外，`registerBestMatchingNetworkCallback()` 反映的是请求的最佳匹配网络。若应用把某个 `Network` 显式绑定到专用客户端，我们应读取该绑定网络自己的能力，全局快照照搬过去会出错。请求还保留默认的 `NOT_VPN` 等能力，最佳匹配结果不保证就是应用默认网络或某个现有套接字的实际路径。VPN 场景下，这个非 VPN 候选快照只能当参考，隧道真实预算要结合默认网络回调、绑定关系和实际路径验证，测试覆盖 VPN 开关。
 
 ### NTN（非地面网络） 状态与数据网络能力的分工
 
@@ -369,7 +369,7 @@ NTN 是 non-terrestrial network，即非地面网络。Android 15 的 [`ServiceS
 
 连续失败后，我们逐步延长等待时间，这就是重试退避；再在等待时间上加一点随机偏移，让大量设备错开同一时刻再次请求，这个偏移常称为随机抖动。退避状态按主机、接口和业务队列隔离。HTTP 429 表示请求过多，503 表示服务暂时不可用，这两类要和网络不可达分别记录；TLS 证书错误、身份验证（鉴权）失败和业务校验失败则要另行处理，网络重试帮不上忙。应用从无网络恢复时也别同时启动所有队列，调度器应按优先级分批提交。
 
-Android 后台任务框架 WorkManager 的 `UNMETERED` 约束只表示网络不按流量计费，表达不了 `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED`。所以 WorkManager 批量任务开始传输前，需要再次读取应用保存的网络预算；发现约束网络后结束本次工作或延后执行，同时避免反复重新入队造成额外唤醒。
+Android 后台任务框架 WorkManager 的 `UNMETERED` 约束只表示网络不按流量计费，和 `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED` 这个能力位是两回事。所以 WorkManager 批量任务开始传输前，需要再次读取应用保存的网络预算；发现约束网络后结束本次工作或延后执行，同时避免反复重新入队造成额外唤醒。
 
 <!-- gracker-diagram: a269-05-retry-eligibility-and-deadline -->
 ![重试受幂等、服务端退避和任务期限约束](../../assets/diagrams/ch24/a269-05-retry-eligibility-and-deadline.png)
@@ -396,7 +396,7 @@ FCM HTTP v1 的 Android 配置支持 `bandwidth_constrained_ok`。项目内可�
 }
 ```
 
-这个片段是发不进 FCM HTTP v1 的：`fid` 表示 Firebase Installation ID（Firebase 安装标识符），而 HTTP v1 的 `Message` 目标应使用注册令牌 `token`、主题 `topic` 或条件 `condition`。保留它是为了帮助维护者识别旧配置；键名要按当前接口定义改写，直接照抄进生产请求是行不通的。
+这个片段是发不进 FCM HTTP v1 的：`fid` 表示 Firebase Installation ID（Firebase 安装标识符），而 HTTP v1 的 `Message` 目标应使用注册令牌 `token`、主题 `topic` 或条件 `condition`。保留它是为了帮助维护者识别旧配置；键名要按当前接口定义改写后再放进生产请求。
 
 按当前 FCM HTTP v1 接口定义，向一个设备注册令牌发送低带宽提示可写成：
 
@@ -418,7 +418,7 @@ FCM HTTP v1 的 Android 配置支持 `bandwidth_constrained_ok`。项目内可�
 
 `bandwidth_constrained_ok` 位于 `message.android`。未设置时，Android 约束卫星网络指南说明消息会等待非约束网络再投递。这个标记只用于已适配低数据模式、且用户需要及时知道的轻量消息；数据载荷保留资源标识，让客户端按当前预算决定是否获取详情。
 
-当前 FCM HTTP v1 配置还提供 `restricted_satellite_ok`，Firebase Admin Node.js SDK 中对应 [`restrictedSatelliteOk`](https://firebase.google.com/docs/reference/admin/node/firebase-admin.messaging.androidconfig#restrictedSatelliteOk)；它表示消息可在受限卫星网络上投递。Admin SDK 中 `bandwidth_constrained_ok` 对应的属性名是 `bandwidthConstrainedOk`。带宽约束网络与受限卫星网络是两类投递条件，后者能否使用还取决于运营商设置和设备型号。服务端应按实际接入的产品选择开启范围，给所有推送一并开启是要避免的。
+当前 FCM HTTP v1 配置还提供 `restricted_satellite_ok`，Firebase Admin Node.js SDK 中对应 [`restrictedSatelliteOk`](https://firebase.google.com/docs/reference/admin/node/firebase-admin.messaging.androidconfig#restrictedSatelliteOk)；它表示消息可在受限卫星网络上投递。Admin SDK 中 `bandwidth_constrained_ok` 对应的属性名是 `bandwidthConstrainedOk`。带宽约束网络与受限卫星网络是两类投递条件，后者能否使用还取决于运营商设置和设备型号。服务端应按实际接入的产品选择开启范围，其余推送保持关闭。
 
 `FCM_REGISTRATION_TOKEN` 要替换为目标应用实例的 FCM 注册令牌。`collapse_key` 是折叠键：同一设备上属于同一组、尚未投递的旧消息可以由新消息替代，适合“只需最新状态”的提示。TTL（time to live，存活时间）决定 FCM 最长为发送端保留消息多久。两者都要按消息语义设置，避免网络恢复后集中投递已经过期的通知。
 
@@ -471,7 +471,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 
 平台元数据只表明应用已经按低数据预算适配；运营商仍可按设备、套餐、地区、覆盖和合作范围决定服务可用性。T-Mobile 的 [`T-Satellite` 服务页](https://www.t-mobile.com/coverage/satellite-phone-service) 和 [应用扩展公告](https://www.t-mobile.com/news/network/t-satellite-data-ready-app-expansion)可以用于了解一个商用产品的限制；其他 Android 卫星网络是否采用相同的受支持应用列表、速度或应用类别，要逐家确认。
 
-客户端应根据平台能力控制数据预算，再由服务端功能配置决定自家功能是否开放。一家运营商的公开列表推不出其他运营商的状态；应用清单声明也只代表应用侧完成了适配，界面别把它显示成“服务已经开通”。
+落到客户端，我们按平台能力控制数据预算，再由服务端功能配置决定自家功能是否开放；一家运营商的公开列表只能说明它自己的状态。应用清单声明只代表应用侧完成了适配，界面上的“服务已经开通”要另有依据。
 
 ### 观测数据的分层与隐私
 
@@ -501,7 +501,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 - FCM 提示只触发轻量拉取，不自动启动大同步；
 - 缓存界面在本地保存、发送中、确认和失败之间正确转换。
 
-集成测试使用可控的服务端延迟、限速、断连和错误响应，验证请求往返次数、字节数、超时与退避。平台回调可以由测试替身模拟；测试替身是行为可控、用于代替真实系统组件的实现。设备验收仍需要支持该服务的设备、系统版本和运营商网络。只模拟一个 `TRANSPORT_SATELLITE` 标志，覆盖不到真实卫星链路的网关、覆盖变化与访问控制。
+过了单元测试，下一步是集成测试：用可控的服务端延迟、限速、断连和错误响应，验证请求往返次数、字节数、超时与退避。平台回调可以由测试替身模拟；测试替身是行为可控、用于代替真实系统组件的实现。设备验收仍需要支持该服务的设备、系统版本和运营商网络：只模拟一个 `TRANSPORT_SATELLITE` 标志，覆盖不到真实卫星链路的网关、覆盖变化与访问控制。
 
 上线门槛来自应用现有目标和实验基线；基线是改动前的历史数据或同一实验中的对照组：
 
@@ -511,7 +511,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 - 从约束网络切回普通网络后，队列分批恢复，不在短时间内集中发出大量请求；
 - HTTPDNS、推送和业务服务任一不可用时，队列仍能保持可恢复状态。
 
-不存在通用的吞吐、时延或重试阈值。卫星产品、地区和业务差异很大，脱离测试条件的固定数字没有参考价值。每个阈值都要附带设备、运营商、网络状态、样本量和业务载荷。
+卫星产品、地区和业务差异很大，吞吐、时延或重试阈值因此没有通用值；脱离测试条件的固定数字没有参考价值。每个阈值都要附带设备、运营商、网络状态、样本量和业务载荷。
 
 ### 工程检查清单
 
@@ -586,7 +586,7 @@ Android 17 为 `SubscriptionInfo` 增加了两个读取接口：
 - `getStreamingAppMaxDownlinkKbps()`：流媒体应用在该订阅上的最大下行速率。
 - `getStreamingAppMaxUplinkKbps()`：流媒体应用在该订阅上的最大上行速率。
 
-单位均为 Kbps（kilobits per second，每秒千比特），语义来自移动通信行业组织 GSMA 的 TS.43 服务配置规范。运营商未提供该值或该值不适用时，接口返回 `SubscriptionPlan.BITRATE_UNKNOWN`；在 API 37 的公开签名中，该常量为 `-1L`。运营商上限表达数据计划或运营商策略。播放器测得的端到端吞吐、服务器供给能力、无线传输状态和设备解码能力仍要单独测量。
+单位均为 Kbps（kilobits per second，每秒千比特），语义来自移动通信行业组织 GSMA 的 TS.43 服务配置规范。运营商未提供该值或该值不适用时，接口返回 `SubscriptionPlan.BITRATE_UNKNOWN`；在 API 37 的公开签名中，该常量为 `-1L`。我们读到的是数据计划或运营商策略给出的上限。播放器测得的端到端吞吐、服务器供给能力、无线传输状态和设备解码能力仍要单独测量。
 
 读取订阅列表还有两个前提：
 
@@ -656,16 +656,16 @@ fun readDefaultDataStreamingPlanLimit(
 
 这段代码读不出上限就返回 `null`，默认码率仍交给调用方：收到 `null` 后继续使用经过验证的初始质量和实时吞吐估计。
 
-默认数据订阅只表示用户配置的默认项，可能不同于当前承载蜂窝互联网流量的活动数据订阅。机会型订阅是系统在条件合适时临时选用的辅助蜂窝订阅；支持这种订阅或自动数据切换的应用，应优先读取 `SubscriptionManager.getActiveDataSubscriptionId()`，并在 `TelephonyCallback.ActiveDataSubscriptionIdListener` 通知后重新计算。注册这个回调同样需要 `READ_PHONE_STATE` 或运营商特权。
+默认数据订阅只表示用户配置的默认项，它可能不同于当前承载蜂窝互联网流量的活动数据订阅。机会型订阅是系统在条件合适时临时选用的辅助蜂窝订阅。支持这种订阅或自动数据切换的应用，应优先读取 `SubscriptionManager.getActiveDataSubscriptionId()`，并在 `TelephonyCallback.ActiveDataSubscriptionIdListener` 通知后重新计算；注册这个回调同样需要 `READ_PHONE_STATE` 或运营商特权。
 
-Wi-Fi、虚拟专用网络（VPN）、企业专用网络，以及应用主动绑定的其他 `Network`，都不适用默认订阅值。若应用请求了指定订阅的蜂窝网络，应在请求网络时自行保留订阅 ID；`NetworkCapabilities.getSubscriptionIds()` 也指望不上，系统只为持有 `NETWORK_FACTORY` 特权的调用方填充该字段。确认不了媒体流量由哪份订阅承载时，忽略运营商上限比误用另一张 SIM 的值更稳妥。
+Wi-Fi、虚拟专用网络（VPN）、企业专用网络，以及应用主动绑定的其他 `Network`，都不适用默认订阅值。若应用请求了指定订阅的蜂窝网络，应在请求网络时自行保留订阅 ID；`NetworkCapabilities.getSubscriptionIds()` 帮不上这个忙，系统只为持有 `NETWORK_FACTORY` 特权的调用方填充该字段。确认不了媒体流量由哪份订阅承载时，忽略运营商上限比误用另一张 SIM 的值更稳妥。
 
-默认或活动数据订阅变化、飞行模式恢复以及媒体连接从 Wi-Fi 切到蜂窝时，都要重新计算。`subscriptionId` 只在设备本地用于匹配，当作稳定用户标识上传是靠不住的。
+默认或活动数据订阅变化、飞行模式恢复以及媒体连接从 Wi-Fi 切到蜂窝时，我们都要重新计算。`subscriptionId` 只在设备本地用于匹配，当作稳定用户标识上传是靠不住的。
 
 
 ### 把运营商上限接入 ABR
 
-ABR 至少有三类输入。Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现；`BandwidthMeter` 是 Media3 根据近期媒体传输样本估算可用带宽的组件。
+把运营商上限接进 ABR 之前，我们先把 ABR 的输入理清楚：至少有三类，见下表。Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现；`BandwidthMeter` 是 Media3 根据近期媒体传输样本估算可用带宽的组件。
 
 | 输入 | 含义 | 更新时机 | 适合影响 |
 | --- | --- | --- | --- |
@@ -673,7 +673,7 @@ ABR 至少有三类输入。Media3 是 AndroidX 的媒体播放库，ExoPlayer �
 | `BandwidthMeter` 估计 | 最近媒体传输样本推导的可用吞吐 | 分片传输持续更新 | 播放中的升降档 |
 | 缓冲与播放状态 | 已缓冲时长、卡顿、直播延迟和解码能力 | 播放会话内更新 | 是否允许升档、是否快速降档 |
 
-2026-10-25 核对的 Media3 API 参考中，`AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION` 为 `0.7f`，表示轨道选择默认只使用估算带宽的 70%；`DefaultBandwidthMeter.DEFAULT_INITIAL_BITRATE_ESTIMATE` 为 `1_000_000` bps（bits per second，每秒比特），用于离线或网络类型未知时的初始估计。两者都是库版本相关的默认参数，性能基线必须记录播放器和 Media3 的精确版本。
+2026-10-25 核对的 Media3 API 参考中，`AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION` 为 `0.7f`，表示轨道选择默认只使用估算带宽的 70%；`DefaultBandwidthMeter.DEFAULT_INITIAL_BITRATE_ESTIMATE` 为 `1_000_000` bps（bits per second，每秒比特），用于离线或网络类型未知时的初始估计。这两个值都是库版本相关的默认参数，所以我们做性能基线时必须记录播放器和 Media3 的精确版本。
 
 运营商上限覆盖的是一轮完整的媒体会话，视频轨道只占其中一部分：音频、封装格式、媒体清单、加密、请求头、重传和质量探测都要从这份预算里出。候选轨道是同一内容提供的不同码率或分辨率版本。我们按下面的顺序处理：
 
@@ -682,14 +682,14 @@ ABR 至少有三类输入。Media3 是 AndroidX 的媒体播放库，ExoPlayer �
 3. 使用该预算过滤候选轨道或约束编码器目标。
 4. 仍由实时吞吐、缓冲状态和解码能力在剩余候选中选择。
 
-运营商上限和 `DefaultBandwidthMeter` 的采样结果应作为两个独立输入。合并成一个数会混淆数据计划允许的速率与当前路径测得的吞吐，网络切换后的估计也会失真。
+运营商上限和 `DefaultBandwidthMeter` 的采样结果应作为两个独立输入。我们把它们合并成一个数的话，数据计划允许的速率和当前路径测得的吞吐就会混在一起，网络切换后的估计也会失真。
 
 <!-- gracker-diagram: a269-09-media-plan-and-abr -->
 ![运营商上限约束候选而实时ABR继续择档](../../assets/diagrams/ch24/a269-09-media-plan-and-abr.png)
 
 图：计划上限、路径测量和缓冲是不同输入；库默认 0.7 与 1Mbps 是参数，不是普适性能目标。
 
-点播与直播下行可以约束候选视频轨道，RTC 或直播推流则使用上行接口约束编码目标。信令、小型控制请求和鉴权走控制路径，不应被直接设成视频轨道或编码器的码率目标；它们仍消耗整体网络流量和链路容量，应在应用数据预算中预留成本。上行速率未知不等于禁止建连。
+点播与直播下行可以约束候选视频轨道，RTC 或直播推流则使用上行接口约束编码目标。信令、小型控制请求和鉴权走控制路径，不应被直接设成视频轨道或编码器的码率目标；它们仍消耗整体网络流量和链路容量，应在应用数据预算中预留成本。上行速率未知时，应用仍然可以建连。
 
 若服务端参与清晰度选择，客户端只需上传离散的预算档位或受控区间。服务端仍要保留兼容的媒体清单和切换能力。HLS 和 DASH 是两种常见的分段流媒体协议，它们用媒体清单列出可选轨道；一次上报只反映当时的预算，低质量轨道要继续保留。
 
@@ -697,13 +697,13 @@ ABR 至少有三类输入。Media3 是 AndroidX 的媒体播放库，ExoPlayer �
 
 ### 本地网络的界定范围
 
-本地网络保护作用于具有广播或组播能力的 Wi-Fi、以太网等接口，不包含蜂窝无线广域网（WWAN）或 VPN 连接。官方范围比 RFC 1918 私有 IPv4 地址更广：
+本地网络保护作用于具有广播或组播能力的 Wi-Fi、以太网等接口，不包含蜂窝无线广域网（WWAN）或 VPN 连接。判断某个地址受不受保护之前，我们先把官方界定的范围过一遍；它比 RFC 1918 私有 IPv4 地址更广：
 
 - IPv4 链路本地地址、运营商级网络地址转换（CGNAT）使用的 `100.64.0.0/10` 共享地址，以及 RFC 1918 私有地址。
 - IPv6 链路本地地址、直连路由、Thread 等存根网络和多子网。存根网络只连接上级网络，不转发其他网络之间的流量；这里的 Thread 是面向物联网设备的低功耗网状网络协议，不是程序线程。
 - IPv4/IPv6 组播地址以及 IPv4 广播地址。组播把数据发给加入同一组的一批接收者，广播则面向同一广播域内的所有设备。
 
-应用判断要不要权限时，只看 `192.168.x.x` 前缀是会漏的。以下行为都落在影响范围内：
+应用判断要不要权限时，要按上面这几类地址范围来核对，`192.168.x.x` 只是其中一种。以下行为都落在影响范围内：
 
 - mDNS、SSDP、`.local` 名称解析；
 - 局域网 HTTP、OkHttp 或 Cronet 访问本地地址、WebView 内的本地请求；
@@ -711,7 +711,7 @@ ABR 至少有三类输入。Media3 是 AndroidX 的媒体播放库，ExoPlayer �
 
 WebView 沿用宿主应用的权限状态。
 
-系统配置的 DNS 服务器位于本地网络时，发往其 53 端口的域名解析流量属于官方列出的例外。这个例外只保证系统 DNS 可用，不允许应用绕过权限访问其他本地 DNS 服务或端口。
+系统配置的 DNS 服务器位于本地网络时，发往其 53 端口的域名解析流量属于官方列出的例外。这个例外只保证系统 DNS 可用；应用要访问其他本地 DNS 服务或端口，仍然需要相应权限。
 
 
 ### Android 16 到 Android 17 的迁移
@@ -738,7 +738,7 @@ adb reboot
 
 #### 路径一：系统设备选择器
 
-只需要连接用户明确选择的一台设备时，优先使用系统代为发现和授权的路径：
+如果我们只需要连接用户明确选择的一台设备，优先走系统代为发现和授权的路径：
 
 - Google Cast 场景可使用 Output Switcher，也就是系统提供的媒体输出设备面板。
 - 基于 DNS 的服务发现（DNS-SD）场景可使用 `DiscoveryRequest.FLAG_SHOW_PICKER`；mDNS 常用来在局域网内承载 DNS-SD 查询。
@@ -844,7 +844,7 @@ private fun startLanFeature() {
 
 Android 17 官方迁移文档把 `android_getnetworkblockedreason(sockFd)` 称为 NDK API。C/C++ 网络代码可在 TCP 套接字失败后查询它。只有返回 `ANDROID_NETWORK_BLOCKED_REASON_LNP`，才能把该连接归因到本地网络保护（Local Network Protection，LNP）。
 
-截至 2026-10-25，NDK 的 [Networking 公开参考](https://developer.android.com/ndk/reference/group/networking) 已列出该符号及 `NetworkBlockedReason`，声明位于 `android/multinetwork.h`。查询会返回并清除套接字已记录的阻断原因；负值表示 POSIX 错误，`NONE` 也可能只是没有可用记录。网络库仍应按构建所用 NDK、部署设备与符号可用性选择兼容链接方式，不能由当前文档反推旧设备都可直接链接。普通 Java/Kotlin TCP 超时没有同等精确的公开错误码，见到超时就归成权限拒绝属于误判。
+截至 2026-10-25，NDK 的 [Networking 公开参考](https://developer.android.com/ndk/reference/group/networking) 已列出该符号及 `NetworkBlockedReason`，声明位于 `android/multinetwork.h`。查询会返回并清除套接字已记录的阻断原因；负值表示 POSIX 错误，`NONE` 也可能只是没有可用记录。网络库仍应按构建所用 NDK、部署设备与符号可用性选择兼容链接方式；旧设备能否直接链接，要按这几个条件分别确认。普通 Java/Kotlin TCP 超时没有同等精确的公开错误码，见到超时就归成权限拒绝属于误判。
 
 `android-17.0.0_r1` 的实现里有两处可以直接核对：
 
@@ -872,7 +872,7 @@ Android 17 官方迁移文档把 `android_getnetworkblockedreason(sockFd)` 称�
 
 本地网络权限被拒绝时，受影响的是局域网路径，让所有互联网请求跟着降级就扩大了范围；蜂窝数据计划上限同样管不到 Wi-Fi 局域网控制。
 
-Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`。这项配置只对已经集成 ECH 的网络库生效，远端服务器也必须发布可用配置；HttpEngine、WebView 或 OkHttp 等库的具体版本仍需单独确认。未获得可用 ECH 配置时，支持该机制的客户端可能发送内容随机的 ECH GREASE 扩展，避免中间设备只接受未携带该扩展的固定握手格式。GREASE 的出现不能证明服务器接受了真正的 ECH；已有配置被拒绝后的重试还必须遵守对应网络库的验证规则。
+Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`。这项配置只对已经集成 ECH 的网络库生效，远端服务器也必须发布可用配置；HttpEngine、WebView 或 OkHttp 等库的具体版本仍需单独确认。未获得可用 ECH 配置时，支持该机制的客户端可能发送内容随机的 ECH GREASE 扩展，避免中间设备只接受未携带该扩展的固定握手格式。单凭 GREASE 的出现，我们还确认不了服务器是否接受了真正的 ECH；已有配置被拒绝后的重试还必须遵守对应网络库的验证规则。
 
 `<domainEncryption>` 控制全局或指定域名的 ECH 模式，它不授予局域网访问，也不改变 `ACCESS_LOCAL_NETWORK` 的判定。相关配置细节见 [24.6 HTTP/2、HTTP/3、gRPC 与 ECH](06-http2-http3-grpc-ech.md)。
 
@@ -916,7 +916,7 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 <!-- gracker-diagram: a269-15-network-to-ui-delay -->
 ![数据到达、播放器消费与界面提交分别计时](../../assets/diagrams/ch24/a269-15-network-to-ui-delay.png)
 
-图：网络已经完成后，线程排队、播放器处理和主线程提交仍可增加用户等待；分别记录边界。
+图：网络已经完成后，线程排队、播放器处理和主线程提交仍可增加用户等待；分别记录各阶段的时间点。
 
 ### `android-17.0.0_r1` 源码锚点
 
