@@ -109,13 +109,13 @@ CI（Continuous Integration，持续集成） 回归闸门要跑在专用物理�
 
 用户设备分层按线上机型、SoC（System on Chip，系统级芯片）、RAM 和 Android 版本的分布取样，用于周期性兼容验证。PR（Pull Request，代码合并请求） 级的细微回归，我们尽量在同一台参考设备上比较基线与候选版本；跨设备的结果服务于分层覆盖，百分比差值留给同机比较。
 
-系统镜像选量产配置的 user 构建，或经过验证、保留了调试能力的 userdebug 构建。面向平台开发的 eng 构建、debuggable 目标包、代码覆盖率和 method tracing（逐方法记录调用轨迹） 都会改变执行路径，被测目标里要把它们排除在外。
+系统镜像选量产配置的 user 构建，或经过验证、保留了调试能力的 userdebug 构建。面向平台开发的 eng 构建、debuggable 目标包、代码覆盖率和 method tracing（逐方法记录调用轨迹） 都会改变执行路径，被测目标要避开这些配置。
 
 Macrobenchmark 的目标应用要尽量接近 release：`debuggable=false`；启用 `<profileable android:shell="true" />`，让 shell 工具在不打开调试模式时也能采集性能数据；R8 代码优化和资源压缩配置与发布保持一致；再带上 ProfileInstaller，负责安装 Baseline Profile（随安装包提供的热点方法和类规则清单）。
 
 ### 存储与数据状态
 
-存储剩余空间会影响文件系统回收、数据库、安装和 dexopt（ART 对 DEX 字节码的验证与编译优化）。适用于所有设备的统一“至少空闲百分比”，Android 并没有提供；测试池要通过试运行确定自己的拒测线，报告里同时保存可用字节、总容量，以及当时有没有明显的后台 I/O。
+存储剩余空间会影响文件系统回收、数据库、安装和 dexopt（ART 对 DEX 字节码的验证与编译优化）。Android 没有为所有设备给出统一的“至少空闲百分比”，所以测试池要通过试运行确定自己的拒测线；报告里我们同时保存可用字节、总容量，以及当时有没有明显的后台 I/O。
 
 
 下面这些状态要逐项定义，一句“清缓存”把它们的差别全抹平了：
@@ -127,7 +127,7 @@ Macrobenchmark 的目标应用要尽量接近 release：`debuggable=false`；启
 - 进程、Activity 与 task 是否存在；
 - 测试数据是否固定并完成准备。
 
-`StartupMode.COLD` 会在每轮正式启动前终止目标进程；固定 1.4.1 的实现还尝试清理 shader cache 和内核页缓存，成功程度需按版本、设备支持与日志核对——报告里写“完全冷缓存”之前，先在日志里找到清理成功的依据。业务数据、登录和全新安装语义仍需另行定义。
+`StartupMode.COLD` 会在每轮正式启动前终止目标进程；固定 1.4.1 的实现还尝试清理 shader cache 和内核页缓存，清理成功的程度要按版本、设备支持与日志核对。所以我们在报告里写“完全冷缓存”之前，先在日志里找到清理成功的依据。业务数据、登录和全新安装语义仍需另行定义。
 
 编译重置也可能影响数据：该版在 API 34+ 用 verify 与 clear-app-profiles；API 24～33 的 root 会话走编译 reset，非 root 则卸载重装且不保留 App data。所有模式的状态准备都要把这一步算进去；`None()` 走的也是上面这些平台路径，照样可能动到数据。
 
@@ -148,7 +148,7 @@ Macrobenchmark 的目标应用要尽量接近 release：`debuggable=false`；启
 4. 超出门控条件时暂停并冷却，样本标记为环境无效；
 5. 保存每次运行的起止热状态与冷却时间。
 
-`cmd thermalservice override-status` 改写 `ThermalManagerService` 暴露的状态并通知 Framework，依赖这一状态的上层策略可能随之响应；Thermal HAL、内核和厂商引擎的真实热控制照常运转。拿覆盖后的状态制造“未降频”的性能基准，得到的数字只反映被改写的状态。测试回调后要执行对应 `reset`，并重新验收环境；至于传感器温度和 headroom 预测有没有被改写，要另外核对。
+`cmd thermalservice override-status` 改写 `ThermalManagerService` 暴露的状态并通知 Framework，依赖这一状态的上层策略可能随之响应；Thermal HAL、内核和厂商引擎的真实热控制照常运转。拿覆盖后的状态制造“未降频”的性能基准，得到的数字只反映被改写的状态。测试回调后我们要执行对应 `reset`，并重新验收环境；至于传感器温度和 headroom 预测有没有被改写，要另外核对。
 
 ### 峰值路径与热稳定态
 
@@ -166,7 +166,7 @@ Macrobenchmark 的目标应用要尽量接近 release：`debuggable=false`；启
 
 AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定版本的错误策略处理。低电量与充电状态都可能影响性能，充电又可能增加发热；“所有设备接电后必然限制大核”并不是统一的平台保证，具体行为以参考机日志和校准数据为准。
 
-供电协议要在测试池内固定下来，比如在规定电量范围内断电跑一组测试，或使用带充电控制的设备架。协议本身可以各选各的，但基线与候选版本必须遵循同一套，并保存：
+我们要在测试池内固定供电协议，比如在规定电量范围内断电跑一组测试，或使用带充电控制的设备架。协议本身可以各选各的，但基线与候选版本必须遵循同一套，并保存：
 
 - 测试前后电量；
 - 是否充电、充电功率状态；
@@ -177,9 +177,9 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 ### 显示模式、亮度与主题
 
-60 Hz、90 Hz、120 Hz 和动态刷新率对应不同的 deadline（帧完成时限）。比较性能回归时要固定同一显示策略，至少也要记录每帧的实际 deadline。`DisplayModeDirector` 汇总设置、功耗和热状态等 mode votes（模式约束投票），应用帧率请求还会参与显示栈后续策略；写入了 `peak_refresh_rate` 和 `min_refresh_rate`，厂商也未必采用我们指定的模式。
+60 Hz、90 Hz、120 Hz 和动态刷新率对应不同的 deadline（帧完成时限）。所以比较性能回归时，我们要固定同一显示策略，至少也要记录每帧的实际 deadline。`DisplayModeDirector` 汇总设置、功耗和热状态等 mode votes（模式约束投票），应用帧率请求还会参与显示栈后续策略；写入了 `peak_refresh_rate` 和 `min_refresh_rate`，厂商也未必采用我们指定的模式。
 
-改 setting 前先保存原值，改完用 `dumpsys display` 和 Perfetto 的 expected FrameTimeline（系统期望帧时间线） 验证是否生效。报告里同时记下 requested mode（请求模式） 和 observed mode（实测模式），两者对不上就拒绝比较。
+改 setting 前先保存原值，改完用 `dumpsys display` 和 Perfetto 的 expected FrameTimeline（系统期望帧时间线） 验证是否生效。报告里同时记下 requested mode（请求模式） 和 observed mode（实测模式），两者一致的结果才进入比较。
 
 亮度、自动亮度、主题和显示内容同样要保持一致。OLED 上切换深浅主题既改变显示功耗，也改变被测 UI，为散热把生产场景换成另一套主题不可取。测动画或转场时保留发布配置的 animation scale（动画时长缩放）；系统动画一关，被测路径就变了。
 
@@ -246,7 +246,7 @@ Android 17 的 `PackageManagerShellCommand` 只保留 ART Service 命令的兼�
 
 Android 官方 CI 文档为 Microbenchmark（在目标进程内测量小段代码的 Jetpack 基准测试库） Gradle plugin 提供了 `lockClocks`/`unlockClocks`，要求 rooted（已取得 root 权限） 设备，并且明确说明锁频只在 Microbenchmark 场景需要。
 
-Macrobenchmark 测的是完整应用路径，DVFS（动态电压频率调节）、调度和 thermal 响应本来就是用户设备行为的一部分。直接写死 CPU0 的 sysfs governor（内核频率策略） 或频率，这套配置一换 SoC 就失效，还可能改变线程迁移、GPU、内存和功耗行为。真要分析硬件上限，就用设备专用、可恢复的实验配置，并把结果标成实验室上限，与用户代表性基线分开存放。
+Macrobenchmark 这边情况不同：它测的是完整应用路径，DVFS（动态电压频率调节）、调度和 thermal 响应本来就是用户设备行为的一部分。直接写死 CPU0 的 sysfs governor（内核频率策略） 或频率，这套配置一换 SoC 就失效，还可能改变线程迁移、GPU、内存和功耗行为。真要分析硬件上限，就用设备专用、可恢复的实验配置，并把结果标成实验室上限，与用户代表性基线分开存放。
 
 ### Microbenchmark 与 Macrobenchmark 的稳定化差异
 
@@ -287,7 +287,7 @@ Microbenchmark 用 `AndroidBenchmarkRunner`，这个 runner（插桩测试运行
 | <code>Startup<wbr>Timing<wbr>Metric</code> | 每次启动<br>一个值 | min、median、max，并在 JSON 的 `runs` 保存逐轮原始值 |
 | <code>Frame<wbr>Timing<wbr>Metric</code> | 多轮中的帧样本池 | P50、P90、P95、P99 |
 
-`StartupTimingMetric` 的 JSON 里没有现成的 P90 字段，需要启动尾部分位时，从 `runs` 按版本化算法自己算，并保证足够的独立启动样本。`FrameTimingMetric` 的 P90/P95/P99 来自帧样本池，写成“10 次滑动的 P90”时，务必说明这 10 轮的帧是怎么合并的。
+`StartupTimingMetric` 的 JSON 里没有现成的 P90 字段，需要启动尾部分位时，我们从 `runs` 按版本化算法自己算，并保证足够的独立启动样本。`FrameTimingMetric` 的 P90/P95/P99 来自帧样本池，所以我们写成“10 次滑动的 P90”时，务必说明这 10 轮的帧是怎么合并的。
 
 API 31+ 的逐帧诊断可优先保留 `frameOverrunMs`：正值是超过该指标采用的完成边界与 deadline，负值为预算余量，零值单独保留。
 
@@ -312,7 +312,7 @@ API 31+ 的逐帧诊断可优先保留 `frameOverrunMs`：正值是超过该指�
 
 ### Warm-up（预热） 有三种不同含义
 
-Warm-up 在不同工具里改变的状态并不相同。JIT（Just-In-Time） 是运行时即时编译，AOT（Ahead-Of-Time） 是运行前预编译；ART profile 记录运行中出现的热点代码，`speed-profile` 再按这些热点做预编译。
+Warm-up 在不同工具里改变的状态并不相同。要分清这三种 warm-up，我们先看编译这一侧的几个词：JIT（Just-In-Time） 是运行时即时编译，AOT（Ahead-Of-Time） 是运行前预编译；ART profile 记录运行中出现的热点代码，`speed-profile` 再按这些热点做预编译。
 
 | 类型 | 目的 | 是否进入测量 |
 |---|---|---|
@@ -363,7 +363,7 @@ fun coldStartupWithRequiredBaselineProfile() {
 }
 ```
 
-`home_ready` 是项目定义的业务状态断言，应换成稳定 resource ID 或可访问性条件，并确认它指向成功内容——空页或错误页都算失败。等待发生在测量块内，`StartupTimingMetric` 仍按启动时序计算 TTID/TTFD，指标终点跟随启动时序，等待控件结束的位置只用作成功断言；控件未出现或超时，就让本轮用例失败。
+`home_ready` 是项目定义的业务状态断言，应换成稳定 resource ID 或可访问性条件，并确认它指向成功内容——空页或错误页都算失败。等待虽然写在测量块内，`StartupTimingMetric` 仍按启动时序计算 TTID/TTFD：指标终点跟随启动时序，等待控件结束的位置只用作成功断言。控件未出现或超时，就让本轮用例失败。
 
 `Partial(Require, warmupIterations > 0)` 会先安装 Baseline Profile，再跑 warmup，然后按新收集的 profile 再做一次 profile-guided（由运行热点 profile 引导） 编译。想单独量化 Baseline Profile 与运行时 profile 各自的作用，就用不同测试分别配置，让两种 profile 分开出结果。
 
@@ -381,7 +381,9 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 - `HOT`：保留进程和 Activity，恢复到前台。
 
 
-数据、账号、缓存和入口 Intent 仍需测试控制。固定 1.4.1 的 COLD 顺序是 `setupBlock` → shader cache 清理 → 终止进程 → 内核页缓存清理 → 正式测量；清理支持度和结果需看日志。只存在 setup 创建的目标进程内存里的准备，随进程终止一起消失；要跨轮保留，就落到持久数据或外部 fixture，或在新进程启动后重新建立。WARM/HOT 首轮还会额外运行未计入统计的准备/测量块来预热进程，这与 `Partial.warmupIterations` 不同。
+数据、账号、缓存和入口 Intent 仍需测试控制。固定 1.4.1 的 COLD 顺序是 `setupBlock` → shader cache 清理 → 终止进程 → 内核页缓存清理 → 正式测量；清理支持度和结果需看日志。只存在 setup 创建的目标进程内存里的准备，随进程终止一起消失；我们想跨轮保留，就落到持久数据或外部 fixture，或在新进程启动后重新建立。
+
+WARM/HOT 首轮还会额外运行未计入统计的准备/测量块来预热进程，这与 `Partial.warmupIterations` 不同。
 
 <!-- gracker-diagram: ch16-05-14-cold-setup-order -->
 ![COLD的setup到正式测量顺序](../../assets/diagrams/ch16/ch16-05-14-cold-setup-order.png)
@@ -505,7 +507,7 @@ PR 闸门拦截明确的回归，长期趋势负责发现一次次小幅累积�
 
 ### runner 与构建产物
 
-Microbenchmark 用 `androidx.benchmark.junit4.AndroidBenchmarkRunner`；Macrobenchmark 用常规 `AndroidJUnitRunner`，目标 APK 与 test APK 分开构建。目标构建变体要接近 release，拿 debuggable 构建来替代会失真。
+runner 的选择两边不同：Microbenchmark 用 `androidx.benchmark.junit4.AndroidBenchmarkRunner`；Macrobenchmark 用常规 `AndroidJUnitRunner`，目标 APK 与 test APK 分开构建。目标构建变体要接近 release，拿 debuggable 构建来替代会失真。
 
 CI 至少归档：
 
@@ -534,7 +536,7 @@ Macrobenchmark instrumentation arguments 支持 `androidx.benchmark.suppressErro
 
 CI 还要限制同一设备上的并发，定期运行固定的 calibration workload（用于监测设备漂移的校准负载） 监测设备漂移，并在设备更换、电池老化、系统更新或 Benchmark 升级后重建噪声模型。
 
-### JSON 的正确使用
+### JSON 的解析与使用
 
 固定版本 JSON 应分别解析 single metric（每轮一个值）与 sampled metric（每轮一组样本）：前者保存 minimum/maximum/median/runs，后者保存 percentiles 与二维 `runs`（每轮一个样本数组）。固定 1.4.1 会将帧样本池展平后计算分位，轮次与帧是两个独立的抽样层级；做置信区间时，独立单元按轮计，相邻帧算不上独立 job。解析器应：
 
@@ -552,7 +554,7 @@ CI 自己计算 P90 或置信区间时，插值方法和 bootstrap（有放回�
 
 图：流程smoke、真机数值测试、产物校验和分层判定使用明确的版本与数据协议。 dry run和模拟器结果留给流程检查、不入性能基线；suppressErrors只压掉报错，环境修复仍要单独做；缺失/失败不补零。
 
-## 扩展：Firebase Performance Monitoring 的边界
+## 扩展：Firebase Performance Monitoring 的适用范围
 
 Firebase Performance Monitoring（FPM）提供线上启动、网络和 custom code trace（自定义代码区间）数据。我们用它观察真实用户的版本趋势，它与受控设备上的合入前 benchmark 各管一段。
 
