@@ -65,7 +65,7 @@ related_chapters:
 
 ### 生命周期与多指语义
 
-下面是单指生命周期的代码节选：从 `ACTION_DOWN` 开始收样，需要速度时才算一次，手势结束后回收。`updateDrag()` 和 `finishGesture()` 是应用自行实现的回调；多指扩展还应将 `ACTION_POINTER_DOWN`、`ACTION_POINTER_UP` 交给同一个 `VelocityTracker`，并维护当前拖动指针：
+我们先看单指生命周期。下面的代码节选从 `ACTION_DOWN` 开始收样，需要速度时才算一次，手势结束后回收。`updateDrag()` 和 `finishGesture()` 是应用自行实现的回调；要支持多指，把 `ACTION_POINTER_DOWN`、`ACTION_POINTER_UP` 也交给同一个 `VelocityTracker`，并维护好当前拖动的是哪个指针：
 
 ```java
 private VelocityTracker velocityTracker;
@@ -108,14 +108,14 @@ public boolean onTouchEvent(MotionEvent event) {
 这段代码里有三处容易用错：
 
 1. `addMovement()` 只负责加入样本，供查询方法读取的速度要由 `computeCurrentVelocity()` 生成；`ACTION_MOVE` 到来时记下样本就好，速度留到要读的时候再算。
-2. `getXVelocity(id)`、`getYVelocity(id)` 传的是指针 ID，同一指针从按下到抬起或取消期间，ID 保持不变；`MotionEvent` 中的指针位置索引（index）可能随事件变化，两者别混用。
+2. `getXVelocity(id)`、`getYVelocity(id)` 传的是指针 ID：同一指针从按下到抬起或取消期间，ID 保持不变；`MotionEvent` 中的指针位置索引（index）可能随事件变化，所以查速度时认 ID。
 3. 一个 `VelocityTracker` 本来就能同时记录多个指针 ID。源码里的对象池容量为 2，含义只是最多缓存两个按默认策略（框架内置的轴级策略表）创建的实例，多指场景用同一个实例就够了。
 
-Java 封装层把默认策略实例放进 `Pools.SynchronizedPool<VelocityTracker>(2)`：用默认策略创建的实例在 `recycle()` 时清空并回到池中，显式策略实例则留在池外。我们要做的只是成对调用 `obtain()` 和 `recycle()`；池有没有命中由框架处理，设计手势算法时可以把它放在一边。
+顺着对象池往下看，Java 封装层把默认策略实例放进 `Pools.SynchronizedPool<VelocityTracker>(2)`：用默认策略创建的实例在 `recycle()` 时清空并回到池中，显式策略实例则留在池外。我们要做的只是成对调用 `obtain()` 和 `recycle()`；池有没有命中由框架处理，设计手势算法时可以把它放在一边。
 
 ### Java、JNI 与原生策略
 
-拟合计算本身位于 `frameworks/native/libs/input/VelocityTracker.cpp`，默认的轴级策略如下：
+Java 封装层之下，拟合计算本身在 `frameworks/native/libs/input/VelocityTracker.cpp` 里，默认的轴级策略如下：
 
 ```cpp
 static const std::map<int32_t, VelocityTracker::Strategy>
@@ -126,11 +126,11 @@ static const std::map<int32_t, VelocityTracker::Strategy>
         };
 ```
 
-触摸屏的 X、Y 是位置轴，默认走 `LSQ2` 二阶最小二乘拟合（`LSQ2`）：用近期的位置与时间样本拟合出二次曲线，再求速度；`AXIS_SCROLL` 是只报告变化量的差分轴，默认走 `IMPULSE`，按冲量模型从连续差分样本估算速度。`configureStrategy()` 还明确禁止差分轴改用调用方覆盖的策略。
+触摸屏的 X、Y 是位置轴，默认走 `LSQ2` 二阶最小二乘拟合（`LSQ2`）：用近期的位置与时间样本拟合出二次曲线，再求速度。`AXIS_SCROLL` 是只报告变化量的差分轴，默认走 `IMPULSE`，按冲量模型从连续差分样本估算速度。`configureStrategy()` 还明确禁止差分轴改用调用方覆盖的策略。
 
 Java 层还保留着 `obtain(int)`、`obtain(String)` 这些隐藏入口，用于系统调试、测试和算法比较。其中 `obtain(String)` 已标记为弃用，源码要求隐藏接口调用方改用 `obtain(int)`；这两种重载都不属于公开 SDK，普通应用使用公开的 `obtain()`。
 
-原生层的收样逻辑里，还有几处会影响诊断的细节：
+原生层收样时还有几条规则会影响诊断，逐条过一遍：
 
 - `ACTION_DOWN` 会先清空旧状态，再加入 X、Y 样本；
 - `ACTION_MOVE` 会遍历历史批次和当前批次，并为每个指针 ID 加入 X、Y；
@@ -139,7 +139,7 @@ Java 层还保留着 `obtain(int)`、`obtain(String)` 这些隐藏入口，用�
 - 原生层用共享的 `mLastEventTime` 判断停顿：对已有 pointer ID，新移动样本距最近一次移动超过 40 ms 时会清空已配置策略；抬手时也有对应的停顿检查；
 - `getComputedVelocity()` 最终按 `units / 1000` 缩放，并限制在 `[-maxVelocity, maxVelocity]`。
 
-Android 14（API 34）起，公开 API 增加了 `isAxisSupported()` 与 `getAxisVelocity()`，`AXIS_SCROLL` 也进入公开可跟踪范围。读取轴速度前先用 `isAxisSupported(axis)` 确认支持情况；不支持的轴返回 0，不能据此判断设备停止运动。各版本的默认策略演进如下：
+Android 14（API 34）起，公开 API 增加了 `isAxisSupported()` 与 `getAxisVelocity()`，`AXIS_SCROLL` 也进入公开可跟踪范围。读取轴速度前先用 `isAxisSupported(axis)` 确认支持情况；不支持的轴返回 0，所以读到 0 时，要先确认这个轴受支持，再判断设备是否停止运动。各版本的默认策略演进如下：
 
 | 平台版本 | 默认策略模型 |
 |---|---|
@@ -152,11 +152,11 @@ Android 14（API 34）起，公开 API 增加了 `isAxisSupported()` 与 `getAxi
 <!-- gracker-diagram: ch03-04-velocity-sample-compute-query -->
 ![VelocityTracker 先收真实样本，需要读速度时再计算](../../assets/diagrams/ch03/ch03-04-velocity-sample-compute-query.png)
 
-图：obtain 后 addMovement 收集时间、坐标、pointer ID 与历史样本，原生实现跳过 resampled 点。AOSP17 的 X / Y 默认 LSQ2，SCROLL 差分轴默认 IMPULSE；需要查询时 computeCurrentVelocity 生成结果，再按 pointer ID 读取并在结束时 recycle。数组 index 会变，不能替代 ID。
+图：obtain 后 addMovement 收集时间、坐标、pointer ID 与历史样本，原生实现跳过 resampled 点。AOSP17 的 X / Y 默认 LSQ2，SCROLL 差分轴默认 IMPULSE；需要查询时 computeCurrentVelocity 生成结果，再按 pointer ID 读取并在结束时 recycle。数组 index 会变，读取速度时认 pointer ID。
 
 ### 怎样测量 VelocityTracker 的开销
 
-`addMovement()`、`computeCurrentVelocity()` 的耗时，AOSP 没有承诺过固定值，对象池也撑不起“整条路径零分配”的结论。处理器、编译状态、样本数、策略和调试代码都会改变结果，开销要靠测量说话。
+`addMovement()`、`computeCurrentVelocity()` 的耗时，AOSP 没有承诺过固定值，对象池也撑不起“整条路径零分配”的结论。处理器、编译状态、样本数、策略和调试代码都会改变结果，所以这两个调用的开销要靠测量说话。
 
 在 Perfetto 里，这两个调用通常只出现在包含它的上层主线程调用里。想知道自定义识别器是否算得过勤，我们可以在受控构建中给待测代码包上 `Trace.beginSection()`、`Trace.endSection()`，同时采集：
 
@@ -165,7 +165,7 @@ Android 14（API 34）起，公开 API 增加了 `isAxisSupported()` 与 `getAxi
 - ART 对象分配分析与运行时、GC 轨道，用于确认 Java、Kotlin 分配路径和停顿；若怀疑 JNI 一侧，再单独采集原生内存分配数据；
 - 输入事件或自定义埋点中的 `eventTime`、处理开始时间。
 
-`computeCurrentVelocity()` 的源码注释明确说它相对昂贵，应在需要读取速度时再调。简单 Fling 只在 `ACTION_UP` 算一次就够；产品需要在拖动过程中按速度切换状态时，也可以在 `ACTION_MOVE` 里算，但要限定触发条件，并用轨迹确认它有没有变成高频耗时点。
+落到调用时机上，`computeCurrentVelocity()` 的源码注释明确说它相对昂贵，应在需要读取速度时再调。简单 Fling 只在 `ACTION_UP` 算一次就够；产品需要在拖动过程中按速度切换状态时，也可以在 `ACTION_MOVE` 里算，但要限定触发条件，并用轨迹确认它有没有变成高频耗时点。
 
 ## GestureDetector：由事件序列驱动的状态机
 
@@ -192,7 +192,7 @@ flowchart LR
 
 ### 从 `ACTION_DOWN` 到 `ACTION_CANCEL`：各阶段分别做什么
 
-`GestureDetector.onTouchEvent()` 在进入 `switch` 之前，就把事件交给了内部 `VelocityTracker`。各阶段的关键行为：
+`GestureDetector.onTouchEvent()` 在进入 `switch` 之前，就先把事件交给了内部 `VelocityTracker`。接下来我们按事件类型看各阶段的关键行为：
 
 - `ACTION_DOWN`：保存按下事件和焦点坐标，进入点击候选区域，安排 `SHOW_PRESS`、`LONG_PRESS` 和双击确认相关消息，并调用 `onDown()`。
 - `ACTION_MOVE`：以多指焦点的位移与 TouchSlop 比较。越界后取消点击和长按候选并调用 `onScroll()`；后续移动只要焦点变化至少 1 像素即可继续产生 `onScroll()` 回调。
@@ -216,7 +216,7 @@ flowchart LR
 2. 第二次 `ACTION_DOWN` 与第一次 `ACTION_UP` 的间隔是否落在 `doubleTapMinTime` 到 `doubleTapTimeout` 之间；
 3. 两次 `ACTION_DOWN` 的距离平方是否小于 `doubleTapSlopSquare`。
 
-框架后备的 `doubleTapMinTime` 是 40 ms，`doubleTapTimeout` 是 300 ms。Android 17 的 `GestureDetector` 在持有带 `Context` 构造的配置实例且 `viewconfigurationApis` 开启时读取实例的资源值，否则沿用静态配置方法。业务代码应交给 `GestureDetector` 判断双击，避免硬编码这些默认数字。
+框架后备的 `doubleTapMinTime` 是 40 ms，`doubleTapTimeout` 是 300 ms。`GestureDetector` 在持有带 `Context` 构造的配置实例且 `viewconfigurationApis` 开启时读取实例的资源值，否则沿用静态配置方法。所以双击判断直接交给 `GestureDetector`，这些默认数字留在框架里就好。
 
 ### 长按：默认 400 ms，运行时可调整
 
@@ -228,7 +228,7 @@ mHandler.sendMessageAtTime(
         mCurrentDownEvent.getDownTime() + getLongPressTimeoutMillis());
 ```
 
-`ViewConfiguration.getLongPressTimeout()` 读取的是 `Settings.Secure.LONG_PRESS_TIMEOUT`。Android 17 源码中的实例方法 `getLongPressTimeoutMillis()` 带有 `@FlaggedApi` 标记；`GestureDetector` 仅在持有带 `Context` 构造的 `ViewConfiguration` 且 `viewconfigurationApis` 标志开启时使用它，否则仍调用静态方法。400 ms 是平台默认值，运行时设置可以改变长按阈值。
+`ViewConfiguration.getLongPressTimeout()` 读取的是 `Settings.Secure.LONG_PRESS_TIMEOUT`。源码里的实例方法 `getLongPressTimeoutMillis()` 带有 `@FlaggedApi` 标记；`GestureDetector` 仅在持有带 `Context` 构造的 `ViewConfiguration` 且 `viewconfigurationApis` 标志开启时使用它，否则仍调用静态方法。400 ms 是平台默认值，运行时设置可以改变长按阈值。
 
 移动越过 TouchSlop、进入滚动、收到额外的 `ACTION_POINTER_DOWN` 或 `ACTION_CANCEL` 都可能取消长按。
 
@@ -249,7 +249,7 @@ mHandler.sendMessageAtTime(
 <!-- gracker-diagram: ch03-04-view-touch-ownership -->
 ![View 父级中途拦截，要给原子目标 CANCEL](../../assets/diagrams/ch03/ch03-04-view-touch-ownership.png)
 
-图：DOWN 时父容器检查候选并建立接受事件的子 TouchTarget。后续 MOVE / UP 通常沿已有目标链走；父级若决定拦截，原子目标收到 CANCEL，后续流转给父容器。requestDisallowInterceptTouchEvent 约束祖先 View 的拦截，不能阻止系统导航或窗口级取消。
+图：DOWN 时父容器检查候选并建立接受事件的子 TouchTarget。后续 MOVE / UP 通常沿已有目标链走；父级若决定拦截，原子目标收到 CANCEL，后续流转给父容器。requestDisallowInterceptTouchEvent 只约束祖先 View 的拦截，系统导航和窗口级取消不受它影响。
 
 ### 横向父容器与纵向子容器
 
@@ -387,7 +387,7 @@ if (Math.abs(velocityY)
 
 Android 14 又增加了带 `inputDeviceId`、`axis`、`source` 的最小和最大 Fling 速度 API；输入设备或轴的组合无效时，最小值返回 `Integer.MAX_VALUE`、最大值返回 `Integer.MIN_VALUE`，表示该组合不支持 Fling。
 
-跟踪旋钮的 `AXIS_SCROLL` 时，还要先把轴值换算成像素每秒，再与对应阈值比较；触摸屏 X、Y 的代码不要原样复用到滚轮和旋钮上。
+跟踪旋钮的 `AXIS_SCROLL` 时，还要先把轴值换算成像素每秒，再与对应阈值比较；触摸屏 X、Y 的代码要补上这一步换算，才能用到滚轮和旋钮上。
 
 <!-- gracker-diagram: ch03-04-runtime-thresholds-and-units -->
 ![运行时 TouchSlop 是像素，Fling 阈值是像素每秒](../../assets/diagrams/ch03/ch03-04-runtime-thresholds-and-units.png)
@@ -423,7 +423,7 @@ case MotionEvent.ACTION_MOVE:
     break;
 ```
 
-先拿证据再动手：用对象分配分析或运行时轨迹确认对象数量和停顿，再决定要不要改；只凭代码形态断言它一定触发 GC，并不可靠。
+先测量再动手：用对象分配分析或运行时轨迹确认对象数量和停顿，再决定要不要改。代码形态只是线索，有没有触发 GC 要看测量结果。
 
 ### 把识别工作塞进每个 `ACTION_MOVE`
 
@@ -435,13 +435,13 @@ case MotionEvent.ACTION_MOVE:
 - 可合并的视觉状态交给下一帧更新，不在输入回调里反复请求布局；
 - 慢操作移出主线程，但触摸状态本身仍要按顺序在 UI 线程更新。
 
-设备可能把多个采样点批量放进一个 `MotionEvent` 的历史记录（history）。需要高保真轨迹时就读历史样本，只读当前坐标会丢掉中间点；想要“补点”也不要自行插值后送进 `VelocityTracker`。
+设备可能把多个采样点批量放进一个 `MotionEvent` 的历史记录（history）。需要高保真轨迹时就读历史样本，只读当前坐标会丢掉中间点；想要“补点”，插值出来的点留在 `VelocityTracker` 之外就好。
 
 ### View 层级到底影响什么
 
 层级和节点数量影响的是 `ACTION_DOWN` 的命中测试，以及父子分发、拦截和回调的机会；后续事件通常复用 `TouchTarget`。所以“超过几层输入就一定慢”和“每个 `ACTION_MOVE` 都重新遍历整棵树”这两种判断都靠不住。
 
-优化前应在性能跟踪中找到具体的慢函数：
+所以优化前，我们先在性能跟踪里找到具体的慢函数：
 
 - `onInterceptTouchEvent()` 或 `onTouchEvent()` 中的业务代码；
 - 手势回调触发的 `requestLayout()`、同步加载布局（inflate）或数据绑定；
@@ -454,7 +454,7 @@ case MotionEvent.ACTION_MOVE:
 
 边缘抑制、手掌识别、湿手处理、游戏触控参数这些能力，可能落在触控 IC 固件、内核驱动、InputReader 配置、系统服务或应用内。AOSP 对边缘宽度、游戏 TouchSlop、报点频率都没有统一规定，某个设备上量到的结果也就写不成 Android 平台行为。
 
-我们可以按下面的证据逐层缩小范围：
+我们可以按下面的线索逐层缩小范围：
 
 1. 同一设备上，所有应用都出现相同的原始坐标缺口，优先检查固件、驱动和设备配置；
 2. `getevent` 已出现样本，但框架或应用没有收到，检查 InputReader、窗口路由和输入消费者；
@@ -476,7 +476,7 @@ Modifier.pointerInput(Unit) {
 }
 ```
 
-选 API 时从高层往低层走：优先使用 `clickable`、`scrollable`、`draggable`、`transformable` 等现成修饰符（modifier），具体附加能力要按组件区分。例如 `clickable` 除点击检测外，还提供语义、视觉反馈、悬停、焦点和键盘支持；不能据此认定每种手势修饰符都具备这些能力。现有识别器无法表达所需交互时，再下沉到 `awaitEachGesture`、`awaitFirstDown`、`awaitTouchSlopOrCancellation` 这些原始 API。
+选 API 时我们从高层往低层走：优先使用 `clickable`、`scrollable`、`draggable`、`transformable` 等现成修饰符（modifier）。例如 `clickable` 除点击检测外，还提供语义、视觉反馈、悬停、焦点和键盘支持；这份清单是 `clickable` 自己的，其他手势修饰符带不带这些附加能力，要按组件逐个确认。现有识别器覆盖不到所需交互时，再下沉到 `awaitEachGesture`、`awaitFirstDown`、`awaitTouchSlopOrCancellation` 这些原始 API。
 
 对按下后的指针序列，Compose 为新指针的第一个事件做命中测试，形成可接收指针输入的节点链，同一指针的后续事件沿这条链传播。鼠标或触控笔的悬停事件例外，它们按当前位置命中节点，越过边界后接收事件的节点也会改变。沿命中链分发时，事件经过三个传播阶段（pass）：
 
@@ -491,13 +491,13 @@ Modifier.pointerInput(Unit) {
 <!-- gracker-diagram: ch03-04-compose-three-passes -->
 ![Compose 沿命中链三次传播，consume 只设置消费标记](../../assets/diagrams/ch03/ch03-04-compose-three-passes.png)
 
-图：按下序列的首个指针事件建立命中链，同一指针后续事件通常复用它；悬停事件按当前位置命中。每个事件按 Initial 父到子、Main 子到父、Final 父到子传播；consume 不会自动阻断传播，其他处理器要检查 isConsumed。clickable 等高层 API 按各自职责提供焦点、语义、无障碍或视觉反馈，所需交互无法由现成 API 表达时再自行写 pointerInput。
+图：按下序列的首个指针事件建立命中链，同一指针后续事件通常复用它；悬停事件按当前位置命中。每个事件按 Initial 父到子、Main 子到父、Final 父到子传播；consume 不会自动阻断传播，其他处理器要检查 isConsumed。clickable 等高层 API 按各自职责提供焦点、语义、无障碍或视觉反馈，所需交互现成 API 表达不了时再自行写 pointerInput。
 
 平台事件会被适配成 Compose 内部结构，这项转换未必是性能瓶颈；我们判断 Compose 手势卡顿，看的还是指针处理器的执行时间、状态写入引起的重组、布局与绘制，以及帧时间线。
 
 ## 排查清单
 
-遇到滑动、双击或 Fling 异常时，我们按下面的顺序收集证据：
+遇到滑动、双击或 Fling 异常时，我们按下面的顺序收集信息：
 
 1. 记录完整的动作类型、指针 ID 与索引、`downTime`、`eventTime`、坐标、事件来源和轴；
 2. 确认序列最终是 `ACTION_UP` 还是 `ACTION_CANCEL`，以及哪个父容器改变了拦截决定；
