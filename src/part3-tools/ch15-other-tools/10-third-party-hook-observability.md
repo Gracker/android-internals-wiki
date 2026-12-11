@@ -111,6 +111,8 @@ consolidated_from:
 
 三方性能库通常通过公开回调、字节码插桩、PLT/GOT、inline hook 或系统 Trace 获取信号。我们在选型时要同时检查覆盖范围、版本兼容、运行开销、隐私和失败降级。
 
+> 源码基线：AOSP [`android-17.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/)，涉及 ART（Android Runtime，Android 运行时）内部结构时对照同标签 [platform/art](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/)；内核参考 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/)，设备可能使用其他内核分支。
+
 ## 信号覆盖、运行开销与选型边界
 
 ### 三方性能库补足的场景
@@ -121,8 +123,6 @@ consolidated_from:
 
 接入监控 SDK（Software Development Kit，供应用集成的软件包）之后，官方工具我们仍然要留着：客户端监控负责发现异常、保存线索，Perfetto、系统 dump（进程或系统状态快照）、基准测试与源码负责复现和判断原因。两者是分工，所以选型时要同时核对采集位置、适用系统、构建工具兼容性、运行开销、隐私范围和维护状态。
 
-
-> 源码基线：AOSP [`android-17.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/)，涉及 ART（Android Runtime，Android 运行时）内部结构时对照同标签 [platform/art](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/)；内核参考 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/)，设备可能使用其他内核分支。
 
 三方项目宣称“支持 Android 17”时，README 的一行兼容表可以当线索；真正作数的，是我们自己在目标 ROM（设备系统构建）、ABI（Native 代码面向的 CPU 架构与二进制接口）、4 KB / 16 KB 内存页和构建链上的回归结果。
 
@@ -207,11 +207,11 @@ HPROF（Java heap dump 文件格式）的处理路径由配置决定：上游同
 
 IO Canary 在 Native 层拦截 `open`、`read`、`write`、`close` 等调用，把文件路径、Java 调用上下文、线程、次数、字节数和耗时汇总给 detector（判定规则）做判定。它依赖上游 Matrix 公共组件内置的 xHook 风格 PLT Hook：PLT 是动态链接函数的跳转表，ELF（Executable and Linkable Format，可执行与链接文件格式）是 Android Native 库使用的二进制格式。
 
-PLT Hook 的覆盖有一条清楚的线：它拦住的是经过目标 ELF 重定位槽的调用。静态链接、同一 ELF 内部直接调用、内联、不同符号变体和未列入 Hook 集合的系统调用都可能走在这条线之外，所以“全量监控”的说法在这里立不住。
+PLT Hook 的覆盖有一条清楚的线：它拦住的是经过目标 ELF 重定位槽的调用。静态链接、同一 ELF 内部直接调用、内联、不同符号变体和未列入 Hook 集合的系统调用都可能走在这条线之外，所以“全量监控”的说法在这里立不住：它覆盖的就是经过这条线的调用。
 
 三个公开 detector 的判定条件，我们按源码逐个过一遍：
 
-- **主线程 I/O**：检查文件操作是否来自主线程，并结合连续读写耗时等条件分类。文件 I/O 在 Perfetto 里可能表现为 Running、Runnable、Sleeping 或 Uninterruptible Sleep，要按实际 trace 看，别预设是 D 状态。
+- **主线程 I/O**：检查文件操作是否来自主线程，并结合连续读写耗时等条件分类。文件 I/O 在 Perfetto 里可能表现为 Running、Runnable、Sleeping 或 Uninterruptible Sleep，要按 trace 里当时的状态读，D 状态只是其中一种。
 - **小缓冲区**：默认阈值为 4096 B，但源码还要求操作次数大于 20、平均每次读写小于阈值，并且连续读写耗时达到 13 ms——它找的是“频繁小 I/O 已形成可观测成本”，单次 2 KB `read()` 不会触发报警。
 - **短时重复读取**：新路径首先要满足连续读写成本门槛（默认 13 ms）才进入观察；随后在源码的 17 ms 窗口逻辑内，路径、Java 线程、调用栈、文件大小和操作字节数相同的记录达到默认 5 次才报告。写操作会清掉对应观察记录。报告是缓存缺失的候选线索，也可能来自格式探测或刻意的分段读取。
 
@@ -369,7 +369,7 @@ LeakCanary 在 debug / 测试构建中观察应被回收的对象，dump heap �
 
 两者都会遇到 heap dump 成本、对象暂时存活和框架已知引用这些问题。报告里的 reference path（引用路径）只回答“对象为何仍可达”；“在哪一行置 null”要我们自己结合 owner（持有者）生命周期、泄漏对象的 retained size（连带保留的内存大小）和重复频率去定位。
 
-当前稳定接入说明见 [LeakCanary Getting Started](https://square.github.io/leakcanary/getting_started/)。`3.0-alpha-9` 可用于跟踪演进，不宜在没有回归计划时替换稳定线。
+当前稳定接入说明见 [LeakCanary Getting Started](https://square.github.io/leakcanary/getting_started/)。`3.0-alpha-9` 可用于跟踪演进；替换稳定线之前，先准备好回归计划。
 
 #### Firebase Performance：接入成本较低的平台型方案
 
@@ -408,7 +408,7 @@ Rabbit（`SusionSuc/rabbit-client`）把页面信息、性能观察和调试入�
 源码与发布记录见 [SusionSuc/rabbit-client](https://github.com/SusionSuc/rabbit-client)。
 
 
-### 扩展：Rhea / btrace —— 字节跳动的 Trace 工具
+### Rhea / btrace：字节跳动的 Trace 工具
 
 Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0”连成一套方法插桩方案，但当前 `btrace 3.x` 已经换了技术路线——我们读历史资料时要按版本拆开，避免把旧架构写成 3.1.0 的现状。
 
@@ -466,7 +466,7 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 
 **Hook 链会冲突。** 两个库同时改写 `open`、`malloc` 或 ART 符号时，链顺序、原函数指针、unhook（撤销 Hook）和递归保护可能互相破坏——递归保护就是用来防止 Hook 回调再次调用同一被拦截函数的。ByteHook 支持同一函数挂多个 Hook，这一点 xHook fork 或另一套 Inline Hook 未必具备，混用前要单独验证。接入清单里应画出每个符号由哪个模块负责、链顺序如何，再通过故障注入（主动模拟初始化失败等异常）验证任一模块关闭时其余模块仍工作。
 
-**数据需要共同主键。** 卡顿、OOM、网络和启动数据若各自使用不同 session、时间源、版本号与用户匿名标识，事后就关联不起来。monotonic clock（单调时钟）不倒退、不受手动校时影响；不同单调时钟对休眠的计入方式仍可能不同。wall clock 是日历时间，平台应记录具体 clock ID、单位和时钟关联信息，并统一 process start id、session id、build id、mapping id（混淆映射版本）、ABI、page size 和采样配置——这件事比统一 UI 更优先。
+**数据需要共同主键。** 卡顿、OOM、网络和启动数据若各自使用不同 session、时间源、版本号与用户匿名标识，事后就关联不起来。时间源方面，monotonic clock（单调时钟）不倒退、不受手动校时影响，不同单调时钟对休眠的计入方式仍可能不同；wall clock 则是日历时间。所以平台应记录具体 clock ID、单位和时钟关联信息，并统一 process start id、session id、build id、mapping id（混淆映射版本）、ABI、page size 和采样配置——这件事比统一 UI 更优先。
 
 **监控必须可关闭。** 远程开关要支持按模块、版本、设备层级和采样组关闭，并设置本地最大磁盘、内存、CPU 时间、上传次数与超时上限。监控代码自己发生崩溃、ANR 或 OOM 时，我们要能判断它有没有参与事故。
 
@@ -493,7 +493,7 @@ Session ID 表示一段使用期，Trace ID 表示一次操作或请求树，两
 
 ### Hook 能力的选型前提
 
-Matrix、KOOM、btrace 这些工具会用到 PLT Hook、Inline Hook、ART/JVMTI 或构建期字节码改写：Inline Hook 直接改写目标函数开头的机器指令，JVMTI 是 Java 虚拟机的调试与监控接口。看到“使用了 Hook”，离判断兼容性还远。
+Matrix、KOOM、btrace 这些工具会用到 PLT Hook、Inline Hook、ART/JVMTI 或构建期字节码改写：Inline Hook 直接改写目标函数开头的机器指令，JVMTI 是 Java 虚拟机的调试与监控接口。看到“使用了 Hook”只是个起点，兼容性要看它具体用的是哪一种介入方式。
 
 选型时我们至少记下目标符号、拦截位置、ABI、装载时机、链式调用规则、失败降级、4 KB / 16 KB page size、BTI/PAC、CFI（控制流完整性）/unwind（栈展开）和目标 ROM。这份清单就是后面实现与验证的前提：下一节展开具体实现、回调安全与验证矩阵时，都以它为准。
 
@@ -531,7 +531,7 @@ Hook 适合补上现有观测手段看不到的调用处。例如 Perfetto 已�
 | Inline Hook | 目标函数入口或指定指令 | 到达被改写地址的 native 调用 | 要重定位指令并管理可执行内存，架构适配复杂 |
 | ART 内部方法 Hook | <code>Art<wbr>Method</code>、入口点或运行时调度状态 | Java/Kotlin 运行时方法 | 依赖私有实现，还受解释器、JIT、AOT、内联和 deoptimization（去优化）影响 |
 
-表里的缩写先摆出来：PLT（Procedure Linkage Table，过程链接表）与 GOT（Global Offset Table，全局偏移表）用于动态链接调用，JIT 和 AOT 则分别指运行时即时编译与安装期或构建期预编译。家族归属也要看清：Xposed、Dexposed、SandHook 和 Epic 属于运行时方法 Hook，与构建期 ASM 工具是两类东西。一个工具还可以组合多种介入方式——Matrix TraceCanary 的方法耗时用构建期插桩，Looper 和帧监控用运行时公开或反射入口。
+表里的 PLT（Procedure Linkage Table，过程链接表）与 GOT（Global Offset Table，全局偏移表）用于动态链接调用，JIT 和 AOT 则分别指运行时即时编译与安装期或构建期预编译。Xposed、Dexposed、SandHook 和 Epic 属于运行时方法 Hook，与构建期 ASM 工具是两类东西。一个工具还可以组合多种介入方式——Matrix TraceCanary 的方法耗时用构建期插桩，Looper 和帧监控用运行时公开或反射入口。
 
 
 #### 构建期插桩
@@ -584,7 +584,7 @@ IFUNC（indirect function，间接函数）用 resolver（解析函数）在装�
 
 #### ByteHook 的调用方模型
 
-ByteHook 提供 single、partial 和 all 三种任务，分别选择单个调用方、由 `caller_allow_filter` 回调筛选部分调用方，或选择全部调用方 DSO；上游还会在新 ELF 加载后继续执行尚未完成的任务；partial / all 会持续匹配后续调用方，single 在目标调用方找到并执行后结束。这比只扫描一次 `/proc/self/maps`（当前进程的虚拟内存映射清单）更适合存在动态特性模块或晚加载 SDK 的进程。版本方面，`v1.1.2` 的 release 说明新增 Android 17 兼容性，但其测试只写到 Android 17 QPR1 Beta 4；QPR 是 Quarterly Platform Release（季度平台更新），这份上游测试代替不了具体量产设备的验证。
+ByteHook 提供 single、partial 和 all 三种任务，分别选择单个调用方、由 `caller_allow_filter` 回调筛选部分调用方，或选择全部调用方 DSO。上游还会在新 ELF 加载后继续执行尚未完成的任务：partial / all 会持续匹配后续调用方，single 在目标调用方找到并执行后结束。这比只扫描一次 `/proc/self/maps`（当前进程的虚拟内存映射清单）更适合存在动态特性模块或晚加载 SDK 的进程。版本方面，`v1.1.2` 的 release 说明新增 Android 17 兼容性，但其测试只写到 Android 17 QPR1 Beta 4；QPR 是 Quarterly Platform Release（季度平台更新）。上游的测试到此为止，量产设备上的验证要我们自己做。
 
 下面代码展示 `pthread_create` 代理的 API 形状。计数函数必须无分配、无锁或能证明不会再次触发目标调用。
 
@@ -636,7 +636,7 @@ static bool register_hook_task(void) {
 
 #### xHook 的位置
 
-xHook 同样通过 ELF 重定位槽实现 PLT Hook，KOOM 的部分模块仍在用。新项目评估时不妨同时看 ByteHook——它对代理链、多 Hook 和晚加载 DSO 的处理有更完整的公开说明；已有 xHook 项目无需只为名称迁移，重点是验证当前 fork 对 16 KB 页、RELRO、CFI（Control-Flow Integrity，控制流完整性）、晚加载 DSO 和目标 ABI 的处理。
+xHook 同样通过 ELF 重定位槽实现 PLT Hook，KOOM 的部分模块仍在用。新项目评估时不妨同时看 ByteHook——它对代理链、多 Hook 和晚加载 DSO 的处理有更完整的公开说明；已有 xHook 项目可以继续用，重点是验证当前 fork 对 16 KB 页、RELRO、CFI（Control-Flow Integrity，控制流完整性）、晚加载 DSO 和目标 ABI 的处理。
 
 ### Inline Hook：改写函数入口
 
@@ -696,7 +696,7 @@ static bool uninstall_getpid_hook(void) {
 }
 ```
 
-示例假定 ShadowHook 已完成库级初始化，并串行执行登记和卸载；这里按 Hook 指定 unique 模式，才直接调用 `orig_addr`。unique 不允许同地址同时挂另一个 Hook，也没有 shared 的自动循环递归保护；若改用 shared，必须改为 `SHADOWHOOK_CALL_PREV` 加 `SHADOWHOOK_POP_STACK` / `SHADOWHOOK_STACK_SCOPE`，直接调用 orig 会绕过后续代理。不要在卸载后清空原函数指针：并发中的代理仍可能需要它。
+示例假定 ShadowHook 已完成库级初始化，并串行执行登记和卸载；这里按 Hook 指定 unique 模式，才直接调用 `orig_addr`。unique 模式下同一地址只挂一个 Hook，自动循环递归保护是 shared 模式才有的；若改用 shared，必须改为 `SHADOWHOOK_CALL_PREV` 加 `SHADOWHOOK_POP_STACK` / `SHADOWHOOK_STACK_SCOPE`，直接调用 orig 会绕过后续代理。不要在卸载后清空原函数指针：并发中的代理仍可能需要它。
 
 <!-- gracker-diagram: ch15-10-19-shadowhook-mode-contract -->
 ![ShadowHook 三种代理调用契约](../../assets/diagrams/ch15/ch15-10-19-shadowhook-mode-contract.png)
@@ -729,7 +729,7 @@ W^X（Write xor Execute）是内存页避免同时可写、可执行的安全原
 
 #### 指令缓存
 
-ARM 上用数据写入修改代码后，还要让新指令对 CPU 取指可见。框架一般调用 `__builtin___clear_cache(begin, end)`，由编译器运行库执行适配当前架构的 cache maintenance（缓存维护）与 memory barrier（内存屏障）；业务 SDK 别复制一段固定汇编就假定所有 CPU、内核和编译器都相同。
+ARM 上用数据写入修改代码后，还要让新指令对 CPU 取指可见。框架一般调用 `__builtin___clear_cache(begin, end)`，由编译器运行库执行适配当前架构的 cache maintenance（缓存维护）与 memory barrier（内存屏障）；业务 SDK 自己复制一段固定汇编时，要留意 CPU、内核和编译器之间的差异。
 
 ### ART 方法 Hook 的版本风险
 
@@ -744,7 +744,7 @@ ARM 上用数据写入修改代码后，还要让新指令对 CPU 取指可见�
 - JNI trampoline、runtime stub（运行时辅助代码）或去优化路径；
 - interface/virtual dispatch（接口或虚方法分派）的缓存与解析。
 
-只修改一个 quick entry point，还说明不了所有调用都会经过代理；可靠实现还要处理 deoptimization、编译状态变化、GC 可见性和线程同步。ART 自 Android 12 起由 `com.android.art` APEX 更新，系统小版本或 Google Play system update 也可能改变私有实现——仅按 `SDK_INT` 选择偏移是不够的。
+只修改一个 quick entry point，还说明不了所有调用都会经过代理；可靠实现还要处理 deoptimization、编译状态变化、GC 可见性和线程同步。ART 自 Android 12 起由 `com.android.art` APEX 更新，系统小版本或 Google Play system update 也可能改变私有实现——偏移的选择因此要对照 `com.android.art` 的版本，`SDK_INT` 只是其中一个输入。
 
 
 #### JVMTI 的适用范围
@@ -794,7 +794,7 @@ ShadowHook `v2.0.1` 的构建脚本为 arm64 设置 `-Wl,-z,max-page-size=16384`
 | 直接分支范围 | <code>B</code>/<code>BL</code> 约 ±128 MiB | 随 ARM/Thumb 编码变化 |
 | 函数地址最低位 | 正常为 0 | 1 可表示 Thumb 状态 |
 
-这张表只列常见整数/指针调用的通用寄存器；浮点/向量寄存器、结构体返回、栈传参与变参还需分别核对 AAPCS。一个 ABI 上通过的 trampoline，推导不出另一个 ABI 也安全；发布包保留 32 位 ABI 时，测试组合必须覆盖 ARM/Thumb 切换、栈展开和混合 Java/native 调用。
+这张表只列常见整数/指针调用的通用寄存器；浮点/向量寄存器、结构体返回、栈传参与变参还需分别核对 AAPCS。一个 ABI 上通过的 trampoline，换到另一个 ABI 仍要单独确认；发布包保留 32 位 ABI 时，测试组合必须覆盖 ARM/Thumb 切换、栈展开和混合 Java/native 调用。
 
 #### 多进程
 
@@ -828,7 +828,7 @@ Hook 状态属于当前进程的地址空间：主进程安装成功，并不会
 - `UIThreadMonitor` 结合 Choreographer 回调拆分 input、animation 和 traversal；
 - `LooperAnrTracer`、`EvilMethodTracer` 和 `FrameTracer` 消费这些时间与方法记录。
 
-`Method.invoke()` 包装 `MessageQueue.next()` 也不在代码里；阈值与 tracer 逻辑以源码为准，“2 秒 × 3 次”或“默认 700 ms”这类说法只是转述。截至 2026-10-25，GitHub 最新 release 仍为 `v2.1.0`（2023-03-21），早于 Android 17——AGP/R8 插桩、Compose、多模块和 release mapping 要自行验证，光看仓库示例判断不了兼容性。
+`Method.invoke()` 包装 `MessageQueue.next()` 也不在代码里；阈值与 tracer 逻辑以源码为准，“2 秒 × 3 次”或“默认 700 ms”这类说法只是转述。截至 2026-10-25，GitHub 最新 release 仍为 `v2.1.0`（2023-03-21），早于 Android 17——AGP/R8 插桩、Compose、多模块和 release mapping 要自行验证，仓库示例只能当参考。
 
 #### KOOM
 
@@ -838,7 +838,7 @@ Hook 状态属于当前进程的地址空间：主进程安装成功，并不会
 - Native LeakMonitor 使用 xHook 介入 `malloc`、`calloc`、`realloc`、`free` 等分配器函数，记录地址、大小与栈；检测时调用平台私有 `libmemunreachable` 取得不可达内存区间，再与仍未释放的记录交叉匹配；
 - Thread Leak 模块通过 xHook 拦截 `pthread_create`、`pthread_detach`、`pthread_join` 和 `pthread_exit`，跟踪线程创建与退出状态。
 
-`libmemunreachable` 不是 NDK 公共 API；KOOM 源码还注明这条路径在 release APK 中会受 `ptrace`（进程检查系统调用）和 dumpable（进程是否允许被转储或跟踪的属性）限制，Native LeakMonitor 的 Java 入口只在 API 24 及以上的 arm64 进程启用。仓库里的实验路径，离“可向所有线上用户开启”还隔着发布与合规验证。Java HPROF 裁剪路径 Hook `open`/`write` 来缩减 dump 文件，属于 dump 实现细节，和用 native 分配 Hook 判断 Java 对象泄漏是两回事。FD 触发条件可结合 [20.7 FD 耗尽监控与故障排查](../../part5-app/ch20-stability/07-fd-resource-monitoring.md) 理解。
+`libmemunreachable` 属于平台私有接口；KOOM 源码还注明这条路径在 release APK 中会受 `ptrace`（进程检查系统调用）和 dumpable（进程是否允许被转储或跟踪的属性）限制，Native LeakMonitor 的 Java 入口只在 API 24 及以上的 arm64 进程启用。仓库里的实验路径，离“可向所有线上用户开启”还隔着发布与合规验证。Java HPROF 裁剪路径 Hook `open`/`write` 来缩减 dump 文件，属于 dump 实现细节，和用 native 分配 Hook 判断 Java 对象泄漏是两回事。FD 触发条件可结合 [20.7 FD 耗尽监控与故障排查](../../part5-app/ch20-stability/07-fd-resource-monitoring.md) 理解。
 
 截至 2026-10-25，KOOM 最新 release 是 `v2.2.2`（2024-04-16），而 master 已包含 2025/2026 年的 fast-dump 修改，评估时必须区分发布 AAR 与 master 源码。各模块还要分别测暂停时间、峰值内存、CPU、磁盘、误报率，以及 Android 17、16 KB page size、MTE 的兼容性。
 
@@ -931,7 +931,7 @@ churn 指对象在短时间内大量创建又回收。我们选方案时先写�
 
 ## 常见误区
 
-**“Matrix 接入后可以替代 Perfetto。”** 这两件事各管一段：Matrix 记录 App 侧选定探针，Perfetto 负责跨进程时间线与系统数据源。一个慢方法栈解释不了 CPU 是否被抢占、Binder 对端、RenderThread、GPU fence（GPU 工作之间的同步屏障）或 SurfaceFlinger 合成；线上报告应能引导到可复现的 Perfetto 场景。
+**“Matrix 接入后可以替代 Perfetto。”** 这两件事各管一段：Matrix 记录 App 侧选定探针，Perfetto 负责跨进程时间线与系统数据源。一个慢方法栈回答的是 App 侧哪段代码慢；CPU 是否被抢占、Binder 对端、RenderThread、GPU fence（GPU 工作之间的同步屏障）或 SurfaceFlinger 合成，我们要回到 Perfetto 里看。所以线上报告应能引导到可复现的 Perfetto 场景。
 
 **“KOOM Native 可以替代 ASan/HWASan。”** 两者目标不同：KOOM 寻找保守扫描下不可达、仍未释放的分配块，偏向泄漏候选；ASan/HWASan 是地址/硬件辅助地址 Sanitizer，主要检测越界、use-after-free（释放后使用）、double-free（重复释放）等内存安全错误。保守扫描中的 pointer-like（形似指针）值常造成漏报，Sanitizer 又需要专门构建与更高开销，两者解决的问题和部署环境都不同。泄漏专项还应区分 LeakSanitizer（Sanitizer 的泄漏检测器）、Android 系统的不可达内存检测库 `libmemunreachable` 与分配采样。
 
