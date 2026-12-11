@@ -218,16 +218,18 @@ Android 进程看到的 Java Heap、Native Heap、图形内存和文件映射，
 
 ## 进程内存域与统计口径
 
+这一节我们先解决“内存归谁、怎么算”的问题。拿到一份内存报告，我们最先看到的是 PSS、RSS 这些数字；它们各自回答的问题不同，来路也不同，有的出自 procfs，有的来自 memtrack 或内核的记账方式。把这些数字的来路弄清楚，后面讲回收、Swap 和进程退出时，才知道该信哪个数。
+
 ### 四类内存问题与排障地图
 
-Android 应用遇到的“内存问题”至少有四类，每一类的触发条件、取证和处理方向都不一样：
+Android 应用遇到的“内存问题”至少有四类，每一类的触发条件、取证和处理方向都不一样。排查一开始，我们先把它归到其中一类：
 
 - Java 或 Kotlin 代码分配对象时，ART 满足不了请求，抛出内存不足异常 `OutOfMemoryError`（OOME）；
 - 原生内存分配器、图形驱动或其他系统调用返回分配失败；
 - 系统处于内存压力中，lmkd 按进程重要性和内存占用挑选终止目标；
 - 部分设备启用了内存限制器（MemoryLimiter），单个应用的匿名内存与 Swap 越过厂商配置的上限。
 
-为什么要先分类？PSS 按共享页比例分摊，只看这一个数字很难判断属于哪一类。所以我们沿着“系统是否有压力、进程用了什么、哪一类对象或映射在增长、进程怎样退出”逐层缩小范围。
+先分类的原因在 PSS：它按共享页比例分摊，只看这一个数字，很难判断属于哪一类。所以我们沿着“系统是否有压力、进程用了什么、哪一类对象或映射在增长、进程怎样退出”逐层缩小范围。
 
 排查过程涉及以下层次：
 
@@ -324,7 +326,7 @@ adb shell 'cat /proc/meminfo | grep -E "^(MemTotal|MemFree|MemAvailable|Buffers|
 
 `Cached` 包含普通文件页缓存，也包含 tmpfs 与共享内存（shmem）；`Shmem` 与它有重叠，两项直接相加会把 tmpfs 部分算两遍。`Cached` 大只说明页缓存多：丢弃后从磁盘重读只适用于普通文件页，tmpfs/shmem 的部分要等 Swap 可用才能释放。 [已验证: android17-6.18-2026-06_r6 `Documentation/filesystems/proc.rst` 的 `Cached`、`Shmem`；`Documentation/filesystems/tmpfs.rst`]
 
-`SwapFree` 下降说明逻辑交换空间在消耗；`SwapCached` 统计已经换入（swap-in）、同时仍在交换空间保留副本的页面；这些页当前驻留在 RAM，同时仍占用 Swap 槽位；该值不能当作 ZRAM 压缩对象内存池的 RAM 成本，后者要按后文 ZRAM 统计另行核对。
+`SwapFree` 下降，说明逻辑交换空间正在被消耗。`SwapCached` 统计已经换入（swap-in）、同时仍在交换空间保留副本的页面：这些页当前驻留在 RAM，也仍占着 Swap 槽位。这个数统计的是页面，ZRAM 压缩对象内存池在 RAM 上的成本是另一笔账，我们到后文 ZRAM 统计里另行核对。
 
 #### `/proc/<pid>/status`：低成本进程概览
 
@@ -370,33 +372,33 @@ Android 15 起，AOSP 支持使用 16 KiB 页大小的设备，排查内存时�
 adb shell getconf PAGE_SIZE
 ```
 
-`smaps` 还会列出 `KernelPageSize` 和 `MMUPageSize`。兼容映射和设备实现会影响具体输出，所以分析脚本应读取字段，把 4096 写死是靠不住的。
+`smaps` 还会列出 `KernelPageSize` 和 `MMUPageSize`。兼容映射和设备实现会影响具体输出，所以分析脚本直接读取这两个字段，别把 4096 写死。
 
-16 KiB 页会改变页表规模、缺页行为、对齐要求和小映射的内部碎片。官方文档只给出“平均内存可能略有增加”这类有保留的描述，没有通用的固定增幅。应用比较前后数据时，应保持 ABI、构建选项、MTE、业务负载和设备配置一致。
+16 KiB 页会改变页表规模、缺页行为、对齐要求和小映射的内部碎片。官方文档对内存的描述留有余地，只说“平均内存可能略有增加”，通用的固定增幅并没有给出。所以应用比较前后数据时，要保持 ABI、构建选项、MTE、业务负载和设备配置一致。
 
 #### APK mmap：从 VMA 定位到 ZIP 条目与 DEX 结构
 
-`smaps` 能指出哪段 APK 映射的 RSS 或 PSS 增长，但同一段映射可能覆盖多个 ZIP 条目。要继续定位 `classes.dex`、资源或原生库，可以把页的驻留状态、VMA 文件偏移和 APK 内部布局对应起来。得到的是驻留页覆盖的文件内容分布，触发驻留的函数调用仍需另找证据。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §3.2、§5.4、§6.4]
+`smaps` 能指出哪段 APK 映射的 RSS 或 PSS 在增长，但同一段映射可能覆盖多个 ZIP 条目。想再往下定位到 `classes.dex`、资源或原生库，可以把三样东西对起来：页的驻留状态、VMA 的文件偏移、APK 的内部布局。对完之后得到的是驻留页覆盖的文件内容分布；至于哪些函数触发了驻留，还要另找证据。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §3.2、§5.4、§6.4]
 
-对文件线性映射，设 VMA 起点为 `vma_start`，映射头中的文件偏移为 `vma_offset`，页起始虚拟地址为 `page_addr`，设备基础页大小为 `PAGE_SIZE`。该页对应的 APK 文件区间为 `[file_start, file_start + PAGE_SIZE)`，其中 `file_start = vma_offset + (page_addr - vma_start)`。`PAGE_SIZE` 应取前面 `getconf PAGE_SIZE` 的结果，别照搬材料示例中的 4096。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §3.1] [已验证: 本章“4 KiB 与 16 KiB 页大小”；android17-6.18-2026-06_r6 `fs/proc/task_mmu.c` `pagemap_read()` 的 `PAGE_SHIFT` 索引]
+对文件线性映射，设 VMA 起点为 `vma_start`，映射头中的文件偏移为 `vma_offset`，页起始虚拟地址为 `page_addr`，设备基础页大小为 `PAGE_SIZE`。该页对应的 APK 文件区间为 `[file_start, file_start + PAGE_SIZE)`，其中 `file_start = vma_offset + (page_addr - vma_start)`。`PAGE_SIZE` 要取前面 `getconf PAGE_SIZE` 的结果，材料示例里的 4096 别照搬。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §3.1] [已验证: 本章“4 KiB 与 16 KiB 页大小”；android17-6.18-2026-06_r6 `fs/proc/task_mmu.c` `pagemap_read()` 的 `PAGE_SHIFT` 索引]
 
-`/proc/<pid>/pagemap` 为每个虚拟基础页保存一个 8 字节记录，文件读取位置是 `(page_addr / PAGE_SIZE) × 8`。bit 63 是 `present`，bit 62 是 `swapped`，bit 0–54 才是驻留页的 PFN。只统计驻留页时，PFN 可以先放一边：r6 源码单独用 `CAP_SYS_ADMIN` 控制 PFN 可见性，`present` 位的设置另走一路，不受这个开关影响。读取文件仍受进程访问检查与 Android SELinux 策略限制；PFN 读到 0 时，驻留与否以该位为准；读取失败或数据不完整的轮次应整轮丢弃，按零增长处理会掩盖真实变化。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/pagemap.rst`；`fs/proc/task_mmu.c` `pagemap_open()`、`pagemap_read()`、`pte_to_pagemap_entry()`]
+`/proc/<pid>/pagemap` 为每个虚拟基础页保存一个 8 字节记录，文件读取位置是 `(page_addr / PAGE_SIZE) × 8`。记录里 bit 63 是 `present`，bit 62 是 `swapped`，bit 0–54 才是驻留页的 PFN。我们只统计驻留页时，PFN 可以先放一边：r6 源码单独用 `CAP_SYS_ADMIN` 控制 PFN 可见性，`present` 位的设置另走一路，不受这个开关影响。读取文件仍受进程访问检查与 Android SELinux 策略限制；PFN 读到 0 时，驻留与否以该位为准；某一轮读取失败或数据不完整，就把这一轮整轮丢掉，按零增长处理会把真实变化盖住。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/pagemap.rst`；`fs/proc/task_mmu.c` `pagemap_open()`、`pagemap_read()`、`pte_to_pagemap_entry()`]
 
 ZIP 条目的数据起点是 `data_start = header_offset + 30 + name_len + extra_len`，其中两个长度要从本地文件头读取；`header_offset` 本身不是 DEX 起点。按页文件区间与条目数据区间求交集，才能把跨条目的页分开统计。直接把交集解释为 DEX 内部字节，还要求该条目采用 `ZIP_STORED`，且映射内容与所采集 APK 一致；Deflate 压缩、运行时解密或另一个文件中的 DEX，需要单独处理。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §2.1、§5.2、§5.4]
 
-1. 在测试前后保留同一 PID、同一构建的 `smaps` 与目标 VMA 的 `pagemap`，记录时间和业务阶段。比较前核对文件身份、地址范围、权限与映射偏移；VMA 已变化时应单独分析，直接对旧虚拟地址集合做差会出错。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §1、§3.1、§5.5] [已验证: 本章“为什么 PSS 会在代码不变时波动”与“先确认命令和采样条件”]
-2. 对稳定 VMA 按基础页读取 `present`，分别记录 `pages_t1 - pages_t0` 的新增驻留页与反向差集的离开驻留页。新增页数量只描述进入量；比较净 RSS 变化时还要扣除离开量，并注意 `smaps` 与 `pagemap` 不是同一时刻的原子快照。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.5、§6.2] [已验证: android17-6.18-2026-06_r6 `fs/proc/task_mmu.c` 的 `show_smap()` 与 `pagemap_read()` 独立读取路径]
-3. 把新增页换算成文件区间，先汇总各 ZIP 条目的交集字节。ZIP 头、填充、未支持的压缩条目以及解析失败范围保留为未归因字节，避免只归一化已识别内容而隐藏遗漏。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.2、§5.4、§5.5]
-4. 对 DEX 条目，先校验格式版本和边界，再解析 `map_list` 与具体项。`method_ids` 是方法标识符表；回到方法字节码要沿 `class_data_item` 中的 `encoded_method.code_off` 找 `code_item`。变长项必须完整解码，几个定长表的偏移代表不了全部类、方法或字符串。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.3] [已验证: AOSP DEX 格式文档 `method_id_item`、`class_data_item`、`encoded_method`、`code_item`]
+1. 在测试前后保留同一 PID、同一构建的 `smaps` 与目标 VMA 的 `pagemap`，记录时间和业务阶段。比较前核对文件身份、地址范围、权限与映射偏移；VMA 已经变了就单独分析，拿旧的虚拟地址集合直接做差会出错。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §1、§3.1、§5.5] [已验证: 本章“为什么 PSS 会在代码不变时波动”与“先确认命令和采样条件”]
+2. 对稳定 VMA 按基础页读取 `present`，分别记录 `pages_t1 - pages_t0` 的新增驻留页与反向差集的离开驻留页。新增页数量只描述进入量；算净 RSS 变化时要把离开量扣掉，还要记得 `smaps` 与 `pagemap` 不是同一时刻的原子快照。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.5、§6.2] [已验证: android17-6.18-2026-06_r6 `fs/proc/task_mmu.c` 的 `show_smap()` 与 `pagemap_read()` 独立读取路径]
+3. 把新增页换算成文件区间，先汇总各 ZIP 条目的交集字节。ZIP 头、填充、未支持的压缩条目以及解析失败范围保留为未归因字节；只把已识别内容归一化，会把遗漏藏起来。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.2、§5.4、§5.5]
+4. 对 DEX 条目，先校验格式版本和边界，再解析 `map_list` 与具体项。`method_ids` 是方法标识符表；回到方法字节码要沿 `class_data_item` 中的 `encoded_method.code_off` 找 `code_item`。变长项必须完整解码，几个定长表的偏移覆盖不了全部类、方法或字符串。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.3] [已验证: AOSP DEX 格式文档 `method_id_item`、`class_data_item`、`encoded_method`、`code_item`]
 
-页内的字节占比只能说明驻留页里包含什么。一页同时覆盖方法字节码和字符串时，字符串占比高只说明它在这页里，缺页是否由它触发，还要靠别的证据；`present` 同样只表示驻留，访问频率要另找信号。soft-dirty 只记录写入及映射更新，只读 APK 的访问它跟踪不全。要追触发路径，我们把驻留分布与 perf/simpleperf 调用栈采样、ART 分析或业务时间线放到一起看。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.4、§6.2、§6.4] [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/soft-dirty.rst`]
+页内的字节占比，回答的只是“这一页驻留的内容里有什么”。一页同时覆盖方法字节码和字符串时，字符串占比高只说明它在这页里；缺页是不是它触发的，还要靠别的证据。`present` 同样只表示驻留，访问频率要另找信号。soft-dirty 只记录写入及映射更新，只读 APK 的访问它跟踪不全。所以要追触发路径，我们把驻留分布和 perf/simpleperf 调用栈采样、ART 分析或业务时间线放到一起看。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.4、§6.2、§6.4] [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/soft-dirty.rst`]
 
-单进程的 `present` 集合只覆盖驻留页，共享页的 PSS 仍要靠 `smaps` 实测。材料把 VMA 的 PSS 增量按已归因字节占比分摊，这依赖页间共享比例相近等假设；共享者变化、离开驻留页和未归因内容都会影响结果。报告应并列保留 `smaps` 实测的 RSS/PSS 差值、进入与离开页数、条目分布和未归因字节，把比例分摊值标为估算；没有归因字节时如实写未归因，避免输出伪精确的零 PSS。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.5、§6.2] [已验证: 本章“为什么 PSS 会在代码不变时波动”]
+单进程的 `present` 集合只覆盖驻留页，共享页的 PSS 仍要靠 `smaps` 实测。材料把 VMA 的 PSS 增量按已归因字节占比分摊，这一步依赖页间共享比例相近等假设，共享者变化、离开驻留页和未归因内容都会影响结果。所以我们写报告时，把 `smaps` 实测的 RSS/PSS 差值、进入与离开页数、条目分布和未归因字节并列保留，比例分摊值标为估算；没有归因字节就如实写未归因，别输出一个伪精确的零 PSS。 [来源: 技术文章/source/juejin-android/2026-10-14-76956227-APK_mmap_内存增长定位：page.md §5.5、§6.2] [已验证: 本章“为什么 PSS 会在代码不变时波动”]
 
 <!-- gracker-diagram: ch04-01-apk-page-file-attribution -->
 ![从驻留页到 APK 条目：先算文件区间，再解析 DEX](../../assets/diagrams/ch04/ch04-01-apk-page-file-attribution.png)
 
-图：同 PID / 构建下先核对 VMA 与文件身份，再比较 pagemap present 集合的进入与离开。把页地址换算为 APK 文件区间，与 ZIP 条目数据区间求交；只有未压缩且文件匹配的 DEX，才继续解析内部结构。字节覆盖比例不能直接证明触发缺页的函数，也不能代替实测 PSS。
+图：同 PID / 构建下先核对 VMA 与文件身份，再比较 pagemap present 集合的进入与离开。把页地址换算为 APK 文件区间，与 ZIP 条目数据区间求交；只有未压缩且文件匹配的 DEX，才继续解析内部结构。字节覆盖比例只描述驻留页里有什么，触发缺页的函数和实测 PSS 都要另外取证。
 
 ### `dumpsys meminfo` 应该怎样读
 
@@ -424,7 +426,7 @@ adb shell dumpsys meminfo com.example.app
 - `TOTAL PSS`：r1 的 `getTotalPss()` 返回 `dalvikPss + nativePss + otherPss + getTotalSwappedOutPss()`，已经包含比例化 Swap；
 - `TOTAL SWAP PSS` / `TOTAL SWAP`：前者展示比例化 Swap，内核不提供该统计时回退展示后者的未分摊 Swap 总量。
 
-App Summary 的 `TOTAL PSS` 与 `/proc/<pid>/smaps_rollup` 的驻留 `Pss` 口径不同。比较两者前，应先分清 SwapPss、映射分类和 memtrack 数据；计算驻留加交换的总量时，这里的 `TOTAL PSS` 已包含比例化 Swap，直接用它即可，再加 `TOTAL SWAP PSS` 会重复计算。`System` 也是计算余量，内核替该应用分配的全部内存要看别的字段。 [已验证: AOSP android-17.0.0_r1 `Debug.MemoryInfo.getTotalPss()`、`getSummarySystem()`、`getSummaryTotalSwapPss()`]
+App Summary 的 `TOTAL PSS` 与 `/proc/<pid>/smaps_rollup` 的驻留 `Pss` 口径不同，比较两者之前先把 SwapPss、映射分类和 memtrack 数据分清。要算“驻留加交换”的总量，直接用这里的 `TOTAL PSS` 即可，它已经包含比例化 Swap；再加 `TOTAL SWAP PSS` 就重复了。`System` 同样是计算出来的余量，内核替该应用分配的全部内存要看别的字段。 [已验证: AOSP android-17.0.0_r1 `Debug.MemoryInfo.getTotalPss()`、`getSummarySystem()`、`getSummaryTotalSwapPss()`]
 
 <!-- gracker-diagram: ch04-01-proc-pss-versus-debug-total -->
 ![smaps 驻留 PSS 与 dumpsys TOTAL PSS 要先统一口径](../../assets/diagrams/ch04/ch04-01-proc-pss-versus-debug-total.png)
@@ -445,7 +447,7 @@ App Summary 的 `TOTAL PSS` 与 `/proc/<pid>/smaps_rollup` 的驻留 `Pss` 口�
 
 `Objects` 区域里的 View、Activity、Binder、Parcel 等计数适合发现异常线索。一次计数偏高只是起点，泄漏结论要结合对象保留路径、生命周期和重复场景才能下。
 
-#### 图形内存需要跨进程、跨驱动核对
+#### 图形内存的跨进程核对
 
 `getSummaryGraphics()` 只汇总 `Gfx dev`、`EGL mtrack` 和 `GL mtrack`。memtrack 数据是否完整取决于设备实现。Vulkan、Gralloc、DMA-BUF 和 SurfaceFlinger 持有的缓冲区还可能在其他节点或进程中记账。
 
@@ -459,9 +461,9 @@ App Summary 的 `TOTAL PSS` 与 `/proc/<pid>/smaps_rollup` 的驻留 `Pss` 口�
 
 `dumpsys gfxinfo` 主要提供 UI 渲染性能、帧与部分对象统计，图形内存的整体核算要靠上面这组工具。
 
-#### Ashmem、memfd 与 DMA-BUF 的职责要分开
+#### Ashmem、memfd 与 DMA-BUF 的分工
 
-ashmem 是 Android 早期的匿名共享内存机制，memfd 则通过文件描述符创建匿名内存对象；较新版本逐步使用 memfd 承担通用共享内存场景。DMA-BUF 面向设备之间以及设备与进程之间的缓冲区共享，常见于图形、相机和媒体。三者职责各不相同，版本变化的正确读法是“场景迁移”，而不是“DMA-BUF 取代 ashmem”。
+ashmem 是 Android 早期的匿名共享内存机制，memfd 则通过文件描述符创建匿名内存对象；较新版本逐步使用 memfd 承担通用共享内存场景。DMA-BUF 面向设备之间以及设备与进程之间的缓冲区共享，常见于图形、相机和媒体。三者职责各不相同。版本变化带来的是场景迁移：通用共享内存场景逐步交给 memfd，DMA-BUF 负责的是设备之间的缓冲区共享。
 
 ### 堆转储与采样边界
 
@@ -518,13 +520,13 @@ adb shell cat /proc/pressure/memory
 
 Android 通过 `libprocessgroup` 与 task profile 管理进程所在的 cgroup。设备可以采用不同控制器和层级配置；定位时读取该构建的 `cgroups.json`、`task_profiles.json` 以及运行设备的 cgroup 文件系统，比凭版本号推断路径可靠。
 
-#### Android 17 MemoryLimiter：只在部分设备生效
+#### Android 17 MemoryLimiter 的生效范围
 
-面向单应用的 MemoryLimiter 是 Android 17 引入的行为变化。它由 `system_server` 中的 Java 服务和 JNI 组件组成，用每进程 cgroup v2 监控应用进程，约束的是进程外部的 cgroup 限制，与 `Runtime.maxMemory()` 或 Dalvik/ART 堆大小的调整无关。Java 堆之外的原生匿名映射、WebView/Bitmap 背后占用和图形相关缓存，只要最终表现为受统计的匿名页、共享内存或 Swap 增长，也可能把进程推近限制。 [来源: 技术文章/source/juejin-android/2026-09-11-76535333-解读 Android 17 全新内存限制，有没有.md] [已验证: Android 17 Memory Limiter 官方文档；AOSP android-17.0.0_r1 `MemoryLimiter.java` 与 JNI]
+面向单应用的 MemoryLimiter 是 Android 17 引入的行为变化。它由 `system_server` 中的 Java 服务和 JNI 组件组成，用每进程 cgroup v2 监控应用进程，约束的是进程外部的 cgroup 限制；`Runtime.maxMemory()` 和 Dalvik/ART 堆大小说的是另一回事。Java 堆之外的原生匿名映射、WebView/Bitmap 背后占用和图形相关缓存，只要最终表现为受统计的匿名页、共享内存或 Swap 增长，也可能把进程推近限制。 [来源: 技术文章/source/juejin-android/2026-09-11-76535333-解读 Android 17 全新内存限制，有没有.md] [已验证: Android 17 Memory Limiter 官方文档；AOSP android-17.0.0_r1 `MemoryLimiter.java` 与 JNI]
 
-`android-17.0.0_r1` 的 `MemoryLimiter.Limiter.updateIsReady()` 还把监控范围限定在应用 UID 空间：PID 和 UID 有效，且 UID 不小于 10000，即 `Process.FIRST_APPLICATION_UID` 时，进程对象才可能进入 MemoryLimiter 配置路径；如果包名命中豁免列表，源码会把它排除。低于该范围的系统 UID 不按普通应用限制处理；系统或厂商进程的内存限制要另看 PMGD、task profile 或厂商私有机制。 [来源: 技术文章/source/juejin-android/2026-10-09-76535333-解读Android17全新内存限制有没有豁免后门.md] [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` `Limiter.updateIsReady()`；`Process.java` `FIRST_APPLICATION_UID`]
+`android-17.0.0_r1` 的 `MemoryLimiter.Limiter.updateIsReady()` 还把监控范围限定在应用 UID 空间：PID 和 UID 有效，且 UID 不小于 10000，即 `Process.FIRST_APPLICATION_UID` 时，进程对象才可能进入 MemoryLimiter 配置路径；包名命中豁免列表的，源码会把它排除。低于该范围的系统 UID，限制方式另算：系统或厂商进程的内存限制要看 PMGD、task profile 或厂商私有机制。 [来源: 技术文章/source/juejin-android/2026-10-09-76535333-解读Android17全新内存限制有没有豁免后门.md] [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` `Limiter.updateIsReady()`；`Process.java` `FIRST_APPLICATION_UID`]
 
-在 `android-17.0.0_r1` 源码里，默认配置（defconfig）文件路径为 `/vendor/etc/memory-limiter-config.xml`；该文件可有可无，没有配置文件或没有匹配当前 RAM 的 limit set 时功能会关闭。
+在 `android-17.0.0_r1` 源码里，默认配置（defconfig）文件路径为 `/vendor/etc/memory-limiter-config.xml`。这个文件可有可无：设备上没有配置文件，或者配置里没有匹配当前 RAM 的 limit set，功能就保持关闭。
 
 当前线上官方文档描述的标准配置路径是 `/system/etc/memory-limiter-config.xml`；这是文档的说法，固定源码标签下的 r1 结论仍以 `/vendor/etc/memory-limiter-config.xml` 为准。两相对照，“Android 17 应用都有固定内存上限”这个说法要打个问号，阈值以目标设备镜像和运行时 `am memory-limiter status` 为准。 [来源: 技术文章/source/juejin-android/2026-09-11-76535333-解读 Android 17 全新内存限制，有没有.md] [已验证: Android Memory Limiter（当前官方说明，配置路径以目标源码标签和设备镜像为准） 官方文档；AOSP android-17.0.0_r1 `MemoryLimiter.java` `CONFIG_PATH` 与 `isMemoryLimiterSupported()`]
 
@@ -536,17 +538,17 @@ Android 17 r1 源码中的关键流程如下：
 4. 联合判断会比较 `anon + shmem + swapCurrent` 与 `memHigh + swapMax`。 [已验证: AOSP android-17.0.0_r1 `com_android_server_am_MemoryLimiter.cpp`]
 5. 联合上限越界后，服务解除该进程的限制；相关系统开关启用时触发异常分析事件 `ProfilingTrigger.TRIGGER_TYPE_ANOMALY`，并安排延迟 30 秒的终止请求。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java`]
 
-这 30 秒用于给已配置的分析器留出完成时间。r1 的 `MESSAGE_KILL` 分支不再读取内存用量，只检查终止开关 `mDisableKill`，再向 AMS 请求终止；GC、用量回落或前后台切换都不会自动撤销该消息。越界后才清缓存，不能保证取消终止，峰值和缓存容量要在触发之前控制。排查“用量已下降却仍退出”时，先对齐 `onLimitExceeded` 与 `killing process` 日志的 PID 和时间。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` 的 `onLimitExceeded()`、`MESSAGE_KILL` 与 `Limiter.onProcStateUpdated()`]
+这 30 秒是留给已配置的分析器完成采集的。r1 的 `MESSAGE_KILL` 分支不再读取内存用量，只检查终止开关 `mDisableKill`，再向 AMS 请求终止；GC、用量回落或前后台切换都不会自动撤销该消息。所以越界之后再清缓存，终止照样可能发生，峰值和缓存容量要在触发之前就控制住。排查“用量已下降却仍退出”时，我们先对齐 `onLimitExceeded` 与 `killing process` 日志的 PID 和时间。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` 的 `onLimitExceeded()`、`MESSAGE_KILL` 与 `Limiter.onProcStateUpdated()`]
 
-进程统计与 cgroup 记账要分开看。用 `/proc/<pid>/status` 的 `RssAnon + VmSwap` 观察匿名内存趋势时，两项之和仍漏掉 shmem 的驻留与换出量；r1 MemoryLimiter 的联合量则包含 cgroup 的 `shmem` 和相应 Swap。共享页的 cgroup 所有权与进程映射归因也不同，因此不能用 `RssAnon + VmSwap` 直接还原限制器读数，PSS 或 Java Heap 大小同样不能代替它。 [来源: 技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md §关键指标：匿名 RSS + 交换] [已验证: AOSP android-17.0.0_r1 JNI `MemoryStat::anonMetric()`、`Process::getMetric()`；android17-6.18-2026-06_r6 `proc.rst` 的 `RssShmem`、`VmSwap` 与 `cgroup-v2.rst` 的 `Memory Ownership`]
+进程统计和 cgroup 记账要分开看。用 `/proc/<pid>/status` 的 `RssAnon + VmSwap` 观察匿名内存趋势时，两项之和仍漏掉 shmem 的驻留与换出量；r1 MemoryLimiter 的联合量则包含 cgroup 的 `shmem` 和相应 Swap。共享页的 cgroup 所有权与进程映射归因也不同，所以限制器读数要按 cgroup 节点核对，`RssAnon + VmSwap` 还原不了它，PSS 或 Java Heap 大小同样只能当参考。 [来源: 技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md §关键指标：匿名 RSS + 交换] [已验证: AOSP android-17.0.0_r1 JNI `MemoryStat::anonMetric()`、`Process::getMetric()`；android17-6.18-2026-06_r6 `proc.rst` 的 `RssShmem`、`VmSwap` 与 `cgroup-v2.rst` 的 `Memory Ownership`]
 
-r1 的联合越界判断不以 Swap 单项达到 `memory.swap.max` 或某次内存分配先失败为前提。JNI 在 `memory.high` 事件后轮询联合量，越界后回调 Java 服务；GC、直接回收和内存抖动可能伴随发生，排查时仍需分别取证，不能假定它们按固定顺序发生。 [已验证: AOSP android-17.0.0_r1 JNI `Process::testAnonSwap()`、`Monitor::handle_modify()`、`Monitor::handle_timeout()`；`MemoryLimiter.java` `onLimitExceeded()`]
+r1 的联合越界判断只看联合量本身；Swap 单项是否已经达到 `memory.swap.max`、某次内存分配是否先失败，都不在它的前提里。JNI 在 `memory.high` 事件后轮询联合量，越界后回调 Java 服务；GC、直接回收和内存抖动可能伴随发生，排查时仍要分别取证，先后顺序留给现场记录来回答。 [已验证: AOSP android-17.0.0_r1 JNI `Process::testAnonSwap()`、`Monitor::handle_modify()`、`Monitor::handle_timeout()`；`MemoryLimiter.java` `onLimitExceeded()`]
 
-核对现场时，先读 `/proc/<pid>/cgroup`，结合该构建的挂载与 task profile 确认节点位置，再保存 `memory.stat`、`memory.swap.current`、`memory.high`、`memory.swap.max` 和 `memory.events`。同时保留采集时间、服务 `status` 和 `onLimitExceeded` 日志中的 `memHigh`、`swapHigh`，以便区分配置模板、实际节点和触发时的限制；节点读不到时保留权限错误或缺失信息，别填成零。 [来源: 技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md §在本地重现并测试限制] [已验证: AOSP android-17.0.0_r1 JNI `Process` 的 cgroup 路径与节点读取、`setLimit()`；`MemoryLimiter.java` `onLimitExceeded()` 与 `dump()`；本章 procfs 访问限制]
+核对现场时，我们先读 `/proc/<pid>/cgroup`，结合该构建的挂载与 task profile 确认节点位置，再保存 `memory.stat`、`memory.swap.current`、`memory.high`、`memory.swap.max` 和 `memory.events`。采集时间、服务 `status` 和 `onLimitExceeded` 日志中的 `memHigh`、`swapHigh` 也要一起保留，用来区分配置模板、实际节点和触发时的限制。节点读不到时，把权限错误或缺失信息原样留下，别填成零。 [来源: 技术文章/source/juejin-android/2026-12-06-77152845-Android 17 内存预算成为必修课.md §在本地重现并测试限制] [已验证: AOSP android-17.0.0_r1 JNI `Process` 的 cgroup 路径与节点读取、`setLimit()`；`MemoryLimiter.java` `onLimitExceeded()` 与 `dump()`；本章 procfs 访问限制]
 
-应用侧可用 `ApplicationExitInfo` 区分这类退出：原因字段（reason）为 `REASON_OTHER`，描述字段（description）包含 `MemoryLimiter:AnonSwap`。这份 r1 的 `ApplicationExitInfo` 没有定义 `REASON_MEMORY_LIMITER` 常量；按 r1 基线接入时，应使用上述原因与描述的组合，并保留进程名称、重要性和描述，避免把不同进程或状态下的退出混在一起。 [已验证: AOSP android-17.0.0_r1 `ApplicationExitInfo.java` 的原因常量与诊断字段；`MemoryLimiter.java` `Injector.killProcess()`、`onLimitExceeded()`；`ActivityManagerService.killPids()`]
+应用侧用 `ApplicationExitInfo` 区分这类退出：原因字段（reason）为 `REASON_OTHER`，描述字段（description）包含 `MemoryLimiter:AnonSwap`。这份 r1 的 `ApplicationExitInfo` 里没有 `REASON_MEMORY_LIMITER` 常量，所以按 r1 基线接入时，用的是上述原因与描述的组合；进程名称、重要性和描述一并保留，避免不同进程或状态下的退出混在一起。 [已验证: AOSP android-17.0.0_r1 `ApplicationExitInfo.java` 的原因常量与诊断字段；`MemoryLimiter.java` `Injector.killProcess()`、`onLimitExceeded()`；`ActivityManagerService.killPids()`]
 
-`ApplicationExitInfo` 从 Android 11 / API 30 起提供，覆盖旧版本时要先做 API 级别判断。lmkd 导致的 `REASON_LOW_MEMORY` 也并非所有设备都能报告：先用 `ActivityManager.isLowMemoryKillReportSupported()` 检查支持情况；不支持时，内存压力终止可能表现为 `REASON_SIGNALED`，`status` 为 `SIGKILL`。单看 `SIGKILL` 无法确认低内存原因，仍要结合系统日志与压力时间线。 [已验证: Android Developers `ApplicationExitInfo` API 参考的可用性与 `REASON_LOW_MEMORY` 设备支持说明；AOSP android-17.0.0_r1 `ApplicationExitInfo.java`]
+`ApplicationExitInfo` 从 Android 11 / API 30 起提供，覆盖旧版本时要先做 API 级别判断。lmkd 导致的 `REASON_LOW_MEMORY` 能否报告取决于设备，先用 `ActivityManager.isLowMemoryKillReportSupported()` 检查支持情况；不支持的设备上，内存压力终止可能表现为 `REASON_SIGNALED`，`status` 为 `SIGKILL`。这时单看 `SIGKILL` 离低内存原因还差一步，仍要结合系统日志与压力时间线。 [已验证: Android Developers `ApplicationExitInfo` API 参考的可用性与 `REASON_LOW_MEMORY` 设备支持说明；AOSP android-17.0.0_r1 `ApplicationExitInfo.java`]
 
 以下命令中，`status` 查询状态，`ignore` 修改忽略设置，`manual` 请求写入手动限制；后两者应仅用于可重启的测试进程。r1 的 `manual 12345 10` 会按 10 MiB 向 JNI 传递内存和 Swap 两项限制，Swap 项是否写入还受开关控制；这个数值可能导致回收停顿或进程退出，别当成 10% 用。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` 与 `ActivityManagerShellCommand.java`]
 
@@ -559,7 +561,7 @@ adb shell am memory-limiter manual 12345 10
 adb shell am memory-limiter manual 12345 none
 ```
 
-`ignore` 在 r1 接受 UID、`none` 或 `all`；单 UID 设置会覆盖先前值，`ignore none` 清除忽略设置。它让 Java 消息处理跳过该 UID 后续的启动与限制配置请求，`manual` 请求也会被跳过；已写入的 cgroup 限制、已有 JNI 监控和已排队的终止消息都不会因此撤销。排查时应核对 PID 的实际节点，不能把 `ignore` 当作现有进程的立即豁免或复位。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` 的 `MESSAGE_START`、`MESSAGE_CONFIG`、`MESSAGE_IGNORE`、`MESSAGE_KILL`、`ControllerEnabled.setManualLimit()` 与 `shouldIgnore()`]
+`ignore` 在 r1 接受 UID、`none` 或 `all`；单 UID 设置会覆盖先前值，`ignore none` 清除忽略设置。它让 Java 消息处理跳过该 UID 后续的启动与限制配置请求，`manual` 请求也会被跳过；已写入的 cgroup 限制、已有 JNI 监控和已排队的终止消息都不会因此撤销。所以 `ignore` 影响的是后续配置；排查时仍要核对 PID 的实际节点，把它当成现有进程的立即豁免或复位，就会读错现场。 [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` 的 `MESSAGE_START`、`MESSAGE_CONFIG`、`MESSAGE_IGNORE`、`MESSAGE_KILL`、`ControllerEnabled.setManualLimit()` 与 `shouldIgnore()`]
 
 <!-- gracker-diagram: ch04-01-ignore-future-not-reset -->
 ![ignore 影响后续配置，不复位现有限制](../../assets/diagrams/ch04/ch04-01-ignore-future-not-reset.png)
@@ -572,7 +574,7 @@ adb shell am memory-limiter manual 12345 none
 
 排查时先看 `status` 输出里的 `enabled`、`limits`、`monitoring`、`killing` 和 `ignored`，区分服务存在、限制生效、事件监控与终止开关。`visibleMem`、`visibleSwap`、`notVisibleMem`、`notVisibleSwap` 展示的是可见/不可见档位的配置模板，不保证等于某个 PID 当前节点中的值：手动配置、cached 状态和 JNI 的水位余量调整都可能让两者不同。应结合 PID 的进程状态、事件计数和实际 cgroup 节点读取；公开示例里的 14 GiB / 8192 MiB / 4096 MiB 也外推不成 Android 17 固定阈值。 [来源: 技术文章/source/juejin-android/2026-10-09-76535333-解读Android17全新内存限制有没有豁免后门.md] [已验证: AOSP android-17.0.0_r1 `MemoryLimiter.java` `initializeMemoryLimits()`、`dump()` 与 JNI `Process::setLimit()`]
 
-MemoryLimiter 与 lmkd 的决策依据也不同。MemoryLimiter 约束单个受监控进程的匿名页、共享内存与交换空间；lmkd 在系统压力下结合进程重要性等信息选择终止目标。复盘进程消失时，应先读取 `ApplicationExitInfo`、系统日志和 PSI，再确定是哪条路径。 [已验证: AOSP android-17.0.0_r1 MemoryLimiter 源码；本章“MemAvailable 与 PSI 描述不同维度”段落]
+MemoryLimiter 与 lmkd 的决策依据也不同。MemoryLimiter 约束单个受监控进程的匿名页、共享内存与交换空间；lmkd 在系统压力下结合进程重要性等信息选择终止目标。复盘进程消失时，我们先读取 `ApplicationExitInfo`、系统日志和 PSI，再确定是哪条路径。 [已验证: AOSP android-17.0.0_r1 MemoryLimiter 源码；本章“MemAvailable 与 PSI 描述不同维度”段落]
 
 <!-- gracker-diagram: ch04-01-memory-limiter-anon-swap -->
 ![MemoryLimiter 比较匿名 + shmem + Swap 联合上限](../../assets/diagrams/ch04/ch04-01-memory-limiter-anon-swap.png)
@@ -581,26 +583,26 @@ MemoryLimiter 与 lmkd 的决策依据也不同。MemoryLimiter 约束单个受�
 
 #### PMGD 与 MemoryLimiter 的差别
 
-Android 17 官方文档还描述了进程内存守护进程 PMGD（Process Memory Guardian Daemon）。MemoryLimiter 按应用 UID 与前后台状态分档；PMGD 改由 `/vendor/etc/pmgd/config.json` 点名目标进程，通过 cgroup task profile 设置 `memory.high`，通过 `anon_limit_in_mb` 设置匿名内存硬上限，目标可以是 `system_server` 这类指定进程。 [来源: 技术文章/source/juejin-android/2026-09-11-76535333-解读 Android 17 全新内存限制，有没有.md] [已验证: Android PMGD（Process Memory Guardian Daemon） 官方文档 `https://source.android.com/docs/core/perf/pmgd`]
+Android 17 官方文档还描述了进程内存守护进程 PMGD（Process Memory Guardian Daemon）。它和 MemoryLimiter 的分工可以这样记：MemoryLimiter 按应用 UID 与前后台状态分档；PMGD 改由 `/vendor/etc/pmgd/config.json` 点名目标进程，通过 cgroup task profile 设置 `memory.high`，通过 `anon_limit_in_mb` 设置匿名内存硬上限，目标可以是 `system_server` 这类指定进程。 [来源: 技术文章/source/juejin-android/2026-09-11-76535333-解读 Android 17 全新内存限制，有没有.md] [已验证: Android PMGD（Process Memory Guardian Daemon） 官方文档 `https://source.android.com/docs/core/perf/pmgd`]
 
 PMGD 使用 `inotify` 监听 cgroup v2 的 `memory.events`。命中后，它先检查匿名内存；如果超过 `anon_limit_in_mb` 会立即终止目标进程。如果匿名内存未超过硬上限，PMGD 会等待 `reclaim_wait_time_secs`，再检查 `memory.current` 是否仍大于等于 `memory.high`，或匿名内存是否超过硬上限；仍超限时终止进程，并记录 Statsd memory atoms。 [来源: 技术文章/source/juejin-android/2026-09-11-76535333-解读 Android 17 全新内存限制，有没有.md] [已验证: Android PMGD 官方文档 `https://source.android.com/docs/core/perf/pmgd`]
 
-PMGD 官方文档还规定，每个目标进程在一次设备重启周期内最多被 PMGD 终止一次，历史记录在 `/data/misc/pmgd/history.json`。重复实验时要核对这项限流；SELinux 未允许访问目标进程的域时，PMGD 监控不了，logcat 可能出现拒绝记录。 [已验证: Android PMGD 官方文档 `System health features`、`SELinux configuration`]
+PMGD 官方文档还规定，每个目标进程在一次设备重启周期内最多被 PMGD 终止一次，历史记录在 `/data/misc/pmgd/history.json`。重复实验时我们要核对这项限流；SELinux 没有放行目标进程所在的域时，PMGD 就监控不了它，logcat 可能出现拒绝记录。 [已验证: Android PMGD 官方文档 `System health features`、`SELinux configuration`]
 
 <!-- gracker-diagram: ch04-01-pmgd-two-checks -->
 ![PMGD：事件后先查匿名量，再决定是否等待回收](../../assets/diagrams/ch04/ch04-01-pmgd-two-checks.png)
 
 图：设备用配置点名进程并设置 cgroup high 与匿名量阈值。memory.events 通知后，匿名量已超硬上限则立即终止；否则等待配置时间再复查 current ≥ high 或匿名量超限。每个目标每次开机最多由 PMGD 终止一次，复现实验还需核对历史记录与 SELinux。
 
-系统或厂商进程因内存被终止时，应同时确认 PMGD 配置与历史记录、SELinux 策略、`memory.events`/`memory.current`、`ApplicationExitInfo`、lmkd 日志与 PSI 时间线，再判断是否属于普通应用的 MemoryLimiter 路径。 [已验证: Android PMGD 官方文档；本章“MemAvailable 与 PSI 描述不同维度”段落]
+系统或厂商进程因内存被终止时，我们要同时确认 PMGD 配置与历史记录、SELinux 策略、`memory.events`/`memory.current`、`ApplicationExitInfo`、lmkd 日志与 PSI 时间线，再判断是不是普通应用的 MemoryLimiter 路径。 [已验证: Android PMGD 官方文档；本章“MemAvailable 与 PSI 描述不同维度”段落]
 
 #### 应用侧对 MemoryLimiter 的应答路径
 
-MemoryLimiter 触发“匿名页 + 共享内存 + 交换空间”越界终止后，应用拿不到常规 Java 堆栈，只能从 `ApplicationExitInfo`、PSI 和运行时提前注册的取证入口入手。下面三个方向对应同一份退出现场的不同时间点。
+MemoryLimiter 触发“匿名页 + 共享内存 + 交换空间”越界终止后，应用手上没有常规 Java 堆栈，能用的只有 `ApplicationExitInfo`、PSI 和运行时提前注册的取证入口。下面三个方向对应同一份退出现场的不同时间点：编译期、运行时和线上取证。
 
 **编译期：让 R8 的压缩与优化生效**
 
-R8 的保留规则写得太宽时，release 包可能留下未使用的代码和资源，或者阻止优化。安装包里保留了多少内容，直接换算不成常驻内存；把 APK 的干净文件页计入 MemoryLimiter 的 `anon + shmem + swap`，更是算错了账。应先区分文件驻留页与运行时对象、匿名映射等占用。 [已验证: Android Developers《Enable app optimization with R8》；本章“APK mmap：从 VMA 定位到 ZIP 条目与 DEX 结构”与 AOSP android-17.0.0_r1 `com_android_server_am_MemoryLimiter.cpp` 的 `anon`、`shmem`、Swap 读取路径]
+R8 的保留规则写得太宽时，release 包可能留下未使用的代码和资源，或者阻止优化。安装包里保留了多少内容，和常驻内存之间没有直接换算关系；APK 的干净文件页也不属于 MemoryLimiter 的 `anon + shmem + swap`，把它算进去就记错了账。所以我们先区分文件驻留页与运行时对象、匿名映射等占用。 [已验证: Android Developers《Enable app optimization with R8》；本章“APK mmap：从 VMA 定位到 ZIP 条目与 DEX 结构”与 AOSP android-17.0.0_r1 `com_android_server_am_MemoryLimiter.cpp` 的 `anon`、`shmem`、Swap 读取路径]
 
 沿用 `minifyEnabled`/`shrinkResources` 配置方式的工程，可以在 `buildTypes.release` 中检查：
 
@@ -625,18 +627,18 @@ R8 对文件映射和运行时分配的影响要分开测量。对同一业务�
 
 进程死亡前后的恢复要分两套机制看：`ViewModel` 能跨配置变化保留内存数据，但跨不过进程死亡；保存状态机制在进程重建后恢复 ID、查询词等少量 UI 信息，大型对象或完整业务数据要走自己的持久化方案。保存状态还依赖 Activity 的停止时机：Activity 已停止后写入的内容，需要再次经过启动、停止才会保存。必须可靠恢复的数据要提前保存，别等 trim 或进程被杀前的回调。 [来源: 技术文章/source/juejin-android/2026-09-23-76471867-Android17内存超限杀App排查.md] [已验证: Android Developers《Save UI states》的进程死亡、数据大小与 Activity 停止时机说明]
 
-`onTrimMemory` 按应用状态转换提示清理，并不保证在 MemoryLimiter 越界之前送达。可重建缓存应有自己的生命周期和容量管理；峰值控制要靠自己，trim 回调替代不了。 [已验证: Android Developers `ComponentCallbacks2` 的状态回调说明；本章 Android 17 MemoryLimiter 按进程状态选择限制档位的流程]
+`onTrimMemory` 按应用状态转换提示清理，送达时机在 MemoryLimiter 越界之前并没有保证。所以可重建缓存要有自己的生命周期和容量管理，峰值控制要靠我们自己安排，trim 回调只能当补充。 [已验证: Android Developers `ComponentCallbacks2` 的状态回调说明；本章 Android 17 MemoryLimiter 按进程状态选择限制档位的流程]
 
 **线上取证：用 `ProfilingManager` 抓被杀前的现场**
 
-MemoryLimiter 的退出标记用于确认终止路径，通常还不足以定位保留对象或分配调用栈。应用可以提前接入 `ProfilingManager`，但采集请求与结果交付都不保证成功。 [已验证: 本章 `ApplicationExitInfo` 的 MemoryLimiter 标记；AOSP android-17.0.0_r1 `packages/modules/Profiling/framework/java/android/os/ProfilingManager.java`]
+MemoryLimiter 的退出标记用来确认终止路径；要定位保留对象或分配调用栈，通常还要另外取证。应用可以提前接入 `ProfilingManager`，但采集请求与结果交付都不保证成功。 [已验证: 本章 `ApplicationExitInfo` 的 MemoryLimiter 标记；AOSP android-17.0.0_r1 `packages/modules/Profiling/framework/java/android/os/ProfilingManager.java`]
 
 `ProfilingManager` 和全局结果回调从 API 35 提供，`addProfilingTriggers()` 从 API 36 提供；下面两个触发类型从 Android 17 / API 37 提供： [已验证: Android Developers `ProfilingManager`、`ProfilingTrigger` API 参考]
 
 - `ProfilingTrigger.TRIGGER_TYPE_OOM`：应用发生 OOM 异常时请求 Java 堆转储；自定义未捕获异常处理器需要继续调用默认处理器，否则这一触发路径就走不通。 [已验证: Android Developers `ProfilingTrigger.TRIGGER_TYPE_OOM`]
 - `ProfilingTrigger.TRIGGER_TYPE_ANOMALY`：系统检测到应用异常行为时触发，产物类型取决于异常。MemoryLimiter 在相关系统开关启用时调度该事件，每次异常事件未必都对应 Java 堆转储。同一 UID 下有多个包注册该触发器时，系统对部分异常可能不提供产物；共享 UID 应用排查未交付结果时，还要核对同 UID 的其他注册包。 [已验证: Android Developers `ProfilingTrigger.TRIGGER_TYPE_ANOMALY` 的同 UID 警告；AOSP android-17.0.0_r1 `ProfilingTrigger.java` 与 MemoryLimiter 异常事件流程]
 
-接入时应分别注册全局结果回调 `registerForAllProfilingResults()` 和所需的触发器 `addProfilingTriggers()`；只注册结果回调不会订阅 OOM 或异常事件。结果可在进程存活时返回；如果回调失败，系统可能在应用以后重新注册全局回调时尝试重投递，“只在下次启动返回”或必然补齐文件都没有保证。 [已验证: AOSP android-17.0.0_r1 `packages/modules/Profiling/framework/java/android/os/ProfilingManager.java` `addProfilingTriggers()` 与 `registerForAllProfilingResults()`]
+接入时我们分别注册全局结果回调 `registerForAllProfilingResults()` 和所需的触发器 `addProfilingTriggers()`，OOM 和异常事件的订阅来自后者。结果可在进程存活时返回；如果回调失败，系统可能在应用以后重新注册全局回调时尝试重投递，所以“只在下次启动返回”和“必然补齐文件”这两种预期都靠不住。 [已验证: AOSP android-17.0.0_r1 `packages/modules/Profiling/framework/java/android/os/ProfilingManager.java` `addProfilingTriggers()` 与 `registerForAllProfilingResults()`]
 
 线上接入还要考虑限流、用户同意、文件大小、上传时机和保留时间。Java 堆转储可能包含对象引用与内容，应按敏感数据处理；`ApplicationExitInfo`、系统日志、tombstone、lmkd 记录与 PSI 时间线仍用于确认退出原因，分析产物用于补充对象或调用栈线索。 [来源: 技术文章/source/juejin-android/2026-09-23-76471867-Android17内存超限杀App排查.md] [已验证: Android Developers `ProfilingManager` 的限流说明；本章“堆转储与采样边界”]
 
@@ -663,7 +665,7 @@ Linux 6.18 的 `mm_stat` 按以下顺序输出字段；大小字段以字节计�
 
 `orig_data_size / compr_data_size` 可以作为设备层面的容量比，计算前要确认分母非零。它同时受压缩算法、数据内容、同值页优化和回写影响：同值填充页只保存填充值，不分配数据对象；回写完成会释放池内对象、扣减 `compr_data_size`，但仍保留逻辑槽位。看到比值升高，我们先排除同值页与回写的影响，再谈压缩算法。 [已验证: android17-6.18-2026-06_r6 `zram_drv.c` `write_same_filled_page()`、`zram_writeback_complete()`]
 
-`mem_used_total` 适合观察对象内存池的 RAM 成本，与 `compr_data_size` 对照可看出池内分配开销；它未计入单独分配的槽位表，不能代表整个 ZRAM 驱动的 RAM 成本。r6 的 `mm_stat_show()` 从 `zs_get_total_pages()` 取值，而 `zram_meta_alloc()` 另用 `vzalloc()` 分配槽位表。 [已验证: android17-6.18-2026-06_r6 `zram_drv.c` `mm_stat_show()`、`zram_meta_alloc()`]
+`mem_used_total` 适合观察对象内存池的 RAM 成本，与 `compr_data_size` 对照可看出池内分配开销；它没有计入单独分配的槽位表，整个 ZRAM 驱动的 RAM 成本要比这个数再多一块槽位表。r6 的 `mm_stat_show()` 从 `zs_get_total_pages()` 取值，而 `zram_meta_alloc()` 另用 `vzalloc()` 分配槽位表。 [已验证: android17-6.18-2026-06_r6 `zram_drv.c` `mm_stat_show()`、`zram_meta_alloc()`]
 
 核对回写时，可继续读取以下节点。它们依赖 `CONFIG_ZRAM_WRITEBACK`，访问还受设备权限限制；以下命令只读取配置与统计，不会启用回写：
 
@@ -672,14 +674,14 @@ adb shell cat /sys/block/zram0/backing_dev
 adb shell cat /sys/block/zram0/bd_stat
 ```
 
-`backing_dev` 用于确认后备设备配置，`bd_stat` 依次给出后备设备占用量、累计读取量和累计写入量。三项均按 4 KiB 为单位计数，换算字节时乘以 4096；即使基础页为 16 KiB，也不能改乘运行时页大小。结合前后快照，才能区分对象内存池变化与后备存储 I/O。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/blockdev/zram.rst` `bd_stat`；`zram_drv.c` `bd_stat_show()` 与 `FOUR_K()`]
+`backing_dev` 用于确认后备设备配置，`bd_stat` 依次给出后备设备占用量、累计读取量和累计写入量。三项均按 4 KiB 为单位计数，换算字节时固定乘以 4096，基础页是 16 KiB 的设备上也乘 4096。结合前后快照，才能区分对象内存池变化与后备存储 I/O。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/blockdev/zram.rst` `bd_stat`；`zram_drv.c` `bd_stat_show()` 与 `FOUR_K()`]
 
-判断系统是否陷入内存抖动，还要观察 PSI、换入换出、回收扫描、CPU 压缩开销和前台延迟。单次 `SwapTotal - SwapFree` 或一个容量比都不足以支持这一结论。
+判断系统是否陷入内存抖动，要把 PSI、换入换出、回收扫描、CPU 压缩开销和前台延迟放在一起看；单次 `SwapTotal - SwapFree` 或一个容量比，只是其中一项。
 
 <!-- gracker-diagram: ch04-01-zram-logical-pool-and-backing -->
 ![ZRAM 逻辑占用、对象池 RAM 与后备存储要分开](../../assets/diagrams/ch04/ch04-01-zram-logical-pool-and-backing.png)
 
-图：orig_data_size 按逻辑页大小累计；当前对象池数据用 compr_data_size 表示，池实际 RAM 用 mem_used_total 表示且不含全部驱动元数据。同值页可只存填充值，难压缩页可按原大小存放，可选回写又把对象移到 backing device；这些都会改变容量比。bd_stat 固定以 4 KiB 计数，不能改乘 16 KiB 基础页。
+图：orig_data_size 按逻辑页大小累计；当前对象池数据用 compr_data_size 表示，池实际 RAM 用 mem_used_total 表示且不含全部驱动元数据。同值页可只存填充值，难压缩页可按原大小存放，可选回写又把对象移到 backing device；这些都会改变容量比。bd_stat 固定以 4 KiB 计数，换算字节时同样乘 4096，基础页换成 16 KiB 也不变。
 
 ### 用 Perfetto 把“数值”变成“时间线”
 
@@ -742,9 +744,9 @@ data_sources {
 
 按这套顺序走，系统杀进程问题上只抓 Java HPROF、把共享页重新分摊造成的 PSS 上升误判为对象泄漏，这两类弯路都能避开。
 
-#### APM OOM 黑匣子只能作为退出复盘线索
+#### APM OOM 黑匣子在退出复盘中的位置
 
-第三方 APM 的 OOM 黑匣子报告不要和 Android 平台退出原因混同。所选材料中的 Tencent OOMDetector 是 iOS 工具：运行时用 `<uuid>.oom` 记录前后台状态、已知崩溃、主动退出、卡死、系统版本和应用版本等字段，另用 `<uuid>.mmap` 按调用栈 `digest` 汇总超过阈值的 `malloc` 分配；下次启动时，再通过 UUID、`app.images` 与聚合堆栈合并成报告。 [来源: 技术文章/source/juejin-android/2026-09-06-76815905-APM-OOMDetector-腾讯Mars-OOM-黑匣子实现原理与落盘结构.md]
+第三方 APM 的 OOM 黑匣子报告，和 Android 平台的退出原因是两类东西。所选材料中的 Tencent OOMDetector 是 iOS 工具：运行时用 `<uuid>.oom` 记录前后台状态、已知崩溃、主动退出、卡死、系统版本和应用版本等字段，另用 `<uuid>.mmap` 按调用栈 `digest` 汇总超过阈值的 `malloc` 分配；下次启动时，再通过 UUID、`app.images` 与聚合堆栈合并成报告。 [来源: 技术文章/source/juejin-android/2026-09-06-76815905-APM-OOMDetector-腾讯Mars-OOM-黑匣子实现原理与落盘结构.md]
 
 这类报告回答的是“上次退出前记录到了什么状态、哪些分配路径仍有大额聚合占用”；它离“Android 系统杀进程的直接证明”还差一步，“仍未释放的聚合分配”也还要再验证才能写成内存泄漏结论。 [来源: 技术文章/source/juejin-android/2026-09-06-76815905-APM-OOMDetector-腾讯Mars-OOM-黑匣子实现原理与落盘结构.md]
 
@@ -852,7 +854,7 @@ Android 内存分析要先区分三件事：
 
 应用线程执行 `malloc()` 时，分配器可能直接复用空闲块：r1 的 Scudo `popBlocks()` 先查空闲链表，再考虑补充映射。访问已驻留且权限满足的页面，同样不必重新进入内核；真正要进内核的，是新建映射、补充物理页、处理缺页或向驱动申请缓冲区这些事。 [已验证: AOSP android-17.0.0_r1 `external/scudo/standalone/primary64.h` `popBlocks()`；android17-6.18-2026-06_r6 `mm/memory.c`]
 
-进入页分配后，空闲页不足、zone 不满足水位或需要高阶连续页，可能使请求进入分配慢路径，其中包括页面回收、页面迁移和内存规整。访问已换出的页则走缺页与换入路径。这些工作有些交给后台内核线程，有些直接占用发起请求的应用线程；发生在关键帧或启动关键路径上时，就可能增加用户可感知的延迟。
+进入页分配后，空闲页不足、zone 不满足水位或需要高阶连续页，可能使请求进入分配慢路径，其中包括页面回收、页面迁移和内存规整。访问已换出的页则走缺页与换入路径。这些工作有些交给后台内核线程，有些直接占用发起请求的应用线程。这些工作一旦落在关键帧或启动关键路径上，用户就可能感知到延迟。
 
 物理页从分配到回收的主路径如下：
 
@@ -895,7 +897,7 @@ Linux 统计把缺页分成两种：次要缺页（minor fault）通常不需要
 <!-- gracker-diagram: ch04-01-tlb-walk-and-page-fault -->
 ![TLB 未命中仍可能正常翻译，缺页要看页表与权限](../../assets/diagrams/ch04/ch04-01-tlb-walk-and-page-fault.png)
 
-图：TLB 命中且权限满足即可完成翻译；未命中先遍历页表，页表有效时仍可直接访问。页表或权限无法满足时才进入异常处理：合法访问可能补匿名页、建立文件页映射、处理 COW 或换入；无法修复的地址或权限错误则发信号。COW 并非每次都复制，独占匿名页有条件可复用。
+图：TLB 命中且权限满足即可完成翻译；未命中先遍历页表，页表有效时仍可直接访问。页表或权限满足不了这次访问时才进入异常处理：合法访问可能补匿名页、建立文件页映射、处理 COW 或换入；修复不了的地址或权限错误则发信号。COW 并非每次都复制，独占匿名页有条件可复用。
 
 #### 缺页的观察入口
 
@@ -941,13 +943,13 @@ adb shell 'pid=$(pidof com.example.app); cat /proc/$pid/stat'
 这里还要区分两种浪费：
 
 - 内部碎片：获得的块大于请求，例如高阶页或对齐造成的未用空间；
-- 外部碎片：空闲页总数够用，却分散到满足不了目标 order。
+- 外部碎片：空闲页总数够用，却分散得凑不出目标 order 的连续块。
 
 #### SLUB 服务小型内核对象
 
-伙伴系统按页分配内存，SLUB 在这些页面上组织对象缓存，再复用相同布局的对象。`task_struct`、`dentry` 等内核对象使用各自的专用 slab 缓存，通用小块请求走 `kmalloc` 缓存；两类入口要分开看，对象大小也不保证小于一个基础页。folio 表示内核作为整体管理的一个或多个页面；slab 可以占用一个或多个页面。 [已验证: android17-6.18-2026-06_r6 `kernel/fork.c` `alloc_task_struct_node()`、`fs/dcache.c` `__d_alloc()`；`mm/slub.c` `kmalloc_slab()`]
+伙伴系统按页分配内存，SLUB 在这些页面上组织对象缓存，再复用相同布局的对象。`task_struct`、`dentry` 等内核对象使用各自的专用 slab 缓存，通用小块请求走 `kmalloc` 缓存；两类入口要分开看，对象大小可能达到或超过一个基础页。folio 表示内核作为整体管理的一个或多个页面；slab 可以占用一个或多个页面。 [已验证: android17-6.18-2026-06_r6 `kernel/fork.c` `alloc_task_struct_node()`、`fs/dcache.c` `__d_alloc()`；`mm/slub.c` `kmalloc_slab()`]
 
-Linux 6.18 的内核配置文件 `mm/Kconfig` 将 `CONFIG_SLUB` 定义为默认启用；旧的 SLAB、SLOB 是历史背景，Android 17 里并列运行三种实现的说法不成立。arm64 GKI 还启用了空闲链表随机化与安全加固，并默认关闭 slab 缓存合并。
+Linux 6.18 的内核配置文件 `mm/Kconfig` 将 `CONFIG_SLUB` 定义为默认启用；旧的 SLAB、SLOB 是历史背景，三种实现并列运行的说法在这里不成立。arm64 GKI 还启用了空闲链表随机化与安全加固，并默认关闭 slab 缓存合并。
 
 `kmalloc()` 对常见小分配使用 kmalloc slab 缓存；较大请求可能直接需要高阶页。返回区域在内核虚拟地址上连续，通常也满足其接口承诺的物理连续性。`vmalloc()` 则把离散物理页映射成连续的内核虚拟区，适合不要求物理连续的大区域，代价包括页表管理和 TLB 压力。
 
@@ -973,12 +975,12 @@ adb shell cat /proc/slabinfo
 
 匿名页装的是堆、栈和匿名映射的数据，背后没有可重新读取的普通文件；内核只有在存在可用交换空间或内存分层目标时，才能在保留内容的前提下回收它的物理页。Android 常用 ZRAM 充当这个交换空间，厂商也可以配置 ZRAM 回写；没有可用交换空间时，匿名页能腾挪的余地就小得多。
 
-tmpfs/shmem 虽然计入 `Cached` 和 cgroup `memory.stat` 的 `file`，保留内容时却不能像磁盘文件的干净页那样丢弃后重读。它们可以使用 Swap 释放驻留页，但要有可用交换空间且相关配置允许；tmpfs 挂载为 `noswap` 时不能走这条路径。判断缓存能否回收，应先核对页面后备类型，再看 `Shmem`、对应映射和 cgroup 的 Swap 用量。 [已验证: android17-6.18-2026-06_r6 `Documentation/filesystems/tmpfs.rst` 的 Swap 与 `noswap` 说明；`Documentation/filesystems/proc.rst`；`Documentation/admin-guide/cgroup-v2.rst`]
+tmpfs/shmem 虽然计入 `Cached` 和 cgroup `memory.stat` 的 `file`，但它要保留内容时，走不了磁盘文件干净页那条“丢弃后重读”的路；它可以借 Swap 释放驻留页，前提是有可用交换空间且相关配置允许。tmpfs 挂载为 `noswap` 时，Swap 这条路也被关闭。判断缓存能否回收，我们先核对页面后备类型，再看 `Shmem`、对应映射和 cgroup 的 Swap 用量。 [已验证: android17-6.18-2026-06_r6 `Documentation/filesystems/tmpfs.rst` 的 Swap 与 `noswap` 说明；`Documentation/filesystems/proc.rst`；`Documentation/admin-guide/cgroup-v2.rst`]
 
 <!-- gracker-diagram: ch04-01-reclaim-by-backing -->
 ![页面能否丢弃，先看数据能从哪里恢复](../../assets/diagrams/ch04/ch04-01-reclaim-by-backing.png)
 
-图：普通文件的干净页可丢弃后重读；需要保留内容的脏文件页先写回或交给文件系统处理。匿名页没有普通文件后备，保留内容时通常依赖可用 Swap，或迁移到其他内存层。tmpfs/shmem 虽计入 Cached/file，也不能按干净磁盘文件直接丢弃；可换出性仍受配置和 noswap 限制。
+图：普通文件的干净页可丢弃后重读；需要保留内容的脏文件页先写回或交给文件系统处理。匿名页没有普通文件后备，保留内容时通常依赖可用 Swap，或迁移到其他内存层。tmpfs/shmem 虽计入 Cached/file，它的驻留页要释放得另走 Swap；可换出性仍受配置和 noswap 限制。
 
 回收的目标是腾出可分配页，同时尽量保留近期工作集。代价可能来自：
 
@@ -1100,7 +1102,7 @@ DMA-BUF Heaps 提供从指定内存堆分配 dma-buf 的用户空间接口（UAP
 <!-- gracker-diagram: ch04-01-dmabuf-export-import-reference -->
 ![DMA-BUF：共享同一个对象，设备映射和 CPU 映射各有条件](../../assets/diagrams/ch04/ch04-01-dmabuf-export-import-reference.png)
 
-图：用户从指定 dma_heap 请求分配，导出方封装 dma_buf 并返回 fd；fd 传递使多个进程引用同一个对象。设备 importer 建立 attachment 与适合该设备的 DMA / IOMMU 映射，CPU mmap 则是另一个可选入口。引用大小不等于进程独占 RAM，同一 inode 跨持有者直接求和会重复计算。
+图：用户从指定 dma_heap 请求分配，导出方封装 dma_buf 并返回 fd；fd 传递使多个进程引用同一个对象。设备 importer 建立 attachment 与适合该设备的 DMA / IOMMU 映射，CPU mmap 则是另一个可选入口。引用大小是引用规模，进程独占的 RAM 要另算；同一 inode 跨持有者直接求和会重复计算。
 
 #### ION 到 DMA-BUF Heaps 的版本边界
 
@@ -1127,7 +1129,7 @@ Linux 6.18 在启用 `CONFIG_DMABUF_SYSFS_STATS` 时提供：
 
 `/proc/<pid>/fdinfo/<fd>` 可以把进程 fd 与 dma-buf 的 inode、大小等导出信息关联；debugfs 的 `/sys/kernel/debug/dma_buf/bufinfo` 适合调试构建。生产系统更适合用 sysfs 和 procfs，权限仍由设备策略决定。
 
-Perfetto `linux.process_stats` 的 `record_process_dmabuf_rss` 可读取 `/proc/<pid>/dmabuf_rss`，配置协议（proto）明确注明该节点只存在于部分 Android 内核。它统计的是进程通过 fd 或 VMA 引用的 dma-buf 总大小，属于“引用规模”：既解读不成该进程独占的物理内存，也别和常规 RSS 直接画等号。
+Perfetto `linux.process_stats` 的 `record_process_dmabuf_rss` 可读取 `/proc/<pid>/dmabuf_rss`，配置协议（proto）明确注明该节点只存在于部分 Android 内核。它统计的是进程通过 fd 或 VMA 引用的 dma-buf 总大小，属于“引用规模”：这个数告诉我们进程引用了多少 dma-buf，该进程独占的物理内存要另算，和常规 RSS 也是两套数。
 
 ### 16 KiB 基础页对上述机制的影响
 
@@ -1154,7 +1156,7 @@ Android 官方初始测试报告了应用启动、功耗、相机启动和系统
 
 透明大页（Transparent Huge Pages，THP）可以用大于基础页的粒度管理内存。常见 4 KiB 基础页配置下，PMD 层级的 THP 是 2 MiB，其他基础页大小与页表几何会产生不同尺寸。多尺寸透明大页（multi-size THP，mTHP）还支持小于 PMD 尺寸的匿名页分配，仍由 PTE 映射；其缺页次数和 TLB 收益取决于分配尺寸、访问模式与架构能力。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/transhuge.rst` 的 mTHP 说明]
 
-r6 arm64 GKI 编译了 THP，顶层默认策略配置为 `madvise`。匿名 THP 未被启动参数覆盖时，源码将 PMD 尺寸设为 `inherit`，继承顶层策略，其他尺寸初始为 `never`；编译支持 mTHP 不代表设备已启用各个尺寸。实际行为还受运行时 sysfs、内存类型、进程/VMA 限制和调用方建议影响。 [已验证: android17-6.18-2026-06_r6 `arch/arm64/configs/gki_defconfig`；`mm/huge_memory.c` `hugepage_init_sysfs()`]
+r6 arm64 GKI 编译了 THP，顶层默认策略配置为 `madvise`。匿名 THP 未被启动参数覆盖时，源码将 PMD 尺寸设为 `inherit`，继承顶层策略，其他尺寸初始为 `never`；编译支持 mTHP 只说明内核具备这个能力，各尺寸是否启用、实际行为如何，还受运行时 sysfs、内存类型、进程/VMA 限制和调用方建议影响。 [已验证: android17-6.18-2026-06_r6 `arch/arm64/configs/gki_defconfig`；`mm/huge_memory.c` `hugepage_init_sysfs()`]
 
 缺少合适的连续页时，THP 分配可能触发回收或内存规整；有现成空闲块时可直接分配。`enabled` 控制启用范围，`defrag` 另行控制分配路径中的回收与规整尝试，也可选择在失败后回退到普通页。显式 `MADV_COLLAPSE` 会忽略这些 sysfs 策略，仍受进程和 VMA 限制，所以就算各尺寸的 `enabled` 都显示 `never`，显式折叠出的大页仍可能存在。小而稀疏的工作集可能付出额外内存成本，应结合 TLB、缺页、内存规整与 RSS 判断收益。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/transhuge.rst` 的 `Global THP controls` 与 `process THP controls`]
 
@@ -1164,7 +1166,7 @@ r6 arm64 GKI 编译了 THP，顶层默认策略配置为 `madvise`。匿名 THP 
 adb shell 'base=/sys/kernel/mm/transparent_hugepage; for p in "$base"/enabled "$base"/defrag "$base"/hpage_pmd_size "$base"/hugepages-*kB/enabled; do if [ -r "$p" ]; then printf "%s: " "$p"; cat "$p"; fi; done'
 ```
 
-方括号标出当前策略，`hpage_pmd_size` 给出 PMD 大页的字节数。逐尺寸节点中的 `inherit` 要结合顶层 `enabled` 解释；节点不可读或不存在时，需继续核对内核配置和设备权限，不能当作已关闭 THP 的证据。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/transhuge.rst`；`mm/huge_memory.c` `enabled_show()`、`anon_enabled_show()`]
+方括号标出当前策略，`hpage_pmd_size` 给出 PMD 大页的字节数。逐尺寸节点中的 `inherit` 要结合顶层 `enabled` 解释；节点不可读或不存在时，我们继续核对内核配置和设备权限，THP 是否关闭要靠这些信息来确认。 [已验证: android17-6.18-2026-06_r6 `Documentation/admin-guide/mm/transhuge.rst`；`mm/huge_memory.c` `enabled_show()`、`anon_enabled_show()`]
 
 <!-- gracker-diagram: ch04-01-base-pages-versus-thp-policy -->
 ![基础页大小与 THP 策略是两个需要分别确认的维度](../../assets/diagrams/ch04/ch04-01-base-pages-versus-thp-policy.png)
@@ -1177,7 +1179,7 @@ adb shell 'base=/sys/kernel/mm/transparent_hugepage; for p in "$base"/enabled "$
 
 MTE 可以支持用户空间分配器检查，也可以支撑 KASAN 的 HW_TAGS 硬件标签模式。Android 17 r6 arm64 GKI 配置包含 KASAN/HW_TAGS 能力，运行设备是否启用、采用什么模式仍由启动参数、硬件和构建决定。
 
-所以这里没有跨设备的固定开销比例，比较内存与性能基线时把这几项记下来：
+所以开销比例要按设备来量。比较内存与性能基线时，我们把这几项记下来：
 
 - 内核配置与启动参数；
 - 用户空间 MTE 的同步、异步或关闭状态；
@@ -1190,7 +1192,7 @@ ART 通过 `madvise()` 处理页面释放和映射预取，两者用途不同。
 
 `RegionSpace::ClearFromSpace()` 经 `ZeroAndProtectRegion()` 调用 `ZeroMemory()`。Linux 下，对支持 `madvise` 清零的完整页范围，`release_eagerly=false` 且 `mincore()` 成功时，`ZeroMemory()` 按驻留状态分段：驻留段先清零，编译时存在 `MADV_FREE` 定义才发送该建议；非驻留段使用 `MADV_DONTNEED`。立即释放或 `mincore()` 失败时，页对齐的内部范围回退到 `MADV_DONTNEED`；不足一页的边缘部分直接清零，不适合 `madvise` 的范围也直接清零。 [已验证: AOSP android-17.0.0_r1 `region_space.cc` `ClearFromSpace()`；`mem_map.cc` `ZeroMemory()`、`ClearMemory()`]
 
-内核 `android17-6.18-2026-06_r6` 的 `MADV_COLD` 走另一条路径：`mm/madvise.c` 的 `madvise_cold()` 排除 `VM_LOCKED`、`VM_PFNMAP`、`VM_HUGETLB` 等不适用的 VMA，再对符合条件的 folio 清理访问状态并调用 `folio_deactivate()`。共享、非 LRU 等页面还可能被跳过；这条路径降低页面活跃度，不承诺立即回收整个范围。内核接受该参数，单独证明不了某个 ART 调用点用了它。 [已验证: android17-6.18-2026-06_r6 `mm/madvise.c` `can_madv_lru_vma()`、`madvise_cold()`、`madvise_cold_or_pageout_pte_range()`]
+内核 `android17-6.18-2026-06_r6` 的 `MADV_COLD` 走另一条路径：`mm/madvise.c` 的 `madvise_cold()` 排除 `VM_LOCKED`、`VM_PFNMAP`、`VM_HUGETLB` 等不适用的 VMA，再对符合条件的 folio 清理访问状态并调用 `folio_deactivate()`。共享、非 LRU 等页面还可能被跳过；这条路径降低页面活跃度，并不承诺立即回收整个范围。内核接受该参数，单凭这一点证明不了某个 ART 调用点用了它。 [已验证: android17-6.18-2026-06_r6 `mm/madvise.c` `can_madv_lru_vma()`、`madvise_cold()`、`madvise_cold_or_pageout_pte_range()`]
 
 Silk 等研究工作讨论了对象热度与内核页热度之间的偏差。核对具体构建中的 GC 协作方案时，需要追到 ART 调用入口、建议值和内核处理，再结合回收与 PSI 观察效果。
 
