@@ -4,10 +4,11 @@ chapter: '26.5'
 section: '26.5'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: Current Android 17 migration/behavior-change docs, Android vitals and Macrobenchmark docs, and Google Play staged/full-rollout and Publisher API docs reviewed 2026-10-25; current core vitals, optional/weighted metrics, staged-cohort reuse, App Performance Score categories and SDK headroom signatures checked; no Play mutation or device benchmark
+last_verified: '2026-12-11'
+last_source_verified_at: '2026-12-11'
+last_verified_against: Android 17 migration and target behavior changes; current App Performance Score criteria and Preview notice; Play rollout country restrictions, cohort reuse, full-release halt and Publisher API; Android vitals lifecycle notice and ANR weighted metrics; Macrobenchmark APIs and Baseline Profile distribution limits; APA scope and android-17.0.0_r1 headroom/hint source; documentation and source review only, no Play mutation or device benchmark
 confidence: high
+last_idle_audit_at: '2026-12-11T22:41:26+08:00'
 sources:
 - type: legacy-reference-preserved
   path: Clippings/线上疑难问题该如何排查和跟踪？-Android开发高手课-极客时间 1.md
@@ -41,6 +42,10 @@ sources:
   path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview
 - type: official
   path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/TraceSectionMetric
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric
+- type: official
+  path: https://developers.google.com/play/developer/reporting/reference/rest/v1beta1/vitals.anrrate
 - type: official
   path: https://developer.android.com/topic/performance/vitals/index.html
 - type: official
@@ -201,6 +206,8 @@ Benchmark 库输出测量 JSON 和性能剖析 Trace，Macrobenchmark 还会为�
 
 Google Play staged rollout 只适用于应用更新，首次发布用不上它。Play 按发布协议从符合条件的用户中选择群组；同一发布暂停后恢复仍是同一组。若前一版分阶段发布尚未完成就开始新版，新版会按扩量比例沿用前一版用户群，别默认每版都独立重新随机。暂停只是让更多用户拿不到该版本，已经装上的用户会停留在原地。
 
+生产轨道可以在开始灰度前选择国家范围；灰度开始后，Play 不允许从这次发布中移除国家。某个国家出现异常时，可以暂停这次发布，或通过已有的应用侧开关降低该人群的功能风险，无法通过移除国家来缩小这次 Play 灰度。Developer API 的 `countryTargeting` 也只适用于生产轨道中状态为 `inProgress` 的发布。
+
 staged rollout 也撑不起严格 A/B Test 的设计条件：严格实验需要一个由实验协议定义、可以稳定复现的旧版本对照组，而 Play 那里拿不到；版本覆盖还会受国家、设备资格、自动更新、安装时间和渠道影响。所以版本间的差异可以触发风险处置；我们要断定“灰度用户比旧版用户差”就是代码变化造成的，还得回到 26.4 节的受控实验或可复现的回退证据上。
 
 灰度监控要按版本对象（release）和每次扩量批次记录，只按 `versionName` 聚合会丢掉关键信息。门禁系统至少记录：
@@ -225,7 +232,7 @@ staged rollout 也撑不起严格 A/B Test 的设计条件：严格实验需要�
 | --- | --- | --- | --- |
 | 内部验证 | 候选包与配置冻结，自动化门禁通过 | 安装、升级、主流程和诊断上报可用 | 重新构建，不进入生产 |
 | 初始生产灰度 | 内部证据齐全，发布审批完成 | 快速稳定性指标与数据健康度可以判断，未发现高风险分群 | 暂停版本，保存诊断证据 |
-| 扩量观察 | 前一阶段通过，样本覆盖预先登记的分群 | 指标区间在预算内，服务端与客户端依赖稳定 | 保持当前比例或限制国家、设备 |
+| 扩量观察 | 前一阶段通过，样本覆盖预先登记的分群 | 指标区间在预算内，服务端与客户端依赖稳定 | 停止扩量或暂停发布；通过已有的功能开关降低受影响人群的风险 |
 | 完成发布 | 风险负责人接受剩余不确定性 | 全量后继续观察版本队列、vitals 与反馈 | 暂停已全量版本、降低配置风险或发布修复包 |
 
 灰度决策要区分快速信号和慢速信号。自建 APM、崩溃与 ANR 事件流、启动与帧指标能较早暴露风险，前提是数据延迟和样本覆盖达标。Android vitals 每日更新，使用最近 28 天窗口及各指标规定的聚合规则，适合观察长期质量与 Play 警告；刚起步的小流量灰度，扩量判断要靠前面这些快速信号。
@@ -297,7 +304,7 @@ App Performance Score 适合研发阶段的快速评估。官方页面给出 0�
 
 ### 静态评分的检查项
 
-静态评分读的是项目源码，App 本身不用跑起来。官方当前列出的项目包括：使用最新 Android Gradle Plugin、以 full mode（完整优化模式）启用 R8 并把 keep 例外限制在必要范围、正确应用 Baseline Profiles 且覆盖至少一条用户路径、用 Startup Profiles 优化 DEX 布局、采用最新稳定版 Compose，以及在内容可用时调用 `FullyDrawnReporter` 或 `reportFullyDrawn()`。
+静态评分读的是项目源码，App 本身不用跑起来。截至 2026-12-11，官方评分表列出的构建要求是 Android Gradle Plugin 9.0 及以上（采用简化优化配置时为 9.3 及以上）；R8 启用压缩和优化，使用 full mode（完整优化模式）或按官方方案渐进采用优化，并通过 R8 Configuration Analyzer 核对 keep 规则范围。Baseline Profiles 要自动化生成，覆盖启动和关键用户路径；Startup Profiles 用于优化 DEX 布局。Compose 项要求近期稳定版本，表中列出 Compose BOM 2026.08.00 及以上、Compose 1.12 及以上；应用在内容可交互时调用 `FullyDrawnReporter` 或 `reportFullyDrawn()`。这些是该版评分表的条件，团队应把规则快照与评估结果一起保存。
 
 这几个名字容易混，我们分开说：keep 规则会阻止指定代码被裁剪、优化或改名；Baseline Profiles 是随应用发布、供 ART 进行配置引导 AOT 编译的热点规则集；Startup Profiles 则指导 R8/D8 调整启动代码在 DEX 文件中的排列。
 
@@ -305,14 +312,16 @@ App Performance Score 适合研发阶段的快速评估。官方页面给出 0�
 
 | 静态项 | 检查方式 | 改进收益 | 推荐归属 |
 |---|---|---|---|
-| Android Gradle Plugin 版本 | CI 读取插件解析后的 AGP 版本，不只搜索根工程文本 | 获取当前 R8 与 profile 工具链能力 | 构建负责人 |
-| R8 full mode 与例外控制 | 检查 release variant 的 minify 配置、优化模式与 keep 规则范围 | 降低代码体积并启用优化 | 架构 / 构建负责人 |
-| Baseline Profile | 验证生成任务、产物内 profile 与关键路径覆盖 | 让所含路径具备配置引导AOT优化条件；首次运行是否已编译须核对分发、安装/编译状态 | 性能专项负责人 |
+| Android Gradle Plugin 版本 | CI 读取插件解析后的 AGP 版本，按所保存评分表的最低版本判定，不只搜索根工程文本 | 获取相应 R8 与 profile 工具链能力 | 构建负责人 |
+| R8 优化与例外控制 | 检查 release variant 的 minify 配置、full mode 或渐进优化方案，并分析 keep 规则范围 | 降低代码体积并启用优化 | 架构 / 构建负责人 |
+| Baseline Profile | 验证自动生成任务、产物内 profile，以及启动和关键用户路径的覆盖 | 让所含路径具备配置引导AOT优化条件；首次运行是否已编译须核对分发、安装/编译状态 | 性能专项负责人 |
 | Startup Profile | 检查 `startup-prof.txt` 是否生成并被 release 构建消费 | 改善启动期 DEX 布局 | 启动专项负责人 |
-| Compose 稳定版本 | 解析 version catalog、BOM 与直接依赖后的版本 | 获取当前稳定版本的性能与修复 | UI 基建负责人 |
+| Compose 近期稳定版本 | 解析 version catalog、BOM 与直接依赖后的版本，按所保存评分表核对 | 获取相应稳定版本的性能与修复 | UI 基建负责人 |
 | `reportFullyDrawn()` | 检查各启动入口是否在内容可交互时报告 | 为 TTFD 提供业务完成点 | 业务页面负责人 |
 
-[Baseline Profiles 官方说明](https://developer.android.com/topic/performance/baselineprofiles/overview)给出的总体经验是：纳入 profile 的路径从首次运行起就能避开解释执行和部分 JIT（即时编译） 成本，许多应用测得约 30% 的代码执行性能改善。这个数字来自多款应用的测量经验，具体收益取决于路径覆盖、设备、构建配置和测量方式。
+[Baseline Profiles 官方说明](https://developer.android.com/topic/performance/baselineprofiles/overview)给出的总体经验是：在 profile 随包交付、相关路径已完成配置引导 AOT 编译的条件下，首次运行可以避开这些路径的解释执行和部分 JIT（即时编译）成本；许多应用测得约 30% 的代码执行性能改善。这个数字来自多款应用的测量经验，具体收益取决于路径覆盖、设备、构建配置和测量方式。
+
+Google Play 的常规安装流程可在安装时利用 Baseline Profile；非 Play 分发渠道可能不支持安装期使用 profile，要等后台 dexopt 后才出现收益。Play 的 internal app sharing（内部应用分享）不支持 Baseline Profiles，internal testing track（内部测试轨道）支持。CI 验收首次运行收益时，应记录实际分发渠道和安装后的编译状态，并用 Macrobenchmark 比较启用与禁用 profile 的结果。
 
 Startup Profiles 在构建时影响 DEX 布局，官方建议与 Baseline Profiles 同时使用。
 
@@ -360,7 +369,7 @@ TTFD 依赖 App 在合适的时机调用 `reportFullyDrawn()`。首页首帧已�
 
 静态分和动态分都偏低时，官方建议先改善静态项，因为配置修正也可能把动态表现带起来。之后用 Macrobenchmark 固定启动和渲染路径；复现稳定而数据仍偏离预算时，再进入 trace 定位。动态问题会阻断核心业务的话，静态项没改完也要先处理它。
 
-高分仍可能带着评分表没覆盖的风险。当前页面明确说明这是 App Performance Score 的第一版，评分、评估与建议以后都可能变化。版本报告应保存评分日期、页面版本或规则快照，避免把不同规则生成的分数画在同一条趋势线上。
+高分仍可能带着评分表没覆盖的风险。当前页面仍标注 Preview，并说明评分、评估与建议会随性能指导更新。版本报告应保存评分日期、页面版本或规则快照，避免把不同规则生成的分数画在同一条趋势线上。
 
 
 ### 和 Android Vitals / Play Console 的关系
@@ -505,3 +514,5 @@ Performance Score 可以把静态配置和受测路径汇总成工程检查入�
 - [Google Play Developer API：`edits.tracks`](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks)
 - [Google Play：暂停已全量发布的版本](https://support.google.com/googleplay/android-developer/answer/16285429)
 - [AndroidX `TraceSectionMetric` API 参考](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/TraceSectionMetric)
+- [AndroidX `PowerMetric` API 参考](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric)
+- [Play Developer Reporting API：ANR 率与加权滚动指标](https://developers.google.com/play/developer/reporting/reference/rest/v1beta1/vitals.anrrate)
