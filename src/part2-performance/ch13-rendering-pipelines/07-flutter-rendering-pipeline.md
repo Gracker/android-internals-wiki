@@ -205,31 +205,33 @@ consolidated_from:
 
 # Flutter 渲染管线：Engine、Impeller 与 Surface
 
-Flutter 在 Android 上既遵循平台的 VSync、Surface 与合成规则，又有 Engine、Dart isolate 和 Impeller 自己的调度边界。我们定位 Flutter 掉帧时，要先确认当前 RenderMode 和 external texture 路径，再把 UI、Raster、平台线程与显示帧逐段对齐。
+Flutter 在 Android 上既遵循平台的 VSync、Surface 与合成规则，Engine、Dart isolate 和 Impeller 又各有自己的调度节奏。我们定位 Flutter 掉帧时，先确认当前 RenderMode 和 external texture 路径，再把 UI、Raster、平台线程与显示帧的时间线逐段对齐。
+
+> 源码基线：Flutter engine commit `8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2`；AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
 ## 为什么 Flutter 的渲染链需要单独分析
 
-Flutter framework 在 Dart 侧完成 widget 更新、layout、paint 和 scene 构建；Android View 体系主要负责承载 `FlutterView`、处理输入与生命周期、嵌入 PlatformView，以及提供最终输出对象。这套原生 View 页面常用的 `ViewRootImpl.performTraversals()` → HWUI `DrawFrame` 观察法，我们带进 Flutter 页面后，能覆盖的就是其中一部分链路。
+Flutter framework 在 Dart 侧完成 widget 更新、layout、paint 和 scene 构建；Android View 体系主要负责承载 `FlutterView`、处理输入与生命周期、嵌入 PlatformView，以及提供最终输出对象。所以我们排查原生 View 页面时常用的 `ViewRootImpl.performTraversals()` → HWUI `DrawFrame` 观察法，带进 Flutter 页面能覆盖的只是其中一部分链路。
 
-诊断 Flutter 卡顿时至少要区分四段：
+排查 Flutter 卡顿时，至少要分四段来看：
 
 1. platform/Dart UI work 是否按时生成 scene；
 2. Raster thread 是否按时把 layer tree/display list 转换为 GPU 工作；
 3. Flutter root、external texture 和 PlatformView 分别写入什么 Android 对象；
 4. SurfaceFlinger 是否按时 latch（选中用于本次合成）对应 buffer，并完成本次 Display present。
 
-这条链路是分段推进的：Dart frame callback 返回时，本轮 scene 未必已经提交；framework 交出 scene、Raster CPU 工作结束时，画面是否已经显示，仍要由后半段回答。Root RenderMode、PlatformView 策略、GPU 完成和宿主窗口的消费节奏，都会继续改变后半段路径，所以取证也要跟着分段走。
+这条链路分段推进：Dart frame callback 返回时，本轮 scene 未必已经提交；framework 交出 scene、Raster CPU 工作结束时，画面有没有显示，要由后半段回答。后半段走哪条路，取决于 Root RenderMode、PlatformView 策略、GPU 完成和宿主窗口的消费节奏，所以取证也要跟着分段走。
 
 
-## Android 与 Flutter 的双版本锚点
+## Android 与 Flutter 的两套版本坐标
 
-分析采用两套互相独立的版本坐标：
+分析要用两套互相独立的版本坐标：
 
 - Android 平台：Android 17/API 37/`android-17.0.0_r1`；
 - kernel：`android17-6.18-2026-06_r6`；
 - Flutter：官方版本号、App 携带的 engine revision（引擎代码版本）、Impeller backend 和插件版本。
 
-Flutter framework、engine 和 Android embedding 不属于 AOSP，系统升到 Android 17 也不会更新它们：同一台设备上可以同时运行携带不同 Flutter engine 的 App。所以分析报告里除了 “Android 17 + Flutter”，还要写明决定线程、renderer 和嵌入行为的 engine 版本信息。
+Flutter framework、engine 和 Android embedding 都不属于 AOSP，系统升到 Android 17 也不会更新它们，同一台设备上可以同时运行携带不同 Flutter engine 的 App。这就是两套坐标要分开记的原因：分析报告里除了 “Android 17 + Flutter”，还要写明决定线程、renderer 和嵌入行为的 engine 版本信息。
 
 
 ### 三条容易混淆的 Flutter 版本线
@@ -285,18 +287,18 @@ Raster task runner 通常仍独立。`Rasterizer::Draw()` 从 pipeline 消费任
 
 图：VSync callback 来时按需要生成新 scene，不是每个系统 VSync 都重建 Widget。新构建先在 BeginFrame 申请 pipeline 空位，失败 PipelineFull 早退并重请求帧；成功才 Dart animation/build/layout/paint，Render 按 view 收集 LayerTreeTask，EndFrame 有任务才完成 producer continuation。仅 external texture 更新且可复用时 DrawLastLayerTrees 跳过本轮 Dart build，但 Raster 仍采样更新输入、重绘 root。Draw/DrawToSurfaces 的 discard/retry/失败结果须另看，CPU 返回不证明新 buffer 或 GPU 完成。
 
-### 两种“线程合并”不要混为一谈
+### 两种“线程合并”
 
-Flutter Android 上存在两个不同语境：
+Flutter Android 上，“线程合并”这个词出现在两个不同的语境里：
 
 - 新版 engine 的 UI + platform 合并：Dart UI work 与 Android 平台工作共享 Main thread，Raster thread 通常保持独立；
-- 原始 HC 的 raster + platform 动态合并：固定 embedder 在出现 platform layers 时使用 `MergeWithLease()`，把 raster tasks 转到 platform 线程，并可能先 skip/retry；在 UI 已与 platform 合并的模型下，才形成三类工作共享 Main 的竞争。它协调的是 task queue，Raster thread 本身一直都在。
+- 原始 HC 的 raster + platform 动态合并：embedder 在出现 platform layers 时使用 `MergeWithLease()`，把 raster tasks 转到 platform 线程，并可能先 skip/retry；在 UI 已与 platform 合并的模型下，才形成三类工作共享 Main 的竞争。它协调的是 task queue，Raster thread 本身一直都在。
 - HCPP 的 embedder 明确返回 `SupportsDynamicThreadMerging() == false`；它仍有平台任务、事务同步和可能的初始化等待，线程模型要按它自己的实现来读。
 
-所以在 trace 或文档里看到 “merged thread” 时，我们先确认上下文指的是哪一种合并；把两者画成同一个固定线程模型，主线程竞争的来源就会判断错。
+所以在 trace 或文档里看到 “merged thread” 时，我们先确认上下文指的是哪一种合并；两者画成同一个线程模型，主线程竞争的来源就会判断错。
 
 
-### 与原生 Android HWUI 的边界
+### 与原生 Android HWUI 的分工
 
 原生 View 页面的一般路径是：
 
@@ -319,21 +321,21 @@ Choreographer
 - SF/HWC 为各 Layer 确定合成类型；DEVICE 路径由显示硬件处理，使用 CLIENT 时由 RenderEngine 生成 client target。`presentOrValidate` 还可能走快速 present，validate 或 RenderEngine 是否出现由当帧合成类型决定；
 - 再往底层是内核侧的三个基本件：dma-buf 在进程和设备之间共享 buffer，dma-fence 记录异步硬件工作是否完成，sync_file 把 fence 封装成可跨进程传递的文件描述符。
 
-PlatformView、`RenderMode.texture`、`RenderMode.image` 和宿主 Android UI 会重新引入 ViewRoot/HWUI，所以上面的分工按纯 Flutter root 主路径来理解。
+PlatformView、`RenderMode.texture`、`RenderMode.image` 和宿主 Android UI 会把 ViewRoot/HWUI 重新带回来，上面的分工说的是纯 Flutter root 主路径。
 
 ## Flutter 怎样接入 Android VSync
 
-VSync 从哪里进来？固定 Flutter 源码中的 `VsyncWaiterAndroid::AwaitVSync()` 会先判断 NDK `AChoreographer` 是否可用：符号可用时，它在 UI task runner 上注册 NDK frame callback；否则退回 platform task runner，调用 Java `VsyncWaiter.asyncWaitForVsync()`，再由 `Choreographer.FrameCallback` 回调 `FlutterJNI.onVsync()`。
+VSync 从哪里进来？`VsyncWaiterAndroid::AwaitVSync()` 先判断 NDK `AChoreographer` 是否可用：符号可用时，它在 UI task runner 上注册 NDK frame callback；否则退回 platform task runner，调用 Java `VsyncWaiter.asyncWaitForVsync()`，再由 `Choreographer.FrameCallback` 回调 `FlutterJNI.onVsync()`。
 
 
-两条入口随后汇合到 `VsyncWaiter::FireCallback()`，由 `VsyncFireCallback` flow 关联到 UI task runner 上的 `VsyncProcessCallback`。回调再按需要进入 `Animator::BeginFrame` 或 `DrawLastLayerTrees`。固定 NDK 路径用 frame start 加当前刷新周期估计 target；我们把它当 engine 自己的时序记录来读，它离 SF App FrameTimeline token 和显示完成时间都还有距离。[来源：VsyncWaiterAndroid](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/vsync_waiter_android.cc)
+两条入口随后汇合到 `VsyncWaiter::FireCallback()`，由 `VsyncFireCallback` flow 关联到 UI task runner 上的 `VsyncProcessCallback`，回调再按需要进入 `Animator::BeginFrame` 或 `DrawLastLayerTrees`。NDK 路径用 frame start 加当前刷新周期估计 target；我们把它当 engine 自己的时序记录来读，它和 SF 的 App FrameTimeline token、显示完成时间都还有距离。[来源：VsyncWaiterAndroid](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/vsync_waiter_android.cc)
 
-可用下面这条调用关系检查 trace，箭头表示逻辑先后，不保证每个 slice 都紧挨出现：
+可以用下面这条调用关系检查 trace，箭头表示逻辑先后，每个 slice 未必紧挨着出现：
 
 <!-- gracker-diagram: ed13-07-vsync-ingress-and-runner-queue -->
 ![NDK / Java VSync 汇入 UI runner 后仍会排队](../../assets/diagrams/ch13/ed13-07-vsync-ingress-and-runner-queue.png)
 
-图：AwaitVSync按NDKAChoreographer符号可用性选UIrunner注册NDKframecallback，否则platformrunner经JavaChoreographer/JNI；两者FireCallback投递UIProcessCallback，按需要BeginFrame或DrawLastLayerTrees。默认UI/platform可能同Main，图中轨道是事件职责而非保证两个不同线程。NDKtarget按framestart+刷新周期估计，不等SFtoken或显示完成。既有任务可推迟ProcessCallback，需结合flow/tid/RunningRunnable和前序任务；条长仅依赖非实测。
+图：AwaitVSync 按 NDK AChoreographer 符号是否可用选择入口：可用时在 UI runner 注册 NDK frame callback，否则在 platform runner 经 Java Choreographer/JNI；两者都经 FireCallback 投递 UI runner 上的 ProcessCallback，按需要 BeginFrame 或 DrawLastLayerTrees。默认 UI/platform 可能同在 Main，图中轨道表示的是事件职责，并不保证是两个不同线程。NDK target 按 frame start + 刷新周期估计，SF token 和显示完成时间要另找。已有任务可以推迟 ProcessCallback，要结合 flow/tid/RunningRunnable 和前序任务看；条长只表示依赖关系，不是实测。
 
 `PlatformVsync` → `VsyncFireCallback` → `VsyncProcessCallback` →（新 scene：`BeginFrame` / `Render` / `EndFrame`；或复用：`DrawLastLayerTrees`）→ Raster task → `Rasterizer::DrawToSurfaces`
 
@@ -341,7 +343,7 @@ VSync 从哪里进来？固定 Flutter 源码中的 `VsyncWaiterAndroid::AwaitVS
 
 ## Root RenderMode：surface、texture、image
 
-固定源码中的 `io.flutter.embedding.android.RenderMode` 有 `surface`、`texture` 和 `image` 三个值。它描述 Flutter root 内容如何接入 Android View 与显示链路，PlatformView 的合成策略另由一组配置决定。
+`io.flutter.embedding.android.RenderMode` 有 `surface`、`texture` 和 `image` 三个值，描述 Flutter root 内容如何接入 Android View 与显示链路；PlatformView 的合成策略是另一组配置，后面单独讲。
 
 ### `RenderMode.surface`
 
@@ -359,7 +361,7 @@ VSync 从哪里进来？固定 Flutter 源码中的 `VsyncWaiterAndroid::AwaitVS
 - Surface 创建、尺寸变化、暂停和销毁必须与 engine target 切换同步；
 - z-order 调整会改变 SurfaceFlinger layer 关系。
 
-透明 SurfaceView 是特殊配置。固定源码中的 `FlutterSurfaceView(renderTransparently=true)` 会设置透明 pixel format，并调用 `setZOrderOnTop(true)`。而 `FlutterActivity` 使用透明背景时，默认选择的是 `RenderMode.texture`；透明页面实际走哪条路，以默认映射和对象树为准。
+透明 SurfaceView 是特殊配置。`FlutterSurfaceView(renderTransparently=true)` 会设置透明 pixel format，并调用 `setZOrderOnTop(true)`；而 `FlutterActivity` 使用透明背景时，默认选择的是 `RenderMode.texture`。透明页面实际走哪条路，看默认映射和对象树。
 
 
 ### `RenderMode.texture`
@@ -381,7 +383,7 @@ TextureView 便于参与普通 View 的 alpha、rotation、scale、clip 和 z-or
 
 `FlutterImageView` 使用 `ImageReader` 接收 engine 输出，再在 `onDraw()` 中把 image 绘回 Android Canvas。它主要服务 Hybrid Composition 的 root/overlay 转换和少数 embedding 场景，常规页面默认不会使用这一模式。
 
-API 29+ 的固定源码会取得 `Image.getHardwareBuffer()`，再用 `Bitmap.wrapHardwareBuffer()` 包装为 hardware bitmap；这样可以避开 pre-29 分支的逐像素 CPU copy；剩下的 ImageReader acquire、image 生命周期管理、Canvas/HWUI 采样和宿主窗口提交成本都在，这条路径省掉的只是 copy 这一段。
+API 29+ 上，它会取得 `Image.getHardwareBuffer()`，再用 `Bitmap.wrapHardwareBuffer()` 包装为 hardware bitmap，避开 pre-29 分支的逐像素 CPU copy；ImageReader acquire、image 生命周期管理、Canvas/HWUI 采样和宿主窗口提交这些成本仍然在，这条路径省掉的只是 copy 这一段。
 
 
 ### `FlutterActivity` 的默认选择
@@ -399,7 +401,7 @@ API 29+ 的固定源码会取得 `Image.getHardwareBuffer()`，再用 `Bitmap.wr
 <!-- gracker-diagram: ed13-07-ordinary-root-targets-and-host-consumption -->
 ![普通 root 三种模式：独立 Surface 或中间 image 再由宿主生产窗口](../../assets/diagrams/ch13/ed13-07-ordinary-root-targets-and-host-consumption.png)
 
-图：仅描述普通 root，HCPP AHB/SurfaceControl 分支另见专图；target选择在绘制前或绘制中生效，不是GPU完成后才选。surface用FlutterSurfaceView/SurfaceHolder把Surface交engine，独立childLayer，宿主RT不采样root但Main输入/生命周期仍影响。texture用SurfaceTexture包装Surface，frameavailable attachhandler update/invalidate，Main RecordingCanvas.drawTextureLayer只记录，宿主RT/GPU满足源依赖后采样生产AppWindow及新的完成fence，需硬件加速窗口。image用ImageReader acquireLatest，API29+HardwareBuffer→wrapHardwareBuffer，pre29copyPixelsFromBuffer；Canvas/HWUI绘回宿主、image生命周期和窗口成本仍在，可能跳中间image。两段生产不保证一一帧率，按buffer/texture/token映射追踪，普通Flutter自绘不消除宿主自身traversal。
+图：只描述普通 root，HCPP 的 AHB/SurfaceControl 分支另见专图。target 在绘制前或绘制中就选定，远在 GPU 完成之前。surface 模式由 FlutterSurfaceView/SurfaceHolder 把 Surface 交给 engine，成为独立 child layer，宿主 RenderThread 不采样 root，但宿主 Main 的输入和生命周期仍然影响它。texture 模式用 SurfaceTexture 包装 Surface，frame-available 在 attach 的 handler 上触发 update/invalidate；宿主 Main 的 RecordingCanvas.drawTextureLayer 只做记录，宿主 RenderThread/GPU 满足源 image 依赖后才采样、生产 App Window buffer 和新的完成 fence，并且需要硬件加速窗口。image 模式用 ImageReader acquireLatest，API 29+ 走 HardwareBuffer→wrapHardwareBuffer，pre-29 走 copyPixelsFromBuffer；Canvas/HWUI 绘回宿主、image 生命周期和窗口成本都还在，可能跳过中间 image。两段生产的帧率不保证一一对应，按 buffer/texture/token 的映射追踪；普通 Flutter 自绘也不会消除宿主自身的 traversal。
 
 | Root mode | 中间对象 | SurfaceFlinger 侧主要对象 | 常见等待 |
 |---|---|---|---|
@@ -417,17 +419,17 @@ API 29+ 的固定源码会取得 `Image.getHardwareBuffer()`，再用 `Bitmap.wr
 - 插件侧生成 camera、codec 或 native graphics buffer；
 - Flutter engine 采样 external texture，再生产 root buffer。
 
-插件帧率与 Flutter 帧率可以不同：相机 buffer ready 只说明输入可供消费，Flutter 是否已经采样要看它自己的帧；Flutter 触发新帧时，插件也可能还没送来新 image。所以两段节奏要对齐着看。
+插件帧率与 Flutter 帧率可以不同：相机 buffer ready 只说明输入可供消费，Flutter 是否已经采样要看它自己的帧；Flutter 触发新帧时，插件也可能还没送来新 image。所以两段节奏要放在一起看。
 
-在固定 Flutter 源码中，`FlutterRenderer.createSurfaceProducer()` 的选择规则很明确：
+`FlutterRenderer.createSurfaceProducer()` 的选择规则很明确：
 
 
 - 未强制使用 GL texture、API 29+ 且设备不在已知 HardwareBuffer 缺陷列表时，使用 `ImageReaderSurfaceProducer`；
 - 其他情况使用 `SurfaceTextureSurfaceProducer`。
 
-`TextureRegistry.SurfaceProducer` 在 Flutter 3.22 进入源码，官方迁移文档把 3.24 定为插件可以采用的最低稳定版本。`onSurfaceAvailable()` 与 `handlesCropAndRotation()` 的新契约在 3.27 提供，3.29 则以销毁前通知的 `onSurfaceCleanup()` 取代旧的 `onSurfaceDestroyed()`；3.28 及更早的旧回调在 Surface 已销毁后才触发，无法用来提前停止绘制。审计插件时，我们核对其声明的 Flutter 最低版本和实际实现的回调，旧插件的行为按它发布时的契约查，当前 API 文档只覆盖当前版本。[来源：Surface 插件迁移说明](https://docs.flutter.dev/release/breaking-changes/android-surface-plugins)
+`TextureRegistry.SurfaceProducer` 在 Flutter 3.22 进入源码，官方迁移文档把 3.24 定为插件可以采用的最低稳定版本。`onSurfaceAvailable()` 与 `handlesCropAndRotation()` 的新契约在 3.27 提供；3.29 用销毁前通知的 `onSurfaceCleanup()` 取代了旧的 `onSurfaceDestroyed()`——3.28 及更早的旧回调要等 Surface 销毁后才触发，想在销毁前停止绘制，靠的是新回调。所以排查一个插件时，我们先看它声明的 Flutter 最低版本和实际实现的回调：旧插件的行为按它发布时的契约查，当前 API 文档只覆盖当前版本。[来源：Surface 插件迁移说明](https://docs.flutter.dev/release/breaking-changes/android-surface-plugins)
 
-`createSurfaceProducer()` 默认采用 `SurfaceLifecycle.manual`。固定实现只有请求 `resetInBackground` 且选中 ImageReader backing 时，才注册内存压力清理回调；`onSurfaceCleanup()` 在清理前通知调用方停用旧 Surface，恢复后再取得新 Surface。`SurfaceTextureSurfaceProducer.setCallback()` 是空实现。`getSurface()` 的契约要求按需重新取得，resize/重建后以重新取得的 Surface 为准；callback 出现与否跟随 backing 实现，resize 后没有 callback 也属正常。[来源：TextureRegistry](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/io/flutter/view/TextureRegistry.java)
+`createSurfaceProducer()` 默认采用 `SurfaceLifecycle.manual`。实现上只有请求 `resetInBackground` 且选中 ImageReader backing 时，才注册内存压力清理回调；`onSurfaceCleanup()` 在清理前通知调用方停用旧 Surface，恢复后再取得新 Surface。`SurfaceTextureSurfaceProducer.setCallback()` 是空实现。`getSurface()` 的契约要求按需重新取得，resize/重建后以重新取得的 Surface 为准；callback 出现与否跟随 backing 实现，resize 后没有 callback 也属正常。[来源：TextureRegistry](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/io/flutter/view/TextureRegistry.java)
 
 
 插件还要检查 `handlesCropAndRotation()`：ImageReader backing 返回 `false`，SurfaceTexture backing 返回 `true`。相机画面方向或裁剪出错时，我们先查插件有没有遵守该契约，再考虑 SurfaceFlinger transform。
@@ -435,18 +437,18 @@ API 29+ 的固定源码会取得 `Image.getHardwareBuffer()`，再用 `Bitmap.wr
 <!-- gracker-diagram: ed13-07-surfaceproducer-backing-lifecycle-and-transform -->
 ![SurfaceProducer 的 backing 决定通知与 crop / rotation 契约](../../assets/diagrams/ch13/ed13-07-surfaceproducer-backing-lifecycle-and-transform.png)
 
-图：固定选择：未forceGL、API29+且无已知AHBdefect才ImageReader，否则SurfaceTexture；独立于rootmode/rendererbackend与HCVDfallback。默认manual；仅IR+resetInBackground注册内存压力回调，cleanup前停旧Surface，恢复后getSurface；SurfaceTexture setCallback为空，同一通知等不到。getSurface按需重新取得，resize/重建后使用新对象，resize没callback可正常。IR handlesCropAndRotation=false，插件按传感器/设备/输出自行处理；ST返回true按其变换契约，避免重复；插件版本须符合SurfaceProducer/API回调演进，旧版本按自己的契约。
+图：选择规则：未强制使用 GL texture、API 29+ 且设备不在已知 HardwareBuffer 缺陷列表里才用 ImageReader，否则用 SurfaceTexture；这个选择独立于 root mode、renderer backend 和 HC/VD fallback。默认 manual；只有 ImageReader 加 resetInBackground 才注册内存压力回调，cleanup 前停用旧 Surface，恢复后再 getSurface；SurfaceTexture 的 setCallback 是空实现，同一通知等不到。getSurface 按需重新取得，resize/重建后使用新对象，resize 后没有 callback 也正常。ImageReader 的 handlesCropAndRotation=false，插件按传感器、设备和输出自行处理；SurfaceTexture 返回 true，按它的变换契约来，避免重复处理；插件版本要符合 SurfaceProducer/API 回调的演进，旧版本按自己当时的契约。
 
-在 Perfetto 中分析 external texture 卡顿时，分别记录 texture id、插件输入队列、engine frame 与 root buffer。中间 texture 通常只在 Flutter 内部被采样，在 SF layer tree 里往往找不到对应 layer。固定 ImageReader producer 在 API 33+ 的 `acquireLatestImage()` 路径还会调用 `Image.getFence().awaitForever()`，这可能形成 Raster 调用链中的 CPU 等待；API 29–32 缺少同一 Java fence API，这个调用名只到 33+ 为止。安全读取依赖要按 backing 与 backend 分别核对。[来源：FlutterRenderer](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/io/flutter/embedding/engine/renderer/FlutterRenderer.java)
+在 Perfetto 中分析 external texture 卡顿时，分别记录 texture id、插件输入队列、engine frame 与 root buffer。中间 texture 通常只在 Flutter 内部被采样，在 SF layer tree 里往往找不到对应 layer。ImageReader producer 在 API 33+ 的 `acquireLatestImage()` 路径还会调用 `Image.getFence().awaitForever()`，这可能形成 Raster 调用链中的 CPU 等待；API 29–32 缺少同一 Java fence API，这个调用名只到 33+ 为止。安全读取依赖要按 backing 与 backend 分别看。[来源：FlutterRenderer](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/io/flutter/embedding/engine/renderer/FlutterRenderer.java)
 
 <!-- gracker-diagram: ed13-07-external-input-and-raster-fence-wait -->
 ![外部输入先被 Flutter 采样，ImageReader API33+ 可在 CPU 等 fence](../../assets/diagrams/ch13/ed13-07-external-input-and-raster-fence-wait.png)
 
-图：camera/codec/native先写插件Surface并提供textureimage，FlutterRaster采样后另产root；输入帧和Flutter/display帧不一一对应，中间texture通常无独立SFLayer。固定ImageReader producer API33+ acquireLatestImage调用Image.getFence().awaitForever，可阻塞Raster调用链；29–32无同JavaAPI名，不表示没有同步依赖，其他backing/backend分别查。取得HardwareBuffer后仍有导入、layout和采样依赖。仅texture更新可复用layerTree，但仍重绘root，最终显示按rootmode继续宿主或独立Layer。
+图：camera、codec 或 native 先写插件 Surface，提供 texture image；Flutter Raster 采样后另外生产 root buffer。输入帧和 Flutter/display 帧不一一对应，中间 texture 通常没有独立的 SF layer。ImageReader producer 在 API 33+ 的 acquireLatestImage 里调用 Image.getFence().awaitForever，可能阻塞 Raster 调用链；API 29–32 没有同名的 Java API，不表示就没有同步依赖，其他 backing/backend 分别查。取得 HardwareBuffer 后仍有导入、layout 和采样依赖。仅 texture 更新时可复用 layer tree，但仍重绘 root，最终显示按 root mode 继续走宿主或独立 layer。
 
 ## Impeller 与 Skia：先辨认 renderer，再讨论成本
 
-讨论 Impeller 与 Skia 的成本之前，我们先把两件事分开：renderer 是 Impeller 还是 Skia，backend 是 Vulkan 还是 GLES。Flutter 3.27 起在 Android API 29+ 默认启用 Impeller，而固定源码中的运行时选择，比“Vulkan 不可用就改用 Skia”这句经验之谈多几个分支：
+讨论 Impeller 与 Skia 的成本之前，我们先把两件事分开：renderer 是 Impeller 还是 Skia，backend 是 Vulkan 还是 GLES。Flutter 3.27 起在 Android API 29+ 默认启用 Impeller，而运行时的选择比“Vulkan 不可用就改用 Skia”这句经验之谈多几个分支：
 
 
 1. 通常构建中，Impeller 启用、API 29+ 且不是 Vivante workaround 分支时，`SelectedRenderingAPI()` 返回动态选择；非 release 还支持显式指定 GLES/Vulkan，需与默认 autoselect 区分；
@@ -454,16 +456,16 @@ API 29+ 的固定源码会取得 `Image.getHardwareBuffer()`，再用 `Bitmap.wr
 3. 模拟器、已知问题 SoC、缺失能力或无效 Vulkan context 会让它改用 **Impeller OpenGLES**；
 4. 默认选择中的低 API、显式关闭 Impeller 或 Vivante workaround 可进入 Skia GLES；在 `!SLIMPELLER` 构建中，同时启用软件渲染与 Impeller 会触发 `FML_CHECK`，随后调用 `abort()` 终止进程。排查这种启动失败时，应先核对配置；需要软件渲染时显式关闭 Impeller。`SLIMPELLER` 等构建条件也会改变可选路径。[来源：FlutterMain](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/flutter_main.cc#L267-L302)、[FML fatal 处理](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/fml/logging.cc#L185-L199)
 
-所以报告里要把 renderer 与 backend 分开记录：`Impeller/Vulkan`、`Impeller/OpenGLES` 或 `Skia/OpenGLES`——没有 Vulkan backend 时，也可能正在用 Impeller GLES。revision 同样要固定：本文 commit 对 MediaTek 优先读取 `ro.vendor.build.version.sdk`，缺失时用 OS API、以有效 API `< 32` 避让 Vulkan；`3.44.8` 对照则使用设备 API `< 31` 避让；vendor/engine 条件要按 revision 逐个核对，OS 版本新旧替代不了。[来源：固定 commit](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/android_context_dynamic_impeller.cc)、[3.44.8 对照](https://github.com/flutter/flutter/blob/3.44.8/engine/src/flutter/shell/platform/android/android_context_dynamic_impeller.cc)
+所以报告里要把 renderer 与 backend 分开记录：`Impeller/Vulkan`、`Impeller/OpenGLES` 或 `Skia/OpenGLES`——没有 Vulkan backend 时，也可能正在用 Impeller GLES。revision 同样要记下来：这个 commit 对 MediaTek 优先读取 `ro.vendor.build.version.sdk`，缺失时用 OS API，以有效 API `< 32` 避让 Vulkan；`3.44.8` 对照则用设备 API `< 31` 避让。vendor/engine 条件要按 revision 逐个看，OS 版本新旧替代不了。[来源：固定 commit](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/android_context_dynamic_impeller.cc)、[3.44.8 对照](https://github.com/flutter/flutter/blob/3.44.8/engine/src/flutter/shell/platform/android/android_context_dynamic_impeller.cc)
 
 <!-- gracker-diagram: ed13-07-renderer-backend-and-mediatek-revision -->
 ![Renderer 与 backend 分开选择，MediaTek 避让条件再按 revision 核对](../../assets/diagrams/ch13/ed13-07-renderer-backend-and-mediatek-revision.png)
 
-图：通常构建Impeller启用/API29+且非Vivante workaround才动态选择，非release强制backend和SLIMPELLER编译条件另查。动态context尝试Vulkan，模拟器/已知SoC/缺能力/无效context可转ImpellerGLES；低API/关闭Impeller/Vivante可走SkiaGLES，!SLIMPELLER构建同时启用software与Impeller会触发FML_CHECK并终止进程。MediaTek属性存在时，固定8a9f61c commit优先vendorSDK缺失用OS，有效API<32避让；3.44.8对照用设备API<31，Android17推不出现场backend。图为通常分支，非穷尽全部构建配置；Vulkan不可用不等一定Skia。
+图：通常构建里，Impeller 启用、API 29+ 且不是 Vivante workaround 时才动态选择；非 release 构建里强制 backend、SLIMPELLER 编译条件这些另查。动态 context 先尝试 Vulkan，模拟器、已知问题 SoC、缺能力或无效 context 可能转到 Impeller GLES；低 API、关闭 Impeller 或 Vivante 可走 Skia GLES；!SLIMPELLER 构建同时启用 software 与 Impeller 会触发 FML_CHECK 并终止进程。MediaTek 属性存在时，这个 commit 优先读 vendor SDK，缺失就用 OS API，有效 API<32 避让；3.44.8 对照用设备 API<31。所以 Android 17 推不出现场用的是哪个 backend。图画的是通常分支，没有穷尽全部构建配置；Vulkan 不可用时，也未必是 Skia。
 
 ### Impeller 解决了什么
 
-Impeller 的 shader 资产在 engine 构建期生成并打包。固定 Android Vulkan context 会把编入二进制的 shader mappings 交给 `ContextVK::Create()`，同时把 App cache directory 传给 pipeline cache。Vulkan cache 文件名是 `flutter.impeller.vkcache`，读取时会校验 driver version、vendor/device id、ABI 和 pipeline cache UUID，避免复用不兼容的数据。
+Impeller 的 shader 资产在 engine 构建期生成并打包。Android Vulkan context 会把编入二进制的 shader mappings 交给 `ContextVK::Create()`，同时把 App cache directory 传给 pipeline cache。Vulkan cache 文件名是 `flutter.impeller.vkcache`，读取时会校验 driver version、vendor/device id、ABI 和 pipeline cache UUID，避免复用不兼容的数据。
 
 <!-- gracker-diagram: ch13-07-25-impeller-cache -->
 ![离线 shader 与运行时 pipeline cache](../../assets/diagrams/ch13/ch13-07-25-impeller-cache.png)
@@ -478,21 +480,21 @@ Impeller 的 shader 资产在 engine 构建期生成并打包。固定 Android V
 - 首次创建尚未命中的 pipeline；
 - GPU 频率、带宽、thermal throttling（温控降频）和驱动 fence wait。
 
-固定 shader 变体数量、固定毫秒耗时、固定帧率跌幅以及特定 GPU cache 命中率，目前都没有一手基准支持，写报告时先按未知数处理；本节讨论的只是源码能证明的编译、选择与缓存机制。
+至于具体的 shader 变体数量、毫秒耗时、帧率跌幅以及特定 GPU 的 cache 命中率，目前都没有一手基准支持，我们写报告时先按未知数处理；本节讲的只是源码能证明的编译、选择与缓存机制。
 
 ### Impeller 的文字仍会用到 Skia
 
-启用 Impeller 后，字形生成仍可能经过 Skia。本文固定 commit 的 `TypographerContextSkia` 用 `SkCanvas::drawGlyphs()` 把字形画入 CPU 位图，再通过 blit 上传到 Glyph Atlas（字形纹理缓存）；文字 shader 随后采样 atlas 绘制文字。Renderer 与字形栅格化是两层选择；看到 Impeller 时，Skia 对文字像素的影响还要单独核对。[已验证: [typographer_context_skia.cc](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/typographer/backends/skia/typographer_context_skia.cc#L253-L376)、[glyph_atlas.frag](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/entity/shaders/glyph_atlas.frag#L25-L49)]
+启用 Impeller 后，字形生成仍可能经过 Skia。`TypographerContextSkia` 用 `SkCanvas::drawGlyphs()` 把字形画入 CPU 位图，再通过 blit 上传到 Glyph Atlas（字形纹理缓存）；文字 shader 随后采样 atlas 绘制文字。Renderer 与字形栅格化是两层选择；看到 Impeller 时，Skia 对文字像素的影响还要单独看。[已验证: [typographer_context_skia.cc](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/typographer/backends/skia/typographer_context_skia.cc#L253-L376)、[glyph_atlas.frag](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/entity/shaders/glyph_atlas.frag#L25-L49)]
 
-[iOS 文字对照材料](https://juejin.cn/post/7698709811564068915)给出了一个具体例子：CoreGraphics 生成字形像素后，Skia 的灰度处理仍会改变进入 atlas 的覆盖率。固定 Flutter commit 的 `skia/BUILD.gn` 定义了 `SK_GAMMA_APPLY_TO_A8`；其 DEPS 锁定的 Skia revision `6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560` 中，Apple 字形路径在 A8 分支按 `fPreBlend.isApplicable()` 决定是否查表，校正表每行有 256 项。这里调整的是覆盖率到灰度值的映射；字形轮廓有没有变细，它证明不了。[来源: 材料 7698709811564068915；已验证: [BUILD.gn](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/skia/BUILD.gn#L84-L94)、[DEPS](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/DEPS#L19)、[SkScalerContext_mac_ct.cpp](https://github.com/google/skia/blob/6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560/src/ports/SkScalerContext_mac_ct.cpp#L464-L519)、[SkMaskGamma.h](https://github.com/google/skia/blob/6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560/src/core/SkMaskGamma.h#L172-L176)]
+[iOS 文字对照材料](https://juejin.cn/post/7698709811564068915)给出了一个具体例子：CoreGraphics 生成字形像素后，Skia 的灰度处理仍会改变进入 atlas 的覆盖率。`skia/BUILD.gn` 定义了 `SK_GAMMA_APPLY_TO_A8`；其 DEPS 锁定的 Skia revision `6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560` 中，Apple 字形路径在 A8 分支按 `fPreBlend.isApplicable()` 决定是否查表，校正表每行有 256 项。这里调整的是覆盖率到灰度值的映射；字形轮廓有没有变细，它证明不了。[来源: 材料 7698709811564068915；已验证: [BUILD.gn](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/skia/BUILD.gn#L84-L94)、[DEPS](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/DEPS#L19)、[SkScalerContext_mac_ct.cpp](https://github.com/google/skia/blob/6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560/src/ports/SkScalerContext_mac_ct.cpp#L464-L519)、[SkMaskGamma.h](https://github.com/google/skia/blob/6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560/src/core/SkMaskGamma.h#L172-L176)]
 
-这条路径按平台分叉。固定 commit 的 `ComputeTone()` 仅在 macOS 非 iOS 分支区分明暗文字，iOS 返回 `Tone::kDark`；这只描述 atlas 字形的选取，由它推不出屏幕上只能绘制深色文字。另一个构建开关 `skia_use_fixed_gamma_text` 默认跟随 `is_android`，启用后才设置 Gamma 1.4、Contrast 0.0。这组 Android 默认值解释不了 iOS 样本；材料中的 iOS 像素差异，也外推不成 Android 17 的固定损失比例。[已验证: [font_glyph_pair.h](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/typographer/font_glyph_pair.h#L39-L55)、[skia.gni](https://github.com/google/skia/blob/6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560/gn/skia.gni#L54-L58)、[BUILD.gn](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/skia/BUILD.gn#L88-L94)]
+这条路径按平台分叉。`ComputeTone()` 仅在 macOS 非 iOS 分支区分明暗文字，iOS 返回 `Tone::kDark`；这只描述 atlas 字形的选取，由它推不出屏幕上只能绘制深色文字。另一个构建开关 `skia_use_fixed_gamma_text` 默认跟随 `is_android`，启用后才设置 Gamma 1.4、Contrast 0.0。这组 Android 默认值解释不了 iOS 样本；材料中的 iOS 像素差异，也外推不成 Android 17 的固定损失比例。[已验证: [font_glyph_pair.h](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/typographer/font_glyph_pair.h#L39-L55)、[skia.gni](https://github.com/google/skia/blob/6ecffccd32d5ab4f2818a4d5f0c4744e2fa97560/gn/skia.gni#L54-L58)、[BUILD.gn](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/skia/BUILD.gn#L88-L94)]
 
 做 Flutter 与原生的截图对比时，建议把检查拆开：
 
 - 先固定 engine revision、实际字体、字号、缩放倍率、文字与背景颜色，再比较字形边缘灰度；这些是材料对照成立的条件。
-- 行宽、换行或按钮布局不同，再单独核对字距。固定 commit 的 Cupertino 默认正文样式显式设置了 `fontSize: 17.0` 和 `letterSpacing: -0.41`；手写 `TextStyle(fontSize: 17)` 时，要检查实际继承的主题，同样的字距要单独确认。
-- 回到 Android 17 上复现时，使用该 App 的字体、构建配置和截图重新验证。SF Pro、CoreGraphics 与 iOS 原生文字的对照只用于说明这条文字子路径，不替代 Android 侧证据。
+- 行宽、换行或按钮布局不同，再单独看字距。Cupertino 默认正文样式显式设置了 `fontSize: 17.0` 和 `letterSpacing: -0.41`；手写 `TextStyle(fontSize: 17)` 时，要检查实际继承的主题，同样的字距要单独确认。
+- 回到 Android 上复现时，使用该 App 的字体、构建配置和截图重新验证。SF Pro、CoreGraphics 与 iOS 原生文字的对照只用于说明这条文字子路径，Android 侧的结论要靠 Android 上的复现结果。
 
 [来源: [材料 7698709811564068915](https://juejin.cn/post/7698709811564068915)；已验证: [Cupertino text_theme.dart](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/packages/flutter/lib/src/cupertino/text_theme.dart#L18-L26)、[Text.build 的样式合并](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/packages/flutter/lib/src/widgets/text.dart#L715-L721)]
 
@@ -521,11 +523,11 @@ flowchart TD
     FlutterRaster --> HCFlutter
 ```
 
-TLHC 把 PlatformView 结果绘入中间 target，交给 Flutter Raster 采样；原始 HC 保留原生 View hierarchy，并用 FlutterImageView/overlay 协调 Flutter 内容。HCPP 则让 Impeller 使用 AHB/SurfaceControl 提交并同步宿主事务，但普通 PlatformView 仍可绘在宿主窗口，只有实际独立 Surface 的对象才对应额外 layer。三者的中间 buffer、线程竞争与 fence 关系，我们分别核对。
+TLHC 把 PlatformView 结果绘入中间 target，交给 Flutter Raster 采样；原始 HC 保留原生 View hierarchy，并用 FlutterImageView/overlay 协调 Flutter 内容。HCPP 则让 Impeller 使用 AHB/SurfaceControl 提交并同步宿主事务，但普通 PlatformView 仍可绘在宿主窗口，只有实际独立 Surface 的对象才对应额外 layer。三者的中间 buffer、线程竞争与 fence 关系，我们分别在下面看。
 
 ### Texture Layer Hybrid Composition（TLHC）
 
-固定源码中的 `configureForTextureLayerComposition()` 将 PlatformView 放入 `PlatformViewWrapper`；wrapper 的 `draw()` 对 render target 的 Surface 调用 `lockHardwareCanvas()`，将子树画到这个 Canvas，再 `unlockCanvasAndPost()`。注意普通子树仍由 Android View traversal 驱动，draw 照常执行，只是绘制落点换成了中间 target。render target 按 API/flag 选择 SurfaceProducer、ImageReader 或 SurfaceTexture，SurfaceProducer 内部又有 backing 选择。[来源：PlatformViewWrapper](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/io/flutter/plugin/platform/PlatformViewWrapper.java)
+`configureForTextureLayerComposition()` 将 PlatformView 放入 `PlatformViewWrapper`；wrapper 的 `draw()` 对 render target 的 Surface 调用 `lockHardwareCanvas()`，将子树画到这个 Canvas，再 `unlockCanvasAndPost()`。普通子树仍由 Android View traversal 驱动，draw 照常执行，只是绘制落点换成了中间 target。render target 按 API/flag 选择 SurfaceProducer、ImageReader 或 SurfaceTexture，SurfaceProducer 内部又有 backing 选择。[来源：PlatformViewWrapper](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/io/flutter/plugin/platform/PlatformViewWrapper.java)
 
 <!-- gracker-diagram: ch13-07-28-tlhc-hardware-canvas -->
 ![TLHC 中间 target 的生产过程](../../assets/diagrams/ch13/ch13-07-28-tlhc-hardware-canvas.png)
@@ -541,7 +543,7 @@ TLHC 的优点是 Flutter transform、clip 和 opacity 更容易保持一致，F
 
 ### 原始 Hybrid Composition（HC）
 
-HC 会把原生 View 加入 Android View hierarchy。固定源码中的 `PlatformViewsController` 在需要同步时调用 `FlutterView.convertToImageView()`，把 Flutter root 临时切换到 `FlutterImageView`；Flutter overlay 也通过 ImageReader-backed View 绘回宿主层级。`FlutterMutatorView` 负责对原生 View 应用位置、变换、裁剪和可见性。
+HC 会把原生 View 加入 Android View hierarchy。`PlatformViewsController` 在需要同步时调用 `FlutterView.convertToImageView()`，把 Flutter root 临时切换到 `FlutterImageView`；Flutter overlay 也通过 ImageReader-backed View 绘回宿主层级。`FlutterMutatorView` 负责对原生 View 应用位置、变换、裁剪和可见性。
 
 
 这条路径保留了较完整的原生 View 行为，但增加了 Flutter image、overlay、宿主 View 与 PlatformView 的同步。Flutter 官方文档还指出：
@@ -550,12 +552,12 @@ HC 会把原生 View 加入 Android View hierarchy。固定源码中的 `Platfor
 - Android 10 之前每帧存在 graphics memory → main memory → GPU texture 的往返 copy；
 - 文档用 Android 10+ “copy 一次”概括相对旧 HC 的改进；固定 `FlutterImageView` 的 API 29+ 实际用 `Bitmap.wrapHardwareBuffer()`，避免 pre-29 的 `copyPixelsFromBuffer()`，后续仍需宿主 GPU 采样写窗口。这句“copy 一次”是概括说法，落到设备上的实际行为以 `FlutterImageView` 的实现为准。
 
-所以在 Android 10+ 上，普通 HC 的形态要以源码为准：Java 主路径仍包含 `convertToImageView()`、ImageReader overlay 和宿主 View hierarchy，把它画成 SurfaceControl 多 Surface 直出会与源码对不上。
+所以在 Android 10+ 上，普通 HC 的形态看源码：Java 主路径仍包含 `convertToImageView()`、ImageReader overlay 和宿主 View hierarchy；把它画成 SurfaceControl 多 Surface 直出，就和源码对不上了。
 
 <!-- gracker-diagram: ed13-07-default-main-and-hc-dynamic-merge -->
 ![默认 UI/platform 合并与原始 HC 动态迁移 task queue 是两件事](../../assets/diagrams/ch13/ed13-07-default-main-and-hc-dynamic-merge.png)
 
-图：本文按 Flutter3.32stable+ 保守默认 UI/platform 共 Main 模型，3.29—3.31、optout/定制按 revision/tid 核对；Raster 通常独立。原始 HC 出现 platform layers 时按 merger 状态：未合并 CancelFrame、MergeWithLease、SkipAndRetry，同 layer tree 重试且 raster tasks 转 platform；已合并延 lease，必要时 surface 切换重提交。动态合并的是 task queue，Raster thread 不销毁；默认 Main 已承载 Dart 时才形成三类竞争。HCPP SupportsDynamicThreadMerging=false，但有平台协调、借用事务和首次overlay初始化等待。
+图：这里按 Flutter 3.32 stable+ 的保守默认，也就是 UI/platform 共用 Main 的模型来画；3.29—3.31、opt-out 或定制 engine 按 revision 和 tid 核对；Raster 通常独立。原始 HC 出现 platform layers 时按 merger 状态走：未合并时 CancelFrame、MergeWithLease、SkipAndRetry，同一棵 layer tree 重试，raster tasks 转到 platform；已合并则延长 lease，必要时切换 surface 重新提交。动态合并的是 task queue，Raster thread 不会销毁；只有默认 Main 已经承载 Dart 时，才形成三类竞争。HCPP 的 SupportsDynamicThreadMerging=false，但仍有平台协调、借用事务和首次 overlay 的初始化等待。
 
 同步开启时，`finishFrame()` 还需确认本帧 root 与所有使用中的 overlay 都 acquire 到 image，才让本帧使用的原生 parent 可见；图像不齐时设为 `GONE`。这项完整性检查与 raster 动态合并是两类机制，overlay 是否准备好，看 image acquire 的结果，与线程是否合并无关。[来源：PlatformViewsController](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/io/flutter/plugin/platform/PlatformViewsController.java)
 
@@ -566,9 +568,9 @@ HC 会把原生 View 加入 Android View hierarchy。固定源码中的 `Platfor
 
 ### Hybrid Composition++（HCPP）
 
-HCPP 从 Flutter 3.44 起提供，当前仍是实验性 opt-in。运行或测试时可以使用 `--enable-hcpp`，但该 flag 不能传给 `flutter build`。构建时，应在 `AndroidManifest.xml` 的 `<application>` 下设置 `io.flutter.embedding.android.EnableHcpp=true`。[来源：HCPP 启用方式](https://docs.flutter.dev/platform-integration/android/platform-views#hcpp)
+HCPP 从 Flutter 3.44 起提供，当前仍是实验性 opt-in（显式选择加入）。运行或测试时可以使用 `--enable-hcpp`，但 `flutter build` 不接受这个 flag，构建时应在 `AndroidManifest.xml` 的 `<application>` 下设置 `io.flutter.embedding.android.EnableHcpp=true`。[来源：HCPP 启用方式](https://docs.flutter.dev/platform-integration/android/platform-views#hcpp)
 
-配置写上只是应用提出了请求，固定源码接下来还要过运行时条件：
+配置写上只是应用提出了请求，运行时还要再过几个条件：
 
 
 - Android API 34+；
@@ -588,22 +590,22 @@ Impeller AHB swapchain 用 `ASurfaceTransaction_setBuffer()` 提交 root buffer 
 <!-- gracker-diagram: ch13-07-35-hcpp-deferred-transaction -->
 ![HCPP 借用 transaction 的实际 apply 时机](../../assets/diagrams/ch13/ch13-07-35-hcpp-deferred-transaction.png)
 
-图：native 填入 buffer 和回调，Java 再把借用事务与宿主绘制同步。 native SurfaceTransaction.Apply 对借用 Java transaction 不直接调用 NDK apply；GPU 仍可未完成。
+图：native 填入 buffer 和回调，Java 再把借用事务与宿主绘制同步。native 的 SurfaceTransaction.Apply 对借用的 Java transaction 不直接调用 NDK apply；此时 GPU 仍可能未完成。
 
-HCPP 可以降低原始 HC 的同步负担，并避开它的动态 raster/platform 合并；等待换了位置——固定实现首次建立 overlay 时，仍会把任务投递到 platform runner 并等待 latch。
+HCPP 可以降低原始 HC 的同步负担，并避开它的动态 raster/platform 合并；等待只是换了位置——实现上首次建立 overlay 时，仍会把任务投递到 platform runner 并等待 latch。
 
-固定实现只使用一个顶层 overlay，并用 difference clip 模拟部分叠放。官方列出的已知问题是：`Flutter canvas → PlatformView → Overlay → 透明 PlatformView` 四层相交时，透明 PlatformView 无法正确显示。使用这种布局时，要把叠放关系列入画面正确性检查。[来源：HCPP 已知限制](https://docs.flutter.dev/platform-integration/android/platform-views#hcpp)
+实现上只使用一个顶层 overlay，并用 difference clip 模拟部分叠放。官方列出的已知问题是：`Flutter canvas → PlatformView → Overlay → 透明 PlatformView` 四层相交时，透明 PlatformView 会显示错误。使用这种布局时，要把叠放关系列入画面正确性检查。[来源：HCPP 已知限制](https://docs.flutter.dev/platform-integration/android/platform-views#hcpp)
 
 旧 Flutter App 想用 HCPP，要自己升级 engine 并显式开启，系统升到 Android 14–17 也不会代劳。[来源：HCPP embedder](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/external_view_embedder/external_view_embedder_2.cc)
 
 <!-- gracker-diagram: ed13-07-hcpp-gates-overlay-and-init-wait -->
 ![HCPP 先过运行条件，单 overlay 与平台初始化等待仍存在](../../assets/diagrams/ch13/ed13-07-hcpp-gates-overlay-and-init-wait.png)
 
-图：HCPP Flutter3.44实验optin，flag/manifest只是请求；还须API34+、Impeller启用、实际kImpellerVulkan且context允许SurfaceControlswapchain。失败回原App配置策略，fallback并不统一固定。满足可使用embedder2，避开原始HC动态raster/platformmerge，但仍有平台事务同步。当前一个顶层overlay，以differenceclip处理后续PlatformView矩形，透明复杂穿插可能受限。首次overlay创建会投递platform任务并等初始化latch；这不是消除了CPU等待，也不要和SFbufferlatch混为一谈。普通PlatformView仍可在hostwindow，实际childSurface另确认，Layer不保证DEVICE。
+图：HCPP 是 Flutter 3.44 的实验性 opt-in，flag 或 manifest 只是请求；还须 API 34+、Impeller 启用、实际 backend 为 kImpellerVulkan，且 context 允许 SurfaceControl swapchain。条件不满足就回到 App 原来配置的 PlatformView 策略，fallback 并不统一固定成一种。条件满足时可以使用 embedder 2，避开原始 HC 的动态 raster/platform 合并，但仍有平台事务同步。当前只有一个顶层 overlay，用 difference clip 处理后面的 PlatformView 矩形，透明的复杂穿插可能受限。首次创建 overlay 会投递 platform 任务并等待初始化 latch；这只是换了等待的位置，别和 SF 的 buffer latch 混为一谈。普通 PlatformView 仍可在宿主窗口，实际的 child Surface 要另确认，有 Layer 也不保证 DEVICE composition。
 
-AHB 池复用还要分清当前与上一块 buffer：提交 B 的 transaction completion 是显示端的事务完成通知，固定实现用它查询 previous A 的 release fence，再把旧 A 连同 fence 放回池；以后重新取得 A 时把该 fd 导入 Vulkan semaphore，GPU 写入前遵守 Consumer 最后使用依赖。B 的 completion 不能单独证明 B 已可覆写；Producer fence 的 signal 也只表示写入完成。[来源：AHB swapchain](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/renderer/backend/vulkan/swapchain/ahb/ahb_swapchain_impl_vk.cc)
+AHB 池复用还要分清当前与上一块 buffer：提交 B 的 transaction completion 是显示端的事务完成通知，实现上用它查询 previous A 的 release fence，再把旧 A 连同 fence 放回池；以后重新取得 A 时把该 fd 导入 Vulkan semaphore，GPU 写入前遵守 Consumer 最后使用依赖。B 的 completion 单独证明不了 B 已可覆写，B 自己何时可复用另看它的 release 依赖；Producer fence 的 signal 也只表示写入完成。[来源：AHB swapchain](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/impeller/renderer/backend/vulkan/swapchain/ahb/ahb_swapchain_impl_vk.cc)
 
-Android 17 的 NDK 头文件保留了这套 API 29+ 契约，并从 API 36 起推荐 `ASurfaceTransaction_setBufferWithRelease()` 与 `ASurfaceTransaction_OnBufferRelease`。采用新回调后，要继续遵守随回调返回的 release fence，避免再经 `OnComplete` 重复释放同一 buffer。本文固定 Flutter commit 仍使用旧方案，系统升级不会自动替换 engine 的回收实现。[来源：Android 17 SurfaceControl 契约](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/surface_control.h)
+Android 17 的 NDK 头文件保留了这套 API 29+ 契约，并从 API 36 起推荐 `ASurfaceTransaction_setBufferWithRelease()` 与 `ASurfaceTransaction_OnBufferRelease`。采用新回调后，要继续遵守随回调返回的 release fence，避免再经 `OnComplete` 重复释放同一 buffer。这个 Flutter commit 仍使用旧方案，系统升级不会自动替换 engine 的回收实现。[来源：Android 17 SurfaceControl 契约](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/surface_control.h)
 
 <!-- gracker-diagram: ch13-07-36-hcpp-ahb-reuse -->
 ![HCPP AHB 池复用的 fence 依赖](../../assets/diagrams/ch13/ch13-07-36-hcpp-ahb-reuse.png)
@@ -635,7 +637,7 @@ Flutter widget tree 与 Android View hierarchy 是两套不同的对象树。Pla
 
 ## Buffer、fence 与显示边界
 
-显示端的核对项是固定的：Producer 写入依赖、SF readiness/latch、按 Layer 决定的合成类型和 display present 反馈；CPU 提交可以早于 GPU 完成，条件允许的 latch 也可早于 acquire signal。普通 Surface root 使用 BufferQueue/BLAST，HCPP 的 Impeller AHB swapchain 则通过 buffer transaction 直交 SF——两条提交链都要遵守共享 buffer 的引用与同步，BufferQueue 只是其中一条。
+到了显示端，我们要看的几项是固定的：Producer 写入依赖、SF readiness/latch、按 Layer 决定的合成类型和 display present 反馈；CPU 提交可以早于 GPU 完成，条件允许的 latch 也可早于 acquire signal。普通 Surface root 使用 BufferQueue/BLAST，HCPP 的 Impeller AHB swapchain 则通过 buffer transaction 直交 SF——两条提交链都要遵守共享 buffer 的引用与同步，BufferQueue 只是其中一条。
 
 
 - `RenderMode.surface`：Flutter root 有独立 Producer queue、acquire fence 和 SurfaceFlinger layer；
@@ -644,18 +646,18 @@ Flutter widget tree 与 Android View hierarchy 是两套不同的对象树。Pla
 - external texture：实际读取必须满足插件 Producer 的写入依赖，究竟在 CPU 等待还是 GPU 同步由 backing/backend 决定；CPU submit 只说明提交动作完成，写入是否结束看依赖；
 - HCPP：Flutter root、PlatformView 与 overlay 可能各自拥有 SurfaceControl layer 和 transaction。
 
-FrameTimeline 要按实际输出对象与覆盖解释。Perfetto 官方仍列出 SurfaceView 覆盖限制，独立 Flutter root/HCPP child 有没有标准 HWUI App Expected/Actual，要以目标 Layer 的实际时间线为准；engine frame number、`PlatformVsync` target 与 SF token 是三套体系各自的 id。external texture 的中间 image 通常没有独立显示帧。我们先检查目标 Layer 是否有完整时间线，再按 engine frame、texture id、buffer id、layer id、明确依赖与时间窗口补证；slice 缺失时，回到这些同帧标识与依赖补齐判断。[来源：FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
+FrameTimeline 要按实际输出对象与覆盖来解释。Perfetto 官方仍列出 SurfaceView 覆盖限制，独立的 Flutter root 或 HCPP child 有没有标准 HWUI App 的 Expected/Actual，要看目标 Layer 的实际时间线；engine frame number、`PlatformVsync` target 与 SF token 是三套体系各自的 id，external texture 的中间 image 通常没有独立显示帧。所以我们先检查目标 Layer 有没有完整时间线，再按 engine frame、texture id、buffer id、layer id、明确依赖与时间窗口补证；slice 缺失时，回到这些同帧标识与依赖来补齐判断。[来源：FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
 
 <!-- gracker-diagram: ch13-07-40-frametimeline-coverage -->
 ![先确认 Layer 的 FrameTimeline 覆盖](../../assets/diagrams/ch13/ch13-07-40-frametimeline-coverage.png)
 
-图：覆盖完整才使用对应时间线，独立 Surface 需准备其他同帧证据。 engine frame、vsync target、SF token 不可互换；官方仍有 SurfaceView 覆盖限制。
+图：覆盖完整才使用对应时间线，独立 Surface 要另外准备同帧标识来对齐。engine frame、vsync target、SF token 不可互换；官方仍有 SurfaceView 覆盖限制。
 
 内核版本 `android17-6.18-2026-06_r6` 提供 dma-buf 和 dma-fence/sync_file 基础。GPU、camera、codec 和 HWC 驱动的具体 tracepoint 由设备实现决定。看到 fence wait 时，我们先确认等待者位于插件 Producer、Flutter GPU、宿主 HWUI、SurfaceFlinger 还是 HWC。
 
 ## 在 Perfetto 中识别 Flutter 渲染管线
 
-前面把对象和版本固定下来了，这一节把它们带进 Perfetto：先记录采样配置，再从对象树决定观察对象，然后按 Engine 事件和五类常见卡顿逐段排查。
+前面把对象和版本都定下来了，这一节把它们带进 Perfetto：我们先记录采样配置，再从对象树决定观察对象，然后按 Engine 事件和五类常见卡顿逐段排查。
 
 ### 采样前记录配置
 
@@ -669,12 +671,12 @@ FrameTimeline 要按实际输出对象与覆盖解释。Perfetto 官方仍列出
 - PlatformView mode、HCPP flag 与插件版本；
 - 复现页面是否包含相机、视频、WebView、地图或其他 external texture。
 
-Flutter trace event 会随 build mode、engine revision 和 trace 配置变化，两次采集的关键词集合可能差很多。关键词没出现，说明的是本次 trace 没有记录到该事件；对应阶段是否存在，它给不出答案。
+Flutter trace event 会随 build mode、engine revision 和 trace 配置变化，两次采集的关键词集合可能差很多。关键词没出现，只说明本次 trace 没有记录到该事件；对应阶段存不存在，要另找依据。
 
 
 ### 从对象树决定观察对象
 
-先看 Android View hierarchy 与 SurfaceFlinger layer tree：
+我们先看 Android View hierarchy 与 SurfaceFlinger layer tree：
 
 - 出现独立 Flutter child layer 时，通常对应 `FlutterSurfaceView` 或 HCPP Surface；
 - 只看到 Host App Window，而 Flutter 内容位于其中，通常是 TextureView/ImageView/HC 宿主消费路径；
@@ -698,7 +700,7 @@ Flutter trace event 会随 build mode、engine revision 和 trace 配置变化�
 新版 merged model 下，`VsyncProcessCallback` 和 `Animator::BeginFrame` 应位于 UI task runner 对应的宿主 Main thread；旧版、opt-out 或定制 engine 可能仍有独立 UI thread。线程名也可能被 engine 改写，所以我们结合 tid、task runner 映射和相邻事件来判断。
 
 
-### 五类常见卡顿的证据顺序
+### 五类常见卡顿的检查顺序
 
 
 | 现象 | 检查顺序 | 常见方向 |
@@ -718,7 +720,7 @@ Flutter trace event 会随 build mode、engine revision 和 trace 配置变化�
 
 ### DevTools：先区分 Framework 与 Raster
 
-性能对比使用 Profile 或 Release：DevTools Performance view 主要在 Profile 采集；Release 的系统 trace 能力须另行配置，Profile 同款的 VM service/时间线在 Release 里要按实际配置重新确认。固定 Android engine 在启动时检测 ATrace，也可用 systrace 配置转发 Flutter/Dart 事件；Release 的 timeline handler 取决于 `trace_systrace`。Debug 的 JIT、assert 和工具开销会改变时序。[来源：DevTools](https://docs.flutter.dev/tools/devtools/performance)、[FlutterMain](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/flutter_main.cc)
+性能对比使用 Profile 或 Release：DevTools Performance view 主要在 Profile 采集；Release 的系统 trace 能力须另行配置，Profile 同款的 VM service/时间线在 Release 里要按实际配置重新确认。Android engine 在启动时检测 ATrace，也可用 systrace 配置转发 Flutter/Dart 事件；Release 的 timeline handler 取决于 `trace_systrace`。Debug 的 JIT、assert 和工具开销会改变时序。[来源：DevTools](https://docs.flutter.dev/tools/devtools/performance)、[FlutterMain](https://github.com/flutter/flutter/blob/8a9f61cfd67396fb2f9afc3cd7854035e9cd6fc2/engine/src/flutter/shell/platform/android/flutter_main.cc)
 
 DevTools 适合回答：
 
@@ -732,10 +734,10 @@ DevTools 的“帧完成”停在 Framework/Raster 这一段，panel 是否已�
 
 ### 自定义 Trace：关联 Dart、Native 与系统事件
 
-Dart 可用 `dart:developer` 标注业务阶段。同一同步调用栈内用 `Timeline.startSync()` / `finishSync()` 并以 `try/finally` 保证配对；跨 `await` 的任务使用 `TimelineTask` 的异步语义，同步 slice 只留在同一同步调用栈内。标记覆盖解析、模型生成或插件往返等可核对边界，再用 request/frame id 关联其他语言和线程。[来源：Timeline.startSync](https://api.dart.dev/dart-developer/Timeline/startSync.html)、[TimelineTask](https://api.dart.dev/dart-developer/TimelineTask-class.html)
+Dart 可用 `dart:developer` 标注业务阶段。同一同步调用栈内用 `Timeline.startSync()` / `finishSync()` 并以 `try/finally` 保证配对；跨 `await` 的任务使用 `TimelineTask` 的异步语义，同步 slice 只留在同一同步调用栈内。标记覆盖解析、模型生成或插件往返这类能逐段对上的位置，再用 request/frame id 关联其他语言和线程。[来源：Timeline.startSync](https://api.dart.dev/dart-developer/Timeline/startSync.html)、[TimelineTask](https://api.dart.dev/dart-developer/TimelineTask-class.html)
 
 
-事件名保持稳定，并附 request/frame id，才能与 native callback、buffer id 和 FrameTimeline 对齐——它们正是把同一次业务请求和同一帧跨语言关联起来的标识。整次交互包成一个大 slice 会掩盖内部等待，拆到可核对的边界才看得清。
+事件名保持稳定，并附 request/frame id，才能与 native callback、buffer id 和 FrameTimeline 对上——它们正是把同一次业务请求和同一帧跨语言关联起来的标识。整次交互包成一个大 slice 会掩盖内部等待，拆到能逐段核对的位置才看得清。
 
 ### 单变量 A/B 与验收
 
@@ -755,23 +757,23 @@ Dart 可用 `dart:developer` 标注业务阶段。同一同步调用栈内用 `T
 
 ## 从慢帧证据到优化动作
 
-等 Trace 把延迟定位到 Framework、Raster、GPU、插件或宿主消费阶段，我们再选对应动作；先改代码再找证据，容易把等待转移到下一段。
+等 trace 把延迟定位到 Framework、Raster、GPU、插件或宿主消费阶段，我们再选对应动作；先改代码再回头找原因，容易把等待转移到下一段。
 
 ### Widget rebuild 范围过大
 
-先用 DevTools 的 rebuild/layout/paint 信息确认哪一阶段超时。常见修复包括：
+先用 DevTools 的 rebuild/layout/paint 信息确认哪一阶段超时，常见的修复有：
 
 - 把状态放到最小更新范围；
 - 对稳定子树使用 `const`；
 - 避免在构建阶段做同步 I/O、JSON 解析或大计算；
 - 把大计算移到额外 isolate（独立 Dart 执行单元）前，评估消息复制与调度成本；
-- 不为减少 rebuild 引入更昂贵的 layout 或 repaint。
+- 别为了减少 rebuild 引入更昂贵的 layout 或 repaint。
 
 rebuild 数量只是线索。一个很小但高频的 Widget rebuild 可能便宜，一个触发全屏 layout/paint 的单次更新可能更贵。
 
 ### 列表滚动卡顿
 
-列表问题常混合多种成本：
+列表滚动卡顿很少只有一种成本，常见的有：
 
 - item build/layout 过重；
 - intrinsic layout（为取得内容固有尺寸而增加的布局计算）或高度反复变化；
@@ -786,14 +788,14 @@ rebuild 数量只是线索。一个很小但高频的 Widget rebuild 可能便�
 
 ### Raster 或 GPU 慢
 
-Raster thread 上的长 slice（trace 中的一段持续事件）里，线程可能在准备 DisplayList、上传资源、创建 pipeline、提交工作，也可能在等下游解除 back-pressure；GPU 是否正在执行，要看提交与 fence 证据。
+Raster thread 上的长 slice（trace 中的一段持续事件）里，线程可能在准备 DisplayList、上传资源、创建 pipeline、提交工作，也可能在等下游解除 back-pressure；GPU 是否正在执行，要看提交和 fence 的时间。
 
-证据上要分开：
+下面几项要分开看：
 
 <!-- gracker-diagram: ed13-07-source-root-reuse-and-display-fences -->
 ![源 image、最终 buffer、旧内容复用与 display present 分别追踪](../../assets/diagrams/ch13/ed13-07-source-root-reuse-and-display-fences.png)
 
-图：Raster CPU wall time可包含录制/提交/等待，不等GPUbusy；插件或中间image完成依赖保护Flutter或host真实采样，CPU/GPU等待按backing/backend查。最终buffer由Flutter/Impeller或宿主HWUI写，CPUqueue或HCPPtransaction可带未signalproducerfence；SFreadiness/latch与signal分开，条件允许先latch但真正读必须满足最终acquire。release保护旧buffer未来重写，可涉及CLIENTGPU读取，非当前buffer提交完成；displaypresent是显示栈时间基准，不替buffer可复用也非面板光学响应。轨道示同一个最终buffer的合法异步关系非测量，不规定rootqueue/HCPP统一实现。queue/TX由CPU侧WSI或embedding提交，非GPU硬件直接调用窗口。
+图：Raster CPU 的 wall time 可以包含录制、提交和等待，和 GPU busy 不是一回事；插件或中间 image 的完成依赖保护着 Flutter 或宿主的真实采样，CPU/GPU 等待按 backing/backend 查。最终 buffer 由 Flutter/Impeller 或宿主 HWUI 写入，CPU queue 或 HCPP transaction 可以带着尚未 signal 的 producer fence；SF readiness/latch 和 signal 分开，条件允许时先 latch，但实际读取必须满足最终的 acquire 依赖。release 保护的是旧 buffer 将来的重写，可能涉及 CLIENT 的 GPU 读取，和当前 buffer 的提交完成是两件事；display present 是显示栈的时间基准，既不说明 buffer 可复用，也不是面板的光学响应。轨道画的是同一个最终 buffer 合法的异步关系，不是测量结果，也不规定 root queue 与 HCPP 必须用同一种实现。queue/transaction 由 CPU 侧的 WSI 或 embedding 提交，而不是 GPU 硬件直接去调用窗口。
 
 - Raster CPU Running/Runnable；
 - driver/pipeline 相关 slice；
@@ -812,7 +814,7 @@ Raster thread 上的长 slice（trace 中的一段持续事件）里，线程可
 
 图：分别确认消息返回语义和实际执行者，才能解释 Main 与 Dart 的竞争。 异步消息省下的是等待，编解码与 native 工作量照旧；FFI/native callback 的线程按执行者确认。
 
-需要记录：
+我们要记录：
 
 - 调用方向与 payload（消息携带的数据）；
 - serialization/deserialization（序列化与反序列化）；
