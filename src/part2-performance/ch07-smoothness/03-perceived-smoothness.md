@@ -111,7 +111,7 @@ last_review_finalize_at: '2026-08-03T10:05:40+08:00'
 
 图：这是普通 SPLINE 更新路径：整数毫秒输入、分段线性插值和整数像素输出分处不同位置。BALLISTIC、CUBIC、结束与边界处理另有分支；三处离散化都需结合轨迹验证。
 
-这三项的影响并不相同：第二项是分段线性近似，未必产生可见问题；第三项在低速末段很常见——位置停在一个像素上，或者突然跳过一个像素，都可能是整数位置造成的；第一项取决于整数毫秒换算，我们放到下一小节单独算。至于它们会不会真的被用户看到，要结合速度、屏幕密度、内容边缘和 present 节拍测量。
+这三项的影响并不相同。第二项是分段线性近似，未必产生可见问题。第三项在低速末段很常见：位置停在一个像素上，或者突然跳过一个像素，都可能是整数位置造成的。第一项取决于整数毫秒换算，我们放到下一小节单独算。至于它们会不会真的被用户看到，要结合速度、屏幕密度、内容边缘和 present 节拍测量。
 
 <!-- gracker-diagram: ch07-03-pixel-rounding-example -->
 ![整数像素会怎样改变低速步幅](../../assets/diagrams/ch07/ch07-03-pixel-rounding-example.png)
@@ -122,7 +122,7 @@ last_review_finalize_at: '2026-08-03T10:05:40+08:00'
 
 ### 8/9 ms 混合从哪里来
 
-`Choreographer.doFrame()` 保留着纳秒级 `frameTimeNanos`，但调用 legacy animation clock 时会执行 `frameTimeNanos / NANOS_PER_MS`，整数除法向下截断。理想的 120 Hz 周期约为 8.333 ms，映射到整数毫秒后，相邻 animation time（动画时间）的差值就分布在 8 ms 与 9 ms 之间：零相位的理想算术示例为 `0, 8, 16, 25, 33, 41, 50 ms`，差值为 `8, 8, 9, 8, 8, 9 ms`。60 Hz 常见 16/17 ms，90 Hz 常见 11/12 ms；这组整数序列是换算示例，不是设备实测。
+`Choreographer.doFrame()` 保留着纳秒级 `frameTimeNanos`，但调用 legacy animation clock 时会先做一次整数除法 `frameTimeNanos / NANOS_PER_MS`，向下截断。理想的 120 Hz 周期约为 8.333 ms，映射到整数毫秒后，相邻 animation time（动画时间）的差值就分布在 8 ms 与 9 ms 之间。我们拿零相位的理想情况算一遍：时间戳是 `0, 8, 16, 25, 33, 41, 50 ms`，差值是 `8, 8, 9, 8, 8, 9 ms`。60 Hz 常见 16/17 ms，90 Hz 常见 11/12 ms；这组整数序列是换算示例，不是设备实测。
 
 具体序列会随起始相位、显示模式、VSync 预测和是否跳帧而变，但它是整数换算规则的量化结果，规律来自截断位置，与每帧随机增减 1 ms 是两回事。把 1 ms 除以 8.33 ms 得到约 12%，描述的只是两个时间数值的比例；要把它说成位移误差或用户感知概率，还得有轨迹和呈现两方面的记录。
 
@@ -135,7 +135,9 @@ last_review_finalize_at: '2026-08-03T10:05:40+08:00'
 
 ## Choreographer 保留了哪些精度
 
-`Choreographer` 这边保留的精度更高：`doFrame()` 内部维护纳秒级 frame time（帧时间）、frame interval（帧间隔）和 deadline，以及平台可能提供的 frame timeline（帧时间线）；公开的 `FrameCallback.doFrame(frameTimeNanos)` 接收的也是纳秒时间，不过单位为 ns 不表示硬件或调度具有 1 ns 的实测精度。API 33 起，`postVsyncCallback()` 还能提供 `FrameData` 和候选 presentation timeline（呈现时间线），只是 `FrameData` / `FrameTimeline` 只在该 VSync 回调内有效，需要异步留存时，应在回调内复制 vsync ID、expected presentation 和 deadline 等数值。
+我们接着看 `Choreographer` 这边：它保留的精度更高。`doFrame()` 内部维护着纳秒级的 frame time（帧时间）、frame interval（帧间隔）和 deadline，平台可能提供的 frame timeline（帧时间线）也在其中；公开的 `FrameCallback.doFrame(frameTimeNanos)` 接收的同样是纳秒时间。不过单位为 ns 不表示硬件或调度具有 1 ns 的实测精度。
+
+API 33 起，`postVsyncCallback()` 还能提供 `FrameData` 和候选 presentation timeline（呈现时间线）。只是 `FrameData` / `FrameTimeline` 只在该 VSync 回调内有效，需要异步留存时，应在回调内复制 vsync ID、expected presentation 和 deadline 等数值。
 
 精度在哪里降下来？就在 legacy View animation clock 的转换位置：`AnimationUtils.lockAnimationClock(frameTimeNanos / NANOS_PER_MS)`。这个锁定是线程局部的：执行该 Choreographer 回调的同一线程里，旧动画与滚动代码读到的是 `max(currentVsyncTimeMillis, lastReportedTimeMillis)`。`lastReportedTimeMillis` 记录最近一次未锁定时的 `uptimeMillis()` 读数，作用是避免锁定时间退到该读数之前；全局时钟和跨线程同步则不在它的作用范围内。
 
@@ -156,7 +158,7 @@ last_review_finalize_at: '2026-08-03T10:05:40+08:00'
 
 跟手性问题查到输入这一层时，我们先要弄清重采样发生在哪条路径上。这里讲的是常规 ViewRootImpl 的 JNI 路径：`NativeInputEventReceiver` 在目标应用进程内使用 `InputConsumer`，重采样逻辑在 `frameworks/native/libs/input/InputConsumer.cpp`。启用重采样且 frame time 有效时，批量消费的目标 sample time 从 frame time 回退 `RESAMPLE_LATENCY = 5 ms`。
 
-接下来的分支取决于样本条件：有 future sample（目标时刻之后的样本）时，算法在前后样本之间插值；只有历史样本时才外推，也就是按已有趋势预测后续位置。外推上限同时受最近样本间隔的一半和 `RESAMPLE_MAX_PREDICTION = 8 ms` 限制。插值要求前后样本间隔至少 2 ms；外推要求最近两个真实样本的间隔在 `[2, 20] ms` 内，并受 pointer/source、工具类型、显示屏及 MOVE 等条件约束。遇到无效 frame time（例如 `-1`）时，批次会被直接消费，不走这条重采样路径。
+目标时刻定了，我们再看手头有哪些样本。有 future sample（目标时刻之后的样本）时，算法在前后样本之间插值；只有历史样本时，就外推，也就是按已有趋势预测后续位置。外推的上限由两个值同时限制：最近样本间隔的一半，以及 `RESAMPLE_MAX_PREDICTION = 8 ms`。插值和外推各有前提：插值要求前后样本间隔至少 2 ms；外推要求最近两个真实样本的间隔在 `[2, 20] ms` 内，并受 pointer/source、工具类型、显示屏及 MOVE 等条件约束。遇到无效 frame time（例如 `-1`）时，批次会被直接消费，不走这条重采样路径。
 
 这里的 5 ms 只是算法挑重采样时刻用的偏移；端到端响应是否因此固定多出 5 ms，要看触控采样率、VSync 时序、历史样本、触控工具类型（手指或触控笔等）和预测方向。
 
@@ -171,9 +173,9 @@ last_review_finalize_at: '2026-08-03T10:05:40+08:00'
 
 ## Buffer Stuffing Recovery 放在哪一层
 
-buffer 一侧的问题要换一层看。Buffer stuffing 描述的是生产与消费节拍失配时额外排队、呈现延后的现象，也可能形成 dequeue / buffer release 等待。`Choreographer` 里对应的内部状态是 `BufferStuffingState` 和 `onWaitForBufferRelease()`：传入的等待时长严格大于 `mLastFrameIntervalNanos / 2` 时，后者把 `isStuffed` 置位。这个检测是 Choreographer 的恢复触发线索，和 FrameTimeline 的 `Buffer Stuffing` 分类属于不同层的判定。
+buffer 一侧的问题要换一层看。生产与消费的节拍失配时，buffer 会额外排队、呈现延后，也可能形成 dequeue / buffer release 等待，这种现象就是 buffer stuffing。`Choreographer` 里对应的内部状态是 `BufferStuffingState` 和 `onWaitForBufferRelease()`：传入的等待时长严格大于 `mLastFrameIntervalNanos / 2` 时，后者把 `isStuffed` 置位。这个检测是 Choreographer 的恢复触发线索，和 FrameTimeline 的 `Buffer Stuffing` 分类属于不同层的判定。
 
-恢复动作可以返回 `DELAY_FRAME`，安排下一个 VSync 并直接返回；也可以返回 `OFFSET`，把本次动画 frame time 减去当前一个 frame interval。开启 multi-recovery 时，同一次动画可以多次延后；threshold flag 要到累计主动延后达到 100 ms 才抑制进一步主动延后，并不立即结束恢复——源码要等 idle 判断通过后才 reset 恢复状态。
+恢复动作可以返回 `DELAY_FRAME`，安排下一个 VSync 并直接返回；也可以返回 `OFFSET`，把本次动画 frame time 减去当前一个 frame interval。开启 multi-recovery 时，同一次动画可以多次延后。threshold flag 要到累计主动延后达到 100 ms 才抑制进一步主动延后，并不立即结束恢复——源码要等 idle 判断通过后才 reset 恢复状态。
 
 这套 API 带有 `@hide`，仅供平台内部使用，并受内部 flag（开关）与实现约束；它会改变调度和动画时间线。在 Perfetto 里，我们还可能看到 `Buffer stuffing recovery` 轨道，或 FrameTimeline 的 `Buffer Stuffing` jank type（卡顿类型）。buffer 排队恢复与模型坐标量化是两种机制，也可能在同一个现场同时存在，排查时要分别进行。
 
@@ -202,7 +204,7 @@ buffer 一侧的问题要换一层看。Buffer stuffing 描述的是生产与消
 - FrameTimeline 中的 App SurfaceFrame（应用 Surface 帧记录）与 SurfaceFlinger DisplayFrame（整屏显示帧记录）。
 
 
-这里有个容易踩的坑：UI 线程 counter 记录的只是应用在该时刻准备好的状态，像素有没有上屏，要另外确认。要证明“用户看到的步幅”，应保留进程、layer、actual slice ID 与 surface/display token，再把应用状态关联到实际被呈现的 buffer/显示帧；同一 surface token 可能出现在多个 layer，配对时只比 token 相等还不够。
+这里有个容易踩的坑：UI 线程 counter 记录的只是应用在该时刻准备好的状态，像素有没有上屏，要另外确认。要证明“用户看到的步幅”，我们应保留进程、layer、actual slice ID 与 surface/display token，再把应用状态关联到实际被呈现的 buffer/显示帧；同一 surface token 可能出现在多个 layer，配对时只比 token 相等还不够。
 
 跨日志与 trace 比较前，还要核对单位和时钟域：`frameTimeNanos` 使用 `System.nanoTime()` 时间基，Perfetto 可通过 clock snapshot 映射多种时钟，所以日志里的数值和 trace 的 `ts` 要先对到同一时钟域再比较。原理见 [Perfetto 时钟同步](https://perfetto.dev/docs/concepts/clock-sync)。精度要求更高时，可以使用与 VSync 校准的高速相机或光学传感器。
 
@@ -248,6 +250,8 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 
 ## 一套对照实验
 
+残差算出来以后，我们还要用实验确认原因出在哪一层。下面三组实验分别对应时间量化、模型与呈现的分离、刷新率与起始相位。
+
 ### 实验 A：时间量化
 
 保留同一条运动曲线、初始位置和初速度，我们比较两种自有动画实现：
@@ -283,14 +287,16 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 
 ### 自有动画使用统一的纳秒时间基准
 
-回到我们自己的动画代码上，先要统一的是时间基准：自有动画和物理模型，应按同一个 VSync 时间基准计算绝对 elapsed time。模型评估时间一旦选定，就以它为准；回调实际到达时重新读取的 `uptimeMillis()` 可以另外用来测量执行延迟，但要和模型时间分开。这里还要区分“截断绝对时间戳后相减”和“把每段 `dt` 分别截断后累加”：前者的分段差值会混合出现，后者可能持续丢掉小数并产生累计漂移。
+回到我们自己的动画代码上，第一件事是把时间基准统一起来：自有动画和物理模型应按同一个 VSync 时间基准计算绝对 elapsed time。模型评估时间一旦选定，就以它为准。回调实际到达时重新读取的 `uptimeMillis()` 也可以留着，用来测量执行延迟，只是要和模型时间分开。
+
+截断到毫秒的方式也要分清。“截断绝对时间戳后相减”，得到的分段差值会混合出现；“把每段 `dt` 分别截断后累加”，则可能持续丢掉小数，产生累计漂移。
 
 <!-- gracker-diagram: ch07-03-absolute-versus-delta-floor -->
 ![绝对时间截断与逐段 dt 截断的区别](../../assets/diagrams/ch07/ch07-03-absolute-versus-delta-floor.png)
 
 图：理想 120 Hz、零相位、120 个周期的算术示例：绝对时间戳截断后相减为 1000 ms；每个 dt 单独截断为 8 ms 再累加，仅得到 960 ms。它说明逐段丢小数会累计，不是设备测量或 OverScroller 收益数据。
 
-发生一次帧延迟后，模型按绝对时间重新求值，通常还能让轨迹对应正确的时间。物理模拟若需要固定步长，可用 accumulator（累加器）驱动次数受限的 simulation step（模拟步进）：正常消耗后余量小于一个步长时，可按约定在 previous/current 状态间插值；达到补算上限后仍有积压，就要显式定义减速、丢弃时间或其他策略——此时大于 1 的余量比例，已经不适合直接当普通插值权重。
+按绝对时间求值还有一个好处：发生一次帧延迟后，模型重新求值，通常还能让轨迹对应正确的时间。物理模拟若需要固定步长，可用 accumulator（累加器）驱动次数受限的 simulation step（模拟步进）。正常消耗后余量小于一个步长时，可按约定在 previous/current 状态间插值；达到补算上限后仍有积压，就要显式定义减速、丢弃时间或其他策略。此时大于 1 的余量比例，已经不适合直接当普通插值权重。
 
 另外，固定步长是模型时间，不是该步的 CPU 执行时长；相位和端到端延迟也要纳入验收。方法与取舍见 [Glenn Fiedler：Fix Your Timestep!](https://gafferongames.com/post/fix_your_timestep/)。
 
@@ -317,30 +323,32 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 
 ### RecyclerView 能改什么
 
-RecyclerView 1.4.0 的 `ViewFlinger` 使用 `OverScroller`，它的内部 time source 没有公开 API 可以替换。发现与毫秒量化相关的问题后，我们先确认它是否达到用户可感知的程度，再评估这些选择：
+换到 RecyclerView，时间基准不在我们手里：RecyclerView 1.4.0 的 `ViewFlinger` 使用 `OverScroller`，它的内部 time source 没有公开 API 可以替换。发现与毫秒量化相关的问题后，我们先确认它是否达到用户可感知的程度，再评估这些选择：
 
 - 调整 fling 初速度、摩擦或 snap 行为，并做跨刷新率测量；
 - 对特定控件实现受控的自定义滚动/动画；
-- 向 AndroidX 或平台提交最小复现与轨迹证据。
+- 向 AndroidX 或平台提交最小复现和轨迹记录。
 
 至于重写 LayoutManager 或 fling，则会牵动 nested scrolling（嵌套滚动）、边界回弹、无障碍、焦点和手势行为约定，维护成本很高。
 
 
 ### 呈现节奏异常时的排查路径
 
-如果 App 模型平稳而 present 不稳，继续调插值器就没有帮助了，这时要检查的是 expected/actual FrameTimeline、buffer backpressure（缓冲区反压，即生产速度超过消费速度）、RenderThread/GPU、SurfaceFlinger、刷新率选择和 present fence。完整过程参见[可变刷新率与帧率选择](../../part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md) 与 [标准 View/HWUI 渲染管线](../ch13-rendering-pipelines/01-android-view-pipeline-analysis.md)。
+如果 App 模型平稳而 present 不稳，继续调插值器就没有帮助了，这时我们要检查的是 expected/actual FrameTimeline、buffer backpressure（缓冲区反压，即生产速度超过消费速度）、RenderThread/GPU、SurfaceFlinger、刷新率选择和 present fence。完整过程参见[可变刷新率与帧率选择](../../part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md) 与 [标准 View/HWUI 渲染管线](../ch13-rendering-pipelines/01-android-view-pipeline-analysis.md)。
 
 
 ## AppJankStats 与 RelativeFrameTimeHistogram
 
-统计侧的新工具是 Android 16 / API 36 加入的 `AppJankStats`、`RelativeFrameTimeHistogram` 和 `View.reportAppJankStats()`。它们让库组件按 widget（界面组件）、navigation component（导航目标）和状态，组织并报告总帧数、jank 帧数与相对 deadline 的帧时间分布。统计值由调用方准备：构造 `AppJankStats`、给 histogram 加数值，本身不会自动测量坐标或帧完成时间；`View.reportAppJankStats()` 做的是把这些统计交给宿主报告链，与系统统计合并。
+统计侧的新工具是 Android 16 / API 36 加入的 `AppJankStats`、`RelativeFrameTimeHistogram` 和 `View.reportAppJankStats()`。有了它们，库组件可以按 widget（界面组件）、navigation component（导航目标）和状态，组织并报告总帧数、jank 帧数与相对 deadline 的帧时间分布。
+
+我们先弄清分工。统计值由调用方准备——构造 `AppJankStats`、给 histogram 加数值；这组 API 本身不会自动测量坐标或帧完成时间。`View.reportAppJankStats()` 做的是把这些统计交给宿主报告链，与系统统计合并。
 
 <!-- gracker-diagram: ch07-03-app-jank-reporting -->
 ![组件统计的准备、封装与报告](../../assets/diagrams/ch07/ch07-03-app-jank-reporting.png)
 
 图：API 36+ 的 AppJankStats 与 histogram 组织调用方准备的计数和时间分布，View.reportAppJankStats 交给宿主报告链。它适合组件状态聚合，坐标轨迹与跨进程原因仍需其他记录。
 
-`RelativeFrameTimeHistogram.addRelativeFrameTimeMillis(int)` 接收调用方提供的整数毫秒差值，并按预定义区间累计；按类契约使用 `render finish - deadline`，负值表示提前，正值表示迟到。中间区间 `[-20, 20) ms` 的桶宽为 2 ms，例如 `[-2, 0)`、`[0, 2)`；20 ms 已进入 `[20, 25)` 桶。所有普通桶按左闭右开解释，外侧区间逐步变宽。
+再看 `RelativeFrameTimeHistogram.addRelativeFrameTimeMillis(int)`：它接收调用方提供的整数毫秒差值，并按预定义区间累计。差值按类契约取 `render finish - deadline`，负值表示提前，正值表示迟到。中间区间 `[-20, 20) ms` 的桶宽为 2 ms，例如 `[-2, 0)`、`[0, 2)`；20 ms 已进入 `[20, 25)` 桶。所有普通桶按左闭右开解释，外侧区间逐步变宽。
 
 差值本身由调用方算好，坐标、速度或像素变化都不在这份载体里——例如 0 ms 与 1 ms 落进同一个桶，桶计数给出的只是分布，每帧精确时间和单独的 jank 帧数要从别的记录里拿。
 
@@ -355,9 +363,9 @@ RecyclerView 1.4.0 的 `ViewFlinger` 使用 `OverScroller`，它的内部 time s
 
 ARR 可以在同一个显示模式内按内容节拍改变刷新率；分析时如果刷新节拍一变就记成 active mode 切换，就漏掉了同一模式内调节拍这一层。我们分别记录显示 VSync/TE 周期、应用 frame time/interval、render rate 与实际 present 节拍，再看整数毫秒动画时间的差值序列。前面列出的 60 Hz 16/17 ms、90 Hz 11/12 ms、120 Hz 8/9 ms 只是理想周期的映射示例；设备的 VSync 预测、切换相位和应用帧率请求还会影响观测结果。
 
-“ARR 切换一定可见”这个结论，从机制本身推不出来，要靠验证：在同一时间范围内核对 active mode（当前显示模式）、render rate（渲染帧率）、Expected/Actual FrameTimeline、App 位移 counter 与 present。若残差或呈现节拍异常集中在 mode switch 前后，这就是继续检查切换策略的线索；同窗口内的工作量、调度、buffer 和合成变化也要一并排除，时间上相邻本身说明不了因果。
+“ARR 切换一定可见”这个结论，从机制本身推不出来，要靠验证：我们在同一时间范围内核对 active mode（当前显示模式）、render rate（渲染帧率）、Expected/Actual FrameTimeline、App 位移 counter 与 present。若残差或呈现节拍异常集中在 mode switch 前后，这就是继续检查切换策略的线索；同窗口内的工作量、调度、buffer 和合成变化也要一并排除，时间上相邻本身说明不了因果。
 
-RecyclerView 1.4.0 会在 `OverScroller` 滚动时调用 API 35 的 `View.setFrameContentVelocity()`，向平台报告内容速度。它以 px/s 提供内容速度信号；r1 View 实现中该值只对下一次绘制有效，且受 View 已附着与对应功能开关等条件约束。平台在适用时用它参与帧率决策；调用方给的只是信号，刷新率仍由平台决定。相关机制见[RecyclerView 列表滑动性能](../../part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md)。
+再看 App 这一侧，RecyclerView 1.4.0 会在 `OverScroller` 滚动时调用 API 35 的 `View.setFrameContentVelocity()`，向平台报告内容速度。它以 px/s 提供内容速度信号；r1 View 实现中该值只对下一次绘制有效，且受 View 已附着与对应功能开关等条件约束。平台在适用时用它参与帧率决策；调用方给的只是信号，刷新率仍由平台决定。相关机制见[RecyclerView 列表滑动性能](../../part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md)。
 
 <!-- gracker-diagram: ch07-03-arr-signals-and-results -->
 ![内容速度信号与 ARR 实际节拍](../../assets/diagrams/ch07/ch07-03-arr-signals-and-results.png)
@@ -374,9 +382,11 @@ RecyclerView 1.4.0 会在 `OverScroller` 滚动时调用 API 35 的 `View.setFra
 | Android 16 / API 36 | AppJankStats 与 RelativeFrameTimeHistogram | widget 级 jank 汇总，不含位移 |
 | Android 17 / API 37 | 用于核对的平台源码版本 | 复核 OverScroller、Choreographer、InputConsumer、buffer recovery 与显示策略 |
 
-最后是适用范围：平台和 OEM 可能修改 `OverScroller`、刷新率策略或输入参数；没有对应 build 源码时，以设备 trace、轨迹 counter 和光学结果为准。Chrome 或 OEM 私有实现的行为也只适用于它们自己，推不出 AOSP（Android 开源项目）的通用结论。
+最后是适用范围。平台和 OEM 可能修改 `OverScroller`、刷新率策略或输入参数；手头没有对应 build 源码时，我们以设备 trace、轨迹 counter 和光学结果为准。Chrome 或 OEM 私有实现的行为也只适用于它们自己，推不出 AOSP（Android 开源项目）的通用结论。
 
 ## 常见误判
+
+下面几条是排查时常见的说法，我们逐条对照前面各节的结果。
 
 - **“FrameTimeline 全绿，用户反馈就没有依据。”** FrameTimeline 不记录内容坐标，运动轨迹仍需单独采样。
 - **“120 Hz 下整数毫秒必然造成 12% 位移抖动。”** 12% 是 1 ms 与 8.33 ms 的数值比例，位移结果还受曲线、速度、像素取整和呈现节拍影响。
@@ -388,6 +398,8 @@ RecyclerView 1.4.0 会在 `OverScroller` 滚动时调用 API 35 的 `View.setFra
 - **“AppJankStats 可以测步幅。”** 它统计帧数和相对 deadline 的时间桶，不含位置。
 
 ## 复核清单
+
+收尾时，我们按下面的清单把测量和验证过一遍。
 
 - 是否同时记录 Android build、设备、刷新模式、动画/列表实现和初始条件；
 - 是否把 FrameTimeline、模型坐标、View 消费坐标与 present 分开；
