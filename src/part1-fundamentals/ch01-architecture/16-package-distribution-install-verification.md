@@ -178,19 +178,19 @@ consolidated_from:
 
 # 应用分发、安装验证与 PackageManager 性能
 
-安装一个应用要经过一整套系统流程：验证安装会话、解析包、校验签名、协调（Reconcile）权限和共享库、准备应用数据、按策略执行 dexopt（DEX 优化流程，可能包括验证或预编译），最后把新状态发布给系统其余部分。dexopt 指 DEX 的优化流程，可能只做验证，也可能做预编译。任何一个阶段变慢，用户看到的“正在安装”都会变长；如果编译产物或 Profile（记录重点类和方法的性能配置文件） 没有按预期生效，影响还会延续到首次启动。Profile 记录的是重点类和方法，用来指导这次优化。
+安装一个应用要经过一整套系统流程：验证安装会话、解析包、校验签名、协调（Reconcile）权限和共享库、准备应用数据、按策略执行 dexopt（DEX 优化流程，可能包括验证或预编译），最后把新状态发布给系统其余部分。任何一个阶段变慢，用户看到的“正在安装”都会变长；如果编译产物或指导这次优化的 Profile（记录重点类和方法的性能配置文件）没有按预期生效，影响还会延续到首次启动。
 
 > 源码基线：AOSP `android-17.0.0_r1`；涉及增量文件系统（Incremental File System，IncFS）时，内核为 Android 通用内核（ACK）`android17-6.18-2026-06_r6`。Android 10～16 只用于解释机制如何演进。
 
 ---
 
-应用交付从制品生成开始，经过安装来源验证、PackageInstaller 会话、PMS 扫描（Scan）与 dexopt，最后形成可启动的软件包状态。AAB、普通安装与 Staged Install 分别落在这条路径的不同位置，一个成功信号说明不了整条链路都已完成。
+应用交付从制品生成开始，经过安装来源验证、PackageInstaller 会话、PMS 扫描（Scan）与 dexopt，最后形成可启动的软件包状态。AAB、普通安装与 Staged Install 分别落在这条路径的不同位置；看到一个成功信号，我们先确认它出自哪一段，再判断整条链路是否走完。
 
 我们可以按问题入口找到对应部分：安装本身或 dexopt 变慢，看“PMS 扫描、解析与安装主路径”；安装被策略拦下，看“安装来源验证与权限边界”；更新要跨重启，看“Staged Install 的提交、重启与恢复”；问题出在商店侧的制品与下载，看“AAB 与 PackageInstaller 内容分发”。全文末尾汇总常见误区与结论。
 
 ## PMS 扫描、解析与安装主路径
 
-### 先建立一张职责表
+### 各模块的职责分工
 
 应用安装横跨多个进程。排查问题前，我们先确定自己看的是负责决策、调度的控制面，还是实际完成文件操作与编译的执行面：
 
@@ -371,11 +371,11 @@ IncFS 允许应用在 APK 的全部数据块下载完之前开始安装或运行
 
 Baseline Profile 通常位于 APK 的 `assets/dexopt/baseline.prof`。安装渠道可以把 Profile 写入 `base.dm` 这类 DEX 元数据文件（例如 `base.dm`）并随 APK 交付；使用 `ProfileInstaller` 的应用也可以在运行后把 Profile 写到 ART 能读取的位置，再等待后台 dexopt。
 
-“APK 带了 Baseline Profile，安装按钮结束前就一定完成 AOT”这个说法要看渠道：Google Play、ADB、Android Studio（IDE，集成开发环境）、绕过商店直接安装的本地侧载（sideload，即绕过应用商店直接安装），以及 OEM 构建，可以采用不同调度时机。判断时我们检查设备上的 ART 状态和编译原因。
+“APK 带了 Baseline Profile，安装按钮结束前就一定完成 AOT”这个说法要看渠道：Google Play、ADB、Android Studio（IDE，集成开发环境）、本地侧载（sideload，即绕过应用商店直接安装），以及 OEM 构建，可以采用不同的调度时机，所以判断时我们检查设备上的 ART 状态和编译原因。
 
 Startup Profile 容易和设备端编译混淆。它作用于构建期，影响 R8/D8 怎样把启动相关类和方法排布到 DEX 中，以减少启动时的缺页异常（page fault）和随机读取；设备上并没有一个名叫“Startup Profile 编译”的 PMS 阶段。
 
-#### Android 17 中可用的诊断命令
+#### 诊断命令
 
 查看单个包的 ART 状态：
 
@@ -427,9 +427,9 @@ OTA 或 Mainline 模块化系统更新后，已有编译产物能否复用，取
 
 ---
 
-### `.sdm` / `.sdc`：Android 17 源码中的“云编译产物”
+### `.sdm` / `.sdc`：源码中的“云编译产物”
 
-Android 17 固定 tag 的源码里能看到 `.sdm` 和 `.sdc`，下面按源码能证明的范围来讲。
+`.sdm` 和 `.sdc` 这两个扩展名在 Android 17 固定 tag 的源码里能看到，本节只讲源码能证明的范围。
 
 `PackageInstallerSession` 的注释把 `.sdm` 说明为承载 cloud compilation artifacts（云编译产物）的文件。“云编译产物”只是源码给这类可选优化输入起的名字，安装时并不必然联网编译。`ArtManagedInstallFileHelper` 把 `.dm`、`.prof` 和 `.sdm` 列为 ART 管理的安装文件；`.sdm` 的文件名还要标出有效的指令集架构（ISA），例如 `base.arm64.sdm`。源码注释说明该格式从 Android 16 引入。
 
@@ -442,12 +442,12 @@ Android 17 固定 tag 的源码里能看到 `.sdm` 和 `.sdc`，下面按源码�
 
 ART Service 的 `PrimaryDexopter` 会尝试为 arm64 等 ABI 创建 `.sdc`。`artd.maybeCreateSdc()` 的行为划出了几条适用范围：
 
-1. 没有 `.sdm` 是常见情况，不是安装错误；
+1. 没有 `.sdm` 是常见情况，属于正常路径；
 2. 可复用 `.sdc` 需要匹配 `.sdm` 时间戳和相关 APEX 版本；
 3. 一旦实际 dexopt 已完成，临时 `.sdm` / `.sdc` 可以被提前删除；
 4. 删除 dexopt 编译产物时，ART Service 会把 ODEX、VDEX、ART、SDM 和 SDC 一并纳入管理。
 
-`.sdm` / `.sdc` 是受签名与版本约束的可选优化输入，Android 17 的应用安装没有它们照样走完。源码类名使用 `SecureDexMetadata` 相关命名，全称以源码和官方文档为准，我们不必自行扩展。
+`.sdm` / `.sdc` 是受签名与版本约束的可选优化输入，应用安装没有它们照样走完。源码类名使用 `SecureDexMetadata` 相关命名，全称以源码和官方文档为准，我们不必自行扩展。
 
 ---
 
@@ -492,7 +492,7 @@ Android 15 / API 35 引入系统级应用归档（App Archiving），Android 17 
 
 服务端用 `Computer` 快照减少长时间持有 PMS 主锁；应用侧的 `ApplicationPackageManager` 还可能缓存部分查询结果。缓存命中只说明省下了一部分 Binder 或对象构造成本；结果仍随版本、用户、调用 UID 和可见性规则变化，我们要以当次查询的上下文为准。
 
-Android 11 以后，普通应用的包查询受 `<queries>`、自动可见规则和调用身份限制，`AppsFilterImpl` 参与服务端过滤。所以“查询为空”未必说明包没装上；诊断时我们把调用方 UID、用户 `userId`、查询 API、查询标志位和 Manifest 可见性声明一起记下来。系统组件或持有特权权限的工具查到的结果，不能直接拿来推断普通应用的查询结果。
+Android 11 以后，普通应用的包查询受 `<queries>`、自动可见规则和调用身份限制，`AppsFilterImpl` 参与服务端过滤。所以“查询为空”未必说明包没装上；诊断时我们把调用方 UID、用户 `userId`、查询 API、查询标志位和 Manifest 可见性声明一起记下来。推断普通应用的查询结果时，要以普通应用自己的调用身份和可见性规则为准，系统组件或持有特权权限的工具查到的结果只能作参考。
 
 #### 权限状态的归属与排查层次
 
@@ -507,7 +507,7 @@ Android 11 以后，普通应用的包查询受 `<queries>`、自动可见规则
 
 #### 拆分包（Split）、UID 与更新冲突
 
-一个已安装包可以包含主包（base APK） base APK、按设备配置选择的 config split 拆分包（config split），以及动态功能拆分包 dynamic feature split。`PackageInstallerSession` 用一次安装会话表示待提交的文件集合；缺少必要拆分包、版本不一致或签名不匹配，都会在验证或协调阶段失败。
+一个已安装包可以包含主包（base APK）。拆分包（config split）按设备配置选择；动态功能拆分包（dynamic feature split）则按功能模块拆分。`PackageInstallerSession` 用一次安装会话表示待提交的文件集合；缺少必要拆分包、版本不一致或签名不匹配，都会在验证或协调阶段失败。
 
 Play Feature Delivery 负责从分发侧按需交付功能模块；到了设备端，仍以 PackageInstaller/PMS 实际收到的文件集合为准。
 
@@ -530,7 +530,7 @@ Linux UID、应用数据目录、SELinux 安全域（domain）和运行时权限
 - atrace 的 `pm`、`dalvik` 事件分类；
 - 如果分析 IncFS，再加入相关内核与 I/O 事件。
 
-Android 17 源码中可直接找到的 Trace 区段名称包括：
+源码里可以直接找到的 Trace 区段名称包括：
 
 - `StartPackageManagerService`
 - `scanDir [...]`
@@ -551,7 +551,7 @@ Android 17 源码中可直接找到的 Trace 区段名称包括：
 1. **确定时间范围**：从安装会话提交到结果回调，不要把 APK 下载时间混进来。
 2. **看 `system_server` 的阶段**：prepare、scan、reconcile、dexopt、commit 中哪段最长。
 3. **展开到执行进程**：dexopt 长就看 `artd` / `dex2oat`；数据目录长就看 `installd`；增量读取长就看数据加载器与 IncFS。
-4. **区分运行、排队和 I/O 阻塞**：轨迹区段持续时间很长，不等于线程始终占用 CPU。
+4. **区分运行、排队和 I/O 阻塞**：一段很长的轨迹区段里，线程可能只有一部分时间在占用 CPU。
 5. **核对设备状态**：温度、充电、空闲状态、存储压力和并发安装都会改变结果。
 
 下面的 SQL 用于列出安装相关的轨迹区段，帮助找到后续分析的时间范围：
@@ -595,23 +595,23 @@ LIMIT 100;
 
 ## 安装来源验证与权限边界
 
-安装会话进入 PMS 之前，平台可能先检查来源、安装器身份和用户授权。这一步验证只回答“当前来源允不允许继续”，签名、会话提交和包扫描仍由后面的流程负责。
+安装会话进入 PMS 之前，平台可能先检查来源、安装器身份和用户授权。排查“安装被拦下”的问题时，我们先把这一步单独拿出来看：它只回答“当前来源允不允许继续”，签名、会话提交和包扫描仍由后面的流程负责。
 
-Android Developer Verification（Android 开发者验证，后文简称“开发者验证”），中文叫 Android 开发者验证，后文简称“开发者验证”。它回答的是：
+先看 Android Developer Verification（Android 开发者验证，后文简称“开发者验证”）。它回答的是：
 
 > 准备安装这个包的开发者身份、包名和签名密钥，是否满足当前设备上的开发者验证策略？
 
 APK 是否损坏、升级签名是否匹配、安装器是否有权限、用户是否同意、dexopt 做得怎样，都由别的环节判断。把它们和开发者验证混成一项“安装校验”，归因就会出错。
 
-以下分析采用三组基线：
+这一节对照的是三组各自带版本的信息：
 
 - 平台源码：AOSP `android-17.0.0_r1`。
 - 平台接口：Android 17 / API 37；相关公开接口最早标记为 Android 16.1 / API 36.1。
 - 产品政策：Android Developer Verification 官方指南与 FAQ 核对至 2026-11-17；FAQ 的最低 Android 版本条目更新于 2026-11-10。
 
-政策会继续变化，源码标签不会。工程实现应把两者分开管理。
+政策会继续变化，源码标签不会，所以工程实现要把两者分开管理。
 
-### 1. 先分清三个坐标系
+### 1. 政策、平台机制与安装信任链
 
 | 层次 | 解决的问题 | 载体 | 版本边界 |
 |---|---|---|---|
@@ -619,11 +619,13 @@ APK 是否损坏、升级签名是否匹配、安装器是否有权限、用户�
 | Android 平台机制 | 安装会话如何请求验证、等待结果、触发用户动作并回传错误 | `PackageInstallerSession`、`DeveloperVerifierController`、`PackageInstaller` API | 以 `android-17.0.0_r1` 为源码基准；公开结果 API 自 36.1 提供 |
 | APK 与安装信任链 | APK 是否可解析、签名是否有效、升级证书是否兼容、权限与设备策略是否允许 | APK Signature Scheme、PMS、PackageInstaller、DPM、旧版包验证服务 | 由各自的平台版本和策略决定 |
 
-AOSP 提供了开发者验证服务的接入框架，Google 的身份数据库和判定逻辑并没有随 `frameworks/base` 开源。下文用 verifier 指代设备指定的这项验证服务。在 Google 认证设备上，官方把 Android Developer Verifier 描述为一项新的 Google 系统服务；FAQ 当前写明，要求适用于 Android 8 / API 26 及以上设备，相关更新通过 Google Play services 分发。这个政策下限与公开结果 API 的 36.1 下限不同，旧版设备收到服务更新后，也不能据此使用新平台的 SDK 接口。
+AOSP 提供了开发者验证服务的接入框架，Google 的身份数据库和判定逻辑并没有随 `frameworks/base` 开源；下文用 verifier 指代设备上指定的这项验证服务。在 Google 认证设备上，官方把 Android Developer Verifier 描述为一项新的 Google 系统服务；FAQ 当前写明，要求适用于 Android 8 / API 26 及以上设备，相关更新通过 Google Play services 分发。
 
-所以 AOSP 构建里有这些类，离自动执行 Google 的政策还差配置这一步：`PackageInstallerService` 在 Android 17 的默认策略是 `DEVELOPER_VERIFICATION_POLICY_NONE`，设备没有配置 verifier 或功能开关未启用时，安装会话会直接跳过验证。
+这里有两个版本下限要分开看：政策下限是 Android 8 / API 26，公开结果 API 的下限是 36.1。旧版设备收到的是服务更新，而结果 API 属于平台本身，仍然要靠系统版本提供。
 
-`android.content.pm.verify.developer` 下的 `DeveloperVerifierService`、`DeveloperVerificationSession` 和 `DeveloperVerificationStatus` 都标有 `@SystemApi` 与 `@hide`，定义平台与受信任 verifier 之间的协议；普通应用拿不到公开 SDK 里的这些入口，安装器能用的是 `PackageInstaller` 公开的结果附加字段、失败原因码和扩展接口。
+所以 AOSP 构建里有这些类，离自动执行 Google 的政策还差配置这一步：`PackageInstallerService` 的默认策略是 `DEVELOPER_VERIFICATION_POLICY_NONE`，设备没有配置 verifier 或功能开关未启用时，安装会话会直接跳过验证。
+
+再看接口本身：`android.content.pm.verify.developer` 下的 `DeveloperVerifierService`、`DeveloperVerificationSession` 和 `DeveloperVerificationStatus` 都标有 `@SystemApi` 与 `@hide`，定义的是平台与受信任 verifier 之间的协议。普通应用在公开 SDK 里看不到这些入口，安装器能用的是 `PackageInstaller` 公开的结果附加字段、失败原因码和扩展接口。
 
 ### 2. 截至 2026-09-30，政策执行到哪里
 
@@ -645,7 +647,7 @@ FAQ 在 2026-07-15 明确补充：
 - 未列入上表的其他商店，2026 年 9 月也暂不受这轮要求影响。
 - 2027 年开始，计划把保护扩展到全球经 Google 认证的 Android 设备上的所有应用。
 
-由此也能看出，“2026-09-30 起四国所有非 Play 安装都会被拦截”是错误结论。更准确的模型是：
+把这组事实摆在一起，“2026-09-30 起四国所有非 Play 安装都会被拦截”就不成立了；更准确的模型是：
 
 ```text
 长期目标
@@ -663,7 +665,7 @@ FAQ 在 2026-07-15 明确补充：
 
 “暂不”说的是当前上线批次，2027 年的全球扩展仍在计划里。
 
-首批执行还要区分设备形态：通过 Google Play 分发的应用需要登记支持的所有设备类型；Play 以外的 2026 年首批强制范围，目前只包括所选四国的手机（mobile）与平板（tablet）。不要把手机上的实验结果直接外推到 TV、Auto 或 Wear。
+首批执行还要区分设备形态：通过 Google Play 分发的应用需要登记支持的所有设备类型；Play 以外的 2026 年首批强制范围，目前只包括所选四国的手机（mobile）与平板（tablet）。所以手机上的实验结果只代表手机这一种形态，TV、Auto 或 Wear 不在首批范围内。
 
 #### 2.2 特殊分发路径
 
@@ -674,7 +676,7 @@ FAQ 在 2026-07-15 明确补充：
 | 有限分发（Limited distribution） | 免费、无需政府签发身份证件，最多分享给 20 台经最终用户明确授权的设备 | 适合学习、课堂、家庭和非商业小范围分享 |
 | 受管设备与组织内商店 | 由 IT 管理员审核的组织内应用不要求完成验证 | 同一 APK 离开组织内商店或进入非受管设备后，不能继续假设享有豁免 |
 
-高级流程没有安装器可自行打开的开关。官方常见问题说明的流程包含启用开发者模式、反诱导确认、重启与重新认证、等待 24 小时，以及再次使用生物识别或 PIN 确认；ADB 不受这段等待时间影响。
+高级流程是用户侧的操作，安装器这边没有可以自行打开的开关。官方常见问题说明的流程包含启用开发者模式、反诱导确认、重启与重新认证、等待 24 小时，以及再次使用生物识别或 PIN 确认；这段等待只约束高级流程，ADB 路径不用等。
 
 这些步骤是 2026 年的政策快照，写死在应用业务规则里很快会过时。
 
@@ -696,13 +698,13 @@ FAQ 在 2026-07-15 明确补充：
 
 攻击者即使知道已注册应用的包名，只要没有合法私钥，仍会受到以下限制：
 
-1. Developer Verification 不能让伪造 APK 获得合法签名。
+1. 伪造 APK 拿不到合法签名，Developer Verification 也给不了。
 2. APK Signature Scheme 校验仍会发现签名无效。
 3. 若设备上已有正版应用，升级安装还要通过签名继承链（signing lineage）和证书兼容性检查。
 
 一个 APK 的 v2/v3/v4 签名有效，说明的是 APK 由对应密钥签发且内容未被篡改；开发者有没有完成身份验证、包名有没有登记到对应账号，要由 Developer Verification 这一层回答。
 
-发版资产至少要同时维护包名、当前与历史签名证书、验证账号与状态，以及各渠道最终交付 APK 的证书指纹。官方 FAQ 允许为同一个包名添加并验证多个签名密钥。渠道重签后，要分别核对新证书是否满足已有安装的升级关系，以及是否已登记到该包名；这两项检查不能互相替代。
+发版资产至少要同时维护包名、当前与历史签名证书、验证账号与状态，以及各渠道最终交付 APK 的证书指纹。官方 FAQ 允许为同一个包名添加并验证多个签名密钥。渠道重签后，要分别核对新证书是否满足已有安装的升级关系，以及是否已登记到该包名；这两项检查各管各的，要分别做完。
 
 ### 4. Android 17 对普通安装器公开了什么
 
@@ -710,7 +712,7 @@ FAQ 在 2026-07-15 明确补充：
 
 `PackageInstaller` 文档把 Developer Verification 的结果字段标为“Added in version 36.1”。Android 17 / API 37 继续提供这些接口，并把安装器的目标 SDK 是否大于 36 作为一条新的回调行为分界。
 
-36.1 是 SDK 的次版本，只检查 `Build.VERSION.SDK_INT >= 36` 分辨不出它。需要区分次版本时，用下面的判断：
+36.1 是 SDK 的次版本，只检查 `Build.VERSION.SDK_INT >= 36` 是分辨不出来的；区分次版本要用下面的判断：
 
 ```kotlin
 val supportsDeveloperVerificationResult =
@@ -748,7 +750,7 @@ Android 17 的 `Build.VERSION_CODES_FULL.CINNAMON_BUN` 为 37.0，自然满足�
 <!-- gracker-diagram: ch01-16-install-status-callbacks -->
 ![安装提交与多次状态回调](../../assets/diagrams/ch01/ch01-16-install-status-callbacks.png)
 
-图：commit 返回后继续等待异步回调。STATUS_PENDING_USER_ACTION 表示尚需系统交互，不能统计为安装成功或最终失败；用户操作后继续等待终态。失败附加字段不存在时，不能套用默认原因值做归因。
+图：commit 返回后继续等待异步回调。STATUS_PENDING_USER_ACTION 是一个中间状态，表示尚需系统交互，用户操作后继续等待终态。失败附加字段不存在时，直接套用默认原因值会把归因带偏。
 
 Developer Verification 失败时，`EXTRA_STATUS` 取决于安装器的目标 SDK 版本、权限，以及该失败是否允许用户处理：
 
@@ -799,9 +801,9 @@ fun handleInstallResult(result: Intent) {
 
 应用不在前台时直接启动待处理的系统 Intent，可能受到后台启动限制，也会显得突兀。公开 API 建议先发送通知，让用户回到安装器后再进入系统页面。
 
-### 6. Android 17 的源码调用链
+### 6. 源码调用链
 
-新机制直接接在 `PackageInstallerSession` 上，Google 的业务判定没有写进旧版包验证服务。
+我们把新机制的源码调用链顺一遍：它直接接在 `PackageInstallerSession` 上，Google 的业务判定没有写进旧版包验证服务。
 
 #### 6.1 创建安装会话：保存初始策略并提前连接 verifier
 
@@ -847,7 +849,7 @@ handleInstall()
        └─ startDeveloperVerificationSession()
 ```
 
-单包安装会话使用一个 `CompletableFuture`。多包安装不会验证父会话，而会分别验证每个子会话；任一子会话失败，整个多包安装都会失败。
+单包安装会话使用一个 `CompletableFuture`。多包安装验证的是每个子会话，父会话本身不在验证范围内；任一子会话失败，整个多包安装都会失败。
 
 #### 6.4 `DeveloperVerifierController` 与 verifier 的交互
 
@@ -899,7 +901,7 @@ Developer Verification 位于 APK 解析完成之后、原有安装会话验证�
 
 ### 7. 验证策略决定失败后的处理方式
 
-Android 17 AOSP 定义了四种 System API 验证策略：
+AOSP 定义了四种 System API 验证策略：
 
 | 策略 | 开发者未通过 | 原因未知 / 连接失败 / 超时 | 网络不可用 |
 |---|---|---|---|
@@ -908,13 +910,13 @@ Android 17 AOSP 定义了四种 System API 验证策略：
 | `BLOCK_FAIL_WARN` | 阻断 | 允许用户继续 | 允许重试或继续 |
 | `BLOCK_FAIL_CLOSED` | 阻断 | 阻断 | 允许用户重试 |
 
-`BLOCK_FAIL_OPEN` 与 `BLOCK_FAIL_WARN` 在 Android 17 源码注释中的安装结果描述相同；不要只凭名字推导额外语义。
+`BLOCK_FAIL_OPEN` 与 `BLOCK_FAIL_WARN` 在源码注释中的安装结果描述相同，额外语义要从注释里找，单看名字推不出来。
 
 每个用户的默认策略由 verifier 或系统指定的策略代理设置。verifier 还可通过安装会话的 `setPolicy()` 覆盖当前请求。业务代码要预判最终结果时，国家码只能当参考，落点以系统回调为准。
 
-### 8. ADB 的绕过边界
+### 8. ADB 安装如何绕过验证
 
-官方面向开发者的承诺是 ADB 工作流不变。Android 17 源码分别描述了机制与结果：旧的非强制路径可以直接跳过验证；启用 `verificationServiceAdb` 后，ADB 安装请求也可送到 verifier，并通过 `FLAG_VERIFICATION_IS_ADB` 表明来源。verifier 可用 `DEVELOPER_VERIFICATION_BYPASSED_REASON_ADB` 明确报告这次验证因 ADB 来源而绕过。
+官方面向开发者的承诺是 ADB 工作流不变。源码分别描述了机制与结果：旧的非强制路径可以直接跳过验证；启用 `verificationServiceAdb` 后，ADB 安装请求也可送到 verifier，并通过 `FLAG_VERIFICATION_IS_ADB` 表明来源。verifier 可用 `DEVELOPER_VERIFICATION_BYPASSED_REASON_ADB` 明确报告这次验证因 ADB 来源而绕过。
 
 若内部安装会话还设置了 `forceVerification`，平台会追加 `FLAG_VERIFICATION_FORCED_ON_ADB`；即便如此，源码注释仍要求只有阻断策略才能阻止安装。这些都属于命令行、测试或系统管理范畴，普通第三方安装器的 API 里见不到它们；常规 ADB 用于开发测试的产品承诺也保持不变。
 
@@ -924,7 +926,7 @@ Android 17 AOSP 定义了四种 System API 验证策略：
 
 ### 9. 安装耗时应如何分段统计
 
-从取得安装包到收到最终回调，至少要经过下面这些阶段；把总耗时整段记到 Developer Verification 头上，会把别的阶段也算进去：
+统计安装耗时时，我们把从取得安装包到收到最终回调这段时间按阶段拆开；总耗时整段记到 Developer Verification 头上，会把别的阶段也算进去：
 
 ```text
 包体获取
@@ -960,7 +962,7 @@ Android 17 r1 控制器的默认参数是：
 
 ### 10. 推荐的错误归因顺序
 
-下面的决策顺序以公开状态和失败原因附加字段为依据，避免仅凭错误文本归因：
+我们按公开状态和失败原因附加字段来归因，错误文本只作参考：
 
 ```text
 收到安装回调
@@ -977,7 +979,7 @@ Android 17 r1 控制器的默认参数是：
        └─ 安装完成；不等于应用首帧已经出现
 ```
 
-其中 DPM 指 Device Policy Manager，也就是设备策略管理器（Device Policy Manager）。`STATUS_FAILURE_BLOCKED` 的公开定义覆盖设备策略、旧版包验证服务和系统关键包保护等来源；把问题归入 Developer Verification 的充分证据只有一种：`STATUS_FAILURE_ABORTED` 同时携带 Developer Verification 失败原因。
+其中 DPM 指 Device Policy Manager，也就是设备策略管理器（Device Policy Manager）。`STATUS_FAILURE_BLOCKED` 的公开定义覆盖设备策略、旧版包验证服务和系统关键包保护等来源；要把问题归入 Developer Verification，只有一种充分的依据：`STATUS_FAILURE_ABORTED` 同时携带 Developer Verification 失败原因。
 
 `EXTRA_STATUS_MESSAGE` 是调试文本，可能随系统版本、语言和 OEM 改变。它适合保留样本，不适合作为监控聚合键。
 
@@ -988,7 +990,7 @@ Android 17 r1 控制器的默认参数是：
 1. `setSessionFailedDueToDeveloperVerification()` 用 `Bundle.putBoolean()` 写入。
 2. `sendOnPackageInstalled()` 复制到最终 Intent 时却调用 `extras.getInt()`。
 
-这是 r1 源码里的类型不一致，`int` 读写并不因此变成新的公开协议。`Bundle.getInt()` 遇到原来的 `Boolean` 时还可能返回默认值 0，`true` 信息可能在复制过程中已经丢失。下面的兼容性读取只能把类型差异收拢在一处，已丢失的真值它救不回来：
+这是 r1 源码里的类型不一致，`int` 读写并不因此变成新的公开协议。`Bundle.getInt()` 遇到原来的 `Boolean` 时还可能返回默认值 0，`true` 信息可能在复制过程中已经丢失。兼容性读取能把类型差异收拢在一处，但已丢失的真值它救不回来：
 
 ```kotlin
 fun readLitePerformedCompat(intent: Intent): Boolean? {
@@ -1104,7 +1106,7 @@ fun readLitePerformedCompat(intent: Intent): Boolean? {
 
 我们可以按下面的职责模型理解：
 
-> Developer Verification 是安装继续条件中的一项，无法取代 Android 现有的安装安全模型。
+> Developer Verification 是安装继续条件中的一项，和 Android 现有的安装安全模型并列生效。
 
 它通过 `PackageInstallerSession` 接入统一安装事务；Google 的实际验证规则由设备上的 verifier 和当前政策决定；普通安装器只处理公开回调里的用户动作与最终状态，系统内部结论留给系统。
 
@@ -1139,7 +1141,7 @@ Android 的普通安装本来就有事务边界：`InstallPackageHelper.installP
 
 分阶段安装处理的是另一类场景：某批更新要先完整验证，再跨过一次重启，让 APEX 与 APK 在新一次启动中以一致状态生效——APEX 是 Android 用于交付和更新系统模块的包格式。它提供的是**跨重启激活协议**，普通 APK 安装的基础事务能力本来就存在。
 
-### 先分清三种“原子性”
+### 三种“原子性”
 
 | 层次 | 解决的问题 | Android 17 的主要实现 |
 |---|---|---|
@@ -1153,7 +1155,7 @@ Android 的普通安装本来就有事务边界：`InstallPackageHelper.installP
 
 分阶段安装增加了持久化状态、`apexd` 协调和文件系统 checkpoint；checkpoint 是系统可在启动失败时放弃一组文件系统变更的恢复点。
 
-### API 边界：谁能创建分阶段安装会话（staged session）
+### 谁能创建分阶段安装会话（staged session）
 
 `PackageInstaller.SessionParams#setStaged()` 从 Android 10 / API 29 开始提供，Android 17 中仍是 `@SystemApi`，并要求 `android.permission.INSTALL_PACKAGES`。普通应用即使声明 `REQUEST_INSTALL_PACKAGES`，也拿不到分阶段安装能力。
 
@@ -1163,7 +1165,7 @@ Android 的普通安装本来就有事务边界：`InstallPackageHelper.installP
 
 命令行使用 `--force-non-staged` 进入另一条路径。明确设置了 `staged` 属性的安装会话都要等待重启。
 
-### Android 17 的完整状态机
+### 分阶段安装的完整状态机
 
 #### 提交后的完整验证链
 
@@ -1224,9 +1226,9 @@ Android 的普通安装本来就有事务边界：`InstallPackageHelper.installP
 
 ### 重启前到底检查什么
 
-`PackageSessionVerifier.verifyStaged()` 的 Android 17 主线可以整理为五组检查：
+`PackageSessionVerifier.verifyStaged()` 的主线可以整理为五组检查：
 
-1. **活动会话与 checkpoint 能力**：设备不支持文件系统 checkpoint 时，不能让多批分阶段安装会话同时处于活动状态。
+1. **活动会话与 checkpoint 能力**：设备不支持文件系统 checkpoint 时，同一时间只允许一批分阶段安装会话处于活动状态。
 2. **回滚冲突**：回滚会话与普通分阶段更新冲突时，回滚具有更高优先级。
 3. **包重叠**：两批活动会话更新同一软件包时，系统根据提交顺序拒绝冲突的一方。
 4. **APEX 提交与验证**：包含 APEX 时，向 `apexd` 提交会话，并继续检查 APEX 容器签名与包信息。
@@ -1234,7 +1236,7 @@ Android 的普通安装本来就有事务边界：`InstallPackageHelper.installP
 
 “重启前验证”检查的远不止磁盘空间和签名：并发的分阶段安装会话、回滚、包重叠和 APEX 状态是否一致，都在它的清单上。
 
-Developer Verification 位于安装会话的通用验证路径中，发生在分阶段安装专用验证之前。Android 17 设备若启用了相应服务，并且当前安装适用该策略，分阶段安装会话同样必须通过它。
+Developer Verification 位于安装会话的通用验证路径中，发生在分阶段安装专用验证之前。设备若启用了相应服务，并且当前安装适用该策略，分阶段安装会话同样必须通过它。
 
 ### 重启后：APEX 先于 `system_server` 激活
 
@@ -1267,7 +1269,7 @@ Developer Verification 位于安装会话的通用验证路径中，发生在分
 
 `restoreSessions()` 发现系统构建指纹（build fingerprint）与提交时记录不一致后，会让待恢复的安装会话失败。系统镜像已经改变，重启前完成的验证在当前系统上就失效了。
 
-尚未就绪的安装会话不会被强行安装：它会被移出本轮立即恢复的集合，等 `BOOT_COMPLETED` 之后再重新触发验证。本次开机通常就不会应用它，绕过检查直接安装的情况也不存在。
+尚未就绪的安装会话会被移出本轮立即恢复的集合，等 `BOOT_COMPLETED` 之后再重新触发验证，所以本次开机通常不会应用它；该过的检查一步都少不了。
 
 ### 文件系统 checkpoint 与 Virtual A/B 的关系
 
@@ -1280,7 +1282,7 @@ Developer Verification 位于安装会话的通用验证路径中，发生在分
 
 这些是文件系统 checkpoint 接口。Virtual A/B 设备可能同时使用快照和 checkpoint，但读日志时我们要保留 API 的准确含义：`supportsCheckpoint()` 就写“是否支持 checkpoint”，别顺手改写成“是否支持 Virtual A/B”。
 
-没有文件系统 checkpoint 时，系统就不允许并行恢复多批分阶段安装会话——少了能统一回退多批系统变更的安全网。
+并行恢复多批分阶段安装会话，要以文件系统 checkpoint 为前提——有了它，系统才能统一回退多批系统变更。
 
 ### 不同安装会话的恢复差异
 
@@ -1310,7 +1312,7 @@ Developer Verification 位于安装会话的通用验证路径中，发生在分
 
 `onInstallationFailure()` 对仅 APK 和含 APEX 的会话都会先调用 `setSessionFailed()`，标记失败并清理会话，再进入 `abortCheckpoint()`。当 `supportsCheckpoint && needsCheckpoint` 为真时，后者会尝试回退活动 APEX（设备支持时），并调用 `StorageManager.abortChanges("abort-staged-install", false)` 放弃文件系统变更；这条分支也适用于仅 APK 的分阶段安装。checkpoint 回退过程中发生异常时，系统还会尝试回退 APEX 并重启设备。
 
-上述处理之后，仅 APK 的会话直接返回；包含 APEX 的会话还会尝试 `revertActiveSessions()`，成功后请求重启。排查失败影响时，应同时核对会话类型、checkpoint 支持与当前状态，不能只按 APK/APEX 分类。
+上述处理之后，仅 APK 的会话直接返回；包含 APEX 的会话还会尝试 `revertActiveSessions()`，成功后请求重启。排查失败影响时，我们把会话类型、checkpoint 支持与当前状态一起核对，APK/APEX 分类只是其中一项。
 
 恢复阶段若发现某个 APEX 会话已处于激活失败（activation failed）、状态未知（unknown）、已回退（reverted）、正在回退或回退失败等状态，会阻止相关会话继续应用。出现“一个 APEX 会话失败，其他分阶段安装会话也被标记失败”时，别按普通 APK 的独立失败模型排查：这类失败会传播到同批会话。
 
@@ -1322,11 +1324,11 @@ Developer Verification 位于安装会话的通用验证路径中，发生在分
 
 这份文件要相应权限才能读取；在量产 user build 上，`adb shell` 能否看到要实际验证。
 
-### Android 17 的 dexopt 边界
+### 分阶段安装里的 dexopt 路径
 
 旧实现常被描述为：PMS 调用 `installd`，`installd` 从 `run_dex2oat.cpp` 读取 `restore-dex2oat-threads`，再直接创建 `dex2oat` 进程。把这套描述用于 Android 17 的分阶段 APK 安装，会得到错误的性能模型。
 
-Android 17 的应用安装 `dexopt` 已由 ART Service 负责。分阶段 APK 在重启后进入普通 APK 安装事务，`InstallPackageHelper` 准备 `dexopt` 请求，`DexOptHelper.performDexoptIfNeededAsync()` 再调用 `ArtManagerLocal.dexoptPackage()`。ART Service 通过 `artd` 管理编译请求和产物；底层仍可能运行 `dex2oat`，但调度入口已不再沿用 PMS → `installd` 的旧主线。
+应用安装 `dexopt` 已由 ART Service 负责。分阶段 APK 在重启后进入普通 APK 安装事务，`InstallPackageHelper` 准备 `dexopt` 请求，`DexOptHelper.performDexoptIfNeededAsync()` 再调用 `ArtManagerLocal.dexoptPackage()`。ART Service 通过 `artd` 管理编译请求和产物；底层仍可能运行 `dex2oat`，但调度入口已不再沿用 PMS → `installd` 的旧主线。
 
 安装场景会映射为不同的编译原因，例如：
 
@@ -1377,7 +1379,7 @@ APEX 本身不会作为普通应用交给这条 `dexopt` 路径。在 APEX 与 A
 
 #### 窗口三：`system_server` 恢复与 APK 安装
 
-Android 17 源码中可直接依赖的系统轨迹名称包括：
+源码里可以直接依赖的系统轨迹名称包括：
 
 - `restoreSessions`
 - `installApksInSession`
@@ -1564,7 +1566,7 @@ adb shell pm install-abandon <session-id>
 
 ## AAB 与 PackageInstaller 内容分发
 
-AAB 决定商店侧如何生成和选择 APK 集合，PackageInstaller 承担设备侧安装。两者处在同一条软件交付链的不同位置：商店负责制品选择、下载和重试，平台从安装会话开始负责校验、确认与提交。
+排查“商店下载完了、安装却出问题”的时候，我们先分清 AAB 和 PackageInstaller 各管哪一段。AAB 决定商店侧如何生成和选择 APK 集合，PackageInstaller 承担设备侧安装。两者处在同一条软件交付链的不同位置：商店负责制品选择、下载和重试，平台从安装会话开始负责校验、确认与提交。
 
 | 场景 | 平台接收的输入 | 主要系统组件 | 平台负责什么 |
 | --- | --- | --- | --- |
@@ -1600,7 +1602,7 @@ Android App Bundle（AAB） 是发布格式。Google Play 可以根据 ABI、屏
 
 `PackageInstaller` 既不解析 `.aab`，也不替商店决定下载哪些配置 split APK。安装器漏掉必需的 split APK，或把不同版本、不同签名的 APK 混进同一个安装会话，平台都会拒绝安装。
 
-Android 17 的 `PackageInstaller` API 文档和 `PackageInstallerSession.validateApkInstallLocked()` 都把同一组 APK 的一致性作为设备端安装前置条件：
+`PackageInstaller` API 文档和 `PackageInstallerSession.validateApkInstallLocked()` 都把同一组 APK 的一致性作为设备端安装前置条件：
 
 - 包名、版本号和签名证书一致；
 - split APK 名称唯一；
@@ -1682,11 +1684,11 @@ fun stageApks(
 
 每个 `openWrite()` 返回的流必须在 `commit()` 前关闭。对目标 API 35 及以上的安装器，传给 `commit()` 的状态接收器必须来自可变的 `PendingIntent`，因为系统要写入结果附加字段。这个 `PendingIntent` 应使用明确的组件或限定包名，并采用不会与其他安装混淆的请求码。
 
-`commit()` 之后，安装会话被封存，调用方不能继续改写内容。回调可能先返回 `STATUS_PENDING_USER_ACTION`，也可能直接给出成功或失败。收到待确认状态时，应读取 `Intent.EXTRA_INTENT`；只有用户正在操作安装界面时才直接启动，否则应通过通知把用户带回交互流程。
+`commit()` 之后，安装会话被封存，调用方对内容的改写到此为止。回调可能先返回 `STATUS_PENDING_USER_ACTION`，也可能直接给出成功或失败。收到待确认状态时，应读取 `Intent.EXTRA_INTENT`；只有用户正在操作安装界面时才直接启动，否则应通过通知把用户带回交互流程。
 
 #### 2. `system_server` 侧：封存先于安装
 
-以 `android-17.0.0_r1` 为锚点，主要调用关系如下：
+以 `android-17.0.0_r1` 为准，主要调用关系如下：
 
 ```text
 PackageInstallerService.createSessionInternal()
@@ -1723,9 +1725,9 @@ Android 10 / API 29 起，父安装会话可以通过 `setMultiPackage()` 关联
 
 `PackageInstallerSession` 确有 Streaming 和 Incremental 两种 `DataLoader` 分支，但要专门的数据加载协议、权限和文件系统配合。普通安装器用 `openWrite()` 顺序写入 APK，得到的仍是普通安装，“边下载边运行”要走显式配置的增量路径。
 
-分析安装性能时应先确认安装会话参数和 `DataLoader` 类型，再讨论数据是否完整暂存。把所有安装都归为流式解析，会误判磁盘占用和首次启动行为。
+分析安装性能时，我们先确认安装会话参数和 `DataLoader` 类型，再讨论数据是否完整暂存。把所有安装都归为流式解析，会误判磁盘占用和首次启动行为。
 
-### 三、Android 17 的验证边界
+### 三、设备端的验证边界
 
 #### 1. APK 签名验证的职责
 
@@ -1770,7 +1772,7 @@ APK 签名回答“这个更新是否延续了允许的签名身份”，开发�
 3. **平台处理**：调用 `commit()` 到首次结果、用户确认耗时、确认后到最终结果；
 4. **首次可用**：安装成功到首次启动，另行观察 dex、资源和应用初始化成本。
 
-以下现象可以先查对应检查项，快速分流：
+碰到下面的现象，先查对应的检查项，可以快速分流：
 
 | 现象 | 先检查什么 | 不应直接推断什么 |
 | --- | --- | --- |
@@ -1810,7 +1812,7 @@ PMS 负责事务和包状态，文件操作、数据目录、编译调度和机�
 
 ### “安装成功就说明 dexopt 成功”
 
-Android 17 的安装路径明确允许 dexopt 失败而不让整个安装失败。应用可以先运行，再由后台任务补齐优化。
+安装路径明确允许 dexopt 失败而不让整个安装失败：应用可以先运行，再由后台任务补齐优化。
 
 ### “有 Baseline Profile 就必然安装时完成 AOT”
 
@@ -1826,7 +1828,7 @@ IncFS 按需提供并验证数据块。加密不是这套机制的定义。
 
 ### “`.sdm` 是每个 Android 17 安装都必须有的文件”
 
-Android 17 源码把它作为可选 ART 管理文件。没有 `.sdm` 是正常路径。
+源码把它作为可选 ART 管理文件，没有 `.sdm` 是正常路径。
 
 ---
 
@@ -1840,7 +1842,7 @@ Android 17 源码把它作为可选 ART 管理文件。没有 `.sdm` 是正常�
 2. 该阶段实际运行在哪个进程、哪条线程上；
 3. 观察到的是 CPU 执行、锁等待、Binder 排队，还是文件与增量数据 I/O。
 
-围绕这三个问题收集证据，就能把模糊的“安装慢”定位到可验证、可复现的具体系统问题。
+围绕这三个问题收集数据，就能把模糊的“安装慢”定位到可验证、可复现的具体系统问题。
 
 ## 参考资料
 
