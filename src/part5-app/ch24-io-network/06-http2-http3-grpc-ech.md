@@ -121,7 +121,7 @@ consolidated_from:
 
 # HTTP/2、HTTP/3、gRPC 与 ECH
 
-这一篇把四件事放在一起讲：HTTP/2 在 TCP 上复用流，HTTP/3 在 QUIC 上处理传输和拥塞，gRPC 定义 RPC 语义，Android 常用 Java/Kotlin 传输基于 HTTP/2，其他传输能力取决于具体实现，ECH 保护 ClientHello 中的目标信息。前三件主要是选型与验证问题，ECH 还依赖 DNS HTTPS 记录和服务端部署。
+这一篇讲四个名字，它们各管一段：HTTP/2 在 TCP 上复用流，HTTP/3 在 QUIC 上处理传输和拥塞，gRPC 定义 RPC 语义，ECH 保护 ClientHello 中的目标信息；Android 常用 Java/Kotlin 传输基于 HTTP/2，其他传输能力取决于具体实现。前三件主要是选型与验证问题，ECH 还依赖 DNS HTTPS 记录和服务端部署。
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
@@ -129,7 +129,7 @@ consolidated_from:
 
 ### 三个协议各自解决的问题
 
-选型之前，先把三个名字拆开，它们解决的问题不同：
+选型之前，我们先把三个名字拆开，它们解决的问题各不相同：
 
 - HTTP/2 用逻辑流（stream）复用和 HPACK 首部压缩，减少并发请求对连接数量与重复首部字节的需求。
 - HTTP/3 在 QUIC 传输协议上提供 HTTP 语义。QUIC 的每条逻辑流独立排序，可避免 TCP 丢包让同一连接所有流一起等待的传输层队头阻塞，并支持连接迁移。
@@ -144,7 +144,7 @@ consolidated_from:
 
 ### 协议能力来自不同组件
 
-Android 项目里的协议能力来自不同组件：
+落到 Android 项目里，协议能力来自不同组件：
 
 | 组件 | Android 17 下的协议能力 | 版本边界 |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ Android 项目里的协议能力来自不同组件：
 | Cronet 库 | Chromium 网络栈，支持 HTTP/1.1、HTTP/2 和基于 QUIC 的 HTTP/3 | 能力取决于项目采用的 Cronet 实现与版本 |
 | gRPC Java / Kotlin | RPC 语义、生成的客户端代理（stub）、流式调用、调用截止时间（deadline）与状态码 | Android 常用传输基于 HTTP/2，也可评估 Cronet 传输实现 |
 
-配置里允许 HTTP/3，客户端拿到的只是选择资格；这次请求最终走哪个协议，还要看服务端能力、代理、UDP 可达性、证书和客户端状态——服务端常通过 Alt-Svc（服务器声明同一资源可由另一地址或协议提供的响应首部）声明自己支持的其他协议。所以线上数据以实际协商结果为准，客户端库名称只能当参考。
+配置里允许 HTTP/3，到了具体某次请求上，客户端拿到的只是选择资格：这次请求最终走哪个协议，还要看服务端能力、代理、UDP 可达性、证书和客户端状态。服务端常通过 Alt-Svc（服务器声明同一资源可由另一地址或协议提供的响应首部）声明自己支持的其他协议。所以我们看线上数据时，以实际协商结果为准，客户端库的名称只当参考。
 
 ### HTTP/2 多路复用与服务端推送
 
@@ -169,19 +169,19 @@ Android 项目里的协议能力来自不同组件：
 | 传输层队头等待 | TCP 丢包阻塞连接后续字节 | 仍运行在 TCP 上，因此影响同一连接的所有逻辑流 |
 | 流量控制 | 主要依靠 TCP 与应用读取 | 同时存在连接级和逻辑流级 HTTP/2 流量控制 |
 
-并发数由好几层一起决定：服务端 `SETTINGS_MAX_CONCURRENT_STREAMS`（同时活跃的逻辑流上限）、客户端 `Dispatcher`、连接级与逻辑流级的流量窗口、服务端容量和设备资源都在约束它。请求最终是否共用一条连接没有保证，业务请求也拿不到优先级承诺。
+连接建好之后，并发数由好几层一起决定：服务端 `SETTINGS_MAX_CONCURRENT_STREAMS`（同时活跃的逻辑流上限）、客户端 `Dispatcher`、连接级与逻辑流级的流量窗口、服务端容量和设备资源都在约束它。所以某两个请求最终是否共用一条连接，事先没有保证，业务请求同样拿不到优先级承诺。
 
-OkHttp 5.4.0 为 HTTP/2 首部列表设置了 256 KiB（262,144 字节）的限制。固定源码的 HPACK 读取器累计首部名称与值的字节数，并在超限时抛出 `IOException`；它不是把超出部分静默截断后继续返回一个成功响应。服务端首部、Cookie 等数据增长要在兼容测试中覆盖。
+OkHttp 5.4.0 给 HTTP/2 首部列表设了 256 KiB（262,144 字节）的上限。固定源码的 HPACK 读取器会累计首部名称与值的字节数，超限时直接抛出 `IOException`，超出部分不会被静默截断后再返回一个成功响应。所以服务端首部、Cookie 等数据增长，要放进兼容测试里覆盖。
 
-大响应体会争用同一连接的带宽和拥塞窗口。消费方长时间不读取响应体，还会产生逻辑流级背压，也就是接收方处理不及时后逐步限制发送方，并可能影响连接级流量窗口。
+回到并发上，大响应体会和同一连接上的其他流争用带宽和拥塞窗口。消费方长时间不读取响应体，还会产生逻辑流级背压，也就是接收方处理不及时后逐步限制发送方，并可能影响连接级流量窗口。
 
-大文件与短 API 要不要共用同一个客户端或 `Dispatcher`？我们按排队情况和 P95、P99 等尾部耗时来定——P95、P99 分别表示 95%、99% 的样本不超过该耗时。“HTTP/2 支持多路复用”这句话本身回答不了这个问题，答案要从数据里来。
+那么大文件与短 API 要不要共用同一个客户端或 `Dispatcher`？我们按排队情况和 P95、P99 等尾部耗时来定——P95、P99 分别表示 95%、99% 的样本不超过该耗时。“HTTP/2 支持多路复用”这句话本身回答不了这个问题，答案要从数据里来。
 
-连接能否复用，还要看 OkHttp 的 `Address`（连接地址配置）、`Route`（具体连接路径）、证书和连接健康状态。把资源分散到多个域名的“域名分片”，可能增加 DNS、TCP 与 TLS 成本，也可能拦住符合条件的 HTTP/2 连接合并。资格检查见 [24.5 移动网络架构、连接与容灾](05-mobile-network-connection-resilience.md)。
+连接能否复用，还要看 OkHttp 的 `Address`（连接地址配置）、`Route`（具体连接路径）、证书和连接健康状态。反过来，把资源分散到多个域名的“域名分片”，可能增加 DNS、TCP 与 TLS 成本，也可能拦住符合条件的 HTTP/2 连接合并。资格检查见 [24.5 移动网络架构、连接与容灾](05-mobile-network-connection-resilience.md)。
 
 #### 服务器推送（Server Push）在 OkHttp 上的现状
 
-RFC 9113 定义了 `PUSH_PROMISE`（服务器在客户端请求前声明将主动发送某项资源的帧），客户端则可以限制或拒绝推送。落到 OkHttp 5.4.0 上：`Http2Connection.Builder` 默认使用内部的 `PushObserver.CANCEL`，该观察器收到推送事件后请求取消；`OkHttpClient.Builder` 也没有向应用开放 `PushObserver` 配置。
+推送是 RFC 9113 定义的能力：`PUSH_PROMISE`（服务器在客户端请求前声明将主动发送某项资源的帧）由服务端发出，客户端则可以限制或拒绝。落到 OkHttp 5.4.0 上，`Http2Connection.Builder` 默认使用内部的 `PushObserver.CANCEL`，这个观察器收到推送事件后就请求取消；`OkHttpClient.Builder` 也没有向应用开放 `PushObserver` 配置。
 
 所以在使用 OkHttp 的 Android 应用里，服务器推送停留在“协议定义、客户端取消”的状态，性能方案里能用的是下面这些替代方式：
 
@@ -197,19 +197,19 @@ RFC 9113 定义了 `PUSH_PROMISE`（服务器在客户端请求前声明将主�
 
 #### 传输层发生了什么变化
 
-HTTP/3 把 HTTP 消息映射到 QUIC 逻辑流，首部压缩换成了 QPACK。QUIC 在 UDP 之上实现可靠传输、拥塞控制、TLS 1.3、逻辑流复用和连接 ID（不依赖 IP 地址与端口的连接标识）。对我们来说，行为上的变化主要是三条：
+看完 HTTP/2，再看 HTTP/3 换了传输层之后改变了什么。它把 HTTP 消息映射到 QUIC 逻辑流，首部压缩换成了 QPACK。QUIC 在 UDP 之上实现可靠传输、拥塞控制、TLS 1.3、逻辑流复用和连接 ID（不依赖 IP 地址与端口的连接标识）。对我们来说，行为上的变化主要是三条：
 
 - 一条逻辑流丢失的数据需要重传时，其他不依赖该数据的流可以继续交付。HTTP/2 运行在单个 TCP 有序字节流上，丢失字节会阻塞后续字节。
 - TLS 与 QUIC 握手集成，之前建立的状态满足条件时可以使用恢复；0-RTT 仍是可选能力。
 - 连接用连接 ID 标识，IP 地址或端口变化后可以验证新路径是否可用，再迁移连接。
 
-这些机制也有共享的部分。QUIC 的拥塞控制通常作用于整条连接路径，丢包把拥塞窗口压小时，多条逻辑流的吞吐一起受影响；DNS、服务端处理和应用读取的耗时，HTTP/3 一段也省不掉。
+这些机制也有共享的部分。QUIC 的拥塞控制通常作用于整条连接路径，丢包把拥塞窗口压小时，多条逻辑流的吞吐会一起受影响；DNS、服务端处理和应用读取的耗时，HTTP/3 同样要照常花。
 
-再往下追一层：QUIC 的协议状态机在 Cronet/Chromium 的进程代码里，Android 通用内核（common kernel）负责 UDP 套接字、IP、路由、队列和设备驱动，没有 HTTP/3 状态机。要追踪 UDP 收发，可以从 `android17-6.18-2026-06_r6` 标签的 [`net/ipv4/udp.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/ipv4/udp.c) 读起。
+再往下一层，QUIC 的协议状态机在 Cronet/Chromium 的进程代码里；Android 通用内核（common kernel）负责的是 UDP 套接字、IP、路由、队列和设备驱动，HTTP/3 状态机不在内核里。所以我们要追踪 UDP 收发时，可以从 `android17-6.18-2026-06_r6` 标签的 [`net/ipv4/udp.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/ipv4/udp.c) 读起。
 
 #### 连接迁移的生效条件
 
-RFC 9000 定义了连接迁移和路径验证机制。`ConnectionMigrationOptions` 的源码写明两项前提：连接必须是 QUIC，服务端必须支持迁移。在此之上，客户端还要面对这些约束：
+切网之后连接能否延续，这是 HTTP/3 连接迁移要回答的问题。RFC 9000 定义了连接迁移和路径验证机制。`ConnectionMigrationOptions` 的源码写明两项前提：连接必须是 QUIC，服务端必须支持迁移。这两项满足之后，客户端还要面对下面这些约束：
 
 - 新网络需要可达同一服务端，并通过路径验证。
 - NAT（网络地址转换）、企业代理、VPN、防火墙和服务端负载均衡配置可能阻止迁移。
@@ -221,17 +221,19 @@ RFC 9000 定义了连接迁移和路径验证机制。`ConnectionMigrationOption
 
 #### 0-RTT 的重放风险与适用范围
 
-QUIC 的 0-RTT（零往返恢复）允许恢复中的连接在握手完成前发送早期数据（early data），代价是这类数据缺少跨连接的防重放保证——攻击者可以把捕获的数据重新发送一遍。所以登录、支付、下单和产生一次性副作用的写请求，我们默认让它们走完整握手。
+再看 0-RTT。QUIC 的 0-RTT（零往返恢复）允许恢复中的连接在握手完成前发送早期数据（early data），代价是这类数据缺少跨连接的防重放保证——攻击者可以把捕获的数据重新发送一遍。所以登录、支付、下单和产生一次性副作用的写请求，我们默认让它们走完整握手。
 
-`HttpEngine.Builder.addQuicHint()` 用主机与备用端口提示服务器支持 QUIC；官方文档同时说明，跨引擎会话要用 0-RTT，先得启用磁盘缓存。配置都满足之后，服务端仍然可以拒绝早期数据，客户端要允许按正常握手继续。指标上，最终协议和业务总耗时分开记，“启用 QUIC”和“命中 0-RTT”也要分开记。
+`HttpEngine.Builder.addQuicHint()` 用主机与备用端口提示服务器支持 QUIC；官方文档同时说明，跨引擎会话要用 0-RTT，先得启用磁盘缓存。配置都满足之后，服务端仍然可以拒绝早期数据，客户端要允许按正常握手继续。所以在指标上，我们把最终协议和业务总耗时分开记，“启用 QUIC”和“命中 0-RTT”也分开记。
 
 #### UDP、代理与 HTTP/3 发现机制
 
-HTTP/3 依赖 UDP，而部分企业网络、代理、VPN 或热点会阻断或限制 QUIC，所以客户端要保留基于 TCP 的 HTTP/2 或 HTTP/1.1；RFC 9114 也允许在 QUIC 连接出现问题时改用基于 TCP 的 HTTP。
+排查请求没走 HTTP/3 的问题时，先看 UDP：HTTP/3 依赖 UDP，而部分企业网络、代理、VPN 或热点会阻断或限制 QUIC，所以客户端要保留基于 TCP 的 HTTP/2 或 HTTP/1.1；RFC 9114 也允许在 QUIC 连接出现问题时改用基于 TCP 的 HTTP。
 
-服务端还要用客户端支持的方式声明 HTTP/3 能力，比如发送 Alt-Svc，或者由应用提供可信的 QUIC 能力提示（hint）。`setEnableQuic(true)` 打开后，引擎只是拿到了选择 QUIC 的资格；缺少服务端配置的域名，最终仍落在 HTTP/2 或 HTTP/1.1 上。
+另一侧，服务端还要用客户端支持的方式声明 HTTP/3 能力，比如发送 Alt-Svc，或者由应用提供可信的 QUIC 能力提示（hint）。`setEnableQuic(true)` 打开后，引擎只是拿到了选择 QUIC 的资格；缺少服务端配置的域名，最终仍落在 HTTP/2 或 HTTP/1.1 上。
 
-Android 17 / API 37（同时属于 S Extensions 22）为 `HttpEngine.Builder` 增加了 `setProxyOptions()`。应用代理配置会覆盖系统代理配置，企业环境依赖系统代理时必须单独验证。`ProxyOptions.fromProxyList()` 要求代理列表非空，且不能包含 `null`；所有代理失败后是否允许直接连接，由 `ALL_PROXIES_FAILED_BEHAVIOR_ALLOW_DIRECT` 或 `DISALLOW_DIRECT` 显式选择，不能靠列表末尾塞入 `null`。固定 r1 的 `HttpEngine` 注释仍提及旧式 null fallback，但同标签 `ProxyOptions` 的实际构造逻辑已拒绝 null，应以该类实现及公开 API 为准。只有业务和网络策略允许时才选择直连回退；企业代理、VPN 与无直连权限场景都要进入测试。
+代理这一块，Android 17 / API 37（同时属于 S Extensions 22）为 `HttpEngine.Builder` 增加了 `setProxyOptions()`。应用代理配置会覆盖系统代理配置，企业环境依赖系统代理时必须单独验证。
+
+`ProxyOptions.fromProxyList()` 要求代理列表非空，并且列表里不放 `null`；所有代理失败后是否允许直接连接，由 `ALL_PROXIES_FAILED_BEHAVIOR_ALLOW_DIRECT` 或 `DISALLOW_DIRECT` 显式选择。读源码时注意一处不一致：固定 r1 的 `HttpEngine` 注释仍提及旧式 null fallback，但同标签 `ProxyOptions` 的实际构造逻辑已拒绝 null，我们以该类实现及公开 API 为准，列表末尾塞 `null` 的写法就不要再用了。直连回退只在业务和网络策略允许时才选择；企业代理、VPN 与无直连权限场景都要进入测试。
 
 <!-- gracker-diagram: a266-04-zero-rtt-and-discovery -->
 ![QUIC发现、恢复与0RTT是不同状态](../../assets/diagrams/ch24/a266-04-zero-rtt-and-discovery.png)
@@ -242,25 +244,25 @@ Android 17 / API 37（同时属于 S Extensions 22）为 `HttpEngine.Builder` �
 
 #### OkHttp 5.4.0
 
-如果项目已经有 Retrofit、拦截器、Cookie、缓存和 `EventListener` 这套体系，OkHttp 是最顺的 HTTP/1.1、HTTP/2 选择。它用 `Response.protocol` 报告最终协议，用 `EventListener` 记录 DNS、连接、TLS 和交换阶段；到 OkHttp 5.4.0 为止，还没有稳定的公开 HTTP/3 配置入口。
+先看 OkHttp。如果项目已经有 Retrofit、拦截器、Cookie、缓存和 `EventListener` 这套体系，OkHttp 是最顺的 HTTP/1.1、HTTP/2 选择。它用 `Response.protocol` 报告最终协议，用 `EventListener` 记录 DNS、连接、TLS 和交换阶段；到 OkHttp 5.4.0 为止，还没有稳定的公开 HTTP/3 配置入口。
 
 想保留 OkHttp API、又想用 Cronet 传输的项目，可以看 Android 官方集成文档列出的 `Cronet Transport for OkHttp`。接入时我们要逐项核对传输库版本、支持的 OkHttp API、拦截器语义、缓存、证书、代理和事件指标——换了依赖，这些行为要重新确认一遍。
 
 #### HttpEngine
 
-`HttpEngine` 从 API 34 起提供，也标注为 S Extensions 7；AOSP `android-17.0.0_r1` 的 `HttpEngine.Builder` 直接使用 `NativeCronetEngineBuilderImpl`。默认配置是：
+平台的 `HttpEngine` 从 API 34 起提供，也标注为 S Extensions 7；AOSP `android-17.0.0_r1` 的 `HttpEngine.Builder` 直接使用 `NativeCronetEngineBuilderImpl`。默认配置是：
 
 - 启用 HTTP/2。
 - 启用 QUIC。
 - 关闭 HTTP 缓存。
 
-默认启用只代表引擎可以选择相应协议，最终请求仍可能落在 HTTP/1.1 或 HTTP/2 上。要 HTTP 缓存就显式配置缓存模式与容量，磁盘缓存还要配一个独占的存储目录——同一目录被多个 `HttpEngine` 同时使用属于禁止用法。
+默认启用只代表引擎可以选择相应协议，最终请求仍可能落在 HTTP/1.1 或 HTTP/2 上。要 HTTP 缓存就显式配置缓存模式与容量，磁盘缓存还要配一个独占的存储目录：同一个目录只给一个 `HttpEngine` 用，多个 `HttpEngine` 同时使用属于禁止用法。
 
 `HttpEngine` 要作为长生命周期对象复用，不再使用时调用 `shutdown()`。按请求创建引擎，会丢掉连接、QUIC 状态、线程和缓存复用，也可能违反存储目录的单实例约束。
 
 #### Cronet 库
 
-Cronet 是 Android 应用可以直接使用的 Chromium 网络栈。当前 Android 官方概览确认它原生支持 HTTP/1.1、HTTP/2 与基于 QUIC 的 HTTP/3；至于每种集成方式是否都有相同能力，要按提供方、版本、原生库加载结果和协议支持，结合项目实际依赖与运行时实现来确认。
+第三条路是 Cronet 库。Cronet 是 Android 应用可以直接使用的 Chromium 网络栈。当前 Android 官方概览确认它原生支持 HTTP/1.1、HTTP/2 与基于 QUIC 的 HTTP/3；至于每种集成方式是否都有相同能力，要按提供方、版本、原生库加载结果和协议支持，结合项目实际依赖与运行时实现来确认。
 
 版本上，Android 10—13 要用 HTTP/3 通常得带外部 Cronet，Android 14 及以上可以评估平台 `HttpEngine`。走哪条路径，再按安装包（APK）体积、设备覆盖、更新渠道、现有网络层适配和诊断指标能力来定。
 
@@ -284,18 +286,18 @@ fun UrlResponseInfo.toTerminalResult(): HttpEngineResult {
 }
 ```
 
-最终字节数要在终止回调里读取；`onFailed()` 和 `onCanceled()` 回调还要先确认 `UrlResponseInfo` 非空。`wasCached()` 返回 `true`，也可能包含经过网络重新验证的响应，别把它一律当成零网络流量。
+最终字节数要在终止回调里读取；`onFailed()` 和 `onCanceled()` 回调还要先确认 `UrlResponseInfo` 非空。`wasCached()` 返回 `true` 时，响应也可能是经过网络重新验证的，所以别把它一律当成零网络流量。
 
-`getReceivedByteCount()` 是处理请求所需网络字节的最小计数：包含所有重定向的首部与数据，在解压前统计，IP、TCP/UDP、TLS 和代理开销可以忽略。空协议字符串表示未协商、未知或普通 HTTP/HTTPS，不要自行改写成 HTTP/1.1。
+`getReceivedByteCount()` 是处理请求所需网络字节的最小计数：包含所有重定向的首部与数据，在解压前统计，IP、TCP/UDP、TLS 和代理开销可以忽略。空协议字符串表示未协商、未知或普通 HTTP/HTTPS，记录时保留原值，不要自行改写成 HTTP/1.1。
 
-`FinishedRequestTimings` 和 `UrlRequest.getFinishedRequestTimings()` 是 37.1 / S Extensions 23 新增的能力，只能在成功、失败或取消的终止回调到达后读取，并不属于 API 37 / `android-17.0.0_r1` 这条基线。基础 API 37 上，DNS、连接和 TLS/QUIC 的完整公开时序要等这套新接口才有。
+`FinishedRequestTimings` 和 `UrlRequest.getFinishedRequestTimings()` 是 37.1 / S Extensions 23 新增的能力，只能在成功、失败或取消的终止回调到达后读取；它们在 API 37 / `android-17.0.0_r1` 这条基线之后。基础 API 37 上，DNS、连接和 TLS/QUIC 的完整公开时序要等这套新接口才有。
 
 
 ### gRPC 在移动端的实践
 
 #### gRPC 的调用契约与方法形态
 
-gRPC 用 `.proto` 接口定义文件描述服务与消息，Android 上通常用 protobuf lite（精简版 Protocol Buffers 运行库）生成客户端类型。方法形态有四种：
+传输定了之后，再看调用契约这一层。gRPC 用 `.proto` 接口定义文件描述服务与消息，Android 上通常用 protobuf lite（精简版 Protocol Buffers 运行库）生成客户端类型。方法形态有四种：
 
 | 方法形态 | 请求与响应 | 适合的业务 |
 | --- | --- | --- |
@@ -304,21 +306,21 @@ gRPC 用 `.proto` 接口定义文件描述服务与消息，Android 上通常用
 | 客户端流 | 请求流、单响应 | 分段上传或批量聚合 |
 | 双向流 | 双向流 | 双方独立持续发送消息的会话 |
 
-四种形态的差别在于是哪一侧可以持续发送消息；选了流式调用，流量控制和断线恢复就要另行设计。生成代码给的是字段类型与方法签名，协议演进仍要遵守 Protocol Buffers 兼容规则：字段号不复用，删除的字段保留编号，客户端与服务端支持新旧版本交错发布。序列化边界见 [24.2 数据库与序列化性能](02-database-serialization-performance.md)。
+四种形态的差别在于是哪一侧可以持续发送消息；选了流式调用，流量控制和断线恢复就要另行设计。生成代码给的是字段类型与方法签名，协议演进仍要遵守 Protocol Buffers 兼容规则：字段号不复用，删除的字段保留编号，客户端与服务端支持新旧版本交错发布。序列化这一侧的内容见 [24.2 数据库与序列化性能](02-database-serialization-performance.md)。
 
-标准 gRPC 在 HTTP/2 上承载键值元数据（metadata）、带长度前缀的消息和响应体结束后发送的尾部字段（trailers）。HTTP 状态码装不下 RPC 的结果语义，监控要以 gRPC 状态码为主，连同服务名、方法名、调用截止时间、取消、消息字节和每次尝试一起记录；一个 HTTP 200 在这里说明的东西很有限。
+标准 gRPC 在 HTTP/2 上承载键值元数据（metadata）、带长度前缀的消息和响应体结束后发送的尾部字段（trailers）。HTTP 状态码装不下 RPC 的结果语义，所以监控要以 gRPC 状态码为主，连同服务名、方法名、调用截止时间、取消、消息字节和每次尝试一起记录；一个 HTTP 200 在这里说明的东西很有限。
 
 #### `Channel` 是逻辑通信通道
 
-gRPC `Channel` 表示到一个逻辑目标的通信通道，可以在内部持有零条、一条或多条实际连接，并参与名称解析与客户端负载均衡。它不等同于一条套接字连接。
+先看 `Channel`。gRPC `Channel` 表示到一个逻辑目标的通信通道，可以在内部持有零条、一条或多条实际连接，并参与名称解析与客户端负载均衡。它不等同于一条套接字连接。
 
-官方性能建议的第一条就是复用：`Channel` 和生成的客户端代理（stub）都尽量复用，复用范围按逻辑目标、TLS、代理、名称解析和服务配置来划。用户令牌更适合放在每次调用的调用凭据（credentials）或元数据里；仅因账号切换就重建 `Channel`，会丢掉可以安全共享的传输资源。认证实现里，我们要避免把旧令牌固化在长生命周期拦截器中。
+官方性能建议的第一条就是复用：`Channel` 和生成的客户端代理（stub）都尽量复用，复用范围按逻辑目标、TLS、代理、名称解析和服务配置来划。用户令牌更适合放在每次调用的调用凭据（credentials）或元数据里；仅因账号切换就重建 `Channel`，会丢掉可以安全共享的传输资源。写认证实现时，我们要避免把旧令牌固化在长生命周期拦截器中。
 
 #### 调用截止时间、取消和 Wait-for-Ready
 
 gRPC 默认不设置调用截止时间（deadline），客户端可能因此一直等下去。所以每个方法都要按用户交互期限、网络耗时分布和服务端处理预算显式设置截止时间；上游取消、页面销毁和后台任务停止，也要传播到 RPC。
 
-`wait-for-ready`（等待通道就绪）会在 `Channel` 暂时不可用时把调用留在队列里，等连接恢复再发送；默认模式则更早返回失败。调用截止时间仍然生效，所以它只适合能短暂等待连接恢复的调用，绕不过用户取消，也无限延长不了启动等待。
+`wait-for-ready`（等待通道就绪）会在 `Channel` 暂时不可用时把调用留在队列里，等连接恢复再发送；默认模式则更早返回失败。调用截止时间仍然生效，所以它只适合能短暂等待连接恢复的调用：用户取消照样生效，启动等待也不会被无限拉长。
 
 
 流式 RPC 还要自己定义断线恢复语义：连接中断时未完成的逻辑流会失败，重新建流不会自动恢复业务位置，消息序号、游标、确认、去重和补发都属于应用协议的事。
@@ -328,7 +330,7 @@ gRPC 默认不设置调用截止时间（deadline），客户端可能因此一�
 
 #### 透明重试与 Service Config 重试
 
-重试在 gRPC 里分两层。没有显式重试策略时，框架的透明重试也可能恢复少量底层故障，前提是确认调用还没进入服务端应用逻辑——这类故障来自并发事件顺序的不确定。更大范围的重试靠 Service Config（服务配置），按方法设置尝试次数上限、逐次延长的等待间隔、可重试状态码和重试总量限制。
+重试在 gRPC 里分两层，我们分开看。没有显式重试策略时，框架的透明重试也可能恢复少量底层故障，前提是确认调用还没进入服务端应用逻辑——这类故障来自并发事件顺序的不确定。更大范围的重试靠 Service Config（服务配置），按方法设置尝试次数上限、逐次延长的等待间隔、可重试状态码和重试总量限制。
 
 看到状态码 `UNAVAILABLE`，重试之前先与服务端确认方法语义：
 
@@ -344,11 +346,11 @@ gRPC 默认不设置调用截止时间（deadline），客户端可能因此一�
 
 #### 保活探测（Keepalive）与长流的资源成本
 
-gRPC 保活探测用 HTTP/2 `PING` 检查空闲连接。频率多高、没有活动 RPC 时还发不发，都要和服务端约定；当前官方指南的建议是，客户端间隔不要远低于一分钟，也尽量避免在没有调用时启用保活。探测过密时，服务端可以发 `GOAWAY`（通知客户端停止在该连接上创建新流）和 `too_many_pings` 调试信息来拒绝。
+再看保活。gRPC 保活探测用 HTTP/2 `PING` 检查空闲连接。频率多高、没有活动 RPC 时还发不发，都要和服务端约定；当前官方指南的建议是，客户端间隔不要远低于一分钟，也尽量避免在没有调用时启用保活。探测过密时，服务端可以发 `GOAWAY`（通知客户端停止在该连接上创建新流）和 `too_many_pings` 调试信息来拒绝。
 
 移动端还要把蜂窝无线电唤醒、Doze（Android 设备空闲省电模式）、应用进程回收和后台执行限制算进去。低频通知通常更适合系统共享推送通道；长流留给前台持续交互、或业务确有连续传输需求的场景，并且要具备取消、恢复与断点状态。
 
-长生命周期逻辑流启动后，通常就不再重新参与客户端负载均衡；服务端滚动发布、连接年龄和节点故障都会中断它。高可用要靠重连与恢复逻辑来保障，一条永久逻辑流撑不起来。
+长生命周期逻辑流启动后，通常就不再重新参与客户端负载均衡；服务端滚动发布、连接年龄和节点故障都会中断它。所以高可用要靠重连与恢复逻辑来保障，一条永久逻辑流撑不起来。
 
 ### 协议选型与兼容策略
 
@@ -365,11 +367,11 @@ gRPC 保活探测用 HTTP/2 `PING` 检查空闲连接。频率多高、没有活
 | 浏览器和第三方共同使用的公开接口 | REST / JSON，必要时另建 gRPC-Web 网关 | 调试、兼容、缓存和跨语言契约 |
 | 可延迟后台上报 | 批量 REST 或批量 RPC | WorkManager 约束、幂等、与交互流量隔离 |
 
-这张表给出的是候选方向，最终选择要靠设备与服务端的实验来定。协议选择还要计算安装包体积、适配成本、发布渠道和排障工具；一个小型低频接口即使能用 gRPC 或 HTTP/3，新增依赖与运维成本也未必划算。
+这张表给出的是候选方向，最终选择我们靠设备与服务端的实验来定。协议选择还要计算安装包体积、适配成本、发布渠道和排障工具；一个小型低频接口即使能用 gRPC 或 HTTP/3，新增依赖与运维成本也未必划算。
 
 #### 协议回退与业务回退
 
-HTTP/3 到 HTTP/2、HTTP/2 到 HTTP/1.1 的回退，是同一 HTTP 语义下的传输协商，成熟客户端能根据服务端和网络条件自己完成。应用要做的是记录最终协议和错误，每次 QUIC 失败都手写另一遍请求没有必要。
+选好之后还要想回退。HTTP/3 到 HTTP/2、HTTP/2 到 HTTP/1.1 的回退，是同一 HTTP 语义下的传输协商，成熟客户端能根据服务端和网络条件自己完成。应用要做的只是记录最终协议和错误，每次 QUIC 失败都手写另一遍请求没有必要。
 
 gRPC 到 REST 则是两套接口契约，协议层不会自动回退，只有业务明确维护双路径时才谈得上使用，而且两条路径必须共享：
 
@@ -383,7 +385,7 @@ gRPC 到 REST 则是两套接口契约，协议层不会自动回退，只有业
 
 #### 更换传输实现时保持业务契约不变
 
-从 OkHttp 迁移到 HttpEngine/Cronet，或为 OkHttp 接入 Cronet 传输实现时，下面这份清单要逐项核对：
+从 OkHttp 迁移到 HttpEngine/Cronet，或为 OkHttp 接入 Cronet 传输实现时，我们要把下面这份清单逐项核对：
 
 - `Authorization`、Cookie、跨服务关联一次调用的追踪标识（trace ID）、实验首部和 `User-Agent`。
 - Network Security Config（Android 网络安全配置）、证书或公钥固定、用户安装的 CA（证书颁发机构）证书、系统代理、应用代理和 VPN。
@@ -391,13 +393,13 @@ gRPC 到 REST 则是两套接口契约，协议层不会自动回退，只有业
 - 重定向、上传重放、取消、超时和后台生命周期。
 - 压缩、字节统计、错误分类和敏感字段脱敏。
 
-协议实验期间，接口语义、服务端业务逻辑和缓存策略保持稳定；多项改动同时发布，归因就被破坏了。
+协议实验期间，接口语义、服务端业务逻辑和缓存策略要保持稳定；多项改动同时发布，归因就被破坏了。
 
 ### 协议实验与观测
 
-#### 各客户端公开指标不同
+#### 各客户端公开的指标
 
-各客户端公开的指标并不对等，我们列成下表：
+各客户端公开的指标有多有少，我们列成下表：
 
 | 客户端 | 基础可观测信息 | 限制 |
 | --- | --- | --- |
@@ -406,11 +408,11 @@ gRPC 到 REST 则是两套接口契约，协议层不会自动回退，只有业
 | Cronet 库 | 实现提供方给出的请求完成信息、NetLog（Chromium 网络诊断日志）与回调 | 能力随 Cronet 版本和集成方式变化 |
 | gRPC | 方法、状态码、截止时间、元数据、逻辑调用和每次尝试 | 还需与所用传输实现的连接指标关联 |
 
-最终协商是 HTTP/2，客户端可能压根没尝试过 HTTP/3。要区分“未发现 HTTP/3”“UDP 不通”“QUIC 握手失败”和“策略未启用”，要靠底层日志或可靠的连接尝试指标；拿不到这些数据时，把记录标成最终协议就好，写成“HTTP/3 回退”反而误导。
+读这张表时注意一个陷阱：最终协商是 HTTP/2，客户端可能压根没尝试过 HTTP/3。要区分“未发现 HTTP/3”“UDP 不通”“QUIC 握手失败”和“策略未启用”，要靠底层日志或可靠的连接尝试指标；拿不到这些数据时，把记录标成最终协议就好，写成“HTTP/3 回退”反而误导。
 
 #### 实验单位与分层
 
-协议实验要稳定地按用户或设备分组，并限制到明确的主机与接口。分析时至少按这些维度分层：
+协议实验要稳定地按用户或设备分组，并限制到明确的主机与接口。分析时我们至少按这些维度分层：
 
 - 最终协议、客户端实现与实现提供方版本。
 - 默认网络变化序号、传输类型、计费属性、VPN 和代理。
@@ -419,7 +421,7 @@ gRPC 到 REST 则是两套接口契约，协议层不会自动回退，只有业
 - HTTP 或 gRPC 错误、取消、重试尝试与最终成功率。
 - 前台交互、后台任务、媒体传输和切网场景。
 
-比较中位数和高分位延迟，同时观察错误率、取消率、字节量与电量。把连接状态、CDN 节点、服务端版本和缓存命中分好层，平均值的变化才能归到协议上。
+比较中位数和高分位延迟，同时观察错误率、取消率、字节量与电量。我们先把连接状态、CDN 节点、服务端版本和缓存命中分好层，平均值的变化才能归到协议上。
 
 分批实验的开关要支持按主机、接口、网络类型、客户端版本和应用版本关闭。关闭实验、恢复原传输实现时，只改变传输选择，正在执行写操作的幂等状态要原样保住。
 
@@ -443,7 +445,7 @@ gRPC 到 REST 则是两套接口契约，协议层不会自动回退，只有业
 
 ### 协议与 RPC 小结
 
-HTTP/2、HTTP/3 和 gRPC 分别改变连接复用、传输恢复和调用契约，收益要按上面这些维度验证，光看协议名称定不下来。选型时固定客户端实现、最终协商协议、缓存与连接状态，再同时验证流量控制、截止时间、幂等重试、切网和后台生命周期。
+HTTP/2、HTTP/3 和 gRPC 分别改变连接复用、传输恢复和调用契约，收益要按上面这些维度验证，光看协议名称定不下来。我们选型时固定客户端实现、最终协商协议、缓存与连接状态，再同时验证流量控制、截止时间、幂等重试、切网和后台生命周期。
 
 ### 源码与规范依据
 
@@ -485,13 +487,13 @@ HTTP/2、HTTP/3 和 gRPC 分别改变连接复用、传输恢复和调用契约�
 
 ## ECH、DNS HTTPS 记录与回退
 
-传输协议定了之后，剩下的隐私问题集中在 TLS ClientHello 上，这就是 ECH 的位置。它要生效，客户端支持、DNS 结果和服务端配置必须同时满足；失败路径上，还要保留可控的回退。
+传输协议定了之后，剩下的隐私问题集中在 TLS ClientHello 上，这就是 ECH 的位置。它要生效，客户端支持、DNS 结果和服务端配置必须同时满足；这三处任何一处没对上，连接都要有一条可控的回退路径。这一节我们沿着策略、DNS、握手、服务端协商的顺序走一遍，最后看失败怎么判。
 
 ### 适配范围
 
 Android 17 / API 37 为网络库提供了加密客户端问候（Encrypted Client Hello，ECH）所需的接口，覆盖 DNS、TLS 和按域名的策略。ECH 加密的是 TLS 初始握手中的敏感字段，主要是服务器名称指示（Server Name Indication，SNI）。
 
-`domainEncryption` 是 Android 网络安全配置里的一个 XML 元素。应用把 `targetSdkVersion` 设为 37 后，它的默认模式从 `disabled` 变成 `enabled`；这个默认值表达的只是应用策略。
+策略通过 `domainEncryption` 声明，它是 Android 网络安全配置里的一个 XML 元素。应用把 `targetSdkVersion` 设为 37 后，它的默认模式从 `disabled` 变成 `enabled`；这个默认值表达的只是应用策略。
 
 默认值之外，网络库仍要读取策略、从 DNS 的 HTTPS 资源记录取得 ECH 配置，并在 TLS 握手中应用。用平台 TLS 提供方（provider，Java 安全框架中的 TLS 实现组件）的网络库可以调 Android 17 新增的接口，自带 TLS 实现的网络库要做等价处理。服务端一侧，则要支持 RFC 9849。
 
@@ -503,7 +505,7 @@ Android 17 / API 37 为网络库提供了加密客户端问候（Encrypted Clien
 - 没有 ECH 配置、配置失配、代理拦截和证书透明度（CT）失败时分别发生什么。
 - 连接复用、DNS 等待和协议切换是否改变业务耗时。
 
-源码层面，ECH 的 Android 实现在用户空间的 DNS 与 TLS 组件里，没有供应用调用的内核接口。TLS 1.3、证书链、连接池和 HTTP/2、HTTP/3 的原理见 12.1、24.5 与本章前文。
+源码层面，ECH 的 Android 实现全部在用户空间的 DNS 与 TLS 组件里，应用能调用的接口也都在这一层，内核里没有供应用调用的 ECH 接口。TLS 1.3、证书链、连接池和 HTTP/2、HTTP/3 的原理见 12.1、24.5 与本章前文。
 
 ### ECH 的 Android 17 适配路径
 
@@ -520,7 +522,7 @@ ECH 保护的是握手中的特定字段，下面这几处它管不到，评估�
 所以 ECH 做到的是：网络库和服务端完成协商后，ClientHello 内的真实 SNI 等字段被加密，网络中间设备直接读取这些字段的能力被降低——域名对全部观察者隐身是做不到的。[RFC 9849](https://www.rfc-editor.org/rfc/rfc9849) 给出 ECH 协议细节，[RFC 9460](https://www.rfc-editor.org/rfc/rfc9460) 定义 HTTPS 与服务绑定（SVCB）资源记录。
 
 
-走 Android 17 平台 API 接入 ECH 的网络库，处理顺序如下：
+走平台 API 接入 ECH 的网络库，要按下面的顺序处理：
 
 1. 网络库通过 `NetworkSecurityPolicy.getDomainEncryptionMode(hostname)` 读取应用对目标域名的策略。
 2. 网络库通过 `DnsResolver` 并发查询 IPv4 地址记录（A）、IPv6 地址记录（AAAA）和 HTTPS 记录，得到描述候选连接端点的 `HttpsEndpoint`。
@@ -528,7 +530,7 @@ ECH 保护的是握手中的特定字段，下面这几处它管不到，评估�
 4. 网络库在握手开始前调用 `SSLSockets.setEchConfigList()` 或 `SSLEngines.setEchConfigList()`。
 5. 平台 TLS 实现发送 ECH ClientHello；服务端接受配置，或返回配置失配及可选的重试配置。
 
-`domainEncryption` 给到的只是按域名策略，网络库该做的 DNS 查询、握手配置和失配处理一样少不了；Android 官方文档也把网络库已接入 ECH 列为生效前提。
+走完上面的顺序，`domainEncryption` 给到的只是按域名策略，网络库该做的 DNS 查询、握手配置和失配处理一样少不了；Android 官方文档也把网络库已接入 ECH 列为生效前提。
 
 
 ### 在网络安全配置中声明 `domainEncryption`
@@ -560,10 +562,12 @@ Android 17 正式版的 XML 语法只接受两个值：
 | `enabled` | 握手获得 ECH 配置时使用 ECH；没有配置时启用 ECH GREASE |
 | `disabled` | 不使用 ECH，也不使用 ECH GREASE |
 
-`NetworkSecurityPolicy` 的公开常量里还有 `DOMAIN_ENCRYPTION_MODE_OPPORTUNISTIC` 和 `DOMAIN_ENCRYPTION_MODE_UNKNOWN`：`OPPORTUNISTIC` 表示有服务端配置时尝试 ECH、没有配置时不发送 GREASE；`UNKNOWN` 要求网络库退回普通 TLS。这两个值是网络库读策略时可能遇到的 API 值，XML 语法并不接受它们，`mode="opportunistic"` 写进配置是无效的。 本段描述的是固定 API 37 / r1 的模式边界；当前 API 参考还列出了 37.2 / C Extension 24 新增的 `DOMAIN_ENCRYPTION_MODE_REQUIRED`（无法启用 ECH 时连接失败），并在 37.2 弃用 `OPPORTUNISTIC`。这些后续 API 不能反推 r1 XML 已支持新模式；需要强制加密的库还必须按实际版本适配新策略，不能把未知返回值自动当作普通 TLS 回退。下方诊断函数只打印策略，不执行握手策略。
+`NetworkSecurityPolicy` 的公开常量里还有 `DOMAIN_ENCRYPTION_MODE_OPPORTUNISTIC` 和 `DOMAIN_ENCRYPTION_MODE_UNKNOWN`：`OPPORTUNISTIC` 表示有服务端配置时尝试 ECH、没有配置时不发送 GREASE；`UNKNOWN` 要求网络库退回普通 TLS。这两个值是网络库读策略时可能遇到的 API 值，XML 语法只认上表两个值，`mode="opportunistic"` 写进配置是无效的。
+
+上面说的是固定 API 37 / r1 的模式取值；当前 API 参考还列出了 37.2 / C Extension 24 新增的 `DOMAIN_ENCRYPTION_MODE_REQUIRED`（ECH 必须启用，启用不了就连接失败），并在 37.2 弃用 `OPPORTUNISTIC`。这些后续 API 只对各自版本有效，r1 的 XML 仍以上表两个值为准；需要强制加密的库还要按实际版本适配新策略，遇到未知返回值时按明确的规则处理，而不是自动退回普通 TLS。下方诊断函数只打印策略，不执行握手策略。
 
 
-要确认某个主机名经过 Network Security Configuration 匹配后拿到的策略值，可以用这段诊断函数：
+要确认某个主机名经过 Network Security Configuration 匹配后拿到的策略值，我们可以用这段诊断函数：
 
 ```kotlin
 @RequiresApi(37)
@@ -587,13 +591,13 @@ fun domainEncryptionMode(hostname: String): String {
 
 ### Android 17 API 与源码位置
 
-`DnsResolver` 在 API 37 增加了返回 `HttpsEndpoint` 的查询重载：并发发出 A、AAAA 和 HTTPS 查询，调用方可以用 `httpsTimeoutMillis` 指定地址记录完成后还要等多久 HTTPS 记录。同在 API 37，`DnsResolver.getInstance()` 已废弃，新代码改用接收 `Context` 与 `Looper` 的构造函数。
+先看 DNS 这一侧。`DnsResolver` 在 API 37 增加了返回 `HttpsEndpoint` 的查询重载：并发发出 A、AAAA 和 HTTPS 查询，调用方可以用 `httpsTimeoutMillis` 指定地址记录完成后还要等多久 HTTPS 记录。同在 API 37，`DnsResolver.getInstance()` 已废弃，新代码改用接收 `Context` 与 `Looper` 的构造函数。
 
-`HttpsRecord` 表示 RFC 9460 的 HTTPS 记录。`priority == 0` 是别名模式（AliasMode），只把查询指向另一个名称，不带 IP 提示、端口、ALPN（Application-Layer Protocol Negotiation，TLS 握手中的应用层协议协商） 或 ECH 配置；其他优先级是服务模式（ServiceMode），可以携带连接参数——ALPN 用来声明 HTTP/1.1、HTTP/2 等可选上层协议。`getEchConfigList()` 可能返回 `null`，ECH 配置二进制格式无效时会抛出 `InvalidEchDataException`。
+查回来的 `HttpsRecord` 表示 RFC 9460 的 HTTPS 记录，先看它的优先级。`priority == 0` 是别名模式（AliasMode），只把查询指向另一个名称，不带 IP 提示、端口、ALPN（Application-Layer Protocol Negotiation，TLS 握手中的应用层协议协商） 或 ECH 配置；其他优先级是服务模式（ServiceMode），可以携带连接参数——ALPN 用来声明 HTTP/1.1、HTTP/2 等可选上层协议。我们要的 ECH 配置从服务模式记录里取：`getEchConfigList()` 可能返回 `null`，ECH 配置二进制格式无效时会抛出 `InvalidEchDataException`。
 
-`SSLSocket` 封装基于套接字（socket）的 TLS 连接，`SSLEngine` 提供不直接绑定套接字的 TLS 状态机。`SSLSockets.setEchConfigList()` 和 `SSLEngines.setEchConfigList()` 要在握手开始前调用，而且只接受平台 TLS 实现创建的对应对象——自带 BoringSSL、OpenSSL 等 TLS 库，或自带 QUIC 实现的 SDK，不会因为应用加了 XML 就自动执行这些 API。
+再看 TLS 这一侧。`SSLSocket` 封装基于套接字（socket）的 TLS 连接，`SSLEngine` 提供不直接绑定套接字的 TLS 状态机。`SSLSockets.setEchConfigList()` 和 `SSLEngines.setEchConfigList()` 要在握手开始前调用，而且只接受平台 TLS 实现创建的对应对象——自带 BoringSSL、OpenSSL 等 TLS 库，或自带 QUIC 实现的 SDK，不会因为应用加了 XML 就自动执行这些 API，这部分要由库自己完成等价处理。
 
-在 `android-17.0.0_r1` 中可以直接核对这些实现：
+我们可以在 `android-17.0.0_r1` 中直接核对这些实现：
 
 - [`DnsResolver.java`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/DnsResolver.java) 发起 A、AAAA 与 HTTPS 查询，并构建 `HttpsEndpoint`。
 - [`HttpsRecord.java`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/dns/HttpsRecord.java) 解析 `EchConfigList`。
@@ -602,9 +606,9 @@ fun domainEncryptionMode(hostname: String): String {
 
 对应用来说，通常没必要重写这套解析与重试逻辑。自定义网络库确要接入时，要完整处理 `HttpsEndpoint` 选择、平台 TLS 对象检查、握手前配置、取消、超时和配置失配；只把一段 ECH 字节交给套接字，换不来安全的协商与重试。
 
-### 网络库支持状态要按版本核对
+### 各网络库的 ECH 支持状态
 
-Android 17 [行为变更页面](https://developer.android.com/about/versions/17/behavior-changes-17#ech) 把 HttpEngine、WebView 与 OkHttp 列为网络库示例，同时明确 ECH 只在网络库已集成支持时生效。页面列的是库名，应用当前安装或依赖的版本支持到什么程度，要按版本核对。
+Android 17 [行为变更页面](https://developer.android.com/about/versions/17/behavior-changes-17#ech) 把 HttpEngine、WebView 与 OkHttp 列为网络库示例，同时明确 ECH 只在网络库已集成支持时生效。页面列的是库名，应用当前安装或依赖的版本支持到什么程度，我们要按版本核对。
 
 下表保留可追溯的提交与固定标签，同时补充截至 2026-10-25 已发布制品的状态；固定基线与最新依赖版本分别判断：
 
@@ -622,7 +626,7 @@ HTTPDNS 这类通过 HTTP 请求调用第三方 DNS 服务、绕开系统解析�
 
 ### 失败与回退判定
 
-ECH 失败要按发生阶段分类。表中用到的缓存生存时间（time to live，TTL）表示 DNS 记录可以缓存多久。
+ECH 失败要按发生阶段分类，下表按现象列出可能原因和核对动作。表中用到的缓存生存时间（time to live，TTL）表示 DNS 记录可以缓存多久。
 
 | 现象 | 可能原因 | 核对动作 |
 | --- | --- | --- |
@@ -643,13 +647,13 @@ ECH 失败要按发生阶段分类。表中用到的缓存生存时间（time to
 
 图：先认证公开名称，再解释重试配置；配置轮换、DNS TTL 和总预算共同约束恢复。
 
-还要把 CT 和 ECH 分开：Android 17 对 `targetSdkVersion 37` 及以上的应用默认启用证书透明度（Certificate Transparency，CT），证书颁发机构（CA）签发证书后，签名证书时间戳（SCT）可以证明该证书已提交到 CT 日志。CT 与 ECH 都可能表现为 TLS 失败，但校验阶段不同——用系统 CA 时核对 SCT 与 CT 策略；用用户 CA 或应用内嵌 CA 时，网络安全配置可能因信任锚不是系统 CA 而关闭 CT，除非域名规则显式启用。禁用 ECH 不会改变证书链或 CT 的结果。
+排查时还要把 CT 和 ECH 分开：Android 17 对 `targetSdkVersion 37` 及以上的应用默认启用证书透明度（Certificate Transparency，CT），证书颁发机构（CA）签发证书后，签名证书时间戳（SCT）可以证明该证书已提交到 CT 日志。CT 与 ECH 都可能表现为 TLS 失败，但校验阶段不同——用系统 CA 时核对 SCT 与 CT 策略；用用户 CA 或应用内嵌 CA 时，网络安全配置可能因信任锚不是系统 CA 而关闭 CT，除非域名规则显式启用。所以禁用 ECH 之后，证书链或 CT 的结果会保持原样。
 
 `domainEncryption` 位于 APK 的资源 XML 里，普通远程配置改不动它：要把某个域名改成 `disabled`，通常得发布新版本。网络库自带的策略开关属于另一套配置，它和平台策略谁优先，必须先确认清楚；要即时生效的远程开关，得在 XML 之外另找。
 
 ### 性能观测方法
 
-ECH 的耗时影响可能来自几处：HTTPS DNS 查询等待、配置失配后的新连接、TLS 计算和连接复用变化。不同设备与网络的结果差异很大，耗时要看实测分布，固定毫秒数只能当参考。
+ECH 的耗时影响可能来自几处：HTTPS DNS 查询等待、配置失配后的新连接、TLS 计算和连接复用变化。不同设备与网络的结果差异很大，所以我们评估耗时用的是实测分布，固定毫秒数只能当参考。
 
 | 阶段 | 建议记录 | 解释限制 |
 | --- | --- | --- |
@@ -659,7 +663,7 @@ ECH 的耗时影响可能来自几处：HTTPS DNS 查询等待、配置失配后
 | 连接池 | 新建连接率、复用率、HTTP/2 流与 HTTP/3 会话 | 已复用连接不会重新执行完整握手 |
 | 业务 | 首包、关键接口分位数、页面首屏、媒体首缓冲 | 同时记录网络类型、代理、VPN、地域与运营商 |
 
-`DnsResolver` 的三个等待模式各有代价：`HTTPS_QUERY_WAIT_NONE` 在地址查询完成后立即回调，哪怕 HTTPS 查询还没返回，官方不建议用在安全或延迟敏感场景；`HTTPS_QUERY_WAIT_UNTIL_TIMEOUT` 等待 HTTPS 查询完成或超时，在丢弃 HTTPS 查询的网络里可能增加延迟。网络库通常从 `HTTPS_QUERY_WAIT_AUTO` 起步、按实测调整，应用别随意覆盖这个内部选择。
+`DnsResolver` 的三个等待模式各有代价：`HTTPS_QUERY_WAIT_NONE` 在地址查询完成后立即回调，哪怕 HTTPS 查询还没返回，官方不建议用在安全或延迟敏感场景；`HTTPS_QUERY_WAIT_UNTIL_TIMEOUT` 等待 HTTPS 查询完成或超时，在丢弃 HTTPS 查询的网络里可能增加延迟。网络库通常从 `HTTPS_QUERY_WAIT_AUTO` 起步、按实测调整，应用要改这个内部选择之前，先有实测依据。
 
 <!-- gracker-diagram: a266-14-https-dns-wait -->
 ![A/AAAA与HTTPS查询的等待边界](../../assets/diagrams/ch24/a266-14-https-dns-wait.png)
@@ -672,13 +676,13 @@ ECH 的耗时影响可能来自几处：HTTPS DNS 查询等待、配置失配后
 dig HTTPS api.example.com +short
 ```
 
-命令结果只说明当前电脑所用解析器返回了哪些 HTTPS 记录，不能独立证明权威发布正确，也代表不了 Android 设备在蜂窝网络、Private DNS、VPN 或 HTTPDNS 下拿到的答案。Private DNS 是 Android 的系统级加密 DNS 设置，VPN 也可能接管解析路径。因此权威 DNS 发布、设备解析日志与 TLS 服务端的 ECH 接受状态要分别核对，并关联缓存 TTL 与配置版本。
+命令结果只说明当前电脑所用解析器返回了哪些 HTTPS 记录；权威发布是否正确，Android 设备在蜂窝网络、Private DNS、VPN 或 HTTPDNS 下拿到的是什么答案，都要另外确认。Private DNS 是 Android 的系统级加密 DNS 设置，VPN 也可能接管解析路径。因此权威 DNS 发布、设备解析日志与 TLS 服务端的 ECH 接受状态要分别核对，并关联缓存 TTL 与配置版本。
 
-抓包能看到有没有形似 ECH 的扩展、连接重试和协议选择，有效 ECH 与 GREASE 的区分要靠网络库或服务端的状态，从 ECH 中恢复内层 SNI 这条路也别走。业务性能数据还是要来自网络库事件、应用 trace 与服务端日志。
+抓包能看到有没有形似 ECH 的扩展、连接重试和协议选择，有效 ECH 与 GREASE 的区分要靠网络库或服务端的状态；至于从 ECH 中恢复内层 SNI，这条路就别走了。业务性能数据还是要来自网络库事件、应用 trace 与服务端日志。
 
 ### 分阶段发布策略
 
-分阶段发布前先核对这些条件，XML 已配置只是其中一项：
+分阶段发布前我们先核对这些条件，XML 已配置只是其中一项：
 
 - 固定网络库、WebView 实现、TLS 实现和 Android 17 构建版本。
 - 确认库版本包含策略读取、HTTPS DNS 查询、握手配置与失配重试。
@@ -702,13 +706,13 @@ dig HTTPS api.example.com +short
 
 ### 与 12.1 TLS 性能章节的分工
 
-分工上，12.1 解释 TLS 1.3、证书、CT、SNI、混合公钥加密（HPKE）、会话恢复和安全连接成本；ECH 使用 HPKE 加密 ClientHello 内层。本节管的是 Android 17 的按域名策略、配置获取和接入验证，握手耗时、证书链和 0-RTT 等问题仍按 12.1 的方法分析——0-RTT 指恢复会话时在完整握手结束前发送早期数据。
+分工上，12.1 解释 TLS 1.3、证书、CT、SNI、混合公钥加密（HPKE）、会话恢复和安全连接成本；ECH 使用 HPKE 加密 ClientHello 内层。本节管的是按域名策略、配置获取和接入验证；握手耗时、证书链和 0-RTT 等问题，我们仍按 12.1 的方法分析——0-RTT 指恢复会话时在完整握手结束前发送早期数据。
 
 ### 与 24.9 本地网络权限适配的关系
 
 24.9 处理 Android 17 `ACCESS_LOCAL_NETWORK`、局域网设备发现、Google Cast、物联网设备与本地 HTTP 服务；本节主要讨论 ECH 与网络安全配置的公网 HTTPS 路径。ECH 并不天然排除私网域名，私网 HTTPS 也可能先受本地网络权限约束，再进入 DNS、证书与 ECH 协商，因此按实际失败阶段分层定位。
 
-判断顺序可以很直接：公网域名的 TLS 握手失败，查 DNS HTTPS 记录、ECH、CT、证书与协议回退；RFC 1918 私有 IPv4 地址、仅在当前网段有效的地址、`.local`、组播 DNS（mDNS）、简单服务发现协议（SSDP）和本地 HTTP 服务失败，先查本地网络权限。工单里记下目标地址类别和失败阶段，可以避免把权限拒绝误报成 TLS 问题。
+判断顺序可以很直接：公网域名的 TLS 握手失败，查 DNS HTTPS 记录、ECH、CT、证书与协议回退；RFC 1918 私有 IPv4 地址、仅在当前网段有效的地址、`.local`、组播 DNS（mDNS）、简单服务发现协议（SSDP）和本地 HTTP 服务失败，先查本地网络权限。工单里我们记下目标地址类别和失败阶段，就能避免把权限拒绝误报成 TLS 问题。
 
 ### ECH 小结
 
@@ -720,4 +724,4 @@ dig HTTPS api.example.com +short
 
 协议优化的顺序是：先定请求与流的语义，再选能稳定提供相应能力的客户端、服务端和网络路径。HTTP/2 多路复用、HTTP/3/QUIC、gRPC 流与 ECH，都要拿实际协商、错误阶段和业务完成结果来验收——配置存在，离能力生效还差着验证这一步。
 
-ECH 站在 DNS HTTPS 记录、网络安全策略和 TLS 握手的交界上，加密 DNS、证书验证和业务容灾仍要各自做好。协议升级与 ECH 发布都按主机和场景分批，保留 TCP/普通 TLS 的安全回退，多项网络栈变化不要放进同一次实验。
+ECH 站在 DNS HTTPS 记录、网络安全策略和 TLS 握手的交界上，加密 DNS、证书验证和业务容灾仍要各自做好。协议升级与 ECH 发布都按主机和场景分批，保留 TCP/普通 TLS 的安全回退；多项网络栈变化，我们别放进同一次实验。
