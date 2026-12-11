@@ -176,9 +176,9 @@ flowchart LR
     C -. "present fence / layer release fences" .-> T
 ```
 
-这张图上有两件事要先说清楚。其一，SurfaceFlinger 面前只有 Layer 与 Display，App 内部的 View 或 Compose 节点在这里看不到身影；其二，同一帧里设备合成与客户端合成可以并存，RenderEngine 先生成 client target，HWC 再把它与可由设备处理的 Layer 一起提交显示。
+这张图上有两件事我们要先说清楚。其一，SurfaceFlinger 面前只有 Layer 与 Display，App 内部的 View 或 Compose 节点在这里看不到身影；其二，同一帧里设备合成与客户端合成可以并存，RenderEngine 先生成 client target，HWC 再把它与可由设备处理的 Layer 一起提交显示。
 
-Android 12 的 `INVALIDATE/REFRESH` 只用于解释旧 Trace，Android 13 之后按 `commit`（准备本帧合成状态）/`composite` 主线阅读。
+读 Trace 之前先确认版本：Android 12 的 `INVALIDATE/REFRESH` 只用于解释旧 Trace，Android 13 之后按 `commit`（准备本帧合成状态）/`composite` 主线阅读。
 
 ### 四项核心职责
 
@@ -186,7 +186,7 @@ Android 12 的 `INVALIDATE/REFRESH` 只用于解释旧 Trace，Android 13 之后
 
 来自应用、WindowManager、WM Shell、SystemUI、媒体组件的 `SurfaceControl.Transaction` 最终进入 SurfaceFlinger。Transaction 可以同时修改多个 Layer 的 buffer、位置、裁剪、alpha（透明度）、可见性、父子关系、z-order（前后显示顺序）、dataspace（色彩空间与传递特性等颜色描述） 和 frame timeline 信息。
 
-FrontEnd 把客户端请求整理成服务器侧状态：
+FrontEnd 把客户端请求整理成服务器侧状态，我们跟踪 transaction 时按下面几个对象来分：
 
 - `TransactionHandler` 收集并筛选可提交的 transaction；
 - `LayerLifecycleManager` 维护 `RequestedLayerState` 与 Layer 生命周期；
@@ -206,9 +206,9 @@ SurfaceFlinger 还创建 DisplayEventConnection，让应用侧 Choreographer 等
 
 #### 3. 为每个 Display 选择并执行合成方案
 
-FrontEnd snapshot 记录的是全局 Layer 状态，CompositionEngine 的 Output 则面向具体 Display：把 snapshot 落到某个 Display 上时，要按 layer stack（分配给某个显示输出的一组 Layer）、projection（从 Layer 空间映射到 Display 的变换）、可见区域、damage（本帧发生变化的区域）、色彩与输出能力构造该 Display 的 OutputLayer 集合，再与 HWC 协商 CLIENT/DEVICE 等 composition type（合成类型）。
+FrontEnd snapshot 记录的是全局 Layer 状态，CompositionEngine 的 Output 则面向具体 Display。把 snapshot 落到某个 Display 上时，要按 layer stack（分配给某个显示输出的一组 Layer）、projection（从 Layer 空间映射到 Display 的变换）、可见区域、damage（本帧发生变化的区域）、色彩与输出能力构造该 Display 的 OutputLayer 集合，然后与 HWC 协商 CLIENT/DEVICE 等 composition type（合成类型）。
 
-同一个 Layer 可能经镜像或虚拟显示出现在多个 Output。每个物理 Display 有自己的 frame target（目标显示帧）、HWC state、present fence 和 deadline，外接屏要用它自己的数据来解释，默认屏的结果照搬不过去。
+同一个 Layer 可能经镜像或虚拟显示出现在多个 Output，所以每个物理 Display 有自己的 frame target（目标显示帧）、HWC state、present fence 和 deadline。我们分析外接屏时按它自己的数据解释，默认屏的结论只在默认屏上成立。
 
 #### 4. 跟踪 buffer、fence 与 FrameTimeline
 
@@ -229,7 +229,7 @@ SurfaceFlinger 需要知道：
 
 普通 Activity 的整棵 View 树通常绘制进一个 App Window buffer，SurfaceFlinger 看到的是宿主窗口 Layer。`SurfaceView`、视频、相机、壁纸、系统栏、输入法、截图动画可能各自引入 Layer；transition leash（窗口过渡期间临时承载动画的父 Layer）和 display（显示设备） decoration（圆角遮罩等显示装饰）这两类也可能带来额外的 Layer。
 
-`SurfaceView` 还可能维护容器 Layer、BLAST buffer Layer 和背景 color Layer。Layer 数量增加只说明 SurfaceControl 层级发生了变化，要确认来源，还要结合 owner（创建该 Layer 的进程） pid/uid（创建者的进程与用户标识）、parent、layer stack (图层栈)、buffer 和 transaction。
+`SurfaceView` 还可能维护容器 Layer、BLAST buffer Layer 和背景 color Layer。Layer 数量增加只说明 SurfaceControl 层级发生了变化；我们要确认来源，还得结合 owner（创建该 Layer 的进程） pid/uid（创建者的进程与用户标识）、parent、layer stack (图层栈)、buffer 和 transaction。
 
 #### z-order 是层级遍历结果
 
@@ -241,7 +241,7 @@ FrontEnd README 对绘制顺序给出了明确规则：
 - 非负 z 子节点位于 parent 上方；
 - 相同 z 值还需要稳定的次序；要控制关键遮挡关系，用明确且唯一的 z 值安排，比依赖创建先后可靠。
 
-下面的伪代码用于说明从底到顶的遍历：
+我们用下面的伪代码说明从底到顶的遍历：
 
 ```text
 traverseBottomToTop(node):
@@ -268,11 +268,11 @@ Transaction 把一组 Layer 修改作为一个提交单元。合并操作具有�
 
 readiness（可提交条件）判断会考虑 fence、present time、barrier (屏障依赖)与 unsignaled（acquire fence 尚未触发）buffer。显式 transaction token barrier 的默认 TTL（依赖的最长保留时间）是 5 秒；buffer frame barrier 则使用独立的 4 秒超时，后文分别说明。
 
-这里的 lockless queue 只描述 transaction 入队结构。SurfaceFlinger 主流程仍会在 snapshot、display state（显示设备状态） 和 legacy 互操作处使用相应锁；要判断 commit 全程的加锁情况，还得回到这些具体位置看。
+这里的 lockless queue 只描述 transaction 入队结构，SurfaceFlinger 主流程仍会在 snapshot、display state（显示设备状态） 和 legacy 互操作处使用相应锁。所以要判断 commit 全程的加锁情况，我们得回到这些具体位置看。
 
 #### 原子提交与像素可读
 
-一笔 transaction 可以原子地表达“新 buffer、位置和裁剪一起生效”。buffer 的 Producer 仍可能异步写入，acquire fence 负责保护内容。Android 13 起支持受限的 unsignaled（acquire fence 尚未触发） buffer latch（fence 尚未 signal 时提前接纳 buffer） 模式：满足策略条件的简单更新可以先推进 transaction readiness（事务就绪性），但 RenderEngine/HWC 真正读取内容前仍要等 acquire fence signal。
+一笔 transaction 可以原子地表达“新 buffer、位置和裁剪一起生效”。buffer 的 Producer 仍可能异步写入，acquire fence 负责保护内容。Android 13 起支持受限的 unsignaled 模式下的 buffer latch（fence 尚未 signal 时提前接纳 buffer）：满足策略条件的简单更新可以先推进 transaction readiness（事务就绪性），但 RenderEngine/HWC 真正读取内容前仍要等 acquire fence signal。
 
 BLASTBufferQueue 的同步 transaction、WMS transition sync（WindowManager 为窗口过渡组织的同步）与应用的 `SurfaceSyncGroup`（应用侧把多个 Surface 更新纳入同一同步组的接口）覆盖的参与者和等待条件不同，也可能在同一次更新中配合使用。排查跨窗口动画时，我们先确认哪些 Surface 被加入同步组，再检查 transaction barrier、buffer readiness（就绪判断）和 callback；屏幕上同时移动的 Surface，未必自动属于同一同步事务。
 
@@ -284,9 +284,9 @@ Android 11 的 AOSP 已包含 BLASTBufferQueue 和 ViewRootImpl 的可选窗口�
 
 BLAST 把 BufferQueue Consumer 与 `SurfaceControl.Transaction` 结合，使 buffer、frame number（Producer 为 buffer 分配的递增帧号）、dataspace、damage、transform（旋转、缩放等几何变换）和窗口几何状态可以按同一帧语义提交。Android 12 的 FrameTimeline、VSync ID、expected/actual present 则让 buffer transaction 与显示帧更容易对齐。
 
-#### Android 17 标准窗口链
+#### 标准窗口链
 
-标准 App Window 通常沿下面的顺序进入 SurfaceFlinger：
+标准 App Window 通常沿下面的顺序进入 SurfaceFlinger，我们先看完整路径：
 
 ```text
 App RenderThread / Producer
@@ -303,11 +303,11 @@ App RenderThread / Producer
           RequestedLayerState / LayerSnapshot
 ```
 
-普通 BLAST 窗口中的 BufferQueue acquire 常发生在应用进程的 BLAST Consumer，SurfaceFlinger 接收带 buffer 和 fence 的 transaction。把所有现代窗口都写成“SurfaceFlinger 直接调用 BufferQueue `acquireBuffer()`”会混淆进程与所有权。
+普通 BLAST 窗口中的 BufferQueue acquire 常发生在应用进程的 BLAST Consumer，SurfaceFlinger 接收带 buffer 和 fence 的 transaction。所以描述这条链时，我们写成“应用进程 acquire、SurfaceFlinger 收 transaction”；“SurfaceFlinger 直接调用 BufferQueue `acquireBuffer()`”这种写法把进程与所有权混在了一起。
 
 SurfaceFlinger 通过 release callback（释放回调）把 buffer 的释放信息和 release fence 返回 BLAST，再由 BLAST 把 fence 交回 BufferQueue 并释放对应的 `BufferItem`（BufferQueue 中记录 buffer、slot、fence 等信息的条目）。callback 到达时 fence 可能尚未 signal，BLAST 也可能为控制队列深度暂存释放项；Producer 再次写入前仍需满足 release fence。`queueBuffer()`、BLAST acquire、`BufferTX - <layerName>`（指定图层的待处理 buffer transaction）增加、SF latch、HWC present 与 release callback 各自对应不同的时间点，我们分析时要分开看。
 
-### Android 17 主循环：`onFrameSignal → commit → composite`
+### 主循环：`onFrameSignal → commit → composite`
 
 #### Scheduler 先按 Display 建立 FrameTarget
 
@@ -351,7 +351,7 @@ void Scheduler::onFrameSignal(ICompositor& compositor,
 }
 ```
 
-源码会分别处理 pacesetter 与 follower display 的 deadline、present fence backpressure（上次 present 尚未完成而形成的反压） 和 lockstep（多个 Display 需要同步推进） 条件。摘录省略了 follower 的循环判断；系统先生成 `FrameTargets`，`commit` 返回 `false` 时本轮不会进入 `composite`。
+源码会分别处理 pacesetter 与 follower display 的 deadline、present fence backpressure（上次 present 尚未完成而形成的反压） 和 lockstep（多个 Display 需要同步推进） 条件，摘录省略了 follower 的循环判断。读这段代码时我们先抓住顺序：系统先生成 `FrameTargets`；`commit` 返回 `false`，本轮就停在 commit，不进入 `composite`。
 
 #### `commit()`：准备本帧合成状态
 
@@ -368,7 +368,7 @@ void Scheduler::onFrameSignal(ICompositor& compositor,
 
 `updateLayerSnapshots()` 会执行 `TransactionHandler:flushTransactions`、`LayerLifecycleManager.applyTransactions()`（应用事务）、`LayerHierarchyBuilder.update()` 与 `LayerSnapshotBuilder:update`。commit 变长时，我们要先区分时间花在了哪：transaction 数量、Layer 创建销毁、hierarchy（层级）/geometry（层级或几何属性） 变化、buffer latch (把就绪 buffer 接入图层状态)，还是锁等待。
 
-`commit` 返回 `false` 可能只是本轮没有需要提交到显示的变化，也可能受 mode set 或 backpressure 分支影响；把它直接记成丢帧，结论下早了。
+看到 `commit` 返回 `false`，我们先分清是哪一种：可能只是本轮没有需要提交到显示的变化，也可能受 mode set 或 backpressure 分支影响；直接记成丢帧，结论就下早了。
 
 <!-- gracker-diagram: ch02-09-commit-composite -->
 ![每轮先建立 Display 目标，commit 决定是否合成](../../assets/diagrams/ch02/ch02-09-commit-composite.png)
@@ -387,15 +387,15 @@ void Scheduler::onFrameSignal(ICompositor& compositor,
 6. 需要 CLIENT 时由 RenderEngine 生成 client target；
 7. `presentFrameAndReleaseLayers()` 执行 present 并分发 fence。
 
-在特定条件下，GPU-backed virtual display composition（以 GPU 生成虚拟显示输出）可以放到后台执行器，但这条路径受功能开关、RenderEngine 是否支持 threaded（在独立线程执行） 执行、物理 Display 是否使用 client composition 等条件约束；描述它时，“特定条件下的并行”比“全部并行合成”准确。
+在特定条件下，GPU-backed virtual display composition（以 GPU 生成虚拟显示输出）可以放到后台执行器。这条路径受功能开关、RenderEngine 是否支持 threaded（在独立线程执行） 执行、物理 Display 是否使用 client composition 等条件约束，所以我们在笔记里写成“特定条件下的并行”，不写“全部并行合成”。
 
-### Android 12 与 Android 13+ 的主循环边界
+### Android 12 与 Android 13+ 的主循环差异
 
 #### Android 12：`INVALIDATE / REFRESH`
 
 `android-12.0.0_r1` 的 `SurfaceFlinger::onMessageReceived()` 处理 `MessageQueue::INVALIDATE` 与 `MessageQueue::REFRESH`。旧 Trace 中的 `onMessageInvalidate`、`onMessageRefresh`、`INVALIDATE` 和 `REFRESH` 属于这套消息模型。
 
-INVALIDATE 侧处理 transaction、Layer/buffer 状态和脏区；REFRESH 侧推进合成与 present。阅读 Android 12 源码或 Trace 时，应使用该版本的方法与 slice（时间片）。
+INVALIDATE 侧处理 transaction、Layer/buffer 状态和脏区；REFRESH 侧推进合成与 present。读 Android 12 的源码或 Trace 时，我们按该版本的方法与 slice（时间片）来找。
 
 #### Android 13 起：`commit / composite`
 
@@ -431,7 +431,7 @@ DEVICE composition 通常可以减少 SF 的 GPU client composition 工作，但
 <!-- gracker-diagram: ch02-09-mixed-composition -->
 ![同一显示帧可混合 CLIENT 与 DEVICE 内容](../../assets/diagrams/ch02/ch02-09-mixed-composition.png)
 
-图：HWC 协商出的 CLIENT 内容由 RenderEngine 合成到 client target，再与 DEVICE 等内容共同送到 HWC。每个输入仍需遵守 acquire fence。能否保持 DEVICE 取决于整屏属性与资源，不能按应用、控件名称或 Layer 数量永久分类。
+图：HWC 协商出的 CLIENT 内容由 RenderEngine 合成到 client target，再与 DEVICE 等内容共同送到 HWC。每个输入仍需遵守 acquire fence。能否保持 DEVICE 取决于整屏属性与资源；应用、控件名称和 Layer 数量都不是可以长期沿用的分类依据。
 
 #### 哪些因素会改变策略
 
@@ -448,11 +448,11 @@ DEVICE composition 通常可以减少 SF 的 GPU client composition 工作，但
 
 ### HWC 协商：validate、presentOrValidate 与 present
 
-#### Android 17 调用关系
+#### HWC 调用关系
 
 CompositionEngine 的 `Display::chooseCompositionStrategy()` 调用 `HWComposer::getDeviceCompositionChanges()`。后者根据当前是否已有 client composition 与 earliest-present（HWC 允许本帧最早 present 的时间） 条件，决定能否尝试 `presentOrValidate()`。
 
-下面的控制流用于避免重复计算 present 调用：
+我们用下面的控制流说明它怎样避免重复的 present 调用：
 
 ```text
 getDeviceCompositionChanges(display)
@@ -489,7 +489,7 @@ presentAndGetReleaseFences()
 
 `PresentSucceeded` 是 `presentOrValidate()` 的返回状态，表示 Composer HAL 已执行 present 分支并返回 fence；面板扫描是否完成，这个状态说明不了。普通 validate 分支要等 composition changes 被接受、client target 准备好之后，才调用 present。
 
-#### AIDL 与 HIDL 边界
+#### AIDL 与 HIDL 适配
 
 Android 13 起 Composer3 AIDL（Android Interface Definition Language，Android 接口定义语言） 进入平台主线，Android 17 的 SurfaceFlinger 仍通过 `ComposerHal` 抽象保留 AIDL/HIDL 适配实现；HIDL 是较早的 HAL 接口定义体系，设备实际使用哪条 vendor HAL 路径，要看 VINTF（vendor 接口兼容性清单）和运行时注册的服务。
 
@@ -530,7 +530,7 @@ Composer HAL / HWC
 1. Producer completion/acquire fence：新 buffer 何时可读；
 2. client-target acquire fence：HWC 何时可读取 RenderEngine 输出；
 3. Layer release fence：Consumer 何时不再使用对应 Layer buffer；
-4. Display present fence：物理显示开始呈现，或虚拟显示输出 buffer 写入完成的时间边界。
+4. Display present fence：物理显示开始呈现，或虚拟显示输出 buffer 写入完成的时刻。
 
 `hwcomposer2.h` 对物理显示的规定是：present fence 在本帧开始显现（video-mode 面板），或开始向面板内存传输（command-mode 面板）的 VSync 触发。虚拟显示则在输出 buffer 写入完成、可以安全读取时触发。它钉住的是“开始呈现”这一刻；整屏扫描是否完成、像素响应是否结束、用户是否已经看到，触摸到光子这一段的测量还要靠 driver trace 或外部仪器。
 
@@ -596,7 +596,7 @@ Perfetto 的 FrameTimeline 文档要求 Android 12（S）及以上，并仍注�
 
 #### composition 与显示轨道
 
-判断 CLIENT/DEVICE 时查看：
+判断 CLIENT/DEVICE 时，我们查看：
 
 - CompositionEngine/RenderEngine 是否生成 client target；
 - 每个 Layer 的 composition type；
@@ -620,7 +620,7 @@ adb shell dumpsys SurfaceFlinger --display-id
 
 ### 七种常见 Jank 组合
 
-下表按 trace 上先看到的现象排列；第三列列出在该行原因被排除之前不要下的结论。
+我们按 trace 上先看到的现象排列下表；第三列列出在该行原因被排除之前先别急着下的结论。
 
 | 现象 | 优先检查 | 可排除前不要下的结论 |
 |:---|:---|:---|
@@ -666,9 +666,9 @@ SurfaceFlinger 是系统级服务，同一主线程上的 transaction、snapshot
 
 默认屏按时，说明不了外接屏也按时；镜像场景还要确认 Layer snapshot 如何映射到两个 Output。
 
-### Kernel 与 vendor driver 边界
+### Kernel 与 vendor driver 的分工
 
-kernel 基线固定为 `android17-6.18-2026-06_r6`：
+下面四个内核文件按 `android17-6.18-2026-06_r6` 阅读：
 
 - `drivers/dma-buf/dma-buf.c`：跨设备共享 buffer 的通用 dma-buf 对象，让不同设备驱动引用同一块缓冲内存；
 - `drivers/dma-buf/dma-fence.c`：描述异步工作完成依赖的 dma-fence；
@@ -713,9 +713,9 @@ HWC 能力和策略来自 vendor 实现。plane 数量、格式、缩放、HDR�
 
 #### present fence 的完成范围
 
-它在物理显示上标记开始呈现的时间边界，在虚拟显示上标记输出 buffer 写入完成；整屏扫描完成、像素响应和用户观察时间仍需其他证据。
+它在物理显示上标记开始呈现的时刻，在虚拟显示上标记输出 buffer 写入完成；整屏扫描是否完成、像素响应和用户观察时间，还要靠其他记录来判断。
 
-### Android 17 源码锚点
+### 源码入口
 
 | 要验证的结论 | 源码入口 |
 |:---|:---|
@@ -731,7 +731,7 @@ HWC 能力和策略来自 vendor 实现。plane 数量、格式、缩放、HDR�
 | BufferQueue slot 与 fence | `frameworks/native/libs/gui/BufferQueueProducer.cpp`、`BufferQueueConsumer.cpp` |
 | kernel buffer/fence 语义 | `drivers/dma-buf/`、`include/linux/dma-fence.h` |
 
-### Android 17 的 SurfaceFlinger 合成边界
+### SurfaceFlinger 合成流程小结
 
 SurfaceFlinger 把多个 Producer 的 buffer 与客户端 transaction 整理成 LayerSnapshot，再为每个 Display 构造 Output、选择合成方案并完成 present。当前主线是：
 
@@ -750,7 +750,7 @@ SurfaceFlinger 把多个 Producer 的 buffer 与客户端 transaction 整理成 
 
 ## FrontEnd 状态与 Layer 快照
 
-合成阶段消费的是 FrontEnd 处理后的 layer 状态；RequestedLayerState、生命周期和 snapshot 的更新情况，决定了本轮合成能看到什么。
+上一节的 `commit` 变长时，我们要先分清时间花在了 transaction、hierarchy、snapshot 还是 buffer latch 上；Winscope 里的最终 bounds 和 transaction 参数对不上时，也要回到这里找原因。合成阶段消费的是 FrontEnd 处理后的 layer 状态，RequestedLayerState、生命周期和 snapshot 的更新情况，决定了本轮合成能看到什么。
 
 SurfaceFlinger 收到 `SurfaceControl.Transaction` 后，要先回答四个问题，才能把字段交给 HWC：
 
@@ -761,16 +761,16 @@ SurfaceFlinger 收到 `SurfaceControl.Transaction` 后，要先回答四个问�
 
 SurfaceFlinger FrontEnd（前端状态层） 就处在请求与合成状态之间：它消费 transaction，维护 layer 的服务端请求状态和生命周期，构建可遍历的 layer 图，再生成 CompositionEngine 使用的 `LayerSnapshot`。
 
-acquire fence、release fence 和 dma-fence 的内核语义见 §2.8；这里集中说明 SurfaceFlinger 如何把 fence 用作 transaction readiness 与 buffer 使用条件。
+acquire fence、release fence 和 dma-fence 的内核语义见 §2.8；这里我们集中说明 SurfaceFlinger 如何把 fence 用作 transaction readiness 与 buffer 使用条件。
 
-### 1. FrontEnd 的职责边界
+### 1. FrontEnd 的职责
 
 FrontEnd 的职责，是把客户端请求转换成当前帧可消费的状态；显示流水线的其余部分，交给后面的阶段。
 
 <!-- gracker-diagram: ch02-09-frontend-state-pipeline -->
 ![FrontEnd 把客户端请求转换成当前帧快照](../../assets/diagrams/ch02/ch02-09-frontend-state-pipeline.png)
 
-图：collect 后先登记新 Layer，再筛选就绪事务并合并请求状态；层级更新与 snapshot 计算随后发生。Android 17 仍与 legacy Layer 的 latch 路径共存，FrontEnd 的状态更新无法直接证明 buffer 已可读或显示已完成。
+图：collect 后先登记新 Layer，再筛选就绪事务并合并请求状态；层级更新与 snapshot 计算随后发生。当前实现仍与 legacy Layer 的 latch 路径共存，FrontEnd 的状态更新到这里为止，buffer 已可读和显示已完成，要分别看 latch 与 present 的结果。
 
 这张图表示职责关系，与逐行调用栈并不一一对应。`SurfaceFlinger::updateLayerSnapshots()` 主要按以下顺序执行：
 
@@ -799,7 +799,7 @@ FrontEnd 的职责，是把客户端请求转换成当前帧可消费的状态�
 
 `updateLayerSnapshots()` 在更新 FrontEnd 状态和 snapshot 后，仍会找到对应的 legacy `Layer`，执行 `latchBufferImpl()`，并维护 release callback、FrameTimeline 和 layer history（图层历史）；composition 阶段则把 snapshot 绑定到 `LayerFE`（CompositionEngine 读取图层状态的前端接口）。
 
-这是一段共存实现，我们读源码时两边都要照顾：layer 请求、层级、可见性与合成输入，优先从 FrontEnd 对象理解；buffer latch、release callback 和一部分历史兼容行为，仍要回到 `Layer`。另外两个提醒：Android 12、13 那种“逐个 `Layer` 更新全部状态”的模型照搬不过来；看到 FrontEnd 也别假设 legacy 路径都已删除。
+这是一段共存实现，我们读源码时两边都要照顾：layer 请求、层级、可见性与合成输入，优先从 FrontEnd 对象理解；buffer latch、release callback 和一部分历史兼容行为，仍要回到 `Layer`。Android 12、13 那种“逐个 `Layer` 更新全部状态”的模型到这里就对不上了：FrontEnd 对象和 legacy `Layer` 各管一半，两边都还在。
 
 ### 3. `RequestedLayerState` 保存什么
 
@@ -846,7 +846,7 @@ struct RequestedLayerState : layer_state_t {
 
 对应的引用关系由 `LayerLifecycleManager` 维护。这组概念要分开记：id 标识关系本身；handle 是否仍存活是一个生命周期条件，layer 是否仍有 parent 是另一个生命周期条件；“从可见层级不可达”和“对象可以销毁”也是两回事。
 
-#### 3.3 请求状态不等于最终状态
+#### 3.3 请求状态与最终状态
 
 客户端的 `setPosition()` 只提供局部位置请求。`LayerSnapshotBuilder` 还要叠加以下状态：
 
@@ -860,7 +860,7 @@ struct RequestedLayerState : layer_state_t {
 
 ### 4. `LayerLifecycleManager` 管理创建、更新和销毁
 
-`LayerLifecycleManager` 拥有 `RequestedLayerState` 集合，同时维护 id 到状态的映射，以及“哪些 layer 正在引用它”的反向映射。它本身不是线程安全类，成员由 SurfaceFlinger 主线程上下文保护；FrontEnd 里只有 transaction 入口的收集过程用了 `LocklessQueue`，把整个 FrontEnd 当成无锁实现就错了。
+`LayerLifecycleManager` 拥有 `RequestedLayerState` 集合，同时维护 id 到状态的映射，以及“哪些 layer 正在引用它”的反向映射。它本身不是线程安全类，成员由 SurfaceFlinger 主线程上下文保护。FrontEnd 里用 `LocklessQueue` 的只有 transaction 入口的收集过程，无锁的范围也就到这一步为止。
 
 #### 4.1 新建 layer
 
@@ -882,7 +882,7 @@ struct RequestedLayerState : layer_state_t {
 - `getChangedLayers()`：需要更新哪些具体 layer。
 - `getGlobalChanges()`：本轮是否出现了要求重走 hierarchy、geometry (几何)、input（输入） 或 composition 的变化。
 
-#### 4.3 释放 handle 不会立即删除对象
+#### 4.3 handle 释放与对象销毁
 
 公开 FrontEnd 文档给出的生命周期规则是：
 
@@ -896,7 +896,7 @@ struct RequestedLayerState : layer_state_t {
 <!-- gracker-diagram: ch02-09-layer-lifetime -->
 ![handle 释放与 Layer 可销毁之间还隔着 parent 关系](../../assets/diagrams/ch02/ch02-09-layer-lifetime.png)
 
-图：Layer 生命周期由客户端强 handle 与 parent 关系共同影响。handle 销毁先清除 handleAlive；仍有 parent 的节点未必可销毁。屏上不可达也不意味着对象立刻删除，底层 buffer 的释放还受其他引用与设备导入影响。
+图：Layer 生命周期由客户端强 handle 与 parent 关系共同影响。handle 销毁先清除 handleAlive；仍有 parent 的节点未必可销毁。屏上不可达只是换了层级，对象何时删除仍由 handle 与 parent 关系决定，底层 buffer 的释放还受其他引用与设备导入影响。
 
 #### 4.4 `commitChanges()` 清理本轮变化记录
 
@@ -907,7 +907,7 @@ struct RequestedLayerState : layer_state_t {
 3. 通知 listener 哪些 layer 已销毁；
 4. 清空 added、destroyed、changed 集合，以及记录本轮全局变化的 global change 集合。
 
-它替代不了 snapshot 更新：`LayerSnapshotBuilder::update()` 必须在它之前读取 change flags，调用点也把 `commitChanges()` 放在 snapshot 更新、buffer latch 和 dirty-region（需要重绘的区域） 处理之后。
+它和 snapshot 更新是两个步骤：调用点把它放在 snapshot 更新、buffer latch 和 dirty-region（需要重绘的区域） 处理之后，因为 `LayerSnapshotBuilder::update()` 必须在它之前读取 change flags。
 
 ### 5. `LayerHierarchy` 为什么是图
 
@@ -947,13 +947,13 @@ relative children 的 Z 值相同时，再按 layer id 保持稳定顺序，较�
 <!-- gracker-diagram: ch02-09-path-specific-snapshots -->
 ![同一 Layer id 经不同镜像路径可得到不同快照](../../assets/diagrams/ch02/ch02-09-path-specific-snapshots.png)
 
-图：RequestedLayerState 只保存节点自己的请求；不同镜像路径带来不同父级变换、裁剪与可见性，因此一个 Layer id 可有多份 snapshot。合成还需检查 reachability 和 Output 筛选，不能把局部请求参数直接当成每块屏上的最终 bounds。
+图：RequestedLayerState 只保存节点自己的请求；不同镜像路径带来不同父级变换、裁剪与可见性，因此一个 Layer id 可有多份 snapshot。合成还要再检查 reachability 和 Output 筛选；每块屏上的最终 bounds 以 snapshot 为准，局部请求参数只是输入。
 
 ### 6. `TransactionHandler` 如何决定本轮应用哪些事务
 
 `queueTransaction()` 把 transaction 推进 `mLocklessTransactionQueue`，同时增加 `TransactionQueue` trace counter（随队列长度变化的跟踪计数器）；`collectTransactions()` 再按 `applyToken` 分组放入 pending queues。applyToken 约束的是同组事务的应用顺序。
 
-#### 6.1 顺序只在同一 `applyToken` 内保证
+#### 6.1 同一 `applyToken` 内的顺序
 
 每个 pending queue 都是 FIFO。同一个 `applyToken` 的队首 transaction 未就绪时，后面的 transaction 就排在后面等；其他 `applyToken` 的队列仍可继续扫描。
 
@@ -968,7 +968,7 @@ FrontEnd 文档说明，默认情况下每个进程和每个 buffer producer（�
 
 #### 6.2 三组 readiness filters
 
-Android 17 的 `addTransactionReadyFilters()` 按顺序注册：
+`addTransactionReadyFilters()` 按顺序注册：
 
 | filter | 主要检查 |
 | --- | --- |
@@ -987,7 +987,7 @@ Android 17 的 `addTransactionReadyFilters()` 按顺序注册：
 | `NotReadyBarrier` | buffer frame barrier 或 transaction token barrier 仍在等待 |
 | `NotReadyUnsignaled` | acquire fence 尚未进入 signaled（已触发）状态，但满足 latch-unsignaled 的候选条件 |
 
-`NotReadyUnsignaled` 并没有忽略 fence：它只表示 handler 可以把这笔 transaction 记为 latch-unsignaled 路径的候选项，而且要等本轮尚未找到其他 ready transaction，`applyUnsignaledBufferTransaction()` 才会取出一笔候选事务。后续 RenderEngine 或 HWC 读取 buffer 时仍必须遵守 acquire fence。
+`NotReadyUnsignaled` 仍然遵守 fence：它只表示 handler 可以把这笔 transaction 记为 latch-unsignaled 路径的候选项，而且要等本轮尚未找到其他 ready transaction，`applyUnsignaledBufferTransaction()` 才会取出一笔候选事务。后续 RenderEngine 或 HWC 读取 buffer 时仍必须遵守 acquire fence。
 
 在 `AutoSingleLayer` 配置下，候选还必须满足：
 
@@ -1000,7 +1000,7 @@ Android 17 的 `addTransactionReadyFilters()` 按顺序注册：
 
 官方 unsignaled 文档围绕 Android 13 介绍 `AutoSingleLayer`，并警告旧 `Always` 模式可能破坏同步事务、冻结整屏。文档仍列出通过 `debug.sf.latch_unsignaled` 启用 `Always` 的方式；`android-17.0.0_r1` 的 `getLatchUnsignaledConfig()` 只读取 `debug.sf.auto_latch_unsignaled`，在 `AutoSingleLayer` 与 `Disabled` 之间选择，不再用旧 `debug.sf.latch_unsignaled` 属性选择 `Always`。
 
-#### 6.4 Android 17 的两类 barrier
+#### 6.4 两类 barrier
 
 这两类机制名字相近，但数据和超时逻辑不同。
 
@@ -1040,7 +1040,7 @@ snapshot 的消费者也不止 HWC：输入系统、无障碍和 layer trace（�
 
 调用方 `update()` 只有在 `tryFastUpdate()` 返回 `true` 且 `mergeableHierarchyManager == nullptr` 时才跳过 `updateSnapshots()`。`android-17.0.0_r1` 的 SF 开启 `frontend_caching_v0` 后，会传入该 manager 并设置 `ForceUpdateFlags::ALL`；因此，仅凭“只有 buffer 更新”这一条，还判断不了是否跳过完整更新。
 
-`FastPath` slice 在更新资格判断之前创建，返回 `false` 时也会出现；无变化的直接返回路径反而没有这个 slice。它只说明执行过一次快速更新检查，是否命中要看后续分支。
+`FastPath` slice 在更新资格判断之前创建，返回 `false` 时也会出现；无变化的直接返回路径反而没有这个 slice。所以我们在 trace 里看到它，只说明执行过一次快速更新检查，是否命中要看后续分支。
 
 #### 7.2 mirror 与 reachability
 
@@ -1140,9 +1140,9 @@ SurfaceFlinger FrontEnd 可以按五个对象理解：
 
 状态进入 FrontEnd 之前先经过事务队列。无锁入口只减少提交端竞争，apply token、时间戳和同步条件仍会影响事务何时可用。“TransactionHandler 如何决定本轮应用哪些事务”一节已经列出 readiness 的四种结果和两类 barrier，我们这里接着补齐入口结构、三个过滤器各自检查的字段，以及 flush 重复扫描的停止条件。
 
-### 1. 先限定“无锁架构”的范围
+### 1. “无锁架构”的范围
 
-`LocklessQueue` 的无锁性质只覆盖事务入口，扩大到整个事务系统就错了。这里的“无锁”指队列用原子操作协调并发，不获取队列自身的互斥锁。
+`LocklessQueue` 的无锁性质只覆盖事务入口；事务系统的其余部分，要按各自的同步实现来读。这里的“无锁”指队列用原子操作协调并发，不获取队列自身的互斥锁。
 
 `SurfaceFlinger::setTransactionState()` 会在 Binder 调用线程上完成权限清洗、layer handle（图层引用句柄） 解析、buffer 包装、workload hint（工作负载提示） 收集等工作，然后把 `QueuedTransactionState` 交给 `TransactionHandler::queueTransaction()`；只有最后这段入口交接使用 `LocklessQueue<QueuedTransactionState>`。
 
@@ -1153,11 +1153,11 @@ SurfaceFlinger FrontEnd 可以按五个对象理解：
 - display state、snapshot 构建过程中的共享状态、部分回调与统计逻辑仍在 `mStateLock` 下处理；
 - Scheduler、CompositionEngine、HWC 和 buffer 生命周期各有自己的同步规则。
 
-本节讨论的是 transaction ingress 的无锁 MPSC（多生产者单消费者）交接，以及交接后的分桶与就绪过滤；SurfaceFlinger 的所有锁并没有因此消失。
+本节讨论的是 transaction ingress 的无锁 MPSC（多生产者单消费者）交接，以及交接后的分桶与就绪过滤；上面这些锁在后面的流程里仍然照常起作用。
 
-### 2. Android 17 的主路径
+### 2. 主路径
 
-从“提交”到“本轮显示”的总体路径见前文“FrontEnd 的职责边界”图；中间还要经过 readiness、snapshot、合成和 present。
+从“提交”到“本轮显示”的总体路径见前文“FrontEnd 的职责”一节的图；中间还要经过 readiness、snapshot、合成和 present。
 
 
 正常处理入口位于 `SurfaceFlinger::updateLayerSnapshots()`：
@@ -1175,7 +1175,7 @@ SurfaceFlinger FrontEnd 可以按五个对象理解：
 - layer 请求状态进入 FrontEnd 的关键调用是 `LayerLifecycleManager::applyTransactions()`；
 - `applyTransactionState()` 没有消失，仍在主线程、`mStateLock` 保护下处理回调、统计、输入命令和事务标记等职责。
 
-把整条链描述成“flush 后直接在 `mStateLock` 内逐 layer 修改”，FrontEnd 就被漏掉了；`applyTransactionState()` 的调用今天也仍然存在。
+所以我们不把整条链写成“flush 后直接在 `mStateLock` 内逐 layer 修改”，那样 FrontEnd 就被漏掉了；`applyTransactionState()` 的调用今天也仍然存在。
 
 ### 3. LocklessQueue 如何工作
 
@@ -1186,7 +1186,7 @@ SurfaceFlinger FrontEnd 可以按五个对象理解：
 - `mPush`：生产者头插链表；
 - `mPop`：消费者反转后逐项读取的链表。
 
-下面的伪代码保留算法骨架，用于说明 CAS（Compare-And-Swap，比较并交换） 重试和批量接管：
+下面的伪代码保留算法骨架，我们用它说明 CAS（Compare-And-Swap，比较并交换） 重试和批量接管：
 
 ```text
 push(value):
@@ -1234,7 +1234,7 @@ pop():
 - 在高竞争下，CAS 重试会消耗 CPU 和 cache（缓存） coherence（多核缓存一致性） 带宽；
 - 该实现要求单消费者，多个线程并发 `pop()` 是不支持的。
 
-所以，把 `queueTransaction()` 简写成“永不阻塞、只执行一次 CAS、绝不发生系统调用”是不成立的；AOSP 只是从入口队列自身的同步设计里移除了互斥锁。
+所以描述 `queueTransaction()` 时，我们写“不取队列互斥锁、CAS 可能重试、节点分配走普通的 new/delete”；“永不阻塞、只执行一次 CAS、绝不发生系统调用”这种说法和源码对不上。AOSP 移除的只是入口队列自身的互斥锁。
 
 ### 4. 两层队列与 applyToken
 
@@ -1258,18 +1258,18 @@ pop():
 
 外层循环仍会检查其他 token 的桶，一个 token 因 desired present time 或 fence 等待时，其他客户端不必跟着停住。不过 Android 17 新增的 transaction barrier 可以跨 token 建立显式依赖，“不同 token 永远互不影响”也就不成立了。
 
-#### 4.2 one-way 与队列就绪是两件事
+#### 4.2 one-way 调用与队列就绪
 
-客户端调用 `Transaction::apply(false, true)` 时，`oneWay = true` 会让 `ISurfaceComposer` Binder 调用带 `FLAG_ONEWAY`（异步 Binder 调用标志）。它只改变客户端等待 Binder 返回的方式，下面这些事它都做不到：
+客户端调用 `Transaction::apply(false, true)` 时，`oneWay = true` 会让 `ISurfaceComposer` Binder 调用带 `FLAG_ONEWAY`（异步 Binder 调用标志）。它只改变客户端等待 Binder 返回的方式。下面这些事仍按原有规则进行：
 
-- 绕过 per-token FIFO；
-- 绕过 timeline、buffer 或 barrier 过滤；
-- 保证事务在当前 display frame 被采纳；
-- 让 acquire fence 自动变为 signaled。
+- per-token FIFO 照常排队；
+- timeline、buffer、barrier 过滤照常执行；
+- 事务是否在当前 display frame 被采纳，仍由 SF 侧的后续处理决定；
+- acquire fence 仍要等到 signal。
 
 我们排查 BLAST transaction 时，要分别观察 Binder 异步提交和 SF 主线程的就绪判断。
 
-### 5. Android 17 的三个过滤器
+### 5. 三个过滤器
 
 `SurfaceFlinger::addTransactionReadyFilters()` 固定注册以下三个回调，执行次序与注册次序一致：
 
@@ -1277,7 +1277,7 @@ pop():
 2. `transactionReadyBufferCheck()`；
 3. `TransactionHandler::isBarrierSignalledOrExpired()`。
 
-`mTransactionReadyFilters` 的类型是 `ftl::SmallVector<TransactionFilter, 3>`。`SmallVector` 的模板参数 `3` 表示三个元素可以放在对象自身的 inline storage（内联存储），对 `emplace_back()` 的总数量没有限制；AOSP 当前正好注册三个过滤器，由此推不出“最多三个”，更推不出“第三个留给厂商”。
+`mTransactionReadyFilters` 的类型是 `ftl::SmallVector<TransactionFilter, 3>`。`SmallVector` 的模板参数 `3` 表示三个元素可以放在对象自身的 inline storage（内联存储），对 `emplace_back()` 的总数量没有限制。AOSP 当前正好注册三个过滤器；`3` 这个数只说明内联容量，推不出“最多几个”，也推不出“第三个留给谁”。
 
 #### 5.1 timeline：判断这笔事务是否适合本轮
 
@@ -1302,7 +1302,7 @@ buffer 过滤器会遍历事务中带 buffer 的 layer state，主要处理三�
 
 第三类是 acquire fence。尚未 signaled 时通常返回 `NotReady`；只有同时满足 `shouldLatchUnsignaled()` 与 `RequestedLayerState::isSimpleBufferUpdate()` 的事务，才有机会返回 `NotReadyUnsignaled`。
 
-Android 17 的 `AutoSingleLayer` 至少要求：
+`AutoSingleLayer` 至少要求：
 
 - transaction 只有一个 layer state；
 - 它是本轮候选中的第一笔事务；
@@ -1358,13 +1358,13 @@ SurfaceFlinger::setTransactionFlags(eTransactionFlushNeeded, ...)
 
 这段调用关系说明，事务入队后还会设置刷新标志并请求调度合成帧。`ftl::FakeGuard(kMainThreadContext)` 服务于静态线程安全标注，运行时并不获取 `mStateLock`；同时也要记得，`setTransactionState()` 在进入 `queueTransaction()` 之前还要完成权限清洗、layer handle 解析、buffer 包装和 workload hint 收集，整个 Binder 入口的成本远不止一次 CAS。
 
-#### 7.2 `scheduleCommit()` 不承诺“立即”或“下一个硬件 VSync”
+#### 7.2 `scheduleCommit()` 的唤醒时机
 
 `scheduleCommit()` 调用 `Scheduler::scheduleFrame()`，由 Scheduler 根据当前 frame target、VSync modulation（VSync 调度配置切换） 和既有调度状态安排唤醒。相同 transaction flag 已经置位时，新的事务通常不会重复安排一帧，但 active frame hint（活跃帧提示） 仍会重置 idle timer（空闲计时器）。
 
 有一个单独的例外：事务包含 frame-rate change（帧率变化），且已安排的 callback 距当前超过 30 ms 时，SF 会调用 `scheduleImmediateFrame()`。这个分支推广不到“所有 transaction 都会立即唤醒”。
 
-从 App `apply()` 到 SF 采纳事务的延迟，要结合 Binder 调度、SF 已安排的 scheduled frame（已调度帧）、就绪状态和系统负载判断，固定的进程间通信耗时，这里预设不出来。
+从 App `apply()` 到 SF 采纳事务的延迟，我们要结合 Binder 调度、SF 已安排的 scheduled frame（已调度帧）、就绪状态和系统负载来判断；这里给不出一个固定的进程间通信耗时。
 
 ### 8. BLASTBufferQueue 与 TransactionHandler
 
@@ -1389,7 +1389,7 @@ BLASTBufferQueue::onFrameAvailable()
 
 在完整显示链上，transaction ready、buffer latch、HWC 或 RenderEngine 读取和 display present 各是各的阶段。`TransactionQueue` 下降只能说明事务被 flush，目标 buffer 是否已经显示，还要往后看。
 
-### 9. 锁边界与性能判断
+### 9. 锁竞争与性能判断
 
 #### 9.1 这项设计解决了什么
 
@@ -1410,7 +1410,7 @@ Android 13 的入口使用 `mQueueLock` 保护 `mTransactionQueue`，主线程�
 
 无锁入口优化的只是一个局部交接点，端到端帧延迟还取决于 Producer、readiness、FrontEnd、合成和 present。
 
-#### 9.3 为什么不能给固定收益
+#### 9.3 收益为什么要靠对照数据
 
 收益取决于 Binder producer 数量、事务频率、CPU 拓扑、cache 竞争、SF 主线程负载和原有锁冲突程度。事务量较低时，两种入口的差异可能很小；压力升高后，CAS 重试本身也有成本。
 
@@ -1426,7 +1426,7 @@ Android 13 的入口使用 `mQueueLock` 保护 `mTransactionQueue`，主线程�
 | Android 16（API 36） | `LocklessQueue<QueuedTransactionState>` | timeline、buffer 两个过滤器 | 队列元素切换为 FrontEnd 使用的 queued state |
 | Android 17（API 37） | `LocklessQueue` 头文件移到 `libs/gui/include/gui/` | timeline、buffer、transaction barrier 三个过滤器 | 新增显式 WAIT/SIGNAL barrier 与五秒 TTL |
 
-`LocklessQueue` 在 Android 14 已进入这条路径；到 Android 17，AOSP 注册了第三个显式 transaction barrier 过滤器，“自定义第三槽位”是预留不出来的。
+`LocklessQueue` 在 Android 14 已进入这条路径；到 Android 17，AOSP 注册了第三个显式 transaction barrier 过滤器，第三个槽位已经被它占了。
 
 ### 11. Perfetto：怎样验证是哪一段在等
 
@@ -1441,7 +1441,7 @@ adb shell perfetto \
   sched freq idle binder_driver gfx view wm
 ```
 
-这条命令采集 15 秒的 atrace 与调度相关数据，写入设备上的指定 trace 文件，但不会自动开启 FrameTimeline 数据源。复现多窗口 resize、桌面窗口移动、SurfaceView 与 BLAST 高频更新或系统转场后，把 trace 拉到本地分析。
+这条命令采集 15 秒的 atrace 与调度相关数据，写入设备上的指定 trace 文件；FrameTimeline 数据源要另外开启。我们复现多窗口 resize、桌面窗口移动、SurfaceView 与 BLAST 高频更新或系统转场后，把 trace 拉到本地分析。
 
 需要关联 App `SurfaceFrame` 与 SF `DisplayFrame` 时，在完整 Perfetto 配置中显式加入下面的数据源；这只是配置片段，仍需与 buffer、持续时间和调度、Binder、gfx 等采集配置合用：
 
@@ -1459,7 +1459,7 @@ data_sources {
 
 `TransactionHandler::queueTransaction()` 每次入队后增加 `mPendingTransactionCount`，`flushTransactions()` 按本轮返回事务数减少它，两处都记录 `TransactionQueue` counter (随队列数量变化的跟踪计数器)。
 
-所以这个 counter 表示 **已进入 TransactionHandler、尚未被 flush 返回的事务总数**，覆盖无锁入口和 per-token pending 两层；`LocklessQueue` 链表节点数和当前帧 buffer 数都不是它。
+所以我们在 trace 里读这个 counter 时，读到的是 **已进入 TransactionHandler、尚未被 flush 返回的事务总数**，覆盖无锁入口和 per-token pending 两层；`LocklessQueue` 链表节点数和当前帧 buffer 数都不是它。
 
 - 短暂尖峰后迅速归零：通常是正常批处理；
 - 长时间上升：提交速率持续高于 flush 速率，或队头条件长期不满足；
@@ -1467,7 +1467,7 @@ data_sources {
 
 #### 11.3 再看 flush 为什么没有弹出
 
-可关注这些 SF trace 名称：
+这一步我们可以关注这些 SF trace 名称：
 
 - `TransactionHandler:flushTransactions`；
 - `not current desiredPresentTime`、`frameIsEarly`、`!isVsyncValid`；
@@ -1480,7 +1480,7 @@ data_sources {
 
 #### 11.4 一帧从提交到送显的完整证据
 
-可按以下顺序检查完整链路：
+我们可以按以下顺序检查完整链路：
 
 1. 先确认 Producer 是否按时 `queueBuffer` 或提交 SurfaceControl transaction；
 2. 检查 BLAST 是否取得 `BufferItem` 并调用 `Transaction::setBuffer()`；
@@ -1518,7 +1518,7 @@ data_sources {
 
 ### 结论
 
-Android 17 的 transaction queue 设计可以拆成三段：
+transaction queue 的设计可以拆成三段：
 
 - Binder 线程通过 `LocklessQueue` 完成 MPSC 入口交接；
 - SF 主线程按 apply token 放入 FIFO，保持同 token 次序并隔离队头阻塞；
@@ -1528,7 +1528,7 @@ Android 17 的 transaction queue 设计可以拆成三段：
 
 > 版本范围：主线按 AOSP `android-17.0.0_r1` 核对；历史表保留 Android 13～16 的架构演进，结论最高到 Android 17（API 37）。
 
-## 版本与实现边界
+## 版本与实现差异
 
 | 版本 | 可确认的实现边界 |
 | --- | --- |
