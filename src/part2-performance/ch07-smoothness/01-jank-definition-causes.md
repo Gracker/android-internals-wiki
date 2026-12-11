@@ -88,12 +88,12 @@ consolidated_from:
 | 点击后很久才出现反馈，画面仍可能稳定 | 响应延迟 | Input（输入分发）、主线程消息、Binder、启动与业务处理路径 |
 | 系统判定应用没有及时响应 | ANR（Application Not Responding，应用无响应） | ANR reason（系统记录的触发原因）、超时类型、主线程与相关进程栈、系统事件 |
 
-三类问题可以在广义流畅性范围内一起治理，诊断时仍要分开对待：渲染慢帧未必引发 ANR，平均 FPS（Frames Per Second，每秒帧数） 正常也排除不了输入延迟。
+三类问题可以在广义流畅性范围内一起治理，诊断时仍要分开对待：渲染慢帧未必引发 ANR，平均 FPS（Frames Per Second，每秒帧数） 正常，输入延迟也可能存在。
 
 
 ### FrameTimeline 如何判定一帧异常
 
-拿到一段 trace，我们首先要知道 FrameTimeline 按什么规则把一帧判为异常。FrameTimeline（逐帧时间线）按预测有效性、完成时间、实际呈现时间与相邻帧状态给帧分类；实际时间和 Scheduler（调度器）预测时间之间的小偏差，只有一部分会被判为 jank：源码里设有呈现偏差阈值和多条特殊状态分支，我们要读的是对应字段与位标志。偏离有两种典型表现：帧间隔不稳定；或者画面节奏看起来均匀，输入到显示的延迟却在逐帧增加。所以我们做 jank 分析，要同时回答两个问题：这一帧何时完成、何时呈现。
+拿到一段 trace，我们首先要知道 FrameTimeline 按什么规则把一帧判为异常。FrameTimeline（逐帧时间线）按预测有效性、完成时间、实际呈现时间与相邻帧状态给帧分类。实际时间和 Scheduler（调度器）预测时间之间的小偏差，只有一部分会被判为 jank：源码里设有呈现偏差阈值和多条特殊状态分支，我们要读的是对应字段与位标志。偏离有两种典型表现：一种是帧间隔不稳定，另一种是画面节奏看起来均匀，输入到显示的延迟却在逐帧增加。所以我们做 jank 分析，要同时回答两个问题：这一帧何时完成、何时呈现。
 
 刷新周期给出最直观的时间尺度：
 
@@ -143,7 +143,7 @@ actual slice 很长，说明这个记录区间跨度大，里面除了本线程�
 
 Perfetto SQL 同时提供 `surface_frame_token` 和 `display_frame_token`。token 用来关联同一帧的记录：前者标识应用或 layer 的 SurfaceFrame，后者标识 SurfaceFlinger 组织的 DisplayFrame。一个 DisplayFrame 可以合成多个 layer frame，所以两类 token 各管各的帧，查询时分别按各自的列取值。
 
-应用 token 会出现在应用 timeline，并作为调试信息写入 `doFrame` 与 RenderThread slice；SurfaceFlinger 的显示工作也有对应 token。Perfetto 的 flow（跨轨道关联线） 用跨轨道的箭头把应用 SurfaceFrame 指向参与合成的 DisplayFrame。我们沿 flow 或匹配 DisplayFrame 关联字段建立关系；surface_frame_token 与 display_frame_token 是两个独立的标识，数值上没有必须相等的关系。相同应用 token 还可能出现在多个 layer 的 slice 上，要一起保留 layer、PID 与 slice 身份；只凭时间接近或只凭 token 猜归属，会把帧挂错。
+应用 token 会出现在应用 timeline，并作为调试信息写入 `doFrame` 与 RenderThread slice；SurfaceFlinger 的显示工作也有对应 token。Perfetto 的 flow（跨轨道关联线） 用跨轨道的箭头把应用 SurfaceFrame 指向参与合成的 DisplayFrame，我们沿 flow 或匹配 DisplayFrame 关联字段建立关系。surface_frame_token 与 display_frame_token 是两个独立的标识，数值上没有必须相等的关系。相同应用 token 还可能出现在多个 layer 的 slice 上，所以要连同 layer、PID 与 slice 身份一起保留，再定归属；只凭时间接近或只凭 token 去猜，会把帧挂错。
 
 <!-- gracker-diagram: ch07-01-tokens-layers -->
 ![SurfaceFrame 与 DisplayFrame 的关联](../../assets/diagrams/ch07/ch07-01-tokens-layers.png)
@@ -159,14 +159,14 @@ Perfetto SQL 同时提供 `surface_frame_token` 和 `display_frame_token`。toke
 
 ### JankType 位标志
 
-r1 同时计算 legacy 与 experimental 分类。FrameTimeline.h 的 `Experimental<T>.value()` 由 use_experimental_jank_classification() 开关选择主结果，altValue() 选择另一套结果；trace 中带 experimental 后缀的字段在这里保存的是另一套值；至于是哪一套算法的结果，要看开关，字段名说了不算。实机报告应记录分类开关、系统构建与解析器版本。
+知道一帧异常之后，下一步是读原因，也就是 `JankType` 这组位标志。读之前先分清两套结果：r1 同时计算 legacy 与 experimental 分类，FrameTimeline.h 的 `Experimental<T>.value()` 由 use_experimental_jank_classification() 开关选择主结果，altValue() 选择另一套结果。trace 中带 experimental 后缀的字段保存的是另一套值；至于是哪一套算法的结果，要看开关，字段名说了不算。实机报告应记录分类开关、系统构建与解析器版本。
 
 <!-- gracker-diagram: ch07-01-classification-switch -->
 ![运行时选择主分类与另一套分类](../../assets/diagrams/ch07/ch07-01-classification-switch.png)
 
 图：r1 的 value() 按开关选择主分类，altValue() 取另一套；trace 的普通字段写 value，带 experimental 后缀的字段写 altValue。此图限定 FrameTimeline trace 输出。
 
-知道一帧异常之后，下一步是读原因。`JankType` 是位标志：每一位代表一种原因，同一帧可以同时携带多个原因，UI 展示的字符串也可能是多个值的组合。以下表格以 `android-17.0.0_r1` 的 `JankInfo.h` 与 `FrameTimeline.cpp` 为准；表中的 SF（SurfaceFlinger） 指 SurfaceFlinger，deadline 指本阶段按调度计划完成工作的截止时间。
+`JankType` 的每一位代表一种原因，同一帧可以同时携带多个原因，UI 展示的字符串也可能是多个值的组合。以下表格以 `android-17.0.0_r1` 的 `JankInfo.h` 与 `FrameTimeline.cpp` 为准；表中的 SF（SurfaceFlinger） 指 SurfaceFlinger，deadline 指本阶段按调度计划完成工作的截止时间。
 
 | JankType | 值 | 表达的边界 | 诊断入口 |
 |----------|----|------------|----------|
@@ -188,21 +188,21 @@ r1 同时计算 legacy 与 experimental 分类。FrameTimeline.h 的 `Experiment
 
 源码中的 `calculateJankSeverity()` 还会把这些位分成两组：参与严重度计算的，和只描述状态的。`BufferStuffing`、`SurfaceFlingerStuffing`、`NonAnimating` 以及三类显示状态位不直接进入 jank 严重度计算，但仍有诊断价值。例如 Buffer Stuffing 常对应 Perfetto 的 high-latency state（高延迟状态）：帧间隔可能保持稳定，输入到显示的延迟却在增加。
 
-Android 17 定义了 JankSeverityType：Unknown、None、Partial、Full。头文件注释用相对一帧的 deadline miss 解释 Partial/Full，legacy 实现也比较 presentDelay 与帧周期；而 trace 中的 jank_severity_type 走下述加权 score。两条口径各管各的输出，硬拼成一条固定毫秒阈值，两边都会读错。
+Android 17 定义了 JankSeverityType：Unknown、None、Partial、Full。头文件注释用相对一帧的 deadline miss 解释 Partial/Full，legacy 实现也比较 presentDelay 与帧周期；而 trace 中的 jank_severity_type 走下述加权 score。两套定级各管各的输出，硬拼成一条固定毫秒阈值，两边都会读错。
 
-trace 定级由 calculateJankSeverity() 完成。设 T 为传入的 frame interval、Δ 为 abs(expectedPresentDelta − actualPresentDelta)，r1 使用 score = log2(1 + Δ/T) × sqrt(T / T120Hz)，再按 score == 0、0 < score < 0.9、score >= 0.9 归入 None、Partial、Full。expectedPresentDelta <= 0 时为 Unknown；没有参与计算的 jank 位时为 None；该函数恰好只有 Dropped 时为 Unknown；而 DisplayFrame.addSkippedFrame() 生成的合成 Dropped 记录会直接写 None。这条返回规则只描述函数本身的行为，判定一段 dropped slice 的定级时，要先确认它来自哪条路径。
+trace 定级由 calculateJankSeverity() 完成。设 T 为传入的 frame interval、Δ 为 abs(expectedPresentDelta − actualPresentDelta)，r1 使用 score = log2(1 + Δ/T) × sqrt(T / T120Hz)，再按 score == 0、0 < score < 0.9、score >= 0.9 归入 None、Partial、Full。expectedPresentDelta <= 0 时为 Unknown；没有参与计算的 jank 位时为 None；该函数恰好只有 Dropped 时为 Unknown。而 DisplayFrame.addSkippedFrame() 生成的合成 Dropped 记录会直接写 None。这条返回规则只描述 calculateJankSeverity() 本身的行为，所以我们判定一段 dropped slice 的定级时，要先确认它来自哪条路径。
 
 <!-- gracker-diagram: ch07-01-weighted-severity -->
 ![trace 加权严重度的判断顺序](../../assets/diagrams/ch07/ch07-01-weighted-severity.png)
 
 图：按 r1 calculateJankSeverity 顺序读图；每格命中返回条件即结束，只有“否则”继续。T 是传入帧周期，T120Hz 是 120 Hz 对应周期。 addSkippedFrame 生成的合成记录另有直接赋值路径。
 
-还要区分输出接口：r1 SurfaceFrame.getJankSeverityType() 返回 mJankSeverityTypeLegacy；traceActuals() 写入的是 mJankSeverity 与 mJankScore。对照 API、dump 与 trace 时先确认读的是哪条口径。
+严重度还有两个输出接口：r1 SurfaceFrame.getJankSeverityType() 返回 mJankSeverityTypeLegacy；traceActuals() 写入的是 mJankSeverity 与 mJankScore。对照 API、dump 与 trace 时，我们先确认读的是哪一套。
 
 <!-- gracker-diagram: ch07-01-severity-output-contracts -->
 ![先确认严重度来自哪个接口](../../assets/diagrams/ch07/ch07-01-severity-output-contracts.png)
 
-图：同一源码里存在两条严重度口径：SurfaceFrame getter 返回 legacy 类型，traceActuals 输出加权类型与 score。对照 API/dump/trace 前先确认数据来源。
+图：同一源码里存在两套严重度定级：SurfaceFrame getter 返回 legacy 类型，traceActuals 输出加权类型与 score。对照 API/dump/trace 前先确认数据来源。
 
 #### App、SurfaceFlinger 与 Display 三层归因
 
@@ -234,7 +234,7 @@ Perfetto 当前 UI 用绿色、浅绿色、红色、黄色和蓝色区分正常�
 
 #### Slow frame 与 Frozen frame
 
-Android vitals（Google Play 质量指标）对 View / Canvas UI 的传统渲染统计用两个阈值：slow frame（慢帧）指渲染时间超过 16 ms，frozen frame（冻结帧）超过 700 ms；当前官方页面分别描述这两个指标，slow frame 的 16–700 ms 互斥区间是把两段描述拼起来的推论，页面文字本身没有这条规定。官方文档同时说明，对不使用 View UI toolkit 的 Vulkan、Unity、Unreal、OpenGL 等画面，这组 Android vitals 渲染时间与冻结帧统计不可用；这时没有数据只说明统计没覆盖到，画面仍可能卡顿。
+Android vitals（Google Play 质量指标）对 View / Canvas UI 的传统渲染统计用两个阈值：slow frame（慢帧）指渲染时间超过 16 ms，frozen frame（冻结帧）超过 700 ms。当前官方页面分别描述这两个指标，所以 slow frame 的 16–700 ms 互斥区间是把两段描述拼起来的推论，页面文字本身没有这条规定。官方文档同时说明，对不使用 View UI toolkit 的 Vulkan、Unity、Unreal、OpenGL 等画面，这组 Android vitals 渲染时间与冻结帧统计不可用。这时没有数据，只说明统计没覆盖到，画面仍可能卡顿。
 
 16 ms 是面向 60 FPS 的传统阈值；在 90 Hz、120 Hz 或动态刷新率设备上，FrameTimeline 的 expected/actual 结果更贴近该帧当时的调度条件。700 ms 的 frozen frame 阈值适合抓严重停顿，逐帧的 deadline 归因仍要单独做。
 
@@ -247,7 +247,7 @@ Android vitals（Google Play 质量指标）对 View / Canvas UI 的传统渲染
 
 ### 用户感知与毫秒阈值
 
-人对延迟和画面不连续的感知，首先取决于任务本身：跟手滑动、手写、拖拽和游戏控制对时延更敏感；无交互的渐入动画、静态页面或视频播放，对节奏的要求和补偿机制都不同。显示刷新率、触控采样、运动速度、运动模糊、连续异常帧数量也会改变感受。
+指标定完，还要回到用户这端。人对延迟和画面不连续的感知，首先取决于任务本身：跟手滑动、手写、拖拽和游戏控制对时延更敏感；无交互的渐入动画、静态页面或视频播放，对节奏的要求和补偿机制都不同。显示刷新率、触控采样、运动速度、运动模糊、连续异常帧数量也会改变感受。
 
 所以“漏一帧通常无感”“连续三帧必然可感知”都给不出跨设备结论。工程指标要从真实场景建立：记录输入事件到目标 layer 首次出现可见变化的延迟，再结合帧间隔、连续异常段和用户任务来解释。电影的 24 FPS 同样不适合当 UI 流畅度下限——曝光带来的运动模糊、内容节奏和交互要求都不一样。
 
@@ -266,7 +266,7 @@ Android vitals（Google Play 质量指标）对 View / Canvas UI 的传统渲染
 
 ### JankStats 的角色
 
-AndroidX `JankStats` 面向应用内逐帧监测，可以把页面、交互状态等 UI context（界面上下文） 随 `FrameData`（单帧数据） 一起上报。这里固定核对 androidx.metrics:metrics-performance:1.0.0：发布 AAR 的 minSdk 为 23。源码里仍留着名为 Api16Impl 的旧计时后端，类名只是历史遗留的命名，据它读出“发布包支持 API 16”并无依据；API 23 使用该后端，API 24/26 使用 FrameMetrics 后端，API 31+ 再使用更丰富的 deadline 等信息。
+应用内逐帧监测，AndroidX 提供了 `JankStats`：它可以把页面、交互状态等 UI context（界面上下文） 随 `FrameData`（单帧数据） 一起上报。这里核对的是 androidx.metrics:metrics-performance:1.0.0：发布 AAR 的 minSdk 为 23。源码里仍留着名为 Api16Impl 的旧计时后端，类名只是历史遗留的命名，据它读出“发布包支持 API 16”并无依据；API 23 使用该后端，API 24/26 使用 FrameMetrics 后端，API 31+ 再使用更丰富的 deadline 等信息。
 
 
 1.0.0 的 jankHeuristicMultiplier 默认是 2，但阈值来源随后端变化：旧后端按显示刷新率估算 expected duration，API 31+ 的 getExpectedFrameDuration() 改取 FrameMetrics.DEADLINE。isJank 比较的是 UI 阶段合计时长是否严格大于 expectedDuration × multiplier，比较对象是 UI 阶段合计，整帧 TOTAL_DURATION 或 GPU 总时长都不在它的范围内。API 31 另报的 frameOverrunNanos 则使用 TOTAL_DURATION − DEADLINE，与这个 multiplier 无关。它们都与 SurfaceFlinger 的 FrameTimeline 分类分开解释。
@@ -346,7 +346,7 @@ Traversal（测量、布局和绘制遍历）变长时，先看常见触发条�
 
 Android 17 / API 37 为 target SDK 37 及以上的应用默认启用新的 lock-free（无锁） `MessageQueue`。`CombinedDeliMessageQueue/MessageQueue.java` 里定义了 `USE_NEW_MESSAGEQUEUE = 421623328L`，并用 `@EnabledAfter(BAKLAVA)` 表达 target SDK 的启用条件。应用进程在启动时选定实现，compat override（兼容性覆盖配置） 或平台 flag（开关） 仍能改变选择结果。
 
-DeliQueue 的 producer（消息生产者） 通过 `MessageStack` 的 CAS（Compare-And-Swap，比较并交换）操作把消息入栈，Looper 线程再在 `heapSweep()` 中把消息整理到同步和异步两个 `MessageHeap`。它减少了 legacy（旧版） `MessageQueue` 单一 monitor 上的竞争，但 callback 执行过久、业务锁、Binder、I/O 或 CPU 调度延迟这些老问题它都管不了。调试版本可以用 `adb shell am compat enable USE_NEW_MESSAGEQUEUE <package>` 做 A/B 对照，切换后记得重启进程。
+DeliQueue 的 producer（消息生产者） 通过 `MessageStack` 的 CAS（Compare-And-Swap，比较并交换）操作把消息入栈，Looper 线程再在 `heapSweep()` 中把消息整理到同步和异步两个 `MessageHeap`。它减少了 legacy（旧版） `MessageQueue` 单一 monitor 上的竞争，但 callback 执行过久、业务锁、Binder、I/O 或 CPU 调度延迟这些老问题仍留在原来的地方。调试版本可以用 `adb shell am compat enable USE_NEW_MESSAGEQUEUE <package>` 做 A/B 对照，切换后记得重启进程。
 
 <!-- gracker-diagram: ch07-01-deliqueue-boundary -->
 ![DeliQueue 改动消息入队与整理](../../assets/diagrams/ch07/ch07-01-deliqueue-boundary.png)
@@ -364,14 +364,14 @@ DeliQueue 的 producer（消息生产者） 通过 `MessageStack` 的 CAS（Comp
 
 #### RenderThread CPU 工作
 
-复杂 Path 的细分、阴影与模糊、文字 glyph（字形） 准备、DisplayList（绘制指令列表）处理、纹理上传准备和离屏 layer，都可能推高 RenderThread 的 CPU 时间。`Canvas.saveLayer()` 往往引入中间渲染目标和额外 pass（渲染遍次），具体成本取决于裁剪范围、像素格式、效果和图形后端；把所有 clip（裁剪） 或圆角 API 都当成 `saveLayer()`，会高估成本。
+我们先看 RenderThread 自己的 CPU 工作。复杂 Path 的细分、阴影与模糊、文字 glyph（字形） 准备、DisplayList（绘制指令列表）处理、纹理上传准备和离屏 layer，都可能推高 RenderThread 的 CPU 时间。`Canvas.saveLayer()` 往往引入中间渲染目标和额外 pass（渲染遍次），具体成本取决于裁剪范围、像素格式、效果和图形后端；把所有 clip（裁剪） 或圆角 API 都当成 `saveLayer()`，会高估成本。
 
 首次显示大 Bitmap 时，我们要区分后台 decode（解码）、MainThread 状态更新、RenderThread texture upload（纹理上传） 和 GPU 采样四段；等 trace 或 GPU 工具指出具体哪段变长，再决定调整解码尺寸、缓存、预热还是绘制方式。
 
 
 #### GPU 执行与 fence
 
-GPU 压力常来自高分辨率 fill（像素填充）、overdraw（重复绘制）、复杂 fragment shader（片元着色器）、多 pass 效果、频繁切换 render target（渲染目标）、纹理带宽，以及多个工作负载争用。排查时看应用 GPU queue、GPU completion（GPU 完成时间）、acquire fence（缓冲区可读取栅栏）、频率与利用率，以及 FrameTimeline 的 App finish 状态。
+RenderThread 提交之后，还要看 GPU 的执行和 fence。GPU 压力常来自高分辨率 fill（像素填充）、overdraw（重复绘制）、复杂 fragment shader（片元着色器）、多 pass 效果、频繁切换 render target（渲染目标）、纹理带宽，以及多个工作负载争用。排查时我们看应用 GPU queue、GPU completion（GPU 完成时间）、acquire fence（缓冲区可读取栅栏）、频率与利用率，以及 FrameTimeline 的 App finish 状态。
 
 GPU busy 只说明设备整体在忙。要归因到目标帧，我们还要把 GPU submission（任务提交）、buffer 或 fence 与该 SurfaceFrame 关联起来。SurfaceFlinger 用 RenderEngine 做 CLIENT composition（客户端合成） 时同样占 GPU，应用与系统合成的工作负载可能相互推迟。
 
@@ -389,7 +389,7 @@ buffer 路径会把上游慢帧传播到后续帧，几类等待的含义并不�
 | SF latch 使用旧 buffer | 新 buffer 不满足本轮选择条件 | layer snapshot（图层快照）、desired present（期望呈现时间）、fence 与 latch |
 | `BufferStuffing` | 前一 buffer 占用了当前期望呈现周期，延迟向后传播 | 相邻 SurfaceFrame、DisplayFrame 与队列深度 |
 
-在标准 BLAST App Window 中，BLASTBufferQueue 位于应用进程，buffer update 再通过 SurfaceControl transaction 送到 SurfaceFlinger。所以 `dequeueBuffer` / `queueBuffer` 变长，并不直接意味着“SurfaceFlinger 主线程正在合成”：变长可能来自等待 slot、fence、producer/consumer IPC 或 transaction 条件。详见 [BufferQueue 阻塞的 Perfetto 分析](../../part3-tools/ch14-perfetto/10-bufferqueue-blocking-perfetto.md)。
+在标准 BLAST App Window 中，BLASTBufferQueue 位于应用进程，buffer update 再通过 SurfaceControl transaction 送到 SurfaceFlinger。所以 `dequeueBuffer` / `queueBuffer` 变长，可能来自等待 slot、fence、producer/consumer IPC 或 transaction 条件，它并不直接意味着“SurfaceFlinger 主线程正在合成”。详见 [BufferQueue 阻塞的 Perfetto 分析](../../part3-tools/ch14-perfetto/10-bufferqueue-blocking-perfetto.md)。
 
 <!-- gracker-diagram: ch07-01-buffer-fence-cycle -->
 ![BufferQueue 槽位与 fence 的依赖环](../../assets/diagrams/ch07/ch07-01-buffer-fence-cycle.png)
@@ -404,11 +404,11 @@ buffer 路径会把上游慢帧传播到后续帧，几类等待的含义并不�
 
 `SurfaceFlingerCpuDeadlineMissed` 表示 SF 的 CPU / HWC 阶段未按时完成。高风险工作包括处理大量可见 layer 和 transaction、复杂的几何或可见性计算、调度延迟、锁等待，以及 HWC validate/present 路径变长。
 
-`SurfaceFlingerGpuDeadlineMissed` 表示 SF 用 GPU composition 时错过了 deadline。这时检查 RenderEngine client composition（客户端合成）、client target（客户端合成目标） GPU fence（GPU 合成目标的完成栅栏）、显示色彩处理和 GPU 争用。App RenderThread 正常，也排除不了这类系统 GPU 瓶颈。
+`SurfaceFlingerGpuDeadlineMissed` 表示 SF 用 GPU composition 时错过了 deadline。这时检查 RenderEngine client composition（客户端合成）、client target（客户端合成目标） GPU fence（GPU 合成目标的完成栅栏）、显示色彩处理和 GPU 争用。App RenderThread 正常的帧，同样可能出现这类系统 GPU 瓶颈。
 
 #### DEVICE 与 CLIENT composition
 
-SurfaceFlinger 与 HWC 按帧处理 layer 的 DEVICE、CLIENT 等 composition type；实现可以复用已有决策，r1 的 presentOrValidate 成功 present 时会记录 validateWasSkipped，不要求每帧都完整重新 validate。DEVICE 由显示硬件处理；CLIENT layer 先由 SurfaceFlinger 的 RenderEngine 合成出 client target，再交给 HWC 与其余 layer 一起 present。CLIENT 在需要重画时会增加 GPU 合成工作，但缓存或复用已有合成结果时可能省去重画；它的成本并不总等于一次“显存到显示控制器的额外拷贝”。
+SurfaceFlinger 与 HWC 按帧处理 layer 的 DEVICE、CLIENT 等 composition type；实现可以复用已有决策，r1 的 presentOrValidate 成功 present 时会记录 validateWasSkipped，完整重新 validate 并不是每帧都需要的。DEVICE 由显示硬件处理；CLIENT layer 先由 SurfaceFlinger 的 RenderEngine 合成出 client target，再交给 HWC 与其余 layer 一起 present。CLIENT 在需要重画时会增加 GPU 合成工作，但缓存或复用已有合成结果时可能省去重画；它的成本并不总等于一次“显存到显示控制器的额外拷贝”。
 
 <!-- gracker-diagram: ch07-01-device-client-composition -->
 ![DEVICE 与 CLIENT 的合成路径](../../assets/diagrams/ch07/ch07-01-device-client-composition.png)
@@ -428,7 +428,7 @@ FrameTimeline 的 `jank_type`、`present_type`、`layer_name` 和 `on_time_finis
 
 #### CPU 调度延迟
 
-先统一线程状态的读法：Running 是正在 CPU 上执行；Runnable 是已经可以运行、还没被调度器选中；Sleeping 和 Uninterruptible Sleep 分别是可中断等待与内核不可中断等待。诊断调度延迟时，我们计算从 wakeup 到首次 running 的间隔，再看目标 CPU 上的竞争线程、优先级、调度组、核心容量和迁移情况。
+先统一线程状态的读法。Running 是正在 CPU 上执行；Runnable 是已经可以运行、还没被调度器选中。Sleeping 和 Uninterruptible Sleep 分别是可中断等待与内核不可中断等待。诊断调度延迟时，我们计算从 wakeup 到首次 running 的间隔，再看目标 CPU 上的竞争线程、优先级、调度组、核心容量和迁移情况。
 
 <!-- gracker-diagram: ch07-01-wakeup-scheduling -->
 ![线程从唤醒到获得 CPU](../../assets/diagrams/ch07/ch07-01-wakeup-scheduling.png)
@@ -459,7 +459,7 @@ ADPF（Android Dynamic Performance Framework，Android 动态性能框架）的 
 
 ### WebView、多窗口与交互场景
 
-WebView 横跨宿主 App 与 Chromium 渲染路径：browser 与 GPU service 位于宿主进程；现代多进程 WebView 的 renderer 可在隔离进程负责 HTML、JavaScript 与布局；它的进程结构要按 WebView 自己的架构认，独立 GPU 进程模型在这里对不上号。页面脚本、布局、栅格化、绘制提交或宿主 View traversal 都可能造成延迟。分析时我们先识别 WebView 对应的 layer 和进程，再沿 buffer 与 fence 判断像素由谁生产；只看宿主 `onDraw()`，会漏掉 Chromium 侧的工作。
+应用、SF 和系统级的因素都查过之后，还有几类场景要单独看。先看 WebView：它横跨宿主 App 与 Chromium 渲染路径，browser 与 GPU service 位于宿主进程，现代多进程 WebView 的 renderer 可在隔离进程负责 HTML、JavaScript 与布局。它的进程结构要按 WebView 自己的架构认，独立 GPU 进程模型在这里对不上号。页面脚本、布局、栅格化、绘制提交或宿主 View traversal 都可能造成延迟。分析时我们先识别 WebView 对应的 layer 和进程，再沿 buffer 与 fence 判断像素由谁生产；只看宿主 `onDraw()`，会漏掉 Chromium 侧的工作。
 
 多窗口和分屏会增加可见 layer、transaction、分辨率变化和多个应用的 CPU/GPU 工作负载，却未必触发 CLIENT composition。我们比较进入多窗口前后的 HWC 决策、DisplayFrame、GPU queue，以及每个可见应用的 SurfaceFrame；独立路径详见 [Android View 多窗口渲染](../../part1-fundamentals/ch02-rendering/14-multiwindow-desktop-rendering.md)。
 
