@@ -7340,6 +7340,16 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-12-76782605-我常用的 5 个 Kotlin 优化小技.md",
+      "title": "[掘金Android] 我常用的 5 个 Kotlin 优化小技巧",
+      "summary": "# 我常用的 5 个 Kotlin 优化小技巧今天我先来分享一下最近几年常用的一些 Kotlin 代码优化小技巧，与君共享。 > 发布时间: 2026-08-27T01:17:47.000Z > 原文链接: https://juejin.cn/post/7678260548069277746 --- # 我常用的 5 ...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-12T06:20:18.899899+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
