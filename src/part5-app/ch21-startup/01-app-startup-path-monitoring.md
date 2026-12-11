@@ -88,9 +88,11 @@ consolidated_from:
 
 分析部分要确认系统什么时候把执行权交给应用、关键路径包含哪些阶段。系统侧的进程创建、任务与窗口管理另见 8.2 节；初始化依赖治理、Baseline Profile 和首帧渲染分别在后续章节展开。
 
-> 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；AndroidX 与 Perfetto（Android 系统级时间线分析工具） 独立发布，涉及之处会单独注明版本要求。
+> 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；AndroidX 与 Perfetto（Android 系统级时间线分析工具）独立发布，涉及之处会单独注明版本要求。
 
 ## 进程创建、初始化与首帧阶段
+
+分析一次启动，我们手里通常是一条 Perfetto Trace 或一组 Macrobenchmark 结果。要读懂它们，先得把启动拆开：进程从哪一步开始、`Application` 和 Activity 在哪里介入、首帧到哪一刻算画完。这一节按冷启动的时间顺序走一遍这条路径，再说明 TTID、TTFD、基准测试和 Perfetto 里各自对应的读法。
 
 ### 1. 冷、温、热描述的是启动前状态
 
@@ -102,7 +104,7 @@ consolidated_from:
 | 温启动 | 复用了一部分状态，但 Activity 或进程中的部分对象需要重建 | 常见情况是进程仍在而 Activity 重建；恢复路径取决于任务和保存状态 |
 | 热启动 | 进程与目标 Activity 仍在内存中 | 将已有 Activity 带回前台，处理生命周期与必要的重绘 |
 
-同一个入口在不同时间可能落入不同类型：用户从桌面点击、通知跳转、深链、最近任务恢复，也可能命中不同的 Activity 和任务栈。要判断平台记录的启动类型，光看 `onCreate()` 是否调用还不够。
+同一个入口在不同时间可能落入不同类型：用户从桌面点击、通知跳转、深链、最近任务恢复，也可能命中不同的 Activity 和任务栈。所以要判断平台记录的启动类型，只看 `onCreate()` 是否调用还不够，要回到表里的启动前状态。
 
 
 工程上要区分两件事：
@@ -217,10 +219,10 @@ Android vitals（Google Play 汇总的真实设备质量指标） 当前把冷�
 
 #### 3.2 TTFD：由应用声明“主要内容可用”
 
-TTFD 的平台报告以 `reportFullyDrawn()` 表达应用完成条件；系统记录会处理过早上报与首帧下限。Macrobenchmark 的 `timeToFullDisplayMs` 另以包含该调用或其后的第一帧完成渲染为终点。两种观测相关，但不能直接把方法调用时刻、`ApplicationStartInfo.FULLY_DRAWN` 时间戳与基准渲染完成点视为同一瞬间。`StartupTimingMetric` 的 `timeToFullDisplayMs` 从 API 29 起可用，更早版本可能拿不到这个指标。
+TTFD 的平台报告以 `reportFullyDrawn()` 表达应用完成条件；应用报得过早时，系统记录会按首帧时间做下限处理。Macrobenchmark 的 `timeToFullDisplayMs` 另以包含该调用或其后的第一帧完成渲染为终点。两种观测相关，只是方法调用时刻、`ApplicationStartInfo.FULLY_DRAWN` 时间戳和基准渲染完成点要分开看，比较前先确认各自取的是哪一个。`StartupTimingMetric` 的 `timeToFullDisplayMs` 从 API 29 起可用，更早版本可能拿不到这个指标。
 
 
-平台不知道每个产品何时“可用”，因此团队必须先定义完成条件。例如：
+“可用”由每个产品自己定义，平台无从判断，所以团队必须先写下完成条件。例如：
 
 - 首页主列表已经展示本地缓存或网络数据；
 - 关键按钮可点击，必要依赖已经准备好；
@@ -247,13 +249,13 @@ class MainActivity : ComponentActivity() {
 }
 ```
 
-`criticalDataReady` 和 `mainContentLaidOut` 应由对应状态与布局回调更新，每次更新后调用 `maybeReportFullyDrawn()`。报告只发送一次；完成条件应覆盖成功、离线和可恢复错误，避免网络失败后永远没有 TTFD。若调用发生在首帧之前，平台会以系统检测到的首帧时间为下限，因此提前调用不会生成比 TTID 更早的有效 TTFD。
+`criticalDataReady` 和 `mainContentLaidOut` 应由对应状态与布局回调更新，每次更新后调用 `maybeReportFullyDrawn()`。报告只发送一次；完成条件应覆盖成功、离线和可恢复错误，避免网络失败后永远没有 TTFD。若调用发生在首帧之前，平台会以系统检测到的首帧时间为下限，所以提前调用时，有效 TTFD 最早也只落在 TTID 这一点上。
 
 AndroidX `ComponentActivity` 的 Fully Drawn 支持可协调多个组件或异步条件。无论使用平台方法还是 AndroidX 封装，团队都要把“fully drawn”定义写进测试，避免不同页面各自解释。
 
 #### 3.3 自定义里程碑：解释 TTID/TTFD 内部时间
 
-TTID 和 TTFD 是端到端指标，回答不了“慢在哪一段”；要解释端到端内部的时间，应用可以补充少量稳定里程碑：
+TTID 和 TTFD 都是端到端指标，只能告诉我们总共花了多久；要知道时间耗在哪一段，应用可以补充少量稳定里程碑：
 
 - Application attach；
 - 每个必要初始化器的开始和结束；
@@ -262,9 +264,9 @@ TTID 和 TTFD 是端到端指标，回答不了“慢在哪一段”；要解释
 - 主要内容完成布局；
 - `reportFullyDrawn()` 请求。
 
-区间计时使用单调时钟。`SystemClock.uptimeNanos()` 从 API 35 起公开，不计深度休眠，但包含线程等待和未获 CPU 的时间，因此不是 CPU 消耗；API 29–34 的应用局部区间可使用 `uptimeMillis()` 或选定的 `System.nanoTime()` 差值。`elapsedRealtimeNanos()` 计入深度休眠，提供本次开机的时基；不同类型时基不能直接相减。CPU 实际运行时间需线程 CPU 计数或调度证据。
+区间计时使用单调时钟。`SystemClock.uptimeNanos()` 从 API 35 起公开，不计深度休眠，但包含线程等待和未获 CPU 的时间，所以它量到的是经过的时间；API 29–34 的应用局部区间可使用 `uptimeMillis()` 或选定的 `System.nanoTime()` 差值。`elapsedRealtimeNanos()` 计入深度休眠，提供本次开机的时基；相减时起止点要取自同一时基。CPU 实际运行时间要看线程 CPU 计数或调度记录。
 
-埋点名称要稳定，可能出现的名称数量也要受控；监控系统把这种取值数量称为基数。不要把用户 ID、URL 或动态参数写入 Trace 名称。线上事件还需采样，并记录启动入口、应用版本、设备档位、编译状态和进程名。
+埋点名称要稳定，可能出现的名称数量也要受控；监控系统把这种取值数量称为基数。Trace 名称只从固定的集合里取，用户 ID、URL 和动态参数一律留在名称之外。线上事件还需采样，并记录启动入口、应用版本、设备档位、编译状态和进程名。
 
 ### 4. 用 Macrobenchmark（固定条件的基准测试） 建立启动基线
 
@@ -309,7 +311,7 @@ class StartupBenchmark {
 - 相同设备型号、系统版本、电量与温度范围；
 - 相同冷/温/热模式。
 
-Debug 包、模拟器、低电量或温度降频样本不适合建立发布阈值。遇到 profileable、Baseline Profile 或编译模式配置错误时，应让测试失败并修正配置，而不是忽略错误后继续使用结果。
+Debug 包、模拟器、低电量或温度降频样本都不适合用来建立发布阈值。遇到 profileable、Baseline Profile 或编译模式配置错误时，让测试直接失败，修正配置后再跑。
 
 冷、温、热三组结果要分别保存。页面结构或首屏数据变化时，我们还要同时检查 TTFD 和帧指标，防止用更早展示空壳换取较短 TTID。
 
@@ -328,7 +330,7 @@ fun initializeRequiredComponents() {
 }
 ```
 
-Perfetto 中会显示两个命名切片。切片要包住同步工作本身；代码若只提交异步任务，切片结束就只说明“已提交”，说明不了初始化已经完成。等待异步结果时，应在生产者和消费者两端记录可关联的 async trace，或用 flow（连接两段切片的因果箭头）标出任务从提交到执行的关系，并控制关联 ID 的数量。
+Perfetto 中会显示两个命名切片。切片要包住同步工作本身；代码若只提交异步任务，切片结束只代表任务“已提交”，初始化要到异步那一端跑完才算结束。等待异步结果时，应在生产者和消费者两端记录可关联的 async trace，或用 flow（连接两段切片的因果箭头）标出任务从提交到执行的关系，并控制关联 ID 的数量。
 
 <!-- gracker-diagram: a222-09-async-trace-boundary -->
 ![提交切片结束只证明已提交，异步工作要关联执行方](../../assets/diagrams/ch21/a222-09-async-trace-boundary.png)
@@ -380,7 +382,7 @@ data_sources {
 
 把配置通过 `adb shell perfetto --txt -c - -o /data/misc/perfetto-traces/startup.perfetto-trace` 传入后，在另一终端按明确前置条件启动应用，再 pull Trace。pbtxt 文本模式适合诊断；Perfetto 文档提示它不是面向生产的稳定接口，自动化基准优先使用 Macrobenchmark。
 
-类别和 tracepoint（内核或系统组件预先定义的跟踪事件）受设备内核及版本影响。采集前用 Perfetto UI 或设备支持列表确认，缺少某个事件时不要把它解释为对应工作没有发生。
+类别和 tracepoint（内核或系统组件预先定义的跟踪事件）受设备内核及版本影响。采集前用 Perfetto UI 或设备支持列表确认；trace 里缺少某个事件时，它只说明“没采到”，对应的工作可能照常发生。
 
 #### 6.2 先选中 Android App Startups
 
@@ -419,13 +421,13 @@ data_sources {
 - 主线程文件 I/O；
 - 同期后台线程的 CPU/I/O 竞争。
 
-Activity 阶段较长时，检查 View inflate 或 Compose 初始 composition、图片/字体、同步状态恢复和首屏数据绑定。单看 `Activity.onCreate()` 总时间不够，应该把可以动手改的业务环节标出来。
+Activity 阶段较长时，检查 View inflate 或 Compose 初始 composition、图片/字体、同步状态恢复和首屏数据绑定。除了 `Activity.onCreate()` 的总时间，我们更要把可以动手改的业务环节标出来。
 
 首帧阶段同时观察主线程 `Choreographer#doFrame`/traversal、RenderThread 和 FrameTimeline。`performTraversals` 结束只代表主线程 traversal 告一段落，TTID 终点要看系统记录；第一次同名 slice 也未必属于目标窗口，先核对时间再下结论。
 
 #### 6.5 用标准库批量列出启动
 
-本轮固定 Trace Processor v57.2 核对 `android.startup.startups` 模块；标准库与 Android 版本独立发布。标准库是随 `trace_processor` 版本发布的一组 PerfettoSQL 表、视图和函数。下面的查询用于列出目标包在一条 Trace 中的启动类型和持续时间：
+本轮固定 Trace Processor v57.2 核对 `android.startup.startups` 模块；标准库与 Android 版本独立发布，是随 `trace_processor` 版本发布的一组 PerfettoSQL 表、视图和函数。下面的查询用于列出目标包在一条 Trace 中的启动类型和持续时间：
 
 ```sql
 INCLUDE PERFETTO MODULE android.startup.startups;
@@ -440,7 +442,7 @@ WHERE package = 'com.example.app'
 ORDER BY ts;
 ```
 
-这个查询使用派生启动表，不依赖 `bindApplication` 等裸 slice 是否存在。结果是 Trace Processor 对启动窗口的解析，仍应与 Macrobenchmark 报告和界面中的目标启动核对。
+这个查询使用派生启动表，不依赖 `bindApplication` 等裸 slice 是否存在；结果是 Trace Processor 对启动窗口的解析，我们还要拿它和 Macrobenchmark 报告、界面中的目标启动核对一遍。
 
 下面的查询用于查看目标启动窗口内耗时较长的主线程 slice：
 
@@ -459,7 +461,7 @@ WHERE a.package = 'com.example.app'
 ORDER BY s.startup_id, s.slice_dur DESC;
 ```
 
-5 ms 只是查询过滤器，不是性能合格线。v57.2 该视图按 slice 的起点是否落在启动窗内选择，`slice_dur` 保留原始整段时长，不会裁到启动结束点，也会保留嵌套 slice；不能把这些值相加当作窗口 CPU 时间或去重后的关键路径。当前标准库文档已把 `android_thread_slices_for_all_startups` 标为底层视图、建议避免直接使用；上面的查询适合固定 `trace_processor_shell` 版本后的临时排查。长期 CI 应优先采用 `android_slices_for_startup_and_slice_name(...)`、`android_startup_opinionated_breakdown` 等公开函数或表，并为查询 schema（列名与类型约定）编写测试。
+5 ms 只是查询里的过滤条件，和性能是否合格无关。v57.2 该视图按 slice 的起点是否落在启动窗内选择，`slice_dur` 保留原始整段时长，不会裁到启动结束点，也会保留嵌套 slice；我们用它来找出可疑的长 slice，窗口 CPU 时间和去重后的关键路径要另算。当前标准库文档已把 `android_thread_slices_for_all_startups` 标为底层视图、建议避免直接使用；上面的查询适合固定 `trace_processor_shell` 版本后的临时排查。长期 CI 应优先采用 `android_slices_for_startup_and_slice_name(...)`、`android_startup_opinionated_breakdown` 等公开函数或表，并为查询 schema（列名与类型约定）编写测试。
 
 <!-- gracker-diagram: a222-11-sql-window-meaning -->
 ![启动视图按 slice 起点选取，原始时长未裁剪且可嵌套](../../assets/diagrams/ch21/a222-11-sql-window-meaning.png)
@@ -480,7 +482,7 @@ ORDER BY s.startup_id, s.slice_dur DESC;
 - 多个 SDK 同时加载重复的框架与序列化类型；
 - 编译条件不同导致解释执行、JIT（运行时即时编译） 或 AOT 路径不同。
 
-`ApplicationLoaders` 的缓存属于进程内状态，冷启动意味着旧应用进程不存在，这份缓存指望不上。多次冷启动越来越快，更可能来自 Linux page cache（内核保留的文件页缓存）、ART 编译产物、应用磁盘缓存、设备频率或数据状态变化，所以基准必须控制编译与缓存条件。
+`ApplicationLoaders` 的缓存属于进程内状态，冷启动意味着旧应用进程不存在，这份缓存也就用不上。多次冷启动越来越快，更可能来自 Linux page cache（内核保留的文件页缓存）、ART 编译产物、应用磁盘缓存、设备频率或数据状态变化，所以基准必须控制编译与缓存条件。
 
 #### 7.2 Baseline Profile 与 Startup Profile 分工
 
@@ -489,7 +491,7 @@ ORDER BY s.startup_id, s.slice_dur DESC;
 - **Baseline Profile**向 ART 提供关键类和方法，帮助安装/后台优化时进行 AOT 编译，减少关键路径上的解释与 JIT。
 - **Startup Profile**面向 DEX 布局，把启动所需代码组织到主 DEX 的相邻区域；读取相邻数据所需的文件页更集中，这就是这里的读取局部性。
 
-Baseline Profile 跳过不了业务初始化，也消除不了磁盘、Binder、锁或网络等待；Startup Profile 影响的也只是 DEX 文件组织和读取局部性，把类放到文件前面并不会让它们自动进入 CPU cache。收益要用固定编译模式的启动基准验证。
+Baseline Profile 处理的是编译这一步，业务初始化、磁盘、Binder、锁或网络等待都还在；Startup Profile 影响的也只是 DEX 文件组织和读取局部性，类放到文件前面，并不会因此自动进入 CPU cache。收益要用固定编译模式的启动基准验证。
 
 
 两者的实践统一见 [Baseline Profile 与 Startup Profile 实战](04-baseline-startup-cloud-profile.md)。启动期 ART/GC 行为见 [ART GC 启动期开销与分配治理](07-art-gc-startup-allocation-governance.md)。
@@ -510,13 +512,13 @@ Baseline Profile 跳过不了业务初始化，也消除不了磁盘、Binder、
 
 ## 启动类型、时间点与线上指标
 
-上一节把启动拆成了可测阶段；这一节我们换到监控系统一侧，看数据怎样稳定采集：冷、温、热启动和版本要分层，TTID 与 TTFD 也要分开。
+上一节把启动拆成了可测阶段；这一节我们换到监控系统一侧。线上的数据是大量样本，要让它们可比，冷、温、热启动和版本要分层，TTID 与 TTFD 也要分开。
 
 ### 为什么启动监控需要独立设计
 
 启动监控要回答两个问题：改动发布后，用户启动体验是否变差；出现变化后，怎样定位到版本、入口、设备和初始化任务。
 
-只在 `Application.onCreate()` 入口与出口记录时间，覆盖的只是中间一小段：系统收到启动请求、创建进程、调用 `bindApplication`、安装 ContentProvider、显示首帧，都落在这个区间之外，首屏核心内容何时可用同样读不出来。完整方案需要三类数据互相校准：
+如果只在 `Application.onCreate()` 入口与出口记录时间，覆盖到的只是中间一小段：系统收到启动请求、创建进程、调用 `bindApplication`、安装 ContentProvider、显示首帧，全都落在这个区间之外，首屏核心内容何时可用同样读不出来。所以完整方案需要三类数据互相校准：
 
 | 数据 | 回答的问题 | 典型来源 |
 | --- | --- | --- |
@@ -526,7 +528,7 @@ Baseline Profile 跳过不了业务初始化，也消除不了磁盘、Binder、
 
 三种启动状态走过的代码不同，线上必须分开统计。
 
-三类工具各管一段：线上监控发现耗时分布的变化，Macrobenchmark 在固定设备和条件下重复对比，Perfetto 解释一次启动里线程、Binder、I/O 和调度层面发生了什么。线上 P90（90% 的样本不超过的耗时） 曲线要还原单次启动，还得回到时间线；反过来，一次时间线也撑不起全量用户的耗时分布。
+三类工具各管一段，配合着用：线上监控发现耗时分布的变化，Macrobenchmark 在固定设备和条件下重复对比，Perfetto 解释一次启动里线程、Binder、I/O 和调度层面发生了什么。线上 P90（90% 的样本不超过的耗时） 曲线要还原单次启动，还得回到时间线；反过来，一次时间线也撑不起全量用户的耗时分布。
 
 ### 1. 先固定测量契约
 
@@ -534,7 +536,7 @@ Baseline Profile 跳过不了业务初始化，也消除不了磁盘、Binder、
 
 #### 1.1 TTID、TTFD 与业务 ready
 
-TTID 是 Time to Initial Display，即从启动请求到首次显示；TTFD 是 Time to Full Display，即从启动请求到 App 声明主要内容已完整可用。它们都是 Android 平台定义的指标，“业务 ready”则是团队为某个页面定义的可用条件。
+TTID 和 TTFD 都是 Android 平台定义的指标：TTID 是 Time to Initial Display，从启动请求算到首次显示；TTFD 是 Time to Full Display，从启动请求算到 App 声明主要内容已完整可用。“业务 ready”则是团队为某个页面定义的可用条件。
 
 | 指标 | 起点 | 终点 | 平台语义 | 使用方式 |
 | --- | --- | --- | --- | --- |
@@ -545,13 +547,13 @@ TTID 是 Time to Initial Display，即从启动请求到首次显示；TTFD 是 
 
 TTID 只说明第一帧出现，骨架屏、空列表或不可点击的占位页也可能已经有 TTID。TTFD 则要我们给每个首屏入口定义“可用”：例如首页主导航可操作且首批必要数据已展示，支付页已完成本地安全状态检查，拍摄页预览已可用。广告、推荐流后续分页和不影响首个操作的后台刷新，通常都要留在 TTFD 之外。
 
-`Activity.reportFullyDrawn()` 是一次性启动信号。平台的 `Activity` 实现由内部标记 `mDoReportFullyDrawn` 控制：第一次有效调用经 `ActivityClient` 报给系统，后续调用被忽略。若调用发生在系统确认第一帧之前，平台会把 TTFD 记为 TTID；过早上报会让两个值相同，丢掉“内容完成”的区分能力。
+再看 `Activity.reportFullyDrawn()`：对一次启动，它只是一个一次性信号。平台的 `Activity` 实现用内部标记 `mDoReportFullyDrawn` 控制，第一次有效调用经 `ActivityClient` 报给系统，后续调用被忽略。若调用发生在系统确认第一帧之前，平台会把 TTFD 记为 TTID；过早上报会让两个值相同，“内容完成”这层区分也就没了。
 
 #### 1.2 使用同一种时钟
 
 耗时计算使用单调时钟，即只向前推进、不受用户改时间或时区变化影响的计时源。平台的 `ApplicationStartInfo` 系统时间戳，在 Activity launch、fork、bindApplication、首帧和 fully drawn 路径中都取自 `SystemClock.uptimeNanos()`；我们通过 `ActivityManager.addStartInfoTimestamp()` 写入同一启动记录的自定义点时，也要用同一时基。App 自有遥测里计算同设备会话耗时，可以另用 `SystemClock.elapsedRealtimeNanos()`，只是它和平台启动记录里的 `uptimeNanos()` 节点属于不同时基，直接相减得到的数没有意义。`System.nanoTime()` 只保证用于计算同一运行环境中的时间差，绝对起点没有稳定含义。
 
-`System.currentTimeMillis()` 是 UTC epoch 墙钟时间，可因用户改时或校时跳变，不适合测量启动区间；单独改变显示时区并不会改变这个 epoch 值。墙钟用于事件日期与发布对齐，不等同于真实经过的单调时长。一个事件可以同时保存：
+`System.currentTimeMillis()` 是 UTC epoch 墙钟时间，可因用户改时或校时跳变，所以启动区间交给单调时钟来量；单独改变显示时区并不会改变这个 epoch 值。墙钟的用处是标记事件日期、对齐发布，真实经过的时长以单调时钟为准。一个事件可以同时保存：
 
 
 - `event_wall_ms`：用于版本发布、灰度放量和配置变更对齐；
@@ -592,7 +594,7 @@ TTID 只说明第一帧出现，骨架屏、空列表或不可点击的占位页
 | `content_ready` | 首屏状态机（页面从加载、成功、失败等状态间转换的规则） | 核心数据和交互就绪 | SurfaceFlinger（负责屏幕图层合成的系统服务）已完成显示 |
 | `fully_drawn_reported` | `reportFullyDrawn()` 调用处 | 应用声明的 TTFD 边界 | 每次页面恢复的完成时间 |
 
-`onResume()` 只表示生命周期走到前台，本身说明不了首帧显示。`ViewTreeObserver.OnPreDrawListener` 发生在即将绘制之前，`Choreographer.FrameCallback` 是 UI 帧调度回调，两个时点都证明不了 SurfaceFlinger 已经把像素显示到屏幕。App 可以把它们当作自定义近似点，但事件名要写成 `pre_draw` 或 `frame_callback`，别冒充平台 TTID。
+`onResume()` 只表示生命周期走到前台，本身说明不了首帧显示。`ViewTreeObserver.OnPreDrawListener` 发生在即将绘制之前，`Choreographer.FrameCallback` 是 UI 帧调度回调，两个时点都证明不了 SurfaceFlinger 已经把像素显示到屏幕。App 可以把它们当作自定义近似点，事件名相应写成 `pre_draw` 或 `frame_callback`，与平台 TTID 区分开。
 
 
 #### 2.2 准确上报 fully drawn
@@ -618,7 +620,7 @@ class HomeActivity : ComponentActivity() {
 }
 ```
 
-`reportWhenComplete` 会在挂起任务执行期间持有一个 reporter，等到 `Ready` 后释放；全部 reporter 都释放后，`FullyDrawnReporter` 在下一动画帧调用 `reportFullyDrawn()`。这里仅演示正常等到 `Ready` 的路径。固定 Activity 1.11.0 的 `reportWhenComplete()` 在 `finally` 中调用 `removeReporter()`，异常或取消也会释放计数；它协调的是任务结束，不会验证页面成功或是否形成可操作错误态。生产代码应先把成功、合法空态、离线和可恢复错误归一为可报告的终态，再配合 UI 提交/布局条件；未形成终态的失败不能靠释放 reporter 伪装成完成。一直加载、退出与缺失仍要单独统计。
+`reportWhenComplete` 会在挂起任务执行期间持有一个 reporter，等到 `Ready` 后释放；全部 reporter 都释放后，`FullyDrawnReporter` 在下一动画帧调用 `reportFullyDrawn()`。这里仅演示正常等到 `Ready` 的路径。固定 Activity 1.11.0 的 `reportWhenComplete()` 在 `finally` 中调用 `removeReporter()`，异常或取消也会释放计数；它协调的只是任务结束，页面成功与否、有没有形成可操作错误态，它都不验证。所以生产代码应先把成功、合法空态、离线和可恢复错误归一为可报告的终态，再配合 UI 提交/布局条件；未形成终态的失败，释放 reporter 也不算完成。一直加载、退出与缺失仍要单独统计。
 
 Jetpack Compose 首屏可以把同一条 ready 规则放进 `ReportDrawnWhen`；它会在条件为 `true` 前延迟 fully drawn 上报：
 
@@ -645,7 +647,7 @@ fun HomeRoute(state: HomeUiState) {
 - 统计事件保留每次启动的稳定字段与耗时，用于计算全体样本的分布；
 - `Trace.beginSection()` / `Trace.endSection()` 或 AndroidX Tracing 在系统时间线上标记阶段，用于在 Perfetto 中对齐主线程、Binder、I/O 和调度。
 
-标记阶段时，section 必须严格配对，名称集合要有上限；不上传任意类名、SQL、URL 或用户内容作为 trace 名。若把用户输入或 URL 拼进名称，会产生近乎无限的不同值，使存储和聚合失控。
+标记阶段时，section 必须严格配对，名称集合要有上限；任意类名、SQL、URL 或用户内容都留在 trace 名之外。若把用户输入或 URL 拼进名称，会产生近乎无限的不同值，使存储和聚合失控。
 
 采集器自身要轻量：首帧前不创建大线程池、不扫描完整设备信息、不同步写日志文件。启动事件先写入内存队列或受控的小型本地记录，首帧后批量编码；网络发送交给既有后台上报机制。
 
@@ -665,7 +667,7 @@ fun HomeRoute(state: HomeUiState) {
 
 #### 3.1 Android 15、16、17 的能力范围
 
-这组 API 的主体在 Android 15 已经提供。本文用 Android 17 的源码核对实现，核对的是实现行为；各项能力的归属仍按引入版本算，Android 15 已有的不算 17 的新增功能。
+这组 API 的主体在 Android 15 已经提供；本文用 Android 17 的源码核对的是实现行为，各项能力归哪个版本，仍按引入版本算，Android 15 已有的功能不算 17 的新增。
 
 | 能力 | API 35 / Android 15 | API 36 / Android 16 | API 37 / Android 17 |
 | --- | --- | --- | --- |
@@ -679,7 +681,7 @@ API 35 没有 `getStartComponent()`，调用前必须检查系统版本。官方
 
 #### 3.2 记录形成与状态
 
-system_server 中的 `AppStartInfoTracker` 先建立启动记录，随后由进程创建、应用绑定、首帧和 fully drawn 等路径逐步补入字段。App 通过 `ActivityManager` 读到的是某一时刻的记录副本，也就是快照；它不会自动更新，也不包含线程调度、Binder 和 I/O 的完整时间线。
+system_server 中的 `AppStartInfoTracker` 先建立启动记录，随后由进程创建、应用绑定、首帧和 fully drawn 等路径逐步补入字段。所以我们通过 `ActivityManager` 读到的，是某一时刻的记录副本，也就是快照：它不会自动更新，也不包含线程调度、Binder 和 I/O 的完整时间线。
 
 | `getStartupState()` | 含义 | 可依赖的节点 |
 | --- | --- | --- |
@@ -687,12 +689,12 @@ system_server 中的 `AppStartInfoTracker` 先建立启动记录，随后由进�
 | `STARTUP_STATE_ERROR` | 启动失败，记录不会继续完整化 | 只使用已经存在的节点 |
 | `STARTUP_STATE_FIRST_FRAME_DRAWN` | Activity 已走到首帧 | `LAUNCH`、`BIND_APPLICATION`、`APPLICATION_ONCREATE`、`FIRST_FRAME` |
 
-平台没有 `FULLY_DRAWN` 状态，fully drawn 只是依赖 App 调用 `reportFullyDrawn()` 的可选时间戳；完成监听里的“complete”指记录进入 `FIRST_FRAME_DRAWN`，TTFD 是否完成要看后续的 `FULLY_DRAWN` 时间戳。固定 tracker 的完成触发点在加入 `FIRST_FRAME` 时，纯 Service、Broadcast 或 Provider 启动若没有 Activity 首帧，就不能依赖它；反过来，没等到回调也说明不了启动失败。
+平台没有 `FULLY_DRAWN` 状态，fully drawn 只是依赖 App 调用 `reportFullyDrawn()` 的可选时间戳；完成监听里的“complete”指记录进入 `FIRST_FRAME_DRAWN`，TTFD 是否完成要看后续的 `FULLY_DRAWN` 时间戳。固定 tracker 的完成触发点在加入 `FIRST_FRAME` 时，纯 Service、Broadcast 或 Provider 启动若没有 Activity 首帧，就不要依赖这条回调；反过来，没等到回调也说明不了启动失败。
 
 八个系统时间戳的常量编号只是编号，发生顺序要看实际时间值：
 
 <!-- gracker-diagram: a222-17-record-lifecycle -->
-![首帧完成不等于 fully drawn，后者只是可选时间戳](../../assets/diagrams/ch21/a222-17-record-lifecycle.png)
+![首帧完成与 fully drawn 是两个节点，后者只是可选时间戳](../../assets/diagrams/ch21/a222-17-record-lifecycle.png)
 
 图：FIRST_FRAME_DRAWN公开契约提供相应系统点；FULLY_DRAWN依赖应用报告，副本还可能缺失该点。
 
@@ -741,16 +743,16 @@ fun latestCurrentProcessStart(
 }
 ```
 
-生产采集还应核对 launch 时间与当前本地启动会话；同一 PID/进程名可以有相邻的 Activity 启动，PID 也可在进程结束后复用。过滤得到的只是候选，不自动证明就是当前入口。需要 `FULLY_DRAWN` 时，在业务条件满足并调用 `reportFullyDrawn()` 后重新查询；首帧回调中的旧副本通常没有这个节点。
+生产采集还应核对 launch 时间与当前本地启动会话：同一 PID/进程名可以有相邻的 Activity 启动，PID 也可在进程结束后复用，所以过滤得到的只是候选，是不是当前入口还要再确认。需要 `FULLY_DRAWN` 时，在业务条件满足并调用 `reportFullyDrawn()` 后重新查询；首帧回调中的旧副本通常没有这个节点。
 
 #### 3.5 把业务点写进平台启动记录
 
-API 35 起，`ActivityManager.addStartInfoTimestamp()` 允许 App 使用 21～30 的保留 key 添加自定义单调时间戳。它可以向系统启动记录提交 `route_resolved`（路由决定完成）之类业务点，但不能把 API 正常返回当作已写入当前 PID 记录的证明。固定 AMS 按包名与 UID 寻找容器，tracker 再取 `mInfos.get(0)` 最新项，未按调用 PID 指定目标；并发多进程或相邻启动时需回读核对记录身份，并保留应用自己的原始业务事件。
+API 35 起，`ActivityManager.addStartInfoTimestamp()` 允许 App 使用 21～30 的保留 key 添加自定义单调时间戳，比如向系统启动记录提交 `route_resolved`（路由决定完成）之类业务点。不过 API 正常返回之后，时间戳是否写进了当前 PID 的记录，还要回读确认：固定 AMS 按包名与 UID 寻找容器，tracker 再取 `mInfos.get(0)` 最新项，未按调用 PID 指定目标；并发多进程或相邻启动时需回读核对记录身份，并保留应用自己的原始业务事件。
 
 这里存在公开契约与 Android 17 r1 实现的差异。当前 `ActivityManager` API 文档写明：相同 key 会覆盖旧值，只有在 `reportFullyDrawn()` 之后添加的时间戳才会被丢弃；但 `android-17.0.0_r1` 的 `AppStartInfoTracker` 会拒绝重复 key，并在记录进入 `FIRST_FRAME_DRAWN` 后拒绝开发者 key。
 
 
-把某个版本的内部 tracker 行为当成长期 API 保证是靠不住的，兼容两种行为的写法是：每个开发者 key 在首帧前只写一次，回读时若该 key 缺失就按缺失处理。通常发生在首帧后的 `content_ready` 继续走应用遥测（App 自己采集并上报的事件），约定的完成时点交给 `reportFullyDrawn()` 表达。
+内部 tracker 在某个版本的行为，当成长期 API 保证是靠不住的；兼容两种行为的写法是：每个开发者 key 在首帧前只写一次，回读时若该 key 缺失就按缺失处理。通常发生在首帧后的 `content_ready` 继续走应用遥测（App 自己采集并上报的事件），约定的完成时点交给 `reportFullyDrawn()` 表达。
 
 下面的代码注册首帧完成监听，并用保留区第一个 key 写入首帧前的路由决策完成点：
 
@@ -814,7 +816,9 @@ class PlatformStartInfoCollector(
 }
 ```
 
-公开契约称已完成的记录会立即投递到指定 Executor；但固定 Android 17 r1 的 tracker 登记路径只按 UID 保存回调，没有补发已完成记录的分支，完成分发也以 real UID 为键。示例因此过滤 PID/进程名/状态，注册后读取历史候选并去重。一次回读仍可能太早，同 UID 其他进程还可能先消耗这次监听；生产应在受控业务里程碑有限次回读，始终保留应用事件作为后备。监听与回读结果均只复制必要字段交采集队列，采集异常由上层处理，不进入首帧关键路径。历史列表覆盖 App 近期多个进程启动，取记录要像示例那样按当前 PID 和进程名过滤，生产代码还应核对最新 launch 时间与当前启动会话。业务 key 的编号和含义要随监控 schema 固定，避免不同版本把同一个 key 解释成不同事件。
+公开契约称已完成的记录会立即投递到指定 Executor；但固定 Android 17 r1 的 tracker 登记路径只按 UID 保存回调，没有补发已完成记录的分支，完成分发也以 real UID 为键。所以示例先过滤 PID/进程名/状态，注册后再读取历史候选并去重。一次回读仍可能太早，同 UID 其他进程还可能先消耗这次监听；生产应在受控业务里程碑有限次回读，始终保留应用事件作为后备。
+
+落到采集上，监听与回读结果均只复制必要字段交采集队列，采集异常由上层处理，不进入首帧关键路径。历史列表覆盖 App 近期多个进程启动，取记录要像示例那样按当前 PID 和进程名过滤，生产代码还应核对最新 launch 时间与当前启动会话。业务 key 的编号和含义要随监控 schema 固定，避免不同版本把同一个 key 解释成不同事件。
 
 <!-- gracker-diagram: a222-18-callback-history-race -->
 ![监听与历史回读并用，按身份去重仍要保留缺失](../../assets/diagrams/ch21/a222-18-callback-history-race.png)
@@ -825,7 +829,7 @@ class PlatformStartInfoCollector(
 
 #### 3.6 阶段耗时的缺失与乱序处理
 
-不要把缺失 key 补成 0，也不要按常量编号排序。只有起止节点都存在且终点不早于起点时，区间才有效：
+缺失的 key 就按缺失处理，不补成 0；先后顺序以实际时间值为准，不以常量编号为准。只有起止节点都存在且终点不早于起点时，区间才有效：
 
 ```kotlin
 @RequiresApi(35)
@@ -860,9 +864,9 @@ fun startupDurationMs(
 分位数必须从同一 cohort（版本、启动类型等条件一致的一组样本）的原始数据或可合并分布摘要计算：每台设备先算 P90 再把各设备 P90 求平均，或把每日 P90 平均成周 P90，都会失真。数据量大时可用直方图，或 t-digest、KLL 这类近似分位数摘要；无论选哪种，都要固定直方图区间边界或算法版本，并保留样本数、最小值、最大值和缺失率。
 
 <!-- gracker-diagram: a222-21-quantile-merge -->
-![客户端或每日分位数不能直接平均成总体分位数](../../assets/diagrams/ch21/a222-21-quantile-merge.png)
+![总体分位数由同一 cohort 的分布合并后计算](../../assets/diagrams/ch21/a222-21-quantile-merge.png)
 
-图：固定直方图区间或摘要算法版本，再合并同cohort分布；设备与每日P90平均都不能还原总体P90。
+图：先固定直方图区间或摘要算法版本，再合并同 cohort 分布，才能算出总体 P90；由设备或每日 P90 求平均得不到它。
 
 #### 4.1 先分组，再看分位数
 
@@ -937,7 +941,7 @@ TTFD 上报容易出现幸存者偏差，即只看到了成功完成启动的会
 | TTFD 数值变好但完成率下降 | 超时、退出、崩溃或上报丢失造成幸存者偏差 |
 | 只在升级后启动变慢 | 数据库迁移、缓存重建、Profile/编译状态和版本迁移任务 |
 
-`ApplicationStartInfo` 的系统节点用来确定区间，应用 task 事件说明责任模块，Perfetto 用来确认线程当时在运行、睡眠、I/O 还是锁等待。后两层凑不齐时，单凭一个长区间还定不了根因。
+`ApplicationStartInfo` 的系统节点用来确定区间，应用 task 事件说明责任模块，Perfetto 用来确认线程当时在运行、睡眠、I/O 还是锁等待。后两层凑不齐时，一个长区间只说明慢在哪一段，根因还定不下来。
 
 ### 6. Android Vitals 怎样对标
 
@@ -961,13 +965,13 @@ Vitals 与自建监控应同时保留：
 | 时效 | 适合版本趋势与外部质量观察 | 可接入团队的发布流程，提供更快告警 |
 | 主要用途 | 外部质量基线 | 发布门禁与内部归因 |
 
-两边数据不一致时，检查版本覆盖、启动类型、统计窗口、渠道、设备分布、采样条件和 TTFD 完成率。不要通过乘一个固定系数把自建 TTID“换算”为 Vitals。
+两边数据不一致时，检查版本覆盖、启动类型、统计窗口、渠道、设备分布、采样条件和 TTFD 完成率。别靠乘一个固定系数把自建 TTID“换算”成 Vitals。
 
 Android Vitals 的专项限制和 Play Console 使用方式见[Android Vitals 与 Play Console](../ch26-observability/08-android-vitals-play-console-quality.md)。
 
 ### 7. 线下与线上怎样互证
 
-一条启动问题从发现到验收，我们建议保留四层证据：
+一条启动问题从发现到验收，我们建议保留四层材料：
 
 
 | 层级 | 工具 | 产物 |
@@ -977,14 +981,14 @@ Android Vitals 的专项限制和 Play Console 使用方式见[Android Vitals �
 | 平台校准 | `ApplicationStartInfo` | 系统起点、启动类型、原因、组件与阶段时间戳 |
 | 线上验证 | 自建监控 + Android Vitals | 同版本、同启动类型样本组的分位数、完成率、失败率和长期趋势 |
 
-Macrobenchmark 必须记录 `StartupMode`、`CompilationMode`、设备、温度、电量和重复次数。固定 Macrobenchmark 1.4.1 的 `StartupMode.COLD` 在每轮 setup 中依次执行用户 setup、`dropShaderCache()`、`killProcess()` 与 `dropKernelPageCache()`；不能把它描述为默认保留内核页缓存。API 31+ 走平台清缓存路径，失败会抛异常；旧版非 root 设备可能只记录失败日志，必须在报告中保存库版本、设备能力与清理结果。单纯手动杀进程也不等于清掉页缓存，这与基准库的完整 COLD 协议应分开。Baseline Profile 实验还要区分 Profile 是否安装，避免把编译差异误归给业务代码。
+Macrobenchmark 必须记录 `StartupMode`、`CompilationMode`、设备、温度、电量和重复次数。固定 Macrobenchmark 1.4.1 的 `StartupMode.COLD` 在每轮 setup 中依次执行用户 setup、`dropShaderCache()`、`killProcess()` 与 `dropKernelPageCache()`；所以描述这套 COLD 协议时，内核页缓存要算在它清理的范围里，实际清没清成，看下面的失败处理。API 31+ 走平台清缓存路径，失败会抛异常；旧版非 root 设备可能只记录失败日志，必须在报告中保存库版本、设备能力与清理结果。单纯手动杀进程，页缓存并不随之清掉，这与基准库的完整 COLD 协议应分开。Baseline Profile 实验还要区分 Profile 是否安装，避免把编译差异误归给业务代码。
 
 <!-- gracker-diagram: a222-08-cold-cache-protocol -->
 ![Benchmark 1.4.1 的 COLD 协议同时处理进程和缓存](../../assets/diagrams/ch21/a222-08-cold-cache-protocol.png)
 
 图：源码在每轮COLD setup中执行这些步骤；仅手动杀进程与完整库协议不同。
 
-Perfetto 中先找 Android App Startups 派生轨道（Trace Processor 根据原始事件计算出的分析结果），再与 App 的自定义 trace 对齐。我们在时间线上看到一个任务从开始到结束持续 80 ms 时，先别急着按 80 ms 记 CPU 成本——线程可能在等待 Binder、锁、I/O 或 CPU 调度，实际占用要由对应时间线证明。下面的 PerfettoSQL 会加载官方 `android.startup.startups` 标准库模块，列出 trace 中识别出的启动；`dur / 1e6` 把纳秒转换成毫秒。取得目标 `startup_id` 后，再查询对应线程、Binder、I/O、GC 和帧事件：
+Perfetto 中先找 Android App Startups 派生轨道（Trace Processor 根据原始事件计算出的分析结果），再与 App 的自定义 trace 对齐。我们在时间线上看到一个任务从开始到结束持续 80 ms 时，先别急着把它记成 80 ms 的 CPU 成本：线程可能在等待 Binder、锁、I/O 或 CPU 调度，实际占用要由对应时间线证明。下面的 PerfettoSQL 会加载官方 `android.startup.startups` 标准库模块，列出 trace 中识别出的启动；`dur / 1e6` 把纳秒转换成毫秒。取得目标 `startup_id` 后，再查询对应线程、Binder、I/O、GC 和帧事件：
 
 ```sql
 INCLUDE PERFETTO MODULE android.startup.startups;
