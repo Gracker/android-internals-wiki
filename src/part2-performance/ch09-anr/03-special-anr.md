@@ -111,7 +111,7 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 
 ### 判断 CPU 饥饿，先看主线程是否长期 Runnable
 
-主线程长时间停在 Runnable，而 Running（正在 CPU 上执行）占比很低，说明它已具备运行条件，只是没有及时拿到 CPU。整机 CPU 利用率、Load 或某个进程的占比，描述的都是运行环境；要下结论，我们还是要回到目标线程自己的调度证据上。
+主线程长时间停在 Runnable，而 Running（正在 CPU 上执行）占比很低，说明它已具备运行条件，只是没有及时拿到 CPU。整机 CPU 利用率、Load 或某个进程的占比，描述的都是运行环境；要下结论，我们还是要回到目标线程自己的调度时间线上。
 
 在 Perfetto 里沿唤醒事件逐项确认：
 
@@ -126,7 +126,7 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 <!-- gracker-diagram: ch09-03-02-runnable-starvation -->
 ![Runnable 等待和 CPU 执行分别计时](../../assets/diagrams/ch09/ch09-03-02-runnable-starvation.png)
 
-图：饥饿要由目标线程调度时间线支持；Load 与整机CPU百分比只提供环境线索。
+图：判断饥饿要看目标线程自己的调度时间线；Load 与整机 CPU 百分比只提供环境线索。
 
 ### 判断 `D` 状态需要等待位置与同期事件
 
@@ -144,7 +144,7 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 
 ### freezer 要用冻结状态确认
 
-要证明 Cached Apps Freezer（缓存应用冻结机制）确实冻结了目标进程，单凭 `D` 状态或栈中的 `__refrigerator` 函数还不够。6.18 内核有独立的 `TASK_FROZEN` 状态；cgroup v2 在 `cgroup.freeze` 完成后会把 `cgroup.events` 中的 `frozen` 置为 `1`。Android 系统侧还会记录 freeze/unfreeze reason（冻结或解冻原因），这三处才是我们要核对的冻结证据。
+要证明 Cached Apps Freezer（缓存应用冻结机制）确实冻结了目标进程，单凭 `D` 状态或栈中的 `__refrigerator` 函数还不够。6.18 内核有独立的 `TASK_FROZEN` 状态；cgroup v2 在 `cgroup.freeze` 完成后会把 `cgroup.events` 中的 `frozen` 置为 `1`。Android 系统侧还会记录 freeze/unfreeze reason（冻结或解冻原因），这三处才是我们要核对的地方。
 
 Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 
@@ -172,7 +172,7 @@ Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 - `goAsync()` 之后，`PendingResult.finish()` 仍是本次交付的完成信号；
 - 某些运行时注册的无序 receiver 可以走 assumed-delivered（系统投递后即视为完成）路径，不启动 receiver ANR timer。
 
-受跟踪的 receiver ANR timer 在 `dispatchReceivers()` 准备向 warm process 调度回调时启动。此前的系统排队不自动计入该 receiver 的 10/60 秒基准期限；投递之后，主线程或自定义 Handler 的排队、回调、异步工作和完成回执才开始消耗期限。
+队列的组织方式看清了，我们再看计时从哪里开始：受跟踪的 receiver ANR timer 在 `dispatchReceivers()` 准备向 warm process 调度回调时启动。此前的系统排队不自动计入该 receiver 的 10/60 秒基准期限；投递之后，主线程或自定义 Handler 的排队、回调、异步工作和完成回执才开始消耗期限。
 
 默认 `enable_wait_for_finish_attach_application=true` 时，冷启动应用先完成 Provider 初始化和 `Application.onCreate()`，回报 `finishAttachApplication()`，AMS 才交付待处理广播与服务；关闭该配置时，尚未完成的初始化才可能进入组件 timer。CPU 饥饿补偿还取决于 native timer 是否可用，所以设备上的实测总时长要按 timer 配置解释，基准期限只是基准。
 
@@ -181,7 +181,7 @@ Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 <!-- gracker-diagram: ed09-03-broadcast-readiness-and-timer -->
 ![广播交付前准备与 receiver 计时分开](../../assets/diagrams/ch09/ed09-03-broadcast-readiness-and-timer.png)
 
-图：warm投递前请求临时解冻，running queue更新接收状态；cold在r1默认等待配置下先完成Provider与Application初始化并回报finishAttachApplication，再交付待处理广播。前置系统排队不自动计入receiver的10/60秒基准期限。dispatch还按是否跟踪显式回执分流：满足assumed-delivered的部分运行时注册无序投递不启动receiver timer；需跟踪路径从dispatchReceivers准备调度回调起消耗期限。native计时可用时extend按目标PID的CPU delay延期，本timer未设freeze(true)。关闭finish-attach等待时剩余初始化可能进入组件期限，官方通用描述与固定默认差异按正文核对；Input/Service/Provider不能外推同一冻结规则。
+图：warm 进程在投递前请求临时解冻，进入 running queue 时更新接收状态；cold 进程在 r1 的默认等待配置下，先完成 Provider 与 Application 初始化并回报 finishAttachApplication，之后才交付待处理广播，此前的系统排队不自动计入 receiver 的 10/60 秒基准期限。dispatch 还按是否跟踪显式回执分流：满足 assumed-delivered 的部分运行时注册无序投递不启动 receiver timer；需要跟踪的路径从 dispatchReceivers 准备调度回调起消耗期限。native 计时可用时，extend 按目标 PID 的 CPU delay 延期；本 timer 未设 freeze(true)。关闭 finish-attach 等待时，剩余初始化可能进入组件期限，官方通用描述与固定默认之间的差异按正文核对；Input/Service/Provider 各有自己的冻结规则。
 
 ### 洪峰为何仍会产生一组 ANR
 
@@ -210,7 +210,7 @@ Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 <!-- gracker-diagram: ch09-03-09-async-receiver-completion -->
 ![onReceive 返回不一定结束广播责任](../../assets/diagrams/ch09/ch09-03-09-async-receiver-completion.png)
 
-图：图为一条可能路径；Manifest receiver待处理工作可延迟sendFinished，运行时注册receiver规则需另核对。
+图：图中画的是一条可能的路径。Manifest receiver 的待处理工作可能推迟 sendFinished；运行时注册的 receiver 规则要另行核对。
 
 ### 修复方向
 
@@ -234,11 +234,11 @@ Provider 的 `attachInfo()` 会进入其 `onCreate()`，所以清单注册的 Pr
 <!-- gracker-diagram: ch09-03-11-provider-startup-order -->
 ![Provider 发布先于 Application.onCreate](../../assets/diagrams/ch09/ch09-03-11-provider-startup-order.png)
 
-图：Provider初始化发生在应用早期；不要混淆Application对象构造与Application.onCreate回调。
+图：Provider 初始化发生在应用早期；注意区分 Application 对象构造与 Application.onCreate 回调。
 
 这段初始化占住主线程的时间，可能从三个出口表现出来：
 
-1. **No-focused-window 或 Input ANR**：Activity 因 Provider 初始化过久而迟迟没有建立首个可聚焦窗口，或主线程无法处理输入。
+1. **No-focused-window 或 Input ANR**：Activity 因 Provider 初始化过久而迟迟没有建立首个可聚焦窗口，或者输入事件得不到主线程处理。
 2. **启动保护或后续组件 ANR**：默认先等初始化及 `finishAttachApplication()`，再派发待处理 receiver/Service，Provider 初始化通常落在这些组件的执行 timer 之外；初始化本身另受启动与发布保护。只有关闭等待配置、其他线程并发依赖 Provider，或交付后继续进行慢工作时，才可能阻塞对应的组件完成期限。
 3. **调用方派生 ANR**：另一个应用在主线程同步获取或调用该 Provider，等待目标进程发布 Provider 并回复，最终耗尽调用方自己的输入期限。
 
@@ -275,9 +275,11 @@ Jetpack App Startup 让多个初始化组件共享一个 `InitializationProvider
 
 ## `SharedPreferences.apply()`：返回快，完成信号仍会等待
 
+`apply()` 调用已经返回，组件的完成信号却还被写盘拖住——这一节先解释这种“返回快，完成信号仍会等待”的现象是怎么来的，再看不同组件分别在哪里等，以及怎样确认它。
+
 ### apply 的写入链
 
-`apply()` 先通过 `commitToMemory()` 更新内存状态，再把 `writeToDiskRunnable` 放入 `QueuedWork`，同时注册一个等待 `writtenToDiskLatch` 的 finisher（收尾任务）。下面的源码摘要片段说明内存提交结果、finisher 与写盘任务三者的关系：
+`apply()` 的顺序是：先通过 `commitToMemory()` 更新内存状态，再把 `writeToDiskRunnable` 放入 `QueuedWork`，同时注册一个等待 `writtenToDiskLatch` 的 finisher（收尾任务）。下面的源码摘要片段说明内存提交结果、finisher 与写盘任务三者的关系：
 
 ```java
 final MemoryCommitResult mcr = commitToMemory();
@@ -301,9 +303,9 @@ enqueueDiskWrite(mcr, postWriteRunnable);
 `apply()` 返回时，新的内存值已经可见，磁盘写入却可能仍未结束；它“返回快”，却仍会拖住组件完成信号，原因就在这里。写盘由 `enqueueDiskWrite()` 用实例级写盘锁串行处理：需要持久化时才写 XML、调用 `FileUtils.sync()` 并通知结果；已有文件且 generation 已持久化或被更新的异步 generation 替代时，可能直接跳过物理写入。存储拥塞、文件过大或频繁修改仍可能拖慢组件完成回执。
 
 
-### 不同组件边界有两种等待方式
+### 不同组件收尾时的两种等待方式
 
-这些等待发生在不同的组件边界上，我们逐条区分：
+这些等待分别落在 Activity、Service 和 receiver 向系统报告完成的地方，我们逐条看：
 
 - **Activity stop**：现代应用在 `handleStopActivity()` 的主线程调用 `QueuedWork.waitToFinish()`；pre-Honeycomb（Android 3.0 之前）的兼容路径在 pause 阶段调用。
 - **Service start/stop**：`handleServiceArgs()` 与 `handleStopService()` 在向 AMS（ActivityManagerService）报告执行完成前调用 `waitToFinish()`。
@@ -316,11 +318,11 @@ Broadcast 路径中，主线程可能已经回到 `nativePollOnce`，但完成�
 <!-- gracker-diagram: ed09-03-apply-to-component-completion -->
 ![apply 的结果如何拖住两种组件完成路径](../../assets/diagrams/ch09/ed09-03-apply-to-component-completion.png)
 
-图：apply的内存可见与磁盘结果分开：对应MemoryCommitResult的finisher等writtenToDiskLatch，实例锁串行处理写盘，已持久化或被更新异步generation替代时可跳过物理写入，结果通知与postWriteRunnable收尾仍需完成。现代Activity stop与Service start/stop的调用线程先processPendingWork再运行finishers，可以亲自执行尚未开始的写盘，也可以等其他线程；旧Activity兼容pause路径另核对。Manifest receiver发现pending work时把sendFinished排到QueuedWork队尾，当前线程可返回但Broadcast仍等回执。虚线表示waitToFinish对任务/结果的依赖；QueuedWork不只含SP任务，不能凭栈独自归因。Activity stop不是独立detector，须按原始reason和实际期限解释影响。
+图：apply 的内存可见与磁盘结果是分开的：对应 MemoryCommitResult 的 finisher 要等 writtenToDiskLatch；实例锁串行处理写盘，已持久化或被更新的异步 generation 替代时可以跳过物理写入，但结果通知与 postWriteRunnable 收尾仍需完成。现代 Activity stop 与 Service start/stop 的调用线程先执行 processPendingWork 再运行 finishers，可以亲自执行尚未开始的写盘，也可以等其他线程；旧 Activity 的兼容 pause 路径要另行核对。Manifest receiver 发现 pending work 时，把 sendFinished 排到 QueuedWork 队尾，当前线程可以返回，Broadcast 仍在等回执。虚线表示 waitToFinish 对任务和结果的依赖；QueuedWork 里不只有 SP 任务，单凭一条栈归因不了。Activity stop 没有独立的 detector，它的影响要按原始 reason 和实际期限来解释。
 
 ### 如何确认
 
-确认时，我们把以下证据放到同一时间窗：
+确认时，我们把下面这些记录放到同一时间窗：
 
 - ANR 原因字段是 Broadcast、execute-service 还是 Input；
 - `apply()` 的调用次数、文件名和待写 generation（每次内存提交对应的版本号）；
@@ -328,7 +330,7 @@ Broadcast 路径中，主线程可能已经回到 `nativePollOnce`，但完成�
 - queued-work-looper 的 `writeToFile()`、`fsync()` 与调度状态；
 - I/O 延迟、I/O PSI、reclaim 和存储错误在同一窗口内的变化。
 
-单看 `apply()` 调用说明不了问题：被后续修改合并的中间 generation 可能从未落盘。单看 `waitToFinish()` 也一样，`QueuedWork` 里还可能排着其他框架任务。归因要靠上面整组证据。
+单看 `apply()` 调用说明不了问题：被后续修改合并的中间 generation 可能从未落盘。单看 `waitToFinish()` 也一样，`QueuedWork` 里还可能排着其他框架任务。归因要把上面这一组放在一起看。
 
 
 ### 修复
@@ -340,7 +342,7 @@ Broadcast 路径中，主线程可能已经回到 `nativePollOnce`，但完成�
 - 结构化、大体量或需要查询的数据使用 Room 等数据库；
 - 在 userdebug 或测试构建中启用 StrictMode，并记录从 `apply()` 到写盘完成的耗时。
 
-把 `apply()` 换成 `commit()` 会让调用线程同步等待提交结果：队列原本为空时可能在当前线程写盘，否则可能等待已经排队的写入。I/O 和完成边界的风险未必因此消失；放在主线程通常更危险。
+把 `apply()` 换成 `commit()` 会让调用线程同步等待提交结果：队列原本为空时可能在当前线程写盘，否则可能等待已经排队的写入。I/O 和完成信号这两处的风险未必因此消失；放在主线程通常更危险。
 
 
 ## Binder 循环等待与线程池耗尽
@@ -368,7 +370,7 @@ Broadcast 路径中，主线程可能已经回到 `nativePollOnce`，但完成�
 <!-- gracker-diagram: ch09-03-20-nested-reentry -->
 ![嵌套同步回调不必切到另一条池线程](../../assets/diagrams/ch09/ch09-03-20-nested-reentry.png)
 
-图：A→B→A的调用形状不足以判死锁；必须从实际TID和资源拥有关系确认。
+图：A→B→A 的调用形状不足以判定死锁，必须从实际 TID 和资源拥有关系来确认。
 
 ### “默认 15”的含义
 
@@ -409,7 +411,7 @@ libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，�
 <!-- gracker-diagram: ch09-03-25-gc-time-components -->
 ![GC 总时长不等于主线程持续暂停](../../assets/diagrams/ch09/ch09-03-25-gc-time-components.png)
 
-图：条带仅示意一种阶段关系；并非每种collector、每轮GC都具有固定暂停次数或比例。
+图：条带只示意一种阶段关系；不同 collector、不同 GC 轮次的暂停次数和比例未必固定。
 
 - 主线程等待正在进行的 GC；
 - 分配慢路径触发 `kGcCauseForAlloc`；
@@ -418,7 +420,7 @@ libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，�
 - 分配速度高，GC 间隔缩短但每轮回收收益低；
 - 大对象、fragmentation（内存碎片）或 collector transition（回收器切换）改变收集成本。
 
-`Heap::GrowForUtilization()` 会依据回收后存活字节、target utilization（目标堆利用率）和 growth limit（堆增长上限）等信息，更新 `target_footprint_`（目标堆大小）与 `concurrent_start_bytes_`（启动并发 GC 的字节阈值）。“堆到 50% 就 GC”的跨设备通用规则并不存在，GC 风暴也没有固定的次数或耗时定义，判断要看该进程自己的这些阈值。
+GC 何时启动、堆能长到多大，由该进程自己的阈值决定：`Heap::GrowForUtilization()` 依据回收后存活字节、target utilization（目标堆利用率）和 growth limit（堆增长上限）等信息，更新 `target_footprint_`（目标堆大小）与 `concurrent_start_bytes_`（启动并发 GC 的字节阈值）。“堆到 50% 就 GC”换一台设备就未必成立，GC 风暴也没有固定的次数或耗时定义，所以我们判断时看的就是这些阈值。
 
 
 这时我们读取该进程自己的 GC performance dump 和 Perfetto：
@@ -436,7 +438,7 @@ libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，�
 
 可用内存不足时，系统可能启动 kswapd（后台内存回收线程）、direct reclaim（由申请内存的线程直接回收）、compaction（内存规整）、zram/swap I/O（压缩内存或交换区读写）和 major fault。这些活动会增加 CPU 与 I/O 压力，使 GC 和应用分配变慢。
 
-LMKD（Low Memory Killer Daemon，低内存终止守护进程）会根据压力与进程优先级选择终止进程，通常通过结束后台进程缓解压力；至于存活进程随后会不会发生磁盘缺页，要看它自己的页访问证据。
+LMKD（Low Memory Killer Daemon，低内存终止守护进程）会根据压力与进程优先级选择终止进程，通常通过结束后台进程缓解压力；至于存活进程随后会不会发生磁盘缺页，要看它自己的页访问记录。
 
 
 归因需要同时观察：
@@ -471,14 +473,14 @@ FGS（Foreground Service，前台服务）日志经常与 ANR 同时出现，但
 <!-- gracker-diagram: ch09-03-31-short-fgs-absolute -->
 ![shortService 的 ANR 点锚定本轮起点](../../assets/diagrams/ch09/ch09-03-31-short-fgs-absolute.png)
 
-图：标出公式而非伪造实测比例；到点仍须系统重核服务状态，已停止或类型改变可避免该结果。
+图：图中只标公式，不含实测比例；到点后系统仍要重新核对服务状态，服务已停止或类型已改变时可以避免这个结果。
 
 完整 detector 和源码路径见 [§9.1 的 FGS 分类](01-anr-mechanism-types-triggers.md#前台服务附近有三种不同的超时结果)。
 
 <!-- gracker-diagram: ch09-03-32-limited-fgs-quota -->
 ![六小时额度共享，清理期从系统安排回调后算](../../assets/diagrams/ch09/ch09-03-32-limited-fgs-quota.png)
 
-图：targetSdk与兼容开关会影响适用范围；限时FGS的DidNotStopInTime是崩溃路径，不能算作ANR。
+图：targetSdk 与兼容开关会影响适用范围；限时 FGS 的 DidNotStopInTime 走的是崩溃路径，不计入 ANR。
 
 ## SQLite：连接池、WAL、checkpoint 与 I/O
 
@@ -496,7 +498,7 @@ FGS（Foreground Service，前台服务）日志经常与 ANR 同时出现，但
 <!-- gracker-diagram: ch09-03-34-wal-reader-checkpoint -->
 ![WAL 读快照限制 checkpoint 的推进](../../assets/diagrams/ch09/ch09-03-34-wal-reader-checkpoint.png)
 
-图：这是机制阶段示意；WAL通常允许reader与writer并发，但同一WAL同时只有一个writer，也仍可能返回BUSY。
+图：这是机制阶段的示意；WAL 通常允许 reader 与 writer 并发，但同一 WAL 同时只有一个 writer，也仍可能返回 BUSY。
 
 Android framework 还通过 `SQLiteConnectionPool` 管理数据库连接。主线程可能等待可用连接、唯一 writer 或应用 Java 锁，也可能进入 `fsync()`、checkpoint 或文件系统等待。把这些栈统一归为“文件锁”，修复位置就丢了；我们关心的恰恰是它卡在哪一层。
 
@@ -516,7 +518,7 @@ ContentProvider 可以把跨进程数据库访问集中到一个所有者进程�
 <!-- gracker-diagram: ed09-03-local-pool-and-remote-writer -->
 ![远端 writer 通过数据库锁间接占住本地连接](../../assets/diagrams/ch09/ed09-03-local-pool-and-remote-writer.png)
 
-图：仅示WAL长writer的一条候选依赖。箭头中等待者指向所需资源、资源指向当前持有者：A新请求等本地所需连接，连接由A操作持有，该操作可能等B事务持有的同一WAL writer锁；B并不直接占用A的Java连接对象，远端长事务也不必然耗尽本地池。B提交等操作还可能等fsync/文件系统/块设备，虚线须用实际时间与调用证据验证。长reader限制checkpoint见前文独立图，rollback五态不能套给WAL；改为Provider单所有者后，caller仍须避免主线程同步等待。
+图：图中只画了 WAL 长 writer 的一条候选依赖，箭头从等待者指向它所需的资源，再从资源指向当前持有者：A 的新请求在等本地可用连接，这个连接被 A 的某个操作持有，而该操作可能在等 B 的事务持有的同一把 WAL writer 锁；B 并不直接占用 A 的 Java 连接对象，远端长事务也未必会耗尽本地连接池。B 的提交等操作还可能卡在 fsync、文件系统或块设备上，这部分虚线要用实际时间与调用记录来验证。长 reader 限制 checkpoint 的关系见前文另一张图；rollback 的五种锁状态套不到 WAL 上。改为 Provider 单一所有者之后，caller 仍要避免在主线程同步等待。
 
 ### 16 KB 内核页与 SQLite 页的层级
 
