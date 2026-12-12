@@ -80,39 +80,41 @@ sources:
 
 # Android 17 平台 Rust 性能边界：Binder、CXX 与 Soong
 
-平台引入 Rust，降下来的是一部分内存安全风险；Binder、FFI、分配与调度这些成本，换语言之后还在原地。我们评估平台 Rust 服务时，把语言运行时、CXX 边界、错误处理和 Soong 构建配置拆开来看，再按目标进程的实际调用路径逐项验证。
+平台引入 Rust，降下来的是一部分内存安全风险；Binder、FFI、分配与调度这些成本，换语言之后还在原地。所以我们评估一个平台 Rust 服务时，把语言运行时、CXX 桥接、错误处理和 Soong 构建配置拆开来看，再按目标进程的实际调用路径逐项验证。
+
+> 源码基线：AOSP `android-17.0.0_r1`（下文简称 r1）；内核 `android17-6.18-2026-06_r6`。
 
 ## 结论
 
-Rust 进入 Android 平台，主要目标是减少新增 native（编译为设备机器码） 代码里的内存安全缺陷；性能是快是慢，要看具体路径。同样叫“跨语言”，同进程跨一次 C ABI（C 二进制调用约定），可能只多出一次普通函数调用；换成一笔跨进程 Binder 调用，就要经过 Parcel 序列化、内核事务和线程调度。字符串复制、所有权转换、锁竞争、分配器和代码体积，每一项都可能把结果拉向另一边。
+Rust 进入 Android 平台，主要目标是减少新增 native（编译为设备机器码）代码里的内存安全缺陷；性能是快是慢，要看具体路径。同样叫“跨语言”，同进程跨一次 C ABI（C 二进制调用约定），可能只多出一次普通函数调用；换成一笔跨进程 Binder 调用，就要经过 Parcel 序列化、内核事务和线程调度。字符串复制、所有权转换、锁竞争、分配器和代码体积，每一项都可能把结果拉向另一边。
 
 下面这些结论，都能在 AOSP `android-17.0.0_r1` 里直接核对：
 
 - Keystore2 与全局 VirtualizationServiceInternal 都有 Rust AIDL 服务入口，借助 libbinder_rs/libbinder_ndk 分发，业务层直接落在 Rust 上。AVF 另有客户端拉起的 virtmgr：公开 Java 包装层与它通过 Unix 域套接字上的 RpcBinder 通信；所以 AVF 的传输要按这两段分别核对，按同一条内核 Binder 路径去读会看错方向。
 - DnsResolver 仍是 C++ 与 Rust 的混合模块：Rust 以 `libresolvrs_ffi` 静态 FFI（Foreign Function Interface，跨语言调用接口）库参与 DoH（DNS over HTTPS）、HTTP/3 和 DNS proxy 等部分，整个 resolver 离全部换成 Rust 还有一段距离。
-- UWB 包含 Rust 实现的 UCI（UWB Command Interface）core、packet 与 HAL adapter（硬件抽象层适配器）；Bluetooth 在 `system/rust` 下提供 `libbluetooth_rs`，
-  通过 `cxx` 生成的 CXX bridge（由 `cxx` 生成的 Rust/C++ 桥接层） 接入现有 C++ 代码。两者都走渐进式替换。
+- UWB 包含 Rust 实现的 UCI（UWB Command Interface）core、packet 与 HAL adapter（硬件抽象层适配器）；Bluetooth 在 `system/rust` 下提供 `libbluetooth_rs`，通过 `cxx` 生成的 CXX bridge（由 `cxx` 生成的 Rust/C++ 桥接层）接入现有 C++ 代码。两者都走渐进式替换。
 - 设备端 Rust 全局启用 `panic=abort`、整数溢出检查、强栈保护与 unwind table，ThinLTO（链接期轻量全程序优化）默认开启。解释平台上 Rust 的表现时，这些构建配置比通用 Rust 项目的经验数字更合适。
-- 未自定义全局 allocator（内存分配器） 的 Rust 标准库代码，通常经 libc `malloc/free` 进入设备配置的 native allocator：常规 Android 设备这里是 Scudo，低内存产品可能换用其他实现。
-  所以换到 Rust，分配器这层的安全成本依然在。
+- 未自定义全局 allocator（内存分配器）的 Rust 标准库代码，通常经 libc `malloc/free` 进入设备配置的 native allocator：常规 Android 设备这里是 Scudo，低内存产品可能换用其他实现。所以换到 Rust，分配器这层的安全成本依然在。
 
-所以这一篇我们不给 “FFI 固定几十纳秒”“Rust 比 C++ 快或慢 5%”“二进制必然大 20%” 这类数字，只给把它们测出来的方法：这些数字取决于 CPU、工具链、优化级别、参数形态、调用频率、是否跨进程和负载，要引用其中任何一个，先拿可复现实验测一遍。
+所以这一篇我们不给 “FFI 固定几十纳秒”“Rust 比 C++ 快或慢 5%”“二进制必然大 20%” 这类数字，只给把它们测出来的方法。这些数字取决于 CPU、工具链、优化级别、参数形态、调用频率、是否跨进程和负载，要引用其中任何一个，先拿可复现实验测一遍。
 
 ## 1. Android 平台怎样采用 Rust
 
-我们先把平台采用 Rust 的动机和 r1 里可核对的代表组件摆清楚，再进入边界、成本与测量的讨论。
+我们先把平台采用 Rust 的动机和 r1 里可核对的代表组件摆清楚，再看成本落在哪几类调用上、又该怎样测量。
 
 ### 1.1 版本目标
 
 Android 12 开始在 AOSP 平台构建中正式支持 Rust，并同时引入 Rust AIDL backend。
 Google 在 2021 年发布 Rust 支持时提到，内存不安全问题长期约占 Android 高严重性安全漏洞的 70%。这个数字描述的是当时的漏洞结构；要说明 Android 17 的现状，得另找当前的数据。
 
-迁移策略侧重新增 native 代码和能够独立替换的组件：大规模逐行重写成熟的 C/C++ 模块会带来功能回归、兼容性和验证成本，所以 AOSP 长期保留混合语言结构，FFI、Binder 与生成代码都是这种演进方式的一部分。
+迁移的重点放在新增 native 代码和能够独立替换的组件上：大规模逐行重写成熟的 C/C++ 模块会带来功能回归、兼容性和验证成本，所以 AOSP 长期保留混合语言结构，FFI、Binder 与生成代码都是这种演进方式的一部分。
 
-还有一点容易被忽略：Rust 的安全保证里有一部分是运行时工作。所有权、生命周期与大部分借用规则在编译期检查，数组边界、整数溢出以及某些状态约束则可能留到运行期——Soong 对设备端 Rust 显式开启 `-C overflow-checks=on`。所以读到“安全检查全部在编译期完成”这类说法时，对照 r1 的构建配置就能看出它漏了运行期那一部分。
+还有一点容易被忽略：Rust 的安全保证里有一部分是运行时工作。所有权、生命周期与大部分借用规则在编译期检查，数组越界检查、整数溢出以及某些状态约束则可能留到运行期——Soong 对设备端 Rust 显式开启 `-C overflow-checks=on`。所以我们读到“安全检查全部在编译期完成”这类说法时，对照 r1 的构建配置就能看出它漏了运行期那一部分。
 
 
 ### 1.2 r1 中可核对的代表组件
+
+r1 里可以直接核对的代表组件有五个，下表先列出它们在源码树里的形态：代码放在哪个目录、用什么模块构建、请求要经过哪几类调用。
 
 | 组件 | r1 形态 | 主要边界 |
 |---|---|---|
@@ -124,16 +126,16 @@ Google 在 2021 年发布 Rust 支持时提到，内存不安全问题长期约�
 
 这张表描述的是源码形态。要判断一项功能是否真的全部改成了 Rust，我们直接看它在源码树里的实际路径：比如 DnsResolver 根目录仍有 `DnsResolverService.cpp`、`ResolverController.cpp`、`res_send.cpp` 等大量 C++，Bluetooth 的 Rust 库也是作为现有 stack 的静态 FFI 组件构建的。
 
-UWB 位于 packages/modules/Uwb，Bluetooth Rust 模块位于 packages/modules/Bluetooth/system/rust。这里核对的 DnsResolver 根目录、Rust FFI defaults 和 Bluetooth 静态桥说明它们仍是混合模块；所以我们判断形态时以当前目录与构建规则为准，旧路径或历史迁移说法只当背景。至于其他 HTTP engine、bpfloader 或整个仓库有没有重写，要另找对应模块和构建证据，这几处目录的存在或缺失只能回答这几处。
+UWB 位于 packages/modules/Uwb，Bluetooth Rust 模块位于 packages/modules/Bluetooth/system/rust。我们核对过的 DnsResolver 根目录、Rust FFI defaults 和 Bluetooth 静态桥，说明它们仍是混合模块；所以判断一个组件的形态时，以当前目录与构建规则为准，旧路径或历史迁移说法只当背景。至于其他 HTTP engine、bpfloader 或整个仓库有没有重写，要另找对应模块的源码和构建依据，这几处目录的存在或缺失只能回答这几处。
 
 <!-- gracker-diagram: ch18-07-04-avf-two-levels -->
 ![AVF 的公开 RpcBinder 与全局 kernel Binder 分层](../../assets/diagrams/ch18/ch18-07-04-avf-two-levels.png)
 
-图：公开 Java 包装层连到独立 virtmgr 的 socket RpcBinder，全局内部服务再管理共享资源。 这些 Rust 服务位于不同进程且使用不同传输；整条 AVF 路径要按两级分别画，Java 经一次 driver 直达全局服务的画法与源码不符。
+图：公开 Java 包装层连到独立 virtmgr 的 socket RpcBinder，全局内部服务再管理共享资源。这些 Rust 服务位于不同进程且使用不同传输；整条 AVF 路径要按两级分别画，Java 经一次 driver 直达全局服务的画法与源码不符。
 
 ### 1.3 Keystore2 的 Binder 入口
 
-我们先看 Keystore2 的服务入口。它的 `Android.bp` 依赖 `libbinder_rs`，`KeystoreService` 在 Rust 中实现 `IKeystoreService`，进程启动后直接注册 native Binder 对象，创建和注册可见下列片段：
+我们先看 Keystore2 的服务入口。它的 `Android.bp` 依赖 `libbinder_rs`，`KeystoreService` 在 Rust 中实现 `IKeystoreService`，进程启动后直接注册 native Binder 对象，创建和注册的源码片段如下：
 
 ```rust
 let ks_service = KeystoreService::new_native_binder(id_rotation_state).unwrap_or_else(|e| {
@@ -144,20 +146,20 @@ binder::add_service(KS2_SERVICE_NAME, ks_service.as_binder()).unwrap_or_else(|e|
 });
 ```
 
-这段保留 r1 的创建与注册错误策略：失败调用 panic!，在设备 panic=abort 配置下终止进程。它取自依赖外围类型、状态与已启动线程池的源码，属于片段而非独立 main 程序。调用发生时，Java framework 侧的 AIDL proxy（客户端代理） 发出一笔 Binder transaction，服务端由 Rust AIDL stub（服务端分发代码） 接收。
+这段保留 r1 的创建与注册错误策略：失败时调用 panic!，在设备 panic=abort 配置下终止进程。片段里的创建依赖外围的类型、状态和已经启动的线程池，所以它是源码节选，不是独立的 main 程序。调用发生时，Java framework 侧的 AIDL proxy（客户端代理）发出一笔 Binder transaction，服务端由 Rust AIDL stub（服务端分发代码）接收。
 
-`libbinder_rs` 构建在 `libbinder_ndk` 上，内部虽然跨了 Rust/C ABI 边界，但从 proxy 到 stub 只有一笔 Binder IPC，业务层也用不着再经过 C++ stub。
+`libbinder_rs` 构建在 `libbinder_ndk` 上，内部虽然要经过 C ABI，但从 proxy 到 stub 只有一笔 Binder IPC，业务层也用不着再经过 C++ stub。
 
 生成密钥或签名请求的端到端时延，常见来源是 Binder 排队、数据库事务、SELinux 权限检查、KeyMint HAL、TEE（可信执行环境）/StrongBox 和远程密钥供应；这笔时延要按这些环节逐项拆解，一个空 FFI 函数的纳秒值覆盖不了它。
 
 <!-- gracker-diagram: ch18-07-03-keystore -->
 ![Keystore2 直接注册 Rust Binder 服务入口](../../assets/diagrams/ch18/ch18-07-03-keystore.png)
 
-图：Keystore2 用 Rust AIDL 与 libbinder_rs/libbinder_ndk 接收请求，注册失败保留 r1 的 panic 策略。 C ABI 库边界只是进程内调用，没有额外一次 Binder IPC；业务请求还可能涉及数据库、权限和可选硬件路径，估计时延要按这些环节来，空 FFI 成本覆盖不了它。
+图：Keystore2 用 Rust AIDL 与 libbinder_rs/libbinder_ndk 接收请求，注册失败保留 r1 的 panic 策略。库之间的 C ABI 调用只是进程内调用，没有额外一次 Binder IPC；业务请求还可能涉及数据库、权限和可选硬件路径，估计时延要按这些环节来，空 FFI 成本覆盖不了它。
 
 ## 2. 三类边界
 
-评估一个 Rust 服务的耗时，先要弄清请求穿过了哪类边界：AIDL/Binder 的跨进程调用、与 C/C++ 的同进程 FFI，还是暴露给 Java/Kotlin 的 JNI。三者的成本结构差别很大，我们一类一类看。
+评估一个 Rust 服务的耗时，先要弄清请求穿过了哪一类语言之间的调用：AIDL/Binder 的跨进程调用、与 C/C++ 的同进程 FFI，还是暴露给 Java/Kotlin 的 JNI。三者的成本结构差别很大，我们一类一类看。
 
 
 ### 2.1 Rust AIDL 与 Binder
@@ -180,14 +182,14 @@ Rust AIDL backend 会生成包含 proxy/stub 的 Rust crate（Rust 的编译与�
 
 ### 2.2 Rust 与 C/C++ 的同进程 FFI
 
-extern "C" 声明的是 C 调用约定；结构体还要配上相应的 repr(C) 布局和 C ABI 兼容字段，默认 Rust 布局照原样暴露没有兼容保证。函数本身可以很轻，内联、免复制与指针安全却各有各的条件；所以成本风险主要落在边界两侧的工作上：
+extern "C" 声明的是 C 调用约定；结构体还要配上相应的 repr(C) 布局和 C ABI 兼容字段，默认 Rust 布局照原样暴露没有兼容保证。函数本身可以很轻，内联、免复制与指针安全却各有各的条件；所以成本风险主要落在调用两侧的工作上：
 
 - 所有权、生命周期与异常约束要人工设计；
 - 字符串、容器、trait object（动态分派调用的对象）和 C++ 对象要做表示转换；
 - 生成的桥接代码可能做分支、长度校验、分配或析构；
 - 回调频率过高会放大每次固定成本。
 
-跨 Rust/C++ 编译单元的调用通常互不内联，这和 LTO 配置直接相关。Soong `compiler.go` 对 `lto` 属性的注释写得很清楚：它控制的是最终 Rust 链接的 LTO，cross-language LTO（跨语言链接期优化）在它管辖之外。所以 r1 默认的 ThinLTO（链接期的轻量级全程序优化） 能优化的是 Rust crate（Rust 编译与依赖单元） 依赖图；至于 Rust/C++ 边界会不会被跨语言内联，这个默认值本身给不出答案。
+跨 Rust/C++ 编译单元的调用通常互不内联，这和 LTO 配置直接相关。Soong `compiler.go` 对 `lto` 属性的注释写得很清楚：它控制的是最终 Rust 链接的 LTO，cross-language LTO（跨语言链接期优化）在它管辖之外。所以 r1 默认的 ThinLTO（链接期的轻量级全程序优化）能优化的是 Rust crate（Rust 编译与依赖单元）依赖图；至于 Rust/C++ 之间的调用会不会被跨语言内联，这个默认值本身给不出答案。
 
 
 数据是否复制取决于接口形态。下面的 CXX bridge 例子用借用 slice 传递指针和长度：
@@ -201,14 +203,16 @@ mod ffi {
 }
 ```
 
-这种接口可以避免为 payload（实际传入的数据） 建立第二份字节数组，前提是调用期间元素对齐、内存范围和生命周期有效，共享借用期间不发生违反 Rust 别名规则的写入；C++ 侧也必须遵守这些约束。
+这种接口可以避免为 payload（实际传入的数据）建立第二份字节数组，前提是调用期间元素对齐、内存范围和生命周期有效，共享借用期间不发生违反 Rust 别名规则的写入；C++ 侧也必须遵守这些约束。
 
 再看持有所有权的那一类。CXX 的 Rust String/Vec 与 C++ CxxString/CxxVector 是两种所有权表示：CxxString 和 CxxVector 在 Rust 一侧要按桥支持的引用、Pin 或 UniquePtr 使用，桥里没有按值持有这一种写法；具体 wrapper 的复制、移动、分配和析构要逐接口确认。需要 NUL 结尾的 CString 还要检查内部 NUL；所以跨语言字符串的复制路径要按接口逐个看，统一推导成一次 malloc+memcpy 会出错。
 
 <!-- gracker-diagram: ch18-07-07-borrowed-slice -->
 ![CXX 借用 slice 传递地址和长度，所有者仍须有效](../../assets/diagrams/ch18/ch18-07-07-borrowed-slice.png)
 
-图：CXX 把受支持的 slice 表示转换为 Rust 借用，调用期间可直接访问原 payload。 免去第二份 payload 数组，推不出零调用开销；所有者、对齐、范围和别名/写入规则由两侧共同遵守。
+图：CXX 把受支持的 slice 表示转换为 Rust 借用，调用期间可直接访问原 payload。免去第二份 payload 数组，推不出零调用开销；所有者、对齐、范围和别名/写入规则由两侧共同遵守。
+
+常见的几种参数形态、对应的实现和各自的风险，我们放在一张表里：
 
 | 参数形态 | 常见实现 | 主要风险 |
 |---|---|---|
@@ -224,14 +228,14 @@ mod ffi {
 
 ### 2.3 Rust 与 Java 的 JNI
 
-JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_ffi_shared` 生成可动态加载的 `cdylib`（面向 C ABI 的共享库） 共享库，Rust 借助 `jni` crate 就能直接导出 JNI symbol，只有既有接口或依赖有要求时才需要 C++ wrapper。
+JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_ffi_shared` 生成可动态加载的共享库，也就是 `cdylib`（面向 C ABI 的共享库）；Rust 借助 `jni` crate 就能直接导出 JNI symbol，只有既有接口或依赖有要求时才需要 C++ wrapper。
 
 我们把 JNI 成本拆成几块来看：
 
 - Java 与本机代码之间的 managed/native transition（Java 运行时与本机代码之间的切换）；
-- local/global reference（JNI 局部/全局引用） 管理；
+- local/global reference（JNI 局部/全局引用）管理；
 - Java 字符串、数组与 Rust 类型的转换；
-- 原生创建的线程在需要 JNI 时附加到 Java VM，并在退出前 detach；Java 已附加的线程不需每次调用都重新 attach；
+- 原生创建的线程在需要 JNI 时附加到 Java VM，并在退出前 detach，而 Java 已附加的线程不需每次调用都重新 attach；
 - Java exception 查询与转换；
 - Rust 函数自身的工作。
 
@@ -241,17 +245,17 @@ JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_f
 <!-- gracker-diagram: ch18-07-09-jni-path -->
 ![JNI 的线程状态、引用和 buffer 生命周期逐项核对](../../assets/diagrams/ch18/ch18-07-09-jni-path.png)
 
-图：同进程 JNI 调用要核对线程是否附加、Java 引用、类型转换和共享缓冲区生存期。 原生创建线程按需 attach 并在退出前 detach；direct ByteBuffer 不自动解决释放，也不自动跨进程共享。
+图：同进程 JNI 调用要核对线程是否附加、Java 引用、类型转换和共享缓冲区生存期。原生创建线程按需 attach 并在退出前 detach；direct ByteBuffer 不自动解决释放，也不自动跨进程共享。
 
 顺带说一个常见归类：Keystore2 对外的系统服务入口是 Binder，归入 Binder 服务，这样 IPC 成本和语言转换成本才分得开；把所有 Java→Rust 交互都归为 JNI，两者就混成一项。
 
 ## 3. panic、错误与资源所有权
 
-边界两侧的语言接上之后，错误处理和资源归属要一起设计。这一节依次看三件事：panic 怎么处理、内存由谁释放、`unsafe` 审核看什么。
+两种语言接上之后，错误处理和资源归属要一起设计。这一节我们依次看三件事：panic 怎么处理、内存由谁释放、`unsafe` 审核看什么。
 
 ### 3.1 设备端的 `panic=abort`
 
-`build/soong/rust/config/global.go` 为 device Rust 添加了 `-C panic=abort`：panic 一旦触发，进程直接终止，不会沿 C/C++ stack frame（调用栈帧） 展开；`catch_unwind` 在这类设备构建上也提供不了进程内恢复。
+`build/soong/rust/config/global.go` 为 device Rust 添加了 `-C panic=abort`：panic 一旦触发，进程直接终止，不会沿 C/C++ stack frame（调用栈帧）展开；`catch_unwind` 在这类设备构建上也提供不了进程内恢复。
 
 所以我们在设计 FFI API 时，要把可预期的失败编码成 `Result`、错误码、AIDL `Status` 或明确的 nullable/optional 返回值，panic 只留给违反内部不变量这类不可恢复错误。CXX 的 Result 声明可把受支持的 C++ exception 转成 Rust Err，反向也可生成 C++ 的 rust::Error；这是一套由生成代码显式处理的失败协议，任意 C++ exception 或 Rust panic 穿透 ABI 都超出了它的范围。
 
@@ -265,15 +269,15 @@ JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_f
 - 分配使用哪个 allocator；
 - 由哪一侧调用析构或 free；
 - 对象能否跨线程；
-- callback（反向回调） 结束后引用是否失效；
-- panic、early return（提前返回） 或进程退出时怎样清理。
+- callback（反向回调）结束后引用是否失效；
+- panic、early return（提前返回）或进程退出时怎样清理。
 
 即便 Rust 与 C++ 最终都走同一份 Scudo，`Vec`、`String`、`std::vector` 和 C++ class 的析构规则仍然不同。所以常见做法是让创建对象的一侧导出配套的 destroy 函数，或者用 CXX 的 `Box`/`UniquePtr` 把所有权约束住。
 
 <!-- gracker-diagram: ch18-07-11-ownership -->
 ![跨边界对象沿约定的创建、借用和销毁路径](../../assets/diagrams/ch18/ch18-07-11-ownership.png)
 
-图：创建对象的一侧或指定 wrapper 管理析构，调用方遵守句柄与借用有效期。 共享同一个 native allocator 不会统一 Vec、String 与 C++ 对象的析构规则；提前返回、重入和失败路径也要覆盖。
+图：创建对象的一侧或指定 wrapper 管理析构，调用方遵守句柄与借用有效期。共享同一个 native allocator 不会统一 Vec、String 与 C++ 对象的析构规则；提前返回、重入和失败路径也要覆盖。
 
 ### 3.3 `unsafe` 的审核边界
 
@@ -291,7 +295,7 @@ Rust 编译器证明不了裸指针、C ABI、设备寄存器与外部库满足�
 
 ## 4. 运行时成本
 
-边界之外，Rust 代码自身还有四块运行时成本要分开评估：分配器、边界与溢出检查、锁与原子、代码体积。我们逐项来看。
+语言之间的调用之外，Rust 代码自身还有四块运行时成本要分开评估：分配器、越界与溢出检查、锁与原子、代码体积。我们逐项来看。
 
 ### 4.1 分配器与 Scudo
 
@@ -301,7 +305,7 @@ Android 官方 Scudo 文档的说法是：Android 11 起常规设备的 native �
 <!-- gracker-diagram: ch18-07-13-allocator-path -->
 ![默认 System allocator 与自定义路径分开](../../assets/diagrams/ch18/ch18-07-13-allocator-path.png)
 
-图：默认 System allocator 通过 libc 分配接口进入设备 native allocator，特殊 allocator 路径另查。 常规设备可为 Scudo，低内存或产品配置可能不同；malloc/calloc/realloc/对齐分配各有路径，按同一个调用看待会失真。
+图：默认 System allocator 通过 libc 分配接口进入设备 native allocator，特殊 allocator 路径另查。常规设备可为 Scudo，低内存或产品配置可能不同；malloc/calloc/realloc/对齐分配各有路径，按同一个调用看待会失真。
 
 Scudo 是强化堆分配器，使用 chunk metadata 校验、分区与随机化等机制，部分能力按平台配置启用。r1 flags.inc 的普通 heap quarantine_size_kb 与 thread_local_quarantine_size_kb 默认都是 0，“所有 free 都付一笔固定 quarantine 延迟”在这里没有依据；secondary cache 和 MTE 相关隔离另看配置。它的定位是减轻破坏风险；ASan 式的完整检测、逐个小对象的独立 guard page，要靠 Scudo 之外的工具。具体产品有没有覆盖默认选项，要核对构建和运行时设置。
 
@@ -309,16 +313,16 @@ Scudo 是强化堆分配器，使用 chunk metadata 校验、分区与随机化�
 Rust 和 C++ 共用 native allocator 时，malloc 热点可以用 heapprofd 统一观察。下面这些情况需要单独处理：
 
 - crate 使用自定义 `#[global_allocator]`；
-- `no_std` 组件使用静态 arena（预留内存池） 或专用 allocator；
+- `no_std` 组件使用静态 arena（预留内存池）或专用 allocator；
 - 对象来自共享内存、mmap 或硬件 buffer；
 - 编译器优化消除了短命分配；
 - 采样率太低，漏掉小而频繁的对象。
 
-选择自定义 allocator 之前，要核对安全策略、APEX（可独立更新的系统模块容器）与进程的边界、malloc 调试工具、heap profiler（堆采样器） 和所有权协议。若只是一次 benchmark 里 malloc 时延偏高就替换系统 allocator，搭进去的可能是平台防护、诊断能力和跨模块的一致性。
+选择自定义 allocator 之前，我们要核对安全策略、APEX（可独立更新的系统模块容器）与进程各自的范围、malloc 调试工具、heap profiler（堆采样器）和所有权协议。若只是一次 benchmark 里 malloc 时延偏高就替换系统 allocator，搭进去的可能是平台防护、诊断能力和跨模块的一致性。
 
 ### 4.2 边界检查与溢出检查
 
-Rust slice 索引可能生成 bounds check（越界检查），Android device build 还开启整数 overflow check（溢出检查）；LLVM 能在循环边界清晰时消除一部分检查，但结果依赖代码形态。常见的优化方向：
+Rust slice 索引可能生成 bounds check（越界检查），Android device build 还开启整数 overflow check（溢出检查）；LLVM 能在循环变量的取值范围清楚时消除一部分检查，但结果依赖代码形态。常见的优化方向：
 
 - 使用 iterator 或一次验证后的 slice 分段；
 - 避免循环体内重复计算长度；
@@ -331,16 +335,16 @@ Rust slice 索引可能生成 bounds check（越界检查），Android device bu
 
 ### 4.3 锁、原子与 async
 
-锁的成本同样取决于竞争形态。`Arc<Mutex<T>>` 把跨线程引用计数和互斥锁组合在一起，而未竞争锁、跨核竞争、优先级反转和持锁 I/O 是不同的问题；`std::sync::Mutex`、Tokio async mutex 与 Binder thread pool（处理 Binder 请求的线程池） 的调度语义也各不相同。
+锁的成本同样取决于竞争形态。`Arc<Mutex<T>>` 把跨线程引用计数和互斥锁组合在一起，而未竞争锁、跨核竞争、优先级反转和持锁 I/O 是不同的问题；`std::sync::Mutex`、Tokio async mutex 与 Binder thread pool（处理 Binder 请求的线程池）的调度语义也各不相同。
 
 我们分析系统服务时，关注的是这几件事：
 
 - 锁等待时间和持锁区间；
 - Binder thread pool 是否耗尽；
-- async executor（异步任务执行器） 是否被阻塞式 syscall（系统调用） 卡住；
+- async executor（异步任务执行器）是否被阻塞式 syscall（系统调用）卡住；
 - callback 是否回到持锁对象；
-- atomic refcount（原子引用计数） 是否在跨核高频路径中反复争用同一 cache line；
-- channel（任务间消息队列） 是否积压并造成内存增长。
+- atomic refcount（原子引用计数）是否在跨核高频路径中反复争用同一 cache line；
+- channel（任务间消息队列）是否积压并造成内存增长。
 
 safe Rust 的类型规则能挡住数据 race（多个线程无同步地读写同一内存）；业务层的死锁、队头阻塞和优先级反转，还是要我们在分析里自己去找。
 
@@ -349,9 +353,9 @@ safe Rust 的类型规则能挡住数据 race（多个线程无同步地读写�
 
 先看体积从哪来：泛型单态化（按具体类型各生成一份代码）、内联、async state machine、格式化和错误上下文，都可能扩大 ELF 的 `.text` 代码段。
 
-动态链接可能共享文件代码页；rlib 是静态依赖归档，最终去重、删除与跨 crate 优化仍受可见性、链接和 LTO 配置影响。静态链接下，每份代码是否被复制、未用代码是否消失，同样要看具体产物。所以两种策略下，文件体积、PSS（按比例分摊共享页的进程内存指标）、启动 relocation（动态重定位） 和 i-cache 的行为要分别测量。
+动态链接可能共享文件代码页；rlib 是静态依赖归档，最终去重、删除与跨 crate 优化仍受可见性、链接和 LTO 配置影响。静态链接下，每份代码是否被复制、未用代码是否消失，同样要看具体产物。所以两种策略下，文件体积、PSS（按比例分摊共享页的进程内存指标）、启动 relocation（动态重定位）和 i-cache 的行为要分别测量。
 
-Soong 在 r1 默认开启 Rust ThinLTO；Keystore2 又显式设置 `prefer_rlib: true`。该注释回顾的是历史：Android S 时 keystore2 是 /system 上唯一使用动态 Rust 的进程，因此保留 prefer_rlib。所以这段注释说的是 Android S 当时按组件算出来的取舍；Android17 全系统是否仍只有一个 Rust 进程、收益是否重测过，都要另找证据，推广到所有 Rust 服务也缺少依据。
+Soong 在 r1 默认开启 Rust ThinLTO；Keystore2 又显式设置 `prefer_rlib: true`。该注释回顾的是历史：Android S 时 keystore2 是 /system 上唯一使用动态 Rust 的进程，因此保留 prefer_rlib。所以这段注释说的是 Android S 当时按组件算出来的取舍；Android 17 全系统是否仍只有一个 Rust 进程、收益是否重测过，都要另找依据，推广到所有 Rust 服务也缺少依据。
 
 
 r1 的几个全局编译选项可从 `build/soong/rust/config/global.go` 直接核对。下面只列与本节相关的四项：
@@ -394,7 +398,7 @@ Soong 的 Rust 模块类型不少，我们先把 r1 里实际注册的那些摆�
 
 `lto` 是一个属性组，合法形式是 `lto: { thin: true }` 或 `lto: { thin: false }`。r1 默认值已经是 `true`，常规生产模块无须重复声明；写成 `lto: "thin"` 反而与该 tag 的属性类型不符。
 
-Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要关闭需要清楚的理由。sanitizer（运行时错误检测）、fuzz（模糊测试）、构建时间或工具兼容性可能要求例外；这类例外要通过最终的 rustc command 和产物指标来确认，只读一段 Blueprint（`Android.bp` 使用的描述语言） 是不够的。
+Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要关闭需要清楚的理由。sanitizer（运行时错误检测）、fuzz（模糊测试）、构建时间或工具兼容性可能要求例外；这类例外要通过最终的 rustc command 和产物指标来确认，只读一段 Blueprint（`Android.bp` 使用的描述语言）是不够的。
 
 
 ### 5.3 第三方 crate 管理
@@ -418,7 +422,7 @@ Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要�
 - 1 KiB、64 KiB、1 MiB payload 的转换是否复制？
 - Java→Rust Binder 与 Java→C++ Binder 在等价空服务中的差异是多少？
 - Rust 服务的 CPU 时间花在 bridge、锁、allocator、Binder 或业务代码中的哪一项？
-- static Rust std 与 dynamic linkage 对文件体积、PSS（Proportional Set Size） 和启动 relocation 有什么影响？
+- static Rust std 与 dynamic linkage 对文件体积、PSS（Proportional Set Size）和启动 relocation 有什么影响？
 
 “Rust 服务快不快”这种问法要先落到可测的对象上；我们把业务语义、输入、线程数、CPU affinity（把线程限制到指定 CPU）、编译配置和设备温度固定下来，再决定用什么工具。
 
@@ -455,7 +459,7 @@ Binder 测试要记录五段时间：client 发起请求、driver 排队、serve
 <!-- gracker-diagram: ch18-07-23-binder-timing -->
 ![同步 Binder 的调用方等待与服务执行一起计时](../../assets/diagrams/ch18/ch18-07-23-binder-timing.png)
 
-图：对目标同步 kernel Binder 事务关联 client、driver、目标线程和 reply，才能分解总耗时。 runnable 只表示可运行，上没上 CPU 要看调度记录；服务 slice 可能包含锁、I/O 或硬件等待，异步与 socket 路径另定义时间点。
+图：对目标同步 kernel Binder 事务关联 client、driver、目标线程和 reply，才能分解总耗时。runnable 只表示可运行，上没上 CPU 要看调度记录；服务 slice 可能包含锁、I/O 或硬件等待，异步与 socket 路径另定义时间点。
 
 ### 6.4 CPU 采样
 
@@ -511,6 +515,8 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 
 ## 7. 优化顺序
 
+测出成本落在哪之后，这一节给出动手的顺序：先处理架构级成本，再看接口怎么设计，最后是构建配置与观测的配套。
+
 ### 7.1 先处理架构级成本
 
 优先级通常如下：
@@ -520,7 +526,7 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 3. 避免 payload 的重复编码与复制。
 4. 控制 executor、Binder pool 和 channel 的背压（生产速度超过消费速度时限制继续入队）。
 5. 减少热点分配和跨核原子写。
-6. 在证据充分时调整 bridge 表示、linkage 或 compiler 配置。
+6. 在依据充分时调整 bridge 表示、linkage 或 compiler 配置。
 
 如果 Binder 排队或硬件操作占掉大部分端到端时间，我们再省下一条普通 call instruction，对总耗时的影响也会很小。所以先看 profiler 里 bridge 的占比：占比已经高了，再来评估批量调用、借用数据或 ownership transfer（跨边界移交对象所有权）；其余情况先处理占比更高的部分。
 
@@ -545,6 +551,8 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 
 ## 8. 常见误判
 
+下表左边是常见的说法，右边是在 r1 上核对之后的修正。
+
 | 说法 | r1 证据下的修正 |
 |---|---|
 | Rust FFI 是零成本 | C ABI 调用可很轻，跨语言内联、转换、析构和 callback 仍有成本 |
@@ -559,6 +567,8 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 | Rust 服务性能可用固定百分比概括 | 需要按 IPC、FFI、分配、锁、代码体积和业务 I/O 分项测量 |
 
 ## 9. 版本边界
+
+平台对 Rust 的支持是按版本逐步扩展的，下表列出各版本的节点。
 
 | Android 版本 | 与平台 Rust 相关的节点 |
 |---|---|
