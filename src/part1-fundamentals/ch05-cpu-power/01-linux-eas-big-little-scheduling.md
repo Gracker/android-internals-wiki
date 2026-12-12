@@ -102,7 +102,7 @@ last_consolidated_at: '2026-08-24'
 
 # Linux 调度、EAS 与大小核架构
 
-异构 CPU 提供不同容量和能效的核心，Linux 调度器负责选择可运行任务与目标 CPU，能量感知调度（Energy Aware Scheduling，EAS）再把性能需求和能耗模型纳入放置决策。频率、温度和厂商策略会继续改变最终结果。
+异构 CPU 提供不同容量和能效的核心，Linux 调度器负责选择可运行任务与目标 CPU，能量感知调度（Energy Aware Scheduling，EAS）再把性能需求和能耗模型纳入放置决策。频率、温度和厂商策略会继续改变最终结果，所以我们排查选核和迁移问题时，要把这几层分开看。
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37），内核 `android17-6.18-2026-06_r6`。SoC（System on Chip，片上系统）的核心名称、编号、capacity（original capacity）与 cpufreq policy 属于设备实现，以目标设备内核或 sysfs 读到的数据为准。
 
@@ -110,7 +110,7 @@ last_consolidated_at: '2026-08-24'
 
 拿到一台异构 SoC 设备，我们要先弄清它的核心怎样分档、每档能力差多少，然后才谈得上解释任务为什么落在这一颗而不是那一颗。这一节先把容量、拓扑与能效的对应关系理清楚，再看任务在什么条件下迁移 CPU（migration）、换一次的代价怎么估。
 
-### 先区分四个容易混用的概念
+### 四个容易混用的概念
 
 打开一段 Perfetto，我们会看到 CPU 编号、线程运行切片和频率计数器。要把这些数据解释对，先得把四个概念分开：
 
@@ -136,7 +136,7 @@ Arm big.LITTLE 把侧重单线程性能的 CPU 与侧重能效的 CPU 放进同�
 2. **内核切换器（In-kernel switcher）**：把一颗高性能 CPU 与一颗高能效 CPU 配成逻辑对，任一时刻只启用其中一颗。
 3. **全局任务调度（Global Task Scheduling）与 HMP（Heterogeneous Multi-Processing，异构多处理）**：所有 CPU 对内核可见，调度器按任务需求选择 CPU，也允许不同类型 CPU 采用不对称数量。
 
-这些模型用来理解历史演进就够了。当前的公共调度路径以 capacity 感知调度（按 CPU 相对算力选择和均衡任务）、EAS、cpuset（限制任务可用 CPU 集合） 和利用率钳制（Utilization Clamping，UClamp）为主，早期“一次切换整个簇”的运行图已经不再适用。
+这些模型用来理解历史演进就够了。当前的公共调度路径以 capacity 感知调度（按 CPU 相对算力选择和均衡任务）、EAS、cpuset（限制任务可用 CPU 集合）和利用率钳制（Utilization Clamping，UClamp）为主，早期“一次切换整个簇”的运行图已经不再适用。
 
 历史资料常给迁移标注固定的微秒数，我们读的时候要记住一点：某个平台测得的数值只属于那个平台。迁移成本实际会随互连、缓存层级（cache hierarchy）、工作集、源 CPU 与目标 CPU 是否共享末级缓存（Last-Level Cache，LLC）、频率状态和内核路径变化。
 
@@ -150,7 +150,7 @@ DynamIQ 允许不同 CPU 微架构在同一个 DynamIQ 簇中协作，并通过 
 - DynamIQ 具备每 CPU 动态电压与频率调节（Dynamic Voltage and Frequency Scaling，DVFS）的硬件能力，某款 SoC 实现到什么程度，要看它的 cpufreq policy；
 - DSU 型号、缓存容量和互连拓扑由 SoC 决定，某款 Arm IP 的能力上限只描述那款 IP；
 
-16 KB 页大小主要改变地址转换缓存（Translation Lookaside Buffer，TLB）的覆盖范围（TLB reach）、页表层级行为和内存管理成本。公开的通用 DSU 接口没有把“16 KB 页会降低监听过滤器（snoop filter）探测频率”定义为平台保证，互连层面的收益也就推导不出来，要靠目标设备实测。
+16 KB 页大小主要改变地址转换缓存（Translation Lookaside Buffer，TLB）的覆盖范围（TLB reach）、页表层级行为和内存管理成本。“16 KB 页会降低监听过滤器（snoop filter）探测频率”在公开的通用 DSU 接口里没有平台保证，互连层面的收益也就推导不出来，要靠目标设备实测。
 
 #### 当代 SoC 不止“大”和“小”
 
@@ -166,6 +166,8 @@ DynamIQ 允许不同 CPU 微架构在同一个 DynamIQ 簇中协作，并通过 
 “某 CPU 的 `capacity=837`”这类数字，公开规格里推不出来；要做精确分析，就读目标设备的 capacity 数据或对应内核代码树。
 
 ### Linux 怎样表达 CPU capacity
+
+capacity 是调度器用来比较各颗 CPU 算力的数值。我们先看它怎样从每赫兹工作量和最高频率算出来，再看运行时哪些压力会削减它。
 
 #### 原始 capacity 与当前可用 capacity
 
@@ -184,7 +186,7 @@ capacity(cpu) = work_per_hz(cpu) × max_freq(cpu)
 <!-- gracker-diagram: ch05-01-capacity-margin-and-constraints -->
 ![原始 capacity 是起点，实际适配还看压力与 UClamp](../../assets/diagrams/ch05/ch05-01-capacity-margin-and-constraints.png)
 
-图：原始 capacity 近似由每赫兹工作量与最高频率相乘，系统最强 CPU 归一为 1024。实际可用能力受中断、其他调度类和外部性能压力影响。普通 fits_capacity 要求 util 小于 capacity 的约 80%；util_fits_cpu 还处理 UClamp，可能适配、拒绝或实际 util 装得下但无法满足最低性能提示。
+图：原始 capacity 近似由每赫兹工作量与最高频率相乘，系统最强 CPU 归一为 1024。实际可用能力受中断、其他调度类和外部性能压力影响。普通 fits_capacity 要求 util 小于 capacity 的约 80%；util_fits_cpu 还处理 UClamp：除了适配和拒绝，还可能是实际 util 装得下、最低性能提示却满足不了。
 
 #### 利用率与 capacity 的比较带有余量（margin）
 
@@ -194,7 +196,7 @@ capacity(cpu) = work_per_hz(cpu) × max_freq(cpu)
 util × 1280 < capacity × 1024
 ```
 
-因此 `util=800` 的任务放到 `capacity=800` 的 CPU 上，其实已经吃掉全部余量；这段余量是为了避免任务在临界位置反复迁移，也给突发负载（bursty workload）留出空间。
+因此 `util=800` 的任务放到 `capacity=800` 的 CPU 上，已经吃掉全部余量。这段余量是为了避免任务在临界位置反复迁移，也给突发负载（bursty workload）留出空间。
 
 UClamp 会进一步影响 `util_fits_cpu()`。`uclamp.min` 可以表达较高的最低性能点，`uclamp.max` 可能让限制了性能上限的任务在较低 capacity CPU 上仍然算作适配。UClamp 本身不给 CPU 时间配额，也不单独决定目标 CPU。
 
@@ -287,13 +289,15 @@ ORDER BY cpu;
 
 ### 任务为什么会换 CPU
 
+任务换 CPU，既发生在唤醒时的放置，也发生在运行中的负载均衡。我们先看唤醒这条路径，再看运行时迁移。
+
 #### 唤醒时放置
 
 对于 fair 调度类任务，`select_task_rq_fair()` 处理唤醒，也处理 fork、exec 等场景下的任务放置（placement）。我们看唤醒这条路径：内核只在普通唤醒标志 `WF_TTWU` 路径、且根调度域（root domain）没有进入过载状态（overutilized）时调用 `find_energy_efficient_cpu()`。
 
 EAS 并不遍历所有 CPU 后挑“最省电的一颗”：它在每个 EM 性能域里选出仍有剩余 capacity（spare capacity）的候选，再与任务上次运行的 CPU（`prev_cpu`）比较适配程度和能量增量（energy delta），同步唤醒满足条件时还可能直接复用当前 CPU。候选筛选与能量比较的完整流程，见后文「任务放置」。
 
-root domain 进入 overutilized 状态后，这次唤醒会跳过能量估算，转到基于负载和空闲（idle）同级 CPU 的选择路径。看到线程在某颗 CPU 上运行，先别急着归因于 EAS。
+root domain 进入 overutilized 状态后，这次唤醒会跳过能量估算，转到基于负载和空闲（idle）同级 CPU 的选择路径。所以看到线程在某颗 CPU 上运行，归因给 EAS 之前要先确认这次唤醒有没有走过能量估算。
 
 #### 运行时负载均衡与不匹配任务迁移
 
@@ -318,7 +322,7 @@ adb shell 'cat /proc/<pid>/task/<tid>/status | grep Cpus_allowed_list'
 adb shell 'cat /proc/<pid>/task/<tid>/cgroup'
 ```
 
-第一条命令显示 CPU 亲和性允许列表，第二条显示线程所属的 cgroup。CPU 亲和性只能缩小候选范围，挡不住调度器在允许的 CPU 之间迁移线程；把 RenderThread 固定到某一颗高 capacity CPU，该 CPU 上的竞争或温控限制它就得照单全收。
+第一条命令显示 CPU 亲和性允许列表，第二条显示线程所属的 cgroup。CPU 亲和性只是把候选范围缩小，调度器仍在允许的 CPU 之间迁移线程；把 RenderThread 固定到某一颗高 capacity CPU，该 CPU 上的竞争或温控限制它就得照单全收。
 
 #### RTG 属于厂商实现
 
@@ -327,6 +331,8 @@ RTG（Related Thread Group，相关线程组）、同位增强（colocation boos
 这些符号不属于 Android 17 公共内核（Android common kernel）的通用接口，不同厂商、不同代际的 RTG 数据结构和策略也可能变化。若 trace 疑似受 RTG 影响，应到目标内核代码树、厂商钩子（vendor hook）和 Power HAL 里去核对；仅凭线程名，推断不出 RTG 的影响。
 
 ### 迁移成本怎样判断
+
+迁移的代价可以从缓存、目标 policy 的频率状态和 trace 里的分布这几方面判断。
 
 #### 缓存局部性
 
@@ -391,7 +397,7 @@ GROUP BY previous_cpu, cpu
 ORDER BY transitions DESC;
 ```
 
-相邻切片跨 CPU，只说明两次运行之间目标 CPU 变了，中间可能隔着睡眠、唤醒和排队。缓存迁移是不是延迟根因，还要把结果与业务切片、频率、缓存和性能监控单元（Performance Monitoring Unit，PMU）数据对齐之后再判断。
+相邻切片跨 CPU，只说明两次运行之间目标 CPU 变了，中间可能隔着睡眠、唤醒和排队。缓存迁移是不是延迟根因，还要把结果与业务切片、频率、缓存和性能监控单元（Performance Monitoring Unit，PMU）数据放到同一条时间线上再判断。
 
 
 ### schedutil 怎样选频
@@ -425,7 +431,7 @@ target_perf = sugov_effective_cpu_perf(util, min, max)
 
 #### I/O-wait boost 的适用范围
 
-Linux 6.18 针对带有 `SCHED_CPUFREQ_IOWAIT` 标志的唤醒维护 I/O-wait boost。连续、频繁的 I/O 完成唤醒（completion wakeup）会逐步抬高这一增强值；超过一个调度时钟周期（tick）没有新请求时，增强值会重置或衰减。它服务的是 I/O 完成后那段处理的延迟；频率抬多高、抬多久，由后续请求的节奏决定，别按“文件一读就把频率拉满”去理解它。
+Linux 6.18 针对带有 `SCHED_CPUFREQ_IOWAIT` 标志的唤醒维护 I/O-wait boost。连续、频繁的 I/O 完成唤醒（completion wakeup）会逐步抬高这一增强值；超过一个调度时钟周期（tick）没有新请求时，增强值会重置或衰减。它服务的是 I/O 完成后那段处理的延迟；频率抬多高、抬多久，由后续请求的节奏决定，把它理解成“文件一读就把频率拉满”就过了。
 
 #### RT、DL、UClamp 与 sched_ext
 
@@ -450,7 +456,7 @@ Power HAL 可以应用任务配置、UClamp、cpuset、devfreq 或厂商节点�
 这套顺序用来收敛容量与放置问题；可运行等待和调度延迟的排查顺序见后文「一套可复现的诊断顺序」。
 
 1. **建立设备拓扑**：记录 capacity、cpufreq policy、在线 CPU、CPU 亲和性与 cpuset。
-2. **对齐运行结果**：统计各 CPU 的运行时间、迁移、频率和空闲状态。
+2. **核对运行结果**：统计各 CPU 的运行时间、迁移、频率和空闲状态。
 3. **检查外部约束**：温控、省电模式、Power HAL、UClamp、ADPF 和 vendor hook。
 4. **提出单一假设**：例如“低 capacity CPU 赶不上 CPU-bound 段的截止时间”。
 5. **做 A/B 验证**：比较延迟分位数、功耗与热稳态，不只看一次 Trace。
@@ -491,9 +497,11 @@ CPU 准备与提交
 <!-- gracker-diagram: ch05-01-cpu-accelerator-dependency -->
 ![CPU 调度只覆盖提交与后处理，加速器队列和执行需单独看](../../assets/diagrams/ch05/ch05-01-cpu-accelerator-dependency.png)
 
-图：CPU 准备与提交后，GPU/NPU 可在各自队列等待并执行，fence 或回调再唤醒 CPU 做后处理。CPU 等 fence 时，增加 CPU 优先级不能消掉加速器本身的执行；若提交或后处理线程在 Runnable 排队，才回到 CPU 策略与约束分析。各硬件频率和利用率需要对应驱动或固件数据。
+图：CPU 准备与提交后，GPU/NPU 可在各自队列等待并执行，fence 或回调再唤醒 CPU 做后处理。CPU 等 fence 时，该等的是加速器自己的执行，提高 CPU 优先级省不掉这部分执行时间；若提交或后处理线程在 Runnable 排队，才回到 CPU 策略与约束分析。各硬件频率和利用率需要对应驱动或固件数据。
 
 ### 版本演进与适用范围
+
+下表按时间顺序列出本章提到的节点，以及每一项在分析中的用途。
 
 | 时期 | 变化 | 分析用途 |
 | --- | --- | --- |
@@ -516,7 +524,7 @@ nice 值主要改变 fair 类任务获得 CPU 时间的相对权重。选核还�
 
 #### “最高频率越高，CPU 就越快”
 
-最高频率没有反映每赫兹工作量、缓存、内存与温控信息，只能描述 CPU 性能的一个维度。
+最高频率只描述 CPU 性能的一个维度，每赫兹工作量、缓存、内存与温控信息都要另看。
 
 #### “迁移次数多，调度一定有问题”
 
@@ -539,7 +547,7 @@ CPU 亲和性会缩小调度器的选择范围，也可能把线程留在拥塞�
 
 ### 调度决策链
 
-Perfetto 的 CPU 轨道只展示最终结果：某个线程在某个 CPU 上运行。要解释这个结果，需要把调度决策拆成五个问题：
+Perfetto 的 CPU 轨道只展示最终结果：某个线程在某个 CPU 上运行。要解释这个结果，我们先把调度决策拆成五个问题：
 
 1. 线程是否已经被唤醒，进入可运行（runnable）状态？
 2. 它属于哪种调度策略，优先级和 nice 值是多少？
@@ -547,12 +555,12 @@ Perfetto 的 CPU 轨道只展示最终结果：某个线程在某个 CPU 上运�
 4. CPU 亲和性、cpuset 和 CPU 在线状态允许它去哪些核心？
 5. UClamp 利用率约束（Utilization Clamping，UClamp）、CPU capacity、当前负载和能耗模型，会让内核倾向于哪个核心与频点？
 
-这五层解决的问题各不相同。线程长期处于 Runnable，可能是同一 CPU 上有更高调度类的线程，也可能是公平调度竞争者太多；线程只在小核运行，也可能是 cpuset 限制所致，先别急着怀疑 EEVDF 选错了任务。分析时我们按 trace 里的线索逐层排除，别看到一段很长的等待就直接修改 nice 或绑定 CPU。
+这五层解决的问题各不相同。线程长期处于 Runnable，可能是同一 CPU 上有更高调度类的线程，也可能是公平调度竞争者太多；线程只在小核运行，也可能是 cpuset 限制所致。所以我们按 trace 里的线索逐层排除，看到一段很长的等待，先确认它是哪一层造成的，再决定要不要动 nice 或绑定 CPU。
 
 <!-- gracker-diagram: ch05-01-wakeup-versus-runtime-migration -->
 ![唤醒放置与运行时迁移有不同入口，迁移不都经过 EM](../../assets/diagrams/ch05/ch05-01-wakeup-versus-runtime-migration.png)
 
-图：线程先要具备运行条件，再由策略和 CPU 约束决定何处竞争。普通唤醒可能走 EAS 放置；周期负载均衡、newidle、主动均衡、misfit 及 CPU 范围变化则可在运行过程中迁移任务。EEVDF 决定 fair 队列内选谁，不能单独解释所有选核；迁移次数也不是延迟根因的直接证据。
+图：线程先要具备运行条件，再由策略和 CPU 约束决定何处竞争。普通唤醒可能走 EAS 放置；周期负载均衡、newidle、主动均衡、misfit 及 CPU 范围变化则可在运行过程中迁移任务。EEVDF 管的是 fair 队列内选谁，选核结果要连同放置与迁移路径一起解释；迁移次数本身只是线索，和延迟根因之间要有别的记录来印证。
 
 线程从睡眠到获得 CPU 的简化路径如下：
 
@@ -573,6 +581,8 @@ Running：出现在 sched_slice
 
 ### 从 CFS 公平性到 EEVDF
 
+fair 队列里“下一个运行谁”，CFS 和 EEVDF 的答案不同：记账方式没变，挑选规则变了。我们先看记账。
+
 #### vruntime 仍是公平记账的基础
 
 CFS 从 Linux 2.6.23 开始用虚拟运行时间（vruntime）描述任务已经消耗的 CPU 份额。对于公平调度类里的一个调度实体，vruntime 增量可以用下面的关系理解：
@@ -585,7 +595,7 @@ delta_vruntime ≈ delta_exec × NICE_0_LOAD / weight
 
 Linux 6.18 的 `kernel/sched/fair.c` 仍通过 `update_curr()` 记账，并在 `calc_delta_fair()` 中按权重换算。变化主要在“下一次选择谁”：早期 CFS 偏向 vruntime 最小的实体，当前公平调度路径则使用 EEVDF 的运行资格（eligibility）和虚拟截止时间（virtual deadline）。
 
-#### 旧 CFS 的“最左节点”只用于理解历史实现
+#### 旧 CFS 的“最左节点”模型
 
 旧 CFS 把可运行的调度实体放入按 vruntime 排序的红黑树，并缓存最左节点，从中选择最缺 CPU 时间的实体。这个模型适合解释两件事：
 
@@ -643,9 +653,11 @@ Linux 6.18 还包含时间片保护（slice protection）、`RUN_TO_PARITY`（�
 <!-- gracker-diagram: ch05-01-eevdf-eligibility-virtual-deadline -->
 ![EEVDF 先筛资格，再在合格实体中比较虚拟截止时间](../../assets/diagrams/ch05/ch05-01-eevdf-eligibility-virtual-deadline.png)
 
-图：核心选择先看 lag 是否非负，再比较合格实体的虚拟截止时间。教学例子中 B 的 VD 最早但 lag 为负，A 与 C 合格，选 VD 更早的 A。nice 仍通过权重影响 vruntime 与虚拟请求长度。实际 r6 还处理当前实体的时间片保护、层级调度与延迟出队，单段 Running 长度不能直接当成 base_slice。
+图：核心选择先看 lag 是否非负，再比较合格实体的虚拟截止时间。教学例子中 B 的 VD 最早但 lag 为负，A 与 C 合格，选 VD 更早的 A。nice 仍通过权重影响 vruntime 与虚拟请求长度。实际 r6 还处理当前实体的时间片保护、层级调度与延迟出队，所以单段 Running 的长度未必等于 base_slice。
 
 ### 调度策略、调度类与优先级
+
+优先级在不同调度类里含义不同。先看策略之间谁压过谁，再看 nice 在公平调度内部调的是什么。
 
 #### 用户可见策略的顺序
 
@@ -657,7 +669,7 @@ SCHED_DEADLINE
     > SCHED_OTHER / SCHED_BATCH / SCHED_IDLE
 ```
 
-用户态 `SCHED_IDLE` 由 `kernel/sched/fair.c` 实现，仍属于公平调度模块，不要与每个 CPU 的空闲任务所属的 `idle_sched_class` 混为一谈。`SCHED_IDLE` 比 nice 19 更弱，但线程仍是普通的可运行任务。
+用户态 `SCHED_IDLE` 由 `kernel/sched/fair.c` 实现，仍属于公平调度模块，和每个 CPU 的空闲任务所属的 `idle_sched_class` 是两回事。`SCHED_IDLE` 比 nice 19 更弱，但线程仍是普通的可运行任务。
 
 各策略的参数含义如下：
 
@@ -672,9 +684,9 @@ SCHED_DEADLINE
 
 实时（RT）线程先比较 `sched_priority`，数值越大，用户态实时优先级越高。两个 RT 线程只有在优先级相同时，FIFO 与 RR 的队列语义才决定轮转方式。
 
-对于公平调度线程，内核静态优先级通常可以按 `120 + nice` 理解：nice -20 对应 100，nice 0 对应 120，nice 19 对应 139。在 Perfetto 的 `sched_slice.priority` 中看到这些数字时，数值越小表示权重越高。不要把这套内核编号方向与 RT 用户态 `sched_priority` 的方向混在一起。
+对于公平调度线程，内核静态优先级通常可以按 `120 + nice` 理解：nice -20 对应 100，nice 0 对应 120，nice 19 对应 139。在 Perfetto 的 `sched_slice.priority` 中看到这些数字时，数值越小表示权重越高。读数时注意两套编号的方向不同：这里数值越小权重越高，RT 的 `sched_priority` 则是数值越大优先级越高。
 
-#### nice 调整的是份额
+#### nice 与 CPU 份额
 
 Linux 的 nice 范围是 -20 到 19。权重表近似按每一级 1.25 倍变化，几个常用点如下：
 
@@ -688,7 +700,7 @@ Linux 的 nice 范围是 -20 到 19。权重表近似按每一级 1.25 倍变化
 
 两个始终可运行、处于同一公平调度层级并竞争同一个 CPU 的线程，CPU 份额大致与权重成比例。实际设备还会受到 cgroup 层级、负载均衡、CPU 算力（capacity）、UClamp、温控限制和睡眠/唤醒模式影响。
 
-nice 不会让一段代码里的每条指令执行得更快，它改变的是 CPU 竞争结果。提高 nice 数值会降低权重；降低 nice 数值会提高权重，而且通常需要相应权限。如果线程大部分时间在等待 Binder、锁、I/O 或 GPU，修改 nice 很可能没有收益。
+nice 改变的是 CPU 竞争结果；一段代码里每条指令的执行，不会因为 nice 而变快。提高 nice 数值会降低权重；降低 nice 数值会提高权重，而且通常需要相应权限。如果线程大部分时间在等待 Binder、锁、I/O 或 GPU，修改 nice 很可能没有收益。
 
 
 Android framework 的 `android.os.Process` 定义了一组常用线程优先级，例如：
@@ -703,11 +715,13 @@ Android framework 的 `android.os.Process` 定义了一组常用线程优先级�
 | `THREAD_PRIORITY_AUDIO` | -16 |
 | `THREAD_PRIORITY_URGENT_AUDIO` | -19 |
 
-这些常量描述请求值，不表示任意应用都能把线程设置为所有负 nice 值。内核权限、Android 服务端检查和 SELinux 策略仍会限制调用。
+这些常量描述的是请求值；负 nice 值最终能否设置成功，取决于内核权限、Android 服务端检查和 SELinux 策略。
 
 进程进入后台时，系统可能同时改变 cpuset、CPU cgroup、UClamp、定时器松弛时间（timer slack）、I/O 优先级和 `oom_score_adj`。把这些变化概括成“系统一定把进程 nice 调高”是误读，CPU 调度优先级和低内存终止优先级也是两套独立的状态。
 
 ### Android 的 CPU 约束与任务配置文件
+
+调度器之外，Android 还通过亲和性、cpuset 和任务配置限制线程能去哪些 CPU。这一节先算清楚这个范围，再看它是怎样被设置出来的。
 
 #### 亲和性、cpuset 与在线 CPU 共同决定可运行范围
 
@@ -722,7 +736,7 @@ effective CPUs
 
 `sched_setaffinity()` 为线程设置 CPU 亲和性掩码。在 Linux 接口中传入线程 ID（TID），即可控制单个线程。Android Bionic 也提供 `sched_setaffinity()` / `sched_getaffinity()`；`pthread_setaffinity_np()` / `pthread_getaffinity_np()` 从 API 36 起公开，编译时还需在包含头文件前定义 `_GNU_SOURCE`。Bionic 头文件建议用 `sched_setaffinity()` / `sched_getaffinity()` 配合 `pthread_gettid_np()` 兼容更早版本。
 
-CPU 亲和性只能进一步缩小允许范围，改不了 cpuset 划定的范围。之后系统调整 cpuset、下线 CPU，或温控策略缩小可用范围时，线程仍可能被迁移。直接把 RenderThread 固定在某个“大核编号”上，会压缩调度器的迁移空间，可能带来排队、温升或能耗回归，所以它只适合作为受控实验，别当成默认优化。
+CPU 亲和性负责在 cpuset 划定的范围里继续缩小候选集；范围能有多大，仍由 cpuset 决定。之后系统调整 cpuset、下线 CPU，或温控策略缩小可用范围时，线程仍可能被迁移。直接把 RenderThread 固定在某个“大核编号”上，会压缩调度器的迁移空间，可能带来排队、温升或能耗回归，所以它只适合作为受控实验，而不是默认的优化手段。
 
 “`cpu >= 4` 就是大核”这类编号规则换一颗 SoC 未必还成立；判断 CPU 类型要结合 sysfs 拓扑、最高频率，或跟踪中的 CPU 频率/算力信息。
 
@@ -744,7 +758,7 @@ libprocessgroup 使用任务配置文件（task profile），把用户空间名�
 <!-- gracker-diagram: ch05-01-android-task-profile-control -->
 ![Android 调度组展开成多种资源操作，不只改 nice](../../assets/diagrams/ch05/ch05-01-android-task-profile-control.png)
 
-图：AMS 根据组件状态与依赖计算调度组，Process JNI 再调用 libprocessgroup 的任务或进程 profile 接口。命名 profile 展开为加入 CPU/cpuset cgroup、UClamp 属性和 I/O、timer slack 等操作；聚合 profile 可以组合多项。前后台变化不能简单等同于统一调高 nice，运行时配置还可能被厂商覆盖。
+图：AMS 根据组件状态与依赖计算调度组，Process JNI 再调用 libprocessgroup 的任务或进程 profile 接口。命名 profile 展开为加入 CPU/cpuset cgroup、UClamp 属性和 I/O、timer slack 等操作；聚合 profile 可以组合多项。前后台变化带来的是这一组资源的联动，单独一句“统一调高 nice”概括不了它，运行时配置还可能被厂商覆盖。
 
 下面这组只读命令用于确认某个线程的有效 CPU 范围和 cgroup 成员关系：
 
@@ -764,14 +778,14 @@ UClamp 为任务或 cgroup 提供利用率上下界：
 - `uclamp.max` 限制可采用的最高利用率，有助于约束性能与功耗；
 - Android 配置中的 `cpu.uclamp.latency_sensitive` 还依赖设备内核对该属性的支持。
 
-UClamp 与 EEVDF 处理的层面不同。EEVDF 在公平调度运行队列中处理运行资格和虚拟截止时间；UClamp 参与算力适配、能量感知选核和频率决策。提高 `uclamp.min` 不保证线程会立刻得到 CPU，也不会越过实时线程或截止时间调度线程。
+UClamp 与 EEVDF 处理的层面不同。EEVDF 在公平调度运行队列中处理运行资格和虚拟截止时间；UClamp 参与算力适配、能量感知选核和频率决策。提高 `uclamp.min` 之后，线程仍要按运行资格和虚拟截止时间排队，实时线程和截止时间调度线程照旧排在它前面。
 
 
-SchedTune 的 `schedtune.boost` 常见于旧版 Android 或厂商内核。阅读历史跟踪或旧设备配置时仍可能遇到它；对于 Android 17 / Linux 6.18 这套基线，应先检查 cgroup v2 与 `cpu.uclamp.*`，再根据设备源码判断是否保留了厂商扩展。
+SchedTune 的 `schedtune.boost` 常见于旧版 Android 或厂商内核。阅读历史跟踪或旧设备配置时仍可能遇到它；排查本文的 Android 17 / Linux 6.18 基线设备时，先检查 cgroup v2 与 `cpu.uclamp.*`，再根据设备源码判断是否保留了厂商扩展。
 
 ### 在 Perfetto 中读调度延迟
 
-#### 区分正在运行、可运行与被抢占
+#### 正在运行、可运行与被抢占
 
 看 `sched_slice` 之前，我们先区分线程的几种状态。Perfetto 的 `sched_slice` 每一行描述某个线程在某个 CPU 上的一段正在运行（Running）时间，`end_state` 表示切片结束后线程进入的状态：
 
@@ -787,7 +801,7 @@ SchedTune 的 `schedtune.boost` 常见于旧版 Android 或厂商内核。阅读
 <!-- gracker-diagram: ch05-01-perfetto-runnable-preempted-sleep -->
 ![区分 R/R+ 排队、Running 执行与 S/D 等待](../../assets/diagrams/ch05/ch05-01-perfetto-runnable-preempted-sleep.png)
 
-图：唤醒后到首次 Running 是一段可运行等待，Running 被抢占后仍可进入 R+ 继续排队。thread_state 用来量状态区间，sched_slice 量 CPU 上执行；S、D 则需栈与唤醒依赖解释。统计调度等待应同时看 R 与 R+，而迁移应按真实 utid 分区，不能把同名线程的不同生命周期连起来。
+图：唤醒后到首次 Running 是一段可运行等待，Running 被抢占后仍可进入 R+ 继续排队。thread_state 用来量状态区间，sched_slice 量 CPU 上执行；S、D 则需栈与唤醒依赖解释。统计调度等待应同时看 R 与 R+，统计迁移则要按真实 utid 分区，把同名线程的不同生命周期分开。
 
 下面的查询用于找出目标进程中可运行等待时间最多的线程：
 
@@ -808,7 +822,7 @@ GROUP BY t.utid, t.name, ts.state
 ORDER BY total_wait_ms DESC;
 ```
 
-这里的 `dur` 是每段状态的持续时间，单位为纳秒。先看最大值判断是否存在少数尖峰，再看总量判断是否持续竞争；不要只用平均值掩盖长尾。
+这里的 `dur` 是每段状态的持续时间，单位为纳秒。先看最大值判断是否存在少数尖峰，再看总量判断是否持续竞争；平均值单独看会掩盖长尾。
 
 若要直接观察哪些运行切片以抢占结束，可以使用下面的查询：
 
@@ -845,9 +859,9 @@ GROUP BY cpu
 ORDER BY cpu;
 ```
 
-这个查询不会直接给出利用率百分比。若要计算利用率，需要先确定分析窗口，把跨越窗口的切片裁剪到窗口边界，再用“该 CPU 的非空闲运行时长 / 窗口长度”计算。多个 CPU 的时长相加再除以单个窗口长度，结果会超过 100%，要按每颗 CPU 分别算。
+这个查询给出的是运行时长，利用率要我们自己算：先确定分析窗口，把跨越窗口的切片截到窗口以内，再用“该 CPU 的非空闲运行时长 / 窗口长度”计算。多个 CPU 的时长相加再除以单个窗口长度，结果会超过 100%，所以要按每颗 CPU 分别算。
 
-#### 从唤醒到运行要结合唤醒事件
+#### 从唤醒到运行的调度延迟
 
 可运行等待时长可以粗略写成：
 
@@ -855,7 +869,7 @@ ORDER BY cpu;
 scheduling latency = first_running_ts - runnable_ts
 ```
 
-但进入可运行状态的时间来源需要区分：
+但进入可运行状态的时间有几种来源，要分开看：
 
 - 从睡眠被唤醒：关注 `sched_waking` / `sched_wakeup`；
 - Running 后被抢占：前一个 `sched_slice.end_state = 'R+'`；
@@ -863,13 +877,13 @@ scheduling latency = first_running_ts - runnable_ts
 
 采集 CPU 调度延迟时，Perfetto 官方文档建议关注 `sched_switch`、`sched_waking`，必要时再加入 `sched_wakeup`。`sched_waking` 由发起唤醒的一侧记录，通常足以还原唤醒关系；若要继续分析唤醒路径，或跨 CPU 的处理器间中断（IPI）延迟，再核对 `sched_wakeup`。
 
-不存在跨设备通用的“可运行等待超过帧周期 10% 就算异常”阈值。阈值应来自业务完成时限、线程角色和设备分布。例如，主线程在一次 8.33 ms 帧预算内等待 2 ms 可能影响明显，后台编译线程等待同样时长通常无需处理。
+“可运行等待超过帧周期 10% 就算异常”这类阈值没有跨设备通用的版本，阈值应来自业务完成时限、线程角色和设备分布。例如，主线程在一次 8.33 ms 帧预算内等待 2 ms 可能影响明显，后台编译线程等待同样时长通常无需处理。
 
 ### Android 中的实时线程
 
 音频、显示合成、相机等系统路径可能使用实时调度策略来降低调度抖动，但是否启用、使用哪个优先级以及由谁授权，取决于 AOSP 服务、设备配置和厂商实现；单看线程名，断定不了它是否使用 `SCHED_FIFO`。
 
-普通应用直接设置实时策略，通常会受到 `CAP_SYS_NICE` 能力、rlimit、服务端授权与 SELinux 的限制。Android 音频路径存在由系统服务协调优先级的机制；这也不表示任意应用线程都能自由选择实时优先级。
+普通应用直接设置实时策略，通常会受到 `CAP_SYS_NICE` 能力、rlimit、服务端授权与 SELinux 的限制。Android 音频路径存在由系统服务协调优先级的机制；这套机制的存在，和“任意应用线程都能自由选择实时优先级”是两回事。
 
 实时调度的风险来自无界运行：高优先级 FIFO 线程如果长时间不阻塞，会压制较低优先级的实时线程和全部公平调度线程。审查实时调度问题时，我们至少要确认：
 
@@ -882,6 +896,8 @@ scheduling latency = first_running_ts - runnable_ts
 SurfaceFlinger、AudioFlinger 或 HAL 线程的策略，应根据目标设备的跟踪和源码确认。把某款设备上的实时调度配置写成 Android 平台固定行为，会让结论失去版本和设备的适用范围。
 
 ### 一套可复现的诊断顺序
+
+下面按先后顺序走：先定住要解释的时间段，再拆线程时间、解释竞争者、核对控制面，最后才做单变量验证。
 
 #### 1. 先确认关键区间和完成时限
 
@@ -927,6 +943,8 @@ SurfaceFlinger、AudioFlinger 或 HAL 线程的策略，应根据目标设备的
 
 
 ### 版本基线与源码索引
+
+下表把本章用到的基线和历史内容各自的用途列在一起，方便回头核对。
 
 | 主题 | 当前锚点 | 历史内容的用途 |
 | --- | --- | --- |
@@ -985,6 +1003,8 @@ EAS 在 Linux 5.0 合入主线：任务唤醒时，它先在每个性能域（pe
 
 ### EAS 如何选择 CPU
 
+先看 fair 类任务的唤醒选核在没有 EAS 时依据什么，再看 EAS 接管了哪一段。
+
 #### 从“找最快的核”到“找更省电的核”
 
 不使用 EAS 时，fair 类任务的唤醒选核主要依据负载、空闲状态与缓存局部性（cache locality）。异构系统里只比空闲程度，轻任务就可能被送进 capacity 较高、功耗成本也较高的性能域。
@@ -1006,11 +1026,13 @@ EAS 要在一台设备上生效，需要先满足这些条件：
 2. **能量模型可用**：root domain 需要关联已注册的性能域与功耗成本表（power cost table）。
 3. **可缩放的利用率信号**：平台要实现 PELT 频率不变性和 CPU 不变性所需的架构回调。
 4. **schedutil 调频策略**：EAS 假设 OPP 会跟随利用率变化。官方文档把 schedutil 视为符合这一假设的 governor；不推荐搭配其他 governor。
-5. **非 SMT 拓扑**：Linux 6.18 的 EAS 不支持同时多线程（Simultaneous Multithreading，SMT）。它会把硬件线程当成独立 CPU，无法正确利用它们共享执行资源的关系来预测节能效果。
+5. **非 SMT 拓扑**：Linux 6.18 的 EAS 不支持同时多线程（Simultaneous Multithreading，SMT）。它会把硬件线程当成独立 CPU，硬件线程之间共享执行资源的关系利用不上，节能效果也就预测不准。
 
 是否满足这些条件要以目标设备为准。Android 公共内核提供的是框架，SoC 的 capacity、EM、cpufreq 和调度域仍由设备内核与固件数据决定。
 
 ### 能量模型（Energy Model）
+
+下面先看 EM 的数据从哪里来，再看框架本身，最后是 EAS 用它算能量的过程。
 
 #### OPP：频率-电压对的集合
 
@@ -1035,7 +1057,7 @@ OPP 可以来自设备树（Device Tree）的 `operating-points-v2`，也可以�
 
 Linux 内核的 EM 是一个独立于调度器的子系统。它给每个性能域维护一张活跃态功耗成本表，表项对应不同的性能状态或 OPP。调度器通过 `em_cpu_energy()` 接口估算“把任务放进这个簇后，活跃运行态（Running）大概要消耗多少能量”。调用链为 `kernel/sched/fair.c::compute_energy()` → `em_cpu_energy()` → EM 性能状态与功耗表。
 
-EM 只描述活跃运行态的功耗成本，不负责 CPU 空闲状态。进入多深的 C-State（CPU 空闲低功耗状态）、停留多久，属于 CPUIdle governor（状态选择策略） 和驱动的职责；观测时看 `cpu_idle` 轨道、平台空闲态统计或内核空闲态数据。把 EM 和 CPUIdle 写成一张表，等于把“频率点功耗”和“空闲驻留功耗”混成同一层概念。
+EM 只描述活跃运行态的功耗成本，CPU 空闲状态另有归属：进入多深的 C-State（CPU 空闲低功耗状态）、停留多久，属于 CPUIdle governor（状态选择策略）和驱动的职责；观测时看 `cpu_idle` 轨道、平台空闲态统计或内核空闲态数据。把 EM 和 CPUIdle 写成一张表，等于把“频率点功耗”和“空闲驻留功耗”混成同一层概念。
 
 EAS、温控 IPA（Intelligent Power Allocation，智能功率分配）和功耗上限控制子系统 powercap，都能复用 EM 提供的活跃态功耗基线。EAS 负责把任务放到合适的簇，CPUIdle 负责在空闲时选择 C-State；两者都会影响整机功耗，读取的接口各不相同。
 
@@ -1052,16 +1074,18 @@ EAS 会为每个候选 CPU 计算能量增量（energy delta）：
 energy_delta = 放置任务后的系统总能耗 - 当前的系统总能耗
 ```
 
-EAS 在适配程度相同的可接受候选中比较 `energy_delta`，不能只按某一 CPU 的功耗排序。计算过程是：
+EAS 在适配程度相同的可接受候选中比较 `energy_delta`，看的是整个系统的能量变化，单颗 CPU 的功耗只是其中一项输入。计算过程是：
 
 1. 模拟把任务放到候选 CPU 后的利用率（utilization）；
 2. 取性能域内最高有效需求，结合实际 capacity，在 EM 中选择性能状态；
-3. 用该性能状态的成本与整个性能域所有 CPU 的利用率 / 繁忙时间，估算活跃态能量成本；共享性能状态会影响域内其他 CPU；
+3. 用该性能状态的成本与整个性能域所有 CPU 的利用率 / 繁忙时间，估算活跃态能量成本，共享性能状态会影响域内其他 CPU；
 4. 比较候选与 `prev_cpu` 的适配等级和能量增量；都满足不了 `uclamp.min` 时，还要比较可用 capacity。
 
 这是一种近似计算：它假设频率请求会跟随利用率选择相应 OPP。固定频率，或改用其他输入信号的 governor，都会降低预测的可信度。
 
 ### PELT：跟踪每个任务的“繁忙程度”
+
+选核和选频都要用到利用率信号，所以讲放置流程之前，先把 PELT 的来源、算法和前提看清楚。
 
 #### 为什么需要利用率信号
 
@@ -1100,9 +1124,11 @@ PELT 的利用率信号要能在大小核之间准确比较，需要满足两种
 
 Linux 主线的 EAS 文档建立在 PELT 及其频率不变性和 CPU 不变性之上，并没有把 WALT 当成前提。WALT（Window Assisted Load Tracking，窗口辅助负载跟踪）是部分 Android 公共内核或厂商内核使用过的负载跟踪扩展，常见于追求更快突发响应的设备内核。它会改变利用率信号的形成方式，但不会改变 EAS 依据利用率、capacity 和 EM 选核的基本逻辑。
 
-分析具体设备时，我们可以分三层来看。Linux 主线内核这一层是 PELT → EAS → UClamp；AOSP 用户空间这一层是任务配置（task profile）、cgroup 和 Power HAL 怎样把提示送进调度器；厂商设备层才涉及 WALT、性能增强钩子（boost hook）和额外迁核策略。把三层概括成“Android 12 统一回归 PELT”，容易混淆 Linux 主线、AOSP 和厂商内核；排查时应根据内核版本和厂商代码树确认实际使用的负载跟踪方式。
+分析具体设备时，我们可以分三层来看。Linux 主线内核这一层是 PELT → EAS → UClamp。AOSP 用户空间这一层是任务配置（task profile）、cgroup 和 Power HAL 怎样把提示送进调度器。厂商设备层才涉及 WALT、性能增强钩子（boost hook）和额外迁核策略。把三层概括成“Android 12 统一回归 PELT”，容易混淆 Linux 主线、AOSP 和厂商内核；排查时应根据内核版本和厂商代码树确认实际使用的负载跟踪方式。
 
 ### 任务放置（Task Placement）：EAS 的选核策略
+
+前面讲的是 EAS 在什么条件下介入，这一节顺着 `find_energy_efficient_cpu()` 把选核过程逐步走一遍。
 
 #### `find_energy_efficient_cpu()` 的决策流程
 
@@ -1115,7 +1141,7 @@ Linux 主线的 EAS 文档建立在 PELT 及其频率不变性和 CPU 不变性�
 
 **第一步：处理快速路径。** 同步唤醒时，如果当前 CPU 只有当前任务运行、目标线程允许在该 CPU 运行，且 `task_fits_cpu()` 成立，函数可直接返回当前 CPU。任务的 `task_util_est()` 为 0 且 `uclamp.min` 也为 0 时，则保留上次运行的 `prev_cpu`，不做缺少利用率依据的能量预测。
 
-**第二步：筛选候选。** 对每个性能域，代码过滤离线 CPU、调度域外 CPU、任务 CPU 亲和性掩码 `p->cpus_ptr` 不允许的 CPU，以及 `util_fits_cpu()` 返回 0 的 CPU。返回负值表示实际利用率能放下，但 CPU 无法满足 `uclamp.min`；这类 CPU 会保留到后续 capacity 比较。每个性能域最终留下适配等级更好、剩余 capacity 更大的候选，并把可用的 `prev_cpu` 纳入比较。
+**第二步：筛选候选。** 对每个性能域，代码过滤离线 CPU、调度域外 CPU、任务 CPU 亲和性掩码 `p->cpus_ptr` 不允许的 CPU，以及 `util_fits_cpu()` 返回 0 的 CPU。返回负值表示实际利用率装得下，只是 `uclamp.min` 要的最低性能超出了这颗 CPU 的能力范围；这类 CPU 会保留到后续 capacity 比较。每个性能域最终留下适配等级更好、剩余 capacity 更大的候选，并把可用的 `prev_cpu` 纳入比较。
 
 **第三步：计算能量增量。** `compute_energy()` 先计算不含被唤醒任务的基准能量 `base_energy`，再模拟把任务放到 `prev_cpu` 或候选 CPU。计算会使用该性能域的繁忙时间（busy time）、最大有效利用率、UClamp 和实际 capacity，经 `em_cpu_energy()` 得到活跃态能量成本。
 
@@ -1124,7 +1150,7 @@ Linux 主线的 EAS 文档建立在 PELT 及其频率不变性和 CPU 不变性�
 <!-- gracker-diagram: ch05-01-eas-candidates-fit-and-energy -->
 ![先筛每个性能域的代表候选，再比较适配与能量增量](../../assets/diagrams/ch05/ch05-01-eas-candidates-fit-and-energy.png)
 
-图：每个 EM 性能域先按在线、调度域与任务 CPU 掩码过滤，util_fits_cpu=0 的 CPU 被跳过；负值候选表示最低性能提示无法满足。每域留下适配更好、剩余能力更大的代表，并保留可用 prev_cpu。随后模拟域内基准与新增任务成本；最终按适配、能量增量及必要的实际 capacity 比较决定是否换目标。
+图：每个 EM 性能域先按在线、调度域与任务 CPU 掩码过滤，util_fits_cpu=0 的 CPU 被跳过，负值候选表示实际利用率装得下、最低性能提示却超出了它的能力。每域留下适配更好、剩余能力更大的代表，并保留可用 prev_cpu。随后模拟域内基准与新增任务成本；最终按适配、能量增量及必要的实际 capacity 比较决定是否换目标。
 
 #### 轻任务与重任务的策略差异
 
@@ -1142,7 +1168,7 @@ EAS 对轻任务和重任务有不同的处理方式：
 
 运行中的任务迁移仍由周期负载均衡、`newidle balance`、主动均衡和 misfit 等路径处理，依据是调度域、负载、capacity 与 CPU 亲和性，不会为每次迁移调用 `compute_energy()`。
 
-EAS 与基于负载的均衡以 root domain 的 **overutilized 标志** 为分界。r6 的 `cpu_overutilized()` 使用 `!util_fits_cpu(cpu_util_cfs(cpu), rq_uclamp_min, rq_uclamp_max, cpu)`：没有特殊 UClamp 适配条件时，`fits_capacity()` 的约 20% 余量可帮助理解临界点；启用 UClamp 后，尤其 `uclamp.max` 的强制适配分支，会改变判定，不能只按单一的“利用率超过 80%”公式还原所有情况。capacity 还受 RT、deadline、IRQ 和外部压力等影响。root domain 被标记 overutilized 后，普通唤醒路径跳过 EAS 能量估算，转向基于负载和局部性的选择。
+EAS 与基于负载的均衡以 root domain 的 **overutilized 标志** 为分界。r6 的 `cpu_overutilized()` 使用 `!util_fits_cpu(cpu_util_cfs(cpu), rq_uclamp_min, rq_uclamp_max, cpu)`：没有特殊 UClamp 适配条件时，`fits_capacity()` 的约 20% 余量可帮助理解临界点；启用 UClamp 后，尤其 `uclamp.max` 的强制适配分支，会改变判定，临界点要按 UClamp 的适配分支分别看，单一的“利用率超过 80%”公式只在前面说的没有特殊 UClamp 条件时够用。capacity 还受 RT、deadline、IRQ 和外部压力等影响。root domain 被标记 overutilized 后，普通唤醒路径跳过 EAS 能量估算，转向基于负载和局部性的选择。
 
 overutilized 对 EAS 的影响随内核版本有差异：
 
@@ -1153,6 +1179,8 @@ overutilized 对 EAS 的影响随内核版本有差异：
 因此，无论 Linux 6.6、`android16-6.12` 还是 Linux 6.18，root domain 过载时都不会执行 EAS 能量估算。这时“EM 选择了这个 CPU”的解释就不再成立。
 
 ### UClamp：用户空间性能提示
+
+UClamp 在前面几节反复出现，这里把它单独讲清楚：它表达什么、Android 怎样下发、内核怎么聚合。
 
 #### UClamp 的作用
 
@@ -1170,18 +1198,18 @@ UClamp 允许用户空间为每个任务设置有效利用率的上下限：
 
 Android 平台通常由 Framework 和进程组管理库 `libprocessgroup` 应用调度提示，普通应用无须直接写 cgroup 文件。AMS（ActivityManagerService）中的 `OomAdjuster` 先根据进程状态给进程或线程分配调度组（sched group），随后由 `android.os.Process.setThreadGroup()`、`setThreadGroupAndCpuset()` 或 `setProcessGroup()` 进入 JNI。
 
-Android 17 的 `android_util_Process.cpp` 中，线程分组路径调用 `SetTaskProfiles()`，进程分组路径调用 `SetProcessProfilesCached()`；冻结、解冻等 profile 路径会直接调用 `SetProcessProfiles()`。`libprocessgroup` 读取 `system/core/libprocessgroup/profiles/task_profiles.json`，把任务配置展开为加入 cgroup 和设置属性两类动作。
+基线的 `android_util_Process.cpp` 中，线程分组路径调用 `SetTaskProfiles()`，进程分组路径调用 `SetProcessProfilesCached()`；冻结、解冻等 profile 路径会直接调用 `SetProcessProfiles()`。`libprocessgroup` 读取 `system/core/libprocessgroup/profiles/task_profiles.json`，把任务配置展开为加入 cgroup 和设置属性两类动作。
 
 #### UClamp 聚合方式的演进
 
-Linux 主线内核以及 Android 17 `android17-6.18-2026-06_r6` 的 UClamp 请求采用最大值与分桶（max/bucket）聚合策略。运行队列分别维护 `UCLAMP_MIN` 与 `UCLAMP_MAX` 的 bucket，并取已入队任务中最高的有效请求。这里聚合的是 UClamp 上下界，不会取代 PELT 对运行队列实际利用率的求和。
+Linux 主线内核以及 `android17-6.18-2026-06_r6` 分支的 UClamp 请求采用最大值与分桶（max/bucket）聚合策略。运行队列分别维护 `UCLAMP_MIN` 与 `UCLAMP_MAX` 的 bucket，并取已入队任务中最高的有效请求。这里聚合的是 UClamp 上下界；PELT 对运行队列实际利用率仍然是求和，两者各算各的。
 
-例如，三个任务的 `uclamp.min` 都是 200，`uclamp.max` 都保持默认 1024，而 PELT 总利用率已达 300，运行队列聚合得到的下界为 200、上界为 1024；下界不会把实际利用率 300 降到 200。最大值聚合的局限主要体现在多个 UClamp 请求怎样合并，尤其会影响 `UCLAMP_MAX` 的节能语义；聚合的对象是 UClamp 上下界，与多任务真实负载的求和是两回事。厂商若改变聚合方式，应以对应内核代码树为准。
+例如，三个任务的 `uclamp.min` 都是 200，`uclamp.max` 都保持默认 1024，而 PELT 总利用率已达 300，运行队列聚合得到的下界为 200、上界为 1024；实际利用率 300 仍是 300，下界 200 只是 UClamp 层面的一个提示。最大值聚合的局限主要体现在多个 UClamp 请求怎样合并，尤其会影响 `UCLAMP_MAX` 的节能语义；聚合的对象是 UClamp 上下界，与多任务真实负载的求和是两回事。厂商若改变聚合方式，应以对应内核代码树为准。
 
 <!-- gracker-diagram: ch05-01-uclamp-max-buckets-versus-sum-util -->
 ![UClamp 聚合取最高请求，实际 PELT 负载仍然相加](../../assets/diagrams/ch05/ch05-01-uclamp-max-buckets-versus-sum-util.png)
 
-图：简化例子假定三任务各 util=100、min=200、max=1024，且没有 RT、DL、IRQ 等额外影响。运行队列 min 聚合为 200、max 为 1024，PELT 总 util 仍为 300；下界不把它降到 200。不同任务的 UCLAMP_MAX 也采用最大请求，较低 max 不会独自约束整个忙碌队列的性能。
+图：简化例子假定三任务各 util=100、min=200、max=1024，且没有 RT、DL、IRQ 等额外影响。运行队列 min 聚合为 200、max 为 1024，PELT 总 util 仍为 300，和下界 200 各算各的。不同任务的 UCLAMP_MAX 也采用最大请求，所以较低 max 单独约束不了整个忙碌队列的性能。
 
 在 Android 10、11、12 各版本中，排查路径应分层检查：
 
@@ -1209,8 +1237,8 @@ CPU 频率轨道记录 cpufreq 变化。频率请求可能来自 schedutil 对 P
 
 重点关注：
 
-- 频率上限是否突然降低，例如 `scaling_max_freq` 被调低；这可能来自温控、省电或其他频率上限策略，需要结合设备状态确认，详见 5.2 节；
-- 同簇 CPU 的频率是否同步变化；移动 SoC 通常以簇为单位调频；
+- 频率上限是否突然降低，例如 `scaling_max_freq` 被调低。这可能来自温控、省电或其他频率上限策略，需要结合设备状态确认，详见 5.2 节；
+- 同簇 CPU 的频率是否同步变化。移动 SoC 通常以簇为单位调频；
 - 任务运行期间的频率是否合理。如果高负载任务运行时频率被限制在低位，性能瓶颈可能来自系统策略，而非任务代码。
 
 **2. CPU 调度轨道（CPU Scheduling Track，`sched_switch`）**
@@ -1219,8 +1247,8 @@ CPU 调度轨道显示每个时刻哪个线程在哪个 CPU 上运行，是观�
 
 重点观察：
 
-- **目标 CPU 是否满足截止时间**：主线程和 RenderThread 无须默认常驻大核；能否满足帧预算，取决于运行时 capacity、频率和排队时间；
-- **迁移是否与性能下降相关**：迁移会影响缓存局部性，但负载均衡和温控迁移也属于正常行为。要把迁移点和 Runnable 等待、CPU 周期数（CPU cycles）、缓存未命中、wall time 对齐再下判断；
+- **目标 CPU 是否满足截止时间**：主线程和 RenderThread 无须默认常驻大核。能否满足帧预算，取决于运行时 capacity、频率和排队时间；
+- **迁移是否与性能下降相关**：迁移会影响缓存局部性，但负载均衡和温控迁移也属于正常行为。要把迁移点和 Runnable 等待、CPU 周期数（CPU cycles）、缓存未命中、wall time 放到同一条时间线上再下判断；
 - **唤醒关系是否完整**：采集 `sched_waking` 后，才能从唤醒关系解释目标 CPU；只看 `sched_switch`，还原不出完整的唤醒选核过程。
 
 **3. CPU 空闲状态轨道（CPU Idle States Track）**
@@ -1254,7 +1282,7 @@ ORDER BY p.upid, t.utid, s.cpu;
 
 同一进程中可能出现多个同名 RenderThread。查询用 `upid` 和 `utid` 区分进程与线程的生命周期，不用 `LIMIT 1` 隐式挑选其中一个；分析具体线程时，再按目标 `upid` / `utid` 筛选。`dur > 0` 排除了未闭合的切片（`dur = -1`），结果只统计已记录的完整运行片段。
 
-如果 RenderThread 大部分时间位于低 capacity CPU，应把运行时长与帧截止时间对齐，再检查当时的 UClamp、进程组、overutilized 和 thermal pressure。
+如果 RenderThread 大部分时间位于低 capacity CPU，应把运行时长与帧截止时间放到同一条时间线上，再检查当时的 UClamp、进程组、overutilized 和 thermal pressure。
 
 **统计各 CPU 的频率驻留时间：**
 
@@ -1290,9 +1318,11 @@ ORDER BY cpu, idle;
 
 **怎样判断系统是否 overutilized**
 
-官方文档把 overutilized 的临界条件描述为 CPU 利用率超过其计算能力（compute capacity）的 80%。Perfetto 没有统一的 `sched_overutilized` 轨道，SQL 只能提供排查线索，“小核几乎没有空闲时间”本身还不是结论。我们要看小核的运行时间占比（running ratio）是否持续偏高、同簇频率是否长期接近上限、关键线程是否转移到大核，再用设备内核导出的调度器调试信息确认。
+官方文档把 overutilized 的临界条件描述为 CPU 利用率超过其计算能力（compute capacity）的 80%。Perfetto 没有统一的 `sched_overutilized` 轨道，SQL 给出的只是排查线索，“小核几乎没有空闲时间”只是一个起点。我们要看小核的运行时间占比（running ratio）是否持续偏高、同簇频率是否长期接近上限、关键线程是否转移到大核，再用设备内核导出的调度器调试信息确认。
 
 ### 与其他机制的关系
+
+下面把 EAS 和 fair 调度器、大小核架构、DVFS、温控以及 SchedTune/UClamp 的关系逐个说清楚。
 
 #### EAS 与 fair 调度器
 
@@ -1355,7 +1385,7 @@ EAS 的目标是降低完成单位工作所需的能量，并把吞吐影响控�
 - CPU capacity、调度拓扑与能量模型比“大核/小核”产品名称更适合描述异构处理器；CPU 编号和最高频率都替代不了实机能力测量。
 - 线程从唤醒到运行要同时经过调度类、优先级、EEVDF 资格、亲和性/cpuset、UClamp 与 CPU 放置。Runnable 等待和已经 Running 但执行慢是两类问题。
 - EAS 只在满足条件的候选 CPU 间比较任务放置的能量影响，DVFS 决定性能域频率，温控再改变频率上限和可用 capacity；三者必须在同一时间线上解释。
-- 调度优化应以目标线程的期限、系统吞吐、能耗和热稳态共同验收；迁移次数、单次选核或绑核实验，都代替不了因果证据。
+- 调度优化应以目标线程的期限、系统吞吐、能耗和热稳态共同验收；迁移次数、单次选核或绑核实验，都只是线索，因果要另外证明。
 
 ## 参考资料
 
