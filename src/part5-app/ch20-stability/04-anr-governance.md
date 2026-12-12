@@ -148,7 +148,7 @@ ANR（Application Not Responding，应用无响应）是系统判定应用在特
 | start foreground / short FGS | Service 回调与停止时序 | 按时调用 `startForeground()` 或停止服务，处理 `onTimeout()` |
 | job service start/stop | `JobService` 主线程回调 | 立即返回并异步执行，遵守通知与完成协议 |
 
-用这张表时还要留意：一份主线程快照只说明采样那一瞬间。广播可能运行在自定义 `Handler` 上，`goAsync()` 的工作也可能落在后台 worker 线程；主线程栈里出现 `nativePollOnce`，只说明 Looper（线程消息循环） 正在等消息，看到它就把这类 ANR 排除掉，是会漏判的。
+用这张表时还要留意：一份主线程快照只说明采样那一瞬间。广播可能运行在自定义 `Handler` 上，`goAsync()` 的工作也可能落在后台 worker 线程；主线程栈里出现 `nativePollOnce`，只说明 Looper（线程消息循环）正在等消息，看到它就把这类 ANR 排除掉，是会漏判的。
 
 
 ## 缩短主线程同步工作并异步化
@@ -299,7 +299,7 @@ Binder 是 Android 的主要 IPC（inter-process communication，进程间通信
 
 ### 跨进程调用与锁图
 
-下面这个顺序单进程审查很容易漏，跨进程看才明显：
+下面这个顺序，我们单进程审查时很容易漏，跨进程看才明显：
 
 1. 应用主线程持有锁 A，同步调用远端服务。
 2. 远端服务把回调交给另一工作线程发起，并同步等待该任务完成；该回调不沿原嵌套 Binder 事务链重入应用主线程。
@@ -326,9 +326,9 @@ Binder 是 Android 的主要 IPC（inter-process communication，进程间通信
 - 把可延迟组件改为显式按需初始化，并处理并发首次访问、失败重试和进程重建。
 - 记录“进程启动 → provider 安装 → `Application.onCreate()`”的分段时间；只统计 provider 方法内部，会把冷启动本身的耗时漏在账外。
 
-provider 发布完成后，`query()`、`insert()`、`call()` 等入口还可能被并发调用：远程调用经 Binder 线程进入进程，同进程调用则可能在调用线程直接执行。所以 provider 实现要按并发入口设计，“所有方法都在主线程”的假设靠不住，一把大锁包住数据库、文件和 IPC 的做法也一样。
+provider 发布完成后，`query()`、`insert()`、`call()` 等入口还可能被并发调用：远程调用经 Binder 线程进入进程，同进程调用则可能在调用线程直接执行。所以我们的 provider 实现要按并发入口设计，“所有方法都在主线程”的假设靠不住，一把大锁包住数据库、文件和 IPC 的做法也一样。
 
-publish 基线来自 `ContentResolver.CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS`。`ContentProviderHelper` 中等待 provider 就绪、请求方检测 provider 无响应等路径有各自的条件和时限，所以报告里要保留 ANR 类型和描述，看到 provider 名称就套 10 秒发布结论，容易把另一条检测路径当成 publish 超时。
+publish 基线来自 `ContentResolver.CONTENT_PROVIDER_PUBLISH_TIMEOUT_MILLIS`。`ContentProviderHelper` 中等待 provider 就绪、请求方检测 provider 无响应等路径有各自的条件和时限，所以我们写报告时要保留 ANR 类型和描述，看到 provider 名称就套 10 秒发布结论，容易把另一条检测路径当成 publish 超时。
 
 
 #### 案例：清单合并引入的 SDK Provider
@@ -355,7 +355,7 @@ class DiagnosticsProvider : ContentProvider() {
 
 trace 只负责测量，初始化不会因此变快，决定预算的是 `installLightweightHooks()` 只保留主线程可接受的注册工作。明确支持后台执行的磁盘与解析移出 Provider，可延迟能力改为按需初始化，要求主线程的 SDK 步骤留在主线程并压缩——把所有初始化统一丢给 `Dispatchers.IO`，调用方可能在初始化完成前访问能力，或者违反 SDK 的线程约束。
 
-修复后至少重放这些场景：
+修复后我们至少重放这些场景：
 
 - 全新安装。
 - 数据库 schema（表和字段结构）跨版本覆盖升级。
@@ -379,7 +379,7 @@ trace 只负责测量，初始化不会因此变快，决定预算的是 `instal
 
 图：onReceive返回后由PendingResult.finish结束同一次广播；冷启动、工作线程排队和执行仍消耗该窗口。
 
-示例只处理能在广播期限内完成、支持协程取消的短任务。`receiverScope` 由应用统一持有，避免每次广播创建无人管理的作用域；应用还应为它配置受控的后台调度器和异常处理。
+我们的示例只处理能在广播期限内完成、支持协程取消的短任务。`receiverScope` 由应用统一持有，避免每次广播创建无人管理的作用域；应用还应为它配置受控的后台调度器和异常处理。
 
 ```kotlin
 class SyncReceiver(
@@ -418,7 +418,7 @@ class SyncReceiver(
 - 后台工作使用由 Service 持有的 executor 或协程作用域，`onDestroy()` 取消任务并释放资源，免得 Service 销毁后工作还占着线程。
 - `startForegroundService()` 后尽早准备并发布通知，不要等待网络、数据库或远端配置。
 - `shortService` 实现 `onTimeout()` 并立即停止；测试超时、重复 start 和进程重建。
-- 以 Android 15 及以上为目标平台时，`dataSync`、`mediaProcessing` 等受总额度约束的 FGS（Foreground Service） 要实现 `onTimeout()`，超时后停止，避免被系统以异常结束进程。
+- 以 Android 15 及以上为目标平台时，`dataSync`、`mediaProcessing` 等受总额度约束的 FGS（Foreground Service）要实现 `onTimeout()`，超时后停止，避免被系统以异常结束进程。
 
 返回 `START_STICKY` 决定的只是服务被杀后的重建策略：当前回调不会因此变短，ANR 时限也不会因此豁免。
 
@@ -430,7 +430,7 @@ class SyncReceiver(
 
 常见示例的做法是每个周期把共享计数标记（tick）清零，再投递同一个 `Runnable`。这样旧探针晚到时可能替新周期盖章成功，连续阻塞时探针也会在主队列里越堆越多。生产实现应该始终只保留一个待确认 token（本轮探针的唯一标识），让 `Runnable` 只能确认自己的 token。
 
-下面的精简实现展示单探针设计。`uptimeMillis()` 是设备启动以来、不计深度休眠时间的单调时钟，用户改系统时间影响不到它，系统多条 ANR 计时路径用的也是这个基准。示例保证同一次 stall 只上报一次。
+下面我们用一段精简实现展示单探针设计。`uptimeMillis()` 是设备启动以来、不计深度休眠时间的单调时钟，用户改系统时间影响不到它，系统多条 ANR 计时路径用的也是这个基准。示例保证同一次 stall 只上报一次。
 
 ```kotlin
 data class MainStallSample(
@@ -502,7 +502,7 @@ class MainLooperWatchdog(
 <!-- gracker-diagram: a210-12-watchdog-token -->
 ![单探针避免堆积与旧探针误确认](../../assets/diagrams/ch20/a210-12-watchdog-token.png)
 
-图：未确认期间只监测当前token，旧Runnable不能确认新token；同一Thread不可重复start，实例仍需统一管理。
+图：未确认期间只监测当前token，旧Runnable确认不了新token；同一Thread不可重复start，实例仍需统一管理。
 
 ### 阈值来自产品基线
 
@@ -518,7 +518,7 @@ Watchdog 报告应包含 token、投递时间、延迟、主线程栈、若干�
 
 向自身发送 `SIGQUIT` 会让 ART 生成 thread dump（所有线程在采样时刻的堆栈快照）。这个动作本身有开销，普通应用通常也读不到系统保存在 `/data/anr` 的文件，所以我们只在内部调试或受控的小流量发布里用它，避免每次线上 stall 都触发。
 
-### Watchdog 的能力边界
+### Watchdog 的能力范围
 
 - 它证明的只是主 Looper 探针未按时执行；系统是否已经判定 ANR，要以系统侧记录为准。
 - receiver 运行在自定义线程或 `goAsync()` worker 卡住时，主 Looper 可能完全正常。
@@ -635,7 +635,7 @@ User-perceived ANR rate 是 Google Play 用于影响曝光判断的 core vital�
 
 ### 多信号判断
 
-所以一条“疑似系统负载”的判断，至少要凑齐以下几类信号再看：
+所以一条“疑似系统负载”的判断，我们至少要凑齐以下几类信号再看：
 
 - ANR 窗口内本进程和系统 CPU 时间、可运行线程压力。
 - I/O wait（CPU 等待存储设备完成读写的时间）、进程读写量与同设备同期基线。
@@ -680,7 +680,7 @@ User-perceived ANR rate 是 Google Play 用于影响曝光判断的 core vital�
 
 ANR 治理从系统类型和计时窗口开始：主线程、Binder、锁和组件回调各有各的等待关系，Watchdog、API 37 预警、profiling 与 `ApplicationExitInfo` 提供的是互补的线索，拼在一起才是一次完整的现场。
 
-工程动作可以压缩成四条：让主线程同步阶段可测且短；让跨线程、跨进程等待可取消或可降级；让组件生命周期遵守系统协议；让每次修复都能在同场景和慢设备上复现、对比。系统负载只用来解释和分组，原始 ANR 记录与用户分母始终保留。
+工程动作可以压缩成四条：让主线程同步阶段可测且短，让跨线程、跨进程等待可取消或可降级，让组件生命周期遵守系统协议，让每次修复都能在同场景和慢设备上复现、对比。系统负载只用来解释和分组，原始 ANR 记录与用户分母始终保留。
 
 ## 参考资料
 
