@@ -67,26 +67,26 @@ R8 体积问题常由多条 keep 规则叠加造成，只看最终 APK，回答�
 还有一层现实：最终生效的配置是多份文件合并的结果——AGP（Android Gradle Plugin，Android 构建插件）默认规则、App 自定义规则、AAR（Android Library 的发布包）携带的 consumer rules（交给使用方 App 的规则），以及部分工具生成的规则都会合并进来，`proguard-rules.pro` 只是其中之一。各来源分别留下了什么，要在合并结果里找。
 
 
-拿到报告之前，先把它的统计范围说清楚：score（分数）与 rule impact（规则影响范围）统计的是哪些类、字段、方法仍允许被处理；单条规则对应多少 DEX 字节、启动耗时会不会变，要靠别的证据回答。跑分析的独立任务（standalone task）也不产出 APK 或 AAB（Android App Bundle，供应用商店生成设备 APK 的发布包）。所以归因体积时，我们要把报告与同一次完整构建的 APK Analyzer 结果、mapping（混淆映射）和 benchmark（基准测试）配对。
+拿到报告之前，先把它的统计范围说清楚：score（分数）与 rule impact（规则影响范围）统计的是哪些类、字段、方法仍允许被处理；单条规则对应多少 DEX 字节、启动耗时会不会变，要靠别的测量来回答。跑分析的独立任务（standalone task）也不产出 APK 或 AAB（Android App Bundle，供应用商店生成设备 APK 的发布包）。所以归因体积时，我们要把报告与同一次完整构建的 APK Analyzer 结果、mapping（混淆映射）和 benchmark（基准测试）配对。
 
 
 ## Android 17 与构建工具版本边界
 
-R8 和 Configuration Analyzer 运行在构建主机，发布周期独立于 Android 平台。`android-17.0.0_r1` 不包含这个 AGP 分析工具，`android17-6.18-2026-06_r6` 也不参与 keep rule 合并、whole-program analysis（把 App 与依赖放进同一程序图分析）或分数计算。
+R8 和 Configuration Analyzer 运行在构建主机，发布周期独立于 Android 平台。我们先看 AOSP 和内核两个基线标签在这里各管什么：`android-17.0.0_r1` 不包含这个 AGP 分析工具，`android17-6.18-2026-06_r6` 也不参与 keep rule 合并、whole-program analysis（把 App 与依赖放进同一程序图分析）或分数计算。
 
 Android 17 / API 37 在这里有两个作用：
 
 - `compileSdk=37` 时，R8 把 API 37 的 `android.jar` 作为 platform library（平台库输入），再结合 `minSdk`（最低运行 API）、程序类和依赖建立分析图；
 - 优化后的 release artifact（发布制品）要在 Android 17 实机或模拟器上覆盖反射、JNI（Java Native Interface，Java/Kotlin 与 C/C++ 的调用边界）、序列化、组件启动和动态加载路径。
 
-所以报告要同时记录 AGP、R8、JDK、Gradle、`compileSdk=37`、`minSdk`、variant（构建变体，如 `release`）、依赖锁和代码提交；只写“已在 Android 17 验证”，别人复现不出你的 Analyzer 结果，升级 R8 后分数的统计实现也可能变化。
+所以我们的报告要同时记录 AGP、R8、JDK、Gradle、`compileSdk=37`、`minSdk`、variant（构建变体，如 `release`）、依赖锁和代码提交；只写“已在 Android 17 验证”，别人就复现不出这份 Analyzer 结果，升级 R8 后分数的统计实现也可能变化。
 
 
 ## 三条报告生成路径
 
 拿到报告有三条路径：AGP 9.3.0 及以上的独立任务、完整 release 构建的自动报告，以及旧 AGP 配合替换版 R8 的系统属性。三条路径的前提相同，官方只给出两种准入方式：用 AGP 9.3.0 及以上，或把旧 AGP 内置的 R8 替换为 9.3.7-dev 及以上。Configuration Analyzer 最早随 AGP 9.3.0-alpha05 预览，当前文档按 AGP 9.3.0 正式版本描述。
 
-AGP 9.3.0 及以上提供一个独立任务，适合本地迭代 keep 规则：
+AGP 9.3.0 及以上提供一个独立任务，适合我们在本地迭代 keep 规则：
 
 ```bash
 ./gradlew :app:analyzeReleaseR8Config
@@ -116,7 +116,7 @@ mkdir -p /tmp/r8analysis
 <!-- gracker-diagram: ch15-17-04-three-report-paths -->
 ![三条报告入口与对应产物](../../assets/diagrams/ch15/ch15-17-04-three-report-paths.png)
 
-图：AGP独立任务、完整R8构建和旧AGP替换编译器使用不同入口与输出路径。 系统属性只请求报告，不负责升级R8；独立任务不生成APK/AAB，报告不能替代release回归。
+图：AGP 独立任务、完整 R8 构建和旧 AGP 替换编译器使用不同入口与输出路径。系统属性只请求报告，不负责升级 R8；独立任务不生成 APK/AAB，release 回归仍要另外做。
 
 ### AGP 9.3 的 optimization DSL
 
@@ -134,19 +134,21 @@ android {
 }
 ```
 
-例如公共规则可以放在 `src/main/keepRules/app.keep`。AGP 9.3 默认规则等价于 `proguard-android-optimize.txt`。旧版 AGP 继续使用 `isMinifyEnabled=true`、`isShrinkResources=true` 和 `proguardFiles(...)`。AGP 9.3 仍支持这套旧 DSL，`keepRules` source set 也能与旧 DSL 配合使用；采用新 `optimization` DSL 时，App 规则必须放在上述 `.keep` source set 中。
+例如公共规则可以放在 `src/main/keepRules/app.keep`。AGP 9.3 的默认规则等价于 `proguard-android-optimize.txt`。旧版 AGP 继续使用 `isMinifyEnabled=true`、`isShrinkResources=true` 和 `proguardFiles(...)` 这套写法，它在 AGP 9.3 仍受支持，`keepRules` source set 也能与这套旧 DSL 配合使用；采用新 `optimization` DSL 时，App 规则必须放到上述 `.keep` source set 中。
 
 
 ## 报告里哪些字段该看
 
-报告首页的三类分数，衡量的是“仍允许 R8 处理的类、字段和方法占比”。读数时我们先记住两点：它衡量的是剩余处理空间，已经获得的字节或性能收益要另行测量；跨 R8 版本直接比较绝对值也靠不住。以本次核对的 R8 9.4.14 HTML 为例，overall 的分母是分析时的 live class、field、method 个数之和，每项权重均为 1；一个元素只要被任一规则施加了对应限制，就计入受限数，多条规则约束同一个元素时只算一次。分数按 `100 × (1 - 受限元素数 / live元素数)` 解释，前提是分母大于 0；全局 `-dont*` 选项会把对应能力的分数置为 0。所以，它统计的是分析图中的元素数量，最终 DEX 字节和已删除代码的比例要另外换算。
+报告首页的三类分数，衡量的是“仍允许 R8 处理的类、字段和方法占比”。读数时我们先记住两点：它衡量的是剩余处理空间，已经获得的字节或性能收益要另行测量；跨 R8 版本直接比较绝对值也靠不住。
+
+以本次核对的 R8 9.4.14 HTML 为例，overall 的分母是分析时的 live class、field、method 个数之和，每项权重均为 1；一个元素只要被任一规则施加了对应限制，就计入受限数，多条规则约束同一个元素时只算一次。分数按 `100 × (1 - 受限元素数 / live元素数)` 解释，前提是分母大于 0；全局 `-dont*` 选项会把对应能力的分数置为 0。所以，它统计的是分析图中的元素数量，最终 DEX 字节和已删除代码的比例要另外换算。
 
 <!-- gracker-diagram: ed15-17-r8-overlap-score-and-subsumption -->
 ![重叠规则去重计分，与 subsumed 条件分开判断](../../assets/diagrams/ch15/ed15-17-r8-overlap-score-and-subsumption.png)
 
-图：固定正文所述R8 9.4.14口径的合成匹配集合，非实际构建报告。只看一个能力（本例shrinking），A/B均施加该限制，无全局dont选项；live类2、字段3、方法3共8项，每项权重1。A命中C/f/m，B命中C/m，受限并集3项，按正文公式得到62.5%，不是把5条匹配重复相加。B被A subsume还须两者modifiers相同且类/字段/方法三组分别包含；不能从score或总数直接推出包含。只删冗余B仍有A限制这3项，本例score不变；要收窄A先确认真实运行时契约。分数不表示节省DEX字节或运行收益，UI显示取整未在本图复刻。
+图：按正文所述 R8 9.4.14 计分规则构造的合成匹配集合，非实际构建报告。只看一个能力（本例shrinking），A/B 均施加该限制，无全局 dont 选项；live 类 2、字段 3、方法 3 共 8 项，每项权重 1。A 命中 C/f/m，B 命中 C/m，受限并集 3 项，按正文公式得到 62.5%，5 条匹配先按 live 元素去重再计入。B 被 A subsume 还须两者 modifiers 相同且类/字段/方法三组分别包含；从 score 或总数都直接推不出这种包含关系。只删冗余的 B，这 3 项仍受 A 限制，本例 score 不变；要收窄 A，先确认真实运行时契约。分数不表示节省 DEX 字节或运行收益，UI 显示取整未在本图复刻。
 
-表格里的 full mode 指 R8 full mode（完整模式）：AGP 8.0 起默认启用的优化模式，它允许 R8 做更积极的全程序分析与代码改写。
+表格里的 full mode 指 R8 full mode（完整模式），也就是 AGP 8.0 起默认启用的优化模式，它允许 R8 做更积极的全程序分析与代码改写。
 
 | 指标 | 它衡量什么 | 分数下降时先看哪里 |
 | --- | --- | --- |
@@ -154,9 +156,11 @@ android {
 | Optimization score | 仍允许被内联、类合并、访问级别调整等优化处理的比例 | <code>-dontoptimize</code>、未加 <code>allowoptimization</code> 的宽规则、为兼容 full mode 添加的临时宽规则 |
 | Obfuscation score | 仍允许被重命名的比例 | <code>-dontobfuscate</code>、协议字段名和反射类名被整包固定 |
 
-这三个分数要结合规则列表一起读。shrinking score 下降了，可能是 App 新增了一条宽规则，也可能是第三方 SDK 更新后扩大了 consumer rules 的匹配范围；报告里的来源文件和依赖信息，可以帮我们把 App 规则、library consumer rules 和 AGP 默认规则区分开。读来源时留意：序列化数据的 `source` 保存的是规则原文，在已核对的 R8 9.4.14 中，来源要经 `origin`、文件表和 Maven 信息关联，把它直接当文件或 Maven 坐标会读错。处理顺序上，App 规则我们直接改；库规则优先升级 SDK 或反馈库作者；AGP 默认规则只做识别，保持原样。规则是否真正生效也要分辨：AGP 9.0+ 会过滤 library consumer rules 中的全局选项，例如 `-dontobfuscate`；排查优化受限时，先查 App 自己声明的全局规则，库中已被过滤的声明可以先放到一边。
+这三个分数要结合规则列表一起读。shrinking score 下降了，可能是 App 新增了一条宽规则，也可能是第三方 SDK 更新后扩大了 consumer rules 的匹配范围；报告里的来源文件和依赖信息，可以帮我们把 App 规则、library consumer rules 和 AGP 默认规则区分开。读来源时留意：序列化数据的 `source` 保存的是规则原文，在已核对的 R8 9.4.14 中，来源要经 `origin`、文件表和 Maven 信息关联，把它直接当文件或 Maven 坐标会读错。
 
-还要记住多条 keep 规则的限制会叠加：AAR 已经带入的宽规则，App 再加一条窄规则也抵消不掉。必须临时验证潜在收益时，AGP 8.4 及以上可以用 `optimization.keepRules.ignoreFrom("group:artifact")` 过滤指定 Maven 坐标的依赖规则，再由 App 补回确有运行时需要的部分；AGP 7.3～8.3 的旧接口名是 `ignoreExternalDependencies()`。过滤会改变库作者声明的运行时契约（反射、JNI 等路径依赖的名称、成员和元数据约束），我们把它留给隔离实验和有完整回归覆盖的受控构建。
+处理顺序上，App 规则我们直接改；库规则优先升级 SDK 或反馈库作者。AGP 默认规则只做识别，保持原样。规则有没有生效也要分辨：AGP 9.0+ 会过滤 library consumer rules 中的全局选项，例如 `-dontobfuscate`；排查优化受限时，先查 App 自己声明的全局规则，库中已被过滤的声明可以先放到一边。
+
+多条 keep 规则的限制还会叠加：AAR 已经带入的宽规则，App 再加一条窄规则也抵消不掉。必须临时验证潜在收益时，AGP 8.4 及以上可以用 `optimization.keepRules.ignoreFrom("group:artifact")` 过滤指定 Maven 坐标的依赖规则，再由 App 补回确有运行时需要的部分；AGP 7.3～8.3 的旧接口名是 `ignoreExternalDependencies()`。过滤会改变库作者声明的运行时契约（反射、JNI 等路径依赖的名称、成员和元数据约束），我们把它留给隔离实验和有完整回归覆盖的受控构建。
 
 `impactful rules`（高影响规则）按每条 keep 规则涉及的类、字段和方法数量聚合，用来排优先级。我们先看影响范围最大的规则，再确认它是否对应真实的反射、JNI 或动态加载入口。
 
@@ -175,8 +179,8 @@ android {
 
 报告还会列出两类配置噪声：
 
-- unused rule：当前构建没有匹配任何类、字段或方法；删除前要确认它是否用于其它 flavor（产品变体）、dynamic feature（按需交付模块）或可选依赖；
-- identical rule：同一文件或多个配置来源中存在相同声明；移除副本不会改变当前匹配集合，但仍应通过完整构建确认。
+- unused rule：当前构建没有匹配任何类、字段或方法。删除前先确认它是否用于其它 flavor（产品变体）、dynamic feature（按需交付模块）或可选依赖；
+- identical rule：同一文件或多个配置来源中存在相同声明。移除副本不会改变当前匹配集合，但仍应通过完整构建确认。
 
 unused、identical 和 subsumed 描述的都是当前 variant 的配置关系；要把它们变成删除动作，先在其它构建变体上重新确认一遍。
 
@@ -214,24 +218,26 @@ unused、identical 和 subsumed 描述的都是当前 variant 的配置关系；
 }
 ```
 
-第一条是默认优化规则中的 JNI downcall（Java/Kotlin 调 C/C++）保护。`-keepclasseswithmembernames` 仍允许 shrinking，完全未被使用的 native 类或方法靠它保不住；它保护的是最终仍存活的匹配类、成员及相关描述符类型的命名契约，未添加 `allowoptimization` 时还会限制对应优化。第二条面向 upcall（C/C++ 回调 Java/Kotlin），前提是 `NativeBridge` 已由 Java/Kotlin 代码实例化并在该构建中保留。`-keepclassmembers` 单独保不住桥接类；桥接类本身也只从 native 侧访问时，还要单独保留该类，并保护 native 按名查找的构造函数或成员。
+第一条是默认优化规则中的 JNI downcall（Java/Kotlin 调 C/C++）保护。`-keepclasseswithmembernames` 仍允许 shrinking，完全未被使用的 native 类或方法靠它保不住；它保护的是最终仍存活的匹配类、成员及相关描述符类型的命名契约，未添加 `allowoptimization` 时还会限制对应优化。
+
+第二条面向 upcall（C/C++ 回调 Java/Kotlin），前提是 `NativeBridge` 已由 Java/Kotlin 代码实例化并在该构建中保留。`-keepclassmembers` 单独保不住桥接类；桥接类本身也只从 native 侧访问时，还要单独保留该类，并保护 native 按名查找的构造函数或成员。
 
 `includedescriptorclasses` 会把方法 descriptor（参数与返回值组成的 JVM 签名）中的应用类型一并纳入保护。native 代码若还按名字访问 `NativePayload` 的构造函数或字段，这些成员要单独写规则。漏掉 native 查找的类或成员，可能导致 `UnsatisfiedLinkError` 或 `NoSuchMethodError`，所以要用启用 R8 的 release 包覆盖这些调用。这两条都比 `-keep class com.example.bridge.** { *; }` 窄。
 
 <!-- gracker-diagram: ch15-17-10-jni-liveness-and-descriptors -->
 ![JNI 的存活、名称与成员保护](../../assets/diagrams/ch15/ch15-17-10-jni-liveness-and-descriptors.png)
 
-图：先证明Bridge存活，再精确保留upcall成员、描述符类型和native实际访问的成员。 keepclassmembers不独自保活Bridge；保护描述符类不等于保留其构造函数或全部字段。
+图：先证明 Bridge 存活，再精确保留 upcall 成员、描述符类型和 native 实际访问的成员。keepclassmembers 单独保不住 Bridge；描述符类受保护，管到的是类型本身，构造函数和字段保留哪些按 native 的实际访问另外决定。
 
 ## 高风险规则的排查顺序
 
-排查 keep 规则，先别急着删。更稳的顺序是：先根据 APK Analyzer 或 DEX size diff（体积差异）找增长包，再用 Configuration Analyzer 找规则影响范围，随后回到代码确认运行时入口，下面按风险从高到低过一遍常见来源。
+排查 keep 规则，我们先把每条规则对应的增长来源和运行时入口找准，再决定删哪条。更稳的顺序是：先根据 APK Analyzer 或 DEX size diff（体积差异）找增长包，再用 Configuration Analyzer 找规则影响范围，随后回到代码确认运行时入口，下面按风险从高到低过一遍常见来源。
 
 1. **包级宽规则**：优先处理 `-keep class ** { *; }`、`-keep class com.company.** { *; }`、`-keep class * { *; }`。这类规则会同时压低三类分数，常见来源是迁移 R8 full mode 时添加的临时兼容配置。
 2. **反射框架规则**：Gson、Moshi、Jackson、反射式路由、插件化框架要区分“依赖类名”“依赖字段名”“依赖泛型签名”三种契约。只读字段名就保字段，读泛型就保 `Signature` 和相关类型，整个数据模型包则无需全保。
 3. **代码生成与自带规则的库**：Room、Hilt、Moshi codegen（代码生成）通过注解处理器或 KSP（Kotlin Symbol Processing）让 R8 看见静态引用；Gson 2.11.0+、Retrofit 2.10.0+ 自带关键 consumer rules。App 新增大范围临时规则前，先看库版本、AAR 内容和最终 `configuration.txt`。
 4. **JNI 入口**：Java/Kotlin 调 native 的 `native <methods>` 通常由默认优化规则覆盖；native 回调 Java/Kotlin 的 upcall 才需要项目补规则。规则要精确到 bridge（桥接）类或方法签名。
-5. **ServiceLoader 和可选依赖**：先判断 R8 能否识别并改写服务加载路径。固定 R8 9.4.14 的 rewriter 支持受限的双参数形式，例如 `ServiceLoader.load(Service.class, Service.class.getClassLoader())`，并结合打包的 `META-INF/services/` 建立 provider 引用；可见的标准路径不一定需要额外 keep；动态 class loader、外部 provider、动态 feature 等路径另查。只有 R8 推导不出的加载契约，才按实际需求保留 provider、构造函数和名称；看到 ServiceLoader 就整包保留，保护范围远超实际需要。
+5. **ServiceLoader 和可选依赖**：先判断 R8 能否识别并改写服务加载路径。固定 R8 9.4.14 的 rewriter 支持受限的双参数形式，例如 `ServiceLoader.load(Service.class, Service.class.getClassLoader())`，并结合打包的 `META-INF/services/` 建立 provider 引用。可见的标准路径不一定需要额外 keep；动态 class loader、外部 provider、动态 feature 等路径另查。只有 R8 推导不出的加载契约，才按实际需求保留 provider、构造函数和名称；看到 ServiceLoader 就整包保留，保护范围远超实际需要。
 6. **注解和泛型签名**：R8 full mode 下，attribute 是否保留与被 keep 的类、字段、方法有关。只写 `-keepattributes` 可能不够，接着要确认读取 attribute 的对象也被规则匹配到。
 
 排查时我们同步查看 `build/outputs/mapping/<variant>/` 下的四个文件：`configuration.txt` 是最终合并配置，`mapping.txt` 记录改名前后的对应关系，`seeds.txt` 列出被规则阻止删除的元素，`usage.txt` 列出被删除的元素。要判断规则收窄之后包体有没有变小，四个文件和 Analyzer 报告得来自同一次构建。
@@ -255,9 +261,9 @@ Configuration Analyzer 适合放在 full mode 迁移后的第二轮：第一轮�
 
 R8 Configuration Analyzer 更适合做趋势门禁，也就是比较同一项目相邻构建是否变差；绝对分数则只在本项目内有意义。不同 App 的反射、动态加载和 SDK 结构差异很大，同样 80% 的 optimization score，在纯 Compose App 和插件化 App 中含义不同，拿来当所有项目通用的红线会误伤。
 
-基线与候选构建要使用相同的 AGP、R8、JDK、Gradle、variant、依赖图和 Analyzer 生成路径。升级编译器时先建立新基线，避免把编译器带来的分数变化算到业务 keep rule 头上。
+我们比较的基线与候选构建要使用相同的 AGP、R8、JDK、Gradle、variant、依赖图和 Analyzer 生成路径。升级编译器时先建立新基线，避免把编译器带来的分数变化算到业务 keep rule 头上。
 
-CI 里至少归档这些产物：
+CI 里我们至少归档这些产物：
 
 | 产物 | 建议路径 | 用途 |
 | --- | --- | --- |
@@ -273,7 +279,7 @@ CI 里至少归档这些产物：
 
 标准开发者工作流把 HTML 作为供人阅读的报告；最新官方 `r8-analyzer` skill 还会读取 protobuf：AGP 9.3 路径使用独立任务生成的 `.pb`，旧 AGP + R8 9.3.7-dev 及以上路径使用 `dumpkeepradiustodirectory`，随后转换成 JSON。这套流程服务于 skill 自己的分析脚本，其中的 protobuf/JSON schema（字段结构契约）官方并未承诺为稳定的外部 CI API。团队要复用这些数据，就固定 R8 与 skill 版本，给转换和解析脚本加上契约测试，格式变化时先停门禁、转人工检查。
 
-门禁规则建议按“变宽”定义，避免把低分本身当作失败。可执行的评审条件包括：
+门禁规则建议按“变宽”定义：触发评审的是规则变宽，低分本身不算失败。可执行的评审条件包括：
 
 - 新增或修改的 keep 规则进入团队基线定义的高影响集合。
 - shrinking、optimization、obfuscation 任一分数相比主干基线下降超过团队约定阈值。
@@ -281,12 +287,16 @@ CI 里至少归档这些产物：
 - DEX 体积增长和 Analyzer 分数下降同时出现，且增长集中在同一个业务包或 SDK 包。
 - 新版 SDK 带入 consumer rules 后，subsumed rules 数量明显增加。
 
-当前仓库的官方 `r8-analyzer` 文档元数据为 2026-09-22，它分成三条路径：AGP 9.3.0 及以上运行独立任务；旧 AGP 搭配 R8 9.3.7-dev 及以上生成定量数据；更旧 R8 只做启发式规则审查。该工作流的定位是生成摘要和候选清单，keep 规则由人来改。要注意当前仓库只有 `SKILL.md` 和 `references/`，文档引用的 `scripts/convert_pb_to_json.py` 与 `scripts/analyze.py` 未随目录提供，这些命令能否直接跑起来要先验证。参考文件里的内嵌转换和统计示例同样要小心：转换入口存在缩进问题，自动选择 proto 只是按文件名排序，作为“最新构建”的判据并不可靠。复用时从已固定版本的明确输入文件开始，先校验转换器、schema 与统计输出，再接入 CI。规则背后是运行时契约，反射、JNI、序列化和插件化路径最终由工程师确认覆盖。
+当前仓库的官方 `r8-analyzer` 文档元数据为 2026-09-22，它分成三条路径：AGP 9.3.0 及以上运行独立任务；旧 AGP 搭配 R8 9.3.7-dev 及以上生成定量数据；更旧 R8 只做启发式规则审查。该工作流的定位是生成摘要和候选清单，keep 规则由人来改。
+
+当前仓库只有 `SKILL.md` 和 `references/`，文档引用的 `scripts/convert_pb_to_json.py` 与 `scripts/analyze.py` 未随目录提供，这些命令能否直接跑起来要先验证。参考文件里的内嵌转换和统计示例同样要小心：转换入口存在缩进问题，自动选择 proto 只是按文件名排序，作为“最新构建”的判据并不可靠。所以复用时，我们从已固定版本的明确输入文件开始，先校验转换器、schema 与统计输出，再接入 CI。
+
+规则背后是运行时契约，反射、JNI、序列化和插件化路径最终由工程师确认覆盖。
 
 
-## 与 APK Analyzer / apkanalyzer 的边界
+## 与 APK Analyzer / apkanalyzer 的分工
 
-体积排查可以固定成两步：[APK Analyzer](../../part5-app/ch25-power-size/10-apk-r8-resource-optimization.md) 或命令行 `apkanalyzer` 看产物结果，R8 Configuration Analyzer 看 keep 规则原因。
+体积排查可以固定成两步：我们先用 [APK Analyzer](../../part5-app/ch25-power-size/10-apk-r8-resource-optimization.md) 或命令行 `apkanalyzer` 看产物结果，再用 R8 Configuration Analyzer 看 keep 规则原因。
 
 APK Analyzer 适合回答：
 
@@ -301,11 +311,11 @@ R8 Configuration Analyzer 适合回答：
 - 哪些规则互相覆盖，哪些宽规则可以收窄。
 - full mode 迁移后，哪些临时宽规则仍在限制优化。
 
-两者合用时，先用 APK Analyzer 确认 DEX 体积异常，再用 Analyzer 找规则原因；异常出在图片、字体或 native 库时，R8 报告里找不到直接答案，这部分回到 [25.10 应用体积分析与优化：DEX、Native SO 与资源](../../part5-app/ch25-power-size/10-apk-r8-resource-optimization.md)。
+两者合用时，先用 APK Analyzer 确认 DEX 体积异常，再用 Analyzer 找规则原因；异常出在图片、字体或 native 库时，就换到 [25.10 应用体积分析与优化：DEX、Native SO 与资源](../../part5-app/ch25-power-size/10-apk-r8-resource-optimization.md) 里的方法上。
 
 ## 框架规则评审表
 
-通用“框架 keep 模板”很容易随库升级失效。评审时先识别运行时契约，再选择规则：
+通用“框架 keep 模板”很容易随库升级失效。评审时我们先识别运行时契约，再选择规则：
 
 | 运行时契约 | 需要保护的内容 | 可以尝试放开的能力 | 验证重点 |
 | --- | --- | --- | --- |
@@ -320,7 +330,7 @@ Gson 2.11.0+ 与 Retrofit 2.10.0+ 已携带关键 consumer rules。官方示例�
 
 ## Agent 评审的安全边界
 
-R8 Analyzer skill 可以汇总分数、影响较大的规则和重叠关系，也可以标出全局 `-dont*` 选项。它适合生成候选清单；删除 keep rule 的决定，留给人来做。建议把 agent 工作限制为以下步骤：
+R8 Analyzer skill 可以汇总分数、影响较大的规则和重叠关系，也可以标出全局 `-dont*` 选项。它适合生成候选清单；删除 keep rule 的决定，留给人来做。我们建议把 agent 工作限制为以下步骤：
 
 1. 读取 Gradle、AGP、R8、variant 和依赖锁；
 2. 生成或读取 Analyzer 报告，不修改规则；
@@ -329,7 +339,7 @@ R8 Analyzer skill 可以汇总分数、影响较大的规则和重叠关系，�
 5. 由工程师批准变更并运行 release 构建、功能回归、体积对比和性能测试；
 6. 把失败样本、mapping 和最终规则归档。
 
-第三方登录回调、支付、push receiver（推送接收组件）、dynamic feature、JNI crash 上报和旧数据反序列化，这些路径日常 smoke test 往往覆盖不到。手头没有这些路径的用例时，先保留规则，同时把证据缺口记录下来。
+第三方登录回调、支付、push receiver（推送接收组件）、dynamic feature、JNI crash 上报和旧数据反序列化，这些路径日常 smoke test 往往覆盖不到。我们手头没有这些路径的用例时，先保留规则，同时把缺少验证的路径记录下来。
 
 
 ## 参考资料
