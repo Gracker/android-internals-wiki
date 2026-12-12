@@ -73,7 +73,7 @@ sources:
 - **layer**：SurfaceFlinger 可独立定位、裁剪并参与合成的图层。`TextureView` 的 `TextureLayer` 是 HWUI 对象，不属于 SurfaceFlinger layer。
 - **transaction**：一组原子提交的图层或 buffer 更新；同一 transaction 内的状态一起生效，但不会让尚未完成的 buffer 提前就绪。
 - **fence**：跨 CPU、GPU 与显示硬件同步的完成信号。acquire fence 保护即将读取的 buffer，release fence 表示旧 buffer 可以复用，present fence 标记一次显示提交的完成。
-- **latch / present**：latch 表示 SurfaceFlinger 为某个显示周期采纳候选 buffer；特定 latch-unsignaled 路径下 acquire fence 此刻仍可能未就绪；present 表示该周期已经交给显示路径，仍早于面板像素的光学响应完成。
+- **latch / present**：latch 表示 SurfaceFlinger 为某个显示周期采纳候选 buffer。特定 latch-unsignaled 路径下 acquire fence 此刻仍可能未就绪。present 表示该周期已经交给显示路径，仍早于面板像素的光学响应完成。
 - **HWC 与 DEVICE / CLIENT composition**：HWC（Hardware Composer，硬件合成器）按当前整屏图层集合选择合成方式。DEVICE 表示交给显示硬件处理；CLIENT 表示 RenderEngine 先用 GPU 合成 client target（供 HWC 使用的中间整屏目标）。
 - **BLAST**：Android 用来协调 BufferQueue 内容与 `SurfaceControl.Transaction` 的缓冲提交路径，源码和 trace 中常见 `BLASTBufferQueue`、BLAST child 与 `BufferTX`。
 - **hole-punch**：宿主窗口把 `SurfaceView` 对应区域处理为透明，露出处在更低合成层级的独立内容图层。
@@ -191,7 +191,7 @@ flowchart LR
     HWC --> Present["Display present"]
 ```
 
-SurfaceView 内容保持独立 layer，宿主 UI 仍有自己的窗口 buffer；TextureView 输入在 RenderThread 结束第一套队列周转，SurfaceFlinger 只接收已经包含该内容的宿主 buffer。
+对照上图，SurfaceView 内容保持独立 layer，宿主 UI 仍有自己的窗口 buffer；TextureView 输入则在 RenderThread 结束第一套队列周转，SurfaceFlinger 收到的是已经包含该内容的宿主 buffer。
 
 
 ## 二、延迟、功耗与内存怎样比较
@@ -291,21 +291,21 @@ SurfaceControl 管理图层状态与提交路径。我们先看几何与内容�
 
 ### 几何 transaction 与内容 buffer
 
-SurfaceView 的 position、matrix、crop、alpha、composition order、show/hide 等状态由 `SurfaceControl.Transaction` 管理。内容 Producer 的 frame 进入 BLAST child BufferQueue。两类更新可以合进同一 transaction，也可能来自不同时间。
+SurfaceView 的 position、matrix、crop、alpha、composition order、show/hide 等状态由 `SurfaceControl.Transaction` 管理；内容 Producer 的 frame 则进入 BLAST child BufferQueue。两类更新可以合进同一 transaction，也可能来自不同时间。
 
 
 硬件加速路径使用 `RenderNode.PositionUpdateListener` 取得最终位置和 host frame number，再经 `ViewRootImpl.mergeWithNextTransaction()` 与宿主目标帧合并。UI 线程的其他更新可由 `applyTransactionOnDraw()` 随下一次 ViewRoot draw 应用。
 
-这些是 SurfaceView 自己维护的状态。公开 `getSurfaceControl()` 返回值只定义了把自建子层挂在它下面的用途，近似只读；在返回对象上直接改 position、crop、alpha 等 SurfaceView 管理属性，会被后续内部更新覆盖，需要视觉效果时优先使用公开的 View/SurfaceView 属性或受支持的事务接口。
+这些状态由 SurfaceView 自己维护。公开 `getSurfaceControl()` 返回的对象，定义过的用途只有一个：把自建子层挂在它下面，用起来近似只读。需要视觉效果时，改 position、crop、alpha 这类 SurfaceView 管理的属性，优先走公开的 View/SurfaceView 属性或受支持的事务接口；直接改返回对象的话，后续内部更新会把它覆盖。
 
 需要把状态绑定到 SurfaceView 下一块内容 buffer 时，可以使用 `applyTransactionToFrame()`。源码按 `lastAcquiredFrameNum + 1` 合并目标 transaction。“下一块”对应队列里的下一块 buffer，未必对应业务上的固定逻辑帧；没有新内容 buffer 时，该更新也可能不生效。
 
 ### `apply()`、sync 与 async
 
-公开 `Transaction.apply()` 会原子提交这笔 transaction 内的状态，并清空对象供后续复用。固定实现调用 `apply(sync=false, oneWay=false)`：没有等待同步应用，但也不是 one-way Binder 调用；隐藏的 `applyAsyncUnsafe()` 才走 one-way，且明确警告可能乱序；`apply(boolean sync)` 是隐藏入口，注释直接称其为更容易造成 jank 的版本。
+公开 `Transaction.apply()` 会原子提交这笔 transaction 内的状态，并清空对象供后续复用。固定实现调用 `apply(sync=false, oneWay=false)`：没有等待同步应用，也不是 one-way Binder 调用。隐藏的 `applyAsyncUnsafe()` 才走 one-way，且明确警告可能乱序。`apply(boolean sync)` 是隐藏入口，注释直接称其为更容易造成 jank 的版本。
 
 
-为了“立刻看到”去找同步 apply 是找错了方向：原子提交只保证同一 transaction 内的状态一起应用，acquire fence 完成与否、指定 display 是否 present，都超出它的保证范围。需要控制目标时间时，API 35 提供 `setDesiredPresentTimeNanos()` 与 `setFrameTimeline(vsyncId)`；它们是调度提示，未完成的 buffer 仍要等 fence。
+“立刻看到”这件事，找同步 apply 帮不上忙：原子提交保证的是同一 transaction 内的状态一起应用。acquire fence 完成与否、指定 display 是否 present，都在它的保证范围之外。需要控制目标时间时，API 35 提供 `setDesiredPresentTimeNanos()` 与 `setFrameTimeline(vsyncId)`；它们是调度提示，未完成的 buffer 仍要等 fence。
 
 ### `BufferChangedListener` 与公开回调
 
@@ -321,21 +321,21 @@ API 37 的公开回调应按用途区分：
 
 BLAST 内部还有 buffer transaction、frame number 和 release callback。我们分析时写明对象和队列，避免把任意回调统称为“buffer changed”。
 
-`TransactionStats.getLatchTimeNanos()` 是 CLOCK_MONOTONIC 下的采纳/排队时间；精确呈现要看其 `getPresentFence()` 信号。固定实现会在 listener 正常返回后关闭内部 stats；调用方取得的是新 fence 引用，需自行 `close()`，设备不支持 present fence 时还可能得到无效 fence。不要在回调后保留内部 stats 当作长期有效资源。
+`TransactionStats.getLatchTimeNanos()` 是 CLOCK_MONOTONIC 下的采纳/排队时间；精确呈现要看其 `getPresentFence()` 信号。固定实现会在 listener 正常返回后关闭内部 stats。我们作为调用方拿到的是新的 fence 引用，需要自行 `close()`；设备不支持 present fence 时，还可能拿到无效 fence。回调返回之后，内部 stats 就当作已经关闭的资源。
 
 
 ### BLAST 怎样提交内容
 
 `BLASTBufferQueue::acquireNextBufferLocked()` 从 Consumer 侧取得 `BufferItem`，把 buffer、acquire fence、frame number、dataspace、HDR metadata、crop 与 transform 等写入 `SurfaceComposerClient::Transaction`。
 
-`mergeWithNextTransaction()` 按 frame number 保存外部状态；对应 buffer 到达后，`mergePendingTransactions()` 将其合入同一 buffer transaction。这个机制能协调已知 frame number 的状态；画面本身仍要等 Camera、codec 或游戏 Producer 按自己的节奏产出。
+`mergeWithNextTransaction()` 按 frame number 保存外部状态；对应 buffer 到达后，`mergePendingTransactions()` 将其合入同一 buffer transaction。这个机制能协调已知 frame number 的状态。画面本身仍要等 Camera、codec 或游戏 Producer 按自己的节奏产出。
 
 
 ### 多 Surface 同步的参与者
 
-同一 `SurfaceControl.Transaction` 能让多项 layer 状态原子应用，却不会等待未加入 transaction 的 Producer 生成业务上的下一帧。API 34 的 `SurfaceSyncGroup` 可以收集 `AttachedSurfaceControl`、`SurfaceControlViewHost.SurfacePackage` 与附加 transaction；调用 `markSyncReady()` 后，系统等待已经注册的 child sync 完成，再应用最终合并的 transaction。
+同一 `SurfaceControl.Transaction` 能让多项 layer 状态原子应用；业务上的下一帧如果来自未加入 transaction 的 Producer，就得另外等它产出。API 34 的 `SurfaceSyncGroup` 可以收集 `AttachedSurfaceControl`、`SurfaceControlViewHost.SurfacePackage` 与附加 transaction；调用 `markSyncReady()` 后，系统等待已经注册的 child sync 完成，再应用最终合并的 transaction。
 
-同步组只约束加入组的对象。Camera HAL、MediaCodec 或游戏引擎若独立向 Surface 输出，又没有通过受控 Surface 的同步回调参与该组，`SurfaceSyncGroup` 就无从判断哪块 buffer 对应业务期望的逻辑帧。`setDesiredPresentTimeNanos()` 与 `setFrameTimeline()` 也只提供显示调度目标，内容仍要由 Producer 完成。
+同步组的作用范围就是加入组的对象。Camera HAL、MediaCodec 或游戏引擎若独立向 Surface 输出，又没有通过受控 Surface 的同步回调参与该组，`SurfaceSyncGroup` 就无从判断哪块 buffer 对应业务期望的逻辑帧。`setDesiredPresentTimeNanos()` 与 `setFrameTimeline()` 也只提供显示调度目标，内容仍要由 Producer 完成。
 
 
 Perfetto 中看到 Android 13 引入的 `AutoSingleLayer` latch-unsignaled 路径，也说明不了多个 Surface 已经同步：AOSP 把它限制在单 layer 的纯 buffer update，跨 layer、几何变化和 sync transaction 都在这个优化范围之外。
@@ -351,7 +351,7 @@ SurfaceFlinger 为当前 display 构建可见 layer 集合，HWC 再返回 DEVIC
 - **overlay plane**：设备硬件实现细节，常与 DEVICE composition 相关，但公共 trace 不一定暴露具体 plane 编号；
 - **宿主 layer DEVICE**：TextureView 已经画在宿主 buffer 中，宿主 layer 走 DEVICE 不表示内部视频区域获得独立 overlay。
 
-多 SurfaceView 也不会按 layer 数线性增加或减少 GPU。增加一个独立 layer 可能让视频进入 DEVICE，也可能消耗有限 plane，让另一层回到 CLIENT。
+多 SurfaceView 对 GPU 的影响和 layer 数之间也没有线性关系：增加一个独立 layer，可能让视频进入 DEVICE，也可能消耗有限 plane，让另一层回到 CLIENT。
 
 ## 四、生命周期与黑屏
 
@@ -399,7 +399,7 @@ private fun installSurfaceProducer(
 
 `detachAndWaitUntilIdle()` 必须保证 EGL/Vulkan、codec、camera 或远端 Producer 不再碰旧 Surface。只发一个异步 stop 消息后立即返回，仍可能与底层销毁竞态。
 
-注册示例应在 holder Surface 创建前安装，owner 结束时移除返回的 callback，并按同一停止契约处理当前生产方。同步停止若反过来等待主线程执行一个停止任务，就会形成主线程销毁回调等工作线程、工作线程又等主线程的死锁；长期硬件释放要提早到业务生命周期中处理，销毁回调里不做无界等待。
+注册示例应在 holder Surface 创建前安装，owner 结束时移除返回的 callback，并按同一停止契约处理当前生产方。同步停止若反过来等待主线程执行一个停止任务，就会形成主线程销毁回调等工作线程、工作线程又等主线程的死锁。长期硬件释放要提早到业务生命周期中处理，销毁回调里的等待必须有界。
 
 <!-- gracker-diagram: a245-18-holder-producer-lifecycle -->
 ![SurfaceHolder回调约束生产方所有权](../../assets/diagrams/ch22/a245-18-holder-producer-lifecycle.png)
@@ -411,7 +411,7 @@ Android 14 起，`setSurfaceLifecycle()` 可选择随 visibility 或 attachment 
 
 ### TextureView 以 SurfaceTextureListener 为边界
 
-`TextureView` 只能在硬件加速窗口中显示内容。同一实例同时只能连接一个 Producer。`onSurfaceTextureDestroyed()` 返回值决定 `SurfaceTexture` 的释放方。
+`TextureView` 的内容要显示出来，窗口必须开启硬件加速。同一实例在同一时刻只接一个 Producer。`onSurfaceTextureDestroyed()` 的返回值决定 `SurfaceTexture` 由谁释放。
 
 这段骨架同时管理应用创建的 `Surface`。
 
@@ -504,35 +504,37 @@ SurfaceView 黑屏可能来自多个对象。我们按这组顺序检查：
 
 ## 五、场景选型
 
-拓扑和生命周期都清楚了，我们按场景把选型落到具体决策：相机、视频、地图与游戏、直播弹幕，最后是一张快速决策表。
+拓扑和生命周期都清楚了，这一节把选型落到具体场景：相机预览、视频播放、地图与游戏、直播弹幕，最后是一张快速决策表。每个场景我们都从同一件事出发：页面要对画面做什么变换，内容落在哪一层；然后再对照前面的两条拓扑定控件。
 
 ### 相机预览
 
-CameraX `PreviewView` 的 `PERFORMANCE` 是默认模式，支持时使用 SurfaceView；`COMPATIBLE` 使用 TextureView。这里要区分文档描述和实际发布代码：公开文档把 API≤24、LEGACY 相机和目标旋转与 display rotation 不一致都列为回退条件；但本次核对的 CameraX 1.6.2 `shouldUseTextureView()` 实际按 API≤24、LEGACY、`SurfaceViewStretchedQuirk` / `SurfaceViewNotCroppedByParentQuirk` 及模式值判断，旋转不一致的回退仍留有 TODO。所以不要依赖它自动处理旋转差异；此时应明确选择 `COMPATIBLE`，并在目标设备验证裁剪、旋转和实际实现。
+相机预览以 CameraX `PreviewView` 为例：它默认是 `PERFORMANCE` 模式，支持时使用 SurfaceView；`COMPATIBLE` 使用 TextureView。读它的回退条件时，要把文档描述和实际发布代码分开看。公开文档把 API≤24、LEGACY 相机和目标旋转与 display rotation 不一致都列为回退条件；但本次核对的 CameraX 1.6.2 `shouldUseTextureView()` 实际按 API≤24、LEGACY、`SurfaceViewStretchedQuirk` / `SurfaceViewNotCroppedByParentQuirk` 及模式值判断，旋转不一致的回退仍留有 TODO。
+
+所以旋转差异这一项我们得自己处理：页面涉及旋转差异时，明确选择 `COMPATIBLE`，并在目标设备验证裁剪、旋转和实际实现。
 
 
-这段代码适用于明确需要普通 View 变换兼容性的页面。
+页面明确需要普通 View 变换兼容性时，用下面这行代码：
 
 ```kotlin
 previewView.implementationMode =
     PreviewView.ImplementationMode.COMPATIBLE
 ```
 
-`COMPATIBLE` 会选择 TextureView。若页面只做常规预览并关注功耗或延迟，应保留 `PERFORMANCE`，再在目标设备确认实际实现和 HWC 合成策略。
+`COMPATIBLE` 会选择 TextureView，也就是前面讲的宿主采样路径。若页面只做常规预览并关注功耗或延迟，保留 `PERFORMANCE`，再在目标设备确认实际实现和 HWC 合成策略。
 
-相机选型还要考虑：
+相机选型还要逐项考虑：
 
 - 预览是否需要任意旋转、动画、复杂 clip 或 shader；
-- 画面分析是否另走 `ImageAnalysis`，不要把 preview Surface 当分析输入；
+- 画面分析是否另走 `ImageAnalysis`，preview Surface 只留给预览；
 - sensor timestamp 到 present 的延迟目标；
 - protected camera、HDR、10-bit 与 color space；
 - 前后台和 session 重建期间的首 buffer。
 
 ### 视频播放
 
-Media3 `PlayerView` 的 `surface_type` 默认是 `surface_view`，官方也建议常规视频优先 SurfaceView，理由包括多设备上的功耗、帧时序、HDR、secure output 和 Android TV 全分辨率。
+视频播放先看 Media3 `PlayerView`：它的 `surface_type` 默认是 `surface_view`，官方也建议常规视频优先 SurfaceView，理由包括多设备上的功耗、帧时序、HDR、secure output 和 Android TV 全分辨率。所以常规视频页就从默认值起步。
 
-这段 XML 只在需要 TextureView 语义时使用。
+页面需要 TextureView 语义时才改这段 XML：
 
 ```xml
 <androidx.media3.ui.PlayerView
@@ -544,16 +546,16 @@ Media3 `PlayerView` 的 `surface_type` 默认是 `surface_view`，官方也建�
     app:surface_type="texture_view" />
 ```
 
-选择 TextureView 后应重新验证 HDR、DRM、功耗和宿主 GPU。贴纸若只是普通 View 或 Compose 覆盖层，SurfaceView 默认处在宿主 UI 的较低合成层级，宿主 UI 仍可覆盖视频；贴纸必须与视频像素一起经过 shader、mask 或统一纹理变换时，再选择 TextureView 或 GL 视频路径。
+切到 TextureView 之后，HDR、DRM、功耗和宿主 GPU 都要重新验证。至于贴纸：它若只是普通 View 或 Compose 覆盖层，SurfaceView 默认处在宿主 UI 的较低合成层级，宿主 UI 仍可以覆盖视频。贴纸必须与视频像素一起经过 shader、mask 或统一纹理变换时，再换到 TextureView 或 GL 视频路径。
 
 
 ### 地图与游戏
 
-地图 SDK 的输出方式由具体版本和配置决定，仅凭“地图”标签定不了控件；若 SDK 能提供 SurfaceView 和 TextureView 两种模式，按变换、层级、功耗与设备兼容性基准选择。
+地图页先看 SDK：输出方式由具体版本和配置决定，“地图”这个标签本身定不了控件，得去查它实际提供什么。若 SDK 能提供 SurfaceView 和 TextureView 两种模式，按变换、层级、功耗与设备兼容性基准选择。
 
-`GLSurfaceView` 建立在 SurfaceView 上。Vulkan 引擎通常从 Java `Surface` 得到 `ANativeWindow`，再创建 `VkSurfaceKHR` 和 swapchain。它可以使用 Activity 主窗口，也可以使用 SurfaceView 暴露的 Surface。
+`GLSurfaceView` 建立在 SurfaceView 上；Vulkan 引擎则通常从 Java `Surface` 得到 `ANativeWindow`，再创建 `VkSurfaceKHR` 和 swapchain。这个 Surface 可以来自 Activity 主窗口，也可以来自 SurfaceView 暴露的 Surface。
 
-这段原生代码只展示 Vulkan WSI 的对象关系。
+下面这段原生代码展示的是 Vulkan WSI 的对象关系：
 
 ```cpp
 VkResult createAndroidSurface(
@@ -576,16 +578,18 @@ VkResult createAndroidSurface(
 }
 ```
 
-`vkCreateAndroidSurfaceKHR` 使用 `ANativeWindow`；SurfaceControl 负责 layer tree 与 transaction。引擎还要管理 swapchain 重建、预旋转（pre-rotation）、semaphore/fence 和帧节奏控制（Frame Pacing）；`vkAcquireNextImageKHR` 或 `vkQueuePresentKHR` 的阻塞行为，都不适合拿来同步无关 CPU 工作。
+`vkCreateAndroidSurfaceKHR` 使用 `ANativeWindow`；SurfaceControl 负责 layer tree 与 transaction。引擎还要管理 swapchain 重建、预旋转（pre-rotation）、semaphore/fence 和帧节奏控制（Frame Pacing）。`vkAcquireNextImageKHR` 和 `vkQueuePresentKHR` 的阻塞行为，我们都不拿来同步无关的 CPU 工作。
 
-上例要求有效的 `instance`、已启用的 Android Surface 扩展及非空 `outSurface`，调用方检查返回的 `VkResult`。NDK 转换取得一份 window 引用；Vulkan 创建成功会再持有一份，`vkDestroySurfaceKHR()` 才释放后者，所以创建调用后释放本地引用是正确的。成功创建后仍要由 owner 在 swapchain 停用、相关使用结束后销毁 VkSurface；引用存活只说明 Vulkan 侧还握着它，SurfaceHolder 底层内容目标未必仍然可用，同一 window 同一时刻也只接一个 EGLSurface 或 VkSurface。
+上例要求有效的 `instance`、已启用的 Android Surface 扩展及非空 `outSurface`，返回的 `VkResult` 由调用方检查。NDK 转换取得一份 window 引用，Vulkan 创建成功会再持有一份，`vkDestroySurfaceKHR()` 才释放后者，所以创建调用后释放本地引用是正确的。
+
+创建成功只是开始：VkSurface 仍要由 owner 在 swapchain 停用、相关使用结束后销毁。引用存活只说明 Vulkan 侧还握着它，SurfaceHolder 底层内容目标未必仍然可用；同一 window 同一时刻也只接一个 EGLSurface 或 VkSurface。
 
 <!-- gracker-diagram: a245-25-vulkan-native-window-ownership -->
 ![Vulkan与ANativeWindow引用计数](../../assets/diagrams/ch22/a245-25-vulkan-native-window-ownership.png)
 
-图：创建调用后释放本地引用合法；空window和创建失败分别处理，持有引用也不代表底层Surface永远可用。
+图：创建调用后释放本地引用合法；空window和创建失败分别处理；持有引用时底层Surface也未必一直可用。
 
-Unity、Unreal 或自研引擎的内部 Surface 拓扑会随版本、渲染后端和嵌入方式变化。是否获得独立 layer、是否多一次采样，必须从实际 layer tree 和队列确认。
+Unity、Unreal 或自研引擎的内部 Surface 拓扑会随版本、渲染后端和嵌入方式变化。用这类引擎时，是否获得独立 layer、是否多一次采样，我们必须从实际 layer tree 和队列确认。
 
 ### 直播与弹幕
 
@@ -597,10 +601,12 @@ Unity、Unreal 或自研引擎的内部 Surface 拓扑会随版本、渲染后�
 | TextureView 视频 + 宿主弹幕 | 视频可按 View 语义变换 | 视频仍经宿主 GPU，弹幕与视频未自动成为同一纹理 pass |
 | 视频和弹幕统一进 GL/Vulkan | shader、mask、滤镜和时钟更可控 | GPU、内存带宽、颜色/HDR 与资源生命周期由应用负责 |
 
-只为让弹幕盖在视频上，不必直接选择 TextureView。默认 Z-below SurfaceView 允许宿主 UI 覆盖；需要复杂交叉透明或把两者一起做后处理时，再评估统一 GPU 路径。
+如果需求只是让弹幕盖在视频上，留在默认的 Z-below SurfaceView 上就可以：它允许宿主 UI 覆盖。需要复杂交叉透明，或者要把两者一起做后处理时，再评估统一 GPU 路径。
 
 
 ### 快速决策表
+
+前面的判断压成一张表，按需求查优先候选和切换条件。
 
 | 需求 | 优先候选 | 切换条件 |
 | --- | --- | --- |
@@ -692,7 +698,7 @@ SurfaceFlinger layer tree 中找不到独立 TextureView buffer layer 属于预�
 | TextureView RenderThread acquire | SurfaceTexture 输入 | Producer completion、import/ownership |
 | 宿主 RenderThread dequeue | 应用窗口 BLAST | host release fence、缓冲堆积（buffer stuffing）、display 反压 |
 
-报告里只写“卡在 dequeueBuffer”信息量不足；队列名、layer、slot、frame number 与 fence 归属方都要记录。
+报告里我们要写清队列名、layer、slot、frame number 与 fence 归属方；单独一句“卡在 dequeueBuffer”，信息量不够。
 
 
 ## 七、常见陷阱
@@ -711,12 +717,12 @@ Android 7.0 起，SurfaceView 位置与 View 渲染已经同步；旧版本的�
 
 Android 14 alpha、Android 16 composition order 和 Android 17 blur region 扩展了视觉能力，但没有让 SurfaceView 变成普通纹理。blur region 坐标相对 View bounds，尺寸变化后必须更新。
 
-`AndroidView` 默认也不按自身布局边界裁剪；SurfaceView 包装后需要明确是否使用 `clipToOutline` / 受支持的 clip。`setCompositionOrder()` 中非负值位于宿主窗口之上、负值位于其下；同 order 的相对层级没有定义，实现上不要依赖创建顺序。
+`AndroidView` 默认也不按自身布局边界裁剪，SurfaceView 包装后需要明确是否使用 `clipToOutline` / 受支持的 clip。`setCompositionOrder()` 中非负值位于宿主窗口之上、负值位于其下。同 order 的相对层级没有定义，实现上我们避开对创建顺序的依赖。
 
 
 ### 多 SurfaceView 与 plane 资源
 
-多独立 layer 会增加 HWC 选择空间，也会竞争有限 plane、scaler、bandwidth 和颜色处理资源。退化与否看 DEVICE/CLIENT 变化、client target、GPU/power 和 vendor HWC 输出，SurfaceView 数量本身给不出判断。
+多独立 layer 会增加 HWC 选择空间，也会竞争有限 plane、scaler、bandwidth 和颜色处理资源。有没有退化，我们看 DEVICE/CLIENT 变化、client target、GPU/power 和 vendor HWC 输出；SurfaceView 数量本身说明不了什么。
 
 ### secure、HDR 与颜色
 
