@@ -159,19 +159,19 @@ last_consolidated_at: '2026-08-24'
 
 排查一个 Compose 界面的布局开销，我们最终要回答三个问题：哪个状态读取触发了布局、哪些节点重新测量或放置、这些工作有没有让目标帧错过显示截止时间。重组是 Compose 因状态变化而重新执行部分可组合函数的过程，它解释的是组合阶段；要看清布局本身的工作，还要顺着测量和放置往下查。
 
-> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；内核参考标签 `android17-6.18-2026-06_r6`（不代表所有设备的内核）；Compose UI、Runtime 与 Foundation 1.12.0，发行范围终点 `963bf914f78b389bdddef0da7f36bee19d897274`。
+> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；内核参考标签 `android17-6.18-2026-06_r6`，设备可能使用其他内核分支；Compose UI、Runtime 与 Foundation 1.12.0，发行范围终点 `963bf914f78b389bdddef0da7f36bee19d897274`。
 
 两条版本线各管一段：Android 版本决定宿主 View 与系统显示路径，Compose 依赖版本决定 `LayoutNode`、Modifier 节点、前瞻布局（lookahead）和跟踪事件的形态。Compose UI、Compose Runtime 与 Compose Foundation 独立发布，所以分析报告要一并记录 Compose BOM（统一声明 Compose 库版本的物料清单）、Kotlin 版本和 Compose Compiler 插件。
 
-布局耗时、优化百分比和重组阈值都没有全书通用的固定数值：帧预算随刷新率变化，布局成本还受节点数量、文本、约束、设备性能、编译状态和业务数据影响。所有收益都要回到目标场景中测量。
+布局耗时、优化百分比和重组阈值都要按场景来定：帧预算随刷新率变化，布局成本还受节点数量、文本、约束、设备性能、编译状态和业务数据影响。所有收益都要回到目标场景中测量。
 
-Compose 布局由约束、测量和放置组成，SubcomposeLayout 在测量阶段引入额外组合；文字渲染还包含字体解析、整形、换行、布局和绘制。文本频繁变化会同时影响两条路径。
+Compose 布局由约束、测量和放置组成，SubcomposeLayout 在测量阶段引入额外组合；文字渲染还包含字体解析、整形、换行、布局和绘制。文本频繁变化会同时影响两条路径，所以我们先看布局这一段，再看文字渲染这条路径。
 
 ## 约束、测量、放置与 Subcompose
 
 ### 一、Compose 布局处在整帧的什么位置
 
-在 Perfetto 里看到 `AndroidOwner:measureAndLayout` 或 `Compose:measure` 时间片变长时，我们要判断的是：这次布局为什么发生、范围多大、上一轮的结果还能不能复用。这一部分就沿这条线索展开。
+在 Perfetto 里看到 `AndroidOwner:measureAndLayout` 或 `Compose:measure` 时间片变长时，我们要判断的是：这次布局为什么发生、范围多大、上一轮的结果是否还能复用。这一部分就沿这条线索展开。
 
 #### 1. 组合、布局、绘制三个阶段
 
@@ -181,7 +181,7 @@ Compose 官方文档把一次 UI 更新分成三个阶段：
 2. **布局（Layout）**：测量节点尺寸，再放置节点位置。测量和放置各有自己的重启作用域。
 3. **绘制（Drawing）**：让需要重绘的节点向 Canvas 发出绘制操作。
 
-重启作用域是状态变化后可以单独重新执行的一段代码。这三个阶段描述的是状态依赖和可跳过的工作，一次变化落在哪一段，由状态的读取位置决定：某个状态只在绘制代码中读取时，变化可以只触发绘制；状态在放置代码中读取时，局部节点可以只重新放置；组合结果和尺寸约束都没变时，测量可以复用已有结果。
+重启作用域是状态变化后可以单独重新执行的一段代码。这三个阶段描述的是状态依赖和可跳过的工作。一次变化落在哪一段，由状态的读取位置决定：某个状态只在绘制代码中读取时，变化可以只触发绘制；状态在放置代码中读取时，局部节点可以只重新放置。组合结果和尺寸约束都没变时，测量可以复用已有结果。
 
 把 Compose 各阶段和标准应用窗口路径放到同一条时间线上，位置关系如下图。图中的 Snapshot 是 Compose 的状态快照系统，负责在一致的状态视图中记录读取并通知变化。
 
@@ -192,7 +192,7 @@ Compose 官方文档把一次 UI 更新分成三个阶段：
 
 图：四条状态箭头表示不同读取位置；横向链是可能继续发生的阶段，不表示每次变化全部重跑。
 
-Compose 没有另起一套显示路径：`ComposeView` 和 `AndroidComposeView` 仍在 `ViewRootImpl` 管理的 View 树中。HWUI 是 Android 的硬件加速二维渲染库，`RenderThread` 是执行其中部分渲染工作的线程，二者把应用窗口内容写入图形缓冲区。缓冲区随后经过 BLAST BufferQueue（窗口缓冲区与事务协调队列）、SurfaceFlinger（系统合成服务）和 HWC（Hardware Composer，硬件合成接口）进入显示流程。
+Compose 用的仍是标准显示路径：`ComposeView` 和 `AndroidComposeView` 仍在 `ViewRootImpl` 管理的 View 树中。HWUI 是 Android 的硬件加速二维渲染库，`RenderThread` 是执行其中部分渲染工作的线程，二者把应用窗口内容写入图形缓冲区。缓冲区随后经过 BLAST BufferQueue（窗口缓冲区与事务协调队列）、SurfaceFlinger（系统合成服务）和 HWC（Hardware Composer，硬件合成接口）进入显示流程。
 
 这条分界也划定了归因范围：Compose 布局变慢属于应用侧原因。`queueBuffer()` 表示应用提交图形缓冲区；它之后的排队、合成和显示等待，要沿标准渲染路径单独分析，与 Compose 测量耗时分开统计。
 
@@ -205,12 +205,13 @@ Compose UI 1.12.0 的 `AndroidComposeView` 提供了几处明确入口：
 - `dispatchDraw()` 在绘制前再次处理待完成的 `measureAndLayout()`，随后调用根 `LayoutNode.draw()`。
 - `onRequestMeasure()` 和 `onRequestRelayout()` 把节点失效交给 `MeasureAndLayoutDelegate`，再决定调用 View `requestLayout()` 还是 `invalidate()`。
 
-`ViewRootImpl` 组织宿主 View 的测量、布局和绘制，再由 `ThreadedRenderer` 进入 HWUI；Compose 测量、放置与绘制通过这些宿主入口执行。组合还可由 Recomposer 的帧时钟驱动，也可在 Subcompose 测量中按需发生，不能理解成所有 Composition 都被固定包在一次 View 遍历内。所以在 Perfetto 中，我们要同时观察 Compose 跟踪事件、`AndroidOwner:*`、`performTraversals()` 和 `syncAndDrawFrame()`。
-
+`ViewRootImpl` 组织宿主 View 的测量、布局和绘制，再由 `ThreadedRenderer` 进入 HWUI，Compose 的测量、放置与绘制都通过这些宿主入口执行。组合则另有两个来源：一是 Recomposer 的帧时钟驱动，二是在 Subcompose 测量中按需发生，所以一次 Composition 可能出现在 View 遍历之外。回到 trace 上，我们在 Perfetto 中要同时观察 Compose 跟踪事件、`AndroidOwner:*`、`performTraversals()` 和 `syncAndDrawFrame()`。
 
 ### 二、测量与放置的重启作用域
 
 #### 1. 状态读取位置决定失效范围
+
+布局工作从宿主入口进来之后，接着要弄清的是：一个状态变了，哪些节点会重新测量或放置。这取决于读取该状态的代码处在哪个阶段，下表按读取位置列出直接失效范围。
 
 | 状态读取位置 | 变化后的直接工作 | 可能继续发生的工作 |
 | --- | --- | --- |
@@ -219,7 +220,7 @@ Compose UI 1.12.0 的 `AndroidComposeView` 提供了几处明确入口：
 | `layout {}`、`Modifier.offset {}` | 重新执行放置 | 位置变化后绘制更新；局部测量可跳过 |
 | `drawBehind`、`drawWithContent`、`Canvas` | 重新绘制 | 组合和布局可以跳过 |
 
-这张表按读取位置判断直接失效范围：同一个状态对象在不同阶段读取，触发的工作可能不同。`rememberSaveable` 改变的只是状态在 Activity 重建或已保存状态恢复时的存活方式，读取阶段照旧；失效范围始终由读取 `value` 的代码位置决定。
+同一个状态对象在不同阶段读取，触发的工作可能不同。`rememberSaveable` 改变的只是状态在 Activity 重建或已保存状态恢复时的存活方式，读取阶段照旧；失效范围始终由读取 `value` 的代码位置决定。
 
 这段代码把高频位移状态推迟到放置用的匿名函数中读取，省略的只有导入语句。
 
@@ -241,7 +242,7 @@ fun PlacementOffset(
 
 调用方把 `LazyListState` 或动画状态包装成 `offsetYPx`。该值变化时，读取落在放置步骤，这次读取本身不会让当前节点重新执行组合和测量。父子坐标依赖、对齐线或其他状态仍可能让相邻节点进入布局，最终以系统跟踪为准。
 
-#### 2. 单次布局过程限制子节点测量次数
+#### 2. 单遍测量规则
 
 普通 Compose 布局遵守单遍测量规则：父节点给子节点一组 `Constraints`，每个 `Measurable`（尚未测量的子节点接口）在当前布局过程里只允许调用一次 `measure()`；调用返回 `Placeable`，保存测得的宽高，供放置阶段使用。父节点据此决定自身尺寸，再在 `layout(width, height) {}` 中放置子节点。若对同一个子节点用两组约束连续测量，会触发运行时错误。
 
@@ -281,10 +282,9 @@ fun OnePassColumn(
 }
 ```
 
-示例拒绝无法由 Int 表示的总高度；父约束仍可能限制外框尺寸，内容溢出是否裁剪由调用者决定。测量代码必须保存 `Placeable`，以便放置阶段使用；为此创建一个列表，属于这个实现的明确成本。频繁执行的布局代码，先减少重复测量、无用节点和昂贵计算；必要的状态对象照常保留，用不着为了“零对象”去删。
+示例只接受 Int 能表示的总高度，超出的会被拒绝；父约束仍可能限制外框尺寸，内容溢出是否裁剪由调用者决定。测量代码必须保存 `Placeable`，放置阶段要用；为此创建一个列表，属于这个实现的明确成本。频繁执行的布局代码，先减少重复测量、无用节点和昂贵计算；必要的状态对象照常保留，用不着为了“零对象”去删。
 
-
-#### 3. 对齐线可能把读取带回布局
+#### 3. 对齐线依赖
 
 `FirstBaseline` 等 `AlignmentLine`（对齐线）让子节点向父节点报告基线一类内部参考坐标。父节点在测量或放置阶段读取对齐线时，Compose 会记录依赖；子节点的对齐线变化后，对应父节点需要重新测量或放置。
 
@@ -304,7 +304,6 @@ Compose UI 1.12.0 的 `MeasurePassDelegate` 是处理常规测量的内部委托
 
 这套机制跨帧保存上次约束和结果，作用范围比“同一帧缓存一个 `MeasureResult`”大。约束相同时，当前节点只有在没有待测量标记的情况下才复用已有尺寸；子树里仍可能有工作——子节点可能因自己的状态读取而失效，`forceMeasureTheSubtree()` 会处理这些待测量节点。
 
-
 #### 2. 测量与放置使用不同标记
 
 `LayoutNode` 通过内部委托对象维护两组主要状态：
@@ -320,7 +319,7 @@ Compose UI 1.12.0 的 `MeasurePassDelegate` 是处理常规测量的内部委托
 
 `@Stable` 与 Compose Compiler 的稳定性推断，影响的是 Composable 能否跳过；`MeasurePassDelegate` 的约束比较、`measurePending` 的清除，都不受它直接控制。减少重组可能让相同的 Modifier、测量策略和节点结构继续复用，从而间接减少布局失效；标注错误时，UI 还可能漏更新。
 
-排查时要分开看：
+排查时我们要分开看：
 
 - Compose Compiler 报告（编译期生成的稳定性与可跳过性信息）和 Layout Inspector（Android Studio 的布局检查器）回答“哪些 Composable 运行或跳过”；
 - Compose 布局跟踪事件和源码标记回答“哪些节点测量或放置”；
@@ -328,13 +327,13 @@ Compose UI 1.12.0 的 `MeasurePassDelegate` 是处理常规测量的内部委托
 
 ### 四、固有尺寸（Intrinsic）查询
 
-#### 1. 固有尺寸查询发生在正式测量之前
+#### 1. 固有尺寸查询的时机
 
-`minIntrinsicWidth()`、`maxIntrinsicWidth()`、`minIntrinsicHeight()` 和 `maxIntrinsicHeight()` 用于在最终约束尚未确定时询问内容所需尺寸。官方文档明确说明：固有尺寸查询不会把同一个子节点正式测量两次。父节点先查询固有尺寸，再根据结果生成最终约束，随后执行一次正式 `measure()`。
+`minIntrinsicWidth()`、`maxIntrinsicWidth()`、`minIntrinsicHeight()` 和 `maxIntrinsicHeight()` 用于在最终约束尚未确定时询问内容所需尺寸。官方文档明确说明：固有尺寸查询之后，同一个子节点仍只正式测量一次。父节点先查询固有尺寸，再根据结果生成最终约束，随后执行一次正式 `measure()`。
 
 查询仍然需要计算。`IntrinsicSize.Min` 会递归询问相关子树，文本固有尺寸可能需要计算段落宽高，自定义 `MeasurePolicy` 的默认实现还会复用测量逻辑做近似。成本取决于布局实现、查询方向、节点数量和内容；随树深线性增长的 `O(depth)`、指数增长、“一次完整子树测量”这类统一公式，在这里都对不上。
 
-#### 2. 默认固有尺寸只是近似
+#### 2. 默认固有尺寸实现
 
 自定义 `Layout` 没有覆写固有尺寸方法时，`MeasurePolicy` 会提供近似的默认实现。它对部分布局足够，但对需要在约束上做特殊协商的布局可能返回不合适的结果。
 
@@ -346,7 +345,7 @@ Compose UI 1.12.0 的 `MeasurePassDelegate` 是处理常规测量的内部委托
 - 文本、密度和字体缩放变化后不会复用旧值；
 - 基准测试覆盖真实内容长度和字体配置。
 
-把固有尺寸结果缓存在业务层也有失效风险。字体、区域设置、`Density`、`fontScale`、布局方向、文本内容和约束输入都可能改变结果。
+如果我们把固有尺寸结果缓存在业务层，同样要面对失效问题：字体、区域设置、`Density`、`fontScale`、布局方向、文本内容和约束输入都可能改变结果。
 
 #### 3. Subcompose 布局与固有尺寸查询
 
@@ -354,31 +353,28 @@ Compose UI 1.12.0 的 `SubcomposeLayout` 使用 `NoIntrinsicsMeasurePolicy`。�
 
 需要“与父尺寸匹配”时，可以让外层自定义布局控制测量顺序，或给 Subcompose 组件明确尺寸约束。对 `LazyColumn` 调用 `height(IntrinsicSize.Min)` 不会得到低成本的列表总高度查询。
 
-
 ### 五、Modifier 链怎样映射到 `LayoutNode`
 
 #### 1. `LayoutNode` 与 `Modifier.Node` 是两层结构
 
 `Modifier` 是 Compose 为界面元素附加布局、绘制、输入和语义行为的有序链。`LayoutNode` 持有对应的 `NodeChain`；Modifier 元素会创建或更新 `Modifier.Node`。实现 `LayoutModifierNode` 的节点还会获得 `LayoutModifierNodeCoordinator`，由这个协调对象在被包装内容的外层参与约束转换、测量和放置。
 
-所以 `padding + background + clickable` 并不会变成三个额外 `LayoutNode`，它增加的是几个 Modifier 节点：
+所以 `padding + background + clickable` 增加的是几个 Modifier 节点，`LayoutNode` 的数量照旧：
 
 - `padding` 属于布局 Modifier，会参与约束和尺寸计算；
 - `background` 属于绘制 Modifier，参与绘制；
 - `clickable` 涉及输入、交互状态和语义；
 - 多能力 Modifier 节点还可以通过委托同时提供多种行为。
 
-长链仍会增加节点更新、遍历和对应能力的工作，这部分要按节点类型分析；Modifier 节点本身并不给布局树增加层数。
+长链仍会增加节点更新、遍历和对应能力的工作，这部分要按节点类型分析；布局树的层数仍按 `LayoutNode` 来数。
 
-Compose UI 1.12.0 把 Modifier 元素差异比较所用的临时列表改为 `MutableObjectList`，并从根 `NodeChain` 统一复用缓冲区和遍历栈；这里的栈是暂存待展开 Modifier 的后进先出列表。这是减少临时集合分配的实现调整，不会合并 Modifier 节点，也不会改变链的顺序语义。
+Compose UI 1.12.0 把 Modifier 元素差异比较所用的临时列表改为 `MutableObjectList`，并从根 `NodeChain` 统一复用缓冲区和遍历栈；这里的栈是暂存待展开 Modifier 的后进先出列表。这是减少临时集合分配的实现调整，Modifier 节点和链的顺序语义都保持原样。
 
-
-#### 2. 顺序决定语义，没有通用的“size 放最前”
+#### 2. Modifier 顺序决定语义
 
 Modifier 从外到内包装内容。`padding(16.dp).size(40.dp)` 与 `size(40.dp).padding(16.dp)` 接收和传递的约束不同，最终外部尺寸也可能不同。`clip().background()` 与 `background().clip()` 的绘制范围同样不同。
 
-调整顺序属于 UI 行为变更，需要先确认设计语义，再测性能。`Modifier.then()` 只负责连接两段 Modifier；靠它自动合并相邻节点、减少节点数量，是行不通的。
-
+调整顺序属于 UI 行为变更，我们要先确认设计语义，再测性能。`Modifier.then()` 只负责连接两段 Modifier，合并相邻节点、减少节点数量这两件事都在它的职责之外。
 
 #### 3. 自定义布局 Modifier 的频繁执行路径
 
@@ -395,12 +391,10 @@ Modifier 从外到内包装内容。`padding(16.dp).size(40.dp)` 与 `size(40.dp
 
 #### 1. Subcompose 把部分组合推迟到测量
 
-`SubcomposeLayout` 允许测量匿名函数根据当前约束或可见范围调用 `subcompose(slotId, content)`，把部分组合推迟到测量阶段。Lazy 布局、`BoxWithConstraints` 和部分 Material 组件依赖这一能力。它们会复用槽位（用于标识一份子组合内容）和节点；每次测量的工作量，按这一轮实际新增、复用、重新组合、测量和处置的槽位来评估。
-
-成本来自当前这轮需要新增、复用、重新组合、测量和处置的槽位。以下变化常让工作增加：
+`SubcomposeLayout` 允许测量匿名函数根据当前约束或可见范围调用 `subcompose(slotId, content)`，把部分组合推迟到测量阶段。Lazy 布局、`BoxWithConstraints` 和部分 Material 组件依赖这一能力。它们会复用槽位（用于标识一份子组合内容）和节点。每次测量的工作量，按这一轮实际新增、复用、重新组合、测量和处置的槽位来评估；以下变化常让这些槽位工作增加：
 
 - 约束变化导致可见项目或布局分支变化；
-- 槽位键不稳定，旧内容无法复用；
+- 槽位键不稳定，旧内容复用失败；
 - 单个可见项目组合或测量很重；
 - 预取、前瞻布局和正式布局在同一交互中叠加；
 - 组件嵌套让一个外层约束变化影响多个 Subcompose 区域。
@@ -409,11 +403,11 @@ Modifier 从外到内包装内容。`padding(16.dp).size(40.dp)` 与 `size(40.dp
 
 #### 2. Compose 1.12.0 使用 `LookaheadScope`
 
-当前公开模型以 `LookaheadScope` 和 `approachLayout` 为主。`LookaheadScope` 会让范围内布局先计算目标尺寸与位置，再运行接近阶段，逐步接近目标。源码会创建一个只用于组织前瞻坐标的虚拟根节点，不会给 `content` 额外插入普通 `Layout`。
+当前公开模型以 `LookaheadScope` 和 `approachLayout` 为主。`LookaheadScope` 会让范围内布局先计算目标尺寸与位置，再运行接近阶段，逐步接近目标。源码会创建一个只用于组织前瞻坐标的虚拟根节点，`content` 下面的普通 `Layout` 结构照旧。
 
 把 Lookahead 简化成“每帧固定两次测量，耗时翻倍”，会看错它的工作量。源码分别维护 `lookaheadMeasurePending`、`lookaheadLayoutPending`、`measurePending` 和 `layoutPending`；`isMeasurementApproachInProgress()` 与 `isPlacementApproachInProgress()` 都返回 `false` 后，系统可以跳过不再需要的接近阶段。
 
-适合 Lookahead 的场景包括共享元素转场、布局尺寸过渡和需要提前知道目标坐标的动画。静态页面没有目标布局过渡时，不要为了预计算而扩大 Lookahead 范围。评估时分别统计：
+适合 Lookahead 的场景包括共享元素转场、布局尺寸过渡和需要提前知道目标坐标的动画。静态页面没有目标布局过渡时，预计算本身并不是扩大 Lookahead 范围的理由。评估时我们要分别统计：
 
 - `Compose:lookaheadMeasure`；
 - `Compose:lookaheadLayout`；
@@ -423,32 +417,30 @@ Modifier 从外到内包装内容。`padding(16.dp).size(40.dp)` 与 `size(40.dp
 
 ### 七、SubcomposeLayout：槽位身份、复用与实际成本
 
-普通 `Layout` 在测量前已经拿到确定的 `Measurable`；`SubcomposeLayout` 则允许测量代码根据约束或兄弟尺寸调用 `subcompose(slotId, content)`。它适合 Lazy 布局、`BoxWithConstraints`、先测主体再决定覆盖层等确有测量依赖的场景，不应只因组件“复杂”就使用。
+普通 `Layout` 在测量前已经拿到确定的 `Measurable`；`SubcomposeLayout` 则允许测量代码根据约束或兄弟尺寸调用 `subcompose(slotId, content)`。它适合 Lazy 布局、`BoxWithConstraints`、先测主体再决定覆盖层这类确有测量依赖的场景；组件“复杂”本身并不是换用它的理由。
 
 `slotId` 是子组合的身份标识；子组合指 `SubcomposeLayout` 独立创建并管理的一组内容。同一逻辑槽位的 ID 在相邻测量中必须稳定，在一次测量中必须唯一。无参 `SubcomposeLayoutState()` 使用 `NoOpSubcomposeSlotReusePolicy`，默认不保留已经离场的槽位；自定义复用策略还要分别定义保留哪些 ID、两个 ID 是否兼容。
 
 Foundation 1.12.0 的 LazyLayout 在这套机制之上用业务键（`key`）维护身份，用 `contentType` 判断内容结构，并在同一次测量中缓存已经组合的 `Measurable`。这些是当前源码实现，不构成跨版本固定的复用池容量契约。
 
-一次测量的成本来自实际请求的槽位数、内容是否失效、产生的节点数量和子树测量，不是固定“两趟”，也不会仅因嵌套层数就必然指数增长。父约束变化会重新执行测量策略；若结构只在少数尺寸断点变化，可先归纳为紧凑或展开模式（compact / expanded），避免每个列表项各自套一层 `BoxWithConstraints`。
+一次测量的成本来自实际请求的槽位数、内容是否失效、产生的节点数量和子树测量，固定“两趟”的说法对不上它，嵌套层数本身也未必带来指数增长。父约束变化会重新执行测量策略。若结构只在少数尺寸断点变化，可先归纳为紧凑或展开模式（compact / expanded），避免每个列表项各自套一层 `BoxWithConstraints`。
 
-`SubcomposeLayout` 使用 `NoIntrinsicsMeasurePolicy`。父级通过 `IntrinsicSize.Min/Max` 查询到它时会直接失败，不会先完成固有尺寸组合再正式测量。要实现匹配父尺寸一类依赖，应重写父布局的测量顺序；组件尺寸能由外层约束表达时，直接传入约束。Compose UI 1.12.0 也没有公开的 `@IntrinsicMeasurer` 注解可绕过这项限制。
+`SubcomposeLayout` 使用 `NoIntrinsicsMeasurePolicy`。父级通过 `IntrinsicSize.Min/Max` 查询到它时会直接失败，失败发生在固有尺寸组合之前。要实现匹配父尺寸一类依赖，应重写父布局的测量顺序；组件尺寸能由外层约束表达时，直接传入约束。Compose UI 1.12.0 也没有公开的 `@IntrinsicMeasurer` 注解可绕过这项限制。
 
-
-Lookahead 先得到目标尺寸和坐标，接近阶段再逐步到达目标；它与“测量时才决定组合哪些内容”是两种能力。嵌套两者时，我们要分别观察前瞻布局、正式测量、子组合和绘制；额外那一轮布局仍属于布局工作，与 GPU 渲染分开统计。Compose Compiler 报告只能解释槽位内容能否跳过，Layout Inspector 只提供组合线索；实际的子组合与测量次数需要 Perfetto、自定义稳定计数或最小对照实验。
-
+Lookahead 和 Subcompose 是两种能力：前者先得到目标尺寸和坐标，接近阶段再逐步到达目标；后者在测量时才决定组合哪些内容。嵌套两者时，我们要分别观察前瞻布局、正式测量、子组合和绘制；额外那一轮布局仍属于布局工作，与 GPU 渲染分开统计。Compose Compiler 报告只能解释槽位内容能否跳过，Layout Inspector 只提供组合线索；实际的子组合与测量次数需要 Perfetto、自定义稳定计数或最小对照实验。
 
 ### 八、`Remeasurement.forceRemeasure()` 的适用场景
 
 公开的 `Remeasurement` 关联一个布局节点。`forceRemeasure()` 会在不另行安排下一轮布局的情况下请求重测量，并立即调用宿主的 `measureAndLayout()`；节点会同步重测量，待处理的放置工作也可能随这次调用执行。官方 API 只建议把它用于少数复杂布局，例如滚动过程中必须同步消费偏移并重新测量子节点。
 
-常规业务状态更新应依赖 Snapshot 失效。附着到 Owner 的节点会把同步测量请求放到调用线程，调用方应在 UI 线程进入；节点没有 Owner 时，源码的安全调用不会立即执行宿主布局。它不是后台测量入口，也不能在任意生命周期状态下保证已同步重测。`RemeasurementModifier` 是把关联节点的 `Remeasurement` 对象交给调用方的公开接口；项目中出现它时，要确认调用频率、线程、约束和帧内位置。Compose UI 1.12.0 没有公开的 `Modifier.remeasure` 便捷扩展。
+常规业务状态更新走 Snapshot 失效。附着到 Owner 的节点会把同步测量请求放到调用线程，调用方应在 UI 线程进入；节点没有 Owner 时，源码的安全调用不会立即执行宿主布局。也就是说，它是一个放在调用线程上的同步入口，后台测量不在其列；同步重测的保证也要看节点当时所处的生命周期状态。`RemeasurementModifier` 是把关联节点的 `Remeasurement` 对象交给调用方的公开接口；项目中出现它时，要确认调用频率、线程、约束和帧内位置。Compose UI 1.12.0 没有公开的 `Modifier.remeasure` 便捷扩展。
 
 <!-- gracker-diagram: a235-10-force-remeasure -->
 ![强制重测走附着 Owner 的同步入口](../../assets/diagrams/ch22/a235-10-force-remeasure.png)
 
 图：常规业务用 Snapshot 失效；没有公开通用 remeasure Modifier 便捷扩展。
 
-高频动画还可以按需求选择更晚的读取阶段：
+高频动画我们还可以按需求选择更晚的读取阶段：
 
 - 尺寸改变：测量阶段读取；
 - 位置改变：`offset {}` 或自定义放置块读取；
@@ -461,7 +453,7 @@ Lookahead 先得到目标尺寸和坐标，接近阶段再逐步到达目标；�
 
 #### 1. 跟踪事件名称与颜色
 
-Compose UI 1.12.0 的 `AndroidComposeView` 会写入 `AndroidOwner:onMeasure`、`AndroidOwner:onLayout` 和 `AndroidOwner:measureAndLayout`。更细的 `Compose:*` 布局事件受 `ComposeToolingFlags.isVerboseTracingEnabled` 控制；该开关默认是 `false`，因为详细跟踪会增加运行开销。
+布局成本先从跟踪事件看起。Compose UI 1.12.0 的 `AndroidComposeView` 会写入 `AndroidOwner:onMeasure`、`AndroidOwner:onLayout` 和 `AndroidOwner:measureAndLayout`。更细的 `Compose:*` 布局事件受 `ComposeToolingFlags.isVerboseTracingEnabled` 控制；该开关默认是 `false`，因为详细跟踪会增加运行开销。
 
 需要这些详细事件时，应在专用诊断构建中选择加入 `ComposeToolingApi`，并在 Compose 库代码加载前把 `ComposeToolingFlags.isVerboseTracingEnabled` 设为 `true`。比较性能数据时，基线与实验组必须使用相同开关状态。观察时应区分两层事件：
 
@@ -505,12 +497,11 @@ GROUP BY p.upid, p.name, t.utid, t.tid, t.name, s.name
 ORDER BY total_ms DESC;
 ```
 
-`slice.dur` 的单位是纳秒，查询把总时长和最大值换算成毫秒，并以 `upid/utid` 区分同名进程生命周期和线程。这是全条跟踪中已完成、非负区间的 inclusive 墙钟时长聚合，包含等待；宿主与内部阶段可能嵌套，父子区间不能直接相加。分析特定交互时还要限定目标 `upid` 与时间窗口。聚合结果用于寻找工作量集中在哪类阶段；具体到某个 Composable 或 `LayoutNode`，还要回到对应帧和调用栈去核对。
+`slice.dur` 的单位是纳秒，查询把总时长和最大值换算成毫秒，并以 `upid/utid` 区分同名进程生命周期和线程。这是全条跟踪中已完成、非负区间的 inclusive 墙钟时长聚合，包含等待。宿主与内部阶段可能嵌套，父子区间的时长要分开看。分析特定交互时还要限定目标 `upid` 与时间窗口。聚合结果用于寻找工作量集中在哪类阶段；具体到某个 Composable 或 `LayoutNode`，还要回到对应帧和调用栈去核对。
 
+#### 2. Layout Inspector 与 Compose Compiler 报告的覆盖范围
 
-#### 2. Layout Inspector 与 Compose Compiler 报告只覆盖组合线索
-
-Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compose Compiler 报告中的 `restartable`、`skippable` 分别表示函数可因状态变化重新执行、可在输入稳定时跳过；报告还会列出参数稳定性。两类工具都不会直接给出节点测量次数或布局耗时。
+Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compose Compiler 报告中的 `restartable`、`skippable` 分别表示函数可因状态变化重新执行、可在输入稳定时跳过；报告还会列出参数稳定性。两类工具回答的都是组合层的问题，节点测量次数和布局耗时要靠跟踪事件来回答。
 
 这两类工具的使用可以按层推进：
 
@@ -528,7 +519,6 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 系统跟踪默认不会列出每个 Composable。需要函数级组合事件时，按官方文档加入由 BOM 管理版本的 `androidx.compose.runtime:runtime-tracing`，并保证 Perfetto 配置包含 `track_event` 数据源。这个依赖会保留跟踪字符串并增加一定安装包体积，测试报告应记录是否启用。
 
 `runtime-tracing` 负责显示可组合函数，不会替应用开启 `ComposeToolingFlags.isVerboseTracingEnabled`；函数级组合事件和详细布局事件是两套独立配置。
-
 
 即使启用了组合跟踪，布局节点归因仍可能需要自定义 `Trace.beginSection()`、最小复现或基准变体。某个 Composable 的组合时间片只包含组合工作，它的测量与绘制成本要另外度量。
 
@@ -554,7 +544,6 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 
 父节点传入相同约束时，子节点自身失效仍可能触发局部重测量；子节点返回尺寸变化后，父节点可能继续更新。两种情况要分开记录。
 
-
 #### 场景 C：布局动画启用后成本增加
 
 1. 分开统计前瞻布局与正式测量、放置的时间片。
@@ -570,7 +559,7 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 - [ ] 记录 Android 版本、Compose BOM、Compose UI、Kotlin 与 Compose Compiler 插件
 - [ ] 用 FrameTimeline 确认目标帧已经错过截止时间
 - [ ] 区分组合、测量、放置、绘制和 RenderThread
-- [ ] 不使用 Perfetto 时间片颜色判断阶段
+- [ ] 按名称、线程、开始时间、持续时间和调用上下文读 Perfetto 时间片
 - [ ] 需要 `Compose:*` 布局事件时，在专用诊断构建中尽早开启详细跟踪，并让对照组使用相同配置
 - [ ] 高频状态读取位于满足 UI 语义的最晚阶段
 - [ ] 自定义 Layout 对每个子节点只调用一次 `measure()`
@@ -578,22 +567,22 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 - [ ] 固有尺寸查询有明确的尺寸语义和真实成本测量
 - [ ] 不对 Subcompose 组件请求不受支持的固有尺寸
 - [ ] Modifier 调整顺序前确认布局、绘制、输入和语义变化
-- [ ] 不把每个 Modifier 节点算成独立 `LayoutNode`
+- [ ] Modifier 节点与 `LayoutNode` 分开计数
 - [ ] Subcompose 槽位键稳定，并限制测量期新增内容
 - [ ] Lookahead 范围只包含需要目标布局的节点
-- [ ] 常规业务不调用 `forceRemeasure()`
+- [ ] `forceRemeasure()` 只用于少数复杂布局的同步场景
 - [ ] Macrobenchmark 使用接近发布版的可分析构建
 - [ ] 应用侧按时提交后继续检查 HWUI、BLAST、SurfaceFlinger 与 HWC
 
 ## 字体整形、文本布局与绘制缓存
 
-通用布局确定可用尺寸后，文本组件才能整形和换行。缓存键必须包含字体、样式、宽度和文本内容。
+通用布局确定可用尺寸后，文本组件才能整形和换行。排版结果的复用靠缓存键判断，它必须包含字体、样式、宽度和文本内容。
 
-排查 Compose 文本卡顿时，我们第一个核对的是重组次数，而它只解释组合阶段：一次文本更新可能停在测量、字体解析、绘制或显示系统中的任意一段；同样的 `Text` 调用还可能进入两套不同的 Modifier 节点实现。排查时要同时回答：哪项输入变了、是否重新排版、目标帧在哪个阶段错过显示截止时间。
+排查 Compose 文本卡顿时，我们第一个核对的是重组次数，而它只解释组合阶段。一次文本更新可能停在测量、字体解析、绘制或显示系统中的任意一段；同样的 `Text` 调用还可能进入两套不同的 Modifier 节点实现。排查时要同时回答：哪项输入变了、是否重新排版、目标帧在哪个阶段错过显示截止时间。
 
 本部分涉及调度、缺页（访问尚未驻留内存页时由内核处理）或内存回收时，应核对被测设备实际内核与跟踪配置，文首标签只作源码参考；普通文本排版的结论，沿应用侧路径单独推导。
 
-这一部分同样引用不到固定的耗时、提升比例或文本长度阈值。文字内容、字体、语言、字形、断行、约束、设备、刷新率和编译状态都会改变结果，性能判断必须附带可复现的场景和系统跟踪。
+这一部分的耗时、提升比例和文本长度阈值同样按场景来定。文字内容、字体、语言、字形、断行、约束、设备、刷新率和编译状态都会改变结果，性能判断必须附带可复现的场景和系统跟踪。
 
 ### 一、Android 上的一段 Compose 文本怎样显示
 
@@ -610,8 +599,13 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 
 图：回调、选择与自动字号有产品价值时保留；测试要记录具体节点路径，再追平台文本布局。
 
-`Text` 的组合节点负责保存输入和发起失效，`Paragraph`/`MultiParagraph` 负责文本测量与排版。Android 实现只在同时满足三个条件时才走适合单行简单文本的 `BoringLayout`：系统判定文本适合简化路径；内容不换行时所需的最大宽度不超过可用宽度；没有基线偏移样式。其余情况交给支持换行和复杂样式的 `StaticLayout`。
+`Text` 的组合节点负责保存输入和发起失效，`Paragraph`/`MultiParagraph` 负责文本测量与排版。Android 实现只在同时满足三个条件时才走适合单行简单文本的 `BoringLayout`：
 
+- 系统判定文本适合简化路径；
+- 内容不换行时所需的最大宽度不超过可用宽度；
+- 没有基线偏移样式。
+
+其余情况交给支持换行和复杂样式的 `StaticLayout`。
 
 绘制结果记录到宿主 `ComposeView` 所在窗口，再沿普通应用窗口的显示流程提交。声明一个 `Text` 不会创建独立图形缓冲层（Surface）。
 
@@ -627,7 +621,7 @@ Compose Foundation 1.12.0 的 `BasicText(String, ...)` 在以下条件都满足�
 
 这个节点使用 `ParagraphLayoutCache`，并且只在无障碍语义请求布局结果时创建完整的 `TextLayoutResult`。只要需要选择、`onTextLayout` 或自动字号，`BasicText` 就会把 `String` 转为 `AnnotatedString`，改用 `TextAnnotatedStringNode` 和 `MultiParagraphLayoutCache`。
 
-这项差异不要求业务删除必要能力。选择、布局回调和自动字号有明确产品价值时应保留；性能报告需要把它们记为测试变量，避免把两种实现的结果混在同一组数据中。
+业务上该有的能力照留：选择、布局回调和自动字号有明确产品价值时应保留；性能报告需要把它们记为测试变量，避免把两种实现的结果混在同一组数据中。
 
 #### 3. `AnnotatedString` 保存样式和注解，内联内容另行传入
 
@@ -650,19 +644,17 @@ Compose Foundation 1.12.0 的 `BasicText(String, ...)` 在以下条件都满足�
 | 只影响绘制的样式变化 | 颜色、画刷、阴影、文字装饰、部分绘制参数 | 保留排版，重绘 |
 | 回调对象变化 | `onTextLayout`、占位内容回调、选择控制器 | 完整节点会请求重新测量 |
 
-表中的回调项常被忽略。`TextAnnotatedStringNode.doInvalidations()` 把回调对象变化纳入测量失效条件。高频父级重组中反复创建语义相同、身份不同的回调，会增加无用的测量请求；Compose Compiler 对匿名函数的记忆规则还受构建版本和实际参数影响，应通过编译器报告确认。
+表中的回调项我们常会忽略。`TextAnnotatedStringNode.doInvalidations()` 把回调对象变化纳入测量失效条件。高频父级重组中反复创建语义相同、身份不同的回调，会增加无用的测量请求；Compose Compiler 对匿名函数的记忆规则还受构建版本和实际参数影响，应通过编译器报告确认。
 
 Compose 1.12.0 还把 `softWrap` 显式传入 `ParagraphIntrinsics` 和 `TextLayoutInput`。是否允许软换行会参与固有尺寸和布局输入；修改它时，要按布局输入来对待。
 
-
-#### 2. 相同宽度通常比相同高度更有复用价值
+#### 2. 宽度与高度变化对复用的影响
 
 `ParagraphLayoutCache.newLayoutWillBeDifferent()` 会检查旧段落、字体解析状态、布局方向和新约束。约束完全相同时可直接复用。宽度不变且新的高度仍能容纳旧段落时，断行不会变化，缓存可以保留已有 `Paragraph`；最大宽度或最小宽度变化时需要重新排版。
 
 高度仍可能影响裁剪和省略。旧段落高于新的最大高度，或旧结果已经超过 `maxLines` 时，缓存会重新计算。列表项宽度在滚动期间保持不变，通常有利于复用；窗口尺寸、折叠状态、Insets 或父布局反复改变宽度，会让文本重新断行。
 
 更完整的 Compose 测量失效机制见前一部分“约束、测量、放置与 Subcompose”。
-
 
 #### 3. 新对象与重新排版的关系
 
@@ -681,8 +673,7 @@ Compose 的 `FontFamily.Resolver`（字体解析器）返回可观察的字体�
 
 图：字体冷／热缓存与提供方、网络、回退条件分别记录；字体等待和主线程排版分开归因。
 
-Foundation Android 1.12.0 另有可选的文本度量预热：`LocalBackgroundTextMeasurementExecutor` 默认是 `null`；应用提供 Executor 后，`BasicText` 只对满足该版本内部条件的文本安排后台任务。实现要求 API 28+、文本长度至少 8 且小于 1000 个 UTF-16 code unit、运行时报告至少 4 个处理器，处理器条件会缓存。这些是固定实现的入选门禁，不是通用性能阈值。任务按顺序求 `maxIntrinsicWidth` 与 `minIntrinsicWidth`，预热平台文字度量与断词相关缓存；主线程仍需按最终约束完成排版、布局与绘制。任务可能被 Executor 拒绝，预热也不保证命中或净收益，应连同竞争、分配与目标帧一起测量。源码见 [Foundation Android 1.12.0 归档](https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-android/1.12.0/foundation-android-1.12.0-sources.jar) 中的 `BasicText.android.kt`。
-
+Foundation Android 1.12.0 另有可选的文本度量预热：`LocalBackgroundTextMeasurementExecutor` 默认是 `null`；应用提供 Executor 后，`BasicText` 只对满足该版本内部条件的文本安排后台任务。实现要求 API 28+、文本长度至少 8 且小于 1000 个 UTF-16 code unit、运行时报告至少 4 个处理器，处理器条件会缓存。这些是固定实现的入选门禁，和通用性能阈值是两回事。任务按顺序求 `maxIntrinsicWidth` 与 `minIntrinsicWidth`，预热平台文字度量与断词相关缓存；主线程仍需按最终约束完成排版、布局与绘制。任务可能被 Executor 拒绝，预热也不保证命中或净收益，应连同竞争、分配与目标帧一起测量。源码见 [Foundation Android 1.12.0 归档](https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation-android/1.12.0/foundation-android-1.12.0-sources.jar) 中的 `BasicText.android.kt`。
 
 ### 三、哪些输入容易增加文本工作量
 
@@ -702,11 +693,11 @@ Foundation Android 1.12.0 另有可选的文本度量预热：`LocalBackgroundTe
 
 `maxLines` 和省略号可以限制输出行数与显示尺寸，但 Android 文本布局仍要确定可见部分如何断行和省略；收益是否随行数同比下降，要用目标文本测量。
 
-#### 2. 自动字号会执行候选字号布局
+#### 2. 自动字号的候选字号试排
 
 Compose 1.12.0 的 `TextAutoSize.StepBased` 使用二分查找选择能放入约束的最大字号。每个候选字号都通过 `performLayout()` 试排；搜索收敛后，源码还会尝试再增大一个步长。缓存能复用所选布局结果，但新的文本或约束仍可能触发多轮试排。
 
-步长越小，候选空间越密。标题、按钮等少量短文本可以直接测量；长文档列表中大面积启用自动字号时，应记录试排成本以及尺寸变化是否影响父布局。产品只要求限制行数时，固定排版规则通常更容易预测。
+步长越小，候选空间越密。标题、按钮等少量短文本可以直接测量；长文档列表中大面积启用自动字号时，我们应记录试排成本以及尺寸变化是否影响父布局。产品只要求限制行数时，固定排版规则通常更容易预测。
 
 <!-- gracker-diagram: a235-20-auto-size -->
 ![自动字号对多个候选执行试排](../../assets/diagrams/ch22/a235-20-auto-size.png)
@@ -749,8 +740,7 @@ fun MeasuredTitle(
 
 `rememberUpdatedState` 让稳定回调读取最新的外部处理函数，`lastSize` 过滤相同结果。I/O、解析和网络上报这类工作交给受控的异步任务，外部函数保持轻量。
 
-
-#### 4. 选择、链接和无障碍语义都有额外职责
+#### 4. 选择、链接和无障碍语义的额外工作
 
 可选择文本需要选择控制器、手势、选择高亮和坐标查询。链接需要命中区域与交互状态，占位内容要参与测量和放置。无障碍服务请求 `getTextLayoutResult` 时，简化节点也可能创建完整布局结果。
 
@@ -758,9 +748,9 @@ fun MeasuredTitle(
 
 ### 四、重组稳定性的适用范围
 
-#### 1. 强跳过模式改变了旧版经验
+#### 1. 强跳过模式下的参数比较
 
-把 `List<T>` 传给 Composable（由 `@Composable` 标记、用于描述界面的函数）不再等价于“父级重组时该函数一定执行”。强跳过模式是 Compose Compiler 的编译选项：它能把带不稳定参数的可重启 Composable 标记为可跳过。从 Kotlin 2.0.20 起，该模式默认开启；已知不稳定参数按对象身份比较，稳定参数按相等性比较；若像 22.3 的 Kotlin 2.4.10 样例那样被判为 runtime / `Uncertain`，还要结合运行时稳定性位和生成代码判断，不能仅凭集合接口名决定比较分支。项目若关闭强跳过模式，规则会不同。
+把 `List<T>` 传给 Composable（由 `@Composable` 标记、用于描述界面的函数），在强跳过模式下已经不再等价于“父级重组时该函数一定执行”。强跳过模式是 Compose Compiler 的编译选项：它能把带不稳定参数的可重启 Composable 标记为可跳过。从 Kotlin 2.0.20 起，该模式默认开启。已知不稳定参数按对象身份比较，稳定参数按相等性比较。若像 22.3 的 Kotlin 2.4.10 样例那样被判为 runtime / `Uncertain`，比较分支就要结合运行时稳定性位和生成代码来判断，集合接口名只能当参考。项目若关闭强跳过模式，规则会不同。
 
 因此，排查清单至少要记录：
 
@@ -774,13 +764,13 @@ fun MeasuredTitle(
 
 #### 2. `@Stable` 与 `@Immutable` 的契约
 
-注解不会把可变对象改造成不可变对象。`@Immutable` 要求构造完成后所有公开属性都不再变化，方法在相同输入下保持相同结果；`@Stable` 允许可变，但 Compose 必须能观察会影响公开结果的变化。错误标注可能让界面漏掉更新。
+注解本身只是声明契约，可变对象仍然是可变对象。`@Immutable` 要求构造完成后所有公开属性都不再变化，方法在相同输入下保持相同结果；`@Stable` 允许可变，但 Compose 必须能观察会影响公开结果的变化。错误标注可能让界面漏掉更新。
 
-数据类只有 `val` 也不一定满足条件：属性类型如果是普通 `List`、可变容器或来自未运行 Compose Compiler 的模块，编译器仍可能证明不了它的稳定性。可选办法包括使用受支持的不可变集合、把外部模型转换为 UI 模型，或在确认契约后通过稳定性配置文件声明编译器无法分析的类型。注解应排在验证之后。
+数据类只有 `val` 也不一定满足条件：属性类型如果是普通 `List`、可变容器或来自未运行 Compose Compiler 的模块，编译器仍可能拿不到它的稳定性证明。可选办法包括使用受支持的不可变集合、把外部模型转换为 UI 模型，或在确认契约后通过稳定性配置文件声明编译器分析不了的类型。注解应排在验证之后。
 
 #### 3. Lazy 列表的 key 与身份
 
-稳定的 `key` 是 Lazy 布局识别列表项身份的键。插入、删除和移动后，布局可以据此保留对应的组合身份和可复用状态。它不会让内容变化的文本跳过排版，也不会修复昂贵的富文本构造；同级列表项的键必须唯一、长期稳定，并且不随显示文本变化。
+稳定的 `key` 是 Lazy 布局识别列表项身份的键。插入、删除和移动后，布局可以据此保留对应的组合身份和可复用状态。它只负责身份：内容变化的文本仍要排版，昂贵的富文本构造也仍要付出成本；同级列表项的键必须唯一、长期稳定，并且不随显示文本变化。
 
 下面的示例用业务 ID 维护段落身份，同时复用主题提供的排版样式。这里没有为了一个轻量 `TextStyle.copy()` 强行增加 `remember`。
 
@@ -813,14 +803,13 @@ fun ArticleBody(paragraphs: List<ParagraphUiModel>) {
 
 `ParagraphUiModel` 只有不可变的基础类型，满足示例中的 `@Immutable` 契约；`List` 参数本身仍要结合强跳过规则判断。长文章使用 Lazy 布局按当前需要组合内容，其中还可能包括预取、复用缓存、固定和动画保留项；详细复用条件见 [22.2 RecyclerView 与 Compose LazyList 性能](02-recyclerview-compose-lazylist.md)。
 
-
 ### 五、怎样写富文本和自绘文本
 
 #### 1. 缓存昂贵的富文本构造
 
 解析 Markdown、匹配关键词或建立大量字符范围样式时，构造成本可能高于短文本排版本身。输入不变时可以在组合作用域缓存 `AnnotatedString`；输入来自后台解析器时，也可以先在后台线程生成不可变结果，再交给 Compose 展示。
 
-下面的示例只在正文、匹配范围或强调色变化时重建富文本。范围来自业务解析结果，不在组合中重新执行正则表达式；`highlights` 及其条目须作为不可变快照传入，变化时提交新列表，不能原地修改同一个普通集合后期待 `remember` 自动重建。
+下面的示例只在正文、匹配范围或强调色变化时重建富文本。范围来自业务解析结果，不在组合中重新执行正则表达式；`highlights` 及其条目须作为不可变快照传入，变化时提交新列表。原地修改同一个普通集合，`remember` 察觉不到这次变化。
 
 ```kotlin
 @Immutable
@@ -857,15 +846,13 @@ fun HighlightedParagraph(
 }
 ```
 
-颜色属于绘制属性，但它被写进 `AnnotatedString` 的字符范围样式，变更时会产生新的注解内容并更新文字节点。若颜色需要高频动画，可考虑把视觉效果放到更适合的绘制层；先确认高亮范围、无障碍和选择语义没有改变。
+颜色属于绘制属性，但它被写进 `AnnotatedString` 的字符范围样式，变更时会产生新的注解内容并更新文字节点。若颜色需要高频动画，我们可考虑把视觉效果放到更适合的绘制层；先确认高亮范围、无障碍和选择语义没有改变。
 
-
-#### 2. `TextMeasurer` 服务于自定义绘制
+#### 2. `TextMeasurer` 的适用场景
 
 普通 `Text` 已有节点级 `ParagraphLayoutCache` 或 `MultiParagraphLayoutCache`，无需再包一层 `TextMeasurer`。`rememberTextMeasurer()` 主要用于 `Canvas`、`drawBehind`、`drawWithCache` 等自定义绘制场景。
 
 `TextMeasurer` 用 LRU（最近最少使用）策略缓存 `TextLayoutInput` 到 `TextLayoutResult` 的映射。缓存键包含文字、布局样式、占位内容、行数、换行、溢出、密度、布局方向、字体解析器和约束；颜色、画刷、阴影和文字装饰等非布局属性不参与键比较。动画只改颜色时可以复用布局，动画字号或宽度时则会产生不同键。
-
 
 下面的示例绘制单行标签：在绘制区域尺寸或文本输入变化时建立测量结果，再用它绘制颜色。调用者必须给 Spacer 有限且非零的尺寸，例如通过 Modifier 设置宽度和高度；绘制代码不会按文字内容反向撑大 Spacer。测量范围扣除两侧内边距，超出时按单行省略处理。
 
@@ -915,7 +902,7 @@ fun LabeledBackground(
 
 图：drawWithCache 在尺寸或相关输入改变时重建；颜色重建也不必意味着重新排版。
 
-#### 3. 缓存容量按重复输入数量设置
+#### 3. `TextMeasurer` 的缓存容量
 
 `TextMeasurer` 的默认缓存容量，调大之后未必更快。容量单位是不同布局输入的数量。滚动中不断出现新文本时，过大的缓存会保留更多 `TextLayoutResult` 和段落数据；字号、约束或文本每帧变化时，大多数请求仍会未命中。
 
@@ -924,30 +911,27 @@ fun LabeledBackground(
 - 少量静态标签反复绘制：容量覆盖会重复出现的布局输入；
 - 每帧只测同一段文本：容量为 1 已有专用单项实现；
 - 输入几乎每次都不同：可评估 `skipCache = true`。1.12.0 的实现只跳过缓存查找，新的布局仍会写入已存在的缓存；若目标是完全不保留测量缓存，应使用 `cacheSize = 0`，并核对目标版本实现。
-
 - 需要长期保存大量文章段落：由业务设计明确的分页或缓存上限；`TextMeasurer` 的定位是测量缓存，全文存储交给业务层实现
-
 
 ### 六、用系统跟踪判断时间花在哪里
 
-#### 1. 基准先固定输入
+#### 1. 基准测试的输入条件
 
 滚动、长文展示、主题切换、字体返回和文本更新是不同的用户操作，我们应把它们拆成独立用例。每组结果至少记录：
 
 - 设备型号、SoC（片上系统）、刷新率、温度和电源状态；
 - Android 版本、Compose 版本、Kotlin 与编译器插件；
 - 可分析且不可调试、接近发布版的构建；
-- 编译模式与基线配置文件（Baseline Profile）状态；该文件供 Android 运行时（ART）预编译关键代码；
+- 编译模式与基线配置文件（Baseline Profile）状态，该文件供 Android 运行时（ART）预编译关键代码；
 - 文本条数、字符数分布、语言、字符范围样式数、字体缓存状态；
 - 列表宽度、窗口模式、字体缩放和显示密度；
 - 手势、迭代次数与启动模式。
 
 Macrobenchmark 的 `FrameTimingMetric` 给出 `frameOverrunMs` 与 `frameDurationCpuMs` 分布，并为每次迭代保存系统跟踪文件。`frameOverrunMs` 要 Android 12 及以上；Android 10 到 11 的兼容测试，使用对应平台可用的帧指标和跟踪记录。
 
-#### 2. 源码中的文本时间片可以辅助定位
+#### 2. 源码中的文本时间片
 
 Compose UI 1.12.0 的文本实现包含 `TextStringSimpleNode::measure`、`TextAnnotatedStringNode:measure` 和 Android 端 `TextLayout:initLayout` 等跟踪名称。前两个名称通过 Compose UI 的 `trace()` 写入，Android 实现会直接调用 `Trace.beginSection()`；第三个名称也直接使用 Android Trace。它们不受 `ComposeToolingFlags.isVerboseTracingEnabled` 控制，但跟踪配置仍要采集应用时间片，目标代码也必须在采集期间执行。
-
 
 下面的 PerfettoSQL 用于汇总这些已确认的文本测量时间片，并保留进程和线程维度。
 
@@ -976,7 +960,7 @@ GROUP BY p.upid, p.name, t.utid, t.tid, t.name, s.name
 ORDER BY total_ms DESC;
 ```
 
-`slice.dur` 使用纳秒，查询换算为毫秒；同样保留 `upid/utid`，不会把同名线程或进程重启前后的记录混成一组。它汇总全条跟踪的 inclusive 墙钟区间；不同文本阶段也可能嵌套，不能把父子总时长直接相加当作 CPU 时间。聚合适合比较同一用例的前后版本；定位异常帧时还要回到单帧时间线，看对应时间片是否位于超时帧，以及调用前后是否有 GC（垃圾回收）、业务解析或父布局测量。
+`slice.dur` 使用纳秒，查询换算为毫秒；同样保留 `upid/utid`，同名线程或进程重启前后的记录各自成组。它汇总全条跟踪的 inclusive 墙钟区间；不同文本阶段也可能嵌套，父子总时长要分开看，这个合计和 CPU 时间是两回事。聚合适合比较同一用例的前后版本；定位异常帧时还要回到单帧时间线，看对应时间片是否位于超时帧，以及调用前后是否有 GC（垃圾回收）、业务解析或父布局测量。
 
 #### 3. 诊断顺序从目标帧开始
 
@@ -1004,12 +988,12 @@ Compose Text 仍使用标准应用窗口显示流程。`queueBuffer()` 只表示
 - [ ] 记录 Android 17 / API 37 / `android-17.0.0_r1` 或实际历史测试版本
 - [ ] 记录 Compose BOM、Compose UI、Kotlin、Compose Compiler 插件和强跳过配置
 - [ ] 区分 `TextStringSimpleNode` 与 `TextAnnotatedStringNode` 的适用条件
-- [ ] 不为采集长期日志给每个列表项添加 `onTextLayout`
+- [ ] `onTextLayout` 只挂在需要读取布局结果的节点上
 - [ ] 回调写状态前比较新旧值，并检查是否形成布局反馈更新
 - [ ] 富文本解析不放在高频组合或测量代码中
 - [ ] Lazy 列表使用唯一、稳定且不随显示内容变化的 key
 - [ ] `@Stable` / `@Immutable` 的对象满足对应契约
-- [ ] 不把普通 `List` 参数简单判定为“必然无法跳过”
+- [ ] 普通 `List` 参数的可跳过性结合强跳过模式判断
 - [ ] 不为轻量 `TextStyle` 构造默认增加 `remember`
 - [ ] 自动字号记录候选范围、步长和试排成本
 - [ ] 字体测试区分冷缓存、热缓存、回退字体和异步返回
@@ -1022,7 +1006,7 @@ Compose Text 仍使用标准应用窗口显示流程。`queueBuffer()` 只表示
 
 Compose 布局优化首先要定位状态在哪个阶段被读取，再区分组合、测量、放置和绘制的实际失效范围。约束是否改变、节点是否标记待测量、Subcompose 槽位身份和 Lookahead 范围，决定了布局结果能否复用；重组次数和稳定性注解解释的是组合阶段，布局工作以测量和放置的记录为准。
 
-文本则在通用布局之上增加字体解析、整形、断行、段落缓存和绘制。内容、字体、宽度及布局样式决定能否复用排版，颜色等纯绘制变化通常不必重排。两部分最终都应从超时帧出发，用 Compose 时间片、宿主 View 遍历和 FrameTimeline 分层归因。
+文本则在通用布局之上增加字体解析、整形、断行、段落缓存和绘制。内容、字体、宽度及布局样式决定能否复用排版，颜色等纯绘制变化通常不必重排。两部分最终我们都要从超时帧出发，用 Compose 时间片、宿主 View 遍历和 FrameTimeline 分层归因。
 
 ## 参考资料
 
@@ -1083,7 +1067,7 @@ Compose 布局优化首先要定位状态在哪个阶段被读取，再区分组
 
 本文的 Compose 内部实现固定到 1.12.0 的发行范围终点。升级 Compose 后，应重新核对简化文本节点的选择条件、段落缓存复用、自动字号搜索、`TextMeasurer` 缓存键、文本跟踪名称和强跳过默认配置。
 
-### 旧版本参考锚点
+### 旧版本参考链接
 
 以下链接保留用于核对 Compose 1.11.4（含 BOM 2026.06.00）到 1.12.0 的实现差异；正文版本边界仍以文中说明为准。
 
@@ -1095,7 +1079,6 @@ Compose 布局优化首先要定位状态在哪个阶段被读取，再区分组
 - [`SubcomposeLayout.kt`（Compose UI 1.11.4）](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/layout/SubcomposeLayout.kt)
 - [`LookaheadScope.kt`（Compose UI 1.11.4）](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/layout/LookaheadScope.kt)
 - [`AndroidComposeView.android.kt`（Compose UI 1.11.4）](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidComposeView.android.kt)
-
 
 - [`BasicText.kt`（Compose UI 1.11.4）](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/text/BasicText.kt)
 - [`TextStringSimpleNode.kt`（Compose UI 1.11.4）](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/text/modifiers/TextStringSimpleNode.kt)
