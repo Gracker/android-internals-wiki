@@ -20,6 +20,9 @@ related_chapters:
 - '14.2'
 confidence: medium-high
 last_verified: '2026-10-23'
+last_idle_audit_at: '2026-12-12T14:39:24+08:00'
+last_source_verified_at: '2026-12-12'
+verification_scope_note: '2026-12-12 定点复核 android-17.0.0_r1 的 Scene 分支、混合视图树、通知绑定与测量、后台/返回手势线程、图标 Flow、系统装饰策略及起始窗口执行器；核对 Scene 延迟监控和 SplashScreen 官方版本边界。补全旧强制桌面分支的 FLAG_REAR 限制；未对所有来源逐行重验，也未在设备上复现实验。'
 last_verified_against: 'AOSP android-17.0.0_r1 SystemUI/WM Shell/Launcher3 anchors: systemui.aconfig; super_notification_shade.xml / scene_window_root.xml; ShadeViewProviderModule / ShadeWindowLayoutParams / NotificationShadeWindowView; SceneContainerFlag / SceneContainerFrameworkModule / SceneWindowRootViewBinder; NotificationStackScrollLayout / NotificationRowContentBinderImpl / BigPictureIconManager / notification icon binder; StatusBarWindowControllerImpl / NavigationBar / NavigationBarView / DisplayBackGestureHandler / EdgeBackGestureHandler / SysUIConcurrencyModule / DisplayContent; Transitions / StartingWindowController / RecentsView; Android notification, SplashScreen and aconfig official docs checked 2026-08-19. Additional diagram/source audit rechecked 2026-10-23: RemoteViews/AsyncTask/SceneTransitionLatencyMonitor and SQL wall-clock boundaries.'
 last_rework_at: '2026-08-19T13:51:21+08:00'
 sources:
@@ -187,8 +190,6 @@ Scene flag 开启时，`ShadeViewProviderModule` 改为 inflate（从布局资�
 
 ### 性能观察点
 
-> ⚠️ 矛盾校正（Android 17 r1）：旧文将 `SceneTransitionLatencyMonitor` 概括为完整转场的起止监控；当前实现只在进入 Shade/QS 内容时开启 `ACTION_EXPAND_PANEL`，并以主线程队首回调结束，不能替代整段转场或实际呈现测量。
-
 - `SceneWindowRootViewBinder` 被传给 `view.viewModel()` 的 `traceName`，用于根节点生命周期绑定相关跟踪。至于每次 scene transition 的时长、目标帧有没有呈现，要靠随后的两个监控和帧时间线另行确认。
 - `SceneJankMonitor` 将特定 scene transition（场景过渡）映射到 `InteractionJankMonitor` 的 CUJ（Critical User Journey，关键用户操作流程）。
 - `SceneTransitionLatencyMonitor.onTransitionStart()` 在目标为 Shade/QS scene 或相应 overlay 时启动 `ACTION_EXPAND_PANEL`，再向 `@Main Handler` 的队首投递结束回调。源码注释把它限定为首帧相关区间：以符合条件的转场开始通知启动，主线程队首回调结束；它不等待整段转场完成，也不以 present fence 为结束条件。
@@ -350,12 +351,12 @@ App 侧的改进通常更直接：合并高频进度更新，保持通知 ID 与
 
 到了折叠屏、外接屏这些设备形态，“StatusBar 只有一个实例”的假设不再成立。per-display status bar（每块显示屏独立状态栏） 的基础设施已经就位：`StatusBarWindowControllerImpl` 持有 `mDisplayId`，辅助屏窗口标题带 display id（显示屏标识）；`MultiDisplayStatusBarWindowControllerStore` 按 display 提供 controller；通知图标 binder（绑定器） 也接受 `displayId`。
 
-具备基础设施，离每块 display 都创建状态栏还差几道判断。`DisplayContent.isSystemDecorationsSupported()` 会排除 VR 2D display 和不可信 display，再检查 display window settings（显示窗口设置）、`FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS`，以及旧 display-content-mode 管理路径下的强制桌面条件。产品 flag、display 类型、信任属性和系统策略共同决定结果。
+具备基础设施，离每块 display 都创建状态栏还差几道判断。`DisplayContent.isSystemDecorationsSupported()` 先排除 VR 2D display 和不可信 display，再检查 display window settings（显示窗口设置）与 `FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS`；任一允许便返回支持。未获显式允许时，只有 `ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT` 关闭，才继续检查公开辅助屏的强制桌面条件；该分支还会拒绝带 `FLAG_REAR` 的 rear display（背面显示屏），避免因强制桌面选项打开系统装饰。这个限制只作用于该强制分支，不覆盖前面已由设置或 flag 放行的情况。最终是否创建系统栏窗口，仍要结合产品 flag、display 类型、信任属性和系统策略确认。
 
 <!-- gracker-diagram: ch07-04-display-decor-policy -->
 ![Display 系统装饰的策略判断](../../assets/diagrams/ch07/ch07-04-display-decor-policy.png)
 
-图：系统装饰支持先经过安全排除，再看设置/flag 与特定旧桌面条件。要证明每块屏真的建起了系统栏，还要回到运行时窗口列表。
+图：系统装饰支持先经过安全排除，再看设置/flag 与旧桌面条件。`FLAG_REAR` 排除仅属于旧强制桌面分支；设置或 flag 已显式允许时，不再进入该分支。要证明每块屏建起了系统栏，还要回到运行时窗口列表。
 
 还有三件事容易混：
 
