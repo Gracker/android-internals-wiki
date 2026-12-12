@@ -2,10 +2,11 @@
 title: ApplicationExitInfo 与版本化线上诊断
 chapter: '26.6'
 section: '26.6'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 5 (API 21) - Android 17 (API 37)
-last_verified: '2026-10-25'
+last_verified: '2026-12-12'
 last_source_verified_at: '2026-10-25'
+verification_scope_note: 2026-12-12 仅核对证据包交叉引用（26.3）；平台 API 与源码核验日期仍为 2026-10-25。
 last_verified_against: Current Android Developers ApplicationExitInfo/AnrInfo/ActivityManager/ProfilingTrigger/Android 17 behavior/features docs and Build.VERSION_CODES_FULL docs, AOSP android-17.0.0_r1 ApplicationExitInfo/AppExitInfoTracker/config/tombstone/Profiling sources, and KOOM upstream reviewed 2026-10-25; API35/36 result members, 36.1 full-version guard, trigger-specific collection, delivery identity, reason37.2 boundary and pinned KOOM2.2.2 code checked; host stubs only
 confidence: high
 sources:
@@ -102,7 +103,7 @@ related_chapters:
 - '16.3'
 last_draft_polish_at: '2026-08-15T20:01:08+08:00'
 last_review_finalize_at: '2026-08-15T20:01:08+08:00'
-last_rework_at: '2026-08-15T20:01:08+08:00'
+last_rework_at: '2026-12-12T21:35:31+08:00'
 last_idle_audit_at: '2026-10-02T14:40:01+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
@@ -335,7 +336,7 @@ Android 框架会把退出历史持久化，并在系统服务就绪（system re
 
 ### 退出原因与稳定性指标体系的映射
 
-`ApplicationExitInfo` 可以补充 26.2 的 Crash 上报和 26.5 的证据包。服务端可按下表建立内部分类，但统计前要完成跨来源去重：
+`ApplicationExitInfo` 可以补充 26.2 的 Crash 上报和 26.3 的证据包。服务端可按下表建立内部分类，但统计前要完成跨来源去重：
 
 | 层级 | 事件 | 进入指标方式 |
 | --- | --- | --- |
