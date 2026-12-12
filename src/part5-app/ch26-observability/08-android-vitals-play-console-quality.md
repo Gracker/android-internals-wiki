@@ -92,7 +92,7 @@ last_idle_audit_at: '2026-10-22T14:42:11+08:00'
 
 Android Vitals 是 Google Play 对线上技术质量的外部观测。它统计的用户都从 Google Play 安装应用、并允许共享使用情况与诊断数据，衡量的是这些用户经历的稳定性、性能和功耗问题。内部应用性能监控（application performance monitoring，APM）负责定位问题所在的版本、场景和调用路径，帮助团队在只向部分用户逐步发布的灰度阶段暂停异常版本。两套数据的采集范围、分母和时效都不同，我们先分别判断各自的趋势，再按版本、设备和错误类型相互校验；直接比较两个百分比的大小，得不出有效结论。
 
-指标口径以2026年10月25日本轮可见的公开文档为准，平台版本上界为 Android 17 / API 37。Vitals 的指标定义、阈值和 Play 可见性策略都由 Google Play 服务端制定，`android-17.0.0_r1` 的 Android 开源项目（Android Open Source Project，AOSP）API 契约里查不到它们；Android 17 源码能解释的，是应用无响应（ANR）、低内存终止守护进程（low memory killer daemon，LMKD）、帧时间或唤醒机制这些平台侧机制，要证明 Play 的服务端阈值，只能回到 Play 文档本身。所以升级平台源码基线时，这些阈值保持原样；Play 文档变更，也推不出 Android 框架同时发生了对应改动。
+指标定义以2026年10月25日本轮可见的公开文档为准，平台版本上界为 Android 17 / API 37。Vitals 的指标定义、阈值和 Play 可见性策略都由 Google Play 服务端制定，`android-17.0.0_r1` 的 Android 开源项目（Android Open Source Project，AOSP）API 契约里查不到它们。源码能解释的，是应用无响应（ANR）、低内存终止守护进程（low memory killer daemon，LMKD）、帧时间或唤醒机制这些平台侧机制。要证明 Play 的服务端阈值，只能回到 Play 文档本身。所以升级平台源码基线时，这些阈值保持原样；Play 文档变更，也推不出 Android 框架同时发生了对应改动。
 
 ## Android Vitals 的指标层级
 
@@ -113,12 +113,12 @@ Android Vitals 是 Google Play 对线上技术质量的外部观测。它统计�
 
 [DEX code optimization](https://developer.android.com/google/play/vitals/code-optimization)检查代码压缩、优化和混淆，与启动表中的运行时 dexopt 分开计量。这些比例的数据来源按构建条件分级：使用 AGP 8.10 或更高版本的最新补丁构建时，Vitals 从随包提供的 `r8.json` 读取这些比例；较低版本或缺少该文件时，会使用可用的 `mapping.txt`，再退到 DEX 启发式分析。对照本地工具时注意：本地 R8 Configuration Analyzer 的优化前得分只是参考，与 Vitals 的读数可能对不上。指标本身可为所有应用和游戏计算，告警和阈值约束则受未压缩 DEX 总大小条件限制；应用与游戏的适用条件不同，以官方页面为准。
 
-“表盘应用”这个限定要随数据一起引用：`excessive battery usage` 目前只为具备足够数据的表盘应用提供，其余 Wear OS 应用不在覆盖范围内。Slow Sessions 也只适用于游戏，普通应用应使用 UI 渲染指标和端侧帧证据。其[官方页面](https://developer.android.com/google/play/vitals/slow-session)提到未来将引导用户避开达不到 20 FPS 的游戏；具体的生效日期和可直接套用的整体不良行为阈值，该页尚未给出，我们引用到“已宣布的方向”为止，按固定比例降权之类的说法超出了页面内容。
+“表盘应用”这个限定要随数据一起引用：`excessive battery usage` 目前只为具备足够数据的表盘应用提供，其余 Wear OS 应用不在覆盖范围内。Slow Sessions 也只适用于游戏，普通应用应使用 UI 渲染指标和端侧的帧数据。其[官方页面](https://developer.android.com/google/play/vitals/slow-session)提到未来将引导用户避开达不到 20 FPS 的游戏。具体的生效日期和可直接套用的整体不良行为阈值，该页尚未给出，我们引用到“已宣布的方向”为止。按固定比例降权之类的说法超出了页面内容。
 
 Play 阈值只是发版暂停规则之一。一个版本可能尚未达到该阈值，却已经相对上个版本明显恶化，这时应先由内部灰度指标阻止继续放量。反过来，Play 上的存量问题也可能在 28 天窗口中继续出现；宣布问题结束的依据是整个窗口的数据，当天内部指标恢复还不够。
 
 <!-- gracker-diagram: a293-01-vitals-apm-and-platform-contracts -->
-![Play 政策、平台事实与内部监控保留三套口径](../../assets/diagrams/ch26/a293-01-vitals-apm-and-platform-contracts.png)
+![Play 政策、平台事实与内部监控保留三套定义](../../assets/diagrams/ch26/a293-01-vitals-apm-and-platform-contracts.png)
 
 图：核心指标是否列入、何种应用适用、可见性何时生效是三个检查项；内存/代码优化关注2027年2月。
 
@@ -165,13 +165,13 @@ Partial wake lock（局部唤醒锁）在设备屏幕关闭后仍让 CPU 继续�
 表盘会话的电量消耗超过 4.44%/hour 时，计入 excessive battery usage；官方给出的优化目标是 80% 会话低于 3.2%/hour。控制台还为表盘提供两个贡献因素：CPU 使用达到 90 秒/小时、partial wakelock 达到 18.5 秒/小时。这两个数值只属于表盘专项，Play 也未将它们设为所有 Android 应用的独立阈值；手机应用的 wakelock 或 CPU 暂停，要用各自的指标判断。
 
 <!-- gracker-diagram: a293-04-denominators-dau-session-and-watch-factors -->
-![用户、日会话、表盘贡献因素不是同一个分母](../../assets/diagrams/ch26/a293-04-denominators-dau-session-and-watch-factors.png)
+![用户、日会话、表盘贡献因素各有分母](../../assets/diagrams/ch26/a293-04-denominators-dau-session-and-watch-factors.png)
 
 图：表盘优化目标为80%会话低于3.2%/小时；该专项的覆盖止于表盘应用。
 
 ## User-perceived Crash / ANR 与自建 Crash 上报的差异
 
-把两边的数据放到一起之前，我们先确认分母：Vitals 的 rate 以受影响用户为中心，自建 Crash SDK（崩溃采集软件开发工具包）常以事件、会话或启动为中心；同一版本在两边呈现不同趋势，往往来自统计单位和覆盖范围的差异。
+把两边的数据放到一起之前，我们先确认分母：Vitals 的 rate 以受影响用户为中心，自建 Crash SDK（崩溃采集软件开发工具包）常以事件、会话或启动为中心。同一版本在两边呈现不同趋势，往往来自统计单位和覆盖范围的差异。
 
 | 对比项 | Android Vitals | 自建 APM / Crash SDK |
 |---|---|---|
@@ -186,18 +186,20 @@ Wear OS 的 user-perceived crash 有一项单独规则：官方 crash 文档将�
 
 ### 三层证据如何配合
 
+三层数据各自回答不同的问题，我们逐层看：
+
 - Play 层用于确定影响面：`versionCode`（应用版本号）、`deviceModel`（设备型号）、`apiLevel`（Android API 级别）、`deviceType`（设备形态）、地区、rate 和错误聚类。
 - 系统层用于确认退出原因：Android 11 及以上可查询 `ApplicationExitInfo` 的 reason、timestamp、process name 和可用 trace；native crash（原生代码崩溃）还要保留符号化 tombstone（系统崩溃转储）或 minidump（精简崩溃转储）。
 - 应用层补充用户路径、页面、实验桶、feature flag（远程功能开关）、网络状态和最近变更。
 
-三层数据之间通常没有可跨系统使用的事件 ID，我们能建立的是弱关联：按版本、时间桶、设备维度、进程名和 top frame（最靠近故障点的关键栈帧）筛出候选事件，再打开少量原始证据验证——这就是“弱”的含义。两个聚合数字相近，只值得放在一起查证，说明不了它们来自同一批事件；Play 聚类 ID 同样停留在候选关联这一层，内部事件主键保持独立。
+三层数据之间通常没有可跨系统使用的事件 ID，我们能建立的是弱关联：按版本、时间桶、设备维度、进程名和 top frame（最靠近故障点的关键栈帧）筛出候选事件，再打开少量原始记录验证——这就是“弱”的含义。两个聚合数字相近，只值得放在一起查证，说明不了它们来自同一批事件；Play 聚类 ID 同样停留在候选关联这一层，内部事件主键保持独立。
 
 看 ANR，我们从一张堆栈往外走。`Input dispatching timed out` 说明用户输入没有在系统规定时间内得到处理，根因可能在输入回调之外——主线程或许正卡在同步 Binder、磁盘 I/O、锁竞争、类初始化或 CPU 密集计算中；判断时回到 ANR trace、Perfetto 和相邻线程状态上。详细的稳定性归因见 20.1 节。
 
 <!-- gracker-diagram: a293-05-crash-anr-source-association -->
-![Play、系统和应用三层证据用弱关联协作](../../assets/diagrams/ch26/a293-05-crash-anr-source-association.png)
+![Play、系统和应用三层数据用弱关联协作](../../assets/diagrams/ch26/a293-05-crash-anr-source-association.png)
 
-图：手机user-perceived crash包含Activity或FGS活跃使用；手表另有后台崩溃计入口径。当前user-perceived ANR只计输入分发超时。
+图：手机user-perceived crash包含Activity或FGS活跃使用；手表另把后台崩溃也计入。当前user-perceived ANR只计输入分发超时。
 
 ## 启动、渲染、LMK 与 Slow Sessions 的归因路径
 
@@ -210,22 +212,22 @@ Wear OS 的 user-perceived crash 有一项单独规则：官方 crash 文档将�
 | User-perceived LMK | DAU 中至少经历一次可感知 LMK（low memory kill，低内存终止）；例如 Activity 正在显示或 foreground service 正在运行 | `ApplicationExitInfo.REASON_LOW_MEMORY`、PSS/RSS、native heap、bitmap、WebView、设备 RAM 桶 | 同时判断版本内存增长与设备整体压力，不能把每个 `REASON_LOW_MEMORY` 都归咎于单一对象泄漏 |
 | Slow Sessions | 仅游戏；运行满一分钟后统计；超过 25% 帧的 present-to-present 间隔不低于 50ms 即为 20 FPS slow session，另有 34ms/30 FPS 指标 | Swappy、SurfaceFlinger（系统显示合成服务）timestats、ADPF、thermal status、场景、画质档、SoC/GPU | 统计相邻画面呈现间隔，覆盖 OpenGL、Vulkan 和 UI Toolkit surface（应用提交画面的缓冲区载体），不等同于应用 CPU frame time |
 
-做渲染归因时，这几样证据各管一段路径：FrameTimeline 记录一帧从应用到系统合成的时间线，FrameMetrics 提供应用窗口的帧耗时，JankStats 状态标签给慢帧附加页面或交互信息；再往下是执行部分渲染工作的 RenderThread，和在生产者与显示消费者之间传递图形缓冲区的 BufferQueue。对着上表的归因重点，我们就能判断慢帧落在哪一段。
+做渲染归因时，这几样数据各管一段路径：FrameTimeline 记录一帧从应用到系统合成的时间线，FrameMetrics 提供应用窗口的帧耗时，JankStats 状态标签给慢帧附加页面或交互信息。再往下是执行部分渲染工作的 RenderThread，和在生产者与显示消费者之间传递图形缓冲区的 BufferQueue。对着上表的归因重点，我们就能判断慢帧落在哪一段。
 
 内存项的几个词各有指向：PSS 是按共享比例折算后的进程内存，RSS 是进程当前驻留在物理内存中的总量，native heap 是 C/C++ 等原生代码使用的堆，设备 RAM 桶则按物理内存容量给设备分组。解释一次 LMK，我们要把这些数值放回设备内存分组和同机内存压力里看，单独一个数值撑不起结论。
 
-Slow Sessions 的 present-to-present，是按 SurfaceFlinger 采集的应用 surface 相邻帧呈现时间估计出的帧间隔，与应用提交 BufferQueue 的时刻差是两回事。thermal status 表示系统报告的热压力等级，要断言 CPU/GPU 已降到某个频率，还需要频率侧的证据。所以 Slow Sessions 统计的是用户看到的出帧节奏，CPU 或 GPU 的单阶段耗时要另找对应的测量。
+Slow Sessions 的 present-to-present，是按 SurfaceFlinger 采集的应用 surface 相邻帧呈现时间估计出的帧间隔，与应用提交 BufferQueue 的时刻差是两回事。thermal status 表示系统报告的热压力等级，要断言 CPU/GPU 已降到某个频率，还需要频率侧的测量。所以 Slow Sessions 统计的是用户看到的出帧节奏，CPU 或 GPU 的单阶段耗时要另找对应的测量。
 
 Slow startup 的固定秒数适合抓住严重慢开，冷启动从 1.8 秒退化到 2.4 秒这类回归还没碰到 Play 门槛，它就抓不到了；同样的耗时放在温启动里，2.4 秒已经超过其 2 秒门槛。所以灰度暂停规则要比较相同启动类型、相同设备档和相同安装状态下的分布；第 21.1 节给出了启动数据的详细说明。
 
-Frozen frame 与 ANR 的判定条件是两条线：超过 700ms 的一帧会产生明显停顿，要形成 ANR，还得满足相应系统超时条件。渲染归因我们以 FrameTimeline 和线程调度证据为准，“超过 700ms”本身推不出 ANR。
+Frozen frame 与 ANR 的判定条件是两条线：超过 700ms 的一帧会产生明显停顿，要形成 ANR，还得满足相应系统超时条件。渲染归因我们以 FrameTimeline 和线程调度记录为准，“超过 700ms”本身推不出 ANR。
 
 User-perceived LMK 常呈现为界面消失或进度丢失，Java crash handler 收不到异常，Android 11 及以上的 `ApplicationExitInfo` 能补上历史退出原因。不过查询到 `REASON_LOW_MEMORY` 只是诊断起点：设备上同时运行的进程、交换空间（swap）、内核回收压力和应用自身内存峰值都可能参与决策，详见 23.7 节。
 
 现行 LMK 页面把高于 1% 称为需要立即处理的警戒信号。这个数字定的是诊断优先级：Android Vitals 总览既未把 user-perceived LMK 列为 core vital，也未为它声明商店可见性阈值。写进发版规则时，我们把它标成内部警戒线，与 Play 政策门槛分开。
 
 <!-- gracker-diagram: a293-06-startup-rendering-slow-session-and-lmk -->
-![严重症状阈值与根因证据分层解释](../../assets/diagrams/ch26/a293-06-startup-rendering-slow-session-and-lmk.png)
+![严重症状阈值与根因记录分层解释](../../assets/diagrams/ch26/a293-06-startup-rendering-slow-session-and-lmk.png)
 
 图：Slow Sessions根据SurfaceFlinger呈现间隔估计出帧节奏，CPU frame time是另一段测量；700ms一帧也推不出ANR判定。
 
@@ -241,14 +243,14 @@ User-perceived LMK 常呈现为界面消失或进度丢失，Java crash handler 
 | 后台网络、Wi-Fi 与定位 | Console 中可能提供相应功耗观察项；2026 core vital 阈值不包含这些项目 | 请求域名、字节数、重试、网络类型、扫描/定位频率、前后台 | 批量传输、退避重试并加入随机延迟、按需注册、离开场景后注销 |
 | 表盘 | excessive battery usage 以及 CPU、wakelock 贡献因素 | AoD、刷新频率、绘制耗时、Complication、资源大小、充电状态 | 优先使用 Watch Face Format；降低 AoD 更新、动画和高频数据源 |
 
-`stuckBgWakelockRate` 与 2026 年 `excessive partial wake locks` 使用不同定义。前者属于 Reporting API 指标集（metric set），表示后台持有超过 1 小时的用户率；后者属于 Play core vital，规则是“24 小时累计至少 2 小时且 28 天影响超过 5% 会话”。仓库中可以同时保存两者，但告警标题和字段必须带上具体定义。
+`stuckBgWakelockRate` 与 2026 年 `excessive partial wake locks` 使用不同定义。前者属于 Reporting API 指标集（metric set），表示后台持有超过 1 小时的用户率；后者属于 Play core vital，规则是“24 小时累计至少 2 小时且 28 天影响超过 5% 会话”。仓库中我们可以同时保存两者，但告警标题和字段必须带上具体定义。
 
 音频、定位等豁免只作用于 Play 侧的统计判定，Play 是否豁免取决于其当前分类和用户收益判断；到了内部，我们仍要检查资源生命周期、设备发热和电量。后台调度的 API 选择与系统限制见 25.2 节。
 
 
 ## Play 指标与发版暂停规则
 
-官方阈值划的是政策线，团队还需要更早的内部暂停线。我们把发布动作分成“已越过官方阈值”“内部确认新版本回归”“证据不足”三类来讨论；“接近阈值”要写成结论，得先有样本和基线依据。
+官方阈值划的是政策线，团队还需要更早的内部暂停线。我们把发布动作分成“已越过官方阈值”“内部确认新版本回归”“依据不足”三类来讨论；“接近阈值”要写成结论，得先有样本和基线依据。
 
 | 观察结果 | 需要确认的证据 | 建议动作 |
 |---|---|---|
@@ -265,9 +267,9 @@ User-perceived LMK 常呈现为界面消失或进度丢失，Java crash handler 
 A/B 实验同样受质量暂停规则约束。内部 crash、ANR、启动、帧耗时和功耗数据用于实验期间早停；Android Vitals 用于外部复核和较长窗口的风险观察。实验统计与多重检验见 26.4 节。
 
 <!-- gracker-diagram: a293-08-release-harm-versus-data-insufficiency -->
-![发布动作由伤害证据和数据完整性共同决定](../../assets/diagrams/ch26/a293-08-release-harm-versus-data-insufficiency.png)
+![发布动作由伤害记录和数据完整性共同决定](../../assets/diagrams/ch26/a293-08-release-harm-versus-data-insufficiency.png)
 
-图：官方may影响可见性不是每次立即降权；7天新出现问题标记与最长21天处理也不是继续放量保证。
+图：官方may影响可见性，每次越线立即降权属于加重后的说法；7天新出现问题标记与最长21天处理窗口不决定是否继续放量。
 
 ## 数据延迟、采样盲区与误判边界
 
@@ -282,9 +284,9 @@ Vitals 覆盖到的只是部分线上用户，范围由一组前置条件决定�
 - `deviceModel` 能定位影响集中度；要指认设备厂商（OEM）是原因，还需对照应用版本、WebView、驱动、SoC、地区和服务器配置——它们可能共同变化。
 - User-perceived 会排除一部分后台事件；内部仍需观察后台进程退出、后台任务失败、native tombstone、业务错误和短时卡死。
 
-内部 crash-free sessions 与 Play user-perceived crash rate 分属两套口径：前者分母可能是会话，后者分母是 DAU，重复崩溃、后台崩溃和渠道范围也不同。我们先分别判断各自趋势，再用版本、设备和错误聚类验证两边是否指向同一变更；把两个数字放上同一张图直接相减，差值没有对应的意义。
+内部 crash-free sessions 与 Play user-perceived crash rate 分属两套统计：前者分母可能是会话，后者分母是 DAU，重复崩溃、后台崩溃和渠道范围也不同。我们先分别判断各自趋势，再用版本、设备和错误聚类验证两边是否指向同一变更；把两个数字放上同一张图直接相减，差值没有对应的意义。
 
-Vitals 未越线，只说明没碰到 Play 的政策线：固定启动或 frozen frame 边界识别的是明显问题，业务关键路径的分位数和用户完成率，要由内部数据回答。内部指标有可靠对照且确认回归时，我们先按灰度策略处理。
+Vitals 未越线，只说明没碰到 Play 的政策线：固定启动或 frozen frame 阈值识别的是明显问题，业务关键路径的分位数和用户完成率，要由内部数据回答。内部指标有可靠对照且确认回归时，我们先按灰度策略处理。
 
 ## Play Developer Reporting API 与内部数据仓库对接
 
@@ -297,7 +299,7 @@ Vitals 未越线，只说明没碰到 Play 的政策线：固定启动或 frozen
 - `dimensions`：用于切片的维度，例如版本、机型和地区。每个 metric set 支持的集合可能不同，提交请求前应读取对应 endpoint（具体 API 接口资源）文档。
 - `filter`、分页和 `userCohort`：过滤分组、读取完整结果，并用 user cohort（用户群组）选择数据范围。Crash/ANR 支持公开系统版本、应用测试用户和系统 beta 用户；其中 `OS_BETA` 仅支持 `versionCode` 与 `osBuild` 维度。`slowstartrate`、`slowrenderingrate` 的 `userCohort` 只支持 `OS_PUBLIC`，Crash/ANR 的测试群组查询到这里要止步。
 
-鉴权使用 `https://www.googleapis.com/auth/playdeveloperreporting` OAuth scope（OAuth 授权范围，用来声明访问权限）。每个 metric set 资源还提供 freshness 查询，可得到各粒度最新可用数据点。入仓任务先按粒度读取 freshness，以最新可用点限制查询终点，并保存抓取时刻、API 版本、cohort 及完整维度。freshness 只说明“这是当前可见的最新点”，历史点仍可能被修订，所以增量回读允许重叠：按事实键 upsert，再配置一段有界历史复核。分页未完整或 API 失败时，完成水位停在原地，失败批次记为缺口等待重试。
+鉴权使用 `https://www.googleapis.com/auth/playdeveloperreporting` OAuth scope（OAuth 授权范围，用来声明访问权限）。每个 metric set 资源还提供 freshness 查询，可得到各粒度最新可用数据点。我们的入仓任务先按粒度读取 freshness，以最新可用点限制查询终点，并保存抓取时刻、API 版本、cohort 及完整维度。freshness 只说明“这是当前可见的最新点”，历史点仍可能被修订，所以增量回读允许重叠：按事实键 upsert，再配置一段有界历史复核。分页未完整或 API 失败时，完成水位停在原地，失败批次记为缺口等待重试。
 
 <!-- gracker-diagram: a293-09-reporting-query-completeness-and-upsert -->
 ![Reporting API 入仓：冻结查询身份，完整分页后提交](../../assets/diagrams/ch26/a293-09-reporting-query-completeness-and-upsert.png)
@@ -333,7 +335,7 @@ Play 与内部系统之间没有共享的事件标识，数据仓库因此把 Pl
 
 ## 技术质量政策与商店可见性风险
 
-越过已生效的稳定性或电量 core vital 阈值后，Google Play 可能降低应用或游戏的可见性；机型维度存在 bad behavior 时，Play 可能让对应设备用户更少看到该应用，并可能在商店详情页显示警告。引用这些规则时保留原文的 “may” 和 “likely”：它们描述的是可能性，每次越线立即降权属于加重后的说法。内存和代码优化按已公布的未来生效时间安排整改，与当前已生效的规则分开排期。
+越过已生效的稳定性或电量 core vital 阈值后，Google Play 可能降低应用或游戏的可见性；机型维度存在 bad behavior 时，Play 可能让对应设备用户更少看到该应用，并可能在商店详情页显示警告。引用这些规则时，我们要保留原文的 “may” 和 “likely”：它们描述的是可能性，每次越线立即降权属于加重后的说法。内存和代码优化按已公布的未来生效时间安排整改，与当前已生效的规则分开排期。
 
 Crash 和 ANR 的新出现问题（emerging issues）还有一条独立时效：问题在设备上持续超过 7 天，Android Vitals 会将其标记出来，并给开发者最长 21 天处理。这个窗口服务于标记和处理，28 天 core vital 的统计定义照旧，是否继续放量也照旧另行评估。
 
@@ -341,13 +343,13 @@ Crash 和 ANR 的新出现问题（emerging issues）还有一条独立时效：
 
 - 版本动作：灰度平台能暂停放量、回滚，并能查询仍在贡献 28 天窗口的旧版本。
 - 设备动作：远程配置或发布策略能够按 `deviceModel`、API level、ABI 等可靠条件关闭高风险功能；条件表达式必须在目标设备上验证。
-- 证据入口：Play 指标和错误聚类应链接到内部趋势、堆栈、trace、实验与变更记录，并明确标注关联是精确还是推测。
+- 数据入口：Play 指标和错误聚类应链接到内部趋势、堆栈、trace、实验与变更记录，并明确标注关联是精确还是推测。
 
-Android Vitals 提供一套由 Play 定义、会影响分发结果的外部证据；版本质量的结论要落在内部系统上，内部系统越早发现同一趋势，团队越有机会在 28 天窗口和商店风险扩大前完成修复。
+Android Vitals 提供一套由 Play 定义、会影响分发结果的外部数据；版本质量的结论要落在内部系统上，内部系统越早发现同一趋势，我们越有机会在 28 天窗口和商店风险扩大前完成修复。
 
 ## 全文小结
 
-Android Vitals 适合判断 Play 覆盖用户的影响面和商店政策风险，内部 APM 则负责更快地定位版本、设备、场景和调用路径。两者没有共同的事件级主键，指标分母、时间窗口、渠道范围也不同；我们分别保留原始口径，再按版本、时间、设备和错误特征建立候选关联。
+Android Vitals 适合判断 Play 覆盖用户的影响面和商店政策风险，内部 APM 则负责更快地定位版本、设备、场景和调用路径。两者没有共同的事件级主键，指标分母、时间窗口、渠道范围也不同；我们分别保留两边原始的统计方式，再按版本、时间、设备和错误特征建立候选关联。
 
 发布门禁应早于官方阈值响应内部回归，同时把 Play 的 core vital 阈值、机型风险和数据 freshness 作为外部约束。Reporting API 数据入仓时要保存 metric set、维度、时区、样本单位与查询条件；缺数按缺数处理，对已经聚合、加权的数据，要避免再次错误汇总。
 
@@ -358,7 +360,7 @@ Android Vitals 适合判断 Play 覆盖用户的影响面和商店政策风险�
 - [ANR rate 与当前 user-perceived ANR 定义](https://developer.android.com/google/play/vitals/anr)
 - [Excessive partial wake locks 当前规则](https://developer.android.com/topic/performance/vitals/excessive-wakelock)
 - [表盘 Excessive battery usage](https://developer.android.com/google/play/vitals/excessive-battery-usage)
-- [启动时间与 excessive startup 边界](https://developer.android.com/google/play/vitals/launch-time)
+- [启动时间与 excessive startup 阈值](https://developer.android.com/google/play/vitals/launch-time)
 - [Slow rendering 与 frozen frame](https://developer.android.com/topic/performance/vitals/render)
 - [游戏 Slow Sessions](https://developer.android.com/google/play/vitals/slow-session)
 - [User-perceived LMK](https://developer.android.com/topic/performance/vitals/lmk)
