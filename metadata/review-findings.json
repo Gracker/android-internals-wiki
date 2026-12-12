@@ -18745,6 +18745,48 @@
       "summary": "prefer_angle 说明遗漏设备与 vendor API 门槛及更早驱动选择的优先级",
       "type": "availability-boundary",
       "updated_at": "2026-12-12T08:46:14.830275+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "已用官方所有应用变更文档及 API HTML data-version-added=37.2 核实；两处正文、图注和迁移清单均按 17.0/QPR1 与 QPR2 分支更新，明确 r1 不含该新增 reason，保留 minor SDK 可用性边界。来源与本地 gate 已通过，未执行设备测试。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261212-103518-idle-audit-9a0d1d88",
+      "created_at": "2026-12-12T10:39:26.166882+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261212-103518-idle-audit-9a0d1d88",
+      "details": "正文两处把 REASON_OTHER 加 MemoryLimiter:AnonSwap 推广到所有 Android 17；当前官方所有应用变更文档及 ApplicationExitInfo API 明确从 Android 17 QPR2/API 37.2 改用 REASON_MEMORY_LIMITER。需保留 r1 的旧分支并按系统小版本区分诊断。",
+      "id": "finding-2caa045781c1",
+      "log_path": "logs/audit/2026-12-12-20261212-103518-idle-audit-9a0d1d88-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits",
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER"
+      ],
+      "status": "verified",
+      "summary": "内存限制退出识别未区分 Android 17.0/QPR1 与 QPR2",
+      "type": "version-boundary",
+      "updated_at": "2026-12-12T10:43:20.202916+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "已对照官方 RELRO warning、重编译路径及四个 program-header 示例；正文补充 RELRO 尾页与同段后续可写数据检查，保留安全保护要求，图注与迁移清单同步。四例静态判定均匹配官方，不代表真实 APK 或设备测试。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261212-103518-idle-audit-9a0d1d88",
+      "created_at": "2026-12-12T10:39:26.258977+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261212-103518-idle-audit-9a0d1d88",
+      "details": "当前官方 16KB 指南新增明确警告：LOAD 段已对齐仍可能在 GNU_RELRO 与后续可写数据共享尾页时 SIGSEGV。原验收只覆盖 ZIP、LOAD 对齐及运行期页大小，未提示此失败路径；需补 RELRO 观察入口和安全重编译边界，不能建议删除 RELRO。",
+      "id": "finding-85e2213fb906",
+      "log_path": "logs/audit/2026-12-12-20261212-103518-idle-audit-9a0d1d88-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/guide/practices/page-sizes#relro-flag",
+        "https://developer.android.com/guide/practices/page-sizes#compile-r27-lower"
+      ],
+      "status": "verified",
+      "summary": "16KB 原生库验收遗漏 GNU_RELRO 与相邻可写数据的页边界检查",
+      "type": "missing-warning",
+      "updated_at": "2026-12-12T10:43:20.297231+08:00"
     }
   ],
   "schema_version": 1
