@@ -188,9 +188,17 @@ AMS 负责在系统侧协调应用组件与进程生命周期。它不渲染界�
 
 ---
 
-分析 system_server 延迟时，要把业务状态变化、锁等待和 OomAdjuster 计算放在同一条因果线上。我们按这条线组织全文：「进程管理的主路径」看组件与调度入口（AMS、ATMS、WMS 的分工，进程重要性，冷启动，各类 ANR，广播与 ContentProvider）；「system_server 锁模型与竞争」看双锁契约、锁顺序与竞争观测；「进程状态、OomAdjuster 与优先级」看 adj、procState、schedGroup 的计算与应用。版本差异、常见误区与参考资料放在末尾。
+分析 system_server 延迟时，要把业务状态变化、锁等待和 OomAdjuster 计算放在同一条因果线上。我们按这条线组织全文：
+
+- 「进程管理的主路径」看组件与调度入口（AMS、ATMS、WMS 的分工，进程重要性，冷启动，各类 ANR，广播与 ContentProvider）；
+- 「system_server 锁模型与竞争」看双锁契约、锁顺序与竞争观测；
+- 「进程状态、OomAdjuster 与优先级」看 adj、procState、schedGroup 的计算与应用。
+
+版本差异、常见误区与参考资料放在末尾。
 
 ## 进程管理的主路径
+
+排查组件调用时，我们先把入口认清：请求落到哪个服务、哪个进程，系统给它定了多高的优先级，计时从哪里开始。这一节先看 AMS、ATMS、WMS 三个服务的分工，再沿着进程重要性、冷启动、各类 ANR、广播与 ContentProvider 依次往下走。
 
 ### AMS、ATMS 与 WMS 的分工
 
@@ -204,7 +212,7 @@ AMS 负责在系统侧协调应用组件与进程生命周期。它不渲染界�
 
 `Instrumentation.execStartActivity()` 直接调用 `ActivityTaskManager.getService().startActivity()`，所以“启动 Activity 都由 AMS 完成”是旧版实现的说法。ATMS 先决定 Activity 应放进哪个任务；只有目标进程不存在时，才请求 AMS/`ProcessList` 创建进程。
 
-AMS 通过 `IActivityManager` Binder 接口接受跨进程请求。请求通常先由 `Binder:system_server_*` 线程接收，随后在持锁代码段（临界区）内、`Handler`（消息队列处理器） 上或其他系统线程中继续处理。名为 `ActivityManager` 的线程并不是唯一的 AMS 主线程，线程池上限和实际线程数都可能随系统构建及运行状态变化。
+AMS 通过 `IActivityManager` Binder 接口接受跨进程请求。请求通常先由 `Binder:system_server_*` 线程接收，随后在持锁代码段（临界区）内、`Handler`（消息队列处理器） 上或其他系统线程中继续处理。AMS 的主线程也不止 `ActivityManager` 这一个，线程池上限和实际线程数都可能随系统构建及运行状态变化。
 
 #### Perfetto 中先看什么
 
@@ -237,7 +245,7 @@ WHERE l.tag IN (
 ORDER BY l.ts;
 ```
 
-这段查询用来建立时间坐标，单靠它定不了原因。某个 tag 没采集到时，多半是配置没包含对应数据源，事件本身可能照样发生。
+这段查询用来建立时间坐标，原因还要结合前面的线程片段和 Binder 数据来看。某个 tag 没采集到时，多半是配置没包含对应数据源，事件本身可能照样发生。
 
 ---
 
@@ -245,7 +253,7 @@ ORDER BY l.ts;
 
 Android 的进程分级远多过“前台”和“后台”两档。AMS 会综合 Activity 可见性、正在执行的 Service、ContentProvider 依赖、BroadcastReceiver、Binder 绑定关系等信息，计算进程状态和内存回收优先级。
 
-这两个概念需要分开：
+这两个概念我们要分开看：
 
 - 进程状态 `procState` 描述进程当前负责的工作，供调度、后台限制和权限判断使用；
 - 内存不足调整分数 `oom_score_adj` 供内存回收使用。值越大，通常越早成为回收候选。
@@ -271,17 +279,15 @@ Android 的进程分级远多过“前台”和“后台”两档。AMS 会综�
 | `SERVICE_B_ADJ` | 800 | 较低优先级的旧 Service |
 | `CACHED_APP_MIN_ADJ`～`CACHED_APP_MAX_ADJ` | 900～999 | 缓存进程 |
 
-表中数值是源码常量，具体进程落在哪一档要看当时的依赖关系：Android 17 还可以通过功能开关（feature flag）对可见进程和上一个应用（previous app）分配更细的档位。`PROCESS_STATE_TOP_SLEEPING` 是进程状态；`OomAdjusterImpl` 对顶部进程休眠分支设置的调整类型 `adjType` 字符串为 `top-sleeping`。两者都不属于表中的 `adj` 数值常量。
+表中数值是源码常量，具体进程落在哪一档要看当时的依赖关系。系统还可以借助功能开关（feature flag）对可见进程和上一个应用（previous app）分配更细的档位。还有两个名字要单独说明：`PROCESS_STATE_TOP_SLEEPING` 是进程状态；`OomAdjusterImpl` 对顶部进程休眠分支设置的调整类型 `adjType` 字符串为 `top-sleeping`。两者都不属于表中的 `adj` 数值常量。
 
-前台 Service 的 `adj` 同样不是“永远 100”。在当前固定源码版本中，常规的非 `shortService` 类型 FGS 通常受 `PERCEPTIBLE_APP_ADJ = 200` 保护；刚从顶层应用进入 FGS 的进程可在宽限期内使用 50。它仍可能在极端内存压力、异常或用户停止服务时退出。
+“前台 Service 的 `adj` 永远是 100”这一说法同样不成立：在当前固定源码版本中，常规的非 `shortService` 类型 FGS 通常受 `PERCEPTIBLE_APP_ADJ = 200` 保护；刚从顶层应用进入 FGS 的进程可在宽限期内使用 50。有这层保护，它仍可能在极端内存压力、异常或用户停止服务时退出。
 
 #### AMS 如何把分数交给 `lmkd`
 
-实际计算位于 `com.android.server.am.psc.OomAdjuster` 和 `OomAdjusterImpl`。
+实际计算位于 `com.android.server.am.psc.OomAdjuster` 和 `OomAdjusterImpl`。我们跟着一次分数更新往下走：计算完成后，`ProcessList.setOomAdj()` 通过 socket 向低内存终止守护进程（lmkd） `lmkd` 发送 `LMK_PROCPRIO` 消息，消息中包含 PID、UID 与 `adj`。`lmkd` 再结合 PSI（资源压力停顿信息）、剩余内存水位、回收压力及候选进程信息，决定是否终止进程以及选择哪个进程。
 
-计算完成后，`ProcessList.setOomAdj()` 通过 socket 向低内存终止守护进程（lmkd） `lmkd` 发送 `LMK_PROCPRIO` 消息，消息中包含 PID、UID 与 `adj`。`lmkd` 再结合 PSI（资源压力停顿信息）、剩余内存水位、回收压力及候选进程信息，决定是否终止进程以及选择哪个进程。
-
-“`lmkd` 每次从 `/proc/<pid>/oom_score_adj` 扫描并按最大值终止进程”过度简化了现行实现。`oom_score_adj` 仍是内核可见的重要状态，但 AMS 与 `lmkd` 之间存在明确的控制消息。
+所以“`lmkd` 每次从 `/proc/<pid>/oom_score_adj` 扫描并按最大值终止进程”的说法过度简化了现行实现。`oom_score_adj` 仍是内核可见的重要状态，AMS 与 `lmkd` 之间另有这套控制消息。
 
 Perfetto 的 Android 内存标准库可以把 `adj` 变化与内存数据放在一起查看：
 
@@ -333,8 +339,8 @@ Launcher
 
 这里有两个容易误判的事件：
 
-- `am_proc_start` 写在 `ProcessList.handleProcessStartedLocked()` 中，此时系统已经取得新进程的 PID。它晚于 fork，不能用作发起进程创建或执行 fork 的时刻；
-- `am_proc_bound` 写在 `attachApplicationLocked()` 中，表示 AMS 已经接受新进程的 `IApplicationThread` 连接。它说明连接已建立；`Application.onCreate()` 是否结束、首帧是否显示，从这里都看不出来。
+- `am_proc_start` 写在 `ProcessList.handleProcessStartedLocked()` 中，此时系统已经取得新进程的 PID。它晚于 fork，所以发起进程创建或执行 fork 的时刻要在它之前找；
+- `am_proc_bound` 写在 `attachApplicationLocked()` 中，表示 AMS 已经接受新进程的 `IApplicationThread` 连接。它说明的只是连接已建立；`Application.onCreate()` 是否结束、首帧是否显示，要再看后面的记录。
 
 #### 一次可靠的启动分析
 
@@ -348,7 +354,7 @@ Launcher
 6. Activity 生命周期；
 7. 首帧提交与显示。
 
-新进程与 `system_server` 并发推进，`ActivityThread.main()` 可能早于 `am_proc_start`；这些记录要按实际跟踪数据对齐，不能把列表当作严格串行时序。
+新进程与 `system_server` 并发推进，`ActivityThread.main()` 可能早于 `am_proc_start`；上面这份清单只列出要对齐的时刻，实际先后要按跟踪数据来定。
 
 `am_proc_start` 到 `am_proc_bound` 反映的是系统接收进程启动结果到接受应用线程连接之间的区间，其中也可能包含调度与锁等待。它不包含完整的 Zygote 进程创建过程；用户感知的启动时间还要往前对齐到启动请求、往后对齐到首帧。
 
@@ -380,13 +386,15 @@ if (Build.VERSION.SDK_INT >= 36) {
 }
 ```
 
-这段代码可用于启动诊断；API 35 可以查询历史记录并读取 `getReason()`，但不能调用 `getStartComponent()`。历史记录存于环形缓冲区，按最近到最早排序，也可能包含尚未完成的启动。用记录判断当前进程的初始化路径前，还要核对 PID 和启动时间，避免把另一条历史记录当成本次启动。`getReason()` 提供更细的启动原因，`getStartComponent()` 则直接区分四类应用组件。
+这段代码可用于启动诊断。API 35 可以查询历史记录并读取 `getReason()`，`getStartComponent()` 则要到 API 36 才可调用：前者提供更细的启动原因，后者直接区分四类应用组件。
+
+历史记录存于环形缓冲区，按最近到最早排序，也可能包含尚未完成的启动。我们用记录判断当前进程的初始化路径前，要核对 PID 和启动时间，避免把另一条历史记录当成本次启动。
 
 ---
 
 ### ANR：先找计时器，再看阻塞点
 
-应用无响应（Application Not Responding，ANR）的计时规则按场景区分，“主线程卡 5 秒”只是输入分发的常见默认值。不同系统模块在投递工作时各自开始计时，结束计时所等待的回调也不同。
+我们先把计时规则弄清楚。应用无响应（Application Not Responding，ANR）的计时规则按场景区分，“主线程卡 5 秒”只是输入分发的常见默认值。不同系统模块在投递工作时各自开始计时，结束计时所等待的回调也不同。
 
 | 场景 | Android 17 AOSP 基础值 | 计时结束条件 |
 |---|---:|---|
@@ -419,7 +427,7 @@ InputDispatcher.processAnrsLocked()
 
 第二种情况不一定是某个 `onTouchEvent()` 太慢。首帧迟迟没有建立窗口、窗口带有“不接受焦点”标志 `FLAG_NOT_FOCUSABLE`，或焦点切换在 WMS 中长时间未完成，都可能触发它。
 
-排查时先看应用主线程状态：
+排查时我们先看应用主线程状态：
 
 - 长时间 Running：检查长任务与热点代码；
 - 长时间 Runnable 却得不到 CPU：检查 CPU 争用和系统负载；
@@ -429,7 +437,7 @@ InputDispatcher.processAnrsLocked()
 
 #### 广播 ANR
 
-AMS 创建前台与后台两套 `BroadcastConstants`。`ActivityManagerService`（AMS） 给它们设置 10 秒和 60 秒基础超时，`BroadcastQueueImpl.dispatchReceivers()` 在向目标进程调度广播接收器时启动 `BroadcastAnrTimer`。
+我们接着看广播 ANR 的计时。AMS 创建前台与后台两套 `BroadcastConstants`。`ActivityManagerService`（AMS） 给它们设置 10 秒和 60 秒基础超时，`BroadcastQueueImpl.dispatchReceivers()` 在向目标进程调度广播接收器时启动 `BroadcastAnrTimer`。
 
 计时规则如下：
 
@@ -442,7 +450,7 @@ AMS 创建前台与后台两套 `BroadcastConstants`。`ActivityManagerService`�
 
 #### Service 执行 ANR
 
-Service 的 20/200 秒描述的是执行回调超时，存活时长是另一回事。`ActiveServices` 中使用进程 ANR 计时器 `ProcessAnrTimer`，基础值来自 `ActivityManagerConstants.SERVICE_TIMEOUT` 和 `SERVICE_BACKGROUND_TIMEOUT`。
+我们再看 Service 执行 ANR：这里的 20/200 秒描述的是执行回调超时，存活时长是另一回事。`ActiveServices` 中使用进程 ANR 计时器 `ProcessAnrTimer`，基础值来自 `ActivityManagerConstants.SERVICE_TIMEOUT` 和 `SERVICE_BACKGROUND_TIMEOUT`。
 
 创建 Service 时的核心关系可以简化为：
 
@@ -513,7 +521,7 @@ ORDER BY ts;
 
 ### Activity 与任务的现行容器模型
 
-现代 Android 的任务容器更接近下面的层级：
+现代 Android 的任务容器更接近下面的层级，我们从根往下看：
 
 ```text
 RootWindowContainer
@@ -550,11 +558,11 @@ RootWindowContainer
     android:recreateOnConfigChanges="keyboard|keyboardHidden|navigation|touchscreen|colorMode" />
 ```
 
-这段配置用于恢复“发生这些变化时重建 Activity”的行为。它不是控制所有配置变化的总开关。
+这段配置用于恢复“发生这些变化时重建 Activity”的行为，只对列出的配置标志生效。
 
 还要注意它与 `android:configChanges` 的关系：同一配置标志若同时出现在两个属性中，Activity 不会因该变化重建。前者要求重建，后者表示应用自行处理；二者同时声明时，以应用自行处理为准。
 
-桌面模式的 `uiMode` 变化由另一条策略处理。`android-17.0.0_r1` 的 `ActivityRecord` 在跳过桌面模式重建的策略已启用、`uiMode` 仅涉及进入或离开 `UI_MODE_TYPE_DESK`、应用没有 desk 资源时，才跳过该项重建。策略是否启用还受功能开关、应用兼容性配置或设备设置影响。`uiMode` 不属于 `recreateOnConfigChanges` 定义的标志，不能写进该属性。
+桌面模式的 `uiMode` 变化由另一条策略处理。`android-17.0.0_r1` 的 `ActivityRecord` 在跳过桌面模式重建的策略已启用、`uiMode` 仅涉及进入或离开 `UI_MODE_TYPE_DESK`、应用没有 desk 资源时，才跳过该项重建。策略是否启用还受功能开关、应用兼容性配置或设备设置影响。`uiMode` 不属于 `recreateOnConfigChanges` 定义的标志，属性值里也就不要写它。
 
 ---
 
@@ -580,17 +588,23 @@ Android 17 的后台音频规则分两层：
 
 播放和音量 API 在不满足生命周期条件时通常不会生效，也不会抛出显眼错误；音频焦点请求会返回 `AUDIOFOCUS_REQUEST_FAILED`。所以“Android 17 所有后台 FGS 没有 WIU 就静默失败”这样的一句话判断站不住，目标版本、Activity 可见性、FGS 类型和闹钟例外要放在一起看。
 
-可延迟、可重试的工作优先考虑 `JobScheduler` 或 `WorkManager`；用户发起的数据传输可以评估 user-initiated data transfer job（用户发起的数据传输任务）；持续媒体播放更适合使用 Media3 的 `MediaSessionService`。选择依据是任务含义和约束，别把所有 FGS 一律替换成 WorkManager。
+具体选型时：
+
+- 可延迟、可重试的工作优先考虑 `JobScheduler` 或 `WorkManager`；
+- 用户发起的数据传输可以评估 user-initiated data transfer job（用户发起的数据传输任务）；
+- 持续媒体播放更适合使用 Media3 的 `MediaSessionService`。
+
+选择依据是任务含义和约束，别把所有 FGS 一律替换成 WorkManager。
 
 ---
 
 ### 广播的进程级调度
 
-这里仅说明广播怎样进入 AMS 的组件调度与进程状态（proc state）链。队列选择、冷启动槽位、优先级传播、超时与可观测性的完整模型见 [1.14 BroadcastQueue 进程级调度与广播性能边界](14-broadcastqueue-scheduling-performance.md)。
+这里仅说明广播怎样进入 AMS 的组件调度与进程状态（proc state）链。队列选择、冷启动槽位、优先级传播、超时与可观测性的完整模型见 [1.14 BroadcastQueue 进程级调度](14-broadcastqueue-scheduling-performance.md)。
 
 #### 按进程组织的队列
 
-广播调度主要通过 `BroadcastQueueImpl` 与 `BroadcastProcessQueue` 完成。AMS 先解析接收器，再按目标进程组织等待和运行状态：
+我们看广播进入 AMS 之后怎样按进程排队。调度主要通过 `BroadcastQueueImpl` 与 `BroadcastProcessQueue` 完成，AMS 先解析接收器，再按目标进程组织等待和运行状态：
 
 ```text
 Context.sendBroadcast()
@@ -1096,7 +1110,7 @@ API 37 的实现已经迁入 `com.android.server.am.psc` 包。继续以 `com.an
 
 #### 2.1 `ProcessStateController` 是 AMS 的统一入口
 
-`ActivityManagerService` 创建 `ProcessStateController`，组件生命周期代码通过它提交状态变化和触发计算。主要入口包括：
+我们先看代码结构：`ActivityManagerService` 创建 `ProcessStateController`，组件生命周期代码通过它提交状态变化和触发计算。主要入口包括：
 
 - `runUpdate(proc, reason)`：更新指定进程及受影响的可达进程；
 - `enqueueUpdateTarget(proc)` + `runPendingUpdate(reason)`：合并多个目标后更新；
@@ -1249,7 +1263,7 @@ Provider 连接也能传播客户端重要性。持有外部进程句柄（exter
 
 #### 5.1 `procState` 的数字顺序表示重要性顺序
 
-`ActivityManager.java` 定义的主要状态从高到低依次包括：
+我们再看 `procState` 的取值。`ActivityManager.java` 定义的主要状态从高到低依次包括：
 
 ```text
 PERSISTENT → PERSISTENT_UI → TOP → BOUND_TOP
@@ -1330,7 +1344,7 @@ API 37 每个 `LMK_PROCS_PRIO` 包最多携带 3 个进程，每个进程有 5 �
 
 ### 七、何时触发重算
 
-更新主要由状态变化驱动，`OomAdjReason` 包括：
+我们先看触发条件。更新主要由状态变化驱动，`OomAdjReason` 包括：
 
 - Activity / UI 及 UI 可见性变化；
 - 开始 / 结束执行接收者；
@@ -1414,6 +1428,8 @@ ORDER BY s.ts, a.key;
 内核 `oom/oom_score_adj_update` ftrace（内核跟踪框架） 事件用于核对分数写入时间；lmkd 终止事件和 PSI 轨道用于核对何时发生压力、为何选择该目标。“adj 升到 900 后出现 `am_kill`”只是时间上的先后；要下结论，还需检查终止原因、PID、压力事件和进程是否由 AMS 主动清理。
 
 #### 9.3 一次有效的优先级实验
+
+做优先级实验时，我们按下面的步骤来：
 
 1. 记录系统构建指纹（build fingerprint）、AOSP / 厂商版本和 lmkd / freezer DeviceConfig；
 2. 分别触发顶部、可见、FGS、short FGS、接收者、已启动服务和 cached 状态；
