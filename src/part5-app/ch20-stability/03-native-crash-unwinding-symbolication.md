@@ -133,7 +133,7 @@ CPU、内核、运行库和应用代码都可能发出信号。读现场时，�
 | `SIGILL` | 非法指令、CPU 特性不匹配、代码页损坏 | 也可能由主动 trap 或错误函数指针跳转引起 |
 | `SIGTRAP` | 断点、陷阱指令（trap）、调试和部分运行时诊断 | 不一定是业务代码主动崩溃 |
 
-`si_code` 再往下细分：`SEGV_MAPERR` 表示地址没有有效映射，`SEGV_ACCERR` 表示映射存在但访问权限不允许。MTE（Memory Tagging Extension，内存标记扩展）、GWP-ASan（低开销抽样堆内存检测器） 和 Scudo（Android 使用的强化堆分配器） 还会在 tombstone 的 `Cause`、abort message 或专用字段里补充线索——具体归到哪一类错误，要从这些补充信息里定，信号编号只负责划出大类。
+`si_code` 再往下细分：`SEGV_MAPERR` 表示地址没有有效映射，`SEGV_ACCERR` 表示映射存在但访问权限不允许。MTE（Memory Tagging Extension，内存标记扩展）、GWP-ASan（低开销抽样堆内存检测器）和 Scudo（Android 使用的强化堆分配器）还会在 tombstone 的 `Cause`、abort message 或专用字段里补充线索——具体归到哪一类错误，要从这些补充信息里定，信号编号只负责划出大类。
 
 #### Android SignalChain 的平台处理与用户处理
 
@@ -157,7 +157,7 @@ CPU、内核、运行库和应用代码都可能发出信号。读现场时，�
 
 动态链接器在早期调用 [`linker_debuggerd_init()`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker_debuggerd_android.cpp)，把 allocator、GWP-ASan 和 crash detail 等额外崩溃详情回调交给 [`debuggerd_init()`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)。平台随后为致命信号安装 `debuggerd_signal_handler`。
 
-下面的流程图按“进程内 / 进程外”拆开：崩溃进程内只完成最小入口动作，主要工作放到进程外。图里的 `ptrace` 指一个进程检查另一个进程线程与内存的机制，maps（内存映射表） 记录进程的内存映射，protobuf 是一种结构化二进制编码。
+下面的流程图按“进程内 / 进程外”拆开：崩溃进程内只完成最小入口动作，主要工作放到进程外。图里的 `ptrace` 指一个进程检查另一个进程线程与内存的机制，maps（内存映射表）记录进程的内存映射，protobuf 是一种结构化二进制编码。
 
 ```text
 普通致命路径（先排除平台已处理的特殊或可恢复分支）
@@ -170,7 +170,7 @@ CPU、内核、运行库和应用代码都可能发出信号。读现场时，�
   → 恢复并重新交付致命信号，保留正确退出状态
 ```
 
-[`debuggerd_handler.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp) 使用预先准备的 pseudothread（专用于崩溃协作的伪线程） 栈和受控的 `fork`（创建子进程）/`exec` 协议；[`crash_dump.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) 通过 `ptrace` 读取现场，并创建崩溃地址空间的快照进程来缩短原进程所有线程的暂停时间。
+[`debuggerd_handler.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp) 使用预先准备的 pseudothread（专用于崩溃协作的伪线程）栈和受控的 `fork`（创建子进程）/`exec` 协议；[`crash_dump.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) 通过 `ptrace` 读取现场，并创建崩溃地址空间的快照进程来缩短原进程所有线程的暂停时间。
 
 进程内处理器仍运行在约束严格的信号处理上下文里，到这里能安全执行的只有一小组合法的安全操作，所以主要工作都放到了进程外完成。
 
@@ -266,7 +266,7 @@ stack dump 是对原始栈内存的解释结果。某个值“看起来像代码
 
 #### Unwind：从现场恢复栈帧
 
-tombstone 里的 backtrace 不是凭空来的：`libunwindstack` 根据寄存器、maps、进程内存和 unwind metadata 恢复栈帧。常见信息来源有 DWARF CFI（Call Frame Information，调用帧信息）、ARM EHABI（ARM 异常处理 ABI） 的 `.ARM.exidx`、frame pointer，以及 JIT（Just-In-Time，即时编译）/Dex 相关映射信息；这里的 CFI 指 Call Frame Information（调用帧信息），通常放在 `.eh_frame` 或 `.debug_frame` 段里，与 Control Flow Integrity（控制流完整性保护）不同。
+tombstone 里的 backtrace 不是凭空来的：`libunwindstack` 根据寄存器、maps、进程内存和 unwind metadata 恢复栈帧。常见信息来源有 DWARF CFI（Call Frame Information，调用帧信息）、ARM EHABI（ARM 异常处理 ABI）的 `.ARM.exidx`、frame pointer，以及 JIT（Just-In-Time，即时编译）/Dex 相关映射信息；这里的 CFI 指 Call Frame Information（调用帧信息），通常放在 `.eh_frame` 或 `.debug_frame` 段里，与 Control Flow Integrity（控制流完整性保护）不同。
 
 “EH”即 Exception Handling。`.eh_frame` 原本服务于异常展开，里面存放的 CFI 在 Crash 回溯时照用，谈不上是另一套独立或必然更快的算法。Frame pointer 的遍历规则较简单，但能否得到完整栈取决于架构、编译选项、尾调用、栈损坏和生成代码。
 
@@ -288,7 +288,7 @@ tombstone 里的 backtrace 不是凭空来的：`libunwindstack` 根据寄存器
 - ABI、Build ID、模块文件必须匹配；
 - 使用保留符号的 ELF（Executable and Linkable Format，可执行与可链接格式），或使用从该 ELF 同次构建产生的独立符号文件；
 - 地址必须转换为模块能够理解的相对虚拟地址（relative virtual address）；
-- 源码、编译器、优化、LTO（链接时优化） 和 split-debug（调试信息拆分）配置要与发布构建对应。
+- 源码、编译器、优化、LTO（链接时优化）和 split-debug（调试信息拆分）配置要与发布构建对应。
 
 下面的命令用于核对 Build ID、单地址解析和整份 tombstone 批处理。
 
@@ -305,9 +305,9 @@ ndk-stack \
   -dump path/to/tombstone.txt
 ```
 
-这三条命令各有要核对的地方：`llvm-readelf` 的 Build ID 必须与 tombstone 模块帧一致；`llvm-addr2line` 的输入示例使用报告中的 relative pc；`ndk-stack` 要指向按 ABI 分类、保留符号的 `.so` 目录，从日志复制 tombstone 时还要保留开头的星号分隔行。AGP 中间目录会随版本变化，应从构建任务产物或官方 [ndk-stack 文档](https://developer.android.com/ndk/guides/ndk-stack)确认，脚本里写的路径也要跟着版本更新。
+这三条命令各有要核对的地方：`llvm-readelf` 的 Build ID 必须与 tombstone 模块帧一致。`llvm-addr2line` 的输入示例使用报告中的 relative pc。`ndk-stack` 要指向按 ABI 分类、保留符号的 `.so` 目录，从日志复制 tombstone 时还要保留开头的星号分隔行。AGP 中间目录会随版本变化，应从构建任务产物或官方 [ndk-stack 文档](https://developer.android.com/ndk/guides/ndk-stack)确认，脚本里写的路径也要跟着版本更新。
 
-### Breakpad `.sym` 与 minidump（保存寄存器、线程栈和模块信息的紧凑崩溃快照） 离线符号化
+### Breakpad `.sym` 与 minidump（保存寄存器、线程栈和模块信息的紧凑崩溃快照）离线符号化
 
 #### tombstone 与 minidump 两种产物
 
@@ -361,7 +361,7 @@ Breakpad 客户端还要处理信号上下文之外的采集流程，远比“�
 - 最终 APK/AAB 和版本、渠道、ABI 清单；
 - 每个发布 `.so` 的 Build ID；
 - 保留符号的 ELF、拆分出的 debug info 或 Breakpad `.sym`；
-- 编译器、NDK、AGP、LTO（Link Time Optimization，链接时优化） 和符号裁剪配置；
+- 编译器、NDK、AGP、LTO（Link Time Optimization，链接时优化）和符号裁剪配置；
 - 第三方 Native SDK 的版本与供应商符号获取方式；
 - 产物哈希、访问权限和保留策略。
 
@@ -384,6 +384,8 @@ Breakpad 客户端还要处理信号上下文之外的采集流程，远比“�
 
 #### `SIGSEGV`：空指针、越界与悬空指针
 
+排查 `SIGSEGV` 时，我们对照下面几条线索：
+
 - fault address 为 0 或较小偏移，常见于空基址（null base）加字段偏移，但也要用崩溃指令确认读取了哪个基址寄存器；
 - 地址位于对象邻近区域，可能是堆或栈缓冲区越界；
 - 地址曾有效但当前未映射，可能是 UAF、`munmap` 后访问或损坏指针；
@@ -401,21 +403,21 @@ Breakpad 客户端还要处理信号上下文之外的采集流程，远比“�
 - `CHECK`、断言、fdsan（文件描述符生命周期检查）、FORTIFY（libc 边界强化检查）或 JNI 检查失败；
 - 应用或 SDK 显式调用 `abort()`。
 
-[`C++ library support`](https://developer.android.com/ndk/guides/cpp-support) 文档说明：CMake 与独立工具链默认启用 C++ 异常，`ndk-build` 默认关闭；自定义构建系统还要看编译和链接参数。所以“NDK 默认 `-fno-exceptions`”这句笼统的结论可以放下了。启用异常后，未在 Native 边界捕获的异常仍可能进入 `std::terminate`；禁用时，含 `throw` 的代码通常编译不过。
+[`C++ library support`](https://developer.android.com/ndk/guides/cpp-support) 文档说明：CMake 与独立工具链默认启用 C++ 异常，`ndk-build` 默认关闭；自定义构建系统还要看编译和链接参数。所以“NDK 默认 `-fno-exceptions`”这句笼统的结论可以放下了。启用异常后，在 Native 一侧未捕获的异常仍可能进入 `std::terminate`；禁用时，含 `throw` 的代码通常编译不过。
 
 #### `SIGBUS`：文件映射生命周期与对齐
 
-访问 `mmap` 文件时，如果底层文件被截短，读取仍在原映射范围但已经超出新文件末尾的页可能触发 `SIGBUS`。排查时要记录 inode（内核中的文件身份标识） 与文件长度、映射起点和长度、截短或替换文件的时序，以及多进程写入者。
+访问 `mmap` 文件时，如果底层文件被截短，读取仍在原映射范围但已经超出新文件末尾的页可能触发 `SIGBUS`。排查时要记录 inode（内核中的文件身份标识）与文件长度、映射起点和长度、截短或替换文件的时序，以及多进程写入者。
 
-对齐约束取决于架构、指令和访问类型。原子对象、SIMD（单条指令并行处理多个数据） 指令、紧凑布局的 packed struct 与来自网络或文件的强转指针都值得检查；把所有 ARM64 `SIGBUS` 归为未对齐访问，会漏掉映射生命周期这类常见根因。
+对齐约束取决于架构、指令和访问类型。原子对象、SIMD（单条指令并行处理多个数据）指令、紧凑布局的 packed struct 与来自网络或文件的强转指针都值得检查；把所有 ARM64 `SIGBUS` 归为未对齐访问，会漏掉映射生命周期这类常见根因。
 
 #### JNI 边界
 
 JNI 诊断至少覆盖：
 
-- 静态命名或 `RegisterNatives` 的方法名、签名与函数指针是否一致；常规失败通常表现为 `UnsatisfiedLinkError`，手写 `dlsym` 查找符号或使用错误函数指针才更可能跳到错误地址；
-- 每次 JNI 调用后是否存在待处理的 Java 异常（pending exception）；有异常时继续调用多数 JNI API 会扩大问题；
-- 局部引用、全局引用和弱全局引用的生命周期是否正确；局部引用容量是实现和上下文相关限制，不使用固定“512 个”作为跨版本契约；
+- 静态命名或 `RegisterNatives` 的方法名、签名与函数指针是否一致。常规失败通常表现为 `UnsatisfiedLinkError`，手写 `dlsym` 查找符号或使用错误函数指针才更可能跳到错误地址；
+- 每次 JNI 调用后是否存在待处理的 Java 异常（pending exception）。有异常时继续调用多数 JNI API 会扩大问题；
+- 局部引用、全局引用和弱全局引用的生命周期是否正确。局部引用容量是实现和上下文相关限制，不使用固定“512 个”作为跨版本契约；
 - `jobject` 是受 GC 管理的句柄，解引用成稳定的 C++ 对象地址、或跨线程裸存，都靠不住；
 - `GetPrimitiveArrayCritical`、字符串指针和直接缓冲区（direct buffer）地址是否遵守持有期限；
 - C++ 异常是否在 JNI 导出函数边界内转换成 Java 异常或错误结果，止步于 C ABI/JNI 边界的 Native 一侧。
@@ -435,7 +437,7 @@ JNI 诊断至少覆盖：
 | ASan | HWASan 不适用的旧设备或遗留环境 | 多类地址错误 | 官方自 2023 年起不再支持，打包和运行开销高 |
 | malloc debug | 可调试构建与专项复现 | 分配回溯、保护区和内存填充值等 allocator 诊断 | 启动配置和开销取决于选项，不适合作为通用线上方案 |
 
-Android 14+ 未显式配置时，约 1% 的应用启动会启用 [Recoverable GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan)。它生成一次报告后允许进程继续，但官方明确说明后续行为没有定义；团队仍应高优先级修复。自定义 `SIGSEGV` 处理器不会收到这类故障的回调，所以 APM（Application Performance Monitoring，应用性能监控） 那边“没有捕获”，和这份报告并不冲突。
+Android 14+ 未显式配置时，约 1% 的应用启动会启用 [Recoverable GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan)。它生成一次报告后允许进程继续，但官方明确说明后续行为没有定义；团队仍应高优先级修复。自定义 `SIGSEGV` 处理器不会收到这类故障的回调，所以 APM（Application Performance Monitoring，应用性能监控）那边“没有捕获”，和这份报告并不冲突。
 
 工具选择与当前命令以 [Memory error debugging and mitigation](https://developer.android.com/ndk/guides/memory-debug)、[GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan) 和 [HWASan](https://developer.android.com/ndk/guides/hwasan) 为准。`wrap.sh` 只用于可调试 APK，并需要随 ABI 正确打包；一条 `setprop wrap.<package>` 命令，离“所有设备通用的 ASan 开关”还很远。
 
@@ -496,9 +498,9 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 }
 ```
 
-函数地址受 ASLR（Address Space Layout Randomization，地址空间布局随机化） 影响，只用于同一进程内比较。即使入口被正确串接，也必须用行为结果验收。我们推荐让一个组件负责致命 Native 信号，其他 SDK 关闭 Native 捕获，只保留 Java、性能或上传能力；依赖升级后重跑冲突测试。
+函数地址受 ASLR（Address Space Layout Randomization，地址空间布局随机化）影响，只用于同一进程内比较。即使入口被正确串接，也必须用行为结果验收。我们推荐让一个组件负责致命 Native 信号，其他 SDK 关闭 Native 捕获，只保留 Java、性能或上传能力；依赖升级后重跑冲突测试。
 
-每个支持的 ABI 和主要 Android 版本至少注入 `abort()`、空指针读写、栈溢出、多线程同时故障，以及设备支持时的 MTE/GWP-ASan 错误。通过标准同时覆盖应用产物、`ApplicationExitInfo`、系统 tombstone、离线符号化和服务端接收；缺少其中一项时，把失败阶段标出来；笼统的一个“堆栈完整率”只会掩盖原因。
+每个支持的 ABI 和主要 Android 版本至少注入 `abort()`、空指针读写、栈溢出、多线程同时故障，以及设备支持时的 MTE/GWP-ASan 错误。通过标准同时覆盖应用产物、`ApplicationExitInfo`、系统 tombstone、离线符号化和服务端接收。缺少其中一项时，把失败阶段标出来。笼统的一个“堆栈完整率”只会掩盖原因。
 
 ### 线程级跳转恢复点的适用范围
 
@@ -511,7 +513,7 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 - `sigjmp_buf` 属于当前线程，保存点所在栈帧尚未返回；
 - 跳转目标必须是预先设计的错误出口，原任务随即终止；
 - 不依赖跳过区间内应执行的 C++ 析构等清理；
-- 不假设业务锁、allocator、JNI、TLS（Thread-Local Storage，线程局部存储） 或全局状态仍一致；
+- 不假设业务锁、allocator、JNI、TLS（Thread-Local Storage，线程局部存储）或全局状态仍一致；
 - 只处理经过严格限定的同步故障，其他信号仍交给系统。
 
 非局部跳转不会执行通常的 C++ 异常栈展开；若跨越本应执行非平凡析构的自动对象，会落入 C++ `setjmp`/`longjmp` 的未定义行为范围，这已经超出少做一次清理的范畴。自动变量也受这些跳转语义限制，见 [C++ 标准草案的限制](https://eel.is/c++draft/csetjmp.syn)。若故障来自堆内存损坏、栈破坏或错误函数指针，跳回后继续使用同一进程可能造成数据损坏、死锁，或稍后在无关位置崩溃。
@@ -522,9 +524,9 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 
 它适合当作研究样本，离通用线上容错还有距离：
 
-- 当前示例把 `sig_env` 和 `handleFlag` 定义为进程级 `static` 全局变量，多条线程会共享并覆盖跳转上下文；其 JNI 初始化里的 `sigaltstack()` 也只改变调用线程，不会为之后 Hook 到的每个工作线程安装示例的 128 KB 栈；
+- 当前示例把 `sig_env` 和 `handleFlag` 定义为进程级 `static` 全局变量，多条线程会共享并覆盖跳转上下文。其 JNI 初始化里的 `sigaltstack()` 也只改变调用线程，不会为之后 Hook 到的每个工作线程安装示例的 128 KB 栈；
 - 代理 `pthread_create` 只能覆盖经指定 Hook 点创建、并在包装函数内执行的任务；
-- `siglongjmp` 可能跳过被跨越栈帧中的锁释放、RAII（用对象生命周期自动清理资源）析构与显式 JNI 清理；跳转只改变控制流，退出与清理仍要走完整协议；
+- `siglongjmp` 可能跳过被跨越栈帧中的锁释放、RAII（用对象生命周期自动清理资源）析构与显式 JNI 清理。跳转只改变控制流，退出与清理仍要走完整协议；
 - 故障已经破坏共享堆或全局状态时，靠结束单个线程恢复不了进程一致性；
 - 若转发旧 signal action、恢复 disposition 或重新投递不完整，会干扰 debuggerd。
 
@@ -533,7 +535,7 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 
 #### ByteHook、shadowhook 与私有 pthread 状态
 
-[ByteHook](https://github.com/bytedance/bhook) 通过 PLT/GOT（保存外部函数跳转与地址的链接表） 改写调用目标，[shadowhook](https://github.com/bytedance/android-inline-hook) 修改函数入口或指令流。二者提供 Hook 基础设施；被 Hook 对象的线程安全与生命周期仍由接入方负责。
+[ByteHook](https://github.com/bytedance/bhook) 通过 PLT/GOT（保存外部函数跳转与地址的链接表）改写调用目标，[shadowhook](https://github.com/bytedance/android-inline-hook) 修改函数入口或指令流。二者提供 Hook 基础设施；被 Hook 对象的线程安全与生命周期仍由接入方负责。
 
 使用它们时要重新验证：
 
@@ -594,7 +596,7 @@ Android native 可执行文件和 `.so` 都用 ELF 格式，离线工具要从�
 取得地址只完成了分析链的一小段。可复核的 Native 诊断系统至少包含五步：
 
 1. **采集**：保存信号、`siginfo_t`（信号编号、原因码和故障地址等信息）、寄存器、线程栈和内存映射。
-2. **回溯**：按 DWARF CFI（Call Frame Information，调用帧恢复规则，通常位于 `.eh_frame` 或 `.debug_frame`）、ARM EHABI（32 位 ARM 的异常处理 ABI） 或其他可用信息恢复调用者寄存器。
+2. **回溯**：按 DWARF CFI（Call Frame Information，调用帧恢复规则，通常位于 `.eh_frame` 或 `.debug_frame`）、ARM EHABI（32 位 ARM 的异常处理 ABI）或其他可用信息恢复调用者寄存器。
 3. **地址归一化**：把运行时 PC 换算成对应 ELF 可以识别的地址。
 4. **符号化**：用匹配的调试符号把地址还原成函数、文件、行号和内联帧。
 5. **质量判定**：识别错符号、截断栈和缺失帧，“工具输出了一串函数名”离正确答案还差一步验证。
@@ -603,7 +605,7 @@ Android native 可执行文件和 `.so` 都用 ELF 格式，离线工具要从�
 
 ### 1. 两个 CFI 表示不同概念
 
-Native 诊断里经常出现两个缩写相同、含义无关的术语：
+上面第二步已经用到 CFI 这个缩写。Native 诊断里经常出现两个缩写相同、含义无关的术语，我们先分清：
 
 | 缩写 | 全称 | 解决的问题 |
 |---|---|---|
@@ -617,7 +619,7 @@ Native 诊断里经常出现两个缩写相同、含义无关的术语：
 
 #### 2.1 崩溃线程提交现场，`crash_dump` 完成采集
 
-Bionic 是 Android 的 C 标准库、数学库和动态链接器。它里面的 debuggerd 信号处理代码先接收 `siginfo_t` 和 `ucontext_t`——后者保存信号发生时的寄存器上下文——再通过 pipe（进程间字节管道） 把现场交给 `crash_dump`。
+我们先看系统这一端：tombstone 是怎么生成的。Bionic 是 Android 的 C 标准库、数学库和动态链接器，它里面的 debuggerd 信号处理代码先接收 `siginfo_t` 和 `ucontext_t`——后者保存信号发生时的寄存器上下文——再通过 pipe（进程间字节管道）把现场交给 `crash_dump`。
 
 `crash_dump` 通过 Linux ptrace 接口的 `PTRACE_SEIZE` / `PTRACE_INTERRUPT` 暂停目标线程，并读取寄存器和线程信息。随后，崩溃进程经两次 `clone()` 留下一个写时复制的地址空间副本；`crash_dump` 继续暂停并读取这个孤儿进程，让原进程可以退出。我们在这条链上看到的“快照”，是这一固定版本的实现路径，并不是应用可调用的公开 VM 快照 API。
 
@@ -639,7 +641,7 @@ fatal signal
   -> ActivityManager 获得崩溃摘要
 ```
 
-上面的流程解释了我们常碰到的两个现象：系统 tombstone 可以包含多个线程，而应用自己的信号处理器通常只直接掌握当前线程；系统回溯器还能读取目标地址空间和 ART 的 JIT/Dex 信息，一个简单的 `_Unwind_Backtrace()` 调用不具备同等能力。
+上面的流程解释了我们常碰到的两个现象：系统 tombstone 可以包含多个线程，而应用自己的信号处理器通常只直接掌握当前线程。系统回溯器还能读取目标地址空间和 ART 的 JIT/Dex 信息，一个简单的 `_Unwind_Backtrace()` 调用不具备同等能力。
 
 #### 2.2 当前主回溯器是 `libunwindstack`
 
@@ -658,13 +660,15 @@ fatal signal
 
 ### 3. 回溯器怎样恢复上一帧
 
+有了现场记录提供的 PC、SP、寄存器和映射，回溯器要靠回溯信息找到上一帧。这一节我们按 DWARF CFI、frame pointer 链和 `_Unwind_Backtrace()` 的顺序，分别看它们的规则和前提，最后再看实测条件。
+
 #### 3.1 DWARF Call Frame Information
 
 DWARF 是编译器和调试工具共用的一组调试数据格式。编译器通常把调用帧恢复规则写入运行时使用的 `.eh_frame`，也可能写入包含更完整调试信息的 `.debug_frame`。规则会针对给定 PC 描述以下信息：
 
 - 当前 PC 属于哪个 FDE（Frame Description Entry，一段地址范围的帧规则）。
 - CFA（Canonical Frame Address，帧的基准地址）如何计算。
-- 返回地址、栈指针和被调用者负责保存的寄存器位于 CFA（Canonical Frame Address，当前调用帧的稳定参考地址） 的什么位置，或应由什么表达式求得。
+- 返回地址、栈指针和被调用者负责保存的寄存器位于 CFA（Canonical Frame Address，当前调用帧的稳定参考地址）的什么位置，或应由什么表达式求得。
 
 `libunwindstack` 会初始化 `.eh_frame_hdr` / `.eh_frame` 与 `.debug_frame`。每恢复一帧，它先尝试信息更具体的 `.debug_frame`，再尝试 `.eh_frame`，随后可尝试 `.gnu_debugdata`；`.gnu_debugdata` 是 ELF 内可选的压缩迷你调试信息。32 位 ARM 还由 `ElfInterfaceArm` 补充 `.ARM.exidx` 路径。
 
@@ -673,7 +677,7 @@ DWARF 是编译器和调试工具共用的一组调试数据格式。编译器�
 CFI 的强项是能表达省略 FP、动态调整 SP、signal frame（信号处理保存的栈帧）等场景。它也有明确限制：
 
 - 栈或寄存器已被破坏时，恢复规则没有可信输入。
-- 当前 PC 找不到对应 FDE（Frame Description Entry，描述一段指令地址范围的帧规则） 时，规则无从执行。
+- 当前 PC 找不到对应 FDE（Frame Description Entry，描述一段指令地址范围的帧规则）时，规则无从执行。
 - 回溯器读不到 ELF、内存映射表或目标内存时，会停止或进入能力有限的推测路径。
 - 手写汇编、运行时生成代码需要提供兼容的回溯信息。
 - 一帧的 CFI 能描述如何恢复直接调用者，却无法越过任意损坏的栈数据自动修复后续调用链。
@@ -750,19 +754,19 @@ FP 回溯通常比 DWARF 回溯更适合高频采样，但“每帧几纳秒”�
 | 采样丢失率 | 采样缓冲、栈拷贝和回溯耗时是否导致丢样 |
 | CPU 与内存开销 | 在目标采样频率下测量，而非由单帧操作数估算 |
 
-崩溃采集更关注完整性和可诊断性，高频 profiler（性能采样器） 更关注对被测进程的低干扰。两种场景需要分别测量和选择策略。
+崩溃采集更关注完整性和可诊断性，高频 profiler（性能采样器）更关注对被测进程的低干扰。两种场景需要分别测量和选择策略。
 
 ### 4. 地址归一化
 
 #### 4.1 ASLR 地址换算的三项修正
 
-ASLR 会让模块每次加载到不同的运行时位置。绝对 PC 要先落到 `/proc/<pid>/maps` 中对应的内存映射，再按 `Elf::GetRelPc()` 的计算式换算：
+第三步是地址归一化。ASLR 会让模块每次加载到不同的运行时位置，绝对 PC 要先落到 `/proc/<pid>/maps` 中对应的内存映射，再按 `Elf::GetRelPc()` 的计算式换算：
 
 ```text
 rel_pc = runtime_pc - map_start + load_bias + elf_offset
 ```
 
-`map_start` 是当前映射的起始地址；`load_bias` 是 ELF 虚拟地址与文件偏移之间的装载修正；`elf_offset` 表示当前映射相对 ELF 起点的文件偏移。现代 ELF 常有独立的只读映射和可执行映射，`.so` 还可能直接从 APK 中加载。`MapInfo` 会判断当前映射的 offset 指向完整 ELF 起点、可执行段起点，还是 APK 内嵌 ELF 起点，并尝试关联前一条只读映射。
+换算时，`map_start` 是当前映射的起始地址，`load_bias` 是 ELF 虚拟地址与文件偏移之间的装载修正，`elf_offset` 则表示当前映射相对 ELF 起点的文件偏移。现代 ELF 常有独立的只读映射和可执行映射，`.so` 还可能直接从 APK 中加载。`MapInfo` 会判断当前映射的 offset 指向完整 ELF 起点、可执行段起点，还是 APK 内嵌 ELF 起点，并尝试关联前一条只读映射。
 
 手工只算 `runtime_pc - map_start`，在这些布局上很容易稳定地解析到错误的函数。Android 10—12 的 `libunwindstack` 版本记录列出了多次 load bias、只读段和 APK offset 修复，说明这些布局已经造成过实际错误。
 
@@ -790,7 +794,7 @@ rel_pc = runtime_pc - map_start + load_bias + elf_offset
 
 版本号、ABI 和 `.so` 文件名不足以唯一定位二进制。同一版本可能存在分批发布的不同构建、热修复、不同链接顺序或不同渠道产物；地址仍可能落在一个“看起来合理”的错误符号中。
 
-建议使用 `.note.gnu.build-id` 作为符号库主键，并同时保存：
+我们建议用 `.note.gnu.build-id` 作为符号库主键，并同时保存：
 
 - application ID、version code、构建变体（variant）、渠道和源码 revision（提交版本）；
 - ABI、模块名、Build ID；
@@ -808,13 +812,13 @@ NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin"
 "$NDK_BIN/llvm-readelf" -lW libfoo.so
 ```
 
-输出中应检查 `.note.gnu.build-id`、`.eh_frame` / `.debug_frame`、符号和调试信息段，以及 `PT_LOAD` 可装载段的文件偏移与虚拟地址。Apple Silicon 上的预编译目录名随 NDK 发行版可能仍是 `darwin-x86_64`；脚本应从已安装 NDK 中发现目录；按主机 CPU 名拼出来的路径并不可靠。
+输出中应检查 `.note.gnu.build-id`、`.eh_frame` / `.debug_frame`、符号和调试信息段，以及 `PT_LOAD` 可装载段的文件偏移与虚拟地址。Apple Silicon 上的预编译目录名随 NDK 发行版可能仍是 `darwin-x86_64`。脚本应从已安装 NDK 中发现目录，按主机 CPU 名拼出来的路径并不可靠。
 
 ### 5. Release 符号产物的保存
 
 #### 5.1 AGP 原生符号包
 
-Android Gradle Plugin（AGP）4.1+ 可以为 AAB 生成 native debug symbols。下面的 Kotlin DSL 配置用于保留函数名、文件和行号：
+符号产物怎么保存，我们先看 AGP 自带的符号包。Android Gradle Plugin（AGP）4.1+ 可以为 AAB 生成 native debug symbols。下面的 Kotlin DSL 配置用于保留函数名、文件和行号：
 
 ```kotlin
 android {
@@ -828,7 +832,7 @@ android {
 }
 ```
 
-`SYMBOL_TABLE` 主要恢复函数名；`FULL` 还提供文件和行号。构建输出位于 `app/build/outputs/native-debug-symbols/<variant>/native-debug-symbols.zip`，可随 AAB 交给 Play Console，也应按团队的崩溃数据保留周期归档。当前 Play 文档给出的符号文件上限为 1.6 GB；超过时应评估改用 `SYMBOL_TABLE`；在未知缺失范围时删掉模块符号，事后往往补不回来。
+`SYMBOL_TABLE` 主要恢复函数名；`FULL` 还提供文件和行号。构建输出位于 `app/build/outputs/native-debug-symbols/<variant>/native-debug-symbols.zip`，可随 AAB 交给 Play Console，也应按团队的崩溃数据保留周期归档。当前 Play 文档给出的符号文件上限为 1.6 GB，超过时应评估改用 `SYMBOL_TABLE`。在未知缺失范围时删掉模块符号，事后往往补不回来。
 
 第三方依赖若在进入构建前已经剥离调试信息，AGP 重新生成不了。构建日志出现 `native debug metadata has already been stripped` 时，应阻止发布，或留下明确的风险豁免记录。
 
@@ -853,7 +857,7 @@ NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin"
 
 #### 6.1 `ndk-stack`
 
-`ndk-stack` 适合处理 logcat（Android 系统日志） 或 tombstone 文本，并能批量解析其中的多帧。下面的命令把 tombstone 与该构建变体的未剥离库目录配对：
+`ndk-stack` 适合处理 logcat（Android 系统日志）或 tombstone 文本，并能批量解析其中的多帧。我们用下面的命令把 tombstone 与该构建变体的未剥离库目录配对：
 
 ```bash
 "$ANDROID_NDK_HOME/ndk-stack" \
@@ -924,7 +928,7 @@ backtrace:
 
 ### 8. Java、JIT 与 native 混合调用链
 
-`AndroidUnwinder::Initialize()` 会在 `libart.so` / `libartd.so` 中定位 JIT 和 Dex 支持数据。`Unwinder` 遇到 ART 标记的 Dex PC 时，可以插入一个代表解释器 Java 方法的虚拟帧；JIT ELF 则通过 gdb JIT 接口查找。
+遇到 Java、JIT 与 native 混合的调用链，我们要回到 `libunwindstack` 与 ART 的协作上看。`AndroidUnwinder::Initialize()` 会在 `libart.so` / `libartd.so` 中定位 JIT 和 Dex 支持数据。`Unwinder` 遇到 ART 标记的 Dex PC 时，可以插入一个代表解释器 Java 方法的虚拟帧；JIT ELF 则通过 gdb JIT 接口查找。
 
 这项能力属于 `libunwindstack` 与 ART 的协作。应用侧的 `_Unwind_Backtrace()` 或 FP 链通常只看到 ART 的 native 桥接帧，独立还原不了完整 Java 调用链。
 
@@ -945,7 +949,7 @@ backtrace:
 
 建议在进程正常阶段完成这些准备：
 
-- 先用 `sigaltstack(nullptr, &old_stack)` 查询当前线程的备用栈配置；确需替换时预先分配并设置保护区，保存旧配置、定义恢复时机，对 Bionic 或其他 SDK 已安装的备用栈看清楚再替换；
+- 先用 `sigaltstack(nullptr, &old_stack)` 查询当前线程的备用栈配置。确需替换时预先分配并设置保护区，保存旧配置、定义恢复时机，对 Bionic 或其他 SDK 已安装的备用栈看清楚再替换；
 - 预分配固定大小的崩溃记录；
 - 预先打开文件描述符，或建立与独立处理进程的 socket；
 - 设计模块清单更新机制，但不要在信号处理器中解析 ELF；
@@ -1012,7 +1016,7 @@ Crashpad / Breakpad 使用 minidump 保存现场，服务端再结合符号文�
 
 #### 10.1 PAC
 
-PAC（Pointer Authentication Code，指针认证码）会在 arm64 指针的部分高位保存签名，返回地址也可能带有这些位。`RegsArm64` 确认返回地址已签名后，会按 PAC mask（标出签名位位置的掩码） 清除签名位；没有 mask 时，Bionic 构建还可调用 `__bionic_clear_pac_bits()`。`crash_dump` 也会通过 ptrace 的 `NT_ARM_PAC_ENABLED_KEYS` 读取目标线程启用了哪些 PAC 密钥。
+PAC（Pointer Authentication Code，指针认证码）会在 arm64 指针的部分高位保存签名，返回地址也可能带有这些位。`RegsArm64` 确认返回地址已签名后，会按 PAC mask（标出签名位位置的掩码）清除签名位；没有 mask 时，Bionic 构建还可调用 `__bionic_clear_pac_bits()`。`crash_dump` 也会通过 ptrace 的 `NT_ARM_PAC_ENABLED_KEYS` 读取目标线程启用了哪些 PAC 密钥。
 
 离线系统若自己解析原始 LR 而未清除 PAC 位，可能匹配不到 maps。使用标准 tombstone 的 `rel_pc` 时，“去 PAC”这一步系统回溯器已经替我们做过。
 
@@ -1020,7 +1024,7 @@ PAC 认证失败的外部表现取决于指令、内核和后续地址使用方�
 
 #### 10.2 BTI
 
-BTI（Branch Target Identification，分支目标识别）约束间接分支可以跳到哪些指令。它不改变 `runtime_pc -> rel_pc` 的换算公式，也不要求符号服务器给 PC 加减固定字节。怀疑 BTI 违规时，应查看故障指令、ELF GNU property（记录架构特性的属性段） 和编译参数；只凭栈里出现过 `bti` 指令下不了结论。
+BTI（Branch Target Identification，分支目标识别）约束间接分支可以跳到哪些指令。它不改变 `runtime_pc -> rel_pc` 的换算公式，也不要求符号服务器给 PC 加减固定字节。怀疑 BTI 违规时，应查看故障指令、ELF GNU property（记录架构特性的属性段）和编译参数；只凭栈里出现过 `bti` 指令下不了结论。
 
 #### 10.3 MTE
 
@@ -1032,6 +1036,8 @@ MTE 用指针标签和内存标签不匹配来发现非法访问。`crash_dump` 
 
 
 ### 11. 回溯失败时定位中断位置
+
+结果和预期对不上时，我们先按“现象”一列归类，再到“优先检查”一列列出的位置去找，并对照“常见原因”。
 
 | 现象 | 优先检查 | 常见原因 |
 |---|---|---|
@@ -1090,7 +1096,7 @@ MTE 用指针标签和内存标签不匹配来发现非法访问。`crash_dump` 
 - 4.5：16 KB 页下的 ELF、打包和运行时代码兼容。
 - 20.13：运行时发布 Native 库的只读装载、可信来源和回滚。
 - 15.2：Simpleperf 的采样、调用链和数据分析。
-- 15.10：Hook 基础设施的实现与风险；本篇只讨论崩溃采集中的安全边界。
+- 15.10：Hook 基础设施的实现与风险；本篇只讨论崩溃采集中的安全范围。
 
 ### 第二部分的核查入口
 
