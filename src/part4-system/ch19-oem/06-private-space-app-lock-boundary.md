@@ -111,8 +111,8 @@ Private Space、工作资料、AOSP App Lock、厂商应用锁和应用自身认
 
 AOSP 源码里已经有一套受功能标记控制的逐应用锁接口与平台实现。`android-17.0.0_r1` 的 [`core/api/current.txt`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/current.txt) 列出了 `@FlaggedApi("android.security.app_lock_apis")` 标注的下列成员：
 
-- `PackageManager.GET_APP_LOCK_INFO`：查询时请求填充应用锁信息，调用者须持有 `android.permission.LOCK_APPS`，否则会抛出 `SecurityException`。它是 `long` 标志，要配合 `ApplicationInfoFlags.of(...)` 这类长整型参数使用；需要同时查询 attribution（应用归因信息）时使用 `GET_ATTRIBUTIONS_LONG`，它与旧的 `GET_ATTRIBUTIONS` 不能混用。
-- `ApplicationInfo.isAppLockSupported` 与 `isAppLockEnabled`：分别描述目标 App 是否支持、是否启用了 App Lock。这两个字段只有在带上上述查询标志、且调用者有权限时才会填充，默认值为 `false`；未填充时读到的 `false` 只说明查询条件没有满足，还当不了“不支持”或“未开启”的证据。`isAppLockEnabled` 也只反映开关状态，说明不了此刻是否正在等待用户解锁。
+- `PackageManager.GET_APP_LOCK_INFO`：查询时请求填充应用锁信息，调用者须持有 `android.permission.LOCK_APPS`，否则会抛出 `SecurityException`。它是 `long` 标志，要配合 `ApplicationInfoFlags.of(...)` 这类长整型参数使用；需要同时查询 attribution（应用归因信息）时使用 `GET_ATTRIBUTIONS_LONG`，它和旧的 `GET_ATTRIBUTIONS` 要分开用。
+- `ApplicationInfo.isAppLockSupported` 与 `isAppLockEnabled`：分别描述目标 App 是否支持、是否启用了 App Lock。这两个字段只有在带上上述查询标志、且调用者有权限时才会填充，默认值为 `false`；未填充时读到的 `false` 只说明查询条件没有满足，目标是否“不支持”或“未开启”，这时还看不出来。`isAppLockEnabled` 也只反映开关状态；系统此刻是否正等着用户解锁，这个字段不回答。
 - `PackageManager.getEnableAppLockIntentForPackage(packageName, enabled)`：返回用于打开系统认证与启用状态确认界面的 `PendingIntent`，由系统界面要求用户认证后更改启用状态。目标不支持或已处于请求状态时返回 `null`，服务端在 `app_lock_apis` 关闭时也返回 `null`；所以拿到 `null` 只说明这一次拿不到入口，要判断设备是否具备这组源码能力，还需要核实构建中的标记与权限条件。
 
 [`AndroidManifest.xml`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/res/AndroidManifest.xml) 把 `LOCK_APPS` 的保护级别设为 `internal|role|recents`，并注明面向 HOME 角色应用和最近任务组件；普通业务 App 仅在清单中声明它，并不会因此获得通用的逐应用锁控制能力。这条链路的具体调用经 `ApplicationPackageManager` 转到 `PackageManagerService`，再进入 `AppLockPackageHelper`；`PackageManager` 基类方法里抛出的 `UnsupportedOperationException` 只覆盖基类这一层的默认行为，判断整条链路是否已实现，要看后面这几个具体类。
@@ -121,11 +121,11 @@ AOSP 源码里已经有一套受功能标记控制的逐应用锁接口与平台
 
 接口在源码里存在，离设备上可用还有距离。`app_lock_apis` 与 `app_lock_core` 是两个独立功能标记，`AppLockActivity` 在任一标记关闭时都会退出；该标签的源码还保留着完成 App Lock UI、补齐部分状态失效事件监听的 TODO。这些是实现层面的现状，API 37 设备是否开放完整功能要看实际构建：系统集成方应核实构建中的标记、权限和目标包支持条件，并复测认证、通知及最近任务行为；普通业务 App 继续按自身生命周期与访问结果恢复。
 
-Android 16 引入的 [Advanced Protection Mode](https://developer.android.com/privacy-and-security/advanced-protection-mode) 是一个整机安全总开关，一次同时启用多项防护限制；给某个 App 增加启动口令这件事在它的职责之外。
+Android 16 引入的 [Advanced Protection Mode](https://developer.android.com/privacy-and-security/advanced-protection-mode) 则是一个整机安全总开关，一次同时启用多项防护限制；给某个 App 增加启动口令这件事在它的职责之外。
 
 Android Automotive 的 App Lock 是另一个容易误读的名字。它从 Android 14 起以“非捆绑应用”提供，也就是可以独立于 AAOS 核心平台开发和维护；部署时仍须使用厂商平台密钥签名，作为特权应用放入系统镜像。它只服务于车载次用户，不支持 Guest 用户，与资料用户的锁定状态也相互独立；它的部署方式、用户范围和 PIN 策略都只对应车载场景，手持设备 AOSP App Lock 要按前文的方法单独看。
 
-业务代码要把下面三种状态分开建模：`Private Space locked`（私密空间已锁定）、`OEM authentication canceled`（厂商认证已取消）和 `App session expired`（应用内会话已过期）——三者的生命周期、权限与恢复路径各不相同。
+所以写业务代码时，我们要把下面三种状态分开建模：`Private Space locked`（私密空间已锁定）、`OEM authentication canceled`（厂商认证已取消）和 `App session expired`（应用内会话已过期）——三者的生命周期、权限与恢复路径各不相同。
 
 ## Private Space 的系统模型
 
@@ -134,7 +134,7 @@ Android Automotive 的 App Lock 是另一个容易误读的名字。它从 Andro
 
 图：在两个用户安装同一包会形成独立数据和运行环境；主空间的登录、数据库、缓存和下载内容不会自动复制。
 
-Private Space 从 Android 15 / API 35 引入，建立在 Android 多用户框架上，资料用户类型是 `android.os.usertype.profile.PRIVATE`。同一个包分别安装到主用户和私密资料用户后，会形成两份相互隔离的 App 实例：
+我们先看 Private Space 在系统里的模型：它从 Android 15 / API 35 引入，建立在 Android 多用户框架上，资料用户类型是 `android.os.usertype.profile.PRIVATE`。同一个包分别安装到主用户和私密资料用户后，会形成两份相互隔离的 App 实例：
 
 - Linux UID 不同。Android UID 是由 `userId` 与 `appId` 共同计算出的整数标识：前者区分 Android 用户，后者区分该用户下的 App。
 - `/data/user/<userId>/<package>` 等应用数据目录不同。
@@ -189,7 +189,7 @@ Private Space 的主要状态如下：
 1. 在清单中声明 normal 保护级别的 `android.permission.ACCESS_HIDDEN_PROFILES`，同时持有默认桌面角色 `RoleManager.ROLE_HOME`。normal 表示安装时授予、不弹运行时授权框；它本身仍不足以访问 Private Space。
 2. 系统应用持有 signature/privileged 保护级别的 `ACCESS_HIDDEN_PROFILES_FULL`，无需 HOME 角色。这类权限只会授予平台同签名应用，或系统镜像中经过特权权限配置的应用。
 
-所以只声明 normal 权限还列不出 Private Space。访问隐藏资料时，`LauncherApps#getProfiles()` 的普通权限路径要求 HOME 角色，源码里另保留着 `ACCESS_HIDDEN_PROFILES_FULL` 系统特权路径；当调用进程本身位于 managed profile（工作资料）或 private profile 时，该方法只返回当前资料用户。
+所以我们只在清单里声明 normal 权限，还列不出 Private Space。访问隐藏资料时，`LauncherApps#getProfiles()` 的普通权限路径要求 HOME 角色，源码里另保留着 `ACCESS_HIDDEN_PROFILES_FULL` 系统特权路径；当调用进程本身位于 managed profile（工作资料）或 private profile 时，该方法只返回当前资料用户。
 
 Launcher 可以用下列 API 读取资料用户类型、运行状态和入口配置：
 
@@ -200,7 +200,7 @@ Launcher 可以用下列 API 读取资料用户类型、运行状态和入口配
 - `LauncherUserInfo.getUserConfig()`：读取额外 Launcher 配置。
 - `LauncherUserInfo.PRIVATE_SPACE_ENTRYPOINT_HIDDEN`：API 36 起表示锁定时是否隐藏入口。
 
-下面的示例只适用于默认 Launcher 或具备相应特权的系统组件。它把“资料用户能否运行”和“锁定时是否显示入口”分别保存，避免混成一个状态：
+我们来看一个示例，它只适用于默认 Launcher 或具备相应特权的系统组件。示例把“资料用户能否运行”和“锁定时是否显示入口”分别保存，避免混成一个状态：
 
 ```kotlin
 data class PrivateProfileUiState(
@@ -239,7 +239,7 @@ fun readPrivateProfileStates(
 
 `locked` 表示私密资料用户是否已锁定，值为 `true` 时该资料用户处于停止状态；`hideEntrypointWhenLocked` 表示锁定后 Launcher 是否仍展示解锁入口。两个字段分开保存，才能表达“资料用户已锁定，但解锁入口仍可见”这种组合；若合并成一个 `isHidden`，这种状态就表达不出来了。
 
-状态变化要靠广播。Launcher 应通过 `Context.registerReceiver()` 动态注册接收器，监听 `Intent.ACTION_PROFILE_AVAILABLE` 与 `Intent.ACTION_PROFILE_UNAVAILABLE`，并从 `Intent.EXTRA_USER` 读取发生变化的资料用户；[Android 17 的 `Intent.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/content/Intent.java) 明确规定，这两个广播只发送给动态注册的接收器，清单里声明的接收器收不到。广播只说明 quiet mode 已改变，收到后仍要重新查询当前值；Launcher 进程重建或重新注册接收器时，也应主动查询状态，补齐接收器未注册期间的变化。`ACTION_MANAGED_PROFILE_AVAILABLE` 一类广播只针对 managed profile，监听 Private Space 时别把它当唯一入口。
+状态变化要靠广播。Launcher 应通过 `Context.registerReceiver()` 动态注册接收器，监听 `Intent.ACTION_PROFILE_AVAILABLE` 与 `Intent.ACTION_PROFILE_UNAVAILABLE`，并从 `Intent.EXTRA_USER` 读取发生变化的资料用户；[`Intent.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/content/Intent.java) 明确规定，这两个广播只发送给动态注册的接收器，清单里声明的接收器收不到。广播只说明 quiet mode 已改变，收到后仍要重新查询当前值；Launcher 进程重建或重新注册接收器时，也应主动查询状态，补齐接收器未注册期间的变化。`ACTION_MANAGED_PROFILE_AVAILABLE` 一类广播只针对 managed profile，监听 Private Space 时别把它当唯一入口。
 
 ## 启动、最近任务与通知
 
@@ -250,7 +250,7 @@ fun readPrivateProfileStates(
 
 Private Space 锁定后，系统会隐藏其中应用的 Launcher 图标、最近任务和通知。我们整理三项最容易写错的对应关系：
 
-- 通知不可见说的是可见性这一层，`PendingIntent` 是否被系统删除是另一件事。官方约束描述的是锁定状态下的可见性与资料用户停止；点击失败在没有源码或复现证据前，先别归因到 `PendingIntent` 失效。
+- 通知不可见说的是可见性这一层，`PendingIntent` 是否被系统删除是另一件事。官方约束描述的是锁定状态下的可见性与资料用户停止；点击失败时，先拿到源码依据或复现结果，再考虑是不是 `PendingIntent` 失效。
 - 最近任务消失是系统隐藏任务的结果，业务 Activity 未必主动 `finish()` 过。Recents 是系统展示 Activity 任务栈的“最近任务”界面，私密资料用户停止后，系统会隐藏相关任务。
 - 解锁也未必恢复原进程：应用应按进程死亡后的任务恢复规则重建依赖，并校验目标页面仍可访问。
 
@@ -300,7 +300,9 @@ Private Space 解锁时，系统可以通过 Sharesheet（系统分享面板）�
 - 重新打开 URI 时处理来源被删除、`ContentProvider` 不可用和授权变化。
 - 日志不写原始 URI、文件名、媒体标题或私密空间包列表。
 
-Android 16 QPR2 增加了从主空间向 Private Space 移动或复制文件的可选能力。QPR 是 Quarterly Platform Release，即在 Android 大版本之间发布的季度平台更新。用户从 Private Space 的 Launcher 容器选择 `Add files`（添加文件），通过系统文件选择器选取内容，再由私密资料用户中的系统前台服务完成传输并写入 `Downloads`；前台服务是一种用于执行用户可感知持续任务的 Service。AOSP 发布说明标注该功能由设备厂商选择是否集成，所以 App 要按“入口可能存在、也可能缺失”来设计，API 36 QPR2 或后续设备保证不了同一入口。
+Android 16 QPR2 增加了从主空间向 Private Space 移动或复制文件的可选能力。QPR 是 Quarterly Platform Release，即在 Android 大版本之间发布的季度平台更新。用户从 Private Space 的 Launcher 容器选择 `Add files`（添加文件），通过系统文件选择器选取内容，再由私密资料用户中的系统前台服务完成传输并写入 `Downloads`；前台服务是一种用于执行用户可感知持续任务的 Service。
+
+AOSP 发布说明标注该功能由设备厂商选择是否集成，所以 App 要按“入口可能存在、也可能缺失”来设计，API 36 QPR2 或后续设备保证不了同一入口。
 
 <!-- gracker-diagram: a204-07-file-transfer -->
 ![Add files 的受控文件转移](../../assets/diagrams/ch19/a204-07-file-transfer.png)
@@ -320,7 +322,7 @@ Android 16 QPR2 增加了从主空间向 Private Space 移动或复制文件的�
 
 这一侧的难点在缺少统一接口：厂商私有应用锁没有供普通业务 App 跨厂商查询“是否锁了我”的统一 API，也没有统一认证结果码。前述 AOSP 标记接口要求 `LOCK_APPS`，描述的是 AOSP App Lock 的支持与启用状态，厂商私有锁的认证结果不在它的返回范围内。厂商名适合用来整理测试结果；同一品牌在不同地区的固件、Launcher 版本或安全组件版本上，都可能采用不同策略，代码分支应交给运行时可观察的结果来决定。
 
-兼容代码应围绕可观察结果设计：
+所以兼容代码要围绕可观察结果来设计：
 
 | 用户路径 | App 可观察信号 | 应对方式 |
 | --- | --- | --- |
@@ -332,7 +334,7 @@ Android 16 QPR2 增加了从主空间向 Private Space 移动或复制文件的�
 
 `ProcessLifecycleOwner` 用于观察整个 App 进入前台或后台，`savedInstanceState` 保存 Activity 被系统重建时需要的少量界面状态；两者描述的都是 App 自己的生命周期，外部厂商应用锁处于什么状态，在它们的数据范围之外。
 
-系统认证页属于 App 进程外的 UI，测试脚本如果只等待某个 Activity 出现，很容易把“用户还没完成认证”误判成启动超时。自动化用例应把“出现厂商认证页”“用户取消”“认证成功后继续启动”记成三种不同结果。
+系统认证页属于 App 进程外的 UI，测试脚本如果只等待某个 Activity 出现，很容易把“用户还没完成认证”误判成启动超时。我们写自动化用例时，应把“出现厂商认证页”“用户取消”“认证成功后继续启动”记成三种不同结果。
 
 ## 观测与隐私
 
@@ -343,7 +345,7 @@ Android 16 QPR2 增加了从主空间向 Private Space 移动或复制文件的�
 
 Private Space 的存在本身带有隐私含义。普通 App 的线上日志要避开 `user_serial_number`、`userId`、私密空间应用列表这类字段，也应避免尝试推断它们；即使先对 `userId` 做哈希，结果仍可能成为跨会话不变的标识，隐私风险并不会自动消失。
 
-业务侧可以记录的字段包括：
+落到业务侧，我们可以记录的字段包括：
 
 - `entry_source`：`launcher`、`notification`、`app_link`、`share`、`picker`、`task_restore`。
 - `process_start_kind`：冷启动、已有进程、未知。
@@ -367,10 +369,10 @@ Private Space 的存在本身带有隐私含义。普通 App 的线上日志要�
 
 ## Android 17 结论
 
-以 Android 17 / API 37 / `android-17.0.0_r1` 为锚点，可确认以下边界：
+到这里，我们可以把 Android 17 / API 37 / `android-17.0.0_r1` 上确认过的结论收成几条：
 
-- AOSP 源码包含受 `app_lock_apis` 控制的逐应用锁 API 与平台实现；设置和查询入口要求 `LOCK_APPS`，普通业务 App 不能通用调用。
-- API 声明、功能标记开启和设备完整可用是不同条件；还须核实 `app_lock_core`、完整用户与目标包的支持范围，仅凭 API 37 还推不出功能已开放。
+- AOSP 源码包含受 `app_lock_apis` 控制的逐应用锁 API 与平台实现；设置和查询入口要求 `LOCK_APPS`，普通业务 App 没有通用的调用方式。
+- API 声明、功能标记开启和设备完整可用是不同条件；光是 API 37 还不够，还得核实 `app_lock_core`、完整用户与目标包的支持范围，才能确认功能已开放。
 - Private Space 仍是独立的私密资料用户；锁定时整个资料用户停止运行，AOSP App Lock 的支持范围排除了这类资料用户。
 - Launcher 访问隐藏资料需要 HOME 角色与 `ACCESS_HIDDEN_PROFILES`，或系统特权权限 `ACCESS_HIDDEN_PROFILES_FULL`；状态变化广播须动态注册接收器。
 - 普通 App 没有可靠识别 Private Space 的途径，应按当前用户中的常规生命周期和失败结果编程。
