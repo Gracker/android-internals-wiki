@@ -311,6 +311,8 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 ### 采集方式怎么选
 
+采集方式我们先并排比较一下：
+
 | 方式 | 覆盖重点 | 优势 | 主要缺口 |
 |---|---|---|---|
 | Google Play Android vitals | Crash、ANR、LMK 等系统质量信号 | 不依赖应用 SDK 存活；能看 Play 设备与型号分布 | 有数据条件、延迟和隐私阈值；自定义业务上下文少 |
@@ -346,7 +348,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 - 主动制造低内存、进程重建、网络失败、磁盘满、FD 或线程耗尽、服务端降级等条件，验证故障处理路径。这类测试称为故障注入。
 - 对高风险变更使用可远程关闭的功能开关、限制高风险功能的安全模式、逐步扩大用户比例的灰度发布，以及能够恢复旧值的配置。
 
-异常捕获也替代不了上面的设计：给 `WebView` 初始化包一层异常捕获，处理不了网页渲染进程退出；把 `SharedPreferences.commit()` 包装起来，也消除不了主线程同步 I/O 引起的 ANR。
+异常捕获只是上面这些设计的补充：给 `WebView` 初始化包一层异常捕获，网页渲染进程退出时照样帮不上忙；把 `SharedPreferences.commit()` 包装起来，主线程同步 I/O 引起的 ANR 仍然消除不了。
 
 #### 发现与证据分类
 
@@ -369,7 +371,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 #### 修复与验证
 
-诊断有了结论，修复方案要同时写明根因、受影响的功能与用户、兼容范围、回归风险和撤回条件。发布先覆盖内部用户与小比例外部用户，再逐步扩大；验证时比较同一口径下的修复组、历史基线和未修复版本。
+诊断有了结论，修复方案要同时写明根因、受影响的功能与用户、兼容范围、回归风险和撤回条件。发布先覆盖内部用户与小比例外部用户，再逐步扩大；验证时用同一套统计规则比较修复组、历史基线和未修复版本。
 
 下面这些情况，单凭一天的百分比就宣布修复完成，都为时过早：
 
@@ -382,11 +384,11 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 ### 发版门禁与组织责任
 
-把前面的验证要求固化下来，就是发版门禁——扩大用户覆盖前必须满足的一组检查条件，至少包含三类：
+我们把前面的验证要求固化下来，就是发版门禁——扩大用户覆盖前必须满足的一组检查条件，至少包含三类：
 
 1. **绝对条件**：关键路径不可用、启动 Crash、数据损坏或安全问题达到约定严重度时停止扩大发布。
 2. **相对条件**：新版本相对可比基线的 Crash、ANR、LMK 或新增问题簇影响显著恶化。
-3. **证据条件**：样本达到最低要求，版本、渠道和设备分布可比，监控与符号文件已经就绪。
+3. **数据条件**：样本达到最低要求，版本、渠道和设备分布可比，监控与符号文件已经就绪。
 
 门禁阈值要来自本产品自己的历史分布与风险承受能力，并定期回看；来源不明的行业数字，在这里没有位置。
 
@@ -400,7 +402,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 ### 后续专题
 
-- [20.2 Java Crash、异常架构与线程堆栈分析](02-java-crash-exception-stack-analysis.md)：异常处理器、反混淆、异步异常与恢复边界。
+- [20.2 Java Crash、异常架构与线程堆栈分析](02-java-crash-exception-stack-analysis.md)：异常处理器、反混淆、异步异常与恢复的限度。
 - [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)：tombstone、符号化和内存安全工具。
 - [20.4 ANR 治理策略](04-anr-governance.md)：不同 ANR 入口的诊断记录与系统链路。
 - [20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md)：Java、Native、线程、映射与 LMK，以及宿主进程与网页渲染进程的故障隔离。
@@ -423,9 +425,9 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 故障分类定了之后，我们要给每个指标固定事件定义和分母。Crash 次数、受影响用户和无崩溃会话回答的是不同问题，同一批故障数据要落成可解释、可复算、能支撑发布判断的指标，靠的就是这套定义。
 
-Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的阈值与产品规则按 2026 年 10 月 25 日的官方文档核对。把这些外部数字写进长期发布判定规则前，还要再次确认服务端文档是否更新。
+Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的阈值与产品规则，我们按 2026 年 10 月 25 日的官方文档核对过。把这些外部数字写进长期发布判定规则前，还要再次确认服务端文档是否更新。
 
-本文所说的“统计规则”包括分子、分母、时间窗、纳入范围和去重方式，团队里常说的“口径”就是这组规则。`fatal` 指数据源标记为致命、会结束进程或会话的 Crash 事件，并不泛指所有系统终止。
+本文所说的“统计规则”包括分子、分母、时间窗、纳入范围和去重方式，团队里常说的“口径”就是这组规则。`fatal` 指数据源标记为致命、会结束进程或会话的 Crash 事件，范围比“所有系统终止”窄。
 
 ### 先确定统计对象
 
@@ -441,7 +443,7 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 指标文档、事件上报协议和 SQL 都要写出分子、分母、时间窗、范围和去重键（判断两条记录是否属于同一实体的字段）。
 
-只写“UV（unique visitor，去重访问者） 崩溃率”或“PV（page view） 崩溃率”仍然不够：UV 可能指账号、设备或安装实例；PV 在多数分析系统中表示页面浏览量，也代称不了 Session（一次连续使用会话）。
+只写“UV（unique visitor，去重访问者） 崩溃率”或“PV（page view） 崩溃率”仍然不够：UV 可能指账号、设备或安装实例；PV 在多数分析系统中表示页面浏览量，和 Session（一次连续使用会话） 是两回事。
 
 #### 原始事件与派生指标
 
@@ -477,7 +479,7 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 同一个安装实例当天崩溃一次或十次，分子都只增加一。所以这项指标适合描述影响面，重复崩溃有多严重就看不出来了。用户每天使用时长、会话次数和设备分布也会改变暴露机会，因此不同产品之间不宜直接横比。
 
-若产品使用账号去重，必须额外说明游客、多账号和多设备的处理方式。Google Play 与 Crashlytics 都不按业务账号统计，于是三个系统里的“用户”并不是同一个实体。
+若产品使用账号去重，必须额外说明游客、多账号和多设备的处理方式。Google Play 与 Crashlytics 都不按业务账号统计，于是三个系统里的“用户”各有所指。
 
 #### Crash-Free Users
 
@@ -487,7 +489,7 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 Crashlytics 把一台设备上的一次应用安装视为一个 user。一个人在两台设备上安装应用，会被计为两个 user。这个指标只使用 fatal 事件；non-fatal（被捕获上报但未结束进程的错误）与 ANR 都会被过滤掉，不进入 Crash-Free 图表。
 
-计算时要注意它的聚合粒度：这个数要从整个观察期的去重数据一次算出，把每天的 Crash-Free Users 做算术平均会得到另一个数。观察期越长，同一实例遇到至少一次崩溃的机会越大，所以 1 天与 28 天的数值之间没有直接可比性。
+计算时我们要注意它的聚合粒度：这个数要从整个观察期的去重数据一次算出，把每天的 Crash-Free Users 做算术平均会得到另一个数。观察期越长，同一实例遇到至少一次崩溃的机会越大，所以 1 天与 28 天的数值之间没有直接可比性。
 
 <!-- gracker-diagram: a207-10-period-dedup -->
 ![观察期去重与每日百分比平均的差别](../../assets/diagrams/ch20/a207-10-period-dedup.png)
@@ -496,7 +498,7 @@ Crashlytics 把一台设备上的一次应用安装视为一个 user。一个人
 
 #### Crash-Free Sessions
 
-再看会话口径的 Crash-Free Sessions：它表示观察期内没有因 fatal 结束的会话占比，公式用 1 减去受影响会话比例：
+再看按会话统计的 Crash-Free Sessions：它表示观察期内没有因 fatal 结束的会话占比，公式用 1 减去受影响会话比例：
 
 > Crash-Free Sessions = 1 −（发生 fatal 的去重会话数 ÷ 全部有效会话数）
 
@@ -509,7 +511,7 @@ Crashlytics 当前把冷启动视为新会话；应用进入后台至少 30 分�
 
 #### 启动失败率
 
-把 `Application.onCreate()` 到第一个 Activity `onResume()` 当作启动窗口，会漏掉 `Application.onCreate()` 之前的崩溃，也区分不了“界面出现”与“内容可用”。冷启动要新建进程，温启动（进程存在但 Activity 需要重建）里进程还在，热启动时 Activity 仍在内存；三类启动要分别建立启动尝试。做法是先记录启动里程碑，再为每次尝试记录互斥的终态：
+把 `Application.onCreate()` 到第一个 Activity `onResume()` 当作启动窗口，会漏掉 `Application.onCreate()` 之前的崩溃，也区分不了“界面出现”与“内容可用”。所以我们改为按启动尝试来记录：先记启动里程碑，再为每次尝试记录互斥的终态。冷启动要新建进程，温启动（进程存在但 Activity 需要重建）里进程还在，热启动时 Activity 仍在内存，所以冷、温、热三类启动要分别建立启动尝试。要记录的事件如下：
 
 - `first_frame_presented`：第一帧已经呈现的里程碑，提交渲染命令只是前一步，用户看到画面要以呈现为准；
 - `fully_drawn`：关键内容可用的成功终态，可与 `Activity.reportFullyDrawn()` 的语义对应；
@@ -530,7 +532,7 @@ API 35 起，[`ApplicationStartInfo`](https://developer.android.com/reference/an
 
 这两个 API 能把启动时间线补得更细，但进程内采集看不到自身启动前的所有故障，所以还要和 Android vitals、Crash 平台以及下次进程启动读取的退出记录互相补充。
 
-启动发布规则要避免照搬一个通用百分比。支付、导航等关键路径与内容浏览应用面临的风险不同；冷启动量、分阶段发布样本和历史波动也不同。目标应来自稳定版本基线和产品容忍度。
+启动发布规则，我们不建议照搬一个通用百分比：支付、导航等关键路径与内容浏览应用面临的风险不同，冷启动量、分阶段发布样本和历史波动也不同。目标应来自稳定版本基线和产品容忍度。
 
 #### 重复崩溃与 crash loop（启动后连续崩溃、用户难以进入应用）
 
@@ -577,13 +579,15 @@ User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应
 | User-perceived crash rate | 1.09% | 8% |
 | User-perceived ANR rate | 0.47% | 8% |
 
-达到或超过阈值属于 bad behavior，Play 可能降低应用在商店中的可见度，也可能在详情页显示警告，但都不保证每次发生；阈值口径与商店后果见前面的“Play 的口径和阈值”小节。Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。这些阈值是商店的质量门槛，不是团队 SLO（服务目标） 的推荐值。
+达到或超过阈值属于 bad behavior，Play 可能降低应用在商店中的可见度，也可能在详情页显示警告，但都不保证每次发生；评估窗口和商店后果见前面的“Play 的口径和阈值”小节：Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。这些阈值只管商店质量，团队 SLO（服务目标） 的目标值要另定。
 
 从这些商店阈值同样推不出 `100% - 1.09% = 98.91%` 这样的 Crashlytics Crash-Free Users 发布阈值，两边的故障范围、用户定义、采样范围和时间聚合均不相同。
 
 ### ANR 的观测数据源
 
 #### 四类数据源的比较
+
+看 ANR 时，我们手头的数据源有四类，各自能回答的问题不同：
 
 | 数据来源 | 能看到什么 | 不能据此断言什么 |
 |---|---|---|
@@ -624,7 +628,7 @@ fun registerAnrWarningCollector(
 
 #### 端侧采集的最小职责
 
-采集这一层，Java/Kotlin 未捕获异常交给 `Thread.UncaughtExceptionHandler` 记录。自定义处理器必须把异常继续传给安装前保存的默认处理器，并限制磁盘写入量：[`RuntimeInit.KillApplicationHandler`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java) 是这条链最后的终止步骤，吞掉默认处理会破坏系统 Crash 语义，也可能让 OOM profiling trigger 等能力拿不到预期信号。更完整的实现和故障边界见 [20.2 Java Crash、异常架构与线程堆栈分析](02-java-crash-exception-stack-analysis.md)。
+采集这一层，Java/Kotlin 未捕获异常交给 `Thread.UncaughtExceptionHandler` 记录。自定义处理器必须把异常继续传给安装前保存的默认处理器，并限制磁盘写入量：[`RuntimeInit.KillApplicationHandler`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java) 是这条链最后的终止步骤，吞掉默认处理会破坏系统 Crash 语义，也可能让 OOM profiling trigger 等能力拿不到预期信号。更完整的实现和致命路径上的限制见 [20.2 Java Crash、异常架构与线程堆栈分析](02-java-crash-exception-stack-analysis.md)。
 
 Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”并不够。Tombstone 是系统为 native crash 生成的现场记录，普通应用没有任意读取系统文件的权限。实际可用的数据有三类：自有信号处理器生成的 minidump（只保存必要崩溃上下文的小型文件）、Crash 平台 SDK 产物，以及 API 31+ 在 `ApplicationExitInfo` 中可能提供的 `REASON_CRASH_NATIVE` protobuf tombstone。Native 符号化必须按 ABI、版本和 Build ID 找到完全匹配的未裁剪符号，详见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
 
@@ -685,7 +689,7 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 
 先看告警规则怎么定。固定写死“上涨 20% 就停发”会同时产生两类错误：基线事件数很少时，新增一两个事件就可能触发大量告警；基线样本很大时，新增许多受影响用户也可能因为相对增幅不高而被放过。较稳健的规则通常组合四类信号：
 
-1. **绝对质量边界**：超过团队 SLO 或 Play 公布的不良行为阈值；
+1. **绝对超标**：超过团队 SLO 或 Play 公布的不良行为阈值；
 2. **相对回归**：同人群、同时间窗下显著差于稳定版本；
 3. **新问题组**：新出现的问题组命中启动、登录、支付等高风险路径；
 4. **重复失败**：出现 crash loop 或同一实例短时间多次 ANR。
@@ -755,7 +759,7 @@ Burn rate 表示当前坏事件比例相对允许比例的倍数。数值为 1�
 
 具体到服务端，我们要把海量 occurrence（单次原始故障报告）归入可解释的问题组，判断问题集中在哪些版本、设备或使用场景，再把线索交给合适的团队。本文所说的“归因”，指的就是寻找这些集中条件和候选责任模块；归因给出的是相关性，因果关系需要另外验证。
 
-动手之前先认清一个前提：聚合算法本身不属于 Android API，但输入数据受 `Throwable`、R8、debuggerd tombstone、`ApplicationExitInfo` 和构建产物的约束。忽略了它们，哈希做得再复杂，也只会稳定地产生错误分组。
+动手之前我们先认清一个前提：聚合算法本身不属于 Android API，但输入数据受 `Throwable`、R8、debuggerd tombstone、`ApplicationExitInfo` 和构建产物的约束。忽略了它们，哈希做得再复杂，也只会稳定地产生错误分组。
 
 ### 四个聚合对象
 
@@ -819,7 +823,7 @@ flowchart LR
 
 #### Java / Kotlin 的 mapping 与构建
 
-R8 混淆后的 `a.b.c` 只在对应构建中有意义。官方 [R8 retrace](https://developer.android.com/tools/retrace) 使用该构建的 `mapping.txt` 恢复类、方法和行号；mapping 每次构建可能被覆盖，发布系统要按不可变 artifact ID（构建产物标识）保存。
+回到流水线的第一步。R8 混淆后的 `a.b.c` 只在对应构建中有意义，所以官方 [R8 retrace](https://developer.android.com/tools/retrace) 也是拿该构建的 `mapping.txt` 来恢复类、方法和行号；mapping 每次构建可能被覆盖，发布系统要按不可变 artifact ID（构建产物标识）保存。
 
 artifact ID 至少包含：
 
@@ -834,11 +838,11 @@ retrace 的结果还可能一对多：Kotlin inline、协程状态机和 R8 优�
 
 #### Native 的 Build ID 与符号版本
 
-绝对 PC（program counter，程序计数器） 会受到 ASLR（地址空间布局随机化）影响；不同构建的函数布局也会变化。Native 符号化至少使用 ABI、模块路径、ELF Build ID（二进制构建标识） 与模块相对 PC。
+Native 这边，绝对 PC（program counter，程序计数器） 会受到 ASLR（地址空间布局随机化）影响，不同构建的函数布局也会变化，所以 Native 符号化至少要带上 ABI、模块路径、ELF Build ID（二进制构建标识） 与模块相对 PC。
 
 官方 [`ndk-stack` 文档](https://developer.android.com/ndk/guides/ndk-stack) 要求提供对应 ABI 的未裁剪库；[Native debug symbols 指南](https://developer.android.com/build/include-native-symbols) 说明 `SYMBOL_TABLE` 可恢复函数名，`FULL` 还能恢复文件和行号。
 
-把这些要求前移到发布流水线，逐项验证：
+我们把这些要求前移到发布流水线，逐项验证：
 
 
 - 每个随包交付的 `.so` 都有 Build ID；
@@ -905,7 +909,7 @@ if event.family == NATIVE_FATAL:
 
 #### Java 指纹的特征字段
 
-[`Throwable.java`](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/Throwable.java) 同时保存 message、cause、stack trace 和 suppressed exceptions。聚合只取 root cause（最底层原因异常）会丢掉外层 API 语义，只取最外层异常又可能把相同底层失败拆散。
+设计 Java 特征字段之前，我们先回到 `Throwable` 本身：[`Throwable.java`](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/Throwable.java) 同时保存 message、cause、stack trace 和 suppressed exceptions。聚合只取 root cause（最底层原因异常）会丢掉外层 API 语义，只取最外层异常又可能把相同底层失败拆散。
 
 结合 `Throwable` 的结构，更稳的 Java 特征包括：
 
@@ -922,7 +926,7 @@ if event.family == NATIVE_FATAL:
 
 #### Native 指纹的特征字段
 
-Native exact fingerprint 常用字段包括：
+转到 Native，exact fingerprint 常用字段包括：
 
 - signal 与 `si_code`；
 - crash thread 的模块、Build ID、函数和相对 PC；
@@ -950,7 +954,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 2. 只在组内筛出少量候选 issue；
 3. 比较有顺序的帧序列、cause 结构、稳定 message code 和场景；
 4. 达到高置信规则才自动合并，中间区域进入人工确认；
-5. 保存支持与反对合并的证据。
+5. 保存支持与反对合并的依据。
 
 帧集合的 Jaccard 相似度只计算两个集合的交并比，会丢失调用顺序；编辑距离计算把一条序列变成另一条所需的增删改次数，容易被很长的公共尾帧支配。可使用带位置衰减的 weighted LCS（加权最长公共子序列）、按帧类型加权的编辑距离，或把应用、关键库和公共框架帧分别计分。
 
@@ -1011,7 +1015,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 - 服务端 message 或远程配置改变；
 - 同一根因在新构建中换了失败表现。
 
-判断 introduced（首次引入） build（首次引入问题的构建）则要费一番功夫：结合各版本的实际使用量、旧构建故障率上界、代码差异、功能开关和复现证据。`git bisect` 是在提交历史中二分查找首次坏提交的工具，只适用于有稳定自动复现、明确 good/bad（正常/异常）边界且每个中间构建都可运行的情况；没有复现条件时，候选提交范围、代码所有权与发布变更只能提供调查线索。
+判断 introduced（首次引入） build（首次引入问题的构建）则要费一番功夫：结合各版本的实际使用量、旧构建故障率上界、代码差异、功能开关和复现结果。`git bisect` 是在提交历史中二分查找首次坏提交的工具，只适用于有稳定自动复现、明确的 good/bad（正常/异常）分界且每个中间构建都可运行的情况；没有复现条件时，候选提交范围、代码所有权与发布变更只能提供调查线索。
 
 
 #### 场景与 breadcrumb 的采集范围
@@ -1034,13 +1038,13 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 - 功能开关或页面 → 产品模块负责人；
 - 历史 issue：相同 family 的已确认责任团队。
 
-但别把顶部第一个应用帧当成根因：回调适配层、反射入口、序列化框架和公共基础库经常出现在顶部。分派器应从 cause 链、失败点、关键调用帧和模块依赖生成候选团队，并附上证据。
+但别把顶部第一个应用帧当成根因：回调适配层、反射入口、序列化框架和公共基础库经常出现在顶部。分派器应从 cause 链、失败点、关键调用帧和模块依赖生成候选团队，并附上依据。
 
-`git blame` 能说明某一行最近由哪次提交修改，谁引入了故障它回答不了，也不适合拿来自动创建个人责任工单。它可以附在 triage（初步分类与定级）页面；工单默认派给团队队列，证据冲突或命中多个团队时，交由稳定性团队复核分类。
+`git blame` 能说明某一行最近由哪次提交修改，谁引入了故障它回答不了，也不适合拿来自动创建个人责任工单。它可以附在 triage（初步分类与定级）页面；工单默认派给团队队列，依据冲突或命中多个团队时，交由稳定性团队复核分类。
 
 #### 工单状态与幂等
 
-工单的状态集合推荐这样定义：
+工单的状态集合，我们推荐这样定义：
 
 - `new`（新建）：新 issue，尚未确认；
 - `triaged`（已分类）：事件族、影响面和候选负责团队已确认；
@@ -1063,6 +1067,8 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 #### 每个 issue 的影响面与频率
 
+问题组分派出去之后还要持续跟踪趋势。我们先看按 issue 统计的几个指标：
+
 | 指标 | 用途 |
 |---|---|
 | 受影响安装实例日 / 活跃安装实例日 | 衡量日活影响面 |
@@ -1074,7 +1080,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 | variant entropy（变体分布熵）或 variant 数 | 判断事件是否从少数变体均匀扩散到更多变体，即 issue 内部是否正在变杂 |
 | symbolication completeness（符号化完整率） | 判断趋势变化是否来自符号缺失 |
 
-这一部分的指标同样可以拿来做告警：新增 issue、影响扩大、回归和 SLO 错误预算快速消耗都算触发条件，具体定义沿用前一部分的指标口径；规则必须带最小分母和持续时间。基线事件很少时，固定“相对上一观察期翻倍”很容易误报；只看固定绝对人数，又会漏掉分阶段发布早期样本少但比例很高的问题。
+这一部分的指标同样可以拿来做告警：新增 issue、影响扩大、回归和 SLO 错误预算快速消耗都算触发条件，具体定义沿用前一部分对各指标的定义；规则必须带最小分母和持续时间。基线事件很少时，固定“相对上一观察期翻倍”很容易误报；只看固定绝对人数，又会漏掉分阶段发布早期样本少但比例很高的问题。
 
 可组合四类信号：
 
@@ -1093,7 +1099,7 @@ issue 告警之后可以对同级通知设置静默期，但系统仍要持续�
 - 严重级别上升；
 - 新版本或新轨道开始受影响；
 - 进入 crash loop；
-- 原负责团队拒绝接单或证据指向另一模块；
+- 原负责团队拒绝接单或线索指向另一模块；
 - 修复后满足回归条件。
 
 MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowledge，平均响应确认时间）、缓解时间和验证时间都值得统计。目标值来自值班覆盖、发布能力和业务损失，不存在适用于所有团队的五分钟或二十四小时标准。
@@ -1108,7 +1114,7 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 - 解释两个 variant 可能同根因的依据与反证；
 - 从长 tombstone、ANR trace 中提取调查清单。
 
-边界也画在这里：直接改变原始事件归属、关闭 issue、认定某位开发者负责，或在缺少源码和构建依据时宣布 root cause，这些决定权都留在人手里。
+不交给模型的决定也写在这里：直接改变原始事件归属、关闭 issue、认定某位开发者负责，或在缺少源码和构建依据时宣布 root cause，这些决定权都留在人手里。
 
 #### 不可信输入的处理
 
@@ -1118,10 +1124,10 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 - 区分代码、系统字段和自由文本；
 - 把日志中的指令视为普通数据，防止 prompt（模型指令模板） injection（攻击者把指令藏进输入文本，诱导模型偏离既定任务）；
 - 按仓库与团队权限限制源码、工单和用户数据；
-- 记录模型版本、prompt 版本和检索证据 ID；
+- 记录模型版本、prompt 版本和检索依据的 ID；
 - 对输出执行 schema（字段结构与类型规则）校验。
 
-模型输出可以强制为下面的证据结构：
+模型输出可以强制为下面这样的结构：
 
 ```json
 {
@@ -1134,7 +1140,7 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 }
 ```
 
-输出里的 `confidence` 也只是该模型在当前标注集上给候选排序的分数，离客观概率还远。分派器仍要检查 mapping、Build ID、事件族和权限，缺少关键证据时保持待确认。
+输出里的 `confidence` 也只是该模型在当前标注集上给候选排序的分数，离客观概率还远。分派器仍要检查 mapping、Build ID、事件族和权限，缺少关键依据时保持待确认。
 
 
 #### 基于标注集的效果评估
@@ -1148,11 +1154,13 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 - 很相似但根因不同的 hard negatives（困难负样本）；
 - 多团队、第三方 SDK 和负责团队未知的事件。
 
-评估分别报告候选合并的精确率与召回率、负责团队 top-k（前 k 个候选中包含正确团队的比例） 命中率、摘要事实错误率、证据引用正确率和人工节省时间。测试集和检索库要避免同时收入同一 issue 的近重复样本，否则模型等于提前看过答案。
+评估分别报告候选合并的精确率与召回率、负责团队 top-k（前 k 个候选中包含正确团队的比例） 命中率、摘要事实错误率、依据引用的正确率和人工节省时间。测试集和检索库要避免同时收入同一 issue 的近重复样本，否则模型等于提前看过答案。
 
 评估通过也只是一时的：代码、R8、NDK、SDK 和模型升级后都可能产生漂移，也就是线上输入分布或模型表现逐渐偏离评估集。平时监控人工驳回率、拆分/合并率和各事件族质量，质量下降时恢复使用确定性指纹与人工分类。
 
 ### 上线前检查
+
+最后是一份上线前检查清单，我们逐项过一遍：
 
 1. 原始事件是否不可变，重传去重是否只依赖 `event_id`；
 2. Java mapping 与 Native 符号文件是否按不可变构建和 Build ID 保存并验证；
@@ -1163,9 +1171,9 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 7. 相似度合并是否有强约束、人工区间和防传递误合并；
 8. 归因表是否展示分母、置信区间、实际使用量、观察时间和采集完整率；
 9. first observed 是否被错误写成 introduced；
-10. CODEOWNERS、模块表和 `git blame` 是否只生成团队候选与证据；
+10. CODEOWNERS、模块表和 `git blame` 是否只生成团队候选与依据；
 11. 告警是否区分故障发生时间、服务端接收时间、分阶段发布和补传；
-12. AI 输入是否脱敏、防注入、按权限检索，输出是否带反证和缺失证据。
+12. AI 输入是否脱敏、防注入、按权限检索，输出是否带反证和缺失的依据。
 
 最后回到衡量标准：好的聚合系统不追求把 issue 数量压到尽可能少，它保留每次原始事件，谨慎合并有共同根因的报告，并让任何归因、分派和修复结论都能回到构建产物、堆栈与实际使用数据复查。
 
