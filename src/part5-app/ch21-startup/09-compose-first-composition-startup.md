@@ -4,8 +4,10 @@ chapter: '21.9'
 section: '21.9'
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: Compose BOM 2026.08.00 (Compose 1.12.0), AOSP AndroidX fixed commit 963bf914f78b389bdddef0da7f36bee19d897274; official docs checked 2026-10-25
+last_verified: '2026-12-12'
+last_verified_against: Compose BOM 2026.08.00 POM (Compose 1.12.0), AOSP AndroidX fixed commit 963bf914f78b389bdddef0da7f36bee19d897274; official docs checked 2026-12-12
+last_source_verified_at: '2026-12-12'
+last_idle_audit_at: '2026-12-12T18:39:49+08:00'
 confidence: medium-high
 tags:
 - compose
@@ -27,6 +29,12 @@ sources:
   path: platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/Recomposer.kt
 - type: official
   path: https://developer.android.com/topic/performance/baselineprofiles/overview
+- type: official
+  path: https://developer.android.com/develop/ui/compose/mental-model#dynamic
+- type: official
+  path: https://developer.android.com/develop/ui/compose/tooling/tracing
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.08.00/compose-bom-2026.08.00.pom
 - type: clippings-structure
   path: Clippings/Android 性能优化 - 原理：重新认识应用的速度优化.md
 - type: local
@@ -189,7 +197,7 @@ Startup Profile 是 Baseline Profile 中专门标记启动路径的规则子集�
 
 进入具体手段前，我们先看首屏根节点常见的无效工作有哪些：一次性创建未选中的标签页内容、构建折叠区域、为暂不可见弹窗准备完整 UI、同步格式化大集合，以及在页面根部读取与首屏无关的状态。
 
-对应的做法是把不可见且非必要的子树留在条件分支外，等业务状态或用户动作满足后再进入 composition。首帧应给出有意义的可见反馈，主要内容可用时再按业务定义上报 TTFD；拿空白壳层刻意压低 TTID 就走偏了。
+对应的做法是把不可见且非必要的子树放进受显示条件控制的分支内，仅在业务状态或用户动作满足条件时调用对应的 composable。条件未满足时，这部分子树不进入 composition；这种用 `if` 控制 UI 的方式见官方文档 [Dynamic content](https://developer.android.com/develop/ui/compose/mental-model#dynamic)。首帧应给出有意义的可见反馈，主要内容可用时再按业务定义上报 TTFD；拿空白壳层刻意压低 TTID 就走偏了。
 
 导航容器和页面预取的行为会随库版本及配置变化。组合与 UI owner、Snapshot、Lifecycle、资源和主线程调度都有关，所以页面组合只保留导航容器管理的那一套，用 Lifecycle observer（生命周期事件监听器） 自行驱动第二套是要避开的做法。若某次导航确有可测的首次进入延迟，应使用对应组件公开的预取能力，或在数据层预取可复用数据。
 
@@ -329,9 +337,11 @@ Macrobenchmark 会产出 system trace，也就是把系统与应用多个线程�
 4. 开启 Composition Tracing 后，把长段定位到具体 composable；
 5. 给业务数据准备、图片请求和路由解析增加低基数自定义 trace，也就是只使用少量、名称固定的事件标签，再与 Compose slice 对齐。
 
-本轮核对的 AndroidX 提交中存在 `Compose:initializeView`、`Recomposer:recompose`、`AndroidOwner:onMeasure`、`AndroidOwner:onLayout`、`AndroidOwner:draw` 等内部 slice。这些名称随 AndroidX 版本变化，属于实现细节，在公开 API 之外，每条 trace 里也未必齐全；所以分析脚本若依赖这些名称，必须与被测 Compose 版本一起维护。
+AndroidX 固定提交 `963bf914` 中存在 `Compose:initializeView`、`Recomposer:recompose`、`AndroidOwner:onMeasure`、`AndroidOwner:onLayout`、`AndroidOwner:draw` 等内部 slice。这些名称随 AndroidX 版本变化，属于实现细节，在公开 API 之外，每条 trace 里也未必齐全；所以分析脚本若依赖这些名称，必须与被测 Compose 版本一起维护。
 
 细粒度 composable 名称需要 `androidx.compose.runtime:runtime-tracing`，使用 Compose BOM 时，这项依赖无需单列版本。Android Studio 可以自动完成常规 system trace 配置；从终端手动采集时，还需要 `tracing-perfetto`、只用于测试构建的 `tracing-perfetto-binary`、名为 `track_event` 的 Perfetto 数据源和 `ENABLE_TRACING` 广播。Macrobenchmark 的完整 Composition Tracing 还要在测试模块加入 tracing 依赖，并传入 instrumentation 参数 `androidx.benchmark.fullTracing.enable=true`。`tracing-perfetto-binary` 会明显增大包体，发布生产包时应把它留在测试构建里。
+
+还要检查测量构建的 R8 规则。官方文档的 [APK size overhead](https://developer.android.com/develop/ui/compose/tooling/tracing#apk-size-overhead) 一节允许生产包用 `-assumenosideeffects` 移除 Compose compiler 插入的 tracing 调用及相关名称字符串。若测量包沿用了这些规则，添加 `runtime-tracing` 也无法恢复已移除的细粒度事件；需要采集这些事件时，应在测量构建中保留对应调用和字符串，并记录它与生产包的配置差异。
 
 细粒度 Compose tracing 怎么打开，取决于采集路径：在 `Application.onCreate()` 里调一个笼统的 `Trace.enable()`，或者假定 Android 15 到 Android 17 会自动打开它，都靠不住。具体是 Android Studio、Macrobenchmark 还是手动 Perfetto，详见 [§22.3 Compose Runtime Tracing](../ch22-rendering-practice/03-compose-compiler-modifier-diagnostics.md)。
 
@@ -378,8 +388,10 @@ Compose 首次组合只是启动首帧中的一个阶段：业务 composable 建
 - [AndroidX `Recomposer` 源码](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/Recomposer.kt)
 - [AndroidX `remember` 源码](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/Composables.kt)
 - [AndroidX `Box` 源码](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Box.kt)
-- [本轮 AndroidX 源码提交 `963bf914`](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274)
+- [AndroidX 源码固定提交 `963bf914`](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274)
 - [Compose BOM 与库版本映射](https://developer.android.com/develop/ui/compose/bom/bom-mapping)
+- [Compose BOM 2026.08.00 POM](https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.08.00/compose-bom-2026.08.00.pom)
+- [Thinking in Compose: Dynamic content](https://developer.android.com/develop/ui/compose/mental-model#dynamic)
 - [`ComposeViewContext` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/ComposeViewContext)
 - [Compose phases](https://developer.android.com/develop/ui/compose/phases)
 - [Compose performance](https://developer.android.com/develop/ui/compose/performance)
