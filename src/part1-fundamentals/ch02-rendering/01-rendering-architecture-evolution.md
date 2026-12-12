@@ -64,6 +64,8 @@ sources:
 - type: aosp
   path: frameworks/native/libs/gui/BufferQueueProducer.cpp
 - type: aosp
+  path: frameworks/native/libs/ui/GraphicBuffer.cpp (android-17.0.0_r1)
+- type: aosp
   path: frameworks/native/libs/gui/BufferQueueConsumer.cpp
 - type: aosp
   path: frameworks/native/libs/gui/include/gui/IGraphicBufferProducer.h (android-17.0.0_r1)
@@ -244,7 +246,7 @@ status: ready-for-review
 last_rework_at: '2026-10-20T09:39:58+08:00'
 last_deep_review_at: '2026-12-12T08:42:08+08:00'
 last_source_verified_at: '2026-12-12'
-verification_scope_note: '2026-12-12 核对 android-17.0.0_r1 GraphicsEnvironment 的 manifest ANGLE 偏好分支、设备/vendor API 门槛、选择优先级及加载前提示边界，并与官方 Vulkan/ANGLE 文档交叉核对；补明 Essential Tier、低内存和 ro.vendor.api_level < 202604 仅约束该请求分支。原样提取 queryAngleChoice 及两个 helper 的主机 JVM 探针通过 14 个用例，依赖与输入使用测试桩，不代表 Android 设备、驱动加载或 GPU 实测。另复核 RenderNode 字段、DrawFrameTask 解锁时序、HWUI 默认后端、Display 速度映射及 View layer 契约；历史里程碑、CDD 和 kernel 未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-10 核对 android-17.0.0_r1 Window 的 FrameMetrics 监听硬件渲染前提、回调内对象有效期与丢报告计数，以及 FrameTimeline.cpp 的 actual 起点回退、预测失效和 dropped 结束点；对照 Perfetto 官方文档修正多 Surface 时间线覆盖承诺，补明按 Layer、Prediction type、Present Type 和 On time finish 判读。另复核 FrameMetrics 指标端点、FLAG_JANK_API 与 IGraphicBufferProducer 的 dequeue fence 契约。未作设备或 GPU 实测，历史里程碑、CDD 与 kernel 结论未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-10 核对官方 ARR 概览及 android-17.0.0_r1 Composer3 的 DisplayConfiguration、VrrConfig、DisplayCommand 契约，修正将基础 VSync 周期与内容呈现间隔混同的解释；补明同一显示模式内的解耦、非 ARR 配置边界与 Perfetto 轨道判读。复核 FrameMetrics 指标端点、不可用返回值及 Display 建议帧率、速度映射查询契约。240 Hz/120 Hz 示例来自官方文档并校验换算，未作设备、面板或 GPU 实测；其余历史里程碑、兼容条款及 kernel 结论未逐项重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-09 核对 android-17.0.0_r1 Choreographer 的一次性 VsyncCallback、Looper 线程归属、FrameData/FrameTimeline 有效期和纳秒时基，并与官方回调契约交叉核对。用保持源码类实现不变的主机 JVM 探针验证回调外访问、数组浅拷贝和对象复用，补明异步处理应在回调内复制 long 值；该探针使用依赖桩和测试输入，不代表设备调度或 GPU 实测。另核对 FrameRateVelocityPoint 阈值示例和 Perfetto FrameTimeline 覆盖限制；未重新认证其余历史里程碑、兼容条款及 kernel 结论，status 保持 ready-for-review，confidence 维持 medium。2026-12-08 核对 Android 17 FrameMetrics 的 TOTAL_DURATION、GPU_DURATION 与 DEADLINE 端点，沿 CanvasContext 的 SurfaceStats 回调及无统计回退分支追踪 GPU 完成时间，修正把 GPU_DURATION 当作硬件执行时长或工作量的解释；补明不可用指标返回 -1 与 VSyncId 的 FLAG_JANK_API 条件。另复核 Display 的建议帧率参数、当前 Display 速度映射与重新查询契约，以及 Perfetto 的 Android 12 起始版本、SurfaceView 覆盖限制和 App actual timeline 结束点。其余条目保留既有核验范围，未作全篇逐项重新认证，confidence 维持 medium。2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
+verification_scope_note: '2026-12-12 核对 android-17.0.0_r1 GraphicBuffer 的 usage 包含关系与 protected 位一致性，以及 BufferQueueProducer 的 Consumer usage 合并、槽位等待、独立分配等待和新建 buffer 分支；修正 usage 变化必然重分配的表述，并标明该 tag 的 buffer reallocation 事件中 actual/requested 标签与参数来源相反。原样提取 needsReallocation 的主机 C++ 探针通过 1032 个测试用例，类包装与 usage 值为测试桩和输入，不代表实际分配、BufferQueue 并发、设备或 GPU 实测。历史里程碑、CDD 与 kernel 未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-12 核对 android-17.0.0_r1 GraphicsEnvironment 的 manifest ANGLE 偏好分支、设备/vendor API 门槛、选择优先级及加载前提示边界，并与官方 Vulkan/ANGLE 文档交叉核对；补明 Essential Tier、低内存和 ro.vendor.api_level < 202604 仅约束该请求分支。原样提取 queryAngleChoice 及两个 helper 的主机 JVM 探针通过 14 个用例，依赖与输入使用测试桩，不代表 Android 设备、驱动加载或 GPU 实测。另复核 RenderNode 字段、DrawFrameTask 解锁时序、HWUI 默认后端、Display 速度映射及 View layer 契约；历史里程碑、CDD 和 kernel 未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-10 核对 android-17.0.0_r1 Window 的 FrameMetrics 监听硬件渲染前提、回调内对象有效期与丢报告计数，以及 FrameTimeline.cpp 的 actual 起点回退、预测失效和 dropped 结束点；对照 Perfetto 官方文档修正多 Surface 时间线覆盖承诺，补明按 Layer、Prediction type、Present Type 和 On time finish 判读。另复核 FrameMetrics 指标端点、FLAG_JANK_API 与 IGraphicBufferProducer 的 dequeue fence 契约。未作设备或 GPU 实测，历史里程碑、CDD 与 kernel 结论未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-10 核对官方 ARR 概览及 android-17.0.0_r1 Composer3 的 DisplayConfiguration、VrrConfig、DisplayCommand 契约，修正将基础 VSync 周期与内容呈现间隔混同的解释；补明同一显示模式内的解耦、非 ARR 配置边界与 Perfetto 轨道判读。复核 FrameMetrics 指标端点、不可用返回值及 Display 建议帧率、速度映射查询契约。240 Hz/120 Hz 示例来自官方文档并校验换算，未作设备、面板或 GPU 实测；其余历史里程碑、兼容条款及 kernel 结论未逐项重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-09 核对 android-17.0.0_r1 Choreographer 的一次性 VsyncCallback、Looper 线程归属、FrameData/FrameTimeline 有效期和纳秒时基，并与官方回调契约交叉核对。用保持源码类实现不变的主机 JVM 探针验证回调外访问、数组浅拷贝和对象复用，补明异步处理应在回调内复制 long 值；该探针使用依赖桩和测试输入，不代表设备调度或 GPU 实测。另核对 FrameRateVelocityPoint 阈值示例和 Perfetto FrameTimeline 覆盖限制；未重新认证其余历史里程碑、兼容条款及 kernel 结论，status 保持 ready-for-review，confidence 维持 medium。2026-12-08 核对 Android 17 FrameMetrics 的 TOTAL_DURATION、GPU_DURATION 与 DEADLINE 端点，沿 CanvasContext 的 SurfaceStats 回调及无统计回退分支追踪 GPU 完成时间，修正把 GPU_DURATION 当作硬件执行时长或工作量的解释；补明不可用指标返回 -1 与 VSyncId 的 FLAG_JANK_API 条件。另复核 Display 的建议帧率参数、当前 Display 速度映射与重新查询契约，以及 Perfetto 的 Android 12 起始版本、SurfaceView 覆盖限制和 App actual timeline 结束点。其余条目保留既有核验范围，未作全篇逐项重新认证，confidence 维持 medium。2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part1-fundamentals/ch02-rendering/01-rendering-overview.md
@@ -579,11 +581,13 @@ BufferQueue 中常见的槽位状态为：
 
 双缓冲或三缓冲常被用来描述生产、消费和显示可以同时占用多个缓冲区，但 Android 的 BufferQueue 深度具有动态性：
 
-- Surface 尺寸、格式或 usage（缓冲区用途属性）改变会触发重新分配；
+- 所选 buffer 的尺寸、格式或 usage（缓冲区用途属性）不满足请求时，可能需要重新分配；
 - 最小未释放数量与 consumer 配置有关；
 - async（异步入队） / shared buffer（共享同一缓冲区） 等模式会改变规则；
 - dequeue/acquire 上限（分别对应 Producer 的 DEQUEUED buffer 和 Consumer 的 ACQUIRED buffer）会限制可并行持有的缓冲区；
 - fence 未完成时，槽位即使逻辑上可流转，也未必能安全复用。
+
+usage 是否满足请求要按位判断。Android 17 的 `dequeueBuffer()` 先合并 Consumer 的 usage；在尺寸、格式和 `layerCount` 均匹配时，[`GraphicBuffer::needsReallocation()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/ui/GraphicBuffer.cpp#234) 检查现有 usage 是否覆盖请求位，并要求 `USAGE_PROTECTED`（受保护内容用途位）一致。仅减少部分非 protected 用途位，并不必然重分配；仅凭 usage 数值变化，不能断定实际发生了分配。
 
 多一个可用缓冲区有时能减少生产者因暂时无槽位而停顿，但队列持续堆积也可能增加输入到显示的延迟。“三缓冲”对卡顿和延迟的净效果，我们要按队列状态逐帧看。
 
@@ -600,6 +604,10 @@ BufferQueue 中常见的槽位状态为：
 - Choreographer 检测 buffer stuffing（缓冲区持续积压）并调整恢复节奏。
 
 不同 Surface 类型、present mode（缓冲区如何排队与呈现的模式） 和 BufferQueue 配置都会改变行为；“多画的帧都会被丢掉”这类笼统说法，要放回这些具体条件下才能评判。
+
+排查长 `dequeueBuffer` 区间时，还要把槽位等待、分配等待与实际分配分开。Android 17 的 [`dequeueBuffer()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#508) 在没有空闲 buffer 且已有分配尚未完成时，会进入 `waitWhileAllocatingLocked()`；选定槽位后，也可能新建 `GraphicBuffer`。启用相应 trace 后可搜索 `waitWhileAllocatingLocked` 和 `buffer reallocation`，再对照 BufferQueue 槽位与调用栈，确认时间花在哪个分支。
+
+在该 tag 的 [`buffer reallocation` 事件](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#598) 中，`actual` 后打印的是本次请求参数，`requested` 后打印的是原 buffer 属性；这两个文本标签与参数含义相反。分析时要按参数来源辨认新旧属性，其他版本需重新核对。
 
 ### 6. BLAST：把窗口缓冲区与 SurfaceControl 事务对齐
 
@@ -842,7 +850,7 @@ Display present
 关注：
 
 - `DrawFrame` / `syncAndDrawFrame` 的同步等待；
-- dequeue 是否等待可用缓冲区；
+- dequeue 是否在等待可用缓冲区、等待正在进行的分配，或执行实际分配；
 - Skia 绘制与 `swapBuffers`；
 - GPU queue、GPU completion（完成时间）与相关 fence；
 - 资源上传、shader（GPU 着色程序）/pipeline（图形 API 的渲染状态与处理阶段组合） 编译和缓存抖动。
