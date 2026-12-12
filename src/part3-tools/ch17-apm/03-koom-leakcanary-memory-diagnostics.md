@@ -67,7 +67,7 @@ consolidated_from:
 
 # KOOM 与 LeakCanary 内存诊断
 
-LeakCanary 通过对象可达性和 Heap Dump 定位开发期 Java/Kotlin 泄漏；KOOM 是快手开源的内存诊断项目，面向受控线上样本补充泄漏、OOM（Out of Memory，内存耗尽）前兆和线程资源监控。KOOM 的 fork dump 尝试缩短父进程暂停，复制页、CPU、磁盘和 Hook 成本仍然存在，“低内存开销”的结论要等测量之后才有。两者的触发、证据和上传范围需要分别管理。
+LeakCanary 靠对象可达性和 Heap Dump 找出开发期的 Java/Kotlin 泄漏；线上受控样本里的泄漏、OOM（Out of Memory，内存耗尽）前兆和线程资源监控，则由快手开源的 KOOM 来补。KOOM 的 fork dump 想缩短的是父进程暂停，复制页、CPU、磁盘和 Hook 的成本都还在，“低内存开销”的结论要等测量之后才有。两者的触发时机、记录内容和上传范围，我们分开管理。
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核标签 `android17-6.18-2026-06_r39` / `android17-6.18-2026-06_r6`；LeakCanary `2.14` 与 `3.0-alpha-9`；KOOM master `df3b8c33f63ab1f23e814c19792314efb653deaf`（Maven 正式版 `2.2.2`）。
 
@@ -94,7 +94,7 @@ LeakCanary 回答的是一个具体问题：某个 Java/Kotlin 对象的生命�
 | `2.14` | 最新稳定版，tag 对应 commit <code>8d29638c<wbr>cf25e15d<wbr>84b0119b<wbr>6617f006<wbr>9bc0b2d8</code> | minSdk 14、compileSdk 34 | 作为常规 Debug / QA 默认选择 |
 | <code style="white-space:nowrap">3.0-alpha-9</code> | 2026-06-25 发布的预览版，tag 对应 commit <code>bac94a74<wbr>fa87ed80<wbr>7c31a42b<wbr>4d495bbf<wbr>dcede33a</code> | minSdk 26、compileSdk 35 | 只在隔离分支评估 heap growth 等新能力 |
 
-Maven Central 把 `3.0-alpha-9` 标成 latest/release，说的只是仓库元数据里的最新产物，alpha 不会因此变成稳定版。当前 main 的 `eb60b0be53732aa016c79b7774b497770ad1e4f3`（2026-10-21）也不是下文固定的 2.14 tag。2.14 没有以 compileSdk 37 构建；“源码路径在 Android 17 仍存在”和“API 37 真机通过回归”是不同证据。
+Maven Central 把 `3.0-alpha-9` 标成 latest/release，说的只是仓库元数据里的最新产物，alpha 不会因此变成稳定版。当前 main 的 `eb60b0be53732aa016c79b7774b497770ad1e4f3`（2026-10-21）也不是下文固定的 2.14 tag。2.14 没有以 compileSdk 37 构建。所以“源码路径在 Android 17 仍存在”和“API 37 真机通过回归”是两回事，我们要分开看。
 
 稳定版最小接入只需要把完整能力放进 debug build variant（Gradle 构建变体）：
 
@@ -393,7 +393,7 @@ Library Leak 按影响处理：
 `referenceMatchers` 会改变分类和路径搜索，与“不 dump”是两回事。2.14 默认 instrumentation reporter 在分析成功时对 Application Leak 抛出断言错误，Library Leak 和 unreachable object 仅记录日志；若得到 `HeapAnalysisFailure`，它也会抛出分析异常。错误的 matcher 可能让应用泄漏用例误判为通过；这也是例外规则必须评审、注明期限并定期删除的原因。
 
 
-### Android 17 / API 37 验证边界
+### Android 17 / API 37 的验证范围
 
 在 `android-17.0.0_r1` 里，`android.os.Debug.dumpHprofData(String)` 仍是公开方法，内部继续调用 `VMDebug.dumpHprofData()`。LeakCanary 2.14 的默认 `AndroidDebugHeapDumper` 直接使用这条 API，这条 dump 路径没有解析 ART 私有 C++ 符号。3.0-alpha-9 已重组模块，实际 core sources 中没有这个同名类，2.14 的类名和完整流程套用到它身上会出错；此处流程和示例固定按 2.14 解释。
 
@@ -406,14 +406,14 @@ platform 源码也保留了 2.14 `ServiceWatcher` 所依赖的字段和停止消
 
 这验证的只是 AOSP tag（Android 开源代码的一份固定版本快照） 的结构，反射调用依然没有兼容承诺。我们的 API 37 验收至少覆盖 Activity、AndroidX Fragment view、ViewModel、root view、Service、前后台阈值、通知权限、heap dump、Shark 分析和结果页；Service 要单列 watcher 安装日志。
 
-本次检查了 2.14 的 `leakcanary-android`、`leakcanary-android-core`、`leakcanary-object-watcher-android-core`、instrumentation AAR，以及 3.0-alpha-9 的 android/core 两个 AAR，这些归档内没有 `.so`。这个结论只覆盖所列产物；顶层 android AAR 很小，要替整个传递依赖图或最终 App 宣告 16 KB 兼容，还得把完整安装包中的所有 native 依赖逐一查过。
+本次我们检查了 2.14 的 `leakcanary-android`、`leakcanary-android-core`、`leakcanary-object-watcher-android-core`、instrumentation AAR，以及 3.0-alpha-9 的 android/core 两个 AAR，这些归档内没有 `.so`。这个结论只覆盖所列产物。顶层 android AAR 很小，要替整个传递依赖图或最终 App 宣告 16 KB 兼容，还得把完整安装包中的所有 native 依赖逐一查过。
 
 `android17-6.18-2026-06_r6` 这类 GKI（Generic Kernel Image，通用内核镜像）/kernel 构建版本也不适合拿来判断 LeakCanary 兼容性，它与这里使用的公开 Java API 没有直接版本绑定。被测 App 要分开看：自带的 native 库仍要独立检查 16 KB 对齐；malloc、GPU、驱动或 native cache 上涨，也不会因为 Java Hprof 可分析就得到完整根因。
 
 2.14 用 compileSdk 34 构建，3.0-alpha-9 用 compileSdk 35 构建。它们可以被 API 37 App 依赖，但上游并未因此覆盖 targetSdk 37、OEM ROM 和 API 37 全套回归；我们仍要在自己的 compileSdk/targetSdk 37 internal 变体上保留上述测试集。
 
 
-### Release 边界：计数、分析和上传是三件事
+### Release 依赖的计数、分析和上传
 
 生产包选依赖，光看 artifact 名称是不够的：
 
@@ -510,7 +510,7 @@ Rule 只在测试主体成功时执行。它和 `ActivityScenarioRule` 的内外
 <!-- gracker-diagram: ch17-03-17-rule-order -->
 ![Activity rule 两侧的检查对象不同](../../assets/diagrams/ch17/ch17-03-17-rule-order.png)
 
-图：规则嵌套决定断言在Activity teardown之前或之后；包装helper可覆盖两侧。 仅成功测试主体触发检查；跨测试清理记录用于隔离，不能代替业务解绑。
+图：规则嵌套决定断言在Activity teardown之前或之后；包装helper可覆盖两侧。 仅成功测试主体触发检查；跨测试清理记录用于隔离，业务解绑仍要业务代码自己做。
 
 CI 可以按执行成本分三层；这里既要求符合规则的 Application Leak 让任务失败，也要保留 dump/分析错误的失败状态：
 
@@ -552,16 +552,16 @@ CI 可以按执行成本分三层；这里既要求符合规则的 Application L
 
 KOOM 是快手开源的内存专项工具，沿三条路径诊断：Java heap 归 ART 管，native heap 来自 C/C++ 等本地代码的申请，thread 关注线程资源的生命周期；其中 PSS 是按比例分摊共享页后的进程内存，RSS 是进程当前驻留的物理内存。我们先看它适合接手的场景：已经由 OOM、PSS/RSS 或线程数趋势确认的内存问题。启动慢、网络慢或列表卡顿还没有明确的内存线索时，先把原因弄清楚，再决定要不要接 KOOM。
 
-截至 2026-10-26，[Maven Central 元数据](https://repo.maven.apache.org/maven2/com/kuaishou/koom/koom-java-leak/maven-metadata.xml)中的最新正式版本仍是 `2.2.2`，最后更新时间为 2024-04-16；KOOM `master` 的 `VERSION_NAME` 已写为 `2.2.3`，该值尚未发布到 Maven Central。当前 `master` 顶部提交（HEAD）仍是 2026-01-12 的 [`df3b8c33f63ab1f23e814c19792314efb653deaf`](https://github.com/KwaiAppTeam/KOOM/commit/df3b8c33f63ab1f23e814c19792314efb653deaf)，构建配置使用 compileSdk 34、targetSdk 30、AGP（Android Gradle Plugin） 7.1.0。compileSdk 决定编译时可见的 API，targetSdk 决定系统采用哪组兼容行为；把这些配置和上游工程构建成功加在一起，也证明不了 Android 17 运行兼容。
+截至 2026-10-26，[Maven Central 元数据](https://repo.maven.apache.org/maven2/com/kuaishou/koom/koom-java-leak/maven-metadata.xml)中的最新正式版本仍是 `2.2.2`，最后更新时间为 2024-04-16；KOOM `master` 的 `VERSION_NAME` 已经写成 `2.2.3`，但这个值还没有发布到 Maven Central。当前 `master` 顶部提交（HEAD）仍是 2026-01-12 的 [`df3b8c33f63ab1f23e814c19792314efb653deaf`](https://github.com/KwaiAppTeam/KOOM/commit/df3b8c33f63ab1f23e814c19792314efb653deaf)，构建配置使用 compileSdk 34、targetSdk 30、AGP（Android Gradle Plugin） 7.1.0。compileSdk 决定编译时可见的 API，targetSdk 决定系统采用哪组兼容行为；这两项配置加上上游工程能构建成功，仍然说明不了它能在 Android 17 上运行。
 
 更关键的限制写在源码里：
 
-- `DefaultInitTask` 把 `CommonConfig.sdkVersionMatch` 配为 API 21～36；`OOMMonitor` 和 `ForkJvmHeapDumper.dump()` 都读这个可配置布尔值，默认初始化路径会拒绝 API 37。它不是 dumper 内部独立硬编码的 API 上限；`CommonConfig.Builder` 该值默认 false，自定义配置可覆盖，设成 true 也不证明私有 ABI 兼容。
+- `DefaultInitTask` 把 `CommonConfig.sdkVersionMatch` 配为 API 21～36；`OOMMonitor` 和 `ForkJvmHeapDumper.dump()` 读的都是这个可配置布尔值，默认初始化路径因此拒绝 API 37。这个上限来自公共配置，dumper 内部没有另外硬编码一份；`CommonConfig.Builder` 该值默认 false，自定义配置可以覆盖，但设成 true 也说明不了私有 ABI 已经兼容。
 - `ThreadMonitor` 的版本门放行 API 27～34，并调用名为 `isArm64()` 的检查：实际条件拒绝 `SDK_INT <= O`（API 26）或高于 API 34，错误提示中的“P 以下”与这个下界不符。模块 README 写的“Android N+”只是说法，实际范围以这份实现为准；版本门放行后仍要运行验证。
 - `LeakMonitor` 检查 API 24+ 和同一个 `isArm64()`，没有 API 上限。该 helper 把 `VMRuntime.is64Bit() == true` 或 `Unsafe.addressSize() == 8` 直接映射为 ARM64，所以 64 位 x86 也可能被误认；实际 2.2.2 native/thread AAR 仅含 arm64-v8a `.so`。采用方须核对当前进程 ISA、打包 ABI 和加载结果；helper 返回 true，离“API 37/arm64 可用”的证明还有距离。
 - Maven `2.2.2` 的发布时间早于上游 2025 年的 Android 15 fast dump 修改和 2025-10-21 的 16 KB page-size 修改，这两批改动算不进正式产物。
 
-所以，在 Android 17 项目里，`2.2.2` 当不了直接接入的生产依赖；当前 `master` 也要按实际启用模块处理配置门、私有实现兼容与最终制品，分别验收后再发布。采用方要维护自己的 source fork（从官方源码派生的自有分支），并按启用模块分别验证：Java fast dump 依赖 ART 私有符号，native leak 依赖平台内部的 `libmemunreachable` 和函数 Hook，thread leak 依赖 pthread Hook，所有随包 `.so` 还要通过 16 KB ELF 加载段对齐检查。没有这项维护预算，就优先保留系统退出记录、本地 Profiler/Perfetto 和 LeakCanary，暂不把 KOOM 加进生产依赖。
+所以在 Android 17 项目里，`2.2.2` 当不了直接接入的生产依赖；当前 `master` 也要按实际启用的模块，把配置门、私有实现兼容和最终制品分别验收后再发布。采用方因此要维护自己的 source fork（从官方源码派生的自有分支），并按启用模块分别验证：Java fast dump 依赖 ART 私有符号，native leak 依赖平台内部的 `libmemunreachable` 和函数 Hook，thread leak 依赖 pthread Hook，所有随包 `.so` 还要通过 16 KB ELF 加载段对齐检查。没有这项维护预算，我们就先保留系统退出记录、本地 Profiler/Perfetto 和 LeakCanary，暂不把 KOOM 加进生产依赖。
 
 
 ### 三个模块分别看什么
@@ -574,7 +574,7 @@ KOOM 是快手开源的内存专项工具，沿三条路径诊断：Java heap �
 | `koom-native-leak` | 被 Hook 的 app `.so` 中尚未释放的 native 分配块 | Hook 分配/释放函数，将活跃分配与 `libmemunreachable` 结果求交集，产出大小、线程、相对地址和 so 名 | API 24+、意图 arm64；位宽 helper 不能精确辨别 ISA；依赖私有库与文本格式，API 37 待验证 |
 | `koom-thread-leak` | 已退出、却没有 `detach` 或 `join` 的 joinable pthread | Hook `pthread_create`、`pthread_detach`、`pthread_join`、`pthread_exit`，延迟上报创建栈和生命周期时间 | 源码版本门放行 API 27～34、意图 arm64；同样需独立核验 ISA；不能识别仍然活着的 `WAITING` 线程或无界线程池 |
 
-joinable pthread 是 POSIX 线程，必须由另一个线程调用 `pthread_join` 才能回收资源；调用 `pthread_detach` 后，系统会在它退出时自动回收。回到工具分工：普通内存指标回答“进程用了多少”，KOOM 尝试回答“什么对象、分配或线程生命周期值得怀疑”，Android Studio Profiler 和 Perfetto 适合观察时间线、内存分区与复现过程，LeakCanary 则专注可复现的 Java/Kotlin 对象保留。四类工具各自证明各自的范围，互相替换不了。
+joinable pthread 是 POSIX 线程，必须由另一个线程调用 `pthread_join` 才能回收资源；调用 `pthread_detach` 后，系统会在它退出时自动回收。回到工具分工：普通内存指标回答“进程用了多少”，KOOM 尝试回答“什么对象、分配或线程生命周期值得怀疑”，Android Studio Profiler 和 Perfetto 适合观察时间线、内存分区与复现过程，LeakCanary 则专注可复现的 Java/Kotlin 对象保留。四类工具各回答各的问题，谁也替换不了谁。
 
 
 ### Java heap：触发条件与常见误读
@@ -591,14 +591,14 @@ joinable pthread 是 POSIX 线程，必须由另一个线程调用 `pthread_join
 | <code>FastHugeMemory<wbr>OOMTracker</code> | heap 使用率超过 90%，或已有上次样本时，使用量增长超过 350000 KiB（约 341.8 MiB） | 立即触发 |
 | <code>PhysicalMemory<wbr>OOMTracker</code> | 设备可用内存比例低于 5% 等区间 | 不会；当前实现只写日志，`return true` 已被注释 |
 
-这套触发器里没有“连续 GC 后仍存活”的独立条件，PSS/RSS 阈值也不会直接触发 dump；PSS、RSS 和 VSS（Virtual Set Size） 只是进入运行信息和报告，其中 VSS 表示进程虚拟地址空间总量。我们读报告时，先分清哪些字段只是在记录状态，哪些参与了触发判断。
+这组触发器里没有“连续 GC 后仍存活”这样的独立条件，PSS/RSS 阈值也不会直接触发 dump；PSS、RSS 和 VSS（Virtual Set Size） 只是进入运行信息和报告，其中 VSS 表示进程虚拟地址空间总量。所以我们读报告时，先分清哪些字段只是在记录状态，哪些参与了触发判断。
 
 
-进程进入后台时，应用生命周期的 `ON_STOP` 事件会停掉轮询，回到前台后才恢复；执行分析的 Android Service 也会等进程回到前台。每个监控进程生命周期最多发起一次自动 dump 尝试，非 debug 构建还配置了“每版本 5 次、首个 15 天内”的分析额度。注意源码是在次数已经 `> 5` 时才拒绝，计数恰好为 5 时仍可能再分析一次。接入方若要求严格上限，需要自己修正这个判断；命中期限或次数限制后，监控循环结束，本次不再生成 Hprof。计数发生在调用分析 Service 之前，与“成功分析份数”是两个概念。
+进程进入后台时，应用生命周期的 `ON_STOP` 事件会停掉轮询，回到前台后才恢复；执行分析的 Android Service 也会等进程回到前台。每个监控进程生命周期最多发起一次自动 dump 尝试，非 debug 构建还配置了“每版本 5 次、首个 15 天内”的分析额度。读这段源码时留意：次数已经 `> 5` 时才拒绝，计数恰好为 5 时仍可能再分析一次；接入方若要求严格上限，需要自己修正这个判断。命中期限或次数限制后，监控循环结束，本次不再生成 Hprof。另外，计数发生在调用分析 Service 之前，它和“成功分析份数”是两个概念。
 
-版本前缀来自配置的 [`versionNameInvoker`](https://github.com/KwaiAppTeam/KOOM/blob/df3b8c33f63ab1f23e814c19792314efb653deaf/koom-monitor-base/src/main/java/com/kwai/koom/base/MonitorBuildConfig.kt)；`DefaultInitTask` 的示例值是常量 `1.0.0`，接入方必须改为自己的版本标识，才能按预期分隔额度。15 天窗口从该前缀下首次写入 `first_analysis_time` 起算，不能直接当安装时间或成功分析时间用。
+版本前缀来自配置的 [`versionNameInvoker`](https://github.com/KwaiAppTeam/KOOM/blob/df3b8c33f63ab1f23e814c19792314efb653deaf/koom-monitor-base/src/main/java/com/kwai/koom/base/MonitorBuildConfig.kt)；`DefaultInitTask` 的示例值是常量 `1.0.0`，接入方必须改成自己的版本标识，才能按预期分隔额度。15 天窗口从该前缀下首次写入 `first_analysis_time` 起算；这个字段记的只是首次写入的时刻，安装时间、成功分析时间得另外去查。
 
-这些默认值是上游策略，换一个应用未必安全。业务接入至少还要加上远程开关、按设备能力分组、随机采样、交互状态、剩余磁盘、电量和两次采集之间的冷却时间；同样是 90%，在 128 MB heap 和 512 MB heap 的进程里含义不同，单看比例也区分不了有意保留的图片缓存和失控增长。
+这些默认值是上游策略，换一个应用未必安全。我们接入时至少还要加上远程开关、按设备能力分组、随机采样、交互状态、剩余磁盘、电量和两次采集之间的冷却时间。同样是 90%，在 128 MB heap 和 512 MB heap 的进程里含义不同；单看比例，也分不清有意保留的图片缓存和失控增长。
 
 
 #### fork dump 的停顿与资源开销
@@ -608,14 +608,14 @@ KOOM fast dump 的基本顺序是暂停 ART、调用 `fork()`、恢复父进程�
 <!-- gracker-diagram: ch17-03-22-fork-and-cow -->
 ![父进程恢复与子进程 dump 的资源关系](../../assets/diagrams/ch17/ch17-03-22-fork-and-cow.png)
 
-图：ART暂停后fork，父进程恢复，子进程写Hprof；后续写共享页可能增加物理内存。 COW不代表零内存开销；私有符号、布局与线程状态必须按目标系统验证。
+图：ART暂停后fork，父进程恢复，子进程写Hprof；后续写共享页可能增加物理内存。 COW省下的是创建瞬间的整堆复制，后续开销仍在；私有符号、布局与线程状态必须按目标系统验证。
 
-这一实现不属于公开 Android SDK：`koom-fast-dump` 按 mangled name 从 `libart.so` 解析 `art::ScopedSuspendAll`、`art::gc::ScopedGCCriticalSection`、ART 锁和 `art::hprof::DumpHeap` 等私有符号，并用预留字节模拟部分对象布局。固定 A17 的 `DumpHeap` 仍有对应三参数实现，但符号存在并不保证导出、可解析、函数类型、对象布局或线程状态安全。API 37 必须逐项验证；覆盖默认公共配置门只会跳过策略检查。
+这一实现用的是公开 Android SDK 之外的东西：`koom-fast-dump` 按 mangled name 从 `libart.so` 解析 `art::ScopedSuspendAll`、`art::gc::ScopedGCCriticalSection`、ART 锁和 `art::hprof::DumpHeap` 等私有符号，并用预留字节模拟部分对象布局。固定 A17 的 `DumpHeap` 仍有对应三参数实现，但符号在只是第一步：它是否导出、能否解析，函数类型、对象布局和线程状态是否安全，API 37 上都要逐项验证；把默认公共配置门覆盖掉，也只是跳过了策略检查。
 
-自动路径还有几处独立的失败点：`mHasDumped = true` 发生在实际 dump 前，调用方忽略 `dump()` 的布尔返回值，之后 `sleep(1000)` 也不是 `fsync()` 或持久化保证。`startAnalysisService()` 会拒绝并删除零长度文件，非零文件能过这一关，却未必是有效 Hprof；native `ResumeAndWait()` 只检查子进程正常退出，退出码 0 要靠接入方验收。接入方应分别验收返回值、退出状态、文件完整性、分析结果与失败后是否允许重试。
+自动路径上还有几处彼此独立的失败点，我们按一次 dump 的先后看。`mHasDumped = true` 发生在实际 dump 之前，调用方又忽略 `dump()` 的布尔返回值，之后的 `sleep(1000)` 也只是休眠，和 `fsync()` 或持久化保证是两回事。到了 `startAnalysisService()` 这一步，零长度文件会被拒绝并删除，非零文件能过这一关，却未必是有效 Hprof；native `ResumeAndWait()` 只检查子进程正常退出，退出码 0 要靠接入方验收。所以接入方应分别验收返回值、退出状态、文件完整性、分析结果，以及失败之后是否允许重试。
 
 <!-- gracker-diagram: ch17-03-23-dump-attempt-results -->
-![dump 尝试、文件与分析成功不能合并](../../assets/diagrams/ch17/ch17-03-23-dump-attempt-results.png)
+![dump 尝试、文件与分析成功分别核验](../../assets/diagrams/ch17/ch17-03-23-dump-attempt-results.png)
 
 图：一次自动尝试还要分别核验返回值、子进程退出、文件完整性和Shark结果。 源码忽略dump布尔值，sleep不是fsync；非零文件也可能损坏。
 
@@ -628,40 +628,40 @@ KOOM fast dump 的基本顺序是暂停 ART、调用 `fork()`、恢复父进程�
 
 #### 报告能回答什么
 
-上游 `HeapReport` 的 `RunningInfo` 包含 JVM 最大/已用内存、VSS/PSS/RSS、线程数、FD 数及列表，以及 SDK、厂商、机型、应用版本、当前页面、使用时长、设备总内存/可用内存和触发原因。`GCPath` 保存 GC Root、引用路径、实例数、泄漏原因，以及按引用链计算的 SHA-1 摘要；另外还有类实例统计和可疑对象信息。`RunningInfo` 多数是字符串；分析 Service 把 PSS/RSS/VSS 换算为以 1024 为基数的 MiB 后拼上 `mb`；下文协议统一用 KiB，这些字符串要先完成换算再用。
+读报告时先认清几组字段。上游 `HeapReport` 的 `RunningInfo` 包含 JVM 最大/已用内存、VSS/PSS/RSS、线程数、FD 数及列表，以及 SDK、厂商、机型、应用版本、当前页面、使用时长、设备总内存/可用内存和触发原因。`GCPath` 保存 GC Root、引用路径、实例数、泄漏原因，以及按引用链计算的 SHA-1 摘要；另外还有类实例统计和可疑对象信息。用的时候留意单位：`RunningInfo` 多数是字符串，分析 Service 把 PSS/RSS/VSS 换算为以 1024 为基数的 MiB 后拼上 `mb`；下文协议统一用 KiB，这些字符串要先完成换算再用。
 
-引用链只是从 GC Root 到可疑对象的路径，单凭它还定不了“对象已经泄漏”：静态单例保留已销毁 `Activity` 通常证据很强，仍在执行的异步任务、合法缓存和进程级对象则要结合生命周期再判断。修复后我们在同一路径上重复进入和退出页面，配合 LeakCanary 或 Profiler 确认对象数量回落，再观察小比例发布（常称灰度）中同一摘要的样本是否下降。
+引用链只是从 GC Root 到可疑对象的路径，单凭它还定不了“对象已经泄漏”。静态单例保留已销毁 `Activity`，通常很能说明问题；仍在执行的异步任务、合法缓存和进程级对象，就要结合生命周期再判断。修复后我们在同一路径上重复进入和退出页面，配合 LeakCanary 或 Profiler 确认对象数量回落，再观察小比例发布（常称灰度）中同一摘要的样本是否下降。
 
 `OOMFileManager.isSpaceEnough()` 只要求大约 1.2 MiB 可用空间，远低于真实 Hprof 可能需要的容量。生产接入要按“预计 Hprof 大小 + 分析临时文件 + 安全余量”计算配额，并设置单文件上限、目录总量、过期清理和失败退避（失败次数越多，下一次重试等待越久）。上游这项轻量检查，当不成完整的磁盘保护。
 
 ### Native leak：候选来自两份数据的交集
 
-Native 模块先用 xhook 改写目标 `.so` 的 PLT（Procedure Linkage Table，共享库调用外部函数时使用的跳转表），拦截 `malloc`、`realloc`、`calloc`、`memalign`、`posix_memalign` 和 `free`，维护仍未释放的分配记录。检查时再加载 `libmemunreachable.so`（Android 平台内部的 native 不可达内存分析库），解析私有的 `GetUnreachableMemoryString(bool, size_t)` 符号，从文本输出里提取不可达地址；它用 `GetUnreachableMemoryString(false, 1024)` 请求有上限的结果，再匹配起始地址相同、或完整落在不可达区间内的跟踪分配。A17 实现会折叠关联项、排序并限制结果条目，1024 不是“完整扫描全堆只会有 1024 个泄漏”的保证。
+Native 模块要准备两份数据。一份是 Hook 记下的活跃分配：先用 xhook 改写目标 `.so` 的 PLT（Procedure Linkage Table，共享库调用外部函数时使用的跳转表），拦截 `malloc`、`realloc`、`calloc`、`memalign`、`posix_memalign` 和 `free`，维护仍未释放的分配记录。另一份是系统的不可达内存结果：检查时再加载 `libmemunreachable.so`（Android 平台内部的 native 不可达内存分析库），解析私有的 `GetUnreachableMemoryString(bool, size_t)` 符号，从文本输出里提取不可达地址；它用 `GetUnreachableMemoryString(false, 1024)` 请求有上限的结果。两份数据再按地址匹配，起始地址相同、或完整落在不可达区间内的跟踪分配会被挑出来。A17 实现会折叠关联项、排序并限制结果条目，所以 1024 这个数并不表示“完整扫描全堆只会有 1024 个泄漏”。
 
-这套做法有几条限制要记住：
+这套做法有几条限制，我们逐条看：
 
 1. PLT Hook 只覆盖实际经过被 Hook 入口的分配；自定义 allocator（内存分配器）、静态绑定、直接 `mmap`（创建内存映射）、GPU/驱动内存和未选中的 `.so` 都在范围外。
 2. 从当前 root 集看已经不可达，比“暂时没有业务引用”更接近泄漏，但扫描时机、库内部缓存和对象生命周期仍可能制造候选；修复结论仍要多轮趋势或可控复现来支撑。
 3. `libmemunreachable` 是平台内部组件，Android 17 对应源码 [`system/memory/libmemunreachable@android-17.0.0_r1`](https://android.googlesource.com/platform/system/memory/libmemunreachable/+/refs/tags/android-17.0.0_r1) 仍包含相关能力；但应用进程自行 `dlopen`（运行时加载共享库）、解析 C++ 符号并依赖输出文本格式，这些都没有 SDK 稳定性保证。
 4. 未开启本地符号化时，KOOM 的栈帧主要提供 `rel_pc`（相对程序计数器地址） 与 `soName`。服务端必须按应用版本、ABI 和 Build ID（标识一次 native 构建的 ID） 保存未执行 strip、仍含调试符号的准确文件——构建对不上，地址就可能被解析到错误函数。
 
-还要注意候选会被消费：`GetLeakAllocs()` 将匹配项加入结果后立即 `UnregisterAlloc()`，删除的是 KOOM 跟踪记录，没有对真实分配执行 `free()`。所以同一块内存下一轮不再上报，要另行确认是否真的释放；候选数量也只是本轮匹配到的存量。
+还有一点容易漏看：候选是会被消费掉的。`GetLeakAllocs()` 把匹配项加入结果后立即 `UnregisterAlloc()`，删掉的只是 KOOM 的跟踪记录，真实分配并没有被 `free()`。所以同一块内存下一轮不再上报，我们要另行确认它是否真的释放；候选数量也只是本轮匹配到的存量。
 
 <!-- gracker-diagram: ch17-03-24-native-intersection-consumption -->
 ![两份候选输入与跟踪记录消费](../../assets/diagrams/ch17/ch17-03-24-native-intersection-consumption.png)
 
 图：系统有界不可达结果与Hook活跃记录匹配，输出候选后移除跟踪项。 输出会折叠与截断；跟踪项删除不是free，报告数量不是完整泄漏存量。
 
-以“每次播放后 RSS 上升 20 MiB”为假设排查场景，这个数值不是实测结果。限定播放器 `.so` 并准备对应符号后，按创建栈找候选；停止播放、销毁实例并等待回收，再使用独立的分配/释放统计、RSS 分区和新采集批次验证。跟踪项被消费后下一轮不再出现，属正常现象；修复是否成功，看的是独立统计和新批次的结果。
+换成一个假设的排查场景来看：“每次播放后 RSS 上升 20 MiB”，这个数值不是实测结果。我们先限定播放器 `.so` 并准备对应符号，按创建栈找候选；然后停止播放、销毁实例并等待回收，再用独立的分配/释放统计、RSS 分区和新采集批次验证。跟踪项被消费后，下一轮不再出现，属正常现象；修复是否成功，看的是独立统计和新批次的结果。
 
 `LeakMonitorConfig` 还提供分配大小门槛、目标/忽略 `.so`、默认 300 秒扫描周期和本地符号化开关；上游配置注释要求生产环境的扫描间隔不低于 300 秒。周期检测走 `LeakMonitor.call()`；这个方法已弃用，源码推荐业务使用 `checkLeaks()`。
 
-两条路径的门槛行为并不一致。阈值大于 0 且已分配 native heap 大于 `nativeHeapAllocatedThreshold` 时，`call()` 提前返回，判断方向与配置注释相反；手动 `checkLeaks()` 在模块已初始化且 start 后才异步排队检查，不走这个阈值判断；stop/uninstall 也在同一 LoopHandler 上排队，方法返回时卸载未必已经完成。所以采集条件要由接入方在调用前自行检查，周期与手动路径分别测试；这个字段统一限制不了采集。
+两条路径的门槛行为并不一致，我们分开看。阈值大于 0 且已分配 native heap 大于 `nativeHeapAllocatedThreshold` 时，`call()` 提前返回，判断方向与配置注释相反。手动 `checkLeaks()` 则在模块已初始化且 start 之后才异步排队检查，和这个阈值判断无关；stop/uninstall 也在同一 LoopHandler 上排队，方法返回时卸载未必已经完成。所以采集条件要由接入方在调用前自行检查，周期与手动路径分别测试；这个字段统一限制不了采集。
 
 首次扫描的时序也要单独看：`start()` 把 `postAtFront=true` 传给公共 `LoopMonitor.startLoop()`，该分支把首轮直接放到队首，忽略所传 delay；300 秒是后续轮询间隔，不是首次扫描必须等待的时间。
 
 
-固定实现还需要修复分配代理的失败路径：非零大小 `realloc(ptr, size)` 因内存不足返回 null 时，旧块仍然有效，但代理先注销旧记录，可能漏掉后续泄漏；`posix_memalign()` 返回错误时，代理仍读取 `*memptr` 并登记、清零，可能访问调用前的旧值或未初始化指针。这与 [POSIX realloc](https://pubs.opengroup.org/onlinepubs/9699919799/functions/realloc.html) 和 [posix_memalign](https://pubs.opengroup.org/onlinepubs/9699919799/functions/posix_memalign.html) 的失败合同不符，必须按返回状态分支，零大小行为另测。`malloc`、`memalign` 和 `posix_memalign` 成功路径还会对结果 `memset`，主动触碰整块申请内存，改变页驻留和成本；监控自身也在产生开销，透明旁路的假设在这里不成立。
+固定实现里，分配代理的失败路径还需要修。非零大小 `realloc(ptr, size)` 因内存不足返回 null 时，旧块仍然有效，但代理先注销旧记录，可能漏掉后续泄漏；`posix_memalign()` 返回错误时，代理仍读取 `*memptr` 并登记、清零，可能访问调用前的旧值或未初始化指针。这两处都与 [POSIX realloc](https://pubs.opengroup.org/onlinepubs/9699919799/functions/realloc.html) 和 [posix_memalign](https://pubs.opengroup.org/onlinepubs/9699919799/functions/posix_memalign.html) 的失败合同不符，必须按返回状态分支，零大小行为另测。成功路径也有代价：`malloc`、`memalign` 和 `posix_memalign` 成功时也会对结果 `memset`，主动触碰整块申请内存，改变页驻留和成本。监控自身也在产生开销，“透明旁路”的假设在这里不成立。
 
 
 ### Thread leak 的识别范围
@@ -681,25 +681,25 @@ Native 模块先用 xhook 改写目标 `.so` 的 PLT（Procedure Linkage Table�
 源码配置没有面向业务的线程允许列表字段，接入方可以在自己的上报与聚合层实现：要求业务线程命名，再按规范化线程名前缀和创建栈归类；系统线程、固定规模线程池和经过评审的常驻 SDK 线程只做趋势监控。允许列表挡不住数量持续增长，同一前缀仍要设进程级上限和增长率告警。
 
 
-`ThreadMonitor.stop()` 经 JNI 调到 `koom::Stop()`，后者先把 native `isRunning` 设为 false 并让 HookLooper 退出，这一层是生效的。但 `ThreadHooker::Stop()` 本身为空，没有恢复 PLT，Kotlin 的 `mIsRunning` 也未复位，已经进入 start wrapper 的线程仍涉及后续记录时序。接入方要验证停止、在途线程、重复 stop/start 和 Hook 共存；方法返回了，离完整卸载还差这几步验证。
+再看停止路径。`ThreadMonitor.stop()` 经 JNI 调到 `koom::Stop()`，后者先把 native `isRunning` 设为 false 并让 HookLooper 退出，这一层是生效的。但 `ThreadHooker::Stop()` 本身是空的，PLT 没有恢复，Kotlin 的 `mIsRunning` 也未复位，已经进入 start wrapper 的线程仍涉及后续记录时序。接入方要验证停止、在途线程、重复 stop/start 和 Hook 共存；方法返回了，离完整卸载还差这几步验证。
 
 
 还要回归 pthread 的行为合同：固定 Hook 在取得 `pthread_detach`/`pthread_join` 返回值之前就投递事件；创建 wrapper 以 `void` 定义并强转成 pthread start routine，调用原 routine 后没有传回其返回值。需在自有 fork 中核对失败调用的记录处理和 `pthread_join` 取得的返回值，保留原函数语义后再谈候选准确率。
 
 ### 把系统退出证据放在 KOOM 前面
 
-线上看到“OOM”，先弄清是哪一种退出或内存增长，再决定要不要启动高成本诊断。手头可查的记录有两个来源：`ApplicationExitInfo` 是 Android 11 起提供的历史进程退出记录，Android Vitals 汇总的是 Google Play 线上质量数据。建议按下面这条路径走：
+线上看到“OOM”，先弄清是哪一种退出或内存增长，再决定要不要启动高成本诊断。手头可查的记录有两个来源：`ApplicationExitInfo` 是 Android 11 起提供的历史进程退出记录，Android Vitals 汇总的是 Google Play 线上质量数据。我们建议按下面这条路径走：
 
 先按版本、机型、进程和页面聚合退出率、PSS/RSS 或线程数异常，再核对系统退出记录与复现时间线。按 Java heap、native/RSS、线程/FD 选择专项工具，保存引用链、精确构建符号或创建栈，最后用同条件修复对照验证。
 
 <!-- gracker-diagram: ch17-03-29-system-first-triage -->
 ![从退出事实与内存分区选择专项诊断](../../assets/diagrams/ch17/ch17-03-29-system-first-triage.png)
 
-图：先固定退出与趋势证据，再按Java、native和线程/FD选择专项采集。 PSS上升不能单独证明Java泄漏，Native候选减少也不能证明已释放。
+图：先固定退出记录与趋势，再按Java、native和线程/FD选择专项采集。 PSS上升之后，Java泄漏还要靠引用链确认；Native候选减少了，是否释放也要看独立统计。
 
 这条路径把退出事实、内存分区和专项排查分开：Java、native、thread 的修复人和验证工具通常不同，PSS 上升本身也证明不了 Java heap 泄漏。
 
-#### `ApplicationExitInfo` 的版本边界
+#### `ApplicationExitInfo` 的版本范围
 
 Android 11 / API 30 起，可以在下次启动后通过 `ActivityManager.getHistoricalProcessExitReasons()` 查询退出记录。调用会经 Binder 跨进程进入 `system_server`（承载 Android 核心系统服务的进程），我们不宜把它同步放在冷启动主线程。解释结果时留三个余量：
 
@@ -717,9 +717,9 @@ Android 8～10 没有 `ApplicationExitInfo`，这部分设备要结合 Android V
 PSS 适合在分摊共享页后比较进程总体内存，RSS 表示当前驻留的物理页，Java heap 只覆盖 ART 管理的堆。Java heap 平稳、RSS/PSS 却持续上升时，排查重点可以移向 native、graphics、`mmap` 或线程栈；复现环境里继续用 `dumpsys meminfo` 与 Perfetto memory counters（内存计数轨道） 区分内存去向。
 
 
-### 端侧报告的复现与采集边界
+### 端侧报告的复现与采集条件
 
-KOOM 原始结构之外，平台通常还需要样本、构建和业务上下文。下面是一份 `java_heap` 事件的合成外层示例，数值不是实测，API 37 也不表示本次已通过设备验证。`app_build_id` 标识 App 构建；PSS/RSS 统一用 KiB，需先转换 KOOM 原始带 `mb` 的字段。native/thread 类型另定义自己的 evidence，别在一条记录里虚构三类证据：
+KOOM 原始结构之外，平台通常还需要样本、构建和业务上下文。下面是一份 `java_heap` 事件的合成外层示例，数值不是实测，API 37 也不表示本次已通过设备验证。`app_build_id` 标识 App 构建；PSS/RSS 统一用 KiB，需先转换 KOOM 原始带 `mb` 的字段。native/thread 类型另定义自己的 evidence，别在一条记录里虚构三类字段：
 
 ```json
 {
