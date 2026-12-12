@@ -115,7 +115,7 @@ consolidated_from:
 
 # Android 网络与 TLS（传输层安全） 性能优化
 
-一次接口调用的等待时间，分散在客户端排队、DNS（域名系统） 解析、路由尝试、建连与拥塞控制、加密握手、上传、边缘节点、服务端、响应传输、解析和界面更新里。拿到“接口耗时 2 秒”这样一个结果，我们还回答不了“这 2 秒花在哪一段”。
+一次接口调用的等待时间，分散在客户端排队、DNS（域名系统） 解析、路由尝试、建连与拥塞控制、加密握手、上传、边缘节点、服务端、响应传输、解析和界面更新里。所以拿到“接口耗时 2 秒”这样一个结果，我们还回答不了“这 2 秒花在哪一段”。
 
 移动网络持续变化，但客户端能控制的始终是请求时机、复用、总期限、缓存、重试和内容降级这几件事。所以优化工作的第一步是把计时方式统一起来，再按协议、请求组织和网络状态选择策略——这也是全篇的展开顺序。
 
@@ -129,16 +129,16 @@ consolidated_from:
 
 动手优化之前，我们先弄清应用的 HTTP 请求走哪条路径——不同路径的落点各不相同：OkHttp 自己管理连接池，TCP 通常经 `java.net.Socket`，TLS 走平台 JSSE/Conscrypt（Java 与 Android 的 TLS 实现）；Cronet 使用 Chromium native（原生代码） 网络栈；API 34 起的 `HttpEngine` 则交给设备提供的实现。这条路径决定了哪些环节在我们手里，也是后面讨论主线程问题的前提。
 
-路径不同，HTTP/3 的位置也不同：HTTP/3/QUIC 的状态机跑在 Cronet/HttpEngine 的用户空间 provider（实现提供方） 里，内核只看到 UDP/IP/socket；OkHttp 5.3.0 的内置实现不支持 QUIC/HTTP/3；源码虽有 `Protocol.HTTP_3` 和 `QUIC` 枚举，枚举本身不提供相应传输实现。
+路径不同，HTTP/3 的位置也不同：HTTP/3/QUIC 的状态机跑在 Cronet/HttpEngine 的用户空间 provider（实现提供方） 里，内核只看到 UDP/IP/socket。OkHttp 5.3.0 的内置实现不支持 QUIC/HTTP/3：源码里虽有 `Protocol.HTTP_3` 和 `QUIC` 枚举，枚举本身却不提供相应传输实现。
 
 <!-- gracker-diagram: ch12-01-01-network-stack-layers -->
 ![Android 应用 HTTP 栈的实现落点](../../assets/diagrams/ch12/ch12-01-01-network-stack-layers.png)
 
 图：先确定由哪个网络实现管理连接、TLS 与协议状态。 内核接口是概念共用层，省略JNI/Binder细节；OkHttp枚举h3只是预留枚举，说明不了内置已有HTTP/3实现。
 
-主线程的网络限制要区分“直接发起网络”与“等待后台网络”两种情况。`Inet6AddressImpl` 在 DNS 缓存检查前调用 `BlockGuard.getThreadPolicy().onNetwork()`，BlockGuard 就靠这类钩子检测线程违规 I/O；`BlockGuardOs` 会在非 UDP 的 connect、超时不为 0 的 poll、recvmsg 等入口触发相应检查；UDP connect 是这里的明确例外，主线程“没抛异常”也说明不了网络风险已经排除。JNI 直接 I/O 也可能避开部分 Java 检测。
+主线程的网络限制要区分“直接发起网络”与“等待后台网络”两种情况。先看前一种。`Inet6AddressImpl` 在 DNS 缓存检查前调用 `BlockGuard.getThreadPolicy().onNetwork()`，BlockGuard 就靠这类钩子检测线程违规 I/O；`BlockGuardOs` 会在非 UDP 的 connect、超时不为 0 的 poll、recvmsg 等入口触发相应检查。UDP connect 是这里的明确例外，所以主线程“没抛异常”也说明不了网络风险已经排除。JNI 直接 I/O 也可能避开部分 Java 检测。
 
-`Future.get()`、`CountDownLatch.await()` 或 `runBlocking` 虽不会抛 `NetworkOnMainThreadException`，仍会让 UI 等待后台请求，带来卡顿甚至 ANR（应用无响应）——这就是第二种情况。判断主线程问题时，我们先分清卡顿属于哪一种，再往下定位。
+再看后一种：`Future.get()`、`CountDownLatch.await()` 或 `runBlocking` 虽不会抛 `NetworkOnMainThreadException`，仍会让 UI 等待后台请求，带来卡顿甚至 ANR（应用无响应）。所以判断主线程问题时，我们先分清卡顿属于哪一种，再往下定位。
 
 
 ### 一次请求应当怎样计时
@@ -157,7 +157,7 @@ enqueue / execute
   → 反序列化、业务处理与界面更新（流式解析可与读取重叠）
 ```
 
-缓存命中或连接复用会跳过若干阶段，重定向、认证、路由回退和重试又可能让某些阶段出现多次；双工请求还允许请求体与响应交错。所以监控系统要保存的是事件序列；我们判断某段计时从哪里开始、到哪里结束，看的是它前后的事件；每种事件出现几次，以实际序列为准。
+缓存命中或连接复用会跳过若干阶段，重定向、认证、路由回退和重试又可能让某些阶段出现多次；双工请求还允许请求体与响应交错。所以监控系统要保存的是事件序列。我们判断某段计时从哪里开始、到哪里结束，看的是它前后的事件；每种事件出现几次，则以实际序列为准。
 
 <!-- gracker-diagram: ch12-01-03-call-event-sequence -->
 ![Call 事件序列与可跳过、重复的阶段](../../assets/diagrams/ch12/ch12-01-03-call-event-sequence.png)
@@ -181,18 +181,20 @@ enqueue / execute
 <!-- gracker-diagram: ed12-01-call-consumption-and-content -->
 ![Call 终态、响应消费和内容可展示分别计时](../../assets/diagrams/ch12/ed12-01-call-consumption-and-content.png)
 
-图：普通顺序HTTP路径的职责与数据依赖合图：业务发起、Call事件、响应消费、解析/存储和UI可展示分别计时。execute返回响应头不等callEnd；读取可受消费背压影响，提前关闭也能结束这次调用，完整下载与业务成功要另行确认。流式解析可与读取重叠，两轨无测量时长含义，Call终态与UI可见不强制固定先后。HTTP状态/解析成功不能仅靠failed布尔识别；过期业务取消传到Call，响应体或升级流仍由owner关闭，cancel不替代关闭。双工、100continue、升级需另存实际交错事件。
+图：普通顺序HTTP路径的职责与数据依赖合图：业务发起、Call事件、响应消费、解析/存储和UI可展示分别计时。execute返回响应头不等callEnd；读取可受消费背压影响，提前关闭也能结束这次调用，完整下载与业务成功要另行确认。流式解析可与读取重叠，两轨无测量时长含义，Call终态与UI可见不强制固定先后。HTTP状态/解析成功只凭failed布尔值识别不出来；过期业务取消传到Call，响应体或升级流仍由owner关闭，cancel不替代关闭。双工、100continue、升级需另存实际交错事件。
 
-OkHttp 5.3.0 的 `callStart` 在调用 `enqueue()` 或 `execute()` 后触发。这对 queue 事件只对应异步 Dispatcher 的资源等待：立即获准执行的调用没有这对事件，同步 `execute()` 不受它的并发上限约束；HTTP/2 stream 容量、连接分配和自定义 Executor 的等待要另行测量，别都算进这对事件。相关约束写在同版本的 [`EventListener.kt`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt) 中。
+OkHttp 5.3.0 的 `callStart` 在调用 `enqueue()` 或 `execute()` 后触发。表里这对 queue 事件只对应异步 Dispatcher 的资源等待：立即获准执行的调用没有这对事件，同步 `execute()` 也不受它的并发上限约束。至于 HTTP/2 stream 容量、连接分配和自定义 Executor 里的等待，要另行测量，别都算进这对事件。相关约束写在同版本的 [`EventListener.kt`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt) 中。
 
 #### TTFB 的两种起点
 
-TTFB（Time to First Byte）严格指首字节时间；EventListener 提供的是库事件近似值。计时口径先明确起点，再明确响应事件：
+TTFB（Time to First Byte）严格指首字节时间；EventListener 提供的是库事件近似值。所以计时之前，我们先明确起点，再明确响应事件：
 
 - 从 `callStart` 到首个 `responseHeadersStart`：包含排队、DNS、建连、握手、上传与等待；普通顺序路径下接近等待响应头的时间，与精确的线上首字节仍有距离。
 - 从请求发送结束到响应头事件：排除前置阶段，仍包含往返、代理、CDN 与服务端等待。存在 100-continue 或提前响应时，事件可能发生在上传结束之前，直接相减会算错；最终响应头就绪单独用 `responseHeadersEnd`。
 
-只看一个高的 TTFB，我们还归因不到服务端：要缩小范围，得把服务端 trace（性能跟踪）、`Server-Timing`、CDN cache（节点/缓存） 状态和客户端分段计时放在一起用，统计时固定响应头与响应体的分段方式。固定 5.3.0 中，`responseHeadersStart` 在 `readResponseHeaders()` 返回后触发；“开始读取前就触发”是 4.3 之前的旧行为。它离内核看到的精确首字节也还有距离：`Expect: 100-continue` 或其他 1xx 时可能早于请求体发送结束。最终响应头就绪可另取 `responseHeadersEnd`，并单列中间响应。Cronet 的 `getTtfbMs()` 与 `getResponseStart()` 也不相同：前者描述首字节耗时，后者是响应头接收结束时间，跨库合并要按定义对齐字段。
+只看一个高的 TTFB，我们还归因不到服务端：要缩小范围，得把服务端 trace（性能跟踪）、`Server-Timing`、CDN cache（节点/缓存） 状态和客户端分段计时放在一起用，统计时固定响应头与响应体的分段方式。
+
+回到事件时序上。固定 5.3.0 中，`responseHeadersStart` 在 `readResponseHeaders()` 返回后触发；“开始读取前就触发”是 4.3 之前的旧行为。它离内核看到的精确首字节也还有距离：`Expect: 100-continue` 或其他 1xx 时可能早于请求体发送结束。最终响应头就绪可另取 `responseHeadersEnd`，并单列中间响应。Cronet 的 `getTtfbMs()` 与 `getResponseStart()` 也不相同：前者描述首字节耗时，后者是响应头接收结束时间，跨库合并要按定义对齐字段。
 
 <!-- gracker-diagram: ch12-01-05-ttfb-endpoints -->
 ![TTFB 起点、响应事件与中间响应](../../assets/diagrams/ch12/ch12-01-05-ttfb-endpoints.png)
@@ -210,7 +212,7 @@ TTFB（Time to First Byte）严格指首字节时间；EventListener 提供的�
 - 协议、网络 transport（传输类型）、是否 metered（按流量计费）、是否 roaming（漫游）；
 - 中断、续传和重试字节。
 
-`NetworkCapabilities.getLinkDownstreamBandwidthKbps()` 返回的是系统估计的**第一跳 transport（传输类型）带宽**，也就是设备到所连接网络的链路能力；我们把它当参考信号就好，拿它当实际请求吞吐会有很大偏差。
+`NetworkCapabilities.getLinkDownstreamBandwidthKbps()` 返回的是系统估计的**第一跳 transport 带宽**，也就是设备到所连接网络的链路能力；我们把它当参考信号就好，拿它当实际请求吞吐会有很大偏差。
 
 
 ### HTTP/1.1、HTTP/2 与 HTTP/3
@@ -227,25 +229,25 @@ TTFB（Time to First Byte）严格指首字节时间；EventListener 提供的�
 
 把三代协议放在一起看，HTTP/2 首先把应用层组织并发时对多条连接的依赖降了下来，靠 multiplexing（多路复用） 和 HPACK 减少重复开销。但 TCP 仍按字节顺序交付，一段数据丢失后，后续字节都要等重传；服务端允许的最大并发 stream、优先级实现和单连接拥塞也会影响最终结果。
 
-HTTP/3 把 HTTP 映射到 QUIC stream，某个请求流的缺失数据不再迫使无依赖的其他请求流等待同一 TCP 字节序列。不过 QPACK 动态表依赖、关键控制流和连接级流量控制仍可带来跨流等待，“消除 TCP 传输层队头阻塞”之后流与流之间照样会互相等待。但连接级拥塞窗口、设备 CPU、服务器调度和 UDP 路径仍是共享资源，存在丢包时 HTTP/3 也不一定更快。
+HTTP/3 把 HTTP 映射到 QUIC stream，某个请求流的缺失数据不再迫使无依赖的其他请求流等待同一 TCP 字节序列。不过，TCP 这一层的问题解决之后，流与流之间照样会互相等待：QPACK 动态表依赖、关键控制流和连接级流量控制仍可带来跨流等待。再加上连接级拥塞窗口、设备 CPU、服务器调度和 UDP 路径仍是共享资源，存在丢包时 HTTP/3 也不一定更快。
 
 <!-- gracker-diagram: ch12-01-08-loss-and-qpack -->
 ![HTTP/3 避开 TCP 队头阻塞后的共享约束](../../assets/diagrams/ch12/ch12-01-08-loss-and-qpack.png)
 
 图：丢失数据不再要求独立请求流等待同一 TCP 字节序列，但依赖仍需单独检查。 轨道是机制示意；QUIC共享拥塞/连接流控，QPACK动态表依赖和关键控制流仍可能阻塞多个请求。
 
-#### 0-RTT 的边界
+#### 0-RTT 早期数据
 
 QUIC 恢复连接时可能发送 TLS early data（握手完成前的早期数据），把一次往返省下来，这个过程称为 0-RTT。它需要已有会话状态、客户端允许、服务端接受并保留相应配置。服务端也可以拒绝 early data，客户端随后按正常握手继续。所以我们按 0-RTT 失败的路径设计功能正确性，把它当成可能落空的一次往返节省。
 
 
 Early data 可能被重放——同一份请求数据可能被攻击者再发一遍，安全属性弱于新握手后的 1-RTT 数据。所以业务能发送的，是那些能够容忍重放的操作：支付、发帖、创建订单这类要等握手完成，或者靠服务端幂等键、去重记录和明确的重放策略兜底。HTTP 方法名只能当线索，判断依据还是业务语义。
 
-Cronet 的实验性 `QuicOptions.Builder.enableTlsZeroRtt()` 提供 TLS 0-RTT 配置；还须确认当前 provider 版本支持该选项，Play services 接入依赖号只是接入坐标，实现能力以 provider 为准；`addAllowedQuicHost()` 只配置允许使用 QUIC 的 host（目标主机） allowlist（主机允许列表）。跨进程会话恢复还与磁盘 cache、provider（此处指 Cronet 网络栈实现提供方） 和服务端状态有关。
+Cronet 的实验性 `QuicOptions.Builder.enableTlsZeroRtt()` 提供 TLS 0-RTT 配置。还须确认当前 provider 版本支持该选项：Play services 接入依赖号只是接入坐标，实现能力以 provider 为准。`addAllowedQuicHost()` 只配置允许使用 QUIC 的 host（目标主机） allowlist（主机允许列表）。跨进程会话恢复还与磁盘 cache、provider（此处指 Cronet 网络栈实现提供方） 和服务端状态有关。
 
 #### QUIC 连接迁移的条件
 
-QUIC 的 Connection ID 允许连接在 IP 或端口变化后从新路径继续，Cronet 还提供 `ConnectionMigrationOptions`。迁移能否成功，要看 provider 配置、服务器支持、路径验证、NAT（网络地址转换）、VPN 和中间网络，切换 Wi‑Fi 与蜂窝时仍可能出现请求失败。允许使用非默认网络或握手前跨网重试，还可能消耗用户原本未选择的计费网络；应同时约束 metered 使用、迁移次数和驻留时间。所以业务层要保留取消、重试和幂等处理，把连接迁移当成有条件的优化——切换是否无感知，取决于上面这些条件是否同时满足。
+QUIC 的 Connection ID 允许连接在 IP 或端口变化后从新路径继续，Cronet 还提供 `ConnectionMigrationOptions`。迁移能否成功，要看 provider 配置、服务器支持、路径验证、NAT（网络地址转换）、VPN 和中间网络，切换 Wi‑Fi 与蜂窝时仍可能出现请求失败。允许使用非默认网络或握手前跨网重试，还可能消耗用户原本未选择的计费网络；应同时约束 metered 使用、迁移次数和驻留时间。所以我们在业务层保留取消、重试和幂等处理，把连接迁移当成有条件的优化——切换是否无感知，取决于上面这些条件是否同时满足。
 
 <!-- gracker-diagram: ch12-01-10-quic-migration -->
 ![QUIC 切网迁移与业务恢复](../../assets/diagrams/ch12/ch12-01-10-quic-migration.png)
@@ -254,7 +256,7 @@ QUIC 的 Connection ID 允许连接在 IP 或端口变化后从新路径继续�
 
 #### Android 上怎样使用 HTTP/3
 
-OkHttp 5.3.0 的稳定协议栈覆盖 HTTP/1.1 与 HTTP/2，需要 HTTP/3 时可以评估 Cronet。当前 Android 官方接入使用下面的 Play services 依赖：
+OkHttp 5.3.0 的稳定协议栈覆盖 HTTP/1.1 与 HTTP/2，需要 HTTP/3 时，我们可以评估 Cronet。当前 Android 官方接入使用下面的 Play services 依赖：
 
 ```kotlin
 dependencies {
@@ -319,7 +321,7 @@ fun clientFor(
 
 `newBuilder()` 派生的 client 会共享连接池和线程资源。我们可按交互请求、上传、流式读取等类别配置策略；只有代理、信任管理器、证书固定、DNS 或协议要求相互冲突时，才值得认真评估独立 client。
 
-OkHttp 5.3.0 默认最多保留 5 条**空闲**连接 5 分钟——这条默认值只描述空闲连接的回收；这不是总连接数上限或每域名 5 条限制。正在承载 HTTP/2 stream 的连接不算空闲；异步请求还受 Dispatcher 限制，同步 `execute()` 的并发要由应用另控，其他边界来自服务端 stream 配置、socket 与系统资源。要判断池子够不够用，我们先统计新建连接率、空闲回收和服务端 keep-alive（保持连接） 策略，再决定是否调整默认数字。
+OkHttp 5.3.0 默认最多保留 5 条**空闲**连接 5 分钟——这条默认值只描述空闲连接的回收；这不是总连接数上限或每域名 5 条限制。正在承载 HTTP/2 stream 的连接不算空闲；异步请求还受 Dispatcher 限制，同步 `execute()` 的并发要由应用另控，其余限制来自服务端 stream 配置、socket 与系统资源。所以要判断池子够不够用，我们先统计新建连接率、空闲回收和服务端 keep-alive（保持连接） 策略，再决定是否调整默认数字。
 
 
 连接能否复用还受 scheme（协议）、port、代理、DNS、socket/TLS 配置、hostname verifier（主机名校验器） 和 certificate pinner（证书固定器） 等完整 `Address` 条件约束。固定 5.3.0 的 HTTP/2 跨主机合并还要求双方都是 DIRECT 路由、socket 地址匹配、端口一致、使用内置主机名校验器、证书覆盖新主机、pin 检查通过且连接仍允许接收新流；代理连接在这套条件之外，走的是另一条路径。两个域名是否共享连接，要按这些条件逐项核对。
@@ -356,7 +358,7 @@ OkHttp 5 默认启用 fast fallback（快速回退），并行尝试可用路由
 
 OkHttp 并不保证任意业务请求都能通过公开的 `preconnect()` API 预建连接。发送 HEAD 或空 GET 做成 warmup（预热），会产生 DNS、连接、TLS、服务器、流量和电量成本；后续请求还可能因网络切换、不同 authority（URL 中的主机与端口部分）、证书条件、连接空闲回收或服务端关闭而错过复用。
 
-若冷启动指标证明预热有收益，可设置无副作用、低成本、允许失败的专用 endpoint（服务端接口），并满足这些条件：
+若冷启动指标证明预热有收益，我们可以设置无副作用、低成本、允许失败的专用 endpoint（服务端接口），并满足这些条件：
 
 - 与后续请求使用同一 authority 和网络栈；
 - 不触发鉴权刷新、业务统计、昂贵后端或 WAF（Web Application Firewall）规则；
@@ -390,14 +392,14 @@ CDN 会改变 DNS 答案、边缘节点距离、TLS 会话、协议协商、缓�
 
 #### 自定义 DNS 与系统边界
 
-OkHttp 的 `Dns` 接口允许自定义解析。HTTPDNS（通过 HTTP 查询的业务 DNS） 通过 HTTP 查询域名，DoH（DNS over HTTPS）把 DNS 查询放进 HTTPS 通道，接入这类业务 DNS 服务要处理 TTL（解析结果有效期）、IPv6、多个地址、负缓存（缓存解析失败结果）、取消、故障回退和缓存隔离。URL 仍应保留域名，让 Host、SNI（TLS 握手中的服务器名称） 和证书校验使用域名；把 HTTPS URL 改成裸 IP 会破坏这些语义——这一条在后面证书小节还会再遇到。
+OkHttp 的 `Dns` 接口允许自定义解析：HTTPDNS（通过 HTTP 查询的业务 DNS） 通过 HTTP 查询域名，DoH（DNS over HTTPS）则把 DNS 查询放进 HTTPS 通道。接入这类业务 DNS 服务时，我们要处理 TTL（解析结果有效期）、IPv6、多个地址、负缓存（缓存解析失败结果）、取消、故障回退和缓存隔离。URL 仍应保留域名，让 Host、SNI（TLS 握手中的服务器名称） 和证书校验使用域名；把 HTTPS URL 改成裸 IP 会破坏这些语义——这一条在后面证书小节还会再遇到。
 
 <!-- gracker-diagram: ch12-01-21-domain-and-ip -->
 ![连接地址与 HTTPS 域名身份分开处理](../../assets/diagrams/ch12/ch12-01-21-domain-and-ip.png)
 
 图：解析结果决定连接地址，原始URL域名继续用于HTTP与TLS身份语义。 仅把URL改成裸IP再补Host头，SNI和主机名验证是否保持原样要单独核对；专门设计的IP证书服务须单独处理。
 
-自定义解析可能不使用 Android Private DNS、VPN 或企业 split DNS 提供的解析命名空间与策略，也可能破坏局域网域名和 captive portal 流程；而流量走不走 VPN 数据隧道，仍由 socket、Network 绑定和系统路由决定。采用前要确认解析治理与数据路径两类要求。如果怀疑系统 DNS 慢，判断依据应来自按网络分组的事件数据，个别超时不足以支撑全量切换。
+自定义解析可能不使用 Android Private DNS、VPN 或企业 split DNS 提供的解析命名空间与策略，也可能破坏局域网域名和 captive portal 流程；而流量走不走 VPN 数据隧道，仍由 socket、Network 绑定和系统路由决定。所以采用前，我们要确认解析治理与数据路径两类要求。如果怀疑系统 DNS 慢，判断依据应来自按网络分组的事件数据，个别超时不足以支撑全量切换。
 
 
 #### 图片网络优化
@@ -427,7 +429,9 @@ OkHttp 5.3.0 的默认 connect、read、write timeout 都是 10 秒，默认没�
 - `readTimeout` 约束 socket 与单次读取操作，覆盖不了整个响应体的时间。
 - `writeTimeout` 约束写入操作，上传业务的完整截止时间要另行设定。
 
-超时值应来自接口 SLO（服务目标）、用户等待预算、请求体大小和可恢复方式。交互接口需要从业务发起时计算总期限，并约束排队、重试退避与执行；`callTimeout` 只覆盖其中一段，这条端到端期限要在业务层单独成立。取消也不保证底层同步 DNS 等不可中断阶段立即返回；大文件上传更适合分片、进度与断点续传；长连接和流媒体要按心跳或 segment（媒体分段） 设计；后台同步应使用 WorkManager 的网络约束与重试调度。
+超时值应来自接口 SLO（服务目标）、用户等待预算、请求体大小和可恢复方式。交互接口需要从业务发起时计算总期限，并约束排队、重试退避与执行；`callTimeout` 只覆盖其中一段，这条端到端期限要在业务层单独成立。另外，取消也不保证底层同步 DNS 等不可中断阶段立即返回。
+
+请求形态不同，做法也要跟着变：大文件上传更适合分片、进度与断点续传；长连接和流媒体要按心跳或 segment（媒体分段） 设计；后台同步则应使用 WorkManager 的网络约束与重试调度。
 
 把弱网 timeout 一律调大，会延长用户等待并占用并发资源；一律调小，则会放大尾部网络上的失败与重试。每类请求都先记录超时发生在哪一段，我们再据此调整对应的那一项。
 
@@ -452,7 +456,7 @@ OkHttp 5.3.0 的默认 connect、read、write timeout 都是 10 秒，默认没�
 
 指数退避要加入随机抖动（随机延迟），并受尝试次数、总期限、前后台状态和用户取消约束。服务端给出 `Retry-After`（建议的重试时间） 时优先遵守；恢复网络时，挂起请求要避免同时齐发。
 
-OkHttp 的 `retryOnConnectionFailure` 默认开启，处理部分路由和连接层恢复；重定向、认证与某些响应也会在一个 `Call` 内产生 follow-up（后续请求） 请求。应用层重试叠加在其上时，要分别记录网络库 attempt 与业务 attempt，避免重试次数相乘。在 Interceptor（拦截器） 内阻塞等待退避会占用执行资源，重试调度更适合放在请求编排层或 WorkManager。
+OkHttp 的 `retryOnConnectionFailure` 默认开启，处理部分路由和连接层恢复；重定向、认证与某些响应也会在一个 `Call` 内产生 follow-up（后续请求） 请求。应用层重试叠加在其上时，我们要分别记录网络库 attempt 与业务 attempt，避免重试次数相乘。在 Interceptor（拦截器） 内阻塞等待退避会占用执行资源，重试调度更适合放在请求编排层或 WorkManager。
 
 <!-- gracker-diagram: ed12-01-retry-classification-and-attempts -->
 ![失败先分类，库内尝试与业务重试分别计数](../../assets/diagrams/ch12/ed12-01-retry-classification-and-attempts.png)
@@ -509,12 +513,12 @@ fun offlineRequest(
 
 #### 弱网降级的依据
 
-弱网降级可以选择已有缓存、较低分辨率、较小分页、暂停自动播放或延后非交互同步。网络 transport 只是提示：同一 Wi‑Fi 可能经过拥塞链路，蜂窝也可能有良好吞吐。策略输入应结合用户设置、metered、roaming、系统估计和近期请求观测，并设置滞回——为升降级使用不同阈值，避免频繁切换画质。
+弱网降级时，我们可以选择已有缓存、较低分辨率、较小分页、暂停自动播放或延后非交互同步。网络 transport 只是提示：同一 Wi‑Fi 可能经过拥塞链路，蜂窝也可能有良好吞吐。策略输入应结合用户设置、metered、roaming、系统估计和近期请求观测，并设置滞回——为升降级使用不同阈值，避免频繁切换画质。
 
 
 ### 平台提供的策略输入
 
-策略输入里还有两项来自平台。`SubscriptionInfo.getStreamingAppMaxDownlinkKbps()` / `getStreamingAppMaxUplinkKbps()` 表示运营商为流媒体应用分配的速率上限，未知时返回 `SubscriptionPlan.BITRATE_UNKNOWN`，它只是分配值，拿来当链路测速会误判；targetSdk 37 的局域网功能则要适配 `ACCESS_LOCAL_NETWORK` 或系统 picker（由系统展示的设备选择器），权限被拒时按权限问题处理，归入普通弱网会走错方向。局域网权限与网络切换的完整规则见 [1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)。
+策略输入里还有两项来自平台。第一项是 `SubscriptionInfo.getStreamingAppMaxDownlinkKbps()` / `getStreamingAppMaxUplinkKbps()`，它们表示运营商为流媒体应用分配的速率上限，未知时返回 `SubscriptionPlan.BITRATE_UNKNOWN`；返回的只是分配值，拿来当链路测速会误判。第二项是 targetSdk 37 的局域网功能：它要适配 `ACCESS_LOCAL_NETWORK` 或系统 picker（由系统展示的设备选择器），权限被拒时按权限问题处理，归入普通弱网会走错方向。局域网权限与网络切换的完整规则见 [1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)。
 
 
 ### 长连接、解析与后台流量
@@ -537,7 +541,7 @@ Retrofit 的 suspend adapter（协程适配器） 也不会让协议本身变快
 
 #### OkHttp EventListener
 
-需要维护调用内状态时，用 `EventListener.Factory` 为每个 Call 创建独立 listener。事件可来自不同线程，路由事件还能重叠；回调须快速返回、不抛异常、不做 I/O，也不重新进入 client。先用非阻塞 offer 写入有容量上限的队列，满时计数丢弃，再由后台消费，避免遥测积压占满内存。
+需要维护调用内状态时，用 `EventListener.Factory` 为每个 Call 创建独立 listener。事件可来自不同线程，路由事件还能重叠，所以回调须快速返回、不抛异常、不做 I/O，也不重新进入 client。我们的做法是先用非阻塞 offer 写入有容量上限的队列，满时计数丢弃，再由后台消费，避免遥测积压占满内存。
 
 下面的示例记录总耗时与 Dispatcher 排队时间，不采集 URL 或 header：
 
@@ -617,20 +621,22 @@ val monitoredClient = OkHttpClient.Builder()
 
 图：用独立listener维护调用状态，快速入队后由后台批量消费。 事件可跨线程或并行；短排队可舍入0ms，没有事件才为null。队列满时丢弃计数，回调须快速返回，阻塞与抛异常都要避免。
 
-生产监控可以按同样的方式增加 DNS、connect、secure connect、request、response 和 `connectionAcquired`（取得可用连接） span（时间区间）。DNS、connect、请求与响应事件可能因重定向和恢复重复出现，应追加到 attempt 列表；复用已有连接时可没有新 connect/TLS 事件，但跨主机合并仍可能先做 DNS 来核对路由。缓存、复用与重试应靠多事件联合判断，仅凭某个阶段缺席还反推不出唯一原因。`callEnd` 包含调用者延迟消费响应体的时间；HTTP 状态错误、提前关闭和业务解析失败，单靠示例的 `failed` 布尔值识别不了。返回的响应体/升级流应按所有权关闭，只调用 `Call.cancel()` 不替代资源关闭。
+生产监控可以按同样的方式增加 DNS、connect、secure connect、request、response 和 `connectionAcquired`（取得可用连接） span（时间区间）。DNS、connect、请求与响应事件可能因重定向和恢复重复出现，应追加到 attempt 列表；复用已有连接时可没有新 connect/TLS 事件，但跨主机合并仍可能先做 DNS 来核对路由。缓存、复用与重试应靠多事件联合判断，仅凭某个阶段缺席还反推不出唯一原因。
+
+回到上面的示例，还有几处要留意。`callEnd` 包含调用者延迟消费响应体的时间；HTTP 状态错误、提前关闭和业务解析失败，单靠示例的 `failed` 布尔值识别不了。返回的响应体/升级流应按所有权关闭，只调用 `Call.cancel()` 不替代资源关闭。
 
 指标上传要限制基数——控制字段不同取值的数量——并保护隐私。建议记录经过白名单映射的接口模板、协议、状态码、错误类别和时间分段；完整 URL、query、header、请求体、响应体、Cookie 与 token 都要留在网络性能日志之外。
 
 #### 用 Perfetto 对齐网络与线程
 
-Perfetto 不会自动把 OkHttp `Call` 展成 DNS、TLS 和 TTFB。我们可以用 AndroidX Tracing 的异步 slice（时间片段） 标记整个逻辑调用，用唯一 cookie（关联编号） 区分同名并发请求；阶段事件仍由 EventListener 使用单调时钟记录，计时用同一单调时钟的差值，不受墙钟校时影响；`nanoTime()` 的起点是任意值，0 或负数照样可能是真实读数，未启动要另行标记，之后再按 Call、route（路由） 和 attempt 关联。trace 名称沿用同一套低基数与隐私约束，不写完整 URL、用户 ID、token 或查询参数。
+Perfetto 不会自动把 OkHttp `Call` 展成 DNS、TLS 和 TTFB。我们可以用 AndroidX Tracing 的异步 slice（时间片段） 标记整个逻辑调用，用唯一 cookie（关联编号） 区分同名并发请求。阶段事件仍由 EventListener 使用单调时钟记录，计时取同一单调时钟的差值，不受墙钟校时影响。`nanoTime()` 的起点是任意值，0 或负数照样可能是真实读数，所以“尚未启动”的状态要另行标记；这些时间点之后再按 Call、route（路由） 和 attempt 关联。trace 名称沿用同一套低基数与隐私约束，不写完整 URL、用户 ID、token 或查询参数。
 
 主线程出现 `nativePollOnce` 通常只说明 Looper 正在等待消息。只有调用栈、线程状态和时间重叠共同指向 `Future.get()`、锁、socket 或协程桥接点时，我们才能判断 UI 在等待网络。网络 slice 与主线程慢区间重叠只能建立相关性，要补足因果依据，还得靠业务 request ID（贯穿两端的同一请求标识） 和同步对象栈。
 
 <!-- gracker-diagram: ch12-01-33-trace-causality -->
 ![Perfetto 时间相关性与 UI 等待因果](../../assets/diagrams/ch12/ch12-01-33-trace-causality.png)
 
-图：用Call关联号、异步slice和线程证据一起判断UI为何等待。 网络slice重叠只说明相关；nativePollOnce常是Looper空闲，单独拿来定性网络卡顿会出错。轨道非真实trace。
+图：用Call关联号、异步slice和线程侧记录一起判断UI为何等待。 网络slice重叠只说明相关；nativePollOnce常是Looper空闲，单独拿来定性网络卡顿会出错。轨道非真实trace。
 
 #### NetworkCallback 的职责范围
 
@@ -641,7 +647,7 @@ Perfetto 不会自动把 OkHttp `Call` 展成 DNS、TLS 和 TTFB。我们可以�
 <!-- gracker-diagram: ed12-01-platform-inputs-and-request-quality -->
 ![平台状态、速率字段、局域网授权与实际请求质量分开](../../assets/diagrams/ch12/ed12-01-platform-inputs-and-request-quality.png)
 
-图：三类平台输入与真实请求证据合图：NetworkCallback只报告能力/计费/blocked/VPN/切网等状态，INTERNET和VALIDATED不保证目标host成功；第一跳带宽是估计，carrier cap是运营商分配，BITRATEUNKNOWN保留未知，均非请求实时吞吐。仅局域网业务检查target37权限或picker限定范围，拒权按授权问题处理。业务用DNS/TLS/等待与所选层有效字节/明确时间窗验证质量，另记编码/缓存/背压/续传/重试。注册按生命周期注销；切网先由库处理连接，业务恢复再核幂等/期限/抖动，不统一清池或齐发全部失败请求。
+图：三类平台输入与实际请求结果合图：NetworkCallback只报告能力/计费/blocked/VPN/切网等状态，INTERNET和VALIDATED不保证目标host成功；第一跳带宽是估计，carrier cap是运营商分配，BITRATEUNKNOWN保留未知，均非请求实时吞吐。仅局域网业务检查target37权限或picker限定范围，拒权按授权问题处理。业务用DNS/TLS/等待与所选层有效字节/明确时间窗验证质量，另记编码/缓存/背压/续传/重试。注册按生命周期注销；切网先由库处理连接，业务恢复再核幂等/期限/抖动，不统一清池或齐发全部失败请求。
 
 ### 排查清单
 
@@ -687,7 +693,7 @@ Perfetto 不会自动把 OkHttp `Call` 展成 DNS、TLS 和 TTFB。我们可以�
 
 ### 先把一次安全连接分段
 
-RTT（Round-Trip Time）表示报文往返一次的时间。网络制式、无线信号、运营商路由和服务端地域会让 RTT 相差很大，所以这里不用固定毫秒数估算握手成本。一次新 HTTPS 连接可按下列阶段记录：
+RTT（Round-Trip Time）表示报文往返一次的时间。网络制式、无线信号、运营商路由和服务端地域会让 RTT 相差很大，所以我们这里不用固定毫秒数估算握手成本。一次新 HTTPS 连接可按下列阶段记录：
 
 | 阶段 | 常见工作 | 观测重点 |
 |:---|:---|:---|
@@ -735,14 +741,14 @@ Android 10（API 29）起，平台 TLS 实现默认启用 TLS 1.3；同一版本
 
 #### 0-RTT 与可重放风险
 
-前面已经说过 early data 可能被重放，这里从安全条件再往前推一步。RFC 8446 要求应用协议评估重复执行的后果，HTTP 方法名只能作为初筛条件：一个 GET 请求也可能消费一次性令牌、改变计数器或读取带时序约束的敏感资源；某些 POST 请求在业务上则可能带有幂等键，用于识别并去重同一次业务操作。所以安全条件应写成“该请求被重复执行也不会产生不可接受后果”，只列一份 GET/HEAD 白名单是不够的。
+前面已经说过 early data 可能被重放，这里我们从安全条件再往前推一步。RFC 8446 要求应用协议评估重复执行的后果，HTTP 方法名只能作为初筛条件：一个 GET 请求也可能消费一次性令牌、改变计数器或读取带时序约束的敏感资源；某些 POST 请求在业务上则可能带有幂等键，用于识别并去重同一次业务操作。所以安全条件应写成“该请求被重复执行也不会产生不可接受后果”，只列一份 GET/HEAD 白名单是不够的。
 
 <!-- gracker-diagram: ed12-01-zero-rtt-eligibility-and-rejection -->
 ![0-RTT 先审业务资格，再记录接受或拒绝后的恢复](../../assets/diagrams/ch12/ed12-01-zero-rtt-eligibility-and-rejection.png)
 
 图：恢复机制与安全门槛合图：需具体provider/协议/服务端支持及可用PSK/恢复状态，且重复执行后果、鉴权材料和服务器保护允许，才发送earlydata。不满足则等正常握手；发送后服务端仍可接受或拒绝，接受不等握手已完成或业务成功，拒绝后按栈/业务语义恢复并受总期限约束。GET/HEAD或客户端幂等键不是重放安全证明，去重须服务端实现；仅PSK保护的0RTT无前向保密，后续握手的安全保证要在握好后另算。
 
-OkHttp 5.3 的稳定公开协议配置没有 HTTP/3 或 TLS early-data 开关；平台 `HttpEngine` 的 QUIC hint（提示某个主机可尝试 QUIC） 也证明不了某个请求已经用上 early data。Cronet 侧 `QuicOptions.Builder.enableTlsZeroRtt()` 与跨进程会话恢复的配置面，已在前文「0-RTT 的边界」列出。启用前应确认以下事项：
+OkHttp 5.3 的稳定公开协议配置没有 HTTP/3 或 TLS early-data 开关；平台 `HttpEngine` 的 QUIC hint（提示某个主机可尝试 QUIC） 也证明不了某个请求已经用上 early data。Cronet 侧 `QuicOptions.Builder.enableTlsZeroRtt()` 与跨进程会话恢复的配置面，已在前文「0-RTT 早期数据」列出。启用前应确认以下事项：
 
 - 网络库版本和具体传输协议支持 0-RTT；
 - 服务端具备重放（replay）防护，并能区分 early data；
@@ -804,7 +810,7 @@ AOSP `android-17.0.0_r1` 中，Conscrypt 的接法是：`SSLParametersImpl.getEc
 
 ECHConfig 常由 DNS HTTPS 资源记录分发——DNS 中携带服务参数的一类记录。查询是否产生额外网络等待，取决于缓存、解析器是否并行查询 A/AAAA 与 HTTPS 记录、加密 DNS 连接是否复用，以及网络库自己的解析流程，所以我们要逐项分开测量，统一写成“ECH 增加一次 DNS RTT”会失真。
 
-ClientHello 加密使用 HPKE。客户端只在新 TLS 握手中执行相关密码运算，已建立连接上的 HTTP 请求不会重复执行。评估时把下面几项分开记：
+ClientHello 加密使用 HPKE。客户端只在新 TLS 握手中执行相关密码运算，已建立连接上的 HTTP 请求不会重复执行。评估时我们把下面几项分开记：
 
 - HTTPS 资源记录的缓存命中和查询时长；
 - 有 ECHConfig、仅 GREASE、配置不匹配三类连接；
@@ -826,7 +832,7 @@ Network Security Configuration 的规则还包含一个容易遗漏的分支：
 2. 否则，当前配置的任一信任锚条目为 `user` 或应用资源证书（如 `@raw/...`）时，关闭该配置的 CT 要求；
 3. 否则递归继承上层；没有上层时再根据运行实现、flag 与 targetSdk 兼容性规则取默认值。
 
-私有 PKI 与抓包调试配置常落入第二种情况，但判断单位是域名匹配到的配置，不只是本次证书链最后选了哪张根证书。如果同一个配置同时列出 system 与 user/资源证书，它也可能整体关闭 CT 要求；只有把公网与私网配置正确隔离并验证后，才能说明哪类连接执行 CT。若业务确需让自定义信任锚也执行 CT，应显式配置并验证证书签发流程，公网证书的经验在这里替代不了测试。
+私有 PKI 与抓包调试配置常落入第二种情况，但我们判断的单位是域名匹配到的配置，不只是本次证书链最后选了哪张根证书。如果同一个配置同时列出 system 与 user/资源证书，它也可能整体关闭 CT 要求；只有把公网与私网配置正确隔离并验证后，才能说明哪类连接执行 CT。若业务确需让自定义信任锚也执行 CT，应显式配置并验证证书签发流程，公网证书的经验在这里替代不了测试。
 
 <!-- gracker-diagram: ch12-01-45-ct-config-precedence -->
 ![CT 要求的配置优先级](../../assets/diagrams/ch12/ch12-01-45-ct-config-precedence.png)
@@ -897,7 +903,7 @@ Android 9 引入 Private DNS 的 DNS over TLS（DoT）设置。AOSP `android-17.
 DoH 首次查询的成本取决于已有 HTTP/2/HTTP/3 连接、DNS 缓存、连接竞速（并行尝试多个地址或协议）和解析器实现，并不固定增加一个 RTT。应用层自定义 DNS 还可能绕过系统 Private DNS、HTTPS 记录处理，以及网络切换后的缓存和重新解析规则，采用前要评估这些副作用。
 
 <!-- gracker-diagram: ch12-01-51-dns-ech-privacy -->
-![加密 DNS 与 ECH 的隐私边界](../../assets/diagrams/ch12/ch12-01-51-dns-ech-privacy.png)
+![加密 DNS 与 ECH 各自保护的范围](../../assets/diagrams/ch12/ch12-01-51-dns-ech-privacy.png)
 
 图：按DNS传输、Hello内容和流量元数据分别说明保护范围。 DoT/DoH只保护客户端到解析器的传输；两者都有仍可见IP、包长和时序，DoH成本不固定增加一次RTT。
 
@@ -922,7 +928,7 @@ OkHttp `EventListener` 可记录 `dnsStart`/`dnsEnd`、`connectStart`、`secureC
 客户端和服务端的时间基准可能不同。分析单次请求时，我们用贯穿两端的 request ID 关联两端事件；比较分布时，使用同一网络类型、同一设备组和同一发布阶段，避免把用户构成变化误判为协议收益。
 
 <!-- gracker-diagram: ed12-01-cdn-protocol-joint-evidence -->
-![关联客户端、CDN 与服务端证据后再解释性能](../../assets/diagrams/ch12/ed12-01-cdn-protocol-joint-evidence.png)
+![把客户端、CDN 与服务端三处的记录关联起来再解释性能](../../assets/diagrams/ch12/ed12-01-cdn-protocol-joint-evidence.png)
 
 图：CDN与TLS协议诊断共用同一关联方法：客户端单调事件、CDN白名单POP/cache/回源与服务端trace/协议日志按requestID关联，再在同网络/地区/设备/发布组比较延迟和失败分布。单个TTFB分摊不了CDN与源站，secureConnect耗时也证明不了会话恢复、ECH或CT结果；跨端不同墙钟不直接相减。字段保持低基数和白名单，不记录完整URLquery、凭证、正文、密钥或用户标识。
 
@@ -979,12 +985,12 @@ OkHttp `EventListener` 可记录 `dnsStart`/`dnsEnd`、`connectStart`、`secureC
 - [Android 17 behavior changes](https://developer.android.com/about/versions/17/behavior-changes-17)：ECH 与 targetSdk 37 的 CT 默认行为。
 - [Network Security Configuration](https://developer.android.com/privacy-and-security/security-config)：明文、信任锚、CT、ECH 和证书固定配置。
 - [Android Certificate Transparency Policy](https://developer.android.com/privacy-and-security/certificate-transparency-policy)：SCT 数量、日志状态和运营者要求。
-- [Android 10 TLS 1.3](https://developer.android.com/about/versions/10/features#tls-1.3)：TLS 1.3 默认启用及平台 0-RTT 边界。
+- [Android 10 TLS 1.3](https://developer.android.com/about/versions/10/features#tls-1.3)：TLS 1.3 默认启用及平台对 0-RTT 的限制。
 - [Android HPKE package](https://developer.android.com/reference/android/crypto/hpke/package-summary)、[Hpke](https://developer.android.com/reference/android/crypto/hpke/Hpke) 与 [HpkeSpi](https://developer.android.com/reference/android/crypto/hpke/HpkeSpi)：API 35/37 的接口层次与 base mode 限制。
 - [AOSP Conscrypt `SSLParametersImpl.java`](https://android.googlesource.com/platform/external/conscrypt/+/android-17.0.0_r1/common/src/main/java/org/conscrypt/SSLParametersImpl.java) 与 [`Platform.java`](https://android.googlesource.com/platform/external/conscrypt/+/android-17.0.0_r1/platform/src/main/java/org/conscrypt/Platform.java)：Android 17 ECH 策略映射与配置不匹配异常。
 - [AOSP DnsResolver `PrivateDnsConfiguration.cpp`](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/android-17.0.0_r1/PrivateDnsConfiguration.cpp)：Android 17 DoT/DoH 实现锚点。
 - [RFC 8446: TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446)、[RFC 9180: HPKE](https://www.rfc-editor.org/rfc/rfc9180)、[RFC 9849: ECH](https://www.rfc-editor.org/rfc/rfc9849)。
-- [OkHttp 5.3 `ConnectionPool.kt`](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/ConnectionPool.kt) 与 [`EventListener.kt`](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt)：连接池默认值和客户端事件边界。
+- [OkHttp 5.3 `ConnectionPool.kt`](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/ConnectionPool.kt) 与 [`EventListener.kt`](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt)：连接池默认值和客户端事件的起止点。
 - [Cronet `QuicOptions.Builder`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/QuicOptions.Builder.html)：QUIC/TLS 0-RTT 的实验性配置面。
 - [固定5.3.0 RealCall](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealCall.kt)、[Dispatcher](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Dispatcher.kt)、[Cache](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Cache.kt)：[来源] 异步超时起点、排队与缓存目录所有权。
 - [固定r1 NetworkSecurityConfig](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/NetworkSecurityConfig.java)、[XmlConfigSource](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/XmlConfigSource.java)：[来源] ECH默认值差异和CT配置优先级。
