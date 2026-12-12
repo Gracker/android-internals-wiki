@@ -308,9 +308,9 @@ consolidated_from:
 
 > 源码基线：框架 Android 17 / API 37 / `android-17.0.0_r1`；涉及 dma-buf、dma-fence、sync_file 或显示驱动时，内核 `android17-6.18-2026-06_r6`；版本演进保留 Android 12—17 的现代显示基线，版本首引由对应标签或公开 API 文档确认。
 
-所以“性能更好”要落实到具体对象、等待点和显示时间上；某台设备是否获得提升，单凭系统版本或 API 名字推导不出来。
+所以“性能更好”要落实到具体对象、等待点和显示时间上；换到某台具体设备上有没有提升，要看它自己的运行表现，系统版本和 API 名字只是线索。
 
-各类出图路径的源码细节和 Perfetto 案例见[第 13 章：渲染管线专题](../../part2-performance/ch13-rendering-pipelines/README.md)。我们先把公共显示主线、时间边界和分类索引统一，下面各节都沿用它。
+各类出图路径的源码细节和 Perfetto 案例见[第 13 章：渲染管线专题](../../part2-performance/ch13-rendering-pipelines/README.md)。我们先把公共显示主线、几个关键时间点和分类索引统一，下面各节都沿用它。
 
 ### 1. 公共显示主线
 
@@ -355,7 +355,7 @@ sequenceDiagram
     end
 ```
 
-这里的 buffer 是承载一帧像素的图形缓冲区。从这一步开始，我们就要区分四个时刻：CPU 调用结束、GPU 完成、buffer 被 SurfaceFlinger 采纳、画面提交到显示设备。它们属于不同时间边界；把它们合成一个“渲染完成”时间，排查方向就会被带偏。
+这里的 buffer 是承载一帧像素的图形缓冲区。从这一步开始，我们就要区分四个时刻：CPU 调用结束、GPU 完成、buffer 被 SurfaceFlinger 采纳、画面提交到显示设备。这四个时刻彼此错开；把它们合成一个“渲染完成”时间，排查方向就会被带偏。
 
 <!-- gracker-diagram: ch01-19-display-mainline -->
 ![标准窗口的生产、采纳与合成主线](../../assets/diagrams/ch01/ch01-19-display-mainline.png)
@@ -374,7 +374,7 @@ sequenceDiagram
 
 #### 1.2 RenderThread、GPU 与 buffer 提交
 
-`ViewRootImpl.performDraw()` 经 `ThreadedRenderer`、`HardwareRenderer.syncAndDrawFrame()` 进入原生 HWUI。RenderThread 同步 `RenderNode` 状态、组织 Skia 绘制工作并向 GPU 提交命令。我们要留意，主线程可能在同步阶段等 RenderThread；`syncAndDrawFrame()` 返回，说明不了 GPU 已经完成。
+像素工作从这里交给 RenderThread：`ViewRootImpl.performDraw()` 经 `ThreadedRenderer`、`HardwareRenderer.syncAndDrawFrame()` 进入原生 HWUI，RenderThread 同步 `RenderNode` 状态、组织 Skia 绘制工作并向 GPU 提交命令。我们要留意，主线程可能在同步阶段等 RenderThread；`syncAndDrawFrame()` 返回时，GPU 可能还没画完。
 
 RenderThread 通过 `dequeueBuffer` 取得缓冲槽和约束旧内容何时可安全覆盖的 fence。返回成功后，生产者仍须遵守该 fence；`Fence::NO_FENCE` 表示可以立即写入。随后用 `queueBuffer` 把该 slot 和描述信息、本轮生产完成 fence 交回。后一个 fence 表示本轮异步图形工作何时完成，消费者把它当作 acquire fence 使用。`queueBuffer(slot, QueueBufferInput, ...)` 传入裁剪区域、变换、色彩空间标识（dataspace）、时间戳和同步对象等信息；buffer 对象与 slot 的关联由 `requestBuffer()` 等接口管理。整帧像素不经过 Binder 复制。
 
@@ -396,9 +396,9 @@ SurfaceFlinger 会按显示屏上的可见 layer 集合，与硬件合成器（H
 - `CLIENT`：RenderEngine 把相关 layer 画入客户端合成目标（client target），再由 HWC 提交显示；
 - `SOLID_COLOR`、`CURSOR`、`SIDEBAND` 等类型用于对应的 Composer3 场景。
 
-几何变换、像素格式、dataspace、混合方式、色彩变换、受保护内容、硬件叠加平面（overlay plane）数量和厂商策略，都会改变协商结果。所以 SurfaceView 是否由硬件叠加平面直接合成，要按当帧的整屏 layer 集合判断，没有固定答案。
+几何变换、像素格式、dataspace、混合方式、色彩变换、受保护内容、硬件叠加平面（overlay plane）数量和厂商策略，都会改变协商结果。所以 SurfaceView 是否由硬件叠加平面直接合成，要按当帧的整屏 layer 集合判断，答案可能逐帧不同。
 
-SurfaceFlinger 也不是每轮都单独执行 `validate()`。`HWComposer::getDeviceCompositionChanges()` 在满足 `canSkipValidate` 条件时尝试 `presentOrValidate()`：
+`validate()` 和 `present()` 有时合成一次调用。`HWComposer::getDeviceCompositionChanges()` 在满足 `canSkipValidate` 条件时尝试 `presentOrValidate()`：
 
 - 返回 `PresentSucceeded`，组合调用已经完成显示提交，后续流程不会再次提交；
 - 返回 `Validated`，验证已在该调用中完成，SurfaceFlinger 继续读取变化后的 composition type 和 request；
@@ -422,18 +422,18 @@ FrameTimeline 中 SurfaceFlinger 的实际帧区间可延伸到屏幕更新，�
 - `latch`：SurfaceFlinger 已采纳该 layer 的新 buffer；
 - present fence signal：本轮 present 到达用户态可观察的显示时间点。
 
-release fence 要按具体 buffer 的释放关系读取。[`ReleaseFences.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/ReleaseFences.aidl#39) 只列出有返回 fence 的 layer；查不到条目时，`HWComposer::getLayerReleaseFence()` 返回 `Fence::NO_FENCE`。SurfaceFlinger 后续还可能按功能开关分支合并客户端合成的完成 fence，见 [`Output::presentFrameAndReleaseLayers()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1748)。排查复用等待时，应关联 buffer、frame number 与最终返回的 fence，不能假定每个可见 layer 每帧都有一份独立的 HWC release fence。
+release fence 要按具体 buffer 的释放关系读取。[`ReleaseFences.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/ReleaseFences.aidl#39) 只列出有返回 fence 的 layer；查不到条目时，`HWComposer::getLayerReleaseFence()` 返回 `Fence::NO_FENCE`。SurfaceFlinger 后续还可能按功能开关分支合并客户端合成的完成 fence，见 [`Output::presentFrameAndReleaseLayers()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1748)。排查复用等待时，我们把 buffer、frame number 与最终返回的 fence 对上；“每个可见 layer 每帧都有一份独立的 HWC release fence”先当作待核对的假定。
 
 present fence 只标记本轮显示提交的时间点；整块面板是否完成扫描、像素是否响应、用户是否已经感知，还要另行确认。`android-17.0.0_r1` 的 Composer3 [`PresentFence.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentFence.aidl) 还定义了电视画质处理的受限例外：特定 layer 的 buffer 可能晚于整屏其他内容呈现，由 `LayerPresentFence` 及其延迟字段描述；该例外偏离通常的 `SurfaceControl.Transaction` API 约定，只允许用于需要此能力的电视设备。定位端到端显示延迟时，我们要确认 fence 对应的显示屏和 layer；光学延迟要靠显示驱动、面板数据或外部测量。
 
 <!-- gracker-diagram: ch01-19-fence-directions -->
 ![三类 fence 的方向与回答的问题](../../assets/diagrams/ch01/ch01-19-fence-directions.png)
 
-图：acquire fence 约束内容何时可读，release fence 约束旧 buffer 何时可复用，present fence 则反馈显示提交的时间边界。fence 句柄的传递和 fence 发出完成信号是不同事件。
+图：acquire fence 约束内容何时可读，release fence 约束旧 buffer 何时可复用，present fence 则反馈显示提交的时间点。fence 句柄的传递和 fence 发出完成信号是不同事件。
 
 ### 3. 出图类型要按拓扑分类
 
-框架名称不足以确定渲染路径，我们分类时先回答三项：谁生产像素、内容写入哪个 Surface、SurfaceFlinger 看到几个可见 layer。第 2 节的三个观察点在这里就要用上：buffer 由谁生产、写到哪个 Surface，决定了它落在表中哪一行。
+框架名称只能当入口，我们分类时先回答三项：谁生产像素、内容写入哪个 Surface、SurfaceFlinger 看到几个可见 layer。第 2 节的三个观察点在这里就要用上：buffer 由谁生产、写到哪个 Surface，决定了它落在表中哪一行。
 
 | 路径 | 主要生产者与 layer 形态 | 排查重点 | 深入阅读 |
 |---|---|---|---|
@@ -451,11 +451,11 @@ present fence 只标记本轮显示提交的时间点；整块面板是否完成
 | Game（以 Godot 4.5-stable 为例） | OpenGL ES 的 GLThread 或 Vulkan 的 VkThread 驱动渲染，目标由 SurfaceView 承载 | 引擎版本、图形后端、实际渲染线程、目标 Surface、GPU 完成与 present | [游戏引擎](../../part2-performance/ch13-rendering-pipelines/12-game-engine.md) |
 | React Native 0.82.0（Fabric，普通原生 View） | UI 线程创建和挂载 Android View，硬件加速时随宿主 HWUI 绘制；嵌入组件的 Surface 要另行识别 | JS、挂载与布局、宿主遍历；逐项确认原生组件是否使用独立 Surface | [类型识别总览](../../part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md) |
 
-第三方条目的版本固定到表中标签，用于说明它们接入 Android 显示系统的方式。实际排查时，我们要记录应用使用的提供方、插件版本和图形后端；SurfaceFlinger 的 layer 数量按这些信息逐项清点，框架名只够当入口。
+第三方条目的版本固定到表中标签，用于说明它们接入 Android 显示系统的方式。实际排查时，我们要记录应用使用的提供方、插件版本和图形后端；SurfaceFlinger 的 layer 数量按这些信息逐项清点。
 
-- WebView 的 [Chromium 架构文档](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/docs/architecture.md#L36-L56)区分了宿主内的浏览器侧代码、GPU 服务与渲染进程。在 Android 17 上，[渲染进程使用独立沙箱](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/renderer/README.md#L12-L33)；硬件绘制经 [`AwDrawFnImpl`](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/browser/gfx/aw_draw_fn_impl.cc#L207-L226)注册 functor（HWUI 调用 WebView 绘制的回调桥接对象）。Android 17 的 [`RecordingCanvas.drawWebViewFunctor()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/RecordingCanvas.java#161)是内部接口，带 `@hide`，应用不应直接调用。视频成为 [overlay（独立叠加层）候选](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/browser/gfx/overlay_processor_webview.cc#L991-L1005)后才可能使用额外的 SurfaceControl；网页内部合成层停在渲染进程里，交给系统的是合成后的帧，系统 layer 按 SurfaceControl 清点。该标签还将[软件绘制列为已弃用的兼容路径](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/docs/software_draw_deprecated.md#L1-L15)，并注明缺失 `<video>`、`<webgl>` 等功能。
+- WebView 的 [Chromium 架构文档](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/docs/architecture.md#L36-L56)区分了宿主内的浏览器侧代码、GPU 服务与渲染进程。在 Android 17 上，[渲染进程使用独立沙箱](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/renderer/README.md#L12-L33)；硬件绘制经 [`AwDrawFnImpl`](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/browser/gfx/aw_draw_fn_impl.cc#L207-L226)注册 functor（HWUI 调用 WebView 绘制的回调桥接对象）。Android 17 的 [`RecordingCanvas.drawWebViewFunctor()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/RecordingCanvas.java#161)是带 `@hide` 的内部接口，应用侧要避开它。视频成为 [overlay（独立叠加层）候选](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/browser/gfx/overlay_processor_webview.cc#L991-L1005)后才可能使用额外的 SurfaceControl；网页内部合成层停在渲染进程里，交给系统的是合成后的帧，系统 layer 按 SurfaceControl 清点。该标签还将[软件绘制列为已弃用的兼容路径](https://github.com/chromium/chromium/blob/140.0.7339.155/android_webview/docs/software_draw_deprecated.md#L1-L15)，并注明缺失 `<video>`、`<webgl>` 等功能。
 - Flutter 的 [`FlutterSurfaceView`](https://github.com/flutter/flutter/blob/3.35.0/engine/src/flutter/shell/platform/android/io/flutter/embedding/android/FlutterSurfaceView.java#L242-L255)把 holder 的 Surface 交给引擎；[`FlutterTextureView`](https://github.com/flutter/flutter/blob/3.35.0/engine/src/flutter/shell/platform/android/io/flutter/embedding/android/FlutterTextureView.java#L221-L239)则从 SurfaceTexture 创建渲染 Surface，之后由宿主采样。这两条入口的 layer 形态不同，「主体必有独立可见 layer」要按实际入口分别判断。该版本 [`PlatformViewsController`](https://github.com/flutter/flutter/blob/3.35.0/engine/src/flutter/shell/platform/android/io/flutter/plugin/platform/PlatformViewsController.java#L211-L236)的纹理混合路径要求 API 23 及以上，遇到嵌入的 SurfaceView 时按请求回退到混合合成或虚拟显示；虚拟显示不支持软件模式。其旧混合合成路径还会拒绝与 HC++ 同时启用。排查嵌入页面时，应核对实际回退结果，以及是否为同步而切换到 FlutterImageView；根视图最初的渲染模式只能作为起点。
-- React Native 的 [`ReactSurfaceView`](https://github.com/facebook/react-native/blob/v0.82.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/runtime/ReactSurfaceView.kt#L31-L37)继承 ReactRootView，后者是 FrameLayout；[`SurfaceMountingManager`](https://github.com/facebook/react-native/blob/v0.82.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/SurfaceMountingManager.java#L649-L679)在 UI 线程通过 ViewManager 创建原生 View，并挂入 Android View 树。Fabric 的渲染根名称里带有 Surface，从渲染根数量推不出 Android 图形 Surface 的数量。视频、相机或自定义原生组件是否另有生产者与 Surface，仍由该组件的实现决定。
+- React Native 的 [`ReactSurfaceView`](https://github.com/facebook/react-native/blob/v0.82.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/runtime/ReactSurfaceView.kt#L31-L37)继承 ReactRootView，后者是 FrameLayout；[`SurfaceMountingManager`](https://github.com/facebook/react-native/blob/v0.82.0/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/SurfaceMountingManager.java#L649-L679)在 UI 线程通过 ViewManager 创建原生 View，并挂入 Android View 树。Fabric 的渲染根名称里带有 Surface，渲染根数量与 Android 图形 Surface 的数量各算各的；视频、相机或自定义原生组件是否另有生产者与 Surface，仍由该组件的实现决定。
 - 游戏条目限定为 Godot 的具体实现：其 [`GLSurfaceView`](https://github.com/godotengine/godot/blob/4.5-stable/platform/android/java/lib/src/org/godotengine/godot/gl/GLSurfaceView.java#L1587-L1601)由 GLThread 调用绘制并交换缓冲区；[`VkSurfaceView`](https://github.com/godotengine/godot/blob/4.5-stable/platform/android/java/lib/src/org/godotengine/godot/vulkan/VkSurfaceView.kt#L38-L64)也继承 SurfaceView，并由专用 VkThread 驱动 Vulkan 渲染。这两条路径都要关联独立 Surface 的 buffer 和 fence；其他引擎的线程划分按各自版本确认，RHI 线程只是特定引擎的实现选择。
 
 SurfaceView 与 TextureView 的差异值得单独记，这直接影响我们选哪条排查路径：
@@ -465,7 +465,7 @@ SurfaceView 与 TextureView 的差异值得单独记，这直接影响我们选�
 - SurfaceView 有使用硬件叠加平面的机会，但结果受整屏 layer 集合和设备能力约束；
 - TextureView 通常增加一次宿主采样，说成固定的 CPU 像素拷贝过于笼统。
 
-Camera、视频、游戏描述生产者或业务类型，SurfaceView、TextureView 则描述承载方式。Camera 可以输出到 SurfaceView、TextureView、ImageReader 或自研 GL / Vulkan 渲染器；看到 Camera 线程本身还确定不了 layer 拓扑。
+Camera、视频、游戏描述生产者或业务类型，SurfaceView、TextureView 则描述承载方式。Camera 可以输出到 SurfaceView、TextureView、ImageReader 或自研 GL / Vulkan 渲染器，所以看到 Camera 线程之后，还要再确认它接到哪一种承载上，才能往下判断 layer 拓扑。
 
 ### 4. Android 12—17 的有效演进
 
@@ -482,13 +482,13 @@ Camera、视频、游戏描述生产者或业务类型，SurfaceView、TextureVi
 
 ARR 的平台引入时间与应用侧可用范围要分开记录。[应用侧指南](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate)明确要求 Android 15 QPR1 及以上、设备实现特定 HAL 接口；[系统实现说明](https://source.android.com/docs/core/graphics/arr#implementation)还要求 `android.hardware.graphics.composer3` 接口版本 3 和配套的内核、系统实现。落实到配置上，显示模式的 `DisplayConfiguration.vrrConfig` 为非空时才是 ARR 配置，为 `null` 则是非 ARR 模式。ARR 允许在同一显示模式内解耦 VSync 与刷新节奏，实际刷新率要看 present 节奏，VSync 频率只能作间接参考。
 
-在 Android 17 上，可以用 [`Display.hasArrSupport()`](https://developer.android.com/reference/android/view/Display#hasArrSupport()) 查询目标显示屏是否支持 ARR。该方法从 API 36 起公开，面向 API 35 设备要先做版本判断再调用；`android-17.0.0_r1` 的 [`Display.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Display.java#1372) 仍带 `enable_has_arr_support` 的 `@FlaggedApi` 注解。查询支持情况只是第一步，实际行为还要结合当前显示模式和 present 节奏判断；单凭一个帧率请求，推导不出系统已启用 ARR。
+在 Android 17 上，可以用 [`Display.hasArrSupport()`](https://developer.android.com/reference/android/view/Display#hasArrSupport()) 查询目标显示屏是否支持 ARR。该方法从 API 36 起公开，面向 API 35 设备要先做版本判断再调用；`android-17.0.0_r1` 的 [`Display.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Display.java#1372) 仍带 `enable_has_arr_support` 的 `@FlaggedApi` 注解。查询支持情况只是第一步，实际行为还要结合当前显示模式和 present 节奏判断；帧率请求只是一个请求值，系统是否启用 ARR 以实际行为为准。
 
-SurfaceView 的 alpha 也有具体的作用范围：合成顺序非负时，alpha 直接作用于 Surface 内容，也作用于嵌入的 `SurfacePackage`；合成顺序为负、SurfaceView 位于宿主窗口下方时，alpha 作用于宿主的挖洞区域，不直接修改 Surface 或 `SurfacePackage` 内容。官方明确提示，窗口下方的多个 SurfaceView 重叠时可能无法正确混合。排查半透明视频或叠层预览时，我们把合成顺序与重叠关系一起记录；View 的 alpha 值只是其中一个变量。依据见 [`setAlpha()` 官方说明](https://developer.android.com/reference/android/view/SurfaceView#setAlpha(float))和固定标签的 [`SurfaceView.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java#683)。
+SurfaceView 的 alpha 也有具体的作用范围：合成顺序非负时，alpha 直接作用于 Surface 内容，也作用于嵌入的 `SurfacePackage`；合成顺序为负、SurfaceView 位于宿主窗口下方时，alpha 作用于宿主的挖洞区域，不直接修改 Surface 或 `SurfacePackage` 内容。官方明确提示，窗口下方的多个 SurfaceView 重叠时，混合结果可能出错。排查半透明视频或叠层预览时，我们把合成顺序与重叠关系一起记录；View 的 alpha 值只是其中一个变量。依据见 [`setAlpha()` 官方说明](https://developer.android.com/reference/android/view/SurfaceView#setAlpha(float))和固定标签的 [`SurfaceView.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java#683)。
 
 `setCompositionOrder()` 的非负值表示在宿主窗口上方合成，负值表示在下方；同级 SurfaceView 中数值更大的排在上方，相同值之间的相对顺序未定义。复现遮挡错误时，我们把各 SurfaceView 的具体值记录下来，稳定排序以不同的具体值为依据。
 
-HDR 亮度余量也要按目标对象分别设置。`Window.setDesiredHdrHeadroom()` 仅在窗口的 `colorMode` 为 `ActivityInfo.COLOR_MODE_HDR` 时生效，不影响独立的 SurfaceView 或 SurfaceControl；`SurfaceView.setDesiredHdrHeadroom()` 则独立于宿主 Window 的 `colorMode` 和 headroom。HDR 视频或相机预览位于独立 SurfaceView 时，只设置宿主 Window 的参数不会同时设置该 SurfaceView。作用域见固定标签的 [`Window.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Window.java#1420) 与 [`SurfaceView.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java#1102)。
+HDR 亮度余量也要按目标对象分别设置。`Window.setDesiredHdrHeadroom()` 仅在窗口的 `colorMode` 为 `ActivityInfo.COLOR_MODE_HDR` 时生效，不影响独立的 SurfaceView 或 SurfaceControl；`SurfaceView.setDesiredHdrHeadroom()` 则独立于宿主 Window 的 `colorMode` 和 headroom。HDR 视频或相机预览位于独立 SurfaceView 时，宿主 Window 的参数只作用于窗口本身，该 SurfaceView 的亮度余量由 `SurfaceView.setDesiredHdrHeadroom()` 单独表达。作用域见固定标签的 [`Window.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Window.java#1420) 与 [`SurfaceView.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java#1102)。
 
 这两个接口的 `desiredHeadroom` 表示 HDR 白点亮度相对 SDR 白点亮度的比值，不是绝对亮度（nits）。`1.0` 表示无 HDR 亮度余量，`0.0` 恢复系统自动选择；其余合法值为有限数，范围是 `1.0`—`10000.0`。`Window.getDesiredHdrHeadroom()` 返回设置的请求值，实际余量仍受环境、显示能力与面板位深影响。排查时应分别记录 Window 的 `colorMode`、headroom 请求值和独立 SurfaceView 的请求值，再核对目标 layer 的 HDR 内容与显示能力。
 
@@ -515,11 +515,11 @@ HDR 亮度余量也要按目标对象分别设置。`Window.setDesiredHdrHeadroo
 
 #### 5.1 确认显示对象、窗口、Surface 与 layer
 
-第一步认对象：目标 Display、Window、Surface 是哪些，layer 的父子关系、Z-order、buffer 格式、dataspace 和合成类型是什么。混合页面要为每个可见内容对象单独建表；只看宿主应用窗口的 FrameTimeline，代表不了整页。
+第一步认对象：目标 Display、Window、Surface 是哪些，layer 的父子关系、Z-order、buffer 格式、dataspace 和合成类型是什么。混合页面要为每个可见内容对象单独建表；宿主应用窗口的 FrameTimeline 之外，其余内容对象要看各自的信号。
 
 #### 5.2 找到每个生产者
 
-第二步找生产者。标准页面看主线程与 RenderThread；原生引擎按具体版本和图形后端识别渲染线程，例如表中 Godot 的 GLThread / VkThread，不预设所有引擎都有 RHI 线程；视频看编解码器输出；Camera 看 HAL 请求、结果与各路输出流；WebView、Flutter、React Native 还要补上各自的框架线程与宿主线程。
+第二步找生产者。标准页面看主线程与 RenderThread；原生引擎按具体版本和图形后端识别渲染线程，例如表中 Godot 的 GLThread / VkThread，RHI 线程则按引擎各自确认；视频看编解码器输出；Camera 看 HAL 请求、结果与各路输出流；WebView、Flutter、React Native 还要补上各自的框架线程与宿主线程。
 
 #### 5.3 对齐生产阶段
 
@@ -527,13 +527,13 @@ HDR 亮度余量也要按目标对象分别设置。`Window.setDesiredHdrHeadroo
 
 `dequeueBuffer` 耗时要按实际调用层拆开。`android-17.0.0_r1` 的 `BufferQueueProducer::dequeueBuffer()` 可能等待可用 slot，也可能等待正在进行的分配，或自行分配、重分配 GraphicBuffer。先对齐消费者 acquire/release、队列深度和 `buffer reallocation` 事件，再检查线程调度与分配开销。
 
-带 fence 输出的现代接口可在 release fence 尚未 signal 时返回，该 fence 约束后续写入。`Surface::dequeueBuffer()` 把 fence fd 交给调用方，单凭一个 `dequeueBuffer` slice 无法确定其中是否等待了 release fence。兼容分支另有等待：弃用的 `dequeueBuffer_DEPRECATED` 包装会在返回前等待 fence；`BufferQueueProducer` 保留的旧 EGL fence 分支也可能等待。排查时，把调用耗时、返回 fence 的 signal 时刻与实际 CPU/GPU 等待对应起来。接口约定见 [`IGraphicBufferProducer.h`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferProducer.h#214)，实现见 [`Surface.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/Surface.cpp#752) 与 [`BufferQueueProducer.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#347)。
+带 fence 输出的现代接口可在 release fence 尚未 signal 时返回，该 fence 约束后续写入。`Surface::dequeueBuffer()` 把 fence fd 交给调用方；要判断一个 `dequeueBuffer` slice 里是否等过 release fence，我们把调用耗时、返回 fence 的 signal 时刻与实际 CPU/GPU 等待对应起来。兼容分支另有等待：弃用的 `dequeueBuffer_DEPRECATED` 包装会在返回前等待 fence；`BufferQueueProducer` 保留的旧 EGL fence 分支也可能等待。接口约定见 [`IGraphicBufferProducer.h`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferProducer.h#214)，实现见 [`Surface.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/Surface.cpp#752) 与 [`BufferQueueProducer.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#347)。
 
 #### 5.4 对齐系统消费阶段
 
 `BufferTX - <layerName>` 是 SurfaceFlinger 服务端待处理 buffer 事务的计数：含 buffer 的事务进入待处理状态时计数增加，buffer 被 latch 采纳或 drop 丢弃时计数减少。数值长期偏高说明系统侧已有积压；要判断具体原因，还得结合 acquire fence、事务就绪条件、latch 原因和 SurfaceFlinger 的实际帧区间。
 
-`BufferTX` 接近零只说明 SurfaceFlinger 服务端没有这类积压；生产者、GPU、HWC 和显示设备是否按期完成，它回答不了。
+`BufferTX` 接近零只说明 SurfaceFlinger 服务端没有这类积压；生产者、GPU、HWC 和显示设备是否按期完成，要到各自的信号里去找。
 
 #### 5.5 对齐合成与显示阶段
 
@@ -569,7 +569,7 @@ FrameTimeline 对标准应用窗口很有价值；[Perfetto 文档](https://perf
 - [`HWComposer.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp)、[`HWC2.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWC2.cpp)：`validate()`、`presentOrValidate()`、present 与 fence；
 - [`FrameTimeline.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp)：应用 / SurfaceFlinger 时间线与显示反馈。
 
-进入共享 buffer 与 fence 的内核边界时，使用固定标签 `android17-6.18-2026-06_r6`：
+读到共享 buffer 与 fence 的内核实现时，使用固定标签 `android17-6.18-2026-06_r6`：
 
 - [`dma-buf.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-buf.c)；
 - [`sync_file.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/sync_file.c)；
@@ -659,7 +659,7 @@ system_server
 | `WindowState` | `system_server` | 窗口属性、token/父子关系、frame/insets、焦点与可见性状态 |
 | `SurfaceControl` | 两侧均有句柄，实体由 SurfaceFlinger 管理 | 对 Layer 的控制句柄；位置、裁剪、alpha、layer、reparent 等通过 transaction 修改 |
 
-`SurfaceControl` 本身不是像素缓冲区：应用通过 `Surface`/BufferQueue 生产 graphic buffer（图像缓冲区），SurfaceFlinger 获取 buffer 并按 Layer 树合成。只统计 Java `SurfaceControl` 对象数量，得不到窗口图形内存。
+`SurfaceControl` 本身不是像素缓冲区：应用通过 `Surface`/BufferQueue 生产 graphic buffer（图像缓冲区），SurfaceFlinger 获取 buffer 并按 Layer 树合成。只统计 Java `SurfaceControl` 对象数量，和窗口图形内存是两回事。
 
 [源码依据：`WindowManagerGlobal.addView()`、`ViewRootImpl.setView()`、`Session.addToDisplayAsUser()`、`WindowManagerService.addWindow()`，`android-17.0.0_r1`]
 
@@ -675,7 +675,7 @@ system_server
 
 WCT 是“窗口容器要变成什么状态”的管理请求，处理后可能引发一个或多个 SurfaceControl transaction；它不属于 SurfaceFlinger 的几何 transaction。几何属性与内容 buffer 分属两路输入，resize 时可能短暂出现位置尺寸已更新、buffer 还是旧的；也可能新 buffer 已到，同步组尚未放行新的几何。
 
-容器请求、几何事务和内容 buffer 对齐之后，才能确定问题出在哪条链；只搜索“transaction”定位不到问题位置。
+容器请求、几何事务和内容 buffer 对齐之后，才能确定问题出在哪条链；笼统地搜“transaction”，三条链会混在一起。
 
 ### WMS 的容器树与 Surface 树
 
@@ -706,7 +706,7 @@ Z-order 表示窗口从底到顶的遮挡顺序。`WindowContainer.mChildren` �
 - IME、wallpaper、always-on-top、magnification 等有专门的 layering 规则；
 - 动画期间 `SurfaceAnimator` 会创建 leash（承载动画变换的临时父 Layer），把待动画 Surface 临时 reparent 过去。
 
-所以 SurfaceFlinger trace 中的即时父子关系可能处于动画结构，只凭某一帧的 Layer parent，反推不出稳定的 WMS 容器树。这时我们要同时打开 WindowManager trace 与 SurfaceFlinger layers/transactions 对照。
+所以 SurfaceFlinger trace 中的即时父子关系可能处于动画结构，拿某一帧的 Layer parent 去还原 WMS 容器树，结果并不稳定。这时我们要同时打开 WindowManager trace 与 SurfaceFlinger layers/transactions 对照。
 
 #### `mGlobalLock` 是架构和性能的共同约束
 
@@ -719,7 +719,7 @@ WMS 与 ATMS 共享 `WindowManagerGlobalLock`。`addWindow()`、`relayoutWindow(
 - AnimationThread 已收到 traversal，但在等待锁；
 - WMS 已提交 transaction，后续时间消耗在应用绘制或 SurfaceFlinger。
 
-“WMS 很忙”解释不了延迟；把锁持有者和调用阶段标出来，才能对上具体环节。
+“WMS 很忙”是个笼统的说法；把锁持有者和调用阶段标出来，才能对上具体环节。
 
 ### WMS 的线程分工
 
@@ -779,7 +779,7 @@ WMS 构造通过 `DisplayThread.getHandler().runWithScissors()` 同步切到 Dis
 | `ADD_BAD_APP_TOKEN` / `ADD_NOT_APP_TOKEN` | token 缺失、类型不符或不是 Activity token |
 | `ADD_APP_EXITING` | session/client 已死亡或 Activity 已脱离层级 |
 
-应用侧收到 `BadTokenException` 时，先核对 window type、Context/token 来源、Activity 生命周期和 display；失败发生在 Layer 创建之前，无需先查 SurfaceFlinger。
+应用侧收到 `BadTokenException` 时，先核对 window type、Context/token 来源、Activity 生命周期和 display；失败发生在 Layer 创建之前，SurfaceFlinger 这一段可以先跳过。
 
 [源码依据：`WindowManagerService.addWindow()`、`unprivilegedAppCanCreateTokenWith()`、`WindowToken.Builder`，`android-17.0.0_r1`]
 
@@ -894,7 +894,7 @@ BLAST 在 buffer 到达与 SurfaceControl transaction 之间建立明确的同�
 | `mergeWithNextTransaction(t, frameNumber)` | 把几何/属性 transaction 与指定 frame number 对齐 |
 | `applyPendingTransactions(frameNumber)` | 目标帧没有绘制时，避免待合并 transaction 永久滞留 |
 
-要不要重建 BLASTBufferQueue，取决于 `performTraversals()` 的状态判断，`requestLayout()` 本身推导不出这一步。`requestLayout()` 先触发 ViewRoot traversal；是否 relayout、Surface 尺寸是否变化、SurfaceControl 是否更换，都由 traversal 的状态决定。相同 SurfaceControl 下，BLASTBufferQueue 可以只做 `update()`；SurfaceControl 改变时才销毁并重建 adapter。
+要不要重建 BLASTBufferQueue，取决于 `performTraversals()` 的状态判断；`requestLayout()` 只是起点，它先触发 ViewRoot traversal，是否 relayout、Surface 尺寸是否变化、SurfaceControl 是否更换，都由 traversal 的状态决定。相同 SurfaceControl 下，BLASTBufferQueue 可以只做 `update()`；SurfaceControl 改变时才销毁并重建 adapter。
 
 BLAST 在某台设备上是否降低延迟、降低多少，要靠 trace 比较；源码没有“每帧固定少一次 round trip（跨进程或组件往返）”或“固定节省若干毫秒”的保证。
 
@@ -904,7 +904,7 @@ BLAST 在某台设备上是否降低延迟、降低多少，要靠 trace 比较�
 
 #### 哪些 traversal 会跨进程 relayout
 
-`ViewRootImpl.performTraversals()` 并不会每帧跨进程调用 WMS，直接条件有五类：
+`ViewRootImpl.performTraversals()` 只在五类直接条件成立时才跨进程调用 WMS：
 
 - **`mFirst`**：首次 traversal 进入 relayout；同步路径可取得 WMS 返回的 frames、Insets 与同步信息。SurfaceControl 由服务端返回还是客户端创建，取决于 `useClientSurface()` 路径。
 - **`windowShouldResize`**：`requestLayout()` 后测量结果改变了窗口尺寸，常见于旋转、多窗口 resize，或 Dialog 的 `WRAP_CONTENT` 内容变大。
@@ -985,7 +985,7 @@ relative position changed AND size changed
 
 `improveFluidResizingPerformance` flag 开启时，position 比较使用“相对父 frame 的偏移”，避免父子一起移动时被误判为窗口自身位置变化。
 
-异步路径也分两种：server-created surface 调用 `relayoutAsync()`，client-created surface 调用 `relayoutAsync2()`。所以 async relayout 的覆盖范围比这两种说法都宽：它服务的场景超出 visibility/insets，server-created 与 client-created 路径也都会走。
+异步路径也分两种：server-created surface 调用 `relayoutAsync()`，client-created surface 调用 `relayoutAsync2()`。所以 async relayout 的覆盖范围，比“只服务 visibility/insets”或“只走 server-created 路径”都宽：它服务的场景超出 visibility/insets，server-created 与 client-created 路径也都会走。
 
 <!-- gracker-diagram: ch01-19-relayout-selection -->
 ![traversal 内部如何选择 relayout 路径](../../assets/diagrams/ch01/ch01-19-relayout-selection.png)
@@ -998,7 +998,7 @@ relative position changed AND size changed
 
 #### WindowInsets 更新与应用布局成本
 
-WMS/InsetsStateController 维护状态栏、导航栏、IME、caption 和 cutout（屏幕刘海/挖孔）等 Insets source（产生占用区域的来源）。客户端 `InsetsController` 接收 relayout 结果或独立的 Insets 回调，再由 `ViewRootImpl` 分发给 View hierarchy。Insets 变化不必每次都通过同步 relayout 返回。
+WMS/InsetsStateController 维护状态栏、导航栏、IME、caption 和 cutout（屏幕刘海/挖孔）等 Insets source（产生占用区域的来源）。客户端 `InsetsController` 接收 relayout 结果或独立的 Insets 回调，再由 `ViewRootImpl` 分发给 View hierarchy。所以 Insets 变化有两条来路，同步 relayout 只是其中一条。
 
 布局成本取决于 App 怎样消费 Insets：
 
@@ -1140,7 +1140,7 @@ Android 17 的服务端还通过 [`TransitionController.isShellTransitionsEnable
 
 一次 Activity 切换里，旧 Activity 和新 Activity 的 Window 往往会被包到 leash Surface 下。动画过程更新 transform（坐标变换）、alpha、crop 和 layer，App 不需要每帧重绘 Activity 内容。App 侧首帧准备慢、Shell 动画线程慢、system_server transition 状态收集慢、SurfaceFlinger 合成慢，都会表现成切换掉帧，但对应的慢点各不相同，下一步就是把这四段拆开。
 
-Perfetto 里只盯 `android.anim` 是不够的。掉帧发生在 Activity open/close 期间时，我们按这个顺序检查：
+Perfetto 里 `android.anim` 只是其中一站。掉帧发生在 Activity open/close 期间时，我们按这个顺序检查：
 
 1. App 主线程和 RenderThread 是否按时提交首帧。
 2. system_server 里 transition collect/ready/finish 是否被锁等待或 Binder 调用拖长。
@@ -1155,9 +1155,9 @@ Predictive Back（预测返回）会随用户返回手势的进度，实时预�
 - **Android 14**：完善跨 Activity、跨 Task 和自定义过渡接入，开发者仍经常通过开发者选项验证 predictive back animation。
 - **Android 15**：开发者选项不再是系统动画显示前提；对已经 opt-in（显式接入）的应用或 Activity，back-to-home、cross-task、cross-activity 等系统动画会按系统策略显示。未接入的应用仍按传统返回行为处理。
 - **Android 16**：target SDK 36 的应用默认启用 predictive back，`android:enableOnBackInvokedCallback` 默认值改为 `true`；旧 `OnBackPressed`/`KEYCODE_BACK` 调用在该行为下被忽略，同时新增 `finishAndRemoveTaskCallback`、`moveTaskToBackCallback` 等 API。
-- **Android 17**：沿用该 transition/Shell 主路径；应用是否参与预测动画，要按目标 SDK、manifest 与 AndroidX callback 的实际配置判断，光看系统版本判断不出来。
+- **Android 17**：沿用该 transition/Shell 主路径；应用是否参与预测动画，取决于目标 SDK、manifest 与 AndroidX callback 的实际配置，系统版本只能当参考。
 
-设置 `android:enableOnBackInvokedCallback="false"` 会关闭预测返回系统动画，并让平台忽略 `OnBackInvokedCallback`；AndroidX `OnBackPressedCallback` 仍可工作。`KEYCODE_BACK` 常量本身没有被弃用，需要迁移的是依赖它拦截返回的处理方式。迁移边界见[官方预测返回指南](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)。
+设置 `android:enableOnBackInvokedCallback="false"` 会关闭预测返回系统动画，并让平台忽略 `OnBackInvokedCallback`；AndroidX `OnBackPressedCallback` 仍可工作。`KEYCODE_BACK` 常量本身没有被弃用，需要迁移的是依赖它拦截返回的处理方式。迁移做法见[官方预测返回指南](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)。
 
 它的性能路径跨 Input、ATMS/WMS、Shell transition 和 SurfaceFlinger。手势开始后，Input 侧持续上报 back progress（返回进度），WMS/Shell 根据返回目标更新当前窗口和目标窗口的 leash；手势完成或取消时，transition 进入 finish 或 cancel。分析卡顿时要同时看 Input 事件节奏、Shell transition handler、system_server transition 状态，以及 SurfaceFlinger 是否在同一时间段出现 transaction 堆积。
 
@@ -1213,7 +1213,7 @@ WMS add/relayout/focus/layout
           → InputDispatcher 命中目标并投递事件
 ```
 
-`updateInputWindowsImmediately(t)` 则移除待执行回调、立即运行更新，并把结果合入调用方事务；立即生成 input info 也不代表 InputDispatcher 已收到新快照。调度与事务合并见 [`InputMonitor.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/InputMonitor.java#344)，按 Display 持有该对象的关系见 [`DisplayContent.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/DisplayContent.java#1365)。
+`updateInputWindowsImmediately(t)` 则移除待执行回调、立即运行更新，并把结果合入调用方事务；立即生成 input info 只说明信息已经生成，InputDispatcher 何时收到新快照，见后文 `WindowInfosUpdate` 的发布时序。调度与事务合并见 [`InputMonitor.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/InputMonitor.java#344)，按 Display 持有该对象的关系见 [`DisplayContent.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/DisplayContent.java#1365)。
 
 当 InputDispatcher 判断无焦点窗口或窗口无响应时，通过 `InputManagerCallback` 回到 WMS，随后由 `AnrController` 解析窗口/Activity/进程并通知 ActivityManager。窗口 ANR 超时受目标窗口和应用状态影响，把所有输入超时硬编码成一个通用 5 秒结论是错的。
 
@@ -1233,7 +1233,7 @@ WMS add/relayout/focus/layout
 
 #### `WindowInfosUpdate` 的发布与消费时序
 
-`InputMonitor.UpdateInputWindows` 在 `mGlobalLock` 下按 Z-order 填充窗口输入信息，再用 `SurfaceControl.Transaction.setInputWindowInfo()` 把 touchable region、transform、focusability 与对应 layer 一起提交。非立即路径会先合并进 `DisplayContent` 的 pending transaction，而不是为每个输入事件同步询问 WMS。
+`InputMonitor.UpdateInputWindows` 在 `mGlobalLock` 下按 Z-order 填充窗口输入信息，再用 `SurfaceControl.Transaction.setInputWindowInfo()` 把 touchable region、transform、focusability 与对应 layer 一起提交。非立即路径会先合并进 `DisplayContent` 的 pending transaction，输入事件到来时，输入系统按这份已提交的快照选目标。
 
 SurfaceFlinger 消费 transaction 后，从已提交的 layer snapshot 生成 `WindowInfo`/`DisplayInfo`，`updateInputFlinger()` 再发布 `WindowInfosUpdate`。
 
@@ -1266,7 +1266,7 @@ fluid resize 的重点是减少不必要的同步 relayout，同时保证“尺�
 
 #### 按 Display、进程与 ViewRoot 划分共享域
 
-光知道“屏幕上有多个窗口”，还说明不了它们在竞争哪条线程、哪份显示资源；我们要按 Display、进程和 ViewRoot 分组：
+“屏幕上有多个窗口”只是起点，它们在竞争哪条线程、哪份显示资源，我们要按 Display、进程和 ViewRoot 分组来看：
 
 | 拓扑关系 | 共享对象 | 各自独立的对象 | 常见瓶颈 |
 |---------|---------|---------------|---------|
@@ -1295,7 +1295,7 @@ Android 17 减少了部分配置变化的 Activity 重建：`CONFIG_KEYBOARD`、
 
 #### Connected Display Desktop 的可用条件
 
-QPR 是 Android 的季度平台更新；Connected Display Desktop 是把桌面式自由窗口扩展到外接显示器的能力。Google 的 [2026-03-03 发布说明](https://android-developers.googleblog.com/2026/03/android-devices-extend-seamlessly-to.html)确认，它在 Android 16 QPR3 对受支持设备正式可用（GA）。这项发布仍受设备能力、OEM 配置、外接显示器与用户入口约束；某台设备有没有启用，光看 `Build.VERSION` 判断不出来。
+QPR 是 Android 的季度平台更新；Connected Display Desktop 是把桌面式自由窗口扩展到外接显示器的能力。Google 的 [2026-03-03 发布说明](https://android-developers.googleblog.com/2026/03/android-devices-extend-seamlessly-to.html)确认，它在 Android 16 QPR3 对受支持设备正式可用（GA）。这项发布仍受设备能力、OEM 配置、外接显示器与用户入口约束；某台设备有没有启用，`Build.VERSION` 只能当参考，要按这几项逐项确认。
 
 对 WMS 来说，自由窗口、caption bar 的 Insets、多实例和跨 Display 移动会增加 WindowContainer、WCT、transition 与 resize 工作。App 还要处理不同 Display 的密度、刷新率、color mode（颜色模式）、输入与资源。
 
@@ -1314,7 +1314,7 @@ QPR 是 Android 的季度平台更新；Connected Display Desktop 是把桌面�
 
 `WindowStateAnimator.createSurfaceLocked()` 捕获 `OutOfResourcesException` 后调用 `RootWindowContainer.reclaimSomeSurfaceMemory()`。恢复逻辑先扫描 leaked surface——已经失去窗口归属、却还占着资源的 Surface——并销毁；没有发现泄漏时，还可能收集持有 Surface 的进程 PID，请求 ActivityManager 终止进程来释放图形内存。成功回收后会销毁本次失败的 Surface，要求客户端重新申请。
 
-这是一条严重故障路径，称不上温和的 Surface 池回收。出现时我们保存：
+这是一条严重故障路径，和温和的 Surface 池回收是两回事。出现时我们保存：
 
 - `Out of memory for surface` 与 `wm_no_surface_memory`；
 - 被识别的 leaked surface 或被终止进程；
@@ -1434,5 +1434,5 @@ T5  SurfaceFlinger commit / present
 - layout repeat 达到 6 时，沿 pending layout changes 查找反复把布局标为需要重算的来源；
 - sync timeout 区分 ready、unfinished container、dependency 与 commit；
 - 输入问题同时核对 WMS input window snapshot（输入窗口快照）和 native InputDispatcher；
-- Surface 图形内存不足（OOM）按严重故障处理，普通 Java heap 结论代替不了图形内存证据；
+- Surface 图形内存不足（OOM）按严重故障处理，图形内存要有自己的测量记录，普通 Java heap 结论补不上；
 - 多窗口性能要按可见 buffer、resize、transition 参与者和合成路径测量。
