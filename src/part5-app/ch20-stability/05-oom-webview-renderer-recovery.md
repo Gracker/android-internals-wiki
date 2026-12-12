@@ -119,9 +119,9 @@ consolidated_from:
 
 OOM 通常指内存不足，但在线上做稳定性统计时，线程、文件描述符和虚拟地址空间耗尽也常被归进同一类资源问题，本文把它们放在一起讨论。其中 OOME 专指 Java 的 `OutOfMemoryError` 异常，只是资源失败诸多表现中的一种。
 
-> 源码基线：framework（Android 系统框架） 按 AOSP `android-17.0.0_r1`、Android 17 / API 37 核对；Linux 资源限制按 `android17-6.18-2026-06_r6` 内核源码核对。
+> 源码基线：framework（Android 系统框架）按 AOSP `android-17.0.0_r1`、Android 17 / API 37 核对；Linux 资源限制按 `android17-6.18-2026-06_r6` 内核源码核对。
 
-同样是“资源不够”，暴露形式随所在层面各不相同。走到 Java 这一层，Java heap 达到 ART 的 growth limit、由 native 层提供存储的 Java API 分配失败、线程创建失败，都可能抛出 OOME。留在 native 层，普通 `malloc()` / `mmap()` 失败往往只返回错误——FD（文件描述符）耗尽通常表现为 `EMFILE`，把高编号 FD（file descriptor，文件描述符） 误交给 `select()` 还可能触发 FORTIFY（Bionic 运行时边界检查）并 `abort()`。最极端的情况是 LMKD（低内存终止守护进程）结束进程：进程连抛 Java 异常的机会都没有。
+同样是“资源不够”，暴露形式随所在层面各不相同。走到 Java 这一层，Java heap 达到 ART 的 growth limit、由 native 层提供存储的 Java API 分配失败、线程创建失败，都可能抛出 OOME。留在 native 层，普通 `malloc()` / `mmap()` 失败往往只返回错误——FD（文件描述符）耗尽通常表现为 `EMFILE`，把高编号 FD（file descriptor，文件描述符）误交给 `select()` 还可能触发 FORTIFY（Bionic 运行时边界检查）并 `abort()`。最极端的情况是 LMKD（低内存终止守护进程）结束进程：进程连抛 Java 异常的机会都没有。
 
 面对这张错误清单，我们治理的第一步是保留原始错误、退出原因和进程资源快照，再按资源类型和内存区域选择排查入口——先弄清败在哪类资源上，再谈优化。
 
@@ -145,7 +145,7 @@ OOM 可能来自 Java Heap、Native、图形内存、地址空间或系统低内
 | FD 耗尽或高编号 FD 误用 | `EMFILE`、创建 socket/pipe/Looper 失败，或 FORTIFY abort | `/proc/self/fd`、rlimit、FD 创建与关闭记录 | 通常否 |
 | 虚拟地址空间或 VMA（virtual memory area，虚拟内存区域）耗尽 | `mmap` 返回 `ENOMEM`，后续表现取决于调用方 | `/proc/self/maps`、VmSize、映射数、失败栈 | 不一定 |
 
-类别放对之后，该用什么工具采集也就清楚了，而且这几样工具各管一段，视野要拼起来看：Heap dump 记录 Java 对象与引用关系，native 映射它看不全；heapprofd 采样 native 分配调用栈，视野里没有 Java 对象的引用关系；LMKD（Low Memory Killer Daemon，低内存终止守护进程） 则是直接终止进程，崩溃捕获 SDK 的收尾代码来不及执行。
+类别放对之后，该用什么工具采集也就清楚了。这几样工具各管一段，视野要拼起来看。Heap dump 记录 Java 对象与引用关系，native 映射它看不全。heapprofd 采样 native 分配调用栈，视野里没有 Java 对象的引用关系。LMKD（Low Memory Killer Daemon，低内存终止守护进程）则是直接终止进程，崩溃捕获 SDK 的收尾代码来不及执行。
 
 
 #### ART 如何抛出 OOME
@@ -177,7 +177,7 @@ void Thread::ThrowOutOfMemoryError(const char* msg) {
 
 OOME 成为 ART 的待处理异常后，控制流回到由 ART 执行的 Java/Kotlin 代码。业务没有捕获时，它交给 `Thread.UncaughtExceptionHandler`（未捕获异常的最终处理器），Android 默认处理器随后结束进程。所以自定义处理器必须继续调用安装前保存的默认处理器——API 37 的 `ProfilingTrigger.TRIGGER_TYPE_OOM` 也把这条调用路径作为自动生成 Java heap dump 的前提之一。
 
-OOME 错误文本是给诊断用的，格式会随分配器和平台版本变化。监控平台可以提取 allocation size、growth limit 等已知字段做辅助分组；原始文本和栈要完整保留，正则结果只适合做临时分组，长期分析仍以原始文本为准。
+OOME 错误文本是给诊断用的，格式会随分配器和平台版本变化。监控平台可以提取 allocation size、growth limit 等已知字段做辅助分组；原始文本和栈要完整保留，长期分析仍以原始文本为准。
 
 ### Java Heap OOM 分类与治理
 
@@ -236,10 +236,12 @@ void Heap::ThrowOutOfMemoryError(
 }
 ```
 
-这段代码说明两点。第一，碎片诊断要同时满足两个条件才尝试：“空闲总量足够”，并且分配目标位于 LOS（Large Object Space，ART 存放大对象的堆区域） 之外。第二，错误文本记录的是失败瞬间的状态，对象引用关系仍要靠 heap dump。
+这段代码说明两点。第一，碎片诊断要同时满足两个条件才尝试：“空闲总量足够”，并且分配目标位于 LOS（Large Object Space，ART 存放大对象的堆区域）之外。第二，错误文本记录的是失败瞬间的状态，对象引用关系仍要靠 heap dump。
 
 
 #### 四类 Java heap 问题
+
+按成因，我们把 Java heap OOM 分成下面四类，每一类的现场特征和治理方向都不同：
 
 | 类型 | 证据特征 | 治理方向 |
 |---|---|---|
@@ -267,7 +269,7 @@ void Heap::ThrowOutOfMemoryError(
 平台里有明确的转换点：
 
 - `jdk_internal_misc_Unsafe.cc` 的 `Unsafe_allocateMemory()` 调用 `malloc()`；空指针时通过 `Thread::ThrowOutOfMemoryError("native alloc")` 抛出 OOME。
-- `libs/hwui/hwui/Bitmap.cpp` 的 `allocateHeapBitmap()` 使用 `calloc()` 分配普通 Bitmap 像素；返回空指针后，`libs/hwui/jni/Bitmap.cpp` 的 JNI（Java Native Interface，Java/Kotlin 与 C/C++ 代码交互的接口） 入口调用 `doThrowOOME()`。
+- `libs/hwui/hwui/Bitmap.cpp` 的 `allocateHeapBitmap()` 使用 `calloc()` 分配普通 Bitmap 像素；返回空指针后，`libs/hwui/jni/Bitmap.cpp` 的 JNI（Java Native Interface，Java/Kotlin 与 C/C++ 代码交互的接口）入口调用 `doThrowOOME()`。
 - JNI（Java Native Interface）的某些 API 会在输入超出可表示范围或分配失败时抛出 OOME，例如超长 `NewStringUTF`。具体结果由 JNI 入口实现决定。
 - 应用或第三方 native 库直接调用 `malloc/calloc/realloc/mmap` 时，失败结果属于调用方契约。其中 `malloc/calloc/realloc` 通常用空指针表示失败，`mmap` 则返回 `MAP_FAILED`（不是空指针）并设置 `errno`；误用这些失败结果可能转成 SIGSEGV（非法内存访问）信号，主动 `abort()` 会产生 SIGABRT（主动终止）信号，只有显式调用 JNI/ART 异常接口才会变成 Java OOME。
 
@@ -348,11 +350,11 @@ soa.Self()->ThrowOutOfMemoryError(msg.c_str());
 
 ### FD 泄漏导致的资源型崩溃
 
-FD 是内核分配给文件、socket、pipe 等已打开资源的整数句柄。新分配 FD 的编号上界由 `RLIMIT_NOFILE` 的软限制规定：正常分配要找到小于该值的空闲编号，所以要判断还剩多少余量，得把 FD 总数和这条软限制放在一起看。找不到可用编号时，`open()`、`socket()`、`pipe()`、`eventfd()` 或 `epoll_create1()` 可能返回 `EMFILE`；系统级打开文件表耗尽还可能表现为 `ENFILE`。`android17-6.18-2026-06_r6/fs/file.c` 的 FD 分配路径，就是按当前进程的 files table 和限制返回 `-EMFILE` 的。
+创建 socket、pipe 或 Looper 失败、日志里报 `EMFILE`，或者进程被 FORTIFY abort 直接结束，都是 FD 这一类资源问题的常见现场。我们先从 FD 的分配规则看起。FD 是内核分配给文件、socket、pipe 等已打开资源的整数句柄。新分配 FD 的编号上界由 `RLIMIT_NOFILE` 的软限制规定：正常分配要找到小于该值的空闲编号，所以要判断还剩多少余量，得把 FD 总数和这条软限制放在一起看。找不到可用编号时，`open()`、`socket()`、`pipe()`、`eventfd()` 或 `epoll_create1()` 可能返回 `EMFILE`；系统级打开文件表耗尽还可能表现为 `ENFILE`。`android17-6.18-2026-06_r6/fs/file.c` 的 FD 分配路径，就是按当前进程的 files table 和限制返回 `-EMFILE` 的。
 
 FD 耗尽一般不走 ART OOME 这条路，但治理上我们仍应把内存、线程、FD 和地址空间放进同一套进程资源看板，事件类型各自分开统计。
 
-#### FORTIFY（Bionic 的运行时边界检查） 与真实上限
+#### FORTIFY（Bionic 的运行时边界检查）与真实上限
 
 FORTIFY 是 Bionic 的运行时边界检查机制。下面的日志表示代码把过大的 FD 编号交给基于 `fd_set` 位集合的 `select()` 接口：
 
@@ -360,7 +362,7 @@ FORTIFY 是 Bionic 的运行时边界检查机制。下面的日志表示代码�
 FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 ```
 
-`FD_SETSIZE` 是 `select()` 数据结构能表示的 FD 编号上限，`RLIMIT_NOFILE`（可分配 FD 编号范围的软/硬限制） 管的是进程可分配的编号范围，两者各算各的。只要代码把小于 0 或大于等于 `FD_SETSIZE` 的编号交给受检查的 `FD_SET` 等宏，FORTIFY 就可能调用 `abort()` 结束进程；此时 FD 总数仍可能低于进程上限。修复既要找 FD 增长源，也要检查库是否错误地用 `select()` 处理高编号 FD。
+`FD_SETSIZE` 是 `select()` 数据结构能表示的 FD 编号上限，`RLIMIT_NOFILE`（可分配 FD 编号范围的软/硬限制）管的是进程可分配的编号范围，两者各算各的。只要代码把小于 0 或大于等于 `FD_SETSIZE` 的编号交给受检查的 `FD_SET` 等宏，FORTIFY 就可能调用 `abort()` 结束进程；此时 FD 总数仍可能低于进程上限。修复既要找 FD 增长源，也要检查库是否错误地用 `select()` 处理高编号 FD。
 
 
 #### 采集一份可解释的 FD 快照
@@ -375,7 +377,7 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 
 遍历 `/proc/self/fd` 本身会短暂打开目录 FD，其他线程也可能同时关闭或复制 FD，因此结果只代表采集过程附近的状态。`readlink()` 失败时，先考虑资源恰好被其他线程关闭的可能，再排查泄漏。
 
-常见泄漏点包括未关闭的 `ParcelFileDescriptor`、`Cursor`、`AssetFileDescriptor`、`InputStream`、socket、`Image`、`MediaExtractor` 和重复注册的 pipe/eventfd。Kotlin `use {}`、Java try-with-resources 和 C++ RAII（对象离开作用域时由析构函数释放资源） 应覆盖成功、异常、取消与超时路径。
+常见泄漏点包括未关闭的 `ParcelFileDescriptor`、`Cursor`、`AssetFileDescriptor`、`InputStream`、socket、`Image`、`MediaExtractor` 和重复注册的 pipe/eventfd。Kotlin `use {}`、Java try-with-resources 和 C++ RAII（对象离开作用域时由析构函数释放资源）应覆盖成功、异常、取消与超时路径。
 
 #### 何时记录 native FD 创建点
 
@@ -426,7 +428,7 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 - 限制线程、映射和内存映射文件的数量与生命周期，及时 `munmap()` 或关闭资源所有者。
 - 大对象采用分块、流式或尺寸上限，避免要求巨型连续区域。
 - `mallopt(M_PURGE, 0)` 请求 allocator 归还可清理的空闲物理页；它的作用范围就到这里，保留地址区间和映射泄漏仍要靠映射生命周期管理来处理。
-- 拆进程会获得独立地址空间，却会复制 Runtime、`.so`、线程和缓存，增加整机内存与 IPC（进程间通信） 成本；采用前要让隔离目标和测量数据同时成立。
+- 拆进程会获得独立地址空间，却会复制 Runtime、`.so`、线程和缓存，增加整机内存与 IPC（进程间通信）成本；采用前要让隔离目标和测量数据同时成立。
 
 ### OOM 前降级、自动取证与资源预算
 
@@ -475,13 +477,15 @@ override fun onTrimMemory(level: Int) {
 
 在可控的可选分配点捕获 OOME，要同时满足三个条件：输入尺寸已知、共享状态完整、可以返回低分辨率或失败结果。全局吞掉 OOME 后继续运行，进程的资源使用可能仍接近上限，其他线程也可能已失败。
 
-`sigsetjmp` / `siglongjmp` 可以从 SIGSEGV、SIGABRT 信号处理位置跳回预先保存的 native 执行点，只适合受控的 crash 隔离实验。Java heap OOME 和 native allocator 失败，它都解决不了；这种跳转可能绕过被跨越栈帧的正常返回、锁释放和 JNI 清理；若跨过本应执行非平凡 C++ 析构的自动对象，还会落入 [C++ 非局部跳转的未定义行为限制](https://eel.is/c++draft/csetjmp.syn)。所以它只能留在实验里，OOM 降级要另找方案。
+`sigsetjmp` / `siglongjmp` 可以从 SIGSEGV、SIGABRT 信号处理位置跳回预先保存的 native 执行点，只适合受控的 crash 隔离实验。Java heap OOME 和 native allocator 失败，它都解决不了。这种跳转可能绕过被跨越栈帧的正常返回、锁释放和 JNI 清理；若跨过本应执行非平凡 C++ 析构的自动对象，还会落入 [C++ 非局部跳转的未定义行为限制](https://eel.is/c++draft/csetjmp.syn)。所以它只能留在实验里，OOM 降级要另找方案。
 
 #### 大型 App 的内存预算管理
 
 制定预算时，我们要同时覆盖 Java、native、图形/媒体缓冲、线程、FD 和地址空间；只看 Java `maxMemory()` 会漏掉大量进程成本。
 
 #### 预算维度与测量方式
+
+预算的每个维度，我们都列出两样东西：实验室或 CI 里拿到的详细数据，以及线上可以轻量上报的指标。
 
 | 维度 | 实验室/CI 证据 | 线上轻量指标 |
 |---|---|---|
@@ -527,7 +531,7 @@ OOM 治理达到可发布状态时，每个接近资源预算的事件都有责�
 
 本节主要讨论系统在内存压力下结束 Renderer 这一类情况；单次白屏或单个 `didCrash=false` 只能算线索，归因到 OOM 还需要后面几节的其他现场。
 
-下文把一次 `onRenderProcessGone()` 回调简称为 gone 事件。WebView provider（向 framework 提供 WebView 实现的可更新系统包） 可以独立于系统版本更新，可能来自 Chromium，也可能由厂商定制；排查时要记录设备上的 provider 包名与版本。
+下文把一次 `onRenderProcessGone()` 回调简称为 gone 事件。WebView provider（向 framework 提供 WebView 实现的可更新系统包）可以独立于系统版本更新，可能来自 Chromium，也可能由厂商定制；排查时要记录设备上的 provider 包名与版本。
 
 文中涉及内核内存压力的源码名词时，以 Android common kernel（公共内核仓库）为参照，标签见文首基线；这个参照只用来固定源码版本，设备实际运行的内核可能不同。
 
@@ -542,14 +546,14 @@ OOM 治理达到可发布状态时，每个接近资源预算的事件都有责�
 
 我们可以把现代标准 WebView 拆成三个执行域来理解：
 
-1. 宿主进程保存 `WebView` Java 对象、Activity/Fragment 状态、业务 Bridge，以及 provider 的 browser-side 代码；browser-side 指导航、网络、权限这类浏览器控制逻辑，都运行在宿主进程里，与设备上的浏览器应用无关；
+1. 宿主进程保存 `WebView` Java 对象、Activity/Fragment 状态、业务 Bridge，以及 provider 的 browser-side 代码。browser-side 指导航、网络、权限这类浏览器控制逻辑，都运行在宿主进程里，与设备上的浏览器应用无关；
 2. 沙箱 Renderer 运行 Blink 排版引擎、JavaScript，以及样式计算、布局、绘制和部分页面合成工作；
-3. 宿主的 HWUI RenderThread（Android UI 硬件加速渲染线程） 通过 WebView functor 接收 provider 的绘制回调。functor 是 provider 与 HWUI 之间的原生绘制桥，结果通常先合入应用窗口，再交给 SurfaceFlinger（Android 的系统画面合成服务） 和 HWC（Hardware Composer，硬件合成器） 完成合成上屏。
+3. 宿主的 HWUI RenderThread（Android UI 硬件加速渲染线程）通过 WebView functor 接收 provider 的绘制回调。functor 是 provider 与 HWUI 之间的原生绘制桥，结果通常先合入应用窗口，再交给 SurfaceFlinger（Android 的系统画面合成服务）和 HWC（Hardware Composer，硬件合成器）完成合成上屏。
 
 视频、受保护内容或 provider overlay（由 provider 单独提交的叠加画面）可能增加独立的 `SurfaceControl` 图层。Renderer 退出后，已提交的旧帧可能短暂保留，也可能变成空白或静止画面。宿主窗口还在，只说明应用进程尚未退出；网页是否仍可交互，要等后面的恢复流程走完才知道。
 
 <!-- gracker-diagram: a211-12-webview-domains -->
-![WebView 同时跨平台版本、provider 与进程边界](../../assets/diagrams/ch20/a211-12-webview-domains.png)
+![WebView 同时跨平台版本、provider 与三个执行域](../../assets/diagrams/ch20/a211-12-webview-domains.png)
 
 图：平台固定API契约，provider独立更新Chromium实现；宿主对象、沙箱页面和系统显示资源需分别取证。
 
@@ -606,14 +610,14 @@ ACTIVE
 
 恢复前我们先回答三个问题：
 
+1. 当前页面能否安全重放？
+2. 是否已有一次自动恢复尝试？
+3. Activity 是否仍处于可展示状态？
+
 <!-- gracker-diagram: a211-15-recovery-gates -->
 ![自动重建由可重放性、生命周期和次数共同决定](../../assets/diagrams/ch20/a211-15-recovery-gates.png)
 
 图：新实例沿统一安全配置加载去敏业务检查点；不可重放页查询服务端状态或进入原生错误页。
-
-1. 当前页面能否安全重放？
-2. 是否已有一次自动恢复尝试？
-3. Activity 是否仍处于可展示状态？
 
 资讯详情、帮助页这类幂等页面（重复加载不改变业务结果）可以自动恢复。支付提交、表单编辑、身份验证和一次性 URL 则跳转到服务端状态查询或原生错误页，恢复检查点里保存的是去敏后的地址。原始 URL 可能含登录凭证、订单号和查询参数，上报时同样要按业务规则去掉敏感信息。
 
@@ -782,7 +786,7 @@ webView.setRendererPriorityPolicy(
 
 降低优先级只是让系统在内存紧张时更容易选中 Renderer，页面内存并不会因此立即释放。所以这项策略要等容器同时具备三个条件再开：能处理全部关联 WebView 的 `onRenderProcessGone()`、能识别不可重放页面、允许后台页面重建；可见交易页通常保持原优先级，单纯为了省内存去降并不合适。
 
-多个 WebView 共享 Renderer 时，最终优先级取关联实例请求值的最大值；销毁某个 WebView 后，它不再参与计算。只修改一个后台实例，未必改变共享 Renderer 的最终优先级。
+前文提过，多个 WebView 共享 Renderer 时，最终优先级取关联实例请求值的最大值，销毁某个 WebView 后它不再参与计算。所以只修改一个后台实例，未必改变共享 Renderer 的最终优先级。
 
 
 ### 怎样判断内存诱因
@@ -830,7 +834,7 @@ Android 10 / API 29 起，`WebViewRenderProcessClient` 提供：
 - `onRenderProcessUnresponsive()`：Renderer 因长阻塞任务等原因，迟迟未能处理输入或导航；
 - `onRenderProcessResponsive()`：同一 Renderer 恢复响应后回调一次。
 
-源码说明，无响应期间会重复回调，相邻回调最短间隔 5 秒；WebView 自己只负责通知，终止与否由应用决定。一次 unresponsive 回调的含义，就是 Renderer 没有及时处理输入或导航；要判断应用是否已经 ANR、这个 Renderer 是否值得结束，我们还要结合持续时间、页面阶段、用户是否可退出，以及 H5（运行在 WebView 中的 Web 前端页面） 是否正在执行预期的耗时任务。
+源码说明，无响应期间会重复回调，相邻回调最短间隔 5 秒；WebView 自己只负责通知，终止与否由应用决定。一次 unresponsive 回调的含义，就是 Renderer 没有及时处理输入或导航。要判断应用是否已经 ANR、这个 Renderer 是否值得结束，我们还要结合持续时间、页面阶段、用户是否可退出，以及 H5（运行在 WebView 中的 Web 前端页面）是否正在执行预期的耗时任务。
 
 当产品允许用户放弃当前页面，且所有共享 WebView 都已实现终止处理时，才考虑调用 `renderer?.terminate()`。调用前要：
 
