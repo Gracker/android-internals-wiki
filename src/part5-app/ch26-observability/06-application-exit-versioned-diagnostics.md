@@ -2,12 +2,12 @@
 title: ApplicationExitInfo 与版本化线上诊断
 chapter: '26.6'
 section: '26.6'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 5 (API 21) - Android 17 (API 37)
 last_verified: '2026-12-12'
-last_source_verified_at: '2026-10-25'
-verification_scope_note: 2026-12-12 仅核对证据包交叉引用（26.3）；平台 API 与源码核验日期仍为 2026-10-25。
-last_verified_against: Current Android Developers ApplicationExitInfo/AnrInfo/ActivityManager/ProfilingTrigger/Android 17 behavior/features docs and Build.VERSION_CODES_FULL docs, AOSP android-17.0.0_r1 ApplicationExitInfo/AppExitInfoTracker/config/tombstone/Profiling sources, and KOOM upstream reviewed 2026-10-25; API35/36 result members, 36.1 full-version guard, trigger-specific collection, delivery identity, reason37.2 boundary and pinned KOOM2.2.2 code checked; host stubs only
+last_source_verified_at: '2026-12-12'
+verification_scope_note: 2026-12-12 核对 android-17.0.0_r1 的退出记录、Profiling API、trigger 生命周期与 KOOM 2.2.2 固定 commit，并核对官方 API 可用性及图中文字；37.2 新 reason 仅作基线边界提示。未做 Android 17 SDK 编译或设备实验。
+last_verified_against: AOSP android-17.0.0_r1 ApplicationExitInfo, ActivityManager, AppExitInfoTracker, config, tombstone proto, ProfilingManager/Result/Trigger/Service and MemoryLimiter; Android Developers API availability, trigger lifecycle, collection limits and Android 17 behavior/features docs retrieved 2026-12-12; KOOM 2.2.2 commit fe5f37e188a2a86dd477d7c3c9bc2b79e70bb7d5 cpp/Java checked; source-contract assertions and diagram OCR only, no Android 17 SDK build or device test
 confidence: high
 sources:
 - type: research
@@ -80,6 +80,14 @@ sources:
   path: https://developer.android.com/reference/android/os/Build.VERSION_CODES_FULL
 - type: legacy-reference-preserved
   path: packages/modules/Profiling
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java
+- type: source
+  path: https://github.com/KwaiAppTeam/KOOM/blob/fe5f37e188a2a86dd477d7c3c9bc2b79e70bb7d5/koom-fast-dump/src/main/cpp/hprof_dump.cpp
+- type: source
+  path: https://github.com/KwaiAppTeam/KOOM/blob/fe5f37e188a2a86dd477d7c3c9bc2b79e70bb7d5/koom-fast-dump/src/main/java/com/kwai/koom/fastdump/ForkJvmHeapDumper.java
 tags:
   - applicationexitinfo
   - observability
@@ -102,7 +110,7 @@ related_chapters:
 - '14.1'
 - '16.3'
 last_draft_polish_at: '2026-08-15T20:01:08+08:00'
-last_review_finalize_at: '2026-08-15T20:01:08+08:00'
+last_review_finalize_at: '2026-12-12T22:18:44+08:00'
 last_rework_at: '2026-12-12T21:35:31+08:00'
 last_idle_audit_at: '2026-10-02T14:40:01+08:00'
 last_consolidated_at: '2026-08-24'
@@ -255,7 +263,7 @@ API 29 及以下没有公开的历史退出原因 API。应用可以保存退出
 
 系统或应用崩溃可能发生在标记落盘中途，状态文件需要原子替换、版本号和校验。标记还会受清除数据、备份恢复和时钟变化影响；单凭一次残留标记就归为 LMK，是站不住的。
 
-本文固定核对 KOOM 2.2.2（commit `fe5f37e188a2a86dd477d7c3c9bc2b79e70bb7d5`）的一类 fork-dump 方案会先暂停 Android Runtime（ART），通过 `fork` 创建子进程，再由子进程生成 HPROF。它依赖 ART 私有符号、动态链接和特定版本兼容代码，属于 SDK 之外的私有实现。项目若采用此类方案，要把支持版本、厂商 ROM 验证、失败回退、隐私、磁盘峰值和停用开关列为准入条件；正式发布构建别为了兼容旧版本而默认启用私有 ART 依赖。
+KOOM 2.2.2（commit `fe5f37e188a2a86dd477d7c3c9bc2b79e70bb7d5`）的 fork-dump 实现会先暂停 Android Runtime（ART），通过 `fork` 创建子进程，再由子进程生成 HPROF。它依赖 ART 私有符号、动态链接和特定版本兼容代码，属于 SDK 之外的私有实现。该 commit 的源码注明，Android 12 上 fork 子进程可能崩溃，Android 15 尚未适配。项目若采用此类方案，要把支持版本、厂商 ROM 验证、失败回退、隐私、磁盘峰值和停用开关列为准入条件；正式发布构建别为了兼容旧版本而默认启用私有 ART 依赖。
 
 API 30+ 上轻量状态机仍值得保留，用来提供业务场景和发现系统记录缺失，但 reason 以公开系统字段为主；低版本状态机只能输出带置信度的候选类别。
 
@@ -442,7 +450,7 @@ Android 15 / API 35 引入公开的 `ProfilingManager`，实现位于 Mainline P
 - 请求专用的 `Executor` 与 `Consumer<ProfilingResult>`，用于当前 `requestProfiling()`。`Executor` 决定在哪个线程执行回调，`Consumer` 接收结果对象。
 - `registerForAllProfilingResults()` 注册的全局监听器，既接收应用请求结果，也接收系统 trigger 结果。
 
-如果请求没有同时提供专用 listener / executor，进程也没有已注册的全局 listener / executor 组合，系统会丢弃该请求，不会启动采集。系统触发的结果没有请求现场的 callback（回调），只能经全局监听器交付；应用若在生成结果时未运行，下次启动并重新注册监听器后仍可能收到该结果。
+发起请求时，要同时提供专用 listener / executor，或预先通过 `registerForAllProfilingResults()` 登记全局组合。若当前调用没有完整的专用组合，且该 `ProfilingManager` 实例未登记任何监听器，`requestProfiling()` 会同步抛出 `IllegalArgumentException`，不会启动采集，也不会收到这次请求的结果回调。调用方要在发起请求处记录这类配置错误，不能只等异步 `ProfilingResult`。系统触发的结果没有请求现场的 callback（回调），只能经全局监听器交付；应用若在生成结果时未运行，下次启动并重新注册监听器后仍可能收到该结果。
 
 成功文件的位置必须读 `ProfilingResult#getResultFilePath()`。目录结构和文件命名属于实现细节，上传器不要自行拼接 `/data/user/0/<package>/files/profiling/...` 这样的路径。`ProfilingResult` 在 API 35 提供 error code、error message、结果路径与 tag，`getTriggerType()` 从 API 36 才加入，要单独做版本检查。只有 `ERROR_NONE` 才进入成功文件处理。tag 是调用方附加的短标识，`ProfilingResult` 也没有 `getProfilingType()`。
 
@@ -452,6 +460,12 @@ Android 15 / API 35 引入公开的 `ProfilingManager`，实现位于 Mainline P
 ### Android 16-17：系统事件触发 profiling
 
 注册 trigger 表达的是应用对某类事件结果的兴趣，产物要等条件满足才会出现。需要历史 trace 快照的类型，要求事件发生时系统抽样的后台 trace 正在运行、注册有效且预算允许，它的 ring buffer 满了就覆盖旧事件。OOM heap dump 与 cold-start 新建的 trace/stack 采样各有各的机制，我们要分别对待：“已有后台 trace 正在运行”这个前提属于需要历史 trace 快照的那一类。
+
+trigger 注册会跨应用重启和系统重启保留，全局结果监听器不会。每次新进程启动后，仍要在后台 executor 上注册监听器。远程配置关闭采集、设备退出采样分组或排障结束时，要调用 `removeProfilingTriggersByType()` 或 `clearProfilingTriggers()` 撤销已有注册；仅跳过下一次 `addProfilingTriggers()`，停不掉之前注册的 trigger。
+
+结果和文件也有保留期限。官方指南给出的未交付结果保留上限是 7 天；已交付文件在较新的 Profiling 模块中会在 5 天后自动清理，`android-17.0.0_r1` 的文件清理路径仍受 `oldFilesCleanup` flag 控制。收到回调后，应按预算校验并转存到应用自管的私有队列，不要把系统交付目录当作长期档案。
+
+trigger 命中冷却期、系统限流，或所需的后台 trace 没有运行时，系统可以直接跳过，不调用全局结果监听器。普通应用不能从“没有回调”区分这些原因，只能记为结果未知。主动请求已经返回的限流错误，则保留 `ERROR_FAILED_RATE_LIMIT_PROCESS` 或 `ERROR_FAILED_RATE_LIMIT_SYSTEM`；本地调试可用 `adb shell dumpsys profiling_service` 辅助检查服务状态。
 
 #### API 36
 
@@ -492,7 +506,7 @@ API 36 的系统 trigger 见下表，表中同时列出触发条件、系统结�
 
 #### MemoryLimiter 的退出与触发证据
 
-Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVersion` 限制。被它终止的进程表现为 `REASON_OTHER`，`getDescription()` 包含精确字符串 `"MemoryLimiter:AnonSwap"`；命中限制时，`TRIGGER_TYPE_ANOMALY` 还可能提供 Java heap dump，但仍受设备覆盖、相应功能 flag 与配置、资源及限流约束。这类 heap dump 的前提要单独看，“已有后台 system trace”那一套在这里并不适用。
+Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVersion` 限制。在本章的 Android 17.0 / `android-17.0.0_r1` 基线上，被它终止的进程表现为 `REASON_OTHER`，`getDescription()` 包含精确字符串 `"MemoryLimiter:AnonSwap"`；命中限制时，`TRIGGER_TYPE_ANOMALY` 还可能提供 Java heap dump，但仍受设备覆盖、相应功能 flag 与配置、资源及限流约束。后续 minor release 的新增 reason 不并入这套基线规则。这类 heap dump 的前提要单独看，“已有后台 system trace”那一套在这里并不适用。
 
 机器判断只认文档明确保证的完整标记：宽泛的 `"MemoryLimiter"` 匹配不了，把所有 `REASON_OTHER` 都归入内存限制同样行不通。MemoryLimiter kill 与 Java `OutOfMemoryError` 是两回事：前者走 anomaly trigger，后者才对应 `TRIGGER_TYPE_OOM`。
 
@@ -505,7 +519,7 @@ Android 17 在部分设备上实施 MemoryLimiter，且不受应用 `targetSdkVe
 
 `TRIGGER_TYPE_COLD_START` 会尽早启动一份新的 system trace 和 stack sampling profile，持续到应用调用 `reportFullyDrawn()`；未调用时，公开 API 文档给出的默认停止时间为 5 秒。它用的 discard buffer（满后丢弃新事件的缓冲区）靠丢弃新事件保住启动初期的内容。采集启动仍可能有延迟，因此产物不保证覆盖进程创建后的每个事件。
 
-`TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE` 仍有官方文档差异：`android-17.0.0_r1` 源码注释和 2026-08-03 更新的 API reference 写的是后台 system trace 快照，Android 17 features 页面写的是 call-stack sample。接入端应保存系统返回的原始产物及文件类型，解析器不要按 trigger 名写死。本文以版本化源码和 API reference 作为接口语义依据，并保留差异记录，等待官方文档统一。
+`TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE` 返回后台 system trace 快照，与 stack sampling 的格式不同；`android-17.0.0_r1` 源码注释、API reference 和 Android 17 features 页面在这一点上一致。接入端仍应保存原始产物及实际文件类型，解析前检查结果状态和文件内容。
 
 <!-- gracker-diagram: a291-14-cold-start-discard-buffer-and-fully-drawn -->
 ![冷启动触发新建采集，discard buffer 保留最早事件](../../assets/diagrams/ch26/a291-14-cold-start-discard-buffer-and-fully-drawn.png)
@@ -565,7 +579,7 @@ profiling 结果这一类，建议保存下面这些字段。
 | Native crash | minidump 与 `REASON_CRASH_NATIVE`、tombstone 按进程、signal、时间、build ID 匹配 | 把 tombstone 和 minidump 互相覆盖 |
 | ANR | `REASON_ANR`、ANR trace、triggered system trace 按事件时间和进程关联 | 假定 trigger 发生后进程必然被杀 |
 | Java OOM | `TRIGGER_TYPE_OOM` heap dump 与 Java crash/退出记录关联 | 把 MemoryLimiter kill 当成 OOM |
-| MemoryLimiter | `REASON_OTHER` 加精确 description 标记，并关联 anomaly heap dump | 匹配所有 `REASON_OTHER` |
+| MemoryLimiter（Android 17.0 基线） | `REASON_OTHER` 加精确 description 标记，并关联 anomaly heap dump | 匹配所有 `REASON_OTHER` |
 | 用户终止 | `REASON_USER_REQUESTED` 或 36.1 用户终止 trigger 单独分类 | 计入 crash 率 |
 
 时间接近只能生成候选关系。服务端应保留原记录，给关联关系附上算法版本和置信度，便于后续修正。
@@ -595,7 +609,7 @@ profiling 文件可能包含比普通日志更敏感的内容：
 
 采集设计至少要包含用户授权或适用的合规依据、数据最小化、传输与静态加密、访问审计、保留期限、删除机制和远程关闭能力。tag、caseId 和文件名中不要放用户输入、账号、URL、token 或其他敏感值。
 
-采集预算应来自设备实验和线上观测。system trace 按时长与缓冲大小评估，stack sampling 按采样频率评估，heap dump 按停顿、峰值内存和文件大小评估。配置应区分诊断案例、版本、设备和采集类型；系统 rate limiter 之外，应用仍需自己的并发控制与预算。命中限流或跳过采集时，上报轻量状态和原因，不要立即循环重试。
+采集预算应来自设备实验和线上观测。system trace 按时长与缓冲大小评估，stack sampling 按采样频率评估，heap dump 按停顿、峰值内存和文件大小评估。配置应区分诊断案例、版本、设备和采集类型；系统 rate limiter 之外，应用仍需自己的并发控制与预算。应用主动跳过采集或收到限流错误时，上报轻量状态和已知原因；trigger 没有回调时保留未知状态，不要立即循环重试。
 
 
 ### 与 26.3 证据包模板的关系
@@ -650,3 +664,7 @@ Android 15 之后的 `ProfilingManager` 和 trigger-based profiling 补上了主
 - [Android ANR 诊断](https://developer.android.com/topic/performance/vitals/anr)
 - [Android NDK Native crash 调试](https://developer.android.com/ndk/guides/debug)
 - [KOOM 源码仓库](https://github.com/KwaiAppTeam/KOOM)
+- [KOOM 2.2.2：fork 与 ART 版本兼容实现](https://github.com/KwaiAppTeam/KOOM/blob/fe5f37e188a2a86dd477d7c3c9bc2b79e70bb7d5/koom-fast-dump/src/main/cpp/hprof_dump.cpp)
+- [KOOM 2.2.2：父子进程转储调用路径](https://github.com/KwaiAppTeam/KOOM/blob/fe5f37e188a2a86dd477d7c3c9bc2b79e70bb7d5/koom-fast-dump/src/main/java/com/kwai/koom/fastdump/ForkJvmHeapDumper.java)
+- [AOSP Android 17：Profiling trigger 持久化与结果队列](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java)
+- [AOSP Android 17：MemoryLimiter 触发与终止路径](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java)
