@@ -4,8 +4,11 @@ section: '18.1'
 chapter: '18.1'
 status: finalized
 applicable_versions: Android 4.1 (API 16) - Android 17 (API 37)
-last_verified: '2026-10-26'
-last_verified_against: AOSP android-17.0.0_r1 + android17-6.18-2026-06_r6 + current Android 17 behavior-change, Mainline, GKI and ART documentation
+last_verified: '2026-12-12'
+last_source_verified_at: '2026-12-12'
+last_idle_audit_at: '2026-12-12'
+last_verified_against: AOSP android-17.0.0_r1 + android17-6.18-2026-06_r6; Android 17 behavior changes and API references, including the API 37.2 memory-limiter reporting boundary; current 16 KB page-size guidance
+verification_scope_note: 全文检查版本与结论一致性；重点复核 Android 17 内存限制、MessageQueue、ProfilingTrigger、JobScheduler、ART 分代门槛及 16 KB 兼容要求，未执行设备性能测试。
 confidence: high
 tags:
   - aosp
@@ -79,6 +82,8 @@ sources:
   path: https://developer.android.com/about/versions/17/release-notes
 - type: official
   path: https://developer.android.com/about/versions/17/behavior-changes-all
+- type: official
+  path: https://developer.android.com/reference/android/app/ApplicationExitInfo
 - type: official
   path: https://developer.android.com/about/versions/17/changes/messagequeue
 - type: official
@@ -515,7 +520,7 @@ OOM 触发要求自定义 `Thread.UncaughtExceptionHandler` 调用默认异常�
 
 #### App 内存限制
 
-Android 17 对所有 App 引入按设备总 RAM 设定的保守内存限制，具体是否实施因设备而异。命中限制后，`ApplicationExitInfo` 的 reason 为 `REASON_OTHER`，description 包含 `MemoryLimiter:AnonSwap`（AnonSwap 是该限制器的匿名内存与 swap 计量口径）。只按 reason 聚合会把它和其他 `REASON_OTHER` 混在一起，排查时要认准这个标记；查看状态、复现限制和抓取 heap dump 的具体命令见后文「运行在 Android 17 时还要检查的项目」。
+Android 17 对所有 App 引入按设备总 RAM 设定的保守内存限制，具体是否实施因设备而异。命中限制后的 `ApplicationExitInfo` 识别方式随系统小版本变化：本文 r1 所属的 Android 17.0 与 QPR1 使用 `REASON_OTHER` 加 description 中的 `MemoryLimiter:AnonSwap`（AnonSwap 是该限制器的匿名内存与 swap 计量口径），QPR2（API 37.2）起使用独立的 `REASON_MEMORY_LIMITER`。排查时先记录系统小版本，再选择对应识别分支；具体边界、复现限制和抓取 heap dump 的命令见后文「运行在 Android 17 时还要检查的项目」。
 
 #### Android 17 的 NPU 与 NNAPI 边界
 
@@ -966,6 +971,7 @@ Android 15 起 AOSP 支持 16KB page-size 设备，这项能力早于 target SDK
 
 - APK/AAB 内未压缩 `.so` 的 ZIP 对齐。
 - 每个 ELF（Executable and Linkable Format，`.so` 使用的二进制格式） `LOAD` segment（装载段）的对齐。
+- `GNU_RELRO`（重定位完成后设为只读的内存区域）与同一 `LOAD` 段内后续可写数据的边界。
 - 所有预编译 SDK 的 native 库版本。
 - `mmap()`（内存映射）、共享内存与自制 allocator（内存分配器）是否假定页大小固定为 4096 字节。
 - 运行时页大小是否用 `getpagesize()` 或 `sysconf(_SC_PAGESIZE)` 获取。
@@ -981,27 +987,34 @@ llvm-readelf -lW lib/arm64-v8a/libexample.so
 adb shell getconf PAGE_SIZE
 ```
 
-bundle 配置应显示 `PAGE_ALIGNMENT_16K`，`zipalign` 应通过，`readelf` 中每个 `LOAD` segment 的 Align 不得低于 `2**14`，设备命令应返回 `16384`。工具通过后还要在 16KB emulator 或设备上覆盖启动、动态加载、数据库、媒体与 mmap 场景。
+bundle 配置应显示 `PAGE_ALIGNMENT_16K`，`zipalign` 应通过，`readelf` 中每个 `LOAD` segment 的 Align 不得低于 `2**14`，设备命令应返回 `16384`。对存在 `GNU_RELRO` 的库，还要比较其 `VirtAddr + MemSiz` 与所属 `LOAD` 段的末端：若同一段内后面仍有可写数据，RELRO 末端必须按 16KB 对齐；若 RELRO 已占满该段剩余部分，则没有这类尾页重叠。若 RELRO 末端未对齐且后面仍有同段可写数据，即使 `LOAD` 对齐已通过，链接器仍可能把同页可写数据一起设为只读，写入时触发 `SIGSEGV`。修复应按官方 16KB 指南重编译并保留 RELRO 保护，别通过移除保护绕过问题。
+
+这些静态检查通过后，还要在 16KB emulator 或设备上覆盖启动、动态加载、数据库、媒体与 mmap 场景。
 
 Android 17 还能把 16KB backcompat（兼容模式）设为 `fatal`，让不兼容二进制立即终止；这个模式只适合测试，发布层面的兼容工作它替不了。原理和排查步骤参阅 [4.5 16 KB Page Size 与 Android 性能](../../part1-fundamentals/ch04-memory/05-16kb-page-size.md)。
 
 <!-- gracker-diagram: ch18-01-31-page16 -->
 ![16 KB 兼容同时检查二进制、打包与运行](../../assets/diagrams/ch18/ch18-01-31-page16.png)
 
-图：对全部直接和间接 native 依赖检查 ZIP 对齐、ELF LOAD 对齐和运行期页大小假设。 AGP/NDK 默认支持不修复旧预编译库；通过工具检查后仍需真实 16 KB 环境回归。
+图：对全部直接和间接 native 依赖检查 ZIP 对齐、ELF LOAD 对齐和运行期页大小假设，另核对 RELRO 尾页是否覆盖可写数据。AGP/NDK 默认支持不修复旧预编译库；通过工具检查后仍需真实 16 KB 环境回归。
 
 ### 运行在 Android 17 时还要检查的项目
 
 #### App memory limits
 
-Android 17 在部分设备上按总 RAM 对应用施加保守的内存上限，面向所有应用。受影响进程的 `ApplicationExitInfo.getReason()` 为 `REASON_OTHER`，description 包含 `MemoryLimiter:AnonSwap` 及附加信息。`TRIGGER_TYPE_ANOMALY` 可在触发限制时请求 heap dump，但交付仍受 trigger 规则约束。
+Android 17 在部分设备上按总 RAM 对应用施加保守的内存上限，面向所有应用。退出信息需要按系统小版本解析：
+
+- Android 17.0（包括本文 `android-17.0.0_r1` 基线）与 QPR1（API 37.1）：`ApplicationExitInfo.getReason()` 为 `REASON_OTHER`，还须检查 description 中的 `MemoryLimiter:AnonSwap`，避免混入其他 `REASON_OTHER`。
+- Android 17 QPR2（API 37.2）起：`getReason()` 直接返回 `REASON_MEMORY_LIMITER`（值为 `17`），无需再依赖 description 中的旧标记。该常量在 API 37.2 加入，接入时要检查 minor SDK 的可用性，不能仅用 `SDK_INT >= 37` 就假定所有 Android 17 构建都提供它。
+
+`TRIGGER_TYPE_ANOMALY` 可在触发限制时请求 heap dump，但交付仍受 trigger 规则约束。上面的 QPR2 边界来自[官方行为变更说明](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)和 [ApplicationExitInfo API](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)，不改变本文其余源码分析的 r1 基线。
 
 `adb shell am memory-limiter status` 用于查看当前设备是否启用及可见/不可见进程上限。`ignore` 与 `manual` 子命令分别用于按 UID（App 的系统用户标识）忽略限制、给指定 PID（进程号） 施加测试限制，适合复现测试，写成生产规避手段就跑偏了。该退出原因和 LMKD（low-memory killer daemon，系统低内存杀进程服务） 的低内存 kill 应分开统计。
 
 <!-- gracker-diagram: ch18-01-32-memory-limiter -->
 ![App 内存限制的现场识别与复现](../../assets/diagrams/ch18/ch18-01-32-memory-limiter.png)
 
-图：先读取设备限制状态，再用退出 reason 与原始 description 标记识别具体限制。 限制只在部分设备实施；REASON_OTHER 还对应其他退出原因，统计时要与 LMKD 的低内存退出分开。
+图：Android 17.0 与 QPR1 先读取设备限制状态，再用退出 reason 与原始 description 标记识别；QPR2 起改查专用 reason。限制只在部分设备实施，统计时要与 LMKD 的低内存退出分开。
 
 #### 后台音频
 
@@ -1057,7 +1070,7 @@ DeliQueue 处理 Java 消息投递争用，Buffer Stuffing Recovery 处理图形
 - [ ] 盘点局域网发现和连接入口，覆盖 `ACCESS_LOCAL_NETWORK` 的授权状态。
 - [ ] 检查动态 native library 的来源、写权限与加载流程。
 - [ ] 在 sw600dp、折叠、多窗口、桌面窗口和方向变化中验证 UI 状态。
-- [ ] 审核所有直接和间接 native 依赖的 16KB 对齐。
+- [ ] 审核所有直接和间接 native 依赖的 16KB ZIP、ELF LOAD 对齐与 RELRO 尾页边界。
 
 #### Android 17 运行验证
 
@@ -1065,7 +1078,7 @@ DeliQueue 处理 Java 消息投递争用，Buffer Stuffing Recovery 处理图形
 - [ ] 以进程 GC 事件确认 collector 和 young/full 分布，不用单一 device-config 值替代 trace。
 - [ ] 验证 Profiling trigger 的成功、限频、无产物、shared UID 和自定义 OOM handler 分支。
 - [ ] 用 JobScheduler current reasons、history、stats 定位长期 pending 约束。
-- [ ] 检查 `ApplicationExitInfo` 中的 `MemoryLimiter:AnonSwap`。
+- [ ] 检查 `ApplicationExitInfo` 的系统小版本分支：Android 17.0/QPR1 的 `REASON_OTHER` 加 `MemoryLimiter:AnonSwap`，以及 QPR2 起的 `REASON_MEMORY_LIMITER`。
 - [ ] 覆盖后台音频在可见、FGS、闹钟、冻结恢复和用户续播状态下的结果。
 - [ ] 在 16KB 系统上运行包含 mmap、数据库、媒体和动态加载的回归。
 
@@ -1143,6 +1156,8 @@ userfaultfd 是 Concurrent Mark-Compact 的一条实现路径，分代是对象�
 - [Android 17 MessageQueue 迁移指南](https://developer.android.com/about/versions/17/changes/messagequeue)
 - [ProfilingManager API](https://developer.android.com/reference/android/os/ProfilingManager)
 - [ProfilingTrigger API](https://developer.android.com/reference/android/os/ProfilingTrigger)
+- [ApplicationExitInfo：内存限制退出原因与 API 37.2 边界](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)
+- [16 KB 原生库的 RELRO 检查](https://developer.android.com/guide/practices/page-sizes#relro-flag)
 - [ApplicationStartInfo API](https://developer.android.com/reference/android/app/ApplicationStartInfo)
 - [FrameMetrics API](https://developer.android.com/reference/android/view/FrameMetrics)
 - [PerformanceHintManager.Session API](https://developer.android.com/reference/android/os/PerformanceHintManager.Session)
