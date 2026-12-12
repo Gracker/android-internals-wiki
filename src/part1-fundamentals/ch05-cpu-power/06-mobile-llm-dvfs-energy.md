@@ -53,9 +53,7 @@ last_idle_audit_at: '2026-11-21T10:39:36+08:00'
 
 # 移动端 LLM 推理的 DVFS 与能效边界
 
-端侧 LLM 推理会同时占用 CPU、GPU 或 NPU 与内存带宽，还要消耗设备的散热余量。计算方式随阶段变化：prefill 一次处理输入上下文，decode 持续生成输出；模型加载、后端编译、采样（sampling）和 KV cache 管理又会在这两段计算之外引入额外开销。
-
-只看平均 CPU 利用率或某一次 tokens/s，通常解释不了用户感受到的等待、速度波动和发热。本文围绕四个工程问题展开：
+端侧 LLM 推理会同时占用 CPU、GPU 或 NPU 与内存带宽，还要消耗设备的散热余量。计算方式随阶段变化：prefill 一次处理输入上下文，decode 持续生成输出；模型加载、后端编译、采样（sampling）和 KV cache 管理又会在这两段计算之外引入额外开销。所以只看平均 CPU 利用率或某一次 tokens/s，通常解释不了用户感受到的等待、速度波动和发热。我们把这件事拆成四个工程问题：
 
 > 源码基线：平台 `android-17.0.0_r1`（Android 17 / API 37），内核 `android17-6.18-2026-06_r6`。设备可能使用其他内核分支。
 
@@ -68,7 +66,7 @@ last_idle_audit_at: '2026-11-21T10:39:36+08:00'
 
 ## 先把指标定义清楚
 
-LLM 的性能指标只有在起止点一致时才有可比性。我们建议在应用侧为每个请求分配一个标识符（ID），并记录下列时间戳：
+横向比较两个实现，或者对比优化前后的数字，LLM 的性能指标都只有在起止点一致时才有可比性。我们建议在应用侧为每个请求分配一个标识符（ID），并记录下列时间戳：
 
 - `t_request`：请求进入推理 API；
 - `t_prefill_start`、`t_prefill_end`：后端开始和结束处理输入；
@@ -89,14 +87,14 @@ request_energy_per_output_token
       仅在 N_output > 0 时定义；E 为同一口径的累计消耗能量
 ```
 
-按这套定义，TTFT 覆盖请求进入 API 后到首个 token 交付前发生的工作，可能包括分词、排队和冷启动；若模型创建或分词在 `t_request` 之前完成，就不会计入该 TTFT。点击到首个可见结果还需另计调用前处理和 UI 呈现。如果还要分析执行后端，我们另外报告 `t_prefill_end - t_prefill_start`，并分别测量模型文件读取、权重映射、delegate 初始化、计算图编译和首轮 kernel 预热。预热之后量到的后端时间属于热身后的稳态数据，报告里要与冷启动 TTFT 分开列。
+按这套定义，TTFT 覆盖的是请求进入 API 后、首个 token 交付前发生的工作，可能包括分词、排队和冷启动；若模型创建或分词在 `t_request` 之前就完成了，这部分工作就不会计入该 TTFT。至于从点击到首个可见结果，还要另计调用前处理和 UI 呈现。如果还要分析执行后端，我们另外报告 `t_prefill_end - t_prefill_start`，并分别测量模型文件读取、权重映射、delegate 初始化、计算图编译和首轮 kernel 预热；预热之后量到的后端时间属于热身后的稳态数据，报告里要与冷启动 TTFT 分开列。
 
-TPOT 是整段 decode 的平均值，容易掩盖个别 token 的停顿，工程报告还应给出相邻 token 延迟（inter-token latency）的第 50、95 百分位数（P50、P95）、最大值和随时间变化的曲线。在采用推测解码（speculative decoding）、并行解码（decode）或一次提交多个 token 的运行时里，输出回调与硬件 kernel 可能不再一一对应；这时 token 到达间隔仍能描述用户体验，要推断每个 token 在硬件上的执行周期，还需要另找依据。
+TPOT 是整段 decode 的平均值，个别 token 的停顿很容易被它掩盖，所以工程报告还要给出相邻 token 延迟（inter-token latency）的第 50、95 百分位数（P50、P95）、最大值和随时间变化的曲线。还有一种情况要留意：在采用推测解码（speculative decoding）、并行解码（decode）或一次提交多个 token 的运行时里，输出回调与硬件 kernel 可能不再一一对应。这时 token 到达间隔仍能描述用户体验；要推断每个 token 在硬件上的执行周期，还需要另找依据。
 
 <!-- gracker-diagram: ch05-06-latency-boundaries -->
-![TTFT 与 TPOT 的计时边界](../../assets/diagrams/ch05/ch05-06-latency-boundaries.png)
+![TTFT 与 TPOT 的计时起止点](../../assets/diagrams/ch05/ch05-06-latency-boundaries.png)
 
-图：TPOT 仅在输出 token 数大于 1 时定义，并配合 P95 相邻 token 延迟。API 仅交付文本分片时，应改报分片指标，不能还原逐 token 时刻。
+图：TPOT 仅在输出 token 数大于 1 时定义，并配合 P95 相邻 token 延迟。API 仅交付文本分片时，应改报分片指标；逐 token 时刻要等 API 暴露逐 token 时间才量得到。
 
 能耗同样要写清分母：
 
@@ -105,7 +103,7 @@ TPOT 是整段 decode 的平均值，容易掩盖个别 token 的停顿，工程
 - `request_energy / output_token` 包含加载、prefill、decode 和应用开销；
 - `joules / successful_request` 以焦耳 / 成功请求为单位，还能反映取消、超时与失败造成的能量浪费。
 
-这几组指标可以同时报告。横向比较之前，先确认两边用的是同一个分母，再谈“模型能效”的高下。如果 API 只交付文本分片而不暴露逐 token 时间，应报告首分片与分片间隔；按 tokenizer 统计分片里的 token 数，并不能还原各 token 的真实到达时刻。零输出的失败或取消请求保留在请求能量和成功率统计中。
+这几组指标可以同时报告。横向比较之前，我们先确认两边用的是同一个分母，再谈“模型能效”的高下。如果 API 只交付文本分片而不暴露逐 token 时间，应报告首分片与分片间隔；按 tokenizer 统计分片里的 token 数，得到的只是每个分片里有多少 token，各 token 的真实到达时刻要从逐 token 时间里取。零输出的失败或取消请求，我们仍把它保留在请求能量和成功率统计中。
 
 
 ## 一次请求经过哪些硬件
@@ -125,7 +123,7 @@ TPOT 是整段 decode 的平均值，容易掩盖个别 token 的停顿，工程
 <!-- gracker-diagram: ch05-06-hardware-responsibilities -->
 ![LLM 请求的多部件成本](../../assets/diagrams/ch05/ch05-06-hardware-responsibilities.png)
 
-图：图为常见混合执行关系。模型加载还涉及存储，屏幕、网络与其他进程会进入整机能量；具体算子分工由模型、runtime 和 delegate 决定。
+图：常见的混合执行关系。模型加载还涉及存储；屏幕、网络与其他进程的开销会进入整机能量，具体算子分工由模型、runtime 和 delegate 决定。
 
 ## Prefill 与 Decode 的负载特征
 
@@ -143,19 +141,17 @@ Prefill 一次处理较长的输入序列，张量运算容易组织成批量工
 
 ## 调度与频率控制的分层
 
-动态电压频率调节（Dynamic Voltage and Frequency Scaling，DVFS）按负载与约束调整硬件电压和频率。在这条链路上，EAS、CPUFreq governor、GPU / 内存策略和 Power HAL 各管一段，我们按层拆开看：EAS 决定任务放在哪个 CPU，schedutil 与 CPUFreq 决定 CPU 频率，GPU 与内存频率多由厂商实现，Power HAL、ADPF 与温控构成约束和提示层。
+动态电压频率调节（Dynamic Voltage and Frequency Scaling，DVFS）按负载与约束调整硬件电压和频率。排查时看到 `cpu_frequency` 在变，接下来要弄清的是谁在调：这条链路上，EAS、CPUFreq governor、GPU / 内存策略和 Power HAL 各管一段。我们按层拆开看：EAS 决定任务放在哪个 CPU，schedutil 与 CPUFreq 决定 CPU 频率，GPU 与内存频率多由厂商实现，Power HAL、ADPF 与温控构成约束和提示层。
 
 ### EAS 负责 CPU 放置
 
-在 `android17-6.18-2026-06_r6` 中，`kernel/sched/fair.c` 的 `find_energy_efficient_cpu()` 会调用 `compute_energy()`，借助能耗模型（Energy Model）估算把刚唤醒的任务放到不同 CPU 之后的能量变化，回答的问题是“这个任务放在哪个可用 CPU 上更合适”。
+先看选核。`kernel/sched/fair.c` 的 `find_energy_efficient_cpu()` 会调用 `compute_energy()`，借助能耗模型（Energy Model）估算把刚唤醒的任务放到不同 CPU 之后的能量变化，回答的问题是“这个任务放在哪个可用 CPU 上更合适”。
 
-注意 Energy Model 的用途：它服务于调度选择，量不了整机功耗。估算结果受任务利用率、CPU 容量、调度域、CPU 空闲状态、uclamp 和厂商扩展影响；它不知道一次 LLM 请求的 token deadline，也不直接控制 GPU 或内存频率。
+Energy Model 服务于调度选择，用来比较放置方案；整机功耗要另行测量。估算结果受任务利用率、CPU 容量、调度域、CPU 空闲状态、uclamp 和厂商扩展影响；它也不知道一次 LLM 请求的 token deadline，GPU 或内存频率也不由它直接控制。
 
 ### schedutil 与 CPUFreq 负责 CPU 频率
 
-同一内核版本里，`kernel/sched/cpufreq_schedutil.c` 的 schedutil governor 根据调度器利用率计算下一个目标频率：`get_next_freq()` 经过 `map_util_freq()` 等映射，并考虑策略容量、I/O wait boost、更新速率等条件；厂商可以通过 `android_vh_map_util_freq` 这个 vendor hook 调整映射。
-
-最终频率还要叠加 CPUFreq policy 的最低 / 最高值、`freq_qos` 请求、热限制和硬件可用频点约束。
+再看选频。`kernel/sched/cpufreq_schedutil.c` 的 schedutil governor 根据调度器利用率计算下一个目标频率：`get_next_freq()` 经过 `map_util_freq()` 等映射，并考虑策略容量、I/O wait boost、更新速率等条件；厂商可以通过 `android_vh_map_util_freq` 这个 vendor hook 调整映射。算出来的目标频率还要再叠加 CPUFreq policy 的最低 / 最高值、`freq_qos` 请求、热限制和硬件可用频点约束，才成为最终频率。
 
 选核、选频与最终硬件频点的关系如下：
 
@@ -168,20 +164,18 @@ Prefill 一次处理较长的输入序列，张量运算容易组织成批量工
                          → 硬件频点
 ```
 
-这段流程里选核与选频会互相影响：任务落到哪个 CPU 核簇（cluster）会改变可用容量和频点，频率又会影响执行时间。所以两条路径要分开观察：任务迁核后变快，未必是 governor 升频的功劳；看到 `cpu_frequency` 变化，也未必说明 EAS 改变了放置决策。
+这段流程里选核与选频会互相影响：任务落到哪个 CPU 核簇（cluster）会改变可用容量和频点，频率又会影响执行时间。所以我们在 trace 里要把两条路径分开看：任务迁核后变快，未必是 governor 升频的功劳；看到 `cpu_frequency` 变化，也未必说明 EAS 改变了放置决策。
 
 <!-- gracker-diagram: ch05-06-scheduling-frequency-layers -->
 ![选核、选频与最终约束](../../assets/diagrams/ch05/ch05-06-scheduling-frequency-layers.png)
 
-图：EAS 的能耗模型用于比较放置方案，不是整机功耗计。CPU 目标频率还受 QoS、温控与硬件限制；GPU/内存另有设备策略。
+图：EAS 的能耗模型用于比较放置方案，整机功耗要另行测量。CPU 目标频率还受 QoS、温控与硬件限制；GPU/内存另有设备策略。
 
 ### GPU 与内存 DVFS 多由厂商实现
 
-Linux 提供了 devfreq 框架和通用 governor，但 Android 设备的 GPU、片上互连和内存控制器多由 SoC 厂商的驱动与策略管理，带宽请求和相关遥测数据（telemetry）也是。
+Linux 提供了 devfreq 框架和通用 governor，但 Android 设备的 GPU、片上互连和内存控制器多由 SoC 厂商的驱动与策略管理，带宽请求和相关遥测数据（telemetry）也是。AOSP 也没有给普通应用提供指定 GPU 或 DRAM 频点的统一 API；某台设备上存在的 sysfs（内核向用户空间暴露状态和控制项的虚拟文件系统）节点、tracepoint 或频率表，换一台设备就未必还在。
 
-AOSP 没有给普通应用提供指定 GPU 或 DRAM 频点的统一 API。某台设备上存在的 sysfs（内核向用户空间暴露状态和控制项的虚拟文件系统） 节点、tracepoint 或频率表，换一台设备就未必还在。
-
-GPU delegate、NPU delegate 或厂商运行时可以通过驱动提交工作，间接触发性能状态变化；是否升频、升到哪里、维持多久，取决于厂商实现、系统功耗模式和热预算。
+应用这边能做的是间接影响：GPU delegate、NPU delegate 或厂商运行时可以通过驱动提交工作，间接触发性能状态变化。至于是否升频、升到哪里、维持多久，取决于厂商实现、系统功耗模式和热预算。
 
 ### Power HAL、ADPF 与温控约束
 
@@ -191,7 +185,7 @@ AIDL 接口 `IPower` 支持创建性能提示会话（hint session）。Framewor
 
 ## decode 阶段的利用率盲区
 
-利用率驱动的策略本身没有问题，它看到的只是局部信号；LLM decode 又恰好容易让局部信号与端到端目标脱节。我们把容易出错的情形列出来：
+利用率驱动的策略本身没有问题，它看到的只是局部信号，而 LLM decode 又恰好容易让局部信号与端到端目标脱节。我们把容易出错的情形列出来：
 
 1. **串行依赖**：CPU 必须等待加速器结果后才能采样并发起下一轮，任一侧空闲都可能表示正在等待前一阶段；
 2. **短时突发（burst）**：短 kernel 的利用率会在采样窗口内被平均；频率尚未稳定升高，工作可能已经结束；
@@ -207,7 +201,7 @@ AIDL 接口 `IPower` 支持创建性能提示会话（hint session）。Framewor
 <!-- gracker-diagram: ch05-06-decode-utilization-blindspot -->
 ![Decode 的交接与利用率盲区](../../assets/diagrams/ch05/ch05-06-decode-utilization-blindspot.png)
 
-图：示意一个依赖周期，长度不代表实测时间。CPU 或加速器空闲可能是在等待另一侧，带宽与热限制也会拉长周期；低利用率本身不证明 governor 失效。
+图：一个依赖周期的示意，长度不是实测时间。CPU 或加速器空闲可能是在等待另一侧，带宽与热限制也会拉长周期；低利用率本身不证明 governor 失效。
 
 ## FUSE 论文：Pixel 7 上的频点组合实验
 
@@ -231,16 +225,16 @@ AIDL 接口 `IPower` 支持创建性能提示会话（hint session）。Framewor
 | TinyLlama decode / CPU | 约 1130.8 MHz | 2252 MHz | 降低 13.2% |
 | StableLM decode / CPU | 约 1038.8 MHz | 2401 MHz | 降低 13.4% |
 
-这些表格行来自隔离单个 governor 的实验：测 GPU 时固定 CPU/内存，测 CPU 时固定其他部件，并非每行都表示整机所有 governor 同时默认运行。以 TinyLlama 的 GPU 案例为例：论文给出默认 governor 下 TPOT 为 215.1 ms、单 token 能耗为 402.7 mJ（毫焦耳）；固定 GPU 848 MHz 后，TPOT 为 126.9 ms、单 token 能耗为 396.5 mJ。在这台设备与这一请求上，提高 GPU 频率缩短了执行时间，单 token 能耗仍与默认 governor 相近。这条数据支持的是这一个组合上的观察，还撑不起“GPU 总应保持高频”这样的普遍结论。
+这些表格行来自隔离单个 governor 的实验：测 GPU 时固定 CPU/内存，测 CPU 时固定其他部件。读的时候把每一行都当作单个 governor 的对照结果，整机所有 governor 同时默认运行的情形要另当别论。以 TinyLlama 的 GPU 案例为例：论文给出默认 governor 下 TPOT 为 215.1 ms、单 token 能耗为 402.7 mJ（毫焦耳）；固定 GPU 848 MHz 后，TPOT 为 126.9 ms、单 token 能耗为 396.5 mJ。在这台设备与这一请求上，提高 GPU 频率缩短了执行时间，单 token 能耗仍与默认 governor 相近。这条数据支持的是这一个组合上的观察，“GPU 总应保持高频”这样的普遍结论还撑不起来。
 
-论文的前期测量枚举 CPU、GPU、内存频率组合；FUSE 原型的高效搜索则先选 GPU 候选频点，再搜索 CPU 频点，内存保留默认 governor。运行时按 prefill/decode 阶段和输入长度范围选择已测配置。论文的 TTFT 按其 prefill 计时、不包含输入排队，与本文 API 进入到 token 交付的边界应区分。论文在其工作负载上报告：单 token 能耗相同时，TTFT 平均改善 7.0%～16.9%，TPOT 平均改善 25.4%～36.8%。
+论文的前期测量枚举 CPU、GPU、内存频率组合；FUSE 原型的高效搜索则先选 GPU 候选频点，再搜索 CPU 频点，内存保留默认 governor。运行时按 prefill/decode 阶段和输入长度范围选择已测配置。对比数字时留意一点：论文的 TTFT 按其 prefill 计时、不包含输入排队，和本文“从 API 进入到 token 交付”的计时起止点要分开看。论文在其工作负载上报告：单 token 能耗相同时，TTFT 平均改善 7.0%～16.9%，TPOT 平均改善 25.4%～36.8%。
 
 <!-- gracker-diagram: ch05-06-fuse-search-scope -->
-![FUSE 的搜索流程与实验边界](../../assets/diagrams/ch05/ch05-06-fuse-search-scope.png)
+![FUSE 的搜索流程与实验条件](../../assets/diagrams/ch05/ch05-06-fuse-search-scope.png)
 
-图：FUSE 并未在其高效搜索中枚举内存频点。论文设备拆机、旁路电池、关屏，用外置功耗仪测量；结果不能直接外推到 Android 17 量产 App 或 NPU。
+图：FUSE 并未在其高效搜索中枚举内存频点。论文设备拆机、旁路电池、关屏，用外置功耗仪测量；结果与 Android 17 量产 App 或 NPU 的实际条件还有距离，外推前要逐项对照。
 
-这项研究能支持的工程判断是：CPU、GPU、内存和请求阶段要联合测量，各自独立的利用率策略可能错过更好的组合。把结果外推之前，先对照这份清单：
+这项研究能支持的工程判断是：CPU、GPU、内存和请求阶段要联合测量，各自独立的利用率策略可能错过更好的组合。把结果外推之前，我们先对照这份清单：
 
 - Android 17 的调度器和厂商策略；
 - Snapdragon、MediaTek 或其他 Tensor 代际；
@@ -249,7 +243,7 @@ AIDL 接口 `IPower` 支持创建性能提示会话（hint session）。Framewor
 - 未 root 的量产应用；
 - 屏幕点亮、联网、边充边测等不同整机条件。
 
-复现这篇论文时，我们把它当作 root 实验机上的机制验证：固定频率脚本依赖 root 接口，普通量产应用没有对应入口，它会改变默认 governor 的选频行为，但只写最小 / 最大频率并不保证绕过热限制、QoS 或硬件约束；是否另改温控必须单独记录。
+复现这篇论文时，我们把它当作 root 实验机上的机制验证。固定频率脚本依赖 root 接口，普通量产应用没有对应入口；脚本会改变默认 governor 的选频行为，而只写最小 / 最大频率并不保证绕过热限制、QoS 或硬件约束。是否另改温控，必须单独记录。
 
 ## 普通应用、系统组件与 root 实验各能做什么
 
@@ -267,7 +261,7 @@ AIDL 接口 `IPower` 支持创建性能提示会话（hint session）。Framewor
 | 修改 governor、调度器或 thermal 配置 | 不可以 | 平台集成阶段可以 | 可实验 |
 | 读取原始 PowerStats / 厂商能量通道 | 通常受权限限制 | 可以按权限获取 | 常可获取 |
 
-普通应用应通过模型、上下文长度、线程数和请求队列等参数改变工作负载，并向系统描述时间目标；指定硬件频率这件事不在应用侧。Power HAL、调度参数、GPU / 内存策略和 thermal 配置适合由系统团队评估。两类结论需要分开记录，避免把 root 实验结果写成 SDK 能力。
+普通应用应通过模型、上下文长度、线程数和请求队列等参数改变工作负载，并向系统描述时间目标；指定硬件频率这件事不在应用侧。Power HAL、调度参数、GPU / 内存策略和 thermal 配置适合由系统团队评估。两类结论我们要分开记录，免得把 root 实验结果写成 SDK 能力。
 
 
 ## 用 ADPF 描述周期工作
@@ -296,7 +290,7 @@ try {
 }
 ```
 
-这段代码表达“这些线程会周期性完成一轮工作，并希望在目标时间内结束”。`createHintSession()` 可能返回 `null`，所以应用必须保留没有 hint session 时仍可正确执行的路径。线程 ID 应来自被度量 CPU 工作的长期 worker；示例用 `Process.myTid()` 取得 Linux TID，不能用 Java `Thread.getId()`。同一 Session 的更新、上报和关闭要串行化；只有公共 API 明确支持且边界匹配时，才使用 `WorkDuration` 分别报告 CPU/GPU 工作，不能把整个服务请求等待直接当成本进程 CPU 工作。
+这段代码表达的是“这些线程会周期性完成一轮工作，并希望在目标时间内结束”。`createHintSession()` 可能返回 `null`，所以应用必须保留没有 hint session 时仍可正确执行的路径。线程 ID 应来自被度量 CPU 工作的长期 worker；示例用 `Process.myTid()` 取得 Linux TID，而不是 Java `Thread.getId()`。同一 Session 的更新、上报和关闭要串行化；只有公共 API 明确支持且计时起止点对得上时，才使用 `WorkDuration` 分别报告 CPU/GPU 工作，整个服务请求的等待时间我们不直接算作本进程 CPU 工作。
 
 各方法的最低 API 级别不同，使用时需对照 [Session API 参考](https://developer.android.com/reference/android/os/PerformanceHintManager.Session)：
 
@@ -348,7 +342,7 @@ KV bytes ≈ 2 × layers × tokens
 
 该式假定单条序列、各层 KV 形状一致且 key/value 维度相同，系数 2 对应 key 和 value。相同长度的 batch 还要乘 batch size；不同序列长度则逐条求和，并另计对齐、分页、预分配和元数据开销。分组查询注意力（GQA）、多查询注意力（MQA）、分页 cache、量化 cache、滑动窗口或特殊布局，都会让公式参数和额外元数据发生变化。
 
-上下文越长，cache 容量与访问成本通常越高，也更容易触发内存压力。我们应记录运行时真实分配、RSS 和 PSS，只按模型配置推算是靠不住的。
+上下文越长，cache 容量与访问成本通常越高，也更容易触发内存压力。所以我们应记录运行时真实分配、RSS 和 PSS，只按模型配置推算是靠不住的。
 
 
 产品可以控制历史消息长度、检索片段数量、system prompt 大小和最大输出 token 数。截断规则要与语义评测一起验证，避免以明显降低回答质量为代价换取更高的 tokens/s。
@@ -378,7 +372,7 @@ KV bytes ≈ 2 × layers × tokens
 
 ## 建立可复现的能效实验
 
-这一节按五个环节搭建能效实验：固定负载、标记阶段、采集频率、区分功耗、积分与重复试验。我们从固定工作负载开始。
+判断一次优化有没有省电，要靠一套别人能复现的能效实验。我们按五个环节来搭：固定负载、标记阶段、采集频率、区分功耗、积分与重复试验，先从固定工作负载开始。
 
 ### 1. 固定工作负载组合
 
@@ -398,7 +392,7 @@ KV bytes ≈ 2 × layers × tokens
 
 ### 2. 用应用 trace 标记请求阶段
 
-我们为请求、prefill、decode、采样、回调和模型加载添加 Perfetto slice，token 事件应包含请求 ID 与序号，避免并发请求互相覆盖。事件只打在阶段边界上；给每个很小的函数都生成大量 trace 事件，测量本身就会改变 token 周期。
+我们为请求、prefill、decode、采样、回调和模型加载添加 Perfetto slice，token 事件应包含请求 ID 与序号，避免并发请求互相覆盖。事件只打在阶段的起止点上；给每个很小的函数都生成大量 trace 事件，测量本身就会改变 token 周期。
 
 ### 3. 同时采集 CPU 频率变化与轮询值
 
@@ -437,7 +431,7 @@ data_sources {
 <!-- gracker-diagram: ch05-06-frequency-event-and-poll -->
 ![CPU 频率变化事件与轮询互补](../../assets/diagrams/ch05/ch05-06-frequency-event-and-poll.png)
 
-图：变化事件与轮询提供不同证据。CPUFreq 通常按 policy/簇共享，读到的频率及支持情况依设备实现解释；GPU/NPU/内存轨道另行确认。
+图：变化事件与轮询提供两类不同的读数。CPUFreq 通常按 policy/簇共享，读到的频率及支持情况依设备实现解释；GPU/NPU/内存轨道另行确认。
 
 GPU、NPU、互连和内存频率数据源依赖设备，采集前要确认 counter 的名称、单位和更新含义。
 
@@ -470,7 +464,7 @@ data_sources {
 <!-- gracker-diagram: ch05-06-power-data-scope -->
 ![电池计数、PowerStats 与外置仪器](../../assets/diagrams/ch05/ch05-06-power-data-scope.png)
 
-图：电池计数描述电池侧整机流量；power rail/consumer 是设备定义的子系统口径，可能缺失。外置测量需记录电池旁路、屏幕与 ADB 条件。
+图：电池计数描述电池侧整机流量；power rail/consumer 是设备定义的子系统级能量统计，可能缺失。外置测量需记录电池旁路、屏幕与 ADB 条件。
 
 ### 5. 积分、基线与重复试验
 
@@ -487,7 +481,7 @@ E_request = ∫ V(t) × I(t) dt
 
 ## 把温控纳入性能结论
 
-短时间 benchmark 往往让激进升频策略表现更好，连续对话则更容易暴露热约束。一个完整测试应包含：
+短时间 benchmark 往往让激进升频策略表现更好，连续对话则更容易暴露热约束。所以我们的完整测试要包含：
 
 1. 一组从相同初始温度开始的短请求，用于分析 TTFT 和单轮 decode；
 2. 持续多轮或固定时长的稳态（steady-state）测试；
@@ -495,7 +489,7 @@ E_request = ∫ V(t) × I(t) dt
 4. 进入限制前、限制发生时、限制后的分段统计；
 5. 冷却后复测，排除后台任务与偶发驱动错误。
 
-“尽快完成后进入空闲”（race to idle）只有在更高瞬时功率被更短执行时间抵消，并且没有提前触发温控或占用其他部件预算时，才有能效优势。判断依据是请求总能量、持续 TPOT、热状态和恢复时间，别只看峰值频率。
+“尽快完成后进入空闲”（race to idle）只有在更高瞬时功率被更短执行时间抵消，并且没有提前触发温控或占用其他部件预算时，才有能效优势。判断依据是请求总能量、持续 TPOT、热状态和恢复时间，单看峰值频率不够。
 
 
 应用可以按产品目标采取降载措施：
@@ -511,7 +505,7 @@ E_request = ∫ V(t) × I(t) dt
 
 ## 常见现象的排查顺序
 
-把前面各节的机制压缩成一张排查表：先按现象定位方向，再做后续验证。
+我们把前面各节的机制压缩成一张排查表：先按现象定位方向，再做后续验证。
 
 | 现象 | 先检查 | 后续验证 |
 |---|---|---|
