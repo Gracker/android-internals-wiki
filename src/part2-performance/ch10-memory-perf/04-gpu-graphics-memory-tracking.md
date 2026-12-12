@@ -130,11 +130,13 @@ adb shell dumpsys meminfo com.example.gallery
 这层聚合发生在 `Debug.MemoryInfo.getSummaryGraphics()`：它把三类各自的 `getOtherPrivate()` 相加，也就是每类的 private clean + private dirty：
 
 
-1. `Gfx dev`：libmeminfo 从 smaps 按映射名称识别的设备项；固定 r1 的这处分支匹配 `kgsl-3d0`，不是全部 GPU 厂商设备映射的统一总表；
+1. `Gfx dev`：libmeminfo 从 smaps 按映射名称识别的设备项。r1 的这处分支匹配 `kgsl-3d0`，不是全部 GPU 厂商设备映射的统一总表；
 2. `EGL mtrack`：memtrack `GRAPHICS` 中尚未被 smaps 统计的记录；
 3. `GL mtrack`：memtrack `GL` 中尚未被 smaps 统计的记录。
 
-再看这几列是怎么填出来的。`android_os_Debug.cpp` 把 libmemtrack 返回的 PSS 值（转换为 KiB 后）同时写进对应行的 `pss`、`privateDirty` 和 `rss`，所以 mtrack 行里这三列装的是同一份上报值，只是 Framework 侧的表示方式不同；读的时候把它们当一份测量就够了。backing 页是否物理私有，privateDirty 这个列名本身也说明不了。还有一点要清楚：r1 的 libmemtrack 只按类型和 flag 求和，也不会替 HAL 按进程数再做一次 PSS 分摊。
+再看这几列是怎么填出来的。`android_os_Debug.cpp` 把 libmemtrack 返回的 PSS 值（转换为 KiB 后）同时写进对应行的 `pss`、`privateDirty` 和 `rss`，所以 mtrack 行里这三列装的是同一份上报值，只是 Framework 侧的表示方式不同；读的时候把它们当一份测量就够了。
+
+另外两点也要分清：privateDirty 这个列名本身说明不了 backing 页是否物理私有；r1 的 libmemtrack 只按类型和 flag 求和，按进程数分摊 PSS 由 HAL 负责。
 
 
 详细表里还可能出现 `Other mtrack`，它来自 memtrack 的 `MULTIMEDIA`、`CAMERA` 与 `OTHER` 分类，App Summary 的 `Graphics` 项不含它。旧工具或 OEM 定制输出的标签可能不同，所以分析报告要保存原始文本。
@@ -154,7 +156,7 @@ adb shell dumpsys meminfo com.example.gallery
 <!-- gracker-diagram: ed10-04-memtrack-to-graphics-summary -->
 ![从 HAL 类型与 flag 到 JNI 字段，再到 Graphics 摘要](../../assets/diagrams/ch10/ed10-04-memtrack-to-graphics-summary.png)
 
-图：固定r1数据流：HAL负责共享/PSS、类型不重叠及GRAPHICS中CPU/GPU mapped DMA-BUF集合去重；GL补GPUprivate，OTHER等补其余未统计设备内存。libmemtrack仅按type和SMAPS_UNACCOUNTED求和，不再替HAL按进程分摊。JNI把每类上报字节转KiB，同写该行pss/privateDirty/rss，不能把三列当三份测量或由privateDirty推backing全私有。独立smaps Gfxdev这处分支只匹配kgsl-3d0，非跨GPU总表；getSummaryGraphics把Gfxdev/EGLmtrack/GLmtrack三类private clean+dirty相加，Othermtrack不入摘要。flag不自动发现驱动漏报，HAL缺项/不支持/分类错误会影响结果，0不等无资源，VM_PFNMAP等需正确补充，跨设备保留HAL/driver/build。
+图：固定r1数据流：HAL负责共享/PSS、类型不重叠及GRAPHICS中CPU/GPU mapped DMA-BUF集合去重；GL补GPUprivate，OTHER等补其余未统计设备内存。libmemtrack仅按type和SMAPS_UNACCOUNTED求和，不再替HAL按进程分摊。JNI把每类上报字节转KiB，同写该行pss/privateDirty/rss，三列是同一份测量，由privateDirty也推不出backing全私有。独立smaps Gfxdev这处分支只匹配kgsl-3d0，非跨GPU总表；getSummaryGraphics把Gfxdev/EGLmtrack/GLmtrack三类private clean+dirty相加，Othermtrack不入摘要。flag不自动发现驱动漏报，HAL缺项/不支持/分类错误会影响结果，0不等无资源，VM_PFNMAP等需正确补充，跨设备保留HAL/driver/build。
 
 - `GRAPHICS + SMAPS_UNACCOUNTED` 报告该 PID 的 CPU-mapped 与 GPU-mapped（映射到 CPU/GPU 地址空间的）DMA-BUF PSS，并去掉两个集合的交集；
 - `GL + SMAPS_UNACCOUNTED` 报告该 PID 未被 smaps 统计的 GPU private allocation（GPU 私有分配）；
@@ -171,14 +173,14 @@ HAL 实现若缺项或不支持某种 type，相应行就可能为 0，或者干
 - `gpu_mem_total` 描述驱动认为某 PID 映射到 GPU 地址空间的总量，回答该进程的 GPU 地址空间目前覆盖多少内存；
 - `/sys/kernel/dmabuf/buffers` 按 inode 列出唯一 DMA-BUF，回答系统当前存在哪些唯一共享 buffer。
 
-同一块 DMA-BUF 被两个进程导入 GPU 时，两个 PID 的上报量都可能把它算进去。所以想知道这块 GPU 上一共有多少，我们要看的是 `pid = 0` 这条记录；把所有 PID 的 `gpu_mem_total` 加起来，共享部分就可能被重复计入。
+同一块 DMA-BUF 被两个进程导入 GPU 时，两个 PID 的上报量都可能把它算进去。所以想知道这块 GPU 上一共有多少，我们要看的是 `pid = 0` 这条记录；把所有 PID 的 `gpu_mem_total` 加起来，共享部分就可能被重复计入。全局 `pid = 0` 这一项，也仍然是驱动自己报上来的数。
 
-按 inode 去重得到的是 DMA-BUF 对象的容量汇总：系统里现在有哪些对象、各有多大。至于每个字节是否真的驻留、不同对象的 backing 页有没有重叠，已经超出它的范围，所以它和 App Summary `Graphics` 之间也做不了等式校验。全局 `pid = 0` 这一项，也仍然是驱动自己报上来的数。
+按 inode 去重得到的是 DMA-BUF 对象的容量汇总：系统里现在有哪些对象、各有多大。至于每个字节是否真的驻留、不同对象的 backing 页有没有重叠，已经超出它的范围，所以它和 App Summary `Graphics` 之间也做不了等式校验。
 
 <!-- gracker-diagram: ed10-04-shared-buffer-accounting-views -->
 ![同一 DMA-BUF 的多方导入、GPU 总量与对象容量分开记账](../../assets/diagrams/ch10/ed10-04-shared-buffer-accounting-views.png)
 
-图：只示一个DMA-BUF被producer、consumer/合成器及设备多方引用，usage/mapper/driver决定CPU/GPU映射集合，它们不必相同。各PID GPU-addressable总量可同时覆盖该资源，不能求和替同GPU pid0全局记录，后者也仍是驱动口径。sysfs按inode去重只列一次对象容量，不证明各字节已驻留或不同对象backing页互不重叠。PSS/memtrack按对应HAL共享规则归因，不从容量直接除进程数推PSS，也不与Graphics或GPU总量建等式。图中虚线是同一对象另一视角，不是资源额外复制。
+图：只示一个DMA-BUF被producer、consumer/合成器及设备多方引用，usage/mapper/driver决定CPU/GPU映射集合，它们不必相同。各PID GPU-addressable总量可同时覆盖该资源，把它们求和代替不了同GPU的pid0全局记录，后者也仍然是驱动自己报上来的数。sysfs按inode去重只列一次对象容量，不证明各字节已驻留或不同对象backing页互不重叠。PSS/memtrack按对应HAL共享规则归因，不从容量直接除进程数推PSS，也不与Graphics或GPU总量建等式。图中虚线是同一对象另一视角，不是资源额外复制。
 
 ## 3. GpuService：从 tracepoint 到快照
 
@@ -188,7 +190,9 @@ HAL 实现若缺项或不支持某种 type，相应行就可能为 0，或者干
 
 GpuService 把一个 eBPF 程序挂到这个 tracepoint 上，并维护以 `(gpu_id, pid)` 为 key 的 BPF map（内核中的键值表）。r1 的 `gpuMem.c` 最多保留 1024 个 key：收到 size 为 0 的事件就删除对应条目，非零事件则更新现有值或尝试插入。这样一来，map 里缺某个 PID 的条目，和读到一条明确的 0，就是两种状态。
 
-map 保存的只是已收到事件的最新值，它不会主动向驱动重新清点，所以初始化状态、驱动上报、容量和更新是否成功，都会影响覆盖面。`dump()` 则是逐项读取，遍历期间 map 仍可能被更新，各条目的取值时刻彼此错开，整份输出就不是一个原子快照：
+map 保存的只是已收到事件的最新值，它不会主动向驱动重新清点，所以初始化状态、驱动上报、容量和更新是否成功，都会影响覆盖面。
+
+`dump()` 则是逐项读取，遍历期间 map 仍可能被更新，各条目的取值时刻彼此错开，整份输出就不是一个原子快照：
 
 
 ```bash
@@ -202,7 +206,7 @@ adb shell dumpsys gpu --gpumem
 
 图：驱动tracepoint size是当前GPU-addressable总量，不是这次alloc差值。固定r1按(gpu_id<<32)|pid记录，最多1024keys，非零更新/尝试插入，size0删除key，因此没有条目不等读到显式0。初始化、驱动上报、容量或更新成功影响覆盖；map仅保存已收最新值，不向驱动重新清点。dump逐项读可与更新交叠、非原子，中途失败可留部分输出，同GPU缺pid0显示Global total:N/A。空map/PID缺项可能由零删除、未上报/初始/更新缺口造成，初始化/读取失败另保存错误文本，与同窗事件和资源操作交叉核对，命令完成不是完整性证明。
 
-这条命令适合回答“增长集中在哪个 PID”。它手里没有 allocation ID（分配标识）、格式、调用栈或资源名称，驱动内部的碎片它同样看不到；要定位创建点，还得靠 API 级 tracker、应用埋点或厂商工具。
+这条命令适合回答“增长集中在哪个 PID”。它给的是全局和进程两级总量，allocation ID（分配标识）、格式、调用栈、资源名称和驱动内部的碎片都不在输出里；要定位创建点，还得靠 API 级 tracker、应用埋点或厂商工具。
 
 ### 3.2 Perfetto 的初始值与增量
 
@@ -233,7 +237,7 @@ data_sources {
 <!-- gracker-diagram: ed10-04-initial-traversal-and-ftrace-coverage -->
 ![初始逐项遍历与变化事件共同构成时间覆盖](../../assets/diagrams/ch10/ed10-04-initial-traversal-and-ftrace-coverage.png)
 
-图：完整TraceConfig同时包含android.gpu.memory和linux.ftrace gpu_mem/gpu_mem_total，并核对tracepoint/权限、BPF初始化、buffer/duration与丢失/结束状态；正文片段不是独立可执行全配置。GpuMemTracer启动后工作线程逐项遍历BPF map，每条分别systemTime并标MONOTONIC，非所有GPU/PID同一原子瞬间。独立ftrace负责变化，可以和遍历交叠；轨道仅示可能关系、无真实时长比例或先后保证。仅ftrace缺采集前既有不变资源基线，仅初始遍历缺后续变化；首样本前不补零，跨丢事件区间不确定，两侧不能自动补回缺口。
+图：完整TraceConfig同时包含android.gpu.memory和linux.ftrace gpu_mem/gpu_mem_total，并核对tracepoint/权限、BPF初始化、buffer/duration与丢失/结束状态；正文片段不是独立可执行全配置。GpuMemTracer启动后工作线程逐项遍历BPF map，每条分别systemTime并标MONOTONIC，非所有GPU/PID同一原子瞬间。独立ftrace负责变化，可以和遍历交叠；轨道仅示可能关系、无真实时长比例或先后保证。仅ftrace缺采集前既有不变资源基线，仅初始遍历缺后续变化；首样本前不补零，跨丢事件区间不确定，两侧都不会自动补回缺口。
 
 `android.gpu.memory` 标准库可以给出按进程的区间 counter，不过本文核对的 r1 表 `android_gpu_memory_per_process` 只输出 ts/dur/upid/gpu_memory，没有保留 GPU 维度。多 GPU 设备上这些行分属不同 GPU，直接相加、或者当成同一条进程曲线，都会算错。所以我们改从 GPU 轨道取值，保留 `gpu_id` 和 `track_id`，并在每条轨道内计算持续时间：
 
@@ -264,7 +268,7 @@ ORDER BY g.ts, g.gpu_id, p.pid;
 <!-- gracker-diagram: ed10-04-parser-gpu-dimensions-and-sql -->
 ![解析器先保留 GPU 维度，SQL 才能在每条轨道内算持续时间](../../assets/diagrams/ch10/ed10-04-parser-gpu-dimensions-and-sql.png)
 
-图：仅正文主机合成双GPU同PID测试：v54.0混为一进程轨且缺GPU维度，v58.2保留独立GPU轨，不是Android设备采集或性能结果。修订SQL过滤gpu_id非空，缺维度输入不返行不等无GPU内存，SQL不能恢复导入丢失信息。固定r1标准表只有ts/dur/upid/gpu_memory而无GPU列，所以从track.dimension_arg_set_id取gpu/upid，在track_id内LEAD算dur，末段只到trace_end；驱动bytes除1048576为MiB非PSS，ts/dur纳秒。首样本前不补零，丢事件区间可失真，归属用事件PID对应upid，不以packet生产者当资源owner。设备支持/权限/初始化/丢失仍另核对，保存解析器和原始trace。
+图：仅正文主机合成双GPU同PID测试：v54.0混为一进程轨且缺GPU维度，v58.2保留独立GPU轨，不是Android设备采集或性能结果。修订SQL过滤gpu_id非空，缺维度输入不返行不等无GPU内存，导入时丢失的信息SQL也恢复不了。固定r1标准表只有ts/dur/upid/gpu_memory而无GPU列，所以从track.dimension_arg_set_id取gpu/upid，在track_id内LEAD算dur，末段只到trace_end；驱动bytes除1048576为MiB非PSS，ts/dur纳秒。首样本前不补零，丢事件区间可失真，归属用事件PID对应upid，不以packet生产者当资源owner。设备支持/权限/初始化/丢失仍另核对，保存解析器和原始trace。
 
 读结果时我们先分清几件事。MiB 是驱动上报量除以 1048576 得到的，和 PSS 是两种统计。ts/dur 为纳秒；最后一段只延伸到 trace 结束，首样本之前不会自动补零，跨丢失事件的区间也可能失真。归属按事件里的 PID 所对应的 upid 来认定，发出 packet 的进程在这里没有决定权。设备上采集时，tracepoint、权限、初始化和丢失这几项仍要逐一检查。
 
@@ -282,9 +286,9 @@ ORDER BY g.ts, g.gpu_id, p.pid;
 
 ### 4.1 进程 fd：谁还持有共享 buffer
 
-想知道某个进程此刻还持有哪些共享 buffer，标准 Linux 接口位于 `/proc/PID/fdinfo/FD`。DMA-BUF fd 会额外输出 `size`、`count`、`exp_name`，有名称时还会输出 `name`。
+想知道某个进程此刻还持有哪些共享 buffer，我们来看标准 Linux 接口 `/proc/PID/fdinfo/FD`。DMA-BUF fd 会额外输出 `size`、`count`、`exp_name`，有名称时还会输出 `name`。
 
-查示例应用当前持有哪些 DMA-BUF fd，遍历它的 fdinfo：
+要查示例应用当前持有哪些 DMA-BUF fd，我们遍历它的 fdinfo：
 
 ```bash
 adb shell '
@@ -306,7 +310,9 @@ done
 '
 ```
 
-`size` 是 buffer 容量；`count` 是 dma-buf file 引用计数（固定内核会减去这次 procfs 读取的临时引用），它只数文件引用，持有进程有几个、GPU 映射有几处、可回收比例多大，都要靠别的办法。`exp_name` 是 exporter；`ino` 可以在同一次观测窗口里和 sysfs 的 inode 对上。进程列表、fd 和引用计数都在变，PID/inode 一旦经历释放重用就换了身份，只适合当本次观测内的临时标识。权限不足、进程退出、fd 转交和没有匹配 buffer，都可能让输出缺失，所以错误信息和采样起止时间要一起保留。
+输出里，`size` 是 buffer 容量，`exp_name` 是 exporter，`ino` 可以在同一次观测窗口里和 sysfs 的 inode 对上。`count` 是 dma-buf file 引用计数（固定内核会减去这次 procfs 读取的临时引用），它只数文件引用；持有进程有几个、GPU 映射有几处、可回收比例多大，都要靠别的办法。
+
+不过，进程列表、fd 和引用计数都在变，PID/inode 一旦经历释放重用就换了身份，只适合当本次观测内的临时标识。权限不足、进程退出、fd 转交和没有匹配 buffer，都可能让输出缺失，所以错误信息和采样起止时间要一起保留。
 
 
 Linux 侧的通用入口到 fdinfo 就为止了，`/proc/PID/dmabuf` 这样的通用文件并不存在。设备私有的节点即使有，也只是单台设备上的行为，算不上 Android 平台保证。
@@ -337,7 +343,7 @@ sysfs（内核对象信息文件系统）在配置和访问权限都成立时，
 <!-- gracker-diagram: ed10-04-fdinfo-and-sysfs-inode-correlation -->
 ![同一观测窗口用 inode 关联进程文件引用与全局对象容量](../../assets/diagrams/ch10/ed10-04-fdinfo-and-sysfs-inode-correlation.png)
 
-图：进程脚本处理多个pidof结果并筛可读fdinfo，ino是同窗对象线索，size容量、exp_name导出方、name可选；count为dma-buf file引用计数，固定内核扣本次procfs临时引用，非进程数/GPU映射数/回收比例。sysfs需CONFIG_DMABUF_SYSFS_STATS和权限，按登记inode读size/exporter、去重聚合，失败项跳过留stderr，遍历和两属性读取可遇创建/释放，不是原子无遗漏或物理驻留快照。同采样起止窗按inode关联只证明观测时文件持有，PID/inode可释放重用，权限/退出/fd交接/无匹配均可缺输出。最初创建点与完整持有链另靠资源表/APItracker/heapdump等，不能把当前持有者当创建者或把capacity当可回收量。
+图：进程脚本处理多个pidof结果并筛可读fdinfo，ino是同窗对象线索，size容量、exp_name导出方、name可选；count为dma-buf file引用计数，固定内核扣本次procfs临时引用，非进程数/GPU映射数/回收比例。sysfs需CONFIG_DMABUF_SYSFS_STATS和权限，按登记inode读size/exporter、去重聚合，失败项跳过留stderr，遍历和两属性读取可遇创建/释放，不是原子无遗漏或物理驻留快照。同采样起止窗按inode关联只证明观测时文件持有，PID/inode可释放重用，权限/退出/fd交接/无匹配均可缺输出。最初创建点与完整持有链另靠资源表/APItracker/heapdump等，别把当前持有者当创建者，也别把capacity当可回收量。
 
 ### 4.3 debugfs：实验室设备上的全局调试视图
 
@@ -354,18 +360,18 @@ debugfs（内核调试文件系统）是实验室接口，只适合在实验设�
 
 ### 5.1 先辨认缓存、延迟释放与泄漏
 
-曲线往上走，先别急着判定泄漏。图形资源的释放常受三类延迟影响：
+曲线往上走，先分清这是缓存、延迟释放还是泄漏。图形资源的释放常受三类延迟影响：
 
 <!-- gracker-diagram: ch10-04-19-deferred-release -->
 ![释放请求之后还要核对异步使用与引用](../../assets/diagrams/ch10/ch10-04-19-deferred-release.png)
 
-图：示意队列任务完成与引用清理可能延后于页面退出。缓存平台、异步释放和泄漏需要多轮同状态比较，不能靠一次 System.gc 判断归零。
+图：示意队列任务完成与引用清理可能延后于页面退出。缓存平台、异步释放和泄漏需要多轮同状态比较，一次 System.gc 判断不了归零。
 
 - GPU command 尚未完成，driver 要等待 fence signal（同步栅栏发出完成信号）后才回收 backing memory；
 - BufferQueue 的 producer、consumer（消费者）或 SurfaceFlinger 仍持有 slot（缓冲槽位）；
 - 图片库、HWUI 或图形 API 保留高水位缓存，复用后不继续增长。
 
-对照这三类延迟，我们按曲线形态来区分：预热后数值保持稳定、不再上升，通常就是有上限的缓存；每轮做相同操作后基线持续上移，更像持有者引用没解除，或者资源销毁不完整；退出页面后短时内不降，就把 fence 和 queue drain（队列中剩余任务处理完毕）的时间放进采样窗口，再下结论。一次 `System.gc()` 调用，并不是图形资源该立刻归零的信号。
+对照这三类延迟，我们按曲线形态来区分。预热后数值保持稳定、不再上升，通常就是有上限的缓存。每轮做相同操作后基线持续上移，更像持有者引用没解除，或者资源销毁不完整。退出页面后短时内不降，就把 fence 和 queue drain（队列中剩余任务处理完毕）的时间放进采样窗口，再下结论。一次 `System.gc()` 调用，并不是图形资源该立刻归零的信号。
 
 ### 5.2 可复查的诊断实验
 
@@ -385,7 +391,9 @@ debugfs（内核调试文件系统）是实验室接口，只适合在实验设�
 
 要查仍被引用的 `Bitmap`、`Drawable`、`Surface`、`SurfaceTexture`、`ImageReader`、`Image`、`HardwareBuffer` 及业务缓存，用 ART heap dump；要定位它覆盖到的 wrapper、命令构建对象与 allocator 分配栈，用 native heap profile，不过后者本身不提供完整的保留引用图。
 
-这里的 native heapprofd 默认 heap 只覆盖 `malloc` 家族的分配，其他 allocator 要做相应的 heap 集成；ART allocation profiling 用的是另行注册的 `com.android.art` heap。Gralloc DMA-BUF 和 GPU driver private allocation 都不在普通 malloc hook 的管理之下，heap profile 里 wrapper 的字节数也就代表不了 GPU backing size。所以我们的顺序是：先用分配栈找到创建候选，再用 heap dump、应用所有权记录或资源表追查仍被持有的对象，最后和 GPU/DMA-BUF 指标对齐。在对齐之前，分配栈只是线索，资源是否仍然存活还定不下来。
+这里的 native heapprofd 默认 heap 只覆盖 `malloc` 家族的分配，其他 allocator 要做相应的 heap 集成；ART allocation profiling 用的是另行注册的 `com.android.art` heap。Gralloc DMA-BUF 和 GPU driver private allocation 都不在普通 malloc hook 的管理之下，heap profile 里 wrapper 的字节数也就代表不了 GPU backing size。
+
+所以我们的顺序是：先用分配栈找到创建候选，再用 heap dump、应用所有权记录或资源表追查仍被持有的对象，最后和 GPU/DMA-BUF 指标对齐。在对齐之前，分配栈只是线索，资源是否仍然存活要走完追查和对齐这两步才定得下来。
 
 
 ### 5.4 16 KB kernel page 的精确边界
@@ -397,7 +405,7 @@ debugfs（内核调试文件系统）是实验室接口，只适合在实验设�
 
 图：示意数学例子：同为 17 KiB 请求，按 4 KiB 页取整得到 20 KiB，按 16 KiB 页得到 32 KiB；只验证页取整，不冒充实际 Gralloc 分配或固定增长率。
 
-有了这条规则，也别急着去推一个统一的“图形内存增加百分比”，这个数推不出来：Gralloc 的 stride（行跨度）、plane（图像分量平面）、格式、压缩、tiling（分块布局）、secure heap（受保护内存区域）和驱动页表粒度，每一项带来的差异都可能超过尾部 page rounding（按页向上取整）。所以比较 4 KB 与 16 KB build 时，我们以 DMA-BUF inode size 和 GPU counter 的实测为准，再按 allocation 尺寸分布解释差异。
+有了这条规则，统一的“图形内存增加百分比”仍然推不出来：Gralloc 的 stride（行跨度）、plane（图像分量平面）、格式、压缩、tiling（分块布局）、secure heap（受保护内存区域）和驱动页表粒度，每一项带来的差异都可能超过尾部 page rounding（按页向上取整）。所以比较 4 KB 与 16 KB build 时，我们以 DMA-BUF inode size 和 GPU counter 的实测为准，再按 allocation 尺寸分布解释差异。
 
 
 ## 6. 资源类型与修复方向
@@ -407,7 +415,9 @@ debugfs（内核调试文件系统）是实验室接口，只适合在实验设�
 定位到资源类型之后，释放方式按类型分别处理。先看 Hardware Bitmap：`Bitmap.Config.HARDWARE` 在 API 26 引入，像素存放在 graphic memory（图形内存）中，Bitmap 不可变。它能避免每次绘制都从软件像素上传纹理，但会占用图形资源，并限制像素读写和部分 Canvas 操作。
 
 
-在现代 Android 上，Hardware Bitmap 的常规释放路径是解除引用，`Bitmap.recycle()` 当不了常规释放协议：Java/native、View、Canvas、RenderThread 和缓存里的使用关系都解除之后，backing resource 才具备回收条件；至于 Java 引用一消失就立即归零，系统没有这个承诺。`recycle()` 的文档也提醒，避免对曾用于 View、或者仍可能被其他地方引用的 Bitmap 手工回收。文档里“`invalidate()` 后还需一次 draw pass”的具体例子，是 `reconfigure()` 的使用前提；离开这个前提，它只是一个具体例子，成不了任意 Bitmap 都能安全 recycle 的通用同步协议。
+在现代 Android 上，Hardware Bitmap 的 backing resource 要等 Java/native、View、Canvas、RenderThread 和缓存里的使用关系都解除，才具备回收条件。所以常规释放路径是解除引用，`Bitmap.recycle()` 当不了常规释放协议；Java 引用一消失就立即归零，系统也没有这个承诺。
+
+`recycle()` 的文档也提醒，避免对曾用于 View、或者仍可能被其他地方引用的 Bitmap 手工回收。文档里“`invalidate()` 后还需一次 draw pass”的具体例子，是 `reconfigure()` 的使用前提；离开这个前提，它只是一个具体例子，套到任意 Bitmap 的安全 recycle 上就超出了它的适用范围。
 
 <!-- gracker-diagram: ed10-04-hardware-bitmap-owners-and-release -->
 ![Hardware Bitmap 的持有关系与回收前提分开核对](../../assets/diagrams/ch10/ed10-04-hardware-bitmap-owners-and-release.png)
@@ -419,7 +429,7 @@ debugfs（内核调试文件系统）是实验室接口，只适合在实验设�
 <!-- gracker-diagram: ch10-04-26-prepare-upload -->
 ![prepareToDraw 将部分上传工作提前](../../assets/diagrams/ch10/ch10-04-26-prepare-upload.png)
 
-图：API 24 起 prepareToDraw 可异步触发 RenderThread 上传；函数返回不代表上传完成，像素修改后还可能需要重传。轨道只示一种可能调度，不保证上传在首次绘制前完成，也不提供性能测量或驻留内存下降保证。
+图：API 24 起 prepareToDraw 可异步触发 RenderThread 上传；函数返回时上传未必已经完成，像素修改后还可能需要重传。轨道只示一种可能调度，不保证上传在首次绘制前完成，也不提供性能测量或驻留内存下降保证。
 
 ### 6.2 Surface、BufferQueue 与媒体资源
 
@@ -433,7 +443,7 @@ Surface 销毁之后，buffer 还可能被 consumer 或 fence 持有。看到内
 
 图：销毁回调返回 true 时由 TextureView 释放 SurfaceTexture；返回 false 时调用方保留责任。SurfaceTexture.release 后仍可能有外部 buffer 引用。
 
-“三缓冲”在 BufferQueue 这里是有前提的，给不出一个适用于所有 producer/consumer 的固定结论：可用 slot 和同时分配的 buffer 数，由 max dequeued（生产者最多取出的槽位）、min undequeued（必须留在队列中的最少槽位）、max acquired（消费者最多持有的槽位）、异步模式和 producer 行为共同决定。每个 buffer 的逻辑 payload（有效像素数据）可以用 `width × height × bytesPerPixel` 粗估，真实 allocation 还要看 stride、plane、格式、压缩和对齐。
+“三缓冲”在 BufferQueue 这里是有前提的，给不出一个适用于所有 producer/consumer 的固定结论。可用 slot 和同时分配的 buffer 数，由 max dequeued（生产者最多取出的槽位）、min undequeued（必须留在队列中的最少槽位）、max acquired（消费者最多持有的槽位）、异步模式和 producer 行为共同决定。每个 buffer 的逻辑 payload（有效像素数据）可以用 `width × height × bytesPerPixel` 粗估，真实 allocation 还要看 stride、plane、格式、压缩和对齐。
 
 <!-- gracker-diagram: ch10-04-29-bufferqueue-count -->
 ![BufferQueue 数量由配置和状态共同决定](../../assets/diagrams/ch10/ch10-04-29-bufferqueue-count.png)
@@ -442,7 +452,7 @@ Surface 销毁之后，buffer 还可能被 consumer 或 fence 持有。看到内
 
 ### 6.3 OpenGL ES 与 Vulkan
 
-销毁 GL ES 资源时，我们按对象类型分别核对：纹理、buffer 和 renderbuffer 可以由同一 share group 中的 context 共享；FBO（framebuffer object）属于 context 的非共享容器，附件纹理可以共享，把 FBO 本身也当成共享对象就弄错了类型。按对应的 `glDelete*` 删除名称之后，其他 context 里的绑定或容器附件仍可能持有底层对象；引用没解除、使用没完成，都会拖住回收。
+销毁 GL ES 资源时，我们按对象类型分别核对。纹理、buffer 和 renderbuffer 可以由同一 share group 中的 context 共享；FBO（framebuffer object）属于 context 的非共享容器，附件纹理可以共享，把 FBO 本身也当成共享对象就弄错了类型。按对应的 `glDelete*` 删除名称之后，其他 context 里的绑定或容器附件仍可能持有底层对象。引用没解除、使用没完成，都会拖住回收。
 
 <!-- gracker-diagram: ch10-04-30-gl-objects -->
 ![GL 共享对象与 context 容器分开销毁](../../assets/diagrams/ch10/ch10-04-30-gl-objects.png)
@@ -452,7 +462,7 @@ Surface 销毁之后，buffer 还可能被 consumer 或 fence 持有。看到内
 EGL Surface 走独立的 `eglDestroySurface(display, surface)` 协议；若仍是某线程的 current surface，会延后到不再 current 时销毁，pbuffer 的纹理绑定还有额外释放条件。它在前面的 GL share-group 对象清单之外。
 
 <!-- gracker-diagram: ch10-04-31-egl-surface -->
-![EGL Surface 有独立的 current 状态边界](../../assets/diagrams/ch10/ch10-04-31-egl-surface.png)
+![EGL Surface 的销毁时机与 current 状态](../../assets/diagrams/ch10/ch10-04-31-egl-surface.png)
 
 图：流程中的条件描述 EGL API 语义，不承诺所有 driver backing 或跨进程资源在调用返回时归零。
 
@@ -479,13 +489,13 @@ RenderScript 已在 API 31 废弃。维护历史代码时仍需销毁 `Allocatio
 <!-- gracker-diagram: ch10-04-34-view-composition -->
 ![SurfaceView 与 TextureView 路径不同](../../assets/diagrams/ch10/ch10-04-34-view-composition.png)
 
-图：SurfaceView 可由合成策略交给 HWC；TextureView 在硬件加速 View 路径采样内容。能力与 overlay 资格受版本和内容限制，不能只按组件名比较内存。
+图：SurfaceView 可由合成策略交给 HWC；TextureView 在硬件加速 View 路径采样内容。能力与 overlay 资格受版本和内容限制，比较内存时要把这些一起看。
 
 内存上也是同理，给不出“TextureView 一定更大”这样的固定排序：SurfaceView 自己也有 BufferQueue，TextureView 所在的应用窗口同样需要 window buffers，总量由分辨率、格式、queue 深度、overlay 资格（能否直接交给硬件合成器）和内容路径共同决定。相机和视频页面，我们在同一台设备上比较进程 GPU counter、DMA-BUF inode 和帧时间，再结合变换、HDR、DRM 和生命周期需求来选。
 
 ## 7. Game、Camera 与 AR 的预算方法
 
-做游戏、相机和 AR 的内存预算，先把资源类型列全。游戏的纹理、render target、depth/stencil（深度/模板缓冲）、swapchain image（交换链图像）、staging buffer（传输暂存缓冲区）与 allocator block（分配器管理的大块内存）都要纳入预算。
+做游戏、相机和 AR 的内存预算，我们先把资源类型列全。游戏的纹理、render target、depth/stencil（深度/模板缓冲）、swapchain image（交换链图像）、staging buffer（传输暂存缓冲区）与 allocator block（分配器管理的大块内存）都要纳入预算。
 
 
 引擎的 texture streaming（纹理流式加载）或 Vulkan suballocator 改变的是资源管理方式，driver fragmentation（驱动内部碎片）对 AOSP 依旧不可见。AGI frame profile 可以查看单帧的纹理、shader、render target 和 RAM/GPU memory；系统级的趋势仍要用 Perfetto 或 `--gpumem` 来看。
@@ -495,7 +505,7 @@ Camera2 / CameraX 的每路输出 Surface 都可能维护独立 buffer 集合。
 <!-- gracker-diagram: ch10-04-36-camera-budget -->
 ![相机预算按输出路径分别核对](../../assets/diagrams/ch10/ch10-04-36-camera-budget.png)
 
-图：预览、录制、分析与 JPEG/RAW 的输出路径可能有不同 buffer 集合；不能只用传感器分辨率乘一个固定数量推导全部容量。
+图：预览、录制、分析与 JPEG/RAW 的输出路径可能有不同 buffer 集合；只用传感器分辨率乘一个固定数量，推导不了全部容量。
 
 AR 场景还包含相机输入、环境纹理、depth（深度数据）、mesh（网格）、点云与 render target。切换 session 之后，如果 GPU 总量和 DMA-BUF inode 都持续增加，我们就同时查 session 持有者、Surface/Image 生命周期和引擎资源表，把 Java heap 之外的路径也纳入排查。
 
