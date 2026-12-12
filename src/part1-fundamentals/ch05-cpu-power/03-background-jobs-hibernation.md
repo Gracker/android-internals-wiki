@@ -157,7 +157,7 @@ last_consolidated_at: '2026-08-24'
 
 # 后台执行、任务调度与 App Hibernation（应用休眠）
 
-后台工作要先过进程状态（state）、待机桶和省电策略这一关，再由 JobScheduler 或 WorkManager 在允许的窗口里挑执行时机；长期未使用的应用进入 Hibernation 后，还要面对权限、缓存和恢复成本的变化。
+后台任务该跑的时候没跑、灭屏后进程还在占 CPU、长期没打开的应用再次启动变慢，这三类问题要沿同一条链路找原因：后台工作先过进程状态（state）、待机桶和省电策略这一关，再由 JobScheduler 或 WorkManager 在允许的窗口里挑执行时机；长期未使用的应用进入 Hibernation 后，还要面对权限、缓存和恢复成本的变化。
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
@@ -176,7 +176,7 @@ Android 的后台限制一直在演进：Android 6.0 引入 Doze 和应用待机
 <!-- gracker-diagram: ch05-03-policy-scope-device-app-job-process -->
 ![后台约束分别作用于设备、应用、任务与进程](../../assets/diagrams/ch05/ch05-03-policy-scope-device-app-job-process.png)
 
-图：设备空闲策略、应用使用状态、任务约束和缓存进程冻结分别管理不同对象。它们会交叠：Job 获得执行机会后还要绑定服务、改变进程状态，再由内核调度线程。前台服务不是固定 CPU 频率承诺，standby bucket 也不直接等于线程优先级。
+图：设备空闲策略、应用使用状态、任务约束和缓存进程冻结分别管理不同对象。它们会交叠：Job 获得执行机会后还要绑定服务、改变进程状态，再由内核调度线程。前台服务改变的是服务生命周期和用户可见性，CPU 频率另算；standby bucket 主要调节的是后台资源额度，线程优先级另有来源。
 
 ### Android 后台限制如何逐步细化
 
@@ -188,13 +188,13 @@ Android 6.0 之前，平台还没有 Doze 这类统一的设备空闲状态机�
 
 Android 6.0 同时引入了 **Doze** 和 **App Standby**。Doze 看设备整体状态：灭屏、静止、未充电等条件都满足后，大量后台活动会被推迟到系统定期开放的维护窗口（maintenance window）。App Standby 看单个应用：长时间没有被用户打开或交互的应用，会受到更严格的后台限制。
 
-Android 7.0 又加入 **Light Doze**。设备灭屏后不久就可能进入这层较温和的 idle 流程，不必等到“长时间静止”才开始限制活动；它比 Deep Doze（深层休眠） 温和，但已经会推迟一部分后台工作。
+Android 7.0 又加入 **Light Doze**。设备灭屏后不久就可能进入这层较温和的 idle 流程，不必等到“长时间静止”才开始限制活动；它比 Deep Doze（深层休眠）温和，但已经会推迟一部分后台工作。
 
 #### Android 8.0：后台 Service 被系统限制
 
-Android 8.0 明显改变了后台执行模型。这组限制默认作用于目标 API 为 26 及以上，即 `targetSdkVersion >= 26` 的应用。应用转入后台后，已有的后台 Service 通常还有数分钟宽限期，宽限期一过就会被停止，从后台创建 Service 也会受限。通知携带的 `PendingIntent`（可由系统稍后代应用执行的操作凭据）、FCM（Firebase Cloud Messaging） 高优先级消息这类入口，仍可能让应用暂时进入允许名单（temporary allowlist）。所以 `startService()` 是否失败，要结合进程状态、目标 SDK 版本与豁免条件一起判断。
+Android 8.0 明显改变了后台执行模型。这组限制默认作用于目标 API 为 26 及以上，即 `targetSdkVersion >= 26` 的应用。应用转入后台后，已有的后台 Service 通常还有数分钟宽限期，宽限期一过就会被停止，从后台创建 Service 也会受限。通知携带的 `PendingIntent`（可由系统稍后代应用执行的操作凭据）、FCM（Firebase Cloud Messaging）高优先级消息这类入口，仍可能让应用暂时进入允许名单（temporary allowlist）。所以 `startService()` 是否失败，要结合进程状态、目标 SDK 版本与豁免条件一起判断。
 
-需要延续用户可感知的工作时，可以先调用 `startForegroundService()`，再在系统规定的时限内调用 `startForeground()` 显示通知；可延迟的工作更适合 JobScheduler 或 WorkManager。同一轮变更还限制了目标 API 为 26 及以上的应用在 manifest（应用清单文件） 中注册多数隐式广播（implicit broadcast）——显式广播、只面向本应用的广播、签名权限广播、豁免广播与运行时注册仍有各自的适用条件。
+需要延续用户可感知的工作时，可以先调用 `startForegroundService()`，再在系统规定的时限内调用 `startForeground()` 显示通知；可延迟的工作更适合 JobScheduler 或 WorkManager。同一轮变更还限制了目标 API 为 26 及以上的应用在 manifest（应用清单文件）中注册多数隐式广播（implicit broadcast）——显式广播、只面向本应用的广播、签名权限广播、豁免广播与运行时注册仍有各自的适用条件。
 
 #### Android 9-10：Buckets 与 BAL
 
@@ -210,7 +210,7 @@ Android 12 进一步加严后台限制：
 - 后台启动前台服务时，如果不满足豁免条件，会抛 `ForegroundServiceStartNotAllowedException`
 - 精确闹钟（exact alarm）被归入特殊应用权限体系，`targetSdkVersion >= 31` 的应用要先确认自己是否获准使用
 
-Android 13 继续调整 Restricted bucket 与后台资源策略。分桶条件和阈值属于系统实现，厂商也能采用自己的非 Active 分桶标准，某个天数当不成稳定规则；Doze 允许名单（allowlist）等豁免还会改变待机桶限制是否生效。
+Android 13 继续调整 Restricted bucket 与后台资源策略。分桶条件和阈值属于系统实现，厂商也能采用自己的非 Active 分桶标准，具体天数随实现变化；Doze 允许名单（allowlist）等豁免还会改变待机桶限制是否生效。
 
 Android 14 要求 FGS **显式声明类型**，系统会严格校验类型、专属权限和运行时前提。Android 15 又加入 `mediaProcessing` 类型，并为 `dataSync` / `mediaProcessing` 设置 6 小时预算和 `Service.onTimeout(...)` 超时回调。
 
@@ -231,16 +231,16 @@ Doze 期间，常见限制包括：
 - `JobScheduler`、`SyncAdapter` 等延迟型后台任务会被后移
 - Wi-Fi 扫描等周期性动作会被减少或延后
 
-`setAndAllowWhileIdle()` / `setExactAndAllowWhileIdle()` 仍能在 Doze 中触发，但这类空闲期间闹钟（while-idle alarm）有单独的频率上限，当不成不受限制的后台入口。
+`setAndAllowWhileIdle()` / `setExactAndAllowWhileIdle()` 仍能在 Doze 中触发，但这类空闲期间闹钟（while-idle alarm）有单独的频率上限，能换来的执行机会有限。
 
 #### Light Doze：先限流，再进入更深 idle
 
 Android 7.0 引入 Light Doze，设备灭屏后就可能先进入这一层。它比 Deep Doze 温和，但已经会推迟一部分 job、sync 和网络（`network`）活动。很多“刚锁屏就不再立即回调”的现象就发生在 Light Doze 阶段，还等不到 Deep Doze。
 
 <!-- gracker-diagram: ch05-03-light-deep-doze-and-maintenance -->
-![Light 与 Deep Doze 各有状态机，维护窗口不是固定钟点](../../assets/diagrams/ch05/ch05-03-light-deep-doze-and-maintenance.png)
+![Light 与 Deep Doze 各有状态机，维护窗口的时机由设备配置决定](../../assets/diagrams/ch05/ch05-03-light-deep-doze-and-maintenance.png)
 
-图：非交互、未充电等条件允许进入 Light Doze，Deep Doze 还结合运动、位置等检测；状态延迟由设备配置。两条流程都有 idle 与 maintenance，进入 Deep idle 后会覆盖 Light 流程。维护窗口只提供有限工作机会，任务还受自身约束与配额影响，不能按固定灭屏分钟数推断。
+图：非交互、未充电等条件允许进入 Light Doze，Deep Doze 还结合运动、位置等检测；状态延迟由设备配置。两条流程都有 idle 与 maintenance，进入 Deep idle 后会覆盖 Light 流程。维护窗口只提供有限工作机会，任务还受自身约束与配额影响，进入时刻以设备上实际的状态切换为准。
 
 #### App Standby Buckets：桶常量在 UsageStatsManager，分桶逻辑在 AppStandbyController
 
@@ -268,7 +268,7 @@ public static final int STANDBY_BUCKET_NEVER = 50; // @hide
 | Rare | 24 小时滚动窗口内最多 10 分钟 | 24 小时滚动窗口内最多 10 分钟 | 每小时最多 1 次 | 禁用 |
 | Restricted | 每天 1 次，最多 10 分钟 | 24 小时滚动窗口内最多 5 分钟 | 每天 1 次，只能是 exact 或 inexact alarm 之一 | 禁用 |
 
-这些数值是当前文档给出的近似资源上限，不是执行时长或执行时刻保证。设备状态和应用状态可以覆盖分桶基线；充电通常放宽限制，但 `RESTRICTED` bucket 的 Job 是例外，不能把充电视为所有桶都解除限制。灭屏且 Doze 生效时，常规 Alarm、Job 和网络还会叠加空闲期限制，具体仍需核对设备配置与豁免。
+这些数值是当前文档给出的近似资源上限，实际能执行多久、什么时候执行，还要看接下来的几层条件。设备状态和应用状态可以覆盖分桶基线；充电通常放宽限制，`RESTRICTED` bucket 的 Job 则是例外。灭屏且 Doze 生效时，常规 Alarm、Job 和网络还会叠加空闲期限制，具体仍需核对设备配置与豁免。
 
 开发者侧最常用的查询入口是 `UsageStatsManager.getAppStandbyBucket()`。测试时可以用 ADB 命令 `adb shell am get-standby-bucket <package>` 读取当前桶位，用 `adb shell am set-standby-bucket <package> <bucket>` 强制切换桶位。
 
@@ -281,11 +281,11 @@ public static final int STANDBY_BUCKET_NEVER = 50; // @hide
 <!-- gracker-diagram: ch05-03-standby-bucket-input-and-consumers -->
 ![分桶是一份应用状态，各资源控制器分别消费](../../assets/diagrams/ch05/ch05-03-standby-bucket-input-and-consumers.png)
 
-图：AppStandbyController 根据使用事件、预测和系统规则更新 bucket 与 reason；Job 配额、Alarm 与网络控制各自消费，结果仍叠加设备和应用状态。Active 并非无限 Job 时间，RESTRICTED 的充电例外也需单独核对。观察 bucket 之外，还要记录变更原因、设备状态和对应服务的实际限制。
+图：AppStandbyController 根据使用事件、预测和系统规则更新 bucket 与 reason；Job 配额、Alarm 与网络控制各自消费，结果仍叠加设备和应用状态。Active 桶的 Job 时间同样有上限，RESTRICTED 的充电例外也要单独核对。观察 bucket 之外，还要记录变更原因、设备状态和对应服务的实际限制。
 
 #### 观测方法：先看 `dumpsys`，再看 Battery Historian / Perfetto
 
-`dumpsys` 是读取 Android 系统服务当前状态的诊断命令。排查后台任务时，我们要清楚每份 trace（性能跟踪记录） 未必都有 `device_idle` 轨道：能否直接看到 Doze 状态切换，取决于 trace config（采集配置）、系统版本和厂商裁剪。
+`dumpsys` 是读取 Android 系统服务当前状态的诊断命令。排查后台任务时，我们要清楚每份 trace（性能跟踪记录）未必都有 `device_idle` 轨道：能否直接看到 Doze 状态切换，取决于 trace config（采集配置）、系统版本和厂商裁剪。
 
 观测顺序如下：
 
@@ -299,19 +299,27 @@ Perfetto 更适合回答“后台工作是否拖慢前台、是否在灭屏后�
 
 Battery Historian 已不再积极维护，适合读取已有 bugreport 中系统事件之间的时间关联；新的性能采集和可重复实验应优先使用 Perfetto、Android Studio Power Profiler 与明确的 `dumpsys` 快照。
 
-使用 `bugreport` 与 `dumpsys` 也能取得等价证据，不必等 trace 中恰好出现 `device_idle` 轨道。
+没有 `device_idle` 轨道时，我们用 `bugreport` 与 `dumpsys` 也能拿到同样的信息。
 
-第一组证据观察 Doze 状态切换。设备灭屏、静止、未充电后，`dumpsys deviceidle` 显示的状态会从 `active` 进入 `idle` / `idle maintenance`。在对应的 Battery Historian 时间线上，`screen` 熄灭后，`cpu_running` 会从连续活跃变为稀疏脉冲，`job`、`alarm`、`network` 条带集中出现在短暂窗口内，与官方 Doze 文档描述的 maintenance window 行为一致。15.5《Battery Historian 与功耗分析工具》已经分别说明 `cpu_running`、`wake_lock`、`job`、`alarm` 这些行的含义，可以直接对照阅读。
+第一组对照看 Doze 状态切换。设备灭屏、静止、未充电后，`dumpsys deviceidle` 显示的状态会从 `active` 进入 `idle` / `idle maintenance`。在对应的 Battery Historian 时间线上，`screen` 熄灭后，`cpu_running` 会从连续活跃变为稀疏脉冲，`job`、`alarm`、`network` 条带集中出现在短暂窗口内，与官方 Doze 文档描述的 maintenance window 行为一致。15.5《Battery Historian 与功耗分析工具》已经分别说明 `cpu_running`、`wake_lock`、`job`、`alarm` 这些行的含义，可以直接对照阅读。
 
-第二组证据观察后台任务被延后。把目标包切到 `Rare` 或 `Restricted` 桶后，先用 `dumpsys jobscheduler <package>` 查看 pending reason、quota 和约束，再看 Battery Historian 的 `job` 行，或 Perfetto 里短时间密集出现的 CPU / network burst。正常情况下任务不会消失，执行时间会被挪到配额允许或 Doze 维护窗口到来之后。11.2《App 功耗优化与案例》的 AlarmManager 滥用案例显示每 60 秒一次 `alarm` 唤醒条带，JobScheduler 生命周期错误案例则显示持续 30 分钟的 `WakeLock` 条带；两组样本问题类型不同，但都可作为可复核的对照，帮我们区分系统主动延后与任务异常持续运行。
+第二组对照看后台任务被延后。把目标包切到 `Rare` 或 `Restricted` 桶后，先用 `dumpsys jobscheduler <package>` 查看 pending reason、quota 和约束，再看 Battery Historian 的 `job` 行，或 Perfetto 里短时间密集出现的 CPU / network burst。正常情况下任务不会消失，执行时间会被挪到配额允许或 Doze 维护窗口到来之后。11.2《App 功耗优化与案例》的 AlarmManager 滥用案例显示每 60 秒一次 `alarm` 唤醒条带，JobScheduler 生命周期错误案例则显示持续 30 分钟的 `WakeLock` 条带。两组样本问题类型不同，但都可作为可复核的对照，帮我们区分系统主动延后与任务异常持续运行。
 
-如果 trace config 已启用 power、batterystats 和调度数据源，Perfetto 中可能会出现更少的 runnable slice（带起止时间的事件区间）——线程已具备运行条件、仍在等 CPU 的时间片，并在维护窗口附近出现短促的 network / alarm burst。CPU 频率是否下降取决于同期系统负载，单看它证明 Doze 已生效并不可靠；缺少这些数据源时，空白轨道推不出结论，应回到 `dumpsys` 与 bugreport。
+如果 trace config 已启用 power、batterystats 和调度数据源，Perfetto 中可能会出现更少的 runnable slice（带起止时间的事件区间）——线程已具备运行条件、仍在等 CPU 的时间片，并在维护窗口附近出现短促的 network / alarm burst。CPU 频率是否下降取决于同期系统负载，所以确认 Doze 已生效时，我们主要看状态切换，频率只作参考；缺少这些数据源时轨道是空的，这时回到 `dumpsys` 与 bugreport。
 
 ### 前台服务：用户可感知工作的运行契约
 
 当应用需要在后台持续执行用户可感知的工作时，前台服务（Foreground Service，FGS）仍是直接选择。系统要求这类工作始终对用户可见，并且会严格校验启动 FGS 的用途和条件。
 
-FGS 能否运行取决于五项检查：调用时应用是否具备从后台启动的资格；manifest 是否声明了服务类型；类型专属权限是否齐全；camera / microphone / location 这类仅限使用期间的权限（while-in-use permission）在调用时是否有效；服务是否在时限内调用 `startForeground()` 并持续满足通知与超时规则。异常落在哪一项，决定了我们该去查 `ForegroundServiceStartNotAllowedException`、`SecurityException`、类型错误，还是前台升级超时（promotion timeout）——启动 Service 后迟迟没有调用 `startForeground()`。FGS 只改变服务生命周期和用户可见性，并不保证更高的 CPU 优先级或固定频率。
+FGS 能否运行取决于五项检查：
+
+- 调用时应用是否具备从后台启动的资格；
+- manifest 是否声明了服务类型；
+- 类型专属权限是否齐全；
+- camera / microphone / location 这类仅限使用期间的权限（while-in-use permission）在调用时是否有效；
+- 服务是否在时限内调用 `startForeground()` 并持续满足通知与超时规则。
+
+异常落在哪一项，决定了我们该去查 `ForegroundServiceStartNotAllowedException`、`SecurityException`、类型错误，还是前台升级超时（promotion timeout）——启动 Service 后迟迟没有调用 `startForeground()`。FGS 只改变服务生命周期和用户可见性，并不保证更高的 CPU 优先级或固定频率。
 
 #### 前台服务类型体系
 
@@ -334,8 +342,7 @@ FGS 能否运行取决于五项检查：调用时应用是否具备从后台启�
 | `systemExempted` | `FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | Android 14 | 设备拥有者、紧急角色等系统级集成 |
 | `mediaProcessing` | `FOREGROUND_SERVICE_MEDIA_PROCESSING` | Android 15 | 转码、导出、媒体加工 |
 
-`camera`、`microphone`、`location` 等类型还会叠加 while-in-use 权限检查。“允许从后台启动 FGS”的豁免，不自动给予这些资源的访问资格；未满足 while-in-use 检查或其单独豁免时仍会失败。系统组件启动、用户通知或 widget 交互等路径有各自的例外，必须分别核对，不能一概写成后台永远无法启动。
-
+`camera`、`microphone`、`location` 等类型还会叠加 while-in-use 权限检查。“允许从后台启动 FGS”的豁免只管启动这一步，这些资源的访问资格要另外满足；未满足 while-in-use 检查或其单独豁免时仍会失败。系统组件启动、用户通知或 widget 交互等路径有各自的例外，我们按具体路径分别核对。
 
 下面以 `dataSync` 服务为例，展示 manifest 中至少需要声明的权限与服务类型：
 
@@ -362,13 +369,13 @@ FGS 能否运行取决于五项检查：调用时应用是否具备从后台启�
 <!-- gracker-diagram: ch05-03-foreground-service-timeout-two-budgets -->
 ![shortService 的单次超时与六小时分类预算不同](../../assets/diagrams/ch05/ch05-03-foreground-service-timeout-two-budgets.png)
 
-图：shortService 从 startForeground 起约 3 分钟超时，API 34 提供 onTimeout(int)，未及时结束可触发 ANR。Android 15 起对 target 35+ 的 dataSync 与 mediaProcessing 分别统计后台 24 小时内 6 小时预算，同类型服务共享；用户回前台会重置。超时回调不是新工作窗口，应用应及时停止。
+图：shortService 从 startForeground 起约 3 分钟超时，API 34 提供 onTimeout(int)，未及时结束可触发 ANR。Android 15 起对 target 35+ 的 dataSync 与 mediaProcessing 分别统计后台 24 小时内 6 小时预算，同类型服务共享；用户回前台会重置。超时回调是停止信号，应用收到后要及时收尾。
 
 #### Android 17 的后台音频硬化
 
-API 37 对后台音频操作加了一层约束。在 Android 17 上运行的所有应用，从后台开始播放、请求音频焦点（audio focus，即协调多个应用音频输出优先级的机制）或调节音量时，都要有可见 Activity，或正在运行一个类型不是 `shortService` 的 FGS；`targetSdkVersion` 为 37 时，该 FGS 还要具备 WIU 资格。合法从后台启动的 FGS 如果缺少 WIU 资格，目标 API 为 37 的应用调用 `AudioManager.requestAudioFocus()` 会返回 `AUDIOFOCUS_REQUEST_FAILED`，播放和音量 API 也可能不抛异常地失败。
+API 37 对后台音频操作加了一层约束。在 Android 17 上运行的所有应用，从后台开始播放、请求音频焦点（audio focus，即协调多个应用音频输出优先级的机制）或调节音量时，都要有可见 Activity，或正在运行一个 `shortService` 以外类型的 FGS。`targetSdkVersion` 为 37 时，这个 FGS 还要具备 WIU 资格。合法从后台启动的 FGS 如果缺少 WIU 资格，目标 API 为 37 的应用调用 `AudioManager.requestAudioFocus()` 会返回 `AUDIOFOCUS_REQUEST_FAILED`，播放和音量 API 也可能不抛异常地失败。
 
-FGS 启动本身还要先通过类型与来源检查。Android 15 起，对于 `targetSdkVersion >= 35` 的应用，`BOOT_COMPLETED`（设备启动完成广播）接收器不能启动 `mediaPlayback` FGS，尝试启动会抛出 `ForegroundServiceStartNotAllowedException`。这条路径在启动阶段就会失败，排查时应先检查 FGS 是否成功启动，再检查音频 API 的 WIU 资格。
+FGS 启动本身还要先通过类型与来源检查。Android 15 起，对于 `targetSdkVersion >= 35` 的应用，从 `BOOT_COMPLETED`（设备启动完成广播）接收器启动 `mediaPlayback` FGS 会被拒绝，抛出 `ForegroundServiceStartNotAllowedException`。这条路径在启动阶段就会失败，所以排查时我们先检查 FGS 是否成功启动，再检查音频 API 的 WIU 资格。
 
 有一项例外需要单独判断：`targetSdkVersion` 为 37 的应用如果已获得 exact alarm 权限，并且操作的是闹钟用途音频流 `USAGE_ALARM`，官方文档明确豁免 WIU 要求。普通媒体、播客和直播的后台播放，仍应在用户发起播放时启动 `mediaPlayback` FGS，并在播放结束或永久失去音频焦点时停止 FGS。
 
@@ -400,7 +407,7 @@ WorkManager 适合“可以延迟，但希望最终执行”的任务。它会�
 
 JobScheduler 是 Android 系统原生的调度 API。与 WorkManager 相比，开发者需要自行处理更多细节，但也能直接使用 WorkManager 尚未完整封装的能力，例如 `setPrefetch()`、`setUserInitiated(true)`，以及不同版本逐步加入的 pending reason 调试接口。
 
-API 版本边界如下：
+三个版本的接口各返回一层信息：
 
 - API 34：`getPendingJobReason(int jobId)` 返回当前一个主因。存在多个原因时，它不会全部返回。
 - API 36：`getPendingJobReasons(int jobId)` 返回当前可能原因的 `int[]`；`getPendingJobReasonsHistory(int jobId)` 返回有限的 `List<PendingJobReasonsInfo>` 历史视图。
@@ -418,7 +425,7 @@ AlarmManager 适合需要在精确时间点触发的任务，但这类调用难�
 
 从 Android 12（`targetSdkVersion >= 31`）开始，如果要通过 `PendingIntent` 使用 exact alarm，应用必须先声明并处理 exact alarm special access。`targetSdkVersion >= 33` 时，可以根据场景选择 `SCHEDULE_EXACT_ALARM` 或 `USE_EXACT_ALARM`。代码需要先调用 `AlarmManager.canScheduleExactAlarms()` 检查授权；未获授权时继续调用 exact API 会抛出 `SecurityException`，系统不会自动改为非精确闹钟。
 
-API 37 新增接收 `OnAlarmListener` 与 `Executor` 的 `setExactAndAllowWhileIdle()` 重载。它适合调用进程能够持续存活的短期回调；组件结束或进程不再包含活动组件时，系统可以取消通过监听器注册的闹钟。跨进程生命周期交付的闹钟仍应使用 `PendingIntent`；这个重载也没有取消 allow-while-idle 的频率限制。
+API 37 新增接收 `OnAlarmListener` 与 `Executor` 的 `setExactAndAllowWhileIdle()` 重载。它适合调用进程能够持续存活的短期回调；组件结束或进程不再包含活动组件时，系统可以取消通过监听器注册的闹钟。跨进程生命周期交付的闹钟仍应使用 `PendingIntent`；allow-while-idle 的频率限制对这个重载照样适用。
 
 处理方式通常有三种：
 
@@ -448,14 +455,13 @@ API 37 新增接收 `OnAlarmListener` 与 `Executor` 的 `setExactAndAllowWhileI
 5. 需要 JobScheduler 的系统级能力或更细的调试接口时，直接使用 JobScheduler
 6. 任务需要持续运行，并且必须让用户清楚知道其内容时，使用 FGS
 
-
-以上规则作用于任务调度。系统还会单独管理缓存进程：应用进入 cached（缓存） 状态后，`CachedAppOptimizer` 决定何时暂停进程执行；缓存进程冻结与 Doze、Standby bucket 是并行生效的不同机制。
+以上规则作用于任务调度。系统还会单独管理缓存进程：应用进入 cached（缓存）状态后，`CachedAppOptimizer` 决定何时暂停进程执行；缓存进程冻结与 Doze、Standby bucket 是并行生效的不同机制。
 
 ### CachedAppOptimizer 与 Binder：独立的缓存进程冻结机制
 
 Doze、待机桶和 Job 配额决定后台工作何时拿到执行机会；缓存应用冻结器（cached apps freezer）决定已经 cached 的进程是否还能继续占用 CPU。两类机制可能同时作用于同一个应用，但触发条件和判断依据不同。
 
-Android 11 起支持 cached apps freezer。Android 14 及以上的官方行为是：在支持并启用该功能的设备上，应用进程进入 cached 状态 10 秒后被冻结；收到 Intent、启动 `JobService`、恢复 Activity 等生命周期事件时，系统立即解冻。设备可以通过配置关闭 freezer，文件锁或特定绑定关系也可能让 cached 进程暂不冻结。所以只凭“进入 cached 状态已满 10 秒”，还证明不了进程已经 frozen（已冻结）。
+Android 11 起支持 cached apps freezer。Android 14 及以上的官方行为是：在支持并启用该功能的设备上，应用进程进入 cached 状态 10 秒后被冻结；收到 Intent、启动 `JobService`、恢复 Activity 等生命周期事件时，系统立即解冻。设备可以通过配置关闭 freezer，文件锁或特定绑定关系也可能让 cached 进程暂不冻结。所以进入 cached 状态满 10 秒只是前提，进程是否已经 frozen（已冻结）还要结合设备配置、文件锁和绑定关系来确认。
 
 冻结后，进程的所有线程都会暂停，CPU 工作、GC 和内存裁剪（memory trim）回调都执行不了。Android 14 还配套处理了以下情况：
 
@@ -464,7 +470,7 @@ Android 11 起支持 cached apps freezer。Android 14 及以上的官方行为�
 - 运行时注册的广播可以排队到进程解冻后再交付；manifest 接收器收到广播时，系统会把进程提升出 cached 状态；
 - 如果某个应用的所有进程都被冻结，系统会终止它仍保持的 TCP socket（网络连接端点），避免 keepalive 继续唤醒 modem。
 
-这些动作都受设备支持情况或运行时条件影响：一次 freeze 证明不了 GC、compaction、ZRAM 写入必然发生，按 4 KB / 16 KB 页大小也推算不出固定的内存回收收益。
+这些动作都受设备支持情况或运行时条件影响：一次 freeze 之后，GC、compaction、ZRAM 写入是否发生要看当时的条件；按 4 KB / 16 KB 页大小去推算固定的内存回收收益，同样得不出可靠的结果。
 
 #### framework 的两阶段冻结
 
@@ -498,14 +504,14 @@ Freezer.setProcessFrozen(pid, uid, true)
 | `BR_TRANSACTION_PENDING_FROZEN` | 调用方发出的异步事务已排队，等待目标解冻 |
 | `BR_FROZEN_BINDER` | 已注册冻结通知的一方收到远端 Binder 宿主 frozen / unfrozen 状态变化 |
 
-`BR_FROZEN_REPLY` 容易被误读成 `BINDER_FREEZE` ioctl（用户态向内核驱动发出的控制调用） 的“冻结成功确认”，两者并没有这层关系：同步事务到达 frozen 目标时，驱动向调用方返回失败；异步事务可以留在目标队列里。`CachedAppOptimizer` 通过 `BINDER_GET_FROZEN_INFO` 发现进程在 frozen 期间收到同步事务后，可能按 framework 策略终止该 cached 进程——作出终止决定的是 framework，“Binder 驱动直接终止目标进程”的说法是错的。
+`BR_FROZEN_REPLY` 容易被误读成 `BINDER_FREEZE` ioctl（用户态向内核驱动发出的控制调用）的“冻结成功确认”，两者并没有这层关系：同步事务到达 frozen 目标时，驱动向调用方返回失败；异步事务可以留在目标队列里。`CachedAppOptimizer` 通过 `BINDER_GET_FROZEN_INFO` 发现进程在 frozen 期间收到同步事务后，可能按 framework 策略终止该 cached 进程——作出终止决定的是 framework，“Binder 驱动直接终止目标进程”的说法是错的。
 
 `binder_frozen_status_info.sync_recv` 的位 0 表示进程被冻结后收到同步事务，位 1 表示冻结步骤中出现新的待处理同步事务；`async_recv` 记录冻结后是否收到异步事务。排查时要结合 framework 的 freeze / unfreeze 日志和调用方错误，单个位值推不出完整时序。
 
 <!-- gracker-diagram: ch05-03-cached-process-two-phase-freeze -->
 ![先冻结 Binder，再冻结线程，最后还要检查竞态](../../assets/diagrams/ch05/ch05-03-cached-process-two-phase-freeze.png)
 
-图：CachedAppOptimizer 先冻结 Binder 接口，再暂停进程线程，之后检查冻结间隙内的新事务。两步不是原子操作，未排空或新到达事务可触发失败处理。冻结让进程保留在内存并停止 CPU 执行；GC、压缩和 socket 处理另有条件，不应从一次 freeze 推出全部动作都发生。
+图：CachedAppOptimizer 先冻结 Binder 接口，再暂停进程线程，之后检查冻结间隙内的新事务。两步不是原子操作，未排空或新到达事务可触发失败处理。冻结让进程保留在内存并停止 CPU 执行；GC、压缩和 socket 处理另有条件，一次 freeze 之后它们是否发生要分别核对。
 
 #### API 36 的冻结通知与回调队列策略
 
@@ -534,14 +540,13 @@ API 36 的 `RemoteCallbackList.Builder` 进一步提供被调用端冻结策略�
 
 状态同步通常选择 `ENQUEUE_MOST_RECENT`，可以重新生成的提示事件可以选择 `DROP`。需要暂存有限事件序列时可选择 `ENQUEUE_ALL` 并设置队列上限；r1 队列满时会丢弃最旧回调，所以它不保证完整历史。必须完整保留的业务事件应另行持久化，解冻后再按进度恢复，避免一次交付大量过期回调。
 
-
 ### 后台执行对前台性能的影响
 
 性能分析常常盯着前台应用的渲染和响应，后台行为带来的间接影响容易被漏掉：不合理的后台工作经常与前台卡顿、发热和续航缩短同时出现。我们这一节就把这条间接路径拆开看。
 
 #### CPU 争抢
 
-最直接的影响是 CPU 争用。前台应用在做布局、绘制这类工作时，后台进程的网络请求、数据同步、图片解码同时在抢 CPU 时间。大小核架构（5.1 节）下，后台任务长期占用前台关键线程需要的 CPU，还可能拉长 RenderThread（渲染线程） 的可运行（runnable）等待时间（runnable delay）。
+最直接的影响是 CPU 争用。前台应用在做布局、绘制这类工作时，后台进程的网络请求、数据同步、图片解码同时在抢 CPU 时间。大小核架构（5.1 节）下，后台任务长期占用前台关键线程需要的 CPU，还可能拉长 RenderThread（渲染线程）的可运行（runnable）等待时间（runnable delay）。
 
 Perfetto 里后台线程与 RenderThread 同时活跃，只说明两者在并发运行。要坐实 CPU 争用或抢占，还要对齐掉帧区间，检查 RenderThread 在 wakeup、runnable、Running 之间的切换，以及同一 CPU 上 `sched_switch` 记录的上一运行线程；后台线程恰好出现在同一核上，还不足以确定因果。
 
@@ -554,7 +559,6 @@ Perfetto 里后台线程与 RenderThread 同时活跃，只说明两者在并发
 持续的后台计算、媒体处理与无线传输会增加整机功耗，压缩前台工作负载的热余量（thermal headroom），也就是热限制到来前还剩下的温度与功耗空间。达到设备热策略阈值后，thermal、Power HAL 或频率上限可能一起限制 CPU / GPU 性能。
 
 排查时同时观察后台负载开始时间、thermal status / 温区、CPU / GPU 频率上限、冷却设备状态和帧耗时。频率下降也可能来自低利用率或省电策略；温度上升与掉帧同时出现时，仍要用只改一个条件的对照实验确认因果。
-
 
 ### 与其他机制的关系
 
@@ -570,7 +574,7 @@ Perfetto 里后台线程与 RenderThread 同时活跃，只说明两者在并发
 
 **与响应速度（8.4）的关系**：BAL 限制从 Android 10 开始加严，后续版本仍在增加约束。后台能否启动 Activity，取决于用户可见性、通知、`PendingIntent`、`IntentSender` 路径和系统豁免条件，旧版本经验照搬不过来。
 
-### 版本与实现边界
+### 各版本变化与性能分析影响
 
 | 版本 | 核心变化 | 性能分析影响 |
 |------|----------|-------------|
@@ -607,15 +611,16 @@ Doze 的触发条件是灭屏 + 静止 + 未充电，与时间无关。白天如
 #### 误区 5："后台限制只影响后台 App"
 
 后台规则直接控制后台任务的执行机会，但后台工作造成的 CPU 争用、内存压力和热节流也会拖慢前台应用。减少无效后台工作同样有助于改善前台性能。
+
 ## 任务约束、批处理与执行窗口
 
-上一节的进程状态和待机桶先决定应用能不能在后台执行；过了这一关，任务调度器还要综合网络、充电、空闲和配额来挑时机，WorkManager 的可靠语义最终就落在这些系统调度能力上。我们把这套机制拆开看。
+上一节的进程状态和待机桶先决定应用可否在后台执行；过了这一关，任务调度器还要综合网络、充电、空闲和配额来挑时机，WorkManager 的可靠语义最终就落在这些系统调度能力上。Job 迟迟不跑、WorkManager 一直停在 `ENQUEUED`，要解释的正是这一层的判断，所以我们把这套机制拆开看。
 
 ### 为什么后台任务需要系统调度
 
 后台同步、日志上传、缓存整理和资源预取有个共同点：通常都可以延后。如果每个应用都用精确闹钟唤醒设备，再自己拿着 WakeLock 不让 CPU 休眠，系统就很难把多个应用的工作排进同一个活跃窗口；单次任务也许只跑几十毫秒，大量零散唤醒仍会缩短 CPU 停在深度空闲里的时间。
 
-JobScheduler 让应用声明“做什么、需要哪些条件、最晚可以延后多久”，再由系统结合设备状态和所有应用的请求选择执行时机。WorkManager 在此基础上增加任务持久化、依赖关系、重试和版本兼容处理。两者都适合可延期的后台工作，但都不保证精确定时，也不允许任务无限运行。
+JobScheduler 让应用声明“做什么、需要哪些条件、最晚可以延后多久”，再由系统结合设备状态和所有应用的请求选择执行时机。WorkManager 在此基础上增加任务持久化、依赖关系、重试和版本兼容处理。两者都适合可延期的后台工作：执行时刻交给系统决定，运行时长也有上限。
 
 我们需要回答三个问题：
 
@@ -629,7 +634,7 @@ Doze 的系统功耗背景见 5.2 节；App Standby 与后台执行限制的策�
 
 #### 声明执行条件，把时机交给系统
 
-AlarmManager 面向时间点或时间窗口；JobScheduler 面向带条件的工作。下面的代码声明“联网且电量不低后再同步”，没有承诺在某个固定时刻开始：
+AlarmManager 面向时间点或时间窗口；JobScheduler 面向带条件的工作。下面的代码声明“联网且电量不低后再同步”，开始时刻交给系统决定：
 
 ```kotlin
 val job = JobInfo.Builder(
@@ -643,7 +648,7 @@ val job = JobInfo.Builder(
 val result = context.getSystemService(JobScheduler::class.java).schedule(job)
 ```
 
-这段代码只负责构建并提交任务。我们在生产代码里还要检查 `schedule()` 的返回值：`RESULT_SUCCESS` 只说明系统接受了任务，不表示任务已经启动；参数无效、达到调度限制或 Expedited Job 没有可用配额时，都可能返回 `RESULT_FAILURE`，也可能在构建阶段就抛异常。
+这段代码只负责构建并提交任务。我们在生产代码里还要检查 `schedule()` 的返回值：`RESULT_SUCCESS` 只说明系统接受了任务，单凭它判断不了任务是否已经启动；参数无效、达到调度限制或 Expedited Job 没有可用配额时，都可能返回 `RESULT_FAILURE`，也可能在构建阶段就抛异常。
 
 AlarmManager 仍适用于闹钟、日历提醒等面向用户的精确时间事件，其精确闹钟访问权限、Doze 行为和各重载的生命周期差异前文已经讲过。普通同步和维护任务应优先交给 JobScheduler 或 WorkManager，为系统保留合并任务和唤醒的空间。
 
@@ -677,7 +682,7 @@ App: JobScheduler.schedule(JobInfo)
 <!-- gracker-diagram: ch05-03-job-request-ready-context-service -->
 ![schedule 被接受后，还要经过就绪、并发与绑定](../../assets/diagrams/ch05/ch05-03-job-request-ready-context-service.png)
 
-图：schedule 成功只说明请求被接受。系统保存任务、由各 Controller 跟踪状态，再选择 ready 任务进入 pending queue；有合适的并发上下文后，JobServiceContext 才持锁、绑定服务并启动回调。等待应定位到具体阶段，不能把 dumpsys 中有 job 等同于应用已经开始执行。
+图：schedule 成功只说明请求被接受。系统保存任务、由各 Controller 跟踪状态，再选择 ready 任务进入 pending queue；有合适的并发上下文后，JobServiceContext 才持锁、绑定服务并启动回调。排查等待时要定位到具体阶段：dumpsys 里有 job，只说明系统在跟踪它；约束判断、配额检查和并发选择是否都已通过，应用是否已经开始执行，要分别确认。
 
 几个核心组件各自负责的范围如下：
 
@@ -691,14 +696,13 @@ App: JobScheduler.schedule(JobInfo)
 
 Controller 家族包括 `ConnectivityController`、`BatteryController`、`IdleController`、`StorageController`、`TimeController`、`ContentObserverController`、`QuotaController`、`BackgroundJobsController`、`DeviceIdleJobsController`、`PrefetchController`、`FlexibilityController` 等。这些 controller 各自独立维护自己负责的那类状态：每个 `JobStatus` 都记录当前约束是否满足，任何一个 controller 的状态一变，服务就重新挑选可运行的任务。
 
-#### JobStore、重启与持久化边界
+#### JobStore 与重启后的任务恢复
 
 调用 `setPersisted(true)` 的 job 会由 `JobStore` 写入 `/data/system/job/`；r1 默认按 UID 分为 `jobs_<uid>.xml`，关闭 `persist_in_split_files` 后使用 `jobs.xml` 单文件。设备重启后可以恢复这些持久化任务。使用该能力需要 `RECEIVE_BOOT_COMPLETED` 权限。未持久化的 job 不会在系统重启后自动恢复。
 
 持久化只覆盖 JobScheduler 自己的登记信息。业务数据的事务完整性和幂等性——同一操作重复执行时不产生重复记录或其他副作用——仍要应用自己保证。卸载应用、清除数据或取消 job 都会改变这份状态；`JobInfo` 里的临时对象也受限，例如持久化 job 依赖不了写不进持久存储的 `ClipData`。
 
 AlarmManager 的 alarm 默认不会跨重启保留，应用通常在收到设备启动完成广播 `BOOT_COMPLETED` 后重新登记。两种 API 的差异在于调度记录能否由系统恢复，与某个应用组件在重启后是否存在无关。
-
 
 #### JobService 生命周期与系统 WakeLock
 
@@ -793,7 +797,7 @@ JobScheduler 挑任务的依据是约束、优先级、应用状态、待机桶�
 
 `JobInfo.Builder.setPriority()` 在 API 33 公开，用来比较调用应用自己的 job；Android 14 起，文档进一步把排序范围限定在同一个 job 命名空间（namespace）内，跨应用争抢 CPU 时它说了不算。重试 job 的有效优先级还可能逐步降低，所以把所有任务都设成 `PRIORITY_HIGH`，也换不来稳定的低延迟。
 
-App Standby Buckets 的版本边界需要分开看：
+App Standby Buckets 的几个版本节点要分开看：
 
 - Android 9（API 28）引入 `ACTIVE`、`WORKING_SET`、`FREQUENT`、`RARE` 四档；
 - `STANDBY_BUCKET_RESTRICTED` 常量在 API 30 加入，Android 11 默认并未启用该档；
@@ -805,13 +809,21 @@ App Standby Buckets 的版本边界需要分开看：
 这里的 quota 记录 job 执行会话经过的实际时长（elapsed time），不读取线程真正占用 CPU 的时间（CPU time）。`JobService` 里阻塞在网络、等 Binder 或主动休眠（sleep），仍可能占用执行窗口；反过来，多线程并行也不会把各线程的 CPU 时间加总成一项公开的“CPU 配额”。资料里出现“CPU 时间配额”这个词时，先核对它指系统执行时长、厂商私有策略，还是应用自己的 CPU 预算。
 
 <!-- gracker-diagram: ch05-03-job-runtime-quota-is-elapsed-session-time -->
-![Job 运行额度按经过时间记账，不能替换成线程 CPU 时间](../../assets/diagrams/ch05/ch05-03-job-runtime-quota-is-elapsed-session-time.png)
+![Job 运行额度按经过时间记账，线程 CPU 时间另算](../../assets/diagrams/ch05/ch05-03-job-runtime-quota-is-elapsed-session-time.png)
 
 图：QuotaController 关注任务执行会话经过的时间；等网络、Binder 或主动 sleep 仍可能占用运行窗口，多线程的 CPU 时间也不是直接相加成为公开额度。分桶、前台状态和版本会改变记账或豁免。Android 16 扩大了运行时配额的适用范围，FGS 并行或曾在前台启动都不保证无限 Job 时间。
 
-一次 job 能否开始，我们可以按五项检查定位：调度请求已被接受；显式与隐式约束已满足；quota 与待机策略允许执行；任务拿到并发槽位并通过优先级选择；`JobServiceContext` 成功绑定并执行服务。任务开始后还可能因超时、约束失效、thermal、Doze 或其他系统原因停止。`schedule()` 成功、`isReady()` 为真、`onStartJob()` 已回调，是三个不同的状态。
+一次 job 能否开始，我们可以按五项检查定位：
 
-排查任务积压时，显式约束和配额要一起看：网络、电量都已满足，而 `PENDING_JOB_REASON_QUOTA` 长时间存在，继续放宽网络条件是没有用的；这时该做的是降低触发频率、合并请求、缩短执行时间，或重新判断任务是否属于用户发起的传输。
+1. 调度请求已被接受；
+2. 显式与隐式约束已满足；
+3. quota 与待机策略允许执行；
+4. 任务拿到并发槽位并通过优先级选择；
+5. `JobServiceContext` 成功绑定并执行服务。
+
+任务开始后还可能因超时、约束失效、thermal、Doze 或其他系统原因停止。`schedule()` 成功、`isReady()` 为真、`onStartJob()` 已回调，是三个不同的状态。
+
+我们排查任务积压时，显式约束和配额要一起看：网络、电量都已满足，而 `PENDING_JOB_REASON_QUOTA` 长时间存在，继续放宽网络条件是没有用的。这时该做的是降低触发频率、合并请求、缩短执行时间，或重新判断任务是否属于用户发起的传输。
 
 #### Expedited Job
 
@@ -834,12 +846,12 @@ val request = OneTimeWorkRequestBuilder<SyncWorker>()
     .build()
 ```
 
-在这段代码中，`RUN_AS_NON_EXPEDITED_WORK_REQUEST` 会在配额不足时将任务改为普通 work；另一选项 `DROP_WORK_REQUEST` 会取消该 work。选择前者时，业务必须接受延后；选择后者时，业务必须接受任务被丢弃。Expedited 仍可能因约束或系统负载而推迟，当不了精确定时的工具。
+在这段代码中，`RUN_AS_NON_EXPEDITED_WORK_REQUEST` 会在配额不足时将任务改为普通 work；另一选项 `DROP_WORK_REQUEST` 会取消该 work。选择前者时，业务必须接受延后；选择后者时，业务必须接受任务被丢弃。Expedited 仍可能因约束或系统负载而推迟，它给的只是更早的机会。
 
 <!-- gracker-diagram: ch05-03-expedited-admission-and-downgrade -->
 ![加急先检查提交结果，执行时还要确认是否仍是加急](../../assets/diagrams/ch05/ch05-03-expedited-admission-and-downgrade.png)
 
-图：直接 JobScheduler 提交 EJ 时无可用加急配额，会返回 RESULT_FAILURE，任务未登记；已在等待的 EJ 之后失去配额则可按普通 Job 执行。WorkManager 允许显式选择降为普通 work 或丢弃请求。执行时用 isExpeditedJob 核对实际属性，不能把 requested expedited 当作已经获得加急保证。
+图：直接 JobScheduler 提交 EJ 时无可用加急配额，会返回 RESULT_FAILURE，任务未登记；已在等待的 EJ 之后失去配额则可按普通 Job 执行。WorkManager 允许显式选择降为普通 work 或丢弃请求。执行时用 isExpeditedJob 核对实际属性：requested expedited 只说明应用提出过加急请求。
 
 #### User-Initiated Data Transfer
 
@@ -855,14 +867,13 @@ Android 14（API 34）加入 `setUserInitiated(true)`，简称 UIDT。它适用�
 
 UIDT 不使用普通 job 配额，在约束满足且系统状态允许时会尽快开始。用户从系统提供的入口停止任务后，应用重新提交同一项传输前必须先提示用户。自动同步、遥测上传等缺少明确用户动作的任务不属于 UIDT。
 
-
 ### WorkManager 的架构与性能边界
 
 #### “可靠执行”具体涵盖什么
 
 顺着上一节的调度模型，WorkManager 在系统调度之上补的是持久化、依赖与重试这层可靠性，适合可延期、异步，而且需要在应用进程或设备重启后继续安排的工作。它将 `WorkSpec`、依赖关系、输入输出、重试次数和状态写入 Room 数据库（AndroidX 提供的 SQLite 数据库访问层）；初始化时恢复未完成记录，再交给可用的调度器。
 
-这项可靠性有清楚的边界：
+这项可靠性的范围很清楚：
 
 - 应用进程被系统常规回收后，系统调度和数据库记录仍可让工作继续；
 - 设备重启后，WorkManager 会重建符合条件的底层调度；
@@ -884,7 +895,7 @@ UIDT 不使用普通 job 配额，在约束满足且系统状态允许时会尽�
 | `GreedyScheduler` | 进程存活时，立即尝试执行已经满足条件的 work |
 | `SystemAlarmScheduler` | 旧版 WorkManager 在 API 14—22 的兼容路径 |
 
-`SystemJobScheduler` 和 `GreedyScheduler` 可以同时存在：前者向系统登记任务，后者在进程已存活且条件满足时减少等待，并不是二选一的互斥分支。
+`SystemJobScheduler` 和 `GreedyScheduler` 可以同时存在：前者向系统登记任务，后者在进程已存活且条件满足时减少等待，两者是并行的两条入口。
 
 <!-- gracker-diagram: ch05-03-workmanager-database-two-schedulers-processor -->
 ![WorkManager 的数据库保存状态，两种调度入口可同时存在](../../assets/diagrams/ch05/ch05-03-workmanager-database-two-schedulers-processor.png)
@@ -899,10 +910,10 @@ WorkManager 2.10 起为系统 job 加了更易读的跟踪标签（trace tag）�
 
 `OneTimeWorkRequest` 适合一次性可靠工作。需要防止应用每次启动都重复入队时，可以用 `enqueueUniqueWork()` 表达业务唯一性，并明确选择替换、保留或追加策略。
 
-`PeriodicWorkRequest` 的最小重复间隔是 15 分钟，flex 表达弹性执行范围，不保证固定墙钟时刻。WorkManager 2.12 用底层一次性 Job 反复重新安排：首轮若 flex 小于 interval，最早时间加上 interval − flex；后续常规轮次按上一轮重新入队时间加 interval 计算，退避和显式时间覆盖另有规则。约束、系统优化和配额仍会推迟执行，不能把 30 分钟周期 / 15 分钟 flex 画成永远不变的整点时间格，也不会补跑每个错过的时间点。
+`PeriodicWorkRequest` 的最小重复间隔是 15 分钟，flex 表达弹性执行范围，不保证固定墙钟时刻。WorkManager 2.12 用底层一次性 Job 反复重新安排：首轮若 flex 小于 interval，最早时间加上 interval − flex；后续常规轮次按上一轮重新入队时间加 interval 计算，退避和显式时间覆盖另有规则。约束、系统优化和配额仍会推迟执行，所以 30 分钟周期 / 15 分钟 flex 对应的开始时刻是浮动的，错过的周期也不会补跑。
 
 <!-- gracker-diagram: ch05-03-periodic-work-first-flex-and-reschedule -->
-![周期 Work 反复安排执行机会，不是固定整点闹钟](../../assets/diagrams/ch05/ch05-03-periodic-work-first-flex-and-reschedule.png)
+![周期 Work 反复安排执行机会，开始时刻会浮动](../../assets/diagrams/ch05/ch05-03-periodic-work-first-flex-and-reschedule.png)
 
 图：2.12 的常规首轮按 enqueue time 加 initial delay 计算；当 flex 小于 interval 时，再加 interval − flex。后续普通轮次按重新入队时间加 interval；退避和显式时间覆盖另有分支。底层是重新安排的一次性 Job，仍受约束和系统策略影响，不保证固定整点，也不补跑所有错过的周期。
 
@@ -926,7 +937,7 @@ Android 16 起，long-running worker 会消耗应用的 JobScheduler 运行时�
 - 用户持续可见、类型符合且需要长时间运行的非纯传输工作：评估直接 Foreground Service；
 - 可分片、可延期的维护任务：拆成可恢复的普通 WorkRequest。
 
-将 Worker 提升到前台并不会获得无限运行额度。Foreground Service 本身还受启动限制、服务类型（service type）、权限和分类型时长规则约束，详见前文的前台服务小节。
+将 Worker 提升到前台之后，运行额度依然有限。Foreground Service 本身还受启动限制、服务类型（service type）、权限和分类型时长规则约束，详见前文的前台服务小节。
 
 <!-- gracker-diagram: ch05-03-long-running-worker-and-foreground-service-quota -->
 ![Worker 的前台服务与 JobScheduler 配额是两层限制](../../assets/diagrams/ch05/ch05-03-long-running-worker-and-foreground-service-quota.png)
@@ -958,7 +969,7 @@ Android 16 起，long-running worker 会消耗应用的 JobScheduler 运行时�
 
 ### Android 17 的调试接口
 
-#### pending reason 的 API 34、36、37 边界
+#### pending reason 接口的 API 34、36、37 差异
 
 JobScheduler 分阶段增加了查询“任务为何仍在等待”的公开接口。这里的等待原因称为 pending reason：
 
@@ -981,7 +992,7 @@ if (Build.VERSION.SDK_INT >= 37) {
 }
 ```
 
-这段代码返回的各项时长直接加起来当不成“总等待时间”：多个原因可以在同一时间段重叠，各项之和可能大于 job 从开始等待到查询时经过的墙钟时间（wall-clock time）。统计不跨设备重启保留，job 成功完成或被取消后也会清除；查询无效的 pending job 还可能抛异常，调试代码要检查系统版本和任务状态。
+这段代码返回的各项时长要分开读：多个原因可以在同一时间段重叠，各项之和可能大于 job 从开始等待到查询时经过的墙钟时间（wall-clock time），所以各项之和与“总等待时间”是两个量。统计不跨设备重启保留，job 成功完成或被取消后也会清除；查询无效的 pending job 还可能抛异常，我们写调试代码时要检查系统版本和任务状态。
 
 <!-- gracker-diagram: ch05-03-pending-reason-now-history-stats-overlap -->
 ![当前原因、变化历史与累计时长各回答不同问题](../../assets/diagrams/ch05/ch05-03-pending-reason-now-history-stats-overlap.png)
@@ -990,7 +1001,7 @@ if (Build.VERSION.SDK_INT >= 37) {
 
 `PENDING_JOB_REASON_DEVICE_STATE` 在 API 34 已存在，用来概括 Doze、省电模式、内存压力、热状态（thermal status）等系统条件。API 37 新增累计统计接口，但没有将该原因细分为一组固定的 thermal 或 battery-saver 子原因。
 
-#### ProfilingTrigger 的相关边界
+#### ProfilingTrigger 的触发类型
 
 Android 17 为 `ProfilingTrigger`（达到指定事件时启动性能采集的配置）增加了冷启动、OOM 和 CPU 使用过量终止（excessive CPU kill）等触发类型：
 
@@ -998,9 +1009,9 @@ Android 17 为 `ProfilingTrigger`（达到指定事件时启动性能采集的�
 - `TRIGGER_TYPE_OOM`：可触发 Java 堆转储（heap dump）；
 - `TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE`：在异常 CPU 使用导致进程终止后提供运行中系统跟踪的快照。
 
-这些触发类型在 API 37 加入，产物与使用前提见 `ProfilingTrigger` API 参考。冷启动采集的开始可能延迟，调用 `Activity.reportFullyDrawn()` 后结束，未调用时默认采集 5 秒；不能据此假定整个冷启动都已覆盖。使用 OOM 触发器时，自定义 `Thread.UncaughtExceptionHandler` 必须继续调用默认异常处理器，否则该触发器不会生效，需要由应用主动调用 `ProfilingManager.requestProfiling()` 请求堆转储。
+这些触发类型在 API 37 加入，产物与使用前提见 `ProfilingTrigger` API 参考。冷启动采集的开始可能延迟，调用 `Activity.reportFullyDrawn()` 后结束，未调用时默认采集 5 秒；所以判断整个冷启动是否被覆盖，要拿采集区间的起止去对冷启动的起止。使用 OOM 触发器时，自定义 `Thread.UncaughtExceptionHandler` 必须继续调用默认异常处理器，否则该触发器不会生效，需要由应用主动调用 `ProfilingManager.requestProfiling()` 请求堆转储。
 
-冷启动触发器可以用来判断 WorkManager 初始化或积压任务有没有占住应用启动的关键路径。excessive CPU kill 与 JobScheduler quota 是两套机制：前者诊断进程因异常 CPU 消耗被终止的事件，后者决定 job 的调度与运行额度。没有公开依据时，固定的 CPU 阈值或检查周期都给不出来，进程终止也归因不到 quota 头上。
+冷启动触发器可以用来判断 WorkManager 初始化或积压任务有没有占住应用启动的关键路径。excessive CPU kill 与 JobScheduler quota 是两套机制：前者诊断进程因异常 CPU 消耗被终止的事件，后者决定 job 的调度与运行额度。因为缺少公开依据，固定的 CPU 阈值或检查周期给不出具体数值，进程被终止也没有依据归到 quota 上。
 
 ### 从系统到应用的观测面
 
@@ -1021,7 +1032,7 @@ adb shell dumpsys jobscheduler com.example.app
 - 最近一次停止原因、失败次数和退避信息；
 - WorkManager 的 `SystemJobService`，以及较新版本附带的 Worker trace tag。
 
-如果只搜索业务 `JobService`，可能遗漏 WorkManager。API 23 及以上的 WorkManager 系统侧 Service 通常是 `androidx.work.impl.background.systemjob.SystemJobService`。
+如果我们只搜索业务 `JobService`，可能遗漏 WorkManager。API 23 及以上的 WorkManager 系统侧 Service 通常是 `androidx.work.impl.background.systemjob.SystemJobService`。
 
 WorkManager 2.4.0 及以上还提供诊断广播，下面的命令会让 debug build 把最近完成、正在运行和已调度的 work 输出到 Logcat：
 
@@ -1037,13 +1048,13 @@ adb shell am broadcast \
 
 Android Studio 里的工具名是 **Background Task Inspector**，入口在 App Inspection。它要求 API 26 及以上设备，检查 WorkManager 还要求 2.5.0 及以上；可以查看 Worker 状态、约束、输出和任务链，也可以取消选中的 work、标记失败或重新执行，适合开发阶段复现问题。
 
-它观察的是 WorkManager 数据和应用进程，替代不了系统侧的 `dumpsys jobscheduler`：Inspector 显示 `ENQUEUED` 时，还要接着查系统 job 是否受配额、Doze 或系统状态限制。
+它观察的是 WorkManager 数据和应用进程，替代不了系统侧的 `dumpsys jobscheduler`：Inspector 显示 `ENQUEUED` 时，我们还要接着查系统 job 是否受配额、Doze 或系统状态限制。
 
 #### Perfetto：事件与状态分开看
 
 Perfetto SQL 标准库提供两种观察 JobScheduler 的方式，分别对应调度事件和状态区间。
 
-`android.job_scheduler` 模块解析 `system_server` 的 `ss` ATrace 类别与 `JobScheduler` track。r1 的对应区间在 `JobServiceContext.executeRunnableJob()` 中开始，反映系统执行上下文的活跃区间；它不是从 `schedule()` 登记开始累计的等待时间，也不严格等同于应用 `onStartJob()` 到 `jobFinished()`。下面的 SQL 查询目标包的区间：
+`android.job_scheduler` 模块解析 `system_server` 的 `ss` ATrace 类别与 `JobScheduler` track。r1 的对应区间在 `JobServiceContext.executeRunnableJob()` 中开始，反映系统执行上下文的活跃区间；从 `schedule()` 登记开始累计的等待时间是另一个量，应用 `onStartJob()` 到 `jobFinished()` 的时长和它也有出入。下面的 SQL 查询目标包的区间：
 
 ```sql
 INCLUDE PERFETTO MODULE android.job_scheduler;
@@ -1061,7 +1072,7 @@ ORDER BY ts;
 
 查询结果按时间列出 job 的开始时间、持续时长、包名、job ID 和 Service 名称。
 
-`android.job_scheduler_states` 模块从 `ScheduledJobStateChanged` statsd atom 配对 `STARTED` 与后续 `FINISHED` / `SCHEDULED`，生成执行区间，并附带约束配置、优先级、bucket、启动延迟和停止原因。`has_*_constraint` 表示请求了该约束，不表示区间内该条件已满足；这张表不是完整的 pending 原因变化时间线。解释未启动的等待应同时查 pending-reason API、dumpsys 和原始事件。下面的 SQL 查看执行区间中的配置：
+`android.job_scheduler_states` 模块从 `ScheduledJobStateChanged` statsd atom 配对 `STARTED` 与后续 `FINISHED` / `SCHEDULED`，生成执行区间，并附带约束配置、优先级、bucket、启动延迟和停止原因。`has_*_constraint` 说明应用请求过该约束，区间内该条件是否已满足要另行确认；完整的 pending 原因变化时间线也不在这张表里。解释未启动的等待应同时查 pending-reason API、dumpsys 和原始事件。下面的 SQL 查看执行区间中的配置：
 
 ```sql
 INCLUDE PERFETTO MODULE android.job_scheduler_states;
@@ -1081,10 +1092,10 @@ WHERE package_name = 'com.example.app'
 ORDER BY ts;
 ```
 
-这段查询列出目标包的执行区间与部分约束配置。两组表来自不同数据源；查询为空可能是类别或 atom 未采集、事件未成功配对，或没有匹配执行，不能单独证明系统没有运行 Job。分析功耗还要对齐 CPU 调度、频率、网络和 power 数据，避免把约束声明或缺失数据当成因果证据。
+这段查询列出目标包的执行区间与部分约束配置。两组表来自不同数据源；查询为空可能是类别或 atom 未采集、事件未成功配对，或没有匹配执行，空结果本身说明不了系统有没有运行 Job。分析功耗还要对齐 CPU 调度、频率、网络和 power 数据，约束声明和缺失数据都只能当线索。
 
 <!-- gracker-diagram: ch05-03-perfetto-job-context-statsd-and-pending-evidence -->
-![执行区间附带约束配置，不是等待原因时间线](../../assets/diagrams/ch05/ch05-03-perfetto-job-context-statsd-and-pending-evidence.png)
+![执行区间附带约束配置，等待原因要另查 pending 接口与 dumpsys](../../assets/diagrams/ch05/ch05-03-perfetto-job-context-statsd-and-pending-evidence.png)
 
 图：ATrace 表反映 JobServiceContext 的活跃区间；statsd 表把 STARTED 与后续 FINISHED 或 SCHEDULED 配成执行区间，并附带约束配置、启动延迟和停止原因。has_charging_constraint 等字段表示声明过条件，不表示此刻已经满足。未启动原因仍需 pending API 与 dumpsys，空表还可能来自缺采集或配对过滤。
 
@@ -1105,18 +1116,18 @@ Android Vitals 当前将“24 小时内累计持有至少 2 小时的非豁免 p
 3. **检查显式约束。** 对照 required 和 satisfied，特别关注网络能力、充电、存储和时间窗口。
 4. **检查隐式策略。** 查看 standby bucket、quota、Doze、省电、热状态（thermal）和后台限制；API 36 及以上同时读取 pending reasons。
 5. **确认是否曾启动又被停止。** 查看 stop reason、重试次数、退避和 Worker 日志；`onStopJob()` 后仍继续运行属于应用缺陷。
-6. **采集时序证据。** 用 Perfetto 对齐调度（schedule）、状态、WakeLock、CPU 和网络活动；必要时再用 bugreport / `batterystats` 查看长时间汇总。
+6. **采集时序数据。** 用 Perfetto 对齐调度（schedule）、状态、WakeLock、CPU 和网络活动；必要时再用 bugreport / `batterystats` 查看长时间汇总。
 7. **重新检查 API 选择。** 如果任务要求与 API 用途冲突，例如使用 periodic work 做整点提醒，调整约束救不了设计问题。
 
-建议为每次业务任务生成稳定的关联 ID，并在同一组诊断记录中写入 WorkRequest UUID、job ID、服务端请求 ID 和完成状态，这样可以通过一个标识追踪跨组件的同一任务。日志还应区分“尚未开始、开始后失败、系统停止、业务取消、服务端已成功”。
+建议为每次业务任务生成稳定的关联 ID，并在同一组诊断记录中写入 WorkRequest UUID、job ID、服务端请求 ID 和完成状态。这样我们用一个标识就能追踪跨组件的同一任务。日志还应区分“尚未开始、开始后失败、系统停止、业务取消、服务端已成功”。
 
 ### Android 8.0 到 Android 17 的演进
 
-#### TARE（The Android Resource Economy，Android 资源经济系统） 是 Android 13—14 的历史分支
+#### TARE（The Android Resource Economy，Android 资源经济系统）是 Android 13—14 的历史分支
 
 TARE（The Android Resource Economy）曾尝试用应用资源信用（ARC）账户，加上动作账单、价格（price）和奖励（reward），协调 JobScheduler 与 AlarmManager 的后台资源。它只出现在 Android 13—14 的 AOSP 源码里；Android 14 的 `EconomyManager` 仍标记为隐藏 API `@hide` / 测试 API `@TestApi`，默认模式为关闭，第三方应用从未拿到可依赖的公开配额规则。
 
-历史实现也不是按每个 UID 的 mAh 直接扣 ARC：`Analyst` 读取整机灭屏后的经过时间、灭屏放电量（screen-off discharge）与电量变化，用来校准全局消耗上限；具体应用的账目来自调度动作（action）和策略（policy）。BatteryStats 的耗电归因和 TARE 的应用账本衡量对象不同，两者互相替代不了。
+历史实现里，`Analyst` 读取整机灭屏后的经过时间、灭屏放电量（screen-off discharge）与电量变化，用来校准全局消耗上限；具体应用的账目来自调度动作（action）和策略（policy），按每个 UID 的 mAh 直接扣 ARC 的做法并没有出现。BatteryStats 的耗电归因和 TARE 的应用账本衡量对象不同，两者互相替代不了。
 
 AOSP 提交 [`4a98dd235a708115db41e722776eff3ef9ed09fe`](https://android.googlesource.com/platform/frameworks/base/+/4a98dd235a708115db41e722776eff3ef9ed09fe) 于 2024 年 3 月删除了 `EconomyManager`、`InternalResourceService`、`TareController`、`CONSTRAINT_TARE_WEALTH`、`resource_economy` 服务和相关 dump 路径，并恢复 `QuotaController` 的持续生效。Android 15—17 均不包含 TARE；在这些版本中，`PENDING_JOB_REASON_QUOTA` 表示 JobScheduler 的时间或次数配额，与 ARC 余额无关，`dumpsys tare` 在这些版本上也不再适用。OEM 若保留同名私有实现，取证时要针对相应系统构建单独进行。
 
@@ -1132,7 +1143,7 @@ AOSP 提交 [`4a98dd235a708115db41e722776eff3ef9ed09fe`](https://android.googles
 | Android 16 / API 36 | 增加当前全部 pending reasons 与有限历史；运行时 quota 覆盖范围扩大 |
 | Android 17 / API 37 | 增加 `getPendingJobReasonStats()`；ProfilingTrigger 增加冷启动、OOM、excessive CPU kill 触发类型 |
 
-WorkManager 也在独立演进。WorkManager 2.12.0 已将 `minSdk` 提升到 API 24；2.11.0 曾先从 API 21 提升到 API 23。阅读旧资料时要同时确认平台版本和 WorkManager 版本。Android 8—17 设备上使用 WorkManager 2.12.0，不会走 API 14—22 的 `SystemAlarmScheduler` 兼容路径；API 23 设备也不在该版本的支持范围内。
+WorkManager 也在独立演进。WorkManager 2.12.0 已将 `minSdk` 提升到 API 24；2.11.0 曾先从 API 21 提升到 API 23。所以我们读旧资料时，要同时确认平台版本和 WorkManager 版本。Android 8—17 设备上使用 WorkManager 2.12.0，不会走 API 14—22 的 `SystemAlarmScheduler` 兼容路径；API 23 设备也不在该版本的支持范围内。
 
 ### 常见误区
 
@@ -1159,15 +1170,20 @@ force-stop 会取消该包的系统 job 和 alarm，并阻止后台入口恢复�
 #### “给 job 加满约束最省电”
 
 过多约束会缩小执行窗口并制造积压。任务在用户打开应用后集中恢复，可能带来明显 CPU 和网络峰值。只保留成功所需的硬条件，其余策略通过批量、限速和业务降级处理。
+
 ## Hibernation 状态与恢复成本
 
-普通后台限制决定任务什么时候能跑；Hibernation 面向长期未使用的应用，改变的是权限、缓存和包状态。应用恢复使用时的启动和数据准备，我们要重新测量。
+普通后台限制决定任务什么时候能跑；Hibernation 面向长期未使用的应用，改变的是权限、缓存和包状态。一个长期没打开的应用收不到推送、权限被重置、再次启动变慢，原因要从 Hibernation 这一层找；应用恢复使用时的启动和数据准备，我们要重新测量。
 
-App Hibernation 面向“安装后长期没有被使用”的应用：把包置于类似用户手动 Force stop（强行停止） 的状态，回收缓存和可选的 dexopt（DEX 代码优化） 产物，并配合 unused-app policy（未使用应用策略） 重置一部分运行时权限。对应用团队来说，后果集中在三点：原有后台入口失效；权限不会在退出休眠时自动恢复；再次首次启动时，冷进程启动、缓存重建和代码重新优化可能一起来。
+App Hibernation 面向“安装后长期没有被使用”的应用：把包置于类似用户手动 Force stop（强行停止）的状态，回收缓存和可选的 dexopt（DEX 代码优化）产物，并配合 unused-app policy（未使用应用策略）重置一部分运行时权限。对应用团队来说，后果集中在三点：
+
+- 原有后台入口失效；
+- 权限不会在退出休眠时自动恢复；
+- 再次首次启动时，冷进程启动、缓存重建和代码重新优化可能一起来。
 
 `AppHibernationService` 在 `system_server` 中保存休眠状态并执行系统动作；“多久未使用、哪些包应豁免”的判定策略位于可独立更新的 PermissionController 模块。把所有逻辑都归到 `system_server`，会误判检查周期、使用事件和权限撤销链路。
 
-### 三种相邻机制的边界
+### Hibernation、Standby Bucket 与 App Archiving 的分工
 
 | 机制 | 主要目标 | 典型动作 | 用户再次打开时 |
 |---|---|---|---|
@@ -1179,7 +1195,6 @@ App Hibernation 面向“安装后长期没有被使用”的应用：把包置�
 
 Hibernation 与 Standby Bucket 可以同时存在，AOSP 也没有“必须先进入 RARE 桶才能休眠”的规定；PermissionController 根据 usage stats（应用使用统计）、安装时间、共享 UID、跨 profile 使用情况和豁免规则，独立筛选候选包。
 
-
 ### 职责分层
 
 下面这张图区分未使用应用的策略筛选，以及休眠处理和权限重置两条执行支线；再次使用后的恢复见后文。
@@ -1187,9 +1202,9 @@ Hibernation 与 Standby Bucket 可以同时存在，AOSP 也没有“必须先�
 <!-- gracker-diagram: ch05-03-hibernation-policy-state-permission-branches -->
 ![策略选出未使用包后，休眠与权限重置走两条支线](../../assets/diagrams/ch05/ch05-03-hibernation-policy-state-permission-branches.png)
 
-图：PermissionController 的周期 Job 先按使用、安装时间、豁免和进程重要性筛选。HibernationController 按 target 与配置设置用户级及可选全局状态，AppHibernationService 执行 Force stop 与存储动作；revokeAppPermissions 则按权限组独立过滤。缓存删除和权限撤销并非必然同时成功，恢复路径见后文。
+图：PermissionController 的周期 Job 先按使用、安装时间、豁免和进程重要性筛选。HibernationController 按 target 与配置设置用户级及可选全局状态，AppHibernationService 执行 Force stop 与存储动作；revokeAppPermissions 则按权限组独立过滤。缓存删除和权限撤销是两条独立的支线，可能一条成功、另一条没有发生，恢复路径见后文。
 
-图中的两条执行支线要分开排查：缓存已删除而权限没变，或权限被自动撤销而包没有进入 `system_server` 维护的 hibernated 状态，都可能是合法结果，取决于 target SDK（应用声明的目标 API 级别）、设备配置和权限组过滤条件。
+所以图中的两条执行支线我们要分开排查：缓存已删除而权限没变，或权限被自动撤销而包没有进入 `system_server` 维护的 hibernated 状态，都可能是合法结果，取决于 target SDK（应用声明的目标 API 级别）、设备配置和权限组过滤条件。
 
 #### PermissionController 决定谁该休眠
 
@@ -1211,7 +1226,7 @@ Hibernation 与 Standby Bucket 可以同时存在，AOSP 也没有“必须先�
 
 这些值可以被 DeviceConfig 或产品配置修改，90 天只是 AOSP 默认值，具体设备以自己的 DeviceConfig 和产品配置为准。
 
-默认配置还把 `app_hibernation/app_hibernation_targets_pre_s_apps` 设为关闭。`HibernationController` 会跳过 `targetSdkVersion < 31` 应用的用户级 Force stop 和 cache 回收，但同一批 unused apps 仍可能进入运行时权限自动重置流程；旧 target 应用会不会被重置权限，还取决于 app-op（系统记录应用操作授权状态的机制）、设备形态和其他豁免条件。所以单看“设备运行 Android 12+”，判断不了全部动作是否都已发生。
+默认配置还把 `app_hibernation/app_hibernation_targets_pre_s_apps` 设为关闭。`HibernationController` 会跳过 `targetSdkVersion < 31` 应用的用户级 Force stop 和 cache 回收，但同一批 unused apps 仍可能进入运行时权限自动重置流程；旧 target 应用会不会被重置权限，还取决于 app-op（系统记录应用操作授权状态的机制）、设备形态和其他豁免条件。所以只凭“设备运行 Android 12+”，我们判断不了全部动作是否都已发生。
 
 #### “未使用”如何判定
 
@@ -1224,10 +1239,10 @@ Hibernation 与 Standby Bucket 可以同时存在，AOSP 也没有“必须先�
 
 官方文档与当前实现给出的关键规则是：
 
-- Activity 进入 resumed（前台交互） 状态算使用；
-- 用户操作 widget（桌面小组件） 算使用；
+- Activity 进入 resumed（前台交互）状态算使用；
+- 用户操作 widget（桌面小组件）算使用；
 - 用户操作通知算使用，单纯划掉通知不算；
-- 被其他应用或系统绑定的 Service、ContentProvider，以及收到外部包的显式广播，可能通过 component-used（组件被外部使用） 事件记为使用；
+- 被其他应用或系统绑定的 Service、ContentProvider，以及收到外部包的显式广播，可能通过 component-used（组件被外部使用）事件记为使用；
 - JobScheduler Job、隐式广播和仅仅设置 Alarm 不会因此刷新休眠使用时间。
 
 `AppHibernationService` 自己也监听 `USER_INTERACTION`、`ACTIVITY_RESUMED` 和 `APP_COMPONENT_USED`，命中后清除用户级与全局休眠状态——Activity 以外的事件并没有被一概排除。
@@ -1254,6 +1269,8 @@ PermissionController 会排除多类包，其中包括：
 
 ### 状态模型：用户级与全局级是两层
 
+休眠状态分用户级和全局级两层，设置的入口和影响的范围各不相同，我们分开看。
+
 #### 用户级 hibernation
 
 `setHibernatingForUser(packageName, userId, true)` 会先在锁内更新 `UserLevelState.hibernated`，再把以下工作交给后台 executor（任务执行器）：
@@ -1270,33 +1287,35 @@ PermissionController 会排除多类包，其中包括：
 
 只有当一个包在所有用户范围内都超过未使用阈值 unused threshold（未使用时长阈值），`HibernationController` 才会设置全局休眠。资源配置 `config_hibernationDeletesOatArtifactsEnabled` 开启时，`hibernatePackageGlobally()` 会调用 `deleteOatArtifactsOfPackage()`，最终由 ART service 删除 dexopt/OAT artifacts（优化后的应用代码产物）。AOSP 的资源默认值为 `true`，OEM 可以覆盖。
 
-全局动作影响的是该包共享的编译产物，恢复后的启动差异可能比只清用户缓存更明显。但固定延迟是预设不出来的：它取决于 DEX 布局、Baseline Profile、系统是否重新 dexopt、设备 I/O、代码路径，以及启动阶段有没有触发 JIT（即时编译）。
+全局动作影响的是该包共享的编译产物，恢复后的启动差异可能比只清用户缓存更明显。具体会多出多少延迟，要由 DEX 布局、Baseline Profile、系统是否重新 dexopt、设备 I/O、代码路径，以及启动阶段有没有触发 JIT（即时编译）共同决定，事先给不出一个固定值。
 
 #### 状态持久化位置
 
-状态用 protobuf（Protocol Buffers） 列表文件持久化，所有应用共用列表文件，没有每个应用一个 XML 的拆分：
+状态用 protobuf（Protocol Buffers）列表文件持久化，所有应用共用同一个列表文件：
 
 | 层级 | 路径 | 主要持久字段 |
 |---|---|---|
 | 全局 | `/data/system/hibernation/states` | package name、hibernated、saved bytes |
 | 用户级 | `/data/system_ce/<userId>/hibernation/states` | package name、hibernated |
 
-对应的源码文件是 `UserLevelState.java`、`GlobalLevelState.java`、`UserLevelHibernationProto.java` 和 `GlobalLevelHibernationProto.java`；`HibernationStateDiskStore.java` 负责读写这些列表文件。源码没有单一的 `HibernationState.java` 汇总类，检索或引用时应按用户级、全局级和 proto 读写文件分别定位。
+对应的源码文件是 `UserLevelState.java`、`GlobalLevelState.java`、`UserLevelHibernationProto.java` 和 `GlobalLevelHibernationProto.java`；`HibernationStateDiskStore.java` 负责读写这些列表文件。源码里没有单一的 `HibernationState.java` 汇总类，我们检索或引用时按用户级、全局级和 proto 读写文件分别定位。
 
 <!-- gracker-diagram: ch05-03-hibernation-user-global-async-and-state-store -->
 ![用户级与全局级分别记录状态，再异步执行存储动作](../../assets/diagrams/ch05/ch05-03-hibernation-user-global-async-and-state-store.png)
 
-图：用户级状态按 user 隔离，设置后异步 Force stop 并删除该用户缓存；全局休眠面向全局长期未使用的包，产品开关允许时删除共享 dexopt 产物。两层状态用 protobuf 列表和 AtomicFile 持久化。状态已变不等于异步动作已完成，saved bytes 也应按估算或实际来源解释，APK 与业务数据库不会由普通休眠删除。
+图：用户级状态按 user 隔离，设置后异步 Force stop 并删除该用户缓存；全局休眠面向全局长期未使用的包，产品开关允许时删除共享 dexopt 产物。两层状态用 protobuf 列表和 AtomicFile 持久化。状态先变、动作后到，读取时要把两者分开；saved bytes 也应按估算或实际来源解释，APK 与业务数据库在普通休眠后会保留。
 
 `HibernationStateDiskStore` 通过 `AtomicFile` 写入，以降低写入中断造成文件损坏的风险，并延迟一分钟合并连续更新。`UserLevelState` / `GlobalLevelState` 的内存对象还有 saved bytes、last-unhibernated 等字段，`dumpsys` 展示的内存字段只是其中一部分。
 
 ### 进入休眠后发生什么
 
+休眠状态设置之后，后台入口、权限和存储三方面各有一套动作，我们分开看。
+
 #### Force stop 与后台入口
 
 按照官方定义，休眠应用从后台运行 Job 或 Alarm 的通道全部关闭，推送通知也一并收不到，包括高优先级 FCM 消息；用户再次与应用交互之前，后台入口唤不醒这个进程。
 
-Android 15 起，package stopped state（包的已停止状态） 的规则进一步明确：
+Android 15 起，package stopped state（包的已停止状态）的规则进一步明确：
 
 - 只有直接或间接用户操作才能解除 stopped；
 - 进入 stopped 时取消应用已经创建的 PendingIntent；
@@ -1305,18 +1324,18 @@ Android 15 起，package stopped state（包的已停止状态） 的规则进�
 
 这些属于 stopped package 的平台行为，Hibernation 因调用 `forceStopPackage()` 继承它们。
 
-#### 权限自动重置是独立步骤
+#### 权限自动重置的独立流程
 
-PermissionController 会对同一批 unused apps 调用 `revokeAppPermissions()`。它按权限组筛选，并没有无条件撤销所有 dangerous permissions（危险权限）：
+PermissionController 会对同一批 unused apps 调用 `revokeAppPermissions()`。它按权限组逐项筛选，对 dangerous permissions（危险权限）的处理规则如下：
 
 - 只处理当前已授予、标记为 user-sensitive（涉及用户敏感数据），且没有被 fixed 标志（禁止自动更改的固定标志）保护的平台运行时权限组；
 - 默认授予、角色授予、`revokeWhenRequested` 等类别会被排除；
-- split permission（权限在新版本中拆分） 关系可能使整组保留；
+- split permission（权限在新版本中拆分）关系可能使整组保留；
 - 源码明确把 `ACTIVITY_RECOGNITION` 和 `POST_NOTIFICATIONS` 放在 auto-revoke exempt 列表。
 
 被自动撤销的权限会带有 `FLAG_PERMISSION_AUTO_REVOKED`。应用退出休眠时，这些权限不会自动重新授予；用户仍要在具体功能入口重新授权。
 
-#### 存储回收边界
+#### 休眠后的存储回收
 
 | 数据 | 休眠后的预期 |
 |---|---|
@@ -1327,11 +1346,11 @@ PermissionController 会对同一批 unused apps 调用 `revokeAppPermissions()`
 | APK | 保留 |
 | 已归档应用的 APK | 由 Archiving 移除，属于另一机制 |
 
-业务正确性依赖的数据，不要只放在 cache 里。缓存目录为空也说明不了“刚从休眠恢复”：用户清理、系统存储回收和应用自身淘汰都会造成同样的现象。
+业务正确性依赖的数据，不要只放在 cache 里。缓存目录为空时，休眠只是可能原因之一：用户清理、系统存储回收和应用自身淘汰都会造成同样的现象。
 
 ### 用户再次打开应用时的恢复
 
-直接启动 Activity、经 sharesheet（系统分享面板） 使用组件，或操作 widget，这类用户动作可以解除 package stopped 状态。`PackageManagerService.setPackageStoppedState(..., false)` 会异步查询 `AppHibernationManagerInternal`；该用户仍处于 hibernated 状态时，服务会同时清除用户级和全局状态。
+直接启动 Activity、经 sharesheet（系统分享面板）使用组件，或操作 widget，这类用户动作可以解除 package stopped 状态。`PackageManagerService.setPackageStoppedState(..., false)` 会异步查询 `AppHibernationManagerInternal`；该用户仍处于 hibernated 状态时，服务会同时清除用户级和全局状态。
 
 用户级 unhibernate 会向目标包定向发送：
 
@@ -1355,9 +1374,9 @@ PermissionController 会对同一批 unused apps 调用 `revokeAppPermissions()`
 
 图：用户动作解除 stopped，PackageManager 或 usage 事件触发清除休眠状态；用户级恢复会异步向目标包发送 boot-completed 广播。Activity 启动与广播没有统一固定的完成先后，应用应让两种入口共用幂等重建逻辑。系统不会自动补回旧 Job、Alarm 或权限，授权仍在相关功能入口重新检查。
 
-### 冷启动性能：只讨论可证明的增量
+### 休眠恢复后的冷启动成本
 
-Hibernation 后没有原进程可以复用，所以再次打开至少会经历冷进程启动。与普通冷启动相比，可能增加的工作包括：
+Hibernation 后没有原进程可以复用，所以我们再次打开应用时至少会经历冷进程启动。与普通冷启动相比，可能增加的工作包括：
 
 - 应用自己的图片、网络响应、模板或预计算缓存重新生成；
 - Web 内容与其他 SDK 依赖的可删除缓存重新获取；
@@ -1379,15 +1398,14 @@ Hibernation 后没有原进程可以复用，所以再次打开至少会经历�
 
 每组都应记录：
 
-- AndroidX Macrobenchmark 测得的 TTID（首帧显示时间） / TTFD（完全显示时间） 分布，而非单次值；
+- AndroidX Macrobenchmark 测得的 TTID（首帧显示时间） / TTFD（完全显示时间）分布，而非单次值；
 - Perfetto 中的主线程、Binder、I/O、page fault（缺页）、DEX/JIT 和首帧；
 - hibernation 前后的 cache bytes 与 hibernation saved bytes；
 - `ApplicationStartInfo.wasForceStopped()`（API 35+）；
 - 权限集合、后台任务重建时刻和网络缓存命中率；
 - build、设备、温度、编译模式、Baseline Profile 与迭代次数。
 
-`wasForceStopped()` 只能证明此次启动前包处于 force-stopped 状态；用户手动 Force stop、Hibernation，还是其他让包进入 stopped 状态的路径，要靠别的证据区分。
-
+`wasForceStopped()` 只能证明此次启动前包处于 force-stopped 状态；至于是用户手动 Force stop、Hibernation，还是其他让包进入 stopped 状态的路径，要靠别的记录来区分。
 
 ### 观测与复现实验
 
@@ -1442,8 +1460,7 @@ trap - EXIT
 cleanup
 ```
 
-这条路径会同时经过 usage、豁免、进程重要性、target SDK 和权限自动重置等策略，因此更接近用户设备上的自动休眠。Google 系统镜像若使用 `com.google.android.permissioncontroller`，需要替换命令中的包名。片段用 `delete` 处理原值为 `null` 的 DeviceConfig key，并在异常退出时恢复 hibernation 开关、unused threshold 和检查周期，避免把测试配置遗留在设备上。
-
+这条路径会同时经过 usage、豁免、进程重要性、target SDK 和权限自动重置等策略，因此我们看到的行为更接近用户设备上的自动休眠。Google 系统镜像若使用 `com.google.android.permissioncontroller`，需要替换命令中的包名。片段用 `delete` 处理原值为 `null` 的 DeviceConfig key，并在异常退出时恢复 hibernation 开关、unused threshold 和检查周期，避免把测试配置遗留在设备上。
 
 #### dumpsys 与 trace
 
@@ -1464,7 +1481,7 @@ adb shell perfetto -o /data/misc/perfetto-traces/hibernation.pftrace \
 
 #### 把后台计划设计成可重建状态
 
-应用启动流程和 `BOOT_COMPLETED` receiver（广播接收器） 都可以调用同一个幂等入口：
+应用启动流程和 `BOOT_COMPLETED` receiver（广播接收器）都可以调用同一个幂等入口：
 
 - 读取持久业务状态；
 - 查询应存在的 unique work（WorkManager 唯一工作） / Job / Alarm；
@@ -1488,7 +1505,7 @@ WorkManager 可以简化重启后的持久工作恢复，但仍应验证具体�
 
 #### 查询 unused-app restrictions 功能状态
 
-下面的 Kotlin 示例用于查询“该应用是否受 unused-app restrictions 管理”，它回答不了“应用当前是否已经 hibernated”：
+下面的 Kotlin 示例查询的是“该应用是否受 unused-app restrictions 管理”；应用当前是否已经 hibernated，要另外读休眠状态：
 
 ```kotlin
 val future = PackageManagerCompat.getUnusedAppRestrictionsStatus(context)
@@ -1509,12 +1526,11 @@ future.addListener(
 )
 ```
 
-该查询只有在应用的 `targetSdkVersion >= 30` 时才会提供应用信息。生产代码还应处理 `ERROR`（状态查询失败）与 `FEATURE_NOT_AVAILABLE`（功能不可用）；后者不能直接继续创建设置 Intent，否则 `IntentCompat.createManageUnusedAppRestrictionsIntent()` 会抛出 `UnsupportedOperationException`。
+该查询只有在应用的 `targetSdkVersion >= 30` 时才会提供应用信息。生产代码还应处理 `ERROR`（状态查询失败）与 `FEATURE_NOT_AVAILABLE`（功能不可用）；遇到后者要先停下，直接继续创建设置 Intent 的话，`IntentCompat.createManageUnusedAppRestrictionsIntent()` 会抛出 `UnsupportedOperationException`。
 
-若后台核心能力确需豁免，先向用户解释影响，并确认设备提供该功能，再用 `IntentCompat.createManageUnusedAppRestrictionsIntent()` 创建设置 Intent。官方契约要求通过 `startActivityForResult()` 路径发送，即使不读取返回结果也不能直接调用 `startActivity()`；新代码可注册 `ActivityResultContracts.StartActivityForResult` 并由对应 launcher 启动。回调应在每次 Activity 或 Fragment 重建时一致注册，启动时生命周期至少已到 `CREATED`。不要把设置跳转放在无上下文的首次启动弹窗中。
+若后台核心能力确需豁免，先向用户解释影响，并确认设备提供该功能，再用 `IntentCompat.createManageUnusedAppRestrictionsIntent()` 创建设置 Intent。官方契约要求通过 `startActivityForResult()` 路径发送，直接调用 `startActivity()` 的写法即使不读取返回结果也不符合契约；新代码可注册 `ActivityResultContracts.StartActivityForResult` 并由对应 launcher 启动。回调应在每次 Activity 或 Fragment 重建时一致注册，启动时生命周期至少已到 `CREATED`。不要把设置跳转放在无上下文的首次启动弹窗中。
 
-
-#### 间接特征的归因局限
+#### 间接特征的歧义
 
 以下信号都只能作为辅助：
 
@@ -1540,7 +1556,7 @@ future.addListener(
 | 自动策略没有休眠测试包 | threshold、usage stats、target SDK、Launcher 入口、豁免、进程 importance |
 | dumpsys 没有预期字段 | 以 Android 17 state model 的实际输出为准，不套用其他服务字段 |
 
-### 版本与实现边界
+### 版本演进
 
 | 版本 | 相关变化 |
 |---|---|
@@ -1619,7 +1635,6 @@ future.addListener(
 - [`SystemJobScheduler`](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/work/work-runtime/src/main/java/androidx/work/impl/background/systemjob/SystemJobScheduler.java)
 - [`GreedyScheduler`](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/work/work-runtime/src/main/java/androidx/work/impl/background/greedy/GreedyScheduler.java)
 
-
 - [JobInfo.Builder API reference](https://developer.android.com/reference/android/app/job/JobInfo.Builder)
 - [WorkManager overview](https://developer.android.com/develop/background-work/background-tasks/persistent)
 - [Define work requests](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
@@ -1629,7 +1644,7 @@ future.addListener(
 - [Background Task Inspector](https://developer.android.com/studio/inspect/task)
 - [Android 16 behavior changes](https://developer.android.com/about/versions/16/behavior-changes-all)
 - [Android 17 features and APIs](https://developer.android.com/about/versions/17/features)
-- [ProfilingTrigger API reference](https://developer.android.com/reference/android/os/ProfilingTrigger)：API 37 触发类型、采集产物、冷启动采集边界与 OOM 异常处理器前提。
+- [ProfilingTrigger API reference](https://developer.android.com/reference/android/os/ProfilingTrigger)：API 37 触发类型、采集产物、冷启动采集区间与 OOM 异常处理器前提。
 - [ProfilingTrigger.java（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/modules/Profiling/+/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java)：Profiling 模块中的触发类型定义。
 - [Android Vitals: excessive partial wake locks](https://developer.android.com/topic/performance/vitals/excessive-wakelock)
 - [Exact alarms](https://developer.android.com/develop/background-work/services/alarms)
@@ -1645,7 +1660,7 @@ future.addListener(
 - [Android 15 package stopped state changes](https://developer.android.com/about/versions/15/behavior-changes-all#stopped-state)：PendingIntent、widget、用户解除 stopped 与 `wasForceStopped()`。
 - [Android 15 app archiving](https://developer.android.com/about/versions/15/features#app-archiving)：平台级 archive/unarchive 的 API 与恢复模型。
 - [AppHibernationService.java（android-17.0.0_r1）](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/base/services/core/java/com/android/server/apphibernation/AppHibernationService.java)：用户级/全局级状态、Force stop、缓存、dexopt 和恢复广播。
-- [AppHibernationManager.java（android-17.0.0_r1）](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/base/core/java/android/apphibernation/AppHibernationManager.java)：System API 与 `MANAGE_APP_HIBERNATION` 权限边界。
+- [AppHibernationManager.java（android-17.0.0_r1）](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/base/core/java/android/apphibernation/AppHibernationManager.java)：System API 与 `MANAGE_APP_HIBERNATION` 权限要求。
 - [UserLevelState.java / GlobalLevelState.java / HibernationStateDiskStore.java（android-17.0.0_r1）](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/base/services/core/java/com/android/server/apphibernation/UserLevelState.java)：状态对象、protobuf 字段和 AtomicFile 写入。
 - [HibernationPolicy.kt（android-17.0.0_r1）](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/hibernation/HibernationPolicy.kt)：默认阈值、检查周期、usage 计算和豁免。
 - [HibernationController.kt（android-17.0.0_r1）](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:packages/modules/Permission/PermissionController/src/com/android/permissioncontroller/hibernation/v31/HibernationController.kt)：用户级与全局级状态设置条件。
