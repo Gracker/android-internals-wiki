@@ -67,7 +67,7 @@ last_deep_review_at: '2026-08-19T16:43:11+08:00'
 
 ## 先定义“到达”和“显示”
 
-我们先把“到达”和“显示”拆成不同的端点。业务服务端拿到 FCM 成功响应，只说明消息已被 FCM 接受，还说明不了设备已经收到；设备 SDK 收到消息，也还说明不了通知已进入 NMS；即使 `NotificationManager.notify()` 已经返回，SystemUI 也可能尚未创建通知视图。用户最终能否看到这条通知，还要看通知权限、channel（通知渠道）、锁屏、勿扰模式和 SystemUI 状态。
+我们先把“到达”和“显示”拆成不同的端点。业务服务端拿到 FCM 成功响应，只说明消息已被 FCM 接受，还说明不了设备已经收到。设备 SDK 收到消息，也还说明不了通知已进入 NMS；即使 `NotificationManager.notify()` 已经返回，SystemUI 也可能尚未创建通知视图。用户最终能否看到这条通知，还要看通知权限、channel（通知渠道）、锁屏、勿扰模式和 SystemUI 状态。
 
 <!-- gracker-diagram: ch08-06-01-legacy-pipeline -->
 ![旧 AndroidConfig 的处理与自动展示分支](../../assets/diagrams/ch08/ch08-06-01-legacy-pipeline.png)
@@ -110,7 +110,7 @@ flowchart LR
 
 ## FCM 消息形态与应用的参与方式
 
-[FCM Android 接收文档](https://firebase.google.com/docs/cloud-messaging/android/receive-messages) 的下表适用于旧 `AndroidConfig`：
+先看消息形态和应用状态怎样决定应用的参与方式。[FCM Android 接收文档](https://firebase.google.com/docs/cloud-messaging/android/receive-messages) 的下表适用于旧 `AndroidConfig`：
 
 | payload（消息负载）与 App 状态 | 到达时的公开行为 | 应用能控制什么 |
 |---|---|---|
@@ -123,18 +123,18 @@ flowchart LR
 
 “后台 notification message 更快”是排查推送延迟时的常见直觉，我们把它放回链路里检验：这种消息确实跳过了应用的业务 callback，但展示仍要经过 FCM 设备端组件、NMS 和 SystemUI，代理展示、权限和设备状态都会改变实际路径。旧 data message 把处理和展示的控制权交给应用，代价是进程启动、`Application.onCreate()` 与通知构造的耗时可能计入等待；固定开源 SDK 的自动展示路径也可能下载并等待远端图片。所以单看“有没有执行业务 callback”，判断不了哪条更快。[源码](https://github.com/firebase/firebase-android-sdk/blob/dc0ce88130e7f9621506471af919054cb2453aae/firebase-messaging/src/main/java/com/google/firebase/messaging/DisplayNotification.java)
 
-消息需要进入应用组件而进程还不存在时，Android 才会启动进程，并在相应进程中执行 `Application.onCreate()`、创建 `FirebaseMessagingService`；代理展示可以不启动 App。这里还要区分两种状态：进程被系统回收与用户 force-stop 不同，从“进程不存在”推不出这次推送必定会拉起进程。进程若处于 cached/frozen（缓存或冻结）状态，系统可能先将它解冻再继续工作。
+再看进程这一侧。消息需要进入应用组件而进程还不存在时，Android 才会启动进程，并在相应进程中执行 `Application.onCreate()`、创建 `FirebaseMessagingService`；代理展示可以不启动 App。这里还要区分两种状态：进程被系统回收与用户 force-stop 不同，从“进程不存在”推不出这次推送必定会拉起进程。进程若处于 cached/frozen（缓存或冻结）状态，系统可能先将它解冻再继续工作。
 
 <!-- gracker-diagram: ch08-06-04-process-start -->
 ![进入应用组件时才讨论进程启动成本](../../assets/diagrams/ch08/ch08-06-04-process-start.png)
 
-图：需要应用执行时可能冷启动或解冻；代理可不启动 App，用户 force-stop 也不能等同于系统回收。
+图：需要应用执行时可能冷启动或解冻；代理可不启动 App，用户 force-stop 与系统回收是两回事。
 
 Android 没有为这些状态规定固定延迟，线上分析套用“缓存进程固定增加 100 ms”一类的常量会出错；我们该做的，是比较同一设备组在不同进程状态下的回调时间分布。
 
 ### AndroidConfigV2：EAP 另设路径
 
-当前 [v2 迁移指南](https://firebase.google.com/docs/cloud-messaging/send/v2-api) 标为 EAP，客户端示例依赖 `firebase-messaging:26.1.0-eap01`，还需相应 Play services 支持，仅凭设备运行 Android 17 还断定不了它可用。请求仍可使用 `messages:send`，但消息中的配置改为 `android_v2`，这与 HTTP v1 接口名称是两个维度。
+v2 的处理路径是另设的，我们先看它的前提。当前 [v2 迁移指南](https://firebase.google.com/docs/cloud-messaging/send/v2-api) 标为 EAP，客户端示例依赖 `firebase-messaging:26.1.0-eap01`，还需相应 Play services 支持，仅凭设备运行 Android 17 还断定不了它可用。请求仍可使用 `messages:send`，但消息中的配置改为 `android_v2`，这与 HTTP v1 接口名称是两个维度。
 
 
 | 配置 | 处理入口与默认行为 |
@@ -148,12 +148,12 @@ Android 没有为这些状态规定固定延迟，线上分析套用“缓存进
 
 图：RemoteNotification 默认自动展示，mutable 才让应用生成响应；BackgroundSync 面向可延迟同步，不沿用旧前后台表。
 
-v2 不再用显式 priority 选择紧急程度，改按消息意图调度。mutable 回调返回 `NotificationResponse`；需要逐条发布时，`FcmNotificationManager` 只在本次回调内有效，完成后调用 `finished()`。当前预览文档给出的 20 秒处理超时、超时 fallback 与后台 suppress 限制都可能在 GA 前变化。应用未实现 v2 callback 时，迁移指南另有旧回调降级路径；埋点要记录配置类型、SDK 版本及实际入口，旧 `onMessageReceived()` 示例不能直接移名套用。
+v2 不再用显式 priority 选择紧急程度，改按消息意图调度。mutable 回调返回 `NotificationResponse`；需要逐条发布时，`FcmNotificationManager` 只在本次回调内有效，完成后调用 `finished()`。当前预览文档给出的 20 秒处理超时、超时 fallback 与后台 suppress 限制都可能在 GA 前变化。应用未实现 v2 callback 时，迁移指南另有旧回调降级路径；埋点要记录配置类型、SDK 版本及实际入口，旧 `onMessageReceived()` 示例直接移名套用行不通。
 
 <!-- gracker-diagram: ch08-06-07-eap-manager-lifetime -->
 ![EAP 通知 manager 只在当前回调有效](../../assets/diagrams/ch08/ch08-06-07-eap-manager-lifetime.png)
 
-图：FcmNotificationManager 的 postNow/cancelNow 有寿命和 deadline 检查，finished 或回调结束后不能继续后台使用。
+图：FcmNotificationManager 的 postNow/cancelNow 有寿命和 deadline 检查，finished 或回调结束后即不再有效。
 
 ## high priority 的传输语义与降级
 
@@ -170,14 +170,14 @@ v2 不再用显式 priority 选择紧急程度，改按消息意图调度。muta
 - FCM 会根据每个 App 实例最近 7 天的行为，决定是否把 high 降为 normal，或交给 Google Play services 代理展示；
 - 单条消息可比较 `RemoteMessage.getOriginalPriority()` 与 `getPriority()`；
 - 项目级趋势可从 FCM Aggregate Delivery Data API（聚合交付数据接口）读取 deprioritized（降级）和 proxy（代理展示）相关比例；
-- 通知权限被关闭后，高优先级消息无法形成用户可见通知，也会增加降级风险。
+- 通知权限被关闭后，高优先级消息失去了形成用户可见通知的前提，也会增加降级风险。
 
 <!-- gracker-diagram: ch08-06-09-priority-feedback -->
 ![降级与代理按 App 实例行为判断](../../assets/diagrams/ch08/ch08-06-09-priority-feedback.png)
 
 图：单消息比较原始与交付优先级；7 天行为、代理和聚合趋势不是 dumpsys deviceidle 能直接给出的判断。
 
-`dumpsys deviceidle` 能确认设备是否处于 idle（空闲节电）状态、是否在白名单或临时豁免中，但它看到的范围到节电状态为止，单条消息的原始与交付优先级要从消息自身读取；实例级反馈与代理情况仍要结合相应聚合数据。所以我们排查高优先级降级时，先比较消息的原始优先级和交付优先级，再结合 FCM Data API 分析。
+`dumpsys deviceidle` 能确认设备是否处于 idle（空闲节电）状态、是否在白名单或临时豁免中，但它看到的范围到节电状态为止，单条消息的原始与交付优先级要从消息自身读取。实例级反馈与代理情况仍要结合相应聚合数据。所以我们排查高优先级降级时，先比较消息的原始优先级和交付优先级，再结合 FCM Data API 分析。
 
 
 下列因素要分开统计：
@@ -199,7 +199,7 @@ v2 不再用显式 priority 选择紧急程度，改按消息意图调度。muta
 
 ## 旧回调的时间预算与后续工作
 
-进入应用侧，先看 `onMessageReceived()` 这段代码能跑多久。Firebase 文档说明它在独立工作线程调用，建议只用数秒完成处理，high 通常比 normal 稍长；固定开源 SDK 的方法注释另写应在 20 秒内完成，但把它当作可以放心占满的端到端时限或性能预算并不合适。回调里适合做的事是校验少量字段、构造通知并立即发布；如果在这里发起额外网络请求、下载图片或跑长事务，回调结束后系统可能不再保证进程继续运行，通知可能因此延迟，甚至未能发布。
+进入应用侧，我们先看 `onMessageReceived()` 这段代码能跑多久。Firebase 文档说明它在独立工作线程调用，建议只用数秒完成处理，high 通常比 normal 稍长；固定开源 SDK 的方法注释另写应在 20 秒内完成，但把它当作可以放心占满的端到端时限或性能预算并不合适。回调里适合做的事是校验少量字段、构造通知并立即发布；如果在这里发起额外网络请求、下载图片或跑长事务，回调结束后系统可能不再保证进程继续运行，通知可能因此延迟，甚至未能发布。
 
 这些后续工作按交付优先级安排：
 
@@ -213,7 +213,7 @@ v2 不再用显式 priority 选择紧急程度，改按消息意图调度。muta
 - 只为补充 App 内数据：可以先发布 payload 中已有的通知内容，再在后台同步。
 - 必须长时间运行，且工作本身符合 FGS（Foreground Service，前台服务）使用场景：评估前台服务类型、权限和后台启动豁免。
 
-Android 12（API 31）及以上、target 31+ 的后台启动 FGS 限制中，有一类豁免恰好属于交付后仍为高优先级的 FCM 消息。这项豁免持续时间很短，且只在交付优先级仍为 high 时成立，所以启动前我们要检查 `RemoteMessage.getPriority()`：若消息已经降级，调用 `startForegroundService()` 可能抛出 `ForegroundServiceStartNotAllowedException`。它也免不掉 FGS 类型、对应权限和 while-in-use 权限的限制，竞态中的启动失败要另行防范。当前限制的完整范围见 [后台启动 FGS 限制](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)。
+Android 12（API 31）及以上、target 31+ 的后台启动 FGS 限制中，有一类豁免恰好属于交付后仍为高优先级的 FCM 消息。这项豁免持续时间很短，且只在交付优先级仍为 high 时成立，所以启动前我们要检查 `RemoteMessage.getPriority()`：若消息已经降级，调用 `startForegroundService()` 可能抛出 `ForegroundServiceStartNotAllowedException`。FGS 类型、对应权限和 while-in-use 权限的限制仍然照常适用，竞态中的启动失败要另行防范。当前限制的完整范围见 [后台启动 FGS 限制](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)。
 
 <!-- gracker-diagram: ch08-06-14-fgs-not-universal -->
 ![高优先级消息只是一项后台启动 FGS 豁免](../../assets/diagrams/ch08/ch08-06-14-fgs-not-universal.png)
@@ -251,10 +251,10 @@ override fun onMessageReceived(message: RemoteMessage) {
 }
 ```
 
-这段骨架有几个细节要说明。`trace()` 指 AndroidX Tracing 的同名函数，用来在 Perfetto 中生成应用自定义区间；`buildNotificationFromPayload()` 内部不要发起网络请求，也不要从磁盘解码大图；`failureFamily()` 要把异常归入数量有限的类别。比较 `message.originalPriority` 和 `message.priority`，就能判断单条 high 消息是否被降级；三个 trace section 分别覆盖 callback 主体、通知构造，以及 Framework 预处理加同步 Binder 调用。`recordCallback()` 在外层 trace 结束后执行，整次方法因此还包含这段埋点开销——它必须短小且不抛异常。
+这段骨架有几个细节要说明。`trace()` 指 AndroidX Tracing 的同名函数，用来在 Perfetto 中生成应用自定义区间。`buildNotificationFromPayload()` 内部不要发起网络请求，也不要从磁盘解码大图；`failureFamily()` 要把异常归入数量有限的类别。比较 `message.originalPriority` 和 `message.priority`，就能判断单条 high 消息是否被降级；三个 trace section 分别覆盖 callback 主体、通知构造，以及 Framework 预处理加同步 Binder 调用。`recordCallback()` 在外层 trace 结束后执行，整次方法因此还包含这段埋点开销——它必须短小且不抛异常。
 
 <!-- gracker-diagram: ch08-06-12-callback-spans -->
-![短回调内的计时边界与埋点尾部](../../assets/diagrams/ch08/ch08-06-12-callback-spans.png)
+![短回调内的计时区间与埋点尾部](../../assets/diagrams/ch08/ch08-06-12-callback-spans.png)
 
 图：Push:notify 包括 Framework 预处理和同步 IPC；recordCallback 在外层 trace 后，整次 callback 还包括这段开销。
 
@@ -275,9 +275,9 @@ override fun onMessageReceived(message: RemoteMessage) {
 上面五步走的是通知被接受时的路径，拒绝分支也可能不抛异常而直接返回。`EnqueueNotificationRunnable` 投递到 NMS Handler 之后，队列工作就可以与 Binder 返回并行，“先返回 App、再执行队列”的顺序并无保证；通知排序、listener（通知监听器）分发和 SystemUI 内容创建，都在 `notify()` 必须等待的范围之外。因此：
 
 <!-- gracker-diagram: ed08-06-notify-handler-handoff -->
-![notify 同步边界与 NMS、SystemUI 的异步交接](../../assets/diagrams/ch08/ed08-06-notify-handler-handoff.png)
+![notify 的同步阶段与 NMS、SystemUI 的异步交接](../../assets/diagrams/ch08/ed08-06-notify-handler-handoff.png)
 
-图：App先做fixNotification、图片缩减与delivery clone/Parcel，再同步进入NMS检查。只有接受路径投递Handler；拒绝可直接正常返回或按具体错误抛异常。Enqueue处理旧记录、timeout、分组与assistant，再投递Post发布、ranking和listener分发，SystemUI另行准备与应用内容。分叉和三轨表示成功投递后队列可与Binder返回交叠的一种允许次序，无实测比例；notify不等待SystemUI完成，正常返回也不证明已接受、posted、apply或用户可见。
+图：App 先做 fixNotification、图片缩减与 delivery clone/Parcel，再同步进入 NMS 检查。只有接受路径投递 Handler；拒绝可直接正常返回或按具体错误抛异常。Enqueue 处理旧记录、timeout、分组与 assistant，再投递 Post 发布、ranking 和 listener 分发，SystemUI 另行准备与应用内容。分叉和三轨表示成功投递后队列可与 Binder 返回交叠的一种允许次序，无实测比例；notify 不等待 SystemUI 完成，正常返回也不证明已接受、posted、apply 或用户可见。
 
 - `notify_call_ms` 覆盖 Framework 预处理、对象传输、Binder 等待和 NMS 入队前检查；
 - `notify()` 很快返回，还证明不了通知已经显示；
@@ -309,7 +309,7 @@ override fun onMessageReceived(message: RemoteMessage) {
 
 图：getProgressState 只按 progress、max、indeterminate 分 NONE/ONGOING/COMPLETE；业务文字变化不保证绕过更新限速。
 
-同一份源码还限制普通包同一 user 的通知数，已发布和已入队项都计入；`getNotificationCount(pkg, userId, id, tag)` 只从已发布列表排除同 tag / ID 旧项，已入队列表仍逐项计数，普通路径上限为 50；FGS、UIJ 和部分聚合通知适用单独规则。更新速率限制和通知数量上限是两类问题，指标也要分别记录。
+同一份源码还限制普通包同一 user 的通知数，已发布和已入队项都计入。`getNotificationCount(pkg, userId, id, tag)` 只从已发布列表排除同 tag / ID 旧项，已入队列表仍逐项计数，普通路径上限为 50；FGS、UIJ 和部分聚合通知适用单独规则。更新速率限制和通知数量上限是两类问题，指标也要分别记录。
 
 
 进度或指标通知可采用以下发布策略：
@@ -339,19 +339,19 @@ override fun onMessageReceived(message: RemoteMessage) {
 
 ## RemoteViews 与 SystemUI 的真实成本
 
-通知被 NMS 接受后，SystemUI 还会处理事件、过滤排序、内容绑定、布局与绘制；下面只拆 `RemoteViews` 相关的内容创建和更新成本。标准 notification style 同样会生成 `RemoteViews`，系统模板并没有一条完全绕开它的通用捷径：[`RemoteViews.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/widget/RemoteViews.java) 保存 `ArrayList<Action> mActions`，跨进程时将其序列化进 Parcel；应用到 View 树时，再执行 inflate（创建视图）和各项 action（属性更新操作）。
+通知被 NMS 接受之后，SystemUI 还要处理事件、过滤排序、内容绑定、布局与绘制。这一节我们只拆 `RemoteViews` 相关的内容创建和更新成本。标准 notification style 同样会生成 `RemoteViews`，系统模板并没有一条完全绕开它的通用捷径：[`RemoteViews.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/widget/RemoteViews.java) 保存 `ArrayList<Action> mActions`，跨进程时将其序列化进 Parcel；应用到 View 树时，再执行 inflate（创建视图）和各项 action（属性更新操作）。
 
 <!-- gracker-diagram: ch08-06-25-remoteviews-actions -->
 ![系统模板同样可以生成 RemoteViews](../../assets/diagrams/ch08/ch08-06-25-remoteviews-actions.png)
 
 图：RemoteViews 保存布局描述与 action，跨 Binder 序列化后再创建和更新 View；系统模板不普遍绕过这套机制。
 
-SystemUI 侧的 [`NotificationRowContentBinderImpl.kt`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationRowContentBinderImpl.kt) 用 inflation executor 准备内容、资源和可异步初始化的 action，再在主线程完成应用、回调和视图接入。要注意 `RemoteViews.AsyncApplyTask.onPostExecute()` 仍会执行 action，async 并没有把所有 View 更新都移出主线程，异步失败时还可能回退到同步 apply / reapply。复用是有条件的：新旧 `RemoteViews` 的 package 与 layout ID 相同、旧视图没有禁止复用的标记时，SystemUI 可以调用 `reapplyAsync()` 复用现有 View，否则会通过 `applyAsync()` 创建新 View。
+SystemUI 侧的 [`NotificationRowContentBinderImpl.kt`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationRowContentBinderImpl.kt) 用 inflation executor 准备内容、资源和可异步初始化的 action，再在主线程完成应用、回调和视图接入。要注意 `RemoteViews.AsyncApplyTask.onPostExecute()` 仍会执行 action，也就是说主线程上仍留有一部分 View 更新，异步失败时还可能回退到同步 apply / reapply。复用是有条件的：新旧 `RemoteViews` 的 package 与 layout ID 相同、旧视图没有禁止复用的标记时，SystemUI 可以调用 `reapplyAsync()` 复用现有 View，否则会通过 `applyAsync()` 创建新 View。
 
 <!-- gracker-diagram: ch08-06-26-apply-reapply -->
 ![RemoteViews 复用仍有主线程应用工作](../../assets/diagrams/ch08/ch08-06-26-apply-reapply.png)
 
-图：包名和 layout 相同且旧描述允许复用时可 reapply；async 仍有主线程 action 与错误回退，不能等同零成本。
+图：包名和 layout 相同且旧描述允许复用时可 reapply；async 仍有主线程 action 与错误回退，复用同样有成本。
 
 性能成本主要来自这些内容特征：
 
@@ -417,7 +417,7 @@ Android 13（API 33）起，普通通知需要 `POST_NOTIFICATIONS` 运行时权
 做端到端关联时，我们用同一个 `message_trace_id`（单条消息的关联 ID）把服务端和设备事件串起来；registration token（设备注册令牌）、完整 payload 和用户消息正文不要上传。发送 FCM 请求时可额外设置不含个人信息的 analytics label 或服务端批次字段，与 BigQuery 导出或 Aggregate Delivery Data（聚合交付数据）的分组维度对齐。analytics label 要用受控的低基数值，每条消息的 trace ID 各自当成一个新 label 的做法要避免。
 
 
-聚合交付数据不能按单条 `message_trace_id` 反查设备链路。
+聚合交付数据的粒度停在批次和维度这一级，单条 `message_trace_id` 的设备链路在它里面查不到。
 
 | 阶段 | 推荐字段 | 时钟说明 |
 |---|---|---|
@@ -428,10 +428,10 @@ Android 13（API 33）起，普通通知需要 `POST_NOTIFICATIONS` 运行时权
 | SystemUI | apply / reapply、row inflation、主线程和 inflation executor 状态 | 需要 Perfetto、平台日志或 userdebug 调试版本能力 |
 | 用户行为 | impression、tap、dismiss | 必须说明事件来源和适用消息形态 |
 
-读这些数据时先分清各自说明什么：FCM BigQuery 中的 `MESSAGE_DELIVERED` 表示消息已交给设备上的 FCM SDK，离“通知已经显示”还差后半程；Aggregate Delivery Data 经过抽样和聚合，并且延迟提供，适合观察比例和趋势，单设备 trace 还得单独做；代理 notification 在普通 FCM / GA 指标中可能形成缺口，要结合 Proxy Notification Insights 查看。
+读这些数据时先分清各自说明什么。FCM BigQuery 中的 `MESSAGE_DELIVERED` 表示消息已交给设备上的 FCM SDK，离“通知已经显示”还差后半程。Aggregate Delivery Data 经过抽样和聚合，并且延迟提供，适合观察比例和趋势，单设备 trace 还得单独做。代理 notification 在普通 FCM / GA 指标中可能形成缺口，要结合 Proxy Notification Insights 查看。
 
 
-旧 AndroidConfig 的后台 notification message 不进入业务 `onMessageReceived()`，应用也就无法在消息到达时写入自定义 callback 埋点。若产品必须取得应用处理和自定义展示的证据，可以选择 data message，但应用要自行满足进程生命周期与后台执行约束；这项选择会同时影响可靠性、功耗和用户体验。
+旧 AndroidConfig 的后台 notification message 不进入业务 `onMessageReceived()`，应用也就无法在消息到达时写入自定义 callback 埋点。若产品必须取得应用处理和自定义展示的记录，可以选择 data message，但应用要自行满足进程生命周期与后台执行约束；这项选择会同时影响可靠性、功耗和用户体验。
 
 ## Perfetto 关联查询与时间窗
 
@@ -463,12 +463,12 @@ ORDER BY s.ts;
 查询按照 `slice -> thread_track -> thread -> process` 逐层关联。如果把所有 FCM slice 与所有 SystemUI `inflate` slice 直接 join（连接），就会产生笛卡尔积——每条 FCM 记录都与每条 SystemUI 记录组合，这样算出的延迟在单条事件之间没有对应关系。
 
 
-Android 17 AOSP 的 SystemUI 提供 `NotificationContentInflater.AsyncInflationTask#doInBackground` trace section，覆盖后台内容准备，后续 apply / reapply 是另一阶段；另有异步任务区间 `NotificationRowContentBinderImpl.AsyncInflationTask` 和 apply 区间，它们都不能单独作为首次用户可见或屏幕实际呈现的端点。OEM 可以改变类名、线程名和 trace 埋点。实验室排查时，我们可在同一时间窗口观察：
+Android 17 AOSP 的 SystemUI 提供 `NotificationContentInflater.AsyncInflationTask#doInBackground` trace section，覆盖后台内容准备，后续 apply / reapply 是另一阶段；另有异步任务区间 `NotificationRowContentBinderImpl.AsyncInflationTask` 和 apply 区间，单凭其中任何一个都定不了首次用户可见或屏幕实际呈现的端点。OEM 可以改变类名、线程名和 trace 埋点。实验室排查时，我们可在同一时间窗口观察：
 
 <!-- gracker-diagram: ch08-06-39-systemui-trace-coverage -->
 ![后台准备、apply 和屏幕呈现分开观测](../../assets/diagrams/ch08/ch08-06-39-systemui-trace-coverage.png)
 
-图：doInBackground 仅后台准备；其后的 apply/reapply、主线程接入和绘制另有阶段，单一区间不能证明用户已看到。
+图：doInBackground 仅后台准备；其后的 apply/reapply、主线程接入和绘制另有阶段，单看这一段还判断不了用户是否已看到。
 
 1. App 的 `Push:notify` 是否处于 Binder 等待；
 2. `system_server` 是否在 NMS 入口或 Handler 队列等待；
@@ -479,6 +479,8 @@ Android 17 AOSP 的 SystemUI 提供 `NotificationContentInflater.AsyncInflationT
 
 
 ## Android 17 平台与内核锚点
+
+需要回到源码核对时，我们按下表找各层的固定入口，并留意每一层能核对到哪里：
 
 | 层级 | 固定入口 | 能验证的边界 |
 |---|---|---|
@@ -495,6 +497,8 @@ common kernel 的 Binder 代码能解释的，是 App、NMS 与 SystemUI 之间�
 
 ## 版本边界
 
+按版本看，与这条链路有关的变化如下：
+
 | Android 版本 | 相关变化 |
 |---|---|
 | Android 12 / API 31 | 后台启动 FGS 受限；交付后仍为 high 的 FCM 消息是短暂豁免之一 |
@@ -508,9 +512,9 @@ FCM SDK、Google Play services 和 Android 平台版本要分别记录。即使�
 
 ## 小结
 
-回头看整条链路，推送性能要按责任边界分析。FCM 负责在云端接受消息并向设备传输；应用在 data message 或前台路径中处理 callback；NMS 同步完成校验和入队前工作；SystemUI 随后异步创建或复用通知内容。`notify()` 返回、FCM 记录 `MESSAGE_DELIVERED` 和用户看到通知，是三个不同事件。
+回头看整条链路，推送性能要按各段的责任来分析。FCM 负责在云端接受消息并向设备传输，应用在 data message 或前台路径中处理 callback。NMS 同步完成校验和入队前工作，SystemUI 随后异步创建或复用通知内容。`notify()` 返回、FCM 记录 `MESSAGE_DELIVERED` 和用户看到通知，是三个不同事件。
 
-Android 17 的 NMS 使用可配置的 EWMA 限制更新速率，SystemUI 支持异步 apply / reapply `RemoteViews`，`MetricStyle` 与 Live Update 则增加了系统模板和突出展示资格。要让推送稳定及时，需要发送用户可见内容、合理设置 priority、缩短 callback、合并高频更新，并按阶段保留证据；固定毫秒常量和未公开的 Play services 内部行为，都当不成可靠依据。
+NMS 用可配置的 EWMA 限制更新速率，SystemUI 支持异步 apply / reapply `RemoteViews`，`MetricStyle` 与 Live Update 则增加了系统模板和突出展示资格。要让推送稳定及时，需要发送用户可见内容、合理设置 priority、缩短 callback、合并高频更新，并按阶段留下记录；固定毫秒常量和未公开的 Play services 内部行为，都当不成可靠依据。
 
 ## 交叉引用
 
