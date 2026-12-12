@@ -94,11 +94,11 @@ last_review_finalize_at: '2026-08-25T20:23:39+08:00'
 
 # PerformanceHintManager 与 ADPF 能效验证
 
-`PerformanceHintManager` 属于 ADPF（Android Dynamic Performance Framework，Android 动态性能框架）。应用把一组周期性工作的线程、每周期目标耗时和实际耗时，作为 performance hint（性能提示） 持续上报给系统；系统据此尝试调整线程的CPU资源与调度策略，是否采用提示以及实际资源分配，决定权仍在平台和厂商手里。所以这套接口是一条向系统描述负载的通道，应用侧能做的是把负载讲清楚，手边并没有“加速开关”可按。Android 17 延续现有公开 Java 接口。完整的验证链还要覆盖 NDK（Native Development Kit，原生开发工具包）、协程线程身份、能效模式和 `PowerMonitor` 读数，我们把这些环节依次走一遍。
+`PerformanceHintManager` 属于 ADPF（Android Dynamic Performance Framework，Android 动态性能框架）。应用把一组周期性工作的线程、每周期目标耗时和实际耗时，作为 performance hint（性能提示）持续上报给系统；系统据此尝试调整线程的 CPU 资源与调度策略。提示是否被采用、资源实际怎么分，决定权仍在平台和厂商手里，所以这套接口是一条向系统描述负载的通道：应用侧能做的是把负载讲清楚，手边并没有“加速开关”可按。公开 Java 接口到 Android 17 仍是这一套，而完整的验证链还要覆盖 NDK（Native Development Kit，原生开发工具包）、协程线程身份、能效模式和 `PowerMonitor` 读数，我们把这些环节依次走一遍。
 
 ## API 版本与调用路径
 
-ADPF 的入口分 Java 和 NDK 两条线，先按 API level 看它们各自提供了什么：
+接入之前，先要弄清要用到的方法从哪个 API level 起才有。ADPF 的入口分 Java 和 NDK 两条线，我们按 API level 看它们各自提供了什么：
 
 | API level | Java | NDK |
 | ---: | --- | --- |
@@ -111,7 +111,7 @@ ADPF 的入口分 Java 和 NDK 两条线，先按 API level 看它们各自提�
 
 NDK 在 API 36 还加入了 `APerformanceHint_notifyWorkloadIncrease()`、`APerformanceHint_notifyWorkloadReset()` 和 `APerformanceHint_notifyWorkloadSpike()`，用于提示阶段性负载变化或一次高开销周期；固定周期的上报仍走 `reportActualWorkDuration()`。同一头文件把 `APerformanceHint_getPreferredUpdateRateNanos()` 标记为 API 36 起废弃，只想探测设备是否支持某类 hint 时，改用 `APerformanceHint_isFeatureSupported()` 就够了。
 
-Java 侧的一次调用要穿过大半个系统：先经 Android framework（系统框架层） 的 JNI（Java Native Interface，Java 与原生代码的接口） 进入原生客户端，再到 `HintManagerService`，最后落到 Power HAL（电源硬件抽象层）。高频的目标耗时/实际耗时更新，设备支持时可走 FMQ（Fast Message Queue，共享内存消息队列），通道没建立或中途失败时回退到 Binder 跨进程调用，所以“每帧必定一次 Binder”要看设备与通道而定。系统还会按 UID（Linux 用户 ID，通常按应用分配） 的进程状态暂停或恢复 Session；应用调用成功之后，每条数据是否被 HAL 采用，决定权在系统。
+Java 侧的一次调用要穿过大半个系统：先经 Android framework（系统框架层）的 JNI（Java Native Interface，Java 与原生代码的接口）进入原生客户端，再到 `HintManagerService`，最后落到 Power HAL（电源硬件抽象层）。高频的目标耗时/实际耗时更新，设备支持时可以走 FMQ（Fast Message Queue，共享内存消息队列），通道没建立或中途失败时回退到 Binder 跨进程调用。所以每帧更新是否各走一次 Binder，要看设备与通道而定。系统还会按 UID（Linux 用户 ID，通常按应用分配）的进程状态暂停或恢复 Session；应用调用成功之后，每条数据是否被 HAL 采用，决定权在系统。
 
 <!-- gracker-diagram: a281-01-hint-client-fmq-binder-and-hal -->
 ![ADPF上报是协作通道，不保证每帧一次Binder](../../assets/diagrams/ch25/a281-01-hint-client-fmq-binder-and-hal.png)
@@ -132,7 +132,7 @@ Java 侧的一次调用要穿过大半个系统：先经 Android framework（系
 | 输入响应、点击后首屏展示、滚动帧提交 | 不适合 | 用户感知延迟优先级高，能效提示容易带来 P95 / P99 退化 |
 | 一次性网络请求、偶发 JSON 解析 | 不适合 | 缺少稳定周期，无法持续提供有意义的目标耗时与实际耗时 |
 
-对照这张表，我们把三件事依次过一遍：这段工作能否定义周期、周期是否留有余量、线程身份是否稳定。三项全部成立，还要确认当前UID状态允许Session生效，再考虑 Power Efficiency Mode。r1 的 `isUidForeground()` 以 `procState <= PROCESS_STATE_IMPORTANT_FOREGROUND` 判断，进程进入更低重要级，Session 就会暂停。所以表里的“后台批处理”说的是业务任务的性质；普通的缓存/后台进程想用上提示，先得过进程状态这一关，WorkManager也不会因此获得额外后台额度。
+对照这张表，我们把三件事依次过一遍：这段工作能否定义周期、周期是否留有余量、线程身份是否稳定。三项全部成立，还要确认当前 UID 状态允许 Session 生效，再考虑 Power Efficiency Mode。r1 的 `isUidForeground()` 以 `procState <= PROCESS_STATE_IMPORTANT_FOREGROUND` 判断，进程进入更低重要级，Session 就会暂停。所以表里的“后台批处理”说的是业务任务的性质；普通的缓存/后台进程想用上提示，先得过进程状态这一关，WorkManager 也不会因此获得额外后台额度。
 
 
 落到具体场景：游戏帧循环通常先保证帧 deadline，Power Efficiency Mode 只适合已经确认有稳定余量的子线程，例如资源准备、后台 AI、低优先级物理预计算。后台计算更关注吞吐与能耗的平衡，较长目标耗时、固定处理批次加上能效提示，是比较典型的配置。
@@ -143,15 +143,15 @@ Java 侧的一次调用要穿过大半个系统：先经 Android framework（系
 
 各 API 的职责如下：
 
-- `createHintSession(int[] tids, long initialTargetWorkDurationNanos)`：创建会话，`tids` 是线程 ID 数组，必须属于当前进程；目标耗时必须为正；设备不支持或TID不属于应用时可返回 `null`，空线程列表或非正目标时长则抛 `IllegalArgumentException`。
-- `setThreads(int[] tids)`：替换会话的完整线程列表，不会在原列表上追加。`oneway` 指调用方发出请求后无需等待返回的单向 Binder 调用；AOSP 注释说明调用 `setThreads()` 要等返回，因此要避开高频关键路径。
+- `createHintSession(int[] tids, long initialTargetWorkDurationNanos)`：创建会话，`tids` 是线程 ID 数组，必须属于当前进程，目标耗时也必须为正。设备不支持或 TID 不属于应用时可返回 `null`；空线程列表或非正目标时长则抛 `IllegalArgumentException`。
+- `setThreads(int[] tids)`：替换会话的完整线程列表，不会在原列表上追加。`oneway` 指调用方发出请求后无需等待返回的单向 Binder 调用。AOSP 注释说明调用 `setThreads()` 要等返回，因此要避开高频关键路径。
 - `updateTargetWorkDuration(long)`：只在目标周期改变时调用，例如刷新率、处理批次大小或业务 deadline 变化。
 - `reportActualWorkDuration(long)` / `reportActualWorkDuration(WorkDuration)`：周期结束后上报实际耗时，时间基准按 `SystemClock.uptimeNanos()` 理解。
 - `close()`：释放会话；不要把 `close()` 当暂停开关，下一轮长期工作需要重新创建会话。
 
 Power Efficiency Mode 对应的公开方法是 `setPreferPowerEfficiency(boolean)`，API 参考文档标注该方法从 API 35 开始提供。AOSP `android-17.0.0_r1` 中的同名方法调用原生层 `nativeSetPreferPowerEfficiency()`，注释说明它表达“这些线程可以安全地偏向能效而不是性能”。
 
-这段代码展示固定工作线程的组织方式：在线程自身采集 TID，串行访问 Session，并在周期结束后上报实际耗时。
+固定工作线程具体怎么组织，我们直接看代码：在线程自身采集 TID，串行访问 Session，并在周期结束后上报实际耗时。
 
 ```kotlin
 @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
@@ -216,7 +216,9 @@ class PowerEfficientBatchWorker(
 }
 ```
 
-`PerformanceHintManager.Session` 不是线程安全对象。所以示例的单周期 `block` 特意为不可挂起的同步块，在固定线程上完整执行，防止协程挂起时其他周期或 `close()` 穿插；单线程调度器本身并不提供跨挂起点互斥。调用方在生命周期结束时停止提交新周期，并在 `finally` 中调用 `close()`，关闭后不再调用该实例；清理使用 `kotlinx.coroutines.NonCancellable`。长期循环仍须自行检查取消并拆成有界周期，别把工作转交到其他线程后提前返回。`finally` 仅上报正的已耗时，上报失败保留原业务异常为主异常；失败/取消/上报失败均需业务记录。
+`PerformanceHintManager.Session` 不是线程安全对象，单线程调度器本身也并不提供跨挂起点互斥。所以示例把单周期的 `block` 特意写成不可挂起的同步块，在固定线程上完整执行，以免协程挂起时其他周期或 `close()` 穿插进来。生命周期结束时由调用方负责：停止提交新周期，在 `finally` 中调用 `close()`，关闭后不再调用该实例；清理使用 `kotlinx.coroutines.NonCancellable`。
+
+长期循环仍须自行检查取消并拆成有界周期，别把工作转交到其他线程后提前返回。`finally` 仅上报正的已耗时。上报失败时，原业务异常保留为主异常；失败、取消和上报失败三种情况，都需要业务侧记录。
 
 
 多线程批处理可以登记多个 TID，前提是线程身份已经稳定。`Dispatchers.IO` 这类弹性线程池会在不同 TID 之间迁移协程，直接登记进 Session，系统收到的线程集合就会与真实负载脱节。协程迁移的细节展开在下一小节。
@@ -225,23 +227,23 @@ class PowerEfficientBatchWorker(
 
 Session 绑定的是 Linux TID（Thread ID，线程 ID），也就是 `Process.myTid()`，与 `Thread.currentThread().id` 返回的 Java 线程逻辑 ID 是两回事。`Dispatchers.Default`、`Dispatchers.IO` 和 `limitedParallelism()` 都不承诺同一协程挂起恢复后仍在同一个 TID 上。我们在某个 `suspend` 函数开头登记当前线程，恢复后却换到另一工作线程执行时，系统收到的线程集合就和真实负载分开了。
 
-适合 ADPF 的协程负载，由单线程或小规模固定 `Executor` 承载，线程启动后再采集 TID；一个周期的业务块中途不要切换协程调度器。Session 创建、`setThreads()`、目标耗时更新、实际耗时上报和 `close()`，都交给同一管理者串行执行。线程池重建时，API 31—33 的做法是关闭旧 Session 再重建；API 34+ 可以在生命周期边界完整替换线程数组，但不要每周期更新。
+适合 ADPF 的协程负载，由单线程或小规模固定 `Executor` 承载，线程启动后再采集 TID；一个周期的业务块中途不要切换协程调度器。Session 创建、`setThreads()`、目标耗时更新、实际耗时上报和 `close()`，都交给同一管理者串行执行。线程池重建时，API 31—33 的做法是关闭旧 Session 再重建；API 34+ 可以在线程池重建这类生命周期节点上完整替换线程数组，但不要每周期更新。
 
 <!-- gracker-diagram: a281-03-coroutine-tid-migration-versus-fixed-worker -->
-![Session绑定Linux TID，协程身份不能替代线程身份](../../assets/diagrams/ch25/a281-03-coroutine-tid-migration-versus-fixed-worker.png)
+![Session绑定Linux TID，协程身份与线程身份是两回事](../../assets/diagrams/ch25/a281-03-coroutine-tid-migration-versus-fixed-worker.png)
 
-图：API31–33线程池重建要关闭旧Session重建；API34+可在边界替换，不要每周期更新。
+图：API31–33线程池重建要关闭旧Session重建；API34+可在重建这类生命周期节点完整替换线程数组。
 
 API 36 的 `APerformanceHint_borrowSessionFromJava()` 让 JNI 代码借用 Java Session，省去重复创建。借用有几条规矩：关闭操作留在 Java 侧，借来的指针不要拿 `APerformanceHint_closeSession()` 去关；JNI 调用期间保持 Java 对象存活，用完立即丢弃指针，Java 会话关闭或对象死亡之后就别再访问它。线程这边理顺了，还要回头检查负载本身：稳定周期、稳定线程和可信的实际耗时测量，是套用 ADPF 的前置条件；这几样还没到位的时候，先处理并发、任务队列与生命周期。
 
 ## Power Efficiency Mode 的系统语义
 
-线程和会话都安排好之后，`setPreferPowerEfficiency(true)` 到底向系统要了什么，要看清楚。它表达的是调度偏好，具体 CPU 频点、大小核选择、GPU 频率或能耗下降比例都不在承诺里；我们提供工作目标和实际耗时，系统结合 SoC（System on Chip，片上系统） 与设备热设计决定怎么用这些提示。
+线程和会话都安排好之后，接着要看清 `setPreferPowerEfficiency(true)` 到底向系统要了什么。它表达的是调度偏好，具体 CPU 频点、大小核选择、GPU 频率或能耗下降比例都不在承诺里；我们提供工作目标和实际耗时，系统结合 SoC（System on Chip，片上系统）与设备热设计决定怎么用这些提示。
 
 发布前，我们把三个层面的限制写清楚：
 
 - API 层面：`PerformanceHintManager` 从 API 31 开始可用，`setThreads()` 的 API reference 标注 API 34，`setPreferPowerEfficiency()` 标注 API 35。编译期、运行期和小流量发布数据都要检查，单凭系统版本推断不出收益。
-- 系统层面：提示进入系统的性能提示路径后，后续行为还受 Power HAL、调度器、CPUfreq（内核 CPU 调频机制）、thermal throttling（系统因温度过高而降频） 和设备厂商策略影响。
+- 系统层面：提示进入系统的性能提示路径后，后续行为还受 Power HAL、调度器、CPUfreq（内核 CPU 调频机制）、thermal throttling（系统因温度过高而降频）和设备厂商策略影响。
 - 业务层面：节能 hint 可能拉长尾部耗时。验收时要同时看 P50 / P90 / P99 耗时、单位任务能耗和热状态。
 
 回到余量这件事：Power Efficiency Mode 允许系统利用任务 deadline 前的余量；业务没有余量时，把线程标成节能优先，可能让平均耗时看着稳定，却让 P95、P99 等尾部耗时上升。
@@ -255,7 +257,7 @@ API 36 的 `APerformanceHint_borrowSessionFromJava()` 让 JNI 代码借用 Java 
 
 能效提示有没有省下电，最后要靠读数回答。Android 15（API 35）新增的 `PowerMonitor` / `PowerMonitorReadings`，让应用读到设备提供的累计能耗：一个 `PowerMonitor` 表示一个功耗监测项，可以是直接测量的电源轨，也可以是系统建模的能耗消费者。两个入口都是异步方法，`getSupportedPowerMonitors(executor, callback)` 返回支持列表，`getPowerMonitorReadings(monitors, executor, outcomeReceiver)` 返回指定监测项的读数。回调执行器可以传 `null`，但那样回调线程就由实现挑选，所以我们一般在自己的应用代码里传入指定的执行器。
 
-AOSP `android-17.0.0_r1` 里，`SystemHealthManager.getSupportedPowerMonitors()` 的注释把监测项分成两类：一类是 ODPM（On-Device Power Rails Monitor，设备电源轨监测器）的原始电源轨，另一类是 modeled energy consumer（通过模型估算的子系统能耗消费者）。这类 consumer 可能由模型推导，也可能由多个硬件读数组合而来，所以只看类型，我们还分不出哪些是独立实测。设备缺少 ODPM 支持时，公开 API 允许返回空列表；`getPowerMonitorReadings()` 经 `PowerStatsService` 取指定监测项的累计读数，监测项不受支持时由 `onError()` 送回 `IllegalArgumentException`。
+AOSP `android-17.0.0_r1` 里，`SystemHealthManager.getSupportedPowerMonitors()` 的注释把监测项分成两类：一类是 ODPM（On-Device Power Rails Monitor，设备电源轨监测器）的原始电源轨，另一类是 modeled energy consumer（通过模型估算的子系统能耗消费者）。这类 consumer 可能由模型推导，也可能由多个硬件读数组合而来，所以只看类型，我们还分不出哪些是独立实测。两种情况要留意：设备缺少 ODPM 支持时，公开 API 允许返回空列表；`getPowerMonitorReadings()` 经 `PowerStatsService` 取指定监测项的累计读数，监测项不受支持时由 `onError()` 送回 `IllegalArgumentException`。
 
 `PowerMonitor` 的类型分两类：
 
@@ -275,7 +277,7 @@ AOSP `android-17.0.0_r1` 里，`SystemHealthManager.getSupportedPowerMonitors()`
 普通路径与精细路径在返回累计值前都会经过 `IntervalRandomNoiseGenerator`，以降低公开读数在时间和数值上的精度。在 r1 中，下界为 `max(上一次原始读数, 当前原始读数 - 10_000_000 μWs)`，系统在该下界与当前读数之间返回按 UID 稳定的随机值；`10_000_000 μWs` 等于 `10 J`。下一次底层刷新前，同一 UID 会得到同一个扰动样本。公开读数适合较长实验窗口和重复对照，一次短任务的前后差值达不到精密能量计的精度。
 
 
-两次快照要来自同一次开机、同一组监测项，这一步得由调用方先保证，跨重启组合这个纯函数只能识别出一部分。它负责的是后一半：检查采样时刻、有效值和单调性后计算累计值差；同一缓存快照、不可用读数或累计值回退都会返回空结果。
+两次快照要来自同一次开机、同一组监测项，这一步得由调用方先保证；跨重启拼出来的组合，这个纯函数只能识别出一部分。它负责的是后一半：检查采样时刻、有效值和单调性后计算累计值差；同一缓存快照、不可用读数或累计值回退都会返回空结果。
 
 ```kotlin
 data class PowerWindowDelta(
@@ -328,7 +330,7 @@ fun calculatePowerWindowDeltas(
 
 `PowerMonitor` 给的是数字，我们还需要一条时间线把提示窗口和能耗对上，这就是 Perfetto 电源轨的作用。两条路径都依赖设备提供的功耗统计能力。按 Perfetto 文档的说法，电源轨计数器（随时间记录累计能量的序列）是否存在、分辨率多高，都取决于设备厂商；平台通过 Android `IPowerStats` HAL 轮询数据。
 
-最小采集配置用 Perfetto 的 `android.power` 数据源，并在 `android_power_config` 中打开 `collect_power_rails`；再配上 CPU 频率、`sched`（内核线程调度事件） 调度事件和自定义 trace marker（跟踪标记），我们才能把能效提示窗口、线程运行、频率变化和电源轨能耗放进同一条时间线。
+最小采集配置用 Perfetto 的 `android.power` 数据源，并在 `android_power_config` 中打开 `collect_power_rails`；再配上 CPU 频率、`sched`（内核线程调度事件）和自定义 trace marker（跟踪标记），我们才能把能效提示窗口、线程运行、频率变化和电源轨能耗放进同一条时间线。
 
 ```protobuf
 buffers: {
@@ -361,7 +363,7 @@ data_sources: {
 
 这份配置保证的只是发起采集请求；设备是否真提供电源轨数据，要看厂商实现。拿到 trace 后，我们先确认电源轨轨道存在，再把 `Trace.beginSection("pe_batch_cycle")` 标记的工作窗口与 CPU 频率、线程状态和热状态对齐。只看电池百分比或单次电流值的话，充电状态、屏幕亮度、网络波动和后台任务的影响都混在里面。
 
-开发阶段再执行 `adb shell dumpsys performance_hint`，核对 Session 的 PID（Process ID，进程 ID）、UID、TID、目标耗时、`AllowedByProcState`、`ForcePaused`、`PowerEfficient` 和设备能力。Perfetto 里的 `ADPF Session <id> target duration`、`actual duration`、TID 与 mode counter（模式计数轨道） 轨道，用来确认提示数据已经进入客户端路径，随后与调度事件、频率、超时和热状态对齐。
+开发阶段再执行 `adb shell dumpsys performance_hint`，核对 Session 的 PID（Process ID，进程 ID）、UID、TID、目标耗时、`AllowedByProcState`、`ForcePaused`、`PowerEfficient` 和设备能力。Perfetto 里的 `ADPF Session <id> target duration`、`actual duration`、TID 与 mode counter（模式计数轨道），用来确认提示数据已经进入客户端路径，随后与调度事件、频率、超时和热状态对齐。
 
 后面的源码追踪会反复提到 statsd 和 atom：statsd 是 Android 的系统统计服务，atom 是其中一种结构化记录类型。ADPF atom 属于系统遥测，留给系统统计用；应用在开发阶段查自己的会话状态，走的还是 `adb shell dumpsys performance_hint`。
 
@@ -400,7 +402,7 @@ data_sources: {
 
 ## 小流量发布与指标设计
 
-到了线上小流量阶段，`PowerMonitor` 的角色要降下来：它是异步读数 API，返回累计能耗，设备支持度也不一致，承担不了高频采样。线上只把能效提示作为实验变量，采集轻量业务指标，差异的解释工作交回实验室的电源轨数据。
+到了线上小流量阶段，我们要把 `PowerMonitor` 的角色降下来：它是异步读数 API，返回累计能耗，设备支持度也不一致，承担不了高频采样。线上只把能效提示作为实验变量，采集轻量业务指标，差异的解释工作交回实验室的电源轨数据。
 
 每个实验样本至少记录这些字段：
 
@@ -410,13 +412,13 @@ data_sources: {
 - 资源指标：CPU 时间、线程运行时间、任务排队时间、后台执行约束命中情况。
 - 实验标签：实验批次、配置版本、关闭原因、需要排除的设备型号列表。
 
-发布策略按“耗时不退化，再看能耗收益”执行。尾部耗时或失败率一旦退化，先关闭能效提示；平均能耗的收益，排在用户可感知路径后面。
+发布策略上，我们按“耗时不退化，再看能耗收益”执行。尾部耗时或失败率一旦退化，先关闭能效提示；平均能耗的收益，排在用户可感知路径后面。
 
-## OEM（Original Equipment Manufacturer，设备厂商） 差异与降级策略
+## OEM（Original Equipment Manufacturer，设备厂商）差异与降级策略
 
-`PowerMonitor` 与 Perfetto 电源轨的可用性都取决于设备厂商实现：设备可能返回空监测项列表，也可能只提供少量建模能耗消费者；同名电源轨在不同设备上对应的硬件范围也可能不同。`PowerMonitor` 源码还说明监测项索引跨重启未必稳定，这个索引别持久化。
+换一台设备，前面的验证方法可能就要跟着变，因为 `PowerMonitor` 与 Perfetto 电源轨的可用性都取决于设备厂商实现。设备可能返回空监测项列表，也可能只提供少量建模能耗消费者；同名电源轨在不同设备上对应的硬件范围也可能不同。`PowerMonitor` 源码还说明监测项索引跨重启未必稳定，这个索引别持久化。
 
-降级策略按三档处理：
+降级策略我们按三档处理：
 
 | 设备能力 | 可用验证方式 | 可得结论 |
 | --- | --- | --- |
@@ -428,9 +430,9 @@ Power Efficiency Mode 的开关同样要按设备型号来。小流量实验中�
 
 ## 配合 Thermal API 调整长期任务
 
-长期任务还有热状态这条线。Power Efficiency Mode 和 Thermal API 处理同一类长期负载问题的两个阶段：前者在任务开始时表达能效偏好，后者在设备热状态变化时调整策略。`PowerManager.addThermalStatusListener()` 监听热状态变化，`getCurrentThermalStatus()` 读取当前状态；热管理机制详见 5.2 节与 11.2 节。
+长期任务还有热状态这条线。Power Efficiency Mode 和 Thermal API 管的是同一类长期负载问题的两个阶段：前者在任务开始时表达能效偏好，后者在设备热状态变化时调整策略。`PowerManager.addThermalStatusListener()` 监听热状态变化，`getCurrentThermalStatus()` 读取当前状态；热管理机制详见 5.2 节与 11.2 节。
 
-任务策略可以按热状态分层：
+任务策略我们可以按热状态分层：
 
 - 常温：按实验得到的目标耗时与批次大小执行，开启 `setPreferPowerEfficiency(true)`。
 - 轻度升温：增大批次间隔或降低并发线程数，保留任务吞吐。
@@ -450,7 +452,7 @@ Power Efficiency Mode 的开关同样要按设备型号来。小流量实验中�
 
 ### 误区二：把输入和渲染线程也标成节能优先
 
-输入线程、主线程、RenderThread、音视频低延迟线程一般不适合默认节能优先。它们对尾部延迟更敏感，误用这类提示会增加用户可感知的卡顿或响应延迟。图形、游戏和相机相关周期任务如果要接入，应先按 5.4 节和这里的 Session 规则验证线程身份。
+输入线程、主线程、RenderThread、音视频低延迟线程一般不适合默认节能优先。它们对尾部延迟更敏感，误用这类提示会增加用户可感知的卡顿或响应延迟。图形、游戏和相机相关周期任务如果要接入，我们应先按 5.4 节和这里的 Session 规则验证线程身份。
 
 ### 误区三：PowerMonitor 的电源轨名称能跨设备对比
 
@@ -472,8 +474,8 @@ Perfetto 文档说明，电池计数器在 USB 插电时会反映充电电流，
 
 系统通过 `HintManagerService` 统一管理所有 ADPF 会话，职责有三：
 
-- **会话生命周期管理**：维护 UID → Binder token（会话句柄） → Session 的映射，处理会话的创建、更新和清理。
-- **CPU/GPU headroom 查询**：headroom 表示当前还可分配的计算能力余量。`SystemHealthManager` 通过 `IHintManager` 转发到 Power HAL 的 `getCpuHeadroom()` / `getGpuHeadroom()`；Java API 在支持时返回0–100的有效值，暂时无数据可返回 `Float.NaN`，0表示没有更多可分配资源；设备不支持则抛 `UnsupportedOperationException`，CPU参数、TID归属或亲和性不符合契约也各有对应的异常，读的时候要把这些异常和 `Float.NaN` 分开看。HAL 的 `CpuHeadroomResult` / `GpuHeadroomResult` 也只暴露 `globalHeadroom`，负载、温度或频率明细一概没有。
+- **会话生命周期管理**：维护 UID → Binder token（会话句柄）→ Session 的映射，处理会话的创建、更新和清理。
+- **CPU/GPU headroom 查询**：headroom 表示当前还可分配的计算能力余量。`SystemHealthManager` 通过 `IHintManager` 转发到 Power HAL 的 `getCpuHeadroom()` / `getGpuHeadroom()`。Java API 在支持时返回 0–100 的有效值，暂时无数据可返回 `Float.NaN`，0 表示没有更多可分配资源；设备不支持则抛 `UnsupportedOperationException`，CPU 参数、TID 归属或亲和性不符合契约也各有对应的异常，读的时候要把这些异常和 `Float.NaN` 分开看。HAL 的 `CpuHeadroomResult` / `GpuHeadroomResult` 也只暴露 `globalHeadroom`，负载、温度或频率明细一概没有。
 - **按版本选择能力**：根据 Power HAL 版本调整可用提示和调度策略。
 
 `HintManagerService` 的内部实现细节（如状态映射结构、清理间隔）会随版本变化，应以对应源码版本标签为准；引用范围不包含主开发分支特有的内部代码。
@@ -483,7 +485,7 @@ Perfetto 文档说明，电池计数器在 USB 插电时会反映充电电流，
 - Power HAL V4：基础性能提示会话支持。
 - Power HAL V5：`createHintSessionWithConfig()`、`SessionTag`、`SessionMode.POWER_EFFICIENCY` 与 `getSessionChannel()` 支持。
 - Power HAL V6：CPU/GPU headroom 查询，以及 `GRAPHICS_PIPELINE`、`AUTO_CPU`、`AUTO_GPU` SessionMode 支持。
-- Power HAL V7：加入 `AUDIO_PERFORMANCE` SessionMode；`android-17.0.0_r1` 的冻结 AIDL（Android Interface Definition Language，Android 接口定义语言） 已包含 V7。
+- Power HAL V7：加入 `AUDIO_PERFORMANCE` SessionMode；`android-17.0.0_r1` 的冻结 AIDL（Android Interface Definition Language，Android 接口定义语言）已包含 V7。
 
 ### Power HAL `ML_ACC` Boost
 
@@ -499,7 +501,7 @@ Perfetto 文档说明，电池计数器在 USB 插电时会反映充电电流，
 ML_ACC,
 ```
 
-源文件没有给 `ML_ACC` 写显式整数。HAL 与系统代码引用生成的 `Boost.ML_ACC`，从排列位置推导数值是靠不住的。应用公开 API 也不直接发送这个 boost，所以别把它当成应用侧通用的 NPU（Neural Processing Unit，神经网络处理器） 加速开关。
+源文件没有给 `ML_ACC` 写显式整数。HAL 与系统代码引用生成的 `Boost.ML_ACC`，从排列位置推导数值是靠不住的。应用公开 API 也不直接发送这个 boost，所以别把它当成应用侧通用的 NPU（Neural Processing Unit，神经网络处理器）加速开关。
 
 厂商可以在自己的受控路径中决定是否实现该类型以及如何映射到芯片策略，但 AOSP 枚举本身不承诺 CPU、GPU、NPU 频率或持续时间。
 
@@ -584,7 +586,7 @@ Power HAL V5 开始提供 `getSessionChannel()`，服务端可以通过 FMQ 传�
 
 再往 HAL 看，`IPowerStats.aidl` 是带 `@VintfStability` 的接口，定义六个方法：`getPowerEntityInfo()`、`getStateResidency()`、`getEnergyConsumerInfo()`、`getEnergyConsumed()`、`getEnergyMeterInfo()` 与 `readEnergyMeter()`。`Channel` 包含 `id`、`name`、`subsystem`；framework 只透传后两个厂商自定义字符串，不解释其含义。`EnergyMeasurement` 包含 `id`、`timestampMs`、`durationMs`、`energyUWs`，其中时间使用 `CLOCK_BOOTTIME`，能量单位是 μWs。
 
-DeviceConfig（系统动态配置） 里的 `battery_stats/power_monitor_api_enabled` 由监听器动态刷新：值一变，服务清空监测项列表和两组状态缓存；关闭后返回空列表。它是系统侧控制项，留给系统用，应用侧没有对应的公开发布开关。
+DeviceConfig（系统动态配置）里的 `battery_stats/power_monitor_api_enabled` 由监听器动态刷新：值一变，服务清空监测项列表和两组状态缓存；关闭后返回空列表。它是系统侧控制项，留给系统用，应用侧没有对应的公开发布开关。
 
 对应用和实验平台有四个直接影响：
 
@@ -614,7 +616,7 @@ DeviceConfig（系统动态配置） 里的 `battery_stats/power_monitor_api_ena
 
 ## 全文小结
 
-ADPF Power Efficiency Mode 做的事，是把长期周期任务的 deadline 余量告诉系统：`setPreferPowerEfficiency(true)` 表达偏好，`PowerMonitorReadings` 和 Perfetto 电源轨验证能耗，小流量实验盯着尾部耗时和失败率。稳定线程、稳定周期和能耗数据凑齐之前，把启用该模式写成优化结论为时过早。
+ADPF Power Efficiency Mode 做的事，是把长期周期任务的 deadline 余量告诉系统：`setPreferPowerEfficiency(true)` 表达偏好，`PowerMonitorReadings` 和 Perfetto 电源轨验证能耗，小流量实验里我们盯着尾部耗时和失败率。稳定线程、稳定周期和能耗数据凑齐之前，把启用该模式写成优化结论为时过早。
 
 ## 参考资料
 
