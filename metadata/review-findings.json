@@ -19053,6 +19053,21 @@
       "summary": "KOOM 固定版本遗漏 Android 12 与 Android 15 已知兼容性警告",
       "type": "missing-upstream-compatibility-warning",
       "updated_at": "2026-12-12T22:18:44.544601+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-12T22:48:20.334604+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261212-223005-cn-rewrite-b64e5fb68385808c",
+      "details": "第六轮 cn-rewrite（20261212-223005-cn-rewrite-b64e5fb68385808c）后的结构下限：最差 H2「栈展开、Build ID 与符号解析」regloss=3（CFA、FDE、signal frame 各两次不同解释）+ 1 处 CFI 限制句的 counted 否定（此前 GPT 审查已判定转正面易强化限定，保留），另一 H2「Native Crash 现场、采集与治理」regloss=2（LTO、MTE）+ FORTIFY 括注内“边界强化检查”1 处 + JNI 边界技术用法 3 处。compare 要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。位置（改写后行号）：ARM EHABI: L269（ARM 异常处理 ABI） / L599（32 位 ARM 的异常处理 ABI）; CFA: L670（Canonical Frame Address，帧的基准地址） / L671（Canonical Frame Address，当前调用帧的稳定参考地址）; DWARF CFI: L269（Call Frame Information，调用帧信息） / L599（Call Frame Information，调用帧恢复规则，通常位于  或 ）; FDE: L669（Frame Description Entry，一段地址范围的帧规则） / L680（Frame Description Entry，描述一段指令地址范围的帧规则）; LTO: L291（链接时优化） / L364（Link Time Optimization，链接时优化）; MTE: L136（Memory Tagging Extension，内存标记扩展） / L197（Memory Tagging Extension，内存标签扩展）; fdsan: L403（文件描述符生命周期检查） / L922（文件描述符误用检测）; signal frame: L677（信号处理保存的栈帧） / L1063（内核和运行库为信号处理保存的栈帧）。建议人工在非车道提交里处理：同一术语保留第一次出现的解释，后文重复处改为裸术语或并入同一条括注；之后最差 H2 可降到 0.3 左右并退出 rank 列表，否则该章会在每次 cooldown 后被重新选中，只换来“我们”+1。",
+      "id": "finding-b77a7dad0d43",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "同术语不同解释的 8 组重复括注被 style_lint compare 冻结，rank 分停在结构下限，改写车道无法再降，需人工合并",
+      "type": "style-gloss",
+      "updated_at": "2026-12-12T22:48:20.334604+08:00"
     }
   ],
   "schema_version": 1
