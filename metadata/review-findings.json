@@ -18873,6 +18873,9 @@
     },
     {
       "chapter": "src/part5-app/ch26-observability/06-application-exit-versioned-diagnostics.md",
+      "close_note": "已将 §26.6「退出原因与稳定性指标体系的映射」中证据包引用由 26.5 修正为 26.3（目标现行第339行）。可复核文档证据：src/SUMMARY.md:344-348；src/part5-app/ch26-observability/03-online-troubleshooting-diagnostic-rom.md:271-281（第278行明确包含 ApplicationExitInfo 退出记录）；05-performance-score-release-gate.md:2-4,110-112，全文无「证据包」；目标现行第601-610行也引用26.3。只修该交叉引用，未新增平台/API结论；状态转为 ready-for-review，等待独立复核。metadata、SUMMARY links、diff check 及范围/中文新增行检查均通过。详见 logs/rework/2026-12-12-20261212-213518-rework-5265c492-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261212-213518-rework-5265c492",
       "created_at": "2026-12-12T18:16:46.344914+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261212-180018-cn-rewrite-5265c492c2cd8378",
@@ -18881,10 +18884,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "§26.6 正文「可以补充 26.2 的 Crash 上报和 26.5 的证据包」疑为过期交叉引用：证据包模板在 26.3（### 扩展：证据包模板），26.5 是性能评分与发版质量门禁",
       "type": "wrong-crossref",
-      "updated_at": "2026-12-12T18:16:46.344914+08:00"
+      "updated_at": "2026-12-12T21:37:57.265579+08:00"
     },
     {
       "chapter": "src/part5-app/ch21-startup/09-compose-first-composition-startup.md",
