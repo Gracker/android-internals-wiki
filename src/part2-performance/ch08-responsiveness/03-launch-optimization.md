@@ -96,7 +96,7 @@ last_idle_audit_at: '2026-08-29'
 
 我们先把 Framework TTID 的终点定准：系统收到目标应用窗口的 drawn 回报。它是一个软件侧信号，GPU 完成、HWC present、面板发光是另外几件事；Perfetto / Macrobenchmark 的具体显示代理端点也需按版本核对（见 8.2）。首帧可以是完整首页、骨架屏、占位或错误页。keep condition 的作用方向要分清：用它阻止应用首帧绘制，会推迟这个端点；已绘制之后再延长退出覆盖动画，影响的是覆盖可见时长，应与 TTID 增长分开判断。
 
-TTFD（Time to Full Display，完整显示时间）由应用调用 `reportFullyDrawn()` 标记，表达“当前入口的主要内容已经可用”。这条线具体怎么算，由产品和工程团队共同定义：支持离线使用的首页，可以在本地数据显示完成后上报，无须等推荐位、广告和后台同步。应用没有上报时，测量工具可能拿不到 TTFD 结果，这时拿 TTID 顶替不了它。
+另一个终点 TTFD（Time to Full Display，完整显示时间）由应用调用 `reportFullyDrawn()` 标记，表达“当前入口的主要内容已经可用”。这条线具体怎么算，由产品和工程团队共同定义：支持离线使用的首页，可以在本地数据显示完成后上报，无须等推荐位、广告和后台同步。应用没有上报时，测量工具可能拿不到 TTFD 结果，这时拿 TTID 顶替不了它。
 
 `adb shell am start -W`、Perfetto 的 `android_startups`、Macrobenchmark 的 `StartupTimingMetric` 和 Play Android Vitals 使用的数据来源相关但不完全相同，所以分析前我们先记录工具、版本、启动类型和终点定义；跨工具的数字各自成线，拼不成一条趋势线。
 
@@ -116,7 +116,9 @@ TTFD（Time to Full Display，完整显示时间）由应用调用 `reportFullyD
 
 ### 关键路径决定总时长
 
-我们把启动任务画成 DAG（Directed Acyclic Graph，有向无环图），节点是任务，箭头是先后依赖，图中没有循环依赖。[推断：依赖模型] 只看依赖、假定资源充足且任务时长固定时，最长依赖链给出该终点的理想完成时间；真实执行还受线程亲和性、队列、CPU / I/O 争用和渲染约束影响，可能更长。所以读这张图要守住两条：任务耗时沿依赖链取最长，逐项相加得不出完成时间；静态 DAG 的最长链也只是模型推演，要拿实测启动时间来对照。下图是一个只保留实际执行依赖的简化入口，用来看首帧与完整可交互内容各自依赖哪些任务：
+我们把启动任务画成 DAG（Directed Acyclic Graph，有向无环图），节点是任务，箭头是先后依赖，图中没有循环依赖。[推断：依赖模型] 只看依赖、假定资源充足且任务时长固定时，最长依赖链给出该终点的理想完成时间；真实执行还受线程亲和性、队列、CPU / I/O 争用和渲染约束影响，可能更长。所以读这张图要守住两条：任务耗时沿依赖链取最长，逐项相加得不出完成时间；静态 DAG 的最长链也只是模型推演，要拿实测启动时间来对照。
+
+下图是一个只保留实际执行依赖的简化入口，用来看首帧与完整可交互内容各自依赖哪些任务：
 
 <!-- gracker-diagram: ch08-03-04-content-dag -->
 ![主内容依赖图与 fully drawn 门槛](../../assets/diagrams/ch08/ch08-03-04-content-dag.png)
@@ -153,14 +155,14 @@ flowchart LR
 
 ## 延迟、懒加载与异步初始化
 
-延迟、懒加载、异步这三个词经常被混着用，但它们改变的是初始化的不同属性：
+分好类、画完依赖图，每项任务还要定下来：什么时候开始、由什么触发、在哪个线程执行。延迟、懒加载、异步这三个词经常被混着用，它们各自改变的正是其中一件：
 
 - **延迟初始化**改变开始时间，例如在首帧提交后启动。
 - **懒加载**改变触发条件，例如用户进入搜索页时才创建搜索索引。
 - **异步初始化**改变执行线程或等待方式，但任务仍可能在启动时立即开始。
 
 
-还要记住一点：换了线程，任务仍可能留在关键路径上。若首帧仍必须等后台结果，换线程不会消除这条依赖；是否能与其他必需工作重叠要按实际时序判断。协程的挂起式 `await` / `join` 可释放主线程执行别的消息，和 `CountDownLatch.await()` 或阻塞锁不同，但结果未就绪仍可能阻止约定的首帧 / 完整内容。
+还有一点要记住：换了线程，任务仍可能留在关键路径上——首帧如果必须等后台结果，这条依赖就还在；它能否和其他必需工作重叠，要按实际时序判断。协程的挂起式 `await` / `join` 可以释放主线程去执行别的消息，这是它和 `CountDownLatch.await()` 或阻塞锁不同的地方；不过结果没就绪，约定的首帧 / 完整内容仍可能被挡住。
 
 <!-- gracker-diagram: ch08-03-07-suspend-blocking -->
 ![挂起等待与主线程阻塞要分开](../../assets/diagrams/ch08/ch08-03-07-suspend-blocking.png)
@@ -213,7 +215,7 @@ data class StartupTaskSpec(
 
 ### 推迟到首帧之后
 
-主线程 `post`、协程 `launch` 或生命周期回调，本身都算不上“首帧已经绘制 / 提交”的信号，任务还可能早于首帧运行。若约定“首帧后”，我们先核对实际绘制 / 提交信号及其软件端点，再安排任务；这些信号描述的是软件端点，不能替代物理 present 证据。轮到任务执行时，系统是否空闲同样没有保证；首帧后一口气提交过多任务，第二帧和输入响应照样受影响。实践上可以采用这些约束：
+主线程 `post`、协程 `launch` 或生命周期回调，本身都算不上“首帧已经绘制 / 提交”的信号，任务还可能早于首帧运行。所以约定“首帧后”时，我们先核对实际绘制 / 提交信号及其软件端点，再安排任务。这些信号描述的是软件端点，物理 present 要另外确认。任务轮到自己执行时，系统是否空闲同样没有保证；首帧后一口气提交过多任务，第二帧和输入响应照样受影响。实践上可以采用这些约束：
 
 - 按用户可见价值排序，并限制同一时刻的 CPU 与 I/O 工作量；
 - 将大任务分成带有明确检查点的小段，并允许随生命周期取消；
@@ -222,7 +224,7 @@ data class StartupTaskSpec(
 - 缓存与预取失败时允许页面走正常加载路径。
 
 
-`MessageQueue.IdleHandler` 在所属 Looper 的队列被判定 idle 时执行；r1 的实现会检查队列内容、消息时间及同步屏障等条件，到期屏障要单独判断，未必意味着“没有可执行消息所以空闲”。它观察的只是所属消息队列，CPU / 磁盘 / 全进程是否空闲一概看不到，执行时机也未必落在首帧之后或固定期限内。回调本身占用该 Looper 线程，只适合短小且可延后甚至跳过的工作。
+`MessageQueue.IdleHandler` 在所属 Looper 的队列被判定 idle 时执行；r1 的实现会检查队列内容、消息时间及同步屏障等条件，到期屏障要单独判断，未必意味着“没有可执行消息所以空闲”。它观察的只是所属消息队列，CPU / 磁盘 / 全进程是否空闲，我们从它这里看不到；执行时机也未必落在首帧之后或固定期限内。回调本身占用该 Looper 线程，只适合短小且可延后甚至跳过的工作。
 
 
 ### 按需初始化的状态机
@@ -240,7 +242,7 @@ data class StartupTaskSpec(
 
 启动期的后台工作和主线程抢的是同一份资源：CPU 时间、内存带宽、文件缓存、Binder 线程和存储队列。在 `android17-6.18-2026-06_r6` 上，调度器只负责从可运行任务中挑出下一项，哪个自定义 SDK 对 TTID 更重要，它并不知道；线程优先级、CPU 集群选择和频率，还要受系统策略影响。
 
-并发上限的确定顺序是：先看 Perfetto 中的 `sched`、`thread_state`、CPU frequency、Binder 和 I/O 轨迹，再结合设备实验和任务消耗的资源类型定数字。照 CPU 核数建同等数量的启动线程、给每个库单独建线程池，这两种捷径都容易把并发开过头。
+并发上限我们这样定：先看 Perfetto 中的 `sched`、`thread_state`、CPU frequency、Binder 和 I/O 轨迹，再结合设备实验和任务消耗的资源类型定数字。照 CPU 核数建同等数量的启动线程、给每个库单独建线程池，这两种捷径都容易把并发开过头。
 
 
 ## 多线程初始化：DAG 只是起点
@@ -249,7 +251,7 @@ data class StartupTaskSpec(
 
 ### 拓扑排序与执行器职责
 
-拓扑排序回答的是合法性问题：DAG 中存在 `A → B`，B 就要等 A 达到约定状态；两个节点之间没有依赖边，并发就是允许的。但允许并发只解决了顺序，执行器还要判断线程亲和性和资源冲突——两个互不依赖的磁盘扫描同时跑，随机 I/O 可能比顺序执行更多；两个 CPU 密集任务，也可能正好撞上主线程需要的 CPU。
+拓扑排序回答的是合法性问题：DAG 中存在 `A → B`，B 就要等 A 达到约定状态；两个节点之间没有依赖边，我们就允许它们并发。但允许并发只解决了顺序，执行器还要判断线程亲和性和资源冲突——两个互不依赖的磁盘扫描同时跑，随机 I/O 可能比顺序执行更多；两个 CPU 密集任务，也可能正好撞上主线程需要的 CPU。
 
 调度器至少应具备以下能力：
 
@@ -259,7 +261,7 @@ data class StartupTaskSpec(
 - 记录排队时间、执行时间、线程、结果和关键路径归属；
 - 支持入口条件、用户状态和进程类型过滤；
 - 让超时、取消和任务本身的停止动作保持一致；
-- 阻止失败任务被无边界地重复提交。
+- 阻止失败任务被无限重复提交。
 
 
 超时的效果取决于 API：例如协程 `withTimeout` 会取消其代码块及结构化子任务，但取消是协作式的，不保证强行终止非协作 SDK、同步 Binder 或阻塞 I/O。所以执行器必须知道任务是否支持协作式取消——也就是任务能否主动检查并响应取消信号；对不支持取消的任务，要把结果隔离起来，避免稍后写入已经销毁的页面。
@@ -271,7 +273,7 @@ data class StartupTaskSpec(
 
 ### 主线程亲和性的判断依据
 
-应按 API 的 `@MainThread` / `@UiThread`、组件所有者线程与 SDK 文档决定亲和性。依赖“当前 Looper”并不自动等于必须使用主 Looper；某些 API 可用于准备好 Looper 的其他线程，而 AsyncLayoutInflater 也只在受限条件下允许后台构造 View。把这类代码放进 worker（工作线程），少量测试可能暂时通过，随后却因 Handler、线程局部状态或回调顺序而崩溃。任务契约里 thread affinity 一栏要认真填，依据就在这里。
+我们按 API 的 `@MainThread` / `@UiThread`、组件所有者线程与 SDK 文档来决定亲和性。依赖“当前 Looper”并不自动等于必须使用主 Looper；某些 API 可用于准备好 Looper 的其他线程，而 AsyncLayoutInflater 也只在受限条件下允许后台构造 View。把这类代码放进 worker（工作线程），少量测试可能暂时通过，随后却因 Handler、线程局部状态或回调顺序而崩溃。任务契约里 thread affinity 一栏要认真填，依据就在这里。
 
 
 CPU 任务和阻塞 I/O 也要分开管理。协程的 `Dispatchers.Default` 与 `Dispatchers.IO` 调度策略不同，但 CPU、锁和 Binder 的争用仍在原地，换用协程本身消不掉。任务契约应记录调用链中的真实阻塞点，只看最外层函数是否标记为 `suspend` 是不够的。
@@ -289,7 +291,7 @@ CPU 任务和阻塞 I/O 也要分开管理。协程的 `Dispatchers.Default` 与
 
 ## Jetpack App Startup 的准确边界
 
-Jetpack App Startup 使用一个 `InitializationProvider`，读取 manifest metadata 中注册的 `Initializer`，并通过 `dependencies()` 声明依赖顺序。AndroidX `AppInitializer#doInitialize()` 会先递归完成依赖，再调用 `Initializer.create()`。
+我们接入 Jetpack App Startup 之后，是它的一个 `InitializationProvider` 在读取 manifest metadata 中注册的 `Initializer`，并通过 `dependencies()` 声明依赖顺序。AndroidX `AppInitializer#doInitialize()` 会先递归完成依赖，再调用 `Initializer.create()`。
 
 这项自动注册处理发生在 Provider 安装阶段，通常运行在应用主线程上，并且早于 `Application.onCreate()`。
 
@@ -372,7 +374,7 @@ AGP 版本和模块结构会改变中间目录。Android Studio 的 Merged Manif
 
 ## SplashScreen：控制过渡画面，不隐藏等待
 
-从 Android 12（API 31）开始，系统为冷启动和温启动提供标准 Splash，热启动通常不显示；`androidx.core:core-splashscreen` 把兼容实现带到 API 23。Splash API 本身不自动减少必要初始化和首帧工作；移除独立 Splash Activity 等迁移可以实际减少冗余生命周期 / 窗口开销，保持与退出动画也有自己的渲染成本，须分别衡量。
+从 Android 12（API 31）开始，系统为冷启动和温启动提供标准 Splash，热启动通常不显示；`androidx.core:core-splashscreen` 把兼容实现带到 API 23。Splash API 自身不会替我们减少必要初始化和首帧工作；移除独立 Splash Activity 等迁移可以实际减少冗余生命周期 / 窗口开销，保持与退出动画也有自己的渲染成本，须分别衡量。
 
 专门创建透明或全屏的 Splash Activity，会多付一次 Activity 生命周期、窗口创建和转场，通常应迁移到启动主题。Splash 颜色与首屏背景协调，退出时才不会闪色；图标和动画遵循系统的尺寸与时长规范。
 
@@ -389,7 +391,7 @@ AGP 版本和模块结构会改变中间目录。Android Studio 的 Merged Manif
 </style>
 ```
 
-还需要在 Manifest 中把 `Theme.App.Starting` 配置给启动 Activity。`postSplashScreenTheme` 负责恢复常规主题，深色模式、边到边窗口和状态栏配置也都要在这一并处理。
+还需要在 Manifest 中把 `Theme.App.Starting` 配置给启动 Activity。`postSplashScreenTheme` 负责恢复常规主题，深色模式、边到边窗口和状态栏配置也要在这里一并处理。
 
 下面的 Activity 代码展示 `installSplashScreen()` 的调用顺序，并且只读取一个已准备好的布尔状态来判断是否短暂保留 Splash：
 
@@ -424,7 +426,7 @@ override fun onCreate(savedInstanceState: Bundle?) {
 
 ### 退出动画的线程约束
 
-沿用上文 AndroidX 入口，`setOnExitAnimationListener` 得到的是 `SplashScreenViewProvider`，接管后必须在结束或取消的清理路径调用它的 `remove()`。若要衔接图标动画，AndroidX 属性名是 `iconAnimationStartMillis` / `iconAnimationDurationMillis`：API 31+ 开始值使用 epoch 毫秒，与 uptime 分属两个时钟体系，直接相减得到的是错误结果；API 31 以下图标不可动画且值为 0。剩余时间需夹到不小于零，并允许跳过。`windowSplashScreenAnimationDuration` 只承载图标时长信息，Splash 总停留时间要另作判断。退出回调里适合做的事很少，启动 SDK、同步准备首页数据都不要放在这里。
+沿用上文 AndroidX 入口，`setOnExitAnimationListener` 得到的是 `SplashScreenViewProvider`，接管后必须在结束或取消的清理路径调用它的 `remove()`。若要衔接图标动画，AndroidX 属性名是 `iconAnimationStartMillis` / `iconAnimationDurationMillis`：API 31+ 开始值使用 epoch 毫秒，与 uptime 分属两个时钟体系，直接相减得到的是错误结果；API 31 以下图标不可动画且值为 0。我们把剩余时间夹到不小于零，并允许跳过。`windowSplashScreenAnimationDuration` 只承载图标时长信息，Splash 总停留时间要另作判断。退出回调里适合做的事很少，启动 SDK、同步准备首页数据都不要放在这里。
 
 <!-- gracker-diagram: ch08-03-25-splash-exit -->
 ![AndroidX Splash 退出对象、时钟与清理](../../assets/diagrams/ch08/ch08-03-25-splash-exit.png)
@@ -464,7 +466,7 @@ override fun onCreate(savedInstanceState: Bundle?) {
     android:layout_height="wrap_content" />
 ```
 
-`ViewStub` 本身不绘制，measure 结果为零；调用 `inflate()`，或者把可见性设置为 `VISIBLE` / `INVISIBLE` 时，它会被目标布局替换，而目标布局的根要避开 `<merge>`。替换完成后，原 `ViewStub` 已从父节点移除，代码要保存新 View 的引用，或通过 `inflatedId` 查找。
+`ViewStub` 本身不绘制，measure 结果为零；调用 `inflate()`，或者把可见性设置为 `VISIBLE` / `INVISIBLE` 时，它会被目标布局替换，而目标布局的根要避开 `<merge>`。替换完成后，原 `ViewStub` 已从父节点移除，我们要保存新 View 的引用，或通过 `inflatedId` 查找。
 
 <!-- gracker-diagram: ch08-03-27-viewstub -->
 ![ViewStub 从零占位到替换子树](../../assets/diagrams/ch08/ch08-03-27-viewstub.png)
@@ -506,7 +508,9 @@ inflater.inflate(R.layout.view_filter_panel, filterContainer) {
 
 图：在默认 UI 回调中核对 Activity、请求代次与专用容器，附加一次；丢弃结果不停止后台工作。
 
-普通的 `LayoutInflater.Factory / Factory2` 设置方式和包含 Fragment 的布局不受支持；当前库提供的 `AsyncLayoutFactory` 构造入口需要单独验证适配。后台 inflate 抛出 `RuntimeException` 时会经 Handler 在 UI 线程重试；重试仍可能失败。若显式传 callback executor，回调最终在该 executor 执行，附加 View 前还须切回 UI 线程。所核对实现使用一个共享 inflate worker 和容量 10 的阻塞队列，提交调用用 `put()`，队列满时可能阻塞提交的 UI 线程；预创建的数量因此要有上限。
+普通的 `LayoutInflater.Factory / Factory2` 设置方式和包含 Fragment 的布局不受支持；当前库提供的 `AsyncLayoutFactory` 构造入口需要单独验证适配。
+
+后台 inflate 抛出 `RuntimeException` 时会经 Handler 在 UI 线程重试；重试仍可能失败。若显式传 callback executor，回调最终在该 executor 执行，附加 View 前还须切回 UI 线程。所核对实现使用一个共享 inflate worker 和容量 10 的阻塞队列，提交调用用 `put()`，队列满时可能阻塞提交的 UI 线程；预创建的数量因此要有上限。
 
 <!-- gracker-diagram: ch08-03-30-async-backpressure -->
 ![共享 inflate worker 与提交反压](../../assets/diagrams/ch08/ch08-03-30-async-backpressure.png)
@@ -517,14 +521,14 @@ inflater.inflate(R.layout.view_filter_panel, filterContainer) {
 
 ## Baseline Profile 与 Startup Profile
 
-Baseline Profile 随 release 产物发布热点类和方法规则，供 ART 对覆盖路径做运行前编译；实际何时完成依赖系统与安装渠道。API 26–27 可能在首次运行由 ProfileInstaller 写入，再等待后台编译，首次启动时未必已经拿到 AOT 收益。Startup Profile 面向 DEX 布局，让构建工具把启动期类和方法排列到更便于连续读取的位置。两者作用于不同阶段，可以同时使用。
+Baseline Profile 随 release 产物发布热点类和方法规则，供 ART 对覆盖路径做运行前编译；实际何时完成依赖系统与安装渠道。API 26–27 可能在首次运行由 ProfileInstaller 写入，再等待后台编译，首次启动时未必已经拿到 AOT 收益。Startup Profile 面向 DEX 布局，让构建工具把启动期类和方法排列到更便于连续读取的位置。两者作用于不同阶段，我们可以同时使用。
 
 
-官方资料里“代码执行从首次启动起约有三成改善”是跨样本的概述，落到单个应用的 TTID 上未必兑现三成。评估收益要回到自己关键路径中可改善的比例：布局、初始化等 CPU 路径也可能被 Baseline Profile 加速，Startup Profile 还可改善 DEX 访问布局；至于磁盘、锁、Binder、网络或显示瓶颈，Profile 并不会自动消除它们。完整的生成、打包、分发渠道和设备编译状态，见 [21.4 Baseline、Startup 与 Cloud Profile 编译优化](../../part5-app/ch21-startup/04-baseline-startup-cloud-profile.md)。
+官方资料里“代码执行从首次启动起约有三成改善”是跨样本的概述，落到单个应用的 TTID 上未必兑现三成。评估收益时，我们回到自己关键路径中可改善的比例：布局、初始化等 CPU 路径也可能被 Baseline Profile 加速，Startup Profile 还可改善 DEX 访问布局；至于磁盘、锁、Binder、网络或显示瓶颈，Profile 并不会自动消除它们。完整的生成、打包、分发渠道和设备编译状态，见 [21.4 Baseline、Startup 与 Cloud Profile 编译优化](../../part5-app/ch21-startup/04-baseline-startup-cloud-profile.md)。
 
 ### 用对照实验量化
 
-在同一台物理设备上，使用同一个 release-like APK、入口和数据状态，对比 `CompilationMode.None()` 与强制要求 Baseline Profile 的 `CompilationMode.Partial`。下面的 Macrobenchmark 展示两个实验组共用的测试结构：
+我们在同一台物理设备上，用同一个 release-like APK、入口和数据状态，对比 `CompilationMode.None()` 与强制要求 Baseline Profile 的 `CompilationMode.Partial`。下面的 Macrobenchmark 展示两个实验组共用的测试结构：
 
 ```kotlin
 @Test
@@ -551,7 +555,7 @@ private fun measureCold(mode: CompilationMode) {
 }
 ```
 
-`BaselineProfileMode.Require` 会在 Baseline Profile 安装失败或达不到要求时暴露错误，适合验收；Partial 默认 `warmupIterations = 0`，可在需要排除额外 warmup 时显式设置。None / Partial 控制的是 ART 编译状态，同一 APK 的对比没有触碰构建期 Startup Profile DEX 布局，所以这组实验量不出 Startup Profile 的单独收益。示例里的迭代次数只是示例，样本量根据设备噪声和 CI 成本确定，并检查原始分布；模拟器与宿主机共享资源，最终的启动性能结论要由物理设备给出。
+`BaselineProfileMode.Require` 会在 Baseline Profile 安装失败或达不到要求时暴露错误，适合验收；Partial 默认 `warmupIterations = 0`，可在需要排除额外 warmup 时显式设置。None / Partial 控制的是 ART 编译状态，同一 APK 的对比没有触碰构建期 Startup Profile DEX 布局，所以这组实验量不出 Startup Profile 的单独收益。示例里的迭代次数只是示意，样本量根据设备噪声和 CI 成本确定，并检查原始分布；模拟器与宿主机共享资源，最终的启动性能结论要由物理设备给出。
 
 <!-- gracker-diagram: ch08-03-32-profile-experiments -->
 ![ART 编译 A/B 与 DEX 布局 A/B 分开](../../assets/diagrams/ch08/ch08-03-32-profile-experiments.png)
@@ -715,27 +719,27 @@ adb shell am compat disable USE_NEW_MESSAGEQUEUE com.example.app
 
 下面这些判断听起来都有道理，我们逐条用前面的方法拆开验证。
 
-### “提交到后台”就算完成优化
+### “提交到后台就算完成优化”
 
 后台任务照样消耗资源；主线程还在等它的话，关键路径一点没变。优化是否成立，用依赖关系和线程状态验证。
 
-### Splash 消失得晚，首页就更稳定
+### “Splash 消失得晚，首页就更稳定”
 
 保持 Splash 会推迟应用首帧，只适合等待短暂且确定的本地前置条件，并且必须提供失败出口。
 
-### App Startup 会并行没有依赖的 Initializer
+### “App Startup 会并行没有依赖的 Initializer”
 
 AndroidX 只负责统一发现 `Initializer` 并按依赖顺序执行。自动初始化发生在 Provider 路径里，互不依赖的节点也不会自动并发。
 
-### Provider 数量减少就等于初始化耗时消失
+### “Provider 数量减少就等于初始化耗时消失”
 
 统一 Provider 减少的是组件创建和发现开销，`Initializer` 里的业务工作照样执行。实际收益用 trace 测量。
 
-### AsyncLayoutInflater 适合所有首屏布局
+### “AsyncLayoutInflater 适合所有首屏布局”
 
 它要求 View 构造过程能在后台线程安全执行，不支持包含 Fragment 的布局，失败时还会回到 UI 线程重试；首帧必须等结果的话，TTID 未必缩短。
 
-### Baseline Profile 有固定启动收益
+### “Baseline Profile 有固定启动收益”
 
 Baseline Profile 主要改善覆盖代码的编译与执行，Startup Profile 改善构建期 DEX 布局。UI / 初始化 CPU 和部分 DEX 访问也可能受益；实际收益依赖覆盖比例、编译状态与剩余等待，固定启动百分比在这里套不上。
 
