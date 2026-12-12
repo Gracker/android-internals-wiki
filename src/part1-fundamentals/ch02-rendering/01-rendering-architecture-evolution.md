@@ -3,8 +3,8 @@ title: Android 渲染架构与版本演进
 chapter: '2.1'
 section: '2.1'
 applicable_versions: Android 3.0 (API 11) - Android 17 (API 37)
-last_verified: '2026-12-10'
-last_verified_against: 'AOSP android-17.0.0_r1: View/ViewRootImpl/Choreographer/ThreadedRenderer/HardwareRenderer/BaseRecordingCanvas, HWUI RenderNode/DrawFrameTask/CanvasContext/Properties/Skia pipelines, FrameMetrics GPU duration endpoints and CanvasContext SurfaceStats/fallback, Window frame-metrics listener hardware-mode/lifetime contracts and FrameTimeline tracing fallback/drop endpoints, BufferQueue/IGraphicBufferProducer/BLASTBufferQueue, SurfaceFlinger FrontEnd/Scheduler/HWComposer/HWC2/ComposerHal/CompositionEngine Output/RenderEngine, hwcomposer2 and Composer3 DisplayCommand/PresentFence/DisplayConfiguration/VrrConfig contracts, ARR VSync/TE and presentation cadence; Android 16/17 CDD Vulkan clauses and Implement Vulkan discrepancy; kernel android17-6.18-2026-06_r6 boundary; Writer rendering_pipelines S01/S02'
+last_verified: '2026-12-12'
+last_verified_against: 'AOSP android-17.0.0_r1: View/ViewRootImpl/Choreographer/ThreadedRenderer/HardwareRenderer/BaseRecordingCanvas, HWUI RenderNode/DrawFrameTask/CanvasContext/Properties/Skia pipelines, GraphicsEnvironment ANGLE manifest eligibility and driver-choice priority, FrameMetrics GPU duration endpoints and CanvasContext SurfaceStats/fallback, Window frame-metrics listener hardware-mode/lifetime contracts and FrameTimeline tracing fallback/drop endpoints, BufferQueue/IGraphicBufferProducer/BLASTBufferQueue, SurfaceFlinger FrontEnd/Scheduler/HWComposer/HWC2/ComposerHal/CompositionEngine Output/RenderEngine, hwcomposer2 and Composer3 DisplayCommand/PresentFence/DisplayConfiguration/VrrConfig contracts, ARR VSync/TE and presentation cadence; Android 16/17 CDD Vulkan clauses and Implement Vulkan discrepancy; kernel android17-6.18-2026-06_r6 boundary; Writer rendering_pipelines S01/S02'
 confidence: medium
 sources:
 - type: official
@@ -41,6 +41,8 @@ sources:
   path: frameworks/base/libs/hwui/renderthread/CanvasContext.cpp
 - type: aosp
   path: frameworks/base/libs/hwui/Properties.cpp
+- type: aosp
+  path: frameworks/base/core/java/android/os/GraphicsEnvironment.java (android-17.0.0_r1)
 - type: aosp
   path: frameworks/base/libs/hwui/HWUIProperties.sysprop (android-17.0.0_r1)
 - type: aosp
@@ -240,9 +242,9 @@ related_chapters:
 - '2.7'
 status: ready-for-review
 last_rework_at: '2026-10-20T09:39:58+08:00'
-last_deep_review_at: '2026-12-10T12:40:38+08:00'
-last_source_verified_at: '2026-12-10'
-verification_scope_note: '2026-12-10 核对 android-17.0.0_r1 Window 的 FrameMetrics 监听硬件渲染前提、回调内对象有效期与丢报告计数，以及 FrameTimeline.cpp 的 actual 起点回退、预测失效和 dropped 结束点；对照 Perfetto 官方文档修正多 Surface 时间线覆盖承诺，补明按 Layer、Prediction type、Present Type 和 On time finish 判读。另复核 FrameMetrics 指标端点、FLAG_JANK_API 与 IGraphicBufferProducer 的 dequeue fence 契约。未作设备或 GPU 实测，历史里程碑、CDD 与 kernel 结论未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-10 核对官方 ARR 概览及 android-17.0.0_r1 Composer3 的 DisplayConfiguration、VrrConfig、DisplayCommand 契约，修正将基础 VSync 周期与内容呈现间隔混同的解释；补明同一显示模式内的解耦、非 ARR 配置边界与 Perfetto 轨道判读。复核 FrameMetrics 指标端点、不可用返回值及 Display 建议帧率、速度映射查询契约。240 Hz/120 Hz 示例来自官方文档并校验换算，未作设备、面板或 GPU 实测；其余历史里程碑、兼容条款及 kernel 结论未逐项重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-09 核对 android-17.0.0_r1 Choreographer 的一次性 VsyncCallback、Looper 线程归属、FrameData/FrameTimeline 有效期和纳秒时基，并与官方回调契约交叉核对。用保持源码类实现不变的主机 JVM 探针验证回调外访问、数组浅拷贝和对象复用，补明异步处理应在回调内复制 long 值；该探针使用依赖桩和测试输入，不代表设备调度或 GPU 实测。另核对 FrameRateVelocityPoint 阈值示例和 Perfetto FrameTimeline 覆盖限制；未重新认证其余历史里程碑、兼容条款及 kernel 结论，status 保持 ready-for-review，confidence 维持 medium。2026-12-08 核对 Android 17 FrameMetrics 的 TOTAL_DURATION、GPU_DURATION 与 DEADLINE 端点，沿 CanvasContext 的 SurfaceStats 回调及无统计回退分支追踪 GPU 完成时间，修正把 GPU_DURATION 当作硬件执行时长或工作量的解释；补明不可用指标返回 -1 与 VSyncId 的 FLAG_JANK_API 条件。另复核 Display 的建议帧率参数、当前 Display 速度映射与重新查询契约，以及 Perfetto 的 Android 12 起始版本、SurfaceView 覆盖限制和 App actual timeline 结束点。其余条目保留既有核验范围，未作全篇逐项重新认证，confidence 维持 medium。2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
+last_deep_review_at: '2026-12-12T08:42:08+08:00'
+last_source_verified_at: '2026-12-12'
+verification_scope_note: '2026-12-12 核对 android-17.0.0_r1 GraphicsEnvironment 的 manifest ANGLE 偏好分支、设备/vendor API 门槛、选择优先级及加载前提示边界，并与官方 Vulkan/ANGLE 文档交叉核对；补明 Essential Tier、低内存和 ro.vendor.api_level < 202604 仅约束该请求分支。原样提取 queryAngleChoice 及两个 helper 的主机 JVM 探针通过 14 个用例，依赖与输入使用测试桩，不代表 Android 设备、驱动加载或 GPU 实测。另复核 RenderNode 字段、DrawFrameTask 解锁时序、HWUI 默认后端、Display 速度映射及 View layer 契约；历史里程碑、CDD 和 kernel 未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-10 核对 android-17.0.0_r1 Window 的 FrameMetrics 监听硬件渲染前提、回调内对象有效期与丢报告计数，以及 FrameTimeline.cpp 的 actual 起点回退、预测失效和 dropped 结束点；对照 Perfetto 官方文档修正多 Surface 时间线覆盖承诺，补明按 Layer、Prediction type、Present Type 和 On time finish 判读。另复核 FrameMetrics 指标端点、FLAG_JANK_API 与 IGraphicBufferProducer 的 dequeue fence 契约。未作设备或 GPU 实测，历史里程碑、CDD 与 kernel 结论未全量重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-10 核对官方 ARR 概览及 android-17.0.0_r1 Composer3 的 DisplayConfiguration、VrrConfig、DisplayCommand 契约，修正将基础 VSync 周期与内容呈现间隔混同的解释；补明同一显示模式内的解耦、非 ARR 配置边界与 Perfetto 轨道判读。复核 FrameMetrics 指标端点、不可用返回值及 Display 建议帧率、速度映射查询契约。240 Hz/120 Hz 示例来自官方文档并校验换算，未作设备、面板或 GPU 实测；其余历史里程碑、兼容条款及 kernel 结论未逐项重新认证，status 保持 ready-for-review，confidence 维持 medium。2026-12-09 核对 android-17.0.0_r1 Choreographer 的一次性 VsyncCallback、Looper 线程归属、FrameData/FrameTimeline 有效期和纳秒时基，并与官方回调契约交叉核对。用保持源码类实现不变的主机 JVM 探针验证回调外访问、数组浅拷贝和对象复用，补明异步处理应在回调内复制 long 值；该探针使用依赖桩和测试输入，不代表设备调度或 GPU 实测。另核对 FrameRateVelocityPoint 阈值示例和 Perfetto FrameTimeline 覆盖限制；未重新认证其余历史里程碑、兼容条款及 kernel 结论，status 保持 ready-for-review，confidence 维持 medium。2026-12-08 核对 Android 17 FrameMetrics 的 TOTAL_DURATION、GPU_DURATION 与 DEADLINE 端点，沿 CanvasContext 的 SurfaceStats 回调及无统计回退分支追踪 GPU 完成时间，修正把 GPU_DURATION 当作硬件执行时长或工作量的解释；补明不可用指标返回 -1 与 VSyncId 的 FLAG_JANK_API 条件。另复核 Display 的建议帧率参数、当前 Display 速度映射与重新查询契约，以及 Perfetto 的 Android 12 起始版本、SurfaceView 覆盖限制和 App actual timeline 结束点。其余条目保留既有核验范围，未作全篇逐项重新认证，confidence 维持 medium。2026-10-22 核对 Android 17 的 HWC/CompositionEngine、hwcomposer2 与 Composer3 契约，区分物理/虚拟显示的 present fence、上一帧 buffer 的 release fence 和 TV 特定图像处理延迟，并修正客户端合成与 present 顺序及 presentOrValidate 适用条件。对照 Android 16/17 CDD 的 Vulkan 1.1 强制条款与 1.3 强烈推荐，移除仅据 Implement Vulkan 推导的统一 Vulkan 1.4 launch-device 保证，保留两类官方材料尚未对齐的边界。2026-10-22 依据 Android 17 BufferQueueProducer/Consumer 与 IGraphicBufferProducer 契约修正 dequeue/acquire 上限的持有方，并补明 Producer 再次写入与 Consumer 读取所需的 fence 依赖；复核 FrameMetrics 指标端点、Display 帧率映射、DrawFrameTask 同步与 AutoSingleLayer 条件，并保留官方文档对旧 Always 模式风险及 FrameTimeline 的 Android 12 起始版本和 SurfaceView 覆盖限制。2026-10-20 核验了 Android 17 的 traversal 调度、HWUI 后端属性、BLAST buffer transaction、BufferTX、AutoSingleLayer 条件、FrameTimeline 对象与 Display 帧率查询签名；历史核验覆盖 Android 5.0 的 OpenGLRenderer/RenderThread 分工及 Android 11 的 BLAST 接入分支。官方文档核对了旧 Always 模式风险和 FrameTimeline 的 SurfaceView 覆盖提示。另核对了 Android 17 FrameMetrics 指标端点与 VSyncId、ANGLE 的可选性及 prefer_angle 回退契约、Implement Vulkan 的 launch-device 条件，并用 WebGPU alpha06 发布说明及 Google Maven 实际 AAR/源码核对最低 SDK、Java Builder 迁移与文档警告。其余版本里程碑、CDD 全部兼容条款及 kernel 结论未逐项重新核验。'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part1-fundamentals/ch02-rendering/01-rendering-overview.md
@@ -1253,7 +1255,7 @@ WebGPU 出现之后，View/Compose、WebView 和现有 GLES 应用仍然走各�
 
 #### `prefer_angle` 偏好请求
 
-Android 17 起，游戏可以在 manifest 中请求优先使用 ANGLE 作为 GLES driver。下面这段配置声明的是一个偏好：
+Android 17 起，应用可以在 manifest 中请求优先使用 ANGLE 作为 GLES driver。下面以游戏应用为例，配置声明的是一个偏好：
 
 ```xml
 <application android:appCategory="game">
@@ -1263,7 +1265,11 @@ Android 17 起，游戏可以在 manifest 中请求优先使用 ANGLE 作为 GLE
 </application>
 ```
 
-平台用不了 ANGLE 时会回到厂商 GLES driver。排查问题时我们把实际 renderer/driver 记下来，manifest 只是偏好的起点。
+这项请求还有设备条件。Android 17 的 [`GraphicsEnvironment.queryAngleChoice()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java#565) 在处理这项 metadata 时，会跳过 `ro.soc.et` 为 true 的 Essential Tier 设备、被系统判为低内存的设备，以及 `ro.vendor.api_level` 小于 `202604` 的设备；该属性未设置时按 `0` 处理。因此，升级到 Android 17、GPU 支持 Vulkan，都不足以保证这项 manifest 请求会被采纳。
+
+这些限制针对 manifest 偏好分支。源码会先读取全局和按应用的驱动设置、平台 allowlist（允许名单），再按 feature flag 处理 denylist（排除名单）和游戏策略。更早的分支可能直接决定选择，不能把 manifest 请求被跳过理解为设备完全不能使用 ANGLE。
+
+排查时，先查 `ro.soc.et`、`ro.vendor.api_level` 和系统的低内存判定，再看 `GraphicsEnvironment` 的选择日志、按应用设置与平台名单。[源码还提醒](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java#886)，`ANGLE In Use` 提示发生在库加载完成前；最后还要读取当前 EGL/GLES context 的 renderer/driver，确认加载结果。平台无法使用 ANGLE 时会回退厂商 GLES driver，manifest 本身不保证选中哪个实现。
 
 #### API 37 的 frame-rate/velocity mapping
 
@@ -1358,6 +1364,7 @@ HWUI backend、Vulkan/GLES driver、GPU job（提交给 GPU 的一组工作）�
 
 - [`Choreographer.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java)：当前回调顺序、FrameData 与 FrameTimeline。
 - [`FrameMetrics.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java)、[`Window.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Window.java)：当前指标、GPU duration、deadline、VSyncId，以及监听的硬件渲染前提、对象有效期和丢报告计数。
+- [`GraphicsEnvironment.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java)：ANGLE manifest 请求的设备条件、驱动选择优先级及加载前提示边界。
 - [`Display.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Display.java)、[`FrameRateVelocityPoint.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameRateVelocityPoint.java)：ARR 查询、建议帧率与速度映射的 API 37 实现。
 - [`DrawFrameTask.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)、[`CanvasContext.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp)：UI/RenderThread 同步、绘制和 buffer 提交。
 - [`SkiaOpenGLPipeline.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp)、[`SkiaVulkanPipeline.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaVulkanPipeline.cpp)：当前 HWUI GPU backend。
