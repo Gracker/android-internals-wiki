@@ -18787,6 +18787,49 @@
       "summary": "16KB 原生库验收遗漏 GNU_RELRO 与相邻可写数据的页边界检查",
       "type": "missing-warning",
       "updated_at": "2026-12-12T10:43:20.297231+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "5.3 改为按所选 buffer 与请求的兼容性判断，补明 Consumer usage 合并、usage 位覆盖和 protected 状态一致性。android-17.0.0_r1 原样 needsReallocation 主机探针通过 1032 个测试用例；测试桩与 usage 输入不代表设备分配实测。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261212-120518-6b9d9d70",
+      "created_at": "2026-12-12T12:10:36.531582+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261212-120518-6b9d9d70",
+      "details": "5.3 将 Surface 尺寸、格式或 usage 改变合并描述为必然重新分配。android-17.0.0_r1 GraphicBuffer::needsReallocation 对 usage 检查包含关系并单独检查 USAGE_PROTECTED；其余属性匹配时，移除部分非 protected 位不必触发该判定。dequeueBuffer 还先合并 consumer usage。需按所选 buffer 和请求属性解释，避免把配置变化直接当作分配证据。",
+      "id": "finding-133b42afc9cf",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/ui/GraphicBuffer.cpp#234",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#521"
+      ],
+      "status": "fixed",
+      "summary": "BufferQueue 将 usage 变化一律解释为重新分配",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-12T12:12:34.653771+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "5.4 与 12.3 补入槽位等待、waitWhileAllocatingLocked 分配等待和实际 GraphicBuffer 分配的区分，给出 trace/调用栈观察入口；按 Android 17 源码参数顺序注明 buffer reallocation 事件 actual 打印请求值、requested 打印原 buffer 值。源码静态断言已通过，未进行设备时序实测。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261212-120518-6b9d9d70",
+      "created_at": "2026-12-12T12:10:36.625605+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261212-120518-6b9d9d70",
+      "details": "5.4 与 12.3 的 dequeue 排查只列可用槽位等待，未给出独立分配等待和新建 GraphicBuffer 的观察入口。android-17.0.0_r1 的 waitWhileAllocatingLocked 有独立 trace，buffer reallocation 事件的 actual/requested 文本标签与打印参数相反；补充观察入口时必须同时说明这一版本边界，不能让读者按标签反读新旧属性。",
+      "id": "finding-0502756f8c21",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#508",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#593",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueCore.cpp#385"
+      ],
+      "status": "fixed",
+      "summary": "dequeue 排查未区分槽位等待与分配等待",
+      "type": "diagnostic-boundary",
+      "updated_at": "2026-12-12T12:12:34.746633+08:00"
     }
   ],
   "schema_version": 1
