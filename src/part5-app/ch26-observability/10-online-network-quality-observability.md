@@ -127,7 +127,7 @@ last_rework_at: '2026-08-15T21:22:20+08:00'
 
 图：attempt 是本文端侧模型；公开回调未给所有阶段提供唯一句柄，未知归属应保留。
 
-从 dispatcher（请求调度器）排队，到 DNS、建连、安全连接、连接获取、请求发送和响应读取，这些事件都属于同一个 `Call`。事件序列并不总是一样的，要看路由情况：connect 系列事件可能因候选路由与 Fast Fallback 重复出现——Fast Fallback 会交错尝试多个地址，免得在一条迟迟建不起连接的路径上干等；`connectionAcquired` 也可能在一个 `Call` 中出现多次；反过来，连接复用时 DNS、connect 和 TLS 事件又可能缺席。
+从 dispatcher（请求调度器）排队，到 DNS、建连、安全连接、连接获取、请求发送和响应读取，这些事件都属于同一个 `Call`。事件序列并不总是一样的，要看路由情况：connect 系列事件可能因候选路由与 Fast Fallback 重复出现——Fast Fallback 会交错尝试多个地址，免得在一条迟迟建不起连接的路径上干等。`connectionAcquired` 也可能在一个 `Call` 中出现多次；反过来，连接复用时 DNS、connect 和 TLS 事件又可能缺席。
 
 所以采集器应保存带单调时间与序号的原始事件，并按回调提供的地址/代理等公共参数配对。Fast Fallback 还可能并发，只有 Call 参数的回调未必足以把某次建连归属到唯一的候选上；遇到这种情况就保留 unknown 或候选关联，别靠“最后一次开始”硬配。另外，各阶段可以嵌套、重叠，总耗时别靠分段直接相加去推；复用连接没有本次建连 attempt，也属正常。
 
@@ -136,9 +136,9 @@ last_rework_at: '2026-08-15T21:22:20+08:00'
 
 图：路由 A 失败与路由 B 成功可在时间上重叠；HTTP 发送只发生在选定连接上，回调仍需按其提供的参数配对。
 
-Cronet 这边，公开采集入口是 `org.chromium.net.RequestFinishedInfo.Listener`。本文核对的 API 工件版本为 `143.7445.0`；[`RequestFinishedInfo.Metrics`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo.Metrics) 提供请求开始、DNS、建连、SSL、发送、响应开始和请求结束时间戳，以及套接字复用、`getTtfbMs()`、总耗时和可空的传输字节数。没有发生、或者采集不到的阶段返回 `null`；复用连接时 DNS、connect 和 SSL 均为空。
+Cronet 这边，公开采集入口是 `org.chromium.net.RequestFinishedInfo.Listener`。本文核对的 API 工件版本为 `143.7445.0`。[`RequestFinishedInfo.Metrics`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo.Metrics) 提供请求开始、DNS、建连、SSL、发送、响应开始和请求结束时间戳，以及套接字复用、`getTtfbMs()`、总耗时和可空的传输字节数。没有发生、或者采集不到的阶段返回 `null`；复用连接时 DNS、connect 和 SSL 均为空。
 
-用这些时间戳时有两点要清楚。Metrics 的 Date 时间戳按请求开始时的系统时钟锚定，内部使用不倒退的时钟；请求中途校准系统时间后，后续的 Date 就可能和当时的日历时钟对不上，所以它们只在自己这个时钟域里比较，别和其他时钟域的时间戳直接相减。另外，DNS 命中本地缓存但没有复用 socket 时，Cronet 仍可给出 DNS 时间戳，所以“存在 DNS 事件”离“访问了远端 DNS”还差一步，要区分开。
+用这些时间戳时有两点要清楚。Metrics 的 Date 时间戳按请求开始时的系统时钟锚定，内部使用不倒退的时钟。请求中途校准系统时间后，后续的 Date 就可能和当时的日历时钟对不上，所以它们只在自己这个时钟域里比较，别和其他时钟域的时间戳直接相减。另外，DNS 命中本地缓存但没有复用 socket 时，Cronet 仍可给出 DNS 时间戳，所以“存在 DNS 事件”离“访问了远端 DNS”还差一步，要区分开。
 
 `getTtfbMs()` 这个名字取自 TTFB（time to first byte，收到首个响应字节前的时间），但含义要结合实现来看。API 注释将它描述为请求开始到响应头首字节的时间，将 `getResponseStart()` 描述为响应头全部收完的时刻；固定 Chromium tag `143.0.7445.0` 的 [`CronetMetrics`](https://github.com/chromium/chromium/blob/143.0.7445.0/components/cronet/android/java/src/org/chromium/net/impl/CronetMetrics.java) 却直接用 `responseStartMs - requestStartMs` 生成 `getTtfbMs()`，其 [Android 适配层](https://github.com/chromium/chromium/blob/143.0.7445.0/components/cronet/android/cronet_url_request_adapter.cc) 传入的也是 `receive_headers_end`。在这个实现中，这两个值给不出相互独立的首字节时间与响应头完成时间，响应头接收耗时也就算不出来，`getTtfbMs()` 离精确的首字节测量也有距离。事件应保留字段来源和引擎版本。
 
@@ -152,7 +152,7 @@ API `143.7445.0` 的[源码工件](https://dl.google.com/dl/android/maven2/org/c
 
 平台这边没有现成入口：AOSP `android-17.0.0_r1` 没有向 App 提供 `android.net.http.RequestFinishedInfo` 这一公共 API。Cronet 独立于平台版本发布，App 应使用 `org.chromium.net` 公共 API，并在事件中记录 Cronet 版本。覆盖面也要顾到：Cronet 看不到绕过它的 OkHttp、`HttpURLConnection` 或 Native 自研协议。
 
-自研网络库应把阶段事件纳入接口设计。下表用 observed 表示看到了阶段，not_applicable 表示已知无需发生（如确定复用连接而无建连），not_observed 表示没拿到事件且原因未知，unsupported 表示库无此能力；需要时另记采集失败/丢弃，这几种状态要和 0ms 分开记。
+自研网络库应把阶段事件纳入接口设计。我们在下表里用 observed 表示看到了阶段，not_applicable 表示已知无需发生（如确定复用连接而无建连），not_observed 表示没拿到事件且原因未知，unsupported 表示库无此能力；需要时另记采集失败/丢弃，这几种状态要和 0ms 分开记。
 
 | 字段组 | 示例字段 | 说明 |
 | --- | --- | --- |
@@ -185,11 +185,11 @@ API `143.7445.0` 的[源码工件](https://dl.google.com/dl/android/maven2/org/c
 流量层面我们用 `TrafficStats` 观察趋势，但要清楚它提供的是累计计数器，具体字段以 `android-17.0.0_r1` 的 [`TrafficStats.java`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/android-17.0.0_r1/framework-t/src/android/net/TrafficStats.java) 为准：
 
 - 计数覆盖自开机以来、所有网络接口上的网络层流量，包含 TCP 和 UDP，设备重启后归零；
-- `getUidRxBytes()` 和 `getUidTxBytes()` 聚合同一 UID（Android 为应用分配的用户标识） 下的所有进程；Android 7.0 起，普通 App 查询其他 UID 会得到 `UNSUPPORTED`；
+- `getUidRxBytes()` 和 `getUidTxBytes()` 聚合同一 UID（Android 为应用分配的用户标识）下的所有进程；Android 7.0 起，普通 App 查询其他 UID 会得到 `UNSUPPORTED`；
 - 设备不支持某项统计时也会返回 `UNSUPPORTED`，`-1` 别当有效字节数；
-- `getTotalRxBytes()` 和 `getTotalTxBytes()` 是整台设备口径，看 App 自己的流量时要换回 UID 口径。
+- `getTotalRxBytes()` 和 `getTotalTxBytes()` 统计的是整台设备的流量，看 App 自己的流量时要换回按 UID 统计。
 
-看板应保存 `boot_id`（设备本次开机的标识）或等价的开机周期标记、采集时间和前后差值，一旦发现计数变小、启动标记变化或任一端为 `UNSUPPORTED`，就舍弃该区间差值。另外 `TrafficStats.tagSocket()` 可以给 socket 计账加标签，但它只是计数器，给不出 DNS、握手和首包时间，逐请求事件还是要靠网络库。
+做看板时我们要保存 `boot_id`（设备本次开机的标识）或等价的开机周期标记、采集时间和前后差值，一旦发现计数变小、启动标记变化或任一端为 `UNSUPPORTED`，就舍弃该区间差值。另外 `TrafficStats.tagSocket()` 可以给 socket 计账加标签，但它只是计数器，给不出 DNS、握手和首包时间，逐请求事件还是要靠网络库。
 
 流量指标常用于三类分析：
 
@@ -202,7 +202,7 @@ API `143.7445.0` 的[源码工件](https://dl.google.com/dl/android/maven2/org/c
 - **故障旁证**：某个运营商请求失败率升高，同时发送字节数上升、接收字节数下降，常见原因是连接建立后响应读不到，或客户端在短时间内大量重试。
 - **上报通道健康度**：业务请求失败率升高时，监控上报自身的发送/接收量和延迟要单独看，避免把“没有上报”误读成“没有故障”。
 
-网络状态这边，`NetworkCapabilities` 描述系统当前知道的网络属性，读它时心里要有数：`NET_CAPABILITY_INTERNET` 表示网络被配置为可访问互联网，离“已经连通”还差一次实际访问；`NET_CAPABILITY_VALIDATED` 表示系统探测到公共互联网，要证明某个业务域名可达，还得看那次请求本身。Captive Portal 探测期间通常有 `INTERNET` 和 `CAPTIVE_PORTAL`，没有 `VALIDATED`。Wi-Fi、蜂窝和 VPN 都是 transport（网络承载类型）；一张网络可以同时具有多个 transport，例如 VPN 运行在 Wi-Fi 与蜂窝之上。
+网络状态这边，`NetworkCapabilities` 描述系统当前知道的网络属性，读它时心里要有数：`NET_CAPABILITY_INTERNET` 表示网络被配置为可访问互联网，离“已经连通”还差一次实际访问。`NET_CAPABILITY_VALIDATED` 表示系统探测到公共互联网，要证明某个业务域名可达，还得看那次请求本身。Captive Portal 探测期间通常有 `INTERNET` 和 `CAPTIVE_PORTAL`，没有 `VALIDATED`。Wi-Fi、蜂窝和 VPN 都是 transport（网络承载类型）。一张网络可以同时具有多个 transport，例如 VPN 运行在 Wi-Fi 与蜂窝之上。
 
 网络状态要按样本发生的时刻记录。使用 `registerDefaultNetworkCallback()` 时，Android 8.0 及以上会在 `onAvailable()` 后立即给出 `onCapabilitiesChanged()` 和 `onLinkPropertiesChanged()`，所以在 `onAvailable()` 里同步查询新网络属性会撞上竞态，我们等后两个回调到了再读。默认网络回调的 `onLost()` 同样要读准：它只说明这张网络不再是 App 的默认网络，未必已经断开。
 
@@ -213,7 +213,7 @@ API `143.7445.0` 的[源码工件](https://dl.google.com/dl/android/maven2/org/c
 
 图：快照创建后不再修改，保存 transport 集合与短期关联键；请求显式绑定时用被选网络。
 
-## Native Hook（运行时拦截本地函数调用） 与统一网络库
+## Native Hook（运行时拦截本地函数调用）与统一网络库
 
 网络监控的采集入口有四类：编译期插桩（构建时在字节码中加入观测代码）、库层回调、Native Hook 和统一网络库。其中 Native Hook 指运行时拦截本地函数调用。
 
@@ -264,9 +264,9 @@ PLT（Procedure Linkage Table，过程链接表）保存动态函数的跳转入
 | 交互式分析 | 阶段耗时分位值、错误类别、路由尝试、重试、样本覆盖率、上报丢失率 | 按需要展开设备、系统、App 版本、CDN、peer 分组、协议和场景 | 确定故障范围和触发条件 |
 | 离线复盘 | 长尾分布、失败样本聚类、版本对比、地域或网络分组趋势 | 受权限控制的明细与聚合数据，过滤低样本噪声 | 修复验证、容量规划、规则调整 |
 
-实时告警不展开取值种类很多的高基数字段。每个分位值与错误率都要同时展示样本数、采样率、覆盖率和数据新鲜度——低样本量下 P90/P99（90/99 分位值）的波动，离“用户体验突变”还隔着一个样本量的问题。还有一类系统性盲区要单独盯：客户端网络故障会连带阻断遥测上传，“已收到的失败率”因此存在幸存者偏差，连上报都发不出去的失败用户，自然没有进入统计。所以接入层请求量下降、客户端待上传队列增长、上传延迟升高和预计样本缺口，要放在同一组报警里。
+做实时告警时，我们不展开取值种类很多的高基数字段。每个分位值与错误率都要同时展示样本数、采样率、覆盖率和数据新鲜度——低样本量下 P90/P99（90/99 分位值）的波动，离“用户体验突变”还隔着一个样本量的问题。还有一类系统性盲区要单独盯：客户端网络故障会连带阻断遥测上传，“已收到的失败率”因此存在幸存者偏差，连上报都发不出去的失败用户，自然没有进入统计。所以接入层请求量下降、客户端待上传队列增长、上传延迟升高和预计样本缺口，要放在同一组报警里。
 
-尾延迟是少量最慢请求形成的分布尾部，要结合阶段分布来看。DNS 长尾指向解析、调度和网络切换；connect 长尾指向候选路由、可达性、CDN 和防火墙；TTFB 同时包含客户端到入口的传输、入口排队与服务端处理，要归因到服务端，就得把另外两段一起带上；响应体读取阶段（body）的长尾还会受响应大小、网络路径吞吐和应用读取速度影响。指标帮我们缩小检索范围，结论仍要靠客户端事件、接入层日志和服务端 span 相互验证。
+尾延迟是少量最慢请求形成的分布尾部，要结合阶段分布来看。DNS 长尾指向解析、调度和网络切换；connect 长尾指向候选路由、可达性、CDN 和防火墙。TTFB 同时包含客户端到入口的传输、入口排队与服务端处理，要归因到服务端，就得把另外两段一起带上。响应体读取阶段（body）的长尾还会受响应大小、网络路径吞吐和应用读取速度影响。指标帮我们缩小检索范围，结论仍要靠客户端事件、接入层日志和服务端 span 相互验证。
 
 ## 规则与时间序列报警的分工
 
@@ -302,7 +302,7 @@ PLT（Procedure Linkage Table，过程链接表）保存动态函数的跳转入
 
 Wi-Fi 排障时我们先想清楚能看到什么：应用侧从普通公开 API 拿不到 Wi-Fi 射频、AP（无线接入点）拥塞和运营商内部路由的完整事实，但可以使用系统能力缩小检索范围。`NET_CAPABILITY_VALIDATED` 只说明系统探针在最近一次判断中访问了公共互联网，App 的业务域名、证书链、代理路径或当前时刻是否可用，还要靠那次请求自己验证；`CAPTIVE_PORTAL=true` 且 `VALIDATED=false` 是门户登录的重要旁证，但业务错误还可能有其他原因。
 
-Wi-Fi 也不要默认标记为“不计费”或“比蜂窝快”，应分别读取 `NOT_METERED` 和系统给出的带宽估计，估计值当作提示而非实测吞吐。VPN 网络还可能同时带有 VPN、Wi-Fi 和蜂窝承载类型，数据模型应保存集合，不要用单值枚举覆盖信息。
+Wi-Fi 也不要默认标记为“不计费”或“比蜂窝快”，应分别读取 `NOT_METERED` 和系统给出的带宽估计，估计值当作提示而非实测吞吐。VPN 网络还可能同时带有 VPN、Wi-Fi 和蜂窝承载类型，数据模型应保存集合，让每个承载类型都保留下来。
 
 系统和厂商的网络选择策略会在会话内切换默认网络，所以网络快照应绑定到 `request_id`/`attempt_id`。一个典型场景：请求 A 在旧默认网络失败，请求 B 切换后成功，这两条样本来自不同的网络，聚合成同一网络的自动恢复就错了。默认网络回调的 `onLost()` 只代表网络失去默认地位；若业务显式绑定了其他 `Network`，就必须使用该请求选中的网络快照，全局默认快照用不上。
 
