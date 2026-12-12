@@ -154,7 +154,9 @@ init 会用 `ro.boottime.<service-name>` 记录 service 第一次启动的 `CLOC
 
 ## bootanalyze：它读什么，输出什么
 
-分段这一步我们用 bootanalyze。它位于 system/extras/boottime_tools/bootanalyze/，把匹配到的日志事件、日志内耗时和 boottime property 整理成观测点。用它做分段时，有三件事会影响输出：事件缺失、日志时钟变化和产品正则漂移；产品的启动终点由自己的指标定义，默认事件名只描述工具的采集条件。目录中各文件的角色如下：
+分段这一步我们用 bootanalyze。它位于 system/extras/boottime_tools/bootanalyze/，把匹配到的日志事件、日志内耗时和 boottime property 整理成观测点。用它做分段时，有三件事会影响输出：事件缺失、日志时钟变化和产品正则漂移。
+
+另外，产品的启动终点由自己的指标定义，默认事件名只描述工具的采集条件。目录中各文件的角色如下：
 
 | 文件 | 作用 |
 |---|---|
@@ -166,7 +168,9 @@ init 会用 `ro.boottime.<service-name>` 记录 service 第一次启动的 `CLOC
 
 ### README 与 r1 脚本的漂移
 
-用这个工具之前，我们先要知道 README 和 r1 脚本之间存在漂移：README 仍写 Python 2.7，r1 bootanalyze.py 的 shebang 已是 #!/usr/bin/python3，README 展示的 stop_event 字段也没有被脚本读取。决定采集何时结束的是停止条件：默认 logcat 采集要等齐 BootComplete 和 LauncherStart，默认配置里前者匹配 Starting phase 1000，后者匹配 HOME activity 的启动请求；这两个停止条件与桌面首帧、首次可交互是不同的里程碑。选项可以增加 FsStat、CarWatchdog、LoginEnd 或 LauncherShown 条件。dmesg 采集另采用“任一停止事件到达即停”的模式，所以两条采集流要分别配置停止条件。
+用这个工具之前，我们先要知道 README 和 r1 脚本之间存在漂移：README 仍写 Python 2.7，r1 bootanalyze.py 的 shebang 已是 #!/usr/bin/python3，README 展示的 stop_event 字段也没有被脚本读取。
+
+脚本这边，决定采集何时结束的是停止条件。logcat 这一路默认要等齐 BootComplete 和 LauncherStart：默认配置里，前者匹配 Starting phase 1000，后者匹配 HOME activity 的启动请求。这两个停止条件与桌面首帧、首次可交互是不同的里程碑。选项可以增加 FsStat、CarWatchdog、LoginEnd 或 LauncherShown 条件。dmesg 采集另采用“任一停止事件到达即停”的模式，所以两条采集流要分别配置停止条件。
 
 由此带来两个工程上要注意的点：
 
@@ -175,7 +179,7 @@ init 会用 `ro.boottime.<service-name>` 记录 service 第一次启动的 `CLOC
 
 ### `events` 与 `timings` 的区别
 
-输出里的 events 和 timings 属于两类观测。events 提取匹配日志中的时间点，一般重复事件以 _1、_2 等后缀保留；Zygote 相关事件另有 PID 与覆盖规则，保留几条要按事件类型看。timings 则从一条日志提取子阶段名和耗时，正则必须提供 name 与 time 命名捕获组。generate_timing_points 会给重名耗时追加 #1、#2，把 _secs 项换算成毫秒；它按真值过滤，所以 0 ms 项会被省略。
+输出里的 events 和 timings 属于两类观测，我们分开看。events 提取的是匹配日志中的时间点；一般重复事件以 _1、_2 等后缀保留，Zygote 相关事件另有 PID 与覆盖规则，保留几条要按事件类型看。timings 则是从一条日志里提取子阶段名和耗时，这就要求正则提供 name 与 time 命名捕获组。generate_timing_points 会给重名耗时追加 #1、#2，把 _secs 项换算成毫秒；它按真值过滤，所以 0 ms 项会被省略。
 
 下面的配置用于解析 SystemServer 的 `took to complete` 日志：
 
@@ -205,32 +209,40 @@ system/extras/boottime_tools/bootanalyze/bootanalyze.sh -a
 
 `CONFIG_YMAL` 是源码里已经固化的拼写，照抄即可，写成 `CONFIG_YAML` 脚本就找不到配置。工具需要一台能执行 `su` 的测试设备，适合允许调试和 root 的 userdebug/eng 构建及实验室环境。
 
-还有一处要留意：r1 wrapper 会无条件尝试 touch /data/bootchart/enabled，而这条命令没有套 su，adb shell 权限不足时可能失败，wrapper 也不检查这一步的返回值；-b 只控制后续 bootchart 处理。bootchart 是按进程展示 CPU 与 I/O 活动的启动时间线，做低扰动基线时，我们要么评估开启它的影响，要么直接调用 `bootanalyze.py` 并自行管理采集开关。实验结束后要清理 `/data/bootchart/enabled`，避免后续每次重启继续采集。
+还有一处要留意：r1 wrapper 会无条件尝试 touch /data/bootchart/enabled，而这条命令没有套 su，adb shell 权限不足时可能失败，wrapper 也不检查这一步的返回值；-b 只控制后续 bootchart 处理。
+
+bootchart 是按进程展示 CPU 与 I/O 活动的启动时间线。做低扰动基线时，我们要么评估开启它的影响，要么直接调用 `bootanalyze.py` 并自行管理采集开关。实验结束后要清理 `/data/bootchart/enabled`，避免后续每次重启继续采集。
 
 wrapper 在每轮之间固定等待 20 秒；这段时间算不上统一的设备温度、关机静置或缓存控制。脚本返回成功后，我们仍要逐轮核对有效数据和全部必要终点：LOOPS=10 只说明跑满十轮，有效的 first-interactive 样本要按终点逐轮清点。
 
 
 ### 时间修正
 
-启动早期 logcat 的日期时间可能被校时，工具对这一点有默认修正。默认 correction 正则只匹配非负 diff：脚本取该事件中的 delta，调整时间不晚于校时事件的 logcat 观测点，再用 logcat 和 dmesg 里都出现的共同事件作锚点，估算两边时钟的偏移；这些共同事件优先用 dmesg 时间，其余事件再按偏移换算。
+启动早期 logcat 的日期时间可能被校时，工具对这一点有默认修正。默认 correction 正则只匹配非负 diff：脚本取该事件中的 delta，调整时间不晚于校时事件的 logcat 观测点。然后用 logcat 和 dmesg 里都出现的共同事件作参照，估算两边时钟的偏移；这些共同事件优先用 dmesg 时间，其余事件再按偏移换算。
 
-这里有一处要我们自己复核：默认配置还可能把 phase 1000 的日志与 sys.boot_completed Action 配成一对，而两者之间有先后间隔，偏移应结合 second-stage 这类共同事件再核对一遍；遇到负向或多次校时，按实际日志单独处理。一轮采样要形成有效结果，前提是凑齐必要的锚点。dmesg 与 wall clock 的原值要经换算规则对齐后再使用，报告里保留原始时间、换算规则，以及哪些点缺了。
+这里有一处要我们自己复核：默认配置还可能把 phase 1000 的日志与 sys.boot_completed Action 配成一对，而两者之间有先后间隔，偏移应结合 second-stage 这类共同事件再核对一遍；遇到负向或多次校时，按实际日志单独处理。
+
+一轮采样要形成有效结果，前提是凑齐必要的共同事件。dmesg 与 wall clock 的原值，我们要经换算规则对齐后再使用；报告里保留原始时间、换算规则，以及哪些点缺了。
 
 <!-- gracker-diagram: ch18-06-08-clock-align -->
 ![日志校时和跨源对齐保留近似与缺点](../../assets/diagrams/ch18/ch18-06-08-clock-align.png)
 
-图：先修正配置识别的 logcat 校时，再用跨源锚点估算与 dmesg 的偏移。 默认只匹配非负 diff，部分锚点是不同平台边界；缺锚点或多次校时时，对齐精度要单独复核。
+图：先修正配置识别的 logcat 校时，再用跨源共同事件估算与 dmesg 的偏移。 默认只匹配非负 diff，部分共同事件是不同平台边界；缺共同事件或多次校时时，对齐精度要单独复核。
 
 ## bootio：先找 I/O 责任进程
 
-阶段时间指向某个慢阶段之后，如果怀疑是 I/O，我们先用 bootio 找出该为 I/O 体量负责的进程。它的 r1 实现遍历 /proc，读取进程 io、stat、cmdline 等并采集 CPU 汇总。README 列出的 TASKSTATS 是 kernel 侧配置要求，r1 程序的数据实际来自这些 proc 节点，两者要分开读；产品还需包含 bootio 模块，并允许它读取目标 proc 节点：
+阶段时间指向某个慢阶段之后，如果怀疑是 I/O，我们先用 bootio 找出该为 I/O 体量负责的进程。它的 r1 实现遍历 /proc，读取进程 io、stat、cmdline 等并采集 CPU 汇总。
+
+README 列出的 TASKSTATS 是 kernel 侧配置要求，r1 程序的数据实际来自上面这些 proc 节点，两者要分开读。产品还需包含 bootio 模块，并允许它读取目标 proc 节点：
 
 - `CONFIG_TASKSTATS=y`
 - `CONFIG_TASK_DELAY_ACCT=y`
 - `CONFIG_TASK_XACCT=y`
 - `CONFIG_TASK_IO_ACCOUNTING=y`
 
-它保存的是进程级计数快照，所以 bootio 服务启动前已经退出的进程留在快照之外。r1 bootio.rc 把服务放在 main class，实际窗口就从该服务运行起算。下面参数里的 120 5 表示约 120 秒内五个采样间隔：collector 先取一份，再每隔整数除法 120/5=24 秒取一份，共六份快照。它不是重启五次，采集耗时还包含遍历开销；timeout 上限 120，samples 上限 30，且 samples 的取值要保持在 timeout 之内。
+它保存的是进程级计数快照，所以 bootio 服务启动前已经退出的进程留在快照之外。r1 bootio.rc 把服务放在 main class，实际窗口就从该服务运行起算。
+
+下面参数里的 120 5 表示约 120 秒内五个采样间隔。collector 先取一份，再每隔整数除法 120/5=24 秒取一份，共六份快照；它不是重启五次，采集耗时还包含遍历开销。timeout 上限 120，samples 上限 30，且 samples 的取值要保持在 timeout 之内。
 
 ```bash
 printf '120 5\n' | adb shell su root tee /data/misc/bootio/start
@@ -241,7 +253,7 @@ adb shell su root bootio -p
 adb shell su root rm /data/misc/bootio/start
 ```
 
-跑完之后，/data/misc/bootio/start 要手动清理；命令要求测试设备支持 su root，量产设备的权限要另行确认。由于 r1 collector 从 /proc 读取计数且使用有限宽度字段，长窗口、大流量、进程消失或 PID 复用都要检查。总字节数只给出体量，文件调用链或块队列等待要接文件访问记录、ftrace/Perfetto 才能看到。
+跑完之后，/data/misc/bootio/start 要手动清理；命令要求测试设备支持 su root，量产设备的权限要另行确认。由于 r1 collector 从 /proc 读取计数且使用有限宽度字段，长窗口、大流量、进程消失或 PID 复用都要检查。总字节数给我们的只是体量；文件调用链或块队列等待，要接上文件访问记录、ftrace/Perfetto 才能看到。
 
 <!-- gracker-diagram: ch18-06-09-bootio -->
 ![bootio 用进程快照观察服务运行后的窗口](../../assets/diagrams/ch18/ch18-06-09-bootio.png)
@@ -258,19 +270,21 @@ bootanalyze 给出的是阶段，阶段内部的并发和等待要靠 Perfetto �
 - `init`、Zygote、SystemServer 的 atrace slice；
 - 目标 HAL（framework 访问硬件实现的抽象接口）、SurfaceFlinger、SystemUI 和 Launcher 的自定义 slice。
 
-采集要在重启前就准备好：先部署配置和下一次启动的启用条件，重启后再验证新一次启动中 session 的实际开始时刻。标准 perfetto_trace_on_boot 要等 /data 挂载、持久属性加载和 traced 就绪才启动，并重置一次性启用属性；更早的 kernel、first-stage init 或已经结束的 APEX 工作，要另用 kernel boot tracing、bootloader/UART 或足够早启用的 ftrace 覆盖，并明确每一段由谁覆盖。设备起来后才手工启动 perfetto 会进一步丢失前半程；采集配置、丢事件和 buffer 开销也要保存为实验元数据。
+采集要在重启前就准备好：先部署配置和下一次启动的启用条件，重启后再验证新一次启动中 session 的实际开始时刻。
+
+先看标准 session 自己什么时候启动：perfetto_trace_on_boot 要等 /data 挂载、持久属性加载和 traced 就绪才启动，并重置一次性启用属性；更早的 kernel、first-stage init 或已经结束的 APEX 工作，要另用 kernel boot tracing、bootloader/UART 或足够早启用的 ftrace 覆盖，并明确每一段由谁覆盖。设备起来后才手工启动 perfetto 会进一步丢失前半程；采集配置、丢事件和 buffer 开销也要保存为实验元数据。
 
 <!-- gracker-diagram: ch18-06-10-perfetto-coverage -->
 ![标准 boottrace 的覆盖始于持久属性就绪之后](../../assets/diagrams/ch18/ch18-06-10-perfetto-coverage.png)
 
-图：重启前部署配置，重启后满足持久属性、启用条件与 traced 就绪门才启动标准 session。 session 只从就绪门之后记起，更早 ftrace、UART 和 bootloader 证据需单独覆盖并校时。
+图：重启前部署配置，重启后满足持久属性、启用条件与 traced 就绪门才启动标准 session。 session 只从就绪门之后记起，更早 ftrace、UART 和 bootloader 记录需单独覆盖并校时。
 
 关于 buffer 还有一处要说清。`SystemServer.run()` 显式调用 `Producer.init(..., 4 * 1024)`，源码注释把它定义为 4 MiB 的 Perfetto producer shared-memory buffer；producer 是向 Perfetto 写入事件的一端，这块内存只服务于 system_server producer，trace 的其余部分走中央 buffer。所以“追踪精度提升多少”“固定增加多少 CPU 开销”这类换算，要落在中央 buffer、采集事件、落盘和丢数据上。
 
 
 ## `init` 的串行队列与进程并发
 
-要判断一段 rc 会不会拖慢启动，我们先看 init 的执行模型。它是一条串行队列：先处理到达的触发事件，再按已解析 Action 的顺序选出匹配项，匹配 Action 和其中的 command 依次执行；rc 的文件顺序要结合触发条件理解，同一段 rc 会因触发条件而在不同时机执行。r1 主循环在没有 property/exec 等待时调用 ActionManager::ExecuteOneCommand()，随后继续处理事件与进程。service 指由 init 启动和监管的进程。
+要判断一段 rc 会不会拖慢启动，我们先看 init 的执行模型。它是一条串行队列：先处理到达的触发事件，再按已解析 Action 的顺序选出匹配项，匹配 Action 和其中的 command 依次执行；rc 的文件顺序要结合触发条件理解，同一段 rc 会因触发条件而在不同时机执行。r1 主循环在没有 property/exec 等待时调用 ActionManager::ExecuteOneCommand()，随后继续处理事件与进程。接下来会反复出现的 service，指由 init 启动和监管的进程。
 
 串行的只是队列本身，启动期间的进程可以并发：
 
@@ -321,7 +335,7 @@ on property:vendor.prepare_cache.ready=1
 - class 只提供分组，service 之间的依赖图要另行表达。
 
 
-所以把 service 移到更早的 class 之前，先核对分区挂载、SELinux domain（安全策略中的进程域）、设备节点、APEX 激活、Binder service 和 HAL 依赖。service 能否提前启动，以上面这些依赖的就绪时点为准；rc 里没有显式 wait，并不足以作为提前启动的依据。
+所以把 service 移到更早的 class 之前，我们先核对分区挂载、SELinux domain（安全策略中的进程域）、设备节点、APEX 激活、Binder service 和 HAL 依赖。service 能否提前启动，以上面这些依赖的就绪时点为准；rc 里没有显式 wait，并不足以作为提前启动的依据。
 
 ### event trigger 与 property trigger
 
@@ -336,7 +350,9 @@ on property:vendor.prepare_cache.ready=1
 
 ### APEX rc 与 `updatable` service
 
-init 会处理 /apex/*/etc/*rc，按相同基名选择不超过当前 SDK 的最高 .#rc，无版本 .rc 按 SDK 0。这套版本化选择只作用于 APEX 内的 rc，vendor/system 目录照旧。标记为 `updatable` 的 service 如果在 APEX 激活完成前收到启动请求，init 会把启动延后；APEX 中的定义只覆盖带 `updatable` 标记的 service。
+rc 还有一类来自 APEX：init 会处理 /apex/*/etc/*rc，按相同基名选择不超过当前 SDK 的最高 .#rc，无版本 .rc 按 SDK 0。这套版本化选择只作用于 APEX 内的 rc，vendor/system 目录照旧。
+
+另一条规则管的是启动时点：标记为 `updatable` 的 service 如果在 APEX 激活完成前收到启动请求，init 会把启动延后；APEX 中的定义只覆盖带 `updatable` 标记的 service。
 
 
 我们查启动回归时，`/system/etc/init/hw/init.rc` 只是起点，vendor、odm、APEX 和硬件专用 rc 都可能新增 Action、service 或 property 等待，要一并纳入检查。
@@ -348,7 +364,9 @@ Android 官方 kernel boot-time 指南给出的优化方向，落到 6.18 这条
 
 ### 选择性异步 probe
 
-异步还是同步，由 `android17-6.18-2026-06_r6` 的 `drivers/base/dd.c` 决定：它根据 driver 的 `probe_type` 和 `driver_async_probe=` 选择同步或异步 attach。模块可通过相应 async_probe 参数请求异步 probe，但 `probe_type` 优先：PROBE_FORCE_SYNCHRONOUS 明确禁止异步，PROBE_PREFER_ASYNCHRONOUS 直接允许，只有默认类型才进一步检查 driver_async_probe 和 module 请求。它们改变的是 driver core 的 probe 策略；某个 module_init 是否整体在后台执行，还要看模块自身的实现。
+异步还是同步，由 `android17-6.18-2026-06_r6` 的 `drivers/base/dd.c` 决定：它根据 driver 的 `probe_type` 和 `driver_async_probe=` 选择同步或异步 attach。
+
+模块可通过相应 async_probe 参数请求异步 probe，但 `probe_type` 优先：PROBE_FORCE_SYNCHRONOUS 明确禁止异步，PROBE_PREFER_ASYNCHRONOUS 直接允许，只有默认类型才进一步检查 driver_async_probe 和 module 请求。它们改变的是 driver core 的 probe 策略；某个 module_init 是否整体在后台执行，还要看模块自身的实现。
 
 <!-- gracker-diagram: ch18-06-17-async-probe -->
 ![probe_type 优先于命令行和 module 异步请求](../../assets/diagrams/ch18/ch18-06-17-async-probe.png)
@@ -438,7 +456,9 @@ lazy 模式跳过启动期 preload，等到首次 preload 请求到来，才由 
 
 ### SystemConfig 早期并发
 
-r1 在正常 SystemServer 初始化主线无条件调用 startSystemConfigInit()，将 SystemConfig::getInstance 提交到线程池；看 trace 时要注意，提交用的 ReadingSystemConfig slice 只覆盖提交动作，后台扫描的完整耗时另有区间。SystemConfig.getInstance() 在类锁内创建单例，consumer 若在扫描完成前进入，会在这个锁上等待；主线程是否通过 Future.get() join，是另一条独立路径。
+r1 在正常 SystemServer 初始化主线无条件调用 startSystemConfigInit()，将 SystemConfig::getInstance 提交到线程池。所以看 trace 时要注意，提交用的 ReadingSystemConfig slice 只覆盖提交动作，后台扫描的完整耗时另有区间。
+
+再看类锁这一边：SystemConfig.getInstance() 在类锁内创建单例，consumer 若在扫描完成前进入，会在这个锁上等待；主线程是否通过 Future.get() join，是另一条独立路径。
 
 <!-- gracker-diagram: ch18-06-22-systemconfig -->
 ![SystemConfig 的并发点与类锁等待分别观察](../../assets/diagrams/ch18/ch18-06-22-systemconfig.png)
@@ -449,8 +469,7 @@ r1 在正常 SystemServer 初始化主线无条件调用 startSystemConfigInit()
 
 ### ART Mainline 的早期初始化
 
-`startBootstrapServices()` 很早就调用 `ArtModuleServiceInitializer.setArtModuleServiceManager(...)`。class linking 会解析类及其依赖，GC（garbage collection）负责回收 Java 堆内存。
-源码注释说明 `service-art.jar` 的 class linking 和 GC 互斥；把首次引用放在 PackageManager 大量分配之前，可避开后面的 GC 竞争。
+`startBootstrapServices()` 很早就调用 `ArtModuleServiceInitializer.setArtModuleServiceManager(...)`。要读懂这一步，先分清两个名字：class linking 会解析类及其依赖，GC（garbage collection）负责回收 Java 堆内存。源码注释说明 `service-art.jar` 的 class linking 和 GC 互斥；把首次引用放在 PackageManager 大量分配之前，可避开后面的 GC 竞争。
 
 这段初始化和特殊启动中的 boot dexopt 要分开：
 
@@ -465,12 +484,16 @@ r1 在正常 SystemServer 初始化主线无条件调用 startSystemConfigInit()
 `startApexServices()` 遍历 `ApexManager.getApexSystemServices()`，启动 APEX 声明的 system service，然后调用 `SystemServiceManager.sealStartedServices()`，禁止后续再注册新的 system service。
 源码注释要求 APEX service 是启动 service 的末组，目的是避免 platform service 反向依赖可独立更新的 APEX service。
 
-我们把它当架构约束看：APEX service 压在末组，保障的是依赖方向与更新稳定性，“APEX 并行挂载带来固定收益”这类结论要靠专门实验。bootanalyze 默认配置只提供 `apexd_activated`、`apexd_bootstrapping_done` 和 `apexd_ready` 三个 apexd 日志事件；挂载 namespace（进程可见的挂载视图）、单个 APEX 校验和单个 service 初始化仍要靠更细的 trace 或自定义日志。
+我们把它当架构约束看：APEX service 压在末组，保障的是依赖方向与更新稳定性，“APEX 并行挂载带来固定收益”这类结论要靠专门实验。
+
+想看 APEX 这一段的细节，bootanalyze 默认配置只提供 `apexd_activated`、`apexd_bootstrapping_done` 和 `apexd_ready` 三个 apexd 日志事件；挂载 namespace（进程可见的挂载视图）、单个 APEX 校验和单个 service 初始化仍要靠更细的 trace 或自定义日志。
 
 
 ### Boot phase 的分组与可选并行
 
-SystemServer 触发 PHASE_WAIT_FOR_DEFAULT_DISPLAY、PHASE_WAIT_FOR_SENSOR_SERVICE、PHASE_SYSTEM_SERVICES_READY、PHASE_ACTIVITY_MANAGER_READY、PHASE_THIRD_PARTY_APPS_CAN_START 等递增阶段。r1 startBootPhase() 先按 Flags.parallelizeOnbootphase() 与 service.getBootPhaseSerial(phase) 分组：关闭开关时全部串行；开启时先执行串行组，再把未标为串行的 callback 提交到 SystemServerInitThreadPool，等待全部 Future.get() 后才结束该阶段。阶段号只推进时序，服务依赖图要另行梳理；并行是否实际发生，以产品 flag、各服务 phase 标记和 trace 为准，画图时也按实际分组画。
+SystemServer 触发 PHASE_WAIT_FOR_DEFAULT_DISPLAY、PHASE_WAIT_FOR_SENSOR_SERVICE、PHASE_SYSTEM_SERVICES_READY、PHASE_ACTIVITY_MANAGER_READY、PHASE_THIRD_PARTY_APPS_CAN_START 等递增阶段。r1 startBootPhase() 先按 Flags.parallelizeOnbootphase() 与 service.getBootPhaseSerial(phase) 分组：关闭开关时全部串行；开启时先执行串行组，再把未标为串行的 callback 提交到 SystemServerInitThreadPool，等待全部 Future.get() 后才结束该阶段。
+
+这里有两点要记住：阶段号只推进时序，服务依赖图要另行梳理；并行是否实际发生，以产品 flag、各服务 phase 标记和 trace 为准，画图时也按实际分组画。
 
 <!-- gracker-diagram: ch18-06-25-phase-barrier -->
 ![boot phase 可选并行：串行组之后有完成屏障](../../assets/diagrams/ch18/ch18-06-25-phase-barrier.png)
@@ -487,7 +510,7 @@ SystemServer 触发 PHASE_WAIT_FOR_DEFAULT_DISPLAY、PHASE_WAIT_FOR_SENSOR_SERVI
 
 ## `finishBooting()` 内还有哪些工作
 
-AMS 要等 boot animation 完成后才继续 `finishBooting()`；动画尚未完成时，会记录待处理状态并返回。进入收尾后，依次做这些事：
+AMS 要等 boot animation 完成后才继续 `finishBooting()`；动画尚未完成时，会记录待处理状态并返回。进入收尾后，AMS 依次做下面这些事，我们按顺序过一遍：
 
 1. 通知 Zygote 与 VMRuntime boot completed；
 2. 提交存储 checkpoint，失败时请求重启；
@@ -502,7 +525,7 @@ AMS 要等 boot animation 完成后才继续 `finishBooting()`；动画尚未完
 
 图：动画完成门通过后，AMS 通知 ART、提交 checkpoint、完成 phase 并设置平台 boot property。 checkpoint 异常请求重启；factory test 等有额外分支，property 后用户广播和 profile 启动仍可继续占用资源。
 
-lmkd 是 low memory killer daemon，在内存压力下协助选择并结束进程；PSI 是内核提供的资源压力指标。
+列表里的 lmkd 是 low memory killer daemon，在内存压力下协助选择并结束进程；下面要说的 PSI 则是内核提供的资源压力指标。
 
 所以下面三个说法要修正后再用：
 
@@ -512,7 +535,9 @@ lmkd 是 low memory killer daemon，在内存压力下协助选择并结束进�
 
 ## bootstat：适合版本看板的持久化事件
 
-看板上要留档的事件，我们用 bootstat。它可以持久化事件名与整数值，单位要按事件解释：-r 自定义事件以 boot_clock/CLOCK_BOOTTIME 的整数秒记录，包含休眠；RecordBootComplete() 用毫秒记录 boot_complete 等值，并减去可选 ro.boot.boottime_offset。两类值要按各自单位解读，把它们都当 uptimeMillis、或在容器内把自定义 -r 与 boot_complete 无条件相减，都并不合适。
+看板上要留档的事件，我们用 bootstat。它可以持久化事件名与整数值，单位要按事件解释：-r 自定义事件以 boot_clock/CLOCK_BOOTTIME 的整数秒记录，包含休眠；RecordBootComplete() 用毫秒记录 boot_complete 等值，并减去可选 ro.boot.boottime_offset。
+
+两类值要按各自单位解读，把它们都当 uptimeMillis、或在容器内把自定义 -r 与 boot_complete 无条件相减，都并不合适。
 
 r1 bootstat.rc 用 sys.bootstat.first_boot_completed 门控，一次完整重启只在首次 sys.boot_completed=1 后提交下列采集：
 
@@ -533,7 +558,9 @@ adb shell su root bootstat -p
 adb shell su root bootstat -l
 ```
 
-上面的 -r 记录执行命令时的 CLOCK_BOOTTIME 整数秒；命令需有事件目录的读写权限，所以示例使用 su root。主机下发的这个自定义点带有 ADB 延迟与秒级量化，当作粗略标记用，精确的显示 ready 硬件时间要另取。r1 的 `-l` 实现会把已支持的事件映射到 bootstats atoms，atom 是 statsd 使用的结构化事件类型；README 中“EventLog/Tron histogram”的描述已经落后于当前实现。自定义事件仍可持久化和打印，带 `kBootEventToAtomInfo` 映射的才会作为受支持 atom 写出。
+上面的 -r 记录执行命令时的 CLOCK_BOOTTIME 整数秒；命令需有事件目录的读写权限，所以示例使用 su root。主机下发的这个自定义点带有 ADB 延迟与秒级量化，当作粗略标记用，精确的显示 ready 硬件时间要另取。
+
+r1 的 `-l` 实现会把已支持的事件映射到 bootstats atoms，atom 是 statsd 使用的结构化事件类型；README 中“EventLog/Tron histogram”的描述已经落后于当前实现。自定义事件仍可持久化和打印，带 `kBootEventToAtomInfo` 映射的才会作为受支持 atom 写出。
 
 
 ## I/O、page fault 与文件布局
@@ -546,14 +573,14 @@ adb shell su root bootstat -l
 | block/fs | queue 等待、读放大、verity、fsck | block/ext4/f2fs trace | I/O scheduler、read ahead、文件布局 |
 | memory mapping | major fault、mmap 抖动、解压 | page fault + sched + file map | 热点布局、预加载清单、压缩策略 |
 
-读放大指底层读取量超过上层真正需要的数据量；verity 是对只读分区做完整性校验的机制；fsck 是文件系统一致性检查。mmap 把文件映射进进程地址空间，major fault 则需要从存储读取缺失页。
+表里有几个词先解释一下。读放大指底层读取量超过上层真正需要的数据量；verity 是对只读分区做完整性校验的机制；fsck 是文件系统一致性检查。mmap 把文件映射进进程地址空间，major fault 则需要从存储读取缺失页。
 
 “减少读取字节”也可能把成本推到 Launcher 显示之后，所以我们评估时至少保留两个窗口：
 
 - kernel entry 到 `sys.boot_completed`；
 - `sys.boot_completed` 到 first interactive。
 
-OTA 后 checkpoint、pre-reboot dexopt artifact 提交、APEX 切换和首次包扫描要单独标记。pre-reboot dexopt artifact 是重启前为更新后的系统预先生成、待更新生效时提交的 ART 编译产物。它们属于升级成本，评估时按升级首启单独设目标，与普通 cold boot 分开算。
+OTA 后 checkpoint、pre-reboot dexopt artifact 提交、APEX 切换和首次包扫描要单独标记。pre-reboot dexopt artifact 是重启前为更新后的系统预先生成、待更新生效时提交的 ART 编译产物。它们属于升级成本，我们评估时按升级首启单独设目标，与普通 cold boot 分开算。
 
 
 ## 16 KB page size 是设备级基线变化
@@ -564,6 +591,8 @@ page size 是内核管理虚拟内存和文件映射的基本页粒度。Android
 
 
 ## 从慢阶段回到处理动作
+
+定位到慢阶段之后，我们按这张表回到处理动作：
 
 | 慢阶段 | 优先确认 | 常见处理 |
 |---|---|---|
@@ -576,11 +605,11 @@ page size 是内核管理虚拟内存和文件映射的基本页粒度。Android
 | SystemServer | service start、boot phase、Binder/锁 | trace 到具体 callback 和等待对象 |
 | SystemUI / Launcher | 进程创建、首帧、资源竞争 | 单独测 shown 与 first interactive |
 
-定位到慢阶段之后，我们按这张表回到处理动作。每次改动只回答一个假设。例如，“I2C touch probe 阻塞 module load”要用 probe 时间证明；改成 async 后再验证触摸在 Launcher 首帧前 ready、recovery 可用、没有 defer storm。这里的 defer storm 指大量 probe 反复返回 `-EPROBE_DEFER` 并重试，消耗启动期 CPU 和时间。把多项 kernel、rc 和 framework 调整合在一个版本里，收益和回归就都断了归因线索。
+每次改动只回答一个假设。例如，“I2C touch probe 阻塞 module load”要用 probe 时间证明；改成 async 后再验证触摸在 Launcher 首帧前 ready、recovery 可用、没有 defer storm。这里的 defer storm 指大量 probe 反复返回 `-EPROBE_DEFER` 并重试，消耗启动期 CPU 和时间。把多项 kernel、rc 和 framework 调整合在一个版本里，事后就分不清收益和回归各来自哪一项。
 
 ## 实验与回归门禁
 
-一组可复现的 boot 实验至少记录：
+一组可复现的 boot 实验，我们至少记录下这些：
 
 - build fingerprint、AOSP tag、kernel tag、vendor image；
 - page size、文件系统、存储型号和加密状态；
@@ -601,7 +630,7 @@ page size 是内核管理虚拟内存和文件映射的基本页粒度。Android
 KeyMint 管理硬件支持的密钥与密码操作，Gatekeeper 负责锁屏凭据验证；两者都不会为缩短首屏时间而随意后移，要动它们先过安全评估。
 
 
-关闭日志和 trace 可以减少测试机上的开销，但量产配置与可观测性要分别评估。没有可回放证据的优化，一旦在后续版本回归，定位成本通常高于省下的少量启动时间。
+关闭日志和 trace 可以减少测试机上的开销，但量产配置与可观测性要分别评估。没有可回放记录的优化，一旦在后续版本回归，定位成本通常高于省下的少量启动时间。
 
 ## 与其他章节的边界
 
