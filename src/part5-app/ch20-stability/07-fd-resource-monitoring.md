@@ -65,7 +65,7 @@ FD（file descriptor，文件描述符）是进程用来引用内核对象的整
 
 > 源码基线：Android 17（API 37）/ AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
-线程与协程见 20.8，Native 内存见 20.6；本文只在它们与 FD 出现在同一故障现场时说明证据关系。
+线程与协程见 20.8，Native 内存见 20.6；本文只在它们与 FD 出现在同一故障现场时，才说明双方的记录该怎么对上。
 
 ## 数量、编号、对象与所有者
 
@@ -160,11 +160,11 @@ fun collectFdSnapshot(): FdSnapshot {
 
 ## FD 限额和 FD_SET 是两条边界
 
-第一条边界是 `RLIMIT_NOFILE`。它的软限制规定新分配 FD 编号的上界：内核要找到小于该值的空闲编号，又通常分配最小可用编号，所以也限制了可同时分配的数量。降低软限制只影响之后的新分配，已有的高编号 FD 会保持打开；想用当前最大编号或总数简单反推这条限制，行不通。soft limit 是当前生效上限，hard limit 是普通进程可提高 soft limit 的最大值。
+排查 FD 问题时，有两条各自独立的限制要分开看。第一条边界是 `RLIMIT_NOFILE`，它的软限制规定新分配 FD 编号的上界：内核要找到小于该值的空闲编号，又通常分配最小可用编号，所以也限制了可同时分配的数量。降低软限制只影响之后的新分配，已有的高编号 FD 会保持打开；想用当前最大编号或总数简单反推这条限制，行不通。soft limit 是当前生效上限，hard limit 则是普通进程能把 soft limit 提高到的最大值。
 
 新建 FD 会超出 soft limit 时，调用通常返回 `EMFILE`；`ENFILE` 则表示系统级打开文件表承受压力。限额取决于设备与进程环境，采样时读取 `/proc/self/limits`，或在 Native 层调用 `getrlimit(RLIMIT_NOFILE)` 拿到实际值，比写死统一数值可靠。
 
-第二条边界在 `select()` 一侧。`FD_SETSIZE` 是 `select()` 所用 `fd_set` 位集合的默认表示边界，bionic 的 `sys/select.h` 将它定义为 1024。FORTIFY 是 bionic 的运行时参数检查，fatal 表示检查失败后主动中止进程：`__check_fd_set()` 一旦发现 FD 小于 0、FD 不小于 `FD_SETSIZE`，或调用方提供的 `fd_set` 空间不足，就会触发 FORTIFY fatal。
+第二条边界在 `select()` 一侧。`FD_SETSIZE` 是 `select()` 所用 `fd_set` 位集合默认能表示的范围，bionic 的 `sys/select.h` 将它定义为 1024。FORTIFY 是 bionic 的运行时参数检查，fatal 表示检查失败后主动中止进程：`__check_fd_set()` 一旦发现 FD 小于 0、FD 不小于 `FD_SETSIZE`，或调用方提供的 `fd_set` 空间不足，就会触发 FORTIFY fatal。
 
 两条边界各自独立，交叉起来有四个结论：
 
@@ -198,13 +198,13 @@ Hook 实现还要处理：
 
 - 使用 thread-local（每线程独立）标志防止重入，避免展开调用栈、写日志或分配内存时再次打开 FD；
 - 设置固定容量和淘汰规则，避免诊断表自身无限增长；
-- 创建、复制和关闭分别按契约更新：失败的创建不建立记录；`dup2` 同编号成功不换代；Linux `close()` 除 `EBADF` 外即使晚报 I/O 错误，FD 也可能已释放，不可保留成确定存活或盲目重试。固定 Bionic 的普通 `close()` 还把底层 `EINTR` 转成成功，见 [Bionic EINTR 说明](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/docs/EINTR.md)；
+- 创建、复制和关闭分别按契约更新。失败的创建不建立记录，`dup2` 同编号成功不换代。Linux `close()` 除 `EBADF` 外即使晚报 I/O 错误，FD 也可能已释放，所以既不可保留成确定存活，也不可盲目重试。固定 Bionic 的普通 `close()` 还把底层 `EINTR` 转成成功，见 [Bionic EINTR 说明](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/docs/EINTR.md)；
 - 记录未拦截的创建 API、直接 syscall（系统调用）与 hook 加载顺序造成的盲区；
 - 验证与其他 Native Hook SDK 的兼容性；
 - 在 16 KB 页设备上验证 ELF 对齐、内存权限和运行时页计算；
-- 定期用 `/proc/self/fd` 交叉核对，并把无法匹配的条目标成 `unknown`（来源未知），不要声称事件表完整。
+- 定期用 `/proc/self/fd` 交叉核对，并把匹配失败的条目标成 `unknown`（来源未知），不要声称事件表完整。
 
-### fdsan 与 fdtrack 的准确用途
+### fdsan 与 fdtrack 的用途与局限
 
 Android 10 引入 fdsan（file descriptor sanitizer，文件描述符检查器），Android 11 起默认在检测到所有权错误时中止进程。fdsan 用 owner tag（所有者标签）在所有权交换及关闭时检查标签，能发现由重复关闭、错误所有者关闭等引起的所有权错误。检查时机也固定在这两处，每次 `read/write` 并不会再查标签，覆盖所有关闭后使用的通用检测超出了它的能力范围。
 
@@ -212,12 +212,12 @@ Android 10 引入 fdsan（file descriptor sanitizer，文件描述符检查器�
 
 平台侧也有现成实现：AOSP（Android Open Source Project，Android 开源项目）包含 fdtrack。bionic 内部 Hook 接收 FD 创建与关闭事件，`libfdtrack` 使用 unwindstack（Native 调用栈展开库）保存最多 32 帧的创建栈。这个实现需要为事件展开调用栈，并维护固定的 FD 表，适合系统镜像、可调试构建和短时诊断。
 
-`libfdtrack.so` 与 `android_fdtrack_compare_exchange_hook` 属于平台内部接口，跨 Android 版本没有稳定性承诺，不适合直接包装成 App SDK。线上方案应使用经过验证、开销有上限的自有诊断组件，或采用低频 `/proc` 快照并在资源封装层记录所有者。
+`libfdtrack.so` 与 `android_fdtrack_compare_exchange_hook` 属于平台内部接口，跨 Android 版本没有稳定性承诺，不适合直接包装成 App SDK。我们做线上方案时，应使用经过验证、开销有上限的自有诊断组件，或采用低频 `/proc` 快照并在资源封装层记录所有者。
 
 
 ## 修复所有权
 
-修复的主线，是把每个 FD 交回给明确的所有者。Java/Kotlin 代码优先使用 `use {}` 或 try-with-resources，让作用域结束时自动关闭资源；Native 代码可使用 RAII wrapper：RAII 把资源生命周期绑定到 C++ 对象生命周期，wrapper（封装类）的析构函数负责关闭 FD。
+修复的主线，是把每个 FD 交回给明确的所有者。我们写 Java/Kotlin 代码时优先使用 `use {}` 或 try-with-resources，让作用域结束时自动关闭资源；Native 代码可使用 RAII wrapper：RAII 把资源生命周期绑定到 C++ 对象生命周期，wrapper（封装类）的析构函数负责关闭 FD。
 
 最容易含糊的交接点是 JNI。FD 跨越 JNI（Java 与 Native 代码的调用接口）时，`FileDescriptor`、`ParcelFileDescriptor` 和原始 `int fd` 的接口文档要把下面几件事写明确：
 
@@ -231,11 +231,11 @@ Android 10 引入 fdsan（file descriptor sanitizer，文件描述符检查器�
 有一类操作要坚决避开：根据 `/proc/self/fd` 中“看起来没用”的编号直接调用 `close()`。符号链接目标说明的是对象类型，给不出所有者信息；一旦关掉的是 Binder（Android 进程间通信）、Looper（线程消息循环）、数据库或其他线程正在使用的 FD，带来的就是关闭后使用和数据损坏。
 
 
-线程同理，不能因为名称陌生就强制 `interrupt`、`stop` 或 `cancel`；线程生命周期的排查与修复见 20.8。两类资源最终都应回到创建模块和明确的生命周期所有者。
+线程同理，只凭名称陌生就强制 `interrupt`、`stop` 或 `cancel`，同样要避开；线程生命周期的排查与修复见 20.8。两类资源最终都应回到创建模块和明确的生命周期所有者。
 
 ## 与 OOM、ANR 和 Native Crash 的证据关系
 
-常见故障现象与各自要看的资源证据：
+面对 OOM、ANR 和 Native crash，我们先把现象和该看的资源数据对上，再看单凭这些数据推不出什么：
 
 | 现象 | 资源证据 | 不能直接推出 |
 | --- | --- | --- |
@@ -247,12 +247,12 @@ Android 10 引入 fdsan（file descriptor sanitizer，文件描述符检查器�
 | Binder 线程都在等待 | ANR traces、Binder 事务、线程池状态 | 单纯增加 Binder 线程就能解决 |
 | eventpoll/eventfd 持续增长 | 对应 Looper、HandlerThread、SDK 生命周期 | 所有 anon_inode 都是泄漏 |
 
-表里两个词先交代一下：Linux task 是内核调度的任务实体，线程会各自对应一个 task；`VmSize` 是进程虚拟地址空间总量。这些字段要和 FD 证据共同判断；单独一项只能当线索，根因要等多条证据到齐。
+表里两个词先交代一下：Linux task 是内核调度的任务实体，线程会各自对应一个 task；`VmSize` 是进程虚拟地址空间总量。这些字段要和 FD 这边的记录放在一起判断；单独一项只能当线索，根因要等多条线索到齐。
 
-拿两行容易误读的举例。Binder 线程池无法继续处理请求，常由同步事务阻塞或调用环造成，线程数量只是伴随现象；HandlerThread 是自带 Looper 的线程，Looper/MessageQueue 会正常持有 epoll/eventfd，所以看到 `anon_inode:[eventpoll]`，我们能确定的只有对象类型。是否泄漏要看趋势：这些对象随着所属页面或模块反复销毁而持续增长，才构成泄漏证据。
+我们拿两行容易误读的来说。Binder 线程池处理不了后续请求，常由同步事务阻塞或调用环造成，线程数量只是伴随现象；HandlerThread 是自带 Looper 的线程，Looper/MessageQueue 会正常持有 epoll/eventfd，所以看到 `anon_inode:[eventpoll]`，我们能确定的只有对象类型。是否泄漏要看趋势：这些对象随着所属页面或模块反复销毁而持续增长，才构成泄漏的依据。
 
 
-本文的证据到故障前为止：FD 趋势、创建来源和所有权。Crash、ANR（应用无响应）和 OOM（内存不足）的完整判定分别见 20.3、20.4、20.5；tombstone、ANR trace（ANR 线程记录）和 `ApplicationExitInfo`（系统保存的应用退出信息）各自承担故障时刻的记录，两边拼在一起才是完整链路。
+本文负责的是故障发生之前的部分：FD 趋势、创建来源和所有权。Crash、ANR（应用无响应）和 OOM（内存不足）的完整判定分别见 20.3、20.4、20.5；tombstone、ANR trace（ANR 线程记录）和 `ApplicationExitInfo`（系统保存的应用退出信息）各自承担故障时刻的记录，两边拼在一起才是完整链路。
 
 ## 按进程基线和增长速度触发采样
 
@@ -270,11 +270,6 @@ Android 10 引入 fdsan（file descriptor sanitizer，文件描述符检查器�
 
 进入详细诊断后，应设置：
 
-<!-- gracker-diagram: a213-09-monitoring-flow -->
-![按进程基线触发有时限、有容量的详细诊断](../../assets/diagrams/ch20/a213-09-monitoring-flow.png)
-
-图：主进程、播放器、下载与隔离进程基线不同；保留峰值、回落和缺失原因，避免所有进程共享固定阈值。
-
 - 明确最长运行时间、最大事件数和采样率；
 - 只保留出现次数最多的 K 个来源，并限制调用栈深度与字符串长度；
 - 为前台关键路径设置可接受的 CPU、内存和耗时开销；
@@ -282,31 +277,36 @@ Android 10 引入 fdsan（file descriptor sanitizer，文件描述符检查器�
 - 远程开关不可用时采用本地安全默认值；
 - 同一进程只启用一个 Native FD 事件采集器，避免多个 hook 争用。
 
+<!-- gracker-diagram: a213-09-monitoring-flow -->
+![按进程基线触发有时限、有容量的详细诊断](../../assets/diagrams/ch20/a213-09-monitoring-flow.png)
+
+图：主进程、播放器、下载与隔离进程基线不同；保留峰值、回落和缺失原因，避免所有进程共享固定阈值。
+
 ## 释放动作由所有者执行
 
-FD 持续增长且接近上限时，可按影响范围采取以下动作：
+FD 持续增长且接近上限时，我们可以按影响范围采取以下动作：
 
 - 对新任务施加 backpressure（背压），通过限速、排队或拒绝新任务减少继续创建 FD；
 - 停止可选预热、调试日志、长连接或并发下载；
 - 由对应页面或模块执行自己的 `close()`、`shutdown()` 或 `quitSafely()`；
 - 停止隔离进程中的可选功能，并在满足预设条件后重建该进程；
-- 主进程无法安全恢复时，向用户展示升级或重试入口。
+- 主进程已经没有安全的恢复办法时，向用户展示升级或重试入口。
 
-清单之外是红线：强制关闭任意 FD、停止未知线程、清除用户数据、把主动终止主进程当日常恢复方案，都不要做。SafeMode（安全模式）只能跳过边界明确的可选模块，详见 20.2。
+清单之外是红线：强制关闭任意 FD、停止未知线程、清除用户数据、把主动终止主进程当日常恢复方案，都不要做。SafeMode（安全模式）只能跳过范围明确的可选模块，详见 20.2。
 
 ## 崩溃现场的最小证据
 
-崩溃现场的原则是把工作提前做完。资源接近耗尽时，创建线程、分配大数组、枚举全部调用栈或打开新文件都可能失败，所以 fatal handler（致命故障处理器）里，`Thread.getAllStackTraces()`、遍历每个 `fdinfo`、启动上传任务这类操作都要挪到崩溃前，现场只写最小证据。
+崩溃现场的原则是把工作提前做完。资源接近耗尽时，创建线程、分配大数组、枚举全部调用栈或打开新文件都可能失败，所以我们在 fatal handler（致命故障处理器）里，要把 `Thread.getAllStackTraces()`、遍历每个 `fdinfo`、启动上传任务这类操作都挪到崩溃前，现场只写最少量的记录。
 
 更稳的做法是：
 
 1. 平时把低成本趋势写入固定容量环形缓冲区，写满后覆盖最旧记录；
 2. 阈值触发时预生成有大小上限的 FD 摘要；
 3. 如果已有预留并验证过的低成本写入通道，崩溃现场只写摘要 ID 和少量计数；
-4. Android 11（API 30）及以上，下一次启动先用 `ApplicationExitInfo` 退出元数据与本地摘要核对；API 31+ 的 Native crash 还可尝试通过其 `getTraceInputStream()` 取得允许为空的 protobuf tombstone。系统 tombstone 目录并非普通应用可直接读取；其他版本或无系统 trace 时，用已有 SDK 记录、本地摘要或有权限的调试材料补充；
+4. Android 11（API 30）及以上，下一次启动先用 `ApplicationExitInfo` 退出元数据与本地摘要核对；API 31+ 的 Native crash 还可尝试通过其 `getTraceInputStream()` 取得允许为空的 protobuf tombstone。系统 tombstone 目录对普通应用不开放直接读取；其他版本或无系统 trace 时，用已有 SDK 记录、本地摘要或有权限的调试材料补充；
 5. 后台再上传、符号化和聚合；符号化是把机器地址还原为函数名与源码位置。
 
-证据文件要使用原子替换，确保读取方只能看到完整旧版本或完整新版本；还要限制总容量，并为格式设置版本号。Crash/ANR 证据包见 26.2、26.3；Java/Native handler 的职责边界见 20.2、20.3。
+这些记录文件要使用原子替换，确保读取方只能看到完整旧版本或完整新版本；还要限制总容量，并为格式设置版本号。Crash/ANR 证据包见 26.2、26.3；Java/Native handler 的职责划分见 20.2、20.3。
 
 <!-- gracker-diagram: a213-11-prebuilt-evidence -->
 ![故障前准备摘要，fatal 现场只做最小记录](../../assets/diagrams/ch20/a213-11-prebuilt-evidence.png)
@@ -315,12 +315,12 @@ FD 持续增长且接近上限时，可按影响范围采取以下动作：
 
 ## 隐私与数据质量
 
-线程名、文件路径、socket 目标和调用栈都可能包含业务或用户信息。上报前应：
+线程名、文件路径、socket 目标和调用栈都可能包含业务或用户信息。上报前，我们要做下面几件事：
 
 - 线程名保留稳定模块前缀，去掉动态 ID；
 - 私有目录归一化为目录类别，不传原始文件名；
 - socket 只保留协议、类型和经过审核的 endpoint ID（服务端点编号）；
-- 调用栈按 build ID、模块和符号 ID 表示；build ID 是链接器写入二进制的构建标识，用于匹配正确的符号文件；
+- 调用栈按 build ID、模块和符号 ID 表示。build ID 是链接器写入二进制的构建标识，用于匹配正确的符号文件；
 - 所有字符串限制长度，来源不明时使用 `unknown`；
 - 客户端样本与服务端聚合都设置保留期限。
 
@@ -328,14 +328,14 @@ FD 持续增长且接近上限时，可按影响范围采取以下动作：
 
 ## 验证方法
 
-单元测试应覆盖监控器内部的状态机，也就是一条 FD 记录从创建、复制到关闭的状态变化：
+我们写单元测试时，要覆盖监控器内部的状态机，也就是一条 FD 记录从创建、复制到关闭的状态变化：
 
 - FD 编号关闭后被新对象复用；
 - `dup2()` / `dup3()` 覆盖已经打开的目标编号；
 - `close()` 失败、未拦截创建和 `/proc` 交叉核对差异；
 - Hook 内部再次打开 FD 时的重入；
 - 事件环达到容量上限后的淘汰；
-- `/proc` 读取失败时明确标记缺少数据，不能写成 0。
+- `/proc` 读取失败时明确标记缺少数据，0 只用于真实读到的结果。
 
 集成测试要在受控测试进程中注入资源故障：
 
@@ -373,7 +373,7 @@ FD 持续增长且接近上限时，可按影响范围采取以下动作：
 - [AOSP `bionic_fortify.h`（android-17.0.0_r1）](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/private/bionic_fortify.h)：`__check_fd_set()` 的 FORTIFY 条件。
 - [AOSP `sys/select.h`（android-17.0.0_r1）](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/include/sys/select.h)：`FD_SETSIZE=1024` 与 `poll` 建议。
 - [AOSP `fdsan.cpp`（android-17.0.0_r1）](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/fdsan.cpp)：FD 所有者标签检查实现。
-- [AOSP `libfdtrack`（android-17.0.0_r1）](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libfdtrack/)：平台 FD 创建栈追踪实现及其内部边界。
+- [AOSP `libfdtrack`（android-17.0.0_r1）](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libfdtrack/)：平台 FD 创建栈追踪实现，以及它作为平台内部接口的限制。
 - [Android Developers：`Os.readlink()`](https://developer.android.com/reference/android/system/Os#readlink(java.lang.String))：应用读取自身 FD 符号链接的公开接口。
 - [Android Developers：`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo)：API 30 起可读取应用进程退出信息，用于和本地崩溃、ANR 摘要交叉核对。
 - [Android 11 behavior changes：fdsan](https://developer.android.com/about/versions/11/behavior-changes-all#fdsan)：fdsan 默认中止与所有权错误语义。
@@ -381,8 +381,8 @@ FD 持续增长且接近上限时，可按影响范围采取以下动作：
 
 ### 线程资源的关联阅读
 
-FD 增长伴随线程数增长时，还应检查创建线程的组件是否同时持有 socket、pipe 等资源。线程创建、退出与协程取消的证据及源码入口见 [20.8 线程与协程泄漏治理](08-thread-coroutine-leak-governance.md)。
+FD 增长伴随线程数增长时，还应检查创建线程的组件是否同时持有 socket、pipe 等资源。线程创建、退出与协程取消的排查线索及源码入口见 [20.8 线程与协程泄漏治理](08-thread-coroutine-leak-governance.md)。
 
 ## 小结
 
-回到开头的几个维度：打开数量说明资源压力，快照说明对象构成，创建与关闭事件说明生命周期责任。我们要提前保存的，就是这三类少量、可信且能关联所有者的证据；三类证据分开记录，既能控制监控成本，也能避免在资源紧张时引发新的故障。
+回到开头的几个维度：打开数量说明资源压力，快照说明对象构成，创建与关闭事件说明生命周期责任。我们要提前保存的，就是这三类少量、可信且能关联所有者的记录；三类记录分开保存，既能控制监控成本，也能避免在资源紧张时引发新的故障。
