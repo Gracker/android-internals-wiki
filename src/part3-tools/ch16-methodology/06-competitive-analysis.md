@@ -48,7 +48,7 @@ related_chapters:
 
 竞品对比要先把两边的场景、设备状态、版本和指标定义调成一致，数字才有解释力。我们做它的目的，是用可重复的实验判断差异落在哪个用户阶段、竞品的哪些设计可以迁移到自己的产品上；一份笼统的排名反倒是次要产出。
 
-> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）。本文未逐项审计某个内核分支；涉及调度、频率或功耗归因时，需要另存实际设备内核、事件与厂商实现证据。
+> 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）。本文没有逐个核对某个内核分支；涉及调度、频率或功耗归因时，要另外保存实际设备的内核、事件和厂商实现记录。
 
 ## 为什么要认真做竞品性能分析
 
@@ -56,9 +56,9 @@ related_chapters:
 
 > 在指定设备、系统版本、应用版本、账号状态和操作路径下，两个应用的观测结果有多大差异？
 
-这个问题的答案有明确的范围。一轮竞品测试量出来的是差异有多大、出现在哪个阶段；差异由哪段代码造成、放到全部用户身上是否成立，要回到源码、Trace（系统时间线记录） 和更多设备上补证据。所以实验条件必须随结果一起写进报告：缺了条件，一个启动耗时或卡顿率连复现都困难，更撑不起版本决策。
+这个问题的答案有明确的范围。一轮竞品测试量出来的是差异有多大、出现在哪个阶段；差异由哪段代码造成、放到全部用户身上是否成立，要回到源码、Trace（系统时间线记录） 和更多设备上补充依据。所以实验条件必须随结果一起写进报告：缺了条件，一个启动耗时或卡顿率连复现都困难，更撑不起版本决策。
 
-本文的源码结论只用来解释 Android 平台这一侧的计时和帧数据；竞品内部的业务实现我们看不见，写原因时只能写成假设，并列出还缺哪些证据。
+本文的源码结论只用来解释 Android 平台这一侧的计时和帧数据；竞品内部的业务实现我们看不见，写原因时只能写成假设，并列出还缺哪些依据。
 
 ## 竞品性能对比的方法论
 
@@ -67,7 +67,7 @@ related_chapters:
 1. **问题定义**：比较哪个用户场景、哪个指标、哪个时间窗口；
 2. **实验清单**：设备、构建、应用版本、账号、数据集、网络、温度与编译状态；
 3. **原始结果**：每次执行的顺序、成功或失败、指标值及对应 Trace；
-4. **结论范围**：观察到了什么、尚未证明什么、下一步需要哪种证据。
+4. **结论范围**：观察到了什么、尚未证明什么、下一步需要哪种依据。
 
 
 ### 控制变量的四项基本原则
@@ -78,20 +78,20 @@ related_chapters:
 
 **同网络**：记录 Wi-Fi 或蜂窝网络、带宽、往返延迟、丢包、DNS（域名解析）、代理和服务端数据集。可控环境可以使用网络整形和固定响应；真实网络测试则交替执行 A/B（在同一条件下交替测试应用 A 和 B），并把网络时间单列。TLS 会话是否复用、内容是否命中 CDN 边缘缓存、服务端负载如何，这三样靠“连同一个 Wi-Fi”消不掉，要单独记录。
 
-**同热状态**：记录环境条件、可用传感器、Thermal Service 状态和测试前的静置协议。执行顺序上我们用 ABBA（A1、B1、B2、A2）或预先随机化，可以减少一部分时间漂移；缓存、携带和非线性热效应能压到多低，则要靠静置协议和初态门控来约束，顺序本身管不到这一层——短路径违反预定义初态门控时，保留原因后重跑。
+**同热状态**：记录环境条件、可用传感器、Thermal Service 状态和测试前的静置协议。执行顺序上我们用 ABBA（A1、B1、B2、A2）或预先随机化，可以减少一部分时间漂移。缓存、携带和非线性热效应能压到多低，则要靠静置协议和初态门控来约束，顺序本身管不到这一层。短路径违反预定义初态门控时，保留原因后重跑。
 
 热状态还有另一面要考虑：持续负载中的自然升温和降频往往就是被测结果本身，热等级一变就删样本，等于把被测结果一起丢掉。再加上热状态只是粗粒度信号，等级相同的两轮，温度和频率也未必一致。所以用户体验测试通常保留动态调频，锁频另标实验条件。
 
 
 ### 测试前的设备准备
 
-准备项要写进机器可读的 run manifest，也就是每轮测试随结果保存的配置清单，避免依靠测试人员记忆：
+我们把准备项写进机器可读的 run manifest，也就是每轮测试随结果保存的配置清单，避免依靠测试人员记忆：
 
 - 设备序列号、型号、build fingerprint（系统构建标识）、API level、安全补丁和刷新率；
 - App 的包名、versionName、完整 long versionCode、安装来源、签名摘要，以及 APK 和 split APK（按设备配置拆分的安装包）文件摘要；
 - 账号、地区、语言、主题、权限、实验开关和本地数据状态；
 - 电量、充电状态、节电/性能模式、亮度、音量、屏幕方向和网络参数；
-- ART（Android Runtime） 编译策略，以及 Baseline Profile（随 App 发布的热点代码清单）是否保留；Cloud Profile（Google Play 根据线上数据生成的热点代码清单）是否保留同样要记录；
+- ART（Android Runtime） 编译策略，以及 Baseline Profile（随 App 发布的热点代码清单）是否保留。Cloud Profile（Google Play 根据线上数据生成的热点代码清单）是否保留同样要记录；
 - 测试脚本版本、数据版本、执行时间和测试顺序。
 
 `adb shell am kill-all` 只结束系统认为可以安全清理的后台进程，离“设备恢复到一致状态”还差得远；划掉最近任务同样未必让进程退出。所以每个测试维度要有自己的复位动作：启动测试控制目标进程与任务，滑动测试恢复列表位置，网络测试恢复响应数据，功耗测试恢复电量和热状态。
@@ -105,25 +105,25 @@ related_chapters:
 
 - 每台设备的最少有效轮数；
 - 单轮超时和失败判定；
-- 实验装置失效、目标失败和有效慢样本各自怎样分类；来电、更新或网络异常按预定义规则处理；目标失败与自然热响应属于结果的一部分，要排除它们同样得靠预定义规则；
-- 最大轮数、查看批次与停止规则；如果依据区间宽度自适应停止，统计方法也要与该设计匹配；停止只认预先定好的规则，边看结果边加样到有利为止算流程违规；
+- 实验装置失效、目标失败和有效慢样本各自怎样分类。来电、更新或网络异常按预定义规则处理。目标失败与自然热响应属于结果的一部分，要排除它们同样得靠预定义规则；
+- 最大轮数、查看批次与停止规则。如果依据区间宽度自适应停止，统计方法也要与该设计匹配。停止只认预先定好的规则，边看结果边加样到有利为止算流程违规；
 - 查看结果前已经确定的主指标。
 
 执行时，A/B 在同一设备、相近时间内成对进行，设备和独立 block 这两个层级都保留下来。报告时我们先分别给出 A、B 的原始分布与尾部分位，再给出预定义的配对效应量及区间。这里要分清两个统计对象：“配对差值的中位数”和“两组中位数之差”是两个不同的量，各自的 P90/P99 也各算各的；小样本下的尾部分位本就晃，报告里同时给样本量与算法。频率学派的置信区间同样如此：它描述的是同一方法反复抽样时的长期覆盖率，所以单个已经算出来的区间，要按这个含义去引用。
 
-平均值与标准差可以照报，旁边要跟上效应量和不确定性；“均值相差两倍标准差”只是一句描述，要替代检验还差一步。配对 bootstrap 要按独立设备/block 这类实际抽样单元保留 A/B 配对，重算事先选定的统计量；相关帧来自同一次交互，我们把它当重复测量看，独立样本则按设备/block 这类单元计。长尾、小样本、依赖结构与非参数检验各有前提，bootstrap 或非参数方法给出的区间是否有效，就看这些前提满不满足。
+平均值与标准差可以照报，旁边要跟上效应量和不确定性。“均值相差两倍标准差”只是一句描述，要替代检验还差一步。配对 bootstrap 要按独立设备/block 这类实际抽样单元保留 A/B 配对，重算事先选定的统计量。相关帧来自同一次交互，我们把它当重复测量看，独立样本则按设备/block 这类单元计。长尾、小样本、依赖结构与非参数检验各有前提，bootstrap 或非参数方法给出的区间是否有效，就看这些前提满不满足。
 
 <!-- gracker-diagram: ch16-06-04-paired-sampling -->
 ![配对、相关层级与停止规则](../../assets/diagrams/ch16/ch16-06-04-paired-sampling.png)
 
-图：按设备和独立block保留配对，预先确定统计量、查看批次和停止规则。 差值中位数不等于中位数之差；相关帧不当作独立重复，尾部估计需样本量。
+图：按设备和独立 block 保留配对，预先确定统计量、查看批次和停止规则。差值中位数与中位数之差是两个不同的量；相关帧不当作独立重复，尾部估计需样本量。
 
 ## 竞品启动速度对比
 
-启动对比的第一步是选定计时口径，也就是从哪一刻算到哪一刻。用户可感知的计时点至少有两种：
+做启动对比，我们第一步先选定计时起点和终点，也就是从哪一刻算到哪一刻。用户可感知的计时点至少有两种：
 
-- **TTID（Time to Initial Display，首次画面显示时间）**：系统记录的、从启动到应用初始画面的时间；画面出来时，业务内容是否已经完成、画面是否已经光学呈现并可交互，它都不保证；
-- **TTFD（Time to Full Display，应用报告完整显示的时间）**：依赖 `reportFullyDrawn()` 声明，具体工具还可能取匹配帧完成边界；应用声明的那一刻，交互未必已经就绪。
+- **TTID（Time to Initial Display，首次画面显示时间）**：系统记录的、从启动到应用初始画面的时间。画面出来时，业务内容可能还没完成，画面也未必已经光学呈现、可以交互；
+- **TTFD（Time to Full Display，应用报告完整显示的时间）**：依赖 `reportFullyDrawn()` 声明，具体工具还可能取匹配帧完成的时间点；应用声明的那一刻，交互未必已经就绪。
 
 TTID 由系统记录，我们仍要核对实际启动的是哪个 Activity、入口和显示边界。TTFD 靠应用埋点，竞品有没有调用、调用位置是否等价，从外部未必看得出来；拿不到等价埋点时，TTFD 就退出横向排名，缺失记为缺失。这时手里还有可解释的 TTID，再用两侧等价的视觉/UI 成功断言补上“业务就绪”区间，分别标明工具、起点和终点。
 
@@ -135,7 +135,7 @@ TTID 由系统记录，我们仍要核对实际启动的是哪个 Activity、入
 <!-- gracker-diagram: ch16-06-06-am-start-wait-path -->
 ![正常绘制路径怎样回填TotalTime](../../assets/diagrams/ch16/ch16-06-06-am-start-wait-path.png)
 
-图：正常启动跟踪从shell等待进入窗口绘制报告，再将毫秒延迟写回WaitResult并唤醒等待者。 图中是正常跟踪路径；已有顶部Activity、超时或无有效跟踪需另分类，窗口报告不等于光学完成。
+图：正常启动跟踪从 shell 等待进入窗口绘制报告，再将毫秒延迟写回 WaitResult 并唤醒等待者。图中是正常跟踪路径；已有顶部 Activity、超时或无有效跟踪需另分类，窗口报告与光学完成是两回事。
 
 下面的命令用于确认一个**进程冷启动**样本。Intent 描述待执行的操作和目标组件；`-S` 在启动前 force-stop（强制停止）Intent 匹配到的包，`-W` 等待启动结果：
 
@@ -146,7 +146,7 @@ adb shell am start -S -W \
   com.example.app/.MainActivity
 ```
 
-`-S` 在指定 Android 用户下对解析出的包执行 force-stop，再发起启动。停止和启动都成功、结果校验也符合预期，这一轮才算一个进程冷启动样本。它不清文件页缓存、业务数据或服务端缓存；首次安装、首次登录与冷数据另设场景。遇到后台重启、重定向或启动失败，就用原始输出和 Trace 排查。
+`-S` 在指定 Android 用户下对解析出的包执行 force-stop，再发起启动。停止和启动都成功、结果校验也符合预期，这一轮才算一个进程冷启动样本。文件页缓存、业务数据和服务端缓存，它都原样留着；首次安装、首次登录与冷数据另设场景。遇到后台重启、重定向或启动失败，就用原始输出和 Trace 排查。
 
 `android-17.0.0_r1` 上成功时，输出的形状大致如下；组件、耗时和 Intent 排版都是示意，仅作格式参考：
 
@@ -173,7 +173,7 @@ Complete
 
 ### 冷启动 vs 温启动 vs 热启动
 
-下面五项对应 `am start -W` 返回的 `LaunchState`。它按进程是否在运行、Activity 是否新建来分类，比用户层面通用的启动定义要窄，报告里要注明用的是哪套口径。
+下面五项对应 `am start -W` 返回的 `LaunchState`。它按进程是否在运行、Activity 是否新建来分类，比用户层面通用的启动定义要窄，报告里要注明用的是哪套定义。
 
 - **Cold**：目标应用进程需要创建。文件缓存和应用数据可以仍在。
 - **Warm**：进程可复用，但 Activity 需要创建。
@@ -182,7 +182,7 @@ Complete
 - **Unknown**：没有形成有效启动或分不出类别的返回，例如 Activity 已在顶部；这类样本单独归档，并入 Hot 需要另行论证。
 
 
-测试脚本应让平台返回的 `LaunchState` 参与校验，少用“按了返回键所以一定是 warm”这类间接判断。一个竞品可能通过透明 Activity、deep link（直达指定页面的链接）、多进程或不同 task（Activity 任务栈）策略进入首页，`TotalTime` 覆盖到哪个 Activity，取决于本次实际启动链。要看清这段启动链，我们再借助 Perfetto 中的 Android App Startups 派生指标（由原始 Trace 计算出的启动区间）和 Activity transition（页面切换过程） 补足时间线。
+我们的测试脚本要让平台返回的 `LaunchState` 参与校验，少用“按了返回键所以一定是 warm”这类间接判断。一个竞品可能通过透明 Activity、deep link（直达指定页面的链接）、多进程或不同 task（Activity 任务栈）策略进入首页，`TotalTime` 覆盖到哪个 Activity，取决于本次实际启动链。要看清这段启动链，我们再借助 Perfetto 中的 Android App Startups 派生指标（由原始 Trace 计算出的启动区间）和 Activity transition（页面切换过程） 补足时间线。
 
 ### 启动对比的注意事项
 
@@ -202,7 +202,7 @@ adb shell cmd package compile -m speed -f com.example.app
 它偏离了用户从 Play 安装后的自然状态，报告里要把这种结果和“商店体验”分开标注。`speed-profile` 只按设备上已有的 profile 预编译热点代码；各 App 的 profile 是否存在、质量是否相近，我们并没有核验过，用它反而引入新的不一致。
 
 
-**窗口与显示状态**：锁屏、分屏、画中画、外接显示器、刷新率切换和系统转场都会改变启动路径，这些状态在轮与轮之间可能漂移，所以每轮开始前都校验一遍。
+**窗口与显示状态**：锁屏、分屏、画中画、外接显示器、刷新率切换和系统转场都会改变启动路径，这些状态在轮与轮之间可能漂移，所以每轮开始前我们都校验一遍。
 
 ## 竞品流畅性对比
 
@@ -215,7 +215,7 @@ Android 12 起，SurfaceFlinger（负责图层合成与呈现的系统服务）�
 我们先查询实际设备支持的数据源、atrace 分类和权限，再选择 Trace 配置；常用的采集项包括：
 
 - `android.surfaceflinger.frametimeline` 数据源；
-- `linux.ftrace` 中实际可用的 atrace 分类，例如 `view`、`input`、`wm`、`gfx`；需要调度因果证据时再启用相应 `sched_*` 等内核事件，二者不是同一种事件；
+- `linux.ftrace` 中实际可用的 atrace 分类，例如 `view`、`input`、`wm`、`gfx`。需要追到调度层面的因果时，再启用相应的 `sched_*` 等内核事件，二者不是同一种事件；
 - 目标包的 atrace events，也就是 App 通过 Android Trace 标记写入的事件；
 - 场景开始、结束和阶段切换标记。
 
@@ -224,7 +224,7 @@ Android 12 起，SurfaceFlinger（负责图层合成与呈现的系统服务）�
 <!-- gracker-diagram: ch16-06-10-frametimeline-object-join -->
 ![从目标Layer关联Surface与Display](../../assets/diagrams/ch16/ch16-06-10-frametimeline-object-join.png)
 
-图：按目标Layer与token联系应用Surface帧、合成Display帧和显示反馈，再判断覆盖。 一个DisplayFrame可合成多个SurfaceFrame；空集合、缺失结束事件与不支持Surface不能当无卡顿。
+图：按目标 Layer 与 token 联系应用 Surface 帧、合成 Display 帧和显示反馈，再判断覆盖。一个 DisplayFrame 可合成多个 SurfaceFrame；空集合、缺失结束事件与不支持 Surface 都说明不了“无卡顿”。
 
 Trace 时长要覆盖完整的操作路径：短动画可能几秒就够，长列表或视频场景可能要一分钟，所以“至少 10 秒”这类通用门槛站不住。持续时间跟着场景定义走，帧数和有效区间一起报告。
 
@@ -266,9 +266,9 @@ activity.getWindow().addOnFrameMetricsAvailableListener(
 );
 ```
 
-回调要交给一个已经启动的专用 `HandlerThread` 对应的 Handler，并在窗口生命周期结束时移除监听器、回收线程。`FrameMetrics` 对象每次都会被复用，所以本例立即提取原始数值；`recordFrame` 应只做轻量有界入队，延后处理只使用已提取的数值，原对象留给系统复用。`dropCountSinceLastInvocation` 是丢失的监听报告数，不是显示掉帧数，要和收到的报告、缺失一起保存。各指标单位为 ns，负值作为不可用保留；只有 total、deadline 均有效且 deadline 为正时才分类。API 26–30 的 deadline 缺失原样保留，填成固定刷新周期等于造数。
+回调要交给一个已经启动的专用 `HandlerThread` 对应的 Handler，并在窗口生命周期结束时移除监听器、回收线程。`FrameMetrics` 对象每次都会被复用，所以本例立即提取原始数值。`recordFrame` 应只做轻量有界入队，延后处理只使用已提取的数值，原对象留给系统复用。`dropCountSinceLastInvocation` 是丢失的监听报告数，不是显示掉帧数，要和收到的报告、缺失一起保存。各指标单位为 ns，负值作为不可用保留。只有 total、deadline 均有效且 deadline 为正时才分类。API 26–30 的 deadline 缺失原样保留，填成固定刷新周期等于造数。
 
-平台的 [`FrameMetrics.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/FrameMetrics.java) 定义 `TOTAL_DURATION = INTENDED_VSYNC → FRAME_COMPLETED` 和 `DEADLINE = INTENDED_VSYNC → FRAME_DEADLINE`，源码注释用 `TOTAL_DURATION < DEADLINE` 表示按时完成，两者相等时按未命中处理。这里比较的只是该 Window 帧的生产时限；显示栈其他阶段有没有 jank、FrameTimeline 里的全部 jank 类型，要回到各自的数据里看。各阶段耗时可能互相重叠，逐项相加当总时长靠不住。`FIRST_DRAW_FRAME` 在动画卡顿统计中按预定义规则单列，并单独上报首绘；不同 Surface 的覆盖另外核对。
+平台的 [`FrameMetrics.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/FrameMetrics.java) 定义 `TOTAL_DURATION = INTENDED_VSYNC → FRAME_COMPLETED` 和 `DEADLINE = INTENDED_VSYNC → FRAME_DEADLINE`，源码注释用 `TOTAL_DURATION < DEADLINE` 表示按时完成，两者相等时按未命中处理。这里我们比较的只是该 Window 帧的生产时限。显示栈其他阶段有没有 jank、FrameTimeline 里的全部 jank 类型，要回到各自的数据里看。各阶段耗时可能互相重叠，逐项相加当总时长靠不住。`FIRST_DRAW_FRAME` 在动画卡顿统计中按预定义规则单列，并单独上报首绘。不同 Surface 的覆盖另外核对。
 
 
 `dumpsys gfxinfo <package> framestats` 可以作为无侵入备选，但它主要反映 HWUI（Android 硬件加速界面渲染管线） 窗口帧，输出字段随平台演进，覆盖面也不等同 FrameTimeline。解析器必须按 API 版本测试，并保留原始 dump 输出。
@@ -303,7 +303,7 @@ apkanalyzer -h files list app.apk
 apkanalyzer -h apk compare --different-only app-a.apk app-b.apk
 ```
 
-`files list` 的当前官方语法没有 `--size` 选项，需要明细大小时用 `apk compare` 或 APK Analyzer 界面。`unzip -l ... | tail -1` 也不适合分类统计：glob、目录层级和压缩方式都会使汇总失真。
+`files list` 的当前官方语法没有 `--size` 选项，需要明细大小时我们用 `apk compare` 或 APK Analyzer 界面。`unzip -l ... | tail -1` 也不适合分类统计：glob、目录层级和压缩方式都会使汇总失真。
 
 ### 包体积对比的关键维度
 
@@ -336,7 +336,7 @@ Cold 与 Warm、首屏骨架与首屏数据、信息流滑动与静态设置页�
 
 ### 误区四：把设备差异当性能差异
 
-同型号的两台设备，仍然是两台设备。每台设备分别做 A/B，再汇总“多少台设备上方向一致”。系统 OTA（整机系统在线更新）、Google Play system update（经 Google Play 分发的系统组件更新）和系统关键服务更新后，设备进入新的实验批次，旧结果只作历史参考。
+同型号的两台设备，仍然是两台设备。我们让每台设备分别做 A/B，再汇总“多少台设备上方向一致”。系统 OTA（整机系统在线更新）、Google Play system update（经 Google Play 分发的系统组件更新）和系统关键服务更新后，设备进入新的实验批次，旧结果只作历史参考。
 
 ### 误区五：忽略 SoC 平台差异的影响
 
@@ -344,7 +344,7 @@ SoC（System on Chip，系统级芯片）、GPU 驱动、内存、存储、厂�
 
 ### 误区六：把相关性写成实现原因
 
-没有竞品源码时，Trace 能证明某线程、Binder（Android 跨进程调用机制） 调用、GPU 或系统阶段占用了时间；再往产品设计动机上推，证据就撑不住了。包体积分类显示的是字节分布，DEX 大小同样说明不了混淆质量。结论分成“观测”“候选原因”“验证办法”三列来写。
+没有竞品源码时，Trace 能证明某线程、Binder（Android 跨进程调用机制） 调用、GPU 或系统阶段占用了时间；再往产品设计动机上推，依据就撑不住了。包体积分类显示的是字节分布，DEX 大小同样说明不了混淆质量。结论分成“观测”“候选原因”“验证办法”三列来写。
 
 
 ## 扩展：自动化竞品对比测试流水线
@@ -361,14 +361,14 @@ SoC（System on Chip，系统级芯片）、GPU 驱动、内存、存储、厂�
 6. **统一计算**：从原始文件生成帧集合、分位数、配对差值和区间，分析代码与原始数据一起版本化。
 7. **报告门禁**：缺版本、样本不足、状态不匹配、目标失败与必需证据缺失分别分类；不生成超出证据的排名。Trace 不是所有指标的共同有效性条件，应在合同里说明它用于计量、归因还是补充诊断。
 
-Macrobenchmark 适合自有应用，并提供 JSON 与逐轮 Perfetto 产物，但目标配置、启动入口、编译重置和测试工作负载仍需适配。当前官方指南要求 profileable；在固定的 1.4.1 源码里，`NOT-PROFILEABLE` 错误实际只在 API 29–30 且 `DeviceInfo.profileableEnforced` 时成立，API 31+ 的 app trace tag 已经不再以此为同一硬门槛。所以“竞品 manifest 改不了，Macrobenchmark 全线用不了”这个判断下早了，按实际库/API、权限和依赖逐项验收才是正路；需要时我们改用外部 UI Automator/adb 与 shell Perfetto，并记录覆盖限制。suppressErrors 只是把错误咽下去，条件并没有被满足。`FrameMetrics` 监听代码则需要可控制的目标进程。
+Macrobenchmark 适合自有应用，并提供 JSON 与逐轮 Perfetto 产物，但目标配置、启动入口、编译重置和测试工作负载仍需适配。当前官方指南要求 profileable；在固定的 1.4.1 源码里，`NOT-PROFILEABLE` 错误实际只在 API 29–30 且 `DeviceInfo.profileableEnforced` 时成立，API 31+ 的 app trace tag 已经不再以此为同一硬门槛。所以“竞品 manifest 改不了，Macrobenchmark 全线用不了”这个判断下早了，按实际库/API、权限和依赖逐项验收才是正路。需要时我们改用外部 UI Automator/adb 与 shell Perfetto，并记录覆盖限制。suppressErrors 只是把错误咽下去，条件并没有被满足。`FrameMetrics` 监听代码则需要可控制的目标进程。
 
 `dumpsys gfxinfo` 若作为兼容路径，流水线应按 Android API 版本选择解析器，并用固定样本验证字段。遇到未知格式直接失败——静默填 0 会把错误带进结论。
 
 <!-- gracker-diagram: ch16-06-17-automated-evidence-pipeline -->
 ![自动比较按证据和失败分类验收](../../assets/diagrams/ch16/ch16-06-17-automated-evidence-pipeline.png)
 
-图：流水线归档版本、调度设备、准备状态、交错执行，最后按指标所需证据计算与报告。 固定1.4.1的profileable硬检查有API29–30条件；其他版本/API需验收，未知格式与缺失不填零。
+图：流水线归档版本、调度设备、准备状态、交错执行，最后按指标所需证据计算与报告。固定1.4.1的profileable硬检查有API29–30条件；其他版本/API需验收，未知格式与缺失不填零。
 
 ## 扩展：竞品功耗对比方法
 
@@ -387,14 +387,14 @@ adb bugreport bugreport.zip
 
 重置会影响全设备统计，需在专用测试机执行。bugreport 可能包含账号、网络与系统日志，归档前按团队安全规范处理。
 
-截至 2026-10-26，官方 Macrobenchmark 指南仍把实验性 `PowerMetric` 的高精度 power/energy 采集列在 Pixel 6、Pixel 6 Pro 及后续实体设备的范围内，而且数值是系统级观测。可用与否，我们还要检查实际的库、API、powerstats rail 通道和采集结果；型号名只说明官方列出的范围，担保以这些检查为准。固定 1.4.1 的高精度支持检查读取的是 `dumpsys powerstats` 的 `ChannelId`；`Type.Battery` 走的是电荷变化这条路径，rail 能量与平均功率是另外的量，混算会出错。这些结果也都停留在系统级观测，竞品进程独占的能耗要用归因方法另算。
+截至 2026-10-26，官方 Macrobenchmark 指南仍把实验性 `PowerMetric` 的高精度 power/energy 采集列在 Pixel 6、Pixel 6 Pro 及后续实体设备的范围内，而且数值是系统级观测。可用与否，我们还要检查实际的库、API、powerstats rail 通道和采集结果。型号名只说明官方列出的范围，担保以这些检查为准。固定 1.4.1 的高精度支持检查读取的是 `dumpsys powerstats` 的 `ChannelId`。`Type.Battery` 走的是电荷变化这条路径，rail 能量与平均功率是另外的量，混算会出错。这些结果也都停留在系统级观测，竞品进程独占的能耗要用归因方法另算。
 
 平台的 Power Stats 入口可从 [`PowerStatsService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java) 继续追到设备 HAL（Hardware Abstraction Layer，硬件抽象层）；具体可用的 channel（能量测量通道）和 consumer（逻辑耗能单元）由硬件实现决定。
 
 <!-- gracker-diagram: ch16-06-18-power-software-observations -->
 ![行为时间线、系统rails与电荷变化](../../assets/diagrams/ch16/ch16-06-18-power-software-observations.png)
 
-图：行为时间线帮助解释活动，高精度rails与电荷变化分别提供不同范围的能耗观测。 PowerMetric是系统级测量；型号名不证明rail支持，Type.Battery也不是同精度能量值。
+图：行为时间线帮助解释活动，高精度rails与电荷变化分别提供不同范围的能耗观测。PowerMetric是系统级测量；型号名不证明rail支持，Type.Battery也不是同精度能量值。
 
 ### 硬件测量方案
 
@@ -403,15 +403,15 @@ adb bugreport bugreport.zip
 1. 校准采样率、电压与时间同步，确认设备不会同时从 USB 和仪器取电；
 2. 在同一电压、屏幕和无线条件下记录空闲基线；
 3. 用场景标记对齐每轮操作，保存原始电压与电流序列；
-4. 以同步电压与电流计算功率 `P(t)=V(t)×I(t)`，再对时间积分得到能量 `E=∫P(t)dt`；统一为 J、mJ、Wh 或 mWh，保留测量点与 USB/夹具边界；
+4. 以同步电压与电流计算功率 `P(t)=V(t)×I(t)`，再对时间积分得到能量 `E=∫P(t)dt`。统一为 J、mJ、Wh 或 mWh，保留测量点与 USB/夹具边界；
 5. 按随机顺序重复 A/B，给出配对差值与区间。
 
-`mAh`（毫安时）只表示电荷量，电压一变，同样的电荷对应的能量就不同。空闲基线相减也可能掩盖后台活动，原始总能量与基线修正值要同时保留。
+`mAh`（毫安时）只表示电荷量，电压一变，同样的电荷对应的能量就不同。空闲基线相减也可能掩盖后台活动，原始总能量与基线修正值我们要同时保留。
 
 <!-- gracker-diagram: ch16-06-19-external-power-integration -->
 ![从同步电压电流积分到能量](../../assets/diagrams/ch16/ch16-06-19-external-power-integration.png)
 
-图：在明确测量点校准并同步电压电流，按场景积分总能量，再保留配对差值与区间。 mAh是电荷；测量点、USB供电和空闲基线修正会影响结果，原始总能量同时保留。
+图：在明确测量点校准并同步电压电流，按场景积分总能量，再保留配对差值与区间。mAh是电荷；测量点、USB供电和空闲基线修正会影响结果，原始总能量同时保留。
 
 ## 参考资料
 
