@@ -100,14 +100,14 @@ consolidated_from:
 
 ### 显示时间线与数据来源
 
-选工具之前，我们先明确数据从哪里来。GPU producer（向 Perfetto 注册数据源并写入 GPU 数据的组件）和用户态驱动、内核 GPU 驱动大多由厂商提供，所以两台设备即使都是 API 37，能采集的数据源、counter（“GPU utilization”“shader core active”“ALU busy”“external memory read”） 和驱动事件也可能不同。
+选工具之前，我们先明确数据从哪里来。GPU producer（向 Perfetto 注册数据源并写入 GPU 数据的组件）和用户态驱动、内核 GPU 驱动大多由厂商提供，所以两台设备即使都是 API 37，能采集的数据源、counter（“GPU utilization”“shader core active”“ALU busy”“external memory read”）和驱动事件也可能不同。
 
-一次 draw API（记录或发起绘制工作的图形接口）返回，只说明 CPU 侧这次调用返回了。例如 Vulkan draw 先记录到 command buffer，queue submit 是后面的另一步；GPU 可能还在队列里工作，承载图像内容的 buffer 可能还在等 SurfaceFlinger latch（本轮合成选中该 buffer）、HWC（Hardware Composer） 合成或 display present。所以要判断 GPU 瓶颈，我们就把下面这些节点放进同一帧里看：
+一次 draw API（记录或发起绘制工作的图形接口）返回，只说明 CPU 侧这次调用返回了。例如 Vulkan draw 先记录到 command buffer，queue submit 是后面的另一步；GPU 可能还在队列里工作，承载图像内容的 buffer 可能还在等 SurfaceFlinger latch（本轮合成选中该 buffer）、HWC（Hardware Composer）合成或 display present。所以要判断 GPU 瓶颈，我们就把下面这些节点放进同一帧里看：
 
 1. 应用何时开始逻辑与录制命令；
 2. CPU 何时 submit（提交） GPU 工作；
 3. GPU 工作何时开始和完成；
-4. producer 何时向 BufferQueue（向消费者传递 buffer） 提交 buffer，acquire fence 何时 signal；
+4. producer 何时向 BufferQueue（向消费者传递 buffer）提交 buffer，acquire fence 何时 signal；
 5. SurfaceFlinger 何时 latch，是否进入 RenderEngine client composition；
 6. HWC 和显示端何时 present。
 
@@ -116,11 +116,11 @@ consolidated_from:
 <!-- gracker-diagram: ch15-11-01-async-display -->
 ![提交、采纳与完成的异步依赖](../../assets/diagrams/ch15/ch15-11-01-async-display.png)
 
-图：入队与 latch 可早于 GPU 完成；读取、合成与呈现继续遵守同步依赖。 图中连线表示依赖，不表示固定耗时；受限 latch-unsignaled 与面板光学边界分别核对。
+图：入队与 latch 可早于 GPU 完成；读取、合成与呈现继续遵守同步依赖。 图中连线表示依赖，不表示固定耗时；受限 latch-unsignaled 与面板光学响应分别核对。
 
-接下来我们按这些节点分层观察显示路径。标准 HWUI（Android UI 硬件加速渲染库） 窗口通常从主线程和 `RenderThread` 开始；SurfaceView、游戏、Camera、视频和自建的 Vulkan render loop（持续录制并提交帧的渲染循环），则要先找到实际承载画面的 Surface 与 producer 线程——只盯着宿主 Activity 的 FrameTimeline，容易漏掉独立 Surface 上的画面。
+接下来我们按这些节点分层观察显示路径。标准 HWUI（Android UI 硬件加速渲染库）窗口通常从主线程和 `RenderThread` 开始；SurfaceView、游戏、Camera、视频和自建的 Vulkan render loop（持续录制并提交帧的渲染循环），则要先找到实际承载画面的 Surface 与 producer 线程——只盯着宿主 Activity 的 FrameTimeline，容易漏掉独立 Surface 上的画面。
 
-### 工具按证据深度分层
+### 工具按能回答的问题分层
 
 同样是 GPU 问题，有的只要知道哪一帧晚，有的要看到单个 draw 的资源绑定。我们按能回答的问题把工具分成几层：
 
@@ -132,7 +132,7 @@ consolidated_from:
 | 多帧捕获 | 间歇性 pipeline/state 变化、连续帧资源与 shader 差异 | Sokatoa | 面向 Vulkan，要求 Android 13+；v1.2.0 的 layer 注入支持 debuggable APK、`adb shell` 启动的命令行进程或 root 设备 |
 | 微架构分析 | ALU、纹理、tile、cache、带宽、occupancy 受限在哪里 | Arm Streamline、Snapdragon Profiler、厂商工具 | 结论只能绑定对应 GPU 架构与 counter 文档 |
 
-表里这些词后文会反复出现，我们先把含义说清。在 GPU 侧，render stage（渲染执行阶段）是 GPU 工作的一个执行阶段；render pass 定义一组 attachment（渲染输入/输出图像）及其处理过程；pipeline（各渲染阶段的配置）把着色器与固定功能状态组合成一套渲染配置；shader 就是跑在 GPU 上的程序。再往微架构走一层，ALU 是算术逻辑单元，tile 是分块渲染中的小块区域，occupancy 表示执行资源被并行工作占用的程度——具体怎么算，仍由厂商定义。
+表里这些词后文会反复出现，我们先把含义说清。在 GPU 侧，render stage（渲染执行阶段）是 GPU 工作的一个执行阶段。render pass 定义一组 attachment（渲染输入/输出图像）及其处理过程。pipeline（各渲染阶段的配置）把着色器与固定功能状态组合成一套渲染配置。shader 就是跑在 GPU 上的程序。再往微架构走一层，ALU 是算术逻辑单元，tile 是分块渲染中的小块区域，occupancy 表示执行资源被并行工作占用的程度——具体怎么算，仍由厂商定义。
 
 我们通常先用系统 Trace 找到异常时间窗，再做单变量实验缩小资源类型，最后用帧捕获或厂商 counter 解释原因。要是跳过系统时间线直接抓一帧，既可能抓到正常帧，也可能把 SurfaceFlinger 或 BufferQueue 的等待误判成应用的 shader 开销。
 
@@ -151,7 +151,7 @@ consolidated_from:
 | <code>vulkan.<wbr>memory_<wbr>tracker</code> | Vulkan 内存分配（allocation）与绑定（bind）事件 | GLES 和驱动私有内存的完整视图 |
 | <code>gpu.<wbr>log</code> | GPU producer 提供的调试消息 | 所有厂商的卡死（hang）、访问或执行故障（fault）与 GPU 重置（reset） |
 
-Perfetto 的录制配置叫 TraceConfig（Perfetto 录制配置）。下面的配置展示 Android 17 tag（发布标签） 中 GPU frequency、GPU memory 和 render stages 的请求方式；设备也可能只注册带厂商后缀的名字，例如 `gpu.renderstages.mali`。所以录制前我们先查询 data-source descriptor（数据源能力描述），即 producer 上报的数据源能力说明，确认设备上实际叫什么名字。
+Perfetto 的录制配置叫 TraceConfig（Perfetto 录制配置）。下面的配置展示 AOSP 的 tag（发布标签）中 GPU frequency、GPU memory 和 render stages 的请求方式；设备也可能只注册带厂商后缀的名字，例如 `gpu.renderstages.mali`。所以录制前我们先查询 data-source descriptor（数据源能力描述），即 producer 上报的数据源能力说明，确认设备上实际叫什么名字。
 
 ```textproto
 buffers {
@@ -186,7 +186,7 @@ data_sources {
 
 `gpu.counters` 的配置写在 `GpuCounterConfig` 里，它包含 `counter_period_ns`、`counter_ids`、`instrumented_sampling` 和 `fix_gpu_clock`，常规周期采样只需要前两个字段。`counter_ids` 是 repeated（可重复）字段，在 TextProto（Protocol Buffers 的文本格式）里要逐项重复书写；`instrumented_sampling` 会在 GPU command buffer 中插入采样，`fix_gpu_clock` 会请求固定 GPU 频率，两者都会改变采集方式或运行条件，所以基线采集默认都不开。
 
-下面的 counter ID 只用于展示配置结构，必须替换为目标设备 counter descriptor（计数器能力清单）中公布的 ID。
+下面我们用的 counter ID 只用于展示配置结构，必须替换为目标设备 counter descriptor（计数器能力清单）中公布的 ID。
 
 ```textproto
 data_sources {
@@ -201,11 +201,11 @@ data_sources {
 }
 ```
 
-`android-17.0.0_r1` 的 `GpuCounterEvent` 支持两类 descriptor。Android OEM producer 按 CDD/CTS（Android 兼容性定义与兼容性测试套件） 要求使用全局 counter ID 的 `GpuCounterDescriptor`；`InternedGpuCounterDescriptor` 的 ID 只在一条数据序列内有效，面向多 producer、多 GPU 这类复杂用途。也就是说，两种模式改变的只是 descriptor 传输方式和 ID 作用范围；各家 counter 的名称、单位和计算方法，仍由厂商自己定义。
+`android-17.0.0_r1` 的 `GpuCounterEvent` 支持两类 descriptor。Android OEM producer 按 CDD/CTS（Android 兼容性定义与兼容性测试套件）要求使用全局 counter ID 的 `GpuCounterDescriptor`；`InternedGpuCounterDescriptor` 的 ID 只在一条数据序列内有效，面向多 producer、多 GPU 这类复杂用途。也就是说，两种模式改变的只是 descriptor 传输方式和 ID 作用范围；各家 counter 的名称、单位和计算方法，仍由厂商自己定义。
 
 #### 频率、利用率和带宽怎么读
 
-先看频率。GPU frequency 反映 DVFS（Dynamic Voltage and Frequency Scaling，动态电压频率调节）当前的频点。高频可能来自持续负载、响应性策略或固定性能模式；低频可能来自轻载、温控、功耗限制或 governor（频率调节策略） 的选择。所以频率只回答“现在跑在哪个频点”；GPU 是否占满，要结合下面的 counter 才看得出。
+先看频率。GPU frequency 反映 DVFS（Dynamic Voltage and Frequency Scaling，动态电压频率调节）当前的频点。高频可能来自持续负载、响应性策略或固定性能模式；低频可能来自轻载、温控、功耗限制或 governor（频率调节策略）的选择。所以频率只回答“现在跑在哪个频点”；GPU 是否占满，要结合下面的 counter 才看得出。
 
 再看利用率。“GPU utilization”“shader core active”“ALU busy”“external memory read”这类 counter，分母、采样窗口和包含的等待状态都由厂商定义。我们分析时按这个顺序来：
 
@@ -220,7 +220,7 @@ data_sources {
 
 ### 从 Trace 判断瓶颈方向
 
-用下表之前，我们先把几个 fence 相关的词理清。一帧必须完成的时间点叫 deadline，安排帧生成与提交节奏叫 frame pacing；队列方向上，backpressure（背压） 指下游队列已满、反过来阻塞上游。剩下的三个 fence 各管一个时刻：completion fence 在 GPU 工作完成后发出信号，release fence 通知 producer 何时可以重新使用 buffer，present fence 提供 Android 显示栈的 present 时间反馈；它不直接测量面板逐行扫描、像素光学响应或用户感知。
+用下表之前，我们先把几个 fence 相关的词理清。一帧必须完成的时间点叫 deadline，安排帧生成与提交节奏叫 frame pacing；队列方向上，backpressure（背压）指下游队列已满、反过来阻塞上游。剩下的三个 fence 各管一个时刻：completion fence 在 GPU 工作完成后发出信号，release fence 通知 producer 何时可以重新使用 buffer，present fence 提供 Android 显示栈的 present 时间反馈；它不直接测量面板逐行扫描、像素光学响应或用户感知。
 
 | 观察到的证据 | 候选方向 | 下一步 |
 |---|---|---|
@@ -231,7 +231,7 @@ data_sources {
 | GPU track 空白 | 数据源或设备支持缺失，也可能没有覆盖该 API | 查 descriptor、trace config、驱动与权限 |
 | GPU frequency 高，frame 正常 | 当前 DVFS 状态 | 不单独作为性能缺陷 |
 
-FrameTimeline 的 `GPU Composition` 只说明 SurfaceFlinger 是否用了 GPU/client composition；应用内容是不是 GPU 生成的，要另外确认。游戏 Surface 可以由应用 GPU 渲染，随后由 HWC 直接扫描输出，这时应用仍然可能 GPU bound（GPU 工作决定帧耗时），而 DisplayFrame（SurfaceFlinger 把多个 layer 合成后的屏幕帧） 上看不到 client composition 标记。
+FrameTimeline 的 `GPU Composition` 只说明 SurfaceFlinger 是否用了 GPU/client composition；应用内容是不是 GPU 生成的，要另外确认。游戏 Surface 可以由应用 GPU 渲染，随后由 HWC 直接扫描输出，这时应用仍然可能 GPU bound（GPU 工作决定帧耗时），而 DisplayFrame（SurfaceFlinger 把多个 layer 合成后的屏幕帧）上看不到 client composition 标记。
 
 Perfetto 官方文档也说明 SurfaceView 不受标准 FrameTimeline 支持。遇到游戏、Camera、视频或独立 native Surface，我们要结合 SurfaceFlinger layer name（图层名）、buffer frame number、`android.surfaceflinger.frame`、acquire/release fence、HWC 和 display present 把显示路径还原出来。
 
@@ -242,7 +242,7 @@ Perfetto 官方文档也说明 SurfaceView 不受标准 FrameTimeline 支持。�
 APA 和 Perfetto 的差别主要在入口和分析体验：
 
 - APA 提供独立桌面应用、项目管理、截图、轨道整理、标注和 GPU counter 浏览；当前首页还展示了 Vulkan render pass debug marker 和多 trace A/B 对比；
-- Perfetto CLI（命令行工具） 与 Trace Processor 适合固定配置、批量采集、SQL 回归和自动化；
+- Perfetto CLI（命令行工具）与 Trace Processor 适合固定配置、批量采集、SQL 回归和自动化；
 - 两者都受目标设备 GPU producer 与驱动数据限制。
 
 AGI quickstart 仍把 APA 列为 system profiling 的推荐工具，已有 AGI 流程也可继续使用。逐帧分析则要再分两条路径：APA canary 的 [Frame Profiler](https://developer.android.com/android-performance-analyzer/frame-profiler) 将 API、参数和相关 GPU 内存记入 GFXR，重放测量 render pass 与 GPU counter；AGI `v3.3.3` 则使用 GraphicsSpy、`.gfxtrace` 与 GAPIS/GAPIR。两条路径的文件与执行链各自独立，彼此不通用。
@@ -268,7 +268,7 @@ AGI 有两种主要模式：
 | System Profiler | CPU/GPU/内存/电池、GPU counter、系统时间线 | 找到长时间运行中的异常窗口 |
 | Frame Profiler | Vulkan API call、framebuffer、mesh draw、内存、pipeline、state、shader、texture | 检查单帧命令与资源 |
 
-AGI quickstart 要求目标应用设置 `android:debuggable="true"`。原生 Vulkan 应用还要启用 validation layer（检查 Vulkan API 使用是否合法的验证层），先修完已有的 validation error 再采集 profile。AGI 会管理自身的捕获流程；如果我们手工配置全局 Vulkan layer，就要严格按当前 AGI 文档给出的包名、ABI（Application Binary Interface，应用二进制接口） 和清理命令来，避免把验证层与捕获层写进同一项配置。
+AGI quickstart 要求目标应用设置 `android:debuggable="true"`。原生 Vulkan 应用还要启用 validation layer（检查 Vulkan API 使用是否合法的验证层），先修完已有的 validation error 再采集 profile。AGI 会管理自身的捕获流程；如果我们手工配置全局 Vulkan layer，就要严格按当前 AGI 文档给出的包名、ABI（Application Binary Interface，应用二进制接口）和清理命令来，避免把验证层与捕获层写进同一项配置。
 
 #### OpenGL ES（GLES） on ANGLE
 
@@ -295,11 +295,11 @@ Android 15+ 提供按包测试 ANGLE 的入口。Android 17 又允许 game 在 A
 
 ### RenderDoc：图形状态与资源调试
 
-图形调试还有一条常用路径是 RenderDoc。它可以逐项检查帧内的 API event、pipeline state、texture、buffer、framebuffer 和 shader，适合定位渲染错误、资源绑定错误与状态配置问题：展开一个 draw，就能看到这一帧渲染用的颜色、深度等图像集合，以及该 draw 生效的管线配置。它面向图形调试，通用 capture 未必包含目标移动 GPU 的全部微架构 counter；API replay（在设备上重放已捕获工作） 的耗时，也要和正常运行时的帧耗时分开看。
+图形调试还有一条常用路径是 RenderDoc。它可以逐项检查帧内的 API event、pipeline state、texture、buffer、framebuffer 和 shader，适合定位渲染错误、资源绑定错误与状态配置问题：展开一个 draw，就能看到这一帧渲染用的颜色、深度等图像集合，以及该 draw 生效的管线配置。它面向图形调试，通用 capture 未必包含目标移动 GPU 的全部微架构 counter；API replay（在设备上重放已捕获工作）的耗时，也要和正常运行时的帧耗时分开看。
 
-Android 捕获通常要求 debuggable 应用、ADB 连接和受支持的 Vulkan driver，具体 API 与 extension（图形 API 扩展） 能力以所用 RenderDoc 版本为准。Arm Performance Studio 提供 RenderDoc for Arm GPUs，补充部分 Arm/Android 特性、设备兼容处理、Vulkan ray tracing 与 ray query 调试；这些能力来自 Arm 的发行版，upstream RenderDoc（主项目版本） 的每个版本未必都有。
+Android 捕获通常要求 debuggable 应用、ADB 连接和受支持的 Vulkan driver，具体 API 与 extension（图形 API 扩展）能力以所用 RenderDoc 版本为准。Arm Performance Studio 提供 RenderDoc for Arm GPUs，补充部分 Arm/Android 特性、设备兼容处理、Vulkan ray tracing 与 ray query 调试；这些能力来自 Arm 的发行版，upstream RenderDoc（主项目版本）的每个版本未必都有。
 
-要判断性能开销来自哪里，可以先用 AGI 或厂商 profiler 找到慢 render pass，再用 RenderDoc 检查该 pass 的 attachment（render pass 绑定的颜色或深度图像）、pipeline、descriptor、texture 和 shader。要调查画面错误，就从错误帧逐个 event 检查 framebuffer 的变化。
+要判断性能开销来自哪里，我们可以先用 AGI 或厂商 profiler 找到慢 render pass，再用 RenderDoc 检查该 pass 的 attachment（render pass 绑定的颜色或深度图像）、pipeline、descriptor、texture 和 shader。要调查画面错误，就从错误帧逐个 event 检查 framebuffer 的变化。
 
 ### Sokatoa：Vulkan 多帧视角
 
@@ -316,7 +316,7 @@ Android 捕获通常要求 debuggable 应用、ADB 连接和受支持的 Vulkan 
 
 多帧捕获适合调查间歇性 pipeline 创建、状态变化、资源生命周期和异常帧前后的差异。capture replay 仍受 API feature、extension、格式、driver 和 GPU 能力约束：记录的虽然是标准 Vulkan API，换一台 GPU 未必还能等价回放。发布说明还提示，即使同一设备更换 driver build，GFXR 重放成功也保证不了；优先使用捕获时的设备与驱动组合。
 
-大型 capture 可能拖慢加载与界面，部分应用也可能与 GFXR 内存跟踪模式不兼容，遇到这类问题时可缩短捕获窗口，并按 GFXR 文档检查内存跟踪模式。
+大型 capture 可能拖慢加载与界面，部分应用也可能与 GFXR 内存跟踪模式不兼容，遇到这类问题时我们可以缩短捕获窗口，并按 GFXR 文档检查内存跟踪模式。
 
 ### 厂商工具的适用范围
 
@@ -329,7 +329,7 @@ Android 捕获通常要求 debuggable 应用、ADB 连接和受支持的 Vulkan 
 | Samsung Xclipse | Sokatoa，配合 APA/Perfetto 与 Samsung 扩展 | 多帧 Vulkan、Xclipse performance view、系统时间线 | 扩展与设备支持仍在演进，报告要记录版本 |
 | Imagination PowerVR | AGI、Sokatoa 与 Imagination 工具 | PowerVR counter、系统与帧分析 | counter 名称和可用性依设备 producer |
 
-Arm Streamline 能在未 root 的受支持 Android 设备上采集 CPU、GPU、内存、调度和硬件 counter；Frame Advisor 面向问题帧的 API 与几何分析；RenderDoc for Arm GPUs 偏重图形调试；Mali Offline Compiler 无需运行 App，只估算 shader 在不同 Arm GPU 上的指令、寄存器和周期成本。这四个工具用途各不相同，报告里我们要写出具体用的哪一个，别把它们混在“Arm profiler”一个名字下。
+Arm Streamline 能在未 root 的受支持 Android 设备上采集 CPU、GPU、内存、调度和硬件 counter，Frame Advisor 面向问题帧的 API 与几何分析。RenderDoc for Arm GPUs 偏重图形调试；Mali Offline Compiler 无需运行 App，只估算 shader 在不同 Arm GPU 上的指令、寄存器和周期成本。这四个工具用途各不相同，报告里我们要写出具体用的哪一个，别把它们混在“Arm profiler”一个名字下。
 
 厂商 counter 要保留原名称、单位、采样方式、GPU 型号、driver 和文档版本。Adreno 的 busy、Mali 的 shader core active 与 Xclipse 的相似名称一旦放进同一张跨机型排行榜，数值就很容易失去可比性。
 
@@ -355,21 +355,23 @@ debuggable 会改变运行时优化与安全检查，捕获 layer 还会记录�
 
 #### 怀疑 fragment、overdraw 或带宽
 
-光栅化之后进入片元着色阶段的候选像素叫 fragment，同一屏幕位置被重复绘制就是 overdraw。怀疑这两个方向时，我们在同一设备上降低渲染分辨率，或停用一个全屏 pass：如果 GPU stage 与外部内存相关 counter 同步下降，接着再检查 overdraw、blend（颜色混合）、render-target format（渲染目标格式）、attachment load/store、texture sampling（纹理采样） 和 SurfaceFlinger client composition。
+光栅化之后进入片元着色阶段的候选像素叫 fragment，同一屏幕位置被重复绘制就是 overdraw。怀疑这两个方向时，我们在同一设备上降低渲染分辨率，或停用一个全屏 pass：如果 GPU stage 与外部内存相关 counter 同步下降，接着再检查 overdraw、blend（颜色混合）、render-target format（渲染目标格式）、attachment load/store、texture sampling（纹理采样）和 SurfaceFlinger client composition。
 
 Android View 的开发者选项 overdraw overlay 适合查找 UI 重复覆盖；游戏和 native renderer 则用帧 capture 与厂商 counter。Tile-based GPU 会把画面分块，并在片上 tile memory 中处理部分中间结果，所以“画了 N 次”换算不出 N 倍外部内存带宽。
 
 #### 怀疑 shader ALU 或纹理
 
-先固定画面、分辨率与 pipeline state，再只替换一个 shader 变体或关闭一个纹理采样分支，结合 shader duration、instruction、occupancy、texture/cache（资源缓存） 与 external memory counter 判断变化。某个 counter 很高，只能描述该架构上的活动状态；改动和结果的关系仍要靠 A/B 对照实验确认，也就是每次只改一个变量。
+先固定画面、分辨率与 pipeline state，再只替换一个 shader 变体或关闭一个纹理采样分支，结合 shader duration、instruction、occupancy、texture/cache（资源缓存）与 external memory counter 判断变化。某个 counter 很高，只能描述该架构上的活动状态；改动和结果的关系仍要靠 A/B 对照实验确认，也就是每次只改一个变量。
 
 #### 怀疑 draw call 或 driver CPU 开销
 
-先查 render/RHI（Render Hardware Interface） 线程调用栈、`vkQueueSubmit()` 前的命令录制、pipeline/descriptor churn 和 driver ioctl——RHI 是引擎对图形 API 的抽象层，churn 指 pipeline 或 descriptor 被频繁创建、切换，ioctl 是用户态通过系统调用向内核驱动发送控制请求。合批之后我们看两条线：CPU submit 提前而 GPU stage 基本不变，收益来自 CPU 或驱动开销下降；GPU stage 也跟着缩短，才说明 GPU 工作组织同时得到了改善。
+先查 render/RHI（Render Hardware Interface）线程调用栈、`vkQueueSubmit()` 前的命令录制、pipeline/descriptor churn 和 driver ioctl——RHI 是引擎对图形 API 的抽象层，churn 指 pipeline 或 descriptor 被频繁创建、切换，ioctl 是用户态通过系统调用向内核驱动发送控制请求。
+
+合批之后我们看两条线：CPU submit 提前而 GPU stage 基本不变，收益来自 CPU 或驱动开销下降；GPU stage 也跟着缩短，才说明 GPU 工作组织同时得到了改善。
 
 #### 怀疑 queue-stuffing
 
-持续尽快 present 可能塞满 BufferQueue，这就是 queue stuffing。随后 render thread 会在 acquire、dequeue、swap 或 present 路径等待，CPU 与 GPU 时间线都可能出现空白，但输入仍排在较早的 in-flight frame（已提交、尚未完成显示的帧） 里。这时要检查队列深度、release fence、present 间隔、输入采样点和 frame pacing；等待函数本身说明不了 shader 变慢。
+持续尽快 present 可能塞满 BufferQueue，这就是 queue stuffing。随后 render thread 会在 acquire、dequeue、swap 或 present 路径等待，CPU 与 GPU 时间线都可能出现空白，但输入仍排在较早的 in-flight frame（已提交、尚未完成显示的帧）里。这时要检查队列深度、release fence、present 间隔、输入采样点和 frame pacing；等待函数本身说明不了 shader 变慢。
 
 #### 怀疑热限制
 
@@ -402,11 +404,11 @@ Android View 的开发者选项 overdraw overlay 适合查找 UI 重复覆盖；
 6. 依据问题选择 AGI、RenderDoc、Sokatoa 或厂商 profiler。
 7. 分开保存低扰动性能基线与注入 layer 后的调试 capture。
 8. 优化后在相近热状态重复多轮，保留原始数据和工具版本。
-9. 报告按“证据、推断、对照结果”书写，设备特有结论不要写成 Android 通用规则。
+9. 报告按“依据、推断、对照结果”书写，设备特有结论不要写成 Android 通用规则。
 
 ### 相关章节
 
-- [2.7 GPU 渲染与图形 API 选型](../../part1-fundamentals/ch02-rendering/07-gpu-rendering-graphics-api.md)：GPU pipeline、tile、带宽、shader，以及 GLES / Vulkan / ANGLE 的版本边界
+- [2.7 GPU 渲染与图形 API 选型](../../part1-fundamentals/ch02-rendering/07-gpu-rendering-graphics-api.md)：GPU pipeline、tile、带宽、shader，以及 GLES / Vulkan / ANGLE 的版本范围
 - [14.2 Perfetto UI、状态轨道与版本边界](../ch14-perfetto/02-perfetto-ui-state-tracks.md)：Trace UI 与时间线操作
 - [15.1 Android Studio Profiler](01-as-profiler.md)：profileable/debuggable 与低扰动 profiling
 - [13.1 Android View 渲染管线与分析方法](../../part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md)：Surface、BufferQueue、SurfaceFlinger、HWC 与 display present
@@ -418,7 +420,7 @@ Android View 的开发者选项 overdraw overlay 适合查找 UI 重复覆盖；
 
 选定工具类型后，我们沿 AGI 的捕获链继续往下查：注入、调用序列、资源快照、重放设备。捕获成功之后能拿到什么、哪些性能数字还能用，这一节按链路顺序讲清楚。
 
-### 版本边界：分别确定 Android 平台与 AGI 工具版本
+### Android 平台与 AGI 工具的版本基线
 
 AGI 是独立维护的开发工具，不随 `android-17.0.0_r1` 平台源码发布：该 `tag` 的 AOSP `manifest` 里找不到 `external/android-gui`、`gapii` 或 `gapis` 这些 `project`（仓库项目）条目，它维护在独立的 [`google/agi`](https://github.com/google/agi) 仓库和发布渠道中。所以“Android 17 上使用 AGI”包含两条要分别核验的版本基线：
 
@@ -432,18 +434,18 @@ AGI 是独立维护的开发工具，不随 `android-17.0.0_r1` 平台源码发�
 
 ### System Profile 与 Frame Profile 的分工
 
-AGI 提供 System Profile 与 Frame Profile，两者的数据来源和分析尺度不同。
+AGI 提供 System Profile 与 Frame Profile，两者的数据来源和分析尺度不同，我们用下表把两者分开。
 
 | 模式 | 设备侧主要机制 | 输出关注点 | 适合回答的问题 |
 | --- | --- | --- | --- |
 | System Profile | Perfetto，以及系统和厂商 producer（向 trace 写入事件的数据源） | CPU 调度、GPU queue（命令队列）、频率、counter（硬件计数器）、内存和功耗等时间线 | 某段卡顿期间 CPU、GPU 与系统服务怎样互相影响 |
 | Frame Profile | GraphicsSpy Vulkan layer、gapii、gapis、gapir | 一帧附近的 API 调用、资源、pipeline state（渲染管线状态）、framebuffer（帧缓冲）与 render pass（渲染通道）性能 | 某个 draw、shader、纹理或 render pass 为什么昂贵或结果异常 |
 
-gapii 承担 Frame Profile 的 API 拦截链路。它要进入目标进程、记录 API 参数和 memory observation（API 调用可能读写的内存快照），还可能序列化捕获开始时的完整 Vulkan 状态，开销远高于常规 Perfetto trace，所以长时趋势、调度关系和整机 GPU counter 优先用 System Profile；要看命令级状态与资源时，再上 Frame Profile。
+表里 Frame Profile 一行中的 gapii 承担 API 拦截链路。它要进入目标进程、记录 API 参数和 memory observation（API 调用可能读写的内存快照），还可能序列化捕获开始时的完整 Vulkan 状态，开销远高于常规 Perfetto trace，所以长时趋势、调度关系和整机 GPU counter 优先用 System Profile；要看命令级状态与资源时，再上 Frame Profile。
 
 Android Developers 建议新的系统分析优先评估 APA；APA 还已在 canary 中增加 GFXR Frame Profiler。因此本节后续的 gapii / `.gfxtrace` / GAPIS / GAPIR 只描述固定 AGI `v3.3.3` 的实现，APA 的逐帧内部实现另算。两者都可面向受支持的 native Vulkan 应用。
 
-先明确四个容易混淆的缩写：
+我们先把四个容易混淆的缩写列清楚：
 
 - GAPIC：Graphics API Client，即 AGI 的图形界面；
 - GAPIS：Graphics API Server，负责主机端解析与重放编排；
@@ -487,11 +489,11 @@ flowchart LR
 
 ### GraphicsSpy 怎样进入目标进程
 
-这一节看 layer 是怎样被选中和加载的：AGI 先在系统侧写 global settings，目标进程里的 Vulkan loader 再按这些设置发现并加载 layer。
+这一节我们看 layer 是怎样被选中和加载的：AGI 先在系统侧写 global settings，目标进程里的 Vulkan loader 再按这些设置发现并加载 layer。
 
-#### Android 的 global settings（Settings Provider 保存的全局配置项） 注入路径
+#### Android 的 global settings（Settings Provider 保存的全局配置项）注入路径
 
-桌面 Vulkan loader（负责发现、加载并连接 layer 与驱动） 常通过环境变量 `VK_LAYER_PATH` 搜索 layer；Android 走的是另一条路。AGI `gapii/client/adb.go` 先安装与目标 ABI（应用二进制接口，这里对应进程的 CPU 架构） 匹配的 gapid APK，再由 `core/os/android/layers.go` 写入四个 global settings：
+桌面 Vulkan loader（负责发现、加载并连接 layer 与驱动）常通过环境变量 `VK_LAYER_PATH` 搜索 layer；Android 走的是另一条路。AGI `gapii/client/adb.go` 先安装与目标 ABI（应用二进制接口，这里对应进程的 CPU 架构）匹配的 gapid APK，再由 `core/os/android/layers.go` 写入四个 global settings：
 
 ```shell
 adb shell settings put global enable_gpu_debug_layers 1
@@ -510,9 +512,11 @@ AOSP 的 `frameworks/native/vulkan/libvulkan/layers_extensions.cpp` 列出了可
 
 AGI 官方支持流程仍要求目标 App 设置 `android:debuggable="true"`；平台侧留出的其他入口只放宽了系统条件，AGI 受支持的抓帧仍以 debuggable 应用为对象。
 
-#### GraphicsSpy 是 wrapper（薄封装层），拦截实现位于 libgapii
+#### GraphicsSpy 的 wrapper（薄封装层）与 libgapii 拦截实现
 
-AGI 源码中的 `GraphicsSpyLayer.json` 描述 layer 名 `GraphicsSpy` 及其函数映射，供按 JSON manifest（JSON 格式的 layer 描述文件） 识别 layer 的 loader 环境使用。Android 的 gapid APK 同时打包 `libVkLayer_GraphicsSpy.so` 与 `libgapii.so`：AOSP loader 从 layer APK 的 native library path（原生库搜索路径） 发现前者，按 layer 名解析 `GraphicsSpyGetInstanceProcAddr` / `GraphicsSpyGetDeviceProcAddr`；这个 wrapper 再以 `dlopen()` 动态加载同目录的 `libgapii.so`，把 Vulkan 函数地址查询转交给 `gapid_vkGetInstanceProcAddr` 与 `gapid_vkGetDeviceProcAddr`。
+AGI 源码中的 `GraphicsSpyLayer.json` 描述 layer 名 `GraphicsSpy` 及其函数映射，供按 JSON manifest（JSON 格式的 layer 描述文件）识别 layer 的 loader 环境使用。
+
+Android 的 gapid APK 同时打包 `libVkLayer_GraphicsSpy.so` 与 `libgapii.so`：AOSP loader 从 layer APK 的 native library path（原生库搜索路径）发现前者，按 layer 名解析 `GraphicsSpyGetInstanceProcAddr` / `GraphicsSpyGetDeviceProcAddr`；这个 wrapper 再以 `dlopen()` 动态加载同目录的 `libgapii.so`，把 Vulkan 函数地址查询转交给 `gapid_vkGetInstanceProcAddr` 与 `gapid_vkGetDeviceProcAddr`。
 
 <!-- gracker-diagram: ch15-11-14-layer-injection -->
 ![从全局选择到进程内拦截](../../assets/diagrams/ch15/ch15-11-14-layer-injection.png)
@@ -526,9 +530,9 @@ AGI 源码中的 `GraphicsSpyLayer.json` 描述 layer 名 `GraphicsSpy` 及其�
 
 #### `debug.agi.procname` 的进程过滤
 
-layer 设置以 package 为单位，而某些游戏会在包内启动独立的渲染进程，所以 AGI 用私有系统属性 `debug.agi.procname` 指定要捕获的进程名。`Spy::Spy()` 读出当前进程名与该属性比较：属性为空时接受任意进程；名称不匹配时创建 `NullWriter`（丢弃输出的空 writer） 直接丢弃输出，不与主机建立抓帧连接。
+layer 设置以 package 为单位，而某些游戏会在包内启动独立的渲染进程，所以 AGI 用私有系统属性 `debug.agi.procname` 指定要捕获的进程名。`Spy::Spy()` 读出当前进程名与该属性比较：属性为空时接受任意进程；名称不匹配时创建 `NullWriter`（丢弃输出的空 writer）直接丢弃输出，不与主机建立抓帧连接。
 
-package、进程名和 PID（进程 ID） 在这条链路里各管一段：package 由 `gpu_debug_app` 选择，进程由 `debug.agi.procname` 进一步过滤，PID 只用于 AGI 在启动后确认进程已经出现。
+package、进程名和 PID（进程 ID）在这条链路里各管一段：package 由 `gpu_debug_app` 选择，进程由 `debug.agi.procname` 进一步过滤，PID 只用于 AGI 在启动后确认进程已经出现。
 
 
 ### gapid APK 的组件与职责
@@ -548,7 +552,7 @@ AGI 为不同 ABI 准备独立 package，例如：
 | <code>Package<wbr>Info<wbr>Service</code> | 枚举可捕获 package、activity、ABI 等信息 |
 | <code>Vk<wbr>Sample<wbr>Activity</code> | AGI 自带的 Vulkan 验证样例 |
 
-`DeviceInfoService` 与 `PackageInfoService` 是前台 `IntentService`（启动时显示通知、按 Intent 处理任务的服务），分别做设备探测和 package 枚举。抓帧数据并不经过名为 `com.google.android.gapid` 的 AIDL（Android Interface Definition Language，Android 跨进程接口定义） capture service：gapii 在目标进程内监听 local abstract socket，开发机用 adb forward（把主机端口转发到设备 socket） 连上来。
+`DeviceInfoService` 与 `PackageInfoService` 是前台 `IntentService`（启动时显示通知、按 Intent 处理任务的服务），分别做设备探测和 package 枚举。抓帧数据并不经过名为 `com.google.android.gapid` 的 AIDL（Android Interface Definition Language，Android 跨进程接口定义） capture service：gapii 在目标进程内监听 local abstract socket，我们在开发机用 adb forward（把主机端口转发到设备 socket）连上来。
 
 “AI 压缩算法、GPU 数据加密存储、动态采样率或 GPU 访问审计日志”这类描述，源码里找不到任何支持。安全上能依据的，仍然是 Android 的 debuggable 状态、Vulkan layer 注入条件、adb 授权、layer package 与目标 package 选择这几项。
 
@@ -558,27 +562,27 @@ AGI 开发文档把 Vulkan Frame Profile 的主要步骤写得很具体，我们
 
 1. GAPIS 安装 gapid APK、设置 Vulkan layer、配置 `debug.agi.procname`，然后启动目标 activity。
 2. 目标进程加载 GraphicsSpy 与 `libgapii.so`。gapii 在 Android local abstract namespace 监听 `gapii` socket，并发送五字节握手 `"gapii"`。
-3. GAPIS 经 adb forward 连接该 socket，校验五字节握手后发送 version 4 的 connection header（固定字段的连接头）。连接头由固定字段组成，多字节字段使用小端序，低位字节先传。内容除 `spy0` magic（协议标识） 之外，还包括观察频率、起始 frame、捕获 frame 数、API bitmask（用不同 bit 选择 API），以及延迟开始、关闭 buffering（内存缓冲）、记录时间戳等 flags（用 bit 组合的选项）。
+3. GAPIS 经 adb forward 连接该 socket，校验五字节握手后发送 version 4 的 connection header（固定字段的连接头）。连接头由固定字段组成，多字节字段使用小端序，低位字节先传。内容除 `spy0` magic（协议标识）之外，还包括观察频率、起始 frame、捕获 frame 数、API bitmask（用不同 bit 选择 API），以及延迟开始、关闭 buffering（内存缓冲）、记录时间戳等 flags（用 bit 组合的选项）。
 4. 手动模式下，gapii 先保持 suspended（暂停捕获）；用户点击 Start 后，GAPIS 发出 start message。
-5. gapii 等当前 frame 结束，在捕获边界序列化 Vulkan 初始状态与 GPU buffer，随后记录目标 frame 的 API 调用和相关 memory observation。
+5. gapii 等当前 frame 结束，在进入捕获窗口时序列化 Vulkan 初始状态与 GPU buffer，随后记录目标 frame 的 API 调用和相关 memory observation。
 6. frame 结束时 gapii 发送 end message，GAPIS 停止写入 `.gfxtrace`。
 
 <!-- gracker-diagram: ch15-11-16-capture-handshake -->
-![连接、参数与帧边界捕获](../../assets/diagrams/ch15/ch15-11-16-capture-handshake.png)
+![连接、参数与捕获窗口的进入与结束](../../assets/diagrams/ch15/ch15-11-16-capture-handshake.png)
 
-图：设备握手与主机参数头完成后，在帧边界保存状态，再记录并结束捕获。 五字节 gapii、28字节 spy0 连接头和6字节消息头是不同层；边界切换不冻结所有线程。
+图：设备握手与主机参数头完成后，进入捕获窗口时保存状态，再记录并结束捕获。 五字节 gapii、28字节 spy0 连接头和6字节消息头是不同层；捕获起止不冻结所有线程。
 
 官方 UI 还提供 Beginning、Manual、Time 与 Frame 等启动方式，分别从启动后的第一帧、手动点击、指定秒数后或指定帧号开始捕获。它们只决定何时进入捕获窗口。
 
 #### Buffering 选项的取舍
 
-默认 buffering 会先在目标进程内暂存数据再批量写出。`Disable Buffering` 让数据更及时地离开目标进程，崩溃前已经序列化的数据更有机会保留下来，适合排查采集期间崩溃，代价是更高的运行期开销。所以普通抓帧保留 buffering，遇到“抓帧导致 App 崩溃且文件为空”时再用该选项缩小问题范围。
+默认 buffering 会先在目标进程内暂存数据再批量写出。`Disable Buffering` 让数据更及时地离开目标进程，崩溃前已经序列化的数据更有机会保留下来，适合排查采集期间崩溃，代价是更高的运行期开销。所以普通抓帧我们保留 buffering，遇到“抓帧导致 App 崩溃且文件为空”时再用该选项缩小问题范围。
 
 #### 多线程捕获与 race 复现
 
-`.gfxtrace` 里可以有多线程的 API 调用，ProtoPack object group（带父子关系的消息组） 也可能交错。捕获器会记录调用和内存快照，但未显式同步的 race 未必都能稳定复现。所以 Vulkan 应用在抓帧前应先过一遍 validation layer（验证层），资源生命周期、host memory（CPU 可访问内存） 修改和 queue 同步都要符合 API 约束。
+`.gfxtrace` 里可以有多线程的 API 调用，ProtoPack object group（带父子关系的消息组）也可能交错。捕获器会记录调用和内存快照，但未显式同步的 race 未必都能稳定复现。所以 Vulkan 应用在抓帧前应先过一遍 validation layer（验证层），资源生命周期、host memory（CPU 可访问内存）修改和 queue 同步都要符合 API 约束。
 
-### `.gfxtrace` 的内容与边界
+### `.gfxtrace` 的格式与内容
 
 拿到文件之后先看格式。正确扩展名是 `.gfxtrace`。AGI `v3.3.3` 用自定义 ProtoPack v2 容器封装 protobuf（Protocol Buffers） message，整个文件由容器内的一串内容组成，不是单个 protobuf message 文件。
 
@@ -588,7 +592,7 @@ ProtoPack 头部 magic 为：
 ProtoPack\r\n2.0\n\0
 ```
 
-后面是变长 chunk（记录块），可以是类型定义，也可以是带 parent 回指关系的对象实例；类型定义会先于对应对象出现，读取端因此可以从文件内取得 protobuf 类型描述。至于随机访问、差分编码、压缩块或损坏恢复，这个结构都不自动提供；要给它加上这些属性，得先拿出源码证据。
+后面是变长 chunk（记录块），可以是类型定义，也可以是带 parent 回指关系的对象实例；类型定义会先于对应对象出现，读取端因此可以从文件内取得 protobuf 类型描述。至于随机访问、差分编码、压缩块或损坏恢复，这个结构都不自动提供；要给它加上这些属性，得先从源码里找到依据。
 
 
 一份 Vulkan `.gfxtrace` 通常包含：
@@ -608,11 +612,11 @@ gapit unpack -verbose capture.gfxtrace
 
 输出按 ProtoPack 对象树列出 header、global state、resource、observation 和 command group，适合验证文件结构；GPU 时间线或 render pass 成本的问题，这份输出回答不了，要靠其他数据。
 
-#### `.gfxtrace` 的跨设备重放边界
+#### `.gfxtrace` 跨设备重放的限制
 
-跨设备重放是常见的下一个疑问。Android Developers 的 Vulkan 工具页写有“trace 不可跨设备移植”的警告。这句话位于 GFXReconstruct 小节，我们把它当作 GFXReconstruct 自己的边界；直接套到 AGI `.gfxtrace` 上并不成立。
+跨设备重放是常见的下一个疑问。Android Developers 的 Vulkan 工具页写有“trace 不可跨设备移植”的警告。这句话位于 GFXReconstruct 小节，我们把它当作 GFXReconstruct 自己的限制；直接套到 AGI `.gfxtrace` 上并不成立。
 
-AGI `v3.3.3` 的开发文档写明了与本节直接相关的限制：主机可以演算 API state，但 draw 对 render target（渲染目标图像） 的真实像素影响仍要在设备上重放，结果取决于重放设备及其 driver。所以对 `.gfxtrace`，我们采用保守结论：跨 OS、芯片组或驱动版本的稳定重放要逐台验证，先别当作默认能力。分享问题时同时保存：
+AGI `v3.3.3` 的开发文档写明了与本节直接相关的限制：主机可以演算 API state，但 draw 对 render target（渲染目标图像）的真实像素影响仍要在设备上重放，结果取决于重放设备及其 driver。所以对 `.gfxtrace`，我们采用保守结论：跨 OS、芯片组或驱动版本的稳定重放要逐台验证，先别当作默认能力。分享问题时同时保存：
 
 - AGI 版本与 `.gfxtrace`；
 - Android build fingerprint（标识一次系统构建的字符串）、API level；
@@ -626,7 +630,7 @@ AGI `v3.3.3` 的开发文档写明了与本节直接相关的限制：主机可�
 
 #### GAPIS：解析、状态演算与 replay 生成
 
-GAPIS 运行在开发机，把 `.gfxtrace` 解析为 `GraphicsCapture`，其中包含 header、initial state、command 列表和 memory observation。它可用生成的 `mutate`（按命令更新 API 状态） 逻辑在 CPU 上演算某条命令后的 Vulkan API state；我们想看“此时绑定了哪个 pipeline、有哪些 image”时，不一定要启动 GPU replay。
+GAPIS 运行在开发机，把 `.gfxtrace` 解析为 `GraphicsCapture`，其中包含 header、initial state、command 列表和 memory observation。它可用生成的 `mutate`（按命令更新 API 状态）逻辑在 CPU 上演算某条命令后的 Vulkan API state；我们想看“此时绑定了哪个 pipeline、有哪些 image”时，不一定要启动 GPU replay。
 
 状态演算回答不了 draw call 对 framebuffer 的像素影响。需要图像、指定 draw 后的 render target 或 GPU 性能数据时，GAPIS 会：
 
@@ -644,7 +648,7 @@ GAPIR 是面向图形 replay 的栈式虚拟机，操作数主要从栈中取得
 
 图：API 状态可在主机演算，framebuffer 像素等结果需要设备图形执行。 mutate 不模拟所有 GPU 像素效果；replay 的结果仍依赖目标设备与 driver。
 
-资源也不会一次性全塞进 replay payload（待执行的操作码序列）：GAPIR 按需向 GAPIS 请求 resource，并在设备端维护 cache。这样重复 replay 时，同一纹理和 buffer 经 adb 传输的次数更少；不过按需传输并不保证内存够用，最终重建的图形资源、GPU allocation 和缓存仍须符合重放设备预算。
+资源也不会一次性全塞进 replay payload（待执行的操作码序列）：GAPIR 按需向 GAPIS 请求 resource，并在设备端维护 cache。这样我们重复 replay 时，同一纹理和 buffer 经 adb 传输的次数更少；不过按需传输并不保证内存够用，最终重建的图形资源、GPU allocation 和缓存仍须符合重放设备预算。
 
 <!-- gracker-diagram: ch15-11-19-replay-resource-budget -->
 ![按需传输与设备资源预算](../../assets/diagrams/ch15/ch15-11-19-replay-resource-budget.png)
@@ -653,30 +657,30 @@ GAPIR 是面向图形 replay 的栈式虚拟机，操作数主要从栈中取得
 
 #### `replay2` 与 GFXReconstruct 的定位
 
-读 AGI 源码时还会碰到 `replay2` 和 GFXReconstruct 两个名字，它们在这条链路里的位置要分清。AGI `v3.3.3` 的 `replay2/` 目录里有 handle remapper（句柄映射器）、memory remapper（内存地址映射器）、replay context（重放上下文） 等基础模块，但公开源码没把它描述成 Frame Profiler 的完整执行引擎；AGI 的 `DEVDOC.md` 仍把生产链路写成 GAPIS 生成 opcode、GAPIR 执行。
+我们读 AGI 源码时还会碰到 `replay2` 和 GFXReconstruct 两个名字，它们在这条链路里的位置要分清。AGI `v3.3.3` 的 `replay2/` 目录里有 handle remapper（句柄映射器）、memory remapper（内存地址映射器）、replay context（重放上下文）等基础模块，但公开源码没把它描述成 Frame Profiler 的完整执行引擎；AGI 的 `DEVDOC.md` 仍把生产链路写成 GAPIS 生成 opcode、GAPIR 执行。
 
-GFXReconstruct 则是另一个开源 capture/replay 项目。AGI 当前公开文档和上述源码都没把它列为 `.gfxtrace` 的采集器，也找不到“GFXReconstruct 生成命令流、replay2 在主机端执行”的链路证据。我们排查代码时，别把三个项目的名词混在一起。
+GFXReconstruct 则是另一个开源 capture/replay 项目。AGI 当前公开文档和上述源码都没把它列为 `.gfxtrace` 的采集器，也找不到“GFXReconstruct 生成命令流、replay2 在主机端执行”这条链路的依据。我们排查代码时，别把三个项目的名词混在一起。
 
 ### OpenGL ES 通过 ANGLE 进入 Frame Profile
 
 AGI 官方 Frame Profile 入口区分：
 
 - Vulkan：直接捕获应用的 Vulkan 调用；
-- OpenGL on ANGLE：走 AGI 提供的 custom ANGLE（把 OpenGL ES 调用翻译到另一图形后端的兼容层） 兼容层，先把调用转换成 Vulkan，再捕获转换后的 Vulkan 命令。
+- OpenGL on ANGLE：走 AGI 提供的 custom ANGLE（把 OpenGL ES 调用翻译到另一图形后端的兼容层）兼容层，先把调用转换成 Vulkan，再捕获转换后的 Vulkan 命令。
 
-所以 OpenGL on ANGLE 的 trace 描述的是 ANGLE 生成的 Vulkan workload（实际提交的图形工作序列），适合观察转换后的 render pass、pipeline、resource 与 GPU 成本；原始 GLES driver 的调用序列在这份 trace 里已经看不到了，而且 ANGLE 自身的 API 转换、shader translation（着色器转译） 和状态管理开销也进入了被测路径。
+所以 OpenGL on ANGLE 的 trace 描述的是 ANGLE 生成的 Vulkan workload（实际提交的图形工作序列），适合观察转换后的 render pass、pipeline、resource 与 GPU 成本；原始 GLES driver 的调用序列在这份 trace 里已经看不到了，而且 ANGLE 自身的 API 转换、shader translation（着色器转译）和状态管理开销也进入了被测路径。
 
-当前 AGI 源码文档写明工具主线只支持 Vulkan，这与官方 UI 的 OpenGL on ANGLE 说明一致。“gapii 直接替换全部 GLES 2.0/3.x 函数”“ANGLE D3D11 on Vulkan”这类 Android 描述都没有证据支持：Android 上的 ANGLE 后端是 Vulkan 方向，D3D11 属于其他平台语境。
+当前 AGI 源码文档写明工具主线只支持 Vulkan，这与官方 UI 的 OpenGL on ANGLE 说明一致。“gapii 直接替换全部 GLES 2.0/3.x 函数”“ANGLE D3D11 on Vulkan”这类 Android 描述都找不到依据：Android 上的 ANGLE 后端是 Vulkan 方向，D3D11 属于其他平台语境。
 
 ### Frame Profiler 的视图与分析路径
 
-抓到一帧之后，官方 Frame Profiler UI 提供 Commands、Framebuffer、Geometry、Memory、Performance、Pipeline、Shader、State、Textures 与 Report 等视图。这些视图来自 capture state、resource 和必要的设备 replay。Commands 显示 API 调用树；Framebuffer 与 Geometry 检查像素和网格；Pipeline、Shader、State 与 Textures 检查绑定状态和资源；Performance 显示 replay 得到的 GPU 数据；Report 汇总捕获或 replay 错误。
+抓到一帧之后，官方 Frame Profiler UI 提供 Commands、Framebuffer、Geometry、Memory、Performance、Pipeline、Shader、State、Textures 与 Report 等视图。这些视图来自 capture state、resource 和必要的设备 replay。Commands 显示 API 调用树，Framebuffer 与 Geometry 检查像素和网格。Pipeline、Shader、State 与 Textures 检查绑定状态和资源。Performance 显示 replay 得到的 GPU 数据，Report 汇总捕获或 replay 错误。
 
-分析时可按以下顺序缩小范围：
+我们分析时可按以下顺序缩小范围：
 
 1. 在 Commands 与 frame timeline（帧内命令时间线）找到耗时 render pass 或 draw。
 2. 检查 render target 尺寸和 attachment 数量；attachment 是 render pass 绑定的颜色或深度图像。再看 load/store/resolve 如何处理 attachment 的进入、保留与多重采样解析。
-3. 查看 pipeline、blend、depth/stencil（深度与模板测试）、vertex input（顶点数据布局） 与 descriptor；其中 depth/stencil 管深度与模板测试，vertex input 决定顶点数据布局，descriptor 是 shader 的资源绑定表。
+3. 查看 pipeline、blend、depth/stencil（深度与模板测试）、vertex input（顶点数据布局）与 descriptor；其中 depth/stencil 管深度与模板测试，vertex input 决定顶点数据布局，descriptor 是 shader 的资源绑定表。
 4. 核对 shader、纹理尺寸、采样方式和资源生命周期。
 5. 结合目标 GPU 的 counter 判断瓶颈更接近算术、纹理、带宽或几何阶段。
 6. 回到 System Profile 验证该帧是否同时受到 CPU 提交、调度、频率或其他进程干扰。
@@ -688,7 +692,7 @@ Frame Profile 可以记录应用的 `vkQueuePresentKHR()`，但这条 API 调用
 
 Producer 的 `queueBuffer` 携带 acquire fence（此时 GPU 写入可以尚未完成）→ SurfaceFlinger readiness / latch（按策略可能先 latch 未 signal 的 buffer）→ Consumer 读取前遵守 fence → HWC / 可选 RenderEngine CLIENT 合成 → display present 反馈。
 
-`.gfxtrace` 的命令和资源足以重放应用 GPU 工作；一次真实显示周期里的 SurfaceFlinger layer、HWC plane（硬件显示平面） 分配和 present fence，未必都包含在内。
+`.gfxtrace` 的命令和资源足以重放应用 GPU 工作；一次真实显示周期里的 SurfaceFlinger layer、HWC plane（硬件显示平面）分配和 present fence，未必都包含在内。
 
 
 这几类信息在一次完整诊断里各自负责什么，见下表：
@@ -712,7 +716,7 @@ Frame Profile 给我们的是单帧内部的数据；跨设备通用的阈值，
 
 ### 常见失败怎样定位
 
-抓帧失败按链路顺序排查：先看连接有没有建立，再看捕获窗口里有没有帧，最后看 replay 和残留设置。
+抓帧失败时我们按链路顺序排查：先看连接有没有建立，再看捕获窗口里有没有帧，最后看 replay 和残留设置。
 
 #### App 启动后没有 gapii 连接
 
@@ -724,7 +728,7 @@ Frame Profile 给我们的是单帧内部的数据；跨设备通用的阈值，
 - `gpu_debug_layers` 是否包含 `GraphicsSpy`；
 - 实际绘制发生在哪个进程，`debug.agi.procname` 是否写成完整进程名；
 - `adb forward` 与 local abstract `gapii` socket 是否建立；
-- logcat（Android 系统日志） 是否出现 Vulkan loader、`GraphicsSpy`、`libgapii.so` 的加载错误。
+- logcat（Android 系统日志）是否出现 Vulkan loader、`GraphicsSpy`、`libgapii.so` 的加载错误。
 
 #### 能连接但抓帧为空
 
@@ -740,7 +744,7 @@ Frame Profile 给我们的是单帧内部的数据；跨设备通用的阈值，
 - App 是否依赖未记录的外部资源、竞态或未声明同步；
 - ANGLE 路径是否改变了原 GLES workload。
 
-Frame profiling overview 把该选项写作 `Include Unsupported Extensions`，troubleshooting 页面也使用过 `Include Unknown Extensions`；两者都表示允许应用继续暴露 AGI 未支持的 Vulkan extension。这个选项只会允许继续尝试，官方文档明确提示启用后 replay 仍可能出现细微错误或崩溃。
+extension 这一项还牵涉 AGI 的一个选项：Frame profiling overview 把它写作 `Include Unsupported Extensions`，troubleshooting 页面也使用过 `Include Unknown Extensions`；两者都表示允许应用继续暴露 AGI 未支持的 Vulkan extension。这个选项只会允许继续尝试，官方文档明确提示启用后 replay 仍可能出现细微错误或崩溃。
 
 
 #### 清理残留设置
@@ -772,7 +776,7 @@ adb shell 'setprop debug.agi.procname ""'
 
 - [AGI `v3.3.3` release](https://github.com/google/agi/releases/tag/v3.3.3)
 
-仓库里同时存在名为 `v3.3.3` 的 branch（可继续前进的分支指针） 和 tag，两者当前指向不同提交。下面的源码链接固定到 release tag 对应的完整 commit，避免短引用被解析到同名 branch：
+仓库里同时存在名为 `v3.3.3` 的 branch（可继续前进的分支指针）和 tag，两者当前指向不同提交。下面的源码链接固定到 release tag 对应的完整 commit，避免短引用被解析到同名 branch：
 
 - [AGI 开发文档：Life of a gfxtrace](https://github.com/google/agi/blob/5f97b4fd99a9459320b782203ce2de5351a1e661/DEVDOC.md)
 - [Android 抓帧启动与 `debug.agi.procname`](https://github.com/google/agi/blob/5f97b4fd99a9459320b782203ce2de5351a1e661/gapii/client/adb.go)
@@ -787,7 +791,7 @@ adb shell 'setprop debug.agi.procname ""'
 - [gapid APK manifest](https://github.com/google/agi/blob/5f97b4fd99a9459320b782203ce2de5351a1e661/gapidapk/android/apk/AndroidManifest.xml.in)
 - [`replay2` 公开源码目录](https://github.com/google/agi/tree/5f97b4fd99a9459320b782203ce2de5351a1e661/replay2)
 
-#### 使用与边界
+#### 使用文档与限制
 
 - [AGI quickstart](https://developer.android.com/agi/start)
 - [AGI supported devices](https://developer.android.com/agi/supported-devices)
@@ -834,7 +838,7 @@ GPU 写入完成由 acquire fence 表达，buffer 入队和受限的 SurfaceFlin
 - GAPIS 在主机解析和生成 replay opcode，GAPIR 在 Android 设备 driver 上执行；`.gfxtrace` 的 replay 结果依赖设备与 driver，跨 OS、GPU 和 driver 的稳定复现要另行验证。
 - OpenGL ES Frame Profile 经 custom ANGLE 转成 Vulkan，分析结果对应转换后的 workload。
 - Frame Profile 停在应用图形 API 与 replay 范围内，producer fence、SurfaceFlinger latch、HWC composition 与 display present 的运行时数据仍需另外采集。
-- 公开主链路没有 GFXReconstruct、完整 replay2 引擎、Sokatoa 或 Android 17 AI 诊断功能的证据。
+- 公开主链路里找不到 GFXReconstruct、完整 replay2 引擎、Sokatoa 或 Android 17 AI 诊断功能的依据。
 
 
 ## 参考资料
