@@ -45,11 +45,13 @@ sources:
 
 # Compose 首次组合开销与启动性能
 
-Jetpack Compose（下文简称 Compose） 的首屏比传统 View 页面多一个阶段：组合（composition）。组合执行 `@Composable` UI 描述，并把结果记录成一份后续可以继续更新的结构。这个阶段做了什么、开销从哪里来，我们先把两边首屏各做的事摆在一起对比：View 页面要执行 XML inflate（读取布局 XML 并创建 View 对象）、对象绑定、测量、布局和绘制；Compose 要执行 UI 描述，维护 Slot Table（保存调用分组、参数和 `remember` 槽位的运行时表），创建 UI 节点，再完成布局和绘制。两种 UI 工具包的成本结构不同，差值要放在设备、构建类型、编译状态和页面内容的具体背景下才有意义。
+Jetpack Compose（下文简称 Compose）的首屏比传统 View 页面多一个阶段：组合（composition）。组合执行 `@Composable` UI 描述，并把结果记录成一份后续可以继续更新的结构。
+
+这个阶段做了什么、开销从哪里来，我们先把两边首屏各做的事摆在一起对比：View 页面要执行 XML inflate（读取布局 XML 并创建 View 对象）、对象绑定、测量、布局和绘制。Compose 要执行 UI 描述，维护 Slot Table（保存调用分组、参数和 `remember` 槽位的运行时表），创建 UI 节点，再完成布局和绘制。两种 UI 工具包的成本结构不同，差值要放在设备、构建类型、编译状态和页面内容的具体背景下才有意义。
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`。
 
-Compose 到 Android 17 仍是随应用发布的 AndroidX 库，没有并入平台 framework。平台侧的首帧仍由 Activity 生命周期、`ViewRootImpl` 的 View 遍历、HWUI（Android 硬件加速渲染库） 与 `RenderThread`（专门提交渲染工作的线程） 承接；Compose 在应用进程内完成组合，再通过一个 View 宿主接入这条渲染路径。
+Compose 到 Android 17 仍是随应用发布的 AndroidX 库，没有并入平台 framework。平台侧的首帧仍由 Activity 生命周期、`ViewRootImpl` 的 View 遍历、HWUI（Android 硬件加速渲染库）与 `RenderThread`（专门提交渲染工作的线程）承接。Compose 在应用进程内完成组合，再通过一个 View 宿主接入这条渲染路径。
 
 ## 1. 从 `setContent` 到首帧的源码路径
 
@@ -69,28 +71,28 @@ Compose 到 Android 17 仍是随应用发布的 AndroidX 库，没有并入平�
 
 图：公开容器与内部 UI owner 各有职责；Composable 调用数与 View、布局节点数之间没有换算关系。
 
-`attach` 表示 View 已接入窗口。`ComposeView.setContent` 的行为取决于调用时 View 是否已经 attach：尚未 attach 时它只保存 content，并把 `shouldCreateCompositionOnAttachedToWindow` 置为 `true`；已经 attach 时，当前实现会立即调用 `createComposition()`。初始组合在 attach 或显式调用 `createComposition()` 时创建，以先发生者为准。所以 `setContent {}` 会随 View attach、Lifecycle 状态和父组合的准备时机推进，把它归类为“一次纯异步入队”未必可靠。
+`attach` 表示 View 已接入窗口。`ComposeView.setContent` 的行为取决于调用时 View 是否已经 attach：尚未 attach 时它只保存 content，并把 `shouldCreateCompositionOnAttachedToWindow` 置为 `true`。已经 attach 时，当前实现会立即调用 `createComposition()`。初始组合在 attach 或显式调用 `createComposition()` 时创建，以先发生者为准。所以 `setContent {}` 会随 View attach、Lifecycle 状态和父组合的准备时机推进，把它归类为“一次纯异步入队”未必可靠。
 
 ### 1.2 窗口级 `Recomposer` 受 Lifecycle 驱动
 
-组合由谁推进，要看 `Recomposer`：它是 Compose runtime 的调度器，接收状态失效通知，安排重组，并把变化应用到一个或多个 `Composition`。`AbstractComposeView` 会优先使用显式父 context、View 树中的 composition context 或缓存；都没有时，再通过 `windowRecomposer` 为窗口创建或取得 `Recomposer`。默认创建策略使用 UI 线程的 `AndroidUiDispatcher`，并从 View 树寻找 `LifecycleOwner`，所以它的运行节奏跟着 Lifecycle 事件走：
+组合由谁推进，要看 `Recomposer`：它是 Compose runtime 的调度器，接收状态失效通知，安排重组，并把变化应用到一个或多个 `Composition`。`AbstractComposeView` 会优先使用显式父 context、View 树中的 composition context 或缓存。都没有时，再通过 `windowRecomposer` 为窗口创建或取得 `Recomposer`。默认创建策略使用 UI 线程的 `AndroidUiDispatcher`，并从 View 树寻找 `LifecycleOwner`，所以它的运行节奏跟着 Lifecycle 事件走：
 
 <!-- gracker-diagram: a230-03-parent-context-search -->
 ![父 CompositionContext 按优先级复用，最后才创建窗口调度器](../../assets/diagrams/ch21/a230-03-parent-context-search.png)
 
 图：图中顺序表示逐级回退查找，前一来源存在时就不再访问后续来源；窗口调度器只在前面几级都缺席时才创建。
 
-- `ON_CREATE` 启动 recomposer 的运行循环；到 `STARTED` 时才恢复 frame clock 的帧时间分发。frame clock 为动画等工作提供时间；它恢复分发时，我们关心的是动画何时拿到帧时间，像素显示和初始 composition 的开始各有自己的时机；
+- `ON_CREATE` 启动 recomposer 的运行循环。到 `STARTED` 时才恢复 frame clock 的帧时间分发。frame clock 为动画等工作提供时间。它恢复分发时，我们关心的是动画何时拿到帧时间，像素显示和初始 composition 的开始各有自己的时机；
 - `ON_STOP` 会暂停 frame clock；
 - `ON_DESTROY` 会取消对应 `Recomposer`；
-- 窗口级 `Recomposer` 所依附的根宿主 View 从窗口 detach 时，该 Recomposer 会被取消；窗口里某个 item 的 `ComposeView` 被 detach，并不一定取消整个窗口调度器；
+- 窗口级 `Recomposer` 所依附的根宿主 View 从窗口 detach 时，该 Recomposer 会被取消。窗口里某个 item 的 `ComposeView` 被 detach，并不一定取消整个窗口调度器；
 - 找不到必需的 View tree owner 时，当前实现会直接抛出异常，问题当场暴露。
 
 Fragment 中使用 `ComposeView` 时，我们要让 View 树 owner 与组合释放策略匹配。这属于生命周期正确性问题，衡量的是 owner 与策略是否匹配，毫秒数在这里派不上用场。
 
 ### 1.3 初始 composition 做了哪些工作
 
-初始组合开始时，runtime 先启动全局 Snapshot 管理——Snapshot 负责协调状态读写与失效通知——随后建立 `Composition(UiApplier, parentContext)`，把 Activity/窗口提供的 `CompositionLocal` 环境值和业务 content 交给它。`CompositionLocal` 沿 UI 树隐式提供主题、密度等上下文；`UiApplier` 把组合产生的变化应用到 Compose UI 节点树。
+初始组合开始时，runtime 先启动全局 Snapshot 管理——Snapshot 负责协调状态读写与失效通知——随后建立 `Composition(UiApplier, parentContext)`，把 Activity/窗口提供的 `CompositionLocal` 环境值和业务 content 交给它。`CompositionLocal` 沿 UI 树隐式提供主题、密度等上下文。`UiApplier` 把组合产生的变化应用到 Compose UI 节点树。
 
 进入业务根节点后，runtime 执行本轮会进入的 composable group。group 由 Compose 编译器在可组合调用周围建立，是可跟踪单元，它的结构、参数和缓存槽位都记入 Slot Table。
 
@@ -98,7 +100,7 @@ Fragment 中使用 `ComposeView` 时，我们要让 View 树 owner 与组合释�
 
 - 初始组合没有上一轮结果可复用，本轮进入的 group 都要执行；
 - 条件分支只执行选中的那一支；
-- Lazy layout 按布局请求组合 item；请求范围可以包含预取、超出可见区域或保留的项，数据集合有多大，本轮就只看请求到的这些；
+- Lazy layout 按布局请求组合 item。请求范围可以包含预取、超出可见区域或保留的项，数据集合有多大，本轮就只看请求到的这些；
 - 已进入 group 中 `remember { ... }` 的 calculation 会在首次执行时计算；
 - 一个 composable 产生的布局节点可以是零个，也可以是多个，函数调用数与 UI 节点数之间没有换算关系。
 
@@ -117,7 +119,7 @@ Fragment 中使用 `ComposeView` 时，我们要让 View 树 owner 与组合释�
 2. `onLayout()` 完成节点放置，并派发位置回调；
 3. `dispatchDraw()`/内部 draw 路径记录绘制命令；
 4. HWUI 与 `RenderThread` 处理 display list（已记录的绘制命令）、GPU 工作和图形 buffer 提交；
-5. SurfaceFlinger 组织窗口图层合成，经 HWC/GPU 与显示提交、实际呈现后，像素才出现在屏幕上；组合结束和一次 buffer 提交都在实际呈现之前，屏幕显示以实际呈现为准。
+5. SurfaceFlinger 组织窗口图层合成，经 HWC/GPU 与显示提交、实际呈现后，像素才出现在屏幕上。组合结束和一次 buffer 提交都在实际呈现之前，屏幕显示以实际呈现为准。
 
 回到 trace 上，组合只是首帧中的一段。若 Perfetto 系统 trace 显示组合很短，而主线程 I/O（磁盘或网络输入输出）、文本测量、图片解码、View traversal 或 RenderThread 很长，我们该去处理对应的那一段；继续删 composable 层级帮不上忙。
 
@@ -128,7 +130,9 @@ Fragment 中使用 `ComposeView` 时，我们要让 View 树 owner 与组合释�
 
 ## 2. 初始 composition 与重组的分工
 
-初始组合和重组的优化手段各有归属，我们先把两者分开。重组（recomposition）是状态变化后重新执行受影响 UI 描述的过程，它优化的是“输入改变后，哪些 group 可以跳过”；初始组合要回答的则是“首屏第一次要建立多少内容”。稳定类型、Strong Skipping（参数和状态允许时跳过可跳过调用的编译器策略）、延后状态读取这些能力，减少的主要是后续的重复工作。首屏第一次进入的根内容，这些能力省不到。
+初始组合和重组的优化手段各有归属，我们先把两者分开。重组（recomposition）是状态变化后重新执行受影响 UI 描述的过程，它优化的是“输入改变后，哪些 group 可以跳过”。初始组合要回答的则是“首屏第一次要建立多少内容”。
+
+稳定类型、Strong Skipping（参数和状态允许时跳过可跳过调用的编译器策略）、延后状态读取这些能力，减少的主要是后续的重复工作。首屏第一次进入的根内容，这些能力省不到。
 
 `remember` 只缓存当前组合后续可复用的结果。下面这个写法能避免每次重组都重新排序，不过第一次的排序依然落在初始组合的首帧路径上。
 
@@ -160,11 +164,11 @@ fun HomeScreen(items: List<Item>) {
 | 绘制与渲染 | Canvas 命令记录、图层、图片上传、shader（GPU 着色程序）、RenderThread/GPU | `AndroidOwner:draw`、FrameTimeline（系统记录的帧生命周期）、RenderThread、GPU 轨道 |
 | 首屏外部依赖 | 数据库、磁盘、Binder 跨进程调用、网络、字体与图片资源 | I/O、Binder、线程调度、业务 ready 状态 |
 
-“Compose Runtime 有多少个类”“解释器比 AOT 慢几倍”这类数字，落到本项目首帧时间上还隔着好几层：AOT 是安装期或安装后的提前编译；R8 是 release 构建使用的代码压缩与优化工具，会改变类和方法布局；Baseline Profile 是一组随应用交付的热点类与方法规则，会改变安装后的编译状态；设备的存储、CPU、刷新率和热状态也各不相同。
+“Compose Runtime 有多少个类”“解释器比 AOT 慢几倍”这类数字，落到本项目首帧时间上还隔着好几层。AOT 是安装期或安装后的提前编译；R8 是 release 构建使用的代码压缩与优化工具，会改变类和方法布局；Baseline Profile 是一组随应用交付的热点类与方法规则，会改变安装后的编译状态；设备的存储、CPU、刷新率和热状态也各不相同。
 
 所以固定毫秒数只能作为某次实验的结果，引用时要把它连同设备型号、系统版本、APK、启动模式、编译模式和样本分布一起保存。
 
-`ComponentActivity` 与 `AppCompatActivity` 之间的差值同样要实测。只需要 Activity 基础能力的纯 Compose 页面可以优先评估 `ComponentActivity`；依赖 AppCompat delegate、旧主题或兼容能力的页面保留 `AppCompatActivity`。迁移有没有收益，我们比较同一 release APK 的 Macrobenchmark（从应用进程外测量完整用户流程的基准测试） 结果，基类名称本身说明不了什么。
+`ComponentActivity` 与 `AppCompatActivity` 之间的差值同样要实测。只需要 Activity 基础能力的纯 Compose 页面可以优先评估 `ComponentActivity`。依赖 AppCompat delegate、旧主题或兼容能力的页面保留 `AppCompatActivity`。迁移有没有收益，我们比较同一 release APK 的 Macrobenchmark（从应用进程外测量完整用户流程的基准测试）结果，基类名称本身说明不了什么。
 
 ## 4. Baseline Profile 与 Startup Profile 各优化什么
 
@@ -174,22 +178,22 @@ fun HomeScreen(items: List<Item>) {
 
 这里有两个容易混淆的点，逐个看：
 
-- `androidx.compose:compose-bom` 是 BOM（Bill of Materials，依赖版本清单），只负责让一组 Compose 依赖选用兼容版本。它本身不含 Compose 实现代码；承载 Baseline Profile 的 AAR（Android 库归档）另有其物；
+- `androidx.compose:compose-bom` 是 BOM（Bill of Materials，依赖版本清单），只负责让一组 Compose 依赖选用兼容版本。它本身不含 Compose 实现代码。承载 Baseline Profile 的 AAR（Android 库归档）另有其物；
 - Compose 自带的规则只覆盖 Compose 库代码；应用自己的 composable、ViewModel、导航和数据准备路径，要靠应用另外采集。
 
-所以应用仍应使用 `BaselineProfileRule` 采集桌面启动入口、通知入口、deep link（由 URI 直接打开应用内页面）等主要路径，并让测试走到首屏可交互状态。Profile 改变的是代码编译状态；数据库查询、网络等待和图片解码这些耗时，仍然留在原处。
+所以应用仍应使用 `BaselineProfileRule` 采集桌面启动入口、通知入口、deep link（由 URI 直接打开应用内页面）等主要路径，并让测试走到首屏可交互状态。Profile 改变的是代码编译状态。数据库查询、网络等待和图片解码这些耗时，仍然留在原处。
 
 ### 4.2 Startup Profile 与构建期 DEX 布局
 
-Startup Profile 是 Baseline Profile 中专门标记启动路径的规则子集。DEX 是 APK 内承载 Android 字节码的文件；R8 在构建期依据 Startup Profile 调整 DEX 中的类和方法布局，让启动代码尽量聚集在读取成本较低的位置，尤其是最先加载的主 DEX。它在 Android 15 之前就已存在，而且是一项构建期输入；ART 在安装阶段“优先编译一份较小 Profile”说的是另一件事。
+Startup Profile 是 Baseline Profile 中专门标记启动路径的规则子集。DEX 是 APK 内承载 Android 字节码的文件。R8 在构建期依据 Startup Profile 调整 DEX 中的类和方法布局，让启动代码尽量聚集在读取成本较低的位置，尤其是最先加载的主 DEX。它在 Android 15 之前就已存在，而且是一项构建期输入。ART 在安装阶段“优先编译一份较小 Profile”说的是另一件事。
 
-当前官方文档建议使用 Macrobenchmark 1.2.0+、AGP（Android Gradle Plugin）8.2+ 和 Android Studio Iguana+，并在 release 构建中开启 R8。DEX layout optimization 从 AGP 8.1 开始可用，AGP 8.3 起默认开启；使用 AGP 8.1～8.2 时还要在 `baselineProfile {}` 中显式设置 `dexLayoutOptimization = true`。依赖库可以贡献 Baseline Profile；Startup Profile 则只能来自应用自己定义的启动测试。详细生成与产物校验见 [21.4 Baseline、Startup 与 Cloud Profile 编译优化](04-baseline-startup-cloud-profile.md)。
+当前官方文档建议我们使用 Macrobenchmark 1.2.0+、AGP（Android Gradle Plugin）8.2+ 和 Android Studio Iguana+，并在 release 构建中开启 R8。DEX layout optimization 从 AGP 8.1 开始可用，AGP 8.3 起默认开启。使用 AGP 8.1～8.2 时还要在 `baselineProfile {}` 中显式设置 `dexLayoutOptimization = true`。依赖库可以贡献 Baseline Profile。Startup Profile 则只能来自应用自己定义的启动测试。详细生成与产物校验见 [21.4 Baseline、Startup 与 Cloud Profile 编译优化](04-baseline-startup-cloud-profile.md)。
 
 ### 4.3 类预加载与 Profile 的分工
 
 在 `Application.onCreate()` 中调用 `Class.forName()` 预加载 Compose 类，效果只是把类加载挪到更早的主线程路径，还可能扩大每次启动的必做集合。AOT 编译它替代不了，启动代码在 DEX 中相邻存放它也保证不了。
 
-更稳妥的做法是让 Baseline Profile 覆盖自然启动 CUJ（Critical User Journey，一条需要重点保障的用户流程），让 Startup Profile 反映相同入口，再从 release trace 中确认类加载、首次执行和 DEX 读取是否改善。“预热所有 Compose 类”是一个编造出来的启动场景，采集用例按自然启动的入口来定。
+更稳妥的做法，是我们让 Baseline Profile 覆盖自然启动 CUJ（Critical User Journey，一条需要重点保障的用户流程），让 Startup Profile 反映相同入口，再从 release trace 中确认类加载、首次执行和 DEX 读取是否改善。“预热所有 Compose 类”是一个编造出来的启动场景，采集用例按自然启动的入口来定。
 
 ## 5. 缩减初始 composition 的有效手段
 
@@ -197,9 +201,9 @@ Startup Profile 是 Baseline Profile 中专门标记启动路径的规则子集�
 
 进入具体手段前，我们先看首屏根节点常见的无效工作有哪些：一次性创建未选中的标签页内容、构建折叠区域、为暂不可见弹窗准备完整 UI、同步格式化大集合，以及在页面根部读取与首屏无关的状态。
 
-对应的做法是把不可见且非必要的子树放进受显示条件控制的分支内，仅在业务状态或用户动作满足条件时调用对应的 composable。条件未满足时，这部分子树不进入 composition；这种用 `if` 控制 UI 的方式见官方文档 [Dynamic content](https://developer.android.com/develop/ui/compose/mental-model#dynamic)。首帧应给出有意义的可见反馈，主要内容可用时再按业务定义上报 TTFD；拿空白壳层刻意压低 TTID 就走偏了。
+对应的做法是把不可见且非必要的子树放进受显示条件控制的分支内，仅在业务状态或用户动作满足条件时调用对应的 composable。条件未满足时，这部分子树不进入 composition。这种用 `if` 控制 UI 的方式见官方文档 [Dynamic content](https://developer.android.com/develop/ui/compose/mental-model#dynamic)。首帧应给出有意义的可见反馈，主要内容可用时再按业务定义上报 TTFD。拿空白壳层刻意压低 TTID 就走偏了。
 
-导航容器和页面预取的行为会随库版本及配置变化。组合与 UI owner、Snapshot、Lifecycle、资源和主线程调度都有关，所以页面组合只保留导航容器管理的那一套，用 Lifecycle observer（生命周期事件监听器） 自行驱动第二套是要避开的做法。若某次导航确有可测的首次进入延迟，应使用对应组件公开的预取能力，或在数据层预取可复用数据。
+导航容器和页面预取的行为会随库版本及配置变化。组合与 UI owner、Snapshot、Lifecycle、资源和主线程调度都有关，所以页面组合只保留导航容器管理的那一套，用 Lifecycle observer（生命周期事件监听器）自行驱动第二套是要避开的做法。若某次导航确有可测的首次进入延迟，应使用对应组件公开的预取能力，或在数据层预取可复用数据。
 
 Compose UI 1.11 起提供 `ComposeViewContext`，可让尚未 attach 的 `ComposeView` 提前创建组合，官方示例场景是 RecyclerView item 预取。这个 API 允许“未挂到 View 树时组合”，但仍依赖一个已 attach View 提供的上下文与 owner，对 UI 代码运行线程的限制也照旧。预取的 `ComposeView` 最终没有 attach，必须调用 `disposeComposition()` 释放资源。整页启动是否值得这样预取，我们交给 trace 和端到端基准判断。
 
@@ -217,25 +221,27 @@ Compose UI 1.11 起提供 `ComposeViewContext`，可让尚未 attach 的 `Compos
 - 与 UI 无关的正则、加密、图片解码和模型初始化；
 - 每次进入根 composable 都重新创建的格式化器、解析器或配置对象。
 
-`remember` 适合缓存 UI 局部对象；把阻塞工作包进 `remember`，并没有让它变安全，问题依然存在。`rememberSaveable` 会把值接入实例状态保存与恢复，适合承载小而能稳定序列化的值；大对象，以及序列化起来不稳定的业务模型，应放在别处。
+`remember` 适合缓存 UI 局部对象。把阻塞工作包进 `remember`，并没有让它变安全，问题依然存在。
 
-`LaunchedEffect` 会在进入组合后启动协程，评估它时要给“首帧后免费执行”这个印象打个折扣：它的启动、主线程片段以及切换 dispatcher 前的代码，仍可能与首帧竞争。首屏必需数据应有明确的 loading/ready 状态（仍在准备 / 已可显示）；非必需任务交给受生命周期管理的后台工作，并用 trace 验证调度位置。
+`rememberSaveable` 会把值接入实例状态保存与恢复，适合承载小而能稳定序列化的值。大对象，以及序列化起来不稳定的业务模型，应放在别处。
+
+`LaunchedEffect` 会在进入组合后启动协程，评估它时要给“首帧后免费执行”这个印象打个折扣：它的启动、主线程片段以及切换 dispatcher 前的代码，仍可能与首帧竞争。首屏必需数据应有明确的 loading/ready 状态（仍在准备 / 已可显示）。非必需任务交给受生命周期管理的后台工作，并用 trace 验证调度位置。
 
 ### 5.3 正确选择 `Column` 与 Lazy layout
 
-官方文档给出的划分很直白：固定且数量很少的内容可以使用 `Column`/`Row`；数量大或未知时交给 Lazy layout，免得一次组合并布局所有 item。想给出“100 项只组合 8 项”“耗时降低 50%”这类承诺，我们得先弄清可见数量从哪来：它取决于 viewport（当前可见区域）、item 尺寸、content padding（列表内容内边距）、预取与版本实现。
+官方文档给出的划分很直白：固定且数量很少的内容可以使用 `Column`/`Row`。数量大或未知时交给 Lazy layout，免得一次组合并布局所有 item。想给出“100 项只组合 8 项”“耗时降低 50%”这类承诺，我们得先弄清可见数量从哪来：它取决于 viewport（当前可见区域）、item 尺寸、content padding（列表内容内边距）、预取与版本实现。
 
 Lazy 首屏还要注意：
 
-- item 在异步内容到达前保持一个非 0 像素的尺寸，否则一次 measure（测量尺寸） 可能判断 viewport 能容纳大量 item，造成无效组合；
+- item 在异步内容到达前保持一个非 0 像素的尺寸，否则一次 measure（测量尺寸）可能判断 viewport 能容纳大量 item，造成无效组合；
 - 为可重排数据提供稳定 `key`；
 - 异构列表提供合适的 `contentType`，让 Lazy 容器知道哪些 item 结构兼容，帮助后续复用组合结果；
-- 每个 `item { ... }` 里只放少量元素；大量元素塞进同一个 `item { ... }`，就仍会作为一个单元一起组合和测量；
+- 每个 `item { ... }` 里只放少量元素。大量元素塞进同一个 `item { ... }`，就仍会作为一个单元一起组合和测量；
 - 小型固定按钮组、标签组留在原布局里就好，只为“懒加载”去换 `LazyRow` 并没有必要。
 
 ### 5.4 `SubcomposeLayout` 的适用场景
 
-`SubcomposeLayout` 允许父布局拿到 constraints（父级给出的最小、最大宽高限制） 后，在 measure 期间选择并组合子内容，这个过程称为 subcomposition（子组合）。`LazyColumn`、`LazyRow` 和 `BoxWithConstraints` 属于官方文档列出的典型“子内容依赖父布局阶段”场景。
+`SubcomposeLayout` 允许父布局拿到 constraints（父级给出的最小、最大宽高限制）后，在 measure 期间选择并组合子内容，这个过程称为 subcomposition（子组合）。`LazyColumn`、`LazyRow` 和 `BoxWithConstraints` 属于官方文档列出的典型“子内容依赖父布局阶段”场景。
 
 源码里，普通 `Box` 即使使用 `Modifier.align`，调用的仍是常规 `Layout` 和 `BoxMeasurePolicy`，并不会因此变成 `SubcomposeLayout`。自定义页面若只为推迟工作就默认选择子组合，代价是把一部分组合工作移到布局阶段，Perfetto 中经常表现为两个相邻工作块，还可能抬高当前帧总成本。所以它的适用条件是：子内容必须依赖测量约束，或需要按可见区域创建。
 
@@ -258,13 +264,15 @@ Lazy 首屏还要注意：
 
 自由窗口、分屏和旋转都可能改变窗口约束。约束变化后会重新测量，页面读取窗口类别时会发生必要的重组，这属于正确行为。所以在 `onCreate()` 里等一个所谓“稳定的 `WindowMetrics`”再调 `setContent`，换来的只是首帧推迟：`WindowMetrics` 记录的是某一时刻的窗口范围和系统区域信息，可调整窗口的尺寸随时会变。
 
-启动测试至少覆盖一个常用全屏尺寸和一个可调整窗口尺寸。若窗口拖动期间重组过多，我们检查状态读取范围、窗口类别离散化和布局到状态的反馈；`getCurrentWindowMetrics()` 每次需要时重新调用，结果只代表调用那一刻。
+启动测试我们至少覆盖一个常用全屏尺寸和一个可调整窗口尺寸。若窗口拖动期间重组过多，我们检查状态读取范围、窗口类别离散化和布局到状态的反馈。`getCurrentWindowMetrics()` 每次需要时重新调用，结果只代表调用那一刻。
 
-每个 Android 进程有独立的 heap（运行时堆内存）、ClassLoader（把 DEX 中的类装入进程的加载器） 和 Compose runtime 状态；只有创建了 Compose UI 宿主的进程，才会产生对应的类加载与组合成本。通知和 App Widget 常使用 `RemoteViews`，把受限 View 描述交给系统或其他进程显示；Glance 最终生成的也是 `RemoteViews`；这条路径按 `RemoteViews` 的流程分析，Activity 里 `AndroidComposeView` 的首帧模型只对创建了 Compose UI 宿主的进程成立。多进程 Baseline Profile 是否覆盖入口，要用该进程自己的启动 trace 验证。
+每个 Android 进程有独立的 heap（运行时堆内存）、ClassLoader（把 DEX 中的类装入进程的加载器）和 Compose runtime 状态。只有创建了 Compose UI 宿主的进程，才会产生对应的类加载与组合成本。
+
+通知和 App Widget 常使用 `RemoteViews`，把受限 View 描述交给系统或其他进程显示。Glance 最终生成的也是 `RemoteViews`。这条路径按 `RemoteViews` 的流程分析，Activity 里 `AndroidComposeView` 的首帧模型只对创建了 Compose UI 宿主的进程成立。多进程 Baseline Profile 是否覆盖入口，要用该进程自己的启动 trace 验证。
 
 ## 7. View/Compose 混合页面
 
-混合页面会同时执行 View 的 inflate/binding（创建 View 并绑定数据） 和 Compose 宿主的初始组合。每个独立 `ComposeView` 都有自己的组合生命周期，内部持有 Compose UI owner；首屏分散许多 `ComposeView`，也可能推高宿主创建、owner 查找和组合管理的成本。
+混合页面会同时执行 View 的 inflate/binding（创建 View 并绑定数据）和 Compose 宿主的初始组合。每个独立 `ComposeView` 都有自己的组合生命周期，内部持有 Compose UI owner；首屏分散许多 `ComposeView`，也可能推高宿主创建、owner 查找和组合管理的成本。
 
 优化时可以评估把相邻 Compose 内容放进同一个宿主，同时保留 Fragment/View 各自的生命周期。`ViewCompositionStrategy` 决定 View 宿主中的组合何时释放，我们先保证它与实际生命周期匹配。少一个宿主带来的小幅性能收益尚未证实，而让组合越过 Fragment view 生命周期，换来的是泄漏或状态错误的风险。
 
@@ -274,9 +282,9 @@ Lazy 首屏还要注意：
 
 ### 8.1 TTID 与 TTFD 回答不同问题
 
-优化前后要做比较，我们先弄清两个指标各自的起止点。TTID 对应 `StartupTimingMetric.timeToInitialDisplayMs`：从系统收到启动 intent（启动请求） 到目标 Activity 第一帧显示。TTFD 对应 `timeToFullDisplayMs`：从同一起点到应用报告 fully drawn，以包含或紧随该信号的首帧作为终点。fully drawn 表示应用定义的主要内容已经可用，后台任务可以还在跑。
+优化前后要做比较，我们先弄清两个指标各自的起止点。TTID 对应 `StartupTimingMetric.timeToInitialDisplayMs`：从系统收到启动 intent（启动请求）到目标 Activity 第一帧显示。TTFD 对应 `timeToFullDisplayMs`：从同一起点到应用报告 fully drawn，以包含或紧随该信号的首帧作为终点。fully drawn 表示应用定义的主要内容已经可用，后台任务可以还在跑。
 
-在 Compose 首屏，可以用 `ReportDrawnWhen` 把“主要内容可交互”写成可审查的布尔条件。它把条件注册到 Activity 的 `FullyDrawnReporter`，并观察条件读取的 Snapshot state；条件变为 `true` 后，Activity 才能完成 fully drawn 上报。下面示例用于等待状态加载完成，合法空态也必须能够进入 `Ready`。
+在 Compose 首屏，我们可以用 `ReportDrawnWhen` 把“主要内容可交互”写成可审查的布尔条件。它把条件注册到 Activity 的 `FullyDrawnReporter`，并观察条件读取的 Snapshot state。条件变为 `true` 后，Activity 才能完成 fully drawn 上报。下面示例用于等待状态加载完成，合法空态也必须能够进入 `Ready`。
 
 ```kotlin
 @Composable
@@ -293,7 +301,7 @@ fun HomeRoute(state: HomeUiState) {
 
 ### 8.2 Macrobenchmark 固定实验条件
 
-下面的基准骨架用于测量带 Baseline Profile 的冷启动。先固定实验条件：目标 variant（参与测试的构建变体）应接近生产包，开启 R8，并设置为 `profileable`、non-debuggable：前者允许性能工具采集有限的生产级诊断数据，后者避免调试构建的额外开销。
+下面的基准骨架用于测量带 Baseline Profile 的冷启动。我们先固定实验条件：目标 variant（参与测试的构建变体）应接近生产包，开启 R8，并设置为 `profileable`、non-debuggable：前者允许性能工具采集有限的生产级诊断数据，后者避免调试构建的额外开销。
 
 ```kotlin
 @RunWith(AndroidJUnit4::class)
@@ -323,13 +331,15 @@ class HomeStartupBenchmark {
 }
 ```
 
-骨架中的 `home_ready` 是目标页面自己提供的稳定测试标记；Compose 可用 `testTag` 并通过 `testTagsAsResourceId` 导出，且只有业务完成态才应出现。测试模块需导入 UiAutomator 的 `By`/`Until`，并使用 `By.res("home_ready")`；带 package 的双参数 `By.res` 会加上资源前缀，对不上 Compose testTag。`startActivityAndWait()` 本身不等待任意异步业务完成；要采集 TTFD，须在测量块内等到与 `ReportDrawnWhen` 同义的完成标记，合法空态、错误页和离线页也应按同一定义释放它。
+骨架中的 `home_ready` 是目标页面自己提供的稳定测试标记。Compose 可用 `testTag` 并通过 `testTagsAsResourceId` 导出，且只有业务完成态才应出现。测试模块需导入 UiAutomator 的 `By`/`Until`，并使用 `By.res("home_ready")`。带 package 的双参数 `By.res` 会加上资源前缀，对不上 Compose testTag。`startActivityAndWait()` 本身不等待任意异步业务完成。要采集 TTFD，须在测量块内等到与 `ReportDrawnWhen` 同义的完成标记，合法空态、错误页和离线页也应按同一定义释放它。
 
-`CompilationMode.Partial(Require)` 会要求目标 APK 同时包含可安装的 Baseline Profile 与 ProfileInstaller，缺少任意一项都会在编译准备阶段报错。它会按 profile 做部分 AOT 编译，适合验证应用的 profile 交付是否完整。另建 `CompilationMode.None()` 场景会清除编译 profile，不做预编译，并允许代码在运行中 JIT（即时编译）；它用于观察通常偏慢的最差条件，性能下界和用户默认安装状态，要和它分开看。比较前要固定设备、系统、APK、启动入口、数据集、网络替身和温控条件，并查看多轮的中位数与分布。
+`CompilationMode.Partial(Require)` 会要求目标 APK 同时包含可安装的 Baseline Profile 与 ProfileInstaller，缺少任意一项都会在编译准备阶段报错。它会按 profile 做部分 AOT 编译，适合验证应用的 profile 交付是否完整。
+
+另建 `CompilationMode.None()` 场景会清除编译 profile，不做预编译，并允许代码在运行中 JIT（即时编译）。它用于观察通常偏慢的最差条件，性能下界和用户默认安装状态，要和它分开看。比较前我们要固定设备、系统、APK、启动入口、数据集、网络替身和温控条件，并查看多轮的中位数与分布。
 
 ### 8.3 Perfetto 负责归因
 
-Macrobenchmark 会产出 system trace，也就是把系统与应用多个线程的带时间事件放在同一条时间轴上。初始分析可按这条顺序进行：
+Macrobenchmark 会产出 system trace，也就是把系统与应用多个线程的带时间事件放在同一条时间轴上。初始分析我们可以按这条顺序进行：
 
 1. 在 Android App Startups/TTID 区间确认主线程何时进入 Activity、`setContent` 和首次 View traversal；
 2. 对齐 `Choreographer#doFrame（应用帧回调）`、FrameTimeline、主线程、RenderThread、Binder、I/O 与 GC（垃圾回收）；
@@ -337,15 +347,15 @@ Macrobenchmark 会产出 system trace，也就是把系统与应用多个线程�
 4. 开启 Composition Tracing 后，把长段定位到具体 composable；
 5. 给业务数据准备、图片请求和路由解析增加低基数自定义 trace，也就是只使用少量、名称固定的事件标签，再与 Compose slice 对齐。
 
-AndroidX 固定提交 `963bf914` 中存在 `Compose:initializeView`、`Recomposer:recompose`、`AndroidOwner:onMeasure`、`AndroidOwner:onLayout`、`AndroidOwner:draw` 等内部 slice。这些名称随 AndroidX 版本变化，属于实现细节，在公开 API 之外，每条 trace 里也未必齐全；所以分析脚本若依赖这些名称，必须与被测 Compose 版本一起维护。
+AndroidX 固定提交 `963bf914` 中存在 `Compose:initializeView`、`Recomposer:recompose`、`AndroidOwner:onMeasure`、`AndroidOwner:onLayout`、`AndroidOwner:draw` 等内部 slice。这些名称随 AndroidX 版本变化，属于实现细节，在公开 API 之外，每条 trace 里也未必齐全。所以分析脚本若依赖这些名称，必须与被测 Compose 版本一起维护。
 
-细粒度 composable 名称需要 `androidx.compose.runtime:runtime-tracing`，使用 Compose BOM 时，这项依赖无需单列版本。Android Studio 可以自动完成常规 system trace 配置；从终端手动采集时，还需要 `tracing-perfetto`、只用于测试构建的 `tracing-perfetto-binary`、名为 `track_event` 的 Perfetto 数据源和 `ENABLE_TRACING` 广播。Macrobenchmark 的完整 Composition Tracing 还要在测试模块加入 tracing 依赖，并传入 instrumentation 参数 `androidx.benchmark.fullTracing.enable=true`。`tracing-perfetto-binary` 会明显增大包体，发布生产包时应把它留在测试构建里。
+细粒度 composable 名称需要 `androidx.compose.runtime:runtime-tracing`，使用 Compose BOM 时，这项依赖无需单列版本。Android Studio 可以自动完成常规 system trace 配置。从终端手动采集时，还需要 `tracing-perfetto`、只用于测试构建的 `tracing-perfetto-binary`、名为 `track_event` 的 Perfetto 数据源和 `ENABLE_TRACING` 广播。Macrobenchmark 的完整 Composition Tracing 还要在测试模块加入 tracing 依赖，并传入 instrumentation 参数 `androidx.benchmark.fullTracing.enable=true`。`tracing-perfetto-binary` 会明显增大包体，发布生产包时应把它留在测试构建里。
 
-还要检查测量构建的 R8 规则。官方文档的 [APK size overhead](https://developer.android.com/develop/ui/compose/tooling/tracing#apk-size-overhead) 一节允许生产包用 `-assumenosideeffects` 移除 Compose compiler 插入的 tracing 调用及相关名称字符串。若测量包沿用了这些规则，添加 `runtime-tracing` 也无法恢复已移除的细粒度事件；需要采集这些事件时，应在测量构建中保留对应调用和字符串，并记录它与生产包的配置差异。
+还要检查测量构建的 R8 规则。官方文档的 [APK size overhead](https://developer.android.com/develop/ui/compose/tooling/tracing#apk-size-overhead) 一节允许生产包用 `-assumenosideeffects` 移除 Compose compiler 插入的 tracing 调用及相关名称字符串。若测量包沿用了这些规则，细粒度事件已经被移除，再添加 `runtime-tracing` 也恢复不了它们。需要采集这些事件时，我们应在测量构建中保留对应调用和字符串，并记录它与生产包的配置差异。
 
 细粒度 Compose tracing 怎么打开，取决于采集路径：在 `Application.onCreate()` 里调一个笼统的 `Trace.enable()`，或者假定 Android 15 到 Android 17 会自动打开它，都靠不住。具体是 Android Studio、Macrobenchmark 还是手动 Perfetto，详见 [§22.3 Compose Runtime Tracing](../ch22-rendering-practice/03-compose-compiler-modifier-diagnostics.md)。
 
-`FrameMetrics` 和 `FrameTimingMetric` 适合回答帧是否超时；要知道耗时是否来自组合，得去看 Perfetto 里的 Compose slice。反过来，某个 composable slice 较长，用户也未必已经看到卡顿，下结论前还要与同一帧的 deadline（完成时限）、主线程和 RenderThread 工作对齐。
+`FrameMetrics` 和 `FrameTimingMetric` 适合回答帧是否超时。要知道耗时是否来自组合，得去看 Perfetto 里的 Compose slice。反过来，某个 composable slice 较长，用户也未必已经看到卡顿，下结论前我们还要与同一帧的 deadline（完成时限）、主线程和 RenderThread 工作对齐。
 
 ## 9. 常见症状与排查方向
 
@@ -362,6 +372,8 @@ AndroidX 固定提交 `963bf914` 中存在 `Compose:initializeView`、`Recompose
 | View/Compose 混合页首帧变慢 | XML inflate、多个宿主、`AndroidView` 创建 | 分段 trace 后按最大成本处理 |
 
 ## 10. 检查清单
+
+做完前面的改动，我们按这张清单逐项过一遍：
 
 - 是否把平台基线限制在 Android 17 / API 37，并把 Compose 视为 AndroidX 库？
 - 是否准确区分 `ComposeView`、内部 `AndroidComposeView`、`Composition` 与 `Recomposer`？
