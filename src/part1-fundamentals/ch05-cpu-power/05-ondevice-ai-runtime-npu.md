@@ -89,7 +89,7 @@ last_consolidated_at: '2026-08-24'
 
 ## 模型执行、委托与数据搬运
 
-### 先把四条软件路径分开
+### 四条软件路径
 
 Android 上的“端侧 AI”包含多套职责不同的组件。排查性能问题前，我们先确认产品使用的是哪一条软件路径。
 
@@ -100,7 +100,7 @@ Android 上的“端侧 AI”包含多套职责不同的组件。排查性能问
 | AICore / ML Kit GenAI | ML Kit GenAI 等高层 API | AICore 管理 Gemini Nano、请求和安全能力 | 由受支持设备的系统实现决定 |
 | NNAPI | 原生开发套件（Native Development Kit，NDK）的 Neural Networks API，或 NNAPI delegate | Android NNAPI runtime 与厂商驱动 | CPU、GPU、数字信号处理器（DSP）、NPU，取决于驱动 |
 
-这四条路径可以同时出现在一台设备上，而应用能控制的部分各不相同：`CompiledModel` 属于 LiteRT，AICore 是系统服务（service），Android 17 的 NPU 调度组件只管直接访问 NPU 的资格和调度信息。排查时先把层次分开再画调用图；混进同一张图里，初始化成本、内存归属和失败后的处理方式都容易看错。
+这四条路径可以同时出现在一台设备上，而应用能控制的部分各不相同：`CompiledModel` 属于 LiteRT，AICore 是系统服务（service），Android 17 的 NPU 调度组件只管直接访问 NPU 的资格和调度信息。所以我们排查时先把层次分开，再画调用图；混进同一张图里，初始化成本、内存归属和失败后的处理方式都容易看错。
 
 
 ### 为什么端侧推理容易变成性能问题
@@ -123,7 +123,7 @@ Android 上的“端侧 AI”包含多套职责不同的组件。排查性能问
 <!-- gracker-diagram: ch05-05-end-to-end -->
 ![冷路径准备与端到端推理](../../assets/diagrams/ch05/ch05-05-end-to-end.png)
 
-图：示意时序不按实际耗时比例绘制。准备可以提前完成，稳态请求复用已准备模型；不能把调用或等待区间全部记为 kernel 时间。
+图：示意时序不按实际耗时比例绘制。准备可以提前完成，稳态请求复用已准备模型；调用区间、等待区间和 kernel 时间要分开记。
 
 - **首次准备**：打开模型、映射文件、创建运行时、分配张量（tensor）、加载 delegate、编译（prepare / compile）子图；
 - **稳态执行**：算子（operation，op）计算、输入输出传输、同步等待和后处理；
@@ -136,7 +136,7 @@ Android 上的“端侧 AI”包含多套职责不同的组件。排查性能问
 
 零拷贝要求数据格式、内存布局、allocator、生命周期和执行后端都兼容；共享同一个 buffer 对象，驱动内部的数据复制未必因此消失。我们测量时至少要分开记录提交、排队、执行、fence wait 与数据转换，免得把 CPU 的等待时间误算成加速器的计算时间。
 
-优化目标应写成可测量的产品预算，例如“相机预览期间，P95 端到端延迟低于一帧、没有新增卡顿，连续运行十分钟后的温度等级仍可接受”。单次最短推理耗时不足以代表用户体验。
+所以优化目标应写成可测量的产品预算，例如“相机预览期间，P95 端到端延迟低于一帧、没有新增卡顿，连续运行十分钟后的温度等级仍可接受”。单次最短推理耗时只能当其中一个参考点。
 
 ### CPU、GPU、NPU 与 DSP 的选择
 
@@ -191,7 +191,7 @@ Android 17 源码没有删除 NNAPI。当前版本仍包含：
 
 #### 分区与回退的实际执行计划
 
-框架或 delegate 可以把受支持的连续节点组成分区，其余节点留给 CPU；设备选择、分区数量，以及编译或执行失败后的处理，还受 API 调用方式与运行时配置影响。所以“任一算子不支持，整张图就无提示地回到 CPU”和“每个不支持的算子都会自动逐个回退”这两种说法，都当不成 NNAPI 的通用行为；实际怎么分区，按执行计划验证。
+框架或 delegate 可以把受支持的连续节点组成分区，其余节点留给 CPU；设备选择、分区数量，以及编译或执行失败后的处理，还受 API 调用方式与运行时配置影响。所以“任一算子不支持，整张图就无提示地回到 CPU”和“每个不支持的算子都会自动逐个回退”这两种说法，都要放回具体的 API 调用方式与运行时配置里看；实际怎么分区，按执行计划验证。
 
 <!-- gracker-diagram: ch05-05-partition-cost -->
 ![图分区与跨后端交界成本](../../assets/diagrams/ch05/ch05-05-partition-cost.png)
@@ -222,7 +222,7 @@ LiteRT 是 TensorFlow Lite 之后启用的名称，运行时本身也在继续�
 
 #### `Interpreter` 路径
 
-典型的 `Interpreter` 工作可以按下面五项拆开测量；这不是所有 API 的固定调用顺序。delegate 可能在解释器构造期间应用，张量分配也可能随 shape 变化在执行前自动触发：
+典型的 `Interpreter` 工作可以按下面五项拆开测量；这五项只是测量时的拆分方式，不同 API 的实际调用顺序可能不同。delegate 可能在解释器构造期间应用，张量分配也可能随 shape 变化在执行前自动触发：
 
 1. **模型访问**：读取或内存映射 `.tflite` 的 FlatBuffer（二进制序列化格式）；
 2. **解释器创建**：解析模型元数据，注册 kernel；
@@ -230,7 +230,7 @@ LiteRT 是 TensorFlow Lite 之后启用的名称，运行时本身也在继续�
 4. **delegate prepare**：检查算子支持情况、进行分区、编译或创建后端资源；
 5. **执行（invoke）**：填充输入、执行子图、读取并后处理输出。
 
-内存映射可以减少把整份模型复制进 Java 堆的开销，但保证不了整条推理管线都不复制数据：delegate 可能转换权重、生成编译产物，输入图像也可能经历颜色转换、布局变换和硬件缓冲区导入。
+内存映射可以减少把整份模型复制进 Java 堆的开销，管线里的数据复制仍然可能发生：delegate 可能转换权重、生成编译产物，输入图像也可能经历颜色转换、布局变换和硬件缓冲区导入。
 
 CPU、GPU 或其他 delegate 的收益要比较完整管线才能看出来。只测量 `invoke()` 的调用时长，会遗漏首次 `allocateTensors()`、delegate prepare 和输入转换。
 
@@ -241,15 +241,15 @@ CPU、GPU 或其他 delegate 的收益要比较完整管线才能看出来。只
 这里有三件事要弄清楚：
 
 - 创建 `CompiledModel` 仍可能触发图检查、编译、权重转换与资源分配，要避开主线程；
-- “compiled”不保证得到可跨设备复用的本地二进制文件，产物格式和缓存能力由后端决定；
-- `CompiledModel` 仍属于 LiteRT 模型执行路径，不会因此变成 AICore 客户端。
+- “compiled”产物的格式和缓存能力由后端决定，未必能得到可跨设备复用的本地二进制文件；
+- `CompiledModel` 仍属于 LiteRT 模型执行路径，和 AICore 客户端是两回事。
 
-适合新接口的项目可以直接评估 `CompiledModel`；已有 `Interpreter` 的项目，要通过同一模型、输入和设备的对照测试确认迁移收益，仅换接口换不来性能结论。
+适合新接口的项目可以直接评估 `CompiledModel`；已有 `Interpreter` 的项目，性能结论要来自同一模型、输入和设备的对照测试，单换接口给不出这个结论。
 
 <!-- gracker-diagram: ch05-05-model-lifecycle -->
 ![Interpreter 与 CompiledModel 生命周期](../../assets/diagrams/ch05/ch05-05-model-lifecycle.png)
 
-图：模型创建与稳态执行应分别测量。Interpreter 可能隐式调整张量分配；compiled 名称不保证产物可以跨设备复用。
+图：模型创建与稳态执行应分别测量。Interpreter 可能隐式调整张量分配；compiled 产物能否跨设备复用取决于后端。
 
 #### AOT、JIT 与冷启动
 
@@ -264,16 +264,16 @@ LiteRT NPU 文档把部署分成提前编译（Ahead-of-Time，AOT）和即时�
 - AOT 产物带来的下载体积和驻留内存；
 - 数值精度与模型输出是否保持在允许范围。
 
-当前 LiteRT NPU 文档显示，不同厂商对 AOT 与 JIT 的支持各不相同，支持范围还随 LiteRT 版本变化，某一家芯片的测试结果推广不到所有 Android 设备。发布前应固定 LiteRT artifact、目标设备清单、SoC / 驱动版本和模型版本。
+当前 LiteRT NPU 文档显示，不同厂商对 AOT 与 JIT 的支持各不相同，支持范围还随 LiteRT 版本变化，某一家芯片的测试结果只覆盖它自己的那组条件。发布前应固定 LiteRT artifact、目标设备清单、SoC / 驱动版本和模型版本。
 
-### Android 17：直接访问 NPU 需要 feature 声明
+### Android 17 的 NPU feature 声明要求
 
-Android 17 的这项变化落在平台控制面：以 API 37 为目标版本且需要直接访问 NPU 的应用，必须在 manifest 中声明 `android.hardware.npu`，系统据此决定这个 UID（应用身份编号） 能否直接提交 NPU 工作。声明写法、`required` 对安装过滤的影响，以及运行时的能力检测见「`android.hardware.npu`：声明、安装过滤与能力检测」。
+Android 17 的这项变化落在平台控制面：以 API 37 为目标版本且需要直接访问 NPU 的应用，必须在 manifest 中声明 `android.hardware.npu`，系统据此决定这个 UID（应用身份编号）能否直接提交 NPU 工作。声明写法、`required` 对安装过滤的影响，以及运行时的能力检测见「`android.hardware.npu`：声明、安装过滤与能力检测」。
 
 排查时我们注意两件事：
 
-- 声明和设备能力检测只解决访问资格。后续仍需处理 delegate 创建失败、模型不兼容、资源繁忙和执行错误；直接访问路径包括 LiteRT NPU delegate、厂商 SDK 与已弃用的 NNAPI 等，把推理放到工作线程并不会绕过 Android 17 的访问检查。
-- NPU 调度层不定义模型计算。Android 17 的 AOSP 新增 `NpuManager` 模块与 `hardware/interfaces/npu/aidl/`，两者只描述资格、优先级和工作状态，推理仍由 LiteRT 或厂商 runtime 负责；`PriorityManager` 读取目标 SDK、manifest feature 和 UID 重要性，对 `targetSdkVersion >= 37` 且缺少声明的应用可置 `hasDirectAccess = false`，而 `NpuManager` 的 Java 接口是受权限保护的系统 API（`@SystemApi`），普通应用把它当公共 SDK 调用是行不通的。
+- 声明和设备能力检测只解决访问资格。后续仍需处理 delegate 创建失败、模型不兼容、资源繁忙和执行错误；直接访问路径包括 LiteRT NPU delegate、厂商 SDK 与已弃用的 NNAPI 等；把推理放到工作线程，这项访问检查照样适用。
+- NPU 调度层不定义模型计算。Android 17 的 AOSP 新增 `NpuManager` 模块与 `hardware/interfaces/npu/aidl/`，两者只描述资格、优先级和工作状态，推理仍由 LiteRT 或厂商 runtime 负责。`PriorityManager` 读取目标 SDK、manifest feature 和 UID 重要性，对 `targetSdkVersion >= 37` 且缺少声明的应用可置 `hasDirectAccess = false`；而 `NpuManager` 的 Java 接口是受权限保护的系统 API（`@SystemApi`），普通应用把它当公共 SDK 调用是行不通的。
 
 在支持并启用该服务的 Android 17 系统镜像上，`dumpsys npu` 可以检查服务状态；量产设备是否开放详细信息取决于系统构建与权限。拿不到这些信息时，先看应用的 delegate 日志和厂商工具。
 
@@ -289,20 +289,20 @@ Android 官方将 Gemini Nano 的设备内运行环境描述为 AICore 系统服
 - 系统服务可以复用模型资源，但请求上下文与并发策略由服务管理；
 - 应用应按 API 契约处理忙碌、取消、超时与不可用状态。
 
-AICore 文档没有将其定义为 `CompiledModel` 的调度器，也未公开承诺内部必须经过 NNAPI。分析 AICore 时，我们就以高层 API、系统服务和官方设备支持范围为准；内部执行后端，不要根据论坛描述去推断。
+AICore 文档没有将其定义为 `CompiledModel` 的调度器，也未公开承诺内部必须经过 NNAPI。分析 AICore 时，我们就以高层 API、系统服务和官方设备支持范围为准；内部执行后端同样以官方资料和直接记录为准。
 
 #### AICore 的内存应怎样观察
 
 跨进程推理会把内存分散到调用方、AICore、Private Compute Services、驱动和共享缓冲区。PSS（Proportional Set Size，比例集大小）按比例分摊共享内存页，RSS（Resident Set Size，常驻集大小）统计进程当前映射并驻留在物理内存中的页面；要用它们回答“这次请求的内存归到哪个应用”，还差一层业务归属的换算。
 
-公开文档没有给出 AICore 全部 PSS/RSS 回算到调用方的保证。排查内存峰值时，应同时观察：
+公开文档没有给出 AICore 全部 PSS/RSS 回算到调用方的保证。所以排查内存峰值时，我们要同时观察：
 
 - 调用方的 Java 堆、native heap、graphics 和总 PSS；
 - AICore 与相关系统进程的变化；
 - `dmabuf` 共享缓冲区、GPU 或厂商驱动分配；
 - 请求结束后缓存是否保留，以及内存能否在压力下回收。
 
-不同系统版本的进程名和权限可能变化，脚本里写死单一进程名是靠不住的，先通过包名、系统服务和进程列表确认本机实现。
+不同系统版本的进程名和权限可能变化，脚本里的单一进程名未必适用于所有设备，先通过包名、系统服务和进程列表确认本机实现。
 
 ### 一次推理的内存由哪些部分组成
 
@@ -317,12 +317,12 @@ AICore 文档没有将其定义为 `CompiledModel` 的调度器，也未公开�
 | 输入输出（I/O）管线 | Bitmap、YUV / RGB 图像格式、纹理、`HardwareBuffer` | 重复格式转换会产生额外峰值 |
 | 服务进程 | AICore 或其他跨进程 runtime | 不会全部出现在应用自身 heap |
 
-测量时要标记模型生命周期的各个时间点：模型打开前、runtime 创建后、第一次执行后、稳定运行后、释放后，以及系统出现内存压力时。只截取一次 `dumpsys meminfo` 输出，很难区分一次性准备、可回收缓存和持续泄漏。
+所以测量时我们要标记模型生命周期的各个时间点：模型打开前、runtime 创建后、第一次执行后、稳定运行后、释放后，以及系统出现内存压力时。单次 `dumpsys meminfo` 快照给出的是当时的状态，一次性准备、可回收缓存和持续泄漏要靠这些时间点之间的差值来区分。
 
 
 ### 模型与管线优化
 
-#### 先优化端到端管线
+#### 端到端管线优先
 
 推理要离开主线程，但换到工作线程只解决了最基本的一层。还要避免：
 
@@ -337,7 +337,7 @@ AICore 文档没有将其定义为 `CompiledModel` 的调度器，也未公开�
 <!-- gracker-diagram: ch05-05-bounded-pipeline -->
 ![实时推理的有界提交与回收](../../assets/diagrams/ch05/ch05-05-bounded-pipeline.png)
 
-图：队列有界还不够，已提交但未完成的工作也要有上限。相机缓冲区必须在消费者完成后归还，不能覆盖仍被加速器读取的数据。
+图：队列有界还不够，已提交但未完成的工作也要有上限。相机缓冲区要在消费者完成后归还，在被加速器读取期间保持不动。
 
 #### 量化的精度与后端覆盖
 
@@ -377,7 +377,7 @@ benchmark 要记录完整的环境和指标，结果才可复现。一次可靠�
 - 连续运行后的温度、频率、功耗和降频点；
 - 交给加速后端执行的节点比例、回退路径和输出正确性。
 
-建议至少设置以下四组对照：
+我们建议至少设置以下四组对照：
 
 
 1. CPU 基线；
@@ -387,7 +387,7 @@ benchmark 要记录完整的环境和指标，结果才可复现。一次可靠�
 
 LiteRT 的 `benchmark_model` 工具可以测量初始化、预热和稳态执行，但工具参数会随 runtime 版本与 delegate 改变。我们先用 `--help` 确认当前二进制文件支持的选项，再把完整命令、模型校验值和测试环境写入记录。
 
-### 用 Perfetto 建立证据
+### 用 Perfetto 观测
 
 默认的系统 trace（性能跟踪记录） 主要回答“线程何时运行、CPU / GPU 频率如何变化、内存和温度发生了什么”；模型算子、delegate 分区和 NPU 内部阶段，通常要靠运行时、应用或厂商额外记录跟踪事件。
 
@@ -423,7 +423,7 @@ adb shell setprop debug.tflite.trace 1
 adb shell setprop debug.tflite.trace 0
 ```
 
-若目标进程已经创建过 `Interpreter`，应先结束该进程，再按上述顺序重新启动和录制；仅在应用运行时设置属性，不能保证现有解释器开始记录内部事件。录制结束后将属性恢复为 `0`，避免影响后续测试。部署版本较旧时，就依靠应用记录的分段事件、benchmark 工具和 delegate 日志，系统并不会自动显示每个模型算子。
+若目标进程已经创建过 `Interpreter`，应先结束该进程，再按上述顺序重新启动和录制；启用条件在解释器初始化时确定，应用运行中途才设置属性的话，现有解释器未必开始记录内部事件。录制结束后将属性恢复为 `0`，避免影响后续测试。部署版本较旧时，就依靠应用记录的分段事件、benchmark 工具和 delegate 日志，系统并不会自动显示每个模型算子。
 
 #### 不同后端的观测重点
 
@@ -443,7 +443,7 @@ GPU 频率上升、CPU 利用率下降或 NPU feature 存在，都只是间接�
 
 #### 首次请求慢
 
-先分别测量模型下载、文件打开、runtime 创建、delegate prepare、编译、第一次执行和后处理，再比较进程重启、缓存命中和系统升级后的差异。一次总耗时说明不了 AOT 或 JIT 各自的作用。
+先分别测量模型下载、文件打开、runtime 创建、delegate prepare、编译、第一次执行和后处理，再比较进程重启、缓存命中和系统升级后的差异；AOT 和 JIT 各自起了多大作用，要从这些分段数字里看。
 
 #### 平均延迟正常，但页面掉帧
 
@@ -451,7 +451,7 @@ GPU 频率上升、CPU 利用率下降或 NPU feature 存在，都只是间接�
 
 #### 标称启用 NPU，CPU 仍然很忙
 
-CPU 还要负责预处理、后处理、图中未交给加速器的节点和提交等待。检查 Android 17 feature 声明、设备能力、delegate 创建结果、分区日志与模型支持列表，再判断这是正常的混合执行，还是已经回退到 CPU。
+CPU 还要负责预处理、后处理、图中未交给加速器的节点和提交等待。检查 feature 声明、设备能力、delegate 创建结果、分区日志与模型支持列表，再判断这是正常的混合执行，还是已经回退到 CPU。
 
 #### 连续运行越来越慢
 
@@ -459,9 +459,9 @@ CPU 还要负责预处理、后处理、图中未交给加速器的节点和提�
 
 #### 释放模型后内存没有立刻下降
 
-区分分配器（allocator）保留空间、文件页缓存、delegate 缓存、驱动分配和仍被引用的 tensor。重复执行“创建—运行—释放—施加内存压力”的周期，观察内存占用是否持续无上限增长；进程 RSS 没有立即回到初始值，本身说明不了泄漏。
+区分分配器（allocator）保留空间、文件页缓存、delegate 缓存、驱动分配和仍被引用的 tensor。重复执行“创建—运行—释放—施加内存压力”的周期，观察内存占用是否持续无上限增长；泄漏看的是多个周期后的趋势，进程 RSS 在一次释放后没有立即回到初始值，只是这个趋势里的一个点。
 
-### Android 版本边界
+### 各 Android 版本引入的变化
 
 | 版本 | 与端侧推理相关的变化 |
 |---|---|
@@ -540,9 +540,9 @@ Android 17 源码也体现了这一区别。`packages/modules/NpuManager` 中的
 <!-- gracker-diagram: ch05-05-feature-dimensions -->
 ![NPU 声明、渠道过滤与模型能力](../../assets/diagrams/ch05/ch05-05-feature-dimensions.png)
 
-图：required=false 保留 feature 声明并避免 Google Play 仅因无 NPU 而过滤设备；它不决定 PriorityManager 的直接访问检查。
+图：required=false 保留 feature 声明并避免 Google Play 仅因无 NPU 而过滤设备；PriorityManager 的直接访问检查与它无关。
 
-下面的代码在运行时检测设备是否声明该 feature：
+我们用下面的代码在运行时检测设备是否声明该 feature：
 
 ```kotlin
 val hasNpuFeature = context.packageManager.hasSystemFeature(
@@ -550,7 +550,7 @@ val hasNpuFeature = context.packageManager.hasSystemFeature(
 )
 ```
 
-返回 `true` 只说明设备声明了 NPU 或类似的 AI 加速硬件，下面这些问题它一个都回答不了：
+返回 `true` 只说明设备声明了 NPU 或类似的 AI 加速硬件；下面这些问题要另外确认：
 
 - LiteRT NPU 运行时（runtime）和厂商库是否已安装；
 - 当前 SoC 是否在所用 LiteRT 版本的兼容范围内；
@@ -602,7 +602,7 @@ android.hardware.npu.IScheduling
 
 `IScheduling` 以完整表格或增量更新的方式将配置交给 NPU，还可以注册调度事件回调。HAL 文档要求厂商尽力遵循优先级，但硬件能力仍可能限制实际执行顺序。该接口不向应用承诺固定延迟或专属 NPU 时间片。
 
-`SchedulingConfig` 还明确区分直接访问与中介访问：`hasDirectAccess=false` 的应用失去直接执行 NPU 工作的资格，但仍可能通过获准的中介服务请求能力，这与 release notes 使用的“directly access”一致。调用系统托管的 AI 服务和在应用进程内加载厂商 NPU runtime 是两种访问方式，各自遵循各自文档，manifest 里得出的结论照搬过去会出错。
+`SchedulingConfig` 还明确区分直接访问与中介访问：`hasDirectAccess=false` 的应用失去直接执行 NPU 工作的资格，但仍可能通过获准的中介服务请求能力，这与 release notes 使用的“directly access”一致。调用系统托管的 AI 服务和在应用进程内加载厂商 NPU runtime 是两种访问方式，各自遵循各自文档，manifest 里得出的结论只在直接访问这一侧成立。
 
 Android 17 的兼容性测试套件（Compatibility Test Suite，CTS）为 NpuManager 提供了两类缺少 feature 的测试：
 
@@ -611,7 +611,7 @@ Android 17 的兼容性测试套件（Compatibility Test Suite，CTS）为 NpuMa
 
 这些测试证明系统控制层覆盖多种直接访问路径；至于上层库会抛哪种异常、会不会自动改用 CPU / GPU，规范里并没有规定，应用仍要按运行时文档配置 fallback，并记录最终选中的加速器。
 
-### NpuManager 的系统管理职责边界
+### NpuManager 的系统管理职责
 
 `packages/modules/NpuManager/framework/java/android/npumanager/NpuManager.java` 容易因名称而被误认为应用侧推理入口。Android 17 的 API 签名显示：
 
@@ -629,7 +629,7 @@ NpuManager 的模型加载策略用于管理共享 NPU 资源：它可以根据�
 
 同样，`android.hardware.npu.IScheduling` 是系统与 NPU 实现之间的稳定 AIDL HAL。普通应用既配置不了 UID 优先级，也注册不了该 HAL 的调度回调；应用可见的稳定入口仍来自 LiteRT、厂商公开 SDK 或系统服务文档。
 
-### LiteRT CompiledModel 的执行边界
+### LiteRT CompiledModel 的执行路径
 
 LiteRT 由 Google AI Edge 独立发布，版本与 AOSP 的 `android-17.0.0_r1` 并不固定在一起。当前官方文档将 `CompiledModel` 作为 Android 上面向 CPU、GPU、NPU 的现代推理 API，`Interpreter` 继续承担兼容路径。工程记录里，下面这些版本要逐项固定：
 
@@ -639,9 +639,9 @@ LiteRT 由 Google AI Edge 独立发布，版本与 AOSP 的 `android-17.0.0_r1` 
 - NPU compiler plugin、dispatch library 和厂商 runtime 版本；
 - 设备 SoC、固件和驱动版本。
 
-#### 创建模型前先选择可用产物
+#### 模型产物与运行时的选择顺序
 
-使用 NPU 不只是把 `Accelerator.CPU` 改成 `Accelerator.NPU`：官方示例先按 SoC 兼容性选择模型产物和 runtime，再创建 `CompiledModel`。这两个决定的先后顺序如下：
+使用 NPU 时，官方示例先按 SoC 兼容性选择模型产物和 runtime，再创建 `CompiledModel`；把 `Accelerator.CPU` 改成 `Accelerator.NPU` 只是其中一步。这两个决定的先后顺序如下：
 
 ```text
 设备 feature 与 NPU compatibility
@@ -675,7 +675,7 @@ LiteRT NPU 文档支持在 `CompiledModel.Options` 中同时给出 NPU 与 CPU /
 - NPU 编译失败、runtime 库缺失、执行失败分别会走哪条路径；
 - fallback 后的精度、延迟、内存和温度是否仍满足要求。
 
-为了让线上数据可以解释，至少要记录“请求的 accelerator 集合”和“最终使用的后端 / 子图分布”；只记一个 `hasNpuFeature=true`，说明不了一次请求真的在 NPU 上完成。
+为了让线上数据可以解释，至少要记录“请求的 accelerator 集合”和“最终使用的后端 / 子图分布”；单凭一个 `hasNpuFeature=true`，判断不了一次请求是否真的在 NPU 上完成。
 
 #### Buffer 与零复制
 
@@ -691,12 +691,12 @@ camera / GPU producer
         → buffer release
 ```
 
-这条管线表明，只报告 NPU kernel 时间会遗漏格式转换、cache 维护、同步和 CPU 后处理。
+这条管线表明，格式转换、cache 维护、同步和 CPU 后处理都要计入，NPU kernel 时间只是其中一段。
 
 <!-- gracker-diagram: ch05-05-buffer-ownership -->
 ![共享 buffer 的所有权与同步](../../assets/diagrams/ch05/ch05-05-buffer-ownership.png)
 
-图：同一 buffer 对象不保证驱动内部无复制。CPU 数组写入或读回仍有数据传输，完整成本还包含获取、等待、转换和释放。
+图：同一 buffer 对象之下，驱动内部仍可能复制。CPU 数组写入或读回仍有数据传输，完整成本还包含获取、等待、转换和释放。
 
 ### AOT、设备侧编译与分发
 
@@ -708,18 +708,18 @@ LiteRT NPU 文档将编译分成 AOT 和设备侧 JIT 两类：
 | 设备侧 / JIT 编译（on-device / JIT compilation） | 希望分发较通用的原始模型，设备后端支持 JIT | 首次初始化会消耗时间与内存 | 产物准备较少，但需携带编译器 / 运行时（compiler / runtime） |
 | JIT 编译缓存（compilation cache） | 模型、compiler、系统构建指纹（build fingerprint）和选项稳定 | 命中时减少重复编译 | 需要应用私有可写目录和缓存失效管理 |
 
-官方文档指出，AOT 更适合目标 SoC 已知的大模型，可以降低启动时的编译成本和内存压力。AOT 仍可能需要读取模型文件、校验产物、加载 runtime、分配 buffer 和执行首轮预热，把它描述成“无需初始化”并不成立。
+官方文档指出，AOT 更适合目标 SoC 已知的大模型，可以降低启动时的编译成本和内存压力。AOT 仍可能需要读取模型文件、校验产物、加载 runtime、分配 buffer 和执行首轮预热，“无需初始化”的说法漏掉了这些步骤。
 
 设备侧编译的缓存键至少会受到模型、厂商 compiler plugin、Android build fingerprint（精确标识系统构建的字符串） 和编译选项影响。应用升级、系统 OTA 或模型替换后出现新的编译峰值，可能是缓存正常失效；要把 cache miss 的原因写进诊断日志。
 
 
-#### Play AI Pack（按设备交付 AI 模型的资源包） 与 runtime library 是两类产物
+#### Play AI Pack（按设备交付 AI 模型的资源包） 与 runtime library
 
 当前官方流程将它们分开：
 
 - AOT 编译模型可导出为 Play AI Pack（按设备交付模型的资源包），由 Google Play 向目标设备交付匹配模型；
 - NPU runtime library 通过 Play Feature Delivery（按需交付功能模块）分发；
-- 按当前文档，LiteRT 2.3.0 起 NPU 库以 Maven 包提供；旧的 `litert_npu_runtime_libraries.zip` 只适用于 2.3.0 之前的 release。Maven 解决构建依赖，PFD 解决设备侧模块交付，两者不是替代关系；
+- 按当前文档，LiteRT 2.3.0 起 NPU 库以 Maven 包提供；旧的 `litert_npu_runtime_libraries.zip` 只适用于 2.3.0 之前的 release。Maven 解决构建依赖，PFD 解决设备侧模块交付，各管各的环节；
 - JIT 路径将原始 `.tflite` 放入应用，并提供对应 compiler / runtime library。
 
 AI Pack 可以采用 install-time、fast-follow 或 on-demand 等交付方式，具体能力以 Play for On-device AI 文档为准。on-demand 可以减小首次安装下载量，但会增加首次进入功能时的网络等待和失败路径；应用应把“模型尚未下载”与“NPU 编译或执行失败”区分呈现。
@@ -736,7 +736,7 @@ Google Play 交付不覆盖所有渠道。没有 GMS 的设备或其他应用商
 
 ### 各 NPU 后端的公开支持
 
-当前 LiteRT NPU 文档列出的能力各不相同，一句话“Android NPU 都支持 AOT 和 JIT”概括不了它们：
+当前 LiteRT NPU 文档列出的能力各不相同，我们按后端逐个看，“Android NPU 都支持 AOT 和 JIT”这样的一句话概括不了它们：
 
 | 后端 | `CompiledModel` 文档能力 | 需要额外确认 |
 |---|---|---|
@@ -752,14 +752,14 @@ Google Play 交付不覆盖所有渠道。没有 GMS 的设备或其他应用商
 
 对于 Google Tensor 设备，当前可核实的公开结论是：LiteRT NPU 文档支持通过 `CompiledModel` 执行 AOT 产物，并提供使用 `NpuCompatibilityChecker.GoogleTensor` 匹配设备的示例；设备侧编译没有出现在 Google Tensor 当前公开支持项中。
 
-仍需按下面四层逐项验证：
+我们仍要按下面四层逐项验证：
 
 1. 设备是否声明 `android.hardware.npu`；
 2. LiteRT compatibility checker 是否接受该设备；
 3. AI Pack 是否已交付适配相应 Tensor 代际的模型产物；
 4. 运行时是否成功加载 NPU 调度分发库（dispatch library） / 运行时（dispatch / runtime），并按预期执行或回退。
 
-芯片名称、营销材料和 `hasSystemFeature()` 都顶替不了这四项检查。AICore 或其他系统托管模型服务也有独立的设备、地区、模型与更新条件，与应用内嵌 LiteRT 的 NPU 后端并不是一回事。
+这四项检查要逐项做，芯片名称、营销材料和 `hasSystemFeature()` 只能当参考。AICore 或其他系统托管模型服务也有独立的设备、地区、模型与更新条件，与应用内嵌 LiteRT 的 NPU 后端并不是一回事。
 
 ### NNAPI、Neural Networks HAL 与 NPU scheduling HAL
 
@@ -771,9 +771,9 @@ NNAPI 的 NDK API 从 Android 15 起标记为弃用（deprecated）：新项目�
 
 这里要分的是层次：NNAPI NDK API 是应用通过 NDK 调用的 C API，而下面两套 HAL 分别面向 NNAPI Runtime / 厂商驱动和系统 NPU 调度，都不面向普通应用。
 
-迁移时应保留旧设备的对照基线，并验证 LiteRT 在 CPU、GPU、NPU 上的结果与精度；只替换 API 名称是不够的。
+迁移时应保留旧设备的对照基线，并验证 LiteRT 在 CPU、GPU、NPU 上的结果与精度，换 API 名称只是其中一步。
 
-#### Neural Networks HAL 继续存在
+#### Neural Networks HAL 的版本与接口
 
 官方 NNAPI Runtime 文档明确说明：
 
@@ -805,7 +805,7 @@ NPU scheduling HAL
   关注：UID / priority / direct access / attribution / work lifecycle
 ```
 
-这段对照可以这样记：Neural Networks HAL 管理模型执行对象，NPU scheduling HAL 管理身份和工作生命周期。LiteRT NPU 还可能使用厂商 compiler plugin、dispatch library 和 runtime，不保证经过 Neural Networks HAL；但只要直接向受 Android 17 控制的 NPU 提交工作，仍需满足 `android.hardware.npu` 声明要求。
+这段对照可以这样记：Neural Networks HAL 管理模型执行对象，NPU scheduling HAL 管理身份和工作生命周期。LiteRT NPU 还可能使用厂商 compiler plugin、dispatch library 和 runtime，未必经过 Neural Networks HAL；但只要直接向受 Android 17 控制的 NPU 提交工作，仍需满足 `android.hardware.npu` 声明要求。
 
 <!-- gracker-diagram: ch05-05-nnapi-versus-npu-hal -->
 ![NNAPI 执行层与 NPU 调度层](../../assets/diagrams/ch05/ch05-05-nnapi-versus-npu-hal.png)
@@ -859,7 +859,7 @@ Perfetto 通常可以稳定采集应用 slice、CPU 调度、CPU 频率、进程
 - thermal status / headroom；
 - 输出回调时间。
 
-这些信号可以支撑推断，但要断言“模型在用 NPU”，还要有直接记录；“CPU 利用率下降”单独当依据太弱，整机电流也当不了 NPU 部件功耗。
+这些信号可以支撑推断，但要断言“模型在用 NPU”，还要有直接记录；“CPU 利用率下降”单独作为依据分量不够，整机电流反映的是整机功耗，和 NPU 部件功耗是两回事。
 
 #### 稳态测试与共享资源
 
@@ -867,7 +867,7 @@ NPU 可能由系统模型服务、相机、语音或其他应用共享，测试�
 
 持续测试需要运行到 token / 帧延迟、温度和频率上限呈现稳定趋势，并按时间窗口报告。固定写“运行 3 分钟”或“运行 10 分钟”覆盖不了所有设备；终止条件和环境温度应写入报告。
 
-### 后台执行边界
+### 后台执行的约束
 
 NPU feature 只描述设备能力与访问资格，不会授予应用额外的后台执行机会。JobScheduler、WorkManager、前台服务、Doze、App Standby 和电池策略仍会决定任务何时运行、能运行多久。
 
@@ -906,7 +906,7 @@ NPU feature 只描述设备能力与访问资格，不会授予应用额外的�
 7. 最终决定哪些设备启用 NPU，哪些设备保留 GPU / CPU。
 
 
-如果目标是缩短首次结果等待时间，就重点比较模型交付、编译和预热；如果目标是降低持续功耗，就比较稳态下的请求能量、温度和吞吐。单个平均延迟值回答不了这两个问题。
+如果目标是缩短首次结果等待时间，就重点比较模型交付、编译和预热；如果目标是降低持续功耗，就比较稳态下的请求能量、温度和吞吐。这两个问题要分别用上面的指标回答，单个平均延迟值只能当参考。
 
 ### 发布前检查清单
 
@@ -955,15 +955,15 @@ NPU feature 只描述设备能力与访问资格，不会授予应用额外的�
 
 ## 系统托管 GenAI 与资源竞争
 
-系统托管模型把下载、调度和隔离进一步交给平台服务；我们设计功能时要按公开能力和配额准备降级，独占 NPU、内存或温度预算的设想在这条路径上站不住脚。
+系统托管模型把下载、调度和隔离进一步交给平台服务；我们设计功能时要按公开能力和配额准备降级，NPU、内存和温度预算都要按共享来规划。
 
-在 Android 17 / API 37 上讨论端侧 GenAI（生成式 AI），先要分清“平台版本”和“模型服务版本”：Android 17 决定 App 可以使用哪些系统 API，AICore、Gemini Nano 模型和 ML Kit GenAI 库仍可独立更新，同一台设备上的模型版本、支持能力和下载状态都可能变化。因此，`SDK_INT >= 37` 替代不了运行时能力检测。
+讨论端侧 GenAI（生成式 AI）时，先要分清“平台版本”和“模型服务版本”：Android 17 决定 App 可以使用哪些系统 API，AICore、Gemini Nano 模型和 ML Kit GenAI 库仍可独立更新，同一台设备上的模型版本、支持能力和下载状态都可能变化。因此，`SDK_INT >= 37` 只能当最低平台版本的检查，运行时能力检测仍然要做。
 
-当前面向应用的入口是 **ML Kit GenAI APIs**：摘要、校对、改写、图片描述和语音识别等场景优先使用专用 API，需要自定义文本或多模态提示词时使用 Prompt API，这些 API 通过 AICore 调用 Gemini Nano。旧版 `com.google.ai.edge.aicore` 示例套不到当前 ML Kit API 上；早期公开资料使用的“Google Intelligence API”也不是现在的入口名称。
+当前面向应用的入口是 **ML Kit GenAI APIs**：摘要、校对、改写、图片描述和语音识别等场景优先使用专用 API，需要自定义文本或多模态提示词时使用 Prompt API，这些 API 通过 AICore 调用 Gemini Nano。旧版 `com.google.ai.edge.aicore` 示例对应的是早期接口；早期公开资料使用的“Google Intelligence API”则是旧称。
 
 AICore 和 Gemini Nano 不随 Android 17 的 AOSP 标签发布，涉及它们的结论以公开 API 契约为准。进程名、Binder 次数、加速器选择、队列策略和 OOM 优先级这些公开文档没有说明的细节，一律当作实现细节看待。
 
-### 先选清楚执行架构
+### 执行架构的选择
 
 端侧生成式 AI 常见的两条路径，资源归属和可控范围差别很大：
 
@@ -979,12 +979,12 @@ AICore 和 Gemini Nano 不随 Android 17 的 AOSP 标签发布，涉及它们的
 两条路径都在设备上执行，但工程责任并不相同。走 AICore 路径，我们要围绕“状态、配额、前台限制和端到端延迟”设计；走 LiteRT-LM 路径，还要自己负责模型文件、内存峰值、后端兼容，以及引擎关闭等资源生命周期工作。
 
 
-Android 17 还包含受权限保护的 OnDeviceIntelligence（ODI）framework。ODI 由 OEM（设备厂商）提供管理 service 和隔离的推理 service，并通过 `Feature`、prepare/process/streaming request、数据补充回调与 `InferenceInfo` 组织系统级能力。它属于 `@SystemApi` 和特权应用的集成接口，普通 App 拿它替代 ML Kit GenAI 是行不通的；AICore 的模型、配额和设备支持契约也套不到 OEM 的 ODI provider 上。
+Android 17 还包含受权限保护的 OnDeviceIntelligence（ODI）framework。ODI 由 OEM（设备厂商）提供管理 service 和隔离的推理 service，并通过 `Feature`、prepare/process/streaming request、数据补充回调与 `InferenceInfo` 组织系统级能力。它属于 `@SystemApi` 和特权应用的集成接口，面向普通 App 的入口仍是 ML Kit GenAI；AICore 的模型、配额和设备支持契约，与 OEM 的 ODI provider 是两回事。
 
 ODI 的 `system_server` 逻辑会根据调用 UID 的前台 importance（进程重要性），建立带 `BIND_SCHEDULE_LIKE_TOP_APP` 标志的高优先级连接。这可以提高被绑定服务的进程调度地位，但由此推导不出一套按模型、token 或 deadline 排序的统一推理队列，也不会直接控制 NPU 频率。`InferenceInfo` 只记录 UID、开始/结束时间与暂停时长，不包含能量或加速器类型；OEM 要分析功耗归属，还要结合 runtime 和 SoC counter（硬件计数器）。
 
 <!-- gracker-diagram: ch05-05-odi-system-boundary -->
-![ODI 的管理服务与隔离推理边界](../../assets/diagrams/ch05/ch05-05-odi-system-boundary.png)
+![ODI 的管理服务与隔离推理服务](../../assets/diagrams/ch05/ch05-05-odi-system-boundary.png)
 
 图：ODI 是受权限保护的系统集成框架。前台 UID 的在途任务可触发高优先级服务绑定，这不定义 token 队列、NPU 频率或功耗归属。
 
@@ -1011,7 +1011,7 @@ App
 这条链路说明了控制权的分界：App 可以控制请求内容、调用时机和结果消费方式，AICore 负责模型、运行时和底层硬件。即使某台设备的 trace 里看到特定包名、Binder 调用或 GPU/NPU 活动，也只是该设备、该版本当时的观测结果。
 
 <!-- gracker-diagram: ch05-05-aicore-public-boundary -->
-![AICore 的公开架构边界](../../assets/diagrams/ch05/ch05-05-aicore-public-boundary.png)
+![AICore 的公开架构层级](../../assets/diagrams/ch05/ch05-05-aicore-public-boundary.png)
 
 图：推理输入和输出在本地处理。AICore 不直接联网，模型下载等经 PCS；公开架构不规定固定 Binder 次数、包名或 NNAPI/NPU 后端。
 
@@ -1042,7 +1042,7 @@ Prompt API 的可用性至少由设备支持、AICore 配置和模型下载状�
 - `FeatureStatus.DOWNLOADING`：下载正在进行；
 - `FeatureStatus.AVAILABLE`：当前可以使用。
 
-这段代码展示状态判断、下载和可选预热的顺序，使用具名状态常量，不使用来源不明的整数值：
+这段代码展示状态判断、下载和可选预热的顺序，使用具名状态常量，避免来源不明的整数值：
 
 ```kotlin
 private val generativeModel by lazy { Generation.getClient() }
@@ -1103,17 +1103,17 @@ ML Kit GenAI 当前只允许 **top foreground application**，即此刻位于最
 
 AICore 还按 App 执行推理配额：
 
-- 短时间请求过多可能返回 `ErrorCode.BUSY`；官方建议采用指数退避，即每次失败后逐步延长等待时间；
+- 短时间请求过多可能返回 `ErrorCode.BUSY`；官方建议采用指数退避，即每次失败后逐步延长等待时间。
 - 长时间累计使用可能返回 `ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED`。
 
-指数退避必须设置最大重试次数，并提供用户可见的终止状态。交互页面中的无限重试会同时增加耗电、发热和排队时间。App 内还应合并重复请求并限制并发数；这些措施属于调用方的流量控制，别把它说成 AICore 在多个 App 之间采用的调度规则。
+指数退避必须设置最大重试次数，并提供用户可见的终止状态。交互页面中的无限重试会同时增加耗电、发热和排队时间。App 内还应合并重复请求并限制并发数；这些措施属于调用方的流量控制，AICore 在多个 App 之间的调度规则是另一层。
 
 
 ### 线程、取消与 UI 更新
 
 Kotlin 的 Prompt API 通过挂起函数和 `Flow` 表达异步工作，Java 包装层则使用 `ListenableFuture` 和显式 `Executor`。调用方应遵循所选 API 的线程契约，不要假定回调来自 Binder 线程。
 
-工程上可以按三段拆开：
+工程上我们可以按三段拆开：
 
 1. 在 App 自己的工作线程中完成图片缩放、文本整理、token 数量预算和业务数据读取；
 2. 通过 ML Kit 发起请求，不在主线程同步等待 Java `Future.get()`；
@@ -1132,10 +1132,10 @@ AICore 管理共享模型，使 App 不必把 Gemini Nano 放进自己的 APK、
 
 - Prompt 字符串、输入图片及其缩放副本属于 App；
 - 请求构造、结果对象、流式文本累计和 UI 富文本缓存属于 App；
-- AICore 管理的模型权重、运行时与服务侧工作不在 App 的 Java/Kotlin heap（堆内存） 中；
+- AICore 管理的模型权重、运行时与服务侧工作不在 App 的 Java/Kotlin heap（堆内存）中；
 - 驱动共享缓冲区和硬件工作区的归属还会受设备实现与统计口径影响。
 
-所以，`Debug.getMemoryInfo()` 或针对 App 单进程执行 `dumpsys meminfo`，只能回答“调用端增长了多少”，回答不了“这项功能给整机增加了多少内存压力”；公开文档也没有给出适用于所有设备的 Gemini Nano RSS/PSS 数字。
+所以，我们用 `Debug.getMemoryInfo()` 或针对 App 单进程执行 `dumpsys meminfo`，只能回答“调用端增长了多少”，回答不了“这项功能给整机增加了多少内存压力”；公开文档也没有给出适用于所有设备的 Gemini Nano RSS/PSS 数字。
 
 建议分层观测：
 
@@ -1158,20 +1158,20 @@ AICore 隐藏具体加速器，但推理仍会消耗 CPU、内存带宽和某类
 - 服务侧工作与渲染在内存带宽、功耗或设备选定的加速器上相互影响；
 - 持续生成使设备进入更强的热限制。
 
-GPU 频率上升单独证明不了 AICore 正在使用 GPU，CPU 频率上升也可能来自输入处理、安全处理或 UI。更可靠的方法是做成对实验：保持页面、输入和初始热状态相同，分别关闭和开启推理，多次比较帧时间、首段延迟、总延迟、CPU 调度和热状态。
+GPU 频率上升单独作为 AICore 正在使用 GPU 的依据还不够，CPU 频率上升也可能来自输入处理、安全处理或 UI。更可靠的方法是做成对实验：保持页面、输入和初始热状态相同，分别关闭和开启推理，多次比较帧时间、首段延迟、总延迟、CPU 调度和热状态。
 
-流式输出的 UI 更新建议按时间窗口或字符量批处理。例如每 50～100 ms 合并一次短分片，再更新可见文本。这个数值是 UI 调度策略的起点，需要用目标设备的帧时间验证，不是 AICore 的性能保证。
+流式输出的 UI 更新建议按时间窗口或字符量批处理。例如每 50～100 ms 合并一次短分片，再更新可见文本。这个数值是 UI 调度策略的起点，需要用目标设备的帧时间验证，和 AICore 的性能保证是两回事。
 
 ### ADPF 的作用范围
 
-Android 17 的 `PerformanceHintManager.createHintSession()` 要求线程 ID 属于调用进程的线程组；`Session.setThreads()` 遇到不属于该 App 的线程时会抛出 `SecurityException`。`setPreferPowerEfficiency(true)` 描述的也只是该 hint session（性能提示会话） 内线程的调度偏好。
+`PerformanceHintManager.createHintSession()` 要求线程 ID 属于调用进程的线程组；`Session.setThreads()` 遇到不属于该 App 的线程时会抛出 `SecurityException`。`setPreferPowerEfficiency(true)` 描述的也只是该 hint session（性能提示会话）内线程的调度偏好。
 
 App 可以为自己长期存在的预处理、后处理或渲染线程建立 ADPF 会话，但 AICore 内部线程加不进会话，也借它指定不了 AICore 的 NPU/GPU 频率。把 `setPreferPowerEfficiency(true)` 写在 `checkStatus()` 和 `generateContent()` 之间，并不会自动把推理切换到所谓的“能效 NPU 模式”。
 
 <!-- gracker-diagram: ch05-05-adpf-process-scope -->
 ![ADPF 与 AICore 的控制范围](../../assets/diagrams/ch05/ch05-05-adpf-process-scope.png)
 
-图：App 的 hint session 不能包含 AICore 内部线程。preferPowerEfficiency 是本会话调度偏好，不是切换 AICore/NPU 能效模式的命令。
+图：App 的 hint session 只覆盖本进程线程，AICore 内部线程在会话之外。preferPowerEfficiency 是本会话调度偏好，不是切换 AICore/NPU 能效模式的命令。
 
 对于持续时间短、到达时间又不固定的请求，也不要为了“用了 ADPF”临时创建线程和会话。AOSP 源码要求 hint session 面向一组相互关联、长期存在的线程；周期性工作应报告目标时间和实际工作时间。具体用法见 §5.4。
 
@@ -1187,7 +1187,7 @@ Android 的 `PowerManager.addThermalStatusListener()` 可以通知设备当前�
 - 请求期间的 thermal status、thermal headroom（热限制余量）、帧时间与电量消耗；
 - `BUSY`、电量配额、后台阻止、下载失败和模型不可用的比例。
 
-降级策略可以包括缩短输入、限制最大输出、降低连续请求频率、暂停非必要生成，或切换到规则功能/云端服务。是否从 `THERMAL_STATUS_MODERATE` 开始降级，要由功能的交互要求和目标设备测试决定；写成所有 App 共用的阈值就错了。
+我们的降级策略可以包括缩短输入、限制最大输出、降低连续请求频率、暂停非必要生成，或切换到规则功能/云端服务。是否从 `THERMAL_STATUS_MODERATE` 开始降级，要由功能的交互要求和目标设备测试决定，阈值是每个功能各自定的。
 
 
 ### 需要自选模型时：LiteRT-LM
@@ -1215,9 +1215,9 @@ withContext(Dispatchers.IO) {
 }
 ```
 
-这里的 `GPU` 只是显式选择后端的示例，算不上所有 Android 设备的默认答案。使用 GPU 时，需要在清单中声明相应的 native library，NPU 还可能需要厂商库目录。初始化失败时应记录后端、设备和模型信息，再按照目标设备上验证过的策略回退；“GPU → 多模态 CPU → 纯文本 CPU”的固定三级顺序不是 LiteRT-LM 的通用要求，捕获所有 `Throwable` 后静默继续执行也是要避免的。
+这里的 `GPU` 只是显式选择后端的示例，具体选哪个后端要按目标设备来定。使用 GPU 时，需要在清单中声明相应的 native library，NPU 还可能需要厂商库目录。初始化失败时应记录后端、设备和模型信息，再按照目标设备上验证过的策略回退；“GPU → 多模态 CPU → 纯文本 CPU”的固定三级顺序不是 LiteRT-LM 的通用要求，捕获所有 `Throwable` 后静默继续执行也是要避免的。
 
-LiteRT-LM 把更多控制权交给 App，也让 App 承担模型存储、进程内内存、引擎初始化、会话并发和资源关闭责任。它与 AICore 采用不同的资源模型，只比单次请求的平均延迟是不够的。
+LiteRT-LM 把更多控制权交给 App，也让 App 承担模型存储、进程内内存、引擎初始化、会话并发和资源关闭责任。它与 AICore 采用不同的资源模型，比较时要把这些责任一起算，单次请求的平均延迟只是其中一项。
 
 <!-- gracker-diagram: ch05-05-litert-lm-lifecycle -->
 ![LiteRT-LM 的引擎与会话生命周期](../../assets/diagrams/ch05/ch05-05-litert-lm-lifecycle.png)
@@ -1231,13 +1231,13 @@ AppFunctions 从 Android 16 起提供 Android 平台 API 和 Jetpack 库，让 A
 截至 Android 17，官方仍把 AppFunctions 标为 experimental preview（实验性预览）；截至 2026 年 5 月，与 Gemini 的集成仍是 private preview（小范围预览）。AppFunctions 没有承诺由 AICore 执行模型，也没有给出“支持 8 小时 agent（智能体）”的运行保证。agent 可以使用 AICore、云端模型或其他本地运行时来决定调用哪个工具，这与 AppFunction 本身的执行协议是两个独立问题。
 
 <!-- gracker-diagram: ch05-05-appfunctions-boundary -->
-![AppFunctions 的工具调用边界](../../assets/diagrams/ch05/ch05-05-appfunctions-boundary.png)
+![AppFunctions 的工具调用协议](../../assets/diagrams/ch05/ch05-05-appfunctions-boundary.png)
 
 图：AppFunctions 提供 App 能力的注册与调用协议，不规定模型由 AICore 执行，也不授予任意后台执行时长。调用者权限和预览支持范围需核实。
 
 ### 性能测量清单
 
-#### 每个请求都记录
+#### 每个请求的记录项
 
 - 设备型号、Android build fingerprint、App/ML Kit 版本；
 - `getBaseModelName()`、`checkStatus()` 结果、是否发生下载和预热；
@@ -1248,7 +1248,7 @@ AppFunctions 从 Android 16 起提供 Android 平台 API 和 Jetpack 库，让 A
 
 Prompt API 当前要求输入少于 4000 token，并建议避免生成超过 4K token 的长输出。把 token 数写入性能记录，才能区分“模型变慢”和“请求规模变大”。
 
-#### 把一次请求拆成阶段
+#### 一次请求的阶段划分
 
 | 阶段 | 计时边界 | 常见问题 |
 |---|---|---|
@@ -1259,19 +1259,19 @@ Prompt API 当前要求输入少于 4000 token，并建议避免生成超过 4K 
 | 持续生成 | 第一段到最终一段 | decode（逐 token 生成）速度、配额、热限制 |
 | UI 消费 | 收到分片到画面呈现 | 主线程、解析、重组与布局 |
 
-如果只记录“点击到完整文本出现”的总时间，就判断不出该优化模型准备、请求规模还是 UI。把 wall-clock time（从开始到结束的实际经过时间）直接命名为 Binder 延迟、NPU 时间或 AICore 排队时间也要慎重，除非 trace 中有支持这种分解的设备级记录。
+“点击到完整文本出现”的总时间只能说明整体快慢，该优化模型准备、请求规模还是 UI，要靠上表的分段来判断。把 wall-clock time（从开始到结束的实际经过时间）直接命名为 Binder 延迟、NPU 时间或 AICore 排队时间也要慎重，除非 trace 中有支持这种分解的设备级记录。
 
 <!-- gracker-diagram: ch05-05-request-measurement -->
-![首分片、完整生成与 UI 消费的计时边界](../../assets/diagrams/ch05/ch05-05-request-measurement.png)
+![首分片、完整生成与 UI 消费的计时区间](../../assets/diagrams/ch05/ch05-05-request-measurement.png)
 
 图：首段延迟为 t1−t0，完整生成耗时为 t2−t0。UI 消费可能与生成重叠，最终画面呈现可晚于 t2；内部排队或计算分解仍需直接记录。
 
-#### Perfetto 的正确用途
+#### Perfetto 的用途
 
 App 应为状态检查、下载、预热、推理请求、首分片和结束点增加自定义 trace 标记。Perfetto 可以用这些标记对齐：
 
 - App 主线程、工作线程和 RenderThread 调度；
-- 帧时间、CPU 频率、设备支持时的 GPU counter（设备支持时）；
+- 帧时间、CPU 频率、GPU counter（设备支持时）；
 - 内存计数器、PSI、lmkd 和 thermal 事件；
 - 可见的 Binder 与系统服务活动。
 
@@ -1281,7 +1281,7 @@ Perfetto 中的时间重叠只能说明两个事件相关。要证明某种资�
 
 - [5.6 移动端 LLM 推理的 DVFS 与能效边界](06-mobile-llm-dvfs-energy.md)：prefill、decode 与持续负载测量。
 - [5.4 ADPF 自适应性能框架](04-adpf.md)：本进程工作线程的 HintSession 用法。
-- [5.8 CPU Cache 友好代码与数据布局优化](08-cpu-cache-friendly-code-data-layout.md)：Cache 与内存统计的层级边界。
+- [5.8 CPU Cache 友好代码与数据布局优化](08-cpu-cache-friendly-code-data-layout.md)：Cache 与内存统计的层级关系。
 - [4.3 lmkd、Cached App Freezer 与内存压力治理](../ch04-memory/03-lmkd-freezer-memory-pressure.md)：lmkd、PSI 与进程状态。
 - [2.4 MainThread、RenderThread 与 Hardware Layer](../ch02-rendering/04-main-render-thread-hardware-layer.md)：流式结果更新与帧时间。
 - [15.1 Android Studio Profiler](../../part3-tools/ch15-other-tools/01-as-profiler.md)：应用侧 CPU 和内存分析。
@@ -1305,7 +1305,7 @@ Perfetto 中的时间重叠只能说明两个事件相关。要证明某种资�
 - 先确认模型执行发生在应用内运行时、厂商后端还是系统托管服务，再分别测量模型准备、编译、数据搬运、硬件执行、回退和结果消费。
 - Android 17 的 NPU feature 与调度接口控制直接访问资格和优先级，不提供一个能执行任意模型的通用 Framework 推理 API；设备支持仍取决于运行时、驱动、模型和产品配置。
 - 系统托管 GenAI 还包含模型下载、服务排队、前台限制、配额和跨进程内存。调用端 PSS 和端到端墙钟时间各有各的含义，直接标成 NPU 时间属于误标。
-- 性能优化要以冷/热路径、后端覆盖、复制次数、内存压力、帧时间和温控的同机对照为依据，凭“NPU”或“AICore”标签推断收益是站不住的。
+- 性能优化要以冷/热路径、后端覆盖、复制次数、内存压力、帧时间和温控的同机对照为依据，收益要从对照数据里读，单凭“NPU”或“AICore”标签推不出来。
 
 
 ## 参考资料
