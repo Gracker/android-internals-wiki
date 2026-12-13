@@ -1,14 +1,14 @@
 ---
-status: finalized
+status: ready-for-review
 section: '2.7'
 title: GPU 渲染与图形 API 选型
 chapter: '2.7'
 applicable_versions: Android 5.0 - Android 17 (API 21-37)
 last_verified: '2026-09-20'
-last_source_verified_at: '2026-10-24T10:16:17+08:00'
+last_source_verified_at: '2026-12-13T13:39:35+08:00'
 last_deep_review_at: '2026-10-24T10:12:54+08:00'
-last_rework_at: '2026-10-24T10:12:54+08:00'
-verification_scope_note: '2026-10-24 全文审读并核对 Android 17 源码、CDD 与官方图形资料；修正外部 Producer 与 GPU 工作归属、GPU counter 末尾占位零的统计边界、GLES 特性维护状态及 CDD 屏幕或视频输出条件。Perfetto 合成 protobuf 回归测试验证尾行过滤与有效零值保留，两段章节 SQL 均执行成功；测试不代表设备性能。保留 WebGPU alpha06 迁移、Headroom 调用、ION 文档弃用和工具适用边界；未实测 Android 设备或逐项验证厂商 profiler，整章 last_verified 保留原日期。'
+last_rework_at: '2026-12-13T13:39:35+08:00'
+verification_scope_note: '2026-12-13 仅复核并整理 counter、dynamic rendering、workload 的重复说明与 display present fence 定义：动态渲染需设备支持并启用相应 feature，present fence 区分物理显示开始显示或传输与虚拟显示输出写完；未进行设备测试，整章 last_verified 保留原日期。2026-10-24 全文审读并核对 Android 17 源码、CDD 与官方图形资料；修正外部 Producer 与 GPU 工作归属、GPU counter 末尾占位零的统计边界、GLES 特性维护状态及 CDD 屏幕或视频输出条件。Perfetto 合成 protobuf 回归测试验证尾行过滤与有效零值保留，两段章节 SQL 均执行成功；测试不代表设备性能。保留 WebGPU alpha06 迁移、Headroom 调用、ION 文档弃用和工具适用边界；未实测 Android 设备或逐项验证厂商 profiler，整章 last_verified 保留原日期。'
 last_verified_against: AOSP android-17.0.0_r1 + kernel android17-6.18-2026-06_r6 + official Android/Perfetto/APA/AGI GPU documentation + AndroidX WebGPU 1.0.0-alpha06 + Writer rendering_pipelines S01/S02/S05/S08/S13
 confidence: medium-high
 last_idle_audit_at: '2026-09-20T22:39:38+08:00'
@@ -129,6 +129,12 @@ sources:
   path: https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/memory.adoc
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/TextureView.java
+- type: aosp
+  path: https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h
+- type: official
+  path: https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/appendices/VK_KHR_dynamic_rendering.adoc
+- type: official
+  path: https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/renderpass.adoc
 tags:
   - gpu
   - rendering
@@ -261,14 +267,14 @@ alpha blending 通常由固定功能混合阶段按 pipeline（着色器与固�
 - MSAA（多重采样抗锯齿）、HDR/宽色格式、blend 和颜色转换；
 - 离屏层、后处理和 SurfaceFlinger client target。
 
-纹理访问先经过 GPU cache 和设备内存系统，落到外部 DRAM（设备主内存）的只是漏出 cache 的那部分流量。带宽有没有吃紧，要看 cache 命中、压缩、格式、采样模式、render pass 和设备 counter（计数器）。
+纹理访问先经过 GPU cache 和设备内存系统，落到外部 DRAM（设备主内存）的只是漏出 cache 的那部分流量。带宽有没有吃紧，要看 cache 命中、压缩、格式、采样模式、render pass 和设备的硬件性能计数器。
 
 #### Framebuffer、render target 与 Android GraphicBuffer
 
 “Framebuffer”在不同 API 里各有所指，我们先把它在各处的含义分开列出来，再谈 Android 的 buffer 交付：
 
 - GLES framebuffer 是一组 attachment 的绑定状态；
-- Vulkan framebuffer 与传统 render pass 绑定 attachment。使用 dynamic rendering（在命令中直接声明渲染附件）时也可以不创建 `VkFramebuffer` 对象；
+- Vulkan framebuffer 与传统 render pass 绑定 attachment。设备支持并启用相应 feature 时，dynamic rendering（在命令中直接声明渲染附件）可以省去传统 render pass/framebuffer 对象，包括 `VkFramebuffer`；
 - HWUI/Skia 可能绘制到窗口 buffer，也可能先绘制到离屏 surface；
 - Android 窗口最终交付的是 `ANativeWindow`（原生窗口接口）/BufferQueue 中的图形 buffer。
 
@@ -377,7 +383,7 @@ Vulkan 帧 flush（把已记录工作提交或完成必要刷新）之后，代�
 - present 路径最终调用 `queueBuffer()` 并携带完成 fence；
 - BufferQueue、BLAST（把 buffer 更新纳入 Surface transaction 的窗口路径）、SurfaceFlinger 和 HWC 继续负责 Android 显示后半段。
 
-`vkQueuePresentKHR()` 返回时，panel 可能还没显示；`vkQueueSubmit()` 返回时，GPU 可能还没做完。这一段里需要区分 GPU fence/semaphore、producer fence、SurfaceFlinger latch（选定本轮采用的 buffer）、display present fence（显示系统完成本次 present 的同步边界）和 buffer release（Consumer 不再使用该 buffer）。
+`vkQueuePresentKHR()` 返回时，panel 可能还没显示；`vkQueueSubmit()` 返回时，GPU 可能还没做完。这一段里需要区分 GPU fence/semaphore、producer fence、SurfaceFlinger latch（选定本轮采用的 buffer）、display present fence（标记显示呈现时刻的同步点）和 buffer release（Consumer 不再使用该 buffer）。对物理显示，present fence 表示本帧合成结果开始显示或开始传输到面板内存的时刻；对虚拟显示，它表示输出 buffer 已写完且可安全读取。
 
 Android 17 的 loader（加载器）/swapchain 路径增加 `VK_EXT_present_timing` 支持，可以按 present ID（一次 present 的关联标识）查询 dequeue、queue operations end、first pixel out（面板开始输出首个像素）和 first pixel visible（首个像素达到可见状态）等阶段。这个扩展逐设备提供，同一代设备之间也有差异。
 
@@ -387,7 +393,7 @@ Android 17 的 loader（加载器）/swapchain 路径增加 `VK_EXT_present_timi
 
 移动 GPU 多采用 tile-based 架构，但 Vulkan 并不保证某次绘制如何映射到物理 tile memory（处理一个画面分块时使用的片上存储）。频繁切换 render target、需要保留旧内容、全尺寸离屏 pass 和高带宽 attachment，都可能增加 load/store。
 
-`VK_ATTACHMENT_LOAD_OP_DONT_CARE` 或 store-op 优化只能在旧内容或最终结果允许丢弃时使用，错误使用会破坏像素结果。现代 Vulkan 还支持 dynamic rendering（不预先创建传统 render pass/framebuffer 对象的动态渲染）；优化应围绕 attachment 生命周期与实际 counter，机械追求最少的 `VkRenderPass` 对象没有意义。
+`VK_ATTACHMENT_LOAD_OP_DONT_CARE` 或 store-op 优化只能在旧内容或最终结果允许丢弃时使用，错误使用会破坏像素结果。使用 dynamic rendering 时，优化同样应围绕 attachment 生命周期与实际 counter，机械追求最少的 `VkRenderPass` 对象没有意义。
 
 #### ANGLE：GLES API，Vulkan backend
 
@@ -398,7 +404,7 @@ ANGLE 的结果有两面：
 - 统一 backend 有助于兼容性和驱动一致性；
 - 状态翻译、pipeline 变体和缓存 miss 也会产生 CPU/内存成本。
 
-Android 15 起 ANGLE 是可选 GLES-on-Vulkan 层；Android 17 的 `com.android.graphics.driver.prefer_angle` manifest metadata（应用清单中的元数据）只表达偏好，平台侧用不上 ANGLE 时会回到 vendor GLES driver。比较性能前，我们应记录 EGL vendor/renderer、实际 driver、ANGLE 版本，并使用相同 workload（实际命令和资源负载）。
+Android 15 起 ANGLE 是可选 GLES-on-Vulkan 层；Android 17 的 `com.android.graphics.driver.prefer_angle` manifest metadata（应用清单中的元数据）只表达偏好，平台侧用不上 ANGLE 时会回到 vendor GLES driver。比较性能前，我们应记录 EGL vendor/renderer、实际 driver、ANGLE 版本，并让实际提交的命令和资源负载保持一致。
 
 还有一个容易踩的坑。Graphite 是 Skia 正在发展的新一代 GPU 后端，`android-17.0.0_r1` 的 HWUI 目录里还没有它的 pipeline；ANGLE 的开发分支和平台行为也要分开看。所以网上流传的 PSO（Pipeline State Object，管线状态对象）缓存层级、固定节流时长等说法，只要对应不到该平台标签，就解释不了当前版本。
 
