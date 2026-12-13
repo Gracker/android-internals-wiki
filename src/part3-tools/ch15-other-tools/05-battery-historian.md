@@ -4,12 +4,21 @@ chapter: '15.5'
 section: '15.5'
 status: finalized
 applicable_versions: Android 5.0 (API 21) – Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 PowerMonitorReadings.java / PowerStatsService.java / BatteryUsageStatsQuery.java / android_power_config.proto / power_rails.sql
+last_verified: '2026-12-13'
+last_source_verified_at: '2026-12-13'
+last_idle_audit_at: '2026-12-13T22:41:00+08:00'
+last_verified_against: AOSP android-17.0.0_r1 PowerMonitorReadings.java / PowerStatsService.java / IntervalRandomNoiseGenerator.java / BatteryUsageStatsQuery.java / android_power_config.proto / power_rails.sql; AndroidX Metric.kt d153d87ed76372ece0c99dac837ff07ab845d495; Android Developers power documentation
 confidence: medium
 sources:
 - path: https://source.android.com/docs/core/power/power-stats-hal
+  type: official
+- path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java
+  type: source
+- path: https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt
+  type: source
+- path: https://developer.android.com/reference/androidx/benchmark/macro/PowerMetric
+  type: official
+- path: https://developer.android.com/studio/profile/power-profiler
   type: official
 tags:
   - battery-historian
@@ -63,7 +72,7 @@ Battery Historian 把 bugreport 中的 BatteryStats 历史渲染成时间线，�
 - 后台定位、wakeup alarm（可唤醒设备的定时器）或网络活动是否集中在合理窗口；
 - 两份 bugreport 的统计差异落在哪些 UID 和事件类型。
 
-至于“这段代码耗了多少毫瓦”式的短时函数级测量，时间线给不了答案——那是 Perfetto rail 和 Power Profiler 的领域，我们后面几节会讲到。
+短时操作的功耗比较，可以把业务 trace 标记与 Perfetto rail、Power Profiler 的系统级读数放在同一时间轴上，再用受控窗口做对照。这些读数仍包含其他进程和硬件活动，不能直接当作某个函数的独占功耗。
 
 ### 采集一份可比较的 bugreport
 
@@ -309,7 +318,7 @@ class PowerBenchmark {
 
 上例各类别使用 `PowerCategoryDisplayLevel.TOTAL`，请求 category（CPU、Display、Network 等大类）的汇总；需要各 component（具体计量组件）时应选 `BREAKDOWN`。Power/Energy 结果还会提供 total、unselected 和 uncategorized 等汇总，具体输出取决于配置和设备数据：unselected 是设备支持但未被选中的类别，uncategorized 是没能映射到已知类别的读数。
 
-`Type.Battery` 可作为没有高精度 rail 时的较粗替代，并可用 `deviceBatteryHasMinimumCharge()` 预检。两种模式的统计口径不同，回归序列要分开建。
+`Type.Battery` 可作为没有高精度 rail 时的较粗替代，并可用 `deviceBatteryHasMinimumCharge()` 预检电量。该模式启动时会尝试通过 `power.battery_input.suspended` 暂停充电，结束时重新允许充电；电量预检不验证这项控制是否生效，测试时还要核对设备的充电状态。它与 Power/Energy 的统计口径不同，回归序列要分开建。
 
 <!-- gracker-diagram: ch15-05-10-macrobenchmark-mode -->
 ![PowerMetric 的能力检查与模式选择](../../assets/diagrams/ch15/ch15-05-10-macrobenchmark-mode.png)
@@ -378,17 +387,14 @@ averagePower_mW =
 
 ### Android 17 的新鲜度与随机化
 
-`PowerStatsService` 在 API 37 使用两组缓存：
+`PowerStatsService` 在 API 37 按调用方权限选择刷新尝试阈值：
 
-- 普通调用方的缓存刷新尝试阈值是 20,000 ms；
-- 持有 `ACCESS_FINE_POWER_MONITORS` 的调用方使用 fine 缓存，刷新尝试阈值是 250 ms。
+- 普通调用方使用 20,000 ms；
+- 持有 `ACCESS_FINE_POWER_MONITORS` 的调用方使用 250 ms。
 
-`ACCESS_FINE_POWER_MONITORS` 是 `signature|privileged|development` 权限，并受 feature flag（平台功能开关）控制；普通线上应用走运行时权限弹窗拿不到它。20 秒和 250 ms 是服务端判断是否尝试刷新缓存的年龄阈值；实际读数的新鲜度取决于 HAL——刷新失败或仍返回旧样本时，读数可能停在旧值上，这两个数字也说明不了硬件采样率。
+`ACCESS_FINE_POWER_MONITORS` 是 `signature|privileged|development` 权限，并受 feature flag（平台功能开关）控制；普通线上应用走运行时权限弹窗拿不到它。这两个数字是服务端判断是否尝试刷新缓存的年龄阈值，不能当作固定更新周期或硬件采样率。HAL 刷新失败或仍返回旧样本时，读数可能停在旧值上。
 
-<!-- gracker-diagram: ch15-05-12-cache-refresh-policy -->
-![20 秒与 250 毫秒是刷新尝试阈值](../../assets/diagrams/ch15/ch15-05-12-cache-refresh-policy.png)
-
-图：普通和 fine 请求选择不同缓存及年龄阈值，过期时尝试向 HAL 刷新。 阈值只是刷新尝试的年龄线；HAL 失败或仍返回旧样本时，要检查结果时间戳，硬件采样频率由设备实现决定。
+还要留意 `android-17.0.0_r1` 的对象共享关系：`ensurePowerMonitors()` 从同一个 `states` 列表生成普通与 fine 两个数组，数组中的同一 monitor 仍引用同一个 `PowerMonitorState`。一次更新会改变两条路径共同看到的能量、前值和时间戳，并未维护两套独立读数。fine 调用触发更新后，普通调用也可能读到更新后的样本；分析新鲜度时要检查返回时间戳，不能只按自己的轮询间隔推算。
 
 返回循环只在当前和上一次缓存能量都不为 `ENERGY_UNAVAILABLE` 时调用 `IntervalRandomNoiseGenerator.addNoise()`；首次有效读数或尚无前值时会直接返回当前值。满足该条件时，上下界是：
 
@@ -399,7 +405,7 @@ high = currentEnergyUws
 
 `10_000_000 uWs` 等于 10 J。Beta 分布是一种概率分布，取值范围限定在一个区间内；这里的参数 `alpha=50` 会让样本更靠近 high。生成器用 `UID % 17` 选择一个缓存槽，在 `refresh()` 之间复用该槽的分布抽样因子，同槽的不同 UID 也会复用因子。槽由多个 UID 共享，且服务任何一次刷新尝试都会清空抽样缓存；因子只活到下一次刷新，把它读成某个调用方永久固定的测量偏移，会误判数据。
 
-“对称的 ±10%”“固定 10 mWs 误差”这两种流行说法都描述错了这个算法：上下界由前值和当前值决定。普通或 fine 缓存都走上述同一套条件判断；fine 权限改变的只是缓存选择和刷新阈值，随机化照常生效。首次读数直接返回的分支当不了长期无噪声接口。
+“对称的 ±10%”“固定 10 mWs 误差”这两种流行说法都描述错了这个算法：上下界由前值和当前值决定。普通与 fine 调用都走上述同一套条件判断；fine 权限选择 250 ms 刷新阈值，随机化照常生效。首次读数直接返回的分支当不了长期无噪声接口。
 
 <!-- gracker-diagram: ch15-05-13-conditional-randomization -->
 ![PowerMonitor 随机化的条件与共享抽样槽](../../assets/diagrams/ch15/ch15-05-13-conditional-randomization.png)
@@ -517,11 +523,11 @@ ODPM 量的是设备 rail。应用归因要借助受控场景、线程活动和 
 
 ### “250 ms 表示 Android 17 每 250 ms 采一次硬件”
 
-250 ms 是触发 fine 缓存刷新尝试的年龄阈值；硬件是否每 250 ms 更新、读数是否够新，由 HAL 与设备实现决定。
+250 ms 是 fine 调用触发缓存刷新尝试的年龄阈值；硬件是否每 250 ms 更新、读数是否够新，由 HAL 与设备实现决定。
 
 ### “fine 权限会返回完全原始、无随机化的数值”
 
-Android 17 对两种缓存都检查当前和前值是否有效，满足条件时调用有界随机化；首次有效读数等分支可直接返回当前值。fine 权限改变的是缓存选择和刷新阈值，长期原始读数依旧没有保证。
+Android 17 对两种调用都检查当前和前值是否有效，满足条件时调用有界随机化；首次有效读数等分支可直接返回当前值。fine 权限改变的是刷新阈值，两条路径共享读数状态，长期原始读数依旧没有保证。
 
 ### “Power Profiler 在不支持 ODPM 的设备上会自动给出等价估算”
 
@@ -534,7 +540,7 @@ Android 17 对两种缓存都检查当前和前值是否有效，满足条件时
 - [Google Battery Historian 归档仓库](https://github.com/google/battery-historian)
 - [Android Studio Power Profiler](https://developer.android.com/studio/profile/power-profiler)
 - [Macrobenchmark PowerMetric API](https://developer.android.com/reference/androidx/benchmark/macro/PowerMetric)
-- [本轮固定 AndroidX PowerMetric 实现](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt)
+- [固定提交的 AndroidX PowerMetric 实现](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt)
 - [Macrobenchmark 指标说明](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
 - [Android vitals 过度 Partial Wakelock 口径](https://developer.android.com/topic/performance/vitals/excessive-wakelock)
 - [Perfetto power 数据源](https://perfetto.dev/docs/data-sources/battery-counters)
