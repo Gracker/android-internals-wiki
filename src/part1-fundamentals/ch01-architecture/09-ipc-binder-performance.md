@@ -134,7 +134,7 @@ consolidated_from:
 
 # Android IPC 全景与 Binder 性能
 
-把 Android 的进程间通信（Inter-Process Communication，IPC）想象成「Binder、Intent、共享内存三选一」，是选型出错的常见起点。一条真实链路经常同时用到两到三层机制：Intent 和 AIDL（Android Interface Definition Language）描述上层接口与行为；Binder、Unix 域套接字和 vsock 负责传输；共享内存、DMA-BUF 与 FMQ（Fast Message Queue，快速消息队列）常用于持续传送数据。
+把 Android 的进程间通信（Inter-Process Communication，IPC）想象成「Binder、Intent、共享内存三选一」，是选型出错的常见起点。一条真实链路经常同时用到两到三层机制：上层接口与行为由 Intent 和 AIDL（Android Interface Definition Language）描述，传输交给 Binder、Unix 域套接字和 vsock，持续数据则常走共享内存、DMA-BUF 与 FMQ（Fast Message Queue，快速消息队列）。
 
 > 源码基线：Android 17 / API 37；AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
@@ -212,11 +212,13 @@ IPC 选型先看数据形态、方向、频率、生命周期和权限范围。B
 - `oneway` 没有业务回复，但仍受驱动队列和服务端处理速度约束。
 - 套接字或管道由内核缓冲区提供背压，写满后阻塞或返回 `EAGAIN`。
 - FMQ 容量固定，写满（overflow）与读空（underflow）的处理方式要在协议里写明。
-- 共享内存本身没有消息边界、顺序或唤醒。
+- 共享内存本身不划分消息，也没有顺序和唤醒。
 
 #### 2.5 安全边界在哪里
 
-内核 Binder 提供调用方 UID、对象引用与 SELinux Binder 策略，权限检查以 UID 和相应的授权规则为准。`Binder.getCallingPid()` 主要用于调试：PID 会复用，`oneway` 的调用方 PID 为 0，同步调用也可能因调用方退出而得到 0，安全身份要看 UID，PID 只当调试线索。套接字依赖命名空间、文件权限、对端凭据和 SELinux。传递文件描述符，相当于把访问某个内核对象的能力交给对端；共享内存若未降低保护权限，对端可能获得超出预期的写权限。
+内核 Binder 提供调用方 UID、对象引用与 SELinux Binder 策略，权限检查以 UID 和相应的授权规则为准。`Binder.getCallingPid()` 主要用于调试：PID 会复用，`oneway` 的调用方 PID 为 0，同步调用也可能因调用方退出而得到 0，安全身份要看 UID，PID 只当调试线索。
+
+套接字依赖命名空间、文件权限、对端凭据和 SELinux。传递文件描述符，相当于把访问某个内核对象的能力交给对端；共享内存若未降低保护权限，对端可能获得超出预期的写权限。
 
 #### 2.6 如何证明性能结论
 
@@ -373,10 +375,10 @@ Provider 的查询、插入、更新和删除属于框架层 RPC，跨进程控�
 
 ### 5. Unix domain socket
 
-Unix 域套接字只在本机进程之间通信，可提供连续字节流，也可保留每条消息的边界。常见类型包括：
+Unix 域套接字只在本机进程之间通信，可提供连续字节流，也可保留每条消息的起止。常见类型包括：
 
-- `SOCK_STREAM`：连续字节流，无消息边界。
-- `SOCK_SEQPACKET`：保留消息边界与顺序。
+- `SOCK_STREAM`：连续字节流，不保留消息起止。
+- `SOCK_SEQPACKET`：保留消息起止与顺序。
 - 命名套接字：由 init 在 `/dev/socket/*` 等命名空间中创建。
 - 匿名 `socketpair()`：创建一对已经连接的文件描述符。
 
@@ -416,7 +418,7 @@ Unix 套接字更适合：
 - 已有流式分帧协议。
 - 需要长连接和显式背压。
 - 非 Android Binder 环境也要复用协议。
-- 需要数据包边界或双向字节流。
+- 需要数据包起止或双向字节流。
 
 代价是 Binder 那些现成能力——对象身份、调用方 UID API、远端死亡通知和服务管理——套接字都不自动提供；把系统服务从 Binder 改成套接字，身份、授权、版本、生命周期和错误协议多半要自己实现一遍。
 
@@ -427,7 +429,7 @@ Unix 套接字更适合：
 `pipe()` 创建读取端和写入端两个文件描述符：
 
 - 单向。
-- 没有消息边界。
+- 不保留消息起止。
 - 由容量有限的内核缓冲区提供背压。
 - 常通过 `fork` 继承或显式传递文件描述符来建立连接。
 
@@ -450,7 +452,7 @@ eventfd 主要传递计数或通知，不承载业务数据。跨进程使用时
 
 #### 6.3 Signal：异步通知的交付路径
 
-信号的交付仍受目标线程调度、信号掩码和处理函数行为影响，「内核直接中断、延迟为零」的印象站不住；标准信号通常只表达编号，带 `siginfo_t` 的机制能附带少量元数据，但业务数据流依然不适合放在信号上。
+信号的交付仍受目标线程调度、信号掩码和处理函数行为影响，「内核直接中断、延迟为零」的印象站不住。标准信号通常只表达编号，带 `siginfo_t` 的机制能附带少量元数据，但业务数据流依然不适合放在信号上。
 
 Android 常见用途：
 
@@ -599,7 +601,7 @@ HIDL FMQ 从 Android 8 开始提供；AIDL NDK 代码生成后端从 Android 12 
 Android 8 的 Treble 把系统框架与厂商（vendor）实现分开升级，并用 HIDL 和独立的 `/dev/hwbinder` 驱动域固定双方接口。Android 10 引入稳定 AIDL 机制，Android 11 开始允许 HAL 使用 AIDL。稳定 AIDL HAL 具有以下特点：
 
 - 使用 `/dev/binder`。
-- 厂商原生代码使用 NDK 或 Rust 代码生成后端等稳定运行时。只有 `system/system_ext` 可直接使用 C++ `libbinder`，其他分区应使用 `libbinder_ndk`、`libbinder_rs` 或适用的 Java 后端；Java 后端不能用于与 vendor 分区的服务管理器通信，vendor 分区也不能使用 API 34 之后新增的系统 API。
+- 厂商原生代码使用 NDK 或 Rust 代码生成后端等稳定运行时。只有 `system/system_ext` 可直接使用 C++ `libbinder`，其他分区应使用 `libbinder_ndk`、`libbinder_rs` 或适用的 Java 后端；Java 后端不能用于与 vendor 分区的服务管理器通信，vendor 分区可用的系统 API 则以 API 34 为上限。
 - 系统与厂商之间的 AIDL 类型使用 `@VintfStability`，接口构建声明 `stability: "vintf"`，再通过厂商接口清单（VINTF）、冻结的接口版本和厂商测试套件（VTS）管理兼容性。
 
 HIDL 从 Android 13 起进入弃用状态，但既有 HIDL HAL 仍受支持；分析具体设备时，以它实际暴露的接口为准，单看系统版本下不了「所有 HAL 都已迁移到 AIDL」的结论。
@@ -629,7 +631,9 @@ host RpcSession
 - socket/vsock 缓冲区与 virtio 虚拟设备 I/O 传输。
 - VM 调度和服务端工作。
 
-宿主系统未被攻破时，Android 限制 guest pVM 之间直接建立 vsock 连接，由宿主的 VirtualizationService 建立通道；已建立的通道可以转交其他进程使用。这些宿主侧访问控制不保证在宿主被攻破后继续成立。大文件交换另有带完整性校验的 AuthFS 文件通道；超大 Binder RPC 事务是否安全，要按各自的访问控制前提评估，绕开内核 Binder 映射本身给不出这份保证。
+宿主系统未被攻破时，Android 限制 guest pVM 之间直接建立 vsock 连接，由宿主的 VirtualizationService 建立通道；已建立的通道可以转交其他进程使用。这些宿主侧访问控制不保证在宿主被攻破后继续成立。
+
+大文件交换另有带完整性校验的 AuthFS 文件通道；超大 Binder RPC 事务是否安全，要按各自的访问控制前提评估，绕开内核 Binder 映射本身给不出这份保证。
 
 ### 13. 定性对比
 
@@ -689,7 +693,7 @@ eventfd/fence/event flag：完成通知与同步
 
 图：先确定接口语义，再选择传输、数据和同步通道。同一链路可以同时使用 Binder 传句柄、共享内存承载数据，并由事件或 fence 协调完成。
 
-### 15. Perfetto 与现场证据
+### 15. Perfetto 与现场分析
 
 #### 15.1 抓 Binder 与调度
 
@@ -734,7 +738,9 @@ ORDER BY max_ms DESC
 LIMIT 50;
 ```
 
-结果按最大耗时降序列出前 50 组调用，并以 `is_sync` 区分同步与 `oneway`。同步事务的 `client_dur` 包含等待回复；`oneway` 的该字段只描述客户端提交区间，服务端业务完成时长要另外度量。不同 Perfetto 版本的标准库字段会演进；遇到 `method_name` 等列缺失，先用 `PRAGMA table_info(android_binder_txns);` 检查当前表结构，再对照该 Trace Processor 版本的模块文档。
+结果按最大耗时降序列出前 50 组调用，并以 `is_sync` 区分同步与 `oneway`。同步事务的 `client_dur` 包含等待回复；`oneway` 的该字段只描述客户端提交区间，服务端业务完成时长要另外度量。
+
+不同 Perfetto 版本的标准库字段会演进；遇到 `method_name` 等列缺失，先用 `PRAGMA table_info(android_binder_txns);` 检查当前表结构，再对照该 Trace Processor 版本的模块文档。
 
 #### 15.2 套接字和管道的轨迹定位
 
@@ -801,14 +807,14 @@ List<State> states = remote.getStates(ids);
 - 有界序列号，以及只保留最新状态（latest-state）的语义。
 - 丢弃策略。
 - 服务端健康状态与积压量指标。
-- 缓存进程或冻结进程来不及消费时的边界行为。
+- 缓存进程或冻结进程来不及消费时的行为。
 
 #### 共享内存没有协议
 
 只有一块 `mmap` 映射，缺少头部、版本、长度、状态和内存顺序时，接收方就可能读到只写了一半的数据。协议至少要明确以下约束：
 
 - 标识与版本：接收方能识别格式，并判断是否支持该版本。
-- 容量与数据长度：读取前校验边界，拒绝越界偏移和长度。
+- 容量与数据长度：读取前校验范围，拒绝越界偏移和长度。
 - 序列号与所有权：定义谁能写、何时发布、何时读取，以及读完后如何归还、复用空间。
 - 发布与读取顺序：状态字段本身不提供同步，需使用跨进程有效的原子操作与内存顺序，或明确的锁协议。
 - 校验与恢复：定义对端退出、写入中断和通知丢失后的处理。
@@ -863,7 +869,7 @@ List<State> states = remote.getStates(ids);
 2. 调用方是否同步等待结果？
 3. 时间耗在服务端业务、线程调度、锁与 I/O，还是事务缓冲区和错误路径？
 
-只有先还原调用链，才有理由改客户端、服务端或系统配置。
+我们先把调用链还原出来，再谈改客户端、服务端或系统配置。
 
 ### 一次 Binder 调用经过哪些层
 
@@ -890,7 +896,7 @@ Client
 5. 服务端线程收到 `BR_TRANSACTION`，进入服务端 Stub 的 `onTransact()`，反序列化参数并调用实现。
 6. 同步调用把结果与异常状态写入回复事务；驱动再把回复投递给原调用线程。
 
-排查方法分发时，可将 `binder_transaction` 跟踪点中的 `code` 字段与生成的 Stub 中的 `TRANSACTION_*` 常量对照。事务码位于事务头，接口标识和业务参数位于 Parcel 数据区，读取源码或轨迹时要分别检查。
+排查方法分发时，我们把 `binder_transaction` 跟踪点中的 `code` 字段与生成的 Stub 中的 `TRANSACTION_*` 常量对照。事务码位于事务头，接口标识和业务参数位于 Parcel 数据区，读取源码或轨迹时要分别检查。
 
 <!-- gracker-diagram: ch01-09-sync-binder-roundtrip -->
 ![同步 AIDL 请求、业务执行与反向回复](../../assets/diagrams/ch01/ch01-09-sync-binder-roundtrip.png)
@@ -983,7 +989,7 @@ libbinder 仍使用以下大小：
 
 `DEFAULT_MAX_BINDER_THREADS = 15` 是原生 libbinder 的默认 `mMaxThreads`，「每个 Android 进程恰好只有 15 个 Binder 线程」是误读。
 
-`ProcessState::startThreadPool()` 会先创建线程池的首个工作线程；驱动在没有足够工作线程时返回 `BR_SPAWN_LOOPER`，libbinder 再按需创建线程，直到配置上限。手工调用 `joinThreadPool()`、Java 运行时的接入方式和服务自身配置都会影响最终可见线程数。诊断时读目标进程的实际线程与配置，数到 15 就断定线程池耗尽是常见误判。
+`ProcessState::startThreadPool()` 会先创建线程池的首个工作线程；驱动在没有足够工作线程时返回 `BR_SPAWN_LOOPER`，libbinder 再按需创建线程，直到配置上限。手工调用 `joinThreadPool()`、Java 运行时的接入方式和服务自身配置都会影响最终可见线程数。诊断时我们读目标进程的实际线程与配置；数到 15 就断定线程池耗尽，是常见误判。
 
 线程池有几条稳定的行为：
 
@@ -1051,11 +1057,11 @@ Android 支持三层规则：
 
 - 事务优先级继承（transaction priority inheritance）：同步事务继承调用方优先级；`oneway` 默认不继承。
 - 节点最低优先级（node priority inheritance）：服务端通过 `BBinder::setMinSchedulerPolicy()` 为节点设置最低调度优先级。
-- 实时优先级继承（real-time priority inheritance）：原生 libbinder 的默认值为关闭，可由节点的 `setInheritRt(true)` 显式启用。Android 17 另有 `BBinder::setGlobalInheritRt()` 改变进程级默认值，分析具体节点时还要核对 `isInheritRt()` 的最终取值，不能据此认定该节点单独调用过 `setInheritRt(true)`。
+- 实时优先级继承（real-time priority inheritance）：原生 libbinder 的默认值为关闭，可由节点的 `setInheritRt(true)` 显式启用。Android 17 另有 `BBinder::setGlobalInheritRt()` 改变进程级默认值，分析具体节点时还要核对 `isInheritRt()` 的最终取值；单凭这个取值，判断不了该节点是否单独调用过 `setInheritRt(true)`。
 
-`setMinSchedulerPolicy()` 与 `setInheritRt()` 都必须在对象首次被编组、传给其他进程之前设置；Android 17 源码对传出后再修改使用 `LOG_ALWAYS_FATAL_IF` 检查。
+`setMinSchedulerPolicy()` 与 `setInheritRt()` 都必须在对象首次被编组、传给其他进程之前设置；当前源码对传出后再修改使用 `LOG_ALWAYS_FATAL_IF` 检查。
 
-优先级继承能做到的，是让工作线程更早拿到 CPU；互斥锁、磁盘 I/O、内存回收和下游慢服务都还在原地。Perfetto 中若工作线程已被调度却仍长时间处于睡眠（Sleeping）状态，接下来要查的是锁与 I/O，线程优先级先放一边。
+优先级继承能做到的，是让工作线程更早拿到 CPU；互斥锁、磁盘 I/O、内存回收和下游慢服务都还在原地。Perfetto 中若工作线程已被调度却仍长时间处于睡眠（Sleeping）状态，我们接下来要查的是锁与 I/O，线程优先级先放一边。
 
 ### Binder 与锁：跨进程死锁
 
@@ -1073,11 +1079,11 @@ B 持有 LB -> 同步调用 A -> 等待 LA
 - 不要持有业务锁发起未知耗时的同步 Binder 调用。
 - `Stub` 入口不要持锁调用不受自己控制的远端回调。
 - 状态修改与外部通知分成两个阶段：锁内复制快照，锁外发 IPC。
-- 设计明确的超时、死亡通知和幂等重试边界；Binder 同步调用本身不提供业务超时。
+- 设计明确的超时、死亡通知和幂等重试限制；Binder 同步调用本身不提供业务超时。
 
 ### 在 Perfetto 中还原调用链
 
-用 Perfetto 分析 Binder，至少要采集内核 Binder 跟踪点（tracepoint）与线程调度信息。ACK 提供 `binder_transaction`、`binder_transaction_received`、`binder_transaction_alloc_buf` 等跟踪点；要解析 AIDL 接口与方法名，还需同时启用 AIDL atrace 事件——`BBinder::transact()` 用 `ATRACE_TAG_AIDL` 标记服务端调用区间。
+我们用 Perfetto 分析 Binder 时，至少要采集内核 Binder 跟踪点（tracepoint）与线程调度信息。ACK 提供 `binder_transaction`、`binder_transaction_received`、`binder_transaction_alloc_buf` 等跟踪点；要解析 AIDL 接口与方法名，还需同时启用 AIDL atrace 事件——`BBinder::transact()` 用 `ATRACE_TAG_AIDL` 标记服务端调用区间。
 
 Trace Processor 的标准库可直接加载：
 
@@ -1115,7 +1121,7 @@ ORDER BY client_dur DESC
 LIMIT 50;
 ```
 
-`client_dur` 是客户端事务时间片段（slice）实际经过的总时间（墙钟时间，包括等待），`server_dur` 是服务端响应时间片段实际经过的时间。两者之差里除了驱动，还可能有客户端调度、服务端开始前排队、嵌套调用、系统挂起（suspend）边界和跟踪数据建模差异，直接叫「Binder 驱动耗时」会误导。
+`client_dur` 是客户端事务时间片段（slice）实际经过的总时间（墙钟时间，包括等待），`server_dur` 是服务端响应时间片段实际经过的时间。两者之差里除了驱动，还可能有客户端调度、服务端开始前排队、嵌套调用、系统挂起（suspend）和跟踪数据建模差异，直接叫「Binder 驱动耗时」会误导。
 
 Perfetto 标准库还提供：
 
@@ -1171,7 +1177,7 @@ Binder 缓冲区是进程级共享资源。大列表、`Bitmap` 和完整对象�
 
 ## 诊断与验证清单
 
-把全文的方法收进一张现场可执行的清单，按顺序核对：
+我们把全文的方法收进一张现场可执行的清单，按顺序核对：
 
 1. 先确认客户端和服务端的 PID，排除同进程直接调用。
 2. 区分上层抽象、控制信息传输、持续数据和通知机制。
