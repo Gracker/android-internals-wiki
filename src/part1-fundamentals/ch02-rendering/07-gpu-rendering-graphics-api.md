@@ -161,7 +161,7 @@ consolidated_from:
 
 我们先约定贯穿全文的三个对象：Producer 生成并提交 buffer，Consumer 取得并使用它，fence（异步工作完成凭证）表示异步读写何时完成。
 
-渲染这一侧有三个组件，后面判断 GPU 工作归属时会反复用到：View/Compose 走 HWUI 的硬件加速管线；SurfaceFlinger 要用 GPU 合成 CLIENT Layer 时，出面的是 RenderEngine；HWC（Hardware Composer，硬件合成器）则通过 display plane（显示控制器可独立处理的图层通道）处理 DEVICE Layer，或接收 RenderEngine 生成的 client target。本文会分别标明“App GPU 工作”“SurfaceFlinger GPU 工作”和“不一定经过通用 GPU 的显示硬件工作”。
+渲染这一侧有三个组件，后面判断 GPU 工作归属时会反复用到。View/Compose 走 HWUI 的硬件加速管线；SurfaceFlinger 要用 GPU 合成 CLIENT Layer 时，出面的是 RenderEngine。HWC（Hardware Composer，硬件合成器）则通过 display plane（显示控制器可独立处理的图层通道）处理 DEVICE Layer，或接收 RenderEngine 生成的 client target。本文会分别标明“App GPU 工作”“SurfaceFlinger GPU 工作”和“不一定经过通用 GPU 的显示硬件工作”。
 
 > 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`。
 
@@ -214,7 +214,15 @@ CPU record / submit
 
 顺着这条管线往下读：vertex processing 先变换顶点，primitive assembly 把顶点组成三角形等图元，clipping 在裁剪坐标中按 clip volume（裁剪体）裁剪图元；rasterization 再把图元转换成片元候选，fragment（等待着色与测试的片元候选）shading 计算颜色或采样纹理。到了输出端，depth/stencil tests 决定哪些结果可写入，blending 把它们与目标中已有颜色混合，最终接收颜色结果的图像就是 color attachment（颜色附件），深度和模板数据使用各自的附件。图中的顺序用于解释职责，深度或模板测试也可能提前执行。
 
-这些策略名词后文会反复出现，我们先把 Skia 侧的几个解释放在这里：analytic shader 用数学表达式直接计算覆盖率；实例化几何复用同一份几何描述绘制多个对象；tessellation 把曲线等复杂形状细分为 GPU 可处理的图元；纹理 quad 是采样一张纹理所用的矩形；离屏 pass 先把结果画到中间目标。backend 指 Skia 连接 OpenGL/Vulkan 与驱动的后端实现，GPU capability 则是设备实际支持的功能与限制。
+这些策略名词后文会反复出现，我们先把 Skia 侧的几个解释放在这里：
+
+- analytic shader 用数学表达式直接计算覆盖率；
+- 实例化几何复用同一份几何描述绘制多个对象；
+- tessellation 把曲线等复杂形状细分为 GPU 可处理的图元；
+- 纹理 quad 是采样一张纹理所用的矩形；
+- 离屏 pass 先把结果画到中间目标。
+
+backend 指 Skia 连接 OpenGL/Vulkan 与驱动的后端实现，GPU capability 则是设备实际支持的功能与限制。
 
 <!-- gracker-diagram: ch02-07-gpu-stage-model -->
 ![概念图形管线：从命令到颜色附件](../../assets/diagrams/ch02/ch02-07-gpu-stage-model.png)
@@ -227,7 +235,7 @@ CPU record / submit
 
 先看几何阶段各自负责什么。Vertex Shader 对每个输入顶点执行位置变换，并输出后续插值所需的属性。图元组装、clip volume 裁剪、背面剔除与光栅化是后续阶段的职责；viewport transform（视口变换）把坐标映射到帧缓冲空间，与裁剪属于两个不同的阶段。Vertex Shader 可以输出裁剪或剔除距离等属性，图元是否保留仍由后续阶段按这些属性和管线状态决定。
 
-再看 Android UI 里的实际形态。矩形、圆角、文字和 Path 最终可能变成几何、coverage mask（记录像素被形状覆盖程度的遮罩）、glyph atlas（集中存放已栅格化字形的纹理图集）采样或特定 GPU primitive；一个 `drawRect()` 未必始终是“四个顶点”，复杂 Path 的成本也可能落在 CPU tessellation、GPU 几何、片元 coverage 或缓存失效中的任一处。
+再看 Android UI 里的实际形态。矩形、圆角、文字和 Path 最终可能变成几何、coverage mask（记录像素被形状覆盖程度的遮罩）、glyph atlas（集中存放已栅格化字形的纹理图集）采样或特定 GPU primitive。一个 `drawRect()` 未必始终是“四个顶点”，复杂 Path 的成本也可能落在 CPU tessellation、GPU 几何、片元 coverage 或缓存失效中的任一处。
 
 对原生 3D engine，vertex/geometry 压力常来自：
 
@@ -260,7 +268,7 @@ alpha blending 通常由固定功能混合阶段按 pipeline（着色器与固�
 “Framebuffer”在不同 API 里各有所指，我们先把它在各处的含义分开列出来，再谈 Android 的 buffer 交付：
 
 - GLES framebuffer 是一组 attachment 的绑定状态；
-- Vulkan framebuffer 与传统 render pass 绑定 attachment；使用 dynamic rendering（在命令中直接声明渲染附件）时也可以不创建 `VkFramebuffer` 对象；
+- Vulkan framebuffer 与传统 render pass 绑定 attachment。使用 dynamic rendering（在命令中直接声明渲染附件）时也可以不创建 `VkFramebuffer` 对象；
 - HWUI/Skia 可能绘制到窗口 buffer，也可能先绘制到离屏 surface；
 - Android 窗口最终交付的是 `ANativeWindow`（原生窗口接口）/BufferQueue 中的图形 buffer。
 
@@ -270,7 +278,7 @@ App Window buffer 可以作为 GPU color attachment。App 提交 GPU 工作后�
 
 #### buffer 大小的下界估算
 
-对于线性 RGBA_8888，`width × height × 4` 可以估算紧密排列像素的下界；实际的 allocation（分配大小）还受行跨度、对齐、layer count、像素格式、压缩 modifier（描述内存排布或压缩方式的修饰信息）、metadata（描述布局、格式等附加信息的数据）、保护属性和 allocator（内存分配器）实现影响。
+对于线性 RGBA_8888，`width × height × 4` 可以估算紧密排列像素的下界。实际的 allocation（分配大小）还受行跨度、对齐、layer count、像素格式、压缩 modifier（描述内存排布或压缩方式的修饰信息）、metadata（描述布局、格式等附加信息的数据）、保护属性和 allocator（内存分配器）实现影响。
 
 行跨度的单位必须按接口区分：`AHardwareBuffer_Desc.stride` 以像素计，`AHardwareBuffer_Plane.rowStride` 才是相邻两行起点之间的字节跨度。另外，就算窗口使用三块 1080p buffer，它们加起来离 GPU 内存总量还差一大截——系统还要容纳 depth/stencil、纹理、glyph atlas、离屏层、client target 与 driver 私有分配。
 
@@ -421,7 +429,7 @@ bound 的意思是帧时间主要受某类资源限制：vertex/geometry 看几�
 
 fillrate（单位时间内生成并写出像素或片元结果的能力）问题与 samples、shader、blend、overdraw 和 render-target 格式有关。对 native game Surface，我们可以降低 render scale（内部渲染分辨率比例）做试探：如果 GPU 时间随像素数明显下降，说明 fragment 或带宽压力值得继续查。标准 View 页面没有通用的独立 render-scale 开关。
 
-Debug GPU Overdraw（开发者选项中的“调试 GPU 过度绘制”）只适用于定位 HWUI App Window 的逻辑重复绘制，而且它会额外重放一遍内容——性能要在关闭状态下测，独立 `SurfaceView` 和最终 HWC composition 也在它的覆盖范围之外。颜色含义与完整流程见 [2.5 过度绘制](05-overdraw.md)。
+Debug GPU Overdraw（开发者选项中的“调试 GPU 过度绘制”）只适用于定位 HWUI App Window 的逻辑重复绘制，而且它会额外重放一遍内容——所以性能我们要在关闭状态下测，独立 `SurfaceView` 和最终 HWC composition 也在它的覆盖范围之外。颜色含义与完整流程见 [2.5 过度绘制](05-overdraw.md)。
 
 优化方向包括：
 
@@ -509,7 +517,7 @@ Bitmap.Config.HARDWARE / HardwareBuffer / Surface / ANativeWindow
   → GPU, codec, SurfaceFlinger, HWC imports and mappings
 ```
 
-包装和接口一层叠一层，多出来的是对象和引用，像素数据可以只有一份：多个进程/设备可以导入同一个 dma-buf（Linux 跨设备共享缓冲内存的对象），对应不同的进程虚拟地址、IOMMU（设备访问内存时使用的地址映射与隔离单元）映射和引用。其中 `GraphicBuffer` 是 native 图形栈这一层的包装，`AHardwareBuffer` 是公开给 NDK 的对象，Java 侧对应 `android.hardware.HardwareBuffer`；再往下，`native_handle` 用 fd（文件描述符）和 metadata 描述共享 buffer。
+包装和接口一层叠一层，多出来的是对象和引用，像素数据可以只有一份。比如多个进程/设备可以导入同一个 dma-buf（Linux 跨设备共享缓冲内存的对象），对应不同的进程虚拟地址、IOMMU（设备访问内存时使用的地址映射与隔离单元）映射和引用。其中 `GraphicBuffer` 是 native 图形栈这一层的包装，`AHardwareBuffer` 是公开给 NDK 的对象，Java 侧对应 `android.hardware.HardwareBuffer`；再往下，`native_handle` 用 fd（文件描述符）和 metadata 描述共享 buffer。
 
 `frameworks/native/libs/ui/GraphicBufferAllocator.cpp` / `GraphicBufferMapper.cpp` 对接 graphics allocator（分配器）/mapper：allocator 负责创建 buffer，mapper 负责导入、锁定和查询其布局。`hardware/interfaces` 同时保留历史 HIDL 版本，并提供 allocator AIDL（Android Interface Definition Language）与 mapper stable-C 接口——HIDL（HAL Interface Definition Language）与 AIDL 是两代 HAL 接口定义体系，stable-C 是稳定的 C 接口。具体产品用哪个版本，要看 vendor manifest（系统与 vendor 接口清单）和运行时注册的 service。
 
@@ -542,7 +550,7 @@ release fence 表示 Consumer 何时不再使用旧 buffer，Producer 必须在�
 
 官方 ION 迁移文档限定为 “5.4 kernel only”，并已标记 deprecated（弃用）；它只用于说明上述迁移历史。Android 17 / 6.18 的共享、分配和同步实现以下面的固定内核标签为准。
 
-kernel 源码锚点 `android17-6.18-2026-06_r6` 包含以下相关文件：
+kernel 源码基线 `android17-6.18-2026-06_r6` 包含以下相关文件：
 
 - `drivers/dma-buf/dma-buf.c`（Linux 共享 buffer 机制）；
 - `drivers/dma-buf/dma-heap.c`（内核共享 buffer 分配池）；
@@ -584,13 +592,13 @@ Perfetto 之外，系统服务与厂商工具按设备权限与 build 类型还�
 
 `VkAllocationCallbacks` 只用于 Vulkan 实现的主机内存分配，例如保存对象状态的内存；即使传给 `vkAllocateMemory()`，它控制的仍是主机内存分配，该调用分配的设备内存得另外追踪。
 
-设备内存应从返回的 `VkDeviceMemory`、分配大小和引擎子分配记录追踪。把 `VkDeviceMemory` 分配总量与同一内存块的资源子分配用量相加会重复计数；这些记录并不等同于 GPU 物理驻留量。[Vulkan 1.4.335 内存规范](https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/memory.adoc) 分别定义了主机内存与设备内存。
+设备内存应从返回的 `VkDeviceMemory`、分配大小和引擎子分配记录追踪。把 `VkDeviceMemory` 分配总量与同一内存块的资源子分配用量相加会重复计数；这些记录和 GPU 物理驻留量是两回事。[Vulkan 1.4.335 内存规范](https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/memory.adoc) 分别定义了主机内存与设备内存。
 
-这些来源各自覆盖的范围不同，写报告时应说明是否包含 driver private allocation（驱动私有分配）、共享 buffer、SurfaceFlinger、纹理、render target 和缓存。
+这些来源各自覆盖的范围不同，写报告时我们应说明是否包含 driver private allocation（驱动私有分配）、共享 buffer、SurfaceFlinger、纹理、render target 和缓存。
 
 ### Android 16 GPU Headroom
 
-如果只想先要一个整体余量，系统在 API 36 提供了一个入口：`SystemHealthManager.getGpuHeadroom()` 返回 `[0, 100]` 区间的 GPU 余量（capacity）估计，0 表示系统已无更多 GPU 资源可提供；暂时无数据时返回 `Float.NaN`，设备不支持时抛 `UnsupportedOperationException`。
+如果我们只想先要一个整体余量，系统在 API 36 提供了一个入口：`SystemHealthManager.getGpuHeadroom()` 返回 `[0, 100]` 区间的 GPU 余量（capacity）估计，0 表示系统已无更多 GPU 资源可提供；暂时无数据时返回 `Float.NaN`，设备不支持时抛 `UnsupportedOperationException`。
 
 每次有效调用至少包含一次同步 Binder transaction（调用线程等待系统服务返回的跨进程调用），官方说明它可能超过 1 ms，首次调用或更换参数还可能因延迟初始化更慢。所以这类查询要离开 UI、RenderThread 和游戏关键 render loop（逐帧执行的渲染循环），安排到后台线程。
 
@@ -659,7 +667,7 @@ AGI Frame Profiler 继续负责单帧检查：对受支持应用查看 Vulkan AP
 
 开发者选项中的柱状图主要反映 HWUI 各阶段的时间代理，适合快速发现 View 页面是否接近帧预算；它只看 HWUI 这条路径，独立 Vulkan game Surface 以及 vertex、fragment、bandwidth 之间的拆分要留给前面几类工具。
 
-### GPU Trace 数据源与证据链
+### GPU Trace 数据源与判读
 
 GPU 数据不是由 SurfaceFlinger 统一产生的。采集前我们先查询目标设备的 data-source descriptor（数据源及字段描述）与 tracefs event（Linux 内核 Trace 事件），再按问题逐层增加数据，否则容易出现“空轨道等于 GPU 空闲”的误判。
 
@@ -672,15 +680,15 @@ GPU 数据不是由 SurfaceFlinger 统一产生的。采集前我们先查询目
 | `vulkan.memory_tracker` | Vulkan create、bind、destroy 与 heap/type | 不覆盖 GLES、HWC、Camera、Codec 和全部 vendor 私有池 |
 | FrameTimeline / FrameTracer | 帧 deadline（截止时间）、jank 与 Layer buffer 生命周期 | 不提供 shader 指令或硬件瓶颈根因 |
 
-`GpuRenderStagesConfig` 的 `low_overhead=true` 会把多个细粒度 stage 合并为 workload stage（粗粒度工作阶段），适合先定位问题窗口；`full_loadstore` 和更详细的 per-stage metric（分阶段指标）会增加观测成本，应在固定复现场景后再短时开启。`submission_id` 是 producer 可选的提交标识，Vulkan 通常对应一次 `vkQueueSubmit`，但它并不是 FrameTimeline token（跨轨道关联一帧的标识）、BufferQueue frame number 或 SurfaceFlinger Layer sequence（Layer 事件序号）。
+`GpuRenderStagesConfig` 的 `low_overhead=true` 会把多个细粒度 stage 合并为 workload stage（粗粒度工作阶段），适合先定位问题窗口；`full_loadstore` 和更详细的 per-stage metric（分阶段指标）会增加观测成本，应在固定复现场景后再短时开启。`submission_id` 是 producer 可选的提交标识，Vulkan 通常对应一次 `vkQueueSubmit`，但它和 FrameTimeline token（跨轨道关联一帧的标识）、BufferQueue frame number、SurfaceFlinger Layer sequence（Layer 事件序号）是几个不同的标识。
 
 硬件 counter 我们要连同 descriptor 一起保存——descriptor 会声明 counter id、名称、单位、可选峰值、group 以及 counter block capacity；一次请求超过 block capacity，producer 可能拒绝、只启用子集，或者 multiplex（把多组 counter 分时轮换采集）。`counter_period_ns` 越短采样扰动越大；`fix_gpu_clock` 会固定 GPU 时钟、改变正常 DVFS 条件，只适合受控 A/B。
 
-Trace Processor 在解析 `GpuCounterEvent` 硬件采样时，会把“向前回看型”的值回填到前一个样本区间：当前事件报告的是刚刚结束的区间。`power/gpu_frequency` 等状态变化事件通常从事件时刻向后保持，回填规则要换一套。计算平均频率、带宽或利用率，要先确认数据源的区间语义，再按有效 duration 加权；对 `counter.value` 直接取平均是错误做法。
+Trace Processor 在解析 `GpuCounterEvent` 硬件采样时，会把“向前回看型”的值回填到前一个样本区间：当前事件报告的是刚刚结束的区间。`power/gpu_frequency` 等状态变化事件通常从事件时刻向后保持，回填规则要换一套。计算平均频率、带宽或利用率，我们要先确认数据源的区间语义，再按有效 duration 加权；对 `counter.value` 直接取平均是错误做法。
 
 `GpuCounterEvent` 还有一个尾样本问题：解析器先在当前时间戳写入 0，下一次采样才会回填这个位置。没有后续样本时，最后一行仍是占位 0：它只是占位，实测值要等后续样本来回填。
 
-可用 `LEAD(ts) OVER (PARTITION BY track_id ORDER BY ts)` 取得后继时间，只对 `next_ts IS NOT NULL` 的 `[ts, next_ts)` 区间按分析窗口裁剪并加权；不要用 `value != 0` 排除尾行，否则会丢失有效的零值样本。这个尾行处理只适用于上述向前回看型硬件采样，不用于频率和内存等从事件时刻向后保持的状态数据。
+我们可以用 `LEAD(ts) OVER (PARTITION BY track_id ORDER BY ts)` 取得后继时间，只对 `next_ts IS NOT NULL` 的 `[ts, next_ts)` 区间按分析窗口裁剪并加权；不要用 `value != 0` 排除尾行，否则会丢失有效的零值样本。这个尾行处理只适用于上述向前回看型硬件采样，不用于频率和内存等从事件时刻向后保持的状态数据。
 
 `gpu_slice` 也不只包含 render stage，还可能包含 Vulkan event 与 GPU log；下面的查询按 track type 过滤出 GPU render stage：
 
@@ -734,7 +742,7 @@ AGI 的 Vulkan frame capture、GLES-on-ANGLE capture、RenderDoc 与 Sokatoa 都
 
 - 只有 CPU submission 按时、同一进程/context 的 GPU stage 跨过 deadline、producer fence 同步变晚，且降低 render scale 或关闭 pass 后窗口缩短，才足以把方向指向 App GPU workload。
 - App buffer 很早就 ready（可供下游读取）、`DisplayFrame` 仍 late（迟到），并且 RenderEngine/client target 或 HWC/present 数据变晚，问题才更靠近系统合成或显示。
-- GPU memory total 上升只说明统计口径内的 addressable total 变化；要判断泄漏，还需要 Vulkan event、dma-buf、buffer 数量、进程退出后状态和厂商分配记录。
+- GPU memory total 上升只说明统计范围内的 addressable total 变化；要判断泄漏，还需要 Vulkan event、dma-buf、buffer 数量、进程退出后状态和厂商分配记录。
 - GPU fence 长时间没有 signal（标记为完成），只能形成“疑似 GPU/驱动停滞”的判断；要下 hang/reset（挂起或重置）结论，还需要 vendor kernel log、fault/reset event、device-lost（设备丢失错误）或 crash dump。
 
 ### 一套可复现的 GPU 排查流程
@@ -747,11 +755,11 @@ AGI 的 Vulkan frame capture、GLES-on-ANGLE capture、RenderDoc 与 Sokatoa 都
 
 #### 2. 建立 Surface 拓扑
 
-列出每个可见内容对象的 Producer、Consumer、SurfaceFlinger Layer、buffer format/size、fence 和 composition type。TextureView 输入需要展开到宿主 HWUI，SurfaceView 则单独跟踪。
+我们列出每个可见内容对象的 Producer、Consumer、SurfaceFlinger Layer、buffer format/size、fence 和 composition type。TextureView 输入需要展开到宿主 HWUI，SurfaceView 则单独跟踪。
 
 #### 3. 锁定一帧
 
-有 FrameTimeline 数据时，选择 janky App `SurfaceFrame`（被系统判定为卡顿的应用帧）和对应 `DisplayFrame`。对原生图形应用或游戏，额外记录 engine frame id（引擎内部帧标识）、submit、swap/present、buffer id 和 producer fence；独立 Surface 缺少帧事件时，就用这些字段与 GPU stage、Layer trace 关联。
+有 FrameTimeline 数据时，我们选择 janky App `SurfaceFrame`（被系统判定为卡顿的应用帧）和对应 `DisplayFrame`。对原生图形应用或游戏，额外记录 engine frame id（引擎内部帧标识）、submit、swap/present、buffer id 和 producer fence；独立 Surface 缺少帧事件时，就用这些字段与 GPU stage、Layer trace 关联。
 
 #### 4. 分开 CPU、GPU 与显示
 
@@ -776,7 +784,7 @@ AGI 的 Vulkan frame capture、GLES-on-ANGLE capture、RenderDoc 与 Sokatoa 都
 
 #### 6. 检查首次编译与资源上传
 
-对比冷/热路径，查 pipeline/cache、texture upload、glyph atlas、磁盘 I/O 和 driver worker（工作线程）；把所有首次慢帧都归因于 shader 是常见的误判。
+我们对比冷/热路径，查 pipeline/cache、texture upload、glyph atlas、磁盘 I/O 和 driver worker（工作线程）；把所有首次慢帧都归因于 shader 是常见的误判。
 
 #### 7. 做持续运行测试
 
@@ -811,11 +819,11 @@ AGI 的 Vulkan frame capture、GLES-on-ANGLE capture、RenderDoc 与 Sokatoa 都
 
 ### Kernel 与厂商驱动的分工
 
-内核锚点 `android17-6.18-2026-06_r6` 固定了通用 dma-buf、dma-heap、dma-fence/`sync_file` 和 scheduler 规则；至于目标设备用哪种 GPU job scheduler、tile 大小、压缩、counter 或内存回收策略，它证明不了。
+内核基线 `android17-6.18-2026-06_r6` 固定了通用 dma-buf、dma-heap、dma-fence/`sync_file` 和 scheduler 规则；至于目标设备用哪种 GPU job scheduler、tile 大小、压缩、counter 或内存回收策略，它证明不了。
 
 fence wait 只说明依赖尚未完成。要判断 GPU 为何晚，需要找到 fence owner（创建或负责把 fence 标记为完成的组件）、对应 submission、frequency、queue 和 workload；dma-buf 被多个模块共享时，还要避免重复计算内存。
 
-### Android 17 源码入口
+### 源码入口
 
 - HWUI [`DrawFrameTask.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)、[`CanvasContext.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp)：RenderThread 同步、绘制和窗口 buffer。
 - HWUI [`PersistentGraphicsCache.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/PersistentGraphicsCache.cpp)、[`ShaderCache.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/ShaderCache.cpp)、[`PipelineCache.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/PipelineCache.cpp)：Skia shader/pipeline cache。
@@ -850,7 +858,7 @@ ANGLE 可能增加翻译成本，也可能因 Vulkan driver 质量改善表现�
 
 #### “GraphicBuffer 都计入 App RSS”
 
-图形 buffer 可通过 dma-buf 跨进程和设备共享，RSS（进程映射的驻留页总量）、PSS（共享页按比例分摊后的驻留量）、gpu_mem、dumpsys 和 driver 统计口径不同。归属需要结合 exporter（创建并导出 dma-buf 的组件）、importer（导入该对象的组件）与引用生命周期。
+图形 buffer 可通过 dma-buf 跨进程和设备共享，RSS（进程映射的驻留页总量）、PSS（共享页按比例分摊后的驻留量）、gpu_mem、dumpsys 和 driver 统计方式不同。归属需要结合 exporter（创建并导出 dma-buf 的组件）、importer（导入该对象的组件）与引用生命周期。
 
 #### “SurfaceFlinger 合成不算 App 的 GPU 问题”
 
@@ -875,9 +883,9 @@ ANGLE 可能增加翻译成本，也可能因 Vulkan driver 质量改善表现�
 
 确认瓶颈位于 CPU 提交、GPU 执行还是内存带宽之后，API 选型才有意义；低层控制能力要和驱动差异、着色器管线和维护成本一起评估。
 
-Android 上的 OpenGL ES、Vulkan、ANGLE 和 WebGPU 分属不同抽象层：OpenGL ES 与 Vulkan 是应用可直接使用的 GPU API；ANGLE 接收 EGL/OpenGL ES 调用，再翻译到 Vulkan 等后端；AndroidX WebGPU 则用更高层的对象模型和 WGSL（WebGPU Shading Language）屏蔽一部分后端差异。只问“谁更快”，会把 API 开销、驱动质量、引擎实现和显示管线混在一起。
+Android 上的 OpenGL ES、Vulkan、ANGLE 和 WebGPU 分属不同抽象层。OpenGL ES 与 Vulkan 是应用可直接使用的 GPU API。ANGLE 接收 EGL/OpenGL ES 调用，再翻译到 Vulkan 等后端；AndroidX WebGPU 则用更高层的对象模型和 WGSL（WebGPU Shading Language）屏蔽一部分后端差异。只问“谁更快”，会把 API 开销、驱动质量、引擎实现和显示管线混在一起。
 
-我们先把四个容易混用的名称约定清楚：API 是应用发出图形命令的接口；renderer 是应用或引擎组织场景、资源和绘制的渲染实现；backend 是 renderer 连接某种图形 API/驱动的后端；driver 则把 API 命令变成目标 GPU 能执行的工作。ANGLE 属于翻译层：应用仍调用 GLES，ANGLE 可以在内部使用 Vulkan backend，厂商 Vulkan driver 才负责接到硬件。
+我们先把四个容易混用的名称约定清楚。应用通过 API 发出图形命令。renderer 是应用或引擎组织场景、资源和绘制的渲染实现，它经由 backend 连接某种图形 API/驱动；driver 则把 API 命令变成目标 GPU 能执行的工作。ANGLE 属于翻译层：应用仍调用 GLES，ANGLE 可以在内部使用 Vulkan backend，厂商 Vulkan driver 才负责接到硬件。
 
 综合前面的抽象层与版本差异，我们的选型原则如下：
 
@@ -940,7 +948,7 @@ Android 从 API 1 就有 OpenGL ES 1.x；OpenGL ES 2.0 从 API 8 开始提供可
 
 API 起点只说明平台何时引入；设备具体实现到哪个版本，应用仍要通过 manifest 的 `uses-feature`（声明所需硬件/软件能力）、EGL 配置和运行时查询来约束能力。Android 17 CDD（Compatibility Definition Document，兼容性定义文档）7.1.4.1 对带屏幕或视频输出的设备要求支持 GLES 1.1、2.0、3.0 和 3.1，并建议支持 3.2；这是 Android 17 兼容设备的要求，倒推到旧系统不成立。
 
-Android 官方仍支持 OpenGL ES，但已不再积极开发其新特性；新的低层图形能力以 Vulkan 为主。这不表示 GLES 已被弃用或移除，已有项目仍可按性能、设备覆盖与维护成本决定是否迁移。
+Android 官方仍支持 OpenGL ES，但已不再积极开发其新特性；新的低层图形能力以 Vulkan 为主。单凭这一点判断不了 GLES 是否已被弃用或移除，已有项目仍可按性能、设备覆盖与维护成本决定是否迁移。
 
 GLES 的核心模型是 context 内的可变状态：`glBindTexture()`、`glUseProgram()` 和 blend/depth（混合/深度测试）设置会改变后续 draw call 的解释方式；驱动要根据当前状态生成或选择底层命令，并处理应用看不到的缓存、资源驻留和同步。这个模型容易入门，也给驱动留下了较大的实现空间。
 
@@ -976,7 +984,7 @@ ANGLE 对应用暴露 EGL/OpenGL ES，在内部维护 GLES 状态并生成 Vulka
 1. 让平台用一套持续维护的 GLES 实现适配不同 GPU 驱动；
 2. 让已有 GLES 应用在不改应用 API 的前提下测试 Vulkan 后端。
 
-ANGLE 并未消除 GLES 状态机的语义。它仍要跟踪状态、翻译 shader，并为 Vulkan backend 组织 pipeline；某个应用在 ANGLE 上更快还是更慢，取决于 workload、ANGLE 版本、pipeline cache、厂商 Vulkan 驱动和设备热状态，只看 API 名称判断不出来。
+GLES 状态机的语义在 ANGLE 里照样保留。它仍要跟踪状态、翻译 shader，并为 Vulkan backend 组织 pipeline；某个应用在 ANGLE 上更快还是更慢，取决于 workload、ANGLE 版本、pipeline cache、厂商 Vulkan 驱动和设备热状态，只看 API 名称判断不出来。
 
 #### 2.4 WebGPU
 
@@ -988,7 +996,7 @@ AndroidX WebGPU 提供 Kotlin/Java 风格的 WebGPU 接口，以 WGSL 编写 sha
 
 从 alpha05 升级到 alpha06，还要检查 Java 调用的 Builder 迁移，以及 `WebGpu` 辅助类的单线程执行约束；仅把依赖版本号换掉可能不够。官方发布说明同时警告，随库生成的文档可能包含错误，涉及接口签名或线程要求时，应核对对应版本源码。
 
-WebGPU 适合新工具、跨平台可视化、计算任务和能够承受预览 API 调整的项目。已有大型 Vulkan 引擎若依赖自定义内存分配、精细 barrier、特定 extension 或厂商工具，迁移收益需要逐项评估。
+WebGPU 适合新工具、跨平台可视化、计算任务和能够承受预览 API 调整的项目。已有大型 Vulkan 引擎若依赖自定义内存分配、精细 barrier、特定 extension 或厂商工具，迁移收益我们要逐项评估。
 
 ### 3. Android 17 Vulkan 要求的三个层次
 
@@ -1000,7 +1008,7 @@ Android 17 同时存在 CDD、平台源码内的设备要求 profile（能力配
 | `VP_ANDROID_17_requirements` | Android 17 首发或重新进行 Google Requirements Freeze（重新冻结并审核芯片组要求）的芯片组 | AOSP JSON 声明 `api-version: 1.4.335`，并列出该代芯片组的强制 feature/extension |
 | AVP 2025 | 活跃 Vulkan 设备生态 | 用一组带有覆盖率统计的能力帮助应用选择兼容路径，不等同于某个 Android 平台版本 |
 
-Android 17 CDD 的强制项与建议项要分开读。对包含 Vulkan 实现的设备，CDD 7.1.4.2 要求支持 `VK_EXT_present_mode_fifo_latest_ready`、`VK_KHR_present_wait2`、`VK_KHR_android_surface`、`VK_KHR_incremental_present`、`VK_KHR_present_id`、`VK_KHR_present_id2`、`VK_KHR_surface` 和 `VK_KHR_swapchain`。`VK_EXT_present_timing`、`VK_GOOGLE_display_timing` 与 `VK_KHR_driver_properties` 在 CDD 中属于强烈建议项，与强制项层级不同。
+Android 17 CDD 的强制项与建议项我们要分开读。对包含 Vulkan 实现的设备，CDD 7.1.4.2 要求支持 `VK_EXT_present_mode_fifo_latest_ready`、`VK_KHR_present_wait2`、`VK_KHR_android_surface`、`VK_KHR_incremental_present`、`VK_KHR_present_id`、`VK_KHR_present_id2`、`VK_KHR_surface` 和 `VK_KHR_swapchain`。`VK_EXT_present_timing`、`VK_GOOGLE_display_timing` 与 `VK_KHR_driver_properties` 在 CDD 中属于强烈建议项，与强制项层级不同。
 
 Android 17 还增加了两类限制。第一，声明 Vulkan 1.1 及相应 feature flag 的实现必须支持 `SYNC_FD` external semaphore handle（用文件描述符跨 API/进程传递 semaphore）和 `VK_ANDROID_external_memory_android_hardware_buffer`（导入 Android HardwareBuffer），而 `VK_KHR_external_fence_fd` 仍是强烈建议项。
 
@@ -1090,7 +1098,7 @@ vkQueuePresentKHR
 
 `frameworks/native/vulkan/libvulkan/swapchain.cpp` 中包含对应的 `dequeueBuffer()`、`AcquireImageANDROID()`、`QueueSignalReleaseImageANDROID()` 和 `queueBuffer()` 调用。`VK_ANDROID_native_buffer` 是 loader 与 ICD 之间的 Android 私有桥接，普通应用应使用公开的 `VK_KHR_android_surface`/swapchain API。
 
-acquire 路径中，Vulkan 接收的 dequeue fence 约束应用何时可以重新写入 image；present 路径把 GPU 生产完成的 fence 随 buffer 交给下游，SurfaceFlinger 将它作为读取该 buffer 前的 acquire 依赖。显示端不再读取后返回的 release fence，再控制该 buffer 何时可重用。“acquire”必须注明是哪一侧：Vulkan 取得可写 image，与 SurfaceFlinger 取得可读 buffer，等待的是不同阶段的依赖。到内核锚点 `android17-6.18-2026-06_r6` 为止，跨模块的 buffer 共享仍建立在 dma-buf 上，同步文件由 `sync_file` 承载 fence——改用 Vulkan 也取消不了这些所有权与同步约束。
+acquire 路径中，Vulkan 接收的 dequeue fence 约束应用何时可以重新写入 image；present 路径把 GPU 生产完成的 fence 随 buffer 交给下游，SurfaceFlinger 将它作为读取该 buffer 前的 acquire 依赖。显示端不再读取后返回的 release fence，再控制该 buffer 何时可重用。“acquire”必须注明是哪一侧：Vulkan 取得可写 image，与 SurfaceFlinger 取得可读 buffer，等待的是不同阶段的依赖。到内核基线 `android17-6.18-2026-06_r6` 为止，跨模块的 buffer 共享仍建立在 dma-buf 上，同步文件由 `sync_file` 承载 fence——改用 Vulkan 也取消不了这些所有权与同步约束。
 
 <!-- gracker-diagram: ch02-07-vulkan-buffer-fences -->
 ![Vulkan 取得可写 image，SF 取得可读 buffer](../../assets/diagrams/ch02/ch02-07-vulkan-buffer-fences.png)
@@ -1103,7 +1111,7 @@ acquire 路径中，Vulkan 接收的 dequeue fence 约束应用何时可以重�
 
 Android 17 增加的 `VK_EXT_present_mode_fifo_latest_ready` 允许 FIFO（先进先出）队列在同一刷新周期内选择更晚准备好的 present，以减少旧帧排队；它仍受 surface 能力、extension 暴露和应用 pacing 影响。`VK_KHR_present_wait2`、`VK_KHR_present_id2` 和 `VK_EXT_present_timing` 提供更精确的 present 标识、等待与时间反馈，但它们替代不了 GPU semaphore、resource barrier 或 BufferQueue release fence。
 
-### 6. Android 17 的 ANGLE 选路
+### 6. ANGLE 选路与加载
 
 Android 17 CDD 没有规定所有设备都必须把 ANGLE 作为默认 GLES 驱动。官方路线是让更多新设备采用 ANGLE，同时保留 GLES 应用兼容性。对应用来说，我们要区分“manifest 或设置表达偏好”“平台策略选中 ANGLE”和“EGL loader 实际加载 ANGLE”三个阶段。
 
@@ -1120,7 +1128,7 @@ Android 17 提供 manifest 偏好。以下配置适合希望优先测试或使�
 
 这个元数据只表达偏好，并不保证驱动存在：官方文档说明 ANGLE 不可用时仍使用厂商 GLES。AOSP 的执行路径更细——`GraphicsEnvironment` 先根据设备条件和多级策略决定该进程是否应使用 ANGLE，只有选路成立后，`EGL/Loader.cpp` 才优先加载 ANGLE；在这一阶段加载失败会触发 fatal（进程无法继续运行的致命错误），不会静默切回另一个已选路径。
 
-Android 17 `GraphicsEnvironment.java` 的决策来源包括：
+`GraphicsEnvironment.java` 的决策来源包括：
 
 1. 半全局设置 `angle_gl_driver_all_angle`，即对广泛应用生效、但仍受平台条件约束的开关；
 2. 每包设置 `angle_gl_driver_selection_pkgs`/`angle_gl_driver_selection_values`；
@@ -1144,13 +1152,15 @@ adb shell settings delete global angle_gl_driver_selection_values
 配置命令本身只改变选路输入。验证结果时要检查 `dumpsys gpu`、logcat（Android 日志）的 GraphicsEnvironment/EGL 信息，以及 `glGetString(GL_VENDOR)`、`glGetString(GL_RENDERER)`；要下性能结论，再结合 Perfetto 或 AGI。判断 backend 时，“设备是 Android 17”这条信息还不够。
 
 <!-- gracker-diagram: ch02-07-angle-selection-load -->
-![ANGLE 偏好、策略选中和实际加载是三道边界](../../assets/diagrams/ch02/ch02-07-angle-selection-load.png)
+![ANGLE 偏好、策略选中和实际加载是三个阶段](../../assets/diagrams/ch02/ch02-07-angle-selection-load.png)
 
 图：manifest 偏好只是输入，还要经过设备条件与平台策略。ANGLE 可用并被选中后，EGL loader 才进入对应加载路径；该路径加载失败属于 fatal。文档所说的“ANGLE 不可用时使用厂商 GLES”只覆盖选路之前的可用性判断；已选中后的加载故障按 fatal 处理，并不会静默回退。
 
 ### 7. 怎样选择 API
 
 #### 7.1 先看负载，再选 API
+
+下表按项目场景列出优先评估的 API 和原因。
 
 | 场景 | 优先评估 | 原因 |
 |---|---|---|
@@ -1161,7 +1171,7 @@ adb shell settings delete global angle_gl_driver_selection_values
 | 新的 Kotlin/Java 图形或 GPU 计算项目 | 评估 AndroidX WebGPU preview | 接口更高层，但要接受 alpha 阶段变化 |
 | 依赖特定 Vulkan extension、显式显存预算或厂商工具 | Vulkan | WebGPU/GLES 不一定暴露所需控制面 |
 
-“Vulkan 比 GLES 快多少”没有脱离 workload 的固定答案，我们分三种情况看：CPU 时间主要耗在游戏逻辑时，换 API 缩短不了逻辑；GPU 被 fragment shader 或带宽压满时，降低 draw-call 驱动开销也解决不到点子上；首帧卡在 shader/pipeline 编译时，缓存、预热和变体管理往往比 API 标签更重要。
+“Vulkan 比 GLES 快多少”没有脱离 workload 的固定答案，我们分三种情况看。CPU 时间主要耗在游戏逻辑时，换 API 缩短不了逻辑。GPU 被 fragment shader 或带宽压满时，降低 draw-call 驱动开销也解决不到点子上。首帧卡在 shader/pipeline 编译时，缓存、预热和变体管理往往比 API 标签更重要。
 
 #### 7.2 Vulkan 的采用条件
 
@@ -1177,7 +1187,7 @@ adb shell settings delete global angle_gl_driver_selection_values
 
 #### 7.3 迁移前先保存可比数据
 
-迁移前先固定相同的场景、分辨率、刷新率、温度窗口和画质设置，记录：
+迁移前我们先固定相同的场景、分辨率、刷新率、温度窗口和画质设置，记录：
 
 - 应用逻辑、render preparation（生成可提交渲染工作之前的准备）、driver 调用分别占多少 CPU 时间；
 - draw/dispatch（绘制/计算派发）数量、pipeline 变体、纹理上传和显存峰值；
@@ -1226,11 +1236,13 @@ producer 持续尽快提交会逐渐占满可用 buffer；随后 render thread �
 - Android 13 / API 33：首发、支持 64 位 ABI 且非低内存设备的 Vulkan 要求提升到 1.3。
 - Android 15 / API 35：官方进一步明确 ANGLE 作为可选 GLES-on-Vulkan 层及后续路线。
 - Android 16 / API 36：首发、支持 64 位 ABI 且非低内存设备的 Vulkan 要求提升到 1.4。
-- Android 17/API 37：CDD 增加 present、外部同步与 layer 注入要求；`VP_ANDROID_17_requirements` 定义该代首发/重新冻结芯片组的 Vulkan 1.4.335 能力集合；应用可通过 `com.android.graphics.driver.prefer_angle` 表达 ANGLE 偏好；AndroidX WebGPU 仍处预览阶段。
+- Android 17/API 37：CDD 增加 present、外部同步与 layer 注入要求。`VP_ANDROID_17_requirements` 定义该代首发/重新冻结芯片组的 Vulkan 1.4.335 能力集合。应用可通过 `com.android.graphics.driver.prefer_angle` 表达 ANGLE 偏好。AndroidX WebGPU 仍处预览阶段。
 
 上面列出的版本节点要分成四类来读：“平台新增”“兼容设备要求”“新芯片组要求”和“活跃设备覆盖率”。它们各自回答不同的问题，不构成一条递增的版本线；做设备分层时，这几类最容易混淆。
 
 ### 10. 源码阅读入口
+
+下表按阅读目标列出对应的源码位置。
 
 | 目标 | Android 17 源码 |
 |---|---|
