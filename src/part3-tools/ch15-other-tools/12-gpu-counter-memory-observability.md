@@ -98,13 +98,13 @@ consolidated_from:
 
 # GPU Counter、内存与 GpuService 可观测性
 
-> GPU Counter 与 GPU memory 的信号都在 trace 里，但要回答不同的问题：counter（计数值） 记录某个 GPU 随时间变化的指标样本，内存事件记录某个时间点全局或各进程的 GPU 内存总量。两种信号各有自己的采集链路和解释规则，分析中最常见的错误，就是把它们混在一起读。本文沿着两条链路各走一遍：我们先看 `external/perfetto` 里 GPU counter、GPU memory 事件和 Trace Processor 的导入实现，再看 `frameworks/native/services/gpuservice` 里 GPU 内存采集、驱动统计和各自的消费接口。
+> GPU Counter 与 GPU memory 的信号都在 trace 里，但要回答不同的问题：counter（计数值）记录某个 GPU 随时间变化的指标样本，内存事件记录某个时间点全局或各进程的 GPU 内存总量。两种信号各有自己的采集链路和解释规则，分析中最常见的错误，就是把它们混在一起读。本文沿着两条链路各走一遍：我们先看 `external/perfetto` 里 GPU counter、GPU memory 事件和 Trace Processor 的导入实现，再看 `frameworks/native/services/gpuservice` 里 GPU 内存采集、驱动统计和各自的消费接口。
 >
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。跨厂商性能阈值、Ray Tracing（光线追踪）、NPU（神经网络处理器）/ML（机器学习） 协同、远程 GPU 调试与完整 AGI 工作流不在讨论范围内。
 
-下文沿用 Perfetto 源码里的名称。读后文时我们会反复碰到四个词：GPU 指标按时间记下来的一条条样本叫 counter；向 Perfetto 声明数据源、负责写入事件的实现叫 producer；解释 counter ID、名称、单位和采样能力的元数据叫 descriptor；这些 trace packet（追踪数据包） 最后由 Trace Processor 解析成可查询的表与时间轨道。
+下文沿用 Perfetto 源码里的名称。读后文时我们会反复碰到四个词。GPU 指标按时间记下来的一条条样本叫 counter，向 Perfetto 声明数据源、负责写入事件的实现叫 producer，解释 counter ID、名称、单位和采样能力的元数据叫 descriptor。这些 trace packet（追踪数据包）最后由 Trace Processor 解析成可查询的表与时间轨道。
 
-GPU 可观测信号分为执行计数器、频率/利用率、内存当前量和分配时间线。Perfetto、GpuService、eBPF 与 statsd（Android 系统统计守护进程） 各管一段，覆盖的对象和时间粒度都不一样。所以我们动手查数据前，先把要回答的问题定下来，再选对应的那条链路。
+GPU 可观测信号分为执行计数器、频率/利用率、内存当前量和分配时间线。Perfetto、GpuService、eBPF 与 statsd（Android 系统统计守护进程）各管一段，覆盖的对象和时间粒度都不一样。所以我们动手查数据前，先把要回答的问题定下来，再选对应的那条链路。
 
 
 ## GPU Counter、频率与内存事件
@@ -112,11 +112,11 @@ GPU 可观测信号分为执行计数器、频率/利用率、内存当前量和
 ### 要点
 
 1. `GpuCounterDescriptor` 提供 counter 的协议级元数据：语义分组、度量单位、counter spec（单项指标说明）与硬件 counter block 容量约束。
-2. `GpuCounterEvent` 有 descriptor 直挂与 interned descriptor 两种事件写入模式。interning 会把 descriptor 存入同一 packet（trace 数据包） 序列的数据表，后续事件只引用其 ID，多 producer / 多 GPU 场景可以借此省掉协调全局 counter ID 的麻烦；Android OEM 走 CDD（Android 兼容性定义文档）/CTS（兼容性测试套件） 合规路径时，则必须使用直挂 descriptor。
+2. `GpuCounterEvent` 有 descriptor 直挂与 interned descriptor 两种事件写入模式。interning 会把 descriptor 存入同一 packet（trace 数据包）序列的数据表，后续事件只引用其 ID，多 producer / 多 GPU 场景可以借此省掉协调全局 counter ID 的麻烦；Android OEM 走 CDD（Android 兼容性定义文档）/CTS（兼容性测试套件）合规路径时，则必须使用直挂 descriptor。
 3. Trace Processor 在 `gpu_event_parser.h/.cc` 中维护 GPU counter track（时间序列轨道）与上一条 counter row（样本行）的状态，并把回看式采样值写回上一行。
 4. `gpu_counter_span_view.sql` 用 `LEAD() OVER (PARTITION BY track_id ORDER BY ts)` 将 counter 采样点转为 span（带起止范围的区间），适合按 GPU track 计算持续时间。
 5. `GpuMemTotalEvent` 位于 `protos/perfetto/trace/android/gpu_mem_event.proto`，由 Android `GpuService` 生成；`pid（进程 ID）=0` 表示全局总量，其余 pid 表示进程归属。
-6. `GpuCounterEvent` 里只有 descriptor、counter 值和 `gpu_id`，pid、tid（线程 ID）、layer、FrameTimeline token（帧关联标识） 和 GPU submission ID（GPU 提交批次标识） 都不在其中。单条 counter track 直接说明的，是某个 `gpu_id` 上的设备级变化；要归因到 App、SurfaceFlinger 或某一显示帧，我们还得拿其他时间线来对。
+6. `GpuCounterEvent` 里只有 descriptor、counter 值和 `gpu_id`，pid、tid（线程 ID）、layer、FrameTimeline token（帧关联标识）和 GPU submission ID（GPU 提交批次标识）都不在其中。单条 counter track 直接说明的，是某个 `gpu_id` 上的设备级变化；要归因到 App、SurfaceFlinger 或某一显示帧，我们还得拿其他时间线来对。
 
 ### `GpuCounterDescriptor`：协议层的描述结构
 
@@ -195,7 +195,7 @@ message GpuCounterEvent {
 
 事件怎么带上 descriptor，`oneof desc` 给了两条路：直挂 descriptor 与 `counter_descriptor_iid` 最多出现一种；嵌套的 `oneof value` 同样最多携带整数值或浮点值中的一种。`iid` 是 interned ID，也就是查找已存 descriptor 的编号。源码注释区分了两种事件写入模式：
 
-- **Mode 1：descriptor 直挂**。`counter_descriptor = 1` 直接随事件发送。源码注释要求 Android OEM 用这条路径满足 CDD/CTS 测试；每次 trace session（一次录制会话） 的首个 packet 必须声明 descriptor。该模式的 counter ID 是全局编号，多 producer 必须自行协调。
+- **Mode 1：descriptor 直挂**。`counter_descriptor = 1` 直接随事件发送。源码注释要求 Android OEM 用这条路径满足 CDD/CTS 测试；每次 trace session（一次录制会话）的首个 packet 必须声明 descriptor。该模式的 counter ID 是全局编号，多 producer 必须自行协调。
 - **Mode 2：interned descriptor**。`counter_descriptor_iid = 4` 引用 trusted sequence（Perfetto 可信 packet 序列）中的 `InternedGpuCounterDescriptor`，适合多 producer / 多 GPU 场景。descriptor 存在 `InternedData` 中，`sequence-scoped` 表示其 ID 只在该序列内有效；事件随后只传 `iid`，不再重复整份 counter spec。固定解析器在该模式下直接读取 interned descriptor 的 `gpu_id`，不回退到 event 外层；interned 字段未填写时使用 proto2 默认值 0。
 
 数据源配置入口在 `protos/perfetto/config/data_source_config.proto`：
@@ -206,10 +206,10 @@ optional GpuCounterConfig gpu_counter_config = 108 [lazy = true];
 
 该字段对应的数据源名是 `gpu.counters`。`[lazy = true]` 是 protobuf 字段的延迟解码选项，只影响消息何时解析；GPU data source 什么时候启动、是否常驻，要看 `GpuCounterConfig` 的这几个字段：
 
-- `counter_period_ns`：期望采样周期；descriptor 若声明了 `min_sampling_period_ns` 与 `max_sampling_period_ns`，配置应落在该 producer 支持的范围内；
+- `counter_period_ns`：期望采样周期。descriptor 若声明了 `min_sampling_period_ns` 与 `max_sampling_period_ns`，配置应落在该 producer 支持的范围内；
 - `counter_ids`：要采集的 counter id，含义以本次 producer descriptor 为准；
 - `instrumented_sampling`：请求在 GPU command buffer（命令缓冲区）中插入计数器采样操作，使用前应检查 descriptor 的 `supports_instrumented_sampling`；
-- `fix_gpu_clock`：请求在 trace 期间固定 GPU 时钟，会改变动态调频条件；这样采到的数据要单独当一份基线看，与日常运行数据分开比较。
+- `fix_gpu_clock`：请求在 trace 期间固定 GPU 时钟，会改变动态调频条件；这样采到的数据我们要单独当一份基线看，与日常运行数据分开比较。
 
 
 ### Trace Processor 如何导入事件
@@ -238,7 +238,7 @@ ID 作用域和 track 身份是两回事：固定版本的 `InternGpuCounterTrac
 <!-- gracker-diagram: ch15-12-03-descriptor-modes -->
 ![协议 ID 作用域与导入轨道身份](../../assets/diagrams/ch15/ch15-12-03-descriptor-modes.png)
 
-图：直挂与 interned 分别解析 ID，但实际 counter track 还由 GPU 维度与 name 决定。 interned ID 独立不保证 producer 轨道隔离；该路径 GPU ID 取 interned 字段，未设为0。
+图：直挂与 interned 分别解析 ID，但实际 counter track 还由 GPU 维度与 name 决定。interned ID 独立不保证 producer 轨道隔离；该路径 GPU ID 取 interned 字段，未设为 0。
 
 `android-17.0.0_r1` 里没有 `gpu_counter_sequence_state.h` 这个文件，上述行为都以 `gpu_event_parser.h/.cc` 为准。
 
@@ -299,7 +299,7 @@ message GpuMemTotalEvent {
 注释明确该事件由 Android 系统的 `GpuService` 生成。读到它时，Trace Processor 的 `ParseGpuMemTotalEvent()` 按 `gpu_id` 建立 GPU 维度：`pid == 0` 时写入全局 GPU memory counter，其他 pid 则关联进程并写入进程 GPU memory counter。`size` 是该时间点的总量值，我们读的时候要记得它是快照，而非一次内存分配的增量。
 
 
-这条平台事件让我们能观察全局或进程归属的 GPU 内存总量；带宽、shader throughput（着色器处理吞吐量）、缓存命中率、功耗阈值这类量，仍要回到厂商 GPU counter 上去拿。事件里的 pid 归属也要多想一层：它只说明驱动把总量记在这个进程名下，物理页未必只有该进程持有；跨进程共享 buffer、驱动保留和显示系统引用，要结合 `GpuService`、dma-buf（Linux 跨设备共享 buffer 的机制） 与厂商工具一起解释。
+这条平台事件让我们能观察全局或进程归属的 GPU 内存总量；带宽、shader throughput（着色器处理吞吐量）、缓存命中率、功耗阈值这类量，仍要回到厂商 GPU counter 上去拿。事件里的 pid 归属也要多想一层：它只说明驱动把总量记在这个进程名下，物理页未必只有该进程持有；跨进程共享 buffer、驱动保留和显示系统引用，要结合 `GpuService`、dma-buf（Linux 跨设备共享 buffer 的机制）与厂商工具一起解释。
 
 ### 把 counter 放回 Android 显示路径
 
@@ -307,7 +307,9 @@ message GpuMemTotalEvent {
 
 `GpuCounterEvent.GpuCounter` 只有 `counter_id` 和一个数值，外层事件只增加 descriptor 与 `gpu_id`，pid、tid、SurfaceFlinger layer ID、BufferQueue frame number、FrameTimeline token、GPU submission ID 这些身份字段一个都不在协议里。Trace Processor 因此创建的是设备级 GPU counter track；counter span 与某个 App、某个显示帧的关联，要靠我们自己拿着其他时间线去建立。
 
-这条限制会直接决定结论能下多硬。我们先把几个术语统一，再逐条核对：submission 是一次提交到 GPU queue 的工作批次，slice 是时间线上带开始和结束的事件。producer completion fence（表示生产者对该 buffer 的写入何时完成的同步对象） 在 producer 完成 buffer 写入后发出信号，传到 consumer 一侧时就是读取该 buffer 前等待的 acquire fence；release fence 通知 producer 何时可以安全复用旧 buffer；present fence 则标出一轮 display present 在系统时间轴上的位置。
+这条限制会直接决定结论能下多硬。我们先把几个术语统一，再逐条核对：submission 是一次提交到 GPU queue 的工作批次，slice 是时间线上带开始和结束的事件。producer completion fence（表示生产者对该 buffer 的写入何时完成的同步对象）在 producer 完成 buffer 写入后发出信号，传到 consumer 一侧时就是读取该 buffer 前等待的 acquire fence。release fence 通知 producer 何时可以安全复用旧 buffer。present fence 则标出一轮 display present 在系统时间轴上的位置。
+
+逐条核对时，下表第一列是我们手头的 trace 记录，第二列是单凭它能确认的范围，第三列是单凭它还确认不了的部分。
 
 | 证据 | 可以确认 | 不能单独确认 |
 | --- | --- | --- |
@@ -324,9 +326,9 @@ message GpuMemTotalEvent {
 
 下面的判读表按本书的显示模型整理。表中的“GPU counter”均指设备级轨道；厂商若提供更细的 context（GPU 执行上下文）、queue 或 stage 事件，可以在此基础上继续细分。
 
-先统一系统合成术语：SurfaceFlinger（SF）是 Android 系统合成器，layer 是它接收的一项独立合成输入，latch 表示 SF 选中该 layer 的新 buffer 参与当前合成。HWC（Hardware Composer） 负责与显示硬件协商逐层合成；`DEVICE` 表示该 layer 由 HWC 的硬件能力处理，`CLIENT` 表示 SF 用 RenderEngine/GPU 合成。SF 会先把 CLIENT layers 合成到一个结果 buffer，这块 buffer 叫 client target，再交给 HWC 与其他 DEVICE layers 一起完成显示。`BufferTX - <layerName>` 是 SF 侧待处理 buffer transaction 的计数轨道；BLAST child 是 SurfaceView 中实际承载内容 buffer 的子 layer。
+先统一系统合成术语：SurfaceFlinger（SF）是 Android 系统合成器，layer 是它接收的一项独立合成输入，latch 表示 SF 选中该 layer 的新 buffer 参与当前合成。HWC（Hardware Composer）负责与显示硬件协商逐层合成；`DEVICE` 表示该 layer 由 HWC 的硬件能力处理，`CLIENT` 表示 SF 用 RenderEngine/GPU 合成。SF 会先把 CLIENT layers 合成到一个结果 buffer，这块 buffer 叫 client target，再交给 HWC 与其他 DEVICE layers 一起完成显示。`BufferTX - <layerName>` 是 SF 侧待处理 buffer transaction 的计数轨道；BLAST child 是 SurfaceView 中实际承载内容 buffer 的子 layer。
 
-各类 producer 还有自己的中间节点：HWUI/Skia 是 Android UI 的硬件加速绘制栈，`DeferredLayerUpdater` 是其 RenderThread 取得并更新 TextureView 最新 buffer 的组件；ISP（Image Signal Processor，图像信号处理器） 处理相机像素；codec 是媒体编解码器；blitter 是做图像复制或格式转换的硬件单元；RHI（Render Hardware Interface） 是游戏引擎对 OpenGL ES（GLES）、Vulkan 等图形 API 的抽象层。
+各类 producer 还有自己的中间节点。HWUI/Skia 是 Android UI 的硬件加速绘制栈，`DeferredLayerUpdater` 是其 RenderThread 取得并更新 TextureView 最新 buffer 的组件。ISP（Image Signal Processor，图像信号处理器）处理相机像素，codec 是媒体编解码器，blitter 则是做图像复制或格式转换的硬件单元。RHI（Render Hardware Interface）是游戏引擎对 OpenGL ES（GLES）、Vulkan 等图形 API 的抽象层。
 
 | 出图路径 | 可能进入同一 GPU counter 的工作 | 需要同时核对的证据 | 常见误判 |
 | --- | --- | --- | --- |
@@ -337,10 +339,10 @@ message GpuMemTotalEvent {
 | 本地游戏 | engine submit、GPU queue execution、可能的 SurfaceFlinger CLIENT composition | Input、Game/Render/RHI、submission、producer fence、queue depth、latch、present | submit 返回等于 GPU 完成，或 FPS 稳定等于输入延迟低 |
 | 混合出图 | 多个 producer、宿主采样与 RenderEngine 可能共享同一个 <code>gpu_<wbr>id</code> | 每个 Surface/BufferQueue、目标 display 的可见 layer 集合、DEVICE/CLIENT 变化、各自 fence | 用一条全局 GPU track 给某个 layer 定责 |
 
-TextureView 与独立 Surface 的差异尤其容易被 counter 隐藏。TextureView 输入进入宿主 HWUI 后，HWC 通常只看到最终 App Window；独立 Surface 保留单独 layer，HWC 可以逐层选择 DEVICE 或 CLIENT。某次 DEVICE→CLIENT 变化可能让 GPU counter 上升，但触发条件也许来自同屏 layer、透明度、变换、HDR（High Dynamic Range，高动态范围）、protected usage（受保护内容的 buffer 使用标记），或多个 layer 竞争有限的 HWC hardware plane（硬件叠加层资源）。这时只盯着目标 App 的 shader 查，很容易漏掉上面这些触发条件。
+TextureView 与独立 Surface 的差异尤其容易被 counter 隐藏。TextureView 输入进入宿主 HWUI 后，HWC 通常只看到最终 App Window；独立 Surface 保留单独 layer，HWC 可以逐层选择 DEVICE 或 CLIENT。某次 DEVICE→CLIENT 变化可能让 GPU counter 上升，但触发条件也许来自同屏 layer、透明度、变换、HDR（High Dynamic Range，高动态范围）、protected usage（受保护内容的 buffer 使用标记），或多个 layer 竞争有限的 HWC hardware plane（硬件叠加层资源）。这时我们只盯着目标 App 的 shader 查，很容易漏掉上面这些触发条件。
 
 
-Camera 和视频还存在相反情况：主体内容通过 ISP、codec 与 HWC 路径完成，GPU counter 可能保持很低，画面仍会因 HAL（Hardware Abstraction Layer，硬件抽象层） 或 codec 输出晚、acquire fence 晚、requested present timestamp（producer 请求的显示时间）、HWC 或 display driver 延迟而错过显示。这些硬件阶段都落在 GPU counter 的覆盖范围之外。
+Camera 和视频还存在相反情况：主体内容通过 ISP、codec 与 HWC 路径完成，GPU counter 可能保持很低，画面仍会因 HAL（Hardware Abstraction Layer，硬件抽象层）或 codec 输出晚、acquire fence 晚、requested present timestamp（producer 请求的显示时间）、HWC 或 display driver 延迟而错过显示。这些硬件阶段都落在 GPU counter 的覆盖范围之外。
 
 
 #### 一次可复用的关联顺序
@@ -361,7 +363,7 @@ Camera 和视频还存在相反情况：主体内容通过 ISP、codec 与 HWC �
 3. **区分平台事件与厂商 counter**：`GpuMemTotalEvent` 是 Android 平台 GPU memory 事件；GPU 频率、fragment、triangle 等 counter 仍要靠 GPU counter producer 暴露。
 4. **记录出图拓扑**：同一 counter 峰值在标准 HWUI、TextureView、独立 Surface 与视频 overlay 等场景中的来源不同；这里的视频 overlay 指独立视频 layer 由 HWC 直接合成的路径。采集说明至少要记下 Surface 类型、layer、graphics API、HWC composition 与显示模式，这样两次采集之间才好对比。
 5. **跨厂商比较的前提**：同属 `MEMORY`、`FRAGMENTS` 或 `COMPUTE` 分组，还不足以证明 counter 可比。若要建立跨设备基准，必须记录厂商 producer、counter 名称、单位和采样频率；若用不同名称作为同类指标，还要写明映射依据。
-6. **控制 trace 体积**：样本数量近似为 `counter 数 × 采样频率 × 时长`，但 protobuf 的 `int_value` 用 varint（按数值大小改变字节数的整数编码） 编码，字节数随数值大小变化；`double_value`、嵌套 message（嵌套消息）、packet framing（数据包边界信息）、descriptor 与 interning 引用也各有额外成本。所以估算容量时，我们先做一次短时采集，测出生成 trace 的 bytes/s，再为目标时长设置 buffer 和采样周期；“每项 12 bytes”这类固定系数靠不住。
+6. **控制 trace 体积**：样本数量近似为 `counter 数 × 采样频率 × 时长`，但 protobuf 的 `int_value` 用 varint（按数值大小改变字节数的整数编码）编码，字节数随数值大小变化；`double_value`、嵌套 message（嵌套消息）、packet framing（数据包边界信息）、descriptor 与 interning 引用也各有额外成本。所以估算容量时，我们先做一次短时采集，测出生成 trace 的 bytes/s，再为目标时长设置 buffer 和采样周期；“每项 12 bytes”这类固定系数靠不住。
 
 
 ### 范围外主题
@@ -372,7 +374,7 @@ Camera 和视频还存在相反情况：主体内容通过 ISP、codec 与 HWC �
 - UI 渲染、游戏、视频、计算摄影等工作负载下的正常 / 警告 / 异常阈值。
 - Vulkan Ray Tracing 管线开销，以及 Android 17 设备对它的支持范围。
 - NNAPI（Android 神经网络 API）、厂商 NPU / ML 加速器与 GPU 渲染负载之间的调度影响。
-- `profileable`、权限、SELinux（Android 强制访问控制机制） 访问控制或生产采集策略对 GPU counter 可见性的影响。
+- `profileable`、权限、SELinux（Android 强制访问控制机制）访问控制或生产采集策略对 GPU counter 可见性的影响。
 - AGI Frame Capture、Layer Override（图形 layer 替换）、GAPID 到 AGI 迁移等完整工具工作流。
 
 ### 信息源
@@ -392,11 +394,11 @@ Camera 和视频还存在相反情况：主体内容通过 ISP、codec 与 HWC �
 
 ## GpuService 数据源、时间线与驱动统计
 
-通用计数器描述负载趋势；再要进程或驱动侧的内存信号，我们就进入 `frameworks/native/services/gpuservice/` 这一层。这里承载多条 GPU 观测路径，“可观测性”指把驱动上报的数值和事件提供给诊断工具；GpuService 本身不承担这些内存的管理职责，buffer 的分配、复用与回收仍由 gralloc（系统与厂商之间的图形 buffer 分配接口）、图形实现和厂商驱动负责。
+通用计数器描述负载趋势；再要进程或驱动侧的内存信号，我们就进入 `frameworks/native/services/gpuservice/` 这一层。这里承载多条 GPU 观测路径。所谓“可观测性”，是把驱动上报的数值和事件提供给诊断工具；这些内存的管理职责在 GpuService 这一层之外，buffer 的分配、复用与回收仍由 gralloc（系统与厂商之间的图形 buffer 分配接口）、图形实现和厂商驱动负责。
 
 当前量、事件时间线和累计统计各有各的语义，我们分析时要先分清手头的数据属于哪一种，再选查询入口。
 
-GPU 内存路径从 `gpu_mem_total` tracepoint（内核或驱动预先定义的静态追踪事件） 开始：`gpuMem.c` 中的 BPF 程序读取事件，把每个 GPU 与进程最近上报的当前总量写入 map；`GpuMem` 再读取 map，通过 dumpsys 和 Perfetto 暴露结果。`GpuStats` 是另一条路径，记录 GL、Vulkan、ANGLE 驱动加载和图形功能使用信息，并通过 dumpsys 与 statsd 输出，其中没有 GPU 内存字节。
+GPU 内存路径从 `gpu_mem_total` tracepoint（内核或驱动预先定义的静态追踪事件）开始：`gpuMem.c` 中的 BPF 程序读取事件，把每个 GPU 与进程最近上报的当前总量写入 map；`GpuMem` 再读取 map，通过 dumpsys 和 Perfetto 暴露结果。`GpuStats` 是另一条路径，记录 GL、Vulkan、ANGLE 驱动加载和图形功能使用信息，并通过 dumpsys 与 statsd 输出，其中没有 GPU 内存字节。
 
 设备可能使用其他内核分支；Android 12 至 Android 16 在后文只用于说明能力演进。
 
@@ -443,12 +445,12 @@ GpuService::GpuService()
 这段代码给我们三个信息：
 
 1. `GpuMem → GpuMemTracer` 是串行依赖：`GpuMemTracer::initialize()` 要求传入的 `GpuMem` 已经初始化成功，否则读不到 BPF map 里的起始 counter。
-2. `GpuWork` 独立并行：GPU work period（GPU 工作时长区间） 的 BPF 聚合与 GPU memory total 的 BPF 聚合是两条互补链路，这里只把 GpuWork 作为旁路观测来源。
+2. `GpuWork` 独立并行：GPU work period（GPU 工作时长区间）的 BPF 聚合与 GPU memory total 的 BPF 聚合是两条互补链路，这里只把 GpuWork 作为旁路观测来源。
 3. 主服务构造不等待 BPF attach：attach 指把 BPF 程序挂到 tracepoint，使事件发生时执行该程序。`mGpuMem->initialize()` 会等待 bpfloader（系统 BPF 加载器），并可能等待 GPU tracepoint 出现；独立线程让构造函数先返回。
 
 析构期会给 GpuMem 与 GpuWork 设置停止标志，再用 `join()` 等待两条初始化线程退出。成员对象随后析构，`GpuMem::~GpuMem()` 调用 `bpf_detach_tracepoint()`。
 
-`stop()` 只会让 attach 重试循环退出。已经启动的 `GpuMemTracerThread` 是 detached thread（与创建者分离、不能再 `join()` 的线程），创建者这边没有 `join()` 的入口，源码也没有为它定义独立停止协议。gpuservice 通常与所在进程同寿命，这段实现就该按同寿命的常驻服务来读；拿它当可反复创建和销毁的通用组件模板，就会出问题。
+`stop()` 只会让 attach 重试循环退出。已经启动的 `GpuMemTracerThread` 是 detached thread（与创建者分离、不能再 `join()` 的线程），创建者这边没有 `join()` 的入口，源码也没有为它定义独立停止协议。gpuservice 通常与所在进程同寿命，这段实现就该按同寿命的常驻服务来读。拿它当可反复创建和销毁的通用组件模板，就会出问题。
 
 <!-- gracker-diagram: ch15-12-14-service-startup -->
 ![两条初始化线程与 tracer 生命周期](../../assets/diagrams/ch15/ch15-12-14-service-startup.png)
@@ -474,10 +476,10 @@ static constexpr int  kGpuWaitTimeout          = 30;  // seconds
 1. 调 `bpf::waitForProgsLoaded()` 等待系统 BPF 程序加载完成；
 2. 从 `/sys/fs/bpf/prog_gpuMem_tracepoint_gpu_mem_gpu_mem_total` 取出 pinned BPF program 的 fd（文件描述符）；
 3. 调 `bpf_attach_tracepoint(fd, "gpu_mem", "gpu_mem_total")` 绑定 GPU 驱动 tracepoint；
-4. 如果 attach 失败且 `mStop` 未置位，每次失败后等待 1 秒再试；累计等待约 30 秒后，下一次 attach 仍失败便结束初始化，用来覆盖 GPU 驱动晚于 gpuservice 启动的窗口；
+4. 如果 attach 失败且 `mStop` 未置位，每次失败后等待 1 秒再试。累计等待约 30 秒后，下一次 attach 仍失败便结束初始化，用来覆盖 GPU 驱动晚于 gpuservice 启动的窗口；
 5. 用只读包装 `bpf::BpfMapRO<uint64_t, uint64_t>(kGpuMemTotalMapPath)` 打开 map，成功后把 `mInitialized` 置为 true。
 
-用户态使用 `BpfMapRO`，表示 GpuService 只读；附着在 tracepoint 上的 BPF 程序负责更新；pinned object 的文件权限和 SELinux 规则仍参与访问控制，`BpfMapRO` 只管读，驱动上报的内容它照原样给出。
+用户态使用 `BpfMapRO`，表示 GpuService 只读，附着在 tracepoint 上的 BPF 程序负责更新。pinned object 的文件权限和 SELinux 规则仍参与访问控制；`BpfMapRO` 只管读，驱动上报的内容它照原样给出。
 
 <!-- gracker-diagram: ch15-12-15-bpf-attach-and-map -->
 ![BPF 初始化的重试与成功条件](../../assets/diagrams/ch15/ch15-12-15-bpf-attach-and-map.png)
@@ -527,18 +529,18 @@ key 是 `uint64_t = (gpu_id << 32) | pid`：高 32 位放 `gpu_id`，低 32 位�
 
 这里还有三个容易漏掉的限制：
 
-1. tracepoint payload（事件携带的字段） 只有 `gpu_id`、`pid`、`size` 三项，DMA-BUF inode、fd、buffer handle、allocation callsite 都不在其中。DMA-BUF 是 Linux 跨设备共享 buffer 的机制，inode 是内核对象标识，callsite 是触发分配的代码位置；
+1. tracepoint payload（事件携带的字段）只有 `gpu_id`、`pid`、`size` 三项，DMA-BUF inode、fd、buffer handle、allocation callsite 都不在其中。DMA-BUF 是 Linux 跨设备共享 buffer 的机制，inode 是内核对象标识，callsite 是触发分配的代码位置；
 2. `GPU_MEM_TOTAL_MAP_SIZE = 1024` 限制的是 `(gpu_id, pid)` entry 数，pid 0 的全局 entry 也占一个位置；
 3. 新 key 使用 `BPF_NOEXIST`（仅当 key 不存在时插入），程序没有检查插入返回值。map 填满后，新组合可能没有进入统计。
 
-`dump()` 和 `traverseGpuMemTotals()` 通过 `getFirstKey()` / `getNextKey()` 逐项读取 map。遍历期间驱动仍可更新 map，因此输出是 best-effort（尽力而为、不同 entry 可能取自相邻时刻） 快照，跨 entry 没有原子一致性；中途的 value 或 next-key 读取错误还会提前结束遍历。
+`dump()` 和 `traverseGpuMemTotals()` 通过 `getFirstKey()` / `getNextKey()` 逐项读取 map。遍历期间驱动仍可更新 map，因此输出是 best-effort（尽力而为、不同 entry 可能取自相邻时刻）快照，跨 entry 没有原子一致性。中途的 value 或 next-key 读取错误还会提前结束遍历。
 
 
-到这一步，我们能用 GpuMem 回答驱动最近上报的进程总量；再往下问“哪一个 DMA-BUF 或 BufferQueue slot（队列中复用 buffer 的槽位） 占用最大”，它就答不上来了，那要靠后文的 DMA-BUF 数据源。
+到这一步，我们能用 GpuMem 回答驱动最近上报的进程总量；再往下问“哪一个 DMA-BUF 或 BufferQueue slot（队列中复用 buffer 的槽位）占用最大”，它就答不上来了，那要靠后文的 DMA-BUF 数据源。
 
 ### `dumpsys gpu`：即时查询入口
 
-我们查数据时最直接的入口是 `dumpsys gpu`。C++ 组件名是 `GpuService`，注册到 ServiceManager（Binder 系统服务注册表） 的服务名却是 `gpu`：`GpuService::SERVICE_NAME = "gpu"`；`dumpsys` 按 Binder 服务名查找目标，所以命令里写的是 `gpu`。
+我们查数据时最直接的入口是 `dumpsys gpu`。C++ 组件名是 `GpuService`，注册到 ServiceManager（Binder 系统服务注册表）的服务名却是 `gpu`：`GpuService::SERVICE_NAME = "gpu"`；`dumpsys` 按 Binder 服务名查找目标，所以命令里写的是 `gpu`。
 
 `GpuService.cpp::doDump()` 对 shell / dump 权限调用方开放，调用方需要满足 `uid == AID_SHELL` 或持有 `android.permission.DUMP`。常用命令如下：
 
@@ -554,7 +556,7 @@ key 是 `uint64_t = (gpu_id << 32) | pid`：高 32 位放 `gpu_id`，低 32 位�
 
 
 - `Failed to initialize GPU memory eBPF`：`mInitialized` 为 false 或 BPF map 无效，通常意味着 BPF 程序、tracepoint attach 或初始化时序未完成；
-- `GPU memory total usage map is empty`：源码在 `getFirstKey()` 返回任意错误时都输出这句话。常见情况是 GPU 驱动尚未上报非零条目，或当前没有活跃占用；但这句话本身区分不了空 map 和其他 key 枚举错误。未识别的模块选择参数还会令 `dumpAll` 保持 true，所以拼错 `--gpumem` 可能输出全部模块，输出量本身说明不了选项已生效。
+- `GPU memory total usage map is empty`：源码在 `getFirstKey()` 返回任意错误时都输出这句话。常见情况是 GPU 驱动尚未上报非零条目，或当前没有活跃占用。但这句话本身区分不了空 map 和其他 key 枚举错误。未识别的模块选择参数还会令 `dumpAll` 保持 true，所以拼错 `--gpumem` 可能输出全部模块，输出量本身说明不了选项已生效。
 
 排查时我们看趋势：`--gpumem` 是瞬时快照，单次结果说明不了泄漏，应在场景前、中、后多次采样，关注同一 pid 的 `size` 是否随场景退出归零或回落。
 
@@ -568,7 +570,7 @@ static constexpr char kGpuMemDataSource[] = "android.gpu.memory";
 
 该名称是 `android.gpu.memory`；下划线形式 `android.gpu_mem` 在这份源码里找不到对应。
 
-初始化后，GpuMemTracer 向 system backend（系统 Perfetto tracing service） 注册 data source，并启动分离的 `GpuMemTracerThread`。Perfetto 调用 `OnStart()` 时，将共享布尔标志 `sTraceStarted` 置为 true 并唤醒线程；线程看到标志后执行 `traceInitialCounters()`，结束后再清为 false。这是一个开关式的标志，并没有逐次 Start 的请求队列；`OnStop()` 为空，所以它既不停止常驻线程，也不追补快照。遍历到的每个 map entry 会形成一个 `GpuMemTotalEvent`：
+初始化后，GpuMemTracer 向 system backend（系统 Perfetto tracing service）注册 data source，并启动分离的 `GpuMemTracerThread`。Perfetto 调用 `OnStart()` 时，将共享布尔标志 `sTraceStarted` 置为 true 并唤醒线程；线程看到标志后执行 `traceInitialCounters()`，结束后再清为 false。这是一个开关式的标志，并没有逐次 Start 的请求队列；`OnStop()` 为空，所以它既不停止常驻线程，也不追补快照。遍历到的每个 map entry 会形成一个 `GpuMemTotalEvent`：
 
 ```cpp
 auto* event = packet->set_gpu_mem_total_event();
@@ -603,7 +605,7 @@ data_sources {
 }
 ```
 
-`android.gpu.memory` 写入 trace 启动时已有的非零 entry；`linux.ftrace` 记录会话期间驱动发出的更新。只启用前者会得到一次起始遍历，只启用后者可能缺少首次变化之前的基线。该链路由事件触发，没有固定周期 polling（定时读取）；驱动没有发出 tracepoint 时，轨道就不会变化。
+`android.gpu.memory` 写入 trace 启动时已有的非零 entry，`linux.ftrace` 记录会话期间驱动发出的更新。只启用前者会得到一次起始遍历，只启用后者可能缺少首次变化之前的基线。该链路由事件触发，没有固定周期 polling（定时读取）。驱动没有发出 tracepoint 时，轨道就不会变化。
 
 <!-- gracker-diagram: ch15-12-19-initial-plus-live-updates -->
 ![起始快照与会话内事件汇入内存轨道](../../assets/diagrams/ch15/ch15-12-19-initial-plus-live-updates.png)
@@ -636,7 +638,7 @@ case GpuStatsInfo::Driver::ANGLE:
     break;
 ```
 
-应用维度用 driver enum（驱动类别枚举值） 或包名识别本次报告是否使用 ANGLE：
+应用维度用 driver enum（驱动类别枚举值）或包名识别本次报告是否使用 ANGLE：
 
 ```cpp
 appInfo.angleInUse =
@@ -647,7 +649,7 @@ appInfo.angleInUse =
 
 GpuStats 在第一次收到驱动或目标统计时，才向 statsd 注册 `GPU_STATS_GLOBAL_INFO` 与 `GPU_STATS_APP_INFO` 两个 pull callback（由 statsd 拉取时调用的回调）。每次 pull 成功返回后，对应的 `mGlobalStats` 或 `mAppStats` 都会被清空。
 
-因此两类 atom 各自反映本类 pull 窗口内仍被保留的记录，拉取 GLOBAL 不会同时清空 APP，反之亦然。16 样本截断、记录淘汰与显式 `--clear` 还可能进一步减少数据；它既不是开机累计值，也不是窗口内全部事件的完整历史。
+因此两类 atom 各自反映本类 pull 窗口内仍被保留的记录，拉取 GLOBAL 不会同时清空 APP，反之亦然。16 样本截断、记录淘汰与显式 `--clear` 还可能进一步减少数据。它既不是开机累计值，也不是窗口内全部事件的完整历史。
 
 <!-- gracker-diagram: ch15-12-21-stats-pull-and-clear -->
 ![两类 pull 与显式 clear 分别清理](../../assets/diagrams/ch15/ch15-12-21-stats-pull-and-clear.png)
@@ -658,7 +660,7 @@ GpuStats 在第一次收到驱动或目标统计时，才向 statsd 注册 `GPU_
 
 `toggleAngleAsSystemDriver(enabled)` 只允许 appId 为 `AID_SYSTEM` 且持有 `android.permission.ACCESS_GPU_SERVICE` 的调用方切换，开启时尝试写入持久系统属性 `persist.graphics.egl=angle`。
 
-`/system/etc/angle/feature_config_vk.binarypb` 是另一条配置路径，其中 `binarypb` 表示二进制 protobuf 文件。`FeatureOverrideParser` 在 GpuService 构造期间解析一次并缓存，文件后续变化不会自动重载。系统驱动属性、feature override（功能覆盖配置） 与 GpuStats 彼此有关联，三者在源码里也只是关联，并没有串成单向的三阶段处理链。
+`/system/etc/angle/feature_config_vk.binarypb` 是另一条配置路径，其中 `binarypb` 表示二进制 protobuf 文件。`FeatureOverrideParser` 在 GpuService 构造期间解析一次并缓存，文件后续变化不会自动重载。系统驱动属性、feature override（功能覆盖配置）与 GpuStats 彼此有关联，三者在源码里也只是关联，并没有串成单向的三阶段处理链。
 
 
 ### 从进程总量走到 DMA-BUF
@@ -674,19 +676,19 @@ GpuStats 在第一次收到驱动或目标统计时，才向 statsd 注册 `GPU_
 | <code>dumpsys Surface<wbr>Flinger</code> / <code>--list</code> | 当前 layer 与合成状态 | 哪些 layer 与当前 buffer 状态可关联？ |
 | Perfetto GPU memory | 初始总量和 tracepoint 更新 | 增长发生在哪个业务时间窗？ |
 
-memtrack HAL 是厂商实现的设备内存核算接口，`dumpsys meminfo` 会使用其数据。`/proc/<pid>/smaps` 是按进程内存映射列出核算信息的内核接口，PSS（Proportional Set Size） 把共享内存按引用者比例分摊。GPU private 指厂商 memtrack 按 GL 类别报告、未计入 smaps 的 GPU 私有分配，它不一定有 DMA-BUF identity。inode 是 DMA-BUF 的内核对象标识，exporter 是创建并导出该 DMA-BUF 的驱动或子系统。
+memtrack HAL 是厂商实现的设备内存核算接口，`dumpsys meminfo` 会使用其数据。`/proc/<pid>/smaps` 是按进程内存映射列出核算信息的内核接口，PSS（Proportional Set Size）把共享内存按引用者比例分摊。我们说的 GPU private，指厂商 memtrack 按 GL 类别报告、未计入 smaps 的 GPU 私有分配，它不一定有 DMA-BUF identity。后文还会用到两个词：inode 是 DMA-BUF 的内核对象标识，exporter 是创建并导出该 DMA-BUF 的驱动或子系统。
 
-`IMemtrack.aidl`（memtrack 的稳定 AIDL 接口定义）对核算口径有明确约束：
+`IMemtrack.aidl`（memtrack 的稳定 AIDL 接口定义）对核算规则有明确约束：
 
 - `MemtrackType::GRAPHICS` 与 `FLAG_SMAPS_UNACCOUNTED` 应报告 CPU-mapped 与 GPU-mapped DMA-BUF 的 PSS，并去掉两组之间的重叠；
 - `MemtrackType::GL` 与 `FLAG_SMAPS_UNACCOUNTED` 应报告指定 PID 下未计入 `/proc/<pid>/smaps` 的 GPU private allocation；
-- PID 0 的 GL 查询应返回全局 GPU-private memory；PID 0 配合其他 type 应返回 0；
+- PID 0 的 GL 查询应返回全局 GPU-private memory。PID 0 配合其他 type 应返回 0；
 - 同一块内存至多计入一个 memtrack type。
 
-GpuMem、memtrack 与 DMA-BUF 统计的数字因此本就不要求相等：它们覆盖的对象、共享内存分摊方式和去重规则各不相同。所以严谨的表述是“多种口径同时增长”或“某口径没有同步回落”；逐字节守恒，这三套数字本来就给不出来。
+GpuMem、memtrack 与 DMA-BUF 三套统计覆盖的对象、共享内存分摊方式和去重规则各不相同，所以这些数字本就不要求相等。严谨的表述是“多套统计数字同时增长”或“某一套没有同步回落”。逐字节守恒，这三套数字本来就给不出来。
 
 
-`dmabuf_dump` 来自 `system/memory/libmeminfo`。在 6.18 及更新内核上，VTS（Vendor Test Suite，供应商接口测试） 要求 DMA-BUF BPF iterator 可用；iterator 是由 BPF 实现的内核对象遍历接口。
+`dmabuf_dump` 来自 `system/memory/libmeminfo`。在 6.18 及更新内核上，VTS（Vendor Test Suite，供应商接口测试）要求 DMA-BUF BPF iterator 可用；iterator 是由 BPF 实现的内核对象遍历接口。
 
 较早内核还可能通过 `CONFIG_DMABUF_SYSFS_STATS` 提供 per-buffer（逐 buffer）统计。这个 BPF iterator 与 GpuMem 的 `gpu_mem_total_map` 是两套独立机制。
 
@@ -751,6 +753,8 @@ adb shell dumpsys SurfaceFlinger
 
 ### 各组件的职责分工
 
+把上面几节的内容收拢一下，各组件的分工如下：
+
 - `GpuService / GpuMem`：读取驱动上报的全局与进程 GPU 内存总量，不拥有这些 allocation（内存分配对象）。
 - `GpuMemTracer / Perfetto ftrace`：提供 trace 起始值和会话内更新，用于观察时间变化。
 - `GpuStats / statsd`：保存驱动加载、失败、耗时和图形功能使用信息；pull 后相应累计值清空。
@@ -765,21 +769,21 @@ adb shell dumpsys SurfaceFlinger
 
 #### GpuMem 初始化失败
 
-初始化失败可能发生在 pinned program 获取、tracepoint attach 或 map 打开阶段。attach 会在约 30 秒内重试；超时后该 GpuMem 实例就此放弃，后台没有无限重试，GpuMemTracer 看到 `isInitialized() == false`，也不注册数据源。
+初始化失败可能发生在 pinned program 获取、tracepoint attach 或 map 打开阶段。attach 会在约 30 秒内重试。超时后该 GpuMem 实例就此放弃，后台没有无限重试，GpuMemTracer 看到 `isInitialized() == false`，也不注册数据源。
 
-设备晚加载驱动时，要结合 logcat（Android 系统日志）、tracefs（内核追踪文件系统） event 与 pinned object 状态判断具体停在哪一步。
+设备晚加载驱动时，我们得结合 logcat（Android 系统日志）、tracefs（内核追踪文件系统） event 与 pinned object 状态判断具体停在哪一步。
 
 #### map 为空
 
-空 map 可能表示当前没有非零 entry，也可能表示驱动没有实现或没有完整发出 tracepoint。内核头文件只定义 ABI，厂商 GPU 驱动是否在 allocate、free、import、unimport 后准确上报，需要查看对应驱动源码或真机验证。
+空 map 可能表示当前没有非零 entry，也可能表示驱动没有实现或没有完整发出 tracepoint。内核头文件只定义 ABI，厂商 GPU 驱动是否在 allocate、free、import、unimport 后准确上报，我们要查看对应驱动源码或真机验证。
 
 #### Perfetto 只有起始快照
 
-若配置只启用 `android.gpu.memory`，只有启动遍历符合预期。若同时启用 ftrace 后仍没有变化，应确认 tracefs 中存在 `gpu_mem/gpu_mem_total`，并检查场景期间驱动是否发出事件。
+若配置只启用 `android.gpu.memory`，只有启动遍历符合预期。若同时启用 ftrace 后仍没有变化，我们应确认 tracefs 中存在 `gpu_mem/gpu_mem_total`，并检查场景期间驱动是否发出事件。
 
 #### 数值不一致
 
-GpuMem、memtrack 和 DMA-BUF 的口径不同；我们先按各自定义解释，再判断差异是否异常。GPU private allocation 可能没有 DMA-BUF identity，共享 DMA-BUF 又会按 PSS 分摊。手头没有厂商实现证据时，差异就先记为待验证项。
+GpuMem、memtrack 和 DMA-BUF 的核算方式不同，我们先按各自的定义解释，再判断差异是否异常。GPU private allocation 可能没有 DMA-BUF identity，共享 DMA-BUF 又会按 PSS 分摊。手头没有厂商实现方面的依据时，差异就先记为待验证项。
 
 #### 可发布的结论
 
@@ -789,10 +793,10 @@ GpuMem、memtrack 和 DMA-BUF 的口径不同；我们先按各自定义解释�
 - pid 0 代表全局总量，size 0 会删除 entry；
 - `android.gpu.memory` 负责 Perfetto 初始值，ftrace 负责后续变化；
 - GpuStats 不保存 GPU 内存字节，statsd pull 会清空相应累计值；
-- memtrack、DMA-BUF 与 GpuMem 使用不同核算口径；
+- memtrack、DMA-BUF 与 GpuMem 使用不同的核算方式；
 - Android 17 SurfaceFlinger 没有 `--bufferstats` dump 选项。
 
-厂商 tracepoint 是否完整上报、设备权限是否满足、Perfetto UI 怎样展示、HAL 对账是否准确以及缓存何时回收，这些都要以实机证据为准。
+厂商 tracepoint 是否完整上报、设备权限是否满足、Perfetto UI 怎样展示、HAL 对账是否准确以及缓存何时回收，这些都要以实机结果为准。
 
 
 ## 参考资料
