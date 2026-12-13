@@ -12,7 +12,7 @@
   --content-max-width: 1240px !important;
   --prch-measure: 100% !important;
   --prch-measure-wide: 100% !important;
-  --sidebar-target-width: 340px !important;
+  --sidebar-target-width: 340px;
   --prch-line: 1.75 !important;
 }
 
