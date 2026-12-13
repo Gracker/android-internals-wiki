@@ -64,15 +64,15 @@ Android 广播是一种受系统策略调度的事件分发机制。调用 `send
 
 > 源码基线：AOSP `android-17.0.0_r1`。
 
-早期 Android 示意图里“前台一条队列、后台一条队列”的结构，在 Android 17 上已经找不到了，第一节会专门说明。理解广播性能，可以从三个层次入手：`BroadcastRecord` 记录一次发送和它的接收者，`BroadcastProcessQueue` 记录每个目标进程的待投递项，进程调度槽决定同一时刻有多少个进程队列在投递。
+早期 Android 示意图里“前台一条队列、后台一条队列”的结构，在 Android 17 上已经找不到了，第一节会专门说明。理解广播性能，我们可以从三个层次入手：`BroadcastRecord` 记录一次发送和它的接收者，`BroadcastProcessQueue` 记录每个目标进程的待投递项，进程调度槽决定同一时刻有多少个进程队列在投递。
 
-本章按这个顺序展开：第二节讲这三层结构，第三节跟一遍从 `sendBroadcast()` 到 `onReceive()` 的调用路径，第四到第六节分别讲优先级与顺序、cached 进程的延迟和广播 ANR 计时，第七到第十节给应用侧取舍、排查手段、版本差异和源码锚点。
+本章按这个顺序展开：第二节讲这三层结构，第三节跟一遍从 `sendBroadcast()` 到 `onReceive()` 的调用路径，第四到第六节分别讲优先级与顺序、cached 进程的延迟和广播 ANR 计时。第七到第十节分别是应用侧取舍、排查手段、版本差异和源码位置。
 
 ## 一、Android 17 只有一个 BroadcastQueue 实例
 
 ### 1.1 前台与后台：两套超时参数，一条队列
 
-我们从一个容易搞错的地方说起。API 37 的 `ActivityManagerService` 只持有一个 `mBroadcastQueue`；`ActivityManagerService.Injector.getBroadcastQueue()` 创建的是两个 `BroadcastConstants`：
+我们从一个容易搞错的地方说起。`ActivityManagerService` 只持有一个 `mBroadcastQueue`；`ActivityManagerService.Injector.getBroadcastQueue()` 创建的是两个 `BroadcastConstants`：
 
 - `foreConstants.TIMEOUT = BROADCAST_FG_TIMEOUT`；
 - `backConstants.TIMEOUT = BROADCAST_BG_TIMEOUT`；
@@ -89,11 +89,11 @@ Android 广播是一种受系统策略调度的事件分发机制。调用 `send
 
 这两个值是源码基准值，还能通过 `Settings.Global.BROADCAST_FG_CONSTANTS` 和 `BROADCAST_BG_CONSTANTS` 中的 `bcast_timeout` 覆盖，10 秒/60 秒只是起点，实际取值以设置为准。
 
-### 1.2 API 37 的实现类 `BroadcastQueueImpl`
+### 1.2 队列实现类 `BroadcastQueueImpl`
 
-Android 17 的源码标签里已经找不到 `BroadcastQueueModernImpl.java`，队列实现只剩 `BroadcastQueueImpl` 一个类。类注释直接说明：广播按目标进程分发，每个进程由一个 `BroadcastProcessQueue` 表示。
+`BroadcastQueueModernImpl.java` 已经不在源码树里，队列实现只剩 `BroadcastQueueImpl` 一个类。类注释直接说明：广播按目标进程分发，每个进程由一个 `BroadcastProcessQueue` 表示。
 
-框架内部的类名在开发分支和历史版本中发生过变化。应用可以依赖的始终是公开广播语义；设备究竟运行 Legacy 还是 Modern 模式，判断依据是当前源码里的类名，旧类名说明不了问题。
+框架内部的类名在开发分支和历史版本中发生过变化。应用可以依赖的始终是公开广播语义；设备究竟运行 Legacy 还是 Modern 模式，我们按当前源码里的类名判断，旧类名说明不了问题。
 
 ## 二、三层数据结构分别解决什么问题
 
@@ -101,7 +101,7 @@ Android 17 的源码标签里已经找不到 `BroadcastQueueModernImpl.java`，�
 
 这一节我们自上而下把三层结构过一遍。发送侧，`BroadcastController.broadcastIntentLockedTraced()` 查询在清单中声明的接收者（manifest receiver）和运行时注册接收者，把结果合成一份接收者列表，构造出 `BroadcastRecord`。
 
-一个 `BroadcastRecord` 保存发送者、Intent、广播选项、接收者列表，以及每个接收者自己的状态数组。API 37 的投递状态为：
+一个 `BroadcastRecord` 保存发送者、Intent、广播选项、接收者列表，以及每个接收者自己的状态数组。投递状态为：
 
 | 状态 | 含义 | 是否终态 |
 |---|---|---|
@@ -117,7 +117,7 @@ Android 17 的源码标签里已经找不到 `BroadcastQueueModernImpl.java`，�
 
 ### 2.2 `BroadcastProcessQueue`：同一目标进程的待投递项
 
-`BroadcastQueueImpl.enqueueBroadcastLocked()` 不会把整个 `BroadcastRecord` 只放进一条全局 FIFO 队列：它遍历接收者，以 `processName + uid` 找到目标 `BroadcastProcessQueue`，将“记录 + 接收者下标”入队。
+我们再看入队这一步。`BroadcastQueueImpl.enqueueBroadcastLocked()` 不会把整个 `BroadcastRecord` 只放进一条全局 FIFO 队列：它遍历接收者，以 `processName + uid` 找到目标 `BroadcastProcessQueue`，将“记录 + 接收者下标”入队。
 
 每个进程队列内部有三条待处理队列：
 
@@ -129,7 +129,7 @@ Android 17 的源码标签里已经找不到 `BroadcastQueueModernImpl.java`，�
 
 `Intent.java` 将 `FLAG_RECEIVER_OFFLOAD` 标记为 `@hide`，它的职责很窄：让这条记录进入 offload 调度类别。想找“允许系统延迟合并”的公开性能开关时，这个标志帮不上忙。
 
-### 2.3 `runnable`（等待获得执行槽） 与 `running`（已占用执行槽）：控制跨进程并行度
+### 2.3 `runnable`（等待获得执行槽）与 `running`（已占用执行槽）：控制跨进程并行度
 
 有待处理项的进程队列会计算最早可运行时刻 `runnableAt`，按时间排序进入 `runnable` 链表等待执行槽；`updateRunningListLocked()` 再从链表中选取队列，放进固定大小的 `running` 数组并开始投递。跨进程并行度就由这个数组控制。
 
@@ -200,7 +200,7 @@ BroadcastQueue 不等这类投递的完成回执，应用侧仍要执行 `onRece
 
 ### 4.1 `urgent` 的判定条件
 
-Android 的 `Intent` 里并没有 `PRIORITY_URGENT_APP`、`PRIORITY_NORMAL_APP` 这组广播字符串。urgent 与否由系统判定，我们直接看条件：API 37 的 `BroadcastRecord.calculateUrgent()` 在以下情况返回 `true`：
+Android 的 `Intent` 里并没有 `PRIORITY_URGENT_APP`、`PRIORITY_NORMAL_APP` 这组广播字符串。urgent 与否由系统判定，我们直接看条件：`BroadcastRecord.calculateUrgent()` 在以下情况返回 `true`：
 
 - Intent 带 `FLAG_RECEIVER_FOREGROUND`；
 - `BroadcastOptions` 将其标记为交互型（interactive）广播；
@@ -216,7 +216,7 @@ Android 的 `Intent` 里并没有 `PRIORITY_URGENT_APP`、`PRIORITY_NORMAL_APP` 
 
 ### 4.3 有序广播的接收者依赖
 
-有序广播的第 N 个接收者，要等第 N-1 个接收者到达终态或延后（deferred）状态后才能继续；无序广播的接收者没有这条依赖，可以分散到多个进程队列并行推进——不过“并行”到此为止：同时执行的进程数仍受 `running` 槽、单冷启动槽、目标进程的回调线程和 cached 策略限制。
+有序广播的第 N 个接收者，要等第 N-1 个接收者到达终态或延后（deferred）状态后才能继续。无序广播的接收者没有这条依赖，可以分散到多个进程队列并行推进。不过“并行”到此为止：同时执行的进程数仍受 `running` 槽、单冷启动槽、目标进程的回调线程和 cached 策略限制。
 
 进程队列内部按 `urgent` → `normal` → `offload` 选择下一项，同时用两个上限防止低优先级长期等待：默认连续 3 个 `urgent` 后会考虑更早入队的低优先级项，连续 10 个 `normal` 后也会考虑 `offload` 项。若低优先级项被有序广播依赖挡住，就只能等依赖解除。
 
@@ -224,11 +224,11 @@ Android 的 `Intent` 里并没有 `PRIORITY_URGENT_APP`、`PRIORITY_NORMAL_APP` 
 
 ### 5.1 Android 14 起的公开行为
 
-先看 Android 14 起定下的公开行为：应用处于 cached 状态时，系统可以延后运行时注册接收者的广播；应用重新拥有活跃组件、回到 active（有活跃组件） 状态后，系统再投递积压项，某些广播的多个实例还可能被合并。
+我们先看 Android 14 起定下的公开行为：应用处于 cached 状态时，系统可以延后运行时注册接收者的广播；应用重新拥有活跃组件、回到 active（有活跃组件）状态后，系统再投递积压项，某些广播的多个实例还可能被合并。
 
-清单接收者不走这条无限延迟路径：重要的清单广播可以让应用离开 cached 状态并启动接收进程。把“cached 进程的所有广播都要等待其他原因启动进程”当成统一规则，会直接漏掉这批投递。
+清单接收者不走这条无限延迟路径：重要的清单广播可以让应用离开 cached 状态并启动接收进程。所以把“cached 进程的所有广播都要等待其他原因启动进程”当成统一规则，会直接漏掉这批投递。
 
-### 5.2 API 37 如何计算 `runnableAt`
+### 5.2 `runnableAt` 的计算方式
 
 `BroadcastProcessQueue.updateRunnableAt()` 按队列内容和进程状态选择原因，默认调度偏移包括下表。多个条件同时满足时，以源码中先命中的分支为准；有序依赖阻塞和强制延迟需要另行检查。
 
@@ -251,7 +251,7 @@ API 34 加入的 `BroadcastOptions` 提供两组不同能力：
 - `setDeferralPolicy(DEFERRAL_POLICY_UNTIL_ACTIVE)`：允许把符合条件的运行时接收者延后到进程 active；它不适用于有序、闹钟、交互型广播和清单接收者；
 - `setDeliveryGroupPolicy(DELIVERY_GROUP_POLICY_MOST_RECENT)`：投递组（delivery group）内的待投递项只保留最近一条，旧的被跳过。
 
-对带完成回调（completion callback）的无序广播，`DEFERRAL_POLICY_UNTIL_ACTIVE` 还有一个容易误读的地方：处于 inactive / cached 进程状态的接收者不计入“回调完成前必须接收”的 eligible 集合。完成回调到达时，它覆盖的只是这个集合，这部分 cached 接收者可能还没执行。
+对带完成回调（completion callback）的无序广播，`DEFERRAL_POLICY_UNTIL_ACTIVE` 还有一处我们容易误读的地方：处于 inactive / cached 进程状态的接收者不计入“回调完成前必须接收”的 eligible 集合。完成回调到达时，它覆盖的只是这个集合，这部分 cached 接收者可能还没执行。
 
 两组能力解决的是两个维度的问题：延后策略决定何时投递，投递组决定积压项是否都要投递。没有显式投递组策略时，系统不会因为接收者在同一进程就自动合并任意广播。
 
@@ -259,9 +259,9 @@ API 34 加入的 `BroadcastOptions` 提供两组不同能力：
 
 ### 5.4 freezer 与广播队列的互动
 
-freezer 是 Android 的应用进程冻结机制。广播队列会观察进程是否可冻结，并在状态变化时重新计算 runnable / deferred 状态；若接收进程已进入 `running` 投递，系统还会更新该进程的 OOM adj 和冻结状态，保证回调能够执行。
+freezer 是 Android 的应用进程冻结机制。回到广播队列，它会观察进程是否可冻结，并在状态变化时重新计算 runnable / deferred 状态；若接收进程已进入 `running` 投递，系统还会更新该进程的 OOM adj 和冻结状态，保证回调能够执行。
 
-API 37 另有受 feature flag 控制的发送方广播延迟：可冻结的发送进程产生的广播，可以先暂存在它自己的进程队列，等进程恢复后再进入正式队列。这条发送方延迟，与接收方处于 cached 状态时的延迟投递走的是两条路径。
+源码里另有受 feature flag 控制的发送方广播延迟：可冻结的发送进程产生的广播，可以先暂存在它自己的进程队列，等进程恢复后再进入正式队列。这条发送方延迟，与接收方处于 cached 状态时的延迟投递走的是两条路径。
 
 ## 六、广播 ANR 的计时方式
 
@@ -294,6 +294,8 @@ API 37 另有受 feature flag 控制的发送方广播延迟：可冻结的发�
 
 ## 七、应用侧常见误区
 
+前面六节讲的是系统怎样调度一条广播；这一节换个角度，看应用在注册接收者、选择通信方式和处理完成回执时容易做错的选择。
+
 ### 7.1 清单接收者与动态接收者的选择
 
 清单接收者的 IntentFilter 在安装阶段就解析完，看起来便宜；真到投递时仍要查询并做权限 / 可见性检查，而且这条路径能启动尚未运行的进程。Android 8 起，多数隐式广播已限制面向 API 26+ 的应用随意静态注册。
@@ -304,7 +306,7 @@ API 37 另有受 feature flag 控制的发送方广播延迟：可冻结的发�
 
 面向 Android 14 的应用注册非纯系统广播接收者时，需要显式选择 `RECEIVER_EXPORTED` 或 `RECEIVER_NOT_EXPORTED`。`RECEIVER_NOT_EXPORTED` 限制的是可向该接收者发送广播的外部身份；它仍然注册在 `system_server` 中，仍然走广播分发路径执行。
 
-如果接收者要接收的系统广播来自 Bluetooth、telephony 这类高权限、不以 system UID 运行的框架组件，官方文档建议使用 `RECEIVER_EXPORTED`；导出后应通过权限或发送方身份校验限制未保护广播。私有 `action` 的包名前缀可减少重名，其他应用仍能构造同名 `action`，仅凭命名无法验证发送方身份。
+如果接收者要接收的系统广播来自 Bluetooth、telephony 这类高权限、不以 system UID 运行的框架组件，官方文档建议使用 `RECEIVER_EXPORTED`；导出后应通过权限或发送方身份校验限制未保护广播。私有 `action` 的包名前缀可减少重名，其他应用仍能构造同名 `action`，发送方身份仍要另行校验。
 
 `RECEIVER_NOT_EXPORTED` 收紧的是发送方身份，性能上没有附带的好处：它没有把广播自动变成进程内函数调用；省去 PackageManager 查询或 Binder IPC 这笔账，也记不到它头上。若事件只在一个进程内使用，直接回调、`Flow` 或应用自己的事件模型更简单。
 
@@ -354,7 +356,7 @@ adb shell cmd activity get-broadcast-constant bcast_timeout
 
 API 37 定义了 `broadcasts` Perfetto SDK 分类。启用相关 v3 跟踪功能后，每个接收者完成时可产生名为 `broadcast_delivered` 的瞬时事件（instant event），并附带结构化字段：
 
-- 发送方 / 接收方 UID、PID（进程 ID） 和进程状态；
+- 发送方 / 接收方 UID、PID（进程 ID）和进程状态；
 - `action`、接收者类型；
 - cold（需要启动）/ warm（进程已存在）启动类型；
 - `dispatch_delay_ms`、`receive_delay_ms`、`finish_delay_ms`；
