@@ -132,7 +132,7 @@ consolidated_from:
 
 ## 一张时间表先抓住主线
 
-先把这条时间线拉直，后面各节再逐层展开：
+我们先把这条时间线拉直，后面各节再逐层展开：
 
 | 版本 | 主要架构变化 | 分析问题时的影响 |
 |---|---|---|
@@ -150,7 +150,7 @@ Material You 是 Android 12 在产品与界面上的重要变化；本表关注�
 
 ## 从 Treble 到 GKI：更新边界的分层变化
 
-Android 的模块化分别处理应用接口、framework/vendor 接口和内核模块接口。下图按兼容双方列出边界，并单列启动关系：
+Android 的模块化分别处理应用接口、framework/vendor 接口和内核模块接口。下图按兼容双方列出接口约束，并单列启动关系：
 
 ```text
 应用 <--> Android 平台                   SDK API
@@ -163,7 +163,7 @@ Boot firmware / 可选 GBL --> 加载内核
 SDK API 约束应用与平台，厂商接口（VINTF）约束系统框架与厂商实现，KMI 约束通用内核镜像（Generic Kernel Image，GKI）与厂商内核模块。三者的接口对象和版本范围各不相同，所以兼容要逐层核对：一层过关，说明不了其他层也匹配。
 
 <!-- gracker-diagram: ch01-02-update-contracts -->
-![Android 独立更新的三条兼容边界](../../assets/diagrams/ch01/ch01-02-update-contracts.png)
+![Android 独立更新的三条兼容接口](../../assets/diagrams/ch01/ch01-02-update-contracts.png)
 
 图：SDK API、VINTF 和 KMI 分别约束不同组合。Mainline 为部分模块提供独立更新路径，VNDK 的废弃也没有移除所有原生库隔离机制。
 
@@ -171,7 +171,7 @@ SDK API 约束应用与平台，厂商接口（VINTF）约束系统框架与厂�
 
 Treble 在 Android 8.0 把系统框架（framework）和厂商（vendor）实现拆进明确的分区。新版 system 想搭配旧版 vendor 单独升级，前提是双方都满足声明的兼容契约；契约成立，升级才能减少同步修改。
 
-VINTF 用清单（manifest）声明提供的能力，用兼容性矩阵声明需求，匹配在两个方向上各做一次：设备清单声明本机的 HAL 及版本，与框架兼容性矩阵（FCM）匹配；框架清单声明框架服务，再与设备兼容性矩阵中 vendor 映像的需求匹配。OTA 要同时协调这两组关系，启动与兼容性测试也按同样的匹配规则检查实际组合，参见 [VINTF 对象设计](https://source.android.com/docs/core/architecture/vintf)。
+VINTF 用清单（manifest）声明提供的能力，用兼容性矩阵声明需求，匹配在两个方向上各做一次：设备清单声明本机的 HAL 及版本，与框架兼容性矩阵（FCM）匹配。框架清单则声明框架服务，再与设备兼容性矩阵中 vendor 映像的需求匹配。OTA 要同时协调这两组关系，启动与兼容性测试也按同样的匹配规则检查实际组合，参见 [VINTF 对象设计](https://source.android.com/docs/core/architecture/vintf)。
 
 Android 8.0 初期的跨分区 HAL 主要用硬件接口定义语言（HIDL）描述。HIDL 从 Android 13 起已废弃，有对应 AIDL 接口的新 HAL 应使用带 VINTF 稳定性的 AIDL；既有 HIDL HAL 仍受支持，接口版本须满足目标 FCM，所以读 trace 前要先确认接口类型，参见 [HAL 概览](https://source.android.com/docs/core/architecture/hal)。
 
@@ -189,7 +189,7 @@ Treble 还要解决原生 ABI 的可见性：厂商原生开发套件（VNDK）�
 
 Android 15 起废弃 VNDK：在以 Android 15 构建的 `vendor`/`product` 分区上，原来的 VNDK 库与分区可用的其他库一样安装；VNDK APEX、相关版本属性和厂商快照（vendor snapshot）等机制被移除或缩减。用于兼容旧版 vendor 映像的早期 VNDK APEX 仍可能存在，向 vendor 提供稳定底层原生接口的 LL-NDK 也不在这次废弃范围内。
 
-原生代码的隔离如今仍靠分区边界、稳定 AIDL/HIDL、链接器命名空间、LL-NDK 和构建依赖检查共同维持。我们排查库加载问题时，以设备实际的 `ld.config.txt`、APEX 列表和已加载 `.so` 路径为准；至于依赖是否进了 Vendor APEX，同样看这台设备的实际情况。
+原生代码的隔离如今仍靠分区划分、稳定 AIDL/HIDL、链接器命名空间、LL-NDK 和构建依赖检查共同维持。我们排查库加载问题时，以设备实际的 `ld.config.txt`、APEX 列表和已加载 `.so` 路径为准；至于依赖是否进了 Vendor APEX，同样看这台设备的实际情况。
 
 ### Mainline 与 APEX
 
@@ -205,7 +205,7 @@ GKI 把通用内核主体和设备相关模块分开；KMI 规定 GKI 向厂商�
 
 稳定的 KMI 管的是同一代际内的接口兼容。不同 GKI 内核或 KMI 代际之间不承诺模块兼容，厂商模块、设备树、启动配置和厂商功能仍需匹配；同一个 Android 平台还可能同时支持多个历史 ACK 分支。
 
-Android 17 的新内核基线是 `android17-6.18`，本书固定使用 `android17-6.18-2026-06_r6` 这份源码。[官方兼容表](https://source.android.com/docs/core/architecture/kernel/android-common#compatibility-matrix) 同时列出 Android 17 可支持的若干较早 GKI 分支，但已注明 `android13-5.10` 与 `android12-5.10` 从 Android 17 QPR1 起不再受支持。看到 Android 17 用户空间时，要单独确认内核分支和系统的 QPR 版本；只按大版本判断，会漏掉兼容表里仍在支持期内的旧分支。
+Android 17 的新内核基线是 `android17-6.18`，本书固定使用 `android17-6.18-2026-06_r6` 这份源码。[官方兼容表](https://source.android.com/docs/core/architecture/kernel/android-common#compatibility-matrix) 同时列出 Android 17 可支持的若干较早 GKI 分支，但已注明 `android13-5.10` 与 `android12-5.10` 从 Android 17 QPR1 起不再受支持。看到 Android 17 用户空间时，我们要单独确认内核分支和系统的 QPR 版本；只按大版本判断，会漏掉兼容表里仍在支持期内的旧分支。
 
 ### Android 16 的 GBL
 
@@ -225,7 +225,7 @@ Android 4.4 中，ART 是可选运行时，Dalvik 仍是常见默认路径。ART
 
 ### Android 5.0 到 6.0：以安装期 AOT 为主
 
-Android 5.0 用 ART 取代 Dalvik 成为平台运行时，并正式支持 64 位 ABI。这个阶段 ART 主要通过 `dex2oat` 做安装期 AOT 编译，产物由几个因素共同决定：编译过滤器（compiler filter）控制编译范围和优化级别，系统应用会被预编译，类加载上下文限定类加载时能看到哪些代码和依赖，设备配置也会改变结果。所以要判断一个包的实际状态，直接查它的编译状态，比凭版本印象推测可靠。
+Android 5.0 用 ART 取代 Dalvik 成为平台运行时，并正式支持 64 位 ABI。这个阶段 ART 主要通过 `dex2oat` 做安装期 AOT 编译，产物由几个因素共同决定：编译过滤器（compiler filter）控制编译范围和优化级别，系统应用会被预编译。此外，类加载上下文限定类加载时能看到哪些代码和依赖，设备配置也会改变结果。所以我们要判断一个包的实际状态，直接查它的编译状态，比凭版本印象推测可靠。
 
 64 位带来的是更多通用寄存器和新的 ABI；与此同时，指针、对象或原生数据结构可能变大，性能结果取决于代码、编译器和内存访问模式。64 位设备上的 Zygote 形态同样由产品配置决定：`zygote64`、`zygote64_32`、`zygote32_64` 等配置决定主、辅 Zygote 的位数，init 服务名仍常见 `zygote` 与 `zygote_secondary`。一台设备上到底有几个 Zygote，以它的产品配置为准。
 
@@ -322,7 +322,7 @@ API 37 扩展了 `ProfilingTrigger`，新增或公开一批触发类型，覆盖
 
 统计不会跨设备重启保留，任务成功完成或取消时也会清空，出现异常等待时应及时查询。`android-17.0.0_r1` 中的 `JobSchedulerService` 按调用 UID、命名空间和 `jobId` 查找任务，找不到时抛出 `IllegalArgumentException`；查询要走调度该任务的 `JobScheduler` 实例，抛异常时先核对 UID、命名空间和 `jobId`，任务已开始执行并不说明参数有误，见 [查询实现](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/apex/jobscheduler/service/java/com/android/server/job/JobSchedulerService.java#2292)。
 
-这个接口适合回答“哪类约束长期阻止任务运行”；要还原过程，再结合 API 36 引入的 `getPendingJobReasonsHistory()`、`JobParameters.getStopReason()` 和用于识别重复执行的业务日志。历史记录也会被截断且不跨重启保留，采集端需要及时保存，参见 [JobScheduler 接口说明](https://developer.android.com/reference/android/app/job/JobScheduler#getPendingJobReasonStats(int))。
+这个接口适合回答“哪类约束长期阻止任务运行”；要还原过程，我们再结合 API 36 引入的 `getPendingJobReasonsHistory()`、`JobParameters.getStopReason()` 和用于识别重复执行的业务日志。历史记录也会被截断且不跨重启保留，采集端需要及时保存，参见 [JobScheduler 接口说明](https://developer.android.com/reference/android/app/job/JobScheduler#getPendingJobReasonStats(int))。
 
 `android-17.0.0_r1` 源码里，部分新增接口和触发器仍由功能开关系统 `aconfig` 和 `@FlaggedApi` 注解管理。应用侧以最终的 API 37 SDK、设备构建和接口可用性为准；预览版或单一产品上的开关状态，只代表那一台设备。
 
@@ -336,7 +336,14 @@ API 37 扩展了 `ProfilingTrigger`，新增或公开一批触发类型，覆盖
 - Android 动态性能框架（ADPF）的 `PerformanceHintManager` 让应用报告工作时长目标，由系统和设备实现选择资源策略；
 - ACK 6.18 的 EEVDF 公平任务选择算法、CPU 利用率上下限（uclamp）、CPU 集合（cpuset）与任务配置（task profile）仍是内核和系统策略机制，也不是 Android 17 新增的通用机器学习调度 API。
 
-如果设备厂商（OEM）的产品确有预测式调度扩展，结论至少要包含：组件或包名；模型输入与控制输出；进入任务配置、uclamp 或其他执行机制的调用链；在固定构建指纹下采集的对照跟踪数据。只有营销名称、版本号或一组没有原始数据的百分比，还证明不了平台存在统一调度器。
+如果设备厂商（OEM）的产品确有预测式调度扩展，我们的结论至少要包含：
+
+- 组件或包名；
+- 模型输入与控制输出；
+- 进入任务配置、uclamp 或其他执行机制的调用链；
+- 在固定构建指纹下采集的对照跟踪数据。
+
+只有营销名称、版本号或一组没有原始数据的百分比，还证明不了平台存在统一调度器。
 
 ## 隐私与后台限制也会改变性能工具
 
@@ -350,6 +357,8 @@ Android 11 对以 API 30 及以上为目标的应用限制包可见性。`Packag
 
 ### 后台执行时间线
 
+下表按时间顺序列出各版本的后台约束和对设计的影响。
+
 | 版本 | 主要约束 | 设计影响 |
 |---|---|---|
 | Android 8.0 | 默认对目标 API 26 及以上应用限制后台 Service 和 Manifest 隐式广播；部分限制也可由用户为旧目标版本应用启用 | 持久延迟工作迁移到 `JobScheduler`/`WorkManager`，并检查广播与服务的例外条件 |
@@ -358,7 +367,7 @@ Android 11 对以 API 30 及以上为目标的应用限制包可见性。`Packag
 | Android 15 | 目标 API 35 及以上应用在后台运行的 `dataSync`、`mediaProcessing` 前台服务受时间配额约束 | 长任务需要保存进度并处理超时（timeout）回调 |
 | Android 16 | `JobScheduler` 普通任务和加急任务的运行时配额调整适用于所有目标 SDK 版本 | 不把前台服务当作任务配额豁免手段 |
 
-`WorkManager` 适合需要持久调度且允许系统选择执行时机的任务。音频播放、导航、用户发起的数据传输、精确闹钟和短暂进程内任务，各有自己的 API 与政策边界，选型时按任务类型对号入座。
+`WorkManager` 适合需要持久调度且允许系统选择执行时机的任务。音频播放、导航、用户发起的数据传输、精确闹钟和短暂进程内任务，各有自己的 API 与政策限制，我们选型时按任务类型对号入座。
 
 ## 诊断时怎样识别实际的版本变量
 
@@ -401,4 +410,4 @@ Android 17 支持多个历史 GKI 分支。`android17-6.18` 是当前新基线�
 
 这些职责分别由 `JobScheduler`/App Standby、ActivityManagerService（AMS）/`OomAdjuster`、ADPF 和内核调度器承担。除非目标设备能给出明确的 OEM 组件和控制链路，否则应把这类说法记录为待验证的产品假设。
 
-分析版本演进时，要把“平台发布了什么”“设备启用了什么”“应用因目标 SDK 版本得到了什么行为”分开。这三层对得上之后，才能用版本差异解释性能现象。
+分析版本演进时，我们要把“平台发布了什么”“设备启用了什么”“应用因目标 SDK 版本得到了什么行为”分开。这三层对得上之后，才能用版本差异解释性能现象。
