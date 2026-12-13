@@ -115,7 +115,7 @@ Vulkan 管线创建和着色器编译，可能在首次使用或状态组合变�
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`；Flutter 3.44.7。
 
-实现结论固定到上述平台与 Flutter 3.44.7；2026-10-25 所读 Flutter 官网部分页面已标为 3.47，不能据滚动更新的文档重标旧引擎行为。实际应用还要记录引擎构建开关，例如是否为 `SLIMPELLER`。
+实现结论固定到上述平台与 Flutter 3.44.7。2026-10-25 所读 Flutter 官网部分页面已标为 3.47，这些滚动更新的文档我们只作参考，旧引擎行为仍按 3.44.7 的实现来描述。实际应用还要记录引擎构建开关，例如是否为 `SLIMPELLER`。
 
 本文回答四个问题：
 
@@ -139,7 +139,7 @@ Vulkan 管线创建和着色器编译，可能在首次使用或状态组合变�
 同一个 APK 里也可能同时存在多条路径：Activity 的控件由 HWUI 绘制，`SurfaceView` 内的游戏画面由原生 Vulkan 绘制，视频再由独立的缓冲生产者提交。所以我们排查的第一步，是定位发生慢帧的 `Surface` 和进程线程，然后再谈这条路径内部的机制。
 
 
-#### 1. HWUI 仍使用 Ganesh
+#### 1. HWUI 的 Ganesh 上下文
 
 `android-17.0.0_r1` 的 `Properties.h` 只声明了 `SkiaGL`、`SkiaVulkan` 和 `SkiaCpu` 三种 HWUI 渲染管线；`VulkanManager::createContext()` 返回的是 `GrDirectContexts::MakeVulkan(...)`，`GrDirectContext` 属于 Skia Ganesh。下面这段源码摘录用来确认 HWUI 的后端类型，应用 API 的用法在这里不展开。
 
@@ -233,7 +233,7 @@ SurfaceFlinger / display:                                                     la
 标准 UI 应用可以从以下几个方面减少首次使用成本：
 
 - `RuntimeShader` 源码保持稳定，把可变化参数放在 `uniform` 变量中；
-- 重用稳定的 `RuntimeShader` 程序、`Shader` 和 `Paint`。同一 `RenderEffect` 可在效果及输入不变时复用；但 `createRuntimeShaderEffect()` 会捕获当时的 shader builder 状态，修改原 RuntimeShader 的 uniform 不会自动更新已经创建的旧效果，需据新状态重建并重新设置效果；
+- 重用稳定的 `RuntimeShader` 程序、`Shader` 和 `Paint`。同一 `RenderEffect` 可在效果及输入不变时复用。但 `createRuntimeShaderEffect()` 会捕获当时的 shader builder 状态，修改原 RuntimeShader 的 uniform 不会自动更新已经创建的旧效果，需据新状态重建并重新设置效果；
 - 避免在一次关键点击里同时出现大量此前未渲染的效果、字体、图片格式和图层组合；
 - 对必须首用的复杂效果，用目标设备上的真实用户操作衡量是否需要提前初始化；
 - 让图片解码尺寸、色彩格式和实际显示需求一致，减少不必要的上传与内存带宽；
@@ -242,16 +242,16 @@ SurfaceFlinger / display:                                                     la
 <!-- gracker-diagram: a246-09-runtime-effect-state-snapshot -->
 ![RuntimeShader程序复用与RenderEffect状态快照](../../assets/diagrams/ch22/a246-09-runtime-effect-state-snapshot.png)
 
-图：程序稳定不代表旧RenderEffect会跟随新uniform；效果和输入不变时才可直接复用旧实例。
+图：程序稳定后，旧RenderEffect保留的是创建时的状态快照，要跟随新uniform就得重建；效果和输入不变时才可直接复用旧实例。
 
-“在冷启动首帧前绘制不可见的 1×1 View”这条路并不可靠：不可见节点可能根本不进入绘制，1×1 目标也可能产生不同的裁剪区域（clip）、渲染目标（render target）或图层状态；就算触发了某些编译，额外工作也被塞进了启动关键路径。
+“在冷启动首帧前绘制不可见的 1×1 View”这条路并不可靠：不可见节点可能根本不进入绘制，1×1 目标也可能产生不同的裁剪区域（clip）、渲染目标（render target）或图层状态。就算触发了某些编译，额外工作也被塞进了启动关键路径。
 
-若业务需要预热，应使用与线上相同的页面、尺寸、颜色空间和效果组合，放在用户可接受的非关键阶段，并用 Macrobenchmark 证明首个关键操作改善且启动没有退化；标准 HWUI 也没有公开 API 会保证“预热完成了全部目标管线”。
+若业务需要预热，应使用与线上相同的页面、尺寸、颜色空间和效果组合，放在用户可接受的非关键阶段，并用 Macrobenchmark 证明首个关键操作改善且启动没有退化。标准 HWUI 也没有公开 API 会保证“预热完成了全部目标管线”。
 
 
 #### 3. Baseline Profile 的覆盖范围
 
-Baseline Profile（基准配置文件）改善的是ART 管理的应用 DEX 方法（主要由 Java/Kotlin 产生）的编译和执行状态；它不编译 C/C++ 原生机器码；厂商 GPU 指令不在它的覆盖范围内，它也替代不了 Skia 或 Vulkan 管线缓存。一次优化同时加入 Baseline Profile 和页面预热后，我们要分别验证 CPU 方法执行与图形首次使用成本，避免把收益归错原因。
+Baseline Profile（基准配置文件）改善的是 ART 管理的应用 DEX 方法（主要由 Java/Kotlin 产生）的编译和执行状态。C/C++ 原生机器码、厂商 GPU 指令，以及 Skia 或 Vulkan 管线缓存，都在它的覆盖范围之外。一次优化同时加入 Baseline Profile 和页面预热后，我们要分别验证 CPU 方法执行与图形首次使用成本，避免把收益归错原因。
 
 
 #### 4. `FrameMetrics.GPU_DURATION` 的含义
@@ -312,7 +312,7 @@ class WindowFrameMetricsCollector(
 
 监听器注册在 `Window` 上，参数类型是 `android.view.FrameMetrics`。代码只上报可用值，并保留回调丢失数量。线上阈值应来自同一设备组、刷新率和用户操作的分布，固定的 15 ms 推断不出管线编译。
 
-此 collector 在主线程启动/关闭且只用一次；close-before-start 不会遗留线程。`onGpuDuration` 在 worker 上执行，应轻量且线程安全；已进入业务回调的调用可能与 close 重叠，owner 若需要“全部回调已结束”语义还需另行串行化，不能阻塞主线程去等待反过来依赖主线程的 worker。
+此 collector 在主线程启动/关闭且只用一次；close-before-start 不会遗留线程。`onGpuDuration` 在 worker 上执行，应轻量且线程安全。已进入业务回调的调用可能与 close 重叠，owner 若需要“全部回调已结束”语义还需另行串行化，主线程这边别阻塞着去等反过来依赖主线程的 worker。
 
 <!-- gracker-diagram: a246-12-frame-metrics-owner-lifecycle -->
 ![窗口GPU指标采集的单次生命周期](../../assets/diagrams/ch22/a246-12-frame-metrics-owner-lifecycle.png)
@@ -352,7 +352,7 @@ mGetDeviceQueue(mDevice, mGraphicsQueueIndex, 1, &mAHBUploadQueue);
 
 两个队列的价值在于隔离提交状态，并减少相互等待的机会。最终能否并行、内存带宽是否竞争、上传是否延迟渲染，我们仍要在目标设备上查看 GPU 阶段和 fence。
 
-### 五、Graphite `PipelineManager` 的准确边界
+### 五、Graphite `PipelineManager` 的实际行为
 
 #### 1. `PipelineCreationTask` 先处理重复请求
 
@@ -365,7 +365,7 @@ mGetDeviceQueue(mDevice, mGraphicsQueueIndex, 1, &mAHBUploadQueue);
 这个设计避免了并发请求为同一个键重复创建管线。`SkSpinlock` 只保护正在执行的任务表及其短临界区，把它当成管线编译队列，或认为“先到的请求优先级更高”，都是在读它没有提供的语义。
 
 
-#### 2. Android 17 标签中的 Vulkan 基础实现是同步调用
+#### 2. Android 17 标签中 Vulkan 基础实现的调用方式
 
 `PipelineCreationTask.h` 把任务描述为“可能交给线程的工作单元”，这个“可能”要按字面理解：`PipelineManager::startPipelineCreationTask()` 在当前实现中直接调用 `SharedContext::findOrCreateGraphicsPipeline()`，完成后设置 `fCompleted`；`resolveHandle()` 也明确说明，非线程版本在执行到这里之前就已经完成了任务。
 
@@ -382,7 +382,7 @@ mGetDeviceQueue(mDevice, mGraphicsQueueIndex, 1, &mAHBUploadQueue);
 
 图：“task”命名不保证异步；对应后端与执行器的具体实现决定调用线程。
 
-#### 3. Graphite 跟踪名称不能套到 HWUI
+#### 3. Graphite 跟踪名称与 HWUI 的关系
 
 该标签中的 Graphite Vulkan 源码使用 `skia.shaders` 跟踪类别，并包含下列已核对的区间名称：
 
@@ -428,7 +428,7 @@ Graphite 的 Vulkan 实现仍提供了一种可参考的控制方式：设备支
 <!-- gracker-diagram: a246-18-native-pipeline-state-machine -->
 ![原生管线任务状态与前台行为](../../assets/diagrams/ch22/a246-18-native-pipeline-state-machine.png)
 
-图：Queued/Compiling期间使用兼容降级或延后对象；创建失败不能一概当作缓存未命中。
+图：Queued/Compiling期间使用兼容降级或延后对象；创建失败要按VkResult逐项处理，一概当成缓存未命中会掩盖真实问题。
 
 编译线程数量也没有通用答案：过多线程会争用 CPU、驱动内部锁和管线缓存。我们应在代表设备上比较 1、2、4 个编译线程的总完成时间、关键线程调度和峰值内存，再决定上限。
 
@@ -468,7 +468,7 @@ VkResult tryCreateCachedGraphicsPipeline(
 
 调用期间，`baseInfo` 引用的所有数组和 `pNext` 结构必须保持有效。返回 `VK_SUCCESS` 时可发布管线；返回 `VK_PIPELINE_COMPILE_REQUIRED` 时，应把对应键交给编译线程，并让它用不带该标志的创建信息执行允许编译的调用。其他错误要按 `VkResult` 逐项处理，一概当成缓存未命中（cache miss）会掩盖真实问题。
 
-示例假定 feature 已启用、输出指针非空且只处理传统 `flags` 配方，需包含 `<stdexcept>`，并使用定义 flags2 / pipeline-binary 类型的现代 Vulkan headers。`VkPipelineCreateFlags2CreateInfo` 存在时，旧 `baseInfo.flags` 会被忽略；生产版应从不可变配方重建整条 pNext 链，在真正生效的 flags2 中设置对应位。pipeline-binary 创建也有独立约束，不能照搬本例。此处拒绝这两类输入并抛出参数错误，不把它们伪装成缓存未命中。
+示例假定 feature 已启用、输出指针非空且只处理传统 `flags` 配方，需包含 `<stdexcept>`，并使用定义 flags2 / pipeline-binary 类型的现代 Vulkan headers。`VkPipelineCreateFlags2CreateInfo` 存在时，旧 `baseInfo.flags` 会被忽略；生产版应从不可变配方重建整条 pNext 链，在真正生效的 flags2 中设置对应位。pipeline-binary 创建也有独立约束，要按它自己的约束另行处理。此处拒绝这两类输入并抛出参数错误，这样它们就不会被误当成缓存未命中。
 
 
 这个标志只挡住当前调用里的昂贵编译，后台任务和降级管线都要应用自己安排。降级管线必须与渲染过程、管线布局、描述符绑定和资源格式兼容；兼容条件满足不了时就延后绘制，绑定一条错误管线只会更糟。
@@ -555,7 +555,7 @@ bool isCompatiblePipelineCache(
 
 这里暂停编译线程，主要是为了得到与当前引擎版本一致、便于复现的快照，并避免与缓存或设备销毁过程交错。若使用外部同步缓存，即设置了 `VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT`，还必须满足对应的主机端同步要求。
 
-`VK_INCOMPLETE` 不等于返回数据损坏：规范允许已写出的有效缓存子集作为后续 `pInitialData`，应按返回的实际 `pDataSize` 处理；空间连文件头都容不下时可写出 0 字节。选择重试还是接受部分缓存是工程策略，不能把未填满的分配容量一起保存。
+`VK_INCOMPLETE` 与返回数据损坏是两回事：规范允许已写出的有效缓存子集作为后续 `pInitialData`，应按返回的实际 `pDataSize` 处理；空间连文件头都容不下时可写出 0 字节。选择重试还是接受部分缓存是工程策略，保存时只取实际填满的部分，未填满的分配容量不要一起写进去。
 
 
 不要在每一帧写缓存。适合的时机包括加载阶段结束、累计产生新管线后的受控后台时点，以及正常退出流程中仍有足够生命周期时。Android 进程可能被直接终止，缓存正确性指望不上退出回调一定执行。
@@ -640,7 +640,7 @@ Vulkan 1.3 核心类型 `VkPipelineCreationFeedback`（或对应的扩展别名�
 - GPU 执行时间；
 - 缓存文件体积和创建失败率。
 
-### 十、诊断时按时间域收集证据
+### 十、诊断时按时间域收集数据
 
 #### 1. 原生 Vulkan：在调用点添加固定跟踪标记
 
@@ -717,7 +717,7 @@ AGI 能看到一帧内的 API 调用和 GPU 工作；长时间加载阶段光靠
 `queueBuffer()` 返回，只说明缓冲生产者完成了提交动作；`vkQueueSubmit()` 和 `vkQueuePresentKHR()` 的返回同样说明不了 GPU 工作完成或像素已经显示。我们还要看获取、释放和呈现同步栅栏（acquire/release/present fence）、FrameTimeline 与显示事件。
 
 
-#### 5. 内核证据的责任范围
+#### 5. 内核数据的适用范围
 
 `android17-6.18-2026-06_r6` 可用于解释：
 
@@ -771,7 +771,7 @@ AGI 能看到一帧内的 API 调用和 GPU 工作；长时间加载阶段光靠
 | Android 17 设备都支持图形管线库 | 必须在运行时查询该设备扩展和功能位 |
 | Baseline Profile 会预编译 GPU 管线 | 它针对应用代码执行，不保存厂商 GPU 管线 |
 
-### 十三、版本与实现边界
+### 十三、版本与实现的适用范围
 
 | 项目 | 采用的边界 |
 | --- | --- |
@@ -781,7 +781,7 @@ AGI 能看到一帧内的 API 调用和 GPU 工作；长时间加载阶段光靠
 | Android 内核 | `android17-6.18-2026-06_r6`，用于调度、同步栅栏和驱动线程证据 |
 | 厂商驱动 | 设备相关；AOSP 公共源码无法保证编译并行度、缓存命中成本和 GPU 队列的物理并行 |
 
-Android 16 的历史数据可以用于对比，但相关源码名称、跟踪标记和 HWUI 缓存实现只对 Android 17 锚点作核查。后续平台若把 HWUI 切换到 Graphite，要重新核对 `RenderPipelineType`、上下文创建点、管线任务执行方式和跟踪类别，核对完才谈得上沿用这里的结论。
+Android 16 的历史数据可以用于对比，但相关源码名称、跟踪标记和 HWUI 缓存实现只按 Android 17 这一版核查过。后续平台若把 HWUI 切换到 Graphite，要重新核对 `RenderPipelineType`、上下文创建点、管线任务执行方式和跟踪类别，核对完才谈得上沿用这里的结论。
 
 ### 十四、Vulkan 管线小结
 
@@ -791,13 +791,13 @@ Android 16 的历史数据可以用于对比，但相关源码名称、跟踪标
 
 ## Impeller 着色器、PSO 与预热
 
-讲 Impeller 之前，先把两边的关系摆清楚：Impeller 的后端同样受前面这些原生 Vulkan 管线机制的约束，预编译、缓存命中和设备驱动差异决定首帧是否仍出现编译抖动。
+讲 Impeller 之前，我们先把两边的关系摆清楚：Impeller 的后端同样受前面这些原生 Vulkan 管线机制的约束，预编译、缓存命中和设备驱动差异决定首帧是否仍出现编译抖动。
 
 ### 1. 先区分着色器、图形管线与一帧显示
 
 离线编译只覆盖着色器处理的一部分，运行时仍有图形管线创建和驱动处理成本。我们把这条链路拆成四个阶段分别观察：
 
-- **着色器源码编译与反射**：`impellerc` 在 Flutter 引擎或应用构建阶段把 GLSL 转换成目标后端需要的表示，并生成资源绑定信息。资源绑定反射可提前生成；Vulkan 消费 SPIR-V，但 GLES 生成物仍可能是 GLSL，设备驱动仍需编译/链接，不能概括为所有后端运行时都不解析着色语言。
+- **着色器源码编译与反射**：`impellerc` 在 Flutter 引擎或应用构建阶段把 GLSL 转换成目标后端需要的表示，并生成资源绑定信息。资源绑定反射可提前生成；Vulkan 消费 SPIR-V，但 GLES 生成物仍可能是 GLSL，设备驱动仍需编译/链接，各后端运行时是否还解析着色语言，要分别看。
 - **着色器模块装载或注册**：运行时还要从引擎内置的着色器归档文件或应用资源中读取目标后端代码，并向图形后端注册可用的着色器函数。
 - **管线状态对象创建**：Vulkan 必须根据着色器阶段、顶点布局、混合模式、颜色或深度附件（attachment）格式和采样数等描述创建管线状态对象。驱动可以在这个阶段做验证、链接、特化和设备相关优化。
 - **GPU 执行与显示**：管线可用后，光栅线程（Raster 线程）才会编码绘制命令。CPU 提交了 GPU 工作，内容离显示还有一段链路：缓冲要经过 Android `Surface`、SurfaceFlinger、硬件合成器 HWC 或 RenderEngine，再由显示系统呈现。
@@ -829,7 +829,7 @@ Flutter 官方页面把 Impeller 的目标概括为离线编译着色器、预�
 
 Flutter 3.27 起，官方支持范围是 Android API 29 及以上默认启用 Impeller。Flutter 3.44.7 的 [`Settings::enable_impeller`](https://github.com/flutter/flutter/blob/3.44.7/engine/src/flutter/common/settings.h) 在 Android 构建中默认是 `true`，而 [`FlutterMain::SelectedRenderingAPI()`](https://github.com/flutter/flutter/blob/3.44.7/engine/src/flutter/shell/platform/android/flutter_main.cc) 进一步选择具体渲染路径：
 
-下表描述 `!SLIMPELLER` 构建分支；固定源码的 `SLIMPELLER` 分支直接选择 `kImpellerAutoselect`，不经过这里的软件渲染、显式后端或 Skia 退出分支。引擎自定义构建必须核查开关，不能把默认包的诊断开关当成所有二进制都具备的能力。
+下表描述 `!SLIMPELLER` 构建分支；固定源码的 `SLIMPELLER` 分支直接选择 `kImpellerAutoselect`，不经过这里的软件渲染、显式后端或 Skia 退出分支。引擎自定义构建必须核查开关，默认包里的诊断开关，自定义二进制未必具备。
 
 
 | 条件 | Flutter 3.44.7 返回的路径 |
@@ -847,7 +847,7 @@ Flutter 官方文档把低版本 Android 或 Vulkan 不可用时的行为概括�
 
 #### 2.2 配置开关用于诊断对照
 
-开发阶段可以用下面的命令对比 Impeller 与 Skia，用途是建立诊断对照组。
+开发阶段我们可以用下面的命令对比 Impeller 与 Skia，用途是建立诊断对照组。
 
 ```shell
 flutter run --profile --no-enable-impeller
@@ -867,7 +867,7 @@ Flutter 3.44.7 也允许在 `debug` 或 `profile` 模式指定 Impeller 后端�
 
 [`README.md`](https://github.com/flutter/flutter/blob/3.44.7/engine/src/flutter/impeller/README.md) 和 `SelectedRenderingAPI()` 都把这项后端覆盖限定在 `debug` 或 `profile` 模式。`release`（发布）构建会忽略这条显式后端分支，生产设备的分流方案里没有它的位置。
 
-具有该退出分支的 Flutter 3.44.7 `!SLIMPELLER` 部署版本可通过 `io.flutter.embedding.android.EnableImpeller=false` 停用 Impeller。Flutter 3.44.7 的引擎会输出警告，说明命令行和 Manifest 中的退出选项将在后续版本移除。生产回退适合短期规避已确认的兼容性问题；用它时记得保留可复现样例、设备与驱动信息、性能轨迹，并向 Flutter 问题跟踪器提交证据。
+具有该退出分支的 Flutter 3.44.7 `!SLIMPELLER` 部署版本可通过 `io.flutter.embedding.android.EnableImpeller=false` 停用 Impeller。Flutter 3.44.7 的引擎会输出警告，说明命令行和 Manifest 中的退出选项将在后续版本移除。生产回退适合短期规避已确认的兼容性问题；用它时记得保留可复现样例、设备与驱动信息、性能轨迹，并把这些记录一并提交到 Flutter 问题跟踪器。
 
 
 ### 3. Impeller 如何减少管线首次创建对帧的影响
@@ -876,7 +876,7 @@ Flutter 3.44.7 也允许在 `debug` 或 `profile` 模式指定 Impeller 后端�
 
 [`impellerc`](https://github.com/flutter/flutter/tree/3.44.7/engine/src/flutter/impeller/compiler) 以 GLSL 为输入，生成 Vulkan SPIR-V、OpenGL ES GLSL 或其他后端表示，并生成 C++ 绑定信息。生成物随引擎的着色器归档文件一起打包，`impellerc` 本身不会进入应用运行时。
 
-这一步把引擎可控制的前端转换和反射前移；Vulkan 的 SPIR-V 可减少相应前端工作，GLES 生成的 GLSL 仍需设备驱动编译/链接。Vulkan 驱动还要处理 `vkCreateGraphicsPipelines` 或 `vkCreateComputePipelines`，所以冷启动或首次使用某个状态组合时可能出现 CPU 峰值。
+这一步把引擎可控制的前端转换和反射前移；Vulkan 的 SPIR-V 可减少相应前端工作，GLES 生成的 GLSL 仍需设备驱动编译/链接。Vulkan 驱动还要处理 `vkCreateGraphicsPipelines` 或 `vkCreateComputePipelines`，所以我们冷启动或首次使用某个状态组合时，可能看到 CPU 峰值。
 
 
 #### 3.2 常用管线句柄会尽早创建
@@ -895,7 +895,7 @@ Flutter 3.44.7 的 [`PipelineCompileQueue`](https://github.com/flutter/flutter/b
 3. 渲染路径需要该管线时，`GenericRenderPipelineHandle::WaitAndGet()` 会调用 `PerformJobEagerly()`。
 4. 任务还在待执行映射中时，等待方把它取出并立即执行，然后等待异步结果。
 
-第 4 步是重点：异步提交保证不了 Raster 线程始终避开管线创建。工作线程还没处理到目标任务、当前帧已经需要它时，等待线程会取走并执行该任务，管线创建成本就可能进入 Raster 帧区间。
+我们重点看第 4 步：异步提交保证不了 Raster 线程始终避开管线创建。工作线程还没处理到目标任务、当前帧已经需要它时，等待线程会取走并执行该任务，管线创建成本就可能进入 Raster 帧区间。
 
 <!-- gracker-diagram: a246-37-compile-queue-eager-handoff -->
 ![异步编译任务可被等待方提前执行](../../assets/diagrams/ch22/a246-37-compile-queue-eager-handoff.png)
@@ -909,7 +909,7 @@ Flutter 3.44.7 的 [`PipelineCompileQueue`](https://github.com/flutter/flutter/b
 
 Vulkan 后端的管线对象和显式缓存都摆在明处；OpenGL ES 驱动则在程序链接、首次绘制或其他内部阶段处理实现相关工作。相同页面在 Vulkan 与 GLES 下出现不同尖峰很常见，据此给 GPU 品牌排固定座次是靠不住的。
 
-测试组合至少记录：
+我们的测试组合至少记录：
 
 - Flutter SDK 与引擎提交；
 - Android 构建版本与 API 级别；
@@ -946,7 +946,7 @@ Flutter 3.44.7 把数据写入 `flutter.impeller.vkcache`。[`PipelineCacheDataP
 
 Vulkan 管线缓存由驱动解释。已有数据可以减少部分内部编译或优化成本，但应用依然会发起管线创建调用，驱动也要校验输入并返回对象。驱动升级、GPU 变化、ABI 变化或缓存 UUID 变化会使旧数据失效。
 
-测试冷/热差异时应明确清理范围：
+我们测试冷/热差异时，要先明确清理范围：
 
 - 重启 Activity 未必带来新进程；
 - 强制停止再启动会重建引擎上下文，但可能保留磁盘缓存；
@@ -970,7 +970,7 @@ flutter:
     - shaders/background.frag
 ```
 
-构建产物包含当前目标需要的运行时阶段数据。设备运行时读取的是该产物；Impeller Vulkan 仍要建立管线，GLES 仍可能编译/链接后端 GLSL，Skia 回退还会把所含 SkSL 交给 `SkRuntimeEffect::MakeForShader()`。不能从“资源已构建”推出所有后端运行时零编译。
+构建产物包含当前目标需要的运行时阶段数据。设备运行时读取的是该产物；Impeller Vulkan 仍要建立管线，GLES 仍可能编译/链接后端 GLSL，Skia 回退还会把所含 SkSL 交给 `SkRuntimeEffect::MakeForShader()`。所以从“资源已构建”这一步，推不出“所有后端运行时零编译”。
 
 #### 5.2 `FragmentProgram.fromAsset()` 会缓存程序，并异步准备初始管线
 
@@ -983,7 +983,7 @@ Impeller 的 `CacheRuntimeStage()` 会注册着色器函数，并异步创建一
 
 图：资源Future完成不保证工作线程已建好PSO；Skia回退可在资源阶段包含RuntimeEffect编译。
 
-这个资源类用于提前加载着色器程序，并复用同一份 `FragmentShader`。
+我们用这个资源类提前加载着色器程序，并复用同一份 `FragmentShader`。
 
 ```dart
 import 'dart:ui' as ui;
@@ -1057,11 +1057,11 @@ final class BackgroundShaderResources {
 - 动画开始前加载会用到的着色器程序、图片和字体，并单独测量这段准备时间，避免把启动变慢当作免费优化。
 - 在最慢的受支持设备上同时测试 Vulkan 与实际回退路径。模拟器代表不了手机 GPU 和驱动。
 
-### 6. `ShaderWarmUp` 与 Impeller 的边界
+### 6. `ShaderWarmUp` 与 Impeller 的关系
 
 Flutter 框架层保留了 [`ShaderWarmUp`](https://github.com/flutter/flutter/blob/3.44.7/packages/flutter/lib/src/painting/shader_warm_up.dart)，但该类的源码注释、`--trace-skia` 和 `GrGLProgramBuilder` 诊断都明确面向 **Skia 着色器编译**。`PaintingBinding.shaderWarmUp` 默认为 `null`；启用后会生成离屏图像，并让首帧 Raster 等待预热完成。
 
-适用范围可以这样划：
+适用范围我们可以这样划：
 
 
 - 使用 Skia 回退路径且性能轨迹已证明存在 Skia 着色器编译卡顿时，可以评估自定义 `ShaderWarmUp`。
@@ -1107,7 +1107,7 @@ void stopFrameTimingReport() {
 }
 ```
 
-`FrameTiming` 应在 `profile` 或 `release` 模式采集。帧预算由刷新率决定：60 Hz 约 16.67 ms，90 Hz 约 11.11 ms，120 Hz 约 8.33 ms。报告要记录测试时的实际显示模式，所有设备都套 16 ms 会得出错误结论。
+`FrameTiming` 应在 `profile` 或 `release` 模式采集。帧预算由刷新率决定：60 Hz 约 16.67 ms，90 Hz 约 11.11 ms，120 Hz 约 8.33 ms。我们报告时要记录测试时的实际显示模式，所有设备都套 16 ms 会得出错误结论。
 
 这里每帧 log 仅示意字段，线上应采样或聚合到有界缓冲，避免日志本身改变 UI/Raster 工作量。ARR 或 frame-rate override 下预算也可能变化，固定显示模式只是一项环境记录；判断 Android 呈现是否超期仍应关联实际 Expected/Actual FrameTimeline。
 
@@ -1134,7 +1134,7 @@ flutter run --profile --trace-systrace
 采集 Perfetto 时还要包含应用与系统调度、CPU 频率、GPU、`gfx` / `view`、SurfaceFlinger、FrameTimeline 和同步栅栏相关数据源。`--trace-systrace` 只负责把 Flutter 时间线事件输出到系统跟踪，不会替 Perfetto 自动补齐所有数据源。
 
 
-Flutter 3.44.7 中值得检查的源码级事件包括：
+Flutter 3.44.7 中，我们建议检查这些源码级事件：
 
 | 事件或计数器 | 能说明什么 | 不能说明什么 |
 | --- | --- | --- |
@@ -1149,7 +1149,7 @@ Flutter 3.44.7 中值得检查的源码级事件包括：
 
 #### 7.4 用业务时间线标记首次使用
 
-这个标记用于把“进入页面”和“启动第一段动画”写入 Flutter 时间线。
+我们用这个标记把“进入页面”和“启动第一段动画”写入 Flutter 时间线。
 
 ```dart
 import 'dart:developer';
@@ -1166,7 +1166,7 @@ Future<void> runFirstShaderAnimation(Future<void> Function() action) async {
 
 Perfetto 或 DevTools 中可以用这段业务区间对齐 `FragmentProgram::initFromAsset`、管线创建与 Raster 帧。时间重叠只建立候选关联，结论仍需冷/热运行和功能开关对照。
 
-### 8. Flutter 一帧与 Android 17 显示链路
+### 8. Flutter 一帧与 Android 显示链路
 
 Flutter 框架在合并后的平台/UI 线程上执行动画、构建、布局和绘制，生成图层树与显示列表（display list）；Raster 线程使用 Impeller 或 Skia 生成 GPU 工作。从 Flutter 3.29 开始，Android 默认移除独立的 Dart UI 线程，让 Dart 代码在原生平台线程上运行。因此，当前跟踪中可能看不到单独的 UI 线程，Raster 线程仍是图形编码的主要观察对象。
 
@@ -1184,9 +1184,9 @@ Android VSync
   → display present
 ```
 
-这段顺序帮我们划清各阶段的观测范围。Raster 完成表示引擎已完成本帧的 CPU 栅格化阶段；GPU 同步栅栏发出完成信号，表示缓冲具备安全读取条件；`queueBuffer`、SurfaceFlinger 获取缓冲（latch）与显示呈现又各自是不同的时间点。
+这段顺序帮我们划清各阶段的观测范围。Raster 完成表示引擎已完成本帧的 CPU 栅格化阶段。GPU 同步栅栏发出完成信号，表示缓冲具备安全读取条件。`queueBuffer`、SurfaceFlinger 获取缓冲（latch）与显示呈现又各自是不同的时间点。
 
-上面按职责列出链路，GPU 执行、queue、事务与 latch 不能强行排成所有设备都相同的串行顺序。buffer 可携带尚未就绪的 acquire fence 排队，特定路径还能 latch-unsignaled；能安全消费像素和完成 present 的同步依赖仍要从实际轨迹确认。
+上面按职责列出链路，GPU 执行、queue、事务与 latch 就别强行排成所有设备都相同的串行顺序。buffer 可携带尚未就绪的 acquire fence 排队，特定路径还能 latch-unsignaled；能安全消费像素和完成 present 的同步依赖仍要从实际轨迹确认。
 
 `FlutterTextureView` 会多一段从 `SurfaceTexture` 到宿主 HWUI 应用窗口的采样和提交；`PlatformView`、相机或视频外部纹理（external texture）还可能拥有独立的缓冲生产者（producer）和 `Surface`。页面结构中存在这些对象时，需要先画出实际的 `Surface` / 图层树，再判断哪个缓冲对应用户看到的内容。
 
@@ -1214,11 +1214,11 @@ PlatformView / external texture:
 Scenario and iteration count:
 ```
 
-`build fingerprint` 用于标识确切的 Android 系统构建；`cold data` 表示应用数据已清除，`warm cache` 表示保留已有缓存。这些字段让冷/热、Vulkan/GLES 与不同设备结果可以复查。空缺字段应写 `unknown` 并说明原因，别拿 Android 版本去推测 Flutter 引擎或 GPU 驱动。
+`build fingerprint` 用于标识确切的 Android 系统构建；`cold data` 表示应用数据已清除，`warm cache` 表示保留已有缓存。这些字段让我们的冷/热、Vulkan/GLES 与不同设备结果可以复查。空缺字段应写 `unknown` 并说明原因，别拿 Android 版本去推测 Flutter 引擎或 GPU 驱动。
 
 #### 9.2 分组复现
 
-建议按以下组别采集：
+我们建议按以下组别采集：
 
 1. 清除应用数据后首次进入目标页面；
 2. 同一进程第二次进入；
@@ -1288,7 +1288,7 @@ Scenario and iteration count:
 #### Flutter 3.44.7
 
 - [Impeller 官方说明](https://docs.flutter.dev/perf/impeller)
-- [Flutter 发布说明：当前文档版本锚点](https://docs.flutter.dev/release/release-notes)
+- [Flutter 发布说明：当前文档版本](https://docs.flutter.dev/release/release-notes)
 - [Impeller README 与离线着色器编译流程](https://github.com/flutter/flutter/blob/3.44.7/engine/src/flutter/impeller/README.md)
 - [`Settings::enable_impeller`](https://github.com/flutter/flutter/blob/3.44.7/engine/src/flutter/common/settings.h)
 - [`FlutterMain::SelectedRenderingAPI()`](https://github.com/flutter/flutter/blob/3.44.7/engine/src/flutter/shell/platform/android/flutter_main.cc)
@@ -1319,9 +1319,9 @@ Scenario and iteration count:
 - Android 内核 [`dma-buf.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-buf.c)
 - Android 内核 [`sync_file.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/sync_file.c)
 
-### 13. 版本锚点：平台、内核与 Flutter
+### 13. 版本线：平台、内核与 Flutter
 
-版本锚点分为三条互相独立的版本线：
+我们依赖的版本分为三条互相独立的版本线：
 
 | 层次 | 固定锚点 | 适用范围 |
 | --- | --- | --- |
@@ -1339,7 +1339,7 @@ Impeller 的主要改进是把着色器前端编译和反射移到构建阶段�
 
 Flutter 3.44.7 在 Android API 29+ 默认启用 Impeller，自动路径优先 Vulkan 并可回退到 Impeller OpenGL ES。自定义 `FragmentProgram` 的资源也在构建阶段编译，但 `fromAsset()` 只异步启动初始管线准备，按需变体仍可能出现在首次绘制路径。
 
-可靠诊断需要把 Flutter UI、Raster、管线创建、GPU 同步栅栏、BufferQueue、SurfaceFlinger 与显示呈现分开观察。Android 17 / API 37、Flutter 3.44.7 和 Android 内核 r6 是三条独立锚点；只有把版本、后端、设备、缓存状态和性能轨迹同时固定，才能得到可复查的结论。
+可靠诊断需要把 Flutter UI、Raster、管线创建、GPU 同步栅栏、BufferQueue、SurfaceFlinger 与显示呈现分开观察。Android 17 / API 37、Flutter 3.44.7 和 Android 内核 r6 是三条独立的版本线；只有把版本、后端、设备、缓存状态和性能轨迹同时固定，才能得到可复查的结论。
 
 ## 全文小结
 
