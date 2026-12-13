@@ -99,18 +99,18 @@ consolidated_from:
 
 ### 后台音频的治理范围
 
-平台文档把 Android 17 这组限制叫“硬化”（hardening），它强制执行的是后台音频的生命周期条件，覆盖后台音频播放、音频焦点请求、音量与铃声模式修改，和音质、编码处理没有关系。生命周期条件不满足时，最隐蔽的一种现场是：播放器仍报告“正在播放”，用户却听不到声音，而下载、解码、WakeLock（唤醒锁）和前台服务可能都还在运行。所以我们排查后台音频，第一步要确认声音是否真的在输出——播放器状态本身回答不了这个问题。
+平台文档把 Android 17 这组限制叫“硬化”（hardening），它强制执行的是后台音频的生命周期条件，覆盖后台音频播放、音频焦点请求、音量与铃声模式修改，和音质、编码处理没有关系。生命周期条件不满足时，最隐蔽的一种现场是：播放器仍报告“正在播放”，用户却听不到声音，而下载、解码、WakeLock（唤醒锁）和前台服务可能都还在运行。所以我们排查后台音频，第一步是确认声音是否真的在输出，播放器自己的状态在这里帮不上忙。
 
 排查时我们要回答两组问题：
 
 - 系统是否允许这次音频交互：页面是否可见、前台服务（foreground service，FGS）是否存在、服务有没有 while-in-use（WIU，可见或用户操作时授予）能力、音频用途是否符合豁免条件。
 - 播放失效后是否仍消耗资源：网络请求、解码线程、WakeLock（阻止设备休眠的唤醒锁）、MediaSession（系统媒体会话）和前台服务是否按停止原因释放。
 
-这些机制在其他章节有展开：AudioFlinger（原生音频混音与输出服务）、AAudio（原生低延迟音频 API） 和音频线程调度见 1.20，后台执行规则见 5.3 与 25.2，Media3（Jetpack 媒体库）、Codec2（Android 多媒体编解码框架） 和多媒体管线见 13.12。
+这些机制在其他章节有展开：AudioFlinger（原生音频混音与输出服务）、AAudio（原生低延迟音频 API）和音频线程调度见 1.20，后台执行规则见 5.3 与 25.2，Media3（Jetpack 媒体库）、Codec2（Android 多媒体编解码框架）和多媒体管线见 13.12。
 
 ### 两级限制：FGS 基础门槛与 WIU 附加门槛
 
-这套规则要分两级看。下文把 `targetSdkVersion` 简称为 target，即应用声明的目标 API 版本；两级里只有第二级看 target，把它压缩成一句“target 37 才限制后台音频”，会漏掉旧 target 应用同样要满足的基础门槛。
+这套规则要分两级看。下文把 `targetSdkVersion` 简称为 target，即应用声明的目标 API 版本。两级里只有第二级看 target，第一级对旧 target 应用同样生效；把它记成一句“target 37 才限制后台音频”，丢掉的正是这个基础门槛。
 
 #### 所有应用都要满足的基础门槛
 
@@ -123,9 +123,9 @@ consolidated_from:
 
 #### target 37 增加的 WIU 门槛
 
-应用以 API 37 为 target 且位于后台时，前台服务还要带上 WIU 能力。获得 WIU 的常见路径有两条：在应用可见时启动服务，或由通知点击、桌面小组件、媒体按键等明确的用户操作触发后台启动。
+到了第二级才看 target：应用以 API 37 为 target 且位于后台时，前台服务还要带上 WIU 能力。获得 WIU 的常见路径有两条：在应用可见时启动服务，或由通知点击、桌面小组件、媒体按键等明确的用户操作触发后台启动。
 
-WIU 由系统侧维护，应用在清单里声明不出来：ActivityManager（系统的进程和应用生命周期管理服务） 根据前台状态、前台服务的启动来源和系统授予的例外条件维护能力状态，音频服务再读取 AppOps（按操作检查权限的机制）结果。`HardeningEnforcer` 判断时看的是上面这些系统状态，应用的 `startForeground()` 调用栈、`PendingIntent`（可由其他组件代为触发的延迟操作） 的创建者以及某个固定的“最近交互窗口”，都落在它的判断范围之外。
+WIU 由系统侧维护，应用在清单里声明不出来。ActivityManager（系统的进程和应用生命周期管理服务）根据前台状态、前台服务的启动来源和系统授予的例外条件维护能力状态，音频服务再读取 AppOps（按操作检查权限的机制）结果。`HardeningEnforcer` 判断时看的就是上面这些系统状态；应用的 `startForeground()` 调用栈、`PendingIntent`（可由其他组件代为触发的延迟操作）的创建者以及某个固定的“最近交互窗口”，都在它的判断范围之外。
 
 #### 精确闹钟的豁免范围
 
@@ -134,9 +134,11 @@ API 37 应用同时满足两个条件时，可以免除 WIU 要求：
 - 已获准使用 exact alarm（精确闹钟），即持有 `USE_EXACT_ALARM`，或拥有 `SCHEDULE_EXACT_ALARM` 特殊访问。
 - 本次音频使用 `AudioAttributes.USAGE_ALARM`。
 
-这层豁免只免第二级：后台闹钟仍需要可见 Activity 或非 `shortService`（短时任务前台服务类型） 前台服务。用途声明要和用户能感知的功能对得上，普通媒体内容借 `USAGE_ALARM` 绕限制这条路走不通。
+这层豁免只免第二级：后台闹钟仍需要可见 Activity 或非 `shortService`（短时任务前台服务类型）前台服务。用途声明要和用户能感知的功能对得上，普通媒体内容借 `USAGE_ALARM` 绕限制这条路走不通。
 
 #### 版本差异表
+
+下表把这几种状态按 target 版本放到一起对照。
 
 | 状态 | target 35–36 | target 37 |
 | --- | --- | --- |
@@ -146,7 +148,7 @@ API 37 应用同时满足两个条件时，可以免除 WIU 要求：
 | 后台，有带 WIU 的 FGS | 允许 | 允许 |
 | 后台闹钟，有 FGS、exact alarm 权限和 `USAGE_ALARM` | 不需要 API 37 的闹钟豁免 | 免除 WIU 要求 |
 
-表中“允许”只表示通过了后台音频硬化检查；焦点是否拿到、路由是否成功、播放是否完成，还要按各自规则另行确认——焦点锁定、设备断开、播放器错误是独立的问题，我们接下来分别看。
+表中“允许”只表示通过了后台音频硬化检查。焦点是否拿到、路由是否成功、播放是否完成，还要按各自的规则确认；焦点锁定、设备断开、播放器错误是独立的问题，我们后面分别展开。
 
 
 ### 三类 API 的失败表现
@@ -164,9 +166,9 @@ API 37 应用同时满足两个条件时，可以免除 WIU 要求：
 
 ### FGS 和 MediaSession（向系统发布播放状态和控制入口的媒体会话）的正确职责
 
-资格的最低门槛是“非 `shortService` 前台服务”，但媒体应用选类型要对得上业务：持续音乐、播客和锁屏视频音频用 `mediaPlayback`（媒体播放） 类型，并通过 MediaSession 对接系统媒体控件。
+资格的最低门槛是“非 `shortService` 前台服务”，但媒体应用选类型要对得上业务：持续音乐、播客和锁屏视频音频用 `mediaPlayback`（媒体播放）类型，并通过 MediaSession 对接系统媒体控件。
 
-使用 Media3 时，`MediaSessionService` 负责把 `Player` 与 `MediaSession` 放进服务生命周期，提供媒体通知以及外部控制入口。清单至少要声明对应的前台服务权限和服务类型。
+使用 Media3 时，`MediaSessionService` 会替我们把 `Player` 与 `MediaSession` 放进服务生命周期，并提供媒体通知以及外部控制入口。清单至少要声明对应的前台服务权限和服务类型。
 
 下面的清单片段用于声明后台媒体播放服务：
 
@@ -187,15 +189,15 @@ API 37 应用同时满足两个条件时，可以免除 WIU 要求：
 </application>
 ```
 
-这些声明解决的是服务类型和权限问题；WIU 要另行获得，清单里声明不出来。服务应在用户开始播放时启动，让 `Player`、`MediaSession`、通知和 FGS 状态跟着同一份播放意图变化。
+这些声明解决的是服务类型和权限问题；WIU 仍然要另行获得，靠的是前面说的那两条常见路径。服务应在用户开始播放时启动，让 `Player`、`MediaSession`、通知和 FGS 状态跟着同一份播放意图变化。
 
 #### FGS 的保留与停止时机
 
-判断保留还是停止，依据是播放意图还在不在。用户已开始播放后，短暂缓冲、临时网络故障或 `AUDIOFOCUS_LOSS_TRANSIENT` 都还算不上播放意图结束；按官方建议，暂时性失败不足 10 分钟期间保留 `mediaPlayback` FGS，便于之后恢复播放。
+我们判断保留还是停止，依据是播放意图还在不在。用户已开始播放后，短暂缓冲、临时网络故障或 `AUDIOFOCUS_LOSS_TRANSIENT` 都还算不上播放意图结束；按官方建议，暂时性失败不足 10 分钟期间保留 `mediaPlayback` FGS，便于之后恢复播放。
 
 反过来，内容播放完成、收到永久 `AUDIOFOCUS_LOSS`、用户明确暂停且不再继续、或发生不可恢复的错误，这几种情况都表示播放意图已经结束，这时应停止音频交互、结束 MediaSession 并停止 FGS。Media3 的 `MediaSessionService` 在播放器暂停、停止或失败超过 10 分钟且没有新的用户交互后，也会自行退出前台服务状态。
 
-所以这个 10 分钟说的是暂时性失败的窗口，而非空闲额度：能确认播放意图已经结束就立即释放；只有失败仍判断为暂时性时，才保留恢复所需状态。
+所以这个 10 分钟说的是暂时性失败的窗口，空闲额度是另一回事：能确认播放意图已经结束就立即释放；只有失败仍判断为暂时性时，才保留恢复所需状态。
 
 <!-- gracker-diagram: a278-03-playback-intent-and-resource-lifetime -->
 ![播放意图决定临时保留还是完整停止](../../assets/diagrams/ch25/a278-03-playback-intent-and-resource-lifetime.png)
@@ -208,7 +210,7 @@ API 37 应用同时满足两个条件时，可以免除 WIU 要求：
 
 #### 建立入口清单
 
-列出所有可能开始或恢复播放的来源，并记录该来源能否表达用户当下的操作：
+迁移时先列出所有可能开始或恢复播放的来源，并记录该来源能否表达用户当下的操作：
 
 | 入口 | 处理建议 |
 | --- | --- |
@@ -223,14 +225,14 @@ API 37 应用同时满足两个条件时，可以免除 WIU 要求：
 
 #### 记录一次播放会话
 
-每次会话建议记录：
+我们建议每次会话记录：
 
 - 系统 API level、`targetSdkVersion`、应用版本和设备型号。
 - 用户入口、Activity 可见性、FGS 类型、FGS 启动时间和启动结果。
 - MediaSession 标识与状态、音频 `usage`、焦点请求结果和播放器错误。
 - 当前音频路由（声音实际输出的设备路径）、蓝牙设备类别、网络状态、停止原因和资源释放结果。
 
-同一台 Android 17 设备上，target 36 与 target 37 的行为也不同，所以数据分析至少要按 `(API level, targetSdkVersion)` 分组；只按系统版本汇总，会把两种行为混进同一组数据。
+同一台 Android 17 设备上，target 36 与 target 37 的行为也不同，所以做数据分析时我们至少按 `(API level, targetSdkVersion)` 分组；只按系统版本汇总，会把两种行为混进同一组数据。
 
 ### Android 17 r1 的源码执行路径
 
@@ -256,14 +258,16 @@ AudioFlinger 为播放 Track 观察 `OP_CONTROL_AUDIO_PARTIAL` 和 `OP_CONTROL_A
 - `level: partial`：应用没有运行合格的前台服务。
 - `level: full`：应用有前台服务，但该服务缺少 WIU。
 
-限制级别还会受平台兼容条件影响：在默认策略且 `hardening_strict` 功能开关开启时，r1 的 C++ 决策会将旧 target、符合条件的闹钟及 `BLUETOOTH_CONNECT` 等兼容情形降为 partial；`hardening_usage` 关闭时，闹钟和辅助功能 usage 还有旧分支。系统 usage、路由或电话特权则可免于检查。这些兼容分支都是默认策略下的行为：强制 `ENABLE` / `THROW` 在走到它们之前就返回 full，测试模式下拿到的 full 要按强制模式来解释。Java 焦点、音量入口的条件和播放路径也不完全相同，一个入口上得到的结论，换到另一个入口要先重新确认。我们做应用适配时，以公开的后台播放模型为准即可，内部兼容分支留给平台自己。
+限制级别还会受平台兼容条件影响：在默认策略且 `hardening_strict` 功能开关开启时，r1 的 C++ 决策会将旧 target、符合条件的闹钟及 `BLUETOOTH_CONNECT` 等兼容情形降为 partial；`hardening_usage` 关闭时，闹钟和辅助功能 usage 还有旧分支。系统 usage、路由或电话特权则可免于检查。
+
+这些兼容分支都是默认策略下的行为：强制 `ENABLE` / `THROW` 在走到它们之前就返回 full，测试模式下拿到的 full 要按强制模式来解释。Java 焦点、音量入口的条件和播放路径也不完全相同，一个入口上得到的结论，换到另一个入口要先重新确认。我们做应用适配时，以公开的后台播放模型为准即可，内部兼容分支留给平台自己。
 
 #### Offload 与 MMAP 路径上的限制
 
-`AfPlaybackCommon` 在 Track 创建时注册两条异步 AppOps（系统按操作检查调用方是否获准的机制） 会话。Offload 把音频处理交给专用音频处理器，MMAP 走内存映射的低延迟路径，这两类 Track 同样要过检查：源码为它们设置了 40 ms 的 `asyncBroadcast` 异步唤醒延迟，让 partial 与 full 两个权限回调都有机会在音频线程唤醒前到达。这个延迟是权限状态传播的实现细节，应用侧的播放缓冲参数碰不到它。
+`AfPlaybackCommon` 在 Track 创建时注册两条异步 AppOps（系统按操作检查调用方是否获准的机制）会话。Offload 把音频处理交给专用音频处理器，MMAP 走内存映射的低延迟路径，这两类 Track 同样要过检查：源码为它们设置了 40 ms 的 `asyncBroadcast` 异步唤醒延迟，让 partial 与 full 两个权限回调都有机会在音频线程唤醒前到达。这个延迟是权限状态传播的实现细节，应用侧的播放缓冲参数碰不到它。
 
 <!-- gracker-diagram: a278-05-async-appops-and-thread-wakeup -->
-![Offload与MMAP也持续受权限状态控制](../../assets/diagrams/ch25/a278-05-async-appops-and-thread-wakeup.png)
+![Offload 与 MMAP 也持续受权限状态控制](../../assets/diagrams/ch25/a278-05-async-appops-and-thread-wakeup.png)
 
 图：延迟用于让两类权限回调有机会先到达；Offload 与 MMAP 同样受后台生命周期约束。
 
@@ -271,7 +275,7 @@ AudioFlinger 为播放 Track 观察 `OP_CONTROL_AUDIO_PARTIAL` 和 `OP_CONTROL_A
 
 #### Java 与原生层的权限判断
 
-Java 的焦点和音量入口用 AppOps，AudioFlinger 的播放路径一边按权限与 target 选择限制级别，一边用异步 AppOps 判断当前是否允许输出，两边各管一段。所以从 `PermissionEnum` 的静态权限检查，推不出“音量被禁，但 Track 一定有声”这类结论：是否静音，要同时看 Track 的 AppOps 状态、限制级别和豁免结果。
+Java 的焦点和音量入口用 AppOps，AudioFlinger 的播放路径一边按权限与 target 选择限制级别，一边用异步 AppOps 判断当前是否允许输出，两边各管一段。所以我们从 `PermissionEnum` 的静态权限检查，推不出“音量被禁，但 Track 一定有声”这类结论：是否静音，要同时看 Track 的 AppOps 状态、限制级别和豁免结果。
 
 <!-- gracker-diagram: a278-04-hardening-three-platform-entrypoints -->
 ![焦点、音量与播放在不同平台入口检查](../../assets/diagrams/ch25/a278-04-hardening-three-platform-entrypoints.png)
@@ -280,7 +284,7 @@ Java 的焦点和音量入口用 AppOps，AudioFlinger 的播放路径一边按�
 
 ### 调试命令的版本差异
 
-调试命令本身存在版本差异：Android 17 官方页面在本轮 2026-10-25 核验时仍使用 `set-enable-hardening`，而 `android-17.0.0_r1` 的 `AudioManagerShellCommand` 使用 `set-hardening` 与 `clear-hardening`。所以命令名要按设备镜像逐一确认。
+调试命令本身存在版本差异：Android 17 官方页面在本轮 2026-10-25 核验时仍使用 `set-enable-hardening`，而 `android-17.0.0_r1` 的 `AudioManagerShellCommand` 使用 `set-hardening` 与 `clear-hardening`。所以命令名我们要按设备镜像逐一确认。
 
 这组命令先读取设备自己的帮助，再按匹配分支启用测试模式：
 
@@ -299,16 +303,16 @@ adb shell cmd audio set-enable-hardening throw
 adb shell cmd audio set-enable-hardening disable
 ```
 
-r1 的 `clear-hardening` 与 `set-hardening default` 都恢复平台默认行为，`set-hardening disable` 则是强制关闭限制，两者有区别；新命令中的 `disable` 同样表示关闭全部限制。
+r1 的 `clear-hardening` 与 `set-hardening default` 都恢复平台默认行为，`set-hardening disable` 则是强制关闭限制，恢复默认和关闭限制是两件事；新命令中的 `disable` 同样表示关闭全部限制。
 
-r1 的测试覆盖状态会同步写入 `system_server`（承载多数 Java 系统服务的进程） 与 `audioserver`（承载原生音频服务的进程），重启后即失效。系统镜像若只提供新命令、没有 `clear` 或 `default` 子命令，要按设备帮助确认恢复方式，必要时重启专用测试设备。测试报告还要记录命令和构建号。
+r1 的测试覆盖状态会同步写入 `system_server`（承载多数 Java 系统服务的进程）与 `audioserver`（承载原生音频服务的进程），重启后即失效。系统镜像若只提供新命令、没有 `clear` 或 `default` 子命令，要按设备帮助确认恢复方式，必要时重启专用测试设备。测试报告还要记录命令和构建号。
 
-`enable` 会把完整限制应用到所有应用，并取消 target 与闹钟豁免，适合挖掘潜在问题；默认行为下的 target 36/37 对照测试仍要做。`throw` 还会把静默失败改成异常、持续写入错误或崩溃，只用于开发与回归环境。
+测试模式的用途要分开看：`enable` 会把完整限制应用到所有应用，并取消 target 与闹钟豁免，适合挖掘潜在问题；默认行为下的 target 36/37 对照测试仍要做。`throw` 还会把静默失败改成异常、持续写入错误或崩溃，只用于开发与回归环境。
 
 
 ### 取证：把许可状态和功耗放在一条时间线上
 
-这些命令用于保存复现现场。`dumpsys` 导出系统服务状态，`logcat` 导出系统日志。`batterystats --reset` 会清除设备上已有的电量统计，只应在专用测试设备上执行。
+我们用这些命令保存复现现场。`dumpsys` 导出系统服务状态，`logcat` 导出系统日志。`batterystats --reset` 会清除设备上已有的电量统计，只应在专用测试设备上执行。
 
 ```bash
 # 音频策略、焦点、音量和 hardening 事件
@@ -328,9 +332,9 @@ adb shell dumpsys batterystats > batterystats.txt
 
 我们要把这批文件用统一的会话标识串起来，按同一时钟关联事件。`dumpsys audio` 说明平台为何限制交互，`media_session` 和服务记录说明应用向系统公开了什么状态，`batterystats` 说明播放停止后是否仍有 WakeLock、网络和后台活动。
 
-Perfetto 是 Android 的系统级跟踪工具，采集应覆盖音频、调度、CPU 频率、电源、Binder（Android 跨进程调用机制） 和 ActivityManager 相关轨迹。
+Perfetto 是 Android 的系统级跟踪工具，采集应覆盖音频、调度、CPU 频率、电源、Binder（Android 跨进程调用机制）和 ActivityManager 相关轨迹。
 
-阅读顺序我们可以固定为：用户操作、FGS 启动、MediaSession 激活、焦点结果、Track 创建、页面退后台或锁屏、网络或路由变化、播放停止、资源释放。声音消失而 CPU、网络或 WakeLock 仍活跃时，先区分暂时缓冲、路由切换、静默限制与永久停止这四种情况；只有确认播放意图已经结束、或恢复已无价值之后，残留的工作才算清理问题，合法的短暂恢复窗口属于正常保留。
+阅读顺序我们可以固定为：用户操作、FGS 启动、MediaSession 激活、焦点结果、Track 创建、页面退后台或锁屏、网络或路由变化、播放停止、资源释放。声音消失而 CPU、网络或 WakeLock 仍活跃时，先区分暂时缓冲、路由切换、静默限制与永久停止这四种情况。只有确认播放意图已经结束、或恢复已无价值之后，残留的工作才算清理问题，合法的短暂恢复窗口属于正常保留。
 
 ### 长时播放的功耗检查
 
@@ -345,7 +349,7 @@ Perfetto 是 Android 的系统级跟踪工具，采集应覆盖音频、调度�
 | 非播放任务 | 歌词、封面、推荐、埋点线程的 CPU 时间与唤醒 | 降低非必要任务频率，避免与解码和输出线程竞争 |
 | 蓝牙 | 路由变更、断连重连、设备类别、控制器活动 | 把路由故障和播放器故障分开统计 |
 
-Audio offload 改变的是解码与输出所使用的计算资源，后台硬化检查的是应用生命周期，这两条线相互独立：offload Track 照样受 hardening 控制；反过来，LC3（Low Complexity Communication Codec，低复杂度通信编解码器） 配置匹配不上 ADSP（Audio Digital Signal Processor，音频数字信号处理器），影响的也只是编解码这一侧，和后台静音是两回事。
+Audio offload 改变的是解码与输出所使用的计算资源，后台硬化检查的是应用生命周期，这两条线相互独立：offload Track 照样受 hardening 控制。反过来，LC3（Low Complexity Communication Codec，低复杂度通信编解码器）配置匹配不上 ADSP（Audio Digital Signal Processor，音频数字信号处理器），影响的也只是编解码这一侧，和后台静音是两回事。
 
 `codec_manager.cc` 的 `IsLc3ConfigMatched()` 逐项比较采样率、帧时长、每条 ISO（等时）流的通道数和每帧字节数，以此判断 LC3 配置是否匹配；匹配失败影响的是编解码执行路径，FGS 或 WIU 归另一套规则决定。`target_latency` 表示 Bluetooth LE Audio（低功耗蓝牙音频）配置期望的时延等级，它参与配置选择；设备能耗要落到具体控制器、耳机和媒体参数上测量，仅凭“低延迟”推算不出来。
 
@@ -396,9 +400,9 @@ Android 17 后台音频硬化分两级条件：所有应用都需要可见 Activ
 
 长音频播放的耗电常出现在屏幕关闭之后。用户在听播客、有声书、长视频背景音或语音助手响应时，界面已经不再绘制，但播放器仍可能持续做网络、解码、写入、埋点和 WakeLock 管理。此时继续用 CPU 解码和高频写入，会让本应低占用的任务持续耗电。
 
-Audio offload（音频卸载）解决的就是这类长时间播放的 CPU 参与度问题：平台把音频处理交给专用硬件或 DSP，应用可以一次写入更多数据；硬件 buffer（缓冲区） 保存待播放内容后，框架数据管道可以暂停，CPU 因而有机会休眠。低延迟场景走的是另一条路：游戏音效、乐器、语音通话和实时互动仍应关注 AAudio 的低延迟模式、MMAP、缓冲区大小、callback（数据回调） 的稳定性与线程调度，详见 1.20 节。
+Audio offload（音频卸载）解决的就是这类长时间播放的 CPU 参与度问题：平台把音频处理交给专用硬件或 DSP，应用可以一次写入更多数据；硬件 buffer（缓冲区）保存待播放内容后，框架数据管道可以暂停，CPU 因而有机会休眠。低延迟场景走的是另一条路：游戏音效、乐器、语音通话和实时互动仍应关注 AAudio 的低延迟模式、MMAP、缓冲区大小、callback（数据回调）的稳定性与线程调度，详见 1.20 节。
 
-我们要依次完成应用侧的四步：能力探测、接入、验证和小流量发布。AudioFlinger、AAudio 与 MMAP 的机制详见 1.20 节；MediaCodec（编解码接口）、Media3 与播放管线详见 13.12 节；Android 17 后台音频 hardening 见本文前半部分。
+我们要依次完成应用侧的四步：能力探测、接入、验证和小流量发布。AudioFlinger、AAudio 与 MMAP 的机制详见 1.20 节。MediaCodec（编解码接口）、Media3 与播放管线详见 13.12 节。Android 17 后台音频 hardening 见本文前半部分。
 
 ### Offload 的适用场景
 
@@ -426,9 +430,9 @@ Media3 文档的建议与此一致：短音频或亮屏播放时，音频通常�
 
 与普通 `AAUDIO_PERFORMANCE_MODE_POWER_SAVING` 相比，offloaded 模式允许应用在短时间内写入数秒压缩数据；数据进入硬件缓冲区后，应用播放线程和框架数据管道可以暂停。这里的“数秒”来自 NDK 接口说明，具体缓冲深度以设备为准。
 
-请求归请求，生效归生效：音频流对象（代码中的 `stream`）打开后，我们要读取 `AAudioStream_getPerformanceMode(stream)` 确认实际拿到的模式；构造 builder（流配置构建器） 时也要使用媒体本身的压缩格式、采样率和声道掩码。
+请求归请求，生效归生效：音频流对象（代码中的 `stream`）打开后，我们要读取 `AAudioStream_getPerformanceMode(stream)` 确认实际拿到的模式；构造 builder（流配置构建器）时也要使用媒体本身的压缩格式、采样率和声道掩码。
 
-下面的函数是 API 36 及以上路径的探测骨架，调用方传入媒体轨道的真实配置。本文最低覆盖 API 31，接入时还必须做运行时可用性分支；NDK 库若面向较低 minSdk 构建，仅靠 Java 层的版本判断保护不了新函数符号，要按 [NDK 新 API 指南](https://developer.android.com/ndk/guides/using-newer-apis)选择受支持的弱符号与 `__builtin_available` 防护，或动态查找并回退。API 37 的 flush 扩展同样要在构建期和运行期各加一道防护。
+下面的函数是 API 36 及以上路径的探测骨架，调用方传入媒体轨道的真实配置。本文最低覆盖 API 31，所以我们接入时还必须做运行时可用性分支；NDK 库若面向较低 minSdk 构建，仅靠 Java 层的版本判断保护不了新函数符号，要按 [NDK 新 API 指南](https://developer.android.com/ndk/guides/using-newer-apis)选择受支持的弱符号与 `__builtin_available` 防护，或动态查找并回退。API 37 的 flush 扩展同样要在构建期和运行期各加一道防护。
 
 ```c
 bool openOffloadProbe(
@@ -467,24 +471,26 @@ bool openOffloadProbe(
 这个返回值只说明探测流本身拿到了 offloaded 模式，正式播放器还要接着处理打开失败、断开、路由变化和常规播放路径回退，并记录 `result`、实际模式、格式、采样率、声道、设备路由和播放器功能开关。示例为了演示探测流程立即关闭了 `stream`；产品代码应在正式创建路径中记录结果，省得额外再建一条探测流。
 
 <!-- gracker-diagram: a278-09-aaudio-probe-request-and-actual-mode -->
-![AAudio请求Offload后读取实际performance mode](../../assets/diagrams/ch25/a278-09-aaudio-probe-request-and-actual-mode.png)
+![AAudio 请求 Offload 后读取实际 performance mode](../../assets/diagrams/ch25/a278-09-aaudio-probe-request-and-actual-mode.png)
 
-图：示例立刻close仅展示探测；正式创建时记录实际模式，避免额外开流干扰能力与资源。
+图：示例立刻 close 仅展示探测；正式创建时记录实际模式，避免额外开流干扰能力与资源。
 
 API 36 的 `AAudioStreamBuilder_setPresentationEndCallback()` 会在应用请求停止后，等待系统与硬件中已排队的数据播放完，再通知结束。应用提前关闭 stream，回调就不会发生；回调若与数据回调共用框架的实时线程，其中要避免执行阻塞工作。
 
-Android 17 / API 37 又增加了 `AAudio_getFlushFromFrameSupport(builder)` 和 `AAudioStream_flushFromFrame()`。flush 指丢弃已经写入但尚未播放的数据，frame（音频帧） 是这里的位置计数单位；前者必须在打开流前查询，并要求 builder 已设置 offloaded 性能模式、格式、采样率与声道掩码。后者用 `inOutPosition` 传入目标 frame；成功时写回实际位置，设备做不到精确 flush 时也可能回写一个建议位置。调用后先检查返回码：返回失败时，`inOutPosition` 里的位置只能当作待核对的候选值，业务播放断点在成功返回之前保持原样。
+Android 17 / API 37 又增加了 `AAudio_getFlushFromFrameSupport(builder)` 和 `AAudioStream_flushFromFrame()`。flush 指丢弃已经写入但尚未播放的数据，frame（音频帧）是这里的位置计数单位；前者必须在打开流前查询，并要求 builder 已设置 offloaded 性能模式、格式、采样率与声道掩码。后者用 `inOutPosition` 传入目标 frame；成功时写回实际位置，设备做不到精确 flush 时也可能回写一个建议位置。调用后先检查返回码：返回失败时，`inOutPosition` 里的位置只能当作待核对的候选值，业务播放断点在成功返回之前保持原样。
 
 调用返回前保持串行、别并发写数据；成功后剩余数据不足时要立即补写，否则会出现 underrun。若要求 `AAUDIO_FLUSH_FROM_FRAME_ACCURATE` 而设备做不到从指定位置处理，r1 会返回 `AAUDIO_ERROR_OUT_OF_RANGE`，一次失败也不会被当作成功 flush。
 
 <!-- gracker-diagram: a278-10-flush-result-before-coordinate-update -->
-![按位置flush先验能力并串行，再看结果码](../../assets/diagrams/ch25/a278-10-flush-result-before-coordinate-update.png)
+![按位置 flush 先验能力并串行，再看结果码](../../assets/diagrams/ch25/a278-10-flush-result-before-coordinate-update.png)
 
 图：AAudio 准确 flush 失败时可返回 OUT_OF_RANGE 并建议另一位置；AudioTrack 的错误码与异常各有各的契约，不混用。
 
 ### AudioTrack Offload 在 API 37 新增的接口
 
-再看 AudioTrack。Android 17 为 `AudioTrack` 增加了 codec provenance（编解码格式来源）、写入 frame 计数和按写入位置 flush，解决配置来源与深缓冲定位两个问题；至于 DSP 是否真的在工作，这些 API 本身回答不了，要靠后文功耗一节的测量来判断。
+再看 AudioTrack。Android 17 为 `AudioTrack` 增加了 codec provenance（编解码格式来源）、写入 frame 计数和按写入位置 flush，解决配置来源与深缓冲定位两个问题；至于 DSP 是否真的在工作，我们留到后文功耗一节，用测量来判断。
+
+下表按接口列出适用范围，以及每个接口能回答和回答不了的问题。
 
 | API | 适用范围 | 能回答的问题 | 不能回答的问题 |
 | --- | --- | --- | --- |
@@ -493,11 +499,18 @@ Android 17 / API 37 又增加了 `AAudio_getFlushFromFrameSupport(builder)` 和 
 | `getFlushWrittenFramesFromPositionSupport(format, attributes)` | API 37，创建 offload `AudioTrack` 前查询 | 给定 `AudioFormat` / `AudioAttributes` 创建的 offload track 是否支持按位置 flush | 不能保证所有设备、所有格式都支持 |
 | `flushWrittenFramesFromPosition(positionInFrames, accuracy)` | API 37，只允许 offload mode | 从指定写入 frame 附近丢弃已写入但未播放的数据，返回实际 flush 位置 | 不是普通 PCM `AudioTrack` 的通用 seek API |
 
-codec provenance（原始内容的编解码格式来源） 由应用在 Builder 中设置。例如原始内容是 Dolby Atmos 的 E-AC3 JOC，但交给 `AudioTrack` 的数据格式已经转换，此时可以传入相应的 `MediaFormat` MIME 常量。它是来源提示，不做运行时探测。
+codec provenance（原始内容的编解码格式来源）由应用在 Builder 中设置。例如原始内容是 Dolby Atmos 的 E-AC3 JOC，但交给 `AudioTrack` 的数据格式已经转换，此时可以传入相应的 `MediaFormat` MIME 常量。它是来源提示，不做运行时探测。
 
 按位置 flush 这一项，`flushWrittenFramesFromPosition()` 的 `positionInFrames` 必须位于 0 到 `getWrittenFramesCount()` 之间。`FLUSH_FROM_ACCURACY_BEST_EFFORT` 允许系统选择不小于目标的位置；`FLUSH_FROM_ACCURACY_EXACT` 要求从目标位置开始。
 
-这套接口的错误返回以 `android-17.0.0_r1` 为准：exact 满足不了时返回 `ERROR_BAD_VALUE`；非法 accuracy 或越界输入抛 `IllegalArgumentException`；非 offload 或未初始化抛 `IllegalStateException`；设备不支持则抛 `UnsupportedOperationException`。调用期间暂停写入；成功且 Track 仍活跃时，要根据剩余数据及时补写。
+这套接口的错误返回以 `android-17.0.0_r1` 为准：
+
+- exact 满足不了时返回 `ERROR_BAD_VALUE`；
+- 非法 accuracy 或越界输入抛 `IllegalArgumentException`；
+- 非 offload 或未初始化抛 `IllegalStateException`；
+- 设备不支持则抛 `UnsupportedOperationException`。
+
+调用期间暂停写入；成功且 Track 仍活跃时，要根据剩余数据及时补写。
 
 需要区分三种坐标：
 
@@ -505,7 +518,7 @@ codec provenance（原始内容的编解码格式来源） 由应用在 Builder 
 - `flushWrittenFramesFromPosition()` 返回新的写入坐标。
 - `getTimestamp()` 提供已呈现或承诺呈现的 frame 及其时间估计。
 
-断点续播和 seek（跳转） 应以媒体时间线为主，frame 坐标作为底层执行记录；把写入计数直接保存成“用户已经听到的位置”会出错。
+断点续播和 seek（跳转）应以媒体时间线为主，frame 坐标作为底层执行记录；把写入计数直接保存成“用户已经听到的位置”会出错。
 
 
 这些 API 在四类场景中各有用途：
@@ -533,18 +546,24 @@ player.trackSelectionParameters = player.trackSelectionParameters
     .build()
 ```
 
-`setIsGaplessSupportRequired(true)` 要求歌曲或章节之间 gapless（无缝衔接），也可能缩小可 offload 的设备和格式组合。音乐、播客、有声书应用的取舍不同：音乐更在意 gapless；播客更常用倍速和跳过静音；有声书更在意章节 seek 和断点续播。我们把发布开关至少按 gapless、倍速、跳过静音、空间音频和蓝牙路由拆开，只留“是否开启 Offload”一档并不够用。
+`setIsGaplessSupportRequired(true)` 要求歌曲或章节之间 gapless（无缝衔接），也可能缩小可 offload 的设备和格式组合。音乐、播客、有声书应用的取舍不同：
+
+- 音乐更在意 gapless；
+- 播客更常用倍速和跳过静音；
+- 有声书更在意章节 seek 和断点续播。
+
+所以我们把发布开关至少按 gapless、倍速、跳过静音、空间音频和蓝牙路由拆开，只留“是否开启 Offload”一档并不够用。
 
 Media3 的实际状态应通过事件监听器 `ExoPlayer.AudioOffloadListener` 观察。`onOffloadedPlayback()` 报告当前是否采用 offloaded playback，`onSleepingForOffloadChanged()` 报告播放器主循环是否因 offload scheduling（卸载调度）而暂停。该 listener 标记为 `@UnstableApi`，表示接口仍可能变化；升级 Media3 时要重新核对兼容性。
 
 <!-- gracker-diagram: a278-12-media3-preference-offload-and-sleep -->
-![Media3偏好、实际Offload与主循环休眠分别观察](../../assets/diagrams/ch25/a278-12-media3-preference-offload-and-sleep.png)
+![Media3 偏好、实际 Offload 与主循环休眠分别观察](../../assets/diagrams/ch25/a278-12-media3-preference-offload-and-sleep.png)
 
-图：Offload状态与休眠状态是不同信号；升级库后核对事件语义，缺失时记unknown而不推断。
+图：Offload 状态与休眠状态是不同信号；升级库后核对事件语义，缺失时记 unknown 即可。
 
 ### 功耗收益怎么验证
 
-Offload 的验收不止于“听起来没问题”：CPU、唤醒、电量和用户体验数据要来自同一次播放会话，Perfetto 可把应用 CPU 时间、线程唤醒、缓冲深度、系统电量统计和播放状态放到同一条时间线上。
+Offload 的验收除了“听起来没问题”，还要看 CPU、唤醒、电量和用户体验数据，这些数据要来自同一次播放会话。Perfetto 可把应用 CPU 时间、线程唤醒、缓冲深度、系统电量统计和播放状态放到同一条时间线上。
 
 | 指标 | 采集方式 | 看什么 | 解释边界 |
 | --- | --- | --- | --- |
@@ -571,7 +590,7 @@ adb shell dumpsys batterystats > batterystats.txt
 
 ### 延迟、音质与兼容性代价
 
-Offload 会把更多数据排入硬件 buffer，也会让部分处理从应用和框架侧移到硬件侧。省电收益来自这一步，代价也来自这一步。
+Offload 会把更多数据排入硬件 buffer，也会让部分处理从应用和框架侧移到硬件侧。省电收益来自这一步，代价也来自这一步。常见代价和对应的处理策略列在下表。
 
 | 代价 | 典型表现 | 处理策略 |
 | --- | --- | --- |
@@ -590,7 +609,7 @@ Offload 会把更多数据排入硬件 buffer，也会让部分处理从应用�
 | 小流量开启 | 设备支持但功能组合复杂，例如蓝牙、gapless、章节 seek、广告插入 | 按路由和格式分组验证 |
 | 禁用 | 短音效、实时互动、倍速刚需、空间音频刚需、目标设备异常率高 | 保持 PCM / low latency 路径 |
 
-复杂功能组合应先按对应路由和格式完成同机 A/B；未满足体验与功耗阈值的组合继续使用 PCM 或低延迟路径。
+复杂功能组合我们先按对应路由和格式完成同机 A/B；未满足体验与功耗阈值的组合继续使用 PCM 或低延迟路径。
 
 
 ### Assistant 与后台音频的版本交叉
@@ -620,7 +639,7 @@ Offload 接入必须能远程关闭并回到普通播放路径。播放器至少
 | `fallback_reason` | unsupported format、effect enabled、speed changed、route changed | 按回退原因控制开关 |
 | `power_bucket` | offload_on / offload_off / disabled_by_config | 标记实验分组并关联耗电 P90 / P99 |
 
-远程开关建议按“功能组合”设计，单个布尔值不够用：
+我们建议远程开关按“功能组合”设计，单个布尔值不够用：
 
 - `audio_offload_enabled`：总开关，异常时一键关闭。
 - `audio_offload_bluetooth_enabled`：蓝牙单独开关。
@@ -629,23 +648,27 @@ Offload 接入必须能远程关闭并回到普通播放路径。播放器至少
 - `audio_offload_flush_api37_enabled`：API 37+ 精确 flush 单独做小流量验证。
 - `audio_offload_assistant_long_response_enabled`：Assistant 长回复单独实验。
 
-远程关闭条件要提前确定：后台播放中断率、seek 误差投诉、underrun 或手动重启播放比例上升，以及异常集中在单一设备族时，都应让对应组合回到普通播放路径；省电收益要建立在不损伤播放体验的前提上。
+远程关闭条件我们要提前确定：后台播放中断率、seek 误差投诉、underrun 或手动重启播放比例上升，以及异常集中在单一设备族时，都应让对应组合回到普通播放路径；省电收益要建立在不损伤播放体验的前提上。
 
 ### 扩展：DSP Offload、Sound Dose 与 HAL 差异
 
-DSP offload 改变音频数据经过的处理路径，音量安全、Sound Dose（累计声音暴露剂量）、路由和空间音频规则照样适用；从 `getCodecProvenance()` 或 offload 生效状态也推不出这些能力是否启用。验证时检查系统音量行为、路由切换、空间化状态和长时播放告警，出现异常后再查 AudioFlinger、audio policy（音频策略）与 HAL 日志。
+DSP offload 改变音频数据经过的处理路径，音量安全、Sound Dose（累计声音暴露剂量）、路由和空间音频规则照样适用；从 `getCodecProvenance()` 或 offload 生效状态也推不出这些能力是否启用。验证时我们检查系统音量行为、路由切换、空间化状态和长时播放告警，出现异常后再查 AudioFlinger、audio policy（音频策略）与 HAL 日志。
 
 设备清单可按 SoC、Android 构建、音频 HAL、输出路由、格式、DRM（数字版权管理）、蓝牙 codec 和空间音频状态组织。高通、联发科、Tensor 或 OEM（设备厂商）定制路径只是分组维度；结论只适用于已经完成同条件测试的组合。
 
 ### Offload 小结
 
-音频 Offload 的目标是降低长时间播放的耗电，低延迟场景应使用相应的实时音频路径。接入时我们把请求模式、实际模式、设备能力、播放器功能和用户体验放在同一套指标里：AAudio 用 `AAudioStream_getPerformanceMode(stream)` 确认实际模式；AudioTrack API 37 用 support bitmask（支持位掩码，以二进制位表示能力）、实际 flush 位置和 codec provenance 辅助判断；Media3 用 `AudioOffloadPreferences` 表达偏好，再由平台决定是否满足。
+音频 Offload 的目标是降低长时间播放的耗电，低延迟场景应使用相应的实时音频路径。接入时我们把请求模式、实际模式、设备能力、播放器功能和用户体验放在同一套指标里：
 
-上线前做同机 A/B，线上保留远程关闭能力。CPU 时间、线程唤醒、batterystats 和播放体验同时满足验收阈值后，Offload 才进入可发布状态。
+- AAudio 用 `AAudioStream_getPerformanceMode(stream)` 确认实际模式；
+- AudioTrack API 37 用 support bitmask（支持位掩码，以二进制位表示能力）、实际 flush 位置和 codec provenance 辅助判断；
+- Media3 用 `AudioOffloadPreferences` 表达偏好，再由平台决定是否满足。
+
+上线前我们做同机 A/B，线上保留远程关闭能力。CPU 时间、线程唤醒、batterystats 和播放体验同时满足验收阈值后，Offload 才进入可发布状态。
 
 ## 全文小结
 
-后台音频先要证明这次播放具备可见页面、合格前台服务和必要的 WIU 条件，再选择普通混音、低延迟或 Offload 路径。前一层决定系统是否允许持续发声，后一层决定如何在时延、功能和功耗之间取舍；任何一层失败，都要同步停止无效的网络、解码、WakeLock 与服务状态。发布验证应把入口、MediaSession、FGS、实际音频路径、路由和单位会话功耗放到同一条时间线上。
+后台音频这件事，我们先确认这次播放具备可见页面、合格前台服务和必要的 WIU 条件，再在普通混音、低延迟或 Offload 路径之间做选择。前一层决定系统是否允许持续发声，后一层决定如何在时延、功能和功耗之间取舍；任何一层失败，都要同步停止无效的网络、解码、WakeLock 与服务状态。发布验证应把入口、MediaSession、FGS、实际音频路径、路由和单位会话功耗放到同一条时间线上。
 
 ## 参考资料
 
