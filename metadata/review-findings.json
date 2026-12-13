@@ -19071,6 +19071,152 @@
       "summary": "同术语不同解释的 8 组重复括注被 style_lint compare 冻结，rank 分停在结构下限，改写车道无法再降，需人工合并",
       "type": "style-gloss",
       "updated_at": "2026-12-13T09:42:19.996541+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:14:44.092164+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "正文 2.1 将 VM 快照解释为让原进程可以退出。固定标签 debuggerd_handler.cpp:633-639 对致命路径明确等待转储完成；crash_dump.cpp:738-777 的 detach 只结束 ptrace 暂停，不能等同于解除 handler 的等待。需区分快照读取、暂停结束和致命退出。",
+      "id": "finding-8475e086b7f8",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp#633",
+        "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp#738"
+      ],
+      "status": "open",
+      "summary": "致命崩溃的地址空间快照不表示原进程可以在转储完成前退出",
+      "type": "snapshot-lifecycle",
+      "updated_at": "2026-12-13T10:14:44.092164+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:14:44.160173+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "多个采集器冲突验证仅说明同进程地址比较，缺少查询视图边界。sigchain.cc:579-592 对已接管信号将 old_action 设置为 saved_action，探针因而不能证明内核仍指向 SignalChain，也不能枚举各 SDK 内部处理器链。",
+      "id": "finding-ee39f9ec6347",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/sigchainlib/sigchain.cc#579"
+      ],
+      "status": "open",
+      "summary": "sigaction 只读探针未说明 SignalChain 保存的用户 action 与内核 disposition 的区别",
+      "type": "signal-query-visibility",
+      "updated_at": "2026-12-13T10:14:44.160173+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:18:56.684588+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "补查 HTML aside 后确认：Android Developers include-native-symbols 的 note 确实标注 1.6 GB，Play Console 官方帮助标注 800 MB；opencli Markdown 导出省略了前者的 note，不能据此把 1.6 GB 判成错误。正文应并列给出两份官方说明及来源，要求按实际上传入口核对限制并验证接收结果，同时保留 SYMBOL_TABLE 的行号损失和上传时序限制。",
+      "id": "finding-9b7b3009c5a7",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/build/include-native-symbols",
+        "https://support.google.com/googleplay/android-developer/answer/9848633"
+      ],
+      "status": "open",
+      "summary": "Play 原生符号文件体积上限的两份官方说明不一致，正文未交代差异",
+      "type": "official-symbol-upload-limit",
+      "updated_at": "2026-12-13T10:18:56.684588+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:18:56.749281+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "工具表仅写仅 64 位。官方限定 NDK r21 / Android 10 起且仅 64 位 Arm；Android 14 普通镜像 wrap.sh 路径的 HTML Important 明确要求 NDK r26b 或更新版本，且与 android:useAppZygote 不兼容。C++ 标准库需用共享 STL，不能 c++_static；旧系统或保留 App Zygote 时走官方 Setup Instructions。ASan HTML deprecated/caution 还明确自 2023 不再支持，以及 libc++_static 与 C++ 异常处理不兼容。上述限制均应保留。",
+      "id": "finding-901d905095a9",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/ndk/guides/hwasan",
+        "https://developer.android.com/ndk/guides/memory-debug",
+        "https://developer.android.com/ndk/guides/asan"
+      ],
+      "status": "open",
+      "summary": "HWASan 工具选择缺少 64 位 Arm 和 Android 14 前后的运行条件",
+      "type": "hwasan-availability",
+      "updated_at": "2026-12-13T10:18:56.749281+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:14:44.361884+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "9.2 把 getHistoricalProcessExitReasons 查询历史退出写成 Android 12 / API 31 起，而前文正确写 API 30。应区分查询入口与 Native protobuf 流新增能力，保留 null / IOException 和环形覆盖限制，并将 Android 17 schema 固定到标签。",
+      "id": "finding-7a96a22ebe93",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)",
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo#getTraceInputStream()",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999",
+        "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/proto/tombstone.proto"
+      ],
+      "status": "open",
+      "summary": "历史退出查询 API 30 与 Native tombstone API 31 的边界在两处表述不一致",
+      "type": "exit-info-api-boundary",
+      "updated_at": "2026-12-13T10:14:44.361884+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:14:44.436370+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "JNI 边界列表将静态命名和 RegisterNatives 的常规失败统一概括为 UnsatisfiedLinkError。Android 17 RegisterNatives 找不到目标方法或目标非 native 时抛 NoSuchMethodError 并返回 JNI_ERR；应让读者检查注册返回值和 pending exception。",
+      "id": "finding-6979077bc0be",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc#2815"
+      ],
+      "status": "open",
+      "summary": "JNI 静态符号解析失败与 RegisterNatives 失败被统一归为 UnsatisfiedLinkError",
+      "type": "jni-registration-error",
+      "updated_at": "2026-12-13T10:14:44.436370+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:14:44.504330+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "第二部分导语把 Build ID 描述成区分实际字节不同二进制的指纹，与后文 strip 前后保留同一 Build ID 的要求冲突。此次以 NDK Clang 11.0.5 编译 arm64 Android 29 ELF，LLVM 20.1.7 提取 debug、strip 并加 debuglink，三文件 SHA-256 各异而 Build ID 相同。应区分构建匹配键和独立产物哈希。",
+      "id": "finding-cdbc31a4fac2",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/AndroidVersions.md#73",
+        "local-experiment:20261213-100507-056b8307:arm64-build-id-strip-debuglink"
+      ],
+      "status": "open",
+      "summary": "Build ID 构建标识与 ELF 全文件字节校验被混为一谈",
+      "type": "build-id-vs-file-hash",
+      "updated_at": "2026-12-13T10:14:44.504330+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "created_at": "2026-12-13T10:22:35.671409+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-100507-056b8307",
+      "details": "区分 unwind 与 symbolication 的开头把 FP 与 libunwindstack 的 CFI/EHABI/JIT/Dex 信息并列，容易误读成系统在 CFI 失败后会追踪完整 FP 链。固定标签 Unwinder.cpp:236-288 依次尝试 signal frame、ELF Step 和 SetPcFromReturnAddress；RegsArm64.cpp:88-95 的该回退只读取 LR，并不沿 X29 遍历。应明确 FP 链主要用于 GWP-ASan 分配栈和合适的采样器，不能作为系统 tombstone 截断后的自动补救保证。",
+      "id": "finding-413912b1b389",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/Unwinder.cpp#236",
+        "https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/RegsArm64.cpp#88",
+        "https://developer.android.com/ndk/guides/gwp-asan"
+      ],
+      "status": "open",
+      "summary": "系统 libunwindstack 的回溯信息与通用 Frame Pointer 链能力未明确区分",
+      "type": "libunwindstack-fp-fallback",
+      "updated_at": "2026-12-13T10:22:35.671409+08:00"
     }
   ],
   "schema_version": 1
