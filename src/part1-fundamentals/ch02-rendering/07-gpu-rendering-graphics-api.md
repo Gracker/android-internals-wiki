@@ -1,14 +1,14 @@
 ---
-status: ready-for-review
+status: finalized
 section: '2.7'
 title: GPU 渲染与图形 API 选型
 chapter: '2.7'
 applicable_versions: Android 5.0 - Android 17 (API 21-37)
 last_verified: '2026-09-20'
-last_source_verified_at: '2026-12-13T13:39:35+08:00'
-last_deep_review_at: '2026-10-24T10:12:54+08:00'
+last_source_verified_at: '2026-12-13T14:17:53+08:00'
+last_deep_review_at: '2026-12-13T14:17:53+08:00'
 last_rework_at: '2026-12-13T13:39:35+08:00'
-verification_scope_note: '2026-12-13 仅复核并整理 counter、dynamic rendering、workload 的重复说明与 display present fence 定义：动态渲染需设备支持并启用相应 feature，present fence 区分物理显示开始显示或传输与虚拟显示输出写完；未进行设备测试，整章 last_verified 保留原日期。2026-10-24 全文审读并核对 Android 17 源码、CDD 与官方图形资料；修正外部 Producer 与 GPU 工作归属、GPU counter 末尾占位零的统计边界、GLES 特性维护状态及 CDD 屏幕或视频输出条件。Perfetto 合成 protobuf 回归测试验证尾行过滤与有效零值保留，两段章节 SQL 均执行成功；测试不代表设备性能。保留 WebGPU alpha06 迁移、Headroom 调用、ION 文档弃用和工具适用边界；未实测 Android 设备或逐项验证厂商 profiler，整章 last_verified 保留原日期。'
+verification_scope_note: '2026-12-13 全文审读并核对 Android 17 固定标签源码、CDD、Vulkan 1.4.335 与官方图形资料；修正 command buffer 再次提交、pending 重置重录和 usage flags 的边界，区分合法使用条件与验证层检查。复核外部 Producer、display present fence、dynamic rendering、HWUI 缓存、ANGLE 选路与 GPU counter 区间语义。Perfetto v58.2 合成 protobuf 回归执行两段章节 SQL，验证非空 GPU stage 的进程与提交关联、频率和内存区间、counter 尾行过滤、有效零值保留及窗口裁剪；合成数据不代表设备性能。保留 WebGPU alpha06 的 API 26、Builder 与单线程迁移和生成文档警告，Headroom 的 API 36、同步 Binder 与最小采样间隔，以及 ION 文档弃用和工具覆盖限制。未实测 Android 设备、厂商 profiler 或生产性能，整章 last_verified 保留原日期。'
 last_verified_against: AOSP android-17.0.0_r1 + kernel android17-6.18-2026-06_r6 + official Android/Perfetto/APA/AGI GPU documentation + AndroidX WebGPU 1.0.0-alpha06 + Writer rendering_pipelines S01/S02/S05/S08/S13
 confidence: medium-high
 last_idle_audit_at: '2026-09-20T22:39:38+08:00'
@@ -135,6 +135,10 @@ sources:
   path: https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/appendices/VK_KHR_dynamic_rendering.adoc
 - type: official
   path: https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/renderpass.adoc
+- type: official
+  path: https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/cmdbuffers.adoc
+- type: official
+  path: https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/fundamentals.adoc
 tags:
   - gpu
   - rendering
@@ -981,7 +985,7 @@ Vulkan 把大量隐式工作变成应用可见对象：
 - pipeline、descriptor（shader 访问资源的绑定描述）和 render state 的组合更早确定；
 - semaphore 处理 GPU 工作之间的依赖，fence 让 CPU 等待 GPU，barrier 表达命令之间的内存可见性与执行顺序。
 
-但 `vkCmdDraw()` 仍保留一部分校验，Vulkan 也不会因此自动更快。Release 构建通常不启用 validation layer（验证 API 使用是否合规的可插入层），但 loader、ICD（Installable Client Driver，可安装的厂商驱动实现）和应用自身封装仍有工作，录制成本还会受 descriptor 更新、pipeline 查找、内存分配和锁竞争影响。Vulkan 的优势在于应用能看到并控制更多成本，把昂贵工作移出帧关键路径；若资源生命周期、同步或缓存设计不稳，结果可能比成熟的 GLES 驱动更差。
+`vkCmdDraw()` 等调用仍有 CPU 成本，但规范列出的合法使用条件不代表驱动会逐项检查。Vulkan 核心只做很少的错误检查和状态校验；应用应在开发时启用 validation layer（验证 API 使用是否合规的可插入层）排错，发布版本通常不默认启用，具体分工见 [Vulkan 1.4.335 Usage Validation](https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/fundamentals.adoc#fundamentals-validation)。即使关掉验证层，loader、ICD（Installable Client Driver，可安装的厂商驱动实现）和应用自身封装仍有工作，录制成本还会受 descriptor 更新、pipeline 查找、内存分配和锁竞争影响。Vulkan 的优势在于应用能看到并控制更多成本，把昂贵工作移出帧关键路径；若资源生命周期、同步或缓存设计不稳，结果可能比成熟的 GLES 驱动更差。
 
 #### 2.3 ANGLE
 
@@ -1052,7 +1056,13 @@ Vulkan 适合把 scene traversal（遍历场景对象）、visibility（可见�
 - 资源生命周期和 image layout 方案变化；
 - dynamic rendering 配置或渲染目标变化。
 
-复用也不是“录一次永久使用”：应用要确认 command buffer 不处于 pending（已提交但尚未执行完）状态、引用的对象仍然有效，并处理多帧并行时的资源版本。很多引擎更常见的策略是复用渲染图、pipeline 和 descriptor 布局，同时用每帧 arena（整批分配、整批释放的临时内存区）快速重录命令。
+复用前要分清再次提交与重录，具体条件由录制时的 usage flags 决定：
+
+- command buffer 未设置 `VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` 时，必须结束 pending（已提交但尚未执行完）状态，才能再次提交。设置该位后，允许在 pending 时再次提交到同一 queue family 的队列。primary 与它执行的 secondary 要各自满足这个条件；只给 primary 设置该位，不会放宽 secondary 的限制。
+- 设置 `VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT` 时，每次录制只能提交一次；执行完成后进入 invalid 状态，下一次提交前必须重置并重新录制。
+- 无论是否允许并行提交，pending 中的 command buffer 都不能重置、重录或释放；执行期间的资源读写仍须同步，引用的对象与内存必须保持有效，多帧并行还要处理各帧的资源版本。
+
+这些规则见 [Vulkan 1.4.335 的 command buffer 生命周期与 usage flags](https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/cmdbuffers.adoc#commandbuffers-lifecycle)。很多引擎更常见的策略是复用渲染图、pipeline 和 descriptor 布局，同时用每帧 arena（整批分配、整批释放的临时内存区）快速重录命令。
 
 #### 4.3 Pipeline 编译
 
