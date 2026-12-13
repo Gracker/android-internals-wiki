@@ -173,7 +173,7 @@ LMK 的主路径包含三类输入、两段决策和一条回收链。下图用�
 
 #### 现代方案：用户空间 lmkd
 
-Android 8.1 的源码已经包含用户空间 `lmkd` 及 AMS 控制协议。Android 9 起，在未检测到内核 LMK 驱动时启用用户空间路径；Android 10 引入压力停顿信息（Pressure Stall Information，PSI）监控模式；Android 11 的新策略进一步把内存区域水位、交换空间和工作集页面反复回收后再次访问造成的抖动纳入判断；Android 17 延续这条架构。
+Android 8.1 的源码已经包含用户空间 `lmkd` 及 AMS 控制协议。Android 9 起，在未检测到内核 LMK 驱动时启用用户空间路径。Android 10 引入压力停顿信息（Pressure Stall Information，PSI）监控模式。Android 11 的新策略进一步把内存区域水位、交换空间和工作集页面反复回收后再次访问造成的抖动纳入判断。Android 17 延续这条架构。
 
 迁到用户空间以后，`lmkd` 可以：
 
@@ -260,7 +260,7 @@ Android 17 把核心常量集中在 `services/core/java/com/android/server/am/ps
 <!-- gracker-diagram: ch04-03-prio-control-batch-packet -->
 ![批量 adj 包：1 个命令字 + 最多 3 条独立记录](../../assets/diagrams/ch04/ch04-03-prio-control-batch-packet.png)
 
-图：LMK_PROCS_PRIO=11 的控制包最多 16 个 int32：1 个命令字加最多 3 组、每组 5 个字段。每条记录携带自己的 adj，可以不同档；Framework 批量路径将 for_lmkd_only 写为 0。lmkd 逐条处理，某条失败不意味着前面的成功记录回滚，也不构成原子事务。
+图：LMK_PROCS_PRIO=11 的控制包最多 16 个 int32：1 个命令字加最多 3 组、每组 5 个字段。每条记录携带自己的 adj，可以不同档；Framework 批量路径将 for_lmkd_only 写为 0。lmkd 逐条处理，某条失败并不会让前面的成功记录回滚，整组记录也不构成原子事务。
 
 `for_lmkd_only` 这个字段容易被误读。它只决定一件事：是否同时写 `/proc/<pid>/oom_score_adj`；“只在压力时生效”这样的延迟更新语义，源码里并没有。
 
@@ -357,7 +357,7 @@ Android 17 还会在系统启动完成后尝试注册 BPF 内存事件。BPF 在
 
 #### 决策原因与候选门槛
 
-Android 17 新策略的主要终止原因包括：
+新策略的主要终止原因包括：
 
 - 严重（CRITICAL）PSI 下设备长时间无响应；
 - 剩余交换空间较少，同时出现页缓存抖动；
@@ -370,7 +370,7 @@ Android 17 新策略的主要终止原因包括：
 - 普通低水位；
 - 设备厂商内存事件提供的原因。
 
-普通低水位分支使用 `ro.lmk.lowmem_min_oom_score`。Android 17 默认是 `PREVIOUS_APP_ADJ + 1`，即 701，并且源码把它限制为不低于 `PERCEPTIBLE_APP_ADJ + 1`，即 201。
+普通低水位分支使用 `ro.lmk.lowmem_min_oom_score`。默认值是 `PREVIOUS_APP_ADJ + 1`，即 701，并且源码把它限制为不低于 `PERCEPTIBLE_APP_ADJ + 1`，即 201。
 
 701 这个门槛的含义，要看上一应用优先级阶梯（previous ladder）的状态：启用时，701～799 可能包含上一个应用的进程，800 是 B 类服务，900 以上才是缓存进程；关闭时，701～799 可能没有对应进程，但门槛仍是 701。发生严重停顿时，门槛可以降到 0，连前台层的进程也会进入候选范围。
 
@@ -378,7 +378,7 @@ Android 17 新策略的主要终止原因包括：
 
 缓存抖动比例来自 `workingset_refault_file` 相对于窗口起点活跃、非活跃文件页总量的增长率，衡量的是文件页工作集被回收后又反复读回的程度，与匿名页换入率、ZRAM 压缩率、PSI `full` 是三回事。成功终止进程后，部分原因会按 `thrashing_limit_decay` 降低下一轮动态阈值；没有合适目标时，历史 refault 计数会经过衰减并保留到下一个窗口。
 
-还有三个名称相近的配置要分开记：`thrashing_limit_critical` 可取消对用户可感知进程的额外保护；`stall_limit_critical` 比较内存 PSI 的 `full avg10`；`direct_reclaim_threshold_ms` 只在内存事件能够提供直接回收起止时间时判断回收是否卡住。三者各管一段，源码里并没有一个把它们合并成的“严重缓存抖动”条件。
+还有三个名称相近的配置要分开记。`thrashing_limit_critical` 可取消对用户可感知进程的额外保护。`stall_limit_critical` 比较内存 PSI 的 `full avg10`。`direct_reclaim_threshold_ms` 只在内存事件能够提供直接回收起止时间时判断回收是否卡住。三者各管一段，源码里并没有一个把它们合并成的“严重缓存抖动”条件。
 
 #### 候选选择
 
@@ -387,7 +387,7 @@ Android 17 新策略的主要终止原因包括：
 1. 先检查数值更大的 adj 档，也就是保护程度较低的进程；
 2. 默认从该档链表尾部取候选；
 3. `ro.lmk.kill_heaviest_task=true` 时，在该 adj 档选择占用内存最多的目标；
-4. 遍历进入当前 adj 档 `i <= PERCEPTIBLE_APP_ADJ` 时，源码才强制选择该档中占用内存最多的进程，尽量减少被终止的高价值进程数量；门槛降低本身不会让此前经过的更高 adj 档自动改用这一策略；
+4. 遍历进入当前 adj 档 `i <= PERCEPTIBLE_APP_ADJ` 时，源码才强制选择该档中占用内存最多的进程，尽量减少被终止的高价值进程数量。门槛降低本身不会让此前经过的更高 adj 档自动改用这一策略；
 5. 一次函数调用成功处理一个目标后返回。
 
 一次调用只处理一个目标，一个压力周期却未必只有一个：水位仍未恢复时，下一轮可以继续选择。`lmkd` 观察进程用 pidfd，它是内核提供的进程文件描述符，可以避开只凭 PID 时的编号复用问题。PSI 事件后，`lmkd` 会进入间隔为 10 ms 或 100 ms 的轮询；等待目标退出时暂停轮询，收到 pidfd 退出通知或等待超时后再恢复。
@@ -406,12 +406,12 @@ Reaper 是 `lmkd` 中负责异步终止进程、并催促内核尽快回收内�
 - 校验线程组 ID（TGID），降低 PID 被复用后终止错误进程的风险；
 - 读取常驻内存集（RSS）、匿名页 RSS 和交换空间占用；
 - 读取可用的 DMA-BUF PSS/RSS，用于估算图形等共享缓冲区的占用；
-- 调用设备厂商提供的释放内存钩子；若其他组件已经释放足够内存，便跳过本次终止；
+- 调用设备厂商提供的释放内存钩子。若其他组件已经释放足够内存，便跳过本次终止；
 - 建立 pidfd 或基于 PID 的退出等待。
 
 随后，`reaper.kill(..., false)` 尝试把任务交给异步 Reaper：
 
-1. 优先写控制组（cgroup）的终止接口；较旧的兼容路径会遍历 `cgroup.procs`；
+1. 优先写控制组（cgroup）的终止接口。较旧的兼容路径会遍历 `cgroup.procs`；
 2. 没有合适的控制组时，改用 `pidfd_send_signal(SIGKILL)` 发送不可捕获的强制终止信号；
 3. Reaper 线程调用 `process_mrelease(pidfd, 0)`，在进程退出清理完全结束前，促使内核提前回收其匿名页和页表。
 
@@ -422,7 +422,7 @@ Reaper 线程会进入前台 CPU 集合（`cpuset`）并提高自身优先级；
 <!-- gracker-diagram: ch04-03-reaper-kill-release-observation -->
 ![发出终止与页面变得可用之间，还有退出和回收过程](../../assets/diagrams/ch04/ch04-03-reaper-kill-release-observation.png)
 
-图：lmkd 再核对存活、TGID 与内存构成，并允许厂商释放钩子跳过不再需要的终止。Reaper 优先尝试 cgroup kill，无法使用或失败时回退 pidfd SIGKILL；可用的异步 Reaper 路径调用 process_mrelease 加速退出进程页释放。提交事件、进程退出和可用内存恢复要分别对齐，DMA-BUF 等共享资源还受其他引用者约束。
+图：lmkd 再核对存活、TGID 与内存构成，并允许厂商释放钩子跳过不再需要的终止。Reaper 优先尝试 cgroup kill，不可用或失败时回退 pidfd SIGKILL；可用的异步 Reaper 路径调用 process_mrelease 加速退出进程页释放。提交事件、进程退出和可用内存恢复要分别对齐，DMA-BUF 等共享资源还受其他引用者约束。
 
 #### lmkd 终止事件的可观测输出
 
@@ -448,7 +448,7 @@ ATRACE_INSTANT_FOR_TRACK(LOG_TAG, desc);
 
 ### LMK、Linux OOM、进程内 OOM 与 MemoryLimiter
 
-这四类故障都可能表现为“进程消失”或“内存不足”，证据来源不同：
+这四类故障都可能表现为“进程消失”或“内存不足”，区分它们要靠各自的依据：
 
 | 机制 | 触发范围 | Android 17 的主要证据 |
 |---|---|---|
@@ -548,7 +548,7 @@ adb shell getprop | grep -E 'ro\.lmk|sys\.lmk'
 adb logcat -b all -s lowmemorykiller ActivityManager MemoryLimiter
 ```
 
-`/proc/<pid>/oom_score_adj` 只能观察存活进程的当前值；退出历史和 logcat 用于查找已经退出的目标；Perfetto 用于还原事件先后。三类记录的时间必须对齐。
+`/proc/<pid>/oom_score_adj` 只能观察存活进程的当前值。退出历史和 logcat 用于查找已经退出的目标。Perfetto 用于还原事件先后。三类记录的时间必须对齐。
 
 #### 判断因果的四步
 
@@ -557,9 +557,9 @@ adb logcat -b all -s lowmemorykiller ActivityManager MemoryLimiter
 3. 核对目标进程当时的 adj 和内存构成；
 4. 最终确认用户返回后是否产生新进程与启动代价。
 
-这四步走完，因果才立得住：trace 里只看到 `lmkd` 线程活动，尚不能证明发生了终止；还要确认 LMK 事件、日志或退出记录，并把压力、目标状态和用户恢复时间串起来；一次 `dumpsys meminfo` 快照，同样还原不了数十秒前发生的进程终止。
+这四步走完，因果才立得住。trace 里只看到 `lmkd` 线程活动时，要确认终止真的发生，还得看 LMK 事件、日志或退出记录，并把压力、目标状态和用户恢复时间串起来。一次 `dumpsys meminfo` 快照同样只反映当下，数十秒前发生的进程终止要靠这些记录来还原。
 
-### `onTrimMemory()` 与缓存应用冻结器的边界
+### `onTrimMemory()` 与缓存应用冻结器的分工
 
 #### 应用仍应处理的两档回调
 
@@ -568,7 +568,7 @@ adb logcat -b all -s lowmemorykiller ActivityManager MemoryLimiter
 - `TRIM_MEMORY_UI_HIDDEN(20)`：UI 离开可见区域，适合释放只服务于可见界面的资源；
 - `TRIM_MEMORY_BACKGROUND(40)`：进程进入可终止的后台范围，适合释放可快速重建的缓存。
 
-下面的例子展示如何按区间处理两档回调。清理函数要快速且幂等，也就是重复调用不产生额外副作用，并且避免在主线程执行大规模磁盘写入。
+下面的例子展示我们怎样按区间处理两档回调。清理函数要快速且幂等，也就是重复调用不产生额外副作用，并且避免在主线程执行大规模磁盘写入。
 
 ```kotlin
 class App : Application() {
@@ -642,13 +642,13 @@ MemoryLimiter 按 `ActivityManager` 的进程状态（proc state）应用配置�
 - `memory.events`；
 - `memory.stat` 与 `memory.swap.current`。
 
-Java 层的部分注释和展示字符串仍写作 `memory.swap.high`，但 Android 17 原生源码中的 `CgroupFile::kSwapMax` 明确解析到 `memory.swap.max`。描述实际运行行为时，应以最终写入的路径为准。
+Java 层的部分注释和展示字符串仍写作 `memory.swap.high`，但原生源码中的 `CgroupFile::kSwapMax` 明确解析到 `memory.swap.max`。描述实际运行行为时，应以最终写入的路径为准。
 
 原生层写入 `memory.high` 和交换空间上限，并监听 `memory.events` 中的 `high` 计数。`memory.high` 触发后，监控线程开始轮询，比较 `anon + shmem + swap` 与两项配置之和；三项分别表示匿名页、共享内存和交换空间占用。
 
 组合指标超过配置后，Java 回调会先取消该进程的限制。若相关性能剖析（profiling）特性已开启且能解析包名，系统会发送 `TRIGGER_TYPE_ANOMALY`，随后等待 30 秒，再请求 AMS 以 `"MemoryLimiter:AnonSwap"` 为原因终止进程。
 
-这 30 秒用于给已配置的性能剖析流程留出时间，但不保证每次都能生成堆转储（heap dump）。Android 17 官方文档给出的应用侧识别方式是：
+这 30 秒用于给已配置的性能剖析流程留出时间，但不保证每次都能生成堆转储（heap dump）。官方文档给出的应用侧识别方式是：
 
 - `ApplicationExitInfo.getReason()` 为 `REASON_OTHER`；
 - `getDescription()` 包含 `"MemoryLimiter:AnonSwap"`。
@@ -663,7 +663,7 @@ adb shell am memory-limiter manual <pid> 30
 adb shell am memory-limiter manual <pid> none
 ```
 
-这些测试命令以启用 MemoryLimiter 的设备和可重启进程为前提；其中只有 `status` 是查询，其余命令会改变限制或忽略设置。固定 r1 的 `manual` 接受整数或 `none`，整数经 Java 按 MiB 换算，同时用于内存与 Swap 限制，Swap 写入另受开关控制；`max` 不被该 shell 解析器接受。`none` 先变为 -1，再乘成 -1048576，JNI 对该值跳过写入，因此它不能可靠恢复既有节点。测试后应重启目标进程，再读取其 cgroup 节点确认；不要沿用帮助文字中的百分比或复位含义。 [已验证: AOSP android-17.0.0_r1 `ActivityManagerShellCommand.runMemoryLimiter()`、`MemoryLimiter.setManualLimit()` 与 JNI `Process::setLimit()`]
+这些测试命令以启用 MemoryLimiter 的设备和可重启进程为前提；其中只有 `status` 是查询，其余命令会改变限制或忽略设置。固定 r1 的 `manual` 接受整数或 `none`，整数经 Java 按 MiB 换算，同时用于内存与 Swap 限制，Swap 写入另受开关控制；`max` 不被该 shell 解析器接受。`none` 先变为 -1，再乘成 -1048576，JNI 对该值跳过写入，所以靠它恢复既有节点并不可靠。测试后应重启目标进程，再读取其 cgroup 节点确认；不要沿用帮助文字中的百分比或复位含义。 [已验证: AOSP android-17.0.0_r1 `ActivityManagerShellCommand.runMemoryLimiter()`、`MemoryLimiter.setManualLimit()` 与 JNI `Process::setLimit()`]
 
 ### 设备厂商调校应怎样表述
 
@@ -679,7 +679,7 @@ AOSP 公开了多种设备调校入口，例如：
 
 具体厂商可以加入白名单、按场景调整水位，或定义私有终止原因。这些数值会随内存档位、相机处理管线和产品配置变化；手里没有对应的系统镜像、版本、源码或 trace 时，“某品牌总会为相机启动预留固定容量”“固定终止到 adj 200”这类断言都站不住。
 
-### Android 15～17 的版本边界
+### Android 15～17 的版本差异
 
 #### Android 15：16 KB 页大小
 
@@ -689,9 +689,9 @@ AOSP 公开了多种设备调校入口，例如：
 
 Android 16 已经具备 PSI 与缓存抖动决策、pidfd、Reaper 和 `process_mrelease()` 主路径。`sys.lmk.minfree_levels`、`sys.lmk.reportkills` 等属性出现得更早，算不上 Android 16 的独有特性。
 
-#### Android 17 源码边界
+#### Android 17：源码要点
 
-Android 17 源码中的边界包括：
+Android 17 源码中的要点包括：
 
 - OOM adj 常量集中到 Process State Controller 的 `psc/Constants.java`；
 - `ProcessList` 的 6 档目标使用 0、100、200、250、900、950；
@@ -807,7 +807,7 @@ boolean canFreeze =
 
 阅读源码时要把这段伪代码映射回 `psc/OomAdjuster.java`，不要把它复制成产品代码。它说明 adj 阈值在 Android 17 中会先转换为隐式 CPU 时间能力，再由 `getFreezePolicy()` 使用；“`getFreezePolicy()` 直接比较 `curAdj`”已经不符合这个版本的实现。
 
-这一段解释了两件事：单看 `oom_score_adj >= 900` 推不出进程会被冻结，因为进程可能因当前组件、绑定关系或系统策略仍持有 CPU 时间能力；一个进程已经冻结，同样推不出 lmkd 即将终止它——冻结器与 lmkd 共用一部分进程重要性输入，执行动作和触发条件却彼此独立。
+这一段解释了两件事。单看 `oom_score_adj >= 900` 推不出进程会被冻结，因为进程可能因当前组件、绑定关系或系统策略仍持有 CPU 时间能力。一个进程已经冻结，同样推不出 lmkd 即将终止它——冻结器与 lmkd 共用一部分进程重要性输入，执行动作和触发条件却彼此独立。
 
 <!-- gracker-diagram: ch04-03-freezer-cpu-capability-gate -->
 ![可冻结资格看 CPU 时间能力，adj 只是其中一个输入](../../assets/diagrams/ch04/ch04-03-freezer-cpu-capability-gate.png)
@@ -822,7 +822,7 @@ boolean canFreeze =
 
 ### 从候选到冻结
 
-Android 14 及以上的公开行为是：进程进入缓存状态约 10 秒后，系统可以将其冻结；生命周期事件到来时立即解冻。Android 17 源码用 `mFreezerDebounceTimeout` 控制防抖延迟，设备配置可能调整具体数值。因此，“10 秒”适合作为 AOSP 行为说明，排查某台设备时仍要读取其配置和性能轨迹。
+Android 14 及以上的公开行为是：进程进入缓存状态约 10 秒后，系统可以将其冻结；生命周期事件到来时立即解冻。源码用 `mFreezerDebounceTimeout` 控制防抖延迟，设备配置可能调整具体数值。因此，“10 秒”适合作为 AOSP 行为说明，排查某台设备时仍要读取其配置和性能轨迹。
 
 下面的状态图用于定位关键分支：
 
@@ -868,7 +868,7 @@ Binder 先冻结，cgroup 随后冻结。这个顺序让 system_server 能在停
 最后一步是前台恢复前的 ZRAM 页面预取，由 `system_server` 与内存管理守护进程 MMD 协作执行，和应用进程里的 ART GC 没有调用关系。
 
 
-### Freezer 与 GC 的边界
+### Freezer 与 GC 的关系
 
 #### 冻结前：可能有内存整理，也可能有后台 GC
 
@@ -896,7 +896,7 @@ Binder 先冻结，cgroup 随后冻结。这个顺序让 system_server 能在停
 
 解冻后，已经到期的定时任务、排队的回调和新的前台分配可能集中出现。ART 会按当时的堆状态继续执行或重新请求 GC，所以 GC 持续区间紧跟 `Unfreeze` 并不罕见。
 
-受影响最明显的是固定频率调度。若应用假定后台每隔固定时间都能运行，冻结期间错过的多个周期可能在恢复时密集执行；官方冻结器文档因此建议不要依赖缓存进程的周期性执行，需要可靠后台工作的场景应使用合适的系统调度 API。
+受影响最明显的是固定频率调度。若应用假定后台每隔固定时间都能运行，冻结期间错过的多个周期可能在恢复时密集执行。官方冻结器文档因此建议不要依赖缓存进程的周期性执行，需要可靠后台工作的场景应使用合适的系统调度 API。
 
 ### ART 仍按堆状态决定 GC
 
@@ -919,7 +919,7 @@ ART 这边的基线是 `art/runtime/gc/heap.cc`：冻结器没有向 `Heap` 传�
 
 ### 冻结后的应用页面回收
 
-Android 17 的 `CachedAppOptimizer.onProcessFrozen()` 可以在进程冻结后触发 FULL 级应用页面回收。这里的 FULL 表示 `CachedAppOptimizer` 的进程内存优化级别，和 ART 全堆 GC、Linux 伙伴系统为高阶页执行的物理页规整是三个不同的概念。
+`CachedAppOptimizer.onProcessFrozen()` 可以在进程冻结后触发 FULL 级应用页面回收。这里的 FULL 表示 `CachedAppOptimizer` 的进程内存优化级别，和 ART 全堆 GC、Linux 伙伴系统为高阶页执行的物理页规整是三个不同的概念。
 
 应按执行层次区分三个同名概念：
 
@@ -939,13 +939,13 @@ Android 17 还将内存管理守护进程 MMD 引入这类流程。按设备配�
 <!-- gracker-diagram: ch04-03-frozen-app-external-page-work -->
 ![冻结停止的是应用 CPU，外部页面优化仍可改变内存指标](../../assets/diagrams/ch04/ch04-03-frozen-app-external-page-work.png)
 
-图：冻结期间应用主线程、GC、定时器与回调都停下，PID 和地址空间仍保留。system_server、内核或 MMD 却能从外部降低驻留页、换出匿名页，或把已在 ZRAM 中的内容写到 backing device。Activity 激活时可另请求预取。冻结区间 RSS / Swap 的变化需要按执行者解释，不能据此声称应用在做 GC。
+图：冻结期间应用主线程、GC、定时器与回调都停下，PID 和地址空间仍保留。system_server、内核或 MMD 却能从外部降低驻留页、换出匿名页，或把已在 ZRAM 中的内容写到 backing device。Activity 激活时可另请求预取。冻结区间 RSS / Swap 的变化需要按执行者解释，单凭这些变化判断不了应用是否在做 GC。
 
 #### 应用页面回收的档位与执行后端
 
 `CachedAppOptimizer.CompactProfile` 描述要处理的映射范围：`SOME` 偏向文件页，`ANON` 偏向匿名页，`FULL` 同时覆盖两者。这里的 profile 指回收档位，持久进程配置和 ART 的年轻代、全堆 GC 都是另外的概念。
 
-Android 17 有两类执行后端：
+执行后端有两类：
 
 - 逐虚拟内存区域（VMA）后端读取目标进程的内存映射，使用 `process_madvise()` 分批提交；文件页常用 `MADV_COLD`，匿名页常用 `MADV_PAGEOUT`。一次进程级请求可能拆成多次系统调用。
 - `use_memcg_for_compaction` 开启且任务配置可用时，通过 `CompactFull`、`CompactAnon` 或 `CompactFile` 把目标内存控制组的 `memory.current` 写入 `memory.reclaim`，并用交换倾向参数 `swappiness` 偏向匿名页或文件页；不支持时改用逐 VMA 后端。
@@ -957,7 +957,7 @@ Android 17 有两类执行后端：
 <!-- gracker-diagram: ch04-03-page-reclaim-profile-and-backends -->
 ![应用页面回收先解析档位，再选择 memcg 或 VMA 后端](../../assets/diagrams/ch04/ch04-03-page-reclaim-profile-and-backends.png)
 
-图：请求名不等于最终行为：Swap 较少时 FULL 可先降级，r1 关闭 shared/code 回收又会将 FULL 收窄为 ANON、SOME 变为 NONE。非空动作在开关和 task profile 可用时走 memory.reclaim，否则逐 VMA 使用 process_madvise。MADV_COLD 只降低活跃度，PAGEOUT 尝试回收；两种后端都不保证立刻回收全部请求字节。
+图：请求名与最终行为是两回事：Swap 较少时 FULL 可先降级，r1 关闭 shared/code 回收又会将 FULL 收窄为 ANON、SOME 变为 NONE。非空动作在开关和 task profile 可用时走 memory.reclaim，否则逐 VMA 使用 process_madvise。MADV_COLD 只降低活跃度，PAGEOUT 尝试回收；两种后端都不保证立刻回收全部请求字节。
 
 #### 监控端如何解释冻结区间
 
@@ -979,7 +979,7 @@ Android 17 有两类执行后端：
 
 #### API 36 起可以监听远端冻结状态
 
-`IBinder.addFrozenStateChangeCallback()` 从 API 36 开始提供。调用方可以监听远端 Binder 所在进程的冻结或解冻状态，但使用时要注意三个边界：
+`IBinder.addFrozenStateChangeCallback()` 从 API 36 开始提供。调用方可以监听远端 Binder 所在进程的冻结或解冻状态，但使用时要注意三点：
 
 - 只适用于远端 Binder；本地 Binder 与监听者处于同一进程。
 - 状态变化可能合并，回调适合获取最新状态，不适合统计每一次切换。
@@ -996,7 +996,7 @@ API 36 还提供了 `RemoteCallbackList.Builder` 的冻结接收方策略：
 <!-- gracker-diagram: ch04-03-binder-frozen-sync-and-oneway -->
 ![冻结远端：同步事务与 oneway 队列有不同后果](../../assets/diagrams/ch04/ch04-03-binder-frozen-sync-and-oneway.png)
 
-图：直接向冻结远端发同步事务可能导致服务端由冻结器终止；oneway 则暂存于有限的异步缓冲区，解冻后处理，溢出也可能触发异常终止。API36 的远端冻结状态回调与 RemoteCallbackList 策略可帮助丢弃、只保留最新或排队，但状态通知可能合并，不能拿来精确计数每次切换。
+图：直接向冻结远端发同步事务可能导致服务端由冻结器终止；oneway 则暂存于有限的异步缓冲区，解冻后处理，溢出也可能触发异常终止。API36 的远端冻结状态回调与 RemoteCallbackList 策略可帮助丢弃、只保留最新或排队，但状态通知可能合并，用它精确计数每次切换并不可靠。
 
 #### 其他冻结期行为
 
@@ -1015,7 +1015,7 @@ Android 14 及以上的公开规则同样适用于 Android 17：
 
 16 KB 页大小从 Android 15 起进入设备兼容范围。它影响 ELF 段对齐、原生库兼容、页表开销、TLB 覆盖、缺页和 RSS/PSS 的计量粒度。页更大时，同样的映射和碎片模式可能呈现不同的驻留内存数值。
 
-Android 17 相关源码的边界如下：
+Android 17 相关源码的核对结果如下：
 
 - `psc/OomAdjuster.java` 的 CPU 时间能力与冻结资格判断没有页大小分支；
 - `CachedAppOptimizer.java` 的 Binder/控制组冻结状态机没有页大小分支；
@@ -1029,7 +1029,7 @@ adb shell getconf PAGE_SIZE
 adb shell getprop ro.product.cpu.abilist
 ```
 
-第一条命令确认运行时基础页大小，第二条命令补充 ABI 环境。它们只提供分析上下文，判断某个进程是否被冻结，要回到冻结器状态本身。
+第一条命令确认运行时基础页大小，第二条命令补充 ABI 环境。它们只提供分析上下文。我们判断某个进程是否被冻结，要回到冻结器状态本身。
 
 ### 线上诊断：先确定状态，再解释内存
 
@@ -1091,7 +1091,7 @@ ORDER BY ts;
 查询结果只证明 `system_server` 记录了冻结器事件。还要按 PID 和时间窗口关联线程调度、进程退出、GC 与页面 I/O，才能说明用户看到的停顿来自哪里。
 
 
-#### 第四步：按证据分类
+#### 第四步：按观测组合分类
 
 | 观测组合 | 更可能的解释 | 下一步 |
 | --- | --- | --- |
@@ -1132,9 +1132,9 @@ ORDER BY ts;
 - 同时观察 Freezer 轨道、Binder 失败、ART GC、PSI、lmkd、ZRAM 与缺页。
 - 区分 ART 压缩式 GC、应用页面回收和内核物理页规整。
 - 对比设备时记录 Android 源码标签、内核源码标签、页大小和冻结器/MMD 配置。
-- 结论中写明事件顺序和证据来源，避免用“回前台慢”反推单一原因。
+- 结论中写明事件顺序和依据出处，避免用“回前台慢”反推单一原因。
 
-### 冻结与内存回收的判断边界
+### 冻结与内存回收的判断顺序
 
 缓存应用冻结器的行为，可以概括成一条清晰的状态转换：
 
@@ -1153,14 +1153,14 @@ ORDER BY ts;
 
 > 本节按启用条件、memcg 写入、事件监听切换到轮询、联合超限后的延迟终止、现场监控的顺序展开。
 
-### 先确认实现边界
+### 实现范围
 
 MemoryLimiter 位于 `system_server`，按进程配置并监控所属的 memcg；cgroup v2 是 Linux 第二版控制组接口，负责按进程或进程组统计并限制资源。MemoryLimiter 根据进程状态选择一组内存参数，再通过 JNI（Java Native Interface，Java 原生接口）写入该进程的 cgroup v2 文件；进程持续处于高内存区间时，它还可以采集诊断信息，并请求 AMS 终止进程。
 
 这套实现有四个容易看错的点：
 
-1. Android 17 的 JNI 写入 `memory.high` 和 `memory.swap.max`。Java 层仍使用 `swapHigh`、`LIMIT_TYPE_SWAP`，部分注释甚至写着 `memory.swap.high`；这些名称代替不了 JNI 中的实际文件路径。
-2. `memory.high` 是会施加回收压力并产生节流效果的软边界；`memory.swap.max` 是交换空间用量的硬上限。两者的内核语义不同。
+1. JNI 写入 `memory.high` 和 `memory.swap.max`。Java 层仍使用 `swapHigh`、`LIMIT_TYPE_SWAP`，部分注释甚至写着 `memory.swap.high`；这些名称代替不了 JNI 中的实际文件路径。
+2. `memory.high` 是会施加回收压力并产生节流效果的软限制。`memory.swap.max` 是交换空间用量的硬上限。两者的内核语义不同。
 3. 原生层只监听 `memory.events` 中的 `high` 计数变化，并未监听 `memory.swap.events`。联合超限由轮询得到的 `anon + shmem + swap.current` 计算，不依赖第二个交换空间事件。
 4. 联合超限后的 30 秒留给可选的系统性能剖析（profiling）；MemoryLimiter 从不向目标应用发送 `onTrimMemory()`，这段时间也不是供应用主动释放内存的“自救窗口”。
 
@@ -1210,7 +1210,7 @@ MemoryLimiter 位于 `system_server`，按进程配置并监控所属的 memcg�
 </MemoryLimiterConfig>
 ```
 
-所有容量字段都以 MiB 为单位。`getConfiguration()` 会在满足条件的 `limitSet` 中选择 `minimumRequiredMemTotal` 最大的一组，再换算成字节。源码里的 4 GiB/2 GiB/2 GiB/2 GiB `sDefaultConfig` 明确用于测试；Android 17 设备的实际数值以厂商 XML 为准。
+所有容量字段都以 MiB 为单位。`getConfiguration()` 会在满足条件的 `limitSet` 中选择 `minimumRequiredMemTotal` 最大的一组，再换算成字节。源码里的 4 GiB/2 GiB/2 GiB/2 GiB `sDefaultConfig` 明确用于测试；设备上的实际数值以厂商 XML 为准。
 
 除此之外，还有三类独立开关：
 
@@ -1248,13 +1248,13 @@ MemoryLimiter 位于 `system_server`，按进程配置并监控所属的 memcg�
 
 #### `memory.high`
 
-内核文档 `Documentation/admin-guide/cgroup-v2.rst` 将 `memory.high` 定义为内存使用节流边界。超过它以后，cgroup 内任务会承受较强的回收压力，并可能被限制执行速度；越界本身并不会触发该 memcg 的 OOM killer，而且在极端情况下允许暂时超过边界。
+内核文档 `Documentation/admin-guide/cgroup-v2.rst` 将 `memory.high` 定义为内存使用节流上限。超过它以后，cgroup 内任务会承受较强的回收压力，并可能被限制执行速度；越界本身并不会触发该 memcg 的 OOM killer，而且在极端情况下允许暂时超过这个上限。
 
-Android 17 的 JNI 使用普通的 `android::base::WriteStringToFile()` 写入该节点，没有以非阻塞标志 `O_NONBLOCK` 打开，因此下调 `memory.high` 时触发的回收可能同步发生在 MemoryLimiter 的后台 `Handler`/JNI 调用路径上。它不会阻塞持有 AMS 锁的调用者，但仍会占用 MemoryLimiter 后台处理线程。
+JNI 使用普通的 `android::base::WriteStringToFile()` 写入该节点，没有以非阻塞标志 `O_NONBLOCK` 打开，因此下调 `memory.high` 时触发的回收可能同步发生在 MemoryLimiter 的后台 `Handler`/JNI 调用路径上。它不会阻塞持有 AMS 锁的调用者，但仍会占用 MemoryLimiter 后台处理线程。
 
 #### `memory.swap.max`
 
-`memory.swap.max` 是该 cgroup 的交换空间使用硬上限：达到上限后，该 cgroup 的匿名页就换不出去了；它没有 `memory.high` 那样的软边界语义，文件名也不是 `memory.swap.high`。
+`memory.swap.max` 是该 cgroup 的交换空间使用硬上限：达到上限后，该 cgroup 的匿名页就换不出去了；它没有 `memory.high` 那样的软限制语义，文件名也不是 `memory.swap.high`。
 
 JNI 中的关键映射是：
 
@@ -1281,7 +1281,7 @@ inotify_add_watch(memory.events, IN_MODIFY)
 
 这行调用为 `memory.events` 建立文件修改监听。开始监听时，代码会记录其中的 `high` 计数作为基准值（baseline）。收到文件修改通知后，监控器会再次读取计数；只有 `high` 与基准值不同才算目标事件，其余修改计入 `false-events`。
 
-源码虽然保留 `kSwapMax`、`LIMIT_TYPE_SWAP` 等枚举，但 `getEventCount(kSwapMax)` 返回 0，监听描述符也只可能映射为 `kMemoryHigh`——Android 17 实际只监听 `memory.events` 这一个事件文件。
+源码虽然保留 `kSwapMax`、`LIMIT_TYPE_SWAP` 等枚举，但 `getEventCount(kSwapMax)` 返回 0，监听描述符也只可能映射为 `kMemoryHigh`——实际只监听 `memory.events` 这一个事件文件。
 
 #### 第二步：首次 `memory.high` 事件进入红区
 
@@ -1368,7 +1368,7 @@ anonSwapLimit  = configured memHigh + configured swapMax
 
 statsd 是 Android 的结构化统计收集服务，单条结构化记录称为 atom。MemoryLimiter 用令牌桶限制这类记录的上报频率：`ControllerEnabled` 的桶容量为 4，每过一个小时补充 1 个令牌，最多恢复到 4；每写入一条 atom 消耗 1 个令牌。
 
-把它理解成“每小时允许 4 条”并不对：令牌桶耗尽后的持续速率是每小时 1 条；容量 4 只表示空闲一段时间后，最多可以连续上报 4 条。源码注释把整体效果描述为每天最多 28 条；讨论精确的滑动时间窗口时，还要考虑首次调用、整点取整和观察窗口边界。
+把它理解成“每小时允许 4 条”并不对：令牌桶耗尽后的持续速率是每小时 1 条；容量 4 只表示空闲一段时间后，最多可以连续上报 4 条。源码注释把整体效果描述为每天最多 28 条；讨论精确的滑动时间窗口时，还要考虑首次调用、整点取整和观察窗口的起止点。
 
 限流只影响 statsd atom，不会阻止日志记录、解除限制、性能剖析或进程终止流程。
 
@@ -1410,7 +1410,7 @@ memory.swap.current
 memory.swap.max
 ```
 
-连续采样时，应同时记录 `memory.events:high`、`memory.stat` 中的 `anon`/`shmem` 和 `memory.swap.current`。这些数据合在一起，才能还原从 `high` 事件到联合超限的过程。
+我们连续采样时，应同时记录 `memory.events:high`、`memory.stat` 中的 `anon`/`shmem` 和 `memory.swap.current`。这些数据合在一起，才能还原从 `high` 事件到联合超限的过程。
 
 #### 3. 解释结果时保留三个时间点
 
@@ -1420,7 +1420,7 @@ memory.swap.max
 
 三者分开记录，可以区分“下调 `memory.high` 时同步回收”“超过 high 后的持续节流”和“联合超限后的终止”。
 
-### Android 17 版本边界
+### 版本适用范围
 
 以下结论只适用于 `android-17.0.0_r1`。文件版权年份、功能开关名称或某个开发分支中的提交时间，都不足以单独证明该机制最早在哪个公开 Android 版本交付。若要分析 Android 15、16 到 17 的演进，需要分别对照相应的发布标签（release tag）、Java/JNI 源码、功能开关与设备配置。
 
@@ -1465,11 +1465,11 @@ Android 17 中还有若干命名与实现不一致之处，例如 Java 的 `swap
 
 预取用更多当前内存换取后续启动命中，收益取决于工作集稳定性；它同时可能推高回收和 lmkd 压力，所以我们要做整机对照。
 
-### 先确认源码边界
+### AppFlow 与 AOSP 源码
 
 `android-17.0.0_r1` 中没有 `AppFlowManager`、`AppFlowState`、`AppFlowMemoryAllocator`、`MemoryLimiterCompat` 或 `lmkd_appflow_compat.xml`。AOSP 的 lmkd 也没有 AppFlow 会话、冷启动内存预分配协议、两阶段提交或状态回滚接口。
 
-本章中的 **AppFlow** 指厂商或产品侧可能存在的冷启动优化模块。此类外部模块接入 Android 17 时必须遵守 AOSP 边界；下文的设计建议只针对产品侧实现，AOSP 里并没有同名类或平台 API。
+本章中的 **AppFlow** 指厂商或产品侧可能存在的冷启动优化模块。此类外部模块接入 Android 17 时必须留在 AOSP 允许的范围内；下文的设计建议只针对产品侧实现，AOSP 里并没有同名类或平台 API。
 
 ### 1. 进程重要性的数据流
 
@@ -1485,7 +1485,7 @@ Activity / Service / Provider 等状态变化
 
 应用进入启动和前台状态时，Framework 已经会根据真实依赖关系提高其重要性。lmkd 只使用计算结果，不参与 Activity 启动事务，也不会替 AppFlow 提高 Linux 调度优先级或预留内存。
 
-这条边界带来三个约束：
+这个分工带来三个约束：
 
 1. AppFlow 直接伪造 `/proc/<pid>/oom_score_adj` 这条路走不通：绕过 OomAdjuster 会让 Framework、lmkd、内核 OOM 机制和 `dumpsys` 看到不一致的进程重要性。
 2. AppFlow 把“即将启动”长期伪装成前台状态同样行不通：错误保护会把内存压力转移给其他进程，增加后台重启与系统抖动。
@@ -1513,7 +1513,7 @@ Android 17 中，`LMK_PROCS_PRIO` 的命令编号是 11。每个数据包最多�
 
 ### 3. PSI 是系统压力信号，不保存 AppFlow 状态
 
-PSI 统计任务因 CPU、内存或 I/O 资源不足而停顿的时间。Android 17 的 lmkd 通过 `libpsi` 打开全局 `/proc/pressure/memory` 并注册触发器。默认的新策略（new strategy）使用以下阈值：
+PSI 统计任务因 CPU、内存或 I/O 资源不足而停顿的时间。lmkd 通过 `libpsi` 打开全局 `/proc/pressure/memory` 并注册触发器。默认的新策略（new strategy）使用以下阈值：
 
 | 档位 | PSI 类型 | 普通设备默认值 | 低内存设备默认值 |
 | --- | --- | ---: | ---: |
@@ -1534,7 +1534,7 @@ AppFlow 可以把全局 PSI 作为实验观测指标或取消预取的输入，�
 
 ### 4. 一个外部冷启动模块应怎样设计
 
-#### 4.1 权限边界
+#### 4.1 权限范围
 
 AppFlow 如果运行在普通应用进程中，只能管理自己的缓存、线程、I/O 和资源加载。它无权批量读取系统进程状态、修改其他进程的 `adj` 或配置 lmkd。
 
@@ -1607,22 +1607,22 @@ thrashing =
 
 预取大量文件页可能增加其他工作集的重新缺页。我们评估时要同时查看目标应用的启动速度、全局 thrashing 和进程终止次数，避免用其他应用的缓存淘汰换取局部收益。
 
-### 6. 与进程冻结器的边界
+### 6. 与进程冻结器的关系
 
 缓存应用冻结器（Cached App Freezer）会在进程进入缓存状态后安排冻结。`CachedAppOptimizer.freezeAppAsyncInternalLSP()` 在符合条件时，先向目标进程发送 `TRIM_MEMORY_BACKGROUND`，再投递延迟冻结消息。
 
 发送方不会等待这个回调处理完成，所以 AppFlow 要避免把缓存或已冻结进程当作异步预取的执行容器：
 
 - 冻结后线程停止运行；
-- 系统生命周期或组件访问路径可以先请求解冻；直接向仍冻结的远端发同步 Binder 事务则可能导致冻结器异常终止；
+- 系统生命周期或组件访问路径可以先请求解冻。直接向仍冻结的远端发同步 Binder 事务则可能导致冻结器异常终止；
 - 进程持有的文件页和匿名内存仍会占用系统资源；
 - lmkd 仍然可以终止该进程。
 
 目标进入缓存状态时，产品侧预取任务应当取消，或转移到拥有明确生命周期的系统组件，同时释放仅服务于本次启动预测的资源。
 
-### 7. 与 MemoryLimiter 的边界
+### 7. 与 MemoryLimiter 的关系
 
-Android 17 的 `MemoryLimiter` 位于 `system_server`，为符合条件的进程设置 cgroup `memory.high` 与 `memory.swap.max`。它有自己的进程状态映射、检查周期、性能剖析和进程终止流程。
+`MemoryLimiter` 位于 `system_server`，为符合条件的进程设置 cgroup `memory.high` 与 `memory.swap.max`。它有自己的进程状态映射、检查周期、性能剖析和进程终止流程。
 
 MemoryLimiter 没有 `getQuota(packageName)` 这样的 AppFlow 公开接口，也不会向 lmkd 发送所谓“配额转换”。AppFlow 应遵守两点：
 
@@ -1654,7 +1654,7 @@ AppFlow 不需要与 lmkd 执行分布式回滚。lmkd 会继续根据最新的 
 
 ### 9. 怎样证明方案有效
 
-要证明方案有效，光有 38%、73%、52% 这样的收益数字还不够，还要同时给出设备、构建版本、样本量、测试命令和原始数据。兼容性测试至少要包含以下分组。
+我们要证明方案有效，光有 38%、73%、52% 这样的收益数字还不够，还要同时给出设备、构建版本、样本量、测试命令和原始数据。兼容性测试至少要包含以下分组。
 
 #### 9.1 实验控制
 
@@ -1674,7 +1674,7 @@ AppFlow 不需要与 lmkd 执行分布式回滚。lmkd 会继续根据最新的 
 | 留存代价 | lmkd 终止次数、被终止进程的 `adj`、后台重启、温启动命中率 |
 | 体验副作用 | 卡顿帧（jank）、输入延迟、I/O 等待、温升与能耗 |
 
-#### 9.3 证据关联
+#### 9.3 关联观测记录
 
 Perfetto 中先定位启动区间，再对齐：
 
@@ -1712,7 +1712,7 @@ Perfetto 中先定位启动区间，再对齐：
 - [ ] 是否没有新增 AppFlow↔lmkd 私有事务协议？
 - [ ] 是否给预取设置字节预算、并发上限、取消与超时条件？
 - [ ] 是否在进程进入缓存/冻结状态、压力升高和启动失败时释放资源？
-- [ ] 是否与 MemoryLimiter 使用一致的进程状态和配置边界？
+- [ ] 是否与 MemoryLimiter 使用一致的进程状态和配置范围？
 - [ ] 是否同时评估启动收益、系统级进程终止、PSI 和后台留存代价？
 
 全文中的进程内存口径见 [4.1 Android 与 Linux 内存管理全景](01-android-linux-memory-overview.md)，应用缓存释放与 `onTrimMemory()` 实践见 [4.4 App 内存优化与诊断](04-app-memory-optimization.md)，ZRAM 换入与重启延迟见 [4.8 ZRAM 压缩交换与应用重启延迟](08-zram-compressed-swap-relaunch.md)。
