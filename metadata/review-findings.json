@@ -19450,6 +19450,24 @@
       "summary": "Historian 使用边界把短时函数级功耗测量直接归给 Perfetto rail 与 Power Profiler",
       "type": "misleading-attribution",
       "updated_at": "2026-12-13T22:43:51.709419+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
+      "created_at": "2026-12-14T03:07:20.599630+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261214-030007-cn-rewrite-3e02a7997f9379c0",
+      "details": "「从采集到 BatteryUsageStats」小节把 com.android.server.power.stats 包的 store 角色注为“达到容量后覆盖旧记录的轮转存储”，沿用了 2026-12-10 已关闭的 finding-ch26-11-powerstats-log-age-retention 所否定的“容量满后覆盖”说法；同章「PowerStatsLogger 的内部周期」小节已按 android-17.0.0_r1 的 PowerStatsDataStorage/FileRotator 改为按文件年龄轮转（阈值 4 小时）并删除已结束文件（阈值 48 小时）。两处对同一存储机制的描述前后矛盾。中文改写车道冻结技术内容，本轮未自行修改该括注；建议 idle-audit/rework 车道按 FileRotator 源码把该括注改为按文件年龄轮转清理的表述。",
+      "id": "finding-cf379fdfdf49",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsDataStorage.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/util/FileRotator.java"
+      ],
+      "status": "open",
+      "summary": "store 角色括注仍写“达到容量后覆盖旧记录”，与同章 PowerStatsLogger 段按文件年龄轮转/删除的描述矛盾",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-14T03:07:20.599630+08:00"
     }
   ],
   "schema_version": 1

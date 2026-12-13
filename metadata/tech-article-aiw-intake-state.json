@@ -9523,6 +9523,36 @@
       "status": "appended",
       "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
     },
+    "source/juejin-android/2026-12-14-76768097-腾讯正式上线AI应用生成平台：一句话生成.md": {
+      "chapter": "ch12-apk-network",
+      "last_seen": "2026-12-14T05:25:07.337148+08:00",
+      "mtime": 1797192971.0657558,
+      "score": 9,
+      "sha256": "a798a7d83a07545d1250a3e8897bab1f23b54bd7727414a7a3470edabe7cd9d3",
+      "size": 8491,
+      "status": "skipped-existing-link",
+      "title": "腾讯正式上线AI应用生成平台：一句话生成 App，还能直接上架商店前言 上周腾讯正式上线vibe coding 产品：「"
+    },
+    "source/juejin-android/2026-12-14-76948663-我开源了一个 Android＿iOS 加.md": {
+      "chapter": "ch14-other-tools",
+      "last_seen": "2026-12-14T05:25:07.337148+08:00",
+      "mtime": 1797192971.0661073,
+      "score": 7,
+      "sha256": "1a83c9ccff8fc38d33431eeeabf81c029a275d0ad80ee72cd1a3dfcb64c7ee1d",
+      "size": 5051,
+      "status": "skipped-existing-link",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-14-77005929-不想开会员，我写了一个记账 App.md": {
+      "chapter": "待分类",
+      "last_seen": "2026-12-14T05:25:07.337148+08:00",
+      "mtime": 1797192971.0666862,
+      "score": 7,
+      "sha256": "7bce3e06ab16faa60591d03c9487bcbc9773db14fa40eb307c69994cf9a960b1",
+      "size": 11691,
+      "status": "skipped-existing-link",
+      "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13412,24 +13442,24 @@
     }
   },
   "last_report": {
-    "appended": 2,
-    "considered": 7,
-    "cutoff": "2026-12-12T05:20:19.105891+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-13.md",
+    "appended": 0,
+    "considered": 3,
+    "cutoff": "2026-12-13T05:20:07.759782+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-14.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2739,
+    "scanned": 2742,
     "skipped": {
-      "existing_link": 5,
+      "existing_link": 3,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1441,
       "path": 35,
-      "unchanged": 1256
+      "unchanged": 1263
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-13T05:25:07.759782+08:00",
+  "last_run_at": "2026-12-14T05:25:07.337148+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
