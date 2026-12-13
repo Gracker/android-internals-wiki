@@ -207,7 +207,7 @@ Compose 改变了 UI 的声明方式、状态追踪和节点更新，窗口一�
 
 ## Compose 改了什么，复用了什么
 
-先看 Compose 自己提供的四组机制：
+我们先看 Compose 自己提供的四组机制：
 
 - `Snapshot` 为状态读写提供版本化视图，并通知读取过相应状态的观察者；
 - `Recomposer` 对失效的 restart scope（编译器标出的可单独重新执行范围）执行 recomposition，再通过 `applyChanges` 把结果写入现有 UI 结构；
@@ -228,12 +228,12 @@ Compose 改变了 UI 的声明方式、状态追踪和节点更新，窗口一�
 
 ## 两条帧驱动在同一主线程会合
 
-Compose 与 View traversal 都使用 `Choreographer`，即主线程上的帧回调调度器，但两类回调承担不同工作：
+Compose 与 View traversal 都跑在主线程上，也都用 `Choreographer`，即主线程上的帧回调调度器，但两类回调承担的工作不同：
 
 1. `Recomposer` 有帧级工作时等待 parent frame clock；Android 默认接到 `AndroidUiFrameClock`，通常经 `AndroidUiDispatcher` 排入 Choreographer 帧回调。它先向 composition 的 BroadcastFrameClock 等待者分发帧时间，再处理本轮失效、recomposition 与变更应用。多个动画等待者可以共用这一个平台回调。
 2. `ViewRootImpl` 的 traversal callback 驱动窗口 measure、layout、draw 与 HWUI 提交。
 
-两类回调的调用边界画在下面的时序图里：
+两类回调各自落在哪个阶段，我们画在下面的时序图里：
 
 ```mermaid
 sequenceDiagram
@@ -302,7 +302,7 @@ Compose 1.11.4 的三个入口各有明确职责：
 | `onLayout()` | 调用 `MeasureAndLayoutDelegate.measureAndLayout()`，完成待处理测量/放置并更新根边界 | Layout 不在 `AndroidUiFrameClock` 回调里直接完成 |
 | `dispatchDraw()` | 再执行一次 `measureAndLayout()` 检查，调用 `root.draw()`，更新标记为 dirty、等待重录的 `OwnedLayer` | draw 前仍可完成刚产生的布局请求 |
 
-硬件加速 draw 的调用顺序如下：`ViewRootImpl.performDraw()` 进入 `ThreadedRenderer.draw()`，后者先通过 `updateRootDisplayList()` 更新 View 树的 display list（期间调用 `AndroidComposeView.dispatchDraw()`），随后执行 `syncAndDrawFrame()`。
+我们按硬件加速 draw 的调用顺序往下看：`ViewRootImpl.performDraw()` 进入 `ThreadedRenderer.draw()`，后者先通过 `updateRootDisplayList()` 更新 View 树的 display list（期间调用 `AndroidComposeView.dispatchDraw()`），随后执行 `syncAndDrawFrame()`。
 
 这条宿主 draw 路径上，UI 线程录制 Compose 的 RenderNode display list，RenderThread 同步节点状态、准备目标并提交 Skia/GPU 工作。树、内容和 layer 属性可独立复用，所以一次 draw 入口只重录需要更新的部分。RenderThread 还可处理自身的渲染动画，“Compose 内容在 Main 录制”说的只是录制这一步，其余图形工作另有归属。
 
@@ -346,7 +346,7 @@ Recomposition 重新执行需要更新的 composable scope，并计算对现有 
 
 没有 Recomposition 也能更新画面：`Canvas` / `drawWithContent` 内的 state 变化会使所属绘制范围失效，重录相关 draw 内容；`graphicsLayer {}` 的 state 变化则可只更新 layer 参数并触发 repaint。后者是 layer 属性更新，和再次执行 draw lambda 是两回事。
 
-Strong Skipping 属于 Compose Compiler / Kotlin 工具链，从 Kotlin 2.0.20 起默认启用，与 Android 17 平台版本无关。启用后 restartable composable 通常可被编译为 skippable；稳定参数按 `equals`、不稳定参数按实例相等比较。是否实际跳过，要结合 scope 的失效状态、参数变化以及 `@NonSkippableComposable` 等条件一起看，stable 标签或重组计数单独都说明不了问题。
+Strong Skipping 属于 Compose Compiler / Kotlin 工具链，从 Kotlin 2.0.20 起默认启用，与 Android 17 平台版本无关。启用后 restartable composable 通常可被编译为 skippable；稳定参数按 `equals`、不稳定参数按实例相等比较。是否实际跳过，我们要结合 scope 的失效状态、参数变化以及 `@NonSkippableComposable` 等条件一起看，stable 标签或重组计数单独都说明不了问题。
 
 ## LayoutNode 的测量与放置
 
@@ -374,7 +374,7 @@ Strong Skipping 属于 Compose Compiler / Kotlin 工具链，从 Kotlin 2.0.20 �
 
 Composable 函数调用、composition group、LayoutNode 与绘图 layer 是四种不同的对象，没有一一对应关系：`Text`、`Row`、`Column` 通常不会因为各自出现就创建独立 Android RenderNode；无独立 layer 的绘制会录入最近的所属 layer，Compose root 自身也有 layer。这里的 layer / RenderNode 只是 App 内的绘制复用单位，和 SurfaceFlinger 的独立 Layer 或独立 BufferQueue 是两码事。
 
-所以绘制失效的粒度要落到 layer 上看。display list 的复用单位是 `OwnedLayer` / `GraphicsLayer` 等绘制边界；普通 LayoutNode 的 draw 内容变化时，可能要重录包含它的最近所属 layer。
+所以绘制失效的粒度，我们要落到 layer 上看。display list 以 `OwnedLayer` / `GraphicsLayer` 这类 layer 为复用单位；普通 LayoutNode 的 draw 内容变化时，可能要重录包含它的最近所属 layer。
 
 ### graphicsLayer 的主路径
 
@@ -394,7 +394,7 @@ Composable 函数调用、composition group、LayoutNode 与绘图 layer 是四�
 
 ### layer 边界与离屏 buffer
 
-`Modifier.graphicsLayer` 会建立图形 layer 隔离边界。offscreen buffer 是先把内容画进中间纹理、再参与最终合成的缓冲区；要不要它由合成策略和效果共同决定。
+`Modifier.graphicsLayer` 会建立一个起隔离作用的图形 layer。offscreen buffer 是先把内容画进中间纹理、再参与最终合成的缓冲区；要不要它由合成策略和效果共同决定。
 
 | 条件 | RenderNode / layer 边界 | offscreen buffer |
 | --- | --- | --- |
@@ -411,7 +411,7 @@ Composable 函数调用、composition group、LayoutNode 与绘图 layer 是四�
 <!-- gracker-diagram: ed13-08-offscreen-strategy-and-effects -->
 ![先检查强制条件，再区分整层 alpha 与逐指令 alpha](../../assets/diagrams/ch13/ed13-08-offscreen-strategy-and-effects.png)
 
-图：固定Compose1.11.4：Offscreen 显式策略、RenderEffect、非 SrcOver BlendMode 或非空 ColorFilter 等会要求中间结果，这些条件对 ModulateAlpha 同样适用。无其他强制条件时，Auto + alpha < 1 按整层语义使用中间层，不先检测内容是否实际重叠。ModulateAlpha 只避免为 alpha 单独离屏，逐指令调制在重叠时可能改变视觉结果。平移、缩放、旋转或建立 layer 边界本身，还谈不上创建离屏 buffer，更谈不上独立窗口 Surface。
+图：固定Compose1.11.4：Offscreen 显式策略、RenderEffect、非 SrcOver BlendMode 或非空 ColorFilter 等会要求中间结果，这些条件对 ModulateAlpha 同样适用。无其他强制条件时，Auto + alpha < 1 按整层语义使用中间层，不先检测内容是否实际重叠。ModulateAlpha 只避免为 alpha 单独离屏，逐指令调制在重叠时可能改变视觉结果。平移、缩放、旋转或建立 layer 本身，还谈不上创建离屏 buffer，更谈不上独立窗口 Surface。
 
 ## 从状态写入到 present
 
@@ -454,7 +454,7 @@ UI 线程主要完成：
 RenderThread 主要完成：
 
 - 同步 RenderNode tree 和渲染属性；
-- `dequeueBuffer` 取得窗口 buffer 及复用依赖；对上次 Consumer release fence 的等待可在 CPU 或 GPU 侧处理，写入前必须满足复用约束，所以 dequeue 返回只是第一步，旧读者是否读完要以 release fence 为准；
+- `dequeueBuffer` 取得窗口 buffer 及复用依赖；对上次 Consumer release fence 的等待可在 CPU 或 GPU 侧处理，写入前必须满足复用约束。所以 dequeue 返回只是第一步，旧读者是否读完要以 release fence 为准；
 - 让 Skia 构建/提交 GLES 或 Vulkan GPU 工作；
 - 完成 swap/queue，并把 producer completion fence 随 buffer 提交。
 
@@ -467,7 +467,7 @@ RenderThread trace slice 的长度反映的是 CPU 侧耗时，里面可能有�
 
 ## Snapshot 与 Recomposer 的并发边界
 
-Snapshot 为状态保存可见的版本记录，读观察器追踪依赖，写入和 apply 通知再让相应 observer 处理变更。全局 state 写入的通知还会由 Android 的 GlobalSnapshotManager 调度并合并发送，所以 setter 返回时，UI reader 未必都已执行完。版本化也不承诺完全无锁，同一个 composition 的重组也不会因此并行。
+涉及跨线程写 state 时，我们先弄清 Snapshot 与 Recomposer 的几条并发约定。Snapshot 为状态保存可见的版本记录，读观察器追踪依赖，写入和 apply 通知再让相应 observer 处理变更。全局 state 写入的通知还会由 Android 的 GlobalSnapshotManager 调度并合并发送，所以 setter 返回时，UI reader 未必都已执行完。版本化也不承诺完全无锁，同一个 composition 的重组也不会因此并行。
 
 <!-- gracker-diagram: ch13-08-27-snapshot-notifications -->
 ![全局 state 写入后的通知安排](../../assets/diagrams/ch13/ch13-08-27-snapshot-notifications.png)
@@ -479,7 +479,7 @@ Android UI 性能分析可以依赖以下约定：
 - 同一个 composition 不会被 Recomposer 同时执行两次 recomposition；
 - Runtime 1.11.0-alpha01 已移除曾经的实验性 concurrent recomposition API；旧版本里的字段只说明当时的实现，当前版本是否支持并发 composition 以现行 API 为准；
 - 多个 `ComposeView` 各有 composition root（各自的组合根），但可以共享 window Recomposer、parent composition context，也可以显式共享同一份 state；
-- 后台线程可用 Snapshot state；若多个值要一起可见，用明确的 mutable snapshot 并处理 apply 结果。快照事务只覆盖 Snapshot state，普通字段、I/O 或 Android View 操作都在它之外；
+- 后台线程可用 Snapshot state。若多个值要一起可见，用明确的 mutable snapshot 并处理 apply 结果。快照事务只覆盖 Snapshot state，普通字段、I/O 或 Android View 操作都在它之外；
 - `apply()` 可能遇到并发修改冲突；Snapshot 的定位是状态版本与通知，跨线程数据结构要另选合适的工具；
 - Android `View`、`AndroidComposeView`、绘制对象与副作用仍受各自线程约束。state 可以跨线程更新，UI 对象仍只能在所属线程上访问。
 
@@ -499,7 +499,7 @@ Compose 1.11.4 的关键 API 是：
 
 - `PausableComposition.setPausableContent()` / `setPausableContentWithReuse()` 返回 `PausedComposition`；
 - 调用方反复执行 `resume(shouldPause)`；
-- `shouldPause` 返回 `true` 表示请求暂停；执行只会在支持的边界上停下，未必立即停止；
+- `shouldPause` 返回 `true` 表示请求暂停；执行只会在支持暂停的位置停下，未必立即停止；
 - `resume()` 返回后仍要检查 `isComplete`，完成时再同步调用 `apply()`；
 - 暂停期间读过的 state 若发生变化，原本已完成的结果可能再次需要处理；
 - 放弃预取时调用 `cancel()`，并按 API 契约丢弃状态不再确定的 composition。
@@ -515,16 +515,16 @@ PausableComposition 最初在 Runtime `1.8.0-alpha02` 作为实验性 API 加入
 <!-- gracker-diagram: ed13-08-paused-prefetch-lifecycle-and-steps -->
 ![未使用 item 的分段准备：完成并 apply 后才能使用](../../assets/diagrams/ch13/ed13-08-paused-prefetch-lifecycle-and-steps.png)
 
-图：PausableComposition 只安排尚未使用的子 composition，典型为 Lazy 预取；普通 setContent 不会自动获得暂停语义，可见页面的常规重组也不会因此拆成多帧。反复 resume(shouldPause) 到完成，pause 在支持的边界上生效，apply 同步执行，完成且结果有效后才能使用；完成后、延迟 apply 期间 state 变化可能需要重新处理。后续的预取 apply 与预测量分别按请求和预算评估并更新步骤成本，这些步骤非任意可抢占。放弃则 cancel 并丢弃 composition；预取与可见帧共享 Main，这张图不保证 GPU 工作下降。
+图：PausableComposition 只安排尚未使用的子 composition，典型为 Lazy 预取；普通 setContent 不会自动获得暂停语义，可见页面的常规重组也不会因此拆成多帧。反复 resume(shouldPause) 到完成，pause 在支持暂停的位置生效，apply 同步执行，完成且结果有效后才能使用；完成后、延迟 apply 期间 state 变化可能需要重新处理。后续的预取 apply 与预测量分别按请求和预算评估并更新步骤成本，这些步骤非任意可抢占。放弃则 cancel 并丢弃 composition；预取与可见帧共享 Main，这张图不保证 GPU 工作下降。
 
 默认 Android 预取调度器在主线程用 `View.display.refreshRate` 估算并静态缓存 `frameIntervalNs`，之后各帧沿用这个缓存值。普通预算是 `max(0, max(frameStartTimeNanos, viewDrawTimeNanos) + frameIntervalNs - now)`。距上次 draw 超过两个缓存帧间隔时，首个请求可进入 idle 处理，把可用时间视为 `Long.MAX_VALUE`；处理一个请求后会重置 idle 状态。
 
-Lazy 请求还会把剩余时间与该步骤的历史平均成本比较；urgent 请求只要求剩余时间为正，可绕开平均成本阈值。resume / pause 的停止点也受可暂停函数边界限制，所以这是一种启发式安排，对主线程占用给不出硬时限。
+Lazy 请求还会把剩余时间与该步骤的历史平均成本比较；urgent 请求只要求剩余时间为正，可绕开平均成本阈值。resume / pause 的停止点也由可暂停函数划定，所以这是一种启发式安排，对主线程占用给不出硬时限。
 
 <!-- gracker-diagram: ed13-08-prefetch-budget-and-thresholds -->
 ![缓存帧间隔估算预算，再按请求类型决定是否执行](../../assets/diagrams/ch13/ed13-08-prefetch-budget-and-thresholds.png)
 
-图：固定 Foundation 默认 Android 预取调度器：View.display.refreshRate 估算并静态缓存 frameIntervalNs，普通 available = max(0, max(frameStartTimeNanos, viewDrawTimeNanos) + frameIntervalNs - now)。距上次 draw 超过两个缓存间隔时首个请求可按 idle 处理，可用时间取 Long.MAX_VALUE，执行一个请求后重置 idle。普通步骤要求可用时间超过历史平均成本，urgent 只需正值。暂停边界与非分段步骤仍可超估算；这里的预算既没有读 preferred frame deadline，也不按实时刷新率逐帧计算，更谈不上硬时限。
+图：固定 Foundation 默认 Android 预取调度器：View.display.refreshRate 估算并静态缓存 frameIntervalNs，普通 available = max(0, max(frameStartTimeNanos, viewDrawTimeNanos) + frameIntervalNs - now)。距上次 draw 超过两个缓存间隔时首个请求可按 idle 处理，可用时间取 Long.MAX_VALUE，执行一个请求后重置 idle。普通步骤要求可用时间超过历史平均成本，urgent 只需正值。暂停位置与非分段步骤仍可超估算；这里的预算既没有读 preferred frame deadline，也不按实时刷新率逐帧计算，更谈不上硬时限。
 
 这套调度没有直接读取 `Choreographer.FrameData.getPreferredFrameTimeline().getDeadlineNanos()`。`availableTimeNanos()` 只是 Compose Foundation 当前对剩余时间的估算，和平台提供的 frame deadline 是两个来源。
 
@@ -574,7 +574,7 @@ FrameTimeline 中 SurfaceFrame 关联一个 Surface 的帧交付，DisplayFrame 
 <!-- gracker-diagram: ch13-08-39-frametimeline-coverage -->
 ![宿主 FrameTimeline 与独立输入的覆盖](../../assets/diagrams/ch13/ch13-08-39-frametimeline-coverage.png)
 
-图：先确认目标 Surface 的采集覆盖，再按缺失部分补齐证据。官方文档所述 FrameTimeline 暂不支持 SurfaceView；宿主 App Timeline 代表不了独立输入流。
+图：先确认目标 Surface 的采集覆盖，再按缺失部分补齐记录。官方文档所述 FrameTimeline 暂不支持 SurfaceView；宿主 App Timeline 代表不了独立输入流。
 
 ## 用 Perfetto 定位慢帧
 
@@ -639,7 +639,7 @@ AndroidUiFrameClock / AndroidUiDispatcher 执行等待帧的 onFrame；默认窗
 
 ### “graphicsLayer 一定创建离屏纹理”
 
-graphicsLayer 建立 layer 边界。平移、缩放、旋转等属性通常可以由 RenderNode 处理；Offscreen 策略、特定 alpha 语义、RenderEffect、BlendMode 或 ColorFilter 才可能需要中间 buffer。
+graphicsLayer 建立的是 layer 本身。平移、缩放、旋转等属性通常可以由 RenderNode 处理；Offscreen 策略、特定 alpha 语义、RenderEffect、BlendMode 或 ColorFilter 才可能需要中间 buffer。
 
 ### “RenderThread slice 就是 GPU 时长”
 
