@@ -66,7 +66,7 @@ sources:
 
 # Bluetooth 扫描与连接功耗分析
 
-排查 Bluetooth 功耗异常时，“蓝牙开着”这个状态的信息量很有限：开关只说明协议栈在运行，而 Bluetooth controller（蓝牙控制器，通常包含芯片和固件）此刻可能处于 idle（空闲），也可能正在扫描、广播、建立链路、传输音频或反复重连。我们把四类证据分开看：应用进程的回调频率、系统为 UID（应用用户标识）记录的扫描时间、controller 的 Tx/Rx（发送/接收）时间、整机电量，各自描述一个层面。
+排查 Bluetooth 功耗异常时，“蓝牙开着”这个状态的信息量很有限：开关只说明协议栈在运行，而 Bluetooth controller（蓝牙控制器，通常包含芯片和固件）此刻可能处于 idle（空闲），也可能正在扫描、广播、建立链路、传输音频或反复重连。所以我们把四类数据分开看：应用进程的回调频率、系统为 UID（应用用户标识）记录的扫描时间、controller 的 Tx/Rx（发送/接收）时间、整机电量，各自描述一个层面。
 
 全文沿 BLE（Bluetooth Low Energy，低功耗蓝牙）扫描与 GATT（Generic Attribute Profile，通用属性配置文件）连接两条路径展开。诊断目标是回答五个问题：谁发起、持续多久、系统采用了什么扫描或连接参数、controller 是否持续工作、应用在业务结束后是否停止活动。
 
@@ -89,13 +89,13 @@ sources:
 
 ## 11.4.2 BLE 扫描成本由哪些参数决定
 
-一次扫描的能耗分布在三个层级，我们先区分 controller 与 host（运行蓝牙协议栈的主机系统）：
+一次扫描的能耗分布在三个层级。读扫描耗时之前，我们先区分 controller 与 host（运行蓝牙协议栈的主机系统）：
 
 - **Controller 侧**：扫描窗口占用接收机；active scan 还可能发送 scan request（扫描请求）并等待 scan response（扫描响应）。
 - **Bluetooth 进程侧**：过滤、组装 `ScanResult`、维护 scanner（扫描客户端）与统计。
 - **应用进程侧**：Binder（进程间通信）回调、对象分配、业务判断、日志和网络上报。
 
-BatteryStats 根据 WorkSource（工作归属信息）、扫描类型和 controller activity 把扫描与无线活动归因到应用，应用 CPU、网络等另记在各自的统计分量里。它没有直接测量三个层级各自的能量，所以这些时间与估算值在相加之前，要先弄清每一项量的是什么。
+BatteryStats 根据 WorkSource（工作归属信息）、扫描类型和 controller activity 把扫描与无线活动归因到应用，应用 CPU、网络等另记在各自的统计分量里。它给出的是归因后的时间和活动量，三个层级各自的能量与这些读数是两回事，所以时间与估算值在相加之前，要先弄清每一项量的是什么。
 
 
 ### Scan mode 控制接收 duty cycle
@@ -109,7 +109,7 @@ BatteryStats 根据 WorkSource（工作归属信息）、扫描类型和 control
 | `SCAN_MODE_LOW_LATENCY` | 100 ms / 100 ms | 100% | 用户正等待配对的短窗口 |
 | `SCAN_MODE_OPPORTUNISTIC` | 不单独启动扫描 | 取决于其他 scanner | 只消费现有扫描结果 |
 
-这些数字是常规扫描的 AOSP 17 默认值，SDK 并未把它们写成公开行为保证，batch 路径另有参数，拿来当量级参考就好。`configureRegularScanParams()` 还会分别为 1M 与 Coded PHY 选择当前更激进的 client，所以一个 App 请求的 mode 与硬件实际运行的 duty cycle 是两回事；`Settings.Global`、DeviceConfig、feature flag（功能开关）、controller 能力和 OEM（设备厂商）配置都可能改变运行参数。应用依赖 mode 的语义即可，具体毫秒数交给系统。
+这些数字是常规扫描的 AOSP 默认值，SDK 并未把它们写成公开行为保证，batch 路径另有参数，拿来当量级参考就好。`configureRegularScanParams()` 还会分别为 1M 与 Coded PHY 选择当前更激进的 client，所以一个 App 请求的 mode 与硬件实际运行的 duty cycle 是两回事；`Settings.Global`、DeviceConfig、feature flag（功能开关）、controller 能力和 OEM（设备厂商）配置都可能改变运行参数。我们依赖 mode 的语义即可，具体毫秒数交给系统。
 
 <!-- gracker-diagram: ch11-04-03-scan-window-duty -->
 ![常规扫描的接收窗口与间隔](../../assets/diagrams/ch11/ch11-04-03-scan-window-duty.png)
@@ -122,12 +122,12 @@ Bluetooth 栈还使用内部的 screen-off scan mode（熄屏扫描模式）：�
 
 `ScanFilter` 可以匹配 service UUID（服务唯一标识）、manufacturer data（厂商数据）、service data（服务数据）、设备地址等字段。controller 支持硬件 offload（由控制器直接处理）且资源充足时，过滤可以在较低层完成；普通 `ALL_MATCHES` 的部分路径也可以由 host 过滤。硬件跟踪或批量能力不足时，甚至可能直接注册失败，此时软件回退只是可能性之一，要按设备能力判断。
 
-过滤条件并不会自动缩短 controller 的扫描窗口：它的收益主要是减少无关结果上送、Binder 回调和应用进程工作；要降低射频接收时间，还得缩短扫描时长或选用较低 duty cycle。
+过滤条件的收益主要在主机侧：减少无关结果上送、Binder 回调和应用进程工作。接收窗口的长短仍由 scan mode 那一层的参数决定，要降低射频接收时间，还得缩短扫描时长或选用较低 duty cycle。
 
 <!-- gracker-diagram: ed11-04-scan-window-filter-and-host-cost -->
 ![接收窗口控制无线时间，过滤控制结果经过主机与 App 的工作量](../../assets/diagrams/ch11/ed11-04-scan-window-filter-and-host-cost.png)
 
-图：两个控制维度与结果数据流合图：scanmode/window/interval和业务总时长影响RF接收机会，filter按稳定广播字段筛结果，不自动缩短接收窗口。支持且资源足可controlleroffload，普通ALL_MATCHES部分路径可host匹配，tracking/batch不足也可能直接注册失败，不能一概当软件回退。Bluetooth进程结果组装/统计及App回调/分配/业务/网络可与RF并行产生成本；controller时长、UID归因与硬件能量不同不可盲加。FIRSTMATCH/MATCHLOST还需非空filter/跟踪资源，lost不证明物理离开瞬间。
+图：两个控制维度与结果数据流合图：scan mode / window / interval 和业务总时长影响 RF 接收机会，filter 按稳定广播字段筛结果，接收窗口的长短看的是前一组参数。支持且资源充足时可由 controller offload，普通 ALL_MATCHES 的部分路径可由 host 匹配，tracking / batch 能力不足时也可能直接注册失败，软件回退只是其中一种可能，要按设备能力判断。Bluetooth 进程的结果组装/统计及 App 回调/分配/业务/网络可与 RF 并行产生成本；controller 时长、UID 归因与硬件能量各是不同的量，相加之前要先弄清每一项量的是什么。FIRST_MATCH / MATCH_LOST 还需非空 filter 和跟踪资源，lost 事件对应的是平台的跟踪与超时判断，设备离开物理范围的瞬间要另外核实。
 
 `FIRST_MATCH` / `MATCH_LOST` 适合“目标出现或离开”的事件模型，前提是非空 filter（过滤条件）、controller 跟踪资源和平台支持都到位。`MATCH_LOST` 报告的是平台的跟踪与超时判断，至于设备是否刚离开物理范围，要另外核实。
 
@@ -140,7 +140,7 @@ Bluetooth 栈还使用内部的 screen-off scan mode（熄屏扫描模式）：�
 
 ### Batch 降低回调频率
 
-`ScanSettings.Builder.setReportDelay()` 请求延迟、批量上送，主要减少 host 与应用唤醒，零延迟就是逐条报告。硬件 batch storage（批量结果存储）的容量和能力取决于设备，这个延迟值只描述投递节奏；AOSP 17 的批量投递还可能叠加报告间隔下限与退避，精确的回调周期要按目标设备实测。
+`ScanSettings.Builder.setReportDelay()` 请求延迟、批量上送，主要减少 host 与应用唤醒，零延迟就是逐条报告。硬件 batch storage（批量结果存储）的容量和能力取决于设备，这个延迟值只描述投递节奏；AOSP 的批量投递还可能叠加报告间隔下限与退避，精确的回调周期我们按目标设备实测。
 
 Android 14 / API 34 新增 `CALLBACK_TYPE_ALL_MATCHES_AUTO_BATCH`：屏幕关闭时累计结果并按延迟投递 batch（批量），亮屏时恢复逐条回调，亮屏或停止扫描时也会触发已有批次的交付。`reportDelayMillis` 至少为 `AUTO_BATCH_MIN_REPORT_DELAY_MILLIS`，即 10 分钟。这类模式适合能容忍延迟的观察任务；用户正在等待的配网，还是用即时回调。
 
@@ -151,7 +151,7 @@ Android 14 / API 34 新增 `CALLBACK_TYPE_ALL_MATCHES_AUTO_BATCH`：屏幕关闭
 
 ## 11.4.3 把扫描绑定到业务生命周期
 
-配网页面的扫描要用稳定 filter，设好业务超时，让重复 stop 安全，页面退出时停止。下面的示例把 start/stop 与会话状态都限定在主线程，我们为每次扫描创建独立 callback，旧会话已排队的回调一律忽略；权限请求和 Bluetooth 开关引导在调用前完成。还要留意 Handler 超时可能因线程繁忙而延后，把它当尽力而为的保护来用。
+回到配网页面这个场景：扫描要用稳定 filter，设好业务超时，让重复 stop 安全，页面退出时停止。下面的示例把 start/stop 与会话状态都限定在主线程，我们为每次扫描创建独立 callback，旧会话已排队的回调一律忽略；权限请求和 Bluetooth 开关引导在调用前完成。还要留意 Handler 超时可能因线程繁忙而延后，把它当尽力而为的保护来用。
 
 
 ```kotlin
@@ -234,18 +234,18 @@ class PairingScanner(
 <!-- gracker-diagram: ed11-04-pairing-session-and-late-events -->
 ![扫描会话先收回本地所有权，迟到回调再检查会话身份](../../assets/diagrams/ch11/ed11-04-pairing-session-and-late-events.png)
 
-图：当前示例在主线程管理每次独立Session/callback/timeout，已有session不重复start。正常提交不等注册成功；回调post后核对对象身份，只有当前会话可交付结果，当前公开失败先stop再onFailure，旧事件不能推进或结束新会话。找到目标由调用方stop，生命周期/超时/权限/蓝牙变化也收尾：先sessionnull与撤定时任务，再try远端stop，异常留日志。非比例双轨仅示已排队旧事件可能迟到，removeCallbacks不撤回全部事件。Handler超时可延后，本地隔离不证明远端已取消；固定r1注册中stop竞态与设备dump/时序仍独立核对。
+图：当前示例在主线程管理每次独立的 Session / callback / timeout，已有 session 时跳过重复 start。正常提交只是受理，回调 post 到主线程后再核对对象身份，只有当前会话可交付结果；当前公开失败先 stop 再 onFailure，旧会话的事件直接丢弃，推进或结束会话的只有当前会话的事件。找到目标由调用方 stop，生命周期/超时/权限/蓝牙变化也收尾：先把 session 置空并撤定时任务，再尝试远端 stop，异常留日志。非比例双轨仅示已排队旧事件可能迟到，removeCallbacks 撤不回全部事件。Handler 超时可能延后，本地隔离与远端取消分别验证；固定 r1 注册中的 stop 竞态与设备 dump/时序仍独立核对。
 
-平台上还有一个注册竞争要核对：固定 r1 的 `stopScan(callback)` 会先移除客户端映射，`stopLeScan()` 在尚未收到注册结果、`mScannerId <= 0` 时直接返回，后续成功注册回调也缺少对应的取消检查。所以这个示例保证的只是应用侧会话与定时任务的收尾；该版本注册中的远端请求是否同步取消，要结合目标系统修订、Bluetooth dump 和注册时序验证，设备端是否已经停止同样要靠这些输出确认，主机示例测试给不出答案。
+平台上还有一个注册竞争要我们核对：固定 r1 的 `stopScan(callback)` 会先移除客户端映射，`stopLeScan()` 在尚未收到注册结果、`mScannerId <= 0` 时直接返回，后续成功注册回调也缺少对应的取消检查。所以这个示例保证的只是应用侧会话与定时任务的收尾。该版本注册中的远端请求是否同步取消，要结合目标系统修订、Bluetooth dump 和注册时序验证。设备端是否已经停止同样要靠这些输出确认，主机示例测试给不出答案。
 
 <!-- gracker-diagram: ch11-04-09-registration-stop-race -->
-![固定 r1 注册中的 stop 存在取消边界](../../assets/diagrams/ch11/ch11-04-09-registration-stop-race.png)
+![固定 r1 注册中的 stop 清理本地状态，远端取消未必同步](../../assets/diagrams/ch11/ch11-04-09-registration-stop-race.png)
 
 图：来自固定 r1 的实际方法控制流；应用本地状态已清理，远端扫描未必同步结束，应按目标平台修订和 dump 核对。该竞态在不同版本的表现以目标平台为准。
 
 ## 11.4.4 后台发现、权限与进程存活
 
-谈后台，我们先把“界面不可见”和“进程不存在”分成两件事。按官方文档，进程存活的应用在界面不可见时仍可使用 `BluetoothLeScanner`，只是系统照样应用扫描降级、屏幕状态和后台执行策略；进程可能被回收时，改用 `PendingIntent`（由系统代应用投递的预封装操作）扫描，或交给 Companion Device Manager（配套设备管理器）。
+谈后台，我们先把“界面不可见”和“进程不存在”分成两件事。按官方文档，进程存活的应用在界面不可见时仍可使用 `BluetoothLeScanner`，只是系统照样应用扫描降级、屏幕状态和后台执行策略。进程可能被回收时，改用 `PendingIntent`（由系统代应用投递的预封装操作）扫描，或交给 Companion Device Manager（配套设备管理器）。
 
 <!-- gracker-diagram: ch11-04-10-background-discovery-entry -->
 ![界面不可见与进程不存在选择不同入口](../../assets/diagrams/ch11/ch11-04-10-background-discovery-entry.png)
@@ -262,7 +262,7 @@ class PairingScanner(
 
 这三个权限属于 Nearby devices（附近设备）运行时权限组。兼容 Android 11 及以下时，旧 `BLUETOOTH` / `BLUETOOTH_ADMIN` 通常设 `maxSdkVersion="30"`；位置权限只有在 Android 12+ 已无需位置并作出相应声明时才同样截到 30，若应用仍推导物理位置或另有定位功能，位置权限要保持原样。Android 10/11 的后台发现还可能需要 `ACCESS_BACKGROUND_LOCATION`。
 
-`neverForLocation` 是数据用途声明：应用确认扫描结果不会用于推导物理位置时，可为 `BLUETOOTH_SCAN` 设置该 flag（标志），代价是平台可能过滤部分 BLE beacon（信标）结果。它只管数据用途，扫描 duty cycle 不因它改变，把它当省电参数是误用。
+`neverForLocation` 是数据用途声明：应用确认扫描结果不会用于推导物理位置时，可为 `BLUETOOTH_SCAN` 设置该 flag（标志），代价是平台可能过滤部分 BLE beacon（信标）结果。它只管数据用途，和扫描 duty cycle 无关；想省电，还是回到 scan mode 和扫描时长上。
 
 
 ### PendingIntent 扫描
@@ -323,12 +323,12 @@ fun stopPresenceScan(
 
 Bluetooth 栈要向 Intent 填充扫描 extras（附加数据），所以 Android 12+ 显式使用 mutable flag，显式 Receiver 则负责限制投递目标。这个例子要求 API 26+ 和已声明的 `BleScanReceiver`，并由单一 owner 管理这个固定身份的 PendingIntent：每次调用复用同一身份，要修改 filter/settings 时先停止旧扫描，因为 r1 对已注册的同一个 PI 再次 start 会直接忽略。
 
-返回 0 也只是请求提交成功，异步注册可能还在路上：Receiver 先检查 `EXTRA_ERROR_CODE`，成功时再读取 `EXTRA_LIST_SCAN_RESULT` / `EXTRA_CALLBACK_TYPE`，并校验业务是否仍有效、安排短任务。stop 抛出的权限或状态异常由调用者处理，取消 token 之后设备是否静止同样要另行确认。Android 12+ 的后台 FGS（Foreground Service，前台服务）启动限制仍然生效，`PendingIntent` 扫描换不来无限后台执行权。
+返回 0 也只是请求提交成功，异步注册可能还在路上：Receiver 先检查 `EXTRA_ERROR_CODE`，成功时再读取 `EXTRA_LIST_SCAN_RESULT` / `EXTRA_CALLBACK_TYPE`，并校验业务是否仍有效、安排短任务。stop 抛出的权限或状态异常由调用者处理，取消 token 之后设备是否静止，我们同样要另行确认。Android 12+ 的后台 FGS（Foreground Service，前台服务）启动限制仍然生效，`PendingIntent` 扫描换不来无限后台执行权。
 
 <!-- gracker-diagram: ed11-04-pi-identity-and-delivery -->
 ![同一 PendingIntent 的注册身份、异步投递与停止由一个 owner 管理](../../assets/diagrams/ch11/ed11-04-pi-identity-and-delivery.png)
 
-图：单owner管理API26+固定身份PI与显式Receiver，31+mutable供栈填extras。固定r1已有同PI scanner会忽略新start，不更新filter/settings，需更改先结束旧扫描再重新请求；新start即时0也仅说明提交，异步注册可失败。Receiver先ERRORCODE后成功结果/callbacktype，再核业务有效性与受限短工作。结束用同PIstop再canceltoken，异常由调用方处理并核查远端，取消token不等整机无线静止；FIRSTMATCH需非空filter和跟踪支持，PI不豁免后台FGS/执行限制。
+图：单一 owner 管理 API 26+ 的固定身份 PI 与显式 Receiver，31+ 用 mutable 让栈填入 extras。固定 r1 对已有同 PI scanner 的新 start 直接忽略，filter/settings 保持原值，要更改就先结束旧扫描再重新请求；新 start 即时返回 0 也仅说明提交，异步注册仍可能失败。Receiver 先检查错误码，成功再读结果列表和 callback type，然后核对业务有效性并只安排受限的短工作。结束时用同一个 PI stop 再 cancel token，异常由调用方处理并核查远端，取消 token 之后整机无线未必静止；FIRST_MATCH 需要非空 filter 和跟踪支持，PI 也换不来后台 FGS 与执行限制的豁免。
 
 不要用 AlarmManager 或 WorkManager 周期启动扫描来模拟“设备出现”事件：外围设备不在附近时，这种设计照样唤醒进程。穿戴、配件和 IoT（物联网）产品若存在稳定关联关系，可以评估 Companion Device Manager 的 presence API（设备出现/离开事件接口）；评估时把 filter 支持、随机 MAC（定期变化的设备地址）和配件广播协议放在一起看，它的适用范围有限。
 
@@ -366,7 +366,7 @@ sequenceDiagram
     Controller->>Stats: recordScanStop()
 ```
 
-这个调用顺序直接影响读数方式：`ScanController` 在 `ScanManager.startScan()` 之前就调用 `AppScanStats.recordScanStart()`。某个逻辑扫描随后因熄屏、位置关闭或 system suspend（整机挂起）被暂停时，Bluetooth dump 能记录 suspended duration（暂停时长）；而 BatteryStats 的 start/stop 区间可能覆盖整个逻辑请求，读数时要把逻辑请求和 controller 实际接收分开。
+这个调用顺序直接影响读数方式：`ScanController` 在 `ScanManager.startScan()` 之前就调用 `AppScanStats.recordScanStart()`。某个逻辑扫描随后因熄屏、位置关闭或 system suspend（整机挂起）被暂停时，Bluetooth dump 能记录 suspended duration（暂停时长）；而 BatteryStats 的 start/stop 区间可能覆盖整个逻辑请求，读数时我们要把逻辑请求和 controller 实际接收分开。
 
 <!-- gracker-diagram: ch11-04-16-logical-active-suspended -->
 ![逻辑请求、活跃段和硬件接收不是同一时间](../../assets/diagrams/ch11/ch11-04-16-logical-active-suspended.png)
@@ -375,7 +375,7 @@ sequenceDiagram
 
 ### 注册频率限制
 
-`AppScanStats.isScanningTooFrequently()` 读取可由 DeviceConfig 调整的 quota（配额）。AOSP 17 默认保留最近 5 次已结束扫描，若其中最早一次的开始时间仍处于 30 秒窗口内，`ScanController.registerAndStartScan()` 会拒绝后续非特权回调扫描注册，并在内部的 `onScannerRegistered` 返回 `SCAN_FAILED_SCANNING_TOO_FREQUENTLY`。这个错误要靠日志发现：r1 的 `BluetoothLeScanner.BleScanCallbackWrapper` 对此状态只记日志，应用侧的 `onScanFailed()` 收不到它。同一版本的 `registerPiAndStartScan()` 跳过了这项检查，5 次 / 30 秒只描述非特权回调入口，其余入口另有规则。
+`AppScanStats.isScanningTooFrequently()` 读取可由 DeviceConfig 调整的 quota（配额）。AOSP 默认保留最近 5 次已结束扫描，若其中最早一次的开始时间仍处于 30 秒窗口内，`ScanController.registerAndStartScan()` 会拒绝后续非特权回调扫描注册，并在内部的 `onScannerRegistered` 返回 `SCAN_FAILED_SCANNING_TOO_FREQUENTLY`。这个错误要靠日志发现：r1 的 `BluetoothLeScanner.BleScanCallbackWrapper` 对此状态只记日志，应用侧的 `onScanFailed()` 收不到它。同一版本的 `registerPiAndStartScan()` 跳过了这项检查，5 次 / 30 秒只描述非特权回调入口，其余入口另有规则。
 
 这两个数（5 次和 30 秒）来自 DeviceConfig 默认值，OEM 和不同设备上的实际窗口可能不同。靠连续 start/stop 抬高发现概率，更容易触发拒绝，也增加 Binder 与 controller 配置开销。遇到公开失败回调或疑似静默限流，动作是停止循环、等待业务事件或退避计时器；应用自己的扫描超时则用来解除“仍在扫描”的本地状态。
 
@@ -386,11 +386,13 @@ sequenceDiagram
 
 ### 熄屏与位置关闭时的暂停
 
-`ScanUtil.requiresScreenOn()` 对非 opportunistic（机会式）且没有非空 filter 的扫描返回 true；屏幕关闭后，`ScanManager` 把这类 client（扫描客户端）移到 `mSuspendedScanClients`，亮屏且条件满足时再恢复。
+熄屏和位置关闭各有一道检查，我们先看屏幕这一层。`ScanUtil.requiresScreenOn()` 对非 opportunistic（机会式）且没有非空 filter 的扫描返回 true；屏幕关闭后，`ScanManager` 把这类 client（扫描客户端）移到 `mSuspendedScanClients`，亮屏且条件满足时再恢复。
 
 再看位置这层：`ScanUtil.requiresLocationOn()` 对未声明 disavowed location（声明扫描不用于位置）且没有非空 filter 的扫描返回 true，位置关闭时这类扫描同样暂停。位置状态检查与 `BLUETOOTH_SCAN` 运行时授权是两层独立检查，排查时两层都要过。
 
-这里的“非空”指至少一个 filter 带实际匹配字段，`ScanFilter.Builder().build()` 生成的空壳不算数。`requiresScreenOn()` / `requiresLocationOn()` 用的是 `hasNonEmptyFilters`；另一些统计和降级分支使用 `isFiltered`，在 `treatEmptyFiltersAsUnfiltered` flag 关闭时仍可能只看列表是否为空，读代码时要把这两个判定分开。系统 suspend 还会通过 `ScanSuspendManager` 暂停常规及批量扫描，其恢复代码等待亮屏，刚从 suspend 返回时扫描还处于暂停。这些自动暂停是系统行为，拿它当停止扫描的替代并不可靠：逻辑请求仍然存在，系统配置和 OEM 行为也可能变化，业务离开扫描场景时我们仍要显式 stop。
+这里的“非空”指至少一个 filter 带实际匹配字段，`ScanFilter.Builder().build()` 生成的空壳不算数。`requiresScreenOn()` / `requiresLocationOn()` 用的是 `hasNonEmptyFilters`；另一些统计和降级分支使用 `isFiltered`，在 `treatEmptyFiltersAsUnfiltered` flag 关闭时仍可能只看列表是否为空，读代码时要把这两个判定分开。
+
+系统 suspend 还会通过 `ScanSuspendManager` 暂停常规及批量扫描，其恢复代码等待亮屏，刚从 suspend 返回时扫描还处于暂停。这些自动暂停是系统行为，业务离开扫描场景时我们仍要显式 stop：逻辑请求仍然存在，系统配置和 OEM 行为也可能变化。
 
 <!-- gracker-diagram: ch11-04-18-suspend-gates -->
 ![无实际过滤字段时还要检查屏幕与位置](../../assets/diagrams/ch11/ch11-04-18-suspend-gates.png)
@@ -399,18 +401,18 @@ sequenceDiagram
 
 ### 长时间扫描降级
 
-AOSP 17 的 legacy scan timeout（旧扫描超时）默认为 10 分钟，可由 DeviceConfig 调整。`ScanManager.startScan()` 只在常规扫描分支设置这项计时器，批量扫描分支和自动批量扫描进入批量路径时都跳过。常规扫描中的 opportunistic 和 first-match（首次匹配）扫描豁免这条 timeout，其余长时常规扫描会经历以下变化：
+AOSP 的 legacy scan timeout（旧扫描超时）默认为 10 分钟，可由 DeviceConfig 调整。`ScanManager.startScan()` 只在常规扫描分支设置这项计时器，批量扫描分支和自动批量扫描进入批量路径时都跳过。常规扫描中的 opportunistic 和 first-match（首次匹配）扫描豁免这条 timeout，其余长时常规扫描会经历以下变化：
 
 
 - 无 filter：改成 opportunistic，不再单独驱动 controller 扫描。
 - 有 filter：把当前 mode 的上限限制到内部 `SCAN_MODE_FORCE_DOWNGRADED`，它是 `SCAN_MODE_LOW_POWER` 的别名；实际还受其他限制影响，固定射频占空比要以实测确认。
 
-Android 17 还包含由 feature flag 控制的 scan allowance throttling（扫描额度限速）。该模式启用时，系统跳过 legacy timeout 路径，改由 `ScanThrottler` 按 UID 记录加权扫描额度：默认额度 6 分钟、补充窗口 1 小时，按 mode 权重折算，各 mode 实际可运行的时长有差异；当前前台 UI 与特权 client 可绕过额度分支。适用 client 的额度耗尽后降到内部 screen-off mode。这套机制属于平台实现与可配置策略，6 分钟读作额度数字就好，应用的任务时限建立在自己的业务超时上更稳妥。
+这个版本还包含由 feature flag 控制的 scan allowance throttling（扫描额度限速）。该模式启用时，系统跳过 legacy timeout 路径，改由 `ScanThrottler` 按 UID 记录加权扫描额度：默认额度 6 分钟、补充窗口 1 小时，按 mode 权重折算，各 mode 实际可运行的时长有差异；当前前台 UI 与特权 client 可绕过额度分支。适用 client 的额度耗尽后降到内部 screen-off mode。这套机制属于平台实现与可配置策略，6 分钟读作额度数字就好，应用的任务时限建立在自己的业务超时上更稳妥。
 
 <!-- gracker-diagram: ed11-04-legacy-timeout-or-weighted-allowance -->
 ![长扫描先看开关：旧 timeout 与 UID 计权额度走不同分支](../../assets/diagrams/ch11/ed11-04-legacy-timeout-or-weighted-allowance.png)
 
-图：固定r1按allowancefeatureflag分流：启用时跳过legacytimeout，默认UID6min额度/1h补充按mode权重折算，当前前台UI/特权可绕过此额度但其他规则仍在，适用client耗尽降内部screenoff。未启用的旧timeout默认10min可配，只在适用常规非opportunistic/FIRSTMATCH路径设置，batch/autobatch批量跳过；无filter改机会式不自行驱动，有filter上限FORCEDOWNGRADED即LOWPOWER，isFiltered受空filterflag影响。这不是两套同时叠加的时限，也非SDK任务deadline；降级不等停止逻辑请求或固定RF占空比，应用仍须显式收尾。
+图：固定 r1 按 allowance feature flag 分流。启用时跳过 legacy timeout，默认 UID 额度 6 分钟、补充窗口 1 小时，按 mode 权重折算；当前前台 UI 与特权 client 可绕过这项额度，其他规则仍然有效，适用 client 的额度耗尽后降到内部 screen-off mode。未启用时走旧 timeout 路径，默认 10 分钟、可配置，只在适用的常规非 opportunistic / FIRST_MATCH 路径上设置，batch 与 auto-batch 批量分支跳过；无 filter 的改为机会式、不再自行驱动扫描，有 filter 的上限降到 FORCE_DOWNGRADED 即 LOW_POWER 别名，isFiltered 受空 filter flag 影响。同一个扫描只走其中一条分支，这些数字也都是平台侧的可配置策略，和 SDK 的任务 deadline 是两回事；降级之后逻辑请求仍在，RF 占空比要以实测确认，应用仍须显式收尾。
 
 ### BatteryStats 归因
 
@@ -436,7 +438,7 @@ BatteryStats 的 BLE scan 时间、controller 的 Tx/Rx/idle 时间和电量估�
 
 ## 11.4.6 GATT 连接的功耗控制
 
-扫描停下来之后，功耗的主因转向连接事件与数据传输。GATT 连接里常见的浪费有这些：
+扫描停下来之后，功耗的主因转向连接事件与数据传输。排查 GATT 连接时，我们先对照一份常见的浪费清单：
 
 - 已知设备仍从无过滤扫描开始。
 - 设备不在附近时持续 direct connect（直接连接）。
@@ -485,17 +487,17 @@ Direct connect 适合用户正在等待的首次连接；已知设备的长期 p
 | PHY | 良好信号下 2M 可缩短空口占用时间 | Coded PHY（编码物理层）可改善远距离可靠性 | 最省电选择取决于 RSSI（接收信号强度）、重传和两端能力 |
 | LE subrate（连接子速率机制） | 按延迟需求评估 `OFF` / `SUBRATE_MODE_HIGH` | `SUBRATE_MODE_LOW` 偏低突发、低功耗 | API 36.1（次版本 API）；还需 `BLUETOOTH_CONNECT` 及特权或 Companion Device 关联，两端支持 |
 
-`requestConnectionPriority(HIGH)` 只覆盖批量传输窗口，完成后恢复 `BALANCED`；方法返回 true 说明请求已提交，最终参数由远端设备和 controller 决定。
+所以我们让 `requestConnectionPriority(HIGH)` 只覆盖批量传输窗口，完成后恢复 `BALANCED`；方法返回 true 说明请求已提交，最终参数由远端设备和 controller 决定。
 
 <!-- gracker-diagram: ch11-04-24-connection-priority-phase -->
 ![高连接优先级只覆盖有效传输窗口](../../assets/diagrams/ch11/ch11-04-24-connection-priority-phase.png)
 
 图：阶段轨道不表示真实连接间隔或数据速率。低功耗还取决于重传、外围设备固件、PHY、通知频率和其他共享 client。
 
-Android 14 起，首个 GATT client 调用 `requestMtu()` 时，Android 栈会请求 ATT MTU 517，并忽略后续 client 的 MTU 请求；API 37 的 `setAutomaticMtuEnabled(true)` 则默认在连接后自动协商。我们要在成功的 `onMtuChanged()` 里读取实际结果，按协商值和具体 ATT 操作的协议开销计算有效载荷：MTU 字节数里含协议开销，链路也未必协商到 517。
+MTU 这一行同样以成功回调为准。Android 14 起，首个 GATT client 调用 `requestMtu()` 时，Android 栈会请求 ATT MTU 517，并忽略后续 client 的 MTU 请求；API 37 的 `setAutomaticMtuEnabled(true)` 则默认在连接后自动协商。我们要在成功的 `onMtuChanged()` 里读取实际结果，按协商值和具体 ATT 操作的协议开销计算有效载荷：MTU 字节数里含协议开销，链路也未必协商到 517。
 
 
-`requestSubrateMode()` 的返回值是状态码，确认更新要看 `onSubrateChange()` 的成功状态；`LOW/HIGH` 是模式名，按 subrate factor 数值排序会读错。
+同样的道理，`requestSubrateMode()` 的返回值是状态码，确认更新要看 `onSubrateChange()` 的成功状态；`LOW/HIGH` 是模式名，按 subrate factor 数值排序会读错。
 
 
 周期状态更新优先考虑 characteristic notification / indication（外围设备支持时），并减少无变化的数据上报。订阅要在两端完成：本地 `setCharacteristicNotification()` 之外，通常还要按该特征协议写远端 CCCD（客户端特征配置描述符），等待描述符写入结果；只打开本地回调，远端未必开始发送。通知频率由配件固件控制，配件每几十毫秒发送一次无变化数据时，这部分成本手机侧单独消除不了。
@@ -521,7 +523,7 @@ Android 14 起，首个 GATT client 调用 `requestMtu()` 时，Android 栈会�
 <!-- gracker-diagram: ed11-04-gatt-retry-and-terminal-ownership -->
 ![GATT 按当前会话推进连接，重试有预算，终态统一收回资源](../../assets/diagrams/ch11/ed11-04-gatt-retry-and-terminal-ownership.png)
 
-图：业务有界重连状态与对象所有权合图：connectGatt非null仅受理，当前GATT/会话匹配的onConnectionStateChange状态结果才推进，旧回调丢弃。失败仅预算剩余且业务有效时jitter指数退避再试，达到上限停主动尝试等新广播/presence/用户事件；所有终态取消pendingretry。需主动断链先disconnect请求，不用的本clientclose；底层可能被其他client共享，close不证明RF立刻停止。权限撤销无法完成远端清理要记录，autoConnect不保进程常驻，进程死亡另设计恢复；图不给平台固定超时或排空保证。
+图：业务有界重连状态与对象所有权合图：connectGatt 返回非 null 仅表示受理，当前 GATT/会话匹配的 onConnectionStateChange 状态与结果才推进连接，旧回调直接丢弃。失败后只有在预算剩余且业务有效时才做带 jitter 的指数退避重试，达到上限就停止主动尝试，等待新广播、presence 或用户事件；所有终态都取消 pending retry。需要主动断链先发 disconnect 请求，不再使用的本地 client 调用 close；底层链路可能被其他 client 共享，本 App close 之后 RF 未必立刻停止。权限撤销导致远端清理做不完时，要把这部分记录下来；autoConnect 保不了进程常驻，进程死亡后另设计恢复。图里不给平台固定超时或排空保证。
 
 ## 11.4.7 诊断：把请求、归因和硬件证据对齐
 
@@ -551,14 +553,14 @@ adb bugreport bluetooth-power.zip
 在 `dumpsys bluetooth_manager` 中，优先查 `Ongoing scans`、`Last scans`、scanner id、UID、callback / PI、filter、scan mode、suspended、forced/timeout 和 screen-off result。字段名由版本与 OEM 决定，某个字段没出现时，活动可能仍在进行，需结合其他输出交叉确认。
 
 <!-- gracker-diagram: ch11-04-30-diagnostic-evidence-chain -->
-![把业务、系统归因和硬件证据对齐](../../assets/diagrams/ch11/ch11-04-30-diagnostic-evidence-chain.png)
+![把业务日志、系统归因和硬件测量放到同一时间轴上](../../assets/diagrams/ch11/ch11-04-30-diagnostic-evidence-chain.png)
 
 图：当前 dump、历史归因、协议日志和能量仪表各自有覆盖范围；单个 UID 的扫描时长或某条缺失 rail 不足以支撑结论，要放回覆盖范围里一起读。
 
 BatteryStats 的 controller 数据依赖 Bluetooth controller activity reporting（活动上报）与设备 `power_profile`（功耗估算参数），历史功耗说明使用 `bluetooth.controller.idle/rx/tx/voltage` 等值。r1 的 `BluetoothPowerStatsProcessor` 先按 idle/rx/tx 电流与时间估算；若有能量消费者硬件读数，还可按实测总电荷调整组件总量，再按 scan time 或收发字节等分摊 UID。所以组件总量可以受硬件读数校准，UID mAh 仍出自模型归因，把它当该 App 的独立电源表就高估了。硬件支持 ODPM 时，Perfetto 的 `android.power` 可采集 power rails，rail 名称和归属由设备厂商定义。
 
 <!-- gracker-diagram: ch11-04-31-component-vs-uid-model -->
-![组件电荷校准不等于逐 App 独立计量](../../assets/diagrams/ch11/ch11-04-31-component-vs-uid-model.png)
+![组件电荷经硬件校准后，逐 App 数值仍来自模型分摊](../../assets/diagrams/ch11/ch11-04-31-component-vs-uid-model.png)
 
 图：固定 r1 的 collector/processor 支持硬件总量校准，UID 仍经模型归因；旧文档关于 batch 计入 Bluetooth App 的说法对应旧实现，当前全部路径以 r1 为准。
 
@@ -603,7 +605,7 @@ LE Audio 播放时，Bluetooth 只占媒体功耗的一部分，其余成本分�
 - 头动追踪传感器的采样、SensorService（传感器系统服务）投递与渲染更新；
 - 屏幕、网络流媒体缓存和应用 CPU 工作。
 
-Bluetooth rail、audio DSP rail 与 HCI/线程证据放在一起可以缩小范围，某条 rail 的单独变化还称不上必要条件或因果证明。头动追踪还可能走软件传感器链或硬件隧道，SensorService/应用线程是否承担每帧处理，要按设备确认。设备没有独立 rail 时，用 A/B 场景控制变量：保持音量、Codec、媒体内容、屏幕状态和网络缓存相同，只改变耳机链路或头动追踪开关。媒体处理链细节见 8.2，整机功耗模型见 11.1。
+Bluetooth rail、audio DSP rail 与 HCI 日志、线程记录放在一起可以缩小范围，某条 rail 的单独变化还称不上必要条件或因果证明。头动追踪还可能走软件传感器链或硬件隧道，SensorService/应用线程是否承担每帧处理，要按设备确认。设备没有独立 rail 时，用 A/B 场景控制变量：保持音量、Codec、媒体内容、屏幕状态和网络缓存相同，只改变耳机链路或头动追踪开关。媒体处理链细节见 8.2，整机功耗模型见 11.1。
 
 <!-- gracker-diagram: ch11-04-35-headtracking-paths -->
 ![头动追踪可以经过软件也可以直连硬件](../../assets/diagrams/ch11/ch11-04-35-headtracking-paths.png)
@@ -643,7 +645,7 @@ Bluetooth rail、audio DSP rail 与 HCI/线程证据放在一起可以缩小范�
 
 Bluetooth 功耗优化从确定活动类型开始。BLE 扫描要限制 duty cycle、持续时间和回调量，GATT 连接要控制轮询、连接优先级、数据批次和重试。Android 17 的 Bluetooth 栈已经提供 quota、熄屏暂停、长时降级和按 UID 限速，这些保护是系统的兜底，应用的生命周期管理还得自己来。
 
-系统归因、controller activity 与硬件能量是三类证据。我们把它们放到同一时间轴上，就能分开“应用逻辑请求仍存在”“controller 正在收发”和“整机电量增加”这三件事。
+系统归因、controller activity 与硬件能量是三类依据。我们把它们放到同一时间轴上，就能分开“应用逻辑请求仍存在”“controller 正在收发”和“整机电量增加”这三件事。
 
 ## 参考资料
 
