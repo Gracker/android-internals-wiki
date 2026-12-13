@@ -103,12 +103,12 @@ last_idle_audit_at: 2026-08-30T18:41:21+08:00
  at android.os.MessageQueue.nativePollOnce(Native method)
 ```
 
-Java 栈顶是 `nativePollOnce`，native 栈却还停在 VSync（垂直同步信号） 回调的返回路径上，在 ART 条件变量里等待。两组栈放在一起看，“主线程空闲”这个结论就下早了：`WaitHoldingLocks` 只说明线程此刻在等条件变量；要知道当时有没有发生 GC，我们还得去看 GC cause（触发原因）、暂停日志，或者 Perfetto 里对应 ART slice（带起止时间的事件片段） 的起止时间。
+Java 栈顶是 `nativePollOnce`，native 栈却还停在 VSync（垂直同步信号）回调的返回路径上，在 ART 条件变量里等待。两组栈放在一起看，“主线程空闲”这个结论就下早了：`WaitHoldingLocks` 只说明线程此刻在等条件变量；要知道当时有没有发生 GC，我们还得去看 GC cause（触发原因）、暂停日志，或者 Perfetto 里对应 ART slice（带起止时间的事件片段）的起止时间。
 
 
 ### 压力证据
 
-主线程在等什么有了线索，系统当时承受的压力是另一条线，ANR 报告里的 PSI 和 load（系统平均负载） 数据讲的是这一侧：
+主线程在等什么有了线索，系统当时承受的压力是另一条线，ANR 报告里的 PSI 和 load（系统平均负载）数据讲的是这一侧：
 
 ```text
 Load: 56.48 / 30.74 / 22.68
@@ -136,7 +136,7 @@ full avg10=38.46 avg60=20.76 avg300=7.13
 99% TOTAL: 14% user + 36% kernel + 43% iowait + 3% irq + 1.8% softirq
 ```
 
-`kswapd0`（内核后台内存回收线程）活跃、major fault（需要从存储载入页面的缺页） 频出，再加上 memory PSI、I/O PSI 和 `43% iowait`，几组数据同时出现，足以确认设备当时正承受严重的内存与存储压力。
+`kswapd0`（内核后台内存回收线程）活跃、major fault（需要从存储载入页面的缺页）频出，再加上 memory PSI、I/O PSI 和 `43% iowait`，几组数据同时出现，足以确认设备当时正承受严重的内存与存储压力。
 
 上面是省略日志前缀及 faults 字段的摘录，TOTAL 和各项按来源的显示精度保留，没有强行补齐成精确的 100%。读 `iowait` 时先弄清它是什么：它是 CPU 时间记账中的 I/O 等待相关项。CPU 正在执行 I/O 指令的比例、某个线程的 I/O 耗时，要到别的数据里找；内核文档也说明了多核下这一统计的局限。load 统计的是可运行和不可中断等待的任务，所以 CPU 使用率我们直接读各项占比，“load 除以 CPU 核数”算出来的数没有这个含义。
 
@@ -211,19 +211,19 @@ ANR 报告覆盖 `15:01:27.683` 至 `15:01:37.233` 的 CPU 窗口，`system_serv
 
 ### 根因结论
 
-**结论强度：未闭合。** 到这里我们能确认两件事：`[Gesture Monitor] swipe-up` 输入连接没有及时完成事件，`system_server` 在 ANR 窗口内 CPU 占用较高。但 Notifier 日志和 trace 都停在约 52 秒前，它们与本次超时之间还缺一段直接证据。
+**结论强度：未闭合。** 到这里我们能确认两件事：`[Gesture Monitor] swipe-up` 输入连接没有及时完成事件，`system_server` 在 ANR 窗口内 CPU 占用较高。但 Notifier 日志和 trace 都停在约 52 秒前，中间还缺一段能把它们和本次超时连起来的记录。
 
 下一轮取证，我们要完成四项对齐：
 
 
-1. 从 `dumpsys input` 找到该 InputChannel 对应的 connection（连接对象）、窗口句柄、PID 和 monitor（输入事件观察者） 类型。
+1. 从 `dumpsys input` 找到该 InputChannel 对应的 connection（连接对象）、窗口句柄、PID 和 monitor（输入事件观察者）类型。
 2. 抓取 ANR 5 秒窗口内该 PID 的 Java/native trace，以及所有 `system_server` 线程的 Perfetto slice。
 3. 检查 WaitQueue（已经派发、尚未收到完成通知的输入事件队列）中最老事件的序号、派发时间、超时时间和完成回调。
 4. 把高 CPU 占用细分到线程，确认消耗来自 `system_server` 主线程、Binder 线程、GC 线程还是其他 native 线程。
 
 ### 修复方向
 
-修复对象取决于补充证据。若连接消费者线程被长任务占用，应把任务移出该线程或缩短临界区；若输入 monitor 已经失去有效消费者，应修复注册和销毁时序；若 `system_server` 被调度或 I/O 延迟拖住，则继续定位压力源。至于 `Notifier`，对它的修改决策要等材料补齐之后再做。
+修复对象取决于下一轮取证补到的材料。若连接消费者线程被长任务占用，应把任务移出该线程或缩短临界区。若输入 monitor 已经失去有效消费者，应修复注册和销毁时序。若 `system_server` 被调度或 I/O 延迟拖住，则继续定位压力源。至于 `Notifier`，对它的修改决策要等材料补齐之后再做。
 
 这个案例展示了一次应当撤回的归因：日志内容很可疑，时间却对不上。我们做 ANR 分析时，时钟和对象身份排在关键词相似度前面。
 
@@ -252,7 +252,7 @@ at android.os.HandlerThread.run(HandlerThread.java:65)
 
 ### 组件收尾处的调用位置
 
-以 `android-17.0.0_r1` 为核对版本，组件收尾与 `QueuedWork` 的关系如下：
+我们以 `android-17.0.0_r1` 为核对版本，先看组件收尾与 `QueuedWork` 的关系：
 
 | 组件路径 | Android 17 行为 |
 |---|---|
@@ -276,18 +276,18 @@ at android.os.HandlerThread.run(HandlerThread.java:65)
 <!-- gracker-diagram: ch09-04-13-sp-two-waits -->
 ![初次加载等待与全进程收尾等待](../../assets/diagrams/ch09/ch09-04-13-sp-two-waits.png)
 
-图：不同等待入口要求不同证据；只看到 waitToFinish，还得另外确认任务是否来自 SP。
+图：两种等待入口各自要查的记录不同；只看到 waitToFinish，还得另外确认任务是否来自 SP。
 
 - `QueuedWork.waitToFinish()` 指向全进程共享的待完成任务，常见来源是 `apply()`，也可能来自其他框架代码；
 - `SharedPreferencesImpl.awaitLoadedLocked()` 表示该 SharedPreferences 实例仍在读取和解析文件，属于初次加载或加载未完成。
 
-看到前者，我们应继续寻找 `SharedPreferencesImpl$EditorImpl`、`enqueueDiskWrite()`、`writeToFile()`、`fsync()` 或 block I/O 证据；看到后者，则应检查文件大小、XML 解析、备份文件恢复和调用时机。两种等待各自通向不同的根因。
+看到前者，我们应继续寻找 `SharedPreferencesImpl$EditorImpl`、`enqueueDiskWrite()`、`writeToFile()`、`fsync()` 或 block I/O 方面的记录。看到后者，则应检查文件大小、XML 解析、备份文件恢复和调用时机。两种等待各自通向不同的根因。
 
 ### 根因结论
 
-**结论强度：截图中的同步写盘路径已确认，线上 ANR 归因待补齐。** 截图同时出现 `waitToFinish()`、SP `writeToFile()` 与 fsync，足以确认该调用路径正在执行 SP 写盘；仍需线程头、完整事件时刻和 I/O 区间，才能判断它是否阻塞 ANR 所依赖的主线程或完成协议。一般样本若只有 `waitToFinish()`，还需排除其他 QueuedWork 使用者。
+**结论强度：截图中的同步写盘路径已确认，线上 ANR 归因待补齐。** 截图同时出现 `waitToFinish()`、SP `writeToFile()` 与 fsync，足以确认该调用路径正在执行 SP 写盘；我们仍需线程头、完整事件时刻和 I/O 区间，才能判断它是否阻塞 ANR 所依赖的主线程或完成协议。一般样本若只有 `waitToFinish()`，还需排除其他 QueuedWork 使用者。
 
-`apply()` 返回前更新内存，持久化完成可晚于返回；实例初次加载未完成时，编辑入口仍可能等加载。`commit()` 会等待结果，队列空闲时可在当前线程写盘，否则入队后等 latch；简单替换会把同步等待带到调用点，生命周期卡顿未必随之消失，实际影响取决于调用线程、时机与工作负载。
+`apply()` 返回前更新内存，持久化完成可晚于返回；实例初次加载未完成时，编辑入口仍可能等加载。`commit()` 会等待结果，队列空闲时可在当前线程写盘，否则入队后等 latch。所以简单替换会把同步等待带到调用点，生命周期卡顿未必随之消失，实际影响取决于调用线程、时机与工作负载。
 
 ### 修复方案
 
@@ -342,11 +342,11 @@ Cached Apps Freezer 是 Android 冻结缓存进程、减少其资源消耗的机
 <!-- gracker-diagram: ed09-04-freezer-event-and-finish -->
 ![冻结案例：同一输入事件的日志与完成协议](../../assets/diagrams/ch09/ed09-04-freezer-event-and-finish.png)
 
-图：同一来源PID3930、Screenshot monitor与eventTime39032316052000用于关联：20.276只是最后一次onInputEvent打印，20.280/.281才是目标派发；20.289/.290分别是freezing/am_freeze日志，只作日志时刻看，内核精确冻结完成时刻与冻结延迟要另找依据。图将已派发事件等待finished与消费者冻结影响运行机会两项关系连接到WaitQueue未完成和25.283的Waited5000ms报告，没有画成dispatch导致freezing。原作者报告开关freezer的A/B结果；本次只核对原文、截图与机制，未重新设备实验。新样本仍须完整冻结/解冻、连接事件和PID生命周期。
+图：按同一来源 PID3930、Screenshot monitor 与 eventTime39032316052000 关联日志与协议；20.276 只是最后一次 onInputEvent 打印，20.280/.281 才是目标派发，20.289/.290 只作日志时刻看。图把已派发事件等待 finished 与消费者冻结影响运行机会两项关系连到 WaitQueue 未完成和 25.283 的 Waited5000ms 报告，没有画成 dispatch 导致 freezing。
 
-这一结论只覆盖该系统分支；换到别的 Android/OEM 系统，新样本仍要检查完整冻结/解冻区间、connection 与 PID 生命周期、未完成事件及对照实验。
+这一结论只覆盖该系统分支。换到别的 Android/OEM 系统，我们仍要为新样本检查完整冻结/解冻区间、connection 与 PID 生命周期、未完成事件及对照实验。
 
-在 Android 17 源码里，event log tag 仍明确记录 `am_freeze` 和 `am_unfreeze`，字段是 PID 与进程名。复核新平台时，还应同时记录 freeze/unfreeze reason（冻结或解冻原因）、目标 cgroup（控制组） 状态、输入连接身份和 event ID，防止 PID 复用或旧事件干扰判断。
+在 Android 17 源码里，event log tag 仍明确记录 `am_freeze` 和 `am_unfreeze`，字段是 PID 与进程名。复核新平台时，还应同时记录 freeze/unfreeze reason（冻结或解冻原因）、目标 cgroup（控制组）状态、输入连接身份和 event ID，防止 PID 复用或旧事件干扰判断。
 
 ### 修复方案
 
@@ -391,16 +391,16 @@ Cached Apps Freezer 是 Android 冻结缓存进程、减少其资源消耗的机
   [0,2758,com.android.launcher,... Application does not have a focused window]
 ```
 
-系统在 `12:15:25` 创建 Dialer 进程并让焦点离开 Launcher。约 10 秒后，Dialer 因 process start timeout 被杀；再过约 14.4 秒，日志记录 Launcher 的无焦点窗口 ANR。至于焦点在中间是否持续缺失、整个阶段的 focused application 是谁，这几条离散日志覆盖不到，要靠后续时间线补上。
+系统在 `12:15:25` 创建 Dialer 进程并让焦点离开 Launcher。约 10 秒后，Dialer 因 process start timeout 被杀；再过约 14.4 秒，日志记录 Launcher 的无焦点窗口 ANR。至于焦点在中间是否持续缺失、整个阶段的 focused application 是谁，这几条离散日志覆盖不到，我们得靠后续时间线补上。
 
 <!-- gracker-diagram: ch09-04-19-start-event-sequence -->
 ![Dialer 启动超时与后续无焦点记录](../../assets/diagrams/ch09/ch09-04-19-start-event-sequence.png)
 
-图：两段间隔分别约10秒与14.4秒；focused application身份及进程被杀后的恢复过程仍待WindowManager证据。
+图：两段间隔分别约10秒与14.4秒；focused application身份及进程被杀后的恢复过程仍待 WindowManager 记录补齐。
 
 ### start timeout 的源码定义
 
-在 `android-17.0.0_r1` 中，`ProcessList` 启动进程后安排 `PROC_START_TIMEOUT_MSG`。应用进程通过 Binder attach（向系统注册）到 `ActivityManagerService`；AMS 接受 attach 并发出 `bindApplication` 等处理后，会移除这条 timeout 消息；普通路径仅在进程尚未 attach 时安排它，wrapper 路径还有不同预算。计时一旦到期，系统就以 `ApplicationExitInfo.REASON_INITIALIZATION_FAILURE` 和 `start timeout` 终止进程。
+在 `android-17.0.0_r1` 中，我们看到 `ProcessList` 启动进程后安排 `PROC_START_TIMEOUT_MSG`。应用进程通过 Binder attach（向系统注册）到 `ActivityManagerService`。AMS 接受 attach 并发出 `bindApplication` 等处理后，会移除这条 timeout 消息。普通路径仅在进程尚未 attach 时安排它，wrapper 路径还有不同预算。计时一旦到期，系统就以 `ApplicationExitInfo.REASON_INITIALIZATION_FAILURE` 和 `start timeout` 终止进程。
 
 因此，`am_process_start_timeout` 表示新进程迟迟没有 attach 到 AMS（ActivityManagerService）。这个阶段早于 `ActivityThread.handleBindApplication()` 和应用的 `Application.onCreate()`，拿这条日志去指认 `Application.onCreate()` 初始化过慢，是把顺序看反了。
 
@@ -419,7 +419,7 @@ Dialer attach 失败时，我们要检查 attach 之前的这些环节：
 - zygote fork（由 Zygote 创建应用进程）的返回结果；
 - 进程是否进入 `D` 状态，以及调度延迟；
 - native runtime 启动、seccomp/SELinux 安全策略拒绝和崩溃信号；
-- Binder attach（向系统注册并建立连接） 事务。
+- Binder attach（向系统注册并建立连接）事务。
 
 `RuntimeInit`、`ActivityThread.main()` 都在正常 attach 之前，所以 start timeout 说明不了进程从未运行 Java；它指向的是 AMS 未完成有效 attach/启动握手。至于随后 `handleBindApplication()` 中的 `Application.onCreate()` 有没有问题，要归因到它还得单独取证。
 
@@ -445,11 +445,11 @@ Dialer attach 失败时，我们要检查 attach 之前的这些环节：
  852340012, executing service com.example.app.sync.SyncService]
 ```
 
-Service 的超时预算由 AMS 记录的 Service 执行状态决定。常见的 20 秒前台预算要看 `isExecServicesFg()` 等系统状态，“这是个前台服务”或某个回调名都只是线索；超时落在 `onCreate()`、`onStartCommand()`、`onBind()` 还是销毁路径，reason 同样给不出区分，要靠调用栈回答。
+Service 的超时预算由 AMS 记录的 Service 执行状态决定。常见的 20 秒前台预算要看 `isExecServicesFg()` 等系统状态，“这是个前台服务”或某个回调名都只是线索；超时落在 `onCreate()`、`onStartCommand()`、`onBind()` 还是销毁路径，reason 同样给不出区分，我们得靠调用栈回答。
 
 ### 从两份线程栈画出等待环
 
-主线程栈显示它持有 `DataManager` 锁，正在等待 `DatabaseHelper`：
+我们先看主线程栈，它显示主线程持有 `DataManager` 锁，正在等待 `DatabaseHelper`：
 
 ```text
 "main" prio=5 tid=1 BLOCKED
@@ -503,14 +503,14 @@ public synchronized Cursor query(String table, String selection) {
 }
 ```
 
-本模型假定 `write()` 也同步于同一个 DatabaseHelper 实例，`buildCursor()` 同步于同一个 DataManager 实例；满足这些对象身份与并发到达条件后，两条路径以相反顺序获取同一对锁：`DataManager`→`DatabaseHelper` 与 `DatabaseHelper`→`DataManager`。
+我们在这个模型里假定 `write()` 也同步于同一个 DatabaseHelper 实例，`buildCursor()` 同步于同一个 DataManager 实例。满足这些对象身份与并发到达条件后，两条路径以相反顺序获取同一对锁：`DataManager`→`DatabaseHelper` 与 `DatabaseHelper`→`DataManager`。
 
 ### 根因与修复
 
-**结论强度：已确认于构造模型。** 两个线程分别持有一把锁且实际等待对方持有的另一把锁，才构成循环等待；仅在代码中出现相反获取顺序，只能证明死锁风险。
+**结论强度：已确认于构造模型。** 两个线程分别持有一把锁且实际等待对方持有的另一把锁，才构成循环等待。仅在代码中出现相反获取顺序，只能证明死锁风险。
 
 
-优先修复跨锁调用。下面的结构把受保护数据复制到局部变量，释放内部锁后再调用另一个对象：
+我们优先修复跨锁调用。下面的结构把受保护数据复制到局部变量，释放内部锁后再调用另一个对象：
 
 ```java
 public Cursor query(String table, String selection) {
@@ -546,16 +546,16 @@ public Cursor query(String table, String selection) {
 3. B worker 同步调用 A，调用由 A 的另一个 Binder 线程处理，该线程等待锁 L；
 4. A 主线程等 B、B 事务线程等 worker、worker 等 A 回调、回调线程等 L，闭合等待环。
 
-这里特意加入独立 worker。直接同一同步事务链的 A→B→A 嵌套调用，可由 Binder 驱动定向回到原 A 调用线程；Java monitor 允许同线程重入，“回调 A”落回原线程时锁可以直接重入；要断言它落到另一个 A 线程并死锁，还得先看清线程分配。
+这里特意加入独立 worker。直接同一同步事务链的 A→B→A 嵌套调用，可由 Binder 驱动定向回到原 A 调用线程。Java monitor 允许同线程重入，“回调 A”落回原线程时锁可以直接重入。要断言它落到另一个 A 线程并死锁，还得先看清线程分配。
 
 <!-- gracker-diagram: ch09-04-25-binder-reentry -->
 ![直接嵌套回调与跨线程成环分开](../../assets/diagrams/ch09/ch09-04-25-binder-reentry.png)
 
-图：独立worker切断原同步事务栈关系；具体分配仍按实际事务和线程证据核对。
+图：独立 worker 切断原同步事务栈关系；具体分配仍按实际事务和线程记录核对。
 
 即便还有空闲 Binder 线程，这个锁等待循环也不会自行解除。另一种形态是所有处理线程都被嵌套事务或外部等待占用，新回调分配不到执行线程。
 
-`ProcessState.cpp` 定义 `DEFAULT_MAX_BINDER_THREADS = 15`，并把它作为 Binder driver（内核驱动） 可以请求的默认最大线程数。线程要不要主动加入线程池、已经启动了多少线程、Binder 实现细节，都会影响我们在进程里观察到的线程总数。
+`ProcessState.cpp` 定义 `DEFAULT_MAX_BINDER_THREADS = 15`，并把它作为 Binder driver（内核驱动）可以请求的默认最大线程数。线程要不要主动加入线程池、已经启动了多少线程、Binder 实现细节，都会影响我们在进程里观察到的线程总数。
 
 
 所以 `15` 是可请求的默认上限，实际线程数会随上面这些因素浮动；“再留一个线程”也换不来免死锁的保证。诊断时我们要画出事务方向、同步或异步属性、线程状态、锁持有关系，以及 executor 或线程池的容量。
@@ -571,9 +571,9 @@ processing certain input events that were delivered to it over 500.0ms ago.
 Wait queue length: 27. Wait queue head age: 5504.1ms.)
 ```
 
-这段 reason 说明派发端当时看到 27 个未完成事件；至于主线程慢还是平台缺陷，要往下取证。案例报告称 Looper 历史中没有持续到超时期限的长消息，并通过动态 input 日志把排查范围缩小到 `InputTransport.cpp`；这部分因为原始 bugreport 与 trace 未公开，我们只把它当作次级证据。
+这段 reason 说明派发端当时看到 27 个未完成事件；至于主线程慢还是平台缺陷，要往下取证。案例报告称 Looper 历史中没有持续到超时期限的长消息，并通过动态 input 日志把排查范围缩小到 `InputTransport.cpp`；这部分因为原始 bugreport 与 trace 未公开，我们只把它当作次级材料。
 
-AOSP Gerrit 给出了更强的源码证据：
+AOSP Gerrit 给出了更强的源码依据：
 
 
 1. 2015 年 change `172237` 为适配 integer sanitizer（整数运算错误检测器），重写了若干 unsigned decrement loop（无符号整数递减循环）；
@@ -588,11 +588,11 @@ AOSP Gerrit 给出了更强的源码证据：
 **结论强度：平台缺陷已确认，具体产品事件为强推断。** AOSP 提交足以确认历史代码缺陷及其机制；产品日志与这一机制吻合，只是缺少完整原始现场，“每个事件都对应缺陷代码”这一步还走不到。Android 17 的 InputChannel 代码已拆分；当前消费与完成信号应查 `InputConsumer.cpp`，旧 `InputTransport.cpp` 的行号在这里对不上号。历史修复与目标产品是否含缺陷，需要分别核对提交和目标源码。
 
 
-这个案例给出一套平台归因方法，我们可以照着走：先从 reason 确认存在未完成事件，再检查 App 侧是否有足以耗尽期限的长任务；随后用 sequence（序号）/finish 动态日志缩小范围，以源码补丁解释队列为何不下降；最后在修补前后的系统镜像上运行同一输入压力测试。走完这些验证，才能区分“系统把 ANR 记在哪个应用名下”和“问题实际产生在哪一层”。
+这个案例给出一套平台归因方法，我们可以照着走：先从 reason 确认存在未完成事件，再检查 App 侧是否有足以耗尽期限的长任务。随后用 sequence（序号）/finish 动态日志缩小范围，以源码补丁解释队列为何不下降。最后在修补前后的系统镜像上运行同一输入压力测试。走完这些验证，才能区分“系统把 ANR 记在哪个应用名下”和“问题实际产生在哪一层”。
 
 ## 如何用 InputDispatcher WaitQueue 分析以上案例
 
-前面几个案例反复回到同一个问题：连接上还有哪些事件没有完成。InputDispatcher 为每个 connection（输入连接） 维护 `waitQueue`，其中保存已经派发、尚未收到完成通知的事件，源码为此提供两组观测入口：
+前面几个案例反复回到同一个问题：连接上还有哪些事件没有完成。InputDispatcher 为每个 connection（输入连接）维护 `waitQueue`，其中保存已经派发、尚未收到完成通知的事件，源码为此提供两组观测入口：
 
 <!-- gracker-diagram: ch09-04-30-input-queue-protocol -->
 ![入站、待派发与等待完成三个队列](../../assets/diagrams/ch09/ch09-04-30-input-queue-protocol.png)
@@ -602,7 +602,7 @@ AOSP Gerrit 给出了更强的源码证据：
 - `dumpsys input` 输出 connection 的 `status`、`responsive`、`isFocusMonitor`、`WaitQueue: length=` 以及队列条目；
 - atrace counter（时间线计数器） `iq` 表示 inbound queue（入站队列），`oq:<channel>` 表示每个连接的 outbound queue（待派发队列），`wq:<channel>` 表示每个连接的 wait queue。
 
-`isConnectionResponsive()` 会遍历 `waitQueue`，检查事件的 `timeoutTime`（超时时刻） 是否已经过去。生成连接 ANR reason 时，`onAnrLocked()` 会读取队首条目用于诊断；源码注释也提醒，超时预算发生变化后，队首条目未必是触发当前超时判断的那一个。
+`isConnectionResponsive()` 会遍历 `waitQueue`，检查事件的 `timeoutTime`（超时时刻）是否已经过去。生成连接 ANR reason 时，`onAnrLocked()` 会读取队首条目用于诊断；源码注释也提醒，超时预算发生变化后，队首条目未必是触发当前超时判断的那一个。
 
 <!-- gracker-diagram: ch09-04-31-deadline-not-head -->
 ![触发到期条目未必是报告中的队首](../../assets/diagrams/ch09/ch09-04-31-deadline-not-head.png)
@@ -614,7 +614,7 @@ AOSP Gerrit 给出了更强的源码证据：
 
 - 单个条目可能是一项长时间未完成的事件，也可能刚进入等待；
 - 多个条目可能来自消费者处理速度不足、不同事件类型、MOVE 事件合并或超时预算变化；
-- 从 `length=1` 跳到“单个主线程长任务”，或从长队列跳到“系统负载过高”，中间都还缺一段证据。
+- 从 `length=1` 跳到“单个主线程长任务”，或从长队列跳到“系统负载过高”，中间都还缺一段能把两边连起来的记录。
 
 排查时我们要读取每个条目的 event type（事件类型）、sequence、delivery time（派发时间）、timeout time 和 connection 身份，再与主线程/Binder 线程 trace、`wq/oq` counter、调度 slice 和进程冻结事件对齐。公开 AOSP 里并没有名为 `android.input.input_event_waiting_duration` 的固定 Perfetto track（时间线轨道），采集配置不要依赖这个名字。
 
@@ -691,12 +691,12 @@ fun readLatestAnrTrace(context: Context, maxBytes: Int = 512 * 1024): AnrTraceSa
 }
 ```
 
-这段代码只读取查询返回的最近 32 条中首个 `REASON_ANR` 样本；若它缺少 trace，就返回 null，不继续回退。返回数据最多 maxBytes，另探测 1 字节判断截断；截断可能切开 UTF-8 或栈记录边界，所以 bytes 与标记要一起保留。网络上传、去重和完整 ANR 覆盖都不在示例范围内；生产实现需区分无记录、无流和读取失败，并处理后续其他原因退出仍附带 ANR trace 的情况。
+这段代码只读取查询返回的最近 32 条中首个 `REASON_ANR` 样本；若它缺少 trace，就返回 null，不继续回退。返回数据最多 maxBytes，另探测 1 字节判断截断。截断可能切开 UTF-8 编码序列或某条栈记录，所以 bytes 与标记要一起保留。网络上传、去重和完整 ANR 覆盖都不在示例范围内；生产实现需区分无记录、无流和读取失败，并处理后续其他原因退出仍附带 ANR trace 的情况。
 
 <!-- gracker-diagram: ed09-04-exit-trace-selection-and-bounds -->
 ![示例采集器：记录筛选、可空 trace 与字节上限](../../assets/diagrams/ch09/ed09-04-exit-trace-selection-and-bounds.png)
 
-图：系统trace目标段、UID/权限与保留限制不因示例而改变；其他reason退出记录也可能携带此前恢复ANR的trace。正文Kotlin示例先require maxBytes在1..1MiB，API<30返null，支持版本再check后台线程，ActivityManager缺失返null；32条与首个REASON_ANR仅是示例策略，该条流为null不会继续回退旧记录。try内IOException/SecurityException返回null，参数或主线程检查异常不在此回退内。use读取最多保存maxBytes，再探1字节判断截断并关闭，返回pid、退出记录timestamp、原始bytes与truncated；timestamp非精确ANR时刻，截断可切UTF8/栈边界。生产需区分缺失/失败、补其他退出原因与CPU/PSI等数据，上传和去重另设计；DUMP不自动绕过目录与SELinux。
+图：系统trace目标段、UID/权限与保留限制不因示例而改变；其他reason退出记录也可能携带此前恢复ANR的trace。正文Kotlin示例先require maxBytes在1..1MiB，API<30返null，支持版本再check后台线程，ActivityManager缺失返null；32条与首个REASON_ANR仅是示例策略，该条流为null不会继续回退旧记录。try内IOException/SecurityException返回null，参数或主线程检查异常不在此回退内。use读取最多保存maxBytes，再探1字节判断截断并关闭，返回pid、退出记录timestamp、原始bytes与truncated；timestamp非精确ANR时刻，截断可切UTF8编码或栈记录。生产需区分缺失/失败、补其他退出原因与CPU/PSI等数据，上传和去重另设计；DUMP不自动绕过目录与SELinux。
 
 ### 主线程历史
 
@@ -712,16 +712,16 @@ ANR 瞬时 trace 采到的状态可能是 `nativePollOnce`、锁等待，也可�
 
 ### 聚合键
 
-样本成批之后，我们要先把它们归类。只按 Handler 类名与 message code（消息编号） 聚合，容易把不同原因混在一起；归一化是把容易随样本变化的部分转换为稳定特征，我们可以采用以下维度：
+样本成批之后，我们要先把它们归类。只按 Handler 类名与 message code（消息编号）聚合，容易把不同原因混在一起；归一化是把容易随样本变化的部分转换为稳定特征，我们可以采用以下维度：
 
 - ANR detector 与 reason 模板；
 - 首个应用栈帧、等待锁类型或 Binder 接口；
 - 主线程前一条超长消息；
-- 应用版本、Android 版本、设备/SoC（片上系统） 和进程状态；
+- 应用版本、Android 版本、设备/SoC（片上系统）和进程状态；
 - CPU/PSI 压力桶（按压力数值划分的区间）、采样相对 ANR 的时间偏移；
 - focused-window、process-start、freeze 等特征。
 
-“簇”指被归入同一组的相似 ANR。聚合结果应保留若干原始样本供人工复核。簇的数量大，只说明样本相似；每个样本是否共享同一根因，要看证据完整度，所以完整度本身应作为簇内字段参与排序。
+“簇”指被归入同一组的相似 ANR。聚合结果应保留若干原始样本供人工复核。簇的数量大，只说明样本相似；每个样本是否共享同一根因，要看各自取证是否完整，所以完整度本身应作为簇内字段参与排序。
 
 
 ## 检查清单
