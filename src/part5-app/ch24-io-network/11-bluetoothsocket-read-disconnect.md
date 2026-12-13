@@ -48,7 +48,7 @@ sources:
 
 # BluetoothSocket read() 断开语义与长连接治理
 
-`BluetoothSocket` 输入流中阻塞的 `read()` 会以 EOF、异常或字节数三种结果反映连接状态，每一种结果都要接到自己的处置动作上，立即重连只在部分场景下才是正确响应；可靠长连接要把读写线程、关闭顺序、状态机和退避预算放进同一套治理。
+`BluetoothSocket` 输入流中阻塞的 `read()` 会以 EOF、异常或字节数三种结果反映连接状态，每一种结果都要接到自己的处置动作上，立即重连只在部分场景下才是正确响应。可靠长连接要把读写线程、关闭顺序、状态机和退避预算放进同一套治理。
 
 > 源码基线：AOSP `android-17.0.0_r1`，实现位于 `packages/modules/Bluetooth` 的 Java 框架层；公开行为以 Android Developers 文档为准。
 
@@ -56,7 +56,7 @@ sources:
 
 维护蓝牙长连接时，只要有一次返回值处理出错，就可能同时看到读线程不退出、界面仍显示已连接、旧连接事件覆盖新状态，以及重连反复触发扫描。背景是一次版本行为的变化：Android 17 改变了 `BluetoothSocket` 上 RFCOMM 输入流结束时的表现，只捕获 `IOException` 的旧代码从此要补上 EOF 这条新退出路径。
 
-几个术语会贯穿全文，先在这里约定：RFCOMM（Radio Frequency Communication，射频通信）是经典蓝牙中面向连接的字节流传输，常用于串行端口规范（Serial Port Profile，SPP）；EOF（end of file）标记输入流已没有后续数据；低功耗蓝牙面向连接信道（LE Credit-based Connection-Oriented Channel，LE CoC）是另一种蓝牙套接字传输类型；目标 SDK（target SDK）指应用声明采用的 Android 行为级别。后文沿用这套术语，方便与日志、源码及官方文档对照。
+几个术语会贯穿全文，先在这里约定：RFCOMM（Radio Frequency Communication，射频通信）是经典蓝牙中面向连接的字节流传输，常用于串行端口规范（Serial Port Profile，SPP）。EOF（end of file）标记输入流已没有后续数据。低功耗蓝牙面向连接信道（LE Credit-based Connection-Oriented Channel，LE CoC）是另一种蓝牙套接字传输类型。目标 SDK（target SDK）指应用声明采用的 Android 行为级别。后文沿用这套术语，方便与日志、源码及官方文档对照。
 
 我们需要回答四个工程问题：
 
@@ -103,7 +103,7 @@ while (running) {
 1. 状态机在调用 `close()` 前记录本地关闭意图。
 2. 读线程收到 `-1` 或 `IOException` 后，先检查这项意图。
 3. 没有本地关闭意图的 `-1` 记为 `EndOfStream`，更精确的远端原因留给二次分类。
-4. 再结合适配器状态、权限状态、业务心跳和设备侧日志做二次分类。业务心跳是应用协议定期发送的存活探测，在归因里当辅助证据用。
+4. 再结合适配器状态、权限状态、业务心跳和设备侧日志做二次分类。业务心跳是应用协议定期发送的存活探测，在归因里当辅助依据用。
 
 下面这段读循环实现了关闭意图和流结束的最小安全处理，`onBytes` 拿到的是独立字节数组，适合异步交给协议解析器：
 
@@ -171,7 +171,7 @@ class BtReadLoop(
 }
 ```
 
-几个实现细节值得留意。`closeRequested` 是原子布尔值，关闭线程与读线程靠它安全地共享意图：关闭线程先更新它、再调用 `close()`，读线程的阻塞被 `close()` 终止时就能看见本地意图。EOF 分支按读取 `closeRequested` 那一刻可见的意图保存分类；`read()` 返回与这次原子读取之间仍可能插入新的关闭请求，真实断线的物理先后从这段时序里还原不出来，分类以读取时刻看到的意图为准。分类一旦写进 `terminalReason`，之后的关闭请求就不会再改动它。
+这段实现有几个细节要说明。`closeRequested` 是原子布尔值，关闭线程与读线程靠它安全地共享意图：关闭线程先更新它、再调用 `close()`，读线程的阻塞被 `close()` 终止时就能看见本地意图。EOF 分支按读取 `closeRequested` 那一刻可见的意图保存分类；`read()` 返回与这次原子读取之间仍可能插入新的关闭请求，真实断线的物理先后从这段时序里还原不出来，分类以读取时刻看到的意图为准。分类一旦写进 `terminalReason`，之后的关闭请求就不会再改动它。
 
 <!-- gracker-diagram: a271-02-exit-cause-classification -->
 ![EOF与异常先按分类时可见的关闭意图归因](../../assets/diagrams/ch24/a271-02-exit-cause-classification.png)
@@ -206,11 +206,11 @@ if (ret < 0) {
 
 在 [`BluetoothSocket.java`](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/tags/android-17.0.0_r1/framework/java/android/bluetooth/BluetoothSocket.java) 里，RFCOMM 路径先调用底层 `mSocketIS.read()`；拿到负返回值后，先把私有 `mSocketState` 设为 `CLOSED`，再根据 aconfig 特性开关、兼容性变更 383671392 和设备版本，选择返回 `-1` 或抛出 `IOException`。
 
-其中的 aconfig 指 Android 平台声明并生成特性开关的配置机制，`CINNAMON_BUN` 是源码中代表 Android 17 的版本常量。`@EnabledSince` 标在兼容性变更常量上，`read()` 方法本身不带这个注解。
+其中的 aconfig 指 Android 平台声明并生成特性开关的配置机制，`CINNAMON_BUN` 是源码中代表 Android 17 的版本常量。至于 `@EnabledSince`，它标在兼容性变更常量上，`read()` 方法本身不带这个注解。
 
 [`BluetoothInputStream.java`](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/tags/android-17.0.0_r1/framework/java/android/bluetooth/BluetoothInputStream.java) 的数组读取直接委托给 `BluetoothSocket.read()`。[`sockets.aconfig`](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/tags/android-17.0.0_r1/flags/sockets.aconfig) 则说明 `make_socket_read_behavior_consistent` 的用途是统一 RFCOMM 与 LE CoC 的 EOF 返回值。
 
-LE CoC 在该源码中已经在接收缓冲为空且底层读到 EOF 时直接返回 `-1`。Android 17 的公开行为变更只承诺 RFCOMM 的新语义；同步面向连接（Synchronous Connection-Oriented，SCO）等其他套接字类型即使与 RFCOMM 共享部分实现，公开契约也要从各自的官方渠道确认；SCO 主要承载蓝牙语音数据。
+LE CoC 在该源码中已经在接收缓冲为空且底层读到 EOF 时直接返回 `-1`。Android 17 的公开行为变更只承诺 RFCOMM 的新语义。同步面向连接（Synchronous Connection-Oriented，SCO）等其他套接字类型即使与 RFCOMM 共享部分实现，公开契约也要从各自的官方渠道确认。SCO 主要承载蓝牙语音数据。
 
 <!-- gracker-diagram: a271-01-rfcomm-eof-gates -->
 ![RFCOMM负返回值由版本、目标与开关共同门控](../../assets/diagrams/ch24/a271-01-rfcomm-eof-gates.png)
@@ -236,7 +236,7 @@ adb shell am compat reset 383671392 com.example.app
 - `connect()` 会阻塞到连接成功或失败，没有公开的超时参数。
 - `BluetoothSocket` 是线程安全的，另一个线程调用 `close()` 会立即中止进行中的操作并关闭套接字。
 
-因此，光取消协程或中断 Java 线程，还不足以让 `connect()`、`read()` 退出，取消处理最终要调用同一个 `BluetoothSocket.close()`。连接超时交给管理本次连接生命周期的任务执行：到达设定的截止时间后关闭当前套接字；下一次重试创建新的 `BluetoothSocket`，已关闭对象就此作废。
+因此，我们光取消协程或中断 Java 线程，还不足以让 `connect()`、`read()` 退出，取消处理最终要调用同一个 `BluetoothSocket.close()`。连接超时交给管理本次连接生命周期的任务执行：到达设定的截止时间后关闭当前套接字；下一次重试创建新的 `BluetoothSocket`，已关闭对象就此作废。
 
 状态机在这里承担串行接收事件、按规则转换连接状态的职责。我们先把一次连接会话拆成四个执行单元：
 
@@ -265,18 +265,20 @@ RFCOMM 向应用提供的只有字节流：发送方一次 `write()`，接收方
 
 写入同样要串行。文档把 `BluetoothSocket` 描述为线程安全，但应用协议仍需要稳定的消息顺序，以及明确规定哪些消息允许重发。多个调用方先进入有界队列，即容量固定的等待队列，再由单一写任务写入；队列已满时由产品策略决定拒绝、合并或关闭连接，避免任务无限积压。
 
-API 23 及以上的 `getMaxReceivePacketSize()` 与 `getMaxTransmitPacketSize()` 描述底层传输的包尺寸，可以用来优化每次读写的大小；业务帧长度由应用协议定义，一次读取也未必恰好对应一个底层包。示例中的 `DEFAULT_BUFFER_SIZE` 同样只是内存选择，不是协议常量。
+API 23 及以上的 `getMaxReceivePacketSize()` 与 `getMaxTransmitPacketSize()` 描述底层传输的包尺寸，我们可以用它来优化每次读写的大小；业务帧长度由应用协议定义，一次读取也未必恰好对应一个底层包。示例中的 `DEFAULT_BUFFER_SIZE` 同样只是内存选择，不是协议常量。
 
 <!-- gracker-diagram: a271-04-stream-framing-and-bounds -->
-![read边界与业务消息边界相互独立](../../assets/diagrams/ch24/a271-04-stream-framing-and-bounds.png)
+![单次 read 可能是半帧也可能包含多帧，业务消息由协议解析器定界](../../assets/diagrams/ch24/a271-04-stream-framing-and-bounds.png)
 
-图：InputStream 没有业务帧语义；复制有效字节或明确单消费者所有权，避免下一次read覆盖异步数据。
+图：InputStream 只提供字节流，消息定界交给协议解析器；复制有效字节或明确单消费者所有权，避免下一次 read 覆盖异步数据。
 
 `isConnected()` 反映的是调用那一刻的套接字连接状态，下一次读写能否成功，它说了不算。所以业务在线状态，我们交给当前连接代次、读写结果和协议活性共同决定；协议活性通常来自业务心跳，或请求响应是否按时完成。
 
 ## 断线归因与状态机
 
 断线之后由谁来定原因？我们把这件事交给状态机。一个 `connected: Boolean` 装不下关闭意图、失败阶段和是否允许重连，所以连接事件至少要携带 `connectionId`，即应用为每次连接会话生成的短期唯一标识；每次创建新套接字都生成新值，新值同时代表新的连接代次。状态机只认当前 `connectionId`，旧标识的迟到事件直接丢弃，旧读线程在新连接成功后也就改不了状态。
+
+下表列出状态机接收的事件、各自的直接依据和对应的状态处理。
 
 | 事件 | 直接证据 | 状态机处理 |
 | --- | --- | --- |
@@ -289,7 +291,7 @@ API 23 及以上的 `getMaxReceivePacketSize()` 与 `getMaxTransmitPacketSize()`
 | `PermissionLost` | 新操作前权限检查失败，或调用抛 `SecurityException` | 主动关闭会话，转到授权状态 |
 | `ProtocolTimeout` | 协议定义的响应截止时间到达 | 记为协议层事件，关闭套接字后再决定重连 |
 
-`EndOfStream` 到这一步仍只说明流结束。官方文档把连接丢失也映射到 `-1`，公开的关闭原因平台并未提供。记录 `IOException` 时，一段消息文本远远不够，至少保留发生阶段、异常类名、是否存在本地关闭意图和适配器状态。MAC 是蓝牙设备的硬件地址，完整 MAC、设备名和业务负载都要留在日志之外。
+`EndOfStream` 到这一步仍只说明流结束。官方文档把连接丢失也映射到 `-1`，公开的关闭原因平台并未提供。记录 `IOException` 时，一段消息文本远远不够，所以我们至少保留发生阶段、异常类名、是否存在本地关闭意图和适配器状态。MAC 是蓝牙设备的硬件地址，完整 MAC、设备名和业务负载都要留在日志之外。
 
 API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整数错误码，比异常消息文本更适合聚合；低版本和普通 `IOException` 仍按发生阶段与异常类别记录。在 Android 12（API 31）及以上设备上、应用目标 API 31 及以上时，连接操作需要 `BLUETOOTH_CONNECT` 运行时权限，扫描还涉及 `BLUETOOTH_SCAN`；旧目标与旧系统仍须按各自兼容权限模型检查，权限错误单独归类，避免混进传输失败。
 
@@ -324,7 +326,7 @@ API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整
 <!-- gracker-diagram: a271-06-reconnect-state-gates -->
 ![失败等待与本地关闭走不同状态出口](../../assets/diagrams/ch24/a271-06-reconnect-state-gates.png)
 
-图：重试不是所有终止事件的默认出口；用户断开后停在Idle，缺权限和蓝牙关闭分别等待。
+图：重试不是所有终止事件的默认出口；用户断开后停在 Idle，缺权限和蓝牙关闭分别等待。
 
 建议分别配置这些预算：
 
@@ -371,6 +373,8 @@ API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整
 
 监控字段上，我们把 Bluetooth 套接字指标与 HTTP 指标分开，单独保留传输类型与失败阶段。每个事件记录原始耗时，分位数放到聚合系统里计算。`p50` 是中位数，`p95` 是 95% 样本不超过的值；两者都是多条样本的统计结果，单次事件里没有这两个字段。
 
+下表按类别列出要记录的事件字段和各自用途。
+
 | 类别 | 事件字段 | 用途 |
 | --- | --- | --- |
 | 版本 | `sdk_int`、`target_sdk`、`build_fingerprint_group` | 验证 Android 17 与目标 SDK 边界 |
@@ -381,7 +385,7 @@ API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整
 | 扫描 | `scan_reason`、`scan_duration_ms`、`filter_present` | 与 11.4 的扫描功耗分析关联 |
 | 系统 | `adapter_state`、`permission_state`、`app_importance`、`battery_saver` | 区分系统状态与传输失败 |
 
-遥测是应用自动采集并上报的运行指标。`connection_id` 用应用生成的短期随机标识。若必须按设备族聚合，优先上传非唯一的产品型号或固件大版本；需要识别同一设备产生的重复事件时，用定期更换的密钥生成一个标识，它只在指定业务范围内有效，从它也推不回设备地址。`build_fingerprint_group` 同样取粗粒度构建分组，完整构建指纹留在端上。完整 MAC、设备名、广播负载和业务数据也一律留在端上。
+遥测是应用自动采集并上报的运行指标。`connection_id` 用应用生成的短期随机标识。若必须按设备族聚合，优先上传非唯一的产品型号或固件大版本；需要识别同一设备产生的重复事件时，用定期更换的密钥生成一个标识，它只在指定业务范围内有效，从它也推不回设备地址。`build_fingerprint_group` 同样取粗粒度构建分组。完整构建指纹、完整 MAC、设备名、广播负载和业务数据一律留在端上。
 
 Perfetto 是 Android 的系统跟踪工具，BatteryStats 统计设备电量使用；把二者与应用跟踪放到一起，我们可以核对断线后的线程、唤醒锁、扫描和重连是否仍在运行。Perfetto 中的 Bluetooth 与电源时间轴随设备实现变化，测试脚本先枚举当前设备可用数据源，再选择分析字段，时间轴名称以当场枚举结果为准。
 
@@ -390,11 +394,11 @@ Perfetto 是 Android 的系统跟踪工具，BatteryStats 统计设备电量使�
 <!-- gracker-diagram: a271-09-disconnect-work-versus-idle -->
 ![空闲阻塞与关闭后残留线程要区分](../../assets/diagrams/ch24/a271-09-disconnect-work-versus-idle.png)
 
-图：以用户关闭与代次划分观测范围；指标保留socket_type和阶段，与 HTTP 的 DNS、读取超时分开统计。
+图：以用户关闭与代次划分观测范围；指标保留 socket_type 和失败阶段，与 HTTP 的 DNS、读取超时分开统计。
 
 ## Android 17 适配测试表
 
-这张表要在 Android 17 设备上同时覆盖设备版本、目标 SDK、兼容性开关和断开来源；表中的 `sdk_int` 表示设备 API 级别，`target_sdk` 表示应用的目标 SDK。
+这张表我们要在 Android 17 设备上同时覆盖设备版本、目标 SDK、兼容性开关和断开来源；表中的 `sdk_int` 表示设备 API 级别，`target_sdk` 表示应用的目标 SDK。
 
 | 维度 | 覆盖项 | 通过标准 |
 | --- | --- | --- |
@@ -439,4 +443,4 @@ Perfetto 是 Android 的系统跟踪工具，BatteryStats 统计设备电量使�
 
 Android 17 在 `targetSdkVersion 37` 下让 RFCOMM 输入流在套接字关闭或连接丢失时返回 `-1`，`IOException` 路径仍要保留。`-1` 能证明的只有输入流结束，远端主动关闭要结合其他状态才能下结论。
 
-可靠实现把本地关闭意图、EOF、I/O 失败和系统状态都转换成带 `connectionId` 的状态机事件：阻塞读写放在独立工作线程，取消动作通过 `BluetoothSocket.close()` 完成，协议解析负责消息边界，重连负责预算、幂等和后台执行条件。这样 Android 17 的返回值变化被限制在传输适配层，界面状态、重连和业务重放拿到的是同一个状态机给出的归因。
+可靠实现把本地关闭意图、EOF、I/O 失败和系统状态都转换成带 `connectionId` 的状态机事件：阻塞读写放在独立工作线程，取消动作通过 `BluetoothSocket.close()` 完成，协议解析负责消息定界，重连负责预算、幂等和后台执行条件。这样 Android 17 的返回值变化被限制在传输适配层，界面状态、重连和业务重放拿到的是同一个状态机给出的归因。
