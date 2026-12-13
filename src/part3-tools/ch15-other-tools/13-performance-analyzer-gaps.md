@@ -126,7 +126,7 @@ APA 的 System Profiler 依赖 Perfetto 采集 system trace，所以我们先分
 | Perfetto | tracing service、producer、data source、<code>Trace<wbr>Config</code>（录制配置）、trace packet | 统一配置、时间轴和二进制 trace |
 | APA System Profiler | Project、Record Trace、Trace View、PerfettoSQL | 交互录制、项目化管理和人工分析 |
 
-自定义录制配置的协议定义在 `external/perfetto/protos/perfetto/config/trace_config.proto`，tracing service 的源码位于 `external/perfetto/src/traced/service/`；调度 tracepoint（内核事件记录点）如 `sched_switch`、`sched_wakeup`（线程唤醒事件） 则由内核 `android17-6.18-2026-06_r6/include/trace/events/sched.h` 定义。这些数据在设备侧是什么语义，APA 就显示什么——语义由设备侧决定，桌面工具只负责呈现。
+自定义录制配置的协议定义在 `external/perfetto/protos/perfetto/config/trace_config.proto`，tracing service 的源码位于 `external/perfetto/src/traced/service/`；调度 tracepoint（内核事件记录点）如 `sched_switch`、`sched_wakeup`（线程唤醒事件）则由内核 `android17-6.18-2026-06_r6/include/trace/events/sched.h` 定义。这些数据在设备侧是什么语义，APA 就显示什么——语义由设备侧决定，桌面工具只负责呈现。
 
 <!-- gracker-diagram: ch15-13-03-device-desktop-dataflow -->
 ![设备产出与桌面查询的分工](../../assets/diagrams/ch15/ch15-13-03-device-desktop-dataflow.png)
@@ -146,7 +146,7 @@ APA 首页提供 Windows、macOS 和 Linux 安装包。Quickstart 给出的主�
 
 设备侧的要求是“受支持的 Android 设备 + Android 12 或更高版本 + USB + 可用 adb debugging（通过 Android Debug Bridge 调试）”。Android 版本达标只是入场条件，过不过支持检查要看具体机型。首次连接新设备时，APA 会跑一次 device validation（设备兼容性检查），这段时间我们先把设备放在一边；通过后，Configure a Recording 的设备项旁会出现绿色标记。
 
-不同设备、GPU 与驱动暴露的数据各不相同。GPU counter（周期采样的硬件指标）、GPU queue（GPU 硬件执行队列） 或 Vulkan 信息缺失时，先检查设备支持、驱动、App 构建和录制配置；轨道空着只说明这条数据没采到，要下“GPU 没有工作”的结论，光靠一条空轨道还不够。
+不同设备、GPU 与驱动暴露的数据各不相同。GPU counter（周期采样的硬件指标）、GPU queue（GPU 硬件执行队列）或 Vulkan 信息缺失时，先检查设备支持、驱动、App 构建和录制配置；轨道空着只说明这条数据没采到，要下“GPU 没有工作”的结论，光靠一条空轨道还不够。
 
 
 ### 3. 被测 App 应该用哪种构建
@@ -155,14 +155,14 @@ APA 首页提供 Windows、macOS 和 Linux 安装包。Quickstart 给出的主�
 
 - Java/Kotlin 性能测量建议使用 release 版本或开启编译、打包优化的性能构建，并设置 `debuggable=false`，让 ART 运行在接近发布环境的优化状态；
 - Vulkan App 或游戏若要采集 Vulkan-specific data（Vulkan 专属数据），建议设置 `debuggable=true`，以便 APA 注入或启用对应的 Vulkan 调试能力；
-- 纯 C/C++ 或 native game loop（原生游戏循环） 受 ART debug 状态的影响较小，但编译优化、符号、引擎配置和资源包仍要固定。
+- 纯 C/C++ 或 native game loop（原生游戏循环）受 ART debug 状态的影响较小，但编译优化、符号、引擎配置和资源包仍要固定。
 
 如果一个 App 同时包含大量 Java/Kotlin 代码和 Vulkan 渲染，单次录制很难兼顾两种目标。我们保留两种实验：
 
 1. 接近发布配置（release-like）、不可调试（non-debuggable）的构建，用来测启动、UI、调度和整体帧表现；
 2. 原生代码优化保持一致、但 `debuggable=true` 的 Vulkan 诊断构建，用来采集 API timing（CPU 侧 API 调用耗时）、render pass（渲染阶段及其附件处理范围） name 或 screenshot（捕获画面）。
 
-这两种构建各测各的目标，绝对时间上的结论别直接互换；构建类型一旦变过，我们就要把 APK（Android 安装包）、代码提交、编译选项和 manifest（应用清单） 状态一并记录下来。
+这两种构建各测各的目标，绝对时间上的结论别直接互换；构建类型一旦变过，我们就要把 APK（Android 安装包）、代码提交、编译选项和 manifest（应用清单）状态一并记录下来。
 
 
 ### 4. 从 Project 到一份可分析的 trace
@@ -223,7 +223,7 @@ Render Pass Debug Names 目前标为 Experimental。它把代码里设置的 Vul
 
 #### 5.3 Screenshots
 
-Screenshots 也处于 Experimental。它依赖拦截标准 `VK_KHR_swapchain`（管理待显示图像的 Vulkan 扩展）；走其他 present（把图像提交到显示路径） 机制时拿不到截图。截图可以帮我们辨认捕获时对应的应用画面；画面有没有交给显示端，要以 present fence 或 FrameTimeline（帧预期与实际时间线） 为准，图片时间戳说明不了这一点。
+Screenshots 也处于 Experimental。它依赖拦截标准 `VK_KHR_swapchain`（管理待显示图像的 Vulkan 扩展）；走其他 present（把图像提交到显示路径）机制时拿不到截图。截图可以帮我们辨认捕获时对应的应用画面；画面有没有交给显示端，要以 present fence 或 FrameTimeline（帧预期与实际时间线）为准，图片时间戳说明不了这一点。
 
 启用 Vulkan layer 会改变运行环境。需要对外报告性能数字时，我们要另录一份未启用 layer 的基线 trace：诊断 trace 用来查找可疑阶段，基线 trace 用来确认修改后的真实收益。
 
@@ -257,7 +257,7 @@ APA Quickstart 要求 USB 连接，Battery Usage track 显示的是流入或流�
 
 ### 7. 浏览、对照与 SQL
 
-Trace View 支持按名称过滤 track、缩放和平移、pin track（把轨道固定在顶部）、添加 bookmark（时间书签）、选择时间范围，以及用 box selection 一次框选多条轨道中的事件。关闭 trace 后，APA 会保存 pinned tracks、bookmark、zoom 与 scroll position。多份 trace 可以用 tab、window 或 split view（分栏视图） 同时打开；视觉对齐适合复盘，定量比较还是要回到相同的 SQL 或 benchmark metric（固定定义的基准指标）。
+Trace View 支持按名称过滤 track、缩放和平移、pin track（把轨道固定在顶部）、添加 bookmark（时间书签）、选择时间范围，以及用 box selection 一次框选多条轨道中的事件。关闭 trace 后，APA 会保存 pinned tracks、bookmark、zoom 与 scroll position。多份 trace 可以用 tab、window 或 split view（分栏视图）同时打开；视觉对齐适合复盘，定量比较还是要回到相同的 SQL 或 benchmark metric（固定定义的基准指标）。
 
 SQL 标签页执行 PerfettoSQL，并保存跨 trace、跨 Project 共享的 query history（历史查询）。下面的查询用于查找 `com.android.systemui` 中持续至少 8 ms 的 Runnable 区间。
 
@@ -289,32 +289,32 @@ APA `1.0.0-Stable` 已内置分析代理与 `android-profiler` skill，也可通
 - Vulkan 场景可用相邻 `vkQueuePresentKHR` 之间的区间估算 CPU total frame time；其中包含等待 GPU 或 buffer 的时间；
 - CPU active time 要统计该帧窗口内相关主线程、render thread 和 worker 的 Running 区间；先裁剪到目标帧窗口，再注明如何聚合。跨线程求和得到的是 CPU 工作量，线程并行时可大于窗口墙钟时长；端到端关键路径是另一回事，要按时间轴单独对齐；
 - GPU slice 可用时，它比 counter 更适合估算 GPU frame time；
-- GPU slice 缺失时，可以用 GPU utilization（利用率）、instruction（指令活动） 或 queue counter 的周期模式估算出大致范围，但精度较低；
+- GPU slice 缺失时，可以用 GPU utilization（利用率）、instruction（指令活动）或 queue counter 的周期模式估算出大致范围，但精度较低；
 - 一帧可能包含多次 Vulkan submission，应使用 Vulkan Events 与 `submission_id` 关联同一帧的 GPU 工作；
 - Actual Timeline 的 jank（卡顿帧） slice（卡顿帧区间）、SurfaceFlinger On Display 和 expected/actual present（预期/实际显示时间）用来确认用户是否晚看到这一帧。
 
 Perfetto 的 FrameTimeline 指南要求 Android 12 及以上，并仍注明 SurfaceView 暂不支持。所以分析 Vulkan 或游戏时，我们先用目标 layer 名称、`surface_frame_token` 和 `display_frame_token` 确认目标 surface 的帧已经进入 trace，再去关联 expected/actual 与 SurfaceFlinger；Android 版本达标，或者进程下挂着 Actual Timeline，都还确认不了这层覆盖。反过来，这条提示也说明不了所有 Android 17 构建都缺少支持。缺少目标帧时，我们继续使用 GPU queue、buffer/fence 和呈现侧的记录，并记下缺失的数据。
 
-CPU submit 返回、GPU producer completion fence、SurfaceFlinger latch、display present fence 和 layer release fence 是五个不同的时间节点，我们逐个对齐。completion fence 表示 producer 已完成 buffer 写入，consumer 可以安全读取；latch 表示 SurfaceFlinger 选中该 buffer 参与本轮合成；present fence 是本轮 display present 的系统时间基准；release fence 则通知 producer 何时可以复用旧 buffer。这五个节点对齐之后，我们再回到 APA：`vkQueuePresentKHR` 调用完成、GPU queue slice 结束，都还证明不了一帧已经显示，接下来要沿 submission ID、buffer/layer、fence 与 FrameTimeline 继续对齐。队列中存在多帧 in flight（已提交、尚未显示）时，FPS 稳定也可能伴随较高的输入到显示延迟。
+CPU submit 返回、GPU producer completion fence、SurfaceFlinger latch、display present fence 和 layer release fence 是五个不同的时间节点，我们逐个对齐。completion fence 表示 producer 已完成 buffer 写入，consumer 可以安全读取；latch 表示 SurfaceFlinger 选中该 buffer 参与本轮合成。present fence 是本轮 display present 的系统时间基准；release fence 则通知 producer 何时可以复用旧 buffer。这五个节点对齐之后，我们再回到 APA：`vkQueuePresentKHR` 调用完成、GPU queue slice 结束，都还证明不了一帧已经显示，接下来要沿 submission ID、buffer/layer、fence 与 FrameTimeline 继续对齐。队列中存在多帧 in flight（已提交、尚未显示）时，FPS 稳定也可能伴随较高的输入到显示延迟。
 
 <!-- gracker-diagram: ch15-13-12-cpu-gpu-display-times -->
-![CPU 工作量与窗口、GPU、呈现边界](../../assets/diagrams/ch15/ch15-13-12-cpu-gpu-display-times.png)
+![CPU 工作量与窗口、GPU、呈现节点](../../assets/diagrams/ch15/ch15-13-12-cpu-gpu-display-times.png)
 
 图：CPU 窗口、跨线程工作量、GPU 完成与显示反馈分别统计和关联。下方为合成示意：8ms 窗口内两线程各运行 6ms，12ms 只是 CPU 总工作量，端到端时长要按时间轴单独对齐。
 
 #### 8.2 GPU 内存效率与带宽
 
-APA 官方的 Memory Efficiency 分析主要讨论 GPU counter 与 memory bandwidth（单位时间通过内存总线的数据量）；Java heap allocation（堆对象分配） 与泄漏分析属于另一套方法，都不在这条主线上。我们按以下顺序读取：
+APA 官方的 Memory Efficiency 分析主要讨论 GPU counter 与 memory bandwidth（单位时间通过内存总线的数据量）；Java heap allocation（堆对象分配）与泄漏分析属于另一套方法，都不在这条主线上。我们按以下顺序读取：
 
 1. 用 counter 周期确定单帧窗口，避免把独立采集的 GPU slice 的起止时间直接套到 counter；
 2. 查看总 read/write bandwidth；
-3. 再区分 texture（纹理）、vertex（顶点）、cache（缓存） 与 fetch stall（取数等待）；
+3. 再区分 texture（纹理）、vertex（顶点）、cache（缓存）与 fetch stall（取数等待）；
 4. 将峰值与 render pass、GPU queue 和帧耗时对齐；
-5. 到 AGI Frame Profiler 或引擎资源统计中检查纹理格式、mipmap（多级缩小纹理）、vertex layout（顶点数据布局）、render target（渲染输出图像） 和 draw submission（绘制提交批次）。
+5. 到 AGI Frame Profiler 或引擎资源统计中检查纹理格式、mipmap（多级缩小纹理）、vertex layout（顶点数据布局）、render target（渲染输出图像）和 draw submission（绘制提交批次）。
 
-Adreno 与 Mali 的 counter 名称和计算方法不同，阈值还依赖 GPU、总线、分辨率与工作负载。团队看板要把 GPU 型号、driver、counter 名称和单位绑定在一起；一台设备的数值，换到其他 SoC（System on Chip，片上系统） 上就没有直接可比性。
+Adreno 与 Mali 的 counter 名称和计算方法不同，阈值还依赖 GPU、总线、分辨率与工作负载。团队看板要把 GPU 型号、driver、counter 名称和单位绑定在一起；一台设备的数值，换到其他 SoC（System on Chip，片上系统）上就没有直接可比性。
 
-Java/Kotlin 对象增长、GC（垃圾回收） 与调用栈，交给 Android Studio Memory Profiler、heap dump（堆转储）或 LeakCanary；native heap 则可以结合 `heapprofd`（Perfetto 原生堆采样器）来分析。APA 提供的是系统时间线上下文。
+Java/Kotlin 对象增长、GC（垃圾回收）与调用栈，交给 Android Studio Memory Profiler、heap dump（堆转储）或 LeakCanary；native heap 则可以结合 `heapprofd`（Perfetto 原生堆采样器）来分析。APA 提供的是系统时间线上下文。
 
 #### 8.3 线程调度
 
@@ -327,9 +327,11 @@ Java/Kotlin 对象增长、GC（垃圾回收） 与调用栈，交给 Android St
 长 Running 指向工作量，长 Runnable 指向调度延迟，长 Blocked 指向依赖等待，我们靠这三类先把排查方向定下来。若线程频繁迁核或落在不合适的 CPU 上，先检查线程优先级、任务划分、负载和 ADPF（Android Dynamic Performance Framework）的 Performance Hint。官方 APA 调度指南建议用 Performance Hint API 向系统表达性能需求；手工 affinity（把线程绑定到指定 CPU）留作个案处理，别当成通用修复。
 
 
-调度 tracepoint 的语义由内核决定，APA 展示的 `sched_switch`、`sched_wakeup` 反映的是内核调度事实；再往下的 CPU topology（核心层级与大小核布局）、uclamp（调度利用率上下限）、cpuset（任务可使用的 CPU 集合）、thermal（温控限制） 和厂商 scheduler 策略，要结合设备源码与 Perfetto 轨道解释。
+调度 tracepoint 的语义由内核决定，APA 展示的 `sched_switch`、`sched_wakeup` 反映的是内核调度事实；再往下的 CPU topology（核心层级与大小核布局）、uclamp（调度利用率上下限）、cpuset（任务可使用的 CPU 集合）、thermal（温控限制）和厂商 scheduler 策略，要结合设备源码与 Perfetto 轨道解释。
 
 ### 9. APA 与其它工具如何分工
+
+下表按问题类型列出首选工具，以及 APA 在其中承担的角色。
 
 | 问题 | 首选工具 | APA 的角色 |
 |---|---|---|
@@ -345,7 +347,7 @@ Java/Kotlin 对象增长、GC（垃圾回收） 与调用栈，交给 Android St
 
 Battery Historian 可用于查看已有的历史报告，但官方已明确提示它不再积极维护，并建议尽可能改用 system tracing、Macrobenchmark power metric 或 Power Profiler。选择替代工具时仍需核对设备支持和测试时长，短时 trace 顶替不了长时间离线功耗实验。
 
-表中几个工具先认一下。要看 WindowManager 与 SurfaceFlinger 的状态，用 Winscope；要跑可重复的基准测试，用 Macrobenchmark（Jetpack 的可重复性能测试框架）；CI（Continuous Integration） 是持续集成流水线；`ProfilingManager` 是面向真实用户设备采集脱敏 profile 的 Android API；statsd 是 Android 系统统计守护进程。它们各管一段，本地 system trace 的交互分析主要交给 APA。
+表中几个工具先认一下。要看 WindowManager 与 SurfaceFlinger 的状态，用 Winscope；要跑可重复的基准测试，用 Macrobenchmark（Jetpack 的可重复性能测试框架）。CI（Continuous Integration）是持续集成流水线，`ProfilingManager` 是面向真实用户设备采集脱敏 profile 的 Android API，statsd 是 Android 系统统计守护进程。它们各管一段，本地 system trace 的交互分析主要交给 APA。
 
 官方仍推荐 APA 做 system profiling；AGI Frame Profiler、Android Studio Profiler、Perfetto CLI、Trace Processor 也都还没有停用的说法。
 
@@ -393,11 +395,13 @@ APA 安装包不属于 `android-17.0.0_r1` framework 源码，在平台 tag 里�
 | 静态路径重建 | 至少生成一条包含目标方法的路径 | 路径在当前账号、权限和 UI 状态下一定可执行 |
 | 动态目标触达 | AndroLog 日志插桩或 Frida 动态 Hook 观察到目标方法调用 | 该方法造成卡顿、ANR（应用无响应）、耗电或安全影响 |
 
-论文使用 AndroTest 自动交互基准中的 56 个开源应用，每个应用随机选取 50 个目标方法，并让各工具针对同一组目标运行。只有 34.39% 的目标位于 `Activity`（Android 界面组件） 中，多数目标靠浅层页面遍历是够不到的。
+论文使用 AndroTest 自动交互基准中的 56 个开源应用，每个应用随机选取 50 个目标方法，并让各工具针对同一组目标运行。只有 34.39% 的目标位于 `Activity`（Android 界面组件）中，多数目标靠浅层页面遍历是够不到的。
 
 v3 报告的结果如下：
 
 #### 静态路径重建
+
+下表列出各工具生成至少一条路径的目标占比，以及每个应用的平均分析时间。
 
 | 工具 | 生成至少一条路径的目标占比 | 平均分析时间/应用 |
 | --- | ---: | ---: |
@@ -409,6 +413,8 @@ v3 报告的结果如下：
 
 #### 动态目标触达
 
+下表列出各工具的动态触达率和论文表中的平均运行时间。
+
 | 工具 | 动态触达率 | 论文表中的平均运行时间 |
 | --- | ---: | ---: |
 | GoalExplorer | 4.75% | 30 分钟超时 |
@@ -417,7 +423,7 @@ v3 报告的结果如下：
 | GAPS（关闭 PHIL） | 23.24% | 2 分 26 秒 |
 | GAPS（启用 PHIL） | 56.93% | 3 分 15 秒 |
 
-动态基线均运行三轮，每轮上限 30 分钟。GAPS 在这些实验中没有超过 5 分钟，表中的 3 分 15 秒是平均运行时间，据此写成“所有工具统一使用 5 分钟超时”就对不上了。PHIL 从 23.24% 提升到 56.93% 的消融实验（关闭一个模块后比较结果）也说明，v3 的完整动态结果包含 agent fallback（确定性步骤失败后的代理补救）；LLM（Large Language Model，大型语言模型） 已是论文实验的一部分。
+动态基线均运行三轮，每轮上限 30 分钟。GAPS 在这些实验中没有超过 5 分钟，表中的 3 分 15 秒是平均运行时间，据此写成“所有工具统一使用 5 分钟超时”就对不上了。PHIL 从 23.24% 提升到 56.93% 的消融实验（关闭一个模块后比较结果）也说明，v3 的完整动态结果包含 agent fallback（确定性步骤失败后的代理补救）；LLM（Large Language Model，大型语言模型）已是论文实验的一部分。
 
 ### GAPS 的处理链
 
@@ -438,23 +444,23 @@ GAPS 把一次查询分成静态分析与动态执行两半，处理链如下。
 
 #### 2. 识别 Android 入口与 ICC
 
-Android 应用没有单一 `main()` 入口。ICC（Inter-Component Communication，组件间通信）通过 Intent 连接 `Activity`、`Service`、`BroadcastReceiver` 等组件。GAPS 会检查 manifest 中导出的组件和 intent filter（Intent 匹配规则），也会分析动态注册的 receiver（广播接收器） 及其注册路径。ICC 映射保存组件类名、action（动作字符串） 或关联路径，供反向遍历在合法入口处停止。
+Android 应用没有单一 `main()` 入口。ICC（Inter-Component Communication，组件间通信）通过 Intent 连接 `Activity`、`Service`、`BroadcastReceiver` 等组件。GAPS 会检查 manifest 中导出的组件和 intent filter（Intent 匹配规则），也会分析动态注册的 receiver（广播接收器）及其注册路径。ICC 映射保存组件类名、action（动作字符串）或关联路径，供反向遍历在合法入口处停止。
 
 论文也交代了这一步的能力范围：带权限的入口、只能由系统发送的广播，以及要求额外 data 参数的 Intent，可能有静态路径，却构造不出可自动执行的输入。当前实现离“完整求解 action、category（分类）、URI（数据地址）和 extras（附加键值参数）”还有距离。2026-11-26 取回的执行器还会过滤掉首项第一字段为 `intent` 的候选路径；静态识别到这类入口，不表示该快照会自动执行相应 Intent。
 
 
 #### 3. 按目标反向生成局部调用图
 
-GAPS 从目标方法向调用者反向扩展，按需构建 CHA（Class Hierarchy Analysis，类层次分析）图，对运行时才确定实现的虚调用保守列出潜在调用者；遇到已识别入口时停止该分支；完整的整应用调用图并不预先构建，用到哪段建哪段。
+GAPS 从目标方法向调用者反向扩展，按需构建 CHA（Class Hierarchy Analysis，类层次分析）图，对运行时才确定实现的虚调用保守列出潜在调用者；遇到已识别入口时停止该分支。完整的整应用调用图并不预先构建，用到哪段建哪段。
 
-v3 的 Algorithm 2 把路径提取写成深度优先遍历 `dfs_visit`；同一论文的实现说明与 2026-11-26 取回的 `path_generation.py` 则使用自定义 `all_shortest_paths()` 枚举最短路径。它的生成器在 `n_paths > max_paths` 时才停止，单次调用可多产一条；调用方还按入口分配预算并在合并后检查数量。因此 `path_limit` 只是配置预算，该快照的总路径数并没有严格封顶的保证。复现实验应固定快照文件，只凭伪代码名称去推枚举策略，是靠不住的。
+v3 的 Algorithm 2 把路径提取写成深度优先遍历 `dfs_visit`；同一论文的实现说明与 2026-11-26 取回的 `path_generation.py` 则使用自定义 `all_shortest_paths()` 枚举最短路径。它的生成器在 `n_paths > max_paths` 时才停止，单次调用可多产一条；调用方还按入口分配预算并在合并后检查数量。因此 `path_limit` 只是配置预算，该快照的总路径数并没有严格封顶的保证。复现实验我们要固定快照文件，只凭伪代码名称去推枚举策略，是靠不住的。
 
 
 论文将整体分析描述为 target-oriented（围绕目标）、demand-driven（按需扩展）、inter-procedural（跨方法）、context-sensitive（区分调用上下文）。EdgeMiner 与 Soot virtual edges（框架隐式回调边）提供回调映射；不过，未被跟踪的 implicit flow（由框架隐式触发、源码中没有直接调用语句的执行流程）仍会让调用图漏边。
 
 #### 4. 补足条件路径
 
-候选路径中的条件会进入两类分析：points-to analysis（指向分析，追踪引用可能指向哪些对象） 与 constant propagation（常量传播，推导变量可能取到的常量）。v3 明确覆盖三类操作数：
+候选路径中的条件会进入两类分析：points-to analysis（指向分析，追踪引用可能指向哪些对象）与 constant propagation（常量传播，推导变量可能取到的常量）。v3 明确覆盖三类操作数：
 
 - `int`、`String`、`float` 等变量和基本类型；
 - 与 `null` 比较的对象；
@@ -464,14 +470,14 @@ v3 的 Algorithm 2 把路径提取写成深度优先遍历 `dfs_visit`；同一�
 
 #### 5. 找到 GUI 事件和资源 ID
 
-GAPS 识别 `onClick()`、`onItemSelected()` 等 handler（事件处理方法），沿 listener（监听器） 注册和对象来源回溯到 `findViewById()`，再解析其资源参数。生成的 JSON 指令包含：
+GAPS 识别 `onClick()`、`onItemSelected()` 等 handler（事件处理方法），沿 listener（监听器）注册和对象来源回溯到 `findViewById()`，再解析其资源参数。生成的 JSON 指令包含：
 
 - 可执行入口；
 - `Activity` 名称；
 - 需要交互的图形元素 ID 序列；
 - 对应 call sequence（方法调用序列）。
 
-XML View 体系能提供稳定资源 ID，正好适合这套分析。Jetpack Compose 通过 Kotlin lambda（匿名函数） 挂接事件，界面节点还会随 recomposition（状态变化后的重组）改变；v3 的 Limitations 明确说明当前不支持 Compose。
+XML View 体系能提供稳定资源 ID，正好适合这套分析。Jetpack Compose 通过 Kotlin lambda（匿名函数）挂接事件，界面节点还会随 recomposition（状态变化后的重组）改变；v3 的 Limitations 明确说明当前不支持 Compose。
 
 
 ### 动态执行：确定性指令加受限 PHIL
@@ -494,7 +500,7 @@ PHIL 的调用受到两层约束：
 
 该快照还有另一条 PHIL 入口：候选路径已经执行完、目标方法仍未命中，而且路径中最后一个列表指令对应的 Activity 尚未使用补救时，执行器也会调用 PHIL，并将触发原因记为 `path_completed`；指令受阻时则记为 `stall`。因此，读 PHIL 介入记录要先把两类触发分开：路径走完仍未命中是一类，弹窗或控件查找失败这类受阻是另一类。
 
-PHIL 线程最多进行 15 轮尝试，其中可能只有焦点或层级检查，没有模型调用。`query_llm()` 中的外层循环最多尝试 3 次 SDK 调用（含首次），SDK 内部是否重试还取决于所用版本和配置。这些次数只计尝试，成功动作数与 5 分钟总时限都从它们推不出来。复现实验要固定快照、模型和日志，并按实例范围统计 Activity 补救预算。
+PHIL 线程最多进行 15 轮尝试，其中可能只有焦点或层级检查，没有模型调用。`query_llm()` 中的外层循环最多尝试 3 次 SDK 调用（含首次），SDK 内部是否重试还取决于所用版本和配置。这些次数只计尝试，成功动作数与 5 分钟总时限都从它们推不出来。复现实验我们要固定快照、模型和日志，并按实例范围统计 Activity 补救预算。
 
 <!-- gracker-diagram: ch15-13-21-snapshot-executor-control -->
 ![复现代码的 PHIL 作用域与失败跳步](../../assets/diagrams/ch15/ch15-13-21-snapshot-executor-control.png)
@@ -538,11 +544,11 @@ uv run gaps run \
 论文用两种方式判定目标方法已被触达：
 
 - AndroTest 应用可重新打包，使用 AndroLog 在方法中插入日志；
-- 对 AndroLog 重新打包得不到稳定结果的真实应用，使用 GAPS 的 Frida integration（Frida 集成模块） 动态 Hook 目标方法。
+- 对 AndroLog 重新打包得不到稳定结果的真实应用，使用 GAPS 的 Frida integration（Frida 集成模块）动态 Hook 目标方法。
 
 这两种判据都比“页面已经打开”严格：页面完成未必意味着特定方法执行。它们回答的只是“到没到”——一次 hook 命中说明方法执行过；至于耗时多少、调用是否落在 missed frame、ANR 前兆或功耗尖峰内，还在它们的回答范围之外。
 
-Frida Hook 本身会改变执行时间，短方法、锁竞争、JIT（运行时即时编译）/AOT（预先编译） 边界和高频调用尤其容易受探针开销干扰。所以做性能实验时，我们把“无 Hook 的基线 trace”和“带 Hook 的定位 trace”分开录，必要时改用应用源码中的 `Trace.beginSection()` 或 Perfetto SDK 埋点做低扰动复测。
+Frida Hook 本身会改变执行时间，短方法、锁竞争、JIT（运行时即时编译）/AOT（预先编译）边界和高频调用尤其容易受探针开销干扰。所以做性能实验时，我们把“无 Hook 的基线 trace”和“带 Hook 的定位 trace”分开录，必要时改用应用源码中的 `Trace.beginSection()` 或 Perfetto SDK 埋点做低扰动复测。
 
 ### GAPS 与 Perfetto 的组合
 
@@ -603,13 +609,13 @@ Java.perform(() => {
 #### jank、ANR 与功耗各看什么
 
 - **jank**：从 missed `DisplayFrame`（最终显示帧）与对应 `SurfaceFrame`（应用或图层提交帧）出发，检查 marker 是否落在相关帧的生产区间；只在时间重叠且调用链合理时继续归因。
-- **ANR**：确认目标方法与主线程、Binder 跨进程调用、锁等待或 input timeout（输入分发超时） 的时序。方法命中早于 ANR 数十秒，通常还缺中间证据。
-- **功耗/发热**：按同设备、同热状态、同网络条件做多轮对照，单次目标触达分不开方法成本、Frida 与屏幕操作开销；PHIL 的模型请求由主机代码发出，网络等待还可能延长手机亮屏与应用活跃窗口，这部分耗电要与目标方法自身耗电分开算。
+- **ANR**：确认目标方法与主线程、Binder 跨进程调用、锁等待或 input timeout（输入分发超时）的时序。方法命中早于 ANR 数十秒，中间环节通常还缺记录。
+- **功耗/发热**：按同设备、同热状态、同网络条件做多轮对照，单次目标触达分不开方法成本、Frida 与屏幕操作开销。PHIL 的模型请求由主机代码发出，网络等待还可能延长手机亮屏与应用活跃窗口，这部分耗电要与目标方法自身耗电分开算。
 - **native 热点**：GAPS 的 DEX 路径可触达 Java/Kotlin 包装层，native 内部成本仍需 simpleperf、Perfetto native heap/CPU 数据或库内 marker。
 
 ### v3 的真实应用实验
 
-论文还在 2026 年 6 月收集的 Google Play 下载量前 50 应用上做了实验，目标是 SPECK（按 Google 安全与隐私规则识别潜在违规的静态分析器） 报告的方法。只有 5.55% 的目标位于 `Activity` 中，场景比 AndroTest 更偏向深层代码。
+论文还在 2026 年 6 月收集的 Google Play 下载量前 50 应用上做了实验，目标是 SPECK（按 Google 安全与隐私规则识别潜在违规的静态分析器）报告的方法。只有 5.55% 的目标位于 `Activity` 中，场景比 AndroTest 更偏向深层代码。
 
 | 指标 | v3 结果 |
 | --- | ---: |
@@ -626,6 +632,8 @@ Java.perform(() => {
 
 ### GAPS 与相关工具
 
+下表列出相关工具的主要目标、输出或执行方式，以及它们与 GAPS 的差别。
+
 | 工具 | 主要目标 | 输出/执行方式 | 与 GAPS 的差别 |
 | --- | --- | --- | --- |
 | FlowDroid | Android 污点与数据流分析 | 全程序抽象、dummy main（合成入口）、数据流结果 | 不生成面向目标方法的可执行 GUI 指令 |
@@ -635,7 +643,7 @@ Java.perform(() => {
 | GoalExplorer | screen/activity 导向探索 | Screen Transition Graph（页面转换图）+ 动态探索 | 引导单位偏页面和 Activity，不以方法级 backward slice（从目标反推相关语句的切片）为起点 |
 | PHIL | GAPS 内部受限 agent | 论文在确定性步骤失败时处理 UI 障碍；2026-11-26 公开快照还会在路径结束未命中且预算可用时介入 | 它是 GAPS v3 的 fallback，不是 Guardian 的别名 |
 
-比较百分比时还要核对预算和分母。FlowDroid/DroidReach 的百分比属于静态路径生成，APE/Guardian/GoalExplorer/GAPS Dynamic 的属于动态方法触达；这两列统计的是两件不同的事，直接按高低排在一起，得不出统计意义。
+比较百分比时我们还要核对预算和分母。FlowDroid/DroidReach 的百分比属于静态路径生成，APE/Guardian/GoalExplorer/GAPS Dynamic 的属于动态方法触达；这两列统计的是两件不同的事，直接按高低排在一起，得不出统计意义。
 
 ### 已验证的限制与工程外推
 
@@ -643,8 +651,8 @@ Java.perform(() => {
 
 - Flutter/React Native 的主要逻辑不在传统 Dalvik/DEX 字节码中；
 - 混淆会引发 path explosion（候选路径数量快速膨胀）并增加分析时间；
-- 库中的 dead code（不可达但仍留在输入中的代码） 会拖慢路径重建；
-- callback mapping（回调映射） 未覆盖的 implicit flow 会造成 call graph unsoundness（调用图漏掉真实运行时边）；
+- 库中的 dead code（不可达但仍留在输入中的代码）会拖慢路径重建；
+- callback mapping（回调映射）未覆盖的 implicit flow 会造成 call graph unsoundness（调用图漏掉真实运行时边）；
 - 当前不支持 Jetpack Compose；
 - 游戏胜利、账号、支付等复杂状态可能阻断动态执行；
 - intent filter 入口可能要求权限、系统身份或额外 data 参数；
@@ -653,13 +661,13 @@ Java.perform(() => {
 
 反射、动态代理、Dagger/Hilt 依赖注入和 JNI 是 Android 程序分析中常见的额外风险，但论文没有提供这些类别的 GAPS 分项命中率。工程报告可以把它们列为待验证条件；这些场景的专项能力要单独实验，88.24% 或 56.93% 覆盖不到。
 
-把流程落到 Android 17 的工程扩展上，还要额外核对：
+把流程落到 Android 17 的工程扩展上，我们还要额外核对：
 
 - 目标应用是否主要采用 Compose；
-- entry component（入口组件） 是否可从测试环境启动，权限和导出属性是否允许；
+- entry component（入口组件）是否可从测试环境启动，权限和导出属性是否允许；
 - Frida 所需 root、SELinux 与进程架构条件是否满足；
 - split APK（拆分安装包）、dynamic feature（按需交付模块）和运行期代码加载是否都进入分析输入；
-- 目标方法签名是否因 R8、版本更新或 multi-dex（多个 DEX 文件） 布局改变。
+- 目标方法签名是否因 R8、版本更新或 multi-dex（多个 DEX 文件）布局改变。
 
 ### 复现实验检查清单
 
@@ -682,7 +690,7 @@ Java.perform(() => {
 - trace 在自动交互前启动，避免丢失入口和首帧。
 - reachability 结果与性能指标使用不同字段。
 - hook、重打包和 release 原包分别建基线。
-- 结论同时给出目标 marker、线程/帧证据和无探针复测。
+- 结论同时给出目标 marker、线程/帧上的记录和无探针复测。
 
 
 
