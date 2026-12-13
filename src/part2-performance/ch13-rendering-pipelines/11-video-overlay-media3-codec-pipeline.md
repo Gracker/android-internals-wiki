@@ -310,7 +310,7 @@ consolidated_from:
 
 # 视频 Overlay、Media3 与专业编解码管线
 
-视频播放的一帧，从容器解析和 ABR 选择进入解码器，再从解码器走到屏幕。这段路有三条走法：普通 SurfaceView 输出经 BufferQueue、BLAST buffer 事务和 SurfaceFlinger/HWC 到达显示；TextureView 先由应用 HWUI/GPU 采样进宿主窗口；tunneled playback 通过 sideband 把逐帧更新和同步交给设备侧。专业视频在这之上还叠加色深、像素格式与编解码能力约束。三条路的中间消费者和同步责任各不相同，排查时先分清帧在哪条路上。
+视频播放的一帧，从容器解析和 ABR 选择进入解码器，再从解码器走到屏幕。这段路有三条走法：普通 SurfaceView 输出经 BufferQueue、BLAST buffer 事务和 SurfaceFlinger/HWC 到达显示；TextureView 先由应用 HWUI/GPU 采样进宿主窗口；tunneled playback 通过 sideband 把逐帧更新和同步交给设备侧。专业视频在这之上还叠加色深、像素格式与编解码能力约束。三条路的中间消费者和同步责任各不相同，排查时我们先分清帧在哪条路上。
 
 
 > 源码基线：AOSP `android-17.0.0_r1`（API 37）；内核 `android17-6.18-2026-06_r6`，这只是通用研究样本，设备实际内核可能不同；Media3 固定为 `1.10.1` tag / commit `5fb306449733dd71595700c1227ad6087578c559`；OpenAPV README 固定为 commit `b4ff69856b4c3e8849df431ee3db54fd535f9bf3`。本次核对 2026-10-24；设备能力、功耗和厂商时序需另用目标设备记录确认。
@@ -374,12 +374,12 @@ sequenceDiagram
 ```
 
 
-图中的 access unit 是一份送入 decoder 的压缩数据单元；scanout 是显示引擎按扫描时序读取最终画面的过程。调用 `releaseOutputBuffer(index, renderTimestampNs)` 时，App 放弃对该输出 buffer 的控制，要求 codec 按给定时间把它渲染到 Surface。调用返回只说明渲染请求已提交，离这一帧显示上屏还有 queue、latch、合成和 present 几步。基线里的 `MediaCodec.java` 仍将这个重载的时间戳定义为纳秒；它能否按时 latch、合成和 scanout，我们还要沿着 BufferQueue、SurfaceFlinger 与 HWC 继续查。
+图中的 access unit 是一份送入 decoder 的压缩数据单元，scanout 则是显示引擎按扫描时序读取最终画面的过程。App 调用 `releaseOutputBuffer(index, renderTimestampNs)` 时，放弃对该输出 buffer 的控制，要求 codec 按给定时间把它渲染到 Surface。调用返回只说明渲染请求已提交，离这一帧显示上屏还有 queue、latch、合成和 present 几步。基线里的 `MediaCodec.java` 仍将这个重载的时间戳定义为纳秒。它能否按时 latch、合成和 scanout，我们还要沿着 BufferQueue、SurfaceFlinger 与 HWC 继续查。
 
 
 #### 时间戳决定“希望何时显示”
 
-`BufferQueueProducer.cpp` 会把显式 requested present timestamp 写入 `BufferItem::mTimestamp`。常见 SurfaceView/BLAST 链路里，BLAST 用 `expectedPresent=0`、`waitForFence=false` acquire，再把 buffer/fence 写进 `setBuffer()` 事务，非自动时间戳成为 `desiredPresentTime`；SF 的 `transactionReadyTimelineCheck()` 随后比较该时间和预计显示时间，过早且未超过约一秒保护窗口的事务会延后。时间门控发生在 SF 的事务检查这一侧；把这条链路画成 SF 直接调用 BufferQueueConsumer 等待视频时间戳，就画错了关口。
+`BufferQueueProducer.cpp` 会把显式 requested present timestamp 写入 `BufferItem::mTimestamp`。常见 SurfaceView/BLAST 链路里，BLAST 用 `expectedPresent=0`、`waitForFence=false` acquire，再把 buffer/fence 写进 `setBuffer()` 事务，非自动时间戳成为 `desiredPresentTime`。SF 的 `transactionReadyTimelineCheck()` 随后比较该时间和预计显示时间，过早且未超过约一秒保护窗口的事务会延后。时间门控发生在 SF 的事务检查这一侧。把这条链路画成 SF 直接调用 BufferQueueConsumer 等待视频时间戳，就把关口画错了。
 
 
 `BufferQueueConsumer::acquireBuffer(expectedPresent, ...)` 本身仍保留下面的通用规则；它们仅在传入非零 expectedPresent，或特定 latest-ready 模式等相应分支生效：
@@ -387,9 +387,9 @@ sequenceDiagram
 <!-- gracker-diagram: ed13-11-output-time-gates -->
 ![目标时间先传到事务，再由实际调用关口判断](../../assets/diagrams/ch13/ed13-11-output-time-gates.png)
 
-图：releaseOutputBuffer(index,renderTimestampNs)提交Surface渲染请求并放弃App对该输出控制；时间是纳秒的系统目标时间，媒体PTS须先映射。显式timestamp写BufferItem.mTimestamp，常见BLAST expectedPresent=0、waitForFence=false，随后setBuffer/acquire与非自动desiredPresentTime事务。SF过早且处于约一秒保护窗口内可延后，时间门不是BLAST调用BQC等视频时间；通用BQC非零expectedPresent或latest-ready相应分支才可能PRESENT_LATER/丢旧帧。所有调用返回均不证明present或像素可见。
+图：releaseOutputBuffer(index,renderTimestampNs) 提交 Surface 渲染请求并放弃 App 对该输出的控制，传入的是纳秒系统目标时间，媒体 PTS 须先映射。显式 timestamp 写入 BufferItem.mTimestamp；常见 BLAST 以 expectedPresent=0、waitForFence=false acquire，随后走 setBuffer/acquire 与非自动 desiredPresentTime 事务。SF 对过早且处于约一秒保护窗口内的事务可延后，时间门不在 BLAST 调用 BQC 等视频时间这一步；只有通用 BQC 的非零 expectedPresent 或 latest-ready 相应分支才可能返回 PRESENT_LATER 或丢旧帧。所有调用返回都只说明请求已提交，present 与像素可见仍要另外确认。
 
-- 队首帧尚未到目标时间时可返回 `PRESENT_LATER`，表示该 Consumer 本次没有 acquire；BLAST 的常见调用传 0，不用这一时间门控；
+- 队首帧尚未到目标时间时可返回 `PRESENT_LATER`，表示该 Consumer 本次没有 acquire。BLAST 的常见调用传 0，用不上这一时间门控；
 - 队列中存在更合时的后续帧时，旧帧可能被丢弃；
 - 时间戳明显不合理或距离目标时间过远时，代码会进入保护分支，避免错误时间戳长期卡住队列。
 
@@ -404,12 +404,14 @@ requested present timestamp 只表达期望时间，离显示完成凭据还远�
 | Display present fence | 本次显示提交 → 对应显示呈现边界 | 物理显示通常对应开始出现或开始向面板内存传输的 VSync；虚拟显示对应输出写完。不是整个面板扫描、像素响应完成；可靠性还受 `PRESENT_FENCE_IS_NOT_RELIABLE` 影响 |
 
 
-acquire 与 release 描述的是某次 buffer 所有权交接的两端；离开具体的交接关系，单看名称定位不了等待落在 codec、GPU 还是显示端。Android 的 fence 最终由内核 `dma_fence` 表示，跨进程传递靠 `sync_file` 提供的 fd（文件描述符） 封装。`PRESENT_FENCE_IS_NOT_RELIABLE` 表示设备声明 present fence 不适合用作精确显示时刻；Composer3 还允许特定 TV picture-profile 路线提供额外的 LayerPresentFence，表示该层内容可能晚于整屏 present，遇到这种设备例外要追层级反馈。排查时我们无须记忆 fd 编号，沿生产者、SurfaceFlinger、Composer HAL、显示驱动逐段确认等待关系即可；否则解码慢、排队晚、fence 晚和显示提交晚很容易被一起归成“视频掉帧”。同一 buffer 上还可能有 GPU client composition、多个输出或其他消费者，最终归还要合并相应完成依赖。HWC 返回 fence 对象和该 fence 后来 signal 是两个事件：拿到 fd 只说明拿到了句柄，内容可读、可覆盖要等 signal。
+acquire 与 release 描述的是某次 buffer 所有权交接的两端，离开具体的交接关系，单看名称定位不了等待落在 codec、GPU 还是显示端。Android 的 fence 最终由内核 `dma_fence` 表示，跨进程传递靠 `sync_file` 提供的 fd（文件描述符）封装。`PRESENT_FENCE_IS_NOT_RELIABLE` 表示设备声明 present fence 不适合用作精确显示时刻。Composer3 还允许特定 TV picture-profile 路线提供额外的 LayerPresentFence，表示该层内容可能晚于整屏 present，遇到这种设备例外要追层级反馈。排查时我们无须记忆 fd 编号，沿生产者、SurfaceFlinger、Composer HAL、显示驱动逐段确认等待关系即可，否则解码慢、排队晚、fence 晚和显示提交晚很容易被一起归成“视频掉帧”。
+
+同一 buffer 上还可能有 GPU client composition、多个输出或其他消费者，最终归还要合并相应完成依赖。HWC 返回 fence 对象和该 fence 后来 signal 是两个事件：拿到 fd 只说明拿到了句柄，内容可读、可覆盖要等 signal。
 
 <!-- gracker-diagram: ed13-11-buffer-fences-and-present -->
 ![当前图像读取、旧图像复用与本轮显示各有依赖](../../assets/diagrams/ch13/ed13-11-buffer-fences-and-present.png)
 
-图：当前Layer acquire保护生产写入到读取，实际GPU/HWC读前满足；当前CPU present调用可带未signal的release/present对象返回，device-layer release通常对应上一帧旧buffer，旧图像复用须满足所有使用方依赖。物理present一般是开始出现/开始传面板内存的VSync边界，虚拟显示是输出写完，不等整个panel扫描/像素响应；PRESENT_FENCE_IS_NOT_RELIABLE与TV LayerPresentFence另核对。对象回传顺序不强制硬件访问已结束。
+图：当前 Layer 的 acquire fence 保护生产写入到读取这一段，GPU/HWC 实际读取前满足即可。CPU present 调用可以带着尚未 signal 的 release/present fence 对象返回；device-layer release fence 通常对应上一帧的旧 buffer，旧图像要复用，须等所有使用方的依赖都满足。物理 present 一般以开始出现或开始向面板内存传输的 VSync 时刻为准，虚拟显示以输出写完为准，两者都不等整个 panel 扫描或像素响应完成。PRESENT_FENCE_IS_NOT_RELIABLE 与 TV LayerPresentFence 另外核对。对象回传的先后顺序并不约束硬件访问已经结束。
 
 ### SurfaceView、TextureView 与自定义 GPU 路径
 
@@ -420,7 +422,7 @@ acquire 与 release 描述的是某次 buffer 所有权交接的两端；离开�
 <!-- gracker-diagram: ch13-11-10-sv-independent -->
 ![SurfaceView内容与宿主窗口独立](../../assets/diagrams/ch13/ch13-11-10-sv-independent.png)
 
-图：SurfaceView 保留独立视频输出和合成属性。 宿主窗口没有重绘，视频 Layer 也可以按自己的帧率更新。
+图：SurfaceView 保留独立的视频输出和合成属性。宿主窗口没有重绘时，视频 Layer 也可以按自己的帧率更新。
 
 如果 HWC 接受它为 `DEVICE`，RenderEngine 就无须采样这个视频 Layer。不过屏幕上仍可能同时存在 GPU 生成的 client target——RenderEngine 把一个或多个 `CLIENT` Layer 预先合成得到的整块图像，例如 App UI 或复杂特效。所以 `DEVICE` 只说明视频 Layer 由设备侧合成；这一帧里还有没有 GPU 工作，要看其他 Layer 的 composition type。
 
@@ -439,15 +441,15 @@ acquire 与 release 描述的是某次 buffer 所有权交接的两端；离开�
 
 自定义渲染有两种常见结构：
 
-- codec 输出到 `SurfaceTexture`，通常由 GL 外部纹理采样后画进 App Window；Vulkan 路线要按实际 AHardwareBuffer/外部图像导入与同步方案核对，同一套 GL 纹理 API 是否可用以核对结果为准；
+- codec 输出到 `SurfaceTexture`，通常由 GL 外部纹理采样后画进 App Window。Vulkan 路线要按实际 AHardwareBuffer/外部图像导入与同步方案核对，同一套 GL 纹理 API 是否可用以核对结果为准；
 - App 把内容画到独立 `SurfaceView` 或其他独立 Surface：该输出仍可作为独立 Layer 参与 HWC 协商。
 
-判断 `CLIENT` 还是 `DEVICE`，依据是最终内容提交到哪个 Surface，以及该 Surface 在 SurfaceFlinger 中形成了怎样的 Layer；单看“使用 Vulkan”还是“使用 OpenGL ES”，定不了案。
+我们判断 `CLIENT` 还是 `DEVICE`，依据是最终内容提交到哪个 Surface，以及该 Surface 在 SurfaceFlinger 中形成了怎样的 Layer。单看“使用 Vulkan”还是“使用 OpenGL ES”，定不了案。
 
 <!-- gracker-diagram: ed13-11-texture-and-final-output -->
 ![codec 输入图像与 App 最终输出分两段追踪](../../assets/diagrams/ch13/ed13-11-texture-and-final-output.png)
 
-图：TextureView外部视频经SurfaceTexture成为App输入，frameavailable标记更新和invalidate，Main记录drawTextureLayer不等RT的DeferredLayerUpdater/ASurfaceTexture_dequeueBuffer原生取图；实际GPU读前满足fence，再生产最终AppWindow。自研GL/Vulkan须按实际AHB导入和同步，各API不通用；最终画到AppWindow则通常与UI合并，画到独立Surface则仍有独立Layer候选，二者都由HWC对最终Layer协商，AppGPU与SFRenderEngine不同。
+图：TextureView 的外部视频经 SurfaceTexture 成为 App 的输入。frame available 标记更新并触发 invalidate，主线程记录 drawTextureLayer，这一步不等 RenderThread；原生取图由 DeferredLayerUpdater/ASurfaceTexture_dequeueBuffer 完成。GPU 实际读取前满足 fence，再生产最终的 App Window。自研 GL/Vulkan 须按实际 AHB 导入和同步方案核对，两套 API 各不通用。最终画到 App Window 的内容通常与 UI 合并，画到独立 Surface 的仍是独立 Layer 候选；两者都由 HWC 对最终 Layer 协商，App GPU 与 SF RenderEngine 是两回事。
 
 ### HWC 负责什么
 
@@ -460,9 +462,9 @@ HWC 位于 SurfaceFlinger 与设备显示实现之间。它根据当前帧的 La
 | `SIDEBAND` | 设备负责 Layer 合成、buffer 更新和内容同步，要求 `SIDEBAND_STREAM` 能力 | 常见于 tunneled playback，通过 sideband handle 关联设备侧流，不走普通逐帧 BufferQueue 更新 |
 
 
-`DEVICE` 只界定该 Layer 的合成职责，不承诺“一层对应一个物理 plane”，也不承诺固定功耗收益。Composer HAL 不向 framework 暴露具体硬件映射；plane 分配、DPU（Display Processing Unit，显示处理单元）block、色彩单元和带宽策略都属于设备实现。
+`DEVICE` 界定的是该 Layer 的合成职责。一层是否对应一个物理 plane、能省多少功耗，它都没有承诺。Composer HAL 也不向 framework 暴露具体硬件映射，plane 分配、DPU（Display Processing Unit，显示处理单元）block、色彩单元和带宽策略都属于设备实现。
 
-#### Mixed composition 是常态
+#### 一帧里的 Mixed composition
 
 一帧可以同时包含：
 
@@ -491,14 +493,14 @@ validate 是 SurfaceFlinger 与 HWC 对本帧合成分工的确认过程；非 s
 在 `HWComposer::getDeviceCompositionChanges()` 中，设备声明 capability 并不会让 `canSkipValidate` 自动成立；framework 还要过两个前置条件：
 
 - 本帧此刻尚未需要 client composition；
-- 若存在 `earliestPresentTime`，当前 steady clock（单调递增的稳定时钟） 必须已到达该时间；如果 Composer 支持 expected present time，framework 可以把期望时间交给 Composer，因而不必在这里等待。
+- 若存在 `earliestPresentTime`，当前 steady clock（单调递增的稳定时钟）必须已到达该时间；如果 Composer 支持 expected present time，framework 可以把期望时间交给 Composer，因而不必在这里等待。
 
 条件满足后，SurfaceFlinger 调用 `presentOrValidate()`。返回 `PresentSucceeded` 表示这次调用已成功执行 present 提交；此时拿到的 fence 可能尚未 signal，硬件显示完成的凭据要等 fence signal。framework 保存 release/present fence 并跳过后续重复的 `presentDisplay()`。若返回 validate 结果，framework 仍要处理 changed types，并在需要时执行 client composition。
 
 <!-- gracker-diagram: ed13-11-mixed-composition-and-fast-path -->
 ![快路径结果与普通混合合成分别收尾](../../assets/diagrams/ch13/ed13-11-mixed-composition-and-fast-path.png)
 
-图：framework需要本帧此刻无client composition，并满足earliestPresentTime或由Composer expected-present支持接管时序，才可尝试presentOrValidate；不是能力位自动命中。PresentSucceeded已完成提交，保存release/present fence并跳过后续重复presentDisplay，signal仍可能未来。返回validate或未满足快路径就处理changed types、按需RenderEngine生成client target，再HWC提交。视频DEVICE可与其他CLIENT和GPU client target并存，GPU工作不能替代视频Layer本身composition证据。
+图：framework 要确认本帧此刻没有 client composition，并满足 earliestPresentTime（或由 Composer 的 expected-present 支持接管时序），才可以尝试 presentOrValidate；能力位声明本身不会自动命中快路径。返回 PresentSucceeded 表示提交已完成，framework 保存 release/present fence 并跳过后续重复的 presentDisplay，fence signal 仍可能发生在之后。返回 validate 结果或未满足快路径时，照常处理 changed types，按需由 RenderEngine 生成 client target，再交给 HWC 提交。视频 Layer 为 DEVICE 时可以与其他 CLIENT Layer 和 GPU client target 并存；视频 Layer 自己的 composition 记录才是判断依据，GPU 有没有工作都只能当旁证。
 
 Composer3 AIDL 已将 `Capability.SKIP_VALIDATE` 标记为 deprecated，并注明该行为默认可用。这里的“默认可用”只说明接口不再依赖显式 capability 位；某台设备的快路径命中率，仍取决于帧状态、时序与 HAL 返回结果。
 
@@ -517,7 +519,7 @@ HWC 的可用能力由 SoC 显示模块、Composer HAL、显示模式和当前 L
 | 多显示器 | 内屏、外接屏和虚拟显示的合成能力不同 | display id、输出模式、镜像或录屏状态 |
 | 带宽与刷新率 | 高分辨率、高刷新率、多路视频会增加读带宽 | display mode、视频尺寸、同时更新的 Layer |
 
-别用“设置了 alpha 就一定回退”这类说法编写业务判断。更可靠的做法是我们设计 A/B 场景，每次只改变一个变量，再连续采集 SurfaceFlinger layer trace、GPU counters、显示频率和功耗。
+“设置了 alpha 就一定回退”这类说法只适合当待验证的猜想。编写业务判断时，更可靠的做法是我们设计 A/B 场景，每次只改变一个变量，再连续采集 SurfaceFlinger layer trace、GPU counters、显示频率和功耗。
 
 
 #### GPU、DEVICE 与 SIDEBAND 的通路对比
@@ -541,7 +543,7 @@ Tunneled playback 把逐帧选择和 A/V 同步交给 codec、音频或 tuner �
 
 
 - `FEATURE_SecurePlayback` 表示 codec 支持 secure playback，可参与受保护的解码路径；
-- protected buffer 限制受保护像素的访问与分配用途；secure Layer 则参与截图、录屏和显示安全策略。二者各有职责：从解密、解码到输出的完整安全链要靠各环节共同成立，单设其中一个标志撑不起整条链；
+- protected buffer 限制受保护像素的访问与分配用途，secure Layer 则参与截图、录屏和显示安全策略。二者各有职责：从解密、解码到输出的完整安全链要靠各环节共同成立，单设其中一个标志撑不起整条链；
 - `DEVICE` 表示 HWC 负责合成该 Layer；
 - `FEATURE_TunneledPlayback` 表示 codec 支持 tunneled playback；
 - `SIDEBAND` 是 tunneled 视频常用的 HWC composition type。
@@ -551,27 +553,27 @@ Tunneled playback 把逐帧选择和 A/V 同步交给 codec、音频或 tuner �
 <!-- gracker-diagram: ch13-11-21-protected-client -->
 ![protected client composition的条件](../../assets/diagrams/ch13/ch13-11-21-protected-client.png)
 
-图：Android 保留受保护的 client composition 路线。 是否可用由设备安全链和策略共同决定。
+图：Android 保留受保护的 client composition 路线，是否可用由设备安全链和策略共同决定。
 
 平台公开的 `HardwareBuffer.USAGE_PROTECTED_CONTENT` 与 graphics common AIDL `BufferUsage.PROTECTED` 只表达 buffer 的保护用途。单凭 usage 标志还拼不出 secure decoder、allocator、RenderEngine/HWC、显示输出与 HDCP 这条完整安全链，仍要逐段核对能力和运行结果。HDCP 是外接数字显示链路上的内容保护协议。
 
 安全路径不满足时，系统可能拒绝播放、显示黑屏、降低输出能力或禁止镜像。这些行为可能是在执行内容保护策略；这时即便画面黑着，也不该为了恢复画面改用可被非安全组件读取的 buffer。排查时还要查看外接显示的 HDCP 状态、secure Layer 标记和 DRM session 日志。
 
-### 帧率匹配与 Overlay 是两条问题线
+### 帧率匹配与 Overlay 两条问题线
 
 视频 Layer 已经是 `DEVICE`，仍可能出现 judder（帧间节奏不均带来的周期性顿挫）；视频 Layer 是 `CLIENT`，也不一定掉帧。所以我们把两条问题线分开看：
 
 - **合成路径**：`CLIENT`、`DEVICE` 还是 `SIDEBAND`；
 - **节奏与时序**：codec 输出 PTS（Presentation Timestamp，期望呈现时间）、`releaseOutputBuffer()` 时间、BufferQueue desired present、SurfaceFlinger latch、显示刷新率和 present fence。
 
-`Surface.setFrameRate()` 向系统声明内容帧率，供 Scheduler 选择显示模式和节奏，但不保证显示器一定切换。视频应报告内容的准确帧率，固定帧率视频可使用 `FRAME_RATE_COMPATIBILITY_FIXED_SOURCE`；暂停或结束后 Surface 仍然可见时，可传入 0 清除提示。稳定的 24 fps 内容在精确 120 Hz 模式下可每帧保持 5 个刷新周期；这不要求 decoder 或 SF 每秒重新提交 120 个新 buffer。显示刷新、SF present 提交与媒体新帧数量必须分别统计。
+`Surface.setFrameRate()` 向系统声明内容帧率，供 Scheduler 选择显示模式和节奏，但不保证显示器一定切换。视频应报告内容的准确帧率，固定帧率视频可使用 `FRAME_RATE_COMPATIBILITY_FIXED_SOURCE`。暂停或结束后 Surface 仍然可见时，可传入 0 清除提示。稳定的 24 fps 内容在精确 120 Hz 模式下可每帧保持 5 个刷新周期，这并不要求 decoder 或 SF 每秒重新提交 120 个新 buffer。显示刷新、SF present 提交与媒体新帧数量必须分别统计。
 
 <!-- gracker-diagram: ch13-11-23-24-120-cadence -->
 ![24fps在120Hz的理想节奏](../../assets/diagrams/ch13/ch13-11-23-24-120-cadence.png)
 
-图：稳定 24 fps 可在 120 Hz 下形成每帧五个刷新周期。 不要求 decoder 或 SF 每秒提交 120 个新 buffer。
+图：稳定 24 fps 可在 120 Hz 下形成每帧五个刷新周期，不要求 decoder 或 SF 每秒提交 120 个新 buffer。
 
-帧率 vote 是 Layer 向 SurfaceFlinger Scheduler 提交的帧率偏好，用于显示模式和节奏选择；它不会直接指定视频 Layer 的 `CLIENT`、`DEVICE` 或 `SIDEBAND`。刷新率与 composition type 可能在同一时段变化，我们仍要分别查看 Layer 状态和调度记录，才能判断因果关系。
+帧率 vote 是 Layer 向 SurfaceFlinger Scheduler 提交的帧率偏好，用于显示模式和节奏选择。它不会直接指定视频 Layer 的 `CLIENT`、`DEVICE` 或 `SIDEBAND`。刷新率与 composition type 可能在同一时段变化，我们仍要分别查看 Layer 状态和调度记录，才能判断因果关系。
 
 
 当问题表现为周期性顿挫时，可以按时间线依次检查：
@@ -615,7 +617,7 @@ adb shell perfetto \
 adb pull /data/misc/perfetto-traces/video-hwc.perfetto-trace
 ```
 
-命令先把 trace 写入设备，再通过 `adb pull` 取回本机。若要随时间查看 HWC composition，需要另外启用 `android.surfaceflinger.layers`，并请求 composition/HWC 等字段；例如把下列块合并进实际使用的完整 Perfetto text config，再用 `perfetto --txt -c ...` 采集。配置须与设备的数据源、权限和开销约束匹配；未采到的字段按未知处理，结论以采到的字段为准。
+命令先把 trace 写入设备，再通过 `adb pull` 取回本机。若要随时间查看 HWC composition，需要另外启用 `android.surfaceflinger.layers`，并请求 composition/HWC 等字段，例如把下列块合并进实际使用的完整 Perfetto text config，再用 `perfetto --txt -c ...` 采集。配置须与设备的数据源、权限和开销约束匹配。未采到的字段按未知处理，结论以采到的字段为准。
 
 ```text
 data_sources {
@@ -631,10 +633,10 @@ data_sources {
 }
 ```
 
-以上只是待合并的数据源片段，仍需完整 config 中的 buffers、duration 和所需 ftrace/其他数据源。Android 17 `Layer.cpp` 的该 composition-type 填写分支限主显示；多显示器调查还要核对对应 output-layer 的实际证据。导入已采齐数据的 trace 后，我们沿目标视频 Layer 依次检查：
+以上只是待合并的数据源片段，仍需完整 config 中的 buffers、duration 和所需 ftrace/其他数据源。`Layer.cpp` 的该 composition-type 填写分支限主显示，多显示器调查还要核对对应 output-layer 的实际记录。导入已采齐数据的 trace 后，我们沿目标视频 Layer 依次检查：
 
 
-- Layer 快照中的 `hwc_composition_type`；Android 17 的 `Layer.cpp` 会把它写入 Perfetto proto；
+- Layer 快照中的 `hwc_composition_type`，`Layer.cpp` 会把它写入 Perfetto proto；
 - 视频 Layer 的 buffer 更新、期望显示时间与 latch；
 - SurfaceFlinger 的 commit/composite/present 活动；
 - RenderEngine/GPU 工作是否只在浮层出现时增加；
@@ -725,7 +727,9 @@ AIDL Composer3 改变的只是 framework 与 Composer HAL 之间的接口形式�
 
 ## Media3、Codec2 与 Tunneled Playback
 
-HWC 只处理到达显示端的 layer，播放前半段还包括 ABR、缓冲、解码和音视频时钟，每个队列都可能形成独立反压。所以视频卡顿可能来自下载、码率选择、解码、Surface 消费、合成、显示或音频时钟；把这些阶段统称为“播放器卡”，我们很容易就在错误层级调参数。分析时固定三组核查基线：Android 平台与 kernel 沿用篇首的源码基线，Media3 单独钉住版本——截至 2026-10-24，官方发布记录的最新稳定版为 1.11.1，而本文的 ABR 常量和 tunnel selector 代码仍固定到 1.10.1 tag（commit `5fb306449733dd71595700c1227ad6087578c559`），因为下文引用的是该版本源码。1.11.0 稳定版于 2026-08-05 发布，1.11.1 于 2026-09-10 发布。使用 1.11.x 时，应重新核对对应 tag 的 `AdaptiveTrackSelection`、`DefaultBandwidthMeter` 和 `DefaultTrackSelector`。
+HWC 只处理到达显示端的 layer，播放前半段还包括 ABR、缓冲、解码和音视频时钟，每个队列都可能形成独立反压。所以视频卡顿可能来自下载、码率选择、解码、Surface 消费、合成、显示或音频时钟；把这些阶段统称为“播放器卡”，我们很容易就在错误层级调参数。分析时固定三组核查基线：Android 平台与 kernel 沿用篇首的源码基线，Media3 单独钉住版本——截至 2026-10-24，官方发布记录的最新稳定版为 1.11.1，而本文的 ABR 常量和 tunnel selector 代码仍固定到 1.10.1 tag（commit `5fb306449733dd71595700c1227ad6087578c559`），因为下文引用的是该版本源码。
+
+1.11.0 稳定版于 2026-08-05 发布，1.11.1 于 2026-09-10 发布。使用 1.11.x 时，应重新核对对应 tag 的 `AdaptiveTrackSelection`、`DefaultBandwidthMeter` 和 `DefaultTrackSelector`。
 
 Android 平台版本和 Media3 库版本彼此独立：设备运行 Android 17，与应用用的是哪个 Media3 版本是两件事；升级 Media3 也换不掉设备上的 codec、Composer HAL 或显示驱动。
 
@@ -777,7 +781,7 @@ Media3 负责解析 manifest（媒体清单）、下载 segment（媒体分片�
 
 TextureView 的外部视频 buffer 先由应用 HWUI 作为纹理消费，再画入宿主窗口；宿主主线程、RenderThread 或 GPU 迟到都会影响视频可见时间。
 
-Tunnel 仍要通过 SurfaceFlinger 管理的 layer 进入显示链。Android 官方文档与 Android 17 源码给出的流程是：codec 返回 sideband handle（引用设备侧视频流的不透明句柄），native window 把 handle 交给 SurfaceFlinger，SurfaceFlinger 将该 layer 配置为 sideband，HWC 再按音频时钟或 tuner 时钟取得并显示视频帧。普通 decoded graphic buffer 不再按常规逐帧 `queueBuffer()` 形式交给应用/framework 图形路径。
+Tunnel 仍要通过 SurfaceFlinger 管理的 layer 进入显示链。Android 官方文档与本 tag 源码给出的流程是：codec 返回 sideband handle（引用设备侧视频流的不透明句柄），native window 把 handle 交给 SurfaceFlinger，SurfaceFlinger 将该 layer 配置为 sideband，HWC 再按音频时钟或 tuner 时钟取得并显示视频帧。普通 decoded graphic buffer 不再按常规逐帧 `queueBuffer()` 形式交给应用/framework 图形路径。
 
 ### Android 17 同时保留 Codec2 与 OMX 路径
 
@@ -796,7 +800,7 @@ Android 10 已把可更新的软件 Codec2 组件纳入 Media Codecs APEX（可�
 
 所以 codec 名称是线上诊断的关键字段。API level 只划出框架能力上限：本次实例选中了哪个 vendor component，secure、HDR、低延迟和 tunnel 的组合是否可用，都要另外查。
 
-排查 `MediaCodec` 卡住时，至少记录：
+排查 `MediaCodec` 卡住时，我们至少记录：
 
 - codec name 和 canonical name；
 - MIME、profile、level、分辨率、帧率；
@@ -813,18 +817,18 @@ Android 10 已把可更新的软件 Codec2 组件纳入 Media Codecs APEX（可�
 Android 11 / API 30 起，应用可在 codec 声明 `FEATURE_LowLatency` 后设置 `MediaFormat.KEY_LOW_LATENCY`。这项能力要求 decoder 避免额外持有超过编码标准需要的数据，但编码结构所需的 B-frame 重排、jitter buffer（吸收网络抖动的缓冲）、Surface 排队和显示 VSync 仍可能贡献延迟；运行时还可通过 `PARAMETER_KEY_LOW_LATENCY` 调整。
 
 
-验收要同时记录 codec name、profile/level、首帧、稳态掉帧、功耗和热状态；固定延迟从 API 可用性里是推不出来的。
+验收要同时记录 codec name、profile/level、首帧、稳态掉帧、功耗和热状态。固定延迟从 API 可用性里是推不出来的。
 
-HDR、Dolby Vision、secure、high-frame-rate、low-latency 与 tunnel 要按实际组合查询和测试。显示支持、decoder profile、extractor metadata、secure Surface、HWC plane 和 tone mapping 任一环节都可能改变结果。Android 17 还增加 Eclipsa video 的平台播放与采集能力；其公开集成路线以 SMPTE ST 2094-50 动态元数据为基础，采集需查询并配置兼容的 Camera dynamic range profile；播放还要核对容器/库的元数据处理。硬件路径可查询 Display overlay/LUT 能力，实际是否采用仍要现场验证；各 SoC、显示或 codec 组合是否采用硬件低成本路径，平台并无承诺。
+HDR、Dolby Vision、secure、high-frame-rate、low-latency 与 tunnel 要按实际组合查询和测试。显示支持、decoder profile、extractor metadata、secure Surface、HWC plane 和 tone mapping 任一环节都可能改变结果。Android 17 还增加 Eclipsa video 的平台播放与采集能力：其公开集成路线以 SMPTE ST 2094-50 动态元数据为基础，采集需查询并配置兼容的 Camera dynamic range profile，播放还要核对容器/库的元数据处理。硬件路径可查询 Display overlay/LUT 能力，实际是否采用仍要现场验证。各 SoC、显示或 codec 组合是否采用硬件低成本路径，平台并无承诺。
 
 
-完整音频输出、AAudio/MMAP 与回调预算由 [1.20 音频链路（Audio Pipeline）延迟与性能](../../part1-fundamentals/ch01-architecture/20-audio-pipeline-performance.md) 承载；Camera 到 encoder 的 Surface 管线见 [13.10 Android Camera 平台管线：HAL3、Buffer、ZSL 与显示](10-camera-pipeline.md)；Media3 的 Surface 生命周期、prewarming、effects、HDR/DRM、首帧与播放器侧观测见 [22.17 Media3 视频播放：解码、帧时序与渲染](../../part5-app/ch22-rendering-practice/17-media3-video-rendering.md)。本节只覆盖播放控制面、Codec2/OMX、tunnel 与 ABR 的公共部分。
+完整音频输出、AAudio/MMAP 与回调预算由 [1.20 音频链路（Audio Pipeline）延迟与性能](../../part1-fundamentals/ch01-architecture/20-audio-pipeline-performance.md) 承载。Camera 到 encoder 的 Surface 管线见 [13.10 Android Camera 平台管线：HAL3、Buffer、ZSL 与显示](10-camera-pipeline.md)。Media3 的 Surface 生命周期、prewarming、effects、HDR/DRM、首帧与播放器侧观测见 [22.17 Media3 视频播放：解码、帧时序与渲染](../../part5-app/ch22-rendering-practice/17-media3-video-rendering.md)。本节只覆盖播放控制面、Codec2/OMX、tunnel 与 ABR 的公共部分。
 
 ### Tunneled playback 的源码路径
 
 #### 能力与配置条件
 
-下面列出以 AudioTrack 为时钟的点播接入条件。Android 11+ 的 tuner/PCR/STC 路线可使用 `KEY_HARDWARE_AV_SYNC_ID`，支持的设备也可以处理 video-only 流；不要把点播的 audio-session 条件套给所有 tunnel 模式：
+下面列出以 AudioTrack 为时钟的点播接入条件。Android 11+ 的 tuner/PCR/STC 路线可使用 `KEY_HARDWARE_AV_SYNC_ID`，支持的设备也可以处理 video-only 流，点播的 audio-session 条件覆盖不了所有 tunnel 模式：
 
 
 1. 低层平台接入时，选中的 video decoder 必须支持 `MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback`；audio output 还要能建立 hardware A/V sync（让音视频硬件共享同步时间基准）。Media3 会进一步检查已选 audio、video renderer 的 tunneling support。
@@ -833,12 +837,12 @@ HDR、Dolby Vision、secure、high-frame-rate、low-latency 与 tunnel 要按实
 4. 输出使用 `SurfaceView` 提供的 Surface。官方低层接入步骤也以 `SurfaceView` 为承载面。
 5. MIME、profile/level、secure decoder、DRM、HDR、分辨率和帧率在同一 codec 组合中均受支持。
 
-能力查询只能回答“是否允许发起请求”；configure 是否成功、长时段播放是否稳定，还是要靠设备测试证明。Media3 的 `setTunnelingEnabled(true)` 也只表达偏好；1.10.1 的 `DefaultTrackSelector` 在已选项中分别寻找恰好一个支持 tunneling 的 audio renderer 和 video renderer，并要求这两个 selection 内所有 track 都报告 `TUNNELING_SUPPORTED`；源码计数的是支持 tunnel 的 renderer，而非简单统计全部已选 renderer，才给这两个 renderer 写入 tunneling 配置。
+能力查询只能回答“是否允许发起请求”；configure 是否成功、长时段播放是否稳定，还是要靠设备测试证明。Media3 的 `setTunnelingEnabled(true)` 也只表达偏好。1.10.1 的 `DefaultTrackSelector` 在已选项中分别寻找恰好一个支持 tunneling 的 audio renderer 和 video renderer，并要求这两个 selection 内所有 track 都报告 `TUNNELING_SUPPORTED`。源码计数的是支持 tunnel 的 renderer，而非简单统计全部已选 renderer，满足条件后才给这两个 renderer 写入 tunneling 配置。
 
 <!-- gracker-diagram: ch13-11-35-selector-tunnel -->
 ![Media3选择tunnel的门槛](../../assets/diagrams/ch13/ch13-11-35-selector-tunnel.png)
 
-图：DefaultTrackSelector 按支持 tunnel 的已选 renderer 组合配置。 不是简单按全部 renderer 总数判断；也不证明设备实际进入模式。
+图：DefaultTrackSelector 按支持 tunnel 的已选 renderer 组合配置，判断依据不是全部 renderer 的总数；它也不证明设备实际进入了 tunnel 模式。
 
 下面的 Media3 代码只表达 tunnel 偏好；条件不满足时，播放器仍可选择普通输出路径：
 
@@ -864,7 +868,7 @@ val player = ExoPlayer.Builder(context)
 
 `AudioSystem.getAudioHwSyncForSession(sessionId)`
 
-`MediaFormat.KEY_AUDIO_SESSION_ID` 保存 AudioTrack session id，用于关联应用侧 audio session；传给 codec component 的则是 AudioFlinger/Audio HAL 为该 session 查询出的 hardware sync id。二者数值与职责各有分工；排查时我们要同时记录 session id、audio route 和最终硬件同步配置，避免把 Java session id 直接当成 `HW_AV_SYNC`。
+`MediaFormat.KEY_AUDIO_SESSION_ID` 保存 AudioTrack session id，用于关联应用侧 audio session。传给 codec component 的则是 AudioFlinger/Audio HAL 为该 session 查询出的 hardware sync id。二者数值与职责各有分工，排查时我们要同时记录 session id、audio route 和最终硬件同步配置，避免把 Java session id 直接当成 `HW_AV_SYNC`。
 
 
 #### CCodec 如何建立 sideband
@@ -874,11 +878,11 @@ val player = ExoPlayer.Builder(context)
 <!-- gracker-diagram: ch13-11-37-ccodec-sync -->
 ![CCodec的三种同步选择](../../assets/diagrams/ch13/ch13-11-37-ccodec-sync.png)
 
-图：CCodec 按配置键选择 tunnel 同步类型。 REALTIME 枚举之外，设备时钟细节要查厂商实现。
+图：CCodec 按配置键选择 tunnel 同步类型。REALTIME 枚举之外，设备时钟的细节要查厂商实现。
 
 1. `CCodec.cpp` 在有输出 Surface、当前组件为视频 decoder，且消息包含非零 `feature-tunneled-playback` 时调用 `configureTunneledVideoPlayback()`。
-2. 该函数创建 `C2PortTunneledModeTuning::output`，模式为 `SIDEBAND`。有 `audio-hw-sync` 时选择 `AUDIO_HW_SYNC`；有 `hw-av-sync-id` 时选择 `HW_AV_SYNC`；两者都没有时选择 `REALTIME` 同步类型。公开接口没有继续规定该类型在设备侧采用哪套具体时钟。
-3. 函数通过 `C2PortTunnelHandleTuning::output` 查询 component 返回的 tunnel handle，并包装为 native handle。framework 只传递这个不透明句柄，不解析设备侧逐帧 buffer；本 tag 的该 CCodec 查询分支明确仅支持不含 fd、由整数数据组成的 sideband handle；逐帧传递 dma-buf fd 的画法在这里没有依据。
+2. 该函数创建 `C2PortTunneledModeTuning::output`，模式为 `SIDEBAND`。有 `audio-hw-sync` 时选择 `AUDIO_HW_SYNC`，有 `hw-av-sync-id` 时选择 `HW_AV_SYNC`，两者都没有时选择 `REALTIME` 同步类型。公开接口没有继续规定该类型在设备侧采用哪套具体时钟。
+3. 函数通过 `C2PortTunnelHandleTuning::output` 查询 component 返回的 tunnel handle，并包装为 native handle。framework 只传递这个不透明句柄，不解析设备侧逐帧 buffer。本 tag 的该 CCodec 查询分支明确仅支持不含 fd、由整数数据组成的 sideband handle，逐帧传递 dma-buf fd 的画法在这里没有依据。
 4. `CCodec::setSurface()` 调用 `native_window_set_sideband_stream()` 把 handle 设到输出 Surface；退出 tunnel 时会把 sideband stream 置空。
 
 `C2Config.h` 把 tunneled mode、sync type、sync id、tunnel handle 和 tunnel render time 定义成独立参数。公开源码能确认 framework 与 component 的协议；sideband handle 之后如何关联 codec 硬件、secure video path 和 display plane，则由 vendor codec/HWC/driver 实现决定。
@@ -886,16 +890,16 @@ val player = ExoPlayer.Builder(context)
 <!-- gracker-diagram: ed13-11-sideband-control-clock-and-data -->
 ![sideband 绑定控制对象，设备侧按同步时钟更新帧](../../assets/diagrams/ch13/ed13-11-sideband-control-clock-and-data.png)
 
-图：音频时钟点播共享AudioTrack和video的Java audio session；MediaCodec经AudioSystem.getAudioHwSyncForSession转native audio-hw-sync，二者不可混同。CCodec视频decoder/输出Surface/显式tunnel满足后配置SIDEBAND和实际sync类型，查询component整数handle，本tag分支不含fd，不是逐帧dma-buf。native_window绑定sideband并经BLAST/SF转状态，退出tunnel需清空。SF仍管位置尺寸层级；codec/HWC/设备按audio或tunerclock更新帧，不再靠普通逐帧BufferTX。音频点播静音仍持续PTS audio feed；underrun/pause/route变化可停钟停视频，tuner另查。
+图：以音频时钟的点播 tunnel 让 AudioTrack 和视频 codec 共享同一个 Java audio session。MediaCodec 经 AudioSystem.getAudioHwSyncForSession 把它转成 native 的 audio-hw-sync，两者不可混同。CCodec 在视频 decoder、输出 Surface 和显式 tunnel 三个条件满足后配置 SIDEBAND 与实际 sync 类型，并向 component 查询整数 handle；本 tag 的分支不含 fd，不走逐帧 dma-buf。native_window 绑定 sideband 并经 BLAST/SF 同步状态，退出 tunnel 时清空。SF 仍管位置、尺寸和层级；codec/HWC/设备按 audio 或 tuner 时钟更新帧，不再经过普通逐帧 BufferTX。音频点播即使静音也持续供给带 PTS 的音频；underrun/pause/route 变化可能让时钟和视频一起停住，tuner 路线另查。
 
 ACodec/OMX 也有对应路径：读取 `feature-tunneled-playback` 和 `audio-hw-sync`，调用 OMX tunnel extension，取得 sideband window，再绑定到 native window。配置成功后，`ACodec` 把输出端口的 `nBufferCountActual` 设为 0，跳过普通 native window buffer 分配。Android 17 仍保留该实现，运行时应通过实际 codec 名称和日志判断走哪条路径。
 
 <!-- gracker-diagram: ch13-11-39-omx-sideband -->
 ![OMX tunnel的输出端口处理](../../assets/diagrams/ch13/ch13-11-39-omx-sideband.png)
 
-图：ACodec 的 tunnel 路线不按普通 native-window 输出分配 buffer。 输出端口计数为零时，设备侧帧沿 sideband 路线另查。
+图：ACodec 的 tunnel 路线不按普通 native-window 输出分配 buffer。输出端口计数为零时，设备侧帧沿 sideband 路线另查。
 
-#### 首帧 ready、首帧 render 与 panel 可见是三个时刻
+#### 首帧 ready、首帧 render 与 panel 可见
 
 Tunnel 的首帧控制很容易被误读。Android 17 提供：
 
@@ -906,23 +910,23 @@ Tunnel 的首帧控制很容易被误读。Android 17 提供：
 peek 关闭时，首帧可以完成解码并触发 first-tunnel-frame-ready，显示却仍停留在上一幅画面或黑屏；等 AudioTrack 开始播放、或应用开启 peek，held frame 才进入后续显示过程。
 
 
-`OnFirstTunnelFrameReadyListener` 只证明首帧 ready；`OnFrameRenderedListener` 则携带 codec 发布的渲染时间样本，回调投递可能延迟、批量到达，且未保证每个已渲染帧都有回调。Tunnel 可由 component 上报系统时间；普通 CCodec Surface 输出还可能从 SF frame-event 的 present fence 取得时间，缺少可靠 present 时间时退用 latch。回调到达时刻、样本时间与面板完成扫描是三个不同的时刻，要分别记录。定义“可见首帧”时，还要先明确以显示侧还是用户可见为准。
+`OnFirstTunnelFrameReadyListener` 只证明首帧 ready。`OnFrameRenderedListener` 则携带 codec 发布的渲染时间样本，回调投递可能延迟、批量到达，且未保证每个已渲染帧都有回调。Tunnel 可由 component 上报系统时间，普通 CCodec Surface 输出还可能从 SF frame-event 的 present fence 取得时间，缺少可靠 present 时间时退用 latch。回调到达时刻、样本时间与面板完成扫描是三个不同的时刻，我们要分别记录。定义“可见首帧”时，还要先明确以显示侧还是用户可见为准。
 
 
 Codec2 侧的对应路径是：
 
 - Android 17 的 native `MediaCodec` 在显式 peek 状态下给第一块非 CSD、非 decode-only 输入写入内部 `tunnel-first-frame` 标记；
 - `CCodecBufferChannel` 把该标记转成 `C2StreamTunnelHoldRender`；
-- component 返回带 `C2StreamTunnelHoldRender` 和 `FLAG_INCOMPLETE` 的 work update 时，CCodec 上报 first-tunnel-frame-ready；`FLAG_INCOMPLETE` 表示这笔 work 还可能继续返回更新；
+- component 返回带 `C2StreamTunnelHoldRender` 和 `FLAG_INCOMPLETE` 的 work update 时，CCodec 上报 first-tunnel-frame-ready。`FLAG_INCOMPLETE` 表示这笔 work 还可能继续返回更新；
 - `MediaCodec` 收到 ready 事件且 peek 已开启时发出内部 `android._trigger-tunnel-peek`，`CCodecConfig` 再把它映射到 `C2_PARAMKEY_TUNNEL_START_RENDER`；
 - component 通过 `C2PortTunnelSystemTime` 上报 `CLOCK_MONOTONIC` 纳秒时间，CCodec 再触发 frame-rendered callback。
 
 <!-- gracker-diagram: ed13-11-held-ready-render-and-visibility -->
-![首帧 ready 之后仍可能 held，render 样本另有边界](../../assets/diagrams/ch13/ed13-11-held-ready-render-and-visibility.png)
+![首帧 ready 之后仍可能 held，render 样本另有自己的时刻](../../assets/diagrams/ch13/ed13-11-held-ready-render-and-visibility.png)
 
-图：显式peek模式下首个非CSD/非decode-only输入标tunnel-first-frame，CCodecBufferChannel转C2StreamTunnelHoldRender。component解码并hold，以INCOMPLETE work update报告ready，work可后续更新。peek0且AudioTrack暂停可继续held；peek开启或音频播放时进入render。ready且peek启用时framework发内部trigger映射TunnelStartRender；component用C2PortTunnelSystemTime给MONOTONIC ns样本。render样本非回调到达/面板扫描完成，回调可延迟批量缺失，普通CCodec还可使用SF present或latch样本。
+图：显式 peek 模式下，首个非 CSD、非 decode-only 的输入被标为 tunnel-first-frame，CCodecBufferChannel 将其转为 C2StreamTunnelHoldRender。component 解码后 hold，以 INCOMPLETE work update 报告 ready，这笔 work 之后还可能更新。peek 为 0 且 AudioTrack 暂停时首帧可以继续 held；peek 开启或音频开始播放时进入 render。ready 且 peek 启用时，framework 发出内部 trigger，映射为 TunnelStartRender；component 用 C2PortTunnelSystemTime 给出 MONOTONIC 纳秒样本。render 样本、回调到达和面板扫描完成是不同的事件，回调可能延迟、批量到达或缺失，普通 CCodec 还可以使用 SF present 或 latch 样本。
 
-peek 的默认行为需要同时对照公开文档与兼容实现。`MediaCodec.java` 的 API 注释写着 peek 默认开启；Android 17 的 native `MediaCodec.cpp` 在应用未显式设置时仍保留 `kLegacyMode`，`start` 后把 `android._tunnel-peek-set-legacy=1` 传给 component。`CCodecConfig` 将其映射为 `UNSPECIFIED_PEEK`，decoder 可以忽略 hold/start-render 协议。官方设备实现文档也说明，应用未设置 `PARAMETER_KEY_TUNNEL_PEEK` 时，行为由 OEM 决定。
+peek 的默认行为需要同时对照公开文档与兼容实现。`MediaCodec.java` 的 API 注释写着 peek 默认开启，而 native `MediaCodec.cpp` 在应用未显式设置时仍保留 `kLegacyMode`，`start` 后把 `android._tunnel-peek-set-legacy=1` 传给 component。`CCodecConfig` 将其映射为 `UNSPECIFIED_PEEK`，decoder 可以忽略 hold/start-render 协议。官方设备实现文档也说明，应用未设置 `PARAMETER_KEY_TUNNEL_PEEK` 时，行为由 OEM 决定。
 
 
 依赖 seek 预览或暂停态首帧的应用应在 codec 第一次 `start` 后、提交第一块有效视频输入前显式设置 `PARAMETER_KEY_TUNNEL_PEEK` 为 0 或 1。`flush` 或 `stop/start` 会保留已经显式设置的 enable bit，并把状态重置为“尚无首帧”；如果要改变策略，应在这个重置点之后、下一块有效输入之前设置新值。重建 codec 实例时仍要重新显式设置，避免回到 legacy unspecified 模式。
@@ -930,7 +934,7 @@ peek 的默认行为需要同时对照公开文档与兼容实现。`MediaCodec.
 <!-- gracker-diagram: ed13-11-peek-policy-and-instance-reset -->
 ![显式 peek 的策略位与首帧状态分别管理](../../assets/diagrams/ch13/ed13-11-peek-policy-and-instance-reset.png)
 
-图：公开MediaCodec.java注释写peek默认开启，但未显式设置时native保留LegacyMode并传UNSPECIFIED_PEEK，OEM可决定行为。依赖暂停首帧或seek预览时，在第一次start后、第一块有效视频输入前显式0/1。同实例flush或stop/start保留已显式enable bit，但重置尚无首帧；欲改策略在重置后下一有效输入前设置。新codec实例不继承旧bit，应重新显式设置，不能把公开注释当所有OEMlegacy表现。
+图：公开的 MediaCodec.java 注释写 peek 默认开启，但未显式设置时 native 保留 LegacyMode 并传 UNSPECIFIED_PEEK，行为由 OEM 决定。依赖暂停首帧或 seek 预览时，在第一次 start 后、第一块有效视频输入前显式设置 0/1。同一实例的 flush 或 stop/start 会保留已显式设置的 enable bit，但把状态重置为尚无首帧；要改策略，在重置之后、下一块有效输入之前设置。新 codec 实例不继承旧 bit，应重新显式设置；公开注释只说明 API 默认，各 OEM 的 legacy 表现要分别确认。
 
 点播 tunnel 通常以音频时钟推进视频。AudioTrack underrun（音频数据供应不足）、pause 或路由切换让时钟停走时，视频也可能跟着停住。即使业务处于静音状态，也要按官方实现要求继续提交带 PTS 的音频数据；audio feed 一停，时钟跟着停。
 
@@ -943,21 +947,21 @@ ABR（Adaptive Bitrate，自适应码率）的工作分两层：
 1. `DefaultTrackSelector` 先按 renderer/codec 能力、viewport（视频显示区域）、用户约束、MIME、语言、HDR 等条件得到可选 track。
 2. `AdaptiveTrackSelection` 再在可选 track 中，根据带宽预算、播放速度、下一个 chunk 时长、buffer 水位和 live edge（直播流当前可播放的最新位置）决定当前档位。传入的 `BandwidthMeter` 若能提供 TTFB（Time to First Byte，首字节等待时间）估计，还会把它计入预算。
 
-第二层既不读 HWC composition type，也不会因为某一帧错过 display deadline 就自动降码率。若希望解码掉帧影响选档，要靠应用限制可选分辨率/码率、排除 track，或实现自定义策略。
+第二层的输入里没有 HWC composition type，某一帧错过 display deadline 也不会触发自动降码率。若希望解码掉帧影响选档，要靠应用限制可选分辨率/码率、排除 track，或实现自定义策略。
 
 #### 默认带宽估计
 
-Media3 1.10.1 的 `DefaultBandwidthMeter` 在符合计量条件的网络传输结束时结算一个采样窗口。`sampleBytesTransferred` 汇总该窗口内符合条件的传输字节；并行请求时它不是当前结束请求独有的字节数。窗口耗时为正才把下面的吞吐样本加入分位数；耗时为 0 时字节会留给后续采样：
+Media3 1.10.1 的 `DefaultBandwidthMeter` 在符合计量条件的网络传输结束时结算一个采样窗口。`sampleBytesTransferred` 汇总该窗口内符合条件的传输字节，并行请求时它不是当前结束请求独有的字节数。窗口耗时为正才把下面的吞吐样本加入分位数，耗时为 0 时字节会留给后续采样：
 
 
 `sampleBitrate = sampleBytesTransferred * 8000 / sampleElapsedTimeMs`
 
-样本以 `sqrt(sampleBytesTransferred)` 作为权重放入 `SlidingPercentile`（最近加权样本窗口）。累计传输时间达到 2 秒，或累计字节达到 512 KiB 后，使用 0.5 分位数，即加权中位数，更新 `bitrateEstimate`。尚无足够样本时，初始值按网络类型与国家/地区分组选择；未知或离线的默认初值为 1 Mbps。 已经运行后发生离线/未知网络切换时，源码可能保留现有估计而不重置到 1 Mbps；初值与切网重置策略应分开记录。
+样本以 `sqrt(sampleBytesTransferred)` 作为权重放入 `SlidingPercentile`（最近加权样本窗口）。累计传输时间达到 2 秒，或累计字节达到 512 KiB 后，使用 0.5 分位数，即加权中位数，更新 `bitrateEstimate`。尚无足够样本时，初始值按网络类型与国家/地区分组选择，未知或离线的默认初值为 1 Mbps。已经运行后发生离线/未知网络切换时，源码可能保留现有估计而不重置到 1 Mbps，初值与切网重置策略应分开记录。
 
 <!-- gracker-diagram: ed13-11-bandwidth-window-and-weighted-estimate -->
 ![并行字节先汇入计量窗口，再更新加权估计](../../assets/diagrams/ch13/ed13-11-bandwidth-window-and-weighted-estimate.png)
 
-图：Media3 1.10.1 DefaultBandwidthMeter按符合full-network-speed条件的传输结算窗口，sampleBytes可含并行传输。符合条件传输结束时，正elapsed将bytes*8000/ms按sqrt(bytes)权重加SlidingPercentile，累计时间>=2s或字节>=512KiB才以0.5加权分位数更新estimate；零耗时字节留后续窗口。初值按网络类型/地区选，未知离线初值1Mbps；已运行后切未知/离线可保留旧estimate，不能把默认初值画成所有切网必重置值。
+图：Media3 1.10.1 的 DefaultBandwidthMeter 按符合 full-network-speed 条件的传输结算窗口，sampleBytes 可以包含并行传输的字节。符合条件的传输结束时，正的 elapsed 会把 bytes*8000/ms 按 sqrt(bytes) 权重加入 SlidingPercentile；累计时间达到 2s 或字节达到 512KiB 后，才以 0.5 加权分位数更新 estimate，零耗时的字节留给后续窗口。初值按网络类型/地区选择，未知或离线时初值为 1Mbps；已运行后切到未知/离线网络可以保留旧 estimate，默认初值对应尚无足够样本的阶段，切网是否重置要分开记录。
 
 这些阈值属于 Media3 1.10.1 库实现，和 Android 17 平台常量是两回事。更换 Media3 版本后应重新核对源码；设备 API level 在这里帮不上忙。
 
@@ -977,7 +981,7 @@ Media3 1.10.1 的 `AdaptiveTrackSelection` 默认值为：
 <!-- gracker-diagram: ch13-11-52-abr-discard -->
 ![升档丢弃旧chunk的限制](../../assets/diagrams/ch13/ch13-11-52-abr-discard.png)
 
-图：discard 策略同时约束保留时长、码率和旧帧尺寸。 它与实时 output late-frame drop 不是同一种丢帧。
+图：discard 策略同时约束保留时长、码率和旧帧尺寸。它与实时 output late-frame drop 是两种不同的丢帧。
 
 有效预算还会考虑播放速度。TTFB 或下一 chunk 时长未知时，1.10.1 使用以下计算：
 
@@ -995,23 +999,23 @@ Media3 1.10.1 的 `AdaptiveTrackSelection` 默认值为：
 <!-- gracker-diagram: ed13-11-abr-budget-and-shared-checkpoints -->
 ![先修正总预算，再把带宽分给各 selection](../../assets/diagrams/ch13/ed13-11-abr-budget-and-shared-checkpoints.png)
 
-图：固定Media3 1.10.1 cautious=B*0.7；TTFB或下一chunk时长未知时allocatable=cautious/speed，DefaultBandwidthMeter默认TTFB为TIME_UNSET。两者均已知时allocatable=cautious*max(d/speed-TTFB,0)/d，d和TTFB同单位。多adaptive selection经factory adaptation checkpoints相邻插值分配，再用每路预算选允许track，不能把0.7*B看作所有路最终预算，Experimental或自定义meter另说明构造。
+图：固定 Media3 1.10.1，cautious=B*0.7。TTFB 或下一 chunk 时长未知时，allocatable=cautious/speed，DefaultBandwidthMeter 的默认 TTFB 为 TIME_UNSET。两者均已知时，allocatable=cautious*max(d/speed-TTFB,0)/d，d 和 TTFB 同单位。多条 adaptive selection 经 factory 的 adaptation checkpoints 相邻插值分配，再用每路预算选允许的 track；0.7*B 只是单路近似，各路的最终预算以 checkpoint 分配结果为准。Experimental 或自定义 meter 另行说明构造。
 
 `updateSelectedTrack()` 先根据当前带宽预算求出理想档位，再用 buffer 健康度抑制过快切换：
 
 <!-- gracker-diagram: ed13-11-abr-candidates-and-hysteresis -->
 ![候选过滤、理想档位与保留当前档分开判断](../../assets/diagrams/ch13/ed13-11-abr-candidates-and-hysteresis.png)
 
-图：DefaultTrackSelector先按renderer/codec、viewport、用户/MIME/HDR等过滤。AdaptiveTrackSelection按预算求理想档；首次选择或原档已排除直接采用，不套当前档保留条件。其他升档buffer不足10s默认点播门槛时保留，直播结合available duration、下一chunk和0.75比例修正；降档且buffer仍>=25s可暂缓。默认ABR不读HWCcomposition或decoder掉帧，约束解码能力需应用另做候选策略。
+图：DefaultTrackSelector 先按 renderer/codec、viewport、用户/MIME/HDR 等条件过滤。AdaptiveTrackSelection 按预算求理想档：首次选择或原档已被排除时直接采用，不套用当前档的保留条件。其他情况下，升档时 buffer 不足 10s 的默认点播门槛就保留当前档，直播结合 available duration、下一 chunk 和 0.75 比例修正；降档时 buffer 仍有 25s 或更多可暂缓。默认 ABR 不读 HWC composition 或 decoder 掉帧，要约束解码能力需应用另做候选策略。
 
 - 升档时 buffer 不足，保留当前档位。点播默认门槛为 10 秒；直播会结合到 live edge 的可用时长和下一 chunk 时长降低门槛。
 - 降档时 buffer 仍有 25 秒或更多，可以暂缓降档。
 
-这种设计减少了短时带宽抖动引起的频繁切档，也意味着网络样本变差后不一定立刻降档。分析一次 rebuffer（播放数据耗尽导致停顿）时，必须把传输完成时间、BandwidthMeter 更新、下一次 track 决策和 buffer 消耗放到同一时间轴。 首次选档直接采用理想档位；上一档已被临时排除时也不会套用上述保留条件。25 秒和 10 秒是默认库参数，不是所有切档都必须等待的固定时长。
+这种设计减少了短时带宽抖动引起的频繁切档，也意味着网络样本变差后不一定立刻降档。分析一次 rebuffer（播放数据耗尽导致停顿）时，我们必须把传输完成时间、BandwidthMeter 更新、下一次 track 决策和 buffer 消耗放到同一时间轴。首次选档直接采用理想档位，上一档已被临时排除时也不会套用上述保留条件。25 秒和 10 秒是默认库参数，不是所有切档都必须等待的固定时长。
 
 #### 默认主线的缓存与预测组件
 
-本节固定核对的 `AdaptiveTrackSelection`、`DefaultBandwidthMeter`、`BandwidthMeter` 与 `DefaultTrackSelector` 讲的是候选过滤、吞吐估计、预算和滞回这四件事；“协同缓存预测必然在亚 100 ms 完成”一类的性能数字，这些源码给不出来，本文也没有给出。实验估计器或自定义策略要单独注明构造方式、启用条件与版本。
+本节固定核对的 `AdaptiveTrackSelection`、`DefaultBandwidthMeter`、`BandwidthMeter` 与 `DefaultTrackSelector` 讲的是候选过滤、吞吐估计、预算和滞回这四件事。“协同缓存预测必然在亚 100 ms 完成”一类的性能数字，这些源码给不出来，本文也没有给出。实验估计器或自定义策略要单独注明构造方式、启用条件与版本。
 
 源码还提供 experimental bandwidth estimator，它的类和配置与上述四个名称无关，也游离在 `DefaultBandwidthMeter` 的默认逻辑之外。引用实验组件时写清构造方式、启用条件和版本，再确定它在播放路径中的位置。
 
@@ -1038,7 +1042,7 @@ Perfetto 在相应数据源与权限具备时可观察调度、binder、频率�
 <!-- gracker-diagram: ch13-11-54-clock-mapping -->
 ![媒体PTS与系统trace如何对齐](../../assets/diagrams/ch13/ch13-11-54-clock-mapping.png)
 
-图：PTS 和系统时间先建立映射，才能比较先后和迟到。 未校准的跨时钟差值先当作未知。
+图：PTS 和系统时间先建立映射，才能比较先后和迟到；未校准的跨时钟差值先当作未知。
 
 普通 SurfaceView 路径可按下面顺序复原：
 
@@ -1049,7 +1053,7 @@ Perfetto 在相应数据源与权限具备时可观察调度、binder、频率�
 <!-- gracker-diagram: ch13-11-55-incremental-sample -->
 ![分片下载与sample解码可重叠](../../assets/diagrams/ch13/ch13-11-55-incremental-sample.png)
 
-图：解码的前置条件是目标 sample 数据可用。 不要求整个 segment 下载完成后才开始所有解码。
+图：解码的前置条件是目标 sample 数据可用，不要求整个 segment 下载完成后才开始所有解码。
 
 TextureView 要在 codec queue 之后加上：
 
@@ -1063,7 +1067,7 @@ Tunnel 路径则改为：
 Tunnel 的逐帧 decoded buffer 不走普通 BufferQueue 形态，常规 `BufferTX` 数量在这里解释不了每个视频 PTS。SurfaceFlinger 仍管理 sideband layer 的位置、尺寸、层级及其与其他 layer 的合成；HWC 可以在其他 layer 不变时，根据同步时钟独立更新 tunnel 视频。
 
 
-建议播放器 session 记录这些字段：
+我们建议播放器 session 记录这些字段：
 
 - content/session id、Media3 版本、Android build fingerprint；
 - selected track、selection reason、码率、分辨率、帧率和 MIME；
@@ -1077,14 +1081,14 @@ Tunnel 的逐帧 decoded buffer 不走普通 BufferQueue 形态，常规 `Buffer
 `FrameTimeline` 对应用宿主窗口和 SurfaceFlinger 显示帧很有价值；Perfetto 官方文档仍说明 SurfaceView 尚未得到完整支持。它覆盖不到 tunnel decoder 的每个视频 PTS，也单独证明不了某个视频帧已经被 panel scanout。视频指标要同时保留媒体 PTS 和 display 时间，这两套时间语义要分开用。
 
 
-### `KEY_ALLOW_FRAME_DROP` 的适用边界
+### `KEY_ALLOW_FRAME_DROP` 的适用范围
 
 Android 17 的 `MediaCodec` 文档延续 Android 10 起的 Surface 输出语义：Surface 消费跟不上时，默认允许丢弃过量帧。面向非 View 的 output Surface，例如 ImageReader 或独立 SurfaceTexture，target SDK 为 Android 10 及以上时，可以在 configure format 中设置 `MediaFormat.KEY_ALLOW_FRAME_DROP = 0`，要求 Surface 不丢弃过量帧；consumer 持续跟不上时，backpressure 会逐步传到 decoder。
 
 <!-- gracker-diagram: ch13-11-59-allow-frame-drop -->
 ![Surface丢帧策略与反压](../../assets/diagrams/ch13/ch13-11-59-allow-frame-drop.png)
 
-图：ALLOW_FRAME_DROP 只约束特定 Surface 消费策略。 它不是 SurfaceView/TextureView 的通用零丢帧开关。
+图：ALLOW_FRAME_DROP 只约束特定 Surface 消费策略，在 SurfaceView/TextureView 场景里当不了通用的零丢帧开关。
 
 View surface 在 Android 10 之前就会丢弃过量帧，公开文档只对非 View surface 提供选择退出默认丢帧的语义。在 SurfaceView/TextureView 场景中，这个 key 当不了通用的零丢帧开关。
 
@@ -1099,12 +1103,12 @@ View surface 在 Android 10 之前就会丢弃过量帧，公开文档只对非 
 5. **准备可控回退。** Tunnel 初始化或播放异常时，释放当前 codec 后重建普通 SurfaceView 路径。回退次数必须受限，并保留首次失败的 codec diagnostic，避免循环重建掩盖根因。
 6. **不要单改一个 ABR 常量。** `bandwidthFraction`、buffer 门槛、LoadControl、segment duration、TTFB、live offset 和倍速互相影响。按点播、普通直播、低延迟直播分别实验。
 7. **组合测试 DRM/HDR/高帧率。** 用目标内容覆盖 secure decoder、Widevine 等级、HDCP、HDR format、60/120 fps、AV1/HEVC/VVC、tunnel 和外接显示。
-8. **使用至少包含相关修复的 Media3 版本。** 1.10.1 发布记录包含 tunnel 模式 audio session id 生成竞态的修复；仍在 1.10.0 或更早版本时，应先确认是否命中相关 `IllegalStateException`。截至 2026-10-24，官方发布表的最新稳定版仍是 1.11.1；升级到 1.11.x 时，还要按对应发布记录与源码 tag 复核 ABR 和 tunnel 行为。
+8. **使用至少包含相关修复的 Media3 版本。** 1.10.1 发布记录包含 tunnel 模式 audio session id 生成竞态的修复。仍在 1.10.0 或更早版本时，应先确认是否命中相关 `IllegalStateException`。截至 2026-10-24，官方发布表的最新稳定版仍是 1.11.1，升级到 1.11.x 时还要按对应发布记录与源码 tag 复核 ABR 和 tunnel 行为。
 
 <!-- gracker-diagram: ch13-11-60-bounded-tunnel-fallback -->
 ![tunnel失败后的可控回退](../../assets/diagrams/ch13/ch13-11-60-bounded-tunnel-fallback.png)
 
-图：应用可设计受限的 tunnel 到普通输出回退。 这是需要实现和验证的恢复策略，不是框架自动成功保证。
+图：应用可以设计受限的 tunnel 到普通输出回退。这是需要实现和验证的恢复策略，框架并不自动保证成功。
 
 Android 17 增加 VVC/H.266 的 framework MIME、MediaCodec/Codec2 API 与 MP4 extractor 支持，但 AOSP 不提供 VVC software decoder，也不提供 VVC encoder。只有 SoC 厂商提供并注册 vendor Codec2 VVC decoder 的设备才能解码。运行 API 37 和本机能否播放 VVC 必须作为两个独立字段记录。
 
@@ -1118,7 +1122,7 @@ Tunnel 倍速播放还依赖设备的音频与视频硬件能力。官方实现�
 
 Media3 Transformer 的离线转码不属于这里讨论的播放路径。Transformer 还涉及 decoder、effect、encoder、muxer（封装音视频轨道）、GPU/CPU 和文件 I/O，应单独分析。
 
-### Kernel 证据边界
+### Kernel 侧能固定什么
 
 普通 codec → Surface 路径通常用 dma-buf 共享 graphic buffer，并用 dma-fence/sync_file 表达 codec、GPU、SurfaceFlinger 与 HWC 之间的异步完成关系。kernel 语义固定到 `android17-6.18-2026-06_r6` 的 `drivers/dma-buf/dma-buf.c`、`drivers/dma-buf/sync_file.c` 与 `include/linux/dma-fence.h`。
 
@@ -1155,7 +1159,7 @@ sideband handle 也换不来 AOSP common kernel 的完整逐帧路径。codec jo
 
 APV（Advanced Professional Video）面向高质量录制、剪辑和后期素材交换。它把编辑效率与多代画质放在首位，互联网分发所需的高压缩率排在后面。官方列出的主要特征包括：
 
-- 只做帧内编码，即每帧可以独立解码；不使用像素域预测，便于随机访问和并行处理；
+- 只做帧内编码，即每帧可以独立解码，也不使用像素域预测，便于随机访问和并行处理；
 - 以较低复杂度承载 2K、4K、8K 的高码率素材；
 - 支持 frame tile（把一帧划成可并行处理的区域）、多视图，以及深度、alpha 遮罩、预览等辅助视频；
 - 支持多种色度采样（例如 4:2:2、4:4:4）、位深、HDR10 / HDR10+ 和用户元数据；
@@ -1177,7 +1181,7 @@ APV（Advanced Professional Video）面向高质量录制、剪辑和后期素�
 | 设备产品能力 | `MediaCodecList` 可查询 vendor 和 platform codec | 硬件加速、Camera 输入组合、4K/8K、持续码率、温控和稳定性 |
 
 
-这里的 profile 表示编码工具集与像素格式约束，level 表示分辨率、采样率等复杂度上限；muxing 是把编码轨道及其元数据封装进 MP4。设备能解码 APV，并不保证 APV layer 会由 HWC 用独立硬件 plane 直接 scanout；能否用上 hardware overlay，仍要看 SurfaceFlinger 与 HWC 的逐帧合成选择，普通 Surface 输出走的是同一套机制。
+这里的 profile 表示编码工具集与像素格式约束，level 表示分辨率、采样率等复杂度上限，muxing 则是把编码轨道及其元数据封装进 MP4。设备能解码 APV，并不保证 APV layer 会由 HWC 用独立硬件 plane 直接 scanout。能否用上 hardware overlay，仍要看 SurfaceFlinger 与 HWC 的逐帧合成选择，普通 Surface 输出走的是同一套机制。
 
 ### Android 16 到 Android 17 的公开接口
 
@@ -1187,7 +1191,7 @@ Android 16 的公开常量覆盖 APV 422-10 的主要契约：
 - `MediaCodecInfo.CodecProfileLevel.APVProfile422_10 = 0x01`；
 - `APVProfile422_10HDR10 = 0x1000`；
 - `APVProfile422_10HDR10Plus = 0x2000`；
-- APV Level 1 到 Level 7.1，以及每一级的 Band 0 到 Band 3；band 是同一 level 下进一步区分码率上限的档位；
+- APV Level 1 到 Level 7.1，以及每一级的 Band 0 到 Band 3。band 是同一 level 下进一步区分码率上限的档位；
 - `CodecCapabilities.COLOR_FormatYUVP210`，即 10-bit、4:2:2、半平面 P210。
 
 Android 16 平台承诺的实现范围是 APV 422-10，即 YUV 4:2:2、10-bit，目标码率最高 2 Gbps。官方同时用数 Gbps 和 2K/4K/8K 描述 APV 标准的设计范围。2 Gbps 是平台 profile 的目标上限，离“每台 Android 16 或 Android 17 设备都具备”还有距离。
@@ -1201,9 +1205,9 @@ P210 是 4:2:2、10-bit 的半平面 YUV 内存格式：Y 单独成平面，Cb/C
 Android 17 新增 `MediaRecorder.setVideoEncodingQuality(int)`。它必须在 `prepare()` 前调用，只在选中的编码器支持 `EncoderCapabilities.BITRATE_MODE_CQ` 时生效；`prepare()` 仍可能检查质量值是否适用于当前编码器。CQ（Constant Quality）让编码器以目标质量为主，码率随内容变化。可用范围来自该编码器的 `getQualityRange()`。同一次配置不要同时设置 encoding quality 和 video bitrate，API 文档将这种组合定义为行为未指定。质量值也没有跨 codec 的统一刻度，vendor A 的 `80` 与 vendor B 的 `80` 之间也就没有可比性。
 
 
-### 能力探测要检查完整 MediaFormat
+### 完整 MediaFormat 的能力探测
 
-只列出 `video/apv` codec，再调用 `areSizeAndRateSupported()`，会漏掉 profile、码率和输入色彩格式。下面保留一个基础编码器探测示例，分别检查 Surface 与 P210 输入，并单独报告 CQ 能力与 performance point 是否覆盖。它没有把 `KEY_BITRATE_MODE`、CQ quality 或 HDR color keys 加入待检 format，所以 `surfaceFormatSupported && cqSupported` 离“目标 Surface/HDR/CQ 组合可配置”还差一步；实际模式要另构造完整 format，经 configure、录制与校验确认。
+只列出 `video/apv` codec，再调用 `areSizeAndRateSupported()`，会漏掉 profile、码率和输入色彩格式。下面我们保留一个基础编码器探测示例：它分别检查 Surface 与 P210 输入，并单独报告 CQ 能力与 performance point 是否覆盖，但没有把 `KEY_BITRATE_MODE`、CQ quality 或 HDR color keys 加入待检 format，所以 `surfaceFormatSupported && cqSupported` 离“目标 Surface/HDR/CQ 组合可配置”还差一步。实际模式要另构造完整 format，经 configure、录制与校验确认。
 
 
 ```kotlin
@@ -1319,30 +1323,30 @@ fun findApvEncoders(
 }
 ```
 
-`requestedLevelCovered == null` 表示调用方没有约束 level/band。传入 `level` 后，代码复刻 Android 17 Java legacy capability 路径，即 Java 侧旧兼容能力实现中的 `supportsProfileLevel()` 初步判断：在同一 profile 下，只要组件公布的 level 常量数值大于或等于请求值，就让请求进入后续 format 检查。APV 常量的高位编码 level，低位编码 band，二者共同影响采样率与码率上限。单纯比较常量大小，证明不了输出严格符合指定 level/band；有此要求时，还要根据 APV 规格表独立核算采样率和码率。
+`requestedLevelCovered == null` 表示调用方没有约束 level/band。传入 `level` 后，代码复刻 Java legacy capability 路径，即 Java 侧旧兼容能力实现中的 `supportsProfileLevel()` 初步判断：在同一 profile 下，只要组件公布的 level 常量数值大于或等于请求值，就让请求进入后续 format 检查。APV 常量的高位编码 level，低位编码 band，二者共同影响采样率与码率上限。单纯比较常量大小，证明不了输出严格符合指定 level/band；有此要求时，还要根据 APV 规格表独立核算采样率和码率。
 
 <!-- gracker-diagram: ch13-11-70-apv-level-band -->
-![APV level/band的检查边界](../../assets/diagrams/ch13/ch13-11-70-apv-level-band.png)
+![APV level/band 的检查范围](../../assets/diagrams/ch13/ch13-11-70-apv-level-band.png)
 
-图：API 能力通过只到常量比较这一层，输出是否严格符合所请求 level/band 要独立核算。 常量比较是兼容实现，不是完整规格约束证明。
+图：API 能力通过只到常量比较这一层，输出是否严格符合所请求的 level/band 要独立核算。常量比较属于兼容实现，完整规格约束要另行证明。
 
 `isFormatSupported()` 会联合检查 MIME、尺寸、帧率、profile、level 和码率等字段。代码仍把输入色彩格式与 `colorFormats` 单独交叉检查，这样 vendor 上报不一致时我们能及时发现。
 
-`KEY_LEVEL` 还有一条 API 上的限制：它参与 profile/level 组合检查，却不保证其他 format 参数符合调用方指定的 level。Android 17 的 Java legacy capability 路径会用该 profile 已公布的最高 level 检查相关参数；native capability 路径同样没有公开契约保证其余参数符合指定 level。若工作流要求码流严格落在某个 APV level/band，除独立核算目标采样率与码率外，还要检查 configure 后的 output format 和生成的编码码流。HDR 录制则应选用 HDR10 或 HDR10+ profile，并继续设置与核对 color standard、transfer、range 及静态或动态 HDR 元数据。只更换一个 profile 常量不足以证明整条 HDR 管线有效。
+`KEY_LEVEL` 还有一条 API 上的限制：它参与 profile/level 组合检查，却不保证其他 format 参数符合调用方指定的 level。Java legacy capability 路径会用该 profile 已公布的最高 level 检查相关参数，native capability 路径同样没有公开契约保证其余参数符合指定 level。若工作流要求码流严格落在某个 APV level/band，除独立核算目标采样率与码率外，还要检查 configure 后的 output format 和生成的编码码流。HDR 录制则应选用 HDR10 或 HDR10+ profile，并继续设置与核对 color standard、transfer、range 及静态或动态 HDR 元数据。只更换一个 profile 常量不足以证明整条 HDR 管线有效。
 
-`supportedPerformancePoints` 有三种状态：`null` 表示 codec 没有公布性能点；空列表表示 codec 明确不保证任何性能点；非空且覆盖目标规格，才代表厂商给出的单实例性能保证。该保证不涵盖 Camera、存储、温控或多个 codec 并发，因此它只能作为启用目标规格的依据之一，长时间录制测试仍然省不掉。 示例字段为 `null / true / false`：`false` 会同时涵盖空列表与非空但不覆盖目标两种情况。需要区分二者的日志应额外保存原始列表或单独状态；一个布尔值里读不出列表是否为空。
+`supportedPerformancePoints` 有三种状态：`null` 表示 codec 没有公布性能点，空列表表示 codec 明确不保证任何性能点，非空且覆盖目标规格才代表厂商给出的单实例性能保证。该保证不涵盖 Camera、存储、温控或多个 codec 并发，因此它只能作为启用目标规格的依据之一，长时间录制测试仍然省不掉。示例字段为 `null / true / false`，`false` 会同时涵盖空列表与非空但不覆盖目标两种情况。需要区分二者的日志应额外保存原始列表或单独状态，一个布尔值里读不出列表是否为空。
 
 <!-- gracker-diagram: ch13-11-71-performance-points -->
 ![性能点列表与探测结果的三态](../../assets/diagrams/ch13/ch13-11-71-performance-points.png)
 
-图：性能点的未知、未保证和覆盖目标要按原始数据解释。 boolean 会压缩部分状态，性能点也不是整条录制管线保证。
+图：性能点的未知、未保证和覆盖目标三种状态要按原始数据解释。boolean 会压缩掉一部分状态，性能点本身也不构成整条录制管线的保证。
 
 查询通过后，Surface 输入路线才执行 `configure()`、`createInputSurface()`、短录制、`MediaMuxer.stop()`、重新解封装与解码校验；P210 buffer 输入路线则按协商的 ByteBuffer/Image 和 plane stride 供帧，不调用 `createInputSurface()` 代替 buffer 输入。组合即使出现在能力表中，仍可能因资源不足、Camera session 组合不成立或组件初始化失败而不可用。
 
 <!-- gracker-diagram: ed13-11-complete-probe-and-input-validation -->
 ![基础查询之后仍需按实际输入与完整目标模式验证](../../assets/diagrams/ch13/ed13-11-complete-probe-and-input-validation.png)
 
-图：示例基础检查MIME/size/fps/profile/level/bitrate并与colorFormats交叉检查Surface/P210，未把bitrate mode/quality/HDR keys全加目标format。独立CQ/performance flag不能相与证明完整Surface/HDR/CQ可配置。实际构造完整format configure后Surface路线createInputSurface让Camera等生产；P210路线按Image/ByteBuffer和plane stride供帧，不用createInputSurface替代。两路均需短录stop、重新解封装/抽样decode，并以目标Camera/存储/热状态长时验证，资源与session可失败。
+图：示例先做 MIME/size/fps/profile/level/bitrate 的基础检查，并与 colorFormats 交叉检查 Surface/P210，但没有把 bitrate mode、quality 和 HDR keys 全部加进目标 format。独立的 CQ/performance flag 分开记录，完整 Surface/HDR/CQ 组合能否配置要以实际 configure 的结果为准。实际构造完整 format 并 configure 后，Surface 路线用 createInputSurface 让 Camera 等生产者供帧；P210 路线按 Image/ByteBuffer 和 plane stride 供帧，不用 createInputSurface 替代。两条路线都需要短录、stop、重新解封装和抽样 decode，并以目标 Camera/存储/热状态做长时间验证；资源与 session 仍可能失败。
 
 ### AOSP 软件 APV 的启用条件与规格上限
 
@@ -1351,7 +1355,7 @@ fun findApvEncoders(
 - `c2.android.apv.encoder`；
 - `c2.android.apv.decoder`。
 
-两者都受固定只读 feature flag `android.media.swcodec.flags.apv_software_codec` 控制。这个开关由系统构建配置决定；关闭时，负责创建组件的 factory 直接返回 `nullptr`，组件完全不会被创建出来。代码还要求系统至少为 API 36 / Baklava。媒体 XML 同时声明 `enabled="false"`、`minsdk="36"` 和 `variant="!slow-cpu"`；最后一项表示 `slow-cpu` 配置变体排除该组件。因此，AOSP 仓库里有这两个组件的源码，和量产设备会在 `MediaCodecList` 里列出它们，是两回事。
+两者都受固定只读 feature flag `android.media.swcodec.flags.apv_software_codec` 控制。这个开关由系统构建配置决定，关闭时负责创建组件的 factory 直接返回 `nullptr`，组件完全不会被创建出来。代码还要求系统至少为 API 36 / Baklava。媒体 XML 同时声明 `enabled="false"`、`minsdk="36"` 和 `variant="!slow-cpu"`，最后一项表示 `slow-cpu` 配置变体排除该组件。因此，AOSP 仓库里有这两个组件的源码，和量产设备会在 `MediaCodecList` 里列出它们，是两回事。
 
 
 参考组件自身和 XML 的限制也比 APV 标准上限窄：
@@ -1367,41 +1371,41 @@ fun findApvEncoders(
 <!-- gracker-diagram: ed13-11-software-apv-gates-and-limits -->
 ![软件 APV 是否可枚举与可用规格分别过关](../../assets/diagrams/ch13/ed13-11-software-apv-gates-and-limits.png)
 
-图：固定android17r1软件APV encoder/decoder受apv_software_codec只读flag和>=API36 factory gate，关闭factory返回nullptr。媒体XML默认enabled false、minsdk36、variant !slow-cpu，组件存在不等产品枚举。XML仅422-10最大1920x1920/240Mbps；encoder C2接口尺寸可到4096x4096，实际能力仍受更严格XML/产品/运行约束。2Gbps/4K8K标准设计范围不能由此软件参考兜底，runtime查MediaCodecList完整组合。
+图：固定在 android17r1，软件 APV encoder/decoder 受 apv_software_codec 只读 flag 和 >=API36 的 factory gate 控制，关闭时 factory 返回 nullptr。媒体 XML 默认 enabled false、minsdk36、variant !slow-cpu，源码里有组件，与产品会不会枚举它是两回事。XML 只公布 422-10，最大 1920x1920/240Mbps；encoder 的 C2 接口尺寸可到 4096x4096，实际能力仍受更严格的 XML/产品/运行时约束。2Gbps/4K8K 的标准设计范围，这个软件参考组件顶不上后备，运行时要查 MediaCodecList 的完整组合。
 
-XML 为软编码器声明 VBR（Variable Bitrate，可变码率）、CQ 和 `quality=0..100`。编码器代码要等另一个固定只读 flag `android.media.swcodec.flags.apv_software_codec_cq` 开启，才加入 CQ 对应的 C2 `bitrate-mode` 参数。静态 XML 的 `bitrate-modes` 单独说明不了 `MediaRecorder.setVideoEncodingQuality()` 可用；应用应以 `EncoderCapabilities.isBitrateModeSupported(BITRATE_MODE_CQ)`、`getQualityRange()` 和一次真实 `configure()` 的结果为准。
+XML 为软编码器声明 VBR（Variable Bitrate，可变码率）、CQ 和 `quality=0..100`。编码器代码要等另一个固定只读 flag `android.media.swcodec.flags.apv_software_codec_cq` 开启，才加入 CQ 对应的 C2 `bitrate-mode` 参数。静态 XML 的 `bitrate-modes` 单独说明不了 `MediaRecorder.setVideoEncodingQuality()` 可用，应用应以 `EncoderCapabilities.isBitrateModeSupported(BITRATE_MODE_CQ)`、`getQualityRange()` 和一次真实 `configure()` 的结果为准。
 
 <!-- gracker-diagram: ed13-11-cq-choice-and-runtime-gates -->
 ![CQ 声明先核对实际参数，再选择质量或码率路线](../../assets/diagrams/ch13/ed13-11-cq-choice-and-runtime-gates.png)
 
-图：固定软件APV XML声明VBR/CQ与quality0..100，实际C2 CQ bitrate-mode参数还受apv_software_codec_cq只读flag控制。运行时以所选EncoderCapabilities CQ/qualityRange和真实configure/prepare确认。API37 setVideoEncodingQuality需prepare前且encoder支持CQ，不与video bitrate同时设置，组合行为未指定；质量不跨codec可比。实际format需包含目标输入/HDR等，不用基础supports&&cq布尔值证明完整组合。
+图：固定的软件 APV XML 声明 VBR/CQ 与 quality0..100，实际的 C2 CQ bitrate-mode 参数还受 apv_software_codec_cq 只读 flag 控制。运行时以所选 EncoderCapabilities 的 CQ/qualityRange 和真实 configure/prepare 确认。API37 的 setVideoEncodingQuality 需在 prepare 前调用且 encoder 支持 CQ，并且不与 video bitrate 同时设置，这种组合的行为未指定；质量值不跨 codec 可比。实际 format 需包含目标输入/HDR 等，基础的 supports&&cq 布尔值证明不了完整组合。
 
 2 Gbps、4K 和 8K 需要具备相应能力的 vendor 实现，AOSP 软件 codec 顶不上这个后备。`MediaCodecInfo.java` 映射了 APV level/band 的理论采样率与码率；高等级码率超过 Java `int` 的表达范围时，内部上限会限制为 `Integer.MAX_VALUE`。应用的 `KEY_BIT_RATE` 同样是 `int`，2,000,000,000 bit/s 还表示得下，但已经贴近上界。
 
 
 #### 422-10 码流的输出像素格式
 
-AOSP 软编码器的像素格式候选基础项包括 implementation-defined 与 `YCBCR_420_888`，默认项为后者；平台缓冲区支持时再加入 P010、P210 与 RGBA1010102。编码前会转换到 P210/内部表示；本 tag 即使输入已经是 P210，也仍有逐行复制路径。4:2:0 或 8-bit 输入转换成 4:2:2 10-bit 容器，不会凭空恢复原来没有的色度采样或有效位深。由此可得两条工程结论：
+AOSP 软编码器的像素格式候选基础项包括 implementation-defined 与 `YCBCR_420_888`，默认项为后者，平台缓冲区支持时再加入 P010、P210 与 RGBA1010102。编码前会转换到 P210/内部表示，本 tag 即使输入已经是 P210，也仍有逐行复制路径。4:2:0 或 8-bit 输入转换成 4:2:2 10-bit 容器，不会凭空恢复原来没有的色度采样或有效位深。由此可得两条工程结论：
 
 
 1. Camera → codec 的 Surface 链路可能避免应用侧 CPU 拷贝，但 codec 内部有没有像素格式转换，从这里是看不出来的。
 2. Camera 能建立 10-bit/HDR session，也说明不了它可以直接用 P210 向 APV encoder 供帧。Camera stream combination（同一 capture session 允许的输出组合）与 codec 输入能力需要分别查询。
 
-`C2SoftApvDec.cpp` 默认声明 `HAL_PIXEL_FORMAT_YCBCR_420_888`，平台支持时还加入 P010、P210、RGBA1010102 与 implementation-defined 候选。在分配前选择格式：默认 420_888 选择 YV12；显式格式通过 `isHalPixelFormatSupported()` 时采用它；implementation-defined 或未通过该检查时才依次选择 P210、P010、RGBA1010102、YV12。选择后 `fetchGraphicBlock()` 若失败会报错，并没有继续逐格式重试的通用分配失败回退。
+`C2SoftApvDec.cpp` 默认声明 `HAL_PIXEL_FORMAT_YCBCR_420_888`，平台支持时还加入 P010、P210、RGBA1010102 与 implementation-defined 候选。在分配前选择格式：默认 420_888 选择 YV12，显式格式通过 `isHalPixelFormatSupported()` 时采用它，implementation-defined 或未通过该检查时才依次选择 P210、P010、RGBA1010102、YV12。选择后 `fetchGraphicBlock()` 若失败会报错，并没有继续逐格式重试的通用分配失败回退。
 
 <!-- gracker-diagram: ch13-11-78-decoder-format-selection -->
 ![APV解码输出格式选择](../../assets/diagrams/ch13/ch13-11-78-decoder-format-selection.png)
 
-图：APV decoder 在申请 buffer 之前确定输出像素格式。 fetchGraphicBlock 失败会报错，不是逐格式重试的分配兜底。
+图：APV decoder 在申请 buffer 之前确定输出像素格式。fetchGraphicBlock 失败会报错，并不会逐格式重试来兜底分配。
 
 P010 是 4:2:0 10-bit 半平面 YUV，P210 是 4:2:2 10-bit，YV12 通常是 4:2:0 8-bit，RGBA1010102 则为每个 R/G/B 通道 10 bit、alpha 通道 2 bit。剪辑或调色 App 若要保留 4:2:2 与 10-bit，我们要核对 decoder 的 `colorFormats`、configure 后的 output format，以及实际收到的 `Image` 或 `HardwareBuffer` 格式。只看 APV bitstream（编码码流） profile，会漏掉输出阶段的色度降采样或位深损失。
 
 <!-- gracker-diagram: ed13-11-source-information-and-apv-conversion -->
 ![422-10 容器不会恢复输入已缺失的像素信息](../../assets/diagrams/ch13/ed13-11-source-information-and-apv-conversion.png)
 
-图：固定软APV编码输入支持的implementation-defined/420/P010/P210/RGBA1010102等以实际平台为准，map后转换内部P210；即便已P210仍可逐行复制，Surface减少AppCPU拷贝不保证组件内部零拷贝。8bit/420转42210不恢复源缺色度/位深。APV码流42210也不证明decoder最终像素仍42210，应查output format/Image/HardwareBuffer；P210、P010、YV12、RGBA1010102各有采样/位深边界，HDR metadata另验收。
+图：固定软 APV 编码输入支持的 implementation-defined/420/P010/P210/RGBA1010102 等以实际平台为准，映射后转换为内部 P210；即便输入已是 P210 仍可能逐行复制，Surface 减少了 App 的 CPU 拷贝，并不保证组件内部零拷贝。8bit/420 转成 42210 不会恢复源里缺的色度/位深。APV 码流是 42210 也不证明 decoder 最终像素仍是 42210，应查 output format/Image/HardwareBuffer；P210、P010、YV12、RGBA1010102 各有自己的采样方式与位深，HDR metadata 另行验收。
 
-### 码率、内存带宽和存储要用同一组规格计算
+### 码率、内存带宽与存储的规格计算
 
 以下容量和带宽按十进制单位估算：2 Gbps 等于 250 MB/s。按固定码率录制 4 分钟会写入约 60 GB 编码视频数据，其中还没有计入音频、容器与文件系统开销。即使降到 1 Gbps，也要持续写入约 125 MB/s。
 
@@ -1415,7 +1419,7 @@ Camera 到 encoder 的输入流量同样不容小看。P210 分配 32 bit/pixel�
 <!-- gracker-diagram: ed13-11-p210-layout-and-read-bandwidth -->
 ![P210 的两平面决定有效数据量，再乘画面规格估算读取](../../assets/diagrams/ch13/ed13-11-p210-layout-and-read-bandwidth.png)
 
-图：P210为4:2:2半平面，Y每像素一个16bit样本，CbCr交错、水平两像素共享一对色度，平均另16bit/pixel，样本高10bit有效低6bit为0，紧密payload总32bpp。3840*2160*4byte*60约1.99GB/s十进制单遍读，未含stride/对齐、Camera写入、内部转换、预览等；实际allocator和带宽需读返回布局/计数器。编码2Gbps=250MB/s是另一段压缩输出，不等总内存流量。
+图：P210 是 4:2:2 半平面，Y 每像素一个 16bit 样本，CbCr 交错、水平方向两个像素共享一对色度，平均另占 16bit/pixel；样本高 10bit 有效、低 6bit 为 0，紧密 payload 合计 32bpp。3840*2160*4byte*60 约 1.99GB/s（十进制）的单遍读取，未含 stride/对齐、Camera 写入、内部转换、预览等，实际 allocator 和带宽要读返回的布局与计数器。编码输出的 2Gbps=250MB/s 是另一段压缩数据，与总内存流量是两回事。
 
 允许开始录制前，我们至少检查四组条件：
 
@@ -1430,7 +1434,7 @@ Camera 到 encoder 的输入流量同样不容小看。P210 分配 32 bit/pixel�
 运行时再根据滚动写入耗时、输出 buffer 积压、thermal status 与剩余空间触发带滞回的降档。滞回是为降档和恢复设置不同门槛，避免条件在临界值附近波动时反复切换档位。
 
 
-### 专业视频 App 应拆开录制、预览、代理和导出
+### 专业视频 App 的录制、预览、代理与导出分工
 
 流程图标出取景、录制、校验、代理处理与导出各自的职责：
 
@@ -1454,7 +1458,7 @@ flowchart LR
 剪辑时间线可以优先读取代理文件，即与原片时间对应的低分辨率替代素材。这样拖动、裁剪、缩略图和音频波形生成，都无须反复读取高码率原片。导出阶段再读取 APV 原片，并根据接收端选择 AVC、HEVC 或 AV1。代理文件必须通过稳定的素材 ID、时间基准和画面变换关系关联原片，只依赖文件名是靠不住的。
 
 
-项目数据库至少记录：
+项目数据库里我们至少记录：
 
 - 原片、代理、缩略图、波形、导出文件和临时文件的角色；
 - 原始 codec、profile / level、色彩与 HDR 信息；
@@ -1473,12 +1477,12 @@ Android 的 `MediaMuxer` 从 API 36 起支持把 APV 写入 MP4。`android-17.0.
 <!-- gracker-diagram: ch13-11-86-pending-mux-validation -->
 ![MP4完成与待发布状态](../../assets/diagrams/ch13/ch13-11-86-pending-mux-validation.png)
 
-图：写入、muxer 停止、文件可读和发布是独立检查点。 异常退出或 stop 失败的 MP4 不能直接记为成功素材。
+图：写入、muxer 停止、文件可读和发布是彼此独立的检查点。异常退出或 stop 失败的 MP4 要先进入待恢复或安全删除状态，成功素材的标记留到校验通过之后。
 
 写入队列必须设置容量上限。muxer 或文件系统变慢时，无限缓存 encoder output 会让存储停顿进一步演变为内存耗尽。产品可以按风险停止录制、降低下一段录制的规格，或提示用户切换存储；同一个 MP4 track 里静默更换 codec 是要避免的。
 
 
-### 降级要同时覆盖规格、格式和工作流
+### 规格、格式与工作流三组降级
 
 APV 的降级分为三组：
 
@@ -1492,12 +1496,12 @@ APV 是帧内格式，但录制过程中更换 codec 通常仍要结束当前文
 <!-- gracker-diagram: ed13-11-bounded-queue-and-segment-policy -->
 ![存储反压以有界队列收敛，规格切换落在独立录制段](../../assets/diagrams/ch13/ed13-11-bounded-queue-and-segment-policy.png)
 
-图：记录encoder output PTS/bytes，muxer或FS变慢会积压；限制条目与总字节，按实际写入、thermal、空间信号设降档/停止及不同恢复门槛。策略需产品实现，不是Android自动固定阈值或无缝降档。同一track不静默换codec：结束当前codec/muxer、完成校验或标为失败待恢复，再按已验证Camera/codec组合起新segment；项目保存每段时间、规格、PTS映射、原因，导出组织连续时间线。
+图：记录 encoder output 的 PTS/bytes，muxer 或 FS 变慢时队列会积压；要限制条目数与总字节数，并按实际写入、thermal 和空间信号设置降档/停止门槛以及不同的恢复门槛。策略需要产品自己实现，Android 并不自动提供固定阈值或无缝降档。同一 track 不静默更换 codec：先结束当前 codec/muxer，完成校验或标为失败待恢复，再按已验证的 Camera/codec 组合起新 segment；项目保存每段的时间、规格、PTS 映射和原因，导出时组织成连续时间线。
 
 用户界面还要区分三种状态：设备不支持、当前温控或存储条件暂时不允许、本次运行失败。设备能力通常不会在同一软硬件组合内改变；温控或存储限制可能在条件改善后解除；运行失败则要保留 codec、Camera 与 I/O 诊断。三者对应不同的提示和恢复操作。
 
 
-### Perfetto、媒体指标与 kernel 边界
+### Perfetto、媒体指标与 kernel 侧记录
 
 APV 编码算法、C2 component 和 MP4 writer 位于 framework 或 vendor 用户空间；kernel tag 不定义 `video/apv`，对 422-10 和 2 Gbps 也没有承诺。`android17-6.18-2026-06_r6` 只固定以下通用机制的源码语义：
 
@@ -1506,7 +1510,7 @@ APV 编码算法、C2 component 和 MP4 writer 位于 framework 或 vendor 用�
 - block layer：观察高码率持续写入的块设备请求排队与长尾延迟，即少量异常慢请求造成的延迟尾部；
 - thermal framework：把温度与冷却设备事件交给系统和厂商温控策略。
 
-Perfetto 调查可按症状挑选观察点：
+我们做 Perfetto 调查时可按症状挑选观察点：
 
 | 症状 | 优先观察 |
 | :--- | :--- |
@@ -1533,9 +1537,9 @@ Perfetto 调查可按症状挑选观察点：
 
 同一项目可以并行使用多种格式：APV 保存母版，代理文件服务剪辑，HEVC 或 AV1 负责交付。格式按工作阶段选择——母版、交互编辑与广泛分发的全部目标，没有哪种编码能一肩挑。
 
-### OpenAPV 的用途与平台边界
+### OpenAPV 的用途与平台范围
 
-[OpenAPV README](https://github.com/AcademySoftwareFoundation/openapv/blob/b4ff69856b4c3e8849df431ee3db54fd535f9bf3/README.md) 是 APV 的开源参考实现；这里固定读取 commit `b4ff69856b4c3e8849df431ee3db54fd535f9bf3`。在 Android 侧设计中，我们只把它当码流与工具链参考；README 里的能力清单属于 OpenAPV 项目，不进入 Android 平台契约。README 的基础兼容性清单列出 422-10、422-12、444-10、444-12、4444-10、4444-12 和 400-10；同一 README 还列出 OpenAPV 项目扩展 profile（如 444-16C12、4444-16C12 和 UNCONST），用于项目自己的扩展场景。实现还提供 ARM NEON 与 x86 SSE/AVX SIMD 指令优化、tile 多线程、HDR/用户元数据，以及 CQP 和 ABR 码率控制。这里 CQP 是 Constant Quantization Parameter，即固定量化参数；ABR 是 Average Bitrate，即平均码率控制，不是播放器领域的 Adaptive Bitrate。
+[OpenAPV README](https://github.com/AcademySoftwareFoundation/openapv/blob/b4ff69856b4c3e8849df431ee3db54fd535f9bf3/README.md) 是 APV 的开源参考实现，这里固定读取 commit `b4ff69856b4c3e8849df431ee3db54fd535f9bf3`。在 Android 侧设计中，我们只把它当码流与工具链参考，README 里的能力清单属于 OpenAPV 项目，不进入 Android 平台契约。README 的基础兼容性清单列出 422-10、422-12、444-10、444-12、4444-10、4444-12 和 400-10。同一 README 还列出 OpenAPV 项目扩展 profile（如 444-16C12、4444-16C12 和 UNCONST），用于项目自己的扩展场景。实现还提供 ARM NEON 与 x86 SSE/AVX SIMD 指令优化、tile 多线程、HDR/用户元数据，以及 CQP 和 ABR 码率控制。这里 CQP 是 Constant Quantization Parameter，即固定量化参数；ABR 是 Average Bitrate，即平均码率控制，和播放器领域的 Adaptive Bitrate 是两回事。
 
 它适合用来：
 
@@ -1583,7 +1587,7 @@ APV 上线时，我们把静态能力与每次运行结果分开记录，再按�
 ### 本轮配图核对补充入口
 
 - [BLASTBufferQueue.cpp](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp)、[SurfaceFlinger.cpp](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)：客户端 acquire、setBuffer/desiredPresentTime 与事务 readiness。
-- [HWC buffer/present 契约](https://android.googlesource.com/platform/hardware/libhardware/+/refs/tags/android-17.0.0_r1/include_all/hardware/hwcomposer2.h)、[Composer3 PresentFence](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentFence.aidl)：旧 buffer release、物理/虚拟显示 present 边界以及 TV layer 额外处理延迟例外。
+- [HWC buffer/present 契约](https://android.googlesource.com/platform/hardware/libhardware/+/refs/tags/android-17.0.0_r1/include_all/hardware/hwcomposer2.h)、[Composer3 PresentFence](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentFence.aidl)：旧 buffer release、物理/虚拟显示 present 时刻以及 TV layer 额外处理延迟例外。
 - [Layer tracing config](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/android/surfaceflinger_layers_config.proto)、[Perfetto TraceConfig](https://perfetto.dev/docs/reference/trace-config-proto)、[Layer.cpp](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Layer.cpp)：显式数据源、HWC 字段与主显示范围。
 - [Perfetto 时钟映射](https://perfetto.dev/docs/concepts/clock-sync)、[CCodecBufferChannel.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/codec2/sfplugin/CCodecBufferChannel.cpp)：多时钟对齐与 frame-rendered 样本来源。
 - [Eclipsa Video 集成](https://developer.android.com/media/platform/integrate-eclipsa-video)：Camera dynamic range profile、元数据传递与硬件 LUT 能力。
