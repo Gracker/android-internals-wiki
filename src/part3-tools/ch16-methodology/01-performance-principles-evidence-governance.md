@@ -4,8 +4,11 @@ chapter: '16.1'
 section: '16.1'
 status: finalized
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
-last_verified: '2026-10-26'
-last_verified_against: AOSP android-17.0.0_r1；Android SDK API 37；AndroidX Benchmark 1.4.1（固定参考版本，非当前稳定版）；Android Developers 与 Perfetto 文档；arXiv v3 与作者固定提交数据定点复核，未运行设备性能实验
+last_verified: '2026-12-13'
+last_verified_against: AOSP android-17.0.0_r1；Android SDK API 37；AndroidX Benchmark 1.4.1（固定参考版本，非当前稳定版）；AndroidX ProfileInstaller 1.4.1（固定源码参考版本）；Android Developers 与 Perfetto 文档；arXiv v3 与作者固定提交数据定点复核，未运行设备性能实验
+last_source_verified_at: '2026-12-13'
+last_idle_audit_at: '2026-12-13'
+verification_scope_note: 2026-12-13 定点复核 ProfileVerifier API 与 1.4.1 源码、FrameTimeline、cached-app freezer、SharedPreferences、Benchmark CI 文档，以及 android-17.0.0_r1 的 FrameMetrics 与 BLAST 源码；其余来源沿用 2026-10-26 核验，未重跑论文数据脚本或设备性能实验。
 confidence: medium-high
 sources:
 - type: aosp
@@ -38,6 +41,10 @@ sources:
   path: developer.android.com/topic/performance/baselineprofiles/debug-baseline-profiles
 - type: official
   path: developer.android.com/reference/androidx/profileinstaller/ProfileVerifier.CompilationStatus
+- type: official
+  path: https://developer.android.com/reference/androidx/profileinstaller/ProfileVerifier
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.4.1/profileinstaller-1.4.1-sources.jar
 - type: official
   path: developer.android.com/reference/android/os/Build.VERSION
 - type: official
@@ -286,6 +293,8 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 
 Android 12 引入的 FrameTimeline 为应用帧与 SurfaceFlinger 帧建立关联并给出 jank（卡顿帧）信息。我们分析 Trace 时，沿实际 vsync ID（垂直同步标识）、deadline 和 jank type（卡顿类型）去追，60 Hz 预算只作参照。
 
+Perfetto 的 [FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline)标注了 SurfaceView 尚不受支持的限制。排查使用独立 Surface 的场景时，先确认目标 Layer 的帧记录与关联是否存在；宿主窗口的时间线不能代替该 Surface 的完整观测，缺少记录也不能据此判断没有卡顿。
+
 
 ##### Perfetto（系统 trace 采集与分析工具）
 
@@ -303,12 +312,14 @@ Profiling Mainline 模块（可独立更新的系统性能采集模块）保留�
 
 Baseline Profile 是构建、分发和 ART 编译三方的协作能力，不绑定某个 Android 大版本。当前官方流程会先把人类可读的规则编译成二进制：APK 中的路径是 `assets/dexopt/baseline.prof`（dexopt 指 DEX 优化与编译），AAB（Android App Bundle） 中是 `BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof`。Play 安装、ProfileInstaller（Jetpack profile 安装库）和设备后台 dexopt 各自怎么参与，取决于 Android 版本与安装渠道。
 
-`art/profman/profman.cc` 仍负责读取、合并和分析 profile，编译决策还会进入 ART 的 dexopt/dex2oat 路径。设备上的安装或编译状态则要按 `ProfileVerifier` 的枚举语义去读：APK 里有 `baseline.prof`，只说明规则已经打包；目标代码是否完成 AOT 编译，要看枚举给出的编译状态。
+`art/profman/profman.cc` 仍负责读取、合并和分析 profile，编译决策还会进入 ART 的 dexopt/dex2oat 路径。APK 里有 `baseline.prof` 只说明规则已经打包。`ProfileVerifier` 提供应用级的 profile 安装与编译状态，检查依据包括 profile 文件及其大小，不逐一核验已编译方法，也不区分 Cloud Profile（云端汇总的编译规则）与 Baseline Profile。特定方法是否完成 AOT 编译、目标 CUJ 是否获益，不能只凭结果枚举判断。
+
+以 AndroidX ProfileInstaller 1.4.1 为固定参考，`ProfileVerifier` 不支持 API 28 以下和 Android 11（API 30）：这些版本受 reference profile（系统保存的参考 profile）目录权限限制，返回 `RESULT_CODE_ERROR_UNSUPPORTED_API_VERSION`。这时 `isCompiledWithProfile()` 和 `hasProfileEnqueuedForCompilation()` 都返回 `false`，表示工具无法核验，不能据此断言应用没有按 profile 编译。
 
 <!-- gracker-diagram: ch16-01-07-profile-three-proofs -->
 ![Profile生成、编译状态与收益](../../assets/diagrams/ch16/ch16-01-07-profile-three-proofs.png)
 
-图：规则覆盖、正确打包、设备编译状态和真实场景收益要分别验证。 包内有baseline.prof只说明规则已打包，关键方法是否已AOT要看ProfileVerifier的编译状态，而它给出的也是整体结果，不到逐方法的粒度。
+图：规则覆盖、正确打包、设备编译状态和真实场景收益要分别验证。包内有 `baseline.prof` 只说明规则已打包；`ProfileVerifier` 提供应用级状态线索，不证明某个关键方法已完成 AOT 编译。
 
 ##### BLAST 的版本含义
 
@@ -1180,6 +1191,8 @@ Benchmark、Baseline Profile 与 ProfileInstaller（在设备上安装 Baseline 
 - [Android Developers：Baseline Profiles overview](https://developer.android.com/topic/performance/baselineprofiles/overview)
 - [Android Developers：Debug Baseline Profiles](https://developer.android.com/topic/performance/baselineprofiles/debug-baseline-profiles)
 - [Android Developers：`ProfileVerifier.CompilationStatus`](https://developer.android.com/reference/androidx/profileinstaller/ProfileVerifier.CompilationStatus)
+- [Android Developers：`ProfileVerifier` 的版本与初始化限制](https://developer.android.com/reference/androidx/profileinstaller/ProfileVerifier)
+- [AndroidX ProfileInstaller 1.4.1：固定版本源码包](https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.4.1/profileinstaller-1.4.1-sources.jar)
 - [Android Developers：`Build.VERSION.SDK_INT_FULL`](https://developer.android.com/reference/android/os/Build.VERSION)
 - [Android Developers：Overview of system tracing](https://developer.android.com/topic/performance/tracing)
 - [Android Developers：JankStats](https://developer.android.com/topic/performance/jankstats)
