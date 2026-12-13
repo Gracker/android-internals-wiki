@@ -85,7 +85,7 @@ related_chapters:
 | Firefox Profiler 预处理 JSON | `cpu_profile_stack_sample`；v57.2 另有受支持的 marker Slice，固定 Android 17 导入器仅处理样本<br>采样调用栈，以及部分即时 / 区间 marker | 不重建 Android 调度或 FrameTimeline，部分 marker UI 元数据不导入 |
 | Collapsed Stack | 聚合调用树，指标为 `samples/count`<br>根到叶的栈字符串和正整数计数 | 没有进程时间轴、线程状态和 Android 系统事件 |
 
-pprof 和 Simpleperf 两条入口的文件都是 protobuf，也就是 Protocol Buffers 的二进制消息格式。几条入口进 Perfetto 之后各写各的表，写 SQL 时表名要按入口来选：pprof 导入器按文件里的指标类型和单位建立聚合表；Simpleperf（Android 的 CPU 分析工具）导入器把样本写入 `cpu_profile_stack_sample`；`linux.perf` 样本则进入 `perf_sample`。`__intrinsic_` 开头的是 Perfetto 内部表名，拿它核对当前实现正合适，跨版本复用前要再确认。[Android 17 pprof 导入器](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/pprof/pprof_trace_reader.cc)、[Android 17 Simpleperf protobuf 导入器](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/simpleperf_proto/simpleperf_proto_parser.cc)
+pprof 和 Simpleperf 两条入口的文件都是 protobuf，也就是 Protocol Buffers 的二进制消息格式。几条入口进 Perfetto 之后各写各的表，写 SQL 时表名要按入口来选：pprof 导入器按文件里的指标类型和单位建立聚合表。Simpleperf（Android 的 CPU 分析工具）导入器把样本写入 `cpu_profile_stack_sample`，`linux.perf` 样本则进入 `perf_sample`。`__intrinsic_` 开头的是 Perfetto 内部表名，拿它核对当前实现正合适，跨版本复用前要再确认。[Android 17 pprof 导入器](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/pprof/pprof_trace_reader.cc)、[Android 17 Simpleperf protobuf 导入器](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/simpleperf_proto/simpleperf_proto_parser.cc)
 
 <!-- gracker-diagram: ch14-08-03-import-table-routing -->
 ![按真实导入入口选择 SQL 表](../../assets/diagrams/ch14/ch14-08-03-import-table-routing.png)
@@ -120,8 +120,8 @@ pprof 里 `location_id` 的顺序以叶节点开头，导入器会把它翻转�
 
 - 在 pprof 专用页面确认当前指标及单位，例如 `cpu/nanoseconds` 或 `alloc_space/bytes`。
 - 对比 self 与 cumulative。self 是直接落在当前叶节点的聚合量，cumulative 是当前节点及其整个子树的聚合量。
-- 检查映射名、函数名和源码位置。映射名指出代码来自哪个二进制文件或共享库；只看得到地址或宽泛库名时，符号证据还不算完整。
-- 需要解释卡顿时，另行抓取包含 FrameTimeline 和调度数据的原生 trace。两次独立录制能对照场景；pprof 本身没有逐样本时间戳，逐时间点对应就无从谈起。
+- 检查映射名、函数名和源码位置。映射名指出代码来自哪个二进制文件或共享库；只看得到地址或宽泛库名时，符号信息还不算完整。
+- 需要解释卡顿时，我们另行抓取包含 FrameTimeline 和调度数据的原生 trace。两次独立录制能对照场景；pprof 本身没有逐样本时间戳，逐时间点对应就无从谈起。
 
 Perfetto v54 的 `traceconv profile` 增加了输出类型自动检测。它负责的是从 Perfetto trace 导出 profile，方向和打开 pprof 文件正好相反：后者是导入，直接导入即可，不用先跑这条命令。[Perfetto v53/v54 变更记录](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/CHANGELOG)
 
@@ -151,7 +151,7 @@ simpleperf report-sample \
   -o simpleperf.trace
 ```
 
-`-g` 要求录制调用链，`--show-callchain` 要求导出完整链，两个开关要成对用：`report-sample` 在未指定 `--show-callchain` 时会把地址数组裁成一个元素，祖先采样地址随之丢失，导入后的图就没有完整调用链可言；单个地址上已有的符号或内联层级，也补不回被截去的机器调用栈。`--symdir` 会递归查找带符号文件；应用经过 R8 代码压缩与混淆后，还可向 `report-sample` 传入与该 APK 同构建的 `--proguard-mapping-file`。[Android 17 `report-sample` 参数与实现](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/cmd_report_sample.cpp)
+`-g` 要求录制调用链，`--show-callchain` 要求导出完整链，两个开关要成对用：`report-sample` 在未指定 `--show-callchain` 时会把地址数组裁成一个元素，祖先采样地址随之丢失，导入后的图就没有完整调用链可言。单个地址上已有的符号或内联层级，也补不回被截去的机器调用栈。`--symdir` 会递归查找带符号文件；应用经过 R8 代码压缩与混淆后，还可向 `report-sample` 传入与该 APK 同构建的 `--proguard-mapping-file`。[Android 17 `report-sample` 参数与实现](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/cmd_report_sample.cpp)
 
 <!-- gracker-diagram: ed14-08-simpleperf-record-export-and-preservation -->
 ![Simpleperf 调用链要在录制和导出两处保留](../../assets/diagrams/ch14/ed14-08-simpleperf-record-export-and-preservation.png)
@@ -186,7 +186,7 @@ GROUP BY thread.upid, process.pid, process.name,
 ORDER BY thread.upid, sample_count DESC;
 ```
 
-查询结果用来核对已知 PID / TID、线程名和样本覆盖；名称为空时回看原始采集记录。行数说明的是样本量，函数执行的毫秒数要另外测。固定导入器还忽略 `event_count`、`event_type_id`、`unwinding_result` 与 LostSituation 丢样记录，这带来两个后果：本文只用一个事件类型录制，免得多种事件混进一个没有事件类型列的调用树；丢样与展开情况只能回导出端的报告去看，这些记录进不了 Perfetto，告警也就无从谈起。[Android 17 Simpleperf tokenizer](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/simpleperf_proto/simpleperf_proto_tokenizer.cc)
+查询结果用来核对已知 PID / TID、线程名和样本覆盖；名称为空时回看原始采集记录。行数说明的是样本量，函数执行的毫秒数要另外测。固定导入器还忽略 `event_count`、`event_type_id`、`unwinding_result` 与 LostSituation 丢样记录，这带来两个后果：本文只用一个事件类型录制，免得多种事件混进一个没有事件类型列的调用树。丢样与展开情况只能回导出端的报告去看，这些记录进不了 Perfetto，告警也就无从谈起。[Android 17 Simpleperf tokenizer](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/simpleperf_proto/simpleperf_proto_tokenizer.cc)
 
 <!-- gracker-diagram: ch14-08-12-simpleperf-information-loss -->
 ![Simpleperf protobuf 有些字段不会进入当前模型](../../assets/diagrams/ch14/ch14-08-12-simpleperf-information-loss.png)
@@ -202,7 +202,7 @@ ORDER BY thread.upid, sample_count DESC;
 
 图：按设备版本、系统构建和应用分析权限决定能否采到调用栈。 官方此路径标明 Android 15+；userdebug/eng 条件不同，设备版本、构建类型和应用权限要一起看。
 
-`linux.perf` 走 Linux 的 `perf_event_open` ABI（应用二进制接口，用户空间与内核约定的数据布局和调用规则）：Perfetto 采集端向内核请求每个样本的 TID（线程 ID）、时间和计数值；启用用户态展开后，再请求用户寄存器与栈内存，用来从机器状态还原调用栈；启用内核帧后，请求内核调用链。对应的内核 ABI 标志定义在 `PERF_SAMPLE_TID`、`PERF_SAMPLE_TIME`、`PERF_SAMPLE_CALLCHAIN`、`PERF_SAMPLE_REGS_USER` 和 `PERF_SAMPLE_STACK_USER` 中。[Android 17 Perfetto perf 事件配置](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/profiling/perf/event_config.cc)、[android17-6.18-2026-06_r6 perf 事件 ABI](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/uapi/linux/perf_event.h)
+`linux.perf` 走 Linux 的 `perf_event_open` ABI（应用二进制接口，用户空间与内核约定的数据布局和调用规则）。Perfetto 采集端向内核请求每个样本的 TID（线程 ID）、时间和计数值。启用用户态展开后，再请求用户寄存器与栈内存，用来从机器状态还原调用栈。启用内核帧后，请求内核调用链。对应的内核 ABI 标志定义在 `PERF_SAMPLE_TID`、`PERF_SAMPLE_TIME`、`PERF_SAMPLE_CALLCHAIN`、`PERF_SAMPLE_REGS_USER` 和 `PERF_SAMPLE_STACK_USER` 中。[Android 17 Perfetto perf 事件配置](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/profiling/perf/event_config.cc)、[android17-6.18-2026-06_r6 perf 事件 ABI](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/uapi/linux/perf_event.h)
 
 <!-- gracker-diagram: ch14-08-14-perf-event-open-abi -->
 ![perf_event_open 分别请求样本状态](../../assets/diagrams/ch14/ch14-08-14-perf-event-open-abi.png)
@@ -271,7 +271,7 @@ data_sources {
 这些数据源在同次录制成功产出、所需时钟信息可用且没有相关采集缺口时，导入后的 `perf_sample`、`sched`、进程信息和 FrameTimeline 就落在同一条 Trace 时间轴上。配置里写了哪些数据源，只说明我们想要什么；录完还要分别检查目标进程、帧表、`callsite_id` 和采集诊断，确认 FrameTimeline 和调用栈都录到了。
 
 
-复现时要把录制开销的上下文一起带上：高频采样、多核设备、Java / JIT（Just-In-Time，运行时即时编译）代码展开和内核帧都会增加采集端工作量，所以记录频率、构建类型、设备型号和是否启用内核帧。[Android 17 CPU profiling 文档](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/docs/getting-started/cpu-profiling.md)
+复现时要把录制开销的上下文一起带上：高频采样、多核设备、Java / JIT（Just-In-Time，运行时即时编译）代码展开和内核帧都会增加采集端工作量，所以采样频率、构建类型、设备型号和是否启用内核帧都要记录。[Android 17 CPU profiling 文档](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/docs/getting-started/cpu-profiling.md)
 
 
 下面两条查询，一条枚举每个进程实例及线程的覆盖范围，一条看 perf 导入诊断。我们从结果里选定实际的 `upid` / `utid`，后续都按这个内部身份走，不要只凭同名进程或可复用的 PID / TID 就合并。`stats` 是 Trace Processor 汇总采集与解析自诊断项的表。
@@ -312,20 +312,20 @@ ORDER BY name, idx;
 第一组分别报告样本记录数、有栈样本数、无栈数和展开错误；`perf_sample` 的 `callsite_id` 可以为 NULL，所以读行数时要把有栈、无栈分开，成功展开的调用栈以有栈样本那一列为准。第二组暴露 perf 数据源或导入阶段记录的非零统计项；`severity` 可能包含 info、error 或 data_loss，定性前先看严重级别。样本少的原因要逐项排：线程运行时间短、过滤条件不匹配、丢样本、展开失败都有可能，合格线随场景定。
 
 <!-- gracker-diagram: ch14-08-18-record-count-versus-stack-count -->
-![perf 样本记录数不等于成功栈数](../../assets/diagrams/ch14/ch14-08-18-record-count-versus-stack-count.png)
+![perf 样本记录数与成功栈数分开统计](../../assets/diagrams/ch14/ch14-08-18-record-count-versus-stack-count.png)
 
 图：分别报告原始记录、有栈、无栈和展开错误，非零 stats 先看 severity 再定性。 合成文件 4 条记录只有 3 条有栈；该数值只用来说明字段语义。
 
 ## 选区 Flamegraph 与 TrackEvent 调用栈
 
-读火焰图之前，先把宽度讲的是什么弄清楚。CPU 火焰图的横向宽度表示当前指标的聚合值：对周期性 `linux.perf` 样本，常见指标是样本数；对 pprof，可能是 CPU 纳秒、分配字节或对象数；对 Collapsed Stack，是行尾给出的计数。宽度讲的是聚合量，某次调用从开始到结束的墙上时间，要靠 `slice.dur`、方法跟踪或其他区间数据。
+读火焰图之前，先把宽度讲的是什么弄清楚。CPU 火焰图的横向宽度表示当前指标的聚合值：对周期性 `linux.perf` 样本，常见指标是样本数。对 pprof，可能是 CPU 纳秒、分配字节或对象数。对 Collapsed Stack，是行尾给出的计数。宽度讲的是聚合量，某次调用从开始到结束的墙上时间，要靠 `slice.dur`、方法跟踪或其他区间数据。
 
 火焰图上有两个值要分开看：
 
 - **self**：该函数位于采样调用栈叶节点的数量或指标值。
 - **cumulative**：该函数出现在调用路径任意层级时累计的数量或指标值。
 
-一个调度函数可能 cumulative 很宽而 self 很窄，说明大量热点经过它进入不同子路径；一个叶函数 self 很宽，才表示采样经常中断在该函数内部。采样频率、采样时刻是否偶然与周期性工作对齐、线程运行份额和展开质量都会影响排名，所以它只是统计证据，精确计时得另找来源。
+一个调度函数可能 cumulative 很宽而 self 很窄，说明大量热点经过它进入不同子路径；一个叶函数 self 很宽，才表示采样经常中断在该函数内部。采样频率、采样时刻是否偶然与周期性工作对齐、线程运行份额和展开质量都会影响排名，所以它只是统计上的依据，精确计时得另找来源。
 
 
 Perfetto v53 还支持把调用栈附到 TrackEvent 的 Slice 或 instant event（瞬时事件）上，点选单个事件就能看到它附带的栈。选区火焰图按所选轨道与记录点筛选：Slice 的开始栈和结束栈分别判断，看对应端点有没有落进选区；instant 只看自身记录点。所以一个开始、结束栈都入选的 Slice 可贡献两次，而区间与选区相交、两个记录点都落在选区外的 Slice，一次也不贡献。
@@ -364,7 +364,7 @@ Perfetto v53 还支持把调用栈附到 TrackEvent 的 Slice 或 instant event�
 
 图：内联记录把一个机器位置映射到内层函数与外层调用者。 缺少内联调试信息时，图中没有某个函数名只说明符号信息不全，该函数是否执行要另找依据。
 
-trace 里带着可富化的原生调用栈时，交付可以用 `traceconv bundle`：它把 trace、符号和去混淆信息打包成 TAR 归档，Perfetto UI 与 `trace_processor_shell` 都能直接打开，省掉手工解包和拼接。固定 Android 17 源码里的 bundle 命令只有 `--symbol-paths`、`--no-auto-symbol-paths` 和 `--verbose` 等选项，还没有 `--proguard-map`，Java / Kotlin 映射通过 `PERFETTO_PROGUARD_MAP` 环境变量传入。构建流水线要保证 `R8_MAPPING_FILE` 指向被测 APK 的同一次构建，变量格式固定为 `包名=映射文件`，多个包用冒号分隔。下面的命令沿用 Android 构建输出目录，把系统设置包与它的 R8 映射绑定后打包。
+trace 里带着可富化的原生调用栈时，交付可以用 `traceconv bundle`：它把 trace、符号和去混淆信息打包成 TAR 归档，Perfetto UI 与 `trace_processor_shell` 都能直接打开，省掉手工解包和拼接。固定 Android 17 源码里的 bundle 命令只有 `--symbol-paths`、`--no-auto-symbol-paths` 和 `--verbose` 等选项，还没有 `--proguard-map`，Java / Kotlin 映射通过 `PERFETTO_PROGUARD_MAP` 环境变量传入。构建流水线要保证 `R8_MAPPING_FILE` 指向被测 APK 的同一次构建，变量格式固定为 `包名=映射文件`，多个包用冒号分隔。下面的命令我们沿用 Android 构建输出目录，把系统设置包与它的 R8 映射绑定后打包。
 
 
 ```bash
@@ -488,9 +488,9 @@ ORDER BY frame.ts;
 Profile 与系统跟踪联合分析时，每类数据各管一段证明责任：
 
 <!-- gracker-diagram: ch14-08-33-causal-evidence-responsibilities -->
-![帧、Binder、GC 与采样分担证据](../../assets/diagrams/ch14/ch14-08-33-causal-evidence-responsibilities.png)
+![帧、Binder、GC 与采样各管一段](../../assets/diagrams/ch14/ch14-08-33-causal-evidence-responsibilities.png)
 
-图：FrameTimeline 给出帧分类与窗口，Binder 连接两端，GC 还需暂停证据。 等待中的客户端线程没有活跃的用户态 CPU 样本；服务端热点要到服务端 utid 上找。
+图：FrameTimeline 给出帧分类与窗口，Binder 连接两端，GC 还要另找暂停的记录。 等待中的客户端线程没有活跃的用户态 CPU 样本；服务端热点要到服务端 utid 上找。
 
 - **FrameTimeline** 给出帧的实际区间、预期区间和 jank 分类。`perf_sample` 只能说明该区间内某线程被采中时的调用路径。
 - **Binder** 的 Slice 与 flow（连接相关 Slice 的事件关系）用于连接客户端等待和服务端执行。客户端线程 blocked（阻塞等待）时不产生用户态 CPU 样本；服务端线程的热点，要到服务端 `utid` 上找。
@@ -513,14 +513,10 @@ main;render;draw 63
 导入后 `render` 的 cumulative count 为两行计数之和，`layout` 与 `draw` 的 self count 分别来自各自行尾。该格式只有调用路径和计数，线程身份、样本时间、Binder、FrameTimeline 和 CPU 频率都不在其中，所以它适合比较聚合热点，帧级诊断要换带时间轴的输入。
 
 
-Firefox Profiler 预处理 JSON 可保留 CPU 样本、线程和进程信息。
-
-固定 Android 17 parser 只有样本与线程元数据分支；主机 v57.2 的已核对实现能把受支持的 instant、完整 interval 以及同轨道按 LIFO 匹配的 start/end marker 导入为 Slice，并把 marker 的 `data` 展开成参数。同名同类别的 marker 如果出现非嵌套重叠，可能被丢弃，导入后用 `slice_drop_overlapping_complete_event` 等诊断项核对。
-
-自定义颜色、tooltip（悬浮信息）模板、profile counters（计数器）和 profiler overhead（分析器自身开销）等 UI 或 profile 级元数据仍不导入。
+Firefox Profiler 预处理 JSON 可保留 CPU 样本、线程和进程信息。固定 Android 17 parser 只有样本与线程元数据分支；主机 v57.2 的已核对实现能把受支持的 instant、完整 interval 以及同轨道按 LIFO 匹配的 start/end marker 导入为 Slice，并把 marker 的 `data` 展开成参数。同名同类别的 marker 如果出现非嵌套重叠，可能被丢弃，导入后用 `slice_drop_overlapping_complete_event` 等诊断项核对。自定义颜色、tooltip（悬浮信息）模板、profile counters（计数器）和 profiler overhead（分析器自身开销）等 UI 或 profile 级元数据仍不导入。
 
 
-原始资料已有 Simpleperf protobuf 时，可以直接导入并保留样本和线程归属；同时保存导出端原始文件与丢样、展开报告，导入器省略的事件类型或权重，在 Perfetto 里就视为没有。Firefox marker、Android FrameTimeline 和调度事件要按来源分别解释。[v57.2 Firefox 格式与限制](https://raw.githubusercontent.com/google/perfetto/v57.2/docs/getting-started/other-formats.md)
+原始资料已有 Simpleperf protobuf 时，我们可以直接导入并保留样本和线程归属；同时保存导出端原始文件与丢样、展开报告，导入器省略的事件类型或权重，在 Perfetto 里就视为没有。Firefox marker、Android FrameTimeline 和调度事件要按来源分别解释。[v57.2 Firefox 格式与限制](https://raw.githubusercontent.com/google/perfetto/v57.2/docs/getting-started/other-formats.md)
 
 <!-- gracker-diagram: ed14-08-firefox-samples-markers-and-exclusions -->
 ![Firefox 样本与 marker 分路导入，版本和遗漏单列](../../assets/diagrams/ch14/ed14-08-firefox-samples-markers-and-exclusions.png)
@@ -529,7 +525,7 @@ Firefox Profiler 预处理 JSON 可保留 CPU 样本、线程和进程信息。
 
 ## 大 trace 的分析顺序
 
-拿到一份大 trace，我们按证据依赖关系推进：
+拿到一份大 trace，我们按各步之间的依赖关系推进：
 
 
 1. 确认输入类型、设备版本、Perfetto/Trace Processor 版本和采集方式。
