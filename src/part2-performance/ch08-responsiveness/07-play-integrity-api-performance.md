@@ -61,7 +61,7 @@ last_idle_audit_at: '2026-08-25T22:35:51+08:00'
 
 ## 1. 接口定位
 
-很多团队接触到 Play Integrity，是从 SafetyNet Attestation API 的弃用开始的：官方指定的替代接口就是 Play Integrity API。两者的客户端类型、token 格式、服务端验证接口和响应字段都不同，所以迁移时 SafetyNet 的 JWS（JSON Web Signature，带签名的 JSON 结构）解析器要一并换掉——Standard token 按不透明的加密结果交给 Google decode；Classic 的文档格式仍是 JWE 包裹 JWS，解析要按新的两层结构重写，旧的单层 JWS 解析流程处理不了这种格式。
+很多团队接触到 Play Integrity，是从 SafetyNet Attestation API 的弃用开始的：官方指定的替代接口就是 Play Integrity API。两者的客户端类型、token 格式、服务端验证接口和响应字段都不同，所以迁移时 SafetyNet 的 JWS（JSON Web Signature，带签名的 JSON 结构）解析器要一并换掉。Standard token 按不透明的加密结果交给 Google decode；Classic 的文档格式仍是 JWE 包裹 JWS，解析要按新的两层结构重写，旧的单层 JWS 解析流程处理不了这种格式。
 
 
 它和 Key Attestation（密钥证明）解决的问题也不同，我们按各自负责的事情分开看：
@@ -97,7 +97,7 @@ last_idle_audit_at: '2026-08-25T22:35:51+08:00'
 | `UNRECOGNIZED_VERSION` | 证书或包名与 Google Play 记录不匹配 |
 | `UNEVALUATED` | 应用完整性没有得到评估 |
 
-`PLAY_RETAIL` 不在 `appLicensingVerdict` 的有效值里。`LICENSED` 表示账号的应用授权，并不保证当前安装包一定来自本次 Play 下载；官方注明部分旧设备会在卸载后保留授权，之后从其他渠道获得同一应用仍可能是 `LICENSED`。应结合应用识别和版本字段判断。[来源](https://developer.android.com/google/play/integrity/verdicts)
+`PLAY_RETAIL` 不在 `appLicensingVerdict` 的有效值里。`LICENSED` 表示账号的应用授权，并不保证当前安装包一定来自本次 Play 下载；官方注明部分旧设备会在卸载后保留授权，之后从其他渠道获得同一应用仍可能是 `LICENSED`。我们应结合应用识别和版本字段判断。[来源](https://developer.android.com/google/play/integrity/verdicts)
 
 
 ### 1.2 设备标签的分级与读取
@@ -111,7 +111,7 @@ last_idle_audit_at: '2026-08-25T22:35:51+08:00'
 | `MEETS_STRONG_INTEGRITY` | Android 13 及以上要求满足 `MEETS_DEVICE_INTEGRITY`，且 Android OS、vendor 等设备分区的安全更新都在最近一年内 |
 
 
-这张表里有一条版本分界要注意：“近一年安全更新”是 Android 13 起才有的要求，Android 12 及以下的 `MEETS_STRONG_INTEGRITY` 只要求硬件支持的启动完整性证据。所以策略若覆盖旧系统，我们应同时读取可选的 `deviceAttributes.sdkVersion`，按设备 Android 版本解释这个标签的含义——把 Android 13 及以上的更新要求直接套到旧系统上，会得出错误结论。
+这张表里有一条版本分界要注意：“近一年安全更新”是 Android 13 起才有的要求，Android 12 及以下的 `MEETS_STRONG_INTEGRITY` 只要求硬件支持的启动完整性证明。所以策略若覆盖旧系统，我们应同时读取可选的 `deviceAttributes.sdkVersion`，按设备 Android 版本解释这个标签的含义——把 Android 13 及以上的更新要求直接套到旧系统上，会得出错误结论。
 
 Android 13+ 的可选 `MEETS_BASIC_INTEGRITY` / `MEETS_STRONG_INTEGRITY` 还要求请求应用具有 Play 授权；未授权时这两个标签会被省略，其他满足条件的标签仍可返回。没有任何标签时，`deviceRecognitionVerdict` 字段本身可被省略。`deviceAttributes.sdkVersion` 同样可能因未评估而缺失；空值按“未知”处理，设备系统版本要另找途径确认。[来源](https://developer.android.com/google/play/integrity/verdicts)
 
@@ -195,7 +195,7 @@ prepare 因为要访问服务端，通常需要数秒，多数请求在 10 秒�
 2. 用户执行受保护动作时，计算该动作的 `requestHash`，再通过 provider 为这次动作申请一个新 token。
 
 
-下面这段 Kotlin 代码展示两个阶段各自的类型分工：`prepare()` 更新 provider，`requestToken()` 只从已经准备好的 provider 申请 token。这是类型与调用分工示意。`@Volatile` 只保证引用的可见性，默认 success listener 在主线程排队；prepare 的底层 Task 完成时，`provider` 缓存可能尚未写回。并发 prepare 的乱序回调，以及 `clearProvider()` 后旧回调重新写入缓存，也都未被这个示例解决。生产组件应合并在途 prepare、串行化状态迁移并检查请求代次；给调用方的“已准备”信号应在当前代次缓存就绪后发出。[Task 契约](https://developers.google.com/android/reference/com/google/android/gms/tasks/Task)
+下面这段 Kotlin 代码展示两个阶段各自的类型分工：`prepare()` 更新 provider，`requestToken()` 只从已经准备好的 provider 申请 token。这段代码只示意类型与调用分工：`@Volatile` 只保证引用的可见性，默认 success listener 在主线程排队，prepare 的底层 Task 完成时，`provider` 缓存可能尚未写回。并发 prepare 的乱序回调，以及 `clearProvider()` 后旧回调重新写入缓存，这个示例也都没有处理。生产组件应合并在途 prepare、串行化状态迁移并检查请求代次；给调用方的“已准备”信号，则要等当前代次缓存就绪后再发出。[Task 契约](https://developers.google.com/android/reference/com/google/android/gms/tasks/Task)
 
 
 ```kotlin
@@ -243,12 +243,12 @@ class IntegrityTokenSource(
 }
 ```
 
-从这段代码的结构也能看出使用约束：`IntegrityTokenSource` 长期保存的只有 provider，token 每次动作都要重新申请。若请求返回 `INTEGRITY_TOKEN_PROVIDER_INVALID`，说明 provider 可能已经过期，或 Play Store 数据已被清除，此时应丢弃对应代次的旧引用并重新 prepare；晚到的旧请求错误，让它落在旧代次上即可，已经换新的 provider 继续服役。反过来，每个业务动作前都调一次 prepare，既增加延迟，也可能触及单个应用实例每分钟 5 次的 prepare 上限。
+从这段代码的结构，我们也能看出使用约束：`IntegrityTokenSource` 长期保存的只有 provider，token 每次动作都要重新申请。若请求返回 `INTEGRITY_TOKEN_PROVIDER_INVALID`，说明 provider 可能已经过期，或 Play Store 数据已被清除，此时应丢弃对应代次的旧引用并重新 prepare；晚到的旧请求错误，让它落在旧代次上即可，已经换新的 provider 继续服役。反过来，每个业务动作前都调一次 prepare，既增加延迟，也可能触及单个应用实例每分钟 5 次的 prepare 上限。
 
 <!-- gracker-diagram: ed08-07-provider-generation-state -->
 ![provider 按代次发布、失效与重建](../../assets/diagrams/ch08/ed08-07-provider-generation-state.png)
 
-图：这是业务生产组件的目标协议，正文短类仅说明类型与调用分工。未就绪时按策略合并同代次prepare；状态/缓存更新串行化，当前成功回调先写缓存再发布READY，Task完成时main listener可能尚未执行。旧prepare结果、clear后的旧success都留在各自代次里，写回只对当前代次生效；PROVIDER_INVALID仅在引用和代次仍匹配时清理重建，晚旧错误由旧代次自行吸收。READY的provider供每个动作申请新token，重建仍遵守频控/退避，全部业务request必须串行的画法一并避免。
+图：这是业务生产组件的目标协议，正文短类仅说明类型与调用分工。未就绪时按策略合并同代次 prepare，状态和缓存更新串行化；当前成功回调先写缓存再发布 READY，而 Task 完成时 main listener 可能尚未执行。旧 prepare 结果、clear 后的旧 success 都留在各自代次里，写回只对当前代次生效；PROVIDER_INVALID 仅在引用和代次仍匹配时清理重建，晚到的旧错误由旧代次自行吸收。READY 的 provider 供每个动作申请新 token，重建仍遵守频控和退避；把全部业务 request 画成必须串行的做法也一并避免。
 
 ### 3.2 `requestHash` 与当前动作的绑定
 
@@ -264,7 +264,7 @@ class IntegrityTokenSource(
 
 图：摘要把 token 绑定到一份请求；它不会代替请求合法性和业务权限检查。
 
-下面的示例定义一份固定 `v1` 输入再计算哈希。这里 `String.length` 指 UTF-16 code unit 数：普通汉字通常为 1，补充平面字符如多数 emoji 为 2；它不是 UTF-8 字节数。服务端必须采用同一单位，输入限定为合法 Unicode，且双方明确是否做 Unicode 归一化。长度前缀只用于区分字段边界，不提供防重放能力。[String 契约](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html)
+下面的示例定义一份固定 `v1` 输入再计算哈希。这里 `String.length` 指 UTF-16 code unit 数：普通汉字通常为 1，补充平面字符如多数 emoji 为 2，它和 UTF-8 字节数是两回事。服务端必须采用同一单位，输入限定为合法 Unicode，且双方明确是否做 Unicode 归一化。长度前缀只用于分隔字段，不提供防重放能力。[String 契约](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html)
 
 
 ```kotlin
@@ -290,12 +290,12 @@ fun integrityRequestHash(
 }
 ```
 
-服务端必须实现同一份 `v1` 规范，并把版本号纳入哈希输入。示例仅覆盖 action ID、账号、金额与币种；真实请求还须纳入所有影响授权的字段。计算后固定这份业务快照，token 必须和同一份请求一起提交；`requestHash` 一致不证明金额正确或账号有权操作，服务端仍须按可信订单与会话校验。示例里没有放姓名、手机号或原始 token 这类敏感数据，官方要求不要把敏感信息以明文写进 `requestHash`。还有一点容易漏掉：即使两个动作得到相同摘要，每次受保护动作也都要申请并提交自己的 token。
+服务端必须实现同一份 `v1` 规范，并把版本号纳入哈希输入。示例仅覆盖 action ID、账号、金额与币种，真实请求还须纳入所有影响授权的字段。计算后固定这份业务快照，token 必须和同一份请求一起提交。`requestHash` 一致不证明金额正确或账号有权操作，服务端仍须按可信订单与会话校验。示例里没有放姓名、手机号或原始 token 这类敏感数据，官方要求不要把敏感信息以明文写进 `requestHash`。还有一点容易漏掉：即使两个动作得到相同摘要，每次受保护动作也都要申请并提交自己的 token。
 
 <!-- gracker-diagram: ch08-07-20-frozen-payload-and-authority -->
 ![同一 token 只能绑定对应业务快照](../../assets/diagrams/ch08/ch08-07-20-frozen-payload-and-authority.png)
 
-图：API 可选的 requestHash 在本业务流程中必须提供和验证；拿到 token 不代表内容已经安全绑定。
+图：API 可选的 requestHash 在本业务流程中必须提供和验证；拿到 token 与内容已经安全绑定是两回事。
 
 ### 3.3 服务端校验顺序
 
@@ -305,7 +305,7 @@ fun integrityRequestHash(
 POST https://playintegrity.googleapis.com/v1/{packageName}:decodeIntegrityToken
 ```
 
-这个端点返回已经由 Google 解密并验证的 payload。到这里只完成了 token 这一层的校验，接下来服务端还要依次检查：
+这个端点返回已经由 Google 解密并验证的 payload。到这里我们只完成了 token 这一层的校验，接下来还要让服务端依次检查：
 
 - 先检查 `requestDetails.requestPackageName` 等于预期包名，再继续读各项判定；
 - `requestHash` 或 Classic 的 `nonce` 与当前业务动作匹配；
@@ -331,7 +331,7 @@ Standard token 自带 Google Play 的重放缓解：反复解密同一个 token 
 <!-- gracker-diagram: ch08-07-23-classic-request-flow -->
 ![Classic 用一次性 nonce 绑定当前动作](../../assets/diagrams/ch08/ch08-07-23-classic-request-flow.png)
 
-图：Classic 不做 provider 预热。一次性值与内容摘要共同覆盖重放和篡改，不能复用旧 token。
+图：Classic 不做 provider 预热。一次性值与内容摘要共同覆盖重放和篡改，每个动作都用自己新申请的 token。
 
 对照 Classic 的入口和返回类型，我们更容易把它与 Standard 的 prepare + request 两阶段调用区分开：
 
@@ -356,11 +356,11 @@ integrityManager.requestIntegrityToken(request)
 通过 Google Play 分发的应用，只要 Cloud project 已在 Play Console 关联，请求中通常无需再设置 project number；只有官方列出的站外分发应用或 SDK 场景才需要按文档设置。`serverBoundNonce` 必须每次变化，硬编码常量直接违背这一要求。
 
 
-Classic 的 nonce 身兼两职：防止业务字段被篡改，也防止旧请求被重放。构造时按下面的要求做：
+Classic 的 nonce 身兼两职：防止业务字段被篡改，也防止旧请求被重放。构造时我们按下面的要求做：
 
-- 优先由服务端安全随机生成至少 128 bit 的唯一值；复用 action / session ID 时，还须满足不可预测性、与当前动作绑定及服务端可验证，“不重复”本身到不了同等保护的强度；
+- 优先由服务端安全随机生成至少 128 bit 的唯一值。复用 action / session ID 时，还须满足不可预测性、与当前动作绑定及服务端可验证，“不重复”本身到不了同等保护的强度；
 - 把唯一值与当前业务字段放入规范化消息，再计算摘要；
-- 按 URL-safe、no-wrap Base64 编码；推荐组合后的 SHA-256 摘要为 32 字节，无填充 Base64url 为 43 个 ASCII 字符，避免触碰长度边界；
+- 按 URL-safe、no-wrap Base64 编码，推荐组合后的 SHA-256 摘要为 32 字节，无填充 Base64url 为 43 个 ASCII 字符，避开长度限制；
 - 服务端解密后重新计算摘要，并确认这个唯一值从未被消费；
 - nonce 中不要直接或间接携带个人信息。
 
@@ -387,7 +387,7 @@ Classic 的 nonce 身兼两职：防止业务字段被篡改，也防止旧请�
 
 ### 5.2 一次业务请求至少记录五段
 
-一次业务请求的时间至少拆成下面五段，分别记录：
+一次业务请求的时间，我们至少拆成下面五段，分别记录：
 
 | 阶段 | 起止点 | 常见影响因素 |
 |---|---|---|
@@ -397,7 +397,7 @@ Classic 的 nonce 身兼两职：防止业务字段被篡改，也防止旧请�
 | `google_decode` | 服务端调用 decode 到收到 payload | 服务端出口网络、连接复用、Google 服务 |
 | `policy_and_business` | payload 到达到业务响应 | JSON 处理、账号或交易查询、策略服务 |
 
-客户端的单调时钟（如 `elapsedRealtime`）与服务端时钟没有共同起点，直接相减得不出单程上行。`app_to_backend` 拿不出跨端时钟对齐的证据时，就分别记各端时间和客户端往返等待，并注明单程值不可得；request ID 只用来关联请求，时钟校准要另想办法。[时钟契约](https://developer.android.com/reference/android/os/SystemClock)
+客户端的单调时钟（如 `elapsedRealtime`）与服务端时钟没有共同起点，直接相减得不出单程上行。`app_to_backend` 拿不出跨端时钟对齐的依据时，我们就分别记各端时间和客户端往返等待，并注明单程值不可得；request ID 只用来关联请求，时钟校准要另想办法。[时钟契约](https://developer.android.com/reference/android/os/SystemClock)
 
 <!-- gracker-diagram: ch08-07-29-five-measurement-scopes -->
 ![五段时间分别记录并独立量总耗时](../../assets/diagrams/ch08/ch08-07-29-five-measurement-scopes.png)
@@ -422,9 +422,9 @@ Classic 的 nonce 身兼两职：防止业务字段被篡改，也防止旧请�
 <!-- gracker-diagram: ed08-07-prewarm-and-safe-parallelism -->
 ![预热移出等待，token 只与独立工作并行](../../assets/diagrams/ch08/ed08-07-prewarm-and-safe-parallelism.png)
 
-图：示意provider在动作前已就绪的一种安排，横向无实测比例。prepare可与页面绘制交叠，但仍可能争用资源；未就绪且当前动作等待它时，准备仍在关键路径。用户确认最终快照并计算requestHash后，新token只与不改变绑定内容且安全规则允许的独立工作并行；依赖就绪后业务和token同次上行，服务端验证和原子幂等不省略。服务端HTTP连接、预算与熔断按负载管理。
+图：示意 provider 在动作前已就绪的一种安排，横向无实测比例。prepare 可与页面绘制交叠，但仍可能争用资源；若 provider 未就绪、当前动作又要等它，准备仍留在关键路径上。用户确认最终快照并计算 requestHash 后，新 token 只与不改变绑定内容、且安全规则允许的独立工作并行；依赖就绪后业务和 token 同次上行，服务端验证和原子幂等都不省略。服务端 HTTP 连接、预算与熔断按负载管理。
 
-具体时机随场景调整：用户在支付页一般会停留一段时间，进入页面后就可以 prepare provider，订单金额和 action ID 等用户确认后再写入 `requestHash`；游戏可以在首个可交互界面出现后准备 provider，到匹配、兑换或成绩上报等受保护动作发生时再申请 token。
+具体时机随场景调整：用户在支付页一般会停留一段时间，进入页面后就可以 prepare provider，订单金额和 action ID 等用户确认后再写入 `requestHash`。游戏可以在首个可交互界面出现后准备 provider，到匹配、兑换或成绩上报等受保护动作发生时再申请 token。
 
 
 ## 6. 超时、重试与业务处置
@@ -544,12 +544,12 @@ fun requestWithTrace(
 ```
 
 
-示例需要导入 `java.util.concurrent.Executor` 与 `java.util.concurrent.atomic.AtomicBoolean`。`traceCookie` 由调用方分配，同名在途事件必须使用不同 cookie，结束时不能提前复用。[Trace 契约](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Trace.java)
+示例需要导入 `java.util.concurrent.Executor` 与 `java.util.concurrent.atomic.AtomicBoolean`。`traceCookie` 由调用方分配，同名在途事件必须使用不同 cookie，一个 cookie 要等它的事件结束后才可以复用。[Trace 契约](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Trace.java)
 
 <!-- gracker-diagram: ed08-07-async-trace-lifecycle-and-cookies -->
 ![async trace 按 name 和 cookie 闭合一次](../../assets/diagrams/ch08/ed08-07-async-trace-lifecycle-and-cookies.png)
 
-图：单事件正常Task的成功/失败/取消或request/监听注册同步抛错都经过同一endOnce守卫；同步抛错先闭合再原样重抛，AtomicBoolean防止回调与异常竞态重复end。两个同名在途事件用不同cookie，A/B可以交叠并按自己的终态结束，不按嵌套栈配对；轨道仅示意，无实测刻度。cookie结束后才可复用且不用敏感token生成。闭合只表示结束应用观测，不证明底层取消、闭源精确完成或风险策略通过。
+图：单个事件的正常 Task 成功、失败、取消，以及 request 或监听注册同步抛错，都经过同一个 endOnce 守卫；同步抛错先闭合再原样重抛，AtomicBoolean 防止回调与异常竞态重复 end。两个同名在途事件用不同 cookie，A/B 可以交叠并按自己的终态结束，不按嵌套栈配对；轨道仅示意，无实测刻度。cookie 结束后才可复用，且不用敏感 token 生成。闭合只表示结束应用观测，不证明底层取消、闭源精确完成或风险策略通过。
 
 async slice 可以跨线程，覆盖从 `provider.request()` 调用前到完成监听器执行的单调时间区间，包含同步发起、运行与等待。默认 Task listener 在主线程排队；本例使用仅做闭合工作的 inline executor，减少这段排队，但它仍是“应用观察到完成”的时刻，不是闭源组件内部完成的精确时间。成功、失败和取消的 Task 都会触发 complete listener；同步抛错路径也会闭合并原样抛出，监听注册失败时的闭合不证明底层请求已停。它能回答的也就到这里：Google Play 内部用了哪个线程、Binder 或网络往返发生了几次，都超出它的测量范围。
 
@@ -561,10 +561,10 @@ async slice 可以跨线程，覆盖从 `provider.request()` 调用前到完成�
 客户端和服务端建议记录：
 
 - 请求模式、库版本、Android SDK、应用版本和 Play 组件错误码；
-- prepare、token、业务上行、decode、策略各阶段的成功率与 P50/P90/P99；重叠阶段独立记总耗时，不能把各阶段 P95 直接相加当总 P95；
+- prepare、token、业务上行、decode、策略各阶段的成功率与 P50/P90/P99，重叠阶段各自独立记总耗时，总 P95 按整段单独统计，各阶段 P95 直接相加得不出这个值；
 - provider 失效及重建比例；
 - 超时、主动取消、退避重试和限流次数；
-- verdict 各类别占比；token、nonce、`requestHash` 原文和用户敏感数据要留在日志之外；
+- verdict 各类别占比，token、nonce、`requestHash` 原文和用户敏感数据要留在日志之外；
 - 从 token 申请到服务端消费的年龄，以及 action ID 重复消费次数。
 
 
@@ -575,14 +575,14 @@ async slice 可以跨线程，覆盖从 `provider.request()` 调用前到完成�
 
 截至 `android-17.0.0_r1`，AOSP 里找不到 `StandardIntegrityManager`、verdict 计算或 Google decode 服务的实现——这部分在闭源的 Google Play 组件和 Google 服务端里。系统在这条路径上提供的是进程、包身份、Binder、网络和调度等通用能力；Google Play 组件怎样组织调用属于可更新的闭源实现，其缓存窗口、线程数或 IPC 次数，从 AOSP 源码行数里得不到答案。
 
-排查通用机制时，我们可用的源码锚点是这三个：
+排查通用机制时，我们可用的源码位置是这三个：
 
 
 - AOSP `android-17.0.0_r1` [`android.os.Binder`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Binder.java)：应用侧 Binder API、调用身份与阻塞调用语义。
 - AOSP `android-17.0.0_r1` [`IPCThreadState.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/IPCThreadState.cpp)：native Binder 命令写入、等待和响应处理。
 - kernel `android17-6.18-2026-06_r6` [`drivers/android/binder.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder.c)：Binder 驱动中的事务、等待队列与线程调度承载。
 
-这些锚点能帮我们解释应用线程为何在同步 IPC 上等待、系统负载为何放大 IPC 尾延迟；某次 Integrity 请求固定发生两次 Binder 事务、Google Play 是否访问网络这类问题，则超出了它们的说明范围。排查设备上的异常时，用短期业务 request ID 把应用 trace、Play Integrity 错误码、网络记录和服务端 decode trace 串起来看；它是应用侧的关联线索，Play 组件的加密内部流量仍在应用视野之外，token 或 requestHash 原文也始终留在日志之外。
+这三处源码能帮我们解释应用线程为何在同步 IPC 上等待、系统负载为何放大 IPC 尾延迟；某次 Integrity 请求固定发生两次 Binder 事务、Google Play 是否访问网络这类问题，则超出了它们的说明范围。排查设备上的异常时，用短期业务 request ID 把应用 trace、Play Integrity 错误码、网络记录和服务端 decode trace 串起来看；它是应用侧的关联线索，Play 组件的加密内部流量仍在应用视野之外，token 或 requestHash 原文也始终留在日志之外。
 
 
 ## 10. 检查清单
