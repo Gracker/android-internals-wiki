@@ -117,7 +117,7 @@ flowchart LR
 
 ### 事件来源与设备能力
 
-应用应同时查看 `InputDevice` 能力、事件来源、动作类型（action）、轴值（axis）和工具类型（tool type）；单凭设备名称猜输入类型，很容易猜错。
+区分这几类输入时，我们要同时看 `InputDevice` 能力、事件来源、动作类型（action）、轴值（axis）和工具类型（tool type）；单凭设备名称猜输入类型，很容易猜错。
 
 - `SOURCE_MOUSE` 属于 `SOURCE_CLASS_POINTER`，坐标对应显示空间中的指针位置；
 - `SOURCE_MOUSE_RELATIVE` 属于 `SOURCE_CLASS_TRACKBALL`，用于指针捕获（pointer capture）期间的相对移动；
@@ -158,7 +158,7 @@ flowchart LR
 普通鼠标由 `CursorInputMapper` 处理 `REL_X`、`REL_Y`、滚轮和按钮。未捕获时：
 
 1. 相对位移先经过指针速度调节（pointer velocity control）；
-2. 映射器先生成携带相对位移的 `NotifyMotionArgs`；普通未捕获鼠标的 cursor position 此时仍可为无效值；
+2. 映射器先生成携带相对位移的 `NotifyMotionArgs`，普通未捕获鼠标的 cursor position 此时仍可为无效值；
 3. 下游 `PointerChoreographer` 通过 `PointerController` 移动光标，补全屏幕 X/Y、cursor position 与目标 display ID，再继续转发 `SOURCE_MOUSE` 事件；
 4. 未按按钮时通常是 `ACTION_HOVER_MOVE`，按下期间是 `ACTION_MOVE`；
 5. 滚轮生成 `ACTION_SCROLL`，数值位于 `AXIS_VSCROLL` 和 `AXIS_HSCROLL`；
@@ -169,7 +169,7 @@ flowchart LR
 <!-- gracker-diagram: ch03-06-device-conversion-and-cursor -->
 ![鼠标 mapper 产出相对量，屏幕坐标由 PointerChoreographer 补全](../../assets/diagrams/ch03/ch03-06-device-conversion-and-cursor.png)
 
-图：键盘由 mapper 生成 KeyArgs；普通鼠标由 CursorInputMapper 处理相对移动与速度曲线；触控板先把多点硬件状态解释成光标或手势。PointerChoreographer 更新 PointerController 并补全普通指针的屏幕坐标、光标位置与 Display，再由下游分发器选择窗口。图省略其他透传或条件监听阶段。
+图：键盘由 mapper 生成 KeyArgs。普通鼠标由 CursorInputMapper 处理相对移动与速度曲线。触控板先把多点硬件状态解释成光标或手势。PointerChoreographer 更新 PointerController 并补全普通指针的屏幕坐标、光标位置与 Display，再由下游分发器选择窗口。图省略其他透传或条件监听阶段。
 
 ### 2.4 触控板：普通模式先解释手势
 
@@ -183,13 +183,13 @@ flowchart LR
   → NotifyMotionArgs
 ```
 
-普通模式下，单指移动会更新光标并报告 `SOURCE_MOUSE` 的悬停或移动事件；双指滚动可转成 `ACTION_SCROLL`；捏合和多指滑动带有相应的手势分类（classification），部分系统手势还会被系统消费。掌压过滤、轻触点击（tap-to-click）、自然滚动、右键区域和加速曲线，都在进入应用前参与了这层解释。
+普通模式下，单指移动会更新光标并报告 `SOURCE_MOUSE` 的悬停或移动事件。双指滚动可转成 `ACTION_SCROLL`。捏合和多指滑动带有相应的手势分类（classification），部分系统手势还会被系统消费。掌压过滤、轻触点击（tap-to-click）、自然滚动、右键区域和加速曲线，都在进入应用前参与了这层解释。
 
-所以应用收到一条触控板事件时，反推不出“硬件只报告了一个相对坐标”：底层可能有多个绝对触点，平台已经把它们解释成鼠标或手势语义。
+所以应用收到一条触控板事件时，我们反推不出“硬件只报告了一个相对坐标”：底层可能有多个绝对触点，平台已经把它们解释成鼠标或手势语义。
 
 ## 3. 指针捕获的适用场景与前提
 
-指针捕获适用于第一人称视角、远程桌面、三维编辑器这类需要持续相对移动的场景；普通表单、列表和桌面窗口不应主动捕获指针。
+指针捕获适用于第一人称视角、远程桌面、三维编辑器这类需要持续相对移动的场景；普通表单、列表和桌面窗口则保持指针自由移动。
 
 捕获有三个前提：
 
@@ -210,14 +210,14 @@ Android 17 为触控板明确了两种模式：
 | `POINTER_CAPTURE_MODE_RELATIVE` | `SOURCE_MOUSE_RELATIVE` | 继续识别移动、按钮和滚动，再按相对量报告 | 游戏视角、远程桌面 |
 | `POINTER_CAPTURE_MODE_ABSOLUTE` | `SOURCE_TOUCHPAD` | 跳过手势识别库，报告触控板坐标空间中的多点数据 | 自定义触控板手势、原始触点分析 |
 
-这组捕获模式由平台功能标志控制：无参数 `requestPointerCapture()` 只在 `pointerCaptureModes()` 与 `relativeCaptureModeByDefault()` 同时为真时才等价于相对模式，否则请求的是绝对模式。所以我们需要相对移动或原始多点触控板数据时，应显式传入对应模式，而不是依赖无参数默认值。
+这组捕获模式由平台功能标志控制：无参数 `requestPointerCapture()` 只在 `pointerCaptureModes()` 与 `relativeCaptureModeByDefault()` 同时为真时才等价于相对模式，否则请求的是绝对模式。所以我们需要相对移动或原始多点触控板数据时，应显式传入对应模式；无参数默认值落在哪一边，由平台标志决定。
 
 绝对模式还会提供 `AXIS_RELATIVE_X/Y`，不过 `getX(index)`、`getY(index)` 的坐标空间属于触控板表面，直接当屏幕坐标用会出错。
 
 <!-- gracker-diagram: ch03-06-pointer-capture-coordinate-spaces -->
 ![普通、相对捕获、绝对触控板捕获有不同坐标空间](../../assets/diagrams/ch03/ch03-06-pointer-capture-coordinate-spaces.png)
 
-图：普通模式以显示光标坐标进行窗口命中；相对捕获把移动交给有焦点窗口，鼠标隐藏光标并关闭加速，触控板仍可解释移动和滚动；触控板绝对模式跳过 gestures，报告表面空间的多点数据。API37 模式受平台 flag 控制，无参数默认也依赖 flag，具体需求应显式表达并处理捕获变化回调。
+图：普通模式以显示光标坐标进行窗口命中。相对捕获把移动交给有焦点窗口，鼠标隐藏光标并关闭加速，触控板仍可解释移动和滚动。触控板绝对模式跳过 gestures，报告表面空间的多点数据。API37 模式受平台 flag 控制，无参数默认也依赖 flag，具体需求应显式表达并处理捕获变化回调。
 
 以下代码在可以使用 API 37 指针捕获模式常量的项目中，用显式参数表达捕获意图：
 
@@ -239,9 +239,11 @@ override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
 
 ## 4. 键盘从系统策略到应用的路径
 
+键盘这一路和鼠标不同：目标由焦点决定，中间还夹着系统策略和输入法。一个按键从 `NotifyKeyArgs` 到应用窗口，中途要过系统策略、目标选择、按键重复、IME 和 Rust 键盘过滤器，我们按小节顺序一段段看。
+
 ### 4.1 系统策略与目标选择
 
-按键事件这一路，我们要盯住系统策略的介入点。`KeyboardInputMapper` 创建 `NotifyKeyArgs` 之后，`InputDispatcher::notifyKey()` 先调用系统输入策略（policy）的 `interceptKeyBeforeQueueing()`，`InputManagerService` 还会让 `KeyGestureController` 检查组合键；进入目标选择前，系统策略还可以通过 `interceptKeyBeforeDispatching()` 延迟或消费按键。
+先看系统策略在哪里介入。`KeyboardInputMapper` 创建 `NotifyKeyArgs` 之后，`InputDispatcher::notifyKey()` 先调用系统输入策略（policy）的 `interceptKeyBeforeQueueing()`，`InputManagerService` 还会让 `KeyGestureController` 检查组合键；进入目标选择前，系统策略还可以通过 `interceptKeyBeforeDispatching()` 延迟或消费按键。
 
 电源、音量、系统导航和系统快捷键可能在这里结束，应用没有“所有物理按键都能收到”的保证。
 
@@ -307,9 +309,9 @@ flowchart LR
 把 IME 描述成 View 未消费后的 Binder 兜底会颠倒执行顺序。Binder 是 Android 的跨进程调用机制；硬件键盘事件可以先交给 IME，软键盘输入又常通过 `InputConnection.commitText()`、`setComposingText()` 等编辑协议送入文本控件，不保证对应一串 `KeyEvent`。
 
 <!-- gracker-diagram: ch03-06-key-target-wait-and-ime -->
-![按键先按焦点选窗口，等待前序输入也有超时边界](../../assets/diagrams/ch03/ch03-06-key-target-wait-and-ime.png)
+![按键先按焦点选窗口，等待前序输入也有超时上限](../../assets/diagrams/ch03/ch03-06-key-target-wait-and-ime.png)
 
-图：系统策略可消费或延迟按键；未消费的按键按显式 Display ID 或 focused display 查找焦点窗口。为等待可能改变焦点的前序输入，分发器可按策略有限等待；超时后仍可继续发送。应用内通常先经过 pre-IME / IME，再到 post-IME View。软键盘编辑协议不必生成相同 KeyEvent 序列。
+图：系统策略可消费或延迟按键。未消费的按键按显式 Display ID 或 focused display 查找焦点窗口。为等待可能改变焦点的前序输入，分发器可按策略有限等待，超时后仍可继续发送。应用内通常先经过 pre-IME / IME，再到 post-IME View。软键盘编辑协议不必生成相同 KeyEvent 序列。
 
 应用快捷键应按语义消费并返回 `true`，只在 `ACTION_DOWN && repeatCount == 0` 执行一次性命令。系统快捷键、IME 组合和辅助功能仍有更高优先级。
 
@@ -328,9 +330,9 @@ InputReader
   → InputDispatcher
 ```
 
-`InputFilter` 是 C++ 包装层，内部的 Rust 链只处理键盘辅助功能；`notifyMotion()`、传感器、开关、振动器状态、设备重置和指针捕获变化都从包装层直接通知下一层，InputReader、PointerChoreographer、InputProcessor 和 InputDispatcher 仍由 C++ 实现。所以这只是键盘路径上的局部组件，称不上“InputFlinger 已用 Rust 重写”。
+这一段我们先看清 Rust 在链里的份量：`InputFilter` 是 C++ 包装层，内部的 Rust 链只处理键盘辅助功能。`notifyMotion()`、传感器、开关、振动器状态、设备重置和指针捕获变化都从包装层直接通知下一层，InputReader、PointerChoreographer、InputProcessor 和 InputDispatcher 仍由 C++ 实现。所以 Rust 只是键盘路径上的局部组件，“InputFlinger 已用 Rust 重写”这个说法站不住。
 
-C++ 与 Rust 之间是进程内的 AIDL 接口，外加负责建立 C++/Rust 调用入口的 `cxxbridge` 启动桥接代码。按键进入 `IInputFilter.notifyKey()`，过滤后经 `IInputFilterCallbacks.sendKeyEvent()` 回到 C++ 监听器。这些接口在同一个 InputFlinger 进程内调用，不会产生 Binder 跨进程事务；Slow Keys 延后接受的按键可由过滤线程的超时回调继续送入下游，不能据此推断全程同步或同线程执行。
+C++ 与 Rust 之间是进程内的 AIDL 接口，外加负责建立 C++/Rust 调用入口的 `cxxbridge` 启动桥接代码。按键进入 `IInputFilter.notifyKey()`，过滤后经 `IInputFilterCallbacks.sendKeyEvent()` 回到 C++ 监听器。这些接口在同一个 InputFlinger 进程内调用，不会产生 Binder 跨进程事务。Slow Keys 延后接受的按键可由过滤线程的超时回调继续送入下游，至于整条路径是否全程同步、是否同线程执行，单凭这一点还下不了结论。
 
 三种辅助功能分别是：粘滞键（Sticky Keys）让修饰键保持生效，慢速键（Slow Keys）要求按住达到阈值，防抖键（Bounce Keys）会忽略阈值内的重复按键。配置变化时，Rust 从 `BaseFilter` 开始依次包上 Sticky、Slow 和 Bounce，因此三者同时开启时的执行顺序为：
 
@@ -361,6 +363,8 @@ Rust 状态初始为关闭（disabled），安装任一过滤器后转为启用�
 
 ## 5. 鼠标悬停、滚轮与窗口命中
 
+鼠标这一路的目标通常由位置算出来，和键盘沿焦点路由不同。悬停响应慢的时候，我们先看窗口层怎么命中，再看 View 层怎么命中，最后看滚动的轴值。
+
 ### 5.1 指针目标来自位置
 
 键盘沿焦点路由，鼠标与触摸等指针事件通常按显示坐标命中输入窗口。`InputDispatcher` 维护每个显示设备的窗口信息，以及触摸和悬停状态：
@@ -389,7 +393,7 @@ ViewGroup：窗口局部坐标 → child View
 <!-- gracker-diagram: ch03-06-hover-two-hit-tests -->
 ![悬停要经历窗口命中和 View 命中，焦点不随每次移动改变](../../assets/diagrams/ch03/ch03-06-hover-two-hit-tests.png)
 
-图：InputDispatcher 根据显示位置和窗口拓扑选择输入窗口，并维护窗口级 HOVER_ENTER / EXIT。应用 ViewRootImpl 处理窗口局部坐标后，ViewGroup 再命中子 View、维护 View 级悬停与指针图标。移动光标不等于应用已及时响应，也不会自动改变键盘焦点。
+图：InputDispatcher 根据显示位置和窗口拓扑选择输入窗口，并维护窗口级 HOVER_ENTER / EXIT。应用 ViewRootImpl 处理窗口局部坐标后，ViewGroup 再命中子 View、维护 View 级悬停与指针图标。光标移动和应用已经及时响应是两回事，键盘焦点也不会因此自动改变。
 
 ### 5.3 滚动的轴值
 
@@ -399,9 +403,11 @@ ViewGroup：窗口局部坐标 → child View
 - `AXIS_HSCROLL`；
 - 必要时结合 `ViewConfiguration` 的水平、垂直滚动系数（scroll factor）转成 UI 距离。
 
-不同设备可能报告离散刻度或高分辨率连续量。业务逻辑宜累计浮点增量，在帧边界统一更新画面，避免先取整导致小量滚动丢失。
+不同设备可能报告离散刻度或高分辨率连续量。业务逻辑宜累计浮点增量，按帧统一更新画面，避免先取整导致小量滚动丢失。
 
 ## 6. 事件批处理、主线程积压与 ANR
+
+事件进入应用之后，我们要关心的是主线程接不接得住。连续的悬停、滚轮和按键重复会不断送来新事件，一条事件在主线程上做了昂贵工作，后面的就会排队。这一节先看批处理怎样保留采样历史，再看输入超时怎么算，最后是输入回调里适合做和该避开的工作。
 
 ### 6.1 事件批处理保留采样历史
 
@@ -424,15 +430,15 @@ fun consumeMotion(event: MotionEvent, sink: (Long, Float, Float) -> Unit) {
 
 循环按时间顺序消费历史样本和当前样本。若 UI 只需要最新光标位置，可以只保存末尾状态；绘图、手写或速度估算才需要完整历史。
 
-`ViewRootImpl` 还有一个类似的取舍：尚未处理的 `ACTION_DRAG_LOCATION` Handler 消息只保留最新一条。这个优化只针对拖放位置消息，不能推广到所有悬停或移动事件。
+`ViewRootImpl` 还有一个类似的取舍：尚未处理的 `ACTION_DRAG_LOCATION` Handler 消息只保留最新一条。这个优化只针对拖放位置消息；悬停或移动事件是否也只保留最新一条，单凭这一点判断不了。
 
 ### 6.2 输入超时与连接等待队列
 
 事件写入应用输入通道后，`InputDispatcher` 将对应 `DispatchEntry` 放入该连接的 `waitQueue`。应用通过 `finishInputEvent()` 回报处理完成后，条目才会移除。
 
-默认的输入分发超时为 5 秒，还会乘以硬件超时倍率；具体窗口可以提供自己的超时时间。对已经分发到连接的事件，分发器检查等待队列中是否有超时的未完成条目；这条连接超时规则没有给悬停事件单独豁免，“键盘固定 5 秒、悬停永不触发 ANR”这类规则并不存在。
+默认的输入分发超时为 5 秒，还会乘以硬件超时倍率，具体窗口可以提供自己的超时时间。对已经分发到连接的事件，分发器检查等待队列中是否有超时的未完成条目。这条连接超时规则没有给悬停事件单独豁免，“键盘固定 5 秒、悬停永不触发 ANR”这类规则并不存在。
 
-无焦点窗口还有独立的超时分支：有焦点应用、无焦点窗口，且有焦点型事件等待分发时开始计时。到期时若仍是同一焦点应用、窗口仍未获得焦点，也可能报告 ANR，即使事件尚未进入任何连接的等待队列。排查时先区分这两条路径，再检查窗口焦点、配置的超时和事件完成回报。
+无焦点窗口还有独立的超时分支：有焦点应用、无焦点窗口，且有焦点型事件等待分发时开始计时。到期时若仍是同一焦点应用、窗口仍未获得焦点，也可能报告 ANR，即使事件尚未进入任何连接的等待队列。排查时我们先区分这两条路径，再检查窗口焦点、配置的超时和事件完成回报。
 
 连续悬停、滚轮或按键重复的风险在于放大积压：
 
@@ -463,7 +469,7 @@ fun consumeMotion(event: MotionEvent, sink: (Long, Float, Float) -> Unit) {
 
 ## 7. 多窗口、多显示与焦点
 
-输入焦点在这里要拆成两个概念：
+到了多窗口、多显示器，键盘和鼠标选目标的规则要分开看。输入焦点在这里要拆成两个概念：
 
 - `FocusResolver` 记录各显示设备的焦点窗口令牌（focused window token）；
 - `mFocusedDisplayId` 为没有指定显示设备的焦点型事件提供目标显示设备。
@@ -479,7 +485,7 @@ fun consumeMotion(event: MotionEvent, sink: (Long, Float, Float) -> Unit) {
 
 应用窗口的焦点事件由 `onFocusChangedLocked()` 创建 `FocusEntry` 后分发，应与焦点显示设备切换时的策略通知分开观察。
 
-桌面模式的测试只覆盖“单显示器中两个 Activity”是远远不够的，至少还要加入：
+桌面模式下，我们的测试只覆盖“单显示器中两个 Activity”是远远不够的，至少还要加入：
 
 - 内屏与外屏之间移动鼠标；
 - 外屏窗口持有键盘焦点；
@@ -506,7 +512,7 @@ flowchart LR
     J --> B
 ```
 
-拖放输入通道接收拖动指针；目标窗口可经普通 InputChannel 收到位置与离开消息，再由 ViewRootImpl 转成 `ACTION_DRAG_LOCATION` / `ACTION_DRAG_EXITED`。最终携带 `ClipData` 的 `ACTION_DROP` 则由 WMS 经 `IWindow.dispatchDragEvent()` Binder 回调发送，不能把它也归入输入套接字的数据面。
+拖放输入通道接收拖动指针。目标窗口可经普通 InputChannel 收到位置与离开消息，再由 ViewRootImpl 转成 `ACTION_DRAG_LOCATION` / `ACTION_DRAG_EXITED`。最终携带 `ClipData` 的 `ACTION_DROP` 则由 WMS 经 `IWindow.dispatchDragEvent()` Binder 回调发送，和输入套接字的数据面是两回事。
 
 ### 8.1 移动阶段
 
@@ -530,7 +536,7 @@ WMS 对放下结果另有 5 秒等待。这个计时属于拖放状态机，与�
 <!-- gracker-diagram: ch03-06-drag-position-versus-drop-data -->
 ![拖动位置走输入消息，最终 DROP 与数据走 WMS Binder](../../assets/diagrams/ch03/ch03-06-drag-position-versus-drop-data.png)
 
-图：WMS 建立 DragState、拖影与专用拖放通道；InputDispatcher 在拖动时按坐标找目标。普通目标窗口的 DRAG 位置 / 离开消息可经 InputChannel 到 ViewRootImpl；抬起时则先报告 WMS，再由 IWindow Binder 发送携带 ClipData 的 ACTION_DROP。目标 reportDropResult 后结束，URI 大数据应按权限异步读取。
+图：WMS 建立 DragState、拖影与专用拖放通道。InputDispatcher 在拖动时按坐标找目标。普通目标窗口的 DRAG 位置 / 离开消息可经 InputChannel 到 ViewRootImpl。抬起时则先报告 WMS，再由 IWindow Binder 发送携带 ClipData 的 ACTION_DROP。目标 reportDropResult 后结束，URI 大数据应按权限异步读取。
 
 ### 8.3 ClipData 与大数据
 
@@ -546,7 +552,7 @@ WMS 对放下结果另有 5 秒等待。这个计时属于拖放状态机，与�
 
 ## 9. View 与 Compose 的优化边界
 
-平台源码覆盖的是事件到应用窗口这一段路径。Jetpack Compose 属于 AndroidX，版本节奏独立于 `android-17.0.0_r1`；分析其指针输入节点、协程或 `Modifier` 行为时，应同时固定 Compose 版本。
+平台源码覆盖的是事件到应用窗口这一段路径。Jetpack Compose 属于 AndroidX，版本节奏独立于 `android-17.0.0_r1`；分析其指针输入节点、协程或 `Modifier` 行为时，我们应同时固定 Compose 版本。
 
 ### View 系统
 
@@ -560,7 +566,7 @@ WMS 对放下结果另有 5 秒等待。这个计时属于拖放状态机，与�
 
 - 使用 `onPreviewKeyEvent`、`onKeyEvent` 或明确的快捷键层级表达消费顺序；
 - `pointerInput` 的参数键（key）改变会重启其处理协程，应避免把每次重组都变化的对象作为键；
-- 高频指针处理器只更新轻量状态，重计算放到可控的状态或帧边界；
+- 高频指针处理器只更新轻量状态，重计算留到可控的状态或按帧执行；
 - `Modifier` 顺序会影响命中、消费和语义，性能测试时保留可复现的 `Modifier` 链；
 - 遇到指针性能问题时，同时记录 Compose 版本、编译器版本和平台版本，避免把 AndroidX 行为误归因于 Android Framework。
 
@@ -636,7 +642,7 @@ private fun inputAgeMs(event: InputEvent): Long {
 }
 ```
 
-`eventTime` 与 `uptimeMillis()` 使用同一时间基准。这个值里混着回调前的等待，单靠它分不出驱动、InputReader、InputDispatcher 和主线程队列各占多少；要下分段结论，还得结合 Perfetto。
+`eventTime` 与 `uptimeMillis()` 使用同一时间基准。这个值里混着回调前的等待，单靠它分不出驱动、InputReader、InputDispatcher 和主线程队列各占多少；要下分段结论，我们还得结合 Perfetto。
 
 ## 11. 审查清单
 
@@ -679,7 +685,7 @@ private fun inputAgeMs(event: InputEvent): Long {
 - 核心 Java 路径：`frameworks/base/core/java/android/view`
 - 窗口拖放路径：`frameworks/base/services/core/java/com/android/server/wm`
 
-Android 17 需要特别记住的变化是触控板指针捕获模式：源码提供相对与绝对两种模式；在平台启用相对默认时，无参数捕获会继续识别移动与滚动，显式请求绝对模式才会把原始多点触控板数据作为 `SOURCE_TOUCHPAD` 交给应用。设备厂商仍可调整输入配置、手势属性、超时倍率和窗口策略，所有固定数值都应在目标设备上通过诊断输出与跟踪结果复核。
+Android 17 需要特别记住的变化是触控板指针捕获模式：源码提供相对与绝对两种模式。在平台启用相对默认时，无参数捕获会继续识别移动与滚动，显式请求绝对模式才会把原始多点触控板数据作为 `SOURCE_TOUCHPAD` 交给应用。设备厂商仍可调整输入配置、手势属性、超时倍率和窗口策略，所有固定数值都应在目标设备上通过诊断输出与跟踪结果复核。
 
 ## 参考资料
 
