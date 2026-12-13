@@ -150,7 +150,7 @@ consolidated_from:
 
 RenderThread 是 HWUI 在应用进程里的共享渲染线程。软件 Canvas、`SurfaceView` 自建 Producer、游戏引擎直接使用 EGL/Vulkan 这三类路径的线程与 buffer 所有权结构都不一样，所以本文结论只覆盖标准路径。
 
-后文会反复用到几个名字。RenderNode 保存一个渲染节点的属性和绘制记录；它里面的 DisplayList 是可回放的绘制命令列表，由 RecordingCanvas 录制出来；CanvasContext 则管理一条窗口渲染上下文。buffer 与 transaction 的协调靠另外两个概念：BLAST 把窗口 buffer 和 SurfaceControl transaction（对 Layer 属性或 buffer 的一组更新） 的更新打包协调；fence 则标记异步读写何时完成。
+后文会反复用到几个名字。RenderNode 保存一个渲染节点的属性和绘制记录。它里面的 DisplayList 是可回放的绘制命令列表，由 RecordingCanvas 录制出来。CanvasContext 则管理一条窗口渲染上下文。buffer 与 transaction 的协调靠另外两个概念：BLAST 把窗口 buffer 和 SurfaceControl transaction（对 Layer 属性或 buffer 的一组更新）的更新打包协调。fence 则标记异步读写何时完成。
 
 标准路径的线程分工见下图：
 
@@ -168,7 +168,7 @@ flowchart LR
     P -. "满足提前解锁条件" .-> U
 ```
 
-图里的虚线是条件分支：RenderThread 完成同步后，UI 线程有时可以先返回；纹理缓存空间不足时，UI 线程会继续等到本帧 draw 或 skip（跳过绘制） 处理结束。`queueBuffer()` 只是 Producer 的提交点，往后还有 SurfaceFlinger latch（选中并取得 buffer）和显示设备呈现两个阶段。
+图里的虚线是条件分支：RenderThread 完成同步后，UI 线程有时可以先返回；纹理缓存空间不足时，UI 线程会继续等到本帧 draw 或 skip（跳过绘制）处理结束。`queueBuffer()` 只是 Producer 的提交点，往后还有 SurfaceFlinger latch（选中并取得 buffer）和显示设备呈现两个阶段。
 
 ### 四类执行者各自负责什么
 
@@ -190,14 +190,14 @@ MainThread 与 RenderThread 能并行，靠的是相邻帧重叠：RenderThread 
 UI 线程拿到这一帧后，`ViewRootImpl.performTraversals()` 根据本帧状态决定是否执行 measure 和 layout：
 
 - measure 自顶向下传播 `MeasureSpec`，再自底向上返回测量结果；
-- layout 确定 View 的边界；
+- layout 确定 View 的位置和尺寸；
 - 是否重复执行，取决于布局请求、尺寸变化、窗口属性、Insets（系统栏、输入法占位）等条件。
 
 层级更深，遍历工作通常越多；measure 次数和层数之间，倒没有“每多一层必然翻倍”的固定关系。我们要结合 Trace 与代码确认的，是自定义 `onMeasure()`、多轮 `requestLayout()`、权重测量和父子约束反复变化这几种情况。
 
 #### 硬件加速路径中的绘制以记录为主
 
-每个 View 都持有一个 `RenderNode`。View 需要更新显示列表时，`updateDisplayListIfDirty()` 先向 RenderNode 申请一个 `RecordingCanvas`，把 View 的绘制逻辑跑一遍，再结束这次录制。下面的结构摘录保留了关键判断，省略异常处理、overlay（额外叠加内容） 和辅助绘制分支：
+每个 View 都持有一个 `RenderNode`。View 需要更新显示列表时，`updateDisplayListIfDirty()` 先向 RenderNode 申请一个 `RecordingCanvas`，把 View 的绘制逻辑跑一遍，再结束这次录制。下面的结构摘录保留了关键判断，省略异常处理、overlay（额外叠加内容）和辅助绘制分支：
 
 ```java
 // frameworks/base/core/java/android/view/View.java
@@ -292,9 +292,9 @@ RenderThread 执行 `DrawFrameTask::run()`，先创建 `TreeInfo`（记录本轮
 3. 解除上一轮图片固定状态，应用延迟的 layer 更新。
 4. 调用 `CanvasContext::prepareTree()`，把 UI 侧变化同步进 RenderThread 使用的 RenderNode 树，并准备动画和资源。
 5. 根据 Surface、stop 状态、可绘制内容、buffer 预留结果等设置 skip reason（本帧跳过绘制的原因）。
-6. 汇总 `UIRedrawRequired`（需要 UI 重新绘制）、`FrameDropped`（本帧被放弃） 等同步结果。
+6. 汇总 `UIRedrawRequired`（需要 UI 重新绘制）、`FrameDropped`（本帧被放弃）等同步结果。
 
-`CanvasContext::prepareTree()` 做的还不止这些：导入 UI 侧 `FrameInfo`、标记 SyncStart、执行动画上下文、遍历 RenderNode、释放未使用的预取 layer，并通过 `mNativeSurface->reserveNext()` 尝试预留下一块窗口 buffer。预留失败时，本帧可能被标成 `NoBuffer` 并跳过。也就是说，buffer backpressure（Consumer 尚未释放可复用缓冲区，导致 Producer 等待） 可能比我们想象中出现得更早：draw 还没开始，这条线索就已经进入本帧了。
+`CanvasContext::prepareTree()` 做的还不止这些：导入 UI 侧 `FrameInfo`、标记 SyncStart、执行动画上下文、遍历 RenderNode、释放未使用的预取 layer，并通过 `mNativeSurface->reserveNext()` 尝试预留下一块窗口 buffer。预留失败时，本帧可能被标成 `NoBuffer` 并跳过。也就是说，buffer backpressure（Consumer 尚未释放可复用缓冲区，导致 Producer 等待）可能比我们想象中出现得更早：draw 还没开始，这条线索就已经进入本帧了。
 
 #### UI 解锁存在早、晚两条路径
 
@@ -326,7 +326,7 @@ if (!canUnblockUiThread) {
 
 `syncFrameState()` 最终返回 `info.prepareTextures`。这个名字容易被误解成“是否准备纹理”；在这个解锁判断里，源码注释给的解释是：值为 `false` 表示纹理缓存空间已经用尽。返回 `true` 时，UI 可以在 RenderThread 进入 `CanvasContext::draw()` 前继续执行；返回 `false` 时，解锁推迟到 draw 或 skip 处理之后。
 
-“SyncFrameState 栅栏”描述的是 UI → RenderThread 的同步等待关系：它既没有固定时长，也没有固定解锁位置的 GPU fence，协调两个线程的是条件变量。Linux 的 `sync_file`（把图形同步 fence 暴露为文件描述符的框架） 框架则是另一回事，实现和参与者都不同。
+“SyncFrameState 栅栏”描述的是 UI → RenderThread 的同步等待关系：它既没有固定时长，也没有固定解锁位置的 GPU fence，协调两个线程的是条件变量。Linux 的 `sync_file`（把图形同步 fence 暴露为文件描述符的框架）则是另一回事，实现和参与者都不同。
 
 <!-- gracker-diagram: ch02-04-ui-unblock-branches -->
 ![UI 等待结束点由 prepareTextures 分支决定](../../assets/diagrams/ch02/ch02-04-ui-unblock-branches.png)
@@ -374,7 +374,7 @@ void CanvasContext::draw(bool solelyTextureViewUpdates) {
 }
 ```
 
-`getFrame()` 从当前渲染后端取得目标 frame；`draw()` 处理脏区（本帧相对上一帧发生变化的区域）、RenderNode 和 layer 更新；`swapBuffers()` 把结果交给 NativeWindow（图形 Producer 操作 Surface 的原生接口）/BufferQueue 路径。CPU 方法返回时，GPU 仍可能继续执行已提交的图形工作。
+`getFrame()` 从当前渲染后端取得目标 frame。`draw()` 处理脏区（本帧相对上一帧发生变化的区域）、RenderNode 和 layer 更新。`swapBuffers()` 把结果交给 NativeWindow（图形 Producer 操作 Surface 的原生接口）/BufferQueue 路径。CPU 方法返回时，GPU 仍可能继续执行已提交的图形工作。
 
 这里还有一个容易混淆的同名概念：`CanvasContext::waitOnFences()` 等待的是 `mFrameFences` 中的 `std::future<void>`。这些 future 是异步任务的完成凭据，由 HWUI 的共享工作线程池 `CommonPool::async()` 创建，用来保证相关任务在本帧结束前完成。方法名里虽有 `Fences`，等待对象却是 std::future，跟 `sync_file` 图形 fence、“等待 SurfaceFlinger release fence”都对不上号。GraphicBuffer 的 Producer/Consumer fence 由 NativeWindow、BufferQueue、BLAST 和 SurfaceFlinger 路径携带，排查时按来源区分。
 
@@ -431,10 +431,10 @@ Consumer / BLAST / SurfaceFlinger
 这个值很容易被读成“每个 Surface 固定三块 buffer”，但设备、Surface 和时刻不同时，块数未必都是三块。Producer 能否继续 dequeue，我们还要结合下面这些条件：
 
 - max dequeued 与 max acquired 配置；
-- async / non-blocking（异步/不等待） 模式；
+- async / non-blocking（异步/不等待）模式；
 - slot 当前处于 `FREE`、`DEQUEUED`、`QUEUED` 还是 `ACQUIRED`；
 - release fence 是否已经 signal（变为完成状态）；
-- BLAST 是否还有 pending release（尚未处理完的 buffer 释放回调）——尚未处理完的 buffer 释放回调；
+- BLAST 是否还有 pending release（尚未处理完的 buffer 释放回调）；
 - Surface 生命周期、尺寸变化与重新分配。
 
 所以看到长 `dequeueBuffer` 或 `reserveNext`，我们先把 slot 状态、fence、BLAST transaction 和 SurfaceFlinger latch 放到同一条时间轴上检查；只写一句“缓冲区全被占用”，队列上限和 slot 状态就都被略过了。
@@ -455,7 +455,7 @@ Consumer / BLAST / SurfaceFlinger
 
 #### `Bitmap.Config.HARDWARE`
 
-Android 8.0 引入 `Bitmap.Config.HARDWARE`。官方文档对它的描述是：像素只存储在图形内存（graphic memory）、不可变、适合只绘制的用途。它可以减少普通 mutable Bitmap（允许修改像素的位图） 的重复上传机会；GraphicBuffer 导入、资源绑定、同步和内存占用的成本仍在，软件 Canvas 的访问也仍受限制。
+Android 8.0 引入 `Bitmap.Config.HARDWARE`。官方文档对它的描述是：像素只存储在图形内存（graphic memory）、不可变、适合只绘制的用途。它可以减少普通 mutable Bitmap（允许修改像素的位图）的重复上传机会；GraphicBuffer 导入、资源绑定、同步和内存占用的成本仍在，软件 Canvas 的访问也仍受限制。
 
 选择 HARDWARE Bitmap 前，先确认后续是否需要读写像素、软件绘制、序列化或兼容旧 API；把它当成“零上传、零首帧成本”的开关，只会带来新的误判。
 
@@ -512,7 +512,7 @@ Perfetto 中可把 UI 的 animation 回调、traversal 与 RT 的 `prepareAndDra
 
 trace 里出现 hint session 更新时，我们紧接着要问的是频率有没有跟上来。先看 ADPF（Android Dynamic Performance Framework）是什么：它让应用或系统组件向平台提供性能目标与实际工作时长。`CanvasContext.cpp` 通过 `HintSessionWrapper` 更新目标工作时长并上报帧的实际工作时长，这条 HWUI hint session（持续提交性能提示的会话）路径在 AOSP Android 14 源码中已经能看到。Android 16 增加的 CPU/GPU headroom API 则用于查询距离性能上限还有多少余量，我们把它和 hint session 当作两套 API 分别看。
 
-ADPF 是系统调度与电源策略的提示输入：收到提示后，系统仍会综合温控、功耗、并发负载和设备策略。所以看到 hint session 更新，我们先核对频率与 idle（CPU 空闲状态） counter（频率与空闲状态轨道） 轨道、线程运行位置、GPU 工作和帧结果；CPU/GPU 频率有没有提升、帧是否按时，由这些数据回答。
+ADPF 是系统调度与电源策略的提示输入：收到提示后，系统仍会综合温控、功耗、并发负载和设备策略。所以看到 hint session 更新，我们先核对频率与 idle（CPU 空闲状态） counter（频率与空闲状态轨道）、线程运行位置、GPU 工作和帧结果；CPU/GPU 频率有没有提升、帧是否按时，由这些数据回答。
 
 ### Perfetto：沿同一个 VSync ID 找证据
 
@@ -520,9 +520,9 @@ ADPF 是系统调度与电源策略的提示输入：收到提示后，系统仍
 
 #### 第一步：从 FrameTimeline 选择问题帧
 
-第一步从 Android 12+ 的 FrameTimeline 选问题帧：它提供 App `SurfaceFrame` 与系统 `DisplayFrame` 的 expected/actual 时间线，expected 是系统计划的呈现窗口，actual 是实际执行与呈现结果。选中一帧后，我们记下 VSync ID、deadline、jank type（异常原因分类）和关联 layer。高刷新率、可变刷新率和调度 offset（相对目标 VSync 的时间偏移） 都会改变可用预算，所以 16.67 ms 这个数别当成所有设备的固定阈值。
+第一步从 Android 12+ 的 FrameTimeline 选问题帧：它提供 App `SurfaceFrame` 与系统 `DisplayFrame` 的 expected/actual 时间线，expected 是系统计划的呈现窗口，actual 是实际执行与呈现结果。选中一帧后，我们记下 VSync ID、deadline、jank type（异常原因分类）和关联 layer。高刷新率、可变刷新率和调度 offset（相对目标 VSync 的时间偏移）都会改变可用预算，所以 16.67 ms 这个数别当成所有设备的固定阈值。
 
-App actual timeline 的结束点还会把 GPU completion（完成时间）、buffer post（提交时间） 这些阶段算进去，所以它比单看 UI `doFrame` 更接近窗口帧结果；至于显示那一端，仍要结合 display/present 的数据。
+App actual timeline 的结束点还会把 GPU completion（完成时间）、buffer post（提交时间）这些阶段算进去，所以它比单看 UI `doFrame` 更接近窗口帧结果；至于显示那一端，仍要结合 display/present 的数据。
 
 #### 第二步：检查 UI 线程
 
@@ -534,7 +534,7 @@ UI 侧我们通常关注这些 slice：
 - `Record View#draw()` 或相关 DisplayList 记录 slice；
 - `syncAndDrawFrame()` / `postAndWait()` 等待区间。
 
-slice 名可能因 `user`（量产）/`userdebug`（保留更多调试能力） build、trace category（采集类别） 和厂商插桩而不同。颜色只代表 UI 展示规则，根因要另找依据。
+slice 名可能因 `user`（量产）/`userdebug`（保留更多调试能力） build、trace category（采集类别）和厂商插桩而不同。颜色只代表 UI 展示规则，根因要另找依据。
 
 #### 第三步：检查 RenderThread
 
@@ -545,7 +545,7 @@ UI 线程看完，我们再到同一 VSync ID 附近的 RenderThread 上查看�
 - 资源上传、layer 更新、skip reason；
 - `reserveNext` / `dequeueBuffer`；
 - pipeline draw（当前图形后端执行绘制）、swap、`queueBuffer`；
-- RenderThread 是否 runnable（已经可运行） 却长时间拿不到 CPU。
+- RenderThread 是否 runnable（已经可运行）却长时间拿不到 CPU。
 
 UI 线程上看到的只是等待，`syncFrameState` 的工作本身运行在 RenderThread。把两条 track 叠在一起，我们才能分清“本帧同步慢”和“RenderThread 前方还有旧工作”。
 
@@ -607,36 +607,36 @@ ORDER BY s.ts;
 
 #### 主线程过重：RenderThread 得到的时间窗口变窄
 
-复杂布局、自定义绘制、同步 I/O、锁竞争或运行队列等待，都可能让 UI 线程错过提交时间。排查时先分清线程状态——运行、RUNNABLE、SLEEPING 还是 BLOCKED——再定位 Java/Kotlin/native 调用栈。一个很长的 `traversal` 回调区间还要继续拆成 measure、layout、record 和 `syncAndDrawFrame`，只按总时长优化 View 数量往往没抓到重点。
+复杂布局、自定义绘制、同步 I/O、锁竞争或运行队列等待，都可能让 UI 线程错过提交时间。排查时我们先分清线程状态——运行、RUNNABLE、SLEEPING 还是 BLOCKED——再定位 Java/Kotlin/native 调用栈。一个很长的 `traversal` 回调区间还要继续拆成 measure、layout、record 和 `syncAndDrawFrame`，只按总时长优化 View 数量往往没抓到重点。
 
 改动也要和 trace 上看到的问题对得上：
 
 - measure/layout 慢：检查多轮测量、布局请求来源和约束变化；
 - DisplayList 记录慢：检查自定义绘制循环、文本、Path、阴影和无效区域；
-- runnable delay 长：检查 CPU 竞争、线程优先级、cgroup（Linux 资源控制组） 与调度；
+- runnable delay 长：检查 CPU 竞争、线程优先级、cgroup（Linux 资源控制组）与调度；
 - 阻塞调用长：检查锁持有者、Binder、I/O 或同步任务。
 
 #### RenderThread 同步或资源准备慢
 
 大量 RenderNode 状态变化、layer 更新、首次资源准备和纹理缓存压力都可能拉长 `syncFrameState`。DisplayList 命令数量通常没有稳定的公开逐 View counter，我们先用 trace 找到重录和上传发生的帧，再通过局部埋点、逐步禁用一半页面区域或可复现实验缩小到具体 View。
 
-hardware layer（把 View 内容缓存为可复用纹理的硬件层） 适合内容稳定、又要反复做几何变换的区域；代价是纹理内存和更新成本，内容频繁变化时可能适得其反。优化前后应比较同场景的 record、upload、RT/GPU 和内存数据。
+hardware layer（把 View 内容缓存为可复用纹理的硬件层）适合内容稳定、又要反复做几何变换的区域；代价是纹理内存和更新成本，内容频繁变化时可能适得其反。优化前后应比较同场景的 record、upload、RT/GPU 和内存数据。
 
 #### GPU 过载
 
-连续高 overdraw、复杂 fragment shader（逐像素运行的着色器）、大面积模糊/阴影、高分辨率纹理和频繁离屏渲染都会增加 GPU 工作。判断 GPU 过载，至少要有一项直接的 GPU 数据——GPU queue slice、设备与版本支持时的 `GPU_DURATION`（设备与版本支持时）、vendor counter 或 completion fence——再用 App/SF FrameTimeline 确认帧结果。
+连续高 overdraw、复杂 fragment shader（逐像素运行的着色器）、大面积模糊/阴影、高分辨率纹理和频繁离屏渲染都会增加 GPU 工作。我们判断 GPU 过载时，至少要有一项直接的 GPU 数据——GPU queue slice、`GPU_DURATION`（设备与版本支持时）、vendor counter 或 completion fence——再用 App/SF FrameTimeline 确认帧结果。
 
-“GPU utilization（利用率） 接近 100%”也要结合频率与采样周期解读：低频运行时的高利用率和满频饱和含义不同；某些 counter 还混合 App、SurfaceFlinger 和其他进程工作。优化时保持刷新率、分辨率、场景、温度和固件一致。
+“GPU utilization（利用率）接近 100%”也要结合频率与采样周期解读：低频运行时的高利用率和满频饱和含义不同；某些 counter 还混合 App、SurfaceFlinger 和其他进程工作。优化时保持刷新率、分辨率、场景、温度和固件一致。
 
 #### buffer 反压
 
 Producer 提交过快、Consumer/SF 处理变慢、acquire fence 迟到、release 回调积压或队列上限变化，都可能让可 dequeue slot 减少。`dequeueBuffer` 变短只说明等待减少，队列深度是否扩大还要另找依据。
 
-系统还有 buffer stuffing（Producer 持续提交，导致多个 buffer 排队等待） 的检测与恢复逻辑。遇到 `Buffer stuffing recovery`、`swap chain stuffed`、`buffer stuffed` 或 `Negative offset` 等 slice 时，结合后续 queued count（排队数量）、dequeue wait 和 FrameTimeline，判断系统是在主动控制排队延迟，还是 CPU/GPU 吞吐不足。
+系统还有 buffer stuffing（Producer 持续提交，导致多个 buffer 排队等待）的检测与恢复逻辑。遇到 `Buffer stuffing recovery`、`swap chain stuffed`、`buffer stuffed` 或 `Negative offset` 等 slice 时，我们结合后续 queued count（排队数量）、dequeue wait 和 FrameTimeline，判断系统是在主动控制排队延迟，还是 CPU/GPU 吞吐不足。
 
 ### 多窗口：共享关系要按进程划分
 
-我们把多窗口问题按进程分开看。同一进程的多个 HWUI 窗口共享 `RenderThread::getInstance()`，常常也使用同一主线程；但 UI 线程归属取决于各自 `ViewRootImpl` 的 Looper。RenderThread WorkQueue（顺序执行渲染任务的工作队列） 是共享的，一个窗口的长同步、资源上传或 draw，可能把排在队列后方的另一个窗口一起推迟。
+我们把多窗口问题按进程分开看。同一进程的多个 HWUI 窗口共享 `RenderThread::getInstance()`，常常也使用同一主线程；但 UI 线程归属取决于各自 `ViewRootImpl` 的 Looper。RenderThread WorkQueue（顺序执行渲染任务的工作队列）是共享的，一个窗口的长同步、资源上传或 draw，可能把排在队列后方的另一个窗口一起推迟。
 
 来自不同进程的分屏应用拥有各自的 UI 线程和 RenderThread，但系统 GPU、SurfaceFlinger、HWC、内存带宽和显示 deadline 仍是共用的，所以两边 App 都按时 `queueBuffer()`，仍可能在合成或显示阶段相互影响。
 
@@ -654,11 +654,13 @@ kernel 侧的调度依据可从以下文件核对：
 - `kernel/sched/core.c`：唤醒、调度核心与任务状态转换；
 - `kernel/sched/fair.c`：普通任务的 fair 调度类及 EEVDF（Earliest Eligible Virtual Deadline First，优先选择已满足资格且虚拟截止时间最早的任务）运行队列逻辑。
 
-UI 线程或 RenderThread 长时间处于 runnable 时，可结合 `sched_wakeup`、`sched_switch`、CPU 频率、idle、优先级和 cgroup 判断调度延迟。线程在睡眠（SLEEPING）或等待锁/fence 时，调整 scheduler（调度器） 参数通常帮不上忙，瓶颈在上游依赖。
+UI 线程或 RenderThread 长时间处于 runnable 时，我们可结合 `sched_wakeup`、`sched_switch`、CPU 频率、idle、优先级和 cgroup 判断调度延迟。线程在睡眠（SLEEPING）或等待锁/fence 时，调整 scheduler（调度器）参数通常帮不上忙，瓶颈在上游依赖。
 
 GPU 与 display fence 的等待点还涉及 `dma_fence`（内核表示异步硬件任务完成关系的对象）、`sync_file` 框架和厂商 GPU、DRM/display 驱动。AOSP framework 的 `syncAndDrawFrame()` 条件变量、CommonPool 的 `std::future` 与 GraphicBuffer acquire/release fence 属于不同层次。前两者是用户态任务协调；图形 fence 的信号来源和驱动路径要结合设备实现来看，已经超出 `kernel/sched` 两个文件的范围。详细 fence 生命周期见 [2.8 BufferQueue、Gralloc 与 Sync Fence](08-bufferqueue-gralloc-sync-fence.md)。
 
 ### 版本演进：历史变化与当前实现
+
+下表按版本列出已核对的变化，以及每项变化对分析方法的影响。
 
 | 版本 | 已核对的变化 | 对分析方法的影响 |
 |:---|:---|:---|
@@ -703,6 +705,8 @@ buffer 数由 NativeWindow 的最小不可 dequeue 数量和其他队列配置�
 
 ### 源码锚点速查
 
+要验证前文某条结论时，我们按下表回查对应的源码位置。
+
 | 需要验证的结论 | Android 17 源码锚点 |
 |:---|:---|
 | View 何时重录/复用 DisplayList | `core/java/android/view/View.java`：`updateDisplayListIfDirty()` |
@@ -722,7 +726,7 @@ buffer 数由 NativeWindow 的最小不可 dequeue 数量和其他队列配置�
 
 ### 主线程与 RenderThread 的分工
 
-MainThread 负责计算 View 层级并记录 RenderNode DisplayList；RenderThread 同步渲染树、准备资源、驱动 HWUI/Skia 后端并提交窗口 buffer；GPU、SurfaceFlinger 和 HWC 继续完成异步执行、latch、合成与显示。线程拆分让相邻帧可以重叠，两者之间的同步与反压也仍然存在。
+MainThread 负责计算 View 层级并记录 RenderNode DisplayList。RenderThread 同步渲染树、准备资源、驱动 HWUI/Skia 后端并提交窗口 buffer。GPU、SurfaceFlinger 和 HWC 继续完成异步执行、latch、合成与显示。线程拆分让相邻帧可以重叠，两者之间的同步与反压也仍然存在。
 
 分析卡顿时，我们按下面的顺序找数据：
 
@@ -749,7 +753,7 @@ MainThread 负责计算 View 层级并记录 RenderNode DisplayList；RenderThre
 | `TextureLayer` / `TextureView` 输入层 | 应用进程，HWUI 消费外部 SurfaceTexture | 输入端有独立 BufferQueue，但最终采样进宿主窗口 | 通常只能看到最终宿主 App Window |
 | SurfaceFlinger Layer | 系统合成层，来自 SurfaceControl | 通常携带独立 buffer/transaction 状态 | 是 |
 
-我们先把本文反复出现的四个对象约定清楚：HWUI 是 Android 渲染 View 的硬件加速管线；`RenderNode` 保存一个 View 子树的绘制指令与合成属性；`DisplayList` 是其中可重放的绘制指令列表；layer surface 或 render target 是 GPU 接收绘制结果的目标图像。这里讨论第一种 Layer：HWUI 为某个 View/RenderNode 子树创建中间渲染结果，后续将它作为一个整体参与 App Window 绘制。这种 Layer 不会为 View 创建新的窗口，也不会给 HWC 增加一个可独立分配 overlay plane（显示控制器硬件叠加通道） 的 Layer。
+我们先把本文反复出现的四个对象约定清楚。HWUI 是 Android 渲染 View 的硬件加速管线。`RenderNode` 保存一个 View 子树的绘制指令与合成属性。`DisplayList` 是其中可重放的绘制指令列表。layer surface 或 render target 是 GPU 接收绘制结果的目标图像。这里讨论第一种 Layer：HWUI 为某个 View/RenderNode 子树创建中间渲染结果，后续将它作为一个整体参与 App Window 绘制。这种 Layer 不会为 View 创建新的窗口，也不会给 HWC 增加一个可独立分配 overlay plane（显示控制器硬件叠加通道）的 Layer。
 
 整体关系如下：
 
@@ -821,9 +825,11 @@ public void setLayerType(@LayerType int layerType, @Nullable Paint paint) {
 }
 ```
 
-动画已经开始后才切到 HARDWARE，建层成本可能落在首个动画帧。若确有收益，可在动画前预建，或使用 `ViewPropertyAnimator.withLayer()`，让框架在动画开始前的 setup action（准备动作） 里建层，并在结束后恢复原类型。
+动画已经开始后才切到 HARDWARE，建层成本可能落在首个动画帧。若确有收益，可在动画前预建，或使用 `ViewPropertyAnimator.withLayer()`，让框架在动画开始前的 setup action（准备动作）里建层，并在结束后恢复原类型。
 
 #### 三种 LayerType
+
+下表列出各 LayerType 的行为和适用范围。
 
 | LayerType | Android 17 行为 | 适用边界 |
 |:---|:---|:---|
@@ -905,7 +911,14 @@ LayerType effectiveLayerType() const {
 }
 ```
 
-摘录中的字段名做了类成员前缀压缩，条件与源码一致。自动升层覆盖四类情况：一是 functor（由外部渲染组件交给 HWUI 执行的绘制回调） 需要隔离；二是设置了 `ImageFilter` 图像滤镜；三是需要 `StretchEffect` 拉伸效果；四是非零半透明 alpha 与 overlapping rendering（子树中的绘制内容彼此重叠）同时成立。尺寸超过最大纹理限制时，这条 RenderLayer 路径就走不通了。
+摘录中的字段名做了类成员前缀压缩，条件与源码一致。自动升层覆盖四类情况：
+
+- functor（由外部渲染组件交给 HWUI 执行的绘制回调）需要隔离；
+- 设置了 `ImageFilter` 图像滤镜；
+- 需要 `StretchEffect` 拉伸效果；
+- 非零半透明 alpha 与 overlapping rendering（子树中的绘制内容彼此重叠）同时成立。
+
+尺寸超过最大纹理限制时，这条 RenderLayer 路径就走不通了。
 
 <!-- gracker-diagram: ch02-04-auto-layer-conditions -->
 ![自动升层由语义条件触发](../../assets/diagrams/ch02/ch02-04-auto-layer-conditions.png)
@@ -926,7 +939,7 @@ LayerType effectiveLayerType() const {
 - `setUseCompositingLayer(false, null)`：恢复默认，让 HWUI 决定是否自动升层；
 - `getUseCompositingLayer()`：查询是否显式设置了 layer type。
 
-官方注释把 `false` 作为默认且通常推荐的值。合成 Paint 可提供额外 alpha、blend mode（源像素与目标像素的混合方式）和 `ColorFilter`；使用 compositing layer 还会带来 `clipToBounds=true`，即超出 RenderNode 边界的像素会被裁掉，视觉结果要同时检查。
+官方注释把 `false` 作为默认且通常推荐的值。合成 Paint 可提供额外 alpha、blend mode（源像素与目标像素的混合方式）和 `ColorFilter`；使用 compositing layer 还会带来 `clipToBounds=true`，即超出 RenderNode 范围的像素会被裁掉，视觉结果要同时检查。
 
 `View.setLayerType(HARDWARE)` 与 `RenderNode.setUseCompositingLayer(true, ...)` 最终都影响 RenderNode 的 layer type。前者还维护 View drawing cache、失效和 View API 状态，别在同一 View 上随意混用两套控制方式。
 
@@ -960,9 +973,11 @@ CanvasContext::draw()
 <!-- gracker-diagram: ch02-04-layer-reuse-damage -->
 ![复用、重绘和重分配是三种不同情况](../../assets/diagrams/ch02/ch02-04-layer-reuse-damage.png)
 
-图：只改整体变换且内容稳定时，可复用已栅格化结果；内容 dirty 时需要重绘受影响区域，但未必重新分配；尺寸、格式或上下文等变化则可能重建资源。是否划算要同时看建层、更新、采样、内存和复用帧数。
+图：只改整体变换且内容稳定时，可复用已栅格化结果。内容 dirty 时需要重绘受影响区域，但未必重新分配。尺寸、格式或上下文等变化则可能重建资源。是否划算要同时看建层、更新、采样、内存和复用帧数。
 
 #### 属性变化与内容变化
+
+下表把各类变化对 DisplayList、layer 内容和中间结果复用的影响放在一起。
 
 | 变化 | DisplayList 是否可能重录 | layer 内容是否要重绘 | 可否复用中间结果 |
 |:---|:---|:---|:---|
@@ -988,7 +1003,7 @@ H = ceil(h / 64) × 64
 
 这里的 `w`、`h` 是 RenderNode 尺寸，`b` 是每个像素占用的字节数。我们算出的仍只是下界，真实成本还可能包含：
 
-- row/tile（行或分块） 对齐和 allocator（内存分配器） 的分配粒度；
+- row/tile（行或分块）对齐和 allocator（内存分配器）的分配粒度；
 - 像素格式、色彩空间与 HDR 精度；
 - 图形 backend/driver 为 render target 保存的纹理元数据；
 - blur（模糊）、shadow、MSAA（多重采样抗锯齿）或效果处理使用的临时 surface；
@@ -1012,7 +1027,7 @@ H = ceil(h / 64) × 64
 
 #### 4. 采样质量与裁剪
 
-Hardware Layer 是已经栅格化的图像：大幅放大可能暴露采样模糊，旋转、透视和缩放的视觉结果还受纹理 filter（采样过滤方式） 与像素密度影响；强制 compositing layer 的 clip-to-bounds 行为也可能裁掉原先越界绘制的内容。
+Hardware Layer 是已经栅格化的图像：大幅放大可能暴露采样模糊，旋转、透视和缩放的视觉结果还受纹理 filter（采样过滤方式）与像素密度影响；强制 compositing layer 的 clip-to-bounds 行为也可能裁掉原先越界绘制的内容。
 
 #### 5. GPU 与内存带宽
 
@@ -1086,13 +1101,15 @@ HWUI 侧我们可以关注这些线索：
 
 - UI 线程：DisplayList record、View invalidation、Software Layer 的 drawing cache 工作；
 - RenderThread：`buildLayer`、`draw layers`、`drawLayer [name]`、目标帧 `DrawFrame`；
-- GPU：离屏 pass、GPU duration，以及设备支持时的 texture/render-target allocation（设备支持时）；
-- FrameTimeline：App SurfaceFrame 的 expected/actual timeline 与 jank type（系统给出的卡顿分类）；显示呈现另看 DisplayFrame 与 present 数据；
+- GPU：离屏 pass、GPU duration，以及 texture/render-target allocation（设备支持时）；
+- FrameTimeline：App SurfaceFrame 的 expected/actual timeline 与 jank type（系统给出的卡顿分类）。显示呈现另看 DisplayFrame 与 present 数据；
 - 内存：memtrack、GPU memory counter 或厂商图形工具。
 
-slice 名会受 build、atrace category（Trace 采集时启用的数据类别） 和 Skia backend 影响。看到 `buildLayer` 一次，只能说明发生过预建或 layer 更新；连续出现也可能来自预期的内容变化，我们对齐 View/RenderNode 名称、dirty 来源和动画阶段再下判断。
+slice 名会受 build、atrace category（Trace 采集时启用的数据类别）和 Skia backend 影响。看到 `buildLayer` 一次，只能说明发生过预建或 layer 更新；连续出现也可能来自预期的内容变化，我们对齐 View/RenderNode 名称、dirty 来源和动画阶段再下判断。
 
 #### 四种典型组合
+
+下表按 Trace 现象列出解释方向和下一步。
 
 | Trace 现象 | 解释方向 | 下一步 |
 |:---|:---|:---|
@@ -1109,13 +1126,13 @@ slice 名会受 build、atrace category（Trace 采集时启用的数据类别�
 
 `View.setRenderEffect()` 把 effect 写入 RenderNode；自动升层条件里包含非空 `ImageFilter`，因此这类效果通常需要中间合成结果。
 
-`RenderEffect` 用于产生 blur、color filter（颜色过滤） 或其他图像效果，显式 Hardware Layer 用于控制中间结果复用与 layer Paint。二者可能在同一 RenderNode 汇合，“叠加两个 API 就一定缓存一次”却没有保证；effect 输入或参数变化时，仍需执行相应绘制与滤镜工作。
+`RenderEffect` 用于产生 blur、color filter（颜色过滤）或其他图像效果，显式 Hardware Layer 用于控制中间结果复用与 layer Paint。二者可能在同一 RenderNode 汇合，“叠加两个 API 就一定缓存一次”却没有保证；effect 输入或参数变化时，仍需执行相应绘制与滤镜工作。
 
 我们分析 RenderEffect 时，除 layer update 外还要检查 effect 范围、blur 半径、HDR/颜色空间、GPU pass 和 damage。全屏模糊即使内容稳定，也可能带来很高的中间 surface 与采样成本。
 
 ### Compose `graphicsLayer`：与平台版本分开看
 
-Jetpack Compose 属于 AndroidX，`graphicsLayer` 行为由应用依赖的 artifact（发布到 Maven 仓库的库组件） 版本决定，只写“Android 17 就是某个 Compose 实现”会把平台和库的版本混在一起。下面的语义固定到 `androidx.compose.ui:ui:1.11.4` 的 `GraphicsLayerModifier.kt` 与 `GraphicsLayerScope.kt`，并与 Android Developers 文档交叉核对。
+Jetpack Compose 属于 AndroidX，`graphicsLayer` 行为由应用依赖的 artifact（发布到 Maven 仓库的库组件）版本决定，只写“Android 17 就是某个 Compose 实现”会把平台和库的版本混在一起。下面的语义固定到 `androidx.compose.ui:ui:1.11.4` 的 `GraphicsLayerModifier.kt` 与 `GraphicsLayerScope.kt`，并与 Android Developers 文档交叉核对。
 
 Compose UI 1.11.4 的核心语义是：
 
@@ -1148,11 +1165,11 @@ Box(
 )
 ```
 
-Offscreen 会把绘制限制在 layer bounds（图层边界） 内。只有 rotation/translation 变化且内容不变时，复用概率较高；state 变化导致内容重新绘制时，离屏结果也要更新。优化 Compose 时，recomposition（状态变化触发的重算）、measure/layout、draw layer、宿主 RenderThread 与 GPU 要一起看，别把所有成本都归到 `graphicsLayer`。
+Offscreen 会把绘制限制在 layer bounds（图层边界）内。只有 rotation/translation 变化且内容不变时，复用概率较高；state 变化导致内容重新绘制时，离屏结果也要更新。优化 Compose 时，recomposition（状态变化触发的重算）、measure/layout、draw layer、宿主 RenderThread 与 GPU 要一起看，别把所有成本都归到 `graphicsLayer`。
 
 ### 与 TextureView、SurfaceFlinger Layer 的区别
 
-`TextureView` 的 `TextureLayer` 用来消费外部 `SurfaceTexture` buffer。`DeferredLayerUpdater` 按 BufferQueue slot（缓冲槽位） 包装或复用 `SkImage`，再把外部内容采样进宿主 App Window。这个对象与 View Hardware Layer 都在 HWUI 内部，数据来源和生命周期却是两回事：
+`TextureView` 的 `TextureLayer` 用来消费外部 `SurfaceTexture` buffer。`DeferredLayerUpdater` 按 BufferQueue slot（缓冲槽位）包装或复用 `SkImage`，再把外部内容采样进宿主 App Window。这个对象与 View Hardware Layer 都在 HWUI 内部，数据来源和生命周期却是两回事：
 
 - Hardware Layer 的内容来自 View/RenderNode 子树重放；
 - TextureLayer 的内容来自外部 Producer 的 BufferQueue；
@@ -1189,6 +1206,8 @@ CPU 页面大小决定不了 GPU/gralloc allocator 的全部粒度，内存结�
 
 ### 源码锚点
 
+要确认某个问题时，我们按下表找到源码入口。
+
 | 需要确认的问题 | 源码入口 |
 |:---|:---|
 | View layer type 切换、Paint 与失效 | `core/java/android/view/View.java`：`setLayerType()` |
@@ -1208,7 +1227,7 @@ CPU 页面大小决定不了 GPU/gralloc allocator 的全部粒度，内存结�
 
 Hardware Layer 是 HWUI 内部的 RenderNode 中间渲染结果。它用一次离屏绘制换取后续多帧对子树结果的复用，也会增加内存、render pass、采样、失效重绘和生命周期管理成本。
 
-决策时依次回答：
+决策时我们依次回答：
 
 1. View 内容在动画期间是否稳定；
 2. 变化的是 layer 属性，还是子树绘制内容或尺寸；
@@ -1217,7 +1236,7 @@ Hardware Layer 是 HWUI 内部的 RenderNode 中间渲染结果。它用一次�
 5. 复用帧数是否足以覆盖建层成本；
 6. clip、alpha overlap、采样质量是否保持正确。
 
-没有 Trace 数据时保持 `LAYER_TYPE_NONE`；需要临时 layer 的 ViewPropertyAnimator 优先使用 `withLayer()`；显式预建与长期缓存都要以目标设备 A/B 数据为准。
+没有 Trace 数据时保持 `LAYER_TYPE_NONE`。需要临时 layer 的 ViewPropertyAnimator 优先使用 `withLayer()`。显式预建与长期缓存都要以目标设备 A/B 数据为准。
 
 
 ## 版本与实现边界
