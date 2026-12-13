@@ -19305,6 +19305,48 @@
       "summary": "信号处理器非局部跳转缺少中断不安全函数后的限制，mooner 包装线程入口未正确返回结果",
       "type": "nonlocal-jump-safety",
       "updated_at": "2026-12-13T12:19:24.879906+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/07-gpu-rendering-graphics-api.md",
+      "close_note": "已按 Vulkan-Docs v1.4.335 cmdbuffers.adoc 66-109、1118-1128、1859-1880 拆分再次提交与重置重录：明确 SIMULTANEOUS_USE 的 pending 例外、同 queue family 和 primary/secondary 分别受限；明确 ONE_TIME_SUBMIT 完成后 invalid，执行中资源同步与生命周期仍需满足。正文删除原无条件禁止表述，未追加与前文冲突的勘误。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-140507-d07d43e1",
+      "created_at": "2026-12-13T14:13:14.312845+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-140507-d07d43e1",
+      "details": "4.2 原文要求复用时 command buffer 必须不处于 pending；Vulkan 1.4.335 cmdbuffers.adoc 1125-1128 明确 SIMULTANEOUS_USE 允许 pending 时再次提交到同一 queue family 的队列。还需区分重置/重录与再次提交，并说明 ONE_TIME_SUBMIT 完成后进入 invalid，不能直接再次提交。",
+      "id": "finding-ch02-07-command-buffer-reuse-flags",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/cmdbuffers.adoc#commandbuffers-lifecycle",
+        "https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/cmdbuffers.adoc#VkCommandBufferUsageFlagBits"
+      ],
+      "status": "fixed",
+      "summary": "Command buffer 复用把 pending 禁止条件写成无条件规则，遗漏 usage flags",
+      "type": "vulkan-lifecycle-boundary",
+      "updated_at": "2026-12-13T14:17:29.372829+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/07-gpu-rendering-graphics-api.md",
+      "close_note": "已按 Vulkan-Docs v1.4.335 fundamentals.adoc 763-771、827-855 区分 valid usage 和实现校验：核心仅做很少的检查，开发启用 validation layer、发布通常默认关闭；保留 loader/ICD/录制 CPU 成本说明，不承诺驱动逐项检查 draw 的合法使用条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-140507-d07d43e1",
+      "created_at": "2026-12-13T14:13:14.380273+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261213-140507-d07d43e1",
+      "details": "2.2 将 vkCmdDraw 保留校验与 API 成本直接相连，未说明 valid usage 是应用必须满足的约束。Vulkan 1.4.335 fundamentals.adoc 763-771、845-855 规定核心假定应用正确使用 API、核心校验很少，正确使用检查主要交给 validation layer；不能把规范在 draw 处列约束理解为实现承诺逐项检查。保留实际 CPU 开销说明，同时补足开发/发布的验证层边界。",
+      "id": "finding-ch02-07-vulkan-validation-contract",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/fundamentals.adoc#fundamentals-validusage",
+        "https://github.com/KhronosGroup/Vulkan-Docs/blob/v1.4.335/chapters/fundamentals.adoc#fundamentals-validation"
+      ],
+      "status": "fixed",
+      "summary": "vkCmdDraw 校验表述未区分合法使用约束和可选验证层",
+      "type": "api-contract-clarity",
+      "updated_at": "2026-12-13T14:17:29.443018+08:00"
     }
   ],
   "schema_version": 1
