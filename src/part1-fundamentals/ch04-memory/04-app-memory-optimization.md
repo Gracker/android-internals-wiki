@@ -151,7 +151,7 @@ consolidated_from:
 - 先解码原图、再缩放成缩略图的图片链路；
 - 每次请求都新建的大缓冲区、编解码器或解析器。
 
-优化前先用分配记录或 trace 证明这里确实是热点，再动手。同时留意两个副作用：把偶发的小对象改成成员变量，可能延长对象存活时间；为了“零分配”长期保留大缓冲区，也会抬高常驻内存。
+优化前我们先用分配记录或 trace 证明这里确实是热点，再动手。同时留意两个副作用：把偶发的小对象改成成员变量，可能延长对象存活时间；为了“零分配”长期保留大缓冲区，也会抬高常驻内存。
 
 ### 第二层：缩短持有时间
 
@@ -178,7 +178,7 @@ consolidated_from:
 
 ### 第四层：监控和回归
 
-开发期可用 LeakCanary 和堆转储（Heap Dump）查引用链，用 Android Studio Memory Profiler 看分配热点；性能测试可用 Perfetto、heapprofd、`dumpsys meminfo` 和 `/proc` 指标；线上则关注退出原因、用户可感知的低内存终止率，以及不同设备档位的内存水位。
+开发期我们可以用 LeakCanary 和堆转储（Heap Dump）查引用链，用 Android Studio Memory Profiler 看分配热点。性能测试则可用 Perfetto、heapprofd、`dumpsys meminfo` 和 `/proc` 指标；线上则关注退出原因、用户可感知的低内存终止率，以及不同设备档位的内存水位。
 
 每次优化都要留下可复现的场景、设备、构建类型和前后数据。内存值受 GC 时机、共享页归属、系统服务和设备实现影响，结论要建立在同一场景的多次对照上。
 
@@ -193,7 +193,9 @@ ART 的垃圾收集器和代际策略随版本、设备配置与运行状态变�
 - 分配速率、存活对象数量与回收后基线；
 - 60 Hz、90 Hz、120 Hz 等目标刷新率下的业务负载。
 
-120 Hz 的帧间隔约为 8.33 ms，60 Hz 约为 16.67 ms；刷新率越高，每帧可用时间越短，同样时长的暂停占的比例就越大。是否掉帧，还取决于该帧的其他工作、线程调度和设备性能。所以固定的“3 ms GC 黄金线”缺少跨设备依据；判断 GC 是否干扰帧执行，应先用可用的帧时序证据找问题帧（Android 12+ 可用 FrameTimeline，但需注意 SurfaceView 覆盖限制），再检查主线程暂停、分配等待与 CPU 调度——GC 时间重叠只是调查入口，因果结论要落在这些检查上。
+120 Hz 的帧间隔约为 8.33 ms，60 Hz 约为 16.67 ms。刷新率越高，每帧可用时间越短，同样时长的暂停占的比例就越大。是否掉帧，还取决于该帧的其他工作、线程调度和设备性能，所以固定的“3 ms GC 黄金线”缺少跨设备依据。
+
+判断 GC 是否干扰了帧执行，我们先用可用的帧时序记录找问题帧（Android 12+ 可用 FrameTimeline，但需注意 SurfaceView 覆盖限制），再检查主线程暂停、分配等待与 CPU 调度。GC 时间重叠只是调查入口，因果结论要落在这些检查上。
 
 ### 对象池的取舍
 
@@ -234,7 +236,7 @@ API 26+ 的像素数据离开了 Java 堆，但仍在进程内存限制之内：
 - 最终使用 2 的幂；非 2 的幂会向下取最近的 2 的幂；
 - 值为 `n` 时，解码宽高约为原图的 `1/n`，像素数约为 `1/n²`。
 
-调用方先读取图片边界并确认解码成功；原图和目标的宽高都必须为正数。原图两边足以覆盖目标时，下面的函数选择粗采样后仍能覆盖目标的最大 2 的幂；任一边本来就小于目标时返回 1，不负责放大图片：
+调用方先读出图片的宽高并确认解码成功；原图和目标的宽高都必须为正数。原图两边足以覆盖目标时，下面的函数选择粗采样后仍能覆盖目标的最大 2 的幂；任一边本来就小于目标时返回 1，不负责放大图片：
 
 ```kotlin
 fun calculateInSampleSize(
@@ -274,7 +276,7 @@ fun calculateInSampleSize(
 | `RGBA_1010102` | 4 | Android 13 / API 33 起可用；更高 RGB 精度，Alpha 只有 2 bit |
 | `HARDWARE` | 由图形后端决定 | 只读、面向硬件渲染，不能按固定字节数估算 |
 
-`RGB_565` 可不可接受，交给视觉验收决定。文字截图、渐变和需要后处理的图片最容易暴露精度损失，“照片没有透明度”这一条理由覆盖不了这些场景。
+`RGB_565` 能否接受，交给视觉验收决定。文字截图、渐变和需要后处理的图片最容易暴露精度损失，“照片没有透明度”这一条理由覆盖不了这些场景。
 
 ### 硬件 Bitmap
 
@@ -431,7 +433,7 @@ LeakCanary 适合在 debug 构建中自动观察已销毁组件和保留对象�
 
 ## 原生内存
 
-Java 堆离上限还远、别处却先出问题时，往往要查这一块：业务直接申请的裸原生内存和外部句柄，需要由明确的所有者配对释放，Java GC 不会自动为任意 `malloc()` 指针调用 `free()`。Bitmap 等平台包装对象可通过已注册的清理机制衔接 GC，裸指针、JNI 引用和业务句柄则各自遵守自己的释放合约。常见问题包括：
+上一节我们顺着 Java 引用链查泄漏；Java 堆离上限还远、别处却先出问题时，往往就要来看这一块了。业务直接申请的裸原生内存和外部句柄，要由明确的所有者配对释放，Java GC 不会替任意 `malloc()` 指针去调用 `free()`。Bitmap 这类平台包装对象可通过已注册的清理机制衔接 GC，裸指针、JNI 引用和业务句柄则各自遵守自己的释放合约。常见问题包括：
 
 - `malloc/new` 与 `free/delete` 不配对，错误分支提前返回；
 - `NewGlobalRef()` 缺少 `DeleteGlobalRef()`，连带的 Java 对象也跟着回收不了；
@@ -444,7 +446,7 @@ C++ 代码优先用 RAII（资源获取即初始化）：对象析构时自动�
 
 ### malloc debug
 
-bionic 的 malloc debug 可以记录原生内存分配回溯，适合已取得 root 权限的设备、userdebug 构建或平台开发环境。Android 17 基线 README 仍保留警告：Android 12 引入的问题可能让 `wrap.<APP>` 属性失效。下面的命令适用于具备相应权限、包装属性有效的测试设备；重启目标进程后，还要等 logcat 里出现 `malloc debug enabled` 再解释结果，`setprop` 成功只是第一步：
+bionic 的 malloc debug 可以记录原生内存分配回溯，适合已取得 root 权限的设备、userdebug 构建或平台开发环境。Android 17 基线 README 仍保留警告：Android 12 引入的问题可能让 `wrap.<APP>` 属性失效。下面的命令适用于具备相应权限、包装属性有效的测试设备。重启目标进程后，还要等 logcat 里出现 `malloc debug enabled` 再解释结果，`setprop` 成功只是第一步：
 
 ```bash
 adb shell setprop wrap.com.example.app \
@@ -462,11 +464,11 @@ README 给出的系统级绕过涉及修改 Zygote 配置并重启 Android 运�
 adb shell dumpsys meminfo --unreachable "$(adb shell pidof com.example.app)"
 ```
 
-启用调用栈记录（backtrace）后，`dumpsys meminfo` 的报告能给出更多分配来源。它开销显著，定位角色是短期复现，长期线上监控要换工具；非 root 设备上的普通第三方应用，改用可调试构建的 `wrap.sh`、Sanitizer 或 heapprofd。测试完成后清除 `wrap.<APP>` 属性并重启进程。
+启用调用栈记录（backtrace）后，`dumpsys meminfo` 的报告能给出更多分配来源。它开销显著，定位角色是短期复现，长期线上监控要换工具。非 root 设备上的普通第三方应用，改用可调试构建的 `wrap.sh`、Sanitizer 或 heapprofd。测试完成后清除 `wrap.<APP>` 属性并重启进程。
 
 ### HWASan、ASan 与 GWP-ASan
 
-原生代码的越界访问和释放后使用（use-after-free）测试可优先考虑 HWAddressSanitizer（HWASan）。它从 NDK r21、Android 10 / API 29 起支持 arm64，其他 64 位 ABI 不在支持范围内。Android 14 / API 34+ 的可调试应用可通过 `wrap.sh` 运行；更早的系统需要 HWASan 系统镜像。
+原生代码的越界访问和释放后使用（use-after-free）测试可优先考虑 HWAddressSanitizer（HWASan）。它从 NDK r21、Android 10 / API 29 起支持 arm64，64 位 ABI 里也只有 arm64。Android 14 / API 34+ 的可调试应用可通过 `wrap.sh` 运行；更早的系统需要 HWASan 系统镜像。
 
 AddressSanitizer（ASan）从 API 27 起可用，但 Android NDK 已自 2023 年起停止支持，官方提醒继续使用可能遇到工具自身的缺陷。受限环境若仍采用 ASan，需要接受这一维护状态；使用 C++ 异常时，还要避开与 `libc++_static` 的已知不兼容组合。两者都更适合测试构建，单次测试没报错，说明不了内存错误不存在。
 
@@ -480,13 +482,15 @@ target_link_options(native-lib PRIVATE
     -fsanitize=hwaddress)
 ```
 
-使用 libc++ 时，HWASan 还要求共享 STL（`c++_shared`）；`wrap.sh` 路径与 `android:useAppZygote` 不兼容，需要保留后者时，应按官方指南配置 HWASan 系统镜像。运行时库、系统镜像和最低 API 要求仍要按所用 NDK 的官方指南配置；`doNotStrip` 只影响符号保留，启用 Sanitizer 靠的是编译和链接选项。
+使用 libc++ 时，HWASan 还要求共享 STL（`c++_shared`）。`wrap.sh` 路径与 `android:useAppZygote` 不兼容，需要保留后者时，应按官方指南配置 HWASan 系统镜像。运行时库、系统镜像和最低 API 要求仍要按所用 NDK 的官方指南配置；`doNotStrip` 只影响符号保留，启用 Sanitizer 靠的是编译和链接选项。
 
-GWP-ASan 用抽样方式检测部分堆内存错误，开销更适合生产环境。Android 14 / API 34 起，未指定 `android:gwpAsanMode` 或使用默认配置的应用采用可恢复的 GWP-ASan；设为 `never` 会禁用它。可恢复模式只在约 1% 的应用启动中启用，启用后仍只抽查部分分配，一次未命中离排除错误还远。检测到问题后会生成 tombstone，并允许进程继续运行；但内存破坏已经发生，后续行为没有保证——“可恢复”指进程还能运行，错误的修复要另行处理。每次启动最多生成一份这类报告，之后会停用本次启动中的可恢复检测。它用于发现越界和释放后使用，长期原生内存泄漏的统计仍需其他工具。
+GWP-ASan 用抽样方式检测部分堆内存错误，开销更适合生产环境。Android 14 / API 34 起，未指定 `android:gwpAsanMode` 或使用默认配置的应用采用可恢复的 GWP-ASan；设为 `never` 会禁用它。可恢复模式只在约 1% 的应用启动中启用，启用后仍只抽查部分分配，一次未命中离排除错误还远。
+
+检测到问题后，它会生成 tombstone，并允许进程继续运行。但内存破坏已经发生，后续行为没有保证——“可恢复”指进程还能运行，错误的修复要另行处理。每次启动最多生成一份这类报告，之后会停用本次启动中的可恢复检测。它用于发现越界和释放后使用，长期原生内存泄漏的统计仍需其他工具。
 
 ### heapprofd
 
-要回答“采集期间哪条原生代码路径仍保留最多字节”，我们用 Perfetto 的 heapprofd：它采样原生内存的分配和释放，并聚合调用栈。Android 10 / API 29 起可用；用户版系统要求目标应用可调试，或声明允许性能剖析。旧系统还有限制：Android 10 不支持 x86/x86_64，Android 10～11 不能在 64 位设备上采集 32 位进程。
+要回答“采集期间哪条原生代码路径仍保留最多字节”，我们用 Perfetto 的 heapprofd：它采样原生内存的分配和释放，并聚合调用栈。Android 10 / API 29 起可用；用户版系统要求目标应用可调试，或声明允许性能剖析。旧系统还有限制：Android 10 不支持 x86/x86_64，Android 10～11 在 64 位设备上只能采集 64 位进程，32 位进程不在其列。
 
 主机侧快速采集可使用当前 `heap_profile` 子命令：
 
@@ -499,9 +503,9 @@ tools/heap_profile android \
 
 工具默认开启 `block_client`；示例显式关闭它，使共享缓冲区写满时提前结束采集，避免为等待缓冲区而阻塞分配方。代价是结果可能只覆盖部分复现场景，需要检查采集是否提前终止。
 
-按进程名采集会匹配已经运行和随后启动的同名进程。运行中附加存在启用延迟，不会补录采样启用前已有的分配；追查启动阶段的增长，应先启动采集再重启目标进程，但 Zygote 特化早期的部分分配仍不可见。分析前要确认采样实际启用的时间，不能把这段窗口内的未释放采样量当作整个原生堆或 RSS 的全量快照。
+按进程名采集会匹配已经运行和随后启动的同名进程。运行中附加存在启用延迟，不会补录采样启用前已有的分配；追查启动阶段的增长，我们应先启动采集再重启目标进程，但 Zygote 特化早期的部分分配仍不可见。分析前要先确认采样实际启用的时间，这段窗口内的未释放采样量，与整个原生堆或 RSS 的全量快照要分开看。
 
-`heap_profile` 工具的默认采样间隔为 4096 字节；增大间隔会降低开销，也会降低小分配的可见性。这个默认值属于工具自身的约定，手写 textproto 时要另外显式配置：`HeapprofdConfig` 要求用 `sampling_interval_bytes` 或逐堆的 `heap_sampling_intervals` 为所有被采样堆显式指定非零间隔，否则生产者不会启动；Android 12 之前把间隔设为 0 还会导致目标进程崩溃。看采集结果时，尚未释放的采样大小（outstanding size）、分配次数和调用栈要放在一起读，只按累计分配量排序会得出误导性的热点。
+`heap_profile` 工具的默认采样间隔为 4096 字节；增大间隔会降低开销，也会降低小分配的可见性。这个默认值属于工具自身的约定，手写 textproto 时要另外显式配置：`HeapprofdConfig` 要求用 `sampling_interval_bytes` 或逐堆的 `heap_sampling_intervals` 为所有被采样堆显式指定非零间隔，否则生产者不会启动。Android 12 之前把间隔设为 0 还会导致目标进程崩溃。看采集结果时，尚未释放的采样大小（outstanding size）、分配次数和调用栈要放在一起读，只按累计分配量排序会得出误导性的热点。
 
 需要把采样结果放进系统性能轨迹时，可配置 `android.heapprofd` 数据源：
 
@@ -517,21 +521,21 @@ data_sources {
 }
 ```
 
-Android 12+ 还可用 `heaps: "com.android.art"` 采样 Java 堆分配。它只记录对象创建时的调用栈，不记录对象何时被删除或 GC 回收，适合查分配抖动；要看谁保留了对象，仍要查完整堆转储的引用图。Android 12 和 Android 13 的 Java 栈回溯还可能受 ART 模块版本影响，只显示顶层 `unknown` 帧；官方文档注明 Android 13 QPR1 修复了这一问题，分析旧设备时要核对系统及 ART 版本。[已验证: Perfetto `native-heap-profiler` 文档，ART Allocation Profiling 与 Known Issues 两节]
+Android 12+ 还可用 `heaps: "com.android.art"` 采样 Java 堆分配。它只记录对象创建时的调用栈，不记录对象何时被删除或 GC 回收，适合查分配抖动。要看谁保留了对象，仍要查完整堆转储的引用图。Android 12 和 Android 13 的 Java 栈回溯还可能受 ART 模块版本影响，只显示顶层 `unknown` 帧。官方文档注明 Android 13 QPR1 修复了这一问题，分析旧设备时要核对系统及 ART 版本。[已验证: Perfetto `native-heap-profiler` 文档，ART Allocation Profiling 与 Known Issues 两节]
 
-### Flutter / Dart 堆的观察边界
+### Flutter / Dart 堆的观察方式
 
 Flutter 应用还要单独看 Dart 堆。Dart 对象由 Dart VM 管理，默认的原生 `malloc/free` 采样与 ART 分配采样只覆盖各自的堆，`_GrowableList`、`Uint8List` 等对象的 Dart 分配路径要走 Dart 侧入口：Dart 堆、类实例和 GC 可以从 DevTools Memory 查看。[来源: `2026-11-29-77117073-FlutterPerfetto：Dart.md`；已验证: Flutter DevTools Memory 文档]
 
-截至 2026-11-29，Flutter PR #197182 仍是未合并的 Draft，描述明确标为原型。该原型的 `flutter_enable_heapprofd` 默认关闭；Engine 构建参数 `--enable-heapprofd` 会同时启用 `dart_include_sampling_heap_profiler`，Android 端初始化入口要求 Android 13 / API 33。接入时要核对实际 Engine 的构建与实现，设备运行 Android 17 本身说明不了普通 Release 包已有 Dart 采样能力。[已验证: Flutter PR #197182，提交 `643d225f4eab983ba17c63b01db45ed0719779b2` 的 `heapprofd.gni`、`tools/gn` 与 `InitializeAndroidDartHeapProfiler()`]
+截至 2026-11-29，Flutter PR #197182 仍是未合并的 Draft，描述明确标为原型。该原型的 `flutter_enable_heapprofd` 默认关闭。Engine 构建参数 `--enable-heapprofd` 会同时启用 `dart_include_sampling_heap_profiler`，Android 端初始化入口要求 Android 13 / API 33。接入时要核对实际 Engine 的构建与实现，设备运行 Android 17 本身说明不了普通 Release 包已有 Dart 采样能力。[已验证: Flutter PR #197182，提交 `643d225f4eab983ba17c63b01db45ed0719779b2` 的 `heapprofd.gni`、`tools/gn` 与 `InitializeAndroidDartHeapProfiler()`]
 
-原型通过 Dart VM 的创建、删除回调记录被抽中对象的分配与回收，再由 Engine 把记录送入 Perfetto。Dart 堆采样默认以 512 KiB 为每线程平均分配间隔，可用 `Dart_SetHeapSamplingPeriod` 调整；小于这个大小的对象也可能被抽中。创建回调的 `allocation_size` 是归因到样本的字节数，小对象可能按采样周期放大，读出来的是采样值，单个对象的真实大小要另外确认。[来源: `2026-11-29-77117073-FlutterPerfetto：Dart.md`；已验证: Dart `dart_api.h` 的 Heap Sampling 注释与原型 `dart_heap_profiler.cc`]
+原型通过 Dart VM 的创建、删除回调记录被抽中对象的分配与回收，再由 Engine 把记录送入 Perfetto。Dart 堆采样默认以 512 KiB 为每线程平均分配间隔，可用 `Dart_SetHeapSamplingPeriod` 调整。小于这个大小的对象也可能被抽中。创建回调的 `allocation_size` 是归因到样本的字节数，小对象可能按采样周期放大，读出来的是采样值，单个对象的真实大小要另外确认。[来源: `2026-11-29-77117073-FlutterPerfetto：Dart.md`；已验证: Dart `dart_api.h` 的 Heap Sampling 注释与原型 `dart_heap_profiler.cc`]
 
 排查长列表内存增长时，可以固定翻页、图片加载、页面进出这组操作，在可连接 DevTools 的构建中观察 Dart 堆和 GC。试用上述原型时，还要确认 trace 中确实有 Dart 样本、AOT 分配栈能否符号化，再对照同一时间窗的分配、回收与系统调度。累计分配高、随后回收也多，可作为分配抖动的排查入口；采样存活量持续增加时，继续追查对象保留原因。采样量只是抽样读数，完整堆大小和 PSS 要另行测量，增长本身也到不了泄漏结论。[来源: `2026-11-29-77117073-FlutterPerfetto：Dart.md`；已验证: Dart `Dart_ReportSurvivingAllocations()` 仅报告存活采样对象]
 
 ## `onTrimMemory`
 
-系统把内存压力通知到应用时，靠的是 `onTrimMemory` 回调；级别不同，该释放的东西也不同。这一节先看级别在版本间的变化，再看分发路径与响应策略。
+系统把内存压力通知到应用时，靠的是 `onTrimMemory` 回调；级别不同，该释放的东西也不同。这一节我们先看级别在版本间的变化，再看分发路径与响应策略。
 
 ### 回调级别的版本变化
 
@@ -582,7 +586,7 @@ override fun onTrimMemory(level: Int) {
 }
 ```
 
-`UI_HIDDEN` 只说明 UI 不可见，和内存压力没有必然联系；响应动作要快速完成，释放的内容也必须能重建。支持 Android 8～13 的应用仍可能收到旧级别，可以在兼容分支中逐步缩减缓存；核心状态的保存，走正常生命周期更可靠。
+`UI_HIDDEN` 只说明 UI 不可见，和内存压力没有必然联系；响应动作要快速完成，释放的内容也必须能重建。支持 Android 8～13 的应用仍可能收到旧级别，可以在兼容分支中逐步缩减缓存。核心状态的保存，走正常生命周期更可靠。
 
 进程级缓存可以在 `Application` 实现 `ComponentCallbacks2`，短生命周期组件也可以注册独立回调。后者离开作用域时必须调用 `unregisterComponentCallbacks()`，避免注册表继续持有它。
 
@@ -623,9 +627,9 @@ zipalign -c -P 16 -v 4 app-release.apk
 adb shell getconf PAGE_SIZE
 ```
 
-- **ELF 段**：检查每个 `LOAD` 段的对齐不小于 `2**14`。还要检查 `GNU_RELRO`（重定位后只读区域）：当它与后续可写数据共享同一 `LOAD` 段时，末地址 `VirtAddr + MemSiz` 必须按 16 KiB 对齐，否则设为只读时可能覆盖相邻可写数据并引发 `SIGSEGV`。若 `GNU_RELRO` 已占满所在 `LOAD` 段的剩余部分、后面没有共享尾页的可写数据，则不受这一末地址条件限制。没有 RELRO 的库也没有此项边界冲突，但不要以移除 RELRO 代替修复，官方仍建议保留该安全保护。可用 Android Studio APK Analyzer 的 Alignment 列辅助定位。
+- **ELF 段**：检查每个 `LOAD` 段的对齐不小于 `2**14`。还要检查 `GNU_RELRO`（重定位后只读区域）：当它与后续可写数据共享同一 `LOAD` 段时，末地址 `VirtAddr + MemSiz` 必须按 16 KiB 对齐，否则设为只读时可能覆盖相邻可写数据并引发 `SIGSEGV`。若 `GNU_RELRO` 已占满所在 `LOAD` 段的剩余部分、后面没有共享尾页的可写数据，则不受这一末地址条件限制。没有 RELRO 的库就没有这项冲突，但不要用移除 RELRO 代替修复，官方仍建议保留该安全保护。可用 Android Studio APK Analyzer 的 Alignment 列辅助定位。
 - **ZIP 打包**：`zipalign` 检查 APK 中未压缩原生库的 ZIP 对齐，ELF 的 `LOAD` 或 RELRO 正确与否，要由上一条的检查回答。AAB 还可用 `bundletool dump config --bundle=app-release.aab` 检查是否请求 `PAGE_ALIGNMENT_16K`，并验证最终生成的 APK。AGP 8.3～8.5 的本地包即使能运行，从 Bundle 生成的包仍可能存在对齐问题，迁移应采用 AGP 8.5.1+。
-- **设备运行**：确认 `getconf PAGE_SIZE` 返回 `16384`，再覆盖实际业务场景。16 KB 兼容模式可能让 4 KB 对齐的库暂时运行；设备提供该开关时，应关闭应用的页大小兼容模式后复测，兼容模式下的成功启动只说明兼容开关在工作。
+- **设备运行**：确认 `getconf PAGE_SIZE` 返回 `16384`，再覆盖实际业务场景。16 KB 兼容模式可能让 4 KB 对齐的库暂时运行；设备提供该开关时，我们应关闭应用的页大小兼容模式后复测，兼容模式下的成功启动只说明兼容开关在工作。
 
 16 KiB 页可能减少 TLB 未命中和部分启动开销。TLB 是 CPU 里缓存虚拟地址到物理地址转换结果的结构，页更大时，同样数量的条目能覆盖更多内存；另一方面，更大的页也可能增加小映射或页内碎片带来的内存消耗。收益取决于工作负载，快慢要靠同一设备上的 4 KiB/16 KiB 对照实验说话：Bitmap、GraphicBuffer 和内存分配器的变化都应这样测量。
 
@@ -638,7 +642,7 @@ Compose 改变了 UI 对象的组织方式，生命周期和所有权原则照�
 - `DisposableEffect` 适合成对注册和注销监听器、观察者及其他外部资源；
 - Flow 和生命周期数据应使用生命周期感知的收集方式；
 - Lazy 列表应提供稳定键，避免项目位置变化后丢失状态，或把状态错误地用于其他项目；
-- 排序、解析和大集合转换应移出高频重组路径；需要在组合内复用昂贵计算时，可用 `remember(inputKeys)` 缓存结果，并把计算依赖的输入作为 key；key 比较本身也有成本，简单计算未必需要缓存；
+- 排序、解析和大集合转换应移出高频重组路径。需要在组合内复用昂贵计算时，可用 `remember(inputKeys)` 缓存结果，并把计算依赖的输入作为 key；key 比较本身也有成本，简单计算未必需要缓存；
 - `derivedStateOf` 适合输入变化频繁、但 UI 所需结果变化较少的场景，例如滚动位置持续变化、按钮只在越过阈值时改变可见性。它本身开销较高，只应在结果未变时减少无效重组；不要把它当作排序或大集合转换的通用缓存，采用前先测量重组与分配。
 
 通用缓存这个角色，`remember` 担不起来：把 Activity Context、大 Bitmap 或播放器长期放在高层组合节点，它们就会跟随该节点长期存活；资源已有 ViewModel、图片库或进程级所有者时，可组合函数只保存轻量句柄和展示状态。
@@ -657,7 +661,7 @@ Compose 改变了 UI 对象的组织方式，生命周期和所有权原则照�
 - 页面反复进入退出、旋转和多窗口；
 - 低内存回调、后台冻结与恢复。
 
-每个场景记录稳定值、峰值、退出后的回落值，以及多轮后的基线漂移。至少区分 Java、原生堆、图形内存、总 PSS/RSS（Resident Set Size，常驻内存集）、交换空间、文件描述符和关键对象数量，并观察 p50、p95、p99 分位数；平均值之外，分位数才能暴露少量高峰。以 p95 为例，它表示 95% 的样本不高于该值。
+每个场景记录稳定值、峰值、退出后的回落值，以及多轮后的基线漂移。至少区分 Java、原生堆、图形内存、总 PSS/RSS（Resident Set Size，常驻内存集）、交换空间、文件描述符和关键对象数量，并观察 p50、p95、p99 分位数。平均值之外，分位数才能暴露少量高峰。以 p95 为例，它表示 95% 的样本不高于该值。
 
 ### 堆等级的含义
 
@@ -675,17 +679,19 @@ Bitmap、DMA-BUF 或原生堆还剩多少空间，这套计算看不到；缓存
 
 ### 采样成本与指标解释
 
-`Debug.getPss()` 从 API 14 可用，`Debug.getRss()` 从 API 35 可用。内核 RSS（Resident Set Size）统计当前驻留在物理内存中的页面，不分摊共享页；内核 PSS 按共享者数量分摊共享页。Android 17 的这两个 `Debug` API 使用扩展口径：`getPss()` 返回映射统计中的 PSS 加 SwapPss，并加上能取得的 `memtrack` 图形等内存；`getRss()` 返回 `/proc/<pid>/status` 的 VmRSS 加可取得的 `memtrack`。因此，这两个值都带着扩展口径，与纯 `/proc` 驻留指标直接对比会错位；SwapPss 已包含在 `getPss()` 的返回值里，再加一遍会重复计数。跨工具对比时应记录字段来源与是否包含交换页、图形内存。PSS 统计要读取和归并内存映射，成本扛不住每帧轮询；生产采样应低频、限量，并在设备上评估成本。
+`Debug.getPss()` 从 API 14 可用，`Debug.getRss()` 从 API 35 可用。内核 RSS（Resident Set Size）统计当前驻留在物理内存中的页面，不分摊共享页；内核 PSS 按共享者数量分摊共享页。这两个 `Debug` API 用的都是扩展口径：`getPss()` 返回映射统计中的 PSS 加 SwapPss，并加上能取得的 `memtrack` 图形等内存；`getRss()` 返回 `/proc/<pid>/status` 的 VmRSS 加可取得的 `memtrack`。所以它们和纯 `/proc` 驻留指标直接对比会错位；SwapPss 已包含在 `getPss()` 的返回值里，再加一遍会重复计数。
 
-`Debug.MemoryInfo.nativePss` 与 Bitmap 数量之间没有换算关系。要数 Java `Bitmap` 实例，应查看堆转储，图片库的请求与缓存指标则用于观察各自管理的资源。Android 17 的 `dumpsys meminfo <package>` 中，`Objects` 区不枚举 Bitmap；`Mapped Bitmaps` 是内存映射统计，开启 `nativeMetrics` 时额外出现的 `Native Allocations` 是原生分配注册指标，两者各统计各的对象，Java Bitmap 实例总数仍以堆转储为准。图形内存和 DMA-BUF 还需要对应的系统计数器。
+跨工具对比时，我们应记录字段来源与是否包含交换页、图形内存。PSS 统计要读取和归并内存映射，成本扛不住每帧轮询，生产采样应低频、限量，并在设备上评估成本。
+
+`Debug.MemoryInfo.nativePss` 与 Bitmap 数量之间没有换算关系。要数 Java `Bitmap` 实例，应查看堆转储，图片库的请求与缓存指标则用于观察各自管理的资源。`dumpsys meminfo <package>` 的输出里，`Objects` 区不枚举 Bitmap；`Mapped Bitmaps` 是内存映射统计，开启 `nativeMetrics` 时额外出现的 `Native Allocations` 是原生分配注册指标，两者各统计各的对象，Java Bitmap 实例总数仍以堆转储为准。图形内存和 DMA-BUF 还需要对应的系统计数器。
 
 ## 业务缓存的容量与冷热分段
 
 业务缓存利用时间局部性，它的 hit/miss 是数据结构层指标，和 CPU cache miss 属于两个层面。`android.util.LruCache` 用 access-order `LinkedHashMap` 保存条目：命中会把条目移到最近使用端，超出权重预算时从最久未使用端逐出。单个公开操作受内部锁保护；由多次 `get`、`remove`、`put` 组成的复合操作，原子性仍要调用方自己保证。
 
-纯 LRU 的常见弱点是 scan pollution（扫描污染）：分页浏览或大列表预取会连续加入一批只访问一次的新 key，把稍早访问过、之后仍会复用的热条目挤出去。先用 trace 和缓存指标确认确实存在这种访问模式，再考虑比 LRU 更复杂的策略。
+纯 LRU 的常见弱点是 scan pollution（扫描污染）：分页浏览或大列表预取会连续加入一批只访问一次的新 key，把稍早访问过、之后仍会复用的热条目挤出去。我们先用 trace 和缓存指标确认确实存在这种访问模式，再考虑比 LRU 更复杂的策略。
 
-### SLRU（Segmented LRU，分段最近最少使用） 的两段设计
+### SLRU（Segmented LRU，分段最近最少使用）的两段设计
 
 SLRU（Segmented LRU）把预算拆成两个 access-order 段：
 
@@ -699,7 +705,7 @@ SLRU（Segmented LRU）把预算拆成两个 access-order 段：
 <!-- gracker-diagram: ch04-04-slru-probation-protected -->
 ![分段 LRU：新条目先观察，复用后再保护](../../assets/diagrams/ch04/ch04-04-slru-probation-protected.png)
 
-图：这是业务缓存的两段设计：新条目先进 probation；再次命中后晋升 protected；protected 超预算时将最久未使用者降回观察段；观察段超预算再逐出其最久未使用者。一次性扫描主要竞争观察段，稳定复用条目得到保护。两段都要有权重预算，分配比例需按实际访问模式验证。
+图：业务缓存的两段设计。新条目先进 probation，再次命中后晋升 protected；protected 超预算时把最久未使用者降回观察段，观察段超预算再逐出其最久未使用者。一次性扫描主要竞争观察段，稳定复用条目得到保护。两段都要有权重预算，分配比例要按实际访问模式验证。
 
 ### 并发加载与释放
 
@@ -710,7 +716,9 @@ SLRU（Segmented LRU）把预算拆成两个 access-order 段：
 
 图：两个线程可在各自短暂加锁检查后都得到 miss，随后同时在锁外 create。提交时 LruCache 会在锁内协调冲突并保留已有值，锁外通知新建但未采用的结果。昂贵加载需额外合并同 key 的在途请求；去重靠这个合并完成，网络、磁盘和解码都留在全局缓存锁之外。
 
-若 value 持有 `Bitmap`、文件句柄或其他需释放资源，逐出只说明缓存放弃了自己的持有，View、Drawable、异步任务或其他使用者可能还在用。缓存应在锁内完成移除与持有计数更新，在锁外按所有权协议释放自己的引用；销毁底层资源或调用 `Bitmap.recycle()` 的前提，是确认没有其他使用者、独占所有权或引用计数已归零。`LruCache.entryRemoved()` 本来就在内部锁外调用，但它不会替业务判断资源能否销毁；由图片库管理的资源仍应交回库处理。锁外回调可避免长时间占锁，也便于处理重入；生命周期约束仍要业务自己遵守。上线 A/B 至少同时观察：
+若 value 持有 `Bitmap`、文件句柄或其他需释放资源，逐出只说明缓存放弃了自己的持有，View、Drawable、异步任务或其他使用者可能还在用。缓存应在锁内完成移除与持有计数更新，在锁外按所有权协议释放自己的引用；销毁底层资源或调用 `Bitmap.recycle()` 的前提，是确认没有其他使用者、独占所有权或引用计数已归零。`LruCache.entryRemoved()` 本来就在内部锁外调用，但它不会替业务判断资源能否销毁，由图片库管理的资源仍应交回库处理。锁外回调可避免长时间占锁，也便于处理重入；生命周期约束仍要业务自己遵守。
+
+上线 A/B 时，我们至少同时观察：
 
 - 逻辑 hit、miss、逐出、晋升和降级；
 - miss 后的解码、数据库、磁盘或网络成本；
@@ -727,9 +735,9 @@ Android 11 / API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` �
 
 诊断轨迹通过 `getTraceInputStream()` 读取，返回的流需要关闭，读取时要处理 `IOException` 和返回 `null` 的情况。它通常可用于 ANR；Android 12 / API 31 起，原生崩溃还可返回 tombstone 的 protobuf 数据。诊断轨迹存放在独立的全局环形缓冲区中，可能被后续记录覆盖，读不到轨迹属于正常情况之一。
 
-PSS/RSS 值可能为 0，也不保证等于死亡瞬间峰值。应先用 `ActivityManager.isLowMemoryKillReportSupported()` 检查设备是否支持低内存原因上报：支持时，`REASON_LOW_MEMORY` 表示系统按低内存原因记录了退出；不支持时，内存压力终止可能只显示 `REASON_SIGNALED`，且 `getStatus()` 为 `SIGKILL`。其他终止也可能使用 `SIGKILL`；把这类记录全算成低内存终止会高估问题，仍需结合设备内存档位、业务场景和系统证据分析。
+PSS/RSS 值可能为 0，也不保证等于死亡瞬间峰值。应先用 `ActivityManager.isLowMemoryKillReportSupported()` 检查设备是否支持低内存原因上报：支持时，`REASON_LOW_MEMORY` 表示系统按低内存原因记录了退出；不支持时，内存压力终止可能只显示 `REASON_SIGNALED`，且 `getStatus()` 为 `SIGKILL`。其他终止也可能使用 `SIGKILL`，把这类记录全算成低内存终止会高估问题，仍要结合设备内存档位、业务场景和系统侧记录来分析。
 
-Android vitals 的用户可感知低内存终止率适合观察整体影响。它能指出问题规模；我们要定位具体个案，仍要依靠可复现路径、退出信息和内存采样。
+Android vitals 的用户可感知低内存终止率适合观察整体影响。它能指出问题规模。我们要定位具体个案，仍要依靠可复现路径、退出信息和内存采样。
 
 ### `ProfilingManager`
 
@@ -738,9 +746,11 @@ Android 15 / API 35 引入 `ProfilingManager`，应用可以请求由系统管�
 - `TRIGGER_TYPE_OOM`：应用注册触发器后，发生未捕获的 `OutOfMemoryError` 可触发 Java 堆转储；自定义 `UncaughtExceptionHandler` 必须继续调用默认处理器；
 - `TRIGGER_TYPE_ANOMALY`：由系统检测异常并触发相应的诊断产物；同一 UID 下多个包都注册该触发器时，部分异常可能不提供产物。
 
-接入系统触发采集，需要先通过 `addProfilingTriggers()` 注册所需触发器，并通过 `registerForAllProfilingResults()` 注册全局 listener 及其 executor；系统触发的结果只投递给这类全局监听器，单次 `requestProfiling()` 的 listener 收不到它们。Android 17 基线中的触发器还受功能开关与服务支持约束，注册不保证每次事件都有产物。该能力受系统策略、速率限制和用户构建条件约束，接入时要记录注册情况、请求结果、回调状态、文件上传策略和隐私方面的约束。
+接入系统触发采集时，我们要先通过 `addProfilingTriggers()` 注册所需触发器，再通过 `registerForAllProfilingResults()` 注册全局 listener 及其 executor。系统触发的结果只投递给这类全局监听器，单次 `requestProfiling()` 的 listener 收不到它们。Android 17 基线中的触发器还受功能开关与服务支持约束，注册不保证每次事件都有产物。该能力受系统策略、速率限制和用户构建条件约束，接入时要记录注册情况、请求结果、回调状态、文件上传策略和隐私方面的约束。
 
 ### 从现象选择工具
+
+线上看到某个现象时，我们先按下表取对应的记录：
 
 | 现象 | 首选证据 |
 | --- | --- |
@@ -764,7 +774,7 @@ Perfetto 中常用的四个内存数据源回答不同问题：
 
 `linux.process_stats` 的周期下限是 100 ms；下限只是能力所及，实际采集频率要按开销另选。heapprofd 的 `sampling_interval_bytes` 越小，调用栈与传输成本通常越高。
 
-Android 17 的 `HeapprofdConfig` 对 `all=true` 有明确警告：在未经修改的 userdebug 构建上，Zygote 创建新进程时会因意外保留的 heapprofd socket 崩溃，进而导致系统崩溃；低采样间隔还容易让 heapprofd 过载。常规诊断应显式指定目标进程，不要把全进程采样作为可直接开启的排查选项。`block_client` 会在共享缓冲区写满时阻塞分配方并显著拖慢目标；Android 11 的已知问题还包括较小共享缓冲区配合该选项可能锁死进程。排查工具的配置也要按系统版本检查风险。
+`HeapprofdConfig` 对 `all=true` 有明确警告：在未经修改的 userdebug 构建上，Zygote 创建新进程时会因意外保留的 heapprofd socket 崩溃，进而导致系统崩溃；低采样间隔还容易让 heapprofd 过载。常规诊断我们应显式指定目标进程，不要把全进程采样作为可直接开启的排查选项。`block_client` 会在共享缓冲区写满时阻塞分配方并显著拖慢目标；Android 11 的已知问题还包括较小共享缓冲区配合该选项可能锁死进程。排查工具的配置也要按系统版本检查风险。
 
 一轮可复现的调查，我们按下面的顺序加深：
 
@@ -774,7 +784,7 @@ Android 17 的 `HeapprofdConfig` 对 `all=true` 有明确警告：在未经修�
 4. 保存完整 Perfetto 配置、采样间隔、目标 PID、是否允许性能剖析（profileable），以及分析器自身的 CPU 和内存开销。
 5. 用相同工作量比较优化前后；开启分析器和关闭分析器的两组数据都受工具开销影响，别直接当作产品收益。
 
-收尾时，我们还要把“释放”拆成四个时刻：业务断开引用、GC 或内存分配器把空间标为空闲、运行时或分配器把页面归还内核、内核更新统计后 RSS/PSS 下降。四个时刻之间隔着时间差：对象不可达后 PSS 迟迟未降，可能只是释放链路还没走完，先别急着定性为泄漏；反过来，PSS 暂时下降，也证明不了所有权问题已经修复。
+收尾时，我们还要把“释放”拆成四个时刻：业务断开引用、GC 或内存分配器把空间标为空闲、运行时或分配器把页面归还内核、内核更新统计后 RSS/PSS 下降。四个时刻之间隔着时间差：对象不可达后 PSS 迟迟未降，可能只是释放链路还没走完，先别急着定性为泄漏。反过来，PSS 暂时下降，也证明不了所有权问题已经修复。
 
 <!-- gracker-diagram: ch04-04-release-four-distinct-moments -->
 ![断引用、对象回收、归还页与 RSS/PSS 下降不是同一时刻](../../assets/diagrams/ch04/ch04-04-release-four-distinct-moments.png)
@@ -791,22 +801,22 @@ Android 17 的 `HeapprofdConfig` 对 `all=true` 有明确警告：在未经修�
 | 基础页 | 4 KiB 或 16 KiB；承载映射、缺页和 RSS/PSS 统计 | `smaps`、缺页、Perfetto 进程统计 |
 | ART 卡表项 | Android 17 中对应 1024 B 地址范围；记录可能发生引用写入的区域 | ART GC 性能轨迹与源码 |
 
-内核 PSS 由驻留页的映射次数（mapcount）分摊得到。`Debug.MemoryInfo` 的详细路径读取 `smaps` 并加入 `memtrack`，交换页另有 SwapPss 字段；快速 `Debug.getPss()` 由 libmeminfo 在汇总文件 `smaps_rollup` 与完整 `smaps` 之间选择，再把 SwapPss 和可取得的 `memtrack` 加入返回值。比较 PSS 曲线前，要先确认使用的是哪一种口径。
+内核 PSS 由驻留页的映射次数（mapcount）分摊得到。`Debug.MemoryInfo` 的详细路径读取 `smaps` 并加入 `memtrack`，交换页另有 SwapPss 字段。快速 `Debug.getPss()` 由 libmeminfo 在汇总文件 `smaps_rollup` 与完整 `smaps` 之间选择，再把 SwapPss 和可取得的 `memtrack` 加入返回值。比较 PSS 曲线前，我们要先确认用的是哪一种统计方式。
 
 伪共享是多个线程修改同一缓存行里的不同变量，导致缓存行频繁失效。这类 CPU 侧的现象影响内存指标要走一条间接路径：只有当换核、缓存未命中或伪共享改变了实际访问的页面、对象布局或工作集，驻留页才可能跟着变，PSS 的分摊算法始终只认映射次数。
 
-优化局部性时，我们保持工作量、线程亲和性与设备状态一致，分别采集结构体或数组的布局和访问顺序、CPU/核心簇调度、目标设备支持的 PMU 缓存事件，以及相同时间窗内的 RSS/PSS。读数时把两套指标分开：缓存未命中要看 PMU 事件计数，内存占用要看 RSS/PSS；“PSS 下降”替代不了缓存未命中指标，单个未命中计数也证明不了内存占用已经改善。
+优化局部性时，我们保持工作量、线程亲和性与设备状态一致，分别采集结构体或数组的布局和访问顺序、CPU/核心簇调度、目标设备支持的 PMU 缓存事件，以及相同时间窗内的 RSS/PSS。读数时把两套指标分开：缓存未命中要看 PMU 事件计数，内存占用要看 RSS/PSS。“PSS 下降”替代不了缓存未命中指标，单个未命中计数也证明不了内存占用已经改善。
 
 <!-- gracker-diagram: ch04-04-memory-granularity-and-locality -->
 ![缓存行、基础页与 ART card 分别回答不同问题](../../assets/diagrams/ch04/ch04-04-memory-granularity-and-locality.png)
 
-图：CPU cache line 是缓存传输和一致性的粒度，大小看目标 CPU；基础页承载映射、缺页与驻留统计，按设备 PAGE_SIZE；ART card 在 r1 覆盖 1024 B，用于记录引用写入候选。伪共享与 cache miss 查 PMU，RSS/PSS 查驻留页和共享比例，card 则帮助 GC 扫描。它们可能相互影响，读数时仍要各查各的指标。
+图：CPU cache line 是缓存传输和一致性的粒度，大小看目标 CPU。基础页承载映射、缺页与驻留统计，按设备 PAGE_SIZE；ART card 在 r1 覆盖 1024 B，用于记录引用写入候选。伪共享与 cache miss 查 PMU，RSS/PSS 查驻留页和共享比例，card 则帮助 GC 扫描。它们可能相互影响，读数时仍要各查各的指标。
 
 ## 常见误区
 
 ### `System.gc()` 的作用与局限
 
-`System.gc()` 只是向运行时提出一次显式 GC 请求。它可能增加回收工作和暂停；泄漏对象仍可从 GC Root 到达，文件描述符它关不了，所有原生资源也未必都会因此释放。受控测试可以在断开引用后借它辅助验证，生产路径仍要回到引用、所有权和分配行为上修。
+`System.gc()` 只是向运行时提出一次显式 GC 请求。它可能增加回收工作和暂停；泄漏对象仍可从 GC Root 到达，文件描述符它关不了，所有原生资源也未必都会因此释放。受控测试里，我们可以在断开引用后借它辅助验证；生产路径仍要回到引用、所有权和分配行为上修。
 
 ### Bitmap 原生分配与 OOM 压力
 
@@ -826,7 +836,7 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 
 ### 设备档位与内存抖动
 
-高端设备 CPU 更快，但高刷新率也缩短了帧间隔。结论必须来自目标设备可用的帧时序、GC 与分配数据；使用 FrameTimeline 时仍要满足 Android 12+ 与前述覆盖边界。低端设备关注总量和回收压力，高刷设备还要关注暂停与帧工作的重叠。
+高端设备 CPU 更快，但高刷新率也缩短了帧间隔。结论必须来自目标设备可用的帧时序、GC 与分配数据。使用 FrameTimeline 时仍要满足 Android 12+ 与前述覆盖限制。低端设备我们关注总量和回收压力，高刷设备还要关注暂停与帧工作的重叠。
 
 ## 复核清单
 
@@ -845,7 +855,7 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 
 ### AOSP Android 17 源码
 
-- [LruCache.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/LruCache.java)：访问顺序、权重预算、锁边界与缓存外创建。
+- [LruCache.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/LruCache.java)：访问顺序、权重预算、加锁范围与缓存外创建。
 
 - `frameworks/base/graphics/java/android/graphics/Bitmap.java`：原生分配注册、硬件 Bitmap、Parcel 与 `recycle()`
 - `frameworks/base/graphics/java/android/graphics/BitmapFactory.java`：解码与 `inBitmap`
@@ -856,7 +866,7 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 - `packages/modules/Profiling/framework/java/android/os/ProfilingManager.java`、`ProfilingTrigger.java`：系统性能剖析与 API 37 触发器
 - `external/perfetto/protos/perfetto/config/data_source_config.proto`、`external/perfetto/src/profiling/memory/heapprofd_producer.cc`：`android.heapprofd` 数据源名称与生产者常量
 - [android_os_Debug.cpp，277～390 行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#277)：`getPss()` 的 SwapPss、`memtrack` 扩展口径，以及 `getRss()` 的 VmRSS 来源。
-- [ActivityThread.java，1817～1845、1934～1956 行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#1817)：Mapped Bitmaps、Native Allocations 与 Objects 的统计边界。
+- [ActivityThread.java，1817～1845、1934～1956 行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#1817)：Mapped Bitmaps、Native Allocations 与 Objects 各自的统计范围。
 - [HeapprofdConfig，31～52、113～124、156～164 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto#31)：显式非零采样间隔、全进程采样崩溃警告与 `block_client`。
 - [heap_profile，779～784、854～870、998～1000 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/tools/heap_profile#779)：工具默认采样间隔、默认阻塞行为与 `--no-block-client`。
 - [malloc debug README，732～767 行](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/memory/malloc_debug/README.md#732)：Android 12 的包装属性问题、系统级绕过与启用日志。
