@@ -112,27 +112,27 @@ last_consolidated_at: '2026-08-24'
 last_rework_at: '2026-10-21T21:38:57+08:00'
 ---
 
-# 功耗诊断与 OEM（设备厂商） 后台限制
+# 功耗诊断与 OEM（设备厂商）后台限制
 
-功耗诊断先固定场景和电量窗口，再用 Battery Historian、batterystats、Perfetto 与设备电源数据定位组件活动；OEM 后台策略会改变任务、网络和进程存活，排查时我们要把它与 AOSP（Android Open Source Project，Android 开源项目） 行为分开记录。
+功耗诊断先固定场景和电量窗口，再用 Battery Historian、batterystats、Perfetto 与设备电源数据定位组件活动。OEM 后台策略会改变任务、网络和进程存活，排查时我们要把它与 AOSP（Android Open Source Project，Android 开源项目）行为分开记录。
 
 ## 场景基线、组件活动与能量证据
 
 ### 从问题描述到可归因证据
 
-“应用掉电快”只是用户的感受，从感受走到修复项，中间是一整段取证。我们先补齐条件：设备、系统版本、前后台状态、网络、温度、测试区间和业务动作。这些条件凑齐之前，电量百分比下降、某条电源轨峰值、某个 UID（系统分配的 Linux 用户标识，用来区分应用身份） 的 CPU（中央处理器） 时间，各自都只是单点读数；要指认责任归属，得先把它们放进同一个受控场景。
+“应用掉电快”只是用户的感受，从感受走到修复项，中间是一整段取证。我们先补齐条件：设备、系统版本、前后台状态、网络、温度、测试区间和业务动作。这些条件凑齐之前，电量百分比下降、某条电源轨峰值、某个 UID（系统分配的 Linux 用户标识，用来区分应用身份）的 CPU（中央处理器）时间，各自都只是单点读数。要指认责任归属，得先把它们放进同一个受控场景。
 
 功耗诊断要完成三次转换：
 
 1. 把用户感受转换成可重复执行的场景。
-2. 把设备级能量变化转换成同一时间窗内的 CPU、网络、GNSS（全球卫星导航系统）、WakeLock（唤醒锁）等证据；本文主要关注在屏幕关闭后仍让 CPU 运行的 Partial WakeLock。
-3. 把系统证据定位到线程、请求、定位订阅或唤醒锁标签，再验证修改前后的差异。
+2. 把设备级能量变化转换成同一时间窗内的 CPU、网络、GNSS（全球卫星导航系统）、WakeLock（唤醒锁）等活动记录。本文主要关注在屏幕关闭后仍让 CPU 运行的 Partial WakeLock。
+3. 把这些系统记录定位到线程、请求、定位订阅或唤醒锁标签，再验证修改前后的差异。
 
-功耗模型、硬件电流计与 BatteryStats 的计算原则见 §11.1；后台任务、Alarm（由 AlarmManager 管理的定时事件）、网络与定位策略见 §11.2；Battery Historian 的部署见 §15.5。这里专注于采集、解读和归因。
+功耗模型、硬件电流计与 BatteryStats 的计算原则见 §11.1，后台任务、Alarm（由 AlarmManager 管理的定时事件）、网络与定位策略见 §11.2，Battery Historian 的部署见 §15.5。这里我们专注于采集、解读和归因。
 
 ### 先分清三类证据
 
-我们先分清各工具观察的是哪一层；把输出混在一起看，容易把时间上的相关误判成应用造成的结果。电源轨是为一个或一组硬件模块供电的电路路径，ODPM（On-Device Power Rail Monitor，设备端电源轨监测器）记录这些路径的能量；BatteryStats 是 Android 的系统功耗统计，Perfetto 记录并分析系统事件的时间线。
+我们先分清各工具观察的是哪一层，把输出混在一起看，容易把时间上的相关误判成应用造成的结果。电源轨是为一个或一组硬件模块供电的电路路径，ODPM（On-Device Power Rail Monitor，设备端电源轨监测器）记录这些路径的能量。BatteryStats 是 Android 的系统功耗统计，Perfetto 记录并分析系统事件的时间线。
 
 | 证据层次 | 常用工具 | 能回答什么 | 不能单独证明什么 |
 |---|---|---|---|
@@ -149,14 +149,14 @@ last_rework_at: '2026-10-21T21:38:57+08:00'
 
 ### 设计可比较的测试
 
-归因建立在比较之上，测试先得可比较。基线包与候选包必须在同一台设备、同一系统构建、相近电量和温度下测试；屏幕亮度、刷新率、音量、网络类型、信号条件、账号同步和其他前台应用也要保持一致。若业务依赖服务器响应，还要记录服务端版本和返回数据规模。
+归因建立在比较之上，测试先得可比较。基线包与候选包必须在同一台设备、同一系统构建、相近电量和温度下测试。屏幕亮度、刷新率、音量、网络类型、信号条件、账号同步和其他前台应用也要保持一致。若业务依赖服务器响应，我们还要记录服务端版本和返回数据规模。
 
-场景时长跟着业务周期和仪器分辨率走，各应用按自己的周期定。短场景需要重复执行，直到信号能从测量噪声中辨认出来；后台场景则要覆盖一次完整调度、重试或定位周期。预热、正式采集和冷却阶段分开安排，安装、编译、缓存填充或热节流才不会混进业务耗电。
+场景时长跟着业务周期和仪器分辨率走，各应用按自己的周期定。短场景需要重复执行，直到信号能从测量噪声中辨认出来。后台场景则要覆盖一次完整调度、重试或定位周期。预热、正式采集和冷却阶段分开安排，安装、编译、缓存填充或热节流才不会混进业务耗电。
 
 <!-- gracker-diagram: a274-02-controlled-measurement-window -->
 ![预热、正式测量与冷却分开](../../assets/diagrams/ch25/a274-02-controlled-measurement-window.png)
 
-图：正式窗口由业务与仪器分辨率决定；安装、编译和热节流不能无意混进比较。
+图：正式窗口由业务与仪器分辨率决定；安装、编译和热节流要避免混进比较。
 
 每轮测试应保存这些信息：
 
@@ -170,6 +170,8 @@ last_rework_at: '2026-10-21T21:38:57+08:00'
 ### Battery Historian 与 Power Profiler 实战
 
 #### 工具怎么选
+
+选工具时我们先看手头的问题属于哪一类，再看每种工具的关键限制。
 
 | 工具 | 适合的问题 | 关键边界 |
 |---|---|---|
@@ -205,19 +207,19 @@ adb shell dumpsys batterystats --checkin > batterystats-checkin.csv
 adb shell dumpsys batterystats --disable full-wake-history
 ```
 
-`--reset` 让本轮数据有清楚的起点；`--charged` 输出的是自上次充满电以来的数据，与设备当前是否在充电无关；`--checkin` 输出便于程序解析的 CSV（逗号分隔值） 数据。完整的 WakeLock 历史详情会占用更多记录空间，按需开启即可。官方采集步骤要求测试期间断开 USB：充电会改变电池电流方向和系统电源状态，USB 数据链路在不少设备上还会阻止完整休眠。
+`--reset` 让本轮数据有清楚的起点。`--charged` 输出的是自上次充满电以来的数据，与设备当前是否在充电无关。`--checkin` 输出便于程序解析的 CSV（逗号分隔值）数据。完整的 WakeLock 历史详情会占用更多记录空间，按需开启即可。官方采集步骤要求测试期间断开 USB：充电会改变电池电流方向和系统电源状态，USB 数据链路在不少设备上还会阻止完整休眠。
 
 #### Battery Historian 应该怎么看
 
 Battery Historian 的系统视图我们先用来检查实验条件：屏幕、充电、信号、温度、Doze（低功耗待机）和其他 UID 是否在目标区间内发生变化。确认环境没有明显干扰后，再看目标应用的 `Userspace Wakelock`（用户空间唤醒锁）、`JobScheduler`（由 JobScheduler 调度的后台任务）、`SyncManager`、网络和进程状态。
 
-图上的一段 `cpu_running`、`gps` 或网络活动，只说明该资源在这段时间活跃；组件消耗了多少电，时间线里的彩色区间是看不出来的，官方文档也专门说明过这一点。所以我们从异常区间出发，查看同一时间是否有目标 UID 的 WakeLock、Job、网络或前台状态，再回到文本统计和 Perfetto 追踪查责任来源。
+图上的一段 `cpu_running`、`gps` 或网络活动，只说明该资源在这段时间活跃。组件消耗了多少电，时间线里的彩色区间是看不出来的，官方文档也专门说明过这一点。所以我们从异常区间出发，查看同一时间是否有目标 UID 的 WakeLock、Job、网络或前台状态，再回到文本统计和 Perfetto 追踪查责任来源。
 
 #### Power Profiler 和 Perfetto 应该怎么看
 
-[Power Profiler](https://developer.android.com/studio/profile/power-profiler) 从 Android Studio Hedgehog 起展示 ODPM 电源轨。官方支持范围是 Android 10 及以上的 Pixel 6 和后续 Pixel 设备；可见的具体电源轨仍由设备决定。不支持 ODPM 的设备可能只提供电池容量、电荷和电流数据。
+[Power Profiler](https://developer.android.com/studio/profile/power-profiler) 从 Android Studio Hedgehog 起展示 ODPM 电源轨。官方支持范围是 Android 10 及以上的 Pixel 6 和后续 Pixel 设备。可见的具体电源轨仍由设备决定。不支持 ODPM 的设备可能只提供电池容量、电荷和电流数据。
 
-ODPM 衡量的是设备或整个硬件子系统，到单个应用这一层就落不下去了。某条 WLAN（Wireless Local Area Network，无线局域网，本文指 Wi-Fi） 电源轨在请求期间升高，先说明的只是时间上重合；要进一步归因，我们还要排除其他进程的网络活动，并查看目标 UID 的流量、socket tag（网络套接字流量标签）、线程和业务标记。
+ODPM 衡量的是设备或整个硬件子系统，到单个应用这一层就落不下去了。某条 WLAN（Wireless Local Area Network，无线局域网，本文指 Wi-Fi）电源轨在请求期间升高，先说明的只是时间上重合。要进一步归因，我们还要排除其他进程的网络活动，并查看目标 UID 的流量、socket tag（网络套接字流量标签）、线程和业务标记。
 
 这个 Perfetto 数据源片段用于在支持的设备上采集电池计数器和 ODPM 电源轨。`250 ms` 来自 Perfetto 官方示例，只表示一个示例采样周期；完整配置应按设备分辨率、场景时长和追踪文件体积评估。
 
@@ -241,14 +243,14 @@ data_sources: {
 
 #### Macrobenchmark 回归测试与精度
 
-Macrobenchmark `PowerMetric` 把固定操作脚本纳入回归测试很合适；归因单个应用的耗电，它还差一层。`Type.Power` 和 `Type.Energy` 输出 CPU、显示、GPU、GPS、内存、机器学习和网络等系统级类别的功率或能量变化；当前官方文档仍把接口标为实验性，高精度追踪仅支持 Pixel 6、Pixel 6 Pro 及后续设备。`Type.Battery` 测的是电池放电量，精度较低，按硬件子系统分类是 `Type.Power` 和 `Type.Energy` 才有的能力。
+Macrobenchmark `PowerMetric` 把固定操作脚本纳入回归测试很合适；不过归因单个应用的耗电，它还差一层。`Type.Power` 和 `Type.Energy` 输出 CPU、显示、GPU、GPS、内存、机器学习和网络等系统级类别的功率或能量变化。当前官方文档仍把接口标为实验性，高精度追踪仅支持 Pixel 6、Pixel 6 Pro 及后续设备。`Type.Battery` 测的是电池放电量，精度较低，按硬件子系统分类是 `Type.Power` 和 `Type.Energy` 才有的能力。
 
-`PowerMetric` 要求 API 29 及以上；下列两个能力检查函数从 `androidx.benchmark:benchmark-macro` 1.3.0 起提供，旧依赖需要先升级。使用前先调用 [`PowerMetric.deviceSupportsHighPrecisionTracking()`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric#deviceSupportsHighPrecisionTracking()) 检查高精度追踪能力；不支持时，可按测试目的改用 `Type.Battery` 或跳过测试。选择 `Type.Battery` 时，再通过 `PowerMetric.deviceBatteryHasMinimumCharge()` 检查电量条件。测试设备上应尽量减少其他应用与账号活动。回归阈值应取自同型号设备的重复测试分布，换一款设备，绝对数值就对不上了。
+`PowerMetric` 要求 API 29 及以上，下列两个能力检查函数从 `androidx.benchmark:benchmark-macro` 1.3.0 起提供，旧依赖需要先升级。使用前我们先调用 [`PowerMetric.deviceSupportsHighPrecisionTracking()`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric#deviceSupportsHighPrecisionTracking()) 检查高精度追踪能力；不支持时，可按测试目的改用 `Type.Battery` 或跳过测试。选择 `Type.Battery` 时，再通过 `PowerMetric.deviceBatteryHasMinimumCharge()` 检查电量条件。测试设备上应尽量减少其他应用与账号活动。回归阈值应取自同型号设备的重复测试分布，换一款设备，绝对数值就对不上了。
 
 <!-- gracker-diagram: a274-03-power-metric-capability-gates -->
 ![PowerMetric先检查版本、能力和电量](../../assets/diagrams/ch25/a274-03-power-metric-capability-gates.png)
 
-图：设备能力和电量先过检查，回归阈值来自同型号重复结果，不能直接跨设备比较绝对值。
+图：设备能力和电量先过检查，回归阈值来自同型号重复结果，绝对值要放在同型号设备之间比较。
 
 ### `dumpsys batterystats` 解读
 
@@ -266,11 +268,11 @@ adb shell dumpsys batterystats --checkin > batterystats-checkin.csv
 rg ',(uid|wl|kwl|wr|nt|sr|jb|sy|apk),' batterystats-checkin.csv
 ```
 
-文本输出适合人工阅读，checkin 输出适合程序解析。官方 `dumpsys` 文档列出的常见段标识符包括：`wl` 表示 WakeLock，`kwl` 表示内核 WakeLock，`wr` 表示唤醒原因，`nt` 表示网络，`sr` 表示传感器，`jb` 表示 Job，`sy` 表示 Sync。解析器必须同时识别 checkin 版本；不要用固定列号跨 Android 版本直接读取。
+文本输出适合人工阅读，checkin 输出适合程序解析。官方 `dumpsys` 文档列出的常见段标识符包括：`wl` 表示 WakeLock，`kwl` 表示内核 WakeLock，`wr` 表示唤醒原因，`nt` 表示网络，`sr` 表示传感器，`jb` 表示 Job，`sy` 表示 Sync。解析器必须同时识别 checkin 版本，别靠固定列号跨 Android 版本直接读取。
 
 #### 先确认统计区间
 
-任何数值都要连同区间一起记录。常见区间包括自充满电、自重置或当前放电会话。`--charged` 给出的是充满电以来的全部数据；测试开始前重置过，区间才对得上刚执行的业务场景，否则输出里仍可能混着早先活动。
+任何数值都要连同区间一起记录。常见区间包括自充满电、自重置或当前放电会话。`--charged` 给出的是充满电以来的全部数据。测试开始前重置过，区间才对得上刚执行的业务场景，否则输出里仍可能混着早先活动。
 
 还要区分三种时间：
 
@@ -282,6 +284,8 @@ rg ',(uid|wl|kwl|wr|nt|sr|jb|sy|apk),' batterystats-checkin.csv
 
 #### 读数表示什么
 
+每个读数能说明的范围有限，我们先把它能回答什么、还要补哪类记录放在一起看。
+
 | 读数 | 可以说明 | 还要补什么证据 |
 |---|---|---|
 | UID 的用户态/内核态（user/system）CPU 时间 | 目标 UID 消耗了多少处理器时间 | 调度切片、频点、核簇、热点线程 |
@@ -291,9 +295,9 @@ rg ',(uid|wl|kwl|wr|nt|sr|jb|sy|apk),' batterystats-checkin.csv
 | GNSS / 传感器时间 | 定位或传感器在 UID 下的活跃情况 | 精度、频率、批处理、前后台状态 |
 | 估算功耗（estimated power） | 系统基于模型和可用硬件数据给出的归因结果 | 设备级测量和同条件对照实验 |
 
-CPU 时间离能量还有一步换算：相同 CPU 时间可能分布在不同核簇和频点上，也可能伴随不同温度。网络字节数同样要小心，批量传输和反复短请求可能带来不同的无线电状态切换。BatteryStats 的功耗汇总适合做比较和排查；要做绝对测量，还得靠实验室电源分析仪那类设备级仪器。
+CPU 时间离能量还有一步换算：相同 CPU 时间可能分布在不同核簇和频点上，也可能伴随不同温度。网络字节数同样要小心，批量传输和反复短请求可能带来不同的无线电状态切换。BatteryStats 的功耗汇总适合做比较和排查。要做绝对测量，还得靠实验室电源分析仪那类设备级仪器。
 
-判断每项究竟来自实测还是模型，先看 `dumpsys batterystats --usage`：它仍支持 `--model power-profile`，可强制采用 `PowerProfile` 功耗模型；旧文档推荐的 `BatteryConsumer.getPowerModel()` 已在源码中弃用并返回未定义值，别再依赖它。设备是否提供能量数据，应结合 PowerStats HAL 能力、追踪数据中的电源轨以及目标设备实现判断。
+判断每项究竟来自实测还是模型，先看 `dumpsys batterystats --usage`：它仍支持 `--model power-profile`，可强制采用 `PowerProfile` 功耗模型。旧文档推荐的 `BatteryConsumer.getPowerModel()` 已在源码中弃用并返回未定义值，别再依赖它。设备是否提供能量数据，应结合 PowerStats HAL 能力、追踪数据中的电源轨以及目标设备实现判断。
 
 ### 功耗归因：CPU / 网络 / GNSS（Global Navigation Satellite System，全球卫星导航系统） / WakeLock
 
@@ -302,28 +306,28 @@ CPU 时间离能量还有一步换算：相同 CPU 时间可能分布在不同�
 CPU 异常在报告里的样子比较固定：目标 UID 的用户态或内核态 CPU 时间上升、Perfetto 中线程持续运行，或 CPU 频率轨道长时间处于较高档位。我们按四步走：
 
 1. 用 BatteryStats 判断 CPU 时间是否只在候选包上升。
-2. 在 Perfetto 中按目标进程筛选 `sched`（调度） 切片，找出运行时间增加的线程。
-3. 对齐 CPU 频率、idle（空闲） 和 thermal（热状态） 轨道，确认设备是否因高频、少休眠或温度发生变化。
-4. 回到线程栈和业务标记，区分计算、轮询、序列化、锁竞争与 I/O（Input/Output，输入/输出） 等待。
+2. 在 Perfetto 中按目标进程筛选 `sched`（调度）切片，找出运行时间增加的线程。
+3. 对齐 CPU 频率、idle（空闲）和 thermal（热状态）轨道，确认设备是否因高频、少休眠或温度发生变化。
+4. 回到线程栈和业务标记，区分计算、轮询、序列化、锁竞争与 I/O（Input/Output，输入/输出）等待。
 
-线程活着和线程在烧 CPU 是两回事：等待锁或等待 I/O 的线程可能长时间存活却很少运行；密集唤醒的短任务也可能让设备难以进入低功耗状态。调度和 DVFS（Dynamic Voltage and Frequency Scaling，动态电压频率调节） 原理见 §5.1、§5.2。
+线程活着和线程在烧 CPU 是两回事：等待锁或等待 I/O 的线程可能长时间存活却很少运行。密集唤醒的短任务也可能让设备难以进入低功耗状态。调度和 DVFS（Dynamic Voltage and Frequency Scaling，动态电压频率调节）原理见 §5.1、§5.2。
 
 #### 网络：传输量与唤醒形态要一起看
 
-网络功耗通常同时受传输量、请求批次、无线电接入技术和信号影响。排查时把这些读数放在同一时间窗：
+网络功耗通常同时受传输量、请求批次、无线电接入技术和信号影响。排查时我们把这些读数放在同一时间窗：
 
 - BatteryStats 的移动网络与 Wi‑Fi 收发字节、包数和蜂窝无线电活跃时间。
 - Perfetto 或 Network Inspector 中的请求开始、结束、失败和重试。
 - 信号强度、网络切换和是否使用蜂窝网络。
 - 应用侧的请求类型、批次、退避和 socket tag。
 
-若候选包多出密集短请求，结论应写明请求来源和触发条件。若只看到 modem（基带）或 WLAN 电源轨上升，暂时只能确定硬件活动增加，把全部差值记到目标应用头上还差证据。网络治理见 §24.5、§24.6。
+若候选包多出密集短请求，结论应写明请求来源和触发条件。若只看到 modem（基带）或 WLAN 电源轨上升，暂时只能确定硬件活动增加，光凭这一条把全部差值记到目标应用头上还不够。网络治理见 §24.5、§24.6。
 
-#### GNSS 与传感器：确认订阅是否越过业务边界
+#### GNSS 与传感器：确认订阅是否超出业务需要
 
-定位类的耗电异常，多半出在订阅管理上：页面离开后没有取消更新、后台仍保留高精度请求、多个 SDK（Software Development Kit，软件开发工具包） 重复订阅，或请求参数远高于业务需求。BatteryStats 可以显示 UID 下的 GNSS 和传感器活动，Battery Historian 可以显示它们与屏幕、进程状态的关系。
+定位类的耗电异常，多半出在订阅管理上：页面离开后没有取消更新、后台仍保留高精度请求、多个 SDK（Software Development Kit，软件开发工具包）重复订阅，或请求参数远高于业务需求。BatteryStats 可以显示 UID 下的 GNSS 和传感器活动，Battery Historian 可以显示它们与屏幕、进程状态的关系。
 
-定位报告至少要记录这些内容：
+定位报告我们至少要记录这些内容：
 
 - 请求由哪个模块或 SDK 发起。
 - 前台、前台服务或后台中的哪种状态在使用。
@@ -333,21 +337,19 @@ CPU 异常在报告里的样子比较固定：目标 UID 的用户态或内核�
 
 同一个 UID 里的多个库会合并计数，订阅细节还是要靠应用侧日志。定位策略见 §25.4。
 
-
 #### WakeLock：区分应用锁、内核唤醒源和唤醒原因
 
 这三个名词经常被混用：
 
 - 应用 Partial WakeLock 由 `PowerManager.WakeLock` 请求，目标是让 CPU 在屏幕关闭后继续运行。
-- 内核唤醒源（wakeup source）是 Linux 电源管理对象，记录设备驱动阻止 suspend（系统挂起） 或触发唤醒的活动。
+- 内核唤醒源（wakeup source）是 Linux 电源管理对象，记录设备驱动阻止 suspend（系统挂起）或触发唤醒的活动。
 - 唤醒原因（wakeup reason）描述最近一次系统从挂起恢复或中止挂起的原因。
 
 三者可以相关，却不存在通用的一对一映射：一个应用 WakeLock 可能经由系统服务反映为不同的内核对象，一次硬件中断唤醒也未必出自某个应用的直接触发。
 
 [Android Vitals 的 excessive partial wake lock 判定标准](https://developer.android.com/google/play/vitals/excessive-wakelock)是：24 小时内，应用处于后台或运行前台服务时，所有非豁免 Partial WakeLock 累计达到 2 小时。音频、定位和 JobScheduler 的 user-initiated（由用户主动触发）API 当前有豁免。若该问题在 28 天内影响超过 5% 的应用会话，可能影响 Play 可见性。
 
-[Stuck partial wake lock 口径](https://developer.android.com/google/play/vitals/stuck-wakelock)是：24 小时内至少出现一次在后台连续持有满 1 小时的 Partial WakeLock。Stuck 指标判断一把锁的连续持有时间，excessive 指标计算所有非豁免锁的累计时间，两者条件不同。
-
+[Stuck partial wake lock 判定标准](https://developer.android.com/google/play/vitals/stuck-wakelock)是：24 小时内至少出现一次在后台连续持有满 1 小时的 Partial WakeLock。Stuck 指标判断一把锁的连续持有时间，excessive 指标计算所有非豁免锁的累计时间，两者条件不同。
 
 本地诊断可以走在 vitals 门槛之前：锁持续到业务结束之后，或标签对不上责任模块，就该检查了。下面的应用侧示例要求先在 `AndroidManifest.xml` 声明 `<uses-permission android:name="android.permission.WAKE_LOCK" />`；该权限属于普通权限，无须运行时申请。封装使用可定位的标签，并同时设置超时与 `finally` 释放。
 
@@ -375,7 +377,7 @@ suspend fun <T> PowerManager.withPartialWakeLock(
 }
 ```
 
-`timeoutMs` 应按业务需求限定持锁时间，而非随意复制常量。[`acquire(timeoutMs)`](https://developer.android.com/reference/android/os/PowerManager.WakeLock) 超时只会释放 WakeLock，不会取消 `block()` 或给业务设置完成期限。需要业务超时时，应另行采用可协作取消的 [`withTimeout`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-timeout.html) 或相应 I/O 超时与取消机制；正常和异常路径仍在 `finally` 释放锁。若 WorkManager（Jetpack 后台任务调度库）、媒体、定位或其他库间接持锁，还要按 Android vitals 显示的标签查对应 API。
+`timeoutMs` 应按业务需求限定持锁时间，别随手复制一个常量了事。[`acquire(timeoutMs)`](https://developer.android.com/reference/android/os/PowerManager.WakeLock) 超时只会释放 WakeLock，不会取消 `block()` 或给业务设置完成期限。需要业务超时时，应另行采用可协作取消的 [`withTimeout`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-timeout.html) 或相应 I/O 超时与取消机制。正常和异常路径仍在 `finally` 释放锁。若 WorkManager（Jetpack 后台任务调度库）、媒体、定位或其他库间接持锁，还要按 Android vitals 显示的标签查对应 API。
 
 <!-- gracker-diagram: a274-06-lock-timeout-versus-business-cancellation -->
 ![WakeLock超时释放与业务取消分开](../../assets/diagrams/ch25/a274-06-lock-timeout-versus-business-cancellation.png)
@@ -384,9 +386,11 @@ suspend fun <T> PowerManager.withPartialWakeLock(
 
 ### 功耗异常检测与定位
 
-异常检测先把测试窗口钉在具体场景上，再从现象追到代码入口，结论按可执行的标准写。
+异常检测这一步我们先把测试窗口钉在具体场景上，再从现象追到代码入口，结论按可执行的标准写。
 
 #### 按场景定义测试窗口
+
+窗口按场景来定，我们先给每类场景一个明确的结束条件，再看主要观察项和常见干扰。
 
 | 场景 | 场景结束条件 | 主要观察项 | 常见干扰 |
 |---|---|---|---|
@@ -400,6 +404,8 @@ suspend fun <T> PowerManager.withPartialWakeLock(
 
 #### 从现象走到代码入口
 
+看到现象之后，我们先找下一步该看的记录，再对照常见入口。
+
 | 现象 | 下一步证据 | 常见入口 |
 |---|---|---|
 | 息屏后 CPU 仍持续运行 | Partial WakeLock、Job、Alarm、前台服务和线程调度 | `PowerManager.WakeLock`、`WorkManager`、`AlarmManager`、前台服务（Foreground Service，FGS） |
@@ -408,7 +414,7 @@ suspend fun <T> PowerManager.withPartialWakeLock(
 | CPU 时间上升而网络、GNSS 无明显变化 | 热点线程、频点、锁等待、序列化和数据库扫描 | 线程池、协程调度器、JSON / protobuf（Protocol Buffers）序列化、数据库 |
 | 整机能量上升但 UID 指标无明显变化 | 屏幕、温度、其他 UID、系统服务和设备状态 | 测试环境或设备级组件 |
 
-时间重合只是定位线索；要坐实因果，可用受控消融——每次只禁用一个可疑模块、延后某类请求或替换一种实现，再观察异常轨道和设备能量是否随之变化。
+时间重合只是定位线索。要坐实因果，可用受控消融——每次只禁用一个可疑模块、延后某类请求或替换一种实现，再观察异常轨道和设备能量是否随之变化。
 
 #### 诊断结论怎么写
 
@@ -427,16 +433,16 @@ suspend fun <T> PowerManager.withPartialWakeLock(
 
 实际报告还应补充具体设备型号、测试区间、重试间隔、重复结果和差值，并附原始记录。
 
-### Android 17 源码中的功耗归因链
+### AOSP 源码中的功耗归因链
 
-这一节我们对照 AOSP（Android Open Source Project，Android 开源平台） `android-17.0.0_r1` 的源码看功耗归因链。先分清数据从哪来：Battery Historian 是独立项目，`frameworks/base` 里没有它；AOSP 平台负责产生 BatteryStats、PowerStats 和 bugreport 数据。
+这一节我们对照 AOSP（Android Open Source Project，Android 开源平台） `android-17.0.0_r1` 的源码看功耗归因链。先分清数据从哪来：Battery Historian 是独立项目，`frameworks/base` 里没有它。AOSP 平台负责产生 BatteryStats、PowerStats 和 bugreport 数据。
 
 下面这张图把活动记录、功耗聚合和结果展示三项职责分开：活动记录先进入聚合与存储，再对外提供结果查询，Battery Historian 站在诊断报告的消费端。
 
 <!-- gracker-diagram: a274-07-platform-attribution-pipeline -->
 ![活动历史经聚合归因生成系统查询结果](../../assets/diagrams/ch25/a274-07-platform-attribution-pipeline.png)
 
-图：平台产生数据，Historian读取报告；系统归因结合模型与可用硬件能量，不是每UID独立测量。
+图：平台产生数据，Historian 读取报告；系统归因结合模型与可用硬件能量，不是每 UID 独立测量。
 
 三项职责各有对应的组件：
 
@@ -446,13 +452,13 @@ suspend fun <T> PowerManager.withPartialWakeLock(
 
 #### 归因主路径
 
-主路径从 [`BatteryStatsService.systemServicesReady()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java) 开始：CPU、WakeLock、屏幕、移动网络、Wi‑Fi、蓝牙、音视频、GNSS、相机及自定义能量消费者等组件在这里启用采集器和归因支持；传感器只在这里启用归因支持。开关为 `true` 只说明框架启用了这条路径，硬件能量计是否存在要另行确认。源码还为 `POWER_COMPONENT_MEMORY` 设置了这两个开关，但紧邻的注释仍是 `Currently unimplemented`，不能据此认定 Android 17 已实现内存组件的功耗归因。
+主路径从 [`BatteryStatsService.systemServicesReady()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java) 开始：CPU、WakeLock、屏幕、移动网络、Wi‑Fi、蓝牙、音视频、GNSS、相机及自定义能量消费者等组件在这里启用采集器和归因支持。传感器只在这里启用归因支持。开关为 `true` 只说明框架启用了这条路径，硬件能量计是否存在要另行确认。源码还为 `POWER_COMPONENT_MEMORY` 设置了这两个开关，紧邻的注释却仍是 `Currently unimplemented`：Android 17 是否已实现内存组件的功耗归因，单凭开关判断不了。
 
 [`BatteryUsageStatsProvider`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryUsageStatsProvider.java) 在构建 `BatteryUsageStats` 时调用 `PowerAttributor.estimatePowerConsumption()`；具体归因由 [`MultiStatePowerAttributor`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/MultiStatePowerAttributor.java) 承担，它配置各功耗组件的处理器，并通过 `PowerStatsExporter` 把聚合结果写入构建器。
 
-各处理器会根据组件采用不同输入。例如 [`CpuPowerStatsProcessor`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java) 读取 CPU 活跃时间、核簇和频点对应的 `PowerProfile` 参数；采集结果带有 EnergyConsumer（能量消费者）数据时，还会用硬件能量调整各功耗分组（power bracket）的估算。移动网络处理器也会根据可用信息在 `PowerProfile` 与硬件能量之间校准。所以这套归因按组件把模型与硬件数据组合在一起，每一项到底是实测还是估算，我们要分开看。
+各处理器会根据组件采用不同输入。例如 [`CpuPowerStatsProcessor`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java) 读取 CPU 活跃时间、核簇和频点对应的 `PowerProfile` 参数。采集结果带有 EnergyConsumer（能量消费者）数据时，还会用硬件能量调整各功耗分组（power bracket）的估算。移动网络处理器也会根据可用信息在 `PowerProfile` 与硬件能量之间校准。所以这套归因按组件把模型与硬件数据组合在一起，每一项到底是实测还是估算，我们要分开看。
 
-#### BatteryUsageStats、PowerMonitor 与 HealthStats 的能力边界
+#### BatteryUsageStats、PowerMonitor 与 HealthStats 的能力与限制
 
 三套名称相近的接口各管一段，我们先分清：`BatteryUsageStats` 是系统生成的功耗归因结果，`PowerMonitor` 表示设备提供的能量监测项，`HealthStats` 记录调用应用的资源活动；[`SystemHealthManager`](https://developer.android.com/reference/android/os/health/SystemHealthManager) 的公开参考页可用于确认 API 等级与回调语义。
 
@@ -462,16 +468,15 @@ suspend fun <T> PowerManager.withPartialWakeLock(
 | `SystemHealthManager.getPowerMonitorReadings()` | API 35 起可以 | 设备提供的 ODPM rail（电源轨）或 modeled consumer（模型估算能耗项），数值是自开机累计的 μWs（微瓦秒） | 同机、同场景的设备级能量窗口比较 |
 | `SystemHealthManager.takeMyUidSnapshot()` | 可以 | 本 UID 的 CPU、网络、WakeLock 等资源活动 | 解释应用在同一窗口内做了什么，不直接输出 mAh（毫安时） |
 
-`BatteryUsageStats` 的整机总量可以大于全部应用总量：屏幕、基带待机和共享硬件中无法可靠分摊的部分会留在设备侧。
+`BatteryUsageStats` 的整机总量可以大于全部应用总量：屏幕、基带待机和共享硬件中，分摊起来不可靠的部分会留在设备侧。
 
-CPU 处理器会把频点模型、硬件总量和 UID time-in-bracket（各功耗分组累计时间）结合起来；WakeLock 处理器估算的是阻止 CPU 休眠的机会成本；屏幕总量再按 top activity duration（顶部 Activity 可见时长） 分给 UID。这些数值都是归因结果，每个 UID 并没有一块独立电表。
+CPU 处理器会把频点模型、硬件总量和 UID time-in-bracket（各功耗分组累计时间）结合起来。WakeLock 处理器估算的是阻止 CPU 休眠的机会成本。屏幕总量再按 top activity duration（顶部 Activity 可见时长）分给 UID。这些数值都是归因结果，每个 UID 并没有一块独立电表。
 
-标准 [`BatteryConsumer`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/BatteryConsumer.java) 里没有 GPU 组件，PowerStats AIDL（Android Interface Definition Language，Android 接口定义语言） 的标准 [`EnergyConsumerType`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/power/stats/aidl/android/hardware/power/stats/EnergyConsumerType.aidl) 枚举里同样没有 GPU。厂商可以暴露名为 GPU、G3D 或其他名称的监测项，但这些数据只适合在相同设备构建上做差值；跨设备的 UID GPU 电量，彼此之间比不了。
+标准 [`BatteryConsumer`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/BatteryConsumer.java) 里没有 GPU 组件，PowerStats AIDL（Android Interface Definition Language，Android 接口定义语言）的标准 [`EnergyConsumerType`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/power/stats/aidl/android/hardware/power/stats/EnergyConsumerType.aidl) 枚举里同样没有 GPU。厂商可以暴露名为 GPU、G3D 或其他名称的监测项，但这些数据只适合在相同设备构建上做差值。跨设备的 UID GPU 电量，彼此之间比不了。
 
-普通应用读取 `PowerMonitor` 时还要处理两个实现细节：设备可以返回空列表；[`PowerStatsService`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java) 的普通权限路径可能复用 20 秒内的缓存读数，并按调用 UID 加入随机扰动。两次快照要能做差，得同时满足监测项相同、时间戳前进、累计值均不为 `PowerMonitorReadings.ENERGY_UNAVAILABLE` 且未回退；`ENERGY_UNAVAILABLE` 是不可用标记，参与计算前要先剔除。短于读数分辨率的启动或单帧场景，改用 Perfetto 电源轨、Power Profiler 或外接仪器更合适。
+普通应用读取 `PowerMonitor` 时还要处理两个实现细节：设备可以返回空列表，[`PowerStatsService`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java) 的普通权限路径则可能复用 20 秒内的缓存读数，并按调用 UID 加入随机扰动。两次快照要能做差，得同时满足监测项相同、时间戳前进、累计值均不为 `PowerMonitorReadings.ENERGY_UNAVAILABLE` 且未回退。`ENERGY_UNAVAILABLE` 是不可用标记，参与计算前要先剔除。短于读数分辨率的启动或单帧场景，改用 Perfetto 电源轨、Power Profiler 或外接仪器更合适。
 
 一次可复核的应用侧实验应把三组增量放在一起保存：监测项的微瓦秒、`HealthStats` 的本 UID CPU/网络/WakeLock 活动，以及完成任务数。设备能量是否变化、应用行为为何变化，分别靠前两组增量回答；系统设置页那种 UID 精确电量，还在这套数据的能力之外。
-
 
 #### Android 15 到 Android 17 的变化
 
@@ -481,18 +486,17 @@ CPU 处理器会把频点模型、硬件总量和 UID time-in-bracket（各功�
 | Android 16 | 引入 `MultiStatePowerAttributor`，各组件仍受上述功能开关（flag）控制；调度器仍接收 boolean（布尔）参数 | 多状态功耗处理器已进入主要归因路径 |
 | Android 17 | `BatteryStatsService` 对相关组件统一传入 `true`；`PowerStatsScheduler.start()` 改为无参 | 平台主锚点不再需要按这些功能开关判断是否启用 |
 
-对应源码可在 [`android-15.0.0_r1 BatteryStatsService`](https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java)、[`android-16.0.0_r1 BatteryStatsService`](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java)和 [`android-17.0.0_r1 PowerStatsScheduler`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerStatsScheduler.java)中核对。这里保留 Android 15、16 只为解释迭代；当前结论以 Android 17 为准。
+对应源码可在 [`android-15.0.0_r1 BatteryStatsService`](https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java)、[`android-16.0.0_r1 BatteryStatsService`](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java)和 [`android-17.0.0_r1 PowerStatsScheduler`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerStatsScheduler.java)中核对。这里保留 Android 15、16 只为解释迭代，当前结论以 Android 17 为准。
 
 #### PowerStatsScheduler 与 PowerStatsStore
 
-`PowerStatsScheduler.start()` 安排功耗聚合，并注册下一次调度。它使用 `AlarmManager.ELAPSED_REALTIME` 的非唤醒闹钟，由后台 `Handler`（线程消息处理器）执行聚合；这种闹钟本身不会为了统计而唤醒已经休眠的设备。
+`PowerStatsScheduler.start()` 安排功耗聚合，并注册下一次调度。它使用 `AlarmManager.ELAPSED_REALTIME` 的非唤醒闹钟，由后台 `Handler`（线程消息处理器）执行聚合。这种闹钟本身不会为了统计而唤醒已经休眠的设备。
 
 [`PowerStatsStore`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerStatsStore.java) 接收构造参数 `systemDir`，再创建 `power-stats` 子目录，所以典型路径是 `/data/system/power-stats/`。
 
 span（聚合区间）文件名由 19 位补零 ID 和 `.pss` 后缀组成，通过 `Xml.newBinarySerializer()` 写成二进制 XML，并由 `AtomicFile`（原子文件更新）更新。
 
 这些文件是二进制 XML：旧资料所说的 Protocol Buffers（Proto）日志是另一种格式，按普通文本 XML 或 Proto 日志去解析都会读错。该目录属于系统内部实现，普通应用也别直接读取。
-
 
 #### 唤醒原因如何进入 Perfetto 和 BatteryStats
 
@@ -502,7 +506,7 @@ span（聚合区间）文件名由 19 位补零 ID 和 `.pss` 后缀组成，通
 - 把原因交给 `CpuWakeupStats` 做统计与归因。
 - 写入 `BatteryStatsImpl` 事件历史。
 
-这条路径为 Perfetto、CPU 唤醒统计与 BatteryStats 事件历史提供了共同时间点；应用行为与物理功耗之间的因果，还要结合同一时刻的 IRQ（Interrupt Request，中断请求）、线程、Alarm、Job 和应用事件来判断，平台中的功耗追踪入口也不止这一条。
+这条路径为 Perfetto、CPU 唤醒统计与 BatteryStats 事件历史提供了共同时间点。应用行为与物理功耗之间的因果，还要结合同一时刻的 IRQ（Interrupt Request，中断请求）、线程、Alarm、Job 和应用事件来判断，平台中的功耗追踪入口也不止这一条。
 
 <!-- gracker-diagram: a274-10-wakeup-evidence-delivery -->
 ![一次唤醒记录进入Trace与功耗统计](../../assets/diagrams/ch25/a274-10-wakeup-evidence-delivery.png)
@@ -513,19 +517,21 @@ span（聚合区间）文件名由 19 位补零 ID 和 `.pss` 后缀组成，通
 
 [`WakeLockStats`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/WakeLockStats.java) 带有 `@hide` 标记，属于系统内部接口；它实现 `Parcelable`（Android 跨进程序列化接口），包含逐锁和聚合列表。每条记录有 UID、名称、总持有数据和后台持有数据。`BatteryStatsImpl.getWakeLockStats()` 用主计时器生成总数据，用子计时器生成后台数据。
 
-[`BatteryStatsService.getWakeLockStats()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java) 受 `BATTERY_STATS` 权限保护；[`AndroidManifest.xml`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/res/AndroidManifest.xml) 将该权限声明为 `signature|privileged|development`，也就是签名、特权或开发级权限。对普通第三方应用它算不上 SDK API——反射这条路，也会被 Binder（Android 跨进程调用机制） 的权限校验拦住。可行方案分三类：
+[`BatteryStatsService.getWakeLockStats()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java) 受 `BATTERY_STATS` 权限保护。[`AndroidManifest.xml`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/res/AndroidManifest.xml) 将该权限声明为 `signature|privileged|development`，也就是签名、特权或开发级权限。对普通第三方应用它算不上 SDK API——反射这条路，也会被 Binder（Android 跨进程调用机制）的权限校验拦住。可行方案分三类：
 
 - 普通应用：使用 Play Console 的 Android vitals、测试设备上的 `adb dumpsys`、bugreport、Perfetto 和应用侧 WakeLock 记录。
 - OEM（Original Equipment Manufacturer，设备厂商）、系统应用或测试工具：在拥有相应系统权限并维护版本兼容的前提下使用隐藏接口。
-- 开发版设备：把隐藏接口调用限制在内部诊断组件，不随生产 APK（Android 安装包） 发布。
+- 开发版设备：把隐藏接口调用限制在内部诊断组件，不随生产 APK（Android 安装包）发布。
 
 `backgroundWakeLockData` 只是后台计时器的快照字段。Android vitals 的 excessive 和 stuck 判定还包含 24 小时窗口、前后台或前台服务状态、豁免项和会话聚合，单个字段和 Play 指标之间还隔着这些计算。
 
 ### SoC（System on a Chip，片上系统）与设备差异：先查能力，再谈精度
 
-平台提供的是统一接口，每款 SoC 有多少电源域、什么采样率、什么精度，仍由芯片实现决定。看到按 ARM、Qualcomm、MediaTek 或 Samsung 给出的固定误差、固定电源轨数量和固定节电比例，我们先问具体设备、硬件设计、固件与实验条件；交代不出来的，当不了工程结论。
+平台提供的是统一接口，每款 SoC 有多少电源域、什么采样率、什么精度，仍由芯片实现决定。看到按 ARM、Qualcomm、MediaTek 或 Samsung 给出的固定误差、固定电源轨数量和固定节电比例，我们先问具体设备、硬件设计、固件与实验条件。交代不出来的，当不了工程结论。
 
 #### 四类常见数据能力
+
+这几类数据能力的入口、含义和设备差异，我们先放在一起看。
 
 | 能力 | 平台入口 | 数据含义 | 设备差异 |
 |---|---|---|---|
@@ -534,13 +540,13 @@ span（聚合区间）文件名由 19 位补零 ID 和 `.pss` 后缀组成，通
 | EnergyConsumer（能量消费者） | IPowerStats HAL | CPU、显示、移动网络等消费者的累计能量 | 可用消费者和 UID 归因能力不同 |
 | StateResidency（状态驻留统计） | IPowerStats HAL | 电源实体在各状态停留的时间和进入次数 | 实体及状态由设备定义 |
 
-[`IPowerStats.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/power/stats/aidl/android/hardware/power/stats/IPowerStats.aidl) 通过 `getEnergyConsumerInfo()`、`getEnergyMeterInfo()` 和 `getPowerEntityInfo()` 暴露设备能力，再通过对应查询接口返回数据。客户端先枚举能力，再按返回结果取数；接口也明确说明，已支持的消费者、电源轨或实体不保证每次查询都返回读数，需要处理缺项。能力检查要以这几个接口为准，厂商名称说明不了具体设备有什么。
+[`IPowerStats.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/power/stats/aidl/android/hardware/power/stats/IPowerStats.aidl) 通过 `getEnergyConsumerInfo()`、`getEnergyMeterInfo()` 和 `getPowerEntityInfo()` 暴露设备能力，再通过对应查询接口返回数据。客户端先枚举能力，再按返回结果取数。接口也明确说明，已支持的消费者、电源轨或实体不保证每次查询都返回读数，需要处理缺项。能力检查要以这几个接口为准，厂商名称说明不了具体设备有什么。
 
 #### 内核侧能读到什么
 
-在 `android17-6.18-2026-06_r6` 中，[`power_supply_sysfs.c`](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/drivers/power/supply/power_supply_sysfs.c) 定义了 `voltage_now`、`current_now`、`current_avg`、`charge_counter`、`energy_now` 等通用属性。具体驱动只暴露自己支持的那部分；字段在内核里定义了，每台设备是否可读、刷新多快，仍由驱动决定。
+在 `android17-6.18-2026-06_r6` 中，[`power_supply_sysfs.c`](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/drivers/power/supply/power_supply_sysfs.c) 定义了 `voltage_now`、`current_now`、`current_avg`、`charge_counter`、`energy_now` 等通用属性。具体驱动只暴露自己支持的那部分。字段在内核里定义了，每台设备是否可读、刷新多快，仍由驱动决定。
 
-同一内核版本下，[`drivers/base/power/wakeup.c`](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/drivers/base/power/wakeup.c) 维护 `wakeup_source` 的 `active_count`、`event_count`、`total_time` 等统计；[`kernel/power/wakeup_reason.c`](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/power/wakeup_reason.c) 记录 suspend 恢复的 IRQ 或中止原因。这些读数停在设备与驱动层，UID 级的归因还是要靠 BatteryStats。
+同一内核版本下，[`drivers/base/power/wakeup.c`](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/drivers/base/power/wakeup.c) 维护 `wakeup_source` 的 `active_count`、`event_count`、`total_time` 等统计。[`kernel/power/wakeup_reason.c`](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/power/wakeup_reason.c) 记录 suspend 恢复的 IRQ 或中止原因。这些读数停在设备与驱动层，UID 级的归因还是要靠 BatteryStats。
 
 #### 跨设备比较方法
 
@@ -554,11 +560,11 @@ span（聚合区间）文件名由 19 位补零 ID 和 `.pss` 后缀组成，通
 
 功耗诊断从可重复场景出发，单张电量截图完不成归因。BatteryStats 负责提供 UID 统计，Battery Historian 适合离线回看系统事件，Power Profiler 和 Perfetto 用于对齐电源轨、计数器与执行行为，Macrobenchmark `PowerMetric` 可用于受支持设备上的自动化回归。
 
-归因时始终分清层次：CPU 时间、网络流量、GNSS 活跃和 WakeLock 是活动记录；ODPM 与电池计数器是设备级能量读数；`MultiStatePowerAttributor` 会按可用输入结合模型与硬件能量。结论只有定位到明确场景、时间窗、UID 和代码入口，并通过基线对照或消融实验复核，才足以指导修改。
+归因时我们始终分清层次：CPU 时间、网络流量、GNSS 活跃和 WakeLock 是活动记录，ODPM 与电池计数器是设备级能量读数，`MultiStatePowerAttributor` 则按可用输入把模型与硬件能量结合起来。结论只有定位到明确场景、时间窗、UID 和代码入口，并通过基线对照或消融实验复核，才足以指导修改。
 
 ## 后台限制、豁免与厂商差异
 
-排查厂商后台限制，我们手里最先有的往往是应用侧观察，而它只能提供线索；要把设置、系统日志和跨设备对照放在一起，结论才站得住。私有保活策略没有公开的验证渠道，应用的存活也别建立在它上面。
+排查厂商后台限制，我们手里最先有的往往是应用侧观察，而它只能提供线索。要把设置、系统日志和跨设备对照放在一起，结论才站得住。私有保活策略没有公开的验证渠道，应用的存活也别建立在它上面。
 
 > 源码基线：Android 17，API 37，AOSP `android-17.0.0_r1`。
 
@@ -568,11 +574,11 @@ span（聚合区间）文件名由 19 位补零 ID 和 `.pss` 后缀组成，通
 2. Job、Alarm、前台服务、网络或进程生命周期中的哪一层没有按预期推进？
 3. 两台设备的 AOSP 状态相同时，厂商侧又增加了什么设置、服务、冻结或清理动作？
 
-动手前先校正两个容易误导排查的细节：Android 17 的查询命令是 `cmd activity get-bg-restriction-level`，没有 `background get-restriction-level` 这一层子命令；`AppRestrictionController` 的 XML 位于每用户的 `/data/system_de/<userId>/apprestriction/settings.xml`，不是 `/data/system/apprestriction/settings.xml`。
+动手前我们先校正两个容易误导排查的细节：Android 17 的查询命令是 `cmd activity get-bg-restriction-level`，没有 `background get-restriction-level` 这一层子命令。`AppRestrictionController` 的 XML 位于每用户的 `/data/system_de/<userId>/apprestriction/settings.xml`，不是 `/data/system/apprestriction/settings.xml`。
 
 ### AOSP 后台限制的多套机制
 
-“后台不工作”可能来自多套相互独立的机制：
+“后台不工作”可能来自多套相互独立的机制，我们先看每一层各自的状态和影响：
 
 | 层次 | 典型状态 | 主要影响 |
 | --- | --- | --- |
@@ -583,14 +589,13 @@ span（聚合区间）文件名由 19 位补零 ID 和 `.pss` 后缀组成，通
 | 进程管理 | cached freezer（缓存进程冻结器）、LMKD（低内存终止守护进程）、force-stop、厂商清理 | 进程是否存在、何时可再次启动 |
 | 任务自身 | WorkManager 约束、Job 配额（系统分配的运行额度）、Alarm 类型 | 某项具体任务能否获得执行机会 |
 
-这些状态可能同时出现，也可能只有一项变化。所以进程消失、`dumpsys deviceidle` 或设置页里的“允许后台活动”，每一项都只是单点观察，要沿着机制一层层往下查。
-
+这些状态可能同时出现，也可能只有一项变化。所以进程消失、`dumpsys deviceidle` 或设置页里的“允许后台活动”，每一项都只是单点观察，我们要沿着机制一层层往下查。
 
 ### `AppRestrictionController` 怎样形成限制等级
 
 入口位于 `frameworks/base/services/core/java/com/android/server/am/AppRestrictionController.java`。它维护持久化的 package/UID 限制设置，监听用户限制、App Standby、角色、DeviceConfig 和系统豁免，并汇总多个 `BaseAppStateTracker`（状态跟踪组件）。
 
-初始化各 tracker（状态跟踪组件） 的源码骨架如下：
+我们先看初始化各 tracker（状态跟踪组件）的源码骨架：
 
 ```java
 void initAppStateTrackers(AppRestrictionController controller) {
@@ -609,9 +614,9 @@ void initAppStateTrackers(AppRestrictionController controller) {
 }
 ```
 
-这七个 tracker 的职责并不相同：`AppBatteryTracker` 可以依据后台耗电提出限制等级；FGS、媒体会话、权限、广播和绑定服务 tracker 记录相应活动；`AppBatteryExemptionTracker` 用于核算应从后台耗电中排除的部分。所以一个 tracker 出现在列表里，只说明它参与记录或核算，离“单独限制应用”还隔着汇总规则。
+这七个 tracker 的职责并不相同：`AppBatteryTracker` 可以依据后台耗电提出限制等级，FGS、媒体会话、权限、广播和绑定服务 tracker 记录相应活动，`AppBatteryExemptionTracker` 则用于核算应从后台耗电中排除的部分。所以一个 tracker 出现在列表里，只说明它参与记录或核算，离“单独限制应用”还隔着汇总规则。
 
-当多个 policy（各 tracker 的规则对象） 提出候选等级时，控制器选择数值更大的等级，并保留对应 tracker 信息：
+当多个 policy（各 tracker 的规则对象）提出候选等级时，控制器选择数值更大的等级，并保留对应 tracker 信息：
 
 ```java
 for (int i = mAppStateTrackers.size() - 1; i >= 0; i--) {
@@ -625,7 +630,7 @@ for (int i = mAppStateTrackers.size() - 1; i >= 0; i--) {
 }
 ```
 
-这是 tracker 汇总阶段的规则。`calcAppRestrictionLevel()` 先检查应用休眠并返回 `FORCE_STOPPED`，再按 standby bucket、用户后台限制及是否计算 tracker 分支处理；系统豁免等输入由对应状态与 policy 参与计算。tracker 提出 `BACKGROUND_RESTRICTED` 时，要按条件请求用户确认并重新计算较低候选，这一级经用户确认才会生效。功能开关的差别也要留意：`STANDBY_BUCKET_NEVER` 在 `appRestrictionsApi` 未开启的旧分支会直接映射为 `BACKGROUND_RESTRICTED`；用户确认规则出自 tracker 分支，把它推广到所有入口缺少依据。
+这是 tracker 汇总阶段的规则。`calcAppRestrictionLevel()` 先检查应用休眠并返回 `FORCE_STOPPED`，再按 standby bucket、用户后台限制及是否计算 tracker 分支处理。系统豁免等输入由对应状态与 policy 参与计算。tracker 提出 `BACKGROUND_RESTRICTED` 时，要按条件请求用户确认并重新计算较低候选，这一级经用户确认才会生效。功能开关的差别也要留意：`STANDBY_BUCKET_NEVER` 在 `appRestrictionsApi` 未开启的旧分支会直接映射为 `BACKGROUND_RESTRICTED`。用户确认规则出自 tracker 分支，把它推广到所有入口缺少依据。
 
 #### 限制等级要看名称和来源
 
@@ -643,10 +648,9 @@ for (int i = mAppStateTrackers.size() - 1; i >= 0; i--) {
 | 70 | `USER_LAUNCH_ONLY` | 只有用户启动后才能恢复的更严格状态 |
 | 90 | `CUSTOM` | 为定制限制保留的等级 |
 
-这些数值用来对照同一 package 的 tracker 候选汇总 `Math.max()`。反方向的查询要换一套读法：`getRestrictionLevel(uid)` 对共享 UID 的多个 package 取已知等级中的最宽松值（`Math.min()`）；带 package 的查询才返回该包状态。诊断报告仍要记录包名、UID、名称、变更时间，以及能够取得的 reason、subReason（细分原因）和 source 字段。
+这些数值用来对照同一 package 的 tracker 候选汇总 `Math.max()`。反方向的查询要换一套读法：`getRestrictionLevel(uid)` 对共享 UID 的多个 package 取已知等级中的最宽松值（`Math.min()`）。带 package 的查询才返回该包状态。诊断报告仍要记录包名、UID、名称、变更时间，以及能够取得的 reason、subReason（细分原因）和 source 字段。
 
-
-表中名称是源码常量名；`get-bg-restriction-level` 使用另一组输出字符串，例如 `FORCE_STOPPED` 输出 `stopped`，`USER_LAUNCH_ONLY` 输出 `user_only`。`FORCE_STOPPED` 是生命周期状态，把它简单归因成耗电超限会误判；`EXEMPTED` 也免不了 CPU、网络和前台服务规则各自的约束。
+表中名称是源码常量名。`get-bg-restriction-level` 使用另一组输出字符串，例如 `FORCE_STOPPED` 输出 `stopped`，`USER_LAUNCH_ONLY` 输出 `user_only`。`FORCE_STOPPED` 是生命周期状态，把它简单归因成耗电超限会误判。`EXEMPTED` 也免不了 CPU、网络和前台服务规则各自的约束。
 
 ### OEM 可以改变哪些 AOSP 输入
 
@@ -664,18 +668,18 @@ for (int i = mAppStateTrackers.size() - 1; i >= 0; i--) {
 
 #### DeviceConfig 与其他豁免来源
 
-DeviceConfig 是系统服务读取运行时配置的机制；其 `activity_manager` 命名空间中的 `bg_restriction_exempted_packages` 提供可动态更新的包名集合。除此之外，控制器还会检查 UID 和 package 级原因，包括：
+DeviceConfig 是系统服务读取运行时配置的机制。其 `activity_manager` 命名空间中的 `bg_restriction_exempted_packages` 提供可动态更新的包名集合。除此之外，控制器还会检查 UID 和 package 级原因，包括：
 
-- core UID（系统核心身份）、系统 Device Idle allowlist（设备空闲模式允许名单） 和演示模式；
+- core UID（系统核心身份）、系统 Device Idle allowlist（设备空闲模式允许名单）和演示模式；
 - 系统模块、运营商特权应用；
 - DPC（Device Policy Controller，设备策略控制器）保护应用、活动设备管理员；
 - `OP_SYSTEM_EXEMPT_FROM_POWER_RESTRICTIONS`（仅供系统使用的隐藏常量）这一 AppOp（应用操作授权），在对应功能开关开启且操作获准时提供豁免；
-- VPN（虚拟专用网络） 相关 AppOp（按应用身份记录的操作授权）、拨号和紧急角色；
+- VPN（虚拟专用网络）相关 AppOp（按应用身份记录的操作授权）、拨号和紧急角色；
 - 用户 Device Idle allowlist、关联的 Companion Device（配套设备）应用。
 
-这套豁免判断只作用于后台限制控制器；JobScheduler、AlarmManager、FGS 和网络子系统各有各的名单，排查时要分别确认每套 allowlist 的适用范围。
+这套豁免判断只作用于后台限制控制器。JobScheduler、AlarmManager、FGS 和网络子系统各有各的名单，排查时我们要分别确认每套 allowlist 的适用范围。
 
-下面的 ADB（Android Debug Bridge，Android 调试桥） 只读命令分别查看静态豁免、DeviceConfig 包集合和 Device Idle 允许名单：
+下面的 ADB（Android Debug Bridge，Android 调试桥）只读命令分别查看静态豁免、DeviceConfig 包集合和 Device Idle 允许名单：
 
 ```bash
 adb shell cmd activity list-bg-exemptions-config
@@ -689,11 +693,11 @@ adb shell dumpsys deviceidle whitelist
 <!-- gracker-diagram: a274-13-background-exemption-sources -->
 ![豁免来源分开读取并核对作用范围](../../assets/diagrams/ch25/a274-13-background-exemption-sources.png)
 
-图：允许名单要分开读取、核对作用范围；出现在其中一个名单里，静态豁免是否命中、Job、Alarm、FGS、网络能否执行，都要另外确认。
+图：允许名单要分开读取、核对作用范围。出现在其中一个名单里，静态豁免是否命中、Job、Alarm、FGS、网络能否执行，都要另外确认。
 
 ### `AppBatteryExemptionTracker` 记录的是耗电扣除区间
 
-这个类按 UID 维护各 package 当前活跃的状态位。多个 package 可以通过 `sharedUserId` 等历史机制共享 UID；同一 UID 中第一个 package 进入某类可豁免状态时，tracker 为 UID 记一条开始事件，等同 UID 的 package 全部离开该状态，再记结束事件。
+这个类按 UID 维护各 package 当前活跃的状态位。多个 package 可以通过 `sharedUserId` 等历史机制共享 UID。同一 UID 中第一个 package 进入某类可豁免状态时，tracker 为 UID 记一条开始事件，等同 UID 的 package 全部离开该状态，再记结束事件。
 
 下面的源码片段展示了按 UID 合并状态的关键判断：
 
@@ -714,14 +718,14 @@ if (start) {
 }
 ```
 
-这样可以避免同 UID 的两个 package 把同一段状态重复计时。事件还记录开始和结束时的 UID 电量快照，也就是系统到该时刻为止累计的 UID 耗电估算；`getUidBatteryExemptedUsageSince()` 计算这些区间内的用量，`AppBatteryTracker` 再从总后台用量中扣除它。
+这样可以避免同 UID 的两个 package 把同一段状态重复计时。事件还记录开始和结束时的 UID 电量快照，也就是系统到该时刻为止累计的 UID 耗电估算。`getUidBatteryExemptedUsageSince()` 计算这些区间内的用量，`AppBatteryTracker` 再从总后台用量中扣除它。
 
-这里的 exemption 只作用于耗电归因，并没有附带固定时长的后台执行许可；“16 ms 生效延迟”和统一“豁免窗口长度”在源码里找不到公共契约，诊断文档里别写这类时间保证。
+这里的 exemption 只作用于耗电归因，并没有附带固定时长的后台执行许可。“16 ms 生效延迟”和统一“豁免窗口长度”在源码里找不到公共契约，诊断文档里我们别写这类时间保证。
 
 <!-- gracker-diagram: a274-14-uid-exemption-union-interval -->
 ![同UID多个package的豁免状态区间取并集](../../assets/diagrams/ch25/a274-14-uid-exemption-union-interval.png)
 
-图：重叠状态只形成一个UID区间；这项exemption不授予固定时长的后台运行资格。
+图：重叠状态只形成一个 UID 区间。这项 exemption 不授予固定时长的后台运行资格。
 
 ### 一轮可复现的诊断
 
@@ -735,11 +739,11 @@ if (start) {
 - 厂商设置页中与自启动、后台活动、电池优化、锁屏清理相关的选项；
 - 测试动作、进入后台时间、预期执行时间和观测窗口。
 
-同一 APK 在两台设备上对比时，账号、网络、充电、屏幕、用户设置和测试时间线必须一致；否则差异可能来自输入条件，而不是 ROM（厂商系统镜像）。
+同一 APK 在两台设备上对比时，账号、网络、充电、屏幕、用户设置和测试时间线必须一致。否则差异可能来自输入条件，而不是 ROM（厂商系统镜像）。
 
 #### 读取 AOSP 限制状态
 
-下面的命令获取限制等级、待机分组和三类豁免输入：
+我们用下面的命令获取限制等级、待机分组和三类豁免输入：
 
 ```bash
 PACKAGE=com.example.app
@@ -754,7 +758,7 @@ adb shell device_config get \
 adb shell dumpsys deviceidle whitelist
 ```
 
-`get-bg-restriction-level` 输出的是 `exempted`、`adaptive_bucket`、`restricted_bucket`、`stopped` 等名称。它和 App Standby bucket 相关但不相同；报告中应保留两项原始输出。
+`get-bg-restriction-level` 输出的是 `exempted`、`adaptive_bucket`、`restricted_bucket`、`stopped` 等名称。它和 App Standby bucket 相关但不相同。报告中应保留两项原始输出。
 
 应用自身也可以记录公开 API 可见的两个状态：
 
@@ -769,7 +773,7 @@ Log.i(
 )
 ```
 
-`isBackgroundRestricted` 只回答当前应用是否被用户置于后台限制状态，`appStandbyBucket` 返回本应用待机分组；用户后台限制在设备充电时也仍然生效。系统服务内部的完整 restriction level、reason 和 tracker 详情，就要转到 dumpsys 快照上去取。
+`isBackgroundRestricted` 只回答当前应用是否被用户置于后台限制状态，`appStandbyBucket` 返回本应用待机分组。用户后台限制在设备充电时也仍然生效。系统服务内部的完整 restriction level、reason 和 tracker 详情，就要转到 dumpsys 快照上去取。
 
 #### 保存控制器与子系统快照
 
@@ -788,11 +792,11 @@ adb shell dumpsys deviceidle > deviceidle.txt
 adb shell dumpsys package "$PACKAGE" > package.txt
 ```
 
-这些文件应在复现前、预期触发点和失败后各保存一次。`activity-full.txt` 很大，可以在主机上检索 `APP BACKGROUND RESTRICTIONS`、包名和 UID；不要依赖固定行号或把其他版本的私有 dumpsys 子命令当作 Android 17 接口。
+这些文件应在复现前、预期触发点和失败后各保存一次。`activity-full.txt` 很大，可以在主机上检索 `APP BACKGROUND RESTRICTIONS`、包名和 UID。我们不要依赖固定行号，也不要把其他版本的私有 dumpsys 子命令当作 Android 17 接口。
 
 #### 确认进程为何退出
 
-应用可在 Android 11（API 30）及以上通过 [`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo)（系统保存的进程退出记录）查询近期进程退出原因。下面的代码只在 `Build.VERSION.SDK_INT >= Build.VERSION_CODES.R` 时执行；Android 10 上改查 bugreport、系统日志和应用自身的持久化记录。
+应用可在 Android 11（API 30）及以上通过 [`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo)（系统保存的进程退出记录）查询近期进程退出原因。下面的代码只在 `Build.VERSION.SDK_INT >= Build.VERSION_CODES.R` 时执行。Android 10 上改查 bugreport、系统日志和应用自身的持久化记录。
 
 ```kotlin
 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -814,11 +818,13 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 }
 ```
 
-系统只在环形缓冲区中保留近期退出记录；示例中的 `20` 是返回条数上限，查不到记录也说明不了进程没有退出，要结合系统日志判断。
+系统只在环形缓冲区中保留近期退出记录。示例中的 `20` 是返回条数上限，查不到记录也说明不了进程没有退出，我们要结合系统日志判断。
 
-`REASON_LOW_MEMORY`、`REASON_USER_REQUESTED`、`REASON_USER_STOPPED`、`REASON_EXCESSIVE_RESOURCE_USAGE` 和 `REASON_SIGNALED` 指向不同排查方向。设备不一定支持单独报告低内存终止；应先调用 `ActivityManager.isLowMemoryKillReportSupported()` 检查。不支持时，低内存终止也会记成 `REASON_SIGNALED`，且 `status` 为 `OsConstants.SIGKILL`。`REASON_SIGNALED` 只说明进程因信号退出；厂商清理和内存压力两种解释这时都还成立，需要更多现场才能分辨。
+`REASON_LOW_MEMORY`、`REASON_USER_REQUESTED`、`REASON_USER_STOPPED`、`REASON_EXCESSIVE_RESOURCE_USAGE` 和 `REASON_SIGNALED` 指向不同排查方向。设备不一定支持单独报告低内存终止。应先调用 `ActivityManager.isLowMemoryKillReportSupported()` 检查。不支持时，低内存终止也会记成 `REASON_SIGNALED`，且 `status` 为 `OsConstants.SIGKILL`。`REASON_SIGNALED` 只说明进程因信号退出。厂商清理和内存压力两种解释这时都还成立，需要更多现场才能分辨。
 
 ### 按观察结果定位层次
+
+拿到上面的快照之后，我们按观察结果决定下一步查哪一层。
 
 | 观察结果 | 下一步 |
 | --- | --- |
@@ -830,8 +836,7 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 | 进程退出但限制状态相同 | 查看 `ApplicationExitInfo`、LMKD、force-stop、ANR（应用无响应）、crash（崩溃）、冻结和厂商进程管理日志 |
 | AOSP 输出一致，厂商机仍稳定复现差异 | 再检查 bugreport（完整系统诊断报告）中的 vendor（厂商）服务、私有设置、属性和事件日志 |
 
-“AOSP 输出一致”离“AOSP 没有影响”还差一步核对：JobScheduler、Alarm、网络和 FGS 都有自己的状态，要在相同时间窗内一起对比。反过来，看到厂商服务包名也只是线索；它是否执行了清理，要有对应的调用、事件或状态变化来落定。
-
+“AOSP 输出一致”离“AOSP 没有影响”还差一步核对：JobScheduler、Alarm、网络和 FGS 都有自己的状态，要在相同时间窗内一起对比。反过来，看到厂商服务包名也只是线索。它是否执行了清理，要有对应的调用、事件或状态变化来落定。
 
 ### 限制设置的 XML 存储
 
@@ -841,24 +846,24 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 /data/system_de/<userId>/apprestriction/settings.xml
 ```
 
-XML 保存 package、UID、当前限制等级、变更时间、组合后的 reason 以及通知时间等状态。普通 user build（正式发布构建）上一般读不到这个文件；取得 root 权限的设备或 userdebug（可调试构建）可以在复现前后比较，但不要修改它来模拟用户操作。控制器使用 `AtomicFile`（原子文件更新封装） 写入，绕过服务直接改文件还会与内存状态不一致。
+XML 保存 package、UID、当前限制等级、变更时间、组合后的 reason 以及通知时间等状态。普通 user build（正式发布构建）上一般读不到这个文件。取得 root 权限的设备或 userdebug（可调试构建）可以在复现前后比较，但我们不要修改它来模拟用户操作。控制器使用 `AtomicFile`（原子文件更新封装）写入，绕过服务直接改文件还会与内存状态不一致。
 
 ### 应用侧怎样降低厂商差异
 
 - 可延迟、需要持久化的工作使用 WorkManager（Jetpack 的持久后台任务调度库），并把每次执行设计为幂等（重复执行不会产生额外副作用）、可重入（中断后可以安全地重新开始）。
-- 需要持续向用户提供能力时使用合法类型的前台服务，按 Android 17 的后台启动、权限和运行时限处理失败。
+- 需要持续向用户提供能力时使用合法类型的前台服务，失败时按后台启动、权限和运行时限规则处理。
 - 推送只用于提示应用有新工作，业务状态保存在服务端；消息到达时间没有保证。
 - 重要本地状态在产生时持久化，不依赖进程退出回调。
 - 对外部副作用使用业务幂等键和检查点（已成功完成的位置记录），进程被停止后可以从已确认位置继续。
-- 只有核心功能确受影响时，才向用户解释具体系统设置；不要默认引导所有用户关闭电池优化，也不要跳转未经文档保证的厂商私有 Activity（设置页面组件）。
+- 只有核心功能确受影响时，才向用户解释具体系统设置。我们不要默认引导所有用户关闭电池优化，也不要跳转未经文档保证的厂商私有 Activity（设置页面组件）。
 
-应用代码消除不了全部厂商限制。可维护的目标是：在 AOSP 允许的执行窗口内完成尽量少的工作，任何中断都能恢复，并让诊断日志说明任务停在哪一层。
+应用代码消除不了全部厂商限制。我们可维护的目标是：在 AOSP 允许的执行窗口内完成尽量少的工作，任何中断都能恢复，并让诊断日志说明任务停在哪一层。
 
 ## 全文小结
 
-功耗诊断先把用户感受变成可重复场景，再把设备能量、系统 UID 归因和执行时间线对齐。BatteryStats、ODPM、Perfetto 和应用日志处在不同层次，只有定位到明确时间窗、资源活动与代码入口，并通过同机对照或消融复核，才足以指导修改。
+功耗诊断，我们先把用户感受变成可重复场景，再把设备能量、系统 UID 归因和执行时间线对齐。BatteryStats、ODPM、Perfetto 和应用日志处在不同层次，只有定位到明确时间窗、资源活动与代码入口，并通过同机对照或消融复核，才足以指导修改。
 
-OEM 后台差异应从 AOSP 的限制等级、待机分组、豁免来源和具体子系统状态开始排查，再比较厂商设置、服务与退出记录。靠私有保活策略消除这些差异走不通；应用能保证的是任务幂等、状态持久、执行可恢复，并准确记录失败停在哪一层。
+OEM 后台差异，我们应从 AOSP 的限制等级、待机分组、豁免来源和具体子系统状态开始排查，再比较厂商设置、服务与退出记录。靠私有保活策略消除这些差异走不通。应用能保证的是任务幂等、状态持久、执行可恢复，并准确记录失败停在哪一层。
 
 ## 后台限制部分的参考资料
 
