@@ -3,9 +3,12 @@ title: Native Crash、堆栈回溯与符号化
 chapter: '20.3'
 section: '20.3'
 section_title: Native Crash 分析与治理
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-11-22'
+last_rework_at: '2026-12-13T09:36:17+08:00'
+last_source_verified_at: '2026-12-13'
+verification_scope_note: '2026-12-13 仅复核 ARM EHABI、CFA、DWARF CFI、FDE、LTO、MTE、fdsan 和 signal frame 的术语解释；其余技术结论沿用 2026-11-22 的核验记录。'
 last_verified_against: AOSP android-17.0.0_r1; Android Developers ApplicationExitInfo, GWP-ASan, memory debugging, C++ support, native symbols, ndk-stack, HWASan and 16 KB page-size docs retrieved on 2026-11-22; stripped-ELF symbolication checked with an AOSP test fixture and LLVM 20.1.7
 last_idle_audit_at: '2026-11-22T14:40:02+08:00'
 confidence: medium-high
@@ -133,7 +136,7 @@ CPU、内核、运行库和应用代码都可能发出信号。读现场时，�
 | `SIGILL` | 非法指令、CPU 特性不匹配、代码页损坏 | 也可能由主动 trap 或错误函数指针跳转引起 |
 | `SIGTRAP` | 断点、陷阱指令（trap）、调试和部分运行时诊断 | 不一定是业务代码主动崩溃 |
 
-`si_code` 再往下细分：`SEGV_MAPERR` 表示地址没有有效映射，`SEGV_ACCERR` 表示映射存在但访问权限不允许。MTE（Memory Tagging Extension，内存标记扩展）、GWP-ASan（低开销抽样堆内存检测器）和 Scudo（Android 使用的强化堆分配器）还会在 tombstone 的 `Cause`、abort message 或专用字段里补充线索——具体归到哪一类错误，要从这些补充信息里定，信号编号只负责划出大类。
+`si_code` 再往下细分：`SEGV_MAPERR` 表示地址没有有效映射，`SEGV_ACCERR` 表示映射存在但访问权限不允许。MTE（Memory Tagging Extension，内存标记扩展，也称内存标签扩展）、GWP-ASan（低开销抽样堆内存检测器）和 Scudo（Android 使用的强化堆分配器）还会在 tombstone 的 `Cause`、abort message 或专用字段里补充线索——具体归到哪一类错误，要从这些补充信息里定，信号编号只负责划出大类。
 
 #### Android SignalChain 的平台处理与用户处理
 
@@ -194,7 +197,7 @@ CPU、内核、运行库和应用代码都可能发出信号。读现场时，�
 
 崩溃进程和 `crash_dump` 之间通过版本化的 CrashInfo 二进制布局传递最小现场。协议版本、字段和内部信号编号都属于平台私有实现：Android 17 的协议里出现了 v4，它是否由这一版本首次引入，要对照更早版本的协议才能确定；应用侧应把这块结构当成平台内部实现，别去硬编码。
 
-debuggerd 的注册标志包含 `SA_EXPOSE_TAGBITS`，允许内核在支持时保留 fault address 的地址标签信息，MTE（Memory Tagging Extension，内存标签扩展）/GWP-ASan 报告的可读性因此受益；普通 `SIGSEGV` 的内存错误根因，还得从别的线索里找。Recoverable GWP-ASan 和 permissive MTE（可重试的宽松模式）只有在平台确认并完成报告的特定分支才可能返回；Crash SDK 凭地址形态自行决定吞掉信号或继续执行，是在替平台做决定。
+debuggerd 的注册标志包含 `SA_EXPOSE_TAGBITS`，允许内核在支持时保留 fault address 的地址标签信息，MTE/GWP-ASan 报告的可读性因此受益；普通 `SIGSEGV` 的内存错误根因，还得从别的线索里找。Recoverable GWP-ASan 和 permissive MTE（可重试的宽松模式）只有在平台确认并完成报告的特定分支才可能返回；Crash SDK 凭地址形态自行决定吞掉信号或继续执行，是在替平台做决定。
 
 ### Tombstone 逐层解读
 
@@ -266,7 +269,7 @@ stack dump 是对原始栈内存的解释结果。某个值“看起来像代码
 
 #### Unwind：从现场恢复栈帧
 
-tombstone 里的 backtrace 不是凭空来的：`libunwindstack` 根据寄存器、maps、进程内存和 unwind metadata 恢复栈帧。常见信息来源有 DWARF CFI（Call Frame Information，调用帧信息）、ARM EHABI（ARM 异常处理 ABI）的 `.ARM.exidx`、frame pointer，以及 JIT（Just-In-Time，即时编译）/Dex 相关映射信息；这里的 CFI 指 Call Frame Information（调用帧信息），通常放在 `.eh_frame` 或 `.debug_frame` 段里，与 Control Flow Integrity（控制流完整性保护）不同。
+tombstone 里的 backtrace 不是凭空来的：`libunwindstack` 根据寄存器、maps、进程内存和 unwind metadata 恢复栈帧。常见信息来源有 DWARF CFI（Call Frame Information，调用帧信息，即调用帧恢复规则，通常位于 `.eh_frame` 或 `.debug_frame`）、ARM EHABI（32 位 ARM 的异常处理 ABI）的 `.ARM.exidx`、frame pointer，以及 JIT（Just-In-Time，即时编译）/Dex 相关映射信息；这里的 CFI 与 Control Flow Integrity（控制流完整性保护）不同。
 
 “EH”即 Exception Handling。`.eh_frame` 原本服务于异常展开，里面存放的 CFI 在 Crash 回溯时照用，谈不上是另一套独立或必然更快的算法。Frame pointer 的遍历规则较简单，但能否得到完整栈取决于架构、编译选项、尾调用、栈损坏和生成代码。
 
@@ -288,7 +291,7 @@ tombstone 里的 backtrace 不是凭空来的：`libunwindstack` 根据寄存器
 - ABI、Build ID、模块文件必须匹配；
 - 使用保留符号的 ELF（Executable and Linkable Format，可执行与可链接格式），或使用从该 ELF 同次构建产生的独立符号文件；
 - 地址必须转换为模块能够理解的相对虚拟地址（relative virtual address）；
-- 源码、编译器、优化、LTO（链接时优化）和 split-debug（调试信息拆分）配置要与发布构建对应。
+- 源码、编译器、优化、LTO（Link Time Optimization，链接时优化）和 split-debug（调试信息拆分）配置要与发布构建对应。
 
 下面的命令用于核对 Build ID、单地址解析和整份 tombstone 批处理。
 
@@ -361,7 +364,7 @@ Breakpad 客户端还要处理信号上下文之外的采集流程，远比“�
 - 最终 APK/AAB 和版本、渠道、ABI 清单；
 - 每个发布 `.so` 的 Build ID；
 - 保留符号的 ELF、拆分出的 debug info 或 Breakpad `.sym`；
-- 编译器、NDK、AGP、LTO（Link Time Optimization，链接时优化）和符号裁剪配置；
+- 编译器、NDK、AGP、LTO 和符号裁剪配置；
 - 第三方 Native SDK 的版本与供应商符号获取方式；
 - 产物哈希、访问权限和保留策略。
 
@@ -400,7 +403,7 @@ Breakpad 客户端还要处理信号上下文之外的采集流程，远比“�
 
 - libc/Scudo（Android native 内存分配器）/GWP-ASan 检测到重复释放、无效释放或堆内存损坏；
 - `std::terminate` 处理未捕获 C++ 异常或违反 `noexcept` 承诺的异常；
-- `CHECK`、断言、fdsan（文件描述符生命周期检查）、FORTIFY（libc 边界强化检查）或 JNI 检查失败；
+- `CHECK`、断言、fdsan（文件描述符生命周期检查，用于检测文件描述符误用）、FORTIFY（libc 边界强化检查）或 JNI 检查失败；
 - 应用或 SDK 显式调用 `abort()`。
 
 [`C++ library support`](https://developer.android.com/ndk/guides/cpp-support) 文档说明：CMake 与独立工具链默认启用 C++ 异常，`ndk-build` 默认关闭；自定义构建系统还要看编译和链接参数。所以“NDK 默认 `-fno-exceptions`”这句笼统的结论可以放下了。启用异常后，在 Native 一侧未捕获的异常仍可能进入 `std::terminate`；禁用时，含 `throw` 的代码通常编译不过。
@@ -596,7 +599,7 @@ Android native 可执行文件和 `.so` 都用 ELF 格式，离线工具要从�
 取得地址只完成了分析链的一小段。可复核的 Native 诊断系统至少包含五步：
 
 1. **采集**：保存信号、`siginfo_t`（信号编号、原因码和故障地址等信息）、寄存器、线程栈和内存映射。
-2. **回溯**：按 DWARF CFI（Call Frame Information，调用帧恢复规则，通常位于 `.eh_frame` 或 `.debug_frame`）、ARM EHABI（32 位 ARM 的异常处理 ABI）或其他可用信息恢复调用者寄存器。
+2. **回溯**：按 DWARF CFI、ARM EHABI 或其他可用信息恢复调用者寄存器。
 3. **地址归一化**：把运行时 PC 换算成对应 ELF 可以识别的地址。
 4. **符号化**：用匹配的调试符号把地址还原成函数、文件、行号和内联帧。
 5. **质量判定**：识别错符号、截断栈和缺失帧，“工具输出了一串函数名”离正确答案还差一步验证。
@@ -666,18 +669,18 @@ fatal signal
 
 DWARF 是编译器和调试工具共用的一组调试数据格式。编译器通常把调用帧恢复规则写入运行时使用的 `.eh_frame`，也可能写入包含更完整调试信息的 `.debug_frame`。规则会针对给定 PC 描述以下信息：
 
-- 当前 PC 属于哪个 FDE（Frame Description Entry，一段地址范围的帧规则）。
-- CFA（Canonical Frame Address，帧的基准地址）如何计算。
-- 返回地址、栈指针和被调用者负责保存的寄存器位于 CFA（Canonical Frame Address，当前调用帧的稳定参考地址）的什么位置，或应由什么表达式求得。
+- 当前 PC 属于哪个 FDE（Frame Description Entry，描述一段指令地址范围的帧规则）。
+- CFA（Canonical Frame Address，当前调用帧的稳定参考地址，也称帧的基准地址）如何计算。
+- 返回地址、栈指针和被调用者负责保存的寄存器位于 CFA 的什么位置，或应由什么表达式求得。
 
 `libunwindstack` 会初始化 `.eh_frame_hdr` / `.eh_frame` 与 `.debug_frame`。每恢复一帧，它先尝试信息更具体的 `.debug_frame`，再尝试 `.eh_frame`，随后可尝试 `.gnu_debugdata`；`.gnu_debugdata` 是 ELF 内可选的压缩迷你调试信息。32 位 ARM 还由 `ElfInterfaceArm` 补充 `.ARM.exidx` 路径。
 
 `.eh_frame_hdr` 是 `.eh_frame` 的索引入口。缺少它不一定导致回溯失败：平台在仍有 `.eh_frame` 时可以直接初始化该段，只是查找路径和成本可能不同。`.eh_frame` 也没有适用于所有项目的固定体积比例；模板展开、异常处理、优化级别和链接器选项都会改变结果，应在自己的 Release ELF 上测量。
 
-CFI 的强项是能表达省略 FP、动态调整 SP、signal frame（信号处理保存的栈帧）等场景。它也有明确限制：
+CFI 的强项是能表达省略 FP、动态调整 SP、signal frame（内核和运行库为信号处理保存的栈帧）等场景。它也有明确限制：
 
 - 栈或寄存器已被破坏时，恢复规则没有可信输入。
-- 当前 PC 找不到对应 FDE（Frame Description Entry，描述一段指令地址范围的帧规则）时，规则无从执行。
+- 当前 PC 找不到对应 FDE 时，规则无从执行。
 - 回溯器读不到 ELF、内存映射表或目标内存时，会停止或进入能力有限的推测路径。
 - 手写汇编、运行时生成代码需要提供兼容的回溯信息。
 - 一帧的 CFI 能描述如何恢复直接调用者，却无法越过任意损坏的栈数据自动修复后续调用链。
@@ -919,7 +922,7 @@ backtrace:
 
 1. **信号与 `si_code`**：`SIGSEGV` 只是信号类别；`si_code` 是内核给出的细分原因，`SEGV_MAPERR`、`SEGV_ACCERR`、MTE 子类型会指向不同问题。
 2. **fault address 与故障指令**：fault address 是指令试图访问的地址。`0x10` 常见于空对象加字段偏移，但仍要反汇编 `#00`，确认哪条指令访问了哪个寄存器。
-3. **abort message**：`SIGABRT` 常表示进程主动终止。断言、fdsan（文件描述符误用检测）、Scudo、sanitizer 或运行库消息往往比栈顶更有信息。
+3. **abort message**：`SIGABRT` 常表示进程主动终止。断言、fdsan、Scudo、sanitizer 或运行库消息往往比栈顶更有信息。
 4. **寄存器与 maps**：确认 PC、LR、SP 和 fault address 是否落在合理映射，并留意地址高位是否带有内存标签。
 5. **完整调用链**：`#00` 可能是 `abort`、内存分配器或 signal trampoline（内核进入和返回信号处理器时经过的过渡帧）；业务触发点常在更深处。
 6. **其他线程和诊断区块**：锁等待、内存破坏、GWP-ASan、Scudo、MTE、fdsan 等附加信息可能给出分配栈或更具体的原因。
@@ -1060,7 +1063,7 @@ MTE 用指针标签和内存标签不匹配来发现非法访问。`crash_dump` 
 2. 交付 ELF 的 `.eh_frame` / `.ARM.exidx` 等运行时回溯信息符合预期。
 3. `FULL` 符号包或等价的未剥离产物已生成、可读取并完成异地归档。
 4. 用该构建制造一次已知 native 崩溃，`ndk-stack` 和 `llvm-symbolizer` 都能命中正确源码 revision。
-5. 覆盖普通函数、内联函数、LTO、异常处理、signal frame（内核和运行库为信号处理保存的栈帧）、栈溢出和第三方预编译库。
+5. 覆盖普通函数、内联函数、LTO、异常处理、signal frame、栈溢出和第三方预编译库。
 6. 覆盖 `arm64-v8a` 以及仍支持的其他 ABI，arm64 的结果替代不了 arm32 的验证。
 7. 覆盖 APK 内直接加载，以及 Split APK（拆分安装包）或动态特性模块中的 `.so`。
 8. 在 PAC / MTE 设备和 16 KB 页设备上检查地址与 Build ID。
