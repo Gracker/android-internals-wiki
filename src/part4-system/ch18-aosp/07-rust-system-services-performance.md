@@ -20,10 +20,20 @@ related_chapters:
 - '3.6'
 - '15.2'
 - '20.10'
-last_verified: '2026-10-26'
-last_verified_against: AOSP android-17.0.0_r1 (Keystore2 / DnsResolver / UWB / Bluetooth / VirtualizationService / libbinder_rs / Soong Rust / android-crates-io / crate_tool); official Android Rust, AIDL backend, and Scudo documentation
+last_verified: '2026-12-13'
+last_verified_against: AOSP android-17.0.0_r1 (Keystore2 / DnsResolver / UWB / Bluetooth / VirtualizationService / libbinder_rs / Soong Rust / Soong C++ exception defaults / CXX 1.0.189 Result code generation / android-crates-io / crate_tool); official Android Rust, AIDL backend, Scudo, and CXX Result documentation
+last_source_verified_at: '2026-12-13T10:40:32+08:00'
+last_idle_audit_at: '2026-12-13T10:40:32+08:00'
 confidence: high
 sources:
+- type: aosp
+  path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/cc/config/global.go
+- type: aosp
+  path: https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/Android.bp
+- type: aosp
+  path: https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/gen/src/write.rs
+- type: official
+  path: https://cxx.rs/binding/result.html
 - type: aosp
   path: https://android.googlesource.com/platform/system/security/+/refs/tags/android-17.0.0_r1/keystore2/
 - type: aosp
@@ -257,7 +267,9 @@ JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_f
 
 `build/soong/rust/config/global.go` 为 device Rust 添加了 `-C panic=abort`：panic 一旦触发，进程直接终止，不会沿 C/C++ stack frame（调用栈帧）展开；`catch_unwind` 在这类设备构建上也提供不了进程内恢复。
 
-所以我们在设计 FFI API 时，要把可预期的失败编码成 `Result`、错误码、AIDL `Status` 或明确的 nullable/optional 返回值，panic 只留给违反内部不变量这类不可恢复错误。CXX 的 Result 声明可把受支持的 C++ exception 转成 Rust Err，反向也可生成 C++ 的 rust::Error；这是一套由生成代码显式处理的失败协议，任意 C++ exception 或 Rust panic 穿透 ABI 都超出了它的范围。
+所以我们在设计 FFI API 时，要把可预期的失败编码成 `Result`、错误码、AIDL `Status` 或明确的 nullable/optional 返回值，panic 只留给违反内部不变量这类不可恢复错误。
+
+CXX bridge 中声明的 `Result<T>` 默认使用 C++ 异常协议：受支持的 C++ exception 转为 Rust `Err`，Rust `Err` 则在 C++ 包装层转为 `rust::Error` 异常。这要求 C++ 侧具备相应的异常支持。r1 的 `build/soong/cc/config/global.go` 默认传入 `-fno-exceptions`，`external/rust/cxx/Android.bp` 也用 `-DRUST_CXX_NO_EXCEPTIONS` 构建 `libcxxbridge05`，因此这套转换不能直接当作平台默认的错误返回方式。无异常接口应在 bridge 中显式传递状态码或结果结构，由 Rust wrapper 再整理成 `Result`；检查生成的 C++ 与最终编译选项，避免可预期的失败落到自动生成的 `throw` 路径。任意 C++ exception 或 Rust panic 穿透 ABI 都超出了这套显式协议的范围。
 
 `panic=abort` 也没有让 r1 去掉全部 unwind metadata（栈回溯所需的元数据）：Soong 同时设置 `-C force-unwind-tables=yes`，服务于栈回溯、采样和诊断。二进制会因此缩小多少，要从产物测量，panic 策略本身推算不出来。
 
@@ -614,6 +626,9 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 - [边界核对：Cargo.toml](https://android.googlesource.com/platform/external/rust/cxx/+/android-17.0.0_r1/Cargo.toml)
 - [边界核对：slice.html](https://cxx.rs/binding/slice.html)
 - [边界核对：result.html](https://cxx.rs/binding/result.html)
+- [Soong C++ 默认关闭异常](https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/cc/config/global.go)
+- [CXX Android.bp：libcxxbridge05 的无异常构建](https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/Android.bp)
+- [CXX 生成代码：Rust Result 的 C++ throw 路径](https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/gen/src/write.rs)
 - [边界核对：flags.inc](https://android.googlesource.com/platform/external/scudo/+/android-17.0.0_r1/standalone/flags.inc)
 - [边界核对：struct.System.html](https://doc.rust-lang.org/1.93.1/std/alloc/struct.System.html)
 
