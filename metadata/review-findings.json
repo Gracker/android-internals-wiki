@@ -19074,6 +19074,9 @@
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已在前后两部分统一快照创建者与生命周期：crash_dump 协调 pseudothread 双 clone，原进程解除 ptrace 暂停后，致命 handler 仍等待转储完成再重新投递；依据 handler 633-659 与 crash_dump 738-777。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:14:44.092164+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19085,13 +19088,16 @@
         "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp#633",
         "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp#738"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "致命崩溃的地址空间快照不表示原进程可以在转储完成前退出",
       "type": "snapshot-lifecycle",
-      "updated_at": "2026-12-13T10:14:44.092164+08:00"
+      "updated_at": "2026-12-13T10:28:28.371252+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已区分内核 disposition 和 ART 保存的用户 action，说明只读探针不能证明内核入口完整或枚举 SDK 内部链；依据 sigchain.cc 579-592。探针 C++ 在 arm64/armv7 Android 29 目标上编译通过。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:14:44.160173+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19102,13 +19108,16 @@
       "source_paths": [
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/sigchainlib/sigchain.cc#579"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "sigaction 只读探针未说明 SignalChain 保存的用户 action 与内核 disposition 的区别",
       "type": "signal-query-visibility",
-      "updated_at": "2026-12-13T10:14:44.160173+08:00"
+      "updated_at": "2026-12-13T10:28:28.430589+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已并列归因 Android Developers HTML note 的 1.6 GB 与 Play Console 帮助的 800 MB，明确文档不一致，要求核对实际上传入口和接收结果；保留 SYMBOL_TABLE 行号损失及上传后事件的时序限制。未声称进行线上上传试验。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:18:56.684588+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19120,13 +19129,16 @@
         "https://developer.android.com/build/include-native-symbols",
         "https://support.google.com/googleplay/android-developer/answer/9848633"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Play 原生符号文件体积上限的两份官方说明不一致，正文未交代差异",
       "type": "official-symbol-upload-limit",
-      "updated_at": "2026-12-13T10:18:56.684588+08:00"
+      "updated_at": "2026-12-13T10:28:28.493560+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已补充 64 位 Arm、Android 14 普通镜像 wrap 路径要求 NDK r26b+、与 App Zygote 不兼容、共享 STL 和旧系统镜像条件；ASan 保留 2023 弃用及静态 STL/异常不兼容警告。均读取原始 HTML aside 后确认，未仅依赖 Markdown 摘要。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:18:56.749281+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19139,13 +19151,16 @@
         "https://developer.android.com/ndk/guides/memory-debug",
         "https://developer.android.com/ndk/guides/asan"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "HWASan 工具选择缺少 64 位 Arm 和 Android 14 前后的运行条件",
       "type": "hwasan-availability",
-      "updated_at": "2026-12-13T10:18:56.749281+08:00"
+      "updated_at": "2026-12-13T10:28:28.556917+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已统一 API 30 历史查询与 API 31 Native protobuf 能力，保留 null/全局覆盖并补充 IOException、关闭流和输入大小限制，固定 Android 17 tombstone.proto。官方 HTML method container 均为 data-version-added=30。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:14:44.361884+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19159,13 +19174,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999",
         "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/proto/tombstone.proto"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "历史退出查询 API 30 与 Native tombstone API 31 的边界在两处表述不一致",
       "type": "exit-info-api-boundary",
-      "updated_at": "2026-12-13T10:14:44.361884+08:00"
+      "updated_at": "2026-12-13T10:28:28.617939+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已区分静态符号解析与 RegisterNatives 的失败，明确 NoSuchMethodError/JNI_ERR、检查 pending exception 及函数指针签名风险；依据 jni_internal.cc 2815-2829。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:14:44.436370+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19176,13 +19194,16 @@
       "source_paths": [
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc#2815"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "JNI 静态符号解析失败与 RegisterNatives 失败被统一归为 UnsatisfiedLinkError",
       "type": "jni-registration-error",
-      "updated_at": "2026-12-13T10:14:44.436370+08:00"
+      "updated_at": "2026-12-13T10:28:28.681984+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已区分构建匹配标识与全文件哈希。真实 arm64 ELF、debug 副本、strip/debuglink 产物具有相同 Build ID e61e25e95126f4dab80a4d3beeca13abf8643a60，SHA-256 各异；LLVM symbolizer/addr2line 均恢复 probe.c 第 3/7 行。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:14:44.504330+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19194,13 +19215,16 @@
         "https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/AndroidVersions.md#73",
         "local-experiment:20261213-100507-056b8307:arm64-build-id-strip-debuglink"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Build ID 构建标识与 ELF 全文件字节校验被混为一谈",
       "type": "build-id-vs-file-hash",
-      "updated_at": "2026-12-13T10:14:44.504330+08:00"
+      "updated_at": "2026-12-13T10:28:28.744645+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/03-native-crash-unwinding-symbolication.md",
+      "close_note": "已将系统 CFI/EHABI/JIT/Dex 信息与 FP 分配栈/采样器能力分开，补充 Android 17 arm64 回退仅尝试 LR，不沿 X29 追完整 FP 链；依据 Unwinder.cpp 236-288 与 RegsArm64.cpp 88-95。 元数据、SUMMARY 链接、git diff --check、Shell 语法及回归断言通过；新增中文已按 humanizer-zh 和 gracker-writing 人工核对。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261213-100507-056b8307",
       "created_at": "2026-12-13T10:22:35.671409+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261213-100507-056b8307",
@@ -19213,10 +19237,50 @@
         "https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/RegsArm64.cpp#88",
         "https://developer.android.com/ndk/guides/gwp-asan"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "系统 libunwindstack 的回溯信息与通用 Frame Pointer 链能力未明确区分",
       "type": "libunwindstack-fp-fallback",
-      "updated_at": "2026-12-13T10:22:35.671409+08:00"
+      "updated_at": "2026-12-13T10:28:28.805392+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "close_note": "第 3.1 节已补明 CXX Result 的异常支持前提，引用 r1 Soong -fno-exceptions、libcxxbridge05 的 RUST_CXX_NO_EXCEPTIONS 及生成 throw 路径；无异常接口改为显式状态/结果结构并由 Rust wrapper 整理 Result。元数据、SUMMARY 链接和 diff 检查均通过，整篇扫描与新增中文表达门禁通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261213-103507-idle-audit-19eeca01",
+      "created_at": "2026-12-13T10:40:13.817792+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261213-103507-idle-audit-19eeca01",
+      "details": "第 3.1 节介绍 CXX Result 的双向异常转换，却未交代该协议依赖 C++ 异常支持。r1 cc/config/global.go 默认 -fno-exceptions，external/rust/cxx/Android.bp 对 libcxxbridge05 显式定义 RUST_CXX_NO_EXCEPTIONS，而 gen/src/write.rs 的 Rust Err 到 C++ 包装层会生成 throw；上游 Result 文档要求无异常代码库自行封装。应保留 Rust 内部 Result 的用法，并区分 bridge 的异常协议与无异常接口的显式状态返回。",
+      "id": "finding-f075fdc77f8e",
+      "log_path": "logs/audit/2026-12-13-20261213-103507-idle-audit-19eeca01-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/cc/config/global.go",
+        "https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/Android.bp",
+        "https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/gen/src/write.rs",
+        "https://cxx.rs/binding/result.html"
+      ],
+      "status": "fixed",
+      "summary": "CXX Result 异常转换遗漏 Android r1 默认关闭 C++ 异常的构建边界",
+      "type": "missing-availability-boundary",
+      "updated_at": "2026-12-13T10:44:07.745173+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/07-gpu-rendering-graphics-api.md",
+      "created_at": "2026-12-13T10:42:14.168192+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261213-103007-cn-rewrite-3d5d14f889e56553",
+      "details": "结构下限构成（改写后行号）：workload：L191 （提交给 GPU 的工作负载） 与 L401 （实际命令和资源负载）；counter：L248 （硬件性能计数器） 与 L264 （计数器）；dynamic rendering：L271 （在命令中直接声明渲染附件） 与 L390 （不预先创建传统 render pass/framebuffer 对象的动态渲染）；display present fence（显示系统完成本次 present 的同步边界）L380 的「同步边界」在受保护括注内。style_lint.py compare 的删除括注检查要求术语仍在时每一对 (term, gloss) 都保留，车道无法合并或删除。需人工决定：每个术语只保留一处括注（建议保留第一次出现的解释，把第二处删掉或并入正文），并把括注内的「同步边界」改为「同步点」或类似说法；完成后最差 H2 可从 3.1 降到 0.0，章节退出 rank 候选池。在此之前该章每轮冷却后都会被 aiw-chinese-rewrite 重新选中，只剩「我们 +1」一个合法杠杆。",
+      "id": "finding-7fc6912d0bf5",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "style_lint.py rank/compare 2026-12-13；该章此前已历经 7 轮 aiw-chinese-rewrite（2026-10-09 → 2026-12-10）"
+      ],
+      "status": "open",
+      "summary": "H2「GPU 管线、瓶颈与测量」rank 分停在 3.1 结构下限：counter / dynamic rendering / workload 各有两处不同内文括注（regloss 3）+ 受保护括注内的「同步边界」；compare 保护每一对，车道无法再降，需人工合并括注",
+      "type": "restoration-artifact",
+      "updated_at": "2026-12-13T10:42:14.168192+08:00"
     }
   ],
   "schema_version": 1
