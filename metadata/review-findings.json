@@ -19493,6 +19493,94 @@
       "summary": "同步等待排查未区分 SYNC_DURATION 与 SyncStart 前的入队等待和准备",
       "type": "diagnostic-boundary",
       "updated_at": "2026-12-14T08:16:21.925660+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
+      "close_note": "按 android-17.0.0_r1 修正为 systemServicesReady 直接启用主要组件；传感器走历史事件与 SensorPowerStatsProcessor；明确 MultiStatePowerAttributor 实现、CPU 频点时间路径及 Wi-Fi/移动网络按包数分摊收发成本。正文已有可定位链接。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-100507-b8593222",
+      "created_at": "2026-12-14T10:14:38.797866+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-100507-b8593222",
+      "details": "android-17.0.0_r1 的 BatteryStatsService.systemServicesReady 直接启用主要组件 collector 与归因，不再以早期 CPU/misc/connectivity 迁移开关分支控制该路径；SensorPowerStatsProcessor 从历史状态事件累计传感器时长；Wi-Fi 和移动网络处理器按收发包数分摊收发成本，原文只写网络字节会误导读者把 bytes 当作分摊权重。应明确实际实现 MultiStatePowerAttributor、传感器事件入口与数据包权重，保留内部实现不构成公开契约的边界。",
+      "id": "finding-ch26-11-android17-attribution-path",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java#479",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/SensorPowerStatsProcessor.java#143",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/WifiPowerStatsProcessor.java#330",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/MobileRadioPowerStatsProcessor.java#353"
+      ],
+      "status": "fixed",
+      "summary": "Android 17 归因链路仍混入旧迁移开关与不准确的采集、分摊输入说明",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-14T10:20:43.705447+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
+      "close_note": "按 PowerMonitor/PowerMonitorReadings 的设备相关与逐通道时间语义补齐非重叠、样本窗口对齐、整机覆盖三项条件。未确认覆盖时仅报所选通道或分别报通道结果；删去本 UID 资源计数能回答 App 独占能量的暗示。未声称完成设备能量实验。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-100507-b8593222",
+      "created_at": "2026-12-14T10:14:38.863213+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-100507-b8593222",
+      "details": "PowerMonitor 的硬件范围依设备定义；consumer 可能是多轨组合或共享轨的一部分，官方也不保证各设备开放相同通道。合计前除了排除重叠，还须对齐实际样本窗口并确认整机覆盖；否则只能报告所选通道能量。原文又把当前 App 能耗交给本 UID 指标回答，但 HealthStats 只是资源计数，不能因此获得 App 独占能量。",
+      "id": "finding-ch26-11-power-monitor-total-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerMonitor.java#26",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerMonitorReadings.java#92",
+        "https://developer.android.com/studio/profile/power-profiler#important-notes"
+      ],
+      "status": "fixed",
+      "summary": "PowerMonitor 通道互斥不足以把合计命名为整机总能量",
+      "type": "measurement-scope",
+      "updated_at": "2026-12-14T10:20:43.774277+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
+      "close_note": "核对官方 PowerMetric API 的 RequiresApi(29)、ExperimentalMetricApi、Type.Power/Type.Energy 高精度轨数据与 Type.Battery 电荷差值。正文把 Pixel 硬件限制限于高精度类型，并标明 Battery 输出为 mAh；要求按库版本和类型检查支持条件。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-100507-b8593222",
+      "created_at": "2026-12-14T10:14:38.928115+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-100507-b8593222",
+      "details": "官方 PowerMetric API 标注 RequiresApi(29)、ExperimentalMetricApi，并区分 Type.Power/Type.Energy 的高精度功率能量与 Type.Battery 的电荷差值；原文把 PowerMetric 整体写为仅限 Pixel 6 及更新设备，未区分电荷路径，容易误判不支持电源轨时的输出与计量单位。应按类型说明硬件范围，并保留实验性及同设备门禁边界。",
+      "id": "finding-ch26-11-powermetric-type-availability",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric",
+        "https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#power-metric"
+      ],
+      "status": "fixed",
+      "summary": "PowerMetric 的 Pixel 高精度支持限制需要区分 Energy/Power 与 Battery 类型",
+      "type": "availability-boundary",
+      "updated_at": "2026-12-14T10:20:43.840977+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
+      "close_note": "由 HealthStatsBatteryStatsWriter 的 CPU 输出追到 BatteryStatsImpl 中绑定 mOnBatteryTimeBase 的计数器、非电池供电时只更新读取基线的分支，以及 BatteryExternalStatsWorker 的刷新调用。正文补齐供电状态检查，明确插电窗口零增量不能解释为 CPU 零活动；未把局部 CPU 限定扩大到所有 HealthStats 键。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-100507-b8593222",
+      "created_at": "2026-12-14T10:14:38.995024+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-100507-b8593222",
+      "details": "HealthStatsBatteryStatsWriter 从 STATS_SINCE_CHARGED 读取用户态/内核态 CPU 时间；BatteryStatsImpl 的 mUserCpuTime/mSystemCpuTime 绑定 mOnBatteryTimeBase，updateCpuTimeLocked 在非电池供电时只推进读取基线、不归入这些计数。仅检查键存在、重置和差值非负不足以覆盖充电实验，插电窗口的零增量不能解释为 CPU 没工作。",
+      "id": "finding-ch26-11-healthstats-cpu-timebase",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/HealthStatsBatteryStatsWriter.java#360",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java#7677",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java#12494"
+      ],
+      "status": "fixed",
+      "summary": "HealthStats CPU 差分缺少电池供电 timebase 限定",
+      "type": "measurement-timebase",
+      "updated_at": "2026-12-14T10:20:43.907308+08:00"
     }
   ],
   "schema_version": 1
