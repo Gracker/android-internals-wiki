@@ -2,11 +2,11 @@
 title: 性能评分与发版质量门禁
 chapter: '26.5'
 section: '26.5'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-12-11'
-last_source_verified_at: '2026-12-11'
-last_verified_against: Android 17 migration and target behavior changes; current App Performance Score criteria and Preview notice; Play rollout country restrictions, cohort reuse, full-release halt and Publisher API; Android vitals lifecycle notice and ANR weighted metrics; Macrobenchmark APIs and Baseline Profile distribution limits; APA scope and android-17.0.0_r1 headroom/hint source; documentation and source review only, no Play mutation or device benchmark
+last_verified: '2026-12-14'
+last_source_verified_at: '2026-12-14'
+last_verified_against: R8 shrinking, optimization and obfuscation definitions; Perfetto FrameTimeline expected/actual timelines, Android 12 minimum and documented SurfaceView limitation; terminology and applicability review only, other claims not revalidated; no Play mutation or device benchmark
 confidence: high
 last_idle_audit_at: '2026-12-11T22:41:26+08:00'
 sources:
@@ -20,6 +20,10 @@ sources:
   path: Clippings/线上疑难问题该如何排查和跟踪？-Android开发高手课-极客时间 32.md
 - type: legacy-reference-preserved
   path: Clippings/线上疑难问题该如何排查和跟踪？-Android开发高手课-极客时间 33.md
+- type: official
+  path: https://developer.android.com/build/shrink-code
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
 - type: official
   path: https://developer.android.com/topic/performance/benchmarking/benchmarking-in-ci
 - type: official
@@ -99,7 +103,7 @@ related_chapters:
 - '26.8'
 last_draft_polish_at: '2026-08-15T19:49:16+08:00'
 last_review_finalize_at: '2026-08-15T19:49:16+08:00'
-last_rework_at: '2026-08-15T19:49:16+08:00'
+last_rework_at: '2026-12-14T17:38:56+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part1-fundamentals/ch05-cpu-power/5.33-android17-performance-score-attribution-sourcecode.md
@@ -125,7 +129,7 @@ consolidated_from:
 
 发版前的检查清单要能直接执行，所以每一项我们至少写清被测产物、场景与设备、指标定义、比较基线、判定方法、失败动作和负责人。这七项凑齐，指标数字才能落成明确的发布决定；缺任何一项，数字就只是数字。
 
-发布单要先冻结产物身份：`versionCode`（Android 用来判断版本新旧的整数）、Git 提交、AAB/APK 文件摘要、签名证书摘要、`compileSdk`、`targetSdk`、构建变体、R8（代码压缩与混淆工具）映射文件、原生代码符号文件、Baseline Profile（预先提供给 ART 的热点代码配置）版本、动态特性模块版本和远程配置快照。测试报告与生产事件都引用同一个构建 ID，这样实验室和生产环境观察的才是同一份代码与配置。
+发布单要先冻结产物身份：`versionCode`（Android 用来判断版本新旧的整数）、Git 提交、AAB/APK 文件摘要、签名证书摘要、`compileSdk`、`targetSdk`、构建变体、R8（Android 的代码压缩、优化与混淆工具）映射文件、原生代码符号文件、Baseline Profile（预先提供给 ART 的热点代码配置）版本、动态特性模块版本和远程配置快照。测试报告与生产事件都引用同一个构建 ID，这样实验室和生产环境观察的才是同一份代码与配置。
 
 检查清单按检查域整理，每个域都写明怎么判定、不通过时做什么，以及关联章节。
 
@@ -170,7 +174,7 @@ Android vitals 是 Google Play 汇总的外部质量信号，Play 每天用最�
 
 自动化测试覆盖的是一部分真实设备，它的职责是让候选包带着可复现的测试结果进入灰度。风险较高的候选包若没有实验室性能报告，就停在发布候选阶段。
 
-Android 官方建议在物理设备上运行 Benchmark，模拟器结果会受宿主机和虚拟化环境影响，不宜拿来代表用户体验。目标 APK 要尽量接近生产构建：不可调试、允许性能剖析（profiling），R8（Android 的代码压缩、优化与混淆工具）、资源压缩、签名后处理和 Baseline Profile 与生产保持一致。测试 APK 与目标 APK 分开构建，免得把 Benchmark 专用配置带进生产包。
+Android 官方建议在物理设备上运行 Benchmark，模拟器结果会受宿主机和虚拟化环境影响，不宜拿来代表用户体验。目标 APK 要尽量接近生产构建：不可调试、允许性能剖析（profiling），代码优化配置（R8 的压缩、优化与混淆设置）、资源压缩、签名后处理和 Baseline Profile 与生产保持一致。测试 APK 与目标 APK 分开构建，免得把 Benchmark 专用配置带进生产包。
 
 Macrobenchmark 指标进门禁之前，我们要逐项核对 API 可用范围和测量语义：
 
@@ -294,7 +298,7 @@ App Performance Score 适合研发阶段的快速评估。官方页面给出 0�
 | Perfetto / Android Studio Profiler | 某次慢启动、慢帧或线程调度异常的时间线证据 | 根因定位、案例复盘、前后 trace 对比 | 单次 trace 不能代表用户总体分布 |
 | 自建应用性能监控（APM） | 版本、设备、渠道、用户路径上的长期指标和报警 | 灰度、发布、线上治理 | 指标口径容易漂移，需要记录定义和版本 |
 
-评分项命中后，我们要带着它回到受测场景。启动问题结合 TTID（首次画面显示所需时间）、TTFD、主线程和进程状态；渲染问题结合 FrameTimeline（每帧预期与实际时间线记录）、UI thread、RenderThread、SurfaceFlinger 与 GPU。设备差异结合 SoC（系统级芯片）、内存、存储、温度和后台负载。分数用来选调查方向，根因还是要靠可复现路径与 trace。
+评分项命中后，我们要带着它回到受测场景。启动问题结合 TTID（首次画面显示所需时间）、TTFD、主线程和进程状态；渲染问题结合 FrameTimeline（记录每帧预期与实际时间线的平台数据，要求 Android 12 及以上；当前 Perfetto 文档注明不支持 SurfaceView）、UI thread、RenderThread、SurfaceFlinger 与 GPU。设备差异结合 SoC（系统级芯片）、内存、存储、温度和后台负载。分数用来选调查方向，根因还是要靠可复现路径与 trace。
 
 ### 静态评分的检查项
 
@@ -417,7 +421,7 @@ App Performance Score 接入门禁时，总分只是入口，我们让门禁保�
 
 动态评分发现问题后，我们按工作负载选工具。[Android Performance Analyzer](https://developer.android.com/android-performance-analyzer) 当前官方定位面向游戏性能分析，重点能力包括 Vulkan render pass（组织一组渲染操作的 Vulkan 单元）的调试标注，以及基于项目的多 trace 比较。
 
-普通 Android App 的启动、UI 线程和 FrameTimeline（记录每帧预期与实际时间线的平台数据）分析以 Perfetto 或 Android Studio 为主；包含 Vulkan 游戏渲染时，再使用 APA 的专用视图。
+普通 Android App 的启动、UI 线程和逐帧时间线分析（通过 FrameTimeline 对比每帧的预期与实际时间线）以 Perfetto 或 Android Studio 为主；包含 Vulkan 游戏渲染时，再使用 APA 的专用视图。
 
 不同评分异常对应的工具与后续动作：
 
@@ -494,6 +498,8 @@ Performance Score 可以把静态配置和受测路径汇总成工程检查入�
 
 ## 参考资料
 
+- [Android：使用 R8 启用应用优化](https://developer.android.com/build/shrink-code)
+- [Perfetto：FrameTimeline 的预期与实际时间线及适用范围](https://perfetto.dev/docs/data-sources/frametimeline)
 - [AOSP Android 17：`android-17.0.0_r1` source manifest](https://android.googlesource.com/platform/manifest/+/refs/tags/android-17.0.0_r1/default.xml)
 - [迁移应用到 Android 17](https://developer.android.com/about/versions/17/migration)
 - [Android 17：影响所有应用的行为变化](https://developer.android.com/about/versions/17/behavior-changes-all)
