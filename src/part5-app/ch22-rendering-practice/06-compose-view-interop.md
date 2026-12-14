@@ -238,7 +238,7 @@ fun LegacyChartHost(
 }
 ```
 
-监听器只安装一次，并通过 `rememberUpdatedState` 取得当前回调；`update` 在引用未变化时跳过属性设置；终止型清理放在 `onRelease`。
+监听器只安装一次，并通过 `rememberUpdatedState` 取得当前回调。`update` 在引用未变化时跳过属性设置，终止型清理放在 `onRelease`。
 
 还有一个配套条件：如果模型是可变对象、只在原对象上更新内容，引用比较就识别不出变化，这时应改用不可变界面模型、版本号或字段比较。
 
@@ -250,7 +250,7 @@ fun LegacyChartHost(
 
 - `AndroidViewBinding` 会优先使用父 Fragment 的 `LayoutInflater`，让 XML 中的 Fragment 成为父 Fragment 的正确子 Fragment；
 - 永久释放时先运行调用方的 `onRelease`，再遍历根布局中的 `FragmentContainerView`；
-- 找到 Fragment 且 `FragmentManager.isStateSaved == false` 时，内部用 `commitNow` 移除；状态已经保存时不会强行提交事务；
+- 找到 Fragment 且 `FragmentManager.isStateSaved == false` 时，内部用 `commitNow` 移除。状态已经保存时不会强行提交事务；
 - 官方源码不建议为承载 Fragment 的绑定对象刻意启用 Lazy 复用，因为 Fragment 有独立的 View 生命周期，通常也不处于能稳定获益的复用场景。
 
 因此，普通 XML 列表项可以按 `AndroidView` 的复用方法处理；包含 Fragment 的布局则应优先保证 FragmentManager、状态保存和销毁顺序正确，View 创建次数只是其中一个观察维度。
@@ -274,7 +274,7 @@ fun LegacyChartHost(
 一次 Compose 状态变化会触发哪些工作？答案取决于读取位置和属性设置行为：
 
 - 状态在 `update` 中被读取：Snapshot 状态观察器会安排再次执行 `update`；
-- 属性设置只调用 `invalidate()`：`AndroidViewHolder` 最终调用 `LayoutNode.invalidateLayer()`；View 报告的局部脏区不会原样传到 Compose 图层；
+- 属性设置只调用 `invalidate()`：`AndroidViewHolder` 最终调用 `LayoutNode.invalidateLayer()`。View 报告的局部脏区不会原样传到 Compose 图层；
 - 属性设置调用 `requestLayout()`：`AndroidViewsHandler.requestLayout()` 找到承载器对应的 `LayoutNode`，并调用 `requestRemeasure()` 请求重新测量；
 - View 的测量尺寸变化：Compose 在重新测量后再次放置受影响节点；
 - 状态只在父级修饰符或布局中读取：可能改变 Compose 布局，却不会运行无关的 View 属性设置。
@@ -333,6 +333,8 @@ fun LegacySliderHost(
 图：rememberUpdatedState 让一次安装的监听器读取当前处理器；旧控件另需来源或等值保护。
 
 ### View 成本按操作拆分
+
+我们按下表把每种操作的常见主线程成本，和它可能引起的后续工作放在一起看。
 
 | 操作 | 常见主线程成本 | 可能引起的后续工作 |
 | --- | --- | --- |
@@ -407,7 +409,7 @@ fun LegacyVideoRow(
 - 滚动期间的对象分配量、垃圾回收次数与未释放实例；
 - UI 线程、RenderThread 与 FrameTimeline 中的帧期限错过情况。FrameTimeline 是 Perfetto 中关联应用帧、合成帧和显示期限的轨道。
 
-判断就落在这两组数上：同一数据集和相同滚动脚本下，`factory` 次数明显下降而数据绑定耗时稳定，才说明复用减少了创建成本；若 `onReset + update` 比新建还贵，就应回到控件实现，重新划分哪些工作放在重置、哪些放在销毁。
+我们的判断就落在这两组数上：同一数据集和相同滚动脚本下，`factory` 次数明显下降而数据绑定耗时稳定，才说明复用减少了创建成本。若 `onReset + update` 比新建还贵，就应回到控件实现，重新划分哪些工作放在重置、哪些放在销毁。
 
 
 ## 四、`ComposeView` 嵌入 View 树
@@ -481,7 +483,7 @@ class ComposeItemHolder(
 }
 ```
 
-`setContent` 只执行一次，RecyclerView 的数据绑定转为状态更新；适配器应在合适的 `onViewRecycled(holder)` 路径调用 `clearBinding()`；它把 holder 的 model 引用置空，Composition 继续留在池中。
+`setContent` 只执行一次，RecyclerView 的数据绑定转为状态更新；适配器应在合适的 `onViewRecycled(holder)` 路径调用 `clearBinding()`，它把 holder 的 model 引用置空，Composition 继续留在池中。
 
 示例里假定 `ItemUiModel.id` 是稳定唯一的业务 ID，`key(item.id)` 使不同实体的组合身份分开；普通 `remember` 在实体切换时重建，但跨回收或进程重建保留的业务状态仍应提升。清空状态要等后续组合执行才移除旧子树；资源组件要立即停止旧会话，仍走组件自己的生命周期协议。若列表项含有通过 `remember` 保存的专属状态，应使用稳定 `key`、把状态提升到列表模型，或明确设计保存与恢复策略。
 
@@ -490,14 +492,14 @@ class ComposeItemHolder(
 
 “每个 ComposeView 都有一个 Recomposer”是常见误解，默认窗口路径上同一窗口通常共享窗口 `Recomposer`；每个 `ComposeView` 仍保留以下实例级对象：
 
-- 自己的 Composition 和槽位表（slot table）；槽位表是 Compose 运行时记录组合结构与 `remember` 数据的内部表；
+- 自己的 Composition 和槽位表（slot table）。槽位表是 Compose 运行时记录组合结构与 `remember` 数据的内部表；
 - `AndroidComposeView` 与 LayoutNode 树；
 - 无障碍语义、焦点、指针输入和 Snapshot 状态观察；
 - 每个根各自的测量、布局和绘制范围；
 - `SaveableStateRegistry` 的接入与注册内容；
 - 业务层 `remember`、副作用、图片和缓存对象。
 
-所以十个很小的 `ComposeView` 与一个包含十个子节点的 `ComposeView`，在内存、调度和检查器结构上并不相同；差额没有跨项目通用的固定字节数，我们应在目标版本上用堆转储、对象分配分析和 Macrobenchmark 测量——Macrobenchmark 是从应用进程外驱动启动、滚动等完整操作路径的基准测试框架。
+所以十个很小的 `ComposeView` 与一个包含十个子节点的 `ComposeView`，在内存、调度和检查器结构上并不相同。差额没有跨项目通用的固定字节数，我们应在目标版本上用堆转储、对象分配分析和 Macrobenchmark 测量——Macrobenchmark 是从应用进程外驱动启动、滚动等完整操作路径的基准测试框架。
 
 多个静态 `ComposeView` 还要使用唯一 View ID，官方文档明确要求这样才能正确恢复 `savedInstanceState`。RecyclerView 列表项内的局部界面状态更适合提升到稳定的列表项模型；把业务状态交给 ViewHolder 的临时 ID 保存，会受复用和进程重建的影响。
 
@@ -553,7 +555,7 @@ class ComposeItemHolder(
 - 在 `onReset` 中停止旧列表项的动画和异步请求；
 - 在 `onRelease` 中关闭不可复用资源。
 
-若 `AndroidView` 自己又包含竖向 RecyclerView，外层 LazyColumn 与内层列表会争夺滚动、预取、测量和可见性管理。短内容可以让内层一次性展开；大数据场景通常只保留一个负责竖向滚动的容器，保留按需创建、有限预取与复用缓存的虚拟化收益；离屏缓存、预取或固定项目仍可能存在。
+若 `AndroidView` 自己又包含竖向 RecyclerView，外层 LazyColumn 与内层列表会争夺滚动、预取、测量和可见性管理。短内容可以让内层一次性展开。大数据场景通常只保留一个负责竖向滚动的容器，保留按需创建、有限预取与复用缓存的虚拟化收益。离屏缓存、预取或固定项目仍可能存在。
 
 ### ComposeView 放进 RecyclerView
 
@@ -580,7 +582,7 @@ Compose 1.13 的官方发布说明记录了这个方向上的速度计算修复�
 
 看消费记录时，要分清两侧的表示方式：View 父容器用布尔值表示是否消费 fling，`NestedScrollInteropConnection.onPreFling` 再把结果映射为整份可用速度或 `Velocity.Zero`，交回 Compose。View 子组件嵌入 Compose 时，`AndroidViewHolder` 的 `onNestedPreFling/onNestedFling` 在 UI 1.13.0 中仍通过协程转发，并同步返回 `false`；这项修复改的是另一个方向的速度计算，这两个回调的返回值里看不到 Compose 的实际消费结果。[已验证: Compose UI Android 1.12.0/1.13.0 sources，`NestedScrollInteropConnection.android.kt` 的 `onPreFling` 与 `AndroidViewHolder.android.kt` 的两个 fling 回调]
 
-建议在升级前后用同一页面、同一数据和同一滚动脚本快甩，覆盖两个方向及子容器到达边界后的交接。分别记录 Compose 侧的可用与已消费速度、View 父容器的消费返回值和实际滚动位置，检查提前停止或跳动是否消失；仍有问题时，再对照两侧的衰减动画和下面的控制权清单。升级有没有效果，最终以原页面的实测结果为准。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md；速度观察入口见上述两份桥接源码，比较条件见后文“可复现的 A/B 记录”]
+建议在升级前后用同一页面、同一数据和同一滚动脚本快甩，覆盖两个方向，以及子容器滚到尽头后的交接。分别记录 Compose 侧的可用与已消费速度、View 父容器的消费返回值和实际滚动位置，检查提前停止或跳动是否消失。仍有问题时，再对照两侧的衰减动画和下面的控制权清单。升级有没有效果，最终以原页面的实测结果为准。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md；速度观察入口见上述两份桥接源码，比较条件见后文“可复现的 A/B 记录”]
 
 控制权的冲突要另外对待，以下情况仍需专项验证：
 
@@ -606,7 +608,7 @@ Compose 1.13 的官方发布说明记录了这个方向上的速度计算修复�
 | Compose 中保留 AndroidView | 可复用成熟地图、视频、编辑器 | View 创建、布局、事件和资源生命周期仍在 | 暂无等价 Compose 组件 |
 | 一次全量迁移 | 根与滚动控制方容易统一 | 回归面大，难定位差异来源 | 页面较小、测试充分、旧实现负担高 |
 
-全 Compose 导航栈同样要靠测量说话：它减少部分 View/Compose 边界，也可能引入新的组合、导航、图片或布局成本，所以每个阶段都应使用同一条用户操作路径、相同数据与发布构建进行比较。
+全 Compose 导航栈同样要靠测量说话：它减少部分 View/Compose 交界，也可能引入新的组合、导航、图片或布局成本，所以每个阶段都应使用同一条用户操作路径、相同数据与发布构建进行比较。
 
 ## 六、Layout Inspector、编译器指标与 Perfetto
 
@@ -620,7 +622,7 @@ Compose 1.13 的官方发布说明记录了这个方向上的速度计算修复�
 
 - 页面有多少 Compose 根和 AndroidView；
 - 某个可组合函数是否频繁重组或跳过；
-- View/Compose 边界的尺寸、位置和宿主是否符合预期；
+- View/Compose 交界的尺寸、位置和宿主是否符合预期；
 - 相同列表项是否不断创建新根。
 
 Layout Inspector 会插入额外观测代码并增加开销，所以它的分工是定位对象：先用它找到位置，再关闭工具，在发布构建上运行 Macrobenchmark 与 Perfetto 采集最终性能数据。
@@ -691,7 +693,7 @@ Compose 运行时跟踪能提供可组合函数级跟踪信息，但某个 `Andr
 
 ## 七、Compose UI 1.12 相关机制的适用边界
 
-读到这里，我们先把几个常被寄予厚望的 Compose 机制过一遍，看它们各自能帮到互操作的哪一段。本节只解释这些 Compose 机制会怎样影响互操作边界；编译器诊断、稳定性判定和 Modifier 节点迁移的完整方法由 [Compose 编译器、稳定性与 Modifier.Node 性能诊断](03-compose-compiler-modifier-diagnostics.md) 展开。
+读到这里，我们先把几个常被寄予厚望的 Compose 机制过一遍，看它们各自能帮到互操作的哪一段。本节只解释这些 Compose 机制会怎样影响互操作两侧的交界；编译器诊断、稳定性判定和 Modifier 节点迁移的完整方法由 [Compose 编译器、稳定性与 Modifier.Node 性能诊断](03-compose-compiler-modifier-diagnostics.md) 展开。
 
 ### PausableComposition
 
@@ -728,13 +730,15 @@ View 侧仍会收到标准 `MotionEvent`，继续执行 `dispatchTouchEvent`、�
 
 ### 三种出图拓扑
 
+我们按下表对照每种内嵌内容的缓冲区去向、SurfaceFlinger 可见结构和常见额外风险。
+
 | 内嵌内容 | 内容缓冲区去向 | SurfaceFlinger 可见结构 | 常见额外风险 |
 | --- | --- | --- | --- |
 | 普通 View | 记录进宿主 HWUI / App Window | 主体仍是 App Window 图层 | 主线程遍历、RenderThread / GPU |
 | TextureView | 外部缓冲区被 HWUI 采样进 App Window | 外部流通常没有独立可见图层 | 内容生产与宿主绘制两段工作、纹理采样、宿主帧依赖 |
 | SurfaceView | 帧生产者提交到独立 Surface | 宿主图层加 SurfaceView 子层树 | 两条帧节奏、几何事务、同步栅栏与 HWC 合成 |
 
-`AndroidView` 只描述 UI 宿主方式；出图类型要看内嵌内容本身——包装普通 TextView 与包装视频 SurfaceView 的性能模型相差很大。另一个独立的问题是裁剪：`AndroidView` 不会自动把内容裁到 Compose 布局边界；需要时应按官方契约在子 View 设置 `clipToOutline` 并确认有效 outline，SurfaceView 子类尤其要验证实际内容是否越界。
+`AndroidView` 只描述 UI 宿主方式，出图类型要看内嵌内容本身——包装普通 TextView 与包装视频 SurfaceView 的性能模型相差很大。另一个独立的问题是裁剪：`AndroidView` 不会自动把内容裁进 Compose 布局范围。需要时应按官方契约在子 View 设置 `clipToOutline` 并确认有效 outline，SurfaceView 子类尤其要验证实际内容是否越界。
 
 
 ### 自适应刷新率的请求边界
@@ -743,16 +747,16 @@ Android 15 QPR1（首个季度平台更新）起，受支持设备可以使用�
 
 混合树中，请求按下面几条来发：
 
-- View 的偏好在失效重绘时参与投票，Compose 的偏好在对应内容绘制时生效，并影响后续帧；设置偏好不会让静止内容自动持续出帧；
+- View 的偏好在失效重绘时参与投票，Compose 的偏好在对应内容绘制时生效，并影响后续帧。设置偏好不会让静止内容自动持续出帧；
 - ViewGroup 的帧率请求不会自动传播给子 View；
 - Compose 修饰符的偏好不会自动设置 `AndroidView` 内部 View 的 `requestedFrameRate`；
-- 独立 Surface 的帧生产者还可能需要在 Surface、媒体或图形 API 边界表达自己的帧率；
+- 独立 Surface 的帧生产者还可能需要在 Surface、媒体或图形 API 这一层表达自己的帧率；
 - 系统会汇总可见内容的请求，最终显示模式仍受面板能力、功耗策略和其他图层约束；
 - 60/90/120 Hz 的切换结果要从性能跟踪、SurfaceFlinger 信息和设备显示状态确认。
 
 不再需要指定偏好时，Compose 的数值型请求可用 `preferredFrameRate(0f)` 清除，View 则设回 `View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT`。这两种操作恢复各自的默认请求行为，最终刷新率仍由系统汇总决定。
 
-例如，我们可以让 Compose 外层动画请求高帧率类别，内嵌视频保持 24/30 fps，两条内容节奏各自独立：宿主动画按需触发布局或绘制，不必每帧重组；视频缓冲区仍由视频自己的节奏产生；SurfaceView 的视频更新同样走自己的帧节奏，宿主应用窗口无需跟着重画。
+例如，我们可以让 Compose 外层动画请求高帧率类别，内嵌视频保持 24/30 fps，两条内容节奏各自独立：宿主动画按需触发布局或绘制，不必每帧重组；视频缓冲区仍由视频自己的节奏产生。SurfaceView 的视频更新同样走自己的帧节奏，宿主应用窗口无需跟着重画。
 
 
 ## 九、测试互操作边界
@@ -812,7 +816,7 @@ fun legacyButtonUpdatesComposeState() {
 
 混合页面升级到 Foundation 1.13.0 时，要检查 `Modifier.onFocusedBoundsChanged` 的使用位置。它在 1.12 已弃用；1.13.0 的 `FocusedBounds.kt` 将其标为 `DeprecationLevel.ERROR`，函数体直接返回 `this`，旧回调不会再执行，压掉弃用错误也换不回这个行为。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md] [已验证: Foundation Android 1.13.0 sources，`commonMain/androidx/compose/foundation/FocusedBounds.kt`]
 
-自定义容器可从 `Modifier.Node` 按需调用 `FocusTargetModifierNode.getFocusedRect()` 查询边界，用 `onFocusChanged` 响应焦点变化，并配合 `BringIntoViewRequester` 请求滚入可见区域。内置 `LazyColumn` 和 `Modifier.verticalScroll` 的焦点滚动不依赖旧 API。建议用键盘和无障碍操作覆盖 View/Compose 之间的焦点移动，断言目标节点可见，并检查实际滚动位置；通过条件以这些实际行为为准。[已验证: [官方发布说明 — onFocusedBoundsChanged 行为变更与迁移建议](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)；测试范围见本节后文]
+自定义容器可从 `Modifier.Node` 按需调用 `FocusTargetModifierNode.getFocusedRect()` 查询焦点矩形，用 `onFocusChanged` 响应焦点变化，并配合 `BringIntoViewRequester` 请求滚入可见区域。内置 `LazyColumn` 和 `Modifier.verticalScroll` 的焦点滚动不依赖旧 API。建议用键盘和无障碍操作覆盖 View/Compose 之间的焦点移动，断言目标节点可见，并检查实际滚动位置；通过条件以这些实际行为为准。[已验证: [官方发布说明 — onFocusedBoundsChanged 行为变更与迁移建议](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)；测试范围见本节后文]
 
 ### 互操作测试范围
 
@@ -860,11 +864,13 @@ fun legacyButtonUpdatesComposeState() {
 - 冷启动、热启动与首个可交互帧；
 - 导航目标 Composition 的创建、保留和销毁；
 - 返回栈的保存与恢复；
-- Lazy 列表、图片和动画的 P50/P90/P95/P99 帧耗时；这些数字分别表示第 50、90、95、99 百分位；
-- Baseline Profile 覆盖；Baseline Profile 是随应用发布的热点代码清单，可让这些路径提前编译；
+- Lazy 列表、图片和动画的 P50/P90/P95/P99 帧耗时。这些数字分别表示第 50、90、95、99 百分位；
+- Baseline Profile 覆盖。Baseline Profile 是随应用发布的热点代码清单，可让这些路径提前编译；
 - 经 R8 代码压缩与优化的发布构建中的内存峰值、垃圾回收和应用无响应（ANR）风险。
 
 ### 可复现的 A/B 记录
+
+我们按下表逐个维度固定条件，并记录对应指标。
 
 | 维度 | 固定条件 | 记录指标 |
 | --- | --- | --- |
@@ -880,7 +886,7 @@ fun legacyButtonUpdatesComposeState() {
 
 ## 十一、排查清单
 
-排查混合页面时，下面三张清单按方向分开用：先看 `AndroidView` 侧，再看 `ComposeView` 侧，最后核对性能记录。
+排查混合页面时，我们按方向分开用下面三张清单：先看 `AndroidView` 侧，再看 `ComposeView` 侧，最后核对性能记录。
 
 ### `AndroidView`
 
@@ -912,7 +918,7 @@ fun legacyButtonUpdatesComposeState() {
 - [ ] `factory`、数据绑定、`update`、`onReset`、`onRelease` 有低开销计数；
 - [ ] 自定义跟踪区段与 FrameTimeline 对齐；
 - [ ] 在发布构建、启用 R8、未连接 Layout Inspector 的环境采样；
-- [ ] 每条独立 Surface 都有对应的帧生产者、`BufferQueue` 和同步栅栏证据；
+- [ ] 每条独立 Surface 都有对应的帧生产者、`BufferQueue` 和同步栅栏记录；
 - [ ] Android 17 平台与 Compose 1.12.0 版本线分开记录；
 - [ ] 内核标签只用于解释对应设备的内核机制。
 
