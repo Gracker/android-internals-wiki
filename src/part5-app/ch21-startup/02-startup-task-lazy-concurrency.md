@@ -93,9 +93,9 @@ last_consolidated_at: '2026-08-24'
 
 `ApplicationStartInfo` 的准确分析见 [启动监控与度量](01-app-startup-path-monitoring.md)。
 
-### 1. 编排前先删任务
+### 1. 编排前的任务删减
 
-编排之前先删任务：本来就不必做的工作，交给哪个启动框架都便宜不了。TTID（Time to Initial Display） 是首帧首次显示所需时间，TTFD（Time to Full Display） 是应用达到开发者定义的完整可用状态所需时间。拿到初始化清单后，我们先逐项回答：
+编排之前先删任务：本来就不必做的工作，交给哪个启动框架都便宜不了。TTID（Time to Initial Display）是首帧首次显示所需时间，TTFD（Time to Full Display）是应用达到开发者定义的完整可用状态所需时间。拿到初始化清单后，我们先逐项回答：
 
 - 当前进程是否需要它？
 - 当前入口是否需要它？
@@ -104,7 +104,7 @@ last_consolidated_at: '2026-08-24'
 - 失败时能否显示降级界面？
 - 能否在功能首用、用户同意或空闲阶段再初始化？
 
-按完成时点可以把任务分成四个阶段：
+按完成时点我们可以把任务分成四个阶段：
 
 | 阶段 | 完成边界 | 典型内容 |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ last_consolidated_at: '2026-08-24'
 
 #### 2.1 节点契约
 
-先看节点。一个节点就是一个可以独立判断就绪、执行和完成的任务，它至少要声明这些字段：
+先看节点。我们把一个可以独立判断就绪、执行和完成的任务算作一个节点，它至少要声明这些字段：
 
 | 字段 | 含义 |
 | --- | --- |
@@ -186,7 +186,7 @@ sealed interface TaskResult<out T> {
 环检测有两条现成路径。一条是 DFS（深度优先搜索）：把当前递归路径中的节点标成 `GRAY`，再次遇到 `GRAY` 节点就是有环。另一条是 Kahn 拓扑排序：反复移除入度为 0、没有未完成前驱的节点，处理结束后仍有节点剩下，同样说明图中有环。无论走哪条，错误信息都应输出完整环路径，例如 `A → B → C → A`，方便配置和模块负责人定位。
 
 
-### 3. 关键路径决定理论下界
+### 3. 关键路径与理论下界
 
 #### 3.1 最长依赖链
 
@@ -207,11 +207,11 @@ Device(12 ms) → Config(10 ms) ┘
 
 当然，这只是理论模型，真机上的完成时间还要叠加这些因素：
 
-- 就绪任务先在 executor（负责排队并用工作线程执行任务的执行器） 队列里排队；
+- 就绪任务先在 executor（负责排队并用工作线程执行任务的执行器）队列里排队；
 - CPU 核心、频率、热状态和其他进程竞争；
-- 多个任务争用磁盘、Binder（Android 的进程间调用机制） 进程间调用、类加载锁或同一连接池；
+- 多个任务争用磁盘、Binder（Android 的进程间调用机制）进程间调用、类加载锁或同一连接池；
 - Main 与负责部分 UI 渲染工作的 RenderThread 被后台初始化抢占；
-- GC（垃圾回收） 和大量对象分配；
+- GC（垃圾回收）和大量对象分配；
 - 任务时长会随缓存、网络和入口变化。
 
 所以关键路径要用每次 Trace 的真实开始/结束和依赖关系重建，代码评审里估出来的耗时写死下来没有意义。P50 是样本中位数，P95 表示 95% 的样本不超过该值；典型启动和长尾启动的瓶颈不同，二者的关键路径也可能不同，我们要分开重建。
@@ -223,22 +223,22 @@ Device(12 ms) → Config(10 ms) ┘
 需要区分三种概念：
 
 1. **业务阶段**：TTID 前、TTFD 前、延后。
-2. **executor（限制线程数与排队方式的执行器） 排队优先级**：同一队列中先取哪个任务。
+2. **executor（限制线程数与排队方式的执行器）排队优先级**：同一队列中先取哪个任务。
 3. **Linux 线程 nice 值**：线程被内核调度时的 CPU 权重；数值越小，CPU 调度优先级越高。
 
 把三者压成一个 `priority` 整数，“让高优任务在后台队列靠前”和“调高线程 nice”就混成了同一个操作。所以框架 API 应该把三者分开建模。
 
 
-### 4. 失败、超时和取消属于任务协议
+### 4. 任务协议中的失败、超时和取消
 
 #### 4.1 超时之后的底层操作
 
-图跑起来之后，超时和失败就要靠任务协议兜住。我们设的 Java/Kotlin 超时，通常只让等待方停止等待，底层网络、Binder、文件 I/O 或供应商线程可能还在跑。`Future.cancel(true)` 和线程 interrupt（Java 线程的协作式中断信号） 也只是协作取消信号：任务代码要检查取消状态、响应中断或调用底层取消 API，工作才会真正停下来。
+图跑起来之后，超时和失败就要靠任务协议兜住。我们设的 Java/Kotlin 超时，通常只让等待方停止等待，底层网络、Binder、文件 I/O 或供应商线程可能还在跑。`Future.cancel(true)` 和线程 interrupt（Java 线程的协作式中断信号）也只是协作取消信号：任务代码要检查取消状态、响应中断或调用底层取消 API，工作才会真正停下来。
 
 每个可超时任务，我们要能回答：
 
 <!-- gracker-diagram: a223-06-timeout-late-result -->
-![超时结束等待不等于底层工作已经停止](../../assets/diagrams/ch21/a223-06-timeout-late-result.png)
+![超时后等待方结束等待，底层操作仍可能继续运行](../../assets/diagrams/ch21/a223-06-timeout-late-result.png)
 
 图：取消需要底层API和任务代码协作；晚到结果、重试并发与共享状态都必须受会话/代际门控。
 
@@ -252,7 +252,7 @@ Device(12 ms) → Config(10 ms) ┘
 
 #### 4.2 失败传播
 
-建议至少支持这些策略：
+我们建议至少支持这些策略：
 
 | 策略 | 行为 |
 | --- | --- |
@@ -265,7 +265,7 @@ Device(12 ms) → Config(10 ms) ┘
 
 #### 4.3 幂等与重入
 
-初始化任务可能因配置变化、进程恢复、失败重试或测试而重复执行。幂等指重复执行不会叠加新的副作用；重入指上一次调用尚未结束、再次进入时行为仍然明确。一个理想任务应该：
+初始化任务可能因配置变化、进程恢复、失败重试或测试而重复执行，所以我们要关注幂等和重入：幂等指重复执行不会叠加新的副作用；重入指上一次调用尚未结束、再次进入时行为仍然明确。一个理想任务应该：
 
 - 多次调用返回同一有效状态；
 - 部分失败后能清理临时资源；
@@ -279,7 +279,7 @@ Device(12 ms) → Config(10 ms) ┘
 
 #### 5.1 1.2.0 的执行模型
 
-[Jetpack App Startup](https://developer.android.com/topic/libraries/app-startup) 用一个 `InitializationProvider` 发现 Manifest `<meta-data>` 中声明的 `Initializer`。这里的 `<meta-data>` 是写在 Provider 下的键值配置，key 为初始化器类名，value 为 `androidx.startup`。截至 2026-10-25，[1.2.0](https://developer.android.com/jetpack/androidx/releases/startup) 仍是最新稳定版；其 `AppInitializer` 会：
+[Jetpack App Startup](https://developer.android.com/topic/libraries/app-startup) 用一个 `InitializationProvider` 发现 Manifest `<meta-data>` 中声明的 `Initializer`。这里的 `<meta-data>` 是写在 Provider 下的键值配置，key 为初始化器类名，value 为 `androidx.startup`。截至 2026-10-25，[1.2.0](https://developer.android.com/jetpack/androidx/releases/startup) 仍是最新稳定版，我们就按这一版看它的 `AppInitializer` 做了什么：
 
 1. 读取 Provider 的 metadata，找到值为 `androidx.startup` 的类名；
 2. 通过反射，按运行期类名查找并创建 `Initializer`；
@@ -321,11 +321,11 @@ App Startup 适合：
 需要惰性初始化时，从最终 Manifest 删除对应 `<meta-data>`，再在需要处调用 `AppInitializer.initializeComponent()`。删掉某个根 initializer，去掉的只是从该根触发的自动遍历：若其依赖自身仍有 metadata，或仍被其他 eager initializer 依赖，该依赖仍会提前初始化。手动初始化会同步初始化尚未完成的依赖。所以要把一个组件移出启动路径，我们得检查所有剩余入口和依赖路径。
 
 <!-- gracker-diagram: a223-08-remaining-eager-roots -->
-![移除一个入口不等于全局禁用该类及其依赖](../../assets/diagrams/ch21/a223-08-remaining-eager-roots.png)
+![移除一个入口只去掉这一条自动路径，只要另有根或直接调用，目标类及其依赖仍可能初始化](../../assets/diagrams/ch21/a223-08-remaining-eager-roots.png)
 
 图：应核对所有剩余metadata、dependencies和手动调用；只要另有路径，目标仍可能提前运行。
 
-#### 5.3 多进程边界
+#### 5.3 多进程下的行为
 
 `AppInitializer` 是进程内单例：同一进程的内存里只有一个实例，不同进程各自持有一份。`InitializationProvider` 是否运行由 Manifest 的 `android:process` 决定：
 
@@ -335,7 +335,7 @@ App Startup 适合：
 
 1.2.0 修复了 Provider 定义在子进程时的 metadata 查找问题，说明库支持显式的多进程 Provider 配置；initializer 默认并不会复制到每个进程，最终行为以合并后的 Manifest 为准。
 
-要在命名进程里跑独立的初始化图，应使用单独的 `InitializationProvider` 子类、只属于该进程的 metadata，以及唯一的 authority。authority 是系统定位 ContentProvider 的唯一名称，通常以应用 ID 为前缀，避免与其他 Provider 冲突：
+我们要在命名进程里跑独立的初始化图，就得使用单独的 `InitializationProvider` 子类、只属于该进程的 metadata，以及唯一的 authority。authority 是系统定位 ContentProvider 的唯一名称，通常以应用 ID 为前缀，避免与其他 Provider 冲突：
 
 ```kotlin
 class WorkerInitializationProvider : InitializationProvider()
@@ -357,7 +357,7 @@ class WorkerInitializationProvider : InitializationProvider()
 这会在 `:worker` 命名的私有应用进程形成独立的 `AppInitializer`、依赖遍历和结果缓存，与默认进程不共享“已初始化”状态。跨进程的完成关系要走 Binder IPC、可查询的 Provider 或持久状态去明确传递，画成一条只在内存中生效的 DAG 边是行不通的。
 
 
-#### 5.4 发现、遍历与动态特性边界
+#### 5.4 发现、遍历与动态特性模块
 
 App Startup 1.2.0 的 Manifest 发现过程先读取当前 `InitializationProvider` 的 `ProviderInfo.metaData`，只接受 value 等于 `androidx.startup` 标记的条目，再对 key 调 `Class.forName()`，按完整类名加载实现了 `Initializer` 的类；发现结束后才进入依赖初始化。
 
@@ -381,7 +381,7 @@ App Startup 会为发现过程和每个 initializer 创建 Trace section，也�
 
 #### 6.1 固定提交中的行为
 
-Alpha 的选定提交 `04fe7f2` 日期为 2018-12-14，以下结论只适用于这份固定源码。它提供：
+Alpha 的选定提交 `04fe7f2` 日期为 2018-12-14，我们下面的结论只适用于这份固定源码。它提供：
 
 - `Project.Builder.add(task).after(predecessors)` 构建任务图；
 - `Task(name, true)` 通过 Main `Handler` 执行；
@@ -436,10 +436,10 @@ manager.start();
 - 编译期聚合多模块声明，由代码生成或构建插件收集各模块任务，并在构建阶段检查图；
 - 需要基于真实 Trace 重建关键路径；
 - 远程实验只能在受控白名单内改变阶段或开关；
-- 连续多次在启动早期崩溃、形成 crash loop（应用连续多次在启动早期崩溃） 后，要进入只保留必要任务的安全图；
+- 连续多次在启动早期崩溃、形成 crash loop（应用连续多次在启动早期崩溃）后，要进入只保留必要任务的安全图；
 - 现有库的生命周期、维护或供应链风险不可接受。
 
-自研的成本包括调度状态机、可观测性、故障注入、并发测试、进程测试和长期兼容；如果需求只是统一几个同步 initializer，App Startup 更简单。
+自研的成本包括调度状态机、可观测性、故障注入、并发测试、进程测试和长期兼容；如果我们的需求只是统一几个同步 initializer，App Startup 更简单。
 
 一个最小架构应包含构图校验器和调度器。下图的 Graph Validator 负责检查依赖图，Scheduler 负责判断任务何时、在哪个执行器上运行：
 
@@ -457,7 +457,7 @@ manager.start();
 
 #### 8.1 Main 线程的执行模型
 
-Main 线程由 Looper 循环取出消息执行，不像线程池那样有多个 worker（线程池中实际取任务执行的工作线程）。Main 任务通过当前调用或 `Handler`/协程调度器排队。`post()` 只表示入队，执行时间取决于前方消息、同步屏障和 frame callback：同步屏障会暂时挡住普通同步消息，让绘制所需的异步消息先通过；frame callback 则是随屏幕刷新节奏执行的帧回调。把十个任务从 `Application.onCreate()` 改成十次 `mainHandler.post()`，可能只是把成本移动到首帧附近。
+我们先看 Main 线程：它由 Looper 循环取出消息执行，不像线程池那样有多个 worker（线程池中实际取任务执行的工作线程）。Main 任务通过当前调用或 `Handler`/协程调度器排队。`post()` 只表示入队，执行时间取决于前方消息、同步屏障和 frame callback：同步屏障会暂时挡住普通同步消息，让绘制所需的异步消息先通过；frame callback 则是随屏幕刷新节奏执行的帧回调。把十个任务从 `Application.onCreate()` 改成十次 `mainHandler.post()`，可能只是把成本移动到首帧附近。
 
 Main 线程上禁止：
 
@@ -480,25 +480,25 @@ CPU executor 应：
 - 在低、中、高设备档位用 Perfetto 检查 Main/RenderThread 处于 Runnable（已可运行但仍在等待 CPU）状态的时长；
 - 记录从提交到开始执行的排队时间，以及任务自身的运行时间。
 
-线程更多，只在有可用 CPU 时才会提高并行度；首帧期间把所有核心占满，可能让 Main 与 RenderThread 更慢。
+线程更多，只在有可用 CPU 时才会提高并行度；首帧期间我们把所有核心占满，可能让 Main 与 RenderThread 更慢。
 
 #### 8.3 I/O 任务
 
 I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会放大：
 
-- 存储队列和 page fault（缺页异常，可能涉及零页映射、匿名页分配、写时复制或文件/交换页调入）；缺页次数和磁盘读次数之间没有直接对应关系；
+- 存储队列和 page fault（缺页异常，可能涉及零页映射、匿名页分配、写时复制或文件/交换页调入），缺页次数和磁盘读次数之间也没有直接对应关系；
 - 数据库锁与连接池等待；
 - Binder 服务排队；
 - TLS 加密握手、DNS 域名解析和服务端限流；
 - 每个线程的栈内存。
 
-磁盘、数据库、Binder 和网络最好按资源设置并发上限，避免一个慢域名占满所有 worker。网络配置同样要挡在首帧硬依赖之外；使用上一份已验证缓存或本地默认值更稳妥。
+我们最好按资源给磁盘、数据库、Binder 和网络设置并发上限，避免一个慢域名占满所有 worker。网络配置同样要挡在首帧硬依赖之外；使用上一份已验证缓存或本地默认值更稳妥。
 
 #### 8.4 队列与拒绝策略
 
 [`ThreadPoolExecutor`](https://developer.android.com/reference/java/util/concurrent/ThreadPoolExecutor) 在核心线程都忙时先尝试入队。无界 `LinkedBlockingQueue` 会让线程数停在核心线程数，`maximumPoolSize` 不再发挥扩容作用，同时允许积压无限增长。
 
-有界队列便于限制资源，但拒绝策略必须符合启动语义。`CallerRunsPolicy` 会让提交任务的线程直接执行被拒任务；若调用者是 Main，后台重活就会回到 UI 线程。因此：
+有界队列便于限制资源，但我们必须让拒绝策略符合启动语义。`CallerRunsPolicy` 会让提交任务的线程直接执行被拒任务；若调用者是 Main，后台重活就会回到 UI 线程。因此：
 
 - 关键任务被拒应记录并走明确降级或失败路径；
 - 延后任务可以丢弃、合并或稍后重试；
@@ -509,13 +509,13 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 [`Process.setThreadPriority()`](https://developer.android.com/reference/android/os/Process) 可以设置当前线程的 Linux nice 值，范围通常是 -20 到 19，数值越小，CPU 调度优先级越高；它不改变 DAG 依赖，也不保证 I/O 顺序。
 
-低紧迫度 worker 可使用 `THREAD_PRIORITY_BACKGROUND`，但首帧关键 worker 是否保留默认优先级要通过 Trace 验证。盲目提升后台线程会抢占 Main 和 RenderThread。
+低紧迫度 worker 可使用 `THREAD_PRIORITY_BACKGROUND`，但首帧关键 worker 是否保留默认优先级，我们要通过 Trace 验证。盲目提升后台线程会抢占 Main 和 RenderThread。
 
 由 `java.lang.Thread` 创建的子线程不会继承创建线程的这项优先级设置；由原生代码创建的线程则可能继承，也可能不继承。不要依赖继承行为，线程工厂应显式命名线程，并让每个 worker 在自己的执行入口设置允许的优先级。
 
 ### 9. 多进程任务图
 
-#### 9.1 每个进程只构建自己的图
+#### 9.1 每个进程的任务图
 
 `Application.getProcessName()` 从 API 28 已公开，本文 Android 10+ 范围均可用。我们应先获取当前进程名并选择进程配置，再实例化任务，避免子进程加载主进程 initializer 类及其静态依赖。
 
@@ -530,7 +530,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 #### 9.2 Provider 与 App Startup
 
-检查合并后的 Manifest 中每个 Provider 的进程。某个库若把 `InitializationProvider` 显式放到子进程，该进程会有独立 App Startup 图；默认 Provider 只属于默认进程。
+我们先检查合并后的 Manifest 中每个 Provider 的进程。某个库若把 `InitializationProvider` 显式放到子进程，该进程会有独立 App Startup 图；默认 Provider 只属于默认进程。
 
 不要在 `Initializer.create()` 里加载全量模块后再用 `if (processName...)` 跳过，这时类加载和静态初始化可能已经发生。更好的方式是：
 
@@ -544,18 +544,18 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 启动不等当次网络配置：客户端使用上一轮持久化且校验通过的配置；缺失、过期或解析失败时回到内置图。
 
-远程配置建议只允许：
+我们建议远程配置只允许：
 
 - 开关一个已有且可独立禁用的任务；
 - 在预定义 phase 集合中选择；
 - 在安全范围内调整 executor 排队优先级；
 - 选择客户端内置的完整图版本。
 
-远程数据里不该出现类名、任意依赖边或可执行代码。客户端应验证配置来源与内容是否被篡改，并按 schema（字段结构定义） 校验字段名、类型、必填项和取值范围；还要检查客户端版本，设置有效期与一键回退。
+远程数据里不该出现类名、任意依赖边或可执行代码。客户端应验证配置来源与内容是否被篡改，并按 schema（字段结构定义）校验字段名、类型、必填项和取值范围；还要检查客户端版本，设置有效期与一键回退。
 
 #### 10.2 客户端验证
 
-启用配置前检查：
+启用配置前我们先检查：
 
 1. 图版本与当前应用版本兼容。
 2. 所有 task ID 来自本地白名单。
@@ -569,7 +569,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 #### 10.3 实验指标
 
-实验同时观察：
+实验期间我们同时观察：
 
 - 冷/温/热启动 TTID 与 TTFD 分布；
 - 每个任务的排队、运行、结果和关键路径；
@@ -584,7 +584,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 #### 10.4 crash loop 与回退
 
-启动图变更可能在监控 SDK 启动前崩溃。应用应通过一条不依赖动态任务图的内置路径，保存很小的启动状态：
+启动图变更可能在监控 SDK 启动前崩溃。所以我们要通过一条不依赖动态任务图的内置路径，保存很小的启动状态：
 
 - 本次图版本；
 - 进入启动与成功到达可用态的标记；
@@ -600,7 +600,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 ### 11. 可观测性：测量排队和结果
 
-每个任务至少记录：
+每个任务我们至少记录下面这些时间点和状态：
 
 | 时间/状态 | 用途 |
 | --- | --- |
@@ -620,7 +620,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 图：ready到start可能含门控；executor队列等待从submit计起，逻辑区间仍含等待，和CPU时间是两个量。
 
-验证优化时使用与 21.1 相同配置的 Macrobenchmark：
+验证优化时我们使用与 21.1 相同配置的 Macrobenchmark：
 
 1. A/B 产物只改变任务图或 executor 策略。
 2. 编译模式、入口、数据、设备和温度条件一致。
@@ -631,6 +631,8 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 `ApplicationStartInfo` 适合补充历史启动类型、原因和系统时间戳。不过完成监听也好、历史记录也好，都改变不了正在发生的这次启动；当前进程的 DAG 选择，依据是已知入口、进程和本地安全配置。
 
 ### 12. 选型结论
+
+下表按需求对比 App Startup、Alpha 固定提交和自研框架的表现。
 
 | 需求 | App Startup 1.2.0 | Alpha `04fe7f2` | 自研 |
 | --- | --- | --- | --- |
@@ -644,7 +646,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 | 动态安全配置 | 不支持 | 本地 Builder/XML | 可实现受控版本 |
 | 维护责任 | AndroidX | 团队需接管旧代码风险 | 团队完全负责 |
 
-推荐从需求出发：
+我们推荐从需求出发：
 
 - 少量必须在启动阶段立即执行的同步组件，用 App Startup，并移除不必要的自动 initializer。
 - 需要简单的后台任务 DAG，且团队愿意维护自己的源码分支，可以参考 Alpha 的图模型，同时补齐结果、异常、环检测和 executor。
@@ -687,6 +689,8 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 ### 1. 异步、延迟与懒加载的区别
 
+我们先把几个常被混用的手段放在一起对比，看每一种改变了什么、又没解决什么。
+
 | 手段 | 改变什么 | 没有解决什么 |
 | --- | --- | --- |
 | 异步执行 | 执行线程 | 任务仍可能与启动争 CPU、I/O、Binder 跨进程通信或锁 |
@@ -698,7 +702,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 “从主线程移到后台”消除的只是主线程上的直接执行时间。后台任务若占满 CPU 性能核、触发大量 page fault、争用同一数据库，或把结果同步回主线程，TTID、TTFD 或前几帧照样被拖慢。
 
 
-### 2. 先给初始化任务分级
+### 2. 初始化任务的分级
 
 #### 2.1 分级前的问题清单
 
@@ -717,6 +721,8 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 #### 2.2 四档执行时机
 
+按执行时机，我们可以把任务分成下面几档，每一档的验收重点不同。
+
 | 时机 | 适合任务 | 验收重点 |
 | --- | --- | --- |
 | TTID 前 | 首屏主题、同步路由所需的最小本地状态、首帧必需依赖 | TTID、正确性、StrictMode |
@@ -732,7 +738,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 #### 3.1 首帧提交的判定信号
 
-`setContentView()` 后调用 `view.post { ... }`，只说明 Runnable（可执行任务） 进入了主线程消息队列，第一帧是否已经提交，它证明不了。`Traversal` 是 View 系统执行测量、布局和绘制的一帧任务；同步屏障会暂时拦住普通同步消息，让显示相关的异步消息先运行。队列中已有的消息、屏障和 Traversal 调度都会影响这个 Runnable 的执行位置。
+`setContentView()` 后调用 `view.post { ... }`，我们只看到 Runnable（可执行任务）进入了主线程消息队列；第一帧是否已经提交，这个信号证明不了。`Traversal` 是 View 系统执行测量、布局和绘制的一帧任务；同步屏障会暂时拦住普通同步消息，让显示相关的异步消息先运行。队列中已有的消息、屏障和 Traversal 调度都会影响这个 Runnable 的执行位置。
 
 适用版本从 API 29 开始。硬件渲染窗口可以用 `ViewTreeObserver.registerFrameCommitCallback()` 观察当前渲染内容是否已提交到 swap chain——等待显示的一组图形缓冲区。下面的回调只负责打开调度门，让后续任务可以开始，初始化本身不在回调里执行：
 
@@ -749,20 +755,20 @@ root.viewTreeObserver.registerFrameCommitCallback {
 
 #### 3.2 首帧后队列的限流
 
-首帧后队列至少要控制：
+首帧后队列我们至少要控制这几方面：
 
 - 同时运行的 CPU 任务数；
-- I/O 任务是否访问同一文件、数据库或 mmap（文件到内存的映射） 区域；
+- I/O 任务是否访问同一文件、数据库或 mmap（文件到内存的映射）区域；
 - 主线程回调是否分散到多个帧；
 - Activity 退出后，页面级任务是否取消；
 - 进程级任务是否只触发一次；
-- 前台出现 jank（可感知的卡顿帧）、thermal（设备发热或降频） 或低电量信号时，能否暂停非必要预热。
+- 前台出现 jank（可感知的卡顿帧）、thermal（设备发热或降频）或低电量信号时，能否暂停非必要预热。
 
 任务应声明资源类型和 deadline。调度器再根据设备与运行状态安排执行；项目自定的 `maxCostMs` 只是成本估计，不是系统保证的空闲预算。
 
 #### 3.3 首帧后任务的 TTFD 约束
 
-从 TTID 前移走的任务可能延长 TTFD。首帧后任务应区分：
+从 TTID 前移走的任务可能延长 TTFD，所以首帧后任务还要再区分：
 
 - TTFD 必需：主要内容和主要交互依赖；
 - 入口预热：只降低未来第一次点击成本；
@@ -774,14 +780,14 @@ root.viewTreeObserver.registerFrameCommitCallback {
 
 #### 4.1 统一入口的加载状态
 
-首次使用的判断别散落成多处 `if (!initialized) init()`，统一入口要能表达这些状态：
+首次使用的判断不要散落成多处 `if (!initialized) init()`，我们把它们收进一个统一入口，让它能表达这些状态：
 
 - `NotLoaded`：尚未加载；
 - `Loading`：正在加载；
 - `Ready`：结果可用；
 - `Failed`：加载失败，并保留失败原因。
 
-下面的示例用互斥保证同一时刻只有一个 loader（执行初始化的函数） 运行，并把成功结果共享给同一进程内的后续调用者；显式重试或取消后的再次调用，仍可能重新执行 loader：
+下面的示例用互斥保证同一时刻只有一个 loader（执行初始化的函数）运行，并把成功结果共享给同一进程内的后续调用者；显式重试或取消后的再次调用，仍可能重新执行 loader：
 
 ```kotlin
 sealed interface LoadState {
@@ -837,7 +843,7 @@ class FeatureGate<T : Any>(
 }
 ```
 
-loader 要自行选择 `Dispatchers.IO`、受控 CPU dispatcher（协程的执行线程配置） 或主线程，统一入口别替它猜线程。超时值应来自功能允许的最长等待时间和设备实验，不宜写成全项目共用常量。
+loader 要自行选择 `Dispatchers.IO`、受控 CPU dispatcher（协程的执行线程配置）或主线程，统一入口别替它猜线程。超时值应来自功能允许的最长等待时间和设备实验，不宜写成全项目共用常量。
 
 <!-- gracker-diagram: a223-17-feature-gate-state -->
 ![FeatureGate 共享成功，普通失败与取消走不同路径](../../assets/diagrams/ch21/a223-17-feature-gate-state.png)
@@ -869,7 +875,7 @@ loader 不得递归调用同一个 gate（Mutex 不可重入）；资源要在�
 - `false`：本次调用后移除；
 - `true`：以后进入 idle 状态时仍可调用。
 
-下面这些事，它一个都回答不了：
+下面这些事，我们从它这里一个都得不到答案：
 
 - CPU 利用率低；
 - RenderThread 或 GPU 空闲；
@@ -881,7 +887,7 @@ loader 不得递归调用同一个 gate（Mutex 不可重入）；资源要在�
 
 Android 17 的 [`CombinedDeliMessageQueue/MessageQueue.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/CombinedDeliMessageQueue/MessageQueue.java)同时包含 legacy 与 DeliQueue 分支。DeliQueue 是 Android 17 新的并发消息队列实现。`USE_NEW_MESSAGEQUEUE` 由 `@EnabledAfter(targetSdkVersion = BAKLAVA)` 标注，因此面向 Android 17、`targetSdkVersion >= 37` 的应用默认进入 DeliQueue；对于 debuggable 构建，可通过开发者选项或 `adb am compat` 临时切换这项兼容变更，用于兼容性排查。官方说明见 [Android 17 MessageQueue 行为变更](https://developer.android.com/about/versions/17/changes/messagequeue)。
 
-两条路径的 IdleHandler 外部语义保持一致：
+两条路径的 IdleHandler 外部语义保持一致，我们放在一起看：
 
 | 路径 | idle 判断 | handler 集合 |
 | --- | --- | --- |
@@ -893,7 +899,7 @@ Android 17 的 [`CombinedDeliMessageQueue/MessageQueue.java`](https://android.go
 不要用反射读取 `MessageQueue` 私有字段。DeliQueue 为兼容二进制仍保留 `mMessages`，但该字段固定为 `null`，旧式队列探测会失效。Android 17 官方指南当前要求相关测试环境至少升级到 Espresso 3.7.0 或 Robolectric 4.17，并把 Robolectric 的 `LEGACY` Looper 模式迁到 `PAUSED`。
 
 
-#### 5.3 作为一次性信号使用
+#### 5.3 IdleHandler 作为一次性信号
 
 下面的 IdleHandler 只通知调度器“主队列曾进入 idle”，不在主线程执行预热：
 
@@ -907,7 +913,7 @@ Looper.getMainLooper().queue.addIdleHandler {
 调度器收到信号后仍要检查首帧状态、页面可见性、任务 deadline 和资源冲突。返回 `false` 避免每次 idle 都重复触发。
 
 
-这些写法应禁止：
+下面这些写法我们要禁掉：
 
 - 在 `queueIdle()` 读取数据库或文件；
 - 在回调中解析大 JSON、创建大量对象或加载 native 库；
@@ -921,7 +927,7 @@ Looper.getMainLooper().queue.addIdleHandler {
 
 App Startup 默认通过库提供的 `InitializationProvider` 发现并运行 initializer，也就是实现 `Initializer` 接口的组件初始化器。发现依据来自 Manifest 的 `<meta-data>`。若组件不需要在进程启动时运行，必须先从合并后的 Manifest 移除对应声明；合并后的 Manifest 是 App 与各依赖清单合成后的最终结果。
 
-下面从 Provider 中移除一个 initializer 的 `<meta-data>`：
+下面我们从 Provider 中移除一个 initializer 的 `<meta-data>`：
 
 ```xml
 <provider
@@ -953,7 +959,7 @@ val analytics = AppInitializer.getInstance(context)
 
 #### 7.1 交付状态机
 
-Play Feature Delivery 的 on-demand module（按需下载的动态功能模块） 不会保证随 base module 一起安装；base module 是首次安装时始终存在的基础模块。`startInstall()` 成功只会返回安装 session（本次安装会话） ID，表示请求已被平台接受；模块是否已经装上，从返回值看不出来。应用需要监听 session 状态，并处理：
+Play Feature Delivery 的 on-demand module（按需下载的动态功能模块）不会保证随 base module 一起安装；base module 是首次安装时始终存在的基础模块。`startInstall()` 成功只会返回安装 session（本次安装会话） ID，表示请求已被平台接受；模块是否已经装上，从返回值看不出来。应用需要监听 session 状态，我们要处理好：
 
 - 等待与下载；
 - 需要用户确认；
@@ -965,7 +971,7 @@ Play Feature Delivery 的 on-demand module（按需下载的动态功能模块�
 访问代码和资源前要再次检查 `installedModules`。为让基础 `Context` 和动态模块中的 Activity 访问新安装的代码与资源，应按官方接入方式启用 SplitCompat；已有的 `Context` 或 Activity 还可能需要刷新或重建。
 
 <!-- gracker-diagram: a223-20-on-demand-install -->
-![收到 session ID 不代表模块已安装和可访问](../../assets/diagrams/ch21/a223-20-on-demand-install.png)
+![收到 session ID 只表示请求被平台接受，模块安装与可访问要另外确认](../../assets/diagrams/ch21/a223-20-on-demand-install.png)
 
 图：deferredInstall是不可跟踪进度的尽力请求，立即要用的功能需显式加载态和失败恢复。
 
@@ -983,17 +989,17 @@ Play Feature Delivery 的 on-demand module（按需下载的动态功能模块�
 3. 已安装则转发到内部组件；
 4. 未安装则启动下载或返回可恢复错误。
 
-通知、shortcut（桌面快捷方式） 和系统 UI 立即需要的资源也应留在 base。新模块的 Manifest 条目不会立即被平台采用，系统组件在一段时间内也可能访问不到新资源。
+我们也要把通知、shortcut（桌面快捷方式）和系统 UI 立即需要的资源留在 base。新模块的 Manifest 条目不会立即被平台采用，系统组件在一段时间内也可能访问不到新资源。
 
 #### 7.3 `.so` 加载失败的处理
 
-`.so` 是 Android 使用的 native 共享库文件。“`System.loadLibrary()` 失败后从自定义压缩包解压，再 `System.load()`”会让应用自行处理 ABI（CPU 架构对应的二进制接口） 选择、依赖顺序、更新原子性、文件权限、完整性、存储空间和并发加载。这里的更新原子性指切换版本时要么完整成功、要么完整失败，半套文件是不允许出现的。
+`.so` 是 Android 使用的 native 共享库文件。“`System.loadLibrary()` 失败后从自定义压缩包解压，再 `System.load()`”会让应用自行处理 ABI（CPU 架构对应的二进制接口）选择、依赖顺序、更新原子性、文件权限、完整性、存储空间和并发加载。这里的更新原子性指切换版本时要么完整成功、要么完整失败，半套文件是不允许出现的。
 
-低频 native 能力优先随 on-demand feature module 交付，并按官方说明处理 SplitCompat 和 native loader（负责装载 `.so` 的组件）。当前 Play Feature Delivery 文档建议用 ReLinker 加载可选模块中的 native 库；如果使用 `System.loadLibrary()`，还要显式处理模块内依赖库的加载顺序。若业务不经 Google Play 分发，要为对应渠道设计受支持的交付方案，别假设 Play 路径适用于所有安装来源。
+低频 native 能力我们优先随 on-demand feature module 交付，并按官方说明处理 SplitCompat 和 native loader（负责装载 `.so` 的组件）。当前 Play Feature Delivery 文档建议用 ReLinker 加载可选模块中的 native 库；如果使用 `System.loadLibrary()`，还要显式处理模块内依赖库的加载顺序。若业务不经 Google Play 分发，要为对应渠道设计受支持的交付方案，别假设 Play 路径适用于所有安装来源。
 
 ### 8. 何时使用 WorkManager
 
-进程内的首帧后预热适合 application scope 和受控 executor。WorkManager 是面向可靠持久任务的 Jetpack 调度器，任务可以跨 App 重启和设备重启重新调度。以下情况更适合使用它：
+进程内的首帧后预热适合 application scope 和受控 executor。WorkManager 是面向可靠持久任务的 Jetpack 调度器，任务可以跨 App 重启和设备重启重新调度。以下情况我们更适合使用它：
 
 - 用户离开前台后仍应继续；
 - 进程被杀或设备重启后需要重调度；
@@ -1006,7 +1012,7 @@ WorkManager 的调度时机做不到精确的“首帧后 500 ms”。马上要�
 
 ### 9. 任务契约与兜底
 
-延迟任务至少声明这些字段：
+延迟任务我们至少要声明这些字段：
 
 ```yaml
 task_id: preload_secondary_route
@@ -1022,6 +1028,8 @@ idempotency_key: account_and_app_version
 这些字段用于回答任务何时触发、由谁持有、与谁争资源、失败后怎样继续。schema 可以按项目实现，字段含义应保持稳定，并写入 trace 或日志。
 
 #### 9.1 主要风险
+
+我们把前面各节提到的风险汇总成一张表，连同常见原因和处理方式：
 
 | 风险 | 常见原因 | 处理 |
 | --- | --- | --- |
@@ -1054,7 +1062,7 @@ idempotency_key: account_and_app_version
 
 #### 10.2 Trace 与线上指标
 
-每项任务记录：
+每项任务我们都记录：
 
 - `task_id`、trigger 和 scope；
 - 排队、开始、结束时间；
@@ -1063,7 +1071,7 @@ idempotency_key: account_and_app_version
 - 首次使用是否等待；
 - 策略版本和 App 版本。
 
-Perfetto 用时间线确认主线程、CPU、I/O、Binder 与帧的关系；Android Vitals 汇总线上设备的启动耗时分布；业务指标记录首次入口成功率。验收时要同时查看三组结果，避免一处变快却把成本移到另一处。
+Perfetto 用时间线确认主线程、CPU、I/O、Binder 与帧的关系。Android Vitals 汇总线上设备的启动耗时分布，业务指标记录首次入口成功率。验收时我们要同时查看这三组结果，避免一处变快却把成本移到另一处。
 
 ### 诊断与验证清单
 
@@ -1087,11 +1095,11 @@ Perfetto 用时间线确认主线程、CPU、I/O、Binder 与帧的关系；Andr
 
 启动优化经常把“移到后台线程”和“缩短启动”写成同一件事。任务离开主线程后，仍要竞争 CPU、存储、Binder、内存带宽（单位时间内存可传输的数据量）和锁；主线程若在等它的结果，排队时间照样进入启动关键路径。
 
-我们给出的每个调度结论，都要能回答四个问题：任务契约是什么——它是否必须完成、能否丢弃或重试；用哪个执行器；允许多少任务同时运行；调用方在哪里等待。结论还要有队列指标与 Perfetto 系统 trace 支撑。
+我们给出的每个调度结论，都要能回答四个问题：任务契约是什么——它是否必须完成、能否丢弃或重试，用哪个执行器，允许多少任务同时运行，调用方在哪里等待。结论还要有队列指标与 Perfetto 系统 trace 支撑。
 
 线程、锁与协程的基础机制分别见 [§1.1 线程模型](../../part1-fundamentals/ch01-architecture/01-android-architecture-process-threading.md) 和 [§8.4 协程性能](../../part2-performance/ch08-responsiveness/04-coroutine-performance.md)。以下只讨论启动场景中的任务编排和资源竞争。
 
-### 1. 并发优化先看启动关键路径
+### 1. 并发优化与启动关键路径
 
 我们做并发优化，起点仍是启动任务图：节点代表工作，单向边代表依赖。完整启动指标从系统启动请求开始；应用内部 DAG 只能覆盖其中可观测的任务段。沿任务依赖走到首帧或 fully drawn 的最长路径，是这张任务图对相应指标的关键路径——首帧对应 TTID，fully drawn 表示应用声明主要内容已经可用，对应 TTFD。
 
@@ -1122,7 +1130,7 @@ Perfetto 用时间线确认主线程、CPU、I/O、Binder 与帧的关系；Andr
 
 #### 2.1 `execute()` 的三段决策
 
-`ThreadPoolExecutor` 是 JDK 提供的通用线程池执行器，Android 17 用的是 libcore 里的 OpenJDK 实现。核心线程数、最大线程数、任务队列和拒绝策略共同决定它何时建线程、何时排队。下面的伪代码呈现 `execute()` 的决策顺序，省略了运行状态重检和并发控制细节。
+`ThreadPoolExecutor` 是 JDK 提供的通用线程池执行器，Android 17 用的是 libcore 里的 OpenJDK 实现。核心线程数、最大线程数、任务队列和拒绝策略共同决定它何时建线程、何时排队。我们用下面的伪代码呈现 `execute()` 的决策顺序，省略了运行状态重检和并发控制细节。
 
 ```text
 if workerCount < corePoolSize:
@@ -1142,7 +1150,9 @@ else:
 
 图：决策图省略并发重试与状态重检；无界队列通常不会走到非核心扩容，调大maximum无效。
 
-#### 2.2 队列是延迟和过载策略
+#### 2.2 队列类型与过载行为
+
+几种常见队列的行为、适用范围和风险如下表。
 
 | 队列 | 行为 | 适用边界 | 主要风险 |
 |---|---|---|---|
@@ -1151,9 +1161,9 @@ else:
 | `SynchronousQueue` | 不保存任务，提交者必须把任务直接交给空闲或新线程 | 极短突发、线程上限和拒绝语义清楚 | 阻塞任务容易迅速打满线程上限 |
 | 优先级队列 | 由业务优先级选择任务 | 任务可稳定排序且能处理饥饿 | 默认通常无界；“饥饿”指低优先级旧任务长期等不到执行 |
 
-队列容量要有依据，“64 看起来够用”算不上依据。压测里记录到达速率、服务时间和允许排队时长，再按突发流量预留余量。Little 定律 `L = λW` 描述稳定系统中“平均在途任务数 = 平均到达速率 × 平均停留时间”：`L` 是正在排队或执行的平均任务数，`λ` 是每秒到达任务数，`W` 是任务从进入系统到离开的平均秒数。它替代不了突发测试，也给启动阶段生成不出一个通用常量。
+队列容量要有依据，“64 看起来够用”算不上依据。我们在压测里记录到达速率、服务时间和允许排队时长，再按突发流量预留余量。Little 定律 `L = λW` 描述稳定系统中“平均在途任务数 = 平均到达速率 × 平均停留时间”：`L` 是正在排队或执行的平均任务数，`λ` 是每秒到达任务数，`W` 是任务从进入系统到离开的平均秒数。它替代不了突发测试，也给启动阶段生成不出一个通用常量。
 
-#### 2.3 拒绝策略属于正确性设计
+#### 2.3 饱和时的拒绝策略
 
 执行器饱和时，拒绝策略决定数据会不会丢、调用线程会不会被阻塞、错误是否会被发现：
 
@@ -1162,14 +1172,14 @@ else:
 - `DiscardPolicy` 和 `DiscardOldestPolicy` 只适合允许丢弃、合并或由新状态覆盖旧状态的任务，还要记录丢弃原因。
 - 自定义策略必须定义关闭期间与过载期间的差异，避免把 executor 已关闭误判成瞬时拥塞。
 
-拒绝次数的报警阈值别统一设成“大于零就报”。主动丢弃的遥测事件和必须执行的配置加载，对拒绝的容忍度完全不同，监控规则要绑定任务契约。
+拒绝次数的报警阈值别统一设成“大于零就报”。主动丢弃的遥测事件和必须执行的配置加载，对拒绝的容忍度完全不同，所以我们的监控规则要绑定任务契约。
 
 
 #### 2.4 同池等待与线程饥饿
 
 有一个容易漏掉的故障：池里的每个工作线程都往同一个有界池提交子任务，然后同步等待子任务；所有 worker 被父任务占住，子任务只能在队列里干等，系统就可能永久停住。
 
-修复方向包括取消同步等待、用结构化并发让父任务挂起、把依赖关系交给调度器，或为有明确隔离需求的资源单开执行器。结构化并发要求父任务管理子任务的生命周期、取消和异常。单纯扩大池只是把故障往后推，循环等待关系本身还在。
+我们的修复方向包括取消同步等待、用结构化并发让父任务挂起、把依赖关系交给调度器，或为有明确隔离需求的资源单开执行器。结构化并发要求父任务管理子任务的生命周期、取消和异常。单纯扩大池只是把故障往后推，循环等待关系本身还在。
 
 <!-- gracker-diagram: a223-25-same-pool-starvation -->
 ![同池父任务占满线程后等待子任务，会形成线程饥饿](../../assets/diagrams/ch21/a223-25-same-pool-starvation.png)
@@ -1182,7 +1192,7 @@ else:
 
 `Runtime.getRuntime().availableProcessors()` 只能给出当前运行时可见的处理器数量。大小核的性能差异、当前 cpuset（调度器允许该任务使用的 CPU 集合）、前后台状态、系统负载、温度限制和其他进程竞争，都不在这个数字里。
 
-CPU 密集池可以从“接近可用处理器数量”的候选区间开始做实验；核数只是这个实验的起点，直接固化成所有设备的答案就行不通。启动阶段还要给主线程、RenderThread、Binder 和 GC 留出运行机会。比较可靠的流程是：
+我们可以让 CPU 密集池从“接近可用处理器数量”的候选区间开始做实验；核数只是这个实验的起点，直接固化成所有设备的答案就行不通。启动阶段还要给主线程、RenderThread、Binder 和 GC 留出运行机会。比较可靠的流程是：
 
 1. 用低端、中端和高端代表设备固定 release APK（启用正式优化的非调试安装包）、数据集与启动模式；
 2. 分别测试几个小范围并行度；
@@ -1195,13 +1205,13 @@ CPU 密集池可以从“接近可用处理器数量”的候选区间开始做�
 
 阻塞线程在等待磁盘、socket、Binder 或锁时不占用 CPU，但仍占据一个 Java/内核线程、栈地址空间和调度数据结构。阻塞池因此可以比 CPU 计算池容纳更多并发任务，上限则受连接池、数据库并发、文件系统、服务端配额和进程内存约束。
 
-底层 API 若已提供异步回调，就别再包一层阻塞 executor。多出来的线程只是在等原 API 的结果，取消、超时和 trace 关联反而更复杂。OkHttp、Room、图片加载库这些组件通常自带执行器，接入前先盘点它们的线程和并发配置。
+底层 API 若已提供异步回调，就别再包一层阻塞 executor。多出来的线程只是在等原 API 的结果，取消、超时和 trace 关联反而更复杂。OkHttp、Room、图片加载库这些组件通常自带执行器，接入前我们先盘点它们的线程和并发配置。
 
 #### 3.3 隔离用于控制干扰
 
 计算与阻塞任务对并行度和过载的需求不同，可以分开调度。但“每类任务一个线程池”会制造大量长期存活线程，CPU、存储和内存带宽也并不会因此变成私有资源。
 
-看到下面这些信号，再引入独立执行器：
+看到下面这些信号，我们再引入独立执行器：
 
 - 某类长阻塞任务反复让低延迟任务排队；
 - 某个串行资源要求严格顺序，例如单文件写入；
@@ -1221,7 +1231,7 @@ Android 的 `android.os.Process` 常量使用 Linux nice 值，数值越小，�
 - `THREAD_PRIORITY_FOREGROUND = -2`；
 - display、video、audio 等负值常量服务于特定系统场景，普通应用别借它们抢占 UI 或媒体线程。
 
-这里要区分 Java 优先级与 Android nice：固定 libcore `Thread` 构造器继承父线程缓存的 Java `priority`，再据此生成新线程的 niceness；它不会直接继承父线程经 `Process.setThreadPriority()` 改过的 nice。原生创建线程的继承另受平台路径影响，调度组也应按实际策略核对。因此 worker 仍应在自己的入口设置允许的 Android nice，两套数值和继承语义要分开用。下面的 `ThreadFactory` 给受管理的 worker 统一命名并设置优先级。
+这里要区分 Java 优先级与 Android nice：固定 libcore `Thread` 构造器继承父线程缓存的 Java `priority`，再据此生成新线程的 niceness；它不会直接继承父线程经 `Process.setThreadPriority()` 改过的 nice。原生创建线程的继承另受平台路径影响，调度组也应按实际策略核对。因此 worker 仍应在自己的入口设置允许的 Android nice，两套数值和继承语义要分开用。我们用下面的 `ThreadFactory` 给受管理的 worker 统一命名并设置优先级。
 
 
 ```kotlin
@@ -1254,38 +1264,38 @@ class AndroidThreadFactory(
 
 在 `android17-6.18-2026-06_r6` 中，普通线程进入 fair 调度类，即 Linux 为普通任务提供的公平调度路径。`fair.c` 使用 EEVDF（Earliest Eligible Virtual Deadline First）：先筛选应该获得运行时间的任务，再从中选择虚拟截止时间最早的任务。nice 能改变调度权重，但给不出“某线程在指定毫秒内获得 CPU”这样的承诺。
 
-Android 还用 cgroup（control group，内核资源分组） 和 task profile（系统预设的一组线程资源策略） 管理进程、线程所属的调度组。CPU 选择受 cpuset、uclamp（给任务利用率估计设置上下界）、CPU 容量、当前负载、能耗模型和热限制影响，设备厂商还可以调整配置。应用层的一个 nice 数值覆盖不了这些条件。
+Android 还用 cgroup（control group，内核资源分组）和 task profile（系统预设的一组线程资源策略）管理进程、线程所属的调度组。CPU 选择受 cpuset、uclamp（给任务利用率估计设置上下界）、CPU 容量、当前负载、能耗模型和热限制影响，设备厂商还可以调整配置。应用层的一个 nice 数值覆盖不了这些条件。
 
-所以优先级表达的是“这类工作相对更能等待”，表达不了必须完成的时间点。首帧依赖还是要缩短工作量、取消非必需依赖，并在代表设备上检查尾延迟。
+所以优先级表达的是“这类工作相对更能等待”，表达不了必须完成的时间点。首帧依赖我们还是要缩短工作量、取消非必需依赖，并在代表设备上检查尾延迟。
 
 #### 4.3 业务线程与 CPU 亲和性
 
-通过 JNI（Java 与 native C/C++ 代码的调用接口） 调 `sched_setaffinity()` 把工作线程固定到所谓大核，会绕过调度器对负载、能耗、温度和前后台状态的动态判断；不同 SoC（片上系统）的 CPU 拓扑与在线状态也不一致。应用退到后台后仍保留不合适的亲和性，可能限制系统迁移与能耗优化。实际可运行集合还受在线 CPU 与 cpuset 约束；请求集合与允许集合没有交集时，`sched_setaffinity()` 可返回 `EINVAL`，“调用成功后必然留下一个无核可用的线程”这种描述并不成立。实验代码也必须检查返回值与实际 mask。
+通过 JNI（Java 与 native C/C++ 代码的调用接口）调 `sched_setaffinity()` 把工作线程固定到所谓大核，会绕过调度器对负载、能耗、温度和前后台状态的动态判断；不同 SoC（片上系统）的 CPU 拓扑与在线状态也不一致。应用退到后台后仍保留不合适的亲和性，可能限制系统迁移与能耗优化。实际可运行集合还受在线 CPU 与 cpuset 约束；请求集合与允许集合没有交集时，`sched_setaffinity()` 可返回 `EINVAL`，“调用成功后必然留下一个无核可用的线程”这种描述并不成立。实验代码也必须检查返回值与实际 mask。
 
-CPU 亲和性可以用于实验室归因，比如判断某段计算是否受核容量影响；生产应用把硬绑核当通用启动优化就不合适了。trace 若显示关键线程长期在不合适的 CPU 上等待，应同时检查任务优先级、进程状态、Runnable 竞争、设备温度与厂商调度配置。
+CPU 亲和性可以用于实验室归因，比如判断某段计算是否受核容量影响；生产应用把硬绑核当通用启动优化就不合适了。我们看 trace 时若发现关键线程长期在不合适的 CPU 上等待，要同时检查任务优先级、进程状态、Runnable 竞争、设备温度与厂商调度配置。
 
 
 ### 5. 线程的内存与生命周期成本
 
 #### 5.1 ART 的线程栈模型
 
-ART（Android Runtime） 在创建 Java 线程时不采用“每线程固定 1 MB”的模型，它还要准备 native stack，也就是运行 C/C++、JNI 和部分运行时代码所需的调用栈。`art/runtime/thread.cc` 在 `Thread::CreateNativeThread()` 中调用 `FixStackSize()`，这段源码会：
+ART（Android Runtime）在创建 Java 线程时不采用“每线程固定 1 MB”的模型，它还要准备 native stack，也就是运行 C/C++、JNI 和部分运行时代码所需的调用栈。`art/runtime/thread.cc` 在 `Thread::CreateNativeThread()` 中调用 `FixStackSize()`，这段源码会：
 
 1. 在调用者传入零时使用运行时默认栈大小；
 2. 无条件增加 1 MB，源码注释说明这是为了兼容依赖旧 Dalvik/bionic 较大 native stack 的应用；
 3. 加入栈溢出保护区与运行时保留区；
 4. 满足 `PTHREAD_STACK_MIN`，并向系统页大小取整。
 
-所以，`new Thread(..., stackSize)` 的参数推不出线程最终的栈映射大小。栈地址空间的保留量、已提交页和 RSS（当前常驻物理内存）要分开看：虚拟地址区间再大，也未必有同样大小的物理内存常驻下来。
+所以，`new Thread(..., stackSize)` 的参数推不出线程最终的栈映射大小。我们要把栈地址空间的保留量、已提交页和 RSS（当前常驻物理内存）分开看：虚拟地址区间再大，也未必有同样大小的物理内存常驻下来。
 
 
-也别想通过 PLT hook（拦截动态链接函数调用） 统一改写 `pthread_attr_setstacksize()`。Java、JNI、解释器和 sanitizer（内存、线程等错误检测插桩） 构建的栈需求各不相同，过小的栈会把偶发深调用变成难复现的崩溃。线程数量过多时，先减少无所有者线程、重复线程池和空闲 worker，再评估少数明确的 native 线程要不要调整。
+也别想通过 PLT hook（拦截动态链接函数调用）统一改写 `pthread_attr_setstacksize()`。Java、JNI、解释器和 sanitizer（内存、线程等错误检测插桩）构建的栈需求各不相同，过小的栈会把偶发深调用变成难复现的崩溃。线程数量过多时，先减少无所有者线程、重复线程池和空闲 worker，再评估少数明确的 native 线程要不要调整。
 
-#### 5.2 所有者负责关闭和取消
+#### 5.2 执行器的所有者与关闭时机
 
-每个自建执行器都要有所有者、创建时机和关闭时机。常驻进程级执行器可以交给 application scope 管理；页面级任务应随 `ViewModel` 或 Lifecycle 取消；测试和动态功能卸载还要显式 `shutdown()`，避免 ClassLoader、Activity 或大对象被任务闭包长期引用——闭包就是任务代码连同它捕获的变量形成的对象。
+每个自建执行器都要有所有者、创建时机和关闭时机。常驻进程级执行器可以交给 application scope 管理，页面级任务应随 `ViewModel` 或 Lifecycle 取消。测试和动态功能卸载还要显式 `shutdown()`，避免 ClassLoader、Activity 或大对象被任务闭包长期引用——闭包就是任务代码连同它捕获的变量形成的对象。
 
-线程“泄漏”常见的表现包括：
+我们看到线程“泄漏”时，常见的表现包括：
 
 - 周期任务使用固定频率调度，页面销毁后仍继续提交；
 - executor 没有关闭，核心线程长期等待队列；
@@ -1299,7 +1309,7 @@ ART（Android Runtime） 在创建 Java 线程时不采用“每线程固定 1 M
 
 #### 6.1 `Dispatchers.Default` 与 `Dispatchers.IO`
 
-协程仍然运行在线程调度器上。本文按 kotlinx.coroutines 1.11.0 的公开契约讨论。在 JVM/Android 目标上，`Dispatchers.Default` 面向 CPU 计算，`Dispatchers.IO` 面向阻塞 I/O。协程挂起会保存当前执行位置，并释放当时承载它的实际工作线程；普通阻塞调用仍会占住 worker。
+协程仍然运行在线程调度器上。我们按 kotlinx.coroutines 1.11.0 的公开契约讨论。在 JVM/Android 目标上，`Dispatchers.Default` 面向 CPU 计算，`Dispatchers.IO` 面向阻塞 I/O。协程挂起会保存当前执行位置，并释放当时承载它的实际工作线程；普通阻塞调用仍会占住 worker。
 
 `Dispatchers.IO` 的默认阻塞并行度是 64 与处理器数量两者中的较大值，也可以由 `kotlinx.coroutines.io.parallelism` 调整。这个值限制的是同时执行的阻塞任务数，既不是进程中严格存活的线程总数，也不是应用应该追求的线程数。`IO` 与 `Default` 共享线程和调度资源，从 `Default` 切到 `IO` 时，实现还可能在同一个 worker 上继续执行。
 
@@ -1318,7 +1328,7 @@ ART（Android Runtime） 在创建 Java 线程时不采用“每线程固定 1 M
 
 #### 6.3 用结构化并发表达依赖
 
-下面的通用函数用于并行读取两个互不依赖的启动输入。父协程取消时，两个子任务都会收到取消；函数返回前也不会留下脱离所有者的工作。
+我们用下面的通用函数并行读取两个互不依赖的启动输入。父协程取消时，两个子任务都会收到取消；函数返回前也不会留下脱离所有者的工作。
 
 ```kotlin
 import kotlinx.coroutines.CoroutineDispatcher
@@ -1345,13 +1355,13 @@ suspend fun <A, B> loadStartupInputs(
 
 `GlobalScope` 不适合启动任务：它创建的协程不隶属于任何调用页面或启动会话，测试、错误传播和取消都难以交回所有者。应用级工作应注入明确的 `CoroutineScope`，页面工作使用 `viewModelScope` 或合适的 Lifecycle scope。
 
-### 7. App Startup 和 WorkManager 解决不同问题
+### 7. App Startup 与 WorkManager 的分工
 
 #### 7.1 App Startup 负责发现和依赖顺序
 
 App Startup 1.2.0 只负责发现和依赖顺序：它按 `dependencies()` 先初始化依赖，`AppInitializer` 同步调用 `create()`，不会自动并行依赖图，也不会自动把工作移出主线程。
 
-合并多个 provider 能减少组件发现成本，但 initializer 里的阻塞工作未必因此离开了启动关键路径。非首帧必需组件应移除自动初始化元数据，在明确的业务时机手动初始化；首帧必需组件则要让 `create()` 保持短小，后续可异步的部分交给有所有者的调度器。Provider 约束详见 [21.3 ContentProvider 与多进程启动治理](03-contentprovider-multiprocess-startup.md)。
+合并多个 provider 能减少组件发现成本，但 initializer 里的阻塞工作未必因此离开了启动关键路径。非首帧必需组件我们应移除自动初始化元数据，在明确的业务时机手动初始化；首帧必需组件则要让 `create()` 保持短小，后续可异步的部分交给有所有者的调度器。Provider 约束详见 [21.3 ContentProvider 与多进程启动治理](03-contentprovider-multiprocess-startup.md)。
 
 #### 7.2 WorkManager 用于需要持久执行的工作
 
@@ -1362,13 +1372,13 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 2.12.0 固定源码在两项配置都未提供时，把普通 Worker executor 设为 `Dispatchers.Default.limitedParallelism(max(1, min(availableProcessors() - 1, 4))).asExecutor()`，内部 task executor 默认也来自 Default；这些是共享调度器视图，不是各自独占线程池。它们仍不同于默认直接使用 Default 的 CoroutineWorker。
 
 
-若只是想把 WorkManager 自身移出启动路径，可以移除默认 initializer，让 `Application` 实现 `Configuration.Provider`，首次需要时再调 `WorkManager.getInstance(Context)`。这个动作只挪动了 WorkManager 的初始化时机，已入队的持久任务还是持久任务，不会变成应用进程内的即时启动任务。
+若只是想把 WorkManager 自身移出启动路径，我们可以移除默认 initializer，让 `Application` 实现 `Configuration.Provider`，首次需要时再调 `WorkManager.getInstance(Context)`。这个动作只挪动了 WorkManager 的初始化时机，已入队的持久任务还是持久任务，不会变成应用进程内的即时启动任务。
 
-### 8. 线程治理从“谁创建、谁负责”开始
+### 8. 线程治理：谁创建、谁负责
 
-#### 8.1 建立执行资源清单
+#### 8.1 执行资源清单
 
-线程治理表至少记录这些字段：
+线程治理表我们至少记录这些字段：
 
 | 字段 | 用途 |
 |---|---|
@@ -1380,13 +1390,13 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 | priority | Android nice 值及依据 |
 | observability | 可观测信息：线程名前缀、trace 名、指标标签 |
 
-盘点时应覆盖直接 `Thread`、`Executors`、`HandlerThread`、Rx scheduler、自建 coroutine dispatcher、JNI `pthread_create`，以及 SDK 内部执行器。线程名要稳定、低基数并带上 owner，例如 `image-decode-2`——低基数指名称模板有限，用户 ID、URL 这类高变化值别进线程名。这样 Perfetto、ANR trace（无响应时保存的线程栈） 和 tombstone（native 崩溃诊断文件） 才能对应到组件。
+盘点时应覆盖直接 `Thread`、`Executors`、`HandlerThread`、Rx scheduler、自建 coroutine dispatcher、JNI `pthread_create`，以及 SDK 内部执行器。线程名要稳定、低基数并带上 owner，例如 `image-decode-2`——低基数指名称模板有限，用户 ID、URL 这类高变化值别进线程名。这样 Perfetto、ANR trace（无响应时保存的线程栈）和 tombstone（native 崩溃诊断文件）才能对应到组件。
 
-字节码插桩可以在构建时改写已编译代码，用来发现匿名线程、补命名或记录创建堆栈。但不要把所有 `Executors.new*` 调用静默重定向到一个全局池：原池的顺序、拒绝、ThreadLocal（每个线程独立保存的变量） 和关闭语义可能都不同，强行替换会引入饥饿或死锁。
+字节码插桩可以在构建时改写已编译代码，用来发现匿名线程、补命名或记录创建堆栈。但不要把所有 `Executors.new*` 调用静默重定向到一个全局池：原池的顺序、拒绝、ThreadLocal（每个线程独立保存的变量）和关闭语义可能都不同，强行替换会引入饥饿或死锁。
 
 #### 8.2 指标覆盖排队、执行和取消
 
-线程池至少观测：
+线程池我们至少观测：
 
 - 提交量、完成量、取消量和拒绝量；
 - 队列长度，以及任务排队时间的分位数；
@@ -1394,9 +1404,9 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 - `activeCount`、`poolSize`、`largestPoolSize` 和完成任务数；
 - 新建线程次数、线程退出次数与存活时长；
 - 任务异常类型，以及 executor shutdown 后的提交；
-- 启动窗口内 worker 的 Running、Runnable、Sleeping（等待定时器或事件） 和 blocked 分布。
+- 启动窗口内 worker 的 Running、Runnable、Sleeping（等待定时器或事件）和 blocked 分布。
 
-固定的“线程数大于 200”或“队列超过 80%”跨应用复用不了。阈值应来自进程基线、设备档位、任务 SLO（Service Level Objective，可接受的延迟或成功率目标） 和队列语义；一次版本变化若同时推高线程数、RSS（Resident Set Size，当前常驻物理内存）、Runnable 时间与 TTID 尾延迟，才算形成较强的回归依据。
+固定的“线程数大于 200”或“队列超过 80%”跨应用复用不了。阈值应来自进程基线、设备档位、任务 SLO（Service Level Objective，可接受的延迟或成功率目标）和队列语义；一次版本变化若同时推高线程数、RSS（Resident Set Size，当前常驻物理内存）、Runnable 时间与 TTID 尾延迟，才算形成较强的回归依据。
 
 ### 9. 用 Perfetto 区分排队和 CPU 竞争
 
@@ -1406,7 +1416,7 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 2. 查看主线程是 Running（正在 CPU 上执行）、Runnable、Sleeping 还是阻塞在锁/Binder 上；
 3. 找到启动 worker，区分“线程池队列里还没有对应 slice（带起止时间的 trace 片段）”和“线程已经 Runnable 但没获得 CPU”；
 4. 对齐 RenderThread、Binder、GC、磁盘与 CPU frequency（处理器当时的运行频率），判断后台任务有没有挤压首帧；
-5. 用低基数业务 trace 标记任务提交、开始和结束，计算 queue wait（排队时间）、run time（执行时间） 与 end-to-end（从提交到完成的总时间）；
+5. 用低基数业务 trace 标记任务提交、开始和结束，计算 queue wait（排队时间）、run time（执行时间）与 end-to-end（从提交到完成的总时间）；
 6. 在相同 APK、设备状态和数据集下改变一个并行度参数，比较多轮分布。
 
 线程总 CPU 时间下降，启动未必更快——任务可能只是等得更久了。CPU 利用率升高同样说明不了优化成功：TTID 尾延迟、功耗或首帧掉帧一旦变差，这些新增并发就没有服务到当前目标。
@@ -1414,13 +1424,13 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 
 线上持续采样要控制成本。任务计数、直方图（把数值按区间汇总的分布统计）和低频线程数量比周期性抓取所有 Java 栈更适合常驻；完整栈、Perfetto 和 `/proc` 明细留给诊断构建、触发式采样或用户授权的问题复现。
 
-### 10. Android 17 的两个版本边界
+### 10. Android 17 的两处版本差异
 
 #### 10.1 `AsyncTask` 的遗留迁移
 
 `AsyncTask` 自 API 30 起废弃。源码中的默认 executor 仍是 `SERIAL_EXECUTOR`；显式 `THREAD_POOL_EXECUTOR` 使用 `corePoolSize = 1`、`maximumPoolSize = 20`、`SynchronousQueue`，拒绝后再交给 5 线程、无界队列的 backup executor（兜底执行器）。`doInBackground()` 入口还会把当前线程设成 `THREAD_PRIORITY_BACKGROUND`。
 
-这些数字属于 framework 遗留实现，别当成应用线程池的模板。维护旧代码时应确认 `execute()` 与 `executeOnExecutor()` 的顺序差异，随后迁到有生命周期和取消语义的协程，或任务契约明确的 executor 上。
+这些数字属于 framework 遗留实现，别当成应用线程池的模板。维护旧代码时我们应确认 `execute()` 与 `executeOnExecutor()` 的顺序差异，随后迁到有生命周期和取消语义的协程，或任务契约明确的 executor 上。
 
 #### 10.2 虚拟线程在 Android 17 的状态
 
@@ -1428,7 +1438,7 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 
 截至 2026-11-23，Android 公共参考文档仍没有列出 `ofVirtual()` 与 `startVirtualThread()`；`Thread.isVirtual()` 自 API 36 公开，文档仍写明 Android 尚未实现虚拟线程并返回 `false`。源码、flag 和公开契约没有对齐出一条可供普通应用依赖的一致路径，所以应用不要把虚拟线程用于生产启动路径，也别通过反射绕过 SDK 公开接口去探测内部实现。
 
-即使后续版本提供了稳定的虚拟线程，它们降低的也只是大量阻塞任务占用平台线程的成本，CPU 密集任务的可用算力并不会因此提高。资源并发、超时、取消和启动关键路径仍要单独设计。
+即使后续版本提供了稳定的虚拟线程，它们降低的也只是大量阻塞任务占用平台线程的成本，CPU 密集任务的可用算力并不会因此提高。资源并发、超时、取消和启动关键路径我们仍要单独设计。
 
 
 ### 诊断与验证清单
@@ -1445,7 +1455,7 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 - 是否理解 `Dispatchers.IO` 与 `Default` 共享资源，且 `IO.limitedParallelism` view 具有弹性？
 - 是否用 `Semaphore` 或 `Mutex` 表达资源约束，而非把 `limitedParallelism(1)` 当作通用锁？
 - 是否让 App Startup initializer 保持同步路径短小，并只把持久任务交给 WorkManager？
-- 是否把 `AsyncTask` 和 flag 控制的虚拟线程视为版本边界，而非新代码模板？
+- 是否把 `AsyncTask` 和 flag 控制的虚拟线程视为受版本限制的实现，而非新代码模板？
 - 是否用 release-like 构建和 Perfetto 验证并发变化对 TTID/TTFD 尾延迟、帧和功耗的影响？
 
 ## 小结
