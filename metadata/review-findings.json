@@ -20068,6 +20068,21 @@
       "summary": "15.10 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=6，全文 9），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-14T23:42:23.351001+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/04-power-hal-schedutil-power-stats.md",
+      "created_at": "2026-12-15T04:41:02.874346+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261215-043007-cn-rewrite-3575c680b35da708",
+      "details": "第五轮 cn-rewrite（20261215-043007-cn-rewrite-3575c680b35da708）后的结构下限。最差 H2「Power Hint、schedutil 与 SoC 控制环」score 1.5 = 2×neg 0.16 + jargon 0.16 + regloss 1；另一 H2「Power Stats 能量实体、驻留与归因」score 1.0 = regloss 1。全文 neg/jargon 各只剩 1 处，均在冻结的 ⚠️ 提示块里：L385「> ⚠️ API 边界校勘：Hint Session 从 API 31 提供，不代表示例中的所有计时方法也都能在 API 31～34 使用。[来源：SystemClock API]」（cn-rewrite 规则禁止改提示块与 [来源] 标注）。regloss 位置（本轮改写后行号，行数与改前一致）：FMQ L198 两次——「FMQ（Fast Message Queue，快速消息队列）Session Channel」与「FMQ（Fast Message Queue）基于共享内存」，第二次是第一次的子集；HIDL 三处——L222「HIDL（旧版 HAL 接口）」、L601「HIDL（旧版 HAL 接口定义）」、L708「HIDL（HAL Interface Definition Language） 1.0」。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以本车道一条都删不了、也合并不了；neg/banned/long_paras 已到 0 或冻结，唯一改善杠杆是「我们」+1。rank --top 80：改前改后都在第 18 行（1.5），第 20 行阈值 1.5，第 25 行 1.4；因此本章每次 3 天 cooldown 后都会再被选中。建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理，在非 cn-rewrite 提交里：FMQ 保留 L198 第一次的完整括注，第二次改为裸术语；HIDL 统一为 L222 一处完整解释（如「HIDL（HAL Interface Definition Language，旧版 HAL 接口）」），L601/L708 改为裸术语；⚠️ 提示块里的「不代表…也都能」可按正文 L383「该公开方法从 API 35 才提供」改成正面的 API 级别说明，「API 边界校勘」可改为「API 级别说明」。之后最差 H2 可降到 0.0，本章退出 rank 列表。",
+      "id": "finding-1a69e486c535",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "19.4 FMQ/HIDL 同术语不同解释的重复括注 + 冻结 ⚠️ 提示块构成 rank 结构下限（最差 H2 1.5 = FMQ regloss 1 + 提示块内「不代表」「边界」各 1），停在 rank 第 18 行（第 20 行阈值 1.5），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需人工或 rework 合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-15T04:41:02.874346+08:00"
     }
   ],
   "schema_version": 1

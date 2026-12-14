@@ -9553,6 +9553,109 @@
       "status": "skipped-existing-link",
       "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
     },
+    "source/juejin-android/2026-12-15-76047574-10万人都在用的 top10 skill.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.5200005,
+      "sha256": "93d02db121d6ad4e6da8e598eff38b8c7bc235ae20d0f20d04196728f4b5c901",
+      "size": 18133,
+      "status": "skipped-low-score"
+    },
+    "source/juejin-android/2026-12-15-76744618-千万别误用Android Skills.md": {
+      "chapter": "待分类",
+      "entry_id": "19d207f8ba05bb0b",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.5211675,
+      "score": 9,
+      "sha256": "2037f4ae8454abc95b4940b9f0b816165d7a5eaa8e7b6ca35be0748a9e9c459c",
+      "size": 11731,
+      "status": "appended",
+      "title": "千万别误用Android Skills解析谷歌最新发布的Android Skills，真正理解谷歌全新智能体系统背后的反"
+    },
+    "source/juejin-android/2026-12-15-76800243-曾经安卓开发人手一个的 EventBus.md": {
+      "chapter": "待分类",
+      "entry_id": "f0e0d24a5c6c9491",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.5192223,
+      "score": 9,
+      "sha256": "a27decd55ba27c9b0eeefd69b579409d763126343ab69d9bc222acbc7d146461",
+      "size": 9372,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？EventBus 的崛起，是因为它解决了当年安卓组件通信"
+    },
+    "source/juejin-android/2026-12-15-76826281-AI时代下，Android的边界正在消失.md": {
+      "chapter": "待分类",
+      "entry_id": "9387e923afd44116",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.5221303,
+      "score": 16,
+      "sha256": "8e1b639e47980b213571d21e178954fedbd29eda2b657f5c47fd9884523aa653",
+      "size": 20506,
+      "status": "appended",
+      "title": "AI时代下，Android的边界正在消失写在前面 好久没发文章了，难得有空闲时间，那就坐下来好好和各位小伙伴聊聊天，聊聊"
+    },
+    "source/juejin-android/2026-12-15-76940645-Android 以后可能不会再有横竖屏适.md": {
+      "chapter": "待分类",
+      "entry_id": "2239721ec1f56ce4",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.51605,
+      "score": 15,
+      "sha256": "a0e8dc396c39da6695d8094ec8ec6eb2a8648ade61242a3666ed22e7d7c4726d",
+      "size": 15505,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了各位 Android 爱好者们，大家好。 多年来，几乎所有的 Android"
+    },
+    "source/juejin-android/2026-12-15-76948663-我开源了一个 Android-iOS 加.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "910eb88bab223eda",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.5171037,
+      "score": 7,
+      "sha256": "8fe14f9c24d79fec6a6519aeebd84953525d2555ba9ecfbf76b9f97f442840e1",
+      "size": 5051,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-15-76979102-把 Android App 打包成系统应.md": {
+      "chapter": "ch08-responsiveness",
+      "entry_id": "98c4468e141af059",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.517654,
+      "score": 11,
+      "sha256": "7a611c64d2dc9f27835a35ed054bfed1c4cffbd57e794b3aefe0d01876a814fa",
+      "size": 5411,
+      "status": "appended",
+      "title": "把 Android App 打包成系统应用（System App）一句话结论 只有被平台私钥签名的 APK，放到 /sy"
+    },
+    "source/juejin-android/2026-12-15-77005929-不想开会员，我写了一个记账 App.md": {
+      "chapter": "待分类",
+      "entry_id": "bffe4cf120b0d401",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.5229445,
+      "score": 7,
+      "sha256": "45b4c9a87372800ec14f1f14436d8c2a4ded77a2c9cd0a739b0ad0fd1d12a2a6",
+      "size": 11691,
+      "status": "appended",
+      "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
+    },
+    "source/juejin-android/2026-12-15-77086493-同一个 App，五种手机五种死法：202.md": {
+      "chapter": "待分类",
+      "entry_id": "b4dac34617518ec1",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797279245.5150557,
+      "score": 22,
+      "sha256": "606fce63480d7674d7f05134fbf75b61ebc70fda117c180d97666299d9d5f0fb",
+      "size": 52265,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -11635,6 +11738,178 @@
       "size": 754,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-15-A-Brief-History-of-Modern-AI-Systems.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275388.4758186,
+      "sha256": "bdd5a96716dfd6f640fe717ab9e28aa1ef2f430f2534f292c67a276e76a4f1b4",
+      "size": 1070,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-A-Language-For-Nobody.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275409.6111887,
+      "sha256": "0310f6e38eafacf4195ea2f22139400742bcc41d9b7976f10662a81d922c968b",
+      "size": 9656,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-AI-cyberattacks-will-be-good-for-software-engine.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275407.8224907,
+      "sha256": "020b7488e0950bfeb69cec12941c8a6acb1d533616d8d4d45fd40a9a0b0725d2",
+      "size": 10496,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Absorbing-Friction-For-Others.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275398.439325,
+      "sha256": "3bfe00f05103ee7b5abc73a823fe069db0fef614c9079a665e80aa3bd11b8dc0",
+      "size": 1850,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Asymptotic-of-Asymptotic-Coefficients.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275375.384065,
+      "sha256": "88077dbec135da441d9d7990b2285af6110976c64a9c4b931cb69dcea96fc7c7",
+      "size": 1483,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Book-Review-81-Jokes-for-the-ZX-81-by-Rob-Manuel.md": {
+      "chapter": "ch16-aosp",
+      "entry_id": "2e4f43bcd110f4a0",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275442.035637,
+      "score": 11,
+      "sha256": "b133537186c2d3bdd355ce9e0db8e0615bec16704f29c845c01511980b01758c",
+      "size": 6628,
+      "status": "appended",
+      "title": "Book Review: 81 Jokes for the ZX"
+    },
+    "source/rss-snapshot/2026-12-15-Book-Review-The-Wizard-of-the-Kremlin-by-Giulian.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275384.6844802,
+      "sha256": "a4786b3f48348c9d484875500c1a8f00f1079120850d18624606d9bd6b2030f6",
+      "size": 6356,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Bound-a-function-bound-its-series-coefficients.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275390.2844791,
+      "sha256": "d083a4b0ddee4e7c2ca232b38bdd7ff8a40006795f8ab54b8ddff9c078792116",
+      "size": 1041,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Bullying-works.md": {
+      "chapter": "待分类",
+      "entry_id": "2ef7a86b7108ecc5",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275403.1915555,
+      "score": 12,
+      "sha256": "59024151ff6d5decccec3c273776e874a35e5321d83e0006798439f165a517c6",
+      "size": 5359,
+      "status": "appended",
+      "title": "Bullying works"
+    },
+    "source/rss-snapshot/2026-12-15-Copilot-Money.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275414.7615824,
+      "sha256": "bbd44314e03510ef763fcd57378393fa568a2adacec4e9a43698ae45926c8827",
+      "size": 1024,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Debugging-Routers.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275451.3727658,
+      "sha256": "260509bfb84276d958482f4ef35377f527027cc1242f17e06867b1a378d92476",
+      "size": 2570,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-ERH-and-abc.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275418.346189,
+      "sha256": "54dc65fa48dac92725101165f2d7e044285ac0237cd69d1fc30dda30f8723398",
+      "size": 1223,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Feed-readers-have-colossal-screaming-design-issu.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275392.0870228,
+      "sha256": "f8f179fa8a708625d0ce86e2426f56941809ade261f1a0b001630f2c26f152a3",
+      "size": 37706,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-GPT-6-3-Astra-is-a-beast-at-video-creation-and-3.md": {
+      "chapter": "待分类",
+      "entry_id": "e646f0307685c89a",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275395.910228,
+      "score": 10,
+      "sha256": "36b4239e1e2b84f324733d505c86136c4760fdec41e7433eaa8fd803b9173773",
+      "size": 15645,
+      "status": "appended",
+      "title": "GPT-6.3 Astra is a beast at video creation and 3D modeling"
+    },
+    "source/rss-snapshot/2026-12-15-I-Already-Had-OpenSSH.md": {
+      "chapter": "待分类",
+      "entry_id": "c581742fb097401c",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275386.2198534,
+      "score": 13,
+      "sha256": "57bd8c2f45d4f7cc2a09e38d2d9540e0774ad42f527d8b2084e4b1af1540aa9e",
+      "size": 19542,
+      "status": "appended",
+      "title": "I Already Had OpenSSH"
+    },
+    "source/rss-snapshot/2026-12-15-Original-2007-iPhone-OS-1-0-Emulated-on-the-Web.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275429.5016649,
+      "sha256": "b5061c5a1652ac4f7fd083146c195b0f82630408dc827d7f9113a6365cd93720",
+      "size": 1355,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Pluralistic-Daddy-Daughter-podcast-2026-edition-.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275373.560876,
+      "sha256": "57eb6df2007e28c85e879acc6ac2d88160fc6d0bc48bc428dff0ad375418b274",
+      "size": 25485,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Pluralistic-The-Darth-Vader-MBA-enshittified-Win.md": {
+      "chapter": "待分类",
+      "entry_id": "a059d38ed520eb4b",
+      "last_appended": "2026-12-15T05:25:07.557181+08:00",
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275424.7298076,
+      "score": 7,
+      "sha256": "2553775b5a7e5ebc9ec92e766f86794d62bfd28e16d109d158c5d74d9422772d",
+      "size": 24993,
+      "status": "appended",
+      "title": "Pluralistic: The Darth Vader MBA enshittified Windows Solitaire (12 Dec 2026) – Pluralistic: Daily links from Cory Docto"
+    },
+    "source/rss-snapshot/2026-12-15-RSS-to-LinkedIn.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275400.3438752,
+      "sha256": "85c9a71bd50de39a22cf85635e951d3695a2c2f5c1cb3458fe2173ca4fed8475",
+      "size": 6903,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Reading-List-12-12-26.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275436.2223282,
+      "sha256": "094340485e05c9455275a414926e4b2f503ffc477e57c46c3f19753ddebe990a",
+      "size": 7724,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-15-Rust-needs-to-decentralize.md": {
+      "last_seen": "2026-12-15T05:25:07.557181+08:00",
+      "mtime": 1797275449.3447309,
+      "sha256": "abaf2ff78b545be8033fa6dda9c6feec3fc49978b11f074590307aa5a5ab2b59",
+      "size": 20687,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -13442,24 +13717,24 @@
     }
   },
   "last_report": {
-    "appended": 0,
-    "considered": 3,
-    "cutoff": "2026-12-13T05:20:07.759782+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-14.md",
+    "appended": 13,
+    "considered": 39,
+    "cutoff": "2026-12-14T05:20:07.337148+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-15.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2742,
+    "scanned": 2782,
     "skipped": {
-      "existing_link": 3,
-      "low_score": 0,
-      "max_files": 0,
+      "existing_link": 0,
+      "low_score": 17,
+      "max_files": 9,
       "old_unseen": 1441,
-      "path": 35,
-      "unchanged": 1263
+      "path": 36,
+      "unchanged": 1266
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-14T05:25:07.337148+08:00",
+  "last_run_at": "2026-12-15T05:25:07.557181+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
