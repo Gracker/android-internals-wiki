@@ -327,7 +327,7 @@ Unity Profiler 中常用的 marker 包括：
 - `PlayerLoop`：播放器主循环；
 - `Gfx.ProcessCommands`：render thread 处理图形命令；
 - `Gfx.WaitForCommands`：render thread 等 main thread 产生新命令；
-- `Gfx.PresentFrame`：渲染线程上的 present/GPU/VSync 相关等待；`Gfx.WaitForPresentOnGfxThread` 则在主线程，表示主线程等渲染线程完成相应 present 等待。名字里虽然带 GfxThread，这个 marker 所在的线程是主线程；旧版名称与具体嵌套以对应 Unity 版本为准；
+- `Gfx.PresentFrame`：渲染线程上的 present/GPU/VSync 相关等待；`Gfx.WaitForPresentOnGfxThread` 则在主线程，表示主线程等渲染线程完成相应 present 等待。名字里虽然带 GfxThread，这个 marker 所在的线程是主线程。旧版名称与具体嵌套以对应 Unity 版本为准；
 - Job worker 上的任务与 idle 区间。
 
 这些名称属于 Unity Profiler 的 marker，Perfetto 默认并不保证显示它们；Perfetto 通常能看到的是进程、Linux 线程、调度状态、futex、binder、图形和 GPU/SurfaceFlinger 信息。所以要把 Unity 内部阶段与系统帧准确对应，我们应同时采集 Unity Profiler，或在关键阶段写入 `ATrace` / Perfetto TrackEvent，并携带统一 frame id。
@@ -367,7 +367,7 @@ Unreal 常见 Game Thread、Rendering Thread、可选 RHI Thread 与 Task Graph 
 
 入口确认后，再来看常听到的“游戏普遍使用 SurfaceView + BLAST”。这句话描述的是一种常见承载结构：现代 Android 的独立 `SurfaceView` 生产链，通常由 BLASTBufferQueue 配合 SurfaceControl transaction 协调 buffer 与几何更新。引擎多数只是经由这套链路提交画面；至于引擎会不会直接调用 BLAST、拿到的是哪种封装，要按引擎版本和设备核对，平台并没有把它写成对所有引擎的 API 保证。
 
-### Android 17 的 SurfaceView 路径
+### SurfaceView 路径
 
 打开 `android-17.0.0_r1` 的 `SurfaceView.java`，我们看到它直接持有 `BLASTBufferQueue`、`mBlastSurfaceControl` 和 `SurfaceControl.Transaction`；Surface 的创建与 resize、destination frame（目标显示区域）、crop、z-order 和窗口同步，都由这套 SurfaceControl/BLAST 路径处理。游戏像素本身仍由引擎生成。
 
@@ -392,7 +392,7 @@ present 方向则把链路接回 BufferQueue：`vkQueuePresentKHR()` 或 `Swappy
 即使游戏 Layer 被 HWC 判为 `DEVICE`，游戏场景本身也已经由 GLES/Vulkan 在 GPU 中渲染完成；`DEVICE` 省掉的只是显示合成阶段 RenderEngine 对该 Layer 的再采样，游戏自身的 GPU 渲染成本仍然存在。
 
 
-显示尾链可以沿下面几组调用核对：
+显示尾链这段，我们沿下面几组调用核对：
 
 
 1. 常规路径先由 `Output::writeCompositionState()` / `OutputLayer::writeStateToHWC()` 写入 Layer buffer、acquire fence、几何和请求类型；C++ Layer 入口为 `HWC2::Layer::setBuffer()`，Composer3 命令入口为 `AidlComposer::setLayerBuffer()`。
@@ -425,7 +425,7 @@ GameActivity 的 `onNativeWindowDestroyed` 契约要求：回调返回前，其�
 
 ## Frame pacing：稳定间隔与低延迟要一起看
 
-先看一个典型场景：游戏在 60 Hz 屏幕上只能产出约 40 FPS，提交节奏又未经控制。于是某些帧只显示一个刷新周期，另一些帧显示两个刷新周期，形成明显的 16.7 ms / 33.3 ms 交替；即使平均 FPS 接近目标，present-to-present（相邻两次显示提交之间）的间隔仍不均匀，玩家的顿挫感就来自这里。
+我们先看一个典型场景：游戏在 60 Hz 屏幕上只能产出约 40 FPS，提交节奏又未经控制。于是某些帧只显示一个刷新周期，另一些帧显示两个刷新周期，形成明显的 16.7 ms / 33.3 ms 交替；即使平均 FPS 接近目标，present-to-present（相邻两次显示提交之间）的间隔仍不均匀，玩家的顿挫感就来自这里。
 
 <!-- gracker-diagram: ch13-12-23-40fps-60hz-cadence -->
 ![40 FPS 与 60 Hz 的不均匀保持周期](../../assets/diagrams/ch13/ch13-12-23-40fps-60hz-cadence.png)
@@ -437,7 +437,7 @@ GameActivity 的 `onNativeWindowDestroyed` 契约要求：回调返回前，其�
 游戏持续以最快速度 present，display pipeline 里的 buffer 会逐渐占满，这种状态称为 queue-stuffing。队列没有空位之后，render thread 会在 acquire、swap 或 present 附近阻塞，看起来像系统在自动限速。输入则可能早在前面的逻辑帧中就完成了采样，玩家看到结果之前，还要先等队列里的旧帧走完，输入延迟随之增加。
 
 
-swap 调用阻塞时，GPU 慢只是候选原因之一，下面这些因素同样常见：
+swap 调用阻塞时，GPU 慢只是候选原因之一。我们排查时，下面这些因素同样常见：
 
 <!-- gracker-diagram: ed13-12-wait-object-and-critical-path -->
 ![相同的等待外观，需要检查不同前驱对象](../../assets/diagrams/ch13/ed13-12-wait-object-and-critical-path.png)
@@ -477,7 +477,7 @@ Pipeline mode 允许 CPU 和 GPU 跨 VSync 并行，通常能稳住吞吐，代�
 
 游戏可以直接用 Choreographer 对齐显示节拍，只是回调偏移会随设备变化，长帧之下也可能继续 queue-stuffing；Swappy 在 Choreographer 之外，还结合 presentation timestamp 与 fence 一起控制提交。
 
-想看到 `preWait`、`postWait`、`preSwapBuffers` 这些库内阶段，需要通过 Swappy tracer 回调写入 ATrace/TrackEvent，因为 Perfetto 默认不保证存在名为 `Swappy` 的 track。未加自定义埋点的系统 trace，则更适合观察 present 调用点、FrameTimeline、BufferQueue、GPU 和 SurfaceFlinger。
+我们想看到 `preWait`、`postWait`、`preSwapBuffers` 这些库内阶段，需要通过 Swappy tracer 回调写入 ATrace/TrackEvent，因为 Perfetto 默认不保证存在名为 `Swappy` 的 track。未加自定义埋点的系统 trace，则更适合观察 present 调用点、FrameTimeline、BufferQueue、GPU 和 SurfaceFlinger。
 
 <!-- gracker-diagram: ch13-12-28-swappy-tracer -->
 ![Swappy 内部阶段需要埋点](../../assets/diagrams/ch13/ch13-12-28-swappy-tracer.png)
@@ -522,17 +522,17 @@ API 37 新增的 `Surface.setProducerThrottlingEnabled(boolean)` 默认开启：
 `Surface::setBufferCount(N)` 在 N>0 时先查询 `NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS`，再把参数转换成 `setMaxDequeuedBufferCount(N - minUndequeued)`；N=0 是把 max-dequeued 恢复为 1 的分支。`BufferQueueProducer::setMaxDequeuedBufferCount()` 会检查当前已 dequeued 的 buffer 数、最小 slot 数和总上限，不满足就返回 `BAD_VALUE`。所以在 resize、折叠/分屏切换或 Surface 重建期间，如果旧 image 仍被 producer / GPU / HWC 使用，直接反复改队列深度，可能只是在制造新的拒绝路径和额外重建工作。[来源: DeepResearch/2026-07-17-game-engine-resolution-memory-allocation.md; 已验证: android-17.0.0_r1 `frameworks/native/libs/gui/Surface.cpp`:2601-2624, `frameworks/native/libs/gui/BufferQueueProducer.cpp`:183-271]
 
 
-分辨率调整先区分内部 render scale 与输出 Surface/swapchain 尺寸。只改变离屏渲染区域时，native window 与 swapchain image count 都可以维持原状；Unity 6.0 的公开动态分辨率实现甚至继续保留完整尺寸 render target、只使用其中一部分，降低 render scale 也就未必伴随显存释放。实际呈现尺寸或 image count 需要改变时，再交给引擎处理旧资源依赖，按 WSI/EGL 协议调整或按需重建目标。[来源：Unity 动态分辨率](https://docs.unity3d.com/6000.0/Documentation/Manual/DynamicResolution-introduction.html)、[Android Vulkan WSI](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/vulkan/libvulkan/swapchain.cpp)。
+分辨率调整我们先区分内部 render scale 与输出 Surface/swapchain 尺寸。只改变离屏渲染区域时，native window 与 swapchain image count 都可以维持原状；Unity 6.0 的公开动态分辨率实现甚至继续保留完整尺寸 render target、只使用其中一部分，降低 render scale 也就未必伴随显存释放。实际呈现尺寸或 image count 需要改变时，再交给引擎处理旧资源依赖，按 WSI/EGL 协议调整或按需重建目标。[来源：Unity 动态分辨率](https://docs.unity3d.com/6000.0/Documentation/Manual/DynamicResolution-introduction.html)、[Android Vulkan WSI](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/vulkan/libvulkan/swapchain.cpp)。
 
 以 1080p RGBA8 为例，单张 color buffer 的裸像素是 1920×1080×4 = 8,294,400 bytes（约 7.91 MiB）；真实分配还含 gralloc 对齐、metadata、depth/MSAA attachment 和实现开销，并需按真实 allocation 去重。所以要不要减少一张 image，须同时用 allocator 统计、queue/事务、fence 和显示节奏验证，单凭像素尺寸推不出内存收益。[来源：Surface 数量协商](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/Surface.cpp)、[WSI image count](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/vulkan/libvulkan/swapchain.cpp)。
 
 
 ### slot 上限与实际 image 数量
 
-`BufferQueueDefs::NUM_BUFFER_SLOTS` 的默认值 64 与初始 `mMaxBufferCount` 描述的是默认 slot 配置，已分配 image 数要另行确认。固定 r1 另有一条受控扩展路径：Consumer 在连接前启用 `allowUnlimitedSlots()`，Producer 再执行 `extendSlotCount()`；64 在这里只是默认配置，离所有队列的绝对上限还有距离。普通游戏则还要遵守自己的 WSI capabilities；实际在途数量与可 dequeue 数、consumer 保留数、present mode、引擎 frame 上限和设备实现有关。
+`BufferQueueDefs::NUM_BUFFER_SLOTS` 的默认值 64 与初始 `mMaxBufferCount` 描述的是默认 slot 配置，已分配 image 数我们要另行确认。固定 r1 另有一条受控扩展路径：Consumer 在连接前启用 `allowUnlimitedSlots()`，Producer 再执行 `extendSlotCount()`；64 在这里只是默认配置，离所有队列的绝对上限还有距离。普通游戏则还要遵守自己的 WSI capabilities；实际在途数量与可 dequeue 数、consumer 保留数、present mode、引擎 frame 上限和设备实现有关。
 
 <!-- gracker-diagram: ed13-12-queue-constraints-and-slot-extension -->
-![数量接口改变约束，slot 配置不等于已分配图像](../../assets/diagrams/ch13/ed13-12-queue-constraints-and-slot-extension.png)
+![数量接口改变约束，slot 配置与已分配图像是两回事](../../assets/diagrams/ch13/ed13-12-queue-constraints-and-slot-extension.png)
 
 图：内部Surface::setBufferCount N>0查询minundequeued，转N-min；N0恢复maxdequeued1不是通式。Producer校验当前已dequeued、最小slots与总上限，可能BADVALUE，不是直接分配N张。默认slot64/初始max是配置非所有队列硬上限或实际图数；Consumer连接前allowUnlimitedSlots授权，Producer extendSlotCount受控扩展。普通游戏仍按VkSurfaceCapabilities/EGL/引擎协商imagecount，resize/减少image需处理旧访问依赖，不直接用隐藏setter改活动队列。
 
@@ -553,7 +553,7 @@ Swappy、Frame Rate、ADPF、Game Mode 和 Game State 这几个名字经常一�
 
 ### ADPF Performance Hint Session
 
-`PerformanceHintManager` 从 API 31 开始提供 Hint Session，思路是用周期性的工作时长反馈，帮助系统安排 CPU 资源。使用时要满足以下契约：
+`PerformanceHintManager` 从 API 31 开始提供 Hint Session，思路是用周期性的工作时长反馈，帮助系统安排 CPU 资源。我们使用时要满足以下契约：
 
 
 - session 关联同一进程中一组长期存在、工作相关的线程；
@@ -564,14 +564,16 @@ Swappy、Frame Rate、ADPF、Game Mode 和 Game State 这几个名字经常一�
 - API 35 可用 `WorkDuration` 报告 CPU/GPU 分量，并可用 `setPreferPowerEfficiency()` 表示这些线程可偏向能效调度；
 - session 不受支持时，`createHintSession()` 可以返回 `null`。
 
-这类 hint 影响的是系统的线程放置和 CPU 频率决策，至于是否用到大核、固定频率或某个 GPU 档位，决定权在系统和 thermal 策略。target、线程集合或 actual duration 要认真填：填错了，系统收到的负载反馈就会失真。Session 的 Java 方法会修改内部状态，调用方应负责线程安全；`WorkDuration` 的 start 与 total 必须大于 0，CPU/GPU 分量各自非负且要避免同时为 0，时间域按 `uptimeNanos()` 契约。两个分量允许重叠，total wall time 与二者之和是两个口径。
+这类 hint 影响的是系统的线程放置和 CPU 频率决策，至于是否用到大核、固定频率或某个 GPU 档位，决定权在系统和 thermal 策略。target、线程集合或 actual duration 要认真填：填错了，系统收到的负载反馈就会失真。
+
+Session 的 Java 方法会修改内部状态，调用方应负责线程安全；`WorkDuration` 的 start 与 total 必须大于 0，CPU/GPU 分量各自非负且要避免同时为 0，时间域按 `uptimeNanos()` 契约。两个分量允许重叠，所以 total wall time 与二者之和是两个不同的量，要分开看。
 
 <!-- gracker-diagram: ed13-12-hint-session-and-work-duration -->
 ![周期工作先按契约量测，再反馈给关联线程的 Hint Session](../../assets/diagrams/ch13/ed13-12-hint-session-and-work-duration.png)
 
 图：API31 HintSession关联同进程长期相关线程与正target，create可null；每周期actual报告上一轮工作，target变化update、API34setThreads，API35WorkDuration含CPU/GPU分量。start/total>0，CPU/GPU各>=0且避免同时为0，按uptimeNanos；分量可重叠，total walltime不等二者和。Java session有内部状态，调用方自保线程安全，close后不继续使用。hint帮助CPU放置/频率，系统与thermal仍决定资源，不提供锁核锁频。
 
-持续性能还要结合 Thermal API。画质调节应分别评估 render scale、阴影、后处理、粒子、LOD 和目标 FPS，并加入滞回区间与最短保持时间。滞回指升档和降档使用不同阈值，可避免热状态在边界附近反复切换，进而触发资源重建和 frame-time 尖峰。
+持续性能还要结合 Thermal API。画质调节应分别评估 render scale、阴影、后处理、粒子、LOD 和目标 FPS，并加入滞回区间与最短保持时间。滞回指升档和降档使用不同阈值，可避免热状态在阈值附近反复切换，进而触发资源重建和 frame-time 尖峰。
 
 
 ### Frame Rate API
@@ -623,9 +625,9 @@ Android 16 / API 36 起，支持设备可以通过 `SystemHealthManager.getCpuHe
 <!-- gracker-diagram: ed13-12-headroom-and-hysteresis-controller -->
 ![低频查询资源余量，缓存趋势再调节画质](../../assets/diagrams/ch13/ed13-12-headroom-and-hysteresis-controller.png)
 
-图：API36支持设备CPU/GPU headroom0..100，有效0为无可授予余量；NaN暂不可用，未实现可UnsupportedOperationException。读取平台最小查询间隔，独立执行器低频同步Binder并缓存；间隔内重复可得缓存，不在关键渲染线程等。thermalheadroom描述热趋势，是独立口径。控制器看持续趋势，按瓶颈调scale/阴影/后处理/LOD/simulation/FPS，设不同升降阈值、最短保持时间，记录资源重建和帧尖峰，平台不规定固定阈值或自动降档。
+图：API36支持设备CPU/GPU headroom0..100，有效0为无可授予余量；NaN暂不可用，未实现可UnsupportedOperationException。读取平台最小查询间隔，独立执行器低频同步Binder并缓存；间隔内重复可得缓存，不在关键渲染线程等。thermalheadroom描述热趋势，要独立采集。控制器看持续趋势，按瓶颈调scale/阴影/后处理/LOD/simulation/FPS，设不同升降阈值、最短保持时间，记录资源重建和帧尖峰，平台不规定固定阈值或自动降档。
 
-headroom 适合让画质控制器判断一段时间内的资源余量趋势，单次采样只作参考。动态分辨率、阴影、后处理、simulation rate 和目标 FPS 都要设置滞回区间与最短保持时间；thermal headroom 描述的是热趋势，与当前 CPU/GPU 可用余量是两回事，要单独采集。
+headroom 适合让画质控制器判断一段时间内的资源余量趋势，单次采样只作参考。动态分辨率、阴影、后处理、simulation rate 和目标 FPS，我们都要设置滞回区间与最短保持时间；thermal headroom 描述的是热趋势，与当前 CPU/GPU 可用余量是两回事，要单独采集。
 
 ### 把用户模式、系统 intervention 与 OEM 面板拆开实验
 
@@ -648,7 +650,7 @@ headroom 适合让画质控制器判断一段时间内的资源余量趋势，�
 Unity SRP Batcher 的主要作用是降低使用同一 shader variant 的兼容材质的 CPU 状态设置成本，把它概括成“把 Mesh 合成一次 DrawCall”就偏了；Unreal Mesh Draw Commands 还包含缓存、排序和可能的 dynamic instancing，与传统静态合批是两种不同的机制。所以这两项要分别查对应引擎版本的兼容规则；启用开关本身说明不了某一帧 draw 数的变化，结论要从 trace 里拿。
 
 
-“每帧超过 1000 draw call 就有问题”这类阈值没有跨设备意义，判断要看下面这组证据：
+“每帧超过 1000 draw call 就有问题”这类阈值没有跨设备意义，判断要看下面这几项：
 
 - Render / RHI thread 花在 draw preparation 和 driver 的时间；
 - pipeline / shader 是否在游戏过程中同步创建；
@@ -663,7 +665,7 @@ Unity SRP Batcher 的主要作用是降低使用同一 shader variant 的兼容�
 
 ### 采集前记录配置
 
-至少记录这些变量：
+我们至少记录这些变量：
 
 - 引擎及版本、GLES/Vulkan、renderer / RHI、Swappy 或自研 pacer；
 - SurfaceView / GameActivity / native window 结构；
@@ -677,7 +679,7 @@ Unity SRP Batcher 的主要作用是降低使用同一 shader variant 的兼容�
 
 ### 一次基础系统 trace
 
-下面的命令用于采集图形、调度、频率、窗口和输入相关的基础数据：
+我们用下面的命令采集图形、调度、频率、窗口和输入相关的基础数据：
 
 ```bash
 adb shell perfetto \
@@ -789,7 +791,7 @@ Android 通用内核提供 dma-buf、dma-fence 和 sync_file：dma-buf 用于跨
 - `drivers/dma-buf/dma-fence.c`、`include/linux/dma-fence.h`：GPU / HWC 等异步任务的 fence signal、callback、wait 与公共同步接口；
 - `drivers/dma-buf/sync_file.c`：把 fence 封装成跨进程 fd。
 
-vendor GPU job 变长、GPU 频率低和 producer fence 晚，我们要在同一帧内关联起来看；Render / RHI 线程处于睡眠状态只说明它在等，GPU scheduler 是否异常要靠这些同帧证据来下结论。
+vendor GPU job 变长、GPU 频率低和 producer fence 晚，我们要在同一帧内关联起来看；Render / RHI 线程处于睡眠状态只说明它在等，GPU scheduler 是否异常要靠这些同帧记录来下结论。
 
 <!-- gracker-diagram: ch13-12-59-vendor-causality -->
 ![Vendor 问题也要沿同帧依赖证明](../../assets/diagrams/ch13/ch13-12-59-vendor-causality.png)
