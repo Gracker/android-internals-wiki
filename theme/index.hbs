@@ -154,6 +154,7 @@
                         </button>
                         <ul id="theme-list" class="theme-popup" aria-label="Themes" role="menu">
                             <li role="none"><button role="menuitem" class="theme" id="default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="editorial">Editorial</button></li>
                             <li role="none"><button role="menuitem" class="theme" id="latte">Latte</button></li>
                             <li role="none"><button role="menuitem" class="theme" id="frappe">Frappé</button></li>
                             <li role="none"><button role="menuitem" class="theme" id="macchiato">Macchiato</button></li>
@@ -331,6 +332,29 @@
         <script>
             (function () {
                 var PALETTES = {
+                    editorial: {
+                        theme: 'base',
+                        themeVariables: {
+                            primaryColor: '#f4ece4',
+                            primaryTextColor: '#24211e',
+                            primaryBorderColor: '#a44d3c',
+                            lineColor: '#7a6858',
+                            secondaryColor: '#efeae0',
+                            tertiaryColor: '#faf9f4',
+                            background: '#faf9f4',
+                            mainBkg: '#f4ece4',
+                            secondBkg: '#efeae0',
+                            tertiaryBkg: '#faf9f4',
+                            clusterBkg: '#f3efe6',
+                            clusterBorder: '#c9bfb0',
+                            titleColor: '#24211e',
+                            edgeLabelBackground: '#faf9f4',
+                            nodeBorder: '#a44d3c',
+                            noteBkgColor: '#f4ece4',
+                            noteTextColor: '#362f29',
+                            noteBorderColor: '#a44d3c',
+                        },
+                    },
                     latte: {
                         theme: 'base',
                         themeVariables: {
@@ -429,8 +453,8 @@
                 var scheduled = false;
 
                 function flavor() {
-                    var m = document.documentElement.className.match(/(latte|frappe|macchiato|mocha)/);
-                    return m ? m[0] : 'latte';
+                    var m = document.documentElement.className.match(/(editorial|latte|frappe|macchiato|mocha)/);
+                    return m ? m[0] : 'editorial';
                 }
 
                 function rerender() {
