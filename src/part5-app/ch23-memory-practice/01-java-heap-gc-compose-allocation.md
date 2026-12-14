@@ -2,11 +2,13 @@
 title: Java Heap、GC 与 Compose 内存分配
 chapter: '23.1'
 section: '23.1'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-12-06'
 last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；ART 分配慢路径、并发 GC 触发与请求去重、ComponentCallbacks2、ProfilingTrigger、Compose Runtime 1.12.0 源码与发布说明、Perfetto ART 分配画像
-last_source_verified_at: '2026-12-06'
+last_source_verified_at: '2026-12-14'
+last_rework_at: '2026-12-14T13:36:56+08:00'
+verification_scope_note: '2026-12-14 仅核对 heap dump、allocation recording 与 Frame Timeline 的术语、采集限制和完成/呈现差异；其余技术结论沿用 2026-12-06 核验记录。'
 last_idle_audit_at: '2026-12-06T22:38:41+08:00'
 last_review_finalize_at: '2026-08-15T07:29:18+08:00'
 confidence: high
@@ -107,6 +109,8 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/SnapshotFlow.kt
 - type: blog
   path: '[结构参考: Clippings/Android 性能优化 - 如何通过 GC 抑制来提升启动？.md]'
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
 tags:
   - java-heap
   - object-pool
@@ -163,7 +167,7 @@ Android 会为每个应用进程设置 Java 堆上限，超限的分配会抛出
 | Region Space / Bump Pointer Space / Large Object Space | 这些是 ART 堆空间的源码名称：Region Space 按区域管理对象，Bump Pointer Space 通过移动分配指针取得连续空间，Large Object Space（LOS，大对象空间）处理满足内部条件的大对象。 |
 | growth limit / capacity / target footprint | growth limit 是当前 Java 堆增长限制；capacity 是可扩展的最大容量；target footprint 是 ART 根据回收结果调节的目标堆大小，不是硬上限。 |
 | OOM / OOME | OOM 表示无法满足内存请求的状态；OOME 是 Java 异常 `OutOfMemoryError` 的简称。 |
-| heap dump / allocation recording | heap dump（堆转储）记录某一时刻的对象和引用；allocation recording（分配记录）记录一段时间内的分配次数、大小与调用栈。 |
+| heap dump / allocation recording | heap dump（Java 堆转储）记录某一时刻的对象和引用；allocation recording（对象分配记录）记录一段时间内的分配次数、大小与调用栈。 |
 | shallow size / retained size | shallow size 是对象自身占用；retained size 还包括被该对象支配的对象：当该对象本身变为不可达时，随它一起可被回收的对象占用；删除任意一条入引用并不保证它已经不可达。 |
 | LRU / trim | LRU 是“最近最少使用”淘汰顺序；trim 表示根据进程状态或系统提示主动缩减可重建资源。 |
 | FD / VMA | FD 是文件描述符；VMA 是进程的一段虚拟内存区域。FD、VMA 或地址空间耗尽也可能表现为分配失败。 |
@@ -194,7 +198,7 @@ Android 会为每个应用进程设置 Java 堆上限，超限的分配会抛出
 
 - `Runtime.maxMemory()`：当前进程 Java 堆上限，制定缓存预算时的输入之一，具体预算要由目标设备与场景测量决定。
 - `Runtime.totalMemory() - Runtime.freeMemory()`：ART 当前已使用 Java 堆的近似值，适合在同一构建、同一设备上观察趋势。
-- heap dump（堆转储）/ allocation recording（分配记录）：前者观察快照时仍然存活的对象与引用链，后者观察目标窗口内的分配次数、大小和调用栈。采集本身有成本，应放在可控诊断流程中。
+- heap dump（堆转储）/ allocation recording（分配记录）：前者观察快照时仍然存活的对象与引用链，后者观察目标窗口内的分配次数、大小和调用栈。Android Studio 的这两类采集要求 debuggable 构建；堆转储期间 Java 内存可能暂时增加。采集本身有成本，应放在可控诊断流程中。
 
 下面的工具函数把堆使用量转成一个轻量信号。阈值由调用方传入，来自目标设备与业务场景的测量，示例里没有放一个看似通用的默认比例。
 
@@ -455,7 +459,7 @@ ART 的并发收集器缩短了许多暂停，但分配、标记、复制或压�
 | CC / CMC / generational GC | CC 是 Concurrent Copying（并发复制）；CMC 是 Concurrent Mark-Compact（并发标记压缩）；generational GC（分代回收）优先处理较新的对象。 |
 | allocation call stack / TLAB | allocation call stack 是对象创建时的分配调用栈；TLAB 是线程本地分配缓冲区，让线程从自己的小块空间快速分配对象。 |
 | trace / track / slice / wall time | trace 是系统跟踪；track 是某类线程或事件的时间轨道；slice 是有起止时间的一段工作；wall time 是包含执行与等待在内的经过时间。 |
-| Frame Timeline / missed / slow / present | Frame Timeline 是 Perfetto 的帧时间线；missed 表示没有按时呈现，slow 表示耗时偏长，present 表示帧的显示结果。 |
+| Frame Timeline / missed frame / AppDeadlineMissed / slow / present | Frame Timeline 是 Perfetto 的帧时间线；missed frame（未按时呈现）描述帧的显示结果，AppDeadlineMissed（未按时完成的帧）表示应用渲染超出预期完成时间，slow 表示耗时偏长，present 表示帧的显示结果。 |
 | Running / Runnable / Sleeping / Blocked | Running 表示正在 CPU 上执行；Runnable 表示已就绪但尚未获得 CPU；Sleeping 和 Blocked 表示睡眠或阻塞等待。 |
 | PSS | Proportional Set Size，按共享者数量分摊共享页后的物理内存统计，不能用 Java 对象分配字节数直接换算。 |
 | RenderThread / Binder | RenderThread 是 Android 界面渲染线程；Binder 是 Android 的进程间通信机制。两者都可能与 GC 同时消耗 CPU 或形成等待。 |
@@ -468,6 +472,8 @@ ART 的并发收集器缩短了许多暂停，但分配、标记、复制或压�
 | autoboxing / recomposition | autoboxing（自动装箱）把 `Int` 等基本值包装成对象；recomposition（重组）是 Compose 在状态变化后重新执行相关界面代码。 |
 
 这些名称会出现在源码、日志和 Perfetto 界面中；保留原名有助于检索，中文释义用于明确它们在排查中的作用。
+
+[Frame Timeline 官方文档](https://perfetto.dev/docs/data-sources/frametimeline)注明，它从 Android 12 起可用，当前不支持 SurfaceView。Present Type 表示帧提前、按时或延后呈现，On time finish 表示应用是否按时完成帧工作；排查时要分别读取这两项。
 
 ### 内存抖动的成因与表现
 
@@ -501,7 +507,7 @@ GC 影响帧率的成本主要来自两类：部分阶段短暂停顿应用线�
 
 排查时，单次 GC 耗时本身说明不了多少问题：相同的 GC 工作出现在空闲窗口与关键帧窗口，用户影响完全不同。所以我们要在同一份系统跟踪里比较三类轨道：
 
-- **Frame Timeline**：确认 missed frame（未按时完成的帧）、slow frame 和 present 结果，判断是否影响用户可见帧。
+- **Frame Timeline**：确认 missed frame、slow frame 和 present 结果，判断是否影响用户可见帧。
 - **主线程 / RenderThread**：确认帧生产阶段是否被分配、锁、Binder 或调度延迟干扰。
 - **HeapTaskDaemon / GC 事件**：确认 GC 是否和帧尖峰重叠，单看内存曲线给不出这个答案。
 
@@ -646,7 +652,7 @@ class FrameBucketCounter(
 
 我们用 Perfetto 或 Android Studio Profiler 记录一次目标场景：启动、打开页面、快速滑动、动画播放或连续输入，然后观察三组信号：
 
-- **帧信号**：Frame Timeline 是否出现 missed frame（未按时呈现）或 slow frame（耗时偏长），慢帧是否集中在交互窗口。
+- **帧信号**：Frame Timeline 是否出现 missed frame 或 slow frame（耗时偏长），慢帧是否集中在交互窗口。
 - **GC 信号**：Logcat、Profiler 或系统跟踪里的 GC 是否密集，`HeapTaskDaemon` 是否在同一窗口活跃。
 - **分配信号**：Java/Kotlin 分配记录或 ART 分配画像是否显示对象数量快速上升。
 
@@ -742,7 +748,7 @@ slot storage 是 Compose Runtime 保存组合层级、节点位置和 `remember`
 
 - 未启用实验标志的 1.12.0 应按 gap-buffer 分析；
 - 开启标志的应用按 LinkTable 分析。取值必须在首次 `setContent` 前确定，之后就固定下来。R8（Android 代码压缩与优化工具）优化的发布构建还要配置对应 ProGuard 规则，规则里的取值优先于单独修改的运行时字段；
-- heap dump（Java 堆转储）中的内部类名和引用形态可能不同；
+- heap dump 中的内部类名和引用形态可能不同；
 - 固定的 SlotTable 字节数或扩容次数，要按具体 Compose 版本分别测量。
 
 slot storage（槽位存储）持有 `remember` 值和组合结构，Composition 被宿主继续引用时，其中的值也会继续存活。找主要持有者时，我们看 heap dump 里的 dominator（支配对象，释放它才可能释放其支配的对象集合）。看到 SlotTable 或 LinkTable 出现在引用链中，要继续检查 Activity、Fragment View、`ComposeView`、Navigation destination（导航目的地）、Recomposer（调度重组的运行时对象）或长期协程；内部表结构通常只是引用路径中的一环。
@@ -816,7 +822,7 @@ fun FrameCounter() {
 }
 ```
 
-历史稳定版 [`SnapshotIntState.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/SnapshotIntState.kt) 与 [1.12.0 源码](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/SnapshotIntState.kt) 中，`SnapshotMutableIntStateImpl` 都用 `IntStateStateRecord` 保存 `Int`，`intValue` 直接读写原始类型，委托运算符也访问 `intValue`。这条路径可以避免通用 `MutableState<Int>` 的自动装箱；收益仍要用 allocation recording（对象分配记录）验证，少量低频状态我们无需逐个替换。
+历史稳定版 [`SnapshotIntState.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/SnapshotIntState.kt) 与 [1.12.0 源码](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/SnapshotIntState.kt) 中，`SnapshotMutableIntStateImpl` 都用 `IntStateStateRecord` 保存 `Int`，`intValue` 直接读写原始类型，委托运算符也访问 `intValue`。这条路径可以避免通用 `MutableState<Int>` 的自动装箱；收益仍要用 allocation recording 验证，少量低频状态我们无需逐个替换。
 
 #### Lambda 与 Modifier
 
