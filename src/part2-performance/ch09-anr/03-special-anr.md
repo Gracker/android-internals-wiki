@@ -3,8 +3,10 @@ title: 特殊与跨边界 ANR
 chapter: '9.3'
 section: '9.3'
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-23'
-last_verified_against: AOSP android-17.0.0_r1 ActivityThread/QueuedWork/Broadcast/ActiveServices/ContentProvider/Binder/ART CC-CMC anchors; Android Common Kernel android17-6.18-2026-06_r6 sched/PSI/cgroup freezer docs; Android Developers ANR/FGS/App Startup/DataStore/16 KB docs; SQLite WAL/locking/fileformat/PRAGMA docs verified 2026-10-23
+last_verified: '2026-12-14'
+last_verified_against: AOSP android-17.0.0_r1 ActivityThread/SharedPreferencesImpl/QueuedWork/Broadcast/ContentProvider/ActiveServices/ProcessState/ART heap source spot-check; Android Common Kernel android17-6.18-2026-06_r6 sched/proc/futex/Binder/PSI/cgroup freezer; Android Developers FGS timeout/troubleshooting; SQLite WAL/PRAGMA/auto-checkpoint verified 2026-12-14; remaining listed official docs last checked 2026-10-23
+last_source_verified_at: '2026-12-14T18:39:29+08:00'
+last_idle_audit_at: '2026-12-14T18:39:29+08:00'
 confidence: medium-high
 sources:
 - type: aosp
@@ -61,6 +63,14 @@ sources:
   path: https://www.sqlite.org/wal.html
 - type: official
   path: https://www.sqlite.org/lockingv3.html
+- type: kernel
+  path: fs/proc/array.c
+- type: aosp
+  path: frameworks/base/core/java/android/database/sqlite/SQLiteConnection.java
+- type: official
+  path: https://www.sqlite.org/pragma.html#pragma_synchronous
+- type: official
+  path: https://www.sqlite.org/c3ref/wal_autocheckpoint.html
 - type: web
   note: 高爷原创 ANR 分析系列
   path: https://androidperformance.com/
@@ -130,7 +140,9 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 
 ### 判断 `D` 状态需要等待位置与同期事件
 
-在常见工具里显示为 `D` 的，是 6.18 内核中的 `TASK_UNINTERRUPTIBLE`，也就是不可中断等待。文件系统、驱动、内核锁或内存回收等路径都可能让线程进入这种状态，所以看到 `D` 先查等待位置、内核栈和同期事件，再判断具体原因。有两种状态容易和它混在一起：普通 futex 等待通常使用 `TASK_INTERRUPTIBLE | TASK_FREEZABLE`，应按 `S` 分析；freezer 另有独立的 `TASK_FROZEN`。把这两者直接列成 `D` 的同义原因，就归错类了。参见 [futex 等待实现](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/futex/waitwake.c) 与 [任务状态](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/linux/sched.h)。
+从 `/proc` 读取任务状态的工具显示 `D` 时，需要区分用户态显示与内核内部状态。6.18 内核的 `__task_state_index()` 除了处理 `TASK_UNINTERRUPTIBLE`（不可中断等待），还把 `TASK_RTLOCK_WAIT` 和 `TASK_FROZEN` 映射为不可中断等待；`/proc` 据此输出 `D`。因此，文件系统、驱动、内核锁、内存回收和 freezer 都可能成为候选解释，单凭 `D` 无法区分，须再查等待位置、内核栈与同期冻结事件。参见 [状态映射](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/linux/sched.h#1742) 与 [proc 状态输出](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/fs/proc/array.c#127)。
+
+普通 futex 等待通常使用 `TASK_INTERRUPTIBLE | TASK_FREEZABLE`，未被冻结时应按 `S` 分析；其中 `TASK_FREEZABLE` 表示允许冻结，不能据此断言已经冻结。参见 [futex 等待实现](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/futex/waitwake.c)。
 
 
 要把 `D` 归到 I/O，我们至少要凑齐一组相互支持的信号：
@@ -144,7 +156,7 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 
 ### freezer 要用冻结状态确认
 
-要证明 Cached Apps Freezer（缓存应用冻结机制）确实冻结了目标进程，单凭 `D` 状态或栈中的 `__refrigerator` 函数还不够。6.18 内核有独立的 `TASK_FROZEN` 状态；cgroup v2 在 `cgroup.freeze` 完成后会把 `cgroup.events` 中的 `frozen` 置为 `1`。Android 系统侧还会记录 freeze/unfreeze reason（冻结或解冻原因），这三处才是我们要核对的地方。
+要证明 Cached Apps Freezer（缓存应用冻结机制）冻结了目标进程，单凭 `D` 状态或栈中的 `__refrigerator` 函数还不够。6.18 内核用独立的 `TASK_FROZEN` 记录内部冻结状态，经上述 `/proc` 映射后会显示为 `D`；cgroup v2 在 `cgroup.freeze` 完成后会把 `cgroup.events` 中的 `frozen` 置为 `1`。Android 系统侧还会记录 freeze/unfreeze reason（冻结或解冻原因），排查时要把内部状态、cgroup 冻结完成状态和系统记录对齐。
 
 Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 
@@ -525,7 +537,7 @@ ContentProvider 可以把跨进程数据库访问集中到一个所有者进程�
 Android 15 起，AOSP 支持采用 16 KB 内存页的设备，Android 17 继续支持。看到“16 KB”，我们要先分清它说的是哪一层：内核 page size（内存页大小）、文件系统 block size（块大小）和 SQLite `PRAGMA page_size`（数据库页大小）各管各的，WAL frame size（日志帧大小）则跟着 SQLite 页大小走，因为一个 WAL frame 由 24 字节帧头加一页数据库内容组成。内核页变成 16 KB，既有数据库页不会自动跟着变成 16 KB，“checkpoint 固定放大四倍”的平台规律也不存在。参见 [WAL 文件格式](https://www.sqlite.org/fileformat.html#walformat)。
 
 
-下面的命令用于记录设备与数据库的现场配置：
+下面的命令记录设备内存页大小与数据库文件设置。`wal_autocheckpoint` 和 `synchronous` 读取的是新建 `sqlite3` 连接自己的配置，不能代表应用连接池的现场值：
 
 ```bash
 target_pid=12345  # 替换为要检查的真实 PID
@@ -538,7 +550,9 @@ sqlite3 app.db 'PRAGMA wal_autocheckpoint;'
 sqlite3 app.db 'PRAGMA synchronous;'
 ```
 
-`getconf PAGE_SIZE` 确认的是设备基础内存页大小。`smaps` 需要相应读取权限，而且这里 `-m 1` 只查看首个匹配映射的 KernelPageSize，所以还要再核对全部 VMA（虚拟内存区域）的页配置是否一致。PRAGMA 查询确认的是数据库层设置；本地 `sqlite3 app.db` 需要可访问的一致数据库环境，复制时分离了 WAL 的裸文件算不上完整现场。
+`getconf PAGE_SIZE` 确认的是设备基础内存页大小。`smaps` 需要相应读取权限，而且这里 `-m 1` 只查看首个匹配映射的 KernelPageSize，所以还要再核对全部 VMA（虚拟内存区域）的页配置是否一致。本地 `sqlite3 app.db` 需要可访问的一致数据库环境，复制时分离了 WAL 的裸文件算不上完整现场。
+
+`page_size` 与 WAL 模式可以随数据库文件保留；自动 checkpoint 阈值和同步策略则按连接设置。Android 17 的 `SQLiteConnection` 会在打开可写的磁盘数据库连接时配置这两项，排查应用行为须结合应用实际连接上的查询或配置记录，并核对采样对应哪条连接。另开命令行连接只会得到该连接的配置，复制数据库也不会带走应用连接的这两项设置。参见 [自动 checkpoint 的连接范围](https://www.sqlite.org/c3ref/wal_autocheckpoint.html) 与 [Android 17 SQLiteConnection](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteConnection.java#289)。
 
 还要测量 WAL 大小、checkpoint 返回值与耗时、connection wait（等待连接）、数据库返回 busy/locked 的次数和块设备延迟。这些指标凑齐了，我们手里也只是线索：要把 16 KB 兼容性定为根因，还须证明页配置相关行为如何延长目标线程的关键依赖并导致超时，再用受控对照验证。
 
@@ -551,6 +565,8 @@ sqlite3 app.db 'PRAGMA synchronous;'
 4. 找出长 reader、唯一 writer 和 checkpoint 的时间关系；
 5. 仅在工作负载测试表明有效时，调整 autocheckpoint（自动触发检查点的页数阈值）或同步策略；
 6. 多进程数据库建立单一所有者或明确的进程间访问协议。
+
+调整同步策略时还要核对持久性要求：WAL 配合 `synchronous=NORMAL` 使用时，断电或系统崩溃可能让已提交事务回滚，不能只凭耗时下降决定上线。参见 [SQLite synchronous 的持久性边界](https://www.sqlite.org/pragma.html#pragma_synchronous)。
 
 `beginTransactionNonExclusive()` 在 WAL 下可以提高读写并发；两个 writer 同时提交它做不到，长事务和 I/O 拥塞也还得另外处理。
 
@@ -627,4 +643,8 @@ Android 17 平台源码：
 - [AOSP：ART GC 调试](https://source.android.com/docs/core/runtime/gc-debug)
 - [SQLite：WAL](https://www.sqlite.org/wal.html)
 - [SQLite：rollback journal locking](https://www.sqlite.org/lockingv3.html)
+- [SQLite：自动 checkpoint 的连接范围](https://www.sqlite.org/c3ref/wal_autocheckpoint.html)
+- [SQLite：synchronous 与持久性](https://www.sqlite.org/pragma.html#pragma_synchronous)
+- [Android 17：SQLiteConnection 初始化配置](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteConnection.java)
+- [Android Common Kernel 6.18：proc 任务状态输出](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/array.c)
 - [高爷：Android App ANR 分析系列](https://www.androidperformance.com/2025/02/08/Android-ANR-02-How-to-analysis-ANR/)
