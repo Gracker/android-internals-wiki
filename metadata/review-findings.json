@@ -19664,6 +19664,9 @@
     },
     {
       "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "close_note": "核对 Android Developers capture-heap-dump.md:24,38,85-94、record-java-kotlin-allocations.md:20-36,48-55，以及 Perfetto frametimeline.md:8-17,43-55,103-109（2026-12-14 opencli 抓取，快照存于 ~/.hermes/cache/aiw-rework/20261214-133507-rework-1b21e1ee/）。Java 堆转储、对象分配记录两处长括注归集到既有术语表；missed frame 的未按时呈现与 AppDeadlineMissed 的未按时完成分开解释，保留原括注信息及 FrameTimeline Android 12+/SurfaceView 限制。全篇 prose regloss 3→0，GC H2 1→0；所有 92 种既有括注文字均保留，代码/标题/数字/原链接不变，必需本地 gates 通过。style_lint compare 仍报告 frontmatter、新官方链接和表格迁移，不作为本 rework 的通过项；专用保真检查通过。正文置 ready-for-review，未直接 finalized。见 logs/rework/2026-12-14-20261214-133507-rework-1b21e1ee-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261214-133507-rework-1b21e1ee",
       "created_at": "2026-12-14T12:13:33.562056+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261214-120007-cn-rewrite-1b21e1ee598b4d58",
@@ -19674,10 +19677,10 @@
       "source_paths": [
         "scripts/style_lint.py compare 删除括注检查；~/.hermes/state/aiw-chinese-rewrite/20261214-120007-cn-rewrite-1b21e1ee598b4d58.evidence.json"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "23.1 三组同术语不同解释的双注（heap dump ×2、allocation recording ×2、missed frame ×2）构成 style_lint regloss 下限 3，需人工合并或统一解释；机器改写无法降低",
       "type": "article-quality-marker",
-      "updated_at": "2026-12-14T12:13:33.562056+08:00"
+      "updated_at": "2026-12-14T13:40:59.861884+08:00"
     }
   ],
   "schema_version": 1
