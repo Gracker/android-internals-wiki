@@ -119,7 +119,7 @@ consolidated_from:
 
 排查性能问题时，我们手上先有的往往是官方工具：Trace 按时间记录系统与应用事件，Perfetto 适合分析跨进程时间线，Simpleperf 是 Android 的 CPU 采样分析器，Android Studio Profiler 提供 CPU、内存和网络等交互式分析。它们都适合在可控设备上还原现场。
 
-到了线上，问题对工具的要求多出几项：我们要能只对部分运行采集，并按版本和设备分组；异常发生前就要保留线索、控制采集开销，并把同一次会话中的崩溃、卡顿、内存和网络事件关联起来——这里的会话指 App 一段连续的使用期。这些工程能力主要靠三方库补齐。
+到了线上，问题对工具的要求多出几项：我们要能只对部分运行采集，并按版本和设备分组。异常发生前就要保留线索、控制采集开销，并把同一次会话中的崩溃、卡顿、内存和网络事件关联起来——这里的会话指 App 一段连续的使用期。这些工程能力主要靠三方库补齐。
 
 接入监控 SDK（Software Development Kit，供应用集成的软件包）之后，官方工具我们仍然要留着：客户端监控负责发现异常、保存线索，Perfetto、系统 dump（进程或系统状态快照）、基准测试与源码负责复现和判断原因。两者是分工，所以选型时要同时核对采集位置、适用系统、构建工具兼容性、运行开销、隐私范围和维护状态。
 
@@ -152,7 +152,7 @@ consolidated_from:
 
 ### Matrix：接近客户端 APM 的插件框架
 
-Matrix 是腾讯微信团队开源的插件式性能监控框架，APM（Application Performance Monitoring）在这里指应用性能监控。Android 端把多个采集器挂在统一的插件生命周期和 `PluginListener` 回调下；仓库给出的是采集这一段，数据存储、脱敏、上传、聚合和告警要由接入方补齐，把它叫作“完整 APM 平台”会高估它的范围。
+Matrix 是腾讯微信团队开源的插件式性能监控框架，APM（Application Performance Monitoring）在这里指应用性能监控。Android 端把多个采集器挂在统一的插件生命周期和 `PluginListener` 回调下；仓库给出的是采集这一段，数据存储、脱敏、上传、聚合和告警要由接入方补齐，我们若把它叫作“完整 APM 平台”，会高估它的范围。
 
 #### 整体架构
 
@@ -298,7 +298,7 @@ Booster 以独立模块提供检查、替换和产物处理能力；生产项目
 - **资源索引内联**：`booster-transform-r-inline` 从 symbol list（资源符号表）解析资源 id，把字节码中的 `GETSTATIC R$*.field` 换成常量，并清理部分 R class 字段。AGP 的 non-final / non-transitive R、动态特性、资源 shrink、资源稳定 ID 和 library R 都会影响正确性；应比较改写报告、APK/AAB（应用包/应用发布包）、安装后资源访问和 R8 结果。
 - **系统缺陷兼容模块**：Toast 模块把 `Toast.show()` 调用改写为 `ShadowToast.show(toast)`。在 API 25 上，wrapper 尝试替换 Toast 内部 Handler callback / runnable 来捕获 `BadTokenException`；它不是简单地给每个调用点包一层 `try-catch`，在其他 API 上则要另行确认内部字段。
 
-这三个名字各管一件事：non-final R 说的是资源 ID 在编译期不是常量；non-transitive R 说的是每个模块生成的 R 类只包含自身资源，访问依赖资源得用依赖的 R 类；resource shrink 负责删除未使用资源。
+这三个名字各管一件事。non-final R 说的是资源 ID 在编译期不是常量。non-transitive R 说的是每个模块生成的 R 类只包含自身资源，访问依赖资源得用依赖的 R 类。resource shrink 负责删除未使用资源。
 
 这些模块和 Trace Canary 恰好构成静态与动态两类依据：Booster 报告“代码中存在某种调用或改写”，运行时 Trace 回答“调用是否发生、位于哪条路径、成本多大”。读结果时我们把两类分开下结论。
 
@@ -322,7 +322,7 @@ Booster `v5.1.0` README 的发布版兼容表列出：
 
 2026 年的主分支已经出现 AGP 8.3—8.12 adapter 和集成测试，说明上游正在扩展范围；但这些代码晚于 `v5.1.0`，Maven Central 的 5.1.0 是否包含它们，要以发布产物为准。接入策略应同时核对已发布 artifact、对应 commit（源码提交）与项目 CI 实测；AGP 9 项目还要核对上游主分支移除 AGP 9 substitute module 的提交——模块名本身说明不了兼容性。
 
-所以升级前我们的验证至少覆盖 clean/incremental build（全量/增量构建）、configuration cache、并行构建、R8、Baseline Profile、test/benchmark variant（测试/基准构建变体）、动态特性、AAB（Android App Bundle） 和 mapping/资源产物。官方兼容表与迁移说明见 [Booster README](https://github.com/didi/booster/blob/master/README.md)，AGP 旧 Transform API 的删除与替代接口见 [Android Gradle plugin API updates](https://developer.android.com/build/releases/gradle-plugin-api-updates)。
+所以升级前我们的验证至少覆盖 clean/incremental build（全量/增量构建）、configuration cache、并行构建、R8、Baseline Profile、test/benchmark variant（测试/基准构建变体）、动态特性、AAB（Android App Bundle）和 mapping/资源产物。官方兼容表与迁移说明见 [Booster README](https://github.com/didi/booster/blob/master/README.md)，AGP 旧 Transform API 的删除与替代接口见 [Android Gradle plugin API updates](https://developer.android.com/build/releases/gradle-plugin-api-updates)。
 
 ### 启动优化框架：组织启动阶段的任务依赖
 
@@ -375,7 +375,7 @@ LeakCanary 在 debug / 测试构建中观察应被回收的对象，dump heap �
 
 Firebase Performance Monitoring 的 Android SDK 会自动采集 app start、前后台时长和 screen rendering；加入 Gradle 插件后还会插桩 HTTP/S 请求与 `@AddTrace`。自定义 Trace 可以补充 duration（持续时间）、metric（数值指标）和 attribute（筛选属性）。想要快速拿到按设备、版本、国家等维度聚合的趋势，它比较合适。
 
-同时把限制看清楚：官方文档写明多进程 Android App 只支持主进程；HTTP payload size（请求或响应正文大小）依赖 `content-length`，可能不准；默认 Trace 的起止定义也未必等于产品自己定义的可交互时点。接入前我们还要审查数据收集开关、URL 聚合、属性基数（不同属性值的数量）、地区合规和 BigQuery 成本。
+同时把限制看清楚：官方文档写明多进程 Android App 只支持主进程。HTTP payload size（请求或响应正文大小）依赖 `content-length`，可能不准。默认 Trace 的起止定义也未必等于产品自己定义的可交互时点。接入前我们还要审查数据收集开关、URL 聚合、属性基数（不同属性值的数量）、地区合规和 BigQuery 成本。
 
 能力和限制见 [Firebase Android 接入文档](https://firebase.google.com/docs/perf-mon/get-started-android) 与 [Performance Monitoring 概览](https://firebase.google.com/docs/perf-mon/)。
 
@@ -389,7 +389,7 @@ Measure 同时提供客户端 SDK、后端与 Web UI，可托管也可自托管�
 
 #### DoKit：更像研发工具箱
 
-DoKit 把 App 信息、沙盒浏览、网络、UI 检查、启动耗时、FPS 等能力放进设备端入口，适合开发和测试现场，还包含 AOP（面向切面编程）/字节码与平台服务相关功能。接入前要区分三类东西：仅 debug 生效的 kit、会修改构建产物的插件、依赖远端服务的功能；上游 README 也明确建议只用于 Debug 环境。
+DoKit 把 App 信息、沙盒浏览、网络、UI 检查、启动耗时、FPS 等能力放进设备端入口，适合开发和测试现场，还包含 AOP（面向切面编程）/字节码与平台服务相关功能。接入前我们要区分三类东西：仅 debug 生效的 kit、会修改构建产物的插件、依赖远端服务的功能；上游 README 也明确建议只用于 Debug 环境。
 
 GitHub release 页面、README badge 与 AGP 8.6 相关 feature 分支显示的 Android 版本线并不一致。新项目应从所需 kit 反推最小依赖，按选定 artifact 逐项验证 AGP/Kotlin/R8 兼容性，避免因为一个调试入口引入整套运行时代码。至于大规模生产采样、后端聚合和告警，要交给平台型方案去做。
 
@@ -397,13 +397,13 @@ GitHub release 页面、README badge 与 AGP 8.6 相关 feature 分支显示的 
 
 #### BlockCanary：理解 Looper 监控的历史样本
 
-BlockCanary 的仓库没有正式 release，代码更新长期停滞，不适合当新项目的生产依赖；但它仍是理解 Looper `Printer` 卡顿监控的历史样本。`Printer` 接收主线程 Message 分发前后的日志回调，BlockCanary 在超时期间采集主线程栈。这套方法覆盖的是主线程消息分发这一段，RenderThread、GPU、SurfaceFlinger 和系统调度要交给其他工具去看；它还会和其他 `setMessageLogging()` 使用者争用同一个回调入口。
+BlockCanary 的仓库没有正式 release，代码更新长期停滞，不适合当新项目的生产依赖；但它仍是理解 Looper `Printer` 卡顿监控的历史样本。`Printer` 接收主线程 Message 分发前后的日志回调，BlockCanary 在超时期间采集主线程栈。这套方法覆盖的是主线程消息分发这一段，RenderThread、GPU、SurfaceFlinger 和系统调度我们要交给其他工具去看；它还会和其他 `setMessageLogging()` 使用者争用同一个回调入口。
 
 源码见 [markzhai/AndroidPerformanceMonitor](https://github.com/markzhai/AndroidPerformanceMonitor)。
 
 #### Rabbit：设备端调试入口
 
-Rabbit（`SusionSuc/rabbit-client`）把页面信息、性能观察和调试入口放在设备 UI 中，定位接近 DoKit 一类研发工具箱。其 `v1.0-beta` 发布于 2020 年，仓库代码更新停在 2023 年。现在的项目若保留它，应限制到 internal/debug variant（内部或调试构建变体），并检查 exported component（可被其他 App 调用的组件）、网络代理、文件访问和隐私权限。
+Rabbit（`SusionSuc/rabbit-client`）把页面信息、性能观察和调试入口放在设备 UI 中，定位接近 DoKit 一类研发工具箱。其 `v1.0-beta` 发布于 2020 年，仓库代码更新停在 2023 年。现在的项目若保留它，我们应限制到 internal/debug variant（内部或调试构建变体），并检查 exported component（可被其他 App 调用的组件）、网络代理、文件访问和隐私权限。
 
 源码与发布记录见 [SusionSuc/rabbit-client](https://github.com/SusionSuc/rabbit-client)。
 
@@ -414,12 +414,12 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 
 #### 2.0 与 3.x 的技术路线
 
-先看 2.0。`btrace 2.0` 依赖编译期方法插桩，即在方法入口和出口加入记录代码：被插桩方法能拿到较精确的进入/退出时序，代价是构建和维护成本，而且只覆盖打进 APK 的方法，系统 framework 方法不在范围内。早期 Rhea 对 `trace_marker`（向内核 Trace 写入用户事件的接口）竞争、用户态缓存和异步转储的探索仍有历史价值；原团队公布的开销数字来自特定版本与测试环境，换到当前设备要重新测。
+我们先看 2.0。`btrace 2.0` 依赖编译期方法插桩，即在方法入口和出口加入记录代码：被插桩方法能拿到较精确的进入/退出时序，代价是构建和维护成本，而且只覆盖打进 APK 的方法，系统 framework 方法不在范围内。早期 Rhea 对 `trace_marker`（向内核 Trace 写入用户事件的接口）竞争、用户态缓存和异步转储的探索仍有历史价值；原团队公布的开销数字来自特定版本与测试环境，换到当前设备要重新测。
 
 到了 `btrace 3.x`，Android 路径改为“同步回溯 + 动态插桩”：
 
 - 在目标线程经过高频叶子节点（调用栈底部、当前未再调用其他方法的位置）或阻塞点时，同步遍历 ART stack（运行时调用栈），先保存 method pointer（指向 ART 方法元数据的地址），再批量符号化为类名和方法名。
-- 使用 ShadowHook 动态代理 allocation（对象分配）、`MonitorEnter`（进入 `synchronized` 锁）、`Object.wait`、`Unsafe.park`（线程挂起等待）、GC 等点，在进入或退出时触发回溯。记录同时区分 wall time（真实经过时间） 与 thread CPU time（线程实际占用 CPU 的时间）。
+- 使用 ShadowHook 动态代理 allocation（对象分配）、`MonitorEnter`（进入 `synchronized` 锁）、`Object.wait`、`Unsafe.park`（线程挂起等待）、GC 等点，在进入或退出时触发回溯。记录同时区分 wall time（真实经过时间）与 thread CPU time（线程实际占用 CPU 的时间）。
 - Android 8.1 及以上默认使用 Perfetto 模式，合并 App Trace 与设备可提供的 atrace/ftrace；atrace 提供 Android 用户态与 Native 类别事件，ftrace（Linux 内核跟踪机制）提供内核事件。旧系统可退回 simple 模式，只保留 App Trace。
 
 这样做的收益是省掉周期性 suspend/resume（暂停并恢复目标线程）的部分成本，还能观察系统方法；代价是它仍依赖触发点——线程长时间停在没有插桩点的计算或阻塞路径中，采样就会出现空洞。生成的函数时长来自相邻 stack sample（调用栈样本）的重建结果，与逐方法入口/出口的精确计时是两回事。
@@ -437,9 +437,9 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 - 设备与 App 都是 64 位；
 - Java 对象分配监控尚未适配 Android 15 及以上；
 - PC 端需要 adb、Java、Python 3，设备要安装集成 btrace 的 APK；
-- online support（线上用户采集） 仍列在 roadmap（后续计划） 中。
+- online support（线上用户采集）仍列在 roadmap（后续计划）中。
 
-所以 btrace 适合连接设备的深度 Trace 和内部构建诊断。要用到线上用户身上，还得补上受控触发、权限、缓冲区上限、加密上传、超时、符号管理与远程紧急关闭。它会接触 ART 内部符号和 ShadowHook，回归范围要包括 `android-17.0.0_r1` 对应的 Pixel/AOSP 镜像及目标 OEM ROM；Perfetto 中出现的内核事件，则按 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/) 的字段来读。
+所以 btrace 适合连接设备的深度 Trace 和内部构建诊断。我们要把它用到线上用户身上，还得补上受控触发、权限、缓冲区上限、加密上传、超时、符号管理与远程紧急关闭。它会接触 ART 内部符号和 ShadowHook，回归范围要包括 `android-17.0.0_r1` 对应的 Pixel/AOSP 镜像及目标 OEM ROM；Perfetto 中出现的内核事件，则按 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/) 的字段来读。
 
 当前原理与限制见 [btrace README](https://github.com/bytedance/btrace/blob/master/README.MD) 和 [btrace 3.0 Introduction](https://github.com/bytedance/btrace/blob/master/INTRODUCTION.MD)；早期方法插桩路线可对照[抖音 Rhea 文章](https://mp.weixin.qq.com/s/vkBeZ6hmVn_RaXS5Xv_L2g)阅读。
 
@@ -448,6 +448,8 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 我们选型时从“要保留什么线索”开始，再看采集方式和维护成本。
 
 #### 按场景选择
+
+我们按目标找候选能力，再核对选型前的硬条件。
 
 | 目标 | 候选能力 | 选型前的硬条件 |
 |---|---|---|
@@ -482,7 +484,7 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 | <code>Profiling<wbr>Manager</code> | API 35+ 由系统代采 system Trace、native heap profile、Java heap graph 和 stack sampling | 请求受频率限制且不保证执行；采集时机和交付由系统控制，详见 ProfilingManager 专章 |
 | Android Vitals | Google Play 聚合的线上稳定性、性能与功耗基线 | 聚合定义不替代单次故障的本地证据 |
 
-设计采样策略之前，我们先把平台内的数据分一下层：metric 是低成本数值；event 是一次离散事实；span 表示有起止的操作；profile 是较大的深度诊断产物；snapshot 则是 HPROF、tombstone（Native 崩溃记录）、ANR Trace 或截图。这几种数据要分开命名、分开设计采样策略，都叫“Trace”会把处理方式也混在一起。
+设计采样策略之前，我们先把平台内的数据分一下层：metric 是低成本数值，event 是一次离散事实，span 表示有起止的操作，profile 是较大的深度诊断产物，snapshot 则是 HPROF、tombstone（Native 崩溃记录）、ANR Trace 或截图。这几种数据要分开命名、分开设计采样策略，都叫“Trace”会把处理方式也混在一起。
 
 自建 schema（字段与类型约定）至少保留 event time、monotonic time、session/process start、app/build/mapping ID、设备与系统版本、metric 单位、sampling rule/probability（采样规则/概率），以及大型 artifact 的 hash（内容摘要）、大小、类型、加密和过期时间。数据模型还要能区分“没有发生”“没有采集”“被采样丢弃”“上传失败”和“解析失败”这几种状态；把它们都存成 `null`，发生率与覆盖率就会失真。
 
@@ -501,7 +503,7 @@ Matrix、KOOM、btrace 这些工具会用到 PLT Hook、Inline Hook、ART/JVMTI 
 
 当我们确定要补哪些信号之后，Hook 才成为候选实现手段。这一节讨论链接器、指令重定位、线程安全和平台防护如何决定一个 Hook 方案能否长期运行。
 
-Hook 适合补上现有观测手段看不到的调用处。例如 Perfetto 已经指出主线程在一次 JNI（Java Native Interface，Java 与 C/C++ 的调用边界） 调用内停留了 40 ms，但 trace 里没有这段 native 代码的阶段信息；这时我们可以在自有进程内拦截少量目标函数，记录耗时、参数分类或调用栈。
+Hook 适合补上现有观测手段看不到的调用处。例如 Perfetto 已经指出主线程在一次 JNI（Java Native Interface，Java 与 C/C++ 的调用边界）调用内停留了 40 ms，但 trace 里没有这段 native 代码的阶段信息；这时我们可以在自有进程内拦截少量目标函数，记录耗时、参数分类或调用栈。
 
 先把能力范围说清楚：普通应用进不了另一个应用的进程，用于线上 SDK 的 Hook 代码仍要随 APK 或 AAB 打包、由目标进程加载；Frida、Xposed 一类外部注入方案则依赖调试、root、定制系统或专用运行环境。两类方案的权限模型、风险和发布方式不同，结论要分开下。
 
@@ -524,6 +526,8 @@ Hook 适合补上现有观测手段看不到的调用处。例如 Perfetto 已�
 
 ### 四种介入方式
 
+我们先看每种方式改的是哪里、能覆盖什么、主要代价在哪。
+
 | 方式 | 修改位置 | 能覆盖什么 | 主要代价 |
 |---|---|---|---|
 | 构建期字节码插桩 | 自有 class 的字节码 | 已参与构建的 Java/Kotlin 方法 | 增加构建复杂度，不能覆盖系统和 native 代码 |
@@ -536,7 +540,7 @@ Hook 适合补上现有观测手段看不到的调用处。例如 Perfetto 已�
 
 #### 构建期插桩
 
-对自己维护的 App，构建期插桩通常是方法级监控的低风险方案：插桩器在方法进入、正常返回和异常退出处写入轻量调用，运行期无需推测 `ArtMethod` 布局。
+对我们自己维护的 App，构建期插桩通常是方法级监控的低风险方案：插桩器在方法进入、正常返回和异常退出处写入轻量调用，运行期无需推测 `ArtMethod` 布局。
 
 它仍有三类盲区：
 
@@ -548,11 +552,11 @@ Hook 适合补上现有观测手段看不到的调用处。例如 Perfetto 已�
 
 #### 外部注入和进程内 SDK
 
-外部注入框架拥有额外的进程控制能力，适合实验室调试、安全研究或受控设备；线上性能 SDK 运行在应用自己的 SELinux domain（安全域）里，只能访问进程已映射且策略允许操作的对象。因此后文提到的 ByteHook、ShadowHook、Matrix 和 KOOM，都按“库已被应用加载”来理解。
+外部注入框架拥有额外的进程控制能力，适合实验室调试、安全研究或受控设备；线上性能 SDK 运行在应用自己的 SELinux domain（安全域）里，只能访问进程已映射且策略允许操作的对象。因此后文我们提到的 ByteHook、ShadowHook、Matrix 和 KOOM，都按“库已被应用加载”来理解。
 
 ### PLT/GOT Hook：改的是调用方
 
-先明确主角：DSO（Dynamic Shared Object）就是进程加载的 ELF 共享对象，Android 中通常是 `.so`。一个 DSO 调用另一个 DSO 导出的函数时，编译器通常生成经 PLT 跳转的调用；动态链接器处理 `R_*_JUMP_SLOT` 等 relocation（重定位）记录后，把解析出的函数地址写进调用方的 GOT 槽，PLT 代码再从该槽读取目标地址。
+我们先明确主角：DSO（Dynamic Shared Object）就是进程加载的 ELF 共享对象，Android 中通常是 `.so`。一个 DSO 调用另一个 DSO 导出的函数时，编译器通常生成经 PLT 跳转的调用；动态链接器处理 `R_*_JUMP_SLOT` 等 relocation（重定位）记录后，把解析出的函数地址写进调用方的 GOT 槽，PLT 代码再从该槽读取目标地址。
 
 下面的图用于区分“函数实现”和“调用方重定位槽”。
 
@@ -569,7 +573,7 @@ flowchart LR
 
 #### Android linker 的立即绑定
 
-`bionic/linker/linker.cpp` 在处理 `DT_PLTGOT` 时明确写着 `RTLD_LAZY is not supported`：`link_image()` 调用 `relocate()` 填充跳转槽，随后调用 `protect_relro()` 把 GNU RELRO（Relocation Read-Only，重定位后只读）区域设为只读。也就是说，Android 上没有 glibc 风格的“第一次调用时再解析”窗口。
+我们先看 `bionic/linker/linker.cpp`，它在处理 `DT_PLTGOT` 时明确写着 `RTLD_LAZY is not supported`：`link_image()` 调用 `relocate()` 填充跳转槽，随后调用 `protect_relro()` 把 GNU RELRO（Relocation Read-Only，重定位后只读）区域设为只读。也就是说，Android 上没有 glibc 风格的“第一次调用时再解析”窗口。
 
 这带来两个直接推论。若只要求拦截安装后的调用，Hook 可以在 `dlopen()` 返回后执行；若要覆盖构造函数或 `.init_array` 内的调用，就必须赶在这些调用之前完成。
 
@@ -636,15 +640,15 @@ static bool register_hook_task(void) {
 
 #### xHook 的位置
 
-xHook 同样通过 ELF 重定位槽实现 PLT Hook，KOOM 的部分模块仍在用。新项目评估时不妨同时看 ByteHook——它对代理链、多 Hook 和晚加载 DSO 的处理有更完整的公开说明；已有 xHook 项目可以继续用，重点是验证当前 fork 对 16 KB 页、RELRO、CFI（Control-Flow Integrity，控制流完整性）、晚加载 DSO 和目标 ABI 的处理。
+xHook 同样通过 ELF 重定位槽实现 PLT Hook，KOOM 的部分模块仍在用。新项目评估时我们不妨同时看 ByteHook——它对代理链、多 Hook 和晚加载 DSO 的处理有更完整的公开说明；已有 xHook 项目可以继续用，重点是验证当前 fork 对 16 KB 页、RELRO、CFI（Control-Flow Integrity，控制流完整性）、晚加载 DSO 和目标 ABI 的处理。
 
 ### Inline Hook：改写函数入口
 
 Inline Hook 换了一个改法：在目标函数入口写入跳转，让所有到达该地址的调用转向代理函数。为了还能调用原实现，框架保存被覆盖的指令、重定位到 trampoline（跳板代码区），执行后再跳回原函数剩余部分。
 
-这个过程包含三项难点：
+这个过程包含三项难点，我们逐条看：
 
-1. 入口处被覆盖的指令要放得下跳转，并按完整指令边界覆盖，避免截断半条指令；
+1. 入口处被覆盖的指令要放得下跳转，覆盖范围以整条指令为单位，避免截断半条指令；
 2. 被搬走的 PC-relative（相对当前指令地址寻址）指令要按 trampoline 的新地址重新编码；
 3. 写入完成后要刷新指令缓存，并处理并发线程可能正在执行入口指令的情况。
 
@@ -710,11 +714,11 @@ static bool uninstall_getpid_hook(void) {
 
 图：按库名和符号名登记时，还需区分同步完成、等待装载和失败。 pending 的后续结果由 callback 确认；安装完成后仍需已知调用验证命中，卸载32/33终态也会释放任务。
 
-我们再看实现细节。ShadowHook `v2.0.1` 的 release 配置仍优先使用 branch island，目标地址只需改写一条相对跳转，减少了多指令分步写入的窗口；分配器先尝试在分支范围内用 `mmap()` 创建匿名内存页，再尝试目标 ELF 的空隙，地址范围、页权限或可用空隙不足都可能让安装失败。`v2.0.1` 还修复了 `v2.0.0` 引入的并发 `dlclose()` ANR 和 arm64 可执行段尾部越界等问题，所以 2.0.0 的稳定性测试外推不到当前版本。业务代码仍要处理失败并继续运行——Hook 安装失败时，进程照常启动。
+我们再看实现细节。ShadowHook `v2.0.1` 的 release 配置仍优先使用 branch island，目标地址只需改写一条相对跳转，减少了多指令分步写入的窗口。分配器先尝试在分支范围内用 `mmap()` 创建匿名内存页，再尝试目标 ELF 的空隙，地址范围、页权限或可用空隙不足都可能让安装失败。`v2.0.1` 还修复了 `v2.0.0` 引入的并发 `dlclose()` ANR 和 arm64 可执行段尾部越界等问题，所以 2.0.0 的稳定性测试外推不到当前版本。业务代码仍要处理失败并继续运行——Hook 安装失败时，进程照常启动。
 
 #### 可执行内存、W^X 与 SELinux
 
-W^X（Write xor Execute）是内存页避免同时可写、可执行的安全原则，RWX 则表示读、写、执行三种权限同时存在。先澄清一个流传的说法：Android 17 没有一条“targetSdk 34 起普通应用禁止所有 RWX”的统一规则——AOSP `system/sepolicy/private/app.te` 仍允许 `appdomain self:process execmem`，源码注释给出的用途是 WebView 和应用自带的 JIT 编译器。ShadowHook `v2.0.1` 在改写目标页和分配匿名 trampoline 页时都会请求 `PROT_READ | PROT_WRITE | PROT_EXEC`；SELinux 的 `execmem` 许可只是其中一个前提，任意映射操作也未必成功。
+W^X（Write xor Execute）是内存页避免同时可写、可执行的安全原则，RWX 则表示读、写、执行三种权限同时存在。我们先澄清一个流传的说法：Android 17 没有一条“targetSdk 34 起普通应用禁止所有 RWX”的统一规则——AOSP `system/sepolicy/private/app.te` 仍允许 `appdomain self:process execmem`，源码注释给出的用途是 WebView 和应用自带的 JIT 编译器。ShadowHook `v2.0.1` 在改写目标页和分配匿名 trampoline 页时都会请求 `PROT_READ | PROT_WRITE | PROT_EXEC`；SELinux 的 `execmem` 许可只是其中一个前提，任意映射操作也未必成功。
 
 反过来，任意地址都能改同样不成立：
 
@@ -729,7 +733,7 @@ W^X（Write xor Execute）是内存页避免同时可写、可执行的安全原
 
 #### 指令缓存
 
-ARM 上用数据写入修改代码后，还要让新指令对 CPU 取指可见。框架一般调用 `__builtin___clear_cache(begin, end)`，由编译器运行库执行适配当前架构的 cache maintenance（缓存维护）与 memory barrier（内存屏障）；业务 SDK 自己复制一段固定汇编时，要留意 CPU、内核和编译器之间的差异。
+ARM 上用数据写入修改代码后，我们还要让新指令对 CPU 取指可见。框架一般调用 `__builtin___clear_cache(begin, end)`，由编译器运行库执行适配当前架构的 cache maintenance（缓存维护）与 memory barrier（内存屏障）；业务 SDK 自己复制一段固定汇编时，要留意 CPU、内核和编译器之间的差异。
 
 ### ART 方法 Hook 的版本风险
 
@@ -749,7 +753,7 @@ ARM 上用数据写入修改代码后，还要让新指令对 CPU 取指可见�
 
 #### JVMTI 的适用范围
 
-JVMTI 前面出现过几次，这里把它的适用范围说清楚：它是 Java Virtual Machine Tool Interface，用于调试和运行时检查。Android 提供了 JVMTI 与 `Debug.attachJvmtiAgent()`，但把它当任意线上注入接口用在普通发布应用上行不通：官方 API 明确要求应用是 debuggable，否则抛出 `SecurityException`；agent 还受平台版本、启动方式和可用 capability（能力集合）约束。测试、基准和受控诊断环境优先考虑 JVMTI；全量线上方法监控更适合构建期插桩或采样。
+JVMTI 前面出现过几次，我们在这里把它的适用范围说清楚：它是 Java Virtual Machine Tool Interface，用于调试和运行时检查。Android 提供了 JVMTI 与 `Debug.attachJvmtiAgent()`，但把它当任意线上注入接口用在普通发布应用上行不通：官方 API 明确要求应用是 debuggable，否则抛出 `SecurityException`；agent 还受平台版本、启动方式和可用 capability（能力集合）约束。测试、基准和受控诊断环境优先考虑 JVMTI；全量线上方法监控更适合构建期插桩或采样。
 
 ### ELF 与进程边界
 
@@ -759,7 +763,7 @@ linker namespace（动态链接器命名空间）限制了普通 `dlopen()` / `d
 
 工程上，我们应把下面这些信息随问题一起保存：
 
-- 目标符号所在 DSO 的 basename（不含目录的文件名）、Build ID（二进制构建标识） 和运行时路径；
+- 目标符号所在 DSO 的 basename（不含目录的文件名）、Build ID（二进制构建标识）和运行时路径；
 - 目标是公开 NDK 符号、应用自有符号，还是平台私有符号；
 - 失败设备的 `/proc/self/maps` 摘要和 Hook 状态码；
 - 系统 build fingerprint（构建指纹）、ABI、page size 和 ART module version。
@@ -779,12 +783,14 @@ Hook 框架要处理两类问题：
 
 所以进程应通过 `getpagesize()` 或 `sysconf(_SC_PAGESIZE)` 读取页大小；`4096`、`0xFFF` 这类写死的常数，只在页大小恰好为 4 KB 时正确。基础页大小由运行中的内核配置决定，“同一设备上 64 位进程用 16 KB、32 位进程用 4 KB”这类通用规则在这里套不上。
 
-还有一个常见误解：ELF section（链接视角的节）的文件偏移，并不会因为页大小从 4 KB 变成 16 KB 就自动从 `+0x1000` 改成 `+0x4000`。内存加载由 program header（装载视角的段表）、`p_vaddr`、`p_offset`、`p_align` 与 load bias（装载基址修正量）共同决定。Hook 工具应读取 program header 和动态重定位表；section 偏移要实测，靠猜会读错。
+还有一个常见误解：ELF section（链接视角的节）的文件偏移，并不会因为页大小从 4 KB 变成 16 KB 就自动从 `+0x1000` 改成 `+0x4000`。内存加载由 program header（装载视角的段表）、`p_vaddr`、`p_offset`、`p_align` 与 load bias（装载基址修正量）共同决定。Hook 工具应读取 program header 和动态重定位表；section 偏移要我们实测，靠猜会读错。
 
 ShadowHook `v2.0.1` 的构建脚本为 arm64 设置 `-Wl,-z,max-page-size=16384`，地址取整和 `mprotect()` 区间都用运行时 page size。采用预编译 AAR 时，仍要用 `readelf`、APK Analyzer 或官方脚本检查实际产物和所有传递依赖——一个兼容的 Hook 库，救不了 APK 里另一个未对齐的 native SDK。
 
 
 #### 32 位与 64 位
+
+我们先按下表逐项对照 AArch64 与 AArch32。
 
 | 项目 | AArch64 | AArch32 |
 |---|---|---|
@@ -798,18 +804,18 @@ ShadowHook `v2.0.1` 的构建脚本为 arm64 设置 `-Wl,-z,max-page-size=16384`
 
 #### 多进程
 
-Hook 状态属于当前进程的地址空间：主进程安装成功，并不会自动作用到 `android:process=":remote"` 进程、isolated process（隔离进程）、WebView renderer（渲染进程）或独立 native 进程。每个目标进程都要单独决定是否加载 SDK、何时安装、如何上报。
+Hook 状态属于当前进程的地址空间：主进程安装成功，并不会自动作用到 `android:process=":remote"` 进程、isolated process（隔离进程）、WebView renderer（渲染进程）或独立 native 进程。每个目标进程我们都要单独决定是否加载 SDK、何时安装、如何上报。
 
 在 zygote（应用进程的孵化进程）里预装应用 Hook 这条路，普通应用走不到：拿不到这个控制点，把系统库修改状态跨 fork 传播还会扩大影响范围。进程级初始化放在目标进程自己的早期组件里就好，Hook 安装也要避开首帧路径。
 
 
 ### 回调代码的运行约束
 
-高频函数的代理处在被观测路径内部，所以下面的约束应直接写进 SDK 设计：
+高频函数的代理处在被观测路径内部，所以下面的约束我们应直接写进 SDK 设计：
 
 - 用 TLS（Thread-Local Storage，线程局部存储）或框架提供的代理栈机制防止递归；Hook `malloc` 时，容器扩容、日志、符号化都可能再次分配；
 - 保留并恢复 `errno`，除非代理有意改变被调用函数的错误语义；
-- 不在 loader lock（动态装载器锁）、allocator lock（分配器锁） 或 signal handler（信号处理函数） 上下文做阻塞 I/O、Binder 调用或 Java 回调；
+- 不在 loader lock（动态装载器锁）、allocator lock（分配器锁）或 signal handler（信号处理函数）上下文做阻塞 I/O、Binder 调用或 Java 回调；
 - 固定大小缓冲区满时丢弃样本，并记录丢弃计数；
 - 调用栈采集要抽样，每次分配、锁或系统调用上都执行完整 unwind 是承受不起的；
 - 安装、卸载与目标函数并发执行时，要按框架文档处理生命周期；
@@ -832,7 +838,7 @@ Hook 状态属于当前进程的地址空间：主进程安装成功，并不会
 
 #### KOOM
 
-把 KOOM 的模块合并成一条“Hook malloc 解决 OOM”，会掩盖三条不同的路径：
+我们若把 KOOM 的模块合并成一条“Hook malloc 解决 OOM”，会掩盖三条不同的路径：
 
 - Java OOMMonitor 轮询 heap、线程和 fd 等指标，达到条件后暂停 ART、fork 子进程、恢复主进程，再由子进程写出 HPROF 并在设备侧分析；
 - Native LeakMonitor 使用 xHook 介入 `malloc`、`calloc`、`realloc`、`free` 等分配器函数，记录地址、大小与栈；检测时调用平台私有 `libmemunreachable` 取得不可达内存区间，再与仍未释放的记录交叉匹配；
@@ -846,7 +852,7 @@ Hook 状态属于当前进程的地址空间：主进程安装成功，并不会
 
 Hook 回调不要直接写 `/sys/kernel/tracing/trace_marker`：普通应用通常没有稳定的 tracefs 写权限，手写格式也容易与平台演进脱节。我们改用 `android.os.Trace`、ATrace NDK API 或 Perfetto SDK，让受支持的入口处理权限、编码和 data source（数据源）注册。
 
-低频阶段事件可以在实际执行线程上写 slice（带开始和结束的时间区间）；高频函数更适合在进程内聚合成 counter（随时间变化的数值）、直方图或少量异常样本，再与 Perfetto 时间轴对齐——否则 trace 体积和写入开销会反过来改变被测路径。在后台线程调用 [Trace.beginSection](https://developer.android.com/reference/android/os/Trace) 记录的是后台线程与发出时刻；要重建原样本轨道，应使用支持显式 timestamp / track 的 [Perfetto Track Event 接口](https://perfetto.dev/docs/instrumentation/track-events)，保留原时钟域并遵守同一轨道的事件顺序。
+低频阶段事件可以在实际执行线程上写 slice（带开始和结束的时间区间）。高频函数更适合在进程内聚合成 counter（随时间变化的数值）、直方图或少量异常样本，再与 Perfetto 时间轴对齐——否则 trace 体积和写入开销会反过来改变被测路径。在后台线程调用 [Trace.beginSection](https://developer.android.com/reference/android/os/Trace) 记录的是后台线程与发出时刻；要重建原样本轨道，应使用支持显式 timestamp / track 的 [Perfetto Track Event 接口](https://perfetto.dev/docs/instrumentation/track-events)，保留原时钟域并遵守同一轨道的事件顺序。
 
 我们要求一条有诊断价值的 Hook 记录至少带上：
 
@@ -865,15 +871,15 @@ Hook 回调不要直接写 `/sys/kernel/tracing/trace_marker`：普通应用通�
 
 #### 命中正确性
 
-准备已知调用次数的测试路径，同时记录原函数与代理计数。覆盖 DSO 已加载、晚加载、`dlsym()` 直接调用、同符号多调用方和多进程。PLT Hook 未命中内部直调属于已知的能力限制，报告时如实标注即可。
+我们准备已知调用次数的测试路径，同时记录原函数与代理计数。覆盖 DSO 已加载、晚加载、`dlsym()` 直接调用、同符号多调用方和多进程。PLT Hook 未命中内部直调属于已知的能力限制，报告时如实标注即可。
 
 #### 语义一致性
 
-对比启用前后的返回值、`errno`、异常、线程行为和文件内容。含可变参数、C++ 成员函数、结构体返回值或 vendor 私有 ABI 的函数，需要单独核对调用约定。
+我们对比启用前后的返回值、`errno`、异常、线程行为和文件内容。含可变参数、C++ 成员函数、结构体返回值或 vendor 私有 ABI 的函数，需要单独核对调用约定。
 
 #### 性能开销
 
-在目标设备上分别测：
+我们在目标设备上分别测：
 
 1. 未加载 Hook SDK；
 2. SDK 已加载但未安装目标；
@@ -884,10 +890,12 @@ Hook 回调不要直接写 `/sys/kernel/tracing/trace_marker`：普通应用通�
 
 #### 故障恢复
 
-注入符号不存在、`mprotect()` 失败、island 耗尽、buffer 满、重复安装和卸载并发。这些场景下应用应继续运行，诊断平台收到明确状态码；Hook 失败后还继续解引用空的原函数指针，就是把观测故障升级成业务崩溃。
+我们注入符号不存在、`mprotect()` 失败、island 耗尽、buffer 满、重复安装和卸载并发。这些场景下应用应继续运行，诊断平台收到明确状态码；Hook 失败后还继续解引用空的原函数指针，就是把观测故障升级成业务崩溃。
 
 
 ### 选型建议
+
+我们按目标找优先方案，再看什么时候才考虑 Hook。
 
 | 目标 | 优先方案 | 何时考虑 Hook |
 |---|---|---|
@@ -944,11 +952,11 @@ churn 指对象在短时间内大量创建又回收。我们选方案时先写�
 
 ## 结论
 
-回到三种 Hook 本身。PLT Hook 按调用方重定位槽生效，覆盖范围有限但修改面较小；Inline Hook 改写函数入口，覆盖更广，代价是指令重定位、并发写入和可执行内存风险；ART 方法 Hook 还要面对 JIT/AOT/内联和 Mainline（可独立更新的系统模块机制）更新。三者没有统一的“稳定性排名”，结论取决于目标、调用路径和设备组合。
+回到三种 Hook 本身。PLT Hook 按调用方重定位槽生效，覆盖范围有限但修改面较小。Inline Hook 改写函数入口，覆盖更广，代价是指令重定位、并发写入和可执行内存风险。ART 方法 Hook 还要面对 JIT/AOT/内联和 Mainline（可独立更新的系统模块机制）更新。三者没有统一的“稳定性排名”，结论取决于目标、调用路径和设备组合。
 
 落到测试组合上，GNU RELRO、linker namespace、APEX、CFI/BTI/PAC/MTE、16 KB 页与多进程都要覆盖。SELinux 同样概括不成一句“普通应用没有 execmem”：AOSP Android 17 的 appdomain 仍有 `execmem` 许可，具体映射操作仍可能受文件类型、VMA、厂商策略和加固机制限制。
 
-性能工具的目标是减少未知量。现有 Trace、Perfetto、Profiler 或构建期插桩能给答案时，我们直接使用它们；缺口落在明确函数边界上时，再安装最小范围的 Hook，并用命中、语义、开销和故障四组测试证明采集本身可信。
+性能工具的目标是减少未知量。现有 Trace、Perfetto、Profiler 或构建期插桩能给答案时，我们直接使用它们；缺口落在明确的函数上时，再安装最小范围的 Hook，并用命中、语义、开销和故障四组测试证明采集本身可信。
 
 
 ## 参考资料
