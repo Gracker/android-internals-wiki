@@ -19468,6 +19468,28 @@
       "summary": "store 角色括注仍写“达到容量后覆盖旧记录”，与同章 PowerStatsLogger 段按文件年龄轮转/删除的描述矛盾",
       "type": "source-mismatch",
       "updated_at": "2026-12-14T03:07:20.599630+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "已在 4.3 补入 SyncQueued→SyncStart 的队列等待/接单后准备区别，12.3 补入按 doFrame VSyncId 对齐 postAndWait/DrawFrames 并检查前一任务及 Runnable 调度的方法，FrameMetrics 表明确 SYNC_START→ISSUE_DRAW_COMMANDS_START。Android 17 源码与官方 API 级别已核对；原样 FrameMetrics 主机 JVM 探针通过 15 个场景、164 条断言，依赖桩及合成输入不代表设备调度或 GPU 实测。元数据、SUMMARY 链接、git diff --check 已通过，保留 ready-for-review / medium，不宣称全篇来源重新认证。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-080507-e0fb46c2",
+      "created_at": "2026-12-14T08:12:47.421382+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-080507-e0fb46c2",
+      "details": "章节 4.3、12.3 与 FrameMetrics 表未区分主线程提交等待和 SYNC_DURATION 覆盖区间。android-17.0.0_r1 FrameMetrics.java:295–300 从 SYNC_START 到 ISSUE_DRAW_COMMANDS_START 计同步指标；DrawFrameTask.cpp:72–93 在入队前记 SyncQueued，169–191 的 makeCurrent 和 layer 更新先于 prepareTree；CanvasContext.cpp:544–546 才记 SyncStart。短 SYNC_DURATION 不能排除这段前置等待，但 SyncQueued–SyncStart 也不能全部归因于线程调度。应补明端点与按同一 VSyncId 对齐 postAndWait/DrawFrames、检查前一任务及调度状态的方法。主机 JVM 原样 FrameMetrics 探针使用合成时间数组，15 个场景、164 条断言通过，仅支持指标运算，不代表设备时序实测。",
+      "id": "finding-ch02-01-sync-duration-prestart-gap",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#295",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp#72",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#544"
+      ],
+      "status": "fixed",
+      "summary": "同步等待排查未区分 SYNC_DURATION 与 SyncStart 前的入队等待和准备",
+      "type": "diagnostic-boundary",
+      "updated_at": "2026-12-14T08:16:21.925660+08:00"
     }
   ],
   "schema_version": 1
