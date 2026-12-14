@@ -7350,6 +7350,46 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "https://juejin.cn/post/7708649352419852339",
+      "title": "[掘金Android]",
+      "summary": "Flutter 开源记账 App Veri Fin 三个月复盘：不做账号、广告、自动记账，截图本机 OCR 加用户自配 AI Key。多币种分原币、扣款、本位币三字段；AI 工具只读冻结快照；小组件预览在 Android 12–14 需渲染 PNG，API 35 起支持生成。",
+      "chapter": "ch02",
+      "processed_at": "2026-12-15T06:20:07.601300+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 15,
+      "target_path": "src/part1-fundamentals/ch03-input/05-input-method-manager-performance.md",
+      "route_confidence": 25,
+      "route_terms": [
+        "app",
+        "veri",
+        "fin",
+        "key",
+        "png",
+        "api",
+        "rom"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-15-76979102-把 Android App 打包成系统应.md",
+      "title": "[技术文章] 把 Android App 打包成系统应用（System App）一句话结论 只有被平台私钥签名的 APK，放到 /sy",
+      "summary": "> 发布时间: 2026-10-19T06:38:46.000Z > 原文链接: https://juejin.cn/post/7697910269141893147 hai\\_android 2026-10-19 1,187 阅读2分钟 Kotlin Flow 全栈进阶专栏：从入门源码到生产级Android响应式架构 只有被平台私钥签名的 APK，放到 /system/...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-15T06:20:07.601300+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch14-perfetto/12-perfetto-sdk-in-app-tracing.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "app",
+        "system",
+        "kotlin",
+        "flow",
+        "aosp"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
