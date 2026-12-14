@@ -107,7 +107,7 @@ Direct reclaim 占用的是当前线程自己的执行时间。线程可能在 C
 <!-- gracker-diagram: ed10-02-allocation-and-reclaim-conditions -->
 ![按分配请求分别判断后台回收、同步回收与物理页规整](../../assets/diagrams/ch10/ed10-02-allocation-and-reclaim-conditions.png)
 
-图：固定6.18内核的条件/线程关系示意，不是完整page_alloc控制流。先按node/zone、order、GFP、reserve与碎片核对请求，各zone min/low/high参与不同判断，不构成全机free三级流水线。后台回收需允许等条件才可唤醒对应node的kswapd；快速尝试失败且GFP/上下文允许后，当前分配线程才可能同步direct reclaim。高阶需求还要连续块，基础页足够仍可受碎片限制，部分路径先compaction，后续reclaim/retry/失败不能固定排序。三机制可以交叠，用同TID事件、sched与调用栈追当前关键路径；kswapd Running与main D共现仅是线索，D也可能来自Binder/文件系统/fence等等待，回收不保证产生磁盘I/O。
+图：固定 6.18 内核里分配条件与线程的关系示意，不是完整的 page_alloc 控制流。先按 node/zone、order、GFP、reserve 与碎片核对这次请求；各 zone 的 min/low/high 参与不同判断，不构成全机 free 的三级流水线。后台回收要等允许条件成立，才会唤醒对应 node 的 kswapd；快速尝试失败、GFP 与上下文都允许之后，当前分配线程才可能同步 direct reclaim。高阶需求还要连续块，基础页足够仍可能受碎片限制，部分路径先 compaction，后续 reclaim/retry/失败没有统一顺序。三种机制可以交叠，我们用同 TID 的事件、sched 与调用栈追当前关键路径；kswapd Running 与 main D 共现只是线索，D 也可能来自 Binder、文件系统、fence 等等待，回收也不保证产生磁盘 I/O。
 
 Direct reclaim 会不会产生存储 I/O，取决于被处理的是什么页：clean file page 可以直接丢弃，匿名页在常见 Android 配置中可进入 ZRAM；设备若启用 ZRAM writeback（回写），部分数据也可能进入 backing device（后备存储设备）。所以我们分析时要把 vmscan、block I/O、ZRAM、refault 和线程状态放在一起看。
 
@@ -132,12 +132,12 @@ adb shell cat /proc/swaps
 adb shell dumpsys activity exit-info com.example.app
 ```
 
-`/proc/pressure/memory` 是系统级累计与平均信息，`vmstat` 需要用两个时间点做差分。要确认进程死亡原因，去看退出记录；当前 PSI 读数只反映当下，回溯某次退出要靠退出记录。
+我们读到的 `/proc/pressure/memory` 是系统级累计与平均信息，`vmstat` 则要用两个时间点做差分。要确认进程死亡原因，去看退出记录；当前 PSI 读数只反映当下，回溯某次退出要靠退出记录。
 
 <!-- gracker-diagram: ed10-02-psi-task-sets-and-time-views -->
-![PSI some / full 是不同任务集合，avg 与 total 也用不同时间口径](../../assets/diagrams/ch10/ed10-02-psi-task-sets-and-time-views.png)
+![PSI some / full 是不同任务集合，avg 与 total 的时间尺度也不同](../../assets/diagrams/ch10/ed10-02-psi-task-sets-and-time-views.png)
 
-图：轨道只作教学：同一memory资源/统计范围仅A/B两项任务且全段non-idle，没有测量值或真实时长比例。some是至少一项任务因内存压力停顿的时间并集，full是全部非idle任务同时停顿的交集；full为零仍可有some或严重局部延迟。avg10/60/300为10/60/300秒尺度指数移动平均，不是精确滑窗算术平均；total以微秒累计，在同一计数范围且无重置时用两次读数差分，并保留实际t1/t2。系统级和cgroup范围不混算；PSI不提供具体页/进程/分配根因，当前读数不能反推过去某次退出，需同窗回收、线程和进程证据。
+图：轨道只作教学：同一 memory 资源/统计范围仅 A/B 两项任务且全段 non-idle，没有测量值或真实时长比例。some 是至少一项任务因内存压力停顿的时间并集，full 是全部非 idle 任务同时停顿的交集；full 为零仍可有 some 或严重局部延迟。avg10/60/300 为 10/60/300 秒尺度的指数移动平均，不是精确滑窗算术平均；total 以微秒累计，在同一计数范围且无重置时用两次读数差分，并保留实际 t1/t2。系统级和 cgroup 范围不混算；PSI 不提供具体页/进程/分配根因，当前读数推不出过去某次退出，回溯它要靠同窗的回收、线程和进程记录。
 
 ## 3. Android 17 的两个 PSI 消费者
 
@@ -148,7 +148,7 @@ lmkd（low memory killer daemon，低内存终止守护进程）初始化 PSI mo
 
 `use_minfree_levels` 在 Android 17 影响的是 kill strategy（终止进程策略）。旧版那套 `ro.lmk.use_psi=false` 的理解在这里已经对不上：Android 17 源码里这个 PSI 开关的旧用法已经没有了。
 
-排查 lmkd 选择目标时，我们以事件证据为准：
+排查 lmkd 选择目标时，我们以事件记录为准：
 
 - 被杀 PID、UID 与进程名。
 - 目标 `oom_score_adj` 与本轮 `min_oom_score`（本轮允许选择的最低 OOM 分值）。
@@ -157,12 +157,12 @@ lmkd（low memory killer daemon，低内存终止守护进程）初始化 PSI mo
 
 杀进程的 adj 界限没有全设备通用的定值：进程状态、设备属性、OEM 策略和当时压力都会改变候选范围。
 
-Android 17 在 `reaper.kill()` 返回成功后调用 `ATRACE_INSTANT_FOR_TRACK()`，description 格式为 `lmk,pid,reason,oomadj,min_oom_score,max_thrashing`；正常压力选择路径还写入 `lowmemorykiller` 日志与统计。这个 instant 标记的是提交终止请求的时刻，进程是否真正退出、物理页是否回收完，要另找证据。现代设备上排查，我们优先读这个 userspace instant（用户空间瞬时事件）、logcat/statsd 和 `ApplicationExitInfo`；legacy（旧式）`lowmemorykiller/lowmemory_kill` 内核事件可能根本不存在，别把它当依赖。
+`reaper.kill()` 返回成功后会调用 `ATRACE_INSTANT_FOR_TRACK()`，description 格式为 `lmk,pid,reason,oomadj,min_oom_score,max_thrashing`；正常压力选择路径还写入 `lowmemorykiller` 日志与统计。这个 instant 标记的是提交终止请求的时刻，进程是否真正退出、物理页是否回收完，要另行确认。现代设备上排查，我们优先读这个 userspace instant（用户空间瞬时事件）、logcat/statsd 和 `ApplicationExitInfo`；legacy（旧式）`lowmemorykiller/lowmemory_kill` 内核事件可能根本不存在，别把它当依赖。
 
 
 ### 3.2 system_server 的 LowMemDetector
 
-`LowMemDetector` 是 system_server 内部的另一条 PSI 路径。Android 17 的 Native 实现注册三个 monitor：
+`LowMemDetector` 是 system_server 内部的另一条 PSI 路径。Native 实现注册了三个 monitor：
 
 | 内部等级 | PSI 类型 | AOSP Android 17 窗口与 stall |
 | --- | --- | --- |
@@ -170,7 +170,9 @@ Android 17 在 `reaper.kill()` 返回成功后调用 `ATRACE_INSTANT_FOR_TRACK()
 | MEDIUM | `PSI_FULL` | 1 s 窗口内 30 ms |
 | HIGH | `PSI_FULL` | 1 s 窗口内 50 ms |
 
-这些窗口和 stall 数值是 `android-17.0.0_r1` 的 Framework 常量，拿到 OEM 分支上只当参考值，各分支可能设自己的性能阈值。Java 的 LowMemThread 调用 JNI，通过 epoll 等待事件；同批事件取最高等级。已有压力时以 1 秒超时继续等待，无新事件则返回 NORMAL；无压力时无限等待。`criticalLowMemory` slice 标记的是这套检测器处于 CRITICAL 的区间，和原始 PSI full 停顿时长要分开看。ActivityManager 读取该状态后还可能使用覆盖值和进程数量等门限，再更新 memory factor 与进程统计。
+这些窗口和 stall 数值是 `android-17.0.0_r1` 的 Framework 常量，拿到 OEM 分支上只当参考值，各分支可能设自己的性能阈值。
+
+Java 的 LowMemThread 调用 JNI，通过 epoll 等待事件；同批事件取最高等级。已有压力时以 1 秒超时继续等待，无新事件则返回 NORMAL；无压力时无限等待。`criticalLowMemory` slice 标记的是这套检测器处于 CRITICAL 的区间，和原始 PSI full 停顿时长要分开看。ActivityManager 读取该状态后还可能使用覆盖值和进程数量等门限，再更新 memory factor 与进程统计。
 
 
 LowMemDetector 与 lmkd 读取的是同一个 PSI 子系统，只是监听配置和动作不同：前者属于 system_server 状态管理，后者负责内存压力下的进程选择与终止。所以看到两个监听 fd（文件描述符），不表示 PSI 被重复计算。
@@ -178,18 +180,18 @@ LowMemDetector 与 lmkd 读取的是同一个 PSI 子系统，只是监听配置
 <!-- gracker-diagram: ed10-02-psi-consumers-and-detector-state -->
 ![同一个 PSI 子系统供两个消费者各自注册触发器](../../assets/diagrams/ch10/ed10-02-psi-consumers-and-detector-state.png)
 
-图：两个消费者各自注册trigger，监听数不意味着PSI停顿重复记账。固定r1 lmkd按use_new_strategy和low-RAM/minfree等产品组合选策略：新策略LOW关闭、MEDIUM partial stall/CRITICAL complete stall，旧策略仍用PSI且仅支持v1memcg；minfree不是已不存在的旧use_psi开关。收到事件还需watermark/swap/refault/thrashing/adj/footprint等上下文才决定是否选进程。LowMemDetector则用三个1s固定framework窗口：some15ms、full30ms、full50ms；同批取最高，无压力无限等待，已有压力至多等1s，无新事件回NORMAL。Java状态和criticalLowMemory区间还经AppProfiler覆盖值/进程数门限更新memory factor；critical slice不是raw full停顿时长，这些阈值也不是全部OEM性能阈值。
+图：两个消费者各自向 PSI 注册 trigger，监听数不表示 PSI 停顿时间被重复记账。固定 r1 的 lmkd 按 use_new_strategy 和 low-RAM/minfree 等产品组合选策略：新策略 LOW 关闭、MEDIUM 对应 partial stall / CRITICAL 对应 complete stall，旧策略仍用 PSI 且仅支持 v1 memcg；minfree 也不是那个已经不存在的旧 use_psi 开关。收到事件后，还要看 watermark/swap/refault/thrashing/adj/footprint 等上下文，才决定是否选进程。LowMemDetector 则用三个 1 s 的固定 framework 窗口：some 15 ms、full 30 ms、full 50 ms；同批取最高，无压力时无限等待，已有压力至多等 1 s，无新事件回 NORMAL。Java 状态和 criticalLowMemory 区间还经 AppProfiler 的覆盖值/进程数门限更新 memory factor；critical slice 不是 raw full 停顿时长，这些阈值也不是全部 OEM 性能阈值。
 
 ## 4. lmkd kill 怎样转化为用户性能损失
 
-cached process 退出后会释放它的地址空间与资源引用；实际能收回多少物理内存，取决于共享页、其他资源持有者与回收时机，跟被杀前 RSS 是两回事。用户再次访问且对应进程已不存在时，系统需要重新创建进程，加载代码与资源，初始化 Application / ContentProvider，并按入口恢复 Activity 和业务状态。这笔代价随包体、I/O、初始化工作、编译状态和系统压力浮动，一个固定毫秒数概括不了它。
+评估一次 kill 的代价时，我们先看它到底释放了多少内存。cached process 退出后会释放它的地址空间与资源引用；实际能收回多少物理内存，取决于共享页、其他资源持有者与回收时机，跟被杀前 RSS 是两回事。用户再次访问且对应进程已不存在时，系统需要重新创建进程，加载代码与资源，初始化 Application / ContentProvider，并按入口恢复 Activity 和业务状态。这笔代价随包体、I/O、初始化工作、编译状态和系统压力浮动，一个固定毫秒数概括不了它。
 
 评估低内存的产品影响时，我们至少要关联这几项：
 
 <!-- gracker-diagram: ed10-02-kill-submission-to-return-evidence -->
 ![从终止请求标记到实际退出、用户返回与冷启动分别取证](../../assets/diagrams/ch10/ed10-02-kill-submission-to-return-evidence.png)
 
-图：仅正常压力选择且reaper.kill返回成功的r1路径写lmk instant及相应日志统计，失败或hook已处理有别的分支。instant记录pid/reason/oomadj/min_oom_score/max_thrashing，是提交请求标记，不能当实际死亡或全部物理页回收完成点。图中箭头表示证据关联，不规定实际死亡一定晚于instant；按PID/进程代次另对死亡通知和资源持有者状态，共享页与同包其他进程另看，回收量不直接等于kill前RSS。只有实际用户返回同一入口且目标进程此时不存在，才关联重建进程、代码/资源、Application/Provider、首帧及状态恢复CPU/I/O，并同设备同入口比较返回间隔/冷热转换比例/完成时间，无通用毫秒数。lmkd REASON_LOW_MEMORY与Limiter REASON_OTHER/MemoryLimiter:AnonSwap分开统计。
+图：只有正常压力选择、且 reaper.kill 返回成功的 r1 路径会写 lmk instant 及相应日志统计；失败或 hook 已处理走别的分支。instant 记录 pid/reason/oomadj/min_oom_score/max_thrashing，是提交请求的标记，不是实际死亡或全部物理页回收完成的时刻。图中箭头表示各条记录之间的关联，不规定实际死亡一定晚于 instant；死亡通知和资源持有者状态按 PID/进程代次另行核对，共享页与同包其他进程另看，回收量不直接等于 kill 前 RSS。只有用户实际返回同一入口、且目标进程此时不存在，才关联到重建进程、代码/资源、Application/Provider、首帧及状态恢复的 CPU/I/O，并在同设备同入口下比较返回间隔/冷热转换比例/完成时间，这里没有通用的毫秒数。lmkd 的 REASON_LOW_MEMORY 与 Limiter 的 REASON_OTHER/MemoryLimiter:AnonSwap 分开统计。
 
 1. lmkd kill 时间与原因。
 2. 用户返回该 App 的时间间隔。
@@ -210,12 +212,12 @@ ART GC 的频率主要由 App 的 allocation rate（分配速率）、live set�
 
 60 Hz 一帧约 16.67 ms，120 Hz 一帧约 8.33 ms，刷新率越高，可供 GC pause、调度延迟和回收干扰使用的余量越小，能容忍的停顿也越短。是否掉帧仍要按实际 FrameTimeline（帧时间线）、GC slice 和调度时间判断，通用的 GC 毫秒阈值在这里立不住。
 
-如果 GC 密度上升而 PSI、vmscan 和 kswapd 平稳，问题更可能来自 App allocation churn。若 PSI 和 direct reclaim 上升而 GC 不变，瓶颈可能位于系统回收或 I/O。两组信号重叠时，再检查 CPU 竞争和分配线程调用栈。
+如果 GC 密度上升而 PSI、vmscan 和 kswapd 平稳，问题更可能来自 App allocation churn。若 PSI 和 direct reclaim 上升而 GC 不变，瓶颈可能位于系统回收或 I/O。两组信号重叠时，我们再检查 CPU 竞争和分配线程调用栈。
 
 
 ## 6. Android 17 中 `memevents` 与旧 `mm_events`
 
-这两个名字容易混淆，指向的东西不同：
+这两个名字容易混淆，我们先把它们指向的东西分开：
 
 - `libmemevents`：Android 17 的 BPF（内核可编程观测机制）memory event 库。lmkd 的 `MemEventListener` 要求 direct reclaim begin/end 与 kswapd wake/sleep 注册成功；vendor kill 和 zone info 更新是可选事件。listener 不可用、必需事件或 epoll 注册失败时，回退到 vmstat（内核虚拟内存统计）；可选事件缺失时整个 listener 还能继续用。
 - Perfetto `mm_events` service：旧版本中用于常驻启用 `kmem_activity` trigger 的脚本和 probe（探针）。
@@ -227,7 +229,7 @@ ART GC 的频率主要由 App 的 allocation rate（分配速率）、live set�
 
 在 `android-17.0.0_r1` 的 Perfetto `tools/`、`src/traced/probes/` 与 `test/configs/` 目录中，已经找不到旧 `mm_events` 工具、`kmem_activity_trigger` probe 及相应配置入口。所以在 Android 17 上排查时，别默认 `persist.mm_events.enabled`、`/vendor/etc/mm_events.cfg` 或 `mem.mm_events` SQL view（查询视图）存在，先核验再使用。OEM 或旧系统可能保留自己的版本，同样要从设备镜像和 trace schema（轨迹数据结构）核验。
 
-我们在 Android 17 上排查时，通用的证据来源仍是 vmscan / compaction ftrace（内核函数跟踪事件）、PSI、vmstat、lmkd userspace event、进程统计和 App trace。
+我们在 Android 17 上排查时，通用的数据来源仍是 vmscan / compaction ftrace（内核函数跟踪事件）、PSI、vmstat、lmkd userspace event、进程统计和 App trace。
 
 
 ## 7. 用 Perfetto 还原压力时间窗
@@ -344,7 +346,7 @@ adb shell cat /proc/sys/vm/page-cluster
 
 图：教学算例：n=3 对应至多 8 页的尺度，4 KiB 与 16 KiB 基础页分别是 32 KiB 和 128 KiB。实际预读量可能更少。
 
-评估 ZRAM 改动要同时比较：
+我们评估 ZRAM 改动时，要同时比较：
 
 
 - `pswpin` / `pswpout`（累计换入/换出页数）、ZRAM 占用和压缩效率。
@@ -353,7 +355,7 @@ adb shell cat /proc/sys/vm/page-cluster
 - 压缩线程 CPU 与功耗。
 - lmkd kill、refault 和 cached App 存活。
 
-只提高压缩比可能增加 CPU；`disksize` 表示的是逻辑设备容量，把它设大，不等同于立即预分配等量 RAM；真正填入更多数据时，压缩池、不可压缩页和元数据才会占用物理内存。参数应按 SoC、RAM 档位和负载测试。
+只提高压缩比可能增加 CPU。`disksize` 表示的是逻辑设备容量，把它设大并不等同于立即预分配等量 RAM；真正填入更多数据时，压缩池、不可压缩页和元数据才会占用物理内存。参数应按 SoC、RAM 档位和负载测试。
 
 ### 8.2 MGLRU
 
@@ -364,12 +366,12 @@ Multi-Gen LRU（MGLRU，多代最近最少使用）用 generation（代）记录
 
 ### 8.3 Cached App Optimizer
 
-Android 17 的 `CachedAppOptimizer` 同时包含 cached app compaction（缓存进程内存压减）与 freezer（进程冻结）逻辑。compaction profile 有 `SOME`（file）、`ANON` 和 `FULL`（file + anon），系统会根据 RSS、时间、swap 余量和配置决定是否执行或降级。
+`CachedAppOptimizer` 同时包含 cached app compaction（缓存进程内存压减）与 freezer（进程冻结）逻辑。compaction profile 有 `SOME`（file）、`ANON` 和 `FULL`（file + anon），系统会根据 RSS、时间、swap 余量和配置决定是否执行或降级。
 
 <!-- gracker-diagram: ch10-02-22-cached-compaction-resolution -->
 ![Cached App profile 还要经过降级和能力检查](../../assets/diagrams/ch10/ch10-02-22-cached-compaction-resolution.png)
 
-图：固定 r1 的请求 profile 不保证原样执行。策略筛选、降级、能力与页面状态都要核对，再比较实际 RSS 和回访成本。
+图：固定 r1 里请求的 profile 不保证原样执行。我们先核对策略筛选、降级、能力与页面状态，再比较实际 RSS 和回访成本。
 
 cached app compaction 经 `process_madvise` 或受支持的 memcg/task profile 请求压减驻留成本。`MADV_COLD` 主要把页降温，并不保证立刻降低 RSS；`MADV_PAGEOUT` 则尝试回收/换出，实际效果受页面和权限条件限制。它们保留业务对象的语义，对仍被持有的对象泄漏无能为力。Freezer 暂停 cached process 的调度，解冻时还要处理 Binder、文件锁和任务积压；它和物理页规整、ART GC 属于不同机制。
 
@@ -387,7 +389,7 @@ r1 监控的组合指标是 `memory.stat` 中的 anon + shmem，再加 `memory.s
 
 图：组合指标不是 PSS、RSS 或 Java heap。profiling 与终止都有条件；30 秒是固定 r1 的消息延迟，不是实际退出时刻保证。
 
-下列命令用于检查设备是否支持该机制，也可以在测试设备上验证受限场景：
+我们用下列命令检查设备是否支持该机制，也可以在测试设备上验证受限场景：
 
 ```bash
 adb shell am memory-limiter status
@@ -395,12 +397,14 @@ app_pid=12345  # 换成可重启测试进程的真实 PID
 adb shell am memory-limiter manual "$app_pid" 30
 ```
 
-命令在未启用 Memory Limiter 的设备上没有效果。这里的 `30` 在固定 r1 中经 Java 乘以 `1024 * 1024`，作为内存与 Swap 两项的 MiB 输入；帮助文字仍写 PERCENT，但执行代码没有做百分比换算。`manual … none` 先解析成 `-1`，再乘成 `-1048576`，JNI 对该值跳过节点写入，靠它撤销现有限制并不可靠；`max` 也不被这份 shell 解析器接受。测试后应重启目标进程，并读取其实际 cgroup 节点确认。当前官方文档可能描述后续修订，行为以固定 r1 的执行代码为准。手动值只用来验证恢复流程，别拿它推导产品阈值。
+命令在未启用 Memory Limiter 的设备上没有效果。这里的 `30` 在固定 r1 中经 Java 乘以 `1024 * 1024`，作为内存与 Swap 两项的 MiB 输入；帮助文字仍写 PERCENT，但执行代码没有做百分比换算。`manual … none` 先解析成 `-1`，再乘成 `-1048576`，JNI 对该值跳过节点写入，靠它撤销现有限制并不可靠；`max` 也不被这份 shell 解析器接受。
+
+测试后应重启目标进程，并读取其实际 cgroup 节点确认。当前官方文档可能描述后续修订，行为以固定 r1 的执行代码为准。手动值只用来验证恢复流程，别拿它推导产品阈值。
 
 <!-- gracker-diagram: ch10-02-25-manual-limit-version-trap -->
 ![手动测试要核对单位与撤销路径](../../assets/diagrams/ch10/ch10-02-25-manual-limit-version-trap.png)
 
-图：固定 r1 的 max 也不被 shell 解析器接受。手动值只验证恢复流程，不能当作产品阈值。
+图：固定 r1 的 max 也不被 shell 解析器接受。手动值只能用来验证恢复流程，靠它推不出产品阈值。
 
 ## 9. App 与低 RAM 产品适配
 
