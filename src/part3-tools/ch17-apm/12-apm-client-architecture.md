@@ -53,14 +53,13 @@ sources:
 
 # 千万级 DAU（Daily Active Users，日活跃用户数） 的 APM 端侧架构
 
-DAU 到千万级之后，APM SDK（应用性能监控软件开发包） 在单台设备上要做的还是那几件事，但极小比例的缺陷也会落在大量用户头上。SDK 的压力峰值往往与宿主故障同时出现：卡顿会增加慢帧事件，网络失败会积压待传批次，内存异常可能触发更高采样率或更重的诊断采集，进程退出又要求保住故障前的少量上下文。端侧架构要按这个峰值设计，平稳期的平均流量只能作参考。
+DAU 到千万级之后，APM SDK（应用性能监控软件开发包）在单台设备上要做的还是那几件事，但极小比例的缺陷也会落在大量用户头上。SDK 的压力峰值往往与宿主故障同时出现：卡顿会增加慢帧事件，网络失败会积压待传批次，内存异常可能触发更高采样率或更重的诊断采集，进程退出又要求保住故障前的少量上下文。端侧架构要按这个峰值设计，平稳期的平均流量只能作参考。
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
 Android 8—17 的应用都能采用以下队列、分片和上传模型；`ApplicationExitInfo`、`ProfilingManager` 等能力再按 API level 分支。
 
-“千万级 DAU”改变的是发布风险：一个只在 0.1% 设备出现的采集器回归，也会覆盖大量用户；重试一旦缺少随机错峰，就会在同一时刻形成请求峰值；目标范围过宽的远程指令会迅速消耗系统预算和用户流量。端侧因此要同时控制三样东西：单进程开销、跨进程一致性，以及一次配置或版本发布能影响的设备范围。
-
+“千万级 DAU”改变的是发布风险：一个只在 0.1% 设备出现的采集器回归，也会覆盖大量用户。重试一旦缺少随机错峰，就会在同一时刻形成请求峰值。目标范围过宽的远程指令会迅速消耗系统预算和用户流量。端侧因此要同时控制三样东西：单进程开销、跨进程一致性，以及一次配置或版本发布能影响的设备范围。
 
 ## 1. 端侧引擎的职责与不可破坏约束
 
@@ -78,16 +77,15 @@ Android 8—17 的应用都能采用以下队列、分片和上传模型；`Appl
 | 指令控制 | 验签、能力检查、TTL、预算 | 越权采集、过期指令、重样本失控 |
 | 自我保护 | 成本计数、断路器、分批发布开关 | 监控逻辑递归、服务端失联时无法降级 |
 
-这张表里有三个词后文会一直用到：schema 约定事件的字段、类型和兼容规则；spool 指尚未上传、暂存在 App 私有目录中的分片文件；TTL（Time To Live） 限定一条指令允许存活的时间。
+这张表里有三个词后文会一直用到：schema 约定事件的字段、类型和兼容规则。spool 指尚未上传、暂存在 App 私有目录中的分片文件。TTL（Time To Live）限定一条指令允许存活的时间。
 
 全链条共享三条硬约束：
 
 1. 业务线程不等待编码、文件、压缩、加密和网络。
 2. 所有内存、文件、重试和重样本都有上限。
-3. 高优先级故障证据有独立容量，普通指标再多也挤不进去。
+3. 高优先级故障记录有独立容量，普通指标再多也挤不进去。
 
-
-“业务线程不等待”指的是不在编码、文件这类慢操作上阻塞；至于每次调用的耗时，对象分配、CAS（Compare-And-Set，并发代码常用的原子比较后更新） 竞争、缺页（访问尚未驻留内存的页面）和线程调度都可能带来少量高延迟调用。所以我们要在目标低端机上实测入口 P50/P95/P99.9——分别对应 50%、95% 和 99.9% 的样本不高于该耗时——并给主线程路径配上自动降级。
+“业务线程不等待”指的是不在编码、文件这类慢操作上阻塞。至于每次调用的耗时，对象分配、CAS（Compare-And-Set，并发代码常用的原子比较后更新）竞争、缺页（访问尚未驻留内存的页面）和线程调度都可能带来少量高延迟调用。所以我们要在目标低端机上实测入口 P50/P95/P99.9——分别对应 50%、95% 和 99.9% 的样本不高于该耗时——并给主线程路径配上自动降级。
 
 ## 2. 线程模型
 
@@ -99,7 +97,7 @@ Android 8—17 的应用都能采用以下队列、分片和上传模型；`Appl
 
 拿到“立即返回”这个性质，还要把它和 lock-free 分开：lock-free 指系统整体总有线程能前进，wait-free 更进一步，要求每个操作在有限步骤内完成。这两条进度保证，连同固定的纳秒上限，Channel 文档都没有承诺；我们手里拿到的契约，只有“非挂起、失败可观测”一条。
 
-如果项目选择自研 MPSC（Multi-Producer, Single-Consumer，多生产者单消费者）RingBuffer（首尾相接、循环复用槽位的缓冲区），就要用每个 slot（队列槽位） 的 sequence（代次序号） 证明发布顺序，并处理槽位值循环后被误认成旧状态的 ABA 问题。这样的实现要通过并发测试、长时间 soak test（持续压力测试） 和线性化检查才算数；直接把一个循环数组叫作无锁队列，是过不了这几关的。
+如果项目选择自研 MPSC（Multi-Producer, Single-Consumer，多生产者单消费者）RingBuffer（首尾相接、循环复用槽位的缓冲区），就要用每个 slot（队列槽位）的 sequence（代次序号）证明发布顺序，并处理槽位值循环后被误认成旧状态的 ABA 问题。这样的实现要通过并发测试、长时间 soak test（持续压力测试）和线性化检查才算数；直接把一个循环数组叫作无锁队列，是过不了这几关的。
 
 下面的示例只展示准入语义。事件使用预先分配的 `sceneId`，避免在入口处理 URL、路由名和动态标签。
 
@@ -184,7 +182,7 @@ class ApmIngress(
 
 ### 2.2 三级优先级准入
 
-单个 FIFO（First In, First Out，先进先出） 队列满载时，普通帧样本可能先占满所有 slot，随后到达的 crash breadcrumb（崩溃前留下的少量事件线索）就无处可放。更稳妥的准入模型把事件分成三级：
+单个 FIFO（First In, First Out，先进先出）队列满载时，普通帧样本可能先占满所有 slot，随后到达的 crash breadcrumb（崩溃前留下的少量事件线索）就无处可放。更稳妥的准入模型把事件分成三级：
 
 | 级别 | 例子 | 队列满时的策略 |
 | --- | --- | --- |
@@ -193,7 +191,6 @@ class ApmIngress(
 | <span style="white-space:nowrap">P2 普通样本</span> | 正常帧、正常网络、Debug/Info | 按采样率丢弃 |
 
 P0 的容量同样要有上限：常见做法是很小的独立 ring，每类只保留最近 N 条，或覆盖最旧 breadcrumb。覆盖发生时把 dropped/overwritten count（丢弃数和覆盖数）记下来，服务端才能识别样本不完整。
-
 
 ### 2.3 单写者简化文件一致性
 
@@ -206,7 +203,6 @@ IN_MEMORY -> ACTIVE -> SEALED -> UPLOADING -> ACKED -> DELETED
 
 状态迁移由持久索引或同文件系统的原子 rename 表达；rename 只保证名称切换原子性，不自动保证掉电后的目录项持久性。若承诺掉电恢复，还要完成文件数据/元数据同步、rename 与父目录同步，并验证目标文件系统及错误处理。`ACKED` 必须绑定同一 batch ID、完整内容 hash 与服务端提交确认；启动恢复修复 ACTIVE、重新发现 SEALED，并按持久 claim/租约恢复中断的 UPLOADING。
 
-
 ## 3. 多进程与进程退出
 
 进程一多，“谁来写、谁来传”要单独回答。App 自己声明的组件进程分别初始化 SDK；WebView sandboxed renderer 是隔离的 provider 进程，不会因为宿主启用了多进程就自动运行同一 SDK，需通过宿主回调和受控 Bridge 观察。每个 SDK 进程实例生成新的 `process_instance_id`，另记 process name、PID、启动 elapsed 与 App 版本；PID 会重用，持久身份认的是实例 ID。
@@ -217,9 +213,9 @@ IN_MEMORY -> ACTIVE -> SEALED -> UPLOADING -> ACKED -> DELETED
 noBackupFilesDir/apm/spool/<process-name-hash>/<process-instance-id>/
 ```
 
-上传协调者固定在主进程或专用诊断进程，负责扫描其他进程的 sealed 文件；其他进程只做 seal 和轻量 IPC（Inter-Process Communication，进程间通信） 通知，通知丢失时由下次扫描补上。需要从多个进程安全地提交 WorkManager 请求时，显式接入 `androidx.work.multiprocess.RemoteWorkManager`，每个进程各自初始化一套未验证调度器的做法要避开。
+上传协调者固定在主进程或专用诊断进程，负责扫描其他进程的 sealed 文件；其他进程只做 seal 和轻量 IPC（Inter-Process Communication，进程间通信）通知，通知丢失时由下次扫描补上。需要从多个进程安全地提交 WorkManager 请求时，显式接入 `androidx.work.multiprocess.RemoteWorkManager`，每个进程各自初始化一套未验证调度器的做法要避开。
 
-同一个 mmap（memory-mapped file） active file 也只能有一个写进程：Java/Kotlin 的进程内锁只覆盖本进程，文件锁只提供互斥，记录何时算完整提交要靠 record commit protocol（记录何时算完整提交的协议） 自己约定。Mars xLog 的接入文档同样是这个要求：多进程各用独立日志文件。
+同一个 mmap（memory-mapped file） active file 也只能有一个写进程：Java/Kotlin 的进程内锁只覆盖本进程，文件锁只提供互斥，记录何时算完整提交要靠 record commit protocol（记录何时算完整提交的协议）自己约定。Mars xLog 的接入文档同样是这个要求：多进程各用独立日志文件。
 
 <!-- gracker-diagram: ch17-12-07-process-isolation -->
 ![每进程独立写入与统一上传协调](../../assets/diagrams/ch17/ch17-12-07-process-isolation.png)
@@ -228,15 +224,14 @@ noBackupFilesDir/apm/spool/<process-name-hash>/<process-instance-id>/
 
 ### 3.1 crash handler 的最小职责
 
-Java 未捕获异常、native signal、OOM（Out of Memory，内存耗尽） 和系统结束进程，这几种场景下能安全执行的操作各不相同：
+Java 未捕获异常、native signal、OOM（Out of Memory，内存耗尽）和系统结束进程，这几种场景下能安全执行的操作各不相同：
 
 - Java uncaught handler 仍在故障进程内，锁、堆和线程状态可能已损坏；
-- native fatal signal handler 里只能调用 async-signal-safe（POSIX 明确允许在信号处理器中调用） 函数，也就是那个极小的函数集合；Java、malloc、常规日志和复杂文件 API 都不安全；
+- native fatal signal handler 里只能调用 async-signal-safe（POSIX 明确允许在信号处理器中调用）函数，也就是那个极小的函数集合；Java、malloc、常规日志和复杂文件 API 都不安全；
 - OOM 后再创建大 event、压缩或 dump heap 很容易触发二次失败；
 - LMK（Low Memory Killer，系统因内存压力终止进程）、force-stop、设备掉电与 `SIGKILL` 没有应用清理回调。
 
-因此 crash 前的 breadcrumb 要持续写入预分配区域。handler 只追加固定大小、无敏感正文的最小头，或设置预留的 crash marker（表示进程异常终止的固定标记），然后交还默认终止链。不要在 handler 中等待 Channel drain（排空队列）、执行全量 `MappedByteBuffer.force()`、上传网络或遍历所有线程。
-
+所以我们在 crash 前就把 breadcrumb 持续写入预分配区域。handler 只追加固定大小、无敏感正文的最小头，或设置预留的 crash marker（表示进程异常终止的固定标记），然后交还默认终止链。不要在 handler 中等待 Channel drain（排空队列）、执行全量 `MappedByteBuffer.force()`、上传网络或遍历所有线程。
 
 ### 3.2 下次启动补系统退出原因
 
@@ -244,8 +239,7 @@ crash 现场自己留下的信息有限，系统那边还有一份记录可查�
 
 RSS 是进程当时驻留在物理内存中的页面总量，PSS 会按共享比例分摊共享页面；两者都取自系统最近一次采样，不是死亡瞬间的精确值。trace 也可能因系统循环缓冲被后续记录覆盖而返回 `null`。
 
-SDK 常在下次启动扫描系统记录，按 process name、PID、时间窗口与本地实例记录谨慎匹配；同 App 的其他存活进程也可能在目标退出后查询，API 并不要求整个 App 重启。固定 Android 17 r1 的 NativeTombstoneManager 还可能从非致命 tombstone 合成 `REASON_CRASH_NATIVE` 记录，所以单凭 reason 宣布不了进程已死，判断要回到记录来源和完整材料上。幂等标记在有限读取并成功持久化摘要之后提交；trace 缺失或截断要另记状态。
-
+SDK 常在下次启动扫描系统记录，按 process name、PID、时间窗口与本地实例记录谨慎匹配；同 App 的其他存活进程也可能在目标退出后查询，API 并不要求整个 App 重启。NativeTombstoneManager 还可能从非致命 tombstone 合成 `REASON_CRASH_NATIVE` 记录，所以单凭 reason 宣布不了进程已死，判断要回到记录来源和完整材料上。幂等标记在有限读取并成功持久化摘要之后提交；trace 缺失或截断要另记状态。
 
 ## 4. `mmap` 的收益与代价
 
@@ -255,8 +249,7 @@ SDK 常在下次启动扫描系统记录，按 process name、PID、时间窗口
 
 我们先看它省掉了什么：已经驻留内存的热页可省掉逐条 `write()` syscall，但首次访问和被回收后再次访问仍可能 page fault；dirty page 仍经 file cache 与 writeback 回写。本文用固定内核 tag 核查这条路径，目标设备仍须另记实际 kernel/build。内存回收、存储拥塞与显式同步都可能让访问变慢，入口耗时上限 mmap 给不出来。
 
-
-Java `MappedByteBuffer.force()` 会把 read/write mapping 的修改强制写到本地存储设备：调用成功，即代表数据已提交到本地设备，我们由此拿到一条明确的持久化边界。它也可能执行同步 I/O，所以要放在 spool worker 上按批调用；`FileChannel.force()` 不保证替代 mapped buffer 自己的 `force()`。
+Java `MappedByteBuffer.force()` 会把 read/write mapping 的修改强制写到本地存储设备：调用成功，即代表数据已提交到本地设备，我们由此拿到一个明确的持久化提交点。它也可能执行同步 I/O，所以要放在 spool worker 上按批调用；`FileChannel.force()` 不保证替代 mapped buffer 自己的 `force()`。
 
 要先定义允许丢失的窗口：
 
@@ -289,7 +282,7 @@ record:
 
 单写者先写完整 record/checksum，批量强制同步这些数据，再写下一代 superblock 并同步提交元数据。恢复器在 A/B 中选 generation 与 checksum 有效且能通过记录校验的提交；扫描不得越过该副本的 `committed_offset`，较新副本的尾部失败时回退较旧有效提交。长度、类型、offset 与 payload 均先做上限和越界检查；提交点之后即使有完整字节，也不自动升格为已提交。CRC 检测意外损坏，可信来源与防篡改另靠认证机制。
 
-跨 crash 的 4 字节游标更新并不是一个 transaction（要么全部成功、要么全部撤销的事务）：文件系统、设备写入粒度和回写顺序都可能影响结果，所以恢复器必须能接受“数据写了但游标没写”“游标较新但尾部校验失败”这类组合。
+跨 crash 的 4 字节游标更新并不是一个 transaction（要么全部成功、要么全部撤销的事务）。文件系统、设备写入粒度和回写顺序都可能影响结果，所以恢复器必须能接受“数据写了但游标没写”“游标较新但尾部校验失败”这类组合。
 
 <!-- gracker-diagram: ch17-12-12-ab-commit -->
 ![A/B superblock 的提交与恢复](../../assets/diagrams/ch17/ch17-12-12-ab-commit.png)
@@ -306,7 +299,7 @@ record:
 
 - 在 worker 上检查可用空间并完整预分配小而固定的 active file；
 - active mapping 存续期间禁止其他线程/进程 truncate 或按同一路径重建/复用文件，清理遵守文件身份与代次协议；
-- Java I/O/force 失败与初始 mmap 失败要停止当前提交，受控回退有限 buffer 或普通追加写；已建立映射后发生的 SIGBUS 不是一个可统一依赖普通 Java catch 恢复的 I/O 异常；
+- Java I/O/force 失败与初始 mmap 失败要停止当前提交，受控回退有限 buffer 或普通追加写。已建立映射后发生的 SIGBUS 不是一个可统一依赖普通 Java catch 恢复的 I/O 异常；
 - 对 ENOSPC（设备无剩余空间）、只读文件系统、权限、checksum 失败分别计数；
 - 清理器只删除 sealed/expired 文件，跳过当前正在写入的 active generation（正在写入的文件代次）；
 - 轮转前关闭旧 writer，再把分片标记为 sealed。
@@ -316,7 +309,7 @@ record:
 
 图：在 worker 上准备有限文件，初始失败受控回退，活跃映射禁止截短和路径复用。 预分配也会失败；已建立映射后的 SIGBUS 统一靠 Java catch 恢复是行不通的，unlink 与 truncate 不同。
 
-纯 Java 还要注意 mapping 生命周期：关闭 FileChannel 不会让 MappedByteBuffer 立即失效，Android 17 的这组公开 API 没有可依赖的同步 unmap。Linux unlink 只移除路径名，已有映射不会仅因名字被删除就立即失效；但会破坏基于路径的发现、上传和配额管理，空间也可能等最后引用消失才释放。truncate 后访问文件尾以外则可能 SIGBUS，这是两件事，要分开处理。
+纯 Java 还要注意 mapping 生命周期：关闭 FileChannel 不会让 MappedByteBuffer 立即失效，这组公开 API 没有可依赖的同步 unmap。Linux unlink 只移除路径名，已有映射不会仅因名字被删除就立即失效；但会破坏基于路径的发现、上传和配额管理，空间也可能等最后引用消失才释放。truncate 后访问文件尾以外则可能 SIGBUS，这是两件事，要分开处理。
 
 可控的做法是长期复用一块很小的 active journal（按提交顺序追加的日志区），在 worker 上把已提交 block 复制成普通 sealed 文件后再复用 journal；若采用每分片 mapping，就限制同时存在的 mapping 数量，所有引用释放前不复用、不截断底层文件。
 
@@ -325,7 +318,7 @@ record:
 
 图：长期小 journal 可在 worker 复制已提交块为普通 sealed 文件，再受控复用。 关闭 FileChannel 不使已有 mapping 立即失效；纯 Java 不依赖同步 unmap 或提前截短复用。
 
-`mmap` 本身只是缓冲与访问方式。crash-safe（进程异常终止后仍可判定并恢复有效记录）这个性质，要靠文件格式和恢复逻辑自己实现。Mars、Logan 的源码适合学习预分配、fallback（主路径失败后的受限备用方案） 和恢复思路；只复制一个 `mmap()` 调用，是学不到这些的。
+`mmap` 本身只是缓冲与访问方式。crash-safe（进程异常终止后仍可判定并恢复有效记录）这个性质，要靠文件格式和恢复逻辑自己实现。Mars、Logan 的源码适合学习预分配、fallback（主路径失败后的受限备用方案）和恢复思路；只复制一个 `mmap()` 调用，是学不到这些的。
 
 ## 5. 编码与文件 envelope 的选型
 
@@ -340,11 +333,9 @@ record:
 
 runtime 在这里指随 App 一起运行的协议支持库。Protobuf Lite 适合资源受限设备，但 schema 规则照样要执行：线上 field number 不改、不复用，删除字段后标记 `reserved`，enum 保留对 unknown value（新值未被旧客户端识别）的处理，批次大小设上限。
 
-Lite runtime 没有 full runtime 那种能在运行时读取消息结构、按字段动态访问的 descriptor/reflection（运行时读取消息结构并按字段动态访问） 能力，服务端工具要按“端侧没有完整描述信息”来设计。
+Lite runtime 没有 full runtime 那种能在运行时读取消息结构、按字段动态访问的 descriptor/reflection（运行时读取消息结构并按字段动态访问）能力，服务端工具要按“端侧没有完整描述信息”来设计。
 
-
-FlatBuffers 的“直接访问”指读取时无需先 unpack（展开） 成第二份对象表示；写入侧照样有成本，遍历快慢也要看具体访问模式。APM 多数场景是“写一次、服务端读一次”，值不值得引入，由写入成本、APK 体积、服务端生态和 schema 维护共同决定。
-
+FlatBuffers 的“直接访问”指读取时无需先 unpack（展开）成第二份对象表示；写入侧照样有成本，遍历快慢也要看具体访问模式。APM 多数场景是“写一次、服务端读一次”，值不值得引入，由写入成本、APK 体积、服务端生态和 schema 维护共同决定。
 
 一个常见的存储结构是外层 block envelope 加内部 event；envelope 包住一批事件，描述编码和安全参数：
 
@@ -370,7 +361,7 @@ block envelope:
 
 图：把有界事件批次压缩后用 AES-GCM 加密，规范化头字段作为 AAD。 同 key 下 IV 不重用，跨重启不从0重置；重传复用原密文，密钥建立另有协议。
 
-解码前先限制文件/批次/记录长度、事件数和工作区；密文认证通过后再解压，并对真实解压输出逐块计数、到限中止。未认证的 `uncompressed_length` 只能当受限候选，直接照它申请大数组要避免；认证成功也不免除解压上限。
+我们解码前先限制文件/批次/记录长度、事件数和工作区；密文认证通过后再解压，并对真实解压输出逐块计数、到限中止。未认证的 `uncompressed_length` 只能当受限候选，直接照它申请大数组要避免；认证成功也不免除解压上限。
 
 <!-- gracker-diagram: ch17-12-18-decode-budget -->
 ![认证与解压上限分别执行](../../assets/diagrams/ch17/ch17-12-18-decode-budget.png)
@@ -381,18 +372,19 @@ block envelope:
 
 - 编码/解码 wall time 与 thread CPU time；
 - payload 与压缩后字节数；
-- Java/native 分配量和 GC（Garbage Collection） 次数；
+- Java/native 分配量和 GC（Garbage Collection）次数；
 - 峰值工作区与大对象数量；
 - 版本兼容、损坏输入和超大字段的行为。
 
 测试结果按事件类型保存；只有三个整数的 microbenchmark（针对极小代码路径的微型基准测试），推不出包含 stack trace、URL 或 header 的真实批次。
-
 
 ## 6. 动态指令的能力与验签
 
 当我们需要追线上少数设备的问题时，远程指令的价值是让这些设备从低成本指标切换到重取证，也就是 trace、heap dump 等成本较高的诊断采集。App 权限不会因远程指令增加；命令到达时内存、磁盘、网络和系统预算是否满足，也要客户端自己再查一遍。
 
 ### 6.1 Android 8—17 可用的采集能力
+
+下表按能力列出普通发布 App 的可用情况，以及各自的版本与限制：
 
 | 能力 | 普通发布 App | 版本与限制 |
 | --- | --- | --- |
@@ -408,8 +400,7 @@ block envelope:
 
 重取证优先复用 [15.7 ProfilingManager](../ch15-other-tools/07-profiling-manager.md) 已定义的两类流程：app-driven（App 主动请求）和 system-triggered（App 登记条件、系统决定是否采集）。系统会限流，请求也未必被满足，所以客户端要另设更低的本地预算。Perfetto SDK 的 system mode 适合 adb/lab 场景；in-process mode 无需特权，覆盖范围就是上面说的进程内事件。
 
-Android 17 的 OOM system trigger 还有一个容易遗漏的前提：App 安装了自定义 uncaught exception handler 时，处理结束后必须继续调用系统默认 handler，这类 OOM 触发采集才能由平台完成。远程指令在执行前应把该接入条件也算入 capability（平台能力） 检查。
-
+Android 17 的 OOM system trigger 还有一个容易遗漏的前提：App 安装了自定义 uncaught exception handler 时，处理结束后必须继续调用系统默认 handler，这类 OOM 触发采集才能由平台完成。远程指令在执行前应把该接入条件也算入 capability（平台能力）检查。
 
 Java heap dump 可能包含 token（访问凭据）、会话、地址、订单和密钥材料。普通用户设备上，只放行有明确数据用途、可审计授权和严格人群范围的方案；端侧类计数或摘要能回答的问题，就让原始 heap 留在端侧。内部 build 与用户支持场景也要设置文件上限、加密、访问审计和短保留期。
 
@@ -431,12 +422,12 @@ TLS 保护网络传输，应用层数字签名继续保护配置经过 CDN、代
 
 验签、schema、generation、TTL、cohort、consent、capability 和预算全部通过后，指令才能持久化为 `VERIFIED`。未知字段可能改变安全含义时采用 fail-closed，也就是拒绝执行，等客户端理解该字段后再放行。
 
-wall clock 可能被用户修改，数字签名管不到设备现在的时间。取得配置时要保存有认证的新鲜 server time 与本机 elapsed 锚点、往返不确定性；同一开机周期用单调增量估算剩余 TTL，并持久化 generation、command ID 与已消耗预算。普通进程重启要保持 TTL 原值，设备重启则要重新建立 elapsed 起点。一旦拿不准新鲜度、发现回拨或确认不了同一 boot，先拒绝/挂起重取证并重新取可信配置；仅比较签名 expires_at 与可改墙钟，再加一个每次启动重置的最大存活期，挡不住反复续命。
+wall clock 可能被用户修改，数字签名管不到设备现在的时间。取得配置时要保存有认证的新鲜 server time 与本机 elapsed 起点、往返不确定性；同一开机周期用单调增量估算剩余 TTL，并持久化 generation、command ID 与已消耗预算。普通进程重启要保持 TTL 原值，设备重启则要重新建立 elapsed 起点。一旦拿不准新鲜度、发现回拨或确认不了同一 boot，先拒绝/挂起重取证并重新取可信配置；仅比较签名 expires_at 与可改墙钟，再加一个每次启动重置的最大存活期，挡不住反复续命。
 
 <!-- gracker-diagram: ch17-12-22-ttl-clock -->
 ![同 boot 单调时间与跨重启新鲜度](../../assets/diagrams/ch17/ch17-12-22-ttl-clock.png)
 
-图：用认证 server time 与 elapsed 锚点推进 TTL，进程重启不重置到期和已用预算。 签名 expires_at 证明不了现在的时间；确认不了 boot 或可信时间时，先挂起重取证并重新获取配置。
+图：用认证 server time 与 elapsed 起点推进 TTL，进程重启不重置到期和已用预算。 签名 expires_at 证明不了现在的时间；确认不了 boot 或可信时间时，先挂起重取证并重新获取配置。
 
 服务端 kill switch 依赖网络，端侧 hard limit 仍然要自己兜底。
 
@@ -502,18 +493,17 @@ select SEALED
 
 重试策略区分响应：
 
-- 网络断开、timeout（超时）、408、429 和多数 5xx：指数退避加 full jitter（随机抖动）；指数退避逐次增大等待上限，full jitter 则在 `0` 到该上限之间重新随机取一个等待时间；
+- 网络断开、timeout（超时）、408、429 和多数 5xx：指数退避加 full jitter（随机抖动）。指数退避逐次增大等待上限，full jitter 则在 `0` 到该上限之间重新随机取一个等待时间；
 - 429/503 带 `Retry-After` 响应头：至少等待服务端指定的时间，并叠加本地随机偏移；
 - 认证或 key 失效：刷新一次凭据，仍失败则停止该批次；
 - schema/4xx 永久错误：隔离批次并上报摘要，不无限重试；
-- 文件 hash 不一致：停止上传，进入 `CORRUPT`，保住唯一证据。
+- 文件 hash 不一致：停止上传，进入 `CORRUPT`，保住唯一的原始记录。
 
 WorkManager 公开 backoff 只有 LINEAR/EXPONENTIAL，最小10秒；它的调度精度有限，业务要的 full jitter 或 Retry-After 还得自己实现。把持久的 `next_attempt_at` 与服务端冷却先记入索引，worker 被调度时再核对到期、约束和 owner；未到期则安排后续工作并退出，别占着线程 sleep。Retry-After 与 WorkManager 自身退避取更晚的允许时刻，重启也清不掉已记下的冷却。
 
-
 除了重试节奏，上传的时间点也要管：固定每15分钟整点上传会形成设备群请求洪峰。我们让每设备在允许窗口内选一个随机偏移，并在配置周期内保持稳定；这与按分钟精确执行是两回事。
 
-Crash/ANR 先传小摘要，等 unmetered（非按流量计费网络）、battery-not-low（电量不低）、storage-not-low（可用存储不低） 等约束满足后再传大附件。
+Crash/ANR 先传小摘要，等 unmetered（非按流量计费网络）、battery-not-low（电量不低）、storage-not-low（可用存储不低）等约束满足后再传大附件。
 
 压缩、加密和网络放 worker，已压缩的 Perfetto/归档文件避免再次压缩。TLS 保护传输；本地加密与服务端解密分别设计：设备 Keystore 的不可导出密钥适合保护本机文件，服务端并不因拿到相同 `key_id` 就拥有它。
 
@@ -528,7 +518,7 @@ Crash/ANR 先传小摘要，等 unmetered（非按流量计费网络）、batter
 
 采集链路里的每个模块都可能出问题，SDK 需要一层自保。断路器就是这样的自保状态机：某类操作持续超预算或失败时，暂时拒绝对应的低优先级工作，冷却后再放少量请求探测是否恢复。
 
-阈值必须来自设备实验和发布数据，下表只演示规则形态：
+阈值必须来自设备实验和发布数据，下表我们只演示规则形态：
 
 | 信号 | 示例判定 | 动作 |
 | --- | --- | --- |
@@ -552,7 +542,7 @@ Runtime heap headroom 指 Java heap 当前占用距离运行时上限还剩多�
 - 探测成功且成本恢复后才回到 `CLOSED`；
 - 连续失败增加冷却，但设置最大值，避免永久失去诊断能力。
 
-自保规则由 SDK 内置上限与已验签配置共同计算：远端最多把规则继续收紧，硬上限永远以客户端内置值为准。服务端失联、DNS（域名解析） 故障或 App 离线时，本地规则照常工作。
+自保规则由 SDK 内置上限与已验签配置共同计算：远端最多把规则继续收紧，硬上限永远以客户端内置值为准。服务端失联、DNS（域名解析）故障或 App 离线时，本地规则照常工作。
 
 <!-- gracker-diagram: ch17-12-28-circuit-breaker -->
 ![断路器的冷却与有限探测](../../assets/diagrams/ch17/ch17-12-28-circuit-breaker.png)
@@ -584,17 +574,15 @@ profileable build 是清单允许性能分析工具附加、但区别于 debugga
 
 自监控计数器走独立的固定结构；每次 drop 若再投递成一条普通 event，queue 一满就会递归放大。每个窗口只生成一份摘要；摘要也发送失败时覆盖旧摘要并保留累计计数。
 
+我们的发布策略从 0.01%/内部设备开始，按 Android 版本、RAM 档位（设备物理内存分组）、ABI（如 `arm64-v8a`）、厂商和 App 进程分别统计成本分布。
 
-发布策略从 0.01%/内部设备开始，按 Android 版本、RAM 档位（设备物理内存分组）、ABI（如 `arm64-v8a`）、厂商和 App 进程分别统计成本分布。
-
-入口耗时、ANR/crash、OOM、耗电、流量、storage repair（存储启动修复） 都稳定，且目标样本中成功产出有效数据的比例没有下降后，才扩大发布比例。
-
+入口耗时、ANR/crash、OOM、耗电、流量、storage repair（存储启动修复）都稳定，且目标样本中成功产出有效数据的比例没有下降后，才扩大发布比例。
 
 ## 10. App 私有存储、备份与隐私
 
 Scoped storage（分区存储）限制的是 shared/external storage，即多个 App 或用户可见的共享/外部存储空间。`filesDir`、`cacheDir` 和 `noBackupFilesDir` 是 App 私有内部目录，读写免存储权限；APM 的内部 spool 本来就住在这里，我们不需要为了“兼容 scoped storage”把它搬到公共目录。
 
-目录按“能否被系统清理”和“能否进入备份”选择：
+我们按“能否被系统清理”和“能否进入备份”来选目录：
 
 | 数据 | 位置 | 处理原则 |
 | --- | --- | --- |
@@ -604,14 +592,13 @@ Scoped storage（分区存储）限制的是 shared/external storage，即多个
 | 临时 Hprof/trace | 专用私有目录 | 与普通日志分开权限、配额、上传和保留 |
 | 用户导出诊断包 | 私有源文件 + FileProvider/SAF | 用户明确触发，授予短期 URI 权限 |
 
-FileProvider 通过 `content://` URI（统一资源标识符） 临时分享 App 私有文件；SAF（Storage Access Framework，存储访问框架）让用户通过系统选择器决定导出位置。两者都只授予本次操作需要的读写权限，并在使用结束后撤销或让权限自然失效。
+FileProvider 通过 `content://` URI（统一资源标识符）临时分享 App 私有文件；SAF（Storage Access Framework，存储访问框架）让用户通过系统选择器决定导出位置。两者都只授予本次操作需要的读写权限，并在使用结束后撤销或让权限自然失效。
 
 `cacheDir` 可在上传前被系统删除，故障摘要选择受控可靠 spool。`noBackupFilesDir` 默认排除备份，卸载、清数据和文件系统故障仍会丢失；若用 filesDir 或平台 files/profiling，按 target/系统版本分别验证 cloud backup 与 device transfer 排除规则。仅凭 allowBackup=false 就认定所有OEM都禁用了设备迁移，是靠不住的。私有存储隔离之外，服务端访问控制和敏感文件加密仍有各自职责。
 
-
 采集层执行数据最小化：
 
-- URL 只保留模板化 path key，例如把 `/users/123/orders/456` 规整为 `/users/{id}/orders/{id}`；不保留 `?` 后的 query、`#` 后的 fragment 和用户输入；
+- URL 只保留模板化 path key，例如把 `/users/123/orders/456` 规整为 `/users/{id}/orders/{id}`。不保留 `?` 后的 query、`#` 后的 fragment 和用户输入；
 - HTTP header 采用允许列表，`Authorization`、`Cookie` 和 token 一律不进 event；
 - stack trace 做路径与动态值清理，并限制帧数和字节；
 - 设备与账号使用短期、仅限当前 App 的随机标识；
@@ -620,20 +607,16 @@ FileProvider 通过 `content://` URI（统一资源标识符） 临时分享 App
 
 多进程清理器与上传器共享 owner/claim 状态，只清理未被 active writer 或上传任务占用、已经过期或已确认的分片；不要求创建该 sealed 分片的进程先退出。判断不了 owner 是否仍活跃时先延迟清理，并在后续恢复中依据实例代次、锁/租约和状态重新核验。仅凭PID存在、文件年龄或“已经冷启动”，都证明不了其他进程已停止使用；清理不 truncate 活跃映射。
 
-
 ## 11. 完整架构与排查入口
 
 最后我们把优先级准入、单写者 spool、重启恢复、持久上传和远程指令放到同一张图里。单写者指只有一个 writer 修改 active 文件，其他线程只向有界队列提交事件。
 
 完整链路按数据流、控制流与恢复流组织：各进程 producer 只进入有界准入，单写者编码并提交分片；sealed 分片经共享 claim 交给前台快路径或 WorkManager。签名指令经能力、TTL 和预算验证后收紧本地策略；固定自监控计数器驱动断路器，启动恢复则修复提交与上传状态。
 
-
-
 <!-- gracker-diagram: ed17-12-apm-data-control-recovery -->
 ![APM 数据流、控制与恢复](../../assets/diagrams/ch17/ed17-12-apm-data-control-recovery.png)
 
 图：各进程有界准入与单写者提交，上传共享 claim 并在完整确认后清理。 本地预算、固定计数器与启动恢复独立作用于链路；fatal signal 走预留安全路径，持久性和实际成本另验。
-
 
 从图上看，业务线程到文件、网络之间没有直连边，副作用都要经过队列和 writer。P0 走保留容量，仍受硬上限；P1/P2 可按成本丢弃。active mmap 只有单写者，上传只读 sealed 文件；断路器读固定计数器，与普通事件队列分开。
 
