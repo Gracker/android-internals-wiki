@@ -171,7 +171,6 @@ alpha06 的 HardwareBuffer 导入仍需匹配 feature、格式与 usage。`GPUHa
 
 先看 alpha05 的 AAR。它在 `assets/dawn_build_metadata.json` 中记录了上述 Dawn SHA，下载到的 AAR SHA-256 为 `f977680085599a1cdfd4f8c5b0289d1fda905e33bcf4f5238042849bee74d1c0`，其中有四个 ABI（Application Binary Interface，应用二进制接口）的 `libwebgpu_c_bundled.so`，解压后 arm64-v8a 约 5.8 MiB、armeabi-v7a 约 3.7 MiB、x86 约 6.5 MiB、x86_64 约 6.3 MiB。估安装体积时，我们按应用实际包含的 ABI、压缩方式和 App Bundle 拆分结果来算；四个尺寸之和只是这些原生库的未压缩大小总和，和 AAR 下载大小、单台设备的安装增量是两回事。
 
-
 再看 alpha06。它的 AAR SHA-256 为 `10aa7861c4c45796d58040fd2a94b55eae0ab1328daf46c01bf01701a269a02a`，`AndroidManifest.xml` 写明 `minSdkVersion="26"`，`assets/dawn_build_metadata.json` 写明 Dawn SHA 为 `4b959fbe989d529e1eee839c48cda465cc1195fe`。所以 API 24 的结论只适用于本文的 alpha05 固定基线；换到 alpha06 当前 artifact，就按 API 26 重新核对。⚠️ 文档矛盾：本次入门页仍写最低 API 24，而 alpha06 release notes 与 manifest 均为 API 26；当前项目应按采用产物核对后再取配置。
 
 Kotlin 这一层也有依据：Maven 的 alpha05 source JAR 与 AndroidX 提交 `c48b772dd76241af6af60bee13d3cad0e4520306` 中的 `Functions.kt`、`GPURequestAdapterOptions.kt`、`helper/WebGpu.kt` 逐文件一致，所以本文用该提交固定 Kotlin 层行为，持续变化的 `androidx-main` 分支不替代发布版本。
@@ -183,13 +182,11 @@ Kotlin 这一层也有依据：Maven 的 alpha05 source JAR 与 AndroidX 提交 
 
 回到 Android 17 这个平台基线：它并不要求 Jetpack WebGPU 使用 Vulkan 1.4，官方入门文档只把 Vulkan 1.1+ 列为首选后端，Compatibility feature level 还可覆盖 OpenGL ES 路径。不同 GPU、驱动与 Dawn 后端之间的能力差异，我们要靠 adapter 查询摸清。查文档时也要分清两处：W3C 规范管标准资源、命令、映射和 WGSL 语义；`GPUInstance`、Dawn `GPUSurface`、显式 `present()` 及 Android 扩展属于原生 binding，与网页 `GPUCanvasContext` 是两套接口。
 
-
 ## 库架构与调用链
 
 ### Kotlin binding 与原生实现的边界
 
 先看整条调用链。下面的图把渲染与纯计算的分叉位置标了出来。
-
 
 ```mermaid
 flowchart TD
@@ -226,7 +223,6 @@ alpha05 源码中，创建资源、编码命令、提交队列和查询状态等
 
 除了桥接，Kotlin 层还提供以下对象包装与适配逻辑：
 
-
 - descriptor（创建或配置对象时传入的参数集合）、状态对象和 `IntDef` 类型；
 - 实现 `AutoCloseable` 的 handle 包装，其中 handle 是 Kotlin 对象持有的原生对象引用；
 - 把 callback 结果恢复到 Kotlin `suspend` 调用的适配层；
@@ -248,9 +244,7 @@ alpha05 源码中，创建资源、编码命令、提交队列和查询状态等
 
 使用 `createWebGpu()` helper 时，它会先加载原生库。若直接从 `GPU.createInstance()` 组织初始化，我们就要在首次调用 WebGPU API 前执行 `initLibrary()`，或自行调用等价的 `System.loadLibrary("webgpu_c_bundled")`。
 
-
 直接初始化时，还要自己推进异步事件。`instance.processEvents()` 显式驱动 Dawn 回调的事件泵；alpha05 helper 则是先完成 adapter 和 device 创建，之后才启动事件轮询。源码注释说明它服务于后续异步方法，所以这项轮询管不到前面的 `requestAdapter()` 和 `requestDevice()`。
-
 
 不走 helper 时，我们按实际调用的异步 API、callback mode 和所绑定的 Dawn 版本来安排事件泵：Kotlin `suspend` 只把 callback 包装成挂起调用，本身不会创建常驻事件循环。`awaitGPURequest` 只在 continuation 仍 active 时转交结果；取消 Kotlin 协程后，底层原生请求可能仍在执行，其结果资源也未必回收，所以取消后的生命周期要由应用接手管理。
 
@@ -258,10 +252,9 @@ alpha05 源码中，创建资源、编码命令、提交队列和查询状态等
 
 ## Feature level、backend、feature、limit 是四个维度
 
-### 能力档与后端是两组维度
+### 能力档与后端
 
 拿到 instance 之后，下一步是请求 adapter。`GPURequestAdapterOptions` 里有两个容易混用的字段：
-
 
 - `featureLevel`：请求 WebGPU 能力档，默认 `FeatureLevel.Core`；
 - `backendType`：请求 Dawn 原生后端，默认 `BackendType.Undefined`，由实现选择。
@@ -289,7 +282,6 @@ Log.i(
 
 `backendType` 是运行时观测结果，读出来才算数，GPU 商品名和 Android 大版本都推断不出它。所以 benchmark 和错误报告都要记录这个值；驱动、系统镜像和 Dawn 版本都可能不同，静态 SoC 白名单跟不上这些变化。
 
-
 ### 能力查询与请求的顺序
 
 feature level 并不是“所有高级能力”的总开关：alpha05 把 subgroup（同一执行子组内线程的协作操作）、timestamp query（GPU 时间戳查询）、shader f16（着色器中的 16 位浮点类型）和压缩纹理等能力定义为独立 `FeatureName`。要用哪一项，就按下面的顺序处理：
@@ -298,7 +290,6 @@ feature level 并不是“所有高级能力”的总开关：alpha05 把 subgro
 2. 读取 `adapter.getLimits()`；
 3. 只把 workload 必需能力写入 `GPUDeviceDescriptor.requiredFeatures` 和 `requiredLimits`；
 4. 处理 `requestDevice()` 失败，选择降级 workload 或其他实现。
-
 
 例如，使用 subgroup 前既要检查 `FeatureName.Subgroups`，也要读取 adapter info 中的 `subgroupMinSize` / `subgroupMaxSize`。adapter 支持的 feature / limit 只是可请求范围，实际 workload 还要符合创建后 device 已启用的 feature / limit，所以查完 adapter，我们还要把必需能力写进 device 请求。
 
@@ -313,10 +304,9 @@ Compatibility 模式下的 storage 能力同样要落到字段上：一句话概
 
 ### Shader 的编译路径
 
-shader 这一段，应用输入的是 WGSL（WebGPU Shading Language，WebGPU 的着色器语言），Dawn 负责验证、转换并创建后端 pipeline。Vulkan 后端通常生成适合 Vulkan 的 shader 模块，OpenGLES 后端生成适合 GLES 的 shader，而中间表示、优化阶段和驱动编译方式会随 Dawn commit 与 backend 改变。“WGSL → SPIR-V → GLSL ES 3.10”这类固定写法，是把某个版本的实现细节当成了 API 合约；我们和应用稳定对接的，是下面这几条。
+shader 这一段，应用输入的是 WGSL（WebGPU Shading Language，WebGPU 的着色器语言），Dawn 负责验证、转换并创建后端 pipeline。Vulkan 后端通常生成适合 Vulkan 的 shader 模块，OpenGLES 后端生成适合 GLES 的 shader，而中间表示、优化阶段和驱动编译方式会随 Dawn commit 与 backend 改变。“WGSL → SPIR-V → GLSL ES 3.10”这类固定写法，是把某个版本的实现细节当成了 API 合约。
 
-
-对应用稳定的是这几条：
+我们和应用稳定对接的，是下面这几条：
 
 - shader 源码使用 WGSL；
 - pipeline 创建可能包含验证和编译成本；
@@ -342,11 +332,9 @@ WebGPU 的绘制结果绕开了宿主 HWUI 的 RenderNode/display list，宿主 
 
 顺序上有一个细节：固定源码实际先调用 onDestroyed，再 cancel 创建协程，相邻 KDoc 的“先 cancel”说法与代码不一致，我们按实际实现处理。取消信号发出去只是第一步，还要等渲染 owner 确认停稳、不再碰旧窗口；这段交接由应用协调，同时避免主线程长时间阻塞。
 
-
 ### Surface 进入 Dawn 的位置
 
 Surface 是在哪里交给 Dawn 的？`createWebGpu(surface)` 最终调用 `windowFromSurface(surface)`，把 Java `Surface` 转为原生窗口指针，再用 `GPUSurfaceSourceAndroidNativeWindow` 创建 `GPUSurface`。此处的 `ANativeWindow` 就是 Dawn 后端与 Android WSI（Window System Integration，GPU 后端对接窗口系统的接口）及 BufferQueue 的交界。
-
 
 找到这个交界点之后，稳健的初始化顺序如下：
 
@@ -356,7 +344,6 @@ Surface 是在哪里交给 Dawn 的？`createWebGpu(surface)` 最终调用 `wind
 4. 从返回的 `formats`、`presentModes`、`alphaModes` 中选择配置，并确认所需 texture usage 属于返回的 `usages`；
 5. 创建 device 和长期复用的 shader module、pipeline、bind group；
 6. 使用当前宽高调用 `surface.configure()`。
-
 
 这套顺序适用于手动初始化。`compatibleSurface` 的作用是要求实现选出的 adapter 能在目标 surface 上呈现。alpha05 / alpha06 的 `createWebGpu(surface)` 虽然先创建了 `GPUSurface`，随后却把调用方传入的 `GPURequestAdapterOptions` 原样交给 `requestAdapter()`，新建的 surface 要由调用方自己写进 `compatibleSurface`。所以想让目标 surface 参与 adapter 筛选，我们就分别调用 `initLibrary()`、`createInstance()`、`createSurface()`、`requestAdapter()` 和 `requestDevice()`，再把手动创建的 `GPUSurface` 放进 adapter options。alpha06 helper 同样如此，升级版本后这一步核对照做。
 
@@ -376,8 +363,7 @@ Surface 是在哪里交给 Dawn 的？`createWebGpu(surface)` 最终调用 `wind
 
 ### 一帧的获取、编码、提交与呈现
 
-一帧从取纹理到上屏，中间要经过好几个角色。下面的时序图用来区分 WebGPU 的 `present()` 与物理屏幕 present。
-
+一帧从取纹理到上屏，中间要经过好几个角色。我们用下面的时序图区分 WebGPU 的 `present()` 与物理屏幕 present。
 
 ```mermaid
 sequenceDiagram
@@ -402,7 +388,6 @@ sequenceDiagram
 
 `surface.present()` 把当前 surface texture 交给后端呈现路径，其中可能包含 backend 提交与等待；它返回时，内容往往还在去屏幕的路上。往下看，BufferQueue / BLAST 交接和 SF latch 可以早于 GPU fence signal，而 RE/HWC 的安全读取必须遵守 acquire 依赖。HWC present fence 是显示栈的反馈，物理显示通常对应开始出现或开始传入面板内存；整屏扫描及像素光学响应是否结束，它说明不了。
 
-
 每次 `getCurrentTexture()` 都要先检查 `GPUSurfaceTexture.status`：
 
 - `SuccessOptimal`：可正常编码和呈现；
@@ -412,13 +397,12 @@ sequenceDiagram
 - `Lost`：重建与 Android `Surface` 关联的 `GPUSurface`；
 - `Error`：检查是否尚未 configure、参数是否合法以及错误回调。
 
-
 status 枚举是跨后端的结果分类，每个后端产生哪些结果、返回多快，都没有统一承诺；固定 Vulkan 路径使用无限 acquire timeout。device lost 还要单独监听：固定 Dawn 在 device 已 lost 时可能返回 SuccessOptimal 并附 error texture，所以 device 健康与否，要看独立的 device-lost callback。
 
 <!-- gracker-diagram: ed13-14-texture-status-and-device-health -->
 ![Texture 状态选择恢复层次，Device 健康独立监听](../../assets/diagrams/ch13/ed13-14-texture-status-and-device-health.png)
 
-图：GPUSurfaceTexture状态是跨后端分类，固定Vulkan acquire用无限timeout不保证所有状态都会产生或限时返回。SuccessOptimal正常，Suboptimal本帧可用再按当前尺寸能力计划重配；Timeout跳过限速；Outdated重查尺寸配置；Lost重建关联GPUSurface；Error查configure/参数与错误回调。固定Dawn device已lost仍可能给SuccessOptimal+errortexture，必须独立监听device-lost并走device级重建，状态成功不保证健康。
+图：GPUSurfaceTexture状态是跨后端分类，固定Vulkan acquire用无限timeout不保证所有状态都会产生或限时返回。SuccessOptimal正常，Suboptimal本帧可用再按当前尺寸能力计划重配。Timeout跳过限速，Outdated重查尺寸配置，Lost重建关联GPUSurface，Error查configure/参数与错误回调。固定Dawn device已lost仍可能给SuccessOptimal+errortexture，必须独立监听device-lost并走device级重建，状态成功不保证健康。
 
 尺寸变化时，重新核对配置与 attachment 格式，并用有效宽高 `configure()`。Surface 销毁时先协调 render owner 停止使用旧窗口，再按状态执行 unconfigure / close，新窗口重新建立 GPUSurface。这时引用旧 surface texture 的 view、pass 与已录制命令会随旧 Surface 一起作废，新帧要用新目标重新录制；device 级 pipeline 和不依赖旧 image 的资源，在能力、格式与生命周期允许时可以复用，一次 resize 不必全部重建。
 
@@ -434,9 +418,9 @@ status 枚举是跨后端的结果分类，每个后端产生哪些结果、返�
 trace 里看不到这块独立 layer 的 expected slice 时，内容照样可能已经上屏；这时我们要靠 layer 名称、BufferQueue frame number、BLAST transaction、acquire fence、SurfaceFlinger latch、HWC composition 和 present fence 还原时序，宿主 Compose App Window 的 vsync token 则只属于宿主那一层。跨工具关联时还要记下时钟域与共同的时间参照；统一的 frame id 单独消除不了时间偏移。
 
 <!-- gracker-diagram: ch13-14-29-layer-correlation -->
-![独立 Layer 缺少 App 时间线时补哪些证据](../../assets/diagrams/ch13/ch13-14-29-layer-correlation.png)
+![独立 Layer 缺少 App 时间线时的关联依据](../../assets/diagrams/ch13/ch13-14-29-layer-correlation.png)
 
-图：独立 producer 用自己的 buffer、事务和显示证据关联。 宿主 Compose token 不可直接套用；跨工具还需时钟映射。
+图：独立 producer 用自己的 buffer、事务和显示记录关联。 宿主 Compose token 不可直接套用；跨工具还需时钟映射。
 
 ## 纯计算管线
 
@@ -450,21 +434,18 @@ trace 里看不到这块独立 layer 的 expected slice 时，内容照样可能
 6. 结束 pass，`finish()` 后 `queue.submit()`；只在 GPU 内继续使用结果时无需 CPU 等待；
 7. CPU 要结果时，按 usage 拷到 readback buffer，等待该 buffer 的 map 完成，读取后 unmap。`onSubmittedWorkDone()` 可观察调用前已提交工作完成，但不会代替 map。
 
-
 最后一步的读回要遵守 usage 规则。标准 WebGPU 的 `MAP_READ` 只可与 `COPY_DST` 组合，`MAP_WRITE` 只可与 `COPY_SRC` 组合，所以同一个 storage buffer 通常不直接拿来 CPU map。常见的读回链是：storage output（含 COPY_SRC）→ readback（MAP_READ | COPY_DST）→ `mapAndAwait(READ, ...)` → 读取 mapped range → `unmap()`。映射的对齐、范围和使用期都要检查；旧 mapped ByteBuffer 在 unmap 或 destroy 之后就此失效。native 扩展若改变 usage 规则，要单独查询和启用，当作标准默认能力直接用会出错。
 
-
-同一 device 上的 compute 与 render 可以直接共享 GPU buffer/texture，省掉不必要的 CPU 往返。至于它们在硬件上能否并行，取决于 Dawn 的提交方式、后端 queue 拓扑、资源依赖、GPU 引擎和驱动调度；一个 `GPUDevice` 暴露的是默认 `GPUQueue` 这一个提交入口，和应用可以直接控制的多条 Vulkan queue 属于不同层次的能力。所以共享要通过正确的 pass / usage 和资源依赖来组织，barrier、格式转换或排队成本也可能随之出现。
+同一 device 上的 compute 与 render 可以直接共享 GPU buffer/texture，省掉不必要的 CPU 往返。至于它们在硬件上能否并行，取决于 Dawn 的提交方式、后端 queue 拓扑、资源依赖、GPU 引擎和驱动调度；一个 `GPUDevice` 暴露的是默认 `GPUQueue` 这一个提交入口，和应用可以直接控制的多条 Vulkan queue 属于不同层次的能力。所以我们按正确的 pass / usage 和资源依赖来组织共享，barrier、格式转换或排队成本也可能随之出现。
 
 <!-- gracker-diagram: ed13-14-compute-gpu-reuse-or-readback -->
 ![计算结果先留在 GPU，CPU 需要时才走合法读回](../../assets/diagrams/ch13/ed13-14-compute-gpu-reuse-or-readback.png)
 
-图：同一device按能力/usage建立storage/uniform/输入输出、WGSLpipeline和bindings，写入并结束CPUmap后dispatch/endpass/finish/submit。结果可直接供同device后续render按pass/usage/依赖读取，不保证多hardwarequeue或并行，也不免barrier。CPU读回常用storageoutput COPY_SRC→readback MAP_READ|COPY_DST，提交copy后等待该buffer成功map再读mappedrange，检查对齐范围；unmap/destroy后旧ByteBuffer失效。标准MAP_READ仅配COPY_DST，MAP_WRITE仅配COPY_SRC，native扩展需另查启用；onSubmittedWorkDone不能代替map。
+图：同一device按能力/usage建立storage/uniform/输入输出、WGSLpipeline和bindings，写入并结束CPUmap后dispatch/endpass/finish/submit。结果可直接供同device后续render按pass/usage/依赖读取，不保证多hardwarequeue或并行，也不免barrier。CPU读回常用storageoutput COPY_SRC→readback MAP_READ|COPY_DST，提交copy后等待该buffer成功map再读mappedrange，检查对齐范围；unmap/destroy后旧ByteBuffer失效。标准MAP_READ仅配COPY_DST，MAP_WRITE仅配COPY_SRC，native扩展需另查启用；onSubmittedWorkDone不会代替map。
 
 ### 计算 workload 的能力分层
 
 模型跑不跑得动，光凭 feature level 或 SoC 名称判断不了；我们至少检查下面这些字段：
-
 
 - `maxStorageBuffersPerShaderStage`、`maxStorageBufferBindingSize`、`maxBufferSize`；
 - workgroup storage、单个 workgroup 的 invocation 数、X/Y/Z size 与 dispatch dimension 上限；
@@ -487,8 +468,9 @@ trace 里看不到这块独立 layer 的 expected slice 时，内容照样可能
 
 需要校验数值结果的 compute 任务还要考虑浮点精度、workgroup 划分、越界保护和不同 backend 的 shader 编译差异。吞吐量达标只说明跑得快，输出对不对要另外验证；所以关键 kernel 应保留小规模 CPU reference（用 CPU 实现的对照计算）和误差阈值测试。
 
-
 ## 线程、协程与事件轮询
+
+这一节我们分三块看：回调落在哪个线程、事件泵由谁推进、handle 怎样释放。alpha05 helper 和 alpha06 helper 推进事件的方式不同，下面分别看。
 
 ### 回调、协程与执行线程
 
@@ -499,7 +481,7 @@ trace 里看不到这块独立 layer 的 expected slice 时，内容照样可能
 
 图：Executor 处理回调，continuation 再按协程上下文恢复。 Direct executor 不证明后续 render loop 固定在回调线程或主线程。
 
-协程只是异步 API 的 Kotlin 适配，线程组织由应用决定。“WebGPU 默认在主线程提交”和“所有 handle 都有未公开的创建线程绑定”这两个推论都站不住；库没有承诺的亲和规则，也不要自行添加。alpha05 的公开 Kotlin API 同样没有声明 `GPUQueue` 或 `GPUCommandEncoder` 必须回到创建线程。
+协程只是异步 API 的 Kotlin 适配，线程组织由应用决定。库没有承诺的亲和规则，alpha05 的公开 Kotlin API 也没有声明 `GPUQueue` 或 `GPUCommandEncoder` 必须回到创建线程。所以“WebGPU 默认在主线程提交”和“所有 handle 都有未公开的创建线程绑定”这两个推论都站不住；线程规则由我们按下面的 owner 模型来定，别替库补一条它没写的亲和规则。
 
 工程上我们仍建议给 WebGPU 建立单一 render/compute owner，也就是由一个明确的线程或任务负责修改渲染状态：
 
@@ -511,7 +493,6 @@ trace 里看不到这块独立 layer 的 expected slice 时，内容照样可能
 
 对 alpha05 手动 API，这套 owner 约束是应用架构策略；alpha06 helper 则把它变成硬性要求：所有相关 WebGPU 操作在其单线程 dispatcher 上串行执行，用 `webGpu.execute { ... }` 等方式进入该上下文。直接读取公开 `device` / `surface` 后调用方法，线程不会自动切换。这条 helper 契约只约束 alpha06 helper 本身，其他版本和原生 handle 的线程规则要分别查证。
 
-
 ### `createWebGpu()` helper 的 100 ms 主线程 poller
 
 alpha05 的 `androidx.webgpu.helper.createWebGpu()` 为推进异步事件，在主线程 `Handler` 上每 100 ms 调用一次 `instance.processEvents()`。源码注释说明，这是等待 Dawn issue 修复前的临时轮询。
@@ -519,9 +500,9 @@ alpha05 的 `androidx.webgpu.helper.createWebGpu()` 为推进异步事件，在�
 <!-- gracker-diagram: ed13-14-alpha05-initialization-and-event-pump -->
 ![Alpha05 初始化完成后才启动主线程事件轮询](../../assets/diagrams/ch13/ed13-14-alpha05-initialization-and-event-pump.png)
 
-图：固定alpha05helper先加载webgpu_c_bundled/createinstance/可选surface/requestadapter/requestdevice，之后才在MainHandler每100ms排队processEvents推进后续异步回调，不能用后启动poller解释前置请求；手动API按callbackmode与Dawn版本管理事件泵。suspendwrapper不创建常驻循环，directcallback与协程dispatcher另查。100ms是排队delay不是FPS或延迟上限，render/compute由应用单独调度，callback重工作转适当executor；Kotlin取消不保证native请求取消/结果回收。
+图：固定alpha05helper先加载webgpu_c_bundled/createinstance/可选surface/requestadapter/requestdevice，之后才在MainHandler每100ms排队processEvents推进后续异步回调，只服务后续异步事件、不追溯前面的请求；手动API按callbackmode与Dawn版本管理事件泵。suspendwrapper不创建常驻循环，directcallback与协程dispatcher另查。100ms是排队delay不是FPS或延迟上限，render/compute由应用单独调度，callback重工作转适当executor；Kotlin取消不保证native请求取消/结果回收。
 
-因此需要分清两件事：
+因此我们要分清两件事：
 
 - helper 的事件泵会周期性经过主线程；
 - shader 编码、`queue.submit()` 和整个 render loop 不必放在主线程。
@@ -530,7 +511,7 @@ alpha05 的 `androidx.webgpu.helper.createWebGpu()` 为推进异步事件，在�
 
 ### alpha06：显式启动事件循环
 
-alpha06 的 `createWebGpu()` 在 dispatcher 上完成初始化，返回的对象提供 `processEventsLoop()`，但源码没有自动 launch 它。调用方需在受生命周期管理的协程中启动并取消该循环；render/compute 工作同样在 owner dispatcher 上组织，并适时挂起让出线程，因为一个不挂起的长 while 或阻塞等待会饿死同一 dispatcher 上的事件泵。这里的 16 ms 是每次 processEvents 之后的 delay，既不是严格 60 Hz 时钟，也不是渲染帧率保证。
+alpha06 的 `createWebGpu()` 在 dispatcher 上完成初始化，返回的对象提供 `processEventsLoop()`，但源码没有自动 launch 它。我们要在受生命周期管理的协程里启动并取消这个循环；render/compute 工作同样放在 owner dispatcher 上组织，并适时挂起让出线程，因为一个不挂起的长 while 或阻塞等待会饿死同一 dispatcher 上的事件泵。这里的 16 ms 是每次 processEvents 之后的 delay，既不是严格 60 Hz 时钟，也不是渲染帧率保证。
 
 <!-- gracker-diagram: ed13-14-alpha06-owner-and-cooperative-event-loop -->
 ![Alpha06 业务与显式事件循环共用 Owner，必须让出线程](../../assets/diagrams/ch13/ed13-14-alpha06-owner-and-cooperative-event-loop.png)
@@ -539,10 +520,9 @@ alpha06 的 `createWebGpu()` 在 dispatcher 上完成初始化，返回的对象
 
 alpha06 `close()` 使用原子 isClosed 防止重复关闭；若从初始化线程之外调用，会用 `runBlocking(dispatcher)` 等待清理。所以主线程要避开一个已经被长任务占满的 dispatcher：先协调 owner 任务结束和资源交接，再完成关闭。默认创建的 dispatcher 由 helper 关闭，外部传入的 dispatcher 仍由调用方负责。
 
-
 ### handle 生命周期
 
-大多数 WebGPU wrapper 实现 `AutoCloseable`，原生 handle 依赖显式 `close()` 降低引用计数。长期资源可以在 renderer 生命周期内持有；临时 view、encoder、pass 和 command buffer 则应按 API 所有权及实际使用期及时释放。这里要分清两个动作：`close()` 释放原生引用，buffer / texture 的 `destroy()` 销毁资源，两者语义不同，引用释放时底层 GPU 内存未必当场归零。由 Surface 已呈现而失效的 current texture，也不会因为 Kotlin wrapper 还在手里就恢复可用。
+大多数 WebGPU wrapper 实现 `AutoCloseable`，原生 handle 依赖显式 `close()` 降低引用计数。长期资源可以在 renderer 生命周期内持有；临时 view、encoder、pass 和 command buffer 则应按 API 所有权及实际使用期及时释放。这里我们要分清两个动作：`close()` 释放原生引用，buffer / texture 的 `destroy()` 销毁资源，两者语义不同，引用释放时底层 GPU 内存未必当场归零。由 Surface 已呈现而失效的 current texture，也不会因为 Kotlin wrapper 还在手里就恢复可用。
 
 <!-- gracker-diagram: ch13-14-41-handle-destroy -->
 ![Close、Destroy 与实际回收](../../assets/diagrams/ch13/ch13-14-41-handle-destroy.png)
@@ -554,18 +534,17 @@ alpha05 helper 的 `close()` 有一条明确的源码记录：`device.close()` �
 <!-- gracker-diagram: ed13-14-helper-close-and-owned-resources -->
 ![先停业务使用，再按清理上下文与所有者关闭](../../assets/diagrams/ch13/ed13-14-helper-close-and-owned-resources.png)
 
-图：alpha06close用原子isClosed防重复；初始化线程直接cleanup，其他线程runBlocking(dispatcher)等清理，不要UI等被长任务占满的owner。默认创建dispatcher由helper关闭，外部dispatcher调用方管理。alpha05/06helper device.close仍TODO，应用长期/临时资源与device引用须明确所有者分别close，按实际API依赖和生命周期组织，不能GC代替。close降引用不等destroy或GPU驻留立即归零，重复进入退出采集nativeheap/GPUmemory并验证恢复。
+图：alpha06close用原子isClosed防重复；初始化线程直接cleanup，其他线程runBlocking(dispatcher)等清理，不要UI等被长任务占满的owner。默认创建dispatcher由helper关闭，外部dispatcher调用方管理。alpha05/06helper device.close仍TODO，应用长期/临时资源与device引用须明确所有者分别close，按实际API依赖和生命周期组织，GC代替不了这一步。close降引用不等destroy或GPU驻留立即归零，重复进入退出采集nativeheap/GPUmemory并验证恢复。
 
 ## 性能成本与测量条件
 
-谈 WebGPU 的性能之前，先把依据说清楚：本次查阅的官方资料里，既没有可跨设备、跨 workload 使用的 WebGPU/Vulkan 固定性能比例，也没有“Dawn 加载固定需要 50—100 ms”的依据；设备、ABI、Dawn commit、backend、shader、pipeline 缓存、命令规模、分辨率和热状态都会改变结果。所以这一节给的是可核查的检查项，具体数字要用明确记录的测试条件去测。
+谈 WebGPU 的性能之前，我们先把依据说清楚：本次查阅的官方资料里，既没有可跨设备、跨 workload 使用的 WebGPU/Vulkan 固定性能比例，也没有“Dawn 加载固定需要 50—100 ms”的依据；设备、ABI、Dawn commit、backend、shader、pipeline 缓存、命令规模、分辨率和热状态都会改变结果。所以这一节给的是可核查的检查项，具体数字要用明确记录的测试条件去测。
 
 ### CPU 侧成本
 
 与直接使用 Vulkan 相比，WebGPU 增加了 Kotlin/JNI 调用、Dawn 对象与状态管理、WebGPU 验证及后端转换；与 GLES 相比，它也可能借助更明确的 pipeline、bind group 和 command buffer，减少运行时的隐式状态处理。哪条路径更快，要看实际 workload，API 所处的层级说了不算。
 
 我们优先检查这些可操作项：
-
 
 - pipeline、shader module、bind group layout 和长期 bind group 是否复用；
 - 是否每帧创建大量只使用一次的 Kotlin/原生 wrapper；
@@ -581,18 +560,15 @@ alpha05 helper 的 `close()` 有一条明确的源码记录：`device.close()` �
 
 WebGPU 不会自动减少 shader 的算术量、采样数量、overdraw、render target 带宽或分辨率。Dawn 可能采用不同的资源转换、barrier（资源访问之间的同步与状态转换）、render pass 组织方式或 shader 变换，驱动也可能为同一份 WGSL 生成不同机器码。
 
-
 渲染 workload 要看 vertex/fragment 时间、overdraw、attachment load/store、texture bandwidth 和 present 等待；计算 workload 要看 occupancy（GPU 执行单元的并发占用程度）、workgroup size、访存合并、缓存、带宽和 CPU readback。
 
-遇到性能差异时，应在同一设备上对比 backend、命令规模和 GPU counter（硬件性能计数器），归因以这些对照数据为准；“WebGPU vs Vulkan”只是标签。
+遇到性能差异时，我们在同一设备上对比 backend、命令规模和 GPU counter（硬件性能计数器），归因以这些对照数据为准；“WebGPU vs Vulkan”只是标签。
 
 ### 冷启动与持续运行
 
 冷路径可能包含原生库加载、instance/adapter/device 创建、shader/pipeline 编译和 Surface 配置。我们给每一段加入自定义 trace，才能定位某台设备上的实际耗时；脱离设备、版本和测试条件的固定毫秒数没有可比性。
 
-
 持续运行的场景还要控制这些条件：
-
 
 - 屏幕刷新率与分辨率；
 - 前后台状态和 Surface 重建次数；
@@ -613,15 +589,13 @@ WebGPU 不会自动减少 shader 的算术量、采样数量、overdraw、render
 | 端侧 ML 推理 | 自定义 GPU kernel 有发挥空间 | 优先比较 LiteRT、GPU/NPU delegate 与厂商运行时的算子覆盖、量化和运维成本；NNAPI 已在 Android 15 废弃，不宜作为 Android 17 新项目的默认方案 |
 | WebView 网页内容 | 网页可按浏览器能力使用 `navigator.gpu` | 这是 Chromium/WebView 路径，不由 `androidx.webgpu` 依赖提供 |
 
-“API 更少”推不出“代码量必然少一个数量级”，“Core 命中”也说明不了它适合替代所有 Vulkan compute。所以选型结论应附带目标设备覆盖率、正确性、稳定性、包体、功耗和持续性能数据。
-
+“API 更少”推不出“代码量必然少一个数量级”，“Core 命中”也说明不了它适合替代所有 Vulkan compute。所以我们给选型结论附上目标设备覆盖率、正确性、稳定性、包体、功耗和持续性能数据。
 
 ## 调试与 trace
 
 ### WebGPU 层的错误收集
 
 调试从把 WebGPU 层自己的错误收干净开始。第一步是为支持 label 的 surface、device、queue、buffer、texture、pipeline 和 pass 设置可读标签，便于把错误或抓帧对象映射回业务资源；alpha05 `GPUInstance` / `GPUInstanceDescriptor` 没有 label 字段或 setLabel，我们通过应用 trace / context id 关联 instance。对可疑创建/编码区域使用 `pushErrorScope()` / `popErrorScope()`；它们只收集匹配过滤类型的错误，全局 uncaptured-error 和 device-lost callback 仍要保留。
-
 
 下面的代码展示 validation scope 的用法：把一段可疑创建逻辑的错误与其他异步错误分开。这是 suspend 上下文内的 API 片段，省略了 renderer 初始化和 pipeline 的完整所有权；生产代码还要处理 transport / device 错误，并确保作用域正确配对。
 
@@ -645,8 +619,7 @@ alpha05 的 suspend `popErrorScope()` 捕获到非 `NoError` 类型时会以异�
 
 ### Perfetto 看系统路径，应用 trace 补 WebGPU 语义
 
-Perfetto 不保证自动显示每个 Kotlin WebGPU 调用、JNI 方法或 Vulkan/GLES API 名称，所以建议在应用中为以下区间添加自定义 trace：
-
+Perfetto 不保证自动显示每个 Kotlin WebGPU 调用、JNI 方法或 Vulkan/GLES API 名称，所以我们在应用里为以下区间添加自定义 trace：
 
 - library/instance/adapter/device 初始化；
 - shader 与 pipeline 创建；
@@ -670,11 +643,9 @@ Perfetto 不保证自动显示每个 Kotlin WebGPU 调用、JNI 方法或 Vulkan
 | Vulkan 与 GLES 差异大 | `backendType`、同画质命令、shader、driver counter | Core/Compatibility 名称 |
 | 页面反复进入后内存增长 | handle close、helper 的 device close 缺口、Surface 重建、native/GPU memory | Kotlin GC 单一原因 |
 
-
 ### AGI、RenderDoc 与 backend
 
-AGI、RenderDoc 或厂商 profiler 能否抓取，取决于实际 backend、设备驱动、应用是否 debuggable、图形层注入限制和工具版本，所以先记录 `GPUAdapterInfo.backendType`，再选择对应工具。使用 Vulkan backend 也不保证任意设备都能被某个版本的工具成功抓帧；OpenGLES backend 同样要按工具和设备逐项验证，“不支持”这类笼统结论先放一放。
-
+AGI、RenderDoc 或厂商 profiler 能否抓取，取决于实际 backend、设备驱动、应用是否 debuggable、图形层注入限制和工具版本，所以我们先记录 `GPUAdapterInfo.backendType`，再选择对应工具。使用 Vulkan backend 也不保证任意设备都能被某个版本的工具成功抓帧；OpenGLES backend 同样要按工具和设备逐项验证，“不支持”这类笼统结论先放一放。
 
 AGI 主要分析 GPU command、pipeline、shader 和资源，Perfetto 主要观察线程、BufferQueue、SurfaceFlinger、FrameTimeline 与显示时间，两者提供的信息互补。Vulkan 系统 trace 见 §13.6，GLES 与 ANGLE 的 GLES→Vulkan 边界见 §13.5。
 
@@ -682,9 +653,7 @@ AGI 主要分析 GPU command、pipeline、shader 和资源，Perfetto 主要观�
 
 Jetpack WebGPU 在应用进程中加载 AndroidX AAR 内的 Dawn；WebView 是否向页面开放 `navigator.gpu` 则取决于实际 WebView/Chromium 构建、安全上下文、开关与设备支持，我们以网页检测为准。⚠️ 进程边界纠正：这里要按 WebView 自己的架构理解，Chrome 独立 GPU process 的模型套过来会出错——Android WebView 的 browser 代码及 GPU service 运行在宿主 App 进程内，现代配置的 renderer 可在隔离进程中；识别时按 WebView 架构和目标进程证据来。
 
-
 两套公开 API 都没有让下列对象直接互换的契约；代码即便跑在同一个宿主进程里，它们也分属各自的 device 或 Dawn 环境：
-
 
 - `GPUInstance` / `GPUDevice`；
 - native handle；
@@ -698,7 +667,7 @@ Jetpack WebGPU 在应用进程中加载 AndroidX AAR 内的 Dawn；WebView 是�
 <!-- gracker-diagram: ed13-14-webview-processes-and-object-isolation -->
 ![同一宿主中的两套运行时各自检测，共同观察物理资源](../../assets/diagrams/ch13/ed13-14-webview-processes-and-object-isolation.png)
 
-图：Jetpack在宿主App加载AARbundledDawn，随应用依赖发布；WebViewbrowser/GPUservice在宿主App内，现代renderer可隔离，按目标构建/进程确认，不照搬ChromeGPUchild模型。网页navigator.gpu依WebViewprovider/securitycontext/flags/device检测，原生adapter/devicefeatures/limits独立查询。一进程不赋予instance/device/nativehandle/commandbuffer/pipelinecache/surface/Dawn版本直接互换契约。仍共享物理GPU/内存/宿主线程压力，分别记版本对象帧和clock再关联公共Surface/fence/display证据。
+图：Jetpack在宿主App加载AARbundledDawn，随应用依赖发布；WebViewbrowser/GPUservice在宿主App内，现代renderer可隔离，按目标构建/进程确认，不照搬ChromeGPUchild模型。网页navigator.gpu依WebViewprovider/securitycontext/flags/device检测，原生adapter/devicefeatures/limits独立查询。一进程不赋予instance/device/nativehandle/commandbuffer/pipelinecache/surface/Dawn版本直接互换契约。仍共享物理GPU/内存/宿主线程压力，分别记版本对象帧和clock再关联公共Surface/fence/display记录。
 
 ## 常见误判
 
