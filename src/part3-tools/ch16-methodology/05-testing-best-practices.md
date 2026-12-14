@@ -70,11 +70,11 @@ last_idle_audit_at: '2026-08-06T18:35:19+08:00'
 - 设备状态：硬件、系统镜像、电量、温度、显示、网络和后台活动；
 - 统计协议：预热、编译状态、迭代、排除规则、聚合与回归判定。
 
-工具能降低测量成本，测试合同仍要我们自己写。以 Macrobenchmark（跨进程测量完整用户流程的 Jetpack 基准测试库） 为例：如果用例里缺少设备状态和工作负载断言，它照样能跑完并给出数字，只是这些数字可能来自错误页面、空列表，甚至一次已经失败的启动。
+工具能降低测量成本，测试合同仍要我们自己写。以 Macrobenchmark（跨进程测量完整用户流程的 Jetpack 基准测试库）为例：如果用例里缺少设备状态和工作负载断言，它照样能跑完并给出数字，只是这些数字可能来自错误页面、空列表，甚至一次已经失败的启动。
 
 ## 先写测试合同
 
-我们把“测试合同”定义为团队预先固定、可复核的测量约定。每个 benchmark（基准测试用例） 在代码和报告中都要能回答下面这些问题：
+我们把“测试合同”定义为团队预先固定、可复核的测量约定。每个 benchmark（基准测试用例）在代码和报告中都要能回答下面这些问题：
 
 | <span style="white-space:nowrap">项目</span> | 要写清的内容 |
 |---|---|
@@ -97,21 +97,26 @@ last_idle_audit_at: '2026-08-06T18:35:19+08:00'
 
 ### 设备：固定参考机与用户分层
 
-CI（Continuous Integration，持续集成） 回归闸门要跑在专用物理设备上。模拟器的结果受宿主机、虚拟化、GPU 和存储的影响，性能判定要用真机，这也是 Android 官方的建议；模拟器和 Gradle Managed Devices（Gradle 托管的虚拟设备）适合检查 benchmark 能否安装、启动和产出文件。
+CI（Continuous Integration，持续集成）回归闸门要跑在专用物理设备上。模拟器的结果受宿主机、虚拟化、GPU 和存储的影响，性能判定要用真机，这也是 Android 官方的建议；模拟器和 Gradle Managed Devices（Gradle 托管的虚拟设备）适合检查 benchmark 能否安装、启动和产出文件。
 
 参考设备应固定：
 
 - 设备序列号和硬件 revision（修订版）；
-- Android 版本、build fingerprint（系统构建指纹） 和安全补丁；
+- Android 版本、build fingerprint（系统构建指纹）和安全补丁；
 - bootloader、vendor image 与可独立更新的 ART Mainline 模块版本；
 - 电池健康、存储介质状态和实验室散热方式；
 - 测试账号、区域、语言、字体缩放和无障碍设置。
 
-用户设备分层按线上机型、SoC（System on Chip，系统级芯片）、RAM 和 Android 版本的分布取样，用于周期性兼容验证。PR（Pull Request，代码合并请求） 级的细微回归，我们尽量在同一台参考设备上比较基线与候选版本；跨设备的结果服务于分层覆盖，百分比差值留给同机比较。
+用户设备分层按线上机型、SoC（System on Chip，系统级芯片）、RAM 和 Android 版本的分布取样，用于周期性兼容验证。PR（Pull Request，代码合并请求）级的细微回归，我们尽量在同一台参考设备上比较基线与候选版本；跨设备的结果服务于分层覆盖，百分比差值留给同机比较。
 
-系统镜像选量产配置的 user 构建，或经过验证、保留了调试能力的 userdebug 构建。面向平台开发的 eng 构建、debuggable 目标包、代码覆盖率和 method tracing（逐方法记录调用轨迹） 都会改变执行路径，被测目标要避开这些配置。
+系统镜像选量产配置的 user 构建，或经过验证、保留了调试能力的 userdebug 构建。面向平台开发的 eng 构建、debuggable 目标包、代码覆盖率和 method tracing（逐方法记录调用轨迹）都会改变执行路径，被测目标要避开这些配置。
 
-Macrobenchmark 的目标应用要尽量接近 release：`debuggable=false`；启用 `<profileable android:shell="true" />`，让 shell 工具在不打开调试模式时也能采集性能数据；R8 代码优化和资源压缩配置与发布保持一致；再带上 ProfileInstaller，负责安装 Baseline Profile（随安装包提供的热点方法和类规则清单）。
+Macrobenchmark 的目标应用要尽量接近 release：
+
+- `debuggable=false`；
+- 启用 `<profileable android:shell="true" />`，让 shell 工具在不打开调试模式时也能采集性能数据；
+- R8 代码优化和资源压缩配置与发布保持一致；
+- 再带上 ProfileInstaller，负责安装 Baseline Profile（随安装包提供的热点方法和类规则清单）。
 
 ### 存储与数据状态
 
@@ -143,7 +148,7 @@ Macrobenchmark 的目标应用要尽量接近 release：`debuggable=false`；启
 参考机要建立自己的冷机基线：
 
 1. 记录室温、设备位置和散热配置；
-2. 从 `dumpsys thermalservice`、厂商可读传感器和 Perfetto（Android 系统时间线分析工具） 记录热状态；
+2. 从 `dumpsys thermalservice`、厂商可读传感器和 Perfetto（Android 系统时间线分析工具）记录热状态；
 3. 运行试验确定进入降频前的状态范围；
 4. 超出门控条件时暂停并冷却，样本标记为环境无效；
 5. 保存每次运行的起止热状态与冷却时间。
@@ -170,7 +175,7 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 - 测试前后电量；
 - 是否充电、充电功率状态；
-- Battery Saver（系统省电模式） 与厂商省电模式；
+- Battery Saver（系统省电模式）与厂商省电模式；
 - 运行中是否发生充电状态切换。
 
 “充满后一直插电”也未必等于恒定供电：厂商充电策略、电池温度和旁路供电能力都不一致。
@@ -179,7 +184,7 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 60 Hz、90 Hz、120 Hz 和动态刷新率对应不同的 deadline（帧完成时限）。所以比较性能回归时，我们要固定同一显示策略，至少也要记录每帧的实际 deadline。`DisplayModeDirector` 汇总设置、功耗和热状态等 mode votes（模式约束投票），应用帧率请求还会参与显示栈后续策略；写入了 `peak_refresh_rate` 和 `min_refresh_rate`，厂商也未必采用我们指定的模式。
 
-改 setting 前先保存原值，改完用 `dumpsys display` 和 Perfetto 的 expected FrameTimeline（系统期望帧时间线） 验证是否生效。报告里同时记下 requested mode（请求模式） 和 observed mode（实测模式），两者一致的结果才进入比较。
+改 setting 前先保存原值，改完用 `dumpsys display` 和 Perfetto 的 expected FrameTimeline（系统期望帧时间线）验证是否生效。报告里同时记下 requested mode（请求模式）和 observed mode（实测模式），两者一致的结果才进入比较。
 
 亮度、自动亮度、主题和显示内容同样要保持一致。OLED 上切换深浅主题既改变显示功耗，也改变被测 UI，为散热把生产场景换成另一套主题不可取。测动画或转场时保留发布配置的 animation scale（动画时长缩放）；系统动画一关，被测路径就变了。
 
@@ -187,12 +192,12 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 本地 UI、布局和滚动 benchmark，我们用预置数据或受控的 fake backend（返回固定响应的测试后端）把公共网络波动挡在结果之外。网络性能测试则要固定：
 
-- 服务端版本、region（部署区域） 和测试账号；
+- 服务端版本、region（部署区域）和测试账号；
 - 网络类型、延迟、带宽、抖动、丢包和代理配置；
-- DNS（域名解析）、TLS session（加密会话）、HTTP cache（响应缓存） 与连接复用状态；
+- DNS（域名解析）、TLS session（加密会话）、HTTP cache（响应缓存）与连接复用状态；
 - 每轮请求数据大小及服务端处理时间。
 
-飞行模式、关 Wi-Fi、代理限速都会改变系统与应用的路径，要写进测试合同。拿真实生产接口当回归闸门，客户端改动与服务端、CDN（内容分发网络） 或公网的变化会搅在一起，很难分清责任。
+飞行模式、关 Wi-Fi、代理限速都会改变系统与应用的路径，要写进测试合同。拿真实生产接口当回归闸门，客户端改动与服务端、CDN（内容分发网络）或公网的变化会搅在一起，很难分清责任。
 
 
 ## 消除测试干扰
@@ -205,7 +210,7 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 - 使用无个人账号、无消息推送的专用用户或专用设备；
 - 固定安装清单和系统更新窗口；
-- 按目标启动/交互模式准备状态；冷启动可由库终止进程，WARM/HOT 要避免在每轮正式启动前额外 `force-stop`，它会破坏要保留的进程或 Activity；
+- 按目标启动/交互模式准备状态。冷启动可由库终止进程，WARM/HOT 要避免在每轮正式启动前额外 `force-stop`，它会破坏要保留的进程或 Activity；
 - 串行运行性能任务，禁止同设备并行测试；
 - 记录 `top`、I/O、thermal 和异常系统任务作为数据质量的依据；
 - 所有变更都有 tear-down（测试后的恢复动作），设备重启后重新验收状态。
@@ -237,22 +242,22 @@ CI 里通过 instrumentation（插桩测试运行） argument（插桩测试参�
 | 暂停 JobScheduler 启动 | <code>adb shell pm bg-dexopt-job --disable</code> | 取消已由 JobScheduler（系统任务调度器）启动的任务，并停止后续调度 |
 | 恢复调度 | <code>adb shell pm bg-dexopt-job --enable</code> | 重新调度后台 dexopt |
 
-`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。A17 的 `--disable` 状态在 `system_server` 退出后丢失，作用范围限于 JobScheduler 一条路径，shell 或系统内部的其他启动方式照常能拉起任务；`--cancel` 则是发出请求后立即返回，取消是否完成要看任务输出。脚本应保存已知初始协议并检查命令输出，采用外层 finally/trap 恢复；仅当初态应为启用时才执行 `--enable`，随后核验环境。
+`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。A17 的 `--disable` 状态在 `system_server` 退出后丢失，作用范围限于 JobScheduler 一条路径，shell 或系统内部的其他启动方式照常能拉起任务；`--cancel` 则是发出请求后立即返回，取消是否完成要看任务输出。脚本应保存已知初始协议并检查命令输出，采用外层 finally/trap 恢复；仅当初态应为启用时，我们才执行 `--enable`，随后核验环境。
 
-Android 17 的 `PackageManagerShellCommand` 只保留 ART Service 命令的兼容分发列表，处理代码在 `art/libartservice/.../ArtShellCommand.java`，调度与执行由 `BackgroundDexoptJob*` 和 `ArtManagerLocal` 完成；旧版 `BackgroundDexOptService` 路径不必再依赖。`setprop`（修改系统属性的命令） 这类权限和恢复行为都确认不了的写法，也换成上面这些命令更稳妥。
+Android 17 的 `PackageManagerShellCommand` 只保留 ART Service 命令的兼容分发列表，处理代码在 `art/libartservice/.../ArtShellCommand.java`，调度与执行由 `BackgroundDexoptJob*` 和 `ArtManagerLocal` 完成；旧版 `BackgroundDexOptService` 路径不必再依赖。`setprop`（修改系统属性的命令）这类权限和恢复行为都确认不了的写法，也换成上面这些命令更稳妥。
 
 
 ### 锁频的适用范围
 
-Android 官方 CI 文档为 Microbenchmark（在目标进程内测量小段代码的 Jetpack 基准测试库） Gradle plugin 提供了 `lockClocks`/`unlockClocks`，要求 rooted（已取得 root 权限） 设备，并且明确说明锁频只在 Microbenchmark 场景需要。
+Android 官方 CI 文档为 Microbenchmark（在目标进程内测量小段代码的 Jetpack 基准测试库） Gradle plugin 提供了 `lockClocks`/`unlockClocks`，要求 rooted（已取得 root 权限）设备，并且明确说明锁频只在 Microbenchmark 场景需要。
 
-Macrobenchmark 这边情况不同：它测的是完整应用路径，DVFS（动态电压频率调节）、调度和 thermal 响应本来就是用户设备行为的一部分。直接写死 CPU0 的 sysfs governor（内核频率策略） 或频率，这套配置一换 SoC 就失效，还可能改变线程迁移、GPU、内存和功耗行为。真要分析硬件上限，就用设备专用、可恢复的实验配置，并把结果标成实验室上限，与用户代表性基线分开存放。
+Macrobenchmark 这边情况不同：它测的是完整应用路径，DVFS（动态电压频率调节）、调度和 thermal 响应本来就是用户设备行为的一部分。直接写死 CPU0 的 sysfs governor（内核频率策略）或频率，这套配置一换 SoC 就失效，还可能改变线程迁移、GPU、内存和功耗行为。真要分析硬件上限时，我们就用设备专用、可恢复的实验配置，并把结果标成实验室上限，与用户代表性基线分开存放。
 
 ### Microbenchmark 与 Macrobenchmark 的稳定化差异
 
-Microbenchmark 用 `AndroidBenchmarkRunner`，这个 runner（插桩测试运行器） 连同它的 `IsolationActivity`、亮度控制和设备能力相关逻辑，只服务于 Microbenchmark 自己的稳定化；Macrobenchmark 由独立测试进程驱动目标应用，官方 CI 文档要求用常规 `AndroidJUnitRunner`。
+Microbenchmark 用 `AndroidBenchmarkRunner`，这个 runner（插桩测试运行器）连同它的 `IsolationActivity`、亮度控制和设备能力相关逻辑，只服务于 Microbenchmark 自己的稳定化；Macrobenchmark 由独立测试进程驱动目标应用，官方 CI 文档要求用常规 `AndroidJUnitRunner`。
 
-`MacrobenchmarkRule` 负责跨进程测量、编译/启动模式和产物组织；固定 1.4.1 在 API 33+ 还会主动取消当前后台 dexopt，后续任务仍可能被再次调度。温度、网络、数据、额外干扰和恢复验收仍需按合同配置，listener 或 Rule 各自只覆盖自己那一段。
+`MacrobenchmarkRule` 负责跨进程测量、编译/启动模式和产物组织；固定 1.4.1 在 API 33+ 还会主动取消当前后台 dexopt，后续任务仍可能被再次调度。温度、网络、数据、额外干扰和恢复验收仍要我们按合同配置，listener 或 Rule 各自只覆盖自己那一段。
 
 
 ## 数据采样策略
@@ -266,9 +271,9 @@ Microbenchmark 用 `AndroidBenchmarkRunner`，这个 runner（插桩测试运行
 确定次数时，我们可以按这个流程来：
 
 1. 在参考设备上重复运行候选工作负载；
-2. 分离一次 instrumentation 内的迭代波动与多次 CI job（独立 CI 任务） 之间的波动；
+2. 分离一次 instrumentation 内的迭代波动与多次 CI job（独立 CI 任务）之间的波动；
 3. 确定团队需要发现的最小回归幅度；
-4. 在预设显著性水平、检出能力和实际噪声下估计所需迭代与独立 job 数；置信区间宽度只是其中一个依据，一次试运行得到的窄区间，还撑不起一份样本量设计；
+4. 在预设显著性水平、检出能力和实际噪声下估计所需迭代与独立 job 数。置信区间宽度只是其中一个依据，一次试运行得到的窄区间，还撑不起一份样本量设计；
 5. 版本化这份采样协议。
 
 样本少的时候，P90/P95（第 90/95 百分位）会紧贴极值，估计很不稳定；十次启动算出的 P90，说的是这十次启动，线上 90% 用户的体验要靠线上数据回答。线上分位数来自不同设备和会话，实验室分位数来自同一台设备的重复运行，两者分母本来就不一样。
@@ -312,7 +317,7 @@ API 31+ 的逐帧诊断可优先保留 `frameOverrunMs`：正值是超过该指�
 
 ### Warm-up（预热） 有三种不同含义
 
-Warm-up 在不同工具里改变的状态并不相同。要分清这三种 warm-up，我们先看编译这一侧的几个词：JIT（Just-In-Time） 是运行时即时编译，AOT（Ahead-Of-Time） 是运行前预编译；ART profile 记录运行中出现的热点代码，`speed-profile` 再按这些热点做预编译。
+Warm-up 在不同工具里改变的状态并不相同。要分清这三种 warm-up，我们先看编译这一侧的几个词：JIT（Just-In-Time）是运行时即时编译，AOT（Ahead-Of-Time）是运行前预编译；ART profile 记录运行中出现的热点代码，`speed-profile` 再按这些热点做预编译。
 
 | 类型 | 目的 | 是否进入测量 |
 |---|---|---|
@@ -365,7 +370,7 @@ fun coldStartupWithRequiredBaselineProfile() {
 
 `home_ready` 是项目定义的业务状态断言，应换成稳定 resource ID 或可访问性条件，并确认它指向成功内容——空页或错误页都算失败。等待虽然写在测量块内，`StartupTimingMetric` 仍按启动时序计算 TTID/TTFD：指标终点跟随启动时序，等待控件结束的位置只用作成功断言。控件未出现或超时，就让本轮用例失败。
 
-`Partial(Require, warmupIterations > 0)` 会先安装 Baseline Profile，再跑 warmup，然后按新收集的 profile 再做一次 profile-guided（由运行热点 profile 引导） 编译。想单独量化 Baseline Profile 与运行时 profile 各自的作用，就用不同测试分别配置，让两种 profile 分开出结果。
+`Partial(Require, warmupIterations > 0)` 会先安装 Baseline Profile，再跑 warmup，然后按新收集的 profile 再做一次 profile-guided（由运行热点 profile 引导）编译。想单独量化 Baseline Profile 与运行时 profile 各自的作用，就用不同测试分别配置，让两种 profile 分开出结果。
 
 <!-- gracker-diagram: ch16-05-12-partial-profile-flow -->
 ![Baseline安装与运行热点分别控制](../../assets/diagrams/ch16/ch16-05-12-partial-profile-flow.png)
@@ -409,13 +414,13 @@ WARM/HOT 首轮还会额外运行未计入统计的准备/测量块来预热进�
 
 ## 性能基线与回归检测
 
-有了单次运行的规范，下一步是把结果变成可比较的基线，并定义什么样的变化才算回归。
+有了单次运行的规范，我们下一步要把结果变成可比较的基线，并定义什么样的变化才算回归。
 
 ### 基线是一份版本化合同
 
 一份能用来比较的基线，至少要绑定下面这些内容：
 
-- 目标 Git SHA（提交标识）、APK 与 AAB（Android App Bundle） 摘要和构建工具版本；
+- 目标 Git SHA（提交标识）、APK 与 AAB（Android App Bundle）摘要和构建工具版本；
 - Benchmark、AGP（Android Gradle Plugin）、Kotlin、R8 与 ProfileInstaller 版本；
 - 设备序列、build fingerprint 和 ART Mainline 版本；
 - workload、测试数据、编译模式、启动模式和迭代协议；
@@ -445,7 +450,7 @@ WARM/HOT 首轮还会额外运行未计入统计的准备/测量块来预热进�
 4. 用预定的区间或重复 job 评估不确定性，并达到预定工程意义；多个指标的判定与错误率控制也应事先定义。
 5. 输出通过、阻断或证据不足；数据不足时回归与否仍属未知，留待补样判定。
 
-样本量不足时标成 inconclusive（证据不足）。若要自动增加独立运行，追加批次、最大样本数、停止规则与最终判定都要预先固定，因为反复查看结果、一直加到显著会改变错误率。读 p-value 时我们留意，它回答的是“零假设及模型成立时，出现相应极端数据的概率”，与“没有回归的概率”是两个问题；效应量和区间仍要报告，统计显著之后还要过一道工程意义的判断，才决定是否阻断。
+样本量不足时标成 inconclusive（证据不足）。若要自动增加独立运行，追加批次、最大样本数、停止规则与最终判定都要预先固定，因为反复查看结果、一直加到显著会改变错误率。读 p-value 时我们留意，它回答的是“零假设及模型成立时，出现相应极端数据的概率”，与“没有回归的概率”是两个问题。效应量和区间仍要报告，统计显著之后还要过一道工程意义的判断，才决定是否阻断。
 
 <!-- gracker-diagram: ch16-05-17-absolute-relative-gates -->
 ![SLO违约与相对回归独立判定](../../assets/diagrams/ch16/ch16-05-17-absolute-relative-gates.png)
@@ -522,37 +527,39 @@ Gradle 会把额外测试输出复制到 `build/outputs/connected_android_test_a
 
 ### 真机与模拟器的分工
 
+不同环境各自适合的任务如下：
+
 | 环境 | 适用任务 |
 |---|---|
 | 专用本地真机 | PR 闸门和高灵敏度趋势 |
 | Firebase Test Lab 真机 | 设备覆盖、周期性趋势；先量化共享环境噪声 |
 | 模拟器 / GMD | 安装、导航、断言、JSON/trace 产出的 smoke test（冒烟测试） |
 
-`androidx.benchmark.dryRunMode.enable=true` 能快速检查用例流程；dry run（仅验证流程的快速运行） 和模拟器的结果都要排除在性能基线之外。
+`androidx.benchmark.dryRunMode.enable=true` 能快速检查用例流程；dry run（仅验证流程的快速运行）和模拟器的结果都要排除在性能基线之外。
 
 ### suppressErrors 的使用限制
 
 Macrobenchmark instrumentation arguments 支持 `androidx.benchmark.suppressErrors`，可压掉的包括 `DEBUGGABLE`、`LOW-BATTERY`、`EMULATOR`、`NOT-PROFILEABLE` 和 `METHOD-TRACING-ENABLED`。这些条件每一个都影响结果可信度；正式闸门里我们选择修复环境，把错误降级成 warning 只是绕过检查。
 
-CI 还要限制同一设备上的并发，定期运行固定的 calibration workload（用于监测设备漂移的校准负载） 监测设备漂移，并在设备更换、电池老化、系统更新或 Benchmark 升级后重建噪声模型。
+CI 还要限制同一设备上的并发，定期运行固定的 calibration workload（用于监测设备漂移的校准负载）监测设备漂移，并在设备更换、电池老化、系统更新或 Benchmark 升级后重建噪声模型。
 
 ### JSON 的解析与使用
 
 固定版本 JSON 应分别解析 single metric（每轮一个值）与 sampled metric（每轮一组样本）：前者保存 minimum/maximum/median/runs，后者保存 percentiles 与二维 `runs`（每轮一个样本数组）。固定 1.4.1 会将帧样本池展平后计算分位，轮次与帧是两个独立的抽样层级；做置信区间时，独立单元按轮计，相邻帧算不上独立 job。解析器应：
 
-- 校验 schema（字段结构及版本约定） 和 Benchmark 版本；
+- 校验 schema（字段结构及版本约定）和 Benchmark 版本；
 - 保留 `runs`，不只保存 median；
 - 区分 single metric 与 sampled metric；
-- 将必需指标缺失、非有限值、零有效样本和目标失败分开报错/判无效，保留缺失原因；缺失就保持缺失，填零会把失败伪装成改善；
+- 将必需指标缺失、非有限值、零有效样本和目标失败分开报错/判无效，保留缺失原因。缺失就保持缺失，填零会把失败伪装成改善；
 - 保存 `repeatIterations`、`warmupIterations` 与 context；
 - 关联同一次测试生成的 trace 文件。
 
-CI 自己计算 P90 或置信区间时，插值方法和 bootstrap（有放回重采样）参数都要固定下来，并给统计脚本单独做回归测试。
+CI 自己计算 P90 或置信区间时，我们要把插值方法和 bootstrap（有放回重采样）参数都固定下来，并给统计脚本单独做回归测试。
 
 <!-- gracker-diagram: ch16-05-19-ci-artifact-pipeline -->
 ![CI将流程检查和数值门禁分开](../../assets/diagrams/ch16/ch16-05-19-ci-artifact-pipeline.png)
 
-图：流程smoke、真机数值测试、产物校验和分层判定使用明确的版本与数据协议。 dry run和模拟器结果留给流程检查、不入性能基线；suppressErrors只压掉报错，环境修复仍要单独做；缺失/失败不补零。
+图：流程smoke、真机数值测试、产物校验和分层判定使用明确的版本与数据协议。 dry run和模拟器结果留给流程检查、不入性能基线。suppressErrors只压掉报错，环境修复仍要单独做。缺失/失败不补零。
 
 ## 扩展：Firebase Performance Monitoring 的适用范围
 
@@ -578,6 +585,8 @@ FPM 的服务端采样和聚合由服务端决定，客户端拿到的只是它�
 
 
 ### 与其他数据源的分工
+
+我们按数据源列出各自适合回答的问题：
 
 | 数据源 | 适合回答的问题 |
 |---|---|
