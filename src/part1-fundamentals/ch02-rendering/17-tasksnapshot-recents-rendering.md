@@ -64,6 +64,8 @@ related_chapters:
 
 TaskSnapshot 从 Android 8.0 开始统一了两类历史能力：最近任务缩略图和 WindowManager 保存的 Surface。到了 Android 17，同一份 `TaskSnapshot`（任务画面捕获结果及其元数据）仍在多个场景里复用，只是各场景真正显示的对象不同。
 
+> 源码基线：AOSP `android-17.0.0_r1`；Launcher 侧参考 `packages/apps/Launcher3` 的同名 tag（源码版本标签）；Android 8～16 仅用于说明版本演进。
+
 先区分四个容易混用的概念：
 
 | 概念 | 内容来源 | 显示位置 | Android 17 的主要对象 |
@@ -75,9 +77,9 @@ TaskSnapshot 从 Android 8.0 开始统一了两类历史能力：最近任务缩
 
 这四者的 buffer（图像缓冲区）、SurfaceControl（控制图层树节点的系统对象）、生命周期和性能瓶颈各不相同：我们在 Overview 里看到一张卡片时，屏幕上未必存在一个名叫 TaskSnapshot 的独立 SurfaceFlinger（系统图层合成服务） layer。
 
-> 源码基线：AOSP `android-17.0.0_r1`；Launcher 侧参考 `packages/apps/Launcher3` 的同名 tag（源码版本标签）；Android 8～16 仅用于说明版本演进。
-
 ## 1. TaskSnapshot 保存了什么
+
+后面的缓存、持久化和显示路径都围绕同一个对象展开，所以我们先看 `TaskSnapshot` 里装了什么。
 
 ### 1.1 TaskSnapshot 的构成
 
@@ -153,7 +155,7 @@ Launcher3 在缩略图缺失时会先读取已有 snapshot，仍为空时再请�
 
 ### 2.4 Cached App Freezer 与快照的关系
 
-还有一类常见误解：Cached App Freezer 冻结前会不会自动截一张？不会。`TaskSnapshotController` 没有“每次冻结前先截 Task”的通用 hook（钩子），`CachedAppOptimizer`（缓存应用优化器） 的冻结路径也不会主动调用 snapshot 入口。快照仍主要由 transition、sleep 和特权主动请求三类路径产生（见 §2.1–2.3）。
+Cached App Freezer 冻结前并不会自动截一张，这也是常见误解之一。`TaskSnapshotController` 没有“每次冻结前先截 Task”的通用 hook（钩子），`CachedAppOptimizer`（缓存应用优化器） 的冻结路径也不会主动调用 snapshot 入口。快照仍主要由 transition、sleep 和特权主动请求三类路径产生（见 §2.1–2.3）。
 
 顺序问题同理。WMS visibility（可见性）、ATMS lifecycle transaction（ActivityTaskManagerService 生命周期事务）、Shell transition 和应用主线程各自独立调度，源码没有向应用承诺 `capture snapshot → onPause() → transition start` 的固定顺序；系统只尽量在 Task 关闭前保留可用于过渡的视觉状态。
 
@@ -184,7 +186,7 @@ flowchart TD
 - 正在退出且不属于基础应用的部分窗口；
 - Task 明确登记在 `mExcludeLayersFromTaskSnapshot` 中的 layer。
 
-注意捕获的产物：这是一次新生成的截图 buffer。Task 中可能同时有多个窗口、SurfaceView、壁纸或装饰 layer，SurfaceFlinger 要按当前 layer 状态重新合成出捕获结果，而非直接读走某个 App Window 的 `GraphicBuffer`。
+捕获的产物是一次新生成的截图 buffer。Task 中可能同时有多个窗口、SurfaceView、壁纸或装饰 layer，SurfaceFlinger 要按当前 layer 状态重新合成出捕获结果，而非直接读走某个 App Window 的 `GraphicBuffer`。
 
 <!-- gracker-diagram: ch02-17-capture-new-buffer -->
 ![TaskSnapshot 捕获生成新的截图 buffer](../../assets/diagrams/ch02/ch02-17-capture-new-buffer.png)
@@ -225,7 +227,7 @@ TV（`FEATURE_LEANBACK`）、IoT（`FEATURE_EMBEDDED`）或设备资源 overlay�
 <!-- gracker-diagram: ch02-17-real-theme-none-policy -->
 ![先过捕获条件，再决定 REAL、APP_THEME 或 NONE](../../assets/diagrams/ch02/ch02-17-real-theme-none-policy.png)
 
-图：调用方先检查设备是否禁用快照、Task 可见性和转场等条件。通过这些筛选后，getSnapshotMode 对 recents / dream 返回 NONE，对 home 返回 REAL；其他 Task 由 top Activity 的主题快照策略决定。APP_THEME 生成背景与装饰，不捕获敏感应用像素。HOME 的模式为 REAL 不等于每次调用都会捕获它。
+图：调用方先检查设备是否禁用快照、Task 可见性和转场等条件。通过这些筛选后，getSnapshotMode 对 recents / dream 返回 NONE，对 home 返回 REAL；其他 Task 由 top Activity 的主题快照策略决定。APP_THEME 生成背景与装饰，不捕获敏感应用像素。HOME 的模式为 REAL，每次调用却未必都会捕获它。
 
 ### 3.4 两个隐私 API 的范围
 
@@ -254,11 +256,11 @@ ArrayMap<Integer, CacheEntry> mRunningCache
 
 进程死亡时，system_server 的运行时 cache entry 会被删掉，已经持久化的磁盘文件还能继续服务后续的 Overview 或启动恢复；Launcher 进程另有自己的缩略图缓存。
 
-low-res 写回还有一段容易看错的时序。`onlyCacheLowResTaskSnapshot` 这个 feature flag（功能开关） 开启且 low-res 配置有效时，`TaskSnapshotController.getRecordSnapshotSupplier()` 才会给持久化队列传入 `updateLowResToCacheFunction(task, snapshotId)`。队列先生成并写出 low-res 图像，再通过该回调把写回工作 post 到 `mHandler`，随后继续写 high-res 图像；Handler 回调与 high-res 写盘之间没有完成顺序保证。
+low-res 写回还有一段容易看错的时序。`onlyCacheLowResTaskSnapshot` 这个 feature flag（功能开关） 开启且 low-res 配置有效时，`TaskSnapshotController.getRecordSnapshotSupplier()` 才会给持久化队列传入 `updateLowResToCacheFunction(task, snapshotId)`。队列先生成并写出 low-res 图像，再通过该回调把写回工作 post 到 `mHandler`，随后继续写 high-res 图像。Handler 回调与 high-res 写盘之间没有完成顺序保证。
 
-回调先进入全局锁，校验 task 仍 attached、缓存里的 snapshot ID 仍匹配且仍为 high-res；任一条件不满足就调用 `supplier.abort()`。通过后，回调在锁外取得 low-res，再进入全局锁检查 Task 与缓存身份，符合条件才更新 `mCache`；如果同一份 low-res 已由其他读取路径写入缓存，就直接复用。
+回调先进入全局锁，校验 task 仍 attached、缓存里的 snapshot ID 仍匹配且仍为 high-res；任一条件不满足就调用 `supplier.abort()`。通过后，回调在锁外取得 low-res，再进入全局锁检查 Task 与缓存身份，符合条件才更新 `mCache`。如果同一份 low-res 已由其他读取路径写入缓存，就直接复用。
 
-写回成功时，`TaskSnapshotCache` 会把旧 high-res 从主 `mRunningCache` 替换出去，并在 `DeferRemoveHighResCache` 中短暂保留同一 ID 的 high-res；Android 17 源码里的延迟移除常量是 5000 ms。主缓存换为 low-res 后，high-res buffer 在写盘、回调排队和延迟移除的窗口内仍可能被引用。我们排查内存时，要区分主缓存替换与底层 buffer 释放。
+写回成功时，`TaskSnapshotCache` 会把旧 high-res 从主 `mRunningCache` 替换出去，并在 `DeferRemoveHighResCache` 中短暂保留同一 ID 的 high-res，延迟移除常量是 5000 ms。主缓存换为 low-res 后，high-res buffer 在写盘、回调排队和延迟移除的窗口内仍可能被引用。我们排查内存时，要区分主缓存替换与底层 buffer 释放。
 
 ```mermaid
 flowchart TD
@@ -274,7 +276,7 @@ flowchart TD
 
 图：low-res 回调在 high-res 写盘之前投递，两条执行路径可以交错。缓存替换需要复查 Task、snapshot ID 与分辨率；移除缓存引用也不保证所有消费者已释放同一 buffer。
 
-### 4.2 内存估算要带上 scale、format 与 stride
+### 4.2 内存估算中的 scale、format 与 stride
 
 单个未压缩 buffer 的下限估算为：
 
@@ -290,7 +292,7 @@ width × height × bytesPerPixel
 
 随后 `isTranslucent` 再由 `PixelFormat.formatHasAlpha(pixelFormat)`、`fillsParent()` 和窗口半透明状态计算。
 
-所以“low-RAM（低内存） 设备一定缓存 3–5 张、一定使用 RGB_565”这类说法在 Android 17 源码里找不到依据，厂商可以用下面的 overlay 调整：
+所以“low-RAM（低内存） 设备一定缓存 3–5 张、一定使用 RGB_565”这类说法在源码里找不到依据，厂商可以用下面的 overlay 调整：
 
 - `config_highResTaskSnapshotScale`；
 - `config_lowResTaskSnapshotScale`；
@@ -306,7 +308,7 @@ AOSP 默认 high-res scale（高分辨率缩放系数） 为 1.0，low-res scale
 - 没有回调时，先写 high-res 图像，配置允许时再生成并写 low-res 图像；
 - 带有回调时，先生成并写 low-res 图像、投递写回回调，再写 high-res 图像。low-res 缓存更新无需等待 high-res 文件写完。
 
-Android 17 默认路径下，JPEG 压缩质量常量为 `SnapshotPersistQueue.COMPRESS_QUALITY = 95`。当 `onlyCacheLowResTaskSnapshot` flag 开启时，high-res 改用 PNG（lossless），low-res 仍按 JPEG 95 写出；磁盘文件扩展名不会随格式变化。
+默认路径下，JPEG 压缩质量常量为 `SnapshotPersistQueue.COMPRESS_QUALITY = 95`。当 `onlyCacheLowResTaskSnapshot` flag 开启时，high-res 改用 PNG（lossless），low-res 仍按 JPEG 95 写出；磁盘文件扩展名不会随格式变化。
 
 ```text
 /data/system_ce/<userId>/snapshots/<randomized-directory>/
@@ -320,7 +322,7 @@ Android 17 默认路径下，JPEG 压缩质量常量为 `SnapshotPersistQueue.CO
 <taskId>_reduced.jpg
 ```
 
-这些文件分别保存元数据、高分辨率图像和低分辨率图像。`onlyCacheLowResTaskSnapshot` flag 开启后，high-res 文件虽沿用 `.jpg` 文件名，实际内容却是 PNG。我们排查文件格式时，要看文件头，别只看后缀。
+这些文件分别保存元数据、高分辨率图像和低分辨率图像。`onlyCacheLowResTaskSnapshot` flag 开启后，high-res 文件虽沿用 `.jpg` 文件名，实际内容却是 PNG。排查文件格式时，要看文件头，别只看后缀。
 
 队列会合并同一 task、user、provider（任务、用户和快照提供者） 的重复写入，并限制待处理的 HardwareBuffer store 数量，免得后台持久化积压无限占用图形内存。
 
@@ -328,7 +330,7 @@ Android 17 默认路径下，JPEG 压缩质量常量为 `SnapshotPersistQueue.CO
 
 `AppSnapshotLoader` 先读取 proto 文件，再用 `BitmapFactory.decodeFile()` 解码图像，随后复制为 `Config.HARDWARE` bitmap 并取得 `HardwareBuffer`。所以磁盘命中也包含文件读取、解码和硬件位图分配的成本。
 
-恢复后的 `capture time` 需要单独解释：proto 保存 snapshot ID，但不保存原始 capture time；`AppSnapshotLoader` 用加载时的 `SystemClock.elapsedRealtimeNanos()` 构造 `TaskSnapshot`。旧画面因此可能带着一个很近的 capture time。`TaskSnapshot.getCaptureTime()` 的源码注释还将有效范围限定在生成该快照对象的进程内，排查缩略图新旧时应关联 snapshot ID 与原始捕获记录，不能把磁盘恢复时间当成画面更新时间。
+恢复后的 `capture time` 需要单独解释：proto 保存 snapshot ID，但不保存原始 capture time；`AppSnapshotLoader` 用加载时的 `SystemClock.elapsedRealtimeNanos()` 构造 `TaskSnapshot`。旧画面因此可能带着一个很近的 capture time。`TaskSnapshot.getCaptureTime()` 的源码注释还将有效范围限定在生成该快照对象的进程内。所以我们排查缩略图新旧时，要把 snapshot ID 关联回原始捕获记录；磁盘恢复时间和画面更新时间是两回事。
 
 磁盘恢复与内存命中差别很大：
 
@@ -338,7 +340,7 @@ Android 17 默认路径下，JPEG 压缩质量常量为 `SnapshotPersistQueue.CO
 | 磁盘高低分辨率加载 | 文件 I/O（输入输出）、图像解码、hardware bitmap 分配 |
 | Launcher 本地 cache（缓存）命中 | 直接复用 `ThumbnailData` |
 
-回到排查现场：没有 trace 时，把 Overview 空卡统一归因于 GPU 是轻率的——它可能卡在磁盘、Binder、Launcher executor（后台执行器） 或主线程 bind（数据绑定） 任何一环上。
+回到排查现场：没有 trace 时，Overview 空卡可能卡在磁盘、Binder、Launcher executor（后台执行器） 或主线程 bind（数据绑定） 任何一环上，直接归因于 GPU 容易判错。
 
 <!-- gracker-diagram: ch02-17-disk-roundtrip -->
 ![磁盘命中仍要经历读取、解码与硬件位图分配](../../assets/diagrams/ch02/ch02-17-disk-roundtrip.png)
@@ -346,6 +348,8 @@ Android 17 默认路径下，JPEG 压缩质量常量为 `SnapshotPersistQueue.CO
 图：后台 TaskSnapshotPersister 保存 proto，复制为 software Bitmap 后编码图像；磁盘恢复则读取 proto、decodeFile，再复制为 HARDWARE Bitmap 取得 HardwareBuffer。onlyCacheLowResTaskSnapshot 开启时 high-res 实际写 PNG，文件名仍沿用 .jpg，判断格式应看文件头。
 
 ## 5. Overview：静态缩略图与 live tile
+
+Overview 里的一张卡片，可能是 Launcher 自己画的静态缩略图，也可能是 Recents animation 正在操控的真实 Task Surface。我们先看静态缩略图怎么从 system_server 走到屏幕上，再看 live tile 和点击卡片之后的启动路径。
 
 ### 5.1 静态缩略图由 Launcher 自己绘制
 
@@ -376,7 +380,7 @@ Launcher3 的 `TaskThumbnailView` 是 Launcher View hierarchy（View 树） 中�
 - cache size（缓存容量） 变化后裁剪（`updateCacheSizeAndRemoveExcess`）；
 - 进入 Overview 前预加载（由 `enableTaskSnapshotPreloading` 与 `HighResLoadingState.visible` 控制）；
 - 按 Task key 校验旧 entry（`cache.getAndInvalidateIfModified(key)`）。默认的 `TaskKeyByLastActiveTimeCache` 检查 windowing mode 与 last active time；缓存分辨率能否满足请求，由 `TaskThumbnailCache` 另行判断；
-- `clear()` 与 `remove()` 清理入口。内存 trim 是否触发这些入口，需要继续追踪 Launcher 进程级回调的注册与调用，不能从 `TaskThumbnailCache` 或 `TaskIconCache` 的存在推定 trim 阈值。
+- `clear()` 与 `remove()` 清理入口。内存 trim 是否触发这些入口，需要继续追踪 Launcher 进程级回调的注册与调用；单凭 `TaskThumbnailCache` 或 `TaskIconCache` 的存在，推不出 trim 阈值。
 
 我们排查内存时，至少要区分三块：system_server 的 TaskSnapshot buffer、Launcher 的 hardware `Bitmap` 引用，以及屏幕上 Launcher App Window buffer。
 
@@ -406,6 +410,8 @@ live tile 的选择不由进程存活、冻结或死亡单独决定。一个仍�
 
 ## 6. Snapshot starting window
 
+App 从后台回到前台、内容还没 ready 的时候，系统可能先放一张 starting window 到屏幕上；它属于哪种类型、能否用旧 TaskSnapshot，由 WMS 按启动条件判断。我们依次看 WMS 的判断、Shell 的创建、几何不一致时的缩放和移除时机。
+
 ### 6.1 WMS 先判断能否使用旧快照
 
 `ActivityRecord.getStartingWindowType()` 会结合 task switch（任务切换）、进程与 Activity 状态、是否允许 snapshot 等条件选择 starting-window 类型。
@@ -416,7 +422,7 @@ live tile 的选择不由进程存活、冻结或死亡单独决定。一个仍�
 - snapshot rotation（快照旋转角度） 是否等于目标 rotation；
 - snapshot task aspect ratio（任务宽高比）与当前 bounds 的差值是否在源码阈值内。
 
-Android 17 对 aspect ratio（宽高比） 用 0.01 的绝对差阈值。折叠、旋转或桌面窗口 resize（调整大小） 让旧 snapshot 落到阈值之外时，我们通常会看到系统回退到 splash，或者不显示该 snapshot。
+aspect ratio（宽高比） 的绝对差阈值是 0.01。折叠、旋转或桌面窗口 resize（调整大小） 让旧 snapshot 落到阈值之外时，我们通常会看到系统回退到 splash，或者不显示该 snapshot。
 
 ### 6.2 Shell 创建独立 starting surface
 
@@ -458,9 +464,11 @@ flowchart TD
 
 App 内容 ready 后，TaskOrganizer（任务组织器） 请求移除 starting window。普通 snapshot 可以立即或延迟移除；包含 IME 的 snapshot 还会等待新 IME draw 回调或超时。
 
-Android 17 的 Shell 代码含 100 ms、600 ms、3000 ms 三种延迟上限，分别服务一般延迟、IME 和 fixed-rotation（固定旋转过渡）。它们是特定 removal mode（移除模式） 的保护值，别当成所有 App 冷启动的固定等待时间。
+Shell 代码含 100 ms、600 ms、3000 ms 三种延迟上限，分别服务一般延迟、IME 和 fixed-rotation（固定旋转过渡）。它们是特定 removal mode（移除模式） 的保护值，别当成所有 App 冷启动的固定等待时间。
 
 ## 7. 折叠屏、多窗口与多 Display
+
+折叠、旋转和桌面窗口 resize 都会改变 Task 的几何，缩略图和 starting window 各有一套应对方式。我们分别看 Overview 缩略图的适配、starting window 的兼容检查，以及多 Display 下 Task 的归属。
 
 ### 7.1 Overview 会按元数据调整缩略图
 
@@ -476,13 +484,13 @@ Launcher3 的 `PreviewPositionHelper` 根据下列元数据计算缩略图到卡
 
 它生成 ImageView matrix（图像变换矩阵），对静态缩略图执行旋转、裁剪和缩放。折叠后卡片显示正常，只说明 Launcher 的缩略图适配成功了；WMS starting window 和 App 首帧是否匹配，还要另查。
 
-### 7.2 starting window 的兼容检查更严格
+### 7.2 starting window 的兼容检查
 
 折叠前后的 Task bounds 可能在 rotation 不变时改变宽高比。`ActivityRecord.isSnapshotOrientationCompatible()` 会比较 snapshot `taskSize` 与当前 Task bounds；差异超过阈值时，系统不使用 snapshot starting window。
 
 系统并不会在每次显示变化时重新捕获所有 Task：`TaskSnapshotController` 没有通用的 `handleDisplayChange()` 或 `snapshotBeforeDisplayChange()` 路径。
 
-### 7.3 一个 Task 归属一个 DisplayContent（一块逻辑显示设备的窗口容器）
+### 7.3 Task 与 DisplayContent（一块逻辑显示设备的窗口容器）的归属关系
 
 AOSP WindowManager 中，一个 Task 在某一时刻归属于一个 `DisplayContent`。Task 可以在 Display 之间移动，桌面 Overview 也可以把多个 Task 组合展示，但“一个普通 Task 同时跨两个 `DisplayContent` 捕获主、副区域”的通用模型并不存在。
 
@@ -495,9 +503,11 @@ AOSP WindowManager 中，一个 Task 在某一时刻归属于一个 `DisplayCont
 
 ## 8. 颜色、透明度与 HWC
 
+快照最终要作为像素显示出来，这一节我们看 `ColorSpace` 怎么随 TaskSnapshot 传递、透明 snapshot 的背景怎么画，以及 HWC 最终怎么合成它。
+
 ### 8.1 ColorSpace 会随 TaskSnapshot 传递
 
-SurfaceFlinger 捕获结果返回 `HardwareBuffer` 和 `ColorSpace`。TaskSnapshot 保存这两项供消费端使用；其中 `ColorSpace.getId() < 0` 的自定义色彩空间会在构造函数中回退为 `ColorSpace.Named.SRGB`，不能假定所有色彩空间对象都原样保留：
+SurfaceFlinger 捕获结果返回 `HardwareBuffer` 和 `ColorSpace`。TaskSnapshot 保存这两项供消费端使用；其中 `ColorSpace.getId() < 0` 的自定义色彩空间会在构造函数中回退为 `ColorSpace.Named.SRGB`，所以消费端拿到的色彩空间对象未必和捕获时的一致：
 
 - Launcher 把 buffer 包装为 hardware `Bitmap`；
 - starting window 通过 `SurfaceControl.Transaction.setColorSpace()` 标记 Surface 的色彩空间。
@@ -508,7 +518,7 @@ WCG（广色域）Task 的最终 dataspace（像素数据的颜色解释标签�
 
 real snapshot 的 pixel format 可为 RGBA_8888，`TaskSnapshot.isTranslucent()` 记录 Task 是否可能透出背景。Launcher3 会先绘制 `TaskDescription` 指定的背景，再显示 thumbnail，避免透明或局部为空的 snapshot 露出错误内容。
 
-snapshot starting window 在本节基线中直接设置旧 snapshot buffer；`SnapshotDrawerUtils.SnapshotSurface` 处理几何与色彩空间，没有额外调用背景或 system-bar 装饰绘制。`TaskSnapshotWindow` 虽然从 `TaskDescription` 保存背景色供外部查询，但这不等于它把该颜色画到了 starting surface 上。app-theme snapshot 的背景与系统栏装饰已在生成阶段绘入 buffer（见 §3.3）。
+snapshot starting window 在本节基线中直接设置旧 snapshot buffer；`SnapshotDrawerUtils.SnapshotSurface` 处理几何与色彩空间，没有额外调用背景或 system-bar 装饰绘制。`TaskSnapshotWindow` 虽然从 `TaskDescription` 保存背景色供外部查询，但保存背景色和把它画到 starting surface 上是两回事。app-theme snapshot 的背景与系统栏装饰已在生成阶段绘入 buffer（见 §3.3）。
 
 ### 8.3 HardwareBuffer 与 composition type（合成类型）
 
@@ -521,7 +531,7 @@ TaskSnapshot 使用 gralloc buffer，可被 GPU 采样，也可在满足设备�
 - protected 或 secure 内容；
 - HWC validate（合成能力校验） 结果。
 
-Overview 静态卡片通常已经画入 Launcher App Window；启动 snapshot 更可能表现为独立 layer。对这两者，我们要分别确认 composition 结果，不能共用“HWC 直接合成 snapshot”的结论。
+Overview 静态卡片通常已经画入 Launcher App Window；启动 snapshot 更可能表现为独立 layer。对这两者，我们要分别确认 composition 结果；一侧的“HWC 直接合成 snapshot”结论，另一侧要另行确认。
 
 ## 9. 性能观测
 
@@ -537,7 +547,7 @@ Overview 静态卡片通常已经画入 Launcher App Window；启动 snapshot �
 | starting window 停留过久 | `TaskSnapshot#addToDisplay` | snapshot starting surface 被移除，且 App 帧完成显示 |
 | 缩略图过旧 | 与 snapshot ID 对应的原始捕获记录（磁盘恢复的 capture time 仅表示加载时刻） | 用户打开 Overview 的时间 |
 
-注意分段：捕获耗时、磁盘恢复耗时和显示耗时是三段数据，报告时别压缩成一个“TaskSnapshot latency（延迟）”。
+捕获耗时、磁盘恢复耗时和显示耗时是三段数据，报告时我们把它们分开写，别压缩成一个“TaskSnapshot latency（延迟）”。
 
 <!-- gracker-diagram: ch02-17-observation-domains -->
 ![把捕获、加载、显示分成三个可验证区间](../../assets/diagrams/ch02/ch02-17-observation-domains.png)
@@ -627,7 +637,7 @@ adb shell dumpsys meminfo <launcher-package>
 
 ### 10.3 卡片旧，但 App 已更新
 
-记录 snapshot ID、获取路径和 capture time，并确认 Task 最近一次何时转为不可见。内存捕获的时间与磁盘恢复时重设的时间需要分开；判断画面是否更新，应把 ID 关联回原始捕获记录，不能仅凭恢复后的 capture time 很近就认定快照新鲜。后台仍存活，说明不了系统在持续刷新静态缩略图；live tile 也只覆盖正在参与 Recents animation 的目标。
+记录 snapshot ID、获取路径和 capture time，并确认 Task 最近一次何时转为不可见。内存捕获的时间与磁盘恢复时重设的时间需要分开；判断画面是否更新，应把 ID 关联回原始捕获记录，恢复后的 capture time 很近也只能当参考。后台仍存活，说明不了系统在持续刷新静态缩略图；live tile 也只覆盖正在参与 Recents animation 的目标。
 
 ### 10.4 点击卡片后画面跳变
 
@@ -675,7 +685,7 @@ adb shell dumpsys meminfo <launcher-package>
 
 ## 12. 源码与官方文档入口
 
-### Android 17 platform
+### 平台源码
 
 - [`SnapshotController.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/SnapshotController.java)：transition 捕获、snapshot manager Binder 服务与可见 Task 清理；
 - [`TaskSnapshotController.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/TaskSnapshotController.java)：Task 触发、高低分辨率策略、sleep 捕获和持久化入口；
@@ -686,7 +696,7 @@ adb shell dumpsys meminfo <launcher-package>
 - [`TaskSnapshotWindow.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/WindowManager/Shell/src/com/android/wm/shell/startingsurface/TaskSnapshotWindow.java) 与 [`SnapshotDrawerUtils.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/window/SnapshotDrawerUtils.java)：starting surface、buffer transaction 与尺寸不匹配处理；
 - [`SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)：`captureLayersSync()`、`captureScreenCommon()` 与 screenshot render。
 
-### Android 17 Launcher3
+### Launcher3 源码
 
 - [`TaskThumbnailCache.kt`](https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-17.0.0_r1/quickstep/src/com/android/quickstep/TaskThumbnailCache.kt)：Launcher 高低分辨率缓存与后台加载；
 - [`TaskKeyByLastActiveTimeCache.java`](https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-17.0.0_r1/quickstep/src/com/android/quickstep/util/TaskKeyByLastActiveTimeCache.java)：按 windowing mode 与 last active time 校验缓存 entry；
@@ -702,10 +712,10 @@ adb shell dumpsys meminfo <launcher-package>
 
 ## 13. 常见误读
 
-下面把阅读正文时容易记错的边界集中说明，每条都对应到前文的具体来源：
+下面把阅读正文时容易记错的几点集中说明，每条都对应到前文的具体来源：
 
 1. **transition 路径只记录 `!isVisibleRequested()` 的 Task**。`SnapshotController.onTransactionReady()` 中 `task != null && !task.mCreatedByOrganizer && !task.isVisibleRequested()` 是同一行的复合条件，遗漏否定就是相反结论。
-2. **`getSnapshotMode` 对 home 一律走 REAL**，对 recents / dream 直接 NONE，不能因为是 home 就跳过；对其他 Task 是否走 app-theme 由 top Activity `shouldUseAppThemeSnapshot()` 决定。
+2. **`getSnapshotMode` 对 home 一律走 REAL**，对 recents / dream 直接 NONE，home Task 并不会因为是 home 就被跳过；对其他 Task 是否走 app-theme 由 top Activity `shouldUseAppThemeSnapshot()` 决定。
 3. **sleep 路径只捕获 `isVisible()` 且 `!isAnimatingByRecents()` 的 leaf Task**；secure keyguard 情况下默认 Display 的 home Task 才被纳入，其他 home Task 在这一路径被显式跳过。
 4. **`DeferRemoveHighResCache` 缓存的 high-res 在 `onlyCacheLowResTaskSnapshot` 关闭时不存在**。flag 关闭时 `TaskSnapshotCache` 构造里 `mDeferRemoveCache` 为 `null`；就该类的缓存结构而言，high-res 只保存在主 `mRunningCache`，持久化队列、Launcher 与 starting surface 仍可另持引用。
 5. **`TaskThumbnailCache` 不直接订阅 `ITaskSnapshotListener`**。`TaskSnapshotManager.registerTaskSnapshotListener()` 通过进程内的 `TaskSnapshotListenerTracker` 统一向系统注册，再分发给本地监听器；highRes / lowRes 状态切换在 `HighResLoadingState` 内部维护，不要把 trim 阈值或 onTaskSnapshotChanged 流程归到 `TaskThumbnailCache` 自身。
