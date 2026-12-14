@@ -97,9 +97,9 @@ consolidated_from:
 
 > 源码基线：AOSP `android-17.0.0_r1`，API 37；内核 `android17-6.18-2026-06_r6`。
 
-## 文件读写、键值存储与同步边界
+## 文件读写、键值存储与持久化同步
 
-### 文件 I/O 的性能边界
+### 文件 I/O 的等待点
 
 我们排查卡顿时常先看 CPU 火焰图（按调用栈汇总 CPU 采样的图），但文件 I/O 的等待不一定体现在 CPU 计算量上：火焰图里可能看不到明显热点，主线程却停在 `read()`、`write()`、`fsync()`、缺页（所需文件页尚未驻留内存）或 `QueuedWork.waitToFinish()` 上。到 Perfetto 里看，这些线程可能处于可中断睡眠、等待内核 I/O 的不可中断睡眠，或等待锁；落到用户那里，就是启动变慢、点击无响应、页面切换掉帧。
 
@@ -111,7 +111,7 @@ Android 存储栈、I/O 调度、页缓存和 SharedPreferences 的内部路径�
 
 StrictMode 是开发阶段检测线程磁盘、网络等策略违规的工具，`StrictMode.ThreadPolicy.Builder.detectAll()` 会启用 `detectDiskReads()` 和 `detectDiskWrites()`；框架也会在明确知道线程可能等待磁盘的位置触发检测，例如 `SharedPreferencesImpl.awaitLoadedLocked()` 在等待 XML 加载前调用 `BlockGuard.getThreadPolicy().onReadFromDisk()`。
 
-下面的配置用于在调试构建中暴露主线程磁盘读写。`penaltyLog()` 只记录违规、不结束进程，适合开发期持续启用；可能改变用户流程的惩罚，就不要带入发布构建。
+我们在调试构建里用下面这段配置暴露主线程磁盘读写。`penaltyLog()` 只记录违规、不结束进程，适合开发期持续启用；可能改变用户流程的惩罚，就不要带入发布构建。
 
 ```kotlin
 class App : Application() {
@@ -131,10 +131,9 @@ class App : Application() {
 }
 ```
 
-同时要看清这段策略的管辖范围：它只报告受该线程策略约束的调用。I/O 切到工作线程之后，工作线程是否占满存储队列、是否持有主线程需要的锁、主线程是否在等它的结果，就要靠 Perfetto 来回答了——看线程状态、应用自定义 trace 区间（标记业务操作的起止时间），以及采集配置中可用的文件系统或块设备事件。
+同时要看清这段策略的管辖范围：它只报告受该线程策略约束的调用。I/O 切到工作线程之后，工作线程是否占满存储队列、是否持有主线程需要的锁、主线程是否在等它的结果，就要靠 Perfetto 来回答了。我们要看的是线程状态、应用自定义 trace 区间（标记业务操作的起止时间），以及采集配置中可用的文件系统或块设备事件。
 
-
-[源码锚点：[`StrictMode.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/StrictMode.java)、[`SharedPreferencesImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/SharedPreferencesImpl.java)]
+[源码依据：[`StrictMode.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/StrictMode.java)、[`SharedPreferencesImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/SharedPreferencesImpl.java)]
 
 应用侧处理主线程 I/O，可分为三类场景：
 
@@ -151,9 +150,9 @@ class App : Application() {
 <!-- gracker-diagram: a261-02-apply-lifecycle-wait -->
 ![apply 的快速返回与后续生命周期等待](../../assets/diagrams/ch24/a261-02-apply-lifecycle-wait.png)
 
-图：apply 把写盘移到后台，但 finisher 会在稍后的 Activity/Service 收尾处等待；调用点快不代表不会影响主线程。
+图：apply 把写盘移到后台，但 finisher 会在稍后的 Activity/Service 收尾处等待；调用点返回快，主线程仍可能受影响。
 
-[源码锚点：[`SharedPreferencesImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/SharedPreferencesImpl.java)、[`QueuedWork.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/QueuedWork.java)、[`ActivityThread.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java)]
+[源码依据：[`SharedPreferencesImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/SharedPreferencesImpl.java)、[`QueuedWork.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/QueuedWork.java)、[`ActivityThread.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java)]
 
 SP 适合少量、低频、轻量配置。以下场景应迁移或拆分：
 
@@ -190,7 +189,7 @@ fun observeLaunchFlag(context: Context): Flow<Boolean> =
     context.settingsStore.data.map { prefs -> prefs[launchFlagKey] ?: false }
 ```
 
-这段代码让调用方通过 `data` 流异步接收配置，读取异常和迁移失败仍要业务自己处理。SP 的 XML 加载与解析本来就由后台执行；迁移后，调用方可以挂起等待数据，避免在主线程同步等待首次加载。默认的 `preferencesDataStore` 委托面向单进程；多个进程访问同一文件时，要让所有进程统一使用官方多进程工厂；单进程与多进程实例混用会破坏一致性。
+这段代码让调用方通过 `data` 流异步接收配置，读取异常和迁移失败仍要业务自己处理。SP 的 XML 加载与解析本来就由后台执行；迁移后，调用方可以挂起等待数据，避免在主线程同步等待首次加载。默认的 `preferencesDataStore` 委托面向单进程。多个进程访问同一文件时，要让所有进程统一使用官方多进程工厂；单进程与多进程实例混用会破坏一致性。
 
 DataStore 面向少量配置、强类型设置和 SP 键值迁移；多表查询、条件检索、分页和关系事务应交给 Room/SQLite。
 
@@ -212,17 +211,17 @@ ANR 出现在页面停止、应用进入后台或 Service 回调结束时，我�
 
 日志只记录经过分类的业务来源，或只记录用于同类来源聚合的稳定散列标识，原始键和值一概不输出。StrictMode 能发现主线程同步磁盘访问；至于之前的 `apply()` 会不会在生命周期切换处造成等待，要靠上面这组信息拼出来判断。
 
-治理时先按数据语义决定迁移方向：小型设置进入 Preferences/Proto DataStore，结构化和可查询数据进入 Room，高频瞬时状态尽量只保留在内存，需要确认的用户操作必须暴露持久化失败，跨进程数据使用明确支持跨进程一致性的存储或单进程服务。持久化保证要来自明确的提交结果，固定防抖时间窗顶多算延迟写入；只有“中间状态可丢，只需保留较新值”的数据才允许合并写入，并且要写明进程终止后的恢复规则。
+治理时先按数据语义决定迁移方向：小型设置进入 Preferences/Proto DataStore，结构化和可查询数据进入 Room，高频瞬时状态尽量只保留在内存。需要确认的用户操作必须暴露持久化失败，跨进程数据使用明确支持跨进程一致性的存储或单进程服务。持久化保证要来自明确的提交结果，固定防抖时间窗顶多算延迟写入；只有“中间状态可丢，只需保留较新值”的数据才允许合并写入，并且要写明进程终止后的恢复规则。
 
-验收要选公开观测得到的指标：同一偏好文件的大小、键值条目数和写入次数，生命周期结束前后的写入分布，Perfetto 中 `queued-work-looper` 与主线程等待，以及 `QueuedWork.waitToFinish()` 相关 ANR 数量除以会话数或活跃用户数后的比例；同一报表要固定分母。“`apply()` 完成耗时”公开观测拿不到，就先排除在指标外。回归场景至少覆盖冷启动首次读取、连续修改后立即切后台、Service 停止、进程终止、存储压力、升级迁移和多进程误用。
+验收要选公开观测得到的指标：同一偏好文件的大小、键值条目数和写入次数，生命周期结束前后的写入分布，Perfetto 中 `queued-work-looper` 与主线程等待，以及 `QueuedWork.waitToFinish()` 相关 ANR 数量除以会话数或活跃用户数后的比例。同一报表要固定分母。“`apply()` 完成耗时”公开观测拿不到，就先排除在指标外。回归场景至少覆盖冷启动首次读取、连续修改后立即切后台、Service 停止、进程终止、存储压力、升级迁移和多进程误用。
 
 ### MMKV 的原理与适用场景
 
-键值存储还有第三条路线。Tencent MMKV 的设计文档说明，它用 `mmap`（把文件映射进进程虚拟地址空间）读写文件，值使用 Protocol Buffers（protobuf）二进制编码；更新采用追加写，同名键以末次值为准；空间不足时整理有效数据或扩容，文件损坏由 CRC（循环冗余校验）来发现。
+键值存储还有第三条路线。Tencent MMKV 的设计文档说明，它用 `mmap`（把文件映射进进程虚拟地址空间）读写文件，值使用 Protocol Buffers（protobuf）二进制编码。更新采用追加写，同名键以末次值为准；空间不足时整理有效数据或扩容，文件损坏由 CRC（循环冗余校验）来发现。
 
-我们先看清 `mmap` 省掉了什么、没省掉什么：它能减少传统 `read()` / `write()` 路径上的部分复制，并把小写入转成映射页修改，但文件 I/O 本身还在——首次访问仍可能触发缺页，脏页（已修改但尚未写回存储的内存页）仍要回写，初始化还要校验并解析文件。所以把同步读取放在主线程，延迟未必稳定；StrictMode 也未必把映射缺页报告成普通磁盘读取。
+我们先看清 `mmap` 省掉了什么、没省掉什么：它能减少传统 `read()` / `write()` 路径上的部分复制，并把小写入转成映射页修改，但文件 I/O 本身还在。首次访问仍可能触发缺页，脏页（已修改但尚未写回存储的内存页）仍要回写，初始化还要校验并解析文件。所以把同步读取放在主线程，延迟未必稳定；StrictMode 也未必把映射缺页报告成普通磁盘读取。
 
-MMKV 的 API 返回只说明调用完成，数据到没到持久化介质是另一回事。业务需要断电或进程异常下的明确持久性时，应核对所用 MMKV 版本的同步接口、返回值与恢复策略，并做故障注入（主动模拟进程终止、存储错误等失败）；“使用 `mmap` 文件映射”这一句话，推导不出交易数据所要的持久性。
+MMKV 的 API 返回只说明调用完成，数据到没到持久化介质是另一回事。业务需要断电或进程异常下的明确持久性时，应核对所用 MMKV 版本的同步接口、返回值与恢复策略，并做故障注入（主动模拟进程终止、存储错误等失败）。“使用 `mmap` 文件映射”这一句话，推导不出交易数据所要的持久性。
 
 MMKV 适合这些位置：
 
@@ -238,7 +237,6 @@ MMKV 适合这些位置：
 
 MMKV 与 DataStore 的选择应基于访问行为和一致性要求。需要 Jetpack 组件、`Flow` 订阅、SP 迁移或官方多进程一致性时，可优先评估 DataStore；只有当真实设备基准证明 MMKV 更适合读写频繁的小型键值数据，并且团队能维护第三方库与恢复策略时，再选 MMKV。选型依据放在本应用自己的冷启动、尾延迟、内存和异常恢复测试上；库作者的一次基准结果，只能当参考。
 
-
 [项目来源：[Tencent/MMKV](https://github.com/Tencent/MMKV)、[MMKV Design](https://github.com/Tencent/MMKV/wiki/design_eng)]
 
 ### 文件读写的线程安全与性能
@@ -247,7 +245,7 @@ MMKV 与 DataStore 的选择应基于访问行为和一致性要求。需要 Jet
 
 `AtomicFile` 把新内容写到 `.new` 文件，`finishWrite()` 对流调用 `FileUtils.sync()`、关闭文件，再用 rename（同一文件系统内的重命名）替换目标文件；调用 `failWrite()` 时会关闭流并删除 `.new`。它保证的是“读到旧版本或完整新版本”，文件锁要调用方自己加，源码注释也要求调用方为所有并发访问建立互斥条件。
 
-下面的代码用于展示“工作线程 + 单进程互斥 + 原子替换”的形态。`withContext(ioDispatcher)` 负责执行线程，`Mutex` 才负责同一个文件的写入顺序。
+我们用下面这段代码展示“工作线程 + 单进程互斥 + 原子替换”的形态。`withContext(ioDispatcher)` 负责执行线程，`Mutex` 才负责同一个文件的写入顺序。
 
 ```kotlin
 class JsonFileStore(
@@ -284,34 +282,33 @@ class JsonFileStore(
 
 图：原子替换与写入互斥是两件事。调用方负责共享锁和跨进程协调，关键状态还需明确的提交与恢复语义。
 
-[源码锚点：[`AtomicFile.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/AtomicFile.java)]
+[源码依据：[`AtomicFile.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/AtomicFile.java)]
 
 #### `write()`、页缓存与 `fsync()` 的区别
 
 普通缓冲文件写入返回时，数据通常只到内核页缓存这一层；是否已经到达持久化介质，返回结果里查不到答案。Android 17 对应的 Linux 6.18 common kernel 中，`fsync` 系统调用进入 `do_fsync()`，再经 `vfs_fsync()` / `vfs_fsync_range()` 调用具体文件系统的 `fsync` 实现。尾延迟受脏页数量、用于故障恢复的文件系统日志、存储设备和当时 I/O 负载影响。
 
-这带来两条工程规则：
+我们由此得到两条工程规则：
 
 - 可重建的日志、埋点和缓存索引可以合并写入与同步，减少频繁 `fsync()`；
 - 不可丢状态要在工作线程等待明确的提交结果，并把失败反馈给上层，只看 `write()` 成功是不够的。
 
 合并同步的前提是业务接受对应时间窗的数据丢失；批次和间隔要按文件类别分别定，一套固定参数覆盖不了所有文件。
 
-
-[内核锚点：[`fs/sync.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/sync.c)、[`mm/filemap.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/filemap.c)]
+[内核依据：[`fs/sync.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/sync.c)、[`mm/filemap.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/filemap.c)]
 
 读路径的优化目标是减少主线程等待和重复解析：
 
 - 大文件按块读，避免一次性分配大字节数组。图片、音频和日志交给流式 API 或专用库处理。
 - 热数据保留内存快照，文件修改后再刷新；每次 UI 绘制都重新打开文件是一种浪费。
 - 读取结果和解析结果分开缓存。文件内容没变时，复用已解析对象，避免 CPU 解析和 I/O 等待同时发生。
-- 缓冲区大小用真实负载做基准：“更大缓冲区”不是固定优化，过小会增加调用次数，过大则增加内存和复制成本。
+- 缓冲区大小用真实负载做基准：“更大缓冲区”未必是优化，过小会增加调用次数，过大则增加内存和复制成本。
 
 设备可能采用 4 KiB 或 16 KiB 页。使用 `mmap()`、NDK 库或自定义文件格式时，不要把页大小硬编码为 4096；对齐要求应取运行时页大小。Java 流式 I/O 的业务分块大小也不必等于内核页大小，两者应分别验证。
 
-[官方边界：[支持 16 KiB 页大小](https://developer.android.com/guide/practices/page-sizes)]
+[官方文档：[支持 16 KiB 页大小](https://developer.android.com/guide/practices/page-sizes)]
 
-文件 I/O 优化要保留可观测入口。至少记录单次读写耗时、数据量、调用线程和业务场景。调试构建用 StrictMode 抓主线程读写；分阶段发布版本可对慢操作采样。分析时区分读取、写入、编码/解析、锁等待和 `fsync()`，并关联存储剩余空间与同期系统负载。不要记录用户文件内容、完整路径或敏感键值。
+文件 I/O 优化要保留可观测入口。至少记录单次读写耗时、数据量、调用线程和业务场景。调试构建用 StrictMode 抓主线程读写；分阶段发布版本可对慢操作采样。分析时我们区分读取、写入、编码/解析、锁等待和 `fsync()`，并关联存储剩余空间与同期系统负载。不要记录用户文件内容、完整路径或敏感键值。
 
 ### 生产环境文件 I/O 观测清单
 
@@ -323,11 +320,11 @@ class JsonFileStore(
 - SP 遗留风险：统计 SP 文件大小、单次 `apply()` 次数和启动阶段读取键数量，为迁移 DataStore 或 MMKV 排优先级。
 - 存储环境：关联剩余空间、设备型号、Android 版本、温度和同期 I/O 负载，解释设备间尾延迟差异。
 
-采集范围可以从启动、页面切换、登录态更新、草稿保存和日志写入等高频路径逐步扩大。慢操作阈值应来自同类设备和同一业务场景的基线，不使用一套毫秒值覆盖所有文件。
+我们可以把采集范围从启动、页面切换、登录态更新、草稿保存和日志写入等高频路径逐步扩大。慢操作阈值应来自同类设备和同一业务场景的基线，不使用一套毫秒值覆盖所有文件。
 
 ### 文件 I/O 小结
 
-这一节的建议可以按风险排序：主线程不做磁盘读写；SP 先确认首次加载和 `QueuedWork` 等待，再决定迁移；键值存储按一致性和访问行为选择 DataStore 或 MMKV；普通文件用单写者、互斥和原子替换保护内容完整性。需要持久化确认时，还要在工作线程等待明确结果，并验证故障恢复。
+这一节的建议可以按风险排序。主线程不做磁盘读写排在最前面。SP 先确认首次加载和 `QueuedWork` 等待，再决定迁移；键值存储按一致性和访问行为选择 DataStore 或 MMKV。普通文件用单写者、互斥和原子替换保护内容完整性。需要持久化确认时，还要在工作线程等待明确结果，并验证故障恢复。
 
 ## URI、Provider、文件描述符与 SAF 开销
 
@@ -351,6 +348,8 @@ SAF 由系统文件选择器、`DocumentsContract` 协议和文档提供器共�
 
 因此，同一套 API 在两个 Provider 上可能有不同的延迟、随机访问能力和错误类型。性能记录至少要包含 `authority`、Provider 类型、内容是否已缓存在本机、访问模式和文件大小；定位问题靠这些字段，“SAF 与 `File` 谁快”这样一句单一比较，既落不到具体环节，也推不到其他 Provider 上。
 
+下表对比各入口的适合场景、调用路径和限制。
+
 | 访问入口 | 适合场景 | 调用路径 | 主要边界 |
 | --- | --- | --- | --- |
 | `File` / `java.nio.file.Path` | 应用内部目录、应用专属外部目录、应用可合法直接访问的文件 | 应用 → 内核虚拟文件系统层（VFS）→ 具体文件系统 | 仍受分区存储（Scoped Storage）约束；存储卷状态变化时路径可能失效 |
@@ -365,7 +364,7 @@ SAF 由系统文件选择器、`DocumentsContract` 协议和文档提供器共�
 
 `ACTION_OPEN_DOCUMENT` 让用户选择并授权单个文档，`ACTION_CREATE_DOCUMENT` 让用户指定新文档的位置，`ACTION_OPEN_DOCUMENT_TREE` 则授权一棵目录树。这里的 URI 授权（URI grant）是系统赋予调用应用的读写能力，和传统文件权限是两套机制。
 
-从 Android 11 / API 30 开始，`ACTION_OPEN_DOCUMENT_TREE` 可选的范围收窄了：内部存储卷或可靠 SD 卡卷的根目录选不到，`Download` 根目录、`Android/data` 和 `Android/obb` 也一样。另外，选择器界面是否展示某个位置，与应用能否取得该位置的树授权是两件事。
+从 Android 11 / API 30 开始，`ACTION_OPEN_DOCUMENT_TREE` 可选的范围收窄了：内部存储卷或可靠 SD 卡卷的根目录选不到，`Download` 根目录、`Android/data` 和 `Android/obb` 也一样。另外我们要分清：选择器界面是否展示某个位置，与应用能否取得该位置的树授权是两件事。
 
 `DocumentsContract.Document.COLUMN_DOCUMENT_ID` 由 Provider 自行定义。客户端把它当作不透明标识即可：原样交回同一个 `authority`，路径含义留给 Provider 解释。一个文档也可能同时出现在多个父目录中。以下假设都站不住：
 
@@ -377,7 +376,7 @@ SAF 由系统文件选择器、`DocumentsContract` 协议和文档提供器共�
 
 #### 持久化 URI 授权
 
-选择器通过结果 `Intent` 临时授予 URI 访问权。需要在设备重启后继续编辑，或把任务交给 WorkManager 后台执行时，应在收到结果后调用 `takePersistableUriPermission()`，持久化 Provider 已经授予的访问位。
+选择器通过结果 `Intent` 临时授予 URI 访问权。需要在设备重启后继续编辑，或把任务交给 WorkManager 后台执行时，我们应在收到结果后调用 `takePersistableUriPermission()`，持久化 Provider 已经授予的访问位。
 
 这段实现只保存结果 `Intent` 中已有的读写访问位，不额外申请 Provider 没有授予的写权限：
 
@@ -402,20 +401,19 @@ fun persistDocumentGrant(
 
 Photo Picker 返回的媒体 URI 也可以为长任务持久化逐项读取权限。该权限只覆盖用户选中的图片或视频，不等同于目录树授权。
 
-
 ### `DocumentFile` 的性能成本来自哪里
 
 AndroidX 官方文档将 `DocumentFile` 定义为模仿 `File` 的便利封装，并明确提示它会增加较多开销。我们把它用在少量文件的便利操作上；需要批量读取元数据或使用完整的文档能力时，直接调用 `DocumentsContract`。2026-10-25 核对[官方发布页](https://developer.android.com/jetpack/androidx/releases/documentfile)，稳定版本仍是 `androidx.documentfile:documentfile:1.1.0`。
 
-#### `listFiles()` 是一次查询
+#### `listFiles()` 的查询次数
 
 [`TreeDocumentFile.listFiles()`](https://android.googlesource.com/platform/frameworks/support/+/27495ca3d1fe4a1166bea16413ecf8cff5d85855/documentfile/documentfile/src/main/java/androidx/documentfile/provider/TreeDocumentFile.java) 先用 `buildChildDocumentsUriUsingTree()` 构造子项集合 URI，再执行一次 `ContentResolver.query()`，只读取 `COLUMN_DOCUMENT_ID`。再用 `Cursor` 遍历查询结果，把每个文档 ID 包装成新的 `TreeDocumentFile`。
 
-所以，目录中有 N 个文件时，`listFiles()` 本身通常只发起一次查询。`Cursor` 分批装载数据，或远端 Provider 的内部实现，仍可能触发多次 IPC；逐项发起 `query()` 的是下面的属性读取，`listFiles()` 这一层没有。
+所以我们说，目录中有 N 个文件时，`listFiles()` 本身通常只发起一次查询。`Cursor` 分批装载数据，或远端 Provider 的内部实现，仍可能触发多次 IPC；逐项发起 `query()` 的是下面的属性读取，`listFiles()` 这一层没有。
 
-#### 属性读取会形成 N+1
+#### 属性读取的 N+1 查询
 
-额外查询发生在取得数组以后。`TreeDocumentFile.getName()`、`getType()`、`lastModified()`、`length()` 和 `exists()` 会进入 [`DocumentsContractApi19`](https://android.googlesource.com/platform/frameworks/support/+/27495ca3d1fe4a1166bea16413ecf8cff5d85855/documentfile/documentfile/src/main/java/androidx/documentfile/provider/DocumentsContractApi19.java)，每次方法调用各自查询一两个字段。
+额外查询发生在我们取得数组以后。`TreeDocumentFile.getName()`、`getType()`、`lastModified()`、`length()` 和 `exists()` 会进入 [`DocumentsContractApi19`](https://android.googlesource.com/platform/frameworks/support/+/27495ca3d1fe4a1166bea16413ecf8cff5d85855/documentfile/documentfile/src/main/java/androidx/documentfile/provider/DocumentsContractApi19.java)，每次方法调用各自查询一两个字段。
 
 这就是常说的 N+1 查询：先查一次列表，再为 N 个结果各查一次属性。目录有 N 个子项时，这段代码会产生一次列表查询和 N 次名称查询：
 
@@ -434,7 +432,7 @@ val names = directory.listFiles().mapNotNull { it.name }
 
 #### 一次查询取齐列表所需字段
 
-查询中的投影（projection）是需要 Provider 返回的列名数组。这个实现把目录列表所需的字段放入一个投影；调用方传入树授权 URI、目标目录的文档 ID 和用于取消查询的 `CancellationSignal`，并在工作线程执行查询：
+查询中的投影（projection）是需要 Provider 返回的列名数组。这个实现把我们列目录所需的字段放进一个投影；调用方传入树授权 URI、目标目录的文档 ID 和用于取消查询的 `CancellationSignal`，并在工作线程执行查询：
 
 ```kotlin
 data class DocumentRow(
@@ -531,11 +529,13 @@ fun queryChildren(
 
 查询授权根目录时，`parentId` 取 `DocumentsContract.getTreeDocumentId(treeUri)`；查询某个子目录时，使用上一轮结果中的 `documentId`。文档 ID 只应交回同一个 `authority`，不参与路径拼接。
 
-这段代码消除了列表页的逐项属性查询，但 `buildList` 仍把完整结果收集到内存，适合规模可控的目录；大目录还需设计分批消费或可用的 Provider 分页，不能把“一次 query”当作低内存保证。分页和排序仍由 Provider 决定是否支持。`QUERY_ARG_LIMIT`、`QUERY_ARG_OFFSET` 和结构化排序参数都属于可选查询能力；客户端要检查 `Cursor` 附加数据（`getExtras()`）中的 `EXTRA_HONORED_ARGS`，确认哪些参数已被接受。若 Provider 不支持分页，客户端分批遍历 `Cursor` 只能压低自身的峰值内存；Provider 生成整个结果集的成本，这一侧省不下来。
+这段代码消除了列表页的逐项属性查询，但 `buildList` 仍把完整结果收集到内存，适合规模可控的目录；大目录还需设计分批消费或可用的 Provider 分页。“一次 query”和低内存是两回事。分页和排序仍由 Provider 决定是否支持。
+
+`QUERY_ARG_LIMIT`、`QUERY_ARG_OFFSET` 和结构化排序参数都属于可选查询能力，客户端要检查 `Cursor` 附加数据（`getExtras()`）中的 `EXTRA_HONORED_ARGS`，确认哪些参数已被接受。若 Provider 不支持分页，客户端分批遍历 `Cursor` 只能压低自身的峰值内存；Provider 生成整个结果集的成本，这一侧省不下来。
 
 #### `canWrite()` 与 `COLUMN_FLAGS`
 
-Android 官方 SAF 指南提醒，`DocumentFile.canWrite()` 在文档可删除或目录可创建子项时也可能返回 `true`。判断能否改写文件内容时，应查询 `COLUMN_FLAGS` 并检查 `FLAG_SUPPORTS_WRITE`。创建、删除、重命名、复制、移动和移入回收站分别有自己的能力标志位，一个布尔值概括不了这组能力。
+Android 官方 SAF 指南提醒，`DocumentFile.canWrite()` 在文档可删除或目录可创建子项时也可能返回 `true`。判断能否改写文件内容时，我们应查询 `COLUMN_FLAGS` 并检查 `FLAG_SUPPORTS_WRITE`。创建、删除、重命名、复制、移动和移入回收站分别有自己的能力标志位，一个布尔值概括不了这组能力。
 
 ### `ContentResolver`：Binder 负责协商，文件描述符负责传输
 
@@ -553,15 +553,15 @@ Binder 是 Android 的进程间通信机制。`ContentResolver.openFileDescripto
 - 描述符上的持续读写吞吐；
 - 刷新与关闭流，以及 Provider 提交远端修改的时间。
 
-`"r"` 或 `"w"` 模式可能得到管道或成对套接字，便于 Provider 边生成边发送或边接收边处理。这类描述符一般只支持顺序访问，读写位置移动受限。`"rw"` 表示调用方需要可读写、可定位的文件，Provider 仍可以拒绝该模式。写入时是否截断原内容也由 Provider 实现决定。所有 URI 都支持 `FileChannel.position()`、`size()`、`map()` 或 `transferTo()`，是代码里要避免的假定，用之前先逐个确认。
+`"r"` 或 `"w"` 模式可能得到管道或成对套接字，便于 Provider 边生成边发送或边接收边处理。这类描述符一般只支持顺序访问，读写位置移动受限。`"rw"` 表示调用方需要可读写、可定位的文件，Provider 仍可以拒绝该模式。写入时是否截断原内容也由 Provider 实现决定。“所有 URI 都支持 `FileChannel.position()`、`size()`、`map()` 或 `transferTo()`”是代码里要避免的假定，用之前我们先逐个确认。
 
 #### 大文件复制的通用实现
 
-在同一个 Provider 内，如果源文档声明 `FLAG_SUPPORTS_COPY`，应优先调用 `DocumentsContract.copyDocument()`。Provider 可能在自身存储或云服务端完成复制，无需让文件内容经过应用进程。跨 Provider 复制，或 Provider 未声明复制能力时，再由应用流式传输内容。
+在同一个 Provider 内，如果源文档声明 `FLAG_SUPPORTS_COPY`，我们应优先调用 `DocumentsContract.copyDocument()`。Provider 可能在自身存储或云服务端完成复制，无需让文件内容经过应用进程。跨 Provider 复制，或 Provider 未声明复制能力时，再由应用流式传输内容。
 
 下面的实现用于能由 `openInputStream()` 直接打开的源文档，兼容管道等顺序输入，不要求随机访问；调用方在读写循环中检查取消状态。
 
-源文档带有 `FLAG_VIRTUAL_DOCUMENT` 时，没有以 `COLUMN_MIME_TYPE` 所声明类型提供的字节表示。应用应先用 `getStreamTypes()` 查询自身支持的替代 MIME 类型，再通过 `openTypedAssetFileDescriptor()` 和 `createInputStream()` 读取该表示；目标文档的 MIME 类型与扩展名也要与选定表示一致。没有应用支持的表示时，应提示无法导出，不能直接套用下面的普通流复制。
+源文档带有 `FLAG_VIRTUAL_DOCUMENT` 时，没有以 `COLUMN_MIME_TYPE` 所声明类型提供的字节表示。应用应先用 `getStreamTypes()` 查询自身支持的替代 MIME 类型，再通过 `openTypedAssetFileDescriptor()` 和 `createInputStream()` 读取该表示；目标文档的 MIME 类型与扩展名也要与选定表示一致。没有应用支持的表示时，应提示该文档导出不了，直接套用下面的普通流复制也行不通。
 
 ```kotlin
 @Throws(IOException::class)
@@ -594,7 +594,7 @@ fun copyDocumentBytes(
 }
 ```
 
-`openFileDescriptor(uri, mode, CancellationSignal)` 可以取消尚未完成的打开请求。描述符返回后，`CancellationSignal` 不会自动中断普通流读取，所以读写循环仍要主动检查取消状态。循环检查只在两次读写之间生效：如果 `read()` 已阻塞等待云端或管道生产方，取消并不会立即返回。需要及时中断时，应按 Provider 与所有权约定设计关闭描述符、可取消源或超时，并覆盖阻塞中的取消测试；不能在消费者仍使用资源时无协调地关闭。
+`openFileDescriptor(uri, mode, CancellationSignal)` 可以取消尚未完成的打开请求。描述符返回后，`CancellationSignal` 不会自动中断普通流读取，所以读写循环仍要主动检查取消状态。循环检查只在两次读写之间生效：如果 `read()` 已阻塞等待云端或管道生产方，取消并不会立即返回。需要及时中断时，应按 Provider 与所有权约定设计关闭描述符、可取消源或超时，并覆盖阻塞中的取消测试。关闭之前，先与仍在使用资源的消费者协调好。
 
 复制失败后，目标文档可能留下部分内容。应用要记录任务状态，并在适当时机删除未完成的目标。原子复制要求操作失败时不留下部分结果；两个 Provider 之间没有这项保证。
 
@@ -603,9 +603,9 @@ fun copyDocumentBytes(
 
 图：在已打开输入流的 use 范围内再打开输出流；打开、读写、取消或关闭失败时都要保留任务状态与目标清理策略。
 
-如果两个描述符已经确认对应本机可随机访问的普通文件，可以基准测试 `FileChannel.transferTo()`。在部分文件系统和内核上，它能减少应用进程中的数据复制；它的适用范围之外是管道、转码流和云 Provider；带起始偏移的 `AssetFileDescriptor` 也要单独验证后再用。实现以目标设备和目标 Provider 的测量结果为准，接口名称说明不了速度。
+如果两个描述符已经确认对应本机可随机访问的普通文件，可以基准测试 `FileChannel.transferTo()`。在部分文件系统和内核上，它能减少应用进程中的数据复制。它的适用范围之外是管道、转码流和云 Provider；带起始偏移的 `AssetFileDescriptor` 也要单独验证后再用。实现以目标设备和目标 Provider 的测量结果为准，接口名称说明不了速度。
 
-### Cursor、批处理和观察器的边界
+### Cursor、批处理和观察器的语义
 
 #### `CursorWindow` 分批承载查询结果
 
@@ -620,9 +620,9 @@ fun copyDocumentBytes(
 
 Provider 是否利用数据库索引，取决于该 `authority` 的公开契约和具体实现。MediaStore 的列、索引与查询策略，换一个云盘 Provider 就要重新核对。第三方 Provider 还可能拒绝或忽略未公开的 SQL 表达式。
 
-#### `applyBatch()` 的原子性由 Provider 决定
+#### `applyBatch()` 的原子性
 
-`ContentResolver.applyBatch()` 把同一 `authority` 的 `ContentProviderOperation` 列表交给 Provider；列表中的对象描述插入、更新、删除等内容操作。官方契约明确说明：如果发生 `OperationApplicationException`，其中多少项已经生效由 Provider 实现决定；调用 `applyBatch()` 本身，换不来跨实现一致的事务保证。
+`ContentResolver.applyBatch()` 把同一 `authority` 的 `ContentProviderOperation` 列表交给 Provider；列表中的对象描述插入、更新、删除等内容操作。官方契约明确说明：如果发生 `OperationApplicationException`，其中多少项已经生效由 Provider 实现决定；我们光调用 `applyBatch()`，换不来跨实现一致的事务保证。
 
 `DocumentsContract.createDocument()`、`copyDocument()`、`moveDocument()` 和 `renameDocument()` 使用文档协议中的专用调用，不会自动合并到一笔通用的 `ContentProviderOperation` 事务中。Android 也不提供跨 Provider 的文件事务。
 
@@ -638,7 +638,7 @@ MediaStore 的批量用户授权属于另一套 API。`createWriteRequest()`、`
 
 应用以 Android 16 / API 36 / `BAKLAVA` 或更高版本为目标时，一次请求最多包含 2000 个具体的 MediaStore 项目 URI；超过上限会抛出 `IllegalArgumentException`。在 Android 17 上也要按 2000 项分组，并分别处理用户取消或部分批次未执行的情况。
 
-#### `ContentObserver` 是失效通知
+#### `ContentObserver` 与失效通知
 
 `ContentObserver` 是内容变化观察器。`registerContentObserver(uri, notifyForDescendants, observer)` 监听 Provider 通过 `notifyChange()` 发出的通知。Provider 可以通知集合 URI，也可以通知具体项目；插入、更新和删除的操作标志同样是可选信息。回调的数量、粒度和顺序都不构成可靠的文件变更日志。
 
@@ -672,9 +672,9 @@ Photo Picker 的 HDR 转码适用于 Android 13 / API 33 及以上设备。应�
 
 24.4 节给出了媒体查询、分页、缩略图和世代号同步的完整实现。
 
-### Scoped Storage、FUSE（用户空间文件系统） 与 BPF
+### Scoped Storage、FUSE（用户空间文件系统）与 BPF
 
-#### SAF 请求不一定经过 FUSE（Filesystem in Userspace）
+#### SAF 请求何时经过 FUSE（Filesystem in Userspace）
 
 FUSE 是一种让用户空间进程处理文件系统请求的机制，Android 用它管理共享外部存储的权限与存储视图。SAF 调用的对象则是 `DocumentsProvider`：云 Provider 可以返回管道，企业 Provider 可以代理远端内容，本地 Provider 也可以直接返回普通文件描述符。只有内容位于 Android 共享外部存储并通过模拟存储挂载访问时，才可能进入 MediaProvider 的 FUSE 路径。
 
@@ -684,14 +684,13 @@ Android 11 弃用 `sdcardfs`，共享外部存储改用新版 FUSE 执行分区�
 
 Android 12 开始支持 FUSE 透传（passthrough）。打开文件时，FUSE 守护进程先完成权限判断；满足条件时，它把下层文件引用交给内核，随后的读写请求可直接转发到下层文件系统，减少内核与用户空间之间的往返。Android 17 内核的 [`fs/fuse/passthrough.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/fuse/passthrough.c) 包含 `fuse_passthrough_read_iter()`、`write_iter()`、用于在文件描述符间传递数据的 `splice`，以及内存映射（`mmap`）路径。
 
-透传是否可用取决于设备内核、MediaProvider 和产品配置，应用从 API 名称看不出某个文件是否启用了透传。打开文件、权限检查、元数据查询和不满足透传条件的访问仍可能进入 FUSE 守护进程；申请更宽的存储权限，也保证不了启用透传。
+透传是否可用取决于设备内核、MediaProvider 和产品配置，我们从 API 名称看不出某个文件是否启用了透传。打开文件、权限检查、元数据查询和不满足透传条件的访问仍可能进入 FUSE 守护进程；申请更宽的存储权限，也保证不了启用透传。
 
 #### Android 17 FUSE-BPF 的适用范围
 
 Android 17 的 MediaProvider 包含 FUSE-BPF 支持。BPF 是可在内核受控环境中运行的小程序机制；这里的用途是把匹配路径的请求转给下层文件系统。[`FuseDaemon.cpp`](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/jni/FuseDaemon.cpp) 会尝试取得 `/sys/fs/bpf/prog_fuseMedia_fuse_media`，并在源码注释中将当前范围限定为 `Android/data` 和 `Android/obb`。对应的内核支撑代码位于 [`fs/fuse/fuse_bpf_backing.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/fuse/fuse_bpf_backing.c)。
 
-从 Android 11 起，普通应用通过 SAF 已经选不到 `Android/data` 或 `Android/obb`。FUSE-BPF 因而不适合作为普通 SAF 文档读写的性能依据。分析 SAF 性能时，仍应先确认具体 Provider、查询次数、打开延迟和描述符类型。
-
+从 Android 11 起，普通应用通过 SAF 已经选不到 `Android/data` 或 `Android/obb`。FUSE-BPF 因而不适合作为普通 SAF 文档读写的性能依据。我们分析 SAF 性能时，仍应先确认具体 Provider、查询次数、打开延迟和描述符类型。
 
 ### Android 17 的文档 API 变化
 
@@ -725,14 +724,13 @@ fun trashIfSupported(
 
 文档进入回收站后，框架会撤销原文档 ID 对应的 URI 授权。Provider 返回的新 URI 可能使用不同的文档 ID；调用方要更新记录，并在访问失败时重新取得合适的授权，此后以新 URI 为准。
 
+云文档列表可以读取 `COLUMN_CONTENT_SYNC_STATE_FLAGS`，区分内容是否已在本机、是否存在待上传的本地修改、上传或下载是否正在进行，以及最近一次同步是否失败。这是可选列；缺失或 `null` 只说明 Provider 没有报告状态，文件是否在本机，我们要另找依据。
 
-云文档列表可以读取 `COLUMN_CONTENT_SYNC_STATE_FLAGS`，区分内容是否已在本机、是否存在待上传的本地修改、上传或下载是否正在进行，以及最近一次同步是否失败。这是可选列；缺失或 `null` 只说明 Provider 没有报告状态，文件是否在本机要另找依据。
-
-#### `content://` 与 `java.nio.file.Path` 没有通用转换
+#### `content://` 与 `java.nio.file.Path` 的转换
 
 `java.nio.file.Path` 表示某个文件系统中的路径。Android 没有公开契约可以把任意 `content://` URI 映射成 `Path`。取得支持随机访问的 `ParcelFileDescriptor` 后，可以用 `FileChannel` 操作该描述符；至于描述符本身，还原不出稳定的共享存储路径。
 
-第三方库只接受 `Path` 时，可以选择：
+第三方库只接受 `Path` 时，我们可以这样选：
 
 - 如果库也支持文件描述符，直接传递文件描述符（fd），并约定由哪一方负责关闭；
 - 把文档复制到应用内部临时文件，再传入 `Path`；
@@ -741,6 +739,8 @@ fun trashIfSupported(
 使用临时副本时，要检查可用空间，支持取消和清理，并检测源文档在编辑期间是否变化。这种兼容方案自带复制成本，算不上 URI 到路径的直接转换。
 
 ### 场景选型
+
+下表按场景列出推荐入口和实现重点。
 
 | 场景 | 推荐入口 | 实现重点 |
 | --- | --- | --- |
@@ -752,11 +752,11 @@ fun trashIfSupported(
 | 用户选择少量图片或视频 | Photo Picker | 云项、持久化逐项授权、转码延迟 |
 | 文件管理、备份恢复、杀毒等核心能力 | 通过权限与政策评估后的 `MANAGE_EXTERNAL_STORAGE` | Play 权限声明、最小化数据访问、仍不可访问其他应用的专属目录 |
 
-这张表先按数据归属缩小选择范围，再依据 Provider 能力与实测结果决定具体实现。单纯为了减少几次查询，就把 SAF 换成访问范围更广的权限，这笔账并不划算。
+我们用这张表先按数据归属缩小选择范围，再依据 Provider 能力与实测结果决定具体实现。单纯为了减少几次查询，就把 SAF 换成访问范围更广的权限，这笔账并不划算。
 
 #### 文档编辑器
 
-远端文档或随机访问受限的文档，适合采用本地工作副本，并由用户明确触发保存：
+远端文档或随机访问受限的文档，适合采用本地工作副本，我们让用户明确触发保存：
 
 1. 打开 URI，复制到内部临时文件。
 2. 编辑期间只操作内部文件。
@@ -768,17 +768,17 @@ fun trashIfSupported(
 
 #### 文件管理器
 
-目录列表应直接查询 `DocumentsContract`，不要在 `RecyclerView` 绑定列表项时调用 `DocumentFile.getName()`、`length()` 或 `lastModified()`。复制和移动按钮是否可用由 `COLUMN_FLAGS` 决定；Provider 的原生复制或移动优先，应用侧流式复制作为兼容方案。
+目录列表我们应直接查询 `DocumentsContract`，不要在 `RecyclerView` 绑定列表项时调用 `DocumentFile.getName()`、`length()` 或 `lastModified()`。复制和移动按钮是否可用由 `COLUMN_FLAGS` 决定；Provider 的原生复制或移动优先，应用侧流式复制作为兼容方案。
 
 #### 云同步
 
-WorkManager 负责按约束调度后台工作，不会替应用保存 URI 权限。任务入队前要持久化授权；输入数据只保存 URI 字符串和任务 ID，不把大量文件列表放入 `WorkRequest`。`Worker` 运行时重新查询目录，检查授权和网络条件，并根据每一项的状态记录恢复进度。
+WorkManager 负责按约束调度后台工作，不会替应用保存 URI 权限。任务入队前我们要先持久化授权；输入数据只保存 URI 字符串和任务 ID，不把大量文件列表放入 `WorkRequest`。`Worker` 运行时重新查询目录，检查授权和网络条件，并根据每一项的状态记录恢复进度。
 
 ### 性能监控与基准
 
 #### 分段记录运行时指标
 
-不要只记录文件操作总耗时，至少按阶段记录：
+记录文件操作耗时时，我们至少按阶段分开记，各阶段的起止点见下表：
 
 | 指标 | 起止点 | 可帮助判断的问题 |
 | --- | --- | --- |
@@ -791,7 +791,6 @@ WorkManager 负责按约束调度后台工作，不会替应用保存 URI 权限
 | 关闭与提交延迟 | 开始刷新或关闭到操作完成 | Provider 提交、远端上传、错误上报 |
 
 每条指标至少带上 `authority`、MIME 类型、操作类型、文件大小区间、内容是否在本机、网络类型、Android 版本和设备型号。URI、显示名称和用户目录属于敏感信息，采集前应删除或散列可识别用户的部分。
-
 
 #### StrictMode 和 Perfetto
 
@@ -820,13 +819,13 @@ Perfetto 是 Android 的系统级追踪工具。分析记录时关注：
 - Provider 支持与不支持原生复制；
 - FUSE passthrough 可用与不可用的设备。
 
-报告耗时分布和错误率，不把一台设备的一次测量结果写成 Android 平台常量。
+我们报告耗时分布和错误率，不把一台设备的一次测量结果写成 Android 平台常量。
 
-### `MANAGE_EXTERNAL_STORAGE` 的边界
+### `MANAGE_EXTERNAL_STORAGE` 的适用范围
 
 `MANAGE_EXTERNAL_STORAGE` 是 Android 11 引入的所有文件访问特殊权限。它只适用于以广泛文件访问为核心功能的应用，例如文件管理、备份恢复、杀毒、文档管理、设备迁移和设备内文件搜索。Google Play 要求应用提交权限声明并通过审核；媒体访问或让用户手动选择文件不属于获准理由。
 
-取得该权限后，其他应用在 `Android/data` 中的专属目录依然在访问范围之外，云 SAF URI 也依然换不成路径。为了减少几次 Provider 查询而申请这项权限，只会无谓扩大数据访问范围，也偏离了普通性能优化的用途。
+我们取得该权限后，其他应用在 `Android/data` 中的专属目录依然在访问范围之外，云 SAF URI 也依然换不成路径。为了减少几次 Provider 查询而申请这项权限，只会无谓扩大数据访问范围，也偏离了普通性能优化的用途。
 
 ### 实施前检查
 
