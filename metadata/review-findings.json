@@ -19661,6 +19661,23 @@
       "summary": "26.5 两组同术语不同解释的双注（R8 ×2、FrameTimeline ×2）构成 style_lint regloss 下限 2，需人工合并或统一解释；机器改写无法降低",
       "type": "article-quality-marker",
       "updated_at": "2026-12-14T11:44:18.145237+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "created_at": "2026-12-14T12:13:33.562056+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261214-120007-cn-rewrite-1b21e1ee598b4d58",
+      "details": "heap dump：应用侧三组数段「heap dump（堆转储）」与 Slot storage 分析段「heap dump（Java 堆转储）」；allocation recording：同一段「allocation recording（分配记录）」与原始类型状态 API 段「allocation recording（对象分配记录）」；missed frame：频繁 GC 对帧率影响段「missed frame（未按时完成的帧）」与现象确认段「missed frame（未按时呈现）」。style_lint compare 的删除括注检查要求每一组 (术语, 解释) 在术语仍在时都保留，cn-rewrite 车道无法合并；整篇 regloss 3→3，其中 missed frame 落在「高频分配、晋升与 GC 抖动」H2，使其停在 regloss 1 = 1.0 分。2026-10-12 / 10-20 / 12-11 / 12-14 四轮均报 3→3。人工把每组两处解释统一后，该 H2 可降到 0。2026-12-14 第四轮已把 jargon 清零，本篇落到全量 rank 第 96 行，但冷却后仍可能以 1.0 回列。",
+      "id": "finding-3977fe35b0f2",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare 删除括注检查；~/.hermes/state/aiw-chinese-rewrite/20261214-120007-cn-rewrite-1b21e1ee598b4d58.evidence.json"
+      ],
+      "status": "open",
+      "summary": "23.1 三组同术语不同解释的双注（heap dump ×2、allocation recording ×2、missed frame ×2）构成 style_lint regloss 下限 3，需人工合并或统一解释；机器改写无法降低",
+      "type": "article-quality-marker",
+      "updated_at": "2026-12-14T12:13:33.562056+08:00"
     }
   ],
   "schema_version": 1
