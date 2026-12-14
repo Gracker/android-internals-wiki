@@ -2,11 +2,11 @@
 title: 性能评分与发版质量门禁
 chapter: '26.5'
 section: '26.5'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-12-14'
 last_source_verified_at: '2026-12-14'
-last_verified_against: R8 shrinking, optimization and obfuscation definitions; Perfetto FrameTimeline expected/actual timelines, Android 12 minimum and documented SurfaceView limitation; terminology and applicability review only, other claims not revalidated; no Play mutation or device benchmark
+last_verified_against: AOSP android-17.0.0_r1 SystemHealthManager and PerformanceHintManager; AndroidX Benchmark 1.3.0 frame timing source and current metric API contracts; Android 17 migration and behavior boundaries; Play rollout, tracks, vitals and ANR aggregation; App Performance Score Preview, R8 Analyzer availability, Baseline Profiles and APA scope; source review only, no Play mutation or device benchmark
 confidence: high
 last_idle_audit_at: '2026-12-11T22:41:26+08:00'
 sources:
@@ -84,6 +84,14 @@ sources:
   path: https://developer.android.com/reference/android/os/PerformanceHintManager
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupTimingMetric
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/FrameTimingMetric
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.3.0/benchmark-macro-1.3.0-sources.jar
+- type: official
+  path: https://developer.android.com/reference/android/os/PerformanceHintManager.Session
 tags:
   - quality-gate
   - release
@@ -102,7 +110,7 @@ related_chapters:
 - '22.10'
 - '26.8'
 last_draft_polish_at: '2026-08-15T19:49:16+08:00'
-last_review_finalize_at: '2026-08-15T19:49:16+08:00'
+last_review_finalize_at: '2026-12-14T18:20:30+08:00'
 last_rework_at: '2026-12-14T17:38:56+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
@@ -178,10 +186,10 @@ Android 官方建议在物理设备上运行 Benchmark，模拟器结果会受�
 
 Macrobenchmark 指标进门禁之前，我们要逐项核对 API 可用范围和测量语义：
 
-- `StartupTimingMetric.timeToInitialDisplayMs` 测量首帧出现所需时间。`timeToFullDisplayMs` 依赖 `reportFullyDrawn()`，在 Android 10 / API29 之前可能不可用；场景里没有明确的完整绘制点时，TTFD（完整内容可用所需时间）也不适合拿来卡门禁。
-- `FrameTimingMetric.frameDurationCpuMs` 是 UI 线程与 RenderThread 生成一帧所用的 CPU 时间；`frameOverrunMs` 只在 Android 12 / API 31 及以上可用，表示相对帧截止时间的提前或超时量。这两项指标要分别设阈值。
-- `TraceSectionMetric` 仍标记为实验性 API，用来统计 Trace 中带名称的代码区段（section）。AndroidX Benchmark 1.3.0 及以上默认只统计目标包（`targetPackageOnly = true`），并以 `Mode.Sum` 汇总一次测量中所有同名 section 的耗时。要看第一次或最长一次，必须显式选择 `Mode.First` 或 `Mode.Max`；业务阶段可能重复出现时，先确定需要的聚合方式。
-- `PowerMetric` 仍标记为实验性 API，测量的是系统级功率或能量，没法直接归因到单个应用头上；官方支持 Pixel 6、Pixel 6 Pro 及后续设备，测试时还要压低其他进程的干扰。
+- `StartupTimingMetric` 输出的 `timeToInitialDisplayMs` 从系统收到启动 Intent 计时，到目标 Activity 的首帧显示为止。`timeToFullDisplayMs` 同样从启动 Intent 计时，到包含 `reportFullyDrawn()` 信号的帧或随后第一帧渲染完成时结束，在 Android 10 / API 29 之前可能不可用。场景里没有明确的完整绘制点时，TTFD（完整内容可用所需时间）也不适合拿来卡门禁。
+- `FrameTimingMetric` 输出的 `frameDurationCpuMs` 衡量帧在 CPU 侧生成的经过时间；以 AndroidX Benchmark 1.3.0 的实现为例，它从 UI 线程的 `Choreographer#doFrame` 开始，计到对应 RenderThread 的 `DrawFrame` 结束。这段时间可能包含等待，不能当作两个线程实际 Running 时间的总和，也不包含 `doFrame` 开始前的延迟。`frameOverrunMs` 只在 Android 12 / API 31 及以上可用，表示相对帧截止时间的提前或超时量；可用时优先用它检测帧回归，两项指标分别设阈值。
+- `TraceSectionMetric` 仍标记为实验性 API，用来统计 Trace 中带名称的代码区段（section）。AndroidX Benchmark 1.3.0 及以上默认只统计目标进程（`targetPackageOnly = true`），并以 `Mode.Sum` 汇总一次测量中所有同名 section 的耗时。要看第一次或最长一次，必须显式选择 `Mode.First` 或 `Mode.Max`；业务阶段可能重复出现时，先确定需要的聚合方式。未闭合的 section（`dur = -1`）会被忽略，结果只反映已闭合的匹配区段。
+- `PowerMetric` 仍标记为实验性 API，要求 API 29 及以上，测量系统级消耗，不能直接归因到单个应用。高精度的 `Type.Power` / `Type.Energy` 模式受硬件支持限制，官方列出 Pixel 6、Pixel 6 Pro 及后续设备。AndroidX Benchmark 1.3.0 起提供 `deviceSupportsHighPrecisionTracking()` 与 `deviceBatteryHasMinimumCharge()`，分别用于检查高精度测量能力与电池测量所需电量。`Type.Battery` 测量电池电量变化，精度较低；两类结果不能混成同一条基线。无论哪种模式，测试时都要压低其他进程的干扰。
 
 门禁配置里可移植的是下面这些字段和它们的约束，示例数字要换成项目自己的数据：
 
@@ -304,6 +312,8 @@ App Performance Score 适合研发阶段的快速评估。官方页面给出 0�
 
 静态评分读的是项目源码，App 本身不用跑起来。截至 2026-12-11，官方评分表列出的构建要求是 Android Gradle Plugin 9.0 及以上（采用简化优化配置时为 9.3 及以上）；R8 启用压缩和优化，使用 full mode（完整优化模式）或按官方方案渐进采用优化，并通过 R8 Configuration Analyzer 核对 keep 规则范围。Baseline Profiles 要自动化生成，覆盖启动和关键用户路径；Startup Profiles 用于优化 DEX 布局。Compose 项要求近期稳定版本，表中列出 Compose BOM 2026.08.00 及以上、Compose 1.12 及以上；应用在内容可交互时调用 `FullyDrawnReporter` 或 `reportFullyDrawn()`。这些是该版评分表的条件，团队应把规则快照与评估结果一起保存。
 
+R8 Configuration Analyzer 还有独立的工具链要求：[官方文档](https://developer.android.com/build/shrink-code#improve-r8-optimization)列出的起始版本是 AGP 9.3.0-alpha05 或 R8 9.3.7-dev。评分表的 AGP 9.0 下限与分析器的版本要求要分开检查。CI 应记录实际 AGP / R8 版本和分析器是否可用，报告缺失时将该项标记为不可判定。
+
 这几个名字容易混，我们分开说：keep 规则会阻止指定代码被裁剪、优化或改名。Baseline Profiles 是随应用发布、供 ART 进行配置引导 AOT 编译的热点规则集。Startup Profiles 则指导 R8/D8 调整启动代码在 DEX 文件中的排列。
 
 这些项的价值在于成本低、失败信号清楚、适合接进 CI。
@@ -324,6 +334,8 @@ Google Play 的常规安装流程可在安装时利用 Baseline Profile；非 Pl
 Startup Profiles 在构建时影响 DEX 布局，官方建议与 Baseline Profiles 同时使用。
 
 profile 生成构建与发布构建的配置不同：生成 profile 的 variant（构建变体）要关闭 R8 混淆和优化，保持规则与方法签名可匹配；最终 release 则启用 R8，由构建工具把规则重写到优化后的代码上。CI 只检查仓库里有没有 `baseline-prof.txt`，证明不了 release 产物已经包含并在使用 profile。
+
+R8 输出后的 DEX 二次加工可能破坏代码优化、DEX 布局或 Baseline Profile。发布链路若包含这类工具，应对最终产物重新验证 profile 与性能，不能直接沿用加工前的 benchmark 结论。
 
 静态检查应当成为版本基线：新用户路径没有 profile 覆盖、keep 规则范围扩大、release 关闭 R8、关键启动入口缺少 TTFD 报告，都要生成带模块、产物和负责人信息的诊断结果。
 
@@ -474,15 +486,17 @@ Android 17 通过 [`SystemHealthManager`](https://developer.android.com/referenc
 
 `android-17.0.0_r1` 的 [`SystemHealthManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java) 暴露 `getCpuHeadroom(params)` 与 `getGpuHeadroom(params)`（参数可为 null 使用默认值）。有效结果为 0～100，0 表示当前估算没有更多容量；估算暂不可用时可能返回 `Float.NaN`，设备不支持时抛出 `UnsupportedOperationException`。
 
-调用方还要读取设备支持的计算窗口、CPU TID（线程 ID）数量上限与最小轮询间隔；把一套参数固定到所有设备上是行不通的。
+覆盖 Android 10～17 的采集器要先检查系统为 API 36 及以上，再查询 headroom；Android 16/17 设备也可能不支持 CPU 或 GPU 查询。调用方还要读取设备支持的计算窗口、CPU TID（线程 ID）数量上限与最小轮询间隔；这些能力查询同样可能抛出 `UnsupportedOperationException`，不能只保护取值调用。比最小间隔更频繁地轮询可能拿到缓存结果，不能把它们当成新的独立样本。
+
+自定义 CPU TID 时，线程必须属于同一进程且 CPU affinity（允许运行的 CPU 集合）一致。参数无效、线程归属不符和 affinity 不一致分别可能触发 `IllegalArgumentException`、`SecurityException`、`IllegalStateException`；采集器应分别记录参数错误、设备不支持和暂时无结果。
 
 headroom 侧重近期历史负载，预测不了未来性能。AOSP 注释里所说的 TOCTOU，指查询与采取动作之间系统状态已经变化：快速调度和动态调频可能让刚读到的余量迅速失效，所以每次轮询都激进调整工作负载并不合适。热限制或电源控制降低频率时，相同工作量的容量占比也会变化。headroom 适合在同一设备、同一路径、相近温度和供电状态下做辅助比较；单次读数定义不了“低端机”，CPU 或 GPU 的单项值也定不了根因。
 
 每次有效查询至少包含一次同步 Binder 调用，也就是调用线程要停下来等系统服务返回的跨进程请求。源码说明这一步可能超过 1ms，首次查询或参数变化后还可能更慢，所以别在 UI、RenderThread 或受测关键区间里同步等待。采集器需保留 `unsupported`、`NaN` 与参数信息，禁止把缺失值记成 0。
 
-[`PerformanceHintManager`](https://developer.android.com/reference/android/os/PerformanceHintManager) 提供性能提示 API。它从 Android 12（API 31）开始允许 App 为周期性工作创建 hint session；这种会话把执行同一周期任务的一组长期线程视为整体，App 每轮报告目标与实际工作时长，系统据此在期限和功耗之间调节资源。
+[`PerformanceHintManager`](https://developer.android.com/reference/android/os/PerformanceHintManager) 提供性能提示 API。它从 Android 12（API 31）开始允许 App 为周期性工作创建 hint session；这种会话把执行同一周期任务的一组长期线程视为整体。App 创建会话时设置目标时长，每轮工作完成后报告实际时长，目标变化时再更新目标；系统尝试据此调整线程放置或 CPU 频率，不保证一定满足期限。
 
-Android 17 实现见 [`PerformanceHintManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java)。CPU/GPU headroom 查询属于 `SystemHealthManager`。
+Android 17 实现见 [`PerformanceHintManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java)。接入时先检查 API 31 及以上，并处理 `createHintSession()` 返回 null 的情况；接口存在不代表设备支持会话。线程列表必须非空且属于本进程，初始目标时长必须为正。调用方负责会话的线程安全，结束时调用 `close()`，关闭后不再调用该对象。CPU/GPU headroom 查询仍属于 `SystemHealthManager`。
 
 隐藏的 AIDL（Android 接口定义语言，用于声明跨进程接口）、测试专用 hint 常量和 HAL（硬件抽象层）内部方法，都不是普通 App 可以依赖的稳定接口。
 
@@ -515,3 +529,7 @@ Performance Score 可以把静态配置和受测路径汇总成工程检查入�
 - [AndroidX `TraceSectionMetric` API 参考](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/TraceSectionMetric)
 - [AndroidX `PowerMetric` API 参考](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric)
 - [Play Developer Reporting API：ANR 率与加权滚动指标](https://developers.google.com/play/developer/reporting/reference/rest/v1beta1/vitals.anrrate)
+- [AndroidX `StartupTimingMetric`：启动计时端点与 API 29 边界](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupTimingMetric)
+- [AndroidX `FrameTimingMetric`：CPU 侧耗时与帧超时指标](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/FrameTimingMetric)
+- [AndroidX Benchmark 1.3.0 官方源码包](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.3.0/benchmark-macro-1.3.0-sources.jar)：帧耗时计算见 `androidx/benchmark/macro/perfetto/FrameTimingQuery.kt`，指标定义见 `androidx/benchmark/macro/Metric.kt`。
+- [`PerformanceHintManager.Session`：线程安全、工作时长报告与关闭约束](https://developer.android.com/reference/android/os/PerformanceHintManager.Session)
