@@ -2,15 +2,15 @@
 title: Java Heap、GC 与 Compose 内存分配
 chapter: '23.1'
 section: '23.1'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-12-06'
-last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；ART 分配慢路径、并发 GC 触发与请求去重、ComponentCallbacks2、ProfilingTrigger、Compose Runtime 1.12.0 源码与发布说明、Perfetto ART 分配画像
+last_verified: '2026-12-14'
+last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；ART 分配慢路径、并发与 post-fork GC、ComponentCallbacks2、ProfilingTrigger、LruCache、Compose Runtime 1.12.0 源码与发布说明、Android Studio 与 Perfetto 诊断文档
 last_source_verified_at: '2026-12-14'
 last_rework_at: '2026-12-14T13:36:56+08:00'
-verification_scope_note: '2026-12-14 仅核对 heap dump、allocation recording 与 Frame Timeline 的术语、采集限制和完成/呈现差异；其余技术结论沿用 2026-12-06 核验记录。'
+verification_scope_note: '2026-12-14 核对 ART 堆与分配、GC 请求和 post-fork 调度、trim 回调、ProfilingTrigger、Compose Runtime 1.12.0 的状态记录与生命周期、采集工具限制；BytePayloadCache 已做 JVM 逻辑回归，LruCache 做宿主兼容适配；未做 Android 设备性能测量。'
 last_idle_audit_at: '2026-12-06T22:38:41+08:00'
-last_review_finalize_at: '2026-08-15T07:29:18+08:00'
+last_review_finalize_at: '2026-12-14T14:22:31+08:00'
 confidence: high
 sources:
 - type: official
@@ -111,6 +111,12 @@ sources:
   path: '[结构参考: Clippings/Android 性能优化 - 如何通过 GC 抑制来提升启动？.md]'
 - type: official
   path: https://perfetto.dev/docs/data-sources/frametimeline
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/snapshots/Snapshot.kt
+- type: official
+  path: https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/yield.html
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture
 tags:
   - java-heap
   - object-pool
@@ -245,19 +251,18 @@ object JavaHeapPressure {
 
 #### 读懂 OOME 文本
 
-典型的错误文本会列出本次请求大小、堆空闲字节数、距离 OOM 的余量、目标堆大小和增长限制：
+`Heap::ThrowOutOfMemoryError()` 会在文本中列出本次请求大小、堆空闲字节数、距离 OOM 的余量、目标堆大小和增长限制。下面只展示源码的字段格式，尖括号表示现场取值，不是一条实测日志：
 
 ```text
-Failed to allocate a 48 byte allocation with 3610680 free bytes and
-3526KB until OOM, target footprint 536870912, growth limit 536870912;
-giving up on allocation because <1% of heap free after GC.
+Failed to allocate a <request_bytes> byte allocation with <free_bytes> free bytes and
+<free_until_OOM> until OOM, target footprint <target_footprint>, growth limit <growth_limit>
 ```
 
 - `free bytes` 是 ART 统计的堆空闲总量，不保证目标分配器有合适的连续块；
-- `until OOM` 是距离 `growth limit` 的估算增长空间；
+- `until OOM` 来自 `GetFreeMemoryUntilOOME()`，按 `growth_limit_` 减去当前已分配字节数估算余量，并不保证这次请求能够成功；
 - `target footprint` 是当前调节目标，会随 GC 和分配变化，不是硬上限；
 - `growth limit` 是普通应用 Java 堆的增长限制；
-- `<1% ... after GC` 对应回收后可用堆比例低于运行时最小要求的放弃分配路径，本次请求没有成功。
+- 若附有 `giving up on allocation because <1% of heap free after GC.`，表示回收后可用堆比例低于运行时最小要求，本次请求没有成功。
 
 小对象也可能在堆接近限制时失败；大数组失败还要检查输入尺寸、乘法溢出和连续空间。ART 构造 OOME 时若再次分配失败，会改用启动阶段预分配的异常对象，所以生产日志里未必每次都有完整文本。进了 OOM 异常处理器，我们的处理要保持轻量：别再创建大集合，也别同步抓取完整堆转储。
 
@@ -322,7 +327,7 @@ fun buildVisibleItems(
 
 这里有一处版本变化要单独记住：从 API 34 开始，`TRIM_MEMORY_RUNNING_*`、`TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE` 停止投递，`onLowMemory()` 同步停调，这些常量和方法从 API 35 起标记为弃用。所以写代码时，旧的前台运行级别回调已经等不到了，处理内存压力要靠仍会投递的状态提示和自身的监控信号。
 
-下面的 `LruCache` 示例缓存原始字节内容，使 `sizeOf()` 至少能精确计算值的字节数；收到界面隐藏或进入后台的提示后，再按业务策略把当前缓存收缩到目标字节数。`trimToSize()` 改的是当前占用量，构造时传入的最大容量保持不变，后续写入仍可能让缓存重新增长。
+下面的 `LruCache` 示例按字节内容计量缓存，空数组也至少计入 1 个预算单位。只返回 `value.size` 会让空数组的权重为零：不同键可以不断积累，`trimToSize(0)` 也不会清除这些条目。收到界面隐藏或进入后台的提示后，再按业务策略收缩当前计量值。`trimToSize()` 不改变构造时传入的最大容量，后续写入仍可能让缓存重新增长。
 
 ```kotlin
 class BytePayloadCache(
@@ -336,7 +341,7 @@ class BytePayloadCache(
     }
 
     override fun sizeOf(key: String, value: ByteArray): Int {
-        return value.size
+        return value.size.coerceAtLeast(1)
     }
 
     fun trimFor(level: Int) {
@@ -348,7 +353,7 @@ class BytePayloadCache(
 }
 ```
 
-这里的计量仍未包含键字符串、`LruCache` 缓存条目和对象头（ART 为对象保存的类型、锁状态等元数据）的开销，所以 `maxBytes` 只表示 `ByteArray` 内容的字节预算，整个缓存的 shallow size（对象自身占用）要另外计算。字符串、图片引用和解析对象需要各自的计量方式。两个收缩预算由调用方根据业务测量传入，示例里没有通用比例。兼容 API 33 及以下时可以处理旧的运行级别；在 17 上这些回调不会到达，主路径要以仍会投递的提示为准。
+这个最小计量值只用于让空数组条目参与预算和淘汰，不代表它实际只占 1 字节。计量仍未包含键字符串、`LruCache` 缓存条目和对象头（ART 为对象保存的类型、锁状态等元数据）的开销，`maxBytes` 不能当作整个缓存的真实堆上限。要看缓存保留了多少对象，在 heap dump 中检查它的 retained size 和引用链；缓存实例自身的 shallow size 不包含这整张对象图，共享对象也未必由缓存支配。字符串、图片引用和解析对象需要各自的计量方式。两个收缩预算由调用方根据业务测量传入，示例里没有通用比例。兼容 API 33 及以下时可以处理旧的运行级别；在 17 上这些回调不会到达，主路径要以仍会投递的提示为准。
 
 [源码位置: AOSP `android-17.0.0_r1`, `frameworks/base/core/java/android/content/ComponentCallbacks2.java`, `frameworks/base/core/java/android/util/LruCache.java`]
 
@@ -430,7 +435,11 @@ Java 堆优化可以按四步推进：
 
 线上取证有两条现成路径：Android 17 / API 37 为 `ProfilingTrigger` 增加了 `TRIGGER_TYPE_OOM` 和 `TRIGGER_TYPE_ANOMALY`。OOM 触发器会在未捕获的 `OutOfMemoryError` 现场采集 Java 堆转储；应用下次启动并注册结果回调后，可以取得这份诊断结果。有个前提要记住：自定义 `Thread.UncaughtExceptionHandler` 必须继续调用默认异常处理器，系统才能观察到该事件。
 
-anomaly（系统异常行为）触发器覆盖内存用量超限等情况，诊断产物由异常类型决定：超过 Android 17 内存限制时可返回堆转储，其他异常可能返回不同类型的跟踪或采样数据。官方 API 还注明，同一 UID 下多个包都注册该触发器时，部分异常可能不提供诊断产物；触发式采集同时受应用配置和系统的频率限制，注册成功之后，每次异常是否带来结果仍受这两层限制。触发式采集的价值在于拿到难以在本地复现的现场；堆预算和代码修正，我们还是要回到本文前面的方法。生产监控见 [23.7 内存监控与线上治理](07-memory-monitoring.md)，Android 17 内存限制见 [23.5 大内存与多进程策略](05-large-heap-multiprocess.md)。
+anomaly（系统异常行为）触发器覆盖内存用量超限等情况，诊断产物由异常类型决定：超过 Android 17 内存限制时可返回堆转储，其他异常可能返回不同类型的跟踪或采样数据。官方 API 还注明，同一 UID 下多个包都注册该触发器时，部分异常可能不提供诊断产物；触发式采集同时受应用配置和系统的频率限制，注册成功之后，每次异常是否带来结果仍受这两层限制。
+
+[触发式采集文档](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)还区分了两种生命周期：触发器注册会跨应用重启和系统重启保留，结果回调则需要应用启动后重新注册；结束诊断或关闭采集开关时，要显式移除触发器。
+
+触发式采集的价值在于拿到难以在本地复现的现场；堆预算和代码修正，我们还是要回到本文前面的方法。生产监控见 [23.7 内存监控与线上治理](07-memory-monitoring.md)，Android 17 内存限制见 [23.5 大内存与多进程策略](05-large-heap-multiprocess.md)。
 
 一次有效改动至少要回答三个问题：分配对象数或字节数是否下降，峰值或稳定占用是否改善，CPU、I/O、网络请求与用户场景指标是否变差。只降低 Java 堆峰值、却把成本转嫁到其他资源上，这样的改动算不上完成优化。
 
@@ -479,7 +488,7 @@ ART 的并发收集器缩短了许多暂停，但分配、标记、复制或压�
 
 内存抖动同时受分配大小、分配频率和对象存活时间影响。大量小对象会迅速增加累计分配字节数，大对象则可能直接形成峰值；只按对象大小排序会漏掉高频调用栈，调用频率我们要一起看。
 
-我们从源码看这条判定链的入口：`Heap::AllocObjectWithAllocator()` 在分配记账后调用 `ShouldConcurrentGCForJava(new_num_bytes_allocated)`。启用按时间触发 GC 的功能开关且 `time_based_gc_threshold_` 非零时，该函数结合上次 GC 后新增的字节数与经过时间，决定立即请求 GC，还是安排一次阈值复查；`concurrent_start_bytes_` 仍是接近堆限制时的兜底阈值。未启用这条路径时，判断只比较已分配字节数与 `concurrent_start_bytes_`。对象完成初始化并可交给应用代码后，`RequestConcurrentGCAndSaveObject()` 才把 `ConcurrentGCTask` 加入队列。
+我们从源码看这条判定链的入口：`Heap::AllocObjectWithAllocator()` 更新全局分配计数时，会在并发收集器配置下调用 `ShouldConcurrentGCForJava(new_num_bytes_allocated)`。启用按时间触发 GC 的功能开关且 `time_based_gc_threshold_` 非零时，该函数结合上次 GC 后新增的字节数与经过时间，决定立即请求 GC，还是安排一次阈值复查；`concurrent_start_bytes_` 仍是接近堆限制时的兜底阈值。未启用这条路径时，判断只比较已分配字节数与 `concurrent_start_bytes_`。分配路径设置对象类信息、完成记账，并离开禁止线程挂起的区间后，才通过 `RequestConcurrentGCAndSaveObject()` 请求入队；这里没有保证应用的 Java/Kotlin 构造函数已经执行完毕。
 
 [源码位置: AOSP `android-17.0.0_r1`, `art/runtime/gc/heap-inl.h::Heap::AllocObjectWithAllocator()`, `Heap::ShouldConcurrentGCForJava()`, `art/runtime/gc/heap.cc::Heap::RequestConcurrentGC()`]
 
@@ -520,7 +529,7 @@ GC 影响帧率的成本主要来自两类：部分阶段短暂停顿应用线�
 
 #### 应用进程创建后安排的后台 GC
 
-应用进程从 Zygote 复制出来之后，`Heap::PostForkChildAction()` 在 `initial_heap_size_ < growth_limit_` 时安排目标堆大小调整，并加入 `TriggerPostForkCCGcTask`。这个任务的执行有两道前提：计划时间到达，且进程创建后尚未发生其他 GC；期间已经发生过 GC，它就不再执行回收。调度时间还包含一个以 UID 为种子的确定性偏移：同一 UID 得到相同偏移，不同 UID 通常不同。按源码注释的说法，这个偏移用于降低多个进程同时发起此类 GC 的概率。
+应用进程从 Zygote 复制出来之后，`Heap::PostForkChildAction()` 先把目标堆大小临时提高到 `growth_limit_`。只有 `initial_heap_size_ < growth_limit_` 时，才安排后续缩小目标堆大小的 `ReduceTargetFootprintTask`；`TriggerPostForkCCGcTask` 的入队在这个条件之外，不受它限制。计划时间到达后，触发任务还会检查 GC 序号：进程创建后已经发生过其他 GC，就不再请求回收。计划时间包含一个以 UID 为种子的确定性偏移，同一 UID 得到相同偏移，不能据此假定同一 UID 下的多个进程也会彼此错开。
 
 所以启动后看到一次后台 GC，我们先同时查看 GC cause（触发原因）、进程启动时间和前后的分配轨道；仅凭“启动附近出现 GC”就把账算到某个页面的临时对象头上，依据并不充分。
 
@@ -656,9 +665,9 @@ class FrameBucketCounter(
 - **GC 信号**：Logcat、Profiler 或系统跟踪里的 GC 是否密集，`HeapTaskDaemon` 是否在同一窗口活跃。
 - **分配信号**：Java/Kotlin 分配记录或 ART 分配画像是否显示对象数量快速上升。
 
-Android Studio 的 Java/Kotlin 分配记录要求 debuggable（可调试）构建。Full 模式记录每次分配，高分配应用可能出现明显的分析器开销；必要时改用定期抽样的 Sampled 模式，并把采集模式写进对比记录。
+Android Studio 的 Java/Kotlin 分配记录要求 debuggable（可调试）构建。Full 模式记录每次分配，高分配应用可能出现明显的分析器开销；必要时改用定期抽样的 Sampled 模式，并把采集模式写进对比记录。分析所选时间窗时，要区分 `Allocations` 与 `Total Count`：前者是分配次数，后者是分配次数减去回收次数；`Remaining Size` 同样是分配字节减去回收字节。抖动对象可能已在窗口内被回收，只按剩余数量或大小排序会漏掉它们，应同时查看累计分配和调用栈。
 
-Perfetto 从 Android 12 起支持 ART allocation profiling，在 `HeapprofdConfig` 中配置 `heaps: "com.android.art"` 后即可采集分配调用栈样本。它记录对象创建时的调用栈与累计分配，对象何时被删除或回收则不在其中；要看对象的保留关系，还是得靠堆转储。在量产 user 系统上，目标应用还必须声明 `debuggable` 或 `profileable`（允许系统分析）。
+Perfetto 从 Android 12 起支持 ART allocation profiling，在 `HeapprofdConfig` 中用 `heaps: "com.android.art"` 选择 Java 分配采样。它记录对象创建时的调用栈与累计分配，对象何时被删除或回收则不在其中；要看对象的保留关系，还是得靠堆转储。在量产 user 系统上，目标应用还必须声明 `debuggable` 或 `profileable`（允许系统分析）。Android 12 和部分 Android 13 ART 模块的 Java 栈展开可能不完整，Android 13 的相关问题在 QPR1 修复；高分配速率还可能使采集缓冲区溢出并提前结束，归因前要确认采集完整性。
 
 #### 按调用频率做分配归因
 
@@ -675,7 +684,7 @@ Perfetto 从 Android 12 起支持 ART allocation profiling，在 `HeapprofdConfi
 
 把零分配当成通用目标会走偏。ART 对短命小对象提供了低开销分配路径，强行池化反而可能把短命对象变成长命对象，增加老年代压力；字段未完整重置时还会产生残留数据。对象池只适合创建频繁、初始化成本高、状态可完整清理的对象；普通数据对象和持有 View、Context 或回调的对象，我们让它们按正常路径分配。
 
-下面的函数把批处理切成多个调度片段，并在片段之间协作式让出执行权。它直接把原列表和左闭右开的 `[start, end)` 索引交给调用方，省去分块子列表；`chunkSize` 必须由测量决定。
+下面的函数把批处理分成多个片段，并在片段之间调用 `yield()` 尝试让其他协程执行。它直接把原列表和左闭右开的 `[start, end)` 索引交给调用方，省去分块子列表；`chunkSize` 必须由测量决定。
 
 ```kotlin
 suspend fun <T> processInChunks(
@@ -695,7 +704,7 @@ suspend fun <T> processInChunks(
 }
 ```
 
-`yield()` 只提供协作式让出机会，是否跨帧执行、跑在哪个线程，取决于调用方选择的协程调度器；同时要确认 `processRange` 不在主线程执行大量 CPU 计算。该函数把分配峰值分散到多个片段，最终结果集的大小不变；如果调用方仍把所有结果保存在内存中，稳定占用不会下降。最终结果过大时，应改用分页、流式消费或外部存储。
+[`yield()` 的官方说明](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/yield.html)明确指出，它可能不实际挂起；它只提供协作式让出机会，不保证跨帧，也不等待 GC。执行线程和调度方式由调用方选择，同时要确认 `processRange` 不在主线程执行大量 CPU 计算。这个函数只限制单次回调处理的范围；中间对象在片段结束后不再被持有时，才有机会降低同时存活量，峰值是否下降还要实测。如果调用方仍把所有结果保存在内存中，稳定占用不会因此下降。最终结果过大时，应改用分页、流式消费或外部存储。
 
 #### 回归防护：给高频路径设分配预算
 
@@ -718,7 +727,7 @@ suspend fun <T> processInChunks(
 
 ### 范围与版本
 
-这一部分的讨论范围是 Android 上的 Compose Runtime、应用 Java Heap（ART 管理的 Java/Kotlin 对象堆）与 ART GC（垃圾回收）；平台与内核基线见文首引言。Compose 是独立发布的 Jetpack 库，版本节奏与平台分开走。本文使用 2026 年 8 月 12 日发布的稳定版 Compose Runtime 1.12.0，源码以 AndroidX 提交 `963bf914f78b389bdddef0da7f36bee19d897274` 为准。
+这一部分的讨论范围是 Android 上的 Compose Runtime、应用 Java Heap（ART 管理的 Java/Kotlin 对象堆）与 ART GC（垃圾回收）；平台与内核基线见文首引言。Compose 是独立发布的 Jetpack 库，版本节奏与平台分开走。本文使用 2026 年 8 月 12 日发布的稳定版 Compose Runtime 1.12.0，源码以 AndroidX 提交 `963bf914f78b389bdddef0da7f36bee19d897274` 为准。该版本线在 [1.12.0-alpha01 发布说明](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.12.0-alpha01)中已将库的 compileSdk 提升到 API 37，并要求最低 AGP 9.2.0；接入前要检查构建工具兼容性，这不表示应用的 minSdk 必须为 37。
 
 截至 2026-10-25，官方发布页列出的稳定版仍为 1.12.1，预览版已于 2026-10-21 更新到 1.13.0-beta02。1.12.1 发布说明标注其相对 1.12.0 没有改动。本文引用的源码固定在 1.12.0，预览版变化单独标明，不作为稳定行为依据。
 
@@ -770,7 +779,7 @@ slot storage（槽位存储）持有 `remember` 值和组合结构，Composition
 
 Snapshot 是 Compose 为状态读取和写入提供一致视图的机制；状态记录（`state record`）是同一状态对象在不同 Snapshot 中可见的数据版本。`MutableState` 与 `derivedStateOf` 都使用记录链。写入需要取得可写记录，读取会选择当前 Snapshot 可见的记录；切换 Snapshot 不会为所有状态统一新建记录。并发 Snapshot、写入频率与记录复用共同决定对象数量。
 
-Compose Runtime 1.11.4 的 [`DerivedState.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/DerivedState.kt) 与 [1.12.0 `DerivedState.kt`](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/DerivedState.kt) 都显示，`ResultRecord` 保存依赖集合、计算结果和用于判断有效性的哈希值。mutation policy（变更策略）判定新旧结果等价时，实现会更新当前记录的依赖信息；结果变化时才申请可写记录。所以每一帧或每次 Snapshot 应用对应多少新 `ResultRecord`，我们要按实际读写来看，没有固定数量可换算。
+Compose Runtime 1.11.4 的 [`DerivedState.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/DerivedState.kt) 与 [1.12.0 `DerivedState.kt`](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/DerivedState.kt) 都显示，`ResultRecord` 保存依赖集合、计算结果和用于判断有效性的哈希值。重新计算后，只有显式提供的 mutation policy（变更策略）判定新旧结果等价时，才直接更新当前记录的依赖信息；默认重载传入的 policy 为 `null`，结果相等也会进入 `newWritableRecord()` 分支。这个函数会先尝试复用不再被其他 Snapshot 使用的记录，没有合适记录时才创建。因此，跳过重组不等于跳过计算或分配，每一帧或每次 Snapshot 应用对应多少新 `ResultRecord`，仍要按实际读写和记录复用情况测量。
 
 ### 哪些分配值得优先处理
 
@@ -844,11 +853,14 @@ Compose Compiler 报告能说明函数能否重启、能否跳过，以及参数
 
 `derivedStateOf` 适合输入频繁变化、界面只关心较少结果变化的场景。例如滚动位置不断变化，而按钮只关心列表是否已经离开顶部。
 
-这段代码把高频滚动状态转换成一个 Boolean，并用 `remember` 把派生状态对象保存在 Composition 中。
+这段代码把高频滚动状态转换成一个 Boolean，并用 `remember` 把派生状态对象保存在 Composition 中。返回顶部的动作由调用方通过 `onScrollToTop` 提供，示例只负责按钮的可见性和事件转发。
 
 ```kotlin
 @Composable
-fun ScrollToTopButton(listState: LazyListState) {
+fun ScrollToTopButton(
+    listState: LazyListState,
+    onScrollToTop: () -> Unit,
+) {
     val showButton by remember(listState) {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0
@@ -856,14 +868,14 @@ fun ScrollToTopButton(listState: LazyListState) {
     }
 
     AnimatedVisibility(visible = showButton) {
-        Button(onClick = { /* launch scroll */ }) {
+        Button(onClick = onScrollToTop) {
             Text("返回顶部")
         }
     }
 }
 ```
 
-只要 `showButton` 的结果没有变化，读取它的可组合函数就跳过因每次滚动更新带来的重组。`derivedStateOf` 自身要维护依赖和缓存；普通字符串拼接、两个低频状态的简单组合，以及每次输入变化都会产生新输出的计算，我们直接计算通常更清楚。
+`showButton` 结果不变时，可以跳过仅由该派生值失效引起的重组；其他参数或状态变化仍可能触发重组。`derivedStateOf` 自身还要重新求值、维护依赖和缓存；普通字符串拼接、两个低频状态的简单组合，以及每次输入变化都会产生新输出的计算，我们直接计算通常更清楚。
 
 Compose Runtime 1.12.0 稳定版已经包含一项潜在内存泄漏修复：未正确 `remember` 的 `derivedStateOf()` 在 forward write（同一轮组合先读取依赖状态，随后又写入该状态）场景中，可能被 Composition 持有到该 Composition 销毁。该问题影响 1.11.4，修复最早记录于 1.12.0-beta01，随后进入 1.12.0 稳定版。处理要点如下：
 
@@ -909,7 +921,7 @@ key 的主要价值包括：
 - 减少无关列表项的重组；
 - 让 `rememberSaveable` 状态在符合条件时恢复。
 
-滚出屏幕的节点照常参与回收，key 管的是身份；列表项内部的对象分配我们要靠分配记录定位，key 对此无能为力。用于 `rememberSaveable` 时，key 类型还要能由 `Bundle` 保存，例如原始类型、枚举或 `Parcelable`。业务稳定 ID 通常适合作为 key；位置只适用于内容和顺序都固定的列表。
+key 维护的是列表项身份，可以减少重排带来的无关重组，但不会缓存列表项内部的每次计算，也不保证零分配。滚出屏幕后的 Composition 是否暂时保留或复用，由 Lazy 容器策略决定；分配热点仍要靠分配记录定位。用于 `rememberSaveable` 时，key 类型还要能由 `Bundle` 保存，例如原始类型、枚举或 `Parcelable`。业务稳定 ID 通常适合作为 key；位置只适用于内容和顺序都固定的列表。
 
 <!-- gracker-diagram: a253-17-lazy-key-identity -->
 ![Lazy 列表稳定 key 维护业务身份](../../assets/diagrams/ch23/a253-17-lazy-key-identity.png)
@@ -1007,7 +1019,7 @@ GC 与长帧出现在相近时间只能说明相关性。重组中的业务计�
 
 #### 发布版配置下的性能测量
 
-Debug（调试）构建、Layout Inspector、method tracing（方法调用跟踪）和 allocation recording 都会改变执行与分配行为。[Compose 稳定性诊断文档](https://developer.android.com/develop/ui/compose/performance/stability/diagnose)要求编译器报告使用发布版构建。页面性能回归我们也应使用接近发布配置的可分析构建：编译优化、R8、Baseline Profile（预编译常用代码路径的配置）和依赖版本都要与发布版一致，同时通过 `profileable` 等方式允许工具采集。
+Debug（调试）构建、Layout Inspector、method tracing（方法调用跟踪）和 allocation recording 都会改变执行与分配行为。[Compose 稳定性诊断文档](https://developer.android.com/develop/ui/compose/performance/stability/diagnose)给出编译器报告的配置方式；报告用于检查生成代码的属性，配置和分析时都要确认对应的构建变体。页面性能回归使用接近发布配置的可分析构建，编译优化、R8、Baseline Profile（预编译常用代码路径的配置）和依赖版本都要与发布版一致。[Composition tracing 文档](https://developer.android.com/develop/ui/compose/tooling/tracing#accurate-timing)要求准确计时时使用 `profileable`、`non-debuggable` 构建；需要 debuggable 的 Java/Kotlin 分配记录和堆转储另做诊断，不能直接拿其帧耗时充当发布版基线。
 
 这段 Gradle 配置用于输出 Compose Compiler 稳定性报告和模块指标。
 
@@ -1031,7 +1043,7 @@ composeCompiler {
 | Perfetto + Compose tracing | 重组、布局、绘制、线程与 GC 的时间关系 | 需要固定场景和接近发布配置的构建 |
 | Allocation recording / heap dump | 哪些类型在分配、哪些对象被谁持有 | 分配记录成本高；heap dump 只反映采集时刻 |
 
-[Composition tracing 文档](https://developer.android.com/develop/ui/compose/tooling/tracing)说明，Macrobenchmark（在应用外驱动完整场景的基准测试）可以产出带 Compose tracing 的系统跟踪。滚动、页面切换和启动应写成可重复的 Macrobenchmark；Memory Profiler 用于定位具体分配或持有关系，回归判断我们还是要靠前面固定场景的重复测量。四类工具提供的是不同侧面，要按同一时间段、设备和操作关联起来。
+[Composition tracing 文档](https://developer.android.com/develop/ui/compose/tooling/tracing)要求设备或模拟器至少为 API 30，工程还需加入与依赖配置匹配的 `androidx.compose.runtime:runtime-tracing`；普通系统跟踪默认不会显示逐个可组合函数。该能力最低要求 Compose UI / Compiler 1.3.0 和 Android Studio Flamingo。编译器注入的跟踪字符串会增加 APK 体积，发布构建若用移除规则剥掉跟踪调用，诊断构建与线上构建的差异也要记录。Macrobenchmark（在应用外驱动完整场景的基准测试）可以产出带 Compose tracing 的系统跟踪，滚动、页面切换和启动应写成可重复的场景。Memory Profiler 用于定位具体分配或持有关系，回归判断仍靠固定场景的重复测量；四类工具按相同设备、操作和目标阶段关联，分开采集时不要假定绝对时间戳可以直接重合。
 
 #### 抖动与泄漏的判断顺序
 
@@ -1139,3 +1151,6 @@ Java Heap、GC 与 Compose 内存问题，我们可以沿三层判断：存活�
 - [Compose Runtime 1.12.0：`DerivedState.kt`](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/DerivedState.kt)
 - [Compose Runtime 1.12.0：`SnapshotIntState.kt`](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/SnapshotIntState.kt)
 - [Compose Runtime 1.12.0：`SnapshotFlow.kt`](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/SnapshotFlow.kt)
+- [Compose Runtime 1.12.0：`Snapshot.kt` 记录复用](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/snapshots/Snapshot.kt)
+- [kotlinx.coroutines：`yield()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/yield.html)
+- [Android Developers：Trigger-based profiling](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)
