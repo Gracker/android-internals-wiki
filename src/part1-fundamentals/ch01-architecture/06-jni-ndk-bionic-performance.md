@@ -97,7 +97,7 @@ consolidated_from:
 
 # JNI（Java Native Interface，Java 原生接口）、NDK（Native Development Kit） 与 Bionic 原生运行时性能
 
-JNI 用于在 Java/Kotlin 与 C/C++ 之间调用代码，NDK 提供 Android 原生开发工具链。我们优化 JNI 时，先减少跨语言调用次数，再减少数据编组——也就是参数在两侧表示之间来回转换的功夫——然后管好线程与引用生命周期；把单次边界切换（transition）再压十几纳秒，排在这两件事之后。
+JNI 用于在 Java/Kotlin 与 C/C++ 之间调用代码，NDK 提供 Android 原生开发工具链。我们优化 JNI 时，先减少跨语言调用次数，再减少数据编组——也就是参数在两侧表示之间来回转换的功夫——然后管好线程与引用生命周期；把单次 JNI 状态切换（transition）再压十几纳秒，排在这两件事之后。
 
 音视频、图像、游戏和设备端 AI 推理经常需要 C/C++，但“原生代码天生比 Java/Kotlin 快”不是可靠结论。一个原本能被 ART 的 JIT 或 AOT 优化好的短循环，一旦被拆成大量小粒度 JNI 调用，再叠加字符串转换、数组复制、引用管理和异常检查，整体可能更慢。
 
@@ -112,22 +112,22 @@ Managed caller
           └─ Managed caller 继续执行
 ```
 
-这里的“托管代码”指由 ART 管理内存和线程状态的 Java/Kotlin 代码，“原生代码”指 C/C++。我们要区分的是 JNI 边界本身的成本与原生函数内部的成本，选错优化位置，后面的功夫就都花偏了。
+这里的“托管代码”指由 ART 管理内存和线程状态的 Java/Kotlin 代码，“原生代码”指 C/C++。我们要区分的是 JNI 切换本身的成本与原生函数内部的成本，选错优化位置，后面的功夫就都花偏了。
 
 <!-- gracker-diagram: ch01-06-jni-cost-boundaries -->
-![普通 JNI 调用的成本与进程边界](../../assets/diagrams/ch01/ch01-06-jni-cost-boundaries.png)
+![同一个应用进程内普通 JNI 调用的成本构成](../../assets/diagrams/ch01/ch01-06-jni-cost-boundaries.png)
 
 图：普通 JNI 调用在同一个进程内完成。线程状态转换、引用与参数处理属于 JNI 成本；原生函数中的计算、锁、I/O 或后续 Binder 调用需要另行归因。FastNative/CriticalNative 使用不同约束与入口。
 
-Native 性能问题通常跨过 Java/Native 调用边界、动态链接器和 libc 实现。JNI 决定参数转换与线程附着成本，Bionic 决定常用系统接口、分配器和同步原语在 Android 上的具体行为。
+Native 性能问题通常同时牵涉 Java/Native 调用、动态链接器和 libc 实现。JNI 决定参数转换与线程附着成本，Bionic 决定常用系统接口、分配器和同步原语在 Android 上的具体行为。
 
-## JNI 边界与 Native 调用成本
+## JNI 调用与 Native 运行成本
 
-一个 Java/Kotlin 调用跨进 C/C++ 世界，成本落在三处：边界切换、数据编组、原生函数内部。我们把这三处拆开看，再决定优化往哪里使劲。
+一个 Java/Kotlin 调用跨进 C/C++ 世界，成本落在三处：JNI 状态切换、数据编组、原生函数内部。我们把这三处拆开看，再决定优化往哪里使劲。
 
 ### 1. JNI 成本来自哪里
 
-#### 1.1 边界切换
+#### 1.1 JNI 状态切换
 
 一次普通 JNI 调用，第一步是通知 ART：线程将从托管代码状态进入原生代码状态。随后，调用按 JNI 的二进制调用约定（ABI）传递 `JNIEnv*`、`jobject` / `jclass` 和业务参数；返回时再恢复运行时状态，处理引用和异常。
 
@@ -135,7 +135,7 @@ Native 性能问题通常跨过 Java/Native 调用边界、动态链接器和 li
 
 等原生函数返回，线程再恢复 `Runnable`，检查运行时挂起请求和待处理的 Java 异常（pending exception）。对象参数还要放入引用表，并在原生侧解析为实际对象；纯基本类型（primitive）参数没有这层对象引用处理。
 
-所以一次 JNI 调用没有固定的执行路径，方法属性、参数类型、编译状态和运行时挂起请求都会让它走上不同分支。
+所以我们看一次 JNI 调用，没有一条固定的执行路径：方法属性、参数类型、编译状态和运行时挂起请求都会让它走上不同分支。
 
 `@FastNative` 与 `@CriticalNative` 让线程保持 `Runnable` 状态，省去普通 JNI 状态切换，代价是线程响应垃圾回收暂停请求（GC suspend）的时机会被推迟。`@CriticalNative` 进一步去掉 `JNIEnv*`、`jclass` 和对象参数能力。两种注解都只适合执行时间短、最坏耗时有明确上限的原生方法，应避开显著 I/O 和可能长时间持有的锁；调用受控的辅助函数本身仍然可以。长计算即使平均耗时更短，也可能延长 GC 在 P95/P99 等尾部样本中的暂停时间。
 
@@ -149,19 +149,19 @@ Native 性能问题通常跨过 Java/Native 调用边界、动态链接器和 li
 
 这些数字只说明当时那台设备上的相对量级。芯片、ART 版本、调用方处于解释执行、JIT 还是 AOT、编译选项和方法签名都会改变结果，到了 Android 17 设备上，115ns 只能当量级参考。
 
-调用次数会累积边界切换开销。按这组旧参考值计算，1000 次普通 JNI 调用约为 115μs，真实路径还要加上参数处理和原生工作。相比争论 35ns 与 25ns 的差异，先把一帧内 1000 次调用合并成 1 次通常更有价值。
+调用次数会累积 JNI 状态切换的开销。按这组旧参考值计算，1000 次普通 JNI 调用约为 115μs，真实路径还要加上参数处理和原生工作。相比争论 35ns 与 25ns 的差异，先把一帧内 1000 次调用合并成 1 次通常更有价值。
 
 #### 1.2 数据编组与复制
 
-跨过边界之后，参数怎么搬运是另一层成本：基本类型标量的传递最直接；`String`、数组和普通 Java 对象都需要运行时参与。
+状态切换完成之后，参数怎么搬运是另一层成本：基本类型标量的传递最直接；`String`、数组和普通 Java 对象都需要运行时参与。
 
 - `String` 可能发生 UTF-16 / Modified UTF-8 转换和复制。
 - 基本类型数组可能直接暴露指针，也可能复制到原生缓冲区。
 - 对象字段和方法需要 `jfieldID` / `jmethodID`。
-- 原生代码回调 Java 又产生一次反向边界切换。
+- 原生代码回调 Java 又产生一次反向的 JNI 状态切换。
 - `DirectByteBuffer` 可让原生代码直接访问地址，但必须明确内存所有权与生命周期。
 
-我们看到的很多“JNI 慢”，其实来自数据表示在两侧来回转换。
+我们看到很多“JNI 慢”，问题出在数据表示在两侧来回转换。
 
 #### 1.3 原生函数内部
 
@@ -174,7 +174,7 @@ JNI 只负责跨语言调用；进入原生函数后，我们面对的还是普�
 private static native void native_set(String key, String def);
 ```
 
-这个方法会执行 IPC，并且可能阻塞，所以没有使用 `@FastNative`：边界切换再快，调用方实际经历的阻塞时间也省不掉。
+这个方法会执行 IPC，并且可能阻塞，所以没有使用 `@FastNative`：JNI 状态切换再快，调用方实际经历的阻塞时间也省不掉。
 
 ### 2. 第一原则：减少小粒度 JNI 调用
 
@@ -197,7 +197,7 @@ private static native void native_set(String key, String def);
 
 #### 2.2 跨语言异步回调
 
-如果 Java 线程池与原生线程池为每个任务相互回调，线程附着、引用和生命周期管理就会分散到大量工作线程。更容易维护的设计是让其中一侧统一管理异步状态，JNI 只在边界传递批量输入和少量完成事件。
+如果 Java 线程池与原生线程池为每个任务相互回调，线程附着、引用和生命周期管理就会分散到大量工作线程。我们做设计时，更容易维护的做法是让其中一侧统一管理异步状态，JNI 只在两侧之间传递批量输入和少量完成事件。
 
 UI 更新通常留在托管代码侧：后台 Java/Kotlin 线程执行一次阻塞式原生调用，结束后回到主线程发布结果，比原生工作线程高频回调 UI 层更简单。
 
@@ -243,7 +243,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
 }
 ```
 
-示例会删除临时本地引用，并在任何查找失败时返回 `JNI_ERR`。如果类可能随自定义类加载器（`ClassLoader`）卸载并重新加载，更稳妥的方案是从该 Java 类的静态初始化器调用 `nativeInit()`，在类每次初始化时重建缓存。无论采用哪种方式，全局引用不再使用时都要调用 `DeleteGlobalRef()`。
+示例会删除临时本地引用，并在任何查找失败时返回 `JNI_ERR`。如果我们的类可能随自定义类加载器（`ClassLoader`）卸载并重新加载，更稳妥的方案是从该 Java 类的静态初始化器调用 `nativeInit()`，在类每次初始化时重建缓存。无论采用哪种方式，全局引用不再使用时都要调用 `DeleteGlobalRef()`。
 
 ### 3. ClassLoader：原生线程的 `FindClass()` 为什么常失败
 
@@ -326,7 +326,7 @@ static jint NativeWriteInt(jlong ptr, jint value) {
 }
 ```
 
-两段代码的参数按位置直接对应：签名只剩业务参数，`JNIEnv*` 和 `jclass` 都被拿掉，实现里也就没有入口去调用 JNI API。CriticalNative 同样会阻止 GC 为关键工作挂起当前线程，所以只适合短、可预测且不阻塞的代码。
+我们对照两段代码，参数按位置直接对应：签名只剩业务参数，`JNIEnv*` 和 `jclass` 都被拿掉，实现里也就没有入口去调用 JNI API。CriticalNative 同样会阻止 GC 为关键工作挂起当前线程，所以只适合短、可预测且不阻塞的代码。
 
 #### 4.3 注解之外还有兼容性要求
 
@@ -335,7 +335,7 @@ static jint NativeWriteInt(jlong ptr, jint value) {
 - Android 8 起用于系统内部。
 - Android 14 / API 34 起成为通过兼容性测试套件（CTS）验证的公共 API；
 - 追求最大兼容性的应用，在 Android 13 及以下版本应避开这些注解方法，把调用限定在 Android 14 及以上；
-- Android 8～10 没有内建动态原生方法查找，Android 11 还有已知问题；Android 8～11 必须显式调用 `RegisterNatives()`；
+- Android 8～10 没有内建动态原生方法查找，Android 11 还有已知问题。Android 8～11 必须显式调用 `RegisterNatives()`；
 - Android 7 及以下忽略注解；CriticalNative 因 ABI 不匹配可能错误编组参数并崩溃。
 
 即使只支持 Android 14 及以上版本，官方仍建议性能关键方法使用 `RegisterNatives()`：这样，签名错误会在库加载时暴露，只需导出 `JNI_OnLoad()`，也不必等到首次调用时再由 `dlsym()` 按符号名称查找。
@@ -358,7 +358,7 @@ static jint NativeWriteInt(jlong ptr, jint value) {
 
 #### 5.2 原生线程的本地引用生命周期
 
-我们在长生命周期的原生线程上要特别当心：普通原生方法返回 Java 时，本次调用创建的本地引用会失效并被清理；而通过 `AttachCurrentThread()` 附着的纯原生线程可能长期停留在原生世界，它创建的本地引用要到线程分离时才会自动释放。
+我们在长生命周期的原生线程上要特别当心：普通原生方法返回 Java 时，本次调用创建的本地引用会失效并被清理。而通过 `AttachCurrentThread()` 附着的纯原生线程可能长期停留在原生世界，它创建的本地引用要到线程分离时才会自动释放。
 
 循环里创建 `jstring`、对象或数组元素时要：
 
@@ -442,7 +442,7 @@ CheckJNI 的额外检查会改变性能，开启它时采集的轨迹代表的�
 
 ### 7. 字符串：UTF-16 与 Modified UTF-8
 
-处理跨边界的字符串时，我们要先分清两套编码：Java `String` 按 UTF-16 编码单元表示文本；JNI 中名称带 `UTF` 的 API 使用修改版 UTF-8（Modified UTF-8，MUTF-8），与网络、文件和大多数现代 C++ 库使用的标准 UTF-8 不完全相同。
+处理要跨语言传递的字符串时，我们要先分清两套编码：Java `String` 按 UTF-16 编码单元表示文本；JNI 中名称带 `UTF` 的 API 使用修改版 UTF-8（Modified UTF-8，MUTF-8），与网络、文件和大多数现代 C++ 库使用的标准 UTF-8 不完全相同。
 
 - `GetStringChars()` / `GetStringRegion()` 面向 UTF-16。
 - `GetStringUTFChars()` / `NewStringUTF()` 面向 Modified UTF-8。
@@ -472,8 +472,8 @@ JNI 规范允许 `Get<PrimitiveType>ArrayElements()`：
 
 释放模式（release mode）的语义如下：
 
-- `0`：如果取得的是副本，就把修改复制回 Java；随后释放副本或解除数组位置固定（pin）；
-- `JNI_ABORT`：如果取得的是副本，就丢弃其中的修改；随后释放副本或解除固定。若虚拟机直接返回数组地址，写入已经落在数组本身，谈不上“撤销”；
+- `0`：如果取得的是副本，就把修改复制回 Java，随后释放副本或解除数组位置固定（pin）；
+- `JNI_ABORT`：如果取得的是副本，就丢弃其中的修改，随后释放副本或解除固定。若虚拟机直接返回数组地址，写入已经落在数组本身，谈不上“撤销”；
 - `JNI_COMMIT`：如果取得的是副本，就把修改复制回 Java，但不释放该副本；后续还要再次调用对应的 Release API 完成清理。
 
 只读输入在语义允许时使用 `JNI_ABORT`，可以避免虚拟机返回副本时执行无意义的回写（copy-back）。要“回滚写入”时别指望它，这个选项没有那层语义。
@@ -486,7 +486,7 @@ JNI 规范允许 `Get<PrimitiveType>ArrayElements()`：
 
 直接缓冲区允许原生代码用 `GetDirectBufferAddress()` 取得地址，但两种创建方式的内存来源与所有权不同：
 
-- 在 Android 17 的 libcore 实现中，`ByteBuffer.allocateDirect()` 通过 `DirectByteBuffer.MemoryRef` 创建 ART 管理的不可移动 `byte[]`，再取得稳定地址；这块存储由 GC 管理，不能一概计作 `malloc` 分配的 Native Heap。
+- 在 Android 17 的 libcore 实现中，`ByteBuffer.allocateDirect()` 通过 `DirectByteBuffer.MemoryRef` 创建 ART 管理的不可移动 `byte[]`，再取得稳定地址；这块存储由 GC 管理，统计时别把它一概算进 `malloc` 分配的 Native Heap。
 - `NewDirectByteBuffer(address, capacity)` 包装调用方提供的地址，不分配或接管底层存储。若地址来自 `malloc` 或内存映射，释放责任仍由原生代码承担。
 
 前一条只是 `android-17.0.0_r1` 的实现细节，换一个 JVM 就要重新确认；“direct”也不保证存储一定在托管堆之外。
@@ -576,7 +576,7 @@ simpleperf report-sample \
 - 先关掉 CheckJNI、调试日志和 sanitizer 再测发布版本性能；sanitizer 是用于发现内存、线程等错误的运行时检查器。
 - 同时保留开启检查的正确性测试。
 
-JNI 边界切换快，说明不了托管调用方的编译状态。Baseline Profile 是随应用提供的一份高频方法清单，帮助 ART 提前编译这些方法。如果启动阶段频繁执行、显著影响总耗时的路径仍处于解释执行或 JIT 预热阶段，调用方耗时可能掩盖 JNI 差异。把稳定的高频调用方纳入 Baseline Profile，可以让比较聚焦于 JNI 与原生工作，减少首次编译的干扰。
+JNI 状态切换快，说明不了托管调用方的编译状态。Baseline Profile 是随应用提供的一份高频方法清单，帮助 ART 提前编译这些方法。如果启动阶段频繁执行、显著影响总耗时的路径仍处于解释执行或 JIT 预热阶段，调用方耗时可能掩盖 JNI 差异。把稳定的高频调用方纳入 Baseline Profile，可以让比较聚焦于 JNI 与原生工作，减少首次编译的干扰。
 
 Baseline Profile 不会自动合并 JNI 调用，也不会把不符合条件的方法变成 CriticalNative；它解决的是托管代码调用方的编译状态。
 
@@ -606,7 +606,7 @@ Android 15 起支持使用 16KB 内存页的设备，内存页是操作系统管
 - 去掉硬编码的 `PAGE_SIZE` / `4096`，运行时使用 `getpagesize()` 或 `sysconf(_SC_PAGESIZE)`。
 - 复查 `mmap()`、文件偏移量、共享内存和自定义内存分配器中的对齐假设。
 
-NDK r27 及更低版本可以按文档配置链接器参数，但升级工具链通常能减少兼容风险。只重新编译自研库、却遗漏 SDK 附带的 `.so`，最终 APK 仍然不兼容。
+NDK r27 及更低版本可以按文档配置链接器参数，但升级工具链通常能减少兼容风险。我们只重新编译自研库、却遗漏 SDK 附带的 `.so`，最终 APK 仍然不兼容。
 
 #### 10.2 验证最终产物
 
@@ -629,13 +629,13 @@ llvm-objdump -p libexample.so | grep LOAD
 llvm-readelf -Wl libexample.so
 ```
 
-设备页大小应返回 `16384`；`llvm-objdump` 显示的 ELF `LOAD` 对齐值至少要达到 `2**14`；`bundletool` 应显示 `PAGE_ALIGNMENT_16K`。`zipalign` 则检查 APK 内每个未压缩 `.so` 的文件位置是否满足 16KB 对齐。
+设备页大小应返回 `16384`，`llvm-objdump` 显示的 ELF `LOAD` 对齐值至少要达到 `2**14`，`bundletool` 应显示 `PAGE_ALIGNMENT_16K`。`zipalign` 则检查 APK 内每个未压缩 `.so` 的文件位置是否满足 16KB 对齐。
 
-接着对照 `llvm-readelf` 的 `LOAD` 与 `GNU_RELRO` 行：若 RELRO 后面仍有同一 `LOAD` 段中的可写数据，应满足 `(VirtAddr + MemSiz) % 0x4000 == 0`。若没有 `GNU_RELRO`，或 RELRO 已覆盖所在 `LOAD` 段的全部尾部、同页没有后续可写数据，则不因这项取模检查不为零而判定失败。检查发现保护范围会覆盖可写数据时，应按官方指南重新链接；单看 `LOAD` 的对齐值不足以排除这类运行时崩溃。
+接着我们对照 `llvm-readelf` 的 `LOAD` 与 `GNU_RELRO` 行：若 RELRO 后面仍有同一 `LOAD` 段中的可写数据，应满足 `(VirtAddr + MemSiz) % 0x4000 == 0`。若没有 `GNU_RELRO`，或 RELRO 已覆盖所在 `LOAD` 段的全部尾部、同页没有后续可写数据，则不因这项取模检查不为零而判定失败。检查发现保护范围会覆盖可写数据时，应按官方指南重新链接；单看 `LOAD` 的对齐值不足以排除这类运行时崩溃。
 
 #### 10.3 Android 17 的立即报错验证
 
-16KB 兼容模式（backcompat mode）可能让某些只按 4KB 对齐的应用暂时运行，能启动说明不了里面的原生库已经完成兼容。测试设备上可以关闭兼容模式，让不兼容的二进制文件在加载时立即终止进程：
+16KB 兼容模式（backcompat mode）可能让某些只按 4KB 对齐的应用暂时运行，能启动说明不了里面的原生库已经完成兼容。我们在测试设备上可以关闭兼容模式，让不兼容的二进制文件在加载时立即终止进程：
 
 ```bash
 adb shell setprop bionic.linker.16kb.app_compat.enabled fatal
@@ -657,7 +657,7 @@ Google Play 当前要求目标版本为 Android 15 / API 35 或更高的应用�
 | 相机热启动 / 冷启动 | 分别加快 4.48% / 6.60% |
 | 系统启动 | 改善 8%，约 950ms |
 
-16KB 页会平均增加一些内存使用。上述数字来自平台初步测试，对单个应用只作量级参考；JNI/NDK 项目应先保证原生库能够可靠加载并正确运行，再用自己的设备验证性能变化。
+16KB 页会平均增加一些内存使用。上述数字来自平台初步测试，对单个应用只作量级参考；我们做 JNI/NDK 项目时，应先保证原生库能够可靠加载并正确运行，再用自己的设备验证性能变化。
 
 ### 11. JNI 与 IPC 的分工
 
@@ -666,7 +666,7 @@ Google Play 当前要求目标版本为 Android 15 / API 35 或更高的应用�
 为了少一次 Binder 就把本应隔离的组件塞进同一进程，再用 JNI 传裸指针，通常会失去：
 
 - 故障隔离。
-- 权限边界。
+- 按进程划分的权限范围。
 - 进程死亡通知。
 - 明确且可检查的数据序列化协议。
 - 系统调度与可观测性。
@@ -694,7 +694,7 @@ Bionic 是 Android 的 C 库、数学库和动态链接器；NDK 使用的 C++ �
 | `/system/bin/linker`、`/system/bin/linker64` | 装载 ELF、解析依赖、重定位、管理限制共享库可见范围的 linker namespace | Android 的名称不是 `ld-android.so` |
 | `libstdc++.so` | 少量 C++ ABI（已编译二进制之间的调用约定）支持与兼容符号 | 它不是完整的 STL 实现 |
 
-Bionic 源码也没有单一的“BSD 实现”来源。`libc/upstream-freebsd/`、`upstream-netbsd/`、`upstream-openbsd/` 保存可直接复用的上游代码；`libc/bionic/` 包含 Android 自己维护的实现；系统调用桩由描述文件生成；部分 arm/arm64 字符串、内存和数学例程来自 `external/arm-optimized-routines/` 或 `external/llvm-libc/`。“Bionic 比 glibc 小，所以一定更快”这句话在性能上站不住，结论要在目标 Android 设备和目标 API 上测出来。
+Bionic 源码也没有单一的“BSD 实现”来源。`libc/upstream-freebsd/`、`upstream-netbsd/`、`upstream-openbsd/` 保存可直接复用的上游代码，`libc/bionic/` 包含 Android 自己维护的实现。系统调用桩由描述文件生成；部分 arm/arm64 字符串、内存和数学例程来自 `external/arm-optimized-routines/` 或 `external/llvm-libc/`。“Bionic 比 glibc 小，所以一定更快”这句话在性能上站不住，结论要在目标 Android 设备和目标 API 上测出来。
 
 调用路径如下：
 
@@ -722,7 +722,7 @@ NDK / Framework JNI / native system service
 <!-- gracker-diagram: ch01-06-bionic-dispatch -->
 ![Bionic API、用户态路径与实际分配器](../../assets/diagrams/ch01/ch01-06-bionic-dispatch.png)
 
-图：Bionic 包含用户态实现和系统调用封装；malloc 经当前 dispatch 进入分配器。常规产品使用 Scudo，低内存构建配置可选择 jemalloc；诊断工具还可能安装拦截层。
+图：Bionic 包含用户态实现和系统调用封装；malloc 经当前 dispatch 进入分配器。常规产品使用 Scudo，低内存构建配置可选择 jemalloc。诊断工具还可能安装拦截层。
 
 ### 2. malloc：Bionic 负责入口和分派，Scudo 负责分配
 
@@ -772,7 +772,7 @@ malloc()
 | Android 5.0 至 10 前后 | jemalloc | 用多个 arena（相对独立的分配区域）和 size class 改善并发扩展 | 具体参数由 Android 分支配置决定 |
 | Android 11 至 17 | Scudo | 强化 chunk（一次分配对应的内存块）元数据、状态与分配行为检查 | 低内存产品仍可能使用 jemalloc |
 
-这条时间线解释设计变化，基准测试仍然要自己做。分配器开销受对象尺寸分布、线程数、存活期、RSS（进程当前驻留在物理内存中的页面总量）压力、MTE 模式和采样工具影响，固定写成“增加 2%～5%”再套用到别的设备或工作负载上都会失真。
+这条时间线解释设计变化，基准测试我们仍然要自己做。分配器开销受对象尺寸分布、线程数、存活期、RSS（进程当前驻留在物理内存中的页面总量）压力、MTE 模式和采样工具影响，固定写成“增加 2%～5%”再套用到别的设备或工作负载上都会失真。
 
 Scudo 是面向堆漏洞的强化分配器。它能检测部分内存块头部损坏、重复释放（double free）、无效状态、未对齐指针和分配/释放类型不匹配。对没有触发这些检查的越界访问或释放后使用（use-after-free），Scudo 不一定能在第一次非法访问处报告。官方因此把它定义为安全缓解措施（mitigation）；ASan/HWASan 那类错误检测器的覆盖范围更完整。出现 `Scudo ERROR:` 时，应把短错误摘要作为排查入口，再结合崩溃转储（tombstone）、HWASan、MTE 或可复现测试定位第一次非法访问。
 
@@ -786,7 +786,7 @@ Android 的 `mallopt` 提供若干分配器控制项：
 - `M_DECAY_TIME` 控制未使用页立即、周期或停止回收；
 - `M_MEMTAG_TUNING` 只在 Scudo 且进程启用 MTE 时有意义。
 
-这些接口会改变 CPU 时间、锁持有时间、RSS 和后续缺页之间的平衡。purge 要避开每帧路径；观察时除了调用结束后的 RSS，还要同时记录 purge 时延、回收量、下一阶段 minor fault（无需从磁盘读取即可处理的次缺页）和用户可见延迟。
+这些接口会改变 CPU 时间、锁持有时间、RSS 和后续缺页之间的平衡。purge 要避开每帧路径；我们观察时除了调用结束后的 RSS，还要同时记录 purge 时延、回收量、下一阶段 minor fault（无需从磁盘读取即可处理的次缺页）和用户可见延迟。
 
 ### 3. pthread_create 的线程成本
 
@@ -1073,7 +1073,7 @@ Bionic 的性能角色可以归纳为四层：
 
 定位问题时，我们沿实际调用链逐层确认：当前使用哪个分配器、dispatch 是否被工具替换、锁是否发生竞争、线程包含哪些实际映射、页大小和 ELF 对齐是否匹配、arm64 resolver 选择了哪个实现。基于这些事实得出的结论才能在 Android 17 设备上复现，也解释得了版本升级后的行为变化。
 
-Native Heap 与 Scudo 的进一步分析见 **23.3 Native 内存管理与优化**；16 KB 页的系统影响与兼容验收见 **4.5 16 KB Page Size 与 Android 性能**；MTE 检测见 **20.11 MTE 与 GWP-ASan Native 内存安全检测**；运行时下载或释放 `.so` 的发布协议见 **20.13 Native 动态库安全发布、装载与回滚**。
+Native Heap 与 Scudo 的进一步分析见 **23.3 Native 内存管理与优化**，16 KB 页的系统影响与兼容验收见 **4.5 16 KB Page Size 与 Android 性能**，MTE 检测见 **20.11 MTE 与 GWP-ASan Native 内存安全检测**；运行时下载或释放 `.so` 的发布协议见 **20.13 Native 动态库安全发布、装载与回滚**。
 
 
 ## 版本与实现差异
@@ -1120,11 +1120,11 @@ Native Heap 与 Scudo 的进一步分析见 **23.3 Native 内存管理与优化*
 
 ## 结论
 
-这篇文章覆盖两个连续层次：JNI 决定托管代码怎样跨入 Native，Bionic 决定进入 Native 后常用分配、线程、同步、TLS、MTE、页大小和 libc 接口怎样实现。我们优化时先判断成本位于边界转换还是原生运行时，避免把 Native 内部的锁、分配或装载问题误归为 JNI 开销。
+这篇文章覆盖两个连续层次：JNI 决定托管代码怎样跨入 Native，Bionic 决定进入 Native 后常用分配、线程、同步、TLS、MTE、页大小和 libc 接口怎样实现。我们优化时先判断成本位于 JNI 切换还是原生运行时，避免把 Native 内部的锁、分配或装载问题误归为 JNI 开销。
 
 JNI 优化按这个顺序做：
 
-1. 先减少跨边界次数和数据转换量，把零碎调用合并成批量接口。
+1. 先减少 JNI 调用次数和数据转换量，把零碎调用合并成批量接口。
 2. 缓存类以及方法、字段 ID，明确局部引用和全局引用的生命周期。
 3. 让线程附着与分离跟随线程生命周期，并正确处理 `ClassLoader` 和待处理异常。
 4. 用 CheckJNI 消除接口误用，再在接近发布配置的构建中，用 ATrace、Simpleperf 和微基准测量性能。
