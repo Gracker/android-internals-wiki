@@ -19681,6 +19681,131 @@
       "summary": "23.1 三组同术语不同解释的双注（heap dump ×2、allocation recording ×2、missed frame ×2）构成 style_lint regloss 下限 3，需人工合并或统一解释；机器改写无法降低",
       "type": "article-quality-marker",
       "updated_at": "2026-12-14T13:40:59.861884+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "close_note": "sizeOf 改为 value.size.coerceAtLeast(1)，并区分计量预算、实例 shallow size 与支配对象 retained size。抽取正文前后 Kotlin 示例，在 Android 17 r1 LruCache 的宿主兼容版上执行 JVM 回归：原例 100 次空数组写入后仍有 100 条且后台 trim 不清空；修复后条目限于预算，UI_HIDDEN、零预算 BACKGROUND、再增长、混合权重与非法预算断言全部通过。未做 Android 设备/GC/帧耗时测量。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-140507-884df5f9",
+      "created_at": "2026-12-14T14:13:22.364537+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-140507-884df5f9",
+      "details": "sizeOf 返回 value.size；ByteArray(0) 的权重为 0，LruCache 在 size<=maxSize 时退出淘汰。重复不同键可积累零权重条目，BACKGROUND 预算 0 也不会移除它们。相邻说明还把缓存对象图的总占用误称为缓存实例的 shallow size。",
+      "id": "finding-c7e71059a525",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/util/LruCache.java",
+        "https://developer.android.com/studio/profile/capture-heap-dump"
+      ],
+      "status": "fixed",
+      "summary": "BytePayloadCache 的空字节数组计重为零，条目不受预算限制且 trimToSize(0) 不清空",
+      "type": "zero-weight-cache-entries",
+      "updated_at": "2026-12-14T14:22:31.161506+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "close_note": "按 heap.cc 5101–5158 区分条件化的目标堆缩小任务与条件外的 post-fork GC 触发任务；保留 GC 序号检查和 UID 确定性偏移边界。分配请求说明按 heap-inl.h 193–264 改成允许线程挂起后的入队，不再暗示 Java/Kotlin 构造函数已完成。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-140507-884df5f9",
+      "created_at": "2026-12-14T14:13:22.430697+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-140507-884df5f9",
+      "details": "Android 17 r1 heap.cc 5138–5152 的条件只控制 ReduceTargetFootprintTask；5153–5158 的 TriggerPostForkCCGcTask 入队在条件外。并发请求段应区分对象头初始化和 Java 构造函数完成，入队发生在允许线程挂起之后。",
+      "id": "finding-d1c7ab07d74e",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/gc/heap.cc",
+        "https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/gc/heap-inl.h"
+      ],
+      "status": "fixed",
+      "summary": "post-fork 后台 GC 入队被误写成受 initial_heap_size_ 条件控制",
+      "type": "art-postfork-enqueue-condition",
+      "updated_at": "2026-12-14T14:22:31.229314+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "close_note": "对照固定 1.12.0 DerivedState.kt 243–260、347–364 与 Snapshot.kt 2347–2386，补明默认 policy=null、显式等价策略分支和 usedLocked/create 记录复用分支。派生状态小节同时区分重组跳过、重新计算和分配；按钮例改为显式事件回调，不留空实现。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-140507-884df5f9",
+      "created_at": "2026-12-14T14:13:22.495766+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-140507-884df5f9",
+      "details": "DerivedState.kt 246–259 仅在显式 policy 判等 true 时直接复用 readable；默认重载 347–348 传 null，重新计算结果相等也进入 newWritableRecord。是否创建新记录还由 Snapshot.kt 的可复用记录决定；结果相等不能等同为无分配。",
+      "id": "finding-5250b7a56137",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/DerivedState.kt",
+        "https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/snapshots/Snapshot.kt"
+      ],
+      "status": "fixed",
+      "summary": "derivedStateOf 记录更新说明遗漏默认 policy 为 null 的分支",
+      "type": "derived-state-record-policy",
+      "updated_at": "2026-12-14T14:22:31.300603+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "close_note": "删除无出处的具体日志数值，以 heap.cc 1559–1565 的字段顺序给出明确标注的格式示意；保留源码阈值分支的 <1% 失败文本，并按 heap.h 634–635 解释 until OOM 余量。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-140507-884df5f9",
+      "created_at": "2026-12-14T14:13:22.559958+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-140507-884df5f9",
+      "details": "48 byte、3610680、3526KB、536870912 的日志块没有设备、采集或官方示例出处。可按 android17 r1 ThrowOutOfMemoryError 的拼接格式改为明确标注的字段示意，保留已核对的 <1% 失败语义。",
+      "id": "finding-091a4b0809e4",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/gc/heap.cc"
+      ],
+      "status": "fixed",
+      "summary": "OOME 日志示例的具体数值没有可追溯现场来源",
+      "type": "untraceable-oom-log-example",
+      "updated_at": "2026-12-14T14:22:31.373483+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "close_note": "依据官方 1.12.0-alpha01 发布说明补 compileSdk 37 / 最低 AGP 9.2.0；依据 tracing 文档补 API30+、runtime-tracing、工具最低版本、跟踪字符串体积/剥离风险和 profileable non-debuggable 计时要求。稳定性报告配置归因已修正，并与要求 debuggable 的分配记录/堆转储分开。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-140507-884df5f9",
+      "created_at": "2026-12-14T14:13:22.625006+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-140507-884df5f9",
+      "details": "1.12.0-alpha01 发布说明注明 compileSdk 37 与最低 AGP 9.2.0；tracing 文档要求 API30+、runtime-tracing 依赖及 profileable/non-debuggable 计时构建。当前工具章节未给出 API 与依赖要求，且把发布构建报告要求归给已不再包含该句的稳定性文档。",
+      "id": "finding-5979da171853",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.12.0-alpha01",
+        "https://developer.android.com/develop/ui/compose/tooling/tracing",
+        "https://developer.android.com/develop/ui/compose/performance/stability/diagnose"
+      ],
+      "status": "fixed",
+      "summary": "Compose 1.12 构建与 composition tracing 的接入边界不完整",
+      "type": "compose-tooling-version-boundaries",
+      "updated_at": "2026-12-14T14:22:31.443468+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
+      "close_note": "按 yield 官方文档保留可能不挂起、非同步工具的限制；正文改为只限制单次回调处理范围，峰值改善取决于中间态是否继续持有及实际调度，不保证跨帧或等待 GC。无新增内存/性能测量结论。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261214-140507-884df5f9",
+      "created_at": "2026-12-14T14:13:22.694017+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261214-140507-884df5f9",
+      "details": "yield 官方文档明确单协程或无调度器时可能不挂起，也不是等待事件或同步工具。示例只限制单次回调范围；峰值变化还取决于中间态是否释放与调度安排，不能保证跨帧或促成 GC。",
+      "id": "finding-f908b0fb851b",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/yield.html"
+      ],
+      "status": "fixed",
+      "summary": "processInChunks 把分块与 yield 写成了必然分散分配峰值",
+      "type": "chunk-yield-peak-guarantee",
+      "updated_at": "2026-12-14T14:22:31.510606+08:00"
     }
   ],
   "schema_version": 1
