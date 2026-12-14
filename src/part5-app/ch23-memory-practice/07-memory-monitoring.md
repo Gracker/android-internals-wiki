@@ -131,7 +131,7 @@ consolidated_from:
 <!-- gracker-diagram: a259-01-memory-metric-scopes -->
 ![同一次采样的指标覆盖范围](../../assets/diagrams/ch23/a259-01-memory-metric-scopes.png)
 
-图：先固定口径、单位、来源和进程，再看趋势；定位具体对象或分配者还需要引用链或调用栈。
+图：先固定统计定义、单位、来源和进程，再看趋势；定位具体对象或分配者还需要引用链或调用栈。
 
 单位同样要先定下来。`Debug.MemoryInfo` 的 PSS 字段以 kB 表示，`Runtime` 和 `Debug.getNativeHeapAllocatedSize()` 返回字节，入库时单位要跟着数值一起保留。`Debug.getMemoryInfo()` 直接读取当前进程，源码注释说明它可能取不到 graphics（图形）等受保护分配；用这个入口时，来源和统计缺口都要一起记下来。
 
@@ -239,7 +239,7 @@ fun collectProcessMemorySample(context: Context): ProcessMemorySample {
 
 ### 采样频率与采集成本
 
-指标按采集成本分三类：
+我们按采集成本把指标分三类：
 
 - 本进程计数：Java Heap 和 native allocator 读取较直接，可以在应用启动完成、页面退出或任务结束时采集。
 - 映射统计：PSS 需要读取进程映射并可能经过系统服务，适合低频、场景结束或异常触发。
@@ -339,7 +339,7 @@ fun classifyHeapPressure(
 | `profile_result` | 系统返回成功或错误 | 结果类型、错误码、文件大小、策略版本 |
 | `previous_memory_exit` | 重启后发现 LMK 或 Memory Limiter | 退出原因、描述标记、上次采样 PSS/RSS |
 
-字段里有两个要先说明。`used/max` 表示 Java Heap 已用字节数除以上限；分组键由版本、设备、进程和场景这些字段组合而成，用来区分不同的样本组。
+有两个字段我们要先说明。`used/max` 表示 Java Heap 已用字节数除以上限；分组键由版本、设备、进程和场景这些字段组合而成，用来区分不同的样本组。
 
 退出事件里的 LMK 和 Memory Limiter 要分开记：LMK 是 Low Memory Killer（低内存终止），Android 的 `lmkd` 守护进程会在全设备内存压力下选择低优先级进程终止；Memory Limiter 则是 Android 17 在部分设备上启用的按进程施加的应用内存限制。事件名决定后续处理流程：趋势回归进入版本比较，压力事件进入资源降级，退出事件进入重启后取证，`profile_requested` 和 `profile_result` 进入敏感文件治理。
 
@@ -429,18 +429,20 @@ Memory Advice API beta 已被[官方内存管理概述](https://developer.androi
 
 回调的线程纪律要提前定好：库内的监视器（watcher）会在自己创建的线程上按注册间隔检查状态，只有状态不为 `OK` 时才调用 callback（回调）。回调只负责把压力请求交给线程安全的策略入口，纹理、网格（mesh）数据、音频、场景资源和 GPU 缓冲区仍要回到引擎规定的线程分批释放。注销与正在执行的回调可能交错，`user_data` 指向的调用方数据必须存活到所有回调结束。
 
-迁移时可以保持四层结构：信号层汇总资源数量、PSS/RSS、生命周期与历史退出；策略层按设备和场景输出低、中、高等资源规格；执行层在指定线程降低规格或释放可重建资源；验证层比较峰值、回落、帧时间与 LMK/Memory Limiter。这样旧库移除后，资源模块仍可沿用同一套策略接口。
+迁移时可以保持四层结构：信号层汇总资源数量、PSS/RSS、生命周期与历史退出；策略层按设备和场景输出低、中、高等资源规格。执行层在指定线程降低规格或释放可重建资源；验证层比较峰值、回落、帧时间与 LMK/Memory Limiter。这样旧库移除后，资源模块仍可沿用同一套策略接口。
 
 <!-- gracker-diagram: a259-06-memory-advice-migration -->
-![Memory Advice 迁移保留策略边界](../../assets/diagrams/ch23/a259-06-memory-advice-migration.png)
+![Memory Advice 迁移保留策略分层](../../assets/diagrams/ch23/a259-06-memory-advice-migration.png)
 
 图：旧库只是一项信号来源；移除后，策略、资源所有权和动作后验证仍可沿用。
 
 ## 线上诊断产物采集
 
-指标和退出记录能把问题指到方向；要确认根因，我们还需要诊断产物；选哪一种，取决于要回答的问题。
+指标和退出记录能把问题指到方向；要确认根因，我们还需要诊断产物。选哪一种，取决于要回答的问题。
 
 ### 按问题选择诊断产物
+
+下表列出几种诊断产物的适用问题和主要限制。
 
 | 产物 | 适用问题 | 主要限制 |
 | --- | --- | --- |
@@ -468,9 +470,9 @@ Memory Advice API beta 已被[官方内存管理概述](https://developer.androi
 触发器把“什么时候采”交给系统：特定事件发生时，由系统决定是否采集诊断产物。Android 17（API 37）增加了 `TRIGGER_TYPE_OOM` 和 `TRIGGER_TYPE_ANOMALY` 两个内存相关触发器：
 
 - OOM 触发器在应用出现 `OutOfMemoryError` 时提供 Java heap dump。若应用安装了自定义 `UncaughtExceptionHandler`（未捕获异常处理器），应保存安装前的系统默认处理器，并在自定义处理结束后转交给它；未调用默认处理器时，该触发器不会工作。
-- Anomaly（异常） 触发器在系统识别异常资源行为时触发，产物类型取决于异常。Android 17 应用内存限制命中时，系统可以在执行限制前提供 Java heap dump；其他异常可通过 `ProfilingResult.getTag()` 进一步识别，部分异常可能没有文件产物。
+- Anomaly（异常）触发器在系统识别异常资源行为时触发，产物类型取决于异常。Android 17 应用内存限制命中时，系统可以在执行限制前提供 Java heap dump；其他异常可通过 `ProfilingResult.getTag()` 进一步识别，部分异常可能没有文件产物。
 
-下面的注册函数同时监听两种内存触发器。它应在要监控的进程启动后注册一次，并保留返回的 listener（监听器）；等不再需要接收结果时，再用它调用 `unregisterForAllProfilingResults()`。
+下面的注册函数同时监听两种内存触发器。它应在要监控的进程启动后注册一次，我们还要保留返回的 listener（监听器）；等不再需要接收结果时，再用它调用 `unregisterForAllProfilingResults()`。
 
 ```kotlin
 import android.content.Context
@@ -534,7 +536,7 @@ Java heap dump 可能包含对象字符串、用户输入、请求响应、缓�
 - 安全传输：文件在端侧、传输中和服务端均按敏感诊断数据保护。
 - 访问控制：限制可查询人员、记录访问审计、设置保留期限并支持删除。
 - 用户与合规：遵循产品隐私说明、用户选择、地区法规和商店政策。
-- 资源控制：支持远程关闭；失败后逐步延长重试间隔；限制每台设备、每个版本的采集次数；限定允许上传的网络类型。
+- 资源控制：支持远程关闭。失败后逐步延长重试间隔，限制每台设备、每个版本的采集次数，限定允许上传的网络类型。
 - 可分析性：保留构建符号、混淆映射、版本、进程、触发规则和场景标签。
 
 收到文件路径后，回调函数只登记结果与错误，压缩和上传交给后续任务，由它再核对文件、策略和设备条件。分析完成后要能从问题特征回查对应版本与样本分组，文件名里写到版本和分组就够了，原始用户路径不必写进去。
