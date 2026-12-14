@@ -2,7 +2,7 @@
 title: Battery Historian 与功耗指标集成
 chapter: '26.11'
 section: '26.11'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 15 (API 35) - Android 17 (API 37)
 tags:
   - battery-historian
@@ -15,9 +15,9 @@ related_chapters:
 - '26.5'
 last_verified: '2026-12-14'
 last_source_verified_at: '2026-12-14'
-verification_scope_note: Storage retention rechecked against android-17.0.0_r1 on 2026-12-14 (PowerStatsStore, PowerStatsLogger, PowerStatsDataStorage and FileRotator); other source/documentation checks remain dated 2026-12-10; no device power experiment.
+verification_scope_note: Source and official-documentation review on 2026-12-14 covers service wiring, attribution inputs, both storage retention paths, dumpsys options, SDK availability and measurement scope; diagram text checked by OCR; no device power experiment.
 last_idle_audit_at: '2026-12-10T14:40:43+08:00'
-last_verified_against: AOSP android-17.0.0_r1 PowerStatsLogger, PowerStatsDataStorage and FileRotator log retention; TimerTrigger, BatteryTrigger, PowerStatsService, BatteryStatsService, SystemHealthManager, HealthStatsBatteryStatsWriter and BATTERY_STATS permission; Android Developers Battery Historian lifecycle/capture, Power Profiler, Macrobenchmark PowerMetric, PowerMonitorReadings, SystemHealthManager, BatteryManager and WakeLock/vitals docs rechecked 2026-12-10; source/documentation review only, no device power experiment; android17-6.18 retained as kernel baseline
+last_verified_against: AOSP android-17.0.0_r1 BatteryStatsService, PowerStatsService, MultiStatePowerAttributor, CPU/Wi-Fi/mobile-radio and sensor processors, PowerStatsStore, PowerStatsLogger, PowerStatsDataStorage, FileRotator, PowerMonitor/Readings, SystemHealthManager, HealthStatsBatteryStatsWriter, BatteryStatsImpl, BatteryManager, PowerManager and BATTERY_STATS permission; Android Developers Historian lifecycle/capture, Power Profiler, PowerMetric API/types, SystemHealthManager, PowerMonitorReadings, UidHealthStats, BatteryManager and WakeLock/vitals notices; android17-6.18 wakeup/suspend at 58e1a36bc54cdd07a88ad6196c92340ba2797a9f; source/documentation review only, no device power experiment
 confidence: high
 sources:
 - type: legacy-reference-preserved
@@ -48,6 +48,26 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryUsageStatsProvider.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/MultiStatePowerAttributor.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/SensorPowerStatsProcessor.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/WifiPowerStatsProcessor.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/MobileRadioPowerStatsProcessor.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/HealthStatsBatteryStatsWriter.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerMonitor.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerManager.java
+- type: official
+  path: https://developer.android.com/reference/android/os/health/SystemHealthManager
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric
 - type: official
   path: https://developer.android.com/topic/performance/power/setup-battery-historian
 - type: official
@@ -77,7 +97,7 @@ sources:
 - type: aosp
   path: https://android.googlesource.com/kernel/common/+/refs/heads/android17-6.18
 last_draft_polish_at: '2026-08-15T22:11:00+08:00'
-last_review_finalize_at: '2026-08-15T22:11:00+08:00'
+last_review_finalize_at: '2026-12-14T10:20:43+08:00'
 last_rework_at: '2026-12-14T09:35:25+08:00'
 ---
 
@@ -119,7 +139,7 @@ last_rework_at: '2026-12-14T09:35:25+08:00'
 - 两者通过 `PowerStatsInternal` 协作。
 - BatteryStats 还能使用控制器活动、内核时间、网络统计和设备 `power_profile.xml`。该 XML 保存设备厂商提供的功耗估算系数。设备缺少 HAL 电源轨时，系统仍可能给出模型估算。
 
-“Streamlined Battery Stats”的 CPU、misc、connectivity 等 `flag` 则要分开看：它们只是平台迁移期间的实现开关，公开 API 层面并没有与之对应的“三层架构”承诺。设备构建、季度版本和 OEM（设备厂商）各自可以采用不同的开关状态。所以我们写监控协议时依赖公开输出语义，把这些内部开关当作随时可能变化的实现细节。
+在这个源码基线中，[`BatteryStatsService.systemServicesReady()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java#479) 已直接启用 CPU、WakeLock、屏幕、移动网络、Wi-Fi 等组件的采集与归因支持，这条路径不再由早期“Streamlined Battery Stats”的 CPU、misc、connectivity 迁移开关分支控制。具体实现仍可能随系统版本与 OEM（设备厂商）改动。我们写监控协议时依赖公开输出语义，不预设内部固定的“三层架构”。
 
 <!-- gracker-diagram: a296-02-battery-services-and-hardware -->
 ![活动统计与硬件功耗通过系统内部接口协作](../../assets/diagrams/ch26/a296-02-battery-services-and-hardware.png)
@@ -132,14 +152,14 @@ last_rework_at: '2026-12-14T09:35:25+08:00'
 
 这里的 [`PowerStatsStore`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerStatsStore.java#278) 在写入统计片段后检查存储总大小，超出上限时按时间顺序删除较早的片段文件。后文 `PowerStatsLogger` 使用的是另一套 `PowerStatsDataStorage` 日志存储，按文件年龄轮转和删除；两套存储的清理条件要分别看。
 
-1. `PowerStatsCollector` 的组件实现采集 CPU、Wi-Fi、移动网络、蓝牙、GNSS（卫星定位）、屏幕、传感器、WakeLock 等活动或能量样本。
-2. `BatteryStatsHistory` 保存带单调时间的状态变化和 `PowerStats` 样本。历史有容量上限，旧数据会被清理，只适合当作近期窗口的记录。
-3. `PowerAttributor` 根据设备状态、UID 状态和各组件的 `processor` 计算归因，[`PowerAttributor`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerAttributor.java) 把估算结果写入 `BatteryUsageStats.Builder`。
+1. `PowerStatsCollector` 的组件实现采集 CPU、Wi-Fi、移动网络、蓝牙、GNSS（卫星定位）、屏幕、WakeLock 等活动或能量样本。
+2. `BatteryStatsHistory` 保存带单调时间的状态变化和 `PowerStats` 样本。传感器启停也通过历史事件记录，再由 [`SensorPowerStatsProcessor`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/SensorPowerStatsProcessor.java#143) 累计使用时长。历史有容量上限，旧数据会被清理，只适合当作近期窗口的记录。
+3. `PowerAttributor` 的实现 [`MultiStatePowerAttributor`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/MultiStatePowerAttributor.java) 按设备与 UID 状态配置各组件 `processor`，再把归因结果导出到 `BatteryUsageStats.Builder`。
 4. [`BatteryUsageStatsProvider`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryUsageStatsProvider.java) 根据查询窗口组装当前会话、历史会话或累计统计。
 
-以 CPU 为例，我们可以看到测量值怎样进入归因：`scaling policy`（共享调频策略的一组 CPU）和 `power bracket`（合并相近功耗档位的分组）先做两级分组，[`CpuPowerStatsProcessor`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java) 按分组估算各档活动成本；设备提供 CPU `energy consumer` 时，再用测得的总能量校准或分配估算。
+以 CPU 按频点时间统计的路径为例：`scaling policy`（共享调频策略的一组 CPU）区分调频域，`power bracket`（合并若干 CPU 频点的功耗分组）用于汇总和分摊估算。[`CpuPowerStatsProcessor`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java) 先按各频点的活动与设备模型系数估算成本；设备提供 CPU `energy consumer` 时，再用测量值校准相应分组的估算。
 
-Wi-Fi 与移动网络的归因同样结合控制器活动、网络字节、进程状态和可用的用能组件。最终数值是系统模型下的归因结果，报告里我们按估算来表述。它是模型分给 UID 的数字，和电源轨直接量出来的能量是两回事。
+Wi-Fi 与移动网络的归因会结合控制器活动、收发数据包计数、进程状态和可用的用能组件。[Wi-Fi 处理器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/WifiPowerStatsProcessor.java#330) 按收发包数分摊相应成本，扫描部分再按时长分摊；[移动网络处理器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/MobileRadioPowerStatsProcessor.java#353) 同样使用收发包数分摊收发成本。最终数值仍是系统模型下的 UID 归因估算，和电源轨直接量出的设备级能量要分开报告。
 
 <!-- gracker-diagram: a296-03-activity-samples-to-uid-attribution -->
 ![组件样本进入有界历史，再按状态处理并组装查询](../../assets/diagrams/ch26/a296-03-activity-samples-to-uid-attribution.png)
@@ -212,7 +232,7 @@ bugreport 里可能有账号、网络、日志和设备标识这类敏感信息�
 
 [Android Studio Power Profiler](https://developer.android.com/studio/profile/power-profiler) 可把 system trace 与 ODPM（On-Device Power Rails Monitor）电源轨放在同一时间轴上。官方当前将 ODPM 支持范围写为 Android 10 及以上的 Pixel 6 和更新机型，具体电源轨仍依设备而变。数据覆盖整台设备，所以我们看到的读数里混着前后台其他进程的噪声。
 
-[Macrobenchmark `PowerMetric`](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#power-metric) 是实验性指标，适合把固定用户场景放入可重复测试。它报告系统范围的功率与能量变化，官方当前限定在 Pixel 6、Pixel 6 Pro 和更新的实体设备。把它接进 CI 发布门禁——用阈值拦住性能回退的版本——时，阈值应按固定测试设备来建立。一台设备上量出的绝对值，推到所有 Android 设备上并不可靠。
+[Macrobenchmark `PowerMetric`](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#power-metric) 是 API 29 及以上的实验性指标，适合把固定用户场景放入可重复测试。高精度的 `Type.Power` / `Type.Energy` 报告系统范围的功率或能量，官方当前把这类采集限定在 Pixel 6、Pixel 6 Pro 和更新的实体设备。[API 文档](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric) 还提供 `Type.Battery`，测的是起止电荷与差值，单位为 mAh，不能当作电源轨能量。接入前要按所用库版本与指标类型检查设备支持条件。把它接进 CI 发布门禁——用阈值拦住性能回退的版本——时，阈值应按固定测试设备来建立。一台设备上量出的绝对值，推到所有 Android 设备上并不可靠。
 
 ## 普通 App 能读取什么
 
@@ -228,9 +248,9 @@ bugreport 里可能有账号、网络、日志和设备标识这类敏感信息�
 - [`PowerMonitorReadings`](https://developer.android.com/reference/android/os/PowerMonitorReadings) 返回自开机以来的累计能量，单位是微瓦秒，包含电池供电与插电阶段；重启后不连续。
 - 单次累计值要在场景前后配对：同一开机周期、同一 monitor 身份/类型各读一次，用 getTimestampMillis（elapsedRealtime时基）确认后一次样本时间严格大于前一次，再算非负的能量增量。两次 timestamp 相同，可能是缓存命中，这样的 0ms 窗口算不上有效，也除不出功率。实际样本窗口和场景的起止时刻差了多少，一并记录。跨重启、回退、ENERGY_UNAVAILABLE、查询失败或通道变化的区间不参与有效增量，原因分别保留。
 - 普通 App 读数可能被缓存并加入与调用 UID 相关的随机噪声。想靠连续高频读取逼近实验室仪器精度，或者反推出干净数据，都不现实。
-- 电源轨是设备级数据：App 只能在受控实验中用 Trace 时间窗做相关分析，记录里把增量记成设备级观测，当前 App 的能耗要到本 UID 指标那一层回答。
+- 电源轨是设备级数据：App 只能在受控实验中用 Trace 时间窗做相关分析，记录里把增量记成设备级观测。当前 App 的资源活动需要结合本 UID 指标解释，这些计数同样不提供 App 的独占能量。
 
-`PowerMonitor` 适合在内部测试版里输出结构化的实验记录：类型、原始名称、起止累计值、起止 `timestamp`、增量、设备与 build fingerprint。通道集合要先按硬件定义核对是否互斥，因为电源轨、总量与 modeled consumer 可能覆盖相同组件。确认互斥之后再求和，才谈得上整机总能量。硬件通道名称可能暴露机型或硬件组合，生产上报前先评估这种设备指纹风险，并对采样频率和保留期设限。
+`PowerMonitor` 适合在内部测试版里输出结构化的实验记录：类型、原始名称、起止累计值、起止 `timestamp`、增量、设备与 build fingerprint。通道集合要先按硬件定义核对范围，因为电源轨、总量与 modeled consumer 可能覆盖相同组件。只对互不重叠且实际样本窗口对齐的通道增量求和，并将结果标为「所选通道能量」；还需确认这些通道覆盖整机，才能称为整机总能量。通道定义或覆盖范围不明时，保留各通道结果，不求总量，参见 [`PowerMonitor` 的范围说明](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerMonitor.java#26)。硬件通道名称可能暴露机型或硬件组合，生产上报前先评估这种设备指纹风险，并对采样频率和保留期设限。
 
 <!-- gracker-diagram: a296-07-power-monitor-valid-window -->
 ![PowerMonitor：按每个通道的样本时间验证差分](../../assets/diagrams/ch26/a296-07-power-monitor-valid-window.png)
@@ -241,7 +261,7 @@ bugreport 里可能有账号、网络、日志和设备标识这类敏感信息�
 
 `SystemHealthManager.takeMyUidSnapshot()` 返回本 UID 的 `HealthStats`，即一组按键查询的累计计数器和计时器。[`UidHealthStats`](https://developer.android.com/reference/android/os/health/UidHealthStats) 提供用户态/内核态 CPU 时间、Wi-Fi 与移动网络字节、部分控制器活动、WakeLock、Job、Sync、传感器和前后台状态等键。
 
-这些值适合作为资源代理，不是本 App 的焦耳数。`android-17.0.0_r1` 里 HealthStatsBatteryStatsWriter 有多项按 STATS_SINCE_CHARGED 读取，所以别把所有键都当成永不重置的开机计数。我们做前后差值前，要先核对同一 UID、同一键、同一单位，并确认统计周期与 reset 状态。一旦出现计数回退或周期不明，这个差值就作废。资源差值和能量之间，仍要在受控窗口里建立关联。
+这些值适合作为资源代理，不是本 App 的焦耳数。`android-17.0.0_r1` 里 [`HealthStatsBatteryStatsWriter`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/HealthStatsBatteryStatsWriter.java#360) 有多项按 `STATS_SINCE_CHARGED` 读取，所以别把所有键都当成永不重置的开机计数。该基线的[用户态/内核态 CPU 计数](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java#7677)还绑定电池供电 timebase，不覆盖全部插电活动；插电窗口里的零增量不能当作 CPU 没有工作的证据。我们做前后差值前，要先核对同一 UID、同一键、同一单位，并确认统计周期、供电状态与 reset 状态。一旦出现计数回退或周期不明，这个差值就作废。资源差值和能量之间，仍要在受控窗口里建立关联。
 
 读取时必须先用对应的 `has…()` 方法检查键是否存在，因为设备与版本都可能缺少部分数据。共享 UID 会把多个包的统计记到同一身份下，系统代持的 WakeLock 和库内部调度也会影响解释，所以读数要放在这两层背景下看。
 
@@ -279,7 +299,7 @@ WakeLock（唤醒锁）用于请求系统暂时保持某类硬件工作。排查
 4. 检查 `acquire()`/`release()` 是否成对、异常路径是否释放、是否设置合理的 `timeout`（超时），以及重复任务是否并发。
 5. 修改后复跑同一场景，并同时比较任务结果、WakeLock 时长、CPU 时间和能量增量。
 
-把多个 WakeLock 的时长直接加总成 CPU awake 时间并不可靠，因为持有区间可能重叠。平台或库代持的锁也可能归因给应用。Android 官方的 [WakeLock 来源指南](https://developer.android.com/develop/background-work/background-tasks/awake/wakelock/identify-wls) 列出了 AlarmManager、JobScheduler、WorkManager、FCM、位置与媒体等常见 tag 和修复方向。
+把多个 WakeLock 的时长直接加总成 CPU awake 时间并不可靠，因为持有区间可能重叠。平台或库代持的锁也可能归因给应用。Android 官方的 [WakeLock 来源指南](https://developer.android.com/develop/background-work/background-tasks/awake/wakelock/identify-wls) 列出了 AlarmManager、JobScheduler、WorkManager、FCM、位置与媒体等常见 tag 和修复方向。这些名称并非完整清单，也会随平台或库版本变化，定位时要核对设备上的实际 tag。
 
 <!-- gracker-diagram: a296-09-wakelock-overlap-and-task-tracks -->
 ![WakeLock 重叠时长不是 CPU awake 时间，也不是任务能量](../../assets/diagrams/ch26/a296-09-wakelock-overlap-and-task-tracks.png)
@@ -288,7 +308,7 @@ WakeLock（唤醒锁）用于请求系统暂时保持某类硬件工作。排查
 
 常见修复是减少不必要的唤醒、合并可延期工作、缩短回调、让 JobScheduler/WorkManager/媒体 API 管理其需要的唤醒状态；手动 WakeLock 只留给合适 API 处理不了的短临界区，参见 [WakeLock 使用建议](https://developer.android.com/develop/background-work/background-tasks/awake/wakelock)。
 
-线上还应结合 Play Console 的 [Android vitals 的 excessive partial WakeLock 指标](https://developer.android.com/topic/performance/vitals/excessive-wakelock) 观察真实用户影响；单台实验设备的结果，我们不直接外推到全量用户。
+线上还应结合 Play Console 的 [Android vitals 的 excessive partial WakeLock 指标](https://developer.android.com/topic/performance/vitals/excessive-wakelock) 观察真实用户影响。该指标按后台或前台服务场景及其豁免规则统计，不覆盖所有 WakeLock 时间；单台实验设备的结果，我们也不直接外推到全量用户。
 
 排查再往下走，还可能碰上内核 wakeup source（可阻止系统挂起的内核唤醒源）、驱动中断，或者 suspend（系统挂起）失败。到这一层，用户态 WakeLock tag 与内核 wakeup source 按名称做不到一一对应。通用内核源码以持续滚动的 `android17-6.18` 分支为基线，具体设备还要核对其内核构建号、驱动配置和厂商改动。分析时结合 Perfetto/ftrace 跟踪，Battery Historian 在这里只提供时间关联线索。
 
