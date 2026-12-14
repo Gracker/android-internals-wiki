@@ -119,7 +119,7 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 
 这一节处理三种容易混淆的状态：CPU 饥饿、不可中断等待、freezer 冻结。不可中断等待可能涉及 I/O、回收、驱动或内核锁；三者要用不同的信号来判定，我们分别核对。
 
-### 判断 CPU 饥饿，先看主线程是否长期 Runnable
+### CPU 饥饿与主线程的 Runnable 时长
 
 主线程长时间停在 Runnable，而 Running（正在 CPU 上执行）占比很低，说明它已具备运行条件，只是没有及时拿到 CPU。整机 CPU 利用率、Load 或某个进程的占比，描述的都是运行环境；要下结论，我们还是要回到目标线程自己的调度时间线上。
 
@@ -138,25 +138,25 @@ ANR 仍由 Input、Broadcast、Service、ContentProvider、Job 等 detector 按�
 
 图：判断饥饿要看目标线程自己的调度时间线；Load 与整机 CPU 百分比只提供环境线索。
 
-### 判断 `D` 状态需要等待位置与同期事件
+### `D` 状态的等待位置与同期事件
 
-从 `/proc` 读取任务状态的工具显示 `D` 时，需要区分用户态显示与内核内部状态。6.18 内核的 `__task_state_index()` 除了处理 `TASK_UNINTERRUPTIBLE`（不可中断等待），还把 `TASK_RTLOCK_WAIT` 和 `TASK_FROZEN` 映射为不可中断等待；`/proc` 据此输出 `D`。因此，文件系统、驱动、内核锁、内存回收和 freezer 都可能成为候选解释，单凭 `D` 无法区分，须再查等待位置、内核栈与同期冻结事件。参见 [状态映射](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/linux/sched.h#1742) 与 [proc 状态输出](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/fs/proc/array.c#127)。
+工具从 `/proc` 读到 `D` 时，我们要分清用户态的显示和内核内部的状态。6.18 内核的 `__task_state_index()` 除了处理 `TASK_UNINTERRUPTIBLE`（不可中断等待），还把 `TASK_RTLOCK_WAIT` 和 `TASK_FROZEN` 映射为不可中断等待，`/proc` 据此输出 `D`。所以文件系统、驱动、内核锁、内存回收和 freezer 都还在候选之列，单凭一个 `D` 字母分不出是哪一种，接下来要查的是等待位置、内核栈与同期冻结事件。参见 [状态映射](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/include/linux/sched.h#1742) 与 [proc 状态输出](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/fs/proc/array.c#127)。
 
-普通 futex 等待通常使用 `TASK_INTERRUPTIBLE | TASK_FREEZABLE`，未被冻结时应按 `S` 分析；其中 `TASK_FREEZABLE` 表示允许冻结，不能据此断言已经冻结。参见 [futex 等待实现](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/futex/waitwake.c)。
+普通 futex 等待通常使用 `TASK_INTERRUPTIBLE | TASK_FREEZABLE`，未被冻结时应按 `S` 分析；其中 `TASK_FREEZABLE` 只表示允许冻结，和已经冻结是两回事。参见 [futex 等待实现](https://android.googlesource.com/kernel/common/+/android17-6.18-2026-06_r6/kernel/futex/waitwake.c)。
 
 
 要把 `D` 归到 I/O，我们至少要凑齐一组相互支持的信号：
 
 - 目标线程的 kernel callstack（内核调用栈）落在文件系统、块设备或具体驱动的等待路径；
-- 同一时间段存在 block I/O（块设备读写）、`fsync()`、major fault（需要从存储载入页面的缺页）或 I/O PSI 增量；PSI（Pressure Stall Information）记录资源压力导致任务等待的时间；
+- 同一时间段存在 block I/O（块设备读写）、`fsync()`、major fault（需要从存储载入页面的缺页）或 I/O PSI 增量。PSI（Pressure Stall Information）记录资源压力导致任务等待的时间；
 - 请求提交、设备服务和线程唤醒在时间线上能够对齐。
 
 `loadavg`（系统平均负载）把 Runnable 与不可中断等待任务都计入。所以 8 核设备的 Load 为 16，只说明可运行加不可中断等待的任务加起来多，换算不出“CPU 使用 200%”；Load 与 CPU 时间占比是两个不同的量。要区分可运行任务和不可中断等待，并判断后者是否涉及 I/O，还得看各线程的状态与等待路径。
 
 
-### freezer 要用冻结状态确认
+### freezer 的冻结状态
 
-要证明 Cached Apps Freezer（缓存应用冻结机制）冻结了目标进程，单凭 `D` 状态或栈中的 `__refrigerator` 函数还不够。6.18 内核用独立的 `TASK_FROZEN` 记录内部冻结状态，经上述 `/proc` 映射后会显示为 `D`；cgroup v2 在 `cgroup.freeze` 完成后会把 `cgroup.events` 中的 `frozen` 置为 `1`。Android 系统侧还会记录 freeze/unfreeze reason（冻结或解冻原因），排查时要把内部状态、cgroup 冻结完成状态和系统记录对齐。
+要证明 Cached Apps Freezer（缓存应用冻结机制）冻结了目标进程，单凭 `D` 状态或栈中的 `__refrigerator` 函数还不够。6.18 内核用独立的 `TASK_FROZEN` 记录内部冻结状态，经上述 `/proc` 映射后会显示为 `D`；cgroup v2 在 `cgroup.freeze` 完成后会把 `cgroup.events` 中的 `frozen` 置为 `1`。Android 系统侧还会记录 freeze/unfreeze reason（冻结或解冻原因），所以我们要把内部状态、cgroup 冻结完成状态和系统记录放到一起核对。
 
 Broadcast 路径对 freezer 有明确处理，可以对照四条规则：
 
@@ -256,7 +256,7 @@ Provider 的 `attachInfo()` 会进入其 `onCreate()`，所以清单注册的 Pr
 
 系统只在存在等待发布的 launching provider 时，才从 attach 阶段安排 Provider publish guard，默认 10 秒再乘硬件超时倍率，声明了 Provider 的进程并不会每次启动都挂上这只 timer。到期仍未完成发布时，系统以 `REASON_INITIALIZATION_FAILURE`（初始化失败）移除进程，这条处理路径不生成 Provider ANR。
 
-远程调用是否受这类探测，取决于客户端是否配置 `ContentProviderClient.setDetectNotResponding()`。它是带 `@SystemApi` 和 `REMOVE_TASKS` 权限要求的特权接口，普通第三方应用拿不到这份保证，公开 SDK 里也没有等价的 CRUD 超时保证；客户端探测到期后才报告远端 Provider 无响应。三条路径的 reason（系统记录的原因字段）和被归责进程各不相同，详见 [§9.1 的 Provider 边界](01-anr-mechanism-types-triggers.md#contentprovider发布保护与调用-anr-要分开)。
+远程调用是否受这类探测，取决于客户端是否配置 `ContentProviderClient.setDetectNotResponding()`。它是带 `@SystemApi` 和 `REMOVE_TASKS` 权限要求的特权接口，普通第三方应用拿不到这份保证，公开 SDK 里也没有等价的 CRUD 超时保证。客户端探测到期后才报告远端 Provider 无响应。三条路径的 reason（系统记录的原因字段）和被归责进程各不相同，详见 [§9.1 的 Provider 发布保护与调用 ANR](01-anr-mechanism-types-triggers.md#contentprovider发布保护与调用-anr-要分开)。
 
 
 ### 诊断 Provider 冷启动
@@ -411,9 +411,9 @@ libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，�
 
 ## GC、reclaim 与 LMKD 的叠加
 
-### GC 要拆成暂停、分配等待和 CPU 竞争
+### GC 的暂停、分配等待和 CPU 竞争
 
-分析 ANR 窗口里的 GC，我们先把 collector 认清楚。从历史演进看，Android 8 的 ART 默认转向 Concurrent Copying（并发复制），Android 10 起 CC 支持分代收集；Android 17 固定源码同时含 CC 与 Concurrent Mark Compact（CMC，并发标记整理）等分支，`gUseReadBarrier` 与 `gUseUserfaultfd` 对应不同 collector。所以诊断时要记录目标进程实际的 collector 名称和配置。并发收集仍有暂停；time to suspend（等线程到达可暂停点）已包含在相应 GC pause 统计中，直接读统计即可。
+分析 ANR 窗口里的 GC，我们先把 collector 认清楚。从历史演进看，Android 8 的 ART 默认转向 Concurrent Copying（并发复制），Android 10 起 CC 支持分代收集；Android 17 固定源码同时含 CC 与 Concurrent Mark Compact（CMC，并发标记整理）等分支，`gUseReadBarrier` 与 `gUseUserfaultfd` 对应不同 collector。所以诊断时要记录目标进程实际的 collector 名称和配置。并发收集仍有暂停。time to suspend（等线程到达可暂停点）已包含在相应 GC pause 统计中，直接读统计即可。
 
 ⚠️ 矛盾：[GC 调试文档](https://source.android.com/docs/core/runtime/gc-debug) 仍以 CC/CMS 说明默认计划；[Android 17 Heap 源码](https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/gc/heap.cc) 已有 CMC 与 CC 的配置分支。文档历史默认不能替代当前进程的实际 collector。
 
@@ -421,7 +421,7 @@ libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，�
 一次 ANR 时间窗内还可能出现：
 
 <!-- gracker-diagram: ch09-03-25-gc-time-components -->
-![GC 总时长不等于主线程持续暂停](../../assets/diagrams/ch09/ch09-03-25-gc-time-components.png)
+![GC 总时长与主线程暂停时长分开计时](../../assets/diagrams/ch09/ch09-03-25-gc-time-components.png)
 
 图：条带只示意一种阶段关系；不同 collector、不同 GC 轮次的暂停次数和比例未必固定。
 
@@ -432,7 +432,7 @@ libbinder 的 `ProcessState.cpp` 把 `DEFAULT_MAX_BINDER_THREADS` 设为 15，�
 - 分配速度高，GC 间隔缩短但每轮回收收益低；
 - 大对象、fragmentation（内存碎片）或 collector transition（回收器切换）改变收集成本。
 
-GC 何时启动、堆能长到多大，由该进程自己的阈值决定：`Heap::GrowForUtilization()` 依据回收后存活字节、target utilization（目标堆利用率）和 growth limit（堆增长上限）等信息，更新 `target_footprint_`（目标堆大小）与 `concurrent_start_bytes_`（启动并发 GC 的字节阈值）。“堆到 50% 就 GC”换一台设备就未必成立，GC 风暴也没有固定的次数或耗时定义，所以我们判断时看的就是这些阈值。
+GC 何时启动、堆能长到多大，由该进程自己的阈值决定。`Heap::GrowForUtilization()` 依据回收后存活字节、target utilization（目标堆利用率）和 growth limit（堆增长上限）等信息，更新 `target_footprint_`（目标堆大小）与 `concurrent_start_bytes_`（启动并发 GC 的字节阈值）。“堆到 50% 就 GC”换一台设备就未必成立，GC 风暴也没有固定的次数或耗时定义，所以我们判断时看的就是这些阈值。
 
 
 这时我们读取该进程自己的 GC performance dump 和 Perfetto：
@@ -461,7 +461,7 @@ LMKD（Low Memory Killer Daemon，低内存终止守护进程）会根据压力�
 - lmkd kill 的时间、被杀进程和目标应用 adj（进程回收优先级分值）；
 - 应用 Java/native heap（Java 堆和 native 堆）、分配速率与 GC pause。
 
-如果主线程主要卡在自身高频分配和 GC，我们的修复点就在对象生命周期与分配热点；若多个进程同时受 reclaim 和调度影响，应把系统内存压力列为主因或放大因素，同时保留应用侧可移除的主线程工作。
+如果主线程主要卡在自身高频分配和 GC，我们的修复点就在对象生命周期与分配热点。若多个进程同时受 reclaim 和调度影响，应把系统内存压力列为主因或放大因素，同时保留应用侧可移除的主线程工作。
 
 
 ## 前台服务附近的四条结果
@@ -498,14 +498,14 @@ FGS（Foreground Service，前台服务）日志经常与 ANR 同时出现，但
 
 数据库这一侧的等待往往叠了好几层：框架连接池、WAL 锁、checkpoint、存储 I/O。同一份栈可能落在任何一层，我们逐层拆开看。
 
-### 先确认 journal mode（日志模式）
+### journal mode（日志模式）
 
-查数据库等待之前，我们先确认数据库用的是哪种 journal mode。Rollback journal（回滚日志）的 `UNLOCKED/SHARED/RESERVED/PENDING/EXCLUSIVE` 五种锁状态，描述的是回滚模式下的加锁；WAL（Write-Ahead Logging，预写日志）换了一套协调方式，靠的是共享内存中的 read mark（读者位置标记），再加上写入、checkpoint（检查点回写）、recovery（恢复）等锁：
+查数据库等待之前，我们先确认数据库用的是哪种 journal mode。Rollback journal（回滚日志）的 `UNLOCKED/SHARED/RESERVED/PENDING/EXCLUSIVE` 五种锁状态，描述的是回滚模式下的加锁。WAL（Write-Ahead Logging，预写日志）换了一套协调方式，靠的是共享内存中的 read mark（读者位置标记），再加上写入、checkpoint（检查点回写）、recovery（恢复）等锁：
 
 - 多个 reader（读事务）可以按各自的 end mark（快照末尾位置）读取一致快照；
 - 同一 WAL 同时只有一个 writer（写事务）；
 - checkpoint 可以与 reader 并行，只是推进到仍被 reader 使用的 end mark 就得停下；
-- 长 reader 可能限制 checkpoint 的推进或 WAL 复用；当持续写入越过其所需快照边界时，WAL 可能继续增长。
+- 长 reader 可能限制 checkpoint 的推进或 WAL 复用；当持续写入越过其所需快照的 end mark 时，WAL 可能继续增长。
 
 <!-- gracker-diagram: ch09-03-34-wal-reader-checkpoint -->
 ![WAL 读快照限制 checkpoint 的推进](../../assets/diagrams/ch09/ch09-03-34-wal-reader-checkpoint.png)
@@ -530,14 +530,14 @@ ContentProvider 可以把跨进程数据库访问集中到一个所有者进程�
 <!-- gracker-diagram: ed09-03-local-pool-and-remote-writer -->
 ![远端 writer 通过数据库锁间接占住本地连接](../../assets/diagrams/ch09/ed09-03-local-pool-and-remote-writer.png)
 
-图：图中只画了 WAL 长 writer 的一条候选依赖，箭头从等待者指向它所需的资源，再从资源指向当前持有者：A 的新请求在等本地可用连接，这个连接被 A 的某个操作持有，而该操作可能在等 B 的事务持有的同一把 WAL writer 锁；B 并不直接占用 A 的 Java 连接对象，远端长事务也未必会耗尽本地连接池。B 的提交等操作还可能卡在 fsync、文件系统或块设备上，这部分虚线要用实际时间与调用记录来验证。长 reader 限制 checkpoint 的关系见前文另一张图；rollback 的五种锁状态套不到 WAL 上。改为 Provider 单一所有者之后，caller 仍要避免在主线程同步等待。
+图：图中只画了 WAL 长 writer 的一条候选依赖，箭头从等待者指向它所需的资源，再从资源指向当前持有者：A 的新请求在等本地可用连接，这个连接被 A 的某个操作持有，而该操作可能在等 B 的事务持有的同一把 WAL writer 锁。B 并不直接占用 A 的 Java 连接对象，远端长事务也未必会耗尽本地连接池。B 的提交等操作还可能卡在 fsync、文件系统或块设备上，这部分虚线要用实际时间与调用记录来验证。长 reader 限制 checkpoint 的关系见前文另一张图；rollback 的五种锁状态套不到 WAL 上。改为 Provider 单一所有者之后，caller 仍要避免在主线程同步等待。
 
 ### 16 KB 内核页与 SQLite 页的层级
 
-Android 15 起，AOSP 支持采用 16 KB 内存页的设备，Android 17 继续支持。看到“16 KB”，我们要先分清它说的是哪一层：内核 page size（内存页大小）、文件系统 block size（块大小）和 SQLite `PRAGMA page_size`（数据库页大小）各管各的，WAL frame size（日志帧大小）则跟着 SQLite 页大小走，因为一个 WAL frame 由 24 字节帧头加一页数据库内容组成。内核页变成 16 KB，既有数据库页不会自动跟着变成 16 KB，“checkpoint 固定放大四倍”的平台规律也不存在。参见 [WAL 文件格式](https://www.sqlite.org/fileformat.html#walformat)。
+Android 15 起，AOSP 支持采用 16 KB 内存页的设备，Android 17 继续支持。看到“16 KB”，我们要先分清它说的是哪一层：内核 page size（内存页大小）、文件系统 block size（块大小）和 SQLite `PRAGMA page_size`（数据库页大小）各管各的。WAL frame size（日志帧大小）则跟着 SQLite 页大小走，因为一个 WAL frame 由 24 字节帧头加一页数据库内容组成。内核页变成 16 KB，既有数据库页不会自动跟着变成 16 KB，“checkpoint 固定放大四倍”的平台规律也不存在。参见 [WAL 文件格式](https://www.sqlite.org/fileformat.html#walformat)。
 
 
-下面的命令记录设备内存页大小与数据库文件设置。`wal_autocheckpoint` 和 `synchronous` 读取的是新建 `sqlite3` 连接自己的配置，不能代表应用连接池的现场值：
+下面的命令记录设备内存页大小与数据库文件设置。`wal_autocheckpoint` 和 `synchronous` 读到的是新建 `sqlite3` 连接自己的配置，和应用连接池里的现场值是两回事：
 
 ```bash
 target_pid=12345  # 替换为要检查的真实 PID
@@ -552,7 +552,7 @@ sqlite3 app.db 'PRAGMA synchronous;'
 
 `getconf PAGE_SIZE` 确认的是设备基础内存页大小。`smaps` 需要相应读取权限，而且这里 `-m 1` 只查看首个匹配映射的 KernelPageSize，所以还要再核对全部 VMA（虚拟内存区域）的页配置是否一致。本地 `sqlite3 app.db` 需要可访问的一致数据库环境，复制时分离了 WAL 的裸文件算不上完整现场。
 
-`page_size` 与 WAL 模式可以随数据库文件保留；自动 checkpoint 阈值和同步策略则按连接设置。Android 17 的 `SQLiteConnection` 会在打开可写的磁盘数据库连接时配置这两项，排查应用行为须结合应用实际连接上的查询或配置记录，并核对采样对应哪条连接。另开命令行连接只会得到该连接的配置，复制数据库也不会带走应用连接的这两项设置。参见 [自动 checkpoint 的连接范围](https://www.sqlite.org/c3ref/wal_autocheckpoint.html) 与 [Android 17 SQLiteConnection](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteConnection.java#289)。
+`page_size` 与 WAL 模式可以随数据库文件保留；自动 checkpoint 阈值和同步策略则按连接设置。`SQLiteConnection` 会在打开可写的磁盘数据库连接时配置这两项，所以排查应用行为时，我们要结合应用实际连接上的查询或配置记录，并核对采样对应哪条连接。另开一条命令行连接，读到的只是该连接的配置；复制数据库，也不会带走应用连接的这两项设置。参见 [自动 checkpoint 的连接范围](https://www.sqlite.org/c3ref/wal_autocheckpoint.html) 与 [SQLiteConnection 源码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/database/sqlite/SQLiteConnection.java#289)。
 
 还要测量 WAL 大小、checkpoint 返回值与耗时、connection wait（等待连接）、数据库返回 busy/locked 的次数和块设备延迟。这些指标凑齐了，我们手里也只是线索：要把 16 KB 兼容性定为根因，还须证明页配置相关行为如何延长目标线程的关键依赖并导致超时，再用受控对照验证。
 
@@ -566,9 +566,9 @@ sqlite3 app.db 'PRAGMA synchronous;'
 5. 仅在工作负载测试表明有效时，调整 autocheckpoint（自动触发检查点的页数阈值）或同步策略；
 6. 多进程数据库建立单一所有者或明确的进程间访问协议。
 
-调整同步策略时还要核对持久性要求：WAL 配合 `synchronous=NORMAL` 使用时，断电或系统崩溃可能让已提交事务回滚，不能只凭耗时下降决定上线。参见 [SQLite synchronous 的持久性边界](https://www.sqlite.org/pragma.html#pragma_synchronous)。
+调整同步策略时还要核对持久性要求：WAL 配合 `synchronous=NORMAL` 使用时，断电或系统崩溃可能让已提交事务回滚，耗时下降只能当参考，上线前还要对照持久性要求。参见 [SQLite synchronous 与持久性](https://www.sqlite.org/pragma.html#pragma_synchronous)。
 
-`beginTransactionNonExclusive()` 在 WAL 下可以提高读写并发；两个 writer 同时提交它做不到，长事务和 I/O 拥塞也还得另外处理。
+`beginTransactionNonExclusive()` 在 WAL 下可以提高读写并发。两个 writer 同时提交它做不到，长事务和 I/O 拥塞也还得另外处理。
 
 
 ## 快速判断表
@@ -606,7 +606,7 @@ sqlite3 app.db 'PRAGMA synchronous;'
 - [§4.2 ART 内存](../../part1-fundamentals/ch04-memory/02-art-heap-gc-maintenance.md)：GC、堆增长与分配路径。
 - [§4.3 LMK](../../part1-fundamentals/ch04-memory/03-lmkd-freezer-memory-pressure.md)：内存压力与进程牺牲策略。
 - [§6.2 I/O 调度](../../part1-fundamentals/ch06-storage/02-filesystem-io-scheduling.md)：block I/O 与存储延迟。
-- [§9.4 ANR 案例集](04-case-studies.md)：跨层证据在完整案例中的使用。
+- [§9.4 ANR 案例集](04-case-studies.md)：跨层记录在完整案例中的使用。
 
 ## 参考资料
 
