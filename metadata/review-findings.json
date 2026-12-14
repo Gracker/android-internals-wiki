@@ -19453,6 +19453,9 @@
     },
     {
       "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
+      "close_note": "已区分两套存储并修正 store 括注：android-17.0.0_r1 的 power/stats/PowerStatsStore.java:152-172 在写入后调用清理，278-305 按总大小超过上限删除较早片段文件；powerstats/PowerStatsLogger.java:71-73,332-337 使用独立 PowerStatsDataStorage，后者 45-49 定义 4h/48h 阈值、222-230 写入后调用 maybeRotate；FileRotator.java:358-391 按活动文件起点/已结束文件终点的年龄轮转/删除。原 finding 将 PowerStatsStore 与 PowerStatsDataStorage 视为同一机制的前提不成立，未把 store 错改为按年龄清理；正文已澄清区别，状态为 ready-for-review。源码链接及原始行号见 logs/rework/2026-12-14-20261214-093507-rework-3e02a799-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261214-093507-rework-3e02a799",
       "created_at": "2026-12-14T03:07:20.599630+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261214-030007-cn-rewrite-3e02a7997f9379c0",
@@ -19464,10 +19467,10 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsDataStorage.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/util/FileRotator.java"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "store 角色括注仍写“达到容量后覆盖旧记录”，与同章 PowerStatsLogger 段按文件年龄轮转/删除的描述矛盾",
       "type": "source-mismatch",
-      "updated_at": "2026-12-14T03:07:20.599630+08:00"
+      "updated_at": "2026-12-14T09:38:15.788319+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
