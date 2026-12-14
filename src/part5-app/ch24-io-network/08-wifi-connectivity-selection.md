@@ -84,7 +84,7 @@ last_idle_audit_at: '2026-10-02T18:35:34+08:00'
 
 # Wi-Fi 评分、网络选择与连接切换性能
 
-应用看到的“网络可用”，背后是系统的两层选择：Wi-Fi 模块先在可连接的 AP（access point，无线接入点） 里挑出要连的网络，Connectivity 模块再在 Wi-Fi、蜂窝、以太网、VPN 等并存网络中，为应用或系统提出的网络请求选出满足条件的那一个。两层决策用的输入不一样，这篇文章把它们拆开讲清楚。
+应用看到的“网络可用”，背后是系统的两层选择：Wi-Fi 模块先在可连接的 AP（access point，无线接入点）里挑出要连的网络，Connectivity 模块再在 Wi-Fi、蜂窝、以太网、VPN 等并存网络中，为应用或系统提出的网络请求选出满足条件的那一个。两层决策用的输入不一样，这篇文章把它们拆开讲清楚。
 
 > 源码基线：AOSP `android-17.0.0_r1`；平台 Android 17，API 37。
 
@@ -96,7 +96,7 @@ last_idle_audit_at: '2026-10-02T18:35:34+08:00'
 
 ### ConnectivityService 与 Wi-Fi 模块各管一层
 
-我们先看整体的控制关系，下面这张流程图只画出主要控制关系。具体到某一次扫描会走到哪一步，取决于当时的连接状态，所以未必每次都会触发重选或重新关联。读图之前先认识两个对象：BSSID（基本服务集标识）标识一个基本服务集，通常对应 AP 的一个无线电接口；`NetworkAgent` 则是各网络模块向 Connectivity 报告网络及其能力的系统对象：
+我们先看整体的控制关系，下面这张流程图只画出主要控制关系。具体到某一次扫描会走到哪一步，取决于当时的连接状态，所以未必每次都会触发重选或重新关联。读图之前先认识两个对象：BSSID（基本服务集标识）标识一个基本服务集，通常对应 AP 的一个无线电接口。`NetworkAgent` 则是各网络模块向 Connectivity 报告网络及其能力的系统对象：
 
 ```text
 Wi-Fi 扫描结果
@@ -110,22 +110,22 @@ Wi-Fi 扫描结果
   → App 通过 ConnectivityManager 观察默认网络变化
 ```
 
-顺着这张图看，两层的分工很清楚：Wi-Fi 模块回答“连接哪个 Wi-Fi 网络或 BSSID（basic service set identifier）”，Connectivity 模块回答“哪个 `Network` 满足某个 `NetworkRequest`”。`Network` 是 Android 对一条可用网络路径的句柄，`NetworkRequest` 则是传输类型与网络能力等条件的集合。我们平时说的默认网络，只是系统请求中的一类；VPN 还可能让不同 UID（user identifier，Android 中标识应用身份的整数） 看到不同的应用默认网络。
+顺着这张图看，两层的分工很清楚：Wi-Fi 模块回答“连接哪个 Wi-Fi 网络或 BSSID（basic service set identifier）”，Connectivity 模块回答“哪个 `Network` 满足某个 `NetworkRequest`”。`Network` 是 Android 对一条可用网络路径的句柄，`NetworkRequest` 则是传输类型与网络能力等条件的集合。我们平时说的默认网络，只是系统请求中的一类。VPN 还可能让不同 UID（user identifier，Android 中标识应用身份的整数）看到不同的应用默认网络。
 
 
 ### Wi-Fi 模块怎样决定连哪个网络
 
 #### 当前连接是否需要重选
 
-选网的入口，是判断当前连接还要不要留。我们看 `WifiNetworkSelector.isNetworkSufficient()` 依次检查的内容：连接状态、用户近期选择、OSU（Online Sign-Up）、外部评分器给出的可用性、连接分数、OEM 标记、计费属性、历史无互联网状态、IP 配置以及无线质量。其中 OSU 是 Hotspot 2.0 的在线注册流程；OEM paid/private 表示设备厂商或运营商标记的付费网络、专用网络。
+选网的入口，是判断当前连接还要不要留。我们看 `WifiNetworkSelector.isNetworkSufficient()` 依次检查的内容：连接状态、用户近期选择、OSU（Online Sign-Up）、外部评分器给出的可用性、连接分数、OEM 标记、计费属性、历史无互联网状态、IP 配置以及无线质量。其中 OSU 是 Hotspot 2.0 的在线注册流程。OEM paid/private 表示设备厂商或运营商标记的付费网络、专用网络。
 
 只有 RSSI 不足且收发流量也不活跃时，无线质量这一项才判为不足。这段逻辑使用 Wi-Fi 子系统内部状态和设备配置可覆盖的资源值，我们在应用侧光靠 RSSI 还原不出这项判断。官方《Wi-Fi 网络选择》页面主要描述 Android 12 行为，并提示后续版本应以对应版本的 AOSP 源码为准。
 
 #### 扫描结果怎样过滤、候选怎样提名
 
-当前连接足够好的判断过后，才轮到扫描结果。`WifiNetworkSelector.filterScanResults()` 先排除空 SSID，再把低于入网 RSSI 阈值、命中 BSSID 阻止列表、被 MBO（Multi Band Operation）/OCE（Optimized Connectivity Experience） 拒绝关联、不满足设备管理策略或使用已弃用安全类型的结果挡在候选之外；MBO 与 OCE 是 Wi-Fi 联盟定义的接入管理和连接优化能力。在这些过滤条件生效之前，已连接的当前 BSSID 会先被保留下来。还有一种情况：当前 BSSID 没有出现在某一次扫描结果里时，源码可能放弃本轮选择，这样一次不完整的扫描就不会触发不必要的切换。
+当前连接足够好的判断过后，才轮到扫描结果。`WifiNetworkSelector.filterScanResults()` 先排除空 SSID，再把低于入网 RSSI 阈值、命中 BSSID 阻止列表、被 MBO（Multi Band Operation）/OCE（Optimized Connectivity Experience）拒绝关联、不满足设备管理策略或使用已弃用安全类型的结果挡在候选之外。MBO 与 OCE 是 Wi-Fi 联盟定义的接入管理和连接优化能力。在这些过滤条件生效之前，已连接的当前 BSSID 会先被保留下来。还有一种情况：当前 BSSID 没有出现在某一次扫描结果里时，源码可能放弃本轮选择，这样一次不完整的扫描就不会触发不必要的切换。
 
-过滤之后是提名和评分两步。`getCandidatesFromScan()` 调用已注册的 nominator（候选提名器） 产生候选，包括已保存网络、应用通过 `WifiNetworkSuggestion` 提交的 Suggestion 网络等，并把当前连接留在候选集合中。`selectNetwork()` 再把候选交给当时活动的 `CandidateScorer`（候选评分器） 选出结果，并应用兼容旧版用户选择的逻辑。系统预设的评分器是 `ThroughputScorer`，下一小节我们就看它怎样打分。
+过滤之后是提名和评分两步。`getCandidatesFromScan()` 调用已注册的 nominator（候选提名器）产生候选，包括已保存网络、应用通过 `WifiNetworkSuggestion` 提交的 Suggestion 网络等，并把当前连接留在候选集合中。`selectNetwork()` 再把候选交给当时活动的 `CandidateScorer`（候选评分器）选出结果，并应用兼容旧版用户选择的逻辑。系统预设的评分器是 `ThroughputScorer`，下一小节我们就看它怎样打分。
 
 <!-- gracker-diagram: a268-02-sufficiency-before-filter -->
 ![足够好判断先于扫描候选筛选](../../assets/diagrams/ch24/a268-02-sufficiency-before-filter.png)
@@ -147,7 +147,7 @@ Wi-Fi 扫描结果
 | 历史无互联网、IP 配置超时 | 降低或清除部分奖励 | 与当前回调中的 `VALIDATED` 不是同一项状态 |
 | 近期用户选择 | 在配置窗口内获得显著奖励 | 保护时间与强度可被设备配置改变 |
 
-评分里的这些参数由 `ScoringParams` 和资源覆盖（设备厂商对 AOSP 默认资源值的替换）控制，两者一起决定入网阈值、足够 RSSI、吞吐奖励和多个优先级参数。所以旧资料里的固定阈值只说明特定版本的 AOSP 默认配置；跨版本、跨厂商参考时，我们以目标设备的实际配置为准。
+评分里的这些参数由 `ScoringParams` 和资源覆盖（设备厂商对 AOSP 默认资源值的替换）控制，两者一起决定入网阈值、足够 RSSI、吞吐奖励和多个优先级参数。所以旧资料里的固定阈值只说明特定版本的 AOSP 默认配置。跨版本、跨厂商参考时，我们以目标设备的实际配置为准。
 
 <!-- gracker-diagram: a268-03-scoring-buckets -->
 ![候选评分先区分优先区间再比较无线奖励](../../assets/diagrams/ch24/a268-03-scoring-buckets.png)
@@ -169,7 +169,7 @@ Wi-Fi 模块选出自己的网络之后，轮到 Connectivity 排序：先保留
 | 7 | 传输类型偏好 | 源码顺序为以太网、Wi-Fi、蓝牙、蜂窝 |
 | 8 | VCN、未销毁网络、当前满足者 | VCN（Virtual Carrier Network，虚拟运营商网络）供运营商组织底层网络；其余规则处理等价候选并减少无意义切换 |
 
-这张表描述的是逐轮筛选：按顺序一轮一轮比下来，每一轮优先保留符合该条规则的候选，属性之间不做加总。Connectivity 把验证状态、VPN 和销毁状态等运行时信息整理成 `FullScore`；网络模块用 `NetworkScore` 携带 `POLICY_TRANSPORT_PRIMARY`、`POLICY_EXITING` 等策略属性。顺带一提，“所有网络一律未计费优先”这条规则在通用排序代码里尚未实现，对应位置还留着表示“待实现”的 TODO 注释。
+这张表描述的是逐轮筛选：按顺序一轮一轮比下来，每一轮优先保留符合该条规则的候选，属性之间不做加总。Connectivity 把验证状态、VPN 和销毁状态等运行时信息整理成 `FullScore`。网络模块用 `NetworkScore` 携带 `POLICY_TRANSPORT_PRIMARY`、`POLICY_EXITING` 等策略属性。顺带一提，“所有网络一律未计费优先”这条规则在通用排序代码里尚未实现，对应位置还留着表示“待实现”的 TODO 注释。
 
 
 `NET_CAPABILITY_NOT_METERED` 能决定带有该能力要求的请求是否得到满足，Wi-Fi 候选评分也会奖励未计费网络。这两件事各自作用于自己那一层；所有默认网络共用的未计费优先公式，源码里还停留在上一段说的那条 TODO。
@@ -181,7 +181,7 @@ Wi-Fi 模块选出自己的网络之后，轮到 Connectivity 排序：先保留
 | Android 10 / 11（API 29–30） | `NetworkAgent` 整数分数，加上验证状态、VPN 等奖励或惩罚 | 同分行为未定义 |
 | Android 12–17（API 31–37） | `NetworkScore` 与 `FullScore` 策略，由 `NetworkRanker` 逐项筛选 | 旧整数只用于日志和兼容观测，不再参与网络间排序 |
 
-把上面几条规则放在一起，我们就能解释 Wi-Fi RSSI 下降后应用看到的现象：默认网络变化未必马上到来。原因有三条：当前 Wi-Fi 仍可能被判定为足够好；连接新候选并验证公网可达也需要时间；策略结果相同时，`NetworkRanker` 还会保留正在满足请求的网络。
+把上面几条规则放在一起，我们就能解释 Wi-Fi RSSI 下降后应用看到的现象：默认网络变化未必马上到来。原因有三条：当前 Wi-Fi 仍可能被判定为足够好。连接新候选并验证公网可达也需要时间。策略结果相同时，`NetworkRanker` 还会保留正在满足请求的网络。
 
 ### 怎样度量连接切换
 
@@ -203,7 +203,7 @@ Wi-Fi 模块选出自己的网络之后，轮到 Connectivity 排序：先保留
 
 图：默认回调的切网起点记新 onAvailable；能力变化不一定伴随新的默认网络。
 
-OkHttp 的事件序列要整段保留，压成“每种事件只留一个时间戳”会丢掉中间过程。重试、重定向和认证会在同一个 `Call` 中产生多组 DNS、连接、请求和响应事件；复用既有连接时没有 DNS 与 `connect` 事件；双工请求的收发事件还可能交错。
+OkHttp 的事件序列要整段保留，压成“每种事件只留一个时间戳”会丢掉中间过程。重试、重定向和认证会在同一个 `Call` 中产生多组 DNS、连接、请求和响应事件。复用既有连接时没有 DNS 与 `connect` 事件；双工请求的收发事件还可能交错。
 
 下面这段监听器按 OkHttp 5.5.0 的接口签名编写，示范保留部分事件的原始单调时钟时间线：单调时钟只随设备运行时间前进，不受用户改时间或系统校时影响。`defaultGeneration` 是我们为每次默认网络变化分配的递增序号，用来关联一次切网期间的事件：
 
@@ -321,7 +321,9 @@ class TimelineEventListener(
 
 示例固定使用 OkHttp 5.5.0 的 `dispatcherQueueStart(call, dispatcher)` 和 `dispatcherQueueEnd(call, dispatcher)` 签名；截至 2026-10-25，已发布 5.5.1（2026-10-22），这里不随最新版本自动改写示例。升级依赖后，以对应版本的 `EventListener` 源码为准。
 
-监听器由 `EventListener.Factory` 为每个 `Call` 单独创建。一次 `Call` 可能因重试或重定向包含多次 HTTP 交换，也就是多轮请求与响应，所以我们在分析端要按完整事件序列分组；末次 `dnsEnd` 与第一次 `dnsStart` 直接相减，会把中间几轮都算进去。上面的名称与时间戳，用来精确配对并行连接尝试还不够；生产埋点还应记录地址、代理、连接与交换标识，补齐 `connectFailed`、`requestFailed`、`responseFailed` 等失败事件及所需的起止回调。取消事件可能发生在 Call 起止范围外，`canceled` 因此不能无条件视为唯一终点。
+监听器由 `EventListener.Factory` 为每个 `Call` 单独创建。一次 `Call` 可能因重试或重定向包含多次 HTTP 交换，也就是多轮请求与响应，所以我们在分析端要按完整事件序列分组。末次 `dnsEnd` 与第一次 `dnsStart` 直接相减，会把中间几轮都算进去。
+
+上面的名称与时间戳，用来精确配对并行连接尝试还不够。生产埋点还应记录地址、代理、连接与交换标识，补齐 `connectFailed`、`requestFailed`、`responseFailed` 等失败事件及所需的起止回调。取消事件可能发生在 Call 起止范围外，`canceled` 因此只能当作可能的终点之一，是否唯一要结合完整事件序列判断。
 
 `defaultGenerationAtStart` 只说明请求开始时的默认网络是哪一个：复用连接可能建立在更早的默认网络上，显式绑定的客户端还可能使用其他 `Network`。要确认套接字实际经过哪条网络，还要结合绑定配置、系统追踪数据或网络数据包捕获结果。
 
@@ -365,7 +367,7 @@ class TimelineEventListener(
 
 Android 开发者指南在机制概述中说明，使用 `NetworkCallback` 等方式观察连接状态没有统一的额外权限；同一段也要求按具体方法文档检查权限，`registerDefaultNetworkCallback()` 所需的声明，仍以该方法自己的文档为准。
 
-从 Android 8.0、API 26 起，新默认网络触发 `onAvailable()` 后，系统会紧接着按序发送 `onCapabilitiesChanged()`、`onLinkPropertiesChanged()` 的初始状态；`onBlockedStatusChanged()` 是 API 29 新增的公开回调，在本文适用的 API 29–37 范围还会紧随其后提供初始阻塞状态。这些回调里，我们避开同步查询 `getNetworkCapabilities()` 或 `getLinkProperties()`：网络状态可能在收到回调与发起查询之间变化，查询结果会过期或为 `null`。这段追踪器把回调放到调用方提供的 `Handler` 消息队列，并为每次新默认网络分配递增序号：
+从 Android 8.0、API 26 起，新默认网络触发 `onAvailable()` 后，系统会紧接着按序发送 `onCapabilitiesChanged()`、`onLinkPropertiesChanged()` 的初始状态。`onBlockedStatusChanged()` 是 API 29 新增的公开回调，在本文适用的 API 29–37 范围还会紧随其后提供初始阻塞状态。这些回调里，我们避开同步查询 `getNetworkCapabilities()` 或 `getLinkProperties()`：网络状态可能在收到回调与发起查询之间变化，查询结果会过期或为 `null`。这段追踪器把回调放到调用方提供的 `Handler` 消息队列，并为每次新默认网络分配递增序号：
 
 ```kotlin
 sealed interface DefaultNetworkEvent {
@@ -491,17 +493,17 @@ class DefaultNetworkTracker(
 
 #### 2. 在连接层附近区分失败原因
 
-切网之后，连接层附近的失败要区分原因。官方文档说明，新连接在默认网络变化后使用新网络，旧默认网络上的既有连接稍后会被系统终止；所以共享 `OkHttpClient` 和连接池可以照常保留，每次 `onAvailable()` 时销毁客户端或清空整个连接池，还会破坏仍可复用的健康连接。
+切网之后，我们要在连接层附近把失败原因分开。官方文档说明，新连接在默认网络变化后使用新网络，旧默认网络上的既有连接稍后会被系统终止。所以共享 `OkHttpClient` 和连接池可以照常保留，每次 `onAvailable()` 时销毁客户端或清空整个连接池，还会破坏仍可复用的健康连接。
 
-- DNS 返回多个地址时保留全部结果，让 OkHttp 的路由重试与 `fast fallback`（错开尝试备用地址，以较快成功的连接继续） 有选择空间。
+- DNS 返回多个地址时保留全部结果，让 OkHttp 的路由重试与 `fast fallback`（错开尝试备用地址，以较快成功的连接继续）有选择空间。
 - HTTPS URL 始终保留原主机名；把 URL 改成 IP 会破坏 SNI（Server Name Indication，TLS 握手中携带目标主机名的扩展）、证书校验和虚拟主机路由，这不是只替换 HTTP Host 请求头就能补救的。
-- GET 等可安全重试的操作由网络库按配置恢复；OkHttp 的自动恢复并不统一按 HTTP 方法幂等性禁止重放，可重放的 POST 请求也在可能被重试的范围内。支付和提交操作仍需服务端幂等键或查询结果接口。幂等键让服务端把相同标识的重复提交识别为同一次操作。
+- GET 等可安全重试的操作由网络库按配置恢复。OkHttp 的自动恢复并不统一按 HTTP 方法幂等性禁止重放，可重放的 POST 请求也在可能被重试的范围内。支付和提交操作仍需服务端幂等键或查询结果接口。幂等键让服务端把相同标识的重复提交识别为同一次操作。
 - WebSocket、流式响应和上传任务保存应用层进度，在一次调用明确失败后按协议重连。
-- 可延后的后台任务使用 WorkManager（持久后台任务调度库） 的网络约束，避免常驻监听器自行轮询。
+- 可延后的后台任务使用 WorkManager（持久后台任务调度库）的网络约束，避免常驻监听器自行轮询。
 
 显式使用非默认网络只适合少数场景，把套接字绑定到后台网络还要求 `CHANGE_NETWORK_STATE` 权限。
 
-获取目标 `Network` 后，要同时使用 `network.socketFactory` 建立套接字，并用 `network.getAllByName()` 在同一网络上解析域名；否则套接字和 DNS 可能经过不同网络。目标网络丢失后，应取消相关请求；若需要单独清理连接，该绑定客户端应使用专用连接池。大多数应用应继续使用系统默认网络。
+获取目标 `Network` 后，要同时使用 `network.socketFactory` 建立套接字，并用 `network.getAllByName()` 在同一网络上解析域名。否则套接字和 DNS 可能经过不同网络。目标网络丢失后，应取消相关请求。若需要单独清理连接，该绑定客户端应使用专用连接池。大多数应用应继续使用系统默认网络。
 
 <!-- gracker-diagram: a268-09-recover-by-operation -->
 ![切网后的恢复按连接和业务语义推进](../../assets/diagrams/ch24/a268-09-recover-by-operation.png)
@@ -509,6 +511,8 @@ class DefaultNetworkTracker(
 图：连接异常后结果可能未知；收到 VALIDATED 或一次回调之后，重发哪些任务仍要按连接和业务语义逐个判断。
 
 #### 3. 弱网降级按请求类型分层
+
+我们按请求类型分别处理弱网降级，下面这张表列出各类请求的处理方式和不建议做的事：
 
 | 请求类型 | 弱网处理 | 不建议做的事 |
 | --- | --- | --- |
@@ -522,11 +526,11 @@ class DefaultNetworkTracker(
 
 ### 怎样采集系统侧记录
 
-应用日志能证明应用观察到了什么；系统为什么选某个网络，要靠系统侧的记录回答。可复现设备上，我们应同时采集 Connectivity、Wi-Fi 与请求时间线。
+应用日志能证明应用观察到了什么。系统为什么选某个网络，要靠系统侧的记录回答。可复现设备上，我们应同时采集 Connectivity、Wi-Fi 与请求时间线。
 
 #### dumpsys connectivity
 
-`dumpsys` 是经 ADB（Android Debug Bridge，Android 调试桥） 导出系统服务内部状态的诊断命令。保存 ConnectivityService 当前状态用这条命令：
+`dumpsys` 是经 ADB（Android Debug Bridge，Android 调试桥）导出系统服务内部状态的诊断命令。我们用这条命令保存 ConnectivityService 当前状态：
 
 ```bash
 adb shell dumpsys connectivity > connectivity.txt
@@ -544,7 +548,7 @@ adb shell dumpsys connectivity > connectivity.txt
 
 #### dumpsys wifi
 
-这条命令保存 Wi-Fi 服务状态：
+Wi-Fi 服务的状态，我们用这条命令保存：
 
 ```bash
 adb shell dumpsys wifi > wifi.txt
@@ -560,13 +564,13 @@ adb shell dumpsys wifi > wifi.txt
 
 #### bugreport
 
-`bugreport` 是包含多个系统服务状态、日志和配置的诊断包，适合保存难以稳定复现的问题现场：
+`bugreport` 是包含多个系统服务状态、日志和配置的诊断包，难以稳定复现的问题现场我们用它保存：
 
 ```bash
 adb bugreport bugreport-wifi-switch.zip
 ```
 
-`bugreport` 可包含 Connectivity、Wi-Fi、`netd`、NetworkStack、系统日志和设备配置。`netd` 是 Android 负责路由、DNS 解析器配置和防火墙等工作的原生网络守护进程；NetworkStack 是承载网络验证等组件的系统模块。采集时记录操作步骤、单调时钟时间、应用请求编号和预期结果。文件可能含网络标识、地址与用户数据，应限制访问，并按隐私策略及时删除。
+`bugreport` 可包含 Connectivity、Wi-Fi、`netd`、NetworkStack、系统日志和设备配置。`netd` 是 Android 负责路由、DNS 解析器配置和防火墙等工作的原生网络守护进程。NetworkStack 是承载网络验证等组件的系统模块。采集时记录操作步骤、单调时钟时间、应用请求编号和预期结果。文件可能含网络标识、地址与用户数据，应限制访问，并按隐私策略及时删除。
 
 #### Perfetto
 
@@ -584,7 +588,7 @@ Perfetto 是 Android 的系统追踪工具，适合判断网络回调之后是�
 
 ### OEM Wi-Fi 评分为何不同
 
-同一份 AOSP，落到不同设备上，Wi-Fi 行为可能差很多。AOSP 的 Connectivity 选择逻辑位于 Mainline 模块，也就是一类可独立于整机系统版本更新的模块化系统组件；设备厂商能通过 `NetworkScore` 属性表达网络策略，也能通过 Wi-Fi 资源覆盖、HAL（hardware abstraction layer，连接系统框架与厂商实现的硬件抽象层）、芯片固件、内核驱动、漫游策略、双 STA 和厂商服务改变 Wi-Fi 行为。
+同一份 AOSP，落到不同设备上，Wi-Fi 行为可能差很多。AOSP 的 Connectivity 选择逻辑位于 Mainline 模块，也就是一类可独立于整机系统版本更新的模块化系统组件。设备厂商能通过 `NetworkScore` 属性表达网络策略，也能通过 Wi-Fi 资源覆盖、HAL（hardware abstraction layer，连接系统框架与厂商实现的硬件抽象层）、芯片固件、内核驱动、漫游策略、双 STA 和厂商服务改变 Wi-Fi 行为。
 
 `WifiManager.WifiConnectedNetworkScorer` 是只向特定系统组件开放的 `@SystemApi`，并要求签名级权限 `WIFI_UPDATE_USABILITY_STATS_SCORE`，普通第三方应用在这里没有扩展入口。`ScoreUpdateObserver` 对各回传值的用途有明确限定：
 
@@ -609,12 +613,12 @@ Perfetto 是 Android 的系统追踪工具，适合判断网络回调之后是�
 
 ### HTTP/3、QUIC 与网络切换
 
-本文的 `EventListener` 示例与正文一致，都以 OkHttp 5.5.0 为准。OkHttp 自带的传输实现支持 HTTP/1.1 与 HTTP/2，要 HTTP/3 需要另外的方案：HTTP/3 运行在 QUIC 传输协议之上，可选路径包括 Android `HttpEngine`（平台网络引擎 API）、Cronet（Chromium 网络栈的 Android 库） 或官方提供的 Cronet Transport for OkHttp 集成。
+本文的 `EventListener` 示例与正文一致，都以 OkHttp 5.5.0 为准。OkHttp 自带的传输实现支持 HTTP/1.1 与 HTTP/2，要 HTTP/3 需要另外的方案：HTTP/3 运行在 QUIC 传输协议之上，可选路径包括 Android `HttpEngine`（平台网络引擎 API）、Cronet（Chromium 网络栈的 Android 库）或官方提供的 Cronet Transport for OkHttp 集成。
 
-QUIC 用连接 ID 标识一条逻辑连接，连接身份没有完全绑在原来的 IP 地址和端口上，这是连接迁移的协议基础。不过用了 HTTP/3 之后，迁移还要满足条件：`HttpEngine` 和 Cronet 都提供连接迁移选项，只有启用默认网络迁移、请求使用 QUIC 且服务端支持迁移时，活动连接才有机会在网络变化后继续；允许迁往非默认网络还可能用到按量计费的流量。
+QUIC 用连接 ID 标识一条逻辑连接，连接身份没有完全绑在原来的 IP 地址和端口上，这是连接迁移的协议基础。不过用了 HTTP/3 之后，迁移还要满足条件：`HttpEngine` 和 Cronet 都提供连接迁移选项，只有启用默认网络迁移、请求使用 QUIC 且服务端支持迁移时，活动连接才有机会在网络变化后继续。允许迁往非默认网络还可能用到按量计费的流量。
 
 
-分批启用 HTTP/3 时，至少分别记录：
+我们分批启用 HTTP/3 时，至少分别记录：
 
 - 实际协商协议与默认网络序号；
 - QUIC 建连、迁移尝试、迁移结果，以及改用 HTTP/2 的原因；
@@ -632,14 +636,14 @@ QUIC 用连接 ID 标识一条逻辑连接，连接身份没有完全绑在原�
 - OkHttp 保存完整事件序列，多次交换不会覆盖前一组时间戳。
 - 请求编号、默认网络序号、系统追踪与服务端日志能够关联。
 - 大文件任务依据计费能力、用户意图与持久任务状态执行。
-- DNS、连接、TLS 与业务重试都保留失败分类和幂等边界。
-- VPN、OEM 配置、MLO、双 STA 与 HTTP/3 结论都有对应设备证据。
+- DNS、连接、TLS 与业务重试都保留失败分类和幂等适用范围。
+- VPN、OEM 配置、MLO、双 STA 与 HTTP/3 结论都有对应设备上的验证记录。
 
 ## 全文小结
 
 Wi-Fi 模块负责在候选 AP 与 BSSID 中做无线侧选择，Connectivity 模块再依据 `NetworkRequest`、能力与系统策略选择默认 `Network`。RSSI、Wi-Fi 图标、`VALIDATED` 和业务可用性分属不同层，想在应用侧用一个自定义分数复刻系统决策，输入本身就拿不齐。
 
-工程观测的主线，是把默认网络序号、`NetworkCapabilities`、OkHttp 完整事件序列、系统侧记录和服务端请求编号关联起来。OEM 评分、双 STA、MLO 与 HTTP/3 连接迁移都必须用目标设备验证；传输连续性与业务幂等、恢复协议是两件事，后者要单独设计。
+工程观测的主线，是把默认网络序号、`NetworkCapabilities`、OkHttp 完整事件序列、系统侧记录和服务端请求编号关联起来。OEM 评分、双 STA、MLO 与 HTTP/3 连接迁移都必须用目标设备验证。传输连续性与业务幂等、恢复协议是两件事，后者要单独设计。
 
 ## 参考资料
 
