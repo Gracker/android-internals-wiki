@@ -157,12 +157,12 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 | <span style="white-space:nowrap">内存压力</span> | 单个进程缓存、泄漏或对象峰值异常 | reclaim、LMKD、freezer 或产品参数使整机工作集反复失效 |
 | <span style="white-space:nowrap">后台任务延迟</span> | 约束、配额或生命周期使用错误 | 平台 controller、时钟或状态传播出现回归 |
 
-表里的几个术语先交代一下：system service 指运行在系统进程、向 App 或其他系统组件提供能力的服务，reclaim 是内核回收内存页，freezer（系统冻结进程的机制） 会暂时冻结适合的后台进程，LMKD（Low Memory Killer Daemon） 则在内存压力下选择要终止的进程。platform controller 是判断后台任务何时满足运行条件（依赖何时算就绪）的控制模块。
+表里的几个术语先交代一下：system service 指运行在系统进程、向 App 或其他系统组件提供能力的服务，reclaim 是内核回收内存页，freezer（系统冻结进程的机制）会暂时冻结适合的后台进程，LMKD（Low Memory Killer Daemon）则在内存压力下选择要终止的进程。platform controller 是判断后台任务何时满足运行条件（依赖何时算就绪）的控制模块。
 
-一次 trace（按时间记录线程、进程和系统事件的运行轨迹）只是一个快照，判断还要看问题会不会跟着平台变量移动：先找同版本、同设备上的对照 App，再比较不同版本、不同设备，并用 compatibility change（单独启停行为变化的开关）逐项启停行为。问题只有跟着这些变量稳定移动，我们才有足够依据继续往 framework、ART（Android Runtime）、native service（原生系统服务）或 kernel（内核）里查。
+一次 trace（按时间记录线程、进程和系统事件的运行轨迹）只是一个快照，判断还要看问题会不会跟着平台变量移动。我们先找同版本、同设备上的对照 App，再比较不同版本、不同设备，并用 compatibility change（单独启停行为变化的开关）逐项启停行为。问题只有跟着这些变量稳定移动，我们才有足够依据继续往 framework、ART（Android Runtime）、native service（原生系统服务）或 kernel（内核）里查。
 
 <!-- gracker-diagram: ch18-01-01-platform-triage -->
-![从公共路径证据决定排查层级](../../assets/diagrams/ch18/ch18-01-01-platform-triage.png)
+![从公共路径线索决定排查层级](../../assets/diagrams/ch18/ch18-01-01-platform-triage.png)
 
 图：先复现用户动作，再用同机应用与平台变量对照判断公共路径是否可疑。 同一时间变慢只是候选线索；单次 trace 或跨设备差异也一样，坐实平台根因要靠同机对照和变量实验。
 
@@ -170,10 +170,10 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 判断归到平台之后，我们要按一个稳定的顺序往下读。平台性能路径可以分成五层，每一层帮我们确认成本和对外行为落在哪里；这五层是纯技术分层，团队的组织架构是另一回事。
 
-1. **应用与公开 API**：调用频率、参数规模、`targetSdkVersion`（App 声明适配到的 API 级别） 和公开行为约定。
+1. **应用与公开 API**：调用频率、参数规模、`targetSdkVersion`（App 声明适配到的 API 级别）和公开行为约定。
 2. **Framework 与 system service**：Java/Kotlin 状态机、Binder 服务、锁和生命周期。
 3. **Native service 与运行时**：ART、SurfaceFlinger（显示合成服务）、media、netd（网络管理服务）、libbinder 等原生进程或库。
-4. **Kernel 与驱动**：调度、内存、Binder driver（Binder 的内核驱动）、文件系统、block I/O（面向存储块设备的读写） 和设备驱动。
+4. **Kernel 与驱动**：调度、内存、Binder driver（Binder 的内核驱动）、文件系统、block I/O（面向存储块设备的读写）和设备驱动。
 5. **硬件与产品策略**：SoC（System on Chip，片上系统）、固件、Power/Thermal HAL（电源与温控的硬件抽象层）、显示和厂商配置。
 
 一次等待还可能跨越多层。比如同步 Binder 的调用方等回复时，线程状态可能显示为 `Sleeping`，但线程状态本身只说明它在等；等的是不是 Binder，要结合事务关联和调用栈才能确认，根因在调用方还是服务端，也要到这一步才有答案。确定是同步等待之后，我们再往下追目标线程的 runnable delay（已可运行但仍等 CPU）、服务端锁、TEE（可信执行环境）、块设备或驱动。调用方、目标进程、内核等待和硬件状态都保留下来，把成本落实到具体依赖，最后才决定修改哪一层。
@@ -195,7 +195,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 第三类材料来自设备本身。最终产品还会受到 aconfig、DeviceConfig、Mainline（可独立更新的系统模块）模块、vendor（设备或芯片厂商）配置、kernel config、boot 参数和硬件能力的影响；aconfig 与 DeviceConfig 都能承载平台功能开关，只是生效阶段和更新方式不同。所以做设备结论时，我们至少要拿到 build fingerprint（唯一标识系统构建的一组属性）、target SDK、ART/APEX（系统模块容器）版本、kernel release 和相关功能状态，再用 trace、dump（状态或内存转储）与实验结果说明这次受测的工作负载实际走到了哪条路径。
 
-反过来也一样：源码里有某个函数、内核配置项默认 `y`，或系统版本号满足要求，都只是平台侧的条件；目标设备是否真的启用了该功能，还要看产品配置、模块版本或运行时开关，它们都可能改变最终状态。
+反过来也一样：源码里有某个函数、内核配置项默认 `y`，或系统版本号满足要求，都只是平台侧的条件。目标设备是否真的启用了该功能，还要看产品配置、模块版本或运行时开关，它们都可能改变最终状态。
 
 
 ### 把版本与交付路径拆开
@@ -210,7 +210,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 | Vendor service / HAL | vendor 分区或厂商 OTA | 接口版本、SoC/固件、产品配置 |
 | 应用编译输入 | APK/AAB、DM、Profile | 安装来源、compiler filter、产物位置 |
 
-表里的载体也有几个术语要交代，先看系统侧。OTA（Over-the-Air）指设备通过网络接收的系统更新，product overlay 是产品对平台资源或配置的覆盖；`boot` 通常承载内核，`vendor_boot` 承载 vendor ramdisk、DTB 等启动数据，模块还可能位于 `system_dlkm`/`vendor_dlkm`；具体依设备布局，最终 `.config` 记录实际构建进内核的选项。
+表里的载体也有几个术语要交代，先看系统侧。OTA（Over-the-Air）指设备通过网络接收的系统更新，product overlay 是产品对平台资源或配置的覆盖。`boot` 通常承载内核，`vendor_boot` 承载 vendor ramdisk、DTB 等启动数据，模块还可能位于 `system_dlkm`/`vendor_dlkm`。具体依设备布局，最终 `.config` 记录实际构建进内核的选项。
 
 再看应用侧的编译输入。APK 是 App 安装包，AAB 是供应用商店生成设备适配 APK 的 Android App Bundle；DM（Dex Metadata）和 Profile 为 ART 提供安装或编译输入，compiler filter 决定只做验证，还是采用不同强度的 AOT（Ahead-of-Time，运行前编译）。
 
@@ -235,7 +235,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 #### 4. 一次只改变一个主要变量
 
-平台、kernel、vendor、配置和 App 同时变化时，结果归因就乱了。能用 compat change、feature flag（功能开关，是否可在运行时修改取决于实现）、build flag（构建时开关） 或小补丁在同一设备上做 A/B 对照时，优先做改动前后成对比较的实验；实在隔离不了变量，报告就要相应降低结论强度。
+平台、kernel、vendor、配置和 App 同时变化时，结果归因就乱了。能用 compat change、feature flag（功能开关，是否可在运行时修改取决于实现）、build flag（构建时开关）或小补丁在同一设备上做 A/B 对照时，优先做改动前后成对比较的实验；实在隔离不了变量，报告就要相应降低结论强度。
 
 #### 5. 同时检查副作用
 
@@ -270,7 +270,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 #### 用反馈信号代替固定策略
 
-最后一个模式是用反馈信号代替固定策略：ADPF（Android Dynamic Performance Framework）让应用向系统提示性能需求，PSI（Pressure Stall Information）统计 CPU、内存或 I/O 压力造成的停顿，thermal（温度与热节流状态）和 headroom（距离温度或资源上限的余量）提供热状态与余量读数，profile-guided optimization（根据真实执行热点指导编译优化）则把真实热点用于指导编译。这些反馈信号可能延迟、缺失，也会受产品实现影响，所以控制逻辑要有静态回退、滞回和频率限制；滞回指进入和退出某状态使用不同阈值，能避免读数在阈值附近反复切换。
+最后一个模式是用反馈信号代替固定策略。ADPF（Android Dynamic Performance Framework）让应用向系统提示性能需求，PSI（Pressure Stall Information）统计 CPU、内存或 I/O 压力造成的停顿。thermal（温度与热节流状态）和 headroom（距离温度或资源上限的余量）提供热状态与余量读数，profile-guided optimization（根据真实执行热点指导编译优化）则把真实热点用于指导编译。这些反馈信号可能延迟、缺失，也会受产品实现影响，所以控制逻辑要有静态回退、滞回和频率限制。滞回指进入和退出某状态使用不同阈值，能避免读数在阈值附近反复切换。
 
 
 ### 设备样本按瓶颈维度选择
@@ -295,7 +295,7 @@ Android Go 能代表一类低资源配置，覆盖不了所有低性能或特殊
 - [ ] 问题能跨应用或随平台变量稳定复现。
 - [ ] 公开接口与行为约定、固定 tag 源码和设备运行数据没有互相替代。
 - [ ] 平台、target、Mainline、kernel 和 vendor 版本分别记录。
-- [ ] 指标包含用户动作、起止边界、样本数和分位数。
+- [ ] 指标包含用户动作、起点和终点、样本数和分位数。
 - [ ] trace 解释等待对象，统计证明总体变化。
 - [ ] 实验只改变一个主要变量，或明确说明隔离不了的混杂项。
 - [ ] 稳定性、资源、正确性、兼容性与安全回归已覆盖。
@@ -363,13 +363,13 @@ Android 14 对大多数新安装且 target 33 及以上、未命中豁免的应�
 
 #### 通知跳板
 
-对 target 31 的 App，通过通知启动 BroadcastReceiver（广播接收器） 或 Service、再由中间组件转启 Activity（界面组件） 的跳板路径已经失效；通知点击应直接使用指向 Activity（界面） 的 `PendingIntent`，也就是交给系统稍后代表 App 执行的封装操作。迁移后冷启动链路会少一个中间组件，收益大小取决于原有实现，事先预设一个固定时延并不可靠。
+对 target 31 的 App，通过通知启动 BroadcastReceiver（广播接收器）或 Service、再由中间组件转启 Activity（界面组件）的跳板路径已经失效；通知点击应直接使用指向 Activity（界面）的 `PendingIntent`，也就是交给系统稍后代表 App 执行的封装操作。迁移后冷启动链路会少一个中间组件，收益大小取决于原有实现，事先预设一个固定时延并不可靠。
 
 #### Stretch Overscroll 与性能提示
 
 Android 12 为所有 App 引入 stretch overscroll（滚动到边界后拉伸内容的过度滚动效果）。自行处理边缘效果的自定义滚动容器，要检查重复拉伸、额外绘制和触摸反馈是否一致。
 
-`PerformanceHintManager` 也在 API 31 提供公开入口，App 可用线程组、目标工作时长和实际工作时长向系统表达持续负载。它属于 ADPF（Android Dynamic Performance Framework，应用与系统协同提示性能需求） 的 CPU 性能提示路径，与 Game Mode 是两套 API：Game Mode 描述游戏偏好的性能或省电模式，替代不了每帧工作时长反馈。
+`PerformanceHintManager` 也在 API 31 提供公开入口，App 可用线程组、目标工作时长和实际工作时长向系统表达持续负载。它属于 ADPF（Android Dynamic Performance Framework，应用与系统协同提示性能需求）的 CPU 性能提示路径，与 Game Mode 是两套 API：Game Mode 描述游戏偏好的性能或省电模式，替代不了每帧工作时长反馈。
 
 
 ### Android 13（API 33）：权限与帧标识能力扩展
@@ -444,7 +444,7 @@ target 35 的 App 在后台运行 `dataSync` 和 `mediaProcessing` 前台服务�
 
 #### 16 KB 页面大小
 
-Android 15 开始支持 16 KB 页大小的 arm64（64 位 ARM 架构） 设备，但它在 Android 15 还没有成为所有设备的默认配置。含原生代码的 APK 要检查 ELF（Executable and Linkable Format，原生可执行文件与共享库格式）段对齐、打包对齐、预编译依赖和运行期页大小假设。
+Android 15 开始支持 16 KB 页大小的 arm64（64 位 ARM 架构）设备，但它在 Android 15 还没有成为所有设备的默认配置。含原生代码的 APK 要检查 ELF（Executable and Linkable Format，原生可执行文件与共享库格式）段对齐、打包对齐、预编译依赖和运行期页大小假设。
 
 页大小变化会影响页表、缺页、映射粒度和小对象驻留开销，方向取决于工作负载。系统版本说明不了设备页大小，我们要通过运行期 API 或系统信息识别，再在 4 KB 与 16 KB 环境分别测量。
 
@@ -460,9 +460,9 @@ Android 16 的主题是补全诊断信息：触发式 Profiling、启动组件�
 
 #### 启动、帧与作业诊断
 
-`ApplicationStartInfo.getStartComponent()` 在 API 36 加入，用于标识触发进程启动的组件类型。启动性能数据我们按 Activity、Service、BroadcastReceiver、ContentProvider（数据提供组件） 等入口分组，避免把不同启动原因混进同一组分位数。
+`ApplicationStartInfo.getStartComponent()` 在 API 36 加入，用于标识触发进程启动的组件类型。启动性能数据我们按 Activity、Service、BroadcastReceiver、ContentProvider（数据提供组件）等入口分组，避免把不同启动原因混进同一组分位数。
 
-帧这边，`FrameMetrics.FRAME_TIMELINE_VSYNC_ID` 同样在 API 36 提供，返回当前帧 timeline 的 Vsync ID，我们用它关联应用里的帧和 HWUI（Android 的硬件加速 UI 渲染管线）、SurfaceFlinger（系统图形合成服务） 和 Perfetto（Android 系统性能追踪工具） 里的帧记录。设备或窗口条件不支持时，分析工具要保留缺失值。
+帧这边，`FrameMetrics.FRAME_TIMELINE_VSYNC_ID` 同样在 API 36 提供，返回当前帧 timeline 的 Vsync ID，我们用它关联应用里的帧和 HWUI（Android 的硬件加速 UI 渲染管线）、SurfaceFlinger（系统图形合成服务）和 Perfetto（Android 系统性能追踪工具）里的帧记录。设备或窗口条件不支持时，分析工具要保留缺失值。
 
 后台任务这边，`JobScheduler.getPendingJobReasons()` 返回一个作业当前可能存在的多个等待原因，`getPendingJobReasonsHistory()` 返回近期的约束变化。约束包括 App 显式要求的网络、电量条件，也包括系统隐式施加的配额或待机限制。后台任务“没运行”时，我们先读约束历史，再查配额、网络、电量和待机状态，比只看一次当前状态更可靠。
 
@@ -481,11 +481,11 @@ target 36 还可以用 `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` 暂时退
 
 #### 预测性返回、定期任务与 edge-to-edge
 
-target 36 的 App 运行在 Android 16 及以上时，系统默认启用 back-to-home（返回桌面）、cross-task（跨任务）、cross-activity（跨 Activity） 的预测性返回动画，旧的 `onBackPressed()` 不再收到调用，`KEYCODE_BACK` 也不再分发。AndroidX 返回分发器、平台返回回调和页面状态恢复都要一并测试；清单里的 `android:enableOnBackInvokedCallback="false"` 只适合作为临时退出手段。
+target 36 的 App 运行在 Android 16 及以上时，系统默认启用 back-to-home（返回桌面）、cross-task（跨任务）、cross-activity（跨 Activity）的预测性返回动画，旧的 `onBackPressed()` 不再收到调用，`KEYCODE_BACK` 也不再分发。AndroidX 返回分发器、平台返回回调和页面状态恢复都要一并测试；清单里的 `android:enableOnBackInvokedCallback="false"` 只适合作为临时退出手段。
 
 `ScheduledThreadPoolExecutor.scheduleAtFixedRate()` 也有 target 36 行为变化。进程离开有效生命周期而错过多个周期后，恢复时最多立即执行一个遗漏任务。依赖“恢复后补跑全部周期”的统计或维护逻辑需要改成显式计算缺口。
 
-对运行在 Android 16 且 target 36 的 App，系统不再接受 `windowOptOutEdgeToEdgeEnforcement` 退出配置。edge-to-edge 表示内容可以绘制到状态栏和导航栏所在区域，页面要正确处理 system bar（系统栏）、display cutout（刘海或挖孔区域） 和 IME 提供的 insets（需要避让的边缘距离）。布局区域变化会影响测量、绘制和滚动范围，基准测试必须用迁移后的最终布局。
+对运行在 Android 16 且 target 36 的 App，系统不再接受 `windowOptOutEdgeToEdgeEnforcement` 退出配置。edge-to-edge 表示内容可以绘制到状态栏和导航栏所在区域，页面要正确处理 system bar（系统栏）、display cutout（刘海或挖孔区域）和 IME 提供的 insets（需要避让的边缘距离）。布局区域变化会影响测量、绘制和滚动范围，基准测试必须用迁移后的最终布局。
 
 
 ### Android 17（API 37）：消息队列、GC 与现场诊断
@@ -496,11 +496,11 @@ Android 17 的变化深入平台内部：消息队列换了实现，ART 加了�
 
 运行在 Android 17 且 target 37 的 App 使用新的 lock-free（无锁）`MessageQueue` 实现。lock-free 指消息入队不再依赖一把全局锁：并发竞争时系统整体仍有线程能前进，每次操作的耗时并不因此固定。官方目标是减少锁竞争和漏帧；公开 API 语义保持兼容，依赖反射读取私有字段或方法的代码会先暴露问题。
 
-兼容层仍保留 `mMessages` 字段，但新实现下该字段始终为 `null`，已经反映不了队列是否为空。Espresso、Robolectric 和自研空闲判断等测试依赖需要升级，具体版本基线在后文「兼容性风险与测试方式」给出。我们可以在 debuggable（允许调试器附加的） 构建上用兼容性开关 `USE_NEW_MESSAGEQUEUE` 提前测试。测试范围要覆盖 Handler 密集场景、测试框架空闲判断和依赖反射的 SDK，也别漏掉 IdleHandler（消息队列空闲时的回调）和同步屏障（暂时只放行异步消息的队列标记）这两处细节。
+兼容层仍保留 `mMessages` 字段，但新实现下该字段始终为 `null`，已经反映不了队列是否为空。Espresso、Robolectric 和自研空闲判断等测试依赖需要升级，具体版本基线在后文「兼容性风险与测试方式」给出。我们可以在 debuggable（允许调试器附加的）构建上用兼容性开关 `USE_NEW_MESSAGEQUEUE` 提前测试。测试范围要覆盖 Handler 密集场景、测试框架空闲判断和依赖反射的 SDK，也别漏掉 IdleHandler（消息队列空闲时的回调）和同步屏障（暂时只放行异步消息的队列标记）这两处细节。
 
 #### ART 分代 Concurrent Mark-Compact
 
-Android 17 发布的 ART Concurrent Mark-Compact（并发标记压缩，下文简称 CMC）支持分代 GC。年轻代对象通常存活时间短，平台可以用更频繁、成本较低的 young collection（只覆盖年轻代的回收） 处理这部分对象，再按条件执行覆盖更大范围堆的 full collection（覆盖更大范围堆的回收）。
+Android 17 发布的 ART Concurrent Mark-Compact（并发标记压缩，下文简称 CMC）支持分代 GC。年轻代对象通常存活时间短，平台可以用更频繁、成本较低的 young collection（只覆盖年轻代的回收）处理这部分对象，再按条件执行覆盖更大范围堆的 full collection（覆盖更大范围堆的回收）。
 
 这项变化与 `userfaultfd`（Linux 用户态缺页处理机制）是两回事：CMC 使用 userfaultfd 的演进早于 Android 17，Android 17 新增的是按对象代际选择回收范围的策略。
 
@@ -520,9 +520,9 @@ OOM 触发要求自定义 `Thread.UncaughtExceptionHandler` 调用默认异常�
 
 #### App 内存限制
 
-Android 17 对所有 App 引入按设备总 RAM 设定的保守内存限制，具体是否实施因设备而异。命中限制后的 `ApplicationExitInfo` 识别方式随系统小版本变化：本文 r1 所属的 Android 17.0 与 QPR1 使用 `REASON_OTHER` 加 description 中的 `MemoryLimiter:AnonSwap`（AnonSwap 是该限制器的匿名内存与 swap 计量口径），QPR2（API 37.2）起使用独立的 `REASON_MEMORY_LIMITER`。排查时先记录系统小版本，再选择对应识别分支；具体边界、复现限制和抓取 heap dump 的命令见后文「运行在 Android 17 时还要检查的项目」。
+Android 17 对所有 App 引入按设备总 RAM 设定的保守内存限制，具体是否实施因设备而异。命中限制后的 `ApplicationExitInfo` 识别方式随系统小版本变化：本文 r1 所属的 Android 17.0 与 QPR1 使用 `REASON_OTHER` 加 description 中的 `MemoryLimiter:AnonSwap`（AnonSwap 是该限制器的匿名内存与 swap 计量口径），QPR2（API 37.2）起使用独立的 `REASON_MEMORY_LIMITER`。排查时先记录系统小版本，再选择对应识别分支；具体范围、复现限制和抓取 heap dump 的命令见后文「运行在 Android 17 时还要检查的项目」。
 
-#### Android 17 的 NPU 与 NNAPI 边界
+#### NPU 访问声明与 NNAPI 状态
 
 Android 17 要求 target 37 的 App 在直接访问 NPU（Neural Processing Unit，神经网络处理器）时声明 `FEATURE_NEURAL_PROCESSING_UNIT`。它约束的是设备能力声明与访问范围；模型会不会因此自动提速，还要另行验证。
 
@@ -532,6 +532,8 @@ NNAPI（Neural Networks API）的 NDK App 接口从 Android 15 起已废弃，NN
 
 
 ### 新增性能 API 的演进脉络
+
+下表按加入版本整理这些 API 的用途和使用限制。
 
 | API | <span style="white-space:nowrap">加入版本</span> | 用途 | 使用边界 |
 | --- | --- | --- | --- |
@@ -630,7 +632,7 @@ NNAPI NDK 从 Android 15 起废弃。新推理方案应评估目标运行时及�
 
 ## Android 17 行为、开关与适配验证
 
-我们把 Android 17 的变化放到 API 级别、AOSP tag、feature flag（平台功能开关） 和 OEM 实现四个层面核对。
+Android 17 的变化要从四个层面核对：API 级别、AOSP tag、feature flag（平台功能开关）和 OEM 实现，我们按这四个层面分开看。这一节先按触发条件给变化分组，再逐项看具体变化和验证方法。
 
 ### 四组变化按触发条件区分
 
@@ -643,7 +645,7 @@ NNAPI NDK 从 Android 15 起废弃。新推理方案应评估目标运行时及�
 | <span style="white-space:nowrap">API 与</span><br><span style="white-space:nowrap">运行时能力</span> | API 37 或 Android 17 的系统组件提供能力 | <code>Profiling<wbr>Trigger</code>、<code>Job<wbr>Scheduler.<wbr>get<wbr>Pending<wbr>Job<wbr>Reason<wbr>Stats()</code>、ART 分代 CMC |
 | <span style="white-space:nowrap">延续性</span><br><span style="white-space:nowrap">兼容要求</span> | 早于 Android 17 已出现，升级时仍需满足 | 16KB 页面大小 |
 
-这四类变化的验证方法也不同：行为开关要做兼容性 A/B，也就是在同一应用上分别启用和关闭开关；公开 API 要检查返回值范围；ART 与图形实现要读 trace；16KB 要检查每个 ELF（Executable and Linkable Format，原生可执行文件和共享库格式） 及其打包对齐。
+这四类变化的验证方法也不同。行为开关要做兼容性 A/B，也就是在同一应用上分别启用和关闭开关。公开 API 要检查返回值范围，ART 与图形实现要读 trace。16KB 要检查每个 ELF（Executable and Linkable Format，原生可执行文件和共享库格式）及其打包对齐。
 
 ### DeliQueue：重写的是消息入队争用
 
@@ -654,7 +656,7 @@ NNAPI NDK 从 Android 15 起废弃。新推理方案应评估目标运行时及�
 旧实现遇到高并发投递时可能出现优先级反转：较低优先级线程在队列维护代码中持锁，主线程等待 monitor。此时我们沿 Perfetto 的 `android.monitor_contention` 事件回到 waiter 与 owner 的调用栈，确认 owner 是否位于 `MessageQueue.enqueueMessage()` 附近；只看主线程处于 Sleeping 状态，说明不了是消息队列锁。
 
 
-#### Android 17 的启用边界
+#### DeliQueue 的启用条件
 
 Android 17 对 target SDK 37 及以上应用启用新的 lock-free `MessageQueue`，这里的 lock-free 指消息入队不再依赖一把全局锁。`android-17.0.0_r1` 把兼容实现和并发实现放在同一个文件：
 
@@ -662,9 +664,7 @@ Android 17 对 target SDK 37 及以上应用启用新的 lock-free `MessageQueue
 
 该文件中的 compat change ID（兼容性变更编号）为 `USE_NEW_MESSAGEQUEUE = 421623328L`。应用侧的选择条件来自 `CompatChanges.isChangeEnabled(USE_NEW_MESSAGEQUEUE)`；平台还保留 feature flag 和系统进程选择逻辑，所以从应用 target SDK 推不出所有系统进程的队列模式。
 
-官方把这套设计称为 DeliQueue。下图只表达职责分离：producer 指投递消息的线程，consumer 指取出消息的 Looper 线程；图中出现的名称在 r1 里未必有同名 Java 类。
-
-具体数据流见下图；图中另标出 Looper 自投递的直接写入路径。
+官方把这套设计称为 DeliQueue。下图只表达职责分离：producer 指投递消息的线程，consumer 指取出消息的 Looper 线程；图中出现的名称在 r1 里未必有同名 Java 类。具体数据流我们放在下图；图中另标出 Looper 自投递的直接写入路径。
 
 后台 producer 通过 CAS（compare-and-set，比较并交换）把消息压入 Treiber stack——一种用 CAS 更新栈顶的无锁链栈。Looper 端把栈中的一批节点 drain 到有序集合，再按投递时间和序号选择消息；Looper 线程给自己的队列投递时，另有直接写入有序集合的快速路径。同步屏障是队列中的特殊标记，可让异步消息越过暂时被拦住的普通消息，因此仍会影响两类消息的选择。
 
@@ -681,7 +681,7 @@ Android Developers Blog 用 “Treiber stack + single-threaded min-heap” 解�
 - 同一 `when` 下用 `insertSeq` 保持顺序；`sendMessageAtFrontOfQueue()` 使用递减序号维持队首投递语义。
 - 移除路径会以原子标记完成逻辑删除，Looper 随后跳过或清理已移除节点。
 
-所以，这里的“MessageStack / MessageHeap”只表示写入栈和有序读取端的职责。r1 没有 `MessageStack.java`、`MessageHeap.java`、`CombinedDeliMessageQueue/` 或 `LegacyMessageQueue/` 这些路径。源码定位应以 `CombinedMessageQueue/MessageQueue.java` 为准。
+所以，这里的“MessageStack / MessageHeap”只表示写入栈和有序读取端的职责。r1 没有 `MessageStack.java`、`MessageHeap.java`、`CombinedDeliMessageQueue/` 或 `LegacyMessageQueue/` 这些路径，所以我们定位源码时以 `CombinedMessageQueue/MessageQueue.java` 为准。
 
 “lock-free MessageQueue”说的只是消息入队的共享关键路径，并不涵盖整个文件：IdleHandler、文件描述符监听、drain 完成通知等辅助状态仍可用 `synchronized` 或 `ReentrantLock`。这套设计保证的是系统在竞争下能持续推进，保证不了每个线程都在固定次数内完成操作。
 
@@ -694,7 +694,7 @@ Android Developers Blog 用 “Treiber stack + single-threaded min-heap” 解�
 
 Looper 进入并发实现的 `nextMessage()` 后，会把栈状态切到 active，取得旧栈顶并调用 `drainStack(oldTop)`。随后 Looper 从普通、异步两个集合取最早项，结合同步屏障和当前时间决定交付、等待或再次循环。
 
-drain 是批量转移点，也是看 trace 时的分界线：producer 的 CAS 完成只代表消息已发布到并发栈，消息要按 `when` 进入可交付顺序，还得等 Looper 完成 drain。高频 producer 仍可能增加 Looper 的整理工作，所以 lock contention 下降了，队列积压未必跟着消失。
+drain 是批量转移点，也是我们看 trace 时的分界线：producer 的 CAS 完成只代表消息已发布到并发栈，消息要按 `when` 进入可交付顺序，还得等 Looper 完成 drain。高频 producer 仍可能增加 Looper 的整理工作，所以 lock contention 下降了，队列积压未必跟着消失。
 
 #### 兼容性风险与测试方式
 
@@ -718,7 +718,7 @@ adb shell am compat disable USE_NEW_MESSAGEQUEUE com.example.app
 adb shell am force-stop com.example.app
 ```
 
-每次切换后都重新启动进程，并保持机型、构建、场景、trace 配置和热状态一致。compat disable 适合定位问题，发布 target SDK 37 的版本时别依赖它。
+我们每次切换后都重新启动进程，并保持机型、构建、场景、trace 配置和热状态一致。compat disable 适合定位问题，发布 target SDK 37 的版本时别依赖它。
 
 #### 公开性能数据该怎样使用
 
@@ -752,7 +752,7 @@ data_sources {
 
 ART 在 Android 10 已有分代 Concurrent Copying（CC，并发复制）回收器，Android 17 的变化是 Concurrent Mark-Compact（CMC，并发标记-压缩）加入分代能力。把这两件事写成“Android 17 才有分代 GC”就错了。
 
-官方对收益的表述是：更频繁、成本更低的年轻代回收可减轻 GC 对应用的干扰，并改善最大 RSS（resident set size，进程驻留内存）；适用于所有应用的暂停时间或内存百分比，官方没有给出。列表、图片和解析场景都应在自己的分配速率与对象存活分布下测量。
+官方对收益的表述是：更频繁、成本更低的年轻代回收可减轻 GC 对应用的干扰，并改善最大 RSS（resident set size，进程驻留内存）；适用于所有应用的暂停时间或内存百分比，官方没有给出。列表、图片和解析场景，我们都应在自己的分配速率与对象存活分布下测量。
 
 #### r1 的 young、mid、old 模型
 
@@ -761,7 +761,7 @@ ART 在 Android 10 已有分代 Concurrent Copying（CC，并发复制）回收�
 1. 对象存活一次 GC 后进入 mid。
 2. 下一次 young GC 同时标记 young 与 mid，并通过 card table 处理 old 到年轻区域的引用。card table 是按固定内存片记录跨代引用的表，可避免每次都扫描整个 old 区域。
 3. 存活的 mid 对象压缩后晋升 old，存活的 young 对象压缩后进入 mid。
-4. full GC 处理全堆，并重置或更新分代边界。
+4. full GC 处理全堆，并重置或更新分代的划分。
 
 “young GC 完全忽略 old”这个说法在这里不成立：old 区域通常不做整区追踪和压缩，但 old-to-young 引用仍要靠 aged/dirty cards 与根处理保证可达性。
 
@@ -811,6 +811,8 @@ Android 17 为 `ProfilingManager` 增加多种系统 trigger，也就是由特�
 
 #### API 37 主要 trigger 与产物
 
+下表按触发条件列出 API 37 的主要 trigger，以及每种 trigger 定义的产物和附带条件。
+
 | trigger | 触发条件 | API 37 定义的产物或边界 |
 |:---|:---|:---|
 | <code>TRIGGER_<wbr>TYPE_<wbr>COLD_<wbr>START</code> | <code>Application<wbr>Start<wbr>Info.<wbr>START_<wbr>TYPE_<wbr>COLD</code> | 新启动 system trace + stack sampling；采集可能延迟开始，至 <code>report<wbr>Fully<wbr>Drawn()</code> 或默认 5 秒超时 |
@@ -848,7 +850,7 @@ if (Build.VERSION.SDK_INT >= 37) {
 
 `setRateLimitingPeriodHours(24)` 表达应用的最短采集间隔，系统仍可能更严格或无产物。规则按进程注册，结果交给全局 listener；回调仅在 `ERROR_NONE` 时读取文件路径，并根据 trigger/tag 分型，失败与超时另记状态。不要把空路径当成功，也不要因注册成功就宣称每次事件都有产物。
 
-把 trigger 当作线上现场数据的入口，不要把它写成常驻采样器。产物可能包含堆对象、调用栈和业务标识，上传与保留策略要遵守隐私、权限和数据最小化要求。完整使用方式参阅 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
+我们把 trigger 当作线上现场数据的入口，不要把它写成常驻采样器。产物可能包含堆对象、调用栈和业务标识，上传与保留策略要遵守隐私、权限和数据最小化要求。完整使用方式参阅 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
 
 <!-- gracker-diagram: ch18-01-25-profiling-trigger -->
 ![系统 trigger 从注册到产物的条件链](../../assets/diagrams/ch18/ch18-01-25-profiling-trigger.png)
@@ -867,7 +869,7 @@ API 36 已能查到当前 pending reasons（任务暂时执行不了的原因）
 
 - current reasons 回答此刻卡在哪里。
 - history 回答约束在何时变化。
-- stats 比较各原因累计阻塞时长；若要算占比，另取同口径 wall time（实际流逝的等待时间）。原因可重叠，各项占比不必合计 100%，把 Duration 相加也算不出 wall time。
+- stats 比较各原因累计阻塞时长；若要算占比，另取同一统计范围内的 wall time（实际流逝的等待时间）。原因可重叠，各项占比不必合计 100%，把 Duration 相加也算不出 wall time。
 
 WorkManager 场景还要建立 `WorkSpec` 与系统 job ID 的映射；`WorkSpec` 是 WorkManager 保存的一条内部任务记录。否则，拿错 job ID 会把调度问题变成数据对齐问题。后台调度机制参阅 [5.3 后台执行、任务调度与 App Hibernation](../../part1-fundamentals/ch05-cpu-power/03-background-jobs-hibernation.md)。
 
@@ -881,7 +883,7 @@ Android 17 上运行且 target SDK 37 及以上的应用，对 `static final` �
 - Java reflection 写入会抛出 `IllegalAccessException`。
 - JNI（Java Native Interface，Java/Kotlin 与原生代码的调用接口）`SetStatic<Type>Field()` 写入会导致应用崩溃。
 
-影响面常在测试注入、旧序列化框架、热修复和 native 测试工具，`setAccessible(true)` 绕不过该限制。将可变测试值放进构造参数、接口、配置对象或专用的测试替换点，常量继续保持常量。发布前同时扫描 Java/Kotlin 反射与 JNI，因为两条失败路径不同。
+影响面常在测试注入、旧序列化框架、热修复和 native 测试工具，`setAccessible(true)` 绕不过该限制。将可变测试值放进构造参数、接口、配置对象或专用的测试替换点，常量继续保持常量。发布前我们同时扫描 Java/Kotlin 反射与 JNI，因为两条失败路径不同。
 
 这项约束允许 ART 更积极地依赖常量语义做优化，但某段业务代码是否因此获得可测加速，还要单独测量。迁移目标是移除未受规范保证的写入行为。
 
@@ -892,7 +894,7 @@ Android 17 上运行且 target SDK 37 及以上的应用，对 `static final` �
 
 #### 大屏方向、尺寸与 Activity 配置变化
 
-target SDK 37 应用运行在 smallest width（配置中的最小可用宽度） 至少 600dp 的大屏上时，平台会忽略固定方向、不可调整大小和宽高比限制，包括相关 manifest 属性与 `setRequestedOrientation()` 的值。
+target SDK 37 应用运行在 smallest width（配置中的最小可用宽度）至少 600dp 的大屏上时，平台会忽略固定方向、不可调整大小和宽高比限制，包括相关 manifest 属性与 `setRequestedOrientation()` 的值。
 
 以 `android:appCategory` 识别的游戏、较小屏幕以及用户在设备设置中的显式选择属于文档列出的例外。
 
@@ -901,11 +903,11 @@ target SDK 37 应用运行在 smallest width（配置中的最小可用宽度）
 - 用 `WindowMetrics`（当前窗口可用范围）和自适应布局决定内容结构，避免用物理屏幕尺寸或启动方向固化布局。
 - 保存编辑、滚动、播放等 UI 状态，覆盖旋转、折叠、多窗口和桌面自由窗口。
 - 检查相机预览、Surface、地图和 `AndroidView` 等嵌入组件在尺寸连续变化时的重建成本。
-- 用 Perfetto 观察配置变化附近的 lifecycle、`performTraversals`（View 的一轮测量、布局与绘制遍历）、buffer queue（图形生产者与消费者之间的缓冲队列） 和 missed frame。
+- 用 Perfetto 观察配置变化附近的 lifecycle、`performTraversals`（View 的一轮测量、布局与绘制遍历）、buffer queue（图形生产者与消费者之间的缓冲队列）和 missed frame。
 
-大屏约束由 target SDK 37 触发，下面的 Activity 重建优化则是另一类 Android 17 平台默认规则。官方运行时配置指南没有为它声明 target SDK 门槛：keyboard、keyboardHidden、navigation、touchscreen、colorMode，以及进出 desk UI mode 时，系统默认不再销毁重建 Activity，而是保留实例并调用 `onConfigurationChanged()`。
+大屏约束由 target SDK 37 触发，我们后面要讲的 Activity 重建优化则是另一类 Android 17 平台默认规则。官方运行时配置指南没有为它声明 target SDK 门槛：keyboard、keyboardHidden、navigation、touchscreen、colorMode，以及进出 desk UI mode 时，系统默认不再销毁重建 Activity，而是保留实例并调用 `onConfigurationChanged()`。
 
-`android-17.0.0_r1` 的 `attrs_manifest.xml` 允许 `android:recreateOnConfigChanges` 使用 touchscreen、keyboard、keyboardHidden、navigation、colorMode，以及 Android 8 已有的 mcc、mnc（移动国家码与移动网络码）；仅写入 `android:configChanges` 恢复不了重建；同一标志若同时出现在两属性中，`configChanges` 的自行处理语义优先，仍不会重建。
+`android-17.0.0_r1` 的 `attrs_manifest.xml` 允许 `android:recreateOnConfigChanges` 使用 touchscreen、keyboard、keyboardHidden、navigation、colorMode，以及 Android 8 已有的 mcc、mnc（移动国家码与移动网络码）。仅写入 `android:configChanges` 恢复不了重建。同一标志若同时出现在两属性中，`configChanges` 的自行处理语义优先，仍不会重建。
 
 该属性没有 `uiMode` 取值，因此进出 desk UI mode（桌面停靠模式）时要由应用更新资源和组件。下面的示例只为确有重建依赖的五类 Android 17 事件恢复旧行为。
 
@@ -924,7 +926,7 @@ target SDK 37 应用运行在 smallest width（配置中的最小可用宽度）
 
 #### Network Security Configuration、ECH 与 CT
 
-Android 17 尚未删除 manifest 的 `usesCleartextTraffic`；当前官方清单文档说明它将对 target 38 及以上忽略。Android 7.0/API 24 起优先用 Network Security Configuration 按域名配置明文例外，并在 manifest 指向该 XML。仍支持更早系统时还需为旧系统设置合适的 `usesCleartextTraffic` 值；不是一律设 true，取决于产品是否允许明文。升级验证同时固定 OS、target 与实际网络库是否遵循该策略。
+Android 17 尚未删除 manifest 的 `usesCleartextTraffic`；当前官方清单文档说明它将对 target 38 及以上忽略。Android 7.0/API 24 起优先用 Network Security Configuration 按域名配置明文例外，并在 manifest 指向该 XML。仍支持更早系统时还需为旧系统设置合适的 `usesCleartextTraffic` 值；不是一律设 true，取决于产品是否允许明文。升级验证时我们同时固定 OS、target 与实际网络库是否遵循该策略。
 
 Android 17 为 target 37 及以上应用默认启用 ECH 配置模式。ECH 加密 ClientHello 的敏感字段（包括真实 SNI），但只有接入 ECH 的网络库才遵循该配置；有可用 ECH 配置时尝试真实 ECH，没有配置时发送 GREASE 占位扩展。协商失败要先看协议、库和服务端的具体组合，别把结果一律概括成自动退回 GREASE。
 
@@ -954,7 +956,7 @@ CT 校验通常用证书或握手携带的 SCT 完成，“每次连接都会访
 
 target SDK 37 应用在 Android 17 上访问局域网时，需要声明并在运行时申请 `ACCESS_LOCAL_NETWORK`。该权限属于 `NEARBY_DEVICES` 权限组；用户已授予组内其他权限时，系统不会再次弹出授权框。设备发现、投屏、智能家居、调试桥接和本地 HTTP 服务都要覆盖“未授权、拒绝、之后授权”三条路径。
 
-Google Cast Output Switcher 和带 `DiscoveryRequest.FLAG_SHOW_PICKER` 的 `NsdManager` 可由系统完成发现与选择；这里的 picker 是只把用户选中的设备交给应用的系统选择器，对应场景无需直接获得整个局域网访问权。迁移时按产品能力在 picker 和运行时权限之间选；权限状态要单独判断，别拿连接超时来推。
+Google Cast Output Switcher 和带 `DiscoveryRequest.FLAG_SHOW_PICKER` 的 `NsdManager` 可由系统完成发现与选择；这里的 picker 是只把用户选中的设备交给应用的系统选择器，对应场景无需直接获得整个局域网访问权。迁移时我们按产品能力在 picker 和运行时权限之间选；权限状态要单独判断，别拿连接超时来推。
 
 缺少权限时，TCP 常表现为超时，UDP 通常返回 `EPERM`（operation not permitted）；native 网络栈可用 `android_getnetworkblockedreason()` 区分 Local Network Protection 拦截。性能测试若包含局域网服务，必须记录授权状态，避免把权限拒绝误判为 DNS、TCP 或服务端性能问题。
 
@@ -971,7 +973,7 @@ Android 15 起 AOSP 支持 16KB page-size 设备，这项能力早于 target SDK
 
 - APK/AAB 内未压缩 `.so` 的 ZIP 对齐。
 - 每个 ELF（Executable and Linkable Format，`.so` 使用的二进制格式） `LOAD` segment（装载段）的对齐。
-- `GNU_RELRO`（重定位完成后设为只读的内存区域）与同一 `LOAD` 段内后续可写数据的边界。
+- `GNU_RELRO`（重定位完成后设为只读的内存区域）尾页是否覆盖同一 `LOAD` 段内的后续可写数据。
 - 所有预编译 SDK 的 native 库版本。
 - `mmap()`（内存映射）、共享内存与自制 allocator（内存分配器）是否假定页大小固定为 4096 字节。
 - 运行时页大小是否用 `getpagesize()` 或 `sysconf(_SC_PAGESIZE)` 获取。
@@ -987,7 +989,7 @@ llvm-readelf -lW lib/arm64-v8a/libexample.so
 adb shell getconf PAGE_SIZE
 ```
 
-bundle 配置应显示 `PAGE_ALIGNMENT_16K`，`zipalign` 应通过，`readelf` 中每个 `LOAD` segment 的 Align 不得低于 `2**14`，设备命令应返回 `16384`。对存在 `GNU_RELRO` 的库，还要比较其 `VirtAddr + MemSiz` 与所属 `LOAD` 段的末端：若同一段内后面仍有可写数据，RELRO 末端必须按 16KB 对齐；若 RELRO 已占满该段剩余部分，则没有这类尾页重叠。若 RELRO 末端未对齐且后面仍有同段可写数据，即使 `LOAD` 对齐已通过，链接器仍可能把同页可写数据一起设为只读，写入时触发 `SIGSEGV`。修复应按官方 16KB 指南重编译并保留 RELRO 保护，别通过移除保护绕过问题。
+bundle 配置应显示 `PAGE_ALIGNMENT_16K`，`zipalign` 应通过，`readelf` 中每个 `LOAD` segment 的 Align 不得低于 `2**14`，设备命令应返回 `16384`。对存在 `GNU_RELRO` 的库，我们还要比较其 `VirtAddr + MemSiz` 与所属 `LOAD` 段的末端：若同一段内后面仍有可写数据，RELRO 末端必须按 16KB 对齐；若 RELRO 已占满该段剩余部分，则没有这类尾页重叠。若 RELRO 末端未对齐且后面仍有同段可写数据，即使 `LOAD` 对齐已通过，链接器仍可能把同页可写数据一起设为只读，写入时触发 `SIGSEGV`。修复应按官方 16KB 指南重编译并保留 RELRO 保护，别通过移除保护绕过问题。
 
 这些静态检查通过后，还要在 16KB emulator 或设备上覆盖启动、动态加载、数据库、媒体与 mmap 场景。
 
@@ -1005,11 +1007,11 @@ Android 17 还能把 16KB backcompat（兼容模式）设为 `fatal`，让不兼
 Android 17 在部分设备上按总 RAM 对应用施加保守的内存上限，面向所有应用。退出信息需要按系统小版本解析：
 
 - Android 17.0（包括本文 `android-17.0.0_r1` 基线）与 QPR1（API 37.1）：`ApplicationExitInfo.getReason()` 为 `REASON_OTHER`，还须检查 description 中的 `MemoryLimiter:AnonSwap`，避免混入其他 `REASON_OTHER`。
-- Android 17 QPR2（API 37.2）起：`getReason()` 直接返回 `REASON_MEMORY_LIMITER`（值为 `17`），无需再依赖 description 中的旧标记。该常量在 API 37.2 加入，接入时要检查 minor SDK 的可用性，不能仅用 `SDK_INT >= 37` 就假定所有 Android 17 构建都提供它。
+- Android 17 QPR2（API 37.2）起：`getReason()` 直接返回 `REASON_MEMORY_LIMITER`（值为 `17`），无需再依赖 description 中的旧标记。该常量在 API 37.2 加入，接入时要检查 minor SDK 的可用性；单凭 `SDK_INT >= 37` 推不出所有 Android 17 构建都提供它。
 
-`TRIGGER_TYPE_ANOMALY` 可在触发限制时请求 heap dump，但交付仍受 trigger 规则约束。上面的 QPR2 边界来自[官方行为变更说明](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)和 [ApplicationExitInfo API](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)，不改变本文其余源码分析的 r1 基线。
+`TRIGGER_TYPE_ANOMALY` 可在触发限制时请求 heap dump，但交付仍受 trigger 规则约束。上面 QPR2 起的识别方式来自[官方行为变更说明](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)和 [ApplicationExitInfo API](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)，不改变我们其余源码分析的 r1 基线。
 
-`adb shell am memory-limiter status` 用于查看当前设备是否启用及可见/不可见进程上限。`ignore` 与 `manual` 子命令分别用于按 UID（App 的系统用户标识）忽略限制、给指定 PID（进程号） 施加测试限制，适合复现测试，写成生产规避手段就跑偏了。该退出原因和 LMKD（low-memory killer daemon，系统低内存杀进程服务） 的低内存 kill 应分开统计。
+`adb shell am memory-limiter status` 用于查看当前设备是否启用及可见/不可见进程上限。`ignore` 与 `manual` 子命令分别用于按 UID（App 的系统用户标识）忽略限制、给指定 PID（进程号）施加测试限制，适合复现测试，写成生产规避手段就跑偏了。该退出原因和 LMKD（low-memory killer daemon，系统低内存杀进程服务）的低内存 kill 应分开统计。
 
 <!-- gracker-diagram: ch18-01-32-memory-limiter -->
 ![App 内存限制的现场识别与复现](../../assets/diagrams/ch18/ch18-01-32-memory-limiter.png)
@@ -1020,7 +1022,7 @@ Android 17 在部分设备上按总 RAM 对应用施加保守的内存上限，�
 
 所有运行在 Android 17 的应用，后台播放、audio focus 和音量修改需要可见 Activity，或运行非 `SHORT_SERVICE` 类型的前台服务。无效状态下，播放与音量 API 会静默失效，audio focus 返回 `AUDIOFOCUS_REQUEST_FAILED`。
 
-target SDK 37 应用在后台还有一层要求：foreground service（前台服务，运行时以持续通知表明正在执行用户可感知工作） 需具备 while-in-use（WIU）能力——系统根据应用可见状态、明确用户交互或受信任的系统委托，判定该前台服务可以继续使用“仅在使用期间”开放的能力。持有 exact alarm 权限且操作 `USAGE_ALARM` stream 时，文档提供了对应豁免。媒体应用应覆盖通知、蓝牙控制、车机、定时闹钟、进程冻结恢复和用户主动续播。
+target SDK 37 应用在后台还有一层要求：foreground service（前台服务，运行时以持续通知表明正在执行用户可感知工作）需具备 while-in-use（WIU）能力。系统根据应用可见状态、明确用户交互或受信任的系统委托，判定该前台服务可以继续使用“仅在使用期间”开放的能力。持有 exact alarm 权限且操作 `USAGE_ALARM` stream 时，文档提供了对应豁免。媒体应用应覆盖通知、蓝牙控制、车机、定时闹钟、进程冻结恢复和用户主动续播。
 
 <!-- gracker-diagram: ch18-01-33-background-audio -->
 ![后台音频资格的基础与 target37 附加条件](../../assets/diagrams/ch18/ch18-01-33-background-audio.png)
@@ -1031,7 +1033,7 @@ target SDK 37 应用在后台还有一层要求：foreground service（前台服
 
 target SDK 37 后，Android 14 对 DEX/JAR 的 Safer Dynamic Code Loading 保护扩展到 native library。经 `System.load()` 加载的 native 文件必须为只读，否则抛出 `UnsatisfiedLinkError`。
 
-优先避免下载并执行 native code。确需动态加载时，在私有目录创建独立文件，检查写入/关闭错误、验证可信签名或已认证的期望 hash，并在 `System.load()` 前设为只读。hash 若与文件一起来自不可信来源，证明不了身份。替换使用独立版本与受控名称切换，不覆盖正在加载/执行的文件；还要防止并发写句柄和路径替换。只读属性满足加载检查，至于文件今后会不会被同 UID 改写，它给不了保证。
+优先避免下载并执行 native code。确需动态加载时，我们在私有目录创建独立文件，检查写入/关闭错误、验证可信签名或已认证的期望 hash，并在 `System.load()` 前设为只读。hash 若与文件一起来自不可信来源，证明不了身份。替换使用独立版本与受控名称切换，不覆盖正在加载/执行的文件；还要防止并发写句柄和路径替换。只读属性满足加载检查，至于文件今后会不会被同 UID 改写，它给不了保证。
 
 <!-- gracker-diagram: ch18-01-34-native-load -->
 ![原生动态加载的来源、写权限与替换顺序](../../assets/diagrams/ch18/ch18-01-34-native-load.png)
@@ -1050,7 +1052,7 @@ target SDK 37 后，Android 14 对 DEX/JAR 的 Safer Dynamic Code Loading 保护
 - 多次 recovery 与累计阈值由不同 feature flag 控制；r1 的 `MAX_BUFFER_STUFFING_DELAY_NS` 为 100ms，按追加前的累计值决定是否再延迟一帧，最后一次追加可能跨过阈值，这个值只是名义上的总延迟上限。
 - trace 中可出现 `Buffer stuffing recovery`、`buffer stuffed` 和记录负偏移量的事件。
 
-`onWaitForBufferRelease()` 是隐藏接口，应用别把它当自定义调度 API。看到 recovery slice（trace 中带持续时间的事件片段）时，应继续查看 `dequeueBuffer` 等待、SurfaceFlinger、GPU completion、buffer 数量与主线程产出速率。recovery 是缓解 buffer stuffing 的时序策略，也可能主动延迟一帧；根因是否消失，要从这些数据另行确认。
+`onWaitForBufferRelease()` 是隐藏接口，应用别把它当自定义调度 API。我们看到 recovery slice（trace 中带持续时间的事件片段）时，应继续查看 `dequeueBuffer` 等待、SurfaceFlinger、GPU completion、buffer 数量与主线程产出速率。recovery 是缓解 buffer stuffing 的时序策略，也可能主动延迟一帧；根因是否消失，要从这些数据另行确认。
 
 DeliQueue 处理 Java 消息投递争用，Buffer Stuffing Recovery 处理图形 buffer queue 堵塞后的帧时序；两者都可能改善 missed frames，但要看的数据和要修的对象各不相同。
 
@@ -1070,7 +1072,7 @@ DeliQueue 处理 Java 消息投递争用，Buffer Stuffing Recovery 处理图形
 - [ ] 盘点局域网发现和连接入口，覆盖 `ACCESS_LOCAL_NETWORK` 的授权状态。
 - [ ] 检查动态 native library 的来源、写权限与加载流程。
 - [ ] 在 sw600dp、折叠、多窗口、桌面窗口和方向变化中验证 UI 状态。
-- [ ] 审核所有直接和间接 native 依赖的 16KB ZIP、ELF LOAD 对齐与 RELRO 尾页边界。
+- [ ] 审核所有直接和间接 native 依赖的 16KB ZIP 对齐、ELF LOAD 对齐与 RELRO 尾页是否覆盖可写数据。
 
 #### Android 17 运行验证
 
@@ -1101,7 +1103,7 @@ DeliQueue 处理 Java 消息投递争用，Buffer Stuffing Recovery 处理图形
 
 ### “升 target 后的回归都是平台优化失败”
 
-target 会启用一组兼容性行为。任务不再执行、服务启动异常或测试框架判断不出主线程空闲，可能都来自行为边界变化，应按兼容性开关逐项定位。
+target 会启用一组兼容性行为。任务不再执行、服务启动异常或测试框架判断不出主线程空闲，可能都来自这组兼容性行为带来的变化，应按兼容性开关逐项定位。
 
 ### “新性能 API 在低版本不能调用，所以没有集成价值”
 
@@ -1156,7 +1158,7 @@ userfaultfd 是 Concurrent Mark-Compact 的一条实现路径，分代是对象�
 - [Android 17 MessageQueue 迁移指南](https://developer.android.com/about/versions/17/changes/messagequeue)
 - [ProfilingManager API](https://developer.android.com/reference/android/os/ProfilingManager)
 - [ProfilingTrigger API](https://developer.android.com/reference/android/os/ProfilingTrigger)
-- [ApplicationExitInfo：内存限制退出原因与 API 37.2 边界](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)
+- [ApplicationExitInfo：内存限制退出原因与 API 37.2 前后的识别差异](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)
 - [16 KB 原生库的 RELRO 检查](https://developer.android.com/guide/practices/page-sizes#relro-flag)
 - [ApplicationStartInfo API](https://developer.android.com/reference/android/app/ApplicationStartInfo)
 - [FrameMetrics API](https://developer.android.com/reference/android/view/FrameMetrics)
