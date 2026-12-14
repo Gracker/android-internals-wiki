@@ -2,7 +2,7 @@
 title: Battery Historian 与功耗指标集成
 chapter: '26.11'
 section: '26.11'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 15 (API 35) - Android 17 (API 37)
 tags:
   - battery-historian
@@ -13,8 +13,9 @@ related_chapters:
 - '26.1'
 - '26.8'
 - '26.5'
-last_verified: '2026-12-10'
-last_source_verified_at: '2026-12-10'
+last_verified: '2026-12-14'
+last_source_verified_at: '2026-12-14'
+verification_scope_note: Storage retention rechecked against android-17.0.0_r1 on 2026-12-14 (PowerStatsStore, PowerStatsLogger, PowerStatsDataStorage and FileRotator); other source/documentation checks remain dated 2026-12-10; no device power experiment.
 last_idle_audit_at: '2026-12-10T14:40:43+08:00'
 last_verified_against: AOSP android-17.0.0_r1 PowerStatsLogger, PowerStatsDataStorage and FileRotator log retention; TimerTrigger, BatteryTrigger, PowerStatsService, BatteryStatsService, SystemHealthManager, HealthStatsBatteryStatsWriter and BATTERY_STATS permission; Android Developers Battery Historian lifecycle/capture, Power Profiler, Macrobenchmark PowerMetric, PowerMonitorReadings, SystemHealthManager, BatteryManager and WakeLock/vitals docs rechecked 2026-12-10; source/documentation review only, no device power experiment; android17-6.18 retained as kernel baseline
 confidence: high
@@ -39,6 +40,8 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsDataStorage.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/util/FileRotator.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerStatsStore.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerAttributor.java
 - type: aosp
@@ -75,7 +78,7 @@ sources:
   path: https://android.googlesource.com/kernel/common/+/refs/heads/android17-6.18
 last_draft_polish_at: '2026-08-15T22:11:00+08:00'
 last_review_finalize_at: '2026-08-15T22:11:00+08:00'
-last_rework_at: '2026-08-15T22:11:00+08:00'
+last_rework_at: '2026-12-14T09:35:25+08:00'
 ---
 
 # Battery Historian 与功耗指标集成
@@ -125,7 +128,9 @@ last_rework_at: '2026-08-15T22:11:00+08:00'
 
 ### 从采集到 BatteryUsageStats
 
-`com.android.server.power.stats` 包内按五种角色分工：`collector`（采集器）、`history`（历史记录）、`processor`（归因计算器）、`store`（达到容量后覆盖旧记录的轮转存储）、`provider`（查询结果组装器），采集、留存、计算、轮转、组装各管一段。
+`com.android.server.power.stats` 包内按五种角色分工：`collector`（采集器）、`history`（历史记录）、`processor`（归因计算器）、`store`（保存统计片段的持久化存储）、`provider`（查询结果组装器），采集、留存、计算、存储、组装各管一段。
+
+这里的 [`PowerStatsStore`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/PowerStatsStore.java#278) 在写入统计片段后检查存储总大小，超出上限时按时间顺序删除较早的片段文件。后文 `PowerStatsLogger` 使用的是另一套 `PowerStatsDataStorage` 日志存储，按文件年龄轮转和删除；两套存储的清理条件要分别看。
 
 1. `PowerStatsCollector` 的组件实现采集 CPU、Wi-Fi、移动网络、蓝牙、GNSS（卫星定位）、屏幕、传感器、WakeLock 等活动或能量样本。
 2. `BatteryStatsHistory` 保存带单调时间的状态变化和 `PowerStats` 样本。历史有容量上限，旧数据会被清理，只适合当作近期窗口的记录。
