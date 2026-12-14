@@ -271,7 +271,7 @@ libbinder 默认请求开启 `BINDER_ENABLE_ONEWAY_SPAM_DETECTION`。异步 buff
 
 所以 `oneway` API 仍要限制调用频率、合并可覆盖的状态更新，并给业务队列设上界；把同步接口改成 `oneway`，改变的只是等待发生的位置，服务端的工作并不会自动减少。
 
-### 4. system_server 的边界
+### 4. system_server 的 Binder 线程池
 
 #### 4.1 AOSP Android 17 配置为 31
 
@@ -356,7 +356,7 @@ ANR 现场应先回答两个问题：
 
 只看到主线程栈顶是 `BinderProxy.transactNative`，还定位不了原因：服务端可能正在运行，可能在等锁或 I/O，可能已经 runnable 却还没轮到 CPU，也可能事务压根还没从进程队列里取出来。
 
-### 8. Android 17 上的诊断路径
+### 8. 诊断路径
 
 #### 8.1 快速查看线程
 
@@ -397,7 +397,7 @@ adb shell dumpsys binder_calls_stats
 
 #### 8.3 用 Perfetto 关联 client、server 和调度
 
-采集 Binder driver、sched、AIDL 与锁竞争相关数据后，Android 17 Perfetto stdlib 可这样查询同步事务：
+采集 Binder driver、sched、AIDL 与锁竞争相关数据后，Perfetto stdlib 可以这样查询同步事务：
 
 ```sql
 INCLUDE PERFETTO MODULE android.binder;
@@ -472,7 +472,7 @@ Flutter Platform Channel 或 Compose 协程（coroutine）都可能在 UI 线程
 
 线程怎么选，要看 API 契约和实测延迟：部分 framework API 要求在主线程调用，许多短 Binder 调用也适合留在主线程；允许后台调用且可能阻塞的工作可以移出 UI 线程，需要主线程状态的 API 则保持线程约束，同时从服务端把延迟压下来。
 
-### 10. 版本边界与核查清单
+### 10. 版本范围与核查清单
 
 freeze、oneway spam 和线程池诊断这些机制来自多个历史版本，Android 17 只是延续并组合了它们；本章结论也以这一版为上限，源码基线见导语。
 
@@ -527,7 +527,7 @@ if ((flags & TF_ONE_WAY) == 0) {
 
 拿到 `BR_TRANSACTION_COMPLETE` 时，我们要小心：它只表示当前事务完成了驱动侧的提交步骤，离“远端方法执行完毕”还远。目标进程可能尚未被调度，事务也可能还在 `proc->todo` 或 `node->async_todo` 中等待。
 
-#### 1.1 `mCallRestriction` 的准确边界
+#### 1.1 `mCallRestriction` 的作用范围
 
 `ProcessState::setCallRestriction()` 设置进程的默认调用限制：
 
@@ -794,7 +794,7 @@ GROUP BY client_process, server_process
 ORDER BY total_server_ms DESC;
 ```
 
-#### 9.1 不同问题需要不同证据
+#### 9.1 问题与对应的数据来源
 
 | 要回答的问题 | 主要证据 |
 |---|---|
@@ -829,7 +829,7 @@ ORDER BY total_server_ms DESC;
 | `oneway_spam_suspect` 会拒绝事务 | 它是异步空间不足时的诊断信号，不会执行限流 |
 | `TF_UPDATE_TXN` 可解决所有队列堆积 | 只替换冻结目标上特定 node 队列中的等价更新事务 |
 
-### 11. Android 17 版本边界
+### 11. 历史版本与设备差异
 
 本节的机制大多来自多个历史版本：`TF_ONE_WAY`、oneway spam、freezer、优先级状态机都早于当前基线，Android 17 延续并组合了这些能力。写结论时，沿用机制要写成沿用，别把它落成这一版的首发特性。
 
@@ -863,6 +863,8 @@ Android 会把退到后台、当前没有重要工作的进程标为缓存进程
 
 ### 1. 先区分冻结器、Doze 和 LMK
 
+冻结器、Doze 和 LMK 都跟后台进程有关，直接动作却各不相同。我们先用一张表把它们分开：
+
 | 机制 | 主要对象 | 直接动作 | 进程内存 | 恢复方式 |
 | --- | --- | --- | --- | --- |
 | Cached Apps Freezer | 已进入缓存状态的应用进程 | 暂停线程执行 | 通常仍保留 | 系统解冻后继续执行 |
@@ -870,18 +872,18 @@ Android 会把退到后台、当前没有重要工作的进程标为缓存进程
 | 后台启动 / 前台服务（FGS）限制 | 组件启动与长期后台执行 | 拒绝、限时或约束组件行为 | 不直接决定是否保留 | 依组件和用户可见状态变化 |
 | `lmkd` | 内存压力下的低优先级进程 | 杀进程并回收内存 | 释放 | 下次需要时重新启动 |
 
-这张表也提醒我们，下列推断都站不住：
+把这几行对齐以后，几组常被混在一起的状态就能分开了：
 
-- “进程被冻结，所以按比例分摊的物理内存（PSS）已经释放。”
-- “应用处于 Doze，所以进程一定没有 CPU 时间。”
-- “进程处于缓存状态，所以它一定已经被冻结。”
-- “进程已被冻结但仍在内存，所以不会被杀。”
+- 冻结本身只暂停线程执行，按比例分摊的物理内存（PSS）仍然记在进程名下。
+- 应用处于 Doze，延后或限制的是 Job、Alarm、网络等能力，并不要求进程冻结。
+- 进程处于缓存状态时，是否冻结还要看 CPU 执行资格、防抖等待和 Binder 重试几道检查。
+- 已被冻结但仍在内存的进程，内存压力到来时 `lmkd` 照样可以杀掉它。
 
 是否启用 Cached Apps Freezer 还受设备配置影响。AOSP 提供 `activity_manager_native_boot/use_freezer` 和开发者选项，但量产设备是否启用、cgroup 如何布局、厂商是否增加自己的后台策略，都要在实机上确认。
 
 ### 2. Android 17 的决策链：先把进程重要性转换成 CPU 执行资格
 
-先补两个基础量：`oom_adj` 是进程在内存压力下的终止优先级分值，通常数值越低，进程越重要；进程状态（proc state）则说明它当前处于前台、服务、缓存等哪一类。理解当前实现时，只背一句“`oom_adj >= CACHED_APP_MIN_ADJ` 就冻结”是不够的——Android 17 会先把这些状态换成 CPU 执行资格（capability），再决定能否冻结：
+先补两个基础量：`oom_adj` 是进程在内存压力下的终止优先级分值，通常数值越低，进程越重要；进程状态（proc state）则说明它当前处于前台、服务、缓存等哪一类。Android 17 的判断在“`oom_adj >= CACHED_APP_MIN_ADJ` 就冻结”这一句之上还有一层：先把这些状态换成 CPU 执行资格（capability），再决定能否冻结：
 
 ```text
 Activity / Service / Broadcast / binding 等状态
@@ -940,15 +942,15 @@ Flags.prototypeAggressiveFreezing()
         : CACHED_APP_MIN_ADJ
 ```
 
-设备还可通过 `activity_manager/freezer_cutoff_adj` 修改它。由此形成三条边界：
+设备还可通过 `activity_manager/freezer_cutoff_adj` 修改它。由此可以分三种情况看：
 
-- 常规配置仍以缓存进程边界为基准。
+- 常规配置仍以缓存进程与非缓存进程的分界为基准。
 - 激进冻结（aggressive freezing）实验可把资格范围提前到 `HOME_APP_ADJ`。
 - 即使当前 adj 已不低于冻结阈值，低于阈值的 `maxAdj` 仍会授予隐式 CPU 时间。
 
 排查“为什么没有冻结”时，adj、CPU 执行资格、功能开关和可在线调整系统参数的 DeviceConfig 要一起看，只盯 `curAdj` 会看漏。
 
-#### 2.3 旧实现里的两个判断已经不能代表 Android 17
+#### 2.3 旧实现里的两个判断与 Android 17 的资格模型
 
 较早版本的分析常引用：
 
@@ -968,7 +970,7 @@ Android 17 当前主路径的 `getFreezePolicy()` 不再靠这两个状态决定
 
 ### 3. 进入缓存状态后为什么还要等 10 秒
 
-Android 17 的默认值来自：
+进程进入缓存状态后，默认还要再等一段时间才会被冻结，这段时间的默认值来自：
 
 ```xml
 <integer name="config_defaultFreezerDebounceTimeout">10000</integer>
@@ -990,7 +992,7 @@ Android 17 的默认值来自：
 
 ### 4. 冻结时，Binder 必须先于 cgroup
 
-Android 17 的 `CachedAppOptimizer.freezeProcess()` 顺序很明确：
+资格和等待都通过以后，就轮到执行冻结。`CachedAppOptimizer.freezeProcess()` 的顺序很明确：
 
 ```text
 1. freezeBinder(pid, true, timeout)
@@ -1007,7 +1009,7 @@ Android 17 的 `CachedAppOptimizer.freezeProcess()` 顺序很明确：
    └─ 冻结后再次检查竞态窗口中的 pending transaction
 ```
 
-竞态窗口指第一次检查结束到线程真正冻结之间，状态仍可能变化的短暂时间。流程先阻止新的同步 Binder 事务、等旧事务结束，再通过 cgroup 暂停线程。这个顺序换不得：如果先停掉线程，又让 Binder 驱动继续接受同步事务，调用端就可能一直等一个永远不会执行的服务端。
+竞态窗口指第一次检查结束到线程真正冻结之间，状态仍可能变化的短暂时间。流程先阻止新的同步 Binder 事务、等旧事务结束，再通过 cgroup 暂停线程。先 Binder 后 cgroup 的顺序就来自这里：如果先停掉线程，又让 Binder 驱动继续接受同步事务，调用端就可能一直等一个永远不会执行的服务端。
 
 ACK `android17-6.18-2026-06_r6` 的 `BINDER_FREEZE` 路径也说明了这一点：
 
@@ -1016,14 +1018,14 @@ ACK `android17-6.18-2026-06_r6` 的 `BINDER_FREEZE` 路径也说明了这一点�
 3. 再检查仍在等待回复的事务调用栈。
 4. 若检查失败，清除 `is_frozen`，并把失败交给 Android 框架处理。
 
-`CachedAppOptimizer` 在 Binder 冻结前检查到尚未完成的事务时，会处理失败并安排重试。若事后检查发现新的 pending transaction，框架此时可能已经写入 frozen 标记和 `AM_FREEZE`，随后会解冻、调整重试时间并重新安排冻结。因此，冻结事件要结合后续检查和解冻记录判断，不能把单条 `AM_FREEZE` 当成持续冻结成功的证明；反复出现时还会识别 Binder 事务洪泛，避免应用靠持续发送事务永久逃过冻结。
+`CachedAppOptimizer` 在 Binder 冻结前检查到尚未完成的事务时，会处理失败并安排重试。若事后检查发现新的 pending transaction，框架此时可能已经写入 frozen 标记和 `AM_FREEZE`，随后会解冻、调整重试时间并重新安排冻结。因此，判断一次冻结是否成功，要把后续检查和解冻记录一起看，单条 `AM_FREEZE` 只说明框架写入过冻结标记；反复出现时还会识别 Binder 事务洪泛，避免应用靠持续发送事务永久逃过冻结。
 
 <!-- gracker-diagram: ch01-10-freeze-order -->
 ![Binder freeze 先于 cgroup freeze 的执行顺序](../../assets/diagrams/ch01/ch01-10-freeze-order.png)
 
-图：通过资格和延迟检查后，先冻结 Binder 并检查未完成事务，再请求 cgroup 暂停任务。框架记录后还会复查 Binder 竞态；失败需要解冻或重新安排，不能只凭缓存态或一次写入判断成功。
+图：通过资格和延迟检查后，先冻结 Binder 并检查未完成事务，再请求 cgroup 暂停任务。框架记录后还会复查 Binder 竞态；失败需要解冻或重新安排，是否冻结成功要结合复查结果和解冻记录来看。
 
-### 5. cgroup v2 freezer：请求冻结不等于已经冻结
+### 5. cgroup v2 freezer 的请求状态与完成状态
 
 控制组（cgroup）是 Linux 按进程组管理 CPU、内存等资源的机制。ACK 6.18 使用 cgroup v2 的冻结功能，用户空间通过 `cgroup.freeze` 请求冻结或解冻。下面两条命令展示写入值的含义：
 
@@ -1072,9 +1074,9 @@ cgroup_freeze(cgrp, true)
 
 #### 5.2 性能含义
 
-冻结不是忙等：任务不会占着 CPU 循环等待解冻。因此，Java 线程、C/C++ 工作线程、Handler 和协程都会停下。
+任务被冻结后就停在冻结点等解冻，不会占着 CPU 循环等待，所以 Java 线程、C/C++ 工作线程、Handler 和协程都会停下。
 
-冻结也不是回收：
+冻结期间，下面这些都原样保留：
 
 - 虚拟地址空间仍在。
 - Java 堆和 C/C++ 堆仍在。
@@ -1087,7 +1089,7 @@ Android 14 以后，Android 框架可能在冻结前后触发垃圾回收（GC�
 
 #### 6.1 同步事务：驱动拒绝，系统终止被冻结的接收进程
 
-目标 `binder_proc.is_frozen` 为 `true` 时，ACK r6 的 `binder_proc_transaction()` 对同步事务执行：
+Binder 这一步冻结以后，发往目标的事务分两条路走，先看同步事务。目标 `binder_proc.is_frozen` 为 `true` 时，ACK r6 的 `binder_proc_transaction()` 对同步事务执行：
 
 ```text
 proc->sync_recv = true
@@ -1100,7 +1102,7 @@ return BR_FROZEN_REPLY
 - 调用端随后收到 `RemoteException`，已注册的 Binder 远端死亡监听也会被触发。
 - 系统终止被冻结的接收进程，退出原因记录为冻结器。
 
-Android 17 的 `CachedAppOptimizer` 同时保留两条发现路径：
+框架这边，`CachedAppOptimizer` 同时保留两条发现路径：
 
 - Binder 监控收到 `BR_FROZEN_REPLY` 报告后，直接按“冻结期间收到同步事务”处理目标 PID。
 - 若即时报告能力未启用，解冻前的 `getBinderFreezeInfo()` 仍能发现 `SYNC_RECEIVED_WHILE_FROZEN` 并杀进程。
@@ -1113,7 +1115,7 @@ Android 17 的 `CachedAppOptimizer` 同时保留两条发现路径：
 
 修复时要让 Binder 引用的生命周期与绑定关系一致：解绑后立即丢弃代理，不要把它当作永久可用的本地对象。
 
-#### 6.2 oneway 事务：允许入队，但队列并非无限
+#### 6.2 oneway 事务：入队、缓冲上限与过期事件
 
 `oneway` 事务命中冻结目标时，Binder 驱动会：
 
@@ -1123,7 +1125,7 @@ transaction 入 async queue
 return BR_TRANSACTION_PENDING_FROZEN
 ```
 
-目标解冻后才会消费这些事务。这个设计避免了同步等待，却带来两个问题：
+目标解冻后才会消费这些事务。这个设计避免了同步等待，我们同时也要看到它带来的两个问题：
 
 - 事务继续占用目标进程的 Binder 缓冲区；空间耗尽时，系统会以 `SUBREASON_FREEZER_BINDER_ASYNC_FULL` 终止目标。
 - 事件可能已经过期；解冻后一次性处理大量旧回调，还可能造成 CPU 使用突增和业务状态倒退。
@@ -1147,7 +1149,7 @@ return BR_TRANSACTION_PENDING_FROZEN
 
 #### 7.1 观察远端 Binder 的冻结状态
 
-`IBinder.addFrozenStateChangeCallback()` 从 API 36 起成为公开 API。下面的示例注册回调，把远端是否冻结保存到 `remoteFrozen`：
+`IBinder.addFrozenStateChangeCallback()` 从 API 36 起成为公开 API。下面的示例中，我们用它注册回调，把远端是否冻结保存到 `remoteFrozen`：
 
 ```java
 IBinder.FrozenStateChangeCallback callback = (who, state) -> {
@@ -1167,7 +1169,7 @@ try {
 
 若注册成功，系统会通过给定的 `executor` 执行回调；异常分支分别处理内核不支持和远端已经死亡。
 
-使用时要记住三个边界：
+使用时有三点要记住：
 
 1. 只会观察远端 Binder；本地 Binder 与当前进程一起冻结或解冻。
 2. 状态变化可能合并，API 只承诺最新状态；要统计冻结次数，得回到框架事件时间线。
@@ -1218,7 +1220,7 @@ callbacks.broadcast(callback -> {
 
 如果业务需要“每次完成后再间隔一段时间”，应使用 `scheduleWithFixedDelay()`；如果任务允许由系统安排执行时机，优先考虑 WorkManager。不要在解冻后补跑几十次已经失去意义的轮询。
 
-#### 8.2 GC 与内存回收回调也无法执行
+#### 8.2 冻结期间的 GC 与内存回收回调
 
 线程全部暂停意味着进程既没机会主动执行垃圾回收，也处理不了 `onTrimMemory()` 等内存回收提示回调。Android 14 起，Android 框架会调整通知和冻结前准备：
 
@@ -1237,13 +1239,13 @@ Android 14 起，为减少无意义的解冻：
 
 所以，在系统轨迹里看到广播延迟，先别急着归因于 BroadcastQueue 卡死；还要检查目标是否处于缓存或冻结状态，以及接收器用哪种方式注册。
 
-#### 8.4 TCP 套接字不能当作保活承诺
+#### 8.4 冻结期间的 TCP 套接字
 
 官方冻结器文档说明：当一个应用的所有进程都被冻结时，系统会终止该应用的活动 TCP 套接字，避免保活包（keepalive）唤醒基带。需要长期可靠传递的业务应使用 Firebase Cloud Messaging（FCM）、JobScheduler、WorkManager 或符合其语义的系统设施；套接字连接这件事，交给缓存进程是保不住的。
 
 ### 9. 退出归因：区分公开原因与内部子原因
 
-`ApplicationExitInfo` 从 API 30 开始提供，`REASON_FREEZER` 从 API 33 起加入公开 SDK。下面的代码在应用下次启动时查询最近 20 条退出记录，并筛选冻结器导致的退出：
+`ApplicationExitInfo` 从 API 30 开始提供，`REASON_FREEZER` 从 API 33 起加入公开 SDK。我们用下面的代码在应用下次启动时查询最近 20 条退出记录，并筛选冻结器导致的退出：
 
 ```java
 ActivityManager am = context.getSystemService(ActivityManager.class);
@@ -1271,7 +1273,7 @@ for (ApplicationExitInfo info : exits) {
 
 API 30～32 没有公开 `REASON_FREEZER` 常量。不要硬编码数值 `14` 跨版本猜测；这会混淆“当时平台是否记录这种原因”与“当前 SDK 中的常量值”。
 
-### 10. 用四层证据诊断，避免根据缓存状态直接下结论
+### 10. 冻结问题的四层诊断
 
 #### 10.1 配置与 Android 框架状态
 
@@ -1299,7 +1301,7 @@ adb shell dumpsys activity processes
 
 #### 10.2 shell 控制实验
 
-Android 17 的 ActivityManager shell 提供以下查询、冻结和解冻命令：
+ActivityManager shell 提供以下查询、冻结和解冻命令：
 
 ```bash
 adb shell cmd activity isfrozen <PROCESS_OR_PID>
@@ -1311,7 +1313,7 @@ adb shell cmd activity unfreeze <PROCESS_OR_PID>
 
 #### 10.3 cgroup 与事件日志
 
-下面的命令用于定位进程所属的 cgroup、查找冻结状态文件、读取冻结事件和历史退出原因：
+我们用下面的命令定位进程所属的 cgroup、查找冻结状态文件、读取冻结事件和历史退出原因：
 
 ```bash
 # 先找 PID 属于哪个 cgroup
@@ -1332,7 +1334,7 @@ adb shell dumpsys activity exit-info <PACKAGE>
 
 #### 10.4 Perfetto 时间线
 
-Android 17 的 `CachedAppOptimizer` 会在 ActivityManager 系统轨迹中写入一条名为 `Freezer` 的轨道：
+`CachedAppOptimizer` 会在 ActivityManager 系统轨迹中写入一条名为 `Freezer` 的轨道：
 
 ```text
 Freeze <process>:<pid> -1
@@ -1348,7 +1350,7 @@ Reschedule freeze <process>:<pid> timeout=<...>, reason=<...>
 4. 若进程消失，核对 `exit-info`、Binder 调用端和 `am_kill`。
 5. 若解冻后 CPU 使用突增，检查积压的 `oneway` 事务、广播和固定频率任务。
 
-Perfetto 没有采集 ActivityManager 或线程调度数据时，“没看到事件”说明不了冻结器没运行。
+Perfetto 没有采集 ActivityManager 或线程调度数据时，轨迹里没看到事件，还说明不了冻结器没运行；它是否运行要结合事件日志和 cgroup 状态来判断。
 
 ### 11. 一个可复现的 Binder Freezer 实验
 
