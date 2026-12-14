@@ -4,8 +4,10 @@ chapter: '22.1'
 section: '22.1'
 status: finalized
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 ViewRootImpl/ViewGroup/LayoutInflater/ViewStub/ViewTreeObserver/FrameMetrics; current Android Developers layout guidance; AndroidX AsyncLayoutInflater 1.1.0 API and release notes
+last_verified: '2026-12-14'
+last_verified_against: AOSP android-17.0.0_r1 View/ViewGroup/ViewRootImpl/LayoutInflater/ViewTreeObserver/FrameMetrics/RenderNode/atrace and HWUI trace tags; Android Developers View hardware-acceleration and tracing guidance; AndroidX AsyncLayoutInflater 1.1.0 API/source/release notes; Perfetto ATrace and FrameTimeline documentation
+last_source_verified_at: '2026-12-14'
+last_idle_audit_at: '2026-12-14T10:40:25+08:00'
 confidence: medium-high
 sources:
 - type: official
@@ -25,11 +27,23 @@ sources:
 - type: official
   path: developer.android.com/develop/ui/views/layout/custom-views/optimizing-view
 - type: official
-  path: developer.android.com/topic/performance/hardware-accel
+  path: https://developer.android.com/topic/performance/views/hardware-accel-views
 - type: official
   path: perfetto.dev/docs/getting-started/system-tracing
 - type: official
   path: developer.android.com/topic/performance/tracing/custom-events
+- type: official
+  path: https://developer.android.com/topic/performance/views/tracing/custom-events-views
+- type: official
+  path: https://perfetto.dev/docs/data-sources/atrace
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/cmds/atrace/atrace.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/Android.bp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewGroup.java
 - type: aosp
   path: frameworks/base/core/java/android/view/View.java
 - type: aosp
@@ -497,7 +511,7 @@ view.animate()
 
 没有自身 `onDraw()` 内容的布局 `ViewGroup` 可设置 `setWillNotDraw(true)`，框架在满足跳绘条件时直接走子节点的 `dispatchDraw()`。背景、前景或默认焦点高亮可能让框架清除 `PFLAG_SKIP_DRAW`，所以它对自身绘制的跳过是有条件的；若新增分隔线、调试标记等自定义 `onDraw()` 内容，应明确设为 `false`。
 
-下面只截取容器设置绘制标记的构造函数。完整的非抽象 `ViewGroup` 还必须实现 `onMeasure()` 和 `onLayout()`，把这两处补齐，这段节选才能编译。
+下面只截取容器设置绘制标记的构造函数。非抽象 `ViewGroup` 子类必须实现 `onLayout()`，这段节选补齐该方法后才能编译；`onMeasure()` 可继承 `View` 的默认实现，但它不会替自定义容器测量子节点。要按容器规则测量和摆放子 View，完整组件还需要实现相应的测量逻辑。
 
 ```java
 public final class FlowLayout extends ViewGroup {
@@ -641,7 +655,7 @@ protected void onDraw(Canvas canvas) {
 
 图：硬件 Canvas 最后按相同坐标绘制两个节点；属性变换可单独更新，不必重录内容。
 
-RenderNode 的 `translation`、`scale`、`rotation` 和 `alpha` 属性可以在不重录 DisplayList 的情况下更新。`setUseCompositingLayer(true, paint)` 会强制增加中间合成缓冲区，公开文档推荐保留默认值 `false`。当中间层能降低开销，或 `alpha` 与重叠绘制的组合要求使用中间层时，RenderNode 会自行建立合成层。所以强制开启，留给特效要求或测量结果能证明收益的场合。
+RenderNode 的 `translation`、`scale`、`rotation` 和 `alpha` 属性可以在不重录 DisplayList 的情况下更新。`setUseCompositingLayer(true, paint)` 会强制增加中间合成缓冲区，公开文档推荐保留默认值 `false`。当中间层能降低开销，或 `alpha` 与重叠绘制的组合要求使用中间层时，RenderNode 会自行建立合成层。使用合成层还会产生 `clipToBounds=true` 的行为，越出节点边界的内容会被裁剪，节点范围要覆盖预期的绘制区域。所以强制开启，留给特效要求或测量结果能证明收益的场合。
 
 
 ### Perfetto：区分 UI 记录、RenderThread 与显示出口
@@ -663,7 +677,9 @@ protected void onDraw(Canvas canvas) {
 }
 ```
 
-录制时要让配置收集目标进程的应用 trace section，并启用 `view`、`gfx`、`hwui`、线程调度和 FrameTimeline 数据。Macrobenchmark 会自动收集自定义区间；使用 systrace 命令行时要通过 `-a <package>` 指定应用。FrameTimeline 用于把应用帧与 SurfaceFlinger 的实际显示结果对应起来。性能判断按四段进行：
+录制时要让配置收集目标进程的应用 trace section：在 `atrace_apps` 中指定目标包名，发布构建可按官方要求配置 `profileable`。系统区间开启 Atrace 的 `view`（包含 HWUI）和 `gfx` 类别，线程调度另行采集；设备可用类别先用 `adb shell atrace --list_categories` 核对。Macrobenchmark 会自动收集自定义区间；使用 systrace 命令行时要通过 `-a <package>` 指定应用。
+
+API 31+ 的 FrameTimeline 需要单独启用 `android.surfaceflinger.frametimeline` 数据源，用于把应用帧与 SurfaceFlinger 的实际显示结果对应起来。这里核对普通 View 所在的 App Window；Perfetto 文档将独立 `SurfaceView` 列为不支持的范围，涉及这类组件时要另查对应的 Producer / Surface。性能判断按四段进行：
 
 1. `WaveformView#onDraw` 长：检查应用绘制代码、CPU Bitmap、文字布局、Path 构建和同步等待。
 2. UI 记录正常，RenderThread `DrawFrame` 长：先区分 CPU 执行与 runnable 时间，后者表示线程已经就绪但还在等待 CPU。然后检查 `dequeueBuffer`（申请可写缓冲区）、Skia 渲染库 / GPU 工作和 fence（跨 CPU、GPU、显示设备传递完成状态的同步对象）——“GPU 慢”三个字回答不了是哪一段慢。
@@ -690,10 +706,12 @@ View 优化先分清布局失效和绘制失效：层级、inflate、测量与 `
 
 ## 源码与文档
 
-- [Android 17 `View.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java)：`requestLayout()`、绘制失效、图层类型、`setWillNotDraw()` 与 View RenderNode 更新。
+- [Android 17 `View.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java) 与 [`ViewGroup.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewGroup.java)：`requestLayout()`、测量 / 摆放契约、绘制失效、图层类型、`setWillNotDraw()` 与 View RenderNode 更新。
 - [Android 17 `ViewRootImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java) 与 [`ThreadedRenderer.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ThreadedRenderer.java)：View 树遍历、测量 / 摆放 / 绘制与 HWUI 同步入口。
 - [Android 17 `RenderNode.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/RenderNode.java)、[`RecordingCanvas.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/RecordingCanvas.java) 与 [`HardwareRenderer.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/HardwareRenderer.java)：DisplayList 记录、节点属性与 UI 到 RenderThread 的边界。
 - [Optimize a custom view](https://developer.android.com/develop/ui/views/layout/custom-views/optimizing-view)：热路径、分配和布局遍历的官方建议。
-- [Hardware acceleration](https://developer.android.com/topic/performance/hardware-accel)：DisplayList 模型、Canvas API 支持表和 View 图层契约。
+- [Hardware acceleration (Views)](https://developer.android.com/topic/performance/views/hardware-accel-views)：DisplayList 模型、Canvas API 支持表和 View 图层契约。
 - [`View` API](https://developer.android.com/reference/android/view/View) 与 [`RenderNode` API](https://developer.android.com/reference/android/graphics/RenderNode)：dirty rectangle、动画刷新、公开 RenderNode 和软件 Canvas 边界。
-- [Slow rendering](https://developer.android.com/topic/performance/vitals/render)、[Perfetto system tracing](https://perfetto.dev/docs/getting-started/system-tracing) 与 [Define custom events](https://developer.android.com/topic/performance/tracing/custom-events)：UI 记录、RenderThread、GC、系统 trace 与应用自定义区间的观测入口。
+- [Slow rendering](https://developer.android.com/topic/performance/vitals/render)、[Perfetto system tracing](https://perfetto.dev/docs/getting-started/system-tracing)、[Define custom events](https://developer.android.com/topic/performance/tracing/custom-events) 与 [Views 自定义区间说明](https://developer.android.com/topic/performance/views/tracing/custom-events-views)：UI 记录、RenderThread、GC、应用采集权限与自定义区间的观测入口。
+- [Android 17 `atrace.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/cmds/atrace/atrace.cpp) 与 [HWUI 构建配置](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/Android.bp)：Atrace 类别表、设备类别查询和 HWUI 的 `ATRACE_TAG_VIEW`。
+- [Perfetto ATrace](https://perfetto.dev/docs/data-sources/atrace) 与 [FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)：`atrace_apps`、独立数据源、API 31+ 和 `SurfaceView` 支持边界。
