@@ -143,7 +143,7 @@ last_body_apply_at: '2026-10-11T07:16:50+08:00'
 
 # Android 性能优化原则、实证与治理
 
-性能工作从用户场景和可测指标开始，经过证据采集、责任定位、单变量修改和回归验证，最后进入长期门禁。经验模式可以帮我们提出假设，结论则要回到当前版本和设备数据上。下面我们先讲清这条路径上的目标、方法和工具，再看实证研究提供的参照，最后把它变成团队机制。
+性能工作从用户场景和可测指标开始，经过数据采集、责任定位、单变量修改和回归验证，最后进入长期门禁。经验模式可以帮我们提出假设，结论则要回到当前版本和设备数据上。下面我们先讲清这条路径上的目标、方法和工具，再看实证研究提供的参照，最后把它变成团队机制。
 
 > 源码基线：AOSP（Android Open Source Project，Android 开源项目） `android-17.0.0_r1`，内核 `android17-6.18-2026-06_r6`；厂商内核与 common tag（版本标签）不一致时，按设备 kernel build（内核构建版本）和对应源码复核。
 
@@ -151,13 +151,13 @@ last_body_apply_at: '2026-10-11T07:16:50+08:00'
 
 ### 道、术、器的分工
 
-这一节要处理的是一个常见处境：我们拿到了「应用慢」这类反馈，却还不知道该测什么、按什么顺序查、用哪个工具。先把对象看清楚。性能工程面对的，是一个在特定设备、系统版本、构建产物和运行环境中运行的完整系统：Binder 承担跨进程调用，RenderThread 提交绘制命令，GPU 执行图形任务，SurfaceFlinger（系统显示合成服务） 完成系统级图层合成。所以一次卡顿可能同时牵涉主线程排队、Binder 等待、RenderThread 提交、GPU 执行和 SurfaceFlinger 合成；一次启动变慢也可能来自编译状态、磁盘缓存、进程状态或业务初始化。我们如果只盯住某个函数的耗时，很容易把症状当成原因。
+这一节要处理的是一个常见处境：我们拿到了「应用慢」这类反馈，却还不知道该测什么、按什么顺序查、用哪个工具。先把对象看清楚。性能工程面对的，是一个在特定设备、系统版本、构建产物和运行环境中运行的完整系统：Binder 承担跨进程调用，RenderThread 提交绘制命令，GPU 执行图形任务，SurfaceFlinger（系统显示合成服务）完成系统级图层合成。所以一次卡顿可能同时牵涉主线程排队、Binder 等待、RenderThread 提交、GPU 执行和 SurfaceFlinger 合成；一次启动变慢也可能来自编译状态、磁盘缓存、进程状态或业务初始化。我们如果只盯住某个函数的耗时，很容易把症状当成原因。
 
 「道、术、器」分别承担三类工作：
 
 - 「道」决定要改善哪个用户场景，以及用什么数据判断改善是否成立。
-- 「术」规定从现象到证据、从假设到验证的分析顺序。
-- 「器」负责采集、查询和呈现证据，每种工具都有可见范围与扰动成本。
+- 「术」规定从现象到依据、从假设到验证的分析顺序。
+- 「器」负责采集、查询和呈现数据，每种工具都有可见范围与扰动成本。
 
 
 本书的平台结论以 Android 17 为上限，Android 7、10、11 等历史节点只用来解释 API 和观测方式怎么演进；内核行为不在本节展开，版本依据见文首基线。
@@ -189,7 +189,7 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 用户感知告诉我们先修什么，系统指标提供归因线索；两者之间需要一层稳定的映射：
 
 - 启动体验可映射到 TTID（Time To Initial Display）、TTFD、冷/温/热启动类型，以及首帧前各阶段耗时。
-- 流畅度可映射到错过 deadline（每帧完成时限） 的帧、冻结帧、实际刷新率和当时的 UI 状态。
+- 流畅度可映射到错过 deadline（每帧完成时限）的帧、冻结帧、实际刷新率和当时的 UI 状态。
 - 响应性可映射到输入事件、消息队列、线程调度、锁等待、Binder 和 I/O。
 - 稳定性可映射到用户感知 ANR（应用无响应）、崩溃、OOM（内存不足错误）、LMK（系统因低内存结束进程）与对应场景。
 - 功耗可映射到任务执行时间、唤醒来源、网络无线电活动、thermal 状态和电量统计。
@@ -203,7 +203,7 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 - Macrobenchmark（端到端性能基准测试）能把启动或滚动 CUJ 稳定地重复跑起来，但测试设备代表不了全部用户。
 - Android vitals（Google Play 汇总的线上质量数据）给出真实设备上的崩溃、ANR（Application Not Responding，应用无响应）、慢渲染和电量信号，但聚合数据通常定位不到具体代码。
 - JankStats（Jetpack 帧监控库）把帧耗时和应用提供的 UI 状态一起交给 `OnFrameListener` 帧回调，但采样、聚合、上传、隐私和版本维度仍要应用自己设计。
-- Perfetto（系统级 trace 工具） 保存一次复现过程的运行时间线，但没启用的数据源不会事后出现在 Trace 中。
+- Perfetto（系统级 trace 工具）保存一次复现过程的运行时间线，但没启用的数据源不会事后出现在 Trace 中。
 
 我们推荐的工作顺序是：先用线上数据选择场景和设备层级，再进实验室环境复现并定位，最后用基准测试和按版本、设备等维度分组的线上数据验证改动。
 
@@ -235,11 +235,11 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 
 ##### 3. 采集能区分假设的证据
 
-采集配置由假设决定。比如查启动，我们要进程启动、主线程、Binder、I/O 和 ART（Android Runtime，Android 运行时） 相关事件；查掉帧，要 FrameTimeline、Choreographer（帧回调调度器）、RenderThread、SurfaceFlinger、调度与频率信息；查 C/C++ 等 native CPU 热点，要采样栈和符号。反过来，把所有数据源都打开只会增大 Trace、提高扰动、拖慢分析。
+采集配置由假设决定。比如查启动，我们要进程启动、主线程、Binder、I/O 和 ART（Android Runtime，Android 运行时）相关事件。查掉帧，要 FrameTimeline、Choreographer（帧回调调度器）、RenderThread、SurfaceFlinger、调度与频率信息。查 C/C++ 等 native CPU 热点，要采样栈和符号。反过来，把所有数据源都打开只会增大 Trace、提高扰动、拖慢分析。
 
 ##### 4. 提出可证伪的假设
 
-“某 SDK 很慢”这样的假设过于宽泛。更可用的写法是：“冷启动首帧前，主线程同步调用该 SDK 的初始化函数，并占据一段连续执行时间；延后该调用后，TTID 分布应下降，且 TTFD 和功能可用性不回退。”一条合格的假设要同时包含证据、改动和预期结果。
+“某 SDK 很慢”这样的假设过于宽泛。更可用的写法是：“冷启动首帧前，主线程同步调用该 SDK 的初始化函数，并占据一段连续执行时间；延后该调用后，TTID 分布应下降，且 TTFD 和功能可用性不回退。”一条合格的假设要同时包含依据、改动和预期结果。
 
 ##### 5. 一次只改变一个主要变量
 
@@ -252,7 +252,7 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 <!-- gracker-diagram: ch16-01-03-six-step-investigation -->
 ![从现象到复测的六步流程](../../assets/diagrams/ch16/ch16-01-03-six-step-investigation.png)
 
-图：先保存修改前的基线，再采集区分假设的证据，逐项干预并复测。 一次改变一个主要变量有助归因；最终结论限于已覆盖设备、场景和条件。
+图：先保存修改前的基线，再采集区分假设的数据，逐项干预并复测。一次改变一个主要变量有助归因；最终结论限于已覆盖设备、场景和条件。
 
 #### 结论的依据等级
 
@@ -265,7 +265,7 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 | 干预 | 改变该机制后，预期中间量是否随之变化 | 当前改动与改善一致 |
 | 复现 | 不同轮次、设备或灰度（分批发布）对照是否保持同方向 | 结论适用于已经覆盖的总体 |
 
-每个候选原因还应写成“假设—预期观测—反证—状态”。比如我们假设主线程 CPU bound（耗时主要在 CPU 计算上）。这时预期的 wall time（经过的总时间） 就会接近 on-CPU time（线程真正占用 CPU 的时间），采样栈集中在稳定调用链；如果大部分时间实际花在 Runnable、Binder 等待或锁等待上，这条假设就应降级或被排除。把被证伪的假设也留下来，下一位排查者就不必重复同一条无效路径。
+每个候选原因还应写成“假设—预期观测—反证—状态”。比如我们假设主线程 CPU bound（耗时主要在 CPU 计算上）。这时预期的 wall time（经过的总时间）就会接近 on-CPU time（线程真正占用 CPU 的时间），采样栈集中在稳定调用链；如果大部分时间实际花在 Runnable、Binder 等待或锁等待上，这条假设就应降级或被排除。把被证伪的假设也留下来，下一位排查者就不必重复同一条无效路径。
 
 
 #### 测量协议与常见偏差
@@ -293,7 +293,7 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 
 Android 12 引入的 FrameTimeline 为应用帧与 SurfaceFlinger 帧建立关联并给出 jank（卡顿帧）信息。我们分析 Trace 时，沿实际 vsync ID（垂直同步标识）、deadline 和 jank type（卡顿类型）去追，60 Hz 预算只作参照。
 
-Perfetto 的 [FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline)标注了 SurfaceView 尚不受支持的限制。排查使用独立 Surface 的场景时，先确认目标 Layer 的帧记录与关联是否存在；宿主窗口的时间线不能代替该 Surface 的完整观测，缺少记录也不能据此判断没有卡顿。
+Perfetto 的 [FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline)标注了 SurfaceView 尚不受支持的限制。排查使用独立 Surface 的场景时，我们先确认目标 Layer 的帧记录与关联是否存在：宿主窗口的时间线与该 Surface 的完整观测是两回事，记录缺失时有没有卡顿也要另行确认。
 
 
 ##### Perfetto（系统 trace 采集与分析工具）
@@ -310,11 +310,11 @@ Profiling Mainline 模块（可独立更新的系统性能采集模块）保留�
 
 ##### Baseline Profiles 与 ART（Android Runtime）
 
-Baseline Profile 是构建、分发和 ART 编译三方的协作能力，不绑定某个 Android 大版本。当前官方流程会先把人类可读的规则编译成二进制：APK 中的路径是 `assets/dexopt/baseline.prof`（dexopt 指 DEX 优化与编译），AAB（Android App Bundle） 中是 `BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof`。Play 安装、ProfileInstaller（Jetpack profile 安装库）和设备后台 dexopt 各自怎么参与，取决于 Android 版本与安装渠道。
+Baseline Profile 是构建、分发和 ART 编译三方的协作能力，不绑定某个 Android 大版本。当前官方流程会先把人类可读的规则编译成二进制：APK 中的路径是 `assets/dexopt/baseline.prof`（dexopt 指 DEX 优化与编译），AAB（Android App Bundle）中是 `BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof`。Play 安装、ProfileInstaller（Jetpack profile 安装库）和设备后台 dexopt 各自怎么参与，取决于 Android 版本与安装渠道。
 
-`art/profman/profman.cc` 仍负责读取、合并和分析 profile，编译决策还会进入 ART 的 dexopt/dex2oat 路径。APK 里有 `baseline.prof` 只说明规则已经打包。`ProfileVerifier` 提供应用级的 profile 安装与编译状态，检查依据包括 profile 文件及其大小，不逐一核验已编译方法，也不区分 Cloud Profile（云端汇总的编译规则）与 Baseline Profile。特定方法是否完成 AOT 编译、目标 CUJ 是否获益，不能只凭结果枚举判断。
+`art/profman/profman.cc` 仍负责读取、合并和分析 profile，编译决策还会进入 ART 的 dexopt/dex2oat 路径。APK 里有 `baseline.prof` 只说明规则已经打包。`ProfileVerifier` 提供应用级的 profile 安装与编译状态，检查依据包括 profile 文件及其大小，不逐一核验已编译方法，也不区分 Cloud Profile（云端汇总的编译规则）与 Baseline Profile。特定方法是否完成 AOT 编译、目标 CUJ 是否获益，结果枚举只能当参考。
 
-以 AndroidX ProfileInstaller 1.4.1 为固定参考，`ProfileVerifier` 不支持 API 28 以下和 Android 11（API 30）：这些版本受 reference profile（系统保存的参考 profile）目录权限限制，返回 `RESULT_CODE_ERROR_UNSUPPORTED_API_VERSION`。这时 `isCompiledWithProfile()` 和 `hasProfileEnqueuedForCompilation()` 都返回 `false`，表示工具无法核验，不能据此断言应用没有按 profile 编译。
+以 AndroidX ProfileInstaller 1.4.1 为固定参考，`ProfileVerifier` 不支持 API 28 以下和 Android 11（API 30）：这些版本受 reference profile（系统保存的参考 profile）目录权限限制，返回 `RESULT_CODE_ERROR_UNSUPPORTED_API_VERSION`。这时 `isCompiledWithProfile()` 和 `hasProfileEnqueuedForCompilation()` 都返回 `false`，含义是工具在这些版本上没有核验能力；应用有没有按 profile 编译，单凭这个 `false` 判断不了。
 
 <!-- gracker-diagram: ch16-01-07-profile-three-proofs -->
 ![Profile生成、编译状态与收益](../../assets/diagrams/ch16/ch16-01-07-profile-three-proofs.png)
@@ -323,9 +323,11 @@ Baseline Profile 是构建、分发和 ART 编译三方的协作能力，不绑�
 
 ##### BLAST 的版本含义
 
-AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.cpp`，Android 17 仍保留该实现。BLAST 负责协调图形 buffer（缓冲区） 与 SurfaceControl transaction（事务）。这个版本节点只说明实现已就位。我们在排查时遇到的两个问题——旧版 BufferQueue 指标是否适用、App 侧某个超时该归因到谁——都要回到渲染诊断里看 FrameTimeline、BufferQueue/SurfaceFlinger 事件、fence（图形生产者与消费者之间的同步信号） 和线程调度。
+AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.cpp`，Android 17 仍保留该实现。BLAST 负责协调图形 buffer（缓冲区）与 SurfaceControl transaction（事务）。这个版本节点只说明实现已就位。我们在排查时遇到的两个问题——旧版 BufferQueue 指标是否适用、App 侧某个超时该归因到谁——都要回到渲染诊断里看 FrameTimeline、BufferQueue/SurfaceFlinger 事件、fence（图形生产者与消费者之间的同步信号）和线程调度。
 
 #### 按瓶颈类型选择优化方向
+
+看完平台能提供什么，回到选方向这一步：下表把各种数据形态对应到常见的优化方向，右侧一列是仍要排除的情况。
 
 | 证据形态 | 常见方向 | 仍需排除的情况 |
 |---|---|---|
@@ -342,9 +344,11 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 ### 「器」：按问题选择工具
 
-「道」与「术」定下来之后，剩下的变量是工具：面对同一个问题，不同工具能采到的数据范围差别很大。
+「道」与「术」定下来之后，剩下的变量是工具：同一个问题，我们用不同工具能拿到的数据范围差别很大。
 
 #### 工具能力对照表
+
+选工具时我们先看它能回答什么、哪些问题要靠别的工具补上，下表逐个工具对照。
 
 | 工具 | 适合回答 | 无法单独回答 |
 |---|---|---|
@@ -363,6 +367,8 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 #### 三条常用组合路径
 
+启动、流畅度和内存问题各有常用路径，我们按步骤走。
+
 ##### 启动
 
 1. Macrobenchmark 固定 `StartupMode`、`CompilationMode` 和 CUJ，建立 TTID/TTFD 分布。
@@ -375,7 +381,7 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 1. 用 JankStats 或线上指标找到受影响的页面、版本和设备组。
 2. 在相同刷新率和数据集下采集 FrameTimeline Trace。
 3. 沿超时帧检查主线程、RenderThread、GPU、SurfaceFlinger、fence 和调度。
-4. 用 Macrobenchmark 的 `FrameTimingMetric`（帧时序指标） 或项目指标做回归测试。
+4. 用 Macrobenchmark 的 `FrameTimingMetric`（帧时序指标）或项目指标做回归测试。
 
 ##### 内存
 
@@ -392,13 +398,13 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 - **影响人数**：受影响用户、设备型号、系统版本和发布版本占比。
 - **出现频率**：每次启动、每天一次，还是极少出现。
 - **体验损失**：延迟长度、操作是否中断、数据是否丢失、是否导致退出。
-- **修复把握与成本**：证据是否充分，改动范围、验证成本和副作用风险。
+- **修复把握与成本**：依据是否充分，改动范围、验证成本和副作用风险。
 
-我们可以用“影响人数 × 频率 × 损失程度”帮助排序，但不要把主观评分伪装成精确数学模型。低频的严重 ANR、OOM（内存不足） 或数据损坏仍可能高于高频的轻微波动。
+我们可以用“影响人数 × 频率 × 损失程度”帮助排序，但不要把主观评分伪装成精确数学模型。低频的严重 ANR、OOM（内存不足）或数据损坏仍可能高于高频的轻微波动。
 
 #### 预算的最低字段与三层结构
 
-一条可执行预算应包含：
+一条可执行的预算，我们至少写清这些字段：
 
 - CUJ 和起止信号；
 - App 版本、构建类型和混淆状态；
@@ -414,7 +420,7 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 基准测试适合监控稳定的 CUJ。CI（Continuous Integration，持续集成）里出现波动时，我们先检查设备、温度、系统任务和测试脚本，再怀疑代码回退。单次失败先留作待查样本，最近的提交只是候选之一；连续的分布漂移要继续查下去，查清原因之前，“测试不稳定”只是待验证的解释。
 
-线上发布后继续按版本和设备组观察。Android vitals（Play Console 汇总的应用质量指标） 的用户感知崩溃率、ANR、慢渲染和电量指标各有采集条件与评估窗口，项目内指标也要记录采样率和分母。
+线上发布后继续按版本和设备组观察。Android vitals（Play Console 汇总的应用质量指标）的用户感知崩溃率、ANR、慢渲染和电量指标各有采集条件与评估窗口，项目内指标也要记录采样率和分母。
 
 ### 性能工程师的能力模型
 
@@ -424,15 +430,15 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 - **源码阅读**：能把 Trace 事件、API 行为和版本差异映射到对应版本 tag 的代码。
 - **统计判断**：能看分布、长尾和置信范围，不用单次结果下结论。
 - **工程决策**：能比较用户影响、修复成本、副作用和维护成本。
-- **协作表达**：能提交复现步骤、证据、假设、改动与复测结果，让其他团队复查。
+- **协作表达**：能提交复现步骤、数据、假设、改动与复测结果，让其他团队复查。
 
-一份合格的性能报告，至少让没有参与排查的人回答五个问题：什么场景、影响谁、证据在哪里、为何采用这项改动、复测怎样证明收益。
+我们写性能报告时，至少要让没有参与排查的人能回答五个问题：什么场景、影响谁、依据在哪里、为何采用这项改动、复测怎样证明收益。
 
 ### 调查结果的复用
 
 每次调查至少留下问题场景、设备与构建、原始数据、查询或时间窗、源码 tag、候选假设、干预结果、副作用、适用范围和回退条件。截图可以辅助沟通；复查时能重跑的查询和妥善保存的原始文件才是依据。
 
-机制文档与操作手册分开维护：前者解释源码、数据语义和版本差异，后者记录环境、命令、预期输出、失败处理与清理步骤。这样机制变了，操作记录可以沿用；工具入口变了，历史结论也保持原样。我们最后把问题、证据、修改、复测和未确认项归到同一个版本化记录里，交给后文的团队治理流程持续验收。
+机制文档与操作手册分开维护：前者解释源码、数据语义和版本差异，后者记录环境、命令、预期输出、失败处理与清理步骤。这样机制变了，操作记录可以沿用；工具入口变了，历史结论也保持原样。我们最后把问题、数据、修改、复测和未确认项归到同一个版本化记录里，交给后文的团队治理流程持续验收。
 
 ### 交付前检查表
 
@@ -447,7 +453,7 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 ### 小结
 
-「道」把模糊的用户反馈转成有明确范围的用户旅程和指标；「术」用可证伪假设、受控实验和复测得到可复查的结论；「器」在各自范围内提供证据。团队把这三部分写进同一份性能报告，后续版本就能复用结论，也能判断旧结论在 Android 17 上是否仍然成立。
+「道」把模糊的用户反馈转成有明确范围的用户旅程和指标，「术」用可证伪假设、受控实验和复测得到可复查的结论，「器」在各自范围内提供数据。我们把这三部分写进同一份性能报告，后续版本就能复用结论，也能判断旧结论在当前平台上是否仍然成立。
 
 ## 真实问题模式与证据要求
 
@@ -459,7 +465,7 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 ### 固定论文版本与统计口径
 
-引用版本为 [arXiv:2407.05090v3](https://arxiv.org/pdf/2407.05090v3)，revision（修订版） 日期为 2025-10-11。论文的复现资料位于 [Android-Performance-Analysis](https://github.com/Dianshu-Liao/Android-Performance-Analysis)。
+引用版本为 [arXiv:2407.05090v3](https://arxiv.org/pdf/2407.05090v3)，revision（修订版）日期为 2025-10-11。论文的复现资料位于 [Android-Performance-Analysis](https://github.com/Dianshu-Liao/Android-Performance-Analysis)。
 
 我们引用时要把版本号写进去。当前 arXiv 摘要页、v3 PDF 和复现仓库 README 存在摘要数字不同步：
 
@@ -502,11 +508,13 @@ Google Play 的 60,684 条负面评论，是情感分析模型从 909,430 条评
 - Android 17 新机制带来的增量风险；
 - 某段可疑代码是否已经造成用户影响。
 
-还有几个先天限制我们要记着：关键词只匹配标题，可能漏掉没有性能词的记录；最终用户评论只有 114 条，GitHub issue 只有 69 条；开源应用与商业闭源应用也可能不同。论文的 threats to validity（研究局限）章节把这些——情感模型、抓取完整性、人工标注和样本代表性——都明确列了出来。
+还有几个先天限制我们要记着：关键词只匹配标题，可能漏掉没有性能词的记录。最终用户评论只有 114 条，GitHub issue 只有 69 条。开源应用与商业闭源应用也可能不同。论文的 threats to validity（研究局限）章节把这些——情感模型、抓取完整性、人工标注和样本代表性——都明确列了出来。
 
 ### 用户、开发者与研究者的关注点
 
 #### 同一张表中的分母不同
+
+这张表里的比例，分母各不相同。先把每个视角的主导类别、比例和它的计算依据放在一起看：
 
 | 视角与数据源 | 图 2/正文报告的主导类别 | 比例 | 本次复算或报告口径 |
 |---|---|---:|---|
@@ -521,9 +529,9 @@ Google Play 的 60,684 条负面评论，是情感分析模型从 909,430 条评
 <!-- gracker-diagram: ch16-01-12-research-label-denominators -->
 ![记录数、标签数与筛选子集](../../assets/diagrams/ch16/ch16-01-12-research-label-denominators.png)
 
-图：按固定作者提交复算问题标签，并为每项百分比保留实际分母。 开发者脚本排除factor为No且未按final_label过滤；SO记录数与论文有差异，比例只适用于各自筛选后的讨论。
+图：按固定作者提交复算问题标签，并为每项百分比保留实际分母。开发者脚本排除 factor 为 No 且未按 final_label 过滤；SO 记录数与论文有差异，比例只适用于各自筛选后的讨论。
 
-这些来源仍有交集：用户评论包含能耗、存储和网络问题，开发者也处理响应性，研究也覆盖内存。所以主导类别的比较必须附带上面的过滤和多标签口径；比如全部 69 条 GitHub issue 里，内存标签并不是最多的，60.0% 仅适用于那 25 条带 factor 的子集。
+这些来源仍有交集：用户评论包含能耗、存储和网络问题，开发者也处理响应性，研究也覆盖内存。所以主导类别的比较必须附带上面的过滤和多标签计数；比如全部 69 条 GitHub issue 里，内存标签并不是最多的，60.0% 仅适用于那 25 条带 factor 的子集。
 
 #### 57.14%、63.41%、70.73% 的正确分子
 
@@ -535,16 +543,16 @@ Google Play 的 60,684 条负面评论，是情感分析模型从 909,430 条评
 | 公开工具对 82 个综合因素的覆盖 | 30/82 | 52/82 | 63.41% |
 | 公开数据集对 82 个综合因素的覆盖 | 24/82 | 58/82 | 70.73% |
 
-按论文正文报告的口径，27/63 是已研究的 42.86%，补数是 36/63；这是论文的报告值，不是本书对 Table 1 所有因素行重新标注后的保证值。14 个公开工具覆盖 30 个因素，12 个公开数据集覆盖 24 个因素。这里的“覆盖”只记录工具或数据集有没有涉及某个因素，跟“工具对这些因素有稳定的工业检测率”是两回事。
+按论文正文的报告，27/63 是已研究的 42.86%，补数是 36/63；这是论文的报告值，不是本书对 Table 1 所有因素行重新标注后的保证值。14 个公开工具覆盖 30 个因素，12 个公开数据集覆盖 24 个因素。这里的“覆盖”只记录工具或数据集有没有涉及某个因素，跟“工具对这些因素有稳定的工业检测率”是两回事。
 
 <!-- gracker-diagram: ch16-01-13-reported-factor-coverage -->
-![研究、工具与数据集覆盖的报告口径](../../assets/diagrams/ch16/ch16-01-13-reported-factor-coverage.png)
+![研究、工具与数据集覆盖的报告值](../../assets/diagrams/ch16/ch16-01-13-reported-factor-coverage.png)
 
-图：将论文报告的现实因素覆盖与综合因素覆盖分开，分别写分子、分母和补数。 原稿45个文献因素与27+19不一致；这些是正文报告值，不表示已统一重编码，更不表示工业检测率。
+图：将论文报告的现实因素覆盖与综合因素覆盖分开，分别写分子、分母和补数。原稿 45 个文献因素与 27+19 不一致；这些是正文报告值，不表示已统一重编码，更不表示工业检测率。
 
 ### 七类性能后果与 63/82 因素
 
-论文刻意把“后果”和“促成因素”分成两层，英文分别是 consequence（后果） 与 contributing factor：
+论文刻意把“后果”和“促成因素”分成两层，英文分别是 consequence（后果）与 contributing factor：
 
 - **后果**描述用户或工程系统观察到什么；
 - **因素**描述哪些行为、资源或代码条件可能促成后果；
@@ -570,13 +578,15 @@ Google Play 的 60,684 条负面评论，是情感分析模型从 909,430 条评
 
 #### 版本边界
 
+不同 Android 版本能拿到的响应性与帧数据不一样，先按平台范围看一遍。
+
 | 平台范围 | 响应性与帧证据 |
 |---|---|
 | Android 8—9 | <code>dumpsys gfxinfo .<wbr>.<wbr>.<wbr> framestats</code>、atrace/systrace、主线程与 RenderThread、ANR trace |
 | Android 10—11 | 可使用 Perfetto system trace；FrameTimeline 尚不可用 |
 | Android 12—17 | 可采集 FrameTimeline，并结合 sched、Binder、frequency、memory 与自定义 trace |
 
-FrameTimeline 要求 Android 12 及以上。先看 Expected Timeline：它是帧调度预测的起止时间，和 Linux CPU 调度配额是两回事。对应用 SurfaceFrame，Actual 起点对应 `Choreographer#doFrame` 或 native choreographer 回调，结束取 queue 与 acquire fence signal 中较晚的时间；固定实现遇到 fence 仍 pending 时暂用 queue 时间。这个区间只描述应用侧，面板呈现时间要看 SurfaceFlinger 的 DisplayFrame，按它自己的语义分析。顺着它我们能区分 app 与 SurfaceFlinger 侧的 jank；再往下，还要看子 slice（有起止时长的区间事件）、线程状态、flow（跨轨道事件关联） 与 `jank_type`（卡顿分类）。
+FrameTimeline 要求 Android 12 及以上。先看 Expected Timeline：它是帧调度预测的起止时间，和 Linux CPU 调度配额是两回事。对应用 SurfaceFrame，Actual 起点对应 `Choreographer#doFrame` 或 native choreographer 回调，结束取 queue 与 acquire fence signal 中较晚的时间；固定实现遇到 fence 仍 pending 时暂用 queue 时间。这个区间只描述应用侧，面板呈现时间要看 SurfaceFlinger 的 DisplayFrame，按它自己的语义分析。顺着它我们能区分 app 与 SurfaceFlinger 侧的 jank；再往下，还要看子 slice（有起止时长的区间事件）、线程状态、flow（跨轨道事件关联）与 `jank_type`（卡顿分类）。
 
 下面的 Trace Processor SQL 用于列出 trace 中的 Actual Timeline 记录。Trace Processor 是 Perfetto 的 SQL 查询引擎：
 
@@ -595,22 +605,22 @@ ORDER BY ts
 LIMIT 200;
 ```
 
-这是按时间列出的原始样本，里面可能混入目标 App 或 Layer 之外的记录；未结束记录可能有 `dur = -1`，这类行按“未完成”处理，负耗时解读和完整帧统计都跳过。查询给出帧归属、时长、present 与 jank 分类，下一步要定位 App 内部的方法：我们用 token（帧标识） 和 flow 把 `Choreographer#doFrame`、RenderThread、SurfaceFlinger 对齐起来。线程状态方面，Running 是正在 CPU 上执行，Runnable 是已经可运行但还在等 CPU，Sleeping 通常是在等事件；锁等待也要同时检查。
+这是按时间列出的原始样本，里面可能混入目标 App 或 Layer 之外的记录；未结束记录可能有 `dur = -1`，这类行按“未完成”处理，负耗时解读和完整帧统计都跳过。查询给出帧归属、时长、present 与 jank 分类，下一步要定位 App 内部的方法：我们用 token（帧标识）和 flow 把 `Choreographer#doFrame`、RenderThread、SurfaceFlinger 对齐起来。线程状态方面，Running 是正在 CPU 上执行，Runnable 是已经可运行但还在等 CPU，Sleeping 通常是在等事件；锁等待也要同时检查。
 
 ### 六类现实代码模式
 
-论文从 Stack Overflow、GitHub issues 和 commits 的人工编码中归纳出六个宽泛类别。它们是经验分组：权威性低于 Android API 规范，也达不到“看到一次就能定 bug”的静态规则；论文附带的个别代码片段同样要回到对应 Android 版本和运行时数据里复核。
+论文从 Stack Overflow、GitHub issues 和 commits 的人工编码中归纳出六个宽泛类别。它们是经验分组：权威性低于 Android API 规范，也达不到“看到一次就能定 bug”的静态规则；论文附带的个别代码片段，我们同样要回到对应 Android 版本和运行时数据里复核。
 
 #### 1. API Misuse（API 误用）
 
-论文定义包含调用错误、调用顺序错误和参数错误。Android 工程中还可以把以下候选纳入审查：
+论文定义包含调用错误、调用顺序错误和参数错误。Android 工程中我们还可以把以下候选纳入审查：
 
 - 主线程网络、文件、数据库或重计算；
 - 主线程连续同步 Binder 调用；
 - 生命周期结束后仍更新旧 UI；
 - 对 API 的线程、顺序、资源释放或参数约束理解错误；
 - 把异步 API 当作“没有 CPU、锁或磁盘成本”；
-- 协程 scope（作用域） 与工作生命周期不匹配；
+- 协程 scope（作用域）与工作生命周期不匹配；
 
 `GlobalScope` 不会自动产生泄漏，要留意的是它缺少结构化父任务：结构化并发要求子任务的生命周期与取消由父任务管理，而 `GlobalScope` 工作可能长于 Activity/Fragment。闭包若捕获页面、View 或回调，就可能延长引用生命周期。
 
@@ -620,14 +630,14 @@ LIMIT 200;
 
 `View.requestLayout()` 会清理 measure cache（测量结果缓存），设置 `PFLAG_FORCE_LAYOUT` 与 `PFLAG_INVALIDATED`，并在父节点尚未请求 layout 时向上传递。到 `ViewRootImpl.requestLayout()` 后，根节点设置 `mLayoutRequested` 并调度 traversal（一次 measure、layout、draw 流程）。当前帧是否重测整棵树，还要看父容器、measure spec（父节点给出的尺寸约束）、缓存、可见性和 traversal 状态。
 
-`View.invalidate()` 标记绘制内容或区域失效，向父节点传播 damage（需要重绘的区域），必要时也会让 `ViewRootImpl` 调度 traversal。它通常不要求重新计算尺寸，但同一轮 traversal 可能因为其他状态执行 measure、layout、relayout 或 draw。所以三者的用法是：几何尺寸与位置变了用 `requestLayout()`，内容变了但边界没变用 `invalidate()`，只改 transform、alpha 这类渲染属性时还可能走 RenderThread 友好的属性动画路径。
+`View.invalidate()` 标记绘制内容或区域失效，向父节点传播 damage（需要重绘的区域），必要时也会让 `ViewRootImpl` 调度 traversal。它通常不要求重新计算尺寸，但同一轮 traversal 可能因为其他状态执行 measure、layout、relayout 或 draw。所以三者的用法是：几何尺寸与位置变了用 `requestLayout()`，内容变了但位置和尺寸没变用 `invalidate()`，只改 transform、alpha 这类渲染属性时还可能走 RenderThread 友好的属性动画路径。
 
 “`requestLayout()` 必然完整 measure + layout + draw”“`invalidate()` 只执行 draw”——这两种说法都把平台的实现过度简化了。
 
 
 #### 2. Unreleased References（未释放引用）
 
-这一类关注长生命周期 owner（负责管理任务生命周期的对象） 持有短生命周期对象：
+这一类关注长生命周期 owner（负责管理任务生命周期的对象）持有短生命周期对象：
 
 - singleton、静态字段或进程级缓存持有 Activity、Fragment、View 或它们的 Context；
 - listener、observer、callback、receiver 注册在长生命周期对象上，没有按协议解除；
@@ -637,7 +647,7 @@ LIMIT 200;
 
 匿名内部类和 lambda 到底捕获了什么，要看实际捕获的字段：它们捕获的并不总是整个外部对象。注册与注销也一样，按 API 约定和 owner（持有注册关系的对象）生命周期判断即可；所有 listener 一律在 `onDestroy()` 注销，只是其中一种做法。
 
-验证顺序是：先看 retained count（超期仍被保留的对象数）或 heap 增长，再取 heap dump，沿 dominator（释放后可连带释放大量下游对象的支配对象） 树查到 GC root（垃圾回收器起始引用）的路径，最后确认对象确实越过了预期生命周期。工具分工上，LeakCanary 适合开发和自动化场景，Memory Profiler 可继续分析 Java/Kotlin heap，native 分配问题再上 `heapprofd`。另外记住：单次 heap 大并不就是泄漏。
+我们的验证顺序是：先看 retained count（超期仍被保留的对象数）或 heap 增长，再取 heap dump，沿 dominator（释放后可连带释放大量下游对象的支配对象）树查到 GC root（垃圾回收器起始引用）的路径，最后确认对象确实越过了预期生命周期。工具分工上，LeakCanary 适合开发和自动化场景，Memory Profiler 可继续分析 Java/Kotlin heap，native 分配问题再上 `heapprofd`。另外记住：单次 heap 大并不就是泄漏。
 
 
 #### 3. Redundant Objects（冗余对象）
@@ -701,7 +711,7 @@ View 体系关注：
 
 通用的“超过 5 层一定慢”“ConstraintLayout 一定更快”并不存在：约束求解、子节点数量、measure spec、权重、嵌套滚动和设备都会改变成本。具体数字用 Perfetto 的 `measure`、`layout`、`draw`、FrameTimeline 与 Macrobenchmark 去量。
 
-Compose 这边我们关注 state 读取范围、recomposition（状态变化后重新执行受影响的 Composable）、remeasure/redraw、稳定性、Lazy 列表 key、昂贵计算和 snapshot（Compose 状态系统） 写入；View 层级的规则在这里要重新过一遍，照搬会出错。
+Compose 这边我们关注 state 读取范围、recomposition（状态变化后重新执行受影响的 Composable）、remeasure/redraw、稳定性、Lazy 列表 key、昂贵计算和 snapshot（Compose 状态系统）写入；View 层级的规则在这里要重新过一遍，照搬会出错。
 
 #### 6. Other Patterns（其他模式）
 
@@ -709,24 +719,26 @@ Compose 这边我们关注 state 读取范围、recomposition（状态变化后�
 
 - 主线程锁竞争；
 - 线程池无界排队或并发过高；
-- 反射、序列化或 JNI（Java 与 native 代码之间的接口） 往返出现在高频路径；
+- 反射、序列化或 JNI（Java 与 native 代码之间的接口）往返出现在高频路径；
 - 重试没有上限或退避（失败后逐步拉长间隔）；
 - 小 Binder 调用在循环中累积；
 - 一个 observer、flow 或 callback 同时通知多个下游，造成重复工作。
 
-单次调用快，循环累积后也可能超预算；单次调用慢，只要在后台且不影响目标指标，也可能无需修改。分工是：Code Review 负责发现候选，benchmark、trace 和线上指标负责判定影响。
+单次调用快，循环累积后也可能超预算；单次调用慢，只要在后台且不影响目标指标，也可能无需修改。我们的分工是：Code Review 负责发现候选，benchmark、trace 和线上指标负责判定影响。
 
 
 ### 现代补充：主线程同步 Binder
 
-主线程同步 Binder 会把远端执行时间、服务端排队、锁、I/O 与 CPU 调度一起传给客户端。Android 官方 ANR 指南把 `slow binder call`（耗时 Binder 调用） 和 `many consecutive binder calls`（连续多次 Binder 调用） 列为输入分发 ANR 的常见原因。
+主线程同步 Binder 会把远端执行时间、服务端排队、锁、I/O 与 CPU 调度一起传给客户端。Android 官方 ANR 指南把 `slow binder call`（耗时 Binder 调用）和 `many consecutive binder calls`（连续多次 Binder 调用）列为输入分发 ANR 的常见原因。
 
-在经典 kernel Binder 路径中，`IPCThreadState::talkWithDriver()` 通过 `BINDER_WRITE_READ` ioctl 与 Binder driver（Binder 内核驱动） 交换命令；`ioctl` 是用户空间向设备驱动发控制请求的系统调用。Java Manager、ContentProvider 或第三方 SDK 的一行调用，可能跨到 system_server、另一个 app、SurfaceFlinger 或 vendor service。
+在经典 kernel Binder 路径中，`IPCThreadState::talkWithDriver()` 通过 `BINDER_WRITE_READ` ioctl 与 Binder driver（Binder 内核驱动）交换命令；`ioctl` 是用户空间向设备驱动发控制请求的系统调用。Java Manager、ContentProvider 或第三方 SDK 的一行调用，可能跨到 system_server、另一个 app、SurfaceFlinger 或 vendor service。
 
 #### Perfetto 确认顺序
 
+我们在 Perfetto 里按下面的顺序确认：
+
 1. 先在 app 主线程定位宽的 `binder transaction` 或等待区间。
-2. 再沿 Binder flow 到 reply/server 线程；缺 flow 时用时间、pid/tid（进程 ID/线程 ID） 与 transaction 上下文辅助。
+2. 再沿 Binder flow 到 reply/server 线程；缺 flow 时用时间、pid/tid（进程 ID/线程 ID）与 transaction 上下文辅助。
 3. 检查客户端等待期间的线程状态：Sleeping 可能是在等 reply，Runnable 表示已经可运行但还在等 CPU，D 状态是不可中断睡眠，通常要继续查 I/O。
 4. 检查服务端 Binder 线程是否 Running、Runnable、锁等待、磁盘 I/O，或继续发起下游 Binder。
 5. 检查 Binder 线程池是否耗尽，以及同一主线程是否连续发出大量小调用。
@@ -737,18 +749,20 @@ Compose 这边我们关注 state 读取范围、recomposition（状态变化后�
 
 #### 按所有权选择修复方式
 
+修复方式取决于这段调用归谁所有，我们分几种情况：
+
 - 调用对首帧或输入不必要：延后、批量或移出主线程；
 - 调用必须同步且团队拥有服务端：缩短服务逻辑、减少锁和 I/O；
 - 多次查询结果允许短期复用：在明确一致性和失效策略后缓存；
 - API 要求主线程：减少调用次数和输入规模，不要强行跨线程；
-- 厂商/system_server 高负载：保留系统侧证据，避免把责任写成 app 单函数耗时；
+- 厂商/system_server 高负载：保留系统侧记录，避免把责任写成 app 单函数耗时；
 - 第三方 SDK：限制初始化时机、审计 Provider/Manager 调用，并用版本对照验证。
 
 缓存系统查询可能引入权限、包状态或配置过期的问题，异步化也可能改变时序，所以性能修改要同时通过正确性测试。
 
 ### cached-app freezer
 
-Cached apps freezer（缓存进程冻结机制）从 Android 11 开始受到平台支持。cached 进程已经离开前台，系统仍把它留在内存里，好让后续恢复更快。Android 14 及以上的官方行为说明是：受支持设备上的 cached 进程通常在进入 cached 状态一段时间后被冻结；生命周期事件会让进程解冻；context-registered broadcast（代码动态注册的广播）可以排队到解冻后再交付。
+Cached apps freezer（缓存进程冻结机制）从 Android 11 开始受到平台支持。cached 进程已经离开前台，系统仍把它留在内存里，好让后续恢复更快。后面分析切回慢或恢复后首个交互时，我们会回到这套机制。Android 14 及以上的官方行为说明是：受支持设备上的 cached 进程通常在进入 cached 状态一段时间后被冻结；生命周期事件会让进程解冻，context-registered broadcast（代码动态注册的广播）可以排队到解冻后再交付。
 
 资源 `config_defaultFreezerDebounceTimeout` 默认是 10,000 ms；DeviceConfig namespace `activity_manager_native_boot` 下的 key `freeze_debounce_timeout` 可以调整它，厂商资源也会影响行为。DeviceConfig 是平台运行时配置系统，“10 秒”只是默认值，不同设备可以改成别的数值。
 
@@ -756,9 +770,9 @@ Cached apps freezer（缓存进程冻结机制）从 Android 11 开始受到平�
 
 #### 被冻结进程收到同步 Binder
 
-官方 freezer 文档写得很明确：客户端向被冻结的 app 进程发出同步 Binder transaction 时，系统会立即终止被冻结的服务端进程，免得客户端无限等待；异步 `oneway` transaction（不等待返回的单向调用）的 buffer 也在监控之下，空间耗尽同样可能导致被冻结进程被终止。
+官方 freezer 文档写得很明确：客户端向被冻结的 app 进程发出同步 Binder transaction 时，系统会立即终止被冻结的服务端进程，免得客户端无限等待。异步 `oneway` transaction（不等待返回的单向调用）的 buffer 也在监控之下，空间耗尽同样可能导致被冻结进程被终止。
 
-所以“向 frozen 进程发同步 Binder”要按 kill 路径理解，而不是“系统解冻后处理积压请求”。正常生命周期提升可以触发解冻；错误 IPC 可能走 kill 路径。退出原因可结合 `ApplicationExitInfo.REASON_FREEZER`（系统记录的冻结相关退出原因） 和系统日志调查。
+所以“向 frozen 进程发同步 Binder”要按 kill 路径理解，而不是“系统解冻后处理积压请求”。正常生命周期提升可以触发解冻；错误 IPC 可能走 kill 路径。退出原因可结合 `ApplicationExitInfo.REASON_FREEZER`（系统记录的冻结相关退出原因）和系统日志调查。
 
 #### 解冻与短时卡顿的关联判断
 
@@ -778,13 +792,13 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 <!-- gracker-diagram: ch16-01-19-freezer-and-resume -->
 ![cached进程冻结、恢复与异常IPC](../../assets/diagrams/ch16/ch16-01-19-freezer-and-resume.png)
 
-图：区分cached等待、真正冻结、正常恢复和错误IPC的终止路径。 Freezer instant不独自证明操作成功；10秒是可覆盖资源默认值，Unfreeze邻近慢帧仍需机制和对照证据。
+图：区分 cached 等待、真正冻结、正常恢复和错误 IPC 的终止路径。Freezer instant 不独自证明操作成功；10 秒是可覆盖资源默认值，Unfreeze 邻近慢帧仍需机制和对照数据。
 
 ### 从数据看排查优先级
 
 #### 用户面：响应性的稳定入口
 
-用户评论的 122 个问题标签中，76 个归到 Responsiveness（62.3%）；它们来自 114 条可多标签的评论。这条线下团队至少要覆盖 ANR、启动、帧、输入和明显交互延迟，并把用户动作、版本、机型和时间窗关联到 trace 或线上诊断数据。
+用户评论的 122 个问题标签中，76 个归到 Responsiveness（62.3%）；它们来自 114 条可多标签的评论。这条线下我们至少要覆盖 ANR、启动、帧、输入和明显交互延迟，并把用户动作、版本、机型和时间窗关联到 trace 或线上诊断数据。
 
 #### 工程面：泄漏、峰值与系统回收
 
@@ -799,11 +813,11 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 
 #### 研究面：能耗研究与因素空白
 
-69/85 篇论文涉及能耗，但 v3 仍报告大面积因素、工具与数据集空白。研究投入高是一回事，某个产品是否该把能耗排在响应性之前是另一回事，要由业务场景、用户影响、发生频率、严重度、可恢复性和证据置信度共同决定。
+69/85 篇论文涉及能耗，但 v3 仍报告大面积因素、工具与数据集空白。研究投入高是一回事，某个产品是否该把能耗排在响应性之前是另一回事，要由业务场景、用户影响、发生频率、严重度、可恢复性和数据可信度共同决定。
 
 #### 更合适的使用方式
 
-把论文用于“覆盖审计”：
+我们拿论文做一次“覆盖审计”，按下面的步骤走：
 
 1. 用自家线上数据形成问题排序；
 2. 将问题映射到七类后果；
@@ -841,14 +855,14 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 <!-- gracker-diagram: ch16-01-20-preferences-lifecycle-wait -->
 ![apply异步写入与生命周期等待](../../assets/diagrams/ch16/ch16-01-20-preferences-lifecycle-wait.png)
 
-图：apply先更新内存并安排写盘，生命周期切换仍可能等待未完成写入。 把commit替换成apply只消除了调用点的同步写盘，生命周期I/O还要另外检查读取、频率、一致性与持久化需求。
+图：apply 先更新内存并安排写盘，生命周期切换仍可能等待未完成写入。把 commit 替换成 apply 只消除了调用点的同步写盘，生命周期 I/O 还要另外检查读取、频率、一致性与持久化需求。
 
 ### 实践步骤
 
 这套方法可以落实为三项动作：
 
 - 引用研究数字时同时写分子、分母、revision 和样本来源；
-- 把性能后果、促成因素、代码模式与观测证据分层；
+- 把性能后果、促成因素、代码模式与观测数据分层；
 - 将静态审查结果送入可复现的 benchmark、trace 或线上指标验证。
 
 遇到一条用户“卡”的反馈，我们从 Responsiveness 进入，再判断它对应帧延迟、输入等待、启动、Binder、I/O、锁、调度还是 freezer 恢复。遇到内存修复提交，就区分 retained reference（超期保留引用）、高频分配与回收、峰值数据、native/graphics 占用和系统回收。遇到研究工具没有规则覆盖的因素，再补充场景化测试与运行时观测。
@@ -857,7 +871,7 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 
 ## 基线、归因、门禁与长期治理
 
-单次优化做完只是一半。指标怎么算、谁是责任人、回归阈值定在哪、证据保留多久，这些决定同一个问题会不会在下一个版本里再次出现；这一节我们把它们从临时做法变成可交接的机制。
+单次优化做完只是一半。指标怎么算、谁是责任人、回归阈值定在哪、数据保留多久，这些决定同一个问题会不会在下一个版本里再次出现。这一节我们把它们从临时做法变成可交接的机制。
 
 ### 从个人能力转为团队机制
 
@@ -868,14 +882,14 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 - 哪些用户旅程属于关键 CUJ；
 - 每条旅程采用什么指标、预算和设备；
 - 什么变化需要评审或阻断，怎样灰度（先向少量用户发布）、怎样回滚；
-- 异常由谁调查，证据如何交接；
+- 异常由谁调查，调查材料如何交接；
 - 修复通过什么线下测试和线上指标验收。
 
-我们建这套机制，为的是让决策可以重复：不同工程师面对同一份数据，得出相近的发布结论；有人对结论有异议时，也能查到预算、基线、例外和证据。
+我们建这套机制，为的是让决策可以重复：不同工程师面对同一份数据，得出相近的发布结论；有人对结论有异议时，也能查到预算、基线、例外和依据。
 
 ### 从信号到验收的反馈回路
 
-监控平台持续收到数据，只说明采集链路在工作；一条异常要走完“发现 → 归因 → 修复 → 验收”，才会真正改变后续版本。这条回路里要同时保留四类对象：
+监控平台持续收到数据，只说明采集链路在工作；一条异常要走完“发现 → 归因 → 修复 → 验收”，后续版本才会跟着改变。我们在这条回路里要同时保留四类对象：
 
 | 对象 | 回答的问题 | 不能单独回答 |
 |---|---|---|
@@ -888,7 +902,7 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 
 1. **采集**：按 §16.3 的指标合同（指标定义、分母、单位、采集范围和平台边界）记录信号。
 2. **采样**：把概率已知的基线样本与异常触发的诊断样本分开。
-3. **聚合**：展示分母、样本量、缺失率、schema（字段、类型、单位等数据结构定义） 和采样配置。
+3. **聚合**：展示分母、样本量、缺失率、schema（字段、类型、单位等数据结构定义）和采样配置。
 4. **告警**：同时检查绝对预算、相对回归、最小样本和数据健康。
 5. **流转**：为问题指定当前 owner、状态、时限和下一项动作。
 6. **归因**：从异常分群进入正常/异常样本，用 trace、源码和对照实验验证假设。
@@ -900,7 +914,7 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 <!-- gracker-diagram: ch16-01-21-signal-to-acceptance -->
 ![信号、调查、修复与验收的回路](../../assets/diagrams/ch16/ch16-01-21-signal-to-acceptance.png)
 
-图：把数据健康、异常分群、可回查样本和当前负责人连到修复与发布验收。 这是本章建议的团队流程；告警消失可能来自采样或上报变化，修复是否成功要靠同协议复测确认。
+图：把数据健康、异常分群、可回查样本和当前负责人连到修复与发布验收。这是本章建议的团队流程；告警消失可能来自采样或上报变化，修复是否成功要靠同协议复测确认。
 
 ### 五项治理要素
 
@@ -908,7 +922,7 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 
 #### 1. 预算：字段与三层结构
 
-“启动 2 秒以内”这样的预算，拿到执行时还要补上一组字段。我们先把几个字段的术语约定好：warm start 指应用进程仍在、Activity 可能需要重建的启动；frame overrun 表示一帧超过显示截止时间的幅度；TTID、TTFD、RSS 沿用前文定义。
+“启动 2 秒以内”这样的预算，拿到执行时还要补上一组字段。我们先把几个字段的术语约定好：warm start 指应用进程仍在、Activity 可能需要重建的启动。frame overrun 表示一帧超过显示截止时间的幅度。TTID、TTFD、RSS 沿用前文定义。
 
 Baseline Profile 是随应用或库发布的类与方法规则，用来指导 ART 对关键代码做 AOT 编译。
 
@@ -935,22 +949,22 @@ Baseline Profile 是随应用或库发布的类与方法规则，用来指导 AR
 
 #### 2. 基线：记录比较条件
 
-预算描述目标，基线描述某组条件下已经测得的水平，两者不是一回事。更新基线时至少保留：
+我们先把两个词分开：预算描述目标，基线描述某组条件下已经测得的水平，两者不是一回事。更新基线时至少保留：
 
 - git commit、version code、依赖锁文件与构建变体；
-- benchmark/library/AGP（Android Gradle Plugin）/JDK（Java Development Kit） 版本；
-- 设备型号、serial（设备序列号） 或实验室资产 ID、Android build fingerprint（系统构建指纹）；
+- benchmark/library/AGP（Android Gradle Plugin）/JDK（Java Development Kit）版本；
+- 设备型号、serial（设备序列号）或实验室资产 ID、Android build fingerprint（系统构建指纹）；
 - 电量、温度、刷新率、网络与测试数据；
 - compilation mode（预编译条件）、startup mode（冷/温/热启动条件）、迭代数；
 - JSON 结果、每轮 trace 和失败日志。
 
-基线必须与候选版本用同一设备、同一配置。`CompilationMode.None`（不预先编译目标代码） 与 `Partial`（按 profile 做部分预编译） 是两种不同的编译条件；拿 Pixel 的结果和另一品牌设备比，拿 None 与 Partial 比，或拿 debug 与 benchmark 变体比，得到的差值里都混进了测试条件的变化。
+基线必须与候选版本用同一设备、同一配置。`CompilationMode.None`（不预先编译目标代码）与 `Partial`（按 profile 做部分预编译）是两种不同的编译条件；拿 Pixel 的结果和另一品牌设备比，拿 None 与 Partial 比，或拿 debug 与 benchmark 变体比，得到的差值里都混进了测试条件的变化。
 
 基线记录的是已测得的水平，目标由预算来定。某个历史版本已经超出 SLO 时，继续接受同等表现的理由应当只有“预算允许”这一条，“它一直这样”算不上理由；预算变更与基线更新要作为两个操作分开做，并留下评审记录。
 
 #### 3. 回归门禁：按证据确定强度
 
-门禁按证据强度分三类：
+门禁按依据的强度分三类：
 
 | 类型 | 适合内容 | 失败动作 |
 |---|---|---|
@@ -970,7 +984,7 @@ Benchmark 的测量带噪声：同一条件下重复运行，结果仍会随机�
 
 PR（Pull Request，合入请求）可以先跑项目约定的脚本冒烟，验证安装和导航；是否在 PR 上执行性能门禁，要看变更风险和真机池稳定性。性能数值也可放到 nightly（夜间定时任务）、合入队列或发布流水线评估。这里的 dry run 指项目协议，Microbenchmark 的 `dryRunMode` 参数要先核对再决定能否套给 Macrobenchmark。官方强烈不建议拿模拟器结果代表用户性能，模拟器可用于 CUJ 脚本冒烟和 Baseline Profile 规则生成。
 
-`debuggable` 允许调试，会显著改变运行性能；`profileable` 允许性能工具读取详细 trace 而无须启用调试。target app 为 `debuggable`、Android 10/11 上未设为 `profileable`、设备为 emulator（模拟器） 或低电量时，库都会报告可能损害测量的错误。按本章固定的 Macrobenchmark 1.4.1 源码，这些错误各有各的修法，我们逐项处理并给出理由，不做一刀切的全局压制；单项抑制要记录原因和到期时间。
+`debuggable` 允许调试，会显著改变运行性能；`profileable` 允许性能工具读取详细 trace 而无须启用调试。target app 为 `debuggable`、Android 10/11 上未设为 `profileable`、设备为 emulator（模拟器）或低电量时，库都会报告可能损害测量的错误。按本章固定的 Macrobenchmark 1.4.1 源码，这些错误各有各的修法，我们逐项处理并给出理由，不做一刀切的全局压制；单项抑制要记录原因和到期时间。
 
 #### 4. 灰度观测：验证设备分布
 
@@ -999,7 +1013,7 @@ Google Play 的 Android vitals 提供发布质量信号，自建指标看得更�
 - 发布/暂停/回滚决定及批准人；
 - 上线后复查时间和 owner。
 
-验收结果关联 commit、build、benchmark JSON、trace、dashboard（监控看板） 和工单。后续发现回归时，我们就能区分“当时没有信号”“规则没有触发”“例外放行”和“发布后环境变化”这几种情况。
+验收结果关联 commit、build、benchmark JSON、trace、dashboard（监控看板）和工单。后续发现回归时，我们就能区分“当时没有信号”“规则没有触发”“例外放行”和“发布后环境变化”这几种情况。
 
 ### Benchmark 与 Profile 在治理中的位置
 
@@ -1015,12 +1029,12 @@ profile 文件存在，只说明文件已经打包进去了；目标代码是否
 
 ### 代码评审中的性能检查
 
-以下变化应触发性能影响说明：
+我们在评审时遇到以下变化，就要附上性能影响说明：
 
 - `Application`、ContentProvider、App Startup initializer（AndroidX App Startup 的初始化组件）或首个 Activity 的初始化；
 - 主线程文件/数据库/网络、同步 Binder、锁和反射；
 - 图片、序列化、数据库 schema、缓存和大数据路径；
-- View measure/layout/draw、Compose state/recomposition（状态变化后重新执行受影响的 Composable） 与列表绑定；
+- View measure/layout/draw、Compose state/recomposition（状态变化后重新执行受影响的 Composable）与列表绑定；
 - 新 SDK、动态特性（按需交付的功能模块）、native 库、资源或包体积增长；
 - 后台 Job、alarm、WakeLock（阻止设备进入部分休眠状态的系统锁）、定位、传感器和轮询；
 - Baseline/Startup Profile 的 CUJ 或构建配置变化。
@@ -1029,13 +1043,15 @@ PR 模板可以要求作者填写：
 
 - 受影响 CUJ 与线程；
 - 新增工作在调用链中的位置；
-- 预期复杂度、数据规模和设备边界；
+- 预期复杂度、数据规模和适用的设备范围；
 - 已运行的 benchmark/trace 或无需测量的理由；
 - 线上观察指标，以及异常时用于关闭或降级功能的开关。
 
 评审线索用来决定要不要测量：命中高风险路径时补 Macrobenchmark、Microbenchmark 或系统 trace；影响低、路径又不频繁时，把判断记下来就行。“看起来可能慢”只够触发一次测量，重写要等测量结果。
 
 ### 角色与交接
+
+我们先把每个角色的主要责任列清楚，后面再说交接时要带什么。
 
 | 角色 | 主要责任 |
 |---|---|
@@ -1045,18 +1061,18 @@ PR 模板可以要求作者填写：
 | 系统/ROM（厂商系统镜像）团队 | framework、system_server（承载核心 Java 系统服务的进程）、调度、thermal（温控）、GPU/驱动问题 |
 | 数据/服务端团队 | 服务延迟、实验分群、数据完整性与查询成本 |
 
-每个问题只有一个当前 owner。跨团队协作可以有多名参与者，但调查状态、下一动作和时限由当前 owner 维护。转交给系统或厂商团队时，证据包至少包含：
+每个问题只有一个当前 owner。跨团队协作可以有多名参与者，但调查状态、下一动作和时限由当前 owner 维护。转交给系统或厂商团队时，交接材料至少包含：
 
 - app build（应用构建版本）、复现步骤与发生率；
 - 设备型号、Android build fingerprint、kernel build；
 - 正常与异常对照；
-- Perfetto/bugreport（系统诊断包）/tombstone（native 崩溃现场）等证据；
+- Perfetto/bugreport（系统诊断包）/tombstone（native 崩溃现场）等材料；
 - 已排除的 app 侧假设；
 - 期望对方验证的具体问题。
 
 “trace 里 system_server 很忙”这样一句话还完成不了转交，要沿 Binder flow（跨进程调用的因果连线）、线程状态、锁、I/O 或调度数据指出可调查的入口；涉及内核的判断，按文首内核基线复核对应源码。
 
-如果转交对象是 native 崩溃或 system_server 崩溃循环，证据包还要把 tombstone 与 logcat 对齐。一个公开案例中，排查者先用 tombstone 头部确认 `system_server`、Binder 线程、`SIGSEGV`、`fault addr 0x0` 和较短 uptime，再用 backtrace、寄存器与 `memory near` 的 ASCII 片段定位到 KeyEvent 打印时的空指针，随后按设备版本回到 AOSP `frameworks/native` 源码验证 `getLabelByKeyCode()` 返回 `nullptr` 的路径。tombstone 栈没有直接给出调用方；排查者改用 logcat 的 `Fatal signal` 时间、崩溃前几毫秒的 `CAR.INPUT` 日志、8 次触发与 8 次崩溃的对应关系，以及 OK 键走不同分支的对照组来确认。[来源: https://juejin.cn/post/7694564397684359208]
+如果转交对象是 native 崩溃或 system_server 崩溃循环，交接材料还要把 tombstone 与 logcat 对齐。一个公开案例中，排查者先用 tombstone 头部确认 `system_server`、Binder 线程、`SIGSEGV`、`fault addr 0x0` 和较短 uptime，再用 backtrace、寄存器与 `memory near` 的 ASCII 片段定位到 KeyEvent 打印时的空指针，随后按设备版本回到 AOSP `frameworks/native` 源码验证 `getLabelByKeyCode()` 返回 `nullptr` 的路径。tombstone 栈没有直接给出调用方；排查者改用 logcat 的 `Fatal signal` 时间、崩溃前几毫秒的 `CAR.INPUT` 日志、8 次触发与 8 次崩溃的对应关系，以及 OK 键走不同分支的对照组来确认。[来源: https://juejin.cn/post/7694564397684359208]
 
 这类材料覆盖的版本与设备有限，结论要留在对应版本里；更适合的用法是转成工单要求：保存 tombstone、完整 logcat、触发输入、源码 tag、符号文件、对照组和修复验证用例。性能事故里也一样，只有把“谁触发、在哪个线程等待或崩溃、哪段源码解释这个现象、修复后用什么条件复测”写清楚，转交才有可执行入口。[来源: https://juejin.cn/post/7694564397684359208]
 
@@ -1067,11 +1083,11 @@ PR 模板可以要求作者填写：
 
 `false-positive`（误报）、`duplicate`（重复）、`cannot-reproduce`（无法复现）与 `accepted-risk`（已接受风险）应作为有理由、有操作者和时间戳的终态，统一写成“关闭”会丢掉这些信息。
 
-工单至少携带指标合同、异常窗口、基线与回归版本、受影响分群、样本量、采样配置、正常/异常证据、已确认事实、候选假设、当前 owner、计划版本和回滚条件。进入 `validating` 之前，我们先把线上验收窗口、最小样本和成功条件写下来，免得结果出来之后再挑口径。
+工单至少携带指标合同、异常窗口、基线与回归版本、受影响分群、样本量、采样配置、正常/异常记录、已确认事实、候选假设、当前 owner、计划版本和回滚条件。进入 `validating` 之前，我们先把线上验收窗口、最小样本和成功条件写下来，免得结果出来之后再挑标准。
 
 ### 证据连接与数据生命周期
 
-聚合图、单次事件、诊断制品和发布记录之间要能稳定互链；连接键放在哪里要留意——高基数指标可能产生大量近乎唯一的取值，把连接键放进这类标签会放大时序数据库的存储和查询成本：
+我们要让聚合图、单次事件、诊断制品和发布记录之间稳定互链。连接键放在哪里要留意——高基数指标可能产生大量近乎唯一的取值，把连接键放进这类标签会放大时序数据库的存储和查询成本：
 
 | 键 | 用途 |
 |---|---|
@@ -1091,7 +1107,7 @@ PR 模板可以要求作者填写：
 
 ### 例外机制
 
-业务可以在明确条件下接受性能回归。例外记录必须包含：
+业务可以在明确条件下接受性能回归。我们要求例外记录包含：
 
 - 指标、设备/CUJ、回归量和用户影响；
 - 放行原因、补偿措施与风险；
@@ -1103,6 +1119,8 @@ PR 模板可以要求作者填写：
 
 
 ### 日常、版本和事故
+
+这套机制在日常、发布前和事故时各有各的检查项，我们分开列：
 
 #### 日常
 
@@ -1121,17 +1139,17 @@ PR 模板可以要求作者填写：
 
 #### 事故
 
-- 保留异常窗口、配置和证据；
+- 保留异常窗口、配置和现场数据；
 - 通过暂停扩量、开关、降级或回滚限制影响；
 - 比较正常/异常分群并验证归因；
 - 修复后同时复测线下 CUJ 与线上指标；
 - 只把稳定、可重复的检测方法加入日常门禁。
 
-事故复盘的产物可能是新 CUJ、指标、告警、lint（静态检查规则） 规则、profile journey（生成 profile 的自动化 CUJ） 或操作手册。问题若依赖偶发的外部条件，强行加不稳定硬门禁只会制造噪声，此时线上预警或人工专项更合适。
+事故复盘的产物可能是新 CUJ、指标、告警、lint（静态检查规则）、profile journey（生成 profile 的自动化 CUJ）或操作手册。问题若依赖偶发的外部条件，我们强行加不稳定的硬门禁就只会制造噪声，此时线上预警或人工专项更合适。
 
 ### 最小可行版本
 
-一个可运行的最小版本包括：
+我们先做一个可运行的最小版本，它包括：
 
 1. 选择启动、首页和一个高频交互作为 CUJ。
 2. 为每条 CUJ 写指标契约、预算和固定真机。
@@ -1145,12 +1163,12 @@ PR 模板可以要求作者填写：
 ### 与其他章节的关系
 
 - §7、§8、§9 解释流畅性、启动和 ANR 的平台机制。
-- §15.6 说明 Macrobenchmark 的用法与回归门禁边界。
+- §15.6 说明 Macrobenchmark 的用法与回归门禁的适用范围。
 - §16.3 定义性能指标契约、SLO、线上监控和保护开关。
 - §16.5 讨论测试设计与统计可靠性。
 - 本节把这些能力连接到采集、归因、工单、发布和验收流程，各工具的 API 教程不再重复。
 
-Benchmark、Baseline Profile 与 ProfileInstaller（在设备上安装 Baseline Profile 的 AndroidX 库） 属于 AndroidX/构建工具，版本应在项目依赖和基线记录中单独固定。
+Benchmark、Baseline Profile 与 ProfileInstaller（在设备上安装 Baseline Profile 的 AndroidX 库）属于 AndroidX/构建工具，版本应在项目依赖和基线记录中单独固定。
 
 ## 常见误区
 
@@ -1158,15 +1176,15 @@ Benchmark、Baseline Profile 与 ProfileInstaller（在设备上安装 Baseline 
 
 ### 没有基线就开始改代码
 
-没有修改前的数据，收益就没法复查，副作用也无从判断。线上问题复现不稳定时，可以先把版本、设备和场景分布留下来，再设计诊断版本。
+没有修改前的数据，收益就没法复查，副作用也无从判断。线上问题复现不稳定时，我们可以先把版本、设备和场景分布留下来，再设计诊断版本。
 
 ### 只看均值
 
-均值会掩盖长尾和多峰分布。启动和响应时间至少把中位数和高分位放在一起看；帧数据还要区分慢帧、冻结帧、刷新率和场景状态。
+均值会掩盖长尾和多峰分布。启动和响应时间，我们至少把中位数和高分位放在一起看；帧数据还要区分慢帧、冻结帧、刷新率和场景状态。
 
 ### 把固定帧预算套到所有设备
 
-16.67 ms 只是 60 Hz 的一个周期。90 Hz、120 Hz、可变刷新率和 SurfaceFlinger 调度都会改变 deadline；要更直接的 deadline 和 jank 证据，FrameTimeline 已经准备好了。
+16.67 ms 只是 60 Hz 的一个周期。90 Hz、120 Hz、可变刷新率和 SurfaceFlinger 调度都会改变 deadline；要拿到更直接的 deadline 和 jank 数据，我们用 FrameTimeline。
 
 ### 把工具标签当成根因
 
@@ -1174,11 +1192,11 @@ Benchmark、Baseline Profile 与 ProfileInstaller（在设备上安装 Baseline 
 
 ### 只改善局部指标
 
-减少主线程耗时，可能换来后台 CPU 增加；缓存可能降低 I/O，也可能抬高内存压力；更激进的并行可能缩短单次延迟，却恶化发热后的持续性能。复测要覆盖相邻指标和长时运行。
+减少主线程耗时，可能换来后台 CPU 增加。缓存可能降低 I/O，也可能抬高内存压力。更激进的并行可能缩短单次延迟，却恶化发热后的持续性能。我们复测时要覆盖相邻指标和长时运行。
 
 ### 迷信“过早优化”这句口号
 
-设计阶段可以选择同样清晰、成本更低的实现；复杂优化则需要基线和热点证据。Jeff Dean 与 Sanjay Ghemawat 的 Performance Hints 也建议：当可读性和复杂度没有明显代价时，选择更快的方案，同时用性能剖析和基准测试验证。
+设计阶段可以选择同样清晰、成本更低的实现；复杂优化则需要基线和热点数据。Jeff Dean 与 Sanjay Ghemawat 的 Performance Hints 也建议：当可读性和复杂度没有明显代价时，选择更快的方案，同时用性能剖析和基准测试验证。
 
 ## 参考资料
 
