@@ -87,10 +87,9 @@ WebView 页面性能由实例初始化、Chromium 渲染、资源加载和页面
 1. 宿主容器创建与 WebView 启动初始化；
 2. 网络、HTTP 缓存、离线资源与页面数据；
 3. Blink（Chromium 的网页渲染引擎）中的 JavaScript 执行、样式计算、布局、绘制、光栅化与合成；
-4. 宿主 View 树遍历、HWUI（Android 硬件加速 UI 渲染器） 的 WebView functor（WebView 交给 HWUI 的绘制接口）、窗口缓冲区、SurfaceFlinger 系统合成与显示。
+4. 宿主 View 树遍历、HWUI（Android 硬件加速 UI 渲染器）的 WebView functor（WebView 交给 HWUI 的绘制接口）、窗口缓冲区、SurfaceFlinger 系统合成与显示。
 
 为什么要拆开？把所有耗时压成一个“WebView 加载时间”，很难判断改动省下了哪一段。预热能缩短首次 provider 装载，也会提高 App 启动期内存；离线包能省掉网络等待，版本混用时却会制造白屏；WebView 池能省掉实例构造，也可能把旧页面状态带入新页面。每项优化都要带上命中、代价、失败和回退四类指标，方便判断收益落在哪一段。
-
 
 这条基线怎么用，要看查的是什么：框架、HWUI 和显示系统的行为查平台源码；内存回收，以及 dma-buf（设备间共享缓冲区）、fence（跨 CPU、GPU 和显示设备传递完成状态的同步对象）这类基础语义查内核。平台源码能说明 `WebViewFactory` 怎样选择和加载 provider，对应的 Chromium 源码版本（revision）仍要单独核对。更完整的线程与显示路径见 [13.9 Android 17 WebView 渲染管线](../../part2-performance/ch13-rendering-pipelines/09-webview-rendering.md)。
 
@@ -98,7 +97,7 @@ WebView 页面性能由实例初始化、Chromium 渲染、资源加载和页面
 
 ### 业务可用性定义的终点
 
-先把“打开”这件事量准，后面每一步优化才有对照。一次 H5（App 内嵌网页）打开过程至少记录下列时间点：
+我们先把“打开”这件事量准，后面每一步优化才有对照。一次 H5（App 内嵌网页）打开过程至少记录下列时间点：
 
 | 时间点 | 含义 | 适合回答的问题 |
 |---|---|---|
@@ -110,7 +109,6 @@ WebView 页面性能由实例初始化、Chromium 渲染、资源加载和页面
 | `usable_visual_state` | 收到页面可用信号后，再通过 `postVisualStateCallback()` 确认对应 DOM（页面节点树）状态可被绘制 | 页面状态何时进入 WebView 绘制序列 |
 
 `onPageFinished()` 只说明 main frame（页面顶层框架）完成加载。Android 官方文档明确指出，它不保证下一帧已经反映当时的 DOM 状态，也说明不了首屏数据和交互处理已经就绪。`onPageCommitVisible()` 的用途更窄：它保证后续绘制不会带出上一次导航的旧内容，适合控制复用 WebView 的显示时机。
-
 
 `page_usable_signal` 应由页面按业务定义发出。例如商品页可在标题、价格、主图占位和购买按钮事件完成后上报；帮助页可在首屏正文与目录点击就绪后上报。页面侧还可以上报 FCP（首次内容绘制）、LCP（最大内容绘制）、Long Task（网页主线程长任务）与资源时间，但这些指标由可更新 provider 的 Web 能力实现，采集前要在目标 provider 上验证。
 
@@ -152,14 +150,13 @@ class H5OpenTiming(
 
 `elapsedRealtimeNanos()` 不受用户改时间或网络校时影响，适合计算进程内耗时。每次需要单独统计的导航创建独立 collector；调用 `mark()` 必须传递回调捕获的 `navigationId`，不要在回调发生时读取可变的“当前 ID”。重定向链是否共享一次业务打开的 ID 由采集协议定义；缺少它时，旧页面的迟到回调可能写进新导航。`WebView.getCurrentWebViewPackage()` 自 API 26 起可用，查询本身不会装载 provider；适用范围最低为 API 29。
 
-
 报告里我们还要带上页面 bundle（前端构建产物）版本、离线包版本、预热状态、实例来源、网络类型、设备内存档位、前后台状态和错误码。平均值只适合观察趋势；要判定一次发布，至少要看分位数、低内存设备、弱网和各 provider 版本。
 
 ## WebView 初始化耗时优化
 
 ### 启动初始化、实例创建与首个页面
 
-我们在 trace（时间轴） 里常看到的现象是：第一次使用 WebView 时，主线程同时承担 provider 选择、Java 类加载、原生库装载和 Chromium 启动初始化；这之后才是单个 WebView 的 provider 侧对象创建、渲染进程（renderer）建立、网络请求、解析、光栅化、functor 绘制与窗口提交。各阶段的触发时机随 provider 版本变化，一句话写成“构造 WebView 就创建 renderer 和 GPU 资源”是靠不住的，要分别测量。实验拆分方式如下：
+我们在 trace（时间轴）里常看到的现象是：第一次使用 WebView 时，主线程同时承担 provider 选择、Java 类加载、原生库装载和 Chromium 启动初始化；这之后才是单个 WebView 的 provider 侧对象创建、渲染进程（renderer）建立、网络请求、解析、光栅化、functor 绘制与窗口提交。各阶段的触发时机随 provider 版本变化，一句话写成“构造 WebView 就创建 renderer 和 GPU 资源”是靠不住的，要分别测量。实验拆分方式如下：
 
 | 阶段 | 对照实验 | 观察证据 |
 |---|---|---|
@@ -169,15 +166,13 @@ class H5OpenTiming(
 | 页面可用 | 导航开始到页面可用信号 | HTML、CSS、JS、数据、图片与 Bridge |
 | 用户看到 | 页面状态到宿主窗口上屏（present） | renderer、functor、HWUI、SurfaceFlinger（SF）/ 硬件合成器（HWC） |
 
-在 Perfetto（Android 系统跟踪工具） 里看到 `CrRendererMain`、raster worker（光栅化工作线程） 或 GPU service（GPU 服务） 线程出现，只说明对应执行域已经活动。线程名会随 provider 改版变化，诊断时还要结合进程关系、slice（时间片）、调用栈与 SurfaceFlinger layer（合成图层）。
-
+在 Perfetto（Android 系统跟踪工具）里看到 `CrRendererMain`、raster worker（光栅化工作线程）或 GPU service（GPU 服务）线程出现，只说明对应执行域已经活动。线程名会随 provider 改版变化，诊断时还要结合进程关系、slice（时间片）、调用栈与 SurfaceFlinger layer（合成图层）。
 
 ### AndroidX WebKit 1.16.0 起稳定的异步启动初始化
 
 启动初始化这段有现成的解法，就是异步启动 API。截至 2026-10-25，AndroidX WebKit 最新稳定版是 1.18.0，异步启动 API 在 1.16.0 进入稳定状态，该版本把 `androidx.webkit:webkit` 的最低支持 SDK 提升到 24。`WebViewCompat.startUpWebView()` 把可以后台执行的启动工作交给指定 executor（任务执行器）；provider 支持相应异步模式时，UI 工作还会按配置分段，缺少底层能力时库有兼容回退，各 provider 的分段方式和诊断能力也可能不同。
 
 另外，启动初始化每个进程只发生一次，回调到达前访问其他 `android.webkit` 或 `androidx.webkit` API，UI 线程仍可能等待尚未完成的部分。
-
 
 下面的代码用于在可控时机启动 WebView，并记录启动初始化是否曾阻塞 UI 线程。
 
@@ -223,17 +218,15 @@ class WebViewBootstrap(
 
 `WebViewStartupMetrics` 是业务接口，以上两项应接收可空 `List<StartUpLocation>?`：null 记为“不支持诊断”，空列表才是已支持但未记录到阻塞位置。executor 拒绝提交这类同步调用失败，以及 provider 装载阶段的异常，都未必经 `onError()` 送达；owner 应提供受控失败状态，避免在未收到成功回调时误判已就绪。
 
-
-那该在什么时机调用？这取决于页面是不是启动主路径：
-
+那我们该在什么时机调用？这取决于页面是不是启动主路径：
 
 - App 启动不依赖 H5：在首屏关键工作结束后、预测用户即将进入 H5 前启动，并尽量等待回调；
-- App 启动依赖 H5：可在 `Application.onCreate()` 较早调用，让后台部分与其他启动工作并行；创建 WebView 前仍要减少同一时段的 UI 线程任务；
+- App 启动依赖 H5：可在 `Application.onCreate()` 较早调用，让后台部分与其他启动工作并行。创建 WebView 前仍要减少同一时段的 UI 线程任务；
 - H5 使用率很低：保持按需启动，通常比常驻 provider 与 renderer 更省内存。
 
 如果业务只想提前执行后台部分，可用 `setShouldRunUiThreadStartUpTasks(false)` 构建第一次配置；需要 WebView 前再以 `true` 调用一次，完成余下的 UI 线程工作。两次调用之间访问 WebView API，仍会让调用线程等待初始化进度。
 
-老项目里常见的 `WebSettings.getDefaultUserAgent()` 强制预热属于旧式绕行手段：UA（User-Agent） 查询的隐式初始化范围与时序缺少稳定契约，也拿不到启动阻塞位置，当前官方启动指南建议迁移到 `startUpWebView()`。
+老项目里常见的 `WebSettings.getDefaultUserAgent()` 强制预热属于旧式绕行手段：UA（User-Agent）查询的隐式初始化范围与时序缺少稳定契约，也拿不到启动阻塞位置，当前官方启动指南建议迁移到 `startUpWebView()`。
 
 ### 预创建的适用条件与所有权
 
@@ -282,7 +275,7 @@ class ActivityWebViewSlot(
 }
 ```
 
-这个实现没有复用加载过页面的实例，也没有跨 Activity 改 Context，两条红线是有意的：用 Application Context 创建后再展示，可能在主题资源、窗口 token（标识所属窗口的令牌）、文件选择、Autofill（自动填充）、弹窗和其他 UI 能力上出问题；用 `MutableContextWrapper` 切换基础 Context，provider 内部保存的所有引用也未必都已更新。只为启动初始化提速时，异步启动比缓存一个不可见 WebView 更容易控制。
+这个实现没有复用加载过页面的实例，也没有跨 Activity 改 Context，两条红线是有意的：用 Application Context 创建后再展示，可能在主题资源、窗口 token（标识所属窗口的令牌）、文件选择、Autofill（自动填充）、弹窗和其他 UI 能力上出问题。用 `MutableContextWrapper` 切换基础 Context，provider 内部保存的所有引用也未必都已更新。只为启动初始化提速时，异步启动比缓存一个不可见 WebView 更容易控制。
 
 `take()` 交付后，实例所有权转移给页面 owner；slot.close 只销毁仍在槽内的空白实例，已交付实例仍由页面在 Activity 退出/renderer 退出时移除并销毁。slot 关闭后不得再次 prepare/take；“槽已关闭”说的只是槽内那个空白实例，已交付实例仍由页面负责销毁。
 
@@ -309,22 +302,20 @@ class ActivityWebViewSlot(
 - trace 证明复用收益仍然存在；
 - 有内存压力收缩与 renderer 退出处理。
 
-池容量没有跨设备通用值，应从空闲实例 PSS（按比例归属进程的物理内存）与图形内存增量、并发打开数量、低内存设备回收率和池命中率推导。支付、第三方登录、用户输入 URL、外部网页、文件上传和权限敏感页面更适合新建实例或交给 Custom Tabs。
-
+池容量没有跨设备通用值，我们要从空闲实例 PSS（按比例归属进程的物理内存）与图形内存增量、并发打开数量、低内存设备回收率和池命中率推导。支付、第三方登录、用户输入 URL、外部网页、文件上传和权限敏感页面更适合新建实例或交给 Custom Tabs。
 
 归还实例时还要避开几类会影响共享状态的全局操作：
 
-- `clearCache(true)` 会影响共享 profile（WebView 浏览数据空间） 的 HTTP 缓存；
+- `clearCache(true)` 会影响共享 profile（WebView 浏览数据空间）的 HTTP 缓存；
 - 清 Cookie 或 Web Storage 会影响同一数据目录下的其他 WebView；
 - 替换 `WebViewClient`、`WebChromeClient` 与 Bridge 后，业务持有的协程、回调表和权限请求仍需显式取消；
 - `clearHistory()` 只处理历史列表，页面执行环境是否已经清空要另行确认。
 
 ### 多进程的数据目录配置
 
-多进程使用 WebView 的 App，要先解决各进程的数据目录分配。Android P / API 28 起，`WebView.setDataDirectorySuffix()` 用于给同一 App 的不同进程分配独立 WebView 数据目录。调用顺序很严格：它必须早于本进程的任何 WebView 实例，也必须早于其他 `android.webkit` 方法。需要异步启动的进程，应先设置 suffix（目录后缀），再调用 `startUpWebView()`。
+多进程使用 WebView 的 App，要先解决各进程的数据目录分配。Android P / API 28 起，`WebView.setDataDirectorySuffix()` 用于给同一 App 的不同进程分配独立 WebView 数据目录。调用顺序很严格：我们要保证它早于本进程的任何 WebView 实例，也早于其他 `android.webkit` 方法。需要异步启动的进程，应先设置 suffix（目录后缀），再调用 `startUpWebView()`。
 
 最多一个使用 WebView 的进程使用默认目录，其余进程各用唯一 suffix，且 suffix 必须避开路径分隔符。目录分开之后，Cookie、LocalStorage 与缓存也就不会直接共享；确有跨进程登录需求时，要通过受控协议显式同步。大多数 App 更合适的做法是把 WebView 集中在一个进程，并在其他进程尽早调用 `WebView.disableWebView()`，防止 SDK 意外初始化。
-
 
 ## 离线包与资源拦截
 
@@ -340,12 +331,11 @@ WebView 的缓存与预取，我们按谁来控制拆开看；每一层适合放
 | 动态离线包 | App 与发布系统 | 强控制业务的 HTML、CSS、JS、图片 | 签名、原子切换、同版本资源、灰度与回退 |
 | 推测加载（speculative loading） | provider 与 App | 高概率的后续导航 | 网络、CPU、内存、隐私与未命中流量 |
 
-这些缓存层要守住一条底线：命中本地内容时仍保留 HTTP 与 origin（来源） 语义。把任意 URL 映射到本地文件、忽略 MIME（媒体类型）、把多个版本的 HTML 与 JS 混用，都会让“加速”转成安全或一致性问题。
-
+这些缓存层要守住一条底线：命中本地内容时仍保留 HTTP 与 origin（来源）语义。把任意 URL 映射到本地文件、忽略 MIME（媒体类型）、把多个版本的 HTML 与 JS 混用，都会让“加速”转成安全或一致性问题。
 
 ### `shouldInterceptRequest()` 的线程与协议约束
 
-`WebViewClient.shouldInterceptRequest()` 在非 UI 线程回调，且可能并发发生，所以实现里既不访问 View，也不等待 UI 线程；解压大包、校验整包这类工作同样离开高频路径，交给更新线程：先完成下载、签名与哈希验证和解压，再用不可变索引原子切换到新版本。
+`WebViewClient.shouldInterceptRequest()` 在非 UI 线程回调，且可能并发发生，所以我们的实现里既不访问 View，也不等待 UI 线程。解压大包、校验整包这类工作同样离开高频路径，交给更新线程：先完成下载、签名与哈希验证和解压，再用不可变索引原子切换到新版本。
 
 下面的代码只对已经验证并发布的 HTTPS GET 资源返回离线内容。
 
@@ -388,8 +378,7 @@ class SignedOfflineClient(
 
 `OfflineIndex`、entry 类型是应用自定义契约：必须在更新阶段完成签名/路径穿越防护/资源大小校验，为每次导航固定清单和账号范围，并按 Cookie、授权及 Vary 等响应语义决定是否允许本地命中。仅通过 GET+HTTPS 检查不足以允许用户私有接口或任意同域资源；返回流由 WebView 消费，异常分支由实现关闭尚未交付的流。
 
-
-这个示例把 Range（字节范围） 请求交回 provider；若离线包需要承载音视频或大文件，必须完整实现字节范围与 `206 Partial Content` 语义。返回 `null` 表示交回 provider 正常加载。
+这个示例把 Range（字节范围）请求交回 provider；若离线包需要承载音视频或大文件，必须完整实现字节范围与 `206 Partial Content` 语义。返回 `null` 表示交回 provider 正常加载。
 
 响应头也要按资源返回各自的，页面所需的 CSP（内容安全策略）、缓存与内容类型语义都要保留在内。
 
@@ -397,17 +386,15 @@ class SignedOfflineClient(
 
 - `javascript:`、`blob:`、`file:///android_asset/` 与 `file:///android_res/` 不进入该回调；
 - 发生重定向时，只为初始资源 URL 回调，后续重定向 URL 不会再次进入；
-- Safe Browsing（安全浏览检查） 默认仍会检查相应 URL。
+- Safe Browsing（安全浏览检查）默认仍会检查相应 URL。
 
 因此，导航策略还要独立校验可信主文档及受控跳转；主框架白名单只管主框架这一层，子资源、iframe 与 Bridge 权限仍要单独校验。拦截器看不到重定向后的每一跳，它经手的只有初始资源 URL，重定向之后的来源校验要放在导航策略里。
-
 
 ### 静态本地内容与 `WebViewAssetLoader`
 
 `WebViewAssetLoader` 可以把 APK 的 assets 或 resources 映射到形如 HTTP(S) 的 URL，使页面继续遵守 Same-Origin Policy（同源策略）。协议、帮助与内置说明这类静态页面，用它比 `file://` 合适：`file://` 与 `data:` 属于 opaque origin（无法与其他来源建立同源关系的不透明来源），而开启 `setAllowFileAccessFromFileURLs(true)` 或 `setAllowUniversalAccessFromFileURLs(true)` 又会扩大文件访问风险。
 
-使用默认的 `https://appassets.androidplatform.net/` 时，要划清资源路径与线上 origin 各自的范围；使用自有域名时，要防止本地映射和线上同域资源混在一起。动态离线包仍需自己的签名、版本与回退系统，`WebViewAssetLoader` 不负责这些发布问题。
-
+我们使用默认的 `https://appassets.androidplatform.net/` 时，要划清资源路径与线上 origin 各自的范围；使用自有域名时，要防止本地映射和线上同域资源混在一起。动态离线包仍需自己的签名、版本与回退系统，`WebViewAssetLoader` 不负责这些发布问题。
 
 ### 动态离线包的发布协议
 
@@ -420,7 +407,7 @@ class SignedOfflineClient(
 5. 本地未命中时回网络，校验失败时回上一个健康版本；
 6. 监控命中率、校验失败、解析错误、JS 异常、白屏、回退和版本分布。
 
-HTML、JS 与 CSS 必须来自同一兼容集合。只更新主文档或只更新一个 bundle，可能导致 Bridge 协议、chunk（构建分块） 清单或资源哈希对不上。回退单位也应是一整份 manifest。
+HTML、JS 与 CSS 必须来自同一兼容集合。只更新主文档或只更新一个 bundle，可能导致 Bridge 协议、chunk（构建分块）清单或资源哈希对不上。回退单位也应是一整份 manifest。
 
 <!-- gracker-diagram: a247-16-manifest-atomic-publish -->
 ![动态离线包按完整清单发布](../../assets/diagrams/ch22/a247-16-manifest-atomic-publish.png)
@@ -437,14 +424,11 @@ HTML、JS 与 CSS 必须来自同一兼容集合。只更新主文档或只更�
 
 `prerenderUrlAsync()` 必须从 UI 线程发起。
 
-
 预取的后台请求会跳过 `shouldInterceptRequest()`；用户导航时，主 HTML 才进入拦截回调。如果此时返回自定义 `WebResourceResponse`，provider 会采用拦截结果并绕过预取缓存。离线包与 provider 预取同时启用时，必须设计清楚谁拥有主文档。
 
 预取匹配也受请求与 profile 状态影响；旧接口文档明确 `loadUrl(url, additionalHttpHeaders)` 的附加头不参与预取匹配，所以 URL 相同的两个请求，认证/业务变体仍可能不同。取消是 best effort，仍需统计未命中流量和迟到完成。
 
-
 2026-10-25 核对 1.18.0 发布源码：`Profile.preconnect()` 仍标 `ExperimentalPreconnect`；旧 `Profile.prefetchUrlAsync()` 已标 `@Deprecated` 且仍为 `ExperimentalUrlPrefetch`。源码推荐的 `PrefetchCache.prefetchUrlAsync()` 也仍实验，其获取入口 `Profile.getPrefetchCache()` 在该发布包中还带 `@RestrictTo(LIBRARY_GROUP)`；滚动指南里即使出现这个入口，外部应用能依赖的仍只有已发布的公共接口。迁移需同时核对已发布公共接口、lint、provider feature 和实际 SDK，避免只按方法存在就调用受限接口。带参数的 prerender 配置也需逐个核对注解、灰度与回退。
-
 
 触发阈值怎么定？固定点击率或固定字节数都靠不住，我们让它由页面转化率、网络类型、未命中流量、服务端 QPS（每秒请求数）、取消率、过期率、内存压力和用户隐私共同决定，并通过远程配置与 A/B 实验调整。预渲染只适合用户高度可能进入且副作用受控的页面；带登录写操作、支付、音视频或敏感权限的页面要单独评估。
 
@@ -472,10 +456,9 @@ Bridge 的处理步骤更适合保持短小：
 
 ### 可校验 origin 的消息通道
 
-选 Bridge 通道时还要过安全这一关。`addJavascriptInterface()` 会把对象注入符合页面加载条件的所有 frame（网页框架），而 App 原生侧单看方法调用，无从得知具体调用 frame 的 origin。页面包含第三方 iframe（内嵌框架）时，只校验 main frame URL，Bridge 仍可能被第三方 frame 调用到。
+选 Bridge 通道时我们还要过安全这一关。`addJavascriptInterface()` 会把对象注入符合页面加载条件的所有 frame（网页框架），而 App 原生侧单看方法调用，无从得知具体调用 frame 的 origin。页面包含第三方 iframe（内嵌框架）时，只校验 main frame URL，Bridge 仍可能被第三方 frame 调用到。
 
-支持 `WEB_MESSAGE_LISTENER` 的 provider 可以通过 `WebViewCompat.addWebMessageListener()` 指定 origin 规则，并在回调中获得 `sourceOrigin` 与 `isMainFrame`。下面的代码把耗时工作移到传入的协程调度器，并使用 reply proxy（消息回复代理） 返回结果。
-
+支持 `WEB_MESSAGE_LISTENER` 的 provider 可以通过 `WebViewCompat.addWebMessageListener()` 指定 origin 规则，并在回调中获得 `sourceOrigin` 与 `isMainFrame`。下面的代码把耗时工作移到传入的协程调度器，并使用 reply proxy（消息回复代理）返回结果。
 
 ```kotlin
 @MainThread
@@ -540,7 +523,7 @@ origin 规则应写成明确的 HTTPS origin，避免通配符。`scope` 的生�
 
 图：协程取消必须继续传播；服务异常要接住并转成受控失败。
 
-当 provider 缺少该特性而必须回退到 `addJavascriptInterface()` 时，只对全内容受控、不会加载第三方 frame 的页面注入。`removeJavascriptInterface()` 要到下一次加载才反映到 JavaScript，调用完成后当前文档里的权限还在；导航离开可信域前先在原生授权层撤销旧导航能力，并移除接口供后续文档生效；外部链接更适合使用新容器或 Custom Tabs。
+当 provider 缺少该特性而必须回退到 `addJavascriptInterface()` 时，只对全内容受控、不会加载第三方 frame 的页面注入。`removeJavascriptInterface()` 要到下一次加载才反映到 JavaScript，调用完成后当前文档里的权限还在。导航离开可信域前先在原生授权层撤销旧导航能力，并移除接口供后续文档生效。外部链接更适合使用新容器或 Custom Tabs。
 
 ### Bridge 协议的批量、超时与取消
 
@@ -558,7 +541,6 @@ origin 规则应写成明确的 HTTPS origin，避免通配符。`scope` 的生�
 页面获取用户、设备、网络、主题与实验配置时，我们优先一次批量请求。埋点也应分批提交，并在页面隐藏或达到上限时 flush（立即提交）。调用次数减少后，序列化、线程切换和回调调度都会下降；单包仍要受大小限制，避免把大图片、文件或超长 JSON 经字符串 Bridge 传输。
 
 每个方法记录调用量、排队时间、执行时间、响应大小、失败码、超时和取消原因。只记录总平均耗时，会漏掉某个高频小调用造成的累计调度成本。
-
 
 ### `evaluateJavascript()` 的异步执行
 
@@ -582,8 +564,7 @@ fun WebView.resolveBridgeCall(
 }
 ```
 
-用这个辅助函数时注意：`onEvaluated` 收到的是 JavaScript 表达式结果的编码形式，页面业务响应本身要另行配对：业务通常依靠 `requestId` 完成响应配对；页面已销毁或导航身份变化时直接丢弃。脚本函数名也要固定在受控协议中，页面那边只负责传参数。
-
+我们用这个辅助函数时注意：`onEvaluated` 收到的是 JavaScript 表达式结果的编码形式，页面业务响应本身要另行配对：业务通常依靠 `requestId` 完成响应配对；页面已销毁或导航身份变化时直接丢弃。脚本函数名也要固定在受控协议中，页面那边只负责传参数。
 
 ## 页面侧需要一起治理
 
@@ -593,12 +574,11 @@ fun WebView.resolveBridgeCall(
 - JS bundle 按路由和功能拆分，非首屏任务延后，长任务拆成可调度的小段；
 - 服务端或页面缓存直接提供首屏数据时，要处理过期与一致性；
 - 图片按显示尺寸与设备能力下发，使用响应式资源，减少解码和 GPU 纹理压力；
-- 滚动中合并样式读写，减少强制同步布局；动画评估 `transform`（几何变换）、`opacity`（透明度） 与合成层数量；
+- 滚动中合并样式读写，减少强制同步布局；动画评估 `transform`（几何变换）、`opacity`（透明度）与合成层数量；
 - App 原生侧运行时信息批量提供，避免页面启动阶段循环调用 Bridge；
-- 页面通过 `PerformanceObserver`、资源时间和业务 mark（时间标记） 上报可用性，并带 bundle 与容器版本。
+- 页面通过 `PerformanceObserver`、资源时间和业务 mark（时间标记）上报可用性，并带 bundle 与容器版本。
 
 资源预算应按页面类型制定。资讯正文、商品详情和活动页的 DOM、JS、图片与交互目标不同，统一的固定阈值会把合理页面误报，也会放过高端机上暂时不明显的问题。预算由线上分位数、低端机 trace 和发布回归共同校准。
-
 
 ## WebView 卡顿要沿显示路径定位
 
@@ -610,16 +590,17 @@ fun WebView.resolveBridgeCall(
 2. provider 的 browser（浏览器进程）/ GPU 侧把结果交给宿主 WebView；
 3. App 主线程在 View 树遍历中记录 WebView functor 与绘制范围；
 4. HWUI RenderThread 执行 DrawFn，把网页内容与其他 View 合入 App 窗口缓冲区；
-5. 窗口缓冲区经 BLAST / BufferQueue（窗口缓冲区队列） 交给 SurfaceFlinger，再由 CompositionEngine（合成引擎） / HWC 送显。
+5. 窗口缓冲区经 BLAST / BufferQueue（窗口缓冲区队列）交给 SurfaceFlinger，再由 CompositionEngine（合成引擎） / HWC 送显。
 
 这五段描述的是内容与提交的职责关系，时间上可以交错：宿主主线程可能先记录 functor，而 renderer 后续才产生新帧；HWUI draw 再消费届时可用内容。GPU Service、Network Service 在 Chromium WebView 架构中运行于宿主进程内，名称里带 GPU 的服务也在其中；实际 PID 与 provider revision 需取证。
 
-
-普通 DOM 图层、CSS transform、canvas 和图片通常不会逐个成为 SurfaceFlinger layer。视频、受保护内容、provider overlay（叠加层） 或 `WebChromeClient.onShowCustomView()` 托管的全屏媒体可能增加独立 Surface / `SurfaceControl` layer。所以看到额外 layer 时，先核对所有者、父节点、缓冲区与 transaction（合成事务），再下结论。
+普通 DOM 图层、CSS transform、canvas 和图片通常不会逐个成为 SurfaceFlinger layer。视频、受保护内容、provider overlay（叠加层）或 `WebChromeClient.onShowCustomView()` 托管的全屏媒体可能增加独立 Surface / `SurfaceControl` layer。所以看到额外 layer 时，先核对所有者、父节点、缓冲区与 transaction（合成事务），再下结论。
 
 窗口关闭硬件加速、目标 Canvas 为软件 Canvas，或 provider 的硬件绘制请求执行失败时，WebView 可能进入软件绘制路径。该结论需要 Canvas 加速状态、调用栈、provider 日志和 GPU / DrawFn trace 共同支持；设备性能较低或某段 CSS 很复杂，只能作为排查线索。
 
 ### Perfetto 现象对照表
+
+回到 trace 上，我们把现象、优先检查的位置和后续要追的对象放在一张表里对照：
 
 | 现象 | 优先检查 | 后续证据 |
 |---|---|---|
@@ -631,10 +612,9 @@ fun WebView.resolveBridgeCall(
 | 宿主窗口已入队，屏幕仍旧 | acquire fence（获取栅栏）、SF latch（接收缓冲区）、合成事务或显示合成 | FrameTimeline（帧时间线）、layer、composition type（合成类型）、present fence（上屏栅栏） |
 | 网页 UI 正常，视频卡顿或漂移 | media producer（媒体生产者）/ overlay transaction | 编解码输出、视频图层缓冲区、几何事务 |
 
-长时间片还要结合线程状态解释。Running 表示 CPU 正在执行；Runnable 长通常指向调度等待；Sleeping（休眠）、futex（用户态互斥量等待） 或 blocked（阻塞） 状态可能在等 IPC（进程间通信）、任务或 fence。只看时间片的 wall time（实际经过时间），容易把等待误算成计算。
+长时间片还要结合线程状态解释。Running 表示 CPU 正在执行；Runnable 长通常指向调度等待。Sleeping（休眠）、futex（用户态互斥量等待）或 blocked（阻塞）状态可能在等 IPC（进程间通信）、任务或 fence。只看时间片的 wall time（实际经过时间），容易把等待误算成计算。
 
-
-追到这里还有一个常见误判要留意：网页合成器帧就绪，只说明内容已经备好；用户有没有看到，我们要沿着显示路径往后追：普通主体要继续追宿主 App 窗口缓冲区与 FrameTimeline；媒体叠加层还要分别追视频缓冲区、几何事务和显示上屏。
+追到这里还有一个常见误判要留意：网页合成器帧就绪，只说明内容已经备好。用户有没有看到，我们要沿着显示路径往后追：普通主体要继续追宿主 App 窗口缓冲区与 FrameTimeline；媒体叠加层还要分别追视频缓冲区、几何事务和显示上屏。
 
 ## 内存、泄漏与渲染进程生命周期
 
@@ -645,11 +625,10 @@ fun WebView.resolveBridgeCall(
 - 宿主 Java 对象、Activity / Fragment 与回调；
 - provider 浏览器进程侧的原生内存；
 - 渲染进程的 DOM、V8 JavaScript 堆、图片解码结果与 raster tile（网页光栅化分块）；
-- 宿主进程内 GPU Service 及驱动关联的纹理和图形资源（不能另算成必有的独立 GPU 进程）；
+- 宿主进程内 GPU Service 及驱动关联的纹理与图形资源（独立 GPU 进程未必存在，这部分仍算在宿主进程内）；
 - 宿主 HWUI、窗口缓冲区与可选媒体图层。
 
-
-只盯宿主进程的 Java 堆，会漏掉渲染进程和图形内存。所以我们排查时先把宿主及关联渲染进程的 PID（进程号） 记下来：`dumpsys meminfo` 看各类内存汇总，`/proc/<pid>/smaps_rollup`（内存映射汇总） 核对单进程内存映射汇总，Perfetto 的 process / memory counter（进程与内存计数器） 还原时间变化，再结合 LeakCanary 和 Chrome DevTools Memory 定位对象。空闲 WebView 池也要纳入 PSS（按共享页比例折算的实际物理内存） 和图形内存统计。
+只盯宿主进程的 Java 堆，会漏掉渲染进程和图形内存。所以我们排查时先把宿主及关联渲染进程的 PID（进程号）记下来：`dumpsys meminfo` 看各类内存汇总，`/proc/<pid>/smaps_rollup`（内存映射汇总）核对单进程内存映射汇总，Perfetto 的 process / memory counter（进程与内存计数器）还原时间变化，再结合 LeakCanary 和 Chrome DevTools Memory 定位对象。空闲 WebView 池也要纳入 PSS（按共享页比例折算的实际物理内存）和图形内存统计。
 
 如果内存问题表现为抖动，我们再往内核侧看。在 `android17-6.18-2026-06_r6` 内核侧，可以继续检查 page fault（缺页）、direct reclaim（业务线程同步回收内存）、`kswapd`（内核后台回收线程）、PSI memory（内存压力停顿指标）、设备启用时的 zram（压缩内存交换区）、dma-buf 分配与 GPU driver wait（GPU 驱动等待）。这些内核指标能说明系统压力和等待发生在哪里；要指出页面对象由谁持有，还是要回到宿主、渲染进程与 provider 分析。
 
@@ -673,10 +652,9 @@ fun destroyWebView(
 }
 ```
 
-销毁前，页面所有者还要取消协程、Bridge 回调表、文件选择、权限请求和业务监听器。已经决定销毁时，直接走销毁流程就够了，先导航到 `about:blank` 再等待反而会启动一次额外导航、产生更多回调。`clearCache()`、Cookie 清理和 Web Storage 清理作用于共享的数据配置空间（profile），单实例销毁里不捎带这些。
+销毁前，页面所有者还要取消协程、Bridge 回调表、文件选择、权限请求和业务监听器。已经决定销毁时，我们直接走销毁流程就够了，先导航到 `about:blank` 再等待反而会启动一次额外导航、产生更多回调。`clearCache()`、Cookie 清理和 Web Storage 清理作用于共享的数据配置空间（profile），单实例销毁里不捎带这些。
 
 如果实例将进入池，流程又不同：它要先进入 `RESETTING`，完成异步空白导航、旧内容不可见确认、历史与业务状态清理，再进入 `IDLE`。销毁和复用是两条流程，不要共用一个语义含糊的 `release()`。
-
 
 ### 渲染进程退出后的恢复
 
@@ -711,7 +689,7 @@ class RecoveringWebViewClient(
 }
 ```
 
-`navigationSnapshotFor()` 读取所有者在导航期间保存的导航快照，避免在渲染进程已退出后再调用旧 WebView 的 `getUrl()`。返回 `true` 表示宿主已经处理这次退出；返回 `false` 时，渲染进程崩溃会导致 App 一起崩溃，系统回收则可能使 App 被终止。多个 WebView 可以共享一个渲染进程，系统会为每个受影响实例分别回调；每次只清理参数中的实例。
+`navigationSnapshotFor()` 读取所有者在导航期间保存的导航快照，避免在渲染进程已退出后再调用旧 WebView 的 `getUrl()`。返回 `true` 表示宿主已经处理这次退出；返回 `false` 时，渲染进程崩溃会导致 App 一起崩溃，系统回收则可能使 App 被终止。多个 WebView 可以共享一个渲染进程，系统会为每个受影响实例分别回调；我们每次只清理参数中的实例。
 
 示例中的 `WebViewOwner`、重试策略与 metrics 是业务契约，由应用自己定义；detachAndClearReferences 必须取消该导航任务/Bridge/媒体与权限回调、从父容器移除旧实例，并避免触碰旧 renderer。清理中任一异常都可能妨碍返回 true，生产实现应保证清理路径和错误页显示可终结且幂等。
 
@@ -722,14 +700,13 @@ class RecoveringWebViewClient(
 
 重试策略要区分程序崩溃与内存回收，并受页面 URL 模板、前后台状态、Activity 生命周期和次数预算限制。同一页面连续崩溃时自动反复重载会形成 crash loop（崩溃循环），此时应转到错误页，并上报 provider 版本、页面版本与复现信息。也只有先具备这条恢复路径，才谈得上调用 `setRendererPriorityPolicy()` 降低不可见渲染进程的优先级。
 
-
 OOM（out of memory，内存不足）与恢复设计见 [20.5 OOM、进程资源治理与 WebView Renderer 恢复](../ch20-stability/05-oom-webview-renderer-recovery.md)。
 
 ### WebView 预留地址的处理原则
 
 32 位设备上还流传着一种“优化”：部分 32 位系统与 provider 会在进程 maps 中出现 WebView 相关的虚拟地址预留，有人通过 hook（函数挂钩）、`munmap()` 或私有符号去释放这块区域。这条捷径我们不走：虚拟地址范围很大，同等大小的物理内存未必已经被占用；这样释放还会破坏 provider 后续初始化的前提，也适配不了厂商实现和 provider 更新造成的差异。
 
-工程治理应采用 64 位进程、明确的 WebView 进程范围、受控池容量、页面资源预算、渲染进程恢复与内存压力收缩。预留 VMA（虚拟内存区域） 只作为特定设备上的分析线索，不要当成通用优化方案。
+工程治理应采用 64 位进程、明确的 WebView 进程范围、受控池容量、页面资源预算、渲染进程恢复与内存压力收缩。预留 VMA（虚拟内存区域）只作为特定设备上的分析线索，不要当成通用优化方案。
 
 ## 一套可执行的优化顺序
 
@@ -758,8 +735,7 @@ OOM（out of memory，内存不足）与恢复设计见 [20.5 OOM、进程资源
 | 渲染进程 | `onRenderProcessGone()`、重试预算、错误页 | 停止自动重载 |
 | 显示 | 从渲染进程产帧到 display present（屏幕显示）的分段证据 | 在出现延迟的执行域修复 |
 
-单个 P50（中位数） 变快不足以证明方案有效。还要确认 P95 / P99（尾部高分位） 尾部分位、低内存设备、弱网、后台切前台、provider 更新、页面回退与 App 启动都没有出现超出可接受范围的回归。
-
+单个 P50（中位数）变快不足以证明方案有效。还要确认 P95 / P99（尾部高分位）尾部分位、低内存设备、弱网、后台切前台、provider 更新、页面回退与 App 启动都没有出现超出可接受范围的回归。
 
 ## 全文小结
 
