@@ -137,9 +137,9 @@ related_chapters:
 
 # ART Heap、GC（垃圾回收）与后台维护调度
 
-我们讨论 ART 的内存问题时，通常会碰到四类现象：一次掉帧，可能是 GC（垃圾回收）的暂停阶段，也可能是应用线程在等待一个正在运行的 GC；Java 堆明明还有空闲，分配却因为连续空间不足而失败；原生内存持续增长，也会通过 ART 的登记机制把一次 Java GC 顶出来。要把这些现象读明白，我们得能同时回答四个问题：对象分配到了哪个空间？进程当前运行的是哪种收集器？这次 GC 的类型和原因是什么？应用线程在 GC 期间是被暂停、被抢占，还是在等分配？
+我们讨论 ART 的内存问题时，通常会碰到四类现象：一次掉帧，可能是 GC（垃圾回收）的暂停阶段，也可能是应用线程在等待一个正在运行的 GC。Java 堆明明还有空闲，分配却因为连续空间不足而失败。原生内存持续增长，也会通过 ART 的登记机制把一次 Java GC 顶出来。要把这些现象读明白，我们得能同时回答四个问题：对象分配到了哪个空间？进程当前运行的是哪种收集器？这次 GC 的类型和原因是什么？应用线程在 GC 期间是被暂停、被抢占，还是在等分配？
 
-> 源码基线：AOSP `android-17.0.0_r1`（API 37）；内核 `android17-6.18-2026-06_r6`。旧版本只用于解释演进；设备厂商可以调整 GC 类型、堆参数和运行时开关，具体设备仍以它自己的跟踪数据、日志与属性为准。
+> 源码基线：AOSP `android-17.0.0_r1`（API 37）；内核 `android17-6.18-2026-06_r6`。旧版本只用于解释演进。设备厂商可以调整 GC 类型、堆参数和运行时开关，具体设备仍以它自己的跟踪数据、日志与属性为准。
 
 ART Heap 的性能由对象分配、存活集、GC 算法和后台维护共同决定。分代 GC 缩小常规回收范围，HeapTask 和 trim 调整维护时机，但都受前后台状态、Freezer 与内存压力约束。这一章我们就沿着这条主线展开。
 
@@ -181,7 +181,7 @@ ART Heap 的性能由对象分配、存活集、GC 算法和后台维护共同�
 
 #### Zygote 空间：进程复制边界上的只读主体
 
-`Heap::PreZygoteFork()` 会先完成必要的 GC 和堆裁剪（trim），再建立 Zygote 通过 `fork()` 复制应用进程后使用的堆结构。启用 Zygote 规整时，`ZygoteCompactingCollector` 把存活对象压缩到当前非移动映射中。随后 `MallocSpace::CreateZygoteSpace()` 在页对齐的边界上把这块映射切开：
+`Heap::PreZygoteFork()` 会先完成必要的 GC 和堆裁剪（trim），再建立 Zygote 通过 `fork()` 复制应用进程后使用的堆结构。启用 Zygote 规整时，`ZygoteCompactingCollector` 把存活对象压缩到当前非移动映射中。随后 `MallocSpace::CreateZygoteSpace()` 在页对齐的位置上把这块映射切开：
 
 - 前半段成为 Zygote 空间；
 - 剩余尾部成为新的非移动空间；
@@ -312,7 +312,7 @@ Mark-Sweep/CMS 系列收集器仍可使用 RosAlloc。RosAlloc 按尺寸档位�
 
 #### 分配慢路径
 
-普通分配返回空指针后，`Heap::AllocateInternalWithGc()` 接管。读这段慢路径留下的跟踪数据时，有几个细节会直接影响解读：
+普通分配返回空指针后，`Heap::AllocateInternalWithGc()` 接管。我们读这段慢路径留下的跟踪数据时，有几个细节会直接影响解读：
 
 - 若其他线程已经在做 GC，分配线程会进入 `WaitForGcToComplete()`；等待本身可能形成明显卡顿。
 - ART 先尝试 `next_gc_type_`。这个类型由上一次 GC 后的存活量、吞吐估计和堆目标计算决定，不固定为年轻代或全堆回收。
@@ -325,7 +325,7 @@ Mark-Sweep/CMS 系列收集器仍可使用 RosAlloc。RosAlloc 按尺寸档位�
 <!-- gracker-diagram: ch04-02-allocation-failure-gc-retry -->
 ![分配失败：先等已有 GC，再按收益和分配结果决定下一步](../../assets/diagrams/ch04/ch04-02-allocation-failure-gc-retry.png)
 
-图：普通分配失败先等待正在运行的 GC，有回收完成时重试；仍不成功才按 next_gc_type_ 等条件执行分配线程上的 GC。之后会用最完整计划清除 SoftReference，并按收益、并发竞争和分配器条件重试或规整。满足条件可随时返回对象，最终仍不能满足则抛 OOME；5 次限制并不覆盖全部重试。
+图：普通分配失败先等待正在运行的 GC，有回收完成时重试。仍不成功才按 next_gc_type_ 等条件执行分配线程上的 GC。之后会用最完整计划清除 SoftReference，并按收益、并发竞争和分配器条件重试或规整。满足条件可随时返回对象，最终仍满足不了则抛 OOME。5 次限制并不覆盖全部重试。
 
 ### GC 的三种分类
 
@@ -365,7 +365,7 @@ Mark-Sweep/CMS 系列收集器仍可使用 RosAlloc。RosAlloc 按尺寸档位�
 <!-- gracker-diagram: ch04-02-gc-three-dimensions -->
 ![收集器、回收范围和触发原因是三组不同信息](../../assets/diagrams/ch04/ch04-02-gc-three-dimensions.png)
 
-图：收集器说明使用 CC、CMC 等算法；GcType 说明 Sticky、Partial、Full 等范围；GcCause 说明分配、后台、显式或已登记的 Native 压力等触发条件。trace 名由 cause、collector name 与 GC 组成，年轻代名称还反映所选收集器。blocking 表示操作需要等待，与范围和暂停长短需分别判断。
+图：收集器说明使用 CC、CMC 等算法。GcType 说明 Sticky、Partial、Full 等范围。GcCause 说明分配、后台、显式或已登记的 Native 压力等触发条件。trace 名由 cause、collector name 与 GC 组成，年轻代名称还反映所选收集器。blocking 表示操作需要等待，与范围和暂停长短需分别判断。
 
 ### GC 演进：历史版本与 Android 17 当前选择
 
@@ -479,7 +479,7 @@ Java 堆 GC 不回收 JIT 生成的机器码。JIT 代码缓存有独立的代�
 - 默认最大容量是 64 MiB，可由运行时参数修改；
 - 容量不足且尚未到上限时，缓存会增长后重试；
 - JIT GC 会标记线程栈上仍在执行的编译代码，并移除未标记、已经失效但尚待回收的代码（zombie code）；
-- 到达最大容量且仍无法满足代码/数据分配时，本次缓存分配失败，并没有“满了就按最近最少使用顺序淘汰旧方法”这一步；
+- 到达最大容量且仍满足不了代码/数据分配时，本次缓存分配失败，并没有“满了就按最近最少使用顺序淘汰旧方法”这一步；
 
 profile-guided 编译会把运行期热点信息用于后续编译决策。Baseline Profile 让关键路径更早获得 AOT 或 JIT 优化，减少冷启动早期的解释执行与即时编译（JIT）工作。它的主要收益在执行和启动上，算不上直接的 Java 堆优化手段。
 
@@ -489,10 +489,10 @@ profile-guided 编译会把运行期热点信息用于后续编译决策。Basel
 
 ART 大量使用运行时 `gPageSize`：
 
-- `BumpPointerSpace` 的映射和容量边界按 `gPageSize` 对齐；
+- `BumpPointerSpace` 的映射和容量范围按 `gPageSize` 对齐；
 - CMC 的页面状态、缺页处理、规整缓冲区与重新映射长度按 `gPageSize` 计算；
 - JIT 代码缓存初始容量至少容纳两个系统页；
-- 位图、卡表/空间边界和 `madvise` 范围也需要正确对齐。
+- 位图、卡表和空间各自的起止位置，以及 `madvise` 范围，也需要正确对齐。
 
 LOS 默认阈值仍是固定 12 KiB，并没有随 16 KiB 基础页改成 16 KiB 或 48 KiB。看到旧资料里的 `3 * kPageSize` 时，我们应回到当前源码标签的 `heap.h` 核对。
 
@@ -625,7 +625,7 @@ adb shell kill -s QUIT <pid>
 
 ### 排查顺序
 
-遇到 GC 或 ART OOM 时，我们按下面的顺序收集证据：
+遇到 GC 或 ART OOM 时，我们按下面的顺序收集现场记录：
 
 1. 记录设备型号、构建指纹（build fingerprint）、API 级别、页大小和进程是否为 64 位。
 2. 从启动日志或 SIGQUIT GC 转储确认收集器与分代状态。
@@ -662,11 +662,11 @@ adb shell kill -s QUIT <pid>
 
 很多临时对象存活时间很短。若每次回收都扫描整个堆，长期存活对象会被反复处理。分代收集让常见回收优先处理较新的对象，并借助写屏障记录老对象中可能指向新对象的区域，从而减少单轮扫描范围。
 
-对象寿命分布、堆布局和收集边界都依赖工作负载与 ART 实现，所以“90% 对象很快死亡”“young 一定占堆的 10%～20%”这类固定数字套不到这里；判断收益时我们看回收吞吐、回收量、GC CPU 时间和业务帧表现。
+对象寿命分布、堆布局和收集范围都依赖工作负载与 ART 实现，所以“90% 对象很快死亡”“young 一定占堆的 10%～20%”这类固定数字套不到这里；判断收益时我们看回收吞吐、回收量、GC CPU 时间和业务帧表现。
 
-#### 2.2 版本边界
+#### 2.2 版本节点
 
-版本边界可按下面三步记，演进过程在前面的「GC 演进」小节已给出：
+版本节点可按下面三步记，演进过程在前面的「GC 演进」小节已给出：
 
 - **Android 8.0**：并发复制（Concurrent Copying，CC）成为默认收集器，读屏障与按区域分配的线程本地缓冲区（RegionTLAB）让主要工作可以并发执行。
 - **Android 10 及以后**：CC 支持分代模式，年轻代回收（young collection）可以推迟成本更高的全堆回收（full-heap collection）。
@@ -715,7 +715,7 @@ use_generational_gc =
 - 年轻代回收会同时处理 young 和 mid。
 - 新对象需要连续存活两轮 GC，才会晋升到 old。
 
-分代 CMC 在 `BumpPointerSpace` 中维护三个逻辑区间；这些区间标记的是对象年龄边界，而非三个独立映射：
+分代 CMC 在 `BumpPointerSpace` 中维护三个逻辑区间；这些区间标记的是对象年龄的分界，而非三个独立映射：
 
 ```text
 [ moving_space_begin, old_gen_end )   old
@@ -723,7 +723,7 @@ use_generational_gc =
 [ mid_gen_end, moving_space_end )     young
 ```
 
-边界由 `mid_gen_end_` 和 `old_gen_end_` 等状态维护。一轮年轻代回收结束后：
+这几条分界由 `mid_gen_end_` 和 `old_gen_end_` 等状态维护。一轮年轻代回收结束后：
 
 - 原 mid 中存活的对象晋升到 old；
 - 原 young 中存活的对象成为下一轮的 mid；
@@ -734,7 +734,7 @@ use_generational_gc =
 <!-- gracker-diagram: ch04-02-young-mid-old-promotion -->
 ![分代 CMC：young 存活后进 mid，再存活才进 old](../../assets/diagrams/ch04/ch04-02-young-mid-old-promotion.png)
 
-图：新分配对象 A 进入 young；第一次年轻代 GC 后若仍可达，它成为 mid；下一次回收 mid 时仍存活，才晋升 old。每轮年轻代回收处理 young 和 mid，并扫描符合卡表条件的老区域引用。三代是 BumpPointerSpace 内的逻辑年龄边界，图不表示固定容量比例。
+图：新分配对象 A 进入 young。第一次年轻代 GC 后若仍可达，它成为 mid。下一次回收 mid 时仍存活，才晋升 old。每轮年轻代回收处理 young 和 mid，并扫描符合卡表条件的老区域引用。三代是 BumpPointerSpace 内按对象年龄划出的逻辑区间，图不表示固定容量比例。
 
 可以把连续两轮回收理解为：
 
@@ -744,7 +744,7 @@ use_generational_gc =
 第 2 轮存活：   old + 原 mid 的存活对象 | 原 young 的存活对象 | 新分配对象
 ```
 
-这里的 young、mid、old 是 CMC 的代际边界，三段区间同属一个分代年龄模型；卡表（Card Table）中的 dirty、aged、aged2 则表示某段地址的写入和老化状态。两组概念各管各的对象：读源码时，我们先看它说的是代际区间，还是卡表状态。
+这里的 young、mid、old 是 CMC 的代际划分，三段区间同属一个分代年龄模型；卡表（Card Table）中的 dirty、aged、aged2 则表示某段地址的写入和老化状态。两组概念各管各的对象：读源码时，我们先看它说的是代际区间，还是卡表状态。
 
 #### 4.2 YoungMarkCompact 复用主收集器
 
@@ -860,7 +860,7 @@ ART 堆碎片、原生内存分配器碎片与 Linux 物理页碎片属于不同
 75% 的比较使用按 Region 大小向上对齐后的已分配字节数，只在存活率策略中决定是否疏散；这个数字只到单个 Region 为止，换算不到整个 Java 堆的碎片告警线。RegionSpace 中跨越多个 Region 的大型 Region 不做疏散，但仍属于主移动空间的布局，和独立的非移动大对象空间 LOS 是两种东西。
 
 <!-- gracker-diagram: ch04-02-cc-region-evacuation -->
-![CC 按 Region 选择疏散，大型 Region 另有边界](../../assets/diagrams/ch04/ch04-02-cc-region-evacuation.png)
+![CC 按 Region 选择疏散，大型 Region 不参与疏散](../../assets/diagrams/ch04/ch04-02-cc-region-evacuation.png)
 
 图：CC 的 RegionSpace 以 256 KiB 为 region 单位。ForceAll、存活率加新分配、仅新分配三种策略决定普通 region 是否进入疏散；选中者为 FromSpace，其他为 UnevacFromSpace。大型 region 不疏散，它与独立的 LOS 空间是两回事。75% 是特定策略的区域级选择条件。
 
@@ -868,7 +868,7 @@ ART 堆碎片、原生内存分配器碎片与 Linux 物理页碎片属于不同
 
 CMC 会先标记存活对象、计算压缩整理后的目标地址并修正引用，再用 `userfaultfd`/`SIGBUS` 相关能力，在应用重新访问尚未处理的页面时协调填充。其运行条件还受 `MREMAP_DONTUNMAP`、UFFD 特性、系统属性和 ART 标志约束；条件不满足时可能选择 CC，或退回需要暂停所有应用线程的 STW（Stop-The-World）路径。
 
-分代 CMC 的 `YoungMarkCompact` 复用主 `MarkCompact`，用 young/mid/old 边界缩小常见回收范围。年轻代回收也不只看新区域：从老年代指向年轻代的引用，仍要靠卡表和记忆信息找到；存活对象要经过 young、mid 两轮才晋升 old。
+分代 CMC 的 `YoungMarkCompact` 复用主 `MarkCompact`，用 young/mid/old 的划分缩小常见回收范围。年轻代回收也不只看新区域：从老年代指向年轻代的引用，仍要靠卡表和记忆信息找到；存活对象要经过 young、mid 两轮才晋升 old。
 
 #### 诊断时先确认收集器
 
@@ -1066,7 +1066,7 @@ Compose 重组的代价因场景而异：编译器可以记忆部分值，稳定
 
 文件、游标、压缩器、图像解码器和原生资源句柄应通过 `close()`、`use {}` 或明确的生命周期释放：GC 负责判断受管理对象的可达性，外部资源能否在期限内释放，则不在它的保证范围内。
 
-避免依赖终结机制（finalization）。带终结器（finalizer）的对象需要额外处理，回收会延后。`Cleaner` 可以在无法显式关闭时兜底清理，但替代不了 `AutoCloseable` 和结构化资源管理。
+避免依赖终结机制（finalization）。带终结器（finalizer）的对象需要额外处理，回收会延后。`Cleaner` 可以在显式关闭做不到时兜底清理，但替代不了 `AutoCloseable` 和结构化资源管理。
 
 `System.gc()` 同样当不了常规优化手段。若显式 GC 未被运行时禁止，`Heap::CollectGarbage()` 会以显式触发原因请求 `gc_plan_.back()` 对应的回收计划，通常涉及较大范围；该调用也可能被配置忽略。想借它稳定控制暂停时机，业务代码手里没有这个杠杆。
 
@@ -1208,7 +1208,7 @@ std::multiset<HeapTask*, CompareByTargetRunTime> tasks_;
 
 ### HeapTask 的种类与统计范围
 
-数 `HeapTask` 有几种，要先说清数的是哪个范围：只看 `art/runtime/gc/heap.cc` 有 6 种；搜遍 ART 运行时的生产 C++ 源码，是 10 种。测试文件里的 `RecursiveTask`、`TestOrderTask` 不计入生产类型。
+数 `HeapTask` 有几种，我们要先说清数的是哪个范围：只看 `art/runtime/gc/heap.cc` 有 6 种；搜遍 ART 运行时的生产 C++ 源码，是 10 种。测试文件里的 `RecursiveTask`、`TestOrderTask` 不计入生产类型。
 
 | 定义位置 | 派生类 | 用途 | 队列行为 |
 |---|---|---|---|
@@ -1285,7 +1285,7 @@ static constexpr bool kAsyncReferenceQueueAdd = false;
 
 - 活跃分配时按当前增长速率提前估算检查点；
 - 在离旧检查点不足 10 ms 时不反复重排；
-- 没有新增分配、处理器未运行或无法提交任务时，清除待处理状态，等待以后由分配行为再次触发。
+- 没有新增分配、处理器未运行或任务提交不了时，清除待处理状态，等待以后由分配行为再次触发。
 
 这套机制按“检查—估算—再检查”的节奏走，周期跟着分配速度变，和固定周期定时器是两种模型。
 
@@ -1359,7 +1359,7 @@ static constexpr bool kAsyncReferenceQueueAdd = false;
 
 #### TraceStopTask 负责到期结束低开销方法追踪
 
-`TraceProfiler::Start()` 为长耗时的方法追踪计算结束时间，并提交 `TraceStopTask`。任务到期后调用 `TraceProfiler::TraceTimeElapsed()`。若同类追踪延长，源码可能加入新的停止任务；停止逻辑会根据当前追踪状态和结束时间决定要不要结束，所以我们看到队列里有多个停止任务时，要再核对追踪状态和结束时间，才能判断是不是重复停止。
+`TraceProfiler::Start()` 为长耗时的方法追踪计算结束时间，并提交 `TraceStopTask`。任务到期后调用 `TraceProfiler::TraceTimeElapsed()`。若同类追踪延长，源码可能加入新的停止任务。停止逻辑会根据当前追踪状态和结束时间决定要不要结束，所以我们看到队列里有多个停止任务时，要再核对追踪状态和结束时间，才能判断是不是重复停止。
 
 #### MapBootImageMethodsTask 会轮询 JIT 条件
 
@@ -1381,7 +1381,7 @@ JIT 在进程派生后的阶段，若满足配置条件，会安排一个 10 秒
 <!-- gracker-diagram: ch04-02-startup-completion-and-freezer -->
 ![到期任务执行仍要过守卫，冻结会推迟实际运行](../../assets/diagrams/ch04/ch04-02-startup-completion-and-freezer.png)
 
-图：显式启动完成通知可提交立即任务，另有 5 秒目标的兜底；NotifyStartupCompleted 的首次判断避免核心清理重复。进程被冻结时，HeapTaskDaemon 无法执行，目标时间却可能过去；解冻后串行处理逾期队列项，每项仍检查 GC 序号等条件。逾期项既可能执行清理，也可能成为空操作。
+图：显式启动完成通知可提交立即任务，另有 5 秒目标的兜底。NotifyStartupCompleted 的首次判断避免核心清理重复。进程被冻结时，HeapTaskDaemon 拿不到 CPU，目标时间却可能过去。解冻后串行处理逾期队列项，每项仍检查 GC 序号等条件。逾期项既可能执行清理，也可能成为空操作。
 
 ### 如何在 Perfetto 中验证
 
@@ -1408,7 +1408,7 @@ JIT 在进程派生后的阶段，若满足配置条件，会安排一个 10 秒
 6. 若只有内存裁剪或启动缓存清理，不把它误报成 GC。
 7. 再回到分配速率、存活对象、线程暂停和 RSS/PSS 变化判断性能影响。
 
-这样从可见信号回推具体任务，结论才站得住；看到 `HeapTaskDaemon` 忙碌就说“ART 在强制回收”，省掉的正是上面这几步核对。
+我们这样从可见信号回推具体任务，结论才站得住；看到 `HeapTaskDaemon` 忙碌就说“ART 在强制回收”，省掉的正是上面这几步核对。
 
 ### 应用侧能做什么，不能做什么
 
@@ -1420,9 +1420,9 @@ JIT 在进程派生后的阶段，若满足配置条件，会安排一个 10 秒
 - 结合 `onTrimMemory()` 管理应用缓存，但不要把回调与 `HeapTrimTask` 视为一一对应；
 - 在可复现设备上比较首帧、GC 触发原因、暂停时间和释放字节，验证优化是否有效。
 
-应用也不应去改 ART 的虚函数表（vtable）、私有字段或 `TaskProcessor` 队列来“抑制 GC”。这类做法依赖内部二进制接口（ABI）和对象布局，还会一并阻断堆裁剪、启动缓存释放、基于时间的检查、追踪停止及 JIT 映射任务；错误的任务所有权或待处理指针，更可能造成释放后使用（use-after-free）、重复释放，或运行时停止阶段异常。
+应用也别为了“抑制 GC”去改 ART 的虚函数表（vtable）、私有字段或 `TaskProcessor` 队列。这类做法依赖内部二进制接口（ABI）和对象布局，还会一并阻断堆裁剪、启动缓存释放、基于时间的检查、追踪停止及 JIT 映射任务。错误的任务所有权或待处理指针，更可能造成释放后使用（use-after-free）、重复释放，或运行时停止阶段异常。
 
-若系统产品确需调整策略，应在固定 AOSP 源码标签的平台代码中改，并运行 ART 测试、启动测试、GC 压力测试和冻结或解冻测试，同时保留功能开关或设备配置入口。普通应用的优化目标，还是应放在分配模式和对象生命周期上。
+若系统产品确需调整策略，我们应在固定 AOSP 源码标签的平台代码中改，并运行 ART 测试、启动测试、GC 压力测试和冻结或解冻测试，同时保留功能开关或设备配置入口。普通应用的优化目标，还是应放在分配模式和对象生命周期上。
 
 ### 源码索引
 
@@ -1629,11 +1629,11 @@ Heap::CollectGarbageInternal()
 | MemoryLimiter | 进程状态、cgroup 用量与事件、配置值 | 写入限制、检查越界、诊断并终止进程 | 否 |
 | 内核页面回收 | 内存水位、内存分配与 cgroup 压力 | 回收、换出和节流 | 否 |
 
-MemoryLimiter 的执行代码配置 `memory.high` 与 `memory.swap.max`，没有配置 `memory.swap.high`。阈值来自平台配置，会随设备和进程变化，所谓 2 GB/4 GB 配额要回到具体平台的配置里去查。
+MemoryLimiter 的执行代码配置 `memory.high` 与 `memory.swap.max`，没有配置 `memory.swap.high`。阈值来自平台配置，会随设备和进程变化，所谓 2 GB/4 GB 配额我们得回到具体平台的配置里去查。
 
 首次 `memory.high` 事件、红区检查和后续进程终止属于 MemoryLimiter 自己的状态机。它没有为目标应用派发专用的 `onTrimMemory()`；30 秒的性能剖析与终止延迟属于系统侧流程，应用想拿它当自救窗口，手里并没有对应的回调可用。源码与监控方法见 [4.3 lmkd、Cached App Freezer 与内存压力治理](03-lmkd-freezer-memory-pressure.md)。
 
-“公平运行内存”可以作为产品目标，它对应的公共 API 并不存在；评估时我们要看的是结果：目标应用的内存释放量与恢复成本、其他应用的留存情况、系统终止进程的记录和交互响应，当前进程的 PSS 只是其中一项。
+“公平运行内存”可以作为产品目标，它对应的公共 API 并不存在。评估时我们要看的是结果：目标应用的内存释放量与恢复成本、其他应用的留存情况、系统终止进程的记录和交互响应，当前进程的 PSS 只是其中一项。
 
 ### 8. 多进程与后台组件
 
@@ -1657,13 +1657,13 @@ adb shell am send-trim-memory com.example.app HIDDEN
 adb shell am send-trim-memory com.example.app BACKGROUND
 ```
 
-目标进程必须处于允许发送相应后台级别的状态；`ActivityManagerService.setProcessMemoryTrimLevel()` 会拒绝向重要前台进程注入级别 20 及以上的回调。
+我们注入前要先确认目标进程处于允许发送相应后台级别的状态；`ActivityManagerService.setProcessMemoryTrimLevel()` 会拒绝向重要前台进程注入级别 20 及以上的回调。
 
 命令行还接受旧版级别和原始整数，这只能验证应用的兼容分支；常规系统路径会不会发旧级别，要回到上面的发送路径去看。
 
 #### 9.2 性能跟踪
 
-可以用下面的 Perfetto SQL 查询应用进程中的整理回调时间片：
+我们可以用下面的 Perfetto SQL 查询应用进程中的整理回调时间片：
 
 ```sql
 SELECT ts, dur, name, track_id
@@ -1672,7 +1672,7 @@ WHERE name GLOB 'trimMemory: *'
 ORDER BY ts;
 ```
 
-系统跟踪只能说明 `handleTrimMemory()` 何时开始和结束。要确认组件代码确实执行了，应用还应记录：
+系统跟踪只能说明 `handleTrimMemory()` 何时开始和结束。要确认组件代码确实执行了，我们还要在应用侧记录：
 
 - 回调级别与进程名；
 - 缓存清理前后的条目数和字节数；
@@ -1774,7 +1774,7 @@ DirectByteBuffer 的原生后备内存位于 Java 堆外，Java 包装对象可�
 ## 小结
 
 - 我们先用分配空间、收集器、GC 类型和触发原因解释堆行为，再判断应用线程是被暂停、等待 GC，还是只与并发 GC 时间重合。
-- 分代回收降低短命对象的平均处理成本，但晋升、Remembered Set、Region 碎片和全堆回收仍可能形成长尾；结论必须与分配率、存活集和线程调度证据对上。
+- 分代回收降低短命对象的平均处理成本，但晋升、Remembered Set、Region 碎片和全堆回收仍可能形成长尾；结论必须与分配率、存活集和线程调度记录对上。
 - `HeapTaskDaemon` 是 Java 执行线程，`TaskProcessor` 是原生层的时间队列和调度循环。后台任务会处理 GC、堆裁剪和启动期维护，但普通应用没有受支持的队列控制接口。
 - `onTrimMemory()` 是 Framework 发给应用的异步状态信号，ART Heap Trim 是运行时内部维护；它们与内核回收、lmkd 和 MemoryLimiter 都不是同一条动作链。
 - `target_footprint_` 是 ART 的 GC/增长目标；硬堆上限和 lmkd 评分都由别的机制决定。排查 OOM 时要保留完整异常文本，并把 Java 堆放回进程与系统内存全景中判断。
