@@ -19496,7 +19496,7 @@
     },
     {
       "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
-      "close_note": "按 android-17.0.0_r1 修正为 systemServicesReady 直接启用主要组件；传感器走历史事件与 SensorPowerStatsProcessor；明确 MultiStatePowerAttributor 实现、CPU 频点时间路径及 Wi-Fi/移动网络按包数分摊收发成本。正文已有可定位链接。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "close_note": "源码与成稿回读已核实：android-17.0.0_r1 直接启用主要组件；传感器使用历史事件；MultiStatePowerAttributor 负责导出；CPU 示例限于频点时间路径；Wi-Fi/移动网络收发成本按包数分摊。修改后 metadata、SUMMARY 链接、git diff --check 及本地源契约检查通过；未做设备功耗实验。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261214-100507-b8593222",
       "created_at": "2026-12-14T10:14:38.797866+08:00",
@@ -19512,14 +19512,14 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/WifiPowerStatsProcessor.java#330",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/processor/MobileRadioPowerStatsProcessor.java#353"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "Android 17 归因链路仍混入旧迁移开关与不准确的采集、分摊输入说明",
       "type": "source-mismatch",
-      "updated_at": "2026-12-14T10:20:43.705447+08:00"
+      "updated_at": "2026-12-14T10:26:49.841664+08:00"
     },
     {
       "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
-      "close_note": "按 PowerMonitor/PowerMonitorReadings 的设备相关与逐通道时间语义补齐非重叠、样本窗口对齐、整机覆盖三项条件。未确认覆盖时仅报所选通道或分别报通道结果；删去本 UID 资源计数能回答 App 独占能量的暗示。未声称完成设备能量实验。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "close_note": "源码与成稿回读已核实：PowerMonitor 通道按设备定义；合计须排除重叠、对齐样本窗口并确认整机覆盖，否则只报所选通道或各通道结果；本 UID 资源计数不能提供 App 独占能量。修改后 metadata、SUMMARY 链接、git diff --check 及本地源契约检查通过；未做设备功耗实验。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261214-100507-b8593222",
       "created_at": "2026-12-14T10:14:38.863213+08:00",
@@ -19534,14 +19534,14 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerMonitorReadings.java#92",
         "https://developer.android.com/studio/profile/power-profiler#important-notes"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "PowerMonitor 通道互斥不足以把合计命名为整机总能量",
       "type": "measurement-scope",
-      "updated_at": "2026-12-14T10:20:43.774277+08:00"
+      "updated_at": "2026-12-14T10:26:49.917204+08:00"
     },
     {
       "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
-      "close_note": "核对官方 PowerMetric API 的 RequiresApi(29)、ExperimentalMetricApi、Type.Power/Type.Energy 高精度轨数据与 Type.Battery 电荷差值。正文把 Pixel 硬件限制限于高精度类型，并标明 Battery 输出为 mAh；要求按库版本和类型检查支持条件。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "close_note": "官方 API 与成稿回读已核实：PowerMetric RequiresApi(29)、ExperimentalMetricApi；Pixel 高精度限制作用于 Type.Power/Type.Energy，Type.Battery 输出起止电荷及 mAh 差值，设备支持需按库版本和类型核对。修改后 metadata、SUMMARY 链接、git diff --check 及本地源契约检查通过；未做设备功耗实验。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261214-100507-b8593222",
       "created_at": "2026-12-14T10:14:38.928115+08:00",
@@ -19555,14 +19555,14 @@
         "https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric",
         "https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#power-metric"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "PowerMetric 的 Pixel 高精度支持限制需要区分 Energy/Power 与 Battery 类型",
       "type": "availability-boundary",
-      "updated_at": "2026-12-14T10:20:43.840977+08:00"
+      "updated_at": "2026-12-14T10:26:49.986642+08:00"
     },
     {
       "chapter": "src/part5-app/ch26-observability/11-battery-historian-performance-metrics-integration.md",
-      "close_note": "由 HealthStatsBatteryStatsWriter 的 CPU 输出追到 BatteryStatsImpl 中绑定 mOnBatteryTimeBase 的计数器、非电池供电时只更新读取基线的分支，以及 BatteryExternalStatsWorker 的刷新调用。正文补齐供电状态检查，明确插电窗口零增量不能解释为 CPU 零活动；未把局部 CPU 限定扩大到所有 HealthStats 键。目标 metadata、SUMMARY 链接及 git diff --check 已通过。",
+      "close_note": "源码与成稿回读已核实：HealthStatsBatteryStatsWriter 按 STATS_SINCE_CHARGED 读取 CPU 计数，BatteryStatsImpl 绑定 mOnBatteryTimeBase，BatteryExternalStatsWorker 负责刷新；插电窗口零增量不代表 CPU 没工作，该限定未扩大到所有键。修改后 metadata、SUMMARY 链接、git diff --check 及本地源契约检查通过；未做设备功耗实验。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261214-100507-b8593222",
       "created_at": "2026-12-14T10:14:38.995024+08:00",
@@ -19577,10 +19577,73 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java#7677",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java#12494"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "HealthStats CPU 差分缺少电池供电 timebase 限定",
       "type": "measurement-timebase",
-      "updated_at": "2026-12-14T10:20:43.907308+08:00"
+      "updated_at": "2026-12-14T10:26:50.060191+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/01-view-layout-custom-drawing.md",
+      "close_note": "依据 Android 17 atrace.cpp 与 HWUI Android.bp 修正为 view/gfx，分开说明 atrace_apps、profileable 与 FrameTimeline 数据源，并保留 API 31+ / SurfaceView 范围；本地元数据、SUMMARY 和 diff 检查通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261214-103507-idle-audit-d3f801c7",
+      "created_at": "2026-12-14T10:39:32.794368+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261214-103507-idle-audit-d3f801c7",
+      "details": "Android 17 atrace.cpp 的内建类别包含 view/gfx，没有 hwui；libs/hwui/Android.bp 使用 ATRACE_TAG_VIEW。应修正类别，并区分应用 atrace_apps 与独立 FrameTimeline 数据源。",
+      "id": "finding-8b06de5e4385",
+      "log_path": "logs/audit/2026-12-14-20261214-103507-idle-audit-d3f801c7-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/cmds/atrace/atrace.cpp",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/Android.bp",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "verified",
+      "summary": "采集说明把 hwui 误列为独立 Atrace 类别",
+      "type": "incorrect-trace-configuration",
+      "updated_at": "2026-12-14T10:43:15.114083+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/01-view-layout-custom-drawing.md",
+      "close_note": "已按 ViewGroup.onLayout abstract 与 View.onMeasure 默认实现区分编译要求及子节点测量契约；示例继续明确标为构造函数节选，代码未改。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261214-103507-idle-audit-d3f801c7",
+      "created_at": "2026-12-14T10:39:52.349071+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261214-103507-idle-audit-d3f801c7",
+      "details": "ViewGroup 只把 onLayout 声明为 abstract；onMeasure 可继承 View 的默认实现。自定义容器仍需实现子节点测量逻辑，但这是测量契约，不能与 Java 抽象方法编译约束混为一谈。",
+      "id": "finding-805f9eabd002",
+      "log_path": "logs/audit/2026-12-14-20261214-103507-idle-audit-d3f801c7-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewGroup.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java"
+      ],
+      "status": "verified",
+      "summary": "把 ViewGroup 的 onMeasure 覆写误写成编译必需条件",
+      "type": "incorrect-api-contract",
+      "updated_at": "2026-12-14T10:43:15.178651+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/01-view-layout-custom-drawing.md",
+      "close_note": "已补齐 setUseCompositingLayer 的 clipToBounds=true 警告及节点范围检查要求，与 android-17.0.0_r1 Javadoc 和公开 API 文档交叉核对。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261214-103507-idle-audit-d3f801c7",
+      "created_at": "2026-12-14T10:40:04.489219+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261214-103507-idle-audit-d3f801c7",
+      "details": "android-17.0.0_r1 RenderNode.setUseCompositingLayer Javadoc 明确说明使用 compositing layer 会产生 clipToBounds=true 行为。原文只交代中间缓冲区与开销，遗漏会影响越界绘制结果的边界。",
+      "id": "finding-c0175bba1c1a",
+      "log_path": "logs/audit/2026-12-14-20261214-103507-idle-audit-d3f801c7-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/RenderNode.java"
+      ],
+      "status": "verified",
+      "summary": "RenderNode 合成层说明遗漏按节点边界裁剪的副作用",
+      "type": "omitted-api-warning",
+      "updated_at": "2026-12-14T10:43:15.244865+08:00"
     }
   ],
   "schema_version": 1
