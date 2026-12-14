@@ -20053,6 +20053,21 @@
       "summary": "生产采集缺少结果交付前提，容易把线上 Java 堆图当作 IDE 快照",
       "type": "api-boundary",
       "updated_at": "2026-12-14T22:49:25.425588+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/10-third-party-hook-observability.md",
+      "created_at": "2026-12-14T23:42:23.351001+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261214-233007-cn-rewrite-ae86824cd613165f",
+      "details": "第六轮之后的 cn-rewrite（20261214-233007-cn-rewrite-ae86824cd613165f）确认的结构下限：最差 H2「信号覆盖、运行开销与选型边界」score 6.5 = regloss 6 + jargon 0.48（4 处「锚点」均为 Anchors 库的阻塞等待特性名，SVG ch15-10-10-startup-dag 的可见 <text> 标签即为「锚点等待 D 完成后」，属技术用法，不改）；全文 regloss 9。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了，neg/banned 已为 0，唯一改善杠杆是「我们」+1，本章持续停在 rank 第 4 行（第 20 行阈值 1.5），每次 cooldown 都会再被选中。位置（本轮改写后行号）：ABI L127（Native 代码面向的 CPU 架构与二进制接口）/ L169（Application Binary Interface，二进制调用约定）；ART L114（Android Runtime，Android 运行时）/ L184（Android Runtime）；GC L159（垃圾回收）/ L195（Garbage Collection，垃圾回收）；HPROF L159（Android Java 堆快照的文件格式）/ L199（Java heap dump 文件格式）；dispatch L184（消息分发）/ L184（分发）；fork L188（项目分支，指仓库 fork）/ L195（复制进程，指 fork() 系统调用，两者含义不同，合并时需保留两种解释的区分）；VSync L182（垂直同步）/ L865（显示垂直同步）；unwind L256（调用栈回溯）/ L500（栈展开）；CFI L500（控制流完整性）/ L643（Control-Flow Integrity，控制流完整性）。建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理：同一术语保留第一次出现的解释，后文重复处改为裸术语或并入同一条括注（fork 的两种含义建议改写为「仓库 fork（项目分支）」与「fork()（复制进程）」两个不同 term）；之后最差 H2 可降到约 0.5 并退出 rank 列表。",
+      "id": "finding-ebf75b453572",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "15.10 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=6，全文 9），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-14T23:42:23.351001+08:00"
     }
   ],
   "schema_version": 1
