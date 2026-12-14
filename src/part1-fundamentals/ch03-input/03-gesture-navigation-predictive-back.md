@@ -377,7 +377,7 @@ Perfetto 的查询引擎 Trace Processor 在 `android.input` 模块中提供 `an
 - **3.1 Input 事件分发全流程**：这里的手势监视器、监视窗口（spy window）、指针抢占和取消事件，都建立在 InputDispatcher 的窗口目标模型上。
 - **3.2 触摸响应的性能分析**：结构化输入事件可把 `InputReader` 读取、`InputDispatcher` 分发、窗口投递与应用消费时刻放在同一条链上。
 - **2.3 VSync 机制**、**2.3 Choreographer 与渲染流水线**：边缘反馈和预测性预览都受帧节拍约束，FrameTimeline 用来确认帧是否错过截止时间。
-- **1.1 线程模型**：Android 17 的边缘判定线程可能是 `BackPanelUiThread`，也可能回退到 SystemUI 主线程；WM Shell 和应用回调还有各自的执行上下文。
+- **1.1 线程模型**：边缘判定线程可能是 `BackPanelUiThread`，也可能回退到 SystemUI 主线程；WM Shell 和应用回调还有各自的执行上下文。
 
 
 ## Predictive Back 生命周期与动画同步
@@ -392,7 +392,7 @@ Perfetto 的查询引擎 Trace Processor 在 `android.input` 模块中提供 `an
 
 应用侧的接入方法见 22.11，边缘手势识别见本节前文。
 
-### 1. 先建立正确的阶段模型
+### 1. 阶段模型
 
 #### 1.1 预提交与提交后
 
@@ -410,7 +410,7 @@ Perfetto 的查询引擎 Trace Processor 在 `android.input` 模块中提供 `an
 
 #### 1.2 返回目的地与动画执行者
 
-`BackNavigationInfo` 是 `system_server` 返回给 WM Shell 的返回目标与动画能力描述，定义了以下主要类型：
+一次返回会走哪条路，要先看 `BackNavigationInfo`：它是 `system_server` 返回给 WM Shell 的返回目标与动画能力描述，定义了以下主要类型：
 
 | 类型 | 含义 | 常见动画执行者 |
 |---|---|---|
@@ -426,7 +426,7 @@ Perfetto 的查询引擎 Trace Processor 在 `android.input` 模块中提供 `an
 
 ### 2. 端到端架构
 
-下面的流程图标出 SystemUI、WM Shell、`system_server` 和应用之间谁做决策、谁做动画。下文把 ActivityTaskManagerService 简称为 ATMS，把 InputMethodManagerService 简称为 IMMS。
+我们先用一张流程图看清 SystemUI、WM Shell、`system_server` 和应用之间谁做决策、谁做动画。下文把 ActivityTaskManagerService 简称为 ATMS，把 InputMethodManagerService 简称为 IMMS。
 
 <!-- gracker-diagram: ch03-03-navigation-target-and-executor -->
 ![WMS 预测目的地，Shell 按能力选择动画执行者](../../assets/diagrams/ch03/ch03-03-navigation-target-and-executor.png)
@@ -445,7 +445,7 @@ Android 17 的 WMS 里查不到 `TaskAnimationCoordinator` 这个类，解释跨
 
 #### 3.1 InputDispatcher 与分流决策
 
-`EdgeBackGestureHandler` 通过系统输入监视通道观察边缘指针事件流，判断手势是否满足起点、方向、排除区域和阈值条件。InputDispatcher 在这里提供的是事件路由与输入监视能力，“这是旧式返回还是预测性返回进度”要由下游的返回处理逻辑来回答。
+我们先回到 SystemUI 这一侧：`EdgeBackGestureHandler` 通过系统输入监视通道观察边缘指针事件流，判断手势是否满足起点、方向、排除区域和阈值条件。InputDispatcher 在这里提供的是事件路由与输入监视能力，“这是旧式返回还是预测性返回进度”要由下游的返回处理逻辑来回答。
 
 当 SystemUI 已连接 WM Shell 的 `BackAnimation`：
 
@@ -466,14 +466,14 @@ Android 17 的 WMS 里查不到 `TaskAnimationCoordinator` 这个类，解释跨
 
 #### 4.1 每个窗口只向 WMS 暴露最高优先级回调
 
-`WindowOnBackInvokedDispatcher` 在应用进程维护回调集合。最高优先级回调改变时，它把 `OnBackInvokedCallbackInfo` 经 `IWindowSession.setOnBackInvokedCallbackInfo()` 写入对应 `WindowState`。这个对象包含：
+接着看应用侧的回调怎样报到 WMS。`WindowOnBackInvokedDispatcher` 在应用进程维护回调集合；最高优先级回调改变时，它把 `OnBackInvokedCallbackInfo` 经 `IWindowSession.setOnBackInvokedCallbackInfo()` 写入对应 `WindowState`。这个对象包含：
 
 - 回调的 Binder 接口；
 - 优先级；
 - 是否实现 `OnBackAnimationCallback`；
 - 是否请求系统覆盖行为。
 
-WMS 无需遍历应用的全部回调，只读取当前窗口已经选出的最高优先级回调。
+这样 WMS 无需遍历应用的全部回调，只读取当前窗口已经选出的最高优先级回调。
 
 #### 4.2 优先级与同级顺序
 
@@ -486,7 +486,7 @@ WMS 无需遍历应用的全部回调，只读取当前窗口已经选出的最�
 | `PRIORITY_SYSTEM` | `-1` | 框架内部默认导航回调 |
 | `PRIORITY_SYSTEM_NAVIGATION_OBSERVER` | `-2` | 只观察系统导航，不消费 |
 
-高优先级先执行；同一优先级按注册顺序逆序选择。应用注册不了普通负优先级回调，`PRIORITY_SYSTEM_NAVIGATION_OBSERVER` 是专门允许的例外。API 36 对观察者数量有限制，API 37 起可注册多个；它们不会改变系统返回结果。
+高优先级先执行；同一优先级按注册顺序逆序选择。负优先级里，应用能注册的只有专门放行的 `PRIORITY_SYSTEM_NAVIGATION_OBSERVER`。API 36 对观察者数量有限制，API 37 起可注册多个；它们不会改变系统返回结果。
 
 `Activity` 在新模型启用时会以 `PRIORITY_SYSTEM` 注册默认回调。应用注册 `PRIORITY_DEFAULT` 或 `PRIORITY_OVERLAY` 回调后，会覆盖 Activity 的内部系统默认回调；若还存在其他普通回调，仍按优先级和同级注册顺序选择 top。当前 top 为应用回调时，`BackNavigationController` 才将本次导航归类为 `TYPE_CALLBACK`。
 
@@ -509,7 +509,7 @@ WMS 无需遍历应用的全部回调，只读取当前窗口已经选出的最�
 所以当我们看到应用回调每帧都在运行，先别急着断定每帧都走了一遍 SystemUI → `system_server` → 应用的完整 IPC。
 
 <!-- gracker-diagram: ch03-03-local-versus-binder-progress -->
-![应用回调每帧运行，不代表每帧都跨进程发送进度](../../assets/diagrams/ch03/ch03-03-local-versus-binder-progress.png)
+![应用回调每帧运行，进度未必每帧都跨进程发送](../../assets/diagrams/ch03/ch03-03-local-versus-binder-progress.png)
 
 图：符合应用动画回调、窗口许可、触摸区域匹配且无需转交嵌入窗口等条件时，应用可根据本地 MotionEvent 生成进度，Shell 跳过对应 Binder 进度分发。其他条件下 Shell 经 IOnBackInvokedCallback 发送进度，应用 Handler 与 BackProgressAnimator 再驱动回调。
 
@@ -517,7 +517,7 @@ WMS 无需遍历应用的全部回调，只读取当前窗口已经选出的最�
 
 我们跟着 `BackNavigationController.startBackNavigation()` 在 WMS 全局锁下走一轮快照式判断：
 
-1. 找到目标显示屏的焦点窗口；必要时退到焦点任务的窗口；
+1. 找到目标显示屏的焦点窗口，必要时退到焦点任务的窗口；
 2. 要求窗口已有有效绘制 Surface；
 3. 检查当前是否处于不允许插入预测返回的窗口转场；
 4. 读取窗口的 `OnBackInvokedCallbackInfo`；
@@ -542,20 +542,20 @@ WMS 无需遍历应用的全部回调，只读取当前窗口已经选出的最�
 
 对于可动画目标，WMS 核心可以创建 `TRANSIT_PREPARE_BACK_NAVIGATION`，收集打开与关闭两侧的 WindowContainer，并把前一 Activity 设置为后置启动（launch-behind）——先在当前页面后方把目标窗口准备好——或准备启动占位图层（starting surface）。手势取消时这些临时状态需要恢复；手势提交后才由真实回调和正式窗口转场完成导航。
 
-生命周期顺序上要留有余地：`onPause()` 未必发生在首个进度回调前，输入焦点切换也未必落在 `onPause()` 与目标 `onResume()` 之间，实际顺序受返回类型、目标可见状态、窗口转场合并和窗口绘制情况影响。应用能依赖的只有公开生命周期契约。
+生命周期顺序上我们要留有余地：`onPause()` 未必发生在首个进度回调前，输入焦点切换也未必落在 `onPause()` 与目标 `onResume()` 之间，实际顺序受返回类型、目标可见状态、窗口转场合并和窗口绘制情况影响。应用能依赖的只有公开生命周期契约。
 
 ### 6. WM Shell 如何执行系统动画
 
 #### 6.1 动画注册表与 `RemoteAnimationTarget`
 
-`ShellBackAnimationRegistry` 按 `BackNavigationInfo` 类型保存动画执行器。AOSP Android 17 的默认依赖注入（Dagger）模块装配跨 Activity、跨任务和定制跨 Activity 动画执行器；返回主屏动画可由 Launcher 在运行时注册，关闭对话框的槽位默认为 `null`。
+`ShellBackAnimationRegistry` 按 `BackNavigationInfo` 类型保存动画执行器。AOSP 的默认依赖注入（Dagger）模块装配跨 Activity、跨任务和定制跨 Activity 动画执行器；返回主屏动画可由 Launcher 在运行时注册，关闭对话框的槽位默认为 `null`。
 
-`BackNavigationInfo` 有某个类型，只说明 WMS 核心能表达该目的地；产品侧到底有没有动画执行器，还要 `BackAnimationAdapter.isAnimatable(type)` 来确认。
+`BackNavigationInfo` 有某个类型，只说明 WMS 核心能表达该目的地；产品侧到底有没有动画执行器，我们还要用 `BackAnimationAdapter.isAnimatable(type)` 来确认。
 
 WMS 核心准备完成后，会把描述打开和关闭窗口图层的 `RemoteAnimationTarget` 及其 leash 交给 Shell。手势阶段的典型每帧工作是：
 
 - 把触摸位移映射为手势进度；
-- 计算打开和关闭图层的边界、缩放、位移、裁剪、圆角半径与透明度；
+- 计算打开和关闭图层的范围、缩放、位移、裁剪、圆角半径与透明度；
 - 在同一个 `SurfaceControl.Transaction` 中写入目标 leash；
 - 用当前 `Choreographer` 的 VSync ID 标记事务；
 - 提交给 SurfaceFlinger 合成。
@@ -564,20 +564,20 @@ WMS 核心准备完成后，会把描述打开和关闭窗口图层的 `RemoteAn
 
 #### 6.2 提交后的顺序
 
-手势松开后有三种主要结果：
+手势松开后，我们看到三种主要结果：
 
 - 取消：当前动画执行器收到 `onBackCancelled()`，播放回弹并恢复目标；
 - 回调路径：Shell 直接调用应用回调的取消或提交方法；
 - 系统动画路径：Shell 启动提交后动画；跨 Activity、跨任务和返回主屏会在这一阶段开始时触发真实回调，让关闭转场与动画衔接，其他类型可在动画结束时再触发。
 
-`invokeOrCancelBack()` 收尾时，若持有 `IBackAnimationFinishedCallback`，会先通过 `onAnimationFinished()` 同步通知 WMS，再调用尚未执行的真实回调。跨 Activity、跨任务和返回主屏路径会在 `startPostCommitAnimation()` 中提前执行真实回调，并用 `mRealCallbackInvoked` 防止收尾时重复调用；不能用收尾方法里的顺序推断这几类返回的提交时序。看门狗（watchdog）是防止动画执行器一直不回调的超时保护；动画执行器完成或看门狗超时后，Shell 释放动画目标、结束本次导航，并由 `BackTransitionHandler` 完成后续转场协调。
+`invokeOrCancelBack()` 收尾时，若持有 `IBackAnimationFinishedCallback`，会先通过 `onAnimationFinished()` 同步通知 WMS，再调用尚未执行的真实回调。跨 Activity、跨任务和返回主屏路径会在 `startPostCommitAnimation()` 中提前执行真实回调，并用 `mRealCallbackInvoked` 防止收尾时重复调用。所以这几类返回的提交时序，光看收尾方法里的顺序是推不出来的。
 
-源码里的 2 秒 `MAX_ANIMATION_DURATION` 是等待远程动画完成的看门狗阈值，兜住的是动画执行器未回调、动画迟到这类异常；产品动画时长和性能目标另有尺度，别拿它当参考。
+看门狗（watchdog）是防止动画执行器一直不回调的超时保护；动画执行器完成或看门狗超时后，Shell 释放动画目标、结束本次导航，并由 `BackTransitionHandler` 完成后续转场协调。源码里的 2 秒 `MAX_ANIMATION_DURATION` 是等待远程动画完成的看门狗阈值，兜住的是动画执行器未回调、动画迟到这类异常；产品动画时长和性能目标另有尺度，别拿它当参考。
 
 <!-- gracker-diagram: ch03-03-leash-content-and-postcommit -->
 ![系统预览改变 leash，应用内容与提交导航另行推进](../../assets/diagrams/ch03/ch03-03-leash-content-and-postcommit.png)
 
-图：系统动画 runner 根据进度更新打开 / 关闭目标的 leash 几何，应用若继续生产内容则走独立 buffer 路径。松手取消要恢复预览；提交时 Shell 进入 post-commit、按类型触发真实回调并与 Transition 衔接。2 秒常量用于异常看门狗，不能当作动画时长。
+图：系统动画 runner 根据进度更新打开 / 关闭目标的 leash 几何，应用若继续生产内容则走独立 buffer 路径。松手取消要恢复预览；提交时 Shell 进入 post-commit、按类型触发真实回调并与 Transition 衔接。2 秒常量用于异常看门狗，与动画时长是两回事。
 
 ### 7. 任务快照在预测返回中的角色
 
@@ -588,7 +588,7 @@ WMS 核心准备完成后，会把描述打开和关闭窗口图层的 `RemoteAn
 - 当前策略没有直接采用 `launch-behind`；
 - 存在与目标屏幕方向、夜间模式和组件兼容的 Task 或 Activity 快照。
 
-任务快照用于在打开侧窗口尚未绘制时提供临时内容。“实时窗口图层掉帧后动态切换快照”的通用降级，Android 17 并没有实现，按帧选择预览层的 `TaskAnimationCoordinator` 也不存在；目标与预览策略在动画开始前就已经定好。
+任务快照用于在打开侧窗口尚未绘制时提供临时内容；返回目标和预览策略在动画开始前就已经定好。“实时窗口图层掉帧后动态切换快照”的通用降级，Android 17 并没有实现，按帧选择预览层的 `TaskAnimationCoordinator` 也不存在。
 
 任务快照的尺寸、格式、是否包含输入法 Surface、是否采用降采样以及缓存寿命都受实现和设备配置影响。仅用屏幕分辨率乘四估算全部快照内存，会忽略实际缓冲区、缓存策略和安全窗口限制；要下内存结论，我们应在目标设备读取图形内存和 TaskSnapshot 现场数据。
 
@@ -617,13 +617,13 @@ override fun onBackProgressed(backEvent: BackEvent) {
 }
 ```
 
-如果 `AppBackProgress` 很短而画面仍不连续，还要检查应用 RenderThread、WM Shell、SurfaceFlinger 和显示刷新率；主线程轨迹区段只覆盖其中一段。
+如果 `AppBackProgress` 很短而画面仍不连续，我们还要检查应用 RenderThread、WM Shell、SurfaceFlinger 和显示刷新率；主线程轨迹区段只覆盖其中一段。
 
 AndroidX `OnBackPressedDispatcher`、Navigation、Fragment 与 Compose `PredictiveBackHandler` 会把平台事件桥接到库回调。具体分发与对象分配取决于 AndroidX 版本；分析前先记录 Activity、Navigation、Compose 的依赖版本，再判断问题归属在库版本还是 `frameworks/base` 的 Android 17 实现。
 
 ### 9. Predictive Back 与 IME
 
-输入法返回路径跨越输入法和应用两个进程。下面的流程图标出回调转发与 Insets 动画控制之间的分工：
+输入法返回路径跨越输入法和应用两个进程。我们先看回调转发与 Insets 动画控制之间怎样分工：
 
 <!-- gracker-diagram: ch03-03-ime-back-callback-control -->
 ![IME 返回先转发注册，再由应用窗口控制 Insets 动画](../../assets/diagrams/ch03/ch03-03-ime-back-callback-control.png)
@@ -647,7 +647,7 @@ AndroidX `OnBackPressedDispatcher`、Navigation、Fragment 与 Compose `Predicti
 
 ### 10. 如何建立性能结论
 
-#### 10.1 先判定卡在哪个阶段
+#### 10.1 按现象定位卡住的阶段
 
 | 现象 | 优先证据 | 可能范围 |
 |---|---|---|
