@@ -19647,20 +19647,25 @@
     },
     {
       "chapter": "src/part5-app/ch26-observability/05-performance-score-release-gate.md",
+      "close_note": "R8 与 FrameTimeline 各保留一处完整定义；后续括注改为构建配置范围及逐帧对比方法，解释信息与全部 65 组全角括号保留。R8 官方文档快照 r8-shrink-code.md:44-54 支持压缩/优化/混淆，FrameTimeline 官方快照 frametimeline-official.md:8,17,25-33 支持时间线与适用限制。style_lint check regloss 2→0，两处目标 H2 分数均为 0；metadata、SUMMARY 链接、diff-check 与新增行中文硬门禁通过。统一释义本身不会降低计数（style_lint.py:70-78），此次实际合并重复定义。章节置 ready-for-review，未直接恢复 finalized；详见 logs/rework/2026-12-14-20261214-173507-rework-dfbde97b-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261214-173507-rework-dfbde97b",
       "created_at": "2026-12-14T11:44:18.145237+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261214-113007-cn-rewrite-dfbde97b5d150660",
       "details": "R8：发版前检查清单段「R8（代码压缩与混淆工具）」与自动化测试段「R8（Android 的代码压缩、优化与混淆工具）」；FrameTimeline：定位段「FrameTimeline（每帧预期与实际时间线记录）」与 APA 联动段「FrameTimeline（记录每帧预期与实际时间线的平台数据）」。style_lint compare 的删除括注检查要求每一组 (术语, 解释) 在术语仍在时都保留，cn-rewrite 车道无法合并；两个可排序 H2 因此各停在 regloss 1 = 1.0 分，2026-10-12 / 10-20 / 12-11 / 12-14 四轮均报 2→2。人工把每组两处解释统一后，rank 可降到 0。2026-12-14 第四轮已把 neg / jargon 清零，本篇落到 rank --top 80 之外，但冷却后仍可能以 1.0 回列。",
       "id": "finding-9e7e9e61f073",
-      "log_path": "",
+      "log_path": "logs/rework/2026-12-14-20261214-173507-rework-dfbde97b-rework.md",
       "severity": "P3",
       "source_paths": [
-        "scripts/style_lint.py compare 删除括注检查；~/.hermes/state/aiw-chinese-rewrite/20261214-113007-cn-rewrite-dfbde97b5d150660.evidence.json"
+        "scripts/style_lint.py compare 删除括注检查；~/.hermes/state/aiw-chinese-rewrite/20261214-113007-cn-rewrite-dfbde97b5d150660.evidence.json",
+        "https://developer.android.com/build/shrink-code (current rendered Markdown snapshot r8-shrink-code.md:44-54,60,189)",
+        "https://perfetto.dev/docs/data-sources/frametimeline (current rendered Markdown snapshot frametimeline-official.md:8,17,25-33)"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "26.5 两组同术语不同解释的双注（R8 ×2、FrameTimeline ×2）构成 style_lint regloss 下限 2，需人工合并或统一解释；机器改写无法降低",
       "type": "article-quality-marker",
-      "updated_at": "2026-12-14T11:44:18.145237+08:00"
+      "updated_at": "2026-12-14T17:41:43.723037+08:00"
     },
     {
       "chapter": "src/part5-app/ch23-memory-practice/01-java-heap-gc-compose-allocation.md",
