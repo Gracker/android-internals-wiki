@@ -38,13 +38,11 @@ related_chapters:
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；Perfetto `ece66975738007dd0978b911d8a2077e49b8f31e`；`frameworks/native` `ae266dcb706d083868578cfedce381ef44488a07`；内核 `android17-6.18-2026-06_r6`。
 
-
 ## 分析边界
 
 排查输入延迟时，我们常遇到三类问题：慢事件藏在大量正常样本里、ANR（Application Not Responding，应用无响应）发生前的队列状态看不清、一次输入究竟关联了哪一帧。时间线界面适合观察单个现场，SQL 更适合筛选异常样本、计算分位数和复用判定逻辑。分位数描述的是样本排序后的位置，例如 P50 是中位数，P95 表示约 95% 的样本不高于该值。
 
 Perfetto 标准库可以由较新的 Trace Processor 带入，所以分析报告要同时记下系统版本、采集配置和 Trace Processor 版本。版本方面，Android 12 是 FrameTimeline 能力的起点；12–16 的输入 ATrace 名称和公开列可能与本文不同，这些版本要重新核对设备埋点及所用模块。
-
 
 查询里的时间保留原始纳秒，只在展示时用 `数值 / 1e6` 换成带小数的毫秒。因为固定标准库的 `time_to_ms()` 返回整数毫秒，会把 0.5 ms 截为 0；`PERCENTILE()` 返回的浮点值直接传给这个要求整数纳秒的函数，还会触发类型错误。所以用于 JOIN、裁剪和定位的时间键，仍然用原始纳秒。
 
@@ -59,7 +57,7 @@ Perfetto 标准库可以由较新的 Trace Processor 带入，所以分析报告
 - `InputDispatcher` 发出消息到应用完成并返回 `FINISHED`；
 - `InputReader` 读取到关联帧在 `SurfaceFlinger FrameTimeline` 中结束。
 
-这里的“读取”在该 SQL 中由 Reader 监听链路包装 Slice 的边界代理。三段数据的来源、时钟域和缺失条件各不相同：缺少帧关联时，输入往返时间仍可能完整；发送、接收和确认切片只要缺一个，`android_input_events` 就不会生成这一行。所以读表时要把“没有记录”和“耗时为零”当成两回事。
+这里的“读取”在该 SQL 中由 Reader 监听链路包装 Slice 的起点代理。三段数据的来源、时钟域和缺失条件各不相同：缺少帧关联时，输入往返时间仍可能完整；发送、接收和确认切片只要缺一个，`android_input_events` 就不会生成这一行。所以读表时要把“没有记录”和“耗时为零”当成两回事。
 
 ## `android.input` 中的两条数据链路
 
@@ -73,7 +71,6 @@ Perfetto 标准库可以由较新的 Trace Processor 带入，所以分析报告
 - `actual_frame_timeline_slice`：把应用帧映射到 `SurfaceFlinger` 帧，并取得呈现时间。
 
 这条链路和 `android.input.inputevent` 调试数据源是两回事：常规 `user` 量产构建同样能采集所需的 ATrace 与 FrameTimeline，前提是采集配置里包含 `input`、`view`、`gfx` 类别、目标应用和 FrameTimeline 数据源。
-
 
 先用下面这条查询确认标准库对象能够加载，并快速看一眼当前 trace 的覆盖情况：
 
@@ -91,9 +88,7 @@ FROM android_input_events;
 
 这条查询数的是标准库原始结果行和候选字段，空表上所有条件计数都是零。读结果时注意两点：`raw_row_count` 是原始行数，当作投递数用之前要先去重；字段非 NULL 只说明候选存在，关联对不对要另外核验。结果为零时，我们先检查采集与场景，再去判断输入快慢。字段为 NULL 表示缺失，候选帧偏少时就去核对 FrameTimeline、应用 ATrace 与窗口是否完整。
 
-
 这个版本的实现还有一个会影响统计的限制：帧结果最终只按 `event_seq` 关联，而序号只在输入通道内递增。两个连接用相同序号时，合成 Trace 里已经复现过两次投递被扩成四行，另一个事件的 `input_event_id`、`read_time`、帧和呈现延迟被附到了当前投递上。所以往返统计要先按实例、通道、序号和消息时间去重，并剔除这些候选帧字段；对含帧字段的整行做 DISTINCT，错误权重仍然留着。候选呈现链路也要单独核验过，才进入回归门禁。
-
 
 ### 调试级原始事件
 
@@ -104,7 +99,7 @@ FROM android_input_events;
 原始事件和窗口分发的 `event_id` 同为数值型，可以直接关联。要跨到 `android_input_events`，就回到同一事件的时间线和源码格式去核验；直接用 `CAST` 转换类型再做等值连接，可能把格式差异或 ID 碰撞误当成同一事件。
 
 <!-- gracker-diagram: ch14-05-07-raw-id-bridge -->
-![原始事件与窗口分发的身份边界](../../assets/diagrams/ch14/ch14-05-07-raw-id-bridge.png)
+![数值 event_id 在原始事件与窗口分发中的适用范围](../../assets/diagrams/ch14/ch14-05-07-raw-id-bridge.png)
 
 图：数值 event_id 可连接原始事件和多窗口分发，跨 ATrace 需另证身份。 十六进制文本与数值之间尚无稳定的官方桥接关系。
 
@@ -184,7 +179,7 @@ LIMIT 200;
 
 ### 三张原始视图
 
-原始视图的公开列保持紧凑，复杂 protobuf 消息字段通过 `arg_set_id` 对应的参数集查询：
+原始视图的公开列保持紧凑，复杂 protobuf 消息字段我们通过 `arg_set_id` 对应的参数集查询：
 
 | 视图 | 公开列 | 用途 |
 |---|---|---|
@@ -193,7 +188,6 @@ LIMIT 200;
 | `android_input_event_dispatch` | `id`, `event_id`, `arg_set_id`, `vsync_id`, `window_id` | 事件到窗口的分发决策 |
 
 坐标、指针轴、策略标志、`down_time` 和 `kernel_time` 这些字段都保存在 `args` 里。字段是否存在还受脱敏等级影响：脱敏会省略敏感字段，所以参数查询要允许 `NULL`。公开的 `key_code` 列是个例外，固定解析器直接调用 protobuf 解码 getter，字段被省略时可读为默认值 0；看到 0 时先按省略字段处理，再结合脱敏等级确认。
-
 
 ## 输入往返延迟
 
@@ -259,8 +253,7 @@ LIMIT 100;
 
 修改参数里的进程名与时间窗；同名进程有多个实例时，先确定实例再填。定位一次投递，我们联合保存 `upid`、通道、通道内序号和消息时间，只凭序号定位在跨通道场景会失真。去重列里刻意不放候选输入 ID、动作和帧字段，因为这些附件可能已经被跨通道连接污染。负分段时长按关联或时钟异常另查，分位数统计里排除它们。
 
-接下来按分段往下查：`dispatch_ms` 高，检查 `InputDispatcher` 与目标线程的可运行、运行和睡眠状态；`handling_ms` 高，展开应用接收线程；`ack_ms` 高，检查应用发出确认后的调度与输入通道路径。单个分段偏高只是排查入口，要定根因，还要回到线程与调度现场。
-
+接下来按分段往下查。`dispatch_ms` 高，检查 `InputDispatcher` 与目标线程的可运行、运行和睡眠状态。`handling_ms` 高，展开应用接收线程。`ack_ms` 高，检查应用发出确认后的调度与输入通道路径。单个分段偏高只是排查入口，要定根因，还要回到线程与调度现场。
 
 ### 建立同场景分布
 
@@ -330,7 +323,6 @@ ORDER BY CASE stage
 
 输入延迟的阈值离不开具体的设备、刷新率、手势类型和负载。要可靠地判定性能回退，先固定设备、构建、Trace 配置、交互脚本、温度区间和样本量，再比较分位数及尾部样本。最大值对单次调度抖动很敏感，所以不适合单独当门禁；门禁是持续集成中自动决定构建是否通过的规则。
 
-
 ## 从事件发生到帧呈现
 
 ### 三段时间的组合
@@ -384,19 +376,18 @@ ORDER BY candidate_event_to_present_monotonic_ms DESC, upid, dispatch_ts
 LIMIT 100;
 ```
 
-这条路径上的两个端点各自指什么，要先弄清。`event_time` 来自 `TracedInputListener` 输出的 `args.eventTime`；`read_time` 取的是 `UnwantedInteractionBlocker::notifyMotion` 包装 Slice 的起点，也就是 Reader 后续监听链路边界的代理时间，EventHub 的 `read()` 时刻和触摸控制器中断时间是另外两件事。在结果里，两者还可能受附件误关联影响。FrameTimeline 的呈现候选是 SurfaceFlinger 帧区间结束，是软件侧时刻，和屏幕像素实际发光的物理时刻是两回事。
+这条路径上的两个端点各自指什么，要先弄清。`event_time` 来自 `TracedInputListener` 输出的 `args.eventTime`；`read_time` 取的是 `UnwantedInteractionBlocker::notifyMotion` 包装 Slice 的起点，也就是 Reader 后续监听链路起点的代理时间，EventHub 的 `read()` 时刻和触摸控制器中断时间是另外两件事。在结果里，两者还可能受附件误关联影响。FrameTimeline 的呈现候选是 SurfaceFlinger 帧区间结束，是软件侧时刻，和屏幕像素实际发光的物理时刻是两回事。
 
 时钟域上还有一个差别：MONOTONIC 时长不包含系统挂起时间，BOOTTIME 时长包含。所以查询同时保留原始 Trace 域的读取到呈现候选，跨挂起时这一列和 MONOTONIC 分段分开使用，不做混加。设备的原始事件时间域仍要回到 EventHub 与采集元数据核验，传感器等路径不宜套用普通触摸假设。
 
 <!-- gracker-diagram: ch14-05-15-reader-proxy -->
-![Reader 代理边界与真实设备读取分开](../../assets/diagrams/ch14/ch14-05-15-reader-proxy.png)
+![Reader 代理读取与真实设备读取分开](../../assets/diagrams/ch14/ch14-05-15-reader-proxy.png)
 
 图：read_time 取 TracedInputListener 包装 Slice 起点，属于 Reader 监听链路代理。 它不是 EventHub readTime；软件候选 present 也不是面板发光时刻。
 
 ### 输入与 `doFrame` 的关联规则
 
 帧关联这一步，标准库的做法是在同一应用线程上找与 `deliverInputEvent` 区间相交的 `Choreographer#doFrame`。找到交集就标记为精确关联；没有交集时，选该线程上紧随其后的帧并标记 `is_speculative_frame = 1`。这里的“精确”只表示两个区间按规则相交，和业务上的因果关系是两回事。映射到 SurfaceFlinger 这一步，再按应用帧时间筛选未丢弃帧。
-
 
 这些规则带来三个限制：
 
@@ -407,7 +398,6 @@ LIMIT 100;
 还有一点和事件类型有关：`_input_read_time` 只匹配 motion 事件的 `UnwantedInteractionBlocker::notifyMotion*` Slice，所以按键事件可以有完整往返时间，却没有 `read_time`、`event_time` 或呈现延迟。名字以下划线开头表示标准库内部对象，外部查询要避免依赖它。
 
 标准库查找未丢弃帧的内部标量查询（预期返回单个值的子查询）用的是 `app_ts >= frame_ts` 和 `LIMIT 1`，没有 `upid` 条件，也没有 `ORDER BY`，所以取到的候选带有偶然性，未必是目标进程最早的那个。最终帧附件又只按 `event_seq` 连接，前述跨通道放大在这里同样存在。多个应用同时绘制时，我们要独立固定输入身份、目标进程、Surface/Layer、应用 token 与 display token，再从底层 Actual 帧和对应 SF 帧重建呈现候选；仅在下游补 `upid` 补不回来，已经混入的输入 ID、读取时间或呈现延迟要靠上游的固定与去重来修复。
-
 
 下面的查询把候选帧附件连接到 `android_frames`，保留附件歧义和没有匹配到 HWUI 上下文的情况：
 
@@ -503,7 +493,6 @@ ORDER BY slice.ts, slice.depth, slice.id;
 
 这里的 channel 是 InputDispatcher 与一个输入目标之间的连接。源码中计数器名称的缓冲区长度是 40 字节，过长的通道名可能被截断。查询时我们用 `oq:`、`wq:` 前缀匹配，需要时再结合目标时间和进程现场定位连接。
 
-
 先用这条查询确认当前 trace 里有哪些 `InputDispatcher` 计数器：
 
 ```sql
@@ -565,18 +554,18 @@ ORDER BY queue_length DESC, end_ts - ts DESC, ts, track_id
 LIMIT 200;
 ```
 
-`LEAD()` 按 `(ts, id)` 取同轨道的下一条采样，重复时间戳产生的零长区间被排除在外。区间还会裁到当前进程结束与 `trace_end()` 中较早的时刻；`end_basis` 列区分下一采样、进程边界和末值外推三种结束依据。末值保持只是模型假设，要确认状态连续存在，得另找依据。瞬间出现非零值是正常流转的一部分。
+`LEAD()` 按 `(ts, id)` 取同轨道的下一条采样，重复时间戳产生的零长区间被排除在外。区间还会裁到当前进程结束与 `trace_end()` 中较早的时刻；`end_basis` 列区分下一采样、进程结束和末值外推三种结束依据。末值保持只是模型假设，要确认状态连续存在，得另找依据。瞬间出现非零值是正常流转的一部分。
 
 持续非零才是我们关心的信号：持续的 `iq` 表明 InputDispatcher 尚未消费完入站事件，持续的 `oq` 表明连接上仍有待写入事件，持续的 `wq` 表明已写入事件还在等待完成确认。队列堆积能把排查范围缩小；根因落在应用主线程、socket 写入还是 `system_server` 调度，还要回到对应的线程与调度现场看。
 
 <!-- gracker-diagram: ch14-05-21-counter-intervals -->
-![计数器采样转区间的边界](../../assets/diagrams/ch14/ch14-05-21-counter-intervals.png)
+![计数器采样转区间的裁剪](../../assets/diagrams/ch14/ch14-05-21-counter-intervals.png)
 
-图：按轨道的 (ts,id) 构造阶梯区间，裁至进程或 Trace 边界。 首采样前未知；末值外推与采集缺口要当作假设看待。
+图：按轨道的 (ts,id) 构造阶梯区间，裁至进程结束或 Trace 结束。 首采样前未知；末值外推与采集缺口要当作假设看待。
 
 ## ANR 前的输入状态
 
-### 以 `android_anrs` 为时间锚点
+### 以 `android_anrs` 为时间参照
 
 ANR 发生后，我们要还原超时窗口内的输入现场。时间窗从平台记录里构造，同时保留关联误差。如果在 `slice` 里用名称通配符搜 `ANR`，很容易命中日志、应用自定义 Slice 或无关文本；`android.anrs` 模块则解析 `system_server` 的 `ErrorId`（平台为一次 ANR 生成的唯一标识）、subject（主题文本）和 ANR 计时器，并给出标准化的 `anr_type`。
 
@@ -603,7 +592,6 @@ ORDER BY ts, error_id;
 `InputDispatcher` 的超时时长按配置确定，固定五秒的说法在这里站不住：它会优先读取目标窗口的分发超时时长，找不到窗口时才用默认值，还可能按平台的硬件超时倍率放大。Perfetto 的 `anr_dur_ms` 优先来自平台计时器；`default_anr_dur_ms` 只是 AOSP / Pixel 的参考默认值，OEM 厂商可以修改。
 
 模块选计时器的方式也决定了结果怎么读：它按 PID 取最近的前序计时器，并且只按 PID 连接 `process`，没有同时验证进程生命周期。PID 复用可能让同一个 ANR 扩成多行，所以查询对 ANR 核心字段去重，并报告 `candidate_process_count`；任选的 `upid` 经确认后才算目标进程。
-
 
 ### 查看 ANR 窗口内已完成的输入
 
@@ -691,7 +679,6 @@ ORDER BY timeout_end_ts, error_id, recency;
 
 `dispatch_ts + total_latency_dur` 是系统收到完成确认的时刻，额外的上界条件把超时之后才完成的投递排除在外。`android_input_events` 只收录四个消息节点都匹配成功的投递，而卡住并触发 ANR 的事件可能没有 `finish_ack`（系统收到完成确认的节点），因此不会出现在结果里。所以 ANR 附近没有行，未必等于没有输入；这时我们转去看 `wq:` 计数器、目标主线程的调度状态和 ANR 主题字段。
 
-
 事件之外，再把队列拉进来。下面的查询先把队列采样展开成持续区间，再与超时窗口求交集，窗口开始前已出现的非零状态也保留：
 
 ```sql
@@ -755,7 +742,7 @@ FROM overlaps WHERE end_ts > start_ts
 ORDER BY timeout_end_ts, start_ts, track_id;
 ```
 
-`overlap_dur_ms` 是已知非零状态与窗口相交的时长。同轨道的后继采样会结束这个状态，首条采样之前的值仍然未知。结果包含 `system_server` 的所有匹配队列，要归因到 ANR 进程，还得结合通道与时间对齐；目标连接名又可能被截断，所以仍要在 `Perfetto UI` 里对齐同一时间段的 `InputDispatcher`、应用主线程和调度轨道来看。
+`overlap_dur_ms` 是已知非零状态与窗口相交的时长。同轨道的后继采样会结束这个状态，首条采样之前的值仍然未知。结果包含 `system_server` 的所有匹配队列，要归因到 ANR 进程，还得结合通道与时间对齐；目标连接名又可能被截断，所以我们仍要在 `Perfetto UI` 里对齐同一时间段的 `InputDispatcher`、应用主线程和调度轨道来看。
 
 <!-- gracker-diagram: ch14-05-26-queue-window-overlap -->
 ![先还原队列区间，再裁 ANR 窗口](../../assets/diagrams/ch14/ch14-05-26-queue-window-overlap.png)
@@ -851,7 +838,7 @@ ORDER BY total_latency_dur DESC, dispatch_ts, event_channel, event_seq;
 
 ### 冷启动：第一个目标进程输入
 
-先说清楚这个模板测什么。“点击桌面图标到应用首帧”这段时间，`android_input_events` 给不出目标应用的直接测量值，因为启动手势先由 Launcher（桌面应用）接收。下面的查询回答一个更窄的问题：每次启动开始后，目标进程什么时候收到第一条能完整匹配的输入投递。
+我们先说清楚这个模板测什么。“点击桌面图标到应用首帧”这段时间，`android_input_events` 给不出目标应用的直接测量值，因为启动手势先由 Launcher（桌面应用）接收。下面的查询回答一个更窄的问题：每次启动开始后，目标进程什么时候收到第一条能完整匹配的输入投递。
 
 ```sql
 INCLUDE PERFETTO MODULE android.input;
@@ -939,7 +926,7 @@ ORDER BY startup_ts, startup_id, upid;
 
 这里通过 `android_startup_processes` 的 `startup_id`、`upid` 映射到应用实例，再以应用侧 `receive_ts` 选出第一条输入；同包下一次启动开始构成上界，右端点不算在内。一次启动可因进程死亡和重启对应多个实例，结果按实例分行；缺映射也保留，不要用包名前缀把它们悄悄补齐。
 
-映射本身也有前提：标准启动映射依赖包元数据、名称与窗口内 Activity 恢复证据，仍要核对现场。模板保留各类 `startup_type`，分析冷启动时再筛选对应结果。还要注意，第一条目标输入可能发生在启动结束很久之后，`first_input_after_start_ms` 因此混入了启动后的等待，和可交互时间要分开解读。若目标是启动手势到首帧，就结合 `android_startups`、启动方输入事件、Flow（Trace 事件之间的因果连线）或自定义场景标记，并对跨进程因果关系单独建模。
+映射本身也有前提：标准启动映射依赖包元数据、名称与窗口内 Activity 恢复记录，我们仍要回到现场核对。模板保留各类 `startup_type`，分析冷启动时再筛选对应结果。还要注意，第一条目标输入可能发生在启动结束很久之后，`first_input_after_start_ms` 因此混入了启动后的等待，和可交互时间要分开解读。若目标是启动手势到首帧，就结合 `android_startups`、启动方输入事件、Flow（Trace 事件之间的因果连线）或自定义场景标记，并对跨进程因果关系单独建模。
 
 <!-- gracker-diagram: ch14-05-29-startup-mapping -->
 ![启动到第一条目标实例输入](../../assets/diagrams/ch14/ch14-05-29-startup-mapping.png)
@@ -948,7 +935,7 @@ ORDER BY startup_ts, startup_id, upid;
 
 ## SQL 与 Perfetto UI 的分工
 
-SQL 适合重复执行的筛选和统计：
+SQL 和 UI 各有分工，我们先分清楚。SQL 适合重复执行的筛选和统计：
 
 - 计算同场景 P50、P95、P99 与缺失率；
 - 找出最慢事件、推测帧关联和队列非零区间；
@@ -964,12 +951,11 @@ SQL 适合重复执行的筛选和统计：
 
 实用的流程是这样：先用 SQL 产出时间戳、事件 ID、进程、通道、帧 ID 和异常分段，再到 UI 展开那个点；修复后用相同的 SQL 和相同的采集条件复测。§14.7 提供通用的查询框架，这一章则给出输入处理链路上可重复的量化入口。
 
-
 ## `TraceConfig`：按问题选择采集面
 
 ### 常规输入往返与帧关联
 
-TraceConfig 是声明缓冲区、采集时长和数据源的 protobuf 配置。下面这份文本格式示例采集输入 ATrace、应用视图与图形 Slice、FrameTimeline 以及调度上下文：
+我们先看常规输入往返与帧关联需要的采集面。TraceConfig 是声明缓冲区、采集时长和数据源的 protobuf 配置。下面这份文本格式示例采集输入 ATrace、应用视图与图形 Slice、FrameTimeline 以及调度上下文：
 
 ```protobuf
 buffers {
@@ -1004,7 +990,7 @@ data_sources {
 
 `RING_BUFFER` 表示缓冲区写满后覆盖最早的数据。修改 `atrace_apps` 和采集时长后即可用于目标场景。
 
-其中 `input` 类别提供 InputDispatcher 与队列计数器；应用侧 Slice 需要目标应用进入 ATrace 采集范围；FrameTimeline 用于 `frame_id` 和 `end_to_end_latency_dur`。缓冲区大小要按设备事件量和场景时长实测，示例值只是起点。
+其中 `input` 类别提供 InputDispatcher 与队列计数器。应用侧 Slice 需要目标应用进入 ATrace 采集范围。FrameTimeline 用于 `frame_id` 和 `end_to_end_latency_dur`。缓冲区大小要按设备事件量和场景时长实测，示例值只是起点。
 
 <!-- gracker-diagram: ed14-05-independent-input-collection-paths -->
 ![消息往返、帧候选和调试原始事件来自不同采集链](../../assets/diagrams/ch14/ed14-05-independent-input-collection-paths.png)
@@ -1013,7 +999,7 @@ data_sources {
 
 ### 原始输入与窗口分发
 
-需要原始 `MotionEvent`、`KeyEvent` 或窗口分发决策时，在 `userdebug` 或 `eng` 调试设备上追加下面的数据源。示例使用 `TRACE_MODE_USE_RULES`，表示逐条按规则决定记录等级：
+需要原始 `MotionEvent`、`KeyEvent` 或窗口分发决策时，我们在 `userdebug` 或 `eng` 调试设备上追加下面的数据源。示例使用 `TRACE_MODE_USE_RULES`，表示逐条按规则决定记录等级：
 
 ```protobuf
 data_sources {
@@ -1051,7 +1037,7 @@ data_sources {
 
 ## 批量跟踪对比
 
-批量比较之前，先固定以下实验条件：
+批量比较之前，我们先固定以下实验条件：
 
 - 平台版本、设备型号、刷新率和电源模式；
 - 场景脚本、输入注入方式、采集时长和预热方式；
@@ -1177,7 +1163,6 @@ print(summary.to_string(index=False))
 
 每份 Trace 的解析实例都会常驻，worker 限额也不限制实例总数，输入规模较大时需要分批处理。
 
-
 ## 版本边界与核对清单
 
 提交分析结论之前，逐项确认：
@@ -1192,7 +1177,6 @@ print(summary.to_string(index=False))
 - ANR 时间来自 `android_anrs`，超时长度没有写死；
 - 队列轨道使用当前源码中的 `iq`、`oq:`、`wq:` 名称；
 - 修复前后采集条件、覆盖率与样本量一致。
-
 
 ## 参考资料
 
