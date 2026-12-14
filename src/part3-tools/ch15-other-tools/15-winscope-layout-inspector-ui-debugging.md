@@ -100,22 +100,24 @@ consolidated_from:
 
 > 源码基线：AOSP `android-17.0.0_r1`；涉及 fence 或显示驱动等待时，kernel 参考 `android17-6.18-2026-06_r6`。
 
-Winscope 提供的是系统状态证据；至于 CPU 调度、Binder（Android 跨进程调用机制）、RenderThread（HWUI 渲染线程）、GPU 工作、fence 等待和 present 时延，则交给 Perfetto（系统 trace 采集与分析工具）、AGI（Android GPU Inspector）与设备侧图形轨迹去解释。
+Winscope 记录的是系统状态；至于 CPU 调度、Binder（Android 跨进程调用机制）、RenderThread（HWUI 渲染线程）、GPU 工作、fence 等待和 present 时延，则要交给 Perfetto（系统 trace 采集与分析工具）、AGI（Android GPU Inspector）与设备侧图形轨迹去解释。
 
 ## 窗口、Layer 与输入状态时间线
 
-### 1. 先明确 Winscope 记录了什么
+### 1. Winscope 记录了什么
 
 WindowManager 和 SurfaceFlinger 描述的是同一块屏幕的不同层次，Winscope 把这两层状态放到同一条时间轴上，供我们逐帧对照。先看 WindowManager 一侧：它维护 Display（逻辑显示设备）、DisplayArea（显示区域）、Task、Activity、WindowToken（窗口身份与归属的令牌）和 WindowState 等容器，窗口生命周期、焦点、Insets（状态栏、导航栏等占用或避让区域）、方向、转场与几何都由它们控制。
 
-应用、解码器或相机等 Producer（画面生产者）通过 Surface 提交 buffer；layer 的位置、裁剪、层级和显隐，则由 WindowManager 和 WM Shell（负责系统窗口行为和动画的进程组件） 用 `SurfaceControl.Transaction` 修改，同一笔有效 transaction 的状态修改按原子事务提交。这个原子性只覆盖状态应用本身：相关 buffer 的写入 fence 完成与否、多个 Display 是否在同一光学时刻更新，都要另行确认。SurfaceFlinger 再把这些状态整理成当前时刻的 layer snapshot（图层状态快照），交给 CompositionEngine 选择合成策略，最后经 HWC（Hardware Composer，硬件合成接口） 送到显示硬件。
+应用、解码器或相机等 Producer（画面生产者）通过 Surface 提交 buffer。layer 的位置、裁剪、层级和显隐，则由 WindowManager 和 WM Shell（负责系统窗口行为和动画的进程组件）用 `SurfaceControl.Transaction` 修改，同一笔有效 transaction 的状态修改按原子事务提交。这个原子性只覆盖状态应用本身：相关 buffer 的写入 fence 完成与否、多个 Display 是否在同一光学时刻更新，都要另行确认。
+
+SurfaceFlinger 再把这些状态整理成当前时刻的 layer snapshot（图层状态快照），交给 CompositionEngine 选择合成策略，最后经 HWC（Hardware Composer，硬件合成接口）送到显示硬件。
 
 <!-- gracker-diagram: ch15-15-02-geometry-buffer-channels -->
 ![几何事务与像素提交是两条输入](../../assets/diagrams/ch15/ch15-15-02-geometry-buffer-channels.png)
 
 图：WM/Shell提交几何状态，Producer提交buffer，两条输入在SF状态模型中汇合。 原子状态事务只管状态应用，写入fence完成与否、多Display是否同一光学时刻更新要另行核对。
 
-Winscope 中的主要证据如下。
+Winscope 里各个数据源分别记录什么、能确认什么，我们列在下表。
 
 | 数据源 | 记录内容 | 能确认什么 | 仍需其它证据的问题 |
 | --- | --- | --- | --- |
@@ -129,7 +131,9 @@ Winscope 中的主要证据如下。
 
 这些状态写进 Perfetto 时各有注册路径：WMS 一侧由 `WindowTracingPerfetto` 注册 `android.windowmanager`，按配置把 `WindowManagerService` 状态序列化到 Perfetto；SurfaceFlinger 一侧，`LayerDataSource` 注册 `android.surfaceflinger.layers`，`TransactionDataSource` 注册 `android.surfaceflinger.transactions`。
 
-`LayerTracing` 有两种模式，区别在于 snapshot 从哪来：active 模式在采集期间直接写 snapshot，记录运行时状态序列；generated 模式根据 transaction ring buffer 的记录重建 snapshot。ring buffer 是容量固定的循环缓冲区，写满后会覆盖最旧记录。所以排查本地一两帧错位时，我们优先采短时 active trace；要在bugreport中保留故障前历史时，可评估generated bugreport模式：平时只保留transaction ring buffer，生成snapshot时仍要消耗CPU和内存，采集期开销低，重建阶段的成本照样存在。
+`LayerTracing` 有两种模式，区别在于 snapshot 从哪来。active 模式在采集期间直接写 snapshot，记录运行时状态序列；generated 模式根据 transaction ring buffer 的记录重建 snapshot。ring buffer 是容量固定的循环缓冲区，写满后会覆盖最旧记录。
+
+所以排查本地一两帧错位时，我们优先采短时 active trace；要在 bugreport 中保留故障前历史，可以评估 generated bugreport 模式。后一种模式平时只保留 transaction ring buffer，采集期开销低，但生成 snapshot 时仍要消耗 CPU 和内存，重建阶段的成本照样存在。
 
 
 ### 2. 读 layer tree 前先判断出图拓扑
@@ -140,15 +144,15 @@ Winscope 中的主要证据如下。
 
 #### 标准 View / Compose 窗口
 
-普通 View 与纯 Compose 内容由宿主 ViewRoot/HWUI 生成 App Window buffer；HWUI 是 Android 的硬件加速 UI 渲染器，UI线程在traversal/draw中更新View的RenderNode display list，RenderThread再处理渲染和GPU提交；具体耗时仍按trace中的线程和阶段区分。因此 SurfaceFlinger 通常只看到宿主窗口一个 layer，某个按钮、Compose node 或 TextureView 子区域都不会各自成为可见的 SF layer。我们用 Winscope 验证的是窗口与宿主 layer 的 bounds（布局边界）、buffer 和遮挡关系；宿主内部每个 UI 节点长什么样，要靠后文的 Layout Inspector。
+普通 View 与纯 Compose 内容由宿主 ViewRoot/HWUI 生成 App Window buffer。HWUI 是 Android 的硬件加速 UI 渲染器：UI 线程在 traversal/draw 中更新 View 的 RenderNode display list，RenderThread 再处理渲染和 GPU 提交，具体耗时仍按 trace 中的线程和阶段区分。因此 SurfaceFlinger 通常只看到宿主窗口一个 layer，某个按钮、Compose node 或 TextureView 子区域都不会各自成为可见的 SF layer。我们用 Winscope 验证的是窗口与宿主 layer 的 bounds（布局边界）、buffer 和遮挡关系；宿主内部每个 UI 节点长什么样，要靠后文的 Layout Inspector。
 
 #### SurfaceView 与独立 Surface
 
-SurfaceView 的主体内容走独立的 buffer stream（连续提交的图像缓冲序列）。它牵出的常见对象关系包括 SurfaceView container（承载几何和层级的容器层）、BLAST buffer child（接收内容 buffer 的子层）和按条件显示的背景 color layer；BLAST 是 Buffer Layer Asynchronous Surface Transaction 的缩写，它让 buffer 更新与 `SurfaceControl.Transaction` 协同提交。几何、crop（裁剪区域）、显隐和相对 Z 主要落在 container（承载几何的容器层） 上，frame number 与内容 buffer 落在 BLAST child 上。
+SurfaceView 的主体内容走独立的 buffer stream（连续提交的图像缓冲序列）。它牵出的常见对象关系包括 SurfaceView container（承载几何和层级的容器层）、BLAST buffer child（接收内容 buffer 的子层）和按条件显示的背景 color layer。BLAST 是 Buffer Layer Asynchronous Surface Transaction 的缩写，它让 buffer 更新与 `SurfaceControl.Transaction` 协同提交。几何、crop（裁剪区域）、显隐和相对 Z 主要落在 container（承载几何的容器层）上，frame number 与内容 buffer 落在 BLAST child 上。
 
-container 的状态进入 SF snapshot，说明的只是几何或层级已经生效；BLAST child 的新 buffer 有没有被同一个 display frame 采用，要选中 child 才知道。只看 container 就宣布“有 buffer”，结论会下错。
+container 的状态进入 SF snapshot，说明的只是几何或层级已经生效。BLAST child 的新 buffer 有没有被同一个 display frame 采用，要选中 child 才知道。只看 container 就宣布“有 buffer”，结论会下错。
 
-宿主 App Window 与 SurfaceView 内容各有自己的 buffer 更新和归还节奏：acquire fence（buffer 可被消费者读取的同步信号） 表示消费者何时可以读取 buffer，release fence 表示生产者何时可以安全复用它。黑屏或一帧错位时，我们要沿下面几项分别检查，hole-punch（在宿主窗口中留出透明区域，让下方 SurfaceView 内容露出）就排在第一项。
+宿主 App Window 与 SurfaceView 内容各有自己的 buffer 更新和归还节奏：acquire fence（buffer 可被消费者读取的同步信号）表示消费者何时可以读取 buffer，release fence 表示生产者何时可以安全复用它。黑屏或一帧错位时，我们要沿下面几项分别检查，hole-punch（在宿主窗口中留出透明区域，让下方 SurfaceView 内容露出）就排在第一项。
 
 - 宿主是否正确生成 hole-punch 或覆盖 UI；
 - container 的 requested/calculated geometry 是否一致；
@@ -158,7 +162,7 @@ container 的状态进入 SF snapshot，说明的只是几何或层级已经生�
 
 #### TextureView
 
-TextureView 的外部 buffer 先交给应用进程内的 SurfaceTexture queue（纹理缓冲队列），由 HWUI 采样进宿主 App Window buffer，所以 SurfaceFlinger 通常看不到独立的 TextureView 可见 layer。TextureView 黑屏时，Winscope 最多能证明宿主窗口有没有提交和显示；外部 SurfaceTexture queue（缓冲队列）、宿主 RenderThread 采样和纹理内容，要换成应用、Perfetto或对应图形API采集工具侧的线索去查；AGI的GLES帧捕获需要明确的ANGLE转译路径，能覆盖哪些原生GLES调用以这条转译路径为准。
+TextureView 的外部 buffer 先交给应用进程内的 SurfaceTexture queue（纹理缓冲队列），由 HWUI 采样进宿主 App Window buffer，所以 SurfaceFlinger 通常看不到独立的 TextureView 可见 layer。TextureView 黑屏时，Winscope 最多能证明宿主窗口有没有提交和显示。外部 SurfaceTexture queue（缓冲队列）、宿主 RenderThread 采样和纹理内容，要换成应用、Perfetto 或对应图形 API 采集工具侧的线索去查。AGI 的 GLES 帧捕获需要明确的 ANGLE 转译路径，能覆盖哪些原生 GLES 调用，以这条转译路径为准。
 
 
 #### 多窗口、PiP、分屏与多 Display
@@ -170,7 +174,7 @@ TextureView 的外部 buffer 先交给应用进程内的 SurfaceTexture queue（
 
 ### 3. Winscope 面板与源码对象对照
 
-Winscope 报告里的对象，可以回到下面这些源码入口对照。
+Winscope 报告里的对象，我们可以回到下面这些源码入口对照。
 
 | 面板或字段 | Android 17 源码入口 | 阅读重点 |
 | --- | --- | --- |
@@ -192,9 +196,9 @@ Winscope 报告里的对象，可以回到下面这些源码入口对照。
 - [SurfaceFlinger FrontEnd](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/FrontEnd/)
 - [SurfaceFlinger tracing](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Tracing/)
 
-读 Winscope 报告卡在某个字段上时，这些源码能解释字段来源与状态流转。如果还不熟悉SF状态模型，可先读 [SurfaceFlinger FrontEnd 与 RequestedLayerState](../../part1-fundamentals/ch02-rendering/09-surfaceflinger-frontend-transaction.md)。
+读 Winscope 报告卡在某个字段上时，这些源码能解释字段来源与状态流转。如果还不熟悉 SF 状态模型，可先读 [SurfaceFlinger FrontEnd 与 RequestedLayerState](../../part1-fundamentals/ch02-rendering/09-surfaceflinger-frontend-transaction.md)。
 
-还有一条现实限制：HWC plane（显示控制器可直接扫描输出的硬件图层） 分配、DPU（Display Processing Unit，显示处理器）限制、GPU driver 和 protected display path（受保护内容的安全显示链路），通常位于 vendor（设备厂商或芯片厂商） 实现中，AOSP trace 只能提供公共框架侧线索。
+还有一条现实限制：HWC plane（显示控制器可直接扫描输出的硬件图层）分配、DPU（Display Processing Unit，显示处理器）限制、GPU driver 和 protected display path（受保护内容的安全显示链路），通常位于 vendor（设备厂商或芯片厂商）实现中，AOSP trace 只能提供公共框架侧线索。
 
 ### 4. 版本与采集入口
 
@@ -215,11 +219,11 @@ Android 15 起，各类 Winscope trace 接入 Perfetto：每种 trace 都是一�
 
 #### Android 14 及更早版本
 
-旧版本使用各自的命令和 `/data/misc/wmtrace` 文件，例如 `wm tracing start/stop`。这些 trace 可以继续用 Winscope 加载，但配置名、字段和采集方式要按目标系统版本解释。`RequestedLayerState` 是 SF FrontEnd 接收的 layer 请求状态，`LayerSnapshot`（快照） 是计算父子继承、裁剪和可见性后的快照；Android 17 的这套对象模型与旧实现的内部对象并不一一对应。
+旧版本使用各自的命令和 `/data/misc/wmtrace` 文件，例如 `wm tracing start/stop`。这些 trace 可以继续用 Winscope 加载，但配置名、字段和采集方式要按目标系统版本解释。`RequestedLayerState` 是 SF FrontEnd 接收的 layer 请求状态，`LayerSnapshot`（快照）是计算父子继承、裁剪和可见性后的快照。Android 17 的这套对象模型与旧实现的内部对象并不一一对应。
 
 #### 网页端与命令行
 
-Winscope Web UI 支持 Winscope Proxy 和 Web Device Proxy。前者运行本机Python代理并通过adb连接设备；后者也要求本机安装并运行Web Device Proxy daemon，浏览器在获得origin和device授权之后才能连接设备。当前官方指南（更新于2026-10-09）要求Winscope Proxy使用Python3.10+与adb，仍注明Web Device Proxy不支持macOS。命令行采集面向userdebug/eng构建，需确认adbd已实际取得root；普通量产user build上这套入口是否可用，要单独验证。
+Winscope Web UI 支持 Winscope Proxy 和 Web Device Proxy。前者运行本机 Python 代理并通过 adb 连接设备；后者也要求本机安装并运行 Web Device Proxy daemon，浏览器在获得 origin 和 device 授权之后才能连接设备。当前官方指南（更新于2026-10-09）要求 Winscope Proxy 使用 Python3.10+ 与 adb，仍注明 Web Device Proxy 不支持 macOS。命令行采集面向 userdebug/eng 构建，需要确认 adbd 已实际取得 root。普通量产 user build 上这套入口是否可用，要单独验证。
 
 ### 5. 一份短时、可复现的采集配置
 
@@ -279,14 +283,16 @@ EOF
 adb pull /data/misc/perfetto-traces/winscope_window_debug.perfetto-trace .
 ```
 
-配置启动后复现问题，15 秒结束时 trace 落到设备文件，最后一条命令把它拉回当前目录。`MODE_ACTIVE` 会写入采集期间的初始状态和后续变化，适合短时稳定复现；SF layer active 模式计算开销较高，我们不用它做长时间的性能测量。
+配置启动后复现问题，15 秒结束时 trace 落到设备文件，最后一条命令把它拉回当前目录。`MODE_ACTIVE` 会写入采集期间的初始状态和后续变化，适合短时稳定复现。SF layer active 模式计算开销较高，我们不用它做长时间的性能测量。
 
 
-问题只涉及当前静态状态时改用 dump（单个状态快照）；要在 bugreport 中保留故障前历史时，可评估 `MODE_GENERATED_BUGREPORT_ONLY` 和 transaction continuous ring buffer。continuous 模式持续维护循环缓冲区，到 flush（请求输出当前缓冲内容） 或 bugreport 时输出其中记录。 固定A17的Perfetto单快照实现还要留意实际触发时刻：SF layer的MODE_DUMP和WMS的LOG_FREQUENCY_SINGLE_DUMP都在停止回调阶段安排快照，实际时刻以这里的实现为准，proto注释容易让人读成启动瞬间；本文后面的dumpsys静态命令是另一条独立入口。
+问题只涉及当前静态状态时改用 dump（单个状态快照）；要在 bugreport 中保留故障前历史时，可评估 `MODE_GENERATED_BUGREPORT_ONLY` 和 transaction continuous ring buffer。continuous 模式持续维护循环缓冲区，到 flush（请求输出当前缓冲内容）或 bugreport 时输出其中记录。
+
+A17 的 Perfetto 单快照实现还要留意实际触发时刻：SF layer 的 MODE_DUMP 和 WMS 的 LOG_FREQUENCY_SINGLE_DUMP 都在停止回调阶段安排快照，实际时刻以这里的实现为准，proto 注释容易让人读成启动瞬间；本文后面的 dumpsys 静态命令是另一条独立入口。
 
 默认配置没有启用 `TRACE_FLAG_EXTRA`、`TRACE_FLAG_HWC`、WindowManager verbose、ProtoLog stacktrace（调用栈）和全量 input event。`TRACE_FLAG_EXTRA` 增加额外 layer 元数据，`TRACE_FLAG_HWC` 增加非结构化的 HWC 信息，这些选项会明显增加内存、运行开销或隐私风险，所以只有当前问题需要对应字段时，才在短时本地 trace 中启用。
 
-官方把 `LOG_FREQUENCY_FRAME` 描述为每帧状态，把 `LOG_FREQUENCY_TRANSACTION` 描述为每次WMS transaction commit状态。固定A17实现中，`WindowTracing.logState()` 在transaction频率下立即调用 `log(where)`；frame频率则合并多次请求，只安排一次Choreographer frame callback后采样，这个采样点和每个显示刷新的自动dump、SF的commit或present时刻都是两回事。未指定配置时，A17实现映射到DEBUG对应的TRIM级别和FRAME频率；显式保存配置便于复查。
+官方把 `LOG_FREQUENCY_FRAME` 描述为每帧状态，把 `LOG_FREQUENCY_TRANSACTION` 描述为每次 WMS transaction commit 的状态。A17 实现中，`WindowTracing.logState()` 在 transaction 频率下立即调用 `log(where)`；frame 频率则合并多次请求，只安排一次 Choreographer frame callback 后采样，这个采样点和每个显示刷新的自动 dump、SF 的 commit 或 present 时刻都是两回事。未指定配置时，A17 实现映射到 DEBUG 对应的 TRIM 级别和 FRAME 频率。显式保存配置便于复查。
 
 
 ### 6. 从录像到窗口、layer 与 transaction
@@ -299,7 +305,9 @@ adb pull /data/misc/perfetto-traces/winscope_window_debug.perfetto-trace .
 
 #### 6.2 在 WindowManager 找逻辑对象
 
-接下来在 WindowManager 一侧找逻辑对象：用 title、token、parent token、Task、Activity、WindowState、display、bounds、`is_visible` 与 focused window 锁定目标。token 是对象身份标识，parent token 用于确认父子归属；relayout 是应用与 WMS 重新协商窗口几何和 Surface 状态的过程。WM 中还不可见时，继续检查 Activity/Task 状态、transition、Insets、relayout 和焦点分配；WM 中可见，也只说明窗口管理状态满足条件，SF 那边有没有可显示 buffer 还要另看。
+接下来在 WindowManager 一侧找逻辑对象。我们用 title、token、parent token、Task、Activity、WindowState、display、bounds、`is_visible` 与 focused window 锁定目标；其中 token 是对象身份标识，parent token 用于确认父子归属。relayout 是应用与 WMS 重新协商窗口几何和 Surface 状态的过程。
+
+WM 中还不可见时，继续检查 Activity/Task 状态、transition、Insets、relayout 和焦点分配；WM 中可见，也只说明窗口管理状态满足条件，SF 那边有没有可显示 buffer 还要另看。
 
 #### 6.3 按出图类型找 SF 对象
 
@@ -310,18 +318,18 @@ layer 名称只是检索入口，确认对象要结合 owner PID/UID、layer id�
 
 #### 6.4 解释 SurfaceFlinger 可见性
 
-Winscope 的 rects view（矩形视图） 用 layer 的 bounds、z-order（前后层级）、opacity（是否不透明）、relative Z 和圆角画出屏幕占位。SF viewer的 `V` chip表示该layer被判定为可见；从chip到最终屏幕可见，中间还隔着Occluded/Covered与真实像素两道检查。Android 15 起旧的 HWC/GPU hierarchy chips 已弃用；当前这层由 HWC 还是 GPU 合成，以新字段为准，别再拿旧 chip 判断。
+Winscope 的 rects view（矩形视图）用 layer 的 bounds、z-order（前后层级）、opacity（是否不透明）、relative Z 和圆角画出屏幕占位。SF viewer 的 `V` chip 表示该 layer 被判定为可见；从 chip 到最终屏幕可见，中间还隔着 Occluded/Covered 与真实像素两道检查。Android 15 起旧的 HWC/GPU hierarchy chips 已弃用，当前这层由 HWC 还是 GPU 合成，以新字段为准，别再拿旧 chip 判断。
 
 可见性检查包含：
 
 - `HIDDEN`、父层隐藏、没有 buffer、visible region 为空等 invisibility reason（不可见原因）；
 - `Occluded`：上方 opaque layer 完全遮挡；
 - `Partially Occluded`：上方 opaque layer 遮挡一部分；
-- `Covered`：上方被标识为非opaque的layer覆盖，底层可能透出；若其实际像素全不透明，底层也可能完全看不见；
+- `Covered`：上方被标识为非 opaque 的 layer 覆盖，底层可能透出；若其实际像素全不透明，底层也可能完全看不见。
 - buffer 是否存在、frame number 是否更新、destination frame（buffer 映射到的目标矩形）是否正确；
 - input touchable region（可接收触摸的区域）和 focus 属性是否匹配。
 
-SF 中 layer `visible` 也不保证 buffer 像素正确：应用可能提交一张纯黑帧，decoder（解码器） 或 shader（GPU 着色程序） 也可能写出错误内容。Winscope 能证明该 buffer layer 参与了当前状态；像素内容对不对，还要 Producer 或 GPU 侧的线索。
+SF 中 layer `visible` 也不保证 buffer 像素正确：应用可能提交一张纯黑帧，decoder（解码器）或 shader（GPU 着色程序）也可能写出错误内容。Winscope 能证明该 buffer layer 参与了当前状态；像素内容对不对，还要 Producer 或 GPU 侧的线索。
 
 
 #### 6.5 对比 requested 与 calculated
@@ -335,7 +343,7 @@ SurfaceFlinger transaction trace 提供 transaction id、PID、UID、layer id �
 
 看到 bounds、alpha、crop 或 reparent（更换父 layer）异常后，搜索对应 transaction，确认它来自 App、`system_server`（承载 WMS 等系统服务的进程）、SystemUI/WM Shell 还是其它进程。
 
-这里有个容易踩的点：源码里有两份同名的 `PerfettoTransitionTracer`。system_server 中的 `com.android.server.wm.PerfettoTransitionTracer` 记录 transition id、create/send/finish/abort 时间、start/finish transaction id、目标 leash layer id、window id、起止 display/rotation/bounds；WM Shell 中的 `com.android.wm.shell.transition.tracing.PerfettoTransitionTracer` 记录 handler 分派、merge request（合并请求）、merged（从子节点合并） 和 aborted。两者都通过 `TransitionDataSource` 注册 `com.android.wm.shell.transition`。
+这里有个容易踩的点：源码里有两份同名的 `PerfettoTransitionTracer`。system_server 中的 `com.android.server.wm.PerfettoTransitionTracer` 记录 transition id、create/send/finish/abort 时间、start/finish transaction id、目标 leash layer id、window id、起止 display/rotation/bounds；WM Shell 中的 `com.android.wm.shell.transition.tracing.PerfettoTransitionTracer` 记录 handler 分派、merge request（合并请求）、merged（从子节点合并）和 aborted。两者都通过 `TransitionDataSource` 注册 `com.android.wm.shell.transition`。
 
 拿同一个 transition id，我们可以把 Shell transition 与 SF transaction、WM container、目标 layer 对齐。transition 已 finish 只说明系统状态机走完，目标 layer 显示是否正确还要再看。
 
@@ -361,7 +369,7 @@ Winscope 能指出“哪一个状态从哪一帧开始错误”。状态序列�
 3. 按出图类型找到宿主与独立内容 layer。
 4. 检查 buffer、frame number、visible region、occlusion、parent、crop、alpha 和 z-order。
 5. 有 layer 且有 buffer 时，区分“上层遮挡”“提交黑色像素”“protected/secure 内容受安全策略限制而截不到图”。
-6. 几何/显隐错误沿 transaction 追提交者；buffer 迟到转到 BLAST、BufferQueue（连接 Producer 与 Consumer 的缓冲队列） 和 Perfetto；像素内容错误转到 HWUI、MediaCodec、Camera、GL/Vulkan 或 AGI。
+6. 几何/显隐错误沿 transaction 追提交者。buffer 迟到转到 BLAST、BufferQueue（连接 Producer 与 Consumer 的缓冲队列）和 Perfetto。像素内容错误转到 HWUI、MediaCodec、Camera、GL/Vulkan 或 AGI。
 
 官方 Winscope flicker 样例就是这样：Activity layer 被设为 visible/opaque，但 visible region 为空，当前真正可见的是上方 opaque 的 `NotificationShade`。它演示的正是 WM visible 与 SF 最终可见结果要分开验证。
 
@@ -374,9 +382,9 @@ Winscope 能指出“哪一个状态从哪一帧开始错误”。状态序列�
 
 SurfaceView 一帧错位时，同时选中宿主 App Window、SurfaceView container 和 BLAST child，对比 container geometry transaction、宿主 draw transaction、BLAST child frame number、buffer transaction 与目标 display snapshot。
 
-container 已移动而 child 沿用旧 buffer，未必是异常：几何和内容本来就来自不同状态源。应检查是否通过同步组、同一有效 `SurfaceControl.Transaction`，或按frame number合并了几何与buffer更新；这些机制负责协调状态，入口用上之后，还要逐项验证实际匹配对象、提交/合并时机与fence条件，才算确认目标帧同步成功。
+container 已移动而 child 沿用旧 buffer，未必是异常：几何和内容本来就来自不同状态源。我们要检查的是，几何与 buffer 更新有没有通过同步组、同一有效 `SurfaceControl.Transaction`，或者按 frame number 合并到一起；这些机制负责协调状态，入口用上之后，还要逐项验证实际匹配对象、提交/合并时机与 fence 条件，才算确认目标帧同步成功。
 
-若 crop、relative Z 或内容/几何持续错位，继续查 `mergeWithNextTransaction()`、`applyTransactionOnDraw()`、`applyTransactionToFrame()` 等同步入口和 Producer 的提交节奏；`applyTransactionToFrame()` 只有调用前暂停SurfaceView渲染、之后再产出下一帧时，精确绑定的帧才有定义；持续出帧时对应哪一帧未定义，后续没有新帧时，这笔transaction可能一直得不到应用。
+若 crop、relative Z 或内容/几何持续错位，继续查 `mergeWithNextTransaction()`、`applyTransactionOnDraw()`、`applyTransactionToFrame()` 等同步入口和 Producer 的提交节奏；`applyTransactionToFrame()` 只有调用前暂停 SurfaceView 渲染、之后再产出下一帧时，精确绑定的帧才有定义。持续出帧时对应哪一帧未定义，后续没有新帧时，这笔 transaction 可能一直得不到应用。
 
 <!-- gracker-diagram: ch15-15-13-surfaceview-sync-conditions -->
 ![SurfaceView 几何与内容的同步条件](../../assets/diagrams/ch15/ch15-15-13-surfaceview-sync-conditions.png)
@@ -395,9 +403,9 @@ SF 中找不到独立 TextureView layer 属于正常拓扑。我们先确认宿�
 
 #### 点击无响应
 
-SF `TRACE_FLAG_INPUT` 提供 layer 输入窗口属性、touchable region 和 focus 线索，但完整的事件派发它不记录；需要事件链时增加 `android.input.inputevent`。固定A17的 `android.input.inputevent` 源限定userdebug/eng构建。`TRACE_MODE_TRACE_ALL` 会绕过调试构建的隐私过滤，只用于本地或测试；规则模式另用 `TRACE_MODE_USE_RULES`，且默认就是规则模式。配置了规则，普通量产user build也还是拿不到这个数据源。
+SF `TRACE_FLAG_INPUT` 提供 layer 输入窗口属性、touchable region 和 focus 线索，但完整的事件派发它不记录；需要事件链时增加 `android.input.inputevent`。A17 的 `android.input.inputevent` 源限定 userdebug/eng 构建。`TRACE_MODE_TRACE_ALL` 会绕过调试构建的隐私过滤，只用于本地或测试。规则模式另用 `TRACE_MODE_USE_RULES`，且默认就是规则模式。配置了规则，普通量产 user build 也还是拿不到这个数据源。
 
-先按事件类别分流。指针触摸从Display和坐标出发，检查touchable region、遮挡/触摸策略、手势当前target与InputDispatcher派发，再追应用回调；按键和非指针motion则重点检查focused window，IME还需自己的焦点/输入连接。触摸target未必是focused window，点击命中也未必经过focus。可见layer与实际输入目标也可能不同。
+先按事件类别分流。指针触摸从 Display 和坐标出发，检查 touchable region、遮挡/触摸策略、手势当前 target 与 InputDispatcher 派发，再追应用回调；按键和非指针 motion 则重点检查 focused window，IME 还需自己的焦点/输入连接。触摸 target 未必是 focused window，点击命中也未必经过 focus。可见 layer 与实际输入目标也可能不同。
 
 <!-- gracker-diagram: ch15-15-14-pointer-focus-input -->
 ![触摸命中与键盘焦点分开](../../assets/diagrams/ch15/ch15-15-14-pointer-focus-input.png)
@@ -406,7 +414,7 @@ SF `TRACE_FLAG_INPUT` 提供 layer 输入窗口属性、touchable region 和 foc
 
 ### 8. Search viewer 与 Perfetto SQL
 
-前面都是逐帧翻看；要按条件批量筛状态时，我们转到 Search viewer。Winscope在Search viewer首次初始化时创建helper views；这些视图在独立Trace Processor中未必预先存在。它借助Perfetto Trace Processor提供 `sf_layer_search`、`transactions_search`、`transitions_search`、`viewcapture_search`、`wm_search` 等 helper view（预先整理好的 SQL 视图）。`property` 保留 repeated field（proto 中可重复出现、类似数组的字段） 的下标，`flat_property` 忽略下标；`value` 与 `previous_value` 用字符串表示，布尔值写成 `0`/`1`。
+前面都是逐帧翻看；要按条件批量筛状态时，我们转到 Search viewer。Winscope 在 Search viewer 首次初始化时创建 helper views，这些视图在独立的 Trace Processor 中未必预先存在。它借助 Perfetto Trace Processor 提供 `sf_layer_search`、`transactions_search`、`transitions_search`、`viewcapture_search`、`wm_search` 等 helper view（预先整理好的 SQL 视图）。`property` 保留 repeated field（proto 中可重复出现、类似数组的字段）的下标，`flat_property` 忽略下标。`value` 与 `previous_value` 用字符串表示，布尔值写成 `0`/`1`。
 
 比如我们想定位候选时间点，下面的查询列出目标 App layer 被计算为可见的状态：
 
@@ -420,7 +428,7 @@ ORDER BY ts;
 
 结果中的 `ts` 是 trace 时间戳，可直接映射到 Winscope 时间轴。可见记录很多时，再加 `layer_id` 过滤当前实例，避免混入旧 layer 或同包其它窗口。
 
-下面的查询寻找窗口容器的可见采样状态。WM与SF按不同触发条件写快照，两个查询并没有自动做区间连接；要判断同一时间区间内的关系，还需按稳定对象身份、相邻快照有效区间及丢失情况对齐：
+下面的查询寻找窗口容器的可见采样状态。WM 与 SF 按不同触发条件写快照，两个查询并没有自动做区间连接；要判断同一时间区间内的关系，还需按稳定对象身份、相邻快照有效区间及丢失情况逐段对照：
 
 ```sql
 SELECT DISTINCT ts, title, token, parent_token
@@ -430,7 +438,7 @@ WHERE title LIKE '%DetailActivity%'
 ORDER BY ts;
 ```
 
-WM可见采样早于SF可见采样时，可继续查App buffer、starting window和transition；采样频率不同或缺失也可能造成先后差，认定真实延迟前，先把这两类原因分开。
+WM 可见采样早于 SF 可见采样时，可继续查 App buffer、starting window 和 transition；采样频率不同或缺失也可能造成先后差，认定真实延迟前，先把这两类原因分开。
 
 下面的查询用官方 helper view 字段，寻找把 layer x 改为 `-54.0` 的 transaction：
 
@@ -454,7 +462,9 @@ adb exec-out dumpsys window --proto > window_dump.winscope
 adb exec-out dumpsys SurfaceFlinger --proto > surfaceflinger_dump.winscope
 ```
 
-当前目录会得到两个候选 `.winscope` 文件；检查命令退出状态，并在Winscope中成功解析确认内容。重定向可能先创建空文件，服务端错误也可能被写入文件，有效的proto dump以Winscope成功解析为准。dump 记录的只是单个时刻，闪屏、转场顺序或一帧错位这类时序问题，要靠连续 trace 才能看到，而连续 trace 又受开销和 ring buffer 容量影响；bugreport 是 Android 的综合故障报告，适合保留故障前的 ring-buffer 历史，代价是包含的系统信息更多、隐私等级更高。三种产物按问题选用。
+当前目录会得到两个候选 `.winscope` 文件。检查命令退出状态，并在 Winscope 中成功解析确认内容：重定向可能先创建空文件，服务端错误也可能被写入文件，有效的 proto dump 以 Winscope 成功解析为准。
+
+dump 记录的只是单个时刻。闪屏、转场顺序或一帧错位这类时序问题，要靠连续 trace 才能看到，而连续 trace 又受开销和 ring buffer 容量影响；bugreport 是 Android 的综合故障报告，适合保留故障前的 ring-buffer 历史，代价是包含的系统信息更多、隐私等级更高。三种产物按问题选用。
 
 
 ### 10. 采集成本、隐私与保真度
@@ -479,7 +489,7 @@ adb exec-out dumpsys SurfaceFlinger --proto > surfaceflinger_dump.winscope
 | APA / AGI / RenderDoc | APA System提供系统轨道；APA canary Frame基于GFXR重放测量；AGI/RenderDoc检查兼容的逐帧资源与调用 | 固定工具版本、设备、API和重放条件；AGI的GLES帧路径需ANGLE转Vulkan，不能当作任意原生GL调用的通用证据 |
 | <code>dumpsys</code> | 当前时刻的文本/proto 状态 | 快速复核静态现场或脚本化取证 |
 
-简单说：“画面状态错误”优先用 Winscope 定位对象与状态；“状态正确但画面迟到”转到 Perfetto；“buffer 内像素或 GPU 命令错误”根据图形 API 和采集路径选 AGI 或对应 Producer 工具。复杂问题通常要在同一时间点组合多类证据。
+简单说：“画面状态错误”优先用 Winscope 定位对象与状态；“状态正确但画面迟到”转到 Perfetto；“buffer 内像素或 GPU 命令错误”根据图形 API 和采集路径选 AGI 或对应 Producer 工具。复杂问题则通常要把多类线索放到同一时间点上看。
 
 ### 12. 排查清单
 
@@ -505,11 +515,11 @@ Layout Inspector 是 Android Studio 中检查运行时 UI 的工具，看的是�
 
 帧耗时交给 Perfetto，窗口与 SurfaceFlinger layer 状态回到前文的 Winscope 时间线，GPU 命令和 buffer 像素问题根据图形 API 转到 AGI 或对应 Producer 工具。
 
-以下界面步骤按本轮取回的官方嵌入式Layout Inspector指南叙述，平台机制按Android17/API37源码核对。Quail3 | 2026.1.3修复单用于历史版本对照，以下UI操作以实际安装版本为准。3D、独立窗口入口与连接方式仍按实际IDE版本确认。
+以下界面步骤依据官方嵌入式 Layout Inspector 指南，平台机制按 Android17/API37 源码核对。Quail3 | 2026.1.3 修复单用于历史版本对照，以下 UI 操作以实际安装版本为准；3D、独立窗口入口与连接方式仍按实际 IDE 版本确认。
 
 ### 1. 当前 Layout Inspector 的入口与界面
 
-当前官方指南默认使用嵌入Running Devices的Layout Inspector：运行 debuggable 应用后，我们在 Running Devices 窗口点击 Toggle Layout Inspector，IDE 会自动连接当前设备前台的 debuggable 进程。`debuggable` 表示该构建允许调试器和检查工具附着，通常对应开发用的 debug 变体；物理设备则要先启用 device mirroring（把设备画面和输入映射到 IDE）。
+当前官方指南默认使用嵌入 Running Devices 的 Layout Inspector：运行 debuggable 应用后，我们在 Running Devices 窗口点击 Toggle Layout Inspector，IDE 会自动连接当前设备前台的 debuggable 进程。`debuggable` 表示该构建允许调试器和检查工具附着，通常对应开发用的 debug 变体；物理设备则要先启用 device mirroring（把设备画面和输入映射到 IDE）。
 
 当前界面有三个主要区域：
 
@@ -537,16 +547,16 @@ Layout Inspector 能直接确认什么、什么要转其它工具，见下表。
 
 嵌入模式下，要让 UI 变化实时反映到 Inspector，需要启用 Live Edit；独立 Layout Inspector 仍可在设置中开启，用工具栏的 Live Updates 开关。官方建议优先用默认嵌入模式，性能更好。
 
-Snapshot 会保存详细渲染结果、View/Compose/hybrid（混合） 组件树和节点属性，可用于离线复盘与团队协作，导出和导入都走 Snapshot Export/Import 入口。排查偶发错位时，我们要在错误状态还在时就抓 snapshot；等界面恢复了，snapshot 就还原不出此前的树了。
+Snapshot 会保存详细渲染结果、View/Compose/hybrid（混合）组件树和节点属性，可用于离线复盘与团队协作，导出和导入都走 Snapshot Export/Import 入口。排查偶发错位时，我们要在错误状态还在时就抓 snapshot；等界面恢复了，snapshot 就还原不出此前的树了。
 
-参考图 overlay 适合核对设计稿：Inspector 把 bitmap（位图） 缩放到布局显示区域，Overlay Alpha 控制叠加图透明度，可以暴露间距、尺寸和文字基线的差异。像素级截图对比还是要单独做——缩放、设备镜像、字体栅格化（字形转成像素）、动态颜色与系统栏都会影响视觉结果。
+参考图 overlay 适合核对设计稿：Inspector 把 bitmap（位图）缩放到布局显示区域，Overlay Alpha 控制叠加图透明度，可以暴露间距、尺寸和文字基线的差异。像素级截图对比还是要单独做——缩放、设备镜像、字体栅格化（字形转成像素）、动态颜色与系统栏都会影响视觉结果。
 
 Android Studio Panda 2 已将 Layout Inspector 3D Mode 标为 deprecated（已弃用）。当前文档以标准 2D Layout Display 与 Component Tree 为主，团队文档里不必再把 3D 当成必需步骤。
 
 
-### 3. View 属性检查会重启前台 Activity
+### 3. View 属性检查与 Activity 重启
 
-Views 属性检查依赖全局设置 `debug_view_attributes`：Layout Inspector 启动时会自动开启它，系统随之重启当前前台 Activity；只要这个 flag 没被手动关闭，后续连接就不会再因启用该设置重启。这次重启会改变冷启动路径、页面状态和只消费一次的事件，抓现场前要把它写进复现步骤。
+Views 属性检查依赖全局设置 `debug_view_attributes`：Layout Inspector 启动时会自动开启它，系统随之重启当前前台 Activity。只要这个 flag 没被手动关闭，后续连接就不会再因启用该设置重启。这次重启会改变冷启动路径、页面状态和只消费一次的事件，抓现场前要把它写进复现步骤。
 
 下面的命令用于手工核对或恢复该全局开关。
 
@@ -572,16 +582,16 @@ printf '%s\n' '完成属性检查后按Enter，脚本将恢复原值'
 read -r inspector_done
 ```
 
-`put 1`会为设备上所有进程启用额外属性信息；脚本恢复原值，原先未设置时才delete。它是手工检查示例，日常可由IDE管理。切换设置可能触发Activity重启，恢复命令也可能失败；性能测量前断开Inspector，复核实际flag与页面状态。
+`put 1` 会为设备上所有进程启用额外属性信息，脚本恢复原值，原先未设置时才 delete。它是手工检查示例，日常可由 IDE 管理。切换设置可能触发 Activity 重启，恢复命令也可能失败。性能测量前断开 Inspector，复核实际 flag 与页面状态。
 
 `View.mAttributes` 以“属性名、属性值”相邻成对的数组保存这类调试信息，`debug_view_attributes` 对应的开发者选项负责启用 View 属性检查。属性缺失时，依次检查构建是否 debuggable、Activity 是否已按新设置重启、目标是否为前台进程，以及厂商系统是否限制调试通道。
 
 
 ### 4. 读懂坐标、变换与层级
 
-View 的 `left/top/right/bottom` 是相对父 View 的布局边界，`translationX/Y` 只改绘制位置、不重定义这组 layout bounds，View 的 `x/y` 则包含 translation。把 Inspector 数值与整屏截图比较时，还要算上父层滚动、matrix（缩放/旋转等坐标变换矩阵）、窗口在屏幕上的偏移、Insets、letterbox（为适配宽高比留下的边带）和 Display 变换。
+View 的 `left/top/right/bottom` 是相对父 View 的布局位置和尺寸，`translationX/Y` 只改绘制位置、不重定义这组 layout bounds，View 的 `x/y` 则包含 translation。把 Inspector 数值与整屏截图比较时，还要算上父层滚动、matrix（缩放/旋转等坐标变换矩阵）、窗口在屏幕上的偏移、Insets、letterbox（为适配宽高比留下的边带）和 Display 变换。
 
-排查位置问题按以下顺序记录：
+排查位置问题时，我们按以下顺序记录：
 
 1. 目标节点和直接 parent 的 layout bounds；
 2. margin、padding、constraint 或 LayoutParams；
@@ -589,14 +599,14 @@ View 的 `left/top/right/bottom` 是相对父 View 的布局边界，`translatio
 4. parent 的 scroll、clipChildren、clipToPadding 和 matrix；
 5. App Window 相对 Display 的位置、Insets 与多窗口 bounds。
 
-`visibility=VISIBLE` 加 `alpha>0（并非全透明）` 也不足以证明最终可见：节点可能被父层裁剪、被 sibling（同一父节点下的兄弟节点）覆盖、位于窗口外，或者宿主窗口在 SurfaceFlinger 中被系统 layer 遮住。应用内父子层级用 Inspector，跨窗口与 SF layer 遮挡用 Winscope。
+`visibility=VISIBLE` 加 `alpha>0（并非全透明）` 之后，节点仍可能被父层裁剪、被 sibling（同一父节点下的兄弟节点）覆盖、位于窗口外，或者宿主窗口在 SurfaceFlinger 中被系统 layer 遮住；这两个条件还不足以证明最终可见。应用内父子层级用 Inspector，跨窗口与 SF layer 遮挡用 Winscope。
 
 点击区域要再加一组检查：`enabled`、`clickable`、`focusable`、`TouchDelegate`、父 View 的 `onInterceptTouchEvent()（是否拦截子节点触摸）`、Compose pointer input（指针输入处理）、semantics merge（把子节点语义合并到父节点）和窗口级 input target（系统选中的输入目标）。视觉上位于最上方的节点不一定收到事件；`clickable=true` 也不证明事件已经抵达。
 
 
 ### 5. Compose 层级、重组计数与 semantics
 
-Layout Inspector 可显示 composable 层级、参数、recomposition count（composition/recomposition 计数）、skipped count（Compose 运行时判定本轮无需执行的次数） 和 semantics。查看计数要求设备 API 29+ 且 Compose 1.2.0+。若 Component Tree 没有 Compose 节点，先确认 APK 没有移除 `META-INF/androidx.compose.*.version` 文件——这些版本元数据供 Inspector 识别 Compose 运行时。
+Layout Inspector 可显示 composable 层级、参数、recomposition count（composition/recomposition 计数）、skipped count（Compose 运行时判定本轮无需执行的次数）和 semantics。查看计数要求设备 API 29+ 且 Compose 1.2.0+。若 Component Tree 没有 Compose 节点，先确认 APK 没有移除 `META-INF/androidx.compose.*.version` 文件——这些版本元数据供 Inspector 识别 Compose 运行时。
 
 重组计数要围绕一个受控交互读取：
 
@@ -606,10 +616,10 @@ Layout Inspector 可显示 composable 层级、参数、recomposition count（co
 4. 双击节点跳到源码，核对参数与状态读取；
 5. 用 Compose tracing 或 Perfetto 验证这部分工作是否占用目标帧。
 
-读这两个计数要小心：高 recomposition count 只说明函数频繁重新执行，单次执行可能很轻；skipped count 只说明本轮被跳过。状态读取范围过大、参数不稳定、在 composition（Compose 生成并维护 UI 节点的过程）中反复创建不稳定对象、列表 key 不稳定，都可能扩大重组范围；要下性能结论，仍以源码与 trace 为准。
+读这两个计数要小心。高 recomposition count 只说明函数频繁重新执行，单次执行可能很轻；skipped count 只说明本轮被跳过。状态读取范围过大、参数不稳定、在 composition（Compose 生成并维护 UI 节点的过程）中反复创建不稳定对象、列表 key 不稳定，都可能扩大重组范围。要下性能结论，仍以源码与 trace 为准。
 
 
-选中 composable 后，Attributes 可以显示参数，inline function（编译器把函数体展开到调用点的内联函数） 的参数可能展示不出来。Semantics 信息要区分 declared（节点直接声明） 与 merged：前者由节点直接声明，后者从子节点合并。视觉树、Compose composition tree、semantics tree 和测试节点树用途不同，节点合并或清除 semantics 后，自动化工具看到的层级可能与 Component Tree 不同。
+选中 composable 后，Attributes 可以显示参数，inline function（编译器把函数体展开到调用点的内联函数）的参数可能展示不出来。Semantics 信息要区分 declared（节点直接声明）与 merged：merged 的信息从子节点合并而来。视觉树、Compose composition tree、semantics tree 和测试节点树用途不同，节点合并或清除 semantics 后，自动化工具看到的层级可能与 Component Tree 不同。
 
 
 ### 6. Layout Inspector、`ViewDebug` 与 typed inspector 的职责
@@ -624,7 +634,7 @@ Layout Inspector 可显示 composable 层级、参数、recomposition count（co
 
 API 29 起的 typed inspector（强类型检查接口）使用 `InspectionCompanion`、`PropertyMapper` 和 `PropertyReader`：companion 先把属性名和类型映射为整数 ID，再按 boolean、int、color、resource ID、object 等具体类型读取值。`StaticInspectionCompanionProvider` 按“被检查类名 + `$InspectionCompanion`”查找内部类或生成类。
 
-整数 ID 与类型专用的读写方法能减少重复字符串比较和 primitive boxing（把 `int`、`boolean` 等基本类型包装成对象），也让枚举、flags（按位组合的开关值）与资源 ID 更清晰。这些 framework 接口和隐藏 inspection 注解主要供平台与工具链使用，应用别把隐藏注解当成公开 API；自定义组件优先提供稳定 getter，并为无障碍和测试补全 semantics。
+整数 ID 与类型专用的读写方法能减少重复字符串比较和 primitive boxing（把 `int`、`boolean` 等基本类型包装成对象），也让枚举、flags（按位组合的开关值）与资源 ID 更清晰。这些 framework 接口和隐藏 inspection 注解主要供平台与工具链使用，应用别把隐藏注解当成公开 API。自定义组件优先提供稳定 getter，并为无障碍和测试补全 semantics。
 
 #### `ViewDebug.ExportedProperty`
 
@@ -651,7 +661,7 @@ View.invalidate()
 
 `invalidateInternal()` 设置 `PFLAG_DIRTY`，并在需要时设置 `PFLAG_INVALIDATED`——这两个是 `View` 内部的 dirty/invalidated 标志位；随后它把 damage（需要重绘的区域）传给 parent。
 
-`ViewRootImpl.scheduleTraversals()` 放置同步屏障，使屏障之后的普通同步消息等待traversal，显式异步消息可以继续调度。`doTraversal()` 会先移除屏障，再执行 `performTraversals()`；排队与屏障只约束相应消息顺序。它通过 `Choreographer.postVsyncCallback(CALLBACK_TRAVERSAL, ...)` 安排下一次 traversal。`Choreographer` 负责把 UI 工作对齐到显示垂直同步，traversal 则包含 measure、layout、draw 等树遍历工作。这些状态只说明工作已进入后续帧调度，尚未证明目标帧按时绘制或显示。
+`ViewRootImpl.scheduleTraversals()` 放置同步屏障，使屏障之后的普通同步消息等待 traversal，显式异步消息可以继续调度。`doTraversal()` 会先移除屏障，再执行 `performTraversals()`。排队与屏障只约束相应消息顺序。它通过 `Choreographer.postVsyncCallback(CALLBACK_TRAVERSAL, ...)` 安排下一次 traversal。`Choreographer` 负责把 UI 工作对齐到显示垂直同步，traversal 则包含 measure、layout、draw 等树遍历工作。这些状态只说明工作已进入后续帧调度，尚未证明目标帧按时绘制或显示。
 
 硬件加速路径下，`ThreadedRenderer.updateViewTreeDisplayList()` 根据 `PFLAG_INVALIDATED` 设置 `mRecreateDisplayList`，清除 flag 后调用 `updateDisplayListIfDirty()`。display list 就是交给 RenderNode/HWUI 的绘制命令记录。节点属性正确但屏幕内容没更新时，我们按四个阶段检查：
 
@@ -660,7 +670,7 @@ View.invalidate()
 - traversal/display-list 录制是否发生；
 - RenderThread、App Window buffer、SurfaceFlinger 与 present 是否继续推进。
 
-前三项属于应用 UI 和渲染提交，第四项已经离开 Layout Inspector 能看到的范围；这条调用链本身也证明不了“像素已经出现在屏幕上”。
+前三项属于应用 UI 和渲染提交，第四项已经离开 Layout Inspector 能看到的范围。这条调用链本身也证明不了“像素已经出现在屏幕上”。
 
 <!-- gracker-diagram: ch15-15-24-invalidate-to-present -->
 ![更新请求、UI 录制与渲染提交](../../assets/diagrams/ch15/ch15-15-24-invalidate-to-present.png)
@@ -672,7 +682,7 @@ View.invalidate()
 Layout Inspector 展示 View/Compose 层级，SurfaceFlinger 展示参与系统合成的 layer；两棵树描述的层次不同，节点之间没有一一对应关系。
 
 - 普通 View 与纯 Compose 通常绘制进宿主 App Window buffer。Inspector 能选到内部节点，Winscope 主要看到宿主窗口 layer。
-- SurfaceView 在 View 树中有宿主节点，同时维护 container、BLAST buffer child（接收独立内容 buffer 的子层） 和按条件显示的 background layer，三者含义见前文。外部 Producer 的内容 buffer 不在宿主 View display list 中，Inspector 看不到 BLAST child 有没有收到新 buffer。
+- SurfaceView 在 View 树中有宿主节点，同时维护 container、BLAST buffer child（接收独立内容 buffer 的子层）和按条件显示的 background layer，三者含义见前文。外部 Producer 的内容 buffer 不在宿主 View display list 中，Inspector 看不到 BLAST child 有没有收到新 buffer。
 - TextureView 也有 View 节点，但外部 buffer 先由 SurfaceTexture/HWUI 采样进宿主 App Window。SurfaceFlinger 通常没有独立可见的 TextureView layer；外部 queue、acquire fence 和纹理像素是否正确，Inspector 同样看不到。
 
 黑屏排查应先判断像素进入了哪个 Surface：SurfaceView 转到 Winscope 检查 container/BLAST child、buffer、crop 与 Z 层级；TextureView 检查 SurfaceTexture、宿主 RenderThread 与 App Window buffer；标准 View/Compose 则检查宿主 display list 和窗口 buffer。
@@ -716,7 +726,7 @@ Inspector 用来确认结构与属性；性能基准我们放在断开连接后�
 | 应用树正确，仍有遮挡或焦点错 | WM/SF/input trace | Winscope 检查系统窗口、layer、touchable region |
 | SurfaceView 节点存在但画面黑 | 独立 BLAST child、buffer、protected path | Winscope、Producer trace、Media/Camera/GPU 工具 |
 
-FrameTimeline 把 App 帧和 SurfaceFlinger 帧的 expected/actual 时间关联起来，可判断它们是否错过目标 present（交付显示的时限）；这条帧时间线要回到 Perfetto 里看。measure/layout slice（trace 中的一段持续时间） 较长时，还要结合调用次数和节点规模，单凭“树很深”就宣布根因为时过早。
+FrameTimeline 把 App 帧和 SurfaceFlinger 帧的 expected/actual 时间关联起来，可判断它们是否错过目标 present（交付显示的时限）；这条帧时间线要回到 Perfetto 里看。measure/layout slice（trace 中的一段持续时间）较长时，还要结合调用次数和节点规模，单凭“树很深”就宣布根因为时过早。
 
 ### 12. 连接失败与一轮可复查流程
 
@@ -725,7 +735,7 @@ FrameTimeline 把 App 帧和 SurfaceFlinger 帧的 expected/actual 时间关联�
 1. 确认运行的是前台 debuggable 进程，Running Devices 选择了正确设备；
 2. 物理设备启用 mirroring，adb 已授权且 `pidof` 能返回目标进程的 PID；
 3. 允许 `debug_view_attributes` 触发一次 Activity 重启，再复现问题；
-4. Compose 节点缺失时检查版本 metadata（描述 Compose 版本的 APK 元数据） 是否被 packaging 规则删除；
+4. Compose 节点缺失时检查版本 metadata（描述 Compose 版本的 APK 元数据）是否被 packaging 规则删除；
 5. 属性缺失时检查全局 flag、构建类型、Activity 是否按新设置重启；
 6. 条件允许时，在 Pixel/AOSP 设备复现同一问题，帮助区分应用问题与厂商调试限制；
 7. 错误状态出现时导出 snapshot，并记录截图、操作脚本和代码提交；
