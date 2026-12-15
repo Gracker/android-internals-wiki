@@ -21110,6 +21110,38 @@
       "summary": "last source verification 2026-08-13 older than 90 days",
       "type": "stale-source-verification",
       "updated_at": "2026-12-16T02:00:57.533802+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "created_at": "2026-12-16T06:08:53.392124+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-060057-cn-rewrite-384074e843a838f5",
+      "details": "第六轮 cn-rewrite（20261216-060057-cn-rewrite-384074e843a838f5）复核确认的结构下限，与第五轮（20261213-010007）结论一致。最差 H2「TextureView 的 SurfaceTexture 与宿主合成」score 2.14 = 2 × neg 0.49 + jargon 0.16 + regloss 1，三部分都在冻结面：\n1) regloss 1：buffer stuffing 两处措辞不同的受保护括注——L1105「buffer stuffing（提交过多帧造成排队）」（FrameTimeline 与 HWC 小节）/ L1129「buffer stuffing（应用持续提交过多帧造成排队）」（宿主窗口背压小节）。compare 的删除括注检查要求旧 (term, gloss) 对在术语仍出现时逐字保留，所以两条解释在本车道一条都删不了、也合并不了。\n2) 计数否定 3 处 + 审计词 1 处全在 L941「⚠️ 源码分支边界」提示块内：不等于 / 不能仅凭 / 也不能 / 边界。提示块按本车道规则冻结，未动。\n本轮已把唯一可达的审计词（L471「earliest-present 边界」→「earliest-present 时刻」）清掉，SurfaceView H2 降到 0.0；正文再无 >80 汉字或 ≥2 分号的句子、无表格缺 lead-in、无多余空格，lint NEG 3 处全在冻结面，我们 48→70。rank --top 80：本章仍以 2.1 排在真实章节首位（第 20 行阈值以下），因此每次 3 天 cooldown 后都会再被选中。\n建议人工在非车道提交里处理：把 L1129 的解释统一成 L1105 的措辞（或后文改为裸术语），再把 ⚠️ 提示块的「不等于…也不能…」改成正面表述并把「源码分支边界」改为「源码分支差异」。之后最差 H2 可降到 0 并退出 rank 列表；在此之前下次入选建议直接关闭为 needs-human-review 并引用本 finding，不要再花一轮改写。",
+      "id": "finding-981e225c9e01",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "13.3 受保护括注与冻结 ⚠️ 提示块构成 rank 结构下限（最差 H2「TextureView 的 SurfaceTexture 与宿主合成」2.14 = buffer stuffing 两处不同解释的 regloss 1 + ⚠️ 源码分支边界提示块内 3 处计数否定与 1 处「边界」），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需人工合并括注对 / 改写提示块",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T06:08:53.392124+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/06-text-rendering-performance.md",
+      "created_at": "2026-12-16T06:39:56.963933+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-063057-cn-rewrite-fd3b018ba84f7ec3",
+      "details": "第五轮 cn-rewrite（20261216-063057-cn-rewrite-fd3b018ba84f7ec3）确认的结构下限。最差 H2「Minikin：字体选择、整形和断行」score 1.95（改前 2.01）= jargon 1.95，全部来自两处受保护括注内的「边界」：L177「ICU break iterator（Unicode 文本边界迭代器）」、L196「hyphen edit（连字符边界状态）」，均为技术本义（Unicode 文本切分规则里的 text boundary；Minikin LayoutCache 键里的 hyphen edit 字段）。本轮在该 H2 补了讲述者导语，只能把每千字密度从 2.01 压到 1.95，无法清零。compare 的删除括注检查要求旧 (term, gloss) 对在术语仍出现时逐字保留，所以括注内文在本车道改不了。全文 regloss 3 同样受保护：FrameTimeline L322（应用帧与显示帧的时间线）/ L325（关联应用帧与显示帧的时间线）；fallback L167（缺字时换用其他字体）/ L173（当前字体缺字时换用其他字体）；transformation L140 / L297 两条完全相同（compare 允许删后一处，但 20261031 与 20261213 两轮 GPT 审查都把删除判为第 5 类，按契约恢复）。全文 neg 0、banned 0、long_paras 0，本轮唯一改善杠杆是「我们」+1（26→35）。rank --top 30 --exclude-days 3：改前第 17 行（2.0），改后第 19 行（1.9），第 20 行阈值 1.9；前 15 行多为 iCloud 重复文件（* 2.md / * 3.md）。因此本章每次 3 天 cooldown 后都会再被选中。建议人工或 rework 车道在非车道提交里处理：L177 括注改为「Unicode 文本切分迭代器」；L196 括注改为「连字符编辑状态」；FrameTimeline 保留 L322 的解释、L325 改为裸术语；fallback 保留 L167 的解释并把 L173 的「当前字体」限定并入、L173 改为裸术语；transformation 删 L297 的重复括注。之后最差 H2 可降到 0 并退出 rank 列表。",
+      "id": "finding-ee65ede512bc",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "2.6 受保护括注构成 rank 结构下限（最差 H2「Minikin：字体选择、整形和断行」1.95 = ICU break iterator / hyphen edit 两条括注内的「边界」；全文另有 FrameTimeline、fallback 两组不同解释的重复括注），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里改括注措辞 / 合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T06:39:56.963933+08:00"
     }
   ],
   "schema_version": 1

@@ -7419,6 +7419,52 @@
         "created_run_id": "20261215-071508-4d456a44",
         "created_at": "2026-12-15T07:16:42.415539+08:00"
       }
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-16-76799721-Android 冷启动优化实战：从 3 .md",
+      "title": "[技术文章] Android 冷启动优化实战：从 3 秒到 800毫秒 的排查路径冷启动从 3 秒压到 800ms 的完整排查路径：测",
+      "summary": "> 发布时间: 2026-08-31T02:22:36.000Z > 原文链接: https://juejin.cn/post/7679972109053296650 hunterandroid 2026-08-31 873 阅读3分钟 线上反馈\"App 打开慢\"是最常见也最难量化的性能问题。这篇复盘一次真实优化过程：把冷启动从 3.1 秒压到 800ms 左右，方法比结...",
+      "chapter": "ch08",
+      "processed_at": "2026-12-16T06:20:57.657924+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
+      "route_confidence": 14,
+      "route_terms": [
+        "app",
+        "juejin-android",
+        "ch08-responsiveness"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-16-76979102-把 Android App 打包成系统应.md",
+      "title": "[技术文章] 把 Android App 打包成系统应用（System App）一句话结论 只有被平台私钥签名的 APK，放到 /sy",
+      "summary": "> 发布时间: 2026-10-19T06:38:46.000Z > 原文链接: https://juejin.cn/post/7697910269141893147 hai\\_android 2026-10-19 1,198 阅读2分钟 Kotlin Flow 全栈进阶专栏：从入门源码到生产级Android响应式架构 只有被平台私钥签名的 APK，放到 /system/...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-16T06:20:57.657924+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch14-perfetto/12-perfetto-sdk-in-app-tracing.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "app",
+        "system",
+        "kotlin",
+        "flow",
+        "aosp"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-16-77138791-IdleHandler 一次都不跑，问题.md",
+      "title": "[技术文章] IdleHandler 一次都不跑，问题不在主线程忙热榜那篇把 IdleHandler 的条件说成「主线程空闲」。源码里",
+      "summary": "> 发布时间: 2026-12-01T01:09:03.000Z > 原文链接: https://juejin.cn/post/7713879164973056050 2026-12-01 352 阅读2分钟 昨天 Android 榜第一篇是「为什么成熟 Android 项目几乎看不到 IdleHandler？」。作者给的结论是「业务时机不该交给消息队列」，我同意。但支撑...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-16T06:20:57.657924+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
