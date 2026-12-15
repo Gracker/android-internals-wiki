@@ -194,7 +194,7 @@ consolidated_from:
 
 # Vulkan 原生管线与 HWUI 多队列
 
-Vulkan 把资源、命令和同步的管理责任交给应用，但 Android 的显示后半段仍然存在。App 要通过 `VK_KHR_android_surface` 把代表显示目标的 `VkSurfaceKHR` 连接到 `ANativeWindow`；swapchain image（循环用于渲染和显示的图像） 仍映射到 Android GraphicBuffer/BufferQueue，提交之后还要经过 SurfaceFlinger、HWC 和 Display present。
+Vulkan 把资源、命令和同步的管理责任交给应用，但 Android 的显示后半段仍然存在。App 要通过 `VK_KHR_android_surface` 把代表显示目标的 `VkSurfaceKHR` 连接到 `ANativeWindow`；swapchain image（循环用于渲染和显示的图像）仍映射到 Android GraphicBuffer/BufferQueue，提交之后还要经过 SurfaceFlinger、HWC 和 Display present。
 
 > 源码基线：AOSP `android-17.0.0_r1` 的 Android WSI（窗口系统集成层）与 SurfaceFlinger/RenderEngine；内核 `android17-6.18-2026-06_r6` 的 dma-buf/dma-fence。Vulkan 驱动和 GPU job scheduler 由设备厂商实现，AOSP 只能说明接口与所有权；GPU 工作何时完成，要在目标设备上确认。
 
@@ -223,8 +223,9 @@ Vulkan 应用自行管理实例、设备、交换链、命令缓冲区和同步�
 
 这些能力要兑换成性能收益，前提是引擎把它们用好。引擎如果频繁创建 pipeline、把提交切得过碎、设置过度保守的 barrier，或者积压太多 in-flight frame（已提交但尚未完成显示的帧），Vulkan 同样会产生较高 CPU 开销、GPU bubble（依赖导致的硬件空闲间隙）和输入延迟。我们比较 GLES 与 Vulkan 时，要保持内容、分辨率、pacing 和设备温度一致。
 
-
 #### 应用侧的责任
+
+我们把 Vulkan 交给应用的管理责任按领域整理在下表：
 
 | 领域 | 应用需要管理的内容 |
 |---|---|
@@ -238,12 +239,11 @@ Vulkan 应用自行管理实例、设备、交换链、命令缓冲区和同步�
 
 Validation Layer 能发现许多 API、同步和对象生命周期误用；性能是否达标、跨帧业务所有权是否正确，还要靠 Release 构建上的 trace、GPU counter、内存预算和长时间温度测试来验证。
 
-
 #### Vulkan 与承载结构是两个维度
 
-Vulkan 描述 Producer（buffer 生产方） 如何生成内容。它可以绘制到 SurfaceView/GameActivity/NativeActivity 提供的独立 Surface，也可以写入 TextureView 的输入 Surface 或离屏 `AHardwareBuffer`（可跨系统组件共享的图形缓冲区）。SurfaceFlinger 能否看到独立 layer，取决于目标 `ANativeWindow` 连接到哪个 Consumer（buffer 消费方）；API 名本身给不出这个答案。
+Vulkan 描述 Producer（buffer 生产方）如何生成内容。它可以绘制到 SurfaceView/GameActivity/NativeActivity 提供的独立 Surface，也可以写入 TextureView 的输入 Surface 或离屏 `AHardwareBuffer`（可跨系统组件共享的图形缓冲区）。我们判断时，SurfaceFlinger 能否看到独立 layer，取决于目标 `ANativeWindow` 连接到哪个 Consumer（buffer 消费方）；API 名本身给不出这个答案。
 
-常见游戏页面会同时包含 Vulkan 主体 Surface、宿主 HWUI、系统栏和弹窗。如果引擎 HUD（抬头显示界面） 已经画入同一个 swapchain image，SurfaceFlinger 看到的仍只有一个主体 buffer layer；画面里出现按钮，同样推不出额外的 SF layer。
+常见游戏页面会同时包含 Vulkan 主体 Surface、宿主 HWUI、系统栏和弹窗。如果引擎 HUD（抬头显示界面）已经画入同一个 swapchain image，SurfaceFlinger 看到的仍只有一个主体 buffer layer；画面里出现按钮，同样推不出额外的 SF layer。
 
 <!-- gracker-diagram: ch13-05-04-target-topology -->
 ![Vulkan API 与可见 Layer 是两个维度](../../assets/diagrams/ch13/ch13-05-04-target-topology.png)
@@ -252,17 +252,16 @@ Vulkan 描述 Producer（buffer 生产方） 如何生成内容。它可以绘�
 
 ### Android Vulkan Profile (AVP)
 
-Vulkan Profile 是一组可以由工具检查的 extension、feature、property、format 和 limit，工程可以用它表达所需的能力集合。至于具体设备的 GPU 能力，仍要在运行时查询里确认：安装同一 Android 版本的设备，GPU 能力也未必相同。
+Vulkan Profile 是一组可以由工具检查的 extension、feature、property、format 和 limit，工程可以用它表达所需的能力集合。至于具体设备的 GPU 能力，我们仍要在运行时查询里确认：安装同一 Android 版本的设备，GPU 能力也未必相同。
 
 #### 兼容性 profile 与要求 profile
 
-这里要区分两类 profile：面向存量设备的兼容性 profile，和面向新芯片的要求 profile。
+这里我们要区分两类 profile：面向存量设备的兼容性 profile，和面向新芯片的要求 profile。
 
 - `VP_ANDROID_vulkan_profile_2025`：Android Vulkan Profile 2025，面向广泛的现役设备能力，延续原 Android Baseline Profile 的兼容性用途。
 - `VP_ANDROID_17_requirements`：由 `android-17.0.0_r1` 中 `vulkan/vkprofiles/profiles/VP_ANDROID_17_requirements.json` 定义，也称 VRA17；其 label 为 “Vulkan Minimum Requirements for Android 17”，面向随 Android 17 发布或续期 Google Requirements Freeze 的芯片。
 
 `VP_ANDROID_17_requirements` 的 `api-version` 是 Vulkan 1.4.335，并以 `VP_ANDROID_vulkan_profile_2025` 为父 profile。它包含 `VK_KHR_present_id2`、`VK_KHR_present_wait2`、`VK_EXT_present_timing` 和 `VK_EXT_present_mode_fifo_latest_ready` 等要求。该文件约束的是相应的新芯片档位；升级到 Android 17 的旧设备支持多少，仍以运行时查询结果为准。
-
 
 #### 工程使用方式
 
@@ -270,7 +269,7 @@ Vulkan Profile 是一组可以由工具检查的 extension、feature、property�
 
 1. 用目标市场的兼容性 profile 定义广覆盖的能力下限；
 2. 对 Android 17 新芯片档位检查 `VP_ANDROID_17_requirements`；
-3. 继续在运行时查询应用必需的 extension/feature/format/limit，并为缺失能力设计 fallback（降级路径） 或明确拒绝启动。
+3. 继续在运行时查询应用必需的 extension/feature/format/limit，并为缺失能力设计 fallback（降级路径）或明确拒绝启动。
 
 Profile 检查通过，说明的只是能力集合这一层；具体某个 surface、format、present mode 或 protected 路径可用与否，属于物理设备与 `VkSurfaceKHR` 的组合，仍要调用 surface capability/format/present-mode query 获取运行时结果。
 
@@ -281,14 +280,13 @@ Profile 检查通过，说明的只是能力集合这一层；具体某个 surfa
 
 #### Dynamic Rendering（无须预先创建 RenderPass/Framebuffer 的渲染方式） 例子
 
-对带有独立 feature bit 的可选能力，核心版本号只说明规范已收录这项能力，应用侧还要显式启用它。以 Dynamic Rendering 为例，它免去预先创建 RenderPass/Framebuffer 的步骤，但应用仍要通过 `VkPhysicalDeviceVulkan13Features` 或对应 extension feature 查询 `dynamicRendering`，并在 device creation feature chain 中显式打开。Profile JSON 是否要求该 bit，以实际文件为准；API version 单独给不出这个答案。
+对带有独立 feature bit 的可选能力，核心版本号只说明规范已收录这项能力，我们还要在应用侧显式启用它。以 Dynamic Rendering 为例，它免去预先创建 RenderPass/Framebuffer 的步骤，但应用仍要通过 `VkPhysicalDeviceVulkan13Features` 或对应 extension feature 查询 `dynamicRendering`，并在 device creation feature chain 中显式打开。Profile JSON 是否要求该 bit，以实际文件为准；API version 单独给不出这个答案。
 
 ### 渲染流程详解
 
 #### 创建 surface 与 swapchain
 
-进入帧循环前，应用至少要完成以下初始化：
-
+进入帧循环前，我们至少要完成以下初始化：
 
 1. 用 `VK_KHR_android_surface` 从 `ANativeWindow` 创建 `VkSurfaceKHR`；
 2. 查询 queue family（具有相同能力/属性的一组队列接口，不等于物理 GPU 引擎）是否支持向该 surface present；
@@ -297,8 +295,7 @@ Profile 检查通过，说明的只是能力集合这一层；具体某个 surfa
 5. 创建 swapchain 并取得 images；
 6. 为每个 in-flight frame 准备 command buffer、binary acquire semaphore 和 submit fence；present 所等待的 binary render-finished semaphore 应使用独立的安全复用方案，例如按 swapchain `imageIndex` 配置一份，而不是仅随 frame slot 循环。submit fence 完成不证明 presentation operation 已消费该 semaphore；也可在支持时使用 swapchain-maintenance 等扩展提供的 present fence 方案。
 
-创建参数 `VkSwapchainCreateInfoKHR::minImageCount` 至少为 surface capabilities 的下限；若 capabilities 的 `maxImageCount` 非零，上限就以它为准。这个参数只是请求的最少数量，创建后应再查询实际 image 数；`maxImageCount == 0` 表示规范未给出显式上限，实际数量仍由实现决定。Android WSI（Window System Integration，Vulkan 与窗口系统的连接层） 还受 native window 的 min-undequeued/max-buffer-count 约束，swapchain 具体几个 buffer，要按设备和 surface 的实际约束来定，双缓冲、三缓冲这类固定说法套不上。
-
+创建参数 `VkSwapchainCreateInfoKHR::minImageCount` 至少为 surface capabilities 的下限；若 capabilities 的 `maxImageCount` 非零，上限就以它为准。这个参数只是请求的最少数量，创建后应再查询实际 image 数；`maxImageCount == 0` 表示规范未给出显式上限，实际数量仍由实现决定。Android WSI（Window System Integration，Vulkan 与窗口系统的连接层）还受 native window 的 min-undequeued/max-buffer-count 约束，swapchain 具体几个 buffer，要按设备和 surface 的实际约束来定，双缓冲、三缓冲这类固定说法套不上。
 
 #### 第一阶段：Acquire
 
@@ -332,17 +329,16 @@ VkResult result = vkAcquireNextImageKHR(
 
 `AcquireImageANDROID()` 是 loader 与驱动间的私有集成入口。WSI 复制 dequeue fence fd，再交给驱动把依赖接到应用提供的 semaphore/fence：导入全程发生在 WSI 与驱动之间，应用只提供同步对象，loader 调用也只到这个入口为止。若 dup 失败，当前实现先在 CPU `sync_wait()`；失败路径还按私有契约处理 fd 与 cancel。这项依赖已经处理过，同一次 WSI acquire 里应用不要再导入一次。
 
-
 Acquire 耗时较长，可能因为没有可用 image、native window release 较慢、FIFO 节拍限制、surface 正在重新配置，或者驱动内部处理。dequeue fence 来自该 buffer 的前序 Consumer 完成依赖，但 `vkAcquireNextImageKHR()` 的 wall time 里还叠着其他因素。我们观察时把两件事分开：dequeue 调用本身是否阻塞，以及返回后 fence/GPU 依赖何时满足。
 
 <!-- gracker-diagram: ed13-05-android-acquire-and-availability -->
 ![Android WSI 的 dequeue、fd 导入与 availability 分开确认](../../assets/diagrams/ch13/ed13-05-android-acquire-and-availability.png)
 
-图：固定r1内部NativeWindowDequeue可因slot/队列约束等待，成功返回可带未signal旧Consumer fence。WSI匹配或延迟绑定VkImage，dupfd交私有AcquireImageANDROID由driver连接应用semaphore/fence；dup失败可CPUsync_wait，异常可cancel/报错。成功imageIndex不证明已安全访问，应用在正确stage遵守availability，不重复导入WSI已处理的fd。这里只画正常链和关键等待边界，不是公有API替代实现。
+图：固定r1内部NativeWindowDequeue可因slot/队列约束等待，成功返回可带未signal旧Consumer fence。WSI匹配或延迟绑定VkImage，dupfd交私有AcquireImageANDROID由driver连接应用semaphore/fence；dup失败可CPUsync_wait，异常可cancel/报错。成功imageIndex不证明已安全访问，应用在正确stage遵守availability，不重复导入WSI已处理的fd。这里只画正常链和关键等待点，不是公有API替代实现。
 
 #### 第二阶段：Record 与 Submit
 
-Command Buffer recording 是 host 侧的 CPU 工作，只负责记录命令和对象引用，此时 GPU 还没有执行这些命令。并行录制时要遵守 Vulkan 的 external synchronization（由应用负责的线程同步）规则：
+Command Buffer recording 是 host 侧的 CPU 工作，只负责记录命令和对象引用，此时 GPU 还没有执行这些命令。并行录制时，我们要遵守 Vulkan 的 external synchronization（由应用负责的线程同步）规则：
 
 - 并发访问的 recording worker 使用各自的 `VkCommandPool`；要共享 pool 就用外部锁串行访问；
 - 同一 `VkCommandBuffer` 的 begin/record/end/reset 不得并发；
@@ -414,13 +410,11 @@ VkResult presentResult = vkQueuePresentKHR(presentQueue, &present);
 
 `PresentOneSwapchain()` 会调用驱动的 `QueueSignalReleaseImageANDROID()`，把 present waits 转换为 producer completion fence；随后设置 damage/timing 等 native window 状态，并由 CPU 调用 `queueBuffer(buffer, fence)`。`queueBuffer()` 接管 fence fd 的所有权，SurfaceFlinger/BLAST 再把它作为 buffer acquire dependency，等待 Producer 完成写入。
 
-
-`vkQueuePresentKHR()` 返回时，用户通常还没有看到画面。应用仍需处理 `VK_ERROR_OUT_OF_DATE_KHR`、`VK_SUBOPTIMAL_KHR` 和 surface lost；显示时序还要继续追踪 SF latch、HWC validate/present 和 Display fence。固定 r1 `PresentOneSwapchain()` 仅在 window transform hint 与 swapchain pre-transform 不同的检查中产生 `VK_SUBOPTIMAL_KHR`；源码明确不因 extent 变化产生这个返回值。应用仍须处理其他失效返回码，并根据实际窗口尺寸管理重建。
-
+`vkQueuePresentKHR()` 返回时，用户通常还没有看到画面。我们仍需处理 `VK_ERROR_OUT_OF_DATE_KHR`、`VK_SUBOPTIMAL_KHR` 和 surface lost；显示时序还要继续追踪 SF latch、HWC validate/present 和 Display fence。固定 r1 `PresentOneSwapchain()` 仅在 window transform hint 与 swapchain pre-transform 不同的检查中产生 `VK_SUBOPTIMAL_KHR`；源码明确不因 extent 变化产生这个返回值。应用仍须处理其他失效返回码，并根据实际窗口尺寸管理重建。
 
 #### 完整时序
 
-下面的图按 CPU API、GPU 依赖和 Android queue 三条线描述一帧：
+我们用下面的图按 CPU API、GPU 依赖和 Android queue 三条线描述一帧：
 
 ```mermaid
 sequenceDiagram
@@ -459,7 +453,6 @@ sequenceDiagram
 
 图中 WSI 调用驱动取得 fence 后，再由 CPU 调用 `queueBuffer()`。GPU 通过 semaphore/fence 表达完成依赖，CPU 负责发起 API 调用和转移 fd 所有权；`queueBuffer()` 不是 GPU 自行执行的操作。
 
-
 ### Pipeline Barrier 与 Image Layout
 
 #### 三种同步对象解决不同问题
@@ -470,10 +463,9 @@ sequenceDiagram
 
 Semaphore 的 signal/wait 可以建立执行与内存依赖，但不会自动执行 image layout transition 或 queue-family ownership transfer；barrier 也代替不了 present 对 render-finished semaphore 的等待。分析同步时我们要同时看三件事：execution dependency（谁先执行）、memory dependency（写入何时对读取可见）、resource state（资源处于哪种 layout/ownership）。
 
-
 #### acquired image 的 layout
 
-swapchain image 会被循环复用。第一次使用且应用明确丢弃旧内容时，可以从 `VK_IMAGE_LAYOUT_UNDEFINED` 转换到颜色附件 layout；后续若保留旧内容，应从已知的 `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR` 等实际旧 layout 转到渲染所需状态；若完全丢弃内容，也可依法继续用 `UNDEFINED`，不限于首次。把 `oldLayout` 设为 `UNDEFINED` 的前提，是旧内容允许完全丢弃且符合规范与渲染设计；满足这个前提，每帧照写才是规范允许的用法。
+swapchain image 会被循环复用，我们从 layout 的起点开始看。第一次使用且应用明确丢弃旧内容时，可以从 `VK_IMAGE_LAYOUT_UNDEFINED` 转换到颜色附件 layout。后续若保留旧内容，应从已知的 `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR` 等实际旧 layout 转到渲染所需状态。若完全丢弃内容，也可依法继续用 `UNDEFINED`，不限于首次。把 `oldLayout` 设为 `UNDEFINED` 的前提，是旧内容允许完全丢弃且符合规范与渲染设计；满足这个前提，每帧照写才是规范允许的用法。
 
 一次常见的 layout 序列是：
 
@@ -487,10 +479,9 @@ present
 
 这条序列只覆盖最简状态变化；MSAA resolve、transfer、compute post-process 或多 queue ownership 涉及进来时，还要增加对应的 layout transition 与 queue-family transfer。
 
-
 #### synchronization2 barrier
 
-下面的 barrier 把颜色附件写入收束到 present layout：
+我们用下面的 barrier 把颜色附件写入收束到 present layout：
 
 ```c
 VkImageMemoryBarrier2 toPresent = {
@@ -527,8 +518,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);
 
 #### 过度同步
 
-不分依赖范围地使用宽 stage/access mask、频繁 queue idle、每个 pass 都提交后由 CPU 等 fence，或制造无意义的小 submit，可能增加等待、提交成本或减少有效重叠。仅仅在提交里附带一个 fence，还推不出 CPU 已阻塞；阻塞要看应用实际的等待行为，是否造成 GPU bubble，还要看实际依赖和调度。优化时按下面的步骤走：
-
+不分依赖范围地使用宽 stage/access mask、频繁 queue idle、每个 pass 都提交后由 CPU 等 fence，或制造无意义的小 submit，可能增加等待、提交成本或减少有效重叠。仅仅在提交里附带一个 fence，还推不出 CPU 已阻塞；阻塞要看应用实际的等待行为，是否造成 GPU bubble，还要看实际依赖和调度。我们优化时按下面的步骤走：
 
 1. 画出资源的生产者和消费者；
 2. 找到必须等待该资源的最早 Consumer stage；
@@ -538,7 +528,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);
 
 ### Presentation Mode
 
-Vulkan 规范定义了多种 present mode，但应用只能使用 `vkGetPhysicalDeviceSurfacePresentModesKHR()` 为当前 surface 实际枚举出的模式。
+Vulkan 规范定义了多种 present mode，但我们只能使用 `vkGetPhysicalDeviceSurfacePresentModesKHR()` 为当前 surface 实际枚举出的模式。
 
 AOSP native WSI 的普通 surface 路径如下：
 
@@ -550,7 +540,6 @@ AOSP native WSI 的普通 surface 路径如下：
 | `SHARED_DEMAND_REFRESH_KHR` / `SHARED_CONTINUOUS_REFRESH_KHR` | physical-device presentation properties 报告 `sharedImage` | 使用共享 image 的专用模式，生命周期不同于普通 swapchain |
 
 普通 Android Surface 路径返回的集合里没有 `IMMEDIATE_KHR` 和 `FIFO_RELAXED_KHR`，桌面 Vulkan 的常见选型建议要经枚举确认后才能搬到 Android。
-
 
 #### 运行时选择
 
@@ -565,10 +554,9 @@ AOSP native WSI 的普通 surface 路径如下：
 
 MAILBOX 未必带来最低时延，更多可用 image 也未必更流畅：应用过早采样输入并持续积压工作时，即使 presentation engine 丢弃旧帧，CPU/GPU 仍然会为这些帧付出成本。
 
-
 #### Android 17 present timing
 
-`android-17.0.0_r1` 增加了 `VK_EXT_present_timing` 平台支持，并把它列入 `VP_ANDROID_17_requirements`。AOSP WSI 可以查询 queue-operations-end、request-dequeued、image-first-pixel-out 和 image-first-pixel-visible 等显示阶段时间。应用还要完成以下步骤：
+`android-17.0.0_r1` 增加了 `VK_EXT_present_timing` 平台支持，并把它列入 `VP_ANDROID_17_requirements`。AOSP WSI 可以查询 queue-operations-end、request-dequeued、image-first-pixel-out 和 image-first-pixel-visible 等显示阶段时间。我们还要完成以下步骤：
 
 - 枚举并启用 extension；
 - 查询 `VkPhysicalDevicePresentTimingFeaturesEXT`；
@@ -577,7 +565,7 @@ MAILBOX 未必带来最低时延，更多可用 image 也未必更流畅：应�
 - 创建 swapchain 时设置 `VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT`；
 - 处理 timing queue full 和查询结果延迟到达。
 
-该扩展提供的是 Android 显示链路中的阶段反馈；用户实际看到的光学显示时间，仍要靠外部仪器测量。旧设备可以继续评估 `VK_GOOGLE_display_timing`；两套 API 的阶段/标识与时间域模型不同，应按各自契约使用；Android 官方文档指出两者相关时间戳均使用 `CLOCK_MONOTONIC`，据此把两者说成 Android 上不同的实际时钟，缺少依据。
+该扩展提供的是 Android 显示链路中的阶段反馈；用户实际看到的光学显示时间，仍要靠外部仪器测量。旧设备可以继续评估 `VK_GOOGLE_display_timing`。两套 API 的阶段/标识与时间域模型不同，应按各自契约使用。Android 官方文档指出两者相关时间戳均使用 `CLOCK_MONOTONIC`，据此把两者说成 Android 上不同的实际时钟，缺少依据。
 
 <!-- gracker-diagram: ch13-05-23-present-timing -->
 ![present timing 扩展的启用与反馈](../../assets/diagrams/ch13/ch13-05-23-present-timing.png)
@@ -586,7 +574,7 @@ MAILBOX 未必带来最低时延，更多可用 image 也未必更流畅：应�
 
 ### Swappy Frame Pacing
 
-Swappy 是 Android Game Development Kit（AGDK）中的帧节奏库，不属于平台源码 `android-17.0.0_r1`。应用打包的 Swappy 版本、初始化结果和运行时配置都会影响行为，因此记录系统版本时还要单独记录库版本。
+Swappy 是 Android Game Development Kit（AGDK）中的帧节奏库，不属于平台源码 `android-17.0.0_r1`。应用打包的 Swappy 版本、初始化结果和运行时配置都会影响行为，因此我们记录系统版本时还要单独记录库版本。
 
 #### 它解决什么
 
@@ -599,10 +587,9 @@ Swappy Vulkan 接口包装 `vkQueuePresentKHR()`，结合 Display refresh、pres
 
 Swappy 中出现等待，不一定代表卡顿。如果它在合适的位置暂停 render thread，减少 in-flight frame 并推迟输入采样，端到端时延反而可能下降。判断时我们比较等待前后的 present 间隔、missed frame、queue depth、GPU idle 和 input-to-present 时延。
 
-
 #### 接入要点
 
-每个 swapchain 都要单独完成 Swappy 初始化，并在重建时更新对应状态。`SwappyVk_queuePresent()` 仍会返回 `VkResult`，应用必须处理 `OUT_OF_DATE`/`SUBOPTIMAL`；初始化失败时，也要切换到自研 pacing 或明确的降级策略。
+接入时，我们要为每个 swapchain 单独完成 Swappy 初始化，并在重建时更新对应状态。`SwappyVk_queuePresent()` 仍会返回 `VkResult`，应用必须处理 `OUT_OF_DATE`/`SUBOPTIMAL`；初始化失败时，也要切换到自研 pacing 或明确的降级策略。
 
 下面的骨架只展示调用位置，具体签名与配置以应用锁定的 AGDK 版本为准：
 
@@ -621,10 +608,9 @@ swapchain recreate
 
 这份骨架只标出 present 包装入口；Swappy 在一帧中的其余 hook、等待与统计，以应用锁定版本的文档为准。resource barrier、command buffer fence 和业务线程同步，仍由应用自己管理。
 
-
 #### 自研 pacing 与 Swappy
 
-Vulkan 应用可以使用 `VK_EXT_present_timing`、`VK_GOOGLE_display_timing`、present id/wait、frame-rate hint 和引擎时钟自行实现 pacing。同一个 swapchain 最好只交给一套 pacing 控制器调度；接入 Swappy 后，要明确由谁决定目标时间、由谁等待，以及由谁统计历史 present。
+Vulkan 应用可以使用 `VK_EXT_present_timing`、`VK_GOOGLE_display_timing`、present id/wait、frame-rate hint 和引擎时钟自行实现 pacing。同一个 swapchain 最好只交给一套 pacing 控制器调度；接入 Swappy 后，我们要明确由谁决定目标时间、由谁等待，以及由谁统计历史 present。
 
 ### Trace 视角
 
@@ -642,8 +628,9 @@ Reuse: old buffer release / fence → future acquire → safe rewrite
 
 我们用这条时间线把 CPU API、GPU execution 和显示阶段分开。带有调用名的 slice 可能来自应用 marker、Vulkan layer、AGI 或驱动数据源；没有标准 slice 时，可以用 present id、buffer/frame number、fence 和 FrameTimeline token 补齐关联。
 
-
 #### 等待归因
+
+做等待归因时，我们先在 trace 里定位现象，再按表里的候选原因逐项核对记录：
 
 | 现象 | 候选原因 | 证据 |
 |---|---|---|
@@ -657,13 +644,12 @@ Reuse: old buffer release / fence → future acquire → safe rewrite
 
 `vkAcquireNextImageKHR()` 和 `vkQueuePresentKHR()` 管理的是 swapchain image 的取得与交付；业务线程同步和通用 GPU 同步要另选原语。它们的阻塞行为会随驱动、present mode 和 presentation engine 状态变化。
 
-
 #### queue-stuffing
 
-在 trace 里看到 pending/in-flight 数量长期高位、应用仍按最大速度 acquire/submit/present、随后周期性等待 available image，而帧率接近目标、input-to-present 时延持续上升，就是 queue-stuffing 的典型形态。修复方向包括：
+当我们在 trace 里看到 pending/in-flight 数量长期高位、应用仍按最大速度 acquire/submit/present、随后周期性等待 available image，而帧率接近目标、input-to-present 时延持续上升，这就是 queue-stuffing 的典型形态。修复方向包括：
 
 <!-- gracker-diagram: ch13-05-28-queue-stuffing -->
-![queue-stuffing 的证据与调整方向](../../assets/diagrams/ch13/ch13-05-28-queue-stuffing.png)
+![queue-stuffing 的识别依据与调整方向](../../assets/diagrams/ch13/ch13-05-28-queue-stuffing.png)
 
 图：用同队列在途数量、等待与输入时延证明过量超前，再调整节奏。 候选形态不代替根因验证，GPU workload 过重与显示约束也要排查。
 
@@ -675,18 +661,15 @@ Reuse: old buffer release / fence → future acquire → safe rewrite
 
 #### FrameTimeline、present timing 与光学时间
 
-FrameTimeline 可帮助对齐受支持路径的 App SurfaceFrame 与 SF DisplayFrame；[官方文档](https://perfetto.dev/docs/data-sources/frametimeline)明确列出 SurfaceView 尚未支持；独立 SurfaceView 是否有完整 expected/actual，要看该路径的实际支持情况，仅凭 native Producer 传递 token/desired-present 还不足以判断。还要记录 Producer、系统与采集配置。`VK_EXT_present_timing` 提供 WSI/显示阶段反馈，present fence 是显示栈的呈现时间基准；光学响应时间仍以外部仪器测量为准。
-
+FrameTimeline 可帮助对齐受支持路径的 App SurfaceFrame 与 SF DisplayFrame。[官方文档](https://perfetto.dev/docs/data-sources/frametimeline)明确列出 SurfaceView 尚未支持。独立 SurfaceView 是否有完整 expected/actual，要看该路径的实际支持情况，仅凭 native Producer 传递 token/desired-present 还不足以判断。我们还要记录 Producer、系统与采集配置。`VK_EXT_present_timing` 提供 WSI/显示阶段反馈，present fence 是显示栈的呈现时间基准；光学响应时间仍以外部仪器测量为准。
 
 #### SurfaceFlinger Graphite 不属于 App WSI
 
-SurfaceFlinger RenderEngine 包含可选的 Graphite Vulkan backend；`RenderEngineCreationArgs::Builder` 的 backend 字段默认 Ganesh，实际 SF 调用方仍可覆盖；是否启用 Graphite 取决于 flag、property 和 OEM 配置。`RenderEngineThreaded` 尝试应用 `SFRenderEnginePolicy`；`setSchedFifo(true)` 仅在 `disable_sched_fifo_re` 未开启时请求 `SCHED_FIFO` priority 2，否则选择 `SCHED_OTHER`。设置还可能失败；`primeCache` task 在发起预热调用前后尝试切换普通/原策略；源码里的请求与现场线程的实际调度状态，要分开确认。
+SurfaceFlinger RenderEngine 包含可选的 Graphite Vulkan backend。`RenderEngineCreationArgs::Builder` 的 backend 字段默认 Ganesh，实际 SF 调用方仍可覆盖。是否启用 Graphite 取决于 flag、property 和 OEM 配置。`RenderEngineThreaded` 尝试应用 `SFRenderEnginePolicy`；`setSchedFifo(true)` 仅在 `disable_sched_fifo_re` 未开启时请求 `SCHED_FIFO` priority 2，否则选择 `SCHED_OTHER`。设置还可能失败。`primeCache` task 在发起预热调用前后尝试切换普通/原策略。源码里的请求与现场线程的实际调度状态，要分开确认。
 
-`RenderEngine.h` 把 `primeCache()` 列在 deprecated（已弃用）接口区，同时注明这组接口在合适的替代方案建成前仍在使用。固定 r1 的预热调度行为仍可据此分析，但不能把该接口当作长期稳定的调用契约。
-
+`RenderEngine.h` 把 `primeCache()` 列在 deprecated（已弃用）接口区，同时注明这组接口在合适的替代方案建成前仍在使用。固定 r1 的预热调度行为仍可据此分析，但它的长期稳定性没有保证。
 
 这条 Vulkan 工作只在 SurfaceFlinger 需要 RenderEngine 生成 client target、blur、tone-map 等内容时出现。它属于 SF 的另一套 device/context/queue/线程对象，与 App 侧对象分开管理；两者仍可能竞争同一物理 GPU、带宽和显示资源。如果主体 layer 使用 HWC DEVICE composition，SF 未必会通过 RenderEngine 重绘它。我们 trace 分组时把 App queue、`REThreaded::drawLayers`、Graphite/Ganesh submit 和 HWC present 分开看，SF Graphite 的时间要留在 App command recording 之外。
-
 
 Graphite 的 `flushAndSubmit()` 使用 Recording、wait/signal backend semaphores 和导出的 sync fd 表达 RenderEngine GPU 何时完成。这是 SF RenderEngine 输出工作的一项完成依赖，正常 CLIENT 路径用它保护 client target 后续读取；与 App submit 的 `VkFence` 是不同对象，但可能处于同一帧的前后依赖链中，分析时要放进同一条链里看。
 
@@ -702,10 +685,11 @@ Graphite 的 `flushAndSubmit()` 使用 Recording、wait/signal backend semaphore
 - RenderDoc：在目标设备和构建支持时，检查单帧资源与 DrawCall。
 - Perfetto：关联线程调度、BufferQueue、SurfaceFlinger、FrameTimeline、fence 和 HWC。
 
-这些工具会改变 CPU/GPU 成本。确定性能基线时，应关闭 validation/capture 后重新测量。
-
+这些工具会改变 CPU/GPU 成本。我们确定性能基线时，应关闭 validation/capture 后重新测量。
 
 #### Android 12—17 版本对照
+
+我们按下表逐版本对照变化与分析重点：
 
 | 平台 | 变化 | 分析重点 |
 |---|---|---|
@@ -716,9 +700,7 @@ Graphite 的 `flushAndSubmit()` 使用 Recording、wait/signal backend semaphore
 | Android 16 / API 36 | ADPF（Android Dynamic Performance Framework）、性能 headroom 与 ARR（Adaptive Refresh Rate）能力扩展，Vulkan 主链不变 | workload 自适应无法替代正确的 pacing |
 | Android 17 / API 37 | 增加 `VP_ANDROID_17_requirements`、`VK_EXT_present_timing` 和有条件支持的 FIFO latest ready；SF 包含可选 Graphite backend | 运行时查询 surface/feature，并把 App WSI 与 SF RenderEngine 分组分析 |
 
-
 #### Android 17 源码锚点
-
 
 - [`swapchain.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/vulkan/libvulkan/swapchain.cpp)：surface capabilities、present modes、AcquireImageANDROID、QueueSignalReleaseImageANDROID、queueBuffer 和 present timing；
 - [`VP_ANDROID_17_requirements.json`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/vulkan/vkprofiles/profiles/VP_ANDROID_17_requirements.json)：Android 17 芯片要求 profile 和 Vulkan 1.4.335 能力集合；
@@ -726,7 +708,7 @@ Graphite 的 `flushAndSubmit()` 使用 Recording、wait/signal backend semaphore
 - [`SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)、[`HWComposer.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp)：buffer selection、composition 和 present；
 - [`RenderEngine.h`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/renderengine/include/renderengine/RenderEngine.h)、[`GraphiteVkRenderEngine.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/renderengine/skia/GraphiteVkRenderEngine.cpp)、[`RenderEngineThreaded.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/renderengine/threaded/RenderEngineThreaded.cpp)：SF 可选 Graphite、threaded task 和 client-target fence；
 - [`dma-buf.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-buf.c)、[`sync_file.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/sync_file.c)、[`dma-fence.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-fence.c)：共享 buffer 和 fence fd；
-- [Android Vulkan Profiles](https://developer.android.com/ndk/guides/graphics/android-vulkan-profile)、[Native/proprietary engine Vulkan guide](https://developer.android.com/games/develop/vulkan/native-engine-support)、[Android Frame Pacing](https://developer.android.com/games/sdk/frame-pacing)：profile、WSI 同步和 Swappy 的官方边界。
+- [Android Vulkan Profiles](https://developer.android.com/ndk/guides/graphics/android-vulkan-profile)、[Native/proprietary engine Vulkan guide](https://developer.android.com/games/develop/vulkan/native-engine-support)、[Android Frame Pacing](https://developer.android.com/games/sdk/frame-pacing)：profile、WSI 同步和 Swappy 的官方文档。
 
 相关章节：
 
@@ -735,21 +717,19 @@ Graphite 的 `flushAndSubmit()` 使用 Recording、wait/signal backend semaphore
 - [2.8 BufferQueue、Gralloc 与 Sync Fence](../../part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md)
 - [2.7 GPU 渲染与图形 API 选型](../../part1-fundamentals/ch02-rendering/07-gpu-rendering-graphics-api.md)
 
-
 ## HWUI Vulkan 多队列与帧边界
 
 原生 Vulkan 由应用显式管理队列，HWUI 多队列由框架在渲染任务之间分配并行度。我们诊断时先分清：哪些是应用自己的队列，哪些是 HWUI 内部队列。
 
 HWUI 的 Vulkan 后端会从同一个 graphics queue family 取得两条 `VkQueue`。queue 0 服务 RenderThread 的窗口绘制，queue 1 服务 `HardwareBitmapUploader` 的 AHardwareBuffer 上传。二者共享同一个逻辑设备 `VkDevice`，并分别绑定一个 Skia `GrDirectContext`；后者是 Skia 管理 GPU 资源与提交工作的上下文。
 
-
 源码能证明 HWUI 创建了两条 queue，也能证明 CPU 线程可以分别向它们执行 host submission（主机侧命令提交）；GPU 是否并行执行这些命令，由驱动与硬件决定，GPU 引擎、依赖、内存带宽、频率和调度策略都可能让工作交错或串行。我们分析时把结论分成三层：接口保证、由源码推导的结论，以及仍需 trace 验证的硬件行为。
 
-
-对 `android-14.0.0_r1` 至 `android-17.0.0_r1` 的 `VulkanManager.cpp` 做标签对比后，可以确认双 queue 在 Android 14 基线中已经存在。本文源码取 Android 17，只是跟随当前平台版本；这些对照证明的是下限：至少在 Android 14 r1 已有双 queue；首次引入日期要另查开发分支与 Git history，标成 Android 17 新增就会与对照结果冲突。
-
+对 `android-14.0.0_r1` 至 `android-17.0.0_r1` 的 `VulkanManager.cpp` 做标签对比后，可以确认双 queue 在 Android 14 基线中已经存在。本文源码取 Android 17，只是跟随当前平台版本。这些对照证明的是下限：至少在 Android 14 r1 已有双 queue。首次引入日期要另查开发分支与 Git history，标成 Android 17 新增就会与对照结果冲突。
 
 ### 复核基线
+
+我们分析时以下表的各层为基线，每层负责的内容一并列出：
 
 | 层级 | 基线 | 负责内容 |
 | --- | --- | --- |
@@ -761,7 +741,7 @@ HWUI 的 Vulkan 后端会从同一个 graphics queue family 取得两条 `VkQueu
 
 ### 完整路径
 
-下面的流程图标出两条 queue 在 HWUI 以及窗口显示路径中的位置：
+我们用下面的流程图标出两条 queue 在 HWUI 以及窗口显示路径中的位置：
 
 ```mermaid
 flowchart LR
@@ -784,12 +764,11 @@ flowchart LR
 
 应用进程生产窗口 buffer，SurfaceFlinger 负责 latch（选定本轮合成使用的 buffer）与合成决策，HWC/显示设备完成 present。图中只展开应用进程内的 HWUI Vulkan 双 queue，后半段仍沿用 BufferQueue、SurfaceFlinger 与显示路径。
 
-
 queue 1 负责把 CPU 侧 bitmap 像素复制进新分配的 AHardwareBuffer，窗口帧仍由 queue 0 生成。上传完成的 hardware bitmap 后续可以作为纹理由 queue 0 采样；两条 queue 不会共同 present 同一个 App Window 帧。
 
 ### VulkanManager：共享 device，分别持有 Skia context
 
-`VulkanManager` 通过进程内弱引用缓存，让 RenderThread 与上传线程复用仍然存活的 Vulkan device。弱引用不延长对象生命周期，但可以在对象仍存活时取得它。下面的代码展示实例获取规则：
+`VulkanManager` 通过进程内弱引用缓存，让 RenderThread 与上传线程复用仍然存活的 Vulkan device。弱引用不延长对象生命周期，但可以在对象仍存活时取得它。我们先看实例获取规则的代码：
 
 ```cpp
 static wp<VulkanManager> sWeakInstance = nullptr;
@@ -808,7 +787,6 @@ sp<VulkanManager> VulkanManager::getInstance() {
 
 RenderThread、`VkUploader` 以及各 `GrDirectContext` 会持有强引用，确保使用期间 manager 不被销毁；`createContext()` 还通过 context delete callback 增减 `VulkanManager` 的强引用。只要上传 context 仍存活，RenderThread 即使释放自己的引用，也不会另建一份 manager。所有强引用都释放后，下一次 `getInstance()` 才会创建新实例。
 
-
 共享范围包括：
 
 - `VkInstance`；
@@ -824,14 +802,13 @@ RenderThread、`VkUploader` 以及各 `GrDirectContext` 会持有强引用，确
 - device-lost（Vulkan 设备不可继续使用）回调中的上下文标签；
 - queue 0 与 queue 1 各自的提交顺序。
 
-每次 `createContext()` 都调用 `SkiaVMA::Make()`，这才是两个 context 各建 allocator 的代码依据；`.fThreadSafe=false` 只关闭该 allocator 自身的线程安全保障，device 层面并未因此多出一把全局锁。调用方按每个 API 的外部同步要求管理共享对象，并维护跨 queue 的 GPU 依赖。共享 Vulkan 对象、queue 和跨 queue 资源依赖仍要遵守 external synchronization（由调用方避免并发访问同一对象） 规则，并使用 semaphore 或 fence 表达执行依赖。
-
+每次 `createContext()` 都调用 `SkiaVMA::Make()`，这才是两个 context 各建 allocator 的代码依据；`.fThreadSafe=false` 只关闭该 allocator 自身的线程安全保障，device 层面并未因此多出一把全局锁。调用方按每个 API 的外部同步要求管理共享对象，并维护跨 queue 的 GPU 依赖。共享 Vulkan 对象、queue 和跨 queue 资源依赖仍要遵守 external synchronization（由调用方避免并发访问同一对象）规则，并使用 semaphore 或 fence 表达执行依赖。
 
 ### 两条 graphics queue 如何创建
 
 #### 同一 queue family，两个 queue index
 
-`setupDevice()` 选中第一个带 `VK_QUEUE_GRAPHICS_BIT` 的 family，并要求该 family 至少提供两个 queue。下面合并 `setupDevice()` 与 `initialize()` 的关键关系，省略设备创建和其他错误处理，只用于说明关键关系，独立编译或照抄运行前要另行补全。`queueInfo.sType` 等必填字段照常填写，“缩写”仅服务本文叙述：
+`setupDevice()` 选中第一个带 `VK_QUEUE_GRAPHICS_BIT` 的 family，并要求该 family 至少提供两个 queue。下面我们把 `setupDevice()` 与 `initialize()` 的关键关系合并展示，省略设备创建和其他错误处理，只用于说明关键关系，独立编译或照抄运行前要另行补全。`queueInfo.sType` 等必填字段照常填写，“缩写”仅服务本文叙述：
 
 ```cpp
 constexpr uint32_t kRequestedQueueCount = 2;
@@ -866,7 +843,6 @@ mGetDeviceQueue(mDevice, mGraphicsQueueIndex, 1, &mAHBUploadQueue);
 
 两条 queue 具有相同 capability 和同一个 family index，仅在这两条同 family queue 之间传递普通资源时，不需要彼此的 queue-family ownership 转移；仍需执行/内存依赖。AHardwareBuffer 的外部/foreign ownership 或其他 family 的互操作须另按规则处理。`setupDevice()` 里也没有 queue 数量不足时复用 queue 0 的分支；HWUI 一旦进入这段 Vulkan device 初始化，能力不满足就会触发 fatal 并中止进程。至于某台设备是否运行 Vulkan HWUI，由更上层的设备配置与进程策略决定，这段代码能回答的只有初始化要求。
 
-
 #### 两个 Skia context 绑定不同 queue
 
 `createContext(ContextType)` 把同一组 device 信息交给 Skia，只替换 `fQueue`：
@@ -874,8 +850,7 @@ mGetDeviceQueue(mDevice, mGraphicsQueueIndex, 1, &mAHBUploadQueue);
 - `kRenderThread` → `mGraphicsQueue`；
 - `kUploadThread` → `mAHBUploadQueue`。
 
-直接效果是把主机侧提交顺序分开：硬件位图上传不会进入 RenderThread 所用 queue 的顺序链。实际性能收益仍取决于驱动和硬件：
-
+直接效果是把主机侧提交顺序分开：硬件位图上传不会进入 RenderThread 所用 queue 的顺序链。实际性能收益仍取决于驱动和硬件，我们逐项看：
 
 - GPU 有可重叠的 copy/graphics 执行资源时，上传可能与窗口绘制部分重叠；
 - 两条 queue 争用内存带宽、cache 或同一图形引擎时，驱动可能交错甚至串行；
@@ -885,7 +860,7 @@ mGetDeviceQueue(mDevice, mGraphicsQueueIndex, 1, &mAHBUploadQueue);
 双 queue 分开的是 host 提交入口和 submission order；一个 queue 内的命令在硬件上未必逐条串行，执行与内存先后仍由同步规则约束。两条 queue 之间的资源依赖要应用自己建立，硬件是否并行由驱动与硬件决定，上传争用带宽或图形引擎时，窗口渲染仍会受影响。
 
 <!-- gracker-diagram: ed13-05-hwui-queues-contexts-and-hardware -->
-![HWUI 双 queue 分开提交，context、依赖和硬件各有边界](../../assets/diagrams/ch13/ed13-05-hwui-queues-contexts-and-hardware.png)
+![HWUI 双 queue 分开提交，context、依赖与硬件分开判断](../../assets/diagrams/ch13/ed13-05-hwui-queues-contexts-and-hardware.png)
 
 图：同VulkanManager共享instance/physicaldevice/device/family/features/extensions；每次createContext各建GrDirectContext和SkiaVMA allocator，fThreadSafe=false不意味整个device所有API一把锁。queue0RT窗口/queue1上传都是同family graphicsqueue；普通资源仅在两者间不需familyownershiptransfer，但执行/内存依赖仍需建立，AHBexternal/foreign另查。队列接口数、host并发和物理执行重叠三者不同；APIqueue不保证对应独立hw_queue_iid，按设备producercontext/submission/stage/counter取证，两queue请求同一globalpriority，上传与窗口提交在请求上同级。
 
@@ -896,7 +871,6 @@ mGetDeviceQueue(mDevice, mGraphicsQueueIndex, 1, &mAHBUploadQueue);
 `Bitmap.Config.HARDWARE` 的这条创建路径先分配带 `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE` 的 AHardwareBuffer，再调用 `SkImages::TextureFromAHardwareBufferWithData()` 把 `SkPixmap` 数据写入。`Bitmap.cpp` 也明确把 `allocateHardwareBitmap()` 描述为复制 bitmap contents。
 
 因此，这条创建路径会把已有 CPU 像素传输到新分配的 gralloc/AHardwareBuffer；格式不受支持时，`makeHwCompatible()` 还可能先做 CPU 转换。AHardwareBuffer 统一承载后续图形共享与采样，对“零复制”、恰好一次内部搬运或完全没有临时 staging 存储并无承诺；具体拷贝与带宽由 Skia/驱动实现和格式决定。
-
 
 #### GrallocUploadThread 与调用方等待
 
@@ -910,14 +884,13 @@ Vulkan 上传在 `GrallocUploadThread` 上执行：
 
 `GrSyncCpu::kYes` 表示上传线程会等待 GPU 完成。这样可以保证返回的 hardware bitmap 已经写完，但调用仍是同步的。主线程若同步创建大图，仍可能依次等待解码、AHB（AHardwareBuffer）分配、上传和 GPU 完成。
 
-
 queue 1 与 queue 0 在这段时间可以分别提交工作；GPU 资源争用有没有拉长 RenderThread 的 queue 0 工作，我们仍要通过 trace 验证。
 
 #### 60 秒闲置回收
 
 `HardwareBitmapUploader.cpp` 把 `kThreadTimeout` 设为 60000 ms。没有 pending upload（待处理上传）且空闲时间超过该值后，`VkUploader::onIdle()` 会释放上传 `GrDirectContext` 与 manager 强引用；下一次上传再按需重建。
 
-源码能证明的是上传 context 及其持有资源被释放；具体回收多少 GPU 内存，还取决于驱动、Skia cache、AHardwareBuffer 的其他持有者和设备内存策略，这里没有固定数值可给。
+源码能证明的是上传 context 及其持有资源被释放；具体回收多少 GPU 内存，我们还要看驱动、Skia cache、AHardwareBuffer 的其他持有者和设备内存策略，这里没有固定数值可给。
 
 <!-- gracker-diagram: ed13-05-manager-strong-refs-and-idle -->
 ![弱缓存与上传闲置回收共同决定 manager 的寿命](../../assets/diagrams/ch13/ed13-05-manager-strong-refs-and-idle.png)
@@ -932,11 +905,9 @@ queue 1 与 queue 0 在这段时间可以分别提交工作；GPU 资源争用�
 - `VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT`；
 - `VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT`。
 
-源码仅在 `contextPriority != 0` 且识别到 `VK_EXT_global_priority` v2 时附加 `VkDeviceQueueGlobalPriorityCreateInfoEXT`。如果 global-priority query 可用，代码会先确认选中的 queue family 是否报告了目标档位；query 明确不支持时丢弃该 priority 请求并 warning，再按无此附加请求创建 device；query 不可用时仍可能尝试目标 priority。`vkCreateDevice()` 若报错，当前代码会 fatal；失败后并不会都降档到低优先级重试。
+源码仅在 `contextPriority != 0` 且识别到 `VK_EXT_global_priority` v2 时附加 `VkDeviceQueueGlobalPriorityCreateInfoEXT`。如果 global-priority query 可用，代码会先确认选中的 queue family 是否报告了目标档位。query 明确不支持时丢弃该 priority 请求并 warning，再按无此附加请求创建 device。query 不可用时仍可能尝试目标 priority。`vkCreateDevice()` 若报错，当前代码会 fatal；失败后并不会都降档到低优先级重试。
 
-
-还要注意三点：
-
+我们还要注意三点：
 
 - `mAPIVersion` 固定为 Vulkan 1.1；源码检查 `VK_API_VERSION_1_4`，从这一点推不出 HWUI 在用 Vulkan 1.4 core priority；
 - 两条 queue 来自同一个 `VkDeviceQueueCreateInfo`，global priority 请求对这次创建的两条 queue 一起生效；
@@ -956,15 +927,13 @@ queue 1 与 queue 0 在这段时间可以分别提交工作；GPU 资源争用�
 1. AGI capture layer 提供私有 `VK_ANDROID_frame_boundary` 时，HWUI 把本帧的 signal semaphore（GPU 完成后置位的同步对象）和 render-target image 传给 `vkFrameBoundaryANDROID()`；
 2. 该私有入口不存在时，HWUI 设置 `GrSubmitInfo.fMarkBoundary = Yes` 与进程内递增的 `fFrameID`，由 Skia 和可用的 `VK_EXT_frame_boundary` 支持向工具描述 frame boundary。
 
-Khronos `VK_EXT_frame_boundary` 给 queue submission 附加应用定义的 frame ID、结果 image/buffer 和工具 tag。它是给分析工具看的标注：新的执行依赖不会因它产生，present semaphore 的等待也仍由 present 流程承担。
+Khronos `VK_EXT_frame_boundary` 给 queue submission 附加应用定义的 frame ID、结果 image/buffer 和工具 tag。这是给分析工具看的标注，我们要记住：新的执行依赖不会因它产生，present semaphore 的等待也仍由 present 流程承担。
 
 `VK_ANDROID_frame_boundary` 在 AOSP 头文件中被明确描述为 AGI 专用扩展，由 AGI Vulkan capture layer 在抓帧时提供。普通运行时查不到该 proc pointer（Vulkan 函数入口指针）属于预期情况。
 
-
 #### FrameTimeline 的窗口时间线
 
-再看 FrameTimeline 的 `vsyncId`，它走的是另一条路径。`CanvasContext::draw()` 取得 `FrameTimelineVsyncId`，构造 `ANativeWindowFrameTimelineInfo`，再由 render pipeline 在 `queueBuffer()` 前设置给 ANativeWindow。SurfaceFlinger 用它关联 App `SurfaceFrame` 和显示 `DisplayFrame` 的 expected/actual 时间线。
-
+我们再看 FrameTimeline 的 `vsyncId`，它走的是另一条路径。`CanvasContext::draw()` 取得 `FrameTimelineVsyncId`，构造 `ANativeWindowFrameTimelineInfo`，再由 render pipeline 在 `queueBuffer()` 前设置给 ANativeWindow。SurfaceFlinger 用它关联 App `SurfaceFrame` 和显示 `DisplayFrame` 的 expected/actual 时间线。
 
 两类 ID 的差异如下：
 
@@ -992,7 +961,6 @@ Vulkan frame-boundary 标记发生在 queue submission 附近，离屏幕显示�
 
 GPU 工具把 draw call 归到某帧，回答的只是这些 GPU 命令属于哪组提交工作；用户何时看到结果，我们仍要结合 FrameTimeline 与 present fence 判断。
 
-
 ### dequeue fence 与 producer completion fence
 
 #### dequeue fence：等待旧消费者释放 buffer
@@ -1001,14 +969,13 @@ GPU 工具把 draw call 归到某帧，回答的只是这些 GPU 命令属于哪
 
 固定 r1 仅在 fd 有效、`sync_file_info()` 查询成功且 `status != 1` 的分支尝试以下导入：
 
-
 1. `dup()` fence fd；
 2. 创建 `VkSemaphore`；
 3. 以 `VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT` 和 `VK_SEMAPHORE_IMPORT_TEMPORARY_BIT` 把 fd 临时导入 semaphore；
 4. 让 Skia surface 的后续 GPU 工作等待该 semaphore；
 5. 调用 `FlushAndSubmit()` 及时提交 wait；源码把它注明为 workaround/TODO，调用返回不表示 CPU 等到了 GPU 完成。
 
-dup、创建 semaphore 或导入失败时，源码改由 CPU 调用 `sync_wait()`。若 `sync_file_info()` 查询失败，当前函数不会进入上述 pending 分支；“没有 wait slice”单独出现时，fence 状态仍要另行确认。成功导入的副本 fd 归 Vulkan，原 dequeue fd 仍由 buffer 记录持有。这条 fence 的方向是 Consumer/HWC 把旧 buffer 释放给 App Producer 复用，与“SurfaceFlinger 作为 Producer 通知 App 新内容就绪”的方向正好相反。
+dup、创建 semaphore 或导入失败时，源码改由 CPU 调用 `sync_wait()`。若 `sync_file_info()` 查询失败，当前函数不会进入上述 pending 分支；“没有 wait slice”单独出现时，我们仍要另行确认 fence 状态。成功导入的副本 fd 归 Vulkan，原 dequeue fd 仍由 buffer 记录持有。这条 fence 的方向是 Consumer/HWC 把旧 buffer 释放给 App Producer 复用，与“SurfaceFlinger 作为 Producer 通知 App 新内容就绪”的方向正好相反。
 
 <!-- gracker-diagram: ed13-05-dequeue-import-and-error-branches -->
 ![HWUI dequeue 的 pending 导入、CPU fallback 与查询失败不同](../../assets/diagrams/ch13/ed13-05-dequeue-import-and-error-branches.png)
@@ -1021,8 +988,7 @@ queue 0 的窗口绘制工作准备提交时，`finishFrame()` 创建可导出�
 
 这个 fd 在 BufferQueue 消费侧成为当前 buffer 的 acquire fence。SurfaceFlinger 可以先接收 buffer 元数据，但读取像素前必须等待 fence signal，确认 GPU 已经写完。`presentCurrentBuffer()` 的函数名容易误导；这里执行的是 queue buffer，屏幕 present 还在后面的链路里。
 
-
-创建可导出 semaphore 失败、导致 `sharedSemaphore` 为空时，`finishFrame()` 会调用 `mQueueWaitIdle(mGraphicsQueue)`，保守地等待 queue 0 空闲；若 GPU 已成功提交、但后续 `vkGetSemaphoreFdKHR()` 导出 fd 失败，源码只记录错误并返回无效 fd。这两类失败各有各的处理，没有共用的 fallback。正常路径下，RenderThread 无需先在 CPU 等整帧 GPU 完成；但 `swapBuffers()` 的 `Properties::waitForGpuCompletion` 调试分支会执行 `mDeviceWaitIdle()`，可能同时等待该 device 的上传工作，排查异常串行时要核对它。 `VulkanSurface::presentCurrentBuffer()` 收到无效导出 fd 时会改用原 dequeue fence 交给 queue；这份旧 Consumer 依赖与本轮新写入是否完成，要结合此前是否 idle、submit 是否成功和错误上下文分别判断，该 fd 分支也就谈不上统一可靠的 Producer 完成 fallback。
+创建可导出 semaphore 失败、导致 `sharedSemaphore` 为空时，`finishFrame()` 会调用 `mQueueWaitIdle(mGraphicsQueue)`，保守地等待 queue 0 空闲；若 GPU 已成功提交、但后续 `vkGetSemaphoreFdKHR()` 导出 fd 失败，源码只记录错误并返回无效 fd。这两类失败各有各的处理，没有共用的 fallback。正常路径下，RenderThread 无需先在 CPU 等整帧 GPU 完成；但 `swapBuffers()` 的 `Properties::waitForGpuCompletion` 调试分支会执行 `mDeviceWaitIdle()`，可能同时等待该 device 的上传工作，我们排查异常串行时要核对它。`VulkanSurface::presentCurrentBuffer()` 收到无效导出 fd 时会改用原 dequeue fence 交给 queue；这份旧 Consumer 依赖与本轮新写入是否完成，要结合此前是否 idle、submit 是否成功和错误上下文分别判断，该 fd 分支也就谈不上统一可靠的 Producer 完成 fallback。
 
 <!-- gracker-diagram: ch13-05-58-finish-failures -->
 ![finishFrame 的失败与调试等待要分开看](../../assets/diagrams/ch13/ch13-05-58-finish-failures.png)
@@ -1059,15 +1025,13 @@ sequenceDiagram
     SF-->>BQ: "old buffer release#59; may include CLIENT GPU dependency"
 ```
 
-由此可以解释两个现象：`queueBuffer()` 可以在 GPU 完成前返回；下一次 dequeue 可能因无合适 slot 或队列约束而等待；也可能先返回 slot + 未 signal 的 release fence，再由 Producer 在写入前遵守这项依赖。违反最大 dequeued 等约束还可能直接报错；旧 buffer 使用期有多种表现，dequeue 内的 CPU 阻塞只是其中之一。
-
+由此可以解释两个现象：`queueBuffer()` 可以在 GPU 完成前返回；下一次 dequeue 可能因无合适 slot 或队列约束而等待，也可能先返回 slot + 未 signal 的 release fence，再由 Producer 在写入前遵守这项依赖。违反最大 dequeued 等约束还可能直接报错；旧 buffer 使用期有多种表现，dequeue 内的 CPU 阻塞只是其中之一。
 
 ### Buffer age 与 partial update
 
 当 `Properties::enablePartialUpdates` 和 `Properties::useBufferAge` 同时开启时，`VulkanManager` 使用 `SwapBehavior::BufferAge`。buffer age 表示一块 buffer 距离上次成功入队经历了多少次窗口提交。`VulkanSurface` 根据本进程的 present count 与该 buffer 上次成功入队时的 count 计算 age；新 buffer、内容无效或 transform 改变时返回 0。
 
-
-`CanvasContext::computeDirtyRect()` 先保存本帧窗口变化区域 `windowDirty`，再把绘制修复区域 `dirty` 与 age−1 帧历史 damage 合并；age 为 0 或历史不足则完整绘制。`SkiaVulkanPipeline::draw()` 用修复后的 dirty 绘制，而 swap 把 `windowDirty` 交给 `presentCurrentBuffer()`/`native_window_set_surface_damage()`。所以 back-buffer 修复 damage 与提交给窗口的 surface damage，要按两个矩形分开对待。这里有三个限制：
+`CanvasContext::computeDirtyRect()` 先保存本帧窗口变化区域 `windowDirty`，再把绘制修复区域 `dirty` 与 age−1 帧历史 damage 合并；age 为 0 或历史不足则完整绘制。`SkiaVulkanPipeline::draw()` 用修复后的 dirty 绘制，而 swap 把 `windowDirty` 交给 `presentCurrentBuffer()`/`native_window_set_surface_damage()`。所以我们要把 back-buffer 修复 damage 与提交给窗口的 surface damage 按两个矩形分开对待。这里有三个限制：
 
 <!-- gracker-diagram: ed13-05-buffer-age-and-two-damage-regions -->
 ![Buffer age 决定修复历史，windowDirty 沿另一条提交路径传递](../../assets/diagrams/ch13/ed13-05-buffer-age-and-two-damage-regions.png)
@@ -1080,15 +1044,14 @@ sequenceDiagram
 
 因此，partial update 的收益要结合 GPU counter、render stage 与功耗数据评估。`bufferAge != 0` 本身证明不了 fill rate（每秒实际填充的像素量）已按 damage 面积同比例下降。
 
-
 ### VkFunctor 与 WebView 私有互操作
 
 `getVkFunctorInitParams()` 会向 HWUI 的 WebView Vulkan functor 回调提供 `VkInstance`、`VkPhysicalDevice`、`VkDevice`、queue 0、queue family index 和已启用的 feature/extension。这里的 functor 是 WebView 与 HWUI 之间的私有绘制回调对象；`VkFunctorDrawable` 明确持有 `WebViewFunctor::Handle`，并在 RenderThread 上调用它。
 
-它只服务于 WebView 与 HWUI 之间的私有互操作；SurfaceView 的自定义渲染复用不到这套 device，普通 native renderer 也拿不到。应用自己的 instance、device、queue 与同步对象，应通过公开 Vulkan/ANativeWindow API 管理。
+它只服务于 WebView 与 HWUI 之间的私有互操作；SurfaceView 的自定义渲染复用不到这套 device，普通 native renderer 也拿不到。我们自己的 instance、device、queue 与同步对象，应通过公开 Vulkan/ANativeWindow API 管理。
 
 <!-- gracker-diagram: ch13-05-63-webview-interop -->
-![WebView Vulkan functor 的私有对象边界](../../assets/diagrams/ch13/ch13-05-63-webview-interop.png)
+![WebView Vulkan functor 的私有互操作对象](../../assets/diagrams/ch13/ch13-05-63-webview-interop.png)
 
 图：HWUI 向 WebView 私有回调提供 queue 0 等对象，普通 native renderer 自建公开对象。 此私有互操作不是通用应用获取 HWUI device 的公开 API。
 
@@ -1111,13 +1074,13 @@ sequenceDiagram
 | GPU frame annotation | 可使用 `VK_EXT_frame_boundary` 或 AGI 私有扩展 | 依赖 GL/驱动/工具支持，不能概括成“无分析能力” |
 | 是否保证上传与绘制并行 | 否 | 否 |
 
-Vulkan API 会显式表达 queue、semaphore 与外部句柄之间的关系，便于建立同步证据，但同一负载不会因此自动变快。做性能对比时，我们仍要固定设备、内容、刷新率与热状态。
+Vulkan API 会显式表达 queue、semaphore 与外部句柄之间的关系，便于建立同步依据，但同一负载不会因此自动变快。做性能对比时，我们仍要固定设备、内容、刷新率与热状态。
 
 ### 性能观测：分清 queue、GPU 与 present
 
 #### Perfetto
 
-我们建议同时采集以下证据，并用 submission ID、时间区间和 frame token（关联同一帧的标识）串起各数据源：
+我们建议同时采集以下记录，并用 submission ID、时间区间和 frame token（关联同一帧的标识）串起各数据源：
 
 - Main thread 与 RenderThread 调度、`syncAndDrawFrame`、`Vulkan finish frame`、`flush commands`；
 - `GrallocUploadThread` 的 hardware bitmap 上传 slice；
@@ -1129,17 +1092,17 @@ Vulkan API 会显式表达 queue、semaphore 与外部句柄之间的关系，�
 
 Perfetto 的 GPU data source 由设备或驱动侧 producer（向 Perfetto 写入 trace 数据的组件）提供，名称可能带 `.adreno`、`.mali` 等后缀，可用字段也因设备而异。HWUI 创建两条 `VkQueue`，不保证 trace 会显示两条可独立命名的硬件 queue。
 
-
 #### AGI
 
-AGI 的[官方帧分析文档](https://developer.android.com/agi/frame-trace/frame-profiler)已将 Android Performance Analyzer（APA）列为游戏性能分析的新推荐工具，并提供 public beta（公开测试）版本入口。使用现有 AGI 抓帧时，还要核对目标扩展的支持情况；文档警告，启用 “Include Unsupported Extensions” 抓取未支持的扩展，可能在回放时引发错误或崩溃。
+AGI 的[官方帧分析文档](https://developer.android.com/agi/frame-trace/frame-profiler)已将 Android Performance Analyzer（APA）列为游戏性能分析的新推荐工具，并提供 public beta（公开测试）版本入口。我们使用现有 AGI 抓帧时，还要核对目标扩展的支持情况；文档警告，启用 “Include Unsupported Extensions” 抓取未支持的扩展，可能在回放时引发错误或崩溃。
 
 AGI frame profiling 可以检查单帧中的 Vulkan API call、render pass、shader、texture、pipeline state 与资源。抓取 HWUI 渲染时，`VK_ANDROID_frame_boundary` 由 AGI capture layer 注入，用于帮助工具划分窗口帧。
 
 AGI 适合解释单帧 GPU 命令做了什么；系统层面的 FrameTimeline、BufferQueue、SurfaceFlinger、HWC 与 present timing，仍要通过 Perfetto、dumpsys 或厂商显示工具观察。
 
-
 #### 常见症状与证据
+
+下表按症状列出先看的位置和要避开的误判：
 
 | 症状 | 先看 | 避免的误判 |
 | --- | --- | --- |
@@ -1150,9 +1113,7 @@ AGI 适合解释单帧 GPU 命令做了什么；系统层面的 FrameTimeline、
 | AGI 有清晰 frame boundary，Perfetto token 对不上 | Vulkan frame ID 与 FrameTimeline vsyncId 分开对齐 | 假设两个 ID 数值相同 |
 | partial update 开启但 GPU 仍重 | buffer age、damage、offscreen layer、overdraw、tile load/store | 认为 surface damage 会裁掉所有上游工作 |
 
-
 ### 源码核对索引
-
 
 - [`VulkanManager.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/VulkanManager.cpp) / [`VulkanManager.h`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/VulkanManager.h)：device、两条 queue、context、global priority、frame boundary、fence 导入导出；
 - [`HardwareBitmapUploader.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/HardwareBitmapUploader.cpp) / [`Bitmap.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/hwui/Bitmap.cpp)：GL/Vulkan 上传线程、首次内容复制、CPU 等待与 60 秒 idle timeout；
@@ -1161,11 +1122,10 @@ AGI 适合解释单帧 GPU 命令做了什么；系统层面的 FrameTimeline、
 - [`CanvasContext.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp)：FrameTimeline info、damage history、dequeue/queue duration；
 - 历史标签：[`android-14.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/libs/hwui/renderthread/VulkanManager.cpp)、[`android-15.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/libs/hwui/renderthread/VulkanManager.cpp)、[`android-16.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/libs/hwui/renderthread/VulkanManager.cpp)：双 queue、frame-boundary 与 global-priority query 的版本对照；
 - [Khronos `VkFrameBoundaryEXT`](https://registry.khronos.org/vulkan/specs/latest/man/html/VkFrameBoundaryEXT.html)：Vulkan frame annotation 的规范语义；
-- [内核 `dma-fence.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-fence.c) / [`sync_file.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/sync_file.c)：`android17-6.18-2026-06_r6` 的 fence 与 sync-file 边界；
-- [Perfetto GPU data sources](https://perfetto.dev/docs/data-sources/gpu)：GPU counter、render stage 与设备 producer 的观察口径；
+- [内核 `dma-fence.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-fence.c) / [`sync_file.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/sync_file.c)：`android17-6.18-2026-06_r6` 的 fence 与 sync-file 的 fd 接口；
+- [Perfetto GPU data sources](https://perfetto.dev/docs/data-sources/gpu)：GPU counter、render stage 与设备 producer 的观察方式；
 - [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)：expected/actual 时间线与 jank 分类；
 - [AGI Frame Profiler](https://developer.android.com/agi/frame-trace/frame-profiler)：单帧 Vulkan/GL 调用和 GPU 资源分析。
-
 
 ## 版本与实现边界
 
@@ -1180,8 +1140,6 @@ AGI 适合解释单帧 GPU 命令做了什么；系统层面的 FrameTimeline、
 
 这张表能说明 Android 17 固定 tag 中有哪些实现，也能证明双 queue 至少在 Android 14 基线已经存在。若要定位某个提交首次进入主线，还需继续检查相关开发分支与 Git history，仅凭四个 release tag 推断不出精确日期。
 
-
-
 ## 结论
 
 原生 Vulkan 与 HWUI Vulkan 的显示后半段最终都收束到 Android buffer/fence、SurfaceFlinger 与 Display present。原生路径由应用管理 swapchain、submit、barrier 和 pacing；HWUI 路径则由 framework 管理窗口 buffer、Skia context 与内部队列。两条路径上，API 返回、GPU frame boundary 或 `queueBuffer()` 都还称不上已经上屏。
@@ -1193,4 +1151,4 @@ HWUI Vulkan 的双 queue 架构可以概括为四点：
 3. Vulkan frame-boundary 是 GPU 工具标记，FrameTimeline `vsyncId` 才关联窗口的 expected/actual present；
 4. dequeue fence 保护旧 buffer 的安全复用，`queueBuffer()` 携带的 producer completion fence 保护 SurfaceFlinger 的安全读取，二者方向相反。
 
-分析问题时，我们把 RenderThread、GrallocUploadThread、两条 queue、GPU completion fence、BufferQueue、FrameTimeline 与 present 放进同一时间区间。queue 数量说明的只是可独立提交的接口结构；硬件并行度、卡顿原因或用户看到帧的时刻，要靠这些证据一起回答。
+分析问题时，我们把 RenderThread、GrallocUploadThread、两条 queue、GPU completion fence、BufferQueue、FrameTimeline 与 present 放进同一时间区间。queue 数量说明的只是可独立提交的接口结构；硬件并行度、卡顿原因或用户看到帧的时刻，要靠这同一条时间区间里的记录一起回答。
