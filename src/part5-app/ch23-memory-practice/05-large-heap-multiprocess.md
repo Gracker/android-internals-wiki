@@ -102,26 +102,34 @@ consolidated_from:
 
 ## 为什么要了解大内存与多进程策略
 
-内存问题出现时，我们先判断它卡在哪一类上限上。大内存问题通常落在两处：Java 堆的增长上限，以及进程可用的虚拟地址范围。Java 堆放的是 ART 管理的 Java / Kotlin 对象；虚拟地址范围则决定一个 32 位进程还能否继续用 `mmap`（内存映射系统调用） 为线程栈、`.so`、`.dex`、Bitmap、图形缓冲或匿名内存保留地址区间。
+内存问题出现时，我们先判断它卡在哪一类上限上。大内存问题通常落在两处：Java 堆的增长上限，以及进程可用的虚拟地址范围。Java 堆放的是 ART 管理的 Java / Kotlin 对象；虚拟地址范围则决定一个 32 位进程还能否继续用 `mmap`（内存映射系统调用）为线程栈、`.so`、`.dex`、Bitmap、图形缓冲或匿名内存保留地址区间。
 
-对应的手段也有三种，各管一类限制：`android:largeHeap` 抬高应用进程的 ART 堆增长上限；多进程让组件用上独立的地址空间和运行时，同时重复支付进程级内存成本；64 位迁移扩大可用虚拟地址范围，指针和部分原生数据结构却可能变大。这三种手段都不会自动降低 PSS（共享页按参与进程数分摊后的物理内存统计），泄漏也不会因此消失。
+对应的手段也有三种，各管一类限制。`android:largeHeap` 抬高应用进程的 ART 堆增长上限。多进程让组件用上独立的地址空间和运行时，同时重复支付进程级内存成本。64 位迁移扩大可用虚拟地址范围，指针和部分原生数据结构却可能变大。这三种手段都不会自动降低 PSS（共享页按参与进程数分摊后的物理内存统计），泄漏也不会因此消失。
 
 <!-- gracker-diagram: a257-01-limit-types -->
 ![先区分限制，再选择架构手段](../../assets/diagrams/ch23/a257-01-limit-types.png)
 
 图：largeHeap、拆进程和 64 位改变不同的约束；它们都不会自动消除泄漏或降低应用总物理占用。
 
-落到具体现象上，定位路径是这样的。Java 堆 OOM（内存不足异常） 可参阅 [23.1 Java Heap、GC 与 Compose 内存分配](01-java-heap-gc-compose-allocation.md)；进程被低内存终止，可参阅 [4.3 系统内存压力与 lmkd](../../part1-fundamentals/ch04-memory/03-lmkd-freezer-memory-pressure.md)，lmkd 是 Android 根据系统内存压力终止低优先级进程的守护进程。`pthread_create`、`mmap` 或动态链接器报错时，要检查线程数、映射布局、ABI 及资源限制——ABI 规定指令集、调用约定和二进制布局。WebView、图形内存或原生内存在增长，则要定位实际分配者。
+落到具体现象上，定位路径是这样的。Java 堆 OOM（内存不足异常）可参阅 [23.1 Java Heap、GC 与 Compose 内存分配](01-java-heap-gc-compose-allocation.md)；进程被低内存终止，可参阅 [4.3 系统内存压力与 lmkd](../../part1-fundamentals/ch04-memory/03-lmkd-freezer-memory-pressure.md)，lmkd 是 Android 根据系统内存压力终止低优先级进程的守护进程。`pthread_create`、`mmap` 或动态链接器报错时，要检查线程数、映射布局、ABI 及资源限制——ABI 规定指令集、调用约定和二进制布局。WebView、图形内存或原生内存在增长，则要定位实际分配者。
 
 还有一类限制容易被忽略。Android 17 在部分设备上启用了按设备总 RAM 制定的应用内存限制，用来约束极端泄漏和异常占用；这项行为变更与 `targetSdkVersion` 无关，某台设备有没有启用、当前限制是多少，都要现场查询。`largeHeap` 抬高不了这项限制，拆出来的进程也各自受设备策略约束。怎么识别和归因这类退出，见“Android 17 应用内存限制”一节。
 
 ## `largeHeap` 的使用场景与代价
 
-`android:largeHeap="true"` 写在 `<application>` 元素上。官方文档为它划了三条规则：设置作用于该应用创建的所有进程；同一进程以第一个载入应用的设置为准；共享 UID 且共用进程的多个应用必须保持设置一致。另外，设备给出的大堆内存等级（`large memory class`，大堆模式下建议的 Java 堆容量，单位 MB）可能与普通内存等级相同，开了这个属性未必多出固定容量。
+三种手段里，我们先看 `largeHeap`：它改了什么，要付什么代价。
+
+`android:largeHeap="true"` 写在 `<application>` 元素上。官方文档为它划了三条规则：
+
+- 设置作用于该应用创建的所有进程；
+- 同一进程以第一个载入应用的设置为准；
+- 共享 UID 且共用进程的多个应用必须保持设置一致。
+
+另外，设备给出的大堆内存等级（`large memory class`，大堆模式下建议的 Java 堆容量，单位 MB）可能与普通内存等级相同，开了这个属性未必多出固定容量。
 
 共享 UID 这条规则用于理解既有应用。[`android:sharedUserId`](https://developer.android.com/guide/topics/manifest/manifest-element#uid) 自 API 29 起废弃，新设计应通过 Service 或 ContentProvider 通信。对已有应用，直接移除该属性来完成迁移是走不通的，官方建议设置 `android:sharedUserMaxSdkVersion="32"`。后者从 API 33 起支持，让 Android 13 及以上设备上的新安装不再使用共享 UID，不会迁移已有安装。
 
-在源码这一侧，`ActivityThread.handleBindApplication()` 检查 `ApplicationInfo.FLAG_LARGE_HEAP`：设了标志就调用 `VMRuntime.getRuntime().clearGrowthLimit()`，否则调用 `clampGrowthLimit()`。读数接口是 `ActivityManager.getMemoryClass()` 优先读取 `dalvik.vm.heapgrowthlimit`，该属性为空时回退到大堆等级；`getLargeMemoryClass()` 读取 `dalvik.vm.heapsize`。这组代码动的只有 ART Java 堆限制；原生堆、图形内存、线程栈和文件映射的预算要另算。
+在源码这一侧，`ActivityThread.handleBindApplication()` 检查 `ApplicationInfo.FLAG_LARGE_HEAP`：设了标志就调用 `VMRuntime.getRuntime().clearGrowthLimit()`，否则调用 `clampGrowthLimit()`。读数接口是 `ActivityManager.getMemoryClass()`，它优先读取 `dalvik.vm.heapgrowthlimit`，该属性为空时回退到大堆等级；`getLargeMemoryClass()` 读取 `dalvik.vm.heapsize`。这组代码动的只有 ART Java 堆限制；原生堆、图形内存、线程栈和文件映射的预算要另算。
 
 <!-- gracker-diagram: a257-02-largeheap-bind -->
 ![largeHeap 在进程绑定阶段的分支](../../assets/diagrams/ch23/a257-02-largeheap-bind.png)
@@ -242,7 +250,7 @@ Google Play 的 64 位要求适用于包含原生代码的应用。若继续分�
 
 ## 进程内存预算管理
 
-做预算时，我们按“进程 × 内存类型 × 场景”分别记录，整个应用共用一个总数是看不出问题的：主进程盯常驻 PSS 和缓存，WebView 宿主进程要连同沙箱渲染进程一起测，图片编辑进程要区分 Bitmap、原生内存和图形内存，播放器进程还要统计解码缓冲与图形表面（`surface`）。
+做预算时，我们按“进程 × 内存类型 × 场景”分别记录，整个应用共用一个总数是看不出问题的。具体来说，主进程盯常驻 PSS 和缓存，WebView 宿主进程要连同沙箱渲染进程一起测。图片编辑进程要区分 Bitmap、原生内存和图形内存，播放器进程还要统计解码缓冲与图形表面（`surface`）。
 
 开发测试时，我们可以先用 `dumpsys meminfo` 建立基线，再采集 Java 堆转储、原生堆分配、Perfetto 内存计数器或生产环境抽样。`dumpsys meminfo` 能显示 PSS、private dirty（只被当前进程修改、不与其他进程共享的驻留页）、Java 堆和原生堆等分类。排查泄漏还要结合对象引用、分配调用栈、`maps` / `smaps` 映射明细和业务对象的生命周期。
 
@@ -261,7 +269,7 @@ adb shell su 0 cat "/proc/${editor_pid}/smaps_rollup"
 
 本机预算之外，发布前还要过 Play 这条线。Google Play 在 2026-08-26 公告的新技术质量要求把内存使用纳入 Android vitals 核心指标：从 2027 年 2 月起，面向手机和平板发布的应用和游戏需要满足各自的内存 bad behavior thresholds。Play 使用最近 28 天的聚合数据，并用 90th percentile（P90）与阈值比较。这个门槛是发布与质量信号，动不了本文的源码基线，也替代不了本机压力测试。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
-Play 的评估覆盖有可用数据的全部应用版本，两个内存指标的数据覆盖 Android 13 及以上的手机和平板。所以发布检查要按应用版本、Android 版本、进程状态和 RAM 档分别筛选，筛选时别只盯 Android 17。P90 描述的是内存采样值的分布，和“90% 的用户或会话达标”是两回事。 （[Google Play 技术质量要求：Memory requirements](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
+Play 的评估覆盖有可用数据的全部应用版本，两个内存指标的数据覆盖 Android 13 及以上的手机和平板。所以发布检查我们要按应用版本、Android 版本、进程状态和 RAM 档分别筛选，筛选时别只盯 Android 17。P90 描述的是内存采样值的分布，和“90% 的用户或会话达标”是两回事。 （[Google Play 技术质量要求：Memory requirements](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
 Play 的“Memory usage”指标是 Anonymous RSS + Swap：Anon RSS 包括 Java/Kotlin 堆、原生分配和匿名映射等在没有 swap 时换不到落盘文件的应用私有数据。Swap 包括压缩或换入 zRAM 的内存。这个指标和 ART `memoryClass`、PSS 以及 Android 17 `MemoryLimiter` 源码中的 `AnonSwap` 退出描述各是各的量。另一个单独指标是 Bitmap memory usage，用来发现后台或缓存状态下长期保留大图的问题。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
@@ -279,7 +287,7 @@ Play Help Center 17492799 给出的 Apps 类 Anonymous RSS + Swap P90 阈值如�
 
 Bitmap memory usage 的 P90 阈值只在非前台状态给出：user-perceived services 与 background 为大于 200 MB，cached 为大于 400 MB。前台短时占用 Bitmap 是可以的，但进入后台或缓存状态后仍长时间保留大图，通常说明 `onTrimMemory()`、页面销毁或图片缓存策略没有把可重建资源释放出去。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
-预算表之外，我们还要分清三类观察入口。Play Console / Developer Reporting API 看到的是按用户设备聚合的长期 P90 和 RAM 档；`dumpsys meminfo`、Perfetto、堆转储与 `/proc` 采样看到的是当前复现场景；`MemoryLimiter` 则是在单台设备上按可见性和 cgroup 限制处理“此刻”的异常占用。三组数字回答的是不同问题：Play 阈值没法直接当某台设备的 `am memory-limiter manual` 参数用，反过来，本地 PSS 低于某个表格值，也跳不过 Play Console 的分桶检查。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
+预算表之外，我们还要分清三类观察入口。Play Console / Developer Reporting API 看到的是按用户设备聚合的长期 P90 和 RAM 档。`dumpsys meminfo`、Perfetto、堆转储与 `/proc` 采样看到的是当前复现场景。`MemoryLimiter` 则是在单台设备上按可见性和 cgroup 限制处理“此刻”的异常占用。三组数字回答的是不同问题：Play 阈值没法直接当某台设备的 `am memory-limiter manual` 参数用，反过来，本地 PSS 低于某个表格值，也跳不过 Play Console 的分桶检查。 （[Google Play 技术质量要求](https://support.google.com/googleplay/android-developer/answer/17492799)；核对于 2026-12-02。）
 
 <!-- gracker-diagram: a257-07-metric-boundaries -->
 ![三种内存观察入口](../../assets/diagrams/ch23/a257-07-metric-boundaries.png)
@@ -301,7 +309,7 @@ Bitmap memory usage 的 P90 阈值只在非前台状态给出：user-perceived s
 
 释放资源时，`onTrimMemory()` 的实现应关注 `TRIM_MEMORY_UI_HIDDEN` 与 `TRIM_MEMORY_BACKGROUND`。前者表示进程原先显示的 UI 已不可见，后者表示进程进入按最近使用顺序维护的后台 LRU 列表；两者描述的都是状态变化，而不是连续的系统内存压力等级。其余等级已经不在投递范围内：从 Android 14（API 34）开始，系统不再投递 `TRIM_MEMORY_RUNNING_*`、`TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE`，这些常量在 Android 15（API 35）废弃。低内存设备还要通过 `ActivityManager.isLowRamDevice()` 选择更小的资源规格。
 
-`onLowMemory()` 从 API 34 起也不再调用，并于 API 35 废弃。最低支持版本高于 API 14 且已经实现 `onTrimMemory()` 的应用，可以把 `onLowMemory()` 留空。资源释放这块，这些旧回调就不用再指望了。
+`onLowMemory()` 从 API 34 起也不再调用，并于 API 35 废弃。最低支持版本高于 API 14 且已经实现 `onTrimMemory()` 的应用，可以把 `onLowMemory()` 留空。资源释放这块，我们就不用再指望这些旧回调了。
 
 这个回调里只释放可重建资源：播放、导航或前台服务仍在使用的数据，`releaseUiOnlyResources()` 要留着；活跃任务占用的资源，`releaseRebuildableCaches()` 也要留着。
 
@@ -339,7 +347,7 @@ override fun onTrimMemory(level: Int) {
 
 cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个 `PROCESS_STATE_CACHED_*` 状态映射为 `Limits(LIMIT_IS_IGNORED, LIMIT_IS_DISABLED)`。原生监控开启时，前一个值表示跳过 `memory.high` 的更新；后一个值只有在交换空间监控也开启时，才会将 `memory.swap.max` 写成 `max`。所以进入 cached 时，别想当然地认为两个值都会重新套用 `not-visible` 配置。我们复现状态切换问题时，要在有权限的测试设备上记录切换前后的 cgroup 值。对应代码见 [`MemoryLimiter.java` 第 574–607 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#574)、[原生层第 461–492 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#461)与[监控开关分支](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#841)。
 
-这套限制独立于 ART `memoryClass`、`largeHeap` 和 lmkd。r1 的 `memoryLimiterEnable` 决定是否创建启用的 Java 控制器，`memoryLimiterTrigger` 决定原生层是否实际监控和写入限制，`memoryLimiterSwap` 则决定是否写入交换空间上限。查询 `status` 时要一起看 `enabled`、`limits`、`monitoring` 和 `killing`，单看 `enabled` 判断不了实际执行状态。
+这套限制独立于 ART `memoryClass`、`largeHeap` 和 lmkd。r1 的 `memoryLimiterEnable` 决定是否创建启用的 Java 控制器，`memoryLimiterTrigger` 决定原生层是否实际监控和写入限制，`memoryLimiterSwap` 则决定是否写入交换空间上限。查询 `status` 时我们要一起看 `enabled`、`limits`、`monitoring` 和 `killing`，单看 `enabled` 判断不了实际执行状态。
 
 在相应监控开启的路径上，原生层 `MemoryLimiter` 用 cgroup 约束单个进程：监听 `memory.events` 中 `memory.high` 计数的变化，将交换空间上限写入 `memory.swap.max`，再用这个统计量判断是否超过 `AnonSwap` 限制：
 
@@ -388,6 +396,8 @@ r1 的 Java 控制逻辑与命令解析见 [`MemoryLimiter.java`](https://androi
 
 ## 实战决策表
 
+这张决策表按现象整理了优先判断的数据、推荐动作和不建议动作，排查时我们先按现象找到对应的一行。
+
 | 现象 | 优先判断 | 推荐动作 | 不建议动作 |
 | --- | --- | --- | --- |
 | Java 堆 OOM，GC 后仍无法分配对象 | `java.lang.OutOfMemoryError`、堆转储、`getMemoryClass()` | 按 [23.1 Java Heap、GC 与 Compose 内存分配](01-java-heap-gc-compose-allocation.md) 检查对象和缓存；短时峰值可评估 `largeHeap` | 直接拆进程却不修改对象生命周期 |
@@ -403,7 +413,7 @@ r1 的 Java 控制逻辑与命令解析见 [`MemoryLimiter.java`](https://androi
 
 `largeHeap` 改变 ART Java 堆上限，多进程改变地址空间归属，64 位迁移扩大虚拟地址范围。诊断时要把 Java 堆 OOM、原生或图形内存增长、线程或映射失败、系统低内存终止，以及 Android 17 `MemoryLimiter` 命中分开处理。
 
-预算应细化到每个进程、每类内存和具体场景。生命周期及 IPC 数据边界都清楚的高峰任务才适合拆进程；任务完成后停止组件并关闭资源，进程何时回收仍由系统决定。64 位可以缓解地址空间不足，却不会增加物理内存。方案变更后，我们应在同一设备和输入下复测 Java 堆、原生/图形内存、PSS、线程数、GC、退出原因和用户可见性能。
+预算应细化到每个进程、每类内存和具体场景。生命周期及 IPC 数据范围都清楚的高峰任务才适合拆进程；任务完成后停止组件并关闭资源，进程何时回收仍由系统决定。64 位可以缓解地址空间不足，却不会增加物理内存。方案变更后，我们应在同一设备和输入下复测 Java 堆、原生/图形内存、PSS、线程数、GC、退出原因和用户可见性能。
 
 ## 参考资料
 
