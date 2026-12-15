@@ -60,13 +60,13 @@ last_idle_audit_at: '2026-08-08T18:35:19+08:00'
 
 # ADPF 自适应性能框架
 
-Android 动态性能框架（Android Dynamic Performance Framework，ADPF）是一套应用与系统之间的反馈接口：应用上报周期性工作的目标和实际耗时，读出设备的热状态和容量余量，据此驱动降级策略，再用帧时间、能耗与温升复测系统是否做出了更合适的调度。对应用来说，它是一条表达需求的通道，而非固定升频开关。
+Android 动态性能框架（Android Dynamic Performance Framework，ADPF）是一套应用与系统之间的反馈接口：应用上报周期性工作的目标和实际耗时，读出设备的热状态和容量余量，据此驱动降级策略。随后用帧时间、能耗与温升复测系统是否做出了更合适的调度。对应用来说，它是一条表达需求的通道，而非固定升频开关。
 
 ## 为什么需要 ADPF
 
 移动设备的峰值性能同时受 SoC、供电和散热限制，而应用负载一直在变：游戏可能在多人对战、粒子效果集中出现或资源流式加载时突然变重，地图、相机和视频编辑也有类似的周期性负载。内核侧已经有利用率估计、UClamp 这些需求信号，它们做的事也比被动回看历史要多；只是应用下一周期的完整工作量与业务期限，只有应用自己清楚，ADPF 补上的正是这块应用侧信息。
 
-高刷新率会放大这段响应延迟。120 Hz（每秒 120 次） 的显示周期约为 8.33 ms，而这一段要分给输入处理、应用逻辑、RenderThread（渲染线程）、GPU、SurfaceFlinger（系统合成服务） 和最终的显示提交，一次渲染独占不了整个周期。某个线程组突然多出几毫秒工作，当前帧可能就已经错过显示时限。
+高刷新率会放大这段响应延迟。120 Hz（每秒 120 次）的显示周期约为 8.33 ms，而这一段要分给输入处理、应用逻辑、RenderThread（渲染线程）、GPU、SurfaceFlinger（系统合成服务）和最终的显示提交，一次渲染独占不了整个周期。某个线程组突然多出几毫秒工作，当前帧可能就已经错过显示时限。
 
 ADPF 在应用与系统之间增加了两类信号：
 
@@ -75,7 +75,7 @@ ADPF 在应用与系统之间增加了两类信号：
 
 应用持续报告结果，系统调整后续周期，新的结果再继续修正策略，这就是 ADPF 的反馈回路。Game Mode 和 Game State 在这之上补充用户偏好与当前游戏阶段。
 
-这些信号表达的是应用侧需求，系统这边的承诺很有限：具体的运行频率、哪颗 CPU 核、多快提频，都留给平台自己决定——Android 17 的电源 AIDL 契约就明确允许平台按自身策略实现，框架通过 Power HAL 这个硬件抽象层访问到的，是设备自己的电源策略实现。
+这些信号表达的是应用侧需求，系统这边的承诺很有限：具体的运行频率、哪颗 CPU 核、多快提频，都留给平台自己决定。电源 AIDL 契约就明确允许平台按自身策略实现，框架通过 Power HAL 这个硬件抽象层访问到的，是设备自己的电源策略实现。
 
 所以接入时我们要留好退路：设备可能不支持 ADPF、只支持其中部分能力，热约束也可能优先于性能请求。
 
@@ -92,7 +92,7 @@ ADPF 在应用与系统之间增加了两类信号：
 
 Java 入口是 `PerformanceHintManager.Session`：一个 session（会话）绑定一组线程，替它们保存周期性的性能目标。我们先看创建：传入这组线程的 Linux 线程 ID（TID）和初始目标工作时长（target work duration），返回 `null` 可能表示设备不支持 HintSession、TID 校验失败或创建链路失败，要结合参数和系统日志定位；参数错误则更直接，空数组和非正 target 会在 Java 层抛出 `IllegalArgumentException`。放进 session 的线程，应当关系紧密、生命周期较长、周期性执行。
 
-target work duration 表示这组线程希望在每个周期内完成工作的时长，通常小于完整显示周期。我们拿 60 Hz 渲染算一下：显示周期约 16.67 ms，如果 session 里的线程只负责其中 6 ms 的 CPU 工作，target 就应接近 6 ms；直接填 16.67 ms，系统会高估这组线程的时间余量。Android 17 的 `IPower.createHintSession*()` 注释用的也是“60 Hz 渲染、目标工作时长 6 ms”这个例子。
+target work duration 表示这组线程希望在每个周期内完成工作的时长，通常小于完整显示周期。我们拿 60 Hz 渲染算一下：显示周期约 16.67 ms，如果 session 里的线程只负责其中 6 ms 的 CPU 工作，target 就应接近 6 ms；直接填 16.67 ms，系统会高估这组线程的时间余量。`IPower.createHintSession*()` 的注释用的也是“60 Hz 渲染、目标工作时长 6 ms”这个例子。
 
 <!-- gracker-diagram: ch05-04-target-budget-is-a-work-segment -->
 ![target 对应 session 的工作段，显示周期还要容纳其他阶段](../../assets/diagrams/ch05/ch05-04-target-budget-is-a-work-segment.png)
@@ -142,7 +142,7 @@ try {
 
 HintSession 绑定的是 Linux TID（Thread ID，线程 ID），协程 ID、Java `Thread.getId()` 和任务 ID 都替代不了它。Kotlin 协程可能在 `Dispatchers.Default` 或 `Dispatchers.IO` 的不同工作线程之间迁移，而原 session 保存的线程集合不会自动跟着更新——session 里留的还是创建时的旧线程。
 
-实践中可以这样做：
+实践中我们可以这样做：
 
 - 周期性性能任务用受控的固定线程或自有线程池，TID 从实际执行工作的线程上取。
 - Android 14（API 34）以后用 `Session#setThreads(int[])` 替换线程集合。
@@ -180,7 +180,7 @@ PerformanceHintManager.Session
 
 无论上报路径走 FMQ 还是 `oneway` Binder，应用侧代码都要经过 JNI、锁、参数校验和客户端批处理。合适的调用频率是“每帧或每个任务周期一次”，为每个很小的子任务单独创建 session 或反复上报并不划算。
 
-这里的 preferred rate 由 native 客户端用于批处理，应用不必据此自行跳过周期报告。NDK `APerformanceHint_getPreferredUpdateRateNanos()` 从 API 36 起已弃用，限流交给框架处理；检查 HintSession 支持性可改用 API 36 新增的 `APerformanceHint_isFeatureSupported(APERF_HINT_SESSIONS)`。API 33—35 仍须根据 manager / session 的创建结果处理回退。这个弃用说明只针对 NDK 方法，Java `getPreferredUpdateRateNanos()` 没有同样的弃用标记。
+这里的 preferred rate 由 native 客户端用于批处理，应用不必据此自行跳过周期报告。NDK `APerformanceHint_getPreferredUpdateRateNanos()` 从 API 36 起已弃用，限流交给框架处理；检查 HintSession 支持性可改用 API 36 新增的 `APerformanceHint_isFeatureSupported(APERF_HINT_SESSIONS)`。而 API 33—35 仍须根据 manager / session 的创建结果处理回退。这个弃用说明只针对 NDK 方法，Java `getPreferredUpdateRateNanos()` 没有同样的弃用标记。
 
 <!-- gracker-diagram: ch05-04-per-cycle-report-client-batching-and-transport -->
 ![每周期上报一次，未必对应一次 HAL Binder 事务](../../assets/diagrams/ch05/ch05-04-per-cycle-report-client-batching-and-transport.png)
@@ -191,7 +191,7 @@ PerformanceHintManager.Session
 
 要把一个周期里 CPU 和 GPU 各占多少分开看，就要用 Android 15（API 35）公开的 `reportActualWorkDuration(WorkDuration)`。`WorkDuration` 把一个工作周期拆成工作周期开始时间、总墙钟时长（wall time）、CPU wall time 和 GPU wall time，系统据此区分 CPU-bound、GPU-bound，以及 CPU/GPU 阶段重叠的流水线。上报接口本身是公开能力；设备能否据此产生明显收益，仍取决于系统和 Power HAL 支持。
 
-这组字段的时间基准与 `SystemClock.uptimeNanos()` 一致。开始时间和总时长必须大于 0，CPU / GPU 时长取非负值，且两者至少有一个大于 0。同版 NDK 契约还规定，CPU / GPU 分项为 0 表示该项未测量，不能据此判断这个周期没有相应工作。下面的代码分别填写这四项数据并完成一次上报：
+这组字段的时间基准与 `SystemClock.uptimeNanos()` 一致。开始时间和总时长必须大于 0，CPU / GPU 时长取非负值，且两者至少有一个大于 0。同版 NDK 契约还规定，CPU / GPU 分项为 0 表示该项未测量，和“这个周期没有相应工作”是两回事。下面我们用代码分别填写这四项数据，并完成一次上报：
 
 ```java
 // API 35+
@@ -208,11 +208,11 @@ session.reportActualWorkDuration(duration);
 <!-- gracker-diagram: ch05-04-workduration-cpu-gpu-overlap-and-clock -->
 ![WorkDuration 拆分 wall time，CPU 与 GPU 可重叠](../../assets/diagrams/ch05/ch05-04-workduration-cpu-gpu-overlap-and-clock.png)
 
-图：WorkDuration 使用 uptime/CLOCK_MONOTONIC 时间基准，记录同一周期的起点、总 wall time 与 CPU/GPU wall time。CPU 和 GPU 阶段可以重叠，因此两者之和不一定等于 total，也不是线程 CPU time 的简单累加。起点和总时长须为正，CPU/GPU 非负且至少一项为正；GPU 边界测不准时应保留可靠的 CPU 周期报告。
+图：WorkDuration 使用 uptime/CLOCK_MONOTONIC 时间基准，记录同一周期的起点、总 wall time 与 CPU/GPU wall time。CPU 和 GPU 阶段可以重叠，因此两者之和不一定等于 total，也不是线程 CPU time 的简单累加。起点和总时长须为正，CPU/GPU 非负且至少一项为正；GPU 工作段的起止点测不准时，应保留可靠的 CPU 周期报告。
 
 ### 能效模式：`Session#setPreferPowerEfficiency()`
 
-除了上报时长，session 还能声明节能偏好：`Session#setPreferPowerEfficiency(boolean)` 从 API 35 起公开。开启后表示这组线程可以安全地优先采用节能调度；电源 AIDL 将它描述为对用户可感知性能不敏感的工作。r1 的 native 实现只切换 `POWER_EFFICIENCY` 模式，不修改 target。业务确实允许延长完成时间时，应用仍需用 `updateTargetWorkDuration()` 更新预算，并继续报告 actual。视频处理、同步或推理是否适用，要按产品的延迟目标判断，业务名称本身说明不了问题。
+除了上报时长，session 还能声明节能偏好：`Session#setPreferPowerEfficiency(boolean)` 从 API 35 起公开。开启后表示这组线程可以安全地优先采用节能调度；电源 AIDL 将它描述为对用户可感知性能不敏感的工作。r1 的 native 实现只切换 `POWER_EFFICIENCY` 模式，不修改 target。业务确实允许延长完成时间时，应用仍需用 `updateTargetWorkDuration()` 更新预算，并继续报告 actual。视频处理、同步或推理是否适用，我们要按产品的延迟目标判断，业务名称本身说明不了问题。
 
 
 ### Android 16 workload hint
@@ -223,7 +223,7 @@ session.reportActualWorkDuration(duration);
 - `APerformanceHint_notifyWorkloadReset()`：工作即将开始或负载特征完全改变时，通知系统不再沿用此前的负载判断。
 - `APerformanceHint_notifyWorkloadSpike()`：标记一次性的高开销周期，告诉系统别把它当成长期负载。
 
-系统对这些 hint 的发送频率有按应用计的限制；设备不支持的 hint 可能被静默忽略；调用仍需检查返回码，限流可返回 `EBUSY`，服务通信失败可返回 `EPIPE`，CPU 与 GPU 同时请求按两条 hint 计数。这些提示应在工作周期开始前或尽早发送，晚到时可能被理解为下一周期；它们适合原因明确的大幅变化，持续高负载仍应通过 target / actual 反馈表达。
+系统对这些 hint 的发送频率有按应用计的限制。设备不支持的 hint 可能被静默忽略。调用仍需检查返回码，限流可返回 `EBUSY`，服务通信失败可返回 `EPIPE`，CPU 与 GPU 同时请求按两条 hint 计数。这些提示我们应在工作周期开始前或尽早发送，晚到时可能被理解为下一周期；它们适合原因明确的大幅变化，持续高负载仍应通过 target / actual 反馈表达。
 
 Java `sendHint()` 及 `CPU_LOAD_*`、`GPU_LOAD_*` 常量属于测试 API（`@TestApi`）或隐藏接口，普通应用不要依赖它们。
 
@@ -236,13 +236,13 @@ Java `sendHint()` 及 `CPU_LOAD_*`、`GPU_LOAD_*` 常量属于测试 API（`@Tes
 
 调用间隔过短时可能拿到缓存值。要指定计算窗口或 CPU TID，先查询设备支持的窗口范围，再处理参数、TID 归属和 CPU 亲和性（affinity，即线程允许运行在哪些 CPU 上）校验的异常。CPU / GPU Headroom 适合在场景切换时或以较低频率调整质量，不适合放进渲染关键路径。
 
-这些数值主要反映过去一段时间的使用情况。调度与频率会在查询后继续变化，存在检查时与使用时状态不同的问题（TOCTOU）。零散或低负载场景里的读数更适合监测，单次高余量不能保证下一周期仍有同样的容量。持续负载应结合连续读数和实际工作时长判断，避免每次轮询后都调整画质。
+这些数值主要反映过去一段时间的使用情况。调度与频率会在查询后继续变化，存在检查时与使用时状态不同的问题（TOCTOU）。零散或低负载场景里的读数更适合监测，单次高余量只代表这一次查询，下一周期未必仍有同样的容量。持续负载应结合连续读数和实际工作时长判断，避免每次轮询后都调整画质。
 
 ## Thermal API：先读懂状态，再决定降级
 
 ### Thermal Status 的语义
 
-Headroom 读的是余量，Thermal API 给的是系统当前的热状态。应用侧 Java 入口位于 `PowerManager`：`getCurrentThermalStatus()` 直接返回当前等级，`addThermalStatusListener()` 在等级变化时回调。等级描述平台报告的热严重程度；r1 的普通应用整体 status 主要取 SKIN 传感器的最严重状态，各 CPU/GPU 域的限制情况，未必都完整反映在这一个等级里；`NONE` 之下某个芯片域也可能已经受限。源码里这些等级的定义如下：
+Headroom 读的是余量，Thermal API 给的是系统当前的热状态。应用侧 Java 入口位于 `PowerManager`：`getCurrentThermalStatus()` 直接返回当前等级，`addThermalStatusListener()` 在等级变化时回调。等级描述平台报告的热严重程度。r1 的普通应用整体 status 主要取 SKIN 传感器的最严重状态，各 CPU/GPU 域的限制情况，未必都完整反映在这一个等级里。`NONE` 之下某个芯片域也可能已经受限。源码里这些等级的定义如下：
 
 | 状态 | 平台语义 | 应用侧常见处理 |
 |---|---|---|
@@ -267,7 +267,7 @@ API 文档给出的使用限制是：
 - 预测越远，不确定性越高。
 - `NaN` 也可能表示设备不支持该能力。
 
-游戏开发指南建议约每 10 秒采样一次，适合大多数持续负载。下面的代码在独立线程中定期读取 10 秒预测值和当前 Thermal Status，并把无效预测保留为未知值：
+游戏开发指南建议约每 10 秒采样一次，适合大多数持续负载。下面的代码里，我们在独立线程中定期读取 10 秒预测值和当前 Thermal Status，并把无效预测保留为未知值：
 
 ```java
 ScheduledExecutorService thermalWorker =
@@ -288,7 +288,7 @@ thermalWorker.scheduleWithFixedDelay(() -> {
 
 图：采样时始终处理当前 thermal status。预测为 NaN 时保留未知状态，SEVERE 等当前等级照常处理，NaN 也保持未知而非填成零。有效预测可辅助提前减载；恢复应使用更低阈值、冷却确认和逐档策略。10 秒轮询只是指南起点，策略动作需交给所属工作线程执行。
 
-API 35 的 `getThermalHeadroomThresholds()` 返回设备定义的状态阈值，Map 只包含设备已定义的等级，不能假定每个等级都有条目。热服务尚未就绪时可抛出 `IllegalStateException`，能力未启用时可抛出 `UnsupportedOperationException`；读取失败时仍需依据当前 Thermal Status 处理降级。
+API 35 的 `getThermalHeadroomThresholds()` 返回设备定义的状态阈值，Map 只包含设备已定义的等级，设备未定义的等级就没有条目。热服务尚未就绪时可抛出 `IllegalStateException`，能力未启用时可抛出 `UnsupportedOperationException`；读取失败时仍需依据当前 Thermal Status 处理降级。
 
 Android 16 起，这张阈值表可能在运行期间变化；Java `addThermalHeadroomListener()` 与 NDK `AThermal_registerThermalHeadroomListener()` 可以接收 headroom 或阈值的显著变化。不过监听器（listener）不会仅因预测值变化就持续回调，主动预测还是要靠低频轮询。
 
@@ -309,11 +309,11 @@ CPU 频率没有上升，未必是 HintSession 失效：当前资源可能已经
 
 ## Game Mode 与 Game State
 
-Game Mode 表达用户想要什么，Game State 表达游戏正在哪个阶段。
+Game Mode 表达用户想要什么，Game State 表达游戏正在哪个阶段。这两个接口我们分开看。
 
 ### Game Mode 表达用户偏好
 
-`GameManager#getGameMode()` 从 Android 12（API 31）起公开，首批只覆盖部分设备；Android 13 及以后设备提供更一致的可用范围。应用需要声明为游戏（game），并在每次 `onResume()` 后重新查询模式。部分设备类型可能不提供 `GameManager` 服务，拿到系统服务后仍要检查返回值是否为空。
+`GameManager#getGameMode()` 从 Android 12（API 31）起公开，首批只覆盖部分设备；Android 13 及以后设备提供更一致的可用范围。应用需要声明为游戏（game），并在每次 `onResume()` 后重新查询模式。部分设备类型可能不提供 `GameManager` 服务，拿到系统服务后我们仍要检查返回值是否为空。
 
 模式值表达用户偏好或平台状态，不对应一套固定的画质参数：
 
@@ -362,7 +362,7 @@ Android 13（API 33）增加 `GameManager#setGameState(GameState)`。`GameState`
 - `mode`：菜单 / 非活动、可中断 gameplay、不可中断 gameplay 或内容展示。
 - `label`、`quality`：可选的开发者自定义整数标识。
 
-下面的代码将当前阶段上报为不可中断的实时对战：
+下面我们将当前阶段上报为不可中断的实时对战：
 
 ```java
 GameState state = new GameState(
@@ -397,9 +397,9 @@ gameManager.setGameState(state);
 
 ### 采集什么
 
-ADPF 没有向所有设备承诺提供固定名为 `power.hint_session` 或 `power.thermal` 的界面轨道（UI track）。厂商实现、trace（性能跟踪） 配置和 Perfetto 版本都会影响可见数据。我们至少采集这些：
+ADPF 没有向所有设备承诺提供固定名为 `power.hint_session` 或 `power.thermal` 的界面轨道（UI track）。厂商实现、trace（性能跟踪）配置和 Perfetto 版本都会影响可见数据。我们至少采集这些：
 
-- FrameTimeline（系统记录的预期帧与实际帧时间线）或应用自己的帧边界，用于对照 deadline 与实际完成时间。
+- FrameTimeline（系统记录的预期帧与实际帧时间线）或应用自己记录的帧起止点，用于对照 deadline 与实际完成时间。
 - `sched_switch`、`sched_wakeup` 等调度事件，观察 session 线程运行在哪些 CPU 上。
 - CPU frequency 与可用的 GPU frequency / counter（随时间变化的数值轨道），用于观察资源状态。
 - thermal 相关 counter，或应用自行记录的 thermal status / headroom。
@@ -411,7 +411,7 @@ ADPF 没有向所有设备承诺提供固定名为 `power.hint_session` 或 `pow
 
 ### 怎样判断结果
 
-先确定 session 覆盖的 TID 和工作周期，再从掉帧区间向外看：
+我们先确定 session 覆盖的 TID 和工作周期，再从掉帧区间向外看：
 
 1. actual duration 是持续超过 target，还是只有一次性尖峰（spike）。
 2. 关键线程是否获得更及时的运行机会，CPU/GPU 是否已经够用。
@@ -421,7 +421,7 @@ ADPF 没有向所有设备承诺提供固定名为 `power.hint_session` 或 `pow
 成功不一定表现为更高频率。如果帧时间稳定，同时平均频率或功耗下降，系统也可能作出了更合适的决策。判断因果关系需要在同一设备上做多轮 A/B 对照，并保持初始温度和测试场景接近；单次 trace 只能提供线索。
 
 <!-- gracker-diagram: ch05-04-perfetto-evidence-and-controlled-ab -->
-![用同窗证据找瓶颈，再做同机 A/B 验证收益](../../assets/diagrams/ch05/ch05-04-perfetto-evidence-and-controlled-ab.png)
+![用同一时间窗内的记录找瓶颈，再做同机 A/B 验证收益](../../assets/diagrams/ch05/ch05-04-perfetto-evidence-and-controlled-ab.png)
 
 图：先对齐 target、actual 与帧 deadline，再区分线程 Running、Runnable 等待和依赖阻塞，核对频率、容量与热状态。提示上报、策略兑现和业务结果不是一个时间点；低频也可能代表需求已经满足。用同机交错 A/B 比较相同体验目标下的掉帧、完成时间、能量和持续稳定性，单看峰值 GHz 容易得出错误结论。
 
@@ -469,9 +469,9 @@ Performance Hint API 可服务相机预览、视频编辑、AR、地图和周期
 
 Unity 和 Unreal 都有官方接入件，我们先看它们各自提供什么。
 
-Unity 官方 Android provider（平台适配组件） 支持 Unity 2021.3 及以上、Adaptive Performance 5.0 及以上；Unity 2021 / 2022 的包管理器可能默认安装 4.0，需要手动升级。官方还建议使用较新的 Android provider 1.2；1.0 只在 Pixel 设备上启用。
+Unity 官方 Android provider（平台适配组件）支持 Unity 2021.3 及以上、Adaptive Performance 5.0 及以上；Unity 2021 / 2022 的包管理器可能默认安装 4.0，需要手动升级。官方还建议使用较新的 Android provider 1.2；1.0 只在 Pixel 设备上启用。
 
-该指南描述的 provider 会逐帧把 CPU 与 GPU 时长相加后作为 actual 上报，并按渲染帧率设置 target。接入时要核对所用包版本和 session 覆盖的工作边界；不能据此推断 provider 已分别填写 `WorkDuration` 的 CPU / GPU 字段。项目仍要根据自身内容调校分辨率、细节层级（LOD）、阴影和帧率调节器（scaler）。
+该指南描述的 provider 会逐帧把 CPU 与 GPU 时长相加后作为 actual 上报，并按渲染帧率设置 target。接入时要核对所用包版本和 session 覆盖的工作范围；单凭指南的这段描述，判断不了 provider 是否已分别填写 `WorkDuration` 的 CPU / GPU 字段。项目仍要根据自身内容调校分辨率、细节层级（LOD）、阴影和帧率调节器（scaler）。
 
 Android Developers 提供 Unreal ADPF 插件（plugin）；当前引擎支持表列出 Unreal Engine 4.25 及以上。插件分别为游戏线程（game thread）与渲染 / RHI 线程建立 hint session，并结合 thermal 信号调整 Unreal 的可扩展画质系统（Scalability）。默认设置只适合作为起点，项目应保留同机基线和自定义质量档位。
 
