@@ -20056,6 +20056,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/10-third-party-hook-observability.md",
+      "close_note": "15.10 合并 ABI、ART、GC、HPROF、dispatch、VSync、unwind、CFI 重复释义，区分仓库 fork 与创建子进程的 fork()。Android 17 bionic libc/include/unistd.h:98–104；Matrix 3b8293bd ResourceConfig.java:30–40、ForkDumpProcessor.java:32–54、memory_util.cpp:267–280、489–497。全文 regloss 9→0，首节 6→0。核查见 logs/rework/2026-12-15-20261215-093507-rework-ae86824c-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261215-093507-rework-ae86824c",
       "created_at": "2026-12-14T23:42:23.351001+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261214-233007-cn-rewrite-ae86824cd613165f",
@@ -20064,10 +20067,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "15.10 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=6，全文 9），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-14T23:42:23.351001+08:00"
+      "updated_at": "2026-12-15T09:44:59.589829+08:00"
     },
     {
       "chapter": "src/part4-system/ch19-oem/04-power-hal-schedutil-power-stats.md",
