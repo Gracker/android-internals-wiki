@@ -128,7 +128,7 @@ flowchart LR
 
 ### `DynamicLayout`：面向可变或可选择文本
 
-`TextView.useDynamicLayout()` 在以下任一条件成立时返回 true：
+我们先看 `TextView` 什么时候判定文本需要 `DynamicLayout`：`TextView.useDynamicLayout()` 在以下任一条件成立时返回 true：
 
 - 文本可选择；
 - `mSpannable` 非空，并且当前文本没有以 `PrecomputedText` 形式保存。
@@ -191,9 +191,9 @@ Layout 选定之后，排版准备进入 Minikin。这一层做三件事：字�
 
 ### LayoutCache 与 StrikeCache
 
-整形结果缓存在 Minikin 的 `LayoutCache` 里：这是进程内单例的 LRU（Least Recently Used，最近最少使用）缓存，当前最多保存 5000 个条目；待整形的 piece（文本片段）长度达到 128 个 UTF-16 code unit 时，会绕过这层缓存直接计算。
+整形结果和字形资源各有自己的缓存，我们先把每个缓存各自复用的对象分清。整形结果缓存在 Minikin 的 `LayoutCache` 里：这是进程内单例的 LRU（Least Recently Used，最近最少使用）缓存，当前最多保存 5000 个条目；待整形的 piece（文本片段）长度达到 128 个 UTF-16 code unit 时，会绕过这层缓存直接计算。
 
-缓存键里装了大量排版参数：文字上下文与 range（范围）、font collection ID（字体集合标识）、字号、scale/skew（缩放与倾斜）、letter/word spacing（字距与词距）、locale（语言区域）、方向、font feature（字体特性）、variation settings（可变字体轴设置）和 hyphen edit（连字符边界状态）都在其中。可用宽度恰恰不在键里，由此得出三条实用判断：
+缓存键里装了大量排版参数：文字上下文与 range（范围）、font collection ID（字体集合标识）、字号、scale/skew（缩放与倾斜）、letter/word spacing（字距与词距）、locale（语言区域）、方向、font feature（字体特性）、variation settings（可变字体轴设置）和 hyphen edit（连字符边界状态）都在其中。可用宽度恰恰不在键里，我们由此得出三条实用判断：
 
 - 宽度变化通常会让 `StaticLayout` 重新断行，但相同 shaping piece 仍可能命中 Minikin 缓存；
 - 文本、字体、locale、方向或 variation settings 改变，会形成不同的缓存键；
@@ -350,7 +350,7 @@ try {
 }
 ```
 
-`buildSpans` 已经超时，问题在内容处理，先修它；它很短而后续窗口级 `measure` 变长，再回头看 Layout、可用宽度和 metrics。自定义 trace 给出的只是 wall time（墙钟时间），线程当时在执行、被抢占还是等待，要配合 CPU 采样栈、线程状态和 FrameTimeline 才能判断。
+`buildSpans` 已经超时，问题在内容处理，先修它；它很短而后续窗口级 `measure` 变长，再回头看 Layout、可用宽度和 metrics。自定义 trace 给出的只是 wall time（墙钟时间），线程当时在执行、被抢占还是等待，我们要配合 CPU 采样栈、线程状态和 FrameTimeline 才能判断。
 
 ### 基准测试的对照组
 
@@ -367,7 +367,7 @@ try {
 
 ## 版本演进
 
-下表按版本与组件列出可核对的变化，以及每一项对性能分析的影响。
+下表按版本与组件列出我们可以核对的变化，以及每一项对性能分析的影响。
 
 | 版本与组件 | 可核对变化 | 对性能分析的影响 |
 |---|---|---|
@@ -386,19 +386,19 @@ try {
 
 ### 列表滚动时，每个 TextView 都会重走 measure、layout、draw
 
-Traversal 会依据脏标记、`MeasureSpec`（父 View 下发的尺寸约束）和缓存决定工作量。能复用 DisplayList 的列表项，可能只需改变位置；新 bind、宽度变化或 `requestLayout()` 才可能重建文字 Layout。
+排查列表滚动时，我们先看 Traversal 依据什么决定工作量：脏标记、`MeasureSpec`（父 View 下发的尺寸约束）和缓存。能复用 DisplayList 的列表项，可能只需改变位置；新 bind、宽度变化或 `requestLayout()` 才可能重建文字 Layout。
 
 ### 单行文本一定使用 BoringLayout
 
-单行配置还要经过文本转换、字符与方向检查、段落级 Span 检查，以及宽度和 ellipsize 判断。`isBoring()` 检查的是显示文本；`setSingleLine(true)` 会转换换行符，判断 Layout 类型要看转换后的显示文本。
+单行配置还要经过文本转换、字符与方向检查、段落级 Span 检查，以及宽度和 ellipsize 判断。`isBoring()` 检查的是显示文本；`setSingleLine(true)` 会转换换行符，所以我们判断 Layout 类型时，看的是转换后的显示文本。
 
 ### 所有 Span 都会让 shaping 成本成倍增加
 
-直接改变对应排版阶段的，是改变 metrics 的 Span、`ReplacementSpan` 或段落级 Span；颜色和点击 Span 的主要成本在绘制或交互，统计时应与 `MetricAffectingSpan` 分开算。
+直接改变对应排版阶段的，是改变 metrics 的 Span、`ReplacementSpan` 或段落级 Span；颜色和点击 Span 的主要成本在绘制或交互，我们统计时要把它们与 `MetricAffectingSpan` 分开算。
 
 ### PrecomputedText 已经算好最终换行
 
-它预计算的是段落测量和 glyph positioning，Params 里没有最终宽度；`StaticLayout` 仍要按当时的宽度、maxLines、ellipsize 和行距计算行布局。
+我们要分清它预计算的范围。它预计算的是段落测量和 glyph positioning，Params 里没有最终宽度；`StaticLayout` 仍要按当时的宽度、maxLines、ellipsize 和行距计算行布局。
 
 ### RenderThread 慢说明 TextView.onMeasure 慢
 
