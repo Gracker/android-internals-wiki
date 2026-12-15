@@ -20623,9 +20623,9 @@
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
-      "close_note": "按 SF postTime 和 latch 时的 acquire 状态解释已采纳 buffer；对 drop、无 buffer、缺预测等记录保留行并留空差值，拆开分类和呈现结果。两条 SQL 在合成 trace 上验证。",
+      "close_note": "以 postTime、latch 取值及 drop 分开解释末端；两版 Trace Processor 的合成回归均保留异常行并留空不可比的差值。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261215-180507-81b7213c",
+      "closed_run_id": "20261215-200507-b50e7c30",
       "created_at": "2026-12-15T18:27:33.529149+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261215-180507-81b7213c",
@@ -20640,16 +20640,16 @@
         "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/proto/frame_timeline_event_parser.cc",
         "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/prelude/after_eof/events.sql"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "SurfaceFrame 末端混用了 App 入队、SF postTime 与丢帧时刻，SQL 也对无 buffer 的记录计算超期。",
       "type": "trace-attribution",
-      "updated_at": "2026-12-15T18:27:33.604609+08:00"
+      "updated_at": "2026-12-15T20:21:12.311489+08:00"
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
-      "close_note": "按普通和同步两条路径改写，替换误导图示；交代额外 acquire 条件，区分 QueuedBuffer、BufferTX 和释放通知。",
+      "close_note": "已核实 syncNextTransaction 在 BLAST 内创建事务，单次与连续模式分别说明。补齐 N+1、额外 acquire、QueuedBuffer 和 BufferTX 的条件。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261215-180507-81b7213c",
+      "closed_run_id": "20261215-200507-b50e7c30",
       "created_at": "2026-12-15T18:27:33.679330+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261215-180507-81b7213c",
@@ -20663,16 +20663,16 @@
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp",
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.h"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "同步事务的创建方和 BLAST 实际可持有的 buffer 数与 r1 实现不一致。",
       "type": "source-accuracy",
-      "updated_at": "2026-12-15T18:27:33.754249+08:00"
+      "updated_at": "2026-12-15T20:21:12.382165+08:00"
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
-      "close_note": "用 Presented / Validated 分支表替换旧图，按实际 fence 集合、CLIENT 缓存与 SF 合并依赖解释反馈，修正时序图。",
+      "close_note": "Composer3 的两种结果与 HWComposer 分支一致。已核对缓存复用、按层实际返回的 fence 集合和合成依赖。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261215-180507-81b7213c",
+      "closed_run_id": "20261215-200507-b50e7c30",
       "created_at": "2026-12-15T18:27:33.829810+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261215-180507-81b7213c",
@@ -20687,16 +20687,16 @@
         "https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/ReleaseFences.aidl",
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "HWC 快路径图文误写 AIDL 结果，且假定每层都有 release fence、每次 CLIENT 都要重画。",
       "type": "source-accuracy",
-      "updated_at": "2026-12-15T18:27:33.908268+08:00"
+      "updated_at": "2026-12-15T20:21:12.453689+08:00"
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
-      "close_note": "用调用关系替代旧配图，区分内部双参数 TRAVERSAL 与公开单参数 ANIMATION，保留同步屏障边界。",
+      "close_note": "用重载对照表替代错误的 Runnable 图示。核实内部双参 TRAVERSAL、API 33 公开单参 ANIMATION 及 COMMIT 的顺序。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261215-180507-81b7213c",
+      "closed_run_id": "20261215-200507-b50e7c30",
       "created_at": "2026-12-15T18:27:33.984758+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261215-180507-81b7213c",
@@ -20710,10 +20710,10 @@
         "https://android.googlesource.com/platform/frameworks/base/+/android-13.0.0_r1/core/api/current.txt",
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/current.txt"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "调度配图仍标注 TRAVERSAL runnable，容易把框架与公开的 postVsyncCallback 重载混为一谈。",
       "type": "diagram-source-drift",
-      "updated_at": "2026-12-15T18:27:34.065748+08:00"
+      "updated_at": "2026-12-15T20:21:12.525190+08:00"
     },
     {
       "chapter": "src/part2-performance/ch09-anr/07-android17-anr-prewarning.md",
@@ -20807,6 +20807,30 @@
       "summary": "输入 ANR 归责对象、类型与 AMS 入口需分开判断",
       "type": "input-attribution",
       "updated_at": "2026-12-15T18:55:45.514810+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
+      "close_note": "核对 Android 16/17 r1 签名、弃用与替代开关，以及 HWUI 请求关闭节流和异步/不可阻塞的 EGL 分支。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-200507-b50e7c30",
+      "created_at": "2026-12-15T20:11:34.431805+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-200507-b50e7c30",
+      "details": "补齐两个独立的 API 开关、旧接口时机、HDR 和模糊区域约束；说明 HWUI 绑定时请求关闭节流，区分 EGL 上一帧写 fence 与 dequeue 等待。",
+      "id": "AIW-13.1-P2-r1-surface-flags-throttling",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/current.txt",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Surface.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp"
+      ],
+      "status": "fixed",
+      "summary": "SurfaceView 旧 Z-order 迁移和 Surface 节流的适用条件不全，容易误判标准窗口的等待。",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-15T20:21:12.593653+08:00"
     }
   ],
   "schema_version": 1
