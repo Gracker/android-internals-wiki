@@ -20451,6 +20451,138 @@
       "summary": "区分 ART 诊断后缀与重试条件、pthread 返回码与 errno、分配栈与释放记录",
       "type": "source-accuracy",
       "updated_at": "2026-12-15T14:22:18.922819+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "分开说明布局入口、缓存收缩和预取两次估算；说明内层沿用原 deadline 以及未绑定 holder 的去向。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "created_at": "2026-12-15T14:40:47.041621+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "details": "RV OnLayout 不包住 onMeasure；内层 forced 标签与传入的 deadline 不对应。创建成功也不保证绑定成功，缓存上限不代表实际数量。",
+      "id": "finding-22-2-rv-trace-budget",
+      "log_path": "logs/audit/2026-12-15-20261215-143507-idle-audit-65bfff0c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "androidx.recyclerview:recyclerview:1.4.0 sources.jar (RecyclerView.java)",
+        "androidx.recyclerview:recyclerview:1.4.0 sources.jar (GapWorker.java)",
+        "androidx.recyclerview:recyclerview:1.4.0 sources.jar (LinearLayoutManager.java)"
+      ],
+      "status": "fixed",
+      "summary": "RecyclerView 的布局切片、缓存上限与嵌套预取预算容易误读",
+      "type": "trace-interpretation",
+      "updated_at": "2026-12-15T14:50:31.550030+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "区分 null、空列表和同一引用，补足不可变范围及 Paging 数据访问、刷新与失效契约。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "created_at": "2026-12-15T14:40:47.103738+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "details": "快照在 diff 结束后仍可作为下次比较的旧列表；Paging 的 refresh 更新代际，不要求重新收集 Flow。",
+      "id": "finding-22-2-list-snapshots",
+      "log_path": "logs/audit/2026-12-15-20261215-143507-idle-audit-65bfff0c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "androidx.recyclerview:recyclerview:1.4.0 sources.jar (DiffUtil.java)",
+        "androidx.recyclerview:recyclerview:1.4.0 sources.jar (AsyncListDiffer.java)",
+        "androidx.recyclerview:recyclerview:1.4.0 sources.jar (ListAdapter.java)",
+        "https://developer.android.com/reference/kotlin/androidx/paging/compose/LazyPagingItems"
+      ],
+      "status": "fixed",
+      "summary": "列表快照的不可变范围和刷新代际表述不准",
+      "type": "api-contract",
+      "updated_at": "2026-12-15T14:50:31.611133+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "按示例谓词说明回调，区分索引与 layoutInfo、滚回与重建，并区分列表键和已弃用的保存键。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "created_at": "2026-12-15T14:40:47.164097+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "details": "首项偏移不等于索引变化；snapshotFlow 可合并快速变化，父级保存状态时也会清理已离开组合的项。",
+      "id": "finding-22-2-lazy-state",
+      "log_path": "logs/audit/2026-12-15-20261215-143507-idle-audit-65bfff0c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "androidx.compose.foundation:foundation:1.12.0 sources.jar (LazyListState.kt)",
+        "androidx.compose.foundation:foundation:1.12.0 sources.jar (LazySaveableStateHolder.kt)",
+        "androidx.compose.runtime:runtime:1.12.0 sources.jar (SnapshotFlow.kt)",
+        "androidx.compose.runtime:runtime-saveable:1.12.0 sources.jar (RememberSaveable.kt)"
+      ],
+      "status": "fixed",
+      "summary": "首项索引、滚动事件与离屏状态恢复的边界不清",
+      "type": "api-contract",
+      "updated_at": "2026-12-15T14:50:31.670555+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "标明 idle_frame 触发及复位条件、可选预取阶段，保留 1.12.0 示例并标出 1.13.0 的迁移位置和失效开关。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "created_at": "2026-12-15T14:40:47.227997+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "details": "1.12.0 Android 调度器可以给队首请求无上限预算。1.13.0 改用布局参数，旧实验开关已移除。",
+      "id": "finding-22-2-lazy-prefetch-version",
+      "log_path": "logs/audit/2026-12-15-20261215-143507-idle-audit-65bfff0c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "androidx.compose.foundation:foundation-android:1.12.0 sources.jar (PrefetchScheduler.android.kt)",
+        "androidx.compose.foundation:foundation:1.12.0 sources.jar (LazyLayoutPrefetchState.kt)",
+        "androidx.compose.foundation:foundation:1.12.0 sources.jar (ComposeFoundationFlags.kt)",
+        "https://developer.android.com/jetpack/androidx/releases/compose-foundation",
+        "https://developer.android.com/develop/ui/compose/lists"
+      ],
+      "status": "fixed",
+      "summary": "预取预算漏掉空闲分支，示例缺少缓存窗口迁移及回退标志移除条件",
+      "type": "version-boundary",
+      "updated_at": "2026-12-15T14:50:31.731767+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "分开列出兼容测试、速度上报有效期、FrameTimeline 和组合跟踪前提；删去无依据的数量阈值。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "created_at": "2026-12-15T14:40:47.290640+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-143507-idle-audit-65bfff0c",
+      "details": "可调试包的兼容性试验与发布版测量不能混用；帧指标和跟踪数据源有各自的版本要求。原文还给出了无出处的 20 项阈值。",
+      "id": "finding-22-2-perf-observation",
+      "log_path": "logs/audit/2026-12-15-20261215-143507-idle-audit-65bfff0c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/about/versions/17/changes/messagequeue",
+        "https://developer.android.com/reference/androidx/benchmark/macro/FrameTimingMetric",
+        "https://developer.android.com/develop/ui/compose/tooling/tracing",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "兼容性开关、帧指标与组合跟踪缺少适用条件",
+      "type": "availability",
+      "updated_at": "2026-12-15T14:50:31.795491+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "created_at": "2026-12-15T14:44:27.613766+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261215-143007-cn-rewrite-095295f008012930",
+      "details": "rank 分 = 2×neg_per_1k + jargon + regloss + 3×banned。全文否定只剩 2 处，都在「> **版本警告**：r1 的帮助文本与实际调用链也不一致……」提示块内（改写后 L365）：①「因此这一源码按 MiB 转换数字，不能按帮助当作总 RAM 百分比」②「不能据此保证恢复默认限制」。车道规则禁止修改提示块，H2 cjk≈3.1k 时 2 处否定即 0.64/1k → 1.28 → 1.3；jargon/regloss/banned 均已为 0。本轮（第 3 轮，2026-12-15）清掉了可达残渣（jargon 1→0，我们 17→22，长句/表格导语），改后仍在 rank --top 80 第 17 行。处理建议（二选一，需人工或允许改提示块的车道执行）：A) 把提示块两句改成正面陈述，例如「因此这一源码按 MiB 转换数字，帮助文本里的总 RAM 百分比要按目标构建重新核对」「r1 解析 none 为 -1 后也会乘以 MiB，进入 native setLimit() 的忽略负值范围，默认限制是否恢复并未得到验证」；B) 让 aiw-chinese-rewrite 选择器把本章列为地板豁免，否则每 3 天冷却后会再花一整轮只为「我们」+1。附带：冻结决策表单元「数据边界清楚时拆进程」与正文改后的「IPC 数据范围」措辞不一致，可一并统一。",
+      "id": "finding-7d8b05859a36",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "H2「进程内存预算管理」rank 1.3 是冻结「版本警告」提示块内 2 处否定的地板，改写车道无法清零，本章每次冷却后都会重入选",
+      "type": "style-negation-floor",
+      "updated_at": "2026-12-15T14:44:27.613766+08:00"
     }
   ],
   "schema_version": 1
