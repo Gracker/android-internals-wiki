@@ -20849,6 +20849,135 @@
       "summary": "5.8 受保护括注构成 rank 结构下限（最差 H2「应用层热路径」2.4 = live set 括注内的计数否定「无法」；另有 primitive/array、等待唤醒 两组句内重复加注），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里改括注措辞 / 合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-15T22:11:26.865810+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "将窗口遍历放回 TRAVERSAL，区分 API 33 单参数回调及合并调度条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-220507-722b8385",
+      "created_at": "2026-12-15T22:27:02.383789+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-220507-722b8385",
+      "details": "ViewRootImpl.java:3307-3352,11445-11451 Choreographer.java:656-681,1201-1241",
+      "id": "finding-ch02-01-traversal-dispatch",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-220507-20261215-220507-722b8385-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java#3307",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java#656"
+      ],
+      "status": "fixed",
+      "summary": "总图把窗口遍历排在 COMMIT 后，未区分内部与公开的 VSync 回调",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T22:27:02.454730+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "按 Android 17 调整 draw 顺序，区分失效、重录与像素更新，说明重载弃用和旧系统警告。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-220507-722b8385",
+      "created_at": "2026-12-15T22:27:02.524932+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-220507-722b8385",
+      "details": "View.java:21379-21433,24339-24352,25493-25537 ViewGroup.java:6201-6207,6244-6249",
+      "id": "finding-ch02-01-view-invalidation",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-220507-20261215-220507-722b8385-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#21379",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewGroup.java#6201"
+      ],
+      "status": "fixed",
+      "summary": "把无参 invalidate 解释为区域重绘，且把滚动裁剪误列为背景后的固定步骤",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T22:27:02.596895+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "统一 native 类型，分别说明 waitForFence=false、setBuffer、本地 apply 与外部事务。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-220507-722b8385",
+      "created_at": "2026-12-15T22:27:02.668915+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-220507-722b8385",
+      "details": "BLASTBufferQueue.cpp:589-600,653-668,723-726 BufferItemConsumer.cpp:210-230 SurfaceComposerClient.cpp:1701-1722",
+      "id": "finding-ch02-01-blast-transaction-handoff",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-220507-20261215-220507-722b8385-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp#589",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferItemConsumer.cpp#210",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/SurfaceComposerClient.cpp#1701"
+      ],
+      "status": "fixed",
+      "summary": "BLAST 事务类型写成 SurfaceControl::Transaction，提交图未区分获取、写入事务和外部提交",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T22:27:02.740797+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "按实际指标端点说明取帧和绘制，补充 RenderThread 上对照 dequeue 的方法。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-220507-722b8385",
+      "created_at": "2026-12-15T22:27:02.809164+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-220507-722b8385",
+      "details": "FrameMetrics.java:286-314 CanvasContext.cpp:730-742 SkiaVulkanPipeline.cpp:69-71,130-145",
+      "id": "finding-ch02-01-issue-duration-getframe",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-220507-20261215-220507-722b8385-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#286",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#730",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaVulkanPipeline.cpp#69"
+      ],
+      "status": "fixed",
+      "summary": "COMMAND_ISSUE_DURATION 只解释成发命令，遗漏取帧可能带来的等待",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T22:27:02.875936+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "区分两种 token，补明 pending 用 queue time、无效 token 不输出及回看 fence 的条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-220507-722b8385",
+      "created_at": "2026-12-15T22:27:02.948258+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-220507-722b8385",
+      "details": "FrameTimeline.cpp:481-487,1215-1219,1277-1289,1992-1994 frame_timeline_event.proto:26-30,117-122,181-182",
+      "id": "finding-ch02-01-surface-frame-link-pending",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-220507-20261215-220507-722b8385-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#481",
+        "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/protos/perfetto/trace/android/frame_timeline_event.proto#26"
+      ],
+      "status": "fixed",
+      "summary": "FrameTimeline 关联缺少显示帧字段，常规结束点说明遗漏 acquire 时间仍为 pending 的回退",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T22:27:03.016583+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "区分 API 35 逐帧速度上报、API 37 映射与实际呈现；核对 px/s 转 dp/s、>= 比较和回退，并用主机 JVM 测试分支。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-220507-722b8385",
+      "created_at": "2026-12-15T22:27:03.085484+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-220507-722b8385",
+      "details": "View.java:34954-34984,35040-35096,35221-35232 ScrollView.java:1640-1643 FrameRateVelocityData.java:58-88,180-184",
+      "id": "finding-ch02-01-fling-velocity-vote",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-220507-20261215-220507-722b8385-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#34954",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/widget/ScrollView.java#1640",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/display/config/FrameRateVelocityData.java#58"
+      ],
+      "status": "fixed",
+      "summary": "滚动帧率映射被写成必须由应用自行查表请求，未区分速度单位与阈值相等的分支",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T22:27:03.158984+08:00"
     }
   ],
   "schema_version": 1
