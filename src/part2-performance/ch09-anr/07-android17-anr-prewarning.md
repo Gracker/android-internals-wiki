@@ -18,8 +18,9 @@ related_chapters:
 - '9.2'
 - '26.1'
 - '3.1'
-last_verified: '2026-10-23'
-last_verified_against: AOSP android-17.0.0_r1（公开 API、warning producer、source flag 与 ProfilingManager all-trigger 顺序复核）
+last_verified: '2026-12-15'
+last_verified_against: AOSP android-17.0.0_r1、Android Developers API 37（预警投递、Input 归因、Profiling 触发、ANR 转储与退出记录关联）
+last_idle_audit_at: '2026-12-15T18:42:06+08:00'
 confidence: medium
 last_deep_review_at: '2026-08-20T13:28:29+08:00'
 sources:
@@ -54,6 +55,20 @@ sources:
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java
 - type: aosp
+  path: frameworks/base/services/core/java/com/android/server/am/StackTracesDumpHelper.java
+- type: aosp
+  path: frameworks/base/core/java/com/android/internal/os/anr/AnrLatencyTracker.java
+- type: aosp
+  path: frameworks/base/core/java/android/os/PerfettoCategories.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/am/TraceErrorLogger.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java
+- type: official
+  path: https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR
+- type: official
+  path: https://developer.android.com/reference/android/os/ProfilingManager
+- type: aosp
   path: frameworks/base/services/core/java/com/android/server/utils/AnrTimer.java
 - type: aosp
   path: frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
@@ -63,6 +78,10 @@ sources:
   path: packages/modules/Profiling/framework/java/android/os/ProfilingManager.java
 - type: aosp
   path: packages/modules/Profiling/framework/java/android/os/ProfilingTrigger.java
+- type: aosp
+  path: packages/modules/Profiling/service/java/com/android/os/profiling/ProfilingService.java
+- type: official
+  path: https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)
 - type: research
   path: DeepResearch/2026-06-15-anr-detection-inputdispatcher-ams-anrhelper-source.md
 - type: aosp
@@ -97,11 +116,11 @@ Android 17 / API 37 增加了公开的 ANR warning（预警） API。应用可�
 
 > 源码基线：本章平台实现以 AOSP `android-17.0.0_r1` 为核对版本。
 
-用这个信号之前，我们先记住三件事：
+收到 warning 时，离 ANR 还有多久？单看回调到达的时间，算不出来。
 
-- warning 只表示“某个计时条件已进入预警点”，此时系统还没有宣告 ANR；
-- warning 之后走不走得到 ANR，取决于阻塞条件是否在 deadline 前恢复；
-- 回调按 best-effort（尽力而为）方式投递，系统可能来不及调用，任务也可能还在 executor（执行器） 里排队，deadline 就先到了。
+- warning 只表示检测路径到了预警点。等应用处理回调时，阻塞可能已经解除，也可能已经发生了 ANR。
+- 到期时，系统还要检查超时条件。比如 InputDispatcher 等待焦点窗口时，如果复查发现窗口已经出现，就不会再为这次等待报告 ANR。
+- 回调按 best-effort（尽力而为）方式投递。系统可能来不及调用，任务也可能还在 executor（执行器）里排队，deadline 就先到了。
 
 原计时器照常走，warning 不会让它暂停或延长。所以这个信号适合记录轻量状态，并把 warning 与事后退出记录关联起来；全线程 dump、同步写盘或网络上传这类重活，留给别的时机做。
 
@@ -173,7 +192,7 @@ ANR 的 timeout 与报告流程见 [9.1 ANR 机制、类型与触发条件](01-a
 
 InputDispatcher 的 `processPreAnrsLocked()` 在该 tag（源码版本） 中只调用了 `processNoFocusedWindowPreAnrLocked()`，普通 input connection（输入连接） timeout（输入连接超时）也就没有沿这段代码发送 warning。ContentProvider call detector、JobService、application start 和 app-triggered ANR 都有对应常量，但常量只是 API 层面的名字，系统是否真的投递过 warning，要看 producer 实现。
 
-warning 覆盖还受 feature flag（功能开关）与计时器实现影响。统计时我们分三类保留：“最终 ANR 无已记录 warning”“有恢复依据的 warning”和“尚未匹配的 warning”。listener 记录量还受注册、排队和丢弃策略影响，它只代表 listener 实际记到的数量；要全量 ANR 的分母，就得另找来源。
+warning 覆盖还受 feature flag（功能开关）与计时器实现影响。统计时，我们把有记录的 warning 分成三类：已匹配到 ANR、有独立依据确认已恢复、尚未匹配。再从最终 ANR 反查，单列没有已记录 warning 的事件。注册时机、排队和丢弃策略都会影响 listener 的记录量，统计全量 ANR 还得另找分母。
 
 ### 3. `AnrWarningResult` 只有五项数据
 
@@ -275,10 +294,11 @@ class AnrWarningRecorder(context: Context) : Closeable {
 }
 ```
 
-`WarningSnapshot` 是示例自定义的不可变类型，只保留最后一条内存快照，进程退出就会丢失；下节那种跨启动关联，要靠下次启动时读取的退出记录来补。调用方须在 `SDK_INT >= 37` 的分支内创建和使用此类，并处理平台 API 不可用或注册异常。容量 16 是示例取舍，不是系统阈值：队列满或已关闭时静默丢弃，统计时要把漏样本算进去。
+`WarningSnapshot` 是示例自定义的不可变类型。recorder 只在内存里保留最后一条快照，进程退出就会丢失。下次启动时，即使查到对应的 ANR 退出记录，也还原不了当时的应用状态。要跨启动匹配，得另行保存 warning，限制写入量并验证开销。
 
+调用方须在 `SDK_INT >= 37` 的分支内创建和使用此类，并处理平台 API 不可用或注册异常。队列容量 16 是示例取值。队列满或 executor 已关闭时，`DiscardPolicy` 会静默丢弃新任务，统计时要考虑漏样本。
 
-recorder 若与进程同寿命，可在 `Application` 初始化时长期保留；短生命周期持有者使用同一实例调用 `close()`。注销不撤回已提交的任务，`shutdownNow()` 也未必中断已执行的回调；接受开关只是减少关闭后的记录，已开始的短任务仍可能完成。需要跨启动诊断时，应另设计经过开销验证的有界持久化流程。
+recorder 若与进程同寿命，可在 `Application` 初始化时长期保留；短生命周期持有者使用同一实例调用 `close()`。注销不撤回已提交的任务，`shutdownNow()` 也未必中断正在执行的回调。已经通过 `accepting` 检查的任务仍可能写入快照。
 
 
 executor 怎么选？官方文档要求避开应用主线程：主线程可能正是被监视的阻塞线程，把回调再次排到主线程会失去预警机会。容易排满的业务线程池同样不适合。
@@ -388,7 +408,9 @@ Android 17 为 `ApplicationExitInfo` 增加了 `getAnrInfo()`。当退出原因�
 - `getTimeoutMillis()`；
 - `isUserPerceptible()`。
 
-同一 producer 计时确实进入对应 ANR 且结构化信息被保留时，warning id 可与 `ApplicationExitInfo.AnrInfo` 关联。下面代码只枚举当前可见的最近 32 条退出记录并打印候选 `(type,id)`，没有读取持久化 warning，也没有完成 boot/session、进程身份及时间范围的实际匹配：
+如果同一次计时最终触发了 ANR，且系统保留了 `AnrInfo`，我们就能用 `(anrType, anrId)` 查找对应的退出记录。`getHistoricalProcessExitReasons()` 从 API 30 起可用，系统只在环形缓冲区里保留最近的记录。用 `Context.BIND_EXTERNAL_SERVICE` 绑定外部服务时，结果还可能包含外部服务进程的退出记录。查询其他 UID 的包需要 `android.permission.DUMP`。
+
+示例先取当前包最近的至多 32 条退出记录，再筛选 `REASON_ANR`，跳过 `anrInfo` 为空的记录。打印出的 `(type,id)` 只是候选键；还要读取持久化的 warning，核对 boot/session、进程身份和时间范围。
 
 ```kotlin
 if (Build.VERSION.SDK_INT >= 37) {
@@ -448,9 +470,13 @@ if (Build.VERSION.SDK_INT >= 37) {
 
 ### 9. 与 ProfilingManager 的关系
 
-Android 16（API 36）的 `ProfilingTrigger.TRIGGER_TYPE_ANR` 会在系统识别 ANR 时，请求一份正在后台运行的 system trace 快照。Android 17 的 `ProfilingManager` 可以内部注册 warning listener，把该 listener 实际执行的时刻写进 trace；这个时间不是 Native producer 的精确生成时刻。该 helper 检查以下条件：
+`ProfilingTrigger.TRIGGER_TYPE_ANR` 从 Android 16（API 36）起可用，请求的是正在运行的 system trace 快照。公开文档把触发点描述为系统识别 ANR 之后、尝试终止应用之前，并明确指出触发不代表进程已被杀。排查 Android 17 的 silent ANR 时要注意一个例外：在 `android-17.0.0_r1` 中，`AnrHelper` 等 `appNotResponding()` 返回后才检查 `systemTriggeredProfilingNew` 和包名，满足条件后由 AMS 异步转发 trigger。后台静默处理分支可能在返回前就已经调用了 `killLocked()`。
 
-- 通过 `registerForAllProfilingResults()` 提供的 executor；
+`addProfilingTriggers()`（API 36）可以单独注册 ANR trigger，`addAllProfilingTriggers()`（API 36.1）可以注册所有类型。系统不保证每次都提供快照。有结果时，只通过 `registerForAllProfilingResults()`（API 35）注册的全局 listener 交付。如果回调失败，系统可能尝试重新投递。
+
+Android 17 的 `ProfilingManager` 还可以在应用进程里注册 warning listener，给 trace 加上预警标记。标记记录的是 listener 执行时间，和系统请求快照的时刻不同。内部注册需要同时满足两个条件：
+
+- `registerForAllProfilingResults()` 已保存应用提供的 executor；
 - 已注册 `TRIGGER_TYPE_ANR` 或 all triggers（所有触发类型）。
 
 `android-17.0.0_r1` 中，内部注册由 `registerAnrWarningListenerIfNeeded()` 完成；它会在 `registerForAllProfilingResults()` 和 `addProfilingTriggers()` 路径后检查上述条件。`addAllProfilingTriggers()` 会记录 all triggers 状态，但该方法自身没有立即调用这个 helper。
@@ -460,7 +486,9 @@ Android 16（API 36）的 `ProfilingTrigger.TRIGGER_TYPE_ANR` 会在系统识别
 
 图：r1 的调用顺序；服务不可用或注册失败时可能提前返回，调用过一次 API，内部标记也未必已经就位。
 
-若只依赖 all triggers 来获得内部 warning trace 标记，保守顺序是先设置 all triggers，再注册全局 profiling result listener；或者直接通过 `addProfilingTriggers()` 注册 `TRIGGER_TYPE_ANR`。
+若只依赖 all triggers 来获得内部 warning trace 标记，可先调用 `addAllProfilingTriggers()`，再注册全局结果 listener。若只关心 ANR，可先注册全局结果 listener，再用 `addProfilingTriggers()` 单独注册 `TRIGGER_TYPE_ANR`。全局 listener 的 executor 还可能承担旧文件清理等任务，排查预警标记延迟时也要看这个队列。
+
+同一批请求中，每种 trigger 只传一次。公开文档提示，含重复或无效类型的请求会被忽略。r1 的 [`ProfilingService`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#1572) 在功能开启时逐项处理：同类型配置会被后一次写入覆盖，遇到不支持的类型还可能抛出 `IllegalArgumentException`。应用端应先检查列表，别依赖系统忽略整批请求。
 
 注册的 listener 会写入一个短 trace section（自定义 trace 区间）：
 
@@ -487,17 +515,18 @@ warning listener 本身不会启动系统 trace，也补不回注册前的历史
 - instant name：`AnrWarningDetected`；
 - args（事件参数）：`anrId`、`errorId`、`anrTimeoutMs`、`consumedTimeMs`。
 
-上面的 warning instant 不含 anrType 或 PID，要靠载荷、producer 与日志补足。最终 `ANR Detected` instant 还要求 `includeAnrInfo` 开启并成功构造非空 AnrInfo；它增加 PID，但同样没有 type/reason 字段。抓取还需采到 `debug.anr` Track Event category，详细配置见 [§9.2](02-anr-kernel-trace-diagnosis.md#3-android-17-中可用的数据源)。
+`ANR Detected` 要求 `includeAnrInfo` 开启且成功构造了 `AnrInfo`。它和 `AnrWarningDetected` 都有 `anrId`、`errorId` 和 `anrTimeoutMs`，但只有预警事件带 `consumedTimeMs`，只有正式事件带 `pid`。两者都没有 `anrType` 和 `reason`。抓取时要采集 `debug.anr` Track Event category，配置见 [§9.2](02-anr-kernel-trace-diagnosis.md#3-android-17-中可用的数据源)。
 
+对齐这两个事件时，先用 `anrId` 和 `errorId` 找候选，再核对载荷里的类型、进程和时间范围。r1 的 `TraceErrorLogger.getOrCreateErrorId()` 只用 `anrId` 查表，`errorId` 相同也不能排除不同类型的事件碰巧用了同一个 id。
 
-分析时，我们可按下面的时间关系核对：
+如果在 `ANR Detected` 之前就看到了目标进程的线程转储，先别排除这份栈。`AnrHelper` 先异步提交首个 PID 的 early dump（优先线程转储），再把 `AnrRecord` 放进队列。消费线程取出记录后，`ProcessErrorStateRecord` 才可能发出 `ANR Detected`，随后请求完整转储。预转储任务何时开始执行，取决于调度。
 
+采到 ActivityManager 的 trace 时，可以在 `system_server` 里找两个区间：
 
-1. `AnrWarningDetected`；
-2. 应用自定义 warning breadcrumb（时间线标记）；
-3. `ANR Detected`；
-4. early dump（优先线程转储）与完整 ANR trace；
-5. 最终退出或恢复事件。
+- `dumpStackTracesTempFile`：工作线程为首个 PID 做预转储。
+- `copyingFirstPid`：生成完整 ANR trace 时，`StackTracesDumpHelper` 等待预转储结果并尝试复制临时文件。复制成功后就跳过这个 PID，区间起点不能当作采栈时间。
+
+应用自定义的 warning breadcrumb（时间线标记）也可能晚于 `ANR Detected`。用它定位回调何时执行，再用退出记录或独立的恢复证据判断结果。
 
 只有 warning instant 而缺少最终 instant 时，我们把恢复依据、最终 ANR 日志、AnrInfo 条件、trace 采集范围和缓冲完整性一起核对，再下结论；缺失标记本身说明不了恢复。应用 breadcrumb 缺失而系统 instant 存在时，再查 Binder、具体 ActivityManager 实例的注册、executor 排队/丢弃及进程存活。
 
@@ -528,7 +557,7 @@ warning 可提示耗时压力，解释时要结合 producer 的预警点、执�
 
 #### 类型常量与实际覆盖
 
-`AnrTypes` 的类型集合比当前 producer 覆盖范围更广。统计平台要按实际收到的 type 记录覆盖率。
+`AnrTypes` 的类型集合比当前 producer 覆盖范围更广。按 `type` 汇总 listener 记录，只能看出收到了哪些类型。要算某一类最终 ANR 的预警覆盖率，分母要用同一统计范围内该类型的全部 ANR，分子只算其中匹配到 warning 的事件。
 
 #### 接收 warning 的进程
 
@@ -562,7 +591,7 @@ AMS 按 UID 分发。同 UID 的多个已注册进程都可能收到同一 warni
 
 ### 公开预警 API 的版本与实现范围
 
-API 37 把 ANR 类型、预警载荷和 listener 注册放进了公开 API：它在 deadline 前提供 best-effort（尽力而为、不保证到达） 信号，也让 warning id 能与事后的 `ApplicationExitInfo.AnrInfo` 对齐。系统 ANR trace 仍是主线，类型覆盖要按前文的 producer 清单来读：11 个类型常量里，接入 warning producer 的只是清单中的那几条。
+API 37 公开了 ANR 类型、预警载荷和 listener 注册接口。`android-17.0.0_r1` 的 11 个类型常量中，只有部分类型接入了预警。系统会尽力在 deadline 前通知应用，既不保证送达，也不保证留出执行时间。事后分析仍以系统 ANR trace 为主，只有保留了 `ApplicationExitInfo.AnrInfo`，才能从退出记录中取到对应的类型和 id。
 
 这项能力适合补充已有监控：平时维护轻量 breadcrumbs，收到 warning 时复制一份小型状态快照，ANR 后再与 system trace 和退出记录合并。
 
@@ -589,7 +618,7 @@ InputDispatcher 处理的两类超时都表现为“输入没有按期完成”�
 <!-- gracker-diagram: ch09-07-29-two-input-detectors -->
 ![两种输入等待的计时对象](../../assets/diagrams/ch09/ch09-07-29-two-input-detectors.png)
 
-图：只有左分支经本次no-focus pre-ANR helper；两种正式超时仍各自存在。
+图：只有等待焦点窗口的分支会触发 no-focus pre-ANR。两条路径都可能超时。
 
 #### 1.1 no focused window
 
@@ -630,7 +659,7 @@ nextWakeupTime = std::min({
 });
 ```
 
-这里的一次迭代不是 UI frame。两个检查在持有 dispatcher lock 时依次执行；它们只把 policy 通知排进 command queue，command 会在后续运行并在调用 policy 时暂时释放该锁。若本轮已晚于 deadline，pre 与正式 ANR 可在同一轮都被排队；所以“pre 检查在前”说的只是排队顺序，App 先完成哪条回调，要看各自的执行情况。返回值用于决定下一次 pollOnce 唤醒。
+这里的一次迭代不是 UI frame。`dispatchOnce()` 先处理已有的 command，再持锁依次做两次检查，用返回值决定下次 `pollOnce` 唤醒时间。如果检查时已经过了 deadline，预警和正式超时通知可以在同一次迭代里排入 command queue。后续执行 command 时，InputDispatcher 会暂时释放锁再调用 policy。即使预警先入队，应用的 executor 也可能在系统处理正式超时后才执行 listener。
 
 <!-- gracker-diagram: ch09-07-32-dispatcher-queue -->
 ![锁内检查与后续 command 执行](../../assets/diagrams/ch09/ch09-07-32-dispatcher-queue.png)
@@ -682,7 +711,7 @@ consumed   = actual_timeout - (timeout_end - now)
 
 ### 4. pre-ANR 会直接到达公开 warning API
 
-旧资料常把 Native pre-ANR 和 `ActivityManager.registerAnrWarningListener()` 写成两套无关机制。源码给出的却是直接调用关系，中间由 JNI（Java Native Interface）负责连接 native 与 Java 层。
+在 `android-17.0.0_r1` 中，`onPreAnrLocked()` 把通知放进 command queue。执行这条 command 时，InputDispatcher 调用 `notifyPreNoFocusedWindowAnr()`，再经 JNI（Java Native Interface）把 event id、已耗时长和 timeout 传给 Java 层。
 
 预警的主链是 `InputDispatcher command → NativeInputManager JNI → InputManagerService → InputManagerCallback → WMS AnrController → AMS → AnrWarningController`。链上 WMS 有两项动作：可选的追踪，以及向原 Activity UID 发出 warning，它们各有各的触发条件。
 
@@ -706,7 +735,7 @@ consumed   = actual_timeout - (timeout_end - now)
 - timeout：本次实际 timeout；
 - description：该调用点传空字符串。
 
-`AnrWarningController` 再向该 UID 下已经注册 listener 的进程投递。warning payload 没有目标 PID 或 Activity token；多进程去重可用 `(type,id,boot/session)` 并保留 receiver process、身份与时间依据。这个 key 用于关联，不会自动识别真正阻塞或最终被归责的进程。
+`AnrWarningController` 再向该 UID 下已经注册 listener 的进程投递。warning payload 没有目标 PID 或 Activity token。多进程去重可用 `(type,id,boot/session)`，并保留 receiver process、身份与时间依据。这个 key 能把重复回调关联起来，单凭它还判断不了哪个进程发生了阻塞、最终由谁负责。
 
 公开 API、类型清单和载荷字段见本章前文“公开回调、类型与交付约束”。
 
@@ -815,17 +844,15 @@ no-focus 的 deadline 从建立等待状态的 `currentTime` 计算，ExpiredTim
 
 图：两种 detector 条带只是对照，同一事件未必同时走两条路径；start+duration 拼不出精确的 deadline。
 
-后续 `ProcessErrorStateRecord.createAnrInfo()` 读取这个对象，生成 API 37 `ApplicationExitInfo.AnrInfo`。`includeAnrInfo` 关闭时不影响 ANR 检测，只会失去这份结构化关联数据。
+`ProcessErrorStateRecord.createAnrInfo()` 从 `ExpiredTimer` 取 id 和时长，从 `TimeoutRecord.getAnrType()` 取类型。`includeAnrInfo` 关闭时，InputDispatcher 仍会检测超时，但这条路径不会构造 `ApplicationExitInfo.AnrInfo`，也不会发出依赖它的 `ANR Detected` 事件。
 
 ### 9. WMS 归因可能改变责任进程
 
 no-focused-window warning 会先投给候选 Activity UID。到期后，`AnrController.notifyAppUnresponsive()` 还会查看当前 input focus（输入焦点）。
 
-若当前 focus target 的 focus request age（等待焦点请求的时间）已经达到其 dispatch timeout，WMS 会尝试把正式 window-unresponsive 责任交给该 focus target；否则仍按原 Activity 处理。pre-ANR 的可选 long method trace 也用相同规则挑选候选 PID。
+WMS 的判断以焦点请求时间为准。若当前 focus target 的 focus request age（等待焦点请求的时间）已经达到其 dispatch timeout，WMS 会尝试让这个目标承担本次 ANR 的责任。预警时的可选 long method trace 也按这个条件挑选候选 PID。
 
-
-这就带来一个平台关联上的错位：
-
+改判时，WMS 把原来的 `TimeoutRecord` 传给 `notifyWindowUnresponsive()`。如果请求还没等够一个 timeout，或用焦点 token 找不到目标，WMS 仍按原 Activity 处理。即使责任进程变了，`TimeoutRecord.getAnrType()` 也按原来的 kind 返回 `ANR_TYPE_INPUT_DISPATCH_NO_FOCUSED_WINDOW`，不会因为调用了这个方法就改成 `ANR_TYPE_INPUT_DISPATCH`。
 
 - warning 的 `(type, id)` 属于原 Activity UID；
 - 正式 ANR 可能归到另一个 PID/UID；
@@ -841,14 +868,12 @@ no-focused-window warning 会先投给候选 Activity UID。到期后，`AnrCont
 
 ### 10. AMS 与 AnrHelper
 
-WMS 解析出 Activity 或 PID 后，调用 `ActivityManagerInternal.inputDispatchingTimedOut()`。AMS：
+`ActivityManagerInternal.inputDispatchingTimedOut()` 有两个入口，都会检查调用方的 `FILTER_EVENTS` 权限：
 
+- `ActivityRecord` 有进程，且窗口 PID 与该进程一致或传入的是 `INVALID_PID` 时，直接把 `anrApp.mOwner` 交给 AMS，由 AMS 转成 `ProcessRecord`。
+- 走 PID 入口时，AMS 才从 `mPidsSelfLocked` 查 `ProcessRecord`。同一个 Activity token 下的窗口如果由另一个进程添加，就可能走这条路径。
 
-- 要求调用方具有 `FILTER_EVENTS`；
-- 按 PID 查 `ProcessRecord`；
-- 调试中的进程不进入标准 ANR；
-- active instrumentation（正在控制该应用的测试或调试框架）会收到取消结果；
-- 其他有效进程交给 `mAnrHelper.appNotResponding()`。
+拿到 `ProcessRecord` 后，AMS 跳过正在调试的进程。若存在 active instrumentation（正在控制该应用的测试或调试框架），AMS 以 `RESULT_CANCELED` 结束这次测试。其余有效进程交给 `mAnrHelper.appNotResponding()`。
 
 普通 persistent process（常驻系统进程）没有“天然跳过输入 ANR”的通用分支。是否显示 UI、是否静默终止进程、栈转储范围和 DropBox（系统诊断报告存储）处理，会在后续的 `ProcessErrorStateRecord` 处理中决定。
 
@@ -899,7 +924,7 @@ pre-ANR 代码附近还有两个常量，我们先记住它们的值：
 图：这些常量拼不成“2 秒预警、5 秒 ANR、10 秒丢弃”的统一状态机；先确认每条路径监视的对象。
 
 - slow-event warning 用于记录事件处理过慢的日志；
-- pre-ANR 的 2 秒指 deadline 前最小剩余 window；
+- pre-ANR 的 2 秒是计算预警窗口下限的基数，还要乘 `HwTimeoutMultiplier()`，不保证回调执行时还剩这么久；
 - stale-event timeout 判断进入 dispatcher 的事件是否已经陈旧；
 - 正式 dispatch timeout 可来自 window/application 配置，不固定为 5 秒。
 
@@ -969,7 +994,7 @@ Perfetto 不会自动生成固定的 `/data/anr` 产物。需要预先配置持�
 
 | 平台 | 已核对结论 |
 |---|---|
-| AOSP Android 14/15/16 的各自 `android-N.0.0_r1` | 本次在这三份 InputDispatcher.cpp 中检索，均无 `processPreAnrsLocked()` 与 `processNoFocusedWindowPreAnrLocked()`；此结论不覆盖所有厂商分支与后续补丁 |
+| AOSP Android 14/15/16 的各自 `android-N.0.0_r1` | 这三个 tag 的 `InputDispatcher.cpp` 均无 `processPreAnrsLocked()` 与 `processNoFocusedWindowPreAnrLocked()`；不据此推断厂商分支和后续补丁的行为 |
 | Android 17 / API 37 | 增加 InputDispatcher no-focus pre-ANR、公开 warning 投递、可选 long method tracing 与 input `AnrInfo` 载荷 |
 
 
@@ -982,10 +1007,10 @@ Perfetto 不会自动生成固定的 `/data/anr` 产物。需要预先配置持�
 Android 17 为 no-focused-window 输入 ANR 增加了一次 deadline 前的观测机会：
 
 1. InputDispatcher 根据实际 timeout 计算 warning_at；
-2. warning 经 JNI 和 WMS 直接进入 AMS 的公开 warning 流程；
-3. WMS 可按 flag 触发 3 秒 Long Method Trace；
-4. deadline 到期后重新检查焦点状态，再决定正式 ANR；
-5. `TimeoutRecord` 携带 input event id，支持后续 `ApplicationExitInfo.AnrInfo` 关联。
+2. WMS 找到未停止且有进程的 Activity 后，把 JNI 传来的预警交给 AMS，由 AMS 按 UID 投递；
+3. WMS 还可按 flag 请求 3 秒 Long Method Trace，追踪的 PID 可能属于另一个进程；
+4. deadline 到期后，InputDispatcher 重新检查焦点状态，再决定是否报告超时；
+5. `includeAnrInfo` 开启时，系统才把 input event id 写入 `TimeoutRecord` 关联的 `ExpiredTimer`。若进程因 ANR 退出并留下 `ApplicationExitInfo.AnrInfo`，可据此查找对应的预警。
 
 window-unresponsive pre-warning 仍在这套机制之外，callback 领先 deadline 的时长也没有固定保证。诊断系统应把 warning、可选 trace、正式责任判断和退出记录当成四份各自可能缺席的材料。
 
@@ -1012,10 +1037,20 @@ window-unresponsive pre-warning 仍在这套机制之外，callback 领先 deadl
 - [AOSP android-17.0.0_r1：AnrTimer](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/utils/AnrTimer.java)
 - [AOSP android-17.0.0_r1：ActiveServices warning producers](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActiveServices.java)
 - [AOSP android-17.0.0_r1：BroadcastQueueImpl warning producer](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/BroadcastQueueImpl.java)
+- [Android Developers：ActivityManager.getHistoricalProcessExitReasons](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int))
+- [Android Developers：ProfilingTrigger.TRIGGER_TYPE_ANR](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR)
+- [Android Developers：ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager)
 - [AOSP android-17.0.0_r1：ProfilingManager](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java)
+- [AnrHelper：预转储提交、入队与 Profiling trigger](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java#162)
+- [ProcessErrorStateRecord：ANR Detected 与正式转储](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#467)
+- [StackTracesDumpHelper：首个 PID 的预转储复用](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java#308)
+- [AnrLatencyTracker：预转储与复制区间](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/anr/AnrLatencyTracker.java#283)
+- [PerfettoCategories：debug.anr](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PerfettoCategories.java#80)
+- [TraceErrorLogger：anrId 与 errorId 的映射](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/TraceErrorLogger.java#45)
 
 ### Input pre-ANR 路径
 
+- [ActivityRecord：按进程对象或窗口 PID 报告超时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityRecord.java#6819)
 - [AOSP `InputDispatcher.cpp`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/inputflinger/dispatcher/InputDispatcher.cpp)
 - [AOSP `InputDispatcher.h`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/inputflinger/dispatcher/InputDispatcher.h)
 - [AOSP `InputDispatcherPolicyInterface.h`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/inputflinger/dispatcher/include/InputDispatcherPolicyInterface.h)
@@ -1029,10 +1064,10 @@ window-unresponsive pre-warning 仍在这套机制之外，callback 领先 deadl
 - [AOSP `TimeoutRecord.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/TimeoutRecord.java)
 - [AOSP `LongMethodTracer.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/utils/LongMethodTracer.java)
 
-- [ContextImpl.java：本次核对的实现边界](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ContextImpl.java)
-- [SystemServiceRegistry.java：本次核对的实现边界](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/SystemServiceRegistry.java)
-- [com_android_server_utils_AnrTimer.cpp：本次核对的实现边界](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_utils_AnrTimer.cpp)
-- [properties.h：本次核对的实现边界](https://android.googlesource.com/platform/system/libbase/+/android-17.0.0_r1/include/android-base/properties.h)
+- [ContextImpl.java：Context 实例的服务缓存](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ContextImpl.java)
+- [SystemServiceRegistry.java：ActivityManager 的创建与缓存](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/SystemServiceRegistry.java)
+- [com_android_server_utils_AnrTimer.cpp：预警分割点与到期延长](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_utils_AnrTimer.cpp)
+- [properties.h：HwTimeoutMultiplier() 的取值](https://android.googlesource.com/platform/system/libbase/+/android-17.0.0_r1/include/android-base/properties.h)
 - [AOSP 14 r1 InputDispatcher 对照](https://android.googlesource.com/platform/frameworks/native/+/android-14.0.0_r1/services/inputflinger/dispatcher/InputDispatcher.cpp)
 - [AOSP 15 r1 InputDispatcher 对照](https://android.googlesource.com/platform/frameworks/native/+/android-15.0.0_r1/services/inputflinger/dispatcher/InputDispatcher.cpp)
 - [AOSP 16 r1 InputDispatcher 对照](https://android.googlesource.com/platform/frameworks/native/+/android-16.0.0_r1/services/inputflinger/dispatcher/InputDispatcher.cpp)
