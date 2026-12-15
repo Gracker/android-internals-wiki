@@ -2,8 +2,8 @@
 title: 响应速度原理、场景与案例
 chapter: '8.1'
 section: '8.1'
-status: finalized
-last_body_apply_at: '2026-12-08T07:17:54+08:00'
+status: ready-for-review
+last_body_apply_at: '2026-12-16T07:20:55+08:00'
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
   - responsiveness
@@ -48,8 +48,34 @@ sources:
   path: https://developer.android.com/google/play/vitals/render
 - type: official
   path: https://developer.android.com/topic/performance/vitals/launch-time
+  verified_at: '2026-12-16'
 - type: official
   path: https://developer.android.com/google/play/vitals/launch-time
+  verified_at: '2026-12-16'
+- type: blog
+  path: https://juejin.cn/post/7679972109053296650
+  verified_at: '2026-12-16'
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+  verified_at: '2026-12-16'
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/WaitResult.java
+  verified_at: '2026-12-16'
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
+  verified_at: '2026-12-16'
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java
+  verified_at: '2026-12-16'
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProvider.java
+  verified_at: '2026-12-16'
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/Instrumentation.java
+  verified_at: '2026-12-16'
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
+  verified_at: '2026-12-16'
 - type: official
   path: https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs
 - type: blog
@@ -447,9 +473,11 @@ Google Play 的 Android Vitals 提供多类真实用户设备指标，不过公�
 
 [Google Play 的统计说明](https://developer.android.com/google/play/vitals/render) 将 View-based UI toolkit 的 render time / frozen frame 与其他渲染路径分开。可先运行 `adb shell dumpsys gfxinfo com.example.app`，检查该设备是否在记录目标应用的帧耗时；统计不可用时，我们只能记下“没有数据”，慢帧情况仍是未知。游戏的 Slow sessions 需按它自己的统计方式分析。
 
-Android Vitals 将冷启动达到 5 秒、温启动达到 2 秒、热启动达到 1.5 秒视为 excessive startup（启动时间过长），并使用 TTID 统计告警。TTFD 包含 TTID 以及首帧后的异步内容加载时间，需要应用在内容可用时主动报告。这两个指标描述的是启动的不同阶段：TTID 短只代表首帧快，内容何时完整可用，还要看 TTFD 里首帧之后那段异步加载。
+Android Vitals 用 TTID 判断启动是否过慢：冷启动达到 5 秒、温启动达到 2 秒、热启动达到 1.5 秒就算 excessive startup。查单次启动时，在 Logcat 里按目标组件找系统打印的 `Displayed`，读这条记录里的耗时。[来源: Google Play《App startup time》；Android Developers《App startup time》之 Retrieve TTID]
 
-没有调用 `reportFullyDrawn()` 时，系统不会报告 TTFD；如果在系统检测到 TTID 前就调用，系统会把两者都记为 TTID。因此，TTFD 与 TTID 相等时，首帧内容是否完整可用还要另找依据：对齐调用标记、目标内容就绪与反馈帧，确认没有过早上报。[来源: Android Developers《App startup time》的 Retrieve TTFD 小节]
+比如首页先画出骨架屏，等列表加载完才能点开条目。骨架屏可以是应用首帧；如果首页要到列表可操作才算可用，就等主要数据填好、界面绘制完成后再调用 `reportFullyDrawn()`，在 Logcat 里找同一次启动的 `Fully drawn`。这条记录给出从启动开始算的 TTFD，不是单独加载列表的耗时。[来源: hunterandroid 的冷启动案例，第四节；Android Developers《App startup time》之 Retrieve TTFD；AOSP `android-17.0.0_r1`，`ActivityMetricsLogger.logAppDisplayed()`、`logAppFullyDrawn()`]
+
+没有调用 `reportFullyDrawn()` 时，系统不会报告 TTFD；如果在系统检测到 TTID 前就调用，系统会把两者都记为 TTID。因此，TTFD 与 TTID 相等时，还要对齐调用标记、内容就绪时间和反馈帧，确认应用没有在只显示骨架屏时就上报。[已验证: Android Developers《App startup time》之 Retrieve TTFD；AOSP `android-17.0.0_r1`，`Activity.reportFullyDrawn()`、`ActivityMetricsLogger.notifyFullyDrawn()`]
 
 ANR 同样要按类型分别看。AOSP / Pixel 的 input dispatch 默认超时为 5 秒；`Service`、`BroadcastReceiver`、`ContentProvider`、`JobService` 和前台服务还有各自的规则。Android 14 及更高版本会根据进程是否 CPU-starved（长时间得不到足够 CPU）在一定区间内调整广播超时，OEM 也可能修改默认值。分析响应问题时，应先确认 ANR 类型，再检查对应的计时起点、截止条件和责任线程。
 
@@ -625,7 +653,7 @@ ACK 表示这次输入事件已处理完成；另行 post 的点击业务和反�
 3. ATMS / `ActivityStarter` 解析 Intent、权限、Task、launch mode（启动模式）和窗口状态。
 4. 目标进程不存在时，系统先请求 Zygote 创建并绑定进程。
 5. 目标进程已存在，或新进程启动、绑定就绪后，系统通过 `ClientTransaction` 发送相应启动/恢复事务项；新建 Activity 才需要 `LaunchActivityItem`，复用已有实例可能走新 Intent 和恢复路径。
-6. 应用主线程创建 Activity，执行生命周期、构建窗口和 UI，并提交目标页首帧。
+6. 新建时，应用主线程创建 Activity、执行生命周期回调、构建窗口和 UI，随后提交目标页首帧。复用时，`onNewIntent()` 接收新请求并不意味着又创建了一个 Activity。[已验证: AOSP `android-17.0.0_r1`，`ActivityThread.performLaunchActivity()`、`handleNewIntent()`]
 
 Android 9（API 28）引入了 `ClientTransaction` 体系；Android 8.x 的旧路径使用 `scheduleLaunchActivity()`。这项版本差异可以解释旧 trace 中的方法名，也提醒我们读旧 trace 时先对版本。
 
@@ -636,7 +664,7 @@ Android 9（API 28）引入了 `ClientTransaction` 体系；Android 8.x 的旧�
 | --- | --- |
 | 目标 Activity 尚未创建，应用进程存活 | ATMS 调度、Activity 实例与窗口、生命周期、UI 和首帧 |
 | 目标 Activity 已在 Task 中 | Task / launchMode 决策、`onNewIntent()` 或生命周期恢复、必要重绘 |
-| 目标进程不存在 | 额外包含进程创建、`Application`、Provider 和首 Activity；接近冷启动 |
+| 目标进程不存在 | 冷启动还包括创建进程、初始化 `Application` 和安装本进程启动时需要的 Provider。[已验证: AOSP `android-17.0.0_r1`，`WaitResult.LAUNCH_STATE_COLD`、`ActivityThread.handleBindApplication()`] |
 
 <!-- gracker-diagram: ch08-01-activity-cold-warm-routing -->
 ![Activity 请求与进程就绪分支](../../assets/diagrams/ch08/ch08-01-activity-cold-warm-routing.png)
@@ -644,6 +672,24 @@ Android 9（API 28）引入了 `ClientTransaction` 体系；Android 8.x 的旧�
 图：新进程绑定后也要接收启动事务，复用实例则不必再次 Launch。各状态的实际工作与首帧成本应分别测量。
 
 Binder、Activity 构造、inflate、首帧这几段都没有可套用的通用时间：进程是否存活、目标页资源、转场、系统负载和编译状态都会改变结果。
+
+#### 冷启动：`Application.onCreate()` 很快，首帧为什么还慢？
+
+hunterandroid 的[冷启动复盘](https://juejin.cn/post/7679972109053296650)给了两种计时方法：排查时从 `am_proc_start` 算起，线上监控建议从 `attachBaseContext()` 算起，都量到 `onWindowFocusChanged(true)`。起点不同，不能把两组耗时放在一起算 P90。[来源: 复盘第一、五节]
+
+这两个区间都止于窗口获得焦点。弹窗关闭后，窗口也可能重新获得焦点。换成 `Choreographer.postFrameCallback()` 也不能确认首帧已经显示：r1 在动画阶段执行这个回调，后面才轮到窗口遍历。要查 TTID，回到同一次启动的 `Displayed` 记录。[已验证: AOSP `android-17.0.0_r1`，`Activity.onWindowFocusChanged()`、`Choreographer.postFrameCallbackDelayed()` 与 `doFrame()`；Android Developers《App startup time》]
+
+在测试设备上，把下面的组件名换成实际入口。`-S` 会先强行停止目标包，`-W` 只负责等待启动结果。只加 `-W` 连续执行，不能保证每次都是冷启动。[来源: 复盘第二、五节；已验证: AOSP `android-17.0.0_r1`，`ActivityManagerShellCommand` 的 `-S`、`-W` 分支]
+
+```bash
+adb shell am start -S -W -n com.example.app/.MainActivity
+```
+
+先核对 `Status: ok`、`LaunchState: COLD` 和实际启动的 `Activity`，再把样本计入冷启动分布。r1 只在 `WaitResult.totalTime` 非负时输出 `TotalTime`，不输出 `ThisTime`。`WaitTime` 是命令端从准备启动选项到启动调用返回的耗时，不能用它减去 `TotalTime` 推算 `Application.onCreate()` 花了多久。[已验证: AOSP `android-17.0.0_r1`，`ActivityManagerShellCommand` 的计时与输出分支、`WaitResult.launchStateToString()`]
+
+如果 `Displayed` 仍然很晚，把 Perfetto 里的应用主线程展开，往 `Application.onCreate()` 之前看。r1 在 `bindApplication` 里创建 `Application` 实例后，若不处于受限备份模式且本进程有待安装的 Provider，会先安装这些 Provider，再调用 `Application.onCreate()`。新建的本地 `ContentProvider` 会在 `attachInfo()` 中执行 `onCreate()`。只给 `Application.onCreate()` 掐表，就漏掉了 SDK 通过 Provider 同步做的初始化。[来源: 复盘第三节；已验证: AOSP `android-17.0.0_r1`，`ActivityThread.handleBindApplication()`、`installContentProviders()`、`installProvider()`、`ContentProvider.attachInfo()` 与 `Instrumentation.callApplicationOnCreate()`]
+
+查到 `bindApplication` 很长，先核对哪些 Provider 在目标进程启动。能改代码时，分别给 Provider 和 `Application` 的 `onCreate()` 加 trace 标记。比如 Provider 一启动就打开数据库，而首页用不到它，可以试着推迟到首次访问，再对比 TTID 和第一次打开数据库的交互耗时。只看启动数据，会漏掉被挪到第一次点击里的等待。[来源: 复盘第三节；AOSP `android-17.0.0_r1`，`ContentProvider.onCreate()` 的初始化建议；Android Developers《Capture Macrobenchmark metrics》之 TraceSectionMetric]
 
 #### 从输入到目标帧拆开测
 
@@ -965,7 +1011,7 @@ adb shell am start \
   com.example.app
 ```
 
-这条命令指定了目标包，只验证该包能否处理链接；无包限制时的默认 App Link 路由要另行验证——去掉末尾包名再执行，并覆盖真实外部入口。`-W` 输出适合快速回归；要分别统计路由、页面创建和结果渲染耗时，还得靠正式实验——对同一个 URI 分别测量冷、温状态，并用 Macrobenchmark / Perfetto 关联目标页 TTID、TTFD 和 FrameTimeline。
+命令末尾指定了目标包，只能验证该包能否处理链接。去掉包名再执行，并从真实外部入口打开同一个 URI，才能检查默认路由。冷、温启动分组测；若链接只是在已有页面触发 `onNewIntent()`，就用 Perfetto 对齐路由、内容就绪和目标帧，别把 `-W` 返回当成内容已呈现。用 Macrobenchmark 重复测试时，启动指标与页面内的自定义区间也分开记。[来源: Android Developers《Create Deep Links》《Capture Macrobenchmark metrics》；AOSP `android-17.0.0_r1`，`ActivityThread.handleNewIntent()`、`ActivityManagerShellCommand` 的 `-W` 分支]
 
 <!-- gracker-diagram: ch08-01-deep-link-route-and-ready -->
 ![Deep Link 路由、认证与目标内容](../../assets/diagrams/ch08/ch08-01-deep-link-route-and-ready.png)
@@ -1071,7 +1117,7 @@ Android 17 会为 targetSdk 37 的应用默认启用 lock-free（无锁） `Mess
 - 自有域名检查 App Link 验证和 Android 12+ 路由。
 - Widget 直达 Activity，避免 Broadcast / Service trampoline。
 - 测试 PendingIntent 身份、可变性设置、多实例和返回栈。
-- 外部入口同样定义 TTID 与内容可用终点。
+- 外部入口分别记录目标页首帧和内容可用时间；触发应用启动时，另查 TTID 和应用上报的 TTFD。[来源: Android Developers《App startup time》]
 
 ## 案例：时间线、优化动作与收益边界
 
@@ -1152,7 +1198,9 @@ Baseline Profile 让 ART 在安装或后台优化阶段优先编译已标记的�
 
 #### 可迁移的做法
 
-首页包含多个入口时，只录“启动到首页”并不够。列表到详情、Tab 切换、搜索结果和深链入口可以分别建立 CUJ，再记录各自的 TTID、TTFD、页面 TTI 和帧指标。Profile 覆盖的操作应代表稳定、高频的真实用户路径；纳入大量低频分支会增加编译成本，也会降低热点集合的集中度。
+首页包含多个入口时，只录“启动到首页”并不够。列表到详情、Tab 切换、搜索结果和深链入口可以分别建立 CUJ。启动样本看 TTID 和有上报的 TTFD；应用内切换页面时，从导航动作量到目标页可交互，再看这段时间的帧表现。不要把一次 Tab 切换也算成应用启动。[来源: Android Developers《App startup time》及《Capture Macrobenchmark metrics》的 StartupTimingMetric、FrameTimingMetric 小节]
+
+Profile 覆盖的操作应代表稳定、高频的真实用户路径；纳入大量低频分支会增加编译成本，也会降低热点集合的集中度。
 
 ### 案例二：Gmail Wear OS 用 Perfetto 找到 CPU 争用
 
@@ -1475,6 +1523,10 @@ minify 开关、默认规则文件、full mode 属性和 keep rules 会共同影
 - [AOSP Android 17：Activity.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/Activity.java)
 - [AOSP Android 17：Instrumentation.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/Instrumentation.java)
 - [AOSP Android 17：ActivityThread.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java)
+- [AOSP Android 17：ContentProvider.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProvider.java)
+- [AOSP Android 17：ActivityManagerShellCommand.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java) 与 [WaitResult.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/WaitResult.java)
+- [AOSP Android 17：ActivityMetricsLogger.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java)
+- [Android Developers：Capture Macrobenchmark metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
 - [AOSP Android 17：ActivityStarter.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityStarter.java)
 - [AOSP Android 17：ActivityInfo.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/pm/ActivityInfo.java)
 - [AOSP Android 17：Manifest attributes](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml)
