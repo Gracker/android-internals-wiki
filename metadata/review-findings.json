@@ -20243,6 +20243,21 @@
       "summary": "1.0 公开任务包与首发执行框架的适用范围未区分",
       "type": "version-scope",
       "updated_at": "2026-12-15T10:45:42.069210+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/05-oom-webview-renderer-recovery.md",
+      "created_at": "2026-12-15T12:14:38.614547+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261215-120007-cn-rewrite-a8d54f08091df8e2",
+      "details": "第七轮 cn-rewrite（20261215-120007-cn-rewrite-a8d54f08091df8e2）确认的结构下限。最差 H2「OOM 类型、现场证据与恢复边界」score 6.15 ≈ regloss 6（ABI ×2、JNI、LOS、RAII、free bytes）+ jargon 0.15（1 处「运行时边界检查」= FORTIFY 的 bounds check，技术用法，且同一括注在 H4 标题「FORTIFY（Bionic 的运行时边界检查）与真实上限」里受 compare 保护，不改）；另一 H2「Renderer 退出、回调与页面重建」score 2.0 = regloss 2（H5、JS Bridge）；导语另有 FD regloss 1（cjk<800 不可 rank）。全文 neg/banned/long_paras 均为 0，本轮唯一改善杠杆是「我们」+1（31→45）。rank --top 80：改前改后都在第 4 行（6.2；前 3 行是 iCloud 重复文件 * 2.md / * 3.md），第 20 行阈值 1.7；因此本章每次 3 天 cooldown 后都会再被选中。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。位置（本轮改写后行号）：ABI L392（应用二进制接口）/ L431（Application Binary Interface，应用二进制接口）/ L515（应用二进制接口，也就是 32/64 位和指令集）；JNI L272（Java Native Interface，Java/Kotlin 与 C/C++ 代码交互的接口）/ L273（Java Native Interface）；LOS L203（Large Object Space，大对象空间）/ L239（Large Object Space，ART 存放大对象的堆区域）；RAII L307（作用域结束自动释放资源）/ L382（对象离开作用域时由析构函数释放资源）；free bytes L184（空闲字节）/ L199（空闲字节数）；H5 L613（WebView 里运行的前端页面）/ L841（运行在 WebView 中的 Web 前端页面）；JS Bridge L534（JavaScript 与原生代码的通信接口）/ L756（JavaScript 与原生代码之间的通信接口）；LMKD L124（低内存终止守护进程）/ L148（Low Memory Killer Daemon，低内存终止守护进程）；FD L124 同一行两次（文件描述符）/（file descriptor，文件描述符）。建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理：同一术语保留第一次出现的完整解释，后文重复处改为裸术语或并入同一条括注（ABI 建议合并为一处「ABI（Application Binary Interface，应用二进制接口，也就是 32/64 位和指令集）」；FD 同一行保留带英文全称的一条）；之后最差 H2 可降到约 0.15 并退出 rank 列表。",
+      "id": "finding-3174559dfe02",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "20.5 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=6，全文 11），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-15T12:14:38.614547+08:00"
     }
   ],
   "schema_version": 1
