@@ -121,11 +121,11 @@ cache line 到底多大，先去内核里查定义。Android common kernel `andr
 - 迁移前后 CPU 的微架构和频率；
 - 同期内存带宽与其他任务。
 
-所以 `cpu-migrations` 上升只是一条线索；迁移有没有真的破坏局部性，要同时比较 CPU time、周期数、cache refill（从较低层级重新填入）、实际运行的核心和端到端延迟才能判断。
+所以 `cpu-migrations` 上升只是一条线索；迁移有没有真的破坏局部性，我们要同时比较 CPU time、周期数、cache refill（从较低层级重新填入）、实际运行的核心和端到端延迟才能判断。
 
 ### Hardware cache、ART inline cache 与软件缓存
 
-这一节里说的 L1/L2/L3 是硬件 cache；ART 的 inline cache（内联缓存）记录的是某个调用点出现过的接收者类型，用来优化虚调用；业务代码里的 `LruCache` 保存的是可复用的计算结果。三者都叫 cache，机制和存储层级各不相同，分析时要先分清说的是哪一种。业务缓存的容量、淘汰和加载去重见 [4.4 App 内存优化与诊断](../ch04-memory/04-app-memory-optimization.md#业务缓存的容量与冷热分段)。
+这一节里说的 L1/L2/L3 是硬件 cache。ART 的 inline cache（内联缓存）记录的是某个调用点出现过的接收者类型，用来优化虚调用。业务代码里的 `LruCache` 保存的是可复用的计算结果。三者都叫 cache，机制和存储层级各不相同，我们分析时要先分清说的是哪一种。业务缓存的容量、淘汰和加载去重见 [4.4 App 内存优化与诊断](../ch04-memory/04-app-memory-optimization.md#业务缓存的容量与冷热分段)。
 
 inline cache 的影响是间接的：它可能让编译器生成更直接的调用路径，从而改变取指、译码等指令前端工作和数据访问。所以它能解释的是调用路径的变化，“某个对象进入过 L1”这类判断要靠别的数据；多态调用的开销里，L1 miss 之外也还有别的部分。
 
@@ -208,7 +208,7 @@ struct alignas(64) CounterSlot {
 static_assert(sizeof(CounterSlot) == 64);
 ```
 
-它保证的是 C++ 对象布局满足本次构建的 64 字节设计。目标硬件若采用更大的一致性维护粒度，或者数组起始地址、allocator（内存分配器）、ABI 发生变化，就要重新验证。原子操作也必须采用符合算法要求的 memory order（内存序）；至于 data race（数据竞争），padding 管不了它。
+它保证的是 C++ 对象布局满足本次构建的 64 字节设计。目标硬件若采用更大的一致性维护粒度，或者数组起始地址、allocator（内存分配器）、ABI 发生变化，我们就要重新验证。原子操作也必须采用符合算法要求的 memory order（内存序）；至于 data race（数据竞争），padding 管不了它。
 
 换到 Java/Kotlin，对象布局属于 ART 实现细节，加几个 `long` 字段之后，字段是否独占 cache line 仍然没有保证；`@Contended` 也不在 Android 公共 SDK 契约之内。应用层更稳的路线是减少共享可变对象、分片计数、批量提交，再以基准测试验证。
 
@@ -292,7 +292,7 @@ struct RenderItemCold {
 
 `frameworks/native/libs/binder/Parcel.cpp` 中，`mData`、`mDataSize`、`mDataCapacity` 和 `mDataPos` 管理连续数据区，写入按 4 字节 padding，增长路径使用 `realloc` 或分配并复制。Parcel 另有对象偏移数组，读取时也可以调整 data position，所以“Parcel 只能从头顺序读”这个说法并不成立。Parcel 字段与增长路径的完整说明见本章「Binder Parcel：连续数据与独立对象表」。
 
-Parcel 的布局主要服务于 Binder 传输格式（wire format）、安全检查和对象管理，cache 局部性只是连续数据区顺带带来的性质。要回答“Parcel 是不是总比 JSON 快”，得把序列化格式、数据规模、解析器和 IPC（Inter-Process Communication，进程间通信）拷贝都放进比较。
+Parcel 的布局主要服务于 Binder 传输格式（wire format）、安全检查和对象管理，cache 局部性只是连续数据区顺带带来的性质。要回答“Parcel 是不是总比 JSON 快”，我们得把序列化格式、数据规模、解析器和 IPC（Inter-Process Communication，进程间通信）拷贝都放进比较。
 
 ## 应用层热路径：先减少工作，再谈对象池
 
@@ -300,7 +300,7 @@ Parcel 的布局主要服务于 Binder 传输格式（wire format）、安全检
 
 ### 避免装箱和指针追踪
 
-在图像、音频、统计和几何运算中，可以优先评估 primitive array、紧凑 buffer 或专用 collection。`List<Float>` 的每个元素访问都要先走对象引用、再走装箱对象，这种逐级追踪引用的访问方式称为 pointer chasing，数据密度通常低于 `FloatArray`。
+在图像、音频、统计和几何运算中，我们可以优先评估 primitive array、紧凑 buffer 或专用 collection。`List<Float>` 的每个元素访问都要先走对象引用、再走装箱对象，这种逐级追踪引用的访问方式称为 pointer chasing，数据密度通常低于 `FloatArray`。
 
 业务层的所有模型也不必都改成数组。对不在热点的代码，可读性与正确性更重要；常见做法是保留清晰的业务对象，只在性能分析确认是热点的计算环节，把数据转换为批量 buffer。
 
@@ -314,7 +314,7 @@ ART 的线程局部分配路径很快，存活时间短的对象也能在 GC 年
 - 旧对象未必仍在目标 CPU 的 cache；
 - 池自身产生锁竞争或共享写入。
 
-`Message.obtain()` 的回收池只说明 framework 在这个场景采用了特定复用策略，推广到“所有临时对象都适合池化”就过了。先用 allocation profiler（分配分析器）、GC pause（垃圾回收停顿）、CPU 和内存数据确认分配成本，再比较“直接分配”“批量分配”“复用”三种方案。
+`Message.obtain()` 的回收池只说明 framework 在这个场景采用了特定复用策略，推广到“所有临时对象都适合池化”就过了。我们先用 allocation profiler（分配分析器）、GC pause（垃圾回收停顿）、CPU 和内存数据确认分配成本，再比较“直接分配”“批量分配”“复用”三种方案。
 
 ### 分支预测开销与 cache miss 的区分
 
@@ -349,7 +349,7 @@ Startup Profile 让启动关键类和方法更集中，并尽量放入首个 `cl
 - release 构建需要开启 R8、minification 和完整优化；
 - startup journey（启动场景基准流程）通过 `includeInStartupProfile = true` 进入 Startup Profile。
 
-Startup Profile 只包含应用自己定义的启动测试生成的规则；Baseline Profile 可以由依赖库贡献，Startup Profile 没有这条渠道。AGP 8.2 不支持为每个构建变体（variant）保留独立的 Startup Profile；使用 AGP 8.2 时，Baseline Profile Gradle 插件需为 1.2.3 或更高版本，以自动合并各变体的规则。需要按变体区分规则时，应升级到 AGP 8.3 或更高版本。
+Startup Profile 只包含应用自己定义的启动测试生成的规则；Baseline Profile 可以由依赖库贡献，Startup Profile 没有这条渠道。AGP 8.2 不支持为每个构建变体（variant）保留独立的 Startup Profile；使用 AGP 8.2 时，Baseline Profile Gradle 插件需为 1.2.3 或更高版本，以自动合并各变体的规则。需要按变体区分规则时，我们应升级到 AGP 8.3 或更高版本。
 
 `dexOptions.reorderClassesWithProfiling` 不是对应的公开 AGP 配置，示例里不要用它。
 
@@ -391,7 +391,7 @@ simpleperf stat --print-hw-counter
 
 ### 先做分组计数
 
-如果设备支持通用事件，可以先比较周期、指令和 cache 事件：
+如果设备支持通用事件，我们可以先比较周期、指令和 cache 事件：
 
 ```bash
 simpleperf stat \
@@ -406,7 +406,7 @@ simpleperf stat \
 
 ### 再做热点采样
 
-确认 cache 事件与慢样本相关后，再定位符号：
+确认 cache 事件与慢样本相关后，我们再定位符号：
 
 ```bash
 simpleperf record \
@@ -436,7 +436,7 @@ Perfetto 的 sched、CPU frequency、thread state 和应用 slice（带起止时
 
 ### False sharing 的地址级定位
 
-普通 cache-miss 采样只能提示热点。要定位 false sharing，通常需要：
+普通 cache-miss 采样只能提示热点。要定位 false sharing，我们通常需要：
 
 - 支持 Arm SPE（Statistical Profiling Extension，统计分析扩展）的设备；
 - 内核提供的 perf data-source（访存来源）信息；
@@ -448,7 +448,7 @@ Perfetto 的 sched、CPU frequency、thread state 和应用 slice（带起止时
 
 ### 内存统计与 cache 事件的分工
 
-PSS（按共享比例折算的进程内存）中的 Dalvik/native/other 分类用于内存归因；要看 CPU cache（高速缓存，下文保留 cache）的数据布局或访问局部性，得换成 cache 事件的视角。`anon_huge_pages`、`file_pmd_mapped` 等 smaps 字段反映的是大页映射状态。这两类都是内存统计和 TLB/页表侧的数据；false sharing 的判断还是要回到 cache 事件与地址级采样上来。
+PSS（按共享比例折算的进程内存）中的 Dalvik/native/other 分类用于内存归因；要看 CPU cache（高速缓存，下文保留 cache）的数据布局或访问局部性，我们就得换成 cache 事件的视角。`anon_huge_pages`、`file_pmd_mapped` 等 smaps 字段反映的是大页映射状态。这两类都是内存统计和 TLB/页表侧的数据；false sharing 的判断还是要回到 cache 事件与地址级采样上来。
 
 <!-- gracker-diagram: ch05-08-false-sharing-evidence-boundary -->
 ![False sharing 测量与内存统计的分工](../../assets/diagrams/ch05/ch05-08-false-sharing-evidence-boundary.png)
@@ -467,7 +467,7 @@ ART 的 `CardTable`（卡表）定义 `kCardShift = 10`，卡表里每个 byte �
 
 `CardTable::Create()` 为表额外分配 256 字节，并调整 `biased_begin`（带偏置的基地址），使其地址低字节等于 `kCardDirty`。源码注释说明，这样 JIT 生成的写屏障不必另行构造或加载 dirty 常量，可以减少生成代码中的指令。
 
-从源码能直接确认的事实有这些：
+从源码里我们能直接确认的事实有这些：
 
 - card granularity 是 1 KiB heap（堆内存）/ 1 byte table；
 - `biased_begin` 用于高效计算 card 地址并写入 dirty 状态；
@@ -482,9 +482,9 @@ ART 的 `CardTable`（卡表）定义 `kCardShift = 10`，卡表里每个 byte �
 
 ### Binder Parcel：连续数据与独立对象表
 
-回到前面提过的 Binder `Parcel`：普通数据存储在 `mData` 连续缓冲区，通过 `mDataPos` 顺序写入，并按 4 字节边界 padding。容量不足时 `growData()` 扩大缓冲区，`continueWrite()` 负责所有权与复制；Binder 对象位置另存于 `mObjects` 或 RPC object-position 容器。
+回到前面提过的 Binder `Parcel`：普通数据存储在 `mData` 连续缓冲区，通过 `mDataPos` 顺序写入，并按 4 字节对齐 padding。容量不足时 `growData()` 扩大缓冲区，`continueWrite()` 负责所有权与复制；Binder 对象位置另存于 `mObjects` 或 RPC object-position 容器。
 
-这套布局方便顺序序列化和内核 Binder 处理，也能减少普通字段的指针追踪。代价同样存在：扩容、对象验证、FD 复制和大块二进制数据仍可能成为主要成本。源码结构只解释数据放在哪里，性能结论还要靠具体 transaction 测量。
+这套布局方便顺序序列化和内核 Binder 处理，也能减少普通字段的指针追踪。代价同样存在：扩容、对象验证、FD 复制和大块二进制数据仍可能成为主要成本。源码结构只解释数据放在哪里，性能结论我们还要靠具体 transaction 测量。
 
 <!-- gracker-diagram: ch05-08-binder-parcel-data-and-object-layout -->
 ![Binder Parcel 的数据区与对象位置表](../../assets/diagrams/ch05/ch05-08-binder-parcel-data-and-object-layout.png)
@@ -510,15 +510,15 @@ ART 的 `CardTable`（卡表）定义 `kCardShift = 10`，卡表里每个 byte �
 
 ### 2. 找到 CPU 热点
 
-用 Perfetto 确认线程何时在运行、是否被抢占或迁移；用 Simpleperf 的 cycles / instructions 找 CPU 热点。若线程多数时间阻塞，先查锁、I/O 或 Binder。
+我们用 Perfetto 确认线程何时在运行、是否被抢占或迁移；用 Simpleperf 的 cycles / instructions 找 CPU 热点。若线程多数时间阻塞，先查锁、I/O 或 Binder。
 
 ### 3. 验证 memory hierarchy 假设
 
-在设备支持范围内加入 cache、TLB 和 stall 事件。改变工作集大小、遍历顺序或字段布局，观察硬件事件与业务耗时是否出现可重复、方向一致的变化。
+我们在设备支持范围内加入 cache、TLB 和 stall 事件。改变工作集大小、遍历顺序或字段布局，观察硬件事件与业务耗时是否出现可重复、方向一致的变化。
 
 ### 4. 一次只改一个主要变量
 
-分别比较：
+我们分别比较：
 
 - primitive array 与 boxed collection（装箱元素集合）；
 - AoS、SoA、AoSoA；
@@ -544,7 +544,7 @@ ART 的 `CardTable`（卡表）定义 `kCardShift = 10`，卡表里每个 byte �
 - 低端设备上的工作集；
 - 多份数据的一致性维护。
 
-业务指标在代表性设备和输入上稳定改善了，改动才值得保留。
+业务指标在代表性设备和输入上稳定改善了，我们才保留这个改动。
 
 ## 结论
 
@@ -577,7 +577,7 @@ Cache 友好代码要让“经常一起使用的数据”在时间和地址上�
 - [Android Simpleperf documentation](https://developer.android.com/ndk/guides/simpleperf)
 - [Arm cache hierarchy](https://learn.arm.com/learning-paths/servers-and-cloud-computing/memory-subsystem/cache-hierarchy/)：cache 层级、组相联和预取概念；其中服务器示例的数值不作为 Android 通用参数。
 - [Arm AoS/SoA 布局示例](https://learn.arm.com/learning-paths/servers-and-cloud-computing/performix-memory-access/how-to-3/)：按热循环字段选择数据布局。
-- [GCC prefetch 与分支提示](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html)：编译器提示及地址表达式边界。
+- [GCC prefetch 与分支提示](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html)：编译器提示及地址表达式的限制。
 - [AOSP Simpleperf command reference](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/doc/executable_commands_reference.md)
 - [Baseline Profiles overview](https://developer.android.com/topic/performance/baselineprofiles/overview)
 - [Startup Profiles overview](https://developer.android.com/topic/performance/startupprofiles/overview)
