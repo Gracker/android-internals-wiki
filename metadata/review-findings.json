@@ -20603,6 +20603,23 @@
       "summary": "13.1 dma-buf / transaction readiness / composition type 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=2、全文 4），每次 cooldown 后被 cn-rewrite 重新选中（已 8 轮），只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-15T17:43:53.268571+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/05-mobile-network-connection-resilience.md",
+      "created_at": "2026-12-15T18:08:25.545680+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261215-180007-cn-rewrite-dad9eee709aa36c1",
+      "details": "第六轮 cn-rewrite（20261215-180007-cn-rewrite-dad9eee709aa36c1）确认的结构下限。最差 H2「网络架构、连接生命周期与容灾策略」score 3.13 = regloss 3（TTL ×3、Private DNS ×2）+ jargon 0.13（1 处「边界」，位于受保护括注 L164「服务等级目标（可接受的耗时、成功率等边界）」内）；另一 H2「网络性能基线、故障实验与发布门禁」score 1.0 = regloss 1（L855 同一段里的两个 SNI）。全文 regloss 6 = 上述 4 组 + 跨 H2 的 SNI（L276/L855）与 CDN（L274/L671）各 1。全文 neg/banned/long_paras/长句/分号句/表前导语/括号后空格均为 0，本轮唯一改善杠杆是「我们」+1（24→47）。rank --top 80：改前改后都在第 15 行（3.1；前 14 行均为 iCloud 重复文件 * 2.md / * 3.md），第 20 行阈值 1.3；第二个 H2 在第 63 行（1.0）；因此本章每次 3 天 cooldown 后都会再被选中。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。位置（本轮改写后行号，行数与改前一致）：TTL L277 同一条里两次——「TTL（Time to Live，解析结果的有效期）」与引号内的「TTL（Time to Live，解析结果的缓存有效期）」；L313「TTL（Time to Live，生存时间）」；Private DNS L266「Private DNS（系统级加密 DNS 设置）」/ L282「Private DNS（Android 的加密 DNS 设置）」；SNI L276「SNI（TLS 握手携带的主机名提示）」/ L855 同一段两次「SNI（Server Name Indication，服务器名称指示）」与「SNI（TLS 握手携带的目标主机名提示）」；CDN L274「CDN（Content Delivery Network，内容分发网络）」/ L671「CDN（内容分发网络）」。建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理：同一术语保留第一次出现的完整解释，后文重复处改为裸术语或并入同一条括注（TTL 保留 L277 第一处，同一行引号内的第二个括注与 L313 改为裸 TTL；Private DNS 保留 L266，L282 改为裸术语；SNI 保留 L276，L855 合并为一条「SNI（Server Name Indication，TLS 握手携带的目标主机名提示）」并删掉同段的第二条；CDN 保留 L274，L671 改为裸 CDN；L164 括注内的「边界」可改为「范围」）。之后最差 H2 可降到 0.0，本章退出 rank 列表。",
+      "id": "finding-0d6111e2067d",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "24.5 TTL / Private DNS / SNI / CDN 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=3 + 受保护括注内「边界」1 处，全文 regloss 6），停在 rank 第 15 行（第 20 行阈值 1.3），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-15T18:08:25.545680+08:00"
     }
   ],
   "schema_version": 1
