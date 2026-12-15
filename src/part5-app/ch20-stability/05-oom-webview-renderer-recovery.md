@@ -282,6 +282,8 @@ void Heap::ThrowOutOfMemoryError(
 
 #### 先区分虚拟地址、驻留页和比例分摊
 
+在选指标之前，我们先弄清每个量各自回答的问题和它的适用范围：
+
 | 指标 | 回答的问题 | 不能回答的问题 |
 |---|---|---|
 | VmSize（Virtual Memory Size）/ `/proc/self/maps` | 进程保留和映射了多少虚拟地址区间 | 这些页是否常驻、是否独占 |
@@ -346,7 +348,7 @@ soa.Self()->ThrowOutOfMemoryError(msg.c_str());
 - 告警阈值来自设备和场景基线，例如场景完成并短暂稳定后的线程数分布、增长速度和剩余地址空间。固定 400 或 500 对不同进程没有通用意义。
 - `Thread.getAllStackTraces()` 会创建大量对象，线程数刚超过内部告警线时先不调用它抓取所有栈。平时保留线程名、责任模块和采样栈，超过告警线后只补充少量线程现场。
 
-反过来，线程数下降也要看任务是否仍能完成：把线程改成一个无界队列，可能把资源 OOM 改成排队延迟或 ANR（Application Not Responding，应用无响应）。
+反过来，线程数下降时，我们也要看任务是否仍能完成：把线程改成一个无界队列，可能把资源 OOM 改成排队延迟或 ANR（Application Not Responding，应用无响应）。
 
 ### FD 泄漏导致的资源型崩溃
 
@@ -362,7 +364,7 @@ FORTIFY 是 Bionic 的运行时边界检查机制。下面的日志表示代码�
 FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 ```
 
-`FD_SETSIZE` 是 `select()` 数据结构能表示的 FD 编号上限，`RLIMIT_NOFILE`（可分配 FD 编号范围的软/硬限制）管的是进程可分配的编号范围，两者各算各的。只要代码把小于 0 或大于等于 `FD_SETSIZE` 的编号交给受检查的 `FD_SET` 等宏，FORTIFY 就可能调用 `abort()` 结束进程；此时 FD 总数仍可能低于进程上限。修复既要找 FD 增长源，也要检查库是否错误地用 `select()` 处理高编号 FD。
+`FD_SETSIZE` 是 `select()` 数据结构能表示的 FD 编号上限，`RLIMIT_NOFILE`（可分配 FD 编号范围的软/硬限制）管的是进程可分配的编号范围，两者各算各的。只要代码把小于 0 或大于等于 `FD_SETSIZE` 的编号交给受检查的 `FD_SET` 等宏，FORTIFY 就可能调用 `abort()` 结束进程；此时 FD 总数仍可能低于进程上限。修复时我们既要找 FD 增长源，也要检查库是否错误地用 `select()` 处理高编号 FD。
 
 
 #### 采集一份可解释的 FD 快照
@@ -375,7 +377,7 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 - `close()` 结果、重复关闭、`dup*` 产生的多个 FD 指向同一底层资源的关系，以及对象生命周期。
 - 快照时的线程数、网络连接、页面或任务场景。
 
-遍历 `/proc/self/fd` 本身会短暂打开目录 FD，其他线程也可能同时关闭或复制 FD，因此结果只代表采集过程附近的状态。`readlink()` 失败时，先考虑资源恰好被其他线程关闭的可能，再排查泄漏。
+遍历 `/proc/self/fd` 本身会短暂打开目录 FD，其他线程也可能同时关闭或复制 FD，因此结果只代表采集过程附近的状态。`readlink()` 失败时，我们先考虑资源恰好被其他线程关闭的可能，再排查泄漏。
 
 常见泄漏点包括未关闭的 `ParcelFileDescriptor`、`Cursor`、`AssetFileDescriptor`、`InputStream`、socket、`Image`、`MediaExtractor` 和重复注册的 pipe/eventfd。Kotlin `use {}`、Java try-with-resources 和 C++ RAII（对象离开作用域时由析构函数释放资源）应覆盖成功、异常、取消与超时路径。
 
@@ -392,6 +394,8 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 “32 位用户空间固定为 3 GB、内核固定占 1 GB”只是部分设备的布局，换一台设备就可能不同。可用范围由内核配置、架构、ASLR（地址空间布局随机化）、保留区和进程映射共同决定，可分配的最大连续区间还会小于剩余总地址空间。
 
 #### 地址空间由哪些映射构成
+
+地址空间里的区域，我们按下表逐个看：它是什么、怎么观察、要留意什么。
 
 | 区域 | 观察方式 | 边界 |
 |---|---|---|
@@ -411,7 +415,7 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 
 #### 排查顺序
 
-地址空间问题的排查顺序：
+地址空间问题，我们按下面的顺序排查：
 
 1. 保存进程位数、失败 errno、请求长度、调用栈和连续性要求。
 2. 读取 `/proc/self/status` 的 VmSize/VmPeak（当前/历史峰值虚拟地址空间）和 `/proc/self/maps` 区间数量，和同设备同场景健康样本比较。
@@ -439,7 +443,7 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 
 #### 在 OOM 前释放可重建资源
 
-降级动作按风险排序：
+降级动作我们按风险排序：
 
 1. 对图片、页面模型、预取、媒体缓冲和离线队列设置硬上限与缓存淘汰规则，控制时机由应用自己掌握，等系统回调就晚了。
 2. 当页面退出、UI 隐藏或任务取消时释放资源所有者；`close()` 和协程取消路径都要测试。
@@ -515,7 +519,7 @@ override fun onTrimMemory(level: Int) {
 
 #### 验证降级是否有效
 
-每个降级动作都要验证三类结果：
+每个降级动作，我们都要验证三类结果：
 
 - **资源结果**：目标指标是否下降，下降发生在多长时间内，是否只是从 Java 转移到 native 或磁盘。
 - **功能结果**：当前操作是否有明确失败提示、低规格结果或可重试状态，进程重建后数据是否一致。
@@ -583,12 +587,12 @@ Android 8 / API 26 起，`WebViewClient.onRenderProcessGone(view, detail)` 是 R
 - `true`：Renderer 被观察到发生崩溃；
 - `false`：Renderer 被系统结束，AOSP 注释说明最常见背景是低内存。
 
-要把 `false` 读成“页面 OOM”，先得排除两个干扰：应用在 API 29 及以上可能主动调用 `WebViewRenderProcess.terminate()`；设备实现和系统资源管理也会影响进程寿命。另外，provider 更新通常会结束已经加载 WebView 的整个应用进程，这类进程重启要单独记录；这种情况下看到的通常是整进程重启，renderer-only 的 gone 事件未必会出现。
+我们要把 `false` 读成“页面 OOM”，先得排除两个干扰：应用在 API 29 及以上可能主动调用 `WebViewRenderProcess.terminate()`；设备实现和系统资源管理也会影响进程寿命。另外，provider 更新通常会结束已经加载 WebView 的整个应用进程，这类进程重启要单独记录；这种情况下看到的通常是整进程重启，renderer-only 的 gone 事件未必会出现。
 
 若应用会主动终止 Renderer，应在调用前生成一条短时有效的“预期终止标记”（下文简称 termination token），至少包含会话、调用时间、有效期和关联的 WebView 实例。随后到达且命中这条标记的 gone 事件，才归为预期终止。未命中时，再结合设备内存档位、前后台状态、Renderer 优先级、系统内存压力和问题页面是否反复出现来判断。
 
 
-`rendererPriorityAtExit()` 返回退出时的最终 Renderer 优先级。一个 Renderer 可被多个 WebView 共享；`WebView.java` 规定，最终优先级取所有关联实例请求值中的最高值，实例销毁后不再参与计算。`RenderProcessGoneDetail.java` 也提醒，退出值可能高于某个单独实例请求的值。这个字段适合描述现场；要反推是哪个 WebView 提高了优先级、解释它为何被回收，还得靠其他现场信息。
+`rendererPriorityAtExit()` 返回退出时的最终 Renderer 优先级。一个 Renderer 可被多个 WebView 共享；`WebView.java` 规定，最终优先级取所有关联实例请求值中的最高值，实例销毁后不再参与计算。`RenderProcessGoneDetail.java` 也提醒，退出值可能高于某个单独实例请求的值。这个字段适合描述现场；我们要反推是哪个 WebView 提高了优先级、解释它为何被回收，还得靠其他现场信息。
 
 `RenderProcessGoneDetail` 里读不到 Renderer PID（进程号）、页面内存、JavaScript 堆、Native 代码调用栈或最近网络请求。Renderer 的精确内存读数在公开 API 里没有来源，宿主进程的 PSS 也只能描述宿主自己。PSS 的准确含义见“怎样判断内存诱因”一节。
 
@@ -623,7 +627,7 @@ ACTIVE
 
 ### 一个可控的 Activity 恢复骨架
 
-下面的示例展示单 WebView Activity 的最小恢复状态。`WebCheckpoint` 是业务自定义的恢复检查点，只保存去敏后的安全重载地址、页面类型和是否允许自动重载。业务方法留作接口，重点是旧实例清理、延后重建、自动恢复次数上限和页面可用信号：
+我们用下面的示例展示单 WebView Activity 的最小恢复状态。`WebCheckpoint` 是业务自定义的恢复检查点，只保存去敏后的安全重载地址、页面类型和是否允许自动重载。业务方法留作接口，重点是旧实例清理、延后重建、自动恢复次数上限和页面可用信号：
 
 ```kotlin
 class H5Activity : AppCompatActivity() {
@@ -755,7 +759,7 @@ class H5Activity : AppCompatActivity() {
 
 共享 Renderer 时，同一次退出会触发多个回调。每个回调只销毁参数中的 `view` 并返回 `true`；容器管理器再按页面栈决定统一展示错误页，还是等所有实例完成清理。第一个回调到达时，其余 WebView 未必已失效；后台、缓存池和 `ViewHolder` 里的实例也要逐个走到。
 
-引用清理至少覆盖：
+我们清理引用时至少覆盖：
 
 - Activity、Fragment 与自定义 View 字段；
 - Adapter、ViewHolder 和页面栈；
@@ -784,7 +788,7 @@ webView.setRendererPriorityPolicy(
 )
 ```
 
-降低优先级只是让系统在内存紧张时更容易选中 Renderer，页面内存并不会因此立即释放。所以这项策略要等容器同时具备三个条件再开：能处理全部关联 WebView 的 `onRenderProcessGone()`、能识别不可重放页面、允许后台页面重建；可见交易页通常保持原优先级，单纯为了省内存去降并不合适。
+降低优先级只是让系统在内存紧张时更容易选中 Renderer，页面内存并不会因此立即释放。所以我们要等容器同时具备三个条件，再打开这项策略：能处理全部关联 WebView 的 `onRenderProcessGone()`、能识别不可重放页面、允许后台页面重建；可见交易页通常保持原优先级，单纯为了省内存去降并不合适。
 
 前文提过，多个 WebView 共享 Renderer 时，最终优先级取关联实例请求值的最大值，销毁某个 WebView 后它不再参与计算。所以只修改一个后台实例，未必改变共享 Renderer 的最终优先级。
 
@@ -890,7 +894,7 @@ Android 10 / API 29 起，`WebViewRenderProcessClient` 提供：
 
 远程开关要赶在 WebView 退出前拿到：配置在进入 H5 容器前缓存，并为离线状态准备保守默认值。
 
-自动重载或后台降优先级应先对少量设备和用户启用，观察 gone 率、重复退出率和业务完成率后再扩大范围。异常上升时，远程配置应能立即停用对应策略。
+我们建议自动重载或后台降优先级先对少量设备和用户启用，观察 gone 率、重复退出率和业务完成率后再扩大范围。异常上升时，远程配置应能立即停用对应策略。
 
 若某个 provider 版本集中发生 Renderer 崩溃，应立即停用同一页面的自动重载，并保留 provider、H5 构建版本和去敏后的业务路由。provider 是独立更新组件，同一 Android 版本可能出现不同结果；统计时必须单独按 provider 版本分组。
 
@@ -914,6 +918,8 @@ Android 10 / API 29 起，`WebViewRenderProcessClient` 提供：
 API 26 以下没有 `onRenderProcessGone()`。若产品仍支持更低版本，需要单独定义进程级隔离、原生错误页和 provider 升级策略；本文的恢复契约只适用于 API 26 及以上。
 
 ### 常见误判
+
+下表左列是常见误判，右列是更严谨的结论。
 
 | 误判 | 更严谨的结论 |
 | --- | --- |
