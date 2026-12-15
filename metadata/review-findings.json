@@ -20086,6 +20086,99 @@
       "summary": "19.4 FMQ/HIDL 同术语不同解释的重复括注 + 冻结 ⚠️ 提示块构成 rank 结构下限（最差 H2 1.5 = FMQ regloss 1 + 提示块内「不代表」「边界」各 1），停在 rank 第 18 行（第 20 行阈值 1.5），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需人工或 rework 合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-15T04:41:02.874346+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch03-input/05-input-method-manager-performance.md",
+      "close_note": "第 9.1 节改用 android.inputmethod，注明空实现、调试构建和权限要求。正文配置经同标签 Perfetto TraceConfig 编解码，Bash 语法通过；未执行设备采集。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-100507-347893f4",
+      "created_at": "2026-12-15T10:12:15.629821+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-100507-347893f4",
+      "details": "ImeShellCommandController.tracing() 调用的 startTrace/stopTrace 在 ImeTracingPerfettoImpl 中均为空实现。返回成功不能证明已创建会话，需改为用 Perfetto 录制 android.inputmethod，并说明调试构建、权限与版本限制。",
+      "id": "AIW-3.5-P1-ime-perfetto-capture",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/ImeShellCommandController.java#388",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/inputmethod/ImeTracing.java#61",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/inputmethod/ImeTracingPerfettoImpl.java#179",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/tracing/inputmethod/InputMethodDataSource.java#72",
+        "https://source.android.com/docs/core/graphics/winscope/capture/adb"
+      ],
+      "status": "fixed",
+      "summary": "第 9.1 节把仍可解析的旧 shell 命令当成 Android 17 的 IME 采集开关",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T10:23:44.582668+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch03-input/05-input-method-manager-performance.md",
+      "close_note": "第 2、7、8、9、10 节区分 onProgress 与失败、取消，按同一请求和时钟划分 WAIT_IME、控制权下发和动画区间；补出新令牌和 curSession 的核对方法。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-100507-347893f4",
+      "created_at": "2026-12-15T10:12:15.697284+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-100507-347893f4",
+      "details": "历史条目只存一个 phase，失败可覆盖进度，reason 表示请求缘由。原表漏掉 WAIT_IME 到 HAS_IME 的等待，并将收到控制权作为动画起点。WMS 还可能新建 token，不能按一次操作拼接不同请求。",
+      "id": "AIW-3.5-P1-ime-tracker-phase-timing",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/ImeTrackerService.java#697",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java#3610",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java#6620",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ImeInsetsSourceProvider.java#272",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/InsetsController.java#1587"
+      ],
+      "status": "fixed",
+      "summary": "第 7、8、10 节混用了阶段进度、失败位置与逐段计时",
+      "type": "measurement-boundary",
+      "updated_at": "2026-12-15T10:23:44.644087+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch03-input/05-input-method-manager-performance.md",
+      "close_note": "第 3.1 节对照 InputMethodBindingController 第 1004、1124 行及 IMMS 第 2300 行，区分显示时重建主连接和复用失败后重新绑定。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-100507-347893f4",
+      "created_at": "2026-12-15T10:12:15.764699+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-100507-347893f4",
+      "details": "除 setImeVisibleOrReconnect 外，tryReuseConnection 也比较 TIME_TO_RECONNECT_MS。等待过久时 IMMS 可走解绑、重新绑定路径；主连接字段和会话需要分开看。",
+      "id": "AIW-3.5-P2-ime-reuse-reconnect",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/InputMethodBindingController.java#1027",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/InputMethodBindingController.java#1124",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java#2300"
+      ],
+      "status": "fixed",
+      "summary": "第 3.1 节遗漏 startInput 复用连接时的重连阈值检查",
+      "type": "source-boundary",
+      "updated_at": "2026-12-15T10:23:44.704722+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch03-input/05-input-method-manager-performance.md",
+      "close_note": "第 1、4、5、11 节区分标志失效与弃用版本、回调取消和目标 SDK 条件；示例限定第一次窗口获焦，在 post 内复查焦点。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-100507-347893f4",
+      "created_at": "2026-12-15T10:12:15.831416+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-100507-347893f4",
+      "details": "显隐 flags 失效与正式弃用版本不同。窗口重新获得焦点不应无条件重开键盘；动画可在 onStart 前取消，onEnd 和 Insets 分发不保证显示完成。",
+      "id": "AIW-3.5-P2-ime-visibility-lifecycle",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/view/inputmethod/InputMethodManager",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/WindowInsetsAnimation.java#343",
+        "https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input/visibility",
+        "https://developer.android.com/reference/android/view/WindowManager.LayoutParams#SOFT_INPUT_ADJUST_RESIZE"
+      ],
+      "status": "fixed",
+      "summary": "第 1、4、5、11 节缺少显隐 API 的弃用、焦点重入和动画取消边界",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-15T10:23:44.763429+08:00"
     }
   ],
   "schema_version": 1
