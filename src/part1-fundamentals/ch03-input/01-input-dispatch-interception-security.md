@@ -95,7 +95,7 @@ evdev 是 Linux 内核向用户空间提供输入事件的设备接口，也是�
 
 ## 事件入队、目标选择与反压
 
-这一节先把主路径建立起来，再逐段拆开：事件怎样进入系统、目标窗口怎样选出、堵住时反压怎样形成。
+排查点击没有反应、滑动不跟手或者输入 ANR 时，我们都要先把事件定位到其中一段。这一节先把主路径建立起来，再逐段拆开：事件怎样进入系统、目标窗口怎样选出、堵住时反压怎样形成。
 
 ### 一、完整路径
 
@@ -104,9 +104,9 @@ evdev 是 Linux 内核向用户空间提供输入事件的设备接口，也是�
 <!-- gracker-diagram: ch03-01-hardware-to-window -->
 ![输入先在系统选窗口，再在应用内分发并返回完成消息](../../assets/diagrams/ch03/ch03-01-hardware-to-window.png)
 
-图：驱动通过 evdev 提供事件，system_server 中的 InputReader 完成读取与映射，经过监听链进入 InputDispatcher 选择窗口；应用窗口线程从 InputChannel 接收，再经 ViewRootImpl 与 View 树处理，最后回传 FINISHED。完成输入处理和绘制结果上屏是不同边界。
+图：驱动通过 evdev 提供事件，system_server 中的 InputReader 完成读取与映射，经过监听链进入 InputDispatcher 选择窗口；应用窗口线程从 InputChannel 接收，再经 ViewRootImpl 与 View 树处理，最后回传 FINISHED。完成输入处理和绘制结果上屏是两回事。
 
-这张图省略了焦点监视器、输入监视器、指针捕获、拖放、IME 异步回调和注入事件，它要建立的是主路径。每个事件实际经过的业务处理并不相同：触摸和按键在 `InputDispatcher` 中使用不同的目标选择规则，批量 `MotionEvent` 到达应用后还可能等待下一次 `CALLBACK_INPUT` 回调。
+这张图省略了焦点监视器、输入监视器、指针捕获、拖放、IME 异步回调和注入事件，它要建立的是主路径。每个事件实际经过的业务处理并不相同。触摸和按键在 `InputDispatcher` 中使用不同的目标选择规则，批量 `MotionEvent` 到达应用后还可能等待下一次 `CALLBACK_INPUT` 回调。
 
 
 #### 1.1 进程与线程边界
@@ -128,7 +128,7 @@ AOSP 的 `InputManager` 由 `InputManagerService` 的原生实现持有，默认
 SetTaskProfiles(/*tid=*/0, {"InputPolicy"});
 ```
 
-具体调度组、利用率限制（uclamp）、CPU 集合（cpuset）或 nice 优先级由设备上的任务配置决定。排查设备差异时，我们要读取的是目标构建中的 task profile 和线程调度状态；`ANDROID_PRIORITY_URGENT_DISPLAY` 属于历史实现，推不出当前行为。
+具体调度组、利用率限制（uclamp）、CPU 集合（cpuset）或 nice 优先级由设备上的任务配置决定。排查设备差异时，我们要读的是目标构建里的 task profile 和线程调度状态；`ANDROID_PRIORITY_URGENT_DISPLAY` 属于历史实现，当前行为以目标构建的任务配置为准。
 
 ---
 
@@ -145,7 +145,7 @@ SetTaskProfiles(/*tid=*/0, {"InputPolicy"});
 - 非阻塞文件描述符返回 `-EAGAIN`；
 - `evdev_poll()` 在队列非空时报告 `EPOLLIN`。
 
-`getevent` 能看到数据，说明事件已经到达 evdev 用户空间接口；至于从物理接触到驱动上报用了多久、显示反馈有没有按时完成，还要靠后面几个时间域来判断。
+`getevent` 能看到数据，说明事件已经到达 evdev 用户空间接口；至于从物理接触到驱动上报用了多久、显示反馈有没有按时完成，我们还要靠后面几个时间域来判断。
 
 #### 2.2 EventHub 的 epoll 与两个时间点
 
@@ -170,11 +170,11 @@ RawEvent& ev = events.emplace_back(RawEvent{
 });
 ```
 
-`readTime - when` 较大，说明延迟发生在设备产生事件之后、`EventHub` 读取事件之前；具体是驱动排队、线程唤醒、CPU 调度还是时间戳异常，要靠后面的时间戳和调度记录区分。差值超过内部阈值时，系统会打印慢读取警告（slow-read warning），我们可以顺着它结合调度跟踪继续定位。
+`readTime - when` 较大，说明延迟发生在设备产生事件之后、`EventHub` 读取事件之前；具体是驱动排队、线程唤醒、CPU 调度还是时间戳异常，要靠后面的时间戳和调度记录来区分。差值超过内部阈值时，系统会打印慢读取警告（slow-read warning），顺着它结合调度跟踪可以继续定位。
 
 #### 2.3 `epoll_wait` 长睡眠的含义
 
-`InputReader` 调用 `getEvents(timeoutMillis)`；没有数据时，`EventHub` 会阻塞等待。系统跟踪里很长的睡眠区间，多数时候是线程正在等待输入，`EventHub` 本身并没有执行多久。判断时要结合线程状态：
+`InputReader` 调用 `getEvents(timeoutMillis)`；没有数据时，`EventHub` 会阻塞等待。系统跟踪里很长的睡眠区间，多数时候是线程正在等待输入，`EventHub` 本身并没有执行多久。我们判断时要结合线程状态：
 
 - Sleeping：正在等待文件描述符，通常属于正常空闲；
 - Runnable 但迟迟没有运行：存在调度延迟；
@@ -196,7 +196,7 @@ RawEvent& ev = events.emplace_back(RawEvent{
 
 这一层的工作分两步：映射器维护设备状态，把 `EV_KEY`、`EV_ABS`、`EV_SYN` 等原始序列转换为 `NotifyKeyArgs`、`NotifyMotionArgs` 等结构；随后 `InputReader` 把待通知参数移出内部列表，在读取锁之外调用下一个监听器，免得下游回调形成锁依赖。
 
-evdev 记录与 Java `MotionEvent` 之间是多对一的关系：一次多点触控报告由多条 evdev 记录组成，映射器要在同步边界组装触点、坐标、压力、工具类型、按下时间和动作类型。
+evdev 记录与 Java `MotionEvent` 之间是多对一的关系：一次多点触控报告由多条 evdev 记录组成，映射器要在同步信号处组装触点、坐标、压力、工具类型、按下时间和动作类型。
 
 #### 3.2 监听链的各个阶段
 
@@ -220,7 +220,7 @@ InputReader
 - `UnwantedInteractionBlocker` 处理手掌误触、触控笔与手指触摸冲突等策略；
 - `PointerChoreographer` 管理指针图标、控制器等视觉表现；
 - `InputProcessor` 可以接入动作分类；
-- `InputFilter` 是 inputflinger 内部的 C++/Rust 按键过滤阶段，处理 slow keys、bounce keys、sticky keys 等键盘辅助功能；运动事件在此直接透传；
+- `InputFilter` 是 inputflinger 内部的 C++/Rust 按键过滤阶段，处理 slow keys、bounce keys、sticky keys 等键盘辅助功能，运动事件在此直接透传；
 - 指标收集器与交互报告器用于统计和交互状态感知。
 
 这里的 `InputFilter` 与后文的 Java `android.view.InputFilter` 是两个组件。Java 过滤器由 WMS/IMS 安装，在 `InputDispatcher` 的策略回调处接收事件；两者的启用状态和处理位置要分别检查。
@@ -244,12 +244,12 @@ InputReader
 
 #### 4.1 窗口信息与焦点信息是两类输入
 
-分发器做目标选择时，依据的是一份窗口拓扑数据，由 `gui::WindowInfosUpdate` 提供。`InputDispatcher::onWindowInfosChanged()` 收到更新后，按显示器拆分扁平的窗口列表，更新显示器与窗口信息以及 VSYNC ID，再唤醒分发循环。
+事件到了分发器，第一个问题就是送给哪个窗口。分发器做目标选择时，依据的是一份窗口拓扑数据，由 `gui::WindowInfosUpdate` 提供。`InputDispatcher::onWindowInfosChanged()` 收到更新后，按显示器拆分扁平的窗口列表，更新显示器与窗口信息以及 VSYNC ID，再唤醒分发循环。
 
 每个 `WindowInfo` 中与命中相关的状态包括：
 
 - 窗口令牌与所属显示器；
-- 窗口边界、坐标变换和可触摸区域；
+- 窗口位置与尺寸、坐标变换和可触摸区域；
 - Z 序；
 - 所有者进程 ID 与 UID；
 - 焦点、可见性与输入配置；
@@ -285,13 +285,13 @@ InputReader
 <!-- gracker-diagram: ch03-01-focus-versus-touch-target -->
 ![焦点窗口与触摸目标来自不同的选择规则](../../assets/diagrams/ch03/ch03-01-focus-versus-touch-target.png)
 
-图：按键及部分非指针事件查找焦点窗口；指针 DOWN 依据窗口拓扑、可触摸区域与安全条件命中并建立 TouchState，后续 MOVE / UP 通常沿已有状态分发。抢占、拆分、窗口变化或安全策略可改变目标并合成 CANCEL。焦点应用用于无焦点窗口等待，不能当作触摸命中窗口。
+图：按键及部分非指针事件查找焦点窗口；指针 DOWN 依据窗口拓扑、可触摸区域与安全条件命中并建立 TouchState，后续 MOVE / UP 通常沿已有状态分发。抢占、拆分、窗口变化或安全策略可改变目标并合成 CANCEL。焦点应用用于无焦点窗口等待，与触摸命中窗口是两回事。
 
 #### 4.4 分发中的坐标转换
 
 `InputDispatcher` 选择窗口时，还会根据显示器和窗口的变换矩阵为目标转换坐标。在折叠屏、旋转、桌面模式、窗口缩放或镜像场景中，原始显示坐标与应用收到的窗口局部坐标可能不同。
 
-遇到“事件送对窗口但坐标不对”时，应同时检查：
+遇到“事件送对窗口但坐标不对”时，我们同时检查：
 
 - `EventHub` 和 `InputReader` 的原始坐标与视口；
 - `WindowInfosUpdate` 中的显示器和窗口变换；
@@ -302,7 +302,7 @@ InputReader
 
 可信按键进入 InputDispatcher 时可调用 `interceptKeyBeforeQueueing()`；准备发往焦点窗口前还可异步执行 `interceptKeyBeforeDispatching()`。后者的结果可以继续、跳过或延迟重试。
 
-`PhoneWindowManager` 是这套策略的主要 Java 实现，不同系统按键并不都在同一个 `switch` 或同一阶段处理：电源、音量、Home、组合键和设备形态各自有不同的条件。排查应用收不到按键时，我们沿具体 keycode 的入队与分发策略分支逐个验证；“返回 -1 后被系统吃掉”这类说法太笼统，支撑不了定位。
+`PhoneWindowManager` 是这套策略的主要 Java 实现，不同系统按键并不都在同一个 `switch` 或同一阶段处理：电源、音量、Home、组合键和设备形态各自有不同的条件。排查应用收不到按键时，我们沿具体 keycode 的入队与分发策略分支逐个验证。“返回 -1 后被系统吃掉”这类说法太笼统，支撑不了定位。
 
 #### 4.6 分发前的安全检查
 
@@ -361,9 +361,11 @@ socketpair 的两端都设为非阻塞，并共享一个 Binder 令牌。服务�
 - 应用返回的 `FINISHED`；
 - 应用上报的 `TIMELINE`。
 
-`SOCK_SEQPACKET` 会保留每条消息的边界；非阻塞发送在套接字缓冲区已满时返回 `WOULD_BLOCK`。若等待队列非空，`InputDispatcher` 会等待应用完成部分事件后继续；连接出错时，则终止当前分发周期并执行清理。
+`SOCK_SEQPACKET` 会保留每条消息的分界，非阻塞发送在套接字缓冲区已满时返回 `WOULD_BLOCK`。若等待队列非空，`InputDispatcher` 会等待应用完成部分事件后继续；连接出错时，则终止当前分发周期并执行清理。
 
 #### 5.4 全局输入队列与每个 Connection 的两段队列
+
+分发器一侧的队列位置和对应的系统跟踪计数器如下：
 
 | 位置 | 系统跟踪计数器 | 含义 |
 |---|---|---|
@@ -382,7 +384,7 @@ inbound → pending → outbound → publish → wait → FINISHED → remove
 <!-- gracker-diagram: ch03-01-queues-publish-finish -->
 ![输入反压要区分未发布与已发布未完成](../../assets/diagrams/ch03/ch03-01-queues-publish-finish.png)
 
-图：全局 inbound / pending 完成目标选择后，给各 Connection 建立 outbound 分发项。成功发布时事件送入应用通道，分发项移入 waitQueue；应用 FINISHED 回来后再移除等待项并继续发布。socket WOULD_BLOCK 且 wait 非空时保留 outbound 队首等待进展；wait 为空却不可写则按异常清理。
+图：全局 inbound / pending 完成目标选择后，给各 Connection 建立 outbound 分发项。成功发布时事件送入应用通道，分发项移入 waitQueue，应用 FINISHED 回来后再移除等待项并继续发布。socket WOULD_BLOCK 且 wait 非空时保留 outbound 队首等待进展，wait 为空却不可写则按异常清理。
 
 ---
 
@@ -449,7 +451,7 @@ NativePreImeInputStage
 只有 `ViewRootImpl.finishInputEvent()` 调用接收器的 `finishInputEvent(event, handled)` 后，客户端才会尝试发回 `FINISHED`。
 
 <!-- gracker-diagram: ch03-01-app-stages-and-finish -->
-![InputStage 可异步挂起，方法返回不等于事件已完成](../../assets/diagrams/ch03/ch03-01-app-stages-and-finish.png)
+![InputStage 可异步挂起，方法返回与事件完成是两回事](../../assets/diagrams/ch03/ch03-01-app-stages-and-finish.png)
 
 图：窗口线程从 fd 接收消息，部分 MotionEvent 等待 CALLBACK_INPUT 批量消费，随后进入 ViewRootImpl pending queue 和 InputStage。按键通常经过 pre-IME 与 IME；符合条件的指针事件可从 post-IME 开始。异步阶段返回后还可能等回调，最终 finishInputEvent 才触发 FINISHED，仍不保证画面已显示。
 
@@ -485,7 +487,7 @@ Activity 会先获得窗口级处理机会；事件未被消费时，再继续�
 
 #### 7.1 窗口无响应：从事件发布时刻计时
 
-InputDispatcher 成功发布每个 `DispatchEntry` 前设置：
+要看这类 ANR 的时间从哪里算，先看发布时记下的时间。InputDispatcher 成功发布每个 `DispatchEntry` 前设置：
 
 ```cpp
 dispatchEntry->deliveryTime = currentTime;
@@ -511,7 +513,7 @@ UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000
 
 `InputDispatcher` 还会乘以 `HwTimeoutMultiplier()`。普通窗口可以通过 `WindowInfo.dispatchingTimeout` 提供覆盖值，焦点应用也有自己的分发超时，输入监视器则使用 dispatcher 的监视器超时。
 
-5 秒是尚未乘系数、也没有覆盖值时的默认基值；具体事件的 `timeoutTime` 以发布时读取的配置为准，“所有按键和触摸事件都固定等待 5 秒”的说法把基值当成了定值。之后即使窗口超时配置改变，也不会追溯修改已经发送的分发项。
+5 秒是尚未乘系数、也没有覆盖值时的默认基值。具体事件的 `timeoutTime` 以发布时读取的配置为准，“所有按键和触摸事件都固定等待 5 秒”的说法把基值当成了定值。之后即使窗口超时配置改变，也不会追溯修改已经发送的分发项。
 
 #### 7.3 没有焦点窗口时的 ANR
 
@@ -536,7 +538,7 @@ UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000
 
 #### 7.5 `wq` 计数的解读
 
-每个正在处理的输入事件在完成前都可能位于等待队列。应同时查看：
+每个正在处理的输入事件在完成前都可能位于等待队列。我们同时查看：
 
 - 最早分发项的 `deliveryTime` 与 `timeoutTime`；
 - 连接是否仍被标记为可响应；
@@ -554,7 +556,7 @@ UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000
 - `waitQueue` 已有未完成事件：保留 `outboundQueue` 队首，等待客户端继续消费并回传 `FINISHED`；
 - `waitQueue` 为空却仍不可写：通道按理没有旧事件占用，当前实现会把它视为异常，终止该连接的分发周期并通知系统策略。
 
-这个反压点由套接字的实际可写状态触发，不必从主线程状态去猜。判断堆积原因时，把各段队列分开看：
+这个反压点由套接字的实际可写状态触发，不必从主线程状态去猜。判断堆积原因时，我们把各段队列分开看：
 
 | 队列 | 事件所在阶段 | 堆积时优先检查 |
 |---|---|---|
@@ -564,19 +566,19 @@ UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS = 5000
 
 #### 7.7 无响应连接的隔离与恢复
 
-`mAnrTracker` 中最早的截止时间到期后，`InputDispatcher` 会先把相应连接标为 `responsive=false`，清理该令牌在跟踪器中的唤醒点，再根据 `waitQueue` 队首生成无响应原因并合成取消事件。新的触摸目标选择会跳过这类连接，焦点输入监视器也不再接收新事件，但整个输入系统仍会继续工作。
+`mAnrTracker` 中最早的截止时间到期后，`InputDispatcher` 会先把相应连接标为 `responsive=false`，清理该令牌在跟踪器中的唤醒点。随后它根据 `waitQueue` 队首生成无响应原因并合成取消事件。新的触摸目标选择会跳过这类连接，焦点输入监视器也不再接收新事件，但整个输入系统仍会继续工作。
 
-客户端恢复并传回 `FINISHED` 后，dispatcher 会删除相应的 `waitQueue` 条目；只有剩余条目都未过期时，`processConnectionResponsiveLocked()` 才会通知系统策略该连接已经恢复。这条恢复通知覆盖的只是完成反馈队列；业务功能有没有真的恢复，还要另外验证。
+客户端恢复并传回 `FINISHED` 后，dispatcher 会删除相应的 `waitQueue` 条目。只有剩余条目都未过期时，`processConnectionResponsiveLocked()` 才会通知系统策略该连接已经恢复。这条恢复通知覆盖的只是完成反馈队列，业务功能有没有真的恢复，我们还要另外验证。
 
 #### 7.8 新交互如何裁剪旧积压
 
-等待旧应用的焦点窗口时，如果出现指向另一应用的新指针 `DOWN`，或者可响应的监视窗口能够接手，`InputDispatcher` 可以通过 `mNextUnblockedEvent` 标记一次新交互的起点。这之前的部分按键和非指针动作会按 `BLOCKED` 原因清理，指针动作不会在这个分支中按 `BLOCKED` 丢弃。它解决的是“用户转向新窗口却被旧积压拖住”这一个问题，“只保留最新事件”那样的通用策略并没有在这里实施。
+等待旧应用的焦点窗口时，如果出现指向另一应用的新指针 `DOWN`，或者可响应的监视窗口能够接手，`InputDispatcher` 可以通过 `mNextUnblockedEvent` 标记一次新交互的起点。这之前的部分按键和非指针动作会按 `BLOCKED` 原因清理，指针动作不会在这个分支中按 `BLOCKED` 丢弃。它解决的是“用户转向新窗口却被旧积压拖住”这一个问题。“只保留最新事件”那样的通用策略并没有在这里实施。
 
 ---
 
 ### 八、过期事件与主动丢弃
 
-再看另一类保护。过期事件（stale event）机制会拦下已经失去时效的新按键或新手势起点，默认策略使用以下判定式：
+我们再看另一类保护。过期事件（stale event）机制会拦下已经失去时效的新按键或新手势起点，默认策略使用以下判定式：
 
 ```text
 currentTime - eventTime >= 10s × HwTimeoutMultiplier()
@@ -597,9 +599,11 @@ currentTime - eventTime >= 10s × HwTimeoutMultiplier()
 <!-- gracker-diagram: ch03-01-stale-versus-anr -->
 ![过期丢弃、连接 ANR、无焦点窗口 ANR 的起点不同](../../assets/diagrams/ch03/ch03-01-stale-versus-anr.png)
 
-图：STALE 检查 pending 事件相对于 eventTime 的年龄；连接 ANR 检查已发布项的 timeoutTime；无焦点窗口 ANR 则要同时存在焦点应用、缺少焦点窗口、到来需要焦点目标的事件。默认 10 秒过期和 5 秒分发超时都是基线，后者还可由窗口覆盖并乘硬件超时系数。
+图：STALE 检查 pending 事件相对于 eventTime 的年龄；连接 ANR 检查已发布项的 timeoutTime。无焦点窗口 ANR 则要同时存在焦点应用、缺少焦点窗口、到来需要焦点目标的事件。默认 10 秒过期和 5 秒分发超时都是基线，后者还可由窗口覆盖并乘硬件超时系数。
 
 #### 8.2 不同事件的丢弃语义
+
+各类事件的丢弃处理如下：
 
 | 事件 | Android 17 的处理 |
 |---|---|
@@ -609,7 +613,7 @@ currentTime - eventTime >= 10s × HwTimeoutMultiplier()
 | `SensorEntry` | 会记录过期与丢弃，但 Android 17 的 `dispatchSensorLocked()` 仍会调用系统策略回调 |
 | `Focus`、`TouchModeChanged`、`DeviceReset` | 不进入过期判定分支 |
 
-丢弃后，`dropInboundEventLocked()` 还会根据已经分发的状态合成取消事件：按键和非指针动作使用非指针取消，指针动作使用指针取消。因此，“原过期事件没有投递”与“应用之后收到 `CANCEL`”可以同时发生；`CANCEL` 用来清理旧状态，不是补发原事件。
+丢弃后，`dropInboundEventLocked()` 还会根据已经分发的状态合成取消事件：按键和非指针动作使用非指针取消，指针动作使用指针取消。因此，“原过期事件没有投递”与“应用之后收到 `CANCEL`”可以同时发生。`CANCEL` 用来清理旧状态，不是补发原事件。
 
 #### 8.3 丢弃原因的优先级
 
@@ -619,19 +623,21 @@ currentTime - eventTime >= 10s × HwTimeoutMultiplier()
 
 ### 九、Perfetto：按时间域拆输入延迟
 
-#### 9.1 Android 17 的输入事件数据源
+#### 9.1 输入事件数据源
 
-当前 inputflinger 实现注册了：
+回到 trace 上，当前 inputflinger 实现注册了：
 
 ```text
 android.input.inputevent
 ```
 
-这个 Perfetto 数据源支持原始事件、处理后的事件与窗口分发信息，并可以按照规则选择完整记录、脱敏记录或不记录。普通 atrace 配置不一定自动包含它；采集配置未启用时，跟踪里自然没有结构化输入事件——这和“系统没有分发事件”是两回事。
+这个 Perfetto 数据源支持原始事件、处理后的事件与窗口分发信息，并可以按照规则选择完整记录、脱敏记录或不记录。普通 atrace 配置不一定自动包含它。采集配置未启用时，跟踪里自然没有结构化输入事件——这和“系统没有分发事件”是两回事。
 
-坐标、设备标识等输入数据涉及隐私。生产环境采集时应使用受控规则和脱敏，不要默认抓取所有完整事件。
+坐标、设备标识等输入数据涉及隐私。生产环境采集时，我们应使用受控规则和脱敏，不要默认抓取所有完整事件。
 
 #### 9.2 五段延迟
+
+各段延迟的计算方法和主要检查对象如下：
 
 | 区间 | 计算 | 主要检查对象 |
 |---|---|---|
@@ -641,7 +647,7 @@ android.input.inputevent
 | 消费到完成 | `finishTime - consumeTime` | 批处理、`InputStage`、IME、窗口与 View 处理 |
 | 输入到显示 | 输入事件到目标帧呈现 | `Choreographer`、渲染、SurfaceFlinger、HWC、刷新周期 |
 
-`InputDispatcher` 的延迟聚合器本身就使用读取到发布、发布到消费、消费到完成等时间段。最后的输入到显示阶段还需要 FrameTimeline、应用帧、SurfaceFlinger 与呈现时间几方面的记录；像素有没有上屏，从 `finishInputEvent()` 推断不出来。
+`InputDispatcher` 的延迟聚合器本身就使用读取到发布、发布到消费、消费到完成等时间段。最后的输入到显示阶段还需要 FrameTimeline、应用帧、SurfaceFlinger 与呈现时间几方面的记录。像素有没有上屏，从 `finishInputEvent()` 推断不出来。
 
 #### 9.3 怎样解读计数器
 
@@ -660,6 +666,8 @@ android.input.inputevent
 ### 十、可重复的排查顺序
 
 #### 10.1 没有收到事件
+
+我们按顺序确认：
 
 1. `getevent -lt`：确认目标 evdev 节点是否产生事件，并检查时间戳；
 2. `dumpsys input`：确认设备是否启用、输入来源和视口是否正确；
@@ -684,7 +692,7 @@ WMS 的 `mCurrentFocus` 只覆盖键盘焦点，触摸目标可能与它不同�
 
 #### 10.3 点击卡顿或滑动不跟手
 
-先按五段延迟表找到最长区间，再进入对应线程：
+我们先按五段延迟表找到最长区间，再进入对应线程：
 
 - `readTime - eventTime` 较长：检查内核、线程唤醒和 `InputReader` 调度；
 - `deliveryTime - readTime` 较长：检查监听链、dispatcher 和窗口拓扑；
@@ -696,7 +704,7 @@ WMS 的 `mCurrentFocus` 只覆盖键盘焦点，触摸目标可能与它不同�
 
 #### 10.4 输入 ANR
 
-保存 ANR 前后的：
+我们保存 ANR 前后的：
 
 - `dumpsys input`，重点查看焦点状态、待处理事件、连接、输出队列与等待队列；
 - ANR 跟踪与主线程调用栈；
@@ -709,7 +717,7 @@ WMS 的 `mCurrentFocus` 只覆盖键盘焦点，触摸目标可能与它不同�
 
 #### 10.5 InputChannel 创建或断开失败
 
-窗口创建失败且没有正常的 `oq` 或 `wq` 时，检查：
+窗口创建失败且没有正常的 `oq` 或 `wq` 时，我们检查：
 
 - `socketpair()` 的 `EMFILE`、`ENFILE`、`ENOMEM`；
 - `WindowState` 是否取得令牌；
@@ -726,7 +734,7 @@ WMS 的 `mCurrentFocus` 只覆盖键盘焦点，触摸目标可能与它不同�
 
 - `common/drivers/input/evdev.c`：evdev 客户端缓冲区、读取与轮询、用户空间 ABI
 - `frameworks/native/services/inputflinger/reader/EventHub.cpp`：epoll、inotify、RawEvent 时间戳
-- `frameworks/native/services/inputflinger/reader/InputReader.cpp`：读取循环、映射器输出与锁边界
+- `frameworks/native/services/inputflinger/reader/InputReader.cpp`：读取循环、映射器输出与加锁范围
 - `frameworks/native/services/inputflinger/InputManager.cpp`：监听阶段的构造顺序
 - `frameworks/native/services/inputflinger/InputProcessor.cpp`：异步 MotionClassifier
 - `frameworks/native/services/inputflinger/InputFilter.cpp`：C++/Rust 键盘辅助过滤与运动事件透传
@@ -771,9 +779,9 @@ WMS 的 `mCurrentFocus` 只覆盖键盘焦点，触摸目标可能与它不同�
 
 输入到显示延迟必须继续跟踪关联帧。
 
-#### 13.4 显示触点不能替代输入系统跟踪
+#### 13.4 显示触点与输入系统跟踪
 
-系统触点可视化与应用窗口渲染使用不同的 `Surface` 和路径。圆点移动说明系统感知到了手势；目标应用有没有收到、消费事件或显示业务结果，要从应用侧继续查。
+系统触点可视化与应用窗口渲染使用不同的 `Surface` 和路径。圆点移动说明系统感知到了手势。目标应用有没有收到、消费事件或显示业务结果，我们要从应用侧继续查。
 
 ---
 
@@ -793,7 +801,7 @@ WMS 的 `mCurrentFocus` 只覆盖键盘焦点，触摸目标可能与它不同�
 
 `InputFilter` 是隐藏的系统级全局过滤机制。过滤器启用时，`InputDispatcher` 会把硬件按键、触摸或其他运动事件先交给过滤器，而不直接放入目标窗口的分发队列；这一步发生在 WindowManagerPolicy 的早期策略回调之后。
 
-它与 `ViewGroup.onInterceptTouchEvent()` 的作用域不同：前者位于系统分发链，最多只能安装一个，影响全局硬件输入；后者只决定本 View 树中的触摸归属。它也不接收 Instrumentation 等普通注入入口产生的事件——否则注入事件会再次进入过滤器，形成循环。
+它与 `ViewGroup.onInterceptTouchEvent()` 的作用域不同：前者位于系统分发链，最多只能安装一个，影响全局硬件输入。后者只决定本 View 树中的触摸归属。它也不接收 Instrumentation 等普通注入入口产生的事件——否则注入事件会再次进入过滤器，形成循环。
 
 #### InputFilter 的注册流程
 
@@ -834,7 +842,7 @@ if (shouldSendMotionToInputFilterLocked(args)) {
 }
 ```
 
-返回 `false` 挡下的只是当前这一次入队；同一个过滤器对后续事件仍会逐个做决定。`InputManagerService.filterInputEvent()` 会把事件交给 `IInputFilter.filterInputEvent()`；`InputFilter` 再通过自己的 Handler 调用 `onInputEvent()`。默认实现调用 `sendInputEvent()`，由 `InputFilterHost` 加上 `FLAG_FILTERED` 并异步注入回原生分发器。
+返回 `false` 挡下的只是当前这一次入队，同一个过滤器对后续事件仍会逐个做决定。`InputManagerService.filterInputEvent()` 会把事件交给 `IInputFilter.filterInputEvent()`，`InputFilter` 再通过自己的 Handler 调用 `onInputEvent()`。默认实现调用 `sendInputEvent()`，由 `InputFilterHost` 加上 `FLAG_FILTERED` 并异步注入回原生分发器。
 
 完整链路如下：
 
@@ -884,11 +892,13 @@ SystemUI 的边缘返回手势使用这套模式：先用手势监视器观察�
 <!-- gracker-diagram: ch03-01-monitor-to-pilfer -->
 ![SPY 先旁路观察，pilfer 后原目标收到取消](../../assets/diagrams/ch03/ch03-01-monitor-to-pilfer.png)
 
-图：监视阶段，普通命中窗口和 SPY 监视窗口通过各自连接接收指针事件；确认系统手势后，监视窗口调用 pilferPointers，分发器从允许被抢占的窗口移走当前指针并合成 CANCEL。DO_NOT_PILFER 目标例外；监视器也要及时完成自己的 InputChannel 消费确认。
+图：监视阶段，普通命中窗口和 SPY 监视窗口通过各自连接接收指针事件；确认系统手势后，监视窗口调用 pilferPointers，分发器从允许被抢占的窗口移走当前指针并合成 CANCEL。DO_NOT_PILFER 目标例外。监视器也要及时完成自己的 InputChannel 消费确认。
 
 在 Perfetto 中，目标窗口的触摸轨迹区段会以 `ACTION_CANCEL` 中断，同时 SystemUI 进程开始处理手势。如果应用的触摸流意外中断，可以检查是否有系统监视窗口抢占了指针。
 
 #### InputMonitor 与 InputFilter 的区别
+
+两者的差别如下：
 
 | 能力 | InputFilter | InputMonitor（监视窗口） |
 |------|-------------|--------------------------|
@@ -942,12 +952,12 @@ Android 10 到 Android 17 都使用“配置能力加运行时标志”这套门
 - 至少一个服务返回“已处理”，且所有服务都已返回或超时后，事件在无障碍层结束；
 - 所有服务都返回“未处理”，或未响应服务到达 500 ms 超时后，`KeyEventDispatcher` 把按键送回输入过滤器，再继续分发。
 
-多个服务的等待并行记在同一个待决事件上，500 ms 记在待决事件这一层，与服务数量无关。 这是 Handler 超时消息的延迟配置，不是严格的实际响应时间上限；消息队列拥堵时，超时处理也可能晚于配置值。分析按键延迟时，我们分别看 `AccessibilityManagerService`、`KeyEventDispatcher` 和服务进程自己的处理时间。
+多个服务的等待并行记在同一个待决事件上，500 ms 记在待决事件这一层，与服务数量无关。这是 Handler 超时消息的延迟配置，不是严格的实际响应时间上限。消息队列拥堵时，超时处理也可能晚于配置值。分析按键延迟时，我们分别看 `AccessibilityManagerService`、`KeyEventDispatcher` 和服务进程自己的处理时间。
 
 <!-- gracker-diagram: ch03-01-accessibility-key-results -->
 ![无障碍按键判定在 PendingKeyEvent 等待多个异步结果](../../assets/diagrams/ch03/ch03-01-accessibility-key-results.png)
 
-图：配置能力和运行时 flag 允许按键过滤后，KeyboardInterceptor / KeyEventDispatcher 把副本送给服务，并为共享 PendingKeyEvent 记录待返回引用。服务异步回报 handled；全部返回或超时释放待决引用后，至少一方已处理则消费，否则送回过滤器继续分发。500 ms 是 Handler 超时消息配置，实际执行可更晚。
+图：配置能力和运行时 flag 允许按键过滤后，KeyboardInterceptor / KeyEventDispatcher 把副本送给服务，并为共享 PendingKeyEvent 记录待返回引用。服务异步回报 handled。全部返回或超时释放待决引用后，至少一方已处理则消费，否则送回过滤器继续分发。500 ms 是 Handler 超时消息配置，实际执行可更晚。
 
 #### 事件修改的安全限制
 
@@ -987,13 +997,13 @@ private void syncInputTransactionsAndInjectEventIntoSelf(MotionEvent event) {
 
 ##### 2. UiAutomation.injectInputEvent()
 
-`UiAutomation.injectInputEvent()` 通过受信任的 `UiAutomationConnection` 调用标准 `InputManagerGlobal.injectInputEvent()`，可以跨应用窗口工作。它会按 `ACTION_DOWN`、`ACTION_UP` 边界同步窗口事务，并根据 `sync` 参数选择 `WAIT_FOR_FINISH` 或 `ASYNC`。作为标准注入事件，它不进入 InputFilter。
+`UiAutomation.injectInputEvent()` 通过受信任的 `UiAutomationConnection` 调用标准 `InputManagerGlobal.injectInputEvent()`，可以跨应用窗口工作。它会以 `ACTION_DOWN`、`ACTION_UP` 为界同步窗口事务，并根据 `sync` 参数选择 `WAIT_FOR_FINISH` 或 `ASYNC`。作为标准注入事件，它不进入 InputFilter。
 
 ##### 3. UiAutomation.injectInputEventToInputFilter()
 
 这是标为 `@TestApi @hide` 且已弃用的过滤器测试入口。它通过 `UiAutomationConnection` 调到 `AccessibilityManagerService.injectInputEventToInputFilter()`，直接把事件交给无障碍输入过滤器；这是专门留给过滤器测试的入口，与普通测试、应用注入的路径是两回事。
 
-Android 17 源码中的 CTS 迁移说明建议改用 uinput（`com.android.cts.input.UinputDevice`）或 HID（`com.android.cts.input.HidDevice`）测试设备，进程内注入也可使用 `com.android.cts.input.InjectInputProcess`。隐藏的三参数 `injectInputEvent(InputEvent, boolean, boolean)` 带有相同的 CTS 弃用说明；公开的双参数 `injectInputEvent(InputEvent, boolean)` 未标为弃用。选择测试入口时应区分这几个签名，不能把测试 API 的弃用范围扩大到全部 UiAutomation 注入能力。
+源码里的 CTS 迁移说明建议改用 uinput（`com.android.cts.input.UinputDevice`）或 HID（`com.android.cts.input.HidDevice`）测试设备，进程内注入也可使用 `com.android.cts.input.InjectInputProcess`。隐藏的三参数 `injectInputEvent(InputEvent, boolean, boolean)` 带有相同的 CTS 弃用说明，公开的双参数 `injectInputEvent(InputEvent, boolean)` 未标为弃用。选择测试入口时，我们按签名区分，弃用说明的范围止于测试 API 这几个签名。
 
 ##### 4. adb shell input
 
@@ -1001,7 +1011,7 @@ Android 17 源码中的 CTS 迁移说明建议改用 uinput（`com.android.cts.i
 
 ##### 5. AccessibilityService.dispatchGesture()
 
-`dispatchGesture()` 不使用普通应用的 `INJECT_EVENTS` 入口。服务连接先通过 `canPerformGestures()` 安全检查，再取得对应显示屏的 `MotionEventInjector`。注入器在无障碍变换链中生成 `MotionEvent`，加入内部标志 `FLAG_INJECTED_FROM_ACCESSIBILITY`；若服务声明自己是无障碍工具，还会加入 `FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL`。到达原生分发器后，这些策略标志才会转换成 MotionEvent 内部标志。
+`dispatchGesture()` 不使用普通应用的 `INJECT_EVENTS` 入口。服务连接先通过 `canPerformGestures()` 安全检查，再取得对应显示屏的 `MotionEventInjector`。注入器在无障碍变换链中生成 `MotionEvent`，加入内部标志 `FLAG_INJECTED_FROM_ACCESSIBILITY`，若服务声明自己是无障碍工具，还会加入 `FLAG_INJECTED_FROM_ACCESSIBILITY_TOOL`。到达原生分发器后，这些策略标志才会转换成 MotionEvent 内部标志。
 
 下面的源码摘录显示了显示屏选择、安全身份和注入器调用之间的关系。
 
@@ -1020,7 +1030,7 @@ public void dispatchGesture(int sequence, ParceledListSlice gestureSteps, int di
 
 `displayId` 决定事件注入哪块显示屏，`isAccessibilityTool()` 则决定是否附加“来自无障碍工具”的内部标志。
 
-`dispatchGesture()` 的 API 文档还警告：调用会取消当前进行中的手势，包括用户、本服务或其他服务发起的手势；注入事件也可能受到放大和触摸探索功能影响。排查触摸流中的 `CANCEL` 时，应把无障碍注入的调用时间一并对齐。返回 `true` 表示请求已发出；提供 `GestureResultCallback` 时，完成或取消结果由该回调报告。
+`dispatchGesture()` 的 API 文档还警告：调用会取消当前进行中的手势，包括用户、本服务或其他服务发起的手势，注入事件也可能受到放大和触摸探索功能影响。排查触摸流中的 `CANCEL` 时，我们应把无障碍注入的调用时间一并对齐。返回 `true` 表示请求已发出。提供 `GestureResultCallback` 时，完成或取消结果由该回调报告。
 
 几种入口的差异如下：
 
@@ -1060,7 +1070,7 @@ public void dispatchGesture(int sequence, ParceledListSlice gestureSteps, int di
 
 以下三个位置，普通应用和普通服务都碰不到：
 
-1. **`EventHub → InputReader` 的原始设备事件。** 这是内核输入设备到系统服务的边界。
+1. **`EventHub → InputReader` 的原始设备事件。** 这是内核输入设备与系统服务之间的分界。
 2. **`InputChannel` 的套接字传输。** 事件进入套接字之后，应用只能从自己那一端读取，`system_server` 已经写出的数据包没有修改入口。
 3. **`InputDispatcher` 内部策略标志。** 例如 `POLICY_FLAG_INJECTED` 只在分发器里流转，不是公开 API。
 
@@ -1087,7 +1097,7 @@ public void dispatchGesture(int sequence, ParceledListSlice gestureSteps, int di
 - `View#onFilterTouchEventForSecurity()` 会丢弃非无障碍工具服务注入到敏感 View 的触摸；
 - 父 View 的敏感状态会传给后代，启用 `filterTouchesWhenObscured` 的 View 默认也会推断为敏感。
 
-这组限制同时作用于无障碍查询通道和 View 触摸安全检查；InputDispatcher 照常分发，系统里的 InputMonitor 副本也没有因此全部停止。
+这组限制同时作用于无障碍查询通道和 View 触摸安全检查。InputDispatcher 照常分发，系统里的 InputMonitor 副本也没有因此全部停止。
 
 ### 四类权限门禁
 
@@ -1106,7 +1116,7 @@ public void dispatchGesture(int sequence, ParceledListSlice gestureSteps, int di
 
 `InputFilter` 自身带来的延迟主要来自事件复制、Handler 排队、本地变换和带 `FLAG_FILTERED` 事件的重新注入。手里没有同设备性能跟踪或微基准数据时，固定毫秒数给不出来。
 
-即使过滤器只原样放行，事件也要经过异步 Handler 和一次重新注入；复杂过滤器还会叠加对象分配、手势状态机或跨进程等待。量化时，应在同一设备、同一跟踪配置下比较过滤器关闭、只放行和实际变换三种状态。
+即使过滤器只原样放行，事件也要经过异步 Handler 和一次重新注入；复杂过滤器还会叠加对象分配、手势状态机或跨进程等待。量化时，我们应在同一设备、同一跟踪配置下比较过滤器关闭、只放行和实际变换三种状态。
 
 #### 无障碍服务对事件分发路径的性能影响
 
@@ -1118,13 +1128,15 @@ public void dispatchGesture(int sequence, ParceledListSlice gestureSteps, int di
 
 **服务进程自身的耗时。** `AccessibilityService.onKeyEvent()` 的 Binder 回调经服务执行器运行；如果执行线程被占用，结果返回就会变慢，待决按键在 `KeyEventDispatcher` 中停留更久。`onAccessibilityEvent()` 中的耗时任务也可能争用同一服务执行资源。
 
-分析时，Binder 轨迹区段之外还要检查三处：
+分析时，我们在 Binder 轨迹区段之外还要检查三处：
 
 - `KeyboardInterceptor`、`KeyEventDispatcher` 是否积压待判定按键；
 - 服务进程返回结果是否接近 500 ms 超时；
 - `dispatchGesture()` 是否把一次用户动作扩展成更多注入的 `MotionEvent`。
 
 #### 性能影响对比表
+
+下表按机制列出额外工作发生的位置、影响范围和当前能直接核对的结论。
 
 | 机制 | 额外工作发生位置 | 影响范围 | 当前能直接核对的结论 |
 |------|------------------|----------|----------------------|
@@ -1137,7 +1149,7 @@ public void dispatchGesture(int sequence, ParceledListSlice gestureSteps, int di
 
 #### 游戏模式中的输入优先级
 
-AOSP 标准游戏模式（GameMode）没有独立的 InputDispatcher 游戏优先队列。`GameManagerService` 在游戏 UID 进入前台时切换 `PowerManagerInternal.Mode.GAME`；性能模式上报游戏加载状态时，还可以短时切换 `Mode.GAME_LOADING`。游戏模式干预项还包括帧率覆盖（frame-rate override）和降低渲染分辨率（downscale）等图形策略。这些能力可能间接改善输入到显示的延迟，但没有改变焦点窗口选择或 InputChannel 的分发优先级。
+AOSP 标准游戏模式（GameMode）没有独立的 InputDispatcher 游戏优先队列。`GameManagerService` 在游戏 UID 进入前台时切换 `PowerManagerInternal.Mode.GAME`。性能模式上报游戏加载状态时，还可以短时切换 `Mode.GAME_LOADING`。游戏模式干预项还包括帧率覆盖（frame-rate override）和降低渲染分辨率（downscale）等图形策略。这些能力可能间接改善输入到显示的延迟，但没有改变焦点窗口选择或 InputChannel 的分发优先级。
 
 如果厂商宣称游戏模式提升“输入优先级”，我们分别去查触控报点率、CPU 与线程调度、显示刷新率和 InputDispatcher 队列；仅凭 GameMode 开关，推导不出分发器存在加权机制。
 
@@ -1145,7 +1157,7 @@ AOSP 标准游戏模式（GameMode）没有独立的 InputDispatcher 游戏优�
 
 边缘抑制、口袋模式和手掌拒绝可能由触控固件、内核驱动、InputReader 映射器或系统过滤器实现。AOSP 没有规定统一的边缘宽度、压力阈值或厂商算法。
 
-定位实现层时，可以按事件在哪一级消失逐级判断：
+定位实现层时，我们按事件在哪一级消失逐级判断：
 
 1. `getevent -lt` 已经没有对应触点：优先查触控控制器或内核驱动；
 2. evdev 有事件、InputReader 输出缺失或发生重分类：查设备配置与映射器；
@@ -1158,14 +1170,14 @@ AOSP 标准游戏模式（GameMode）没有独立的 InputDispatcher 游戏优�
 
 #### 步骤 1：确认事件有没有进入 InputDispatcher
 
-在 `system_server` 中对齐原生 `filterInputEvent`、InputDispatcher 分发轨迹区段与目标进程的 `deliverInputEvent`：
+我们在 `system_server` 中对齐原生 `filterInputEvent`、InputDispatcher 分发轨迹区段与目标进程的 `deliverInputEvent`：
 
 - 应用完全收不到事件，先确认是否在过滤器或无障碍层被消费；
 - 应用能收到事件但时间明显偏晚，再检查 `system_server` 的前置处理耗时，以及无障碍服务返回结果所需的时间。
 
 #### 步骤 2：把 InputFilter 本地处理和无障碍异步判定分开看
 
-自定义 `InputFilter` 的成本分散在“原生层到 Java 层的事件复制”“过滤器 Handler 排队”“带 `FLAG_FILTERED` 事件重新注入”三段。无障碍按键过滤还要确认 `KeyboardInterceptor` → `AccessibilityManagerService` → 服务进程这段是否接近 500 ms 超时。一条 Binder 轨迹区段覆盖不了整段时序，要把几段对齐着看。
+自定义 `InputFilter` 的成本分散在“原生层到 Java 层的事件复制”“过滤器 Handler 排队”“带 `FLAG_FILTERED` 事件重新注入”三段。无障碍按键过滤还要确认 `KeyboardInterceptor` → `AccessibilityManagerService` → 服务进程这段是否接近 500 ms 超时。一条 Binder 轨迹区段覆盖不了整段时序，我们要把几段对齐着看。
 
 #### 步骤 3：检查无障碍服务进程自己的处理时间
 
@@ -1186,7 +1198,7 @@ adb shell dumpsys input | grep -E "InputFilterEnabled|Input Dispatcher State"
 adb shell dumpsys accessibility
 ```
 
-`dumpsys input` 中的 `InputFilterEnabled` 直接说明原生分发器是否打开过滤器。`dumpsys accessibility` 可确认已启用服务、配置能力和 `A11yInputFilter Info` 变换链。两者只能说明配置与运行状态；某个事件是否被消费，仍需与性能跟踪对齐。
+`dumpsys input` 中的 `InputFilterEnabled` 直接说明原生分发器是否打开过滤器。`dumpsys accessibility` 可确认已启用服务、配置能力和 `A11yInputFilter Info` 变换链。两者只能说明配置与运行状态。某个事件是否被消费，仍需与性能跟踪对齐。
 
 ### 常见误区
 
@@ -1212,6 +1224,8 @@ adb shell dumpsys accessibility
 
 ## 版本与实现边界
 
+各版本的已核验差异如下：
+
 | 版本 | 已核验差异 |
 |---|---|
 | Android 12（API 31） | 触摸分类使用 `InputClassifier.cpp`；`InputDispatcher` 已有 `AnrTracker` |
@@ -1221,7 +1235,7 @@ adb shell dumpsys accessibility
 | Android 16（API 36） | 延续 `InputProcessor`、策略层过期判定与 `libinputflinger` 默认进程边界 |
 | Android 17（API 37） | 以当前监听链、`android.input.inputevent`、无焦点窗口 ANR 预警开关、Rust `InputFilter` 桥接和采用 `SOCK_SEQPACKET` 的 InputTransport 为版本边界 |
 
-版本表只描述已经核对的源码形态，不把目录出现时间当成功能首次发布的依据。分析旧设备时，应使用相应的发布标签；厂商也可能调整任务配置、输入 HAL、过滤阶段与跟踪配置。
+版本表只描述已经核对的源码形态，不把目录出现时间当成功能首次发布的依据。分析旧设备时，我们使用相应的发布标签。厂商也可能调整任务配置、输入 HAL、过滤阶段与跟踪配置。
 
 ---
 
@@ -1264,4 +1278,4 @@ adb shell dumpsys accessibility
 #### 相关章节
 
 - 3.1 Input 事件分发全流程 — 事件传递的基础路径
-- 7.6 Accessibility、ContentCapture 与 Autofill — 无障碍能力的性能与安全边界
+- 7.6 Accessibility、ContentCapture 与 Autofill — 无障碍能力的性能与安全范围
