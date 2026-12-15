@@ -2,8 +2,9 @@
 title: InputMethodManager 与软键盘性能
 chapter: '3.5'
 section: '3.5'
-status: ready-for-review
+status: finalized
 last_body_apply_at: '2026-12-15T09:21:42+08:00'
+last_review_finalize_at: '2026-12-15T10:27:48+08:00'
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - input
@@ -17,11 +18,11 @@ related_chapters:
 - '3.2'
 - '2.3'
 - '7.2'
-last_verified: '2026-11-14'
+last_verified: '2026-12-15'
 last_verified_against: AOSP android-17.0.0_r1
 confidence: medium
 last_idle_audit_at: '2026-11-14T14:39:20+08:00'
-last_source_verified_at: '2026-11-14T14:39:20+08:00'
+last_source_verified_at: '2026-12-15T10:27:47+08:00'
 sources:
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java
@@ -43,6 +44,44 @@ sources:
   path: frameworks/base/core/java/android/view/WindowManager.java
 - type: aosp
   path: frameworks/base/core/java/android/view/InsetsAnimationControlImpl.java
+- type: aosp
+  path: frameworks/base/core/java/android/inputmethodservice/InputMethodService.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/wm/Session.java
+- type: aosp
+  path: frameworks/base/core/res/res/values/config.xml
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/inputmethod/AutofillSuggestionsController.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/WindowInsetsAnimation.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/inputmethod/ImeTracker.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/inputmethod/ImeTrackerService.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/inputmethod/ImeShellCommandController.java
+- type: aosp
+  path: frameworks/base/core/java/com/android/internal/inputmethod/ImeTracing.java
+- type: aosp
+  path: frameworks/base/core/java/com/android/internal/inputmethod/ImeTracingPerfettoImpl.java
+- type: aosp
+  path: frameworks/base/core/java/android/tracing/inputmethod/InputMethodDataSource.java
+- type: aosp
+  path: external/perfetto/protos/perfetto/config/perfetto_config.proto
+- type: official
+  path: developer.android.com/reference/android/view/inputmethod/InputMethodManager
+- type: official
+  path: developer.android.com/reference/android/view/WindowManager.LayoutParams#SOFT_INPUT_ADJUST_RESIZE
+- type: official
+  path: developer.android.com/reference/android/view/Window
+- type: official
+  path: developer.android.com/develop/ui/compose/system/insets-ui
+- type: official
+  path: source.android.com/docs/core/graphics/winscope/capture/adb
+- type: official
+  path: perfetto.dev/docs/reference/perfetto-cli
+- type: official
+  path: perfetto.dev/docs/data-sources/frametimeline
 - type: official
   path: developer.android.com/about/versions/15/behavior-changes-15#edge-to-edge
 - type: official
@@ -55,7 +94,7 @@ sources:
 
 # InputMethodManager 与软键盘性能
 
-软键盘的显示会跨越应用、`system_server` 和输入法（IME）三个进程，还要等待输入法窗口具备可参与动画的 Surface 图层。`showSoftInput()` 的调用耗时几乎不包含用户等待的区间；只看应用主线程，也可能漏掉输入法冷启动、会话创建和窗口控制权延迟。
+点一下输入框，`showSoftInput()` 已经返回，键盘为什么还没出来？一次显示请求通常要经过应用、`system_server` 和输入法（IME）三个进程。调用返回后，系统可能还在启动输入法、创建会话，或等输入法窗口画好、把动画控制权交给应用。只量这次调用，算不出用户等了多久。
 
 源码基线为 Android 17、API 37、`android-17.0.0_r1`。分析时要分开以下四个边界：
 
@@ -84,36 +123,34 @@ sources:
 
 图：输入连接对应编辑器与 IME 的输入会话；显隐 API 表达显示意愿；最终 Insets 可见状态和目标显示帧还需分别确认。已有输入连接可以重复隐藏与显示，未必再次触发 onStartInput，初始化和显示耗时不能混算。
 
-### 1.2 API 返回值只说明请求有没有被接纳
+### 1.2 API 返回 `true`，键盘就显示了吗？
 
 在 Android 17 上调用 `InputMethodManager.showSoftInput(view, flags)` 时，先确认 `view` 自身和所在窗口都有焦点。框架还会检查两件事：
 
-- 通常，`view` 就是当前服务目标。两者不同时，如果当前服务目标的 `checkInputConnectionProxy(view)` 返回 `true`，也能通过这项检查。
+- `hasServedByInputMethodLocked()` 检查 `view` 是不是当前服务目标。两者不同时，如果当前服务目标的 `checkInputConnectionProxy(view)` 返回 `true`，也能通过检查。
 - 如果用户正在控制 IME 动画，框架会避免抢走控制权。预测返回正在隐藏 IME 时属于例外。
 
-[已验证: InputMethodManager.java 的 hasServedByInputMethodLocked() 和 showSoftInput()]
+`showSoftInput()` 返回 `true` 只说明请求进入了后续处理。反过来，调用 `hideSoftInputFromWindow()` 时，目标 SDK 为 36 及以上的应用即使传入的窗口令牌与当前服务目标不匹配，也会得到 `true`。目标 SDK 低于 36 时，返回值只表示是否发出了请求。
 
-返回 `true` 表示请求已进入后续处理，不表示输入法已经显示。带 `ResultReceiver` 的重载在 API 36 已弃用，因为回调同样不能可靠代表屏幕上的最终状态。`hideSoftInputFromWindow()` 对目标版本为 API 36 及以上的应用还有兼容行为：即使最终状态没有改变也会返回 `true`。
+这两个方法带 `ResultReceiver` 的重载都在 API 36 弃用。回调不能可靠反映显隐结果，跨进程传递的接收器还可能长期持有 `Activity`。只发请求可以用双参数重载；需要确认状态时，用 `WindowInsetsController.show()` 或 `hide()` 发请求，再从窗口收到的 `WindowInsets` 中读取 `isVisible(WindowInsets.Type.ime())`。
 
-WindowInsets 表示系统窗口占用的区域及其可见状态；显示和隐藏都应通过 `WindowInsets.Type.ime()` 的可见性确认。
-
-Android 16 起，`SHOW_IMPLICIT`、`SHOW_FORCED`、`HIDE_IMPLICIT_ONLY` 和 `HIDE_NOT_ALWAYS` 不再影响平台处理。Android 17 应传 `0`，或直接使用 `WindowInsetsController.show()`、`hide()`。
+还要区分标志失效和 API 弃用的时间。`SHOW_FORCED` 在旧系统上可能让键盘在应用关闭后仍然显示，API 33 起仅在调用方有焦点时生效，并从该版本起弃用。Android 16（API 36）起，`SHOW_FORCED`、`SHOW_IMPLICIT`、`HIDE_IMPLICIT_ONLY` 和 `HIDE_NOT_ALWAYS` 都不再生效，后三个常量到 API 37 才标为弃用。Android 17 上使用双参数重载时，标志传 `0`。
 
 ### 1.3 “动画开始”仍早于“用户看到完整键盘”
 
-应用收到 IME 的 `WindowInsetsAnimation.Callback.onStart()`，说明客户端已进入动画开始回调阶段。在正常下发 IME leash 的路径中，WMS 已要求 IME 窗口 `isDrawn()`、Insets 数据就绪且服务端可见，因此不能把这个回调一律放在首个 buffer 提交之前。但绘制就绪仍不能证明目标 Display 已 present，更不代表键盘已经完整可见。时间终点应按测量目标选择：
+应用收到 IME 的 `WindowInsetsAnimation.Callback.onStart()` 时，应用布局可能已经按动画结束时的 Insets 排好了。在正常下发动画控制柄（leash）的路径中，窗口管理服务（WMS）还要求 IME 窗口 `isDrawn()`、Insets 数据就绪且服务端可见。因此不能把 `onStart()` 一律放在首个 buffer 提交之前，也不能据此断定目标显示屏已呈现这一帧。
 
-| 目标 | 建议终点 | 能回答的问题 |
+| 目标 | 观察入口 | 能回答的问题 |
 |---|---|---|
-| API 行为正确 | `WindowInsets.isVisible(Type.ime())` | 最终 Insets 状态是否可见 |
-| 请求停在哪一层 | ImeTracker 的最终阶段（phase） | 客户端、服务端、IME 或窗口控制阶段是否等待 |
+| 显隐状态 | `WindowInsets.isVisible(Type.ime())` | 窗口收到的 Insets 是否标记 IME 可见 |
+| 请求停在哪一层 | ImeTracker 的状态和阶段（phase） | 最后记录了哪个阶段，请求是成功、失败、取消还是超时 |
 | 应用过渡是否流畅 | 应用 FrameTimeline 与主线程轨迹区段 | 应用是否错过帧截止时间 |
 | IME 自身是否流畅 | IME 进程 FrameTimeline 与 RenderThread | 输入法窗口是否掉帧 |
-| 用户端到端感知 | 屏幕录制或高速摄像 | 从操作到可见像素的总时间 |
+| 用户端到端感知 | 高速摄像同时拍下操作和屏幕 | 从操作到指定像素出现等了多久；录屏只能核对录到的画面 |
 
 ## 2. Android 17 的显示主链路
 
-Android 17 中，应用侧显隐请求以 Insets 为主线。`showSoftInput()` 在完成当前服务目标检查后，也会转交当前 `ViewRootImpl` 的 `InsetsController`。下文把 WindowManagerService 简称为 WMS，把 InputMethodManagerService 简称为 IMMS。下面的流程图用于标出请求进入 WMS、等待输入法以及取得动画控制权的分界点。
+在 Android 17 上，`showSoftInput()` 通过检查后，会把请求交给当前 `ViewRootImpl` 的 `InsetsController`。直接调用 `WindowInsetsController.show(WindowInsets.Type.ime())` 则从这里开始，不经过 `showSoftInput()` 的服务目标检查。下图以键盘原先隐藏、应用窗口控制 IME 动画为例，展示 WindowManagerService（WMS）和 InputMethodManagerService（IMMS）如何处理请求。键盘已经显示或正在弹出时，`InsetsController` 可能直接取消重复请求。
 
 ```mermaid
 flowchart TD
@@ -123,8 +160,9 @@ flowchart TD
     D --> E["ImeInsetsSourceProvider 更新客户端可见性"]
     E --> F["WMS Handler 通知 IME requested changed"]
     F --> G["IMMS.showCurrentInputInternal()"]
-    G --> H{"IME、当前 client、session 是否就绪"}
-    H -->|否| I["记录 PHASE_SERVER_WAIT_IME 并等待绑定或会话"]
+    G -->|策略和系统状态允许，需要显示| H{"IME、当前 client、session 是否就绪"}
+    H -->|否| I["记录 PHASE_SERVER_WAIT_IME，保存当前请求令牌"]
+    I -->|接入输入会话且焦点窗口仍请求显示| G
     H -->|是| J["IInputMethod.showSoftInput()"]
     J --> K["InputMethodService: onShowInputRequested()"]
     K --> L{"IME 是否接受显示"}
@@ -147,16 +185,16 @@ flowchart TD
 - 当前客户端非空；
 - 当前客户端的 `mCurSession` 非空。
 
-条件不足时，ImeTracker 进入 `PHASE_SERVER_WAIT_IME`，请求令牌（token）会被保留，待绑定或会话就绪后继续。条件齐备时才进入 `PHASE_SERVER_HAS_IME`，再由 `performShowIme()` 调用 `IInputMethodInvoker.showSoftInput()`。
+条件不足时，IMMS 记录 `PHASE_SERVER_WAIT_IME`，把当前请求令牌（token）存入 `mCurStatsToken`。接入新会话时，如果焦点窗口仍请求显示，IMMS 可以复用这个令牌。后来的显示请求也可能取消前一个等待中的请求。条件齐备后，IMMS 才记录 `PHASE_SERVER_HAS_IME`，再由 `performShowIme()` 调用 `IInputMethodInvoker.showSoftInput()`。此后 IMMS 就会把 `mInputShown` 设为 `true`，此时输入法未必已经接受显示。
 
 第三，输入法接受显示并执行 `showWindow()` 后，应用也不一定立刻开始动画。WMS 的 `ImeInsetsSourceProvider` 需要等输入法 Surface 已绘制、Insets 几何信息可用，并且能把带 leash 的控制权交给目标窗口。客户端已收到控制对象、但其中还没有 leash 时，`InsetsSourceConsumer.applyLocalVisibilityOverride()` 会将输入法 Insets 源设为不可见。没有控制对象时，这个方法直接返回，不覆盖服务端下发的可见性；控制权被收回时，`setControl()` 会恢复最近一次服务端下发的可见性。排查时应分别确认控制对象、leash 和 Insets 可见状态，不能仅凭缺少控制权就判定 IME 不可见。
 
 Android 17 已没有独立的 `ImeInsetsSourceConsumer.java`。IME 特殊分支位于通用的 `InsetsSourceConsumer` 和 `InsetsController` 中；旧类名只适合描述早期版本，不能用来解释 `android-17.0.0_r1` 的当前实现。
 
 <!-- gracker-diagram: ch03-05-show-through-wms-and-leash -->
-![Android17 的显示请求经 WMS 状态机，再等待 IME 控制权](../../assets/diagrams/ch03/ch03-05-show-through-wms-and-leash.png)
+![Android 17 的显示请求经 WMS 转发，再等待 IME 动画控制权](../../assets/diagrams/ch03/ch03-05-show-through-wms-and-leash.png)
 
-图：应用 InsetsController 上报 requestedVisibleTypes，WMS / ImeInsetsSourceProvider 把 IME 请求变化通知 IMMS。IME 接口、当前 client、session 齐备后才向输入法发 show；输入法接受并 showWindow 后，还需满足窗口绘制、Insets 与 leash 条件，应用才取得控制对象并推进动画。
+图：应用的 `InsetsController` 上报 `requestedVisibleTypes`，WMS 通过 `ImeInsetsSourceProvider` 把请求变化通知 IMMS。接口、客户端、会话齐备后，IMMS 才向输入法发起显示请求。输入法接受请求、调用 `showWindow()` 后，还要等窗口绘制和 Insets 就绪，应用拿到带 leash 的控制对象才能推进动画。
 
 ## 3. 冷启动、绑定和会话等待
 
@@ -170,9 +208,14 @@ Android 17 已没有独立的 `ImeInsetsSourceConsumer.java`。IME 特殊分支�
 | 服务已连接、会话未就绪 | `mCurIme` 存在，`mCurSession` 为空 | 等待会话创建和客户端绑定 |
 | 正在绑定 | `mMainConnection` 存在，`mCurIme` 为空 | 等待 `onServiceConnected()`、输入法初始化和会话创建 |
 | 未绑定 | `mCurToken`、`mMainConnection` 为空 | 绑定服务，必要时启动输入法进程 |
-| 绑定疑似卡住 | 已发起绑定，但 `mCurIme` 仍为空 | 收到显示请求时检查绑定已持续多久，达到阈值才重连主连接 |
+| 绑定疑似卡住 | `mCurToken` 存在，但 `mCurIme` 仍为空 | 核对绑定已持续多久，以及哪条路径触发了重连 |
 
-`TIME_TO_RECONNECT_MS = 3000` 是重连阈值。`setImeVisibleOrReconnect()` 被调用时才检查已经等了多久，不能据此推断系统会在第 3 秒自动重连，也不能把 3 秒当作正常冷启动预算。统计时应把触发重连的样本单独列为异常。[已验证: InputMethodBindingController.java 的 setImeVisibleOrReconnect()]
+`InputMethodBindingController` 里的 `TIME_TO_RECONNECT_MS` 是 3000 ms。已有绑定令牌但还没拿到 IME 接口时，有两处会检查从 `mLastBindTime` 算起的等待时间：
+
+- 发起显示时，`setImeVisibleOrReconnect()` 发现等待时间达到阈值，就解绑并重建主连接。
+- 启动输入、尝试复用连接时，`tryReuseConnection()` 在阈值内返回 `SUCCESS_WAITING_IME_BINDING`。达到阈值后，它返回 `null`，IMMS 接着调用 `unbindIme()` 和 `bindIme()`。
+
+这两处都要等代码执行到检查点。系统不会因为这个常量就在第 3 秒自动重连。统计时应把重连样本单列，不能拿 3 秒当作正常冷启动预算。
 
 ### 3.2 可见绑定会提高 IME 的进程重要性
 
@@ -203,15 +246,16 @@ AOSP `android-17.0.0_r1` 的下面这项资源用于控制“非文本编辑器�
 
 ## 4. 应用侧如何可靠显示和确认 IME
 
-Activity 刚创建时，View 焦点和窗口焦点可能尚未同时成立。以下 AndroidX 写法会把显示请求交给窗口的 Insets 控制器：
+Activity 刚创建时，输入框可能已经有焦点，窗口却还没有。若打开页面就是为了输入，可以在 `onCreate()` 设置好内容视图后用 `WindowCompat.getInsetsController()` 请求显示。这个 API 从 AndroidX Core 1.5.0 起提供。启动时别同时设置 `SOFT_INPUT_STATE_HIDDEN` 或 `SOFT_INPUT_STATE_ALWAYS_HIDDEN`。
 
 ```kotlin
-editText.requestFocus()
-WindowCompat.getInsetsController(window, editText)
-    .show(WindowInsetsCompat.Type.ime())
+if (editText.requestFocus()) {
+    WindowCompat.getInsetsController(window, editText)
+        .show(WindowInsetsCompat.Type.ime())
+}
 ```
 
-这段代码负责提出显示请求。业务若依赖最终状态，还要监听 Insets：
+窗口暂时没有控制权时，显示请求要等拿到控制权后才能生效。若业务依赖显隐状态，先给根视图 `root` 注册监听器，再发请求。下面的 `renderImeState()` 由应用实现：
 
 ```kotlin
 ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -223,55 +267,64 @@ ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
 }
 ```
 
-监听器可能在布局和动画期间多次收到回调。`renderImeState()` 应先比较新旧值，避免相同状态重复触发数据刷新、导航或布局参数写入。
+`imeVisible` 表示 IME 的可见状态，`imeBottom` 表示它在当前窗口底部占用的空间。键盘可见时，底部占用也可能为零。监听器可能收到多次回调，`renderImeState()` 应先比较新旧值，避免重复刷新数据、触发导航或改写布局参数。
 
-如果必须使用 `InputMethodManager`，等窗口获得焦点后再提交请求：
+如果必须使用 `InputMethodManager`，可以等窗口获得焦点再提交请求。下面是 Activity 只在首次获得窗口焦点时尝试弹出键盘的写法，`editText` 已在 `onCreate()` 中初始化：
 
 ```kotlin
+private var showImeOnFirstFocus = true
+
 override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
     super.onWindowFocusChanged(hasWindowFocus)
-    if (!hasWindowFocus) return
+    if (!hasWindowFocus || !showImeOnFirstFocus) return
+    showImeOnFirstFocus = false
+    if (!editText.requestFocus()) return
 
-    editText.requestFocus()
     editText.post {
+        if (!editText.isFocused || !editText.hasWindowFocus()) return@post
         getSystemService(InputMethodManager::class.java)
-            .showSoftInput(editText, 0)
+            ?.showSoftInput(editText, 0)
     }
 }
 ```
 
-`post` 的作用是把调用排到 View 所在线程，并让当前服务目标状态有机会完成更新。它仍需满足当前窗口和 View 的焦点条件。
+`post` 给框架留出更新当前服务目标的机会。等任务真正执行时，焦点可能已经换了，所以还要再检查一次。若每次窗口重新获得焦点都请求显示，用户刚收起的键盘可能又会弹出来。
 
 ## 5. Insets 动画与帧时间
 
 ### 5.1 回调在哪个帧阶段执行
 
-`ViewRootInsetsControllerHost.postInsetsAnimationCallback()` 把任务提交到 `Choreographer.CALLBACK_INSETS_ANIMATION`。注册 `WindowInsetsAnimation.Callback` 后，应用可收到：
+`ViewRootInsetsControllerHost.postInsetsAnimationCallback()` 把任务提交到 `Choreographer.CALLBACK_INSETS_ANIMATION`。`Choreographer` 在这一帧的界面遍历之前处理这批任务。对于系统控制、正常开始并结束的动画，应用可以在 `WindowInsetsAnimation.Callback` 中这样记录位置：
 
-- `onPrepare()`：布局切到结束状态前保存起始几何信息；
-- `onStart()`：Insets 已应用，可记录结束几何信息；
-- `onProgress()`：动画每帧更新；
-- `onEnd()`：动画结束，清理临时变换。
+- `onPrepare()`：重新布局前，记下控件的起始位置；
+- `onStart()`：应用已按结束状态的 Insets 完成布局，尚未绘制，记下控件的结束位置；
+- `onProgress()`：按动画进度更新控件的位置；
+- `onEnd()`：清理临时变换。
 
-在 Android 17 的默认 IME 动画中，`InsetsController` 选择时长时还要看键盘完全显示时的底部 Insets。有动画回调且底部 Insets 非零时，时长为 285 ms；没有动画回调或底部 Insets 为零时，时长为 200 ms。这两个值都不包含动画开始前的等待，也不能当作应用的延迟目标。设备定制、交互式控制和动画取消都可能改变实际耗时。[已验证: android-17.0.0_r1 的 InsetsController.InternalAnimationControlListener.getDurationMs() 和 InsetsAnimationControlImpl.hasZeroInsetsIme()]
+如果动画在 `onStart()` 前取消，Android 12 起会直接回调 `onEnd()`，Android 11 则在 `onPrepare()` 后不再回调。应用自己控制动画时，显隐结果还取决于调用 `finish(shown)` 时传入的值。因此，不能用 `onEnd()` 的次数统计键盘成功显示了几次。
+
+`android-17.0.0_r1` 的 `InsetsController` 为默认 IME 动画选取时长时，会看窗口有没有动画回调，以及键盘完全显示时底部 Insets 是否为零。有回调且底部 Insets 非零时取 285 ms，其他情况取 200 ms。两个值都不含动画开始前的等待。设备定制、交互式控制和动画取消都可能改变实际耗时，不能拿这两个值当作应用的延迟目标。
 
 ### 5.2 `onProgress()` 中适合做什么
 
 判断 Insets 动画是否引起卡顿时，可检查以下事项：
 
-- 每帧只读取已准备好的值并写入轻量属性，例如 `translation`；
+- 每帧只读取已准备好的值，更新 `View.translationY` 等属性；
 - 不在回调中加载数据、解析资源、访问磁盘或同步等待锁；
 - 避免每帧创建临时集合、修改复杂 `LayoutParams` 或触发整棵层级重新测量；
 - 需要跟随键盘滚动时，先在 `onPrepare()`、`onStart()` 保存起止位置，再在 `onProgress()` 应用差值；
-- 用自定义轨迹区段包住回调，确认耗时位于应用代码还是系统调度。
+- 给回调里的应用代码加上跟踪标记，再对照线程调度记录，区分执行和等待。
 
-用于标记应用回调成本的最小示例如下：
+下面是平台 `WindowInsetsAnimation.Callback` 的方法片段。回调也会收到其他类型的动画，先筛出包含 IME 的帧，再给应用自己的位移计算和属性更新打标。`applyPreparedTranslation()` 由应用实现。
 
 ```kotlin
 override fun onProgress(
     insets: WindowInsets,
     runningAnimations: MutableList<WindowInsetsAnimation>
 ): WindowInsets {
+    if (runningAnimations.none { (it.typeMask and WindowInsets.Type.ime()) != 0 }) {
+        return insets
+    }
     Trace.beginSection("AppImeInsetsProgress")
     return try {
         applyPreparedTranslation(insets)
@@ -282,7 +335,7 @@ override fun onProgress(
 }
 ```
 
-Perfetto 中这段轨迹区段的耗时只代表应用回调。若它很短但仍掉帧，还要继续检查同一帧的界面遍历（traversal）、RenderThread、输入法进程和 SurfaceFlinger。
+在 Perfetto 里，`AppImeInsetsProgress` 只覆盖两个标记之间经过的时间，其中也可能有线程等待。若这段很短却仍然掉帧，继续检查同一帧的界面遍历（traversal）、RenderThread、输入法进程和 SurfaceFlinger。
 
 ### 5.3 `adjustResize`、`adjustPan` 与 `adjustNothing`
 
@@ -292,13 +345,15 @@ Perfetto 中这段轨迹区段的耗时只代表应用回调。若它很短但�
 | `adjustPan` | 平移窗口以尽量保持输入目标可见 | 平移后的交互与可见区域是否符合产品要求 |
 | `adjustNothing` | 平台不为输入法调整窗口内容 | 应用是否正确处理 Insets、滚动焦点并处理动画 |
 
-`WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE` 常量在 API 30 已弃用。为了兼容旧系统和 AndroidX 的 Insets 分发，Views 页面仍可在清单里配置 `android:windowSoftInputMode="adjustResize"`。采用 edge-to-edge 布局时，窗口内容可以延伸到系统栏后方，框架会把 Insets 传给内容视图。只看清单里的配置，无法判断键盘会不会挡住底部控件。[已验证: WindowManager.LayoutParams、Android 17 attrs.xml]
+`adjustResize` 和 `adjustPan` 不能同时用。旧代码若设置了 `FLAG_FULLSCREEN`，还要注意这个标志已在 API 30 弃用。只想隐藏状态栏时，改用 `WindowInsetsController.hide(WindowInsets.Type.statusBars())`。
 
-比如，底部的发送按钮被挡住了。先收起键盘，看按钮是否已经和导航栏重叠；再弹出键盘，在第 4 节的监听器里对比 `insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom` 和 `imeBottom`。`systemBars()` 不包含输入法。若按钮只在键盘弹出后被挡住，就检查布局是否用到了 `imeBottom`。判断键盘是否可见，仍要看 `imeVisible`。[已验证: WindowInsetsCompat.Type、Control and animate the software keyboard]
+`WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE` 常量也在 API 30 弃用，Views 页面仍可在清单里配置 `android:windowSoftInputMode="adjustResize"`。当时的迁移建议是调用 `Window.setDecorFitsSystemWindows(false)`，在根视图监听并处理 IME Insets。这个平台方法本身在 API 35 也已弃用。采用 edge-to-edge 布局时，要在容器里为系统栏、屏幕挖孔和键盘留出空间，不能只看清单配置。
+
+比如，底部的发送按钮被挡住了。先收起键盘，看按钮是否已经和导航栏重叠；再弹出键盘，在第 4 节的监听器里对比 `insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom` 和 `imeBottom`。`systemBars()` 不包含输入法。若按钮只在键盘弹出后被挡住，就检查布局是否用到了 `imeBottom`。判断键盘是否可见，仍要看 `imeVisible`。
 
 模式名称不能直接换算成耗时。一个浅层 View 布局使用 `adjustResize` 可能很稳定，一个手动处理 Insets 的复杂页面也可能每帧反复布局。应先满足可访问性和焦点可见性，再用 FrameTimeline 与界面遍历轨迹区段验证。
 
-Compose 的 `WindowInsets.ime`、`imePadding()` 和 Insets 消费语义属于 AndroidX Compose UI。它们的重组与测量行为取决于应用使用的 AndroidX 版本，不能用 `frameworks/base` 的 Android 17 标签证明。排查时记录 Compose BOM 与库版本，并缩小读取动态 Insets 的可组合函数（composable）范围。
+Compose 中的 `WindowInsets.ime` 和 `imePadding()` 属于 AndroidX Compose Foundation Layout。`imePadding()` 在布局阶段应用并消费相应的 Insets，子组件需要考虑父组件已经处理了多少。直接在组合阶段读取动态 Insets，读到的值可能晚一帧。排查重组和测量开销时，记录 Compose BOM 和实际库版本，检查在哪个阶段、哪些可组合函数里读取了 Insets。`frameworks/base` 的版本不能确定这些库的行为。
 
 ## 6. 自定义 IME 的性能边界
 
@@ -323,37 +378,38 @@ Compose 的 `WindowInsets.ime`、`imePadding()` 和 Insets 消费语义属于 An
 
 ## 7. 用 ImeTracker 定位请求停点
 
-Android 17 的 ImeTracker 为同一次显示或隐藏请求分配令牌，并跨客户端、`system_server` 和输入法记录阶段。令牌用来关联同一请求在多个进程中的记录，阶段则表示请求当前走到哪一步。常用显示阶段包括：
+以 `showSoftInput()` 为例，`dumpsys input_method` 里如果同时出现 `STATUS_FAIL` 和 `PHASE_CLIENT_VIEW_SERVED`，说明服务目标检查失败。先查调用时机、View 焦点、窗口焦点和当前服务目标。进度日志里的 `onProgress at PHASE_CLIENT_VIEW_SERVED` 才表示这项检查通过。直接调用 `WindowInsetsController.show()` 的请求不走这一步。
 
-| 阶段 | 说明 |
+Android 17 的 ImeTracker 用令牌关联客户端、`system_server` 和输入法对同一请求的记录。下表解释的是 `onProgress` 上报的阶段，不是每次显示都要走完的固定顺序。
+
+| 阶段 | 进度记录的含义 |
 |---|---|
 | `PHASE_CLIENT_VIEW_SERVED` | 请求 View 已通过当前服务目标检查 |
-| `PHASE_CLIENT_INSETS_CONTROLLER_DISPATCH` | 请求已交给客户端 `InsetsController` |
+| `PHASE_CLIENT_INSETS_CONTROLLER_DISPATCH` | 已取得 `InsetsController`，接下来可能还要切到 View 线程 |
 | `PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES` | 客户端准备上报请求可见的 Insets 类型 |
-| `PHASE_SERVER_UPDATE_REQUESTED_VISIBLE_TYPES` | WMS 已接收窗口请求 |
-| `PHASE_SERVER_UPDATE_CLIENT_VISIBILITY` | 输入法 Insets 源的客户端可见性更新 |
+| `PHASE_SERVER_UPDATE_REQUESTED_VISIBLE_TYPES` | WMS 已找到请求对应的窗口 |
+| `PHASE_SERVER_UPDATE_CLIENT_VISIBILITY` | 输入法 Insets 源的客户端可见性发生变化 |
 | `PHASE_SERVER_WAIT_IME` | 输入法接口、客户端或会话尚未齐备 |
 | `PHASE_SERVER_HAS_IME` | IMMS 可以向输入法发请求 |
-| `PHASE_IME_SHOW_SOFT_INPUT` | 输入法封装层正在处理显示请求 |
+| `PHASE_IME_SHOW_SOFT_INPUT` | `InputMethodService.InputMethodImpl` 开始处理显示请求 |
 | `PHASE_IME_ON_SHOW_SOFT_INPUT_TRUE` | `onShowInputRequested()` 接受显示 |
 | `PHASE_IME_SHOW_WINDOW` | 输入法进入 `showWindow()` |
-| `PHASE_SERVER_GET_CONTROL_WITH_LEASH` | WMS 可下发带 leash 的控制对象 |
-| `PHASE_CLIENT_ON_CONTROLS_CHANGED` | 应用客户端收到 Insets 控制对象 |
-| `PHASE_CLIENT_ANIMATION_RUNNING` | 客户端动画运行中 |
-| `PHASE_CLIENT_ANIMATION_FINISHED_SHOW` | 显示动画完成 |
+| `PHASE_SERVER_GET_CONTROL_WITH_LEASH` | WMS 取得带 leash 的控制对象，准备下发 |
+| `PHASE_CLIENT_ON_CONTROLS_CHANGED` | 客户端处理控制权变化，准备应用显隐动画 |
+| `PHASE_CLIENT_ANIMATION_RUNNING` | 客户端把动画加入运行队列 |
+| `PHASE_CLIENT_ANIMATION_FINISHED_SHOW` | 客户端完成默认显示动画 |
 
-ImeTracker 历史记录会给出请求类型、状态、持续时间、最终阶段和请求窗口。可以从请求停在哪一步和它的最终状态两方面判断：
+在 `mImeTrackerService#History` 里，`mActiveEntries` 是进行中的记录，`mCompletedEntries` 才有完整的请求耗时。`ImeTrackerService` 为每个请求保存一个 `mPhase`。新进度会覆盖旧进度，失败或取消时还可能写入发生问题的阶段。`reason` 说明为什么发起请求，不是失败原因。结合 `STATUS_FAIL`、`STATUS_CANCEL` 或 `STATUS_TIMEOUT` 再看最后的阶段：
 
-- 停在 `CLIENT_VIEW_SERVED` 之前：检查 View 焦点、窗口焦点、当前服务目标和调用时机；
-- 长时间停在 `SERVER_WAIT_IME`：检查进程启动、服务绑定、会话创建和输入法崩溃；
-- 已到 `IME_SHOW_WINDOW`，迟迟拿不到控制对象：检查输入法 Surface、窗口布局和 WMS 的 leash 条件；
-- 已到 `CLIENT_ANIMATION_RUNNING`：把注意力移到应用、IME 和 SurfaceFlinger 的帧调度；
-- 状态为 `FAIL`、`CANCEL` 或 `TIMEOUT`：先读最终阶段和原因（reason），不要只看“键盘没出来”的表象。
+- `SERVER_WAIT_IME` 超时：检查进程启动、服务绑定、会话创建和输入法崩溃。若是取消，先查是否有新请求取代了它。
+- `IME_ON_SHOW_SOFT_INPUT_TRUE` 失败：尽管名字里有 `TRUE`，这里表示输入法拒绝了显示请求。
+- 已进入 `IME_SHOW_WINDOW` 却迟迟拿不到 leash：检查输入法窗口绘制、Insets 和 WMS 的控制权下发条件。
+- 已到 `CLIENT_ANIMATION_RUNNING`：对齐应用、输入法和 SurfaceFlinger 的帧，检查哪一侧错过了截止时间。
 
 <!-- gracker-diagram: ch03-05-tracker-stop-and-frame-diagnosis -->
 ![先找请求停在哪个 phase，再分析动画帧](../../assets/diagrams/ch03/ch03-05-tracker-stop-and-frame-diagnosis.png)
 
-图：同一 ImeTracker token 贯穿跨进程请求。若停在 WAIT_IME，检查接口、绑定和 session；已 showWindow 却缺控制对象，检查 IME 绘制、Insets 与 leash；已进入 ANIMATION_RUNNING，再对齐 App、IME 和 SF 帧。FAIL / CANCEL / TIMEOUT 还需读最终阶段与原因，不能只用“键盘没出来”归因。
+图：按请求标识、窗口和显示屏核对记录。`ImeInsetsSourceProvider` 取得带 leash 的控制对象时，如果找不到原令牌，会以 `CONTROLS_CHANGED` 为由新建请求。即使两条记录时间相邻，也不能直接把它们当作同一次请求计算耗时。
 
 ## 8. `dumpsys input_method` 应该看哪些字段
 
@@ -369,11 +425,13 @@ Android 17 的输出包括：
 - `mSoftInputShowHideHistory`：显隐原因、请求窗口、输入法目标等历史；
 - `mImeTrackerService#History`：显示和隐藏请求及最终阶段；
 - `mBindingController`：`mSelectedImeId`、`mCurImeId`、主连接、可见连接、`mCurIme`、显示屏与窗口可见性；
-- `mCurClient`、`mImeBindingState`、`mEnabledSession`；
-- `mVisibilityStateComputer` 中的 `mInputShown` 和最终输入法目标；
-- 当前输入客户端与当前输入法的异步转储。
+- `mCurClient`、`mImeBindingState`、`mEnabledSession` 以及 `mClientController` 下各客户端的 `sessionRequested`、`curSession`；
+- `mVisibilityStateComputer` 中的 `mInputShown` 和上次的输入法目标 `mLastImeTargetWindow`；
+- 当前输入客户端与当前输入法的异步转储（相应进程可用时）。
 
-`mMainConnection` 非空只代表绑定已创建或正在绑定，`mCurIme` 非空才说明 `onServiceConnected()` 已提供可调用接口。`mEnabledSession` 或客户端的当前会话用于判断输入会话是否就绪。
+看到 `SERVER_WAIT_IME` 时，先查同一用户的 `mBindingController`。`mMainConnection` 非空只说明主连接已经创建；若 `mCurIme` 还为空，先查服务绑定和 `onServiceConnected()`。若接口已经存在，按 `mCurClient` 找到 `mClientController` 中对应的客户端，核对 `sessionRequested` 和 `curSession`。这里打印的 `curSession` 就是第 3 节的 `mCurSession`。不要用别的客户端的会话或单独一个 `mEnabledSession` 代替它。
+
+转储反映采集时的状态。即使此时接口和会话都在，也不能排除先前等过绑定。`mInputShown` 则记录 IMMS 一侧的状态，不能证明键盘像素已显示。
 
 `mCurRootView` 属于应用进程中的 `InputMethodManager`，可能出现在 IMMS 触发的客户端异步转储中；IMMS 在 `system_server` 内维护的核心状态不包含这个字段。阅读转储时要保留缩进和进程来源，否则容易把客户端焦点状态归到服务端。
 
@@ -381,37 +439,65 @@ Android 17 的输出包括：
 
 ### 9.1 捕获 IME 状态转移
 
-Android 17 支持以下命令：
+在 `android-17.0.0_r1` 上，`cmd input_method tracing start` 即使返回成功，也没有启动录制。`ImeShellCommandController` 仍然接受 `start` 和 `stop`，但它调用的 `ImeTracingPerfettoImpl.startTrace()` 和 `stopTrace()` 都是空实现。IMMS 随后只是把当前跟踪状态通知客户端。要采集 IME 状态，得让 Perfetto 启用 `android.inputmethod` 数据源。
+
+下面按 Winscope 的 adb 采集方式操作，适用于可执行 `adb root` 的 `userdebug` 或 `eng` 调试构建。Android 15 起，Winscope 把这类跟踪集成到了 Perfetto，Android 14 及以下要查对应版本的采集命令。先在测试设备上确认 `perfetto --query` 列出了 `android.inputmethod` 和 `android.surfaceflinger.frametimeline`。如果设备不允许这种采集，先用第 8 节的转储和应用日志排查。
 
 ```bash
-adb shell cmd input_method tracing start
-# 复现一次问题
-adb shell cmd input_method tracing stop
+adb root
+adb wait-for-device
+adb shell perfetto --query
 ```
 
-命令会通知 IMMS、当前客户端和输入法更新状态跟踪开关。它适合查看输入相关状态转移；CPU 调度、帧截止时间和 Surface 合成仍要由 Perfetto 补充。
+把下面的配置保存为电脑上的 `ime.pbtxt`。录制时长和缓冲区大小沿用 Perfetto 的配置示例，按复现需要调整。把 `atrace_apps` 的值换成被测应用包名，以便看到第 5.2 节的标记。
+
+```textproto
+duration_ms: 10000
+buffers { size_kb: 65536 fill_policy: RING_BUFFER }
+data_sources { config { name: "android.inputmethod" } }
+data_sources { config { name: "android.surfaceflinger.frametimeline" } }
+data_sources {
+  config {
+    name: "linux.ftrace"
+    ftrace_config {
+      atrace_categories: "sched"
+      atrace_categories: "binder_driver"
+      atrace_categories: "view"
+      atrace_categories: "wm"
+      atrace_categories: "gfx"
+      atrace_apps: "com.example.app"
+    }
+  }
+}
+```
+
+在电脑的 Bash 终端发起录制，录制期间点一次输入框，等命令结束后拉取文件。`--txt` 适合手动调试，Perfetto 不保证这个参数是稳定的生产接口。
+
+```bash
+adb shell perfetto --txt -c - -o /data/misc/perfetto-traces/ime.perfetto-trace < ime.pbtxt
+adb pull /data/misc/perfetto-traces/ime.perfetto-trace .
+```
+
+用 Winscope 核对客户端、输入法服务和 IMMS 在各个采集点的状态，再用 Perfetto 查看同一时间段的线程调度和帧。IME 状态快照不会自动给出第 7 节每个阶段的时间戳。
 
 ### 9.2 Perfetto 中的进程与轨迹区段
 
-录制时至少覆盖应用、`system_server`、输入法、RenderThread 和 SurfaceFlinger，并启用与调度、Binder、View、WindowManager、图形和 FrameTimeline 相关的数据源。Android 17 源码中可直接搜索的轨迹区段包括：
+在 Perfetto 里先按进程找区段。下面是 Android 17 源码里的名称，实际能看到哪些取决于采集类别和请求走过的分支：
 
-- `IMMS.showCurrentInputInternal`
-- `IMMS.hideCurrentInputInternal`
-- `InputMethodBindingController.bindIme`
-- `IMMS.onServiceConnected`
-- `IC.showRequestFromApi`
-- `IC.showRequestFromApiToImeReady`
+- 应用：`IC.showRequestFromApi`、`IC.showRequestFromApiToImeReady`。这两段异步跟踪都从 `InsetsController.show()` 开始，不要把时长相加。
+- `system_server`：`IMMS.showCurrentInputInternal`、`IMMS.hideCurrentInputInternal`。需要绑定时，再找 `InputMethodBindingController.bindIme` 和 `IMMS.onServiceConnected`。
+- 输入法：`IMS.showSoftInput`、`IMS.showWindow`。如果前者出现而后者没有，先对照第 7 节检查输入法是否接受了请求。
 
-FrameTimeline 的帧异常类型（jank type）用于描述错过截止时间（missed deadline）、高延迟（high latency）、缓冲区持续排队（buffer stuffing）等结果，不包含 `LAYOUT` 或 `MEASURE`。要判断布局是否拖慢一帧，应展开应用主线程的界面遍历、测量和布局轨迹区段，再与该帧的截止时间对齐。
+FrameTimeline 从 Android 12 起可用。先选进程，再用帧标识（frame token）配对 Expected Timeline 和 Actual Timeline，比较预期截止时间与实际完成时间。同一帧标识对应多个图层时，再按图层名区分。这里的帧标识和 ImeTracker 的请求令牌是两回事。
 
-输入法和应用通常是两个独立 Surface。一次过渡中，两侧的帧结果和动画前的等待可能给出四种不同的判断结果：
+`AppDeadlineMissed` 表示应用错过截止时间；`Buffer Stuffing` 表示缓冲区积压，画面即使看起来连贯，呈现也可能滞后。帧异常类型不会直接告诉你是 `LAYOUT` 还是 `MEASURE` 耗时，要展开主线程的遍历、测量和布局区段，再对照 RenderThread 与 GPU 的工作。不要把窗口帧数据当作独立 `SurfaceView` 的逐帧记录。
+
+应用窗口和输入法窗口通常各有自己的 Surface。把请求阶段和两边的帧放在同一时间轴上，常见的情况有：
 
 1. 应用帧稳定，输入法窗口掉帧；
 2. 输入法帧稳定，应用因 Insets 回调掉帧；
 3. 两边提交都及时，SurfaceFlinger 或 GPU 未按时合成；
-4. 动画前已经在绑定、会话或 leash 阶段等待。
-
-只有把 ImeTracker 的阶段和 FrameTimeline 的帧结果放在同一时间轴上，才能区分“显示得晚”和“动画不流畅”。
+4. 动画本身流畅，但开始前已经在等绑定、会话或 leash。
 
 <!-- gracker-diagram: ch03-05-app-ime-display-frames -->
 ![App 与 IME 各自产生窗口内容，动画控制和合成另有边界](../../assets/diagrams/ch03/ch03-05-app-ime-display-frames.png)
@@ -430,30 +516,34 @@ FrameTimeline 的帧异常类型（jank type）用于描述错过截止时间（
 - 是否外接硬件键盘，是否启用无障碍服务；
 - 至少记录 P50、P90、P95 分位数和异常样本，而非单次结果。
 
-一次显示请求拆成以下区间：
+要把一次显示拆开计时，还需要带时间戳的进度记录。Android 17 的 `ImeTracker` 通过 `persist.debug.imetracker` 控制是否记录 `onProgress`，默认关闭。调试构建允许时，启用后按请求标识（tag）查找 `onProgress at`，并根据构建配置查看 ProtoLog 或 logcat。复现结束后恢复原设置。只有一份 `dumpsys` 时，可以判断请求最后停在哪儿，不能还原下面各段的耗时。
+
+下表以从隐藏到显示的默认动画为例，阶段名省略 `PHASE_`。先确认两端属于同一请求，且时间戳使用同一时钟或已经对齐。只计算实际记录到起止点的区间，缺一个点就标为无法测量，别填零。
 
 | 区间 | 起点 | 终点 |
 |---|---|---|
-| 请求接纳 | API 调用 | 当前服务目标检查或 Insets 分发 |
-| 服务端路由 | 上报请求的可见类型 | `SERVER_HAS_IME` 或 `SERVER_WAIT_IME` |
-| 输入法准备 | `SERVER_HAS_IME` | `IME_SHOW_WINDOW` |
-| 窗口就绪 | `IME_SHOW_WINDOW` | `SERVER_GET_CONTROL_WITH_LEASH` |
-| 动画 | `CLIENT_ON_CONTROLS_CHANGED` | `CLIENT_ANIMATION_FINISHED_SHOW` |
-| 用户感知 | 用户操作 | 屏幕上目标像素出现或动画完成 |
+| 客户端处理 | 应用标记的 API 调用开始 | `CLIENT_REPORT_REQUESTED_VISIBLE_TYPES` |
+| 服务端首次判断 | `CLIENT_REPORT_REQUESTED_VISIBLE_TYPES` | 首次 `SERVER_HAS_IME` 或 `SERVER_WAIT_IME` |
+| 等待接口、客户端或会话（若发生） | `SERVER_WAIT_IME` | 同一请求后续的 `SERVER_HAS_IME` |
+| 分发到输入法并准备显示 | `SERVER_HAS_IME` | `IME_SHOW_WINDOW` |
+| 等待窗口和控制柄 | `IME_SHOW_WINDOW` | `SERVER_GET_CONTROL_WITH_LEASH` |
+| 控制权下发与客户端准备 | `SERVER_GET_CONTROL_WITH_LEASH` | `CLIENT_ANIMATION_RUNNING` |
+| 客户端动画 | `CLIENT_ANIMATION_RUNNING` | `CLIENT_ANIMATION_FINISHED_SHOW` |
+| 用户感知（单独测量） | 用户操作 | 指定像素首次出现，或键盘完全展开，两种终点分别统计 |
 
-冷热样本要分组。若把首次进程启动与已建立会话的样本混在一起，平均值既不能代表常用路径，也无法指导优化。
+例如，请求在 `SERVER_WAIT_IME` 被取消，下一条请求很快就到了 `SERVER_HAS_IME`。这两个时间戳不能相减。把取消的请求单列，再按第 8 节核对当前会话。统计成功请求时，把首次启动进程、已连接但还在等会话、会话已就绪的样本分开。
 
 ## 11. 版本边界
 
 - Android 11、API 30 引入可公开使用的 `WindowInsetsAnimation` 协同能力，是后续输入法动画分析的历史起点；
 - Android 12—14 延续 Insets 控制模型，具体修复应按对应源码标签查证；
 - Android 15、API 35 起，目标 SDK 为 35 及以上的应用默认采用 edge-to-edge 布局；
-- Android 16、API 36 起，传统显示和隐藏标志不再生效，带 `ResultReceiver` 的 `showSoftInput()` 重载被弃用；
-- Android 17、API 37 的 `android-17.0.0_r1` 使用通用 `InsetsSourceConsumer`，并通过请求可见的 Insets 类型、`ImeInsetsSourceProvider`、IMMS 和 ImeTracker 串起显示路径。
+- Android 16、API 36 起，传统显示和隐藏标志不再生效，`showSoftInput()` 和 `hideSoftInputFromWindow()` 带 `ResultReceiver` 的重载均已弃用；
+- Android 17、API 37 的 `android-17.0.0_r1` 使用通用 `InsetsSourceConsumer`，显示请求经 WMS 和 `ImeInsetsSourceProvider` 通知 IMMS。第 7 节的阶段名和第 9 节的采集方法以这个版本为准。
 
 同一个 APK，为什么在 Android 15 上发送按钮还在导航栏上方，升级到 Android 16 后却可能被挡住？先收起键盘，按第 5.3 节的方法对比按钮的位置。若这时已经出现遮挡，就先查窗口主题和应用的 `targetSdkVersion`。
 
-例如，应用的目标 SDK 是 36，主题属性 `android:windowOptOutEdgeToEdgeEnforcement` 设为 `true`。在 Android 15 上，这个窗口仍能退出强制 edge-to-edge 布局。在 Android 16 和 17 上，只要目标 SDK 达到 36，系统就会忽略这个属性。[已验证: Android 15、16 行为变更与 Android 17 PhoneWindow，见第 12 节]
+例如，应用的目标 SDK 是 36，主题属性 `android:windowOptOutEdgeToEdgeEnforcement` 设为 `true`。在 Android 15 上，这个窗口仍能退出强制 edge-to-edge 布局。Android 16 起这个属性已弃用；在 Android 16 和 17 上，目标 SDK 达到 36 时系统会忽略它。迁移时移除这个属性，在容器里处理 Insets，再回到 Android 15 上检查同一页面。
 
 不能用 API 37 后续小版本或 AndroidX 新版本才提供的动画行为解释 `android-17.0.0_r1`。遇到平台季度版本、厂商修改或 Compose 行为时，应切换到对应源码与依赖版本复核。
 
@@ -471,11 +561,13 @@ FrameTimeline 的帧异常类型（jank type）用于描述错过截止时间（
 - [`ImeTrackerService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/ImeTrackerService.java)
 - [Handle input method visibility](https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input/visibility)
 - [Control and animate the software keyboard](https://developer.android.com/develop/ui/views/layout/sw-keyboard)
-- [已验证: 第 5.1 节，InsetsAnimationControlImpl.java 的 IME 底部 Insets 判断](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/InsetsAnimationControlImpl.java#292)
-- [已验证: 第 5.3 节，WindowManager.LayoutParams 的调整模式和弃用说明](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#SOFT_INPUT_ADJUST_RESIZE)
-- [已验证: 第 5.3 节，WindowInsetsCompat.Type 的系统栏与输入法类型](https://developer.android.com/reference/androidx/core/view/WindowInsetsCompat.Type)
-- [已验证: 第 5.3 节，Android 17 窗口布局规则](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs.xml#2793)
-- [来源: 掘金《同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑》「坑 8」中的系统栏遮挡案例](https://juejin.cn/post/7708649352419852339)
-- [已验证: 第 11 节，Android 15 默认启用 edge-to-edge 的条件](https://developer.android.com/about/versions/15/behavior-changes-15#edge-to-edge)
-- [已验证: 第 11 节，Android 16 退出选项的适用范围](https://developer.android.com/about/versions/16/behavior-changes-16#edge-to-edge)
-- [已验证: 第 11 节，Android 17 PhoneWindow.java 的窗口主题与兼容性检查](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/policy/PhoneWindow.java#459)
+- [第 1 节：InputMethodManager 的返回值与弃用说明](https://developer.android.com/reference/android/view/inputmethod/InputMethodManager)
+- [第 3 节：启动抑制配置与例外](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/config.xml#3827)、[行内建议的暂存与分发](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/AutofillSuggestionsController.java#95)
+- [第 4 节：WindowCompat](https://developer.android.com/reference/androidx/core/view/WindowCompat)、[WindowInsetsControllerCompat](https://developer.android.com/reference/androidx/core/view/WindowInsetsControllerCompat)
+- [第 5.1 节：动画回调顺序与取消](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/WindowInsetsAnimation.java#343)、[默认时长](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/InsetsController.java#590)、[底部 Insets 判断](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/InsetsAnimationControlImpl.java#292)
+- [第 5.3 节：窗口调整模式](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#SOFT_INPUT_ADJUST_RESIZE)、[Window 的迁移说明](https://developer.android.com/reference/android/view/Window)、[系统栏与输入法类型](https://developer.android.com/reference/androidx/core/view/WindowInsetsCompat.Type)、[Compose 的 Insets 消费与读取时机](https://developer.android.com/develop/ui/compose/system/insets-ui)
+- [第 9.1 节：旧命令入口](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/ImeShellCommandController.java#388)、[跟踪实现的选择](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/inputmethod/ImeTracing.java#61)、[Perfetto 会话](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/inputmethod/ImeTracingPerfettoImpl.java#179)、[IME 数据源](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/tracing/inputmethod/InputMethodDataSource.java#72)
+- [Winscope 采集前提与 IME 示例](https://source.android.com/docs/core/graphics/winscope/capture/adb)、[Perfetto 配置示例](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/concepts/config.md#14)、[命令行参数](https://perfetto.dev/docs/reference/perfetto-cli)、[FrameTimeline 判读](https://perfetto.dev/docs/data-sources/frametimeline)
+- [第 11 节：Android 15 默认启用 edge-to-edge 的条件](https://developer.android.com/about/versions/15/behavior-changes-15#edge-to-edge)、[Android 16 退出选项的适用范围](https://developer.android.com/about/versions/16/behavior-changes-16#edge-to-edge)
+- [Android 17 窗口布局规则](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs.xml#2793)、[PhoneWindow 的主题与兼容性检查](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/policy/PhoneWindow.java#459)
+- [系统栏遮挡案例：掘金《同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑》「坑 8」](https://juejin.cn/post/7708649352419852339)
