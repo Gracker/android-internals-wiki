@@ -84,6 +84,8 @@ last_review_finalize_at: '2026-08-03T10:05:40+08:00'
 
 ### 先按现象分类
 
+我们先按看到的现象归类。每一行给出更可能的方向，以及仍需排除的方向：
+
 | 现象 | 更可能的方向 | 仍需排除 |
 |---|---|---|
 | FrameTimeline 按期，模型坐标相对目标曲线有周期残差（观测位置与目标位置之差） | 时间量化、积分方式、插值、整数像素取整 | 采样点是否对应同一帧 |
@@ -109,7 +111,7 @@ last_review_finalize_at: '2026-08-03T10:05:40+08:00'
 <!-- gracker-diagram: ch07-03-overscroller-discretization -->
 ![OverScroller 的三处离散化](../../assets/diagrams/ch07/ch07-03-overscroller-discretization.png)
 
-图：这是普通 SPLINE 更新路径：整数毫秒输入、分段线性插值和整数像素输出分处不同位置。BALLISTIC、CUBIC、结束与边界处理另有分支；三处离散化都需结合轨迹验证。
+图：这是普通 SPLINE 更新路径：整数毫秒输入、分段线性插值和整数像素输出分处不同位置。BALLISTIC、CUBIC、结束与到边时的处理另有分支；三处离散化都需结合轨迹验证。
 
 这三项的影响并不相同。第二项是分段线性近似，未必产生可见问题。第三项在低速末段很常见：位置停在一个像素上，或者突然跳过一个像素，都可能是整数位置造成的。第一项取决于整数毫秒换算，我们放到下一小节单独算。至于它们会不会真的被用户看到，要结合速度、屏幕密度、内容边缘和 present 节拍测量。
 
@@ -158,14 +160,14 @@ API 33 起，`postVsyncCallback()` 还能提供 `FrameData` 和候选 presentati
 
 跟手性问题查到输入这一层时，我们先要弄清重采样发生在哪条路径上。这里讲的是常规 ViewRootImpl 的 JNI 路径：`NativeInputEventReceiver` 在目标应用进程内使用 `InputConsumer`，重采样逻辑在 `frameworks/native/libs/input/InputConsumer.cpp`。启用重采样且 frame time 有效时，批量消费的目标 sample time 从 frame time 回退 `RESAMPLE_LATENCY = 5 ms`。
 
-目标时刻定了，我们再看手头有哪些样本。有 future sample（目标时刻之后的样本）时，算法在前后样本之间插值；只有历史样本时，就外推，也就是按已有趋势预测后续位置。外推的上限由两个值同时限制：最近样本间隔的一半，以及 `RESAMPLE_MAX_PREDICTION = 8 ms`。插值和外推各有前提：插值要求前后样本间隔至少 2 ms；外推要求最近两个真实样本的间隔在 `[2, 20] ms` 内，并受 pointer/source、工具类型、显示屏及 MOVE 等条件约束。遇到无效 frame time（例如 `-1`）时，批次会被直接消费，不走这条重采样路径。
+目标时刻定了，我们再看手头有哪些样本。有 future sample（目标时刻之后的样本）时，算法在前后样本之间插值。只有历史样本时，就外推，也就是按已有趋势预测后续位置。外推的上限由两个值同时限制：最近样本间隔的一半，以及 `RESAMPLE_MAX_PREDICTION = 8 ms`。插值和外推各有前提：插值要求前后样本间隔至少 2 ms。外推要求最近两个真实样本的间隔在 `[2, 20] ms` 内，并受 pointer/source、工具类型、显示屏及 MOVE 等条件约束。遇到无效 frame time（例如 `-1`）时，批次会被直接消费，不走这条重采样路径。
 
 这里的 5 ms 只是算法挑重采样时刻用的偏移；端到端响应是否因此固定多出 5 ms，要看触控采样率、VSync 时序、历史样本、触控工具类型（手指或触控笔等）和预测方向。
 
 <!-- gracker-diagram: ch07-03-input-resampling-branches -->
 ![目标采样时间、插值与受限外推](../../assets/diagrams/ch07/ch07-03-input-resampling-branches.png)
 
-图：图限常规 ViewRootImpl JNI 的 InputConsumer。有效帧时间和启用条件满足时，目标为 frameTime−5 ms；前后样本可插值，只有历史样本时才受限外推。条件不满足时保留真实数据路径，不把 5 ms 解释成额外睡眠。
+图：只画常规 ViewRootImpl JNI 的 InputConsumer。有效帧时间和启用条件满足时，目标为 frameTime−5 ms；前后样本可插值，只有历史样本时才受限外推。条件不满足时保留真实数据路径，不把 5 ms 解释成额外睡眠。
 
 `ro.input.resampling` 是系统只读产品属性，第三方 App 拿不到运行时优化开关；OEM（设备厂商）、系统镜像或 userdebug（可调试系统构建）实验可以做 A/B（对照实验）。普通应用这边，能做的是采集原始 MotionEvent、消费时刻、模型坐标和 present 记录。
 
@@ -190,15 +192,17 @@ buffer 一侧的问题要换一层看。生产与消费的节拍失配时，buff
 <!-- gracker-diagram: ch07-03-buffer-recovery-actions -->
 ![Buffer Stuffing Recovery 的三类动作](../../assets/diagrams/ch07/ch07-03-buffer-recovery-actions.png)
 
-图：等待超过上一帧周期一半可置位 isStuffed；doFrame 再按恢复状态和 flags 选动作。multi-recovery 可重复延后；100 ms 阈值只限制进一步主动延后，idle 判定才复位恢复状态。
+图：等待超过上一帧周期一半可置位 isStuffed。doFrame 再按恢复状态和 flags 选动作。multi-recovery 可重复延后。100 ms 阈值只限制进一步主动延后，idle 判定才复位恢复状态。
 
 ## 怎样量化步幅波动
+
+这一节我们把测量流程走一遍：先采集四组数据，再用目标曲线计算残差，最后看 Perfetto 能回答哪些问题。
 
 ### 采集四组数据
 
 定位到具体机制之前，先要把数据采对。一次可复现的测试，我们至少要记下四组数据：
 
-- 分别记录 `frameTimeNanos`、模型实际使用的评估时间 `t_eval`、选定 timeline 的 expected presentation time；实际 present 时间另从显示侧关联。它们处于不同阶段，要各记各的；
+- 分别记录 `frameTimeNanos`、模型实际使用的评估时间 `t_eval`、选定 timeline 的 expected presentation time。实际 present 时间另从显示侧关联。它们处于不同阶段，要各记各的；
 - 运动模型输出，例如 scroller（滚动模型）位置、动画 progress（进度）、目标 transform（变换）；
 - View 层消费后的结果，例如 RecyclerView 本帧累计 `dx/dy` 或稳定 item anchor（条目参照点）的 decorated position（含装饰偏移的位置）；
 - FrameTimeline 中的 App SurfaceFrame（应用 Surface 帧记录）与 SurfaceFlinger DisplayFrame（整屏显示帧记录）。
@@ -238,7 +242,7 @@ buffer 一侧的问题要换一层看。生产与消费的节拍失配时，buff
 
 ### Perfetto 能回答哪些问题
 
-在这套流程里，Perfetto 负责回答五个问题：
+在这套流程里，我们靠 Perfetto 回答五个问题：
 
 1. Expected Timeline 给了 App 多长的工作时间；
 2. Actual Timeline 中的 App work（应用工作）、GPU completion（GPU 完成）与 buffer post（缓冲区提交）是否按期；
@@ -264,7 +268,7 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 
 ### 实验 B：模型与呈现分离
 
-实验 B 把模型与呈现分开看：在 App 中同时记录模型位置与 View 消费位置，并采集 FrameTimeline，再按最先波动的层分流：
+实验 B 里，我们把模型与呈现分开看：在 App 中同时记录模型位置与 View 消费位置，并采集 FrameTimeline，再按最先波动的层分流：
 
 - 模型与 View 都波动，present 稳定：检查运动模型、像素取整和布局；
 - 模型稳定，View 波动：检查 LayoutManager、item 尺寸、Snap（吸附）或更新回调；
@@ -274,16 +278,18 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 <!-- gracker-diagram: ch07-03-model-view-present-triage -->
 ![模型、View 和 present 的分层诊断](../../assets/diagrams/ch07/ch07-03-model-view-present-triage.png)
 
-图：先确认样本身份和时钟已对齐，再看哪一层最早偏离。present 稳定时重点拆模型与 View，模型和 View 稳定而 present 不稳时追显示依赖；多层异常仍需因果证据和受控修改。
+图：先确认样本身份和时钟已对齐，再看哪一层最早偏离。present 稳定时重点拆模型与 View，模型和 View 稳定而 present 不稳时追显示依赖；多层异常仍要另外确认因果，并做受控修改。
 
 ### 实验 C：刷新率与起始相位
 
-在设备支持的固定 60/90/120 Hz 刷新率下重复同一脚本，再测试 ARR（Adaptive Refresh Rate，自适应刷新率）。每种刷新率都要做多次冷机和热机运行——分别对应设备温度较低和升温后的状态——并固定初速度和数据。若残差周期随刷新率对应的毫秒量化序列变化，可以继续验证 time source（时间来源）；若残差只在 mode switch（显示模式切换）期间出现，则应检查刷新率选择与 present。
+我们在设备支持的固定 60/90/120 Hz 刷新率下重复同一脚本，再测试 ARR（Adaptive Refresh Rate，自适应刷新率）。每种刷新率都要做多次冷机和热机运行——分别对应设备温度较低和升温后的状态——并固定初速度和数据。若残差周期随刷新率对应的毫秒量化序列变化，可以继续验证 time source（时间来源）；若残差只在 mode switch（显示模式切换）期间出现，则应检查刷新率选择与 present。
 
 设备是否支持固定模式要看机型；开发者选项的强制刷新率只用于实验控制，不是面向用户的修复手段。
 
 
 ## 优化策略
+
+前面把原因分到了时间量化、模型与 View、present 和刷新率几层，这一节我们按层看各自能改什么：自有动画的时间基准、平滑器的代价、RecyclerView 能改的部分，以及 present 不稳时的排查路径。
 
 ### 自有动画使用统一的纳秒时间基准
 
@@ -301,13 +307,13 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 另外，固定步长是模型时间，不是该步的 CPU 执行时长；相位和端到端延迟也要纳入验收。方法与取舍见 [Glenn Fiedler：Fix Your Timestep!](https://gafferongames.com/post/fix_your_timestep/)。
 
 <!-- gracker-diagram: ch07-03-bounded-fixed-step -->
-![固定模拟步进与显示插值的边界](../../assets/diagrams/ch07/ch07-03-bounded-fixed-step.png)
+![固定模拟步进与显示插值的分工](../../assets/diagrams/ch07/ch07-03-bounded-fixed-step.png)
 
 图：这是自有物理模型的设计方式。累加真实经过时间后，最多执行限定次数的固定步进；正常剩余不足一个步长时才按约定插值。若达到上限仍有积压，需要显式处理时间策略，大于 1 的比例已不适合直接当普通插值权重。步长 h 是模型时间，不是单次模拟的 CPU 用时。
 
 ### 平滑器的代价与适用范围
 
-平滑则属于另一类手段：对 `dt` 或坐标应用 EMA（指数移动平均）能减少高频变化，代价是增加相位延迟——输出变化晚于输入——并改变速度和手感。它适合处理经过测量确认的传感噪声；拿它当时间量化、掉帧或输入预测错误的通用修复，是用错了工具。
+平滑则属于另一类手段：我们对 `dt` 或坐标应用 EMA（指数移动平均），能减少高频变化，代价是增加相位延迟——输出变化晚于输入——并改变速度和手感。它适合处理经过测量确认的传感噪声；拿它当时间量化、掉帧或输入预测错误的通用修复，是用错了工具。
 
 <!-- gracker-diagram: ch07-03-ema-timing-tradeoff -->
 ![坐标平滑会怎样改变输出时序](../../assets/diagrams/ch07/ch07-03-ema-timing-tradeoff.png)
@@ -329,7 +335,7 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 - 对特定控件实现受控的自定义滚动/动画；
 - 向 AndroidX 或平台提交最小复现和轨迹记录。
 
-至于重写 LayoutManager 或 fling，则会牵动 nested scrolling（嵌套滚动）、边界回弹、无障碍、焦点和手势行为约定，维护成本很高。
+至于重写 LayoutManager 或 fling，则会牵动 nested scrolling（嵌套滚动）、滚到边缘时的回弹、无障碍、焦点和手势行为约定，维护成本很高。
 
 
 ### 呈现节奏异常时的排查路径
@@ -361,11 +367,11 @@ FrameTimeline 从 Android 12 / API 31 起可用。在有效提交与 fence 时�
 
 ## ARR 与可变刷新率
 
-ARR 可以在同一个显示模式内按内容节拍改变刷新率；分析时如果刷新节拍一变就记成 active mode 切换，就漏掉了同一模式内调节拍这一层。我们分别记录显示 VSync/TE 周期、应用 frame time/interval、render rate 与实际 present 节拍，再看整数毫秒动画时间的差值序列。前面列出的 60 Hz 16/17 ms、90 Hz 11/12 ms、120 Hz 8/9 ms 只是理想周期的映射示例；设备的 VSync 预测、切换相位和应用帧率请求还会影响观测结果。
+ARR 可以在同一个显示模式内按内容节拍改变刷新率。分析时如果刷新节拍一变就记成 active mode 切换，就漏掉了同一模式内调节拍这一层。我们分别记录显示 VSync/TE 周期、应用 frame time/interval、render rate 与实际 present 节拍，再看整数毫秒动画时间的差值序列。前面列出的 60 Hz 16/17 ms、90 Hz 11/12 ms、120 Hz 8/9 ms 只是理想周期的映射示例。设备的 VSync 预测、切换相位和应用帧率请求还会影响观测结果。
 
 “ARR 切换一定可见”这个结论，从机制本身推不出来，要靠验证：我们在同一时间范围内核对 active mode（当前显示模式）、render rate（渲染帧率）、Expected/Actual FrameTimeline、App 位移 counter 与 present。若残差或呈现节拍异常集中在 mode switch 前后，这就是继续检查切换策略的线索；同窗口内的工作量、调度、buffer 和合成变化也要一并排除，时间上相邻本身说明不了因果。
 
-再看 App 这一侧，RecyclerView 1.4.0 会在 `OverScroller` 滚动时调用 API 35 的 `View.setFrameContentVelocity()`，向平台报告内容速度。它以 px/s 提供内容速度信号；r1 View 实现中该值只对下一次绘制有效，且受 View 已附着与对应功能开关等条件约束。平台在适用时用它参与帧率决策；调用方给的只是信号，刷新率仍由平台决定。相关机制见[RecyclerView 列表滑动性能](../../part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md)。
+再看 App 这一侧，RecyclerView 1.4.0 会在 `OverScroller` 滚动时调用 API 35 的 `View.setFrameContentVelocity()`，向平台报告内容速度。它以 px/s 提供内容速度信号。r1 View 实现中该值只对下一次绘制有效，且受 View 已附着与对应功能开关等条件约束。平台在适用时用它参与帧率决策。调用方给的只是信号，刷新率仍由平台决定。相关机制见[RecyclerView 列表滑动性能](../../part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md)。
 
 <!-- gracker-diagram: ch07-03-arr-signals-and-results -->
 ![内容速度信号与 ARR 实际节拍](../../assets/diagrams/ch07/ch07-03-arr-signals-and-results.png)
@@ -373,6 +379,8 @@ ARR 可以在同一个显示模式内按内容节拍改变刷新率；分析时�
 图：RecyclerView 1.4.0 在 API 35+ 使用内容速度信号参与平台决策；该值按绘制周期更新。ARR 可以在同一模式内改变刷新节拍，需分别看 VSync/TE、应用 interval/render rate 和实际 present。
 
 ## 各版本能力对照
+
+把前面几节提到的平台能力按版本列在一起，方便对照：
 
 | 版本 | 能力或行为 | 用途 |
 |---|---|---|
