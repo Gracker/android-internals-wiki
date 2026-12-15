@@ -21076,6 +21076,40 @@
       "summary": "共享元素的匹配条件、图片缓存、尺寸约束及 overlay 排序时机混淆",
       "type": "api-boundary",
       "updated_at": "2026-12-15T22:55:42.659566+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/07-view-compose-animation-shared-transition.md",
+      "created_at": "2026-12-16T00:18:30.443958+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-000057-cn-rewrite-259a8bb7023da310",
+      "details": "第五轮 cn-rewrite（20261216-000057-cn-rewrite-259a8bb7023da310）确认的结构下限。最差 H2「SharedTransition 元素匹配、绘制与同步」score 1.0 = regloss 1：L951「caller-managed visibility（由调用方管理可见性）」与 L1021「caller-managed visibility（由调用方直接传入可见状态的 API）」是同一术语的两套不同解释，L1127 第三次出现未加注。2026-12-12 第四轮时 L1021 还是半角括号（不计入 TERM_GLOSS），2026-12-15 的 idle-audit 提交 d436acbf7 把它改成全角后 regloss 由 0 变 1。compare 的删除括注检查要求旧 (term, gloss) 对在术语仍出现时逐字保留，所以这一对本车道改不了；该 H2 其余指标已清零（neg 0、jargon 0），regloss 1 是唯一残余。本轮改后 rank --top 60 中本章只剩这一行（1.0），第 20 行阈值 1.2，暂在选择窗口之外；阈值随其他章节修好继续下降后本章会再被选中，届时唯一杠杆只有「我们」+1。建议人工或非 cn-rewrite 车道处理：把 L1021 的括注改成与 L951 相同的「（由调用方管理可见性）」（同一术语、同一解释，后文重复可去），或直接删去 L1021 的括注；之后 regloss 归 0，本章可彻底退出 rank。",
+      "id": "finding-db0b5e13ef53",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare / metadata/review-findings.json"
+      ],
+      "status": "open",
+      "summary": "22.7 同一术语两套解释受保护，构成 rank 下限：caller-managed visibility 在 L951「（由调用方管理可见性）」与 L1021「（由调用方直接传入可见状态的 API）」各带一条不同括注（idle-audit d436acbf7 把后者从半角括号改成全角后 regloss 0→1），compare 的删除括注检查两条都保护；最差 H2「SharedTransition 元素匹配、绘制与同步」停在 1.0 = regloss 1，需人工合并括注",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T00:18:30.443958+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/13-frametracer-frame-timeline 2.md",
+      "created_at": "2026-12-16T02:00:57.533802+08:00",
+      "created_by": "hermes-aiw-weekly-source-audit",
+      "created_run_id": "freshness-2026-12-16",
+      "details": "last source verification 2026-08-13 older than 90 days\nEvidence: 2026-08-13",
+      "id": "AIW-FRESH-99971bd9f2664b1a",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-时效性巡检.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch14-perfetto/13-frametracer-frame-timeline 2.md"
+      ],
+      "status": "open",
+      "summary": "last source verification 2026-08-13 older than 90 days",
+      "type": "stale-source-verification",
+      "updated_at": "2026-12-16T02:00:57.533802+08:00"
     }
   ],
   "schema_version": 1

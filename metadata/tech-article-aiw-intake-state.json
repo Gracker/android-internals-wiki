@@ -9656,6 +9656,109 @@
       "status": "appended",
       "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
     },
+    "source/juejin-android/2026-12-16-76756150-Android 架构进阶：为什么项目越大.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.443341,
+      "sha256": "51994045af9a4121df596a7be477ba4de125296fb6dab7407187eaa0b7f847c0",
+      "size": 12989,
+      "status": "skipped-low-score"
+    },
+    "source/juejin-android/2026-12-16-76799721-Android 冷启动优化实战：从 3 .md": {
+      "chapter": "ch08-responsiveness",
+      "entry_id": "2e25a030a1a98b41",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.4431286,
+      "score": 11,
+      "sha256": "6b3ab7131d099775d17364722c27bda0d88235dae33c7a6247e978b3c1fe22bb",
+      "size": 6790,
+      "status": "appended",
+      "title": "Android 冷启动优化实战：从 3 秒到 800毫秒 的排查路径冷启动从 3 秒压到 800ms 的完整排查路径：测"
+    },
+    "source/juejin-android/2026-12-16-76890301-Android 一个设备多个 App 抢.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "78026fa9e44f5980",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.4421122,
+      "score": 15,
+      "sha256": "e769ef5ffc9219f11fe1501d4b81d4f93c48b1b7fb2492838fb492ed14fbea03",
+      "size": 30680,
+      "status": "appended",
+      "title": "Android 一个设备多个 App 抢：跨进程共享服务的架构设计你手上有一台外接的定位设备，只有一个物理串口或蓝牙连"
+    },
+    "source/juejin-android/2026-12-16-76904635-Android 架构指南：suspend.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "41f98f174a4549b5",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.4423532,
+      "score": 7,
+      "sha256": "4d6093911f744357e017adbf5658336ba09c9b5844bfa788dba05c5124a8a179",
+      "size": 29131,
+      "status": "appended",
+      "title": "Android 架构指南：suspend 如何响应取消？别再给 Repository 加 cancel()"
+    },
+    "source/juejin-android/2026-12-16-76979102-把 Android App 打包成系统应.md": {
+      "chapter": "ch08-responsiveness",
+      "entry_id": "a1b18c4e9341bd86",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.4429457,
+      "score": 11,
+      "sha256": "1f297f4bc1c0b1f6838405f6d10aba4ce51310f298314f9c5dbcb6109777dafe",
+      "size": 5411,
+      "status": "appended",
+      "title": "把 Android App 打包成系统应用（System App）一句话结论 只有被平台私钥签名的 APK，放到 /sy"
+    },
+    "source/juejin-android/2026-12-16-77008220-AI 会干掉 React Native .md": {
+      "chapter": "待分类",
+      "entry_id": "7685b2f7a9293abd",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.4425578,
+      "score": 9,
+      "sha256": "296ec4e362dfe84e19a70f9cd67a2b741d4f8d7740fc3c85f090ef3e668e427a",
+      "size": 12055,
+      "status": "appended",
+      "title": "AI 会干掉 React Native 吗？各位 Vibe Coder，上午好！ 我最近读到一篇旧文，Shopify 在"
+    },
+    "source/juejin-android/2026-12-16-77063942-不改变异步本质，只改变代码组织：Tele.md": {
+      "chapter": "待分类",
+      "entry_id": "c31efc5f89745dec",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.441854,
+      "score": 10,
+      "sha256": "23af7e65b83026589a29e38c719b8c13aeb71cfa613f7899c2826a48adb37b35",
+      "size": 22247,
+      "status": "appended",
+      "title": "不改变异步本质，只改变代码组织：Telegram 项目的 Kotlin 协程实践回看四年前做过的一个项目，我们使用 TD"
+    },
+    "source/juejin-android/2026-12-16-77068144-Kotlin 又要加语法糖了：这次轮到 .md": {
+      "chapter": "待分类",
+      "entry_id": "c2e3f298ae582733",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.442766,
+      "score": 7,
+      "sha256": "25d9096fd851e8dc1126be842617140a466b5653557d7b077d1d502f15112c71",
+      "size": 6653,
+      "status": "appended",
+      "title": "Kotlin 又要加语法糖了：这次轮到 if-elseKotlin 一直在改进。 Kotlin 2.5.0-Beta2"
+    },
+    "source/juejin-android/2026-12-16-77138791-IdleHandler 一次都不跑，问题.md": {
+      "chapter": "ch16-aosp",
+      "entry_id": "9dcd5c45fe2088a2",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797366003.4416072,
+      "score": 15,
+      "sha256": "746532ef1f54ead0ddd4fdc114bdbc034c632e559c490487aeabb2a4d6a5dde5",
+      "size": 9290,
+      "status": "appended",
+      "title": "IdleHandler 一次都不跑，问题不在主线程忙热榜那篇把 IdleHandler 的条件说成「主线程空闲」。源码里"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -11910,6 +12013,168 @@
       "size": 20687,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-16-Apple-Newsroom-Apple-Expands-Siri-AI-to-Be-Even-.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361403.47498,
+      "sha256": "27eaaa462a0e0841adfd2e9836356a66c73cc876e902d1743d4bc3e8e73e01cc",
+      "size": 30515,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Apple-s-27-3-OS-Releases-Are-Out-but-They-re-Pun.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361412.736281,
+      "sha256": "254a255e464ccaf55881a2755a43db9086b8ea0215c14f7cf81a6624d4a8aade",
+      "size": 7394,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Asymptotic-of-Asymptotic-Coefficients.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361428.7387009,
+      "sha256": "88077dbec135da441d9d7990b2285af6110976c64a9c4b931cb69dcea96fc7c7",
+      "size": 1483,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Book-Review-The-Wizard-of-the-Kremlin-by-Giulian.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361432.9108996,
+      "sha256": "a4786b3f48348c9d484875500c1a8f00f1079120850d18624606d9bd6b2030f6",
+      "size": 6356,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-By-the-Way-Those-Siri-AI-By-the-Way-s-Suck.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361378.6981077,
+      "sha256": "f12cc7cbca0e72878cc3c08655eeeda7206f89670e0e3204f9f03a459f4ba2cb",
+      "size": 5555,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Discrete-logarithm-for-fields-with-odd-character.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361347.0071516,
+      "sha256": "649327a2d9e46c6016a922c5a63c6f4c157e7670a0e96e71bdc3eab7aedb84cb",
+      "size": 1472,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Gadget-Review-Thermal-Master-s-THOR.md": {
+      "chapter": "待分类",
+      "entry_id": "12609d7df9ad14c9",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361362.8890984,
+      "score": 10,
+      "sha256": "e81324248f0aadffa19270e6db9bb378b002c3231ba3cd01fc5e9596e4af9819",
+      "size": 8845,
+      "status": "appended",
+      "title": "Gadget Review: Thermal Master's THOR"
+    },
+    "source/rss-snapshot/2026-12-16-How-Can-I-Prove-This-Wasn-t-Written-by-an-LLM.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361407.3259695,
+      "sha256": "d39b89885ffa5457252d6af25913ae6d6d64ac8dbed35b939da61d4e551144ff",
+      "size": 5536,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-How-to-install-an-app-on-your-Commodore-64.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361334.1819537,
+      "sha256": "133332612dfd757f5b50ac403d1e074a3ef393a88ba0fc13319e87054f426c4c",
+      "size": 11183,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Introducing-Pwned-Rewind-Your-Data-Breach-Histor.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361342.8427699,
+      "sha256": "314d3721c0a2331a83adada8e7796db2fca88a2bb7f6e474e42eb5395eeae913",
+      "size": 3877,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-LLMs-set-alert-thresholds.md": {
+      "chapter": "待分类",
+      "entry_id": "09f456c49a35b03b",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361391.4060922,
+      "score": 8,
+      "sha256": "a1a3549d7aaa8477500995efb719b4e396b2c3ba6435c30ec02514e7d1715fc2",
+      "size": 16861,
+      "status": "appended",
+      "title": "LLMs set alert thresholds"
+    },
+    "source/rss-snapshot/2026-12-16-Major-Generalization-of-Fermat-s-Theorem.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361350.9090855,
+      "sha256": "4bbeb4961888ea01d4c38b1709b6b19fd47b287a3f608778a77c0622d13b9e90",
+      "size": 805,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-NYC-s-venture-capitalists-need-to-love-themselve.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361331.7472014,
+      "sha256": "d44eb74cb6138f9b93d4c6a3632964e26a66b1bb2bd010746f52c0979183e36e",
+      "size": 11473,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-New-discrete-logarithm-algorithm.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361367.357368,
+      "sha256": "002547f7bfbb522dfa92b9a7abb4dc1eae2a64a64316e37c9224cb09f49c5480",
+      "size": 1102,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-New-sphere-packing-result.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361348.8602614,
+      "sha256": "6bf0b80fcbc068e338e62f5f51e3bd9b3f992bd1a09799449f8bc33dd17d4eb6",
+      "size": 810,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Pluralistic-Daddy-Daughter-podcast-2026-edition-.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361426.873217,
+      "sha256": "57eb6df2007e28c85e879acc6ac2d88160fc6d0bc48bc428dff0ad375418b274",
+      "size": 25485,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Quoting-Sarah-Drasner.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361388.2246532,
+      "sha256": "b61aedba862e23ac40cf63f7007ab72eaecb8a6895732f1e0be26d139a4142d6",
+      "size": 821,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Refactoring-tables-in-Datasette-with-extract-col.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361386.5116305,
+      "sha256": "9ff30eccbad9ef73d59f8004c5d29df47139fb75889d99cd2cbf2921eb8824cc",
+      "size": 1129,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-SkyVault-Doesn-t-Want-You-Reading-This-Article.md": {
+      "chapter": "待分类",
+      "entry_id": "c6b07ea42eac49ba",
+      "last_appended": "2026-12-16T05:25:57.665085+08:00",
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361338.0143774,
+      "score": 7,
+      "sha256": "6687619d135bdcef10f197993363904a45ddf215f6d04645269a3a7c3035bf37",
+      "size": 27348,
+      "status": "appended",
+      "title": "SkyVault Doesn't Want You Reading This Article"
+    },
+    "source/rss-snapshot/2026-12-16-Sponsor-WorkOS-Give-AI-Agents-Their-Own-Identity.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361375.5287747,
+      "sha256": "8b3a1859aad8f0444f394f480a09df50bae0dfd523fe8518fa27baa7f4c507ad",
+      "size": 11431,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-16-Technofeudalism.md": {
+      "last_seen": "2026-12-16T05:25:57.665085+08:00",
+      "mtime": 1797361365.4796076,
+      "sha256": "affbb0793575ba8c551490975a1ee10d1516080f474a72f0404d52125dcd5824",
+      "size": 3687,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -13717,24 +13982,24 @@
     }
   },
   "last_report": {
-    "appended": 13,
-    "considered": 39,
-    "cutoff": "2026-12-14T05:20:07.337148+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-15.md",
+    "appended": 11,
+    "considered": 37,
+    "cutoff": "2026-12-15T05:20:07.557181+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-16.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2782,
+    "scanned": 2819,
     "skipped": {
       "existing_link": 0,
-      "low_score": 17,
-      "max_files": 9,
-      "old_unseen": 1441,
+      "low_score": 19,
+      "max_files": 7,
+      "old_unseen": 1450,
       "path": 36,
-      "unchanged": 1266
+      "unchanged": 1296
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-15T05:25:07.557181+08:00",
+  "last_run_at": "2026-12-16T05:25:57.665085+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
