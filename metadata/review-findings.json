@@ -20583,6 +20583,23 @@
       "summary": "H2「进程内存预算管理」rank 1.3 是冻结「版本警告」提示块内 2 处否定的地板，改写车道无法清零，本章每次冷却后都会重入选",
       "type": "style-negation-floor",
       "updated_at": "2026-12-15T14:44:27.613766+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
+      "created_at": "2026-12-15T17:10:47.014519+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261215-170007-cn-rewrite-f5a1be37257a69c2",
+      "details": "第八轮 cn-rewrite（20261215-170007-cn-rewrite-f5a1be37257a69c2）确认的结构下限。最差 H2「按 Producer、Surface 与合成位置分类」score 2.00 = regloss 2（dma-buf、transaction readiness）；另一 H2「View、HWUI 与 BLAST 标准路径」score 1.00 = regloss 1（composition type 在该 H2 内两次不同解释，全文三次）。全文 neg/jargon/banned 均为 0（本轮把最后两处技术用法「显示边界」「earliest-present 边界」改成「显示栈末端」「earliest-present 时刻」后 jargon 0.23→0.0），long_paras 0，唯一改善杠杆是「我们」+1（43→55）。rank --top 60：改前第 15 行（2.4）、改后第 15 行（2.0；前 14 行全是 iCloud 重复文件 * 2.md / * 3.md），第 20 行阈值 1.3；因此本章每次 3 天 cooldown 后都会再被选中（本章 cn-rewrite 已提交 7 次：10-09、10-19、10-22、11-01、11-04、12-09、12-12）。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。位置（本轮改写后行号）：dma-buf L130（跨设备共享 buffer 的内核机制）/ L402（共享 buffer 的内核机制）；transaction readiness L282（事务是否满足处理条件）/ L397（事务是否具备处理条件）；composition type L201（合成类型）/ L559（CLIENT/DEVICE 等类型）/ L562（CLIENT GPU 合成或 DEVICE 硬件合成等类型）。另有两组同词异注因一处只在冻结表格里而不计入 prose 指标：expected/actual L301（预期/实际时间，表格）/ L755（预期/实际，正文）；queue depth L188（排队帧数，表格）/ L615（排队深度，正文）。建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理：同一术语保留第一次出现的解释，后文重复处改为裸术语或并入同一条括注（dma-buf 保留 L130 完整版，L402 改裸术语；transaction readiness 保留 L282，L397 改裸术语；composition type 保留 L201「合成类型」，L559/L562 改裸术语，CLIENT/DEVICE 的具体含义已在 L559 前后正文与 L138 表格里说明）；之后最差 H2 可降到 0.0 并退出 rank 列表。表头里的「证据 / 边界 / 口径 / 锚点」和 H2「版本与实现边界」同为冻结面，只能人工处理。",
+      "id": "finding-ff31dd056db6",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "chapter-internal: style_lint.py compare / rank, ~/.hermes/state/aiw-chinese-rewrite/20261215-170007-cn-rewrite-f5a1be37257a69c2.{compare,evidence}.json"
+      ],
+      "status": "open",
+      "summary": "13.1 dma-buf / transaction readiness / composition type 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=2、全文 4），每次 cooldown 后被 cn-rewrite 重新选中（已 8 轮），只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-15T17:10:47.014519+08:00"
     }
   ],
   "schema_version": 1
