@@ -20620,6 +20620,100 @@
       "summary": "24.5 TTL / Private DNS / SNI / CDN 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=3 + 受保护括注内「边界」1 处，全文 regloss 6），停在 rank 第 15 行（第 20 行阈值 1.3），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-15T18:08:25.545680+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
+      "close_note": "按 SF postTime 和 latch 时的 acquire 状态解释已采纳 buffer；对 drop、无 buffer、缺预测等记录保留行并留空差值，拆开分类和呈现结果。两条 SQL 在合成 trace 上验证。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-180507-81b7213c",
+      "created_at": "2026-12-15T18:27:33.529149+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-180507-81b7213c",
+      "details": "同一组数据还把 Late Present 归入 jank_type，未区分 Unspecified。",
+      "id": "AIW-13.1-P1-surfaceframe-endpoint-sql",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-180507-20261215-180507-81b7213c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp",
+        "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/proto/frame_timeline_event_parser.cc",
+        "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/prelude/after_eof/events.sql"
+      ],
+      "status": "fixed",
+      "summary": "SurfaceFrame 末端混用了 App 入队、SF postTime 与丢帧时刻，SQL 也对无 buffer 的记录计算超期。",
+      "type": "trace-attribution",
+      "updated_at": "2026-12-15T18:27:33.604609+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
+      "close_note": "按普通和同步两条路径改写，替换误导图示；交代额外 acquire 条件，区分 QueuedBuffer、BufferTX 和释放通知。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-180507-81b7213c",
+      "created_at": "2026-12-15T18:27:33.679330+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-180507-81b7213c",
+      "details": "同步事务由 BLAST 创建，配置的 acquired 数不是瞬时硬上限。原图误写调用方提供事务。",
+      "id": "AIW-13.1-P1-blast-sync-and-acquire-limits",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-180507-20261215-180507-81b7213c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueConsumer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.h"
+      ],
+      "status": "fixed",
+      "summary": "同步事务的创建方和 BLAST 实际可持有的 buffer 数与 r1 实现不一致。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T18:27:33.754249+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
+      "close_note": "用 Presented / Validated 分支表替换旧图，按实际 fence 集合、CLIENT 缓存与 SF 合并依赖解释反馈，修正时序图。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-180507-81b7213c",
+      "created_at": "2026-12-15T18:27:33.829810+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-180507-81b7213c",
+      "details": "Composer3 结果、client target 缓存和释放依赖影响 trace 归因。",
+      "id": "AIW-13.1-P1-composer3-result-release",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-180507-20261215-180507-81b7213c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentOrValidate.aidl",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/ReleaseFences.aidl",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp"
+      ],
+      "status": "fixed",
+      "summary": "HWC 快路径图文误写 AIDL 结果，且假定每层都有 release fence、每次 CLIENT 都要重画。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T18:27:33.908268+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
+      "close_note": "用调用关系替代旧配图，区分内部双参数 TRAVERSAL 与公开单参数 ANIMATION，保留同步屏障边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-180507-81b7213c",
+      "created_at": "2026-12-15T18:27:33.984758+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-180507-81b7213c",
+      "details": "文字已是 VsyncCallback，图片仍保留旧标签。",
+      "id": "AIW-13.1-P2-traversal-artwork-overloads",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-180507-20261215-180507-81b7213c-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-13.0.0_r1/core/api/current.txt",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/current.txt"
+      ],
+      "status": "fixed",
+      "summary": "调度配图仍标注 TRAVERSAL runnable，容易把框架与公开的 postVsyncCallback 重载混为一谈。",
+      "type": "diagram-source-drift",
+      "updated_at": "2026-12-15T18:27:34.065748+08:00"
     }
   ],
   "schema_version": 1
