@@ -2,7 +2,7 @@
 title: Android View 渲染管线与分析方法
 chapter: '13.1'
 section: '13.1'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 9 (API 28) - Android 17 (API 37)
 last_verified_against: AOSP android-17.0.0_r1 Choreographer / ViewRootImpl / HWUI / BLASTBufferQueue / SurfaceFlinger FrontEnd / HWComposer + Perfetto android-17.0.0_r1; diagram and SQL review 2026-10-24
 confidence: high
@@ -104,6 +104,7 @@ sources:
 last_verified: '2026-10-31'
 last_source_verified_at: '2026-10-31'
 last_idle_audit_at: '2026-10-31'
+last_rework_at: '2026-12-15'
 last_consolidated_at: '2026-08-24'
 ---
 
@@ -279,7 +280,9 @@ Framework 工程师可先读前面的公共主线，再看 [13.6 SurfaceControl 
 | WebView | Chromium 与宿主 HWUI | functor（把 Chromium 绘制接入 HWUI 的桥接对象）或 child Surface | 以现场拓扑为准 |
 | HardwareBufferRenderer | HWUI RenderThread / GPU | 调用方 `HardwareBuffer` | 调用方提交后才送显 |
 
-三类 fence 各回答一个问题：acquire fence 说明“buffer 何时可读”，release fence 说明“buffer 何时可复用”，present fence 说明“本轮 Display 何时到达显示栈末端”。顺着这组关系，我们把两类常见现象分开查：`dequeueBuffer` 长时间等待时，检查同一队列的可用 slot、Consumer 持有量和上一轮 release；`BufferTX` 积压时，检查 transaction readiness（事务是否满足处理条件）、acquire 的状态，以及 buffer 最终被 latch 还是 drop（丢弃）。增加队列深度可能增加 buffer 内存占用，并在实际排队变深时增加延迟；仅仅提高上限，这两样变化都未必出现，所以动手前先确认排队确实变深了。
+三类 fence 各回答一个问题：acquire fence 说明“buffer 何时可读”，release fence 说明“buffer 何时可复用”，present fence 说明“本轮 Display 何时到达显示栈末端”。顺着这组关系，我们把两类常见现象分开查：`dequeueBuffer` 长时间等待时，检查同一队列的可用 slot、Consumer 持有量和上一轮 release；`BufferTX` 积压时，检查 transaction readiness（事务是否满足处理条件）、acquire 的状态，以及 buffer 最终被 latch 还是 drop（丢弃）。
+
+队列加深可能增加 buffer 内存占用。如果排队的帧数增多，延迟也可能随之增加。只调高队列上限，内存占用和延迟都未必会变，动手前先看实际排队的帧数有没有增加。
 
 <!-- gracker-diagram: ed13-01-fence-ownership-and-optical-boundary -->
 ![acquire 管可读，release 管复用，present 管显示反馈](../../assets/diagrams/ch13/ed13-01-fence-ownership-and-optical-boundary.png)
@@ -394,12 +397,12 @@ SurfaceView 提供的是独立 layer 条件，DEVICE、低功耗或低延迟还�
 - [`RenderProxy.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/RenderProxy.cpp)、[`DrawFrameTask.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)、[`CanvasContext.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp)：RenderThread 状态同步、绘制、dequeue/queue duration；
 - [`BLASTBufferQueue.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp)：`onFrameAvailable()`、`acquireNextBufferLocked()`、`Transaction::setBuffer()`；
 - [`SurfaceFlinger FrontEnd`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/) 与 [`Layer.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp)：requested state、snapshot、`BufferTX`、latch 与 release callback（buffer 可复用时的通知）；
-- [`SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)：transaction readiness（事务是否具备处理条件）、latch-unsignaled、composite；
+- [`SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)：transaction readiness、latch-unsignaled、composite；
 - [`HWComposer.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp) 与 [`HWC2.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWC2.cpp)：validate/presentOrValidate/present 和 fences；
 - [`FrameTimeline.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp)：SurfaceFrame、DisplayFrame 与 present feedback。
 - [`events.sql`](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/prelude/after_eof/events.sql)：`actual_frame_timeline_slice` 的列定义；查询字段应跟随采集端对应的 Perfetto schema。
 
-内核侧按 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6) 核对 dma-buf（共享 buffer 的内核机制）、dma-fence/sync_file、DRM atomic 与 vblank。Vendor GPU、Composer、display driver 和面板时序要用目标设备源码与 trace 补证。
+内核侧按 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6) 核对 dma-buf、dma-fence/sync_file、DRM atomic 与 vblank。Vendor GPU、Composer、display driver 和面板时序要用目标设备源码与 trace 补证。
 
 ### 按角色读 trace
 
@@ -556,10 +559,12 @@ transaction 到达后，接下来的工作都在 SurfaceFlinger 进程里：它�
 
 #### ⑨～⑪ HWC composition 与 present
 
-SurfaceFlinger 为目标 display 筛选并组织参与输出的 layer，与 HWC 协商 composition type（CLIENT/DEVICE 等类型）；被遮挡、过滤或属于其他 display 的 layer，可能不交给这一 display 的 HWC。`HWComposer::getDeviceCompositionChanges()` 只有满足 `canSkipValidate` 时才尝试 `presentOrValidate()`：本次没有 CLIENT composition，且 Composer 支持预期 present 时间，或当前已到 earliest-present 时刻。其结果分为：
+SurfaceFlinger 为目标 display 筛选并组织参与输出的 layer，再与 HWC 协商每个 layer 的 composition type。被遮挡、被过滤或属于其他 display 的 layer 可能不会交给该 display 的 HWC。
+
+`HWComposer::getDeviceCompositionChanges()` 只有在 `canSkipValidate` 为 true 时才尝试 `presentOrValidate()`。调用前只要有一个 layer 需要 CLIENT composition，就得单独做 validate。没有这样的 layer 时，还要看时间：未设置 earliest-present 时刻，或已到该时刻，才可以尝试组合调用。Composer 支持接收预期 present 时间，或者调度器判断本帧不会提前呈现时，都无需设置这项限制。
 
 - `PresentSucceeded` 表示这次组合 HAL 调用已经走完 present 分支，并保存了 present/release fences；
-- `Validated` 表示 validate 已在本次调用中完成。随后还要读取 HWC 要求改变的 composition type（CLIENT GPU 合成或 DEVICE 硬件合成等类型）或其他 request，并调用 `acceptChanges()`；
+- `Validated` 表示这次调用已完成 validate。SurfaceFlinger 随后读取 HWC 要求变更的各层 composition type，以及针对 display 和 layer 的其他请求，再调用 `acceptChanges()`；
 - 不满足 skip 条件时，单独调用 `validate()` 检查当前 layer 组合能否由硬件处理；
 - 有 CLIENT layer 时，RenderEngine 先生成 client target，再通过 `setClientTarget()` 把 buffer 和对应的 acquire fence 交给 HWC；
 - `presentAndGetReleaseFences()` 在 fast path（已由前一步完成 present 的快速路径）中只需 flush commands；其他路径调用 `present()`，并收集每个 layer 的 release fence。
@@ -612,7 +617,7 @@ stateDiagram-v2
 - release fence、BLAST pending release（等待处理的释放信息）；
 - 当前/最大刷新率对应的 acquired-count 策略。
 
-Triple buffering（三缓冲）是常见运行状态，但每台设备、每个窗口是否固定用三个 slot，要看上面的约束。它可以减少 Producer 与 Consumer 相互等待，也可能让 in-flight frame（仍在处理链中的帧）增多。是否增加一整帧延迟，取决于 pacing（帧节奏）、queue depth（排队深度）、latch 和 present；要下这个判断，光看“有第三个 slot”还不够。
+Triple buffering（三缓冲）是常见运行状态，但每台设备、每个窗口是否固定用三个 slot，要看上面的约束。它可以减少 Producer 与 Consumer 相互等待，也可能让 in-flight frame（仍在处理链中的帧）增多。是否增加一整帧延迟，取决于 pacing（帧节奏）、queue depth、latch 和 present；要下这个判断，光看“有第三个 slot”还不够。
 
 `dequeueBuffer()` 等待的对象，未必是“上一帧那块 buffer”。普通模式可选择满足队列和分配约束的 FREE slot，并把该 slot 的 release fence 返回；哪怕该 fence 尚未 signal，这个 FREE slot 也仍在候选之列。没有合适候选时再按阻塞/超时配置处理，达到 max-dequeued 上限则可能直接报错。Producer 安全写入前的 fence 等待，我们要另行定位。
 
@@ -752,7 +757,7 @@ r1 的 [`DrawFrameTask::run()`](https://android.googlesource.com/platform/framew
 
 ### FrameTimeline 与 Jank 检测
 
-FrameTimeline 从 Android 12 起为标准 App Window 提供 `SurfaceFrame` 和 `DisplayFrame` 的 expected/actual（预期/实际）时间线。App 通过 FrameTimeline VSync id 选择预期 present 时间线；该信息沿 HWUI/BLAST transaction 进入 SurfaceFlinger。
+FrameTimeline 从 Android 12 起为标准 App Window 提供 `SurfaceFrame` 和 `DisplayFrame` 各自的 expected/actual 时间线。App 通过 FrameTimeline VSync id 选择预期 present 时间线；该信息沿 HWUI/BLAST transaction 进入 SurfaceFlinger。
 
 我们先分清两类 token：
 
