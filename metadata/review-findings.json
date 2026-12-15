@@ -20714,6 +20714,99 @@
       "summary": "调度配图仍标注 TRAVERSAL runnable，容易把框架与公开的 postVsyncCallback 重载混为一谈。",
       "type": "diagram-source-drift",
       "updated_at": "2026-12-15T18:27:34.065748+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/07-android17-anr-prewarning.md",
+      "close_note": "以任务提交和消费的先后替代固定事件顺序，区分采栈与等待复制，并补足 errorId、includeAnrInfo 限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "created_at": "2026-12-15T18:55:45.071233+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "details": "原文按预警、应用标记、最终 instant、early dump 的顺序排查。r1 先提交预转储再入队，实际采栈与应用 executor 调度均可能跨越最终标记。",
+      "id": "finding-05b51927e60c",
+      "log_path": "logs/audit/2026-12-15-20261215-183507-idle-audit-ad6d15cc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/java/com/android/server/am/AnrHelper.java",
+        "frameworks/base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java",
+        "frameworks/base/services/core/java/com/android/server/am/StackTracesDumpHelper.java",
+        "frameworks/base/core/java/com/android/internal/os/anr/AnrLatencyTracker.java"
+      ],
+      "status": "fixed",
+      "summary": "ANR 预警回调、首个 PID 预转储与最终标记不能按固定顺序对齐",
+      "type": "trace-order",
+      "updated_at": "2026-12-15T18:55:45.132763+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/07-android17-anr-prewarning.md",
+      "close_note": "统一三种预警结果和最终 ANR 的反查分组；解释有界历史、筛选次序、进程与权限边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "created_at": "2026-12-15T18:55:45.193072+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "details": "分类少了已匹配事件，且仅凭 listener 数量或重启后的退出记录无法还原全量 ANR 与丢失的内存快照。",
+      "id": "finding-f15bb5baf7b5",
+      "log_path": "logs/audit/2026-12-15-20261215-183507-idle-audit-ad6d15cc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)",
+        "https://developer.android.com/reference/android/app/AnrWarningResult",
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo#getAnrInfo()"
+      ],
+      "status": "fixed",
+      "summary": "预警与退出记录的匹配、恢复和未匹配口径不一致",
+      "type": "correlation",
+      "updated_at": "2026-12-15T18:55:45.254473+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/07-android17-anr-prewarning.md",
+      "close_note": "分别标明公开约定和 r1 转发路径；区分 API 35、36、36.1、37 的能力，保留 best effort 及重复请求限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "created_at": "2026-12-15T18:55:45.315824+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "details": "原文笼统写识别 ANR 时请求快照，未区分静默分支与实际转发顺序、全局结果回调限制和单独、全部 trigger 的 API 级别。",
+      "id": "finding-883e669e5a47",
+      "log_path": "logs/audit/2026-12-15-20261215-183507-idle-audit-ad6d15cc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/ProfilingManager",
+        "https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR",
+        "packages/modules/Profiling/framework/java/android/os/ProfilingManager.java",
+        "packages/modules/Profiling/service/java/com/android/os/profiling/ProfilingService.java",
+        "frameworks/base/services/core/java/com/android/server/am/AnrHelper.java",
+        "frameworks/base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java"
+      ],
+      "status": "fixed",
+      "summary": "Profiling ANR 触发、结果交付与预警标记的条件不同",
+      "type": "api-boundary",
+      "updated_at": "2026-12-15T18:55:45.383897+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/07-android17-anr-prewarning.md",
+      "close_note": "按 ActivityRecord、PID 两条入口说明归责与回退，明确 type 仍取自原 kind，补回 input 结构化信息的开关条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "created_at": "2026-12-15T18:55:45.449777+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-183507-idle-audit-ad6d15cc",
+      "details": "原文把按 PID 查表列作共同步骤，易把 WMS 改判后的方法名当成新的 ANR 类型。",
+      "id": "finding-02ae76d4583e",
+      "log_path": "logs/audit/2026-12-15-20261215-183507-idle-audit-ad6d15cc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java",
+        "frameworks/base/services/core/java/com/android/server/wm/AnrController.java",
+        "frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java",
+        "frameworks/base/core/java/com/android/internal/os/TimeoutRecord.java"
+      ],
+      "status": "fixed",
+      "summary": "输入 ANR 归责对象、类型与 AMS 入口需分开判断",
+      "type": "input-attribution",
+      "updated_at": "2026-12-15T18:55:45.514810+08:00"
     }
   ],
   "schema_version": 1
