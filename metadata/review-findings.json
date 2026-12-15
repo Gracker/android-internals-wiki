@@ -20258,6 +20258,136 @@
       "summary": "20.5 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=6，全文 11），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-15T12:14:38.614547+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/10-third-party-hook-observability.md",
+      "close_note": "逐一比对 2.2.2、2.2.3 的源码和 Maven AAR。DefaultInitTask 的范围由 21–34 扩为 21–37，ThreadMonitor 仍限 27–34，Native Leak 为 24+，后两个 AAR 只含 arm64 库。补了快速触发、进程分工及实际 ELF 对齐对照。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-120507-f1c4cd00",
+      "created_at": "2026-12-15T12:26:58.666804+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-120507-f1c4cd00",
+      "details": "原表把 Native/Thread 合写为 API 24+，也把连续越线写成 Java dump 的必要条件。",
+      "id": "finding-4bbd68e8f709",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-120507-20261215-120507-f1c4cd00-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://raw.githubusercontent.com/KwaiAppTeam/KOOM/v2.2.3/koom-thread-leak/src/main/java/com/kwai/performance/overhead/thread/monitor/ThreadMonitor.kt",
+        "https://raw.githubusercontent.com/KwaiAppTeam/KOOM/v2.2.3/koom-native-leak/src/main/java/com/kwai/koom/nativeoom/leakmonitor/LeakMonitor.kt",
+        "https://raw.githubusercontent.com/KwaiAppTeam/KOOM/07116df25c0d6eb13e29bedb5969ec6c9c851dc5/koom-java-leak/src/main/java/com/kwai/koom/javaoom/monitor/OOMMonitor.kt",
+        "https://repo.maven.apache.org/maven2/com/kuaishou/koom/koom-thread-leak/2.2.3/koom-thread-leak-2.2.3.aar"
+      ],
+      "status": "fixed",
+      "summary": "KOOM 把 Java、Native 与 Thread 的启用条件混在一起，可能将未启动的监控误判为无泄漏。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-15T12:26:58.753725+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/10-third-party-hook-observability.md",
+      "close_note": "核对 3b8293bd 的 CLIMain、AppMethodBeat、FrameTracer、JNI 代理和检测器。修订入口、版本及请求字节数口径，增加跨线程打开文件导致漏报的判断依据。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-120507-f1c4cd00",
+      "created_at": "2026-12-15T12:26:58.848894+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-120507-f1c4cd00",
+      "details": "上游命令行工具在 API 26 起跳过重复 Bitmap 分析；方法缓冲区与 I/O 代理也受线程和调用库限制。",
+      "id": "finding-d6942f903b86",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-120507-20261215-120507-f1c4cd00-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://raw.githubusercontent.com/Tencent/matrix/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-analyzer-cli/src/main/java/com/tencent/matrix/resource/analyzer/CLIMain.java",
+        "https://raw.githubusercontent.com/Tencent/matrix/master/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/core/AppMethodBeat.java",
+        "https://raw.githubusercontent.com/Tencent/matrix/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/io_canary_jni.cc",
+        "https://raw.githubusercontent.com/Tencent/matrix/master/matrix/matrix-android/matrix-io-canary/src/main/cpp/core/io_info_collector.cc"
+      ],
+      "status": "fixed",
+      "summary": "Matrix 的重复 Bitmap、方法记录及文件 I/O 缺少实际采集范围。",
+      "type": "coverage",
+      "updated_at": "2026-12-15T12:26:58.934871+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/10-third-party-hook-observability.md",
+      "close_note": "按 2.0.1 的 shadowhook_unhook 和 sh_task_undo_and_destroy 分清任务移除与入口恢复，示例单次交出句柄并返回框架错误。两个 ARM 目标的 C11 语法检查通过，不代表运行时验证。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-120507-f1c4cd00",
+      "created_at": "2026-12-15T12:26:59.023260+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-120507-f1c4cd00",
+      "details": "原示例只在成功和错误码 32、33 时清除句柄；任务进入销毁函数后，其他实际撤销错误也会经过延迟清理。",
+      "id": "finding-9376a07773cd",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-120507-20261215-120507-f1c4cd00-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://raw.githubusercontent.com/bytedance/android-inline-hook/854c775c2c3676e57a0f383597ebf420b5204161/shadowhook/src/main/cpp/shadowhook.c",
+        "https://raw.githubusercontent.com/bytedance/android-inline-hook/v2.0.1/shadowhook/src/main/cpp/sh_task.c",
+        "https://raw.githubusercontent.com/bytedance/android-inline-hook/854c775c2c3676e57a0f383597ebf420b5204161/doc/manual.md"
+      ],
+      "status": "fixed",
+      "summary": "ShadowHook 卸载出错后示例可能复用已经移出任务列表的句柄。",
+      "type": "lifecycle",
+      "updated_at": "2026-12-15T12:26:59.110581+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/10-third-party-hook-observability.md",
+      "close_note": "对照 5.1.0 标签、Maven JAR 和主分支 49875b66，区分按类与整体转换、修正兼容表，并保留强制切换模式的风险。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-120507-f1c4cd00",
+      "created_at": "2026-12-15T12:26:59.197478+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-120507-f1c4cd00",
+      "details": "7.x 以前不能一概归为 4.x，主分支也不再只走 Scoped Artifacts。",
+      "id": "finding-5ea24368d03d",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-120507-20261215-120507-f1c4cd00-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://raw.githubusercontent.com/didi/booster/v5.1.0/README.md",
+        "https://raw.githubusercontent.com/didi/booster/v5.1.0/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt",
+        "https://raw.githubusercontent.com/didi/booster/master/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt"
+      ],
+      "status": "fixed",
+      "summary": "Booster 把主分支转换模式和发布版的 AGP 兼容表混为一谈。",
+      "type": "release-vs-source",
+      "updated_at": "2026-12-15T12:26:59.280656+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/10-third-party-hook-observability.md",
+      "close_note": "按 Android 17 源码和官方文档修订工具可用条件、空报告排查、16 KB 两项设置和 ASan 迁移提示，补充 JankStats、FrameMetrics、ProfilingManager 使用限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-120507-f1c4cd00",
+      "created_at": "2026-12-15T12:26:59.378522+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-120507-f1c4cd00",
+      "details": "未区分 ART TI 和公开附加 API 的起始版本，漏掉 heapprofd 权限、退出前采样条件、全机严格模式的第二项设置与 ASan 弃用。",
+      "id": "finding-6111f20911e4",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-15-120507-20261215-120507-f1c4cd00-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/guide/practices/page-sizes",
+        "https://perfetto.dev/docs/data-sources/native-heap-profiler",
+        "https://developer.android.com/ndk/guides/asan",
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo"
+      ],
+      "status": "fixed",
+      "summary": "平台采样条件、退出记录口径、16 KB 测试和 NDK 弃用边界不完整。",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-15T12:26:59.462952+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/01-stability-metrics-aggregation-attribution.md",
+      "created_at": "2026-12-15T12:48:08.400034+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261215-123007-cn-rewrite-321f012c4e738e0e",
+      "details": "第六轮 cn-rewrite（20261215-123007-cn-rewrite-321f012c4e738e0e）确认的结构下限。最差 H2「故障类型、恢复能力与治理范围」score 3.0 = regloss 3（ABI、FD、breadcrumb 各两次不同解释），审计词已清到 0；H2「指纹、聚合、变更与责任归因」score 2.0 = regloss 2（build、root cause）；H2「分母、窗口、分位与版本口径」score 1.33 = regloss 1（SLO）+ 审计词 0.33（2 处「口径」：L430 对「口径」一词的定义句、L582 对小节标题「Play 的口径和阈值」的引用，均为统计口径义，按规则保留）。全文 neg/banned/long_paras 均为 0，本轮唯一改善杠杆是「我们」+1（39→68）。rank --top 80：改前改后都在第 14 行（3.2 → 3.0），前 13 行均为 iCloud 重复文件（* 2.md / * 3.md），第 20 行阈值 1.4；因此本章每次 3 天 cooldown 后都会再被选中。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。位置（本轮改写后行号）：ABI L153（Application Binary Interface，二进制接口约定）/ L305（应用二进制接口）; FD L205（File Descriptor，文件描述符）/ L205（文件描述符）; breadcrumb L140（用户操作和状态变化线索）/ L360（操作轨迹）; SLO L574（服务目标）/ L696（Service Level Objective，服务水平目标）; root cause L900（最底层原因异常）/ L904（根因）; build L998（首次观测到它的构建）/ L1007（首次引入问题的构建）；sanitizer L341（运行时错误检查工具）/ L920（内存错误检测器）。其中 build 一组的两条括注分别解释 first observed build 与 introduced build 两个复合词，不是同一术语的重复解释。建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理：同一术语保留第一次出现的完整解释，后文重复处改为裸术语或并入同一条括注（build 一组建议把括注改挂到复合词上：「first observed build（首次观测到它的构建）」「introduced build（首次引入问题的构建）」，并去掉「first observed（首次观测）」「introduced（首次引入）」的单独括注）；之后最差 H2 可降到 0.0，本章退出 rank 列表。",
+      "id": "finding-05d600dd08fe",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "20.1 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=3，全文 7），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-15T12:48:08.400034+08:00"
     }
   ],
   "schema_version": 1
