@@ -21159,6 +21159,23 @@
       "summary": "15.16 受保护括注构成 rank 结构下限（最差 H2「Hook 点、Map 与性能观测场景」4.0 = BTF×3 / attach×2 / ftrace×2 内文不同；全文另有 PMU×2），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T07:07:07.375252+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
+      "created_at": "2026-12-16T07:41:48.827298+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-073057-cn-rewrite-2a07f2fc9b354218",
+      "details": "第六轮 cn-rewrite（20261216-073057-cn-rewrite-2a07f2fc9b354218）复核确认的结构下限，与第五轮（20261213-070007）结论一致；第五轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0、banned 0、long_paras 0；正文已无 >80 汉字或 ≥2 分号的句子（只剩图注 L497 的两个并列分号，按惯例不拆），无括号后多余空格，两张源码入口表已补 lead-in。本轮唯一改善杠杆是「我们」+1（57→108）。\n最差 H2「BufferQueue 的槽位、所有权与反压」score 3.0 = regloss 3（本轮改写后行号）：\n1) slot ×2：L184 同一句两次不同解释「slot（可循环复用的槽位）」「slot（可复用的槽位索引）」；L182 标题「一组 slot（可循环复用的槽位索引）如何代替整帧复制」另有一注，标题不计入 prose 指标。\n2) HWUI ×2：L234「HWUI（Android View 的硬件加速渲染器）」/ L427「HWUI（Android 的硬件加速 UI 渲染库）」。\n3) client target ×2：L490 同一句「client target（交给显示硬件的合成结果 buffer）」/「client target（交给显示系统的 GPU 合成结果）」。\n次差 H2「Gralloc 分配与 DMA-BUF 共享」score 2.0 = regloss 2：\n4) stride ×2：L633「stride（相邻两行起点之间的跨度）」/ L671「stride（相邻两行的跨度）」。\n5) plane ×2：L633「plane（分别存放亮度、色度等分量的平面）」/ L874「plane（分别存放图像分量的平面）」。\n全文 regloss 9 的另外 3 处跨 H2、不计入任何 H2 的 rank 分：CLIENT composition ×3（L490「由 RenderEngine/GPU 先合成」/ L635「由 RenderEngine/GPU 合成」/ L1180「由 SurfaceFlinger 的 RenderEngine/GPU 完成合成」）；attachment ×2（L350「驱动仍持有的绑定」/ L613「接入关系」）；tracepoint ×2（L998「可供 trace 采集的内核事件点」/ L1252「内核跟踪事件点」）。\n这些都是 96449c871 恢复括注后留下的同术语双注。compare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前第 15 行（3.0）/ 第 17 行（2.0），改后仍在第 15 / 17 行，第 20 行阈值 1.9（前 14 行多为 iCloud 重复文件 * 2.md / * 3.md）；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理，在非 cn-rewrite 提交里：L184 保留一处完整解释（如「slot（可循环复用的槽位索引）」），同句第二处改为裸 slot；HWUI 保留 L234 的解释，L427 改为裸 HWUI；L490 client target 合并为一条「client target（交给显示硬件的合成结果 buffer）」并删去同句第二条（紧跟的「说的就是这块交给显示硬件的合成结果 buffer」已把 GPU 合成结果这层意思说出来）；stride 保留 L633，L671 改为裸 stride；plane 保留 L633，L874 改为裸 plane；CLIENT composition 保留 L490，L635 / L1180 改为裸术语；attachment 保留 L350，L613 的「接入关系」并入正文后改为裸 attachment；tracepoint 保留 L998，L1252 改为裸 tracepoint。之后最差 H2 可降到 0.0，本章退出 rank 列表。在此之前下次入选建议直接关闭为 needs-human-review 并引用本 finding，不要再花一轮改写。",
+      "id": "finding-393f4560e3b1",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "2.8 slot / HWUI / client target / stride / plane 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「BufferQueue 的槽位、所有权与反压」3.0 = regloss 3，次差 H2「Gralloc 分配与 DMA-BUF 共享」2.0 = regloss 2，全文 regloss 9），停在 rank 第 15 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T07:41:48.827298+08:00"
     }
   ],
   "schema_version": 1
