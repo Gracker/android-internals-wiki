@@ -21142,6 +21142,23 @@
       "summary": "2.6 受保护括注构成 rank 结构下限（最差 H2「Minikin：字体选择、整形和断行」1.95 = ICU break iterator / hyphen edit 两条括注内的「边界」；全文另有 FrameTimeline、fallback 两组不同解释的重复括注），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里改括注措辞 / 合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T06:39:56.963933+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
+      "created_at": "2026-12-16T07:07:07.375252+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-070057-cn-rewrite-d627b6c1f107dd73",
+      "details": "第七轮 cn-rewrite（20261216-070057-cn-rewrite-d627b6c1f107dd73）确认的结构下限。最差 H2「Hook 点、Map 与性能观测场景」score 4.0 = regloss 4：BTF 在 L253 同一句内两次不同解释「BPF Type Format，保存内核类型信息的格式」/「BPF Type Format，内核类型信息格式」（96449c871 恢复提交留下的句内重复加注），L501 第三次「BPF Type Format，内核类型信息」；attach L190（附加）/ L309（连接到内核触发点）；ftrace L184（Linux 内核跟踪框架）/ L226（内核函数与事件跟踪器）。全文 regloss 5 的另一组 PMU 分属两个 H2、不计入 rank 分：L520（Performance Monitoring Unit）/ L1001（Performance Monitoring Unit，性能监控单元）。compare 的删除括注检查要求旧 (term, gloss) 对在术语仍出现时逐字保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。全文 neg 0、jargon 0、banned 0、long_paras 0；本轮唯一改善杠杆是「我们」+1（61→69：7 个原先为 0 的 H3/H4 各加讲述者 + 1 条表前导语）。rank --top 80 --exclude-days 3：改前改后都在第 12 行（4.0），第 20 行阈值约 1.7；因此本章每次 3 天 cooldown 后都会再被选中。建议人工或 rework 车道处理：L253 合并为一次加注「BTF（BPF Type Format，内核类型信息格式）」并把同句第二处改为裸 BTF；L501 改为裸 BTF；attach 保留 L190「（附加）」，L309 改为裸 attach；ftrace 保留 L184「（Linux 内核跟踪框架）」，L226 改为裸 ftrace；PMU 保留 L520 首次出现（可改为含中文的「Performance Monitoring Unit，性能监控单元」），L1001 改为裸 PMU。之后最差 H2 可降到 0 并退出 rank 列表。",
+      "id": "finding-15cbe0564ac3",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md"
+      ],
+      "status": "open",
+      "summary": "15.16 受保护括注构成 rank 结构下限（最差 H2「Hook 点、Map 与性能观测场景」4.0 = BTF×3 / attach×2 / ftrace×2 内文不同；全文另有 PMU×2），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T07:07:07.375252+08:00"
     }
   ],
   "schema_version": 1
