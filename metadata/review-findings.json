@@ -20391,6 +20391,66 @@
       "summary": "20.1 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=3，全文 7），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-15T12:48:08.400034+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/05-oom-webview-renderer-recovery.md",
+      "close_note": "已按 WebViewClient/RenderProcessGoneDetail 和终止指南修复。Activity 重建不再直接加载旧地址，自动重建复核前台、挂载、次数及业务许可。Kotlin 片段编译和独立分支测试通过；非真机演练。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-140507-e4446078",
+      "created_at": "2026-12-15T14:11:25.436950+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-140507-e4446078",
+      "details": "onCreate 无条件加载保存的 URL；onPageStarted 不能证明当前业务操作可重放。只要 Activity 未销毁，原示例还会在后台重建。应默认拒绝未经业务复核的重放，并区分终止请求与回调。",
+      "id": "finding-aiw-20-5-webview-replay",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/develop/ui/views/layout/webapps/handle-termination"
+      ],
+      "status": "verified",
+      "summary": "Activity 重建绕过重放限制，退出回调缺少前台与实例校验",
+      "type": "sample-correctness",
+      "updated_at": "2026-12-15T14:22:18.788305+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/05-oom-webview-renderer-recovery.md",
+      "close_note": "按 37.0 基线分清 Java 异常、native 崩溃、LMK 和进程超限，保留描述字段不稳定及退出记录范围限制。补齐 trim 停发与弃用、Profiling 注册和结果交付条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-140507-e4446078",
+      "created_at": "2026-12-15T14:11:25.503913+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-140507-e4446078",
+      "details": "REASON_CRASH 表示 Java 未捕获异常。补充 17.0 的限额诊断和描述字段边界、采集触发器注册与停用、旧 trim 级别的停发及弃用时间。",
+      "id": "finding-aiw-20-5-exit-attribution",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits"
+      ],
+      "status": "verified",
+      "summary": "退出原因不能单独识别 OOME，Android 17 进程限额与低内存回收需分开",
+      "type": "api-boundary",
+      "updated_at": "2026-12-15T14:22:18.855325+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/05-oom-webview-renderer-recovery.md",
+      "close_note": "ART 节选已与标签源码比对，区分剩余空间及新回收比例、pthread 返回码和 errno、FD 编号与限制、分配采样与释放栈。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261215-140507-e4446078",
+      "created_at": "2026-12-15T14:11:25.569852+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261215-140507-e4446078",
+      "details": "补齐 Heap 的两种余量及回收条件，校正 Bionic 线程错误、FD 检查、heapprofd 的数据范围及调度器并行度边界。",
+      "id": "finding-aiw-20-5-allocation-signals",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/heap.cc"
+      ],
+      "status": "verified",
+      "summary": "区分 ART 诊断后缀与重试条件、pthread 返回码与 errno、分配栈与释放记录",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-15T14:22:18.922819+08:00"
     }
   ],
   "schema_version": 1
