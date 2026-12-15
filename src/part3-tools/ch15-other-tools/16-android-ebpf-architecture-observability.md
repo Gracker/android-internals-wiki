@@ -523,7 +523,7 @@ Mainline 是 Android 可通过模块更新独立发布部分系统组件的机�
 
 #### “Android 17 有 eBPF，所以应用可以直接加载”
 
-这是误读。平台 loader 和模块 loader 运行在特权域，普通应用没有等价入口。
+这是误读。平台 loader 和模块 loader 运行在特权域，我们写普通应用时没有等价入口。
 
 #### “pin 目录里有 map，说明对应程序正在正常采集”
 
@@ -531,11 +531,11 @@ pin 目录里有 map，可能只是启动期创建后留在那里的：程序可
 
 #### “BPF 与 ftrace 挂同一个 tracepoint，Perfetto 就会显示 BPF 结果”
 
-同样是误读。Perfetto 采到的是 ftrace 事件；BPF 对事件做的聚合或额外输出需要独立消费者。
+同样是误读。Perfetto 采到的是 ftrace 事件；BPF 对事件做的聚合或额外输出，需要我们另接独立消费者。
 
 #### “tracepoint 字段在所有内核版本都一样”
 
-tracepoint 通常比函数符号稳定，但不属于 Android SDK API。自研程序仍应基于目标内核头文件或 BTF 构建，并验证字段和事件是否存在。
+tracepoint 通常比函数符号稳定，但不属于 Android SDK API。我们自研程序仍应基于目标内核头文件或 BTF 构建，并验证字段和事件是否存在。
 
 #### “sched_ext 出现在 6.18 源码里，Android 17 就在使用 BPF 调度器”
 
@@ -704,7 +704,7 @@ descriptor 明确写入 `auto_attach: true` 时，loader 才会调用 libbpf 的
 
 #### 基础清单与条件清单
 
-静态 `FILE_ARR` 包含：
+我们先看静态 `FILE_ARR`，它包含：
 
 - `timeInState.bpf`
 - `fuseMedia.bpf`
@@ -724,7 +724,7 @@ descriptor 明确写入 `auto_attach: true` 时，loader 才会调用 libbpf 的
 
 Rust `MapDesc::new()` 把 owner 固定为 `AID_ROOT`，descriptor 传入的是 group。`timeInState` 的 map 因而都是 `root:system`。该 tag 的状态与配置 map 使用 `PERM_OWO`（`0622`，owner 可读写，group/other 只可写）。`pid_time_in_state_map` 使用 `PERM_ORO`（`0644`，owner 可读写，group/other 只可读）。`total_time_in_state_map` 和三个 `uid_*` map 使用 `PERM_ORW`（`0666`，owner/group/other 均可读写）。
 
-原 BPF C 宏中的 `AID_SYSTEM` 也表达访问组，但最终的 mode 与属主以 Rust descriptor 为准。
+原 BPF C 宏中的 `AID_SYSTEM` 也表达访问组，但我们核对最终的 mode 与属主时，以 Rust descriptor 为准。
 
 这些 mode 只描述 DAC（基于 owner/group/mode 的传统自主访问控制）这一层权限。普通 App 要读写平台 BPF 统计，除了 mode 还得通过 SELinux 安全域检查；调用进程即使知道 pin 路径、有 shell 权限，也要先过这一关。
 
@@ -889,6 +889,8 @@ adb shell ls /sys/kernel/tracing/events/power/cpu_frequency
 
 #### 4. 解释常见故障形态
 
+我们把常见现象和对应的优先检查位置列在下表。
+
 | 现象 | 优先检查 |
 | --- | --- |
 | <code>bpf.<wbr>progs_<wbr>loaded</code> 不是 <code>1</code> | <code>Net<wbr>Bpf<wbr>Load</code>、<code>Bpf<wbr>Loader-rs</code>、verifier 日志，文件缺失与启动重启原因 |
@@ -991,7 +993,7 @@ ANDROID_SH
 
 `system/bpfprogs/Android.bp` 默认关闭 `cyclePerUid.bpf`，只在 x86_64 架构启用。`frameworks/native/libs/cpucycleperuid` 中的 Rust bindgen（从 C 声明生成 Rust 绑定）、FFI shared library（供其他语言调用的共享库）和测试也采用同样的架构限制。FFI 是 Foreign Function Interface，即跨语言调用接口。
 
-Rust 库为每个 CPU 打开 `PERF_COUNT_HW_CPU_CYCLES` perf event，把 fd 填入 `tsc_events`，再把已固定到 bpffs 的 `tp_btf` program 附加到 `sched_switch`。虽然 map 名叫 `tsc_events`，这里存放的计数源是上述 perf hardware event，不要仅凭名字把结果解释成直接读取 TSC（Time Stamp Counter，时间戳计数器）。该库还依赖两个 Intel RAPL（Running Average Power Limit，处理器封装能量计数接口）节点：
+Rust 库为每个 CPU 打开 `PERF_COUNT_HW_CPU_CYCLES` perf event，把 fd 填入 `tsc_events`，再把已固定到 bpffs 的 `tp_btf` program 附加到 `sched_switch`。虽然 map 名叫 `tsc_events`，这里存放的计数源是上述 perf hardware event，我们不要仅凭名字把结果解释成直接读取 TSC（Time Stamp Counter，时间戳计数器）。该库还依赖两个 Intel RAPL（Running Average Power Limit，处理器封装能量计数接口）节点：
 
 - `/sys/class/powercap/intel-rapl:0/energy_uj`
 - `/sys/class/powercap/intel-rapl:0/max_energy_range_uj`
@@ -1126,7 +1128,7 @@ program 收到发生竞争的锁地址后，`get_lock_id()` 只匹配 `bpf_lock_
 - 全局锁：`tasklist_lock`、`cgroup_mutex`、`rtnl_mutex`、`rcu_state`、`pcpu_drain_mutex`、`vmap_purge_lock`、`freezer_mutex`、`buslock_sem`、`console_sem`、`dm_bufio_clients_lock`、`list_lrus_mutex`。
 - 动态锁：当前任务相关的 `mmap_lock`、`page_table_lock`、`pi_lock`、`alloc_lock`、`futex_exit_mutex`、`perf_event_mutex`。
 
-全局符号以 weak ksym（弱内核符号引用）声明；某个内核未提供对应符号时，该引用可以为空并被跳过。锁地址没有命中列表时，program 直接返回，不写入 map。因此，这里得到的是“指定锁集合的竞争统计”，覆盖不到任意驱动锁，也覆盖不到 Java、ART 或 Binder 用户态代码中的 mutex。
+全局符号以 weak ksym（弱内核符号引用）声明；某个内核未提供对应符号时，该引用可以为空并被跳过。锁地址没有命中列表时，program 直接返回，不写入 map。因此，我们在这里得到的是“指定锁集合的竞争统计”，覆盖不到任意驱动锁，也覆盖不到 Java、ART 或 Binder 用户态代码中的 mutex。
 
 #### 两张 map 的数据语义
 
