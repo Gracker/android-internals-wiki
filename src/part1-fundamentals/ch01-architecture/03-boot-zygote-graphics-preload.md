@@ -204,7 +204,7 @@ Android Verified Boot（AVB）校验可执行代码和只读数据的完整性�
 - 启动关键驱动（boot-critical driver）的同步探测阻塞后续初始化；
 - 存储、加密或 dm-verity 路径上的 I/O 延迟；
 - 厂商模块的依赖顺序错误，造成等待或重复探测；
-- CPU 频率、温控或调度配置让关键线程长时间停留在 Runnable（已经可以运行但尚未获得 CPU） 状态，明明可以运行，却拿不到 CPU。
+- CPU 频率、温控或调度配置让关键线程长时间停留在 Runnable（已经可以运行但尚未获得 CPU）状态，明明可以运行，却拿不到 CPU。
 
 异步探测和延迟加载只适合非启动关键设备。官方启动耗时文档给出的 `module_name.async_probe=1` 需要结合设备依赖验证；显示、存储、加密或启动必需总线若被错误推迟，可能把耗时转移为服务等待，甚至导致设备启动失败。所以我们下结论前，要把 `dmesg` 内核日志、init 服务等待、ftrace 的 initcall/模块事件和实际设备配置放在一起看。
 
@@ -360,7 +360,7 @@ adb shell dmesg
 
 `boot_progress_system_run` 表示进入 `SystemServer.run()`；PMS、AMS、屏幕启用等事件各有自己的写入位置，事件名接近，语义却各自独立。`dmesg` 用于查看早期内核、驱动、device-mapper 和存储信息；量产 user build 可能限制读取权限。
 
-#### Android 17 的 Perfetto 启动跟踪
+#### Perfetto 启动跟踪
 
 普通 `adb shell perfetto ...` 在命令执行后才开始采集，已经完成的启动阶段（boot phase）它抓不到。`external/perfetto/perfetto.rc` 提供的 `perfetto_trace_on_boot` 补上了这个缺口：
 
@@ -378,7 +378,7 @@ adb pull /data/misc/perfetto-traces/boottrace.perfetto-trace
 
 跟踪配置至少应包含线程调度、CPU 频率、进程生命周期、Binder、`am`/`wm`/`dalvik`/`gfx` 等 ATrace 类别，并分配足够的环形缓冲区（ring buffer）。具体有哪些分类和数据源可用，要以设备上的 `perfetto --query-raw` 或工具查询结果为准。
 
-### 优化要跟着证据走
+### 各阶段的优化方向
 
 #### 内核和早期 init
 
@@ -429,7 +429,7 @@ OTA 后首次启动变慢时，应记录快照合并状态、`snapuserd` 的 CPU
 - **“SystemServer 进程由 AMS 请求创建。”** 主 Zygote 根据 `--start-system-server` 主动创建 SystemServer；ActivityManagerService 的进程管理路径通过 Zygote 套接字请求的是后续应用进程。
 - **“屏幕亮了就是开机完成。”** 屏幕启用、Launcher 首帧、输入可用和各用户的广播是不同里程碑。
 - **“一次 adb Perfetto 命令能抓完整重启。”** 普通会话只能记录命令启动之后的过程；启动跟踪（trace-on-boot）也要等 `/data` 和跟踪守护进程就绪。
-- **“关闭 dm-verity 就能验证启动收益。”** Verified Boot 是平台安全边界，且 dm-verity 在读取存储块时执行验证。性能评估应在保持产品安全配置的前提下分析 I/O、硬件加速和缓存；拿关闭完整性保护当量产优化方案，并不可取。
+- **“关闭 dm-verity 就能验证启动收益。”** Verified Boot 是平台安全机制，且 dm-verity 在读取存储块时执行验证。性能评估应在保持产品安全配置的前提下分析 I/O、硬件加速和缓存；拿关闭完整性保护当量产优化方案，并不可取。
 - **“多加预加载类一定让应用更快。”** 它可能缩短部分进程启动，也会增加整机启动时间、内存和写时复制（snapshot/COW）成本，必须看整机指标。
 - **“Android 17 有 SecureFS 与 Zygote lazy preload 的启动交互。”** AOSP `android-17.0.0_r1` 的公开平台源码中未找到名为 `SecureFSService`、`SecureFsService`、`system/security/securefs` 或 `frameworks/native/cmds/sfs` 的实现；`system/core/rootdir/init.rc` 中的 `/mnt/secure` 目录与 Zygote lazy preload 链路没有源码级调用关系。[来源: DeepResearch/2026-07-15-android17-zygote-lazy-preload-true-triggers-securefs-not-in-aosp17.md]
 
@@ -445,7 +445,7 @@ Zygote 是长期存活的应用进程父进程，它提前完成每个 Android �
 - fork 后的私有可写内存页暂时共享，父进程或子进程首次写入时再触发写时复制（COW）；
 - `system_server` 可以通过受控协议为子进程设置 UID、GID、SELinux 安全域、挂载命名空间（mount namespace）、资源上限和系统调用过滤规则。
 
-分析冷启动时，Zygote 只负责“请求进程、创建或特化进程、进入应用入口”这一段；后面 `bindApplication`（系统向新进程发送应用绑定信息） 把应用绑定信息发给新进程，再往后是 Provider 初始化、`Application.onCreate()` 和首帧，这些都属于应用初始化。整段冷启动都算到 Zygote 头上，优化位置就会找错。
+分析冷启动时，Zygote 只负责“请求进程、创建或特化进程、进入应用入口”这一段；后面 `bindApplication`（系统向新进程发送应用绑定信息）把应用绑定信息发给新进程，再往后是 Provider 初始化、`Application.onCreate()` 和首帧，这些都属于应用初始化。整段冷启动都算到 Zygote 头上，优化位置就会找错。
 
 ---
 
@@ -475,7 +475,7 @@ primary 或 secondary Zygote
 - 声明使用 App Zygote 的隔离服务（isolated service）可以走 `AppZygote`，这类服务以独立 UID 运行；
 - 其余应用走普通的主/次 Zygote。
 
-所以调用 `Process.start()` 之后，进程未必连的是同一个 Zygote 套接字——类型决定去处。
+所以我们排障时，先看进程类型：调用 `Process.start()` 之后，进程未必连的是同一个 Zygote 套接字，类型决定去处。
 
 ---
 
@@ -503,7 +503,7 @@ beginPreload
 
 `HttpEngine.preload()` 受功能开关（flag）控制，并用 `NoSuchMethodError` 兼容 Zygote 与模块版本不一致的情况，所以把它当成所有产品都会执行的固定阶段并不安全。
 
-#### `preloaded-classes` 的边界
+#### `preloaded-classes` 的范围
 
 `preloadClasses()` 读取 `/system/etc/preloaded-classes`。AOSP 对应的源文件是 `frameworks/base/config/preloaded-classes`，主要包含启动类路径（boot class path）和 Android 框架中适合跨进程共享的类。AndroidX、业务代码和普通第三方 SDK 哪怕很“常用”，也要显式改动才能进入主 Zygote。
 
@@ -518,7 +518,7 @@ beginPreload
 
 #### HAL 与图形驱动预加载
 
-`nativePreloadAppProcessHALs()` 在 Android 17 的 JNI（Java 与原生代码的调用桥梁） 实现中只调用：
+`nativePreloadAppProcessHALs()` 的 JNI（Java 与原生代码的调用桥梁）实现中只调用：
 
 ```cpp
 android::GraphicBufferMapper::preloadHal();
@@ -553,7 +553,7 @@ Process.ZYGOTE_PROCESS.preloadDefault(Build.SUPPORTED_32_BIT_ABIS[0]);
 
 ### 普通 fork 路径
 
-普通路径进入 `Zygote.forkAndSpecialize()`：
+我们先看普通路径，它进入 `Zygote.forkAndSpecialize()`：
 
 ```java
 ZygoteHooks.preFork();
@@ -569,7 +569,7 @@ ZygoteHooks.postForkCommon();
 
 “特化”是把通用子进程转换成具有目标应用身份和安全限制的进程，远不止修改 UID。原生实现包含：
 
-- 关闭或替换不应继承的文件描述符；
+- 关闭或替换不适合子进程继承的文件描述符；
 - 建立应用的挂载命名空间，形成该应用可见的文件系统视图；
 - 设置附加用户组与 rlimit 资源上限；
 - 切换 GID、UID；
@@ -580,7 +580,7 @@ ZygoteHooks.postForkCommon();
 - 设置进程名、调试与内存安全选项；
 - 运行 ART 在 fork 后为子进程准备的回调。
 
-这些步骤负责建立应用的安全隔离，也会计入进程创建时间。普通 fork 路径在 `nativeForkAndSpecialize()` 返回子进程后才开始 `PostFork`，挂载和 SELinux 安全域切换已在此前的 `SpecializeCommon()` 中完成。`PostFork` 包含网络权限设置、Java 线程优先级调整、`ZygoteHooks.postForkCommon()` 及进入应用入口前的部分清理。排查原生特化耗时，应对齐 Zygote 请求、内核进程创建事件、新进程调度和原生调用栈，不能把整段特化时间算进 `PostFork`。
+这些步骤负责建立应用的安全隔离，也会计入进程创建时间。我们看普通 fork 路径：`PostFork` 要等 `nativeForkAndSpecialize()` 返回子进程之后才开始，挂载和 SELinux 安全域切换在更早的 `SpecializeCommon()` 里已经完成。`PostFork` 里是网络权限设置、Java 线程优先级调整、`ZygoteHooks.postForkCommon()` 以及进入应用入口前的部分清理。所以排查原生特化耗时时，我们把 Zygote 请求、内核进程创建事件、新进程调度和原生调用栈对齐来看，算进 `PostFork` 的，只有 `PostFork` 自己开始之后的那一段。
 
 #### 内核中的 fork 与 COW
 
@@ -604,7 +604,7 @@ ZygoteHooks.postForkCommon();
 
 对于相同的虚拟内存范围，16KB 页通常需要更少的页表项；但 VMA 数量由内存映射布局决定，页大小从 4KB 变为 16KB 并不会让它自动减少 75%。
 
-更大的页可能减少部分页表和缺页管理开销，但 COW 的复制单位也变大了：只修改页内少量数据，也要私有化整个更大的页面。对 Zygote 子进程而言，启动时间、按共享比例分摊的 PSS、驻留物理内存 RSS 的净变化，取决于内存访问是否集中、脏页比例、文件映射和设备内存配置；想知道净收益，只能实测，页大小本身推不出来。
+更大的页可能减少部分页表和缺页管理开销，但 COW 的复制单位也变大了：只修改页内少量数据，也要私有化整个更大的页面。对 Zygote 子进程而言，启动时间、按共享比例分摊的 PSS、驻留物理内存 RSS 的净变化，取决于内存访问是否集中、脏页比例、文件映射和设备内存配置；想知道净收益，我们只能实测，页大小本身推不出来。
 
 ---
 
@@ -619,7 +619,7 @@ USAP 池启用后，主/次 Zygote 可以预先维护一小组尚未绑定具体
 | 普通 Zygote | 是 | `forkAndSpecialize()` | 子进程完成特化并进入应用入口 |
 | USAP 命中 | 否，使用池中现有进程 | `specializeAppProcess()` | 现有进程完成特化并进入应用入口 |
 
-两条路径都在原生特化返回 Java 后开始名为 `PostFork` 的 Trace 区段。它覆盖特化完成后的子进程准备，不包含此前的挂载和 SELinux 安全域切换；这次启动是否刚执行了 `fork()`，还要结合 USAP 配置与进程事件判断。
+两条路径都在原生特化返回 Java 后开始名为 `PostFork` 的 Trace 区段。它覆盖特化完成后的子进程准备，不包含此前的挂载和 SELinux 安全域切换；这次启动是否刚执行了 `fork()`，我们还要结合 USAP 配置与进程事件判断。
 
 <!-- gracker-diagram: ch01-03-usap-selection -->
 ![普通 fork 与 USAP 命中的两条创建路径](../../assets/diagrams/ch01/ch01-03-usap-selection.png)
@@ -643,7 +643,7 @@ adb shell getprop persist.device_config.runtime_native.usap_pool_enabled
 adb shell getprop dalvik.vm.usap_pool_enabled
 ```
 
-属性为空说明不了 USAP 最终一定启用——解释时按上面的优先级和默认值来，再结合启动轨迹判断请求是否用了池中进程。
+属性为空说明不了 USAP 最终一定启用——我们解释时按上面的优先级和默认值来，再结合启动轨迹判断请求是否用了池中进程。
 
 #### 子 Zygote 为什么没有 USAP
 
@@ -681,7 +681,7 @@ ZygoteConnection.handleChildProc()
 - 启动目标 Activity；
 - 创建窗口并绘制首帧。
 
-这给出了清晰的责任边界：
+这样每一段优先怀疑谁就清楚了：
 
 | 区间 | 优先怀疑 |
 |---|---|
@@ -694,7 +694,7 @@ ZygoteConnection.handleChildProc()
 
 ---
 
-### 四类 Zygote 不要混在一起
+### 四类 Zygote 的分工
 
 | 类型 | 谁启动 | 服务对象 | 预加载特点 | USAP |
 |---|---|---|---|---|
@@ -726,7 +726,7 @@ ZygoteConnection.handleChildProc()
 
 ### Perfetto 中怎样拆分启动时间
 
-建议同时采集：
+我们建议同时采集：
 
 - atrace 的 `am` 与 `dalvik`；
 - `sched` 的线程切换与唤醒事件；
@@ -735,7 +735,7 @@ ZygoteConnection.handleChildProc()
 - Android EventLog 的 `events` 缓冲区；
 - 需要分析内核 fork 时，再加入系统调用（syscall）和内存事件。
 
-可以对照的源码位置包括：
+我们可以对照的源码位置包括：
 
 - Zygote 进程：`ZygotePreload`、`PreloadClasses`、`CacheNonBootClasspathClassLoaders`、`PreloadResources`、`PreloadAppProcessHALs`、`PreloadGraphicsDriver`；
 - 目标应用：`PostFork`、`ZygoteInit`、`ActivityThreadMain`、`bindApplication`；
@@ -748,7 +748,7 @@ ZygoteConnection.handleChildProc()
 
 1. 用 `launching: <package>` 定位一次 Activity 启动；
 2. 确认目标 PID 是否为新进程；
-3. 查设备是否启用 USAP，不要仅凭 `PostFork` 判断；
+3. 查设备是否启用 USAP，单凭 `PostFork` 判断不了；
 4. 比较 `system_server` 发出进程请求、目标进程首次获得调度、`PostFork`、`ActivityThreadMain`、EventLog 里的进程启动/绑定事件和 `bindApplication` 的时间；
 5. 对最长区间展开线程状态、Binder、I/O 和锁等待；
 6. 把 `bindApplication` 之后的问题交给应用初始化和首帧分析。
@@ -756,16 +756,16 @@ ZygoteConnection.handleChildProc()
 几个常见结论：
 
 - Zygote 侧等待很久、目标进程尚未运行：检查套接字排队、USAP 池补充、父 Zygote 调度和系统负载；
-- `PostFork` 长：检查网络权限设置、`postForkCommon()`、套接字清理、进程命名及线程调度；挂载与 SELinux 安全域切换发生在该区段开始前；
+- `PostFork` 长：检查网络权限设置、`postForkCommon()`、套接字清理、进程命名及线程调度。挂载与 SELinux 安全域切换发生在该区段开始前；
 - `PostFork` 已结束，但 `ActivityThreadMain` 或 `attach()` 很晚：检查新进程是否长时间处于 runnable 状态却没得到 CPU，或运行时入口是否阻塞；
 - `bindApplication` 长：优先检查内容提供者、Application、类加载和资源；
 - 目标进程早已存在：本次属于温启动或热启动（warm/hot start），Zygote 不在关键路径上。
 
-“fork 应小于 N 毫秒”这样的固定跨设备阈值并不存在。ABI、内存页大小、SELinux、挂载操作、调度、内存压力和厂商实现都会改变耗时分布，比较对象应该是同一设备、同一构建、同一启动类型的基线。
+“fork 应小于 N 毫秒”这样的固定跨设备阈值并不存在。ABI、内存页大小、SELinux、挂载操作、调度、内存压力和厂商实现都会改变耗时分布，所以我们比较的对象应该是同一设备、同一构建、同一启动类型的基线。
 
 ---
 
-### 版本与实现边界
+### 版本与实现差异
 
 | 版本 | 已确认变化 | 分析意义 |
 |---|---|---|
@@ -841,7 +841,7 @@ Activity 即将创建
 四段发生在不同进程、不同线程。Zygote 只处理可复用的公共准备；接下来具体应用要选驱动、创建渲染线程与上下文，最后把缓冲区提交给 SurfaceFlinger 合成显示。哪一段变慢，修复位置就在哪一段。
 
 <!-- gracker-diagram: ch01-03-graphics-preload -->
-![图形初始化的四段责任边界](../../assets/diagrams/ch01/ch01-03-graphics-preload.png)
+![图形初始化的四段分工](../../assets/diagrams/ch01/ch01-03-graphics-preload.png)
 
 图：Zygote 预热可共享的公共入口；应用进程再选择图形环境、启动 RenderThread，并为窗口和首帧准备资源。RenderThread 预热可与 Activity 创建重叠，首帧仍可能等待同步。
 
@@ -885,7 +885,7 @@ Zygote 启动可能更轻
 
 这属于系统级成本分摊，代价是真实存在的。评估时我们要同时测系统启动和应用启动，只截一张应用轨迹会看丢一半。
 
-### 2. Android 17 的 Zygote 预加载顺序
+### 2. Zygote 预加载顺序
 
 `android-17.0.0_r1` 中 `ZygoteInit.preload()` 的调用顺序与前面列出的完全一致，这里只标出图形相关的两个入口落在流程的哪一段：
 
@@ -924,7 +924,7 @@ Trace.traceEnd(Trace.TRACE_TAG_DALVIK);
 - WebView 的 Zygote 初始化在后面，是另一条共享内存与启动优化路径。
 - 这些轨迹区段属于系统启动期间的 Zygote，不属于某个应用的 `bindApplication` 或 `launchingActivity`。
 
-应用启动轨迹中通常没有这两个区段，需要采集包含 Zygote 的系统启动轨迹才能看到。
+应用启动轨迹中通常没有这两个区段，我们要采集包含 Zygote 的系统启动轨迹才能看到。
 
 ### 3. `PreloadAppProcessHALs` 当前只预热 GraphicBufferMapper
 
@@ -982,7 +982,7 @@ void GraphicBufferMapper::preloadHal() {
 
 构造 `GraphicBufferMapper` 时同样先尝试 Gralloc 5，再尝试 Gralloc 4；允许旧版映射器时，才继续回退到 3/2。若设备被要求使用 Mapper 4 及以上版本，但 4/5 都不可用，源码会触发 `LOG_ALWAYS_FATAL`，不会静默退回旧版映射器。
 
-#### 3.2 预热映射器不等于分配缓冲区
+#### 3.2 预热映射器与分配缓冲区的区别
 
 `preloadHal()` 没有宽高、格式、用途或原生句柄等具体缓冲区参数，所以下面这些事它都做不了：
 
@@ -991,7 +991,7 @@ void GraphicBufferMapper::preloadHal() {
 - 执行锁定或解锁。
 - 建立应用与 SurfaceFlinger 之间的 BufferQueue。
 
-`PreloadAppProcessHALs` 很快，只说明映射器预热没有明显阻塞；首帧缓冲区分配顺不顺畅，要按 8.2 的分配器链路单独查。
+`PreloadAppProcessHALs` 很快，只说明映射器预热没有明显阻塞；首帧缓冲区分配顺不顺畅，我们要按 8.2 的分配器链路单独查。
 
 ### 4. `PreloadGraphicsDriver` 只触达低成本入口
 
@@ -1062,17 +1062,17 @@ if (Properties::peekRenderPipelineType()
 
 源码说明，这次 GL 调用发生在 `fork` 前，相关内存应可共享；不使用 GL 的应用不需要在自己的启动路径中再次承担同样的公共成本。
 
-### 5. `ro.zygote.disable_gl_preload` 不是应用调优开关
+### 5. `ro.zygote.disable_gl_preload` 的作用范围
 
-这个属性容易被误用。需要先看清三点：
+这个属性容易被误用。我们先看清三点：
 
 1. 它只跳过 `maybePreloadGraphicsDriver()`。
 2. 它不会跳过 `nativePreloadAppProcessHALs()`，映射器 HAL 仍会预热。
-3. `ro.*` 是只读属性，普通应用不能在运行时切换。
+3. `ro.*` 是只读属性，普通应用在运行时切换不了。
 
 要对比开关效果，平台或设备厂商团队需要准备不同的系统镜像或启动属性配置，并重启 Zygote 或设备；在已经启动的设备上 `setprop` 后立即重跑应用，算不上有效的 A/B 对比。
 
-关闭它可用于设备级兼容性应急，比如某个厂商 EGL/Vulkan 实现在 `fork` 前的入口调用中崩溃、死锁或留下无法安全继承的状态。应急之后还是要修驱动或系统集成问题；永久关闭等于把首次初始化成本还给应用进程。
+关闭它可用于设备级兼容性应急，比如某个厂商 EGL/Vulkan 实现在 `fork` 前的入口调用中崩溃、死锁，或留下一些状态，子进程继承过去并不安全。应急之后还是要修驱动或系统集成问题；永久关闭等于把首次初始化成本还给应用进程。
 
 ### 6. 应用进程仍要执行 `GraphicsEnvironment.setup()`
 
@@ -1098,7 +1098,7 @@ notifyGraphicsEnvironmentSetup
 
 它处理 Vulkan/GLES 调试层的搜索路径和选择。不可调试的量产应用加载外部调试代码受到严格限制；应用是否可调试、目标包名、全局设置和清单元数据共同约束这条路径。
 
-如果启动性能下降只出现在安装了验证层或图形抓帧工具的测试环境，应先排除这一层，再判断是否与 Zygote 预加载有关。
+如果启动性能下降只出现在安装了验证层或图形抓帧工具的测试环境，我们应先排除这一层，再判断是否与 Zygote 预加载有关。
 
 #### 6.2 `setupAngle`：选择 GLES 实现
 
@@ -1250,7 +1250,7 @@ queueBuffer
 | RenderThread | `earlyPreloadGlContext`、EGL/Vulkan/Skia 初始化 | 图形上下文是否在首帧前完成，驱动是否仍有首次执行成本 |
 | 应用 + SurfaceFlinger | FrameTimeline、BufferQueue、同步栅栏、锁存（latch）、显示（present） | 首帧是否卡在提交或合成 |
 
-#### 9.1 不要用一个 `dlopen` 解释全部耗时
+#### 9.1 `dlopen` 之外的驱动初始化耗时
 
 驱动初始化可能包含：
 
@@ -1261,11 +1261,11 @@ queueBuffer
 - 启动驱动内部线程。
 - 着色器编译器或渲染管线缓存初始化。
 
-只看到 `libGLES*.so` 或 Vulkan `.so` 被映射，还推不出耗时全在加载器；要把 CPU 轨迹区段、I/O、Binder、线程调度和调用栈对齐了看。
+只看到 `libGLES*.so` 或 Vulkan `.so` 被映射，还推不出耗时全在加载器；我们要把 CPU 轨迹区段、I/O、Binder、线程调度和调用栈对齐了看。
 
 #### 9.2 应用主线程与 RenderThread 可能并行
 
-`HardwareRenderer.preload()` 主要向 RenderThread 投递工作；投递这件事本身，说明不了主线程已经同步完成全部 GPU 初始化。轨迹中要看：
+`HardwareRenderer.preload()` 主要向 RenderThread 投递工作；投递这件事本身，说明不了主线程已经同步完成全部 GPU 初始化。轨迹中我们要看：
 
 - 应用主线程何时调用预加载。
 - RenderThread 何时开始 `earlyPreloadGlContext` 或 Vulkan 初始化。
@@ -1347,7 +1347,7 @@ adb logcat -v threadtime \
 
 没有调用栈与配置信息时，我们别急着猜是哪一种。
 
-### 版本与实现边界
+### 版本与实现差异
 
 | 版本 | 已确认变化 | 当前写作边界 |
 | --- | --- | --- |
@@ -1362,38 +1362,38 @@ adb logcat -v threadtime \
 
 #### “Zygote 已经创建好 EGLContext”
 
-不成立。Zygote 只调用 `eglGetDisplay()`；初始化 EGL、创建图形上下文并构造 Skia 上下文的是应用的 RenderThread。
+Zygote 只调用 `eglGetDisplay()`；初始化 EGL、创建图形上下文并构造 Skia 上下文的是应用的 RenderThread。
 
 #### “Vulkan 预加载已经创建 VkDevice”
 
-不成立。Zygote 调用的是 `vkEnumerateInstanceVersion()`。
+Zygote 调用的是 `vkEnumerateInstanceVersion()`。
 
 #### “PreloadAppProcessHALs 会预加载所有应用 HAL”
 
-不成立。Android 17 当前只预热 GraphicBufferMapper。
+当前只预热 GraphicBufferMapper。
 
 #### “Android 17 一定预加载 Gralloc 2/3/4/5”
 
-不成立。要求 Mapper 4+ 时会跳过 2/3。
+要求 Mapper 4+ 时会跳过 2/3。
 
 #### “Zygote 预加载决定应用使用的驱动”
 
-不成立。应用进程从 Zygote 派生后，仍通过 `GraphicsEnvironment.setup()` 选择 ANGLE、系统驱动或可更新驱动。
+应用进程从 Zygote 派生后，仍通过 `GraphicsEnvironment.setup()` 选择 ANGLE、系统驱动或可更新驱动。
 
 #### “应用可通过关闭 `ro.zygote.disable_gl_preload` 动态调优”
 
-不成立。该属性是只读平台配置；而且就算能关，它也只影响图形驱动入口，映射器 HAL 预热照旧进行。
+该属性是只读平台配置；而且就算能关，它也只影响图形驱动入口，映射器 HAL 预热照旧进行。
 
 #### “首帧慢就是驱动预加载失效”
 
-不成立。图形上下文、缓冲区分配器、着色器、BufferQueue、同步栅栏和合成，每一环都可能才是主因。
+图形上下文、缓冲区分配器、着色器、BufferQueue、同步栅栏和合成，每一环都可能才是主因。
 
 ## 诊断与验证清单
 
 1. 分清 Zygote、应用主线程、RenderThread 与 SurfaceFlinger 四个时间域。
 2. 确认应用由哪个 ABI 的 Zygote 派生。
 3. 在系统启动轨迹中检查 `PreloadAppProcessHALs` 与 `PreloadGraphicsDriver`。
-4. Android 17 映射器路径要按 `requireMapper4()` 判断是否包含 Gralloc 2/3。
+4. 映射器路径要按 `requireMapper4()` 判断是否包含 Gralloc 2/3。
 5. 记录 `ro.zygote.disable_gl_preload` 与 HWUI 渲染器。
 6. 在应用绑定阶段检查 `setupAngle`、`chooseDriver` 和最终软件包。
 7. 不把 `eglGetDisplay()` 写成 EGLContext 初始化。
