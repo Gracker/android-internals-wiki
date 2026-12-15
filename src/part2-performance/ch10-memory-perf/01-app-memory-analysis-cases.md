@@ -117,7 +117,7 @@ last_review_finalize_at: '2026-08-26T20:23:27+08:00'
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`（Android 17 / API 37）。涉及 PSI（Pressure Stall Information，压力停顿信息）的内核实现以该内核标签为准。
 
-本文前半部分给出分析顺序：先确定指标，再定位内存域，随后用对应工具寻找 owner（内存持有者或归属方） 和生命周期；后半部分用四个公开案例走同一条路径。
+本文前半部分给出分析顺序：先确定指标，再定位内存域，随后用对应工具寻找 owner（内存持有者或归属方）和生命周期；后半部分用四个公开案例走同一条路径。
 
 ## 内存域、基线与增长分类
 
@@ -154,11 +154,11 @@ last_review_finalize_at: '2026-08-26T20:23:27+08:00'
 `Debug.MemoryInfo` 把统计分成 dalvik、native、other 三个域，另通过公开的 `getMemoryStats()` 提供 App Summary，单位为 kB。摘要里的 `summary.java-heap` 是 `dalvikPrivateDirty + OTHER_ART` 的 private 部分，`summary.native-heap` 是 `nativePrivateDirty`；它们各自回答的问题，与 `Runtime` 对象堆用量、allocator 已分配字节并不重合。`getTotalPss()` 已经汇入了受支持的 memtrack 统计及 SwapPss，再叠加一次 Graphics 或 SwapPss 就重复计算了；它和 Linux smaps 的 resident Pss 统计范围也不同，所以两组数字直接放在一起对照会误读。
 
 
-使用这些字段时，有几件事要先记牢：
+我们使用这些字段时，有几件事要先记牢：
 
 - `getTotalPss()` 包含 swapped-out PSS，即按比例分摊的已换出页面；
-- r1 内部 `getTotalUss()` 由各域 Private Clean 与 Private Dirty 相加，但该方法标为 `@hide`；普通 SDK 要拿这两个数，分别读公开的 private clean/dirty 总量即可；
-- `getMemoryStats()` 提供 App Summary 分类；r1 的 `summary.total-swap` 实际调用 `getTotalSwappedOut()`，这个 key 与 SwapPss 是两个含义；具体 getter 的执行路径比概括性注释更精确；
+- r1 内部 `getTotalUss()` 由各域 Private Clean 与 Private Dirty 相加，但该方法标为 `@hide`。普通 SDK 要拿这两个数，分别读公开的 private clean/dirty 总量即可；
+- `getMemoryStats()` 提供 App Summary 分类。r1 的 `summary.total-swap` 实际调用 `getTotalSwappedOut()`，这个 key 与 SwapPss 是两个含义。具体 getter 的执行路径比概括性注释更精确；
 - `Debug.getMemoryInfo()` 直接读取本进程底层统计，源码注明可能看不到部分受保护的 graphics 分配；
 - 普通应用使用 `ActivityManager.getProcessMemoryInfo()` 时，Android 10 / API 29 起受调用 UID 限制；平台特权与跨用户权限另有条件。r1 对未获准查询的 PID 仍保留一个默认值条目，返回数组非空或数值为零都可能只是默认条目。高频调用通常返回服务端缓存，shell/root 发起的 instrumentation 另有例外。
 
@@ -183,7 +183,7 @@ adb shell 'pid=$(pidof -s com.example.app); [ -n "$pid" ] && grep -E "VmRSS|RssA
 adb shell dumpsys SurfaceFlinger --list
 ```
 
-`dumpsys meminfo` 的详细列会随平台和厂商实现变化，所以报告里要把原始输出一并保存。`/proc/<pid>/status` 的 `VmRSS` 是低成本的估计值，`libmeminfo` 源码注明它不如 smaps（逐映射内存统计）精确。SurfaceFlinger layer（图层） 列表只用来核对可见的图形对象；要知道每个图层占了多少 GPU 内存，还得靠后面的图形工具。
+`dumpsys meminfo` 的详细列会随平台和厂商实现变化，所以报告里要把原始输出一并保存。`/proc/<pid>/status` 的 `VmRSS` 是低成本的估计值，`libmeminfo` 源码注明它不如 smaps（逐映射内存统计）精确。SurfaceFlinger layer（图层）列表只用来核对可见的图形对象；要知道每个图层占了多少 GPU 内存，还得靠后面的图形工具。
 
 应用内要拿一次本进程快照，可以用公开的 `ActivityManager` API：
 
@@ -224,12 +224,12 @@ fun captureAppMemory(
 }
 ```
 
-示例需导入 `android.app.ActivityManager` 与 `android.os.Debug/Process/SystemClock`，适用于本文 API 26+ 范围。查询失败或键缺失为 `null`，系统返回的零值也原样保留，因为零值同样可能只是没有有效数据。`observedUptimeMs` 只是本地观察时间，服务端缓存的实际采样时刻要另行确认。AM 摘要、`Runtime` 与 native allocator 三个来源各自取值，合起来看时要当作几次独立采样。把调用放在实验步骤的衔接处或低频诊断任务里，避开每帧回调和紧循环。
+示例需导入 `android.app.ActivityManager` 与 `android.os.Debug/Process/SystemClock`，适用于本文 API 26+ 范围。查询失败或键缺失为 `null`，系统返回的零值也原样保留，因为零值同样可能只是没有有效数据。`observedUptimeMs` 只是本地观察时间，服务端缓存的实际采样时刻要另行确认。AM 摘要、`Runtime` 与 native allocator 三个来源各自取值，合起来看时要当作几次独立采样。所以我们把调用放在实验步骤的衔接处或低频诊断任务里，避开每帧回调和紧循环。
 
 
 ### 3. Java/Kotlin heap：用引用关系证明泄漏
 
-如果增长落在 Java/Kotlin heap，我们要找的是引用关系。Heap dump 记录的是某一时刻托管堆里的对象和引用，具体的 GC、过滤与可达性处理取决于采集和分析工具；它能回答的是对象由谁引用、哪个对象支配了一片子图。至于 native `mmap`（原生内存映射）、GPU allocation（GPU 分配） 或系统为什么杀进程，就要换别的工具了。
+如果增长落在 Java/Kotlin heap，我们要找的是引用关系。Heap dump 记录的是某一时刻托管堆里的对象和引用，具体的 GC、过滤与可达性处理取决于采集和分析工具；它能回答的是对象由谁引用、哪个对象支配了一片子图。至于 native `mmap`（原生内存映射）、GPU allocation（GPU 分配）或系统为什么杀进程，就要换别的工具了。
 
 #### 3.1 Shallow Size、Retained Size 与 GC Root path
 
@@ -246,7 +246,7 @@ fun captureAppMemory(
 
 #### 3.2 可复现的泄漏检查
 
-一次可复现的检查按下面七步走：
+我们做一次可复现的检查，按下面七步走：
 
 1. 固定初始页面和进程状态；
 2. 执行同一生命周期动作多轮，例如进入页面、返回、旋转或替换 Fragment View；
@@ -284,7 +284,7 @@ Android 8.0 / API 26 及以上，普通软件 Bitmap 的像素位于 native heap
 
 #### 4.1 heapprofd 用于分配调用栈
 
-heapprofd 在 Android 10 及以上跟踪 `malloc/free`、`new/delete` 分配，并用抽样记录降低目标进程开销。user build（日常发布版本的系统镜像） 只能分析声明为 `profileable` 或 `debuggable` 的 App。旧版本还有 ABI 限制：Android 10/11 无法在 64 位设备上采集 32 位进程，Android 10 不支持 x86/x86_64；采集前应按系统版本与 ABI 核对官方文档的 Known Issues。
+heapprofd 在 Android 10 及以上跟踪 `malloc/free`、`new/delete` 分配，并用抽样记录降低目标进程开销。user build（日常发布版本的系统镜像）只能分析声明为 `profileable` 或 `debuggable` 的 App。旧版本还有 ABI 限制：Android 10/11 在 64 位设备上采不到 32 位进程，Android 10 不支持 x86/x86_64。所以采集前，我们先按系统版本与 ABI 核对官方文档的 Known Issues。
 
 下面的命令使用 Perfetto 仓库中的推荐脚本，按进程名启动 native heap profiling：
 
@@ -292,7 +292,7 @@ heapprofd 在 Android 10 及以上跟踪 `malloc/free`、`new/delete` 分配，�
 tools/heap_profile android -n com.example.app
 ```
 
-以进程名启动时，已经运行的匹配进程和后续启动的匹配进程都可进入采样；需要启动期数据时，应先启动 profiler（分析器），再启动 App。多进程应用还要分别确认 `com.example.app:worker` 等进程名。结束采集后，在 Perfetto UI 中打开生成目录里的 `raw-trace` 原始轨迹文件。
+以进程名启动时，已经运行的匹配进程和后续启动的匹配进程都可进入采样。需要启动期数据时，我们要先启动 profiler（分析器），再启动 App。多进程应用还要分别确认 `com.example.app:worker` 等进程名。结束采集后，在 Perfetto UI 中打开生成目录里的 `raw-trace` 原始轨迹文件。
 
 四个常用视图回答不同问题：
 
@@ -304,9 +304,9 @@ tools/heap_profile android -n com.example.app
 | Total malloc count | 窗口内全部估算分配次数，包含已经 `free` 的分配 |
 
 
-heapprofd 默认观测开始采样后的分配；启动前分配，以及绕过被跟踪 allocator 的直接 `mmap`、graphics buffer 和 GPU private allocation，通常不在该 native malloc profile 的覆盖范围。buffer overrun 会令会话提前结束，提前结束留下的覆盖缺口要如实记录；采样间隔、符号与进程启动方式也要随结果保存。
+heapprofd 默认观测开始采样后的分配。启动前分配，以及绕过被跟踪 allocator 的直接 `mmap`、graphics buffer 和 GPU private allocation，通常不在该 native malloc profile 的覆盖范围。buffer overrun 会令会话提前结束，提前结束留下的覆盖缺口要如实记录。采样间隔、符号与进程启动方式也要随结果保存。
 
-另行配置的 ART allocation profiling 从 Android 12 起可用，可用 `heaps: "com.android.art"` 选择。它只采样对象创建时的调用栈，不跟踪对象释放或 GC；累计分配量与次数无法用来计算存活对象量或 Retained Size，引用保留问题仍需 heap dump。Android 12 和部分 Android 13 的 ART 模块还可能无法正确展开 Java 栈，栈顶显示单个 `unknown` 帧；官方文档注明该问题在 Android 13 QPR1 修复，分析前需核对设备的 ART 模块版本。
+ART allocation profiling 需要另行配置，从 Android 12 起可用，用 `heaps: "com.android.art"` 选择。它只在对象创建时采样调用栈，对象释放和 GC 它都不跟踪。所以单凭累计分配量与次数，算不出存活对象量或 Retained Size，引用保留问题仍要回到 heap dump。Android 12 和部分 Android 13 的 ART 模块上，Java 栈还可能展开得不正确，栈顶显示单个 `unknown` 帧。官方文档注明该问题在 Android 13 QPR1 修复，所以分析前要先核对设备的 ART 模块版本。
 
 <!-- gracker-diagram: ed10-01-native-profile-window-counters -->
 ![在实际观测窗口内解释 Total 与 Unreleased](../../assets/diagrams/ch10/ed10-01-native-profile-window-counters.png)
@@ -336,7 +336,7 @@ Native Heap RSS / PSS
 
 #### 4.3 用 `wrap.sh` 启用 malloc debug
 
-普通 App 开发者应通过 debuggable APK 的 `wrap.sh` 启用 malloc debug。下面的脚本记录 native allocation backtrace（原生分配调用栈）：
+要在普通 App 里启用 malloc debug，我们走 debuggable APK 的 `wrap.sh` 这条路。下面的脚本记录 native allocation backtrace（原生分配调用栈）：
 
 ```sh
 #!/system/bin/sh
@@ -348,7 +348,7 @@ LIBC_DEBUG_MALLOC_OPTIONS=backtrace logwrapper "$@"
 <!-- gracker-diagram: ch10-01-14-wrap-startup -->
 ![wrap.sh 在受控启动中启用 malloc debug](../../assets/diagrams/ch10/ch10-01-14-wrap-startup.png)
 
-图：wrap.sh 改变目标 App 的启动与分配行为。它是受控诊断入口，命令通过 "$@" 保留参数边界。
+图：wrap.sh 改变目标 App 的启动与分配行为。它是受控诊断入口，命令通过 "$@" 把各个参数按原来的分界原样传给目标进程。
 
 来源：[NDK wrap.sh 指南](https://developer.android.com/ndk/guides/wrap-script)
 
@@ -362,7 +362,7 @@ LIBC_DEBUG_MALLOC_OPTIONS=backtrace logwrapper "$@"
 | Malloc debug | guard（保护区）、backtrace、fill（填充值）等分配器调试 | debuggable App 或 root/userdebug |
 
 
-ASan 仍可用于旧设备，但当前 NDK 指南已将它列为停止主动支持的方案，能使用 HWASan 时优先 HWASan。Sanitizer（内存错误检测器）会显著改变运行时间和内存开销，其测试数据与普通 release 构建的基线要分开对待。
+ASan 仍可用于旧设备，但当前 NDK 指南已将它列为停止主动支持的方案，能使用 HWASan 时我们优先 HWASan。Sanitizer（内存错误检测器）会显著改变运行时间和内存开销，其测试数据与普通 release 构建的基线要分开对待。
 
 来源：[NDK 内存错误调试与缓解](https://developer.android.com/ndk/guides/memory-debug)
 
@@ -376,12 +376,12 @@ ASan 仍可用于旧设备，但当前 NDK 指南已将它列为停止主动支�
 - `OTHER + FLAG_SMAPS_UNACCOUNTED`：其他未进入 smaps 的设备内存。
 
 
-HAL 必须避免不同 memtrack type（记账类别） 重复记账；至于某项查询设备是否支持、驱动能否把内存准确归属到 PID，仍由产品实现决定。由这份契约可以推出几条实用的判断规则：
+HAL 必须避免不同 memtrack type（记账类别）重复记账；至于某项查询设备是否支持、驱动能否把内存准确归属到 PID，仍由产品实现决定。由这份契约可以推出几条实用的判断规则：
 
 - `dumpsys meminfo` 的 Graphics 为 0，与设备没有 GPU 内存是两回事；
 - Graphics 上升时，owner 要到 Java heap dump 之外去找；
-- SurfaceView、TextureView、ImageReader、MediaCodec、Camera 和 Vulkan 可能拥有不同的 buffer/layer（图层） 生命周期；
-- Java `Bitmap` 引用释放后，还要等待图片库、GPU cache（GPU 缓存） 和 renderer（渲染器） 分别完成各自的释放流程。
+- SurfaceView、TextureView、ImageReader、MediaCodec、Camera 和 Vulkan 可能拥有不同的 buffer/layer（图层）生命周期；
+- Java `Bitmap` 引用释放后，还要等待图片库、GPU cache（GPU 缓存）和 renderer（渲染器）分别完成各自的释放流程。
 
 
 源码核对：[`IMemtrack.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/memtrack/aidl/android/hardware/memtrack/IMemtrack.aidl)
@@ -424,9 +424,9 @@ GPU 专项工具与 layer/buffer 追踪见 10.4 节；本节只把 Graphics 从 
 
 #### 6.1 4 KB 与 16 KB page size 分组
 
-Android 15 起，设备可以使用 16 KB page size（内存页大小）。页大小会影响 ELF（二进制文件格式） 对齐、`mmap`、allocator page span（分配器跨越的页面范围） 和驻留内存的计量单位，所以同一个 APK 在 4 KB 与 16 KB 设备上的 PSS/RSS 基线可能不同。
+Android 15 起，设备可以使用 16 KB page size（内存页大小）。页大小会影响 ELF（二进制文件格式）对齐、`mmap`、allocator page span（分配器跨越的页面范围）和驻留内存的计量单位，所以同一个 APK 在 4 KB 与 16 KB 设备上的 PSS/RSS 基线可能不同。
 
-基线处理规则：
+处理基线时，我们按下面几条规则来：
 
 - 记录 `getconf PAGE_SIZE`；
 - 4 KB 与 16 KB 设备分组统计；
@@ -476,7 +476,9 @@ Android 15 起，设备可以使用 16 KB page size（内存页大小）。页�
 
 ### 7. 系统内存压力与 LMKD
 
-有些增长的根源在系统一侧：内存压力之下，系统会主动回收进程。`lmkd` 可通过 PSI 事件感知 memory stall（内存压力造成的任务停顿），据此决定是否回收进程；判断依据还包括 watermark（可用内存水位）、swap、workingset refault/thrashing（工作集页面频繁换入引起的抖动）、reclaim（页面回收） 状态和产品属性。候选进程按 `oom_score_adj` 的保护级别扫描；`kill_heaviest_task` 配置或扫描进入可感知进程等保护级别分支时，会改为比较同一 adj 档的较大进程；这与单纯按 PSS 全局排序不同。
+有些增长的根源在系统一侧：内存压力之下，系统会主动回收进程。`lmkd` 可通过 PSI 事件感知 memory stall（内存压力造成的任务停顿），据此决定是否回收进程。判断依据还包括 watermark（可用内存水位）、swap、workingset refault/thrashing（工作集页面频繁换入引起的抖动）、reclaim（页面回收）状态和产品属性。
+
+候选进程按 `oom_score_adj` 的保护级别扫描。`kill_heaviest_task` 配置或扫描进入可感知进程等保护级别分支时，会改为比较同一 adj 档的较大进程。这与单纯按 PSS 全局排序不同。
 
 <!-- gracker-diagram: ch10-01-22-lmkd-decision -->
 ![压力事件与 LMKD 选进程分开](../../assets/diagrams/ch10/ch10-01-22-lmkd-decision.png)
@@ -500,19 +502,19 @@ Android 15 起，设备可以使用 16 KB page size（内存页大小）。页�
 
 排查 `lmkd` 的 PSI 逻辑时，我们先看 `libpsi` 提供了什么。它位于 `system/memory/lmkd/libpsi`，头文件把资源限定为 `PSI_MEMORY`、`PSI_IO`、`PSI_CPU`，并暴露 `PSI_SOME` / `PSI_FULL`、`psi_stats` 以及 monitor/parse 函数；库本身没有 victim 选择、`oom_score_adj` 扫描或 kill policy（查杀策略）。`lmkd` 调用 `init_psi_monitor(..., psi_window_size_ms * US_PER_MS)` 时没有显式传 `resource`，因此使用头文件默认值 `PSI_MEMORY`。[已验证: system/memory/lmkd/libpsi/include/psi/psi.h@android-17.0.0_r1#25][已验证: system/memory/lmkd/lmkd.cpp@android-17.0.0_r1#3435][来源: https://juejin.cn/post/7677254638325727242]
 
-`init_psi_monitor()` 会先校验资源类型，再以 `O_WRONLY | O_CLOEXEC` 打开 `/proc/pressure/<resource>`，写入 `"some|full threshold_us window_us"`，成功后直接返回这个 fd。内核写入路径把 trigger（触发器） 绑定到该打开文件；同一个 fd 再写第二个 trigger 会以 `-EBUSY` 拒绝。因此这个 fd 是“何时有压力”的事件通道，不是读取 `avg10/avg60/avg300/total` 的统计通道。[已验证: system/memory/lmkd/libpsi/psi.cpp@android-17.0.0_r1#36][已验证: kernel/sched/psi.c@android17-6.18-2026-06_r6#1569][来源: https://juejin.cn/post/7677254638325727242]
+`init_psi_monitor()` 会先校验资源类型，再以 `O_WRONLY | O_CLOEXEC` 打开 `/proc/pressure/<resource>`，写入 `"some|full threshold_us window_us"`，成功后直接返回这个 fd。内核写入路径把 trigger（触发器）绑定到该打开文件；同一个 fd 再写第二个 trigger 会以 `-EBUSY` 拒绝。因此这个 fd 是“何时有压力”的事件通道，不是读取 `avg10/avg60/avg300/total` 的统计通道。[已验证: system/memory/lmkd/libpsi/psi.cpp@android-17.0.0_r1#36][已验证: kernel/sched/psi.c@android17-6.18-2026-06_r6#1569][来源: https://juejin.cn/post/7677254638325727242]
 
 `register_psi_monitor()` 只用 `EPOLLPRI` 挂入 epoll，并把调用方传入的 `void* data` 放进 `epev.data.ptr`。内核 `psi_trigger_poll()` 在 trigger 的 `event` 标志从 1 被 `cmpxchg` 消费时加上 `EPOLLPRI`。其基础返回值包含 `DEFAULT_POLLMASK`，所以 `EPOLLIN` 可能一直就绪，区分不出新压力事件，还可能形成空转；要监听并识别的是 `EPOLLPRI`，同时处理错误和关闭。[已验证: system/memory/lmkd/libpsi/psi.cpp@android-17.0.0_r1#86][已验证: kernel/sched/psi.c@android17-6.18-2026-06_r6#1489][来源: https://juejin.cn/post/7677254638325727242]
 
 
-统计读取走另一组 fd：`psi_parse_mem()`、`psi_parse_io()`、`psi_parse_cpu()` 使用 `reread_file()` 读取 `/proc/pressure/*` 文本，`parse_psi_line()` 解析 `some/full avg10=... total=...`，其中 CPU 只解析 `some` 行。排查 `lmkd` 时，我们把 trigger 唤醒、统计快照和后续 kill decision（查杀决策） 分开看。[已验证: system/memory/lmkd/lmkd.cpp@android-17.0.0_r1#2093][已验证: system/memory/lmkd/libpsi/psi.cpp@android-17.0.0_r1#109][来源: https://juejin.cn/post/7677254638325727242]
+统计读取走另一组 fd：`psi_parse_mem()`、`psi_parse_io()`、`psi_parse_cpu()` 使用 `reread_file()` 读取 `/proc/pressure/*` 文本，`parse_psi_line()` 解析 `some/full avg10=... total=...`，其中 CPU 只解析 `some` 行。排查 `lmkd` 时，我们把 trigger 唤醒、统计快照和后续 kill decision（查杀决策）分开看。[已验证: system/memory/lmkd/lmkd.cpp@android-17.0.0_r1#2093][已验证: system/memory/lmkd/libpsi/psi.cpp@android-17.0.0_r1#109][来源: https://juejin.cn/post/7677254638325727242]
 
 <!-- gracker-diagram: ed10-01-psi-event-stat-and-poll -->
 ![PSI trigger 唤醒与统计读取分开，后续策略可继续轮询](../../assets/diagrams/ch10/ed10-01-psi-event-stat-and-poll.png)
 
-图：固定r1的libpsi事件fd用O_WRONLY|O_CLOEXEC打开pressure文件并写some/full trigger，一个打开文件只绑定一个，第二次写被EBUSY拒绝。EPOLLPRI指示trigger事件；EPOLLIN可能持续就绪，拿它识别新事件是行不通的；void*data交给调用者handler。统计走另一组reread/parse路径读avg10/60/300与total，CPU在此只解析some。事件后lmkd可按状态用10/100ms间隔继续读取并重新评估，默认窗口1000ms，等待死亡可暂停/恢复，超窗结束；内核同trigger至多每窗口通知一次。图下方是后续两个职责，未规定轮询窗口结束后才kill；是否kill、按adj选谁还需水位/回收/swap等策略上下文，libpsi本身不选择victim，参数不是应用SLA。内核参数合法性与权限另见后图。
+图：固定r1的libpsi事件fd用O_WRONLY|O_CLOEXEC打开pressure文件并写some/full trigger，一个打开文件只绑定一个，第二次写被EBUSY拒绝。EPOLLPRI指示trigger事件。EPOLLIN可能持续就绪，拿它识别新事件是行不通的。void*data交给调用者handler。统计走另一组reread/parse路径读avg10/60/300与total，CPU在此只解析some。事件后lmkd可按状态用10/100ms间隔继续读取并重新评估，默认窗口1000ms，等待死亡可暂停/恢复，超窗结束。内核同trigger至多每窗口通知一次。图下方是后续两个职责，未规定轮询窗口结束后才kill；是否kill、按adj选谁还需水位/回收/swap等策略上下文，libpsi本身不选择victim，参数不是应用SLA。内核参数合法性与权限另见后图。
 
-内核侧的参数限制也要按目标内核核对：common kernel `android17-6.18-2026-06_r6` 拒绝 `window_us == 0` 或超过 10s，拒绝 `threshold_us == 0` 或 threshold 大于 window；源码中的 `privileged` 取决于打开文件的凭据是否具有 `CAP_SYS_RESOURCE`，或是否编译启用 `CONFIG_DEFAULT_SECURITY_SELINUX`；只有 `!privileged` 分支要求 window 为 2s 的倍数。此实现判断不替代 procfs/SELinux 对写入本身的访问控制。`lmkd` 的默认 PSI 窗口为 1000 ms，并在 PSI 事件后按 10/100 ms 间隔轮询一个窗口，因为同一 trigger 在内核中至多每个窗口通知一次。其他内核分支或博客中的窗口下限，不要直接写成 Android 17 通用结论。[已验证: kernel/sched/psi.c@android17-6.18-2026-06_r6#1336][已验证: kernel/sched/psi.c@android17-6.18-2026-06_r6#509][已验证: system/memory/lmkd/lmkd.cpp@android-17.0.0_r1#118][来源: https://juejin.cn/post/7677254638325727242]
+内核侧的参数限制也要按目标内核核对：common kernel `android17-6.18-2026-06_r6` 拒绝 `window_us == 0` 或超过 10s，拒绝 `threshold_us == 0` 或 threshold 大于 window。源码中的 `privileged` 取决于打开文件的凭据是否具有 `CAP_SYS_RESOURCE`，或是否编译启用 `CONFIG_DEFAULT_SECURITY_SELINUX`。只有 `!privileged` 分支要求 window 为 2s 的倍数。此实现判断不替代 procfs/SELinux 对写入本身的访问控制。`lmkd` 的默认 PSI 窗口为 1000 ms，并在 PSI 事件后按 10/100 ms 间隔轮询一个窗口，因为同一 trigger 在内核中至多每个窗口通知一次。其他内核分支或博客中的窗口下限，不要直接写成 Android 17 通用结论。[已验证: kernel/sched/psi.c@android17-6.18-2026-06_r6#1336][已验证: kernel/sched/psi.c@android17-6.18-2026-06_r6#509][已验证: system/memory/lmkd/lmkd.cpp@android-17.0.0_r1#118][来源: https://juejin.cn/post/7677254638325727242]
 
 <!-- gracker-diagram: ch10-01-24-psi-trigger-gates -->
 ![固定内核的 PSI 参数条件](../../assets/diagrams/ch10/ch10-01-24-psi-trigger-gates.png)
@@ -654,9 +656,9 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 
 这些数字只描述该次 trace。单看总启动耗时，很容易把问题归到主线程代码；线程状态给出了另一条线索：额外时间主要用于等待内核和存储路径。
 
-#### 证据怎样形成完整链条
+#### 从相关记录到因果链
 
-要把诊断做实，得把下面四类记录放到同一条时间轴上：
+要把诊断做实，我们得把下面四类记录放到同一条时间轴上：
 
 1. 在 Perfetto 中圈出启动区间，比较主线程 Running、Runnable（可运行但在等待 CPU）、Sleeping 与 D 状态。
 2. 展开 D 状态对应的内核调用栈，确认是否等待文件页、块设备或文件系统锁。
@@ -667,7 +669,7 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 
 #### 根因判断
 
-原文给出了下面的机制解释；把它用于新报告时，应逐段补证：
+原文给出了下面的机制解释；我们把它用于新报告时，要逐段补证：
 
 <!-- gracker-diagram: ch10-01-31-case-pressure-causality -->
 ![从相关性补齐请求级因果](../../assets/diagrams/ch10/ch10-01-31-case-pressure-causality.png)
@@ -678,7 +680,7 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 - `[推断]` 若启动依赖的 odex、资源或配置页需从存储补入，等待可能进入关键路径；需调用栈与请求时序佐证，D 状态本身说不清读的是哪个文件。
 - `[来源事实]` 另一段 Monkey 记录中有缓存进程反复终止和重启。其资源开销可以作为后续假设，这次冷启动的因果链还要靠本次 trace 内的记录。
 
-主线程与 `kswapd0` 同核运行可能增加竞争，但一次 trace 中的同核现象还不足以证明调度策略存在缺陷。分析报告应分别列出“trace 直接观察到的事实”和“基于内核机制的解释”。
+主线程与 `kswapd0` 同核运行可能增加竞争，但一次 trace 中的同核现象还不足以证明调度策略存在缺陷。我们的分析报告要分别列出“trace 直接观察到的事实”和“基于内核机制的解释”。
 
 #### 修复与验证
 
@@ -717,9 +719,9 @@ Java OOM 常落在 Bitmap 分配、字符串构造或数组扩容等位置。这
 
 图：仅复述Client Infra历史方案：默认Java OOM现场dump与可配置高水位fork是两入口，成功后汇入Tailor裁剪/压缩上报及服务端分析；OOM现场可失败，fork需要ART状态协调、CoW及子进程清理，所以它算不上可供普通SDK使用的无停顿、低额外内存保证。裁剪字符串内容和Bitmap像素等分析不需数据，不证明隐私风险全部消除；355MB到44MB只是原文头条样本平均文件大小。服务端重建引用/支配关系，计算Shallow/Retained/GC Root并聚合；引用路径和独占支配是两回事，按引用数分摊Retained是算不通的。结合映射文件Retrace后回到代码owner，修复重放同一场景核对实例数、Root与Retained，失败分配栈或单个heap峰值，都代替不了历史持有关系。
 
-线上 Hprof 可能包含账号、文本和业务对象。采集前要有用户授权与合规评审，上传链路需要加密、限流、访问审计和过期删除。裁掉字符串内容后，仍可能有漏网的敏感字段。
+线上 Hprof 可能包含账号、文本和业务对象。所以我们采集前要有用户授权与合规评审，上传链路需要加密、限流、访问审计和过期删除。裁掉字符串内容后，仍可能有漏网的敏感字段。
 
-#### 根因证据
+#### 根因分析
 
 原文展示的按类聚合样本中，`ArticleCell` 有 364 个实例，原文将聚合大小称为总 Retained Size；截图顶栏标的是“对象大小 **51.29 MiB**”，展开项显示其中 280 个有 `MainActivity` 相关引用路径。这个聚合值并不说明 51.29 MiB 全部由 `MainActivity` 独占支配，仍要逐组核对支配关系和其他 GC Root 路径。这组数字把排查点从 OOM 栈移到 `MainActivity` 的引用所有权。
 
@@ -731,7 +733,7 @@ Java OOM 常落在 Bitmap 分配、字符串构造或数组扩容等位置。这
 - 缓存需要保留时，明确容量、失效条件与低内存行为；`WeakHashMap` 只弱持有 key，代替不了缓存策略。
 - Android 8.0（API 26）起，软件 Bitmap 像素位于 native heap，HARDWARE 像素另属图形内存。生命周期正常的 Bitmap 通常交给 GC 与 `NativeAllocationRegistry`（Java 对象关联原生分配的运行时登记机制）管理；不要把批量调用 `Bitmap.recycle()` 写成通用修复。显式提前回收还可能让仍在绘制的调用方访问已释放像素。
 
-修复后应重放同一场景并再次 dump，验证实例数量、GC Root 路径与 Retained Size 同时下降。只看 Java heap 的峰值下降，分不清引用修复、采样时机变化和 GC 调度差异。
+修复后我们要重放同一场景并再次 dump，验证实例数量、GC Root 路径与 Retained Size 同时下降。只看 Java heap 的峰值下降，分不清引用修复、采样时机变化和 GC 调度差异。
 
 #### 原文结果与 Android 17 增量
 
@@ -740,9 +742,9 @@ Java OOM 常落在 Bitmap 分配、字符串构造或数组扩容等位置。这
 - Helo 在一个双月内处理了 80% 以上的 Java OOM 问题，次日留存增长 2% 以上。
 - 美篇在一个双月内 Java OOM 降低 80%，用户卡顿率也下降 80%。
 
-这些是来源文章中的平台客户数据，任意 App 接入 Hprof 后能得到多少收益，从这些数字推导不出来；完整实验设计与收益归属，原文也未披露。
+这些是来源文章中的平台客户数据，任意 App 接入 Hprof 后能得到多少收益，我们从这些数字推导不出来；完整实验设计与收益归属，原文也未披露。
 
-`ProfilingTrigger.TRIGGER_TYPE_OOM` 可在 OOM 时请求 Java heap dump。App 安装自定义 `UncaughtExceptionHandler` 后，仍须调用默认 handler，否则 OOM trigger（触发器） 不会生效。`TRIGGER_TYPE_ANOMALY` 可由系统异常检测触发相应 artifact（诊断文件）。两类触发均需版本、功能 flag、注册与系统策略支持；部分 anomaly 在同一 UID 多包注册时还可能没有产物。即使 API 可用，触发也不保证获得文件；它们只补充采集入口，引用图、隐私处理、聚合和修复验证仍由诊断系统完成。
+`ProfilingTrigger.TRIGGER_TYPE_OOM` 可在 OOM 时请求 Java heap dump。App 安装自定义 `UncaughtExceptionHandler` 后，仍须调用默认 handler，否则 OOM trigger（触发器）不会生效。`TRIGGER_TYPE_ANOMALY` 可由系统异常检测触发相应 artifact（诊断文件）。两类触发均需版本、功能 flag、注册与系统策略支持；部分 anomaly 在同一 UID 多包注册时还可能没有产物。即使 API 可用，触发也不保证获得文件；它们只补充采集入口，引用图、隐私处理、聚合和修复验证仍由诊断系统完成。
 
 <!-- gracker-diagram: ch10-01-37-profiling-trigger-gates -->
 ![OOM 与 anomaly 触发有不同前置](../../assets/diagrams/ch10/ch10-01-37-profiling-trigger-gates.png)
@@ -753,13 +755,13 @@ Java OOM 常落在 Bitmap 分配、字符串构造或数组扩容等位置。这
 
 #### 环境与复现
 
-原案例集中在华为 Android 10、联发科芯片、PowerVR GPU 与 32 位 `armeabi-v7a` 进程，少量样本覆盖 Android 8.1、9、11 和 12。OOM 发生时，GPU render node（渲染设备节点）`/dev/dri/renderD128` 的映射接近 1 GB，32 位进程的虚拟地址空间被大量占用。
+我们先看原案例的环境：它集中在华为 Android 10、联发科芯片、PowerVR GPU 与 32 位 `armeabi-v7a` 进程，少量样本覆盖 Android 8.1、9、11 和 12。OOM 发生时，GPU render node（渲染设备节点）`/dev/dri/renderD128` 的映射接近 1 GB，32 位进程的虚拟地址空间被大量占用。
 
 团队在华为畅享 10e（Android 10）做了对照实验：新增 10 个普通背景 View 时映射无明显变化；给新增 View 设置 `alpha=0.5` 后，每个 View 对应的 `renderD128` 虚拟映射约增加 26,214,400 bytes，即 25 MiB（原文简称 25M）。这是特定设备、驱动和复现工程的数据，外推到其他 GPU 缺乏依据。
 
 #### 从缺失的 Hook 记录找到映射入口
 
-常见 `mmap`、`mmap64`、`mremap`、`__mmap2` Hook（运行时拦截）没有记录到这批映射，`ioctl` 记录同样解释不了增长。继续反汇编 vendor（厂商） 库后，团队发现 `libsrv_um.so` 直接调用 `syscall`，系统调用号对应 32 位 ARM 的 `mmap2`。
+常见 `mmap`、`mmap64`、`mremap`、`__mmap2` Hook（运行时拦截）没有记录到这批映射，`ioctl` 记录同样解释不了增长。继续反汇编 vendor（厂商）库后，团队发现 `libsrv_um.so` 直接调用 `syscall`，系统调用号对应 32 位 ARM 的 `mmap2`。
 
 随后只拦截 `libsrv_um.so` 与 `gralloc.mt6765.so` 对 `syscall` 的调用，映射记录出现。这条记录修正了“映射完全发生在内核驱动内部”的早期猜测：PowerVR 用户态库绕过了 libc 的 `mmap` 符号，直接进入系统调用。
 
@@ -776,7 +778,7 @@ Java OOM 常落在 Bitmap 分配、字符串构造或数组扩容等位置。这
 反汇编显示 pool 为每类 buffer 设置 `buffer_limits`。测试设备原值为 50，三组日志中的虚拟映射峰值分别为：阈值 50 时 1,318,281,216 bytes，20 时 531,849,216 bytes，10 时 269,705,216 bytes。原文以约 1.3G、530M、269M 概括；这些是该复现工程的映射量，不是 RSS 或通用的 GPU 物理内存预算。团队针对已识别的 vendor 版本修改该阈值。来源文章公布的受影响机型实验中，OOM 崩溃率下降近 50%，观察期间未再因 `renderD128` 问题阻断版本发布。
 
 
-这是针对非公开 vendor 实现的历史干预，不宜当作通用 App 方案。其他厂商、驱动版本或进程位数可能使用完全不同的 pool 数据结构；错误 Hook 私有函数也可能破坏正在使用的 GPU 资源。
+这是针对非公开 vendor 实现的历史干预，我们不宜把它当作通用 App 方案。其他厂商、驱动版本或进程位数可能使用完全不同的 pool 数据结构；错误 Hook 私有函数也可能破坏正在使用的 GPU 资源。
 
 产品侧更稳妥的处理顺序是：
 
@@ -789,14 +791,14 @@ Java OOM 常落在 Bitmap 分配、字符串构造或数组扩容等位置。这
 
 #### Android 17 源码中的对应路径
 
-r1 的 `promotedToLayer()` 先要求 `LayerType::None` 且 `fitsOnLayer()`，随后检查 functor、image filter、stretch 或 alpha 混合等原因。alpha 分支要求 `!MathUtils::isZero(alpha)`、`alpha < 1` 且 overlapping rendering；它只是多个入口之一。`pushLayerUpdate()` 还会检查可渲染性与尺寸，再创建、更新或销毁图层。该源码能解释 alpha 组合为何可能进入额外的图层路径，证明不了 Android 10 的 PowerVR pool 行为仍存在于 Android 17。
+我们先看 r1 的 `promotedToLayer()`：它先要求 `LayerType::None` 且 `fitsOnLayer()`，随后检查 functor、image filter、stretch 或 alpha 混合等原因。alpha 分支要求 `!MathUtils::isZero(alpha)`、`alpha < 1` 且 overlapping rendering；它只是多个入口之一。`pushLayerUpdate()` 还会检查可渲染性与尺寸，再创建、更新或销毁图层。该源码能解释 alpha 组合为何可能进入额外的图层路径，证明不了 Android 10 的 PowerVR pool 行为仍存在于 Android 17。
 
 <!-- gracker-diagram: ch10-01-41-hwui-promotion-gates -->
 ![自动图层提升与后续更新条件](../../assets/diagrams/ch10/ch10-01-41-hwui-promotion-gates.png)
 
 图：r1 的 alpha 只是一条触发分支，前面还有尺寸检查，后面还有有效性检查。这段源码证明不了旧 PowerVR pool 问题延续到了新版本。
 
-`hasOverlappingRendering()` 返回 `false` 只适合内容没有重叠混合的自定义 View。错误返回可能改变视觉结果。`LAYER_TYPE_NONE` 同样关不掉 alpha 引起的自动图层提升。渲染优化应以 Frame Timeline（帧时间线）、GPU 内存和画面对比共同验收。
+`hasOverlappingRendering()` 返回 `false` 只适合内容没有重叠混合的自定义 View。错误返回可能改变视觉结果。`LAYER_TYPE_NONE` 同样关不掉 alpha 引起的自动图层提升。我们的渲染优化要以 Frame Timeline（帧时间线）、GPU 内存和画面对比共同验收。
 
 ### 案例四：MemoryThrashing 的差分思路与平台差异
 
@@ -808,7 +810,7 @@ MemoryThrashing 原文来自抖音直播 iOS 团队。实现通过 Objective-C R
 工具按多个时间点采样，对相邻样本做对象数量差分，定位两类异常：
 
 - **驻留堆积**：原文样本在两个采样周期之间新增 234,024 个对象，样本末仍有 238,800 个 `LivexxxBigDataRead` 实例，截图记录 11,462,400 bytes，约 10.93 MiB。
-- **临时对象洪峰**：开播特效识别人脸后频繁创建轮廓模型；小于 5 秒的采样周期内，原文称临时对象增量峰值约 60,000、累计分配超过百万次；展示的三个累计分配计数为 32,616、73,979、134,731，后两者之差是 60,752 次分配。该差值统计的是累计分配次数，还代表不了仍存活对象的净增长；百万次是原文另一项概括，从这三行截图算不出来。
+- **临时对象洪峰**：开播特效识别人脸后频繁创建轮廓模型。小于 5 秒的采样周期内，原文称临时对象增量峰值约 60,000、累计分配超过百万次。展示的三个累计分配计数为 32,616、73,979、134,731，后两者之差是 60,752 次分配。该差值统计的是累计分配次数，还代表不了仍存活对象的净增长。百万次是原文另一项概括，从这三行截图算不出来。
 
 <!-- gracker-diagram: ed10-01-oc-allocation-and-live-differences -->
 ![OC 两个历史样本分别计算存活净增与累计分配次数](../../assets/diagrams/ch10/ed10-01-oc-allocation-and-live-differences.png)
@@ -833,7 +835,7 @@ MemoryThrashing 原文来自抖音直播 iOS 团队。实现通过 Objective-C R
 
 业务探针（埋入业务流程的轻量采样代码）只采集总 PSS 时，Java 临时对象、native buffer 与 GPU 映射会混在一条曲线上。更可靠的报警条件由“场景 + 内存域 + 增长速率 + 回落情况”组成，阈值应来自设备档位和同场景分位数；来源不明的时间与容量数值，一律不用。
 
-Android 15（API 35）提供 app-driven（由 App 主动请求的）`ProfilingManager.requestProfiling()`。Android 16（API 36）加入触发器注册。Android 17（API 37）增加 OOM、anomaly（异常） 和 cold-start（冷启动） 等 trigger。OOM trigger 发生在 OOM 时，用于申请 Java heap dump，替代不了 OOM 前的突增探针。采集结果受限流和系统策略约束，线上设计仍要处理“触发后没有 artifact”的情况。
+Android 15（API 35）提供 app-driven（由 App 主动请求的）`ProfilingManager.requestProfiling()`。Android 16（API 36）加入触发器注册。Android 17（API 37）增加 OOM、anomaly（异常）和 cold-start（冷启动）等 trigger。OOM trigger 发生在 OOM 时，用于申请 Java heap dump，替代不了 OOM 前的突增探针。采集结果受限流和系统策略约束，线上设计仍要处理“触发后没有 artifact”的情况。
 
 当差分指出某一类实例异常增长时，再采集 heap dump 或 allocation profile；当增长落在 native 或 graphics 域时，切换到 heapprofd、smaps 或图形工具。这样可以保留 MemoryThrashing 的低成本发现能力，同时避免把 iOS Runtime 实现误写成 Android 方案。
 
@@ -850,7 +852,7 @@ Java 引用泄漏、短命对象洪峰、malloc 堆积、GPU pool、文件映射
 
 #### 发布数字的实验上下文
 
-80%、近 50%、355 MB 到 44 MB 都是来源文章在特定产品、周期或设备上的数据。引用这些数字时，应同时写明产品、周期、设备或指标口径。缺少结果数据的案例保持空白结论，比补一个“明显改善”更可靠。
+80%、近 50%、355 MB 到 44 MB 都是来源文章在特定产品、周期或设备上的数据。我们引用这些数字时，要同时写明产品、周期、设备或指标口径。缺少结果数据的案例保持空白结论，比补一个“明显改善”更可靠。
 
 #### 驱动与 ROM 问题的设备聚类
 
