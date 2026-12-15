@@ -113,7 +113,7 @@ consolidated_from:
 
 Android 15 和 Android 16 QPR2 用于说明公开 API 的版本变化；QPR（Quarterly Platform Release）是 Android 的季度平台更新。至于卫星短信、紧急通信、运营商开通和卫星调制解调器控制，它们游离在普通应用的数据网络适配之外，本文不再展开。
 
-低带宽和卫星网络要求应用缩小请求、延长容错窗口并允许离线；流媒体还要根据吞吐预算调整码率；Android 17 起，局域网发现和连接属于另一项必须显式处理的网络能力，受本地网络权限约束。我们按这三条线依次展开。
+低带宽和卫星网络要求应用缩小请求、延长容错窗口并允许离线。流媒体还要根据吞吐预算调整码率。Android 17 起，局域网发现和连接属于另一项必须显式处理的网络能力，受本地网络权限约束。我们按这三条线依次展开。
 
 ## 低带宽与卫星网络的数据预算
 
@@ -145,7 +145,7 @@ Android 平台分三步向应用公开相关信号：
 
 ### AndroidManifest.xml 的接入声明
 
-Android 应用默认绕开约束卫星网络，完成数据预算适配之后，才轮到在 `<application>` 中加入平台要求的元数据。下面的清单声明该应用已经针对卫星数据做过优化：
+Android 应用默认绕开约束卫星网络，完成数据预算适配之后，才轮到我们在 `<application>` 中加入平台要求的元数据。下面的清单声明该应用已经针对卫星数据做过优化：
 
 ```xml
 <uses-permission android:name="android.permission.INTERNET" />
@@ -320,15 +320,15 @@ class ConstrainedNetworkMonitor(
 
 这段实现面向 Android 17；放到旧系统上要同时核对编译 SDK、设备 API 级别与 SDK 扩展版本：编译 SDK 决定代码能否引用符号，API 级别和扩展版本决定运行设备是否提供该能力。不支持该能力的平台继续使用默认网络回调和应用实测指标。官方指南允许在较低版本上直接使用常量数值，但项目若没有跨 QPR 验证环境，这些数值就留在适配层，别放进业务逻辑。另外，Android 16 设备注册回调时要按官方建议处理 `ConnectivityManager` 抛出的异常。
 
-另外，`registerBestMatchingNetworkCallback()` 反映的是请求的最佳匹配网络。若应用把某个 `Network` 显式绑定到专用客户端，我们应读取该绑定网络自己的能力，全局快照照搬过去会出错。请求还保留默认的 `NOT_VPN` 等能力，最佳匹配结果不保证就是应用默认网络或某个现有套接字的实际路径。VPN 场景下，这个非 VPN 候选快照只能当参考，隧道真实预算要结合默认网络回调、绑定关系和实际路径验证，测试覆盖 VPN 开关。
+还有一点，`registerBestMatchingNetworkCallback()` 反映的是请求的最佳匹配网络。若应用把某个 `Network` 显式绑定到专用客户端，我们应读取该绑定网络自己的能力，全局快照照搬过去会出错。请求还保留默认的 `NOT_VPN` 等能力，最佳匹配结果不保证就是应用默认网络或某个现有套接字的实际路径。VPN 场景下，这个非 VPN 候选快照只能当参考，隧道真实预算要结合默认网络回调、绑定关系和实际路径验证，测试覆盖 VPN 开关。
 
-### NTN（非地面网络） 状态与数据网络能力的分工
+### NTN（非地面网络）状态与数据网络能力的分工
 
 NTN 是 non-terrestrial network，即非地面网络。Android 15 的 [`ServiceState.isUsingNonTerrestrialNetwork()`](https://developer.android.com/reference/android/telephony/ServiceState#isUsingNonTerrestrialNetwork%28%29) 表示设备的电话业务注册信息中存在非地面网络。
 
 [`ServiceState.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/telephony/java/android/telephony/ServiceState.java) 的实现遍历 `NetworkRegistrationInfo`，只要一个电话业务注册条目标记为 NTN，就返回 `true`。
 
-这个值适合解释电话业务状态，却证明不了当前应用的数据正在经过卫星：应用还可能在使用 Wi-Fi、VPN 或另一张订阅的数据网络。所以数据访问与低数据模式决策以 `NetworkCapabilities` 为准；确有电话业务界面需要时，再通过具备相应权限的电话服务回调读取 `ServiceState`。
+这个值适合解释电话业务状态，却证明不了当前应用的数据正在经过卫星：应用还可能在使用 Wi-Fi、VPN 或另一张订阅的数据网络。所以我们做数据访问与低数据模式决策时，以 `NetworkCapabilities` 为准；确有电话业务界面需要时，再通过具备相应权限的电话服务回调读取 `ServiceState`。
 
 `SatelliteManager` 的公开范围也要区分。普通应用可以使用 `PROPERTY_SATELLITE_DATA_OPTIMIZED`，并在具备 `READ_BASIC_PHONE_STATE`、`READ_PHONE_STATE`、`READ_PRIVILEGED_PHONE_STATE` 或运营商权限之一时注册公开的状态监听器。
 
@@ -396,7 +396,7 @@ FCM HTTP v1 的 Android 配置支持 `bandwidth_constrained_ok`。项目内可�
 }
 ```
 
-这个片段是发不进 FCM HTTP v1 的：`fid` 表示 Firebase Installation ID（Firebase 安装标识符），而 HTTP v1 的 `Message` 目标应使用注册令牌 `token`、主题 `topic` 或条件 `condition`。保留它是为了帮助维护者识别旧配置；键名要按当前接口定义改写后再放进生产请求。
+这个片段是发不进 FCM HTTP v1 的：`fid` 表示 Firebase Installation ID（Firebase 安装标识符），而 HTTP v1 的 `Message` 目标应使用注册令牌 `token`、主题 `topic` 或条件 `condition`。我们保留它，是为了帮助维护者识别旧配置；键名要按当前接口定义改写后再放进生产请求。
 
 按当前 FCM HTTP v1 接口定义，向一个设备注册令牌发送低带宽提示可写成：
 
@@ -429,9 +429,9 @@ FCM HTTP v1 的 Android 配置支持 `bandwidth_constrained_ok`。项目内可�
 
 ### 先减少载荷和网络往返
 
-业务载荷过大时，调协议参数只能省下剩余开销。低数据模式可以从这些位置减少字节：
+业务载荷过大时，调协议参数只能省下剩余开销。低数据模式下，我们可以从这些位置减少字节：
 
-- 列表只取当前界面需要的字段，控制单页记录数；增量游标是服务端返回的同步位置标记，客户端下次携带它，只请求该位置之后的变化；
+- 列表只取当前界面需要的字段，控制单页记录数。增量游标是服务端返回的同步位置标记，客户端下次携带它，只请求该位置之后的变化；
 - 图片按显示尺寸请求缩略图，禁止自动下载原图；
 - 音视频关闭自动播放，按实测选择较低的码率，体验维持不住时明确暂停；
 - 写操作先持久化，合并可交换的相邻操作，保留每项操作的幂等键；
@@ -442,7 +442,7 @@ FCM HTTP v1 的 Android 配置支持 `bandwidth_constrained_ok`。项目内可�
 
 ### 本地队列与投递状态
 
-界面文案要区分这几种状态：
+界面文案里，我们要区分这几种状态：
 
 - 已保存到本地；
 - 等待网络发送；
@@ -456,12 +456,12 @@ FCM HTTP v1 的 Android 配置支持 `bandwidth_constrained_ok`。项目内可�
 
 HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网关、服务端、握手复用与连接存活时间。RTT（round-trip time，往返时间）是数据从客户端到对端再返回所需的时间。RTT 较高时，减少往返次数、复用已建立连接通常有价值；至于哪个协议在卫星网络上固定胜出，从这些机制本身是推不出来的。
 
-工程决策上，这几条是靠得住的：
+工程决策上，我们靠得住的是这几条：
 
 - 保持请求主机集合稳定，复用已有连接，避免每项小操作都建立独立客户端；
 - 同步交互改为“本地提交、后台发送、回执更新”，界面不等待一次长往返；
 - WebSocket 和 gRPC 流的心跳、重连受服务端策略控制，后台不可用时停止保活；
-- HTTP/3 需要在真实运营商路径上验证；它使用的 QUIC 传输协议通常基于 UDP，可能受网关和 UDP 路径可用性影响；
+- HTTP/3 需要在真实运营商路径上验证。它使用的 QUIC 传输协议通常基于 UDP，可能受网关和 UDP 路径可用性影响；
 - 大文件使用可恢复上传或 HTTP 范围请求（按字节范围分段下载）时，要同时控制分块数量，避免过小分块增加往返次数；
 - HTTPDNS（通过 HTTP 或 HTTPS 获取域名解析结果）查询不进入 `Dns.lookup()` 的同步路径，按 [24.7 HTTPDNS 与 OkHttp Dns 的执行边界](07-httpdns-okhttp-dns-boundary.md)处理。
 
@@ -475,7 +475,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 
 ### 观测数据的分层与隐私
 
-适配效果要靠数据说话：每次网络预算变化记录一项轻量事件，每个请求继续使用已有网络监控系统采集各阶段耗时。建议保留这些信息：
+适配效果要靠数据说话：每次网络预算变化记录一项轻量事件，每个请求继续使用已有网络监控系统采集各阶段耗时。我们建议保留这些信息：
 
 | 观察对象 | 字段 | 用途 |
 | --- | --- | --- |
@@ -492,7 +492,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 
 ### 验证覆盖状态变化与故障恢复
 
-策略写完先过单元测试这一关：构造不同的网络预算快照，验证业务策略在每种组合下的行为：
+策略写完我们先过单元测试这一关：构造不同的网络预算快照，验证业务策略在每种组合下的行为：
 
 - 约束但非卫星、卫星但不约束、两者同时存在三种组合；
 - 网络未验证、已验证、丢失和快速切换；
@@ -554,7 +554,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 
 ### Android 17 的两项新网络输入
 
-Android 17 同时增加了流媒体数据计划速率接口和本地网络访问权限。两项改动都涉及网络，但输入和授权对象不同：
+Android 17 同时增加了流媒体数据计划速率接口和本地网络访问权限。两项改动都涉及网络，但输入和授权对象不同，我们分开看：
 
 - `SubscriptionInfo` 的新接口描述运营商为某个订阅提供的流媒体速率上限，用于视频、音频、直播或实时音视频通信（RTC）的质量预算。
 - `ACCESS_LOCAL_NETWORK` 控制应用能否发现或连接局域网设备，也控制局域网设备能否连接应用进程中的服务器。
@@ -689,7 +689,7 @@ Wi-Fi、虚拟专用网络（VPN）、企业专用网络，以及应用主动绑
 
 图：计划上限、路径测量和缓冲是不同输入；库默认 0.7 与 1Mbps 是参数，不是普适性能目标。
 
-点播与直播下行可以约束候选视频轨道，RTC 或直播推流则使用上行接口约束编码目标。信令、小型控制请求和鉴权走控制路径，不应被直接设成视频轨道或编码器的码率目标；它们仍消耗整体网络流量和链路容量，应在应用数据预算中预留成本。上行速率未知时，应用仍然可以建连。
+点播与直播下行可以约束候选视频轨道，RTC 或直播推流则使用上行接口约束编码目标。信令、小型控制请求和鉴权走控制路径，它们的开销和视频轨道或编码器的码率目标是两回事；它们仍消耗整体网络流量和链路容量，应在应用数据预算中预留成本。上行速率未知时，应用仍然可以建连。
 
 若服务端参与清晰度选择，客户端只需上传离散的预算档位或受控区间。服务端仍要保留兼容的媒体清单和切换能力。HLS 和 DASH 是两种常见的分段流媒体协议，它们用媒体清单列出可选轨道；一次上报只反映当时的预算，低质量轨道要继续保留。
 
@@ -716,7 +716,7 @@ WebView 沿用宿主应用的权限状态。
 
 ### Android 16 到 Android 17 的迁移
 
-兼容性变更是系统提供的测试开关，用于在旧目标版本上提前模拟新行为。
+兼容性变更是系统提供的测试开关，我们借它在旧目标版本上提前模拟新行为。
 
 | 环境 | 默认行为 | 测试或发布要求 |
 | --- | --- | --- |
@@ -731,7 +731,7 @@ adb shell am compat enable RESTRICT_LOCAL_NETWORK com.example.app
 adb reboot
 ```
 
-启用后，应用进程中的本地网络套接字会受到限制。Android 16 文档同时指出，`NsdManager` 等由系统服务代替应用执行网络操作的框架 API，不在这次主动测试的完整覆盖范围内。系统设备选择器和权限拒绝路径仍要在 Android 17 / API 37 真机上复测。
+启用后，应用进程中的本地网络套接字会受到限制。Android 16 文档同时指出，`NsdManager` 等由系统服务代替应用执行网络操作的框架 API，不在这次主动测试的完整覆盖范围内。系统设备选择器和权限拒绝路径，我们仍要在 Android 17 / API 37 真机上复测。
 
 
 ### 两条授权路径
@@ -795,7 +795,7 @@ fun showNsdServicePicker(
 <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 ```
 
-声明不会自动授权。下面的 `ComponentActivity` 片段只在用户启动直接局域网功能时请求权限，并为旧系统保留原有路径。
+声明不会自动授权。下面的 `ComponentActivity` 片段里，我们只在用户启动直接局域网功能时请求权限，并为旧系统保留原有路径。
 
 ```kotlin
 private val requestLocalNetworkPermission =
@@ -833,7 +833,7 @@ private fun startLanFeature() {
 
 ### 失败分类与归因
 
-本地网络权限、TLS 和弱网在界面上都可能表现为连接失败，诊断字段必须分开。TLS 负责加密传输；ECH 加密 TLS 初始握手中的服务器名称指示（SNI），减少网络中间设备看到目标域名的机会；应用层协议协商（ALPN）用于在握手时选择 HTTP/2 等上层协议。
+本地网络权限、TLS 和弱网在界面上都可能表现为连接失败，诊断字段必须分开。我们先把 TLS 握手里会碰到的术语过一遍：TLS 负责加密传输。ECH 加密 TLS 初始握手中的服务器名称指示（SNI），减少网络中间设备看到目标域名的机会。应用层协议协商（ALPN）用于在握手时选择 HTTP/2 等上层协议。
 
 | 类别 | Android 17 常见表现 | 记录字段 | 不应推断 |
 | --- | --- | --- | --- |
@@ -846,7 +846,7 @@ Android 17 官方迁移文档把 `android_getnetworkblockedreason(sockFd)` 称�
 
 截至 2026-10-25，NDK 的 [Networking 公开参考](https://developer.android.com/ndk/reference/group/networking) 已列出该符号及 `NetworkBlockedReason`，声明位于 `android/multinetwork.h`。查询会返回并清除套接字已记录的阻断原因；负值表示 POSIX 错误，`NONE` 也可能只是没有可用记录。网络库仍应按构建所用 NDK、部署设备与符号可用性选择兼容链接方式；旧设备能否直接链接，要按这几个条件分别确认。普通 Java/Kotlin TCP 超时没有同等精确的公开错误码，见到超时就归成权限拒绝属于误判。
 
-`android-17.0.0_r1` 的实现里有两处可以直接核对：
+`android-17.0.0_r1` 的实现里有两处我们可以直接核对：
 
 - `PermissionMonitor` 接收 `ACCESS_LOCAL_NETWORK` 权限位，并把结果同步到网络 BPF 权限映射。BPF 是 Linux 内核中可编程的数据包处理机制，这里的映射保存应用在 Linux 中的用户标识（UID）及其联网策略。
 - Connectivity 的 C/C++ 接口读取套接字的 `SO_ANDROID_DROP_REASON`，只在阻断原因包含本地网络保护时返回 `ANDROID_NETWORK_BLOCKED_REASON_LNP`。
@@ -911,7 +911,7 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 
 #### 区分回调延迟与网络传输延迟
 
-套接字或播放器已经收到数据后，主线程排队仍可能延迟界面更新。Android 17 为目标 API 37 及以上应用启用新的无锁 `MessageQueue` 实现，源码中称为 DeliQueue；它改变的是消息入队和投递，不是网络传输。应分别记录网络完成、播放器消费和界面提交事件，再按 1.8 的回调投递方法排查。
+套接字或播放器已经收到数据后，主线程排队仍可能延迟界面更新。Android 17 为目标 API 37 及以上应用启用新的无锁 `MessageQueue` 实现，源码中称为 DeliQueue；它改变的是消息入队和投递，不是网络传输。我们应分别记录网络完成、播放器消费和界面提交事件，再按 1.8 的回调投递方法排查。
 
 <!-- gracker-diagram: a269-15-network-to-ui-delay -->
 ![数据到达、播放器消费与界面提交分别计时](../../assets/diagrams/ch24/a269-15-network-to-ui-delay.png)
@@ -919,6 +919,8 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 图：网络已经完成后，线程排队、播放器处理和主线程提交仍可增加用户等待；分别记录各阶段的时间点。
 
 ### `android-17.0.0_r1` 源码锚点
+
+我们按职责列出 `android-17.0.0_r1` 中的源码位置与复核重点：
 
 | 职责 | 源码 | 复核重点 |
 | --- | --- | --- |
