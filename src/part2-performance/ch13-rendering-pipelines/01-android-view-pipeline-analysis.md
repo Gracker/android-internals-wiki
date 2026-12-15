@@ -129,7 +129,6 @@ last_consolidated_at: '2026-08-24'
 
 `queueBuffer` 表示 Producer 把 buffer 交回队列，`latch`（采纳）表示 SurfaceFlinger 在本轮采纳该 buffer，`present fence` 则是显示管线完成本轮 present 后给出的同步信号。这三个事件分别落在显示路径的不同位置，拼在一起才能还原整帧，所以我们还得把其他阶段的记录串起来。本节先把公共主线讲清楚，后续章节再解释各出图类型从哪里分开。分析一旦深入到 dma-buf（跨设备共享 buffer 的内核机制）、sync_file（把同步 fence 暴露为文件描述符的接口）、DRM/KMS（内核显示与模式设置子系统）或调度器实现，我们就回到导语里的内核基线去核对。Framework 这边的结论，不由某个单独的 kernel 函数推导出来。
 
-
 ### 用四个坐标识别出图类型
 
 光看框架名称，定不下 trace 里的图形路径。`SurfaceView`、`TextureView`、WebView、Flutter 和 Compose 都是 API 或框架名称，同一个名字底下可能藏着不同的宿主和队列：同一个 Flutter 页面可能用 `SurfaceView` 或 `TextureView` 作宿主，嵌入的 Platform View（嵌入 Flutter 的原生平台视图）还会改变 layer 拓扑。同一个播放器也可能在普通 BufferQueue、SurfaceView 独立 layer 与 tunneled/sideband（绕开普通 buffer 队列的专用媒体路径）之间切换。所以要确定路径，还得看页面实际用到的宿主和队列。
@@ -144,7 +143,6 @@ last_consolidated_at: '2026-08-24'
 | 合成与 present | 宿主 HWUI 采样、SurfaceFlinger CLIENT composition（用 GPU 合成）、HWC DEVICE composition（由显示硬件合成）或专用媒体路径 | RenderEngine（SurfaceFlinger 的 GPU 合成引擎）、composition type、HWC、present fence |
 
 线程名告诉我们的是某段代码在哪条线程执行；确认渲染类型时，我们还要用对象标识把线程、swapchain/BufferQueue、SurfaceControl 和目标 layer 对到同一条路径。比如看到 `GLThread`，要再确认它是否写入独立 layer；看到 `SurfaceView` 对象，要再确认本帧是否被 HWC 作为 overlay（独立硬件图层）处理。
-
 
 ### 版本与架构对照表
 
@@ -162,8 +160,7 @@ Android 9 到 Android 17 的图形栈，用“Legacy”与“BLAST”二分来�
 | Android 16 / API 36 | SurfaceView 源码增加整数 `compositionOrder`，r1 API 签名带 `@FlaggedApi`；公共主线延续 | 多 Surface 页面要记录 parent、relative layer、flag 状态与 Z-order |
 | Android 17 / API 37 | 锚定 FrontEnd `RequestedLayerState` / `LayerSnapshot`、预测 present time、现行 BLAST/HWC 路径；SurfaceView blur region 与 `compositionOrder` 仍带 flag 边界 | 源码按 `android-17.0.0_r1` 的对象名解释；旧 `DispSync`、固定 phase offset（相位偏移）和逐个旧 Layer latch 模型不能直接套用 |
 
-这张表列出的是各版本的观测方法差异。图形栈是一路演进下来的：BLAST 改变的只是 buffer 与窗口状态进入 SurfaceFlinger 的组织方式，Producer/Consumer 分工和 acquire/release fence 一直都在。几个版本之间的分界，要分别核对 [Android 10 libgui 目录](https://android.googlesource.com/platform/frameworks/native/+/android-10.0.0_r1/libs/gui/)、[Android 11 BLAST](https://android.googlesource.com/platform/frameworks/native/+/android-11.0.0_r1/libs/gui/BLASTBufferQueue.cpp)、[Android 13 默认 latch 策略](https://android.googlesource.com/platform/frameworks/native/+/android-13.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp) 与 [当前 SurfaceView](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java)；默认值仍可被设备配置覆盖。
-
+这张表列出的是各版本的观测方法差异。图形栈是一路演进下来的：BLAST 改变的只是 buffer 与窗口状态进入 SurfaceFlinger 的组织方式，Producer/Consumer 分工和 acquire/release fence 一直都在。几个版本之间的分界，我们要分别核对 [Android 10 libgui 目录](https://android.googlesource.com/platform/frameworks/native/+/android-10.0.0_r1/libs/gui/)、[Android 11 BLAST](https://android.googlesource.com/platform/frameworks/native/+/android-11.0.0_r1/libs/gui/BLASTBufferQueue.cpp)、[Android 13 默认 latch 策略](https://android.googlesource.com/platform/frameworks/native/+/android-13.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp) 与 [当前 SurfaceView](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java)；默认值仍可被设备配置覆盖。
 
 ### 典型模式对比
 
@@ -196,7 +193,6 @@ Android 9 到 Android 17 的图形栈，用“Legacy”与“BLAST”二分来�
 
 #### 快速识别当前管线
 
-
 拿到一段 trace，我们可以先做四项检查：
 
 1. 找到目标 Window、Surface 和 layer，确认是一层还是多层。
@@ -206,10 +202,9 @@ Android 9 到 Android 17 的图形栈，用“Legacy”与“BLAST”二分来�
 
 这四项检查做完，当前管线基本就能定下来。线程名在其中只是线索，定案靠的是线程、队列与目标 layer 的对象对应。
 
-
 ### 阅读路径
 
-App 滑动卡顿从本篇开始；有视频、地图或相机预览时，再读 [13.2 Android 软件、离屏与混合渲染路径](02-android-software-offscreen-mixed-rendering.md) 和 [13.3 SurfaceView 与 TextureView 渲染管线](03-surfaceview-textureview-pipelines.md)。
+App 滑动卡顿，我们从本篇开始；有视频、地图或相机预览时，再读 [13.2 Android 软件、离屏与混合渲染路径](02-android-software-offscreen-mixed-rendering.md) 和 [13.3 SurfaceView 与 TextureView 渲染管线](03-surfaceview-textureview-pipelines.md)。
 
 音视频开发者可以按 [13.11 视频 Overlay、Media3 与专业编解码管线](11-video-overlay-media3-codec-pipeline.md) → [2.2 帧率、刷新率与显示模式选择](../../part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md) 阅读。播放器卡顿，光查刷新率往往不够，还要对齐解码输出、buffer timestamp（内容时间戳）、acquire fence、latch 和 present。
 
@@ -225,7 +220,6 @@ Framework 工程师可先读前面的公共主线，再看 [13.6 SurfaceControl 
 
 这十二个点是跨路径比较用的坐标。实际动作可能重叠执行，特殊 Producer 也可能只走其中几段，所以在一帧里未必凑齐完整的 HWUI slice。标准 View 的逐调用链解释放在后文；这里只保留比较不同 Producer 所需的公共检查点。
 
-
 | 检查点 | 先回答的问题 | 不能据此断言 |
 | --- | --- | --- |
 | `vsync-app` | 应用何时被计划唤醒 | 目标进程已经运行 |
@@ -240,7 +234,6 @@ Framework 工程师可先读前面的公共主线，再看 [13.6 SurfaceControl 
 | CLIENT composition | RenderEngine 是否生成 client target（GPU 合成后的显示目标） | App shader（着色器）是回退根因 |
 | present / release | HWC 何时接收输出、何时归还 layer buffer | panel（物理显示面板）已完成光学响应 |
 | present feedback | display 到达 Android 可观测显示边界 | 单个 layer 的 release 时间 |
-
 
 ### 统一分析方法
 
@@ -258,7 +251,6 @@ Framework 工程师可先读前面的公共主线，再看 [13.6 SurfaceControl 
 
 “同一时间发生”离“前者导致后者”还差一步：对象身份对上之前，长 slice 先列为候选。
 
-
 #### Step 1：锁定对象与路径
 
 我们先建立一张对象记录表：
@@ -275,7 +267,6 @@ Framework 工程师可先读前面的公共主线，再看 [13.6 SurfaceControl 
 
 控件或框架名给出的是候选；要定案，我们还得用 Producer、输出 `Surface`、layer 拓扑和合成结果来验证。
 
-
 #### Step 2：记录 Producer、Consumer 与 fence 的关系
 
 我们按路径逐行看：谁在生产、第一接收点在哪、SurfaceFlinger 侧对应哪个对象。
@@ -288,7 +279,7 @@ Framework 工程师可先读前面的公共主线，再看 [13.6 SurfaceControl 
 | WebView | Chromium 与宿主 HWUI | functor（把 Chromium 绘制接入 HWUI 的桥接对象）或 child Surface | 以现场拓扑为准 |
 | HardwareBufferRenderer | HWUI RenderThread / GPU | 调用方 `HardwareBuffer` | 调用方提交后才送显 |
 
-三类 fence 各回答一个问题：acquire fence 说明“buffer 何时可读”，release fence 说明“buffer 何时可复用”，present fence 说明“本轮 Display 何时到达显示边界”。顺着这组关系，我们把两类常见现象分开查：`dequeueBuffer` 长时间等待时，检查同一队列的可用 slot、Consumer 持有量和上一轮 release；`BufferTX` 积压时，检查 transaction readiness（事务是否满足处理条件）、acquire 的状态，以及 buffer 最终被 latch 还是 drop（丢弃）。增加队列深度可能增加 buffer 内存占用，并在实际排队变深时增加延迟；仅仅提高上限，这两样变化都未必出现，所以动手前先确认排队确实变深了。
+三类 fence 各回答一个问题：acquire fence 说明“buffer 何时可读”，release fence 说明“buffer 何时可复用”，present fence 说明“本轮 Display 何时到达显示栈末端”。顺着这组关系，我们把两类常见现象分开查：`dequeueBuffer` 长时间等待时，检查同一队列的可用 slot、Consumer 持有量和上一轮 release；`BufferTX` 积压时，检查 transaction readiness（事务是否满足处理条件）、acquire 的状态，以及 buffer 最终被 latch 还是 drop（丢弃）。增加队列深度可能增加 buffer 内存占用，并在实际排队变深时增加延迟；仅仅提高上限，这两样变化都未必出现，所以动手前先确认排队确实变深了。
 
 <!-- gracker-diagram: ed13-01-fence-ownership-and-optical-boundary -->
 ![acquire 管可读，release 管复用，present 管显示反馈](../../assets/diagrams/ch13/ed13-01-fence-ownership-and-optical-boundary.png)
@@ -296,7 +287,6 @@ Framework 工程师可先读前面的公共主线，再看 [13.6 SurfaceControl 
 图：三类同步与像素光学完成合图。Producer 的写完成信号到了 Consumer 侧就是 acquire，读取前要遵守它；受限 latch-unsignaled 只是先采纳。release 约束旧 buffer 的下次安全写入，slot 归 FREE 或收到 callback/channel 通知时 fence 未必 signal，SF 还可按 CLIENT/DEVICE 合成路径合并/替换释放信息。present 是目标 display 的时间基准，回答本轮显示何时到达，与 release 各答一问；panel 扫描与像素光学完成要另靠 driver 或外部测量补证，触摸到发光的完整延迟也一样。
 
 API 37 的 `Surface.isProducerThrottlingEnabled()` 查询的是 EGL/Vulkan Producer 的 CPU throttling 配置；要证明当前调用确实发生了背压，我们还得回到线程实际等待的记录。`setProducerThrottlingEnabled(false)` 关掉的只是 queue/present 侧的这一类节流，帧率投票照旧，dequeue 和 swapchain acquire 的正常同步等待也照旧。r1 中这组 API 带 `bq_producer_backpressure_control` flag；异步模式始终启用此节流，设置无效。
-
 
 #### Step 3：对齐同一帧
 
@@ -348,10 +338,9 @@ LIMIT 20;
 
 这条查询按 Actual id 保留完整记录。r1 的 [Perfetto 解析器](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/proto/frame_timeline_event_parser.cc) 按 `upid + surface_frame_token` 只保留一份 Expected，因为共享该 token 的工作使用同一预测；Expected 的 Layer 名可能仅属于最先出现的 Layer，与每条 Actual 的 Layer 未必一一对应。查询仅在该进程/token 有恰好一条完整 Expected 时关联；`expected_id` 为 NULL 表示缺失、未结束或异常重复。带 jank 分类的记录也可能是 Buffer Stuffing 等类型，Late Present 只是其中一种。独立 Surface 缺少完整 App FrameTimeline 时，回到 Producer、BufferQueue、layer、fence 和 present。
 
-
 #### Step 4：按模式归因
 
-按模式逐行看，每种模式主要靠哪些记录支撑，又有哪些结论得另找依据。
+我们按模式逐行看，每种模式主要靠哪些记录支撑，又有哪些结论得另找依据。
 
 | 模式 | 主要证据 | 不能直接推断 |
 | --- | --- | --- |
@@ -365,7 +354,6 @@ LIMIT 20;
 | VRR 口径错误 | 内容帧率、render rate、refresh rate 不一致 | 固定 16.6 ms 适合所有模式 |
 
 帧率、端到端延迟和功耗要分别记录。队列更深可能让吞吐稳定但交互更慢；CLIENT composition 可能保持帧率，却增加 GPU、带宽和功耗。
-
 
 ### 选型与复核
 
@@ -383,9 +371,7 @@ LIMIT 20;
 
 SurfaceView 提供的是独立 layer 条件，DEVICE、低功耗或低延迟还要看现场合成结果；TextureView 通常增加一次宿主采样。WebView、Flutter 和游戏必须核查真实宿主、Producer、BufferQueue、layer 与 HWC。
 
-
 复盘完成前，我们逐项确认：
-
 
 - [ ] package/PID、display、Window、layer、BufferQueue 和时间窗已经锁定；
 - [ ] Producer、第一 Consumer、SF layer 与送显路径已经记录；
@@ -420,7 +406,6 @@ SurfaceView 提供的是独立 layer 条件，DEVICE、低功耗或低延迟还�
 看到任何 App 出图问题，我们先确定 Producer、Surface/layer、合成位置和 present 发生的时刻，再进入线程耗时。标准窗口从 `vsync-app → doFrame → RenderThread → BLAST → SurfaceFlinger → HWC` 建立基线；特殊框架与硬件 Producer 只是在某些节点替换角色或增加分支。
 
 四个信号各管一段：`queueBuffer` 说明内容已提交，`BufferTX` 说明 SurfaceFlinger 侧仍有待处理的 buffer 更新，latch 说明本轮已经采纳，present fence 提供显示管线完成呈现的时间反馈。要区分帧开始晚、Producer 完成晚、Consumer 等待、退回 GPU 合成和显示后段延迟，我们得按顺序把这四类记录对齐。
-
 
 ## View、HWUI 与 BLAST 标准路径
 
@@ -475,15 +460,13 @@ SurfaceFlinger 里的 `vsync-app` 事件只是调度和分发线索；要确认�
 
 `INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT`
 
-这一段有三个关键点：
-
+这一段我们看三个关键点：
 
 - INPUT 的重要工作之一是按帧集中消费 batched motion event（批量触摸事件）；普通输入事件也会通过 InputChannel 与 Looper 消息循环异步处理。
 - Traversal 按本帧状态决定本帧要不要 measure、layout 与 draw，遍历范围随之而定，不是每帧都走完整棵 View 树。
 - 硬件加速路径的 `draw()` 主要更新 RenderNode/DisplayList（可复用的绘制指令记录），描述“画什么”；像素生产发生在后面的 RenderThread/GPU 阶段。
 
 #### ③ `syncAndDrawFrame()` 交给 RenderThread
-
 
 `ViewRootImpl.performDraw()` 经 `ThreadedRenderer` / `HardwareRenderer` 更新 root RenderNode（窗口绘制树的根节点），然后调用 `syncAndDrawFrame()`。native 侧由 `RenderProxy` 把 `DrawFrameTask` 投递到 RenderThread。
 
@@ -492,7 +475,7 @@ UI 线程会在 `DrawFrameTask::postAndWait()` 等待 RenderThread 完成必要�
 - 返回 true 时，RenderThread 可以在 draw 前 `unblockUiThread()`；
 - 返回 false 时，UI 线程要等 draw 或 `waitOnFences()` 之后再被放行。
 
-这一段解释的是 UI 线程和 RenderThread 在哪里同步；GPU 是否完成、何时 present，要往后看。
+这一段我们解释的是 UI 线程和 RenderThread 在哪里同步；GPU 是否完成、何时 present，要往后看。
 
 下面的源码骨架用于展示 UI thread 的等待与放行位置。它省略了 callback、skip-frame 和错误分支，不是可编译代码。
 
@@ -524,22 +507,19 @@ DrawFrameTask::run()
 
 RenderThread 使用 App Window 的 `Surface` / BufferQueue Producer：
 
-1. `dequeueBuffer()` 取得候选 slot 与 release fence。没有可用 slot 或队列约束不满足时，可能等待、超时或返回 `WOULD_BLOCK`；已 queue 过 buffer 且达到 max-dequeued 上限时，r1 返回 `INVALID_OPERATION`。返回的 release fence 由 Producer 的 EGL/Vulkan 等实现遵守，等待可能移到后端或首次写入前；分析时要把这部分等待和 BufferQueue 的选槽等待分开记。
+1. `dequeueBuffer()` 取得候选 slot 与 release fence。没有可用 slot 或队列约束不满足时，可能等待、超时或返回 `WOULD_BLOCK`；已 queue 过 buffer 且达到 max-dequeued 上限时，r1 返回 `INVALID_OPERATION`。返回的 release fence 由 Producer 的 EGL/Vulkan 等实现遵守，等待可能移到后端或首次写入前；分析时我们要把这部分等待和 BufferQueue 的选槽等待分开记。
 2. HWUI 的 Skia OpenGL/Vulkan pipeline 录制并提交 GPU 命令。
 3. `queueBuffer()` 提交 slot、frame number、timestamp（内容时间戳）、dataspace、crop/transform（裁剪与变换）等元数据，以及 producer completion fence（Producer 写入完成的同步信号）。
 
 CPU 命令提交完成、`queueBuffer()` 返回时，GPU 仍可能继续写入。Producer completion fence 在 Consumer 侧作为 acquire fence，约束 Consumer 何时能安全读取这块 buffer。
 
-
 #### ⑥' BLAST 把 buffer 变成 transaction
-
 
 标准 App Window 的 BLASTBufferQueue 位于应用进程。`onFrameAvailable()` 接到可用通知后，在可获取 buffer 时经 `acquireNextBufferLocked()` 从 Consumer 取得 `BufferItem`，再调用 `Transaction::setBuffer()` 填入 buffer、acquire fence、frame number 和 release callback。普通路径合并 pending transaction 后自行 `apply()`；同步窗口更新可先合入调用方提供的 transaction，由同步协调方统一提交，apply 的时机也就落在协调方手里。
 
 SurfaceFlinger 进程收到含 buffer 的 transaction、计入 pending 之后，`BufferTX - <layerName>` 增加；buffer 被 latch 或 drop 后减少。App 侧 `queueBuffer()` 与 SurfaceFlinger 侧 `BufferTX` 是两个不同的时间点。
 
-
-下面的源码骨架用于标出 `queueBuffer()` 之后接到 BLAST transaction 的位置。它展示的是普通非同步分支；callback、暂时取不到可 acquire 的 buffer、同步事务合并这几种情况都留在图外。
+我们用下面的源码骨架标出 `queueBuffer()` 之后接到 BLAST transaction 的位置。它展示的是普通非同步分支；callback、暂时取不到可 acquire 的 buffer、同步事务合并这几种情况都留在图外。
 
 ```text
 BufferQueueProducer::queueBuffer(slot, QueueBufferInput{fence, ...})
@@ -567,7 +547,6 @@ SurfaceFlinger::setTransactionState(...)
 
 transaction 到达后，接下来的工作都在 SurfaceFlinger 进程里：它在 `vsync-sf` 节奏下集中 flush transaction，FrontEnd 把请求合入 `RequestedLayerState`，再由 `LayerLifecycleManager` / `LayerSnapshotBuilder` 生成本轮 `LayerSnapshot`。
 
-
 `latch` 表示本轮采纳了目标 layer 的新 buffer。一般路径会检查 acquire fence。符合 `shouldLatchUnsignaled()`、简单单 layer update、队列顺序等条件时，可以先 latch 尚未 signal 的 buffer，也就是先采纳 transaction，不等 Producer 完成信号。等到 RenderEngine 或 HWC 读取内容时，仍要遵守 fence。
 
 <!-- gracker-diagram: ch13-01-27-latch-unsignaled -->
@@ -577,10 +556,10 @@ transaction 到达后，接下来的工作都在 SurfaceFlinger 进程里：它�
 
 #### ⑨～⑪ HWC composition 与 present
 
-SurfaceFlinger 为目标 display 筛选并组织参与输出的 layer，与 HWC 协商 composition type（CLIENT/DEVICE 等类型）；被遮挡、过滤或属于其他 display 的 layer，可能不交给这一 display 的 HWC。`HWComposer::getDeviceCompositionChanges()` 只有满足 `canSkipValidate` 时才尝试 `presentOrValidate()`：本次没有 CLIENT composition，且 Composer 支持预期 present 时间，或当前已到 earliest-present 边界。其结果分为：
+SurfaceFlinger 为目标 display 筛选并组织参与输出的 layer，与 HWC 协商 composition type（CLIENT/DEVICE 等类型）；被遮挡、过滤或属于其他 display 的 layer，可能不交给这一 display 的 HWC。`HWComposer::getDeviceCompositionChanges()` 只有满足 `canSkipValidate` 时才尝试 `presentOrValidate()`：本次没有 CLIENT composition，且 Composer 支持预期 present 时间，或当前已到 earliest-present 时刻。其结果分为：
 
 - `PresentSucceeded` 表示这次组合 HAL 调用已经走完 present 分支，并保存了 present/release fences；
-- `Validated` 表示 validate 已在本次调用中完成；随后还要读取 HWC 要求改变的 composition type（CLIENT GPU 合成或 DEVICE 硬件合成等类型）或其他 request，并调用 `acceptChanges()`；
+- `Validated` 表示 validate 已在本次调用中完成。随后还要读取 HWC 要求改变的 composition type（CLIENT GPU 合成或 DEVICE 硬件合成等类型）或其他 request，并调用 `acceptChanges()`；
 - 不满足 skip 条件时，单独调用 `validate()` 检查当前 layer 组合能否由硬件处理；
 - 有 CLIENT layer 时，RenderEngine 先生成 client target，再通过 `setClientTarget()` 把 buffer 和对应的 acquire fence 交给 HWC；
 - `presentAndGetReleaseFences()` 在 fast path（已由前一步完成 present 的快速路径）中只需 flush commands；其他路径调用 `present()`，并收集每个 layer 的 release fence。
@@ -594,17 +573,15 @@ SurfaceFlinger 为目标 display 筛选并组织参与输出的 layer，与 HWC 
 
 #### ⑫ present 与 release feedback
 
-
 HWC 返回每个 display 的 present fence 和每个 layer 的 release fence。SurfaceFlinger 还会根据 CLIENT/DEVICE composition 合并或替换 release 信息，再通过 callback/release channel（释放通知通道）回传 Producer。
 
 Present fence 是 Android 显示栈里 display-present 的时间基准；panel 扫描、像素响应，以及从触摸输入到屏幕发光的完整延迟，还需要 driver trace（驱动追踪）或外部测量补证。Release fence 则约束旧 buffer 何时能安全复用。
-
 
 ### BLAST Buffer 生命周期
 
 #### Slot 状态机
 
-下面的状态图展示普通非 shared-buffer 模式的主要循环。它没有穷尽 `cancelBuffer`、丢弃 queued buffer、attach/detach、断连和 shared-buffer 等分支：
+我们用下面的状态图展示普通非 shared-buffer 模式的主要循环。它没有穷尽 `cancelBuffer`、丢弃 queued buffer、attach/detach、断连和 shared-buffer 等分支：
 
 ```mermaid
 stateDiagram-v2
@@ -616,7 +593,6 @@ stateDiagram-v2
 ```
 
 `releaseBuffer()` 把 slot 归还到可 dequeue 的状态，但 slot 仍可能携带上一轮 release fence。Producer 再次写入前必须遵守该 fence；`FREE` 表示 slot 已成为候选，硬件是否允许立即覆盖，要看它携带的 fence。
-
 
 | 状态 | 主要持有方 | 含义 |
 |---|---|---|
@@ -637,7 +613,6 @@ stateDiagram-v2
 - 当前/最大刷新率对应的 acquired-count 策略。
 
 Triple buffering（三缓冲）是常见运行状态，但每台设备、每个窗口是否固定用三个 slot，要看上面的约束。它可以减少 Producer 与 Consumer 相互等待，也可能让 in-flight frame（仍在处理链中的帧）增多。是否增加一整帧延迟，取决于 pacing（帧节奏）、queue depth（排队深度）、latch 和 present；要下这个判断，光看“有第三个 slot”还不够。
-
 
 `dequeueBuffer()` 等待的对象，未必是“上一帧那块 buffer”。普通模式可选择满足队列和分配约束的 FREE slot，并把该 slot 的 release fence 返回；哪怕该 fence 尚未 signal，这个 FREE slot 也仍在候选之列。没有合适候选时再按阻塞/超时配置处理，达到 max-dequeued 上限则可能直接报错。Producer 安全写入前的 fence 等待，我们要另行定位。
 
@@ -668,7 +643,6 @@ Release 信息可携带与当前刷新率相关的 current max acquired count（
 
 r1（`android-17.0.0_r1`）的阈值是最近 frame interval（帧间隔）的一半。进入 recovery 后，`DELAY_FRAME` 会请求下一次 VSync 并跳过当前 `doFrame()`；后续 recovery 还可能对 animation frame time 应用一个 frame interval 的负 offset，也就是从动画帧时间中减去一个 frame interval。
 
-
 `buffer_stuffing_multi_recovery` 控制同一段动画是否允许多次恢复。`buffer_stuffing_recovery_threshold` 启用时，在允许多次 recovery 的分支中，已累计 delay 达到 100 ms 后，这次就不再追加主动 delay；它按帧间隔累计，最后一次追加可能跨过 100 ms，所以 100 ms 只是一条近似封顶线。两项都是可变的 aconfig flag（平台配置开关），目标设备的取值要从配置或 trace 确认。
 
 <!-- gracker-diagram: ed13-01-stuffing-trigger-flags-and-delay -->
@@ -676,7 +650,7 @@ r1（`android-17.0.0_r1`）的阈值是最近 frame interval（帧间隔）的�
 
 图：固定 r1 恢复条件合图，列的是触发与追加条件，完整的 Choreographer 状态机要看源码。buffer 释放等待超过最近 frame interval 一半即触发 isStuffed；multi flag 控制同段动画是否允许重复恢复。追加检查只出现在允许多次恢复且 threshold flag 开启的分支：追加前先看累计 delay 是否已达 100 ms，未达则按 frame interval 追加，最后一次可能跨过 100 ms，这条线只是近似封顶。本次允许恢复时 DELAYFRAME 请求 next VSync 并跳过当前 doFrame，后续恢复还可能 OFFSET，从动画帧时间减去一个帧间隔；空闲足够长再复位，OFFSET 与复位都由条件触发，每次是否发生、何时发生，要看条件。它降低的是积压机会，GPU 与显示的处理能力维持原样；设备 flag、dequeue wait、Buffer Stuffing/recovery 与 backlog 回落要联合验证。
 
-这项机制的收益是降低队列过深带来的额外输入到显示延迟；GPU 和显示硬件的处理能力维持原样。Perfetto 中看到 `Buffer stuffing recovery`、`buffer stuffed` 或 `Negative offset` 时，要同时检查 dequeue wait、FrameTimeline `Buffer Stuffing` 和 queue backlog 是否回落。
+这项机制的收益是降低队列过深带来的额外输入到显示延迟；GPU 和显示硬件的处理能力维持原样。Perfetto 中看到 `Buffer stuffing recovery`、`buffer stuffed` 或 `Negative offset` 时，我们要同时检查 dequeue wait、FrameTimeline `Buffer Stuffing` 和 queue backlog 是否回落。
 
 ### 渲染时序图（BLAST Sequence）
 
@@ -748,10 +722,9 @@ r1 的 [`DrawFrameTask::run()`](https://android.googlesource.com/platform/framew
 
 提高 CPU 频率对阻塞等待的帮助有限；要解释这些等待，我们应把 `sched_wakeup`、`sched_switch`、线程状态、CPU frequency 和目标 slice 对齐，再讨论调度、cpuset（可运行的 CPU 集合）、uclamp（调度利用率上下限）或 thermal（温控限制）。
 
-
 #### 四个关口
 
-一帧可以按以下顺序排查：
+一帧我们可以按以下顺序排查：
 
 1. `doFrame` 内哪个 callback 的耗时先变长？
 2. RenderThread 是同步、绘制、GPU 提交，还是 `dequeueBuffer` 等待？
@@ -760,10 +733,9 @@ r1 的 [`DrawFrameTask::run()`](https://android.googlesource.com/platform/framew
 
 `主线程短 + RenderThread 短 + Jank` 只是起点；要下“SurfaceFlinger 或 HWC 问题”的结论，应同时核对 `jank_type`、`present_type`、`on_time_finish` 与 expected/actual 的区间末端。分类不是 `None`，App 也可能仍按时完成：r1 的 [`SurfaceFrame::classifyJankLegacyLocked()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#724) 在 App 按时完成但提前 present 时，也可能标记 `Prediction Error` 或 `SurfaceFlinger Scheduling`。GPU completion、buffer transaction、acquire fence、display prediction error 都可能发生在两个 CPU slice 之外。
 
-
 #### 用 RecyclerView 滑动校准观察顺序
 
-拿一次跟手滑动当例子，可以把上述关口连成一帧：
+我们拿一次跟手滑动当例子，把上述关口连成一帧：
 
 1. `ACTION_MOVE` 经输入通道到达应用，同一 VSync 周期积累的 batched motion event 在 INPUT callback 中消费；滚动容器据此更新偏移并请求 redraw（重绘）。
 2. ANIMATION、INSETS_ANIMATION 与 TRAVERSAL 继续执行。RecyclerView 是复用 DisplayList，还是重新 bind（绑定数据）、measure、layout item，要以本帧 slice 和 layout request 为准。
@@ -784,7 +756,7 @@ FrameTimeline 从 Android 12 起为标准 App Window 提供 `SurfaceFrame` 和 `
 
 我们先分清两类 token：
 
-- `surface_frame_token` 是应用工作对应的 VSync token，同一进程的多个 layer 可以共享它；须结合 `upid` 与 `layer_name` 区分记录；
+- `surface_frame_token` 是应用工作对应的 VSync token，同一进程的多个 layer 可以共享它。须结合 `upid` 与 `layer_name` 区分记录；
 - `display_frame_token` 关联合成后的 DisplayFrame。
 
 一个 DisplayFrame 可以包含多个进程、多个 layer 的 SurfaceFrame；追踪端到端要同时携带 surface token 与 display token 两个标识，二者各管一段。
@@ -803,7 +775,6 @@ FrameTimeline 从 Android 12 起为标准 App Window 提供 `SurfaceFrame` 和 `
 - overrun = actual end - expected end，表示超出预期截止时间的时长。
 
 `SurfaceFrame::setAcquireFenceTime()` 把 App actual end 设置为 `max(acquire fence signal time, queue time)`；fence 尚未 signal 时，暂用 queue time。对标准 HWUI 窗口，actual end 因而反映 Producer 完成可读与 buffer post（提交入队）两个时间点中较晚的一项；UI thread 返回的时刻，这里用不上。
-
 
 `jank_type` 给出的是卡顿分类线索，根因还要靠对应阶段的记录来确定。`Buffer Stuffing` 要结合 dequeue wait、queued backlog、`BufferTX`、latch、release fence 和 recovery trace 来看；SQL `jank_type` 中的 `SurfaceFlinger CPU Deadline Missed`、`SurfaceFlinger GPU Deadline Missed`、`Display HAL`、`Prediction Error` 分别指向 SF CPU、SF GPU、显示 HAL 或预测误差，也要与对应的线程或硬件记录对齐。
 
@@ -846,12 +817,11 @@ ORDER BY a.ts;
 <!-- gracker-diagram: ed13-01-frame-join-completeness-and-deadline -->
 ![Actual 按 Layer 保留，Expected 按进程与应用 token 唯一关联](../../assets/diagrams/ch13/ed13-01-frame-join-completeness-and-deadline.png)
 
-图：r1 的 Expected 共享、SQL 完整性与 deadline 解释合图。前一 SQL 扫描非空 Layer 的 jank 记录，后一 SQL 按现场精确目标 Layer 筛选；两者保留自身 WHERE，并保留独立的 Actual id/Layer 与 dur>=0。Expected 只在 upid+surface_frame_token 恰好一条且完整时匹配，Layer 不强制相等；LEFT JOIN 遇到缺失、未结束或异常重复时保留 Actual 并把 overrun 置为 NULL，如实标记匹配缺口。区间末端用 ts+dur 比较；App Actual end 取 max(queue,acquireSignal)，fence pending 时暂用 queue；这个末端既非 UI 返回时刻，也非 present 时刻。正 overrun 只说明晚于预期，display token 另关联合成帧，jank/present 类型与对应阶段的记录放在一起解释。
+图：r1 的 Expected 共享、SQL 完整性与 deadline 解释合图。前一 SQL 扫描非空 Layer 的 jank 记录，后一 SQL 按现场精确目标 Layer 筛选；两者保留自身 WHERE，并保留独立的 Actual id/Layer 与 dur>=0。Expected 只在 upid+surface_frame_token 恰好一条且完整时匹配，Layer 不强制相等；LEFT JOIN 遇到缺失、未结束或异常重复时保留 Actual 并把 overrun 置为 NULL，如实标记匹配缺口。区间末端用 ts+dur 比较。App Actual end 取 max(queue,acquireSignal)，fence pending 时暂用 queue。这个末端既非 UI 返回时刻，也非 present 时刻。正 overrun 只说明晚于预期，display token 另关联合成帧，jank/present 类型与对应阶段的记录放在一起解释。
 
 #### FrameTimeline 的覆盖范围
 
 标准 HWUI App Window 是 FrameTimeline 覆盖较完整的场景。SurfaceView 主体、Camera、Video、游戏引擎或其他独立 Producer 提供的 App actual slice 就未必这么完整。缺少目标 layer/token 时，我们回到 producer queue、frame number、`BufferTX`、latch、HWC 和 present timing。
-
 
 ### Compose 在标准 App Window 中的位置
 
@@ -865,7 +835,6 @@ Compose 改变的是 MainThread 生成 UI 内容的方式：
 
 状态在不同阶段被读取时，可能只触发对应阶段或后续阶段的必要工作，不表示每帧完整重做三阶段。`SubcomposeLayout`、Lazy layout 等可以在布局期间组合子项；intrinsic 查询与 Lookahead 也有自己的测量和预测限制。套用“普通测量过程允许同一 child 随意反复 measure”的概括会走偏，阶段交错要按对应的 Compose 实现逐个分析。
 
-
 判断类型时看 Producer、Surface 和 layer：
 
 | 页面结构 | 默认分类 |
@@ -878,7 +847,6 @@ Compose 改变的是 MainThread 生成 UI 内容的方式：
 
 Compose Runtime、Compiler、Kotlin、BOM（集中约束依赖版本的版本清单）和 tracing 的版本要单独记录，strong skipping（跳过输入未变化的 composable）、slice 名或 compiler 行为要到对应版本里自己核对，`android-17.0.0_r1` 在这里给不出答案。手头没有 composition tracing 时，我们能看到的是窗口级 MainThread/HWUI 成本；要精确归因到某个 composable，就得补上 composition tracing。
 
-
 ### 系统策略的核对方法
 
 #### ADPF hint 的效果核对
@@ -887,13 +855,11 @@ ADPF（Android Dynamic Performance Framework，Android 动态性能框架）的 
 
 要证明 ADPF 产生了效果，我们至少要对齐 session 上报、vendor hint 响应和后续调度/频率变化；单看频率升高或 API 调用，结论立不住。
 
-
 #### HWC 路径看 composition 结果
 
 HWC 能否使用 overlay，以及是否支持某种 transform（变换）、format（像素格式）、dataspace（颜色空间与范围）、blend（混合）或 protected content（受保护内容），取决于设备实现和当时可用资源。要查看每个 layer 的 composition type、client composition、FrameTimeline GPU composition、HWC trace 或 dumpsys。
 
-功耗下降、SF slice 变短或 present 提前，每一项都只是旁证；要坐实目标 layer 使用 DEVICE composition，还是回到 per-layer 的 composition type 和 HWC/GPU composition 记录。
-
+功耗下降、SF slice 变短或 present 提前，每一项都只是旁证；要坐实目标 layer 使用 DEVICE composition，我们还是回到 per-layer 的 composition type 和 HWC/GPU composition 记录。
 
 #### 预取的实际收益
 
@@ -939,7 +905,6 @@ Kernel 侧固定到 `android17-6.18-2026-06_r6`：
 
 Vendor governor（厂商的频率调节策略）、Power HAL、GPU driver、Composer、display driver 与 panel 时序不在 common kernel 结论范围内，必须用目标设备源码和 trace 补证。
 
-
 ## 版本与实现边界
 
 标准路径跨版本比较时，要单独核对的节点集中在下表：
@@ -954,12 +919,8 @@ Vendor governor（厂商的频率调节策略）、Power HAL、GPU driver、Comp
 | Android 16 / API 36 | 标准主拓扑延续 | 跨版本实验要固定 vendor、刷新率、应用构建与 Jetpack 版本 |
 | Android 17 / API 37 | 当前锚点：FrontEnd snapshot、现行 BLAST acquired-count、buffer stuffing recovery、预测 present time 与 HWC fast path | 方法名和 flag 以 `android-17.0.0_r1` 为准，不从当前 tag 反推首引版本 |
 
-
-
 ## 结论
 
 标准 HWUI 页面的一帧由 MainThread 准备状态，RenderThread/GPU 生成 App Window buffer，BLAST 把 BufferItem 包装成 SurfaceControl transaction，SurfaceFlinger/HWC 完成合成与 present。
 
 定位问题时，我们依次对齐 `doFrame`、`syncAndDrawFrame`/`DrawFrames <vsyncId>`、dequeue/GPU/queue、`BufferTX`、latch、FrameTimeline 和 present feedback。每个信号只回答一个阶段；只有按同一 SurfaceFrame、frame number 或明确的相邻时序把它们对齐，才能区分 UI 工作量、调度等待、GPU 执行、BufferQueue 等待、SF 合成与 display 后段延迟。
-
-
