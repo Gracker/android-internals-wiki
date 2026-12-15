@@ -125,7 +125,7 @@ last_consolidated_at: '2026-08-24'
 
 应用侧要回答三个问题：哪些效果值得实时做，什么时候降级，以及怎样用性能 trace（按时间记录系统事件的轨迹） 和 GPU 工具验证。标准 View 或 Compose 内容都沿同一条显示路径前进：UI 线程 → RenderThread → BLAST / BufferQueue（把图形缓冲区交给系统） → SurfaceFlinger（系统合成服务） → HWC（Hardware Composer，硬件合成器） / RenderEngine（硬件合成器或系统 GPU 合成器） → present（送往显示设备）。`RenderEffect` 改变的是 HWUI 的绘制工作，显示路径本身原样保留；我们排查时仍沿这条路径逐段看。RenderNode 与 Hardware Layer（硬件图层） 见 2.4，完整渲染管线见 13.1，GPU 瓶颈分类见 2.7。
 
-> 源码（android-17.0.0_r1）基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`。
+> 源码（android-17.0.0_r1）基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`；Compose UI 1.12.0，源码快照 `963bf914f78b389bdddef0da7f36bee19d897274`。
 
 RenderEffect / RuntimeShader 与 Compose Canvas 是这篇文章的两条线：前者在渲染管线里新增图像处理与 AGSL 计算，后者提供自定义绘制入口。两条线的成本落点不同，一条压在离屏缓冲区和逐像素处理上，一条压在绘制状态、对象复用和重绘范围上；效果复杂度、shader（着色器） 编译和实际绘制范围，共同决定两部分的帧成本。
 
@@ -204,7 +204,13 @@ fun View.applyBlurEffectIfSupported(
 
 ### RuntimeShader 与 AGSL 的实践
 
-`RuntimeShader` 从 Android 13（API 33）开始提供，它让我们把 AGSL 写进 Canvas 或 RenderNode 的绘制过程：在管线的某个位置逐像素计算颜色，顶点处理、光栅化等更前面的阶段仍由完整 GPU 管线自己负责。动手写之前先记住三件事：uniform（着色器参数） 是一次绘制中对所有像素保持一致、可由应用更新的参数；`shader` 类型的 uniform 能通过 `eval(coord)` 求出指定坐标的输入颜色；AGSL 的 `coord` 使用 Canvas 的局部像素坐标，原点在左上角，不是 0—1 的归一化纹理坐标。`RenderEffect.createRuntimeShaderEffect(shader, uniformShaderName)` 负责最后一步绑定：把目标 RenderNode 的内容接到这个 `shader` uniform 上。
+`RuntimeShader` 从 Android 13（API 33）开始提供，它让我们把 AGSL 写进 Canvas 或 RenderNode 的绘制过程：在管线的某个位置逐像素计算颜色，顶点处理、光栅化等更前面的阶段仍由完整 GPU 管线自己负责。动手写之前先记住三件事：
+
+- uniform（着色器参数） 是一次绘制中对所有像素保持一致、可由应用更新的参数；
+- `shader` 类型的 uniform 能通过 `eval(coord)` 求出指定坐标的输入颜色；
+- AGSL 的 `coord` 使用 Canvas 的局部像素坐标，原点在左上角，不是 0—1 的归一化纹理坐标。
+
+`RenderEffect.createRuntimeShaderEffect(shader, uniformShaderName)` 负责最后一步绑定：把目标 RenderNode 的内容接到这个 `shader` uniform 上。
 
 <!-- gracker-diagram: a239-06-agsl-input-binding -->
 ![AGSL 使用局部像素坐标读取内容](../../assets/diagrams/ch22/a239-06-agsl-input-binding.png)
@@ -213,7 +219,7 @@ fun View.applyBlurEffectIfSupported(
 
 AGSL 适合做系统模糊 API 覆盖不到的小范围像素处理，例如水波、局部遮罩、扫描线、渐变扰动。复杂图像算法若每帧覆盖大面积 UI，GPU 很容易超出帧预算。每次 `input.eval(coord)` 都会计算一次输入：输入是 BitmapShader 时通常涉及纹理采样，输入是渐变或另一个 RuntimeShader 时则执行相应着色器；多点采样、循环采样和多个输入叠加，都会继续增加每个像素的工作量。
 
-下面的写法复用编译后的 `RuntimeShader`，每次更新 uniform 后重新创建并安装 `RenderEffect`。两者的生命周期不同：Android 17 的 JNI 把 shader builder 交给 Skia 图像滤镜，滤镜保存 builder 副本，uniform 数据写入时采用复制后写入；已经创建的旧效果不会自动获得后续 uniform。这个动态路径仍有每次效果创建的分配成本，固定不变的效果才适合直接复用。
+下面的写法复用编译后的 `RuntimeShader`，每次更新 uniform 后重新创建并安装 `RenderEffect`。两者的生命周期不同：JNI 层把 shader builder 交给 Skia 图像滤镜，滤镜保存 builder 副本，uniform 数据写入时采用复制后写入；已经创建的旧效果不会自动获得后续 uniform。这个动态路径仍有每次效果创建的分配成本，固定不变的效果才适合直接复用。
 
 ```kotlin
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -251,14 +257,20 @@ class HighlightEffect {
 }
 ```
 
-这段示例每个输出像素只调用一次 `content.eval()`，动态参数也只有 `size` 和 `progress`。AGSL 的 `float2` 是两个 `float` 组成的向量，`half4` 是四个半精度分量，常用来表示 RGBA。`View.setRenderEffect()` 在效果属性变化时请求重绘；本例安装新建效果，既更新参数快照也触发属性失效。只修改 shader uniform 后对旧效果调用 `invalidate()`，仍不能让旧效果获得新参数。示例由 UI 线程操作，一个 `HighlightEffect` 实例只服务一个 View。参见 [Android JNI](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/jni/RenderEffect.cpp)、[Skia 滤镜副本](https://android.googlesource.com/platform/external/skia/+/android-17.0.0_r1/src/effects/imagefilters/SkRuntimeImageFilter.cpp) 与 [uniform 复制后写入](https://android.googlesource.com/platform/external/skia/+/android-17.0.0_r1/include/effects/SkRuntimeEffect.h)。
+这段示例每个输出像素只调用一次 `content.eval()`，动态参数也只有 `size` 和 `progress`。AGSL 的 `float2` 是两个 `float` 组成的向量，`half4` 是四个半精度分量，常用来表示 RGBA。`View.setRenderEffect()` 在效果属性变化时请求重绘；本例安装新建效果，既更新参数快照也触发属性失效。只修改 shader uniform 后再对旧效果调用 `invalidate()`，旧效果里的参数副本还是原样。示例由 UI 线程操作，一个 `HighlightEffect` 实例只服务一个 View。参见 [Android JNI](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/jni/RenderEffect.cpp)、[Skia 滤镜副本](https://android.googlesource.com/platform/external/skia/+/android-17.0.0_r1/src/effects/imagefilters/SkRuntimeImageFilter.cpp) 与 [uniform 复制后写入](https://android.googlesource.com/platform/external/skia/+/android-17.0.0_r1/include/effects/SkRuntimeEffect.h)。
 
 <!-- gracker-diagram: a239-07-uniform-effect-copy -->
 ![RuntimeShader 更新与 RenderEffect 快照是两层状态](../../assets/diagrams/ch22/a239-07-uniform-effect-copy.png)
 
 图：仅修改 RuntimeShader 后重画旧 RenderEffect 不会替换其参数副本；动态效果要重新创建并设置。
 
-这个高光示例保持输入 alpha，把 RGB 向 `half3(src.a)` 插值，适用于普通 SDR 高光，并保持透明边缘的预乘关系。AGSL 要求 `main()` 返回预乘 alpha 颜色，也就是透明度为 A 时，RGB 要先乘 A；直接给透明像素加非零 RGB 会破坏该关系。广色域或 HDR 的高光色与亮度应按目标颜色空间另外设计。工程中还要补三个保护：API 33 以下使用静态效果或不加效果；页面不可见时清空效果；低端机或省电模式下关闭动态着色器。
+这个高光示例保持输入 alpha，把 RGB 向 `half3(src.a)` 插值，适用于普通 SDR 高光，并保持透明边缘的预乘关系。AGSL 要求 `main()` 返回预乘 alpha 颜色，也就是透明度为 A 时，RGB 要先乘 A；直接给透明像素加非零 RGB 会破坏该关系。广色域或 HDR 的高光色与亮度应按目标颜色空间另外设计。
+
+工程中还要补三个保护：
+
+- API 33 以下使用静态效果或不加效果；
+- 页面不可见时清空效果；
+- 低端机或省电模式下关闭动态着色器。
 
 
 `RuntimeShader(shaderSource)` 构造时会编译 AGSL，源码不合法，或后续设置的 uniform 名称、类型、分量数量不匹配时，会抛出 `IllegalArgumentException`。构造期解析/编译 AGSL 与驱动在首次绘制准备 GPU 程序不是同一个阶段，首次使用仍应单独测量。不要在动画回调或 Composable 的频繁执行路径里构造它，也不要在页面加载时创建所有着色器。按场景懒创建、按效果实例复用，并在扩大用户范围前用目标设备检查编译失败与驱动差异。如果要提前初始化，只创建首屏短时间内会用到的效果，避免延长启动时间。
@@ -283,14 +295,16 @@ class HighlightEffect {
 
 ### Perfetto 与 GPU 工具观测
 
-`RenderEffect` 导致的卡顿常表现为 UI Thread（应用主线程） 用时不多，RenderThread 或 GPU 用时却增加。我们沿 FrameTimeline（关联计划帧与实际帧的时间线） 把一帧拆开看：expected timeline 是系统给这一帧安排的目标时间，actual timeline 记录实际工作，actual slice（实际时间片） 越过预期截止时间，就说明该帧没有按计划完成。标准 App Window 的 App actual slice（带起止时间的区间事件） 可以覆盖 GPU 工作和缓冲区提交，但 `queueBuffer()` 返回或 App slice 结束，只表示应用已提交缓冲区；SurfaceFlinger 是否 latch（接收缓冲区参与合成）、显示设备是否 present（显示该帧），还要看同一帧的 SurfaceFrame、DisplayFrame 和卡顿类型。
+`RenderEffect` 导致的卡顿常表现为 UI Thread（应用主线程） 用时不多，RenderThread 或 GPU 用时却增加。我们沿 FrameTimeline（关联计划帧与实际帧的时间线） 把一帧拆开看：expected timeline 是系统给这一帧安排的目标时间，actual timeline 记录实际工作，actual slice（实际时间片） 越过预期截止时间，就说明该帧没有按计划完成。
+
+标准 App Window 的 App actual slice（带起止时间的区间事件） 可以覆盖 GPU 工作和缓冲区提交，但 `queueBuffer()` 返回或 App slice 结束，只表示应用已提交缓冲区；SurfaceFlinger 是否 latch（接收缓冲区参与合成）、显示设备是否 present（显示该帧），还要看同一帧的 SurfaceFrame、DisplayFrame 和卡顿类型。
 
 
 排查顺序如下：
 
 1. **FrameTimeline 与截止时间**：截止时间（deadline）是这一帧按计划完成的最晚时刻。API 31+ 可以用 Macrobenchmark（针对完整应用场景的 Jetpack 基准测试） `frameOverrunMs`，或比较 FrameMetrics 的 `TOTAL_DURATION` 与 `DEADLINE`，找出超期帧，再按时间戳核对 expected / actual timeline。平均帧耗时会掩盖偶发慢帧，不适合作为唯一指标。
 2. **UI Thread 与 RenderThread**：UI Thread 用时不多而 RenderThread `DrawFrame` 耗时增加，原因可能是绘制、纹理上传、GPU 提交或等待 GPU；UI Thread 自身耗时很长，则检查布局、绘制命令记录和主线程任务。
-3. **GPU 轨道与计数器**：先枚举设备的 Perfetto producer（写入 trace 数据的组件）实际提供的 counter name/id。若有 `gpu_busy` 或类似利用率计数器，再放进对照。Android 16 CDD 7.1.4.6 规定：设备声明支持 GPU 性能分析后，输出必须符合 Perfetto GPU counters / RenderStages 的数据格式；CDD 没有规定一个统一名为 `gpu_busy` 的计数器，各设备的采样口径和精度也可能不同。计数器不可用或不稳定时，改用 AGI 或厂商工具查看片元着色、纹理采样和内存带宽。
+3. **GPU 轨道与计数器**：先枚举设备的 Perfetto producer（写入 trace 数据的组件）实际提供的 counter name/id。若有 `gpu_busy` 或类似利用率计数器，再放进对照。Android 16 CDD 7.1.4.6 规定：设备声明支持 GPU 性能分析后，输出必须符合 Perfetto GPU counters / RenderStages 的数据格式；CDD 没有规定一个统一名为 `gpu_busy` 的计数器，各设备的采样方式和精度也可能不同。计数器不可用或不稳定时，改用 AGI 或厂商工具查看片元着色、纹理采样和内存带宽。
 4. **开关对照**：在同一设备、页面和操作脚本下，分别测量“无效果 / 小半径 / 大半径 / 静态预渲染”，排除网络、数据加载和动画时序的影响。
 
 AGI 适合在开发和预发布阶段分析 GPU。Frame Profiler 可以直接捕获 Vulkan；捕获 OpenGL ES 时，AGI 要求应用走 OpenGL on ANGLE，由 ANGLE 把 GLES 调用转换到 Vulkan。这条捕获路径改变了图形后端，其结果也就不再是原厂 GLES 驱动下的无扰动测量。System Profiler 能显示哪些计数器和 GPU 时间片，也取决于设备。Android 官方现已把仍处于公测阶段的 Android Performance Analyzer（APA）列为系统性能分析的新推荐工具；切换工具时应保留同一份 Perfetto trace 配置和操作脚本，方便比较前后结果。
@@ -333,7 +347,7 @@ AGI 适合在开发和预发布阶段分析 GPU。Frame Profiler 可以直接捕
 
 #### RenderEffect 与 Hardware Layer 的交互
 
-`RenderEffect` 和 Hardware Layer 都可能让内容先进入离屏 GPU 纹理，但不要把它们混成同一个优化开关。Hardware Layer 的收益来自“内容不变、后续复用”；`RenderEffect` 的收益来自“视觉效果由 GPU 处理”。当一个 View 同时有 `LAYER_TYPE_HARDWARE`、透明度、裁剪和 `RenderEffect` 时，HWUI 的合成策略会更复杂，trace 里也更难把成本归因到某一个属性。
+`RenderEffect` 和 Hardware Layer 都可能让内容先进入离屏 GPU 纹理，但它们是两个独立的优化开关。Hardware Layer 的收益来自“内容不变、后续复用”；`RenderEffect` 的收益来自“视觉效果由 GPU 处理”。当一个 View 同时有 `LAYER_TYPE_HARDWARE`、透明度、裁剪和 `RenderEffect` 时，HWUI 的合成策略会更复杂，trace 里也更难把成本归因到某一个属性。
 
 我们一次只改变一个变量：测出不加 Hardware Layer 时的 `RenderEffect` 成本，再检查 Hardware Layer 是否减少重复绘制。若 Perfetto 中频繁出现 `buildLayer` slice（HWUI 构建硬件图层的时间片），或图形内存反复升降，应先调整 View 层级或缩小效果区域。Hardware Layer 的判断方法见 2.4 节。
 
@@ -353,27 +367,21 @@ Compose 与 View 在 RenderThread 之后共用标准管线，详见 13.1 节。�
 
 ## Canvas 状态、DrawScope 与重绘控制
 
-效果选型确定后，剩下的功夫都在 Compose Canvas 这一侧——绘制状态怎么管、对象怎么复用、invalidate 范围怎么收窄，目标都是让 Runtime effect 只作用在需要处理的内容上。
+效果选型确定后，我们转到 Compose Canvas 这一侧：绘制状态怎么管、对象怎么复用、invalidate 范围怎么收窄，目标都是让 Runtime effect 只作用在需要处理的内容上。
 
-### 1. 讨论范围与版本基线
+### 1. 三条版本线
 
-本节讨论 Android 上的 Compose Canvas。动手前先把三条版本线固定下来：
-
-> 源码版本：平台 `android-17.0.0_r1`，即 Android 17 / API 37；内核 `android17-6.18-2026-06_r6`；Compose UI 1.12.0，源码快照 `963bf914f78b389bdddef0da7f36bee19d897274`。
-
-本节固定使用 2026 年 8 月 15 日复核的 Compose UI 1.12.0 基线；1.13.0-alpha01 是当时的预览记录，后续已有 1.12.1 稳定补丁，具体实现仍按文中固定源码核对。
-
-三条版本线各管一段，要分开记录：
+本节讨论 Android 上的 Compose Canvas。读后面的结论之前，我们先把三条版本线分清，它们各管一段：
 
 - Android platform 决定 View、RecordingCanvas、RenderNode、HWUI、RenderThread 与窗口 buffer 的路径；
 - Compose UI 决定 `Canvas`、绘制类 `Modifier`、`DrawScope` 与 `GraphicsLayer` 的实现；
 - 内核和设备厂商实现会影响线程调度、频率、内存压力与 GPU 驱动等待。
 
-同一台 API 37 设备可以运行多个 Compose 版本，因此从 `android-17.0.0_r1` 推导不出 Compose 1.12.0 的具体实现。
+同一台 API 37 设备可以运行多个 Compose 版本，所以从 `android-17.0.0_r1` 推不出 Compose 1.12.0 的具体实现，两边要分开记录。本节固定使用 2026 年 8 月 15 日复核的 Compose UI 1.12.0 基线；1.13.0-alpha01 是当时的预览记录，后续已有 1.12.1 稳定补丁，具体实现仍按文中固定源码核对。
 
-#### 1.1 常见说法逐条核对
+#### 1.1 常见说法对照
 
-这些说法成立与否，取决于绘制目标、Compose 版本和设备实现这些前提，逐条对照如下。
+这些说法成立与否，取决于绘制目标、Compose 版本和设备实现这些前提。我们逐条对照如下：
 
 | 常见说法 | Android 17 / Compose 1.12.0 的适用边界 |
 | --- | --- |
@@ -387,6 +395,8 @@ Compose 与 View 在 RenderThread 之后共用标准管线，详见 13.1 节。�
 | Android 17 固定改变了 Skia GPU 线程模型 | 该 tag 仍同时保留 HWUI 的 Skia OpenGL 与 Vulkan pipeline（后端管线）；设备选择、驱动和功能开关需要实机证据，平台没有给应用统一切换到某种模型 |
 
 ### 2. Compose Canvas 怎样进入 HWUI
+
+这一节我们顺着一次绘制的路径往下走：先确认 `Canvas` 是什么，再看 `DrawScope` 怎样接到 Android Canvas，最后看绘制目标怎样决定执行方式，并和 View 的 `onDraw(Canvas)` 对一下。
 
 #### 2.1 `Canvas` 是没有子内容的绘制 Modifier
 
@@ -403,7 +413,7 @@ Compose 与 View 在 RenderThread 之后共用标准管线，详见 13.1 节。�
 - `Canvas` 没有可由 `drawContent()` 绘制的业务子节点；
 - `Canvas` 自身不会创建独立 Surface、BufferQueue 或 SurfaceFlinger layer。
 
-在 `onDraw` 中调用 `@Composable` 函数会报错。需要准备字体测量器、图片、Shader、Path 或 `android.graphics.Paint` 时，应在外层组合阶段创建，或使用 `drawWithCache`。
+所以在 `onDraw` 中调用 `@Composable` 函数会报错。需要准备字体测量器、图片、Shader、Path 或 `android.graphics.Paint` 时，应在外层组合阶段创建，或使用 `drawWithCache`。
 
 
 #### 2.2 `DrawScope` 包装 Android Canvas
@@ -412,7 +422,7 @@ Android 端用 `AndroidCanvas` 包装平台 Canvas。`AndroidComposeView.dispatc
 
 > 当前源码出处：[`AndroidCanvas.android.kt`（Compose 1.12.0 源码快照）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui-graphics/src/androidMain/kotlin/androidx/compose/ui/graphics/AndroidCanvas.android.kt)、[`AndroidComposeView.android.kt`（Compose 1.12.0 源码快照）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidComposeView.android.kt)。
 
-这层包装并不会把每个 `drawRect()` 直接变成一个独立 GPU 调用。标准硬件窗口里，一次绘制大致沿下面这条路走完：
+这层包装做的是参数转换，一个 `drawRect()` 到 GPU 工作之间还有下面几步。标准硬件窗口里，一次绘制大致沿这条路走完：
 
 1. UI Thread 执行 Compose 绘制 lambda；
 2. `DrawScope` 把 draw 参数转换为 Android Canvas 调用；
@@ -423,12 +433,12 @@ Android 端用 `AndroidCanvas` 包装平台 Canvas。`AndroidComposeView.dispatc
 
 > 平台源码出处：[`DrawFrameTask.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)、[`CanvasContext.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp)、[Skia OpenGL pipeline](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp) / [Vulkan pipeline](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaVulkanPipeline.cpp)（`android-17.0.0_r1`）。
 
-UI Thread 上的 draw lambda 耗时主要反映 Kotlin 计算、Path/Brush 构造、文本测量、display list 录制和调用开销。draw op 是一条绘制操作，GPU 执行它的时间落在后续的 RenderThread/GPU 区间；所以 draw lambda 的同步耗时，替代不了 GPU 那一段。
+UI Thread 上的 draw lambda 耗时主要反映 Kotlin 计算、Path/Brush 构造、文本测量、display list 录制和调用开销。draw op 是一条绘制操作，GPU 执行它的时间落在后续的 RenderThread/GPU 区间，所以 draw lambda 的同步耗时只能说明录制这一段，GPU 那一段要单独读。
 
 <!-- gracker-diagram: a239-15-canvas-recording -->
 ![DrawScope 包装后的硬件窗口路径](../../assets/diagrams/ch22/a239-15-canvas-recording.png)
 
-图：一次 drawRect 不等于一次独立 GPU 调用；同步录制耗时不能代替后续 GPU 工作时长。
+图：一次 drawRect 到 GPU 调用之间还有录制与同步几步；同步录制耗时与后续 GPU 工作时长是两段。
 
 #### 2.3 绘制目标决定执行方式
 
@@ -441,16 +451,18 @@ UI Thread 上的 draw lambda 耗时主要反映 Kotlin 计算、Path/Brush 构�
 | `GraphicsLayer` | 录制到独立 RenderNode/display list；按属性决定是否离屏 | 图形层重录、属性更新、离屏面积 |
 | `SurfaceView` 或 front-buffer renderer（前缓冲渲染器） | 独立 Surface 与生产节奏 | 自有渲染线程、BufferQueue、图层同步 |
 
-所以“Compose Canvas 使用 GPU”这句话，只对标准硬件目标成立：即使 Activity 窗口开着硬件加速，把同一 View 或 Compose 内容画入 Bitmap 时，当前 Canvas 仍可能是软件 Canvas。
+所以我们说“Compose Canvas 使用 GPU”时，指的只是标准硬件目标：即使 Activity 窗口开着硬件加速，把同一 View 或 Compose 内容画入 Bitmap 时，当前 Canvas 仍可能是软件 Canvas。
 
 
 #### 2.4 与 View `onDraw()` 的关系
 
 Compose Canvas 与 View `onDraw(Canvas)` 都能进入 Android Canvas/HWUI，但两者的 invalidation（失效后请求重绘） 机制、节点树、图形层管理和状态观察不同。给定相同几何、Paint、目标面积和硬件 Canvas，后半段 Skia/GPU 成本可能接近；还可能不同的是 UI Thread 录制成本与失效范围。
 
-所以“Compose Canvas 比 View Canvas 快”“二者完全等价”这两种说法都缺前提；迁移评估要用相同图形、相同构建类型、相同设备和相同帧指标来比。
+所以“Compose Canvas 比 View Canvas 快”“二者完全等价”这两种说法都缺前提；我们做迁移评估时，要用相同图形、相同构建类型、相同设备和相同帧指标来比。
 
 ### 3. 三种绘制 Modifier 的语义
+
+这一节看 `drawBehind`、`drawWithContent` 和 `drawWithCache` 三个入口：前两个管自定义绘制与业务内容的先后顺序，第三个把缓存构建与每帧绘制分开。
 
 #### 3.1 `drawBehind`
 
@@ -521,12 +533,14 @@ fun Sparkline(
 }
 ```
 
-调用方需把 `samples` 作为不可变数据提交；原地修改普通 `MutableList` 不会自动建立 Snapshot 通知。本例在缓存构建阶段拒绝非有限样本，使用 Double 计算跨度，空列表不生成线段；非有限进度按 0 处理。对照失效路径：`samples` 或 `Modifier` lambda 更新会重建缓存，尺寸变化也会重建 Path；`progress.value` 位于绘制 block，只让绘制失效。每个动画帧仍会重新录制 `drawPath` 和 clip 命令——缓存保存的是对象与几何计算结果，不会自动保存上一帧像素。
+调用方需把 `samples` 作为不可变数据提交；原地修改普通 `MutableList` 不会自动建立 Snapshot 通知。本例在缓存构建阶段拒绝非有限样本，使用 Double 计算跨度，空列表不生成线段，非有限进度按 0 处理。
+
+对照失效路径：`samples` 或 `Modifier` lambda 更新会重建缓存，尺寸变化也会重建 Path；`progress.value` 位于绘制 block，只让绘制失效。每个动画帧仍会重新录制 `drawPath` 和 clip 命令，缓存保存的是对象与几何计算结果，上一帧像素不在其中。
 
 <!-- gracker-diagram: a239-18-cache-draw-invalidation -->
 ![drawWithCache 的缓存依赖与每帧绘制分开](../../assets/diagrams/ch22/a239-18-cache-draw-invalidation.png)
 
-图：缓存是对象与几何，不是上一帧像素；普通可变 List 原地修改不会自动通知 Snapshot。
+图：缓存里是对象与几何，上一帧像素不在其中；普通可变 List 原地修改不会自动通知 Snapshot。
 
 没有可缓存对象时，`drawWithCache` 会增加 lambda 与缓存管理。简单的单色 `drawRect()` 使用 `drawBehind` 更合适。
 
@@ -534,11 +548,11 @@ fun Sparkline(
 
 `DrawScope.size` 与绘制 API 使用像素坐标，原点为 `(0, 0)`，x 轴正方向向右，y 轴正方向向下。设计尺寸使用 `dp.toPx()`，与画布大小成比例的图形直接基于 `size` 计算。
 
-`translate`、`rotate`、`scale`、`inset` 和 `withTransform` 只改变当前绘制的坐标，不改变节点在布局阶段报告的宽高。图形变换后越过节点 `bounds` 时，是否可见取决于父级裁剪、图形层、离屏范围和窗口边界。视觉位置变化还要与输入区域、语义和相邻布局一起验证。
+`translate`、`rotate`、`scale`、`inset` 和 `withTransform` 只改变当前绘制的坐标，节点在布局阶段报告的宽高保持原样。图形变换后越过节点 `bounds` 时，是否可见取决于父级裁剪、图形层、离屏范围和窗口范围。视觉位置变化还要与输入区域、语义和相邻布局一起验证。
 
 ### 4. 状态读取决定重启哪个阶段
 
-Compose 会记录 snapshot 状态在哪个 restart scope（可重启作用域）中被读取。状态变化后，系统从对应阶段重新执行必要工作。
+Compose 会记录 snapshot 状态在哪个 restart scope（可重启作用域） 中被读取；状态变化后，系统从对应阶段重新执行必要工作。我们按下表判断最小工作范围：
 
 | 读取位置 | 状态变化后的最小工作范围 | 例子 |
 | --- | --- | --- |
@@ -555,12 +569,12 @@ Compose 会记录 snapshot 状态在哪个 restart scope（可重启作用域）
 - 在 Composable 函数体求出 `val color = colorState.value`，再传给 `Modifier`：变化触发 composition；
 - 在 `drawBehind { drawRect(colorState.value) }` 内读取：变化只触发 drawing。
 
-高频动画只改变像素而不改变节点结构与尺寸时，我们把读取延后到绘制阶段，可以省去 composition 和 layout；若颜色变化还会影响语义、布局或子节点选择，就在对应的较早阶段读取，别为了减少重组把必要更新藏起来。
+高频动画只改像素，节点结构、尺寸都保持原样时，我们把读取延后到绘制阶段，可以省去 composition 和 layout。若颜色变化还会影响语义、布局或子节点选择，就在对应的较早阶段读取，别为了减少重组把必要更新藏起来。
 
 
 #### 4.2 绘制失效仍可能重录 display list
 
-“只触发 drawing”省掉的是 composition/layout 重跑，绘制回调和 display list 仍可能更新，已有像素也不会自动增量复用。
+“只触发 drawing”省掉的是 composition/layout 重跑。绘制回调和 display list 仍可能更新，已有像素也不会自动增量复用。
 
 当 draw node（绘制节点） 失效时，Compose 会重新执行相关绘制 block，并更新对应 display list 或图形层。一个不断增长的 Path 仍可能逐帧重录整条路径。可以采用这些处理方式：
 
@@ -580,9 +594,9 @@ Compose UI 1.12.0 的 `CanvasDrawScope` 有两个延迟创建字段：
 
 > 当前源码出处：[`CanvasDrawScope.kt`（Compose 1.12.0 源码快照）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui-graphics/src/commonMain/kotlin/androidx/compose/ui/graphics/drawscope/CanvasDrawScope.kt)。
 
-第一次需要时创建，后续 draw call 复用。因此，使用 `drawRect(color)`、`drawCircle()` 或 `drawPath(..., style = Stroke)` 不会为每次调用新建底层 Paint。
+第一次需要时创建，后续 draw call 复用。所以 `drawRect(color)`、`drawCircle()`、`drawPath(..., style = Stroke)` 这些调用复用的都是内部已有的底层 Paint。
 
-仍需留意这些应用对象：
+我们自己创建的对象仍要逐项留意：
 
 - 每帧新建复杂 `Path`；
 - 每帧生成渐变 Brush/Shader；
@@ -623,10 +637,10 @@ fun LegacyDrawableCanvas(
 }
 ```
 
-这段代码每次绘制只更新 `bounds` 并调用 `Drawable.draw()`，不会新建 Drawable 或 Paint。`drawIntoCanvas` 是兼容入口；已有 `DrawScope` API 能表达的图形优先使用 Compose API，减少平台类型耦合。
+这段代码每次绘制只更新 `bounds` 并调用 `Drawable.draw()`，Drawable 和 Paint 都已在外层 `remember` 里建好。`drawIntoCanvas` 是兼容入口；已有 `DrawScope` API 能表达的图形优先使用 Compose API，减少平台类型耦合。
 
 
-#### 5.3 缓存不能脱离生命周期
+#### 5.3 缓存的生命周期
 
 缓存 Path、Bitmap、Shader 或 GraphicsLayer 时，生命周期要一并定下来：
 
@@ -636,7 +650,7 @@ fun LegacyDrawableCanvas(
 - 是否会同时保留旧列表和新几何；
 - 多窗口或不同 density 下是否发生错误共享。
 
-大对象保留时间过长，可能只是拿内存压力换较小的 CPU 节省；这笔账要结合对象分配、GC（垃圾回收）、图形内存与帧数据一起算。
+大对象保留时间过长，可能只是拿内存压力换较小的 CPU 节省；这笔账我们要结合对象分配、GC（垃圾回收）、图形内存与帧数据一起算。
 
 ### 6. `graphicsLayer`：display list 隔离与离屏合成
 
@@ -655,7 +669,7 @@ Android 12—17 都走 API 29+ 实现。`graphicsLayer` 仍属于宿主 App Wind
 
 #### 6.2 图形层不等于离屏纹理
 
-图形层的基础能力是隔离绘制指令：内容未失效时，父节点变化可以重新引用已有 display list，子树的 Kotlin 绘制代码就不必再执行；至于结果要不要栅格化到离屏 buffer，由 compositing（合成） 条件决定。
+图形层的基础能力是隔离绘制指令：内容未失效时，父节点变化可以重新引用已有 display list，子树的 Kotlin 绘制代码就可以跳过；至于结果要不要栅格化到离屏 buffer，由 compositing（合成） 条件决定。
 
 <!-- gracker-diagram: a239-21-layer-recording -->
 ![GraphicsLayer 首先隔离绘制命令](../../assets/diagrams/ch22/a239-21-layer-recording.png)
@@ -675,10 +689,10 @@ Android 12—17 都走 API 29+ 实现。`graphicsLayer` 仍属于宿主 App Wind
 - `colorFilter` 非空；
 - 显式 `Offscreen`。
 
-`Auto` 下 alpha 小于 1 会创建离屏 buffer；overscroll（越界滚动效果） 与 RenderEffect 也会需要离屏。离屏目标通常采用图形层 `bounds`，局部效果不宜包住全屏父节点。
+`Auto` 下 alpha 小于 1 会创建离屏 buffer；overscroll（越界滚动效果） 与 RenderEffect 也会需要离屏。离屏目标通常采用图形层 `bounds`，所以局部效果只包住它需要的区域就够了。
 
 
-Compose UI 1.12.0 增加了 `LayerOutsets`，在 Android 12 及以上把图形层的可视边界往外扩，避免内容进入离屏 buffer 后仍被原先的 bounds 裁掉；布局尺寸、`clip`、阴影和变换的基准都保持原样。`outsets` 越大，离屏 buffer 的像素面积越大，应按效果所需范围设置。
+Compose UI 1.12.0 增加了 `LayerOutsets`，在 Android 12 及以上把图形层的可视范围往外扩，避免内容进入离屏 buffer 后仍被原先的 bounds 裁掉。布局尺寸、`clip`、阴影和变换的基准都保持原样。`outsets` 越大，离屏 buffer 的像素面积越大，应按效果所需范围设置。
 
 #### 6.3 `ModulateAlpha` 会改变重叠像素
 
@@ -689,7 +703,7 @@ Compose UI 1.12.0 增加了 `LayerOutsets`，在 Android 12 及以上把图形�
 
 #### 6.4 属性动画使用 lambda overload
 
-`graphicsLayer {}` 允许在 block 内读取 Compose 状态；变化只更新图形层属性，不触发 recomposition 与 remeasure（重新测量）。block 可能被调用多次，内部应只做属性赋值。
+`graphicsLayer {}` 允许在 block 内读取 Compose 状态；变化只更新图形层属性，recomposition 与 remeasure（重新测量） 都省掉。block 可能被调用多次，内部应只做属性赋值。
 
 这个示例旋转一份内容不变的图标。
 
@@ -710,13 +724,13 @@ fun RotatingIcon(
 }
 ```
 
-这段代码在 `angle.value` 变化时更新 RenderNode rotation（旋转） 属性；图标内容没有失效时，无需重跑绘制 block。RenderThread/GPU 仍要在每个可见动画帧合成变换后的图形层。
+这段代码在 `angle.value` 变化时更新 RenderNode rotation（旋转） 属性；图标内容保持有效，绘制 block 就无需重跑。RenderThread/GPU 仍要在每个可见动画帧合成变换后的图形层。
 
 #### 6.5 多层嵌套的成本
 
 每个 `graphicsLayer` 至少增加 RenderNode、属性同步、几何变换/裁剪处理和 display list 引用。触发 offscreen（离屏渲染） 时，还会增加中间 render target（GPU 渲染目标）、清理、栅格化与采样。
 
-嵌套数量本身没有通用安全阈值，评审时逐层问一遍：
+嵌套数量本身没有通用安全阈值，我们评审时逐层问一遍：
 
 - 哪些层只为一个默认属性而存在；
 - 多个相邻变换能否放进同一层；
@@ -746,7 +760,7 @@ fun RotatingIcon(
 
 `BlendMode.Clear`、`DstIn`、`SrcIn` 等需要明确与哪些像素混合。没有离屏隔离时，操作可能影响父 Canvas 已有内容；使用 `Offscreen` 可以把影响限制在当前图形层 `bounds`。
 
-不要为所有混合操作固定使用 Offscreen。简单的 `SrcOver`、不重叠 alpha 或普通裁剪可能不需要中间目标。正确性可用对照截图验证，性能再用 GPU 与帧数据判断。
+Offscreen 留给上面这些需要隔离的混合操作；像简单的 `SrcOver`、不重叠 alpha 或普通裁剪，可能用不上中间目标。正确性可用对照截图验证，性能再用 GPU 与帧数据判断。
 
 
 #### 7.3 渐变与 RuntimeShader
@@ -789,18 +803,18 @@ fun ShaderBackground(
 }
 ```
 
-这段代码要求 API 33，并应在低版本提供普通 Brush 作为降级方案。它避免每帧编译 AGSL 或新建 Shader，分辨率至少设为 1，非有限时间按 0 处理。这里 shader 直接作为 Paint/Brush 的绘制输入，当前绘制会取得它更新后的 native instance；这与前文 `RenderEffect` 保存图像滤镜参数副本的路径不同。全屏 `drawRect` 仍会执行每个 fragment（片元，最终对应待计算像素）的着色工作，缓存对象不会降低逐像素数学成本。
+这段代码要求 API 33，并应在低版本提供普通 Brush 作为降级方案。它避免每帧编译 AGSL 或新建 Shader，分辨率至少设为 1，非有限时间按 0 处理。这里 shader 直接作为 Paint/Brush 的绘制输入，当前绘制会取得它更新后的 native instance；这与前文 `RenderEffect` 保存图像滤镜参数副本的路径不同。全屏 `drawRect` 仍会执行每个 fragment（片元，最终对应待计算像素） 的着色工作，逐像素的数学成本和缓存与否无关。
 
 <!-- gracker-diagram: a239-25-brush-uniform -->
 ![ShaderBrush 直接绘制读取更新后的 shader](../../assets/diagrams/ch22/a239-25-brush-uniform.png)
 
-图：直接画 ShaderBrush 与 RenderEffect 参数副本是不同消费路径；不要混用缓存规则。
+图：直接画 ShaderBrush 与 RenderEffect 参数副本是两条消费路径，缓存规则要分开记。
 
 ### 8. Bitmap 与 Canvas 的互操作
 
 #### 8.1 Hardware Bitmap 适合作为只读绘制源
 
-`Bitmap.Config.HARDWARE` 从 API 26 提供，像素位于图形内存且 Bitmap 永远不可变。它适合解码后只用于显示的图片：可以包装为 Compose `ImageBitmap` 画到标准硬件 Canvas。反过来，继续写像素的可变 Bitmap、`Canvas(bitmap)` 这种可写目标、把图片源画到 software Canvas，这几种用法它都不支持；需要读回像素、软件滤镜或画入 Bitmap 时，改用软件内存分配或显式复制。
+`Bitmap.Config.HARDWARE` 从 API 26 提供，像素位于图形内存且 Bitmap 永远不可变。它适合解码后只用于显示的图片：可以包装为 Compose `ImageBitmap` 画到标准硬件 Canvas。反过来，继续写像素的可变 Bitmap、`Canvas(bitmap)` 这种可写目标、把图片源画到 software Canvas，都要改用软件内存分配或显式复制；需要读回像素、软件滤镜或画入 Bitmap 时也是这样。
 
 Hardware Bitmap 的零拷贝是有条件的：缩放、颜色空间转换、采样、RenderEffect、离屏图形层与窗口合成都可能增加 GPU 工作。
 
@@ -811,7 +825,7 @@ Hardware Bitmap 的零拷贝是有条件的：缩放、颜色空间转换、采�
 
 #### 8.3 `drawImage` 仍要控制解码与目标尺寸
 
-解码尺寸要应用自己选定，Canvas 不管这件事，大图缩到很小仍会占用解码内存和采样带宽。图片加载应在解码阶段设置目标尺寸、颜色空间和 allocator（像素存储分配方式），详见 22.9。
+解码尺寸由应用自己选定，Canvas 不负责这一步，大图缩到很小仍会占用解码内存和采样带宽。图片加载应在解码阶段设置目标尺寸、颜色空间和 allocator（像素存储分配方式），详见 22.9。
 
 ### 9. 常见自定义绘制场景
 
@@ -826,7 +840,7 @@ Hardware Bitmap 的零拷贝是有条件的：缩放、颜色空间转换、采�
 5. 大数据更新使用不可变快照，避免 draw 时遍历正在修改的集合；
 6. 用 Macrobenchmark 固定缩放、拖动和 fling（惯性滚动） 场景。
 
-Canvas 省的是 Composable 节点数量；draw op 数量、Path 复杂度和文字栅格成本并没有跟着省。
+Canvas 省的是 Composable 节点数量，draw op 数量、Path 复杂度和文字栅格成本照旧。
 
 #### 9.2 粒子与动画背景
 
@@ -852,7 +866,7 @@ Canvas 省的是 Composable 节点数量；draw op 数量、Path 复杂度和文
 - 缩小无效区域和对象分配；
 - 在后台做保存、压缩与矢量简化。
 
-专业手写关注触笔到像素显示的总延迟。`CanvasFrontBufferedRenderer` 使用 SurfaceView、front buffer（前缓冲）与 multi buffer（多缓冲），并在内部渲染线程回调，适合评估低延迟路径。它会引入独立图层、Surface 生命周期、transaction 和 tearing（画面撕裂）等权衡，不是普通 Compose Canvas 的透明替换。
+专业手写关注触笔到像素显示的总延迟。`CanvasFrontBufferedRenderer` 使用 SurfaceView、front buffer（前缓冲）与 multi buffer（多缓冲），并在内部渲染线程回调，适合评估低延迟路径。它会引入独立图层、Surface 生命周期、transaction 和 tearing（画面撕裂）等权衡；从普通 Compose Canvas 换过来之前，这些代价要一起评估。
 
 #### 9.4 动态全屏 Shader
 
@@ -865,7 +879,7 @@ RuntimeShader 适合连续程序化背景，但应准备：
 - shader uniform 与时间基准；
 - 大面积离屏、RenderEffect 和多重采样检查。
 
-减少 Kotlin 分配不会消除 shader 的 GPU 成本。Perfetto 要同时查看应用帧、RenderThread、GPU frequency/queue（频率与任务队列） 和设备热状态。
+shader 的 GPU 成本，不会因为 Kotlin 分配减少而消失。Perfetto 要同时查看应用帧、RenderThread、GPU frequency/queue（频率与任务队列） 和设备热状态。
 
 #### 9.5 自定义绘制仍要提供语义
 
@@ -884,7 +898,7 @@ Canvas 中的线、点、柱和图标不会自动成为独立语义节点。纯�
 | 游戏或大量持续 GPU 工作 | UI overlay 可保留 Compose | 主体使用 EGL/Vulkan/引擎 |
 | 需要独立渲染线程 | 绘制 block 仍由 Compose 绘制阶段调用 | 独立生产者可自行调度 |
 
-SurfaceView 会创建独立 SurfaceControl layer，并带来 Z-order（图层前后顺序）、同步、生命周期、截图和无障碍协调。TextureView 把外部 buffer 再采样进宿主窗口，也不是默认的性能升级。选择要依据像素生产者、刷新节奏与合成需求。
+SurfaceView 会创建独立 SurfaceControl layer，并带来 Z-order（图层前后顺序）、同步、生命周期、截图和无障碍协调。TextureView 把外部 buffer 再采样进宿主窗口，是否更快同样要实测。选择要依据像素生产者、刷新节奏与合成需求。
 
 
 ### 11. 性能工具：分别量 UI 录制、RenderThread 与 GPU
@@ -895,11 +909,11 @@ SurfaceView 会创建独立 SurfaceControl layer，并带来 Z-order（图层前
 
 - API 31+ 的 `frameOverrunMs`，表示超出帧截止时间的毫秒数；
 - `frameDurationCpuMs`：按 Macrobenchmark 1.5.0 查询，是从 UI 帧开始到对应 RenderThread 结束的墙钟跨度，包含可能的等待，不是两线程 Running 时间的加总；
-- `frameCount`：识别该测量区间内被统计的帧数变化，不能仅凭它判断哪些帧无效或卡顿。
+- `frameCount`：识别该测量区间内被统计的帧数变化；哪些帧无效或卡顿，还要结合另外两项指标来看。
 
 Canvas 性能场景应固定输入轨迹、数据、动画时长、viewport、图片缓存和 shader warmup（预热）。目标应用应处于 profileable、non-debuggable 的构建状态，并保留每轮 trace。
 
-#### 11.2 Perfetto 没有稳定的 Canvas 单节点事件
+#### 11.2 Perfetto 里的 Canvas 耗时定位
 
 在 Perfetto 里找单个 Canvas 的耗时，我们先要认清一个现实：trace 按时间记录系统与应用事件，Compose 1.12.0 的 `AndroidComposeView.dispatchDraw()` 虽然带有 `AndroidOwner:draw` 事件，但它量的是根节点绘制加 dirty layer（待更新图形层）处理这一整段，单个 Canvas 的耗时要从更窄的区间里再分出来。
 
@@ -925,7 +939,7 @@ Canvas 性能场景应固定输入轨迹、数据、动画时长、viewport、�
 
 #### 11.4 Layout Inspector 能看什么
 
-Layout Inspector 能看到 Compose 节点树、图形层、重组/跳过计数和 `Modifier` 顺序；绘制失效次数和每个 Canvas 的 GPU 时间它给不了。正式计时时关掉 Inspector，用接近发布配置的构建复测。
+Layout Inspector 能看到 Compose 节点树、图形层、重组/跳过计数和 `Modifier` 顺序；绘制失效次数和每个 Canvas 的 GPU 时间不在它的范围内。正式计时时关掉 Inspector，用接近发布配置的构建复测。
 
 #### 11.5 Baseline Profile 覆盖的范围
 
@@ -938,7 +952,7 @@ Baseline Profile 可以覆盖图表页面、Canvas 绘制代码、数据准备�
 - RenderEffect/Offscreen 带宽；
 - SurfaceFlinger 或驱动等待。
 
-生成 profile 后，还要用 `CompilationMode.Partial` 等对应生产条件的构建验证——“已经依赖 Profile Installer”这句话，代替不了测量。
+生成 profile 后，还要用 `CompilationMode.Partial` 等对应生产条件的构建验证，“已经依赖 Profile Installer”这句话本身算不上测量。
 
 ### 12. Android 12 到 17 的版本变化
 
@@ -1011,17 +1025,17 @@ Canvas/RenderNode/HWUI 主路径延续。设备刷新率、frame-rate hint（帧
 
 ### Canvas 小结
 
-Compose Canvas 在 Android 上沿用 Canvas、RenderNode 和 HWUI 路径。`Canvas` 是一个带 `drawBehind` 的 Spacer；`DrawScope` 提供绘制接口并复用内部 Paint；AndroidComposeView 再把命令送入宿主窗口的 display list。
+Compose Canvas 在 Android 上沿用 Canvas、RenderNode 和 HWUI 路径。`Canvas` 是一个带 `drawBehind` 的 Spacer，`DrawScope` 提供绘制接口并复用内部 Paint，AndroidComposeView 再把命令送入宿主窗口的 display list。
 
-性能分析要区分三段：UI Thread 的几何计算与录制、RenderThread 的树准备与 Skia 提交、GPU 的像素和离屏工作。`drawWithCache` 处理对象与几何复用，`graphicsLayer` 处理指令隔离和属性变换；它们都不会自动减少复杂 Path、全屏 shader 或多重离屏的像素成本。
+性能分析要区分三段：UI Thread 的几何计算与录制、RenderThread 的树准备与 Skia 提交、GPU 的像素和离屏工作。`drawWithCache` 处理对象与几何复用，`graphicsLayer` 处理指令隔离和属性变换；复杂 Path、全屏 shader 或多重离屏的像素成本仍然在。
 
-Android 17 没有 Compose Canvas 专属显示管线。我们分析时应固定 Compose 与平台版本，控制状态读取阶段和缓存失效范围，再用 Macrobenchmark 与 Perfetto 沿 FrameTimeline、UI Thread、RenderThread、GPU、SurfaceFlinger 逐段验证。
+到 Android 17 为止，Compose Canvas 走的仍是标准显示管线，没有专属管线。我们分析时应固定 Compose 与平台版本，控制状态读取阶段和缓存失效范围，再用 Macrobenchmark 与 Perfetto 沿 FrameTimeline、UI Thread、RenderThread、GPU、SurfaceFlinger 逐段验证。
 
 ## 全文小结
 
-Runtime 图形效果和 Compose Canvas 的共同主线是“先确定效果作用在哪块内容、多大面积，再算这块面积每帧变化什么”。`RenderEffect`、RuntimeShader、`graphicsLayer` 和 `saveLayer()` 可以把工作留在 HWUI/GPU 路径，但不会消除离屏目标、采样、像素填充、带宽和图形内存成本；作用面积、内容变化率和效果链长度才是降级与选型的输入。
+Runtime 图形效果和 Compose Canvas 的共同主线是“先确定效果作用在哪块内容、多大面积，再算这块面积每帧变化什么”。`RenderEffect`、RuntimeShader、`graphicsLayer` 和 `saveLayer()` 可以把工作留在 HWUI/GPU 路径，离屏目标、采样、像素填充、带宽和图形内存成本仍然在；降级与选型看的还是作用面积、内容变化率和效果链长度。
 
-Compose Canvas 侧要把组合、绘制回调、display list 录制和 GPU 执行分开：`drawWithCache` 缓存的是对象与几何，`graphicsLayer` 隔离的是命令和属性，两者都不会无条件复用上一帧的像素。最终验收要同时证明：一个局部视觉效果没有把 UI 录制、RenderThread/GPU、图形内存和 actual present 拖过当前帧的 deadline。
+Compose Canvas 侧要把组合、绘制回调、display list 录制和 GPU 执行分开：`drawWithCache` 缓存的是对象与几何，`graphicsLayer` 隔离的是命令和属性，两者对上一帧像素的复用都是有条件的。最终验收要同时证明：一个局部视觉效果没有把 UI 录制、RenderThread/GPU、图形内存和 actual present 拖过当前帧的 deadline。
 
 ## 参考资料
 
@@ -1056,7 +1070,7 @@ Compose Canvas 侧要把组合、绘制回调、display list 录制和 GPU 执�
 - [Brush and RuntimeShader](https://developer.android.com/develop/ui/compose/graphics/draw/brush)：AGSL `RuntimeShader`、`ShaderBrush` 与 API 33 要求。
 - [Compose UI release notes](https://developer.android.com/jetpack/androidx/releases/compose-ui)：Compose UI 各版本变化与 `LayerOutsets` 引入记录。
 - [Google Maven：Compose UI 版本元数据](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui/maven-metadata.xml)：核对 1.12.0 稳定版与 1.13.0-alpha01 预览版。
-- [`LayerOutsets` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/LayerOutsets)：扩大图形层可视边界的语义与限制。
+- [`LayerOutsets` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/LayerOutsets)：扩大图形层可视范围的语义与限制。
 - [`Canvas.kt`，Compose 1.12.0 源码快照](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/Canvas.kt)：`Spacer(modifier.drawBehind(onDraw))` 实现。
 - [`DrawModifier.kt`（Compose 1.12.0 源码快照），Compose 1.12.0 源码快照](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/draw/DrawModifier.kt)：绘制 Modifier 顺序、缓存失效与 `CacheDrawScope`。
 - [`CanvasDrawScope.kt`，Compose 1.12.0 源码快照](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui-graphics/src/commonMain/kotlin/androidx/compose/ui/graphics/drawscope/CanvasDrawScope.kt)：内部填充/描边 Paint 的延迟创建与复用。
