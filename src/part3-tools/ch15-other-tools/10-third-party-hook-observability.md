@@ -2,12 +2,12 @@
 title: 三方性能库、Hook 与可观测性基础设施
 chapter: '15.10'
 section: '15.10'
-status: ready-for-review
+status: finalized
 last_rework_at: '2026-12-15T09:40:14+08:00'
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 + AndroidX metrics / Android Vitals docs + Android page-size docs + GitHub upstream releases and READMEs + btrace 3.1.0 + Measure Android 0.22.0 / self-hosted platform 0.13.0; native headers ByteHook 1.1.2 / ShadowHook 2.0.1 and manuals; source review 2026-10-25 + ByteHook 1.1.2 / ShadowHook 2.0.1
+last_verified: '2026-12-15'
+last_source_verified_at: '2026-12-15'
+last_verified_against: AOSP android-17.0.0_r1; Android Developers, AndroidX, Perfetto, Firebase; Matrix 3b8293bd; KOOM 2.2.2 / 2.2.3 sources and AARs; Booster 5.1.0 JAR and 49875b66; ByteHook 1.1.2 / ShadowHook 2.0.1 manuals, sources and AAR headers; btrace 3.1.0; Measure Android 0.22.0 / platform 0.13.0
 confidence: medium
 last_idle_audit_at: '2026-10-06T14:35:34+08:00'
 sources:
@@ -81,6 +81,36 @@ sources:
   path: https://github.com/Tencent/matrix/releases/tag/v2.1.0
 - type: reference
   path: https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.2
+- type: reference
+  path: https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3
+- type: reference
+  path: https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-monitor-base/src/main/java/com/kwai/koom/base/DefaultInitTask.kt
+- type: reference
+  path: https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-thread-leak/src/main/java/com/kwai/performance/overhead/thread/monitor/ThreadMonitor.kt
+- type: reference
+  path: https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-native-leak/src/main/java/com/kwai/koom/nativeoom/leakmonitor/LeakMonitor.kt
+- type: reference
+  path: https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-java-leak/src/main/java/com/kwai/koom/javaoom/monitor/OOMMonitor.kt
+- type: reference
+  path: https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-analyzer-cli/src/main/java/com/tencent/matrix/resource/analyzer/CLIMain.java
+- type: reference
+  path: https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/io_canary_jni.cc
+- type: reference
+  path: https://github.com/didi/booster/blob/v5.1.0/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt
+- type: reference
+  path: https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt
+- type: official
+  path: https://developer.android.com/build/releases/gradle-plugin-api-updates
+- type: official
+  path: https://source.android.com/docs/core/runtime/art-ti
+- type: official
+  path: https://developer.android.com/ndk/reference/group/tracing
+- type: official
+  path: https://developer.android.com/ndk/guides/asan
+- type: official
+  path: https://developer.android.com/ndk/guides/hwasan
+- type: official
+  path: https://perfetto.dev/docs/data-sources/java-heap-profiler
 - type: aosp
   path: bionic/linker/linker.cpp
 - type: aosp
@@ -118,7 +148,7 @@ consolidated_from:
 
 ### 三方性能库补足的场景
 
-排查性能问题时，我们手上先有的往往是官方工具：Trace 按时间记录系统与应用事件，Perfetto 适合分析跨进程时间线，Simpleperf 是 Android 的 CPU 采样分析器，Android Studio Profiler 提供 CPU、内存和网络等交互式分析。它们都适合在可控设备上还原现场。
+在可控设备上复现问题时，我们可以用 Perfetto 把系统和应用的 Trace 放在同一条时间线上，用 Simpleperf 采样 CPU 热点，或用 Android Studio Profiler 分析 CPU 和内存。要看网络请求，在 Android Studio 的 App Inspection 里打开 [Network Inspector](https://developer.android.com/studio/debug/network-profiler)。它支持 `HttpsURLConnection` 和 `OkHttp`；应用用了其他网络库，面板里没看到请求也不能断定应用没发请求。
 
 到了线上，问题对工具的要求多出几项：我们要能只对部分运行采集，并按版本和设备分组。异常发生前就要保留线索、控制采集开销，并把同一次会话中的崩溃、卡顿、内存和网络事件关联起来——这里的会话指 App 一段连续的使用期。这些工程能力主要靠三方库补齐。
 
@@ -139,13 +169,13 @@ consolidated_from:
 | 研发侧工具箱 | DoKit、Rabbit、BlockCanary | 开发和测试设备上的快速反馈 | 生产采样、后端聚合和告警 |
 | 可观测性平台 | Firebase Performance、Measure | 上传、聚合、筛选、会话关联 | 本地源码级定位 |
 
-截至 2026 年 10 月 25 日，几个项目的版本基线如下。AGP 是 Android Gradle Plugin；R8（Android 构建中的代码压缩、优化与混淆工具）是构建链里的压缩与优化器。发布版本只说明上游交付了什么；它与当前项目的 AGP、R8、ROM 和安全策略是否相容，要靠我们自己的验证来回答。
+下面列的是各节讨论的版本。AGP 是 Android Gradle Plugin，R8 负责代码压缩、优化与混淆。拿到发布包，还得用项目实际的 AGP、R8、ROM 和安全策略验证。比如在 Android 17 的 arm64 设备上，KOOM 的 Native Leak 能通过系统版本检查，Thread Leak 却会在加载库之前返回。
 
 | 项目 | 可核对的上游版本 | 接入前应关注的状态 |
 |---|---|---|
 | Matrix | <code>v2.<wbr>1.<wbr>0</code> | README 仍声明 Gradle 插件支持 AGP 3.5/4.0/4.1 |
-| KOOM | <code>v2.<wbr>2.<wbr>2</code> | Java 模块支持 API 21+；Native/Thread 模块限 API 24+、arm64 |
-| Booster | <code>v5.<wbr>1.<wbr>0</code> | 发布版 README 兼容表止于 AGP 8.2；主分支已有更高 AGP 适配代码 |
+| KOOM | <code>v2.<wbr>2.<wbr>2</code> / <code>v2.<wbr>2.<wbr>3</code> | Java 模块默认允许的 API 范围从 21–34 扩到 21–37；Native Leak 要求 API 24+，Thread Leak 的入口只放行 API 27–34。后两个模块的 AAR 都只带 arm64-v8a 库 |
+| Booster | <code>v5.<wbr>1.<wbr>0</code> | 兼容表对 AGP 8.0–8.2 列出了最低版本，对 8.3–8.5 标为 N/A |
 | btrace | <code>v3.<wbr>1.<wbr>0</code> | Android 8.0+、64 位；对象分配监控暂不支持 Android 15+ |
 | LeakCanary | 稳定线 <code>2.<wbr>14</code>；最新预览版 <code>3.<wbr>0-alpha-9</code> | 官方稳定接入示例使用 <code>debug<wbr>Implementation</code>；不能把 3.x Alpha 当成稳定升级 |
 | Measure | Android SDK <code>0.<wbr>22.<wbr>0</code>；自托管平台 <code>0.<wbr>13.<wbr>0</code> | SDK、Gradle 插件与服务端各自发版；升级前要按兼容说明配套验证 |
@@ -161,26 +191,26 @@ Hook 指在运行时拦截函数调用或系统行为。Matrix 各模块对 Hook
 
 - **APK Checker**：检查包体、资源、Native 库和构建产物
 - **Trace Canary**：卡顿、ANR（Application Not Responding，应用无响应）、启动耗时、帧率监控
-- **Resource Canary**：Activity 泄漏与重复 Bitmap 检测
+- **Resource Canary**：Activity 泄漏与重复 Bitmap 检测（上游命令行分析器仅对 API 26 以下的快照执行后者）
 - **IO Canary**：文件 I/O 性能问题检测、Closeable 泄漏监控
 - **SQLiteLint**：SQLite 使用规范检测
 - **Battery Canary**：耗电行为监控
 - **Memory Hook / Pthread Hook / MemGuard**：Native 分配、线程资源和堆内存安全问题
 
-模块清单和公开能力可在 [Matrix README](https://github.com/Tencent/matrix/blob/master/README.md) 核对。各模块支持的系统版本、ABI 和构建链可能不同，我们接入哪个模块，就验证哪个模块。
+模块清单和公开能力可在 [Matrix README](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/README.md) 核对。各模块支持的系统版本、ABI 和构建链可能不同，我们接入哪个模块，就验证哪个模块。
 
 <!-- gracker-diagram: ch15-10-02-matrix-plugins -->
 ![Matrix 模块与接入方平台的分工](../../assets/diagrams/ch15/ch15-10-02-matrix-plugins.png)
 
-图：Matrix 统一插件生命周期和问题回调，各模块按不同机制采集。 存储、脱敏、上传、聚合和告警由接入方补齐；模块兼容范围分别验证。
+图：Matrix 统一插件生命周期和问题回调，各模块按不同机制采集。存储、脱敏、上传、聚合和告警由接入方补齐；模块兼容范围分别验证。
 
 #### Trace Canary 的三类观测手段
 
 Trace Canary 关注卡顿、慢方法、启动、帧率和 ANR 线索。我们把它拆成“方法记录”“主线程消息观测”和“ANR 检测”三块来看——三块的触发条件不同，可信程度也不同。
 
-**方法记录**由 Gradle 插件改写编译后的 class：在方法入口和出口调用 `AppMethodBeat`，再以 method id（方法编号）、时间和线程内执行顺序还原调用片段。`Constants.DEFAULT_EVIL_METHOD_THRESHOLD_MS` 在当前主分支（功能开发分支）为 700 ms。这个值是上游的默认配置，Android 卡顿或 ANR 的判定线由系统另行给出。包过滤、排除名单、插桩规模和内存 buffer（缓冲区）策略都会改变开销与可见范围。
+**方法记录**靠 Gradle 插件在方法入口和出口插入 `AppMethodBeat` 调用。看 [AppMethodBeat.i/o](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/core/AppMethodBeat.java#L223-L282) 会发现，入口监听器能收到线程 ID，但写入方法缓冲区前还要判断是不是主线程。因此我们能按方法编号、时间和顺序还原主线程的调用片段，不能拿它当所有线程的调用记录。慢方法默认阈值是 700 ms，可以调整；它不决定系统是否判定 ANR。包过滤、排除名单、插桩规模和缓冲区策略都会改变开销与可见范围。
 
-**主线程观测**通过 Looper 的消息分发与 `UIThreadMonitor` / `FrameTracer` 组织采样。“单帧超过 16.6 ms”要放在刷新率背景下读：设备可能运行在 60、90、120 Hz 或动态刷新率下，帧预算取决于该帧所在的 VSync（显示垂直同步）时间线。应用侧采到的慢消息或掉帧，仍要拿到 Perfetto 里和 `Choreographer#doFrame`、RenderThread、SurfaceFlinger 与调度事件对齐。
+**主线程观测**要分开看消息和帧。Looper 的一条消息不一定对应一帧。以 [FrameTracer](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/tracer/FrameTracer.java#L234-L255) 为例，API 24 起通过 Activity 生命周期回调给 Window 注册 `OnFrameMetricsAvailableListener`，更早的系统走 `UIThreadMonitor`。“单帧超过 16.6 ms”要放在刷新率背景下读：设备可能运行在 60、90、120 Hz 或动态刷新率下，帧预算取决于该帧所在的 VSync（显示垂直同步）时间线。应用侧采到的慢消息或掉帧，仍要拿到 Perfetto 里和 `Choreographer#doFrame`、RenderThread、SurfaceFlinger 与调度事件对齐。
 
 **ANR 线索**有两条路径。一次主线程 dispatch（消息分发）开始时，`LooperAnrTracer` 会安排一个延迟 5 秒执行的检查任务，分发正常结束时就移除还在排队的任务。这 5 秒是 Matrix 等待消息分发结束的时间。单凭超时日志，还判断不了系统是否认定这次阻塞为 ANR。
 
@@ -192,7 +222,7 @@ Trace Canary 关注卡顿、慢方法、启动、帧率和 ANR 线索。我们�
 
 无论走哪条路，验证范围至少包含 Debug/Release、R8、增量构建、configuration cache（配置缓存）、多模块、动态特性模块和混淆 mapping（符号映射文件）。
 
-上述判断可由 Matrix 的 [`Constants`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/constants/Constants.java)、[`LooperAnrTracer`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/tracer/LooperAnrTracer.java)、[`SignalAnrTracer`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/tracer/SignalAnrTracer.java) 和 [`MatrixTraceLegacyTransform`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-gradle-plugin/src/main/kotlin/com/tencent/matrix/plugin/transform/MatrixTraceLegacyTransform.kt) 交叉核对。
+这里对照的是 Matrix 主分支的 `3b8293bd`，不是对发布包的兼容承诺。采集和构建入口见 [`Constants`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/constants/Constants.java)、[`LooperAnrTracer`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/tracer/LooperAnrTracer.java)、[`SignalAnrTracer`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-trace-canary/src/main/java/com/tencent/matrix/trace/tracer/SignalAnrTracer.java) 和 [`MatrixTraceLegacyTransform`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-gradle-plugin/src/main/kotlin/com/tencent/matrix/plugin/transform/MatrixTraceLegacyTransform.kt)。
 
 
 #### Resource Canary：内存泄漏与冗余 Bitmap
@@ -205,26 +235,28 @@ Resource Canary 在 `Application.ActivityLifecycleCallbacks.onActivityDestroyed(
 
 拿到 HPROF 后，客户端既可以用 `HprofBufferShrinker` 裁剪文件，也可以在设备上分析。接入前我们要按所选路径明确：原始或裁剪后的 HPROF 保存多久、是否允许上传、如何加密，以及分析进程允许用多少 CPU、磁盘和 PSS（按共享页比例计算的物理内存占用）。
 
-上游 README 还列出重复 Bitmap 检测：分析 heap 中存活 Bitmap 的像素缓冲区，找出内容重复的对象。它能提示同一图片被重复 decode（解码）或分散保存在多份缓存中；从像素相同走到可以合并还差几步——密度、色彩空间、可变性、硬件 Bitmap 和生命周期要逐项确认。
+重复 Bitmap 检测还有一道版本限制。上游命令行工具 [`CLIMain`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-analyzer-cli/src/main/java/com/tencent/matrix/resource/analyzer/CLIMain.java#L286-L301) 只在快照对应的 `sdkVersion < 26` 时调用 [`DuplicatedBitmapAnalyzer`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-analyzer-cli/src/main/java/com/tencent/matrix/resource/analyzer/DuplicatedBitmapAnalyzer.java#L87-L109)，后者要从可达的 Bitmap 里读取 `mBuffer`。所以分析 Android 17 的快照时，没报重复图片并不能证明缓存没问题。低版本查到相同像素，也要先核对密度、色彩空间、可变性和生命周期，再决定能否合并。
 
-对应实现可查看 [`ActivityRefWatcher`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-android/src/main/java/com/tencent/matrix/resource/watcher/ActivityRefWatcher.java) 与 [`processor` 目录](https://github.com/Tencent/matrix/tree/master/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-android/src/main/java/com/tencent/matrix/resource/processor)。当前上游默认观察入口面向 Activity；如果项目声明支持 Fragment 检测，应给出所用 fork 的 `FragmentLifecycleCallbacks` 和 watcher 代码，便于核对。
+对应实现可查看 [`ActivityRefWatcher`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-android/src/main/java/com/tencent/matrix/resource/watcher/ActivityRefWatcher.java) 与 [`processor` 目录](https://github.com/Tencent/matrix/tree/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-android/src/main/java/com/tencent/matrix/resource/processor)。当前上游默认观察入口面向 Activity；如果项目声明支持 Fragment 检测，应给出所用 fork 的 `FragmentLifecycleCallbacks` 和 watcher 代码，便于核对。
 
 
 #### IO Canary：文件 I/O 的问题扫描
 
 IO Canary 在 Native 层拦截 `open`、`read`、`write`、`close` 等调用，把文件路径、Java 调用上下文、线程、次数、字节数和耗时汇总给 detector（判定规则）做判定。它依赖上游 Matrix 公共组件内置的 xHook 风格 PLT Hook：PLT 是动态链接函数的跳转表，ELF（Executable and Linkable Format，可执行与链接文件格式）是 Android Native 库使用的二进制格式。
 
-PLT Hook 的覆盖有一条清楚的线：它拦住的是经过目标 ELF 重定位槽的调用。静态链接、同一 ELF 内部直接调用、内联、不同符号变体和未列入 Hook 集合的系统调用都可能走在这条线之外，所以“全量监控”的说法在这里立不住：它覆盖的就是经过这条线的调用。
+查一条漏报，先看 [Native 代理](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/io_canary_jni.cc#L343-L382) 装在哪里。上游只选了 `libopenjdkjvm.so`、`libjavacore.so` 和 `libopenjdk.so`，其中读写代理只装在 `libjavacore.so`。静态链接、内部直调、内联和其他符号路径都可能绕过这些重定位槽。
+
+即使经过了槽，非主线程的代理也会直接调用原函数。比如后台线程打开文件，主线程再读，后台的 `open` 没有登记文件描述符（fd），[`OnRead`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/core/io_info_collector.cc#L45-L72) 就可能找不到对应记录。另一个容易看错的地方是字节数：这里累计的是成功调用传入的 `size`，短读时它可能大于实际返回的字节数。
 
 三个公开 detector 的判定条件，我们按源码逐个过一遍：
 
-- **主线程 I/O**：检查文件操作是否来自主线程，并结合连续读写耗时等条件分类。文件 I/O 在 Perfetto 里可能表现为 Running、Runnable、Sleeping 或 Uninterruptible Sleep，要按 trace 里当时的状态读，D 状态只是其中一种。
-- **小缓冲区**：默认阈值为 4096 B，但源码还要求操作次数大于 20、平均每次读写小于阈值，并且连续读写耗时达到 13 ms——它找的是“频繁小 I/O 已形成可观测成本”，单次 2 KB `read()` 不会触发报警。
-- **短时重复读取**：新路径首先要满足连续读写成本门槛（默认 13 ms）才进入观察；随后在源码的 17 ms 窗口逻辑内，路径、Java 线程、调用栈、文件大小和操作字节数相同的记录达到默认 5 次才报告。写操作会清掉对应观察记录。报告是缓存缺失的候选线索，也可能来自格式探测或刻意的分段读取。
+- **主线程 I/O**：[检测器](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/detector/main_thread_detector.cc#L35-L47) 分开检查单次读写是否超过 13 ms、连续读写累计耗时是否超过配置阈值（默认 500 ms）。满足其中一项就会记录相应类型。在 Perfetto 里还要看当时线程处于 Running、Runnable、Sleeping 还是 Uninterruptible Sleep，不能只找 D 状态。
+- **小缓冲区**：默认阈值为 4096 B，但源码还要求操作次数大于 20、平均每次请求的字节数小于阈值，并且连续读写耗时达到 13 ms——它找的是“频繁小 I/O 已形成可观测成本”，单次 2 KB `read()` 不会触发报警。
+- **短时重复读取**：新路径的连续读写耗时至少达到 13 ms 才进入观察。[检测器](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/detector/repeat_read_detector.cc#L57-L105) 用当前时间减去列表末项的创建时间，超过 17 ms 就清空列表。路径、Java 线程、调用栈、文件大小和请求字节数都相同才累加，默认累计到 5 次就报告。匹配时只加次数，不刷新创建时间。标为写的记录也会清空该路径的列表；[采集器](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/core/io_info_collector.cc#L97-L125) 按首次计入的操作定类型。排查时还要区分缓存缺失、格式探测和有意分段读取。
 
 Java 侧 `CloseGuardHooker` 通过反射替换 `dalvik.system.CloseGuard.Reporter`，用于发现未关闭资源。它依赖非 SDK 实现细节，所以要覆盖 user（量产）与 userdebug（可调试系统）构建、代码混淆、隐藏 API 策略和 OEM（设备厂商）ROM 各组合。反射失败时就降级并记录能力缺失，让业务启动照常进行——这是监控组件要守住的底线。
 
-默认条件可在 [`io_canary_env.h`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-io-canary/src/main/cpp/core/io_canary_env.h)、[`small_buffer_detector.cc`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-io-canary/src/main/cpp/detector/small_buffer_detector.cc) 和 [`CloseGuardHooker`](https://github.com/Tencent/matrix/blob/master/matrix/matrix-android/matrix-io-canary/src/main/java/com/tencent/matrix/iocanary/detect/CloseGuardHooker.java) 中核对。
+默认条件可在 [`io_canary_env.h`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/core/io_canary_env.h)、[`small_buffer_detector.cc`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/cpp/detector/small_buffer_detector.cc) 和 [`CloseGuardHooker`](https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/matrix/matrix-android/matrix-io-canary/src/main/java/com/tencent/matrix/iocanary/detect/CloseGuardHooker.java) 中核对。
 
 
 ### KOOM：聚焦内存问题
@@ -233,20 +265,26 @@ KOOM（Kwai OOM）是快手团队开源的内存监控方案，名字里的 OOM 
 
 #### Java 堆泄漏检测
 
-KOOM 的 Java 模块周期性观察 Java heap（Java 对象堆）、线程数、文件描述符数和 VSS（进程保留的虚拟地址空间）；文件描述符是进程访问文件、Socket 等内核对象时用的数字句柄。一个或多个指标连续越过配置阈值后，`OOMMonitor` 才进入 dump 与分析流程。示例中的 `setHeapThreshold(0.9f)`、`setThreadThreshold(50)` 等值明确标注为测试配置；生产阈值应来自目标设备分层和线上分布，示例值只当参考。
+为什么堆占用已经很高，KOOM 却没留下 HPROF？先确认监控跑在主进程，再看 [`OOMMonitor.call()`](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-java-leak/src/main/java/com/kwai/koom/javaoom/monitor/OOMMonitor.kt#L112-L122) 有没有进入轮询。`sdkVersionMatch()` 返回 false 时，它会直接停止。上游 `DefaultInitTask` 在 [2.2.2](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.2/koom-monitor-base/src/main/java/com/kwai/koom/base/DefaultInitTask.kt#L24-L35) 只放行 API 21–34，[2.2.3](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-monitor-base/src/main/java/com/kwai/koom/base/DefaultInitTask.kt#L24-L35) 才扩到 API 21–37。如果自己用 `CommonConfig.Builder` 初始化，要按实际验证过的版本设置 `setSdkVersionMatch()`，这个开关默认是 false。
 
-为缩短主进程冻结时间，上游路径会暂停 ART VM（运行 Java/Kotlin 代码的虚拟机）、`fork()` 出子进程、恢复父进程，再由子进程 dump heap。`fork()` 后父子进程先共享内存页，任一方写入时才复制，这就是 Copy-on-write（写时复制）。KOOM README 把传统 dump 的长冻结缩短到“20 ms 内”，这是该项目的自测结果；堆规模、内存压力、ROM 修改和调度波动都会影响这个数字，落到我们自己的设备上要重新量。
+进入轮询后，Java 堆占用、线程数和打开的文件描述符数都有连续超阈值的计数逻辑。另有一条[快速触发路径](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-java-leak/src/main/java/com/kwai/koom/javaoom/monitor/tracker/FastHugeMemoryOOMTracker.kt#L36-L56)：堆占比超过高水位，或两次采样间已用堆内存的增量超过配置值，就可以直接触发。VSS（进程虚拟地址空间大小）也会采集，但这两个版本的 `OOMMonitor` 都没把它注册成独立触发器。
 
-子进程可以生成 strip HPROF（去掉部分冗余内容的堆快照），交给基于 Shark 的分析器在设备侧算出泄漏对象和引用链；Shark 就是 LeakCanary 用的那个堆分析库。要把文件交给 Android Studio 或 MAT（Memory Analyzer Tool）时，上游还提供 refill 工具恢复所需记录。
+有了触发原因，还要检查 `enableHprofDumpAnalysis`、分析次数和期限、磁盘空间，以及进程是否已经触发过 dump。README 中的 `setHeapThreshold(0.9f)`、`setThreadThreshold(50)` 是测试配置，生产阈值要按设备分层和线上分布来定。
+
+为缩短主进程冻结时间，KOOM 先暂停 ART VM（运行 Java/Kotlin 代码的虚拟机），再调用 `fork()` 创建子进程。子进程导出堆快照，父进程恢复虚拟机。发起 dump 的线程还要等子进程退出，不能把它的等待时间当成整个应用的暂停时间。`fork()` 后父子进程先共享内存页，任一方写入时才复制，这就是 Copy-on-write（写时复制）。KOOM README 提到的暂停时间“20 ms 内”是项目自测结果；堆规模、内存压力、ROM 修改和调度波动都会影响这个数字，落到我们自己的设备上要重新量。
+
+[`OOMMonitor.dumpAndAnalysis()`](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-java-leak/src/main/java/com/kwai/koom/javaoom/monitor/OOMMonitor.kt#L285-L317) 调用 `ForkJvmHeapDumper` 写出 HPROF，随后请求启动 `HeapAnalysisService`。上游把这个服务放在 `:heap_analysis` 进程，用基于 Shark 的分析器查找泄漏候选和引用链。负责写文件的子进程和分析进程要分开看。
+
+如果另外选择 `ForkStripHeapDumper`，子进程可以裁剪 HPROF。要把裁剪后的文件交给 Android Studio 或 MAT（Memory Analyzer Tool），先用上游的 refill 工具恢复所需记录。
 
 代价也要摆出来：Dump、裁剪和分析可能运行数分钟，占用一个 CPU 核和较多内存，README 因此建议配合远程开关和采样。系统剩余内存偏低、内存压力已经较高时启动分析，反而可能放大 OOM 风险；所以触发器要同时检查前后台、剩余磁盘、充电状态、温度和进程重要性。
 
-Java 模块的触发、兼容范围和资源提示见 [`koom-java-leak/README.md`](https://github.com/KwaiAppTeam/KOOM/blob/master/koom-java-leak/README.md)。该模块声明支持 Android 5.0 / API 21 及以上和四种常见 ABI；这份声明到 OEM 修改过的 ART 上是否仍成立，要靠真机验证 fork、dump、解析与恢复路径。
+模块声明的四种 ABI、采样建议和文件恢复方法见 [KOOM Java 2.2.3 README](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-java-leak/README.md)。即使通过版本检查，仍要在目标 ROM 上验证暂停、fork、恢复、快照写出和解析。
 
 <!-- gracker-diagram: ch15-10-06-koom-java-fork -->
 ![KOOM Java 的触发、fork 与分析](../../assets/diagrams/ch15/ch15-10-06-koom-java-fork.png)
 
-图：指标触发后在受控条件下 fork dump，再按配置分析堆数据。 父进程恢复时，dump 可能还在子进程里进行；20 ms 是上游自测，真实暂停与分析资源需实测。
+图：VSS 是观察项。触发后，父进程恢复运行与子进程写文件可以重叠。测暂停时间、等待文件的时间和分析耗时，要分别取点。
 
 #### Native 堆泄漏检测
 
@@ -261,26 +299,27 @@ Java 模块的触发、兼容范围和资源提示见 [`koom-java-leak/README.md
 这套方案有已知的漏报源：一个恰好长得像地址的整数或 allocator（内存分配器）残留值，可能把泄漏块继续标成可达；扫描时的线程与 allocator 状态也会影响结果。上游 README 给出的范围是 Android 7.0 / API 24 及以上、仅 `arm64-v8a`，并建议只在性能较好的设备上采样启用。
 
 放到真机上，还要覆盖 16 KB page size（内存页大小）、目标 libc/allocator、PAC/BTI（ARM 的指针认证与分支保护）、unwind（栈展开，即逐帧回溯调用栈）和符号化配置。
+在 2.2.3 中，周期检测用 [`LeakMonitor.start()`](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-native-leak/src/main/java/com/kwai/koom/nativeoom/leakmonitor/LeakMonitor.kt#L71-L116)，需要主动检查时用 `checkLeaks()`。上游已弃用直接调用 `startLoop()`、`stopLoop()` 和 `call()` 的方式，停止监控用 `stop()`。检测耗时，别放在主线程。这个版本还可以对小分配采样。读报告时先看 `samplingInfo`，再看记录的 `sampleWeight`；加权结果是估算值，不能把样本数当作实际分配次数。
 
-实现说明见 [`koom-native-leak/README.md`](https://github.com/KwaiAppTeam/KOOM/blob/master/koom-native-leak/README.md)。
+实现说明见 [`koom-native-leak/README.md`](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-native-leak/README.md)。
 
 <!-- gracker-diagram: ch15-10-07-koom-native-reachability -->
 ![KOOM Native 的两类数据交叉匹配](../../assets/diagrams/ch15/ch15-10-07-koom-native-reachability.png)
 
-图：PLT 记录仍未释放分配，私有 libmemunreachable 给出不可达区间，再关联分配栈。 保守扫描会把形似指针值视作引用而漏报；API 24+、arm64 与 ptrace / dumpable 条件分别检查。
+图：PLT 记录仍未释放分配，私有 libmemunreachable 给出不可达区间，再关联分配栈。保守扫描会把形似指针值视作引用而漏报；API 24+、arm64 与 ptrace / dumpable 条件分别检查。
 
 #### 线程泄漏检测
 
-KOOM 的 ThreadLeakMonitor 通过 Hook `pthread_create`、`pthread_exit` 等生命周期函数，跟踪创建栈、线程名和回收状态；pthread 是 POSIX 标准的 Native 线程接口。公开 README 聚焦一种明确的资源泄漏：joinable（需要 join 或 detach 回收）线程已经退出，却没执行 `pthread_join()` 或 `pthread_detach()`，退出状态及相关资源就一直保留到被回收。至于业务线程长期运行，那属于另一类问题：判定 pthread 泄漏，看的是线程退出之后有没有被回收。
+KOOM 的 `ThreadMonitor` 跟踪的是线程退出后的资源回收。pthread 是 POSIX 标准的 Native 线程接口。模块记录 `pthread_create` 的创建栈，跟踪 `pthread_exit`、`pthread_join` 和 `pthread_detach`。一个 joinable 线程退出后，如果过了配置的等待时间仍未 join 或 detach，它才是这类泄漏的候选。一直在运行的 Binder 线程或线程池 worker 不属于这种情况。
 
-适用范围上，该模块同样只声明 Android 7.0 / API 24 及以上和 `arm64-v8a`。出报告时我们要保留创建栈、退出时刻、join/detach 状态和线程名，避免把 Binder 线程池、线程池 worker、监控线程的长期存活混进同一种告警。
+**在 Android 17 上，2.2.2 和 2.2.3 的线程监控都不会启动。** [模块 README](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-thread-leak/README.md) 写着 API 24+，但 [`ThreadMonitor.handleNativeInit()`](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-thread-leak/src/main/java/com/kwai/performance/overhead/thread/monitor/ThreadMonitor.kt#L68-L82) 在 `SDK_INT <= O` 或 `SDK_INT > UPSIDE_DOWN_CAKE` 时就返回 false。对应的版本窗口是 API 27–34，两个版本的 AAR 也只带 `arm64-v8a` 的 `libkoom-thread.so`。
 
-适用范围和判定条件见 [`koom-thread-leak/README.md`](https://github.com/KwaiAppTeam/KOOM/blob/master/koom-thread-leak/README.md)。
+如果线上没有线程告警，先看 `ThreadLeakListener.onError` 和库加载结果，确认监控启动了，再查创建栈、线程名、退出时间及 join/detach 状态。没启动的设备不能算作「零泄漏」样本。
 
 <!-- gracker-diagram: ch15-10-08-koom-thread-lifecycle -->
 ![joinable 线程退出后的回收状态](../../assets/diagrams/ch15/ch15-10-08-koom-thread-lifecycle.png)
 
-图：ThreadLeakMonitor 聚焦 joinable 线程退出后仍未 join / detach 的资源。 判定标准是线程退出后有没有被回收；长期运行的业务线程属于另一类问题。
+图：ThreadMonitor 聚焦 joinable 线程退出后仍未 join / detach 的资源。判定标准是线程退出后有没有被回收；长期运行的业务线程属于另一类问题。
 
 ### Booster：把问题尽量拦在编译期
 
@@ -290,9 +329,9 @@ Booster 把工作放在构建期：检查或改写编译后的 class 与安装�
 
 这里有两个容易混淆的“Transform”，我们先把它们分开。早期 Booster 建立在 AGP 的 `com.android.build.api.transform.Transform` 接口上，该接口从 AGP 8.0 起已经删除；而 Booster 文档里的 “Transform based modules” 是它自己对字节码转换模块的分类，名称延续到了 5.x。据此推断 5.x 仍调用旧 AGP Transform API，是把分类名读成了接口名。
 
-当前主分支的 `BoosterPlugin.registerTransform()` 在 `androidComponents.onVariants` 中注册任务，再通过 `variant.artifacts.forScope(ScopedArtifacts.Scope.ALL).toTransform(ScopedArtifact.CLASSES, ...)` 接入 class 产物——这属于 Android Components / Scoped Artifacts 路径，可读写指定构建变体的一组 class 产物。
+具体看发布包。[Booster 5.1.0 的 `registerTransform()`](https://github.com/didi/booster/blob/v5.1.0/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt#L70-L93) 在 `androidComponents.onVariants` 中注册任务，通过 `variant.artifacts.forScope(ScopedArtifacts.Scope.ALL)` 选择范围，再用 `use(...).toTransform(ScopedArtifact.CLASSES, ...)` 读写该构建变体的一组 class 产物。
 
-若只需逐 class 处理，也可以用 `variant.instrumentation.transformClassesWith()` 注册 ASM 字节码访问器。两类 API 的输入范围、增量粒度和 classpath（编译时类搜索路径）能力各有取舍，按需要选。
+[主分支 `49875b66`](https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt#L169-L218) 多了一种选择。`booster.transform.mode` 默认为 `auto`：所有转换器都只处理单个 class 时，走 `variant.instrumentation.transformClassesWith()`；只要有一个需要分析整个程序，就走 Scoped Artifacts。构建日志会列出是哪几个转换器要求全量处理。强制改成逐类处理，依赖全局信息的转换器可能得不到正确结果。
 
 还要记住一件事：编译期改写本身没有采集线程或定时器，但改写后的代码可能增加运行成本，线程重定向也会改变调度、公平性与故障表现。改写发生在构建期，成本可能落在运行时。
 
@@ -303,7 +342,7 @@ Booster 以独立模块提供检查、替换和产物处理能力；生产项目
 - **API 与字节码检查**：识别可能阻塞 UI 线程的 API、产物异常或不符合团队约束的调用。静态检查给出候选位置，是否在主线程执行仍需运行时确认。
 - **线程改写**：`booster-transform-thread` 将 `Thread`、`Executors`、`ThreadPoolExecutor` 等创建路径替换为 Booster 的 instrument 包装类，以统一命名和线程池策略。它会改变第三方库的执行语义，必须覆盖队列饱和、拒绝策略、优先级、线程本地变量、关闭与取消行为。
 - **资源索引内联**：`booster-transform-r-inline` 从 symbol list（资源符号表）解析资源 id，把字节码中的 `GETSTATIC R$*.field` 换成常量，并清理部分 R class 字段。AGP 的 non-final / non-transitive R、动态特性、资源 shrink、资源稳定 ID 和 library R 都会影响正确性；应比较改写报告、APK/AAB（应用包/应用发布包）、安装后资源访问和 R8 结果。
-- **系统缺陷兼容模块**：Toast 模块把 `Toast.show()` 调用改写为 `ShadowToast.show(toast)`。在 API 25 上，wrapper 尝试替换 Toast 内部 Handler callback / runnable 来捕获 `BadTokenException`；它不是简单地给每个调用点包一层 `try-catch`，在其他 API 上则要另行确认内部字段。
+- **系统缺陷兼容模块**：Toast 模块把 `Toast.show()` 调用改写为 `ShadowToast.show(toast)`。在 API 25 上，wrapper 尝试替换 Toast 内部 Handler callback / runnable 来捕获 `BadTokenException`；它不是简单地给每个调用点包一层 `try-catch`，其他 API 上这个版本的 [`ShadowToast.show()`](https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/booster-android-instrument-toast/src/main/java/com/didiglobal/booster/instrument/ShadowToast.java#L20-L49) 直接调用原来的 `toast.show()`。
 
 这三个名字各管一件事。non-final R 说的是资源 ID 在编译期不是常量。non-transitive R 说的是每个模块生成的 R 类只包含自身资源，访问依赖资源得用依赖的 R 类。resource shrink 负责删除未使用资源。
 
@@ -312,24 +351,25 @@ Booster 以独立模块提供检查、替换和产物处理能力；生产项目
 <!-- gracker-diagram: ch15-10-09-booster-artifact-transform -->
 ![Booster 构建改写与运行结果](../../assets/diagrams/ch15/ch15-10-09-booster-artifact-transform.png)
 
-图：Android Components 注册产物转换，模块改写 class，运行期再验证实际行为。 Scoped Artifacts 不是旧 AGP Transform；改写可增加运行成本，发布产物版本需与 AGP 精确匹配。
+图：Booster 5.1.0 通过 Android Components 注册产物转换，模块改写 class，运行期再验证实际行为。Scoped Artifacts 不是旧 AGP Transform；改写可增加运行成本，发布产物版本需与 AGP 精确匹配。
 
-源码依据包括 [`BoosterPlugin.kt`](https://github.com/didi/booster/blob/master/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt)、[`RInlineTransformer.kt`](https://github.com/didi/booster/blob/master/booster-transform-r-inline/src/main/kotlin/com/didiglobal/booster/transform/r/inline/RInlineTransformer.kt) 和 [`ToastTransformer.kt`](https://github.com/didi/booster/blob/master/booster-transform-toast/src/main/kotlin/com/didiglobal/booster/transform/toast/ToastTransformer.kt)。
+源码依据包括 [`BoosterPlugin.kt`](https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/booster-gradle-plugin/src/main/kotlin/com/didiglobal/booster/gradle/BoosterPlugin.kt)、[`RInlineTransformer.kt`](https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/booster-transform-r-inline/src/main/kotlin/com/didiglobal/booster/transform/r/inline/RInlineTransformer.kt) 和 [`ToastTransformer.kt`](https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/booster-transform-toast/src/main/kotlin/com/didiglobal/booster/transform/toast/ToastTransformer.kt)。
 
 #### 版本兼容性怎么读
 
-Booster `v5.1.0` README 的发布版兼容表列出：
+[Booster `v5.1.0` 的兼容表](https://github.com/didi/booster/blob/v5.1.0/README.md#L54-L73) 给出的是最低版本：
 
 | AGP | Booster 发布线 | 判断 |
 |---|---|---|
-| 7.x 及更早 | 4.x | 按表选择最低 Booster 版本 |
+| 3.3–4.2 表中列出的版本 | 0.1.0+ 至 3.2.0+，按行选择 | 例如 AGP 4.2.0+ 对应 Booster 3.2.0+ |
+| 7.0–7.4 | 4.x | 7.0 对应 4.0.0+，7.4 对应 4.16.3+；升级到 5.x 前先升级 AGP |
 | 8.0 / 8.1 / 8.2 | 5.0.0+ | 5.x 支持字节码转换模块；多数旧 Task 模块已移除 |
 | 8.3—8.5 | 表中为 N/A | <code>v5.<wbr>1.<wbr>0</code> 不能按发布表宣称支持 |
 | 8.6 及以上 | 发布表没有对应行 | 不能从主分支 adapter 推断 5.1.0 artifact 已支持 |
 
-2026 年的主分支已经出现 AGP 8.3—8.12 adapter 和集成测试，说明上游正在扩展范围；但这些代码晚于 `v5.1.0`，Maven Central 的 5.1.0 是否包含它们，要以发布产物为准。接入策略应同时核对已发布 artifact、对应 commit（源码提交）与项目 CI 实测；AGP 9 项目还要核对上游主分支移除 AGP 9 substitute module 的提交——模块名本身说明不了兼容性。
+主分支后来增加了 AGP 8.3–8.12 的适配代码。AGP 9.0 也一样：上游先删除了替代模块，随后又加入适配和[集成测试](https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/booster-android-gradle-v9_0/src/integrationTest/kotlin/com/didiglobal/booster/android/gradle/v9_0/V90IntegrationTest.kt)。这些改动都不能用来推断 Maven Central 上的 5.1.0 已经兼容。核对项目时，先从依赖解析结果确定实际产物，再对照同版本源码和 CI 构建结果。
 
-所以升级前我们的验证至少覆盖 clean/incremental build（全量/增量构建）、configuration cache、并行构建、R8、Baseline Profile、test/benchmark variant（测试/基准构建变体）、动态特性、AAB（Android App Bundle）和 mapping/资源产物。官方兼容表与迁移说明见 [Booster README](https://github.com/didi/booster/blob/master/README.md)，AGP 旧 Transform API 的删除与替代接口见 [Android Gradle plugin API updates](https://developer.android.com/build/releases/gradle-plugin-api-updates)。
+所以升级前我们的验证至少覆盖 clean/incremental build（全量/增量构建）、configuration cache、并行构建、R8、Baseline Profile、test/benchmark variant（测试/基准构建变体）、动态特性、AAB（Android App Bundle）和 mapping/资源产物。官方兼容表与迁移说明见 [Booster README](https://github.com/didi/booster/blob/49875b6691018c081f7962aab021198e250b677b/README.md)，AGP 旧 Transform API 的删除与替代接口见 [Android Gradle plugin API updates](https://developer.android.com/build/releases/gradle-plugin-api-updates)。
 
 ### 启动优化框架：组织启动阶段的任务依赖
 
@@ -341,12 +381,12 @@ Booster `v5.1.0` README 的发布版兼容表列出：
 
 但并行数量越多，CPU 竞争、锁冲突、I/O 队列和 class loading 抖动也越大。调度器因此要限制并发、显式区分主线程任务与后台任务，并把首帧必需节点的最长依赖链当作关键路径——任务总耗时下降而关键路径变长时，启动指标照样退化。
 
-我们还要区分“组件发现”和“并行调度”这两件事。[Jetpack App Startup](https://developer.android.com/topic/libraries/app-startup) 通过一个共享 `InitializationProvider` 发现 `Initializer`，由 `dependencies()` 声明顺序，也支持手动延迟初始化；但它的 `create()` 调用并不附带通用后台并行调度器。需要并行 DAG、线程选择或阻塞等待指定节点时，这部分由业务调度层负责。
+我们还要区分“组件发现”和“并行调度”这两件事。[Jetpack App Startup](https://developer.android.com/topic/libraries/app-startup) 通过一个共享 `InitializationProvider` 发现 `Initializer`，由 `dependencies()` 声明顺序，也支持手动延迟初始化；但 `create()` 不会自动切到后台线程。迁移时要移除旧的初始化 Provider；改成手动初始化，要先关闭对应组件的自动初始化，并检查受影响的依赖。需要并行 DAG、线程选择或阻塞等待指定节点时，这部分由业务调度层负责。
 
 <!-- gracker-diagram: ch15-10-10-startup-dag -->
 ![启动 DAG、并发约束与锚点等待](../../assets/diagrams/ch15/ch15-10-10-startup-dag.png)
 
-图：依赖完成才释放后继，主线程锚点等待会进入启动关键路径。 图中任务是假设示例，不表示实测时长；App Startup 本身不提供通用后台并行调度器。
+图：依赖完成才释放后继，主线程锚点等待会进入启动关键路径。图中任务是假设示例，不表示实测时长；App Startup 本身不提供通用后台并行调度器。
 
 #### 典型框架对比
 
@@ -354,7 +394,7 @@ Booster `v5.1.0` README 的发布版兼容表列出：
 
 **Anchors** 在图调度上增加“锚点”：`AnchorsManager.start()` 可以阻塞等待指定节点完成，异步节点由线程池驱动，同步节点投递到主线程，也支持显式 block/unlock。锚点放在 `Application.onCreate()` 会直接占用主线程启动窗口，所以应只等待首个可交互页面不可缺少的节点。上游最新版本记录为 2022 年的 `v1.1.8`，接入现代 Kotlin 和 AGP 项目前要自行回归。
 
-**hacket/AppInit（hacket/AppInit）** 用 `@AppInitTask` 标注任务 id、进程、优先级、依赖和是否后台执行，通过 KAPT/KSP（Kotlin 注解处理与代码生成工具）收集任务，也提供 AndroidX Startup 入口。仓库与 Maven `1.0.1` 线停在 2022 年。项目里的 `@AppInit` 若来自另一个同名库，先确认 group id（依赖坐标中的组织标识）与仓库再下结论，免得把不同实现的能力写到一起。
+**hacket/AppInit** 用 `@AppInitTask` 标注任务 id、进程、优先级、依赖和是否后台执行，通过 KAPT/KSP（Kotlin 注解处理与代码生成工具）收集任务，也提供 AndroidX Startup 入口。仓库与 Maven `1.0.1` 线停在 2022 年。项目里的 `@AppInit` 若来自另一个同名库，先确认 group id（依赖坐标中的组织标识）与仓库再下结论，免得把不同实现的能力写到一起。
 
 选型时可用四项验收：
 
@@ -382,7 +422,7 @@ LeakCanary 在 debug / 测试构建中观察应被回收的对象，dump heap �
 
 Firebase Performance Monitoring 的 Android SDK 会自动采集 app start、前后台时长和 screen rendering；加入 Gradle 插件后还会插桩 HTTP/S 请求与 `@AddTrace`。自定义 Trace 可以补充 duration（持续时间）、metric（数值指标）和 attribute（筛选属性）。想要快速拿到按设备、版本、国家等维度聚合的趋势，它比较合适。
 
-同时把限制看清楚：官方文档写明多进程 Android App 只支持主进程。HTTP payload size（请求或响应正文大小）依赖 `content-length`，可能不准。默认 Trace 的起止定义也未必等于产品自己定义的可交互时点。接入前我们还要审查数据收集开关、URL 聚合、属性基数（不同属性值的数量）、地区合规和 BigQuery 成本。
+官方文档写明，多进程 Android App 只支持主进程。HTTP payload size（请求或响应正文大小）依赖 `content-length`，可能不准。Android 上的[启动 Trace](https://firebase.google.com/docs/perf-mon/app-start-foreground-background-traces?platform=android) 从 `FirebasePerfProvider.onCreate()` 完成计到首个 Activity 的 `onResume()` 被调用，不能直接当成页面可交互时间。接入前我们还要审查数据收集开关、URL 聚合、属性基数（不同属性值的数量）、地区合规和 BigQuery 成本。
 
 能力和限制见 [Firebase Android 接入文档](https://firebase.google.com/docs/perf-mon/get-started-android) 与 [Performance Monitoring 概览](https://firebase.google.com/docs/perf-mon/)。
 
@@ -434,11 +474,11 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 <!-- gracker-diagram: ch15-10-12-btrace-stack-reconstruction -->
 ![btrace 3.x 的同步回溯与时间重建](../../assets/diagrams/ch15/ch15-10-12-btrace-stack-reconstruction.png)
 
-图：动态触发点同步取栈，先保存方法地址，再符号化和重建 Trace。 缺少触发点的执行会形成空洞；相邻栈样本重建不是逐方法进入/退出精确计时，分配监控排除 Android 15+。
+图：动态触发点同步取栈，先保存方法地址，再符号化和重建 Trace。缺少触发点的执行会形成空洞；相邻栈样本重建不是逐方法进入/退出精确计时，分配监控排除 Android 15+。
 
 #### 当前开源版本的使用条件
 
-`v3.1.0` README 列出的 Android 条件是：
+`v3.1.0` 的 README 和原理说明列出了这些使用条件与限制：
 
 - Android 8.0 及以上；
 - 设备与 App 都是 64 位；
@@ -446,9 +486,9 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 - PC 端需要 adb、Java、Python 3，设备要安装集成 btrace 的 APK；
 - online support（线上用户采集）仍列在 roadmap（后续计划）中。
 
-所以 btrace 适合连接设备的深度 Trace 和内部构建诊断。我们要把它用到线上用户身上，还得补上受控触发、权限、缓冲区上限、加密上传、超时、符号管理与远程紧急关闭。它会接触 ART 内部符号和 ShadowHook，回归范围要包括 `android-17.0.0_r1` 对应的 Pixel/AOSP 镜像及目标 OEM ROM；Perfetto 中出现的内核事件，则按 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/) 的字段来读。
+所以 btrace 适合连接设备的深度 Trace 和内部构建诊断。我们要把它用到线上用户身上，还得补上受控触发、权限、缓冲区上限、加密上传、超时、符号管理与远程紧急关闭。它会接触 ART 内部符号和 ShadowHook，回归范围要包括 `android-17.0.0_r1` 对应的 Pixel/AOSP 镜像及目标 OEM ROM；Perfetto 中出现的内核事件，以设备实际导出的字段为准，只有内核版本相符时才对照 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/)。
 
-当前原理与限制见 [btrace README](https://github.com/bytedance/btrace/blob/master/README.MD) 和 [btrace 3.0 Introduction](https://github.com/bytedance/btrace/blob/master/INTRODUCTION.MD)；早期方法插桩路线可对照[抖音 Rhea 文章](https://mp.weixin.qq.com/s/vkBeZ6hmVn_RaXS5Xv_L2g)阅读。
+当前原理与限制见 [btrace README](https://github.com/bytedance/btrace/blob/v3.1.0/README.MD) 和 [btrace 3.0 Introduction](https://github.com/bytedance/btrace/blob/v3.1.0/INTRODUCTION.MD)；早期方法插桩路线可对照[抖音 Rhea 文章](https://mp.weixin.qq.com/s/vkBeZ6hmVn_RaXS5Xv_L2g)阅读。
 
 ### 工具选型指南
 
@@ -462,8 +502,8 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 |---|---|---|
 | debug Java 泄漏 | LeakCanary | debug/test variant；可接受 heap dump 与本地分析 |
 | 受控线上 OOM 取证 | KOOM Java | 远程开关、采样、磁盘/内存保护、HPROF 合规 |
-| Native 分配或 pthread 资源 | KOOM Native/Thread、Matrix hook | API/ABI 符合；目标 ROM、unwind、page size 已回归 |
-| 卡顿、启动、I/O 线索 | Matrix 对应模块 | Gradle 插件已迁移；自建数据上传与聚合 |
+| Native 分配或 pthread 资源 | KOOM Native、KOOM Thread、Matrix 对应模块 | 分开核对 API 和 ABI；Android 17 排除 KOOM 2.2.2 / 2.2.3 的 Thread 模块。其余模块回归 ROM、栈展开和页大小 |
+| 卡顿、启动、I/O 线索 | Matrix 对应模块 | 使用方法插桩时确认插件兼容 AGP；自建数据上传与聚合 |
 | 构建期扫描与替换 | Booster 或自研 AGP 插件 | AGP/Booster artifact 精确匹配；改写报告可审计 |
 | 会话聚合与告警 | Firebase Performance、Measure | 数据地区、脱敏、成本、主进程/多进程范围满足要求 |
 | 连接设备的函数级 Trace | btrace + Perfetto | Android 8+、64 位、PC/adb；Android 17 真机验证 |
@@ -481,22 +521,24 @@ Rhea 后续以 `btrace` 开源。旧文章常把 Rhea 1.0、2.0 和“Rhea 3.0�
 
 ### 从信号到平台：统一可观测性数据定义
 
-在看三方 SDK 之前，我们先把平台与 Jetpack 已经提供的信号盘一遍，能复用的优先复用：
+同一个「没数据」，可能是 API 还不可用，也可能是回调丢了、采集请求被限流，或者记录已经被覆盖。设计上传字段前，先看平台到底能提供什么。
 
 | 信号 | 适合回答的问题 | 主要边界 |
 |---|---|---|
-| <code>Jank<wbr>Stats</code> | Window 每帧的 jank（未按预期时序完成的帧）判断和 UI 状态 | 不负责上传、聚合、告警或生成 Trace |
-| <code>Frame<wbr>Metrics</code> | API 24+ 的 measure/layout、draw、sync/swap 等原始阶段耗时；GPU duration 与 deadline 从 API 31 才加入 | 低版本回退、jank 判断和状态管理要自行实现 |
-| <code>Application<wbr>Exit<wbr>Info</code> | API 30+ 的进程退出 reason、importance、PSS/RSS（按比例分摊/常驻物理内存）与可选 Trace | 历史条数有限，Trace 可能为空；隐藏 subreason（更细的退出子原因）不是公开契约 |
-| <code>Profiling<wbr>Manager</code> | API 35+ 由系统代采 system Trace、native heap profile、Java heap graph 和 stack sampling | 请求受频率限制且不保证执行；采集时机和交付由系统控制，详见 ProfilingManager 专章 |
-| Android Vitals | Google Play 聚合的线上稳定性、性能与功耗基线 | 聚合定义不替代单次故障的本地证据 |
+| <code>Jank<wbr>Stats</code> | 在活动 Window 上关联每帧的卡顿判断和 UI 状态 | 需要非空 DecorView；API 24 以前依赖估算。回调里的 FrameData 会复用，异步处理前先复制所需字段 |
+| <code>Frame<wbr>Metrics</code> | API 24+ 可读布局、绘制、同步和交换缓冲区等阶段耗时；GPU_DURATION 和 DEADLINE 从 API 31 起提供 | <code>getMetric()</code> 返回 -1 表示指标不可用。回调过慢会丢报告，丢报告数不等于掉帧数 |
+| <code>Application<wbr>Exit<wbr>Info</code> | API 30+ 可查进程退出原因、重要性和最近一次采样的 PSS/RSS（按比例分摊的物理内存/常驻内存） | 内存值并非退出瞬间的读数，没采到可为 0。历史记录有限，Trace 可能为空；隐藏的 subreason 不是公开契约 |
+| <code>Profiling<wbr>Manager</code> | API 35+ 可请求系统 Trace、堆分配采样、Java 堆对象图和调用栈采样 | 请求可能延迟或被限流，不能保证有结果。交付数据经过脱敏；堆转储、堆采样和栈采样针对发起请求的进程 |
+| Android Vitals | 用户允许采集后，Google Play 聚合的线上稳定性、性能与功耗基线 | 聚合定义不替代单次故障的本地证据 |
+
+比如线上报了一次主线程长时间无响应，应用下次启动时，可以在 API 30 及以上调用 `activityManager.getHistoricalProcessExitReasons(packageName, 0, 0)`，按进程名和时间匹配最近的退出记录。先核对 `getReason()`，再看 `getTraceInputStream()`。进程可能从 ANR 恢复，后来因别的原因退出，记录里却仍带着早先的 ANR Trace。API 31 起，Native 崩溃还可能附有 protobuf 格式的 tombstone。它保存在另一个环形缓冲区里，即使退出记录还在，文件也可能已经被覆盖。
 
 设计采样策略之前，我们先把平台内的数据分一下层：metric 是低成本数值，event 是一次离散事实，span 表示有起止的操作，profile 是较大的深度诊断产物，snapshot 则是 HPROF、tombstone（Native 崩溃记录）、ANR Trace 或截图。这几种数据要分开命名、分开设计采样策略，都叫“Trace”会把处理方式也混在一起。
 
 自建 schema（字段与类型约定）至少保留 event time、monotonic time、session/process start、app/build/mapping ID、设备与系统版本、metric 单位、sampling rule/probability（采样规则/概率），以及大型 artifact 的 hash（内容摘要）、大小、类型、加密和过期时间。数据模型还要能区分“没有发生”“没有采集”“被采样丢弃”“上传失败”和“解析失败”这几种状态；把它们都存成 `null`，发生率与覆盖率就会失真。
 
 
-Session ID 表示一段使用期，Trace ID 表示一次操作或请求树，两者都不要从账号、手机号或设备标识直接生成。跨端传播优先用 W3C `traceparent` 请求头传递 Trace 上下文，并只向允许的自有域名发送。URL、SQL、页面标题和堆对象这类高基数字段可能产生大量不同取值，先归一化或哈希再存储；HPROF、截图与 Trace 则用独立的权限和保留期。
+Session ID 表示一段使用期，Trace ID 表示一次操作或请求树，两者都不要从账号、手机号或设备标识直接生成。跨端传播优先用 W3C `traceparent` 请求头传递 Trace 上下文，并只向允许的自有域名发送。URL、SQL、页面标题和堆对象这类高基数字段可能产生大量不同取值，先按允许清单去掉敏感内容，再归一化；只做哈希既不能保证匿名，也解决不了高基数问题。HPROF、截图与 Trace 则用独立的权限和保留期。
 
 采样预算也按数据类型分开：crash/ANR 事件可保持高覆盖，frame 与网络 span 用稳定规则采样，大型 profile/snapshot 只在异常、系统触发或远程诊断窗口内获取。接入前后我们都在低端设备上比较启动、帧、内存、功耗、磁盘和网络开销；远程开关必须能按模块紧急关闭。
 
@@ -521,15 +563,17 @@ Hook 适合补上现有观测手段看不到的调用处。例如 Perfetto 已�
 我们先清点已有稳定入口的信号：
 
 - Java/Kotlin 业务阶段可用 `android.os.Trace`、AndroidX Tracing 或 Perfetto SDK Track Event（轨道事件）；
-- native 自有代码可用 ATrace NDK API 或 Perfetto SDK；NDK 是 Android Native Development Kit；
+- Native 自有代码可用 [NDK ATrace](https://developer.android.com/ndk/reference/group/tracing) 或 Perfetto SDK。NDK 是 Android Native Development Kit。同步区间从 API 23 起可用，开始和结束要在同一线程配对；异步区间和计数器从 API 29 起可用；
 - CPU 热点可用 `simpleperf`、Android Studio Profiler 或 Perfetto callstack sampling（调用栈采样）；
-- native 分配可用 heapprofd（Perfetto 的堆分配采样器）；Java 对象留存关系用 heap dump，分配热点可用 Perfetto 的 ART allocation profiling；
-- API 35 及以上可用 [`ProfilingManager`](07-profiling-manager.md) 请求 system trace、native heap profile、stack sampling 或 Java heap graph；其 Java heap 结果是 Perfetto 协议格式，不是 HPROF；
+- Native 分配从 Android 10 起可用 heapprofd（Perfetto 的堆分配采样器）。Java 对象的保留关系看堆快照，分配热点从 Android 12 起可用 ART allocation profiling；
+- API 35 起可用 [`ProfilingManager`](07-profiling-manager.md)。官方建议大多数场景优先用 AndroidX 封装。直接调用 `requestProfiling()` 时，要在请求中或事先全局注册成对的 executor 和 listener。Java 堆结果是 Perfetto 对象引用图，不是可交给 HPROF 工具的文件；
 - 自有字节码可在构建期使用 AGP instrumentation API 和 ASM 插桩，ASM 是 Java 字节码读写库。
 
 这些入口都有文档化契约，升级成本通常低于运行时修改 ELF 或 ART 内部状态。Hook 适合的场景因此比较具体：目标范围有限、现有工具缺少所需字段、团队能维护兼容组合，三者齐备再考虑。
 
-还要注意 ATrace、heapprofd 和 `simpleperf` 也不属于同一种“Hook”：ATrace 记录显式写入的 trace 事件，heapprofd 默认采样 `malloc/free`、也可切换到 ART 分配采样，`simpleperf` 主要依赖 Linux perf 事件做统计采样。我们先确认数据在哪里产生，再判断 Hook 是否真补上了缺口。
+看 heapprofd 的空报告，先查构建类型。在量产 `user` 系统上，用 Perfetto 从设备外部采集时，目标应用要允许 `profileable` 或 `debuggable`。还要看启动时机和缓冲区：应用早期的部分分配可能没被记录，缓冲区溢出也会让采集提前结束。
+
+heapprofd 默认采样 `malloc/free` 等 Native 分配与释放。改采 ART 分配后，能看到对象创建时的栈，看不到对象何时被回收，也看不到谁还持有它。比如滑动列表时反复分配大对象，可以先看分配栈；页面退出后对象还在，就该看堆快照里的引用链。ATrace 记录的是代码主动写入的事件，`simpleperf` 主要采样 Linux perf 事件，三者回答的问题不同。
 
 ### 四种介入方式
 
@@ -584,14 +628,14 @@ flowchart LR
 
 这带来两个直接推论。若只要求拦截安装后的调用，Hook 可以在 `dlopen()` 返回后执行；若要覆盖构造函数或 `.init_array` 内的调用，就必须赶在这些调用之前完成。
 
-改槽时仍必须先取得 GOT 所在内存页的写权限：ByteHook `v1.1.2` 的 `bh_elf_get_protect()` 识别 `PT_GNU_RELRO`，`bh_util_set_addr_protect()` 按运行时页大小对齐后调用 `mprotect()（修改内存页权限）` 加上写权限。同版本里“写完恢复原权限”的调用仍被注释，改写后未必恢复只读——评估时应单独记录这一实现选择；反过来，把 GOT 描述成始终可写，又会漏掉 full RELRO（所有可保护重定位区都转只读）的常见情况。
+改槽时仍必须先取得 GOT 所在内存页的写权限：ByteHook `v1.1.2` 的 `bh_elf_get_protect()` 识别 `PT_GNU_RELRO`，`bh_util_set_addr_protect()` 按运行时页大小对齐后调用 `mprotect()`（修改内存页权限）加上写权限。同版本里“写完恢复原权限”的调用仍被注释，改写后未必恢复只读——评估时应单独记录这一实现选择；反过来，把 GOT 描述成始终可写，又会漏掉 full RELRO（所有可保护重定位区都转只读）的常见情况。
 
 IFUNC（indirect function，间接函数）用 resolver（解析函数）在装载时选择具体实现：Android linker 执行 resolver 后，把结果写入相应重定位位置。PLT Hook 能否命中，仍取决于调用路径是否经过被改写的槽，只看符号类型还不够。
 
 <!-- gracker-diagram: ch15-10-16-eager-binding-relro -->
 ![立即绑定、RELRO 与改槽权限](../../assets/diagrams/ch15/ch15-10-16-eager-binding-relro.png)
 
-图：Android 链接时解析重定位，再保护 RELRO；Hook 改槽需取得所在页写权限。 初始化期间已发生的调用是否被晚安装的 Hook 捕获，要单独验证；ByteHook 1.1.2 写后恢复原保护的调用仍被注释。
+图：Android 链接时解析重定位，再保护 RELRO；Hook 改槽需取得所在页写权限。安装前已经执行完的构造函数调用无法补采；ByteHook 1.1.2 写后恢复原保护的调用仍被注释。
 
 #### ByteHook 的调用方模型
 
@@ -647,7 +691,7 @@ static bool register_hook_task(void) {
 
 #### xHook 的位置
 
-xHook 同样通过 ELF 重定位槽实现 PLT Hook，KOOM 的部分模块仍在用。新项目评估时我们不妨同时看 ByteHook——它对代理链、多 Hook 和晚加载 DSO 的处理有更完整的公开说明；已有 xHook 项目可以继续用，重点是验证所用的 xHook 分支对 16 KB 页、RELRO、CFI、晚加载 DSO 和目标 ABI 的处理。
+[xHook 上游](https://github.com/iqiyi/xHook) 声明的范围只到 Android 10（API 29）。KOOM 的部分模块仍通过 xHook 改写 ELF 重定位槽，不能据此把上游支持范围推到 Android 17。维护已有项目时，先确认打进包的是哪个分支，再测 16 KB 页、RELRO、CFI、晚加载 DSO 和目标 ABI。新项目还可以对照 ByteHook 的代理链与晚加载处理。
 
 ### Inline Hook：改写函数入口
 
@@ -664,7 +708,7 @@ Inline Hook 换了一个改法：在目标函数入口写入跳转，让所有�
 <!-- gracker-diagram: ch15-10-18-inline-trampoline -->
 ![Inline Hook 的入口与原指令恢复路径](../../assets/diagrams/ch15/ch15-10-18-inline-trampoline.png)
 
-图：入口跳转到代理；调用原实现时，先执行重定位的被覆盖指令，再回到剩余函数。 图是简化机制，ARM64 release 常借近址 island；地址范围、重定位、页权限和缓存同步都可能导致安装失败。
+图：入口跳转到代理；调用原实现时，先执行重定位的被覆盖指令，再回到剩余函数。图是简化机制，ARM64 release 常借近址 island；地址范围、重定位、页权限和缓存同步都可能导致安装失败。
 
 #### ShadowHook 的公开 API
 
@@ -695,15 +739,12 @@ static bool register_getpid_hook(void) {
   return g_getpid_stub != NULL;  // 还需区分 OK 与 pending
 }
 
-static bool uninstall_getpid_hook(void) {
-  if (g_getpid_stub == NULL) return true;
-  int result = shadowhook_unhook(g_getpid_stub);
-  int error = result == 0 ? 0 : shadowhook_get_errno();
-  if (result == 0 || error == SHADOWHOOK_ERRNO_UNHOOK_ON_ERROR ||
-      error == SHADOWHOOK_ERRNO_UNHOOK_ON_UNFINISHED) {
-    g_getpid_stub = NULL;  // 这两种 pending 终态也已释放任务
-  }
-  return result == 0;
+static int uninstall_getpid_hook(void) {
+  if (g_getpid_stub == NULL) return SHADOWHOOK_ERRNO_OK;
+  void *stub = g_getpid_stub;
+  g_getpid_stub = NULL;  // 本例只提交一次卸载，不复用旧句柄
+  if (shadowhook_unhook(stub) == 0) return SHADOWHOOK_ERRNO_OK;
+  return shadowhook_get_errno();
 }
 ```
 
@@ -712,14 +753,18 @@ static bool uninstall_getpid_hook(void) {
 <!-- gracker-diagram: ch15-10-19-shadowhook-mode-contract -->
 ![ShadowHook 三种代理调用契约](../../assets/diagrams/ch15/ch15-10-19-shadowhook-mode-contract.png)
 
-图：unique、multi 和 shared 的原函数调用与代理链契约不同，切换模式要连调用契约一起改。 本例显式 unique；改 shared 必须用 CALL_PREV 和栈清理，multi 的 orig 存储还要长期保持可读写。
+图：unique、multi 和 shared 的原函数调用与代理链契约不同，切换模式要连调用契约一起改。本例显式 unique；改 shared 必须用 CALL_PREV 和栈清理，multi 的 orig 存储还要长期保持可读写。
 
-按符号名登记得到非空 stub 后，还要立即读取 `shadowhook_get_errno()`：0 才表示完成，1 表示目标 ELF 尚未加载、任务 pending；生产实现可使用 `shadowhook_hook_sym_name_callback_2` 接收后续结果。示例中的 libc 已加载，通常同步完成；换一个 DSO 就要重新确认这一行为。卸载 pending 终态 32/33 时任务也已释放，示例清句柄但仍返回 false，保留“没有实际执行撤销”的结果。跳转写入成功之后，目标路径是否真经过该地址，还要用命中计数和对照调用验证。符号被内联、目标调用经过别名，或调用点持有另一个地址时，计数可能为零。
+按符号名登记得到非空 stub 后，还要立即读取 `shadowhook_get_errno()`：0 才表示完成，1 表示目标 ELF 尚未加载、任务 pending；生产实现可使用 `shadowhook_hook_sym_name_callback_2` 接收后续结果。示例中的 libc 已加载，通常同步完成；换一个 DSO 就要重新确认这一行为。
+
+卸载要区分「任务已移除」和「入口已恢复」。在 2.0.1 的 [`sh_task_undo_and_destroy()`](https://github.com/bytedance/android-inline-hook/blob/v2.0.1/shadowhook/src/main/cpp/sh_task.c#L498-L537) 里，任务先从列表移除，最后安排销毁，即使实际撤销出错也走这条清理路径。错误码 32 表示等待中的任务后来执行失败，33 表示任务尚未执行完，两者都没有实际撤销入口。示例只提交一次卸载，返回框架错误码。遇到其他错误要保存状态，不能拿旧句柄重试，也不能假定原入口已恢复。
+
+跳转写入成功之后，目标路径是否真经过该地址，还要用命中计数和对照调用验证。符号被内联、目标调用经过别名，或调用点持有另一个地址时，计数可能为零。
 
 <!-- gracker-diagram: ch15-10-20-shadowhook-pending -->
 ![非空任务句柄与实际改写状态](../../assets/diagrams/ch15/ch15-10-20-shadowhook-pending.png)
 
-图：按库名和符号名登记时，还需区分同步完成、等待装载和失败。 pending 的后续结果由 callback 确认；安装完成后仍需已知调用验证命中，卸载32/33终态也会释放任务。
+图：按库名和符号名登记时，还需区分同步完成、等待装载和失败。pending 的后续结果由 callback 确认；安装完成后仍需已知调用验证命中，卸载返回 32 或 33 时也会释放任务。
 
 我们再看实现细节。ShadowHook `v2.0.1` 的 release 配置仍优先使用 branch island，目标地址只需改写一条相对跳转，减少了多指令分步写入的窗口。分配器先尝试在分支范围内用 `mmap()` 创建匿名内存页，再尝试目标 ELF 的空隙，地址范围、页权限或可用空隙不足都可能让安装失败。`v2.0.1` 还修复了 `v2.0.0` 引入的并发 `dlclose()` ANR 和 arm64 可执行段尾部越界等问题，所以 2.0.0 的稳定性测试外推不到当前版本。业务代码仍要处理失败并继续运行——Hook 安装失败时，进程照常启动。
 
@@ -760,7 +805,9 @@ ARM 上用数据写入修改代码后，我们还要让新指令对 CPU 取指�
 
 #### JVMTI 的适用范围
 
-JVMTI 前面出现过几次，我们在这里把它的适用范围说清楚：它是 Java Virtual Machine Tool Interface，用于调试和运行时检查。Android 提供了 JVMTI 与 `Debug.attachJvmtiAgent()`，但把它当任意线上注入接口用在普通发布应用上行不通：官方 API 明确要求应用是 debuggable，否则抛出 `SecurityException`；JVMTI 代理还受平台版本、启动方式和可用 capability（能力集合）约束。测试、基准和受控诊断环境优先考虑 JVMTI；全量线上方法监控更适合构建期插桩或采样。
+Android 8.0（API 26）起，[ART TI](https://source.android.com/docs/core/runtime/art-ti) 提供基于 JVMTI（Java Virtual Machine Tool Interface）的调试与运行时检查能力。应用自己调用 `Debug.attachJvmtiAgent()` 则要到 API 28。两条版本线别混在一起。
+
+要附加到运行中的应用，应用必须是 `debuggable`，只有 `profileable` 不够。调用上述 Java API 时，应用不可调试会抛出 `SecurityException`，加载失败还可能抛出 `IOException`。调试时要核对启动方式和运行时可用的能力；普通发布包要观察方法耗时，优先用构建期插桩或采样。
 
 ### ELF 与进程边界
 
@@ -781,7 +828,9 @@ linker namespace（动态链接器命名空间）限制了普通 `dlopen()` / `d
 
 Android 15 起，AOSP 支持基础 page size（内存页大小）为 16 KB 的设备。要在这类设备上原生兼容，APK 中每个 native 依赖都要具备 16 KB ELF `LOAD` segment 对齐，未压缩 `.so` 还要满足 16 KB ZIP 对齐；16 KB backcompat mode（向后兼容模式）可让部分未对齐应用运行，但官方仍要求应用完成对齐以获得可靠性。
 
-通过 Google Play 发布且目标 SDK 为 Android 15（API 35）及以上的应用，官方页面要求从 2027 年 2 月 1 日起，更新包支持 64 位设备上的 16 KB page size；Hook SDK 随包携带的 `.so` 也按同一规则检查。Android 17 新增属性值 `bionic.linker.16kb.app_compat.enabled=fatal`，可关闭该兜底、让不兼容二进制立即终止，适合测试。
+对于通过 Google Play 发布、目标为 Android 15（API 35）及以上的应用，官方要求支持 64 位设备上的 16 KB 页。从 2027 年 2 月 1 日起，不符合要求的更新包将无法发布。随 SDK 打包的 `.so` 也在检查范围内。
+
+测试时先用 `adb shell getconf PAGE_SIZE` 确认设备返回 `16384`。Android 17 的[全机严格测试配置](https://developer.android.com/guide/practices/page-sizes#16kb-backcompat) 要同时设置 `bionic.linker.16kb.app_compat.enabled=fatal` 和 `pm.16kb.app_compat.disabled=true`。这会关闭兼容兜底，遇到不兼容的二进制会立即中止进程。只在专用测试设备上使用，先记下原值，测完恢复。
 
 Hook 框架要处理两类问题：
 
@@ -792,7 +841,11 @@ Hook 框架要处理两类问题：
 
 还有一个常见误解：ELF section（链接视角的节）的文件偏移，并不会因为页大小从 4 KB 变成 16 KB 就自动从 `+0x1000` 改成 `+0x4000`。内存加载由 program header（装载视角的段表）、`p_vaddr`、`p_offset`、`p_align` 与 load bias（装载基址修正量）共同决定。Hook 工具应读取 program header 和动态重定位表；section 偏移要我们实测，靠猜会读错。
 
-ShadowHook `v2.0.1` 的构建脚本为 arm64 设置 `-Wl,-z,max-page-size=16384`，地址取整和 `mprotect()` 区间都用运行时 page size。采用预编译 AAR 时，仍要用 `readelf`、APK Analyzer 或官方脚本检查实际产物和所有传递依赖——一个兼容的 Hook 库，救不了 APK 里另一个未对齐的 native SDK。
+ShadowHook `v2.0.1` 的构建脚本为 arm64 设置 `-Wl,-z,max-page-size=16384`，地址取整和 `mprotect()` 区间都用运行时 page size。检查预编译 AAR 时，先用 `readelf -lW` 看每个 `.so` 的 `LOAD` 段对齐，再对实际分发的 APK 执行 `zipalign -c -P 16 -v 4 app.apk`（把 `app.apk` 换成待检查的文件）。前者看 ELF，后者看打包，不能互相替代。
+
+例如，从 Maven Central 下载 `koom-thread-leak` 的两个 AAR，解包后检查 `jni/arm64-v8a/libkoom-thread.so`。2.2.2 的 `LOAD` 段对齐是 `0x1000`，2.2.3 是 `0x4000`。后者解决了这个库的段对齐问题，`ThreadMonitor` 的 API 上限却仍是 34。仅凭库能装载，判断不了探针有没有启动。
+
+未压缩的 `.so` 建议用 AGP 8.5.1 及以上打包。AGP 8.3–8.5 要特别检查从 AAB 生成的 APK，本地 APK 对齐不代表分发包也对齐。临时改用压缩库会增加安装占用，也不能修复 ELF 段对齐。升级到 NDK r28 或更高版本后，预编译依赖仍要逐个检查。
 
 
 #### 32 位与 64 位
@@ -838,24 +891,24 @@ Hook 状态属于当前进程的地址空间：主进程安装成功，并不会
 
 - Gradle 插桩把方法进入/退出写入 `AppMethodBeat` 缓冲区；
 - `LooperMonitor` 通过 `Looper.setMessageLogging()` 的 `Printer` 文本输出得到一次消息 dispatch 的 begin/end；
-- `UIThreadMonitor` 结合 Choreographer 回调拆分 input、animation 和 traversal；
+- `FrameTracer` 在 API 24 起从 Window 取帧数据；低版本才走 `UIThreadMonitor`，结合 Choreographer 回调拆分 input、animation 和 traversal；
 - `LooperAnrTracer`、`EvilMethodTracer` 和 `FrameTracer` 消费这些时间与方法记录。
 
 这条路径没有用 `Method.invoke()` 包装 `MessageQueue.next()`。排查同一次消息分发时，要分清两个阈值：`LooperAnrTracer` 在分发开始时就安排 5 秒后的检查，`EvilMethodTracer` 则在分发结束后才把耗时与慢方法阈值比较。后者默认是 700 ms，可以调整。
 
-截至 2026-10-25，GitHub 最新 release 仍为 `v2.1.0`（2023-03-21），早于 Android 17——AGP/R8 插桩、Compose、多模块和 release mapping 要自行验证，仓库示例只能当参考。
+Matrix `v2.1.0` 发布于 2023 年 3 月 21 日，早于 Android 17。使用这个版本时，别把主分支的实现当成发布包的行为。AGP/R8 插桩、Compose、多模块和 Release 构建的 mapping 都要在项目里验证。
 
 #### KOOM
 
-我们若把 KOOM 的模块合并成一条“Hook malloc 解决 OOM”，会掩盖三条不同的路径：
+排查 KOOM 的漏报时，先按模块查入口：
 
-- Java OOMMonitor 轮询 heap、线程和 fd 等指标，达到条件后暂停 ART、fork 子进程、恢复主进程，再由子进程写出 HPROF 并在设备侧分析；
+- Java：`OOMMonitor` 先检查版本配置，再轮询堆、线程和 fd。触发后，负责导出 HPROF 的子进程与 `:heap_analysis` 分析进程各有自己的失败路径；
 - Native LeakMonitor 使用 xHook 介入 `malloc`、`calloc`、`realloc`、`free` 等分配器函数，记录地址、大小与栈；检测时调用平台私有 `libmemunreachable` 取得不可达内存区间，再与仍未释放的记录交叉匹配；
-- Thread Leak 模块通过 xHook 拦截 `pthread_create`、`pthread_detach`、`pthread_join` 和 `pthread_exit`，跟踪线程创建与退出状态。
+- Thread：`ThreadMonitor` 先检查系统版本和 ABI，通过后才加载库并启动 pthread 监控。在 Android 17 上，2.2.3 会在版本检查时返回，根本不会加载线程监控库。
 
-`libmemunreachable` 属于平台私有接口；KOOM 源码还注明这条路径在 release APK 中会受 `ptrace`（进程检查系统调用）和 dumpable（进程是否允许被转储或跟踪的属性）限制，Native LeakMonitor 的 Java 入口只在 API 24 及以上的 arm64 进程启用。仓库里的实验路径，离“可向所有线上用户开启”还隔着发布与合规验证。Java HPROF 裁剪路径 Hook `open`/`write` 来缩减 dump 文件，属于 dump 实现细节，和用 native 分配 Hook 判断 Java 对象泄漏是两回事。FD 触发条件可结合 [20.7 FD 耗尽监控与故障排查](../../part5-app/ch20-stability/07-fd-resource-monitoring.md) 理解。
+`libmemunreachable` 属于平台私有接口；KOOM 源码还注明这条路径在 release APK 中会受 `ptrace`（进程检查系统调用）和 dumpable（进程是否允许被转储或跟踪的属性）限制，Native LeakMonitor 还要通过版本、ABI 和加载检查。仓库里的实验路径，离“可向所有线上用户开启”还隔着发布与合规验证。Java HPROF 裁剪路径 Hook `open`/`write` 来缩减 dump 文件，属于 dump 实现细节，和用 native 分配 Hook 判断 Java 对象泄漏是两回事。FD 触发条件可结合 [20.7 FD 耗尽监控与故障排查](../../part5-app/ch20-stability/07-fd-resource-monitoring.md) 理解。
 
-截至 2026-10-25，KOOM 最新 release 是 `v2.2.2`（2024-04-16），而 master 已包含 2025/2026 年的 fast-dump 修改，评估时必须区分发布 AAR 与 master 源码。各模块还要分别测暂停时间、峰值内存、CPU、磁盘、误报率，以及 Android 17、16 KB page size、MTE 的兼容性。
+[KOOM 2.2.3 的发布说明](https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3) 把 Android 15、16、17 的新增支持列在 ForkDump 下，另列了 Native 库的 16 KB 页适配。它没有把线程监控的上限一起上调。验收时，各模块分别测暂停时间、峰值内存、CPU、磁盘和误报率，再按目标 ROM、页大小和 MTE 配置分组。
 
 ### 把 Hook 数据放进 Perfetto
 
@@ -864,7 +917,7 @@ Hook 回调不要直接写 `/sys/kernel/tracing/trace_marker`：普通应用通�
 低频阶段事件可以在实际执行线程上写 slice（带开始和结束的时间区间）。高频函数更适合在进程内聚合成 counter（随时间变化的数值）、直方图或少量异常样本，再与 Perfetto 时间轴对齐——否则 trace 体积和写入开销会反过来改变被测路径。在后台线程调用 [Trace.beginSection](https://developer.android.com/reference/android/os/Trace) 记录的是后台线程与发出时刻；要重建原样本轨道，应使用支持显式 timestamp / track 的 [Perfetto Track Event 接口](https://perfetto.dev/docs/instrumentation/track-events)，保留原时钟域并遵守同一轨道的事件顺序。
 
 我们要求一条有诊断价值的 Hook 记录至少带上：
-
+- 时间戳、具体 clock ID、单位、时钟关联信息与线程 ID；
 - 时间戳、具体 clock ID、单位、时钟关联信息与线程 ID；
 - 目标 DSO build ID、符号或稳定事件 ID；
 - 采集配置版本与采样率；
@@ -913,8 +966,8 @@ Hook 回调不要直接写 `/sys/kernel/tracing/trace_marker`：普通应用通�
 | 某个外部 native 符号的调用方 | ByteHook/xHook 类 PLT Hook | 调用确认经过动态重定位槽 |
 | 到达已改写入口地址的 native 调用 | ShadowHook 类 Inline Hook | 团队能验证指令重定位与设备兼容性 |
 | Java 对象留存与引用链 | Java heap dump、<code>Profiling<wbr>Manager</code>、KOOM Java 模块 | Hook 仅用于 dump 的专项实现细节 |
-| Java 分配热点与 churn | Perfetto ART allocation profiling | 需要额外参数但公开采样仍缺字段 |
-| native 泄漏 | heapprofd、采样分配器、KOOM Native 模块 | 需要线上专项且有采样与关闭机制 |
+| Java 分配热点与 churn | Android 12+ 的 Perfetto ART allocation profiling | 需要额外参数但公开采样仍缺字段 |
+| native 泄漏 | Android 10+ 的 heapprofd、采样分配器、KOOM Native 模块 | 需要线上专项且有采样与关闭机制 |
 | 方法运行时实验 | JVMTI、调试器、受控注入环境 | 不进入普通线上发布路径 |
 
 churn 指对象在短时间内大量创建又回收。我们选方案时先写清五个问题：目标调用经过哪里、谁负责把库加载进进程、失败是否影响业务、回调允许做多少工作、每个 Android/ABI/page size 组合如何验证。问题回答不完整时，多加一个 Hook 只是多引入一个新的不确定来源。
@@ -941,7 +994,9 @@ churn 指对象在短时间内大量创建又回收。我们选方案时先写�
 - [Tencent Matrix v2.1.0 release](https://github.com/Tencent/matrix/releases/tag/v2.1.0)
 - [KOOM upstream](https://github.com/KwaiAppTeam/KOOM)
 - [KOOM v2.2.2 release](https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.2)
-- [KOOM Native Leak 的 `libmemunreachable` 调用](https://github.com/KwaiAppTeam/KOOM/blob/df3b8c33f63ab1f23e814c19792314efb653deaf/koom-native-leak/src/main/jni/src/memory_analyzer.cpp)
+- [KOOM 2.2.3 Native Leak 的 `libmemunreachable` 调用](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-native-leak/src/main/jni/src/memory_analyzer.cpp)
+- [KOOM 2.2.2 与 2.2.3 线程监控发布包](https://repo.maven.apache.org/maven2/com/kuaishou/koom/koom-thread-leak/)
+- [KOOM 2.2.3 线程回收与延迟报告](https://github.com/KwaiAppTeam/KOOM/blob/v2.2.3/koom-thread-leak/src/main/cpp/src/thread/thread_holder.cpp)
 
 **延伸阅读**：[15.7 ProfilingManager](07-profiling-manager.md) · [20.7 FD 资源监控与治理](../../part5-app/ch20-stability/07-fd-resource-monitoring.md) · [20.12 Native Hook 技术选型与实现](../../part5-app/ch20-stability/12-native-hook-technology-selection-implementation.md)
 
@@ -950,9 +1005,11 @@ churn 指对象在短时间内大量创建又回收。我们选方案时先写�
 
 **“Matrix 接入后可以替代 Perfetto。”** 这两件事各管一段：Matrix 记录 App 侧选定探针，Perfetto 负责跨进程时间线与系统数据源。一个慢方法栈回答的是 App 侧哪段代码慢；CPU 是否被抢占、Binder 对端、RenderThread、GPU fence（GPU 工作之间的同步屏障）或 SurfaceFlinger 合成，我们要回到 Perfetto 里看。所以线上报告应能引导到可复现的 Perfetto 场景。
 
-**“KOOM Native 可以替代 ASan/HWASan。”** 两者目标不同：KOOM 寻找保守扫描下不可达、仍未释放的分配块，偏向泄漏候选；ASan/HWASan 是地址/硬件辅助地址 Sanitizer，主要检测越界、use-after-free（释放后使用）、double-free（重复释放）等内存安全错误。保守扫描中的 pointer-like（形似指针）值常造成漏报，Sanitizer 又需要专门构建与更高开销，两者解决的问题和部署环境都不同。泄漏专项还应区分 LeakSanitizer（Sanitizer 的泄漏检测器）、Android 系统的不可达内存检测库 `libmemunreachable` 与分配采样。
+**“KOOM Native 可以替代 ASan/HWASan。”** KOOM 找的是保守扫描下不可达、仍未释放的分配块，形似指针的值可能造成漏报。地址消毒器则用专门的构建检测越界、释放后使用和重复释放等错误。查泄漏还要区分 LeakSanitizer、`libmemunreachable` 和分配采样。
 
-**“AGP Transform API 删除，所以 Booster 的字节码模块都失效。”** 推理跳了一步：旧 AGP Transform 接口确实已删除，但 Booster 5.x 把 class 产物接到了 Android Components / Scoped Artifacts。应检查具体 Booster 与 AGP 组合，旧接口的名称推导不出整个项目状态。
+选工具时留意 [NDK 的弃用说明](https://developer.android.com/ndk/guides/asan)：Android 应用的 ASan 自 2023 年起不再受支持，官方建议改用 [HWASan](https://developer.android.com/ndk/guides/hwasan)。HWASan 限 64 位 Arm，NDK r21 和 Android 10 起提供支持。Android 13 及以下需要相应的系统镜像；Android 14 起可在可调试应用中使用 `wrap.sh`，这条路径不能和 `android:useAppZygote` 一起用。
+
+**“AGP Transform API 删除，所以 Booster 的字节码模块都失效。”** 推理跳了一步：旧 AGP Transform 接口确实已删除，但 Booster 5.1.0 把 class 产物接到了 Android Components / Scoped Artifacts。应检查具体 Booster 与 AGP 组合，旧接口的名称推导不出整个项目状态。
 
 **“启动框架会自动缩短启动。”** 调度器能做的是调整依赖、线程和时机；错误的并行会增加争用，错误的锚点会直接阻塞主线程。优化结果要用首帧与完全绘制分位数、关键路径和任务总 CPU time 验收，“异步任务数量”说明不了问题。
 
@@ -975,6 +1032,10 @@ churn 指对象在短时间内大量创建又回收。我们选方案时先写�
 - [Measure Android SDK 0.22.0 发布](https://github.com/measure-sh/measure/releases/tag/android-v0.22.0)
 - [Measure 自托管平台 0.13.0 发布](https://github.com/measure-sh/measure/releases/tag/v0.13.0)
 - [FrameMetrics API 与字段版本](https://developer.android.com/reference/android/view/FrameMetrics)
+- [JankStats 回调线程与 FrameData 复用](https://developer.android.com/topic/performance/jankstats)
+- [帧报告丢弃计数](https://developer.android.com/reference/android/view/Window.OnFrameMetricsAvailableListener)
+- [Perfetto ART 堆快照与 HPROF 的区别](https://perfetto.dev/docs/data-sources/java-heap-profiler)
+- [Android 17：ApplicationExitInfo](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)
 
 - [Matrix](https://github.com/Tencent/matrix)
 - [KOOM](https://github.com/KwaiAppTeam/KOOM)
