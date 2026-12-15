@@ -5,15 +5,22 @@ section: '16.8'
 status: finalized
 last_body_apply_at: '2026-10-05T15:21:20+08:00'
 last_review_finalize_at: '2026-10-05T18:10:00+08:00'
-applicable_versions: Android Bench 2.0 方法页与公开1.0任务系列；Harbor Hub revision 5（version 2.0.3，tag v1.3.0）；Android API讨论上限17 / API 37
-last_verified: '2026-10-26'
-last_verified_against: 2026-10-26 Android Bench methodology 2.0；Harbor Hub revision 5 / version 2.0.3 / tags latest、v1.3.0 页面与元数据；归档 commit 65a86bf41e45dde517a65d6e65a6dc7cdd2063ea 的技术报告、指南、评分/验证与状态汇总源码
+last_idle_audit_at: '2026-12-15T10:39:56+08:00'
+applicable_versions: Android Bench 2.0 方法页与 2026-12-02 长周期任务榜；1.0 首发及 Harbor 公开任务系列（revision 5，version 2.0.3，tag v1.3.0）；Android 17 / API 37 为上限
+last_verified: '2026-12-15'
+last_verified_against: Android Bench 2.0 和 1.0 方法页、排行榜、更新记录和首发博客；Harbor Hub revision 5 / version 2.0.3 / tags latest、v1.3.0；归档 commit 65a86bf41e45dde517a65d6e65a6dc7cdd2063ea 的技术报告、指南、评分、验证与状态汇总源码
 confidence: high
-last_source_verified_at: '2026-10-26'
-verification_scope_note: '原始230行全文读取；核对官方2.0方法页、Harbor公开页面/React版本元数据、首版博客及固定归档源码。评分/枚举/状态汇总以源码和宿主纯函数用例核对；未运行Docker/KVM/AVD、模型API或真实基准，不声称复现官方分数。'
+last_source_verified_at: '2026-12-15'
+verification_scope_note: '按榜单逐题明细核对类别和通过次数，复算加权得分与通过率示例。归档验证器的结论仅适用于所列提交。未运行 Docker、KVM、AVD 或模型 API，未复现官方评测。'
 sources:
 - type: official
   path: https://developer.android.com/bench/methodology/2
+- type: official
+  path: https://developer.android.com/bench
+- type: official
+  path: https://developer.android.com/bench/methodology/1
+- type: official
+  path: https://developer.android.com/bench/changelog
 - type: official
   path: https://android-developers.googleblog.com/2026/03/elevating-ai-assisted-androi.html
 - type: source
@@ -36,7 +43,7 @@ related_chapters:
 
 # Google Android Bench：AI 编码能力评测方法论
 
-Android Bench 的分数取决于任务集、运行框架、验证器和统计口径。截至2026-10-26，官方方法页是 Android Bench 2.0；Harbor Hub 公开页面仍描述100任务的1.0任务系列。页面元数据另有 revision 5、version `2.0.3` 和 tags `latest`、`v1.3.0`：这些是数据包坐标，不能仅按数字2就判断它是官方30任务的2.0评测。`latest` 会移动，复现应保存固定revision与任务/镜像清单。
+Android Bench 的分数取决于任务集、运行框架、验证器和统计口径。截至 2026-12-15，Google 在[官方排行榜](https://developer.android.com/bench)上分开列出 2.0 的 30 个长周期任务和 1.0 的 100 个任务。页面底部的「1.0 dataset on Harbor Hub」指向公开的 100 个任务。Harbor Hub 标出的 revision 5、version `2.0.3` 和标签 `latest`、`v1.3.0` 都属于这个数据包，不能按版本号里的 2 把它当成 Android Bench 2.0。`latest` 指向的版本会变，复现时应保存具体的 revision、任务清单和镜像清单。
 
 ## Android Bench 测量什么
 
@@ -54,22 +61,25 @@ Android Bench 2.0 和 1.0 的任务规模、数据公开状态和评分方法都
 | 口径 | 任务集 | 主要用途 | 评分特征 |
 |---|---|---|---|
 | Android Bench 2.0 官方方法页 | 30 个长周期任务，当前数据集私有 | 比较现代编码代理在复杂 Android 工程任务中的能力 | 同时报告 pass rate 和 completion rate |
-| Harbor Hub <code>android-bench/<wbr>android-bench</code><br>rev.5 / version 2.0.3<br>tags latest、v1.3.0 | 100 个公开任务，88 个来自 GitHub PR，12 个专家编写 | 复现 1.0 系列结果、分析公开任务 | 以二值通过/失败和 pass@1 为主 |
-| 归档仓库 commit `65a86bf` | 1.0 系列源码、指南、技术报告和评分枚举 | 查验首版实现细节 | 验证结果为0或1<br>另记诊断状态 |
+| Harbor Hub <code>android-bench/<wbr>android-bench</code><br>rev.5 / version 2.0.3<br>tags latest、v1.3.0 | 100 个公开任务，88 个来自 GitHub PR，12 个专家编写 | 在 Harbor 上运行和分析 1.0 任务 | 1.0 榜单报告任务通过比例，复现时还要对齐运行配置 |
+| 归档仓库 commit `65a86bf` | 1.0 系列源码、指南、技术报告和评分枚举 | 查验首版实现细节 | 验证结果为 0 或 1，另记诊断状态；首版报告使用 pass@1 |
 
-因此，不能把 2.0 官方方法页里的 30 个长周期任务，和 Harbor Hub 页面上的 100 个公开任务当成同一套「当前组成」。也不能拿 1.0 的 pass@1 排名直接解释 2.0 的 completion rate。
+复现 1.0 的结果，还要核对编码代理的版本、系统指令和工具接口。Google 在 [2026-07-08 的更新记录](https://developer.android.com/bench/changelog)中宣布评测框架已迁移到 Harbor。[1.0 方法页](https://developer.android.com/bench/methodology/1#native-tool-calling-and-system-instructions)也记录了命令接口的变化：首发时用的 v1 代理从 Markdown 代码块里提取 shell 命令，升到 v2 后，模型必须通过服务商的 API 调用 `bash` 工具。沿用旧版系统指令时，模型可能仍把命令写进代码块，这些命令不会执行。
 
+这里的 v1 和 v2 是编码代理的版本号。比较两代 Android Bench 时，不能把 1.0 的 pass@1 排名直接用来解释 2.0 的 completion rate。
 
 ## 2.0 任务集怎样组成
 
-Android Bench 2.0 有 30 个任务，分为四类：
+[2.0 方法页](https://developer.android.com/bench/methodology/2#taskset-composition)和 2026-12-02 的长周期任务榜都列出 30 个任务，但创建应用和新增功能的任务数不同。
 
-| 任务流 | <span style="white-space:nowrap">数量</span> | 关注点 | 典型规模 |
-|---|---:|---|---|
-| App creation | 9 | 从视觉设计稿创建 Food Vibes 这个内部多屏应用 | 1200～5500 行，20～70 个文件 |
-| Migrations | 13 | 生产应用的库和架构迁移，例如 Retrofit 到 Ktor、RxJava 到 Coroutines、Hilt 到 Koin、Navigation 2 到 Navigation 3 | 200～8200 行，5～294 个文件 |
-| New features | 6 | 在已有代码库里实现平台能力，例如画中画、Wear OS companion sync、桌面小组件、CameraX | 400～2200 行，4～60 个文件 |
-| App conversions | 2 | 将 Flutter 或 React Native 应用转换为 Jetpack Compose 原生 Android 应用 | 完整 UI、导航和持久化 |
+| 任务流 | 方法页 | 榜单 | 方法页列举的任务 | 方法页给出的典型规模 |
+|---|---:|---:|---|---|
+| App creation | 9 | 10 | 从视觉设计稿创建 Food Vibes 这个内部多屏应用 | 1200～5500 行，20～70 个文件 |
+| Migrations | 13 | 13 | 生产应用的库和架构迁移，例如 Retrofit 到 Ktor、RxJava 到 Coroutines、Hilt 到 Koin、Navigation 2 到 Navigation 3 | 200～8200 行，5～294 个文件 |
+| New features | 6 | 5 | 在已有代码库里实现平台能力，例如画中画、Wear OS companion sync、桌面小组件、CameraX | 400～2200 行，4～60 个文件 |
+| App conversions | 2 | 2 | 将 Flutter 或 React Native 应用转换为 Jetpack Compose 原生 Android 应用 | 完整 UI、导航和持久化 |
+
+要复算某个模型的分类成绩，在榜单点开对应的模型和编码代理组合，按「Per task results」里的「Category」列分组。例如，这期榜单把 9 个 Food Vibes 任务和 1 个使用 OpenLibrary API 的图书搜索应用任务都列在 App creation 下。仅凭两张表，无法确定分类差异的原因。
 
 2.0 的防污染策略也变了。官方方法页列出四类措施：使用未公开的内部代码库，选择上游仓库里不存在的迁移，选择没有原生 Android 版本的跨平台应用转换，并审计操作轨迹以发现 reward hacking、硬编码输出和外部代码查找。当前 2.0 数据集是私有的，官方仍在评估怎样公开而不造成污染。
 
@@ -110,9 +120,13 @@ Oracle 校验需要同时检查 base 失败、标准补丁通过及环境日志�
 
 ## 2.0 怎样执行和验证
 
-Android Bench 2.0 基于 Harbor 运行。官方方法页列出的关键环境约束包括：每个任务在新的 Docker 容器里执行，使用支持 KVM 的 CPU 运行硬件加速 AVD，最低资源要求为 16 个 CPU、72 GB RAM 和 500 GB 存储；模型必须通过结构化工具调用提交 shell 命令，而不是把命令写在 Markdown 文本块里。
+Android Bench 2.0 基于 Harbor 运行。每个任务在新的 Docker 容器里执行，模型必须通过结构化工具调用提交 shell 命令。官方方法页要求用支持 KVM 的 CPU 运行硬件加速 AVD，最低配置是 16 个 CPU、72 GB 内存和 500 GB 存储。
 
-2.0 不再只看一个简单 shell 编码代理。官方方法页列出 Claude Code、Codex、Antigravity SDK 等现代编码代理，并说明每任务执行5次独立运行、对 completed runs 求平均。30×5是计划运行数150，不等于已计分分母；该页面没有给出所有未完成/基础设施失败样本的详细纳入规则。引用结果需另报实际完成、重跑和排除数量，不能静默丢掉失败后称为150次完整评测。
+本地运行公开的 1.0 任务包，要看 Harbor Hub 对应版本的 README。revision 5 列出的最低要求是 x86_64、KVM 嵌套虚拟化、8 核、32 GB 内存和 120 GB 可用磁盘空间（存放任务镜像）。如果用归档仓库的旧工具，首次在本地构建镜像还要预留时间、内存和磁盘空间。归档指南提醒，在 Apple Silicon 上构建镜像需指定 `--arch linux/amd64`，但这解决不了 macOS 下 Docker 缺少 KVM 支持的问题。
+
+2.0 评测的编码代理包括 Claude Code、Codex 和 Antigravity SDK。方法页规定每个任务独立运行 5 次，对已完成的运行求平均。30 × 5 = 150 是计划次数。要核对某项成绩的分母，看榜单逐题明细里的「Runs passed」。
+
+以 2026-12-02 榜单的 Qwen3.8 Max（默认推理设置，搭配 `qwen-coder`）为例，30 个任务的分母都是 4，合计通过 15 次。按明细复算，15 ÷ 120 = 12.5%，与榜单的 pass rate 一致。页面没有解释为什么每项只列 4 次，无法判断第 5 次是否执行，也无法据此推断排除规则。自己做评测时，应分别记录计划、实际完成、重跑和排除的次数。
 
 <!-- gracker-diagram: ch16-08-04-isolated-execution -->
 ![独立运行与最终计分分母](../../assets/diagrams/ch16/ch16-08-04-isolated-execution.png)
@@ -129,7 +143,9 @@ Android Bench 2.0 基于 Harbor 运行。官方方法页列出的关键环境约
 - accessibility tree judgement：官方使用 Gemini 3.5 Flash 解析 `dumpsys accessibility` 层级输出，检查原生组件、触摸目标和文本标签；这是模型判断，不等同确定性断言；
 - anti-cheating patch inspection：检查静态图片覆盖、硬编码数据库状态、测试阈值篡改、删除断言、捆绑预编译二进制、包一层旧 API 等投机方式。
 
-多模态流程先用脚本在AVD导航、采集截图与accessibility hierarchy，再交视觉/层级判断。起始按钮缺失可能阻断下游页面的检查，低分不总能定位到某个下游页面本身；物理蓝牙、相机和特定GPU能力依赖软件mock，本地mock服务器也不覆盖真实弱网和后端故障。
+多模态验证先用脚本在 AVD 上操作应用，采集截图和无障碍节点树，再交给模型判断。应用转换任务的脚本按固定路径走。入口按钮缺失，脚本就可能到不了后续页面。遇到视觉得分偏低，先查脚本走到了哪一步，再判断是哪个页面出了问题。
+
+物理蓝牙配对、相机传感器和特定 GPU 能力依赖软件模拟，本地模拟服务器也不覆盖真实弱网和后端故障。2.0 方法页列出了 Wear OS 配套任务，把扩大折叠屏、大屏和 Android Auto 的覆盖范围列为后续计划。
 
 这套验证器允许不同实现路径通过，但仍是协议的一部分。没有写进验证器的质量维度不会自动进入分数；方法页报告的360次视觉判断校准一致性，也不能外推为任意屏幕或模型版本都无误判。
 
@@ -159,10 +175,13 @@ Multipliers 是惩罚因子的乘积。官方表格列出：构建失败、作�
 
 ## 1.0 的 pass@1 和状态枚举
 
-归档技术报告把单任务 pass@1 写为 `c_i/n_i`：同一任务的n_i次生成中c_i次通过，再对任务的通过概率求平均。只有各任务运行次数相同且纳入范围一致时，才等于把所有成功运行除以所有运行；它也不是「多次中至少一次成功」的pass@k。报告方法段写每模型10次、指标附录又称至少5次，但实际 `num_runs` 表为3～10次，平均任务数也可少于100；引用以具体行、原始记录和排除规则为准，不能把文字目标当作每行实绩。
+归档技术报告用 `c_i/n_i` 估计单个任务的 pass@1：模型为任务 i 生成 `n_i` 份解答，其中 `c_i` 份通过。再对各任务的通过率取算术平均，每个任务的权重相同。pass@1 估计的是一次生成就能通过的概率，pass@k 看的是给定 k 次机会，至少通过一次的概率。
 
+直接用总通过次数除以总尝试次数，尝试次数多的任务权重就更大。对同一批记录，各任务计分次数相同，两种算法就会得出相同的结果。次数不同时，不能直接互换这两种算法。举个算例：甲题 2 次过 1 次，乙题 4 次过 2 次，两种算法都得 50%。如果甲题只试 1 次就通过，乙题试了 3 次都没过，按题平均是 50%，合并 4 次尝试算出来的通过率只有 25%。
 
-该报告的95% CI使用分层bootstrap：先有放回抽任务，再对抽中任务的运行结果有放回抽样，重复1000次后取中间95%。这保留任务与重复运行的层级；不可把同一任务的所有尝试当作独立新任务来夸大样本量。
+核对实验规模时，先看报告附录的 `num_runs` 和 `avg_tasks` 两列。方法段写每个模型运行 10 次，指标附录写至少 5 次，实际表中却是 3～10 次。报告还注明，部分任务在审查后有改动，结果未纳入统计，所以每次平均计入的任务数少于 100。引用某个模型的成绩时，要核对对应行、原始记录和排除规则。
+
+报告用分层 bootstrap 估计 95% 置信区间：先有放回地抽取任务，再从每个抽中任务的运行结果中有放回地抽样，计算均值。重复 1000 次后取中间 95%。这样保留了任务和重复运行的层级，不会把同一任务的多次尝试算成多个独立任务。
 
 <!-- gracker-diagram: ch16-08-08-hierarchical-bootstrap -->
 ![分层bootstrap如何保留重复结构](../../assets/diagrams/ch16/ch16-08-08-hierarchical-bootstrap.png)
@@ -176,11 +195,13 @@ Multipliers 是惩罚因子的乘积。官方表格列出：构建失败、作�
 - `INFRA_FAILURE`、`INFRA_FAILURE_SETUP_ISSUE`、`INFRA_FAILURE_EMULATOR_STARTUP`、`INFRA_FAILURE_EMULATOR_TIMEOUT`、`INFRA_FAILURE_EMULATOR_OFFLINE`；
 - `INFRA_FAILURE_AGENT_*` 系列，用于模型服务、输出格式、执行超时和预算耗尽等问题。
 
-固定 `harness.py` 会重试测试并累积已通过结果：某个必测项任一次通过后，可从失败集合移除；重试后满足条件记 `PASSED_FLAKY`，仍返回 `score=1.0`。因此score=1不保证首次执行全过，也不表示没有测试抖动。状态汇总脚本又把 `PASSED` 和 `PASSED_FLAKY` 分列，不能只看PASSED列就当完整的score=1计数。
+归档的 `harness.py` 有两种判断方式。任务列出了必测项时，验证器会累积各次测试中通过的项目，某一项只要通过一次，就能从失败集合中移除。没有列出必测项时，某条测试命令构建失败或报出失败用例，这次尝试就算失败。重试后才通过，且额外的验证脚本（如有）也通过，状态记作 `PASSED_FLAKY`，仍然得 `1.0` 分。满分不保证首次执行就全过。
+
+`results/summarize_results.py` 把 `PASSED` 和 `PASSED_FLAKY` 分列，同一模型有多次运行时，列出的是各状态的平均次数。要统计得 `1.0` 分的总次数，回到各次运行的 `scores.json` 逐条核对 `score`，不能只看汇总表的 `PASSED` 列。
 
 这个源码版本没有 `NO_PATCH_GENERATED`、`EVAL_ERROR` 或 `SKIPPED` 三个 `Status` 枚举名；同仓库viewing_results/troubleshooting文档仍可出现这些旧标签。诊断和计分以固定源码与输出schema为准，不能照旧文档标签硬编码解析。
 
-比较模型时，需同时保留计划task×run清单、实际尝试、有效计分、score=1、infra failure、模型超时/预算耗尽与预设排除数量。归档枚举把部分预算/格式/执行问题放在 `INFRA_FAILURE_AGENT_*` 名下，这种命名不能自动证明它们都是外部基础设施故障；需结合原因及预先协议归类，不能全部剔除来提高分数。重试次数、失败是否计分和未完成样本处理都应在运行前规定。
+比较模型时，先列出每个任务计划运行的次数，再逐项记录实际尝试、有效计分、满分、基础设施故障、模型超时或预算耗尽以及按规则排除的次数。归档代码把部分预算、输出格式和命令超时问题归在 `INFRA_FAILURE_AGENT_*` 下。仅凭前缀无法判断故障是否来自外部基础设施，不能一律剔除。重试次数、失败是否计分和未完成样本的处理规则都应在运行前确定。
 
 
 ## 成本、token 和时延怎么读
@@ -208,7 +229,7 @@ canary 不能证明模型从未见过公开仓库。公开数据集发布后，�
 
 ## 怎样读公开排行榜
 
-公开分数对应的是「模型 + 模型服务接口 + 编码代理 + 系统指令 + 工具 + 预算 + 数据集 + 验证器」这一整套配置。更换 Android Studio 内置能力、Claude Code、Codex、Gemini CLI 或自研上下文系统后，即使底层模型相同，分数也可能变化。
+公开分数对应的是「模型 + 推理设置 + 模型服务接口 + 编码代理 + 系统指令 + 工具 + 预算 + 数据集 + 验证器」这一整套配置。即使模型名相同，也要核对推理强度。例如，归档技术报告特意注明，GPT 5.2-Codex 用的是 `high`，不是 `xhigh`。更换 Android Studio 内置能力、Claude Code、Codex、Gemini CLI 或自研上下文系统后，即使底层模型相同，分数也可能变化。
 
 小分类样本更少，通常估计更不确定，但置信区间并非数学上必然比总体更宽。比较时保留同一任务上的配对关系、重复运行的任务层级和实际样本量；CI重叠本身不是差异显著性的检验。几分差距不足以支持「模型A更懂Compose」，需预设差异检验并在新任务上复现。
 
@@ -237,7 +258,7 @@ Android Bench 不是 Android 17 compatibility suite（兼容性测试套件）�
 - 比较模型时固定编码代理、系统指令、工具和预算；
 - 比较编码代理时固定模型、接口地址和数据集；
 - 比较成本预算时固定其余配置；
-- 每个配置在同一任务集上重复运行，保留task/run配对；随机化或交错配置与任务顺序，避免时间与接口负载混杂；
+- 每个配置在同一任务集上重复运行，按任务和尝试序号保留配对记录；随机安排或交错执行不同配置和任务，减少运行时段与接口负载的干扰；
 - 基础设施错误按预设规则重跑，重跑次数公开。
 
 
@@ -263,6 +284,9 @@ Android Bench 自身必须按数据集和运行框架版本固定，不能用 AO
 ## 参考资料
 
 - [Android Developers：Android Bench methodology 2.0](https://developer.android.com/bench/methodology/2)
+- [Android Bench 排行榜及逐题明细](https://developer.android.com/bench)
+- [Android Developers：Android Bench methodology 1.0](https://developer.android.com/bench/methodology/1)
+- [Android Bench 更新记录](https://developer.android.com/bench/changelog)
 - [Android Developers Blog：首版 Android Bench 发布说明（2026-03-05）](https://android-developers.googleblog.com/2026/03/elevating-ai-assisted-androi.html)
 - [Android Bench 归档仓库，commit `65a86bf`](https://github.com/android-bench/android-bench/tree/65a86bf41e45dde517a65d6e65a6dc7cdd2063ea)
 - [归档技术报告](https://github.com/android-bench/android-bench/blob/65a86bf41e45dde517a65d6e65a6dc7cdd2063ea/docs/tech_report.md)
