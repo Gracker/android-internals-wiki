@@ -217,7 +217,7 @@ CPU、内核、运行库和应用代码都可能发出信号。读现场时，�
 
 ##### CrashInfo 进程间协议与地址标签位
 
-崩溃进程和 `crash_dump` 通过平台私有的 CrashInfo 二进制布局传递最小现场。Android 17 的动态可执行文件路径使用 v4，发送端和接收端随平台版本配套；源码明确说明，布局变化不一定递增这个版本号。静态可执行文件路径则使用 v1。因此，应用既不能只凭 v4 判断字段布局，也不应硬编码其中的字段或内部信号编号，见 [`debuggerd_handler.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp#503)。
+崩溃进程和 `crash_dump` 之间，靠平台私有的 CrashInfo 二进制布局传递最小现场。动态可执行文件路径在 Android 17 使用 v4，静态可执行文件路径使用 v1，发送端和接收端随平台版本配套；源码还明确说明，布局变化不一定递增这个版本号。所以 v4 这个数字，我们只拿它看两端是否配套；字段布局要回到源码核对，其中的字段和内部信号编号也不写死在应用代码里，见 [`debuggerd_handler.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp#503)。
 
 debuggerd 的注册标志包含 `SA_EXPOSE_TAGBITS`，允许内核在支持时保留 fault address 的地址标签信息，MTE/GWP-ASan 报告的可读性因此受益；普通 `SIGSEGV` 的内存错误根因，还得从别的线索里找。Recoverable GWP-ASan 和 permissive MTE（可重试的宽松模式）只有在平台确认并完成报告的特定分支才可能返回；Crash SDK 凭地址形态自行决定吞掉信号或继续执行，是在替平台做决定。
 
@@ -234,7 +234,7 @@ debuggerd 的注册标志包含 `SA_EXPOSE_TAGBITS`，允许内核在支持时�
 - API 30+ 的 `ActivityManager.getHistoricalProcessExitReasons()`；
 - API 31+ 对 `REASON_CRASH_NATIVE` 调用 [`ApplicationExitInfo.getTraceInputStream()`](https://developer.android.com/reference/android/app/ApplicationExitInfo)，读取 tombstone protobuf。
 
-`getTraceInputStream()` 可能因全局循环缓冲轮转或记录缺失返回 `null`，读取时还可能抛出 `IOException`。查询其他 UID 的记录需要 `DUMP` 权限，普通应用应以自己的记录为采集范围。对 `REASON_CRASH_NATIVE` 返回的是 protobuf，不是文本 tombstone；Android 17 可对照固定标签的 [`tombstone.proto`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/proto/tombstone.proto) 解析，限制输入大小，并在使用后关闭流。`adb shell dumpsys dropbox`、bugreport 这类入口属于调试或受权限约束的系统入口，不能当作普通线上应用的采集 API。
+`getTraceInputStream()` 可能因全局循环缓冲轮转或记录缺失返回 `null`，读取时还可能抛出 `IOException`。查询其他 UID 的记录需要 `DUMP` 权限，普通应用应以自己的记录为采集范围。对 `REASON_CRASH_NATIVE` 返回的是 protobuf，不是文本 tombstone；Android 17 可对照固定标签的 [`tombstone.proto`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/proto/tombstone.proto) 解析，限制输入大小，并在使用后关闭流。`adb shell dumpsys dropbox`、bugreport 这类入口属于调试或受权限约束的系统入口，和普通线上应用的采集 API 是两回事。
 
 #### 一份最小 tombstone
 
@@ -293,7 +293,7 @@ stack dump 是对原始栈内存的解释结果。某个值“看起来像代码
 
 tombstone 里的 backtrace 由 `libunwindstack` 根据寄存器、maps、进程内存和 unwind metadata 恢复。它使用 DWARF CFI（Call Frame Information，调用帧信息，即调用帧恢复规则，通常位于 `.eh_frame` 或 `.debug_frame`）、ARM EHABI（32 位 ARM 的异常处理 ABI）的 `.ARM.exidx`，并结合 JIT（Just-In-Time，即时编译）/Dex 信息识别相应栈帧；这里的 CFI 与 Control Flow Integrity（控制流完整性保护）不同。
 
-Frame pointer 链是另一种回溯方法，常用于 GWP-ASan 分配/释放栈记录和支持 FP 模式的采样器。Android 17 arm64 的系统 `libunwindstack` 在常规展开失败时可尝试从 LR 恢复 PC，**并不沿 X29 遍历完整 FP 链**，见 [`Unwinder.cpp`](https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/Unwinder.cpp#236) 与 [`RegsArm64.cpp`](https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/RegsArm64.cpp#88)。因此，保留 FP 有助于相应工具采样，却不能保证补救系统 tombstone 的 CFI 截断。
+Frame pointer 链是另一种回溯方法，常用于 GWP-ASan 分配/释放栈记录和支持 FP 模式的采样器。Android 17 arm64 的系统 `libunwindstack` 在常规展开失败时可尝试从 LR 恢复 PC，**并不沿 X29 遍历完整 FP 链**，见 [`Unwinder.cpp`](https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/Unwinder.cpp#236) 与 [`RegsArm64.cpp`](https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/RegsArm64.cpp#88)。因此，保留 FP 对相应工具的采样有帮助；系统 tombstone 的 CFI 截断，靠它补救是保证不了的。
 
 “EH”即 Exception Handling。`.eh_frame` 原本服务于异常展开，里面存放的 CFI 在 Crash 回溯时照用，谈不上是另一套独立或必然更快的算法。Frame pointer 的遍历规则较简单，但能否得到完整栈取决于架构、编译选项、尾调用、栈损坏和生成代码。
 
@@ -442,12 +442,12 @@ Breakpad 客户端还要处理信号上下文之外的采集流程，远比“�
 
 JNI 诊断至少覆盖：
 
-- 静态命名的 JNI 方法找不到对应符号，通常会触发 `UnsatisfiedLinkError`。`RegisterNatives` 找不到匹配方法或目标方法未声明为 native 时，Android 17 ART 会抛出 `NoSuchMethodError` 并返回 `JNI_ERR`，见 [`jni_internal.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc#2815)。必须检查注册返回值和 pending exception；注册成功也不代表 C/C++ 函数指针签名正确，错误签名仍可能在调用时崩溃；
+- 静态命名的 JNI 方法找不到对应符号，通常会触发 `UnsatisfiedLinkError`。`RegisterNatives` 找不到匹配方法或目标方法未声明为 native 时，Android 17 ART 会抛出 `NoSuchMethodError` 并返回 `JNI_ERR`，见 [`jni_internal.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc#2815)。注册返回值和 pending exception 都要检查。注册成功了，C/C++ 函数指针的签名也未必正确，错误签名仍可能在调用时崩溃；
 - 每次 JNI 调用后是否存在待处理的 Java 异常（pending exception）。有异常时继续调用多数 JNI API 会扩大问题；
 - 局部引用、全局引用和弱全局引用的生命周期是否正确。局部引用容量是实现和上下文相关限制，不使用固定“512 个”作为跨版本契约；
 - `jobject` 是受 GC 管理的句柄，解引用成稳定的 C++ 对象地址、或跨线程裸存，都靠不住；
 - `GetPrimitiveArrayCritical`、字符串指针和直接缓冲区（direct buffer）地址是否遵守持有期限；
-- C++ 异常是否在 JNI 导出函数边界内转换成 Java 异常或错误结果，止步于 C ABI/JNI 边界的 Native 一侧。
+- C++ 异常是否在 JNI 导出函数内就转换成 Java 异常或错误结果，止步于 C ABI/JNI 这条线的 Native 一侧。
 
 `PushLocalFrame`/`PopLocalFrame` 和 `DeleteLocalRef` 用于约束循环中的局部引用；调试构建开启 CheckJNI 能更早暴露错误。相关基础见 [1.6 JNI、NDK 与 Bionic 原生运行时性能](../../part1-fundamentals/ch01-architecture/06-jni-ndk-bionic-performance.md)。
 
@@ -466,14 +466,16 @@ JNI 诊断至少覆盖：
 
 Android 14+ 未显式配置时，约 1% 的应用启动会启用 [Recoverable GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan)。每次启动最多生成一份这类报告，随后关闭该进程的 GWP-ASan。报告后进程可以继续，但官方明确说明后续行为没有定义；团队仍应高优先级修复。自定义 `SIGSEGV` 处理器不会收到这类故障的回调，所以 APM（Application Performance Monitoring，应用性能监控）那边“没有捕获”，和这份报告并不冲突。
 
-工具选择与当前命令以 [Memory error debugging and mitigation](https://developer.android.com/ndk/guides/memory-debug)、[GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan) 和 [HWASan](https://developer.android.com/ndk/guides/hwasan) 为准。Android 14+ 的 HWASan 应用可通过按 `arm64-v8a` 打包的 `wrap.sh` 在普通系统镜像上测试，要求可调试 APK，并使用当前 NDK；该方式与 `android:useAppZygote` 不兼容。Android 13 及更早版本，或必须保留 App Zygote 时，应按官方 Setup Instructions 配置 HWASan 系统镜像。使用 C++ 标准库的 HWASan 测试构建需选 `c++_shared`，不能用 `c++_static`。另外，[ASan 文档](https://developer.android.com/ndk/guides/asan)明确警告，`libc++_static` 与 C++ 异常处理不兼容。一条 `setprop wrap.<package>` 命令不能替代这些构建、打包和运行条件。
+工具选择与当前命令以 [Memory error debugging and mitigation](https://developer.android.com/ndk/guides/memory-debug)、[GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan) 和 [HWASan](https://developer.android.com/ndk/guides/hwasan) 为准，具体条件我们分开说。Android 14+ 的 HWASan 应用可通过按 `arm64-v8a` 打包的 `wrap.sh` 在普通系统镜像上测试，要求可调试 APK 和当前 NDK；该方式与 `android:useAppZygote` 不兼容。Android 13 及更早版本，或必须保留 App Zygote 时，应按官方 Setup Instructions 配置 HWASan 系统镜像。
+
+使用 C++ 标准库的 HWASan 测试构建要选 `c++_shared`，`c++_static` 排除在外；[ASan 文档](https://developer.android.com/ndk/guides/asan)还明确警告，`libc++_static` 与 C++ 异常处理不兼容。上面这些构建、打包和运行条件，一条 `setprop wrap.<package>` 命令覆盖不了。
 
 
 ### 线上 Native Crash 采集方案
 
 我们自己搭采集链路之前，先看清每种方案能拿到什么、拿不到什么：
 
-| 方案 | 证据 | 优势 | 边界 |
+| 方案 | 拿到的记录 | 优势 | 限制 |
 |---|---|---|---|
 | 系统 tombstone / bugreport | 系统完整文本或 protobuf、线程、maps、allocator 信息 | 与平台 Crash 流程一致 | 生产应用不能直接读取目录；保留数量与获取权限有限 |
 | `ApplicationExitInfo` | API 30+ 退出元数据，API 31+ 可取 Native tombstone protobuf | 可在下次启动补采集，覆盖进程内 SDK 来不及完成的场景 | 非实时；输入流可能为 `null`，必须去重 |
@@ -525,7 +527,7 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 }
 ```
 
-函数地址受 ASLR（Address Space Layout Randomization，地址空间布局随机化）影响，只用于同一进程内比较。对 ART 已接管的信号，探针读到的是保存的用户 action，见 [`sigchain.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/sigchainlib/sigchain.cc#579)；这个结果不能证明内核入口仍然完好，也不能枚举 SDK 内部串接的处理器。即使查询结果符合预期，也必须用行为结果验收。我们推荐让一个组件负责致命 Native 信号，其他 SDK 关闭 Native 捕获，只保留 Java、性能或上传能力；依赖升级后重跑冲突测试。
+函数地址受 ASLR（Address Space Layout Randomization，地址空间布局随机化）影响，只用于同一进程内比较。对 ART 已接管的信号，探针读到的是保存的用户 action，见 [`sigchain.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/sigchainlib/sigchain.cc#579)；内核入口是否仍然完好、SDK 内部串接了哪些处理器，探针都回答不了。所以即使查询结果符合预期，也必须用行为结果验收。我们推荐让一个组件负责致命 Native 信号，其他 SDK 关闭 Native 捕获，只保留 Java、性能或上传能力；依赖升级后重跑冲突测试。
 
 每个支持的 ABI 和主要 Android 版本至少注入 `abort()`、空指针读写、栈溢出、多线程同时故障，以及设备支持时的 MTE/GWP-ASan 错误。通过标准同时覆盖应用产物、`ApplicationExitInfo`、系统 tombstone、离线符号化和服务端接收。缺少其中一项时，把失败阶段标出来。笼统的一个“堆栈完整率”只会掩盖原因。
 
@@ -545,7 +547,7 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 
 非局部跳转不会执行通常的 C++ 异常栈展开；若跨越本应执行非平凡析构的自动对象，会落入 C++ `setjmp`/`longjmp` 的未定义行为范围，这已经超出少做一次清理的范畴。自动变量也受这些跳转语义限制，见 [C++ 标准草案的限制](https://eel.is/c++draft/csetjmp.syn)。若故障来自堆内存损坏、栈破坏或错误函数指针，跳回后继续使用同一进程可能造成数据损坏、死锁，或稍后在无关位置崩溃。
 
-[POSIX `longjmp`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/longjmp.html) 还规定：若信号打断了非 async-signal-safe 函数，处理器经非局部跳转离开后，再调用非 async-signal-safe 函数会产生未定义行为；[`siglongjmp`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/siglongjmp.html) 同样受此限制。因此，回到保存点并不表示可以恢复普通日志、JNI、内存分配或线程清理操作。对无法严格控制故障位置和跳转后路径的业务，独立进程隔离更容易明确失败后的处置范围。
+[POSIX `longjmp`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/longjmp.html) 还规定：若信号打断了非 async-signal-safe 函数，处理器经非局部跳转离开后，再调用非 async-signal-safe 函数会产生未定义行为；[`siglongjmp`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/siglongjmp.html) 同样受此限制。因此，回到保存点并不表示可以恢复普通日志、JNI、内存分配或线程清理操作。对做不到严格控制故障位置和跳转后路径的业务，独立进程隔离更容易明确失败后的处置范围。
 
 #### mooner `prevent_pthread_crash` 的适用范围
 
@@ -554,13 +556,13 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 它适合当作研究样本，离通用线上容错还有距离：
 
 - 该示例把 `sig_env` 和 `handleFlag` 定义为进程级 `static` 全局变量，多条线程会共享并覆盖跳转上下文。其 JNI 初始化里的 `sigaltstack()` 也只改变调用线程，不会为之后 Hook 到的每个工作线程安装示例的 128 KB 栈；
-- 包装函数声明返回 `void*`，却丢弃了原线程入口的返回值，末尾也没有返回结果，不能视为已正确实现线程退出；
+- 包装函数声明返回 `void*`，却丢弃了原线程入口的返回值，末尾也没有返回结果，线程退出这一步算不上做对了；
 - 代理 `pthread_create` 只能覆盖经指定 Hook 点创建、并在包装函数内执行的任务；
 - `siglongjmp` 可能跳过被跨越栈帧中的锁释放、RAII（用对象生命周期自动清理资源）析构与显式 JNI 清理。跳转只改变控制流，退出与清理仍要走完整协议；
 - 故障已经破坏共享堆或全局状态时，靠结束单个线程恢复不了进程一致性；
 - 若转发旧 signal action、恢复 disposition 或重新投递不完整，会干扰 debuggerd。
 
-若仍要研究这类跳转，应把实验放在可丢弃的独立进程中，并由未故障的宿主负责停止投递新任务、收集已有记录和重建进程。仅把任务放进无共享可变状态的工作线程，仍不足以证明 allocator、运行库和进程级状态安全。示例在跳回后附加到 JVM、执行普通日志和 Java 回调，也必须受上面的非局部跳转限制约束，不能作为线程已恢复的依据。
+若仍要研究这类跳转，应把实验放在可丢弃的独立进程中，并由未故障的宿主负责停止投递新任务、收集已有记录和重建进程。只把任务放进无共享可变状态的工作线程，allocator、运行库和进程级状态是否安全，仍然要另外证明。示例在跳回后附加到 JVM、执行普通日志和 Java 回调，同样必须受上面的非局部跳转限制约束；线程是否已恢复，得另找依据。
 
 
 #### ByteHook、shadowhook 与私有 pthread 状态
@@ -584,7 +586,7 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 - 每个发布 ABI 生成并归档 Build ID，以及保留符号的 ELF 或独立调试符号文件；
 - 在 CI 校验 APK/AAB 中 `.so` 与符号归档一一对应；
 - 为自有 Native 模块启用适合发布配置的 unwind 信息和 arm64 帧指针策略；
-- 使用 HWASan/MTE、fuzz、压力与并发测试覆盖内存和 JNI 边界；
+- 使用 HWASan/MTE、fuzz、压力与并发测试覆盖内存问题和 Java/Native 交界处；
 - 对第三方 Native SDK 建立版本、符号和撤回开关清单。
 
 #### 采集阶段
@@ -617,11 +619,11 @@ int SnapshotHandler(int signo, HandlerSnapshot* out) {
 
 ## 栈展开、Build ID 与符号解析
 
-这一节我们沿着“现场记录 → 回溯 → 符号解析”走一遍：现场记录提供 PC、SP、寄存器和映射，回溯器按其支持的规则恢复调用链，最后由与崩溃构建一致的符号库把地址还原成源码。Android 17 系统 tombstone 的元数据展开路径与采样器的 FP 链需要分别看，不能把后者当作系统的自动回退方案。三段里任何一段对不上版本，得到的堆栈都不可信。
+这一节我们沿着“现场记录 → 回溯 → 符号解析”走一遍：现场记录提供 PC、SP、寄存器和映射，回溯器按其支持的规则恢复调用链，最后由与崩溃构建一致的符号库把地址还原成源码。系统 tombstone 走元数据展开，采样器的 FP 链则是另一条路，并不是系统的自动回退方案，两者要分开看。三段里任何一段对不上版本，得到的堆栈都不可信。
 
 Native 崩溃指 C/C++、Rust 等 native 代码导致的进程崩溃。我们从报告里的帧行看起：`#00 pc 0000000000008a3c libfoo.so` 包含第 0 帧、程序计数器（PC，指向当前或返回位置的指令地址）和模块名。这里的 `pc` 通常已经不是进程中的绝对地址——系统回溯器先找到该地址所属的内存映射，再换算成 ELF 内的相对地址。
 
-Android native 可执行文件和 `.so` 都用 ELF 格式，离线工具要找到与发布模块 Build ID 一致、保留所需符号和调试信息的产物，才可能恢复函数、内联调用链和源码行。Build ID 是链接器写入的构建匹配标识，不等于整个文件的字节哈希：同次链接产物经 strip 或拆分 debug info 后，文件字节可以不同，Build ID 仍相同。因此，符号匹配用 Build ID，归档完整性另存 SHA-256 等产物哈希；文件名和版本号不能替代这两项校验。
+Android native 可执行文件和 `.so` 都用 ELF 格式，离线工具要找到与发布模块 Build ID 一致、保留所需符号和调试信息的产物，才可能恢复函数、内联调用链和源码行。Build ID 是链接器写入的构建匹配标识，和整个文件的字节哈希是两回事：同次链接产物经 strip 或拆分 debug info 后，文件字节可以不同，Build ID 仍相同。所以我们做符号匹配时用 Build ID，归档完整性另存 SHA-256 等产物哈希；文件名和版本号替不上这两项校验。
 
 取得地址只完成了分析链的一小段。可复核的 Native 诊断系统至少包含五步：
 
@@ -864,7 +866,7 @@ android {
 
 `SYMBOL_TABLE` 主要恢复函数名；`FULL` 还提供文件和行号。构建输出位于 `app/build/outputs/native-debug-symbols/<variant>/native-debug-symbols.zip`，可随 AAB 交给 Play Console，也应按团队的崩溃数据保留周期归档。
 
-符号包体积上限在两份官方文档中不一致：[Android Developers](https://developer.android.com/build/include-native-symbols) 的注释写 1.6 GB，[Play Console 帮助](https://support.google.com/googleplay/android-developer/answer/9848633) 写 800 MB。上传时应核对所用入口的限制和实际接收结果，不能只凭其中一个数字判定成功。体积过大可评估改用 `SYMBOL_TABLE`，代价是失去文件和行号；未知缺失范围时不要直接删除模块符号。Play Console 帮助还说明，上传后发生的崩溃和 ANR 才会使用这些文件解析，因此符号应随发布准备，不能假设事后补传会补全旧报告。
+符号包体积上限在两份官方文档中不一致：[Android Developers](https://developer.android.com/build/include-native-symbols) 的注释写 1.6 GB，[Play Console 帮助](https://support.google.com/googleplay/android-developer/answer/9848633) 写 800 MB。上传时应核对所用入口的限制和实际接收结果，单看其中一个数字定不了成功。体积过大可评估改用 `SYMBOL_TABLE`，代价是失去文件和行号；未知缺失范围时不要直接删除模块符号。Play Console 帮助还说明，上传后发生的崩溃和 ANR 才会使用这些文件解析，所以符号要随发布一起准备，别指望事后补传去补旧报告。
 
 第三方依赖若在进入构建前已经剥离调试信息，AGP 重新生成不了。构建日志出现 `native debug metadata has already been stripped` 时，应阻止发布，或留下明确的风险豁免记录。
 
