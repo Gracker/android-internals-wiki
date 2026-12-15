@@ -117,7 +117,6 @@ consolidated_from:
 
 `OutOfMemoryError` 说的是进程内的分配失败；`REASON_LOW_MEMORY` 说的是系统在进程退出历史里记下的低内存终止原因，两个概念各管一件事。ANR 的范围也比“主线程卡住五秒”宽：`BroadcastReceiver` 可以运行在自定义 `Handler` 对应的线程，系统还会为 Service、Provider 等组件使用不同的期限。
 
-
 ### Crash 的两条终止链
 
 #### Java Crash：未捕获异常到默认处理器
@@ -127,7 +126,7 @@ consolidated_from:
 1. `LoggingHandler` 被注册为 pre-handler（前置未捕获异常处理器），在默认处理器之前写入致命异常日志。应用可以替换默认处理器；公开的 `Thread` API 换不掉这个前置处理器。
 2. `KillApplicationHandler` 被注册为 default handler（默认未捕获异常处理器）。它向 ActivityManager 报告 `ParcelableCrashInfo`，并在 `finally` 代码块中依次调用 `Process.killProcess(Process.myPid())` 和 `System.exit(10)`。
 
-应用或第三方崩溃采集 SDK（Software Development Kit，软件开发工具包） 一旦调用 `Thread.setDefaultUncaughtExceptionHandler()`，默认处理器就换成了自定义实现。这时要把安装前的处理器保存下来并继续调用；只写文件或发网络请求就直接返回的做法，等于改变了系统默认语义，进程还能否安全运行也随之失去保证。
+应用或第三方崩溃采集 SDK（Software Development Kit，软件开发工具包）一旦调用 `Thread.setDefaultUncaughtExceptionHandler()`，默认处理器就换成了自定义实现。这时要把安装前的处理器保存下来并继续调用；只写文件或发网络请求就直接返回的做法，等于改变了系统默认语义，进程还能否安全运行也随之失去保证。
 
 <!-- gracker-diagram: a207-02-java-fatal-chain -->
 ![Java 未捕获异常继续交给原默认处理器](../../assets/diagrams/ch20/a207-02-java-fatal-chain.png)
@@ -137,7 +136,7 @@ consolidated_from:
 除了替换处理器，致命路径上还有三类现实情况要分别应对：
 
 - 任意线程都可能触发，主线程、线程池和第三方 SDK 线程都要覆盖。
-- 进程可能处于锁状态异常、内存紧张或 Binder（Android 进程间通信机制） 不可用的状态，上传只能尽力而为。
+- 进程可能处于锁状态异常、内存紧张或 Binder（Android 进程间通信机制）不可用的状态，上传只能尽力而为。
 - 应在崩溃前持续写入少量 breadcrumb（用户操作和状态变化线索）；崩溃时只保存固定大小、可校验的数据，重启后再补传。
 
 Java 堆栈要和当前版本的 R8 混淆映射文件（mapping）、动态特性模块和热修复版本对上，才读得通。读得通只说明我们看到了失败点；异步切换、反射、协程恢复和异常包装都可能丢失上游调用信息，根因未必停在栈顶。[20.2 Java Crash、异常架构与线程堆栈分析](02-java-crash-exception-stack-analysis.md) 会继续讨论异常架构、反混淆和聚类。
@@ -148,10 +147,10 @@ Native Crash 走完的是一条比“debuggerd 守护进程捕获信号”长得
 
 1. Android C 库 bionic 与 debuggerd 诊断组件在进程内安装致命信号处理器，处理 `SIGSEGV`、`SIGABRT`、`SIGBUS` 等信号。
 2. [`debuggerd_signal_handler`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp) 保存 `siginfo_t` 与 `ucontext_t`，派生子进程并执行相应位数的 `crash_dump32` 或 `crash_dump64`。
-3. [`crash_dump`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) 通过 `ptrace`（进程跟踪接口） 暂停并读取目标线程，连接 `tombstoned` 取得输出文件描述符，生成文本和 protobuf（二进制结构化格式） 两种形式的 tombstone。
+3. [`crash_dump`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) 通过 `ptrace`（进程跟踪接口）暂停并读取目标线程，连接 `tombstoned` 取得输出文件描述符，生成文本和 protobuf（二进制结构化格式）两种形式的 tombstone。
 4. [`tombstoned`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/tombstoned/tombstoned.cpp) 管理 tombstone 的存储与轮转；栈回溯由 Android 的 `libunwindstack` 完成，与泛指的 `libunwind` 不是同一实现。
 
-tombstone 的诊断价值来自信号、`si_code`、故障地址、寄存器、线程栈、内存映射、Build ID（二进制构建标识） 和内存标签等信息。要把这些信息还原成源码位置，线上符号化就得按 ABI（Application Binary Interface，二进制接口约定）、Build ID 和发布版本取回未剥离符号；只按 `.so` 文件名匹配，很容易把地址解析到错误源码。系统信号、debuggerd 链路、栈回溯与符号解析统一见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
+tombstone 的诊断价值来自信号、`si_code`、故障地址、寄存器、线程栈、内存映射、Build ID（二进制构建标识）和内存标签等信息。要把这些信息还原成源码位置，线上符号化就得按 ABI（Application Binary Interface，二进制接口约定）、Build ID 和发布版本取回未剥离符号；只按 `.so` 文件名匹配，很容易把地址解析到错误源码。系统信号、debuggerd 链路、栈回溯与符号解析统一见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
 
 <!-- gracker-diagram: a207-03-native-fatal-chain -->
 ![Native 致命信号到 tombstone 的实际链路](../../assets/diagrams/ch20/a207-03-native-fatal-chain.png)
@@ -173,7 +172,6 @@ ANR 是系统认定应用没有在规定时间内完成某类交互或组件工�
 
 主线程栈看起来空闲时，ANR 照样可能成立。以广播为例，广播接收器可以通过自定义 `Handler` 运行在非主线程，也可以调用 `goAsync()` 转交异步工作；同步接收器以 `onReceive()` 返回为完成点，异步接收器以 `PendingResult.finish()` 为完成点。所以这时我们要看的是实际执行线程、Binder 对端和 CPU 调度情况。输入 ANR 同样可能来自无焦点窗口、窗口尚未就绪、主线程等待 Binder 或锁。
 
-
 判定成立后进入 [`AnrHelper`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java)，Android 核心系统服务进程 `system_server` 会协调堆栈与进程状态采集，再依据可见性、后台策略和用户操作处理事件：前台可能出现“应用无响应”对话框，后台静默 ANR 可能只留下报告。用户选择等待后，进程可以继续运行，所以统计时把每次 ANR 都计为一次退出，影响面会被算大。
 
 诊断 ANR 时，我们至少要凑齐以下信息：
@@ -182,7 +180,7 @@ ANR 是系统认定应用没有在规定时间内完成某类交互或组件工�
 - 主线程及相关工作线程的完整栈；
 - 持锁线程、Binder 对端和进程 CPU 状态；
 - 当时的窗口、组件与进程重要性；
-- 同一时间段的 Perfetto（Android 系统级性能轨迹工具） 调度、Binder、I/O 与 GC（垃圾回收） 轨迹。
+- 同一时间段的 Perfetto（Android 系统级性能轨迹工具）调度、Binder、I/O 与 GC（垃圾回收）轨迹。
 
 官方的 [ANR 诊断指南](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs) 给出了不同入口的判定方法；[20.4 ANR 治理策略](04-anr-governance.md)会按输入、广播、Service 和 Provider 逐个入口分析。
 
@@ -198,20 +196,19 @@ ART 对象分配通常先走分配器的快速路径；空间不足时会触发�
 
 #### Native 堆、映射与地址空间
 
-Native `malloc` 分配失败通常返回 `nullptr` 并设置错误码；调用方若未检查，后续空指针访问会表现为 Native crash。连续映射、地址空间碎片、地址空间布局限制、驱动映射和 Native 泄漏也可能使申请失败，这类问题光看 Java 堆曲线会得出错误结论。
+Native `malloc` 分配失败通常返回 `nullptr` 并设置错误码；调用方若未检查，后续空指针访问会表现为 Native crash。连续映射、地址空间碎片、地址空间布局限制、驱动映射和 Native 泄漏也可能使申请失败，这类问题我们光看 Java 堆曲线会得出错误结论。
 
 #### 线程和文件描述符
 
-创建线程需要线程控制结构、栈映射和内核任务资源。`pthread_create` 返回 `EAGAIN`（当前资源不足） 等错误后，Java 层可能抛出带有 `pthread_create` 信息的 `OutOfMemoryError`，所以这种故障要同时检查线程数量、线程来源、栈大小和进程资源限制。
+创建线程需要线程控制结构、栈映射和内核任务资源。`pthread_create` 返回 `EAGAIN`（当前资源不足）等错误后，Java 层可能抛出带有 `pthread_create` 信息的 `OutOfMemoryError`，所以这种故障我们要同时检查线程数量、线程来源、栈大小和进程资源限制。
 
-FD（File Descriptor，文件描述符） 耗尽的典型信号是 `EMFILE`（进程打开的文件描述符达到上限），随后文件或网络套接字创建失败。它和虚拟地址空间耗尽是两类故障，要分开看。FD（文件描述符） 泄漏还会引发数据库、网络、资源加载或 Binder 相关异常，所以监控里要把 FD 数量与类别单列。[20.7 FD 耗尽监控与故障排查](07-fd-resource-monitoring.md)会展开这类资源故障。
+FD（File Descriptor，文件描述符）耗尽的典型信号是 `EMFILE`（进程打开的文件描述符达到上限），随后文件或网络套接字创建失败。它和虚拟地址空间耗尽是两类故障，要分开看。FD（文件描述符）泄漏还会引发数据库、网络、资源加载或 Binder 相关异常，所以监控里要把 FD 数量与类别单列。[20.7 FD 耗尽监控与故障排查](07-fd-resource-monitoring.md)会展开这类资源故障。
 
 #### LMKD 与内核 OOM
 
 内存压力下，Android 的 [`lmkd`](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp) 会读取 PSI（Pressure Stall Information）等内核压力信号，结合 `oom_score_adj`、进程重要性和预计回收量选择目标进程。被选中的应用拿不到可靠的 Java 临终回调，进程可能直接以 `SIGKILL` 结束。这类结果简称 LMK（low-memory kill，低内存终止）。
 
 内核 OOM killer 是更底层的终止机制，在系统释放不出足够内存时触发，对应实现见 [`android17-6.18-2026-06_r6/mm/oom_kill.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/oom_kill.c)。我们排查线上 LMK 时，优先用 `ApplicationExitInfo`、Android vitals 和设备内存分层数据，因为每次应用低内存退出不一定都留下内核 OOM 日志。
-
 
 [20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md)会继续区分 Java heap、Native heap、线程、映射、图形内存与 LMK。
 
@@ -250,7 +247,6 @@ fun readRecentExits(context: Context): List<ApplicationExitInfo> {
 
 读 `getTraceInputStream()` 时要记得，它的数据保存在全局环形缓冲区中，可能已被其他应用的新记录覆盖而返回 `null`。还有一种情况：进程发生 ANR 后恢复，随后因别的原因死亡，这条退出记录仍可能附带之前的 ANR trace。所以原因码与 trace 内容要分别判断。
 
-
 从事件找到该看的记录，可以按下面这条路径快速分流。
 
 ```text
@@ -278,7 +274,7 @@ fun readRecentExits(context: Context): List<ApplicationExitInfo> {
 | 用户感知崩溃率（User-perceived crash rate） | 每日用户中，至少一次在活跃使用期间遇到崩溃的用户占比 | 1.09% | 8% |
 | 用户感知 ANR 率（User-perceived ANR rate） | 每日活跃用户中，至少一次遇到用户感知 ANR 的用户占比 | 0.47% | 8% |
 
-用户感知崩溃率的“活跃使用”，官方举例为显示 Activity 或运行 foreground service（前台服务）；用户感知 ANR 率目前只统计 input dispatching timed out（输入分发超时） 这一类型。daily active user（DAU，每日活跃用户）按“设备上的一个用户在一天内使用过应用”计数，同一用户、同一设备当天打开多次仍计一次。
+用户感知崩溃率的“活跃使用”，官方举例为显示 Activity 或运行 foreground service（前台服务）；用户感知 ANR 率目前只统计 input dispatching timed out（输入分发超时）这一类型。daily active user（DAU，每日活跃用户）按“设备上的一个用户在一天内使用过应用”计数，同一用户、同一设备当天打开多次仍计一次。
 
 Google Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。达到或超过阈值，应用在 Play 的可见性可能降低，商店详情页也可能显示警告；官方并没有把它表述成一条固定的审核拒绝线。当前阈值以 [Play Console Android vitals 帮助页](https://support.google.com/googleplay/android-developer/answer/9844486) 为准。
 
@@ -290,7 +286,6 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 - Play 以每日用户或每日活跃用户为主要分母，很多 SDK 使用会话数或事件数作为分母。
 
 所以，两套系统本来就用着不同的数据源，数值对不上是正常的；我们要做的是说清每张看板各自回答什么问题，两套数字不必强行拉到一致。定义与数据条件见 [Android Vitals](https://developer.android.com/topic/performance/vitals) 和 [Crash 指标说明](https://developer.android.com/topic/performance/vitals/crash)。
-
 
 #### 团队内部指标的分子与分母
 
@@ -330,7 +325,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 ### 稳定性治理流程
 
-把上面的准备串起来，稳定性治理可以按下面的顺序循环，每一步都有可检查的输入和产物。
+我们把上面的准备串起来，稳定性治理就可以按下面的顺序循环，每一步都有可检查的输入和产物。
 
 ```text
 预防 → 发现 → 证据分类 → 诊断 → 修复 → 分阶段验证
@@ -338,7 +333,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
   └──────── 规则、测试与设计约束更新 ─────┘
 ```
 
-流程里“证据分类”被单独列成一步，是为了防止拿 Java Crash 的处理方式去分析 ANR，或把所有 `SIGKILL` 都算作 LMK。
+流程里把分类单独列成一步，是为了防止拿 Java Crash 的处理方式去分析 ANR，或把所有 `SIGKILL` 都算作 LMK。
 
 #### 预防
 
@@ -362,7 +357,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 进入诊断阶段，我们要提出能被记录验证或推翻的根因假设，不同事件类型要看的材料如下：
 
-- Java Crash：异常因果链、异步来源、R8 混淆映射文件、breadcrumb（操作轨迹） 和输入数据；
+- Java Crash：异常因果链、异步来源、R8 混淆映射文件、breadcrumb（操作轨迹）和输入数据；
 - Native Crash：tombstone、Build ID、完整符号、故障地址、寄存器和相关内存工具报告；
 - ANR：原因文本、全线程栈、锁与 Binder 关系、CPU 调度、I/O 和 GC；
 - OOM/LMK：Java、Native 和图形内存，线程、FD、映射、进程重要性、设备内存容量与退出历史。
@@ -420,7 +415,6 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 - 内存回收：[`lmkd.cpp`](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp) · 内核 [`android17-6.18-2026-06_r6/mm/oom_kill.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/oom_kill.c)
 - 指标：[Android Vitals](https://developer.android.com/topic/performance/vitals) · [User-perceived crash rate](https://developer.android.com/topic/performance/vitals/crash) · [Play Console Android vitals 帮助](https://support.google.com/googleplay/android-developer/answer/9844486)
 
-
 ## 分母、窗口、分位与版本口径
 
 故障分类定了之后，我们要给每个指标固定事件定义和分母。Crash 次数、受影响用户和无崩溃会话回答的是不同问题，同一批故障数据要落成可解释、可复算、能支撑发布判断的指标，靠的就是这套定义。
@@ -443,7 +437,7 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 指标文档、事件上报协议和 SQL 都要写出分子、分母、时间窗、范围和去重键（判断两条记录是否属于同一实体的字段）。
 
-只写“UV（unique visitor，去重访问者） 崩溃率”或“PV（page view） 崩溃率”仍然不够：UV 可能指账号、设备或安装实例；PV 在多数分析系统中表示页面浏览量，和 Session（一次连续使用会话） 是两回事。
+只写“UV（unique visitor，去重访问者）崩溃率”或“PV（page view）崩溃率”仍然不够：UV 可能指账号、设备或安装实例；PV 在多数分析系统中表示页面浏览量，和 Session（一次连续使用会话）是两回事。
 
 #### 原始事件与派生指标
 
@@ -457,7 +451,6 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 - `cluster_id`：服务端完成符号化（把代码地址还原为函数和行号）与归一化后，为同类根因报告生成的问题组标识。
 
 原始事件表保留每次故障。“同一安装实例、同一问题组、五分钟只算一次”这类规则，只放在从原始数据计算指标的那一层；一旦拿它去改写原始事件，重复崩溃和 crash loop（连续启动崩溃）就会被数据清洗藏起来。
-
 
 分母同样要经得起检查。会话开始记录没有成功上传、旧版本没有接入 SDK、用户关闭采集、进程在 SDK 初始化前退出，都会让指标显得比实际更好，所以看板上建议同时展示：
 
@@ -479,7 +472,7 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 同一个安装实例当天崩溃一次或十次，分子都只增加一。所以这项指标适合描述影响面，重复崩溃有多严重就看不出来了。用户每天使用时长、会话次数和设备分布也会改变暴露机会，因此不同产品之间不宜直接横比。
 
-若产品使用账号去重，必须额外说明游客、多账号和多设备的处理方式。Google Play 与 Crashlytics 都不按业务账号统计，于是三个系统里的“用户”各有所指。
+若产品使用账号去重，我们必须额外说明游客、多账号和多设备的处理方式。Google Play 与 Crashlytics 都不按业务账号统计，于是三个系统里的“用户”各有所指。
 
 #### Crash-Free Users
 
@@ -506,8 +499,7 @@ Crashlytics 把一台设备上的一次应用安装视为一个 user。一个人
 
 Crashlytics 当前把冷启动视为新会话；应用进入后台至少 30 分钟后再次回到前台，也开始新会话。自建指标可以采用别的划分方式，但名字中要标明是内部会话，避免与 Crashlytics 数值互相校验时产生误判。
 
-会话指标把“重度用户只计一个 user”的影响压小了一些，但会话长度、前后台切换习惯和事件上报完整率的差异仍在。所以跨应用比较前，先确认两边的会话定义和采集范围一致。
-
+会话指标把“重度用户只计一个 user”的影响压小了一些，但会话长度、前后台切换习惯和事件上报完整率的差异仍在。所以跨应用比较前，我们先确认两边的会话定义和采集范围一致。
 
 #### 启动失败率
 
@@ -562,13 +554,13 @@ Crash loop 指应用在连续启动中反复因同一问题崩溃，用户难以
 
 对手机和平板，active use（用户正在使用）指应用正在显示 Activity 或执行 foreground service。后台组件崩溃仍会进入总体 Crash rate，只是不一定进入 user-perceived crash rate。Wear OS 有单独规则，手机和平板的统计规则套不过去。
 
-User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应用在商店中可见度的主要质量指标。拿内部“UV 崩溃率”去对它时，先检查事件范围、日活定义和采样范围是否一致，一致了两个数才可能接近。
+User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应用在商店中可见度的主要质量指标。拿内部“UV 崩溃率”去对它时，我们先检查事件范围、日活定义和采样范围是否一致，一致了两个数才可能接近。
 
 #### ANR
 
 [Android vitals ANR 文档](https://developer.android.com/topic/performance/vitals/anr) 也区分总体 ANR rate、user-perceived ANR rate 和 multiple ANR rate。当前只有 `Input dispatching timed out` 计入 user-perceived ANR；Service、Broadcast、ContentProvider、JobService 等 ANR 在 Play 的 user-perceived 分子之外，仍要进入内部故障分析。
 
-各类 ANR 的系统期限和版本差异见 [20.4 ANR 治理策略](04-anr-governance.md)。一张“统一超时表”代替不了系统判断，因为 Input、Broadcast、Service、FGS（前台服务） 与 Provider 走的是不同检测路径，部分超时也会以异常退出结束。
+各类 ANR 的系统期限和版本差异见 [20.4 ANR 治理策略](04-anr-governance.md)。一张“统一超时表”代替不了系统判断，因为 Input、Broadcast、Service、FGS（前台服务）与 Provider 走的是不同检测路径，部分超时也会以异常退出结束。
 
 #### Bad behavior thresholds（不良行为阈值）
 
@@ -579,7 +571,7 @@ User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应
 | User-perceived crash rate | 1.09% | 8% |
 | User-perceived ANR rate | 0.47% | 8% |
 
-达到或超过阈值属于 bad behavior，Play 可能降低应用在商店中的可见度，也可能在详情页显示警告，但都不保证每次发生；评估窗口和商店后果见前面的“Play 的口径和阈值”小节：Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。这些阈值只管商店质量，团队 SLO（服务目标） 的目标值要另定。
+达到或超过阈值属于 bad behavior，Play 可能降低应用在商店中的可见度，也可能在详情页显示警告，但都不保证每次发生。评估窗口和商店后果见前面的“Play 的口径和阈值”小节：Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。这些阈值只管商店质量，团队 SLO（服务目标）的目标值要另定。
 
 从这些商店阈值同样推不出 `100% - 1.09% = 98.91%` 这样的 Crashlytics Crash-Free Users 发布阈值，两边的故障范围、用户定义、采样范围和时间聚合均不相同。
 
@@ -600,7 +592,7 @@ User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应
 
 API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 返回近期进程死亡记录。只有关联记录存在时，才能从 [`ApplicationExitInfo.getTraceInputStream()`](https://developer.android.com/reference/android/app/ApplicationExitInfo#getTraceInputStream()) 尝试读取 trace；该方法允许返回 `null`，系统的全局环形缓冲也可能已经覆盖旧数据。
 
-API 36 起，可以通过 [`ProfilingTrigger.TRIGGER_TYPE_ANR`](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR) 请求系统在识别 ANR 后提供运行中的 system trace（记录线程调度、CPU 和系统事件的性能时间线） 快照。触发后应用未必被杀，系统也未必每次都返回产物。
+API 36 起，可以通过 [`ProfilingTrigger.TRIGGER_TYPE_ANR`](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR) 请求系统在识别 ANR 后提供运行中的 system trace（记录线程调度、CPU 和系统事件的性能时间线）快照。触发后应用未必被杀，系统也未必每次都返回产物。
 
 API 37 起，`ApplicationExitInfo.getAnrInfo()` 可能在 `reason == REASON_ANR` 时提供结构化 ANR 信息；其他退出原因返回 `null`，ANR 记录也仍需判空。同一版本新增的 [`ActivityManager.registerAnrWarningListener()`](https://developer.android.com/reference/android/app/ActivityManager#registerAnrWarningListener(java.util.concurrent.Executor,%20java.util.function.Consumer%3Candroid.app.AnrWarningResult%3E)) 则提供预警回调。下面的示意代码只负责在非主线程保存轻量预警字段：
 
@@ -623,12 +615,11 @@ fun registerAnrWarningCollector(
 
 接上面的代码：调用方要保存返回的同一个 `Consumer`，停止采集时传给 `unregisterAnrWarningListener()`。回调走非主线程的 Executor，`persist` 也要有严格的耗时上限。预警回调可能缺席，也可能来不及执行，网络请求或复杂恢复都别放在这里。
 
-
 ### Crash 采集与问题分组
 
 #### 端侧采集的最小职责
 
-采集这一层，Java/Kotlin 未捕获异常交给 `Thread.UncaughtExceptionHandler` 记录。自定义处理器必须把异常继续传给安装前保存的默认处理器，并限制磁盘写入量：[`RuntimeInit.KillApplicationHandler`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java) 是这条链最后的终止步骤，吞掉默认处理会破坏系统 Crash 语义，也可能让 OOM profiling trigger 等能力拿不到预期信号。更完整的实现和致命路径上的限制见 [20.2 Java Crash、异常架构与线程堆栈分析](02-java-crash-exception-stack-analysis.md)。
+采集这一层，我们把 Java/Kotlin 未捕获异常交给 `Thread.UncaughtExceptionHandler` 记录。自定义处理器必须把异常继续传给安装前保存的默认处理器，并限制磁盘写入量：[`RuntimeInit.KillApplicationHandler`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java) 是这条链最后的终止步骤，吞掉默认处理会破坏系统 Crash 语义，也可能让 OOM profiling trigger 等能力拿不到预期信号。更完整的实现和致命路径上的限制见 [20.2 Java Crash、异常架构与线程堆栈分析](02-java-crash-exception-stack-analysis.md)。
 
 Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”并不够。Tombstone 是系统为 native crash 生成的现场记录，普通应用没有任意读取系统文件的权限。实际可用的数据有三类：自有信号处理器生成的 minidump（只保存必要崩溃上下文的小型文件）、Crash 平台 SDK 产物，以及 API 31+ 在 `ApplicationExitInfo` 中可能提供的 `REASON_CRASH_NATIVE` protobuf tombstone。Native 符号化必须按 ABI、版本和 Build ID 找到完全匹配的未裁剪符号，详见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
 
@@ -658,36 +649,35 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 - Crash-Free Users、Crash-Free Sessions、启动成功率；
 - 当前版本覆盖率、Play 分阶段发布比例和主要渠道占比。
 
-单位或含义不同的指标应使用时间轴对齐的上下图。避免把两条单位不同的曲线放在左右两个纵轴上，因为曲线缩放后容易产生并不存在的相关性。每条曲线都应在图例中写明数据源和分母。
+单位或含义不同的指标应使用时间轴对齐的上下图。我们要避免把两条单位不同的曲线放在左右两个纵轴上，因为曲线缩放后容易产生并不存在的相关性。每条曲线都应在图例中写明数据源和分母。
 
 #### 发版对比
 
-做新旧版本对比，前提是两边可比：日期、渠道、国家、Android 版本、机型档位与使用场景要相近。新版本只向少量用户分阶段发布时，绝对事件数低说明不了质量更好。
+我们做新旧版本对比，前提是两边可比：日期、渠道、国家、Android 版本、机型档位与使用场景要相近。新版本只向少量用户分阶段发布时，绝对事件数低说明不了质量更好。
 
 比例指标应同时给出：
 
 - 分子、分母和点估计，即用当前样本直接算出的比例；
-- 绝对变化，例如增加 `0.03` 个百分点；“百分点”是两个百分比直接相减得到的差；
+- 绝对变化，例如增加 `0.03` 个百分点。“百分点”是两个百分比直接相减得到的差；
 - 相对变化，例如相对基线增加 `20%`；
-- Wilson 区间或其他适合二项比例的置信区间，用一个范围表达抽样不确定性；Wilson 区间在样本较少或比例接近 0、1 时通常比简单的正态近似稳健；
+- Wilson 区间或其他适合二项比例的置信区间，用一个范围表达抽样不确定性。Wilson 区间在样本较少或比例接近 0、1 时通常比简单的正态近似稳健；
 - 与基线采用相同统计规则的版本和时间窗。
 
 “从 0.10% 上升到 0.12%”的相对增幅是 20%，绝对增幅只有 0.02 个百分点。只展示其中一个数字都可能放大或掩盖风险。样本很少时，置信区间会很宽；此时应继续分阶段发布以收集样本，或补充按设备、渠道等条件分组后的数据。至于把波动直接归因给新版本，这一步还早。
 
 #### 问题诊断
 
-进入问题组表，至少要有影响实例数、事件数、受影响会话数、首次与近期出现时间、版本、机型/API 分布、符号化状态、责任模块和修复状态。这里的 Top N 指按某项指标排序后只展示前 N 项，只是展示数量的限制；这些问题覆盖多大比例，要另看数据。
+进入问题组表，我们至少要有影响实例数、事件数、受影响会话数、首次与近期出现时间、版本、机型/API 分布、符号化状态、责任模块和修复状态。这里的 Top N 指按某项指标排序后只展示前 N 项，只是展示数量的限制；这些问题覆盖多大比例，要另看数据。
 
 机型与 API 热力图用颜色深浅表示不同组合的数值，每个格子还要同时显示分母。只有三次启动的机型出现一次崩溃，样本算出的比例会很高，但这么少的样本还支撑不了大范围机型屏蔽。
 
 #### 采集链路健康
 
-最后一层是采集链路健康，单独展示 SDK 覆盖率、上报成功率、延迟分布、事件重传率、会话配对率、符号匹配率和各数据源差异。这一层出问题时，质量曲线下降可能只是漏报。
-
+最后一层是采集链路健康，我们单独展示 SDK 覆盖率、上报成功率、延迟分布、事件重传率、会话配对率、符号匹配率和各数据源差异。这一层出问题时，质量曲线下降可能只是漏报。
 
 ### 告警与分阶段发布规则
 
-先看告警规则怎么定。固定写死“上涨 20% 就停发”会同时产生两类错误：基线事件数很少时，新增一两个事件就可能触发大量告警；基线样本很大时，新增许多受影响用户也可能因为相对增幅不高而被放过。较稳健的规则通常组合四类信号：
+我们先看告警规则怎么定。固定写死“上涨 20% 就停发”会同时产生两类错误：基线事件数很少时，新增一两个事件就可能触发大量告警；基线样本很大时，新增许多受影响用户也可能因为相对增幅不高而被放过。较稳健的规则通常组合四类信号：
 
 1. **绝对超标**：超过团队 SLO 或 Play 公布的不良行为阈值；
 2. **相对回归**：同人群、同时间窗下显著差于稳定版本；
@@ -698,7 +688,7 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 
 再看分阶段发布系统本身：它应记录每次提高发布比例、暂停发布和恢复到上一稳定版本的时间点。告警评估要用当时接触到新版本的用户或会话数量做分母，全量 DAU 是错的分母。异常只出现在特定设备、国家或渠道时，可以暂停向对应人群发布；数据还不足时就把质量倒退推广到所有用户头上，这个结论立不住。
 
-### 用 SLO 和 Error Budget（错误预算） 管理稳定性
+### 用 SLO 和 Error Budget（错误预算）管理稳定性
 
 #### SLI、SLO 与 SLA
 
@@ -708,7 +698,7 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 
 这三个定义遵循 [Google SRE 对 SLI、SLO 与 SLA 的说明](https://sre.google/sre-book/service-level-objectives/)。多数 Android 团队实际要用的是内部 SLO；若没有对客户或合作方作出带后果的承诺，不必把内部发布条件称为 SLA。
 
-把 SLO 写得可执行，要写全六项：事件范围、分母、观察窗口、用户范围、数据延迟与完整率要求、例外处理。举个例子：
+要把 SLO 写得可执行，我们要写全六项：事件范围、分母、观察窗口、用户范围、数据延迟与完整率要求、例外处理。举个例子：
 
 > 生产环境 Google Play 渠道中，已接入指定采集版本的有效会话，滚动 30 天 Crash-Free Sessions 不低于 99.8%；会话开始记录完整率低于 99% 时，该窗口只告警采集异常，不给出发版通过结论。
 
@@ -724,8 +714,7 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 
 假设滚动 30 天有 3000 万个有效会话，目标为 99.8%，预算是 6 万个受影响会话。一个受影响会话里出现多条 Crash 记录，仍只消耗一个会话单位。
 
-
-如果 SLI 使用日活受影响率，预算单位则是“受影响安装实例日”，不是跨 30 天去重后的“用户数”。把 `30 × DAU × 0.2%` 描述成允许崩溃的独立用户数，会重复计算多日活跃的同一实例。
+如果 SLI 使用日活受影响率，预算单位则是“受影响安装实例日”，不是跨 30 天去重后的“用户数”。我们把 `30 × DAU × 0.2%` 描述成允许崩溃的独立用户数，就会重复计算多日活跃的同一实例。
 
 #### Burn rate（预算消耗速率）让告警对应预算消耗
 
@@ -733,13 +722,13 @@ Burn rate 表示当前坏事件比例相对允许比例的倍数。数值为 1�
 
 > Burn rate = 观测到的坏事件比例 ÷ 允许的坏事件比例
 
-拿目标 99.8% 来算，允许坏会话比例为 0.2%；若最近一小时坏会话比例为 0.6%，该小时 burn rate 为 3。短观察窗口能发现突发故障，长观察窗口能过滤瞬时噪声。[Google SRE 的多窗口告警方法](https://sre.google/workbook/alerting-on-slos/) 把两者组合，比单个固定百分比更适合控制 30 天预算。
+我们拿目标 99.8% 来算，允许坏会话比例为 0.2%；若最近一小时坏会话比例为 0.6%，该小时 burn rate 为 3。短观察窗口能发现突发故障，长观察窗口能过滤瞬时噪声。[Google SRE 的多窗口告警方法](https://sre.google/workbook/alerting-on-slos/) 把两者组合，比单个固定百分比更适合控制 30 天预算。
 
 预算耗尽后怎么办，也要预先约定，例如停止提高分阶段发布比例、只允许稳定性修复进入版本，或恢复到变更前的稳定版本。动作强度看剩余预算、问题范围和修复把握，某个匿名“行业及格线”定不了它。
 
 ### 复核清单
 
-最后是一道复核清单。发布稳定性数据或把它接入发布规则前，可以按下面的顺序过一遍：
+最后是一道复核清单。发布稳定性数据或把它接入发布规则前，我们可以按下面的顺序过一遍：
 
 1. 指标名称之后是否写清分子、分母、时间窗、范围和去重键；
 2. Google Play、Crashlytics 与内部系统的“用户”“会话”“前台”是否被错误等同；
@@ -752,7 +741,6 @@ Burn rate 表示当前坏事件比例相对允许比例的倍数。数值为 1�
 
 回到出发点：稳定性指标的用途，是把“哪些用户在什么场景受到何种影响”变成可复查的记录。统计规则写清之后，团队才知道该不该暂停分阶段发布、该修哪个问题组，以及修复后拿什么数据证明风险已经下降。
 
-
 ## 指纹、聚合、变更与责任归因
 
 指标发现回归之后，我们要用堆栈、信号、设备和版本字段把事件聚合起来，再结合发布变更定位责任范围。
@@ -762,6 +750,8 @@ Burn rate 表示当前坏事件比例相对允许比例的倍数。数值为 1�
 动手之前我们先认清一个前提：聚合算法本身不属于 Android API，但输入数据受 `Throwable`、R8、debuggerd tombstone、`ApplicationExitInfo` 和构建产物的约束。忽略了它们，哈希做得再复杂，也只会稳定地产生错误分组。
 
 ### 四个聚合对象
+
+我们先看聚合里的几层对象，从一条原始事件到跨版本的问题族，各自的含义和可变性如下：
 
 | 对象 | 含义 | 是否可变 |
 |---|---|---|
@@ -776,7 +766,7 @@ Burn rate 表示当前坏事件比例相对允许比例的倍数。数值为 1�
 
 ### 聚合流水线
 
-我们用一条流水线把三项工作分开：符号化把混淆名或代码地址还原为函数和源码位置；确定性指纹让相同输入总是生成相同签名；相似度分组再寻找不完全相同但可能同根因的报告。
+我们用一条流水线把三项工作分开。符号化把混淆名或代码地址还原为函数和源码位置，确定性指纹让相同输入总是生成相同签名，相似度分组再寻找不完全相同但可能同根因的报告。
 
 <details>
 <summary>聚合流水线的 Mermaid 源码</summary>
@@ -804,10 +794,9 @@ flowchart LR
 
 符号化失败的事件仍要保留，放进 `unsymbolicated`（未符号化）队列等待处理。这里要避开的做法是：先用不可读的混淆名或绝对地址建立长期 issue，等符号文件到齐之后再静默改它的含义。
 
-
 #### 按事件族隔离
 
-隔离从事件族开始：Java Crash、Native Crash、ANR 和 OOM/LMK 各自依赖的记录形态不同，仅凭“顶部堆栈相似”就并进同一个问题组，聚合结果会失真。顺带澄清一对缩写：LMK 指低内存终止这种结果，LMKD 指执行判定的守护进程。
+隔离从事件族开始：Java Crash、Native Crash、ANR 和 OOM/LMK 各自依赖的记录形态不同，仅凭“顶部堆栈相似”就并进同一个问题组，聚合结果会失真。顺带澄清一对缩写：LMK 指低内存终止这种结果，LMKD 指执行判定的守护进程。各事件族分别看哪些记录，我们列在下面：
 
 | 事件族 | 主证据 |
 |---|---|
@@ -823,7 +812,7 @@ flowchart LR
 
 #### Java / Kotlin 的 mapping 与构建
 
-回到流水线的第一步。R8 混淆后的 `a.b.c` 只在对应构建中有意义，所以官方 [R8 retrace](https://developer.android.com/tools/retrace) 也是拿该构建的 `mapping.txt` 来恢复类、方法和行号；mapping 每次构建可能被覆盖，发布系统要按不可变 artifact ID（构建产物标识）保存。
+我们回到流水线的第一步。R8 混淆后的 `a.b.c` 只在对应构建中有意义，所以官方 [R8 retrace](https://developer.android.com/tools/retrace) 也是拿该构建的 `mapping.txt` 来恢复类、方法和行号；mapping 每次构建可能被覆盖，发布系统要按不可变 artifact ID（构建产物标识）保存。
 
 artifact ID 至少包含：
 
@@ -838,20 +827,19 @@ retrace 的结果还可能一对多：Kotlin inline、协程状态机和 R8 优�
 
 #### Native 的 Build ID 与符号版本
 
-Native 这边，绝对 PC（program counter，程序计数器） 会受到 ASLR（地址空间布局随机化）影响，不同构建的函数布局也会变化，所以 Native 符号化至少要带上 ABI、模块路径、ELF Build ID（二进制构建标识） 与模块相对 PC。
+Native 这边，绝对 PC（program counter，程序计数器）会受到 ASLR（地址空间布局随机化）影响，不同构建的函数布局也会变化，所以 Native 符号化至少要带上 ABI、模块路径、ELF Build ID（二进制构建标识）与模块相对 PC。
 
 官方 [`ndk-stack` 文档](https://developer.android.com/ndk/guides/ndk-stack) 要求提供对应 ABI 的未裁剪库；[Native debug symbols 指南](https://developer.android.com/build/include-native-symbols) 说明 `SYMBOL_TABLE` 可恢复函数名，`FULL` 还能恢复文件和行号。
 
 我们把这些要求前移到发布流水线，逐项验证：
 
-
 - 每个随包交付的 `.so` 都有 Build ID；
-- stripped（已裁剪调试信息） 与 unstripped（保留调试信息） 文件的 Build ID 完全相同；
+- stripped（已裁剪调试信息）与 unstripped（保留调试信息）文件的 Build ID 完全相同；
 - 符号包按 app build、ABI、模块 Build ID 可检索；
 - 动态模块和第三方 Native SDK 也有独立记录；
 - 上传成功与否要有回读或抽样符号化验证，构建任务退出码说明不了问题。
 
-Android 12/API 31 起，应用可能从 [`ApplicationExitInfo.getTraceInputStream()`](https://developer.android.com/reference/android/app/ApplicationExitInfo) 得到 Native tombstone（崩溃现场记录） 的 protobuf 数据。[`tombstone.proto`](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/proto/tombstone.proto) 包含 `signal_info`、`abort_message`、`causes`、线程、帧、内存映射与 Build ID。聚合器应解析结构化字段，避免从面向人的文本中用容易失效的正则表达式猜字段。
+Android 12/API 31 起，应用可能从 [`ApplicationExitInfo.getTraceInputStream()`](https://developer.android.com/reference/android/app/ApplicationExitInfo) 得到 Native tombstone（崩溃现场记录）的 protobuf 数据。[`tombstone.proto`](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/proto/tombstone.proto) 包含 `signal_info`、`abort_message`、`causes`、线程、帧、内存映射与 Build ID。聚合器应解析结构化字段，避免从面向人的文本中用容易失效的正则表达式猜字段。
 
 ### 两层指纹：构建内精确，跨构建保守
 
@@ -913,7 +901,7 @@ if event.family == NATIVE_FATAL:
 
 结合 `Throwable` 的结构，更稳的 Java 特征包括：
 
-- 外层异常类型、root cause（根因） 类型和 cause 链类型序列；
+- 外层异常类型、root cause（根因）类型和 cause 链类型序列；
 - 每一层第一个指向具体业务或库代码的帧，而非只看整条链的顶部；
 - 崩溃线程中有顺序的业务与关键库帧；
 - suppressed 异常的类型摘要，用于并发失败和资源关闭场景；
@@ -923,24 +911,23 @@ if event.family == NATIVE_FATAL:
 
 “系统帧一律删除”也过于粗糙。系统帧是 Android 或 Java 框架代码产生的调用帧；`Looper.loop()`、`ActivityThread.main()` 等公共尾帧几乎没有区分度，可以赋予较低权重。`SQLiteConnection`、`WebView`、Binder proxy 或特定库帧可能正是失败语义的一部分，应保留在辅助特征中。
 
-
 #### Native 指纹的特征字段
 
 转到 Native，exact fingerprint 常用字段包括：
 
 - signal 与 `si_code`；
 - crash thread 的模块、Build ID、函数和相对 PC；
-- `abort_message` 中经过规则提取的稳定 sanitizer（内存错误检测器） 或 allocator（内存分配器） 错误码；
+- `abort_message` 中经过规则提取的稳定 sanitizer（内存错误检测器）或 allocator（内存分配器）错误码；
 - [MTE、GWP-ASan、HWASan](11-mte-gwp-asan-native-memory-safety.md) 等内存错误检测机制报告的类型；
-- fault address（故障地址） 的类别，例如接近空地址的 near-null（接近空地址）、内存标签不匹配的 tag mismatch（内存标签不匹配），或不可访问映射。
+- fault address（故障地址）的类别，例如接近空地址的 near-null（接近空地址）、内存标签不匹配的 tag mismatch（内存标签不匹配），或不可访问映射。
 
-原始 fault address 同样不适合做哈希键：ASLR、堆布局和隐私都会使它变化。遇到 near-null，还要结合 signal、mapping 与指令再定性，单看地址就写空指针为时过早。
+原始 fault address 同样不适合做哈希键：ASLR、堆布局和隐私都会使它变化。遇到 near-null，我们还要结合 signal、mapping 与指令再定性，单看地址就写空指针为时过早。
 
 所有线程可以帮助诊断死锁或并发关系，却不宜直接拼入 exact fingerprint；无关线程调度会造成同一 Crash 每次得到不同 ID。通常只把 crash thread 放进强签名，把其他线程作为相似度计算和人工分析的参考。
 
 #### ANR、OOM 与低信息事件的签名
 
-ANR 的指纹要单独设计，可以由 ANR 类型、组件、主线程阻塞帧、锁持有者、Binder 对端和带版本的场景标识组成。Input、Broadcast、Service、Provider 等类型分开建组，混进一个“主线程卡住”的大问题组会丢掉类型差异。
+ANR 的指纹我们要单独设计，可以由 ANR 类型、组件、主线程阻塞帧、锁持有者、Binder 对端和带版本的场景标识组成。Input、Broadcast、Service、Provider 等类型分开建组，混进一个“主线程卡住”的大问题组会丢掉类型差异。
 
 Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分组。`Failed to allocate`、`pthread_create`、FD 耗尽、Bitmap/native-backed 分配和 LMKD kill 属于不同问题，详见 [20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md)。
 
@@ -962,7 +949,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 #### 相似度的传递性
 
-相似度还有传递性的坑：A 与 B 相似、B 与 C 相似，A 与 C 未必相似。single-link clustering（单链聚类）只要新样本与组内任一样本足够接近就合并，直接用它，公共中间样本会把两个问题连成一个大组。所以自动合并要同时满足：
+相似度还有传递性的坑：A 与 B 相似、B 与 C 相似，A 与 C 未必相似。single-link clustering（单链聚类）只要新样本与组内任一样本足够接近就合并，直接用它，公共中间样本会把两个问题连成一个大组。所以我们的自动合并要同时满足：
 
 - 与问题组的代表样本相似；
 - 与组内关键约束一致，例如相同 root type 或 Native signal；
@@ -977,6 +964,8 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 图：A 与 B 相似、B 与 C 相似，A 与 C 未必同根因；组内约束和人工拆分规则防止单链式误合并。
 
 #### 分组质量的度量
+
+衡量分组算法分得准不准，我们用下面的指标：
 
 | 指标 | 含义 |
 |---|---|
@@ -1006,7 +995,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 #### 首次观测与引入版本
 
-先明确用词：某 issue 第一次出现在 3.3.0，只能称为 first observed（首次观测） build（首次观测到它的构建）。下面这些情况都会让旧问题看似新出现：
+我们先明确用词：某 issue 第一次出现在 3.3.0，只能称为 first observed（首次观测） build（首次观测到它的构建）。下面这些情况都会让旧问题看似新出现：
 
 - 旧版本没有采集或 mapping/符号缺失；
 - 分组算法刚升级；
@@ -1015,12 +1004,11 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 - 服务端 message 或远程配置改变；
 - 同一根因在新构建中换了失败表现。
 
-判断 introduced（首次引入） build（首次引入问题的构建）则要费一番功夫：结合各版本的实际使用量、旧构建故障率上界、代码差异、功能开关和复现结果。`git bisect` 是在提交历史中二分查找首次坏提交的工具，只适用于有稳定自动复现、明确的 good/bad（正常/异常）分界且每个中间构建都可运行的情况；没有复现条件时，候选提交范围、代码所有权与发布变更只能提供调查线索。
-
+判断 introduced（首次引入） build（首次引入问题的构建）则要费一番功夫：结合各版本的实际使用量、旧构建故障率上界、代码差异、功能开关和复现结果。`git bisect` 是在提交历史中二分查找首次坏提交的工具，只适用于有稳定自动复现、明确的 good/bad（正常/异常）分界且每个中间构建都可运行的情况。没有复现条件时，候选提交范围、代码所有权与发布变更只能提供调查线索。
 
 #### 场景与 breadcrumb 的采集范围
 
-缩小范围靠 breadcrumb——故障前最近一小段页面跳转或用户操作的有界记录。页面、路由、网络类型、前后台状态、实验组和最近操作都有帮助，但采集要用允许值列表和枚举值；完整 URL、搜索词、聊天内容、Intent extras（Intent 携带的额外参数） 或账号，禁止直接写进 breadcrumb。
+缩小范围这一步我们靠 breadcrumb——故障前最近一小段页面跳转或用户操作的有界记录。页面、路由、网络类型、前后台状态、实验组和最近操作都有帮助，但采集要用允许值列表和枚举值；完整 URL、搜索词、聊天内容、Intent extras（Intent 携带的额外参数）或账号，禁止直接写进 breadcrumb。
 
 [Crashlytics 自定义报告文档](https://firebase.google.com/docs/crashlytics/android/customize-crash-reports) 当前限制每份报告最多 64 个自定义键值对、每项最多 1 kB，并把每个会话的日志限制在 64 kB，超出后删除较早记录。文档也警告不要在 exception message 中加入用户 ID、时间戳等唯一值。自建 SDK 同样需要字段数量、单值长度、环形缓冲、采样、脱敏和删除周期。
 
@@ -1030,7 +1018,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 #### 从符号化帧映射源码
 
-问题组最终要有人接手。只有 retrace 或 Native symbolization（符号化） 成功后，类名、源文件和函数才能可靠映射到代码仓库，分派候选可以来自：
+问题组最终要有人接手。只有 retrace 或 Native symbolization（符号化）成功后，类名、源文件和函数才能可靠映射到代码仓库。我们的分派候选可以来自：
 
 - 模块注册表：构建产物或模块 → 负责团队；
 - 源码路径 → [CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) 中配置的代码评审团队；
@@ -1091,7 +1079,6 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 报告补传和处理延迟会让旧事件在短时间涌入。所以告警用 event time（故障实际发生时间）计算趋势，用 ingestion time（服务端收到事件的时间）监控处理延迟；两个时间混用，会把补传误判成线上突增。
 
-
 #### 静默期的持续评估
 
 issue 告警之后可以对同级通知设置静默期，但系统仍要持续更新影响量。出现以下变化时应突破静默：
@@ -1114,11 +1101,11 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 - 解释两个 variant 可能同根因的依据与反证；
 - 从长 tombstone、ANR trace 中提取调查清单。
 
-不交给模型的决定也写在这里：直接改变原始事件归属、关闭 issue、认定某位开发者负责，或在缺少源码和构建依据时宣布 root cause，这些决定权都留在人手里。
+我们不交给模型的决定也写在这里：直接改变原始事件归属、关闭 issue、认定某位开发者负责，或在缺少源码和构建依据时宣布 root cause，这些决定权都留在人手里。
 
 #### 不可信输入的处理
 
-送进模型的数据要先做安全处理：exception message、breadcrumb、服务端响应和日志都可能包含用户内容或攻击者控制的文本，处理包括：
+我们送进模型的数据要先做安全处理：exception message、breadcrumb、服务端响应和日志都可能包含用户内容或攻击者控制的文本，处理包括：
 
 - 脱敏并截断；
 - 区分代码、系统字段和自由文本；
@@ -1142,10 +1129,9 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 
 输出里的 `confidence` 也只是该模型在当前标注集上给候选排序的分数，离客观概率还远。分派器仍要检查 mapping、Build ID、事件族和权限，缺少关键依据时保持待确认。
 
-
 #### 基于标注集的效果评估
 
-上线之前，先给 AI/ML（机器学习） 建立按时间切分的标注集，至少覆盖：
+上线之前，我们先给 AI/ML（机器学习）建立按时间切分的标注集，至少覆盖：
 
 - 常见与低频 Java 异常；
 - Native signal、sanitizer 与未符号化事件；
@@ -1154,7 +1140,7 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 - 很相似但根因不同的 hard negatives（困难负样本）；
 - 多团队、第三方 SDK 和负责团队未知的事件。
 
-评估分别报告候选合并的精确率与召回率、负责团队 top-k（前 k 个候选中包含正确团队的比例） 命中率、摘要事实错误率、依据引用的正确率和人工节省时间。测试集和检索库要避免同时收入同一 issue 的近重复样本，否则模型等于提前看过答案。
+评估分别报告候选合并的精确率与召回率、负责团队 top-k（前 k 个候选中包含正确团队的比例）命中率、摘要事实错误率、依据引用的正确率和人工节省时间。测试集和检索库要避免同时收入同一 issue 的近重复样本，否则模型等于提前看过答案。
 
 评估通过也只是一时的：代码、R8、NDK、SDK 和模型升级后都可能产生漂移，也就是线上输入分布或模型表现逐渐偏离评估集。平时监控人工驳回率、拆分/合并率和各事件族质量，质量下降时恢复使用确定性指纹与人工分类。
 
@@ -1180,7 +1166,6 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 ## 小结
 
 把全篇串起来，稳定性治理的主链路是这样的。先把 Crash、ANR、OOM 和资源失败归一为可核对的原始事件，再用稳定分母和时间窗口计算指标；随后按构建产物、堆栈与设备上下文聚合成 issue，最后把线索交给责任团队，用可比的发布数据验证修复。任何一层缺少版本、分母或采集完整率，最终的告警和归因都只能降级为候选线索。
-
 
 ## 参考资料
 
