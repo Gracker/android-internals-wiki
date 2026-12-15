@@ -2,7 +2,8 @@
 title: InputMethodManager 与软键盘性能
 chapter: '3.5'
 section: '3.5'
-status: finalized
+status: ready-for-review
+last_body_apply_at: '2026-12-15T09:21:42+08:00'
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - input
@@ -34,6 +35,18 @@ sources:
   path: frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodBindingController.java
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/wm/ImeInsetsSourceProvider.java
+- type: aosp
+  path: frameworks/base/core/java/com/android/internal/policy/PhoneWindow.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/WindowInsets.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/WindowManager.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/InsetsAnimationControlImpl.java
+- type: official
+  path: developer.android.com/about/versions/15/behavior-changes-15#edge-to-edge
+- type: official
+  path: developer.android.com/about/versions/16/behavior-changes-16#edge-to-edge
 - type: official
   path: developer.android.com/develop/ui/views/touch-and-input/keyboard-input/visibility
 - type: official
@@ -73,12 +86,12 @@ sources:
 
 ### 1.2 API 返回值只说明请求有没有被接纳
 
-Android 17 的 `InputMethodManager.showSoftInput(view, flags)` 要求：
+在 Android 17 上调用 `InputMethodManager.showSoftInput(view, flags)` 时，先确认 `view` 自身和所在窗口都有焦点。框架还会检查两件事：
 
-- `view` 是当前服务目标；
-- `view` 自身有焦点；
-- 它所在的窗口也有焦点；
-- 当前没有需要保留控制权的用户驱动 IME 动画；预测返回正在隐藏 IME 时属于例外。
+- 通常，`view` 就是当前服务目标。两者不同时，如果当前服务目标的 `checkInputConnectionProxy(view)` 返回 `true`，也能通过这项检查。
+- 如果用户正在控制 IME 动画，框架会避免抢走控制权。预测返回正在隐藏 IME 时属于例外。
+
+[已验证: InputMethodManager.java 的 hasServedByInputMethodLocked() 和 showSoftInput()]
 
 返回 `true` 表示请求已进入后续处理，不表示输入法已经显示。带 `ResultReceiver` 的重载在 API 36 已弃用，因为回调同样不能可靠代表屏幕上的最终状态。`hideSoftInputFromWindow()` 对目标版本为 API 36 及以上的应用还有兼容行为：即使最终状态没有改变也会返回 `true`。
 
@@ -149,7 +162,7 @@ Android 17 已没有独立的 `ImeInsetsSourceConsumer.java`。IME 特殊分支�
 
 ### 3.1 用状态划分冷热路径
 
-“冷启动 300 ms”这类脱离环境的数字缺少可比性。应先记录请求时的状态：
+同样是打开页面后第一次弹出键盘，有的样本要启动输入法进程，有的已经建好了会话。比较耗时前，先记录请求发出时的状态：
 
 | 状态 | Android 17 证据 | 后续工作 |
 |---|---|---|
@@ -157,9 +170,9 @@ Android 17 已没有独立的 `ImeInsetsSourceConsumer.java`。IME 特殊分支�
 | 服务已连接、会话未就绪 | `mCurIme` 存在，`mCurSession` 为空 | 等待会话创建和客户端绑定 |
 | 正在绑定 | `mMainConnection` 存在，`mCurIme` 为空 | 等待 `onServiceConnected()`、输入法初始化和会话创建 |
 | 未绑定 | `mCurToken`、`mMainConnection` 为空 | 绑定服务，必要时启动输入法进程 |
-| 绑定疑似卡住 | 绑定已发出但长时间没有 `mCurIme` | Android 17 在 3 秒阈值后重连主连接 |
+| 绑定疑似卡住 | 已发起绑定，但 `mCurIme` 仍为空 | 收到显示请求时检查绑定已持续多久，达到阈值才重连主连接 |
 
-`TIME_TO_RECONNECT_MS = 3000` 是框架判断“绑定长期没有连上”的恢复阈值，不能当作正常冷启动预算。性能报表中应把触发重连的样本单独列为异常。
+`TIME_TO_RECONNECT_MS = 3000` 是重连阈值。`setImeVisibleOrReconnect()` 被调用时才检查已经等了多久，不能据此推断系统会在第 3 秒自动重连，也不能把 3 秒当作正常冷启动预算。统计时应把触发重连的样本单独列为异常。[已验证: InputMethodBindingController.java 的 setImeVisibleOrReconnect()]
 
 ### 3.2 可见绑定会提高 IME 的进程重要性
 
@@ -240,7 +253,7 @@ override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
 - `onProgress()`：动画每帧更新；
 - `onEnd()`：动画结束，清理临时变换。
 
-Android 17 的 `InsetsController` 为同步 IME 动画定义了 285 ms，为无应用动画回调的 IME 动画定义了 200 ms。这些值只描述 `android-17.0.0_r1` 的实现，不能当作应用延迟目标；设备定制、交互式控制、动画取消和后续版本都可能采用不同路径。
+在 Android 17 的默认 IME 动画中，`InsetsController` 选择时长时还要看键盘完全显示时的底部 Insets。有动画回调且底部 Insets 非零时，时长为 285 ms；没有动画回调或底部 Insets 为零时，时长为 200 ms。这两个值都不包含动画开始前的等待，也不能当作应用的延迟目标。设备定制、交互式控制和动画取消都可能改变实际耗时。[已验证: android-17.0.0_r1 的 InsetsController.InternalAnimationControlListener.getDurationMs() 和 InsetsAnimationControlImpl.hasZeroInsetsIme()]
 
 ### 5.2 `onProgress()` 中适合做什么
 
@@ -275,13 +288,15 @@ Perfetto 中这段轨迹区段的耗时只代表应用回调。若它很短但�
 
 | 模式 | 平台行为 | 性能检查重点 |
 |---|---|---|
-| `adjustResize` | 缩小窗口可用区域，使内容在输入法上方重新布局 | 测量与布局范围、滚动容器和每帧布局成本 |
+| `adjustResize` | 请求为输入法缩小可用区域；设置了 `FLAG_FULLSCREEN` 时，系统忽略这个请求 | 检查焦点控件是否可见，以及滚动容器的测量和布局开销 |
 | `adjustPan` | 平移窗口以尽量保持输入目标可见 | 平移后的交互与可见区域是否符合产品要求 |
 | `adjustNothing` | 平台不为输入法调整窗口内容 | 应用是否正确处理 Insets、滚动焦点并处理动画 |
 
-模式名称不能直接换算成耗时。一个浅层 View 布局使用 `adjustResize` 可能很稳定，一个手动处理 Insets 的复杂页面也可能每帧反复布局。应先满足可访问性和焦点可见性，再用 FrameTimeline 与界面遍历轨迹区段验证。
+`WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE` 常量在 API 30 已弃用。为了兼容旧系统和 AndroidX 的 Insets 分发，Views 页面仍可在清单里配置 `android:windowSoftInputMode="adjustResize"`。采用 edge-to-edge 布局时，窗口内容可以延伸到系统栏后方，框架会把 Insets 传给内容视图。只看清单里的配置，无法判断键盘会不会挡住底部控件。[已验证: WindowManager.LayoutParams、Android 17 attrs.xml]
 
-Android 15 起，目标 SDK 35 及以上的应用默认使用内容延伸到系统栏边缘（edge-to-edge）的布局；在 Android 17 上也应按这一边界处理系统栏和输入法 Insets。Edge-to-edge 不会取消输入法 Insets，应用仍需避免内容被键盘遮挡。为兼容旧系统和 AndroidX 的 Insets 分发，Views 页面通常仍会配置 `adjustResize`。
+比如，底部的发送按钮被挡住了。先收起键盘，看按钮是否已经和导航栏重叠；再弹出键盘，在第 4 节的监听器里对比 `insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom` 和 `imeBottom`。`systemBars()` 不包含输入法。若按钮只在键盘弹出后被挡住，就检查布局是否用到了 `imeBottom`。判断键盘是否可见，仍要看 `imeVisible`。[已验证: WindowInsetsCompat.Type、Control and animate the software keyboard]
+
+模式名称不能直接换算成耗时。一个浅层 View 布局使用 `adjustResize` 可能很稳定，一个手动处理 Insets 的复杂页面也可能每帧反复布局。应先满足可访问性和焦点可见性，再用 FrameTimeline 与界面遍历轨迹区段验证。
 
 Compose 的 `WindowInsets.ime`、`imePadding()` 和 Insets 消费语义属于 AndroidX Compose UI。它们的重组与测量行为取决于应用使用的 AndroidX 版本，不能用 `frameworks/base` 的 Android 17 标签证明。排查时记录 Compose BOM 与库版本，并缩小读取动态 Insets 的可组合函数（composable）范围。
 
@@ -432,9 +447,13 @@ FrameTimeline 的帧异常类型（jank type）用于描述错过截止时间（
 
 - Android 11、API 30 引入可公开使用的 `WindowInsetsAnimation` 协同能力，是后续输入法动画分析的历史起点；
 - Android 12—14 延续 Insets 控制模型，具体修复应按对应源码标签查证；
-- Android 15、API 35 对目标 SDK 35 及以上应用强制 edge-to-edge，输入法 Insets 处理成为页面布局的必要部分；
+- Android 15、API 35 起，目标 SDK 为 35 及以上的应用默认采用 edge-to-edge 布局；
 - Android 16、API 36 起，传统显示和隐藏标志不再生效，带 `ResultReceiver` 的 `showSoftInput()` 重载被弃用；
 - Android 17、API 37 的 `android-17.0.0_r1` 使用通用 `InsetsSourceConsumer`，并通过请求可见的 Insets 类型、`ImeInsetsSourceProvider`、IMMS 和 ImeTracker 串起显示路径。
+
+同一个 APK，为什么在 Android 15 上发送按钮还在导航栏上方，升级到 Android 16 后却可能被挡住？先收起键盘，按第 5.3 节的方法对比按钮的位置。若这时已经出现遮挡，就先查窗口主题和应用的 `targetSdkVersion`。
+
+例如，应用的目标 SDK 是 36，主题属性 `android:windowOptOutEdgeToEdgeEnforcement` 设为 `true`。在 Android 15 上，这个窗口仍能退出强制 edge-to-edge 布局。在 Android 16 和 17 上，只要目标 SDK 达到 36，系统就会忽略这个属性。[已验证: Android 15、16 行为变更与 Android 17 PhoneWindow，见第 12 节]
 
 不能用 API 37 后续小版本或 AndroidX 新版本才提供的动画行为解释 `android-17.0.0_r1`。遇到平台季度版本、厂商修改或 Compose 行为时，应切换到对应源码与依赖版本复核。
 
@@ -452,3 +471,11 @@ FrameTimeline 的帧异常类型（jank type）用于描述错过截止时间（
 - [`ImeTrackerService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/inputmethod/ImeTrackerService.java)
 - [Handle input method visibility](https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input/visibility)
 - [Control and animate the software keyboard](https://developer.android.com/develop/ui/views/layout/sw-keyboard)
+- [已验证: 第 5.1 节，InsetsAnimationControlImpl.java 的 IME 底部 Insets 判断](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/InsetsAnimationControlImpl.java#292)
+- [已验证: 第 5.3 节，WindowManager.LayoutParams 的调整模式和弃用说明](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#SOFT_INPUT_ADJUST_RESIZE)
+- [已验证: 第 5.3 节，WindowInsetsCompat.Type 的系统栏与输入法类型](https://developer.android.com/reference/androidx/core/view/WindowInsetsCompat.Type)
+- [已验证: 第 5.3 节，Android 17 窗口布局规则](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs.xml#2793)
+- [来源: 掘金《同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑》「坑 8」中的系统栏遮挡案例](https://juejin.cn/post/7708649352419852339)
+- [已验证: 第 11 节，Android 15 默认启用 edge-to-edge 的条件](https://developer.android.com/about/versions/15/behavior-changes-15#edge-to-edge)
+- [已验证: 第 11 节，Android 16 退出选项的适用范围](https://developer.android.com/about/versions/16/behavior-changes-16#edge-to-edge)
+- [已验证: 第 11 节，Android 17 PhoneWindow.java 的窗口主题与兼容性检查](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/policy/PhoneWindow.java#459)
