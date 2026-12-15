@@ -20586,6 +20586,9 @@
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
+      "close_note": "13.1 保留五个术语的首处解释，删除六处重复括注。分清排队帧数和上限、逐层合成类型和 validate 请求；保留 CLIENT/DEVICE 的分工与受限 latch 条件。Android 17 r1：SurfaceFlinger.cpp:5315–5356,5439–5486；HWComposer.cpp:562–632；FrameTargeter.cpp:126–129,187–194；BufferQueueProducer.cpp:1211–1216；Perfetto events.sql:216–244,268–297。android17-6.18-2026-06_r6 dma-buf.c:1261–1283。正文 regloss 4→0；各 H2 均为 0；章节转 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261215-173507-rework-f5a1be37",
       "created_at": "2026-12-15T17:10:47.014519+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261215-170007-cn-rewrite-f5a1be37257a69c2",
@@ -20596,10 +20599,10 @@
       "source_paths": [
         "chapter-internal: style_lint.py compare / rank, ~/.hermes/state/aiw-chinese-rewrite/20261215-170007-cn-rewrite-f5a1be37257a69c2.{compare,evidence}.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "13.1 dma-buf / transaction readiness / composition type 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=2、全文 4），每次 cooldown 后被 cn-rewrite 重新选中（已 8 轮），只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-15T17:10:47.014519+08:00"
+      "updated_at": "2026-12-15T17:43:53.268571+08:00"
     }
   ],
   "schema_version": 1
