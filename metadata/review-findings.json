@@ -20179,6 +20179,70 @@
       "summary": "第 1、4、5、11 节缺少显隐 API 的弃用、焦点重入和动画取消边界",
       "type": "api-lifecycle",
       "updated_at": "2026-12-15T10:23:44.763429+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/08-google-android-bench-ai-coding-evaluation-methodology.md",
+      "close_note": "方法页与 2026-12-02 榜单分别列示。核对全部 24 张逐题表的 Category；Qwen3.8 Max 搭配 qwen-coder 的 Runs passed 合计 15/120，与榜上 12.5% 相符，缺少的次数不推定原因。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-103507-idle-audit-c9c5b572",
+      "created_at": "2026-12-15T10:39:55.694945+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-103507-idle-audit-c9c5b572",
+      "details": "方法页中创建应用 9 项、新增功能 6 项；2026-12-02 榜单逐题统计分别为 10 项和 5 项。复算分类成绩需查具体榜单的 Category 和 Runs passed。",
+      "id": "finding-b499745a4a17",
+      "log_path": "logs/audit/2026-12-15-20261215-103507-idle-audit-c9c5b572-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/bench/methodology/2",
+        "https://developer.android.com/bench"
+      ],
+      "status": "verified",
+      "summary": "2.0 任务分类未区分方法页设计和排行榜逐项统计",
+      "type": "source-scope",
+      "updated_at": "2026-12-15T10:45:41.936125+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/08-google-android-bench-ai-coding-evaluation-methodology.md",
+      "close_note": "按技术报告指标附录区分按题等权和按尝试加权；分数运算核验两个算例分别为 50% 对 50%、50% 对 25%。归档状态汇总按模型求各列均值，满分总次数须回查逐次记录。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-103507-idle-audit-c9c5b572",
+      "created_at": "2026-12-15T10:39:55.762039+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-103507-idle-audit-c9c5b572",
+      "details": "按任务等权平均和按尝试汇总采用不同权重。各任务计分次数相同时保证相等；次数不同时也能得到相同数值。",
+      "id": "finding-b78b5ad4dda3",
+      "log_path": "logs/audit/2026-12-15-20261215-103507-idle-audit-c9c5b572-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/android-bench/android-bench/blob/65a86bf41e45dde517a65d6e65a6dc7cdd2063ea/docs/tech_report.md#appendix-metrics"
+      ],
+      "status": "verified",
+      "summary": "将等运行次数误写为两种通过率数值相同的必要条件",
+      "type": "metric-definition",
+      "updated_at": "2026-12-15T10:45:42.002785+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/08-google-android-bench-ai-coding-evaluation-methodology.md",
+      "close_note": "按 1.0 方法页、7 月 8 日官方更新记录与 revision 5 README 区分首发配置、Harbor 公开包和 2.0 环境，标明代码块与原生工具接口的执行差异。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261215-103507-idle-audit-c9c5b572",
+      "created_at": "2026-12-15T10:39:55.827100+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261215-103507-idle-audit-c9c5b572",
+      "details": "表格把首发 pass@1 直接列为 Harbor 数据包的评分特征，容易误用首发 Markdown 命令格式或拿新版结果代替首发结果；1.0 方法页已说明框架迁移和工具接口变化。",
+      "id": "finding-9b772395c584",
+      "log_path": "logs/audit/2026-12-15-20261215-103507-idle-audit-c9c5b572-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/bench/methodology/1",
+        "https://developer.android.com/bench/changelog",
+        "https://github.com/android-bench/android-bench/blob/65a86bf41e45dde517a65d6e65a6dc7cdd2063ea/README.md",
+        "https://hub.harborframework.com/datasets/android-bench/android-bench/latest"
+      ],
+      "status": "verified",
+      "summary": "1.0 公开任务包与首发执行框架的适用范围未区分",
+      "type": "version-scope",
+      "updated_at": "2026-12-15T10:45:42.069210+08:00"
     }
   ],
   "schema_version": 1
