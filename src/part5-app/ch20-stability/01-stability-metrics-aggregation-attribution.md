@@ -83,7 +83,8 @@ related_chapters:
 - '26.1'
 - '26.2'
 - '17.1'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-15T21:39:13+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part5-app/ch20-stability/01-stability-overview.md
@@ -150,7 +151,7 @@ Native Crash 走完的是一条比“debuggerd 守护进程捕获信号”长得
 3. [`crash_dump`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) 通过 `ptrace`（进程跟踪接口）暂停并读取目标线程，连接 `tombstoned` 取得输出文件描述符，生成文本和 protobuf（二进制结构化格式）两种形式的 tombstone。
 4. [`tombstoned`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/tombstoned/tombstoned.cpp) 管理 tombstone 的存储与轮转；栈回溯由 Android 的 `libunwindstack` 完成，与泛指的 `libunwind` 不是同一实现。
 
-tombstone 的诊断价值来自信号、`si_code`、故障地址、寄存器、线程栈、内存映射、Build ID（二进制构建标识）和内存标签等信息。要把这些信息还原成源码位置，线上符号化就得按 ABI（Application Binary Interface，二进制接口约定）、Build ID 和发布版本取回未剥离符号；只按 `.so` 文件名匹配，很容易把地址解析到错误源码。系统信号、debuggerd 链路、栈回溯与符号解析统一见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
+tombstone 的诊断价值来自信号、`si_code`、故障地址、寄存器、线程栈、内存映射、Build ID（二进制构建标识）和内存标签等信息。要把这些信息还原成源码位置，线上符号化就得按 ABI（Application Binary Interface，应用二进制接口）、Build ID 和发布版本取回未剥离符号；只按 `.so` 文件名匹配，很容易把地址解析到错误源码。系统信号、debuggerd 链路、栈回溯与符号解析统一见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
 
 <!-- gracker-diagram: a207-03-native-fatal-chain -->
 ![Native 致命信号到 tombstone 的实际链路](../../assets/diagrams/ch20/a207-03-native-fatal-chain.png)
@@ -202,7 +203,7 @@ Native `malloc` 分配失败通常返回 `nullptr` 并设置错误码；调用�
 
 创建线程需要线程控制结构、栈映射和内核任务资源。`pthread_create` 返回 `EAGAIN`（当前资源不足）等错误后，Java 层可能抛出带有 `pthread_create` 信息的 `OutOfMemoryError`，所以这种故障我们要同时检查线程数量、线程来源、栈大小和进程资源限制。
 
-FD（File Descriptor，文件描述符）耗尽的典型信号是 `EMFILE`（进程打开的文件描述符达到上限），随后文件或网络套接字创建失败。它和虚拟地址空间耗尽是两类故障，要分开看。FD（文件描述符）泄漏还会引发数据库、网络、资源加载或 Binder 相关异常，所以监控里要把 FD 数量与类别单列。[20.7 FD 耗尽监控与故障排查](07-fd-resource-monitoring.md)会展开这类资源故障。
+FD（File Descriptor，文件描述符）耗尽的典型信号是 `EMFILE`（进程打开的文件描述符达到上限），随后文件或网络套接字创建失败。它和虚拟地址空间耗尽是两类故障，要分开看。FD 泄漏还会引发数据库、网络、资源加载或 Binder 相关异常，所以监控里要把 FD 数量与类别单列。[20.7 FD 耗尽监控与故障排查](07-fd-resource-monitoring.md)会展开这类资源故障。
 
 #### LMKD 与内核 OOM
 
@@ -302,7 +303,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 | LMK 退出率 | `REASON_LOW_MEMORY` 等受支持记录 ÷ 可观测进程运行或活跃用户 | 内存压力是否导致进程丢失 |
 | 新增故障簇影响 | 新版本新增问题簇的用户数、事件数和关键路径占比 | 是否由本次发布引入 |
 
-每个指标都要附版本、渠道、机型或内存容量档位、ABI（应用二进制接口）、时间窗口、分子、分母和最小样本量。样本很少时，单个百分比会剧烈波动，所以发版门禁要同时参考历史基线、表示统计不确定范围的置信区间，以及故障严重度。
+每个指标都要附版本、渠道、机型或内存容量档位、ABI、时间窗口、分子、分母和最小样本量。样本很少时，单个百分比会剧烈波动，所以发版门禁要同时参考历史基线、表示统计不确定范围的置信区间，以及故障严重度。
 
 ### 采集方式怎么选
 
@@ -338,7 +339,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 #### 预防
 
 - 用静态检查工具（Lint、Detekt 等）、编译器检查和自定义规则约束空值、资源关闭、线程创建与主线程 I/O。
-- 在调试或测试构建中启用 StrictMode（在运行时发现主线程磁盘或网络访问等问题）、sanitizer（运行时错误检查工具）、GWP-ASan、MTE 等能力，尽早暴露错误；其中 GWP-ASan 与 MTE 用于发现部分 Native 内存安全问题，设备、构建和性能要求见 [20.11 MTE 与 GWP-ASan Native 内存安全检测](11-mte-gwp-asan-native-memory-safety.md)。
+- 在调试或测试构建中启用 StrictMode（在运行时发现主线程磁盘或网络访问等问题）、sanitizer（在运行时检测内存错误等问题的工具）、GWP-ASan、MTE 等能力，尽早暴露错误；其中 GWP-ASan 与 MTE 用于发现部分 Native 内存安全问题，设备、构建和性能要求见 [20.11 MTE 与 GWP-ASan Native 内存安全检测](11-mte-gwp-asan-native-memory-safety.md)。
 - 为主线程任务、Binder 调用、启动阶段、缓存和并发数量制定时间或资源预算。
 - 主动制造低内存、进程重建、网络失败、磁盘满、FD 或线程耗尽、服务端降级等条件，验证故障处理路径。这类测试称为故障注入。
 - 对高风险变更使用可远程关闭的功能开关、限制高风险功能的安全模式、逐步扩大用户比例的灰度发布，以及能够恢复旧值的配置。
@@ -357,7 +358,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 进入诊断阶段，我们要提出能被记录验证或推翻的根因假设，不同事件类型要看的材料如下：
 
-- Java Crash：异常因果链、异步来源、R8 混淆映射文件、breadcrumb（操作轨迹）和输入数据；
+- Java Crash：异常因果链、异步来源、R8 混淆映射文件、breadcrumb 和输入数据；
 - Native Crash：tombstone、Build ID、完整符号、故障地址、寄存器和相关内存工具报告；
 - ANR：原因文本、全线程栈、锁与 Binder 关系、CPU 调度、I/O 和 GC；
 - OOM/LMK：Java、Native 和图形内存，线程、FD、映射、进程重要性、设备内存容量与退出历史。
@@ -571,7 +572,7 @@ User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应
 | User-perceived crash rate | 1.09% | 8% |
 | User-perceived ANR rate | 0.47% | 8% |
 
-达到或超过阈值属于 bad behavior，Play 可能降低应用在商店中的可见度，也可能在详情页显示警告，但都不保证每次发生。评估窗口和商店后果见前面的“Play 的口径和阈值”小节：Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。这些阈值只管商店质量，团队 SLO（服务目标）的目标值要另定。
+达到或超过阈值属于 bad behavior，Play 可能降低应用在商店中的可见度，也可能在详情页显示警告，但都不保证每次发生。评估窗口和商店后果见前面的“Play 的口径和阈值”小节：Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。这些是商店的质量阈值，团队的 SLO（Service Level Objective，服务水平目标）要另定。
 
 从这些商店阈值同样推不出 `100% - 1.09% = 98.91%` 这样的 Crashlytics Crash-Free Users 发布阈值，两边的故障范围、用户定义、采样范围和时间聚合均不相同。
 
@@ -693,7 +694,7 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 #### SLI、SLO 与 SLA
 
 - **SLI（Service Level Indicator，服务水平指标）**：带完整统计规则的观测指标；
-- **SLO（Service Level Objective，服务水平目标）**：某个时间窗内 SLI 要达到的目标；
+- **SLO**：某个时间窗内 SLI 要达到的目标；
 - **SLA（Service Level Agreement，服务水平协议）**：面向外部的承诺及违约后果。
 
 这三个定义遵循 [Google SRE 对 SLI、SLO 与 SLA 的说明](https://sre.google/sre-book/service-level-objectives/)。多数 Android 团队实际要用的是内部 SLO；若没有对客户或合作方作出带后果的承诺，不必把内部发布条件称为 SLA。
@@ -897,11 +898,11 @@ if event.family == NATIVE_FATAL:
 
 #### Java 指纹的特征字段
 
-设计 Java 特征字段之前，我们先回到 `Throwable` 本身：[`Throwable.java`](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/Throwable.java) 同时保存 message、cause、stack trace 和 suppressed exceptions。聚合只取 root cause（最底层原因异常）会丢掉外层 API 语义，只取最外层异常又可能把相同底层失败拆散。
+设计 Java 特征字段之前，我们先回到 `Throwable` 本身：[`Throwable.java`](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/Throwable.java) 同时保存 message、cause、stack trace 和 suppressed exceptions。聚合时只看 root cause（这里指 cause 链最内层的异常），会丢掉外层 API 的语义；只看最外层异常，又可能把同一种底层失败拆成多个问题组。
 
 结合 `Throwable` 的结构，更稳的 Java 特征包括：
 
-- 外层异常类型、root cause（根因）类型和 cause 链类型序列；
+- 外层异常类型、root cause 类型和整条 cause 链的异常类型序列；
 - 每一层第一个指向具体业务或库代码的帧，而非只看整条链的顶部；
 - 崩溃线程中有顺序的业务与关键库帧；
 - suppressed 异常的类型摘要，用于并发失败和资源关闭场景；
@@ -917,7 +918,7 @@ if event.family == NATIVE_FATAL:
 
 - signal 与 `si_code`；
 - crash thread 的模块、Build ID、函数和相对 PC；
-- `abort_message` 中经过规则提取的稳定 sanitizer（内存错误检测器）或 allocator（内存分配器）错误码；
+- sanitizer 或 allocator（内存分配器）报告的稳定错误码，按规则从 `abort_message` 中提取；
 - [MTE、GWP-ASan、HWASan](11-mte-gwp-asan-native-memory-safety.md) 等内存错误检测机制报告的类型；
 - fault address（故障地址）的类别，例如接近空地址的 near-null（接近空地址）、内存标签不匹配的 tag mismatch（内存标签不匹配），或不可访问映射。
 
@@ -995,7 +996,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 #### 首次观测与引入版本
 
-我们先明确用词：某 issue 第一次出现在 3.3.0，只能称为 first observed（首次观测） build（首次观测到它的构建）。下面这些情况都会让旧问题看似新出现：
+如果我们在 3.3.0 第一次看到某个 issue，只能把这个版本记为 first observed build（首次观测到该问题的构建）。下面这些情况都会让旧问题看似新出现：
 
 - 旧版本没有采集或 mapping/符号缺失；
 - 分组算法刚升级；
@@ -1004,7 +1005,9 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 - 服务端 message 或远程配置改变；
 - 同一根因在新构建中换了失败表现。
 
-判断 introduced（首次引入） build（首次引入问题的构建）则要费一番功夫：结合各版本的实际使用量、旧构建故障率上界、代码差异、功能开关和复现结果。`git bisect` 是在提交历史中二分查找首次坏提交的工具，只适用于有稳定自动复现、明确的 good/bad（正常/异常）分界且每个中间构建都可运行的情况。没有复现条件时，候选提交范围、代码所有权与发布变更只能提供调查线索。
+要找出 introduced build（首次引入问题的构建），还得核对各版本的实际使用量、旧构建故障率上界、代码差异、功能开关和复现结果。
+
+能稳定复现时，先选定一对已知的 good/bad（正常/异常）提交，再用 `git bisect` 二分查找首次引入问题的提交。中间版本可以手动测试，也可以用脚本测试。测不了的版本可以跳过，但如果跳过的提交和第一个坏提交相邻，Git 就可能只给出一个候选范围。没有复现条件时，候选提交范围、代码所有权与发布变更只能提供调查线索。
 
 #### 场景与 breadcrumb 的采集范围
 
@@ -1109,9 +1112,9 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 
 - 脱敏并截断；
 - 区分代码、系统字段和自由文本；
-- 把日志中的指令视为普通数据，防止 prompt（模型指令模板） injection（攻击者把指令藏进输入文本，诱导模型偏离既定任务）；
+- 把日志中的指令视为普通数据，防止提示词注入（攻击者把指令藏进输入文本，诱导模型偏离既定任务）；
 - 按仓库与团队权限限制源码、工单和用户数据；
-- 记录模型版本、prompt 版本和检索依据的 ID；
+- 记录模型版本、提示词模板版本和检索依据的 ID；
 - 对输出执行 schema（字段结构与类型规则）校验。
 
 模型输出可以强制为下面这样的结构：
