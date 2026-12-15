@@ -71,13 +71,13 @@ sources:
 
 # App Widget 更新性能：RemoteViews IPC（进程间通信） 与 Glance 渲染
 
-App Widget 的界面绘制发生在宿主进程：提供方生成 `RemoteViews` 交给 `system_server`（承载多数系统服务的系统进程） 校验和缓存，再由 Launcher（桌面启动器）、SystemUI（系统界面进程） 或其他实现了 `AppWidgetHost` 的宿主创建 View、执行属性动作并绘制。一次更新就这样穿过提供方、系统服务和宿主三个进程，所以我们在这套 IPC 模型下做优化，重点就是减少重复更新和无效动作，控制布局创建、集合数据与图像内存的成本。
+App Widget 的界面绘制发生在宿主进程：提供方生成 `RemoteViews` 交给 `system_server`（承载多数系统服务的系统进程）校验和缓存，再由 Launcher（桌面启动器）、SystemUI（系统界面进程）或其他实现了 `AppWidgetHost` 的宿主创建 View、执行属性动作并绘制。一次更新就这样穿过提供方、系统服务和宿主三个进程，所以我们在这套 IPC 模型下做优化，重点就是减少重复更新和无效动作，控制布局创建、集合数据与图像内存的成本。
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；Glance 以 1.2.0 为准，截至 2026-10-25 它仍是 Google Maven 与发布页的最新稳定版（2026-08-26），另有预览版 1.3.0-alpha02，本文只讨论 1.2.0 的能力。文中讨论的更新、缓存和宿主应用逻辑都发生在 Android 框架与 Jetpack 库中，不延伸到内核实现。
 
 ## 一、执行模型：一次更新穿过三个进程
 
-### 1. `RemoteViews` 是布局说明和动作集合
+### 1. `RemoteViews` 中的布局说明与动作集合
 
 分析 Widget 更新耗时，先要弄清提供方交出去的到底是什么。提供方交给宿主的是一份布局说明；创建 View 层级、加载布局、按顺序执行动作，这些都要等宿主收到说明后在自己的进程里完成。`RemoteViews` 保存的正是这份说明——布局资源、可能的尺寸变体，以及内部动作列表 `mActions`：`setTextViewText()` 记录一项文本属性设置，`setImageViewBitmap()` 记录携带位图的 `BitmapReflectionAction`。
 
@@ -87,7 +87,9 @@ App Widget 的界面绘制发生在宿主进程：提供方生成 `RemoteViews` 
 - `system_server` 负责检查调用者、更新缓存、检查图像内存，再把有效快照通知给宿主，快照就是一份描述 Widget 某一时刻界面状态的 `RemoteViews`；
 - 宿主进程承担布局加载、动作应用、测量、布局、绘制等 UI 工作。
 
-还有一点要留意：提供方完成 `updateAppWidget()` 调用时，桌面像素往往还没刷新。旧式集合适配器的兼容转换开启时，主线程调用还可能先把转换工作投递到后台执行器，再由后台提交更新——这时函数返回，连“系统服务已收到新快照”都保证不了。 转换由 CompletableFuture 链提交，非主线程调用也要另行确认服务是否已接收；转换失败可只写日志。所以排查时要把“调用返回”和“成功显示”分开：业务要保留数据版本，以及提交、宿主观察各阶段的记录，显示是否成功以宿主侧的观察为准。
+还有一点要留意：提供方完成 `updateAppWidget()` 调用时，桌面像素往往还没刷新。旧式集合适配器的兼容转换开启时，主线程调用还可能先把转换工作投递到后台执行器，再由后台提交更新——这时函数返回，连“系统服务已收到新快照”都保证不了。转换由 CompletableFuture 链提交，非主线程调用也要另行确认服务是否已接收；转换失败可只写日志。
+
+所以排查时要把“调用返回”和“成功显示”分开：业务要保留数据版本，以及提交、宿主观察各阶段的记录，显示是否成功以宿主侧的观察为准。
 
 这张时序图定位的是不含旧式集合转换的一次完整更新；兼容转换开启时，提供方还会在提交前收集集合项。
 
@@ -118,9 +120,11 @@ sequenceDiagram
 读这张图时，先抓住两个 Binder 方向：一个从提供方到系统服务，一个从系统服务到宿主。服务端先把通知投递给 `mCallbackHandler`，由服务线程调用宿主；`AppWidgetHost.Callbacks` 收到 Binder 回调后，再向指定的 `Handler` 发送消息。两端各有一条消息队列，服务端通知队列和宿主消息队列都可能产生等待，测量时我们要分别定位。
 
 
-### 2. `apply()` 与 `reapply()` 由宿主选择
+### 2. 宿主对 `apply()` 与 `reapply()` 的选择
 
-快照到了宿主这边，`AppWidgetHostView.applyRemoteViews()` 先选择适合当前尺寸的 `RemoteViews`，再判断现有 View 能否复用。同步路径调用 `canRecycleView(mView)`：布局与现有 View 满足复用条件时执行 `reapply()`，否则由 `apply()` 创建新内容。宿主配置了异步 `Executor`（执行任务的线程调度接口） 时，代码进入 `inflateAsync()`，按同样的判断分别调用 `reapplyAsync()` 或 `applyAsync()`。复用与否由宿主决定，提供方手里没有能强制宿主执行 `reapply()` 的公开接口。 即便判断可复用，reapply 抛 RuntimeException 后同步路径仍会尝试重新 apply；异步路径也有失败恢复。异步执行器只分担可异步的加载/初始化，最终的 View 应用和界面帧仍由宿主管理，测量、布局和绘制也并不全在后台完成。
+快照到了宿主这边，`AppWidgetHostView.applyRemoteViews()` 先选择适合当前尺寸的 `RemoteViews`，再判断现有 View 能否复用。同步路径调用 `canRecycleView(mView)`：布局与现有 View 满足复用条件时执行 `reapply()`，否则由 `apply()` 创建新内容。宿主配置了异步 `Executor`（执行任务的线程调度接口）时，代码进入 `inflateAsync()`，按同样的判断分别调用 `reapplyAsync()` 或 `applyAsync()`。复用与否由宿主决定，提供方手里没有能强制宿主执行 `reapply()` 的公开接口。
+
+即便判断可复用，reapply 抛 RuntimeException 后同步路径仍会尝试重新 apply；异步路径也有失败恢复。异步执行器只分担可异步的加载/初始化，最终的 View 应用和界面帧仍由宿主管理，测量、布局和绘制也并不全在后台完成。
 
 
 下面这些变化容易让复用条件失效，或增加宿主的工作量：
@@ -135,11 +139,11 @@ sequenceDiagram
 
 ### 3. Launcher 插件卡片与标准 App Widget 的分界
 
-排查 Widget 问题之前，先确认面对的是不是标准 App Widget。车机或定制桌面常把可插拔业务视图也叫“Widget”，但这类 Launcher 插件卡片走的通常不是 `AppWidgetManager`、`AppWidgetServiceImpl` 和 `RemoteViews` 缓存这条链路。以一篇移植 SystemUI Plugin Framework 的车机 Launcher 实践为例：插件 APK 在 manifest 中把实现类声明成带 action 的 `service`，宿主用 `PackageManager.queryIntentServices()` 发现候选组件，再通过自定义 `WidgetViewPlugin` 接口取得插件提供的普通 View；`PluginActionManager` 源码里也保留着“这并不是真的 service、不应启动，只是便于用 PackageManager 管理插件”的注释。[来源: https://juejin.cn/post/7678556373495971883][已验证: packages/SystemUI/shared/src/com/android/systemui/shared/plugins/PluginActionManager.kt@android-17.0.0_r1]
+排查 Widget 问题之前，先确认面对的是不是标准 App Widget。车机或定制桌面常把可插拔业务视图也叫“Widget”，但这类 Launcher 插件卡片走的通常不是 `AppWidgetManager`、`AppWidgetServiceImpl` 和 `RemoteViews` 缓存这条链路。我们以一篇移植 SystemUI Plugin Framework 的车机 Launcher 实践为例，看它是怎么接进来的：插件 APK 在 manifest 中把实现类声明成带 action 的 `service`，宿主用 `PackageManager.queryIntentServices()` 发现候选组件，再通过自定义 `WidgetViewPlugin` 接口取得插件提供的普通 View。`PluginActionManager` 的源码里也留着一条注释，说明这个 service 并不是真的 service、不该启动，只是为了便于用 PackageManager 管理插件。[来源: https://juejin.cn/post/7678556373495971883][已验证: packages/SystemUI/shared/src/com/android/systemui/shared/plugins/PluginActionManager.kt@android-17.0.0_r1]
 
-这个插件模型的加载与隔离方式也不同，我们顺着加载过程看：`PluginActionManager` 在加载前检查插件权限和是否可启用，`PluginInstance` 为插件创建 `PathClassLoader`，把宿主类加载器包在只放行指定包名前缀的 `ClassLoaderFilter` 之后，再通过 `createApplicationContext()` 加载插件资源。它提供的是类可见性与资源上下文隔离；插件实例仍在宿主进程里执行，和 AppWidget 跨进程 `RemoteViews` 的进程级隔离是两回事。[已验证: packages/SystemUI/shared/src/com/android/systemui/shared/plugins/PluginActionManager.kt@android-17.0.0_r1][已验证: packages/SystemUI/shared/src/com/android/systemui/shared/plugins/PluginInstance.kt@android-17.0.0_r1] ClassLoaderFilter 做的是类可见性过滤，对不可信代码它提供不了安全沙箱级别的隔离，也不会隔离插件在宿主线程中的阻塞、崩溃或内存开销；实际生产加载还受非调试构建的特权名单等规则限制。
+这个插件模型的加载与隔离方式也不同，我们顺着加载过程看。`PluginActionManager` 在加载前检查插件权限和是否可启用。`PluginInstance` 为插件创建 `PathClassLoader`，把宿主类加载器包在只放行指定包名前缀的 `ClassLoaderFilter` 之后，再通过 `createApplicationContext()` 加载插件资源。它提供的是类可见性与资源上下文隔离；插件实例仍在宿主进程里执行，和 AppWidget 跨进程 `RemoteViews` 的进程级隔离是两回事。[已验证: packages/SystemUI/shared/src/com/android/systemui/shared/plugins/PluginActionManager.kt@android-17.0.0_r1][已验证: packages/SystemUI/shared/src/com/android/systemui/shared/plugins/PluginInstance.kt@android-17.0.0_r1] ClassLoaderFilter 做的是类可见性过滤，对不可信代码它提供不了安全沙箱级别的隔离；插件在宿主线程中的阻塞、崩溃或内存开销，也仍然留在宿主这边。实际生产加载还受非调试构建的特权名单等规则限制。
 
-所以排查这类自定义 Launcher 卡片时，要换一套工具：`adb shell dumpsys appwidget`、`partiallyUpdateAppWidget()` 和 `RemoteViews` 图像上限通常解释不了它的加载与刷新成本，该看的是 Launcher 进程内的插件发现、类加载、资源加载、接口回调和 View 绘制。本文后续的更新语义、缓存和 IPC 分析，只适用于通过标准 `AppWidgetProvider` 或 Glance 发布到系统 AppWidget 服务的桌面组件。[来源: https://juejin.cn/post/7678556373495971883][已验证: frameworks/base/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java@android-17.0.0_r1]
+所以排查这类自定义 Launcher 卡片时，我们要换一套工具：`adb shell dumpsys appwidget`、`partiallyUpdateAppWidget()` 和 `RemoteViews` 图像上限通常解释不了它的加载与刷新成本，该看的是 Launcher 进程内的插件发现、类加载、资源加载、接口回调和 View 绘制。本文后续的更新语义、缓存和 IPC 分析，只适用于通过标准 `AppWidgetProvider` 或 Glance 发布到系统 AppWidget 服务的桌面组件。[来源: https://juejin.cn/post/7678556373495971883][已验证: frameworks/base/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java@android-17.0.0_r1]
 
 
 ## 二、三种更新语义的分工
@@ -155,9 +159,9 @@ Android 的 Widget 更新接口分为完整更新、局部更新和集合数据�
 完整更新建立可恢复的缓存基线，局部更新修改这份基线中的少量属性；集合刷新让服务适配器重新提供列表项，兼容转换开启时还会重新提交 Widget 快照。我们先按当前适配器类型和平台分支选对入口，再比较每次更新的数据量。三种调用各管各的对象，仅凭“哪一个看起来更轻”来互换，很容易换来错误的行为。
 
 
-### 1. 完整更新是缓存基线
+### 1. 完整更新与缓存基线
 
-先看完整更新。`AppWidgetServiceImpl.updateAppWidgetInstanceLocked()` 在完整更新分支中直接替换 `widget.views`，所以系统缓存的对象必须能独立描述当前 Widget。提供方进程死亡后，`system_server` 里的缓存不会立即清除，宿主重新连接时仍可能收到这份快照；设备重启后的重新更新属于另一条生命周期路径，内存快照能否跨重启保留没有保证。
+我们先看完整更新。`AppWidgetServiceImpl.updateAppWidgetInstanceLocked()` 在完整更新分支中直接替换 `widget.views`，所以系统缓存的对象必须能独立描述当前 Widget。提供方进程死亡后，`system_server` 里的缓存不会立即清除，宿主重新连接时仍可能收到这份快照；设备重启后的重新更新属于另一条生命周期路径，内存快照能否跨重启保留没有保证。
 
 <!-- gracker-diagram: a250-05-full-snapshot-recovery -->
 ![完整快照与业务持久数据各自负责恢复](../../assets/diagrams/ch22/a250-05-full-snapshot-recovery.png)
@@ -186,7 +190,7 @@ fun updateWeatherWidgets(
 
 这段代码适合所有实例展示相同内容的情况；若每个实例绑定了不同城市或账户，就分别构造快照——为了合并一次调用而发送错误内容，损失更大。
 
-### 2. 局部更新依赖已经存在的完整快照
+### 2. 局部更新对完整快照的依赖
 
 局部更新改的是缓存里已有的那份快照。`partiallyUpdateAppWidget()` 在 API 11 引入；从 API 17 起，新属性会追加到服务缓存，后续完整更新再替换合并后的缓存。公开 API 契约要求实例先收到一次完整更新，官方文档也说明缺少这份基线时局部更新会被忽略。
 
@@ -209,7 +213,7 @@ fun updateWidgetTimestamp(
 }
 ```
 
-局部更新省下的是提供方发送的动作和参数。服务合并后通知宿主的，仍是 `widget.getEffectiveViewsLocked()` 的快照副本，所以宿主拿到的是合并后的整份快照，本次 delta 只是其中新增的部分；宿主实际执行了多少动作，取决于宿主实现；收益也要结合更新频率、动作大小和宿主实现来测。
+局部更新省下的是提供方发送的动作和参数。服务合并后通知宿主的，仍是 `widget.getEffectiveViewsLocked()` 的快照副本，所以宿主拿到的是合并后的整份快照，本次 delta 只是其中新增的部分。宿主实际执行了多少动作，取决于宿主实现。收益也要结合更新频率、动作大小和宿主实现来测。
 
 业务状态容易偏离完整数据时，可以在配置变化、数据版本迁移这类明确事件后重新提交完整快照，让界面回到一致状态。这是一项工程策略，系统并没有要求按固定周期执行。
 
@@ -261,7 +265,7 @@ Android 12 / API 31 增加了 `RemoteViews.setRemoteAdapter(viewId, RemoteCollec
 
 ### 1. `updatePeriodMillis` 的周期规则
 
-提供方 XML 中的 `updatePeriodMillis` 只适合低频周期刷新。`AppWidgetServiceImpl` 按以下规则注册更新：
+我们先看提供方 XML 中的 `updatePeriodMillis`，它只适合低频周期刷新。`AppWidgetServiceImpl` 按以下规则注册更新：
 
 - 值为 `0` 时不注册周期更新；
 - 正值会与 `MIN_UPDATE_PERIOD` 取较大值；
@@ -283,7 +287,7 @@ Android 12 / API 31 增加了 `RemoteViews.setRemoteAdapter(viewId, RemoteCollec
 
 ### 2. `AppWidgetProvider` 广播入口的返回时限
 
-`AppWidgetProvider` 继承 `BroadcastReceiver`，所以更新入口跑在广播里。官方 API 用约10秒说明应迅速完成的一般原则；实际的 ANR 门槛要按广播类型和优先级分别看：Android14及以上的前台优先广播通常为10–20秒，后台优先广播为60–120秒，取决于CPU饥饿等条件；冷启动也计入超时。`goAsync()` 仍受广播超时约束，必须及时 `PendingResult.finish()`。这些上限只是系统判定 ANR 的门槛，网络、批量解码和大型迁移应放到 `onUpdate()` 之外，不要占用广播的时间。合适的处理顺序是：
+`AppWidgetProvider` 继承 `BroadcastReceiver`，所以更新入口跑在广播里。官方 API 用约10秒说明应迅速完成的一般原则。实际的 ANR 门槛要按广播类型和优先级分别看：Android14及以上的前台优先广播通常为10–20秒，后台优先广播为60–120秒，取决于CPU饥饿等条件。冷启动也计入超时。`goAsync()` 仍受广播超时约束，必须及时 `PendingResult.finish()`。这些上限只是系统判定 ANR 的门槛，网络、批量解码和大型迁移应放到 `onUpdate()` 之外，不要占用广播的时间。合适的处理顺序是：
 
 
 1. 读取已经缓存的轻量状态；
@@ -291,10 +295,12 @@ Android 12 / API 31 增加了 `RemoteViews.setRemoteAdapter(viewId, RemoteCollec
 3. 需要联网或持久化计算时，登记受系统约束的后台任务；
 4. 任务完成后根据最新 Widget ID 再提交一次更新。
 
-后台任务通常交给 WorkManager：它是 Jetpack 的可延迟后台任务调度器，可以表达网络、电量、充电等约束，也能把一次性任务去重。它不保证精确执行时刻，周期任务还受最小周期、应用待机分桶（按活跃度分档限制后台）、省电模式和执行配额影响；把它当成精确定时器，就会误判数据时效。 `PeriodicWorkRequest` 的最小重复间隔为15分钟，这也只是允许的请求参数，不是数据每15分钟必定刷新的SLA。离线、约束未满足或系统延期时，应继续显示最近可用值和更新时间。
+后台任务通常交给 WorkManager：它是 Jetpack 的可延迟后台任务调度器，可以表达网络、电量、充电等约束，也能把一次性任务去重。它不保证精确执行时刻，周期任务还受最小周期、应用待机分桶（按活跃度分档限制后台）、省电模式和执行配额影响；把它当成精确定时器，就会误判数据时效。
+
+`PeriodicWorkRequest` 的最小重复间隔为15分钟，这也只是允许的请求参数，不是数据每15分钟必定刷新的SLA。离线、约束未满足或系统延期时，我们应继续显示最近可用值和更新时间。
 
 
-### 3. API 37 的监听器精确闹钟有进程生命周期限制
+### 3. API 37 监听器精确闹钟的进程生命周期限制
 
 Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重载：
 
@@ -302,7 +308,9 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 
 这个入口可以把回调交给指定执行器，适合某个 `Activity`、`Service` 或 `ContentProvider` 仍在运行期间的一次性短期任务。源码和 API 文档都说明：监听器闹钟要求请求进程持续运行，进程没有运行中的组件或进入缓存状态后，系统可能取消或丢弃回调。
 
-监听器形式免去了 `SCHEDULE_EXACT_ALARM` 特殊访问权限，代价是受这条进程生命周期约束，所以调用方要在所属组件结束时调用 `cancel(OnAlarmListener)`。进程死亡后仍要触发更新的场景，改用 `PendingIntent` 形式——它由系统代应用保存、可在应用进程不存在时触发，其精确闹钟形式需要满足对应的访问规则；允许延迟时，优先使用 WorkManager 或系统的非精确周期机制。 还要注意，allow-while-idle 仍受平台配额和调度规则约束，Executor 排队也会推迟业务执行，所以 API37 这个重载做不了无配额的常驻 Widget 秒级刷新。
+监听器形式免去了 `SCHEDULE_EXACT_ALARM` 特殊访问权限，代价是受这条进程生命周期约束，所以调用方要在所属组件结束时调用 `cancel(OnAlarmListener)`。进程死亡后仍要触发更新的场景，改用 `PendingIntent` 形式——它由系统代应用保存、可在应用进程不存在时触发，其精确闹钟形式需要满足对应的访问规则；允许延迟时，优先使用 WorkManager 或系统的非精确周期机制。
+
+我们还要注意，allow-while-idle 仍受平台配额和调度规则约束，Executor 排队也会推迟业务执行，所以 API37 这个重载做不了无配额的常驻 Widget 秒级刷新。
 
 
 ### 4. 可见状态与刷新节奏
@@ -315,12 +323,14 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 - 用户主动刷新可以提升优先级，但要做点击去重；
 - 失败时保留最近一次可用快照，并显示可理解的时间戳或错误状态。
 
-媒体播放进度一类高频信息，要优先考虑系统已有的媒体会话和宿主能力：用周期 Binder 更新去模拟每一帧进度，提供方、`system_server` 和 Launcher 三边的工作都会增加。 对可由宿主本地计时表达的倒计时或时钟，还可使用 RemoteViews 支持的 Chronometer / TextClock；Chronometer 的 base 使用 elapsedRealtime 时基，填入的值也要取自 elapsedRealtime，墙上时间要换算后再用。它们能减少逐秒 IPC，业务数据本身的刷新仍要另外安排。
+媒体播放进度一类高频信息，要优先考虑系统已有的媒体会话和宿主能力：用周期 Binder 更新去模拟每一帧进度，提供方、`system_server` 和 Launcher 三边的工作都会增加。
+
+对可由宿主本地计时表达的倒计时或时钟，我们还可使用 RemoteViews 支持的 Chronometer / TextClock；Chronometer 的 base 使用 elapsedRealtime 时基，填入的值也要取自 elapsedRealtime，墙上时间要换算后再用。它们能减少逐秒 IPC，业务数据本身的刷新仍要另外安排。
 
 
 ## 四、图像内存与 Binder 成本
 
-### 1. Widget 有独立于通用 Binder 缓冲区的图像上限
+### 1. Widget 独立于 Binder 缓冲区的图像上限
 
 这一节我们看图像内存。“每次 Binder 只能传 1 MB”解释不了 Widget 图像问题：Binder 的事务缓冲区由进程内并发事务共享，序列化后的数据量也会影响是否成功；AppWidget 服务还会单独检查 `RemoteViews` 的图像内存。
 
@@ -328,14 +338,16 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 
 `mMaxWidgetBitmapMemory = 6 × displayWidth × displayHeight`
 
-源码注释给出的含义是 1.5 个屏幕、每像素 4 字节。对非系统 UID（Android 用来标识应用身份的 Linux 用户编号） 提交的非空快照，服务会在缓存合并或替换后检查 `RemoteViews` 的图像估算值；检查的对象是合并/替换后的该 Widget 快照，既不是提供方传入的 delta 本身，也不是整个进程的总内存预算。
+源码注释给出的含义是 1.5 个屏幕、每像素 4 字节。对非系统 UID（Android 用来标识应用身份的 Linux 用户编号）提交的非空快照，服务会在缓存合并或替换后检查 `RemoteViews` 的图像估算值。检查的对象是合并/替换后的该 Widget 快照，既不是提供方传入的 delta 本身，也不是整个进程的总内存预算。
 
-`targetSdkVersion` 不高于 37 时，强制上限只计普通位图缓存，超限会清空该 Widget 的缓存并抛出 `IllegalArgumentException`；`Icon` 对象内携带的位图会计入总量，总量超限时记录警告。 这里的 targetSdk 取的是提供方 ActivityInfo 中的值，和 Launcher 的 targetSdk 无关；同一份源码还写有 targetSdk>37 时按 Bitmap+Icon 总量强制检查的分支。
+`targetSdkVersion` 不高于 37 时，强制上限只计普通位图缓存，超限会清空该 Widget 的缓存并抛出 `IllegalArgumentException`；`Icon` 对象内携带的位图会计入总量，总量超限时记录警告。这里的 targetSdk 取的是提供方 ActivityInfo 中的值，和 Launcher 的 targetSdk 无关；同一份源码还写有 targetSdk>37 时按 Bitmap+Icon 总量强制检查的分支。
 
 
 所以我们要把普通位图与 `Icon` 合并起来估算内存，仅凭“没有抛异常”判断快照大小，会漏掉只告警的超限。
 
-这个上限随设备显示尺寸变化，写死成 1 MB、8 MB 或某个机型的实测值都套不上。设计时仍应让峰值显著低于系统上限——同一宿主还要同时处理桌面、其他 Widget 和自身图形资源。 估算时取哪个数也有讲究：位图估算采用缓存内 Bitmap.getAllocationByteCount()，网络压缩图的字节数、JPEG 文件大小或动作 Parcel 大小都代替不了它；布局变体和集合图片也要纳入总量。
+这个上限随设备显示尺寸变化，写死成 1 MB、8 MB 或某个机型的实测值都套不上。设计时仍应让峰值显著低于系统上限——同一宿主还要同时处理桌面、其他 Widget 和自身图形资源。
+
+估算时取哪个数也有讲究：位图估算采用缓存内 Bitmap.getAllocationByteCount()，网络压缩图的字节数、JPEG 文件大小或动作 Parcel 大小都代替不了它；布局变体和集合图片也要纳入总量。
 
 
 ### 2. 图像优化按来源处理
@@ -343,16 +355,16 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 - 静态图标和背景优先使用资源 ID，让宿主按资源加载。
 - 网络图片按 Widget 实际显示尺寸解码，避免把相机原图缩放后再塞入 `RemoteViews`。
 - 相同位图在一次快照中尽量复用，避免内容相同却创建多个对象。
-- 使用内容 URI（统一资源标识符） 时确认目标宿主具备读权限，并保证 URI 生命周期覆盖显示周期。
+- 使用内容 URI（统一资源标识符）时确认目标宿主具备读权限，并保证 URI 生命周期覆盖显示周期。
 - 提交新图片前先取消已经过时的下载或解码任务，并在完成回调重新核对用户、实例和数据版本；取消未必及时生效，旧结果晚到时，要靠回调里的核对来拦住。
 - 集合中的缩略图要按总量估算，只盯着单项大小会漏算。
 
 我们用 URI 传图时，还要知道服务端会遍历 `RemoteViews` 中的 URI：`content://` 要求调用 UID 自己具有读权限，`android.resource://` 可以通过，`file://` 和其他 URI 方案会被拒绝。宿主一侧的读权限，仍要提供方自己安排。URI 可以减少在动作中直接携带大位图的压力，但宿主权限、文件存活和读取耗时同样影响性能与正确性。
 
 
-### 3. 动作数量也会累积
+### 3. 动作数量的累积
 
-纯文本更新没有大位图，仍要序列化动作、执行 Binder 调用、合并缓存并由宿主重放动作。常见的减负方法有：
+纯文本更新没有大位图，仍要序列化动作、执行 Binder 调用、合并缓存并由宿主重放动作。我们常用的减负方法有：
 
 - 比较数据版本，跳过内容完全相同的更新；
 - 把多字段变化合成一次完整更新；
@@ -360,14 +372,16 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 - 多个实例内容相同且接口允许时，使用 `int[]` 批量提交；
 - 避免在每次更新中重复设置从未变化的点击动作、可见性和资源。
 
-批量提交减少提供方发起调用和重复构造的次数，但系统仍要逐个维护 Widget 实例并通知相应宿主，一次 API 调用的工作量要按多次宿主工作来估算。 批量接口对每个实例分别生效，没有跨实例的事务语义：某实例因为权限、内存或宿主状态失败时，其余实例各自成功或失败，所以业务要保留每个实例的状态与重试范围。
+批量提交减少提供方发起调用和重复构造的次数，但系统仍要逐个维护 Widget 实例并通知相应宿主，一次 API 调用的工作量要按多次宿主工作来估算。
+
+批量接口对每个实例分别生效，没有跨实例的事务语义：某实例因为权限、内存或宿主状态失败时，其余实例各自成功或失败，所以业务要保留每个实例的状态与重试范围。
 
 
 ## 五、Glance 的成本模型
 
-### 1. Glance 使用 Compose Runtime，输出仍是 `RemoteViews`
+### 1. Glance 的 Compose Runtime 与 `RemoteViews` 输出
 
-用 Glance 写 Widget 时，同样要关心成本落在哪一段。Glance 1.2.0 建立在 Compose Runtime 上，用声明式 API 生成 App Widget 内容：Compose Runtime 根据状态执行可组合函数并形成界面描述，Glance 再把这份描述转换成 `RemoteViews`。这一步不经过 Compose UI 的 `LayoutNode`（Compose UI 内部的布局节点） 和绘制管线，也不支持任意 Compose UI 可组合组件——所以应用页面里的 Compose UI 组件，也就没法直接搬到桌面。
+用 Glance 写 Widget 时，我们同样要关心成本落在哪一段。Glance 1.2.0 建立在 Compose Runtime 上，用声明式 API 生成 App Widget 内容：Compose Runtime 根据状态执行可组合函数并形成界面描述，Glance 再把这份描述转换成 `RemoteViews`。这一步不经过 Compose UI 的 `LayoutNode`（Compose UI 内部的布局节点）和绘制管线，也不支持任意 Compose UI 可组合组件——所以应用页面里的 Compose UI 组件，也就没法直接搬到桌面。
 
 一次 Glance 更新大致包含：
 
@@ -377,7 +391,7 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 4. 通过 AppWidget 更新接口交给系统；
 5. 由宿主应用并绘制结果。
 
-Glance 1.2.0 的 `GlanceAppWidget` 会在 WorkManager 的协程工作单元 `CoroutineWorker`（用 Kotlin 协程执行任务的 WorkManager 工作单元） 中执行 `provideGlance()`；内部会话类 `AppWidgetSession` 把组合结果转换成 `RemoteViews`，再调用 `AppWidgetManager.updateAppWidget()`。Glance 简化了状态到 Widget 界面的映射，但 Binder、服务端缓存、宿主布局创建和图像上限都还在，性能分析要覆盖完整跨进程路径。
+Glance 1.2.0 的 `GlanceAppWidget` 会在 WorkManager 的协程工作单元 `CoroutineWorker`（用 Kotlin 协程执行任务的 WorkManager 工作单元）中执行 `provideGlance()`；内部会话类 `AppWidgetSession` 把组合结果转换成 `RemoteViews`，再调用 `AppWidgetManager.updateAppWidget()`。Glance 简化了状态到 Widget 界面的映射，但 Binder、服务端缓存、宿主布局创建和图像上限都还在，性能分析要覆盖完整跨进程路径。
 
 <!-- gracker-diagram: a250-18-glance-runtime-to-remoteviews -->
 ![Glance组合翻译后仍经AppWidget与宿主](../../assets/diagrams/ch22/a250-18-glance-runtime-to-remoteviews.png)
@@ -393,7 +407,7 @@ Glance 1.2.0 的 `GlanceAppWidget` 会在 WorkManager 的协程工作单元 `Cor
 
 Glance 利用 Compose Runtime 计算声明式内容，最终交付单位仍受 `RemoteViews` 表达能力约束。`LazyColumn` 会不会只序列化变化的那一项，我们要按实际生成的动作集合核实；Compose UI 的重组跳过率，也推导不出桌面更新成本。使用 Glance 时，我们的优化重点是：
 
-- 业务主动触发更新时，先比较会影响界面的持久状态版本，跳过完全相同的数据；平台生命周期事件仍按对应回调处理；
+- 业务主动触发更新时，先比较会影响界面的持久状态版本，跳过完全相同的数据。平台生命周期事件仍按对应回调处理；
 - 在 `provideContent()` 启动持续组合前完成初始网络和数据库读取，后续变化通过可观察状态提供；
 - 同一个列表项保持稳定的项目标识；
 - 限制列表项数量、层级和图像；
@@ -401,7 +415,7 @@ Glance 利用 Compose Runtime 计算声明式内容，最终交付单位仍受 `
 
 ### 3. 响应式尺寸的模式选择
 
-Android 12 / API 31 通过 `OPTION_APPWIDGET_SIZES` 向提供方暴露宿主支持的尺寸集合。平台 `RemoteViews` 可以为不同尺寸保存变体；Glance 提供 `SizeMode.Responsive` 和 `SizeMode.Exact`。
+我们先看平台这一侧：Android 12 / API 31 通过 `OPTION_APPWIDGET_SIZES` 向提供方暴露宿主支持的尺寸集合。平台 `RemoteViews` 可以为不同尺寸保存变体；Glance 提供 `SizeMode.Responsive` 和 `SizeMode.Exact`。
 
 尺寸能归纳为几个明确阈值时，`SizeMode.Responsive` 可以预先生成有限布局，这里的阈值就是响应式设计常说的尺寸断点。Android 12 及以上版本会为传入的响应式尺寸分别生成内容，再由框架选择合适变体。`SizeMode.Exact` 会在每次尺寸变化时按精确尺寸重新创建内容，官方文档提示它可能增加开销，并造成调整大小时的界面跳变；布局连续依赖精确宽高、有限断点表达不了时，再选用 `SizeMode.Exact`。
 
@@ -423,7 +437,7 @@ Glance 更适合集中维护声明式状态，手写 `RemoteViews` 对更新类�
 
 ## 六、权限、多用户与可靠性
 
-### 1. 更新调用有明确的身份校验
+### 1. 更新调用的身份校验
 
 更新调用到了服务端，先过身份校验这一关。`AppWidgetServiceImpl.updateAppWidgetIds()` 会校验调用包与 UID，并检查调用者是否有权访问目标 Widget。服务还会遍历 `RemoteViews` 中的 URI，通过 URI 授权服务确认调用 UID 对 `content://` URI 具有读权限。
 
@@ -437,14 +451,14 @@ Glance 更适合集中维护声明式状态，手写 `RemoteViews` 对更新类�
 
 ### 2. 每个用户和配置文件分别维护状态
 
-多用户环境下，`AppWidgetServiceImpl` 的提供方、宿主和实例记录都带有用户维度：个人资料与工作资料中的同名包属于不同身份，数据库缓存、图片 URI、任务唯一名称和 `appWidgetId` 映射都要按用户区分。
+多用户环境下，`AppWidgetServiceImpl` 的提供方、宿主和实例记录都带有用户维度：个人资料与工作资料中的同名包属于不同身份，所以我们写代码时，数据库缓存、图片 URI、任务唯一名称和 `appWidgetId` 映射都要按用户区分。
 
 
-把一个整数 ID 复制到另一份资料中，定位不到另一侧实例；资料暂停或移除时应用可能无法继续执行代码。系统负责相应的进程/组件约束，但没有承诺“移除后必跑一次清理”，所以应用要在自己收得到的生命周期事件及恢复启动时校验实例、停止失效工作并整理可访问缓存。
+把一个整数 ID 复制到另一份资料中，定位不到另一侧实例；资料暂停或移除时，应用可能就此停止执行代码。系统负责相应的进程/组件约束，但没有承诺“移除后必跑一次清理”，所以应用要在自己收得到的生命周期事件及恢复启动时校验实例、停止失效工作并整理可访问缓存。
 
 ### 3. 保留最近可用快照
 
-Widget 更新涉及多个进程，任何一段都可能暂时不可用。稳健的实现通常保留一份可快速构造的最近数据：
+Widget 更新涉及多个进程，任何一段都可能暂时不可用。我们写稳健实现时，通常保留一份可快速构造的最近数据：
 
 - 首次添加时先显示结构完整的本地状态；
 - 后台刷新成功后一次性发布完整的新数据版本；
@@ -452,7 +466,9 @@ Widget 更新涉及多个进程，任何一段都可能暂时不可用。稳健�
 - 图片加载失败时使用稳定资源占位；
 - 收到删除回调后取消该实例不再需要的工作。
 
-这套策略也能缩短广播入口的执行时间，避免每次启动都等待网络再提交首屏。 它属于产品恢复策略：Glance 1.2.0 的默认 onCompositionError 会发布错误布局并关闭该会话，errorUiLayout 为 0 时会重新抛错，所以需要保留最近业务状态或自定义错误 UI 时，必须自己实现对应回调与恢复路径。
+这套策略也能缩短广播入口的执行时间，避免每次启动都等待网络再提交首屏。
+
+它属于产品恢复策略：Glance 1.2.0 的默认 onCompositionError 会发布错误布局并关闭该会话，errorUiLayout 为 0 时会重新抛错，所以需要保留最近业务状态或自定义错误 UI 时，必须自己实现对应回调与恢复路径。
 
 
 ## 七、测量与排查
@@ -473,12 +489,12 @@ Widget 更新涉及多个进程，任何一段都可能暂时不可用。稳健�
 adb shell dumpsys appwidget
 ```
 
-输出适合确认实例归属、`updatePeriodMillis`、宿主和提供方状态；耗时分析它给不了，仍要与系统跟踪、应用日志以及 Launcher 行为对应。 所以我们要为每次业务更新附带用户/实例/数据版本，在可控宿主记录收到与完成应用的标记；不可控的 Launcher 缺少回执时，报告里要写明只能观察到哪一层，API 返回时间就记作 API 返回时间，屏幕刷新时间只能来自宿主侧的观察。
+输出适合确认实例归属、`updatePeriodMillis`、宿主和提供方状态；耗时分析它给不了，仍要与系统跟踪、应用日志以及 Launcher 行为对应。所以我们要为每次业务更新附带用户/实例/数据版本，在可控宿主记录收到与完成应用的标记。不可控的 Launcher 缺少回执时，报告里要写明只能观察到哪一层，API 返回时间就记作 API 返回时间，屏幕刷新时间只能来自宿主侧的观察。
 
 
 ### 2. 建立可复现的更新实验
 
-一次有效的优化实验，至少要把以下条件固定下来：
+我们要做一次有效的优化实验，至少要把以下条件固定下来：
 
 - 同一设备、Launcher、Widget 尺寸和实例数量；
 - 相同数据量、图片尺寸和缓存状态；
@@ -551,7 +567,7 @@ Glance 改善的是状态到界面描述的组织方式，最终仍要生成 `Re
 - [精确闹钟调度指南](https://developer.android.com/develop/background-work/services/alarms)
 - [PeriodicWorkRequest API 参考](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest)
 - [【车载 Android】从 AAR 到 Plugin：Launcher 卡片插件化解耦实践](https://juejin.cn/post/7678556373495971883)
-- [广播ANR的版本与优先级边界](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs)
+- [广播 ANR 的版本与优先级门槛](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs)
 - [TransactionTooLargeException](https://developer.android.com/reference/android/os/TransactionTooLargeException)
 - [Chronometer时基](https://developer.android.com/reference/android/widget/Chronometer)：宿主本地计时。
 
