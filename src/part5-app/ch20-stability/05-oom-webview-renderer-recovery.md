@@ -2,10 +2,11 @@
 title: OOM、进程资源治理与 WebView Renderer 恢复
 chapter: '20.5'
 section: '20.5'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-15T13:39:19+08:00'
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 ART, Bionic, HWUI and ActivityThread; android17-6.18-2026-06_r6 kernel; Android Developers API 30 ApplicationExitInfo/ActivityManager low-memory kill report docs; API 37 OOM profiling, memory, Bitmap and ComponentCallbacks2 docs
+last_verified: '2026-12-15'
+last_verified_against: 'Terminology only: AOSP android-17.0.0_r1 ART, HWUI, Bionic, lmkd, libbase, Process, WebView, Perfetto and SDK API history; android17-6.18-2026-06_r6 fs/file.c; Android NDK ABI guide. 2026-10-25: AOSP android-17.0.0_r1 ART, Bionic, HWUI and ActivityThread; android17-6.18-2026-06_r6 kernel; Android Developers API 30 ApplicationExitInfo/ActivityManager low-memory kill report docs; API 37 OOM profiling, memory, Bitmap and ComponentCallbacks2 docs'
 confidence: medium-high
 sources:
 - type: aosp
@@ -88,6 +89,22 @@ sources:
   path: https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)
 - type: official
   path: https://developer.android.com/reference/androidx/webkit/WebViewCompat
+- type: aosp
+  path: https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/README.md
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/private/bionic_fortify.h
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/include/sys/mman.h
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/system/libbase/+/refs/tags/android-17.0.0_r1/include/android-base/unique_fd.h
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/README.md
+- type: official
+  path: https://developer.android.com/ndk/guides/abis?hl=en
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Process.java
 tags:
   - oom
   - memory
@@ -121,7 +138,11 @@ OOM 通常指内存不足，但在线上做稳定性统计时，线程、文件�
 
 > 源码基线：framework（Android 系统框架）按 AOSP `android-17.0.0_r1`、Android 17 / API 37 核对；Linux 资源限制按 `android17-6.18-2026-06_r6` 内核源码核对。
 
-同样是“资源不够”，暴露形式随所在层面各不相同。走到 Java 这一层，Java heap 达到 ART 的 growth limit、由 native 层提供存储的 Java API 分配失败、线程创建失败，都可能抛出 OOME。留在 native 层，普通 `malloc()` / `mmap()` 失败往往只返回错误——FD（文件描述符）耗尽通常表现为 `EMFILE`，把高编号 FD（file descriptor，文件描述符）误交给 `select()` 还可能触发 FORTIFY（Bionic 运行时边界检查）并 `abort()`。最极端的情况是 LMKD（低内存终止守护进程）结束进程：进程连抛 Java 异常的机会都没有。
+同样是“资源不够”，Java heap 达到 ART 的 growth limit、由 native 层提供存储的 Java API 分配失败、线程创建失败，都可能抛出 OOME。普通的 `malloc()` / `mmap()` 调用失败时，native 层往往只返回错误。
+
+FD（file descriptor，文件描述符）耗尽通常报 `EMFILE`。即使 FD 还没用完，给 `select()` 准备描述符集合时放入编号过大的 FD，也可能触发 FORTIFY（Bionic 运行时边界检查）并导致 `abort()`。
+
+如果 LMKD（Low Memory Killer Daemon，低内存终止守护进程）在内存压力下直接结束进程，应用连抛 Java 异常的机会都没有。
 
 面对这张错误清单，我们治理的第一步是保留原始错误、退出原因和进程资源快照，再按资源类型和内存区域选择排查入口——先弄清败在哪类资源上，再谈优化。
 
@@ -138,14 +159,14 @@ OOM 可能来自 Java Heap、Native、图形内存、地址空间或系统低内
 | 事件 | 常见表现 | 主要证据 | 是否经过 Java `OutOfMemoryError` |
 |---|---|---|---|
 | ART Java heap（托管对象堆）分配失败 | `Failed to allocate ... growth limit ...` | OOME 错误文本、Java 栈、heap dump、GC（garbage collection，垃圾回收）/heap 指标 | 是 |
-| 由 native 层提供存储的 Java API 分配失败 | `native alloc`、Bitmap OOM、特定 JNI 错误 | Java 栈、native allocation 栈、PSS/RSS | 由 API 决定 |
+| 由 native 层提供存储的 Java API 分配失败 | `native alloc`、Bitmap OOM，或来自 JNI（Java Native Interface，Java/Kotlin 与 C/C++ 代码交互的接口）的特定错误 | Java 栈、native allocation 栈、PSS/RSS | 由 API 决定 |
 | Java platform thread（传统 Java 线程）创建失败 | `Could not allocate JNI Env` 或 `pthread_create (...) failed` | OOME 错误文本、线程数、线程栈、VmSize、进程限制 | ART 会抛出 OOME |
-| 普通 native（C/C++ 层）分配失败 | `malloc/calloc/mmap` 返回空指针或 `ENOMEM`，也可能被调用方转换为异常或 `abort()` | native 栈、heapprofd、maps/smaps、errno（系统错误编号） | 不一定 |
+| 普通 native（C/C++ 层）分配失败 | `malloc/calloc/mmap` 失败时，前两者返回空指针，`mmap` 返回 `MAP_FAILED`；调用方可能抛出异常或调用 `abort()` | native 栈、heapprofd、maps/smaps、errno（系统错误编号，如 `ENOMEM`） | 不一定 |
 | 低内存结束进程 | 进程被系统终止；Android 11 / API 30+ 的支持设备可记录 `ApplicationExitInfo.REASON_LOW_MEMORY` | `ApplicationExitInfo`（API 30+）、LMKD/系统日志、内存压力 | 否 |
 | FD 耗尽或高编号 FD 误用 | `EMFILE`、创建 socket/pipe/Looper 失败，或 FORTIFY abort | `/proc/self/fd`、rlimit、FD 创建与关闭记录 | 通常否 |
-| 虚拟地址空间或 VMA（virtual memory area，虚拟内存区域）耗尽 | `mmap` 返回 `ENOMEM`，后续表现取决于调用方 | `/proc/self/maps`、VmSize、映射数、失败栈 | 不一定 |
+| 虚拟地址空间或 VMA（virtual memory area，虚拟内存区域）耗尽 | `mmap` 返回 `MAP_FAILED`，`errno` 为 `ENOMEM`，后续表现取决于调用方 | `/proc/self/maps`、VmSize、映射数、失败栈 | 不一定 |
 
-类别放对之后，该用什么工具采集也就清楚了。这几样工具各管一段，视野要拼起来看。Heap dump 记录 Java 对象与引用关系，native 映射它看不全。heapprofd 采样 native 分配调用栈，视野里没有 Java 对象的引用关系。LMKD（Low Memory Killer Daemon，低内存终止守护进程）则是直接终止进程，崩溃捕获 SDK 的收尾代码来不及执行。
+Heap dump 记录 Java 对象与引用关系，但看不全 native 映射。heapprofd 采样 native 分配调用栈，看不到 Java 对象的引用关系。遇到 LMKD 直接终止进程的情况，崩溃捕获 SDK 来不及执行收尾代码，我们得查系统侧的退出记录和日志。
 
 
 #### ART 如何抛出 OOME
@@ -181,7 +202,7 @@ OOME 错误文本是给诊断用的，格式会随分配器和平台版本变化
 
 ### Java Heap OOM 分类与治理
 
-处理 Java heap OOM，我们要回答三个问题：本次请求多大、GC 后还活着多少对象、到 growth limit 之前还剩多少可用空间。只看“当前 free bytes（空闲字节）”很容易误判。
+排查 Java heap OOM，光看 free bytes（空闲字节数）容易误判。我们还要看这次请求有多大、GC 后还活着多少对象，以及离 growth limit 还有多远。
 
 #### 从错误信息定位
 
@@ -196,11 +217,11 @@ growth limit 536870912; giving up on allocation because <1% of heap free after G
 下面保留错误文本中的英文字段，便于直接检索日志；括号内给出含义：
 
 - **allocation size**：本次请求大小。请求很小仍失败，通常说明堆已接近限制；一次超大请求则要检查输入尺寸和乘法溢出。
-- **free bytes（空闲字节数）**：ART 统计的 heap 空闲总量。它大于请求值，分配也未必成功：目标 heap 区域是否有足够大的连续块、分配后能否保留最小空闲比例，都会参与判断。
-- **until OOM（到 OOME 还可增长的空间）**：`GetFreeMemoryUntilOOME()` 给出的剩余增长空间，受当前 footprint 和 growth limit 约束。
+- **free bytes**：ART 统计的当前堆内空闲总量。即使这个数大于请求的字节数，目标区域也可能没有足够大的连续块，或者分配后剩下的空闲空间达不到 ART 要求的最小比例。
+- **until OOM（到 OOME 还可增长的空间）**：`GetFreeMemoryUntilOOME()` 用 growth limit 减去已分配的字节数，估算离 OOME 还有多少空间。
 - **target footprint（目标堆占用）**：GC 用来调节 heap 增长的目标值，和硬上限是两回事。
 - **growth limit（增长上限）**：应用 Java heap 的增长限制。设备通过 `dalvik.vm.heapgrowthlimit`、`dalvik.vm.heapsize` 等属性配置 Runtime；`android:largeHeap="true"` 会让 `ActivityThread` 调用 `VMRuntime.clearGrowthLimit()`，普通应用走 `clampGrowthLimit()`。
-- **fragmentation（碎片）文本**：当空闲总量不小于请求且目标 allocator（内存分配器）支持碎片诊断时，`LogFragmentationAllocFailure()` 会报告最大连续块。LOS（Large Object Space，大对象空间）分支没有这段碎片详情。
+- **fragmentation（碎片）文本**：空闲总量足够、目标 allocator（内存分配器）支持碎片诊断时，如果最大的连续空闲块仍放不下这次请求，`LogFragmentationAllocFailure()` 会报告这个块的大小。分配目标是 ART 的 LOS（Large Object Space，大对象空间）时，日志里没有这段详情。
 - **`<1% of heap free after GC`**：分配后保留不住 ART 要求的最小空闲比例。它描述的是 ART 对 heap 占用比例的限制；要下引用泄漏的结论，还得看 heap dump 里的引用关系。
 
 #### ART 分配失败路径
@@ -236,7 +257,7 @@ void Heap::ThrowOutOfMemoryError(
 }
 ```
 
-这段代码说明两点。第一，碎片诊断要同时满足两个条件才尝试：“空闲总量足够”，并且分配目标位于 LOS（Large Object Space，ART 存放大对象的堆区域）之外。第二，错误文本记录的是失败瞬间的状态，对象引用关系仍要靠 heap dump。
+上面的示例里，free bytes 远大于请求大小，分配怎么还会失败？只有空闲总量不小于请求且目标不在 LOS 时，ART 才会尝试诊断碎片。这里日志末尾给出的是 GC 后空闲比例过低。错误文本只记录失败那一刻的状态，想知道哪些对象还被谁引用，得看 heap dump。
 
 
 #### 四类 Java heap 问题
@@ -269,8 +290,8 @@ void Heap::ThrowOutOfMemoryError(
 平台里有明确的转换点：
 
 - `jdk_internal_misc_Unsafe.cc` 的 `Unsafe_allocateMemory()` 调用 `malloc()`；空指针时通过 `Thread::ThrowOutOfMemoryError("native alloc")` 抛出 OOME。
-- `libs/hwui/hwui/Bitmap.cpp` 的 `allocateHeapBitmap()` 使用 `calloc()` 分配普通 Bitmap 像素；返回空指针后，`libs/hwui/jni/Bitmap.cpp` 的 JNI（Java Native Interface，Java/Kotlin 与 C/C++ 代码交互的接口）入口调用 `doThrowOOME()`。
-- JNI（Java Native Interface）的某些 API 会在输入超出可表示范围或分配失败时抛出 OOME，例如超长 `NewStringUTF`。具体结果由 JNI 入口实现决定。
+- `libs/hwui/hwui/Bitmap.cpp` 的 `allocateHeapBitmap()` 使用 `calloc()` 分配普通 Bitmap 像素。分配失败返回空指针后，`libs/hwui/jni/Bitmap.cpp` 的 JNI 入口调用 `doThrowOOME()`。
+- 输入超出可表示范围或分配失败时，是否抛出 OOME 要看具体的 JNI 入口。例如，`NewStringUTF` 算出的字符串长度超出可表示范围时，ART 会直接抛出 OOME。
 - 应用或第三方 native 库直接调用 `malloc/calloc/realloc/mmap` 时，失败结果属于调用方契约。其中 `malloc/calloc/realloc` 通常用空指针表示失败，`mmap` 则返回 `MAP_FAILED`（不是空指针）并设置 `errno`；误用这些失败结果可能转成 SIGSEGV（非法内存访问）信号，主动 `abort()` 会产生 SIGABRT（主动终止）信号，只有显式调用 JNI/ART 异常接口才会变成 Java OOME。
 
 根据 [Android Bitmap 内存说明](https://developer.android.com/topic/performance/graphics/manage-memory)，普通 Bitmap 自 Android 8.0 起由 native heap 持有像素；`Bitmap.Config.HARDWARE` 使用 GraphicBuffer / AHardwareBuffer（供图形栈使用的硬件缓冲区）。两者都可能增加进程或系统内存压力，只是采集方式和归属不同。所以评估 Bitmap 成本时，我们要看像素和图形缓冲本身；Java heap dump 里那个体积很小的 Bitmap 包装对象，与真实成本相去甚远。
@@ -303,8 +324,8 @@ void Heap::ThrowOutOfMemoryError(
 2. 对比同场景的 PSS（Proportional Set Size）/RSS（Resident Set Size）、Java heap、native malloc、图形内存、线程和映射数，先确定哪一类内存在增长。
 3. `malloc` 分配使用 [heapprofd 或 Android Studio native allocation profiler](https://developer.android.com/studio/profile/record-native-allocations)，保留分配调用栈及释放/存活记录；其中 [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler) 的聚合栈只标记分配发生的位置，每次 `free()` 的调用栈不在其中。接入条件受构建类型、`profileable`（允许性能工具连接）配置、设备和系统策略影响。
 4. `mmap()` 映射解析 `/proc/self/maps` 与 `smaps`（逐映射的内存统计），按文件路径、匿名映射名称和权限汇总。
-5. 图形与媒体对象结合 Perfetto（系统性能时间线工具）、`dumpsys meminfo`、dma-buf（内核共享缓冲区）/GraphicBuffer 工具和对象生命周期检查。
-6. 对 JNI 资源建立明确的所有权与释放协议：`close()`、RAII（作用域结束自动释放资源）、引用计数和失败路径都要覆盖；`Cleaner`（GC 触发、时机不确定的清理机制）只宜当作补充，释放要以明确的所有权协议为主。
+5. 排查图形与媒体对象时，用 Perfetto（可在时间线上查看系统跟踪数据的工具）、`dumpsys meminfo` 和 dma-buf（内核共享缓冲区）/GraphicBuffer 工具，对照对象的生命周期检查资源占用。
+6. 对 JNI 资源，先明确谁持有、谁释放。无论用 `close()`、RAII（对象离开作用域时由析构函数释放所持资源）还是引用计数，都要检查失败路径。`Cleaner`（GC 触发、时机不确定的清理机制）只宜用作补充。
 
 采样本身就会带来内存与 CPU 开销，线上要限制时长、采样率和目标进程。资源接近内部告警线时，我们优先保存轻量计数与场景，详细分析放到受控小流量版本或可复现设备上做。
 
@@ -379,7 +400,7 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 
 遍历 `/proc/self/fd` 本身会短暂打开目录 FD，其他线程也可能同时关闭或复制 FD，因此结果只代表采集过程附近的状态。`readlink()` 失败时，我们先考虑资源恰好被其他线程关闭的可能，再排查泄漏。
 
-常见泄漏点包括未关闭的 `ParcelFileDescriptor`、`Cursor`、`AssetFileDescriptor`、`InputStream`、socket、`Image`、`MediaExtractor` 和重复注册的 pipe/eventfd。Kotlin `use {}`、Java try-with-resources 和 C++ RAII（对象离开作用域时由析构函数释放资源）应覆盖成功、异常、取消与超时路径。
+常见泄漏点包括未关闭的 `ParcelFileDescriptor`、`Cursor`、`AssetFileDescriptor`、`InputStream`、socket、`Image`、`MediaExtractor` 和重复注册的 pipe/eventfd。无论用 Kotlin `use {}`、Java try-with-resources 还是 C++ RAII，都要检查成功、异常、取消和超时这几条路径上，FD 是否都能关闭。
 
 #### 何时记录 native FD 创建点
 
@@ -389,7 +410,9 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 
 ### 虚拟内存空间耗尽（32 位进程）
 
-32 位进程的地址空间较窄，`.so` 动态库、Java heap、native heap、线程栈和 `mmap()` 映射更容易互相挤压。如今主线设备与应用以 64 位为主要形态，但兼容 32 位 ABI（应用二进制接口）的设备仍可能运行 32 位进程；排查时我们用 `Process.is64Bit()` 记录当前进程架构，设备 CPU 只能作参考。
+32 位进程的地址空间较窄，`.so` 动态库、Java heap、native heap、线程栈和 `mmap()` 映射更容易互相挤压。如今 64 位设备和应用已是主流，但兼容 32 位 ABI（Application Binary Interface，应用二进制接口）的设备仍可能运行 32 位进程。
+
+按 ABI 分组时，我们关心的是指令集和位数。要确认当前进程是 32 位还是 64 位，直接看 `Process.is64Bit()` 的返回值，光看设备 CPU 容易误判。
 
 “32 位用户空间固定为 3 GB、内核固定占 1 GB”只是部分设备的布局，换一台设备就可能不同。可用范围由内核配置、架构、ASLR（地址空间布局随机化）、保留区和进程映射共同决定，可分配的最大连续区间还会小于剩余总地址空间。
 
@@ -428,7 +451,7 @@ FORTIFY: FD_SET: file descriptor >= FD_SETSIZE
 
 #### 治理方向
 
-- 能迁移时提供完整 64 位 ABI（Application Binary Interface，应用二进制接口），并验证 64 位指针变大带来的 native heap 增量和第三方 `.so` 兼容。
+- 能迁移时，为 64 位 ABI 提供完整支持。迁移后要验证第三方 `.so` 的兼容性，并测量指针变大带来的 native heap 增量。
 - 限制线程、映射和内存映射文件的数量与生命周期，及时 `munmap()` 或关闭资源所有者。
 - 大对象采用分块、流式或尺寸上限，避免要求巨型连续区域。
 - `mallopt(M_PURGE, 0)` 请求 allocator 归还可清理的空闲物理页；它的作用范围就到这里，保留地址区间和映射泄漏仍要靠映射生命周期管理来处理。
@@ -512,7 +535,7 @@ override fun onTrimMemory(level: Int) {
 3. 把内存增量对应到可以修改的责任模块：缓存、图片、模型、线程池、native 句柄、图形缓冲或映射文件。依据不足时保留“进程共享”项，模块归属等有数据再定。
 4. 模块预算同时规定场景完成后的常驻量、峰值、回落时间和失败策略。只规定“不得超过 N MB”，容易把内存使用推迟到另一个阶段。
 5. CI（持续集成）比较同设备同数据的分布与基线，门槛要考虑测量噪声、反复测量得到的波动范围和产品余量，“增加 5 MB 就阻断”这样的固定门槛并不合适。
-6. 发布后按设备、系统、ABI（应用二进制接口，也就是 32/64 位和指令集）、版本和场景观察受 OOME 影响的活跃用户占比、`REASON_LOW_MEMORY`、PSS 高百分位、线程数与 FD 数。
+6. 发布后按设备、系统、ABI、版本和场景观察受 OOME 影响的活跃用户占比、`REASON_LOW_MEMORY`、PSS 高百分位、线程数与 FD 数。
 7. 发生回归时同时检查计算比例所用的用户总数和场景覆盖，避免测试样本减少后误判为优化。
 
 模块预算直接加总，得到的只是模块那部分：Runtime、共享库、allocator、系统组件和模块共享对象都需要单独余量，补齐之后才是进程预算。进程预算也要给整机留出余地，前后台切换、相机、WebView、媒体与系统更新都会改变整机竞争。
@@ -753,7 +776,7 @@ class H5Activity : AppCompatActivity() {
 示例对崩溃采取保守策略：同一页面可能稳定复现 Chromium 或页面内容触发的问题，所以崩溃后不自动重载；被系统结束的页面也只有一次自动恢复机会。`WebCheckpoint` 保存去敏后的业务路由和重放规则，完整浏览历史、POST 数据和 JavaScript 运行时状态都留在恢复范围之外。
 
 
-`configureWebView()` 要统一安全与功能配置，包括允许访问的 origin（协议、主机与端口）、Safe Browsing、Cookie 策略、文件访问、混合内容、`WebChromeClient` 和 JS Bridge（JavaScript 与原生代码之间的通信接口）。只有可信页面需要的 Bridge 才能重新注册。若每个业务页面都直接创建 WebView，恢复出的实例很容易漏掉安全配置。
+`configureWebView()` 要统一安全与功能配置，包括允许访问的 origin（协议、主机与端口）、Safe Browsing、Cookie 策略、文件访问、混合内容、`WebChromeClient` 和 JS Bridge。重建时，只为可信页面重新注册它需要的 Bridge。若每个业务页面都直接创建 WebView，恢复出的实例很容易漏掉安全配置。
 
 #### 多 WebView 容器
 
@@ -823,7 +846,7 @@ PSS 把共享内存按比例计入进程，适合估算进程对物理内存的�
 
 provider `versionName` 常能帮助定位 Chromium 版本，但厂商格式不统一；从版本号解析 milestone（Chromium 主版本号，如 M140）只对特定 provider 成立。
 
-实验室里我们可以用 Perfetto（系统跟踪工具）、bugreport（系统诊断包）、Chrome DevTools（网页调试工具）和 provider 对应的 Chromium 符号文件调查 Renderer、GPU 与系统内存压力；符号文件负责把原生地址还原成函数名和调用栈。
+实验室里我们可以用 Perfetto、bugreport（系统诊断包）、Chrome DevTools（网页调试工具）和 provider 对应的 Chromium 符号文件调查 Renderer、GPU 与系统内存压力；符号文件负责把原生地址还原成函数名和调用栈。
 
 查看内核侧记录时，reclaim 对应内存回收活动，PSI（内存压力停顿指标）memory 对应任务因内存压力停顿的时间比例，page fault 对应缺页事件，dma-buf 常用来追踪跨进程共享的图形缓冲区；zram 的含义见上文。
 
@@ -838,7 +861,7 @@ Android 10 / API 29 起，`WebViewRenderProcessClient` 提供：
 - `onRenderProcessUnresponsive()`：Renderer 因长阻塞任务等原因，迟迟未能处理输入或导航；
 - `onRenderProcessResponsive()`：同一 Renderer 恢复响应后回调一次。
 
-源码说明，无响应期间会重复回调，相邻回调最短间隔 5 秒；WebView 自己只负责通知，终止与否由应用决定。一次 unresponsive 回调的含义，就是 Renderer 没有及时处理输入或导航。要判断应用是否已经 ANR、这个 Renderer 是否值得结束，我们还要结合持续时间、页面阶段、用户是否可退出，以及 H5（运行在 WebView 中的 Web 前端页面）是否正在执行预期的耗时任务。
+Renderer 持续无响应时，WebView 会重复通知应用，相邻两次回调至少间隔 5 秒。是否终止 Renderer 由应用决定。收到一次 unresponsive 回调，只能判断 Renderer 没有及时处理输入或导航。要判断应用是否已经 ANR、要不要结束 Renderer，我们还得看无响应持续了多久、页面处在哪个阶段、用户能否退出，以及 H5 是否正在执行预期的耗时任务。
 
 当产品允许用户放弃当前页面，且所有共享 WebView 都已实现终止处理时，才考虑调用 `renderer?.terminate()`。调用前要：
 
