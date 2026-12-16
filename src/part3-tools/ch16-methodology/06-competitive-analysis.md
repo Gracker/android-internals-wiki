@@ -56,7 +56,7 @@ related_chapters:
 
 > 在指定设备、系统版本、应用版本、账号状态和操作路径下，两个应用的观测结果有多大差异？
 
-这个问题的答案有明确的范围。一轮竞品测试量出来的是差异有多大、出现在哪个阶段；差异由哪段代码造成、放到全部用户身上是否成立，要回到源码、Trace（系统时间线记录） 和更多设备上补充依据。所以实验条件必须随结果一起写进报告：缺了条件，一个启动耗时或卡顿率连复现都困难，更撑不起版本决策。
+这个问题的答案有明确的范围。一轮竞品测试量出来的是差异有多大、出现在哪个阶段；差异由哪段代码造成、放到全部用户身上是否成立，要回到源码、Trace（系统时间线记录）和更多设备上补充依据。所以实验条件必须随结果一起写进报告：缺了条件，一个启动耗时或卡顿率连复现都困难，更撑不起版本决策。
 
 本文的源码结论只用来解释 Android 平台这一侧的计时和帧数据；竞品内部的业务实现我们看不见，写原因时只能写成假设，并列出还缺哪些依据。
 
@@ -68,7 +68,6 @@ related_chapters:
 2. **实验清单**：设备、构建、应用版本、账号、数据集、网络、温度与编译状态；
 3. **原始结果**：每次执行的顺序、成功或失败、指标值及对应 Trace；
 4. **结论范围**：观察到了什么、尚未证明什么、下一步需要哪种依据。
-
 
 ### 控制变量的四项基本原则
 
@@ -82,7 +81,6 @@ related_chapters:
 
 热状态还有另一面要考虑：持续负载中的自然升温和降频往往就是被测结果本身，热等级一变就删样本，等于把被测结果一起丢掉。再加上热状态只是粗粒度信号，等级相同的两轮，温度和频率也未必一致。所以用户体验测试通常保留动态调频，锁频另标实验条件。
 
-
 ### 测试前的设备准备
 
 我们把准备项写进机器可读的 run manifest，也就是每轮测试随结果保存的配置清单，避免依靠测试人员记忆：
@@ -91,13 +89,12 @@ related_chapters:
 - App 的包名、versionName、完整 long versionCode、安装来源、签名摘要，以及 APK 和 split APK（按设备配置拆分的安装包）文件摘要；
 - 账号、地区、语言、主题、权限、实验开关和本地数据状态；
 - 电量、充电状态、节电/性能模式、亮度、音量、屏幕方向和网络参数；
-- ART（Android Runtime） 编译策略，以及 Baseline Profile（随 App 发布的热点代码清单）是否保留。Cloud Profile（Google Play 根据线上数据生成的热点代码清单）是否保留同样要记录；
+- ART（Android Runtime）编译策略，以及 Baseline Profile（随 App 发布的热点代码清单）是否保留。Cloud Profile（Google Play 根据线上数据生成的热点代码清单）是否保留同样要记录；
 - 测试脚本版本、数据版本、执行时间和测试顺序。
 
 `adb shell am kill-all` 只结束系统认为可以安全清理的后台进程，离“设备恢复到一致状态”还差得远；划掉最近任务同样未必让进程退出。所以每个测试维度要有自己的复位动作：启动测试控制目标进程与任务，滑动测试恢复列表位置，网络测试恢复响应数据，功耗测试恢复电量和热状态。
 
 系统动画是否关闭要写进场景合同。完整用户转场保留生产动画并固定缩放；要关闭动画做受控窗口诊断也可以，实验条件里另报一笔，结果按诊断场景解读——而且动画开关影响到的未必只有计时终点。
-
 
 ### 采样、顺序与停止条件
 
@@ -126,7 +123,6 @@ related_chapters:
 - **TTFD（Time to Full Display，应用报告完整显示的时间）**：依赖 `reportFullyDrawn()` 声明，具体工具还可能取匹配帧完成的时间点；应用声明的那一刻，交互未必已经就绪。
 
 TTID 由系统记录，我们仍要核对实际启动的是哪个 Activity、入口和显示边界。TTFD 靠应用埋点，竞品有没有调用、调用位置是否等价，从外部未必看得出来；拿不到等价埋点时，TTFD 就退出横向排名，缺失记为缺失。这时手里还有可解释的 TTID，再用两侧等价的视觉/UI 成功断言补上“业务就绪”区间，分别标明工具、起点和终点。
-
 
 ### adb am start -W 的原理与正确使用
 
@@ -170,7 +166,6 @@ Complete
 
 旧版本曾输出 `ThisTime`，Android 17 的 [`WaitResult.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/WaitResult.java) 已无该字段，[`ActivityManagerShellCommand.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java) 也不再打印它。所以解析脚本要按目标系统版本识别字段，遇到 `TotalTime` 缺失、负值或未知状态就不填零；原始输出保存下来，并把未启动、无有效跟踪与超时分开标注。
 
-
 ### 冷启动 vs 温启动 vs 热启动
 
 下面五项对应 `am start -W` 返回的 `LaunchState`。它按进程是否在运行、Activity 是否新建来分类，比用户层面通用的启动定义要窄，报告里要注明用的是哪套定义。
@@ -181,14 +176,13 @@ Complete
 - **Relaunch**：进程复用但 Activity 销毁重建，例如未自行处理的配置变化。
 - **Unknown**：没有形成有效启动或分不出类别的返回，例如 Activity 已在顶部；这类样本单独归档，并入 Hot 需要另行论证。
 
-
-我们的测试脚本要让平台返回的 `LaunchState` 参与校验，少用“按了返回键所以一定是 warm”这类间接判断。一个竞品可能通过透明 Activity、deep link（直达指定页面的链接）、多进程或不同 task（Activity 任务栈）策略进入首页，`TotalTime` 覆盖到哪个 Activity，取决于本次实际启动链。要看清这段启动链，我们再借助 Perfetto 中的 Android App Startups 派生指标（由原始 Trace 计算出的启动区间）和 Activity transition（页面切换过程） 补足时间线。
+我们的测试脚本要让平台返回的 `LaunchState` 参与校验，少用“按了返回键所以一定是 warm”这类间接判断。一个竞品可能通过透明 Activity、deep link（直达指定页面的链接）、多进程或不同 task（Activity 任务栈）策略进入首页，`TotalTime` 覆盖到哪个 Activity，取决于本次实际启动链。要看清这段启动链，我们再借助 Perfetto 中的 Android App Startups 派生指标（由原始 Trace 计算出的启动区间）和 Activity transition（页面切换过程）补足时间线。
 
 ### 启动对比的注意事项
 
 **SplashScreen**：Android 12 起的系统启动画面可能先于应用内容帧出现，而 `TotalTime` 的完成点仍来自目标 Activity 的窗口绘制，所以它说明不了“页面数据可用”。报告里可以同时保留“启动画面出现”“应用首帧”“业务可操作”三个视觉时间点；后两者需要 Trace、视频或等价的 UI 状态检测。
 
-**编译状态**：Play 安装的包可能带 Baseline Profile，用一段时间后还可能积累 JIT（Just-In-Time，运行时即时编译） 产物或 Cloud Profile。竞品对比先选一种协议并写进报告：
+**编译状态**：Play 安装的包可能带 Baseline Profile，用一段时间后还可能积累 JIT（Just-In-Time，运行时即时编译）产物或 Cloud Profile。竞品对比先选一种协议并写进报告：
 
 - **商店现实状态**：保留各自经商店分发和正常使用形成的编译状态，回答用户现实体验问题；
 - **统一实验状态**：对所有包执行同一安装、交互和编译流程，回答固定 ART 条件下的差异。
@@ -200,7 +194,6 @@ adb shell cmd package compile -m speed -f com.example.app
 ```
 
 它偏离了用户从 Play 安装后的自然状态，报告里要把这种结果和“商店体验”分开标注。`speed-profile` 只按设备上已有的 profile 预编译热点代码；各 App 的 profile 是否存在、质量是否相近，我们并没有核验过，用它反而引入新的不一致。
-
 
 **窗口与显示状态**：锁屏、分屏、画中画、外接显示器、刷新率切换和系统转场都会改变启动路径，这些状态在轮与轮之间可能漂移，所以每轮开始前我们都校验一遍。
 
@@ -232,16 +225,17 @@ Trace 时长要覆盖完整的操作路径：短动画可能几秒就够，长�
 
 ### 帧耗时分析的关键指标
 
+读帧耗时数据时，我们按下面几项分别看。
+
 **deadline（平台为每帧分配的完成时限） miss 率**：没有按时完成的帧所占的比例。先声明统计的是 App 完成、显示呈现还是工具 overrun——这三种条件和 jank type 各说各的事。然后给每一帧配上它自己匹配的 deadline：可变刷新率、App 对期望帧率的投票和 SurfaceFlinger 调度都会让相邻帧的预算不同，硬编码 60 Hz 的 16.6 ms 或 120 Hz 的 8.3 ms 会误判。
 
 **P50/P90/P99**：分位数描述的是主体与长尾。统计对象必须写明是应用帧实际时长、预期时长、超出 deadline 的时长，还是帧间隔；对象一致，两组 P99 才有可比性。
 
-**连续卡顿段**：在同一目标 Layer、交互阶段和预定义有效序列中，记录连续 miss 的帧数与持续时间。时间单位、边界、丢失帧和截断段另外单独报；单个长帧与多个超时帧即使百分位相近，视觉现象也可能不同。
+**连续卡顿段**：在同一目标 Layer、交互阶段和预定义有效序列中，记录连续 miss 的帧数与持续时间。时间单位、各段的起止、丢失帧和截断段另外单独报；单个长帧与多个超时帧即使百分位相近，视觉现象也可能不同。
 
 **归属**：FrameTimeline 的 App Jank、SurfaceFlinger Jank 和 jank type（平台标记的卡顿来源类型）是定位线索。要把责任落到业务代码、GPU 驱动或系统服务，还得回到 UI thread（处理界面事件与布局绘制的主线程）、RenderThread（承担部分渲染工作的线程）、GPU 和 SurfaceFlinger 时间线里找直接阻塞关系。
 
 **有效帧集合**：标出首帧、窗口转场、无内容变化帧和测试脚本空等帧。排除规则我们在看数据之前就定好，并对 A/B 使用同一规则。
-
 
 ### FrameMetrics 能做什么
 
@@ -270,13 +264,11 @@ activity.getWindow().addOnFrameMetricsAvailableListener(
 
 平台的 [`FrameMetrics.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/FrameMetrics.java) 定义 `TOTAL_DURATION = INTENDED_VSYNC → FRAME_COMPLETED` 和 `DEADLINE = INTENDED_VSYNC → FRAME_DEADLINE`，源码注释用 `TOTAL_DURATION < DEADLINE` 表示按时完成，两者相等时按未命中处理。这里我们比较的只是该 Window 帧的生产时限。显示栈其他阶段有没有 jank、FrameTimeline 里的全部 jank 类型，要回到各自的数据里看。各阶段耗时可能互相重叠，逐项相加当总时长靠不住。`FIRST_DRAW_FRAME` 在动画卡顿统计中按预定义规则单列，并单独上报首绘。不同 Surface 的覆盖另外核对。
 
-
-`dumpsys gfxinfo <package> framestats` 可以作为无侵入备选，但它主要反映 HWUI（Android 硬件加速界面渲染管线） 窗口帧，输出字段随平台演进，覆盖面也不等同 FrameTimeline。解析器必须按 API 版本测试，并保留原始 dump 输出。
+`dumpsys gfxinfo <package> framestats` 可以作为无侵入备选，但它主要反映 HWUI（Android 硬件加速界面渲染管线）窗口帧，输出字段随平台演进，覆盖面也不等同 FrameTimeline。解析器必须按 API 版本测试，并保留原始 dump 输出。
 
 ## 竞品包体积对比
 
-包体积对比的第一步是选定比较对象。“包有多大”至少对应四种东西：AAB（Android App Bundle，上传到应用商店的发布包）、单个 APK、某台设备实际收到的 base + split APK（按设备配置拆分交付的安装包）集合，以及压缩下载估算。对象选错，比出来的数字就没有意义：只拿竞品的 `base.apk` 对自家的 universal APK（含多种设备资源的通用包），就是对象错位。
-
+包体积对比，我们第一步先选定比较对象。“包有多大”至少对应四种东西：AAB（Android App Bundle，上传到应用商店的发布包）、单个 APK、某台设备实际收到的 base + split APK（按设备配置拆分交付的安装包）集合，以及压缩下载估算。对象选错，比出来的数字就没有意义：只拿竞品的 `base.apk` 对自家的 universal APK（含多种设备资源的通用包），就是对象错位。
 
 ### APK Analyzer 的使用
 
@@ -289,8 +281,7 @@ Android Studio 的 APK Analyzer 可以查看 APK 或 App Bundle 的压缩大小�
 3. 展开 DEX、`resources.arsc`、`res/`、`assets/` 和 `lib/<abi>/`。
 4. 使用 Compare with previous APK 比较同一个产品的相邻版本。
 
-
-横向对比时，我们先为目标设备收集已交付 base/split 集合，并分别记录按需模块与后续下载，再按相同 ABI（CPU 指令集）、density（屏幕密度）、language（语言资源） 和动态功能模块计算；取不到完整集合时，报告写明缺哪些 split。
+横向对比时，我们先为目标设备收集已交付 base/split 集合，并分别记录按需模块与后续下载，再按相同 ABI（CPU 指令集）、density（屏幕密度）、language（语言资源）和动态功能模块计算；取不到完整集合时，报告写明缺哪些 split。
 
 ### 命令行工具 apkanalyzer
 
@@ -309,14 +300,13 @@ apkanalyzer -h apk compare --different-only app-a.apk app-b.apk
 
 **DEX**：大小受功能量、依赖、编译器、R8（Android 代码压缩与优化工具）配置、字符串、调试信息和压缩率共同影响。看到 DEX 大就断言代码质量差、或归因到 Kotlin/Java 的语言选择，都跳步了；它只说明上面某几项大。
 
-**Native libraries**：按 ABI 和压缩状态拆分。AAB 交付通常只向设备发送匹配的 ABI；universal APK（包含多种设备资源的通用安装包） 则可能包含多套 `.so`。还要看调试符号是否剥离、库是否按内存页边界对齐，以及相同库是否在多个动态模块重复出现。
+**Native libraries**：按 ABI 和压缩状态拆分。AAB 交付通常只向设备发送匹配的 ABI；universal APK（包含多种设备资源的通用安装包）则可能包含多套 `.so`。还要看调试符号是否剥离、库是否按内存页对齐，以及相同库是否在多个动态模块重复出现。
 
 **Resources 与 `resources.arsc`**：分别检查图片、字体、音视频、密度/语言变体和资源表。位图改成矢量图可能减小文件，也可能增加运行时栅格化（把矢量图转换成像素）成本，要结合场景判断。
 
 **Assets**：离线数据、Web bundle（Web 页面文件的打包集合）、模型和预置媒体常放在这里。Play Asset Delivery（Google Play 的大资源交付机制）或运行时下载的内容不在当前 APK 时，要在“首装下载”和“首次使用追加下载”中另行记录。
 
 **交付大小**：用户关心某台设备实际要下载的压缩字节。`apkanalyzer apk download-size` 给的是估算值；Play Console 的真实交付统计以那边报表为准，报告里标明各自的数据来源。
-
 
 ## 注意事项：避免误导性结论
 
@@ -328,7 +318,7 @@ apkanalyzer -h apk compare --different-only app-a.apk app-b.apk
 
 ### 误区二：不同量级的场景放在一起比
 
-Cold 与 Warm、首屏骨架与首屏数据、信息流滑动与静态设置页，量级相差太远，放进同一组只会互相稀释。产品形态没有等价场景时，保留两个各自有意义的用户任务；为了凑排名制造虚假的一一对应，得不偿失。
+Cold 与 Warm、首屏骨架与首屏数据、信息流滑动与静态设置页，量级相差太远，放进同一组只会互相稀释。产品形态没有等价场景时，我们保留两个各自有意义的用户任务；为了凑排名制造虚假的一一对应，得不偿失。
 
 ### 误区三：忽略版本差异和编译状态
 
@@ -344,8 +334,7 @@ SoC（System on Chip，系统级芯片）、GPU 驱动、内存、存储、厂�
 
 ### 误区六：把相关性写成实现原因
 
-没有竞品源码时，Trace 能证明某线程、Binder（Android 跨进程调用机制） 调用、GPU 或系统阶段占用了时间；再往产品设计动机上推，依据就撑不住了。包体积分类显示的是字节分布，DEX 大小同样说明不了混淆质量。结论分成“观测”“候选原因”“验证办法”三列来写。
-
+没有竞品源码时，Trace 能证明某线程、Binder（Android 跨进程调用机制）调用、GPU 或系统阶段占用了时间；再往产品设计动机上推，依据就撑不住了。包体积分类显示的是字节分布，DEX 大小同样说明不了混淆质量。结论我们分成“观测”“候选原因”“验证办法”三列来写。
 
 ## 扩展：自动化竞品对比测试流水线
 
@@ -372,11 +361,11 @@ Macrobenchmark 适合自有应用，并提供 JSON 与逐轮 Perfetto 产物，�
 
 ## 扩展：竞品功耗对比方法
 
-功耗是系统级结果：屏幕、蜂窝信号、Wi-Fi、音频、传感器、温控和后台服务，任何一项的波动都可能盖过两个应用之间的差值。所以场景要固定持续时间、亮度、音量、网络响应、屏幕内容和用户输入，并交替执行 A/B。
+功耗是系统级结果：屏幕、蜂窝信号、Wi-Fi、音频、传感器、温控和后台服务，任何一项的波动都可能盖过两个应用之间的差值。所以我们要把持续时间、亮度、音量、网络响应、屏幕内容和用户输入都固定下来，并交替执行 A/B。
 
 ### 软件测量方案
 
-Battery Historian 已不再积极维护，但仍可把 batterystats（Android 系统累计的电池使用统计） 里的 wake lock（唤醒锁）、job（系统调度任务）、alarm（定时唤醒事件）、网络和进程状态放到时间线上，帮我们解释行为。注意它展示的是组件何时活跃；组件消耗了多少能量，还要另行测量。
+Battery Historian 已不再积极维护，但仍可把 batterystats（Android 系统累计的电池使用统计）里的 wake lock（唤醒锁）、job（系统调度任务）、alarm（定时唤醒事件）、网络和进程状态放到时间线上，帮我们解释行为。注意它展示的是组件何时活跃；组件消耗了多少能量，还要另行测量。
 
 下面的命令用于重置统计，并在执行场景后导出 bugreport（包含系统诊断信息的压缩包）：
 
@@ -403,7 +392,7 @@ adb bugreport bugreport.zip
 1. 校准采样率、电压与时间同步，确认设备不会同时从 USB 和仪器取电；
 2. 在同一电压、屏幕和无线条件下记录空闲基线；
 3. 用场景标记对齐每轮操作，保存原始电压与电流序列；
-4. 以同步电压与电流计算功率 `P(t)=V(t)×I(t)`，再对时间积分得到能量 `E=∫P(t)dt`。统一为 J、mJ、Wh 或 mWh，保留测量点与 USB/夹具边界；
+4. 以同步电压与电流计算功率 `P(t)=V(t)×I(t)`，再对时间积分得到能量 `E=∫P(t)dt`。统一为 J、mJ、Wh 或 mWh，保留测量点，以及 USB 与夹具供电的分界；
 5. 按随机顺序重复 A/B，给出配对差值与区间。
 
 `mAh`（毫安时）只表示电荷量，电压一变，同样的电荷对应的能量就不同。空闲基线相减也可能掩盖后台活动，原始总能量与基线修正值我们要同时保留。
