@@ -7498,6 +7498,161 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-17-77019798-删掉 1.1 万行 C 代码，Rust .md",
+      "title": "[技术文章] 删掉 1.1 万行 C 代码，Rust 正式接手 Android BinderLinux 正在用 Rust 替换 And",
+      "summary": "> 发布时间: 2026-10-30T00:59:40.000Z > 原文链接: https://juejin.cn/post/7701979838148722724 2026-10-30 1,602 阅读11分钟 Linux 正在用 Rust 替换 Android Binder 驱动的 C 实现。这说明，内存安全正在变成实际的工程选择。 15 年多来，Android 的...",
+      "chapter": "ch04",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "route_confidence": 21,
+      "route_terms": [
+        "and",
+        "juejin.cn",
+        "linux",
+        "binder",
+        "ch04-memory"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-AndroidCLI-Perfetto-Crashlytics-Agent-深度调研.md",
+      "title": "[DeepResearch] 深度调研 · Android CLI 把 Perfetto/Crashlytics 接到 Agent",
+      "summary": "--- title: 深度调研索引 · Android CLI Perfetto Crashlytics Agent date: 2026-12-16 --- ## 执行摘要 - 材料包：[[DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/00-research-frame]] - 读者稿：[[Content/Drafts/2026-1",
+      "chapter": "ch13",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part2-performance/ch13-rendering-pipelines/09-webview-rendering.md",
+      "route_confidence": 24,
+      "route_terms": [
+        "cli",
+        "perfetto",
+        "title",
+        "date",
+        "content",
+        "ch13"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/01-query-log.md",
+      "title": "[DeepResearch] Query log",
+      "summary": "# Query log | wave | lane | query / action | opened | |------|------|----------------|--------| | 0 | local | rg android cli/perfetto/skills | vault | | 1 | news | curl 12-15 官博 | 全文 | | 1 | news | web_search Android CLI",
+      "chapter": "ch13",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "route_confidence": 22,
+      "route_terms": [
+        "local",
+        "cli",
+        "web",
+        "search",
+        "aiw",
+        "ch13"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/03-contradictions.md",
+      "title": "[DeepResearch] Contradictions",
+      "summary": "# Contradictions 1. 05-16 调研强调 skill 内录 trace；12-15 把 systemtrace/heap 升到 CLI 一等命令 → 入口上移，非对立。 2. skill 安装名 `android-profiler` vs 路径 `profilers/android-profiler/`。 3. 官方 jetpack-compose-performance vs 社区 skydoves 库：不同通道。",
+      "chapter": "ch13",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "heap",
+        "cli",
+        "aiw",
+        "ch13"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/00-research-frame.md",
+      "title": "[DeepResearch] Frame",
+      "summary": "--- phase: 0 topic: Android CLI 12-15：Perfetto / Crashlytics / Compose Preview 进 agent intensity: deep topic_type: source-tech date: 2026-12-16 --- # Frame - **核心问题**：2026-12-15 起，Android 官方如何把「采 Perfetto / 拉生产 OOM heap",
+      "chapter": "ch13",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "route_confidence": 25,
+      "route_terms": [
+        "frame",
+        "perfetto",
+        "agent",
+        "deep",
+        "date",
+        "oom",
+        "heap"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/05-limits-dump.md",
+      "title": "[DeepResearch] Dump · 反证与限制",
+      "summary": "--- phase: 1 lane: community --- # Dump · 反证与限制 1. 77% / 25% / 5.5x 为官方 internal，不可当公开基准。 2. signals 要 Firebase；device remote 要 GCP + Device Streaming 配额。 3. 采集 ≠ 结论；根因仍靠人 + skill + Perfetto UI/SQL。 4. 社区 skill 与官方 catal",
+      "chapter": "ch13",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "dump",
+        "internal",
+        "device",
+        "perfetto",
+        "sql"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/03-skills-dump.md",
+      "title": "[DeepResearch] Dump · android/skills",
+      "summary": "--- phase: 1 lane: source-code --- # Dump · android/skills ## android-profiler（last-updated 2026-12-04） raw: https://raw.githubusercontent.com/android/skills/main/profilers/android-profiler/SKILL.md - 录/析；jank、帧、ANR、启动、B",
+      "chapter": "ch07",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "raw",
+        "raw.githubusercontent.com",
+        "main",
+        "anr"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/02-profiler-dump.md",
+      "title": "[DeepResearch] Dump · profiler systemtrace",
+      "summary": "--- phase: 1 lane: official-docs --- # Dump · profiler systemtrace 来源：https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace https://developer.android.com/tools/perfetto - `android profiler",
+      "chapter": "ch13",
+      "processed_at": "2026-12-17T06:20:57.581631+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "route_confidence": 22,
+      "route_terms": [
+        "developer.android.com",
+        "tools",
+        "agents",
+        "android-cli",
+        "commands",
+        "perfetto"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
