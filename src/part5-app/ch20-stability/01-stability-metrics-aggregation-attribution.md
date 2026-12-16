@@ -3,10 +3,29 @@ title: 应用稳定性度量、聚合与归因
 chapter: '20.1'
 section: '20.1'
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 and android17-6.18-2026-06_r6; Android Developers ANR, ApplicationExitInfo, ProfilingManager/ProfilingTrigger, and Android vitals docs current on 2026-10-25
+last_verified: '2026-12-16'
+last_source_verified_at: '2026-12-16'
+last_verified_against: AOSP android-17.0.0_r1 and android17-6.18-2026-06_r6; Android Developers, Play Console and Firebase Crashlytics documentation checked on 2026-12-16
 confidence: medium-high
 sources:
+- type: official
+  path: https://developer.android.com/reference/android/app/ApplicationExitInfo.AnrInfo
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrWarningController.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationErrorReport.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java
+- type: official
+  path: https://developer.android.com/google/play/vitals
+- type: official
+  path: https://developer.android.com/google/play/vitals/lmk
+- type: official
+  path: https://developer.android.com/guide/topics/manifest/application-element
+- type: official
+  path: https://firebase.google.com/docs/reference/android/com/google/firebase/crashlytics/FirebaseCrashlytics
+- type: reference
+  path: https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
 - type: official
   path: https://support.google.com/googleplay/android-developer/answer/9844486
 - type: official
@@ -24,9 +43,9 @@ sources:
 - type: official
   path: https://developer.android.com/topic/performance/vitals
 - type: official
-  path: https://developer.android.com/topic/performance/vitals/crash
+  path: https://developer.android.com/google/play/vitals/crash
 - type: official
-  path: https://developer.android.com/topic/performance/vitals/anr
+  path: https://developer.android.com/google/play/vitals/anr
 - type: official
   path: https://firebase.google.com/docs/crashlytics/crash-free-metrics
 - type: official
@@ -107,7 +126,7 @@ related_chapters:
 - '26.1'
 - '26.2'
 - '17.1'
-status: ready-for-review
+status: finalized
 last_deep_review_at: '2026-12-16T08:49:33+08:00'
 last_rework_at: '2026-12-15T21:39:13+08:00'
 last_consolidated_at: '2026-08-24'
@@ -173,7 +192,7 @@ Java 堆栈要和当前版本的 R8 混淆映射文件（mapping）、动态特�
 
 #### Native Crash：信号处理器、`crash_dump` 与 `tombstoned`
 
-Native Crash 走完的是一条比“debuggerd 守护进程捕获信号”长得多的链路，我们按顺序看：
+看到 tombstone，先核对进程有没有退出。Android 17 的 [`debuggerd_signal_handler`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp#865) 对可恢复的 GWP-ASan 错误有单独的处理分支，生成报告后进程可能继续运行。下面看不可恢复的致命信号在常规路径上怎么留下记录：
 
 1. Android C 库 bionic 与 debuggerd 诊断组件在进程内安装致命信号处理器，处理 `SIGSEGV`、`SIGABRT`、`SIGBUS` 等信号。
 2. [`debuggerd_signal_handler`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp) 保存 `siginfo_t` 与 `ucontext_t`，派生子进程并执行相应位数的 `crash_dump32` 或 `crash_dump64`。
@@ -224,7 +243,7 @@ Service 执行超时和[部分前台服务的运行时长限制](https://develop
 
 ART 对象分配通常先走分配器的快速路径；空间不足时会触发与分配相关的 GC、尝试扩展堆，仍满足不了请求才抛出 `OutOfMemoryError`。异常消息可能指出 Java 堆空间不足、线程创建失败或其他分配场景，所以只凭异常类型就判定“内存泄漏”，经常会判错。
 
-`Runtime.maxMemory()` 与 `ActivityManager.getMemoryClass()`、`getLargeMemoryClass()` 的值取决于设备和运行时配置。`android:largeHeap="true"` 只是申请较大的应用堆类别，没有固定的 512 MB 保证，Native 内存、图形内存和系统内存压力也不会因此消失。它通常只是推迟故障并增加 GC 成本，所以顺序应该是先修正对象生命周期和峰值内存设计。
+先看 `Runtime.maxMemory()`，再对照 `ActivityManager.getMemoryClass()` 和 `getLargeMemoryClass()` 返回的堆容量估计值。后两者以 MB 为单位，在内存紧张的设备上可能相同。申请 [`android:largeHeap="true"`](https://developer.android.com/guide/topics/manifest/application-element#largeHeap) 不保证多出多少空间，也解决不了 Native 内存、图形内存和系统内存压力问题。先查哪些对象一直没释放、哪些分配叠在了一起，再评估扩大堆后对 GC 的影响。
 
 在局部操作里捕获 `OutOfMemoryError`，只适合准备充分的降级路径，例如图片解码失败后释放临时资源并返回占位图。未捕获 OOM 到达线程顶层时，进程可能已经缺少再次分配、加锁或启动线程所需的资源，这时在未捕获异常处理器里创建大对象、生成完整堆转储或同步上传，多半会失败。
 
@@ -260,8 +279,8 @@ API 30 引入的 [`ApplicationExitInfo`](https://developer.android.com/reference
 | `REASON_INITIALIZATION_FAILURE` | 进程在初始化或 attach 阶段失败。 |
 | `REASON_DEPENDENCY_DIED` | 依赖进程死亡导致本进程退出。 |
 | `REASON_EXCESSIVE_RESOURCE_USAGE` | 系统因资源使用过量终止进程。 |
-| `REASON_USER_REQUESTED` | 用户强行停止应用或将其移出最近任务。Android 13 及更低版本还可能用它记录应用更新或组件状态变化。 |
-| `REASON_PACKAGE_STATE_CHANGE` / `REASON_PACKAGE_UPDATED` | API 34 起分别记录组件状态变化和应用更新，避免再与用户操作混为一类。 |
+| `REASON_USER_REQUESTED` | 用户请求导致退出，例如强行停止或从最近任务移除应用。API 30～33 的记录还可能指应用更新或未指定 `DONT_KILL_APP` 的组件状态变化。 |
+| `REASON_PACKAGE_STATE_CHANGE` / `REASON_PACKAGE_UPDATED` | API 34 起，前者指应用被停用或组件状态变化导致进程退出，后者指应用更新导致退出。 |
 
 重启后可以用 [`getHistoricalProcessExitReasons()`](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)) 枚举近期退出记录。示例中的 `null` 匹配调用方 UID 下的所有包，`pid = 0` 不限进程，最多返回最近 20 条，按退出时间从新到旧排列。查询其他 UID 的包需要 `DUMP` 权限。
 
@@ -279,7 +298,7 @@ fun readRecentExits(context: Context): List<ApplicationExitInfo> {
 
 列表第一条未必属于主进程。通过 `BIND_EXTERNAL_SERVICE` 绑定的外部服务进程也可能出现在包的退出历史里。先核对 `processName` 和 `pid`，再看 `reason`、`status` 和 `importance`。`timestamp` 记录退出时的系统时间，单位是毫秒。两个进程可能在同一毫秒退出，建议在同一安装实例内把进程名、PID 和退出时间组合起来，持久化已处理记录的键，别只记最后一个时间戳。
 
-`getPss()` 返回按比例分摊共享内存后的驻留量，`getRss()` 返回全部驻留物理内存；两者都是系统最近一次采样值，可能为 0，也不是死亡瞬间的精确快照。
+`getPss()` 和 `getRss()` 都以 kB 为单位。前者按比例分摊共享页，后者把进程驻留的共享页全算进去。两者都是系统最近一次采样值，不能当成退出瞬间的内存快照。进程在首次采样前就退出时，这两个值会是 0；分析内存分布时要把这种情况标成缺少样本。
 
 读取 `getTraceInputStream()` 时，把退出原因和 trace 内容分开判断。进程从 ANR 恢复后又因其他原因退出，记录里仍可能附有上一次 ANR 的 trace。Android 17 的 [`AppExitInfoTracker`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java#1492) 淘汰旧退出记录时会删除关联的 trace 文件。API 31 起，Native 崩溃的 tombstone 另用全局环形缓冲区保存，其他应用的新崩溃也可能覆盖旧记录。
 
@@ -306,7 +325,7 @@ fun readRecentExits(context: Context): List<ApplicationExitInfo> {
 
 #### Play 的口径和阈值
 
-外部基准先看 Google Play。截至 2026-10-25，它把用户感知崩溃率和用户感知 ANR 率列为稳定性 core vitals（影响应用在 Play 中可见性的核心指标）：
+截至 2026-12-16，Google Play 把用户感知崩溃率和用户感知 ANR 率列为稳定性 core vitals（影响应用在 Play 中可见性的核心指标）。下表列出总体和单个手机型号的阈值，手表型号另有阈值：
 
 | 指标 | 口径 | 全机型不良行为阈值 | 单手机型号阈值 |
 |---|---|---:|---:|
@@ -324,7 +343,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 - 受隐私最小样本与展示延迟影响；
 - Play 以每日用户或每日活跃用户为主要分母，很多 SDK 使用会话数或事件数作为分母。
 
-所以，两套系统本来就用着不同的数据源，数值对不上是正常的；我们要做的是说清每张看板各自回答什么问题，两套数字不必强行拉到一致。定义与数据条件见 [Android Vitals](https://developer.android.com/topic/performance/vitals) 和 [Crash 指标说明](https://developer.android.com/topic/performance/vitals/crash)。
+所以，两套系统本来就用着不同的数据源，数值对不上是正常的；我们要做的是说清每张看板各自回答什么问题，两套数字不必强行拉到一致。定义与数据条件见 [Android Vitals](https://developer.android.com/topic/performance/vitals) 和 [Crash 指标说明](https://developer.android.com/google/play/vitals/crash)。
 
 #### 团队内部指标的分子与分母
 
@@ -343,7 +362,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 算内部 LMK 退出率，分子和分母都限定在 API 30 及以上、`isLowMemoryKillReportSupported()` 返回 `true` 的设备上。用 `process_start_id` 识别一次运行，分母也要包含没有发生 LMK 的运行。要看用户影响面，就用至少遇到一次 LMK 的去重用户数除以同范围的活跃用户数。一个用户遇到多次 LMK，分子仍只加一。
 
-[Android vitals 的用户感知 LMK 率](https://developer.android.com/topic/performance/vitals/lmk) 从 Android 12（API 31）起统计，分母是日活用户，分子只计当天至少遇到一次用户感知 LMK 的用户。它没有不良行为阈值。即使这个比例很低，后台进程也可能频繁被回收。
+[Android vitals 的用户感知 LMK 率](https://developer.android.com/google/play/vitals/lmk) 从 Android 12（API 31）起统计，分母是日活用户，分子是当天至少遇到一次用户感知 LMK 的用户。指标专页把范围限定为应用运行顶部前台 Activity 时的低内存终止（`oom_score_adj = 0`）；[Play Console 帮助页](https://support.google.com/googleplay/android-developer/answer/9844486) 的举例还列了前台服务。两处描述有差异，别把所有前台服务退出都算进这个分子，也别从退出历史直接反推 Play 的数值。这个指标没有不良行为阈值，数值低也不能排除后台进程频繁被回收。
 
 每个指标都要附版本、渠道、机型或内存容量档位、ABI、时间窗口、分子、分母和最小样本量。样本很少时，单个百分比会剧烈波动，所以发版门禁要同时参考历史基线、表示统计不确定范围的置信区间，以及故障严重度。
 
@@ -354,17 +373,19 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 | 方式 | 覆盖重点 | 优势 | 主要缺口 |
 |---|---|---|---|
 | Google Play Android vitals | Crash、ANR、用户感知 LMK（API 31+）等系统质量信号 | 不依赖应用 SDK 存活；能看 Play 设备与型号分布 | 有数据条件、延迟和隐私阈值；自定义业务上下文少 |
-| Crashlytics 等崩溃 SDK | Java/Native Crash、部分 ANR 与业务上下文 | 接入快，具备版本、用户影响与聚类能力 | 能力随 SDK、Android 版本和配置变化；致命路径上传仍受进程死亡限制 |
+| Crashlytics 等崩溃 SDK | Java/Native Crash、部分 ANR 与业务上下文 | 能按版本、受影响用户和问题组排查 | [Crashlytics 只在 Android 11（API 30）及以上报告 ANR](https://firebase.google.com/docs/crashlytics/troubleshooting)，依赖退出历史；故障覆盖还取决于 SDK 版本和配置，进程退出也可能中断上传 |
 | 自建 Java 异常处理器 | 未捕获 Java `Throwable` | 可以保存业务 breadcrumb 与自有事件模型 | 只能尽力写入；替换默认处理器必须保留委托链 |
 | 自建 Native 捕获 | Native 信号、采样与自有 minidump（只保存诊断所需信息的小型转储） | 可控制上下文和符号体系 | 只能使用异步信号安全（signal-safe）操作、处理器可能冲突，且系统迁移和兼容成本高 |
 | `ApplicationExitInfo` | API 30+ 的历史退出原因与部分 trace | 能补上 LMK、ANR、信号退出等进程外证据 | 要等目标进程退出后再查；记录和 trace 可能缺失 |
 | `ProfilingManager` | API 35+ 的按请求采集；API 36+ 的系统事件触发采集 | 系统管理速率、存储与结果交付 | 请求与触发都不保证产生结果；必须做版本与能力检测 |
 
-Android 17（API 37）新增 `ProfilingTrigger.TRIGGER_TYPE_OOM`。应用捕获 `OutOfMemoryError` 后降级返回，这次异常不会沿默认处理链上报，也就不会触发这项采集。异常沿默认处理链上报后，[`ProfilingServiceHelper.profileApplicationCrash()`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingServiceHelper.java#150) 会检查 `crashInfo.exceptionClassName`，匹配 `java.lang.OutOfMemoryError` 时才请求采集 Java 堆转储。
+Android 17（API 37）新增 `ProfilingTrigger.TRIGGER_TYPE_OOM`。应用捕获 `OutOfMemoryError` 后自行降级，这次异常就不会沿默认处理链上报。若应用装了自己的未捕获异常处理器，要继续调用原默认处理器，系统才有机会收到崩溃报告。
 
-自定义 `Thread.UncaughtExceptionHandler` 必须继续调用原默认处理器，才能使用这个触发器。没用这个触发器时，可以在进程正常运行期间用 `requestProfiling()` 主动请求采集。
+那把 OOM 包在另一个异常里抛出呢？[`CrashInfo(Throwable)`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationErrorReport.java#365) 先取外层异常，再沿 cause 链查找，每遇到一层有栈帧的异常就改用那一层的类型。[`ActivityManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#10018) 在 OOM 触发功能开启且能找到进程记录时，才把报告交给 [`ProfilingServiceHelper`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingServiceHelper.java#159)。它检查的是最终的 `exceptionClassName`，只有精确匹配 `java.lang.OutOfMemoryError` 才请求 Java 堆转储。光在堆栈文本里搜到 OOM 还不够。
 
-要接收系统触发的结果，需要用 `registerForAllProfilingResults()` 注册全局监听器。用 `addProfilingTriggers()` 给当前进程注册触发器时，同类型的新配置会替换旧配置；同一批里有重复或无效类型，整批请求都会被忽略。应用设置的触发间隔和系统限流同时生效，结果不保证交付。接入方法见 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
+要接收系统触发的结果，用 `registerForAllProfilingResults()` 注册全局监听器。`addProfilingTriggers()` 为当前进程注册触发器，同类型的新配置会替换旧配置；同一批里有重复或无效类型，整批请求都会被忽略。应用设置的触发间隔和系统限流同时生效。进程退出导致回调失败时，系统可能向全局监听器重试交付，但不保证能拿到结果。
+
+也可以在进程正常运行时主动请求采集。[官方文档](https://developer.android.com/reference/android/os/ProfilingManager#requestProfiling(int,%20android.os.Bundle,%20java.lang.String,%20android.os.CancellationSignal,%20java.util.concurrent.Executor,%20java.util.function.Consumer%3Candroid.os.ProfilingResult%3E)) 建议多数场景优先用 AndroidX 封装。直接调用 `requestProfiling()` 时，要在这次请求或全局注册时成对提供 `Executor` 和监听器。堆转储针对调用进程，采集可能延后或被限流。接入方法见 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
 
 最后是自研与否的判断，DAU 在这里只是次要输入。更有用的标准有两条：现有平台缺的数据，是否反复让问题定不了位；团队能否长期维护 Android 版本兼容、隐私治理、符号服务、去重和成本控制。
 
@@ -455,16 +476,18 @@ Android 17（API 37）新增 `ProfilingTrigger.TRIGGER_TYPE_OOM`。应用捕获 
 - Native crash：[`debuggerd/handler`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/) · [`crash_dump.cpp`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/crash_dump.cpp) · [`tombstoned`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/tombstoned/) · [`libunwindstack`](https://android.googlesource.com/platform/system/unwinding/+/refs/tags/android-17.0.0_r1/libunwindstack/)
 - ANR：[`AnrHelper.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java) · [官方 ANR 诊断指南](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs)
 - 退出历史：[`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo)
-- 进程隔离：[`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,android.webkit.RenderProcessGoneDetail))
+- 进程隔离：[`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail))
 - 系统性能采集：[`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager) · [`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger)
 - 内存回收：[`lmkd.cpp`](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp) · 内核 [`android17-6.18-2026-06_r6/mm/oom_kill.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/oom_kill.c)
-- 指标：[Android Vitals](https://developer.android.com/topic/performance/vitals) · [User-perceived crash rate](https://developer.android.com/topic/performance/vitals/crash) · [Play Console Android vitals 帮助](https://support.google.com/googleplay/android-developer/answer/9844486)
+- 指标：[Android Vitals](https://developer.android.com/topic/performance/vitals) · [User-perceived crash rate](https://developer.android.com/google/play/vitals/crash) · [Play Console Android vitals 帮助](https://support.google.com/googleplay/android-developer/answer/9844486)
 
 ## 分母、窗口、分位与版本口径
 
 故障分类定了之后，我们要给每个指标固定事件定义和分母。Crash 次数、受影响用户和无崩溃会话回答的是不同问题，同一批故障数据要落成可解释、可复算、能支撑发布判断的指标，靠的就是这套定义。
 
-Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的阈值与产品规则，我们按 2026 年 10 月 25 日的官方文档核对过。把这些外部数字写进长期发布判定规则前，还要再次确认服务端文档是否更新。
+Google Play 和 Firebase 的统计规则独立于 AOSP 版本。这里引用的是 2026 年 12 月 16 日查到的官方定义。把外部阈值写进发布规则前，先确认服务端的统计范围和阈值有没有变化。
+
+比例和分位数也不能混算。比如看故障报告的上传延迟，先按 `event_id` 去重，用首次接收时间减去故障发生时间。时钟可比时，把同一版本、同一观察窗内的延迟从小到大排列，按约定的分位算法计算 P95。直接平均每天的 P95 得不到整个窗口的 P95；没传到服务端的报告也不会出现在这组样本里，所以还要看上报完整率。
 
 本文所说的“统计规则”包括分子、分母、时间窗、纳入范围和去重方式，团队里常说的“口径”就是这组规则。`fatal` 指数据源标记为致命、会结束进程或会话的 Crash 事件，范围比“所有系统终止”窄。
 
@@ -530,7 +553,9 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 Crashlytics 把一台设备上的一次应用安装视为一个 user。一个人在两台设备上安装应用，会被计为两个 user。这个指标只使用 fatal 事件；non-fatal（被捕获上报但未结束进程的错误）与 ANR 都会被过滤掉，不进入 Crash-Free 图表。
 
-Android 端要同时提供用户和会话数据。Firebase 要求 Crashlytics SDK 至少为 18.6.0（使用 Firebase BoM 时至少为 32.6.0）。改成用户同意后才上报，样本就只覆盖同意上报的人。关闭自动采集后，`sendUnsentReports` 会发送缓存的崩溃报告，却不发送会话数据，控制台的无崩溃指标可能偏低，甚至为零。
+Android 端从 Crashlytics SDK 18.6.0（Firebase BoM 32.6.0）起支持无崩溃会话率，计算无崩溃用户率也不再依赖 Google Analytics。旧版如果还依赖 Analytics，Firebase 建议升级 SDK。跨版本比较前，先核对各构建是否都能上报用户和会话数据。
+
+改为用户同意后才上报，样本就只覆盖同意上报的人。关闭自动采集后，`sendUnsentReports` 会发送缓存的崩溃报告，却不发送会话数据，控制台的无崩溃指标可能偏低，甚至为零。若只筛选 non-fatal 或 ANR，图表会留空，不能把空图当成零。
 
 计算时我们要注意它的聚合粒度：这个数要从整个观察期的去重数据一次算出，把每天的 Crash-Free Users 做算术平均会得到另一个数。观察期越长，同一实例遇到至少一次崩溃的机会越大，所以 1 天与 28 天的数值之间没有直接可比性。
 
@@ -576,7 +601,9 @@ API 35 起，`ActivityManager.getHistoricalProcessStartReasons()` 可以读到�
 
 同一个键能不能补写？文档写的是同键覆盖，但 Android 17 的 [`AppStartInfoTracker.AppStartInfoContainer.isAddTimestampAllowed()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#1234) 检查到键已存在就拒绝写入。启动已经失败，或系统已把启动标为首帧绘制完成，也不会再接收开发者键。建议每个时间点用独立的键，在首帧绘制完成前写一次，再从对应记录的 [`getStartupTimestamps()`](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps()) 核对。
 
-启动记录处于错误状态时，系统不保证提供额外时间点。即使首帧已绘制，`START_TIMESTAMP_FULLY_DRAWN` 也可能缺失，不能仅凭缺少这个键就判定启动失败。官方还提示，API 35～36 上由 Service 触发的启动，其 `START_TIMESTAMP_LAUNCH` 可能不准。算用户打开界面时的失败率，先排除纯后台的 Service 启动。进程内的采集看不到自身启动前的全部故障，还得与 Android vitals、崩溃报告和退出记录交叉核对。
+启动记录处于错误状态时，系统不保证提供额外时间点。即使首帧已绘制，`START_TIMESTAMP_FULLY_DRAWN` 也可能缺失。缺少这个键不能判定启动失败，查不到终态的尝试也别直接算成放弃，单列出来检查采集完整率。
+
+算用户打开界面的失败率，不能把所有进程启动都放进分母。API 36 起可用 [`getStartComponent()`](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartComponent()) 区分 Activity、Service、广播和 Provider，再与 `launch_id` 核对。API 35 没有这个字段，先用应用记录的界面启动尝试确认范围。API 35～36 上，Service 启动的 `START_TIMESTAMP_LAUNCH` 还可能不准。进程内采集看不到自身启动前的全部故障，仍要与 Android vitals、崩溃报告和退出记录交叉核对。
 
 启动发布规则，我们不建议照搬一个通用百分比：支付、导航等关键路径与内容浏览应用面临的风险不同，冷启动量、分阶段发布样本和历史波动也不同。目标应来自稳定版本基线和产品容忍度。
 
@@ -596,7 +623,7 @@ Crash loop 指应用在连续启动中反复因同一问题崩溃，用户难以
 
 #### Crash
 
-回到 Play 这边。[Android vitals Crash 文档](https://developer.android.com/topic/performance/vitals/crash) 给出三项不同指标：
+回到 Play 这边。[Android vitals Crash 文档](https://developer.android.com/google/play/vitals/crash) 给出三项不同指标：
 
 | 指标 | 官方分子 |
 |---|---|
@@ -606,26 +633,26 @@ Crash loop 指应用在连续启动中反复因同一问题崩溃，用户难以
 
 这里的 DAU 按“单个设备上的单日活跃用户”计算：同一人在两台设备使用应用，会贡献两个日活；多人当天使用同一设备，只计一个日活。一次日活可以包含多个应用会话。
 
-对手机和平板，active use（用户正在使用）指应用正在显示 Activity 或执行 foreground service。后台组件崩溃仍会进入总体 Crash rate，只是不一定进入 user-perceived crash rate。Wear OS 有单独规则，手机和平板的统计规则套不过去。
+手机和平板上的 active use（用户正在使用）指应用正在显示 Activity 或执行前台服务。只在后台运行的组件崩溃也会计入总体 Crash rate，是否计入用户感知崩溃率要看当时整个应用的状态。Wear OS 的用户感知崩溃率则同时计入前台和后台崩溃。
 
 User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应用在商店中可见度的主要质量指标。拿内部“UV 崩溃率”去对它时，我们先检查事件范围、日活定义和采样范围是否一致，一致了两个数才可能接近。
 
 #### ANR
 
-[Android vitals ANR 文档](https://developer.android.com/topic/performance/vitals/anr) 也区分总体 ANR rate、user-perceived ANR rate 和 multiple ANR rate。当前只有 `Input dispatching timed out` 计入 user-perceived ANR；Service、Broadcast、ContentProvider、JobService 等 ANR 在 Play 的 user-perceived 分子之外，仍要进入内部故障分析。
+[Android vitals ANR 文档](https://developer.android.com/google/play/vitals/anr) 也区分总体 ANR rate、user-perceived ANR rate 和 multiple ANR rate。当前只有 `Input dispatching timed out` 计入 user-perceived ANR；Service、Broadcast、ContentProvider、JobService 等 ANR 在 Play 的 user-perceived 分子之外，仍要进入内部故障分析。
 
 各类 ANR 的系统期限和版本差异见 [20.4 ANR 治理策略](04-anr-governance.md)。一张“统一超时表”代替不了系统判断，因为 Input、Broadcast、Service、FGS（前台服务）与 Provider 走的是不同检测路径，部分超时也会以异常退出结束。
 
 #### Bad behavior thresholds（不良行为阈值）
 
-截至 2026 年 10 月 25 日，[Google Play 公布的手机阈值](https://developer.android.com/topic/performance/vitals) 如下：
+总体没超标，某款手机上的用户还会看到商店警告吗？有可能。[Google Play 分别评估总体和单个型号](https://developer.android.com/google/play/vitals)。单个型号达到不良行为阈值时，应用在该型号上的可见度也可能降低。查看设备分布时还要分清手机和手表：
 
-| Core vital | 全机型阈值 | 单手机型号阈值 |
-|---|---:|---:|
-| User-perceived crash rate | 1.09% | 8% |
-| User-perceived ANR rate | 0.47% | 8% |
+| Core vital | 总体阈值 | 单手机型号阈值 | 单手表型号阈值 |
+|---|---:|---:|---:|
+| User-perceived crash rate | 1.09% | 8% | 4% |
+| User-perceived ANR rate | 0.47% | 8% | 5% |
 
-达到或超过阈值属于 bad behavior，Play 可能降低应用在商店中的可见度，也可能在详情页显示警告，但都不保证每次发生。评估窗口和商店后果见前面的“Play 的口径和阈值”小节：Play 通常用最近 28 天数据评估质量，出现突增时也可能提前采取措施。这些是商店的质量阈值，团队的 SLO（Service Level Objective，服务水平目标）要另定。
+这些是商店的质量阈值。团队的 SLO（Service Level Objective，服务水平目标）要另定。
 
 从这些商店阈值同样推不出 `100% - 1.09% = 98.91%` 这样的 Crashlytics Crash-Free Users 发布阈值，两边的故障范围、用户定义、采样范围和时间聚合均不相同。
 
@@ -648,7 +675,11 @@ API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 只能查到近
 
 API 36 起，可以通过 [`ProfilingTrigger.TRIGGER_TYPE_ANR`](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR) 请求系统在识别 ANR 后提供运行中的 system trace（记录线程调度、CPU 和系统事件的性能时间线）快照。触发后应用未必被杀，系统也未必每次都返回产物。
 
-API 37 起，`ApplicationExitInfo.getAnrInfo()` 可能在 `reason == REASON_ANR` 时提供结构化 ANR 信息；其他退出原因返回 `null`，ANR 记录也仍需判空。同一版本新增的 [`ActivityManager.registerAnrWarningListener()`](https://developer.android.com/reference/android/app/ActivityManager#registerAnrWarningListener(java.util.concurrent.Executor,%20java.util.function.Consumer%3Candroid.app.AnrWarningResult%3E)) 则提供预警回调。下面的示意代码只负责在非主线程保存轻量预警字段：
+API 37 起，先看退出记录的 `reason`。只有 `REASON_ANR` 才可能从 `getAnrInfo()` 读到结构化信息，其他原因返回 `null`。为什么输入 ANR 也可能读不到？Android 17 的 [`ProcessErrorStateRecord.createAnrInfo()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#815) 需要拿到已到期的计时器，输入分发超时可能没有这条记录。缺少 `AnrInfo` 时，仍按退出原因计数。
+
+即使拿到了 [`AnrInfo.isUserPerceptible()`](https://developer.android.com/reference/android/app/ApplicationExitInfo.AnrInfo#isUserPerceptible())，也别用它复算 Play 的用户感知 ANR 率。Android 17 在[构造记录时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#374)传入的是 `!isSilentAnr`，Play 则按 ANR 类型筛选，且不要求进程退出。
+
+[`ActivityManager.registerAnrWarningListener()`](https://developer.android.com/reference/android/app/ActivityManager#registerAnrWarningListener(java.util.concurrent.Executor,%20java.util.function.Consumer%3Candroid.app.AnrWarningResult%3E)) 从 API 37 起可用，但能注册不代表每种超时都有预警。按[官方的版本说明](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs#pre-anr-warnings)，输入分发和无焦点窗口两类预警从 Android 17 QPR2（API 37.2）才开始提供。在 `android-17.0.0_r1` 上排查这两类 ANR，不能依赖预警回调。下面的示例只保存轻量诊断信息：
 
 ```kotlin
 @RequiresApi(37)
@@ -665,9 +696,11 @@ fun registerAnrWarningCollector(
 }
 ```
 
-[`AnrWarningResult`](https://developer.android.com/reference/android/app/AnrWarningResult) 提供 `anrId`、`anrType`、`consumedMillis`、`timeoutMillis` 和不保证格式稳定的描述。若事件后来成为 ANR，可用 `anrType + anrId` 与退出信息关联；`anrId` 只保证在同一 ANR 类型内唯一，做全局关联键时要带上 `anrType`。
+[`AnrWarningResult`](https://developer.android.com/reference/android/app/AnrWarningResult) 的 `consumedMillis` 是生成预警时按 `uptimeMillis()` 计量的已耗时，`timeoutMillis` 是总期限。回调排队也要花时间，两者相减不能当作 `persist` 还能用的时间。描述字符串的格式可能变化，不要靠解析它来关联记录。
 
-调用时传入在后台线程执行任务的 `Executor`，并限制 `persist` 的耗时。保存函数返回的 `Consumer`，停止采集时把同一实例传给 `unregisterAnrWarningListener()`。预警回调可能缺席，也可能来不及执行，网络请求或复杂恢复都别放在这里。
+Android 17 的 [`AnrWarningController`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrWarningController.java#132) 按 UID 通知监听器。多个进程都注册时，收到预警的进程未必就是超时的进程。下次启动时，在同一安装实例内用 `anrType` 和 `anrId` 匹配 `AnrInfo`，再核对退出进程和时间。`anrId` 只在同一类型内保证唯一。只有预警、没有匹配记录时，不能据此认定发生了 ANR。
+
+调用时传入后台 `Executor`，让 `persist` 尽快返回。预警可能收不到，收到也未必来得及处理；多个监听器的通知顺序没有保证。不要在回调里发网络请求或做复杂恢复。保存函数返回的 `Consumer`，停止采集时把同一实例传给 `unregisterAnrWarningListener()`。
 
 ### Crash 采集与问题分组
 
@@ -712,12 +745,12 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 比例指标应同时给出：
 
 - 分子、分母和点估计，即用当前样本直接算出的比例；
-- 绝对变化，例如增加 `0.03` 个百分点。“百分点”是两个百分比直接相减得到的差；
-- 相对变化，例如相对基线增加 `20%`；
-- Wilson 区间或其他适合二项比例的置信区间，用一个范围表达抽样不确定性。Wilson 区间在样本较少或比例接近 0、1 时通常比简单的正态近似稳健；
+- 绝对变化，用两个百分比直接相减，单位是百分点；
+- 相对变化，用差值除以基线值；基线为零时不报相对增幅；
+- 适合二项比例的置信区间，例如 [Wilson 区间](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm)。同一用户反复重试产生的会话未必相互独立，解释区间时要考虑这一点；
 - 与基线采用相同统计规则的版本和时间窗。
 
-“从 0.10% 上升到 0.12%”的相对增幅是 20%，绝对增幅只有 0.02 个百分点。只展示其中一个数字都可能放大或掩盖风险。样本很少时，置信区间会很宽；此时应继续分阶段发布以收集样本，或补充按设备、渠道等条件分组后的数据。至于把波动直接归因给新版本，这一步还早。
+从 0.10% 上升到 0.12%，相对增幅是 20%，绝对增幅是 0.02 个百分点。分母很小时，这个变化还不足以归因给新版本。先查启动崩溃循环等必须暂停发布的问题；没有触发暂停条件时，可以保持当前发布比例继续观察，按设备和渠道核对分母与受影响人数。
 
 #### 问题诊断
 
@@ -875,7 +908,7 @@ artifact ID 至少包含：
 - mapping 文件的内容哈希；
 - 源码提交版本和依赖锁文件版本。
 
-[Crashlytics 的 Android 指南](https://firebase.google.com/docs/crashlytics/android/get-deobfuscated-reports) 也要求上传与混淆变体对应的 mapping。缺了 mapping 时的补救要格外小心：删掉短混淆名中的数字去猜原方法，会把无关代码合并起来。
+[Crashlytics 的 Android 指南](https://firebase.google.com/docs/crashlytics/android/get-deobfuscated-reports) 说明了 R8 混淆和 Android Gradle 插件 4.2.0 及以上版本的配置。先查对应变体有没有生成 mapping，再查 Crashlytics 插件是否上传了它。若设置了 `mappingFileUploadEnabled = false`，控制台里的堆栈会保留混淆名。使用 ProGuard 配置时还要保留 `SourceFile` 和 `LineNumberTable`。缺少映射时，别靠删掉混淆名中的数字来猜原方法。
 
 retrace 的结果还可能一对多：Kotlin inline、协程状态机和 R8 优化可能让一个混淆帧对应多个源位置。聚合器要把这些歧义候选都保存下来，只取第一个结果、丢弃其他可能性是不够的。
 
@@ -883,7 +916,9 @@ retrace 的结果还可能一对多：Kotlin inline、协程状态机和 R8 优�
 
 Native 这边，绝对 PC（program counter，程序计数器）会受到 ASLR（地址空间布局随机化）影响，不同构建的函数布局也会变化，所以 Native 符号化至少要带上 ABI、模块路径、ELF Build ID（二进制构建标识）与模块相对 PC。
 
-官方 [`ndk-stack` 文档](https://developer.android.com/ndk/guides/ndk-stack) 要求提供对应 ABI 的未裁剪库；[Native debug symbols 指南](https://developer.android.com/build/include-native-symbols) 说明 `SYMBOL_TABLE` 可恢复函数名，`FULL` 还能恢复文件和行号。
+官方 [`ndk-stack` 文档](https://developer.android.com/ndk/guides/ndk-stack) 要求提供对应 ABI 的未剥离符号库。复制 logcat 崩溃记录时，保留开头那行星号，工具靠它识别堆栈起点。
+
+按 [Native debug symbols 指南](https://developer.android.com/build/include-native-symbols)，Android Gradle 插件（AGP）4.1 起可以用 `debugSymbolLevel` 选择符号级别：`SYMBOL_TABLE` 提供函数名，`FULL` 还能提供文件和行号。Play 的 Native 调试符号文件上限为 1.6 GB，超限时可以改用 `SYMBOL_TABLE`。AAB 可配置为随包上传，APK 需单独上传符号文件；AGP 4.0 及更早版本按旧版流程手动打包。第三方库若已剥离调试信息，改成 `FULL` 也补不回丢失的行号。
 
 我们把这些要求前移到发布流水线，逐项验证：
 
@@ -927,10 +962,12 @@ if event.family == JAVA_FATAL:
 if event.family == NATIVE_FATAL:
     exact = hash(
         schema_version,
+        artifact_id,
+        abi,
         module_build_id,
         signal,
         si_code,
-        ordered_frames_with_relative_pc,
+        ordered_frames_with_module_build_id_and_relative_pc,
         normalized_abort_code
     )
     family = hash(
@@ -942,7 +979,9 @@ if event.family == NATIVE_FATAL:
     )
 ```
 
-两类签名都要带上 `schema_version`（指纹规则版本），这一项不可省。规范化规则变化时，用新版本对原始事件重新计算签名，并保留旧 issue 到新 issue 的映射和审计记录；直接在数据库里覆盖旧指纹，同样是要避免的做法。
+两个应用版本可能原样打包了同一个 `.so`。即使崩在同一个相对 PC，模块 Build ID 也区分不了这两次发布。所以构建内指纹要带应用的 `artifact_id` 和 ABI，每帧的相对 PC 还要和所属模块的 Build ID 配对。跨构建时，先把两条报告列为候选，再比较调用路径和变更记录。
+
+两类签名都带 `schema_version`（指纹规则版本）。规则变化时，用原始事件重算签名，保留新旧 issue 的映射和审计记录，别直接覆盖旧指纹。
 
 <!-- gracker-diagram: a207-16-fingerprint-levels -->
 ![构建内位置要精确，跨构建候选要保守](../../assets/diagrams/ch20/a207-16-fingerprint-levels.png)
@@ -1025,10 +1064,10 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 |---|---|
 | pairwise precision（事件对精确率） | 判为同组的事件对中，人工确认同根因的比例 |
 | pairwise recall（事件对召回率） | 人工确认同根因的事件对中，被算法放在同组的比例 |
-| over-merge rate（错误合并率） | 一个 issue 含多个根因的比例 |
-| duplicate-issue rate（重复问题率） | 一个根因被拆成多个 issue 的比例 |
-| unsymbolicated rate（未符号化率） | 无法进入可靠指纹的事件比例 |
-| manual split/merge rate（人工拆并率） | 人工纠正算法的频率 |
+| over-merge rate（错误合并率） | 在已核对根因的 issue 中，包含多个根因的 issue 占比 |
+| duplicate-issue rate（重复问题率） | 在已确认的根因中，被拆到多个 issue 的根因占比 |
+| unsymbolicated rate（未符号化率） | 在需要符号化的事件中，因缺少或不匹配的符号而未能还原关键帧的事件占比 |
+| manual split/merge rate（人工拆并率） | 观察期内经人工拆分或合并的去重 issue 数 ÷ 同期进入复核的去重 issue 数 |
 
 评估分组质量时，只报一个“分组准确率”没有解释力；数据集规模、版本跨度、事件族分布、标注规则和置信区间要一并记录。
 
@@ -1066,7 +1105,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 缩小范围这一步我们靠 breadcrumb——故障前最近一小段页面跳转或用户操作的有界记录。页面、路由、网络类型、前后台状态、实验组和最近操作都有帮助，但采集要用允许值列表和枚举值；完整 URL、搜索词、聊天内容、Intent extras（Intent 携带的额外参数）或账号，禁止直接写进 breadcrumb。
 
-[Crashlytics 自定义报告文档](https://firebase.google.com/docs/crashlytics/android/customize-crash-reports) 当前限制每份报告最多 64 个自定义键值对、每项最多 1 kB，并把每个会话的日志限制在 64 kB，超出后删除较早记录。文档也警告不要在 exception message 中加入用户 ID、时间戳等唯一值。自建 SDK 同样需要字段数量、单值长度、环形缓冲、采样、脱敏和删除周期。
+[Crashlytics 自定义报告指南](https://firebase.google.com/docs/crashlytics/android/customize-crash-reports) 给出的上限是 64 个自定义键值对，每对 1 kB；每个会话的日志最多 64 kB，超出后删除较早记录。[Android SDK 的 `setCustomKey` 说明](https://firebase.google.com/docs/reference/android/com/google/firebase/crashlytics/FirebaseCrashlytics) 另有字符数限制：键或值超过 1024 个字符会被截断。字节数和字符数不能直接换算，尤其要留意中文。不要在异常消息里拼接用户 ID、时间戳等唯一值，也不要把个人信息写进日志。自建 SDK 同样要限制字段数量和长度，约定采样、脱敏、环形缓冲和删除周期。
 
 所以归因结果的措辞就用“相关”“集中”或“候选条件”：仅凭线上相关性就认定厂商 ROM、某次代码提交或某个团队制造了故障，这个结论立不住。
 
@@ -1100,7 +1139,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 
 创建工单时用 `issue_id + environment` 做幂等键，相同的键重复提交只会得到同一张工单。同一个 issue 的新 variant、影响扩大和版本变化，都更新到原工单上，告警一次就新建一张的做法要避免。
 
-验证也要有标准。“某天没有事件”不足以自动标记 verified：若修复版本有 `n` 个相互独立的使用单位且观察到 0 次故障，在简化的独立同分布假设下，故障率的 95% 上界约为 `3/n`，这就是常说的 rule of three（三法则）。线上会话并不完全独立，所以还要结合历史率、同一用户的重复会话、采集完整率和时间窗口来解释。
+某天没有收到故障报告，能算修好了吗？假设 `n` 次独立试验的故障概率都为 `p`，观察到零次故障的概率就是 `(1 − p)^n`。令它等于 `0.05`，得到故障率的单侧 95% 上界 `1 − 0.05^(1/n)`。样本量足够大时，可以用 `3/n` 近似，这就是三法则。线上同一用户的多次会话往往相关，漏报也会让事件数变少。判断修复是否有效，还要核对历史发生率、使用量、采集完整率和观察窗口。
 
 <!-- gracker-diagram: a207-21-issue-workflow -->
 ![修复发布后仍要等待足够样本](../../assets/diagrams/ch20/a207-21-issue-workflow.png)
@@ -1226,8 +1265,8 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 ## 参考资料
 
 - [Android vitals 总览与 bad behavior thresholds](https://developer.android.com/topic/performance/vitals)
-- [Android vitals：Crashes](https://developer.android.com/topic/performance/vitals/crash)
-- [Android vitals：ANR](https://developer.android.com/topic/performance/vitals/anr)
+- [Android vitals：Crashes](https://developer.android.com/google/play/vitals/crash)
+- [Android vitals：ANR](https://developer.android.com/google/play/vitals/anr)
 - [Google Play Console：监控应用技术质量](https://support.google.com/googleplay/android-developer/answer/9844486)
 - [Firebase Crashlytics：Crash-Free 指标定义](https://firebase.google.com/docs/crashlytics/crash-free-metrics)
 - [Android 17 `RuntimeInit.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java)
