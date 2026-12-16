@@ -296,7 +296,7 @@ consolidated_from:
 
 下文以普通应用的硬件加速窗口为例，从 View 和 HWUI（View 的硬件加速渲染管线）讲到 BufferQueue、BLAST、SurfaceFlinger、Hardware Composer（HWC）和显示设备。内核部分只讨论缓冲区共享与同步。
 
-Producer 通过 Surface 提交图形缓冲区（buffer）。BufferQueue 管理 buffer 在 Producer 与 Consumer 之间的流转。到了 SurfaceFlinger，我们按 Layer 区分参与合成的内容。
+我们先记住几个贯穿全文的对象。Producer 通过 Surface 提交图形缓冲区（buffer），BufferQueue 管理 buffer 在 Producer 与 Consumer 之间的流转；到了 SurfaceFlinger，我们按 Layer 区分参与合成的内容。
 
 BLAST 把窗口的 buffer 更新与 Layer 属性变化协调到 SurfaceControl 事务里。SurfaceFlinger 为这一帧选定 buffer 的动作叫 latch。选中和能读是两件事：异步读写什么时候完成，要看相应的同步信号（fence）。
 
@@ -330,7 +330,7 @@ Perfetto 中出现多个 Layer 时，先按生产者和 Surface 拆开看。比�
 
 ### 2. 标准应用窗口的一帧经过哪些阶段
 
-以 Android 17 普通硬件加速窗口中需要绘制并提交 buffer 的一帧为例。下面把 UI 线程的回调和下游处理分开画，避免把并行工作读成串行调用。
+下面以普通硬件加速窗口中需要绘制并提交 buffer 的一帧为例，把 UI 线程的回调和下游处理分开画，免得把并行工作读成串行调用。
 
 ```text
 UI 线程
@@ -362,6 +362,8 @@ UI 线程
 
 #### 一帧至少跨越三个调度域
 
+我们按执行域来读这张表，每一行给出代表线程或组件，以及它在这一帧里承担的工作：
+
 | 调度域 | 代表线程或组件 | 主要职责 |
 | --- | --- | --- |
 | 应用 UI | `main` / `ViewRootImpl` / `Choreographer` | 处理输入、动画、布局和绘制记录 |
@@ -372,11 +374,11 @@ UI 线程
 
 ### 3. 主线程：从状态变化到 Traversal
 
-Traversal 是 `ViewRootImpl` 发起的一轮窗口级遍历，做哪些 measure、layout 和 draw 由当前状态决定；一轮 traversal 未必覆盖整棵 View 树，重绘范围跟着失效状态走。
+这一节我们看主线程上的一轮遍历怎么排出来、又做了什么。Traversal 是 `ViewRootImpl` 发起的一轮窗口级遍历，做哪些 measure、layout 和 draw 由当前状态决定；一轮 traversal 未必覆盖整棵 View 树，重绘范围跟着失效状态走。
 
 #### 3.1 `scheduleTraversals()` 合并同一轮请求
 
-`ViewRootImpl.scheduleTraversals()` 用 `mTraversalScheduled` 避免重复调度，再把遍历回调交给 `Choreographer`。下面是 Android 17 的[源码节选](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java#3307)，省略了注释：
+`ViewRootImpl.scheduleTraversals()` 用 `mTraversalScheduled` 避免重复调度，再把遍历回调交给 `Choreographer`。下面是[源码节选](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java#3307)，省略了注释：
 
 ```java
 void scheduleTraversals() {
@@ -392,13 +394,13 @@ void scheduleTraversals() {
 }
 ```
 
-这里的双参数 [`postVsyncCallback()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java#656) 是框架内部重载，`ViewRootImpl` 用它指定 `CALLBACK_TRAVERSAL`。应用从 API 33 起可以调用单参数版本。Android 17 把这种回调放进 `CALLBACK_ANIMATION`。所以在自己的 `onVsync()` 里打点，量到的并非窗口开始遍历的时刻。
+这里的双参数 [`postVsyncCallback()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java#656) 是框架内部重载，`ViewRootImpl` 用它指定 `CALLBACK_TRAVERSAL`；应用从 API 33 起可以调用的是单参数版本，这种回调会被放进 `CALLBACK_ANIMATION`。所以在自己的 `onVsync()` 里打点，量到的是动画阶段的时刻，窗口开始遍历的时刻要从 traversal 回调的记录里找。
 
-一次遍历还在等待执行时，多次 `invalidate()` 或 `requestLayout()` 可以共用这次调度。[`doTraversal()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java#3347) 先清掉 `mTraversalScheduled`，移除同步屏障，再调用 `performTraversals()`。是否已经有遍历在排队，比「是否还在同一轮消息循环」更能说明请求会不会合并。
+一次遍历还在等待执行时，多次 `invalidate()` 或 `requestLayout()` 可以共用这次调度。[`doTraversal()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java#3347) 先清掉 `mTraversalScheduled`，移除同步屏障，再调用 `performTraversals()`。我们判断请求会不会合并，看「是否已经有遍历在排队」，比看「是否还在同一轮消息循环」更可靠。
 
 #### 3.2 Choreographer 的回调顺序
 
-`Choreographer` 负责把输入、动画和 traversal 回调放到统一的帧节拍上分发，回调类型定义如下：
+`Choreographer` 负责把输入、动画和 traversal 回调放到统一的帧节拍上分发。我们先把回调类型列出来：
 
 ```text
 CALLBACK_INPUT
@@ -412,7 +414,7 @@ CALLBACK_COMMIT
 
 - 输入回调可以先改变状态，动画随后更新属性，traversal 再读取这些结果。
 - 主线程在 INPUT 或 ANIMATION 阶段耗时过长，会挤压同一帧留给 TRAVERSAL 的时间。
-- COMMIT 排在 TRAVERSAL 之后。即使已经执行了 COMMIT 回调，也不能据此判断本帧是否提交了新 buffer，更不能判断是否上屏。
+- COMMIT 排在 TRAVERSAL 之后。本帧有没有提交新 buffer、有没有上屏，我们分别到 `queueBuffer` 和 present 记录里确认；COMMIT 回调执行过，说明不了这两件事。
 
 #### 3.3 `performTraversals()` 按条件执行三大流程
 
@@ -422,7 +424,7 @@ CALLBACK_COMMIT
 - 布局（layout）：确定 View 在父容器中的位置；
 - 绘制（draw）：录制或更新需要重绘的内容。
 
-三者都有条件判断。`android-17.0.0_r1` 的 `performTraversals()` 没有提供同名的显式系统 trace 区间；应从 `Choreographer#doFrame` 的 traversal 回调范围，以及实际存在的 `measure`、`layout`、`draw-VRI[...]` 等区间判断工作。厂商或自定义 trace 即使标出方法名，也只说明这个方法被调用过，完整三步或整棵 View 树是否执行，要看实际存在的区间。
+三者都有条件判断。`android-17.0.0_r1` 的 `performTraversals()` 没有提供同名的显式系统 trace 区间，我们改为从 `Choreographer#doFrame` 的 traversal 回调范围，以及实际存在的 `measure`、`layout`、`draw-VRI[...]` 等区间来判断做了哪些工作。厂商或自定义 trace 即使标出方法名，也只说明这个方法被调用过；完整三步或整棵 View 树是否执行，要看实际存在的区间。
 
 ##### Measure：父子双方参与尺寸协商
 
@@ -440,13 +442,13 @@ CALLBACK_COMMIT
 
 Layout 通过 `layout(l, t, r, b)` 和 `onLayout()` 确定子 View 的位置和尺寸。这两项都由父容器决定；内容是否被裁剪则属于绘制阶段的行为，还会受 `clipChildren`、`clipToPadding`、outline、显式 clip 和变换影响。
 
-因此，“子 View 位于父 View 范围内”与“超出父 View 范围的像素会不会显示”要分开判断，后者由绘制阶段的裁剪逻辑决定。
+因此，我们把“子 View 位于父 View 范围内”与“超出父 View 范围的像素会不会显示”分开判断，后者由绘制阶段的裁剪逻辑决定。
 
 ##### Draw：生成绘制记录
 
 硬件加速窗口中，`View.draw()` 及其相关分发逻辑通过 `RecordingCanvas` 记录绘制命令。它们描述“画什么”和状态变换；主线程通常不在这里当场把最终像素光栅化到显示缓冲区，光栅化留给后面的渲染阶段。
 
-看 Android 17 的 [`View.draw()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#25493)，不需要边缘渐隐时，主要顺序是：
+我们看 [`View.draw()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#25493) 的实现，不需要边缘渐隐时，主要顺序是：
 
 1. `drawBackground()` 绘制背景；
 2. `onDraw()` 绘制自身内容；
@@ -458,6 +460,8 @@ Layout 通过 `layout(l, t, r, b)` 和 `onLayout()` 确定子 View 的位置和�
 
 #### 3.4 `invalidate()` 与 `requestLayout()` 的分工
 
+这两种请求表达的失效类型不同，下表列出各自的意思和可能触发的工作：
+
 | API | 主要表达 | 可能触发的工作 |
 | --- | --- | --- |
 | `invalidate()` | 整个 View 的显示内容失效 | 请求重绘，不主动请求重新测量或布局 |
@@ -465,7 +469,7 @@ Layout 通过 `layout(l, t, r, b)` 和 `onLayout()` 确定子 View 的位置和�
 
 自定义 View 的绘制数据变了，通常在 UI 线程调用 `invalidate()`；从其他线程请求重绘，用 `postInvalidate()`。如果变化还会影响测量结果，就要同时考虑 `requestLayout()`。它会标记当前 View 需要布局，父级已经请求过布局时，不再向该父级重复传递。两种请求都可能汇入下一次 traversal。
 
-这里的「整个 View 失效」不代表 GPU 一定重画整块区域。[`invalidate(Rect)` 和四个坐标参数的重载](https://developer.android.com/reference/android/view/View#invalidate(android.graphics.Rect)) 在 API 28 弃用。文档说明，API 21 起系统自行计算更新区域，不再按调用者传入的矩形限定重绘；API 19 及以下还可能改写传入的 `Rect`。Android 17 的 [`ViewGroup.invalidateChild()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewGroup.java#6244) 在硬件加速路径上直接通知 `onDescendantInvalidated()`，由 RenderThread 计算实际变化区域。排查时要分开看哪些 View 重新录制了绘制命令，以及最终哪些像素需要更新。
+这里的「整个 View 失效」说的是 View 这一侧的失效范围，GPU 实际重画哪块区域要另外看。[`invalidate(Rect)` 和四个坐标参数的重载](https://developer.android.com/reference/android/view/View#invalidate(android.graphics.Rect)) 在 API 28 弃用。文档说明，API 21 起系统自行计算更新区域，不再按调用者传入的矩形限定重绘；API 19 及以下还可能改写传入的 `Rect`。[`ViewGroup.invalidateChild()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewGroup.java#6244) 在硬件加速路径上直接通知 `onDescendantInvalidated()`，由 RenderThread 计算实际变化区域。排查时我们把两件事分开看：哪些 View 重新录制了绘制命令，以及最终哪些像素需要更新。
 
 我们排查主线程问题时，建议同时看：
 
@@ -476,6 +480,8 @@ Layout 通过 `layout(l, t, r, b)` 和 `onLayout()` 确定子 View 的位置和�
 - traversal 相对 VSync 的开始时间和结束时间。
 
 ### 4. HWUI：从绘制命令到 RenderThread
+
+主线程把绘制命令录进 RenderNode 之后，这些命令要由 RenderThread 同步，再由 Skia 和 GPU 变成窗口 buffer。这一节我们看命令怎么保存、怎么录制，以及 UI 线程在哪个点上把它们交给 RenderThread。
 
 #### 4.1 RenderNode 保存可复用的绘制记录
 
@@ -499,7 +505,7 @@ void pushStagingDisplayListChanges(TreeObserver& observer, TreeInfo& info);
 - `frameworks/base/libs/hwui/RenderNode.h`
 - `frameworks/base/libs/hwui/RenderNode.cpp`
 
-主线程更新 staging 数据，RenderThread 在同步阶段把需要的变化推入渲染侧状态。例如 `syncDisplayList()` 会把 `mStagingDisplayList` 移到 `mDisplayList`，供渲染侧使用。
+主线程更新 staging 数据，RenderThread 在同步阶段把需要的变化推入渲染侧状态。例如我们看 `syncDisplayList()`：它会把 `mStagingDisplayList` 移到 `mDisplayList`，供渲染侧使用。
 
 #### 4.2 `RecordingCanvas` 负责录制
 
@@ -510,7 +516,7 @@ Java 层 `RecordingCanvas` 的绘制 API 最终进入 `BaseRecordingCanvas` 等�
 - Skia/HWUI DisplayList 操作；
 - RenderThread 上的执行。
 
-看到 `drawRect()`、`drawBitmap()` 或 `drawRenderNode()` 返回，说明相应的调用已经完成；对硬件加速 Canvas 来说，GPU 的执行通常还在后面。
+我们看到 `drawRect()`、`drawBitmap()` 或 `drawRenderNode()` 返回，说明相应的调用已经完成；对硬件加速 Canvas 来说，GPU 的执行通常还在后面。
 
 <!-- gracker-diagram: ch02-01-traversal-record-sync -->
 ![重复 UI 请求合并调度，再按状态录制与同步](../../assets/diagrams/ch02/ch02-01-traversal-record-sync.png)
@@ -526,7 +532,7 @@ Java 层 `RecordingCanvas` 的绘制 API 最终进入 `BaseRecordingCanvas` 等�
 
 [`DrawFrameTask.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp#106) 里有两个独立判断。`syncFrameState()` 的返回值决定能否提前唤醒 UI 线程；是否跳过本帧绘制，则要看 `skippedFrameReason`。允许提前唤醒时，UI 线程可以在 `CanvasContext::draw()` 之前继续执行；否则要等 RenderThread 处理完绘制或跳过绘制的分支。
 
-排查主线程的提交等待时，还要检查 `SyncStart` 之前发生了什么。[`DrawFrameTask::drawFrame()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp#72) 先记录 `SyncQueued`，再入队并等待；`SyncStart` 到 [`CanvasContext::prepareTree()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#544) 才记录。两点之间可能包含 RenderThread 队列等待，也可能包含任务已开始后的 `makeCurrent()`、layer 更新等准备工作。[`FrameMetrics.SYNC_DURATION`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#297) 只按 `ISSUE_DRAW_COMMANDS_START - SYNC_START` 计算，数值很短时也不能排除此前的等待；这些内部端点以 Android 17 为准。
+排查主线程的提交等待时，我们还要检查 `SyncStart` 之前发生了什么。[`DrawFrameTask::drawFrame()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp#72) 先记录 `SyncQueued`，再入队并等待；`SyncStart` 到 [`CanvasContext::prepareTree()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#544) 才记录。两点之间可能包含 RenderThread 队列等待，也可能包含任务已开始后的 `makeCurrent()`、layer 更新等准备工作。[`FrameMetrics.SYNC_DURATION`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#297) 只按 `ISSUE_DRAW_COMMANDS_START - SYNC_START` 计算；数值很短时，此前的等待也仍然可能存在。
 
 `syncAndDrawFrame()` 的返回值或 slice 结束，只说明这次提交告一段落；GPU、BufferQueue 消费和屏幕呈现推进到哪一步，要看后续阶段的记录。
 
@@ -557,11 +563,13 @@ Skia 是 Android 使用的二维图形引擎；渲染后端决定它通过哪套
 
 先看 [`Properties::peekRenderPipelineType()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/Properties.cpp#216)。后端尚未确定时，`ro.hwui.use_vulkan` 为 true，`debug.hwui.renderer` 的默认值就是 `skiavk`，否则是 `skiagl`。最终读到 `skiavk` 走 SkiaVulkan，其他值走 SkiaGL。`getRenderPipelineType()` 会保存选择结果，之后再查询就直接返回它。
 
-所以我们要区分启动时的配置和进程已经选定的后端。只看当前属性，尤其是进程启动后改过的调试属性，不能证明这个进程已经切换后端，也看不出它加载了哪个 GPU 驱动。
+所以我们要区分启动时的配置和进程已经选定的后端。只看当前属性，尤其是进程启动后改过的调试属性，我们判断不了这个进程是否已经切换后端，也看不到它加载了哪个 GPU 驱动。
 
 Vulkan 与 OpenGL ES 的 CPU 开销、驱动行为、着色器编译、内存压力和功耗表现依赖具体设备及负载；要判断某一帧的快慢，回到该帧的 trace 和计数器，后端名称本身给不出答案。
 
 ### 5. BufferQueue：共享缓冲区的流转
+
+窗口 buffer 在 Producer 和 Consumer 之间怎么流转、槽位处于什么状态、什么时候会等，都要从 BufferQueue 的规则里看。这一节我们按这个顺序来看。
 
 #### 5.1 Producer 与 Consumer
 
@@ -587,7 +595,7 @@ queueBuffer(fence)
 
 `dequeueBuffer()` 返回的 fence 约束 Producer 再次写入的时机：要等这个 fence signal 之后才能覆写 buffer；`queueBuffer(fence)` 携带的 fence 则交给 Consumer，约束读取本帧内容的时机。槽位交还了，上一轮异步使用却可能还在进行；前一项契约见 [`IGraphicBufferProducer.h`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferProducer.h#233)。
 
-`queueBuffer()` 成功只说明生产者把缓冲区置为可消费状态；SurfaceFlinger 有没有 latch、显示设备有没有呈现，要沿下游的 transaction 和 fence 继续看。
+我们看到 `queueBuffer()` 成功，只说明生产者把缓冲区置为可消费状态；SurfaceFlinger 有没有 latch、显示设备有没有呈现，要沿下游的 transaction 和 fence 继续看。
 
 #### 5.2 槽位状态
 
@@ -600,7 +608,7 @@ BufferQueue 中常见的槽位状态为：
 | `QUEUED` | 已提交，等待消费者获取 |
 | `ACQUIRED` | 已由消费者获取，尚未释放 |
 
-`mMaxDequeuedBufferCount` 约束 Producer 取走的 buffer，`mMaxAcquiredBufferCount` 对应 Consumer 持有的 buffer。后者是配置值，不能直接当作瞬时持有数的硬上限。[`acquireBuffer()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueConsumer.cpp#98) 允许 Consumer 先取得新 buffer 再释放旧 buffer；另有 `mAllowExtraAcquire` 控制的额外分支。
+`mMaxDequeuedBufferCount` 约束 Producer 取走的 buffer，`mMaxAcquiredBufferCount` 对应 Consumer 持有的 buffer。后者是配置值，和 Consumer 某一时刻的实际持有数是两回事：[`acquireBuffer()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueConsumer.cpp#98) 允许 Consumer 先取得新 buffer 再释放旧 buffer，另有 `mAllowExtraAcquire` 控制的额外分支。
 
 `BufferQueueCore` 的初始配置中可看到最大 acquired 和 dequeued 数的默认值；实际最大缓冲区数量由运行时条件计算，并不是全系统固定的三个，要以当时的队列状态为准。
 
@@ -614,12 +622,12 @@ BufferQueue 中常见的槽位状态为：
 双缓冲或三缓冲常被用来描述生产、消费和显示可以同时占用多个缓冲区，但 Android 的 BufferQueue 深度具有动态性：
 
 - 所选 buffer 的尺寸、格式或 usage（缓冲区用途属性）不满足请求时，可能需要重新分配；
-- `getMinUndequeuedBufferCountLocked()` 根据 Consumer 的 acquire 配置和队列模式，计算至少有多少个 buffer 不能被 Producer 同时取走；
-- async（异步入队） / shared buffer（共享同一缓冲区） 等模式会改变规则；
+- `getMinUndequeuedBufferCountLocked()` 根据 Consumer 的 acquire 配置和队列模式，计算 Producer 至少要留下多少个 buffer 不取走；
+- async（异步入队） / shared buffer（共享同一缓冲区）等模式会改变规则；
 - dequeue/acquire 上限（分别对应 Producer 的 DEQUEUED buffer 和 Consumer 的 ACQUIRED buffer）会限制可并行持有的缓冲区；
 - fence 未完成时，槽位即使逻辑上可流转，也未必能安全复用。
 
-usage 是否满足请求要按位判断。`dequeueBuffer()` 先合并 Consumer 的 usage；在尺寸、格式和 `layerCount` 均匹配时，[`GraphicBuffer::needsReallocation()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/ui/GraphicBuffer.cpp#234) 检查现有 usage 是否覆盖请求位，并要求 `USAGE_PROTECTED`（受保护内容用途位）一致。仅减少部分非 protected 用途位，并不必然重分配；仅凭 usage 数值变化，判断不了实际是否发生过分配。
+我们判断 usage 是否满足请求，要按位看。`dequeueBuffer()` 先合并 Consumer 的 usage；在尺寸、格式和 `layerCount` 均匹配时，[`GraphicBuffer::needsReallocation()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/ui/GraphicBuffer.cpp#234) 检查现有 usage 是否覆盖请求位，并要求 `USAGE_PROTECTED`（受保护内容用途位）一致。仅减少部分非 protected 用途位，并不必然重分配；仅凭 usage 数值变化，判断不了实际是否发生过分配。
 
 多一个可用缓冲区有时能减少生产者因暂时无槽位而停顿，但队列持续堆积也可能增加输入到显示的延迟。“三缓冲”对卡顿和延迟的净效果，我们要按队列状态逐帧看。
 
@@ -633,13 +641,13 @@ usage 是否满足请求要按位判断。`dequeueBuffer()` 先合并 Consumer �
 - 应用被 VSync 节奏约束，生产节奏有上限；
 - 队列中的缓冲区在特定模式下按规则被替换或跳过；
 - SurfaceFlinger 选择满足 latch 条件的缓冲区；
-- Android 17 的 `Choreographer` 收到等待 buffer 释放的通知后，可能进入 buffer stuffing（缓冲区持续积压）恢复流程，调整后续帧的节奏。
+- `Choreographer` 收到等待 buffer 释放的通知后，可能进入 buffer stuffing（缓冲区持续积压）恢复流程，调整后续帧的节奏。
 
-不同 Surface 类型、present mode（缓冲区如何排队与呈现的模式） 和 BufferQueue 配置都会改变行为；“多画的帧都会被丢掉”这类笼统说法，要放回这些具体条件下才能评判。
+不同 Surface 类型、present mode（缓冲区如何排队与呈现的模式）和 BufferQueue 配置都会改变行为；“多画的帧都会被丢掉”这类笼统说法，要放回这些具体条件下才能评判。
 
-排查长 `dequeueBuffer` 区间时，还要把槽位等待、分配等待与实际分配分开。Android 17 的 [`dequeueBuffer()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#508) 在没有空闲 buffer 且已有分配尚未完成时，会进入 `waitWhileAllocatingLocked()`；选定槽位后，也可能新建 `GraphicBuffer`。启用相应 trace 后可搜索 `waitWhileAllocatingLocked` 和 `buffer reallocation`，再对照 BufferQueue 槽位与调用栈，确认时间花在哪个分支。
+排查长 `dequeueBuffer` 区间时，我们还要把槽位等待、分配等待与实际分配分开。[`dequeueBuffer()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#508) 在没有空闲 buffer 且已有分配尚未完成时，会进入 `waitWhileAllocatingLocked()`；选定槽位后，也可能新建 `GraphicBuffer`。启用相应 trace 后可以搜 `waitWhileAllocatingLocked` 和 `buffer reallocation`，再对照 BufferQueue 槽位与调用栈，确认时间花在哪个分支。
 
-在该 tag 的 [`buffer reallocation` 事件](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#598) 中，`actual` 后打印的是本次请求参数，`requested` 后打印的是原 buffer 属性；这两个文本标签与参数含义相反。分析时要按参数来源辨认新旧属性，其他版本需重新核对。
+在 `android-17.0.0_r1` 的 [`buffer reallocation` 事件](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#598) 中，`actual` 后打印的是本次请求参数，`requested` 后打印的是原 buffer 属性；这两个文本标签与参数含义相反。我们分析时按参数来源辨认新旧属性，其他版本需重新核对。
 
 ### 6. BLAST：把窗口缓冲区与 SurfaceControl 事务对齐
 
@@ -671,7 +679,7 @@ SurfaceFlinger 中对应 Layer 的待处理事务
 
 SurfaceFlinger 的 Layer 追踪中可看到形如 `BufferTX - <layerName>` 的计数器，命名定义位于 `frameworks/native/services/surfaceflinger/Layer.h`。
 
-SurfaceFlinger 收到有效的 buffer 更新时递增计数；[`Layer`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp#858) 在待处理的 buffer 被覆盖丢弃、或 latch 时换入不同的 buffer 等路径上递减计数。所以看到计数下降，先查对应 Layer 的 `setBuffer` 和 `latchBuffer` 事件里记录的帧号，再看 present 记录。只凭一次下降，分不出这个 buffer 是被采用还是被替换。
+SurfaceFlinger 收到有效的 buffer 更新时递增计数；[`Layer`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp#858) 在待处理的 buffer 被覆盖丢弃、或 latch 时换入不同的 buffer 等路径上递减计数。所以我们看到计数下降，先查对应 Layer 的 `setBuffer` 和 `latchBuffer` 事件里记录的帧号，再看 present 记录。只凭一次下降，我们还分不出这个 buffer 是被采用还是被替换。
 
 分析时应把下面几类指标分开：
 
@@ -692,13 +700,13 @@ SurfaceFlinger 收到有效的 buffer 更新时递增计数；[`Layer`](https://
 | release fence | 后续复用该缓冲区的一方 | 当前 Consumer 何时不再使用该缓冲区，何时可以安全重写 |
 | present fence | SurfaceFlinger / 显示时序追踪 | 物理显示开始呈现或传输本帧的边界；虚拟显示则表示输出 buffer 写入完成 |
 
-从应用进程到 SurfaceFlinger 这条队列上，应用是 producer，BLAST/系统侧消费逻辑接收带有 acquire fence（保护 buffer 读取时机的同步对象） 的缓冲区。到了 HWC 和显示设备一侧，SurfaceFlinger 又要处理 client target、各 Layer 和 display present 相关的 fence。
+从应用进程到 SurfaceFlinger 这条队列上，应用是 producer，BLAST/系统侧消费逻辑接收带有 acquire fence（保护 buffer 读取时机的同步对象）的缓冲区。到了 HWC 和显示设备一侧，SurfaceFlinger 又要处理 client target、各 Layer 和 display present 相关的 fence。
 
 #### 7.1 Present fence 的信号时机
 
-[`hwcomposer2.h` 的 `presentDisplay` 契约](https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h#1805) 区分了三种情况：物理显示的视频模式面板在本帧开始出现的 VSync 发出信号；命令模式面板在开始向面板内存传输时发出信号；虚拟显示在输出 buffer 写入完成、可以安全读取时发出信号。物理显示的 present fence 不表示整屏扫描或所有像素的光学响应已经完成。
+[`hwcomposer2.h` 的 `presentDisplay` 契约](https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h#1805) 区分了三种情况：物理显示的视频模式面板在本帧开始出现的 VSync 发出信号；命令模式面板在开始向面板内存传输时发出信号；虚拟显示在输出 buffer 写入完成、可以安全读取时发出信号。物理显示的 present fence 信号发出时，整屏扫描和所有像素的光学响应未必已经完成。
 
-HWC 返回的某个 Layer release fence 则约束该 Layer 上一帧 buffer 的读取结束时机。SurfaceFlinger 还可能合并客户端合成的 GPU 读取依赖，见 [`Output::presentFrameAndReleaseLayers()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1726)。排查复用阻塞时，要核对 release fence 对应的 Layer、buffer 和帧号；本帧 buffer 何时可覆写，以对应的 release fence 为准。
+HWC 返回的某个 Layer release fence 则约束该 Layer 上一帧 buffer 的读取结束时机。SurfaceFlinger 还可能合并客户端合成的 GPU 读取依赖，见 [`Output::presentFrameAndReleaseLayers()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1726)。我们排查复用阻塞时，要核对 release fence 对应的 Layer、buffer 和帧号；本帧 buffer 何时可覆写，以对应的 release fence 为准。
 
 Android 17 的 Composer3 还允许特定 TV 图像处理路径返回 `LayerPresentFence`，记录某层相对 Display present 的额外延迟；[`PresentFence.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentFence.aidl#31) 明确注明，这种行为偏离 `SurfaceControl.Transaction` 的通常契约，仅允许用于需要该功能的 TV 设备。分析这类设备时，还需区分 Display 与 Layer 的呈现时刻。
 
@@ -741,7 +749,7 @@ SurfaceFlinger 选择缓冲区时要考虑：
 - 缓冲区期望呈现时间；
 - Layer 与事务状态；
 - 当前调度和 latch 策略；
-- 当前版本与场景是否允许在严格条件下处理尚未 signal（完成） 的 fence。
+- 当前版本与场景是否允许在严格条件下处理尚未 signal（完成）的 fence。
 
 Android 13 引入 `AutoSingleLayer`，允许在受限条件下 latch acquire fence 尚未完成的 buffer；`unsignaled` 表示“尚未完成”。在 `android-17.0.0_r1` 中，至少要核对以下条件：
 
@@ -750,21 +758,23 @@ Android 13 引入 `AutoSingleLayer`，允许在受限条件下 latch acquire fen
 - 当前处理的是首个事务（`firstTransaction`）；
 - 调度器未处于 early VSync 配置，避免 RenderEngine 等待未完成的 buffer 等情况造成卡顿。
 
-这些判断位于 [`SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp#5543)，fence 检查处还会联合判断 `isSimpleBufferUpdate()`。[官方文档](https://source.android.com/docs/core/graphics/unsignaled-buffer-latch) 对旧 `Always` 模式提示了显示冻结等风险，并注明该模式可能弃用；Android 17 的 `getLatchUnsignaledConfig()` 只返回 `AutoSingleLayer` 或 `Disabled`，配置要按这两个取值来读，旧 `debug.sf.latch_unsignaled` 的用法已经对不上当前实现。Perfetto 中可搜索 `fence unsignaled try allowLatchUnsignaled`，再结合 Layer、事务与 fence 时间确认实际命中的路径。
+这些判断位于 [`SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp#5543)，fence 检查处还会联合判断 `isSimpleBufferUpdate()`。[官方文档](https://source.android.com/docs/core/graphics/unsignaled-buffer-latch) 对旧 `Always` 模式提示了显示冻结等风险，并注明该模式可能弃用；Android 17 的 `getLatchUnsignaledConfig()` 只返回 `AutoSingleLayer` 或 `Disabled`，我们读配置时也只认这两个取值，旧 `debug.sf.latch_unsignaled` 的用法已经对不上当前实现。Perfetto 中可搜索 `fence unsignaled try allowLatchUnsignaled`，再结合 Layer、事务与 fence 时间确认实际命中的路径。
 
 #### 8.2 SurfaceFlinger VSync 与应用 VSync
 
 应用和 SurfaceFlinger 都受显示节拍驱动，但调度器可以给它们设置不同的唤醒相位与 deadline（完成截止时间）。调度目标是让应用先生产，SurfaceFlinger 再在合适的时间消费并提交显示。
 
-高刷新率、可变刷新率和多显示设备让“固定 16.67 ms、应用与 SurfaceFlinger 同时唤醒”的模型失效。这时我们直接读当前显示模式，以及 FrameTimeline 给出的 expected（预期） / actual（实际） 时序。
+高刷新率、可变刷新率和多显示设备让“固定 16.67 ms、应用与 SurfaceFlinger 同时唤醒”的模型失效。这时我们直接读当前显示模式，以及 FrameTimeline 给出的 expected（预期） / actual（实际）时序。
 
 ### 9. HWC 与 RenderEngine：每帧决定如何合成
+
+SurfaceFlinger 选好这一帧的内容之后，要和 HWC 商量由谁来合成。这一节我们先看 validate 的分支，再区分设备合成与客户端合成。
 
 #### 9.1 HWC validate
 
 Hardware Composer HAL 连接 SurfaceFlinger 与设备显示合成能力。SurfaceFlinger 为 Layer 提供候选 composition type（合成方式），HWC 在 validate 阶段可以接受或要求调整。
 
-独立的 validate 调用不一定每帧出现，是否跳过取决于合成路径、时间条件和 HWC 返回结果。[`HWComposer::getDeviceCompositionChanges()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp#537) 在没有客户端合成、且满足最早呈现时间约束时，会尝试 `presentOrValidate()`；HWC 若接受跳过 validate，便直接完成 present 提交，否则返回需要验证的结果。常规客户端合成路径则要先准备 client target，再提交 present；GPU 写入是否完成由传给 HWC 的 acquire fence 约束。分析 trace 时，应结合这两条路径判断；缺了单独的 validate slice，先看这帧是否走了 `presentOrValidate()` 直通路径。
+独立的 validate 调用不一定每帧出现，是否跳过取决于合成路径、时间条件和 HWC 返回结果。[`HWComposer::getDeviceCompositionChanges()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp#537) 在没有客户端合成、且满足最早呈现时间约束时，会尝试 `presentOrValidate()`；HWC 若接受跳过 validate，便直接完成 present 提交，否则返回需要验证的结果。常规客户端合成路径则要先准备 client target，再提交 present；GPU 写入是否完成由传给 HWC 的 acquire fence 约束。我们分析 trace 时，结合这两条路径来判断；缺了单独的 validate slice，先看这帧是否走了 `presentOrValidate()` 直通路径。
 
 合成决策可能受以下因素影响：
 
@@ -773,13 +783,15 @@ Hardware Composer HAL 连接 SurfaceFlinger 与设备显示合成能力。Surfac
 - 缩放、旋转、裁剪和其他变换；
 - alpha、混合模式和遮挡关系；
 - dataspace（色彩空间等颜色描述）、HDR、色彩转换和显示能力；
-- protected content（要求安全显示路径的受保护内容） 与安全显示路径；
+- protected content（要求安全显示路径的受保护内容）与安全显示路径；
 - 设备厂商的 HWC 实现和当前资源占用；
 - 多显示器、虚拟显示器及 client target 约束。
 
 “Layer 太多或有透明混合才会转 GPU 合成”只覆盖了其中少数几种，归因时要回到上面这些条件上。
 
 #### 9.2 Device composition 与 Client composition
+
+下表按执行者对照设备合成与客户端合成：
 
 | 类型 | 主要执行者 | 说明 |
 | --- | --- | --- |
@@ -800,11 +812,11 @@ Hardware Composer HAL 连接 SurfaceFlinger 与设备显示合成能力。Surfac
 - 应用 HWUI 把 View/Compose 绘制记录生成应用窗口缓冲区；
 - SurfaceFlinger RenderEngine 在客户端合成、模糊、色彩处理等系统合成任务中生成输出。
 
-应用 GPU slice 短，SurfaceFlinger 的 client composition（由 RenderEngine/GPU 先生成 client target） 未必短，反过来也一样；所以我们在 Perfetto 里按进程和上下文区分 GPU 工作来源。
+应用 GPU slice 短，SurfaceFlinger 的 client composition（由 RenderEngine/GPU 先生成 client target）未必短，反过来也一样；所以我们在 Perfetto 里按进程和上下文区分 GPU 工作来源。
 
 #### 9.4 色彩处理位于多个可能阶段
 
-色彩空间转换、色调映射、显示颜色变换可能由 RenderEngine、HWC、显示处理单元或面板侧能力负责，位置取决于 Layer、输出显示和设备实现。这一步未必是显示前的收尾，成本也可能相当可观。
+色彩空间转换、色调映射、显示颜色变换可能由 RenderEngine、HWC、显示处理单元或面板侧能力负责，位置取决于 Layer、输出显示和设备实现。我们看色彩处理时要把这几个位置都考虑进去：它未必是显示前的收尾，成本也可能相当可观。
 
 ### 10. 从应用缓冲区到显示输出的各段缓冲区
 
@@ -822,9 +834,11 @@ Display present
 显示控制器扫描与面板响应
 ```
 
-把它们统一称作“前台、后台、显示中三个缓冲区”，会把应用 BufferQueue、HWC client target 与 scanout（显示控制器的扫描输出）混在一起。排查时我们应明确当前 buffer 的 owner（持有者）、queue、slot（BufferQueue 管理 buffer 的槽位）、frame number（Producer 分配的递增帧号） 和 fence。
+把它们统一称作“前台、后台、显示中三个缓冲区”，会把应用 BufferQueue、HWC client target 与 scanout（显示控制器的扫描输出）混在一起。排查时我们应明确当前 buffer 的 owner（持有者）、queue、slot（BufferQueue 管理 buffer 的槽位）、frame number（Producer 分配的递增帧号）和 fence。
 
 ### 11. 硬件加速与软件绘制
+
+同一棵 View 树，走硬件加速还是软件绘制，开销的来源不一样。这一节我们看硬件加速与软件绘制各自的成本，以及开关能在哪一层设置。
 
 #### 11.1 硬件加速窗口
 
@@ -833,20 +847,20 @@ Display present
 - 大量离屏层（先画到中间缓冲区再合成）和过度绘制会增加像素工作；
 - 复杂 path、阴影、模糊和滤镜可能引入额外 rendering pass（一次独立的渲染处理）；
 - 位图上传和纹理缓存失效会增加内存与传输成本；
-- shader（着色器） 编译或图形管线缓存未命中可能造成耗时抖动；
+- shader（着色器）编译或图形管线缓存未命中可能造成耗时抖动；
 - 大量 RenderNode 更新也会增加 CPU 同步成本。
 
 #### 11.2 `setLayerType()` 的含义
 
 `View.setLayerType(View.LAYER_TYPE_SOFTWARE, ...)` 在硬件加速窗口里让该 View 的 layer 内容由软件生成，再由硬件管线把它当作纹理参与合成。它不会把整个 Window 切换成软件渲染。
 
-[硬件加速文档](https://developer.android.com/develop/ui/views/graphics/hardware-accel) 对开关方向有限制：应用和 Activity 可在清单中启用或关闭硬件加速；Window 可以用 flag 开启，不能用它单独关闭。反过来，软件渲染的窗口也不能靠 `LAYER_TYPE_HARDWARE` 给单个 View 开启硬件加速，这时它的行为与软件层相同。
+[硬件加速文档](https://developer.android.com/develop/ui/views/graphics/hardware-accel) 对开关方向有限制：应用和 Activity 可在清单中启用或关闭硬件加速；Window 可以用 flag 开启，单靠这个 flag 关不掉一个 Window，关闭要在应用或 Activity 层级设置。反过来，窗口本身是软件渲染时，给单个 View 设 `LAYER_TYPE_HARDWARE` 也开不了硬件加速，这时它的行为与软件层相同。
 
 #### 11.3 软件渲染与硬件渲染的适用条件
 
 软件 Canvas 由 CPU 执行光栅化，某些小型、低频或特定操作可能成本可控；复杂动画、大面积更新和高分辨率内容通常更容易受 CPU 与内存带宽限制。硬件渲染也可能受驱动、GPU 队列和资源管理影响。
 
-选择渲染方式要基于目标设备、内容和 trace；“GPU 核心更多”或固定倍数，推不出速度与功耗的结论。
+我们选择渲染方式时，依据的是目标设备、内容和 trace；“GPU 核心更多”或固定倍数，推不出速度与功耗的结论。
 
 ### 12. 用 Perfetto 核对整帧链路
 
@@ -858,7 +872,7 @@ Display present
 
 - FrameTimeline 的 expected timeline（系统给 App 或 SurfaceFlinger 预留的工作区间）；
 - actual timeline 和 jank classification（该帧晚到的原因分类）；
-- 对应的 application frame（应用生产侧记录） 与 SurfaceFlinger frame（系统合成侧记录） 记录；
+- 对应的 application frame（应用生产侧记录）与 SurfaceFlinger frame（系统合成侧记录）记录；
 - 当前刷新率、VSync 周期和 deadline。
 
 帧率描述的是一段时间的吞吐量；定位单帧时，我们以时间线和 deadline 为主。
@@ -892,7 +906,7 @@ Display present
 - GPU queue、GPU completion（完成时间）与相关 fence；
 - 资源上传、着色器和图形管线编译、缓存未命中。
 
-RenderThread 尚未执行目标任务时，先查它前面在处理什么，再看它是否处于 Runnable 却没有获得 CPU；任务已经开始后，再沿 `syncFrameState` 区分准备与同步阶段。`SYNC_DURATION` 只覆盖后面的部分区间，不能用它代替主线程整段提交等待。
+RenderThread 尚未执行目标任务时，先查它前面在处理什么，再看它是否处于 Runnable 却没有获得 CPU；任务已经开始后，再沿 `syncFrameState` 区分准备与同步阶段。`SYNC_DURATION` 只覆盖后面的部分区间；主线程整段提交等待，我们按前面讲的 `SyncQueued`、`SyncStart` 等端点前后的记录一起看。
 
 RenderThread 的 CPU slice 长度记录的是 CPU 侧这段工作的跨度。GPU 是否在排队、何时开始执行和完成，要结合 GPU slices、队列事件和 fence 判断；CPU 与 GPU 的工作可能重叠，也可能通过 fence 形成依赖。`FrameMetrics.GPU_DURATION` 的统计端点与 GPU 硬件执行区间不同，见下文 FrameMetrics 一节。
 
@@ -921,9 +935,11 @@ RenderThread 的 CPU slice 长度记录的是 CPU 侧这段工作的跨度。GPU
 - present fence 和 release fence 的时间；
 - 多显示器、刷新率切换或显示模式变化。
 
-SurfaceFlinger 的预算要按当前显示模式、调度相位、预测和 FrameTimeline 现算；“只剩几毫秒”这类固定值，套不上真实的调度场景。
+我们给 SurfaceFlinger 算预算时，按当前显示模式、调度相位、预测和 FrameTimeline 现算；“只剩几毫秒”这类固定值，套不上真实的调度场景。
 
 #### 12.6 常见错误推断
+
+下表左边是我们常看到的观察，中间一列是看到它之后容易顺手得出的结论，右边一列是下这个结论之前还要补的记录：
 
 | 观察 | 不能直接推出 | 还需要的证据 |
 | --- | --- | --- |
@@ -946,7 +962,7 @@ SurfaceFlinger 的预算要按当前显示模式、调度相位、预测和 Fram
 5. 若应用已按时 `queueBuffer`，按 Surface 和 frame number 追踪 BLAST transaction。
 6. 检查 SurfaceFlinger 是否及时 latch，以及 acquire fence 是否满足。
 7. 检查 HWC composition type、RenderEngine 工作和 present 时序。
-8. 对照 deadline，找出哪一步开始晚了、哪些等待是上游迟到的结果。若多个阶段都超时，分别记录；缺少关键 fence 或调度记录时，标明还不能区分的原因。
+8. 对照 deadline，找出哪一步开始晚了、哪些等待是上游迟到的结果。若多个阶段都超时，分别记录；缺少关键 fence 或调度记录时，把目前还区分不了的原因也标出来。
 
 按这个顺序走，即使主线程出现一次长调用，我们也应把后续异步阶段检查完再下结论。
 
@@ -1014,7 +1030,7 @@ Android 渲染史要记的是每条线从哪里来。拿到一份 Perfetto，我
 2. App buffer 经过哪种队列与事务交给 SurfaceFlinger，页面里是否还有独立 Surface？
 3. 当时有哪些 VSync、帧截止时间（deadline）和 jank 数据可以使用？
 
-这三条线的变化速度不同：Android 5.0 增加 RenderThread，页面仍要经过 SurfaceFlinger 显示；Android 11 引入 BLAST，BufferQueue 依然存在；Android 12 增加 FrameTimeline，Trace 里标红的卡顿帧也还是要一帧一帧去查根因。
+这三条线的变化速度不同。Android 5.0 增加 RenderThread，页面仍要经过 SurfaceFlinger 显示。Android 11 引入 BLAST，BufferQueue 依然存在。Android 12 增加 FrameTimeline，Trace 里标红的卡顿帧也还是要一帧一帧去查根因。
 
 下面提到的旧版本，用来说明每条线从哪里来；当前的类名与行为，以 Android 17 的实现为准。
 
@@ -1025,9 +1041,9 @@ Android 渲染史要记的是每条线从哪里来。拿到一份 Perfetto，我
 
 ### 时间线速查
 
-查表之前，先约定表里的缩写：HWUI 是 Android 的 View 硬件加速渲染管线；NDK 是供 C/C++ 应用使用的 Native Development Kit；BLAST 把 buffer 更新与 Surface transaction 按帧组织。
+查表之前，先约定表里的缩写：HWUI 是 Android 的 View 硬件加速渲染管线，NDK 是供 C/C++ 应用使用的 Native Development Kit，BLAST 把 buffer 更新与 Surface transaction 按帧组织。
 
-`FrameMetrics` 按 Window 报告一帧各阶段的时间，FrameTimeline 则关联应用帧、显示帧及其预期与实际时间；AGSL 是 Android Graphics Shading Language；ARR 是 Adaptive Refresh Rate（自适应刷新率）；ANGLE 是把 OpenGL ES 调用映射到其他图形 API 的兼容层；WebGPU 是独立发布的现代 GPU 接口。
+`FrameMetrics` 按 Window 报告一帧各阶段的时间，FrameTimeline 则关联应用帧、显示帧及其预期与实际时间。AGSL 是 Android Graphics Shading Language。ARR 是 Adaptive Refresh Rate（自适应刷新率）。ANGLE 是把 OpenGL ES 调用映射到其他图形 API 的兼容层。WebGPU 是独立发布的现代 GPU 接口。
 
 HAL 指 framework 与厂商硬件实现之间的接口，QPR 是 Android 的季度平台更新。launch device 指出厂时就搭载该 Android 版本的设备，和后来通过 OTA 升级到该版本的设备是两类。
 
@@ -1074,7 +1090,7 @@ API 11 同时提供 `View.setLayerType()`。`LAYER_TYPE_HARDWARE` 可以把稳�
 - 应用或 Activity 显式关闭硬件加速；
 - 硬件加速 View 被绘制到 Bitmap 等软件 Canvas。
 
-所以判断一个自定义 View 当前走哪条路径，应看 `Canvas.isHardwareAccelerated()`；`View.isHardwareAccelerated()` 反映的是 View 附着的 Window 是否硬件加速。软件 Canvas 则由 CPU 把绘制结果写入 Bitmap 等内存目标。
+所以我们判断一个自定义 View 当前走哪条路径，看 `Canvas.isHardwareAccelerated()`；`View.isHardwareAccelerated()` 反映的是 View 附着的 Window 是否硬件加速。软件 Canvas 则由 CPU 把绘制结果写入 Bitmap 等内存目标。
 
 ### Android 4.1：Project Butter 建立 VSync 驱动的帧节拍
 
@@ -1118,7 +1134,7 @@ Android 5.0 的 `libs/hwui/renderthread/RenderThread.cpp` 已包含独立 Render
 
 主线程与 RenderThread 的衔接比“首尾相接的两段”更松散：同步阶段必须处理本帧状态，条件满足时，UI 线程可以在 RenderThread 完成本帧 GPU 工作前继续运行；阻塞点在不同 Android 版本与场景里也各不相同。
 
-在 Android 17 的 Perfetto 记录里，RenderThread 上的 `DrawFrames <vsyncId>` 可能包含：
+回到当前的 Perfetto 记录，RenderThread 上的 `DrawFrames <vsyncId>` 可能包含：
 
 - RenderThread 的 CPU 工作；
 - RenderNode 或资源同步；
@@ -1126,7 +1142,7 @@ Android 5.0 的 `libs/hwui/renderthread/RenderThread.cpp` 已包含独立 Render
 - `dequeueBuffer`、fence 或 buffer back-pressure（下游不释放 buffer，反压上游）；
 - GPU 命令提交与 GPU 完成等待。
 
-区分 GPU 排队与执行，要结合 GPU 时间片、完成 fence、硬件计数器或 Android GPU Inspector（AGI）。`FrameMetrics.GPU_DURATION` 能帮我们检查提交后的完成时间，不能单独用来量化 GPU 工作量。
+我们区分 GPU 排队与执行，要结合 GPU 时间片、完成 fence、硬件计数器或 Android GPU Inspector（AGI）。`FrameMetrics.GPU_DURATION` 能帮我们检查提交后的完成时间；要量化 GPU 工作量，还得靠上面这些 GPU 侧的记录。
 
 #### RenderThread 上的动画范围
 
@@ -1136,7 +1152,7 @@ Android 5.0 的 `libs/hwui/renderthread/RenderThread.cpp` 已包含独立 Render
 
 ### Android 7.0–10：观测 API 与 GPU 后端扩展
 
-除了下面要讲的观测 API 和 GPU 后端，这一阶段还有两处结构变化。Android 8.0 的 Project Treble 把 Android framework 与 vendor 实现之间的接口进一步标准化，HWC HAL 的系统侧与厂商侧分工更清晰，设备合成能力仍由具体硬件与 vendor 实现决定。Android 10 / API 29 的 SurfaceControl 事务和渲染相关公开 API 继续扩展，系统合成与应用内容提交的关系更容易通过 trace 观察。
+除了下面要讲的观测 API 和 GPU 后端，这一阶段我们还要看到两处结构变化。Android 8.0 的 Project Treble 把 Android framework 与 vendor 实现之间的接口进一步标准化，HWC HAL 的系统侧与厂商侧分工更清晰，设备合成能力仍由具体硬件与 vendor 实现决定。Android 10 / API 29 的 SurfaceControl 事务和渲染相关公开 API 继续扩展，系统合成与应用内容提交的关系更容易通过 trace 观察。
 
 #### Android 7.0：FrameMetrics
 
@@ -1154,7 +1170,7 @@ API 24 增加 `Window.addOnFrameMetricsAvailableListener()` 和 `FrameMetrics`�
 | `SWAP_BUFFERS_DURATION` | 从 `SWAP_BUFFERS` 到 `SWAP_BUFFERS_COMPLETED`，不是显示耗时 |
 | `TOTAL_DURATION` | 从 intended VSync（该帧原本对应的 VSync）到 frame completed（应用侧完成该帧）的跨度 |
 
-表中内部端点按 Android 17 的 [`DURATIONS`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#286) 解释。比如 `COMMAND_ISSUE_DURATION` 偏长，先别把整段时间都算成发 GPU 命令的开销。[`CanvasContext::draw()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#730) 先标记起点，再调用 `getFrame()`；[SkiaVulkan 的取帧路径](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaVulkanPipeline.cpp#69) 就会调用 `dequeueNextBuffer()`。在同一帧的 RenderThread 上先找取 buffer 的等待，再看绘制和提交。各指标既有未覆盖的间隔，也可能重叠，不能靠相加还原 `TOTAL_DURATION`。
+表中内部端点按 Android 17 的 [`DURATIONS`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java#286) 解释。比如 `COMMAND_ISSUE_DURATION` 偏长，先别把整段时间都算成发 GPU 命令的开销。[`CanvasContext::draw()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp#730) 先标记起点，再调用 `getFrame()`；[SkiaVulkan 的取帧路径](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaVulkanPipeline.cpp#69) 就会调用 `dequeueNextBuffer()`。我们可以在同一帧的 RenderThread 上先找取 buffer 的等待，再看绘制和提交。各指标既有未覆盖的间隔，也可能重叠，所以 `TOTAL_DURATION` 还是要按它自己的起止端点读，靠相加还原不出来。
 
 API 31 又增加：
 
@@ -1165,7 +1181,7 @@ API 31 又增加：
 
 所以这个跨度可能包含排队等待，也可能不包含提交结束前已执行的 GPU 工作。想知道 GPU busy time（硬件忙碌时长）或着色器执行耗时，还要结合 GPU slices、队列和硬件计数器，`GPU_DURATION` 单独给不出这两个数。上述端点是 Android 17 的实现，分析旧版本时我们要查对应版本的源码。
 
-API 36 增加 `FRAME_TIMELINE_VSYNC_ID`，可与 compositor（SurfaceFlinger 等显示合成组件） 的帧时间线数据关联；Android 17 源码中该指标还受 `FLAG_JANK_API` 控制。`getMetric()` 对不可用指标返回 `-1`，采集时我们把这个不可用状态原样保留，它和零耗时是两回事。
+API 36 增加 `FRAME_TIMELINE_VSYNC_ID`，可与 compositor（SurfaceFlinger 等显示合成组件）的帧时间线数据关联；Android 17 源码中该指标还受 `FLAG_JANK_API` 控制。`getMetric()` 对不可用指标返回 `-1`，采集时我们把这个不可用状态原样保留，它和零耗时是两回事。
 
 [`OnFrameMetricsAvailableListener` 的契约](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Window.java#724) 规定，传入的 `FrameMetrics` 会被复用，引用只在本次回调内有效。需要在回调后保存或处理数据时，应在回调内调用 `new FrameMetrics(frameMetrics)` 复制，再把计算或存储移到其他线程。回调执行太久会丢报告；`dropCountSinceLastInvocation` 统计的是自上次回调以来丢失的报告数量，它和屏幕掉帧数是两回事。
 
@@ -1173,7 +1189,7 @@ API 36 增加 `FRAME_TIMELINE_VSYNC_ID`，可与 compositor（SurfaceFlinger 等
 
 Vulkan 从 API 24 可供 native 应用使用。它减少驱动隐式管理，把 command buffer（记录并提交 GPU 命令的对象）、资源同步和内存管理交给应用显式控制。代价是同步、生命周期和跨设备能力判断更复杂。
 
-Vulkan API 可用，说的是“公共 API”这一层；应用自带的 Vulkan renderer、HWUI SkiaVulkan、ANGLE-on-Vulkan 是三条不同路径，View/HWUI 走哪条要分别确认。
+Vulkan API 可用，说的是“公共 API”这一层；应用自带的 Vulkan renderer、HWUI SkiaVulkan、ANGLE-on-Vulkan 是三条不同路径，View/HWUI 走哪条，我们要分别确认。
 
 #### Android 8.x–9：HWUI 转向 Skia GPU 后端
 
@@ -1181,7 +1197,7 @@ Vulkan API 可用，说的是“公共 API”这一层；应用自带的 Vulkan 
 
 Android 17 的 `libs/hwui/pipeline/skia/` 仍有 `SkiaOpenGLPipeline`、`SkiaVulkanPipeline` 和公共 `SkiaGpuPipeline`。HWUI 的默认选择与产品配置和调试属性有关；所以判断某台设备走哪个 backend，查它的实际配置比看 Android 版本可靠。
 
-在 `android-17.0.0_r1` 的 [HWUI 渲染管线目录](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/) 和默认后端选择逻辑里，没有看到独立的 Graphite 管线，不能据此认定设备默认使用 Graphite。
+在 `android-17.0.0_r1` 的 [HWUI 渲染管线目录](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/) 和默认后端选择逻辑里，没有看到独立的 Graphite 管线；单凭这一点，也认定不了设备默认使用 Graphite。
 
 #### Vulkan 版本要求与 launch-device 条件
 
@@ -1192,7 +1208,7 @@ Android 17 的 `libs/hwui/pipeline/skia/` 仍有 `SkiaOpenGLPipeline`、`SkiaVul
 - Android 13：Vulkan 1.3；
 - Android 16：Vulkan 1.4。
 
-上面列的是实现文档给出的 API 版本对应关系；同期设备的最低兼容要求，要看 CDD 条款和设备上报的能力。该文档的 `Choose Vulkan support` 又要求 64 位、非 low-memory（低内存设备）的 Android 16 launch device 支持 Vulkan 1.4，而这一表述与 Android 16/17 CDD 没有对齐，具体条款差异见下文。所以无论是新机还是 OTA 升级设备，是否具备 Vulkan 1.4 都要按设备各自上报的版本来确认。
+上面列的是实现文档给出的 API 版本对应关系；同期设备的最低兼容要求，要看 CDD 条款和设备上报的能力。该文档的 `Choose Vulkan support` 又要求 64 位、非 low-memory（低内存设备）的 Android 16 launch device 支持 Vulkan 1.4，而这一表述与 Android 16/17 CDD 没有对齐，具体条款差异见下文。所以我们无论是看新机还是 OTA 升级设备，是否具备 Vulkan 1.4 都按设备各自上报的版本来确认。
 
 应用应查询 `FEATURE_VULKAN_HARDWARE_VERSION`、extension（扩展能力）、profile（成组定义的一套 Vulkan 能力）与 dEQP level（图形兼容性测试覆盖级别）。实现文档还注明：Android 14 及以上支持 Vulkan 的设备需要 Vulkan 1.1 驱动，并满足 Android Baseline 2021 profile；较新版本的 launch-device 条件面向新机，升级设备的兼容要求依旧适用。
 
@@ -1202,7 +1218,7 @@ Android 17 的 `libs/hwui/pipeline/skia/` 仍有 `SkiaOpenGLPipeline`、`SkiaVul
 
 Android 11 的 AOSP 已包含 `BLASTBufferQueue.cpp`，`ViewRootImpl` 也已有由系统标志控制的 BLAST 接入分支；具体设备、具体 Surface 类型是否启用，还要按实际观察确认。BLAST 把窗口 buffer 与几何属性等更新放进同一帧的 Surface transaction。
 
-BLAST 内部仍然使用 BufferQueue。以 Android 17 为例，Java 层的事务类型是 `SurfaceControl.Transaction`，BLAST 的 C++ 实现用的是 `SurfaceComposerClient::Transaction`。buffer、帧号、裁剪范围、变换与窗口几何更新可以放在同一笔事务里。
+BLAST 内部仍然使用 BufferQueue。Java 层的事务类型是 `SurfaceControl.Transaction`，BLAST 的 C++ 实现用的是 `SurfaceComposerClient::Transaction`；buffer、帧号、裁剪范围、变换与窗口几何更新可以放在同一笔事务里。
 
 现代 App Window 的简化路径是：
 
@@ -1214,7 +1230,7 @@ RenderThread
   → SurfaceFlinger FrontEnd
 ```
 
-`queueBuffer()` 返回不能用作 SurfaceFlinger 收到事务的时间戳。有的事务还在等合并，有的已经提交。先用 Layer 和帧号对上事务，再看它何时满足 latch 条件、参与合成。
+`queueBuffer()` 返回的时刻只能当参考，拿它当 SurfaceFlinger 收到事务的时间戳会出错：有的事务还在等合并，有的已经提交。我们先用 Layer 和帧号对上事务，再看它何时满足 latch 条件、参与合成。
 
 Android 12 以后 BLAST 覆盖更多窗口与 Surface 场景，旧 BufferQueue 类型和非 BLAST 队列则继续存在。所以我们在 Perfetto 中按 Layer、connection（Producer 与 Consumer 的队列连接）、transaction 和 buffer id 识别对象，搜索某个固定 slice 名称只能作为辅助。
 
@@ -1227,15 +1243,15 @@ FrameTimeline 在系统侧维护 App `SurfaceFrame` 与 SurfaceFlinger `DisplayF
 - `SurfaceFrame` 观察应用向某个 Layer 提交的一帧是否按选定时间线完成；
 - `DisplayFrame` 观察 SurfaceFlinger/HWC 组织的一次显示帧是否按时 present；
 - 应用侧 token 用来关联 `doFrame` 与 RenderThread；`SurfaceFrame` 另有 `display_frame_token`，对应 `DisplayFrame` 的 token；
-- jank type 是系统根据时间关系给出的卡顿分类，用于区分 App deadline、SurfaceFlinger CPU/GPU、Display HAL、prediction error 和 buffer stuffing（Producer 提交过快导致 buffer 堆积） 等方向。
+- jank type 是系统根据时间关系给出的卡顿分类，用于区分 App deadline、SurfaceFlinger CPU/GPU、Display HAL、prediction error 和 buffer stuffing（Producer 提交过快导致 buffer 堆积）等方向。
 
 [Perfetto 文档](https://perfetto.dev/docs/data-sources/frametimeline#ui) 把常规 App buffer 帧的 actual 区间概括为：从应用帧回调开始，到 buffer 提交和 GPU 完成两者中较晚的时刻结束。这里的提交指帧送到 SurfaceFlinger，未必是应用里 `queueBuffer()` 返回的时刻。
 
-Android 17 的 [`SurfaceFrame::setAcquireFenceTime()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#481) 有个例外：传入 `Fence::SIGNAL_TIME_PENDING` 时，结束点直接取 `mActualQueueTime`。看到 actual 提前结束，尤其在允许 latch 未完成 buffer 的路径上，还要核对 acquire fence 何时真正发出信号。这个端点既不能保证 GPU 已完成，也不代表画面已呈现。
+[`SurfaceFrame::setAcquireFenceTime()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#481) 有个例外：传入 `Fence::SIGNAL_TIME_PENDING` 时，结束点直接取 `mActualQueueTime`。看到 actual 提前结束，尤其在允许 latch 未完成 buffer 的路径上，我们还要核对 acquire fence 何时真正发出信号。这个端点本身说明不了 GPU 是否已完成，也说明不了画面是否已呈现。
 
-[`SurfaceFrame::traceActuals()` 及其调用方 `trace()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1172) 还有几个端点例外。没有实际开始时间时，起点回退到预测起点；预测已经失效时，用结束前的一段回退区间显示该帧，且不再输出对应的 expected slice；dropped 帧则以丢弃时刻 `mDropTime` 结束。所以 `Expired Prediction` 下的 actual 宽度只是回退区间的宽度，dropped 帧的结束点也只是丢弃时刻，两者和实测渲染耗时、呈现时刻都是两回事。工作实际发生在什么时候，要结合 `doFrame`、RenderThread、buffer 和 fence 记录确认。
+[`SurfaceFrame::traceActuals()` 及其调用方 `trace()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1172) 还有几个端点例外。没有实际开始时间时，起点回退到预测起点。预测已经失效时，用结束前的一段回退区间显示该帧，且不再输出对应的 expected slice。dropped 帧则以丢弃时刻 `mDropTime` 结束。所以 `Expired Prediction` 下的 actual 宽度只是回退区间的宽度，dropped 帧的结束点也只是丢弃时刻，两者和实测渲染耗时、呈现时刻都是两回事。工作实际发生在什么时候，要结合 `doFrame`、RenderThread、buffer 和 fence 记录确认。
 
-[Perfetto 的 FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline) 标注该功能从 Android 12 起可用，并注明 SurfaceView 尚不支持。所以目标设备是否为某个独立 Surface 生成了完整时间线，我们要按 Layer 和实际采集结果确认；Android 17 的 `SurfaceFrame::trace()` 在应用帧或显示帧的 token 无效时也会直接返回。缺少记录时，继续用 BufferQueue、事务与 fence 对照下游显示帧。
+[Perfetto 的 FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline) 标注该功能从 Android 12 起可用，并注明 SurfaceView 尚不支持。所以目标设备是否为某个独立 Surface 生成了完整时间线，我们要按 Layer 和实际采集结果确认；`SurfaceFrame::trace()` 在应用帧或显示帧的 token 无效时也会直接返回。缺少记录时，继续用 BufferQueue、事务与 fence 对照下游显示帧。
 
 私有 `TimelineItem`、`SurfaceFrame` 和 token 保存策略会随版本调整。所以应用开发者应依赖 Perfetto schema（Trace 数据字段及其关系的定义）、公共 API 和目标版本源码；旧版本的私有结构体定义随时会变，只适合当阅读材料。
 
@@ -1260,7 +1276,7 @@ API 33 增加：
 
 Android 13 的 `RuntimeShader` 让应用用 Android Graphics Shading Language（AGSL）编写运行时 shader，并作为 Canvas `Shader` 使用。Android 16 增加 `RuntimeColorFilter` 和 `RuntimeXfermode`，把 AGSL 扩展到颜色过滤和 source/destination（新绘制内容与目标中已有内容）混合。这两个类在 Android 17 源码中都标有 `@FlaggedApi(Flags.FLAG_RUNTIME_COLOR_FILTERS_BLENDERS)`。
 
-AGSL 属于 Canvas/HWUI 效果接口。复杂 shader、离屏 layer、模糊或多个 render pass（围绕一个渲染目标组织的一组 GPU 绘制） 的成本仍由实际内容与 GPU 决定，API 版本号本身给不出性能保证。
+AGSL 属于 Canvas/HWUI 效果接口。我们评估成本时，复杂 shader、离屏 layer、模糊或多个 render pass（围绕一个渲染目标组织的一组 GPU 绘制）的成本仍由实际内容与 GPU 决定，API 版本号本身给不出性能保证。
 
 ### Android 15–16：ARR、ANGLE 与 Vulkan 1.4
 
@@ -1278,9 +1294,9 @@ Android 16 / API 36 增加 `Display.hasArrSupport()` 和 `getSuggestedFrameRate(
 
 #### ANGLE 是可选 GLES-on-Vulkan 路径
 
-Android 15 起，ANGLE 作为可选兼容层把 OpenGL ES（GLES）调用映射到 Vulkan。官方仍支持 GLES，但不再为它主动开发新特性。让更多设备默认使用 ANGLE 是路线图，不能当成所有设备的现状。兼容性和性能表现仍要看设备、驱动和负载。
+Android 15 起，ANGLE 作为可选兼容层把 OpenGL ES（GLES）调用映射到 Vulkan。官方仍支持 GLES，但不再为它主动开发新特性。让更多设备默认使用 ANGLE 是路线图，和所有设备的现状是两回事。兼容性和性能表现仍要看设备、驱动和负载。
 
-GLES 应用、原生 Vulkan 应用和 HWUI 页面是三类对象，要分开对待；ANGLE 是否启用，和应用源码有没有迁移到 Vulkan API，是两个独立的问题。
+GLES 应用、原生 Vulkan 应用和 HWUI 页面是三类对象，我们要分开对待；ANGLE 是否启用，和应用源码有没有迁移到 Vulkan API，是两个独立的问题。
 
 #### Android 16 launch device 的 Vulkan 1.4
 
@@ -1298,7 +1314,7 @@ Android 17 的发布说明把 WebGPU 列为图形新能力。公开接口来自�
 
 [`alpha05` 与 `alpha06` 的发布说明](https://developer.android.com/jetpack/androidx/releases/webgpu#webgpu-1.0.0-alpha06) 均提示：库文档由 Google Gemini 生成，可能有误。涉及具体 API 时，应同时核对所用版本的源码与官方 WebGPU 规范；`alpha06` 的 `GPUSurface` 源文件也保留了这条提示。
 
-该库提供 Kotlin/Java 绑定，并以比 Vulkan 更高层的对象组织工作：adapter 表示可选 GPU 实现，device 是应用取得的逻辑 GPU 设备，queue 接收提交，command buffer（批量记录并提交 GPU 命令的对象） 保存待执行命令，WGSL 是 WebGPU Shading Language。
+该库提供 Kotlin/Java 绑定，并以比 Vulkan 更高层的对象组织工作：adapter 表示可选 GPU 实现，device 是应用取得的逻辑 GPU 设备，queue 接收提交，command buffer（批量记录并提交 GPU 命令的对象）保存待执行命令，WGSL 是 WebGPU Shading Language。
 
 WebGPU 出现之后，View/Compose、WebView 和现有 GLES 应用仍然走各自原来的后端。所以我们分析使用 WebGPU 的应用时，把它按独立 GPU API 和工作提交路径处理：离屏 compute（通用 GPU 计算）只跟踪 buffer、texture 与 queue；绘制到屏幕时，再沿 `GPUSurface` 的 current texture（当前可供渲染的一张交换链图像）、`present()`、目标 `ANativeWindow`、BufferQueue 和最终 SurfaceFlinger Layer 追踪。
 
@@ -1314,23 +1330,23 @@ Android 17 起，应用可以在 manifest 中请求优先使用 ANGLE 作为 GLE
 </application>
 ```
 
-这项请求还有设备条件。Android 17 的 [`GraphicsEnvironment.queryAngleChoice()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java#565) 在处理这项 metadata 时，会跳过 `ro.soc.et` 为 true 的 Essential Tier 设备、被系统判为低内存的设备，以及 `ro.vendor.api_level` 小于 `202604` 的设备；该属性未设置时按 `0` 处理。因此，升级到 Android 17、GPU 支持 Vulkan，都不足以保证这项 manifest 请求会被采纳。
+这项请求还有设备条件。[`GraphicsEnvironment.queryAngleChoice()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java#565) 在处理这项 metadata 时，会跳过 `ro.soc.et` 为 true 的 Essential Tier 设备、被系统判为低内存的设备，以及 `ro.vendor.api_level` 小于 `202604` 的设备；该属性未设置时按 `0` 处理。因此，升级到 Android 17、GPU 支持 Vulkan，都不足以保证这项 manifest 请求会被采纳。
 
 这些限制针对 manifest 偏好分支。源码会先读取全局和按应用的驱动设置、平台 allowlist（允许名单），再按 feature flag 处理 denylist（排除名单）和游戏策略。更早的分支可能直接决定选择；manifest 请求被跳过，只说明偏好分支没有采纳它，设备仍然可能用上 ANGLE。
 
-排查时，先查 `ro.soc.et`、`ro.vendor.api_level` 和系统的低内存判定，再看 `GraphicsEnvironment` 的选择日志、按应用设置与平台名单。[源码还提醒](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java#886)，`ANGLE In Use` 提示发生在库加载完成前；最后还要读取当前 EGL/GLES context 的 renderer/driver，确认加载结果。平台无法使用 ANGLE 时会回退厂商 GLES driver，manifest 本身不保证选中哪个实现。
+我们排查时，先查 `ro.soc.et`、`ro.vendor.api_level` 和系统的低内存判定，再看 `GraphicsEnvironment` 的选择日志、按应用设置与平台名单。[源码还提醒](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java#886)，`ANGLE In Use` 提示发生在库加载完成前；最后还要读取当前 EGL/GLES context 的 renderer/driver，确认加载结果。平台用不了 ANGLE 时会回退厂商 GLES driver，manifest 本身也不保证选中哪个实现。
 
 #### API 37 的 frame-rate/velocity mapping
 
 API 37 的 [`Display.getFrameRateVelocityMapping()`](https://developer.android.com/reference/android/view/Display#getFrameRateVelocityMapping()) 返回当前 Display 的滚动速度阈值和对应帧率。公开契约是只读、非空列表。窗口从内屏移到外屏，或收到 `DisplayListener.onDisplayChanged()` 时，要从窗口当前所在的 Display 重新查询。
 
-有些滚动控件已经会上报速度，应用不用重复查表、逐帧请求帧率。比如 Android 17 的 [`ScrollView`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/widget/ScrollView.java#1640) 在速度功能启用时，自己把滚动速度交给 View。自定义滚动控件如果走这条路径，用 API 35 的 [`setFrameContentVelocity()`](https://developer.android.com/reference/android/view/View#setFrameContentVelocity(float)) 上报 **px/s**。速度只对接下来绘制的一帧有效，平滑滚动或惯性滑动期间要逐帧更新。[官方说明](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate) 还区分了手指按住时的触摸提频和抬手后的惯性滑动调节；非滚动控件调用速度接口不会获得这项滚动优化。
+有些滚动控件已经会上报速度，应用不用重复查表、逐帧请求帧率。比如 [`ScrollView`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/widget/ScrollView.java#1640) 在速度功能启用时，自己把滚动速度交给 View。自定义滚动控件如果走这条路径，用 API 35 的 [`setFrameContentVelocity()`](https://developer.android.com/reference/android/view/View#setFrameContentVelocity(float)) 上报 **px/s**。速度只对接下来绘制的一帧有效，平滑滚动或惯性滑动期间要逐帧更新。[官方说明](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate) 还区分了手指按住时的触摸提频和抬手后的惯性滑动调节；非滚动控件调用速度接口不会获得这项滚动优化。
 
 使用 `RecyclerView` 或 `NestedScrollView` 时还要检查 AndroidX 依赖，文档列出的对应版本为 `recyclerview` 1.4.0 和 `core` 1.15.0。
 
 注意，映射表的单位是 **dp/s**。在 `frameRateMappingApi()` 开启且当前 Display 映射非空时，[`View.convertVelocityToFrameRate()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#35040) 先用 px/s 除以 density，再[逐项比较阈值](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#35221)，以首项帧率为初值，每达到一个阈值就改用该项帧率（比较条件是 `>=`）。以[默认表](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/display/config/FrameRateVelocityData.java#180)为例，速度刚好达到 300 dp/s 就能选中 120 fps。这里的 120 fps 只是候选值。设备可配置其他映射，未走这条分支时还有其他回退规则。
 
-在 Perfetto 中启用 `view` 类别后，可以搜 `setFrameContentVelocity` 和 `votePreferredFrameRate`。先确认速度有没有逐帧更新，再对照同一 View 的显式帧率偏好和窗口内其他 View 的请求。最后沿显示帧的 present 记录检查实际节奏，别把一次投票读成面板已经切换刷新率。
+在 Perfetto 中启用 `view` 类别后，我们可以搜 `setFrameContentVelocity` 和 `votePreferredFrameRate`。先确认速度有没有逐帧更新，再对照同一 View 的显式帧率偏好和窗口内其他 View 的请求。最后沿显示帧的 present 记录检查实际节奏，别把一次投票读成面板已经切换刷新率。
 
 #### 当前的标准 HWUI 主线
 
@@ -1368,7 +1384,7 @@ Track 是 Perfetto 中按线程、计数器或数据源组织的时间轴，slic
 
 #### 2. Android 5.0+ 分开 UI 与 RenderThread
 
-UI 线程慢时看 input、animation、traversal、measure/layout 和 display-list record；RenderThread 慢时继续分辨 CPU、资源、buffer、fence、GPU submit 和 completion。区分这两段要靠各自的 slice，最长的那条 slice 本身给不出 GPU/CPU 结论。
+UI 线程慢时看 input、animation、traversal、measure/layout 和 display-list record；RenderThread 慢时继续分辨 CPU、资源、buffer、fence、GPU submit 和 completion。我们区分这两段，靠的是各自的 slice，最长的那条 slice 本身给不出 GPU/CPU 结论。
 
 #### 3. Android 11+ 同时看 BLAST、BufferQueue 和 transaction
 
@@ -1390,6 +1406,8 @@ UI 线程慢时看 input、animation、traversal、measure/layout 和 display-li
 App 可能以 30 fps 更新，显示以 60/90/120 Hz 或 ARR 步进工作；多个 Layer 也可能按不同 cadence（内容更新与显示刷新的节奏关系）运行。所以我们判断一帧是否准时，按选定的 timeline 和 deadline 来算；16.67 ms 只是其中一种情况，在刷新率可变的设备上拿它当通用预算会出错。
 
 ### API、平台实现与设备能力三个层次
+
+下表把“支持某个能力”分成几层，每层给出例子和对应的检查方式：
 
 | 层次 | 例子 | 正确检查方式 |
 | --- | --- | --- |
