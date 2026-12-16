@@ -22371,6 +22371,192 @@
       "summary": "2.2 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「帧率、刷新率与截止时间」2.0 = physical refresh / flow；次差 H2「模式切换、应用适配与抖动」1.0 = PLL；全文 regloss 7 另含 DRM/KMS / HWC / divisor / touch boost 四组跨 H2），停在 rank 第 16 行（第 20 行阈值 1.9，前面全为 iCloud 重复文件），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1（第 6 轮，53→101）；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T21:50:51.971982+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/09-thermal-throttling-performance.md",
+      "close_note": "已按 shutdownIfNeeded 与 PowerManager 的常量值改为 thermal 和 thermal,battery，区分单传感器请求与全局回调。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "created_at": "2026-12-16T22:42:08.229377+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "details": "按传感器核对 shutdownIfNeeded() 的参数，区分系统调用和应用可见状态。",
+      "id": "finding-870975f8ce2d",
+      "log_path": "logs/audit/2026-12-16-20261216-223557-idle-audit-0e16ba0f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java@android-17.0.0_r1",
+        "frameworks/base/core/java/android/os/PowerManager.java@android-17.0.0_r1"
+      ],
+      "status": "fixed",
+      "summary": "热关机请求的两种原因字符串与 PowerManager 定义不符",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-16T22:48:53.931055+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/09-thermal-throttling-performance.md",
+      "close_note": "已区分多路阈值、当前热状态、预测预热和事件过滤，说明丢失预测不能触发直接恢复。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "created_at": "2026-12-16T22:42:08.305393+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "details": "核对旧设备的多传感器聚合、预测预热、注册首报、事件筛选及缺少预测时的回退。",
+      "id": "finding-773a344d826a",
+      "log_path": "logs/audit/2026-12-16-20261216-223557-idle-audit-0e16ba0f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/core/java/android/os/PowerManager.java@android-17.0.0_r1",
+        "frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java@android-17.0.0_r1",
+        "https://developer.android.com/reference/android/os/PowerManager.OnThermalHeadroomChangedListener",
+        "https://developer.android.com/games/optimize/adpf/thermal"
+      ],
+      "status": "fixed",
+      "summary": "把 headroom 阈值当成当前档位、把显著差值当成独立回调来源，容易误判温升与恢复",
+      "type": "api-contract",
+      "updated_at": "2026-12-16T22:48:54.027802+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/09-thermal-throttling-performance.md",
+      "close_note": "按 API 31 和 36 的签名区分时长与时刻，给出默认参数、异常和最小查询间隔。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "created_at": "2026-12-16T22:42:08.379942+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "details": "区分周期目标、上个周期实耗、可空查询参数及设备不支持时的行为。",
+      "id": "finding-d67c83b2d471",
+      "log_path": "logs/audit/2026-12-16-20261216-223557-idle-audit-0e16ba0f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/PerformanceHintManager.Session",
+        "https://developer.android.com/reference/android/os/health/SystemHealthManager"
+      ],
+      "status": "fixed",
+      "summary": "性能提示的目标时长与截止时刻混用，容量查询漏写参数",
+      "type": "api-contract",
+      "updated_at": "2026-12-16T22:48:54.127852+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/09-thermal-throttling-performance.md",
+      "close_note": "已按模式声明区分游戏侧优化与系统干预，补充 CUSTOM、服务判空、缩放警告与固定性能模式测试边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "created_at": "2026-12-16T22:42:08.459187+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "details": "核对按模式声明、CUSTOM 的兼容返回值、干预与基准测试的适用边界。",
+      "id": "finding-fbd975581541",
+      "log_path": "logs/audit/2026-12-16-20261216-223557-idle-audit-0e16ba0f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/GameManager",
+        "https://developer.android.com/games/optimize/adpf/gamemode/gamemode-interventions",
+        "frameworks/base/services/core/java/com/android/server/app/GameManagerService.java@android-17.0.0_r1",
+        "https://developer.android.com/games/optimize/adpf/fixed-performance-mode"
+      ],
+      "status": "fixed",
+      "summary": "续航优先模式被限定为游戏内策略，遗漏 OEM 干预及模式适用条件",
+      "type": "availability",
+      "updated_at": "2026-12-16T22:48:54.227873+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/09-thermal-throttling-performance.md",
+      "close_note": "已区分应用帧与合成超时，标注 FrameTimeline 可用条件和热状态计数器空窗，说明 reset 以缓存重算。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "created_at": "2026-12-16T22:42:08.539595+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "details": "区分应用与合成阶段、数据源可用条件及只在状态变化时写入的跟踪计数器。",
+      "id": "finding-13a340fe8a4d",
+      "log_path": "logs/audit/2026-12-16-20261216-223557-idle-audit-0e16ba0f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java@android-17.0.0_r1",
+        "external/perfetto/protos/perfetto/trace/android/frame_timeline_event.proto@android-17.0.0_r1"
+      ],
+      "status": "fixed",
+      "summary": "FrameTimeline 的应用超时和 SurfaceFlinger GPU 合成超时容易混淆",
+      "type": "diagnostic-scope",
+      "updated_at": "2026-12-16T22:48:54.331875+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/09-thermal-throttling-performance.md",
+      "close_note": "已按 isJobRestricted 分支、条件原因和公开诊断 API 说明可用性，避免将 DEVICE_STATE 直接归因为热。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "created_at": "2026-12-16T22:42:08.618809+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-223557-idle-audit-0e16ba0f",
+      "details": "核对 TOP_APP 豁免、双开关条件与通用 DEVICE_STATE 的归因限制。",
+      "id": "finding-3b129c42eaf4",
+      "log_path": "logs/audit/2026-12-16-20261216-223557-idle-audit-0e16ba0f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/apex/jobscheduler/service/java/com/android/server/job/restrictions/ThermalStatusRestriction.java@android-17.0.0_r1",
+        "https://developer.android.com/reference/android/app/job/JobParameters",
+        "https://developer.android.com/reference/android/app/job/JobScheduler"
+      ],
+      "status": "fixed",
+      "summary": "JobScheduler 内部热原因分支与应用可依赖的诊断信息未分清",
+      "type": "api-availability",
+      "updated_at": "2026-12-16T22:48:54.433116+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/05-background-audio-audiotrack-offload.md",
+      "close_note": "取代记录：本条的「第 20 行阈值」文本因 rank 行解析错误写成空白（summary 与 details 各一处）。内容不变，由同一 run 的新 finding 重新登记；本条关闭为 wontfix 只为避免两条 open 记录并存。",
+      "closed_by": "aiw-chinese-rewrite",
+      "closed_run_id": "20261216-223057-cn-rewrite-8ebf0e865595cdb3",
+      "created_at": "2026-12-16T22:45:03.178908+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-223057-cn-rewrite-8ebf0e865595cdb3",
+      "details": "第五轮 cn-rewrite（20261216-223057-cn-rewrite-8ebf0e865595cdb3）复核确认的结构下限，与第四轮（20261213-220007）结论一致；第四轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0、banned 0、long_paras 0；改写前正文只剩 1 句 >80 汉字带分号的长句（原 L651，本轮按分号拆句、文字不变），无缺 lead-in 的表格、无括号后多余空格，6 处双空行本轮收成单空行。本轮唯一改善杠杆是「我们」+7（37→44：7 个原先为 0 的 H3/H4 各在判断句 / 指令句上加讲述者），diff +8/−14，GPT 审查 {\"ok\": true} 一轮。\n最差 H2「后台播放资格、生命周期与功耗」score 2.0 = regloss 2（本轮改写后行号）：\n1) WakeLock ×2：L102「WakeLock（唤醒锁）」/ L107「WakeLock（阻止设备休眠的唤醒锁）」。\n2) AppOps ×2：L128「AppOps（按操作检查权限的机制）」/ L265「AppOps（系统按操作检查调用方是否获准的机制）」。\n次差 H2「AudioTrack 缓冲、Offload 与设备能力」score 2.0 = regloss 2：\n3) codec provenance ×2：L487「codec provenance（编解码格式来源）」/ L498「codec provenance（原始内容的编解码格式来源）」。\n4) support bitmask ×2：L524「support bitmask（支持位掩码）」/ L658「support bitmask（支持位掩码，以二进制位表示能力）」。\n这些都是同术语在不同位置给出的不同解释。compare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前第 18-19 行（2.0 / 2.0），改后第 20-21 行（分数不变，底线未动），第 20 行阈值 ；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-a268dff83624 / finding-765cd7a4b38d 的处理，在非 cn-rewrite 提交里：WakeLock 保留 L102 首次括注，L107 改为裸术语（「阻止设备休眠」的限定并入正文）；AppOps 保留 L128，L265 改为裸术语（或统一为同一条释义）；codec provenance 把首次 L487 改用 L498 的完整释义「原始内容的编解码格式来源」、L498 改裸术语（或两处同文）；support bitmask 保留 L524，L658 改为裸术语（「以二进制位表示能力」并入正文）。合并后两个可排名 H2 都降到 0.0，本章退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-f25d4d64ed4b",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261216-223057-cn-rewrite-8ebf0e865595cdb3）"
+      ],
+      "status": "wontfix",
+      "summary": "25.5 受保护括注构成 rank 结构下限（最差 H2「后台播放资格、生命周期与功耗」2.0 = WakeLock、AppOps 两组同术语不同解释的括注；另一 H2「AudioTrack 缓冲、Offload 与设备能力」2.0 = codec provenance、support bitmask 两组），第 5 轮后仍在 rank --top 80 第 20-21 行（第 20 行阈值 ），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T22:50:54.732966+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/05-background-audio-audiotrack-offload.md",
+      "created_at": "2026-12-16T22:45:03.241240+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-223057-cn-rewrite-8ebf0e865595cdb3",
+      "details": "原句两处（本轮改写后行号，均逐字保留）：L109「Media3（Jetpack 媒体库）、Codec2（Android 多媒体编解码框架）和多媒体管线见 13.12。」；L401「MediaCodec（编解码接口）、Media3 与播放管线详见 13.12 节。」。核对 src/SUMMARY.md：L162 = 13.11 视频 Overlay、Media3 与专业编解码管线（part2-performance/ch13-rendering-pipelines/11-video-overlay-media3-codec-pipeline.md，正文 Media3 ×46、Codec2 ×22、MediaCodec ×57）；L163 = 13.12 Android 17 游戏引擎渲染链路（12-game-engine.md，正文 Codec2 ×0、MediaCodec ×0、Media3 ×2）；part2-performance/ch08-responsiveness/README.md L35 也写「多媒体和游戏的端到端分析分别见 13.11 与 13.12」。另外 frontmatter related_chapters 含 '13.10'（Camera 管线，正文未引用），既无 13.11 也无 13.12。aiw-chinese-rewrite 车道技术事实冻结，本轮未改动这两句；建议技术车道把两处 13.12 改为 13.11，并评估是否把 related_chapters 的 '13.10' 换成或补上 '13.11'。同文其他交叉引用（1.20 / 5.3 / 25.2 / 13.10 以外）本轮抽查与 SUMMARY 一致。",
+      "id": "finding-bb313e8fdbd2",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261216-223057-cn-rewrite-8ebf0e865595cdb3）"
+      ],
+      "status": "open",
+      "summary": "25.5 正文两处把 Media3 / Codec2 / MediaCodec 多媒体管线指向 13.12（SUMMARY 中 13.12 是「Android 17 游戏引擎渲染链路」），对应章节应为 13.11「视频 Overlay、Media3 与专业编解码管线」；cn-rewrite 技术事实冻结未改，待技术车道修正",
+      "type": "wrong-crossref",
+      "updated_at": "2026-12-16T22:45:03.241240+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/05-background-audio-audiotrack-offload.md",
+      "created_at": "2026-12-16T22:50:54.796797+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-223057-cn-rewrite-8ebf0e865595cdb3",
+      "details": "第五轮 cn-rewrite（20261216-223057-cn-rewrite-8ebf0e865595cdb3）复核确认的结构下限，与第四轮（20261213-220007）结论一致；第四轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开（首条登记 finding-f25d4d64ed4b 因阈值文本空白关闭，本条为取代记录）。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0、banned 0、long_paras 0；改写前正文只剩 1 句 >80 汉字带分号的长句（原 L651，本轮按分号拆句、文字不变），无缺 lead-in 的表格、无括号后多余空格，6 处双空行本轮收成单空行。本轮唯一改善杠杆是「我们」+7（37→44：7 个原先为 0 的 H3/H4 各在判断句 / 指令句上加讲述者），diff +8/−14，GPT 审查 {\"ok\": true} 一轮。\n最差 H2「后台播放资格、生命周期与功耗」score 2.0 = regloss 2（本轮改写后行号）：\n1) WakeLock ×2：L102「WakeLock（唤醒锁）」/ L107「WakeLock（阻止设备休眠的唤醒锁）」。\n2) AppOps ×2：L128「AppOps（按操作检查权限的机制）」/ L265「AppOps（系统按操作检查调用方是否获准的机制）」。\n次差 H2「AudioTrack 缓冲、Offload 与设备能力」score 2.0 = regloss 2：\n3) codec provenance ×2：L487「codec provenance（编解码格式来源）」/ L498「codec provenance（原始内容的编解码格式来源）」。\n4) support bitmask ×2：L524「support bitmask（支持位掩码）」/ L658「support bitmask（支持位掩码，以二进制位表示能力）」。\n这些都是同术语在不同位置给出的不同解释。compare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前第 18-19 行（2.0 / 2.0，第 20 行 1.9）；改后第 21-22 行（2.0 / 2.0，第 20 行 2.0）。行号会随其他车道的脏文件在 18-22 之间浮动，分数不变，仍在 top-20 选择窗口边缘；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-a268dff83624 / finding-765cd7a4b38d 的处理，在非 cn-rewrite 提交里：WakeLock 保留 L102 首次括注，L107 改为裸术语（「阻止设备休眠」的限定并入正文）；AppOps 保留 L128，L265 改为裸术语（或统一为同一条释义）；codec provenance 把首次 L487 改用 L498 的完整释义「原始内容的编解码格式来源」、L498 改裸术语（或两处同文）；support bitmask 保留 L524，L658 改为裸术语（「以二进制位表示能力」并入正文）。合并后两个可排名 H2 都降到 0.0，本章退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-8c98ceb00162",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261216-223057-cn-rewrite-8ebf0e865595cdb3）"
+      ],
+      "status": "open",
+      "summary": "25.5 受保护括注构成 rank 结构下限（最差 H2「后台播放资格、生命周期与功耗」2.0 = WakeLock、AppOps 两组同术语不同解释的括注；另一 H2「AudioTrack 缓冲、Offload 与设备能力」2.0 = codec provenance、support bitmask 两组），第 5 轮后仍在 rank --top 80 第 21-22 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T22:50:54.796797+08:00"
     }
   ],
   "schema_version": 1
