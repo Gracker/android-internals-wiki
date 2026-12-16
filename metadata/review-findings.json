@@ -22310,6 +22310,21 @@
       "summary": "Perfetto 数据源枚举不能确定采集结果中的轨道名",
       "type": "observability",
       "updated_at": "2026-12-16T18:46:38.879194+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "created_at": "2026-12-16T19:41:13.643251+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-193057-cn-rewrite-4c001dec02aa1763",
+      "details": "第五轮 cn-rewrite（20261216-193057-cn-rewrite-4c001dec02aa1763）确认的结构下限，本轮之前第四轮（20261213-190007）只在 Obsidian 报告里提过，本轮按车道规则登记到问题池。最差 H2「事务、索引、查询计划与并发」score 2.48 = regloss 2 + jargon 0.48，neg 0、banned 0、long_paras 0；另一 H2「编码格式、对象分配与兼容性」1.26 = regloss 1 + jargon 0.26。compare 的删除括注检查要求旧 (term, gloss) 对在术语仍出现时逐字保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。位置（改写后行号）：Migration: L158（数据库迁移）/ L221（数据库结构迁移），同在 H2#1；ashmem: L365 同一句内两次加注（匿名共享内存）/（anonymous shared memory，匿名共享内存），H2#1；Macrobenchmark: L678（宏基准测试，H2#1）/ L851（从应用外部测量启动、滚动等场景）/ L946（Android 宏基准测试），后两处在 H2#2 构成 regloss 1。jargon 0.48 的 4 处都是有意保留的：L184 / L198 的「[源码锚点：…]」屋内标签（ch23/ch24 共 18 行同一写法，确指源码定位）；L244 文内锚点链接 URL `#room-3-与-sqlitedriver-迁移边界`（compare 冻结链接集合，对应 H3「Room 3 与 SQLiteDriver 迁移边界」）；L459 术语 gloss「刷新锚点（refresh anchor，刷新时重新加载的位置）」；H2#2 的 L897 gloss「仓储层（连接数据来源与业务模型的边界）」。rank --top 40 --exclude-days 3：改前改后都在第 14 行（2.5），第 20 行阈值 1.4（ch26-observability/03）；因此本章每次 3 天 cooldown 后都会再被选中。建议人工或 rework 车道处理：L221 改为裸术语 Migration（保留 L158 首次括注）；L365 只留一条括注（建议保留带英文全称的「ashmem（anonymous shared memory，匿名共享内存）」，前一处改裸术语，或反之）；L851 / L946 改为裸术语 Macrobenchmark（保留 L678 首次括注）。合并后 H2#1 地板降到 jargon 0.48、H2#2 降到 0.26，均低于阈值，本章退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-c3048a5ebe6b",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "24.2 受保护括注构成 rank 结构下限（最差 H2「事务、索引、查询计划与并发」2.5 = Migration、ashmem 两组不同解释括注 regloss 2 + 4 处保留的锚点/边界用词 jargon 0.48），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T19:41:13.643251+08:00"
     }
   ],
   "schema_version": 1
