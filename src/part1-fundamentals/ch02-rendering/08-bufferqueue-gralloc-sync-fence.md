@@ -2,7 +2,8 @@
 title: BufferQueue、Gralloc 与 Sync Fence
 chapter: '2.8'
 section: '2.8'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-16T13:43:41+08:00'
 applicable_versions: Android 4.1 (API 16) - Android 17 (API 37)
 tags:
   - bufferqueue
@@ -181,13 +182,15 @@ consolidated_from:
 
 ### 一组 slot（可循环复用的槽位索引）如何代替整帧复制
 
-BufferQueue 把一个 Producer 和一个 Consumer 连在一起，Producer 往里写内容，Consumer 从里读内容。`BufferQueueCore` 维护一组 slot（可循环复用的槽位），每个 slot（可复用的槽位索引）绑定一块 `GraphicBuffer`，旁边挂着队列元数据和同步对象。这里先分清两类对象：`GraphicBuffer` 是供图形组件共享的那块 buffer 本身，slot 只是反复引用它的编号。
+BufferQueue 把一个 Producer 和一个 Consumer 连在一起。`BufferQueueCore` 维护一组槽位，记录各自的状态、帧号和 fence。双方按 slot 编号找到当前绑定的 `GraphicBuffer`，Producer 往里写内容，Consumer 从中读取。
+
+槽位可以暂时为空，重新分配后也可能指向另一个 `GraphicBuffer`。要判断两帧是否复用了同一块 buffer，除了看 slot 编号，还得对照 buffer ID。
 
 `GraphicBuffer` 底层通常关联一块可跨进程、跨设备共享的 dma-buf（内核共享内存机制）。双方交接时，传递的只是 slot、buffer 引用、时间戳、crop、transform（旋转或翻转）、dataspace（颜色空间和传输特征）和 fence 这些轻量信息，整帧像素自始至终留在同一块内存里。
 
 fence 是异步读写的完成凭证。signal（发出完成信号）表示对应工作已经完成；acquire fence 约束下游何时可读，release fence 约束上游何时可复用，一进一出把一次交接两端的读写顺序都定下来。
 
-当然，“零拷贝”说的只是 BufferQueue 这一段交接。TextureView 回流、截图、格式转换或 SurfaceFlinger 的 client composition（由 GPU 合成多个输入图层）照样可能增加采样和输出 buffer。
+当然，“零拷贝”说的只是 BufferQueue 这一段交接。TextureView 回流、截图、格式转换或 SurfaceFlinger 的 CLIENT composition（由 RenderEngine 用 GPU 合成输入图层）照样可能增加采样和输出 buffer。
 
 Android 的可见 Surface 拓扑也不止一种。BLAST 是 BufferQueue Layer Aware Surface Transactions，用于把 App 窗口内容 buffer 与对应的图层事务关联起来。下文用 SF（SurfaceFlinger）代指 SurfaceFlinger，用 HWC（Hardware Composer，硬件合成器）代指 Hardware Composer（硬件合成器）。常见拓扑如下：
 
@@ -347,7 +350,7 @@ SF 的 release 信息还会携带当前刷新率对应的 acquired 数。对于 
 
 `GraphicBufferAllocator` 的 `sAllocList` 记录当前 handle、请求者和估算尺寸，用于 dump（状态转储）与 `mem.gralloc.*` trace；gralloc 是 Android 分配图形 buffer 的硬件抽象接口。条目在释放时移除，所以这张表只回答“现在挂着什么”，按规格查已释放 handle 要另找途径。稳定渲染中的“池化”，主要来自 slot 保留 `GraphicBuffer` 绑定。vendor allocator（厂商内存分配器）或驱动层是否另有 free-list（空闲对象表）、heap cache（堆缓存）或压缩布局，AOSP 这一层看不到，我们要从设备实现和对象身份去确认。
 
-清理 slot 时，释放的也只是 BufferQueue 自己持有的引用。Producer `Surface` 缓存、Consumer/BLAST/SF buffer cache、EGLImage、Vulkan import（图形 API 对该 buffer 建立的资源映射）、其他进程 handle，以及驱动仍然持有的 attachment（驱动仍持有的绑定），都可能延长底层分配的寿命。所以要分别确认三件事：slot 回到 `FREE`，slot 里的 `GraphicBuffer` 已经清空，底层物理页已经回收。
+清理 slot 时，释放的也只是 BufferQueue 自己持有的引用。Producer `Surface` 缓存、Consumer/BLAST/SF buffer cache、EGLImage、Vulkan import（图形 API 对该 buffer 建立的资源映射）、其他进程 handle，以及驱动在解除 attachment（设备与 DMA-BUF 的绑定）前持有的引用，都可能延长底层分配的寿命。所以要分别确认三件事：slot 回到 `FREE`，slot 里的 `GraphicBuffer` 已经清空，底层物理页已经回收。
 
 ### `dequeueBuffer()` 等待的精确条件
 
@@ -424,7 +427,7 @@ BLAST 初始化时创建 `BufferReleaseChannel` 两端，并通过独立的 `Sur
 
 ### BLAST 如何把 buffer 变成 transaction
 
-`ViewRootImpl.updateBlastSurfaceIfNeeded()` 在应用进程创建或更新 `BLASTBufferQueue`，再把它生成的 `Surface` 交给 HWUI（Android 的硬件加速 UI 渲染库）。BLAST 内部包含 Producer、`BufferQueueCore`、`BufferQueueConsumer` 和 `BLASTBufferItemConsumer`。
+`ViewRootImpl.updateBlastSurfaceIfNeeded()` 在应用进程中创建或更新 `BLASTBufferQueue`。窗口启用硬件加速时，HWUI 把内容画到 BLAST 提供的 `Surface` 上。BLAST 内部包含 Producer、`BufferQueueCore`、`BufferQueueConsumer` 和 `BLASTBufferItemConsumer`。
 
 以下调用骨架用于区分 App 侧 queue、BLAST acquire 和 SF buffer transaction；它展示的是责任顺序，这些调用未必在同一线程同步执行。
 
@@ -487,7 +490,9 @@ Android 13 起，`AutoSingleLayer` 允许 SurfaceFlinger 在严格条件下先 l
 | layer release fence | 每个被消费的 layer buffer | HWC/RenderEngine 经 SF 回到 BLAST/BufferQueue | 下游何时不再读、何时可复用 |
 | display present fence | 每个 display frame | HWC present 返回给 SF | 本轮 display present 到达 Android 显示栈可观察边界 |
 
-三类 fence 的粒度不同。present fence 按 display frame 生成，属于整个显示帧，和某一块 App buffer 之间没有一一对应关系。release fence 与 present fence 也是两类对象。走 CLIENT composition（由 RenderEngine/GPU 先合成）时，RenderEngine 会先消费输入 layer 的 fence，再为 client target（交给显示硬件的合成结果 buffer）产生自己的 acquire fence。这里的 client target（交给显示系统的 GPU 合成结果），说的就是这块交给显示硬件的合成结果 buffer。SF 还可能按 layer 使用方式合并或选择 release fence。
+present fence 对应整个显示帧，和单块 App buffer 没有一一对应关系。release fence 则对应图层使用的 buffer，SF 可能根据图层的使用方式选择或合并 release fence。
+
+以一次 CLIENT composition 为例，RenderEngine 读取各图层的 buffer 前，要先等对应的 acquire fence。GPU 把这些图层合成到 client target（交给显示硬件的合成结果 buffer）里。SF 把这块 buffer 和 GPU 的完成 fence 一起交给 HWC。对 HWC 来说，这条 fence 就是 client target 的 acquire fence。
 
 进入 kernel 后，native fence fd（文件描述符）由 `sync_file` 暴露，底层依赖 `dma_fence` 的 signal、callback 与 wait。公共 kernel 讲清的是通用同步机制；vendor GPU、DPU（显示处理单元）或 codec 在某台设备上为何晚 signal，要靠设备驱动、vendor trace 和调用现场来回答。
 
@@ -610,7 +615,9 @@ BLAST 的职责是把 buffer、frame number、fence 和受控 layer 状态放进
 
 BufferQueue 负责回答“哪个 slot 归谁使用”，Gralloc（graphics allocator，图形 buffer 分配接口）负责回答“按什么规格分配、怎样导入和访问”，DMA-BUF 负责回答“同一份 buffer 怎样被多个设备驱动和进程引用”。三者解决的是三个不同问题，我们分开看。
 
-我们先把几组容易混同的对象名分开。handle 是描述 buffer 及其文件描述符、私有整数等信息的不透明句柄；raw handle 是它尚未导入当前进程时的传输形态，imported handle 则是 Mapper（Gralloc 的导入与访问接口）导入后可供当前进程使用的形态。像素和元数据真正放在 backing storage 这块底层存储里，而 attachment（接入关系）说的是某个硬件设备已经把这块 DMA-BUF 接入自己的访问路径。关闭一个 fd（文件描述符）、释放一个 handle、解除一次 attachment 和回收 backing storage 是四个不同动作。
+我们先把几组容易混同的对象名分开。handle 是描述 buffer 及其文件描述符、私有整数等信息的不透明句柄；raw handle 是它尚未导入当前进程时的传输形态，imported handle 则是 Mapper（Gralloc 的导入与访问接口）导入后可供当前进程使用的形态。
+
+backing storage 是存放像素和元数据的底层存储。attachment 记录的是哪个硬件设备接入了这块 DMA-BUF。设备要通过 DMA 访问它，还得建立相应的映射。关闭一个 fd（文件描述符）、释放一个 handle、解除一次 attachment 和回收 backing storage 是四个不同动作。
 
 带着这组区分，我们再看下面几条结论：
 
@@ -630,9 +637,11 @@ Gralloc 的分配策略和 handle 布局由 SoC（System on Chip，系统级芯�
 1080 × 2400 × 4 = 10,368,000 bytes ≈ 9.9 MiB
 ```
 
-这个数只用于说明数量级。Gralloc 分配还可能包含每行末尾对齐用的 stride（相邻两行起点之间的跨度） padding（每行末尾的对齐填充）、多个 plane（分别存放亮度、色度等分量的平面）、压缩元数据、对齐区和实现私有区域。设备上的准确占用，我们要从 allocator 的实际返回去看。
+这个数只用于说明数量级。stride（相邻两行起点之间的跨度）可能包含行尾的 padding（对齐填充）。有些格式会把亮度、色度等分量放在不同的 plane（图像平面）里。Gralloc 分配的空间还可能包括压缩元数据、对齐区和实现私有区域。要查这块 buffer 在设备上分配了多少字节，我们得看 Gralloc 元数据里的分配大小。
 
-若每帧都把像素从应用复制到 SurfaceFlinger，60 fps 时仅这一处跨进程交接就要复制约 593 MiB/s 的像素数据；按源端读取一次、目标端写入一次计算，逻辑读写量合计约 1187 MiB/s。这只是紧密排布下的估算，实际 DRAM 流量还受缓存、压缩和实现影响。Android 因而让参与者共享 buffer，并用 handle 传递访问能力。共享之后仍然有真实的内存流量：GPU 渲染要写，SurfaceFlinger 或 HWC 要读，CLIENT composition（由 RenderEngine/GPU 合成）还会读取源图层并写入 client target。共享省掉的，是跨进程所有权转移所需的整帧复制。
+若每帧都把像素从应用复制到 SurfaceFlinger，60 fps 时仅这一处跨进程交接就要复制约 593 MiB/s 的像素数据；按源端读取一次、目标端写入一次计算，逻辑读写量合计约 1187 MiB/s。这只是紧密排布下的估算，实际 DRAM 流量还受缓存、压缩和实现影响。Android 因而让参与者共享 buffer，并用 handle 传递访问能力。
+
+共享省掉的是跨进程交接时的整帧复制。GPU 渲染要写，SurfaceFlinger 或 HWC 要读。执行 CLIENT composition 时，GPU 还要读取源图层，把合成结果写入 client target。
 
 ### 2. 从 API 到内核的分层
 
@@ -668,7 +677,7 @@ flowchart TD
 
 #### 2.1 GraphicBuffer 与 AHardwareBuffer
 
-`GraphicBuffer` 是 framework native 层的包装对象，保存 width、height、stride（相邻两行的跨度）、format、layer count、usage、generation number（区分 Surface 重新配置前后 buffer 的代次）、ID 和 handle；usage 描述的是预期的访问方式。像素本身并不在这个 C++ 对象里。
+`GraphicBuffer` 是 framework native 层的包装对象，保存 width、height、stride、format、layer count、usage、generation number（区分 Surface 重新配置前后 buffer 的代次）、ID 和 handle；usage 描述的是预期的访问方式。像素本身并不在这个 C++ 对象里。
 
 公开 NDK（Native Development Kit） API 从 Android 8.0/API 26 起提供 `AHardwareBuffer`，允许 native 应用分配、引用、描述这块 buffer，把 CPU 可访问地址映射出来，再把同一 buffer 导入 EGL 或 Vulkan。Java `HardwareBuffer` 从 API 26 起包装同类 native 对象。Android 10/API 29 及以上可先用 `AHardwareBuffer_isSupported()` 或 `HardwareBuffer.isSupported()` 检查 format、layer 与 usage 组合。查询返回支持时，实际分配仍可能因资源耗尽失败。API 26–28 没有这两个查询入口，直接检查分配调用的返回结果。系统版本达到 API 下限，说明接口可用。某个组合能否分配，我们仍以返回结果为准。
 
@@ -871,7 +880,7 @@ fence fd 和 buffer fd 各管各的，我们分开看：关闭 fence fd 只动�
 
 #### 6.1 CPU lock 也要处理同步与 cache
 
-`AHardwareBuffer_lock()` 从 API 26 起可用，要求 buffer 的 layer count 为 1，并接收一个 fence fd。fence 非负时，API 会在 lock 过程中等待。传入负值时，调用者要保证先前写入已经完成。lock 还可能因硬件工作尚未完成、缓存同步或实现条件而阻塞。多 plane（分别存放图像分量的平面）访问可用 API 29 起的 `AHardwareBuffer_lockPlanes()`，它同样不支持多 layer buffer。plane 与 layer 是两个概念。
+`AHardwareBuffer_lock()` 从 API 26 起可用，要求 buffer 的 layer count 为 1，并接收一个 fence fd。fence 非负时，API 会在 lock 过程中等待。传入负值时，调用者要保证先前写入已经完成。lock 还可能因硬件工作尚未完成、缓存同步或实现条件而阻塞。一个 layer 可以包含多个 plane。从 API 29 起，可以用 `AHardwareBuffer_lockPlanes()` 访问这些 plane，但它同样要求 buffer 只有一个 layer。
 
 我们创建 buffer 时必须声明兼容的 CPU usage。受保护 buffer 与 CPU read/write usage 互斥。CPU 写完后调用 `AHardwareBuffer_unlock()`：若传入 fence 输出指针，函数返回有效 fence fd 或 `-1`，调用者负责关闭有效 fd。若传入 `nullptr`，函数会阻塞到 unlock 工作完成。同一进程里的调用顺序，推不出其他设备何时能看到新内容。
 
@@ -1177,7 +1186,7 @@ SurfaceFlinger 交给 HWC 的 layer buffer 和 client target 都带 acquire fenc
 
 所以分析 trace 时，我们先看 `validateWasSkipped` 和 `PresentSucceeded` 的含义，再判断这一帧走的是哪条 present 路径。
 
-CLIENT composition（由 SurfaceFlinger 的 RenderEngine/GPU 完成合成）还会引入 RenderEngine GPU 工作和 client target。Layer acquire fence 保护源 buffer；RenderEngine 完成 client target 的 fence 再交给 HWC。此时 trace 里可能同时存在应用 GPU、SurfaceFlinger GPU 与 display fence，要按归属把 GPU fence 分给应用和 SurfaceFlinger 两边。
+排查 CLIENT composition 时，我们先看谁在等哪块 buffer。RenderEngine 等的是输入图层的 acquire fence，HWC 等的是 client target 的 acquire fence。如果本帧由 RenderEngine 重新合成，后者对应 SurfaceFlinger 的 GPU 工作。trace 里同时出现应用 GPU、SurfaceFlinger GPU 和 display 的 fence 时，别把合成耗时也算到应用头上。
 
 ### 7. Fence merge 的语义
 
@@ -1249,7 +1258,7 @@ Fence wait 是因果链的观察点，它本身只是一次等待。我们先确
 
 #### 10.1 可用的 trace 事件
 
-内核的 `include/trace/events/dma_fence.h` 定义了 emit、init、destroy、enable_signal、signaled、wait_start 和 wait_end 等 tracepoint（内核跟踪事件点）。下面的 Perfetto ftrace 配置用于在 userdebug 构建或有 root 权限的环境中验证 fence 生命周期。
+内核的 `include/trace/events/dma_fence.h` 定义了 emit、init、destroy、enable_signal、signaled、wait_start 和 wait_end 等 tracepoint。下面的 Perfetto ftrace 配置用于在 userdebug 构建或有 root 权限的环境中验证 fence 生命周期。
 
 ```text
 data_sources {
