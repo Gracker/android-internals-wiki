@@ -142,7 +142,6 @@ last_consolidated_at: '2026-08-24'
 
 每一步我们都记下帧 token（标识）、进程、线程、layer 和时间区间；界面里位置相邻的 slice 可能属于后台事件，所以归组按 token 和时间区间来，光凭位置容易误归因。
 
-
 ### 抓取前先固定现场
 
 进入采集之前，我们先固定现场。复现记录至少要包含：设备与 build、应用版本、刷新率/显示模式、温控状态、是否充电、前后台状态、页面与手势脚本、复现次数，以及首次运行还是稳态运行。涉及 SurfaceView、WebView、Camera、Video、Flutter、游戏或 Native Graphics 时，还要记录 Producer（图形内容生产者）、Surface 与 layer 结构。
@@ -150,7 +149,6 @@ last_consolidated_at: '2026-08-24'
 “竞品不卡”是一条比较线索：两个应用可能使用不同的刷新率请求、Surface 结构、解码路径和画质，设备或系统瓶颈要先排除。问题只在低端设备上复现时，我们先把计算量、内存带宽、GPU、I/O 与温控因素分开看，再判断是不是 CPU 调度的问题。
 
 采集时长由复现概率决定。稳定复现适合短 trace，以减少无关数据；偶发问题适合使用 ring buffer（环形缓冲区）、触发式停止或多轮采样。trace buffer（跟踪缓冲区）的大小要覆盖目标窗口，采集结束还要检查有没有丢数据。
-
 
 ### 基础 Perfetto 配置
 
@@ -201,7 +199,6 @@ duration_ms: 15000
 
 采集结束后，我们先核对 `traced` / `traced_probes` 有没有报错、数据源是否启动、目标 App 是否出现在 atrace 中、FrameTimeline 表是否有记录，以及 trace buffer 是否发生 overwrite（旧数据被覆盖）。某项数据缺失时，先检查数据源支持、采集配置、目标时间窗口、过滤条件，以及这条路径是否在工具覆盖范围内；另一种可能是现场本来就没有触发相应事件。一条空轨道说明的只是这一列没有数据；结论里写清哪些数据暂时拿不到，以及下一步补采什么。
 
-
 ### 帧级定位：Expected、Actual 与两类 token（帧标识）
 
 在 Perfetto 里圈定异常帧，Android 12 / API 31 起的标准入口是 FrameTimeline。应用的 SurfaceFrame 和 SurfaceFlinger 的 DisplayFrame 各有一对 expected/actual timeline（预期/实际时间线）；Perfetto 通过 flow（跨轨道关联线）把两者关联起来。`surface_frame_token` 与 `display_frame_token` 是不同标识，一个 DisplayFrame 可以合成多个 layer frame。
@@ -215,7 +212,6 @@ duration_ms: 15000
 - flow 指向的 DisplayFrame，以及 SF（SurfaceFlinger）侧的 GPU composition（GPU 合成）与 present（呈现）状态。
 
 颜色只用于导航。红色、黄色或浅绿色都只是界面提示，我们读取的是字段本身：`JankType` 是位标志，同一帧可能有多个原因。分析 `BufferStuffing`、Dropped、PredictionError 和显示模式切换时，还要读取相邻帧。
-
 
 SurfaceView、视频 overlay（硬件叠加层）、Camera 和某些引擎路径可能没有完整的 App FrameTimeline。这时我们改从目标 layer、buffer update、acquire fence（等待生产完成的同步栅栏）、SF latch（锁定本帧 buffer）、composition type（合成类型）、present fence（显示呈现栅栏）与 release fence（buffer 可复用栅栏）把这条链上的记录组织起来。
 
@@ -244,7 +240,6 @@ RenderThread 的 `DrawFrame` 较长时，我们先分清时间去了哪里：Run
 
 `onMessageReceived` 是旧版和底层 trace 中常见的 SF 工作入口，但 slice 名称、拆分方式和厂商插桩都会变化。现代分析优先依赖 DisplayFrame、flow 与明确的 SF/HWC 事件；SF 有没有做合成，以 DisplayFrame 与 flow 为准，slice 名称只作参考。
 
-
 ### CPU 调度与等待状态
 
 线程状态要放回 Linux 调度语义里解释，我们逐个状态给出对应的动作（[Perfetto 调度文档](https://perfetto.dev/docs/data-sources/cpu-scheduling)、[基线状态编码](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/types/task_state.cc)）：
@@ -265,7 +260,7 @@ Runnable（可运行但尚未获得 CPU） duration（持续时间）量的是�
 
 `D` 状态的范围比存储 I/O 宽：fence、驱动、页错误和其他内核 wait queue（等待队列）都可能形成不可中断等待。具体在等什么资源，要有 `blocked_function`、`io_wait` 与相邻事件共同支持才写得上去。
 
-### FrameMetrics 与 JankStats（应用内卡顿监测库） 的线上角色
+### FrameMetrics 与 JankStats（应用内卡顿监测库）的线上角色
 
 `Window.OnFrameMetricsAvailableListener` 从 API 24 起提供 HWUI 窗口的逐帧指标。listener（监听器）会在指定 Handler（消息处理器）上回调，处理过慢会产生 `dropCountSinceLastInvocation`；这个 drop count 表示指标回调丢失，和显示帧被 SurfaceFlinger 丢弃是两回事。跨线程保存数据时，我们应复制 `FrameMetrics`，避免后续回调复用同一对象带来数据变化。
 
@@ -280,7 +275,6 @@ Runnable（可运行但尚未获得 CPU） duration（持续时间）量的是�
 `TOTAL_DURATION` 里部分阶段可能并行执行，各阶段耗时简单相加未必等于总数。API 31 及更高版本可以用 `TOTAL_DURATION < DEADLINE` 判断应用是否满足该帧预算；这仍是 HWUI 窗口视角，独立 Surface 的像素生产和显示末端要另外查证。
 
 `JankStats` 在 FrameMetrics 和平台计时数据上增加启发式 jank 判断和 UI state（界面状态）。它适合回答“哪个页面或交互经常出问题”；Perfetto 用于解释具体帧的跨进程原因。线上数据按设备、刷新率、场景和版本聚合，不同 API 级别的精度要分开对待。
-
 
 第三方应用的 Perfetto SDK 主要提供进程内 Track Event（轨道事件）和受支持的 tracing session（跟踪会话）；要读取任意 ftrace（Linux 内核跟踪）、SurfaceFlinger 或其他进程的数据，需要平台权限。开发环境可以通过 adb/Android Studio 采集系统 trace；生产环境要使用平台允许的 profiling API（性能分析接口）、设备策略或应用内指标，并清楚记录缺少哪些数据源。
 
@@ -467,10 +461,9 @@ ORDER BY b.client_dur DESC;
 - [ ] 比较 jank 类型、帧间隔分布、关键 slice/wait（执行区间/等待）和业务指标；
 - [ ] 结论复现不出来时，保留不确定性和下一轮采集项。
 
-
 ### 常见失误
 
-前面各节提到的判断坑，这里集中列成一张表，写结论前可以对照一遍。
+前面各节提到的判断坑，这里集中列成一张表，写结论前我们可以对照一遍。
 
 | 失误 | 修正 |
 |------|------|
@@ -488,7 +481,7 @@ ORDER BY b.client_dur DESC;
 
 - Platform（平台层）：FrameTimeline、FrameMetrics、HWUI、SurfaceFlinger 和 Perfetto stdlib（标准库）的机制以文首的源码基线为准。
 - Kernel（内核）：调度、Binder、blocked reason、dma-fence（设备缓冲同步栅栏）、PSI 与内存回收同样以文首的内核基线为准。
-- 版本演进：Android 12 前没有 FrameTimeline；API 24 起有 FrameMetrics，API 31 增加 `GPU_DURATION` / `DEADLINE`，API 36 增加 `FRAME_TIMELINE_VSYNC_ID`。历史工具可保留，分析时优先使用现代字段。
+- 版本演进：Android 12 前没有 FrameTimeline；API 24 起有 FrameMetrics，API 31 增加 `GPU_DURATION` / `DEADLINE`，API 36 增加 `FRAME_TIMELINE_VSYNC_ID`。历史工具可保留，分析时我们优先使用现代字段。
 
 ## 滚动、动画、启动与交互场景
 
@@ -507,7 +500,6 @@ ORDER BY b.client_dur DESC;
 5. 回到责任线程，检查执行时间、Runnable 等待、锁、Binder、I/O、GC、GPU 和温控状态。
 
 60 Hz 的名义刷新间隔约为 16.67 ms，120 Hz 约为 8.33 ms，但它们只是参考值，直接拿来当任意线程的固定预算会出错：Choreographer 回调相位、应用 deadline（截止时间）、BufferQueue 状态、SurfaceFlinger 调度和显示模式都会改变一帧的可用时间。诊断目标应写成“该帧相对 expected timeline（预期时间线）在哪里开始偏离”，避免写成“整条管线必须在一个 VSync（垂直同步）间隔内全部结束”。
-
 
 #### 一张场景取证表
 
@@ -554,7 +546,6 @@ AndroidX RecyclerView 在系统跟踪中留下了自己的一组 slice；不同�
 
 布局容器没有固定的性能排名。ConstraintLayout 可以减少某些嵌套，也可能因约束求解、helper（辅助对象）或频繁变化增加工作。我们优化时依据的是目标 item 的 measure/layout 次数和耗时，先把这个量出来，再谈选哪个容器。
 
-
 #### 图片加载完成后的显示成本
 
 成熟的图片库通常会把网络请求和解码移到后台线程，但显示阶段仍会回到用户可见的渲染链路：
@@ -584,7 +575,6 @@ RenderThread 在某一帧运行于低容量 CPU，只能说明“当时在哪里
 - 相同工作量在正常帧和异常帧上的执行时间。
 
 应用侧据此要求线程固定运行在某个大核，通常行不通；系统或厂商团队若要修改调度策略，还需在 `android17-6.18-2026-06_r6` 对应的设备内核和 SoC（片上系统）调度实现上验证。通用内核提供调度、CPU 拓扑和 CPUFreq 等机制；设备的实际拓扑、频率/容量映射以及 GPU/HWC 可观测事件，还取决于 SoC、驱动、固件与构建配置。
-
 
 ### 页面切换：拆开内容准备、窗口事务与显示
 
@@ -674,7 +664,6 @@ Android 15 移除了预测性返回的开发者选项。应用完成 opt-in（�
 - `OnBackInvokedCallback`（平台，API 33 及更高版本）：只有 `onBackInvoked()`，在返回“提交”时回调。它同样没有 started/progressed/cancelled（开始/进行/取消）的进度语义。
 - `OnBackAnimationCallback`（平台，API 34 及更高版本）：在启用预测性返回的窗口上提供 `onBackStarted(BackEvent)`、`onBackProgressed(BackEvent)`、`onBackCancelled()` 和继承的 `onBackInvoked()`。应用可以直接注册平台接口，也可以通过 AndroidX Activity 1.8.0 及更高版本的上述回调处理进度。
 
-
 诊断要同时检查三个问题：
 
 - 平台或 AndroidX 手势进度回调是否短小、连续，取消路径（`onBackCancelled` / `handleOnBackCancelled`）能否恢复界面状态；
@@ -746,7 +735,6 @@ AOSP 的 Launcher3 提供 Workspace、CellLayout、Widget 与 Quickstep（手势
 
 诊断顺序可按对象展开：
 
-
 1. Launcher 主线程的输入、动画和 traversal；
 2. Launcher RenderThread/GPU；
 3. AppWidget 更新是否在同一时间进入 Launcher；
@@ -794,7 +782,6 @@ Task snapshot 通过 `TaskSnapshot` 携带 HardwareBuffer（硬件图形缓冲�
 
 应记录媒体 presentation timestamp（PTS，呈现时间戳）、解码输入/输出、目标 Surface 的 frame number、queue/acquire/release（入队/获取/释放）、display present 和音频时钟。UI 的 App FrameTimeline 正常时，独立视频 layer 未必在连续更新；视频连续时，控制栏动画也未必流畅，两条线要分别核对。
 
-
 HWC overlay 能减少 GPU 合成压力，但是否可用取决于格式、缩放、旋转、HDR（高动态范围）、受保护内容、其他 layers 与硬件资源。我们检查目标 layer 的实际 composition type，不依据 SurfaceView 或 MediaCodec 名称推断 overlay。详见[视频 Overlay、Media3 与专业编解码管线](../ch13-rendering-pipelines/11-video-overlay-media3-codec-pipeline.md)。
 
 ### 地图与 WebView 的承载方式
@@ -812,7 +799,6 @@ HWC overlay 能减少 GPU 合成压力，但是否可用取决于格式、缩放
 - 独立 layer 与宿主控件的更新是否落在同一 display frame。
 
 SurfaceView 与 TextureView 的差别参见[SurfaceView 与 TextureView 渲染管线](../ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md)。
-
 
 #### WebView
 
@@ -872,7 +858,7 @@ RecyclerView、Fragment、WebView provider 和地图 SDK 都可以独立更新�
 7. 修复改变了哪项可测量的指标，相邻正常帧和异常帧是否收敛？
 8. 结论依赖的平台、AndroidX、WebView provider、OEM 和 kernel 版本是什么？
 
-场景归类的作用是缩小待检查的范围；归因仍要依靠源码、trace 和对照实验。查到 Surface、进程或显示这一层就停下时，结论也只写到当前层级。
+我们用场景归类缩小待检查的范围；归因仍要依靠源码、trace 和对照实验。查到 Surface、进程或显示这一层就停下时，结论也只写到当前层级。
 
 ## 案例：从现场证据到修复判断
 
@@ -887,7 +873,6 @@ RecyclerView、Fragment、WebView provider 和地图 SDK 都可以独立更新�
 - 温控案例采用 Android Developers 发布的 Netmarble ADPF（Android Dynamic Performance Framework，Android 动态性能框架）案例，保留官方披露的效果数字。
 
 截图只能证明作者当时观察到的现象；可以逐项查询、按时间核对的原始 trace 才算数。下面每个案例我们都把“公开材料中的事实”“Android 17 下的解释”和“还缺哪些记录”分开说明。历史数据不作为 `android-17.0.0_r1` 的实测结果；Android 17 源码只用于校正机制和工具入口。
-
 
 #### 统一复盘格式
 
@@ -916,7 +901,7 @@ RecyclerView、Fragment、WebView provider 和地图 SDK 都可以独立更新�
 
 图：来源截图展示服务实例创建映射代码；312 ms 来自原文文字报告，图内没有耗时时间轴。
 
-这些数字只适用于该团队的设备、版本，以及 PerfDog 的指标定义和计算方式，直接换算成 Android vitals（Play Console 的应用性能指标）或其他应用的收益并不可靠。
+这些数字只适用于该团队的设备、版本，以及 PerfDog 的指标定义和计算方式；我们直接换算成 Android vitals（Play Console 的应用性能指标）或其他应用的收益并不可靠。
 
 #### 从现象到根因
 
@@ -941,7 +926,6 @@ RecyclerView、Fragment、WebView provider 和地图 SDK 都可以独立更新�
 - 避免关闭日志后仍构造昂贵参数。
 
 原案例为了控制消息顺序使用过 `postAtFrontOfQueue()`。这个 API 会把消息插到队首，可能延迟输入、traversal 和其他消息。迁移到新项目时，我们把依赖写成明确的状态机（用状态及其转换表达执行顺序）或阶段队列，并为每段工作设置时间预算和取消条件；“插到队首”这一实现细节不适合直接复制。
-
 
 #### 效果与公开数据的局限
 
@@ -1009,7 +993,6 @@ AndroidPerformance 还公开过两份分别标为低内存与正常内存的冷�
 
 两份样本的 Running 时间接近，所以我们先查额外的等待与内存活动。不过温度、缓存和后台负载等条件并没有完整公开，内存压力此时只是等待增量的候选原因；要坐实，还得有调用栈与同条件对照，核对调用路径、频率和计算量是否变化。
 
-
 整机内存这条线，我们查看 PSI memory（内存压力指标）、direct reclaim（内存回收）、kswapd（内核后台回收线程）、swap/zram（压缩内存交换区） I/O（交换空间/压缩内存读写）、major fault（需要从存储读取数据的主缺页）、lmkd（低内存终止守护进程）事件和前台线程状态。现代 lmkd 主要依据 PSI 与进程优先级工作，旧内核中的 lowmemorykiller 日志和固定 minfree 阈值方案直接套用行不通。
 
 #### 修复与效果
@@ -1049,7 +1032,6 @@ WeSing 5.68 的版本对比发现：
 - 新线程在同一时间是否处于 Running，占用了哪些 CPU，是否带来频率、迁核、thermal、内存或 GC 变化。
 
 如果新增线程多数处于 Sleeping，调度影响可能很小；如果一个新增 CPU worker（工作线程）长时间处于 Running，即使线程总数不高，也可能推迟交互线程获得 CPU。文件描述符增加说明的是资源占用发生了变化；CPU 调度的结论，要从线程状态和 CPU 时间里找。
-
 
 #### 修复
 
@@ -1095,7 +1077,6 @@ AndroidPerformance 的系统案例展示了 `hasClientComposition`、`FrameMisse
 6. present fence 何时 signal（发出完成信号）。
 
 CLIENT composition 只表示 SurfaceFlinger 需要把相关 layers 渲染进 client target，本身是正常且受支持的路径。CLIENT 分配变化、RenderEngine/GPU 时长和 missed DisplayFrame（错过截止时间的显示帧）在时间上相互对应，可形成合成压力的候选线索；还需沿 fence、线程状态和 HWC 调用定位最早迟到依赖，并用受控修改验证原因。
-
 
 “屏幕上有五层、硬件只有四个 plane”这类观察离根因还有一段距离。plane 是显示硬件可独立处理的合成平面；AOSP 没有向普通应用提供固定的 overlay plane（硬件叠加平面）数量查询接口。HWC 决策还受格式、缩放、旋转、混合、带宽和厂商策略影响。
 
@@ -1159,7 +1140,6 @@ ADPF Performance Hint Session（性能提示会话）可以报告参与周期性
 
 这个案例的收益来自提前降低长期维持不住的负载，画质和目标帧率本身也发生了变化。比较时我们要同时报告画质档位、实际 render scale、目标/显示/提交帧率、功耗和 thermal headroom，只比较平均 FPS 会漏掉关键差异。
 
-
 Android 17 / API 37 继续提供 Thermal API、ADPF 与 CPU/GPU headroom 相关能力。设备支持和厂商映射仍有差异；`getThermalHeadroom()` 返回 NaN（无有效数值）时，要考虑调用间隔或设备不支持。同一个热状态等级，对应的 CPU/GPU 频率也因设备而异。
 
 来源：[Netmarble ADPF 案例](https://developer.android.com/stories/games/netmarble-got-adpf)、[ADPF Thermal API](https://developer.android.com/games/optimize/adpf/thermal)、[ADPF 最佳实践](https://developer.android.com/games/optimize/adpf/best-practices-adpf)。
@@ -1203,7 +1183,7 @@ Android 17 / API 37 继续提供 Thermal API、ADPF 与 CPU/GPU headroom 相关�
 - 实际画质、render scale、target FPS 与提交节奏；
 - 环境温度、充电、亮度和至少覆盖热稳定点的测试时长。
 
-ART、AndroidX、WebView、游戏引擎、GPU/HWC 与 OEM 策略还要记录各自版本。旧 Systrace 案例可以帮助识别现象，当前结论必须由目标 build 的 Perfetto、Winscope 或厂商数据重新验证。
+ART、AndroidX、WebView、游戏引擎、GPU/HWC 与 OEM 策略，我们还要记录各自版本。旧 Systrace 案例可以帮助识别现象，当前结论必须由目标 build 的 Perfetto、Winscope 或厂商数据重新验证。
 
 ### 相关章节
 
