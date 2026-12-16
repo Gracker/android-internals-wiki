@@ -534,7 +534,7 @@ AndroidX Macrobenchmark 是在 Android 设备上重复执行启动、滚动等�
 
 Gradle（Android 项目常用的构建系统）会把 Benchmark JSON 和每次迭代的 `.perfetto-trace` 复制到 `build/outputs/connected_android_test_additional_output/` 下；当前插件还会按测试变体、连接方式和设备继续分子目录，例如 `debugAndroidTest/connected/<device>/`，收集脚本应递归发现报告，把父目录当作唯一位置会漏掉文件。
 
-设备农场通常把构建、安装、运行和拉取测试文件拆成独立阶段；无论跑在哪类平台，指标含义都要保持一致。
+设备农场通常把构建、安装、运行和拉取测试文件拆成独立阶段；无论我们跑在哪类平台，指标含义都要保持一致。
 
 #### 门禁阈值与设备噪声
 
@@ -894,7 +894,7 @@ perfetto-analysis/
 
 下文涉及字段、阈值、runtime（调用模型和工具的执行适配层）选择和企业迁移的实现细节，固定在 SmartPerfetto v1.3.0、提交 `24eba544cebf231524294aa50def33ee0e267c9e`，该版本固定使用 Perfetto v57.2 的 host 侧 `trace_processor_shell`。截至 2026-10-25 查询公开 release，最新版本为 v1.16.2（2026-10-14 发布）；本文仍只解释上述 v1.3.0 快照，新版本的新增或修复行为需另读对应版本源码。
 
-Android 版本与 host 工具版本是两条独立的版本线，要分开对待：Android 版本决定设备能采到哪些数据源，host 侧 Perfetto 版本决定 trace 解析器、SQL schema 和 stdlib（PerfettoSQL 标准库）能力。用 v57.2 分析 Android 10～17 的 trace，设备端未必也在运行 v57.2。
+Android 版本与 host 工具版本是两条独立的版本线，我们要分开对待：Android 版本决定设备能采到哪些数据源，host 侧 Perfetto 版本决定 trace 解析器、SQL schema 和 stdlib（PerfettoSQL 标准库）能力。用 v57.2 分析 Android 10～17 的 trace，设备端未必也在运行 v57.2。
 
 <!-- gracker-diagram: ed14-04-independent-version-axes-and-toolchain -->
 ![设备、主机工具和平台代码分别固定版本](../../assets/diagrams/ch14/ed14-04-independent-version-axes-and-toolchain.png)
@@ -914,7 +914,7 @@ Android 版本与 host 工具版本是两条独立的版本线，要分开对待
 
 四类产物的保存周期不同。聊天答案可以随会话结束。snapshot 和报告则要携带指标来源、引用的依据、运行模式、provider（模型服务提供方）、runtime 和部分失败原因。团队做回归分析时，我们应优先保存 snapshot 或报告，因为后来的人如果只有一句模型结论，就分不清它来自 trace 数据、外部知识，还是模型推断。
 
-SmartPerfetto 处理的是单条和少量 trace，线上性能平台另有分工。线上第 90 / 99 百分位值（P90 / P99（第 90 / 99 百分位值））、慢帧率和启动耗时用于判断影响范围与趋势。少量代表性 trace 用于解释阶段耗时、线程状态和资源竞争怎样变化。两类材料的采样方式不同，复盘时我们应把它们并列呈现。拿一条 trace 去推导全量用户分布，结论是站不住的。
+SmartPerfetto 处理的是单条和少量 trace，线上性能平台另有分工。线上 P90 / P99（第 90 / 99 百分位值）、慢帧率和启动耗时用于判断影响范围与趋势。少量代表性 trace 用于解释阶段耗时、线程状态和资源竞争怎样变化。两类材料的采样方式不同，复盘时我们应把它们并列呈现。拿一条 trace 去推导全量用户分布，结论是站不住的。
 
 ### Perfetto AI Assistant 的最小工作流
 
@@ -934,7 +934,7 @@ Smart Profile 负责选择分析场景：preview 阶段先识别可分析的时�
 
 整份 trace 字节并不直接交给模型。后端先通过 `trace_processor_shell`、SQL 和 Skill 取数，再把结构化结果、经过行列截断的表格片段、选区上下文及允许使用的报告片段交给 runtime；这样既限制了模型上下文大小，也让诊断先经过查询接口。数据外发的风险仍然存在：工具结果可能包含进程名、线程名、slice 文本或业务标识，使用外部 provider 前我们要先评估脱敏与合规要求。
 
-我们复核时要记录 Result ID（一次分析结果的标识）、`evidenceRefId`（证据引用标识）、表格行列、查询限制和 runtime 身份。只反馈“回答不对”还不足以定位缺陷；这些字段能帮维护者区分 SQL 条件或单位错误、Skill 兼容问题、trace 数据源缺失、模型推断过度，以及报告展示错误。
+我们复核时要记录 Result ID（一次分析结果的标识）、`evidenceRefId`（依据引用标识）、表格行列、查询限制和 runtime 身份。只反馈“回答不对”还不足以定位缺陷；这些字段能帮维护者区分 SQL 条件或单位错误、Skill 兼容问题、trace 数据源缺失、模型推断过度，以及报告展示错误。
 
 ### YAML Skill 与场景策略的分层设计
 
@@ -1053,13 +1053,13 @@ v1.3.0 注册了五种可用于正式运行的 runtime：
 | `opencode` | 隔离的 OpenCode server / SDK | 仅 custom provider；不读取用户本机 OpenCode 项目状态 |
 | `qoder-agent-sdk` | Qoder Agent SDK / `qodercli` | custom provider 或显式 env；SDK 为可选依赖 |
 
-Qoder SDK 不随默认 Docker、portable 或 npm 安装提供，启用前要审阅它的独立条款，并显式安装 optional peer（可选的同级依赖）依赖。Pi、OpenCode、Qoder 在 SmartPerfetto 里拿到的只是按请求生成的分析工具，和通用 coding agent 的文件、shell 或网络权限是两回事。
+Qoder SDK 不随默认 Docker、portable 或 npm 安装提供，启用前我们要审阅它的独立条款，并显式安装 optional peer（可选的同级依赖）依赖。Pi、OpenCode、Qoder 在 SmartPerfetto 里拿到的只是按请求生成的分析工具，和通用 coding agent 的文件、shell 或网络权限是两回事。
 
 新建 session 时，系统依次检查请求指定的 `providerId`、Provider Manager 当前 active provider、`SMARTPERFETTO_AGENT_RUNTIME`，最后回到默认的 `claude-agent-sdk`。请求明确指定的 provider 不存在时会 fail-fast，即立即返回明确错误。这段顺序针对未传 `runtimeOverride`、未显式传 `providerId: null`、未启用 experimental runtime 的常规新请求；选择器对这些显式选项另有分支。
 
 恢复历史 session 时，系统使用会话中保存的 provider/runtime：已保存的 provider 仍优先，env/default session 的 `runtimeOverride` 优先于当前环境变量，后来切换的 active provider 影响不到旧会话。已绑定的 provider 被删除时会立即报错并明确提示，避免静默改用另一个 provider。
 
-v1.3.0 的会话快照还有一个缺口。常规 runtime 选择器已经接受 `qoder-agent-sdk`，但 `providerSnapshot.ts` 解析纯环境变量配置时只列出 Claude、OpenAI、Pi 和 OpenCode。只设置 `SMARTPERFETTO_AGENT_RUNTIME=qoder-agent-sdk` 时，本次运行可以进入 Qoder，env/default 会话快照却证明不了 Qoder 身份已被正确保存。这个限制不影响显式 provider 的存在性检查；恢复这类 Qoder session 前，应先在已修复版本上做回归，或重新创建 session。
+v1.3.0 的会话快照还有一个缺口。常规 runtime 选择器已经接受 `qoder-agent-sdk`，但 `providerSnapshot.ts` 解析纯环境变量配置时只列出 Claude、OpenAI、Pi 和 OpenCode。只设置 `SMARTPERFETTO_AGENT_RUNTIME=qoder-agent-sdk` 时，本次运行可以进入 Qoder，env/default 会话快照却证明不了 Qoder 身份已被正确保存。这个限制不影响显式 provider 的存在性检查；我们恢复这类 Qoder session 前，应先在已修复版本上做回归，或重新创建 session。
 
 <!-- gracker-diagram: ed14-04-new-versus-resumed-session-identity -->
 ![新建会话按当前优先级选择，恢复会话按保存身份](../../assets/diagrams/ch14/ed14-04-new-versus-resumed-session-identity.png)
@@ -1070,7 +1070,7 @@ v1.3.0 的会话快照还有一个缺口。常规 runtime 选择器已经接受 
 
 ### 运行分发、权限与隐私
 
-运行方式应按维护责任选择。Docker 适合服务端部署。三平台 portable（免安装便携版）自带 Node.js 24、后端、预构建前端和固定的 trace processor。源码运行适合维护 Skill、strategy 与后端。npm CLI 提供 `smp` / `smartperfetto`，复用同一套 runtime、MCP（Model Context Protocol）工具、报告和 session snapshot，但不启动 Web UI。批处理、CI 或内部服务可以使用 CLI / API / MCP。
+我们应按维护责任选择运行方式。服务端部署适合用 Docker；三平台 portable（免安装便携版）自带 Node.js 24、后端、预构建前端和固定的 trace processor；维护 Skill、strategy 与后端则适合从源码运行。npm CLI 提供 `smp` / `smartperfetto`，复用同一套 runtime、MCP（Model Context Protocol）工具、报告和 session snapshot，但不启动 Web UI。批处理、CI 或内部服务可以使用 CLI / API / MCP。
 
 部署者设置 `SMARTPERFETTO_API_KEY` 后，受保护 API 要携带相应凭证；企业用户还可以使用带角色与 scope（权限范围）的持久 API key。后端 API key 保护的是 SmartPerfetto 服务入口，provider key 授权的是模型服务，各管各的。我们把服务暴露到非可信网络时，还要限制上传大小、代理超时、报告下载与管理接口。
 
@@ -1111,7 +1111,7 @@ Skill 进入团队流程后，我们就要按可执行代码来维护它。最�
 3. 关键指标与 golden 基准处于允许误差内；
 4. 报告中的 evidence anchor 能返回表格行列，claim support 没有把 `partial` 升级成 `verified`。
 
-启动、滑动、ANR、Binder、I/O、内存和功耗场景都要准备成功样本与缺字段样本。缺字段样本用于验证降级路径，例如缺少 FrameTimeline 时，帧级结论必须标为不完整。SmartPerfetto 固定 trace processor 版本后，仍要在 canonical trace（团队指定的标准测试 trace）上做回归；升级 v57.2 之后的版本时，还要重新核对 schema、stdlib symbol index、标准指标和 golden 输出。
+启动、滑动、ANR、Binder、I/O、内存和功耗场景，我们都要准备成功样本与缺字段样本。缺字段样本用于验证降级路径，例如缺少 FrameTimeline 时，帧级结论必须标为不完整。SmartPerfetto 固定 trace processor 版本后，仍要在 canonical trace（团队指定的标准测试 trace）上做回归；升级 v57.2 之后的版本时，还要重新核对 schema、stdlib symbol index、标准指标和 golden 输出。
 
 14.7 的 SQL 查询条件、单位与 Jank/CUJ 查询，14.11 的调查协议，以及 26.4 的回归判定可以转为 Skill contract。contract 应声明输入、输出、单位、依据的解释、适用版本、缺失数据分支和人工复核入口。
 
@@ -1129,7 +1129,7 @@ Skill 进入团队流程后，我们就要按可执行代码来维护它。最�
 | 脱敏 | 包名、URL、账号、地理位置、业务参数、截图附件 |
 | 回归 | 固定 trace 集合、Skill golden 基准、发布前 smoke test |
 
-权限测试要覆盖同租户不同 workspace、不同 tenant、资源 owner（所有者）、过期数据和被删除 provider。能查看报告，未必同时有权查看原始 trace；两类资源应各自执行授权检查并保留审计记录。
+我们的权限测试要覆盖同租户不同 workspace、不同 tenant、资源 owner（所有者）、过期数据和被删除 provider。能查看报告，未必同时有权查看原始 trace；两类资源应各自执行授权检查并保留审计记录。
 
 ### SmartPerfetto 与技术知识库联动
 
