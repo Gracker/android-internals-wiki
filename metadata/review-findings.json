@@ -22170,6 +22170,146 @@
       "summary": "帧时间差、回调间隔、可用时长与恢复阈值的口径不清",
       "type": "timing-measurement",
       "updated_at": "2026-12-16T18:21:54.739773+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
+      "close_note": "对照 InputStream 两个重载和 BluetoothInputStream.java，保留 0x00，并分开受控 EOF 分支和应用侧断线断言。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "created_at": "2026-12-16T18:41:04.927348+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "details": "无参 read() 返回字节值，0 也是数据；数组读取才返回计数。测试末段把已知负返回值分支也放宽成 EOF 或异常均可。",
+      "id": "finding-a5bf51d0de96",
+      "log_path": "logs/audit/2026-12-16-20261216-183557-idle-audit-fd460c7b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md"
+      ],
+      "status": "fixed",
+      "summary": "混用单字节读取和数组读取的返回值及 EOF 断言",
+      "type": "api-contract",
+      "updated_at": "2026-12-16T18:46:38.404063+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
+      "close_note": "核对 runCompat、setOverrides 和 clearOverride 的 killPackage 路径；对照测试每次重启建连，最后 reset。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "created_at": "2026-12-16T18:41:05.004401+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "details": "AOSP runCompat 默认让 setOverrides / clearOverride 结束包进程。连跑三条命令不能得到同一连接的对照。",
+      "id": "finding-310540d39c1e",
+      "log_path": "logs/audit/2026-12-16-20261216-183557-idle-audit-fd460c7b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md"
+      ],
+      "status": "fixed",
+      "summary": "兼容性开关对照遗漏应用进程退出和重新建连",
+      "type": "compat-test",
+      "updated_at": "2026-12-16T18:46:38.481281+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
+      "close_note": "按 connect() / close() 契约和读任务启动点区分连接截止、迟到超时和用户关闭，不为未启动的任务填读退出值。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "created_at": "2026-12-16T18:41:05.079948+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "details": "测试表要求未建连时产生读任务 LocalClose，但连接成功后才启动读任务。Connecting 的用户关闭出口也与事件表不一致。",
+      "id": "finding-c1408909a02a",
+      "log_path": "logs/audit/2026-12-16-20261216-183557-idle-audit-fd460c7b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md"
+      ],
+      "status": "fixed",
+      "summary": "连接超时取消被当作读任务主动退出",
+      "type": "state-transition",
+      "updated_at": "2026-12-16T18:46:38.558086+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
+      "close_note": "按 BluetoothAdapter API 区分连接和取消发现的权限，以及 ACTION_FOUND 结果筛选与位置限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "created_at": "2026-12-16T18:41:05.155015+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "details": "Android 12 起且 target 31+ 时，cancelDiscovery() 需要 BLUETOOTH_SCAN；已配对连接的 BLUETOOTH_CONNECT 不能替代。经典发现接口也没有过滤参数。",
+      "id": "finding-d7b7537ddc60",
+      "log_path": "logs/audit/2026-12-16-20261216-183557-idle-audit-fd460c7b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md"
+      ],
+      "status": "fixed",
+      "summary": "重连前取消发现缺少独立的扫描权限检查",
+      "type": "permission-boundary",
+      "updated_at": "2026-12-16T18:46:38.634204+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
+      "close_note": "依 CDM 参考文档区分经典蓝牙连接事件与 BLE 范围事件，注明 API 26、31、36 的可用性、迁移与前提。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "created_at": "2026-12-16T18:41:05.230179+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "details": "经典蓝牙按连接变化触发，BLE 才按扫描范围判断；设备存在观察有 API 31 与 36 的可用性及迁移边界。",
+      "id": "finding-9c62791635db",
+      "log_path": "logs/audit/2026-12-16-20261216-183557-idle-audit-fd460c7b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md"
+      ],
+      "status": "fixed",
+      "summary": "把经典蓝牙连接事件当成配套设备进出范围通知",
+      "type": "api-availability",
+      "updated_at": "2026-12-16T18:46:38.713622+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
+      "close_note": "依标识符指南移除不可逆保证，保留分组、短期标识与关联风险限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "created_at": "2026-12-16T18:41:05.305344+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "details": "只给出密钥轮换建议，无法推导出匿名或不可逆保证，还应考虑关联字段的风险。",
+      "id": "finding-fc78aedbe482",
+      "log_path": "logs/audit/2026-12-16-20261216-183557-idle-audit-fd460c7b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md"
+      ],
+      "status": "fixed",
+      "summary": "遥测标识缺少依据却承诺无法反推设备地址",
+      "type": "evidence-boundary",
+      "updated_at": "2026-12-16T18:46:38.796087+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
+      "close_note": "按 Perfetto CLI 与 PerfettoSQL 文档区分采集前服务状态和采集后的实际轨道，补充系统跟踪版本范围。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "created_at": "2026-12-16T18:41:05.381490+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261216-183557-idle-audit-fd460c7b",
+      "details": "服务侧可用数据源与采集后生成的轨道不同；需按设备能力和 trace 内容判断。",
+      "id": "finding-3d079b991804",
+      "log_path": "logs/audit/2026-12-16-20261216-183557-idle-audit-fd460c7b-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md"
+      ],
+      "status": "fixed",
+      "summary": "Perfetto 数据源枚举不能确定采集结果中的轨道名",
+      "type": "observability",
+      "updated_at": "2026-12-16T18:46:38.879194+08:00"
     }
   ],
   "schema_version": 1
