@@ -476,7 +476,7 @@ PRAGMA 同时包含持久状态与每连接状态，改之前先分清它属于�
 
 多个进程打开同一数据库文件时，日志模式（例如 WAL）、数据库结构版本（`schema version`）和连接配置必须一致，SQLite 文件锁与 WAL 负责数据库级协调。Room 的多实例失效通知（`multi-instance invalidation`）只告诉其他数据库实例“哪些表发生了变化”；跨进程事务和写入的先后顺序，仍然要应用自己安排。所以我们把高频写入交给一个职责明确的进程统一接收；数据库迁移、备份、恢复和清库同样只能有一个协调者。
 
-客户端线程停在 Binder 调用时，要同时采集实际访问数据库的 ContentProvider 所在进程，只看调用端调用栈会漏掉真正干活的一方。
+客户端线程停在 Binder 调用时，我们要同时采集实际访问数据库的 ContentProvider 所在进程，只看调用端调用栈会漏掉真正干活的一方。
 
 SQLCipher 会在数据库打开、密钥派生和数据页读写路径上增加工作，代价取决于 SQLCipher 版本、加密页大小（`cipher_page_size`）、密钥派生函数（KDF，Key Derivation Function）参数、硬件、短期频繁访问的数据页、页缓存与索引，套用固定百分比得不出结论。我们的对比实验至少覆盖冷打开、热查询、批量事务、WAL 检查点、数据库迁移和低端设备，持久性配置保持相同。Android Keystore 可以保护或封装密钥材料；数据库页面是否透明加密，仍由 SQLCipher 这类数据库实现负责。
 
@@ -558,7 +558,7 @@ class AppDatabaseMigrationTest {
 
 这个测试只覆盖一条相邻迁移。发布检查还要从所有受支持的历史版本打开当前数据库，走完每条升级路径，并验证关键业务数据。缺少路径时 Room 会在打开阶段抛出异常，所以我们要在发布前把路径补齐，等到分阶段发布出现崩溃才发现就太晚了。
 
-Room 2.8.4 的无参 `fallbackToDestructiveMigration()` 已弃用，应使用显式指定 `dropAllTables` 的重载。缺少迁移路径时，`dropAllTables = false` 只删除 Room 管理的表，可能遗留已不受当前实体管理的旧表；`dropAllTables = true` 还会删除非 Room 管理的表。这个选项只适合经过产品确认可以丢弃并重建的数据，用户草稿、离线内容、支付状态和消息记录应保留完整迁移路径。缓存库也要逐表确认可重建范围，并记录触发版本和重建成本（[Room 2.8.4 源码包中的 `RoomDatabase.android.kt`](https://dl.google.com/dl/android/maven2/androidx/room/room-runtime-android/2.8.4/room-runtime-android-2.8.4-sources.jar)）。
+Room 2.8.4 的无参 `fallbackToDestructiveMigration()` 已弃用，应使用显式指定 `dropAllTables` 的重载。缺少迁移路径时，`dropAllTables = false` 只删除 Room 管理的表，可能遗留已不受当前实体管理的旧表；`dropAllTables = true` 还会删除非 Room 管理的表。这个选项只适合经过产品确认可以丢弃并重建的数据，用户草稿、离线内容、支付状态和消息记录应保留完整迁移路径。缓存库我们也要逐表确认可重建范围，并记录触发版本和重建成本（[Room 2.8.4 源码包中的 `RoomDatabase.android.kt`](https://dl.google.com/dl/android/maven2/androidx/room/room-runtime-android/2.8.4/room-runtime-android-2.8.4-sources.jar)）。
 
 迁移发版前的检查：
 
@@ -642,7 +642,7 @@ fun buildAppDatabase(context: Context): AppDatabase =
 
 #### 直接查询与兼容包装层
 
-Room 3 中，`RoomDatabase.useReaderConnection()` / `useWriterConnection()` 交给调用方的是受池管理的连接。直接查询在作用域内调用 `usePrepared()`；`connection` 或 `statement` 不保存到成员变量，占用连接期间也不执行网络、JSON 解析或大段业务计算。
+Room 3 中，`RoomDatabase.useReaderConnection()` / `useWriterConnection()` 交给调用方的是受池管理的连接。我们直接查询时在作用域内调用 `usePrepared()`；`connection` 或 `statement` 不保存到成员变量，占用连接期间也不执行网络、JSON 解析或大段业务计算。
 
 ```kotlin
 suspend fun findUserName(
@@ -673,11 +673,11 @@ Room 3 移除了 Room 接口中的 `SupportSQLiteDatabase`、`SupportSQLiteOpenH
 
 图：数据库结构升级后，应用回退必须能再次打开新结构，或拥有验证过的降级路径；删回依赖版本解决不了这个问题。
 
-Room 3 支持 JavaScript 与 WasmJS（面向浏览器等 JavaScript 环境的 Kotlin/Wasm 目标，区别于编译为 JavaScript 的 Kotlin/JS）。SQLite 2.7.0 的 `WebWorkerSQLiteDriver` 可把数据库操作放进 Web Worker，并将文件保存到 OPFS（浏览器为站点提供的私有文件系统），Worker 脚本符合消息协议这一项由项目自行提供。Web 与非 Web 平台共用代码时，可以评估异步 SQLite 接口 `androidx.sqlite:sqlite-async:2.7.0`；Android、Web、Apple 与桌面 JVM 的性能基线要分别建立——共享 DAO 消不掉驱动、文件系统和线程模型的差异。
+Room 3 支持 JavaScript 与 WasmJS（面向浏览器等 JavaScript 环境的 Kotlin/Wasm 目标，区别于编译为 JavaScript 的 Kotlin/JS）。SQLite 2.7.0 的 `WebWorkerSQLiteDriver` 可把数据库操作放进 Web Worker，并将文件保存到 OPFS（浏览器为站点提供的私有文件系统），Worker 脚本符合消息协议这一项由项目自行提供。Web 与非 Web 平台共用代码时，我们可以评估异步 SQLite 接口 `androidx.sqlite:sqlite-async:2.7.0`；Android、Web、Apple 与桌面 JVM 的性能基线要分别建立——共享 DAO 消不掉驱动、文件系统和线程模型的差异。
 
 迁移性能我们分段观察：应用启动、数据库首次打开、每段 `Migration`、首个关键 DAO、稳定期查询和连接等待。为这些阶段添加自定义 trace 区段（可在 Perfetto 时间轴上定位的事件区间），再用固定数据集的 Macrobenchmark（宏基准测试）、Perfetto、查询计划和数据库测试交叉验证。
 
-记录表行数、索引、数据库/WAL 大小、驱动、日志模式、Room 版本、设备、构建类型、R8 代码优化状态与 Baseline Profile（预先指定热点代码的编译配置）；平均值替代不了 P95/P99 延迟和迁移失败率。
+我们记录表行数、索引、数据库/WAL 大小、驱动、日志模式、Room 版本、设备、构建类型、R8 代码优化状态与 Baseline Profile（预先指定热点代码的编译配置）；平均值替代不了 P95/P99 延迟和迁移失败率。
 
 迁移时我们依次检查：
 
@@ -717,9 +717,7 @@ WAL 给的是读写并发，写入始终串行；Compatibility WAL、连接池�
 
 ## 编码格式、对象分配与兼容性
 
-数据库访问确定行和列之后，序列化接手，把数据转换成内存或网络格式；我们选择格式时，同时比较体积、CPU、分配和 schema 演进。
-
-> 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；涉及 Binder 驱动时，内核基线 `android17-6.18-2026-06_r6`。JSON、Protocol Buffers、FlatBuffers 等库独立于 Android 平台发布，行为以项目锁定的依赖版本为准。
+数据库访问确定行和列之后，序列化接手，把数据转换成内存或网络格式；我们选择格式时，同时比较体积、CPU、分配和 schema 演进。JSON、Protocol Buffers、FlatBuffers 等库独立于 Android 平台发布，行为以项目锁定的依赖版本为准；涉及 Binder 驱动时，内核基线为 `android17-6.18-2026-06_r6`。
 
 ### 序列化成本出现在哪里
 
@@ -886,7 +884,7 @@ FlatBuffers 的目标是直接从序列化字节中读取字段，省去先解�
 
 [FlatBuffers 项目说明](https://github.com/google/flatbuffers)
 
-选型时可用下面的比较维度：
+选型时我们按下面的维度比较：
 
 | 维度 | JSON | Protocol Buffers | FlatBuffers |
 | --- | --- | --- | --- |
@@ -904,7 +902,7 @@ FlatBuffers 的目标是直接从序列化字节中读取字段，省去先解�
 
 组件参数或跨进程接口中，我们优先使用 Android SDK 和 AIDL 直接支持的基础类型，或明确的 Parcelable。`writeParcelable()` 会同时写类名和数据；`writeTypedObject()`、`writeTypedList()` 等类型明确的 API 由读取方提供 `Parcelable.Creator`，不写对象类信息，因此更紧凑。AIDL 已知参数类型时会生成相应编解码代码，业务层就不必再把对象包进 `Serializable` 或无类型的嵌套容器。
 
-`writeValue()` 在其他已支持类型都不匹配时才处理 `Serializable`，并注明通用 Java 序列化开销很大：要处理类描述和对象图（对象及其互相引用形成的结构），还受类结构、`serialVersionUID`（Java 序列化版本标识）与混淆影响。已有低频接口可以在测量后保留；新接口若只因为 `implements Serializable` 写起来短就选它，这个理由不成立。
+`writeValue()` 在其他已支持类型都不匹配时才处理 `Serializable`，并注明通用 Java 序列化开销很大：要处理类描述和对象图（对象及其互相引用形成的结构），还受类结构、`serialVersionUID`（Java 序列化版本标识）与混淆影响。已有低频接口我们可以在测量后保留；新接口若只因为 `implements Serializable` 写起来短就选它，这个理由不成立。
 
 下面的代码展示 `@Parcelize` 数据对象和一个调试期大小估算函数。`writeTypedObject()` 与读取端已知类型的场景一致；`Parcel.dataSize()` 给出本地编码后的字节数。
 
@@ -968,7 +966,7 @@ Microbenchmark 的预热与完整编译，适合比较预热后的函数；“�
 
 ### 建立序列化选型基线
 
-公开基准测试只能帮我们圈定候选项。应用自己的字段分布、字符串长度、R8 配置、依赖版本、设备 CPU 和协议压缩都会改变结果。至少建立四组可复现数据：
+公开基准测试只能帮我们圈定候选项。应用自己的字段分布、字符串长度、R8 配置、依赖版本、设备 CPU 和协议压缩都会改变结果。我们至少建立四组可复现数据：
 
 | 基线 | 记录内容 | 回答的问题 |
 | --- | --- | --- |
@@ -977,7 +975,7 @@ Microbenchmark 的预热与完整编译，适合比较预热后的函数；“�
 | 网络或磁盘端到端测试 | 压缩前后字节数、读写时间、业务模型转换 | 格式变化是否降低从读取到业务对象的总耗时 |
 | IPC 压力测试 | 本地 Parcel 估算、并发数、往返延迟、失败与重试 | 接口是否需要分页或外部数据通道 |
 
-发布前还要运行协议兼容性回归测试：
+发布前我们还要运行协议兼容性回归测试：
 
 - 当前解码器读取所有仍受支持的历史测试样本。
 - 新旧编码器与解码器交叉验证，检查缺失字段、未知字段和默认值。
