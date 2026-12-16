@@ -2,11 +2,11 @@
 title: VSync、Choreographer 与 SurfaceFlinger 调度
 chapter: '2.3'
 applicable_versions: Android 4.1 (API 16) - Android 17 (API 37)
-last_verified: '2026-11-03'
-last_source_verified_at: '2026-11-03T10:40:31+08:00'
+last_verified: '2026-12-16'
+last_source_verified_at: '2026-12-16T20:24:25+08:00'
 last_idle_audit_at: '2026-11-03T10:40:31+08:00'
-verification_scope_note: '静态源码核验覆盖 VSync 预测与分发、Choreographer 五阶段与恢复路径、Composer3 帧间隔和 Display API 边界；内核说明沿用原有 android17-6.18 基线，不包含厂商显示驱动、panel 时序或实机 trace 验证。'
-last_verified_against: AOSP android-17.0.0_r1 VsyncSchedule/VSyncPredictor/VSyncReactor/VSyncDispatchTimerQueue/EventThread/Choreographer；kernel android17-6.18-2026-06_r6 DRM vblank
+verification_scope_note: '静态核对 Android 17 的预测与分发、窗口首帧、帧时间与标识、积压恢复、合成与呈现反馈、选帧和 API 边界。内核只核对通用 DRM vblank 和调度入口；SQL 只检查表和列，不含厂商驱动、面板测量或实机 trace 验证。'
+last_verified_against: AOSP android-17.0.0_r1 Scheduler/Choreographer/ViewRootImpl/HWUI/FrameTimeline/Composer3；kernel android17-6.18-2026-06_r6 DRM vblank 与 sched
 confidence: high
 sources:
 - type: aosp
@@ -147,6 +147,44 @@ sources:
   path: frameworks/native/libs/gui/include/gui/JankInfo.h
 - type: official
   path: https://developer.android.com/reference/android/view/Display
+- type: aosp
+  path: frameworks/native/services/surfaceflinger/Scheduler/VSyncPredictor.h
+- type: aosp
+  path: frameworks/native/services/surfaceflinger/Scheduler/VSyncDispatch.h
+- type: aosp
+  path: frameworks/base/graphics/java/android/graphics/FrameInfo.java
+- type: aosp
+  path: frameworks/base/libs/hwui/renderthread/DrawFrameTask.cpp
+- type: aosp
+  path: frameworks/base/core/java/android/view/Surface.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/View.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/SurfaceControl.java
+- type: aosp
+  path: frameworks/native/services/surfaceflinger/Scheduler/LayerHistory.cpp
+- type: aosp
+  path: frameworks/native/services/surfaceflinger/DisplayHardware/HWComposer.cpp
+- type: aosp
+  path: frameworks/native/libs/gui/BufferQueueCore.cpp
+- type: aosp
+  path: frameworks/native/libs/gui/BufferQueueProducer.cpp
+- type: aosp
+  path: frameworks/native/services/surfaceflinger/FrontEnd/TransactionHandler.cpp
+- type: aosp
+  path: frameworks/native/libs/gui/DisplayEventDispatcher.cpp
+- type: aosp
+  path: frameworks/native/services/surfaceflinger/SurfaceFlingerDefaultFactory.cpp
+- type: aosp
+  path: hardware/libhardware/include_all/hardware/hwcomposer2.h
+- type: aosp
+  path: hardware/interfaces/graphics/composer/aidl/aidl_api/android.hardware.graphics.composer3/3/android/hardware/graphics/composer3/IComposerClient.aidl
+- type: aosp
+  path: hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/IComposerClient.aidl
+- type: aosp
+  path: hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/VrrConfig.aidl
+- type: aosp
+  path: external/perfetto/src/trace_processor/importers/proto/frame_timeline_event_parser.cc
 tags:
   - vsync
   - dispsync
@@ -166,10 +204,10 @@ related_chapters:
 - '2.2'
 - '13.12'
 - '14.10'
-status: ready-for-review
+status: finalized
 last_rework_at: '2026-12-16T17:40:43+08:00'
 last_body_apply_at: '2026-08-31T09:53:10+08:00'
-last_review_finalize_at: '2026-09-18T10:05:54+08:00'
+last_review_finalize_at: '2026-12-16T20:27:09+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part1-fundamentals/ch02-rendering/25-choreographer-buffer-stuffing-recovery.md
@@ -180,7 +218,7 @@ consolidated_from:
 
 # VSync、Choreographer 与 SurfaceFlinger 调度
 
-一帧画面要按时上屏，背后有三套机制在配合：VSync 提供显示时间基准，Choreographer 把应用工作安排到帧窗口，SurfaceFlinger Scheduler 决定合成节奏和显示帧率。三者围绕相关但不同的时间点协作。所以我们判断一帧是否按期显示时，要把这几段时间线放在一起看，单个 doFrame 只能看到其中一段。
+`doFrame()` 按时跑完了，这一帧就能按时上屏吗？还得看 buffer 什么时候就绪，SurfaceFlinger 有没有选中它，显示侧什么时候呈现。VSync 提供显示时间基准，Choreographer 安排应用侧的帧回调，SurfaceFlinger Scheduler 决定合成节奏和显示帧率。我们把这几段时间线对齐，才能看出一帧晚在哪里。
 
 > 源码基线：AOSP `android-17.0.0_r1`（API 37）；内核 `android17-6.18-2026-06_r6`。
 
@@ -190,18 +228,18 @@ consolidated_from:
 
 VSync 在 Android 里担了两件事：一是提供或校准显示设备的时间节奏，二是围绕预计呈现时刻，为 App 和 SurfaceFlinger 安排唤醒时间。我们平时分析帧问题，重点在后者，本章的排查方法也主要围绕这条线展开。
 
-我们先把方向弄清楚。App 收到的 VSync 回调，是系统从目标呈现时刻往前倒推出来的唤醒点，和“屏幕此刻开始扫描”在时间上是错开的。SurfaceFlinger 同样要在目标呈现前留出合成时间。系统的做法是先用适用的硬件 VSync 样本和 present fence 校准显示时序模型，再从目标时刻扣除工作与就绪预算，安排 App 和 SF 的唤醒。这里的 present fence 是显示提交在 Android 显示栈完成 present 时的同步信号；它说明的是提交这一步完成了，面板像素的光学响应可能还在后面。
+读 trace 时，我们从目标呈现时刻往前算。系统用硬件 VSync 样本和可用的 present fence 校准预测模型，再扣除工作和就绪预算，分别安排 App 和 SurfaceFlinger（SF）唤醒。App 收到回调时，屏幕未必正好开始扫描。主线程什么时候进入 `doFrame()`、这一帧什么时候呈现，要分别查。
 
-明白了这个方向，我们在分析一帧时就能分清四个时刻：
+把这几个时刻标到同一条时间轴上：
 
 | 时刻 | 回答的问题 | 常见证据 |
 |------|------------|----------|
 | 显示时序样本 | 显示设备当前按什么节奏运行 | HWC VSync callback、TE、DRM vblank、present fence |
-| App wakeup | App 应在何时开始生产目标帧 | `VSYNC-app`、`Choreographer#doFrame` |
-| SF wakeup | SF 应在何时开始处理目标显示帧 | `VSYNC-sf`、SF main thread、FrameTimeline |
-| present | 本轮合成何时越过 Android 显示栈的呈现边界 | present fence、DisplayHAL、actual timeline |
+| App wakeup | App 应在何时开始生产目标帧 | App Expected 起点；用 `Choreographer#doFrame` 对照实际执行 |
+| SF wakeup | SF 应在何时开始处理目标显示帧 | SF Expected 起点；用 `VSYNC-sf` 和 SF 主线程对照 |
+| present | 本轮合成何时到达显示栈的呈现边界 | 有效的 present fence（呈现同步信号）、SF DisplayFrame 的呈现记录 |
 
-这四个时刻可能挨得很近，也可能相隔一个或多个显示周期。它们各自回答各自的问题，排查时我们要把四个都分别拿到，再逐个对照。
+这几个时刻可能挨得很近，也可能相隔一个或多个显示周期。比如 `VSYNC-app` 已经跳变，主线程却迟迟没进 `doFrame()`，我们先查事件有没有发给这个进程，再查它的 Looper 和 CPU 调度。
 
 ---
 
@@ -233,8 +271,8 @@ VSync 在 Android 里担了两件事：一是提供或校准显示设备的时�
 - 每个可独立提交内容的 Surface 通常有自己的 BufferQueue（连接生产者与消费者的缓冲区队列）或等价队列；
 - App、视频解码器、Camera、游戏引擎等生产各自的 buffer（图像缓冲区）；
 - SurfaceFlinger 从多个 layer 选择可用内容并组织合成；
-- HWC 决定哪些 Layer 采用 device composition（由显示硬件直接合成）。其余交给 GPU 合成，结果写进 client target（客户端合成的中间输出）；
-- 显示控制器最终 scanout 的对象可能是能独立叠加输出的硬件 plane（可独立叠加输出的硬件图层），也可能包含 GPU 合成结果。
+- SF 和 HWC 协商合成方式。采用 device composition 的图层交给设备合成；需要 client composition 的图层通常由 SF 用 GPU 合成到 client target；
+- 显示控制器可以通过多个硬件 plane 叠加输出，输入也可以包含 client target。
 
 在这个体系里，VSync 给 buffer 生产、latch（接收 buffer）、合成和 present 提供时间约束；交换发生在各自的队列里，没有一个全局统一的缓冲交换时刻。某个 App 的 buffer 未就绪时，SurfaceFlinger 可能继续使用旧内容，其他 layer 仍可正常更新。
 
@@ -252,7 +290,7 @@ VSync 在 Android 里担了两件事：一是提供或校准显示设备的时�
 
 这张图把“App 和 SF 要在呈现前预留时间”讲对了，但箭头 `HW-VSync → SF-VSync → App-VSync` 容易让人以为：App/SF 每次都由刚刚到达的硬件中断逐级转发，三条信号也一直保持同一周期和固定相位。
 
-实际实现要灵活得多：Scheduler 维护预测模型，App 和 SF 分别注册定时回调，由 Dispatch 按各自的预算定时唤醒；ARR（Adaptive Refresh Rate，自适应刷新率）还允许 TE/VSync 频率与内容呈现频率不同。
+在 Android 17，Scheduler 维护预测模型。SF 进程里负责向 App 分发事件的 EventThread 和驱动 SF 主线程的 MessageQueue 分别向 Dispatch 注册回调，按各自的预算唤醒。ARR（Adaptive Refresh Rate，自适应刷新率）还允许 TE/VSync 频率与内容呈现频率不同。
 
 #### 2.2 组件关系
 
@@ -261,14 +299,14 @@ VSync 在 Android 里担了两件事：一是提供或校准显示设备的时�
 <!-- gracker-diagram: ch02-03-predict-dispatch-feedback -->
 ![显示反馈校准模型，App 与 SF 分别定时唤醒](../../assets/diagrams/ch02/ch02-03-predict-dispatch-feedback.png)
 
-图：VSyncReactor 接收适用的硬件样本和 present fence，VSyncPredictor 维护预测；Dispatch 用各注册项的预算安排 App 与 SF 回调。present fence 可以反馈校准，App/SF 回调无需每次等待一个刚到达的硬件脉冲再逐级转发。
+图：VSyncReactor 接收适用的硬件样本和 present fence，VSyncPredictor 维护预测；Dispatch 用各注册项的预算安排 App 与 SF 回调。present fence 可以反馈校准，两条调度路径都不必逐次转发硬件脉冲。图中 SF 一侧画的是需要合成的情况。
 
-图中的 BitTube 是由一对本地 socketpair 构成的跨进程事件通道，DisplayEventReceiver 用它接收 VSync 等显示事件，无须每帧重新发起一次 Binder（Android 跨进程通信机制）调用。
+BitTube 用一对本地 socket 传递事件。申请下一次 VSync 可以走 Binder，事件返回时由 `DisplayEventReceiver` 从 BitTube 读取。
 
 `VsyncSchedule` 是这组对象的容器。`VsyncSchedule.h` 明确把它定义为与某个物理显示的硬件 VSync 同步的 `IVsyncSource`，内部持有：
 
 - `VSyncTracker`：当前实现是 `VSyncPredictor`，负责预测；
-- `VSyncController`：当前实现是 `VSyncReactor`，负责接收硬件样本和 present fence；
+- `VsyncController`：当前实现是 `VSyncReactor`，负责接收硬件样本和 present fence；
 - `VSyncDispatch`：当前实现是 `VSyncDispatchTimerQueue`，负责定时分发。
 
 每个物理显示都有自己的时序状态，所以多显示场景下，我们按屏分别建立时间线。
@@ -281,22 +319,15 @@ VSync 在 Android 里担了两件事：一是提供或校准显示设备的时�
 
 `VsyncSchedule::createTracker()` 在普通模式下创建 `VSyncPredictor`，参数是：
 
-- 历史窗口：20 个样本；
-- 开始形成预测所需的最少样本：6 个；
+- 环形缓冲的容量：20 个样本；
+- 拟合所需样本数的初始配置：6；
 - 相位校验、近重复样本判断与拟合周期校验的容差：20%。
 
-`VSyncPredictor::validate()` 会检查新时间戳与当前理想周期的对齐程度，过滤重复或明显不一致的样本。样本足够后，它对“VSync 序号—时间戳”做简单线性回归，斜率代表估计周期，截距描述相位。
+这里最容易读错的是 6。`getMinSamplesRequiredForPrediction()` 没有拿到渲染帧率时沿用配置值；拿到后，先算 200 ms 里能放下几个完整渲染周期，再把结果限制在 3 到 6 之间。这条规则针对普通模式。举个例子，假设渲染帧率是 20 fps，一个周期 50 ms，门槛就是 4 个样本。
 
-这里有几组容易被误写成同一个“预测误差”的常量：
+`validate()` 检查时间戳相位并排除近重复样本。进入拟合时，预测器只统计距新样本不超过 200 ms 的历史样本。数量不足，仍可用理想周期预测；数量够了，才对 VSync 序号和时间戳做线性回归。斜率给出估计周期，截距相对于最老的有效样本计算。
 
-- 默认历史窗口/最少样本：20/6；
-- 时间戳相位校验与近重复样本：20% 容差；
-- `VSyncTracker::kPredictorThreshold`：200 ms，用于优先考虑近期样本；
-- Reactor 在模式切换期确认观测周期：10% 允许偏差（allowance）。
-
-它们分别属于 Predictor 历史、样本校验、近期样本选择和 Reactor 周期确认，回答的是四个不同的问题。排障时我们先认准自己问的是哪一个，再去对对应的常量。
-
-默认多样本路径会对序号和时间戳做最小二乘拟合。`validate()` 先按理想周期取模检查相位，再寻找邻近历史样本；距离小于一个周期 20% 的时间戳会被当作重复样本。这个 20% 管的是样本去重；预测本身允许偏离多少，是另一组常量的事。
+所以，排查时要分清三个数：环形缓冲里存了几个样本、这次回归能用几个、当前帧率下需要几个。`needsMoreSamples()` 比较的是缓冲中的样本总数与动态门槛，`addVsyncTimestamp()` 决定是否拟合时看的是时间窗口内的样本数。
 
 这套模型要回答的只有一个问题：
 
@@ -306,27 +337,27 @@ VSync 在 Android 里担了两件事：一是提供或校准显示设备的时�
 
 #### 3.2 ARR 的单样本预测分支
 
-在满足以下条件时，预测可以走一条不同的分支：
+`createTracker()` 创建预测器时会检查三个条件：
 
 - 当前 mode（显示模式）带有 VRR/ARR 配置。VRR 是可变刷新率硬件能力，ARR 是 Android 的自适应刷新率机制；
-- present fence 可用；
+- SF 认为 present fence 可靠，且没有配置为忽略它，即启用了 `kPresentFences`；
 - `use_last_vsync_predict` 特性开启。
 
-此时历史窗口和最少样本都可缩为 1。单个样本做不了线性回归，源码会把模型锚定到最近脉冲，按理想周期预测下一次时刻。这条分支依赖较强的显示反馈，属于条件苛刻的特例。所以我们在 trace 里见到单样本行为时，先回头确认上面三个条件都成立，再往下分析。
+三项同时满足，历史容量和门槛都设为 1。预测器以最近一次有效脉冲为基准，按理想周期外推。普通模式刚开始采样时也可能只有一个样本。要区分这两种情况，可以按 display ID 查创建时的日志：`Using one sample prediction mode` 或 `Using default prediction mode`。
 
 #### 3.3 为什么硬件 VSync 会开关
 
 持续接收硬件回调会增加唤醒和功耗。模型稳定后，`VSyncReactor` 可以告诉 `VsyncSchedule` 当前不再需要更多硬件样本，系统随后关闭 HWC VSync；发生 mode 切换、模型漂移（预测逐渐偏离真实时序），或需要重新校准时，再开启采样。
 
-`VSyncReactor` 用 HWC VSync 和 present fence 两类反馈校准模型。模式切换期间，HWC 若直接带 period（周期），就拿它和目标周期比较；没带就比相邻硬件样本。过渡期可以暂时忽略 present fence，免得把新旧 mode 交界处的时间戳写进错误模型。所以我们看到硬件 VSync 重新密集出现时，先确认它是不是在重新采样或做周期确认，再考虑 App 或驱动异常。
+进入周期过渡时，`VSyncReactor` 暂时忽略 present fence，用硬件 VSync 确认周期。看到硬件回调变密，先从 `dumpsys SurfaceFlinger` 查 `mPeriodConfirmationInProgress` 和 `mMoreSamplesNeeded`。具体比较条件见后文「VSyncReactor 如何决定重新采样」。
 
 硬件 VSync 状态有三种：`Enabled`、`Disabled`，以及 `Disallowed`（当前条件下禁止启用）。present fence 是否参与模型、kernel idle timer（内核空闲状态定时器）、外部显示和设备配置都会影响采样策略。硬件 VSync 持续开启，说明的只是当前实现仍在请求样本；要判断是不是驱动问题，还要结合控制器状态和设备配置一起看。
 
 #### 3.4 present fence 的语义
 
-HWC 的 present 操作会为每个显示器、每一帧返回 present fence。它后续 signal（变为完成状态）时，为 Android 显示栈提供本轮 present 的时间基准；SurfaceFlinger 用它校准模型，也用它更新 FrameTimeline。
+SF 从 HWC 取回各显示器的 present fence，只把有效的 fence 交给调度器。FrameTimeline 用基准屏的 fence 记录呈现时间；取不到有效值时，代码还有 `FenceTime::NO_FENCE` 分支。不能假定每帧都有可用的呈现时间戳。
 
-这个 fence 有它的适用范围：present fence 只说明这次显示提交完成了。Panel 扫描、传输、像素响应和显示后处理仍可能发生在这之后，人眼看到稳定图像的时刻可能更晚。
+present fence 也不能当作整屏像素响应完成的信号。以 `hwcomposer2.h` 的 `presentDisplay` 契约为例：物理屏在视频模式下标记合成结果开始显示，在命令模式下标记开始向面板内存传输；虚拟显示则标记输出缓冲写完、可以读取。要量用户眼前的变化，还得看具体面板和测量条件。
 
 ---
 
@@ -334,7 +365,7 @@ HWC 的 present 操作会为每个显示器、每一帧返回 present fence。�
 
 #### 4.1 调度公式
 
-`VSyncDispatchTimerQueueEntry::schedule()` 展示了核心计算。下面我们只保留决定目标与唤醒时间的部分：
+`VSyncDispatchTimerQueueEntry::schedule()` 先算一个候选目标和唤醒时刻。下面是简化写法，省略了 `timing.` 等限定符：
 
 ```cpp
 auto nextVsyncTime =
@@ -346,7 +377,7 @@ auto nextWakeupTime =
         nextVsyncTime - workDuration - readyDuration;
 ```
 
-第一行选择一个足够晚、仍能容纳全部预算的预测 VSync；第二行向前扣除工作时间和就绪时间。实际源码还会处理已经 armed（已排定、等待触发）的回调、避免跳过既定目标、合并相近唤醒以及定时器误差。
+队列先找能容纳工作与就绪预算的预测 VSync，再减去两段预算。如果重新调度会跳过已排定的目标或唤醒点，队列保留原目标；其他情况还要检查目标是否离上次分发太近。选定目标后再算一次唤醒时刻，最早取 `now`。
 
 在 Android 17 这份实现里，timer slack（合并相近唤醒的时间窗口）是 500 µs，多个回调可以共用一次定时器唤醒。minimum VSync distance（区分两次目标 VSync 的间隔阈值）是 3 ms，队列用它避免给同一回调重复分发同一个目标。这两个值都用于定时分发，GPU 图形流水线的安全余量要另看。
 
@@ -357,16 +388,16 @@ wakeup                    ready/deadline              target VSync
   |<---- workDuration ----->|<---- readyDuration ----->|
 ```
 
-`workDuration` 是该消费者完成自身工作的预算，`readyDuration` 是目标呈现前还要留给后继阶段的预算。落到两个消费者上：App EventThread 的 `readyDuration` 通常承接 SF 工作预算，替后面的合成留时间；SF MessageQueue 的 `readyDuration` 为 0，`workDuration` 就是 SF 自己的预算。
+`workDuration` 是消费者完成自身工作的预算，`readyDuration` 是留给后续阶段的时间。App EventThread 通常把 SF 的工作预算作为 `readyDuration`。SF MessageQueue 自己的 `readyDuration` 为 0，调度时用 SF 工作预算减去 `workDurationSlack` 作为 `workDuration`。
 
 <!-- gracker-diagram: ch02-03-wakeup-budget -->
 ![从目标 VSync 往前扣除工作与就绪预算](../../assets/diagrams/ch02/ch02-03-wakeup-budget.png)
 
-图：唤醒时刻由选定目标减去 workDuration 和 readyDuration 得到。轨道只表达预算关系，长度是示意值；App 与 SF 各有注册项和唤醒时间，画在一起只是为了比较预算。
+图：按目标时间减去 workDuration 和 readyDuration 计算计划唤醒点，未画出重排时对 `now` 的限制。轨道只表达预算关系，长度是示意值；App 与 SF 各有注册项和唤醒时间，画在一起只是为了比较预算。
 
 #### 4.2 配置层的 Phase Offset
 
-这里的 phase（相位）表示 App 或 SF 的唤醒点在显示周期中的位置（相对显示时间基准的时序关系），offset（相对显示时间基准的时间偏移）是这个位置的数值表达。旧配置中的 offset 还需要结合周期换算成面向目标 VSync 的工作预算。
+phase（相位）表示唤醒点在显示周期中的位置，offset 是它相对显示时间基准的偏移量。要从旧配置里的 offset 算出 App 或 SF 在目标 VSync 前有多少工作时间，还得知道周期。
 
 运行时是按工作预算调度的，但相位偏移在配置层照样存在。`VsyncConfig` 同时保留：
 
@@ -408,7 +439,7 @@ struct VsyncConfig {
 - 刷新率切换或 ARR cadence（帧呈现节奏）是否改变了目标；
 - actual present 是否稳定对齐 expected present。
 
-调 offset 之前把这些都看一遍；只看平均帧耗时就动手，高分位慢帧很容易变多。
+调 offset 之前，把这些量和慢帧逐一对齐。只看平均耗时，看不出有多少帧已经用完了预算。
 
 ---
 
@@ -418,7 +449,7 @@ struct VsyncConfig {
 
 应用侧的 VSync 是按需申请的，谁要帧谁去申请，系统侧没有一份需要逐个消费的全局广播。`Choreographer.scheduleFrameLocked()` 先用 `mFrameScheduled` 合并重复请求；需要新帧时才调用 `scheduleVsyncLocked()`，最终进入 `DisplayEventReceiver.scheduleVsync()`。
 
-关键逻辑可以缩写为：
+下面只摘出默认启用 VSync 时的调度逻辑。关闭 `debug.choreographer.vsync` 时，源码会改用定时的 `MSG_DO_FRAME` 消息。
 
 ```java
 if (!mFrameScheduled) {
@@ -441,15 +472,15 @@ if (!mFrameScheduled) {
 
 1. `EventThread("app")` 在 `VSyncDispatchTimerQueue` 注册回调；
 2. 某个 `DisplayEventReceiver` connection（客户端事件连接）调用 `requestNextVsync()`；
-3. `EventThread` 把该 connection 的请求标记为 `Single`，表示只请求下一次事件；
+3. 原来没有请求的连接进入 `Single` 状态。未消费的单次请求不会累加；若这次被节流，请求仍保留；
 4. 到了 dispatch（定时分发点），`EventThread::onVsync()` 把带有预计呈现时刻和截止时间的 VSync 事件放进队列；
 5. `EventThread` 选出要接收事件的连接，按各自的帧间隔生成候选 FrameTimeline，再通过各连接的 `BitTube` 发送事件；
 6. native `DisplayEventReceiver` 从 fd 读取事件；
 7. Java 层 `DisplayEventReceiver` 回调到 `FrameDisplayEventReceiver.onVsync()`；
 8. `FrameDisplayEventReceiver` 投递异步 Handler 消息；
-9. 消息执行 `run()`，再进入 `Choreographer.doFrame()`。
+9. Looper 分发这条消息时，`FrameDisplayEventReceiver` 调用 `Choreographer.doFrame()`。
 
-这个路径中，Binder 只出现在创建 connection 和发出请求这两步；每帧事件走的是 BitTube 通道。所以“每次 App VSync 都是一次 Binder 回调”的说法，对不上这条路径。
+创建连接和发出请求用 Binder，VSync 事件本身走 BitTube。主线程严重迟到、需要补查候选时间线时，还可能多一次 Binder 调用。
 
 <!-- gracker-diagram: ch02-03-app-vsync-event -->
 ![单次请求与每帧事件使用不同通道](../../assets/diagrams/ch02/ch02-03-app-vsync-event.png)
@@ -467,7 +498,7 @@ if (!mFrameScheduled) {
 - 判断 App 起帧，我们看目标进程的 `Choreographer#doFrame` 及其 FrameTimeline token（跨轨道关联帧的标识）；
 - 判断迟到原因，还要看线程从 wakeup 到 running 的调度延迟。
 
-#### 5.4 FrameData 提供多个候选 timeline（渲染帧率时间线）
+#### 5.4 FrameData 提供多个候选 timeline（帧时间线）
 
 `EventThread` 会为 VSync event 生成 `VsyncEventData`，其中包含候选 frame timelines。每项带有：
 
@@ -475,7 +506,7 @@ if (!mFrameScheduled) {
 - `deadlineTimestamp`：完成本帧工作的截止时间；
 - `expectedPresentationTime`：期望呈现时间。
 
-`Choreographer.FrameData` 把这些信息交给回调。有了多条候选，应用和系统就能围绕首选 timeline 工作，错过首选目标时也有后续的合法目标可退。高刷新率、不同渲染 cadence 和提前启动配置都会改变可选目标，只传一个裸时间戳覆盖不了这些场景，多条 timeline 就是为此准备的。
+`Choreographer.FrameData` 把候选项交给回调。主线程迟到时，原先的首选项可能已经来不及用。能不能改选后面的目标，要看 `EventThread` 按帧间隔生成了哪些候选，以及各自的 deadline 能否留够工作时间。
 
 ---
 
@@ -483,7 +514,7 @@ if (!mFrameScheduled) {
 
 SurfaceFlinger 走的是另一条路：`Scheduler::initVsync()` 把 SF 的 `MessageQueue` 直接注册到 pacesetter display（为多个显示器提供调度基准的显示器）的 `VSyncDispatch`，注册名为 `"sf"`，和 App 侧的 EventThread 分开。
 
-SF 需要处理新帧时，`MessageQueue::scheduleFrame()` 用当前 SF `workDuration` 调度回调。回调到点后，SF 处理 transaction、生成 layer snapshot（本轮合成使用的状态快照）并选择 buffer。SF 与 HWC 协商 composition strategy（设备合成与 GPU 合成方案）。如果 `presentOrValidate` 直接完成了 present，SF 就会跳过单独的 validate 调用。
+`MessageQueue::scheduleFrame()` 用 SF 的工作预算安排回调。到点后，回调投递帧消息，SF 主线程处理 transaction、更新 layer snapshot（图层状态快照）并尝试 latch。`commit()` 返回 `false` 时，本轮就不再合成。需要合成时，SF 与 HWC 协商哪些图层交给设备、哪些需要客户端合成；若 `presentOrValidate` 已完成 present，就无须再单独 validate。
 
 App 与 SF 共享同一物理显示的预测基础，但它们有不同的注册项、预算和回调路径：
 
@@ -492,7 +523,7 @@ App 与 SF 共享同一物理显示的预测基础，但它们有不同的注册
 | App | `EventThread("app")` → DisplayEventReceiver → Choreographer | 输入、动画、Traversal、RenderThread/GPU、提交 buffer |
 | SF | `MessageQueue` 的 `"sf"` registration | transaction、latch、composition、HWC present |
 
-我们在 Perfetto 里看到 `VSYNC-app` 与 `VSYNC-sf` 分成两条轨迹，原因就在这里：这是两条调度路径（分别驱动应用生产与 SF 合成），两条轨迹记录的都是调度层的唤醒点，背后是同一个预测模型。
+`VSYNC-app` 在 `EventThread::onVsync()` 里翻转，`VSYNC-sf` 在 `MessageQueue::vsyncCallback()` 里翻转。两者都标记系统侧回调已经执行。想知道晚在哪里，还得把计划唤醒时刻、回调时刻和主线程实际开工的时刻分开看。
 
 ---
 
@@ -500,14 +531,14 @@ App 与 SF 共享同一物理显示的预测基础，但它们有不同的注册
 
 #### 7.1 Android 15 引入 ARR
 
-Android 15 引入自适应刷新率（Adaptive Refresh Rate，ARR）。ARR 所需的 `vrrConfig`、`getDisplayConfigurations()` 与 `notifyExpectedPresent()` 基础契约从 Composer3 AIDL version 3 开始出现。
+Android 15 引入自适应刷新率（Adaptive Refresh Rate，ARR）。平台需要内核、显示驱动和 Composer HAL 配合。Views 指南把设备适用范围限定为实现相应 HAL 接口、运行 Android 15 QPR1 或更高版本的设备。仅凭 API 35 不能断定设备支持 ARR；API 36 起可用当前屏的 `Display.hasArrSupport()` 查询。
 
-Android 17 tag 同时保留 version 3、4、5 的冻结快照，也就是各版本已固定的接口定义；此处以 version 3 标出这组契约的起点，设备可以实现其中更高的 version。支持 ARR 的 mode 在 `DisplayConfiguration` 中提供 `vrrConfig`：
+Composer3 AIDL v3 提供了 `getDisplayConfigurations()`、`vrrConfig` 和 `notifyExpectedPresent()`。旧的 `getDisplayConfigs()`、`getDisplayAttribute()` 已标为弃用，读取新配置用 `getDisplayConfigurations()`。为了兼容旧客户端，旧接口仍须返回有效配置及属性。Android 17 保留了 v3、v4、v5 的冻结接口。读某个 `DisplayConfiguration` 时，先看 `vrrConfig` 是否为空：为空时该配置不启用 ARR，非空时再看以下字段和接口：
 
 - `vsyncPeriod` 表示显示 VSync/TE 节奏；
 - `VrrConfig.minFrameIntervalNs` 约束最快呈现间隔；
 - `DisplayCommand.frameIntervalNs`（本次提示的后续帧间隔）提示后续内容 cadence；
-- `notifyExpectedPresent` 可提前告知下一次预计呈现及后续间隔。
+- `notifyExpectedPresent()` 提前提示下一次预计呈现时刻和后续间隔。按 HAL 契约，`VrrConfig.notifyExpectedPresentConfig` 为空时不调用；配置后还要看下一帧是否偏离原有节奏，或距上次 present 是否达到超时条件。`headsUpNs` 给出最短提前量；按 `VrrConfig` 的定义，`timeoutNs` 为 0 时每帧都要提示。
 
 在非 ARR mode 中，`vsyncPeriod` 通常对应当前显示刷新周期。ARR mode 中，两者可以解耦。
 
@@ -524,7 +555,7 @@ Android 17 tag 同时保留 version 3、4、5 的冻结快照，也就是各版�
 
 #### 7.3 `minFramePeriod()` 的含义
 
-`VSyncPredictor` 根据 mode 的 peak refresh period（最高刷新周期）与 VSync rate 计算每个显示帧跨越多少个 VSync tick（时序步进），`minFramePeriod()` 返回最小显示帧间隔。这里的倍数描述的是显示 mode 的 cadence 约束；预测器要回答的问题仍然只是“下一次目标 VSync 在哪”。
+`VSyncPredictor` 根据 mode 的 peak refresh period（最高刷新率对应的周期）与 VSync rate 计算每个显示帧跨越多少个 VSync tick（时序步进），`minFramePeriod()` 返回最小显示帧间隔。这里的倍数描述的是显示 mode 的 cadence 约束；预测器要回答的问题仍然只是“下一次目标 VSync 在哪”。
 
 ---
 
@@ -532,18 +563,20 @@ Android 17 tag 同时保留 version 3、4、5 的冻结快照，也就是各版�
 
 #### 8.1 Buffer 数量是动态约束的结果
 
-Android 图形文章常把卡顿解释为“双缓冲切三缓冲”。这个模型能说明“增加一块可周转缓冲有时能减少 producer 阻塞”；放到现代 BufferQueue 上，缓冲数量是按下面的条件动态算出来的。
+“双缓冲切三缓冲”可以解释为什么多一块可周转的缓冲有时能减少生产者阻塞。查 BufferQueue 时，我们要把队列能容纳多少块缓冲、眼下能否拿到一块、拿到后能否马上写分开看。
 
-实际可用 slot 数受多项状态共同影响：
+`BufferQueueCore::getMaxBufferCountLocked()` 先把下面两项相加：
 
-- producer 最多可同时 dequeue 的数量；
-- consumer 最多可 acquire 的数量；
-- async/non-blocking（异步/不等待）模式；
+- 生产者最多能同时持有多少块已 dequeue 的缓冲；
+- 消费者最多能同时持有多少块已 acquire 的缓冲。
+
+异步模式或 `dequeueBuffer()` 不能阻塞时再加一。最后把这个数和配置的 `maxBufferCount` 比较，取较小值。要知道生产者现在能不能写，接着查：
+
 - 当前 `DEQUEUED`、`QUEUED`、`ACQUIRED`、`FREE` slot 分布；
 - release fence 是否已经 signal；
 - BLAST 待释放缓冲和当前刷新率策略。
 
-可用深度是上面这些条件共同作用的结果，排查时我们把“默认正好三块缓冲”只当一个起点假设。
+`dequeueBuffer()` 可以把 slot 和上一次使用留下的 fence 一起交给生产者。拿到 slot 时，生产者未必能马上覆写原来的内容。排查时要把等空闲 slot 的时间和等 release fence 的时间分开。
 
 #### 8.2 队列加深会改变什么
 
@@ -556,13 +589,15 @@ Android 图形文章常把卡顿解释为“双缓冲切三缓冲”。这个模
 - 增加 slot 一定改善流畅度；
 - `queueBuffer()` 返回就说明目标 VSync 能显示该帧。
 
-VSync 在这里只提供时间机会。buffer 到底有没有赶上目标，我们要结合提交时刻、acquire fence、latch 和 present 逐帧判断。
+另一端也有类似的区别。通常 SF 会检查 acquire fence，但 Android 17 的 `shouldLatchUnsignaled()` 允许例外。启用 `AutoSingleLayer` 时，首个 transaction 只更新一个图层、属于简单 buffer 更新且没有用 early 配置，才有机会在 fence 尚未发信号时 latch。能否安全读取这块 buffer，仍受 acquire fence 约束。
+
+所以我们沿同一块 buffer 分别查提交、acquire fence、latch 和 present，不能拿 latch 的时间代替 GPU 完成时间。
 
 ---
 
 ### 九、VSync 如何影响输入延迟
 
-从触摸到显示，至少经过：
+以标准 View 窗口为例，从触摸到显示可以沿下面的路径查。箭头表示工作交给谁，GPU 执行和下游调度可以重叠：
 
 ```text
 InputReader/InputDispatcher
@@ -585,7 +620,7 @@ VSync phase 影响其中 App 与 SF 的起跑点，但总延迟还取决于：
 - HWC 和显示后段是否按时 present；
 - panel 扫描方向和像素响应。
 
-我们用 FrameTimeline token 关联 App 和 SF 的帧记录，再对照输入事件、buffer 提交和 present 的时间戳，逐段量出等待时间。估算端到端延迟时，还要考虑 phase offset 对 App 和 SF 唤醒时刻的影响。
+我们用 FrameTimeline token 关联 App 和 SF 的帧记录，再对照输入、buffer 提交和 present 的时间戳，逐段量出等待时间。直接把 App 日志和 Perfetto 对齐之前，先核对时钟：`System.nanoTime()` 和 Android 17 FrameTimeline 写入 trace 的 `BOOTTIME` 之间可能有偏移。
 
 ---
 
@@ -597,7 +632,7 @@ VSync phase 影响其中 App 与 SF 的起跑点，但总延迟还取决于：
 
 - SurfaceFlinger 中的 `VSYNC-app` 和 `VSYNC-sf` 两条 counter，开启预测跟踪时还可以看 `VSYNC-predicted`；
 - App 进程主线程的 `Choreographer#doFrame`；
-- RenderThread 的 `DrawFrame`；
+- RenderThread 的 `DrawFrames <vsyncId>`（Android 17 的 `DrawFrameTask.cpp` 里用的是复数）；
 - App 与 SurfaceFlinger 的 FrameTimeline Expected/Actual；
 - SurfaceFlinger main thread、RenderEngine/GPU、HWC/DisplayHAL；
 - `BufferTX - <layerName>`、acquire/release/present fence；
@@ -609,12 +644,12 @@ VSync phase 影响其中 App 与 SF 的起跑点，但总延迟还取决于：
 
 拿到一帧 UI 更新，我们按下面的顺序核对：
 
-1. App Expected Timeline 给出的 wakeup、deadline 和 expected present 是什么？
+1. App Expected 从什么时候开始，何时要求 App 就绪？若记录了候选的 `expectedPresentationTime`，再核对目标呈现时刻。这两个终点不能混用。
 2. `Choreographer#doFrame` 何时开始，之前积累了多少 runnable 等待，也就是线程已可运行但尚未获得 CPU 的时间？
 3. UI 线程、RenderThread 和 GPU 何时结束，buffer 何时提交？
 4. SF 是否在目标显示帧接收并 latch 该 buffer？
-5. SF CPU、SF GPU 或 DisplayHAL 哪一段错过 deadline？
-6. Actual Timeline 的 present 与 Expected Timeline 偏差是多少？
+5. SF 合成、GPU 执行和 DisplayHAL 提交各花了多久？呈现反馈是否有效？
+6. 沿 flow 找到对应的 SF DisplayFrame，核对预计与实际呈现时刻。帧若被丢弃，先查丢弃原因。
 7. 同期是否发生刷新率切换、ARR cadence 变化或 early 配置切换？
 
 Perfetto 的 FrameTimeline 从 Android 12 开始提供 Expected 和 Actual 轨迹。Expected 描述系统给这一帧安排的预算，Actual 描述帧的执行与呈现结果。二者按 token 对齐，比统计 `VSYNC-app` counter 更能说明问题。
@@ -627,7 +662,7 @@ Perfetto 的 FrameTimeline 从 Android 12 开始提供 Expected 和 Actual 轨�
 |------|--------|--------------------|
 | `VSYNC-app` 在跳，App 没有 `doFrame` | App 是否请求帧、目标进程是否有回调、主线程状态 | VSync 丢失 |
 | `doFrame` 晚于预计起点 | runnable 等待、长消息、锁、Binder、GC | UI 逻辑一定很重 |
-| App 按时提交，Actual 仍晚 | latch、SF CPU/GPU、HWC、DisplayHAL | App 渲染慢 |
+| App 已提交，实际呈现仍晚 | acquire fence、App Actual 终点、latch、SF CPU/GPU、HWC、DisplayHAL | App 已按时完成或瓶颈一定在 SF |
 | SF 持续使用 early 配置 | transaction、刷新率切换、GPU composition | phase 参数配置错误 |
 | HW VSync 一直开启 | Reactor 是否需要样本、present fence、mode 状态 | HWC 驱动有故障 |
 | VSync rate 高于呈现 rate | ARR 的 TE rate、min frame interval、render cadence | 系统重复显示了每个新帧 |
@@ -639,7 +674,7 @@ Perfetto 的 FrameTimeline 从 Android 12 开始提供 Expected 和 Actual 轨�
 我们可以把 dumpsys 当成“当前配置快照”，把 Perfetto 当成“运行过程记录”：
 
 - dumpsys 能说明当时选择了哪种 mode、预算和控制状态；
-- Perfetto 能说明每一帧何时被唤醒、执行、提交和 present；
+- Perfetto 可用来对照调度、执行和提交过程；呈现时间还要核对记录是否有效；
 - vendor trace 或 DRM/HWC tracepoint（驱动记录的事件点）才能继续观察显示后段。
 
 ---
@@ -682,7 +717,7 @@ kernel 行为以 `android17-6.18-2026-06_r6` 为准。通用内核的 `drivers/g
 
 ### VSync 调度小结
 
-1. VBlank、TE、HWC VSync callback、App/SF VSync 分属不同层，是四个各自独立的对象。
+1. VBlank、TE、HWC VSync callback 和 App/SF 调度回调在不同层，不能拿其中一个的时间戳代替另一个。
 2. 现代 Android 使用 per-Surface buffer 队列、layer 合成和 HWC present，缓冲交换发生在各自的队列里。
 3. “HW-VSync、SF-VSync、App-VSync”适合解释历史相位关系；当前实现要按“显示反馈 → 预测目标 → 预算反推唤醒”理解。
 4. `VsyncSchedule` 持有预测器、反馈控制器和分发器；App 与 SF 使用不同注册项和工作预算。
@@ -690,7 +725,7 @@ kernel 行为以 `android17-6.18-2026-06_r6` 为准。通用内核的 `drivers/g
 6. Choreographer 按需请求下一次 VSync。`VSYNC-app` counter 标记的是系统侧回调，App 何时执行 `doFrame()` 要看目标进程。
 7. ARR 允许 TE/VSync rate 与呈现 rate 解耦，单一刷新周期解释不了所有帧。
 8. BufferQueue 深度是动态约束结果，没有通用的双缓冲/三缓冲固定延迟公式。
-9. Perfetto 分析要用 FrameTimeline token 对齐 App、SF 与 present，再结合调度、buffer 和 fence 记录定位超时。
+9. 用进程、图层和 `surface_frame_token` 找到应用帧，再沿 flow 或 `display_frame_token` 对照 SF、调度、buffer 和 fence。
 
 ---
 
@@ -701,12 +736,12 @@ kernel 行为以 `android17-6.18-2026-06_r6` 为准。通用内核的 `drivers/g
 | 版本 | 变化 | 阅读提示 |
 |------|------|----------|
 | Android 4.1 | Project Butter 把 App、合成和显示节奏纳入统一帧调度 | 适合理解 App/SF VSync 的起点 |
-| Android 4.x～10 | DispSync 软件 PLL 与固定 phase offset 是主流说明模型 | PLL（锁相环）在这里指用采样持续校正周期和相位的软件模型；旧源码和官方 VSync 文档仍大量使用这些术语 |
-| Android 11～12 | Scheduler、VSyncPredictor、FrameTimeline 等逐步成为分析重点 | 开始从固定相位转向目标呈现与逐帧 deadline |
-| Android 13～14 | 刷新率策略、FrameTimeline 和调度模型继续演进 | 不能把旧属性名直接套到新分支 |
-| Android 15 | Composer3 v3 引入 ARR 支持，TE/VSync rate 可与呈现 rate 解耦 | 需要同时看 `vsyncPeriod` 与 `minFrameIntervalNs` |
+| Android 10 | `DispSync` 用软件 PLL（锁相环）校正周期和相位 | 阅读旧版 VSync 文档时用这一模型理解固定相位偏移，不把它套到 Android 17 |
+| Android 12 | Perfetto 开始提供 FrameTimeline | 可以逐帧比较计划与实际执行时间 |
+| Android 13 | 应用可通过 `Choreographer.FrameData` 读取候选时间线 | 区分应用截止时刻和预计呈现时刻 |
+| Android 15 | Composer3 v3 支持 ARR，TE/VSync 与呈现节奏可分离 | Views 指南要求 Android 15 QPR1 起且设备实现相应 HAL；核对 `vsyncPeriod` 和 `minFrameIntervalNs` |
 | Android 16 | API 36 增加 ARR 能力查询与建议帧率接口 | App 更容易识别和利用 ARR |
-| Android 17 | `VsyncSchedule`、预测/反馈/分发模型延续并加强 ARR 时序支持 | 源码基线为 `android-17.0.0_r1` |
+| Android 17 | `VsyncSchedule` 组织预测、反馈和定时分发 | 具体算法以 `android-17.0.0_r1` 为准 |
 
 `DispSync` 对理解 Android 图形历史仍有价值，但 Android 17 的实现入口应从 `VsyncSchedule`、`VSyncPredictor`、`VSyncReactor` 和 `VSyncDispatchTimerQueue` 开始。
 
@@ -714,7 +749,7 @@ kernel 行为以 `android17-6.18-2026-06_r6` 为准。通用内核的 `drivers/g
 
 ## 应用侧帧回调与绘制调度
 
-VSync 到达应用之后，这一帧的生产就由 Choreographer 接手：它按 input（输入）、animation（动画）、traversal（View 树遍历）和 commit（提交状态）等阶段执行回调。这一节我们按一帧的先后顺序看：Choreographer 怎样决定何时开始一帧、冷启动首帧怎样走完、五类回调怎样执行、帧时间怎么读，最后回到 Perfetto 和排查清单。判断应用是否错过当前帧，依据的就是回调开始时间和 deadline。
+VSync 到达应用后，Choreographer 依次分发输入、动画、Insets 动画、遍历和收尾回调。判断一帧有没有迟到，先把 `doFrame()` 的实际起点和计划起点对齐，再看 buffer 何时提交、何时可以读取。即便回调准时开始，App 也可能错过 deadline。
 
 ### Choreographer 管理“何时开始一帧”
 
@@ -747,14 +782,17 @@ Choreographer 是绑定到某个 `Looper` 的帧回调调度器。它把需要�
   → Choreographer 申请一次 App VSync
   → FrameDisplayEventReceiver 投递异步消息
   → Choreographer.doFrame()
-  → INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT
-  → ViewRootImpl / HWUI / RenderThread 生产 buffer
-  → SurfaceFlinger / HWC 完成合成与 present
+  → INPUT → ANIMATION → INSETS_ANIMATION
+  → TRAVERSAL（ViewRootImpl 可在这里把绘制交给 HWUI）
+  → COMMIT（应用侧收尾）
+
+从 TRAVERSAL 交出的绘制工作可以与 COMMIT 重叠：
+  RenderThread / GPU → buffer 与 fence → SF latch / 合成 → HWC present
 ```
 
 这条路径说明 Choreographer 位于 App 生产阶段的起点。`doFrame()` 结束时，完成的只是这次 Looper 回调；GPU、buffer、SurfaceFlinger 和显示后段此时走到哪一步，我们要沿着同一条路径往后接着看。
 
-这里的 buffer 保存一帧图形内容，latch 指 SurfaceFlinger 选中并取得可用于本轮合成的 buffer，present 则指合成结果在 Android 显示栈完成呈现的动作。在时间轴上，三者都在 Choreographer 安排的帧起点之后依次发生。
+buffer 保存图形内容。SF 在 latch 时选取本轮的图层内容，在 present 时把合成结果交给显示侧。队列中还有旧帧，不能仅凭时间接近，就把一次 latch 归给刚结束的 `doFrame()`。
 
 ### 冷启动首帧：从 `onResume()` 到第一块 buffer 被 latch
 
@@ -762,19 +800,21 @@ Choreographer 是绑定到某个 `Looper` 的帧回调调度器。它把需要�
 
 AOSP `android-17.0.0_r1` 的 `ActivityThread.handleResumeActivity()` 会在恢复 Activity 后、窗口需要可见且尚未添加时调用 `WindowManager.addView()`；`WindowManagerGlobal.addView()` 再创建 `ViewRootImpl` 并调用 `root.setView()`。也就是说，addView 发生在 resume 之后，是分开的两步。
 
-Android 14 车机冷启动日志也按同样顺序记录了这个分界：`FF01/FF02`（resume）标记 resume，`FF03/FF04`（addView 与 ViewRootImpl 创建）标记 addView 与 ViewRootImpl 创建。所以我们看首帧时，把“Activity 已 resumed”和“窗口 buffer 已经开始生产”当成两个独立的事件来确认。
+古法安卓的 Android 14 车机冷启动日志里，`FF01/FF02` 记录 resume，`FF03/FF04` 记录 addView 和 ViewRootImpl 创建。把它们分开看，就能知道 Activity 已经恢复时，窗口走到了哪一步。
 
-`ViewRootImpl.setView()` 里有一个关键顺序：先安排首次 traversal，再通过 `Session.addToDisplayAsUser()` 到 WMS 登记窗口。`ViewRootImpl.scheduleTraversals()` 会设置 `mTraversalScheduled`、向主线程 `MessageQueue` 放置同步屏障，并把 traversal 作为 Choreographer 的 VSync callback 注册；同源日志中 `FF08` 早于 `FF06/FF30`，可以作为可复现的实验入口。这个顺序只说明“下一轮 traversal 已经挂起等待 App VSync”；measure/layout/draw 仍然要等到 App VSync 到来后才执行。
+`ViewRootImpl.setView()` 先请求首次布局，再通过 `mWindowSession.addToDisplayAsUser()` 向 WMS 登记窗口。`scheduleTraversals()` 设置 `mTraversalScheduled`、在主线程消息队列中放入同步屏障，并向 Choreographer 注册 `CALLBACK_TRAVERSAL` 回调。车机日志里 `FF08` 早于 `FF06/FF30`，说明 traversal 已经排上了。真正执行 measure、layout、draw 要等到回调分发。
 
-首次 `performTraversals()` 进入 `relayoutWindow()` 后，WMS 才为窗口创建或返回 `SurfaceControl`，并通过 SurfaceFlinger 创建对应 layer。日志把两类 layer 分开记录为不同 ID：一类是 WMS 用来组织窗口层级和动画的容器 layer，另一类是 App 真实提交 buffer 的 layer。这些数字只属于该次采集，排查时要保留这一区分：看见窗口相关 layer 创建，App 侧 `Surface` 可能还没到可以提交像素的状态。
+谁创建承载窗口内容的 `SurfaceControl`？在 Android 17，先看 `ViewRootImpl.relayoutWindow()` 的分支。启用 `WindowManager.useClientSurface()` 且窗口布局不由本地管理时，`ViewRootImpl` 会调用 `updateSurfaceControl()`。可见窗口缺少有效的 `SurfaceControl` 时，客户端可以复用缓存或新建。`useClientSurface()` 为 `false` 时，WMS 在满足可见性等条件并收到输出参数后，才会调用 `createSurfaceControl()` 创建或返回窗口表面。
+
+车机日志里，窗口容器和提交 buffer 的内容层有不同的 layer ID。排查时先认准内容层。只看见容器创建，判断不了 App 的 `Surface` 能不能画。
 
 `android-17.0.0_r1` 的标准 View 路径中，`ViewRootImpl.updateBlastSurfaceIfNeeded()` 会围绕当前 `SurfaceControl` 建立或更新 BLASTBufferQueue，并把可绘制的 `Surface` 交给 HWUI。
 
-硬件加速路径里的 `ViewRootImpl.draw()` 和 `ThreadedRenderer.draw()` 仍处在 App 生产阶段。UI 线程主要更新或录制 RenderNode/DisplayList，并通过 `syncAndDrawFrame()` 把工作交给 RenderThread；像素填充、GPU command submission（命令提交）、buffer 提交和 fence 交接随后继续发生。读日志时，`FF13/FF14/FF18/FF19/FF20` 适合用来分辨“UI 线程 draw 入口”“display list 已准备好”和“RenderThread 后半段仍在工作”这三个观察点。
+硬件加速时，UI 线程在 `ThreadedRenderer.draw()` 里更新显示列表，再通过 `syncAndDrawFrame()` 和 RenderThread 同步。车机日志的 `FF13/FF14` 标记绘制入口和硬件分支，`FF18/FF19` 标记进入 `ThreadedRenderer.draw()` 和显示列表就绪，`FF20` 只标记同步调用返回。Android 17 的 `DrawFrameTask` 在条件允许时会先唤醒 UI 线程，再继续绘制。要判断后半段耗时，接着看 RenderThread 和 GPU。
 
-App 提交 BLAST transaction 之后，工作就交到了 SurfaceFlinger 手里，接下来要等 SF 自己的调度相位。SF 在 commit 阶段处理 transaction 与 latch buffer，在 composite/present 阶段与 HWC、RenderEngine 和显示硬件交接；日志中的 `FF42/FF43/FF44` 同样把这三个观察点连在一起。
+沿 BLAST transaction 追到 SF，日志里的 `FF42`、`FF43`、`FF44` 分别对应 commit、目标 layer 的 latch 和进入 composite。`FF44` 是入口日志，不能拿它当作 present fence 的信号时刻。
 
-遮挡是另一个变量：若启动画面、过渡动画或其他更高 Z 序 layer 仍覆盖目标窗口，`SurfaceFrame`（单个 layer 的帧）已经 latch，用户也可能还没完整看到 App 内容。所以排查首帧时，我们要把 layer 可见区域、窗口动画状态、FrameTimeline token 和 present 结果一起核对。
+遮挡是另一个变量：若启动画面、过渡动画或其他更高 Z 序 layer 仍覆盖目标窗口，即使 SF 已经 latch 了目标 layer 的 buffer，用户也可能还没完整看到 App 内容。所以排查首帧时，我们要把 layer 可见区域、窗口动画状态、FrameTimeline token 和 present 结果一起核对。
 
 我们观察这类冷启动首帧时，建议把日志或 trace 至少分成五段：
 
@@ -784,7 +824,7 @@ App 提交 BLAST transaction 之后，工作就交到了 SurfaceFlinger 手里�
 4. `ThreadedRenderer.draw()` 到 buffer/fence 提交；
 5. SF commit、latch、composite 与 HWC present。
 
-这 26 个 FF 点位给的是一套验证方法；具体数字只属于那次采集，某台 Android 14 车机的 pid、layer ID、分屏状态和耗时，我们只用来对照步骤。
+这些 FF 编号来自该文的埋点，不是系统自带的日志标签。车机的 pid、layer ID、分屏状态和耗时只对应那次采集。
 
 <!-- gracker-diagram: ch02-03-cold-first-buffer -->
 ![onResume 之后仍需建立窗口与首块 buffer](../../assets/diagrams/ch02/ch02-03-cold-first-buffer.png)
@@ -797,7 +837,7 @@ App 提交 BLAST transaction 之后，工作就交到了 SurfaceFlinger 手里�
 
 #### 1.1 每个实例绑定一个 Looper
 
-我们调用 `Choreographer.getInstance()` 时，它用 `ThreadLocal` 保存实例，也就是每个线程各自保存一个 Choreographer 引用。当前线程必须已经有 `Looper`，否则会抛出 `IllegalStateException`。实例创建后，`FrameHandler` 和 `FrameDisplayEventReceiver` 都绑定到这个 Looper。
+我们调用 `Choreographer.getInstance()` 时，它用 `ThreadLocal` 保存实例，也就是每个线程各自保存一个 Choreographer 引用。当前线程必须已经有 `Looper`，否则会抛出 `IllegalStateException`。`FrameHandler` 绑定到这个 Looper。启用 VSync 时，`FrameDisplayEventReceiver` 也绑定到同一个 Looper。
 
 主线程是最常见的使用位置，带 Looper 的其他线程也能取得自己的实例；普通 App UI 的 `ViewRootImpl`、动画和窗口绘制仍主要由主线程实例驱动。
 
@@ -809,7 +849,7 @@ App 提交 BLAST transaction 之后，工作就交到了 SurfaceFlinger 手里�
 
 - 时间戳早于本次 VSync 的消息可以先执行；
 - 没有更早消息时，VSync 消息可以立即处理；
-- 若已有 pending VSync，源码会记录诊断信息，但仍更新待处理数据；
+- 已有 pending VSync 时仍会更新待处理数据，`DEBUG_JANK` 开启时才打印相应警告；
 - VSync 时间戳若落在 `System.nanoTime()` 未来，会被修正为当前时间。
 
 所以系统侧出现 `VSYNC-app` 和目标线程进入 `doFrame()` 之间，可能还隔着 Looper 排队、同步代码执行和 CPU 调度等待；读 trace 时我们要把这两件事分别确认。
@@ -840,7 +880,7 @@ App 提交 BLAST transaction 之后，工作就交到了 SurfaceFlinger 手里�
 
 `DisplayEventReceiver.scheduleVsync()` 调用 native `nativeScheduleVsync()`。native connection（客户端与系统侧 EventThread 的连接）最终向 SurfaceFlinger EventThread 发出 `requestNextVsync()`，请求类型是单次 VSync。
 
-如果动画还要继续，动画回调必须再次安排下一帧；如果 View 状态在本帧处理后又需要更新，`ViewRootImpl` 或相应组件也会再次注册工作。Choreographer 的订阅始终是单帧的：一次注册对应一次 VSync，下一帧要重新申请。
+这条路径每次请求一个事件。连续动画要再次注册回调，多项工作可以共用一次请求。事件到达后，如果 `doFrame()` 因积压恢复等原因提前返回，同一批工作还可能等到下一次 VSync 才执行。
 
 ---
 
@@ -848,7 +888,7 @@ App 提交 BLAST transaction 之后，工作就交到了 SurfaceFlinger 手里�
 
 #### 3.1 `scheduleTraversals()` 做了三件关键事情
 
-`ViewRootImpl.scheduleTraversals()` 在尚未安排 traversal 时：
+`ViewRootImpl.scheduleTraversals()` 在尚未安排 traversal 时执行下面几步（节选）：
 
 ```java
 mTraversalScheduled = true;
@@ -872,7 +912,7 @@ notifyRendererOfFramePending();
 
 “Choreographer 放置同步屏障”是常见误写：放置和移除 traversal barrier 的都是 `ViewRootImpl`，Choreographer 提供的是异步帧消息和 callback dispatch。
 
-`doTraversal()` 开始时会清除 `mTraversalScheduled` 并移除屏障，再进入 `performTraversals()`。屏障忘记移除会阻塞普通消息，因此这部分代码对异常返回和取消路径很谨慎。
+执行 `doTraversal()` 时，`ViewRootImpl` 先清除 `mTraversalScheduled`、移除屏障，再进入 `performTraversals()`。如果遍历被取消，`unscheduleTraversals()` 也会移除屏障，避免后面的同步消息一直等下去。
 
 ---
 
@@ -896,7 +936,7 @@ CALLBACK_INPUT
 | ANIMATION | `animation` | 属性动画、`FrameCallback`、公开 `VsyncCallback` 等 | 回调只推进状态，不保证一定产生新 buffer |
 | INSETS_ANIMATION | `insets_animation` | 汇总系统栏、IME（输入法）等 Insets 动画更新 | 它位于 Animation 之后、Traversal 之前 |
 | TRAVERSAL | `traversal` | ViewRoot traversal、measure/layout/draw、HWUI 交接 | 三项工作是否都执行取决于本帧状态 |
-| COMMIT | `commit` | post-draw 收尾与提交后回调 | 本基线与前面各阶段读取同一份 FrameData，不单独重算 frame time |
+| COMMIT | `commit` | traversal 之后的应用侧收尾 | 沿用分发前选定的 `FrameData`；不能据此判断 buffer 已经提交或显示 |
 
 #### 4.1 INPUT 阶段处理的输入
 
@@ -928,7 +968,7 @@ Input 和普通 animation 都可能修改 Insets，也就是系统栏、输入�
 
 #### 4.5 COMMIT 与帧时间
 
-在 `android-17.0.0_r1` 中，`doCallbacks()` 取出到期回调后直接传入 `mFrameData`，五个阶段用的都是分发前选定的帧时间；迟到重同步和 buffer stuffing offset 在 `doFrame()` 分发前处理。`CALLBACK_COMMIT` 的注释仍保留“frame time 可能更新”的描述，而该 tag 的执行路径里，这项阶段内调整还没有实现。所以核对跨版本监控结果时，我们要查看对应版本的 `doFrame()` 和 `doCallbacks()` 实现。
+在 `android-17.0.0_r1` 中，`doCallbacks()` 取出到期回调后直接传入 `mFrameData`，五个阶段用的都是分发前选定的帧时间；迟到重同步和 buffer stuffing offset 在 `doFrame()` 分发前处理。`CALLBACK_COMMIT` 的注释仍保留“frame time 可能更新”的描述，而该 tag 的执行路径里，`doCallbacks()` 并未针对 COMMIT 重新计算帧时间。所以核对跨版本监控结果时，我们要查看对应版本的 `doFrame()` 和 `doCallbacks()` 实现。
 
 ---
 
@@ -947,37 +987,42 @@ Input 和普通 animation 都可能修改 Insets，也就是系统栏、输入�
 
 #### 5.2 FrameData 先选择 preferred timeline
 
-`doFrame()` 先用传入的 `VsyncEventData` 更新 `mFrameData`。一次 VSync event 最多可携带多条候选 timeline，每条包含：
+若未因 `DELAY_FRAME` 提前返回，`doFrame()` 会把传入的 `VsyncEventData` 复制到 `mFrameData`。一次事件可以携带多条候选时间线，每条包含：
 
 - `vsyncId`；
 - `expectedPresentationTime`；
 - 截止时间 `deadline`。
 
-平台同时用 `preferredFrameTimelineIndex` 标记当前推荐的候选项。如果主线程已经迟到，`FrameData.update()` 会在现有候选中寻找 deadline 尚未过期的目标；现有候选都过期时，还可能通过 `DisplayEventReceiver.getLatestVsyncEventData()` 向 SurfaceFlinger 查询新数据。该 Binder 查询只在需要新 timeline 时发生，源码也注明它可能较慢。
+`preferredFrameTimelineIndex` 标记原先推荐的候选项。主线程迟到、进入重同步分支后，`FrameData.update()` 会从头找第一条满足 `deadline >= 原首选 deadline + jitterNanos` 的候选。即使某条候选的 deadline 还没到，剩下的时间也可能不够用。
+
+全部候选都达不到这个下界且启用了 VSync 时，才通过 `DisplayEventReceiver.getLatestVsyncEventData()` 向 SF 补查。这个 Binder 查询可能较慢。若返回空值，代码记录警告，并没有换到新目标。
 
 #### 5.3 jitter 如何影响 frame time
 
-`jitterNanos = System.nanoTime() - frameTimeNanos` 表示 `doFrame()` 开始时相对原始 VSync 时间的迟到量，下文简称 jitter。迟到量达到至少一个 `frameInterval`（本次使用的帧间隔）时，Choreographer 会：
+`jitterNanos = startNanos - frameTimeNanos`，其中 `startNanos` 取自 `System.nanoTime()`，减去的是未做积压补偿的原始帧时间。帧间隔大于零且迟到量达到一个间隔时，Choreographer 会：
 
-1. 计算跨过了多少个 interval（时间间隔）；
-2. 把用于动画的 frame time 对齐到最近一个有效边界；
-3. 必要时切换 preferred timeline；
-4. 超过日志阈值时打印 `Skipped N frames`。
+1. 用 `jitterNanos` 对帧间隔取余，从 `startNanos` 减去余数，算出对齐后的帧时间；
+2. 用整除算出跨过的间隔数。达到日志阈值时打印 `Skipped N frames`；
+3. 如果正在恢复缓冲积压，再减去一个帧间隔；
+4. 更新 `FrameData`，按上一节的条件重选时间线。
 
-`debug.choreographer.skipwarning` 的默认阈值是 30，它只控制日志警告，系统判定 jank 另有标准。所以我们要把 `Skipped N frames` 这行日志和实际掉帧分开看：没有这行日志，也可能已经错过截止时间；有这行日志，说明的只是主线程回调严重迟到，显示端结果还要另行确认。
+帧间隔为零时，源码用 `startNanos` 作为帧时间，跳过取余和间隔计数。
+
+`debug.choreographer.skipwarning` 默认是 30，控制的是日志阈值。没有 `Skipped N frames`，应用也可能已经错过 deadline；即使有，跨过的间隔数也不能直接当作屏幕丢帧数。
 
 #### 5.4 写入 FrameInfo 后才分发回调
 
 通过迟到和时间单调性检查后，Choreographer 将下列数据写进 `FrameInfo`，供 HWUI 记录和统计本帧各阶段时序：
 
 - intended VSync time（原计划的 VSync 时间）；
-- 当前用于动画/绘制的 frame time；
-- preferred timeline 的 `vsyncId`；
-- deadline；
+- `doFrame()` 用于记账的 `frameTimeNanos`（迟到时可能已经重算）；
+- 入参 `vsyncEventData.preferredFrameTimeline()` 的 `vsyncId` 和 deadline；
 - `doFrame()` 实际开始时间；
 - 当前 `frameInterval`。
 
-随后清除 `mFrameScheduled`，按顺序运行五类 callback。新的状态变化可以在当前 callback 执行期间再次安排下一帧。
+注意这里有两份数据。迟到时，`mFrameData` 可以换到新候选，供回调读取；`mFrameInfo.setVsync()` 取 ID 和 deadline 时仍读原事件。只走积压恢复的 `OFFSET` 分支、没有发生迟到重同步时，回调读到的帧时间也比写入 `FrameInfo` 的值少一个间隔。
+
+写完 `FrameInfo` 后，Choreographer 清除 `mFrameScheduled`，依次分发五类回调。每到一个阶段才取出该队列里已经到期的任务，所以 INPUT 中新注册的动画有机会在同一帧执行。
 
 #### 5.5 `doFrame()` 结束仍处在 App 生产阶段
 
@@ -1012,9 +1057,9 @@ Traversal 可能把本帧状态交给 RenderThread，但以下工作可以继续
 
 #### 6.4 VSync ID 是跨层关联键
 
-`FrameTimeline.getVsyncId()` 用于把 HWUI 生产的帧与 SurfaceFlinger 保存的 timeline 数据关联起来。在 App 进程里，我们可以用 `Choreographer#doFrame <vsyncId>` 里的 token 找到对应的 RenderThread 切片。跨到 SF 时，先用 `surface_frame_token` 找到 App 的帧记录，再用同一条记录里的 `display_frame_token` 查对应的 DisplayFrame。
+先在 App 主线程找到 `Choreographer#doFrame <vsyncId>`。外层切片在重同步之前就已命名。如果里面还有 `Choreographer#doFrame - resynced to …`，内层显示的是回调这时看到的首选 ID。在这条 View 绘制路径上，HWUI 沿 `FrameInfo` 把原事件 ID 带到 RenderThread 的 `DrawFrames`，再由 `CanvasContext` 填入提交信息。不要直接拿内层 ID 替换外层 ID。
 
-一个 App VSync 可以携带多个候选 timeline，最终帧也可能丢弃或换到后续目标。遇到重同步时，要核对实际采用的 vsyncId。VSync counter 的计数只作参考。
+到 Perfetto 的 App Actual 轨道，用进程、`surface_frame_token` 和 `layer_name` 找到目标 SurfaceFrame，再沿 flow 或这条记录的 `display_frame_token` 找 SF DisplayFrame。一次显示可以合成多个图层，两侧的 token 不要求相等。若帧已丢弃，就不能把附近的 present 算给它。
 
 ---
 
@@ -1022,7 +1067,7 @@ Traversal 可能把本帧状态交给 RenderThread，但以下工作可以继续
 
 #### 7.1 连续采样必须主动续订
 
-下面的 Kotlin 示例只测量 Choreographer callback 间隔，包含显式启停和去重：
+下面的 Kotlin 示例面向 API 16 及以上版本，计算相邻回调收到的 `frameTimeNanos` 之差。它支持显式启停，重复调用 `start()` 不会重复注册。普通 View 的绘制已经由系统安排，不必为了刷新界面常驻一个采样回调。
 
 ```kotlin
 class CallbackCadenceSampler(
@@ -1057,13 +1102,13 @@ class CallbackCadenceSampler(
 }
 ```
 
-这段代码应在 Choreographer 所属 Looper 线程启停。它能观察 callback cadence（连续回调的时间节奏）与长间隔、节奏抖动；buffer 是否提交、GPU 是否完成、SF 是否 latch、实际何时 present，这些要换别的工具去看。另外回调自身也会给主线程增加工作，采样逻辑应保持轻量。
+在 Choreographer 所属的 Looper 线程启停采样。想知道两次回调实际隔了多久，可以在每次进入回调时另记 `System.nanoTime()`，比较相邻两次读数。把两组差值放在一起看，能分清帧时间的步进和线程实际执行的节奏。采样本身也占用线程，回调里只做轻量记录。
 
 #### 7.2 固定阈值掉帧统计的适用范围
 
 常见实现把间隔除以 `16_666_667`，再把商减一当作掉帧数。这个算法在 90/120 Hz、动态刷新率、ARR、App 帧率 override 和主动降帧场景都会误判。
 
-我们如果只统计 callback 节奏，应同时记录当前 frame interval 或 display/render rate；如果目标是判断用户可见 jank，就应使用 FrameTimeline、FrameMetrics 或 JankStats 等呈现相关数据。
+看帧时间间隔时，同时记录当时的渲染帧率和显示模式。查窗口生产耗时，可以用 FrameMetrics 或 JankStats；查一帧有没有按时呈现，要看关联的 SF DisplayFrame 和有效的呈现反馈。
 
 ---
 
@@ -1071,7 +1116,7 @@ class CallbackCadenceSampler(
 
 #### 8.1 API 33+ 的公开入口
 
-`postVsyncCallback()` 从 API 33 提供 `FrameData`。下面的示例在回调有效期内复制基础值：
+`postVsyncCallback()` 从 API 33 提供 `FrameData`。下面是 Kotlin 片段，`record` 代表应用自己的记录函数。只在回调有效期内读取并复制基础值：
 
 ```kotlin
 Choreographer.getInstance().postVsyncCallback { data ->
@@ -1083,13 +1128,13 @@ Choreographer.getInstance().postVsyncCallback { data ->
 }
 ```
 
-`FrameData` 和其中的 `FrameTimeline` 只在 `onVsync()` 回调期间有效。源码在回调前后切换 `mInCallback`，离开回调再访问会抛出 `IllegalStateException`。所以需要异步保存时，我们只复制 `long` 等基础值，不缓存对象引用。
+`FrameData` 和其中的 `FrameTimeline` 只在 `onVsync()` 回调期间有效。Android 17 用 `mInCallback` 检查访问时机，越界读取会抛出 `IllegalStateException`。异步处理只需保存上面的几个 `long`，不要缓存对象引用。
 
 #### 8.2 多条 timeline 用来表达可选目标
 
 `getFrameTimelines()` 返回按时间排序的候选项，`getPreferredFrameTimeline()` 返回平台当前推荐项。多候选设计允许系统在高刷新率、不同 render cadence 或主线程迟到时表达后续合法呈现目标。
 
-应用通常遵循 preferred timeline。低延迟渲染器或系统组件若要选择其他 timeline，需要同时理解 buffer 提交与 SurfaceFlinger 的 token 约定；只改业务动画时间，系统实际采用的 display frame 还是原来的那个。
+普通应用通常遵循首选时间线。渲染器若要选其他目标，还要在提交时传递相应的 token。只改变动画进度的计算方式，不能向 SF 指定另一条时间线。
 
 ---
 
@@ -1101,7 +1146,7 @@ Choreographer.getInstance().postVsyncCallback { data ->
 
 | 工具 | 观察起点 | 能回答 | 不能单独回答 |
 |------|----------|--------|--------------|
-| `FrameCallback` | Choreographer callback | 回调间隔、主线程帧节奏 | GPU/present、具体阶段耗时 |
+| `FrameCallback` | Choreographer callback | 帧时间步进；另记入口时间可看执行间隔 | GPU/present、具体阶段耗时 |
 | `VsyncCallback` | App VSync dispatch | deadline、expected present、VSync ID | actual present、Window 各阶段耗时 |
 | `FrameMetrics` | 硬件加速 Window 已渲染帧 | input/animation/layout/draw/sync/GPU/total/deadline | 独立 Surface 内容、panel 光学完成 |
 | Perfetto FrameTimeline | App SurfaceFrame 与 SF DisplayFrame | expected/actual、jank type（异常原因）、present type（呈现结果）、跨层 token | 未采集的 vendor/面板细节 |
@@ -1118,15 +1163,21 @@ Choreographer.getInstance().postVsyncCallback { data ->
 - `COMMAND_ISSUE_DURATION`；
 - `SWAP_BUFFERS_DURATION`；
 - `TOTAL_DURATION`；
-- `INTENDED_VSYNC_TIMESTAMP` 与 `VSYNC_TIMESTAMP`；
+- API 26 起的 `INTENDED_VSYNC_TIMESTAMP` 与 `VSYNC_TIMESTAMP`；
 - API 31 的 `GPU_DURATION` 和 `DEADLINE`；
 - API 36 的 `FRAME_TIMELINE_VSYNC_ID`。
 
-`TOTAL_DURATION` 和各阶段相加可能对不上，因为部分阶段可以并行。官方 API 契约指出，`TOTAL_DURATION < DEADLINE` 表示 App 在分配的 Window 帧预算内完成；SF/DisplayHAL 的 actual present 要另外判断。
+`FrameMetrics.DEADLINE` 是时长，`FrameTimeline.getDeadlineNanos()` 是 `System.nanoTime()` 时间基准下的截止时刻。两者都用纳秒，不能混用。Android 17 从 `FRAME_DEADLINE` 减去 `INTENDED_VSYNC` 得到前者。`TOTAL_DURATION` 也从 `INTENDED_VSYNC` 算起，部分阶段并行，逐项相加未必等于总时长。
+
+`getMetric()` 返回 `-1` 表示指标不可用，比较前要先排除。两个时长都有效时，`TOTAL_DURATION < DEADLINE` 表示 App 在窗口帧预算内完成，SF 和显示侧是否按时呈现要另查。
+
+`FIRST_DRAW_FRAME` 为 1 表示这是窗口新布局的首次绘制。按官方建议，统计动画卡顿时通常要排除这类帧。分析冷启动时，再把它们单独拿出来看。
+
+用 API 36 的 `FRAME_TIMELINE_VSYNC_ID` 关联 trace 时也要检查返回值：这个 tag 的 `getMetric()` 还检查 `Flags.jankApi()`，不可用时不能拿 `-1` 去匹配。
 
 #### 9.3 Listener 中先复制再异步处理
 
-下面的写法展示正确的对象生命周期：
+下面是硬件加速 Window 的监听片段。窗口要有可用的 DecorView，`metricsHandler`、`metricsWorker` 和 `consume` 由应用提供：
 
 ```kotlin
 window.addOnFrameMetricsAvailableListener(
@@ -1140,7 +1191,7 @@ window.addOnFrameMetricsAvailableListener(
 )
 ```
 
-回调传入的 `FrameMetrics` 对象会被框架复用，离开回调后原引用就不可再用。监听器执行太慢还会丢报告，`droppedReports` 必须一并记录。分工上，我们让回调线程只负责复制与入队，聚合、日志和上报放到其他线程。
+回调传入的 `FrameMetrics` 对象会被框架复用，离开回调后原引用就不可再用。监听器执行太慢还会丢报告，`droppedReports` 记录的是上次回调以来丢失的报告数，不能算成屏幕掉帧数。分工上，我们让回调线程只负责复制与入队，聚合、日志和上报放到其他线程。
 
 #### 9.4 适用范围
 
@@ -1156,7 +1207,7 @@ FrameMetrics 面向某个硬件加速 Window。`SurfaceView`、视频、Camera�
 
 - App 主线程：`Choreographer#doFrame <vsyncId>`；
 - doFrame 子阶段：`input`、`animation`、`insets_animation`、`traversal`、`commit`；
-- RenderThread：`DrawFrame` 及同一 token；
+- RenderThread：`DrawFrames <vsyncId>`，先与外层 `doFrame` 的 ID 核对；
 - App FrameTimeline：Expected 与 Actual；
 - SurfaceFlinger FrameTimeline：DisplayFrame（最终显示帧） Expected 与 Actual；
 - `BufferTX - <layerName>`、buffer/fence 相关轨迹；
@@ -1169,11 +1220,13 @@ trace 配置、平台版本和设备实现会影响轨迹是否出现。没有�
 Perfetto FrameTimeline 从 Android 12 开始可用：
 
 - App Expected slice 表示系统给 App 生产目标帧的预算窗口，起点是 Choreographer callback 计划运行的时刻；
-- App Actual slice 从 `Choreographer#doFrame` 或 NDK VSync callback 实际开始，结束时间取 GPU 完成与 buffer post 中更晚者；
-- SF Actual slice 覆盖 SF 工作以及其下方 Composer/DisplayHAL 到 on-screen update 的显示栈区间；
+- App Actual 通常从 `Choreographer#doFrame` 或 NDK VSync 回调实际开始。普通 buffer 帧的时间戳有效时，终点取排队时刻与 acquire fence 信号时刻中较晚的一个；
+- SF Actual 覆盖 SF、Composer 和 DisplayHAL。呈现反馈有效时，沿这条轨道核对显示栈的呈现结果；
 - App SurfaceFrame 与 SF DisplayFrame 可通过 token 和 flow（Perfetto 中连接相关事件的因果线）关联。
 
-Expected slice 的长度由 App/SF work budget（预留的工作时长）、刷新率和 timeline 选择共同决定，我们读的时候按 slice 自身的起止来算。
+有几种情况会影响读数。App 没有实际起点时，`SurfaceFrame` 可以借用预计起点；预测已过期时，源码从终点向前推一个起点。acquire fence 仍为 `SIGNAL_TIME_PENDING` 时，终点先取排队时间；丢弃帧则记丢弃时刻。
+
+SF 的 present 时间无效或 fence 陈旧时，`DisplayFrame` 也有回退值。`commit()` 后没有合成时，`SurfaceFrame::onCommitNotComposited()` 甚至会用预计呈现时间做分类。遇到 `Expired Prediction`、`Dropped` 或异常 fence，先查线程和提交记录，别把切片长度直接当成实测耗时。
 
 #### 10.3 一条可复用的 SQL
 
@@ -1196,7 +1249,7 @@ WHERE p.name = 'com.example.app'
 ORDER BY a.ts;
 ```
 
-查询结果提供逐帧 token、jank 分类和 layer。我们把包名换成目标进程后，再用 `surface_frame_token` 回到 UI 选择对应 slice，就能查看这一帧流向哪一个 DisplayFrame。
+把 `com.example.app` 换成实际进程名。同名进程有多次启动时，先用 `upid` 区分进程实例。同一 token 有多行时，先按 `layer_name` 区分，再沿对应的 flow 或 `display_frame_token` 找显示帧。切片完整时，把查询结果中的 `ts` 和 `dur` 相加，得到的是 App Actual 的终点，不能拿它当作上屏时间。
 
 #### 10.4 常见现象与可能原因
 
@@ -1204,16 +1257,16 @@ ORDER BY a.ts;
 
 | 现象 | 先检查 | 可能原因 |
 |------|--------|----------|
-| `VSYNC-app` 已出现，`doFrame` 晚 | Looper 早期消息、Runnable 等待、长任务、锁、Binder、GC | callback 尚未得到执行机会 |
+| `VSYNC-app` 已出现，`doFrame` 晚 | 目标进程的 `Choreographer#onVsync`、Looper 里更早的消息、Runnable 等待、长任务、锁、Binder、GC | 事件还没送到该连接，或回调尚未得到执行机会 |
 | `doFrame` 很长 | 五个子阶段和内部 slice | input/animation/traversal/RenderThread 同步成本 |
 | `doFrame` 不长，App Actual 很长 | RenderThread、GPU、`queueBuffer` | App 后半段仍未完成 |
 | App on-time，SF Actual 晚 | SF CPU/GPU、HWC、DisplayHAL | 系统显示侧错过目标 |
 | callback cadence 平稳，FrameTimeline 高延迟 | Expected/Actual 整体偏移、buffer backlog | 帧率平稳但输入到显示延迟增加 |
-| 一次 token 对应多个 App Actual slice | `layer_name`、`is_buffer` | 同一进程更新多个 Surface/layer |
+| 一次 token 对应多个 App Actual slice | `layer_name` 和切片详情中的 `Is Buffer?` | 同一进程更新多个 Surface/layer |
 
 #### 10.5 `doFrame` 长度与刷新周期的比较前提
 
-“60 Hz 超过 16.6 ms 就算 jank”只适合做粗筛。现代设备可能运行 90/120 Hz、动态刷新率、ARR 或 App frame（应用帧）-rate override，App deadline 要按当帧的配置算，和裸显示周期是两个量；逐帧判断要另找依据。
+“60 Hz 超过 16.6 ms 就算 jank”只适合做粗筛。现代设备可能运行 90/120 Hz、动态刷新率、ARR 或 App 帧率覆盖策略，App deadline 要按当帧的配置算，和裸显示周期是两个量；逐帧判断要另找依据。
 
 我们逐帧判断时优先使用：
 
@@ -1238,7 +1291,7 @@ BBQBufferQueueProducer::waitForBufferRelease() 统计等待时长
   → 标记 buffer stuffed
 ```
 
-`BBQBufferQueueProducer` 是标准 App Window 的 BLAST Producer 实现。它在没有 free buffer（可供 Producer 取得的缓冲区）、`dequeueBuffer()` 必须等待 Consumer release 时进入这条路径。`onWaitForBufferRelease()` 只负责设置状态，真正的恢复动作要等下一次 `doFrame()` 开始时由 `updateBufferStuffingState()` 决定。
+在这条 BLAST 路径上，没有可用 slot 或排队的 buffer 太多时，`BufferQueueProducer` 可能进入 `waitForBufferRelease()`。`BBQBufferQueueProducer` 等到释放通知、处理完释放并取得回调后，才上报这段耗时。超时或中断返回时不走这次上报。`onWaitForBufferRelease()` 只做标记，下一次 `doFrame()` 才由 `updateBufferStuffingState()` 决定恢复动作。
 
 #### 11.2 恢复动作有 DELAY_FRAME 和 OFFSET
 
@@ -1248,25 +1301,25 @@ BBQBufferQueueProducer::waitForBufferRelease() 统计等待时长
 - `OFFSET`：恢复期间把交给动画的帧时间向前偏移一个 frame interval；
 - `NONE`：无需动作或恢复已经结束。
 
-相关 aconfig flag（Android 平台功能开关）可以控制同一段动画是否多次恢复，以及累计主动延迟是否受 100 ms 阈值限制。设备上的 flag（功能开关）取值必须从配置或 trace 确认。
+看到 `DELAY_FRAME` 时别只搜 `Choreographer#doFrame`。这条分支在外层 trace 开始前就返回了，可以从 `Choreographer#onVsync` 往后看 `Buffer stuffing recovery` 和下一次 VSync 申请。
 
 状态机需要分清四个量：
 
 - `isStuffed` 只表示 RenderThread 一侧刚报告过一次较长的 release wait；
 - `isRecovering` 表示 App 帧时间线仍在恢复；
-- `numberWaitsForNextVsync` 统计主动或被动等待过的 VSync 次数；
+- `numberWaitsForNextVsync` 统计主动延迟，以及恢复期间因帧时间倒退或 FPS divisor 而再次请求 VSync 的次数；
 - `accumulatedDelayNanos` 只累计 `DELAY_FRAME` 带来的动画延迟。
 
-这四个量都是 Choreographer 恢复状态机里的量，和 BufferQueue depth（排队等待 Consumer 处理的缓冲区数量）或被占用 buffer 数是两组不同的量。
+这些字段记录的是 Choreographer 如何恢复，不能用它们推算 BufferQueue 中有多少块 buffer 在排队，或一共有多少块被占用。
 
-首次进入恢复时，`DELAY_FRAME` 会跳过本轮 input、animation、traversal 和 commit callback，安排下一次 VSync。恢复期的 `OFFSET` 只把交给 `FrameData.update()` 的 frame time 减去一个 interval；硬件 VSync、真实唤醒和 present 时间照常前进。系统发现自上一次未偏移 callback 以来已有足够长的自然空闲后，才清理恢复状态。
+`DELAY_FRAME` 跳过本轮全部五类回调。`OFFSET` 把传给回调的帧时间减去一个间隔，硬件时钟不会倒退。恢复期间若又发生迟到重同步，源码会在重新对齐后再扣掉这个间隔。检查空闲时，若从上次记录的未偏移帧时间算起，经过的完整间隔数超过 `numberWaitsForNextVsync + 1`，就重置恢复状态。
 
-这里有两个独立的 flag：`buffer_stuffing_multi_recovery` 允许同一动画内多次主动 delay，`buffer_stuffing_recovery_threshold` 启用时用 100 ms 限制累计主动延迟。源码里有这两个常量，量产设备是否开启对应分支，要另外确认。
+`buffer_stuffing_multi_recovery` 允许同一段动画多次主动延迟。只有在这条分支中同时开启 `buffer_stuffing_recovery_threshold`，才会在下一次主动延迟前检查累计值是否已达到 100 ms。每次增加的是一整个帧间隔，所以累计值可能越过 100 ms。设备是否启用这两个开关要另查。
 
-Choreographer recovery 与 FrameTimeline 的 `BufferStuffing` jank bit（异常类型中的一个位标记）是两个事件：前者来自标准 HWUI/BLAST Producer 的 release wait callback，后者由 SurfaceFlinger 根据 predicted/actual finish、latch 和 present 关系分类。独立 SurfaceView、Camera、Codec 或自建 renderer（渲染器）可能发生 queue stuffing，而主 Choreographer 的 recovery trace 里看不到它。
+Choreographer 的恢复动作和 FrameTimeline 的 `BufferStuffing` 标志来自不同的判断。前者看 BLAST 上报的等待时长；SF 的传统分类会对照上一帧的 latch 和预计呈现时间，实验分类还有按呈现偏差判断积压的分支。独立 SurfaceView、Camera、Codec 或自建渲染器有积压时，主线程的 Choreographer 未必会进入恢复。
 
 <!-- gracker-diagram: ch02-03-stuffing-recovery -->
-![release wait 触发恢复意见，下一轮 doFrame 决定动作](../../assets/diagrams/ch02/ch02-03-stuffing-recovery.png)
+![release wait 标记积压，下一轮 doFrame 决定动作](../../assets/diagrams/ch02/ch02-03-stuffing-recovery.png)
 
 图：标准 HWUI/BLAST 的较长 release wait 只先报告 stuffed 状态，恢复动作由后续 doFrame 决定。DELAY_FRAME 跳过本轮并再申请 VSync；OFFSET 改变动画帧时间。这两者描述的是 App 帧时间线的调整；队列深度和 FrameTimeline 的 BufferStuffing 分类各有各的读法。
 
@@ -1372,8 +1425,8 @@ Perfetto 中看到 wakeup 到运行的长间隔时，我们再检查这几项：
 3. 标准 View traversal 的同步屏障由 `ViewRootImpl` 管理，异步 VSync 消息可以穿过屏障。
 4. 五阶段顺序固定为 INPUT、ANIMATION、INSETS_ANIMATION、TRAVERSAL、COMMIT；各阶段是否有工作取决于到期 callback。
 5. `doFrame()` 还会处理 timeline 选择、jitter、frame time 单调性、FPS divisor 和 buffer stuffing recovery。
-6. `frameTimeNanos` 是稳定动画时间，deadline 与 expected present 分别描述 ready 约束和呈现目标。
-7. `FrameCallback` 适合观察 callback cadence；要看更完整的 Window 阶段和呈现结果，用 FrameMetrics 和 Perfetto FrameTimeline。
+6. `frameTimeNanos` 是回调共享的帧时间，deadline 与 expected present 分别描述 ready 约束和呈现目标。
+7. `FrameCallback` 适合观察帧时间步进；要看更完整的 Window 阶段和呈现结果，用 FrameMetrics 和 Perfetto FrameTimeline。
 8. Compose 的 UI 阶段与 Choreographer callback 分类粒度不同，Platform 和 Jetpack 版本需要分别记录。
 
 ---
@@ -1386,14 +1439,14 @@ Perfetto 中看到 wakeup 到运行的长间隔时，我们再检查这几项：
 |------|------------------|----------|
 | Android 4.1 / API 16 | Project Butter（Android 针对界面流畅度的一组平台改进）引入 Choreographer | App 输入、动画和 traversal 开始围绕 VSync 调度 |
 | Android 7.0 / API 24 | FrameMetrics 公开 | 可按 Window 帧观察阶段耗时 |
-| Android 8.0 / API 26 | FrameMetrics 增加 intended/actual VSync 时间 | 可识别 UI 线程未及时响应 intended VSync |
+| Android 8.0 / API 26 | FrameMetrics 增加 `INTENDED_VSYNC_TIMESTAMP` 和 `VSYNC_TIMESTAMP` | 对照原计划和绘制使用的帧时间，不能拿它们替代回调入口的实测时间 |
 | Android 10 / API 29 | Choreographer 已包含独立的 Insets animation callback 类别 | 五阶段顺序包含 `INSETS_ANIMATION` |
 | Android 12 / API 31 | SurfaceFlinger/Perfetto FrameTimeline 可用；FrameMetrics 增加 GPU duration/deadline | App 与 SF 可以按 token 分析 expected/actual；此时还没有 API 33 的公开 `Choreographer.FrameData` |
 | Android 13 / API 33 | 公开 `VsyncCallback`、`FrameData`、`FrameTimeline` | App 可读取候选 timeline、deadline 和 VSync ID |
 | Android 16 / API 36 | FrameMetrics 公开 `FRAME_TIMELINE_VSYNC_ID` | 线上 Window 指标更容易与 trace token 关联 |
-| Android 17 / API 37 | 源码基线；五类 callback、多 timeline、buffer stuffing recovery 均按 `android-17.0.0_r1` 核验 | 不把当前实现倒推成 Android 17 首次新增 |
+| Android 17 / API 37 | `android-17.0.0_r1` 的五类回调、多条候选时间线和缓冲积压恢复 | 分析其他版本时，先核对 `doFrame()` 的分支与功能开关 |
 
-版本表只声明有公开 API 或旧 tag 支持的起点。Android 17 当前存在的内部方法，不自动等于该版本新增。
+表中的 API 级别说明应用从何时可以调用公开接口。某个内部方法出现在 Android 17 的源码里，并不说明它在这一版才引入。
 
 ---
 
@@ -1413,7 +1466,7 @@ App 按需申请单次 VSync：有 pending frame 才申请，收到 event 后也
 
 #### 误区 4：`FrameCallback` 就是帧率监控的完整答案
 
-它只能观察 callback cadence；用户可见帧率和 jank 还涉及 RenderThread、GPU、buffer、SF 与 present。
+回调参数可以用来观察帧时间的步进。即便步进均匀，RenderThread、GPU、buffer 排队、SF 合成或 present 仍可能迟到。
 
 #### 误区 5：`doFrame()` 超过显示周期就一定掉帧
 
@@ -1425,7 +1478,7 @@ App 按需申请单次 VSync：有 pending frame 才申请，收到 event 后也
 
 #### 误区 7：COMMIT 表示 buffer 已显示
 
-COMMIT 是 App callback 阶段。buffer 生产、SF 合成、HWC present 和 panel 显示仍在后面。
+COMMIT 是 App 在 traversal 之后执行的回调。仅凭这个阶段结束，判断不了 RenderThread 已执行到哪里，也判断不了 SF 是否选中了这块 buffer。
 
 ---
 
@@ -1433,7 +1486,7 @@ COMMIT 是 App callback 阶段。buffer 生产、SF 合成、HWC present 和 pan
 
 应用提交 buffer 之后，事情还没完：SurfaceFlinger 还要选合成时刻、latch 内容、协调显示模式。我们核对一帧时，App deadline 与 SF deadline 要分开看。
 
-Android 显示调度在回答两类彼此独立的问题：一是下一帧该在什么时间唤醒 App 和 SurfaceFlinger，二是当前内容适合用哪个渲染帧率和显示模式。
+分析显示调度时，我们先分开问两个问题：下一帧该在什么时间唤醒 App 和 SurfaceFlinger？当前内容适合哪个渲染帧率和显示模式？后一个问题的答案会影响前一个问题的预算。
 
 第一类由 `VsyncSchedule`、`VSyncPredictor`、`VSyncReactor`、`VSyncDispatch`、`EventThread` 等组件协作完成；第二类由 layer frame-rate vote（图层帧率投票）、`LayerHistory`、`RefreshRateSelector` 和设备策略共同决定，图层把自己的帧率诉求作为 vote 投给系统。`Surface.setFrameRate()` 影响的是第二类决策。第一类里的单次 VSync 请求由 `EventThread::requestNextVsync()` 处理。排查卡顿或刷新率异常时，我们先把问题归到其中一类，再找对应的组件。
 
@@ -1459,7 +1512,7 @@ HWC 与面板 TE、DRM/KMS、厂商 VRR 驱动仍取决于具体设备，这一�
 - **wakeup time**：调度器应当唤醒回调的时间；
 - **expected present time**：这次工作的目标显示时间。
 
-FrameTimeline 记录一帧何时开始、何时到达截止时间、何时显示，用 predicted 和 actual 的 start、deadline、present 三组值来描述。它和硬件 VSync trace、App 主线程的 `Choreographer#doFrame` 是三套不同的观察对象，读 trace 时我们分别去看。
+读 FrameTimeline 时，我们拿预计开始时间和实际开始时间比，判断线程有没有晚开工；拿截止时间和实际完成时间比，判断有没有超出预算。至于这帧什么时候显示，还要沿着图层的 token 找到对应的 SF 显示帧，核对预计呈现时刻和有效的呈现反馈。
 
 ### 二、VSync 调度骨架
 
@@ -1469,7 +1522,7 @@ FrameTimeline 记录一帧何时开始、何时到达截止时间、何时显示
 - `VSyncReactor`：管理硬件 VSync、present fence、模式切换与重新采样；
 - `VSyncDispatchTimerQueue`：把多个消费者的目标 VSync 换算成定时回调。
 
-每块屏都有自己的调度器，SF 主合成循环和 EventThread 跟着哪块屏走？`Scheduler` 根据显示策略选出 pacesetter display。切换基准屏时，`Scheduler::promotePacesetterDisplay()` 让 SF 的 `MessageQueue` 和已有的 `EventThread` 都改用新基准屏的 `VsyncSchedule`。
+每块物理屏都有自己的时序状态，SF 主循环和 EventThread 跟着哪块屏走？`Scheduler` 选出基准屏（pacesetter display）。切换时，`promotePacesetterDisplay()` 通过 `applyNewVsyncSchedule()` 更新 SF `MessageQueue` 和已有 `EventThread` 使用的调度源。
 
 硬件样本、预测和回调的总体关系见前文“组件关系”图。
 
@@ -1487,30 +1540,30 @@ HWC 回调的入口是 `SurfaceFlinger::onComposerHalVsync()`，随后进入 `Sc
 
 | 常量 | Android 17 值 | 负责的机制 |
 |---|---:|---|
-| Predictor history 与 minimum samples | 20（历史容量）、6（最低样本数） | 默认预测模型的样本容量与开始拟合的门槛 |
+| Predictor history 与 minimum samples | 默认配置 20、6 | 20 是容量，普通模式的拟合门槛可随渲染帧率降至 3 |
 | Predictor discard outlier percent | 20% | 时间戳相位校验、近重复样本判断与拟合周期偏差校验 |
-| `VSyncTracker::kPredictorThreshold` | 200 ms | 优先选择近期样本，并作为部分 resync 节流的默认时间域 |
+| `VSyncTracker::kPredictorThreshold` | 200 ms | 限定拟合样本的时间窗口，参与动态门槛计算，也用作部分重新采样请求的默认节流间隔 |
 | Reactor period allowance | 10% | 模式切换时确认观测周期是否接近目标周期 |
 | Dispatch timer slack | 500 µs | 合并时间相近的 callback 唤醒 |
 | Dispatch minimum VSync distance | 3 ms | 避免把同一或过近的目标当成两次独立 VSync |
 
-它们各管各的机制：200 ms 用来优先选择近期样本，3 ms 用来区分过近的目标 VSync；Predictor 允许的预测误差和 GPU pipeline 的安全余量，要另外去找对应的量。
+看预测是否稳定，先查有效样本数和估计周期。查两次定时回调为什么合并或改期，再看分发器的两个时间阈值。
 
 ### 三、VSyncPredictor 如何建立时间模型
 
-`VsyncSchedule::createTracker()` 在默认路径创建 `VSyncPredictor`：历史容量为 20，至少积累 6 个样本才开始拟合，相位校验、近重复样本判断和拟合周期校验使用的容差为 20%。此外还有一条条件严格的单样本路径：只有启用 `use_last_vsync_predict` 这个功能开关、使用 VRR config（可变刷新率配置），且 present fence 可用时，历史容量和最少样本数才会都改为 1。
+普通模式下，未设置渲染帧率时拟合门槛为 6。设置后，按 `min(6, max(3, floor(200 ms / 渲染周期)))` 计算。样本不足时预测器先用理想周期。另有一条单样本路径：创建预测器时若 `use_last_vsync_predict`、VRR 配置与 `kPresentFences` 同时满足，历史容量和配置门槛都为 1。
 
-所以默认走的是多样本模型，单样本只是特例。调试具体设备前，我们要先在 `dumpsys SurfaceFlinger` 诊断输出、日志和对应产品 flag 中确认它走的是默认模型还是单样本模型。
+查具体设备时，先用创建日志确认模式，再看 `dumpsys SurfaceFlinger` 中的预测器状态。开启相应跟踪后，`VSP-numSamples` 可以用来对照这次计算的有效样本数。
 
 #### 3.1 `validate()` 检查的是什么
 
-默认模型收到新时间戳后，先调用 `validate()` 做三步检查：
+没有可用的近期样本时，`validate()` 把新时间戳当作首个样本。已有近期样本时，再做三步检查：
 
 1. 以理想 VSync period 为模，检查新时间戳的相位是否落在已有模型的容差内；
 2. 从历史里寻找与新样本最接近的时间戳，并优先考虑 200 ms 内的近期样本；
 3. 如果两者距离小于一个周期的 20%，把新时间戳视作重复样本。
 
-相位校验允许样本落在周期起点或终点附近的 20% 区间，看的是周期起点和终点两侧，和以拟合值为中心的简单“±20% 周期”是两种不同的窗口。这样跨周期的合法样本仅仅因为取模后靠近周期尾部，也能被正常接受。
+以递增的时间戳为例，源码先算它与上一个有效样本的时间差，再对理想周期取余并折成整数百分比。结果从 20 到 80（含两端）会被拒绝。落在周期两端附近的样本还要过近重复检查。
 
 #### 3.2 多样本模式做线性拟合
 
@@ -1520,13 +1573,13 @@ HWC 回调的入口是 `SurfaceFlinger::onComposerHalVsync()`，随后进入 `Sc
 timestamp(n) ≈ intercept + slope × sequence(n)
 ```
 
-这里 `slope` 表示模型估计的周期，`intercept` 表示相位。实现先对时间戳减去最老有效样本，再放大序号进行定点运算，以降低截距计算的误差。拟合后比较的是估计周期与理想周期：偏差达到或超过理想周期的 20% 时，恢复理想周期并清空样本。这项检查只做一件事：比较估计周期与理想周期；逐个样本的残差和固定比例的样本丢弃，都在它的范围之外。
+`slope` 是估计周期，`intercept` 是相对于最老有效样本的截距。实现先从各时间戳中减去这个样本的时间戳，再放大序号做定点运算。拟合周期与理想周期的偏差达到 20% 时，预测器恢复理想周期并清空样本。这里的 20% 既不是逐个样本的残差上限，也不是要丢弃的样本比例。
 
-单样本模式跳过这组回归，以最新有效 pulse（VSync 脉冲）为基准，并使用理想 period 预测。分析 trace 时，我们要区分“样本较少”和“预测器失效”这两种情况：前者是正常的模型选择，后者才是故障信号。
+只有一个有效样本时，预测器以该脉冲为基准，按理想周期外推。仅凭样本少，既不能断定开启了单样本模式，也不能断定预测器出了故障。
 
 #### 3.3 ARR 下的最小帧间隔
 
-`idealPeriod()` 来自 mode 的 `vsyncRate`。`minFramePeriod()` 则使用拟合后的 slope 乘以 `mNumVsyncsForFrame`；后者由 peak refresh period 与 VSync period 的比值计算。TE 节拍与最低帧间隔分离时，靠这个约束挡住违反当前 VRR 模式的连续 present。
+`idealPeriod()` 来自当前模式的 `vsyncRate`。`minFramePeriod()` 把模型中的周期乘以 `mNumVsyncsForFrame`。这个倍数怎么算？用峰值刷新率对应的周期除以 VSync 周期，再四舍五入。前面 240 Hz 的 TE、120 Hz 的峰值刷新率，算出来就是两个 tick。这个值约束预测器安排连续呈现的最小间隔，实际呈现时间仍要查 fence。
 
 `setRenderRate()` 对相位的处理分三种情况：
 
@@ -1545,9 +1598,9 @@ timestamp(n) ≈ intercept + slope × sequence(n)
 - HWC VSync 时间戳及可选 period；
 - present fence 表示的实际 present 时间。
 
-模式切换期间，`periodConfirmed()` 用 10% allowance（容差）判断观测周期是否接近目标周期：若 HWC 直接给出 period，就比较该值与目标；否则比较相邻硬件 VSync 时间戳的距离。这里没有固定的 17～33 ms 模式切换窗口。
+`periodConfirmed()` 在周期确认期间通常优先比较 HWC 上报的周期，缺少该值时改看相邻硬件时间戳之差。误差要严格小于目标周期的 10%。有两个例外：支持 kernel idle timer 且周期未变时，即便 HWC 给了周期也会舍弃该值；处于 `DOZE` 或 `DOZE_SUSPEND` 时直接确认。
 
-present fence 可靠且功能启用时，它可以补充预测样本。若样本被拒、模式尚未确认或 fence 信息不足，Reactor 会请求更多硬件 VSync；进入周期过渡时还会临时忽略 present fence，免得把新旧模式交界处的时间戳写进错误模型。样本稳定后，就可以关闭硬件 VSync，减少持续中断。
+present fence 可靠且允许使用时，Reactor 会把已发信号的时间戳交给预测器。尚未发信号的 fence 可以暂存，样本被拒绝则重新请求硬件采样并进入周期确认。如果外部配置要求忽略 present fence，Reactor 会继续请求硬件样本。
 
 在 trace 里，我们能把这套控制逻辑对到两类现象：
 
@@ -1556,7 +1609,7 @@ present fence 可靠且功能启用时，它可以补充预测样本。若样本
 
 ### 五、VSyncDispatch 如何反推唤醒时间
 
-消费者注册 callback 后，`VSyncDispatchTimerQueueEntry::schedule()` 根据工作预算寻找下一次目标 VSync。下面的伪代码保留实现中的主要关系，我们核对 trace 时就盯目标 VSync、唤醒和就绪这三个时间点：
+消费者注册回调后，`VSyncDispatchTimerQueueEntry::schedule()` 根据工作预算寻找目标 VSync。下面只列出初次调度、无需调整目标时的时间关系：
 
 ```text
 earliest = max(lastVsync, now + workDuration + readyDuration)
@@ -1594,7 +1647,7 @@ workDuration = sfWorkDuration - workDurationSlack
 readyDuration = 0
 ```
 
-Dispatch 到点后，MessageQueue 投递 SF frame message（合成帧消息），依次进入 commit、composite 和 present。App 请求与 SF 请求可以指向同一个 predicted present time，但两者的 wakeup time 不同。
+Dispatch 回调通过 MessageQueue 投递帧消息。`Scheduler::onFrameSignal()` 先调用 `commit()`，返回 `false` 就结束本轮，返回 `true` 才继续合成。App 与 SF 即便瞄准同一个预计呈现时刻，也会按各自的预算安排唤醒。
 
 下面的流程图只展示 SF 侧从状态变化到显示提交的调度路径：
 
@@ -1605,10 +1658,11 @@ flowchart LR
     SFQ --> DIS["VSyncDispatch"]
     DIS --> MSG["SF frame message"]
     MSG --> COMMIT["commit"]
-    COMMIT --> COMP["composite / present"]
+    COMMIT -->|false| ENDNOW["本轮不合成"]
+    COMMIT -->|true| COMP["composite / present"]
 ```
 
-图中的 commit、composite 和 present 是连续阶段，我们要把它们连起来看；从 transaction 到显示完成，中间这几段都要在 trace 里找到。
+所以，看到 `VSYNC-sf` 或 commit，下一步先查这一轮需不需要合成。只有进入合成路径，才继续追目标图层、HWC 提交和 present fence。
 
 #### 6.3 WorkDuration 与旧 phase offset 的关系
 
@@ -1625,13 +1679,15 @@ flowchart LR
     API["View / Surface / SurfaceControl frame-rate request"] --> TX["layer transaction state"]
     TX --> SNAP["LayerSnapshot frameRate"]
     SNAP --> HIST["SurfaceFlinger::updateLayerHistory()"]
-    HIST --> SUM["LayerHistory::summarize()"]
-    SUM --> CHOOSE["Scheduler::chooseRefreshRateForContent()"]
-    CHOOSE --> RRS["RefreshRateSelector::getRankedFrameRates()"]
+    HIST --> CHOOSE["Scheduler::chooseRefreshRateForContent()"]
+    CHOOSE -->|可切换| SUM["LayerHistory::summarize()"]
+    SUM --> POLICY["Scheduler::applyPolicy()"]
+    POLICY -->|策略输入有变化| MODES["Scheduler::chooseDisplayModes()"]
+    MODES --> RRS["RefreshRateSelector::getRankedFrameRates()"]
     RRS --> DECISION["mode / render-rate decision"]
 ```
 
-`SurfaceFlinger::updateLayerHistory()` 遍历 FrontEnd 生成的 layer snapshot。`FrameRate`、`Buffer`、`Animation`、几何或可见性一旦变化，它就把 layer 属性写进历史。刷新率选择放在 layer 更新与 buffer latch 之后，为的是把本次已经生效的内容状态纳入进来。
+`SurfaceFlinger::updateLayerHistory()` 遍历 FrontEnd 生成的图层快照，按帧率、buffer、动画、几何和可见性等变化更新历史。图中箭头表示数据流。SF 在更新图层并尝试 latch 后调用 `chooseRefreshRateForContent()`；不能切换时直接返回。允许切换时，它才调用 `summarize()`，把结果交给 `applyPolicy()`。策略输入没有变化就不必重新评分。
 
 `LayerHistory::summarize()` 把历史与当前属性整理成 `LayerRequirement`（图层刷新率需求）。`RefreshRateSelector` 处理的 vote 类型包括：
 
@@ -1652,7 +1708,7 @@ flowchart LR
 
 - 当前 display policy 不允许该候选；
 - 多个可见 layer 的请求冲突；
-- focused layer 权重更高；
+- 不同图层占用的面积和焦点状态不同。`LayerHistory::summarize()` 用变换后的边界矩形面积除以显示面积得到 `weight`，另存 `focused`。焦点不是权重加成：例如允许非无缝切换的图层未聚焦时，选择器会跳过它的跨组候选；
 - 切换要求 seamless，而目标模式需要非无缝切换；
 - 省电、idle、触摸或热管理策略介入；
 - 多显示的 pacesetter 与 follower 约束不允许各自任意选择。
@@ -1667,7 +1723,7 @@ MRR 设备通常暴露 60 Hz、90 Hz、120 Hz 等离散 mode。SurfaceFlinger �
 
 #### 8.2 ARR：同一模式内调整帧间隔
 
-Android 15 引入平台 ARR 支持。面板可以在一个 VRR mode 内依据 present 时机调整实际刷新间隔，完整的 display mode 可以保持不动。官方 ARR 文档将硬件能力、Composer HAL（硬件合成器接口）、内核与驱动，以及 SurfaceFlinger 列为协作条件；设备是否支持仍需实机确认。
+Android 15 在平台层引入 ARR。满足前文所列的 Android 15 QPR1 及以上系统和设备条件时，面板可以在同一个 VRR mode 内按呈现节奏调整刷新间隔，不必为每次变化切换显示模式。
 
 ARR 能支持的帧率范围由设备决定：设备通常受离散 VSync step（步进间隔）、最小帧间隔、面板范围和 HWC 实现约束，应用把 57 fps 传入 API，显示器未必会稳定输出 57 Hz。
 
@@ -1677,22 +1733,28 @@ ARR 能支持的帧率范围由设备决定：设备通常受离散 VSync step�
 
 | Android 版本 | 公开能力 |
 |---|---|
-| Android 11（API 30） | `Surface.setFrameRate(float, int)`，应用可声明 surface 内容帧率与 compatibility |
-| Android 12（API 31） | 增加带 `changeFrameRateStrategy` 的三参数 overload，可表达仅无缝切换或始终允许切换 |
+| Android 11（API 30） | `Surface.setFrameRate(float, int)` 声明内容帧率和兼容策略。媒体指南面向以 API 30 或更高版本为目标的应用 |
+| Android 12（API 31） | 新增 `Surface.setFrameRate(float, int, int)`。两参数版本只允许无缝切换，三参数版本可用 `CHANGE_FRAME_RATE_ALWAYS` 表达接受非无缝切换 |
 | Android 15（API 35） | `View.setRequestedFrameRate()`、`View.setFrameContentVelocity()`；Window 增加触摸 boost 与省电平衡控制 |
-| Android 16（API 36） | `Display.hasArrSupport()`、`Display.getSuggestedFrameRate()`；新系统上的 supported refresh rates 更偏向“可用 render rate”语义 |
+| Android 16（API 36） | 新增 `Display.hasArrSupport()` 和 `Display.getSuggestedFrameRate(int)`，恢复使用 `Display.getSupportedRefreshRates()` |
 | Android 17（API 37） | `Display.getFrameRateVelocityMapping()`，为 View fling（快速滑动）的速度到帧率映射提供设备建议 |
 
-`getFrameRateVelocityMapping()` 返回的映射属于当前 `Display`。窗口切换到另一块显示器（例如折叠屏的内外屏切换）后，我们要从窗口当前所在的 Display 重新查询；收到 `DisplayListener.onDisplayChanged()` 时也要重新查询。该 tag 中此方法带有 `FLAG_FRAME_RATE_MAPPING_API` 标记，使用前还需核对目标 SDK 和设备实现；一块屏的映射只在那块屏上用，换屏后按上面的办法重新查询。
+`getSupportedRefreshRates()` 从 API 21 提供，API 23 至 35 标为弃用。到 API 35 为止，它只返回默认模式的刷新率。API 36 起，它返回显示设备支持的渲染帧率。要枚举模式，从 API 23 起可以查 `getSupportedModes()`，但返回值也可能包含系统生成的模式（synthetic modes），不能按列表项数推算物理模式数。
 
-API 只能表达意图，落到哪一层调用有讲究：`SurfaceControl.Transaction.setFrameRate()` 适合直接管理 SurfaceControl layer 的系统组件；普通 View 我们应优先使用 View 或 Window 层 API，让声明随可见性和 View 生命周期传播。
+`getSuggestedFrameRate(int)` 返回建议值，一般先用普通档，确有需要再选高档。它只接受 `Display.FRAME_RATE_CATEGORY_NORMAL` 或 `Display.FRAME_RATE_CATEGORY_HIGH`，传入其他值会抛出 `IllegalArgumentException`。
 
-源码中还有受 flag 控制的 `Surface.FrameRateParams` overload，但当前 Java 实现仍留有把 desired min 与 max（期望下限与上限）继续传给原生层的 TODO。区间控制是否完整生效，要同时核对目标 SDK、设备 flag 和实现之后才能判断。
+`getFrameRateVelocityMapping()` 的结果只适用于当前屏。窗口换屏后，从窗口所在的 `Display` 重新查询；收到 `DisplayListener.onDisplayChanged()` 时也要重查。这个 tag 里该方法带有 `FLAG_FRAME_RATE_MAPPING_API` 标记，要核对目标 SDK 和设备实现。
+
+View 需要重绘时，`setRequestedFrameRate()` 的偏好会影响下一帧。对 `ViewGroup` 设置的值不会自动传给子 View。`setFrameContentVelocity()` 只对可滚动组件有效，只看速度大小，单位是像素/秒，重绘时会重置。自定义滚动组件在 fling 期间要逐帧更新速度。手指还没离开屏幕时，触摸提频也会影响结果。官方不建议关闭触摸提频，以免影响交互体验。关闭 ARR 还可能增加功耗，只有它严重影响使用体验时才考虑关闭。
+
+直接管理图层的组件可用 `SurfaceControl.Transaction.setFrameRate()`（API 30 起可指定帧率和兼容策略，API 31 起可另指定切换策略）。`Surface.setFrameRate()` 只对交给系统合成器显示的 Surface 有效；如果消费者是编码器，它不会改变显示刷新率，也不能用来给生产者限速。
+
+`Surface.setFrameRate(FrameRateParams)` 受 `FLAG_ARR_SETFRAMERATE_API` 控制。`Surface.java` 的 `TODO(b/362798998)` 指出区间传递尚未完成：固定源帧率非零时优先传该值，否则传期望下限。这个版本没有把上下限一起传给 `nativeSetFrameRate()`，不能据此假设系统会按区间选帧。
 
 参考：
 
 - [Frame rate（Android media）](https://developer.android.com/media/optimize/performance/frame-rate)
-- [Android Developers：Adaptive refresh rate 与 View 帧率投票](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate)。其中的 `setFrameContentVelocity()` 只对可滚动组件生效。
+- [Android Developers：Adaptive refresh rate 与 View 帧率投票](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate)
 - [AOSP：Adaptive refresh rate 的设备支持条件与 Composer HAL 接口](https://source.android.com/docs/core/graphics/arr)
 - [`Surface.setFrameRate()`](https://developer.android.com/reference/android/view/Surface#setFrameRate(float,%20int))
 - [`Display` API](https://developer.android.com/reference/android/view/Display)
@@ -1704,15 +1766,19 @@ API 只能表达意图，落到哪一层调用有讲究：`SurfaceControl.Transa
 - 24 fps 在 120 Hz 上每帧可显示 5 个刷新周期，节奏均匀；
 - 30 fps 在 60 Hz、90 Hz、120 Hz 上分别对应 2、3、4 个周期；
 - 24 fps 在 90 Hz 上不是整数倍，若固定在 90 Hz，系统可能采用不均匀 cadence；
-- 从 120 Hz 切到 60 Hz 能降低功耗，但 mode switch 成本、其他 layer 请求和交互状态可能让系统暂时保留 120 Hz。
+- 从 120 Hz 切到 60 Hz 可能降低功耗，但 mode switch 成本、其他 layer 请求和交互状态可能让系统暂时保留 120 Hz。
 
-视频播放应把媒体帧率声明给承载视频的 Surface，并让 Media3 或平台 frame-rate strategy（帧率策略）处理模式切换。游戏需要同时考虑目标 FPS、swap interval（交换间隔）、Frame Pacing 库与热预算。普通 UI 动画若只降低渲染频率、动画时间基准照旧，可能减少帧数，卡顿仍然在。
+播放视频时，向对应的 Surface 声明源帧率，保留小数，兼容策略用 `FRAME_RATE_COMPATIBILITY_FIXED_SOURCE`。暂停或播完后，若 Surface 仍然可见但不再提交新帧，把请求帧率设为 0，清除旧偏好。Surface 已隐藏或销毁时不必特意清除。
+
+非无缝切换可能短暂黑屏，需要用户设置和应用都允许。Android 媒体指南建议电影等长视频用 `CHANGE_FRAME_RATE_ALWAYS`，预计只播几分钟或更短时则不建议用。即便双方都允许，系统也不保证切换。
+
+非视频内容用 `FRAME_RATE_COMPATIBILITY_DEFAULT`。游戏还要结合目标 FPS、交换间隔、Frame Pacing 和热预算控制生产节奏。普通 UI 即使降低了渲染频率，也要按帧时间推进动画。
 
 ### 十、多显示：确认节拍基准设备
 
-Scheduler 为每个 display 保存独立的 selector（刷新率选择器）与 `VsyncSchedule`。SurfaceFlinger 主循环需要一个时间基准，因此会选择 pacesetter display，并让 EventThread 与 SF MessageQueue 使用它的 schedule。
+Scheduler 为每个已注册的物理 display 保存独立的 selector（刷新率选择器）与 `VsyncSchedule`。SurfaceFlinger 主循环需要一个时间基准，因此会选择 pacesetter display，并让 EventThread 与 SF MessageQueue 使用它的 schedule。
 
-由此得出两个排障原则：
+多屏场景下，有两点需要确认：
 
 1. 外接显示器存在时，主合成节拍未必来自内屏；
 2. follower display（跟随显示设备）的 mode 与 render-rate 选择可能受 pacesetter 限制，除非相应 feature flag（功能开关）允许更独立的选择。
@@ -1740,7 +1806,7 @@ Scheduler 为每个 display 保存独立的 selector（刷新率选择器）与 
 - SF 是否及时 latch、compose 并提交 HWC；
 - present fence 是否晚于 expected present。
 
-`impl::TokenManager` 使用最多 `kMaxTokens = 500` 个槽位保存预测：未满时追加，满后按 `assignedToken % kMaxTokens` 覆盖最旧记录。查询从最近的槽位向前查找，查不到时返回空值，FrameTimeline 再按预测已过期处理。头文件虽保留“120 ms”的注释与 `flushTokens()` 声明，但当前 `FrameTimeline.cpp` 的生成和查询路径里，120 ms 滑动窗口清理并没有执行。因此，预测丢失要检查 token 生成数量与从创建到消费的延迟；120 ms 这个数在当前实现里没有对应的清理逻辑。[源码：TokenManager](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp)
+`impl::TokenManager` 使用最多 `kMaxTokens = 500` 个槽位保存预测：未满时追加，满后按 `assignedToken % kMaxTokens` 覆盖最旧记录。查询从最近的槽位向前查找，对有效的 VSync ID，找不到记录时 `SurfaceFrame` 标为 `Expired`；传入无效 ID 则是 `None`。头文件里有“120 ms”的注释和 `flushTokens()` 声明，但 `FrameTimeline.cpp` 的生成和查询路径并没有按这个时间清理记录。预测丢失时，先查从创建到消费隔了多久，这期间又生成了多少个 token。[源码：TokenManager](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp)
 
 #### 11.2 Jank 类型要按责任域解释
 
@@ -1762,13 +1828,13 @@ Scheduler 为每个 display 保存独立的 selector（刷新率选择器）与 
 - `DisplayModeChangeInProgress`
 - `DisplayPowerModeChangeInProgress`
 
-`SurfaceFrame::isSelfJanky()` 只把 `AppDeadlineMissed`、`Unknown`、`AppResyncedJitter` 归入该 layer 的 self-janky（由该 layer 自身造成的卡顿）集合，也就是算到该 layer 自己头上的卡顿。其他 bit 仍可能与这一帧同时出现，但责任域不同。完整定义见 [`JankInfo.h`](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/native/libs/gui/include/gui/JankInfo.h) 与 [`FrameTimeline.cpp`](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/native/services/surfaceflinger/Scheduler/FrameTimeline.cpp)。
+`SurfaceFrame::isSelfJanky()` 检查的掩码只含 `AppDeadlineMissed`、`Unknown` 和 `AppResyncedJitter`。这是统计分类，`Unknown` 本身不能证明问题出在应用。`FrameTimeline.cpp` 同时维护两套分类结果，例如 `AppResyncedJitter` 在实验分类分支中根据 `mVsyncResyncedJitter > 0` 置位。要核对 trace 实际输出的字段，不能假设这 15 个标志都能在同一条记录里看到。完整定义见 [`JankInfo.h`](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/native/libs/gui/include/gui/JankInfo.h) 与 [`FrameTimeline.cpp`](https://cs.android.com/android/platform/superproject/+/android-17.0.0_r1:frameworks/native/services/surfaceflinger/Scheduler/FrameTimeline.cpp)。
 
 #### 11.3 排查顺序
 
 **第一步：确认显示上下文。**
 
-记录 display ID、pacesetter、active mode、peak refresh rate、VSync rate、ARR support（是否支持 ARR）、模式切换和 power state（电源状态）。这些信息齐了，8.33 ms 与 16.67 ms 的预算才知道套在哪块屏上。
+记录 display ID、pacesetter、当前模式、峰值刷新率、VSync rate、ARR 支持情况、模式切换和电源状态。再读当帧 Expected 的起止时间，别把 8.33 ms 或 16.67 ms 的刷新周期直接当作 App 预算。
 
 **第二步：判断 App 是否按时提交 buffer。**
 
@@ -1776,11 +1842,11 @@ Scheduler 为每个 display 保存独立的 selector（刷新率选择器）与 
 
 **第三步：判断 SF 与 HWC 是否按时 present。**
 
-如果 App 按时提交，FrameTimeline 却标出了 `SurfaceFlingerCpuDeadlineMissed`、`SurfaceFlingerGpuDeadlineMissed` 或 `DisplayHAL`，先看 SF 何时 latch 这块 buffer，再查这一帧采用了哪种 composition strategy。涉及 GPU 合成时，核对 GPU 完成时间。再对照 HWC 的 validate、present 记录和 fence 信号时间。
+先核对提交和 acquire fence，确认 App 何时就绪。若 FrameTimeline 标出了 `SurfaceFlingerCpuDeadlineMissed`、`SurfaceFlingerGpuDeadlineMissed` 或 `DisplayHAL`，再看 SF 何时 latch、采用了哪种合成方式。涉及 GPU 合成时，核对 GPU 完成时间，再对照 HWC 的 validate、present 记录和 fence 信号时间。
 
 **第四步：检查预测与模式过渡。**
 
-出现 `PredictionError`、`AppResyncedJitter` 或 interval 突变时，核对 VSyncReactor 是否正在重新采样，Predictor 是默认模型（历史容量 20、最低 6 个样本）还是单样本模型，以及是否发生 render-rate timeline 切换。
+看到 `AppResyncedJitter`，先查 App 主线程何时进入 `doFrame()`，再对照 `resynced to` 和原始帧时间。看到 `PredictionError` 或周期突变，再核对实际呈现、模式切换、Reactor 重新采样、预测器的有效样本数和渲染帧率变化。
 
 **第五步：审查 frame-rate vote。**
 
@@ -1808,7 +1874,7 @@ Scheduler 为每个 display 保存独立的 selector（刷新率选择器）与 
 
 App 收到的是面向 predicted present 的调度事件，之后还有 App 工作、buffer queue、SF latch 与 compose、HWC present 和面板扫描输出这一整段路。
 
-#### `setFrameRate(60)` 会固定屏幕为 60 Hz
+#### 向 Surface 声明 60 fps 就会固定屏幕为 60 Hz
 
 这只是 layer vote；SurfaceFlinger 还要综合其他 layer、策略、设备能力和切换成本做决定。
 
@@ -1822,7 +1888,7 @@ App 收到的是面向 predicted present 的调度事件，之后还有 App 工�
 
 #### 看到 `PredictionError` 就说明 Predictor 算法有 bug
 
-该 bit 表示预测与实际时间关系不满足分类条件。模式切换、周期错误、样本丢失、HWC 或 present 异常都可能产生同样结果，我们要回到原始时间线验证，把这个 bit 当成入口。
+先核对预测和实际呈现的偏差、fence 是否有效，再看模式切换与采样记录。仅凭这个标志，定位不到预测、合成或显示后段的某一行代码。
 
 ## 结论
 
@@ -1831,7 +1897,7 @@ App 收到的是面向 predicted present 的调度事件，之后还有 App 工�
 - 时间线：真实 VSync 与 present 样本进入 Reactor 和 Predictor，Dispatch 再按 work duration 与 ready duration 唤醒 App 和 SF；
 - 策略线：layer 的 frame-rate 请求进入 snapshot 与 LayerHistory，RefreshRateSelector 综合 policy、候选模式和全局信号做选择。
 
-排障时我们先确认 display 与 pacesetter，再用 FrameTimeline 关联同一帧，接着按 App、SF、HWC、预测与切换四个责任域缩小范围。这样得出的结论以时间戳、frame token 和源码分支为依据；一个 API hint（提示）、一个 VSync slice（时间片）或一个常量，单独拿出来都只是线索。
+排查时先认准显示器和基准屏。若 `doFrame()` 晚，沿事件分发、Looper 和 CPU 调度往前查；若 App 已按时完成，沿同一图层的 token 查 SF 是否 latch、是否合成，再核对呈现反馈。如果帧率或显示模式不符合预期，就回头核对各图层的投票和显示策略。
 
 ## 参考资料
 
@@ -1839,22 +1905,23 @@ App 收到的是面向 predicted present 的调度事件，之后还有 App 工�
 - AOSP Android 17：`frameworks/base/core/java/android/view/Choreographer.java`
 - AOSP Android 17：`frameworks/base/core/java/android/view/DisplayEventReceiver.java`
 - AOSP Android 17：`frameworks/native/libs/gui/DisplayEventReceiver.cpp`
-- AOSP Composer3 v3：`DisplayConfiguration.aidl`、`VrrConfig.aidl`、`DisplayCommand.aidl`
+- AOSP Composer3 v3：`DisplayConfiguration.aidl`、`VrrConfig.aidl`、`DisplayCommand.aidl`、`IComposerClient.aidl`
+- HWC2 `presentDisplay`：`hardware/libhardware/include_all/hardware/hwcomposer2.h`
 - Android common kernel `android17-6.18-2026-06_r6`：`drivers/gpu/drm/drm_vblank.c`
 - [AOSP VSync](https://source.android.com/docs/core/graphics/implement-vsync)
 - [AOSP Adaptive refresh rate](https://source.android.com/docs/core/graphics/arr)
 - [Android 16 features: Adaptive refresh rate](https://developer.android.com/about/versions/16/features#adaptive-refresh-rate)
 - [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
 
-- AOSP `android-17.0.0_r1`：`core/java/android/view/Choreographer.java`
-- AOSP `android-17.0.0_r1`：`core/java/android/view/DisplayEventReceiver.java`
-- AOSP `android-17.0.0_r1`：`core/java/android/view/ViewRootImpl.java`
-- AOSP `android-17.0.0_r1`：`graphics/java/android/graphics/HardwareRenderer.java`
-- AOSP `android-17.0.0_r1`：`libs/hwui/renderthread/CanvasContext.cpp`
-- AOSP `android-17.0.0_r1`：`core/java/android/view/FrameMetrics.java`
-- AOSP `android-17.0.0_r1`：`core/java/android/view/Window.java`
-- AOSP `android-17.0.0_r1`：`frameworks/native/services/surfaceflinger/Scheduler/EventThread.cpp`
-- AOSP `android-17.0.0_r1`：`frameworks/native/libs/gui/DisplayEventReceiver.cpp`
+- AOSP `android-17.0.0_r1`：`frameworks/base/graphics/java/android/graphics/FrameInfo.java`、`frameworks/base/libs/hwui/renderthread/DrawFrameTask.cpp`
+- AOSP `android-17.0.0_r1`：`frameworks/base/core/java/android/view/Surface.java`、`View.java`、`Display.java`
+- AOSP `android-17.0.0_r1`：`frameworks/base/core/java/android/view/ViewRootImpl.java`
+- AOSP `android-17.0.0_r1`：`frameworks/base/graphics/java/android/graphics/HardwareRenderer.java`
+- AOSP `android-17.0.0_r1`：`frameworks/base/libs/hwui/renderthread/CanvasContext.cpp`
+- AOSP `android-17.0.0_r1`：`frameworks/base/core/java/android/view/FrameMetrics.java`
+- AOSP `android-17.0.0_r1`：`frameworks/base/core/java/android/view/Window.java`
+- AOSP `android-17.0.0_r1`：`frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp`、`FrontEnd/TransactionHandler.cpp`
+- AOSP `android-17.0.0_r1`：`frameworks/native/libs/gui/BufferQueueCore.cpp`、`BufferQueueProducer.cpp`、`DisplayEventDispatcher.cpp`
 - AOSP `android-17.0.0_r1`：`frameworks/native/libs/gui/BLASTBufferQueue.cpp`
 - Android common kernel `android17-6.18-2026-06_r6`：`kernel/sched/core.c`、`kernel/sched/fair.c`
 - [Choreographer API](https://developer.android.com/reference/android/view/Choreographer)
