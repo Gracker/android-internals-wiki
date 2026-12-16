@@ -1,14 +1,14 @@
 ---
 title: 跨进程内存共享与端侧推理预算
 chapter: '4.10'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 14 (API 34) - Android 17 (API 37)
 last_verified: '2026-12-06'
 last_verified_against: AOSP android-17.0.0_r1
 last_source_verified_at: '2026-12-06T08:16:44+08:00'
 last_deep_review_at: '2026-11-07T08:43:18+08:00'
 last_idle_audit_at: '2026-11-01T14:38:13+08:00'
-last_body_apply_at: '2026-12-06T07:19:08+08:00'
+last_body_apply_at: '2026-12-17T07:22:37+08:00'
 last_review_finalize_at: '2026-12-06T08:16:44+08:00'
 confidence: high
 sources:
@@ -47,7 +47,21 @@ sources:
 - type: article
   path: https://juejin.cn/post/7701979838148722724
 - type: aosp
+  path: frameworks/base/core/java/android/os/IBinder.java
+- type: aosp
+  path: frameworks/base/core/java/android/os/TransactionTooLargeException.java
+- type: aosp
   path: kernel/common/drivers/android/Makefile; binder.c; binder_alloc.c @ android17-6.18-2026-06_r6
+- type: aosp
+  path: kernel/common/arch/arm64/configs/gki_defconfig @ android17-6.18-2026-06_r6
+- type: aosp
+  path: kernel/common/drivers/android/binder_pick.c; binderfs.c @ android17-6.18-2026-06_r6
+- type: aosp
+  path: kernel/common/drivers/android/binder/Makefile; rust_binder_main.rs; transaction.rs; thread.rs; process.rs; page_range.rs @ android17-6.18-2026-06_r6
+- type: aosp
+  path: kernel/common/kernel/params.c @ android17-6.18-2026-06_r6
+- type: aosp
+  path: kernel/common/Documentation/filesystems/proc.rst @ android17-6.18-2026-06_r6
 - type: official
   path: https://source.android.com/docs/core/architecture/kernel/android-common
 - type: aosp
@@ -112,7 +126,7 @@ related_chapters:
 
 进程跑起来之后，AMS 会根据组件状态、绑定关系和前台可感知性等信息，持续计算每个进程的状态和 `oom_score_adj`；分值越高，内存紧张时通常越容易被选中终止。同一应用的主进程和 `:inference` 进程可以拿到不同分值；被前台组件绑定的服务，也可能因为依赖关系拿到更高的优先级。
 
-所以“推理服务”的 `oom_score_adj` 没有可照抄的固定区间，`oom_score_adj=500～800` 这类写法只能当参考，系统推理服务也未必比调用方更难被终止。实际分值要到目标设备和目标场景里读：
+所以“推理服务”的 `oom_score_adj` 没有可照抄的固定区间，系统推理服务也未必比调用方更难被终止。实际分值要到目标设备和目标场景里读：
 
 ```shell
 adb shell dumpsys activity processes
@@ -183,17 +197,21 @@ cgroup v2 内存控制器管理的页面，用量归实际分配页面的 cgroup
 
 ## 4.10.3 IPC 先传控制信息，再传大块数据
 
-选传输通道之前，先看 Binder 这条路的容量：libbinder 在 `ProcessState.cpp` 里按下面的大小建立接收端映射：
+假设应用只给推理服务发了一个 fd，服务却把整份推理结果内联写进回复的 Parcel。这份大回复占谁的 Binder 接收区？占应用的。跨进程同步调用时，请求的数据和对象偏移表占服务端的接收区，回复的数据和对象偏移表则占调用方的接收区。排查时，两端都要看，还得算上同一进程里其他并发事务占用的空间。[已验证: kernel/common/drivers/android/binder.c:3389–3423,3595–3597 @ android17-6.18-2026-06_r6；frameworks/base/core/java/android/os/TransactionTooLargeException.java:23–41 @ android-17.0.0_r1]
+
+同一进程的 Binder 线程共用这块接收区。`android-17.0.0_r1` 的 libbinder 用 `BINDER_VM_SIZE` 指定 `mmap()` 的映射长度。[已验证: frameworks/native/libs/binder/ProcessState.cpp:48,621–626 @ android-17.0.0_r1]
 
 ```cpp
 #define BINDER_VM_SIZE ((1 * 1024 * 1024) - sysconf(_SC_PAGE_SIZE) * 2)
 ```
 
-这块接收缓冲区由进程内所有 Binder 线程共享，多个并发事务会竞争同一块空间。以一次跨进程调用为例，请求载荷及其对象偏移表占服务端接收区，回复载荷及其对象偏移表占调用方接收区；驱动通过 `binder_alloc_new_buf(&target_proc->alloc, ...)` 向事务接收方分配缓冲区。所以我们排查时要分别看两端的并发接收压力；容量按进程内这一整块共享空间来估，“每个 Binder 线程各有 1 MiB”的分法与实现不符。[已验证: frameworks/native/libs/binder/ProcessState.cpp @ android-17.0.0_r1; kernel/common/drivers/android/binder.c, binder_transaction() @ android17-6.18-2026-06_r6]
+做内存预算时，别把这约 1 MiB 直接加到进程的 RSS 上。这里算的是虚拟地址空间。`android17-6.18-2026-06_r6` 的 C 和 Rust 实现都按需分配物理页：驱动为事务分配缓冲区时，只补齐这段范围里还没分配的页。有权限读取 `/proc/<pid>/smaps` 时，可以对照 Binder 映射的 `Size` 和 `Rss`，分别看映射长度和当时的驻留量。[已验证: kernel/common/drivers/android/binder_alloc.c:362–389,690–704,925–954；binder/process.rs:1012–1062；binder/page_range.rs:106–112,350–408；kernel/common/Documentation/filesystems/proc.rst:445–489 @ android17-6.18-2026-06_r6]
 
-`TransactionTooLargeException` 的 Java 文档也强调，它只是大事务失败时抛出的启发式异常。调用方拿到它时，请求到底送没送到是判断不准的：也可能服务端已经处理完请求，只是返回值发送失败。所以接口要按“操作可能已经部分完成”设计幂等性，也就是让同一请求重复执行时不产生额外副作用。
+`TransactionTooLargeException` 是大事务失败时抛出的启发式异常。光看异常，分不清是请求没送到，还是服务端已经处理完、回复没发回来。接口要按“操作可能已经部分完成”来设计：让请求具备幂等性，重复执行也不会产生额外副作用，重试前再确认请求状态。[已验证: frameworks/base/core/java/android/os/TransactionTooLargeException.java:23–47 @ android-17.0.0_r1]
 
-公开 API `IBinder.getSuggestedMaxIpcSizeBytes()` 返回 64 KiB；它引用的 `MAX_IPC_SIZE` 常量在源码里带着 `@hide`，应用拿不到直接访问的入口。这个 64 KiB 是让事务安全低于接收缓冲区上限的建议值，不是驱动的硬上限。传输通道可以按下面的分工选择：
+公开 API `IBinder.getSuggestedMaxIpcSizeBytes()` 返回 64 KiB。它引用的 `MAX_IPC_SIZE` 常量标有 `@hide`，不属于公开 SDK。64 KiB 是建议值，既不是驱动的硬上限，也不保证并发时每笔事务都能成功。[已验证: frameworks/base/core/java/android/os/IBinder.java:193–208；TransactionTooLargeException.java:30–33 @ android-17.0.0_r1]
+
+传输通道可以按下面的分工选择：
 
 | 内容 | 优先方式 | 原因 |
 | --- | --- | --- |
@@ -210,9 +228,19 @@ cgroup v2 内存控制器管理的页面，用量归实际分配页面的 cgroup
 
 图：libbinder 接收映射约为 1 MiB 减两个基础页，由进程内并发事务共享，64 KiB 只是公开 API 的建议大小。控制 Parcel 传长度、版本和 fd 等句柄；载荷放在共享页、硬件缓冲或受控内容对象中。TransactionTooLargeException 只说明这次大事务失败了，服务端有没有执行要另行确认，重试要配请求幂等和状态确认。
 
-我们读 Rust Binder 的迁移报道时，把它当源码动向读，设备有没有跟着切换驱动是另一回事：文章自己也区分了内核源码变化与设备部署，具体采用哪套实现取决于设备内核和厂商软件。[来源: https://juejin.cn/post/7701979838148722724] `android17-6.18-2026-06_r6` 的 `drivers/android/Makefile` 仍把 `binder.o`、`binder_alloc.o` 等 C 实现对象列在 `CONFIG_ANDROID_BINDER_IPC` 下。这一条只对该源码标签成立，推不到所有 Android 17 设备上。[已验证: kernel/common/drivers/android/Makefile; kernel/common/drivers/android/binder.c; kernel/common/drivers/android/binder_alloc.c @ android17-6.18-2026-06_r6]
+### 换成 Rust Binder，大回复占哪一端的接收区？
 
-核实目标设备时，我们先用 `adb shell uname -r` 记录内核版本，再对照匹配该构建的内核源码、构建配置和厂商补丁确认 Binder 实现；仅有版本字符串还不够。Android 通用内核是上游内核的下游，还会纳入回移和厂商/OEM 补丁，主线报道在这里只当线索用。[来源: https://source.android.com/docs/core/architecture/kernel/android-common] 排查事务容量则要把 Android 用户态一起核对：前面的接收映射大小来自 `ProcessState.cpp`，64 KiB 建议值来自 `IBinder.java`，两处都是用户态的数字，和内核驱动分开看。[已验证: frameworks/native/libs/binder/ProcessState.cpp; frameworks/base/core/java/android/os/IBinder.java @ android-17.0.0_r1]
+还占调用方的。Rust Binder 迁移报道提到，新驱动需要保留 Android 软件依赖的行为。我们可以拿上面的例子，对照 `android17-6.18-2026-06_r6` 的两条分配路径。[来源: https://juejin.cn/post/7701979838148722724]
+
+C 实现把接收进程的分配器传给 `binder_alloc_new_buf(&target_proc->alloc, ...)`。Rust 实现在 `copy_transaction_data()` 里调用 `to_process.buffer_alloc()`，这里的 `to_process` 在处理请求时是目标 Binder 节点所属的进程，处理回复时则是发起请求的进程。[已验证: kernel/common/drivers/android/binder.c:3153–3166,3389–3423,3595–3597；binder/transaction.rs:142–158,215–223；binder/thread.rs:1085–1133,1475–1482 @ android17-6.18-2026-06_r6]
+
+查设备上的分配问题，还得知道该跟哪条路径。Linux 主线的迁移进度不能说明手机上用的是哪个驱动。Android 通用内核还会回移补丁、纳入厂商改动。我们先用 `adb shell uname -r` 记录内核版本，再核对与设备构建匹配的源码、配置和厂商补丁。[来源: https://juejin.cn/post/7701979838148722724][来源: https://source.android.com/docs/core/architecture/kernel/android-common]
+
+以这个标签的 arm64 GKI 配置为例，`CONFIG_ANDROID_BINDER_IPC=y` 把 `binder.o`、`binder_alloc.o` 等 C 实现编进内核，`CONFIG_ANDROID_BINDER_IPC_RUST=m` 把 Rust 实现编成模块。[已验证: kernel/common/arch/arm64/configs/gki_defconfig:667–669；drivers/android/Makefile:5–7；drivers/android/binder/Makefile:5–10 @ android17-6.18-2026-06_r6]
+
+两套实现都编了，启动顺序就很关键。假如指定了 `binder.impl=rust`，却在加载 Rust 模块前就通过 C 驱动挂载了 binderfs，`on_binderfs_mount()` 会把选择改回 C。此时再加载 Rust 模块，初始化函数可以返回成功，但不会接管 Binder。[已验证: kernel/common/drivers/android/binderfs.c:758–763；binder_pick.c:30–77；binder/rust_binder_main.rs:321–339 @ android17-6.18-2026-06_r6]
+
+在采用这套选择逻辑且有读取权限的设备上，等 binderfs 挂载后，用 `adb shell cat /sys/module/binder/parameters/impl` 查看当前选择（`c` 或 `rust`）。要确认是否发生过回退，可以在内核启动日志里查 `Using C Binder even though binder.impl=rust is set.`。读不到这个节点时，不能据此判定驱动实现。[已验证: kernel/common/drivers/android/binder_pick.c:20–26,64–73,104–115；kernel/common/kernel/params.c:645,796–852 @ android17-6.18-2026-06_r6]
 
 ## 4.10.4 SharedMemory：共享页加上能力句柄
 
@@ -262,7 +290,7 @@ try (SharedMemory received = region) {
 <!-- gracker-diagram: ch04-10-sharedmemory-readonly-ownership -->
 ![只读共享快照：先撤掉可写映射，再降权限并传句柄](../../assets/diagrams/ch04/ch04-10-sharedmemory-readonly-ownership.png)
 
-图：发送方创建区域并映射写入，解除可写映射后检查 setProtect(PROT_READ) 成功，再传 SharedMemory 句柄。接收方独立校验长度、建立只读映射并消费。close 只关当前 fd，unmap 只撤映射，两者必须分别处理；try-with-resources 与 finally 还要覆盖映射、写入或 IPC 抛异常的路径。
+图：发送方写完后先解除可写映射，确认 `setProtect(PROT_READ)` 成功，再传 `SharedMemory` 句柄。示例中的接收方先建立只读映射，再按缓冲区容量校验 `validBytes`，校验通过后才读取数据。`close()` 只关当前 fd，`unmap()` 只撤映射，`try-with-resources` 与 `finally` 还要覆盖映射、写入或 IPC 抛异常的路径。[已验证: frameworks/base/core/java/android/os/SharedMemory.java:127–141,253–305 @ android-17.0.0_r1]
 
 ### “零拷贝”的观察范围
 
@@ -322,7 +350,7 @@ try (SharedMemory received = region) {
 
 结构化查询使用的 `CursorWindow` 初始可写；从 Parcel 还原的接收端窗口只读。`android-17.0.0_r1` 的原生实现会先创建最多 16 KiB 的进程内区域，写入空间不足时才扩展为 ashmem 共享内存区域；`CursorWindow(String name, long windowSizeBytes)` 中的 `windowSizeBytes` 是上限。未显式传入窗口大小的 `CursorWindow(String name)` 使用设备资源 `config_cursorWindowSize`，默认大小可能随设备配置变化。旧的 `CursorWindow(boolean localWindow)` 已弃用，参数也被忽略，应使用 `CursorWindow(String name)`。
 
-内联窗口写入 Parcel 时会复制当前使用的数据，接收端再分配本地存储；已经扩展的窗口传递 fd，由接收端只读映射同一共享区域。“接收端只读”是两条路径共有的表现；查询结果走 Parcel 复制还是共享内存，取决于窗口当初有没有扩展。
+`CursorWindow::writeToParcel()` 先看行数。没有数据行时，即使窗口之前扩展过，也只写入窗口信息，数据长度为 0，不传 fd。有数据行时，内联窗口把已用的数据复制进 Parcel，接收端另行分配本地存储；扩展到 ashmem 的窗口则传 fd，接收端只读映射同一共享区域。两条路径还原出的窗口都只读。[已验证: frameworks/base/libs/androidfw/CursorWindow.cpp:159–201,216–243,252–260 @ android-17.0.0_r1]
 
 处理大对象时：
 
@@ -611,13 +639,16 @@ Android 12 起，heapprofd 还可以通过 `heaps: "com.android.art"` 配置采�
 | cgroup 内存归属与进程迁移 | [`kernel/common/Documentation/admin-guide/cgroup-v2.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst)，Memory Ownership，`android17-6.18-2026-06_r6` |
 | Binder 缓冲区分配 | [`kernel/common/drivers/android/binder_alloc.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder_alloc.c)，`android17-6.18-2026-06_r6` |
 | heapprofd 准入与 ART 分配采样 | [Perfetto 官方文档](https://perfetto.dev/docs/data-sources/native-heap-profiler)，Target processes、ART Allocation Profiling |
-| Binder 构建选择与事务接收方分配 | [`drivers/android/Makefile`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/Makefile)、[`binder.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder.c)，`android17-6.18-2026-06_r6` |
+| arm64 GKI 的 Binder 构建配置 | [`gki_defconfig`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/arch/arm64/configs/gki_defconfig#667)、[`drivers/android/Makefile`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/Makefile)、[`binder/Makefile`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder/Makefile) |
+| Binder 实现选择与挂载时的回退 | [`binder_pick.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder_pick.c#53)、[`binderfs.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binderfs.c#758)、[`rust_binder_main.rs`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder/rust_binder_main.rs#321)、[`kernel/params.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/params.c#830) |
+| C 与 Rust Binder 的请求和回复分配 | [`binder.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder.c#3595)、[`transaction.rs`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder/transaction.rs#142)、[`thread.rs`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder/thread.rs#1133) |
+| Binder 按需分配物理页与 `smaps` 读数 | [`binder_alloc.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder_alloc.c#362)、[`process.rs`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder/process.rs#1059)、[`page_range.rs`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder/page_range.rs#106)、[`proc.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst#445) |
 
 ## 4.10.13 小结
 
 - Android 17 没有通用的智能体进程类别；应先确认内存由哪个 PID、UID、cgroup 和驱动持有。
 - `:inference` 提供地址空间与故障隔离，但通常仍使用应用 UID；敏感代码需要评估隔离服务。
-- Binder 的约 1 MiB 接收区由进程内并发事务共享，64 KiB 是平台建议的安全 IPC 大小。
+- libbinder 的接收映射约为 1 MiB，由进程内并发事务共享。映射长度不等于驻留量，64 KiB 也只是单笔 IPC 的建议大小。[已验证: frameworks/native/libs/binder/ProcessState.cpp:48,621–626；frameworks/base/core/java/android/os/IBinder.java:193–208 @ android-17.0.0_r1；kernel/common/Documentation/filesystems/proc.rst:445–489 @ android17-6.18-2026-06_r6]
 - SharedMemory 通过 fd 共享同一组页面；`setProtect()`、映射和 fd 必须分别管理。
 - HardwareBuffer 能否避免复制，取决于双方格式、用途、HAL 导入和同步协议。
 - ContentProvider 与 App Functions 提供访问控制和业务协议，大块数据仍应使用 URI、fd 或共享缓冲区。
