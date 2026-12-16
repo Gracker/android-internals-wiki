@@ -21891,6 +21891,68 @@
       "summary": "退出记录缺少 API 30、设备上报能力和 Memory Limiter 版本边界",
       "type": "exit-attribution",
       "updated_at": "2026-12-16T14:47:28.911891+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/01-stability-metrics-aggregation-attribution.md",
+      "close_note": "已核对官方 Pre-ANR warnings 版本说明和 r1 的 AnrWarningController、ProcessErrorStateRecord：区分监听入口和两类输入预警，按同一安装范围检查类型、ID 和退出进程；不以预警或 isUserPerceptible 代替 Play ANR。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-160557-ed3503e1",
+      "created_at": "2026-12-16T16:12:48.124028+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-160557-ed3503e1",
+      "details": "区分监听注册、实际收到预警、ANR 成立和 ANR 退出；核对官方预警提示与 Android 17 的按 UID 通知、可空 AnrInfo。",
+      "id": "aiw-20-1-anr-warning-coverage",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs#pre-anr-warnings"
+      ],
+      "status": "fixed",
+      "summary": "把 API 37 预警概括为所有 ANR 通用入口，遗漏输入分发和无焦点窗口的可用版本；全局关联键也没限定设备和进程范围。",
+      "type": "api-availability",
+      "updated_at": "2026-12-16T16:17:30.912475+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/01-stability-metrics-aggregation-attribution.md",
+      "close_note": "已改用 Play Crash/ANR 指标页，注明 Wear OS 例外、Crashlytics 报告 ANR 的 API 30 下限和 SDK 18.6.0 的无崩溃指标迁移。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-160557-ed3503e1",
+      "created_at": "2026-12-16T16:12:48.191664+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-160557-ed3503e1",
+      "details": "",
+      "id": "aiw-20-1-vitals-sources-sdk",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/google/play/vitals/anr",
+        "https://developer.android.com/google/play/vitals/crash",
+        "https://firebase.google.com/docs/crashlytics/troubleshooting"
+      ],
+      "status": "fixed",
+      "summary": "Crash 与 ANR 指标指向故障诊断页，缺少当前 Play 统计定义及 Crashlytics ANR 的系统版本下限。",
+      "type": "source-scope",
+      "updated_at": "2026-12-16T16:17:30.980468+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/01-stability-metrics-aggregation-attribution.md",
+      "close_note": "对照 tombstone.proto 的 rel_pc、build_id 及两个应用构建复用同一模块的反例。精确指纹纳入应用构建、ABI 及逐帧模块标识；分组质量按 issue、根因或事件分别给分母。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-160557-ed3503e1",
+      "created_at": "2026-12-16T16:12:48.258974+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-160557-ed3503e1",
+      "details": "",
+      "id": "aiw-20-1-native-aggregation-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/proto/tombstone.proto"
+      ],
+      "status": "fixed",
+      "summary": "Native 构建内指纹只列单个模块 Build ID，复用同一库时可能跨构建合并；分组质量指标未写清分母。",
+      "type": "metric-definition",
+      "updated_at": "2026-12-16T16:17:31.051319+08:00"
     }
   ],
   "schema_version": 1
