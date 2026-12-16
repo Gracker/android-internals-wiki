@@ -21182,15 +21182,15 @@
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
-      "close_note": "对照 r1 ActivityMetricsLogger、Activity、ActivityStarter、ActivityTaskSupervisor，标明冷温日志门槛、单次上报、复用返回零与 Macrobenchmark 终帧。",
+      "close_note": "明确 r1 的冷温日志条件、首次有效上报与暂停限制、复用 TotalTime 为零的两个分支以及 Macrobenchmark 终帧。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-080557-1265d035",
-      "created_at": "2026-12-16T08:16:28.992840+08:00",
+      "closed_run_id": "20261216-100557-d6a5f6cb",
+      "created_at": "2026-12-16T10:27:53.574998+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261216-080557-1265d035",
+      "created_run_id": "20261216-100557-d6a5f6cb",
       "details": "核对 isInterestedToEventLog、首次 fully drawn、WaitResult 为零的复用分支和 Macrobenchmark 的帧终点。",
       "id": "finding-26525a19522c",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-080557-20261216-080557-1265d035-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-100557-20261216-100557-d6a5f6cb-aiw-review-finalize-apply.md",
       "severity": "P1",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java",
@@ -21202,19 +21202,19 @@
       "status": "verified",
       "summary": "启动日志未区分冷温与热启动，且混用上报和帧结束时间",
       "type": "measurement-boundary",
-      "updated_at": "2026-12-16T08:25:41.955277+08:00"
+      "updated_at": "2026-12-16T10:42:08.052757+08:00"
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
-      "close_note": "对照 r1 ViewRootImpl 和 View，纠正普通触摸入口，区分 prepressed、无障碍点击和 ACK。",
+      "close_note": "核对 pointer 快捷入口、祖先 ViewGroup 的延迟按压策略、performClick 与无障碍事件方向，分清 ACK 和点击结果。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-080557-1265d035",
-      "created_at": "2026-12-16T08:16:29.054718+08:00",
+      "closed_run_id": "20261216-100557-d6a5f6cb",
+      "created_at": "2026-12-16T10:27:53.645411+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261216-080557-1265d035",
+      "created_run_id": "20261216-100557-d6a5f6cb",
       "details": "核对 shouldSkipIme、deliverInputEvent、dispatchPointerEvent 以及父容器的延迟按压策略。",
       "id": "finding-27721c8b2071",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-080557-20261216-080557-1265d035-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-100557-20261216-100557-d6a5f6cb-aiw-review-finalize-apply.md",
       "severity": "P1",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java",
@@ -21224,19 +21224,19 @@
       "status": "verified",
       "summary": "普通触摸被描述为必经输入法，按压等待条件也过宽",
       "type": "source-accuracy",
-      "updated_at": "2026-12-16T08:25:42.017934+08:00"
+      "updated_at": "2026-12-16T10:42:08.128867+08:00"
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
-      "close_note": "按 Play 官方指标补齐日活分母、输入超时范围及游戏慢会话时间窗，将 TTFD 和 TTID 告警分开。",
+      "close_note": "按 Play 文档列出日活用户口径、游戏慢会话的采样起点和阈值，分开 TTID 判定与应用 TTFD。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-080557-1265d035",
-      "created_at": "2026-12-16T08:16:29.115966+08:00",
+      "closed_run_id": "20261216-100557-d6a5f6cb",
+      "created_at": "2026-12-16T10:27:53.712747+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261216-080557-1265d035",
+      "created_run_id": "20261216-100557-d6a5f6cb",
       "details": "给出 user-perceived ANR 的分母、当前收录类型及游戏的会话条件，区分 Play 和应用指标。",
       "id": "finding-e531a4ff6adc",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-080557-20261216-080557-1265d035-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-100557-20261216-100557-d6a5f6cb-aiw-review-finalize-apply.md",
       "severity": "P2",
       "source_paths": [
         "https://developer.android.com/google/play/vitals/anr",
@@ -21247,19 +21247,19 @@
       "status": "verified",
       "summary": "Vitals 表未区分日活用户占比、游戏慢会话和应用上报",
       "type": "metric-scope",
-      "updated_at": "2026-12-16T08:25:42.079935+08:00"
+      "updated_at": "2026-12-16T10:42:08.210121+08:00"
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
-      "close_note": "核验官方历史 trace 校验和，在 v58.2 内置模块和 r1 input.sql 分别执行，给出实际过滤进程和 NULL 对照。",
+      "close_note": "历史 trace 校验和相符。两套模块分别用 Settings、SystemUI 和占位包名复测推测帧、NULL 关联及零行。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-080557-1265d035",
-      "created_at": "2026-12-16T08:16:29.177399+08:00",
+      "closed_run_id": "20261216-100557-d6a5f6cb",
+      "created_at": "2026-12-16T10:27:53.779428+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261216-080557-1265d035",
+      "created_run_id": "20261216-100557-d6a5f6cb",
       "details": "明确包名替换、候选与空帧样本、传输拆分和关联限制，避免把查询空表当成性能结论。",
       "id": "finding-eb6147e7b6d8",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-080557-20261216-080557-1265d035-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-100557-20261216-100557-d6a5f6cb-aiw-review-finalize-apply.md",
       "severity": "P2",
       "source_paths": [
         "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/input.sql",
@@ -21269,19 +21269,19 @@
       "status": "verified",
       "summary": "Perfetto 示例的占位进程无法复现官方测试 trace 结果",
       "type": "reproducibility",
-      "updated_at": "2026-12-16T08:25:42.140776+08:00"
+      "updated_at": "2026-12-16T10:42:08.286391+08:00"
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
-      "close_note": "补齐 compat reset、进程重启、AndroidX 延迟转场、深链匹配和基准限制。Widget 显式 NEW_TASK 片段通过 SDK 35 编译，r1 位图内存异常与警告分开。",
+      "close_note": "修正 compat reset、转场超时、深链、Widget 启动和局部更新、配置变更与基准条件。Widget 片段在 API 35 桩上编译。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-080557-1265d035",
-      "created_at": "2026-12-16T08:16:29.240047+08:00",
+      "closed_run_id": "20261216-100557-d6a5f6cb",
+      "created_at": "2026-12-16T10:27:53.846692+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261216-080557-1265d035",
+      "created_run_id": "20261216-100557-d6a5f6cb",
       "details": "区分 disable 和 reset、进程重启，核对延迟转场重载、深链多入口、PendingIntent 和基准条件。",
       "id": "finding-c14480233db0",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-080557-20261216-080557-1265d035-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-100557-20261216-100557-d6a5f6cb-aiw-review-finalize-apply.md",
       "severity": "P2",
       "source_paths": [
         "https://developer.android.com/guide/app-compatibility/test-debug",
@@ -21294,19 +21294,19 @@
       "status": "verified",
       "summary": "兼容开关的强制禁用与恢复默认混淆，场景说明缺少部分调用条件",
       "type": "api-boundary",
-      "updated_at": "2026-12-16T08:25:42.201761+08:00"
+      "updated_at": "2026-12-16T10:42:08.365471+08:00"
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
-      "close_note": "核实两份 Reddit 资料的实验先后、Gmail 延长启动画面、Disney+ 的 app startup 表述和 Duolingo 年度数字范围。",
+      "close_note": "分开 Reddit 2024 报告与后续组合基准，补齐 Gmail 延长启动画面的条件，保留 Disney+ 与 Duolingo 原始指标范围。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-080557-1265d035",
-      "created_at": "2026-12-16T08:16:29.305613+08:00",
+      "closed_run_id": "20261216-100557-d6a5f6cb",
+      "created_at": "2026-12-16T10:27:53.914155+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261216-080557-1265d035",
+      "created_run_id": "20261216-100557-d6a5f6cb",
       "details": "区分 Reddit 两份案例、Gmail 延后 shimmer 的手段、Disney+ 启动范围及 Duolingo 的 60%+ 和年度数据。",
       "id": "finding-e491e08e7765",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-080557-20261216-080557-1265d035-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-100557-20261216-100557-d6a5f6cb-aiw-review-finalize-apply.md",
       "severity": "P2",
       "source_paths": [
         "https://android-developers.googleblog.com/2024/12/reddit-improved-app-startup-speed-using-baseline-profiles-r8.html",
@@ -21318,7 +21318,7 @@
       "status": "verified",
       "summary": "案例中的实验归因和比例换算超出一手材料",
       "type": "case-attribution",
-      "updated_at": "2026-12-16T08:25:42.262718+08:00"
+      "updated_at": "2026-12-16T10:42:08.443463+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
