@@ -9759,6 +9759,42 @@
       "status": "appended",
       "title": "IdleHandler 一次都不跑，问题不在主线程忙热榜那篇把 IdleHandler 的条件说成「主线程空闲」。源码里"
     },
+    "source/juejin-android/2026-12-17-76825932-适配小米“中”折屏，非得买一台吗.md": {
+      "chapter": "待分类",
+      "entry_id": "e410fcaa6610f6e4",
+      "last_appended": "2026-12-17T05:25:57.712284+08:00",
+      "last_seen": "2026-12-17T05:25:57.712284+08:00",
+      "mtime": 1797452869.343736,
+      "score": 8,
+      "sha256": "10d5804ffd6415d37a01dccc6fd190db6854d40452e47c8d4a672c893d570b62",
+      "size": 7713,
+      "status": "appended",
+      "title": "适配小米“中”折屏，非得买一台吗各位 Android 爱好者们，大家好。 Android 正在全面推进自适应布局。应用不"
+    },
+    "source/juejin-android/2026-12-17-77019798-删掉 1.1 万行 C 代码，Rust .md": {
+      "chapter": "ch04-memory",
+      "entry_id": "159279e66ebf14b2",
+      "last_appended": "2026-12-17T05:25:57.712284+08:00",
+      "last_seen": "2026-12-17T05:25:57.712284+08:00",
+      "mtime": 1797452869.2743099,
+      "score": 20,
+      "sha256": "13adbbddc9ea1aa509e9b57ef6d6def6f9fd93c6dd3ebd754f9a6b30df5ee001",
+      "size": 11867,
+      "status": "appended",
+      "title": "删掉 1.1 万行 C 代码，Rust 正式接手 Android BinderLinux 正在用 Rust 替换 And"
+    },
+    "source/juejin-android/2026-12-17-77019911-最近 Android 有什么更新：And.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "5479c7bf0ac01f4d",
+      "last_appended": "2026-12-17T05:25:57.712284+08:00",
+      "last_seen": "2026-12-17T05:25:57.712284+08:00",
+      "mtime": 1797452869.2353513,
+      "score": 21,
+      "sha256": "2a8d91109945018dbe0abcac4a15bd6871eeee69dfd56d34114d45d26be6d170",
+      "size": 10869,
+      "status": "appended",
+      "title": "最近 Android 有什么更新：Android Dev Summit 2026 技术解读Android Studio"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13982,24 +14018,24 @@
     }
   },
   "last_report": {
-    "appended": 11,
-    "considered": 37,
-    "cutoff": "2026-12-15T05:20:07.557181+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-16.md",
+    "appended": 3,
+    "considered": 3,
+    "cutoff": "2026-12-16T05:20:57.665085+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-17.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2819,
+    "scanned": 2822,
     "skipped": {
       "existing_link": 0,
-      "low_score": 19,
-      "max_files": 7,
-      "old_unseen": 1450,
+      "low_score": 0,
+      "max_files": 0,
+      "old_unseen": 1457,
       "path": 36,
-      "unchanged": 1296
+      "unchanged": 1326
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-16T05:25:57.665085+08:00",
+  "last_run_at": "2026-12-17T05:25:57.712284+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }

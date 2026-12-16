@@ -22557,6 +22557,24 @@
       "summary": "25.5 受保护括注构成 rank 结构下限（最差 H2「后台播放资格、生命周期与功耗」2.0 = WakeLock、AppOps 两组同术语不同解释的括注；另一 H2「AudioTrack 缓冲、Offload 与设备能力」2.0 = codec provenance、support bitmask 两组），第 5 轮后仍在 rank --top 80 第 21-22 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T22:50:54.796797+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/02-background-power-foreground-service.md",
+      "created_at": "2026-12-17T02:13:04.859962+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261217-020057-cn-rewrite-a0198a12611021ee",
+      "details": "第 4 轮 aiw-chinese-rewrite（20261217-020057-cn-rewrite-a0198a12611021ee；此前 changed 轮：20261014-040034 → 6cabe0784、20261210-230018 → 83f70aeda、20261213-233007 → a2b221bd9；另有 2 轮已退役的 deepseek 轮）复核确认的结构下限，与第三轮结论一致；第三轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0、banned 0、long_paras 0；改写前正文已无 >80 汉字或 ≥2 分号的句子（只剩导语基线引用行的两个并列分号，按规则保持一行），无括号后多余空格，表格与清单此前均无 lead-in。本轮做了 3 处改动：L129「另外，」改为「还有一件事要分清：」并按分号拆句（文字不变）；「11. 常见故障定位」「12. 发布前核查清单」各补 1 句只复述表头 / 用法、不带计数的引导句。唯一改善杠杆是「我们」+2（46→48），diff +5/−1，GPT 审查 {\"ok\": true} 一轮。\n最差 H2「后台唤醒、网络与任务预算」score 2.0 = regloss 2（本轮改写后行号）：\n1) Job ×2：L122「Job（由系统调度的后台任务）」/ L153「Job（可以来自其他应用）」。L153 这一处其实是句内补充说明而不是术语解释，但 style_lint 的 TERM_GLOSS 同样把它记成 Job 的第二处括注。\n2) WakeLock ×2：L123「WakeLock（唤醒锁）」/ L136「WakeLock（用于在特定场景保持 CPU 唤醒的锁）」。\n次差 H2「前台服务类型、启动与停止语义」score 1.0 = regloss 1：\n3) DeviceConfig ×2：L415「DeviceConfig（系统动态配置项）」/ L574「DeviceConfig（系统组件可动态读取的配置项）」。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（Job / WakeLock / DeviceConfig 在正文里到处都是），所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前第 21 行（2.0）/ 第 74 行（1.0），改后第 21 行（2.0）/ 第 74 行（1.0），第 20 行阈值 2.0（前 20 行多为 iCloud 重复文件 * 2.md / * 3.md）；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-393f4560e3b1 / finding-3977fe35b0f2 的处理，在非 cn-rewrite 提交里：Job 保留 L122，L153 把括注并入正文（例如「至少有另一个正在运行或待执行的 Job，它可以来自其他应用」）；WakeLock 把 L123 改为完整释义「WakeLock（用于在特定场景保持 CPU 唤醒的锁）」、L136 改为裸术语（或 L123 保留「唤醒锁」、L136 改裸术语，二选一）；DeviceConfig 保留 L415，L574 改为裸术语。合并后两个可排名 H2 都降到 0.0，本章退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-55c656d03293",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261217-020057-cn-rewrite-a0198a12611021ee）",
+        "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261217-020057-cn-rewrite-a0198a12611021ee.evidence.json"
+      ],
+      "status": "open",
+      "summary": "25.2 受保护括注构成 rank 结构下限（最差 H2「后台唤醒、网络与任务预算」2.0 = Job、WakeLock 两组同术语不同解释的括注；另一 H2「前台服务类型、启动与停止语义」1.0 = DeviceConfig 一组），第 4 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 21 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-17T02:13:04.859962+08:00"
     }
   ],
   "schema_version": 1
