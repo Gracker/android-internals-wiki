@@ -21575,6 +21575,68 @@
       "summary": "15.13 Macrobenchmark / slice 同术语不同解释的重复括注构成 rank 结构下限（最差 H2 regloss=2，全文 3），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T09:10:30.964550+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "created_at": "2026-12-16T12:14:24.931197+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-120557-69db099a",
+      "details": "需区分开发占位和正式 API 级别，交代迁移到 setCompositionOrder 的版本、两项旧接口的动态调整差异、setSecure 的附着前限制，以及宿主事务与内容帧绑定各自的前置条件。",
+      "id": "finding-65d8b34d58f4",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-120557-20261216-120557-69db099a-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Build.java",
+        "https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/current/public/data/api-versions.xml",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java",
+        "https://developer.android.com/reference/android/view/SurfaceView"
+      ],
+      "status": "open",
+      "summary": "SurfaceView 旧 Z-order 接口的弃用说明与公开参考页不符，并遗漏设置时机",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-16T12:14:24.931197+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "created_at": "2026-12-16T12:14:25.002560+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-120557-69db099a",
+      "details": "onSurfaceTextureUpdated 在 applyUpdate 内部发出；ASurfaceTexture_dequeueBuffer 没有 frame number 输出参数，需将 BufferItem 身份与最终选中的输入对应。还需区分裸 SurfaceTexture 的 GL 上下文和 HWUI 取帧。",
+      "id": "finding-e9b6bb62fdbc",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-120557-20261216-120557-69db099a-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/TextureView.java",
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/nativedisplay/surfacetexture/surface_texture.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/nativedisplay/surfacetexture/ImageConsumer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/nativedisplay/surfacetexture/LegacyImageConsumer.cpp",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/graphics/java/android/graphics/SurfaceTexture.java"
+      ],
+      "status": "open",
+      "summary": "TextureView 更新回调时序与输入帧号的观测入口混淆",
+      "type": "consumer-observation",
+      "updated_at": "2026-12-16T12:14:25.002560+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "created_at": "2026-12-16T12:14:25.070418+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-120557-69db099a",
+      "details": "区分无槽、分配与写前依赖；给出 Perfetto 实例，说明同一应用帧 token 可对应不同 layer 和显示帧，Buffer Stuffing 下 on_time_finish 可使用调整后的期限。",
+      "id": "finding-b8d5b80ec452",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-16-120557-20261216-120557-69db099a-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.h",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "open",
+      "summary": "TextureView 输入 dequeue 等待不能直接判为背压，宿主 token 与完成标记也需限定",
+      "type": "trace-attribution",
+      "updated_at": "2026-12-16T12:14:25.070418+08:00"
     }
   ],
   "schema_version": 1
