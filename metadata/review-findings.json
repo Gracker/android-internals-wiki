@@ -22008,9 +22008,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
-      "close_note": "区分构造值、动态门槛与参与回归的样本数，补充低帧率算例和 DOZE、kernel idle timer 分支。",
+      "close_note": "已核对 VSyncPredictor.cpp:185–197、349–378、695–698 与 VSyncReactor.cpp:166–199。区分存量、有效样本和动态门槛，列明周期确认例外。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-180557-fe792d4f",
+      "closed_run_id": "20261216-200557-7f4b1363",
       "created_at": "2026-12-16T18:21:39.211383+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-180557-fe792d4f",
@@ -22024,16 +22024,16 @@
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/VSyncPredictor.cpp",
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/VSyncReactor.cpp"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "把预测器构造参数 6 当成固定拟合门槛，遗漏周期确认例外",
       "type": "vsync-sample-window",
-      "updated_at": "2026-12-16T18:21:54.323829+08:00"
+      "updated_at": "2026-12-16T20:26:24.549369+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
-      "close_note": "写明原首选 deadline 加 jitter 的下界、Binder 补查和原事件 ID 的去向；按外层、重同步切片和两个 token 查帧。",
+      "close_note": "已对照 Choreographer.java:1107–1197、1503–1529，FrameInfo.java:109–119 和 DrawFrameTask.cpp:90–91。回调可能改选候选，HWUI 沿用原事件的 ID 与 deadline。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-180557-fe792d4f",
+      "closed_run_id": "20261216-200557-7f4b1363",
       "created_at": "2026-12-16T18:21:39.279153+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-180557-fe792d4f",
@@ -22048,16 +22048,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp",
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/EventThread.cpp"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "迟到换目标被写成找未过期的 deadline，混淆回调与 HWUI 的帧标识",
       "type": "frame-resync-identity",
-      "updated_at": "2026-12-16T18:21:54.392994+08:00"
+      "updated_at": "2026-12-16T20:26:24.628713+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
-      "close_note": "按 useClientSurface 和本地布局条件区分创建、复用与服务端返回；标明 FF20 和 FF44 的证据范围。",
+      "close_note": "已对照 ViewRootImpl.java:10108–10124、10194–10196 及 WindowManagerService.java:2794–2800。区分客户端创建、复用和服务端返回；FF20、FF44 仅作车机日志例证。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-180557-fe792d4f",
+      "closed_run_id": "20261216-200557-7f4b1363",
       "created_at": "2026-12-16T18:21:39.346508+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-180557-fe792d4f",
@@ -22071,16 +22071,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/WindowStateAnimator.java",
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "把 Android 14 日志中的 WMS 创建窗口 SurfaceControl 当作 Android 17 唯一路径",
       "type": "client-window-surface",
-      "updated_at": "2026-12-16T18:21:54.463002+08:00"
+      "updated_at": "2026-12-16T20:26:24.708089+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
-      "close_note": "补上不合成的返回路径、present fence 模式差别、App 与 SF 轨迹的回退条件和核对顺序。",
+      "close_note": "已核对 Scheduler.cpp:470–501、FrameTimeline.cpp:481–486、1106–1113、1181–1191、1565–1576、1947–1957。修正合成分支图，区分有效呈现反馈和回退时间。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-180557-fe792d4f",
+      "closed_run_id": "20261216-200557-7f4b1363",
       "created_at": "2026-12-16T18:21:39.413476+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-180557-fe792d4f",
@@ -22095,16 +22095,16 @@
         "https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h",
         "https://perfetto.dev/docs/data-sources/frametimeline"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "把每次 SF commit 都连到 present，并把轨迹终点当成可靠呈现时间",
       "type": "present-trace-boundary",
-      "updated_at": "2026-12-16T18:21:54.534482+08:00"
+      "updated_at": "2026-12-16T20:26:24.785286+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
-      "close_note": "补全 Android 15 QPR1、HAL 提示条件、fling 逐帧更新、API 23 至 35 弃用及 36 恢复语义，限定非无缝切换和区间请求。",
+      "close_note": "已逐项核对 Views ARR 指南、Composer3 契约、SDK 35/36、Display.java 和 Surface.java:1232–1241。写明 QPR1 与硬件条件、重绘重置、换屏重查、弃用与恢复、未传区间边界。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-180557-fe792d4f",
+      "closed_run_id": "20261216-200557-7f4b1363",
       "created_at": "2026-12-16T18:21:39.480261+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-180557-fe792d4f",
@@ -22121,16 +22121,16 @@
         "https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/35/public/data/api-versions.xml",
         "https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/36/public/api/android.txt"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "ARR 硬件与应用支持起点、速度更新及 Display 接口弃用和恢复条件不全",
       "type": "arr-availability",
-      "updated_at": "2026-12-16T18:21:54.602973+08:00"
+      "updated_at": "2026-12-16T20:26:24.866524+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
-      "close_note": "明确面积权重与焦点筛选的区别；修正调用箭头。",
+      "close_note": "已核对 Scheduler.cpp:1084–1097、1568–1597、1688–1695 和 LayerHistory.cpp:183–223。修正调用顺序，区分面积权重与焦点筛选。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-180557-fe792d4f",
+      "closed_run_id": "20261216-200557-7f4b1363",
       "created_at": "2026-12-16T18:21:39.546859+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-180557-fe792d4f",
@@ -22143,16 +22143,16 @@
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/Scheduler.cpp",
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/RefreshRateSelector.cpp"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "将 focused 解释成权重加成，图中选帧调用次序颠倒",
       "type": "layer-vote-order",
-      "updated_at": "2026-12-16T18:21:54.671549+08:00"
+      "updated_at": "2026-12-16T20:26:24.947463+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
-      "close_note": "区分帧时间差与实际入口间隔，说明负值、报告丢失和多次恢复阈值的判断时机。",
+      "close_note": "已核对 Choreographer.java:996–1016、1096–1101、FrameMetrics.java:303–314、354–376 和 Window.java:736–748。分别说明帧时间、回调入口、窗口预算、丢报告和恢复阈值。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261216-180557-fe792d4f",
+      "closed_run_id": "20261216-200557-7f4b1363",
       "created_at": "2026-12-16T18:21:39.615216+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-180557-fe792d4f",
@@ -22166,10 +22166,10 @@
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java",
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "帧时间差、回调间隔、可用时长与恢复阈值的口径不清",
       "type": "timing-measurement",
-      "updated_at": "2026-12-16T18:21:54.739773+08:00"
+      "updated_at": "2026-12-16T20:26:25.024884+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/11-bluetoothsocket-read-disconnect.md",
@@ -22325,6 +22325,29 @@
       "summary": "24.2 受保护括注构成 rank 结构下限（最差 H2「事务、索引、查询计划与并发」2.5 = Migration、ashmem 两组不同解释括注 regloss 2 + 4 处保留的锚点/边界用词 jargon 0.48），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T19:41:13.643251+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
+      "close_note": "核对 BufferQueueProducer.cpp:422–445、648–654、SurfaceFlinger.cpp:5439–5454、5543–5576 与 TransactionHandler.cpp:124–136，拆开 slot 可得、可覆写、可 latch 和可读取四个时刻。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-200557-7f4b1363",
+      "created_at": "2026-12-16T20:26:24.460943+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-200557-7f4b1363",
+      "details": "原说明把 release fence 混入 slot 数量的约束，也没有交待 AutoSingleLayer 允许未就绪 buffer 提前 latch 的边界，易把 latch 当成 GPU 完成时间。",
+      "id": "finding-94a15d7eaead",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueCore.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/TransactionHandler.cpp"
+      ],
+      "status": "verified",
+      "summary": "区分 BufferQueue 的空闲 slot、release fence 与 SF 提前 latch 的条件",
+      "type": "buffer-fence-readiness",
+      "updated_at": "2026-12-16T20:26:25.099690+08:00"
     }
   ],
   "schema_version": 1
