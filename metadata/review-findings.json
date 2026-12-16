@@ -21316,6 +21316,23 @@
       "summary": "案例中的实验归因和比例换算超出一手材料",
       "type": "case-attribution",
       "updated_at": "2026-12-16T08:25:42.262718+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "created_at": "2026-12-16T08:43:00.766881+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-083057-cn-rewrite-1244ab57be9ccbae",
+      "details": "第 5 轮 aiw-chinese-rewrite（run 20261216-083057-cn-rewrite-1244ab57be9ccbae）确认本章结构地板：最差 H2「主线程、RenderThread 与 GPU 提交」score 2.0 = regloss 2，neg 0.0 / jargon 0.0 / banned 0；整篇 regloss 3。style_lint compare 的「删除括注」断言要求旧 (term, gloss) 对在术语仍出现时全部保留，因此下列同术语、不同内文的括注对在本车道无法合并或删除（行号为本轮改后文件）：\n1) L390 slot（BufferQueue 里可复用的编号位置） vs L422 slot（BufferQueue 中可复用的编号位置）——仅「里/中」一字之差；建议保留 L390 首次括注，删去 L422 的重复括注（slot 在 L390/L422/L433/L440 等处仍出现）。\n2) L446 mutable Bitmap（允许修改像素） vs L458 mutable Bitmap（允许修改像素的位图）——建议保留 L446，删去 L458 重复括注。\n3) L523 jank type（异常原因分类） vs L1104 jank type（系统给出的卡顿分类）——跨 H2，不进单个 H2 的 regloss 分数，但计入整篇 regloss；建议保留 L523。\n4) L1167 layer bounds（图层边界）——括注内文的「边界」计入第二个 H2 的 jargon（0.23）；若改内文为「图层范围」，compare 同样会判「删除括注」，需人工处理。\n合并以上括注后本章最差 H2 可降到 0.0 并退出 selector top-20 窗口；在此之前本章每个 3 天冷却后都会以 2.0 重选，compare 唯一可用杠杆是「我们」+1（本轮已 45→74）。下一次命中本章时建议直接 close needs-human-review 并引用本 finding，不再做整篇改写。",
+      "id": "finding-b0ed32698eea",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "ch02-rendering/04 的 style_lint rank 残留全是 compare 冻结的同术语双括注（slot / mutable Bitmap / jank type）与括注内文「图层边界」，改写车道无法合并",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T08:43:00.766881+08:00"
     }
   ],
   "schema_version": 1
