@@ -22575,6 +22575,21 @@
       "summary": "25.2 受保护括注构成 rank 结构下限（最差 H2「后台唤醒、网络与任务预算」2.0 = Job、WakeLock 两组同术语不同解释的括注；另一 H2「前台服务类型、启动与停止语义」1.0 = DeviceConfig 一组），第 4 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 21 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-17T02:13:04.859962+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "created_at": "2026-12-17T07:43:58.538715+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261217-073057-cn-rewrite-643a31dd47360eba",
+      "details": "第 8 轮 aiw-chinese-rewrite（20261217-073057-cn-rewrite-643a31dd47360eba）复核确认的结构下限。此前 changed 轮：20261010-113033、20261013-120034、20261019-013020、20261022-063020、20261031-153020、20261211-053018、20261214-070007；第七轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、banned 0、long_paras 0；正文无 >80 汉字或 ≥2 分号的句子（只剩导语基线引用行的两个并列分号，按规则保持一行），无括号后多余空格，全部表格均有 lead-in。本轮 9 处改动：L917 嵌套重复括注『第 90 / 99 百分位值（P90 / P99（第 90 / 99 百分位值））』去重为『P90 / P99（第 90 / 99 百分位值）』；L937 `evidenceRefId`（证据引用标识）→（依据引用标识），全文 jargon 0.07→0.0；L1073 运行方式一段由五个短断言并为一条叙述（Docker / portable / 源码 / npm CLI，适合 与 应 保留）；讲述者 48→55（L537、L897、L1056、L1062、L1073、L1114、L1132）。diff +9/−9，GPT 审查 ok=true 一轮。\n最差 H2『SQL Metric、批处理与回归比较』score 2.0 = regloss 2（本轮改写后行号）：\n1) protobuf ×2：L103『protobuf（Protocol Buffers）』/ L113『protobuf（消息类型由 .proto 文件定义，textproto 是消息实例的文本表示）』。L113 这一处其实是句内补充说明而不是术语解释，但 style_lint 的 TERM_GLOSS 同样把它记成 protobuf 的第二处括注。\n2) CI ×2：L304『CI（Continuous Integration，持续集成）』/ L413『CI（持续集成）』。L413 是同术语的后文重复加注，按改写规则本可去掉，但内文与首次不同，compare 的删除括注检查照样要求保留。\n次差 H2『分析平台的任务、证据与版本治理』score 0.16→0.0：上一轮留下的 `evidenceRefId`（证据引用标识）其实不是受保护对（术语在行内代码里，INLINE_CODE 剥离后括注没有可锚定的术语），本轮直接改为『依据引用标识』。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（CI / protobuf 在正文里多处出现），所以本车道一条都删不了、也合并不了。rank --top 60 --exclude-days 3：改前第 17 行（2.0，第 20 行阈值 1.9）；改后仍在第 17 行（2.0）。因此本章每次 3 天 cooldown 后都会再被选中，compare 唯一杠杆是『我们』+1。\n建议人工或 rework 车道比照 finding-55c656d03293 / finding-8c98ceb00162 的处理，在非 cn-rewrite 提交里：CI 保留 L304 首次括注，L413 改为裸术语『CI 更适合固定 Python 依赖和二进制摘要』；protobuf 保留 L103『protobuf（Protocol Buffers）』，L113 把括注并入正文（例如『v1 指标要求每个团队维护独立的输出 protobuf，消息类型由 .proto 文件定义，textproto 是消息实例的文本表示；』）。合并后该 H2 降到 0.0，本章退出 top-20 选择窗口。",
+      "id": "finding-c8507ece9dc0",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "14.4 受保护括注构成 rank 结构下限（最差 H2「SQL Metric、批处理与回归比较」2.0 = CI、protobuf 两组同术语不同解释的括注），第 8 轮 aiw-chinese-rewrite 后仍在 rank --top 60 第 17 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+N；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-17T07:43:58.538715+08:00"
     }
   ],
   "schema_version": 1
