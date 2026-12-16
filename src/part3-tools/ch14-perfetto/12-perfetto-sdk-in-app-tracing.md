@@ -8,6 +8,7 @@ last_verified: '2026-10-28'
 last_verified_against: AOSP external/perfetto android-17.0.0_r1 / Perfetto v57.2 / Android Developers ProfilingManager API 35 / ProfilingTrigger API 36
 last_source_verified_at: '2026-10-28'
 last_idle_audit_at: '2026-10-28T18:35:20+08:00'
+last_body_apply_at: '2026-12-16T09:19:21+08:00'
 confidence: medium
 sources:
 - type: official
@@ -18,6 +19,10 @@ sources:
   path: https://perfetto.dev/docs/design-docs/api-and-abi
 - type: aosp
   path: https://android.googlesource.com/platform/external/perfetto/+show/android-17.0.0_r1/docs/instrumentation/tracing-sdk.md
+- type: aosp
+  path: https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/app.te
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java
 - type: aosp
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java
 - type: official
