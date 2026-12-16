@@ -7450,10 +7450,11 @@
       "summary": "> 发布时间: 2026-10-19T06:38:46.000Z > 原文链接: https://juejin.cn/post/7697910269141893147 hai\\_android 2026-10-19 1,198 阅读2分钟 Kotlin Flow 全栈进阶专栏：从入门源码到生产级Android响应式架构 只有被平台私钥签名的 APK，放到 /system/...",
       "chapter": "ch16",
       "processed_at": "2026-12-16T06:20:57.657924+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
+      "status": "quarantined",
       "score": 19,
       "target_path": "src/part3-tools/ch14-perfetto/12-perfetto-sdk-in-app-tracing.md",
-      "route_confidence": 19,
+      "route_confidence": 0,
       "route_terms": [
         "app",
         "system",
@@ -7461,7 +7462,32 @@
         "flow",
         "aosp"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 19,
+      "quarantined_at": "2026-12-16T09:19:21+08:00",
+      "quarantined_run_id": "20261216-091558-587fd900",
+      "run_id": "20261216-091558-587fd900",
+      "quarantine_reason": "材料检查的是 APK 签名、预装路径、UID 和特权权限，未验证应用能否向 traced 写入事件或控制系统采集。Kotlin Flow 只出现在专栏名中，与 Perfetto 的事件关联无关。",
+      "routing_finding": {
+        "id": "finding-72b5e2a9d258",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "系统应用打包教程误投到 14.12「Perfetto SDK 与应用内 Trace 数据源」",
+        "details": "同一掘金文章再次匹配到 14.12。材料第 105–157 行的包信息和电话状态权限检查不能说明第 3 节的 producer、consumer 权限，也未涉及第 8 节的采集配置。保留原目标以便追溯，重新分配前须核对主题。",
+        "chapter": "src/part3-tools/ch14-perfetto/12-perfetto-sdk-in-app-tracing.md",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-16-76979102-把 Android App 打包成系统应.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261215-071508-4d456a44",
+        "created_at": "2026-12-15T07:16:42.415539+08:00",
+        "updated_run_id": "20261216-091558-587fd900",
+        "updated_at": "2026-12-16T09:19:21+08:00"
+      }
     },
     {
       "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-16-77138791-IdleHandler 一次都不跑，问题.md",
