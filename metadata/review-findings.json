@@ -21953,6 +21953,23 @@
       "summary": "Native 构建内指纹只列单个模块 Build ID，复用同一库时可能跨构建合并；分组质量指标未写清分母。",
       "type": "metric-definition",
       "updated_at": "2026-12-16T16:17:31.051319+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
+      "created_at": "2026-12-16T16:49:11.925133+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-163057-cn-rewrite-bf3a94cc77218ef2",
+      "details": "第七轮 cn-rewrite（20261216-163057-cn-rewrite-bf3a94cc77218ef2）复核确认的结构下限，与第六轮（20261213-153007）结论一致；第六轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、banned 0、long_paras 0，jargon 0.06（只剩 H2#2 L962「把用于动画的 frame time 对齐到最近一个有效边界」一处，指 vsync 边界，技术用法，按规则保留）；正文已无 >80 汉字或 ≥2 分号的句子、无 >220 汉字段落、无表格缺 lead-in、无括号后多余空格、无双空行。本轮唯一改善杠杆是「我们」+1（62→80：18 个原先为 0 的 H3/H4 各在指令句 / 判断句上加讲述者，diff 18+/18-，行数不变）。\n最差 H2「VSync 来源、时间线与分发」score 3.0 = regloss 3（本轮改写后行号）：\n1) counter ×2：L464「`VSYNC-app` counter（Perfetto 中的数值轨道）」/ L597「`VSYNC-predicted`（预测） counter（数值随时间变化的轨道）」。\n2) dispatch ×2：L444「dispatch（定时分发点）到点后」/ L636「dispatch（分发器）」。\n3) FrameTimeline token ×2：L466「FrameTimeline token（跨轨道关联帧的标识）」/ L587「FrameTimeline token（帧关联标识）」。\nH2#3「系统合成节奏与显示帧率策略」score 1.0 = regloss 1：\n4) Adaptive refresh rate ×2：L1694「[Adaptive refresh rate（Android Developers）](…)」/ L1695「[Adaptive refresh rate（AOSP）](…)」——括号里是来源标签而不是解释，两条都是 8.3 小节末尾的参考链接文字。\n全文 regloss 9 的另外 5 处跨 H2、不计入任何 H2 的 rank 分：\n5) armed ×2：L348「armed（已排定、等待触发）」/ L1575「armed（已设定等待）」。\n6) timer slack ×2：L350「500 µs timer slack（允许合并相近定时器的时间窗口）」/ L1575「500 µs timer slack（定时器宽限）」。\n7) minimum VSync distance ×2：L350「3 ms minimum VSync distance（两次目标 VSync 的最小间隔）」/ L1575「3 ms minimum VSync distance（最小 VSync 间距）」。\n8) pacesetter display ×2：L483「pacesetter display（为多个显示器提供调度基准的显示器）」/ L1471「pacesetter display（节拍基准显示设备）」。\n9) composition strategy ×2：L485「composition strategy（设备合成与 GPU 合成方案）」/ L1778「composition strategy（合成策略）」。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前改后都在第 15 行（3.0；前 14 行全是 iCloud 重复文件 * 2.md / * 3.md，top 80 内共 22 行），第 20 行阈值 2.0；本章是 rank 列表里分数最高的真实章节，因此每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理，在非 cn-rewrite 提交里：counter 保留 L464 的解释，L597 改为裸 counter；dispatch 保留 L444「（定时分发点）」，L636 改为裸 dispatch（dumpsys 输出字段旁可用正文说明它是分发器）；FrameTimeline token 保留 L466，L587 改为裸术语；L1694/L1695 的链接文字改成不含括号的来源写法（如「Adaptive refresh rate — Android Developers」）；armed / timer slack / minimum VSync distance 保留 H2#1 的 L348/L350，H2#3 的 L1575 改为裸术语；pacesetter display 保留 L483，L1471 改为裸术语；composition strategy 保留 L485，L1778 改为裸术语。之后最差 H2 可降到 0.0、H2#3 降到 0.0，本章退出 rank 列表。在此之前下次入选建议直接关闭为 needs-human-review 并引用本 finding，不要再花一轮改写。",
+      "id": "finding-98288e15f3f3",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare / rank --top 80 --exclude-days 3; ~/.hermes/state/aiw-chinese-rewrite/20261216-163057-cn-rewrite-bf3a94cc77218ef2.compare.json"
+      ],
+      "status": "open",
+      "summary": "2.3 counter / dispatch / FrameTimeline token 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「VSync 来源、时间线与分发」3.0 = regloss 3，全文 regloss 9），改前改后都停在 rank 第 15 行（前 14 行全是 iCloud 重复文件，第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T16:49:11.925133+08:00"
     }
   ],
   "schema_version": 1
