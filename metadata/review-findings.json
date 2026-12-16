@@ -21578,6 +21578,9 @@
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "close_note": "对照 Android 10/11/16/17 r1、SurfaceView 参考页、API 差异表和 Build.CUR_DEVELOPMENT，区分弃用占位与正式版本，补齐 Z-order、setSecure、几何及内容事务的调用条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-120557-69db099a",
       "created_at": "2026-12-16T12:14:24.931197+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-120557-69db099a",
@@ -21592,13 +21595,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java",
         "https://developer.android.com/reference/android/view/SurfaceView"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "SurfaceView 旧 Z-order 接口的弃用说明与公开参考页不符，并遗漏设置时机",
       "type": "api-lifecycle",
-      "updated_at": "2026-12-16T12:14:24.931197+08:00"
+      "updated_at": "2026-12-16T12:28:01.045066+08:00"
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "close_note": "核对 TextureView.java:549–567、surface_texture.cpp:225–253、ImageConsumer.cpp:139–147 与 LegacyImageConsumer.cpp:137–145，改正回调位置，补充原生帧号插桩及自管 GL 上下文限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-120557-69db099a",
       "created_at": "2026-12-16T12:14:25.002560+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-120557-69db099a",
@@ -21613,13 +21619,16 @@
         "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/nativedisplay/surfacetexture/LegacyImageConsumer.cpp",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/graphics/java/android/graphics/SurfaceTexture.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "TextureView 更新回调时序与输入帧号的观测入口混淆",
       "type": "consumer-observation",
-      "updated_at": "2026-12-16T12:14:25.002560+08:00"
+      "updated_at": "2026-12-16T12:28:01.120560+08:00"
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "close_note": "核对 BufferQueueProducer 的等待、分配和返回 fence 分支；从 Perfetto 的 3139 示例区分应用与显示 token，依据 FrameTimeline 两套分类补充完成期限的适用范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-120557-69db099a",
       "created_at": "2026-12-16T12:14:25.070418+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261216-120557-69db099a",
@@ -21633,10 +21642,27 @@
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.h",
         "https://perfetto.dev/docs/data-sources/frametimeline"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "TextureView 输入 dequeue 等待不能直接判为背压，宿主 token 与完成标记也需限定",
       "type": "trace-attribution",
-      "updated_at": "2026-12-16T12:14:25.070418+08:00"
+      "updated_at": "2026-12-16T12:28:01.194260+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/02-jank-methodology-scenarios-cases.md",
+      "created_at": "2026-12-16T12:30:16.325793+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-120057-cn-rewrite-1099e59d922bd79a",
+      "details": "第九轮 cn-rewrite（20261216-120057-cn-rewrite-1099e59d922bd79a）复核确认的结构下限，与第八轮（20261213-113007）结论一致；第八轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、banned 0、long_paras 0、jargon 0.13（两处技术用法：L625「终点 bounds（边界）不稳定」、L1159 正文引用冻结表头「责任边界」）；正文已无 >80 汉字或 ≥2 分号的句子，无 >220 汉字段落，括号后多余空格仅剩标题 L263 一处（本轮已删）；本轮 6 行文字改动 = 5 处「我们」+ 1 处标题空格，另 20 行双空行折叠，diff 6+/ 26-，唯一改善杠杆是「我们」+5（68→73）。\n最差 H2「从异常帧到责任阶段」score 4.0 = regloss 4（本轮改写后行号）：\n1) acquire fence ×2：L216「acquire fence（等待生产完成的同步栅栏）」/ L218「acquire fence（缓冲区可读栅栏）」。\n2) DisplayFrame ×2：L132「DisplayFrame（一次显示合成帧）」/ L138「DisplayFrame（整屏显示帧记录）」。\n3) Runnable ×2：L235「Runnable（可运行但未获得 CPU）」/ L254「Runnable（可运行但尚未获得 CPU）」（L250 表格行另有「Runnable (`R`) | 可运行但尚未获得 CPU」，表格不计入 prose 指标）。\n4) present ×2：L212「present（呈现）」/ L239「present（验证合成方案/提交显示）」。\n次差 H2「滚动、动画、启动与交互场景」score 1.17 ≈ 1.2 = regloss 1 + jargon 0.17：\n5) traversal ×2：L522「traversal（测量、布局和绘制遍历）」/ L543「traversal（界面遍历）」；jargon 1 处为 L625「bounds（边界）」技术括注（compare 在术语仍在时同样保护）。\n全文 regloss 9 的另外 4 处跨 H2、不计入任何 H2 的 rank 分：\n6) Running ×2：L235「Running（运行中）」/ L570「Running（开始运行）」。\n7) client target ×2：L239「client target（客户端合成目标）」/ L697「client target（GPU 合成后的整屏目标缓冲区）」。\n8) heapprofd ×2：L198「heapprofd（堆分析数据源）」/ L962「heapprofd（原生堆分析器）」。\n9) overlay ×2：L216「overlay（硬件叠加层）」/ L621「overlay（覆盖层）」。\nH2#3「案例：从现场证据到修复判断」0.2 = L1159 正文引用冻结表头「责任边界」。\n这些都是同术语在不同位置给出的不同解释。compare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前改后都在第 12 行（4.0）/ 第 28 行（1.2），第 20 行阈值 1.9→2.0（前 22 行里 22 条是 iCloud 重复文件 * 2.md / * 3.md）；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-393f4560e3b1 / finding-d75f95e4d904 的处理，在非 cn-rewrite 提交里：L218 保留一处完整解释（如「acquire fence（等待生产完成的同步栅栏）」），第二处改为裸 acquire fence；L138 DisplayFrame 改为裸术语（L132 已解释）；L254 Runnable 改为裸术语（L235 已解释）；L239 present 改为裸术语（L212 已解释）；L543 traversal 改为裸术语（L522 已解释）；L570 Running 改为裸术语（L235 已解释）；L697 client target 改为裸术语（L239 已解释）；L962 heapprofd 改为裸术语（L198 已解释）；L621 overlay 改为裸术语（L216 已解释）。之后最差 H2 可降到 0.0、次差 H2 降到 0.17，本章退出 rank 列表。在此之前下次入选建议直接关闭为 needs-human-review 并引用本 finding，不要再花一轮改写。",
+      "id": "finding-d24a91ad18e8",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "7.2 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「从异常帧到责任阶段」4.0 = regloss 4：acquire fence / DisplayFrame / Runnable / present；次差 H2 1.2 = regloss 1 traversal + bounds 技术括注；全文 regloss 9），停在 rank 第 12 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1（第 9 轮，68→73）；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T12:30:16.325793+08:00"
     }
   ],
   "schema_version": 1
