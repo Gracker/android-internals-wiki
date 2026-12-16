@@ -21165,6 +21165,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
+      "close_note": "2.8 合并 slot、HWUI、CLIENT composition、client target、attachment、stride、plane、tracepoint 的重复括注，明确槽位换绑、合成前后 fence 的归属及多 plane 的单 layer 限制。按 Android 17 和对应内核逐项核对后，全章 regloss 9→0。源码行号及验证见 logs/rework/2026-12-16-20261216-133557-rework-2a07f2fc-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261216-133557-rework-2a07f2fc",
       "created_at": "2026-12-16T07:41:48.827298+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-073057-cn-rewrite-2a07f2fc9b354218",
@@ -21175,10 +21178,10 @@
       "source_paths": [
         "agent-run"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "2.8 slot / HWUI / client target / stride / plane 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「BufferQueue 的槽位、所有权与反压」3.0 = regloss 3，次差 H2「Gralloc 分配与 DMA-BUF 共享」2.0 = regloss 2，全文 regloss 9），停在 rank 第 15 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-16T07:41:48.827298+08:00"
+      "updated_at": "2026-12-16T13:46:33.468278+08:00"
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/01-responsiveness-principles-scenarios-cases.md",
