@@ -21970,6 +21970,23 @@
       "summary": "2.3 counter / dispatch / FrameTimeline token 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「VSync 来源、时间线与分发」3.0 = regloss 3，全文 regloss 9），改前改后都停在 rank 第 15 行（前 14 行全是 iCloud 重复文件，第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中，只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T16:49:11.925133+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "created_at": "2026-12-16T17:23:38.342365+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-170057-cn-rewrite-76ff7f2f9a273804",
+      "details": "第六轮 cn-rewrite（20261216-170057-cn-rewrite-76ff7f2f9a273804，第 12-13 第五轮只在 Obsidian 报告里提过这个底线，未开 finding）确认的结构下限。最差 H2「未捕获异常、现场记录与退出」score 2.000 = regloss 2，neg 0、jargon 0、banned 0：构建 ID: L234（符号化匹配用的版本标识） / 线程 ID: L240（用于区分进程中的线程；二进制与符号版本另用构建 ID 匹配）；schema: L347（数据结构约定） / L349（数据结构版本）。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时逐字保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。全文层面另有 regloss 2 不计入任何 H2 的 rank 分（两处分属不同 H2）：LMK: L364（低内存终止） / L965（Low Memory Killer，系统因内存压力终止进程）；dumper: L771（独立转储进程） / L893（转储）。同段双重加注（半角不在 regloss 计数里，但同样受删除括注检查保护）：L703 AQS（`ReentrantLock` 等并发工具使用的队列同步框架） 与同行 AQS (AbstractQueuedSynchronizer，`ReentrantLock` 等并发工具使用的队列同步框架)。本轮之后：neg 0.0→0.0、jargon 0→0、regloss 4→4、我们 33→55，最差 H2 2.000→2.000，rank --top 80 --exclude-days 3 仍在前 20 窗口（第 19 行，第 20 行 2.0），所以本章每次 3 天 cooldown 后都会再被选中。建议人工或 rework 车道在非车道提交里处理：线程 ID 的括注改为裸术语并把「用于区分进程中的线程」并入正文；schema 两处统一为一条解释（如「数据结构约定与版本」）或第二处改裸术语；LMK 第二处（L965）改为裸术语；dumper 第二处（L893）改为裸术语；AQS 合并为一条「AQS (AbstractQueuedSynchronizer，`ReentrantLock` 等并发工具使用的队列同步框架)」。之后最差 H2 可降到 0.0 并退出 rank 列表。",
+      "id": "finding-a268dff83624",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261216-170057-cn-rewrite-76ff7f2f9a273804）"
+      ],
+      "status": "open",
+      "summary": "20.2 受保护括注构成 rank 结构下限（最差 H2「未捕获异常、现场记录与退出」2.0 = 构建 ID / 线程 ID、schema 两组同术语不同解释的括注；另有跨 H2 的 LMK、dumper 两组和 L703 AQS 全角+半角双重加注同受保护），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T17:23:38.342365+08:00"
     }
   ],
   "schema_version": 1
