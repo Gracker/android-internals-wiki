@@ -19,9 +19,10 @@ related_chapters:
 confidence: high
 consolidated_from:
 - src/part2-performance/ch07-smoothness/16-power-thermal-jank-playbook.md
-last_verified: 2026-10-25
-last_source_verified_at: 2026-10-25
-last_verified_against: Current Android Developers PowerManager / thermal headroom listener / SystemHealthManager / ADPF Thermal API / Game Mode docs and AOSP Thermal mitigation guide retrieved 2026-10-25; AOSP android-17.0.0_r1 ThermalManagerService / ThermalStatusRestriction / Thermal AIDL v1-v3
+last_verified: 2026-12-16
+last_source_verified_at: 2026-12-16
+last_idle_audit_at: 2026-12-16 22:46:13+08:00
+last_verified_against: AOSP android-17.0.0_r1 (PowerManager, ThermalManagerService, Thermal HAL v1-v3, thermal.h, ThermalStatusRestriction, GameManagerService, Perfetto); Android Developers API references through API 37, ADPF and Game Mode guides, AOSP thermal mitigation and Perfetto FrameTimeline docs (2026-12-16)
 sources:
 - type: aosp
   path: frameworks/base/core/java/android/os/PowerManager.java@android-17.0.0_r1
@@ -32,8 +33,23 @@ sources:
 - type: aosp
   path: hardware/interfaces/thermal/aidl/android/hardware/thermal/IThermal.aidl@android-17.0.0_r1
 - type: aosp
-  path: AOSP Thermal mitigation
-  status: legacy-reference-preserved
+  path: frameworks/base/apex/jobscheduler/service/java/com/android/server/job/restrictions/ThermalStatusRestriction.java@android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/app/GameManagerService.java@android-17.0.0_r1
+- type: official
+  path: https://developer.android.com/reference/android/app/GameManager
+- type: official
+  path: https://developer.android.com/games/optimize/adpf/gamemode/gamemode-interventions
+- type: official
+  path: https://developer.android.com/games/optimize/adpf/fixed-performance-mode
+- type: official
+  path: https://developer.android.com/reference/android/os/PerformanceHintManager.Session
+- type: official
+  path: https://developer.android.com/reference/android/app/job/JobParameters
+- type: official
+  path: https://developer.android.com/reference/android/app/job/JobScheduler
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
 - type: official
   path: https://developer.android.com/reference/android/os/PowerManager
 - type: official
@@ -80,15 +96,15 @@ last_rework_at: 2026-08-15 16:58:28+08:00
 - `getThermalHeadroomThresholds()`：API 35；
 - `addThermalHeadroomListener()`：API 36。
 
-这四个入口逐个补齐，覆盖的都是读取：应用能读取全局热状态和表面温度对应的 thermal headroom，系统当前启用了哪组 CPU、GPU、屏幕或充电限制查不到——`PowerManager.isThermalStatusProtectionEnabled()`、`getThermalMitigations()` 或“热缓解动作（thermal mitigation）列表”这类公开接口也没有。
+通过这些接口，应用能读取热状态和表面温度对应的 thermal headroom，查不到系统当前启用了哪些 CPU、GPU、屏幕或充电限制。`PowerManager` 没有公开的热缓解动作（thermal mitigation）列表。
 
-我们先把后面反复用到的三个词定下来：热状态用 0—6 的 severity（限制等级）表示；skin 指机身表面温度传感器，或厂商建立的虚拟表面温度模型；thermal headroom（热余量）是接近严重热限制阈值的归一化数值。
+默认设备的全局热状态用 0 到 6 的 severity（限制等级）表示。SKIN 指机身表面温度传感器或厂商建立的虚拟表面温度模型。thermal headroom（热余量）用归一化数值表示设备离严重热限制阈值有多近。
+
+`android-17.0.0_r1` 还有一个例外：当 `deviceAwareThermalStatus()` 开关打开，且当前上下文对应的虚拟设备采用自定义热策略时，`PowerManager` 按设备 ID 查询和监听热状态。此时 `getThermalHeadroom()` 返回 `NaN`，读取阈值表或注册 headroom 监听器会抛出 `UnsupportedOperationException`。
 
 ## 热治理的系统路径
 
-先看应用可见信号和系统内部动作的关系。图里的 governor（调节器） 是内核选择冷却档位的策略，vendor daemon（厂商常驻进程） 执行厂商策略，firmware policy（固件策略） 运行在设备固件中：
-
-应用可见信号与底层限制动作分属两条路径：底层策略可以先限制资源，Framework再把热状态与headroom送到应用。下图给出默认设备上的分工。
+底层策略可以先限制资源，应用随后才收到 Framework 发来的信号。图里的 governor（调节器）是内核选择冷却档位的策略，vendor daemon（厂商常驻进程）执行厂商策略，firmware policy（固件策略）运行在设备固件中。
 
 <!-- gracker-diagram: a282-01-thermal-policy-actions-and-public-signals -->
 ![底层热限制先执行，应用接收信号再减少自身工作](../../assets/diagrams/ch25/a282-01-thermal-policy-actions-and-public-signals.png)
@@ -145,7 +161,7 @@ HAL `CoolingDevice.value` 的取值范围是 0 到驱动给出的 `max_state`：
 
 这张表定义响应强度，通用产品参数要从目标设备来定。游戏从 120 FPS 调到 90、60 还是 30，视频是否降低分辨率，要由目标设备的帧时间、功耗、温升和质量实验决定；状态与固定的频率或画质档位之间没有通用换算。
 
-任何 CPU、GPU、NPU 或 SKIN 传感器到达 `SHUTDOWN` 时，Framework 会以 thermal-state（热状态） 原因请求关机，BATTERY（电池温度）传感器则使用 battery-thermal（电池过热） 原因。应用可能来不及收到 `SHUTDOWN` 回调，状态保存和媒体文件收尾要赶在这一档之前开始。
+`ThermalManagerService` 先检查单个传感器是否上报了 `SHUTDOWN`，再汇总全局热状态。CPU、GPU、NPU 或 SKIN 触发关机时，`shutdownIfNeeded()` 传给 `PowerManager.shutdown()` 的原因是 `SHUTDOWN_THERMAL_STATE`（`"thermal"`）；BATTERY 触发时用 `SHUTDOWN_BATTERY_THERMAL_STATE`（`"thermal,battery"`）。即使全局热状态还没到 `SHUTDOWN`，系统也可能已请求关机。应用要提前保存状态、完成媒体文件封装，不能等最后一次回调。
 
 
 ## Thermal headroom：提前量与读取边界
@@ -156,38 +172,36 @@ HAL `CoolingDevice.value` 的取值范围是 0 到驱动给出的 `max_state`：
 - 1 表示当前或预测将到达 `THERMAL_STATUS_SEVERE`；
 - 大于 1 表示越过 `SEVERE` 的归一化位置，再往上没有到 CRITICAL、EMERGENCY 的固定映射。
 
-另一类返回值是 `NaN`（Not a Number，非数值哨兵），表示设备不支持、数据不足、HAL 未就绪或调用太频繁。
+`forecastSeconds` 取 0 到 60。传 0 查当前值，传 10 查按近期负载趋势估算的 10 秒后的位置。预测时间越远，场景切换带来的误差可能越大。设备不支持、HAL 未就绪、缺少有效温度或阈值、调用过于频繁，都可能得到 `NaN`（非数值）。
 
+在 `android-17.0.0_r1` 上，服务启用了 HAL 预测开关、只有一组有效的 SKIN `SEVERE` 阈值且 `forecastSkinTemperature(10)` 探测成功时，才会尝试用 HAL 预测。走这条路径时，阈值要大于 0；预测调用失败可能直接返回 `NaN`。
 
-`forecastSeconds` 的允许范围是 0 到 60。预测以近期工作负载趋势保持相近为前提，预测时间越远越容易受场景切换影响，单次预测值因此只作短期趋势参考。
-
-HAL 预测缺席时，Framework 的回退实现每秒读取表面温度，每个传感器最多保留 30 个样本，至少攒够三个样本后用线性回归拟合近期变化并外推，连续10秒没有查询就停止采样。样本不足3个时，r1可以先返回当前温度的归一化值，成熟的外推要等样本攒齐；所以非NaN只说明调用有返回，预测可能还在预热。若相应功能开关开启、HAL v3支持 `forecastSkinTemperature()` 且设备只报告一组SKIN阈值，服务会改用 HAL 预测；内部来源由服务自己切换，应用按短期趋势信号处理即可。
-
+走 Framework 预测路径时，服务约每秒采样一次，每个表面温度传感器最多保留 30 个样本。样本不足 3 个时，即使调用 `getThermalHeadroom(10)`，拿到的也可能只是当前值。攒够样本后，服务才用线性回归外推。采样任务发现距上次查询已满 10 秒，就会清空样本和缓存并停止采样。下一次查询可能又要从头积累样本。
 
 ### 使用厂商提供的阈值映射表
 
-API 35 的 [`getThermalHeadroomThresholds()`](https://developer.android.com/reference/android/os/PowerManager#getThermalHeadroomThresholds()) 返回热状态到 headroom 的映射表。只有厂商为某个热状态提供了对应阈值，那一项才会出现；同一个 headroom 在不同机型上可能对应不同限制等级。
+API 35 的 [`getThermalHeadroomThresholds()`](https://developer.android.com/reference/android/os/PowerManager#getThermalHeadroomThresholds()) 只返回厂商提供了阈值且高于 `NONE` 的档位。`SEVERE` 的归一化位置固定是 1，`LIGHT`、`MODERATE`、`CRITICAL` 等档位要查本机的表，不能把 0.7、0.8、0.9 当作跨设备通用的分界线。
 
-`SEVERE` 的归一化位置固定是 1，LIGHT、MODERATE、CRITICAL 则要逐台读映射表，0.7、0.8、0.9 这类跨设备固定值没有依据。从 Android 16 开始，阈值映射表还可能在运行时变化，API 36 的监听器会把新映射表随回调交给应用。
+旧设备可能有多个 SKIN 传感器。Framework 汇总初始阈值时，对同一档取各路归一化阈值的最小值，计算 headroom 时却取各路结果的最大值。两者可能来自不同的传感器。所以即使当前 headroom 越过表里的 `LIGHT` 阈值，`getCurrentThermalStatus()` 仍可能是 `NONE`。我们用阈值预判是否要降载，记录当前档位时仍看热状态。
 
-`getThermalHeadroomThresholds()` 可能抛出 `UnsupportedOperationException` 或 `IllegalStateException`，产品代码应保留一条只依赖热状态的回退路径。
+从 Android 16（API 36）开始，阈值表可能在运行时变化，监听器回调会带上当时的表。功能未启用时，`getThermalHeadroomThresholds()` 会抛出 `UnsupportedOperationException`；服务尚未就绪时可能抛出 `IllegalStateException`。拿不到表时，应用仍可按热状态降载。
 
 ### API 36 headroom 监听器
 
-`addThermalHeadroomListener()` 的回调带当前 headroom、预测 headroom、预测秒数和阈值映射表。它在表面温度跨过限制等级阈值，或温度、阈值变化足够明显时触发，推送的是事件；周期性的预测数据流要靠主动轮询来补。
+[`addThermalHeadroomListener()` 注册的监听器](https://developer.android.com/reference/android/os/PowerManager.OnThermalHeadroomChangedListener) 会收到当前 headroom、预测值、预测秒数和阈值表。预测秒数由设备决定，可能随时间变化。表面温度跨过限制等级阈值，或表面温度阈值本身改变时，系统会判断是否需要通知应用。单独的预测值变化不会触发回调。
 
-服务端仅在“数据没有显著变化，且距上次回调不足5秒”时抑制通知；显著变化可以在5秒内再次通知，5秒因此只是相似回调的抑制窗口。r1 用headroom差值0.03、阈值表数值差0.01等判断显著变化。这些数值是 `android-17.0.0_r1` 的实现常量，公开 API 没有把它们承诺给所有版本。
+`android-17.0.0_r1` 注册成功后会尝试给新监听器发一次当前数据；当前 headroom 为 `NaN` 时不投递。后续事件到来时，如果数据与上次相近且相隔不足 5 秒，服务会跳过这次通知。当前值或预测值的绝对差达到 0.03、某档阈值的绝对差达到 0.01 等情况都算显著变化，可以在 5 秒内再次通知。这些数值只用于该版本筛选已有事件，公开 API 没有规定固定的回调间隔。
 
 <!-- gracker-diagram: a282-05-headroom-callback-significance-and-throttle -->
 ![5秒只抑制相似回调，显著变化可以更快通知](../../assets/diagrams/ch25/a282-05-headroom-callback-significance-and-throttle.png)
 
-图：API36监听只推送显著变化事件，持续预测仍靠getThermalHeadroom；缺少回调说明不了热压力已停止变化。
+图：5 秒后没有新事件，服务也不会定时补发。没收到回调，不能据此判断热压力已经稳定。
 
-要持续拿到提前预测，仍要按保守间隔调用 `getThermalHeadroom()`。官方游戏兼容建议按 10 秒量级轮询，可减少旧设备因调用过快返回 `NaN` 的情况。
+要持续观察趋势，应用还得主动调用 `getThermalHeadroom()`。`PowerManager` 文档指出，超过约每秒一次没有收益，过快还可能返回 `NaN`。[ADPF 游戏指南](https://developer.android.com/games/optimize/adpf/thermal) 给的兼容建议更保守：两次查询至少间隔 10 秒。轮询间隔和 `forecastSeconds` 是两个参数，后者只指定想看多少秒以后的情况。
 
 ## 应用监听器的安全封装
 
-下面的 Kotlin 示例只注册一次热状态监听器，API 36起再尝试注册headroom监听器；持续预测统一交给外部调度器低频调用 `pollForecast()`，API 30+ 都走这条路，API 36 监听注册失败或事件稀疏时也一样。阅读时先看 `start()` 里的版本分支，再对照 `stop()` 里成对的注销：
+这段 Kotlin 示例每次启动只注册一个热状态监听器。API 35 启动时读一次阈值表；API 36 起尝试注册 headroom 监听器，从回调里取表。注册失败或尚未收到回调时，表为空。API 30 起，外部调度器都要低频调用 `pollForecast()`，不依赖回调频率。
 
 ```kotlin
 import android.content.Context
@@ -349,7 +363,7 @@ class AppThermalObserver(
 API 36 的类型被隔离在 `Api36` 中，旧系统不会进入对应分支。使用时我们把 observer（状态观察对象） 绑定到明确的生命周期，避免重复注册；示例要求 `callbackExecutor` 为串行控制执行器，`start()`、`stop()` 和 `pollForecast()` 也必须投递到同一队列；整组信号快照与生命周期的一致性由这条队列保证，只给单个字段加 `volatile` 替代不了它。回调中只更新状态并投递轻量事件，画质重建、编码器重配交给业务线程。
 
 
-API 30+的 `pollForecast()` 每次只发起一次headroom查询；失败或NaN会发布不可用状态并清除预测时间戳，旧预测随即作废。调度器统一管理调用频率，避免多个模块各自轮询；连续得到 `NaN` 时，策略回退到热状态监听器即可，查询间隔交给调度器掌握。
+`pollForecast()` 在监听期间每次只查一次。查询失败或返回 `NaN` 时，示例会清除预测时间戳并发布不可用状态，旧预测随即作废。调度器要统一管理查询频率，避免多个模块各自轮询。回调和轮询共用 `forecastHeadroom`，比较两次读数时要同时看 `forecastSeconds`。`forecastTimestampMillis` 记录的是应用收到结果的时间，不能用来判断服务是否已攒够样本。
 
 ## 从信号映射到工作量档位
 
@@ -400,7 +414,9 @@ fun requestedTier(
 }
 ```
 
-调用方传入当前 `SystemClock.elapsedRealtime()` 和按轮询节奏/业务风险设置的 `maxForecastAgeMillis`；过期或不可用的预测只把判断交还给热状态，设备是否冷却要看新的有效样本。这个函数只给出目标档位。生产实现还要在外面维护一个状态机：热压力升高时可以快速减少工作量；恢复则要等 headroom 低于退出阈值并持续一段冷却驻留时间，再逐级增加。退出余量（margin）用来拉开进入与退出阈值，驻留时间用来确认设备已经稳定冷却；两者都应从产品实验里取值，套用平台常量行不通。
+调用方传入当前 `SystemClock.elapsedRealtime()`，再按轮询节奏和业务风险设置 `maxForecastAgeMillis`。预测过期或不可用时，`requestedTier()` 只看热状态。假设之前是预测值越过 `SEVERE` 阈值触发了降载，热状态仍是 `NONE`，下一次轮询又返回 `NaN`，函数就会给出 `FULL`。这时直接恢复画质，就把丢失预测当成了设备降温。
+
+我们把目标档位和当前档位分开管理。热压力升高时可以快速降载；恢复时，等新的有效读数低于退出阈值并维持一段时间，再逐级增加工作量。API 29 或持续拿不到 headroom 的设备，可以改看热状态是否回落并稳定在较低档位。进入与退出阈值之间的余量（margin）和冷却驻留时间都要通过产品实验来定。
 
 <!-- gracker-diagram: a282-07-tier-hysteresis-and-cooldown -->
 ![降载可快速，恢复必须有退出余量与冷却驻留](../../assets/diagrams/ch25/a282-07-tier-hysteresis-and-cooldown.png)
@@ -436,14 +452,16 @@ fun requestedTier(
 
 对照一下缺了哪一环：缺了第 2、3 项，观测到的 CPU/GPU 低频可能只是 DVFS 应对普通负载变化的常规选择；要排除业务负载本身的变化，需要稳定的工作量与对照组；缺了回落过程，还要检查省电模式、刷新率切换、后台争用和厂商短时提频（boost）策略。
 
-Perfetto 取证时，我们把 `ThermalManagerService.status`、热状态与冷却设备事件、`cpu_frequency_limits`、调度器、FrameTimeline（Android 帧时间线）、RenderThread 与 GPU fence 放在同一时间窗口；单条异常帧或一次温度读数撑不起归因。
+用 Perfetto 排查时，我们先把 `ThermalManagerService.status`、应用帧、RenderThread、调度记录和 GPU fence 放到同一时间轴上。如果设备内核提供相应的 ftrace 事件，再对照 `thermal/thermal_temperature`、`thermal/cdev_update` 和 `power/cpu_frequency_limits`，看温度、冷却目标档位和 CPU 频率上限分别在什么时候变化。
+
+[FrameTimeline（Android 帧时间线）](https://perfetto.dev/docs/data-sources/frametimeline) 从 Android 12 起可用。Android 10、11 上，或跟踪里没有对应的 SurfaceView 帧时，改用应用自己的帧时间戳和可用的渲染、调度记录对齐。
 
 <!-- gracker-diagram: a282-09-thermal-causality-evidence-tracks -->
 ![热、资源限制、性能退化与降载回落要按时间对齐](../../assets/diagrams/ch25/a282-09-thermal-causality-evidence-tracks.png)
 
 图：频率低本身证明不了热限制；CPU/GPU工作量、上限变化、完成时间和回落要对齐了看。
 
-时间尺度也要分开：单帧和输入反馈用短时跟踪，数分钟温升用持续跟踪或周期快照；屏幕熄灭后的 WakeLock、后台 Job 与网络重试，则回到 [25.1 功耗诊断与 OEM 后台限制](01-power-diagnosis-oem-background.md) 的 Batterystats（系统电量统计） 窗口。三类结果靠同一设备、系统构建版本（build）、场景和时间戳关联；power rail 是设备级供电轨的能量统计，粒度到不了单个 Java 方法。
+时间尺度也要分开：单帧和输入反馈用短时跟踪，数分钟温升用持续跟踪或周期快照；屏幕熄灭后的 WakeLock、后台 Job 与网络重试，则回到 [25.1 功耗诊断与 OEM 后台限制](01-power-diagnosis-oem-background.md) 的 Batterystats（系统电量统计）窗口。三类结果靠同一设备、系统构建版本（build）、场景和时间戳关联。Android 10 起，配有相应测量硬件的设备还可以采集 [power rail（供电轨）能量数据](https://perfetto.dev/docs/data-sources/battery-counters)，但无法据此给单个 Java 方法分摊能耗。
 
 ### CPU 受限
 
@@ -458,7 +476,9 @@ CPU 频率或可用核心预算降低后，常见的表现包括：
 
 ### GPU 受限
 
-GPU devfreq 或厂商固件降低预算时，GPU 完成时间延后，FrameTimeline 可能记录 GPU 错过帧截止时间。这时先减少像素量和渲染 pass（一次完整的渲染处理阶段），再评估目标 FPS。仅凭 `SEVERE` 推断 GPU 已降到某个频点，依据不足。
+FrameTimeline 里的 `AppDeadlineMissed` 表示应用帧超时。帧结束时间取提交时间和 GPU 完成时间中较晚的一个，光看这个标记分不出哪边慢。`SurfaceFlingerGpuDeadlineMissed` 指的是 SurfaceFlinger 的 GPU 合成超时，不能据此断定应用渲染受限。
+
+如果相同负载下 GPU fence 完成得更晚，再对照 GPU devfreq 或厂商固件的限制记录。可以先减少像素量和渲染 pass（一次完整的渲染处理阶段），观察 GPU 完成时间是否回落，再评估目标 FPS。仅凭 `SEVERE` 推断 GPU 已降到某个频点，依据不足。
 
 ### 充电与其他缓解动作
 
@@ -471,28 +491,34 @@ ADPF（Android Dynamic Performance Framework，Android 动态性能框架）把 
 
 ### Performance Hint Session
 
-`PerformanceHintManager.Session` 把一组相关线程当作一个工作单元，逐周期报告目标耗时与实际耗时。它没有 `getThermalHeadroom()`，也不返回 CPU/GPU capacity headroom，这两类值分别走 PowerManager 与 SystemHealthManager。
+API 31 起，[`PerformanceHintManager.Session`](https://developer.android.com/reference/android/os/PerformanceHintManager.Session) 把一组长期协作的线程当作一个工作单元。调用 `createHintSession()` 时，传入本进程非空的线程 ID 列表和大于 0 的初始目标时长。设备不支持或线程不属于应用时，可能拿不到会话。会话本身不提供 thermal headroom 或 CPU/GPU capacity headroom，这两类值分别向 `PowerManager` 和 `SystemHealthManager` 查询。
 
-热策略把游戏从较高 FPS 切到较低 FPS 时，新的每帧目标耗时要通过 `updateTargetWorkDuration()` 跟着更新。继续上报旧截止时间，平台收到的性能需求就与应用当前的质量策略对不上了。
+游戏降低目标 FPS 后，先看这组线程每帧的工作预算有没有变。预算变了，再用 `updateTargetWorkDuration()` 更新目标时长。`reportActualWorkDuration(long)` 上报的是上一周期的实际耗时。两者都用纳秒表示时长，不能传帧截止时刻。调用 `close()` 后不要再使用这个会话。
 
 API 36 的 CPU/GPU capacity headroom（容量余量）位于 [`SystemHealthManager`](https://developer.android.com/reference/android/os/health/SystemHealthManager)：
 
-- `getCpuHeadroom()` / `getGpuHeadroom()` 的有效值为0—100，0表示没有更多可分配容量；暂时无数据可为NaN，不支持则抛 `UnsupportedOperationException`，CPU参数/TID/亲和性错误还要按对应异常处理；
-- thermal headroom 的数值方向与 capacity headroom 相反：越高越接近严重热限制；
-- capacity headroom 概括近期的 CPU/GPU 可用容量，低值可能来自高负载、调度或其他约束，温度只是候选之一；它看的是当下，预测不了未来容量；
-- 每次有效查询至少执行一次同步 Binder 调用，可能超过 1 毫秒；调用方应遵守系统报告的最小间隔，并避开渲染等关键线程。
+- 使用默认参数时调用 `getCpuHeadroom(null)` 和 `getGpuHeadroom(null)`。有效值为 0 到 100，0 表示没有更多可分配容量。暂时无数据时可能返回 `NaN`，设备不支持时抛出 `UnsupportedOperationException`。
+- 自定义参数无效时可能抛出 `IllegalArgumentException`。查询 CPU 时，线程 ID 不属于同一进程可能触发 `SecurityException`，线程的 CPU 亲和性设置不一致可能触发 `IllegalStateException`。
+- thermal headroom 的数值方向与容量余量相反：数值越高，热压力越大。容量余量反映近期的可用容量，不能预测未来；低值也可能来自高负载或调度限制，不能单独用来归因。
+- 有效查询至少发起一次同步 Binder 调用，可能超过 1 毫秒。部分设备在首次查询或更换参数后还要初始化采集，耗时可能更长。避开渲染等关键线程，分别按 `getCpuHeadroomMinIntervalMillis()` 和 `getGpuHeadroomMinIntervalMillis()` 返回的最小间隔查询。查得更快可能只拿到缓存值。
 
-组合信号时可以这样分工：热状态与 thermal headroom 判断要不要减少整机热负载，CPU/GPU capacity headroom 帮我们选先减 CPU 工作还是 GPU 工作，Performance Hint Session 继续准确描述剩余工作的截止时间。
+我们用热状态与 thermal headroom 判断要不要降载，再参考 CPU/GPU 容量余量决定先减哪边的工作。Performance Hint Session 继续上报剩余工作的目标时长和实际耗时。
 
 ### Game Mode
 
-Game Mode 表达用户选择的偏好：`PERFORMANCE`（性能优先）、`BATTERY`（续航优先）、`STANDARD`（标准）。应用应在 `onResume()` 重新读取模式，并选择相应的初始质量档位。热安全与稳定体验的优先级更高，性能优先模式同样受热限制约束。
+[Game Mode](https://developer.android.com/games/optimize/adpf/gamemode/about-API-and-interventions) 从 Android 12（API 31）的部分设备开始提供。游戏在 `onResume()` 中重新读取 [`GameManager.getGameMode()`](https://developer.android.com/reference/android/app/GameManager)。先检查服务是否为 `null`：Android 15 之后，部分不支持这项功能的设备（如部分手表）可能不提供 `GameManager`。拿不到服务或返回 `GAME_MODE_UNSUPPORTED` 时，沿用游戏自己的默认策略。
 
-续航优先模式（Battery Game Mode）只作用于游戏自己的策略，系统省电模式是另一层开关。Game Mode 干预（interventions）是 OEM 在应用外部施加的帧率、分辨率等优化，应用未接入 Game Mode API 时也可能被采用。跨厂商验证时要记录当前模式、应用是否声明自行支持，以及系统实际启用的干预项。
+常见模式有 `STANDARD`（标准）、`PERFORMANCE`（性能优先）和 `BATTERY`（续航优先）。Android 14（API 34）增加了 `GAME_MODE_CUSTOM`，由平台按用户配置处理，游戏不应在 XML 中声明接管这个模式。`targetSdkVersion` 不高于 33 的游戏在自定义模式下读到的是 `GAME_MODE_STANDARD`。
+
+`BATTERY` 是针对这款游戏的偏好，与系统省电模式分开。游戏声明自行支持某个性能或续航模式时，由游戏按该模式调整画质和帧率。即使游戏没接入 API，只要有相应配置且游戏未退出干预，系统也可能应用 [OEM 干预](https://developer.android.com/games/optimize/adpf/gamemode/gamemode-interventions)，例如缩小渲染缓冲区，或从 Android 13 起限制帧率。性能优先模式同样受热限制约束。
+
+跨设备对比时，记录当前模式、游戏声明和生效的干预项，避免把模式限帧误判为热节流。Android 12 的子进程可能没能正确缩放，测试缓冲区缩放时还要检查 Toast 和弹窗。官方建议缩放比例不低于 70%。
 
 ### Sustained Performance Mode
 
-API 24 的 Sustained Performance Mode（持续性能模式）面向长时间负载。应用先调用 `PowerManager.isSustainedPerformanceModeSupported()`，受支持时通过 `Window.setSustainedPerformanceMode(true)` 请求较稳定的性能区间。它通常降低冷机峰值来换取更平稳的长时表现，固定频率或固定 FPS 都在承诺范围之外，应用自己的工作量档位仍要另建。Fixed Performance Mode（固定性能模式） 用于基准测试；线上想借它绕过热策略，这条路走不通。
+API 24 起，先调用 `PowerManager.isSustainedPerformanceModeSupported()` 检查设备支持情况，再通过 `Window.setSustainedPerformanceMode(true)` 请求持续性能模式。厂商可以限制 CPU/GPU 峰值频率来换取稳定的长时表现，但平台没有要求必须限频，也不保证固定频率或固定 FPS。应用仍要自己调整工作量。
+
+[Fixed Performance Mode（固定性能模式）](https://developer.android.com/games/optimize/adpf/fixed-performance-mode) 从 API 30 起用于基准测试。它限制 CPU/GPU 的频率范围，不保证峰值性能，也不固定选核。设备仍可能过热，不能靠它绕过热策略。测试前先让设备冷却，测试中记录热状态，多次运行时只比较使用相同核心的样本。
 
 
 ## 与后台调度、Doze 和 App Standby（按应用活跃度限制后台任务） 的关系
@@ -501,21 +527,22 @@ API 24 的 Sustained Performance Mode（持续性能模式）面向长时间负�
 
 - priority 是 Job 的有效优先级，bias 是系统根据应用当前重要性给出的调度权重，TOP_APP 表示应用正与用户交互；
 - user-initiated job 是用户明确发起的数据传输任务，expedited job 是需要尽快执行但仍受系统配额控制的加急任务；
-- overtime 表示本轮 Job 已超过正常运行时段。
+- overtime 表示 Job 这次执行已超过正常运行时段。
 
-限制等级越高，可运行范围越窄：
+`isJobRestricted()` 先检查 `bias >= BIAS_TOP_APP`，满足条件就不受这条热限制。其余 Job 再按热状态判断：
 
-- `LIGHT` 对 `bias >= BIAS_FOREGROUND_SERVICE` 的Job不施加这条热限制；其余Job限制MIN priority，以及未运行或已overtime的LOW priority；
-- `MODERATE` 放行 user-initiated job；expedited job 仅在首次尝试，且若已运行则尚未进入 overtime 时放行；HIGH priority job 仅在已运行且未进入 overtime 时放行；
-- `SEVERE` 及以上限制所有非 TOP_APP job；
-- TOP_APP bias 不受这条限制规则影响。
+- `LIGHT`：`bias >= BIAS_FOREGROUND_SERVICE` 的 Job 放行。其余 Job 中，`MIN` 优先级一律受限，`LOW` 只有正在运行且未进入 overtime 才能继续；
+- `MODERATE`：放行 user-initiated job。expedited job 只能是首次尝试，已经运行的还须未进入 overtime。普通 `HIGH` 优先级的 Job 只有正在运行且未进入 overtime 才能继续；
+- `SEVERE` 及以上：全部受限。
 
 <!-- gracker-diagram: a282-12-job-thermal-restriction-branches -->
 ![Job热限制先看TOP_APP，再按热等级和bias分支](../../assets/diagrams/ch25/a282-12-job-thermal-restriction-branches.png)
 
 图：MODERATE下expedited未运行也可首次启动；已经运行则还须未进overtime，普通HIGH不能新启动。
 
-新的停止/等待原因（stop/pending reason）功能标志和兼容开关同时生效时，应用可以收到专门的热设备状态原因（thermal device-state reason）；旧配置可能只返回通用设备状态原因，任务实现仍要支持停止、保存进度和幂等重试。
+要查 Job 为什么停了，API 31 起可以在 `onStopJob()` 中记录 [`JobParameters.getStopReason()`](https://developer.android.com/reference/android/app/job/JobParameters#getStopReason())。要查为什么还没运行，API 36 起可以用 [`JobScheduler.getPendingJobReasons(jobId)`](https://developer.android.com/reference/android/app/job/JobScheduler#getPendingJobReasons(int)) 查看可能的原因。
+
+`android-17.0.0_r1` 的 `ThermalStatusRestriction` 只有在功能标志和兼容开关同时生效时才选用热限制专用原因，否则返回通用的设备状态原因。应用不能假定一定能读到专用原因，也不能把 `DEVICE_STATE` 都算成热限制。原因码用于诊断，任务停止时仍要能保存进度、幂等重试。
 
 Doze（设备空闲节电）、App Standby、Battery Saver（系统省电模式） 和热限制规则是各自独立的状态机。设备可以同时处于多种限制状态，平台没有面向应用的“叠加系数”。排查延迟任务时，我们把执行/停止原因、设备空闲状态、App Standby bucket（应用待机分桶）、充电状态和热状态放在一起看。
 
@@ -570,10 +597,9 @@ adb shell cmd thermalservice override-status 3
 adb shell cmd thermalservice reset
 ```
 
-`override-status 3` 只覆盖 Framework 全局热状态，用来验证应用在 `SEVERE` 回调下的 UI 和工作量档位切换；它不会让硬件升温，也不会自动压低 CPU/GPU 频率。测试结束必须执行 `reset`，即使中途失败也要先恢复。
+`override-status 3` 锁定的是 Framework 的全局热状态。它能让应用走到 `SEVERE` 对应的 UI 和降载分支，但不会给传感器升温、改写 headroom 或直接压低 CPU/GPU 频率。测试结束后执行 `reset`，即使中途失败也要恢复。`reset` 会解除锁定，按缓存的 SKIN 等级重新计算全局状态，不保证回到 `NONE`。
 
-
-`dumpsys thermalservice` 能显示 HAL 连接、缓存温度、冷却设备、阈值和全局热状态，所需权限与字段随构建类型变化。正式脚本不要依赖冷却设备的固定编号或名称。
+在 `android-17.0.0_r1` 上，`cmd thermalservice` 只接受 shell 或 root 调用。用 `dumpsys thermalservice` 检查 `IsStatusOverride` 是否已恢复为 `false`，再看 `Thermal Status` 和 `HAL Ready`。有相应权限且 HAL 就绪时，还能查看温度、冷却设备和阈值。HAL 上报的温度可以是厂商模型的输出，未必等于实测摄氏温度。字段随构建而异，脚本也不要依赖固定的冷却设备编号或名称。
 
 热状态变化时，Framework 会写入 `ThermalManagerService.status` 这个 trace counter（跟踪计数器）。这段 Perfetto SQL 用于取出该计数器轨道：
 
@@ -587,7 +613,7 @@ WHERE t.name = 'ThermalManagerService.status'
 ORDER BY c.ts;
 ```
 
-查询为空时，先检查 trace 是否启用了 power atrace 类别，再枚举 `counter_track` 中的设备轨道。完整的因果链还需要 CPU/GPU 频率、温度阈值事件（temperature trip，即温度跨过配置阈值）、冷却档位、调度器、FrameTimeline 与应用执行片段。
+查询为空时，先确认启用了 `power` atrace 类别，再看采集期间全局热状态有没有切换。`setStatusLocked()` 只在新旧状态不同时写计数器。设备如果从采集开始到结束一直处于 `SEVERE`，这段时间也可能一条记录都没有。采集开始时用 `dumpsys thermalservice` 或应用日志记下初始状态，再对照 `counter_track` 中的轨道、冷却档位、频率上限和帧时间。
 
 可复现实验至少固定这些条件：
 
@@ -615,7 +641,9 @@ AOSP 定义 HAL、限制等级和公开 API，但 Qualcomm、MediaTek、Samsung 
 - 短时突发负载（burst）与长时间持续负载（sustained workload）；
 - 热状态、thermal headroom、capacity headroom、频率、功耗和业务质量。
 
-还会遇到一种兼容问题：某 OEM 构建版本的热状态长期停在 NONE，但 headroom、频率与性能已经明显变化。这时把它记录为设备兼容问题，并以 headroom 趋势和 trace 作为性能受限的旁证。sysfs 是内核向用户空间暴露设备状态的虚拟文件系统，私有节点会随内核和厂商实现变化，应用不要把它当作跨设备接口。
+有些设备的热状态一直停在 `NONE`，headroom、频率与性能却在变化。先核对 `dumpsys thermalservice` 中的覆盖状态和 SKIN 等级，再把冷却档位、频率上限和帧时间对齐。多传感器的阈值差异、设备缺少有效上报或普通 DVFS 调频都可能影响判断。排查后仍无法解释的差异，按机型和构建版本记录，不能单凭 `NONE` 排除热限制，也不能据此认定厂商实现有误。
+
+sysfs 是内核向用户空间暴露设备状态的虚拟文件系统。私有节点随内核和厂商实现变化，应用不要把它当作跨设备接口。
 
 ## 常见错误
 
