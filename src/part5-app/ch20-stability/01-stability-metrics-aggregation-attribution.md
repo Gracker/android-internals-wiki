@@ -65,6 +65,30 @@ sources:
   path: https://firebase.google.com/docs/crashlytics/android/customize-crash-reports
 - type: reference
   path: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProviderClient.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ContentProviderHelper.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActiveServices.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppErrors.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingServiceHelper.java
+- type: official
+  path: https://developer.android.com/topic/performance/vitals/lmk
+- type: official
+  path: https://developer.android.com/topic/performance/vitals/launch-time
+- type: official
+  path: https://developer.android.com/develop/background-work/services/fgs/timeout
+- type: official
+  path: https://developer.android.com/reference/android/webkit/WebViewClient
 tags:
   - stability
   - crash
@@ -84,6 +108,7 @@ related_chapters:
 - '26.2'
 - '17.1'
 status: ready-for-review
+last_deep_review_at: '2026-12-16T08:49:33+08:00'
 last_rework_at: '2026-12-15T21:39:13+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
@@ -98,23 +123,25 @@ consolidated_from:
 
 > 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；内核内存回收按 `android17-6.18-2026-06_r6` 核对。
 
-顺着这个思路，稳定性治理要先给 Crash、ANR、OOM、进程退出和功能不可用各定一个可核对的结果，再把用户、会话、设备和版本这些分母统一起来。分工上，客户端聚合负责去重和补充上下文，服务端归因负责把问题落到具体版本、模块和责任变更上。全文分三步：先给故障分类，再把指标的分母定下来，最后讲服务端怎么把事件聚合成问题、归到责任团队。
+同一个用户在新版本上连续遇到崩溃，算几次？按用户统计影响面，同一观察期内只算一个人；查启动崩溃循环，每次失败的启动都得留下来。客户端为每次故障生成稳定的事件标识，补充进程和场景信息。服务端用标识去掉重复上传的报告，按版本、设备等条件分组，选用同组的活跃用户数、会话数或启动次数作分母。要判断哪次变更引入了问题，还得把故障簇和发布记录、代码差异对起来。
 
 ## 故障类型、恢复能力与治理范围
 
 ### 故障事件与进程退出
 
-拿到一份稳定性报告时，我们先看故障落在哪一层。Crash、ANR、OOM 的直接差别在进程是否退出、留下了什么可查的记录：
+同一次分配失败可能先引发 OOM，再因异常未捕获而成为 Java Crash。拿到报告，我们分别看触发条件、进程结局和能查到的记录：
 
 | 类别 | 触发条件 | 进程是否必然退出 | 首选证据 |
 |---|---|---:|---|
-| Java Crash | 未捕获的 `Throwable` 到达线程顶层 | 是，默认处理链会终止应用进程 | Java 堆栈、异常链、日志、版本映射 |
+| Java Crash | 未捕获的 `Throwable` 到达线程顶层 | 取决于处理链；交给系统默认处理器时进程会退出 | Java 堆栈、异常链、日志、版本映射 |
 | Native Crash | 致命信号，如 `SIGSEGV`、`SIGABRT`、`SIGBUS` | 是 | tombstone（系统生成的 Native 崩溃报告）、原始符号、Build ID（用于匹配二进制文件与符号版本的构建标识） |
 | ANR | 系统监测的输入分发或组件执行期限被突破 | 否；进程可能恢复、被用户关闭或被系统处理 | ANR trace（线程堆栈等诊断记录）、原因文本、Perfetto、系统日志 |
 | Java 堆 OOM | ART（Android Runtime，Android 运行时）无法满足对象分配 | 不一定；未捕获时通常转成 Java Crash | OOM 异常消息、堆水位、堆转储、分配轨迹 |
 | Native 分配失败 | `malloc`、映射或线程创建等资源申请失败 | 不一定；取决于调用方是否正确处理 | tombstone、`errno`（系统错误码）、内存映射表、线程与映射数量 |
-| LMKD 终止 | 系统内存压力下，低内存终止守护进程 `lmkd` 选择目标进程 | 是，且应用没有可靠的临终回调 | `ApplicationExitInfo`、Android vitals、系统内存状态 |
-| WebView 渲染进程退出 | 渲染进程崩溃或被系统回收 | 宿主进程可以存活 | `onRenderProcessGone()`、`RenderProcessGoneDetail` |
+| LMKD 终止 | 系统内存压力下，低内存终止守护进程 `lmkd` 选择目标进程 | 是，且应用没有可靠的临终回调 | `ApplicationExitInfo`（API 30+）、Android vitals 的用户感知 LMK（API 31+）、系统内存状态 |
+| WebView 渲染进程退出 | 渲染进程崩溃或被系统回收 | 宿主处理了所有受影响的 WebView 才能避免随之退出 | `onRenderProcessGone()`、`RenderProcessGoneDetail` |
+
+多个 WebView 可能共用一个渲染进程。API 26 起，系统会对每个受影响的 WebView 分别调用 [`onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail))。回调里只清理传入的实例：把它移出视图层级，清除引用，处理完返回 `true`。这个实例不能再用。沿用默认的 `false`，渲染进程崩溃时宿主也会崩溃，渲染进程被系统终止时宿主也会被终止。
 
 `OutOfMemoryError` 说的是进程内的分配失败；`REASON_LOW_MEMORY` 说的是系统在进程退出历史里记下的低内存终止原因，两个概念各管一件事。ANR 的范围也比“主线程卡住五秒”宽：`BroadcastReceiver` 可以运行在自定义 `Handler` 对应的线程，系统还会为 Service、Provider 等组件使用不同的期限。
 
@@ -127,7 +154,9 @@ consolidated_from:
 1. `LoggingHandler` 被注册为 pre-handler（前置未捕获异常处理器），在默认处理器之前写入致命异常日志。应用可以替换默认处理器；公开的 `Thread` API 换不掉这个前置处理器。
 2. `KillApplicationHandler` 被注册为 default handler（默认未捕获异常处理器）。它向 ActivityManager 报告 `ParcelableCrashInfo`，并在 `finally` 代码块中依次调用 `Process.killProcess(Process.myPid())` 和 `System.exit(10)`。
 
-应用或第三方崩溃采集 SDK（Software Development Kit，软件开发工具包）一旦调用 `Thread.setDefaultUncaughtExceptionHandler()`，默认处理器就换成了自定义实现。这时要把安装前的处理器保存下来并继续调用；只写文件或发网络请求就直接返回的做法，等于改变了系统默认语义，进程还能否安全运行也随之失去保证。
+前置处理器写了日志，进程就一定退出了吗？还要看异常交给了谁。[`Thread`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/Thread.java#3339) 优先用线程自己的处理器，没设置才交给线程组。按 [`ThreadGroup.uncaughtException()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadGroup.java#1091) 的默认实现，异常沿父线程组向上传递，到根线程组才交给默认处理器。线程自己的处理器若直接返回，异常就到不了 `KillApplicationHandler`。
+
+应用或第三方崩溃采集 SDK（Software Development Kit，软件开发工具包）调用 `Thread.setDefaultUncaughtExceptionHandler()` 时，要先保存原处理器，记录完异常后继续调用它。只写文件或发网络请求就返回，会改变默认的进程终止行为，也无法保证进程可以安全地继续运行。
 
 <!-- gracker-diagram: a207-02-java-fatal-chain -->
 ![Java 未捕获异常继续交给原默认处理器](../../assets/diagrams/ch20/a207-02-java-fatal-chain.png)
@@ -168,12 +197,16 @@ ANR 是系统认定应用没有在规定时间内完成某类交互或组件工�
 |---|---|
 | Input dispatching timeout（输入分发超时） | AOSP 与 Pixel 的默认期限是 5 秒，设备厂商可以调整。输入事件没有得到可继续分发的响应时，由 InputDispatcher 发起判定。 |
 | BroadcastReceiver timeout（广播接收超时） | Android 13 及更低版本中，带 `FLAG_RECEIVER_FOREGROUND` 的广播默认 10 秒，其他广播默认 60 秒；Android 14 起，进程因调度得不到足够 CPU 时间时可分别放宽到 10～20 秒和 60～120 秒。 |
-| Service execution timeout（Service 执行超时） | AOSP 与 Pixel 的默认期限是前台 Service 20 秒、后台 Service 200 秒；设备配置可以调整，各类前台服务还有独立的执行期限。 |
-| ContentProvider 响应超时 | 调用方可通过 `ContentProviderClient.setDetectNotResponding()` 设置检测期限；Provider 启动、发布和访问还涉及 `system_server` 内的其他等待路径。 |
+| Service execution timeout（Service 执行超时） | AOSP 与 Pixel 默认前台执行 20 秒、后台执行 200 秒，设备配置可调整。[`ActiveServices`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActiveServices.java#8294) 按进程的 `isExecServicesFg()` 选期限。排查 `onCreate()`、`onBind()`、`onStartCommand()` 等回调时，还要看是否遇到冷启动。 |
+| ContentProvider 响应超时 | Android 17 的 [`ContentProviderClient.setDetectNotResponding()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProviderClient.java#163) 标有 `@SystemApi`，需要 `REMOVE_TASKS` 权限，普通应用不能用它设置期限。超时上报后，[`ContentProviderHelper`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ContentProviderHelper.java#1007) 针对 Provider 所在进程发起 ANR。 |
+
+Service 执行超时和[部分前台服务的运行时长限制](https://developer.android.com/develop/background-work/services/fgs/timeout)要分开查。排查时看进程里正在执行的服务和回调，单看服务有没有调用 `startForeground()` 定不了这次回调的期限。
+
+查 Provider 超时，先看 `system_server` 是否还在等 Provider 启动和发布。以远程查询为例，若请求已到达 Provider 进程，查 Binder 线程里的 `ContentProvider$Transport.query`，看查询卡在哪里；找不到执行查询的线程，再查 Binder 线程是否都忙着处理其他请求。
 
 主线程栈看起来空闲时，ANR 照样可能成立。以广播为例，广播接收器可以通过自定义 `Handler` 运行在非主线程，也可以调用 `goAsync()` 转交异步工作；同步接收器以 `onReceive()` 返回为完成点，异步接收器以 `PendingResult.finish()` 为完成点。所以这时我们要看的是实际执行线程、Binder 对端和 CPU 调度情况。输入 ANR 同样可能来自无焦点窗口、窗口尚未就绪、主线程等待 Binder 或锁。
 
-判定成立后进入 [`AnrHelper`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java)，Android 核心系统服务进程 `system_server` 会协调堆栈与进程状态采集，再依据可见性、后台策略和用户操作处理事件：前台可能出现“应用无响应”对话框，后台静默 ANR 可能只留下报告。用户选择等待后，进程可以继续运行，所以统计时把每次 ANR 都计为一次退出，影响面会被算大。
+判定成立后，[`AnrHelper`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java) 在系统服务进程 `system_server` 中协调堆栈与进程状态采集。前台可能弹出“应用无响应”对话框，用户选择等待后，进程可以继续运行。没有弹框也不能推断进程还在。Android 17 的 [`ProcessErrorStateRecord`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#779) 会结合后台 ANR 显示设置、进程可见性等条件判断是否静默处理。走到静默分支时，如果进程未处于调试状态，系统会以 `REASON_ANR` 终止它。统计时分别记录 ANR 事件和进程退出。
 
 诊断 ANR 时，我们至少要凑齐以下信息：
 
@@ -207,7 +240,7 @@ FD（File Descriptor，文件描述符）耗尽的典型信号是 `EMFILE`（进
 
 #### LMKD 与内核 OOM
 
-内存压力下，Android 的 [`lmkd`](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp) 会读取 PSI（Pressure Stall Information）等内核压力信号，结合 `oom_score_adj`、进程重要性和预计回收量选择目标进程。被选中的应用拿不到可靠的 Java 临终回调，进程可能直接以 `SIGKILL` 结束。这类结果简称 LMK（low-memory kill，低内存终止）。
+Android 的 [`lmkd`](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp) 用 PSI（Pressure Stall Information）等信号判断内存压力。Android 17 的 [`find_and_kill_process()`](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp#2602) 从高到低遍历符合条件的 `oom_score_adj` 档位。档内根据配置和进程重要性，选队尾进程或内存占用最大的进程。只看进程内存排名，解释不了系统为什么选中了它。被选中的应用拿不到可靠的 Java 临终回调，进程可能直接以 `SIGKILL` 结束。这类结果简称 LMK（low-memory kill，低内存终止）。
 
 内核 OOM killer 是更底层的终止机制，在系统释放不出足够内存时触发，对应实现见 [`android17-6.18-2026-06_r6/mm/oom_kill.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/oom_kill.c)。我们排查线上 LMK 时，优先用 `ApplicationExitInfo`、Android vitals 和设备内存分层数据，因为每次应用低内存退出不一定都留下内核 OOM 日志。
 
@@ -221,7 +254,7 @@ API 30 引入的 [`ApplicationExitInfo`](https://developer.android.com/reference
 |---|---|
 | `REASON_CRASH` | 未处理的 Java 异常导致进程退出；结合应用侧异常堆栈确认。 |
 | `REASON_CRASH_NATIVE` | Native crash；API 31 起 `getTraceInputStream()` 可能返回 tombstone protobuf。 |
-| `REASON_ANR` | 进程因 ANR 被记录为退出；trace 可能存在，也可能因轮转等原因返回 `null`。 |
+| `REASON_ANR` | 系统因 ANR 终止进程。即使读不到 trace，也要保留这条退出记录。 |
 | `REASON_LOW_MEMORY` | 系统低内存终止进程；设备不支持精确上报时，可能只看到 `REASON_SIGNALED` 与 `SIGKILL`。可用 `ActivityManager.isLowMemoryKillReportSupported()` 检查支持情况。 |
 | `REASON_SIGNALED` | 进程因信号退出；必须结合 `getStatus()` 与上下文判断，不能一律归为 Native crash。 |
 | `REASON_INITIALIZATION_FAILURE` | 进程在初始化或 attach 阶段失败。 |
@@ -230,12 +263,12 @@ API 30 引入的 [`ApplicationExitInfo`](https://developer.android.com/reference
 | `REASON_USER_REQUESTED` | 用户强行停止应用或将其移出最近任务。Android 13 及更低版本还可能用它记录应用更新或组件状态变化。 |
 | `REASON_PACKAGE_STATE_CHANGE` / `REASON_PACKAGE_UPDATED` | API 34 起分别记录组件状态变化和应用更新，避免再与用户操作混为一类。 |
 
-下面的代码只演示重启后枚举退出记录；放进生产实现，还要持久化已消费的时间戳或唯一键，并在后台读取大 trace。
+重启后可以用 [`getHistoricalProcessExitReasons()`](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)) 枚举近期退出记录。示例中的 `null` 匹配调用方 UID 下的所有包，`pid = 0` 不限进程，最多返回最近 20 条，按退出时间从新到旧排列。查询其他 UID 的包需要 `DUMP` 权限。
 
 ```kotlin
 @RequiresApi(30)
 fun readRecentExits(context: Context): List<ApplicationExitInfo> {
-    val am = context.getSystemService(ActivityManager::class.java)
+    val am = context.getSystemService(ActivityManager::class.java) ?: return emptyList()
     return am.getHistoricalProcessExitReasons(
         /* packageName = */ null,
         /* pid = */ 0,
@@ -244,9 +277,13 @@ fun readRecentExits(context: Context): List<ApplicationExitInfo> {
 }
 ```
 
-拿到返回列表，我们按 `processName`、`timestamp`、`reason`、`status` 和 `importance` 处理。`getPss()` 返回按比例分摊共享内存后的驻留量，`getRss()` 返回全部驻留物理内存；两者都是系统最近一次采样值，可能为 0，也不是死亡瞬间的精确快照。
+列表第一条未必属于主进程。通过 `BIND_EXTERNAL_SERVICE` 绑定的外部服务进程也可能出现在包的退出历史里。先核对 `processName` 和 `pid`，再看 `reason`、`status` 和 `importance`。`timestamp` 记录退出时的系统时间，单位是毫秒。两个进程可能在同一毫秒退出，建议在同一安装实例内把进程名、PID 和退出时间组合起来，持久化已处理记录的键，别只记最后一个时间戳。
 
-读 `getTraceInputStream()` 时要记得，它的数据保存在全局环形缓冲区中，可能已被其他应用的新记录覆盖而返回 `null`。还有一种情况：进程发生 ANR 后恢复，随后因别的原因死亡，这条退出记录仍可能附带之前的 ANR trace。所以原因码与 trace 内容要分别判断。
+`getPss()` 返回按比例分摊共享内存后的驻留量，`getRss()` 返回全部驻留物理内存；两者都是系统最近一次采样值，可能为 0，也不是死亡瞬间的精确快照。
+
+读取 `getTraceInputStream()` 时，把退出原因和 trace 内容分开判断。进程从 ANR 恢复后又因其他原因退出，记录里仍可能附有上一次 ANR 的 trace。Android 17 的 [`AppExitInfoTracker`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java#1492) 淘汰旧退出记录时会删除关联的 trace 文件。API 31 起，Native 崩溃的 tombstone 另用全局环形缓冲区保存，其他应用的新崩溃也可能覆盖旧记录。
+
+把读取和解析放到后台线程，读完关闭流。拿到 `null` 或遇到 `IOException` 时，保留退出原因，单独标记诊断数据缺失。
 
 从事件找到该看的记录，可以按下面这条路径快速分流。
 
@@ -255,9 +292,10 @@ fun readRecentExits(context: Context): List<ApplicationExitInfo> {
   ├─ 应用进程退出
   │    ├─ 未捕获 Throwable ── Java stack ── Java Crash
   │    ├─ 致命 signal ────── tombstone ─── Native Crash
-  │    └─ 无临终回调 ─────── ExitInfo ──── LMKD / 系统终止 / 用户操作
+  │    ├─ 系统因 ANR 终止 ─── ExitInfo ──── REASON_ANR，另查原因文本与可用的 trace
+  │    └─ 其他退出 ────────── ExitInfo ──── LMK / 信号 / 用户操作等
   ├─ 应用进程仍在
-  │    └─ 系统超时报告 ───── ANR trace ─── Input / Broadcast / Service / Provider
+  │    └─ 系统超时报告 ───── 原因文本、可用的 trace ─── Input / Broadcast / Service / Provider
   └─ 宿主仍在但页面消失
        └─ onRenderProcessGone ──────────── WebView renderer 退出
 ```
@@ -298,10 +336,14 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 | 无崩溃用户率（Crash-free users） | 1 − Crash 受影响用户率 | 版本总体体验 |
 | 无崩溃会话率（Crash-free sessions） | 无崩溃的会话数 ÷ 全部会话数 | 一次使用能否完成；前提是固定会话边界 |
 | 事件率 | 事件次数 ÷ 会话数，可换算为每万次会话 | 高频重复故障是否恶化 |
-| 启动致命故障率 | 启动阶段致命崩溃次数 ÷ 启动次数 | 用户是否无法进入核心页面 |
+| 启动致命故障率 | 以致命崩溃结束的启动尝试数 ÷ 有效启动尝试数 | 有多少次启动因崩溃而失败 |
 | ANR 受影响用户率 | 发生目标 ANR 的去重用户数 ÷ 活跃用户数 | ANR 的用户影响 |
-| LMK 退出率 | `REASON_LOW_MEMORY` 等受支持记录 ÷ 可观测进程运行或活跃用户 | 内存压力是否导致进程丢失 |
-| 新增故障簇影响 | 新版本新增问题簇的用户数、事件数和关键路径占比 | 是否由本次发布引入 |
+| LMK 退出率（按进程） | 因 `REASON_LOW_MEMORY` 退出的进程运行次数 ÷ 同一窗口内可观测的进程运行次数 | 一次进程运行因低内存终止的比例 |
+| 新增故障簇影响 | 新版本首次观测到的问题簇的用户数、事件数和关键路径占比 | 哪些新发现的问题需要优先核对发布变更 |
+
+算内部 LMK 退出率，分子和分母都限定在 API 30 及以上、`isLowMemoryKillReportSupported()` 返回 `true` 的设备上。用 `process_start_id` 识别一次运行，分母也要包含没有发生 LMK 的运行。要看用户影响面，就用至少遇到一次 LMK 的去重用户数除以同范围的活跃用户数。一个用户遇到多次 LMK，分子仍只加一。
+
+[Android vitals 的用户感知 LMK 率](https://developer.android.com/topic/performance/vitals/lmk) 从 Android 12（API 31）起统计，分母是日活用户，分子只计当天至少遇到一次用户感知 LMK 的用户。它没有不良行为阈值。即使这个比例很低，后台进程也可能频繁被回收。
 
 每个指标都要附版本、渠道、机型或内存容量档位、ABI、时间窗口、分子、分母和最小样本量。样本很少时，单个百分比会剧烈波动，所以发版门禁要同时参考历史基线、表示统计不确定范围的置信区间，以及故障严重度。
 
@@ -311,16 +353,18 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 
 | 方式 | 覆盖重点 | 优势 | 主要缺口 |
 |---|---|---|---|
-| Google Play Android vitals | Crash、ANR、LMK 等系统质量信号 | 不依赖应用 SDK 存活；能看 Play 设备与型号分布 | 有数据条件、延迟和隐私阈值；自定义业务上下文少 |
+| Google Play Android vitals | Crash、ANR、用户感知 LMK（API 31+）等系统质量信号 | 不依赖应用 SDK 存活；能看 Play 设备与型号分布 | 有数据条件、延迟和隐私阈值；自定义业务上下文少 |
 | Crashlytics 等崩溃 SDK | Java/Native Crash、部分 ANR 与业务上下文 | 接入快，具备版本、用户影响与聚类能力 | 能力随 SDK、Android 版本和配置变化；致命路径上传仍受进程死亡限制 |
 | 自建 Java 异常处理器 | 未捕获 Java `Throwable` | 可以保存业务 breadcrumb 与自有事件模型 | 只能尽力写入；替换默认处理器必须保留委托链 |
 | 自建 Native 捕获 | Native 信号、采样与自有 minidump（只保存诊断所需信息的小型转储） | 可控制上下文和符号体系 | 只能使用异步信号安全（signal-safe）操作、处理器可能冲突，且系统迁移和兼容成本高 |
-| `ApplicationExitInfo` | API 30+ 的历史退出原因与部分 trace | 能补上 LMK、ANR、信号退出等进程外证据 | 只能在后续进程读取；记录和 trace 可能缺失 |
+| `ApplicationExitInfo` | API 30+ 的历史退出原因与部分 trace | 能补上 LMK、ANR、信号退出等进程外证据 | 要等目标进程退出后再查；记录和 trace 可能缺失 |
 | `ProfilingManager` | API 35+ 的按请求采集；API 36+ 的系统事件触发采集 | 系统管理速率、存储与结果交付 | 请求与触发都不保证产生结果；必须做版本与能力检测 |
 
-表里最后一行的 `ProfilingManager` 要单独说一句。Android 17 / API 37 增加 `ProfilingTrigger.TRIGGER_TYPE_OOM`：发生 Java `OutOfMemoryError` 时，系统可以返回 Java 堆转储。应用需用 `addProfilingTriggers()` 注册触发器，并用 `registerForAllProfilingResults()` 注册结果监听器。
+Android 17（API 37）新增 `ProfilingTrigger.TRIGGER_TYPE_OOM`。应用捕获 `OutOfMemoryError` 后降级返回，这次异常不会沿默认处理链上报，也就不会触发这项采集。异常沿默认处理链上报后，[`ProfilingServiceHelper.profileApplicationCrash()`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingServiceHelper.java#150) 会检查 `crashInfo.exceptionClassName`，匹配 `java.lang.OutOfMemoryError` 时才请求采集 Java 堆转储。
 
-这里有一个和应用自身行为相关的条件：若应用安装了自定义 `Thread.UncaughtExceptionHandler`，它必须继续调用默认处理器，否则该 OOM 触发器会失效。应用设置的触发间隔和系统限流会同时生效，结果不保证交付。API 演进与接入方式见 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
+自定义 `Thread.UncaughtExceptionHandler` 必须继续调用原默认处理器，才能使用这个触发器。没用这个触发器时，可以在进程正常运行期间用 `requestProfiling()` 主动请求采集。
+
+要接收系统触发的结果，需要用 `registerForAllProfilingResults()` 注册全局监听器。用 `addProfilingTriggers()` 给当前进程注册触发器时，同类型的新配置会替换旧配置；同一批里有重复或无效类型，整批请求都会被忽略。应用设置的触发间隔和系统限流同时生效，结果不保证交付。接入方法见 [15.7 ProfilingManager](../../part3-tools/ch15-other-tools/07-profiling-manager.md)。
 
 最后是自研与否的判断，DAU 在这里只是次要输入。更有用的标准有两条：现有平台缺的数据，是否反复让问题定不了位；团队能否长期维护 Android 版本兼容、隐私治理、符号服务、去重和成本控制。
 
@@ -351,7 +395,7 @@ Google Play 通常用最近 28 天数据评估质量，出现突增时也可能�
 - 看板按版本、渠道、机型、内存容量档位、ABI 和关键路径拆分。
 - 告警同时考虑绝对影响用户数、相对历史基线、增长速度和严重度。
 - Java/Native Crash 先按事件族和构建产物隔离，再按符号化帧、异常或信号建组；构建内精确指纹保留源行号或模块相对 PC，跨构建候选降低这些位置字段的权重。ANR 按原因文本、阻塞关系和相关执行线程状态聚类。
-- 对重启后的 `ApplicationExitInfo` 去重，避免每次启动重复上报同一条历史记录。
+- 重启后按进程核对 `ApplicationExitInfo`，去掉已上报的历史记录，别把同一进程的崩溃报告和退出记录算成两次故障。
 - 区分新出现的问题簇、已有问题再次恶化和单机型异常，防止总体均值掩盖局部故障。
 
 #### 诊断
@@ -431,7 +475,7 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 | 统计对象 | 分子 | 分母 | 回答的问题 |
 |---|---|---|---|
 | 活跃安装实例日 | 当天至少发生一次故障的安装实例日 | 当天活跃安装实例日 | 有多大比例的日活受到影响；一个安装实例每个活跃日算一个单位 |
-| 用户或安装实例 | 观察期内至少发生一次 fatal 的去重实例 | 观察期内有活动的去重实例 | 观察期内有多少实例保持无崩溃 |
+| 用户或安装实例 | 观察期内至少发生一次 fatal 的去重用户数或安装实例数 | 同期活跃用户数或安装实例数，去重单位与分子一致 | 观察期内有多大比例的用户或安装实例遇到过崩溃 |
 | 会话 | 至少发生一次 fatal 的会话 | 有效会话 | 一次使用过程有多大概率因崩溃结束 |
 | 启动尝试 | 以 fatal 或进程异常退出结束的启动尝试 | 有效启动尝试 | 用户能否进入可用界面 |
 | 原始故障事件 | Crash、ANR 或其他故障事件 | 启动数、会话数或运行时长 | 故障发生频率与诊断负荷 |
@@ -442,18 +486,21 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 #### 原始事件与派生指标
 
-具体到端侧，一次故障上报至少要带上这些关联键：
+一次故障经过端侧采集和服务端分组，会用到以下关联键。端侧记录事件和所属进程，能关联到会话或启动尝试时再带上对应标识：
 
 - `event_id`：一次采集事件的稳定标识，用来消除重传产生的重复记录；
 - `installation_id`：经过隐私设计的安装实例标识，不要直接上传账号、IMEI 或 Android ID；
 - `process_start_id`：区分同一安装实例的不同进程生命周期；
 - `session_id`：由团队明确规则生成的会话标识；
-- `launch_id`：一次有效启动尝试的标识；
-- `cluster_id`：服务端完成符号化（把代码地址还原为函数和行号）与归一化后，为同类根因报告生成的问题组标识。
+- `launch_id`：一次有效启动尝试的标识。
+
+要把退出记录关联到某次进程运行，API 30 起可以用 [`ActivityManager.setProcessStateSummary()`](https://developer.android.com/reference/android/app/ActivityManager#setProcessStateSummary(byte[])) 写入不含敏感信息的运行标识，退出后从 `ApplicationExitInfo.getProcessStateSummary()` 尝试读回。摘要最多 128 字节，频繁写入可能被限流或抛出 `RuntimeException`。它只用于诊断，不用来恢复界面。返回 `null` 且无法匹配时，把关联标为未知。
+
+`cluster_id` 由服务端在解析、符号化（把代码地址还原为函数和源码位置）和归一化后生成，用来关联可能同根因的报告。它属于分组结果，不能要求客户端在故障发生时就填好。
 
 原始事件表保留每次故障。“同一安装实例、同一问题组、五分钟只算一次”这类规则，只放在从原始数据计算指标的那一层；一旦拿它去改写原始事件，重复崩溃和 crash loop（连续启动崩溃）就会被数据清洗藏起来。
 
-分母同样要经得起检查。会话开始记录没有成功上传、旧版本没有接入 SDK、用户关闭采集、进程在 SDK 初始化前退出，都会让指标显得比实际更好，所以看板上建议同时展示：
+看板上的无崩溃会话率突然升高，先查故障和会话有没有一起报上来。会话都在，部分崩溃却没报上来，受影响会话数就可能被低估，无崩溃率随之偏高。受影响会话数不变，只漏掉一部分正常会话，分母缩小，无崩溃率反倒会偏低。旧版本没接入 SDK、用户关闭采集、进程在 SDK 初始化前退出，都可能改变样本范围，偏差方向要看漏掉了哪些用户和事件。建议同时展示：
 
 - 具备采集能力的版本覆盖率；
 - 会话开始与会话结束的上报完整率；
@@ -461,7 +508,7 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 - Java mapping（混淆名称还原表）、Native 符号表和 Build ID 的匹配率；
 - Google Play 安装来源、用户授权和隐私门槛带来的样本范围。
 
-这些缺失会直接改变分子、分母，指标是否可用于发布判定，就看它们。
+比较两个版本时，先把采集范围和数据完整率对齐。否则，发布后看到的变化可能来自上报方式。
 
 ### 常用 Crash 指标
 
@@ -483,6 +530,8 @@ Google Play 和 Firebase 的统计规则独立于 AOSP 版本，文中引用的�
 
 Crashlytics 把一台设备上的一次应用安装视为一个 user。一个人在两台设备上安装应用，会被计为两个 user。这个指标只使用 fatal 事件；non-fatal（被捕获上报但未结束进程的错误）与 ANR 都会被过滤掉，不进入 Crash-Free 图表。
 
+Android 端要同时提供用户和会话数据。Firebase 要求 Crashlytics SDK 至少为 18.6.0（使用 Firebase BoM 时至少为 32.6.0）。改成用户同意后才上报，样本就只覆盖同意上报的人。关闭自动采集后，`sendUnsentReports` 会发送缓存的崩溃报告，却不发送会话数据，控制台的无崩溃指标可能偏低，甚至为零。
+
 计算时我们要注意它的聚合粒度：这个数要从整个观察期的去重数据一次算出，把每天的 Crash-Free Users 做算术平均会得到另一个数。观察期越长，同一实例遇到至少一次崩溃的机会越大，所以 1 天与 28 天的数值之间没有直接可比性。
 
 <!-- gracker-diagram: a207-10-period-dedup -->
@@ -496,7 +545,7 @@ Crashlytics 把一台设备上的一次应用安装视为一个 user。一个人
 
 > Crash-Free Sessions = 1 −（发生 fatal 的去重会话数 ÷ 全部有效会话数）
 
-写这个公式时要防一种常见改写：`1 - 崩溃事件数 / 会话数` 是错的，因为 fatal 通常会结束当前会话；重复上传或数据异常产生多条 fatal 记录时，同一个受影响会话仍然只计一次。
+如果每个受影响会话恰好只有一条 fatal 记录，崩溃事件数才和受影响会话数相同。遇到补传重复或数据异常，同一会话可能有多条记录。先按 `event_id` 去掉重传，再按 `session_id` 统计受影响会话，不能直接拿原始崩溃条数代替会话数。
 
 Crashlytics 当前把冷启动视为新会话；应用进入后台至少 30 分钟后再次回到前台，也开始新会话。自建指标可以采用别的划分方式，但名字中要标明是内部会话，避免与 Crashlytics 数值互相校验时产生误判。
 
@@ -504,7 +553,7 @@ Crashlytics 当前把冷启动视为新会话；应用进入后台至少 30 分�
 
 #### 启动失败率
 
-把 `Application.onCreate()` 到第一个 Activity `onResume()` 当作启动窗口，会漏掉 `Application.onCreate()` 之前的崩溃，也区分不了“界面出现”与“内容可用”。所以我们改为按启动尝试来记录：先记启动里程碑，再为每次尝试记录互斥的终态。冷启动要新建进程，温启动（进程存在但 Activity 需要重建）里进程还在，热启动时 Activity 仍在内存，所以冷、温、热三类启动要分别建立启动尝试。要记录的事件如下：
+把 `Application.onCreate()` 到第一个 Activity `onResume()` 当作启动窗口，会漏掉 `Application.onCreate()` 之前的崩溃，也区分不了“界面出现”与“内容可用”。我们按启动尝试记录里程碑和互斥的终态，冷、温、热启动分开统计。冷启动要新建进程，热启动把已有 Activity 带回前台。[温启动](https://developer.android.com/topic/performance/vitals/launch-time#warm)既可能是进程还在、Activity 需要重建，也可能是进程和 Activity 都要重建，但能利用保存的实例状态恢复。
 
 - `first_frame_presented`：第一帧已经呈现的里程碑，提交渲染命令只是前一步，用户看到画面要以呈现为准；
 - `fully_drawn`：关键内容可用的成功终态，可与 `Activity.reportFullyDrawn()` 的语义对应；
@@ -521,9 +570,13 @@ Crashlytics 当前把冷启动视为新会话；应用进入后台至少 30 分�
 
 > 故障启动失败率 = 以 fatal 或 abnormal_exit 结束的有效 launch_id 数 ÷ 全部有效 launch_id 数
 
-API 35 起，[`ApplicationStartInfo`](https://developer.android.com/reference/android/app/ApplicationStartInfo) 提供系统记录的应用启动信息；[`ActivityManager.addStartInfoTimestamp()`](https://developer.android.com/reference/android/app/ActivityManager) 允许在 `reportFullyDrawn()` 之前补充开发者时间点，参数必须是单调时钟的纳秒值。键要使用系统为开发者保留的范围；同一个键再次写入会覆盖前值，`reportFullyDrawn()` 之后写入则会被丢弃。
+API 35 起，`ActivityManager.getHistoricalProcessStartReasons()` 可以读到近期的 [`ApplicationStartInfo`](https://developer.android.com/reference/android/app/ApplicationStartInfo)，其中可能有尚未完成的启动。先查 `getStartupState()`：只有 `STARTUP_STATE_FIRST_FRAME_DRAWN` 保证 `getStartType()` 已设置。首帧前出错的尝试如果缺少启动类型，单列为未知，别从失败率的分母里删掉。
 
-这两个 API 能把启动时间线补得更细，但进程内采集看不到自身启动前的所有故障，所以还要和 Android vitals、Crash 平台以及下次进程启动读取的退出记录互相补充。
+[`ActivityManager.addStartInfoTimestamp()`](https://developer.android.com/reference/android/app/ActivityManager#addStartInfoTimestamp(int,%20long)) 从 API 35 起可给最近一次启动补充时间点。用单调时钟的纳秒值，开发者键限 21～30，越界会抛出 `IllegalArgumentException`。接口文档注明 `reportFullyDrawn()` 之后的写入会被丢弃。
+
+同一个键能不能补写？文档写的是同键覆盖，但 Android 17 的 [`AppStartInfoTracker.AppStartInfoContainer.isAddTimestampAllowed()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#1234) 检查到键已存在就拒绝写入。启动已经失败，或系统已把启动标为首帧绘制完成，也不会再接收开发者键。建议每个时间点用独立的键，在首帧绘制完成前写一次，再从对应记录的 [`getStartupTimestamps()`](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps()) 核对。
+
+启动记录处于错误状态时，系统不保证提供额外时间点。即使首帧已绘制，`START_TIMESTAMP_FULLY_DRAWN` 也可能缺失，不能仅凭缺少这个键就判定启动失败。官方还提示，API 35～36 上由 Service 触发的启动，其 `START_TIMESTAMP_LAUNCH` 可能不准。算用户打开界面时的失败率，先排除纯后台的 Service 启动。进程内的采集看不到自身启动前的全部故障，还得与 Android vitals、崩溃报告和退出记录交叉核对。
 
 启动发布规则，我们不建议照搬一个通用百分比：支付、导航等关键路径与内容浏览应用面临的风险不同，冷启动量、分阶段发布样本和历史波动也不同。目标应来自稳定版本基线和产品容忍度。
 
@@ -533,9 +586,9 @@ Crash loop 指应用在连续启动中反复因同一问题崩溃，用户难以
 
 > 重复受影响率（指定问题组） = 观察期内该问题组发生至少两次的受影响安装实例数 ÷ 观察期内该问题组的全部受影响安装实例数
 
-> Crash-loop launch rate（指定问题组） = 连续若干次启动均命中该问题组的安装实例数 ÷ 该问题组受影响安装实例数
+> 崩溃循环实例占比（指定问题组） = 观察期内连续若干次启动均因该问题组崩溃的安装实例数 ÷ 同期受该问题组影响的安装实例数
 
-“连续若干次”和观察窗口由产品的启动频率确定，例如短时间内连续三次启动都因同一初始化问题组崩溃，可以作为 crash loop 候选；低频工具应用可能需要更长窗口。这个条件属于团队规则，Android 系统侧并没有对应阈值。
+“连续若干次”和观察窗口由产品的启动频率确定，例如短时间内连续三次启动都因同一初始化问题组崩溃，可以作为 crash loop 候选；低频工具应用可能需要更长窗口。这里按安装实例统计，连续次数由团队约定。Android 17 的 [`AppErrors`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppErrors.java#945) 还会检查进程是否在短时间内再次崩溃，或一定时间内的崩溃计数是否达到上限。这些检查不要求连续启动命中同一问题组。
 
 ### Google Play Android vitals 的统计规则
 
@@ -591,7 +644,7 @@ User-perceived crash rate 是 Google Play 的 core vital，也就是会影响应
 
 顺带一提 `/data/anr/`：普通应用依赖不了它的读取；`FileObserver` 即使能观察路径变化，也说明不了进程有权读取系统 traces。
 
-API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 返回近期进程死亡记录。只有关联记录存在时，才能从 [`ApplicationExitInfo.getTraceInputStream()`](https://developer.android.com/reference/android/app/ApplicationExitInfo#getTraceInputStream()) 尝试读取 trace；该方法允许返回 `null`，系统的全局环形缓冲也可能已经覆盖旧数据。
+API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 只能查到近期退出记录。进程从 ANR 恢复后仍在运行，此时查不到这次 ANR 对应的退出记录。即使已有记录，[`ApplicationExitInfo.getTraceInputStream()`](https://developer.android.com/reference/android/app/ApplicationExitInfo#getTraceInputStream()) 也可能返回 `null`。所以，按 `REASON_ANR` 统计的是因 ANR 退出的进程，不能拿它代替全部 ANR 事件。
 
 API 36 起，可以通过 [`ProfilingTrigger.TRIGGER_TYPE_ANR`](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANR) 请求系统在识别 ANR 后提供运行中的 system trace（记录线程调度、CPU 和系统事件的性能时间线）快照。触发后应用未必被杀，系统也未必每次都返回产物。
 
@@ -614,7 +667,7 @@ fun registerAnrWarningCollector(
 
 [`AnrWarningResult`](https://developer.android.com/reference/android/app/AnrWarningResult) 提供 `anrId`、`anrType`、`consumedMillis`、`timeoutMillis` 和不保证格式稳定的描述。若事件后来成为 ANR，可用 `anrType + anrId` 与退出信息关联；`anrId` 只保证在同一 ANR 类型内唯一，做全局关联键时要带上 `anrType`。
 
-接上面的代码：调用方要保存返回的同一个 `Consumer`，停止采集时传给 `unregisterAnrWarningListener()`。回调走非主线程的 Executor，`persist` 也要有严格的耗时上限。预警回调可能缺席，也可能来不及执行，网络请求或复杂恢复都别放在这里。
+调用时传入在后台线程执行任务的 `Executor`，并限制 `persist` 的耗时。保存函数返回的 `Consumer`，停止采集时把同一实例传给 `unregisterAnrWarningListener()`。预警回调可能缺席，也可能来不及执行，网络请求或复杂恢复都别放在这里。
 
 ### Crash 采集与问题分组
 
@@ -641,7 +694,7 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 
 ### 看板怎样组织
 
-这些指标最后要落到看板——集中展示质量指标和诊断信息的页面。一张图承载不了商店风险、发版判断、问题诊断和采集健康度四件事；更清楚的做法是拆成四层，我们逐层看。
+看板可以按用途分成质量概览、发版对比、问题诊断和采集链路健康四层。判断商店风险和排查某个版本漏报，需要看的分母和记录都不同。
 
 #### 质量概览
 
@@ -674,13 +727,13 @@ Native Crash 的采集要更费周折，只写“读取 debuggerd tombstone”�
 
 #### 采集链路健康
 
-最后一层是采集链路健康，我们单独展示 SDK 覆盖率、上报成功率、延迟分布、事件重传率、会话配对率、符号匹配率和各数据源差异。这一层出问题时，质量曲线下降可能只是漏报。
+最后一层是采集链路健康，我们单独展示 SDK 覆盖率、上报成功率、延迟分布、事件重传率、会话配对率、符号匹配率和各数据源差异。采集异常时，先分别查故障报告和会话记录，再判断曲线变化的方向。
 
 ### 告警与分阶段发布规则
 
 我们先看告警规则怎么定。固定写死“上涨 20% 就停发”会同时产生两类错误：基线事件数很少时，新增一两个事件就可能触发大量告警；基线样本很大时，新增许多受影响用户也可能因为相对增幅不高而被放过。较稳健的规则通常组合四类信号：
 
-1. **绝对超标**：超过团队 SLO 或 Play 公布的不良行为阈值；
+1. **绝对超标**：团队 SLO 未达标，或指标达到或超过 Play 公布的不良行为阈值；
 2. **相对回归**：同人群、同时间窗下显著差于稳定版本；
 3. **新问题组**：新出现的问题组命中启动、登录、支付等高风险路径；
 4. **重复失败**：出现 crash loop 或同一实例短时间多次 ANR。
@@ -734,7 +787,7 @@ Burn rate 表示当前坏事件比例相对允许比例的倍数。数值为 1�
 1. 指标名称之后是否写清分子、分母、时间窗、范围和去重键；
 2. Google Play、Crashlytics 与内部系统的“用户”“会话”“前台”是否被错误等同；
 3. 原始事件是否保留，重复事件与受影响实体是否分别统计；
-4. 启动、Crash、ANR、OOM、LMK 的终态是否互斥且可解释；
+4. 同一次启动的终态是否互斥，Crash、ANR、OOM 等事件与最终退出原因是否分开记录；
 5. 新旧版本是否在相近暴露人群上比较，并展示分母和统计区间；
 6. API 30/31/35/36/37 的采集能力是否按版本降级，系统不保证每次都提供的数据有没有被误当成必达；
 7. 看板是否能识别漏报、延迟、符号缺失和 SDK 覆盖变化；
@@ -805,7 +858,7 @@ flowchart LR
 | Native fatal | signal、`si_code`、abort message、崩溃线程、模块 Build ID、相对 PC（程序计数器在模块内的偏移）、内存错误报告 |
 | ANR | ANR 类型、组件、主线程阻塞点、锁持有者或 Binder 对端、时间窗口 |
 | Java heap OOME | ART 的 `OutOfMemoryError` 文案类别、分配点、堆与垃圾回收摘要、进程阶段 |
-| LMKD kill | `ApplicationExitInfo` 退出原因、进程重要级、内存压力与进程状态；它不存在 Java 异常堆栈 |
+| LMKD kill | `ApplicationExitInfo` 退出原因、进程重要级、内存压力与进程状态；低内存终止本身不产生 Java 异常栈，记录中可能另有早先的 ANR trace |
 
 当然，同一个功能缺陷可能既造成 ANR 又造成后续 Crash；这种关联放到 issue family 或事故层去做，原始事件族和各自指标必须保留。
 
@@ -988,7 +1041,7 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 | App 构建/Play track | 该构建受影响安装实例日 | 该构建活跃安装实例日 | 分阶段发布比例、发布时间、用户人群 |
 | Android API | 该 API 受影响实例日 | 该 API 活跃实例日 | 设备档位、厂商、版本采用率 |
 | 机型/SoC/GPU | 该设备分组受影响实例日 | 该设备分组活跃实例日 | 地区、内存、驱动版本 |
-| ABI/Native Build ID | 该 ABI/Build ID 事件或受影响实例 | 使用对应 ABI/Build ID 的实例数 | 动态模块安装率 |
+| ABI/Native Build ID | 同一窗口内使用该 ABI/Build ID 且受影响的去重实例数 | 使用对应 ABI/Build ID 的去重实例数 | 动态模块安装率 |
 | 页面/功能开关 | 场景内受影响会话 | 进入该场景的有效会话 | 场景使用频次、实验分流 |
 | WebView/SDK 版本 | 该组件版本受影响实例 | 该组件版本活跃实例 | 系统更新与机型分布 |
 
@@ -1066,9 +1119,9 @@ Java OOME 至少按 ART message 类别、分配点、进程阶段和堆摘要分
 | 受影响会话 / 有效会话 | 衡量使用过程风险 |
 | occurrence（原始事件）数 | 发现重复 Crash 和采集压力 |
 | repeated-affected rate（重复受影响率） | 发现同一实例反复命中 |
-| crash-loop rate（启动崩溃循环率） | 发现启动循环 |
+| 崩溃循环实例占比 | 看受影响的安装实例中，有多少在连续启动时反复崩溃 |
 | first seen / last seen / build exposure | 用首次、最近出现时间和构建使用量判断版本关系 |
-| variant entropy（变体分布熵）或 variant 数 | 判断事件是否从少数变体均匀扩散到更多变体，即 issue 内部是否正在变杂 |
+| variant 数与 variant entropy（变体分布熵） | 变体数看有多少种调用路径变体；变体数相同时，熵越高，事件在不同变体间分布越均匀 |
 | symbolication completeness（符号化完整率） | 判断趋势变化是否来自符号缺失 |
 
 这一部分的指标同样可以拿来做告警：新增 issue、影响扩大、回归和 SLO 错误预算快速消耗都算触发条件，具体定义沿用前一部分对各指标的定义；规则必须带最小分母和持续时间。基线事件很少时，固定“相对上一观察期翻倍”很容易误报；只看固定绝对人数，又会漏掉分阶段发布早期样本少但比例很高的问题。
@@ -1168,7 +1221,7 @@ MTTD（Mean Time to Detect，平均发现时间）、MTTA（Mean Time to Acknowl
 
 ## 小结
 
-把全篇串起来，稳定性治理的主链路是这样的。先把 Crash、ANR、OOM 和资源失败归一为可核对的原始事件，再用稳定分母和时间窗口计算指标；随后按构建产物、堆栈与设备上下文聚合成 issue，最后把线索交给责任团队，用可比的发布数据验证修复。任何一层缺少版本、分母或采集完整率，最终的告警和归因都只能降级为候选线索。
+同一个用户在启动时反复遇到崩溃，统计同一窗口的受影响用户数只算一次，算启动失败率却要保留每次失败的尝试。我们用事件标识去掉重传，用进程、会话和启动标识还原故障发生时的场景，再按构建产物和堆栈把事件聚成 issue。版本、设备和变更记录帮我们找到候选责任团队。修复后还要用采集范围、分母和观察窗口可比的数据，检查原来的故障有没有减少。缺少版本、分母或采集完整率时，告警和归因只能提供调查线索。
 
 ## 参考资料
 
