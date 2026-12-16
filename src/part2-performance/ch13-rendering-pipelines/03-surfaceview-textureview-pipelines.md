@@ -3,11 +3,12 @@ title: SurfaceView 与 TextureView 渲染管线
 section: '13.3'
 chapter: '13.3'
 applicable_versions: Android 1.0 (API 1) - Android 17 (API 37)
-last_verified: '2026-10-24'
-last_source_verified_at: '2026-10-24'
+last_verified: '2026-12-16'
+last_source_verified_at: '2026-12-16'
+last_rework_at: '2026-12-16'
 last_idle_audit_at: '2026-10-18'
-last_verified_against: AOSP android-17.0.0_r1 SurfaceView.java / TextureView.java / DeferredLayerUpdater.cpp / DrawFrameTask.cpp / SurfaceTexture native consumers / BLASTBufferQueue.cpp / BufferQueueCore.cpp / HWComposer.cpp + Android SurfaceView/TextureView/ADB docs + Perfetto FrameTimeline
-verification_scope_note: 已全文复核当前13.3原文，并核对固定平台r1的SurfaceView/TextureView、Consumer取帧、输入释放、HWUI同步、BufferQueue扩展、BLAST、FrontEnd和HWC契约；历史12—17目标文件及API34—37首引另行核对。示意图不表达实测时长，代码为应用自有接口骨架，未做Android设备或SDK运行时验证。
+last_verified_against: AOSP android-17.0.0_r1 SurfaceView.java / TextureView.java / DeferredLayerUpdater.cpp / DrawFrameTask.cpp / SurfaceTexture native consumers / BLASTBufferQueue.cpp / BufferQueueCore.cpp / HWComposer.cpp / FrameTimeline.cpp + Android SurfaceView/TextureView/ADB docs + Perfetto FrameTimeline
+verification_scope_note: 2026-12-16 核对了 Android 17 r1 的两条 SurfaceTexture 输入归还路径、宿主队列背压和 FrameTimeline 对 Buffer Stuffing 的标记。2026-10-24 的全文核验涵盖 SurfaceView/TextureView、Consumer 取帧、输入释放、HWUI 同步、BufferQueue 扩展、BLAST、FrontEnd 和 HWC 契约，另核对了 Android 12—17 的目标文件及 API 34—37 的引入版本。示意图不表达实测时长，代码为应用自有接口骨架，未做 Android 设备或 SDK 运行时验证。
 confidence: high
 sources:
 - type: internal-reference
@@ -104,6 +105,18 @@ sources:
   path: https://perfetto.dev/docs/data-sources/frametimeline
   role: 宿主 SurfaceFrame、DisplayFrame 与 jank 字段
 - type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp
+  role: SurfaceFrame 的 Buffer Stuffing 标记、完成时间与显示时间
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/include/gui/JankInfo.h
+  role: BufferStuffing 与 SurfaceFlingerStuffing 的区别
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferItemConsumer.cpp
+  role: 归还 GraphicBuffer 时按 slot 处理 release fence
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/ConsumerBase.cpp
+  role: 旧 slot 的 release 依赖与 BufferQueue 归还参数
+- type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/include/gui/BufferQueueCore.h
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/include/gui/BufferSlot.h
@@ -139,7 +152,7 @@ related_chapters:
 - '13.4'
 - '13.5'
 - '13.2'
-status: finalized
+status: ready-for-review
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part2-performance/ch13-rendering-pipelines/06-surfaceview.md
@@ -938,7 +951,12 @@ TextureView 增加的等待有多长，取决于通知与取帧的相对时机�
 
 同一可见帧可能先等待外部 acquire fence，又受到宿主 GPU 和 App Window release 返回路径的约束。所以我们写报告时，把等待者、创建者和对应队列的所有权一并写清，责任才定位得下来；只写一句“GPU fence 慢”，这些信息就都丢了。
 
-⚠️ 源码分支边界：安全复用条件不等于每个实现分支都以同样方式传递 fence。当前 r1 的 [`LegacyImageConsumer`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/nativedisplay/surfacetexture/LegacyImageConsumer.cpp) 会把 `createReleaseFence` 产生的 native fence 加入旧 slot 的 release 依赖；新 [`SurfaceTexture::releaseBufferLocked()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/nativedisplay/surfacetexture/SurfaceTexture.cpp) 则向 `BufferItemConsumer::releaseBuffer()` 传 `Fence::NO_FENCE`。因此本节时序图的输入归还按 Legacy 路径说明，不能仅凭新 `ImageConsumer` 存在 createFence 回调就断言 native fence 已沿同一路径交给 Producer，也不能从这段静态代码直接断言目标设备发生数据竞争；现场需核对 `wb_surfacetexture` 构建选择、配套同步实现与实际 fence。
+⚠️ Producer 要等 HWUI 读完旧的输入 buffer 才能重写它。在 Android 17 r1 上追踪 release fence，先查目标设备的 `wb_surfacetexture` 构建开关选了哪条归还路径：
+
+- 上面的时序图画的是 Legacy 路径。如果 `createReleaseFence` 生成了 native fence，[`LegacyImageConsumer`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/nativedisplay/surfacetexture/LegacyImageConsumer.cpp) 会先调用 `addReleaseFenceLocked()`，把它加入旧 slot 的 release 依赖，再归还旧 buffer。
+- 新分支的 `ImageConsumer` 通过 `createFence` 回调拿到 native fence 后，会把它合入 `mCurrentFence`。但归还旧 buffer 时，[`SurfaceTexture::releaseBufferLocked()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/nativedisplay/surfacetexture/SurfaceTexture.cpp) 传给 `BufferItemConsumer::releaseBuffer()` 的是 `Fence::NO_FENCE`。
+
+要确认这条依赖是否传回了 Producer，还得查设备上的同步实现，看 Producer 再次 dequeue 同一块 buffer 时拿到了什么 fence。判断是否发生数据竞争，则要对照 HWUI 读完这块 buffer 和 Producer 开始重写的时刻。
 
 这一层仍是内核里那两个文件：`drivers/dma-buf/sync_file.c` 提供 fence fd 接口，`drivers/dma-buf/dma-fence.c` 提供 signal、callback 和 wait 语义，讲的只是同步机制本身；某台设备上的 GPU、codec、camera 或 Display fence 为何迟到，还要结合驱动 timeline、vendor service 和硬件轨迹才能回答。
 
@@ -1102,7 +1120,9 @@ SurfaceFlinger layer tree 通常只能帮助确认宿主窗口，列不出应用
 
 #### FrameTimeline 与 HWC
 
-FrameTimeline 主要覆盖宿主 App Window 与 SurfaceFlinger DisplayFrame。它能回答宿主帧是否 late、是否出现 buffer stuffing（提交过多帧造成排队），以及哪个 `surface_frame_token` 对应哪个 `display_frame_token`。外部 SurfaceTexture 输入 frame，我们仍要用 queue frame number、timestamp、回调和 fence 关联。
+Android 12 起，可以在 Perfetto 的 `actual_frame_timeline_slice` 表里按 `layer_name` 找到宿主 App Window，再用 `surface_frame_token` 和 `display_frame_token` 把宿主帧与 SurfaceFlinger 的 DisplayFrame 对上。外部 SurfaceTexture 的输入帧仍要靠 queue frame number、timestamp、回调和 fence 来关联。
+
+宿主按时画完，帧怎么还会迟到？如果应用在前一帧显示前持续提交新帧，就可能出现 buffer stuffing（提交过多帧造成排队）。前一帧占用了当前帧原定的 VSync，当前帧就得往后等。此时 `on_time_finish` 可以为 `1`，而 `present_type` 却是 `Late Present`。
 
 TextureView 没有独立的 composition type。宿主 DEVICE 只说明整个窗口 layer 被 HWC 处理，已混入窗口 buffer 的视频矩形没有因此获得独立 Overlay plane。当前 `HWComposer.cpp` 用 `state == 1` 注释为 present succeeded；这个 HAL 返回和保存的 fence 不证明面板完成扫描，也不证明某块外部输入已赶上宿主帧。
 
@@ -1126,7 +1146,7 @@ TextureView 的新内容要经过宿主帧，因此主线程 I/O、锁竞争、G
 
 #### 宿主窗口背压
 
-如果宿主 RenderThread 卡在 App Window dequeue，问题位于第二套队列。我们应检查宿主 release fence、SF/HWC composition、Display mode、buffer stuffing（应用持续提交过多帧造成排队）和其他窗口；此时外部输入队列可能完全正常。
+宿主 RenderThread 卡在 App Window 的 `dequeueBuffer()` 时，等的是宿主窗口队列，外部输入队列可能完全正常。我们先查旧的宿主 buffer 何时归还，再看对应的 release fence 何时 signal。若宿主帧的 `jank_type` 里有 `Buffer Stuffing`，就把相邻几帧的提交、显示时间与宿主队列的 slot 状态对齐，看排队时是否还有可用的 buffer。同时检查 SF/HWC 的合成方式、Display mode 和其他窗口的合成情况。
 
 #### 高分辨率内容导致 GPU/带宽上升
 
