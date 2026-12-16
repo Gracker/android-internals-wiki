@@ -21113,6 +21113,9 @@
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/03-surfaceview-textureview-pipelines.md",
+      "close_note": "13.3：按 wb_surfacetexture 分开说明旧输入归还和实机核对方法。buffer stuffing 只在 FrameTimeline 解释，背压段改查宿主 jank_type 和 slot。android-17.0.0_r1：LegacyImageConsumer.cpp:75-98,121-128；ImageConsumer.cpp:88-130；SurfaceTexture.cpp:160-172；Scheduler/FrameTimeline.cpp:773-811,985-998；Perfetto docs/data-sources/frametimeline.md:140-153,238-248。未推断设备传递结果或读写竞争。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261216-093557-rework-384074e8",
       "created_at": "2026-12-16T06:08:53.392124+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-060057-cn-rewrite-384074e843a838f5",
@@ -21123,10 +21126,10 @@
       "source_paths": [
         "agent-run"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "13.3 受保护括注与冻结 ⚠️ 提示块构成 rank 结构下限（最差 H2「TextureView 的 SurfaceTexture 与宿主合成」2.14 = buffer stuffing 两处不同解释的 regloss 1 + ⚠️ 源码分支边界提示块内 3 处计数否定与 1 处「边界」），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需人工合并括注对 / 改写提示块",
       "type": "style-gloss",
-      "updated_at": "2026-12-16T06:08:53.392124+08:00"
+      "updated_at": "2026-12-16T09:44:02.539557+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/06-text-rendering-performance.md",
