@@ -21666,6 +21666,140 @@
       "summary": "7.2 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「从异常帧到责任阶段」4.0 = regloss 4：acquire fence / DisplayFrame / Runnable / present；次差 H2 1.2 = regloss 1 traversal + bounds 技术括注；全文 regloss 9），停在 rank 第 12 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1（第 9 轮，68→73）；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-16T12:30:16.325793+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
+      "close_note": "已区分等于配置与临时超额的返回值，补充 shared、重分配、配置预算和逐帧恢复阈值。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-140557-bdca6e0a",
+      "created_at": "2026-12-16T14:13:13.274268+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-140557-bdca6e0a",
+      "details": "对照 acquiredCount <= mMaxAcquiredBufferCount、mSharedBufferSlot 和 outFence 分支；核对 SF 预算与恢复阈值。",
+      "id": "finding-914cb1a27be9",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "BufferQueueProducer.cpp:372-441,611-654; BufferQueueConsumer.cpp:98-114,561-574; SurfaceFlinger.cpp:9312-9357; Choreographer.java:996-1101"
+      ],
+      "status": "verified",
+      "summary": "dequeue 重试把临时多持有的 buffer 也算进 WOULD_BLOCK 条件，且未区分 shared、重分配与正常复用",
+      "type": "buffer-availability",
+      "updated_at": "2026-12-16T14:19:55.897370+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
+      "close_note": "按同步回调、延迟获取、外部事务分别说明时序，并限定 BufferTX、FrameTimeline 的判断范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-140557-bdca6e0a",
+      "created_at": "2026-12-16T14:13:13.345058+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-140557-bdca6e0a",
+      "details": "onFrameAvailable 可在 queueBuffer 内联执行；区分 setBuffer、apply、BufferTX 与上屏，说明 FrameTimeline 的适用范围。",
+      "id": "finding-45f8ceaca17d",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "BufferQueueProducer.cpp:1263-1285; BLASTBufferQueue.cpp:589-600,716-726,839-865; Layer.cpp:853-867,1311-1313"
+      ],
+      "status": "verified",
+      "summary": "把 queueBuffer 返回、BLAST acquire 和 SF 提交写成固定先后顺序",
+      "type": "blast-ordering",
+      "updated_at": "2026-12-16T14:19:55.971129+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
+      "close_note": "对照 HWC2 两个版本和 AIDL 枚举，修复返回 -1 的误判，将 binary semaphore 限于 Vulkan 桥接，标明 fd 接管和旧帧归属。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-140557-bdca6e0a",
+      "created_at": "2026-12-16T14:13:13.413017+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-140557-bdca6e0a",
+      "details": "核对超时、导入失败和 fd 所有权；更正 HWC2 历史术语、present 路径与 release 所属帧。",
+      "id": "finding-569a9524b3b2",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "SkiaOpenGLPipeline.cpp:261-278; VulkanManager.cpp:593-642,749-773; HWComposer.cpp:581-596,668-688; android-7.0.0_r1 hwcomposer2.h:1345-1350"
+      ],
+      "status": "verified",
+      "summary": "把 EGL 返回 -1 当作成功，且将 Vulkan binary semaphore 的要求推广到整个显示协议",
+      "type": "fence-interop",
+      "updated_at": "2026-12-16T14:19:56.043655+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
+      "close_note": "区分设备页大小、ELF/ZIP 对齐、兼容模式和运行时偏移检查；不从静态检查推断运行正确。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-140557-bdca6e0a",
+      "created_at": "2026-12-16T14:13:13.481139+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-140557-bdca6e0a",
+      "details": "补齐 zipalign 参数和运行时检查，区分内核页、包对齐、mmap 参数和图形分配大小。",
+      "id": "finding-4e84abeca15d",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/guide/practices/page-sizes#test"
+      ],
+      "status": "verified",
+      "summary": "把 ELF 和 APK 对齐检查通过当作排除原生代码页大小假设的依据",
+      "type": "page-size-validation",
+      "updated_at": "2026-12-16T14:19:56.118943+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
+      "close_note": "已核对 allocator-V2/mapper@4、NDK/LLNDK、Java API 33、CPU 加锁及 Composer 兼容限制，补回 slot 复用与等待步骤。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261216-140557-bdca6e0a",
+      "created_at": "2026-12-16T14:13:13.548048+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261216-140557-bdca6e0a",
+      "details": "区分 NDK 与平台扩展、usage 标志和 Mapper 迁移条件；注明多线程 CPU lock 及缓存清理限制。",
+      "id": "finding-4ae3605e1129",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "IAllocator.aidl:35-54; hardware_buffer.h:319-359,510-551; BufferQueueConsumer.cpp:292-314; https://source.android.com/docs/core/graphics/reduce-consumption"
+      ],
+      "status": "verified",
+      "summary": "Gralloc 接口和缓存示意混用不同层次的 API，复用时缺少再次 dequeue",
+      "type": "gralloc-boundaries",
+      "updated_at": "2026-12-16T14:19:56.196779+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "created_at": "2026-12-16T14:30:54.522042+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-140057-cn-rewrite-440b6bfb51d86d43",
+      "details": "第七轮 cn-rewrite（20261216-140057-cn-rewrite-440b6bfb51d86d43）确认的结构下限。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮把全文 20 处计数否定清零（neg 1.31→0.0）、「我们」53→98 之后，全文 neg 0、jargon 0、banned 0、long_paras 0；正文已无 >80 汉字或 ≥2 分号的句子（只剩 L707 presentDisplay 契约句的三个并列分号，按惯例不拆），15 处括号后多余空格已清理，5 张表已补 lead-in。两个可 rank 的 H2 现在都只剩 regloss 地板。\n最差 H2「帧生产、缓冲与系统合成」score 2.0 = regloss 2（本轮改写后行号）：\n1) deadline ×2：L550「deadline（本周期必须完成的截止时间）」/ L765「deadline（完成截止时间）」。\n2) protected content ×2：L737「protected content（受保护内容）」/ L786「protected content（要求安全显示路径的受保护内容）」。\n次差 H2「版本演进改变了哪些责任边界」score 2.0 = regloss 2：\n3) buffer stuffing ×2（本 H2 内）：L1121「buffer stuffing（缓冲区持续积压，旧帧尚未及时消化）」/ L1246「buffer stuffing（Producer 提交过快导致 buffer 堆积）」；第三处 L644「buffer stuffing（缓冲区持续积压）」在上一 H2。\n4) command buffer ×2：L1190「command buffer（记录并提交 GPU 命令的对象）」/ L1317「command buffer（批量记录并提交 GPU 命令的对象）」。\n全文 regloss 6 的另一处跨 H2、不计入任何 H2 的 rank 分：slot ×2：L837「slot（BufferQueue 管理 buffer 的槽位）」/ L1121「slot（缓冲区槽位）」。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以本车道一条都删不了、也合并不了。rank --top 40 --exclude-days 3：改前第 7 行（5.2）/ 第 10 行（4.3），改后第 18 / 19 行（2.0 / 2.0），第 20 行阈值 2.0（前 17 行多为 iCloud 重复文件 * 2.md / * 3.md）；因此本章每次 3 天 cooldown 后都可能再被选中。\n建议人工或 rework 车道比照 finding-393f4560e3b1 的处理，在非 cn-rewrite 提交里：deadline 保留 L550 的完整解释，L765 改为裸 deadline；protected content 保留 L737，L786 改为裸术语（「要求安全显示路径」在同一条列表项后半句已经出现）；buffer stuffing 保留 L644，L1121 / L1246 改为裸术语或把各自补充的意思并入正文；command buffer 保留 L1190，L1317 改为裸术语；slot 保留 L837，L1121 改为裸 slot。之后两个 H2 可降到 0.0，本章退出 rank 列表。在此之前下次入选建议直接关闭为 needs-human-review 并引用本 finding，不要再花一轮改写。",
+      "id": "finding-57cc648d0f3f",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "2.1 deadline / buffer stuffing / protected content / slot / command buffer 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「帧生产、缓冲与系统合成」2.0 = regloss 2，次差 H2「版本演进改变了哪些责任边界」2.0 = regloss 2，全文 regloss 6），停在 rank 第 18 / 19 行（第 20 行阈值 2.0），每次 cooldown 后会被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T14:30:54.522042+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "created_at": "2026-12-16T14:30:54.591439+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-140057-cn-rewrite-440b6bfb51d86d43",
+      "details": "cn-rewrite 第七轮（20261216-140057-cn-rewrite-440b6bfb51d86d43）通读时发现：L969 标题「### 标准应用窗口的七个环节」，列表 L973–L979 的编号是 1、2、3、3、5、5、6。L975「3. RenderThread、Skia 和 GPU 生成 GraphicBuffer；」与 L976「3. RenderThread 和 Skia 组织绘制，GPU 向窗口 buffer 写入内容；」是同一环节的两种说法；L977「5. SurfaceFlinger 更新 Layer、latch 缓冲区并组织合成；」与 L978「5. SurfaceFlinger 筛选事务、更新 Layer、latch 缓冲区并组织合成；」只差「筛选事务」一词；没有第 4 条，第 6 条之后列表结束。frontmatter consolidated_from 列出 01-rendering-overview.md 与 09-rendering-evolution.md，应是合并时两稿的列表叠在了一起。cn-rewrite 车道技术内容冻结，不能判断哪一条措辞为准、也不能增删条目，本轮原样保留、未动该列表的任何字符。建议人工在同一处合并为一条并以 1..N 连续编号，同时核对「七个」是否仍成立（当前去重后只有 5 个环节：UI 遍历、DisplayList 录制与同步、RenderThread/Skia/GPU 生成 buffer、SurfaceFlinger latch 与合成、RenderEngine client target + HWC present），若原稿确有第 4 个环节（例如 BLAST 事务提交）需从旧稿找回。",
+      "id": "finding-b046ca420746",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "2.1「标准应用窗口的七个环节」列表编号重复（1、2、3、3、5、5、6），两对条目内容互为重复、缺第 4 条，与标题「七个」数目不符（实际 6 条、去重 5 条），疑为 2026-08-24 合并两篇旧稿时的残留；本车道技术内容冻结未改，需人工合并条目并核对环节数",
+      "type": "editorial-residue",
+      "updated_at": "2026-12-16T14:30:54.591439+08:00"
     }
   ],
   "schema_version": 1
