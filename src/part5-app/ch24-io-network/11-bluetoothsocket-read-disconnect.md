@@ -4,8 +4,9 @@ chapter: '24.11'
 section: '24.11'
 status: finalized
 applicable_versions: Android 5 (API 21) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: Android 17 stable behavior changes and API reference reviewed 2026-10-25 / Bluetooth transfer-data, permissions and foreground-service guides / AOSP android-17.0.0_r1
+last_verified: '2026-12-16'
+last_verified_against: Android 17 behavior changes, InputStream and Bluetooth API references, compatibility tools, permissions, foreground services, companion devices and tracing guides / AOSP android-17.0.0_r1
+last_idle_audit_at: '2026-12-16T18:46:13+08:00'
 confidence: high
 tags:
   - bluetooth
@@ -40,6 +41,36 @@ sources:
   path: https://developer.android.com/develop/connectivity/bluetooth/bt-permissions
 - type: official
   path: https://developer.android.com/about/versions/14/changes/fgs-types-required
+- type: official
+  path: https://developer.android.com/reference/java/io/InputStream
+- type: official
+  path: https://developer.android.com/reference/android/bluetooth/BluetoothDevice#createL2capChannel(int)
+- type: official
+  path: https://developer.android.com/reference/android/bluetooth/BluetoothAdapter
+- type: official
+  path: https://developer.android.com/develop/connectivity/bluetooth/find-bluetooth-devices
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/compat/PlatformCompat.java
+- type: official
+  path: https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start
+- type: official
+  path: https://developer.android.com/develop/connectivity/bluetooth/companion-device-pairing
+- type: official
+  path: https://developer.android.com/reference/android/companion/CompanionDeviceManager
+- type: official
+  path: https://developer.android.com/reference/android/companion/DevicePresenceEvent
+- type: official
+  path: https://developer.android.com/identity/user-data-ids
+- type: official
+  path: https://developer.android.com/tools/dumpsys#battery
+- type: official
+  path: https://developer.android.com/topic/performance/tracing
+- type: official
+  path: https://perfetto.dev/docs/reference/perfetto-cli
+- type: official
+  path: https://perfetto.dev/docs/analysis/perfetto-sql-getting-started
 - type: clippings-structure
   path: '[结构参考: Clippings/Android 性能优化 - CPU 优化（上）：合理使用线程池，提升 CPU 利用率.md]'
 - type: clippings-structure
@@ -48,17 +79,17 @@ sources:
 
 # BluetoothSocket read() 断开语义与长连接治理
 
-`BluetoothSocket` 输入流中阻塞的 `read()` 会以 EOF、异常或字节数三种结果反映连接状态，每一种结果都要接到自己的处置动作上，立即重连只在部分场景下才是正确响应。可靠长连接要把读写线程、关闭顺序、状态机和退避预算放进同一套治理。
+如果蓝牙读循环只在捕获 `IOException` 时退出，遇到 `input.read(buffer)` 返回 `-1` 怎么办？这时要停止读取，别把 `-1` 当成长度交给协议解析器。至于要不要重连，还得看谁请求了关闭、当前是哪一次连接，以及还剩多少次重试机会。
 
 > 源码基线：AOSP `android-17.0.0_r1`，实现位于 `packages/modules/Bluetooth` 的 Java 框架层；公开行为以 Android Developers 文档为准。
 
 ## 问题范围
 
-维护蓝牙长连接时，只要有一次返回值处理出错，就可能同时看到读线程不退出、界面仍显示已连接、旧连接事件覆盖新状态，以及重连反复触发扫描。背景是一次版本行为的变化：Android 17 改变了 `BluetoothSocket` 上 RFCOMM 输入流结束时的表现，只捕获 `IOException` 的旧代码从此要补上 EOF 这条新退出路径。
+在 Android 17 设备上把应用的目标 SDK 提到 37，原先靠异常退出的 RFCOMM 读循环可能一直不退出，界面也还显示已连接。即使读线程退了，还得防止旧连接的事件覆盖新状态，或让重连反复触发扫描。
 
-几个术语会贯穿全文，先在这里约定：RFCOMM（Radio Frequency Communication，射频通信）是经典蓝牙中面向连接的字节流传输，常用于串行端口规范（Serial Port Profile，SPP）。EOF（end of file）标记输入流已没有后续数据。低功耗蓝牙面向连接信道（LE Credit-based Connection-Oriented Channel，LE CoC）是另一种蓝牙套接字传输类型。目标 SDK（target SDK）指应用声明采用的 Android 行为级别。后文沿用这套术语，方便与日志、源码及官方文档对照。
+RFCOMM（Radio Frequency Communication，射频通信）是经典蓝牙中面向连接的字节流传输，常用于串行端口规范（Serial Port Profile，SPP）。EOF（end of file）标记输入流已没有后续数据。低功耗蓝牙面向连接信道（LE Credit-based Connection-Oriented Channel，LE CoC）是另一种蓝牙套接字传输类型。目标 SDK（target SDK）指应用声明采用的 Android 行为级别。
 
-我们需要回答四个工程问题：
+排查时，我们要回答四个问题：
 
 - Android 17 的变化由哪些设备版本、目标 SDK 和套接字类型共同触发。
 - `-1` 能证明什么，把它判成远端正常断开还差哪些信息。
@@ -69,30 +100,14 @@ sources:
 
 ## Android 17 的 RFCOMM EOF 语义
 
-我们先把触发条件圈出来。[Android 17 行为变更](https://developer.android.com/about/versions/17/behavior-changes-17#bluetooth-rfcomm-socket-change) 列出的范围有四条：
+按 [Android 17 行为变更](https://developer.android.com/about/versions/17/behavior-changes-17#bluetooth-rfcomm-socket-change)，设备运行 Android 17、应用的 `targetSdkVersion` 为 37 或更高时，RFCOMM `BluetoothSocket` 的输入流在套接字关闭或连接丢失而读到 EOF 时返回 `-1`。这与 LE CoC 的流结束语义一致。其他 I/O 故障仍可能抛出 `IOException`。
 
-- 设备运行 Android 17。
-- 应用的 `targetSdkVersion` 为 37 或更高。
-- 输入流来自 RFCOMM `BluetoothSocket`。
-- 套接字被关闭或连接丢失后，`read()` 返回 `-1`。
+读循环里能不能写 `if (count > 0)`，要看调用的是 [`InputStream`](https://developer.android.com/reference/java/io/InputStream) 的哪个重载：
 
-调整之后，RFCOMM 与 LE CoC 的结束语义都符合 Java `InputStream` 契约；流结束之外的其他 I/O 故障仍可能抛出 `IOException`。所以我们的读循环要同时处理正数字节数、`-1` 和异常三种结果。
+- `input.read(buffer)` 返回读到的字节数。用长度大于 0 的数组读取时，正数表示本次读到了多少字节，`-1` 表示流结束。长度为 0 的数组按契约返回 `0`，不能用来探测断线。
+- 无参的 `input.read()` 返回一个字节的值，范围是 `0` 到 `255`。如果把 `0` 也过滤掉，协议里的 `0x00` 就丢了。判断 EOF 仍然看 `-1`。
 
-这段旧写法用来说明迁移缺口：
-
-```kotlin
-while (running) {
-    try {
-        val count = input.read(buffer)
-        onFrame(buffer, count)
-    } catch (e: IOException) {
-        onDisconnected(e)
-        break
-    }
-}
-```
-
-这段代码的问题有两处：`read()` 返回 `-1` 时，它把负数交给协议解析器，然后继续下一次循环；它还默认每次 `read()` 恰好对应一个业务帧，而 RFCOMM 是字节流，一次读取可能只得到半帧，也可能同时得到多帧。
+示例用数组读取。每次读到数据，只把有效字节交给协议解析器；一次读取可能只有半帧，也可能包含多帧。读到 `-1` 或捕获 `IOException` 时都要退出循环。
 
 ### `-1` 能证明什么
 
@@ -184,7 +199,7 @@ class BtReadLoop(
 
 ### 源码中的生效条件
 
-我们从 `android-17.0.0_r1` 源码核对 RFCOMM 负返回值的生效条件，下面这段用于对照，应用无需复制：
+`android-17.0.0_r1` 中决定 RFCOMM 读到 EOF 后返回什么的代码如下，节选省略了调试日志：
 
 ```java
 @EnabledSince(targetSdkVersion = Build.VERSION_CODES.CINNAMON_BUN)
@@ -210,7 +225,7 @@ if (ret < 0) {
 
 [`BluetoothInputStream.java`](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/tags/android-17.0.0_r1/framework/java/android/bluetooth/BluetoothInputStream.java) 的数组读取直接委托给 `BluetoothSocket.read()`。[`sockets.aconfig`](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/tags/android-17.0.0_r1/flags/sockets.aconfig) 则说明 `make_socket_read_behavior_consistent` 的用途是统一 RFCOMM 与 LE CoC 的 EOF 返回值。
 
-LE CoC 在该源码中已经在接收缓冲为空且底层读到 EOF 时直接返回 `-1`。Android 17 的公开行为变更只承诺 RFCOMM 的新语义。同步面向连接（Synchronous Connection-Oriented，SCO）等其他套接字类型即使与 RFCOMM 共享部分实现，公开契约也要从各自的官方渠道确认。SCO 主要承载蓝牙语音数据。
+LE CoC 有单独的读取分支：接收缓冲为空且底层读到 EOF 时直接返回 `-1`，不经过上面的兼容性判断。应用从 API 29 起可以用 [`BluetoothDevice.createL2capChannel(int)`](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#createL2capChannel(int)) 创建 LE CoC 客户端套接字。Android 17 的这项公开变更只针对 RFCOMM。同步面向连接（Synchronous Connection-Oriented，SCO）主要承载蓝牙语音数据，即使与 RFCOMM 共享部分实现，也不能据此推断它的公开契约。
 
 <!-- gracker-diagram: a271-01-rfcomm-eof-gates -->
 ![RFCOMM负返回值由版本、目标与开关共同门控](../../assets/diagrams/ch24/a271-01-rfcomm-eof-gates.png)
@@ -225,7 +240,9 @@ adb shell am compat disable 383671392 com.example.app
 adb shell am compat reset 383671392 com.example.app
 ```
 
-前两条命令便于在相同 Android 安装包（APK）上对比新旧分支，测试结束后用 `reset` 清除覆盖。兼容性开关切换的只是应用看到的分支，设备系统版本维持原样，模块的 aconfig 标志也仍须启用。面向普通用户的公开 user 构建，只允许为可调试应用切换由目标 SDK 门控的变更；其他组合受构建类型和应用是否可调试限制，详见[兼容性框架工具](https://developer.android.com/guide/app-compatibility/test-debug)。
+三条命令要分开用。在 `android-17.0.0_r1` 中，`ActivityManagerShellCommand.runCompat()` 默认通过 `PlatformCompat` 设置或清除覆盖，成功执行时会结束目标应用进程。用同一个 Android 安装包（APK）做对照时，先执行 `enable`，重新启动应用、建连并复现断线；再执行 `disable`，重复同样的操作。测试结束后用 `reset` 清除覆盖。切换开关时断掉的那条连接不能用来判断 EOF 行为。
+
+兼容性开关只改变应用侧的判断，设备仍须运行 Android 17，模块的 aconfig 标志也须启用。公开的 user 构建只允许为可调试应用切换由目标 SDK 控制的变更；其他组合的限制见[兼容性框架工具](https://developer.android.com/guide/app-compatibility/test-debug)。
 
 ## 读写线程模型与取消路径
 
@@ -236,13 +253,13 @@ adb shell am compat reset 383671392 com.example.app
 - `connect()` 会阻塞到连接成功或失败，没有公开的超时参数。
 - `BluetoothSocket` 是线程安全的，另一个线程调用 `close()` 会立即中止进行中的操作并关闭套接字。
 
-因此，我们光取消协程或中断 Java 线程，还不足以让 `connect()`、`read()` 退出，取消处理最终要调用同一个 `BluetoothSocket.close()`。连接超时交给管理本次连接生命周期的任务执行：到达设定的截止时间后关闭当前套接字；下一次重试创建新的 `BluetoothSocket`，已关闭对象就此作废。
+因此，光取消协程或中断 Java 线程，不能保证 `connect()`、`read()` 或 `write()` 退出。取消时要关闭正在操作的那个 `BluetoothSocket`。如果连接任务到了截止时间还没连上，先让状态机核对当前会话和连接阶段，记下连接超时，再关闭这次尝试的套接字。重试时创建新套接字。
 
-状态机在这里承担串行接收事件、按规则转换连接状态的职责。我们先把一次连接会话拆成四个执行单元：
+状态机串行处理事件。一次连接会话可以拆成四个执行单元：
 
 | 执行单元 | 职责 | 约束 |
 | --- | --- | --- |
-| 连接任务 | 取消设备发现，执行阻塞的 `connect()` | 不在主线程运行；状态机可通过 `close()` 取消 |
+| 连接任务 | 有相应权限时取消设备发现，执行阻塞的 `connect()` | 不在主线程运行；状态机可通过 `close()` 取消 |
 | 读任务 | 独占 `InputStream.read()`，产生字节与退出事件 | 长期占用一个工作线程；不直接修改界面状态 |
 | 写队列 | 串行执行 `OutputStream.write()` | 有容量上限、取消策略和单次写入耗时记录 |
 | 状态机 | 顺序处理连接、关闭、读写失败和系统事件 | 不执行任何阻塞 I/O |
@@ -276,34 +293,34 @@ API 23 及以上的 `getMaxReceivePacketSize()` 与 `getMaxTransmitPacketSize()`
 
 ## 断线归因与状态机
 
-断线之后由谁来定原因？我们把这件事交给状态机。一个 `connected: Boolean` 装不下关闭意图、失败阶段和是否允许重连，所以连接事件至少要携带 `connectionId`，即应用为每次连接会话生成的短期唯一标识；每次创建新套接字都生成新值，新值同时代表新的连接代次。状态机只认当前 `connectionId`，旧标识的迟到事件直接丢弃，旧读线程在新连接成功后也就改不了状态。
+连接还没建立，用户就点了断开。另一种情况是用户仍希望保持连接，但这次 `connect()` 超时了。两次都要在本地调用 `close()`，只有后者还需要检查重试预算。一个 `connected: Boolean` 记不下这些区别。
 
-下表列出状态机接收的事件、各自的直接依据和对应的状态处理。
+我们给每个新套接字分配一个短期唯一的 `connectionId`，用它区分连接代次。状态机处理连接回调和超时事件时，先核对 `connectionId` 和所处阶段。旧任务只清理自己的资源。即使标识相同，已经进入 `Connected` 后才送达的连接超时事件也要丢弃。
 
 | 事件 | 直接证据 | 状态机处理 |
 | --- | --- | --- |
-| `LocalCloseRequested` | 业务先记录意图，再调用 `close()` | 进入 `Closing`，禁止自动重连 |
+| `LocalCloseRequested` | 用户断开或业务结束会话，先记录意图，再调用 `close()` | 连接中或已连接时进入 `Closing`；等待重试时取消计时并回到 `Idle`。均不自动重连 |
 | `EndOfStream` | 无本地关闭意图，`read()` 返回 `-1` | 记录 EOF，按当前重连预算处理 |
 | `ReadFailure` | 无本地关闭意图，读取抛 `IOException` | 记录读取阶段与异常类别 |
 | `WriteFailure` | 写入抛 `IOException` | 关闭当前套接字，避免继续使用只能读或只能写的连接 |
-| `ConnectFailure` | `connect()` 抛 `BluetoothSocketException` 或 `IOException` | API 34 及以上保留 [`BluetoothSocketException.getErrorCode()`](https://developer.android.com/reference/android/bluetooth/BluetoothSocketException)，进入等待或终止 |
+| `ConnectFailure` | `connect()` 失败，或当前连接尝试到达截止时间 | 超时先记原因再关闭套接字；失败时保留可用的错误码，按预算决定是否重试 |
 | `AdapterOff` | 观察到适配器状态关闭 | 主动关闭当前会话，等待适配器恢复 |
-| `PermissionLost` | 新操作前权限检查失败，或调用抛 `SecurityException` | 主动关闭会话，转到授权状态 |
+| `PermissionLost` | 操作所需权限未获授，或捕获 `SecurityException` 后确认缺少该权限 | 暂停相应操作；缺少连接所需权限时关闭会话，转到授权状态 |
 | `ProtocolTimeout` | 协议定义的响应截止时间到达 | 记为协议层事件，关闭套接字后再决定重连 |
 
-`EndOfStream` 到这一步仍只说明流结束。官方文档把连接丢失也映射到 `-1`，公开的关闭原因平台并未提供。记录 `IOException` 时，一段消息文本远远不够，所以我们至少保留发生阶段、异常类名、是否存在本地关闭意图和适配器状态。MAC 是蓝牙设备的硬件地址，完整 MAC、设备名和业务负载都要留在日志之外。
+`EndOfStream` 只说明流结束，`-1` 本身不带断开原因。记录 `IOException` 时，我们至少保留发生阶段、异常类名、是否存在本地关闭意图和适配器状态。完整的蓝牙设备地址（MAC）、设备名和业务负载都要留在日志之外。
 
-API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整数错误码，比异常消息文本更适合聚合；低版本和普通 `IOException` 仍按发生阶段与异常类别记录。在 Android 12（API 31）及以上设备上、应用目标 API 31 及以上时，连接操作需要 `BLUETOOTH_CONNECT` 运行时权限，扫描还涉及 `BLUETOOTH_SCAN`；旧目标与旧系统仍须按各自兼容权限模型检查，权限错误单独归类，避免混进传输失败。
+`connect()` 抛出的异常如果是 `BluetoothSocketException`，从 API 34 起可以用 [`getErrorCode()`](https://developer.android.com/reference/android/bluetooth/BluetoothSocketException) 取结构化错误码。低版本和普通 `IOException` 仍按发生阶段与异常类别记录。权限问题单独归类，尤其要区分连接和取消设备发现这两个操作。
 
 我们推荐的状态集合见表：
 
 | 状态 | 进入条件 | 允许的出口 |
 | --- | --- | --- |
-| `Idle` | 没有连接意图 | `Connecting` |
-| `Connecting` | 新套接字正在执行 `connect()` | `Connected`、`Backoff`、`Idle`、`PermissionRequired`、`AdapterOff` |
-| `Connected` | 连接成功且读写任务已启动 | `Closing`、`Backoff`、`PermissionRequired`、`AdapterOff` |
-| `Closing` | 已记录本地关闭意图 | `Idle` |
-| `Backoff` | EOF、连接失败、读写失败或协议超时 | `Connecting`、`Idle`、`PermissionRequired`、`AdapterOff` |
+| `Idle` | 没有连接意图或已停止重试 | `Connecting` |
+| `Connecting` | 新套接字正在执行 `connect()` | `Connected`、`Closing`、`Backoff`、`Idle`、`PermissionRequired`、`AdapterOff` |
+| `Connected` | 连接成功且读写任务已启动 | `Closing`、`Backoff`、`Idle`、`PermissionRequired`、`AdapterOff` |
+| `Closing` | 用户或业务要求结束会话 | `Idle` |
+| `Backoff` | EOF、连接失败、读写失败或协议超时后仍允许重试 | `Connecting`、`Idle`、`PermissionRequired`、`AdapterOff` |
 | `PermissionRequired` | 缺少 `BLUETOOTH_CONNECT` 等所需权限 | `Idle`、`Connecting` |
 | `AdapterOff` | Bluetooth 适配器关闭 | `Idle`、`Connecting` |
 
@@ -342,7 +359,13 @@ API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整
 
 初始等待、上限和尝试次数属于产品参数，由设备类型、前后台状态和用户等待预期决定。失败计数的清零也要挑时机：等连接持续稳定，或完成一次有效业务交换后再重置，更能减少短连接反复建立和断开。
 
-对已配对且地址已知的经典蓝牙（Bluetooth Classic）设备，我们断线后通常直接创建新的 RFCOMM 套接字即可。全量设备发现要扫描周围设备，只在确需时进行：带过滤条件、截止时间和停止条件，并把原因标记为 `reconnect`。执行 `connect()` 前还要调用 `BluetoothAdapter.cancelDiscovery()`，官方 API 文档说明，进行中的设备发现会显著拖慢新连接。
+对已配对、地址已知的经典蓝牙（Bluetooth Classic）设备，断线后通常可以直接创建新的 RFCOMM 套接字。设备发现由系统服务负责，即使应用没发起扫描，别处发起的发现也会拖慢 `connect()`。因此，官方建议在有权限时先调用 [`BluetoothAdapter.cancelDiscovery()`](https://developer.android.com/reference/android/bluetooth/BluetoothAdapter#cancelDiscovery())。适配器不在 `STATE_ON` 时它会返回 `false`，等适配器恢复后再检查连接条件。
+
+这里容易漏掉一个权限检查。设备运行 Android 12（API 31）及以上、应用目标 API 31 及以上时，连接已配对设备需要 `BLUETOOTH_CONNECT`，连取消发现也要单独检查 `BLUETOOTH_SCAN`。两者都是运行时权限。如果只拿到了连接权限，就不要直接调 `cancelDiscovery()`，也别把取消发现时的权限错误记成 `connect()` 失败。旧权限模型下，连接和取消发现分别检查 `BLUETOOTH` 和 `BLUETOOTH_ADMIN`。
+
+只有需要重新查找设备时才启动发现，设置截止时间和停止条件，记下 `scan_reason=reconnect`。经典蓝牙的 `startDiscovery()` 不接收过滤参数，应用可以在收到 `ACTION_FOUND` 时筛选设备，找到目标就停止发现。已有连接传输数据时也应避免发起发现，以免占用带宽。
+
+开始发现前还要核对[蓝牙权限指南](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)中的位置权限要求。设备和应用目标都达到 API 31 时，若用扫描结果推断位置，需要 `ACCESS_FINE_LOCATION`；只有能保证不做此用途时，才可在 `BLUETOOTH_SCAN` 上声明 `neverForLocation`，这可能滤掉部分 BLE 信标。兼容旧系统时还要留意 Android 10 和 11 上后台服务发现设备所需的 `ACCESS_BACKGROUND_LOCATION`。
 
 协议层也要决定断线后的数据处理：
 
@@ -358,11 +381,15 @@ API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整
 
 ### 后台连续连接
 
-应用要在后台持续与外部设备传输数据时，按场景评估 `connectedDevice` 前台服务或配套设备管理器（Companion Device Manager）；普通后台线程对进程被系统保留的优先级没有帮助。
+只开一个后台线程不会提高进程的存活优先级。应用要在后台持续与外部设备传输数据时，可以按场景评估 `connectedDevice` 前台服务或配套设备管理器（Companion Device Manager，CDM）。
 
-[前台服务类型文档](https://developer.android.com/develop/background-work/services/fgs/service-types#connected-device) 要求在 Android 14 及以上设备上、应用目标 API 34 及以上时，在服务上声明 `android:foregroundServiceType="connectedDevice"`，并在清单中声明 `FOREGROUND_SERVICE_CONNECTED_DEVICE`；基础 `FOREGROUND_SERVICE` 权限及前台服务启动限制也仍适用。启动服务时还要满足文档列出的至少一项运行前提；已授予 `BLUETOOTH_CONNECT` 的应用可满足蓝牙连接场景的这一条件。
+在 Android 14 及以上设备上，目标 API 34 及以上的应用使用[连接设备前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types#connected-device)时，要在服务上声明 `android:foregroundServiceType="connectedDevice"`，并在清单中声明 `FOREGROUND_SERVICE` 和 `FOREGROUND_SERVICE_CONNECTED_DEVICE`。调用 `startForeground()` 前还要满足至少一项运行前提，已获授 `BLUETOOTH_CONNECT` 就满足其中一项。缺少服务类型权限或不满足运行前提可能抛出 `SecurityException`。这项授权也不能豁免[后台启动限制](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)：在 Android 12 及以上设备上，目标 API 31 及以上的应用通常不能从后台启动前台服务，除非符合规定的例外条件。
 
-前台服务改变的是进程执行条件，`BluetoothSocket.read()` 的 EOF 语义、扫描和重连的约束都维持原样。用户主动断开、权限撤销或预算用尽后，我们应停止连接任务和不再需要的前台服务。若使用配套设备管理器，恢复流程要按设备进入或离开通信范围的事件设计，旧套接字跨进程存活这条路走不通。
+[CDM 配对](https://developer.android.com/develop/connectivity/bluetooth/companion-device-pairing)从 API 26 起可用。建立关联不会自动建立 RFCOMM 连接。设计恢复流程时，要分清两类[设备事件](https://developer.android.com/reference/android/companion/DevicePresenceEvent)：经典蓝牙按设备连接和断开触发通知，低功耗蓝牙（BLE）可以通过扫描判断设备是否进入或离开范围。对端回到附近但尚未连接时，不能指望收到经典蓝牙的连接通知来发起第一次重连。
+
+要观察已关联设备，先检查 `FEATURE_COMPANION_DEVICE_SETUP`，声明 `REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE`，并实现 `CompanionDeviceService`。[`CompanionDeviceManager`](https://developer.android.com/reference/android/companion/CompanionDeviceManager) 从 API 31 起提供 `startObservingDevicePresence(String)`。这个重载在 API 36 弃用；从 API 36 起改用 `startObservingDevicePresence(ObservingDevicePresenceRequest)`，通过 `onDevicePresenceEvent()` 接收事件。
+
+进程重启后要重新核对连接条件，不能复用旧套接字。前台服务不会改变 EOF 语义，也不会取消扫描和重连限制。用户主动断开、连接权限撤销或预算用尽后，应停止连接任务和不再需要的前台服务。
 
 <!-- gracker-diagram: a271-08-background-execution-and-permissions -->
 ![后台连续连接与蓝牙授权分别满足前提](../../assets/diagrams/ch24/a271-08-background-execution-and-permissions.png)
@@ -385,9 +412,9 @@ API 34 及以上的 `BluetoothSocketException.getErrorCode()` 提供结构化整
 | 扫描 | `scan_reason`、`scan_duration_ms`、`filter_present` | 与 11.4 的扫描功耗分析关联 |
 | 系统 | `adapter_state`、`permission_state`、`app_importance`、`battery_saver` | 区分系统状态与传输失败 |
 
-遥测是应用自动采集并上报的运行指标。`connection_id` 用应用生成的短期随机标识。若必须按设备族聚合，优先上传非唯一的产品型号或固件大版本；需要识别同一设备产生的重复事件时，用定期更换的密钥生成一个标识，它只在指定业务范围内有效，从它也推不回设备地址。`build_fingerprint_group` 同样取粗粒度构建分组。完整构建指纹、完整 MAC、设备名、广播负载和业务数据一律留在端上。
+遥测是应用自动采集并上报的运行指标。`connection_id` 用应用生成的短期随机标识。按设备族聚合时，优先上传非唯一的产品型号、固件大版本和粗粒度的 `build_fingerprint_group`。需要识别同一设备的重复事件时，可以用定期更换的密钥生成限于当前业务的短期标识。密钥轮换本身不能保证匿名，时间戳和型号等字段组合后仍可能[关联到同一设备](https://developer.android.com/identity/user-data-ids)。完整构建指纹、完整 MAC、设备名、广播负载和业务数据一律留在端上。
 
-Perfetto 是 Android 的系统跟踪工具，BatteryStats 统计设备电量使用；把二者与应用跟踪放到一起，我们可以核对断线后的线程、唤醒锁、扫描和重连是否仍在运行。Perfetto 中的 Bluetooth 与电源时间轴随设备实现变化，测试脚本先枚举当前设备可用数据源，再选择分析字段，时间轴名称以当场枚举结果为准。
+在 Android 10（API 29）及以上设备上，可以用 [Perfetto](https://developer.android.com/topic/performance/tracing) 查看线程调度，结合应用事件和 [`dumpsys batterystats`](https://developer.android.com/tools/dumpsys#battery) 的电量统计，核对断线后是否还有线程活动、唤醒锁、扫描或重连。采集前用支持 `--query` 的 `perfetto` 查询设备上可用的数据源。采集后再打开跟踪文件，确认有哪些蓝牙和电源轨道。数据源列表不能直接当作轨道名清单，缺少某条轨道也不能据此断定没有发生扫描。
 
 读观测数据时，我们把两种情况分开：没有业务数据，和读线程已经退出。空闲连接长时间阻塞在 `read()` 是正常形态，本地关闭后仍未退出、或连接换代后旧线程仍存活，才是需要告警的异常。
 
@@ -398,24 +425,25 @@ Perfetto 是 Android 的系统跟踪工具，BatteryStats 统计设备电量使�
 
 ## Android 17 适配测试表
 
-这张表我们要在 Android 17 设备上同时覆盖设备版本、目标 SDK、兼容性开关和断开来源；表中的 `sdk_int` 表示设备 API 级别，`target_sdk` 表示应用的目标 SDK。
+在 Android 17 设备上，先区分两种测试。验证框架分支时，要确认 RFCOMM 底层读取返回了负值，并且模块开关已启用。如果只能从应用侧观察断线，就检查读任务有没有退出、状态机有没有重复处理，不凭一次异常推断兼容性开关是否生效。
 
 | 维度 | 覆盖项 | 通过标准 |
 | --- | --- | --- |
-| 目标 SDK | 36、37 | 在 RFCOMM 底层负返回值且模块开关启用的对照中，36 默认旧异常分支、37 默认 EOF 分支都能终止读任务；其他 I/O 错误仍可抛异常 |
-| 兼容性开关 | `targetSdkVersion 36` 强制启用、`targetSdkVersion 37` 强制禁用、重置默认值 | 相同 APK 可隔离 383671392 的影响，测试后没有遗留覆盖 |
+| 目标 SDK | 36、37，无兼容性覆盖 | 满足上述分支条件时，目标 36 抛 `IOException`，目标 37 返回 `-1`；两者都结束读任务 |
+| 兼容性开关 | 目标 36 强制启用、目标 37 强制禁用、重置默认值 | 每次切换后重新启动应用并建连；同样的负返回值在启用时转为 `-1`，禁用时转为 `IOException`，测试后清除覆盖 |
 | 套接字类型 | RFCOMM、LE CoC | RFCOMM 处理新 EOF；LE CoC 原有 EOF 行为没有回归 |
-| 本地关闭 | 用户断开、会话销毁、连接超时取消 | 先记录关闭意图，结果为 `LocalClose`，不触发自动重连 |
+| 本地关闭 | 用户断开、会话销毁 | 先记录意图再关闭，不自动重连；有读任务且分类时已看到关闭请求，读任务报告 `LocalClose` |
+| 连接超时 | `connect()` 尚未完成时到期、连接成功后才收到超时事件 | 前者取消本次连接，按预算决定是否重试，不等待读任务退出事件；后者不关闭已建立的连接 |
 | 远端与无线连接 | 对端关闭、对端进程退出、设备关机、距离与干扰 | `EndOfStream` 或 `IoFailure` 都能终止当前连接 |
 | 连接换代 | 旧连接退出延迟到新连接成功之后 | 旧 `connectionId` 事件不能修改新连接状态 |
 | Bluetooth 状态 | 手动关闭和重新开启适配器 | 关闭时停止连接与扫描，恢复后按业务意图决定是否连接 |
 | 飞行模式 | Bluetooth 随飞行模式关闭、用户在飞行模式中重新开启 Bluetooth | 以实际适配器状态为准，不把飞行模式直接等同于 Bluetooth 关闭 |
-| 权限 | 启动前拒绝、连接期间撤销、重新授权 | 不循环请求或重连；授权后创建新套接字 |
+| 权限 | 仅有连接权限、启动前拒绝、连接期间撤销、重新授权 | 缺扫描权限时不调用 `cancelDiscovery()`；缺连接权限时不循环请求或重连，恢复连接时创建新套接字 |
 | 后台执行 | 进入后台、停止前台服务、进程被系统终止 | 状态与通知一致，恢复流程不复用失效套接字 |
 | 写入阻塞 | 对端暂停读取、写队列达到容量限制 | 主线程不阻塞，截止时间和拒绝策略生效 |
 | 协议分帧 | 半包、粘包、超长长度、校验失败 | 解析器不把一次 `read()` 当作一帧，错误路径可关闭会话 |
 
-每个用例至少记录 `sdk_int`、`target_sdk`、兼容性开关状态、`connection_id`、`read_exit_reason` 和重试终止原因。远端关闭在不同蓝牙控制器芯片、固件和时序下可能表现为 EOF 或异常，所以我们的断言检查的是状态机结果，底层表现为 EOF 还是异常都算通过。
+每个用例记录设备 API 级别 `sdk_int`、应用目标 SDK `target_sdk`、兼容性开关状态、`connection_id` 和重试终止原因。有读任务时记录 `read_exit_reason`；若连接阶段就超时，记录 `connect_result` 和 `connect_duration_ms`，不要填一个并未发生的读退出原因。
 
 ## 与相邻章节的分工
 
@@ -427,16 +455,16 @@ Perfetto 是 Android 的系统跟踪工具，BatteryStats 统计设备电量使�
 
 ## 检查清单
 
-- `InputStream.read()` 同时处理正数字节数、`-1` 和 `IOException`。
+- 用非空数组调用 `read(buffer)` 时处理正数字节数、`-1` 和 `IOException`；无参 `read()` 读到 `0` 时保留这个字节。
 - 不把 `-1` 直接命名为远端正常关闭；本地关闭意图在 `close()` 前记录。
 - `connect()`、`read()`、`write()` 都不在主线程或界面回调中执行。
-- 取消协程或线程时会调用同一套接字的 `close()`，连接超时后创建新套接字。
+- 取消协程或线程时会调用同一套接字的 `close()`，连接超时后若要重试，创建新套接字。
 - RFCOMM 解析器支持半包、粘包和非法长度，不依赖单次 `read()` 划分消息。
 - 写入使用有界串行队列，并记录写入耗时、队列深度和失败阶段。
 - 每次连接使用新 `connectionId`，旧连接迟到事件不会覆盖当前状态。
 - 重连有连接、次数、总时间、扫描和数据重放预算。
-- Bluetooth 关闭、权限撤销、用户断开和预算耗尽都会停止重连。
-- Android 17 / API 37 用例覆盖默认分支与兼容性开关对照。
+- 蓝牙关闭、连接权限撤销、用户断开和预算耗尽都会停止重连；调用 `cancelDiscovery()` 前单独检查发现权限。
+- Android 17 / API 37 用例覆盖默认分支与兼容性开关对照，每次切换后重新建连。
 - 遥测不上传完整 MAC、设备名、广播负载或业务数据。
 
 ## 全文小结
