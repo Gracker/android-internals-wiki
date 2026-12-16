@@ -2,7 +2,7 @@
 title: 响应速度原理、场景与案例
 chapter: '8.1'
 section: '8.1'
-status: ready-for-review
+status: finalized
 last_body_apply_at: '2026-12-16T07:20:55+08:00'
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
@@ -162,12 +162,12 @@ sources:
   path: https://blog.duolingo.com/android-app-performance/
 - type: reference
   path: https://web.dev/articles/inp
-last_verified: '2026-12-08'
-last_source_verified_at: '2026-12-08T08:18:04+08:00'
-last_review_finalize_at: '2026-12-08T08:18:04+08:00'
+last_verified: '2026-12-16'
+last_source_verified_at: '2026-12-16T10:42:19+08:00'
+last_review_finalize_at: '2026-12-16T10:42:19+08:00'
 last_deep_review_at: '2026-11-13T08:42:16+08:00'
-last_verified_against: AOSP android-17.0.0_r1 ProcessCpuTracker/Object/Monitor/InputDispatcher/Looper/ViewRootImpl/View/MotionEvent/MotionPredictor/JNI and ART thread/heap; android17-6.18-2026-06_r6 loadavg/proc/schedstat; pinned Perfetto android.input; Android Developers TTID/TTFD/Baseline Profiles build and installation channels/Display/Vitals/ANR/MessageQueue/Fragment/ViewPager2 docs; Perfetto FrameTimeline; Reddit/Gmail Wear OS/Disney+/Duolingo primary case reports
-verification_scope_note: 已核对全文关键来源，复核 Load/CPU 分母、TOTAL 的 iowait 计入及截断精度，并执行 r1 原样格式化方法的合成计数器测试；输入 SQL 在官方历史测试 trace 上用 v58.2 内置库和 r1 模块执行，搜索 Flow 通过 JVM 虚拟时间测试。未在 Android 设备上复现实验，未验证具体安装渠道的编译状态；历史日志与案例比例不代表 Android 17 实测收益。
+last_verified_against: AOSP android-17.0.0_r1 (InputDispatcher, ViewRootImpl, View, Choreographer, Activity, ActivityMetricsLogger, ActivityStarter, ActivityThread, MessageQueue, AppWidgetServiceImpl, ART, Perfetto android.input); kernel android17-6.18-2026-06_r6; AndroidX 35d8f1dda494fcd09f52177d9dd54bc65f9929de; Android Developers, Google Play vitals, Perfetto FrameTimeline, web.dev, kotlinx.coroutines; Reddit, Gmail Wear OS, Disney+, Duolingo
+verification_scope_note: 已按 Android 17 r1 核对输入分发、遍历与呈现、启动日志、ANR、配置变更和 Widget 边界。用 Perfetto 历史测试 trace 复跑两套输入 SQL；在 JVM 上测试 Flow 取消与 CPU 计数器格式，在 API 35 桩上编译 Widget 片段。未在 Android 设备上复测应用、显示时延或安装渠道的编译状态，案例数据不代表 Android 17 实测收益。
 last_idle_audit_at: '2026-10-12T10:35:33+08:00'
 related_chapters:
 - '2.3'
@@ -189,7 +189,7 @@ consolidated_from:
 
 # 响应速度原理、场景与案例
 
-一次点击从手指落下走到画面变化，中间要穿过输入系统、应用主线程、渲染和显示合成。延迟可能出在任何一段，所以响应速度的排查要先把起点、终点和各段负责的线程定清楚，再判断延迟来自主线程工作、异步依赖、IPC、I/O 还是调度。这篇文章按这个顺序展开：先定端点，再拆路径，最后用真实案例收尾。
+按钮点下去，按压态马上就亮了，详情页却迟迟没出来。要查这次点击慢在哪里，先把两段时间分开：用户等了多久才看到按钮响应，又等了多久才看到目标内容？再沿着输入分发、应用主线程、渲染和显示合成往下查，看看时间花在计算、异步依赖、IPC、I/O 还是等 CPU。
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
@@ -197,7 +197,7 @@ consolidated_from:
 
 ### 响应速度要量哪一段
 
-拿到“响应慢”的反馈时，我们首先要量出这段延迟有多长、落在哪一段。响应速度描述从用户操作到界面出现可见反馈所经历的延迟；动手测量前，先回答三个问题：起点在哪里，终点在哪里，这次交互以按下、抬手还是业务结果算完成。
+起点和终点要成对选。按下、抬手、点击回调开始是三个不同的时刻；到了终点，也要说清楚用户看到的是操作确认，还是业务结果。
 
 以同一个按钮为例，至少有两种合理的量法：
 
@@ -205,7 +205,7 @@ consolidated_from:
 - 点击结果：从 `ACTION_UP` 的事件时间开始，到包含操作结果的帧实际呈现为止。Android 的普通 `View` 通常在抬手后才确认点击；这里选择 `ACTION_UP` 是本指标的约定。键盘、无障碍和其他业务入口应分别定义起点，各自的业务耗时按各自的交互约定起算。
 
 
-拖动和滚动要换一种测法：逐个考察输入样本与对应画面更新之间的 event-to-photon（事件采样到画面发光） 延迟，并观察整段手势中的延迟分布是否稳定。只记录“手指开始移动到列表开始滚动”这一个数，手势中段偶发的延迟波动就看不见了。
+拖动和滚动要换一种测法：在软件 trace 中，把各个输入样本对到采用它们的帧，量到帧呈现为止，并观察整段手势中的延迟分布是否稳定。只记录“手指开始移动到列表开始滚动”这一个数，手势中段偶发的延迟波动就看不见了。
 
 启动场景有两个现成的端点。TTID（Time to Initial Display）量的是从启动请求到首帧显示，TTFD（Time to Full Display）量的是从启动请求到应用报告内容已经完整呈现。一个回答“画面出来没有”，一个回答“内容完整可用没有”，我们按要回答的问题选端点。
 
@@ -221,7 +221,7 @@ consolidated_from:
 
 `MotionEvent.getEventTimeNanos()` 在 API 34 才成为公开 API；Android 12–13 可使用毫秒精度的 `getEventTime()`，历史样本也要保留对应时间。两者使用不含深度睡眠时间的 uptime 时钟，要和含 suspend 的 boottime 时间戳对上，得先做时钟快照换算。纳秒单位代表的只是单位粒度，和测量准确度是两回事。
 
-这些时间接近输入样本的时间基准，离手指接触屏幕玻璃的物理时刻还差一段；帧的 present 信号也只说明到了呈现这一步，面板像素是否已经完成发光，要另找依据。所以我们测实验室级 touch-to-photon（触摸到画面发光） 延迟，要靠高速相机、光电传感器或厂商显示链路 trace；普通应用采集的 Perfetto 更适合定位软件路径中的耗时阶段。
+事件时间不等于手指刚碰到玻璃的物理时刻，帧的 present 信号也不能告诉我们面板像素何时发光。实验室测 touch-to-photon（触摸到画面发光）延迟要靠高速相机、光电传感器等外部测量，厂商显示轨迹可以辅助对齐。普通应用采集的 Perfetto 更适合定位软件路径中的耗时。
 
 
 ### RAIL 在 Android 中怎样使用
@@ -230,16 +230,16 @@ consolidated_from:
 
 | RAIL 项 | Web 文档口径 | Android 中可借鉴的做法 | 不应照搬的部分 |
 | --- | --- | --- | --- |
-| Response | 输入后 100 ms 内响应 | 为交互设定可见反馈的长尾延迟目标 | 100 ms 不是 Android API 或 ANR 的硬阈值 |
-| Animation | Web 主线程约 10 ms 产出一帧 | 以 FrameTimeline 的 expected deadline 判断是否按时 | 10 ms 预留了浏览器渲染时间，不能当作 Android 通用帧预算 |
-| Idle | 空闲任务分块，每块不超过约 50 ms | 将可延后的工作切片，并在片间返回事件循环，让交互获得执行机会 | 50 ms 的主线程任务仍可能跨过多个高刷新率帧期限 |
-| Load | 慢 3G、中低端手机的首次可交互约 5 s，后续约 2 s | 区分首屏反馈与完整可用状态 | Web 网络条件下的 load 目标不等于 Android 启动告警 |
+| Response | 点击等离散输入以 100 ms 内给出可见响应为目标，拖动和滚动另看帧节奏 | 为交互设定可见反馈的长尾延迟目标 | 100 ms 不是 Android API 或 ANR 的硬阈值 |
+| Animation | 按 60 fps 估算，Web 每帧留给动画的时间不超过 10 ms | 以 FrameTimeline 的 expected deadline 判断是否按时 | 10 ms 预留了浏览器渲染时间，不能当作 Android 通用帧预算 |
+| Idle | 空闲任务分块，每块不超过 50 ms | 将可延后的工作切片，并在片间返回事件循环，让交互获得执行机会 | 50 ms 的主线程任务仍可能跨过多个高刷新率帧期限 |
+| Load | 慢 3G、中端手机首次加载到可交互不超过 5 s，后续加载少于 2 s | 区分首屏反馈与完整可用状态 | Web 网络条件下的 load 目标不等于 Android 启动告警 |
 
-Android 动画和滚动应以系统为当前帧分配的 deadline（截止时间） 为准。60 Hz 屏幕的刷新周期约为 16.67 ms，120 Hz 约为 8.33 ms；留给应用 CPU 的时间通常更少，因为 RenderThread、GPU、SurfaceFlinger 和显示提交还要继续工作。从 Android 12（API 31）开始，Perfetto FrameTimeline 在受支持的窗口路径上给出 expected timeline（预期时序） 和 actual timeline（实际时序），也就是系统预期的时序与实际执行的时序；我们直接比较这两条时序，比套用固定的 16 ms 可靠。
+60 Hz、120 Hz 屏幕的刷新周期分别约为 16.67 ms、8.33 ms。刷新周期不等于应用主线程可用的 CPU 时间，RenderThread、GPU 和显示合成也有各自的工作和期限。Android 12（API 31）起，在支持的窗口上，可以直接对照 Perfetto FrameTimeline 的 expected 和 actual 轨道，看这一帧是否赶上了系统给它的截止时间。
 
 使用前先确认目标 Surface 的覆盖范围。[FrameTimeline 官方文档](https://perfetto.dev/docs/data-sources/frametimeline) 注明暂不支持 SurfaceView。视频或游戏通过独立 Surface 输出内容时，宿主窗口的帧结束只说明宿主这一段走完了，该内容有没有呈现，要另查对应图层的 buffer、fence 和显示呈现记录。
 
-支持 Adaptive Refresh Rate（ARR，自适应刷新率）的设备还会动态改变刷新节奏。ARR 从 Android 15 QPR1 开始面向满足 HAL 等条件并启用该能力的设备提供，是否生效仍取决于设备显示能力、系统策略以及应用或窗口的帧率请求。Android 16 增加了 `Display.hasArrSupport()` 和 `Display.getSuggestedFrameRate(int)` 等查询能力。解释数据时仍需结合当前帧率、应用请求的帧率和 FrameTimeline——设备未必一直跑在最高刷新率上。
+支持 Adaptive Refresh Rate（ARR，自适应刷新率）的设备还会动态改变刷新节奏。ARR 从 Android 15 QPR1 开始面向满足 HAL 等条件并启用该能力的设备提供，是否生效仍取决于设备显示能力、系统策略以及应用或窗口的帧率请求。从 Android 16（API 36）起，可用 `Display.hasArrSupport()` 查支持情况。`Display.getSuggestedFrameRate(int)` 只接受 `FRAME_RATE_CATEGORY_NORMAL` 或 `FRAME_RATE_CATEGORY_HIGH`，返回对应类别的建议值，不是当前实测帧率。解释数据时仍需结合当前帧率、应用请求的帧率和 FrameTimeline——设备未必一直跑在最高刷新率上。
 
 
 ### 触摸到显示的完整路径
@@ -309,7 +309,9 @@ flowchart LR
 
 #### 应用接收、排队与 ACK
 
-应用侧的 `NativeInputEventReceiver` 监听 `InputChannel` 文件描述符，并将输入消息转换为 Java `InputEvent`。窗口接收端通常绑定主线程 Looper（消息循环）；事件随后进入 `ViewRootImpl` 的输入阶段，依次经过窗口前处理、IME、View 后处理等环节，最后到达 `View.dispatchTouchEvent()`。
+`NativeInputEventReceiver` 监听 `InputChannel` 的文件描述符。应用窗口的接收端通常绑定主线程 Looper。收到事件后，`ViewRootImpl` 会按事件类型选入口，并非每次触摸都要先等输入法（IME）。
+
+以 r1 的普通触摸为例，`QueuedInputEvent.shouldSkipIme()` 对来自 `SOURCE_CLASS_POINTER` 的 `MotionEvent` 返回 `true`。常规窗口接收路径没有额外设置 `FLAG_SKIP_IME`，`deliverInputEvent()` 可直接从 `mFirstPostImeInputStage` 开始。事件继续传到根 View 的 `dispatchPointerEvent()`，其中触摸事件走 `dispatchTouchEvent()`。按键等其他事件可能走不同路径。排查点击时，先看实际经过的输入阶段，再判断是否有输入法等待。
 
 这一段至少包含三类等待：
 
@@ -325,7 +327,7 @@ flowchart LR
 
 #### 状态变更与帧调度
 
-调用 `invalidate()`、`requestLayout()` 或改变 Compose 状态，会促使窗口安排后续遍历。`ViewRootImpl.scheduleTraversals()` 会向 `Choreographer` 投递 traversal callback（遍历回调），并在消息队列中设置同步屏障。队列扫描到屏障时，可跳过其后的同步消息寻找异步消息；屏障前已到期的同步消息仍可执行，正在运行的消息也不会被抢占。这里的“异步”只是消息标志，与后台线程执行是两回事。
+View 需要重绘或重新布局时，可以通过 `invalidate()` 或 `requestLayout()` 请求更新。Compose 则要看状态在哪个阶段被读取，状态变化未必触发布局或重绘。`ViewRootImpl.scheduleTraversals()` 会先在消息队列中设置同步屏障，再向 `Choreographer` 投递 traversal callback（遍历回调）。队列扫描到屏障时，可跳过其后的同步消息寻找异步消息；屏障前已到期的同步消息仍可执行，正在运行的消息也不会被抢占。这里的“异步”只是消息标志，与后台线程执行是两回事。
 
 <!-- gracker-diagram: ch08-01-sync-barrier-scope -->
 ![同步屏障只影响队列扫描](../../assets/diagrams/ch08/ch08-01-sync-barrier-scope.png)
@@ -357,7 +359,7 @@ View 体系的 traversal 按窗口和脏状态按需执行 measure、layout、dr
 
 ### 用一组时间点定位延迟
 
-实际排查时，我们按里程碑记录各自的真实区间；`t0 → t7` 这样的串行顺序只是预设，以 trace 里实际看到的为准：
+把同一次交互的时间点标在 trace 上。下表列出的是观察位置，行与行之间的工作可能重叠：
 
 | 里程碑 | 含义 | 主要证据 |
 | --- | --- | --- |
@@ -377,7 +379,7 @@ View 体系的 traversal 按窗口和脏状态按需执行 measure、layout、dr
 - `ACK received - finish` 长：检查回传与系统接收线程。
 - 帧请求到可执行帧槽、UI 工作、RenderThread、GPU 与合成各自单独计时，再按依赖连接；并行区间相加会重复计时。
 
-回到 trace 上，批量 MOVE 可以在 `doFrame` 的 input 阶段才消费，所以帧开始可能早于消费和 ACK；`PerformClick` 又可能晚于 ACK。“doFrame 开始减 ACK”只在部分时序下才是帧调度等待；`DrawFrame` 返回到 present 之间还排着 GPU 与合成的工作，整段记成 SurfaceFlinger 耗时会高估它。present fence 对物理显示器通常表示该帧开始出现在屏幕，或开始传输到面板，仍有面板扫描与发光过程。
+回到 trace 上，批量 MOVE 可以在 `doFrame` 的 input 阶段才消费，所以帧开始可能早于消费和 ACK；`PerformClick` 又可能晚于 ACK。“doFrame 开始减 ACK”只在部分时序下才是帧调度等待；`DrawFrame` 返回到 present 之间还排着 GPU 与合成的工作，整段记成 SurfaceFlinger 耗时会高估它。present fence 对物理显示器通常表示该帧开始出现在屏幕，或开始传输到面板，仍有面板扫描与发光过程。虚拟显示的 fence 表示输出 buffer 已写完、可以读取；如果旧适配层声明 present fence 不可靠，就不能拿它做精确计时。
 
 <!-- gracker-diagram: ch08-01-milestones-not-linear-timestamps -->
 ![输入与帧的里程碑允许交叠](../../assets/diagrams/ch08/ch08-01-milestones-not-linear-timestamps.png)
@@ -388,9 +390,9 @@ View 体系的 traversal 按窗口和脏状态按需执行 measure、layout、dr
 
 ### Perfetto：直接查询 input 到 present
 
-在 Perfetto 里，我们可以用 `android.input` 模块直接把输入事件查到 present。下面核对的是 AOSP `android-17.0.0_r1` 这版的 SQL。`android_input_events` 依赖 `sendMessage` / `receiveMessage`、输入处理等 atrace 切片及帧数据；只启用 input proto 与 FrameTimeline 数据源，未必满足这些条件。缺少完整传输四阶段时，事件可能整行缺失；帧关联失败则相关列可能为 `NULL`。看到空表，我们先回到数据源和切片条件排查；“没有输入”与“零延迟”都是数据齐全后才说得出的结论。
+Perfetto 的 `android.input` 模块可以为输入事件找出候选呈现帧。`INCLUDE` 加载的是当前 Trace Processor 自带的模块，下面对字段和关联逻辑的解释以 AOSP `android-17.0.0_r1` 的 `input.sql` 为准。`android_input_events` 依赖 `sendMessage` / `receiveMessage`、输入处理等 atrace 切片及帧数据；只启用 input proto 与 FrameTimeline 数据源，未必满足这些条件。缺少发送、接收、回传完成消息、系统收到完成消息中的任一环节时，事件可能整行缺失；帧关联失败则相关列可能为 `NULL`。查不到记录，先检查进程名、数据源和切片是否匹配。空表既不能证明没有输入，也不能记成零延迟。
 
-下面的 SQL 按 dispatch 到系统收到 ACK 的往返时间选出指定进程中最慢的 50 行，并保留通道、序号、输入 ID、候选帧和推测标志，供后续复核：
+先把 `com.example.app` 换成 trace 中实际接收输入的进程名。下面的 SQL 按 dispatch 到系统收到 ACK 的往返时间选出指定进程中最慢的 50 行，并保留通道、序号、输入 ID、候选帧和推测标志，供后续复核：
 
 ```sql
 INCLUDE PERFETTO MODULE android.input;
@@ -405,6 +407,9 @@ SELECT upid, pid, process_name, thread_name AS finish_thread_name,
   event_channel, event_seq, dispatch_ts, receive_ts, receive_track_id,
   input_event_id AS candidate_input_event_id,
   event_action AS candidate_action,
+  dispatch_latency_dur / 1e6 AS dispatch_to_receive_ms,
+  handling_latency_dur / 1e6 AS receive_to_finish_ms,
+  ack_latency_dur / 1e6 AS finish_to_ack_ms,
   total_latency_dur / 1e6 AS dispatch_to_ack_ms,
   end_to_end_latency_dur / 1e6 AS candidate_read_to_present_ms,
   frame_id AS candidate_surface_frame_token, is_speculative_frame,
@@ -423,7 +428,7 @@ LIMIT 50;
 <!-- gracker-diagram: ch08-01-sql-latency-origins -->
 ![Perfetto 两种延迟列的起止点](../../assets/diagrams/ch08/ch08-01-sql-latency-origins.png)
 
-图：往返时间解释输入协议处理，read 到候选呈现解释软件链路候选。列名相似，做差之前先确认两段区间各自的含义。示例列出原始候选附件；附件歧义可放大行数，统计往返需另按消息身份去重。
+图：输入往返和读入到候选呈现的起点、终点都不同。一次传输可能关联到多行，统计往返耗时前先按进程实例、通道、序号和收发时间去重。
 
 r1 还存在实现限制：最终帧连接只按 `event_seq`，未同时约束 channel；选择非丢弃显示帧的子查询缺少进程过滤与显式排序。多窗口、多个通道、丢帧或并发输入时，我们要回查完整身份与实际采用的 buffer；产品验收另定标准，这条查询作为排查线索更合适。此处说明固定版本的实现，其他 processor 版本应重新核对。
 
@@ -432,12 +437,17 @@ r1 还存在实现限制：最终帧连接只按 `event_seq`，未同时约束 c
 
 图：r1 的两种候选路径都不证明业务反馈内容。多通道连接和显示帧选择还有实现限制，离验收真值还差一层校验。
 
-示例已在官方输入测试 trace 上用 Perfetto v58.2 内置库和 r1 SQL 分别执行：均可返回输入行，覆盖候选帧、推测关联与帧为 NULL 的情况。这只验证查询本身和它覆盖到的数据情况，目标应用自己的响应性能还要另测。
+复现时，下载 [Perfetto 的历史输入测试 trace](https://storage.googleapis.com/perfetto/test_data/android_input_tracing_e2e_latency.pb.gz-64dd6dbf77f707e755efc0d9a32feecb44a0bfe6c05432bb3932ea5126587e3c)，用文末的 SHA-256 校验和核对文件。在 Trace Processor v58.2 上先用下面两个进程名分别运行上面的查询，再把第一行 `INCLUDE` 换成文末 r1 `input.sql` 的完整内容，分别检查两个进程：
+
+- `com.android.settings`：两种写法各返回两行，`is_speculative_frame` 都是 `1`。能查到候选帧，还不能确认用户看到了哪项操作的结果。
+- `com.android.systemui`：各返回两行，候选帧均为 `NULL`。输入往返仍有记录，只是缺少帧关联。
+
+保留占位包名 `com.example.app` 时，两次查询都是零行。这组样本用来检查查询和缺失值的含义，不代表 Android 17 设备的响应速度。
 
 Perfetto UI 中可按以下顺序核对：
 
-1. 用进程实例、通道、序号与原始消息时间定位 InputDispatcher 和应用接收事件；input event id 在此属于待核验附件，单独当全局身份用会出错。
-2. 沿 `receive_track_id → thread_track.utid → thread` 找到实际接收线程，再查看 thread state（线程状态）；公开 `thread_name` 来自应用发送 FINISHED 的线程，未必就是接收线程。区分 Running、Runnable、Sleeping 和不可中断 I/O。
+1. 用进程实例、通道、序号与原始消息时间定位 InputDispatcher 和应用接收事件；再核验关联到的 input event id，不能只凭这个 ID 认定是同一次交互。
+2. 沿 `receive_track_id → thread_track.utid → thread` 找到实际接收线程，再查看 thread state（线程状态）；表里的 `thread_name` 来自应用发送 FINISHED 的线程，未必就是接收线程。区分 Running、Runnable、Sleeping 和不可中断睡眠；后者是否在等 I/O 还要看阻塞位置和 I/O 记录。
 3. 展开应用 FrameTimeline 的 expected / actual 轨道，确认关联的 frame id 和 jank type。
 4. 查看 `Choreographer#doFrame`、`performTraversals`、RenderThread `DrawFrame`、GPU 工作与 fence。
 5. 延伸到 SurfaceFlinger 和 HWC，确认应用 buffer 是否被该显示帧采用。
@@ -449,35 +459,37 @@ Perfetto UI 中可按以下顺序核对：
 
 ### Capacity 与 Jitter
 
-AOSP 的 [Evaluate performance](https://source.android.com/docs/core/tests/debug/eval_perf) 将系统性能问题分为 capacity（资源容量） 和 jitter（偶发抖动） 两类。
+AOSP 的 [Evaluate performance](https://source.android.com/docs/core/tests/debug/eval_perf) 建议从两个角度看系统性能：capacity（资源容量）和 jitter（偶发抖动）。
 
 我们按这个分类先看 capacity：它表示一段时间内可用的 CPU、GPU、I/O 和内存带宽等资源总量。如果布局、绘制或计算在稳定状态下持续超过 deadline，多半是资源容量不足，或者工作量本身就太大。
 
-Jitter 则是偶发工作阻塞了用户能感知到的执行路径，常见来源包括调度延迟、IRQ 和 softirq（软件中断）、长时间禁止抢占的代码区间、锁竞争、Binder 等待、I/O、CPU idle 状态切换和 page cache（页缓存） 波动。提高 CPU 或 GPU 频率或许能缩短计算时间；固定时长的驱动等待或锁持有属于另一类问题，加频率对它没有作用。
+Jitter 则是偶发工作阻塞了用户能感知到的执行路径，常见来源包括调度延迟、IRQ 和 softirq（软件中断）、长时间禁止抢占的代码区间、锁竞争、Binder 等待、I/O、CPU idle 状态切换和 page cache（页缓存）波动。提高 CPU 或 GPU 频率或许能缩短计算时间；如果驱动只是在等固定时长的硬件操作，提高频率就缩短不了这段等待。遇到锁竞争，还要看持锁线程在计算还是在等别的资源。
 
 平均值会掩盖 jitter。响应速度报告至少应保留 P50、P90、P99（第 50、90、99 百分位）、最大值、超过目标的样本占比和总样本量，并按设备档位、刷新率、温度、前后台状态及交互类型分组。平均耗时降低了，最慢的那批交互未必跟着变好，这正是要保留高分位的原因。
 
 
 ### Android Vitals 能回答什么
 
-Google Play 的 Android Vitals 提供多类真实用户设备指标，不过公开指标里，既没有覆盖“所有点击到下一次绘制”的统一指标，也没有和 Web INP 完全等价的那一个。分析响应问题时，我们把下面几类数据组合起来看：
+Google Play 的 Android Vitals 只统计经认证设备上从 Google Play 安装、且用户同意分享数据的样本。样本不足以匿名汇总时，Play 不展示数据。它没有与 Web INP 等价的通用点击指标。下面把 Play 指标和排查启动时要对照的应用上报放在一起看：
 
 | 指标 | 回答的问题 | 边界 |
 | --- | --- | --- |
 | Slow rendering | UI Toolkit 帧是否超过 16 ms；冻结帧另列监控 | 仅适用于 View-based UI toolkit；固定 16 ms 是 Vitals 分类口径，诊断仍要结合设备 deadline |
 | Frozen frames | UI Toolkit 帧是否超过 700 ms | 未采用 View-based UI toolkit 的 Vulkan、OpenGL、Unity 等应用，不提供这组 render time / frozen frame 统计 |
-| User-perceived ANR rate | 用户可感知 ANR 的现场发生率 | ANR 类型和超时规则不同，不能从一个固定数字反推全部原因 |
+| [User-perceived ANR rate](https://developer.android.com/google/play/vitals/anr) | 当天至少遇到一次用户可感知 ANR 的日活用户占比 | 目前只计 `Input dispatching timed out`。同一用户同一天在同一设备上多次使用只算一次，跨设备分别计数 |
 | TTID | 启动请求到首帧显示 | 首帧可为应用自己的占位 UI，未必可交互；系统 starting window 本身不是此应用首帧 |
-| TTFD | 启动请求到应用报告 fully drawn | 依赖应用在可用状态调用 `reportFullyDrawn()` |
-| Slow sessions | 游戏会话中慢帧占比 | 游戏专用，统计口径不同于普通 UI Toolkit 帧 |
+| TTFD（应用上报） | 启动请求到应用报告内容完整可用 | 依赖有效的 fully drawn 信号，Play 判断启动过慢用的是 TTID |
+| [Slow sessions](https://developer.android.com/google/play/vitals/slow-session) | 哪些游戏会话有超过 25% 的帧属于慢帧 | 仅限游戏，运行满 1 分钟后才开始监测。按相邻帧呈现间隔统计，分别看 50 ms 和 34 ms 两档 |
 
-[Google Play 的统计说明](https://developer.android.com/google/play/vitals/render) 将 View-based UI toolkit 的 render time / frozen frame 与其他渲染路径分开。可先运行 `adb shell dumpsys gfxinfo com.example.app`，检查该设备是否在记录目标应用的帧耗时；统计不可用时，我们只能记下“没有数据”，慢帧情况仍是未知。游戏的 Slow sessions 需按它自己的统计方式分析。
+[Google Play 的统计说明](https://developer.android.com/google/play/vitals/render) 将 View-based UI toolkit 的 render time / frozen frame 与其他渲染路径分开。可先运行 `adb shell dumpsys gfxinfo com.example.app`，检查该设备是否在记录目标应用的帧耗时；统计不可用时，我们只能记下“没有数据”，慢帧情况仍是未知。游戏的 Slow sessions 使用 SurfaceFlinger 记录的应用 Surface 帧间隔，覆盖 OpenGL、Vulkan 和 Android UI 工具包，不能套用上表的 16 ms 分类。
 
-Android Vitals 用 TTID 判断启动是否过慢：冷启动达到 5 秒、温启动达到 2 秒、热启动达到 1.5 秒就算 excessive startup。查单次启动时，在 Logcat 里按目标组件找系统打印的 `Displayed`，读这条记录里的耗时。[来源: Google Play《App startup time》；Android Developers《App startup time》之 Retrieve TTID]
+Android Vitals 用 TTID 判断启动是否过慢：冷启动达到 5 秒、温启动达到 2 秒、热启动达到 1.5 秒就算 excessive startup。查单次冷、温启动时，先取消 Logcat 的应用进程过滤，按组件名找 `system_server` 打印的 `Displayed`。r1 的 `ActivityMetricsLogger` 只为冷、温启动写 `Displayed` 和 `Fully drawn` 这两类日志。热启动找不到这两行，不能据此判断启动失败或耗时为零。[来源: Google Play《App startup time》；Android Developers《App startup time》；r1 `TransitionInfoSnapshot.isInterestedToEventLog()`、`logAppTransitionFinished()`、`notifyFullyDrawn()`]
 
-比如首页先画出骨架屏，等列表加载完才能点开条目。骨架屏可以是应用首帧；如果首页要到列表可操作才算可用，就等主要数据填好、界面绘制完成后再调用 `reportFullyDrawn()`，在 Logcat 里找同一次启动的 `Fully drawn`。这条记录给出从启动开始算的 TTFD，不是单独加载列表的耗时。[来源: hunterandroid 的冷启动案例，第四节；Android Developers《App startup time》之 Retrieve TTFD；AOSP `android-17.0.0_r1`，`ActivityMetricsLogger.logAppDisplayed()`、`logAppFullyDrawn()`]
+比如首页先画出骨架屏，列表加载完才能点开条目。骨架屏可以是应用首帧。若列表可操作才算首页可用，就等主要内容填好、界面绘制完成再报告。对应的 `Fully drawn` 从启动开始计时，包含首帧之前的时间。Compose 页面用 `ReportDrawn`、`ReportDrawnWhen` 或 `ReportDrawnAfter` 表达就绪条件，不要在组合过程中直接调用 `Activity.reportFullyDrawn()`。[来源: hunterandroid 冷启动复盘第四节；Android Developers《App startup time》《Capture Macrobenchmark metrics》]
 
-没有调用 `reportFullyDrawn()` 时，系统不会报告 TTFD；如果在系统检测到 TTID 前就调用，系统会把两者都记为 TTID。因此，TTFD 与 TTID 相等时，还要对齐调用标记、内容就绪时间和反馈帧，确认应用没有在只显示骨架屏时就上报。[已验证: Android Developers《App startup time》之 Retrieve TTFD；AOSP `android-17.0.0_r1`，`Activity.reportFullyDrawn()`、`ActivityMetricsLogger.notifyFullyDrawn()`]
+没有有效上报，系统就没有 TTFD。r1 的 `Activity.reportFullyDrawn()` 只接受首次有效调用，`performPause()` 和 `performStop()` 也会关闭这个实例的上报机会。首帧还没画完就上报，系统会推迟处理，把 TTFD 记成 TTID。之后再报一次也补不回列表的真实等待时间。两项相等时，先对齐上报、内容就绪和绘制时间；过早或过晚报告还可能影响系统对启动阶段的优化。[来源: r1 `Activity.reportFullyDrawn()`、`ActivityMetricsLogger.notifyFullyDrawn()`]
+
+对照 [Macrobenchmark 的 `StartupTimingMetric`](https://developer.android.com/reference/androidx/benchmark/macro/StartupTimingMetric) 时还要看帧边界。`timeToInitialDisplayMs` 量到目标 Activity 首帧渲染；`timeToFullDisplayMs` 量到包含上报信号的那一帧或其后第一帧渲染结束，API 29 之前可能取不到。比较多次启动时，按相同启动类型看中位数。后一个值不必和 Logcat 的上报耗时逐毫秒相等，也不能用它代替面板发光时间。
 
 ANR 同样要按类型分别看。AOSP / Pixel 的 input dispatch 默认超时为 5 秒；`Service`、`BroadcastReceiver`、`ContentProvider`、`JobService` 和前台服务还有各自的规则。Android 14 及更高版本会根据进程是否 CPU-starved（长时间得不到足够 CPU）在一定区间内调整广播超时，OEM 也可能修改默认值。分析响应问题时，应先确认 ANR 类型，再检查对应的计时起点、截止条件和责任线程。
 
@@ -485,15 +497,17 @@ ANR 同样要按类型分别看。AOSP / Pixel 的 input dispatch 默认超时�
 
 ANR 的触发时间和线程栈的采样时间要分开记录。转储较晚时，主线程可能已经回到 poll；Java 栈里只有 `nativePollOnce`，采样时线程是否空闲还要看 native 栈。r1 的 `NativeMessageQueue::pollOnce()` 会进入 native Looper，`Looper::pollInner()` 既会等待 `epoll_wait()`，也会执行文件描述符回调。我们据此区分“正在等事件”和“正在处理回调”，再判断这个样本是否覆盖了超时形成的区间。[已验证: Android Developers《Diagnose and fix ANRs》的 nativePollOnce 小节；AOSP `android-17.0.0_r1`，`frameworks/base/core/jni/android_os_MessageQueue.cpp`、`system/core/libutils/Looper.cpp`]
 
-官方对普通 input dispatch timeout 中的 `nativePollOnce` / main thread idle 聚类，通常建议转查其他包含有效现场的聚类；无焦点窗口、广播和服务类 ANR 仍有应用侧可查的路径。遇到后几类，应检查应用是否从后台线程修改 View。Android 16 及以下的相关实现中，并发安排 traversal 可能插入多个同步屏障，却只保存一个 token；遍历结束只移除保存的屏障，遗留屏障会挡住后续同步消息，主线程可能在 `nativePollOnce` 中等待。单份 poll 栈只是一个线索，这类泄漏要回查跨线程 View 调用和消息队列的屏障状态才能确认。[来源: Android Developers《Diagnose and fix ANRs》的 Input dispatch timeout / nativePollOnce / View Threading Violation / Sync Barrier Leak 小节]
+官方对普通 input dispatch timeout 中的 `nativePollOnce` / main thread idle 聚类，通常建议转查其他包含有效现场的聚类；无焦点窗口、广播和服务类 ANR 仍有应用侧可查的路径。广播可能在其他线程执行，也可能用 `goAsync()` 把工作交给其他线程。先看实际负责完成广播的线程；无焦点窗口、广播和服务超时都要留意后台线程修改 View 的情况。Android 16 及以下的相关实现中，并发安排 traversal 可能插入多个同步屏障，却只保存一个 token；遍历结束只移除保存的屏障，遗留屏障会挡住后续同步消息，主线程可能在 `nativePollOnce` 中等待。单份 poll 栈只是一个线索，这类泄漏要回查跨线程 View 调用和消息队列的屏障状态才能确认。[来源: Android Developers《Diagnose and fix ANRs》的 Input dispatch timeout / nativePollOnce / View Threading Violation / Sync Barrier Leak 小节]
 
 针对这类泄漏，`android-17.0.0_r1` 的 `ViewRootImpl` 在 `atomicTraversalBarrier` flag 启用时，原子替换屏障 token 并移除旧屏障。是否走这条防泄漏路径，应核对具体系统构建的 flag 状态；跨线程修改 View 的其他风险仍然存在。[已验证: AOSP `android-17.0.0_r1`，`ViewRootImpl.postTraversalBarrier()` 与 `removeTraversalBarrier()`]
 
-Android 17 的 debuggable 应用可用 `adb shell am compat enable ENFORCE_THREAD_CHECKS_ON_VIEW_ROOT_IMPL_APIS com.example.app` 开启相应兼容检查，定位后用同名 `disable` 命令恢复。API 37 的 `View.registerCalledFromWrongThreadListener()` 只覆盖部分 API 的兼容检查路径；直接抛出线程异常的其他 API 不保证通知，未收到回调只说明这个 listener 没有被触发；那些 API 上有没有违规访问，这个回调回答不了。r1 在违规调用线程上同步执行 listener，回调中应采集栈而避免阻塞，并在不再需要时调用 `View.unregisterCalledFromWrongThreadListener()`。[来源: Android Developers 同节及 View API；AOSP `android-17.0.0_r1`，`ViewRootImpl.postTraversalBarrier()`、`removeTraversalBarrier()`、`checkThreadCompat()` 与 `View` 的 listener 说明]
+在 Android 17 上用可调试构建排查时，可以运行 `adb shell am compat enable ENFORCE_THREAD_CHECKS_ON_VIEW_ROOT_IMPL_APIS com.example.app`。命中这类跨线程检查会抛异常，应用可能崩溃。测试结束用 `adb shell am compat reset ENFORCE_THREAD_CHECKS_ON_VIEW_ROOT_IMPL_APIS com.example.app` 清除覆盖；`disable` 是强制关闭。切换受系统构建和变更类型限制，默认会终止应用进程，重新启动后再复测。[兼容性测试工具说明](https://developer.android.com/guide/app-compatibility/test-debug)
+
+API 37 的 `View.registerCalledFromWrongThreadListener()` 只覆盖部分 API。r1 的 `checkThreadCompat()` 在违规线程上同步通知 listener，随后才根据开关决定是否抛异常。其他直接抛出线程异常的 API 不通知这个 listener。回调中只采集必要的栈信息，别阻塞调用线程；用完调用 `View.unregisterCalledFromWrongThreadListener()`。没有收到回调，不能排除跨线程访问。
 
 如果完整 Reason 含有 `does not have a focused window`，调查方向就落到了焦点窗口。r1 的 `findFocusedWindowTargetLocked()` 在需要分发依赖焦点的事件、对应 display 已有 focused application 却没有 focused window 时开始等待；超时后，`processNoFocusedWindowAnrLocked()` 还会复查应用焦点是否改变、窗口是否已经出现，再报告 ANR。这与事件已经发到窗口、等待应用 ACK 超时是两条路径。按键等事件需要焦点目标，普通触摸主要按命中测试选窗口；无焦点窗口 ANR 要查的是焦点目标为什么没出现，主线程点击回调是另一条线。[已验证: AOSP `android-17.0.0_r1`，`frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp` 的 `findFocusedWindowTargetLocked()`、`processNoFocusedWindowAnrLocked()`、两种 `onAnrLocked()`；Android Developers《Diagnose and fix ANRs》的 No focused window 小节]
 
-《主线程明明是空闲的，为什么仍然 ANR？》给出了三组日志片段。材料没有附完整原始 trace 或可核对的系统版本，所以我们只拿它比较各组记录能支持到哪一步，这些历史现场不算 Android 17 的复现实验。[来源: 技术文章/source/juejin-android/2026-11-13-76741036-主线程明明是空闲的，为什么仍然 ANR？.md]
+[《主线程明明是空闲的，为什么仍然 ANR？》](https://juejin.cn/post/7674103602086264875) 给出了三组日志片段。材料没有附完整原始 trace 或可核对的系统版本，所以我们只拿它比较各组记录能支持到哪一步，这些历史现场不算 Android 17 的复现实验。
 
 | 日志片段 | 能支持的判断 | 还需要什么 |
 | --- | --- | --- |
@@ -501,27 +515,27 @@ Android 17 的 debuggable 应用可用 `adb shell am compat enable ENFORCE_THREA
 | 主线程在 native poll，但 ANR Reason 丢失 | 只能描述采样时状态；无法据此确定 ANR 类型或断言主线程已经恢复 | 完整 Reason、触发与转储时间，以及该类 ANR 负责线程的活动记录。[来源: 上述材料，案例二] |
 | 主线程栈顶出现 Matrix `LooperMonitor.dispatch()` | 只看到监控入口，不能据此把 Matrix 定为根因 | 监控回调自身的耗时、连续采样或具体锁依赖，再核对是否覆盖超时区间。[来源: 上述材料，案例三] |
 
-案例一的 `Load: 27.91 / 26.13 / 25.27` 和 `41% TOTAL` 统计的对象与时间范围不同。r1 的 `ProcessCpuTracker` 读取 `/proc/loadavg` 的 1、5、15 分钟负载值；内核对可运行（含正在运行）任务与不可中断等待任务的数量作指数衰减平均。CPU 百分比则来自两次采样之间的计数差值。高 Load 可以和未满载的区间 CPU 统计同时出现；负载数本身说明不了焦点窗口迟到是否因为 CPU 争用。[来源: 技术文章/source/juejin-android/2026-12-08-76741036-主线程明明是空闲的，为什么仍然 ANR？3 个真实 Trace.md，案例一；已验证: AOSP `android-17.0.0_r1`，`frameworks/base/core/java/com/android/internal/os/ProcessCpuTracker.java` 的 `updateLocked()`；内核 `android17-6.18-2026-06_r6`，`kernel/sched/loadavg.c`]
+案例一的 `Load: 27.91 / 26.13 / 25.27` 和 `41% TOTAL` 统计的对象与时间范围不同。r1 的 `ProcessCpuTracker` 读取 `/proc/loadavg` 的 1、5、15 分钟负载值；内核对可运行（含正在运行）任务与不可中断等待任务的数量作指数衰减平均。CPU 百分比则来自两次采样之间的计数差值。高 Load 可以和未满载的区间 CPU 统计同时出现；负载数本身说明不了焦点窗口迟到是否因为 CPU 争用。[来源: 上述文章，案例一；已验证: AOSP `android-17.0.0_r1`，`frameworks/base/core/java/com/android/internal/os/ProcessCpuTracker.java` 的 `updateLocked()`；内核 `android17-6.18-2026-06_r6`，`kernel/sched/loadavg.c`]
 
 进程行和 `TOTAL` 的百分比分母也不同：r1 的 `ProcessCpuTracker.printCurrentState()` 对进程行使用该进程采样间隔的 uptime，对 `TOTAL` 使用全机 CPU 的 user、kernel、iowait、irq、softirq 和 idle 时间增量之和。因此，`63% system_server` 要按该进程的采样间隔来读，它离“占整机 63% 的 CPU”还差一步换算；`41% TOTAL` 按全机 CPU 时间来读。两个数直接相减没有意义。验证争用时，先保留 CPU 段的起止时间，再在 Perfetto 中对齐目标线程的 Runnable 等待、各 CPU 的运行任务和焦点切换，检查延迟是否落在窗口建立的依赖路径上。[来源: 上述材料，案例一的 CPU 日志与补采项；已验证: AOSP `android-17.0.0_r1`，`ProcessCpuTracker.collectStats()`、`printCurrentState()` 与 `printProcessCPU()`；Android Developers《Diagnose and fix ANRs》的线程调度排查建议]
 
-读取 `TOTAL` 时还要核对分子：r1 使用 `user + kernel + iowait + irq + softirq`，把 `iowait` 也加了进去，整项百分比里有一部分是等 I/O 的时间。`printRatio()` 会截断百分比，很小的非零值也可能显示为 `0%`。内核文档还提醒，`/proc/stat` 的 iowait 在多核环境下难以准确归属，特定条件下计数甚至会下降。因此，`0% iowait` 时目标线程仍可能在超时区间内等过 I/O，我们仍要对齐线程等待、I/O 事件与窗口建立的依赖关系。[已验证: AOSP `android-17.0.0_r1`，`ProcessCpuTracker.printCurrentState()`、`printProcessCPU()` 与 `printRatio()`；内核 `android17-6.18-2026-06_r6`，`Documentation/filesystems/proc.rst` 的 `/proc/stat` 说明]
+读取 `TOTAL` 时还要核对分子：r1 使用 `user + kernel + iowait + irq + softirq`，把 `iowait` 也加了进去，整项百分比里有一部分是等 I/O 的时间。r1 只在 `iowait` 增量大于零时打印这一项，`printRatio()` 又会截断百分比。用合成计数器就能看出区别：分母同为 2000，增量为 0 时整项省略，增量为 1 时打印 `0% iowait`。历史日志的系统版本未知，不能据此反推它的原始计数。内核文档还提醒，`/proc/stat` 的 iowait 在多核环境下难以准确归属，特定条件下计数甚至会下降。因此，`0% iowait` 时目标线程仍可能在超时区间内等过 I/O，我们仍要对齐线程等待、I/O 事件与窗口建立的依赖关系。[已验证: AOSP `android-17.0.0_r1`，`ProcessCpuTracker.printCurrentState()`、`printProcessCPU()` 与 `printRatio()`；内核 `android17-6.18-2026-06_r6`，`Documentation/filesystems/proc.rst` 的 `/proc/stat` 说明]
 
-案例二还展示了两个 worker 在同一对象上 `Object.wait()` 的片段。`wait()` 会释放该对象的 monitor（对象监视器），返回前再重新获得它；线程已持有的其他对象 monitor 仍保持锁定。因此，看到多个线程在同一个条件对象上等待，它们是否互相持锁、有没有其他锁依赖，这个片段本身回答不了。[来源: 技术文章/source/juejin-android/2026-11-28-76741036-主线程明明是空闲的，为什么仍然.md，案例二；已验证: AOSP `android-17.0.0_r1`，`libcore/ojluni/src/main/java/java/lang/Object.java` 的 `wait(long, int)` 约定、`art/runtime/monitor.cc` 的 `Monitor::Wait()`]
+案例二还展示了两个 worker 在同一对象上 `Object.wait()` 的片段。`wait()` 会释放该对象的 monitor（对象监视器），返回前再重新获得它；线程已持有的其他对象 monitor 仍保持锁定。因此，看到多个线程在同一个条件对象上等待，它们是否互相持锁、有没有其他锁依赖，这个片段本身回答不了。[来源: 上述文章，案例二；已验证: AOSP `android-17.0.0_r1`，`libcore/ojluni/src/main/java/java/lang/Object.java` 的 `wait(long, int)` 约定、`art/runtime/monitor.cc` 的 `Monitor::Wait()`]
 
 排查这类等待时，用完整线程转储和同步代码核对等待对象、仍持有的锁及锁持有者，再查主线程是否依赖这些 worker。若要把 ANR 归因于环形锁等待，还要补出闭合的线程—锁依赖链，并确认等待覆盖了超时区间；材料没有给出这样的证据。[来源: 上述材料，案例二的锁依赖与时间线分析]
 
-线程头与 GC 摘要还要区分累计量和超时区间。`schedstat` 的三个值分别是线程累计 CPU 运行时间、runqueue 等待时间和运行的时间片数，前两项单位为纳秒。ART 的 `Total GC count`、`Total mutator paused time` 和 `Total blocking GC time` 也是累计统计；单份转储给的是累计值，其中有多少落在这次超时区间内，还要另外确认。[来源: 技术文章/source/juejin-android/2026-11-17-76741036-主线程明明是空闲的，为什么仍然 ANR？.md，案例一、二；已验证: AOSP `android-17.0.0_r1`，`art/runtime/thread.cc`、`art/runtime/gc/heap.cc`；内核 `android17-6.18-2026-06_r6`，`Documentation/scheduler/sched-stats.rst`]
+线程头与 GC 摘要还要区分累计量和超时区间。`schedstat` 的三个值分别是线程累计 CPU 运行时间、runqueue 等待时间和运行的时间片数，前两项单位为纳秒。ART 的 `Total GC count`、`Total mutator paused time` 和 `Total blocking GC time` 也是累计统计；单份转储给的是累计值，其中有多少落在这次超时区间内，还要另外确认。[来源: 上述文章，案例一、二；已验证: AOSP `android-17.0.0_r1`，`art/runtime/thread.cc`、`art/runtime/gc/heap.cc`；内核 `android17-6.18-2026-06_r6`，`Documentation/scheduler/sched-stats.rst`]
 
 补采时，在同一进程/线程实例、统计未重置的前提下比较区间两端的差值，再与该区间的调度和 GC 轨迹对齐。r1 的 `Heap::ResetGcPerformanceInfo()` 会重置 GC 性能统计；线程转储读取 `schedstat` 失败或内容为空时，会填入 `0 0 0`。因此，跨重置的差值不可直接比较；全零字段可能来自读取失败或为空，线程有没有等待要另找依据。[已验证: AOSP `android-17.0.0_r1`，`art/runtime/gc/heap.cc` 的 `ResetGcPerformanceInfo()`、`art/runtime/thread.cc` 的调度统计读取与回填；内核基线 `Documentation/scheduler/sched-stats.rst` 的计数器差值说明]
 
-监控入口容易被误认成耗时位置。r1 的 `Looper.loopOnce()` 在 `Handler.dispatchMessage()` 前后调用配置的 Printer；入口帧本身没有持续时间信息。要判断监控是否拖慢消息，我们把监控回调自身耗时与业务消息耗时分开；包裹业务的公共帧只是外层入口，读不出业务耗时。[已验证: AOSP `android-17.0.0_r1`，`frameworks/base/core/java/android/os/Looper.java` 的 `loopOnce()`；来源: 上述材料，案例三]
+监控入口容易被误认成耗时位置。r1 的 `Looper.loopOnce()` 在 `Handler.dispatchMessage()` 前后调用配置的 Printer；入口帧本身没有持续时间信息。要判断监控是否拖慢消息，我们把监控回调自身耗时与业务消息耗时分开；Printer 在分发边界被调用，不能把整条消息的执行时间记到监控框架头上。[已验证: AOSP `android-17.0.0_r1`，`frameworks/base/core/java/android/os/Looper.java` 的 `loopOnce()`；来源: 上述材料，案例三]
 
 补采时先保存完整 Reason、事件对应的进程与组件、系统版本，以及触发、转储和上报各自的时间。时钟域按前文规则对齐，再沿 Reason 选择观察对象：无焦点窗口就追窗口 attach、可见状态、焦点和首帧；已分发事件等待 ACK 就追接收线程及其 Binder、锁或调度依赖。可复现时用 bugreport 或 Perfetto 保留超时前后的窗口、输入和线程轨迹。Reason 缺失时先记下“证据不足”，主线程历史慢消息或后台线程死锁都还只是线索。[来源: 上述材料，案例一、二的补采项；已验证: Android Developers《Diagnose and fix ANRs》的 Input dispatch timeout、No focused window、nativePollOnce 小节]
 
 ### 从 Web INP 借鉴交互口径
 
-给 Android 挑响应指标时，Web 侧的 INP 是一个现成的参照。Web INP（Interaction to Next Paint）包含输入等待、事件处理和下一次绘制前的呈现延迟。页面访问内选最差交互，并按每 50 次交互可忽略一个最高值的规则处理长尾；站点层面用页面访问的第 75 百分位评估。拿单次 handler 耗时或所有交互的 P99 来类比它，都会走样。Android 没有与它同名、按同样方式统计的公开 Vitals 指标，不过有两点值得借鉴：
+给 Android 挑响应指标时，可以参照 Web 的 INP。Web INP（Interaction to Next Paint）关注点击、轻触和键盘交互，不统计单纯的滚动或悬停。它包含输入等待、事件处理和下一次绘制前的呈现延迟。页面访问内选最差交互，并按每 50 次交互可忽略一个最高值的规则处理长尾；站点层面按移动端和桌面端分组，看页面访问的第 75 百分位。拿单次 handler 耗时或所有交互的 P99 来类比它，都会走样。Android 没有与它同名、按同样方式统计的公开 Vitals 指标，不过有两点值得借鉴：
 
 
 - 以完整交互为单位关联输入、处理与下一次可见更新；
@@ -556,7 +570,7 @@ binding.submitButton.setOnClickListener {
 }
 ```
 
-`render(Submitting)` 会请求一帧，但协程在第一次挂起前仍从主线程开始执行。`repository.submit()` 必须切换到合适的调度器，提交前还要避开同步 I/O、长时间计算和阻塞锁，否则 loading 状态仍会延迟显示。
+`render(Submitting)` 会请求一帧，但协程在第一次挂起前仍从主线程开始执行。示例假设 `repository.submit()` 用返回值表示成功和失败，阻塞式 I/O 由 `withContext(ioDispatcher)` 切走，提交前还要避开同步 I/O、长时间计算和阻塞锁，否则 loading 状态仍会延迟显示。
 
 <!-- gracker-diagram: ch08-01-feedback-background-overlap -->
 ![可见反馈与后台执行允许并行](../../assets/diagrams/ch08/ch08-01-feedback-background-overlap.png)
@@ -590,7 +604,7 @@ Android 14（API 34）开始提供公开的 `MotionPredictor` API，用来根据
 1. 定义单一交互，例如“搜索页 `ACTION_UP` 到结果骨架首帧呈现”，不要把后续网络完成时间混入同一指标。
 2. 记录设备、构建、刷新率、温度、电源模式、网络条件和缓存状态。
 3. 在业务各阶段之间加入稳定的 trace 标记，并采集 input、sched、binder、freq、gfx、view、FrameTimeline、SurfaceFlinger 和厂商 GPU / display 事件。
-4. 用 `android_input_events` 或 event id 建立输入到帧的关联；建立不起来时保留不确定性。
+4. 从 `android_input_events` 找候选帧，用进程、通道、序号、事件时间、业务标记及实际显示图层交叉确认。缺少证据时标明推测或未关联。
 5. 根据时间区间找出最慢阶段，再检查对应线程、Binder 对端、GPU 或 HWC 的 trace。
 6. 修复后使用相同设备状态和操作脚本复测，比较分位数、超目标占比和回归样本。
 
@@ -677,7 +691,7 @@ Binder、Activity 构造、inflate、首帧这几段都没有可套用的通用�
 
 hunterandroid 的[冷启动复盘](https://juejin.cn/post/7679972109053296650)给了两种计时方法：排查时从 `am_proc_start` 算起，线上监控建议从 `attachBaseContext()` 算起，都量到 `onWindowFocusChanged(true)`。起点不同，不能把两组耗时放在一起算 P90。[来源: 复盘第一、五节]
 
-这两个区间都止于窗口获得焦点。弹窗关闭后，窗口也可能重新获得焦点。换成 `Choreographer.postFrameCallback()` 也不能确认首帧已经显示：r1 在动画阶段执行这个回调，后面才轮到窗口遍历。要查 TTID，回到同一次启动的 `Displayed` 记录。[已验证: AOSP `android-17.0.0_r1`，`Activity.onWindowFocusChanged()`、`Choreographer.postFrameCallbackDelayed()` 与 `doFrame()`；Android Developers《App startup time》]
+这两个区间都止于窗口获得焦点。弹窗关闭后，窗口也可能重新获得焦点。换成 `Choreographer.postFrameCallback()` 也不能确认首帧已经显示：r1 在动画阶段执行这个回调，后面才轮到窗口遍历。查冷、温启动的 TTID，可以对照同一次启动的 `Displayed`；热启动或已有页面复用则追踪目标窗口和实际反馈帧。[已验证: AOSP `android-17.0.0_r1`，`Activity.onWindowFocusChanged()`、`Choreographer.postFrameCallbackDelayed()` 与 `doFrame()`；Android Developers《App startup time》]
 
 在测试设备上，把下面的组件名换成实际入口。`-S` 会先强行停止目标包，`-W` 只负责等待启动结果。只加 `-W` 连续执行，不能保证每次都是冷启动。[来源: 复盘第二、五节；已验证: AOSP `android-17.0.0_r1`，`ActivityManagerShellCommand` 的 `-S`、`-W` 分支]
 
@@ -687,17 +701,19 @@ adb shell am start -S -W -n com.example.app/.MainActivity
 
 先核对 `Status: ok`、`LaunchState: COLD` 和实际启动的 `Activity`，再把样本计入冷启动分布。r1 只在 `WaitResult.totalTime` 非负时输出 `TotalTime`，不输出 `ThisTime`。`WaitTime` 是命令端从准备启动选项到启动调用返回的耗时，不能用它减去 `TotalTime` 推算 `Application.onCreate()` 花了多久。[已验证: AOSP `android-17.0.0_r1`，`ActivityManagerShellCommand` 的计时与输出分支、`WaitResult.launchStateToString()`]
 
-如果 `Displayed` 仍然很晚，把 Perfetto 里的应用主线程展开，往 `Application.onCreate()` 之前看。r1 在 `bindApplication` 里创建 `Application` 实例后，若不处于受限备份模式且本进程有待安装的 Provider，会先安装这些 Provider，再调用 `Application.onCreate()`。新建的本地 `ContentProvider` 会在 `attachInfo()` 中执行 `onCreate()`。只给 `Application.onCreate()` 掐表，就漏掉了 SDK 通过 Provider 同步做的初始化。[来源: 复盘第三节；已验证: AOSP `android-17.0.0_r1`，`ActivityThread.handleBindApplication()`、`installContentProviders()`、`installProvider()`、`ContentProvider.attachInfo()` 与 `Instrumentation.callApplicationOnCreate()`]
+还要留意 `TotalTime: 0`。r1 的 `ActivityStarter.waitResultIfNeeded()` 在请求交给栈顶实例（`START_DELIVERED_TO_TOP`），或已有任务被带到前台（`START_TASK_TO_FRONT`）且目标 Activity 已可见、处于 `RESUMED` 时，会直接把 `totalTime` 设为 0。这表示该分支不用再等启动结果。若 `onNewIntent()` 还要加载另一条详情，仍要从路由处理量到新内容呈现。
+
+如果冷启动的 `Displayed` 仍然很晚，把 Perfetto 里的应用主线程展开，往 `Application.onCreate()` 之前看。r1 在 `bindApplication` 里创建 `Application` 实例后，若不处于受限备份模式且本进程有待安装的 Provider，会先安装这些 Provider，再调用 `Application.onCreate()`。新建的本地 `ContentProvider` 会在 `attachInfo()` 中执行 `onCreate()`。只给 `Application.onCreate()` 掐表，就漏掉了 SDK 通过 Provider 同步做的初始化。[来源: 复盘第三节；已验证: AOSP `android-17.0.0_r1`，`ActivityThread.handleBindApplication()`、`installContentProviders()`、`installProvider()`、`ContentProvider.attachInfo()` 与 `Instrumentation.callApplicationOnCreate()`]
 
 查到 `bindApplication` 很长，先核对哪些 Provider 在目标进程启动。能改代码时，分别给 Provider 和 `Application` 的 `onCreate()` 加 trace 标记。比如 Provider 一启动就打开数据库，而首页用不到它，可以试着推迟到首次访问，再对比 TTID 和第一次打开数据库的交互耗时。只看启动数据，会漏掉被挪到第一次点击里的等待。[来源: 复盘第三节；AOSP `android-17.0.0_r1`，`ContentProvider.onCreate()` 的初始化建议；Android Developers《Capture Macrobenchmark metrics》之 TraceSectionMetric]
 
 #### 从输入到目标帧拆开测
 
-我们沿路径把页面跳转延迟拆成五个区间排查：
+页面跳转慢，可以沿着下面五处查。只切换 Fragment 时，跳过启动 Activity 才有的步骤：
 
 - 输入已经到应用，但主线程迟迟没有进入点击回调；
-- 导航调用到 `system_server` 接收之间存在主线程或 Binder 等待；
-- ATMS 解析、Task 操作或进程启动耗时；
+- 若要启动 Activity，导航调用到 `system_server` 接收之间存在主线程或 Binder 等待；
+- Activity 路径上的 ATMS 解析、Task 操作或进程启动耗时；
 - 目标 Activity / Fragment 的创建、数据读取和 UI 构建耗时；
 - 目标内容已准备，但 measure、layout、draw、RenderThread 或合成错过帧截止时间。
 
@@ -734,15 +750,15 @@ Android 17 默认不再因以下变化重建 Activity：
 
 图：Android 17 默认策略之外还有资源检查，某次切换是否重建要看声明规则与源码资源策略，最终以实际生命周期和 UI 更新验证。
 
-这项变化可以减少某些显示器、输入设备和桌面模式切换时的状态丢失，但资源刷新也因此由仍然存活的 Activity 负责。测试应覆盖主题、drawable、尺寸、导航状态和输入设备切换；只统计生命周期调用次数，会漏掉资源没有更新的问题。
+这项变化可以减少某些显示器、输入设备和桌面模式切换时的状态丢失，但资源刷新也因此由仍然存活的 Activity 负责。Compose 中读取 `LocalConfiguration.current` 的组件会随配置变化重组，嵌入的 `AndroidView`、`AndroidFragment` 仍要检查资源是否刷新。只读 `Locale.getDefault()` 不会订阅配置变化。回测 Android 12 / 12L 的窗口尺寸变化时，还要注意这两个版本只对显著变化调用 `Activity.onConfigurationChanged()`。即使这次没有重建，Activity 仍可能因其他原因被销毁，页面状态还要保存。测试应覆盖主题、drawable、尺寸、导航状态和输入设备切换；只统计生命周期调用次数，会漏掉资源没有更新的问题。
 
 #### FragmentTransaction 的主线程异步队列
 
-`FragmentTransaction.commit()` 会把事务加入主线程队列，不会在调用点同步完成。`setReorderingAllowed(true)` 允许 FragmentManager 优化同批执行/回退操作中的冗余中间状态，例如略去随即被替换的 Fragment 的生命周期和转场；它不承诺任意事务都会合并为一笔，官方建议每个事务都启用。`replace()` 的效果接近在同一容器中先 remove 再 add；事务加入 back stack（返回栈） 后，旧 Fragment 实例和它的 View 生命周期会分别转换状态，返回时可能重新创建 View。
+`FragmentTransaction.commit()` 会把事务加入主线程队列，不会在调用点同步完成。`setReorderingAllowed(true)` 允许 FragmentManager 优化同批执行/回退操作中的冗余中间状态，例如略去随即被替换的 Fragment 的生命周期和转场；它不承诺任意事务都会合并为一笔，官方建议每个事务都启用。`replace()` 的效果接近在同一容器中先 remove 再 add；事务加入 back stack（返回栈）后，旧 Fragment 实例和它的 View 生命周期会分别转换状态，返回时可能重新创建 View。
 
 Fragment 切换的常见成本包括：
 
-- pending transaction（待处理事务） 在主线程队列中等待执行；
+- pending transaction（待处理事务）在主线程队列中等待执行；
 - Fragment 实例与依赖创建；
 - `onCreateView()` / ComposeView 首次组合；
 - FragmentStateManager 状态推进；
@@ -765,14 +781,16 @@ AndroidX Fragment 没有保证为每个生命周期或事务自动生成稳定�
 - 将依赖注入放在 Factory 或 DI 容器中，把路由参数放在 arguments / Navigation route 中，构造过程不访问磁盘和网络；
 - 目标页尽快提交稳定骨架或缓存内容，把次要区域放到首帧后；
 - View 销毁后取消与 `viewLifecycleOwner` 绑定的图片、列表和动画工作；
-- `postponeEnterTransition()` 只等待 shared element（共享元素） 等转场必需内容，并同时设置 `postponeEnterTransition(timeout, unit)`；
-- 成功、失败、取消和超时路径都要调用或触发 `startPostponedEnterTransition()`；
+- 需要等共享元素时，事务先启用 `setReorderingAllowed(true)`。进入页可在 `onViewCreated()` 里选用 `postponeEnterTransition(timeout, unit)`（AndroidX Fragment 1.1.0 起），无需再调无参版本；
+- 内容准备好且目标 View 完成测量、布局后调用 `startPostponedEnterTransition()`。加载失败或取消时也要结束等待；超时由带时限的重载自动放行。返回 RecyclerView 时，列表页也要等共享元素布局就绪；
 - 返回栈频繁重建 View 时，应区分数据复用和 View 复用；长期保留大型 View 树换速度的做法并不可取。
 
 <!-- gracker-diagram: ch08-01-fragment-postpone-timeout -->
 ![Fragment 转场等待必须有结束路径](../../assets/diagrams/ch08/ch08-01-fragment-postpone-timeout.png)
 
 图：延后转场是带边界的依赖等待；需要正常、失败、取消和超时均能退出，并与 View 销毁后的工作取消配合。
+
+同一次 Fragment 切换不要混用 Animation Framework 和 Transition Framework。没有 View 的 Fragment 无法推迟转场，影响同一容器的新事务还可能提前触发转场。
 
 Activity 和 Fragment 的选择应由导航、模块划分、状态恢复和窗口需求决定。二者都会在应用主线程创建 UI，Fragment 也可能因为复杂布局和同步工作产生长帧。
 
@@ -801,14 +819,14 @@ ViewPager2 的公开 API 不允许替换内部 `LayoutManager`。可调整的范
 
 #### FragmentStateAdapter 的可见生命周期
 
-`FragmentStateAdapter` 通过 `setMaxLifecycle()` 限制各页面的最高生命周期状态：在 pager 空闲且宿主允许时，选中页的上限为 `RESUMED`，其他已添加页面的上限为 `STARTED`。这只是上限，实际状态还受宿主和 FragmentManager 限制；拖动、settling 时的选中位置不保证已立即完成生命周期更新。旧 ViewPager 的 `setUserVisibleHint()` 已废弃，旧 adapter 的 `BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT` 也不属于 ViewPager2 API。
+`FragmentStateAdapter` 通过 `setMaxLifecycle()` 限制各页面的最高生命周期状态：在 pager 空闲且宿主允许时，选中页的上限为 `RESUMED`，其他已添加页面的上限为 `STARTED`。这只是上限，实际状态还受宿主和 FragmentManager 限制；拖动、settling 时的选中位置不保证已立即完成生命周期更新。旧 ViewPager 方案里常用的 `Fragment.setUserVisibleHint()` 已废弃，旧 adapter 的 `BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT` 也不属于 ViewPager2 API。
 
 数据加载可以分为两件事：
 
 - View 在 `STARTED` 时收集并渲染可见或即将可见的数据；
 - Fragment 进入 `RESUMED` 时触发幂等的 `ensureLoaded()`，只启动尚未完成的业务加载。
 
-下面的示例把加载状态交给 ViewModel，并让 UI 状态收集在 View 离开 `STARTED` 后自动停止：
+加载状态交给 ViewModel，View 是否收集数据由生命周期决定。这里用 AndroidX Lifecycle 2.4.0 引入的 `repeatOnLifecycle`。在 `onViewCreated()` 里注册一次，View 的生命周期达到 `STARTED` 就收集状态，低于它就取消收集，回来后再启动。不能把 `INITIALIZED` 当作目标状态，否则会抛出 `IllegalArgumentException`。旧代码中的 `launchWhenStarted` 从 Lifecycle 2.6.0 起已废弃，它暂停协程时，上游仍可能消耗资源。
 
 ```kotlin
 override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -841,7 +859,7 @@ override fun onResume() {
 预取结果需要：
 
 - 与页面 key、账号和筛选条件绑定；
-- 有容量和 TTL（存活时间） 限制；
+- 有容量和 TTL（存活时间）限制；
 - 页面远离、查询变化或宿主销毁时可取消；
 - 失败时不覆盖正常加载的错误处理；
 - 避免和页面自己的首次请求重复；
@@ -864,20 +882,22 @@ override fun onResume() {
 1. 内核 evdev（Linux 输入事件接口）上报触摸数据；
 2. InputReader 读取数据、统一坐标和状态，并生成规范化的原生运动事件；
 3. InputDispatcher 根据窗口、触摸焦点和策略选择目标；
-4. InputChannel 将带序号的事件送到应用，应用处理后回传完成状态；
-5. `ViewRootImpl.WindowInputEventReceiver` 把事件交给应用主线程输入阶段；
+4. InputChannel 将带序号的事件送到应用；
+5. `ViewRootImpl.WindowInputEventReceiver` 将事件交给窗口输入阶段，普通触摸通常可直接进入 post-IME 路径；
 6. DecorView / ViewGroup 执行 `dispatchTouchEvent()`、拦截和命中测试；
 7. 目标 View 维护 pressed、长按和手势状态；
 8. 合法点击在 `ACTION_UP` 后通过 `performClick()` 调用 listener（监听器）；
-9. 下一次遍历、渲染与合成把反馈像素呈现到屏幕。
+9. 输入处理收尾时回传 ACK；反馈帧经过遍历、渲染与合成才呈现。ACK、另行投递的点击回调和帧处理要分别定位。
 
 上面这些平台步骤来自 `android-17.0.0_r1` 的 InputDispatcher、InputTransport、ViewRootImpl 和 View；驱动调度和 CPU 运行状态对应内核基线。每个阶段的时长都会受到触控采样、队列、刷新率和系统负载影响，判断时以 trace 实测为准。
 
-`MotionEvent.getEventTime()` 和 `SystemClock.uptimeMillis()` 可以在应用内粗略比较事件采样时间和回调开始时间。`Choreographer.postFrameCallback()` 只表示帧回调发生；精确分析 input-to-display（输入到显示） 延迟、核对面板呈现时间时，应使用 Perfetto 的 Input 关联、FrameTimeline 和显示轨迹。
+`MotionEvent.getEventTime()` 和 `SystemClock.uptimeMillis()` 可以在应用内粗略比较事件采样时间和回调开始时间。`Choreographer.postFrameCallback()` 只表示帧回调发生；要定位软件路径上的 input-to-display（输入到显示）延迟时，应使用 Perfetto 的 Input 关联、FrameTimeline 和显示轨迹。
 
 #### pressed 与 Ripple 的呈现条件
 
-`View.onTouchEvent()` 会在普通可点击 View 收到 `ACTION_DOWN` 时设置 pressed 状态。View 位于可滚动容器中时，Framework 会先进入 prepressed（预按下）状态，并等待一个 tap timeout（点击判定时限），避免用户其实想滚动时过早显示点击反馈。`ACTION_UP` 路径通常 post `PerformClick`（post 失败时直接执行），源码意图是先处理视图状态；它和“pressed 已经 present”之间没有帧屏障保证。
+普通可点击 View 收到 `ACTION_DOWN` 后，是否立即进入 pressed 要看祖先容器。r1 的 `View.isInScrollingContainer()` 会沿父链检查 `shouldDelayChildPressedState()`。只要有一层返回 `true`，就先设为 prepressed，延后检查；否则可以立即设置 pressed。`ViewGroup` 默认返回 `true`，不能只看容器实际上能不能滚动。
+
+如果还在 prepressed 阶段就抬手，合法轻触也可以在 `ACTION_UP` 补设 pressed。确认点击后通常会投递 `PerformClick`，投递失败时直接执行。即使 pressed 已经设置，`onClick()` 开始时也未必有一帧显示过按压态。
 
 <!-- gracker-diagram: ch08-01-pressed-click-ack-boundaries -->
 ![按压态、PerformClick 与 ACK 分别追踪](../../assets/diagrams/ch08/ch08-01-pressed-click-ack-boundaries.png)
@@ -895,7 +915,7 @@ Ripple 的初始状态更新依赖输入/UI 路径；支持硬件动画的实现
 
 #### 自定义 View 的系统点击语义
 
-自定义手势识别如果直接调用业务函数，会绕过 `OnClickListener`、点击音效和无障碍 `ACTION_CLICK`。识别出合法单击后应调用 `performClick()`，覆盖 `performClick()` 时也要调用父实现。拖动、滑出边界、长按、多指、pressed 清理和 `ACTION_CANCEL` 都需要由完整状态机或 `GestureDetector` 处理；若在每次 `ACTION_UP` 时都无条件调用业务函数，滚动和已取消的手势也可能被识别成点击。
+无障碍服务发出的 `ACTION_CLICK` 是输入动作，标准可点击 View 会把它交给点击路径。有监听器时，`performClick()` 会请求播放点击音效，再调用 `OnClickListener`。音效能否播放还取决于 View 是否已挂到窗口、是否启用了音效。即使没有监听器，`performClick()` 也会发送 `TYPE_VIEW_CLICKED` 无障碍事件。自定义手势直接调用业务函数会绕过这些行为。识别出合法单击后应调用 `performClick()`，覆盖 `performClick()` 时也要调用父实现。拖动、滑出边界、长按、多指、pressed 清理和 `ACTION_CANCEL` 都需要由完整状态机或 `GestureDetector` 处理；若在每次 `ACTION_UP` 时都无条件调用业务函数，滚动和已取消的手势也可能被识别成点击。
 
 能够使用标准 `Button`、可点击 View 或 Compose `clickable` 时，应保留组件自带的语义、触摸目标、键盘操作和无障碍支持。自定义 View 还要让触摸、键盘和无障碍动作进入同一个业务入口，避免三种输入方式维护各自不同的状态。
 
@@ -928,12 +948,12 @@ Ripple 的初始状态更新依赖输入/UI 路径；支持硬件动画的实现
 3. 本地索引、数据库或网络执行；
 4. 结果 Diff、列表布局和结果帧呈现。
 
-debounce 会主动增加一段等待，用来减少用户仍在输入时发出的查询。这段等待是前端主动加的，我们统计时要单独列出来，别把它混进一个不分阶段的“搜索总耗时”数字里。等待期间可以显示 Loading，或先清空已经过期的旧结果。
+去抖用一段等待换取更少的查询。计时时把这段等待单列出来，才看得出慢在等输入停下，还是慢在执行查询。等待期间可以显示 Loading，或先清空已经过期的旧结果。
 
 
 #### Flow 管线的空查询与取消
 
-下面的 ViewModel 管线会让空查询立即清空结果，为非空查询使用可配置的 debounce，并在新查询到来时停止收集旧查询：
+下面的 ViewModel 片段假设页面正在订阅，数据源支持协作式取消。归一化后的新查询一到，`flatMapLatest` 就取消旧收集。空查询不等去抖时间，非空查询才等待。示例只展示等待与取消，结果归属校验要在提交 UI 时另做。
 
 ```kotlin
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -958,9 +978,13 @@ val searchState: StateFlow<SearchUiState> = query
     )
 ```
 
-`distinctUntilChanged()` 只去掉相邻的相同值。序列 `foo → bar → foo` 仍会再次搜索 foo，这通常符合用户重新选择查询的预期。如果需要缓存，应在 repository 中按照规范化 query、账号、筛选条件和数据版本建立 key。
+`distinctUntilChanged()` 只去掉相邻的相同值。以 `foo → bar → foo` 为例，如果收集到了三个值，最后的 `foo` 仍会进入等待；等满去抖时间才发起搜索，这通常符合用户重新选择查询的预期。如果需要缓存，应在 repository 中按照规范化 query、账号、筛选条件和数据版本建立 key。
 
-把 `delay` 放在 `flatMapLatest` 内，新归一化查询才会立即取消旧查询的等待与收集；若把 `debounce` 放在它之前，旧查询会一直收集到新值通过去抖，期间仍可发出过期结果。`buffer(0)` 减少算子预先缓存的结果，但不会撤回已经交给 UI 的值。`SharingStarted.WhileSubscribed()` 默认也会保留上次状态，重新订阅时需校验状态所属查询。底层 Room、网络客户端或自定义数据源还需要支持协作式取消；服务器已经收到的请求仍可能继续执行。每个结果都应携带 query 或 generation（查询代次编号），UI 只接受当前 generation，旧回调即使取消不掉，也覆盖不了新结果。
+把 `delay` 放在 `flatMapLatest` 内，新值一到就能取消旧的等待或收集。若改用 `debounce` 并把它放在 `flatMapLatest` 前面，新值要等去抖结束才能传下去，旧查询在这期间仍可能发出结果。示例用 `@OptIn` 启用 `flatMapLatest` 所需的 `ExperimentalCoroutinesApi`。如果还调用 `debounce`，也要处理 `FlowPreview` 标注。
+
+`buffer(0)` 减少算子预先缓存的结果，但不会撤回已经交给 UI 的值。`SharingStarted.WhileSubscribed()` 默认也会保留上次状态，重新订阅时需校验状态所属查询。底层 Room、网络客户端或自定义数据源还需要支持协作式取消；服务器已经收到的请求仍可能继续执行。
+
+若第一次和第三次都搜 `foo`，只比较查询文本仍可能接受第一次的旧结果。可以在输入变化时更新 generation（查询代次），让结果带回发起时的代次，提交 UI 前丢弃不匹配的结果。
 
 <!-- gracker-diagram: ch08-01-search-cancellation-window -->
 ![取消作用域包住等待与查询](../../assets/diagrams/ch08/ch08-01-search-cancellation-window.png)
@@ -988,7 +1012,7 @@ val searchState: StateFlow<SearchUiState> = query
 
 ### Deep Link（外部链接进入应用的路径）的路由与耗时
 
-Android 使用 Intent filter 路由 Deep Link。从 Android 12（API 31）开始，普通 HTTP(S) 链接如果没有通过域名验证，通常会交给默认浏览器；自有域名应使用 verified App Links（已验证应用链接），避免出现 chooser（应用选择器）或先进入浏览器再返回应用。
+Android 12（API 31）起，普通 HTTP(S) Intent 只有在应用获准处理该域名时，才会默认路由到应用，否则通常交给默认浏览器。自有域名应配置并验证 App Links，同时检查用户的默认打开设置。同一过滤器里的多个 `<data>` 会合并属性；若多个 Activity 都能处理同一个已验证链接，系统也不保证选中哪一个。先确认实际入口，再比较启动耗时。
 
 Deep Link 入口可能命中存活进程，也可能触发完整冷启动。优化时要覆盖：
 
@@ -1028,6 +1052,7 @@ App Widget 的 View 实际显示在 Launcher 等宿主进程中，界面由应�
 
 ```kotlin
 val intent = Intent(context, DetailActivity::class.java)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     .setData("example://widget/$widgetId".toUri())
     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
 
@@ -1041,7 +1066,7 @@ val pendingIntent = PendingIntent.getActivity(
 remoteViews.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
 ```
 
-`requestCode` 和 Intent data 都参与 `PendingIntent` 身份判断，因而可以避免多个 Widget 实例错误复用旧路由。只有系统或宿主必须补充 Intent 内容的 API 才使用 mutable（可变） 模式；直接打开 Activity 的简单点击应保持 immutable（不可变）。Widget 顶层背景使用 `@android:id/background`，可以让 Android 12 及以上版本的 Launcher 识别转场背景。
+`PendingIntent.getActivity()` 从现有 Activity 上下文之外启动目标，按 API 约定要给 Intent 加 `FLAG_ACTIVITY_NEW_TASK`。示例用 `requestCode` 和 data URI 区分实例；只改 extras 不会改变身份。面向 Android 12（targetSdk 31）及以上时必须显式指定可变性。这里不需要宿主补填内容，所以选 `FLAG_IMMUTABLE`，创建方仍能用 `FLAG_UPDATE_CURRENT` 更新 extras。Widget 以 `@android:id/background` 标识转场背景，Android 12 以前会忽略这个标识。
 
 <!-- gracker-diagram: ch08-01-widget-host-pending-intent -->
 ![Widget 宿主与 PendingIntent 启动链](../../assets/diagrams/ch08/ch08-01-widget-host-pending-intent.png)
@@ -1049,6 +1074,8 @@ remoteViews.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
 图：Widget 界面在宿主进程。多实例应有不同动作身份，直接 Activity PendingIntent 可使用支持的启动转场。
 
 切换开关或执行轻量命令时，可以把 `PendingIntent` 指向 Receiver。`onReceive()` 应尽快返回：先提交 Widget 状态更新请求（宿主还需渲染才可见），再把可延迟工作交给受约束的后台机制；长时间网络请求要放到 Receiver 之外。还要分别测试应用进程存活、进程不存在、设备锁定、Widget 多实例，以及目标页面已经位于 Task 中的情况。
+
+如果按钮点完只改文字或可见性，可以在首次完整更新后用 `partiallyUpdateAppWidget()`。替换图片时改用 `updateAppWidget()` 完整更新，避免旧图片分配留在合并后的 `RemoteViews` 里。r1 对普通应用（targetSdk ≤ 37）检查位图缓存用量：位图本身超限会抛 `IllegalArgumentException`，只有合并 Icon 后才超限则记警告。遇到点击后内容不变，先查更新是否被拒绝，再查宿主渲染。[来源: Android Developers《Create an advanced widget》；r1 `AppWidgetServiceImpl.ensureWidgetViewsMemoryLimitLocked()`]
 
 ### 用 Perfetto 和基准把场景关联起来
 
@@ -1061,7 +1088,11 @@ remoteViews.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
 
 自定义 slice 应使用稳定名称，例如 `Navigation.Detail`、`Tab.Select`、`Search.Query`。使用 `androidx.tracing.trace` 或 try / finally，确保发生异常时也能结束 section。不要把 URI、query、用户 ID 或 item ID 直接拼进 slice 名，以免大量不同取值形成高基数数据，并把敏感信息写入 trace。
 
-Macrobenchmark 可以通过 UIAutomator 重复执行点击、滑动和输入，并配合 `FrameTimingMetric`、自定义 trace 和目标状态等待。每个用例都要固定入口、数据、动画、编译状态和设备。点击后只调用 `waitForIdle()` 可能过早或过晚，应等待明确的页面节点或业务完成标记。
+Macrobenchmark 可用 UI Automator 重复点击、滑动和输入。点击后只等 `waitForIdle()` 可能过早或过晚，应等待明确的页面节点或业务完成标记。API 31 起可查看 `FrameTimingMetric` 输出的 `frameOverrunMs`，正值表示错过帧期限。自定义区间可用实验性的 `TraceSectionMetric`，前提是应用实际写入了匹配的标记；要匹配 Compose 自动生成的切片，还需要开启 composition tracing。
+
+用电量充足的真机，目标应用要可分析（`profileable`）、不可调试，尽量接近 release。按官方指南，目标应用应包含 1.3 或更高版本的 `ProfileInstaller`，供基准工具采集、重置 Profile 和清理着色器缓存。固定入口、数据、动画、编译状态和设备。
+
+`StartupMode.COLD` 会在 `setupBlock` 和 `measureBlock` 之间杀掉应用进程，不能靠内存保留准备好的数据。需要保留进程时可改用 `StartupMode.WARM`，这时记录的是温启动。Android 14（API 34）以前，基准库要完全重置编译状态就得重装 APK；若自行管理编译，可用 `CompilationMode.Ignore`，并记录实际编译条件。
 
 
 #### 响应回归看分布与失败
@@ -1082,9 +1113,9 @@ Macrobenchmark 可以通过 UIAutomator 重复执行点击、滑动和输入，�
 
 Android 17 会为 targetSdk 37 的应用默认启用 lock-free（无锁） `MessageQueue`。它可能减少消息生产者和 Looper 之间的锁竞争，也会让通过反射读取 `mMessages` 或调用私有方法的旧监控失效。新实现为二进制兼容保留了 `mMessages` 字段，但它恒为 `null`；反射读到空值时，队列里有没有待处理消息，要改用公开 trace、FrameTimeline 和测试 API 来看。页面切换和点击监控按这条路线迁移；队列实现发生变化后，仍需进行应用侧对照测量。
 
-[官方迁移指南](https://developer.android.com/about/versions/17/changes/messagequeue) 还要求更新依赖旧队列实现的测试工具：Espresso 使用 3.7.0 或更新版本，Robolectric 使用 4.17 或更新版本，并将 `@LooperMode(LEGACY)` 迁到 `@LooperMode(PAUSED)`。在 Android 17 的 debuggable 应用上，可用 `adb shell am compat enable USE_NEW_MESSAGEQUEUE com.example.app` 提前启用新实现，再用同名 `disable` 命令做旧实现对照。这组开关用于定位兼容性问题，不替代依赖迁移和当前平台上的性能复测。
+[官方迁移指南](https://developer.android.com/about/versions/17/changes/messagequeue) 还要求更新依赖旧队列实现的测试工具：Espresso 使用 3.7.0 或更新版本，Robolectric 使用 4.17 或更新版本，并将 `@LooperMode(LEGACY)` 迁到 `@LooperMode(PAUSED)`。在 Android 17 的 debuggable 应用上，可用 `adb shell am compat enable USE_NEW_MESSAGEQUEUE com.example.app` 提前启用新实现，用 `disable` 做关闭该变更的对照，最后用 `adb shell am compat reset USE_NEW_MESSAGEQUEUE com.example.app` 恢复默认。每次切换后重新启动应用。r1 的 `CombinedMessageQueue` 和 `CombinedDeliMessageQueue` 源码还检查 `useConcurrentMessageQueueInApps()` 等条件；强制关闭一个兼容变更，不能单独证明当前构建已切回旧队列。
 
-[Android 16 QPR2 Beta 发布说明](https://developer.android.com/about/versions/16/qpr2/release-notes) 列出了 generational Concurrent Mark-Compact GC；该资料对应预发布版本，仍包含稳定性与兼容性提醒。具体设备使用的 collector 要核对 ART/Mainline 版本与开关，系统大版本只是其中一个条件。分析点击或切换附近的 GC slice 时，应检查对象分配速率、堆状态和 collector 事件，再测量停顿及 CPU 时间分布；平台版本本身说明不了固定收益。[来源: Android 16 QPR2 Beta 发布说明，More efficient garbage collection；本文既有的设备版本与测量边界]
+[Android 16 QPR2 Beta 发布说明](https://developer.android.com/about/versions/16/qpr2/release-notes) 列出了 generational Concurrent Mark-Compact GC；该资料对应预发布版本，仍包含稳定性与兼容性提醒。具体设备使用的 collector 要核对 ART/Mainline 版本与开关，系统大版本只是其中一个条件。分析点击或切换附近的 GC slice 时，应检查对象分配速率、堆状态和 collector 事件，再测量停顿及 CPU 时间分布；平台版本本身说明不了固定收益。[来源: Android 16 QPR2 Beta 发布说明，More efficient garbage collection]
 
 线程长时间处于 runnable（可运行但未获得 CPU）、频繁被抢占、CPU frequency 不足、input driver 延迟或 I/O wait 等现象，是继续进入 `android17-6.18-2026-06_r6` 分析调度和驱动的线索。Activity、View、InputDispatcher、MessageQueue 和配置变更的判断，仍以篇首的平台源码基线为准。
 
@@ -1108,7 +1139,7 @@ Android 17 会为 targetSdk 37 的应用默认启用 lock-free（无锁） `Mess
 - 自定义 View 通过 `performClick()` 保留无障碍语义。
 - 用业务状态和幂等保护重复提交。
 - 搜索把 debounce、执行、结果渲染分别计时。
-- 空查询立即清理，旧查询可取消或带 generation 防覆盖。
+- 空查询立即清理，取消旧查询，按 generation 拦截迟到的结果。
 - 索引、Diff、图片和 accessibility 更新都纳入结果帧分析。
 
 #### 外部入口
@@ -1156,25 +1187,26 @@ CUJ（Critical User Journey，关键用户旅程）指的是一条典型用户�
 
 团队将“启动后用户会做什么”定义成可执行的 CUJ，从而覆盖三个阶段：进程和首页的冷启动、社区之间的页面加载，以及页面显示后的滚动帧质量。
 
-这种划分也让归因更明确。首页 Feed、社区 Feed 和登录路径执行的热点代码不同；分别生成 Profile 后，某条路径的变化不会被另一条路径的大量样本掩盖。团队还将 Profile 生成接入 CI，为每个版本自动重新生成，减少代码演进后规则与真实路径不再匹配的问题。
+首页 Feed、社区 Feed 和登录路径执行的热点代码不同。按页面看指标，低频路径的变化才不容易被高频样本淹没。团队把 Profile 生成接入 CI，每次发布自动重新生成，减少规则与实际代码脱节的机会。
 
 Reddit 同期还启用了 R8 full mode（完整优化模式），并升级、重写了部分 Compose UI。官方文章将若干全局指标归为整个性能计划的结果；哪些百分比算 Baseline Profile 的独立收益，要按下表的归因列分开看。
 
 #### 优化手段
 
-Reddit 进行了四项工程改动：
+2024 年的报告记录了这些做法：
 
-1. 用页面级指标选出高流量 CUJ。
-2. 让 Macrobenchmark 执行稳定、可重复的用户操作。
-3. 为每条 CUJ 生成 Baseline Profile，并随版本自动更新。
-4. 分阶段发布 R8、Profile 和 Compose 改动，观察实验室结果和线上分位数是否同向变化。
+1. 结合页面指标、地域与设备档位选择关键路径。
+2. 为五条 CUJ 构建 Baseline Profile，接入 CI 后随版本更新。
+3. 启用 R8 full mode，尽量把 R8 与 Compose 升级分开发布、分别观察。
+
+[后续基准](https://developer.android.com/blog/posts/how-reddit-used-the-r8-optimizer-for-high-impact-performance-improvements?hl=en) 才详细说明了 Macrobenchmark 的对照方法：用 UI Automator 打开应用、向下滚动三次再向上滚动，比较未优化版本和同时使用 R8、Baseline Profiles、Startup Profiles 的版本。不能用这组组合实验倒推前一份报告里每项工具的独立收益。
 
 
-Baseline Profile 让 ART 在安装或后台优化阶段优先编译已标记的热点方法，从而减少关键路径上的解释执行和 JIT（运行时即时编译）。I/O、锁等待或低效布局仍在原地，页面指标还要结合 Perfetto 和帧数据分析。
+Baseline Profile 可以让 ART 在安装或后台优化阶段优先编译已标记的热点方法，从而减少关键路径上的解释执行和 JIT（运行时即时编译）。I/O、锁等待或低效布局仍在原地，页面指标还要结合 Perfetto 和帧数据分析。
 
 采集 Profile 的构建与最终 release 构建要分开。[官方概览](https://developer.android.com/topic/performance/baselineprofiles/overview) 要求采集变体关闭 R8 混淆和优化（`isMinifyEnabled = false`），Baseline Profile Gradle plugin 会处理这项配置；最终 release 则启用 R8（`isMinifyEnabled = true`），由 R8 重写规则，使其匹配优化后的代码。生成后应检查文本 Profile，确认类名和方法名仍为未混淆形式；后文 release 开启优化的要求不适用于采集变体。
 
-安装渠道也会改变 Profile 的生效时间。非 Google Play 渠道可能不支持安装时使用 Baseline Profile；若渠道不支持，收益要等后台 dexopt 执行后才出现。Play 的 internal app sharing（内部应用分享）不支持 Baseline Profile，internal testing track（内部测试轨道）则支持。做前后对照时，应固定分发、安装和编译条件，确认 Profile 已参与编译；APK 里带着 Profile，离首启受益还隔着安装渠道和编译这一步。[来源: Baseline Profiles 官方概览的 Known issues 小节]
+安装渠道也会改变 Profile 的生效时间。非 Google Play 渠道可能不支持安装时使用 Baseline Profile；若渠道不支持，至少要等后台 dexopt 执行后才可能受益。Play 的 internal app sharing（内部应用分享）不支持 Baseline Profile，internal testing track（内部测试轨道）则支持。做前后对照时，应固定分发、安装和编译条件，确认 Profile 已参与编译；APK 里带着 Profile，离首启受益还隔着安装渠道和编译这一步。[来源: Baseline Profiles 官方概览的 Known issues 小节]
 
 #### 优化后数据
 
@@ -1186,15 +1218,15 @@ Baseline Profile 让 ART 在安装或后台优化阶段优先编译已标记的�
 | 首页 Feed | P95 frozen frames | 1.00 | 0.64 | 降低 36% | 原文归到首页 Feed Profile |
 | 社区 Feed | P90 TTI | 1.00 | 0.88 | 改善 12% | 原文归到社区 Feed Profile |
 | 社区 Feed | P90 time to first draw | 1.00 | 0.78 | 降低 22% | 原文归到社区 Feed Profile |
-| 社区 Feed | P90 slow frames | 1.00 | 0.88 | 降低 12% | 原文归到社区 Feed Profile |
+| 滚动 | P90 slow frames | 1.00 | 0.88 | 降低 12% | 原文按 Reddit 滚动报告，未单列页面 |
 | App 全局 | 冷启动 | 1.00 | 0.80 | 改善 20% | Profile/R8 段落的整体结果，Compose 后续升级另报 |
 
-“首个 Feed Profile 的 51%”描述特定路径，“全局冷启动的 20%”描述整体分布，两者口径不同。
+51% 是首个 Feed Profile 早期基准中启动耗时中位数的改善，20% 是全局冷启动的改善，两者口径不同。
 
 
 #### 投入产出比
 
-所引 2024 年一手文章披露了冷启动与页面切换分位数下降，以及 Profile 随版本重复生成的做法，但没有给出具体人天、服务器费用和每项工具的独立收益。本地评估时，应把 Profile 生成、基准设备维护、失败用例修复和发布观察都计入投入，实施周期按自己的工程量估算。[来源: Reddit 与 Android Developers 的 2024 年案例，见本节“优化后数据”链接]
+所引 2024 年一手文章披露了冷启动与页面切换分位数下降，以及 Profile 随版本重复生成的做法，还提到为单条路径接入 Profile 的周转时间，但没有给出整个项目的人天、服务器费用和每项工具的独立收益。本地评估时，应把 Profile 生成、基准设备维护、失败用例修复和发布观察都计入投入，实施周期按自己的工程量估算。[来源: Reddit 与 Android Developers 的 2024 年案例，见本节“优化后数据”链接]
 
 #### 可迁移的做法
 
@@ -1217,7 +1249,7 @@ Gmail Wear OS 团队公开了诊断步骤和相对收益，但没有披露优化
 1. 在 Perfetto 中固定显示 `Android App Startups`、应用主线程状态和主线程 tracepoint（代码埋入的跟踪点）。
 2. 比较主线程 `Running` 与 `Runnable` 的时间。`Runnable` 表示线程已可运行却暂时没有获得 CPU；占比偏高时继续检查 CPU 争用。
 3. 查看 `bindApplication` 附近的 `OpenDexFilesFromOat*`，判断读取 OAT / DEX 和代码体积是否占用了启动时间窗口。
-4. 沿 `binder transaction` 找到 `system_server` 的 reply（回复） 线程，再查看它是否处于 `Runnable (Preempted)`，也就是可运行但刚被其他线程抢占。
+4. 沿 `binder transaction` 找到 `system_server` 的 reply（回复）线程，再查看它是否处于 `Runnable (Preempted)`，也就是可运行但刚被其他线程抢占。
 5. 检查首帧前后的 JIT 线程。案例中首帧前的 JIT 很少，但 `Application creation` 附近仍有后台 JIT 活动，说明 Profile 的录制范围可以延伸到页面达到可用状态。
 
 这套步骤进一步判断“主线程没有执行”的原因究竟是等待 Binder、等待调度、等待 I/O，还是 CPU 被应用自己的动画和工作线程占用。只看主线程方法栈，很难完整区分这几种情况。
@@ -1231,16 +1263,16 @@ Gmail Wear OS 团队公开了诊断步骤和相对收益，但没有披露优化
 
 团队做了两组改动，原文分别报告收益：
 
-- 将加载 spinner（旋转指示器）换成静态图片，并推迟 shimmer 状态，让启动阶段减少持续动画，把更多 CPU 时间留给应用主线程和系统服务。
+- 将加载 spinner（旋转指示器）换成静态图片，并延长启动画面的显示时间，推迟第二阶段的 shimmer 动画，让启动阶段减少持续动画，把更多 CPU 时间留给应用主线程和系统服务。
 - 启用 R8 对 Baseline Profile 的重写，使代码缩减、重命名后 Profile 仍能对应优化后的程序结构。官方案例注明这项能力要求 AGP 8.2 或更高版本。
 
-延长启动画面不是通用优化手段。这个案例减少的是双核 Wear OS 设备启动期间的动画争用；手机、不同 UI 状态或没有 CPU 争用的应用都应重新测量。为了视觉稳定而无条件延长 Splash，只会增加用户等待时间。
+延长启动画面不是通用优化手段。这个案例减少的是双核 Wear OS 设备启动期间的动画争用；手机、不同 UI 状态或没有 CPU 争用的应用都应重新测量。如果没有减少争用，单纯延长启动画面反而可能让用户等得更久。
 
 #### 优化后数据
 
 | 实验 | 指标 | 优化前（归一化） | 优化后（归一化） | 原文披露的变化 |
 |---|---:|---:|---:|---:|
-| 静态加载图 + 延后 shimmer | 启动延迟 | 1.00 | 0.50 | 改善 50% |
+| 静态加载图 + 延长启动画面以推迟 shimmer | 启动延迟 | 1.00 | 0.50 | 改善 50% |
 | R8 重写 Baseline Profile | 启动延迟 | 1.00 | 0.80 | 改善 20% |
 
 两行来自不同改动，官方资料也没有说明它们是否基于同一版本、是否串行叠加；能引用的只有各自一行，“合计改善 70%”推不出来，把 0.50 与 0.80 相乘当成最终值，同样没有依据。
@@ -1269,10 +1301,10 @@ Disney+ 的案例没有披露业务规模、DRM 初始化、播放器加载或�
 - `isShrinkResources` 控制资源缩减。
 - `proguard-android.txt` 是旧默认规则集，其中的 `-dontoptimize` 会关闭代码优化。
 - `proguard-android-optimize.txt` 是当前推荐的优化规则入口。
-- 从 AGP 8.0 开始，R8 full mode 默认开启；历史项目仍可能在 `gradle.properties` 中保留 `android.enableR8.fullMode=false`。从 AGP 9.0 开始，官方已经移除对 `proguard-android.txt` 的支持。
+- 从 AGP 8.0 开始，R8 full mode 默认开启；历史项目仍可能在 `gradle.properties` 中保留 `android.enableR8.fullMode=false`。从 AGP 9.0 开始，不再支持 `getDefaultProguardFile("proguard-android.txt")`。
 
 
-文件名、Gradle 属性和 keep rules（保留规则）需要分别检查。只替换规则文件却保留 `fullMode=false`，或者使用优化文件后又通过宽泛的 keep rules 保留大量代码，都会削弱收益。
+文件名、Gradle 属性和 keep rules（保留规则）需要分别检查。只替换规则文件却保留 `fullMode=false`，或者使用优化文件后又通过宽泛的 keep rules 保留大量代码，都可能削弱收益。
 
 #### 优化手段
 
@@ -1284,7 +1316,7 @@ Disney+ 将 `proguard-android.txt` 替换为 `proguard-android-optimize.txt`。�
 4. 对优化前后构建运行同一套 Macrobenchmark 和端到端测试。
 5. 分阶段发布，并同时观察启动分位、user-perceived ANR、崩溃和功能成功率。
 
-R8 会删除、重命名、移动或合并程序元素。测试只覆盖应用能否启动还不够，低频反射入口、native 注册和按名称加载的类也要纳入回归测试。
+R8 会删除、重命名、移动或合并程序元素。测试只覆盖应用能否启动还不够，低频反射入口、native 注册和按名称加载的类也要纳入回归测试。如果还要用其他工具改写 R8 输出的 DEX，需重新检查代码布局和 Baseline Profile 是否仍然有效。
 
 #### 优化后数据
 
@@ -1295,7 +1327,7 @@ R8 会删除、重命名、移动或合并程序元素。测试只覆盖应用�
 | App 启动 | 未披露绝对值 | 不作精确耗时比换算 | 原文：30% faster app startup |
 | user-perceived ANR | 1.00 | 0.75 | 减少 25% |
 
-第一行保留原文的 faster 表述；“速度提高 30%”与“耗时降低 30%”在数学上不同，原文不足以判定 0.70 或 1/1.30 的精确耗时比。第二行是 Google Play 定义的 user-perceived ANR（用户感知到的 ANR），适用范围就到这一类 ANR 为止。原文只说明新版本发布后观察到这两项变化，没有公开 ANR 类型分布，也没有给出各项 R8 优化分别贡献了多少。现有数据只能支持配置变更与生产指标同向变化这一层结论。
+第一行保留原文的 faster 表述；“速度提高 30%”与“耗时降低 30%”在数学上不同，原文不足以判定 0.70 或 1/1.30 的精确耗时比。第二行只换算原文的 “25% fewer user-perceived ANRs”，没有把它改写成日活用户占比下降 25% 或下降 25 个百分点。原文只说明新版本发布后观察到这两项变化，没有公开 ANR 类型分布，也没有给出各项 R8 优化分别贡献了多少。现有数据只能支持配置变更与生产指标同向变化这一层结论。
 
 
 #### 投入产出比
@@ -1310,7 +1342,7 @@ R8 会删除、重命名、移动或合并程序元素。测试只覆盖应用�
 
 Duolingo 围绕三条产品路径开展性能实验：打开应用、开始一次学习和结束一次学习。团队发布的 [Android 性能复盘](https://blog.duolingo.com/android-app-performance/) 说明，课程结束时需要提交本次学习数据，并获取广告、奖励等后续页面信息。旧流程在所有这些工作完成前一直显示全屏加载指示器。
 
-旧流程的主要可见等待是全屏加载；一手文字没有分别测量按钮按下态何时显示，“按压反馈已立即呈现”这类细节也就无从补造。这个案例测量的是从点击到出现有意义完成反馈的感知等待。公开资料没有披露输入事件到首帧的绝对毫秒数，也没有证明后端请求本身变快。
+这个案例关心的是点击后多久能看到课程完成反馈。团队没有给出按钮按压态出现的时刻或输入到首帧的绝对耗时，也没有证明后端请求本身变快。
 
 #### 分析过程
 
@@ -1345,17 +1377,17 @@ Duolingo 围绕三条产品路径开展性能实验：打开应用、开始一�
 <!-- gracker-diagram: ch08-01-feedback-durability-confirmation -->
 ![反馈呈现、本地持久化与服务端确认](../../assets/diagrams/ch08/ch08-01-feedback-durability-confirmation.png)
 
-图：图是从案例推导的测量设计。提交帧离可见还差呈现一步，本地可靠入队离服务器成功处理也还有确认一步。
+图：按这个案例设计测量时，要把提交帧和画面呈现分开记。本地可靠入队后，还得等服务器确认，才能判断提交是否成功。
 
 #### 优化后数据
 
 | 指标 | 优化前（归一化） | 优化后（归一化） | 原文披露的变化 |
 |---|---:|---:|---:|
-| 感知到的 session end 延迟 | 1.00 | 小于 0.40 | 原文 60%+ 降幅 |
+| 感知到的 session end 延迟 | 1.00 | 不高于 0.40 | 原文 60%+ 降幅 |
 | 服务端提交耗时 | 未披露 | 未披露 | 不能从案例推断 |
 | DAU 与完成 session 数 | 未披露 | 上升 | 原文只给定性结果 |
 
-同一篇复盘还披露了整个 2024 Android 性能计划的总体结果：团队运行了 200 多个 A/B 实验；入门设备的应用打开转化率从 91% 提高到 94.7%；启动等待超过 5 秒的入门设备用户占比从 39% 降到 8%。这些数据属于整个计划整体，不是 session end 这一项改动单独带来的。
+2024 年，Duolingo 团队为 Android 性能计划做了至少 200 个 A/B 实验。只看入门设备，应用打开转化率从 91% 提高到 94.7%，启动等待至少 5 秒的用户占比从 39% 降到 8%。这两项是整个计划的结果，不能单独归到课程结束时的反馈改动上。
 
 
 #### 投入产出比
@@ -1372,9 +1404,9 @@ Duolingo 没有公开这项改动投入的人天。案例确认感知等待下�
 
 | 案例 | 覆盖场景 | 主要证据 | 改动位置 | 结果边界 |
 |---|---|---|---|---|
-| Reddit | 冷启动、页面切换、滚动 | Macrobenchmark、页面级线上指标 | Baseline Profile、R8、UI 演进 | 特定 CUJ 与全局指标分开 |
-| Gmail Wear OS | 冷启动 | Perfetto、线程状态、Binder/JIT 轨道 | 加载 UI、Profile 重写 | 两项收益不可相加 |
-| Disney+ | 冷启动、ANR | 新旧 release 生产对照 | R8 默认规则 | 无绝对耗时与工期 |
+| Reddit | 冷启动、页面切换、滚动 | 页面级指标、后续组合基准 | Baseline Profile、R8、UI 演进 | 特定 CUJ 与全局指标分开 |
+| Gmail Wear OS | 应用启动 | Perfetto、线程状态、Binder/JIT 轨道 | 加载 UI、Profile 重写 | 两项收益不可相加 |
+| Disney+ | 应用启动、用户可感知 ANR | 新旧 release 生产对照 | R8 默认规则 | 无绝对耗时与工期 |
 | Duolingo | 点击响应 | trace、A/B 测试、产品转化 | 反馈状态与后台任务顺序 | 感知延迟不等于事务耗时 |
 
 这些案例没有给出适用于所有应用的固定优化顺序，但做法相似，我们可以直接复用：先定义用户路径和起止点，再用 trace 判断瓶颈位于 CPU、调度、I/O、Binder、编译还是绘制，尽量一次只改变一个因素，最后按相同的统计条件比较前后版本。
@@ -1416,8 +1448,8 @@ Macrobenchmark 适合建立可重复的启动和交互基准，[官方概览](ht
 - 平台源码对照 `android-17.0.0_r1`，API 上限为 37。
 - 内核调度、唤醒、页缓存和 Binder 驱动对照 `android17-6.18-2026-06_r6`。
 - 主线程处于 Running 时，优先检查应用或 framework 正在执行的代码。
-- 主线程处于 Runnable 时，继续检查 CPU 争用、线程优先级和调度；Runnable 的含义是“可运行而未获得 CPU”，写成“CPU 不够”还缺一层调度侧的依据。
-- Binder 调用耗时时，沿 transaction/reply 查看服务端线程和调度状态；调用端切片长只说明调用端在等，system_server 执行快慢要看服务端线程。
+- Perfetto 线程状态轨道上，主线程处于 Runnable 时，继续检查 CPU 争用、线程优先级和调度；Runnable 的含义是“可运行而未获得 CPU”，写成“CPU 不够”还缺一层调度侧的依据。
+- Binder 调用耗时时，沿 transaction/reply 查看服务端线程和调度状态；同步调用切片长只能说明调用端迟迟没有返回，system_server 执行快慢要看服务端线程。
 - I/O 或缺页占主要时间时，要区分冷缓存、设备存储和内核版本，避免把一台设备上的收益外推到全部用户。
 
 Android 17 framework 或 6.18 内核可能改变某些 slice 的耗时，案例中的历史百分比只是当时的测量结果；迁移时可以复用诊断步骤，数据必须在当前基线上重新采集。
@@ -1447,7 +1479,7 @@ minify 开关、默认规则文件、full mode 属性和 keep rules 会共同影
 
 #### 把生产相关性写成代码机制证明
 
-生产版本上线后，启动和 ANR 指标同向改善，可以支持“这次发布有效”，但不足以证明某个方法内联或类合并直接减少了某类 ANR。要证明具体机制，还需要 trace、消融实验，或更细的错误分类；消融实验是指只移除或保留某一项改动，观察结果如何变化。
+新版本上线后，即便启动和 ANR 指标都变好了，单凭这组数据也不能证明某个方法内联或类合并直接减少了某类 ANR。要证明具体机制，还需要 trace、消融实验，或更细的错误分类；消融实验是指只移除或保留某一项改动，观察结果如何变化。
 
 ## 版本与实现边界
 
@@ -1497,6 +1529,8 @@ minify 开关、默认规则文件、full mode 属性和 keep rules 会共同影
 - [AOSP Android 17：Perfetto `android.input` stdlib](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/input.sql)
 - [Slow rendering and frozen frames](https://developer.android.com/topic/performance/vitals/render)
 - [Google Play Android vitals：Slow rendering](https://developer.android.com/google/play/vitals/render)
+- [Google Play：用户可感知 ANR 的统计口径](https://developer.android.com/google/play/vitals/anr)
+- [Google Play：游戏慢会话](https://developer.android.com/google/play/vitals/slow-session)
 - [App startup time: TTID and TTFD](https://developer.android.com/topic/performance/vitals/launch-time)
 - [Google Play Android vitals：App startup time](https://developer.android.com/google/play/vitals/launch-time)
 - [Diagnose and fix ANRs](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs)
@@ -1531,22 +1565,31 @@ minify 开关、默认规则文件、full mode 属性和 keep rules 会共同影
 - [AOSP Android 17：ActivityInfo.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/pm/ActivityInfo.java)
 - [AOSP Android 17：Manifest attributes](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml)
 - [AOSP Android 17：View.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/View.java)
+- [r1 ViewGroup：延迟子 View 按压反馈](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ViewGroup.java)
+- [r1 ActivityTaskSupervisor：启动等待结果](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java)
 - [Android Developers：Fragment transactions](https://developer.android.com/guide/fragments/transactions)
 - [Android Developers：Fragment animations and postponed transitions](https://developer.android.com/guide/fragments/animate)
+- [AndroidX Fragment：延迟转场的两种重载](https://developer.android.com/reference/androidx/fragment/app/Fragment)
 - [FragmentStateAdapter 源码快照](https://android.googlesource.com/platform/frameworks/support/+/35d8f1dda494fcd09f52177d9dd54bc65f9929de/viewpager2/viewpager2/src/main/java/androidx/viewpager2/adapter/FragmentStateAdapter.java)：2026-10-23 核对的 AndroidX 提交。
 - [Android Developers：ViewPager2 API](https://developer.android.com/reference/androidx/viewpager2/widget/ViewPager2)
 - [Android Developers：Swipe views with ViewPager2](https://developer.android.com/develop/ui/views/animations/screen-slide-2)
 - [Android Developers：Lifecycle-aware coroutine collection](https://developer.android.com/topic/libraries/architecture/coroutines)
+- [Lifecycle 发布说明：2.4.0 引入 `repeatOnLifecycle`，2.6.0 废弃 `launchWhenX`](https://developer.android.com/jetpack/androidx/releases/lifecycle) 与 [`repeatOnLifecycle` 的状态限制](https://developer.android.com/reference/androidx/lifecycle/RepeatOnLifecycleKt)
 - [Kotlin Coroutines API：debounce](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/debounce.html)
 - [Kotlin Coroutines API：distinctUntilChanged](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/distinct-until-changed.html)
 - [Kotlin Coroutines API：flatMapLatest](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/flat-map-latest.html)
+- [Kotlin Coroutines API：WhileSubscribed](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-sharing-started/-companion/-while-subscribed.html)
 - [Android Developers：Create Deep Links](https://developer.android.com/training/app-links/create-deeplinks)
 - [Android Developers：Create an App Widget](https://developer.android.com/develop/ui/views/appwidgets)
 - [Android Developers：Enhance App Widget transitions](https://developer.android.com/develop/ui/views/appwidgets/enhance)
+- [PendingIntent：身份、可变性和启动标志](https://developer.android.com/reference/android/app/PendingIntent)
+- [Widget 更新策略与图片限制](https://developer.android.com/develop/ui/views/appwidgets/advanced) 与 [r1 AppWidgetServiceImpl](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java)
 - [Android Developers：Handle configuration changes](https://developer.android.com/guide/topics/resources/runtime-changes)
 - [Android Developers：Android 17 MessageQueue behavior](https://developer.android.com/about/versions/17/changes/messagequeue)
+- r1 的队列选择条件：[CombinedMessageQueue](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/CombinedMessageQueue/MessageQueue.java)、[CombinedDeliMessageQueue](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/CombinedDeliMessageQueue/MessageQueue.java)
 - [Perfetto：FrameTimeline data source](https://perfetto.dev/docs/data-sources/frametimeline)
 - [Android Developers：Macrobenchmark overview](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
+- [FrameTimingMetric](https://developer.android.com/reference/androidx/benchmark/macro/FrameTimingMetric) 与 [TraceSectionMetric](https://developer.android.com/reference/androidx/benchmark/macro/TraceSectionMetric)
 
 ### 案例资料
 
