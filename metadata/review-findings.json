@@ -21769,6 +21769,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "正文 L550、644、737、837、1192 各留一处术语括注，L765、786、1031、1121–1123、1248、1319 改为直接说明调度、保护要求、积压和提交关系。android-17.0.0_r1 Choreographer.java:1399–1403、Output.cpp:1351–1369、BufferQueueCore.cpp:252–267、FrameTimeline.cpp:773–794,985–998；WebGPU alpha06 GPUCommandEncoder.kt:134–142、GPUQueue.kt:54–61。style_lint.py check 全文 regloss 6→0。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261216-213557-rework-440b6bfb",
       "created_at": "2026-12-16T14:30:54.522042+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-140057-cn-rewrite-440b6bfb51d86d43",
@@ -21779,13 +21782,16 @@
       "source_paths": [
         "agent-run"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "2.1 deadline / buffer stuffing / protected content / slot / command buffer 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「帧生产、缓冲与系统合成」2.0 = regloss 2，次差 H2「版本演进改变了哪些责任边界」2.0 = regloss 2，全文 regloss 6），停在 rank 第 18 / 19 行（第 20 行阈值 2.0），每次 cooldown 后会被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-16T14:30:54.522042+08:00"
+      "updated_at": "2026-12-16T21:44:11.491602+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "同章 14ce83aecc45:L923–929 保留了第 4、7 项。按 android-17.0.0_r1 BLASTBufferQueue.cpp:589–600,655–668,723–726、SurfaceFlinger.cpp:2807–2824,2906–2954、HWComposer.cpp:557–601,668–686、IGraphicBufferProducer.h:233–236,362–363 和 hwcomposer2.h:1771–1779,1819–1825 修复正文 L969–979。合并重复第 3、5 项，恢复事务交接和跨阶段 fence，保留按需客户端合成，编号已核对为 1–7。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261216-213557-rework-440b6bfb",
       "created_at": "2026-12-16T14:30:54.591439+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-140057-cn-rewrite-440b6bfb51d86d43",
@@ -21796,10 +21802,10 @@
       "source_paths": [
         "agent-run"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "2.1「标准应用窗口的七个环节」列表编号重复（1、2、3、3、5、5、6），两对条目内容互为重复、缺第 4 条，与标题「七个」数目不符（实际 6 条、去重 5 条），疑为 2026-08-24 合并两篇旧稿时的残留；本车道技术内容冻结未改，需人工合并条目并核对环节数",
       "type": "editorial-residue",
-      "updated_at": "2026-12-16T14:30:54.591439+08:00"
+      "updated_at": "2026-12-16T21:44:11.566252+08:00"
     },
     {
       "chapter": "src/part2-performance/ch10-memory-perf/02-low-memory-impact.md",
@@ -22348,6 +22354,23 @@
       "summary": "区分 BufferQueue 的空闲 slot、release fence 与 SF 提前 latch 的条件",
       "type": "buffer-fence-readiness",
       "updated_at": "2026-12-16T20:26:25.099690+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "created_at": "2026-12-16T21:50:51.971982+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261216-213057-cn-rewrite-fb8fe93053d6fcf4",
+      "details": "第六轮 cn-rewrite（20261216-213057-cn-rewrite-fb8fe93053d6fcf4）复核确认的结构下限，与第五轮（20261213-210007）结论一致；第五轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0.26（5 处均为术语：L1900 / L1996 的 ARR anchorFps「帧率锚点 / 锚点组」、跨章链接文字「合成边界」、参考资料链接描述「ARR 帧率锚点」）、banned 0、long_paras 0；正文已无 >80 汉字或 ≥2 分号的句子、无 >220 汉字段落、无表格缺 lead-in、无括号后多余空格。本轮唯一改善杠杆是「我们」+1（53→101：48 个原先为 0 的 H3/H4 在指令句 / 判断句上加讲述者，另补 3 段衔接导语、删 1 处重复引导句，diff 54+/48-）。\n最差 H2「帧率、刷新率与截止时间」score 2.0 = regloss 2（本轮改写后行号）：\n1) physical refresh ×2：L388「physical refresh（物理刷新基准）」/ L789「physical refresh（显示配置的物理刷新基准）」。\n2) flow ×2：L686「flow（Perfetto 中连接相关事件的因果线）」/ L778「flow（跨轨道关联线）」。\n次差 H2「模式切换、应用适配与抖动」score 1.0 = regloss 1：\n3) PLL ×2：L1403「PLL（锁相环）」/ L1733「PLL（Phase-Locked Loop，锁相环）」。\n全文 regloss 7 的另外 4 处跨 H2、不计入任何 H2 的 rank 分：\n4) DRM/KMS ×2：L235（导语）「DRM/KMS（Direct Rendering Manager / Kernel Mode Setting）」/ L904「DRM/KMS（Linux 的显示与模式设置框架）」。\n5) HWC ×2：L235（导语）「HWC（Hardware Composer，硬件合成器）」/ L343「HWC（硬件合成器）」。\n6) divisor ×2：L1074「整数 divisor（分频系数）」/ L1896「源码用 divisor（除数）」。\n7) touch boost ×2：L534「touch boost（触摸期间短暂偏向更高帧率）」/ L1151「touch boost（触摸升频）」。\n这些都是同术语在不同位置给出的不同解释。compare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以本车道一条都删不了、也合并不了。rank --top 40 --exclude-days 3：改前改后都在第 16 行（2.0），前面 0 行全是 iCloud 重复文件 * 2.md / * 3.md，第 20 行阈值 1.9；本章是 rank 列表里分数最高的真实章节，因此每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-393f456e3b1 / finding-57cc648d0f3f 的处理，在非 cn-rewrite 提交里：physical refresh 保留 L388，L789 改为裸术语（「显示配置的」限定并入正文）；flow 保留 L686，L778 改为裸 flow；PLL 保留 L1403，L1733 改为裸 PLL 或统一成一条「PLL（Phase-Locked Loop，锁相环）」放首处；DRM/KMS 保留导语 L235，L904 改为裸术语（「Linux 的显示与模式设置框架」已在同句后文解释）；HWC 保留导语 L235，L343 改为裸 HWC；divisor 保留 L1074，L1896 改为裸 divisor；touch boost 保留 L534，L1151 改为裸术语。之后最差 H2 可降到 0.0、次差 H2 降到 0.0，本章退出 rank 列表。在此之前下次入选建议直接关闭为 needs-human-review 并引用本 finding，不要再花一轮改写。",
+      "id": "finding-1bbcc9b93d03",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "2.2 同术语不同解释的重复括注构成 rank 结构下限（最差 H2「帧率、刷新率与截止时间」2.0 = physical refresh / flow；次差 H2「模式切换、应用适配与抖动」1.0 = PLL；全文 regloss 7 另含 DRM/KMS / HWC / divisor / touch boost 四组跨 H2），停在 rank 第 16 行（第 20 行阈值 1.9，前面全为 iCloud 重复文件），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1（第 6 轮，53→101）；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-16T21:50:51.971982+08:00"
     }
   ],
   "schema_version": 1
