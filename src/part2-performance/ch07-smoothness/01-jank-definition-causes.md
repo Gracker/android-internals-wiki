@@ -139,7 +139,7 @@ actual slice 很长，说明这个记录区间跨度大，里面除了本线程�
 
 图：无数值轨道示意。App actual 的结束由提交与 GPU 完成等信息决定；实际 present 在 DisplayFrame 侧判断，长 actual 区间与同长的 CPU 执行是两回事。
 
-#### SurfaceFrame token（帧标识） 与 DisplayFrame token
+#### SurfaceFrame token（帧标识）与 DisplayFrame token
 
 Perfetto SQL 同时提供 `surface_frame_token` 和 `display_frame_token`。token 用来关联同一帧的记录：前者标识应用或 layer 的 SurfaceFrame，后者标识 SurfaceFlinger 组织的 DisplayFrame。一个 DisplayFrame 可以合成多个 layer frame，所以两类 token 各管各的帧，查询时分别按各自的列取值。
 
@@ -159,7 +159,7 @@ Perfetto SQL 同时提供 `surface_frame_token` 和 `display_frame_token`。toke
 
 ### JankType 位标志
 
-知道一帧异常之后，下一步是读原因，也就是 `JankType` 这组位标志。读之前先分清两套结果：r1 同时计算 legacy 与 experimental 分类，FrameTimeline.h 的 `Experimental<T>.value()` 由 use_experimental_jank_classification() 开关选择主结果，altValue() 选择另一套结果。trace 中带 experimental 后缀的字段保存的是另一套值；至于是哪一套算法的结果，要看开关，字段名说了不算。实机报告应记录分类开关、系统构建与解析器版本。
+知道一帧异常之后，下一步是读原因，也就是 `JankType` 这组位标志。读之前先分清两套结果：r1 同时计算 legacy 与 experimental 分类，FrameTimeline.h 的 `Experimental<T>.value()` 由 use_experimental_jank_classification() 开关选择主结果，altValue() 选择另一套结果。trace 中带 experimental 后缀的字段保存的是另一套值；至于是哪一套算法的结果，要看开关，字段名说了不算。写实机报告时，我们应记录分类开关、系统构建与解析器版本。
 
 <!-- gracker-diagram: ch07-01-classification-switch -->
 ![运行时选择主分类与另一套分类](../../assets/diagrams/ch07/ch07-01-classification-switch.png)
@@ -195,7 +195,7 @@ trace 定级由 calculateJankSeverity() 完成。设 T 为传入的 frame interv
 <!-- gracker-diagram: ch07-01-weighted-severity -->
 ![trace 加权严重度的判断顺序](../../assets/diagrams/ch07/ch07-01-weighted-severity.png)
 
-图：按 r1 calculateJankSeverity 顺序读图；每格命中返回条件即结束，只有“否则”继续。T 是传入帧周期，T120Hz 是 120 Hz 对应周期。 addSkippedFrame 生成的合成记录另有直接赋值路径。
+图：按 r1 calculateJankSeverity 顺序读图；每格命中返回条件即结束，只有“否则”继续。T 是传入帧周期，T120Hz 是 120 Hz 对应周期。addSkippedFrame 生成的合成记录另有直接赋值路径。
 
 严重度还有两个输出接口：r1 SurfaceFrame.getJankSeverityType() 返回 mJankSeverityTypeLegacy；traceActuals() 写入的是 mJankSeverity 与 mJankScore。对照 API、dump 与 trace 时，我们先确认读的是哪一套。
 
@@ -266,7 +266,7 @@ Android vitals（Google Play 质量指标）对 View / Canvas UI 的传统渲染
 
 ### JankStats 的角色
 
-应用内逐帧监测，AndroidX 提供了 `JankStats`：它可以把页面、交互状态等 UI context（界面上下文）随 `FrameData`（单帧数据）一起上报。这里核对的是 androidx.metrics:metrics-performance:1.0.0：发布 AAR 的 minSdk 为 23。源码里仍留着名为 Api16Impl 的旧计时后端，类名只是历史遗留的命名，据它读出“发布包支持 API 16”并无依据；API 23 使用该后端，API 24/26 使用 FrameMetrics 后端，API 31+ 再使用更丰富的 deadline 等信息。
+应用内逐帧监测，AndroidX 提供了 `JankStats`：它可以把页面、交互状态等 UI context（界面上下文）随 `FrameData`（单帧数据）一起上报。这里我们核对的是 androidx.metrics:metrics-performance:1.0.0：发布 AAR 的 minSdk 为 23。源码里仍留着名为 Api16Impl 的旧计时后端，类名只是历史遗留的命名，据它读出“发布包支持 API 16”并无依据；API 23 使用该后端，API 24/26 使用 FrameMetrics 后端，API 31+ 再使用更丰富的 deadline 等信息。
 
 
 1.0.0 的 jankHeuristicMultiplier 默认是 2，但阈值来源随后端变化：旧后端按显示刷新率估算 expected duration，API 31+ 的 getExpectedFrameDuration() 改取 FrameMetrics.DEADLINE。isJank 比较的是 UI 阶段合计时长是否严格大于 expectedDuration × multiplier，比较对象是 UI 阶段合计，整帧 TOTAL_DURATION 或 GPU 总时长都不在它的范围内。API 31 另报的 frameOverrunNanos 则使用 TOTAL_DURATION − DEADLINE，与这个 multiplier 无关。它们都与 SurfaceFlinger 的 FrameTimeline 分类分开解释。
@@ -298,7 +298,7 @@ Android vitals（Google Play 质量指标）对 View / Canvas UI 的传统渲染
 
 #### 消息排队与回调执行
 
-主线程变慢，有两种耗时要分开看。一种是消息已经到期却迟迟没开始分发，这就是 delivery delay（投递延迟），常见原因是前一条消息执行过久、同步屏障与异步消息的关系、主线程阻塞或调度不足。另一种是 callback（回调）开始后执行过久，对应的是 dispatch duration（分发耗时），常见原因是 callback 自身的计算、I/O、锁或同步 IPC（进程间通信）。
+主线程变慢时，我们要把两种耗时分开看。一种是消息已经到期却迟迟没开始分发，这就是 delivery delay（投递延迟），常见原因是前一条消息执行过久、同步屏障与异步消息的关系、主线程阻塞或调度不足。另一种是 callback（回调）开始后执行过久，对应的是 dispatch duration（分发耗时），常见原因是 callback 自身的计算、I/O、锁或同步 IPC（进程间通信）。
 
 看到 `Choreographer#doFrame` 开始得晚，我们向前查 Looper（消息循环）队列和主线程状态；看到 `doFrame` 内部耗时长，再分别检查 Input（输入）、Animation（动画）、Insets Animation（系统栏等区域的动画）、Traversal 与 Commit（提交）各阶段。两种情况都写成“绘制慢”，会漏掉队列拥塞和业务消息延迟。
 
@@ -523,7 +523,7 @@ flowchart TD
 | 无效捷径 | FPS 低、颜色变红、线程数多 | 无法单独定位根因 |
 
 
-修复之后，用相同的设备状态、刷新率、场景脚本和 trace 配置复测，比较异常类型、帧间隔分布和责任 slice；只比较平均 FPS，看不出这些差别。
+修复之后，我们用相同的设备状态、刷新率、场景脚本和 trace 配置复测，比较异常类型、帧间隔分布和责任 slice；只比较平均 FPS，看不出这些差别。
 
 ### 源码与内核版本
 
