@@ -6,7 +6,7 @@ applicable_versions: Android 14 (API 34) - Android 17 (API 37)
 last_verified: '2026-12-06'
 last_verified_against: AOSP android-17.0.0_r1
 last_source_verified_at: '2026-12-06T08:16:44+08:00'
-last_deep_review_at: '2026-11-07T08:43:18+08:00'
+last_deep_review_at: '2026-12-17T08:43:18+08:00'
 last_idle_audit_at: '2026-11-01T14:38:13+08:00'
 last_body_apply_at: '2026-12-17T07:22:37+08:00'
 last_review_finalize_at: '2026-12-06T08:16:44+08:00'
@@ -76,6 +76,32 @@ sources:
   path: frameworks/base/core/java/android/app/Activity.java
 - type: article
   path: https://juejin.cn/post/7712693734223675419
+- type: aosp
+  path: kernel/common/fs/proc/task_mmu.c; internal.h @ android17-6.18-2026-06_r6
+- type: aosp
+  path: kernel/common/mm/filemap.c @ android17-6.18-2026-06_r6
+- type: aosp
+  path: frameworks/base/core/java/android/os/Debug.java
+- type: aosp
+  path: frameworks/base/core/java/android/app/ActivityThread.java
+- type: aosp
+  path: frameworks/base/core/jni/android_os_Debug.cpp
+- type: aosp
+  path: system/memory/libmeminfo/include/meminfo/androidprocheaps.h
+- type: official
+  path: https://developer.android.com/reference/android/os/Debug.MemoryInfo#getTotalPss()
+- type: aosp
+  path: frameworks/base/core/java/android/app/appfunctions/AppFunctionUriGrant.java
+- type: aosp
+  path: frameworks/base/core/java/android/app/appfunctions/ExecuteAppFunctionResponse.java
+- type: aosp
+  path: frameworks/base/core/java/android/content/Intent.java
+- type: official
+  path: https://developer.android.com/reference/android/app/appfunctions/AppFunctionUriGrant
+- type: official
+  path: https://developer.android.com/reference/android/app/appfunctions/ExecuteAppFunctionResponse#getUriGrants()
+- type: aosp
+  path: system/memory/lmkd/lmkd.cpp
 tags:
 - ai-agent
 - memory
@@ -103,10 +129,8 @@ related_chapters:
 
 产品侧如果用了 AICore、私有推理服务或厂商 NPU 服务，它们的包名、进程优先级和缓存策略要当成设备实现来看：`com.google.android.aicore` 不属于 AOSP `android-17.0.0_r1`。它在具体设备上的生命周期和内存策略，以该设备的实现为准，AOSP 的通用行为只能当参照。
 
-回到平台层面，我们能确认的结论如下：
-
 - 进程 RSS/PSS 与 cgroup 内存控制器是两套记账方式；共享页的 cgroup 用量不会按映射者重复计入或按 PSS 分摊；
-- 同一物理页可以出现在多个进程的 RSS 中，PSS 才会按映射者分摊；
+- 同一普通驻留页可以多次计入 RSS。内核按映射次数分摊这页的 PSS，同一进程也可能分到多份；
 - Binder 适合传递控制消息和小数据，大块内容走 fd、共享缓冲区或受控 URI；
 - `android:process`、隔离服务（isolated service）和系统推理服务提供的隔离强度不同；
 - MemoryLimiter 与 lmkd 仍依据进程状态、设备配置和内存压力工作，没有通用的“正在执行 AI”进程标签；设备配置可以单独豁免默认的沙箱推理服务包。
@@ -167,26 +191,30 @@ Manifest 可以声明：
 
 ## 4.10.2 RSS、PSS 与共享页怎样记账
 
-跨进程复用内存时，我们最常撞见的误判是：“两个进程都显示 400 MiB RSS，所以系统用了 800 MiB。”错在 RSS 的记法：RSS（Resident Set Size，驻留集大小）把每个进程页表里当前驻留的共享页完整计入该进程，直接相加就会重复。PSS（Proportional Set Size）则按映射者数量把共享页分摊开。
+“两个进程都显示 400 MiB RSS，所以系统用了 800 MiB。”这里容易算重，甚至只看一个进程也会算重。假设推理服务在两个虚拟地址上映射了同一页模型权重，应用也映射了这一页。三个页表项都指向同一张普通驻留页时，服务的 RSS（Resident Set Size，驻留集大小）计两页，应用计一页，物理内存里只有一页。
 
-对一页被 `N` 个进程映射的物理页，可以用下面的简化关系理解 PSS：
+`/proc/<pid>/smaps` 里的 PSS（Proportional Set Size）怎么分？对这样的普通页，内核用当前映射数（`mapcount`）做分母。假设一共有 `N` 个有效的用户页表项指向这页，其中 `k` 个在我们关心的进程里：
 
 ```text
-每个映射进程的 PSS 贡献 ≈ 页大小 / N
-所有映射进程的 PSS 贡献之和 ≈ 页大小
+这页对该进程 RSS 的贡献 = k × 页大小
+这页对该进程 PSS 的贡献 ≈ k × 页大小 / N
 ```
 
-这个简化关系只对“当时已经驻留、且由这些进程共同映射”的页面成立。一旦某个进程还没因首次访问调入页面（fault-in）、已经解除映射，或者私有写入触发写时复制（Copy-on-Write，COW），`N` 和对应的物理页集合都会变。
+上例中，服务分到约 2/3 页，应用分到约 1/3 页。如果服务解除其中一处映射，两边就各分到约半页。应用什么也没分配，PSS 却涨了。[已验证: kernel/common/fs/proc/task_mmu.c:903–914,932–1004,1145–1146；fs/proc/internal.h:164–193,203–235 @ android17-6.18-2026-06_r6]
+
+只建立了虚拟地址区间、页表项还没指向这页时，该映射不参与分摊。私有写入触发写时复制（Copy-on-Write，COW）后，写入方改用副本，原页的映射数也会变。对透明大页（THP）等较大的分配，部分内核配置会用其中各页的平均映射数估算 PSS。映射还可能在采样期间变化，分次读取两个 PID 得到的数值不保证对应同一时刻。[已验证: kernel/common/Documentation/filesystems/proc.rst:488–520,605–629 @ android17-6.18-2026-06_r6]
 
 | 内存来源 | RSS 表现 | PSS / 共享语义 | 常见遗漏 |
 | --- | --- | --- | --- |
 | Java 堆、匿名原生堆 | 通常只计入一个进程 | 主要计入该进程 | 分配器缓存可能让 `free()` 后的 RSS 不会立即下降 |
-| 只读文件 `mmap` | 每个进程计入驻留页 | 同一文件页可通过页缓存（page cache）分摊 | 解压、重排或写时复制会新增私有页 |
-| `SharedMemory` | 每个映射者计入驻留共享页 | PSS 按映射者分摊 | fd 已关闭时，已有映射仍可存活 |
+| 只读文件 `mmap` | 每处映射计入驻留页 | 同一文件页可通过页缓存（page cache）共享 | 解压或重排到私有缓冲区会增加副本 |
+| `SharedMemory` | 每处映射计入驻留共享页 | 同一页的 PSS 按映射次数分摊 | fd 已关闭时，已有映射仍可存活 |
 | `HardwareBuffer` / dma-buf | 可能无法完整归入普通匿名/文件分类 | 由导入者、驱动和统计接口决定 | CPU、GPU、显示系统和 NPU 可同时持有引用 |
 | 加速器私有内存 | 依赖驱动 | 未必能归入调用进程的常规 PSS | 驱动复制、常驻缓存和固件内存 |
 
-要解释每一类内存各自的生命周期，`Debug.MemoryInfo.getTotalPss()` 之外，我们至少还要分别记录 Java 堆、原生堆、文件映射、共享内存/dma-buf、交换空间和驱动侧内存。
+同一个 PID，为什么 `dumpsys meminfo` 的 `TOTAL PSS` 可能比 `/proc/<pid>/smaps_rollup` 的 `Pss` 大？内核把 `Pss` 和按比例分摊的换出量 `SwapPss` 分开列。`android-17.0.0_r1` 的 `App Summary` 通过 `Debug.MemoryInfo.getTotalPss()` 汇总，已经把可用的 `SwapPss` 算进去了。JNI 成功读到 memtrack 统计时，还会计入图形、GL 等用量。所以别再把 `TOTAL SWAP PSS` 加到 `TOTAL PSS` 上，减掉它也未必能还原内核的 `Pss`。[已验证: frameworks/base/core/java/android/os/Debug.java:422–427,490–496,893–932；core/java/android/app/ActivityThread.java:3960–3970；core/jni/android_os_Debug.cpp:192–242 @ android-17.0.0_r1；kernel/common/fs/proc/task_mmu.c:1361–1396 @ android17-6.18-2026-06_r6]
+
+要解释各类内存何时增长、何时释放，我们还得分别记录 Java 堆、原生堆、文件映射、共享内存/dma-buf、交换空间和驱动侧内存。
 
 cgroup v2 内存控制器管理的页面，用量归实际分配页面的 cgroup；已经记账的用量不会随进程迁移到新组。共享页可以被不同 cgroup 的进程使用，但不会按映射者重复计入或按 PSS 分摊。所以我们排查 MemoryLimiter 时，先从 `/proc/<pid>/cgroup` 确认归属，再对照该组的 `memory.current`、`memory.stat`；cgroup 用量以这组计数为准，进程 PSS 属于另一套记账。归属规则见内核文档的 [Memory Ownership](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst)。
 
@@ -387,7 +415,9 @@ try (SharedMemory received = region) {
 
 共享区域分支仍有文档序列化、字节数组和接收端反序列化的内存成本，“端到端零拷贝”“无限载荷”这类说法在这里不成立。大图像、文档或音频仍可优先设计为受控 URI，便于流式读取和独立控制生命周期；App Functions 负责的是函数调用资格与执行协议。
 
-Android 17 / API 37 新增了 `AppFunctionUriGrant` 和 `ExecuteAppFunctionResponse.getUriGrants()`。permission-v2 开启后，目标函数可以在响应中同时返回 URI 和对应授权。`system_server` 只处理 `content://` URI，接收者固定为本次请求的调用包；目标函数能选的只有 URI 本身，以及读、写、前缀匹配和可持久化这些授权模式。ContentProvider 还必须允许 URI 授权。
+Android 17 / API 37 新增了 `AppFunctionUriGrant` 和 `ExecuteAppFunctionResponse.getUriGrants()`。启用 permission-v2 后，目标函数要把 URI 连同访问权交给调用方，构造响应时有两处要填：URI 放进结果文档或 `extras`，对应的 `AppFunctionUriGrant` 放进 `uriGrants` 列表。`system_server` 只处理列表里的 `content://` URI，接收者固定为本次请求的调用包。提供内容的 `ContentProvider` 也要允许对该 URI 授权。[已验证: frameworks/base/core/java/android/app/appfunctions/AppFunctionUriGrant.java:40–65；ExecuteAppFunctionResponse.java:119–138,169–177；AppFunctionManagerServiceImpl.java:1318–1357 @ android-17.0.0_r1]
+
+比如，调用方只需要读取推理结果，就给 `FLAG_GRANT_READ_URI_PERMISSION`。`modeFlags` 至少要有读、写权限中的一种，前缀匹配和可持久化都是附加选项。只传 `FLAG_GRANT_PERSISTABLE_URI_PERMISSION`，构造 `AppFunctionUriGrant` 时就会抛出 `IllegalArgumentException`。[已验证: frameworks/base/core/java/android/app/appfunctions/AppFunctionUriGrant.java:102–118；android/content/Intent.java:7304–7307 @ android-17.0.0_r1]
 
 临时授权通常持续到设备重启；可持久化标志只表示接收方可以调用 `takePersistableUriPermission()`，不会自动把授权持久化。需要更短的生命周期时，仍要由 ContentProvider 设计一次性 URI、过期检查或主动撤销。
 
@@ -427,12 +457,9 @@ weight_bytes = P × q / 8
 
 对 2B（20 亿）参数、4 位权重的模型，理论值约为 1,000,000,000 字节，即约 0.93 GiB。文件与运行时还可能包含量化比例因子（scale）、零点（zero point）、张量元数据、词表、对齐填充和重排后的权重副本，所以单凭“INT4（4 位整数权重）”定不下文件或 RSS 到底是 1.0 GiB、1.1 GiB 还是 1.4 GiB。
 
-如果推理运行时对同一只读模型文件使用 `MAP_PRIVATE` 映射，未修改的驻留文件页可以通过页缓存被多个进程共享。这个结论成立的前提是：
+两个进程用 `MAP_PRIVATE` 映射同一份模型，原文件页能不能共享？走普通文件的页缓存路径时，内核按底层文件和页索引查找缓存。只要两个进程仍映射同一张未修改的驻留文件页，就能共享它。有权限读 `/proc/<pid>/smaps` 时，可以先用设备号、inode 和文件偏移范围找出两边对应的映射，再看 `Rss`、`Pss` 和 `Anonymous`。私有写入触发 COW 后，写入方对应的文件页会换成匿名副本。仅凭两边文件名相同，算不出共享了多少页。[已验证: kernel/common/mm/filemap.c:3534–3562；Documentation/filesystems/proc.rst:415–421,446–486,518–520 @ android17-6.18-2026-06_r6]
 
-- 映射的是同一底层文件和相同页；
-- 页保持只读，没有 COW；
-- 推理运行时没有把权重解压、反量化或重排到私有缓冲区；
-- 驱动没有为每个会话（session）复制一份设备侧权重。
+还要单独问一句：推理后端用的是哪份权重？运行时可以保留原映射，同时把权重解压、反量化或重排到私有缓冲区，驱动也可能为每个会话（session）另存一份设备侧权重。原文件页仍能共享，新增的副本要另算。
 
 ### KV 缓存的估算
 
@@ -507,21 +534,21 @@ Java 层收到该事件后先解除内存与交换空间限制，再发送延迟
 
 ### lmkd 的终止目标选择
 
-lmkd 从较高 `oom_score_adj` 向较低档位搜索满足最低阈值的进程。`kill_heaviest_task` 属性以及是否进入用户可感知（perceptible）档位等条件，会影响系统是否在同一档位选择内存占用最大的进程；否则，系统可能按进程队列选择。
+为什么推理服务占的内存更多，lmkd 却先停了另一个进程？`android-17.0.0_r1` 的 `find_and_kill_process()` 先从最高的 `oom_score_adj` 逐档往下找，直到本次允许的最低分值。只有在同一档内才可能比较大小。[已验证: system/memory/lmkd/lmkd.cpp:2602–2635 @ android-17.0.0_r1]
 
-这带来三点结论：
+选哪一个，先看 `ro.lmk.kill_heaviest_task`，再查有没有 `persist.device_config.lmkd_native.kill_heaviest_task` 覆盖它。开关打开时选同档最重的进程。开关关闭时优先取队尾，但搜到用户可感知档位（`adj <= PERCEPTIBLE_APP_ADJ`）后也会改选最重的进程。[已验证: system/memory/lmkd/lmkd.cpp:107–115,2607–2627,4105–4106 @ android-17.0.0_r1]
 
-1. 推理内存增加会提高系统压力，但不会给进程创建“AI 保护”。
-2. 把推理拆到另一个进程后，两个 PID 的进程状态、`adj` 和内存都要分别观察。
-3. 系统推理服务占用大量内存时，被终止的可能是其他 `adj` 更高的进程；具体结果取决于当时的进程集合和设备配置。
+这里的“最重”跟 `dumpsys meminfo` 的 `TOTAL PSS` 排名可能不同。`proc_get_heaviest()` 遇到同档只有一个候选时直接返回。需要比较时，它读 `/proc/<pid>/statm` 第二列的 RSS 页数；如果还能读到 `/proc/<pid>/dmabuf_pss`，就把这个字节数除以系统页大小，取整后加到 RSS 页数上。`statm` 的 RSS 统计可能滞后，这个数用于排序，不能当作终止后能回收的物理内存量。[已验证: system/memory/lmkd/lmkd.cpp:1073–1097,1126–1147,2294–2326 @ android-17.0.0_r1；kernel/common/Documentation/filesystems/proc.rst:221–224,301–309 @ android17-6.18-2026-06_r6]
 
-lmkd 终止日志还会读取 RSS、匿名 RSS、交换空间、dma-buf PSS 和 dma-buf RSS。排查硬件推理时，我们要把这几项一起看，只截 Java 堆或匿名 RSS 是不够的。
+排查硬件推理进程退出时，把 lmkd 终止日志里的 RSS、匿名 RSS、交换空间、`dmabuf_pss` 和 `dmabuf_rss` 放在一起看。后两项有个容易误判的地方：`kill_one_process()` 读不到哪一项，就把那一项记为 0。看到 0，不能就此排除 dma-buf 占用。复现时要趁进程还在，核对 `/proc/<pid>/dmabuf_pss` 和 `/proc/<pid>/dmabuf_rss` 是否存在，以及 lmkd 能否读取。[已验证: system/memory/lmkd/lmkd.cpp:1126–1147,2498–2519,2556–2575 @ android-17.0.0_r1]
+
+把推理拆到另一个进程后，我们要分别记录两个 PID 的进程状态、`adj` 和内存。推理占用增加会加重系统压力，进程也不会因此得到“AI 保护”。即使是系统推理服务占用了大量内存，先被终止的也可能是当时 `adj` 更高的其他进程，具体还要看设备策略和候选进程。
 
 ## 4.10.10 一套可执行的测量方法
 
 ### 第一步：画出 PID、UID 与 fd 所有权
 
-多进程推理的内存问题，我们分三步测量：先画所有权，再分阶段记录，最后组合工具。第一步，先把每个组件的以下信息记下来：
+先按进程列出资源的创建者和使用者：
 
 - 包名、PID、UID 和 SELinux 安全域；
 - AMS 进程状态、`oom_score_adj` 和绑定关系；
@@ -567,6 +594,8 @@ adb shell cat /proc/<pid>/status
 adb shell cat /proc/<pid>/smaps_rollup
 adb shell cat /proc/<pid>/oom_score_adj
 ```
+
+同一推理阶段按 PID 采样，把 `smaps_rollup` 的 `Pss`、`SwapPss` 和 `dumpsys meminfo` 的 `TOTAL PSS` 分列。`App Summary` 如果显示 `TOTAL SWAP (KB)`，说明这次没有拿到按比例分摊的换出量，不能用它代替 `TOTAL SWAP PSS`。排查共享内存时还要留意，底层共享内存对象换出的页可能计入映射的 `Swap`，却不计入该映射的 `SwapPss`。[已验证: frameworks/base/core/java/android/app/ActivityThread.java:3960–3970 @ android-17.0.0_r1；kernel/common/Documentation/filesystems/proc.rst:542–545,617–629 @ android17-6.18-2026-06_r6]
 
 `/proc` 的可见性受用户版本（user build）、adb 权限和 SELinux 限制，读取失败时先核对这三项，指标本身并不因此消失。cgroup 路径也由设备配置决定，我们先从进程的 `/proc/<pid>/cgroup` 查找归属，而不把路径硬编码成 `/dev/memcg/<uid>`。
 
@@ -619,6 +648,9 @@ Android 12 起，heapprofd 还可以通过 `heaps: "com.android.art"` 配置采�
 
 | 主题 | Android 17 / API 37 源码 |
 | --- | --- |
+| 驻留页的映射计数与 PSS 分摊 | [`smaps_account()`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/task_mmu.c#932)、[`fs/proc/internal.h`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/internal.h#164)、[`proc.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst#488) |
+| 模型文件页缓存与私有写入 | [`filemap_fault()`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/filemap.c#3534)、[`smaps` 的 `Anonymous`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst#518) |
+| `TOTAL PSS`、换出量与 memtrack | [`ActivityThread.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ActivityThread.java#3960)、[`Debug.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Debug.java#425)、[`android_os_Debug.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/jni/android_os_Debug.cpp#192)、[`getTotalPss()`](https://developer.android.com/reference/android/os/Debug.MemoryInfo#getTotalPss())（API 5 起，单位 kB） |
 | SharedMemory 映射、保护和关闭语义 | [`frameworks/base/core/java/android/os/SharedMemory.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/SharedMemory.java) |
 | SharedMemory 原生层创建 | [`frameworks/base/core/jni/android_os_SharedMemory.cpp`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/jni/android_os_SharedMemory.cpp) |
 | Binder 接收映射大小 | [`frameworks/native/libs/binder/ProcessState.cpp`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/binder/ProcessState.cpp) |
