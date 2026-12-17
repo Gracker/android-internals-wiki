@@ -2,12 +2,13 @@
 title: 实验室测试工具与设备 Benchmark
 chapter: '17.7'
 section: '17.7'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
+last_body_apply_at: '2026-12-18T07:21:09+08:00'
 last_verified: '2026-10-26'
 last_verified_against: PerfDog official client and Service stopTest/cache lifecycle docs; SoloPi v1.0.3 tag/master 47d12f4904488b9c4bab5db3b0d164a83df36519 build, patch signatures, accessibility helper, CPU, memory, network and FPS sources; Emmagee pinned README and release; Geekbench 6 Benchmark Internals (May 2024), Geekbench 7 release and Android requirements; 3DMark and PCMark Android releases, workload requirements and result boundaries; Speedometer 3.1 methods, instructions and harness update; AnTuTu V12.0.3 download and V11 release; AndroBench publisher abstract and limited preview; pinned CPDT options and CSV sources; Android Performance Class and MediaProjection guides; AOSP android-17.0.0_r1 Build, ThermalManagerService, IThermal, SurfaceFlinger, Layer and PowerStats; android17-6.18 thermal sysfs, F2FS and fsync; earlier scoped LayoutInflater verification retained
-last_source_verified_at: '2026-10-26T07:40:43.417353+08:00'
-verification_scope_note: 2026-10-26 全文与章节配图复核；PerfDog 客户端与 Service 官方页面核对模式、帧定义、支持项与启用项、停止和缓存生命周期；SoloPi 更新到 v1.0.3 发布 tag 与同一 master 提交，沿节点构建辅助类确认非 SDK 反射与返回 0 风险仍在，区分补丁签名、构建声明和设备验收。补全 Geekbench 6 两层均值、缓存与文件及目录同步边界、模板未知值。源码和文档核验不代表已完成 Android 17 真机或性能验收。
+last_source_verified_at: '2026-12-18T07:21:09+08:00'
+verification_scope_note: 2026-12-18 仅据 Google ML Kit 文档核对 AICore 开发者预览的设备条件、模型版本、首次推理、调试指标和流式响应，未实测版本间的性能差异。2026-10-26 全文与章节配图复核；PerfDog 客户端与 Service 官方页面核对模式、帧定义、支持项与启用项、停止和缓存生命周期；SoloPi 更新到 v1.0.3 发布 tag 与同一 master 提交，沿节点构建辅助类确认非 SDK 反射与返回 0 风险仍在，区分补丁签名、构建声明和设备验收。补全 Geekbench 6 两层均值、缓存与文件及目录同步边界、模板未知值。源码和文档核验不代表已完成 Android 17 真机或性能验收。
 last_rework_at: '2026-10-24T12:20:00+08:00'
 confidence: medium
 tags:
@@ -123,6 +124,12 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Build.java
 - type: aosp
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/sync.c
+- type: official
+  path: https://developers.google.com/ml-kit/genai/aicore-dev-preview
+- type: official
+  path: https://developers.google.com/ml-kit/genai
+- type: article
+  path: https://juejin.cn/post/7713572230265700379
 last_review_finalize_at: '2026-10-24T12:20:00+08:00'
 last_idle_audit_at: '2026-08-21T18:42:54+08:00'
 last_consolidated_at: '2026-08-24'
@@ -236,7 +243,7 @@ GPU 是最容易出现“设备已连接但字段缺失”的一组数据。Perf
 PerfDog Service 提供 `getAppWindowsMap` 一类接口，可以列出 Android 应用各进程涉及的 Activity 与 SurfaceView。人工核对时我们也可以看 SurfaceFlinger（Android 的系统显示合成服务） 的 layer 列表；layer 是参与合成的显示层，它的名称属于系统调试信息，名称相似只值得怀疑，还够不上归属依据。
 
 <!-- gracker-diagram: ch17-07-06-window-selection -->
-![从包名追到本轮目标窗口](../../assets/diagrams/ch17/ch17-07-06-window-selection.png)
+![从包名追到当前被测窗口](../../assets/diagrams/ch17/ch17-07-06-window-selection.png)
 
 图：包名、PID 与 Activity/SurfaceView 对应后，再确认正在测的输出目标。 旋转、画中画或 Surface 重建后重新核对，名称相似只值得怀疑，归属还要另找依据。
 
@@ -505,7 +512,7 @@ Android 没有向普通工具保证一套跨厂商一致的 GPU 利用率、频�
 
 SoloPi 的开源部分提供录制回放、设备侧操作、悬浮窗采样和视觉响应分析，适合 QA 固定复现路径；至于“一机多控（用一套操作同步控制多台设备）”，实现并未完整开源。
 
-截至 2026 年 10 月 26 日，GitHub 最新发布为 `v1.0.3`（2026 年 10 月 21 日），发布 tag 与当前 `master` 均指向 `47d12f4904488b9c4bab5db3b0d164a83df36519`。这是安全修复版本，包含本机 HTTP 绑定、动态补丁签名与已安装补丁的再次校验；性能指标有没有变化、是否已通过 API 37 验收，从这次修复的内容里都下不了结论。固定源码声明 `appVersionName=1.0.3`、`versionCode=38`，仍使用 AGP 4.0.2、compile/targetSdk 29 和 NDK 21.1.6352462。发布说明的测试结果只代表其注明的环境，本轮没有安装或运行 APK。
+截至 2026 年 10 月 26 日，GitHub 最新发布为 `v1.0.3`（2026 年 10 月 21 日），发布 tag 与当前 `master` 均指向 `47d12f4904488b9c4bab5db3b0d164a83df36519`。这是安全修复版本，包含本机 HTTP 绑定、动态补丁签名与已安装补丁的再次校验；性能指标有没有变化、是否已通过 API 37 验收，从这次修复的内容里都下不了结论。固定源码声明 `appVersionName=1.0.3`、`versionCode=38`，仍使用 AGP 4.0.2、compile/targetSdk 29 和 NDK 21.1.6352462。发布说明中的测试结果只适用于其中列出的环境。这里的版本和构建信息来自发布记录与源码，未安装或运行 APK。
 
 讨论兼容时我们分开两个问题：当前 target 29 APK 能否在某台 API 37 设备运行，以及源码升级到 targetSdk 37 后能否满足现代规则。前者只证明一组 APK、系统镜像与厂商策略共同可用；后者那套构建、权限、前台服务、存储和 16 KB 验收，仍要逐项做。
 
@@ -878,7 +885,7 @@ adb shell dumpsys webviewupdate
 
 #### 重复、取值与作废规则
 
-- 短测试建议预热一轮后至少保留 5 个有效轮次；报告中给出中位数、最小值、最大值和 MAD，以说明典型结果与波动范围。
+- 比较预热后的表现时，短测试建议先预热一轮，再保留至少 5 个有效轮次。报告中给出中位数、最小值、最大值和 MAD，说明典型结果与波动范围。
 - 长时间 Stress Test 建议在完整冷却后做至少 3 个独立 session（从冷却、启动到完成测试的一次完整实验），每个 session 保留全部循环曲线。
 - 轮次更多时可以报告 P10/P90，即第 10 和第 90 百分位；5 个样本不足以形成稳定的分位数分布。
 - 来电、通知弹窗、失去前台、后台安装、系统更新、意外网络切换或测试崩溃都应作废并写明原因。
@@ -886,6 +893,11 @@ adb shell dumpsys webviewupdate
 
 平均值容易被一次异常高分或低分拉动，中位数更适合小样本跑分。任何“回归 3%”的结论都要先和同设备、同版本的自然波动比较。
 
+如果要查 Gemini Nano 为什么第一次响应慢，预热那次的读数就得留下来。选定模型后，首次推理可能要先在内存中初始化模型。我们把这次耗时单列，再看后续请求的中位数。跨设备比较还要核对实际使用的模型和版本。即使 Android 版本相同，内存配置和 AICore 更新状态也可能影响设备上有哪些模型可用。[已验证: Google ML Kit《AICore Developer Preview》及 GenAI API 设备支持说明]
+
+在支持的机型上，先把 AICore 更新到最新版，在开发者选项里打开 `AICore Settings` → `Enable AICore Developer Preview`，按提示确认。进入 AICore 的 `Test` 页，固定模型、输入和生成参数。每次收到回答后，点下方的 `Debug info`，分别记录 `Time to first token`（模型输出第一个文本单元要等多久）和 `Total inference time`（整次推理耗时）。[已验证: Google ML Kit《AICore Developer Preview》]
+
+首个 token 出来，用户就能看到第一个字了吗？ML Kit 的非流式调用要等整段回答生成完才返回。要测用户实际等了多久，我们还得在 App 里从点击发送开始计时，到屏幕上出现回答的第一个字为止。[已验证: Google ML Kit GenAI API 流式与非流式响应说明]
 
 ### 用分项能力建立机型分层
 
@@ -1096,3 +1108,6 @@ conclusion:
 - [SoloPi 1.0.3 节点构建辅助方法](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/node/tree/accessibility/util/AccessibilityUtil.java)
 - [SoloPi 1.0.3 补丁签名约定](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/PATCH_SIGNING.md)
 - [Android 16 KB 页面兼容指南](https://developer.android.com/guide/practices/page-sizes)
+- [Google ML Kit：AICore Developer Preview 的启用条件、首次推理与调试指标](https://developers.google.com/ml-kit/genai/aicore-dev-preview)
+- [Google ML Kit：GenAI API 的流式与非流式响应、设备支持和模型版本](https://developers.google.com/ml-kit/genai)
+- [Carson 带你学 Android《移动开发周报》快讯 2：模型加载与首字等待问题](https://juejin.cn/post/7713572230265700379)
