@@ -2,11 +2,12 @@
 title: 后台音频、AudioTrack 与 Offload 功耗
 chapter: '25.5'
 section: '25.5'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: Android Developers background audio hardening, Media3 battery/track-selection/offload listener, Android 17 features, AAudio/AudioTrack references, and Android 17 CDD retrieved 2026-09-30；AOSP android-17.0.0_r1 HardeningEnforcer/AudioManagerShellCommand/AudioManager/AudioService/MediaFocusControl/AudioFlinger Tracks.cpp/AAudio.h/AudioTrack.java/LeAudioService/codec_manager
+last_verified: '2026-12-17'
+last_source_verified_at: '2026-12-17'
+verification_scope_note: '2026-12-17：仅核对 13.11 交叉引用、WakeLock 与 AppOps、AudioTrack 的原始格式及按位置 flush 的能力和失败路径。其余内容沿用 2026-10-25 的核验范围。'
+last_verified_against: '2026-12-17: SUMMARY 13.11; Android Developers background audio hardening, AudioTrack and AudioTrack.Builder; android-17.0.0_r1 PowerManager, HardeningEnforcer, Tracks.cpp, AudioTrack.java, AudioPolicyManager, AudioTrackMmap, AAudio and AudioTrack JNI. 2026-10-25: Android Developers background audio hardening, Media3 battery/track-selection/offload listener, Android 17 features, AAudio/AudioTrack references, and Android 17 CDD retrieved 2026-09-30；AOSP android-17.0.0_r1 HardeningEnforcer/AudioManagerShellCommand/AudioManager/AudioService/MediaFocusControl/AudioFlinger Tracks.cpp/AAudio.h/AudioTrack.java/LeAudioService/codec_manager'
 confidence: medium
 last_idle_audit_at: '2026-09-30T18:35:04+08:00'
 sources:
@@ -64,6 +65,20 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaaudio/include/aaudio/AAudio.h
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/media/java/android/media/AudioTrack.java
+- type: official
+  path: https://developer.android.com/reference/android/media/AudioTrack.Builder
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerManager.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/services/audiopolicy/managerdefault/AudioPolicyManager.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_media_AudioTrack.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaudioclient/AudioTrackMmap.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaaudio/src/client/AudioStreamInternalPlay.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaaudio/src/utility/AAudioUtilities.cpp
 tags:
   - power
   - audio
@@ -75,12 +90,13 @@ tags:
 related_chapters:
 - '1.20'
 - '5.3'
-- '13.10'
+- '13.11'
 - '11.2'
 - '18.1'
 - '25.2'
 - '26.10'
 - '26.1'
+last_rework_at: '2026-12-17T09:39:30+08:00'
 last_draft_polish_at: '2026-08-15T15:46:55+08:00'
 last_review_finalize_at: '2026-08-15T15:46:55+08:00'
 last_consolidated_at: '2026-08-24'
@@ -91,7 +107,7 @@ consolidated_from:
 
 # 后台音频、AudioTrack 与 Offload 功耗
 
-这篇文章我们分两层来看后台音频。第一层是资格：媒体会话、前台服务和音频焦点（系统在多个应用之间协调播放、暂停和降低音量）这几项规则同时满足，系统才允许应用持续发声。第二层是路径：资格确定之后，播放管线再在 AudioTrack、低延迟路径和硬件 Offload 之间做选择。稳定性、时延和功耗三个目标各有取舍，没有哪套配置能把它们同时推到最优。
+排查后台音频，我们先看系统是否允许这次播放。Activity 不可见时，先查前台服务是否符合要求，再分别检查媒体会话和音频焦点（系统在多个应用之间协调播放、暂停和降低音量）的状态。确认播放资格后，再看 AudioTrack 走的是普通混音、低延迟还是硬件 Offload 路径。稳定性、时延和功耗三个目标各有取舍，没有哪套配置能把它们同时推到最优。
 
 > 源码判断基线：Android 17 / API 37 / `android-17.0.0_r1`。
 
@@ -99,14 +115,14 @@ consolidated_from:
 
 ### 后台音频的治理范围
 
-平台文档把 Android 17 这组限制叫“硬化”（hardening），它强制执行的是后台音频的生命周期条件，覆盖后台音频播放、音频焦点请求、音量与铃声模式修改，和音质、编码处理没有关系。生命周期条件不满足时，最隐蔽的一种现场是：播放器仍报告“正在播放”，用户却听不到声音，而下载、解码、WakeLock（唤醒锁）和前台服务可能都还在运行。所以我们排查后台音频，第一步是确认声音是否真的在输出，播放器自己的状态在这里帮不上忙。
+平台文档把 Android 17 这组限制叫“硬化”（hardening），它强制执行的是后台音频的生命周期条件，覆盖后台音频播放、音频焦点请求、音量与铃声模式修改，和音质、编码处理没有关系。生命周期条件不满足时，最隐蔽的一种现场是：播放器仍报告“正在播放”，用户却听不到声音。此时下载、解码和前台服务可能还在运行，应用也可能仍持有 WakeLock（唤醒锁）。所以我们排查后台音频，第一步是确认声音是否真的在输出，播放器自己的状态在这里帮不上忙。
 
 排查时我们要回答两组问题：
 
 - 系统是否允许这次音频交互：页面是否可见、前台服务（foreground service，FGS）是否存在、服务有没有 while-in-use（WIU，可见或用户操作时授予）能力、音频用途是否符合豁免条件。
-- 播放失效后是否仍消耗资源：网络请求、解码线程、WakeLock（阻止设备休眠的唤醒锁）、MediaSession（系统媒体会话）和前台服务是否按停止原因释放。
+- 播放失效后是否仍消耗资源：结合停止原因，检查网络请求和解码线程是否还在运行，应用是否还持有阻止设备休眠的 WakeLock，MediaSession（系统媒体会话）和前台服务是否已按需停止。
 
-这些机制在其他章节有展开：AudioFlinger（原生音频混音与输出服务）、AAudio（原生低延迟音频 API）和音频线程调度见 1.20，后台执行规则见 5.3 与 25.2，Media3（Jetpack 媒体库）、Codec2（Android 多媒体编解码框架）和多媒体管线见 13.12。
+这些机制在其他章节有展开：AudioFlinger（原生音频混音与输出服务）、AAudio（原生低延迟音频 API）和音频线程调度见 1.20，后台执行规则见 5.3 与 25.2，Media3（Jetpack 媒体库）、Codec2（Android 多媒体编解码框架）和多媒体管线见 13.11。
 
 ### 两级限制：FGS 基础门槛与 WIU 附加门槛
 
@@ -125,7 +141,7 @@ consolidated_from:
 
 到了第二级才看 target：应用以 API 37 为 target 且位于后台时，前台服务还要带上 WIU 能力。我们获得 WIU 的常见路径有两条：在应用可见时启动服务，或由通知点击、桌面小组件、媒体按键等明确的用户操作触发后台启动。
 
-WIU 由系统侧维护，应用在清单里声明不出来。ActivityManager（系统的进程和应用生命周期管理服务）根据前台状态、前台服务的启动来源和系统授予的例外条件维护能力状态，音频服务再读取 AppOps（按操作检查权限的机制）结果。`HardeningEnforcer` 判断时看的就是上面这些系统状态；应用的 `startForeground()` 调用栈、`PendingIntent`（可由其他组件代为触发的延迟操作）的创建者以及某个固定的“最近交互窗口”，都在它的判断范围之外。
+WIU 由系统侧维护，应用在清单里声明不出来。ActivityManager（系统的进程和应用生命周期管理服务）根据前台状态、前台服务的启动来源和系统授予的例外条件维护能力状态，音频服务再通过 AppOps（按操作检查权限的机制）判断调用方能否执行这项操作。`HardeningEnforcer` 判断时看的就是上面这些系统状态；应用的 `startForeground()` 调用栈、`PendingIntent`（可由其他组件代为触发的延迟操作）的创建者以及某个固定的“最近交互窗口”，都在它的判断范围之外。
 
 #### 精确闹钟的豁免范围
 
@@ -262,7 +278,7 @@ AudioFlinger 为播放 Track 观察 `OP_CONTROL_AUDIO_PARTIAL` 和 `OP_CONTROL_A
 
 #### Offload 与 MMAP 路径上的限制
 
-`AfPlaybackCommon` 在 Track 创建时注册两条异步 AppOps（系统按操作检查调用方是否获准的机制）会话。Offload 把音频处理交给专用音频处理器，MMAP 走内存映射的低延迟路径，这两类 Track 同样要过检查：源码为它们设置了 40 ms 的 `asyncBroadcast` 异步唤醒延迟，让 partial 与 full 两个权限回调都有机会在音频线程唤醒前到达。这个延迟是权限状态传播的实现细节，应用侧的播放缓冲参数碰不到它。
+创建需要检查的 Track 时，`AfPlaybackCommon` 会注册两条异步 AppOps 会话，分别跟踪 partial 和 full 两级授权状态。Offload 把音频处理交给专用音频处理器，MMAP 走内存映射的低延迟路径，这两类 Track 同样要过检查：源码为它们设置了 40 ms 的 `asyncBroadcast` 异步唤醒延迟，让 partial 与 full 两个权限回调都有机会在音频线程唤醒前到达。这个延迟是权限状态传播的实现细节，应用侧的播放缓冲参数碰不到它。
 
 <!-- gracker-diagram: a278-05-async-appops-and-thread-wakeup -->
 ![Offload 与 MMAP 也持续受权限状态控制](../../assets/diagrams/ch25/a278-05-async-appops-and-thread-wakeup.png)
@@ -282,7 +298,7 @@ Java 的焦点和音量入口用 AppOps，AudioFlinger 的播放路径一边按�
 
 ### 调试命令的版本差异
 
-调试命令本身存在版本差异：Android 17 官方页面在本轮 2026-10-25 核验时仍使用 `set-enable-hardening`，而 `android-17.0.0_r1` 的 `AudioManagerShellCommand` 使用 `set-hardening` 与 `clear-hardening`。所以命令名我们要按设备镜像逐一确认。
+截至 2026-10-25，Android 17 官方文档列出的测试命令是 `set-enable-hardening`（从 Beta 3 开始），而 `android-17.0.0_r1` 的 `AudioManagerShellCommand` 使用 `set-hardening` 与 `clear-hardening`。所以命令名我们要按设备镜像逐一确认。
 
 这组命令先读取设备自己的帮助，再按匹配分支启用测试模式：
 
@@ -398,7 +414,7 @@ Android 17 后台音频硬化分两级条件：所有应用都需要可见 Activ
 
 Audio offload（音频卸载）解决的就是这类长时间播放的 CPU 参与度问题：平台把音频处理交给专用硬件或 DSP，应用可以一次写入更多数据；硬件 buffer（缓冲区）保存待播放内容后，框架数据管道可以暂停，CPU 因而有机会休眠。低延迟场景走的是另一条路：游戏音效、乐器、语音通话和实时互动仍应关注 AAudio 的低延迟模式、MMAP、缓冲区大小、callback（数据回调）的稳定性与线程调度，详见 1.20 节。
 
-我们要依次完成应用侧的四步：能力探测、接入、验证和小流量发布。AudioFlinger、AAudio 与 MMAP 的机制详见 1.20 节。MediaCodec（编解码接口）、Media3 与播放管线详见 13.12 节。Android 17 后台音频 hardening 见本文前半部分。
+我们要依次完成应用侧的四步：能力探测、接入、验证和小流量发布。AudioFlinger、AAudio 与 MMAP 的机制详见 1.20 节。MediaCodec（编解码接口）、Media3 与播放管线详见 13.11 节。Android 17 后台音频 hardening 见本文前半部分。
 
 ### Offload 的适用场景
 
@@ -484,7 +500,7 @@ Android 17 / API 37 又增加了 `AAudio_getFlushFromFrameSupport(builder)` 和 
 
 ### AudioTrack Offload 在 API 37 新增的接口
 
-再看 AudioTrack。Android 17 为 `AudioTrack` 增加了 codec provenance（编解码格式来源）、写入 frame 计数和按写入位置 flush，解决配置来源与深缓冲定位两个问题；至于 DSP 是否真的在工作，我们留到后文功耗一节，用测量来判断。
+Android 17 的 `AudioTrack` 可以记录 codec provenance（原始内容的编解码格式）、统计已写入的 frame 数，还提供了按写入位置 flush 的接口。我们可以据此核对音频来源、定位深缓冲中的数据。DSP 是否在工作，还要单独测量。
 
 下表按接口列出适用范围，以及每个接口能回答和回答不了的问题。
 
@@ -495,18 +511,19 @@ Android 17 / API 37 又增加了 `AAudio_getFlushFromFrameSupport(builder)` 和 
 | `getFlushWrittenFramesFromPositionSupport(format, attributes)` | API 37，创建 offload `AudioTrack` 前查询 | 给定 `AudioFormat` / `AudioAttributes` 创建的 offload track 是否支持按位置 flush | 不能保证所有设备、所有格式都支持 |
 | `flushWrittenFramesFromPosition(positionInFrames, accuracy)` | API 37，只允许 offload mode | 从指定写入 frame 附近丢弃已写入但未播放的数据，返回实际 flush 位置 | 不是普通 PCM `AudioTrack` 的通用 seek API |
 
-codec provenance（原始内容的编解码格式来源）由应用在 Builder 中设置。例如原始内容是 Dolby Atmos 的 E-AC3 JOC，但交给 `AudioTrack` 的数据格式已经转换，此时可以传入相应的 `MediaFormat` MIME 常量。它是来源提示，不做运行时探测。
+应用在 Builder 中设置 codec provenance。例如，原始内容是 Dolby Atmos 的 E-AC3 JOC，写入 `AudioTrack` 前已经转成了其他格式。这时可以用 `MediaFormat` 中对应的 MIME 常量标明原始格式。读回的是应用填写的值，系统不会用这个接口探测当前的编解码器。
 
-按位置 flush 这一项，`flushWrittenFramesFromPosition()` 的 `positionInFrames` 必须位于 0 到 `getWrittenFramesCount()` 之间。`FLUSH_FROM_ACCURACY_BEST_EFFORT` 允许系统选择不小于目标的位置；`FLUSH_FROM_ACCURACY_EXACT` 要求从目标位置开始。
+创建 offload `AudioTrack` 前，用这条音轨的 `AudioFormat` 和 `AudioAttributes` 查询能否按位置 flush。返回的 support bitmask（支持位掩码）用二进制位表示能力。值为 `0` 就跳过这项操作；即使掩码包含 `FLUSH_WRITTEN_FRAMES_SUPPORTED`，也不保证每次都能从指定位置丢弃数据。
 
-这套接口的错误返回以 `android-17.0.0_r1` 为准：
+在 `android-17.0.0_r1` 上，`AudioPolicyManager` 只为线性 PCM 查询这项能力。传统 PCM offload 路径暂未启用按位置 flush；选用 MMAP PCM offload 且输出设备有匹配的配置时，查询才会返回支持。
 
-- exact 满足不了时返回 `ERROR_BAD_VALUE`；
-- 非法 accuracy 或越界输入抛 `IllegalArgumentException`；
-- 非 offload 或未初始化抛 `IllegalStateException`；
-- 设备不支持则抛 `UnsupportedOperationException`。
+调用 `flushWrittenFramesFromPosition()` 时，`positionInFrames` 必须位于 0 到 `getWrittenFramesCount()` 之间。`FLUSH_FROM_ACCURACY_BEST_EFFORT` 允许系统选择不小于目标的位置；`FLUSH_FROM_ACCURACY_EXACT` 要求从目标位置开始。调用期间暂停写入，成功后从返回的位置继续写。若 Track 仍在播放且剩余数据很少，要立即补写，避免 underrun。
 
-调用期间暂停写入；成功且 Track 仍活跃时，要根据剩余数据及时补写。
+排查失败时，把能力查询结果和这次调用的异常分开记录：
+
+- 在 r1 的 MMAP 路径上，如果精确 flush 的目标早于可安全回退的位置，AAudio 会返回 `AAUDIO_ERROR_OUT_OF_RANGE`。原生层把它转成 `BAD_VALUE`，JNI 随即抛出 `IllegalArgumentException`。Java 端要捕获这个异常，别等方法返回 `ERROR_BAD_VALUE`。`accuracy` 无效或位置参数越界也可能触发同一异常。
+- 非 offload 或未初始化时抛出 `IllegalStateException`。Android 17 的 API 参考还列出一种触发条件：精确模式下，目标位置早于已渲染位置或晚于已写入位置。排查时把这三个位置和设备构建版本一起记下来。
+- 设备不支持时，API 约定抛出 `UnsupportedOperationException`。
 
 需要区分三种坐标：
 
@@ -521,7 +538,7 @@ codec provenance（原始内容的编解码格式来源）由应用在 Builder �
 - 有声书断点续播：记录用户听到的位置、已写入 frame、实际 flush 位置，避免章节跳转后重复播放或少播。
 - 切歌和 seek：在 offload buffer 较深时，把“业务目标位置”和“系统实际 flush 位置”都上报，方便定位误差。
 - 广告插入：广告前后切换时确认原内容 buffer 是否已丢弃，避免广告后串音。
-- 线上兼容：用 support bitmask（支持位掩码）和异常类型分组统计，识别只在某些设备、格式或蓝牙路由上失败的组合。
+- 线上兼容：按 support bitmask 和异常类型分组统计，识别只在某些设备、格式或蓝牙路由上失败的组合。
 
 ### Media3 / ExoPlayer 如何映射到平台 Offload
 
@@ -628,8 +645,8 @@ Offload 接入必须能远程关闭并回到普通播放路径。播放器至少
 | `format` | MIME、sample rate、channel count、bitrate | 分析格式支持差异 |
 | `route` | speaker、wired、Bluetooth、car | 分析输出设备差异 |
 | `codec_provenance` | API 37 返回字符串或空 | 辅助分析配置来源，不能当作 offload 证据 |
-| `flush_support` | `0` / `FLUSH_WRITTEN_FRAMES_SUPPORTED` | 统计设备能力 |
-| `flush_result` | actual frame、`ERROR_BAD_VALUE`、exception | 发现 seek / 切歌问题 |
+| `flush_support` | `0` / `FLUSH_WRITTEN_FRAMES_SUPPORTED` | 记录当前配置能否按位置 flush |
+| `flush_result` | 成功时的实际 frame、失败时的异常类型 | 对照目标位置，排查 seek / 切歌问题 |
 | `fallback_reason` | unsupported format、effect enabled、speed changed、route changed | 按回退原因控制开关 |
 | `power_bucket` | offload_on / offload_off / disabled_by_config | 标记实验分组并关联耗电 P90 / P99 |
 
@@ -655,14 +672,14 @@ DSP offload 改变音频数据经过的处理路径，音量安全、Sound Dose�
 音频 Offload 的目标是降低长时间播放的耗电，低延迟场景应使用相应的实时音频路径。接入时我们把请求模式、实际模式、设备能力、播放器功能和用户体验放在同一套指标里：
 
 - AAudio 用 `AAudioStream_getPerformanceMode(stream)` 确认实际模式；
-- AudioTrack API 37 用 support bitmask（支持位掩码，以二进制位表示能力）、实际 flush 位置和 codec provenance 辅助判断；
+- AudioTrack 在 API 37 上用 support bitmask 查按位置 flush 的能力，调用成功后再看实际 flush 位置。codec provenance 只记录应用声明的原始格式；
 - Media3 用 `AudioOffloadPreferences` 表达偏好，再由平台决定是否满足。
 
 上线前我们做同机 A/B，线上保留远程关闭能力。CPU 时间、线程唤醒、batterystats 和播放体验同时满足验收阈值后，Offload 才进入可发布状态。
 
 ## 全文小结
 
-后台音频这件事，我们先确认这次播放具备可见页面、合格前台服务和必要的 WIU 条件，再在普通混音、低延迟或 Offload 路径之间做选择。前一层决定系统是否允许持续发声，后一层决定如何在时延、功能和功耗之间取舍；任何一层失败，都要同步停止无效的网络、解码、WakeLock 与服务状态。发布验证应把入口、MediaSession、FGS、实际音频路径、路由和单位会话功耗放到同一条时间线上。
+在 Android 17 上排查后台音频，我们先看 Activity 是否可见。不可见时，检查前台服务是否合格，再按 target 和豁免条件核对 WIU。确认播放资格后，再根据时延、功能和功耗要求选择普通混音、低延迟或 Offload 路径。无论哪一层出了问题，都要按停止原因清理无效的网络请求和解码任务，释放不再需要的 WakeLock，停止不再需要的服务。发布验证应把入口、MediaSession、FGS、实际音频路径、路由和单位会话功耗放到同一条时间线上。
 
 ## 参考资料
 
@@ -685,6 +702,9 @@ DSP offload 改变音频数据经过的处理路径，音量安全、Sound Dose�
 - [AudioTrack API reference](https://developer.android.com/reference/android/media/AudioTrack)
 - [`AAudio.h` | AOSP `android-17.0.0_r1`](https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaaudio/include/aaudio/AAudio.h)
 - [`AudioTrack.java` | AOSP `android-17.0.0_r1`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/media/java/android/media/AudioTrack.java)
+- [AudioTrack.Builder：设置原始编解码格式](https://developer.android.com/reference/android/media/AudioTrack.Builder#setCodecProvenance(java.lang.String))
+- AOSP `android-17.0.0_r1`：[WakeLock 的持有与释放](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerManager.java#4244)、[按位置 flush 的能力查询](https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/services/audiopolicy/managerdefault/AudioPolicyManager.cpp#10190)
+- AOSP `android-17.0.0_r1`：[AudioTrackMmap](https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaudioclient/AudioTrackMmap.cpp#252)、[AAudio 安全回退位置](https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaaudio/src/client/AudioStreamInternalPlay.cpp#742)、[原生错误码转换](https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaaudio/src/utility/AAudioUtilities.cpp#71)、[JNI 异常映射](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_media_AudioTrack.cpp#1517)
 - [Android 17 CDD：Audio Offload](https://source.android.com/docs/compatibility/17/android-17-cdd#5_5_4_audio_offload)
 - [Android 17 features: Dedicated Assistant volume stream](https://developer.android.com/about/versions/17/features)
 - [Media3 ExoPlayer battery consumption](https://developer.android.com/media/media3/exoplayer/battery-consumption)
