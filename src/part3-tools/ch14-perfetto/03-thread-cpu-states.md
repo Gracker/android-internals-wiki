@@ -127,7 +127,7 @@ Perfetto 依靠事件补出时间线：
 <!-- gracker-diagram: ed14-03-versioned-state-reconstruction -->
 ![从内核位图到报告编码，再到可见线程状态](../../assets/diagrams/ch14/ed14-03-versioned-state-reconstruction.png)
 
-图：内核 task.__state 位图、sched_switch prev_state 报告编码和 Trace Processor 重建出的字符串是三个层次。TASK_RUNNING=0 同时覆盖实际运行与可运行，区分要靠调度事件；解码时要先固定内核版本与二进制/文本输入，旧版 Trace 缺内核版本时可能走兼容解码。在 6.18 内核上，R+ 来自抢占报告位，同 CPU 的后继区间能告诉我们谁接着运行，不能单凭它判断前一个线程被打断时的执行模式。T/t/Z 及兼容字母保留原始 state/end_state 并结合生命周期解读，旧字符表里的状态，还要核对它们在当前编码里是否可达。
+图：内核 task.__state 位图、sched_switch prev_state 报告编码和 Trace Processor 重建出的字符串是三个层次。TASK_RUNNING=0 同时覆盖实际运行与可运行，区分要靠调度事件；解码时要先固定内核版本与二进制/文本输入，旧版 Trace 缺内核版本时可能走兼容解码。在 6.18 内核上，R+ 来自抢占报告位，同 CPU 的后继区间能告诉我们谁接着运行；前一个线程被打断时的执行模式，单凭它判断不了。T/t/Z 及兼容字母保留原始 state/end_state 并结合生命周期解读，旧字符表里的状态，还要核对它们在当前编码里是否可达。
 
 ### `R+` 的抢占编码
 
@@ -140,19 +140,19 @@ if (preempt)
 /* TP_printk() 在 TASK_REPORT_MAX 置位时追加 "+"。 */
 ```
 
-`R+` 只记下这次切出带有抢占标志。谁接着运行？看同一 CPU 的下一条 `sched_slice`。为什么此时切换？还要对照两边的优先级、调度类、时间片和唤醒事件。至于被打断的代码在用户态还是内核态，后继线程的记录回答不了。我们得另查切出前原线程的采样栈和 `cpu_mode`，样本也只代表采样时刻。
+`R+` 只记下这次切出带有抢占标志。谁接着运行，看同一 CPU 的下一条 `sched_slice`；为什么此时切换，还要对照两边的优先级、调度类、时间片和唤醒事件。至于被打断的代码在用户态还是内核态，后继线程的记录回答不了，我们得另查切出前原线程的采样栈和 `cpu_mode`，样本也只代表采样时刻。
 
 <!-- gracker-diagram: ch14-03-07-rplus-meaning -->
 ![R+ 记录抢占标志，不保存抢占者身份](../../assets/diagrams/ch14/ch14-03-07-rplus-meaning.png)
 
-图：抢占式切出报告 R+。沿同一 CPU 找到下一条运行记录，可以确认谁接着运行；抢占原因和原线程当时的执行模式还需要其他证据。
+图：抢占式切出报告 R+。沿同一 CPU 找到下一条运行记录，可以确认谁接着运行；抢占原因和原线程当时的执行模式还得靠别的记录来确认。
 
-看到 `R`，先对照区间起点：是睡眠后的 `sched_waking`、保持可运行状态的切出，还是新任务的 `task_newtask`？光凭 `R` 或一个非空的 `waker_utid`，不能断定线程刚从睡眠中醒来。
+看到 `R`，先对照区间起点，分清它是睡眠后的 `sched_waking`、保持可运行状态的切出，还是新任务的 `task_newtask`。光凭 `R` 或一个非空的 `waker_utid`，我们还判断不了线程是不是刚从睡眠中醒来。
 
 
 ## 14.3.2 采集与 UI 读取
 
-下面的配置通过 ftrace（Linux 内核跟踪机制）采集调度、唤醒、D 状态原因、频率和中断，适合十几秒的定点复现。配置以 Android 17 为准。旧设备要先确认采集工具和事件支持情况，例如该版本的 `record_android_trace` 在 Android 10（API 29）以前会推送 `tracebox`，非 root 环境下部分事件可能不可用。
+下面的配置通过 ftrace（Linux 内核跟踪机制）采集调度、唤醒、D 状态原因、频率和中断，适合十几秒的定点复现。换到旧设备，我们要先确认采集工具和事件支持情况，例如该版本的 `record_android_trace` 在 Android 10（API 29）以前会推送 `tracebox`，非 root 环境下部分事件可能不可用。
 
 ```protobuf
 buffers {
@@ -206,9 +206,9 @@ data_sources {
 这里有两层缓冲要分清。`buffers.size_kb` 配置的是 Perfetto 服务端 Trace buffer，`RING_BUFFER` 写满会覆盖最早的数据，事件突增时可能丢掉 Trace 开头。内核每 CPU 的 ftrace ring buffer 由 `ftrace_config.buffer_size_kb` 等控制，并发采集时未必能调整大小。只调大服务端 buffer，解决不了内核 overrun。
 
 
-`sched_switch` 用来重建 Running 和切出状态，`sched_waking` 提供唤醒线索，`sched_blocked_reason` 可为部分 D 区间补上 `io_wait` 和睡眠函数。
+回到配置里的事件：`sched_switch` 用来重建 Running 和切出状态，`sched_waking` 提供唤醒线索，`sched_blocked_reason` 可为部分 D 区间补上 `io_wait` 和睡眠函数。
 
-`compact_sched` 只压缩 `sched_switch` 和 `sched_waking`。该版本在未采集 `sched_switch` 或事件格式不兼容时回退到逐事件编码。紧凑格式省去了部分字段，导入器要靠同一 CPU 的上一次切换推断当前任务。还没有这条记录时，首条紧凑 switch 只用来记住切入者，不生成调度区间；更早的紧凑 waking 也会跳过。可以查 `stats` 里的 `compact_sched_switch_skipped` 和 `compact_sched_waking_skipped`，两项有计数不等于内核丢包。
+`compact_sched` 只压缩 `sched_switch` 和 `sched_waking`；该版本在未采集 `sched_switch` 或事件格式不兼容时回退到逐事件编码。紧凑格式省去了部分字段，所以导入器要靠同一 CPU 的上一次切换推断当前任务。还没有这条记录时，首条紧凑 switch 只用来记住切入者，不生成调度区间，更早的紧凑 waking 也会跳过。这两类跳过可以查 `stats` 里的 `compact_sched_switch_skipped` 和 `compact_sched_waking_skipped`；两项有计数，未必是内核丢包。
 
 紧凑 waking 会把 `common_flags` 传给导入器，用来计算 `irq_context`；逐事件的 `ParseSchedWaking()` 不传这个参数。NULL 表示缺少信息。新任务走的是另一条路径：`PushNewTaskEvent()` 直接传入 0，所以首段 `R` 的 `irq_context = 0` 也可能来自创建事件。
 
@@ -240,7 +240,7 @@ data_sources {
 
 图：没有 sched_switch 时，中断处理仍可落在当前任务外层 Running 内。 轨道只表达嵌套关系，条长与实测或 CPU 比例无关。
 
-因此，长 Running 区间需要分层验证：
+因此，长 Running 区间我们要分层验证：
 
 - 应用或框架 Slice 能否解释这段工作。
 - `linux.perf`（Perfetto 的 Linux perf 采样数据源）或 simpleperf（Android 原生性能采样器）样本中的 `cpu_mode` 和调用栈指向用户态还是内核态；`cpu_mode` 表示样本落在用户态、内核态或其他执行模式。
@@ -260,9 +260,9 @@ Android 12 及以上，有 FrameTimeline 数据时，我们先对齐同一帧的
 
 ### CPU 类型、容量与频率
 
-CPU 编号与大小核布局由 SoC（System on Chip，系统级芯片）决定，“0—3 是小核、4—7 是大核”只对部分设备成立。要看核型，可以加采 `linux.system_info`，对照 `cpu` 表里的 `processor`、`capacity` 和 `cluster_id`。该版本的导入器优先按容量分组，容量不全时可改用各核的最高频率估算。只看 `cluster_id`，还不能确认硬件拓扑。
+CPU 编号与大小核布局由 SoC（System on Chip，系统级芯片）决定，“0—3 是小核、4—7 是大核”只对部分设备成立。要看核型，我们可以加采 `linux.system_info`，对照 `cpu` 表里的 `processor`、`capacity` 和 `cluster_id`。该版本的导入器优先按容量分组，容量不全时可改用各核的最高频率估算。只看 `cluster_id`，硬件拓扑还确认不了。
 
-Perfetto 的频率与空闲状态文档把 Android 支持起点列为 Android 9（P）。`power/cpu_frequency` 依赖平台支持，只在频率变化时上报。Trace 开头可能没有初值，CPU 空闲时看到的也可能是上次运行的频率。没看到频率轨道，先确认有没有一起采 `power/cpu_idle`，再查 SQL 里的 `cpufreq` 计数器。
+Perfetto 的频率与空闲状态文档把 Android 支持起点列为 Android 9（P）。`power/cpu_frequency` 依赖平台支持，只在频率变化时上报。Trace 开头可能没有初值，CPU 空闲时看到的也可能是上次运行的频率。没看到频率轨道，我们先确认有没有一起采 `power/cpu_idle`，再查 SQL 里的 `cpufreq` 计数器。
 
 设备能读到频率时，可用 `linux.sys_stats` 的 `cpufreq_period_ms` 轮询来补初值。该版本的配置说明要求周期大于 10 毫秒；同时轮询多项指标时，各周期都要是最短非零周期的整数倍。
 
@@ -276,7 +276,7 @@ Perfetto 的频率与空闲状态文档把 Android 支持起点列为 Android 9�
 
 ## 14.3.4 Runnable：测量唤醒到运行的等待
 
-看 Runnable，我们先找等待的起点。`sched_waking` 在发起唤醒的一侧触发，此时内核可能还没选好目标 CPU。由它打开的 `R` 一直延续到 `Running` 时，这段时间包含唤醒路径上的开销，不能全算成在运行队列里排队。要细分跨核唤醒的开销，还得加采 `sched_wakeup`，它可能在另一颗 CPU 上触发。
+看 Runnable，我们先找等待的起点。`sched_waking` 在发起唤醒的一侧触发，此时内核可能还没选好目标 CPU。由它打开的 `R` 一直延续到 `Running` 时，这段时间包含唤醒路径上的开销，读的时候要把开销和排队分开。要细分跨核唤醒的开销，还得加采 `sched_wakeup`，它可能在另一颗 CPU 上触发。
 
 抢占式切出后，我们从 `R+` 的起点量到下次运行。如果中途又来了一条 waking，Perfetto 可能把这段等待拆成 `R+` 和 `R`。新任务的首段 `R` 则要先对照 `task_newtask` 和 `sched_wakeup_new`。
 
@@ -293,7 +293,7 @@ Trace 里明明有空闲 CPU、目标线程却一直在排队，这种画面先�
 <!-- gracker-diagram: ed14-03-runnable-eligibility-and-placement -->
 ![看到 Runnable 排队，先确认哪些 CPU 真有资格运行它](../../assets/diagrams/ch14/ed14-03-runnable-eligibility-and-placement.png)
 
-图：R/R+ 是 Perfetto 重建的可运行区间，起点未必是入队时刻。排查延迟时看四组线索：affinity/cpuset/online 的交集、优先级与实时任务的竞争、quotas/throttling 配额、负载与放置偏好。uclamp 只是给调度器的有效 util 约束提示，allowed mask 不因它改变，核心和频率它也不承诺。先查 CPU capacity/cluster/频率/thermal 的实际环境，核型以拓扑为准；空闲 CPU 可能不在允许集合里，也可能只是迁移代价或能耗策略让线程留在原处。本节的 SQL 要求 R/R+ 和 Running 都已闭合，前一行的结束时刻等于后一行的开始时刻。空结果和毫秒列显示 0 都不能证明延迟为零，要看原始纳秒数。
+图：R/R+ 是 Perfetto 重建的可运行区间，起点未必是入队时刻。排查延迟时看四组线索：affinity/cpuset/online 的交集、优先级与实时任务的竞争、quotas/throttling 配额、负载与放置偏好。uclamp 只是给调度器的有效 util 约束提示，allowed mask 不因它改变，核心和频率它也不承诺。先查 CPU capacity/cluster/频率/thermal 的实际环境，核型以拓扑为准；空闲 CPU 可能不在允许集合里，也可能只是迁移代价或能耗策略让线程留在原处。本节的 SQL 要求 R/R+ 和 Running 都已闭合，前一行的结束时刻等于后一行的开始时刻。空结果和毫秒列显示 0 都证明不了延迟为零，要看原始纳秒数。
 
 ### 查询每次运行前的 Runnable 延迟
 
@@ -345,7 +345,7 @@ LIMIT 20;
 
 空结果表示没有匹配的记录。`latency_ms` 保留三位小数，显示 0 时要查 `latency_ns`。如果看到 `R+ → R → Running`，这条查询只返回最后一段 `R` 的时长。要量从抢占到恢复执行的整段等待，沿同一 `utid` 往前查，确认两段连续后再相加。
 
-`waker_process` 为空时，先看 `waker_utid`。有线程 ID 但缺少进程关联或进程名，结果也会为空。没有线程 ID 时，再查是否保持可运行状态切出、是否靠近 Trace 边界、是否丢了事件。`irq_context = 1` 只表示 HardIRQ / SoftIRQ 标志置位，当前任务可能恰好被中断；NULL 表示未保留该信息。
+`waker_process` 为空时，先看 `waker_utid`。有线程 ID 但缺少进程关联或进程名，结果也会为空。没有线程 ID 时，再查是否保持可运行状态切出、是否靠近 Trace 的开头或结尾、是否丢了事件。`irq_context = 1` 只表示 HardIRQ / SoftIRQ 标志置位，当前任务可能恰好被中断；NULL 表示未保留该信息。
 
 <!-- gracker-diagram: ch14-03-21-latency-sql-adjacency -->
 ![Runnable 延迟查询必须复核邻接关系](../../assets/diagrams/ch14/ch14-03-21-latency-sql-adjacency.png)
@@ -400,7 +400,7 @@ Woken by 是 Perfetto UI 对唤醒来源的展示。在所核对的 tag 里，`P
 
 图：sched_switch 切出时按报告状态打开后继区间，切入时打开 Running；正常阻塞之后由 waking 打开 R，而保持可运行的切出也可能留下 R。该 tag 的 PushWakingEvent 分三路：没有历史行就打开 R，当前已是 Running 或恰好为 R 时忽略这次冗余唤醒，其他当前状态则关闭旧行、新开 R。IsRunnable 只识别 R，所以 waking 落在 R+ 区间内会截断 R+ 并另开一个带 waker 线索的 R，完整等待要把两段加起来看。这是在该 tag 与合成 trace 上观察到的导入行为，内核并没有承诺一定重新唤醒。
 
-从睡眠后的 `R` 回查 Woken by，要结合当时的执行环境：
+从睡眠后的 `R` 回查 Woken by，我们要结合当时的执行环境：
 
 - 解锁路径中，它可能是释放锁的线程。
 - Binder 回复中，它可能落在驱动或服务端执行路径。
@@ -412,11 +412,11 @@ Woken by 是 Perfetto UI 对唤醒来源的展示。在所核对的 tag 里，`P
 
 图：utid/upid 是 Trace 内的身份，tid/pid 被复用时靠它们区分线程。对 sched_waking 打开的 R，waker_utid 指向当时的任务，waker_id 把它关联到已有的 Running 状态行，后者缺失时前者可能仍在；UI 的 Woken by 跳转要有有效的 waker_id 才可用。compact waking 会把 common_flags 保留到 irq_context，逐事件的 ParseSchedWaking 则没有传，所以 NULL 只说明这次没有记录，读成“非中断”就过度了。irq_context=1 只说明 Hard/SoftIRQ 标志置位，当前任务可能只是被中断的那一个；锁的 owner、Binder 业务的发起者、设备完成的来源都要另行核实，waker 也未必是唯一根因。
 
-复杂等待可借助 UI 的 Critical Path（关键路径）视图查看跨线程依赖。该视图根据唤醒关系推导路径，结果受 Trace 完整性影响，最终仍要回到原始状态、Slice 与代码确认。
+复杂等待我们可以借助 UI 的 Critical Path（关键路径）视图查看跨线程依赖。该视图根据唤醒关系推导路径，结果受 Trace 完整性影响，最终仍要回到原始状态、Slice 与代码确认。
 
 Perfetto 官方的调度阻塞案例还展示了事件触发调用栈：用 `linux.perf` 在 `sched_switch` 和 `sched_waking` 发生时采样。`comm` 是内核记录的任务名。切换事件按 `prev_comm`、`next_comm` 筛切出和切入的线程，唤醒事件的 `comm` 则是被唤醒的线程名。按它过滤，拿到的是发起唤醒那一侧的栈。不要对全系统每次切换都取栈，官方案例里采样器跟不上事件速度；限制过滤范围后也要检查丢样统计。
 
-用 Perfetto 采应用调用栈，先核对设备和权限。该版本 CPU 采样指南的 Android 命令行示例要求 Android 15 及以上，电脑上的 ADB 已获设备授权。在 `user` 构建上，目标应用还得在清单里声明为 `profileable` 或 `debuggable`。
+用 Perfetto 采应用调用栈，我们先核对设备和权限。该版本 CPU 采样指南的 Android 命令行示例要求 Android 15 及以上，电脑上的 ADB 已获设备授权。在 `user` 构建上，目标应用还得在清单里声明为 `profileable` 或 `debuggable`。
 
 <!-- gracker-diagram: ch14-03-27-event-sampling -->
 ![事件触发调用栈需要限制目标与检查丢样](../../assets/diagrams/ch14/ch14-03-27-event-sampling.png)
@@ -427,7 +427,7 @@ Perfetto 官方的调度阻塞案例还展示了事件触发调用栈：用 `lin
 
 Linux 6.18 的 `TASK_UNINTERRUPTIBLE` 表示不可中断睡眠，普通信号不会让这种等待提前返回。`TASK_KILLABLE = TASK_WAKEKILL | TASK_UNINTERRUPTIBLE` 允许致命信号唤醒。两者都可能显示为 `D`。
 
-还有两种情况容易漏掉。非抢占式切出时，内核的 `__task_state_index()` 会把 `TASK_RTLOCK_WAIT` 和 `TASK_FROZEN` 也按不可中断睡眠报告。我们从 `D` 看不出原始状态位，也不能据此判断致命信号能否唤醒线程。
+还有两种情况容易漏掉。非抢占式切出时，内核的 `__task_state_index()` 会把 `TASK_RTLOCK_WAIT` 和 `TASK_FROZEN` 也按不可中断睡眠报告。所以从 `D` 我们看不出原始状态位，致命信号能否唤醒线程，单凭它也判断不了。
 
 D 状态可出现在块 I/O、Swap（交换区页面换入换出）、内存回收、页迁移、驱动等待和内核同步路径，磁盘只是其中一种。两类缺页也要分开：Minor Page Fault（次缺页）通常表示所需页面已在内存中，既不需要存储 I/O，也未必让线程睡眠；Major Page Fault（主缺页）可能等待文件页或 Swap 读入，判断时仍要页故障和块设备两边的记录。把所有 Page Fault 或所有 D 一律归为磁盘，方向就偏了。
 
@@ -481,7 +481,7 @@ ORDER BY ts.dur DESC, ts.ts, ts.id
 LIMIT 20;
 ```
 
-此查询严格匹配 `state = 'D'`；若输入是旧版或文本 Trace，我们另行核对是否存在 `D|K` 等复合字符串，并保留原值。读结果时记住一点：非 Running 状态没有“正在执行的 CPU”，相邻 CPU 和 waking 的目标 CPU 只能补充放置线索，做不了阻塞期间的执行归属。`blocked_function` 为空时，依次检查 Tracepoint、符号权限、数据丢失和工具版本；还要看这次等待是否满足内核上报条件。空值不能排除内核阻塞。
+此查询严格匹配 `state = 'D'`；若输入是旧版或文本 Trace，我们另行核对是否存在 `D|K` 等复合字符串，并保留原值。读结果时记住一点：非 Running 状态没有“正在执行的 CPU”，相邻 CPU 和 waking 的目标 CPU 只能补充放置线索，做不了阻塞期间的执行归属。`blocked_function` 为空时，依次检查 Tracepoint、符号权限、数据丢失和工具版本；还要看这次等待是否满足内核上报条件。空值排除不了内核阻塞。
 
 归因 D 区间时，我们可按线索选择方向：
 
@@ -493,7 +493,7 @@ LIMIT 20;
 <!-- gracker-diagram: ed14-03-d-state-candidate-validation -->
 ![D 只给等待候选，三类资源方向分别验证](../../assets/diagrams/ch14/ed14-03-d-state-candidate-validation.png)
 
-图：D 是报告状态，可能对应允许致命信号唤醒的 TASK_KILLABLE，也可能来自锁等待或冻结。仅凭 D 无法确认磁盘 I/O：文件或块 I/O、Swap、reclaim、内存页压缩与迁移、驱动和内核同步都可能落到 D。minor fault 通常不必睡眠，major fault 是否涉及实际 I/O 要看独立的资源事件记录。io_wait 与 wchan 只是候选线索，单凭 0 定性不了内核锁，单凭 1 也定性不了文件。非 Running 的状态行没有正在执行的 CPU，相邻 CPU 和 waking 的 target CPU 只提供放置线索。要把一段 D 和 ANR 联系起来，得证明它阻断了受框架监控的工作并越过对应期限；通用的 D 秒数阈值并不存在。
+图：D 是报告状态，可能对应允许致命信号唤醒的 TASK_KILLABLE，也可能来自锁等待或冻结。仅凭 D 确认不了磁盘 I/O：文件或块 I/O、Swap、reclaim、内存页压缩与迁移、驱动和内核同步都可能落到 D。minor fault 通常不必睡眠，major fault 是否涉及实际 I/O 要看独立的资源事件记录。io_wait 与 wchan 只是候选线索，单凭 0 定性不了内核锁，单凭 1 也定性不了文件。非 Running 的状态行没有正在执行的 CPU，相邻 CPU 和 waking 的 target CPU 只提供放置线索。要把一段 D 和 ANR 联系起来，得证明它阻断了受框架监控的工作并越过对应期限；通用的 D 秒数阈值并不存在。
 
 D 状态与 ANR（Application Not Responding，应用无响应）的关系，也常说得太直接。ANR 由输入分发、服务、广播等框架监控条件触发；D 只有在阻止受监控工作按时完成时，才会参与这条因果路径。适用于 D 的通用 ANR 秒数并不存在。
 
@@ -502,7 +502,7 @@ D 状态与 ANR（Application Not Responding，应用无响应）的关系，也
 
 `T` 常见于 `SIGSTOP`（强制暂停进程的信号）、Shell 作业控制或调试操作，`t` 表示被调试器等工具跟踪——我们在调试会话中看到它们，可能完全符合预期。`Z` 表示退出后等待父进程回收的僵尸状态，短暂出现也未必指向性能故障；持续堆积才需要检查父进程的回收逻辑。
 
-`X`、`I`、`P` 以及兼容路径中的 `x`、`W`、`K`、`N` 要按输入格式与内核版本解释，Perfetto 官方文档也提醒，其中一些字符组合本来就没有意义。遇到复合状态时，同时保留 `thread_state.state` / `sched_slice.end_state`，先核对 `sched_switch` 的报告编码，再查对应版本的 `TASK_*`；旧字符表与 6.18 的完整可达状态集合是两回事。
+`X`、`I`、`P` 以及兼容路径中的 `x`、`W`、`K`、`N` 要按输入格式与内核版本解释，Perfetto 官方文档也提醒，其中一些字符组合本来就没有意义。遇到复合状态时，我们同时保留 `thread_state.state` / `sched_slice.end_state`，先核对 `sched_switch` 的报告编码，再查对应版本的 `TASK_*`；旧字符表与 6.18 的完整可达状态集合是两回事。
 
 
 ## 14.3.8 IRQ / SoftIRQ：调度区间里的隐含执行
@@ -544,7 +544,7 @@ Ftrace 导入器把这两类区间分别放进 `cpu_irq` 和 `cpu_softirq` 轨�
 
 ## 14.3.9 在业务区间内量化状态
 
-线程整段生命周期的状态占比很少能定位一次卡顿，量化要从业务区间切入。`sched.time_in_state` 提供区间函数，可把线程状态裁剪到指定起止时间。下面的查询选取 SystemUI 主线程中最长的 `Choreographer#doFrame`，汇总该 Slice 内的状态：
+线程整段生命周期的状态占比很少能定位一次卡顿，量化要从业务区间切入。排查一次掉帧或启动时，我们要的是某个业务区间里的状态分解，`sched.time_in_state` 提供区间函数，可把线程状态裁剪到指定起止时间。下面的查询选取 SystemUI 主线程中最长的 `Choreographer#doFrame`，汇总该 Slice 内的状态：
 
 ```sql
 INCLUDE PERFETTO MODULE sched.time_in_state;
@@ -592,14 +592,14 @@ ORDER BY x.dur DESC, x.state, x.io_wait, x.blocked_function;
 
 ```
 
-`MATERIALIZED` 让 Trace Processor 求值并复用公共表表达式，`GLOB` 按通配符匹配名称。Android 17 的 `Choreographer` 在重新同步时还会写一条 `Choreographer#doFrame - resynced to …`，所以查询排除了这个辅助区间。用 `slice_name` 和 `slice_id` 回查原轨道，确认选中的是要分析的 `doFrame`。
+`MATERIALIZED` 让 Trace Processor 求值并复用公共表表达式，`GLOB` 按通配符匹配名称。`Choreographer` 在重新同步时还会写一条 `Choreographer#doFrame - resynced to …`，所以查询排除了这个辅助区间。用 `slice_name` 和 `slice_id` 回查原轨道，确认选中的是要分析的 `doFrame`。
 
-同名进程恰好对应一个 `upid` 时，查询才会选出正时长且已闭合的最长候选。返回空结果时，先确认是否采到了 `view` 类别和相应的 Slice；若有多个同名实例，把 `process_choice` 改为现场的 `upid` 条件。最长的 `doFrame` 未必就是用户看到的最卡那一帧。
+同名进程恰好对应一个 `upid` 时，查询才会选出正时长且已闭合的最长候选。返回空结果时，我们先确认是否采到了 `view` 类别和相应的 Slice；若有多个同名实例，把 `process_choice` 改为现场的 `upid` 条件。最长的 `doFrame` 未必就是用户看到的最卡那一帧。
 
 
-函数按半开区间 `[ts, ts + dur)` 裁剪，只累计正时长且已闭合的状态。`observed_ms` 是这些区间的时长之和，窗口减去这个和就是未覆盖时间。`unobserved_ms` 经过四舍五入，核对缺口要看 `unobserved_ns`。有目标 Slice 却没有已知状态时，查询保留一行，`state_ms` 为 NULL。未闭合的尾段不计入覆盖；若未覆盖时间为负，先查输入和区间重叠，不要用这组数字算占比。
+函数按半开区间 `[ts, ts + dur)` 裁剪，只累计正时长且已闭合的状态。`observed_ms` 是这些区间的时长之和，窗口减去这个和就是未覆盖时间。`unobserved_ms` 经过四舍五入，核对缺口要看 `unobserved_ns`。有目标 Slice 却没有已知状态时，查询保留一行，`state_ms` 为 NULL。未闭合的尾段不计入覆盖；若未覆盖时间为负，我们先查输入和区间重叠，别用这组数字算占比。
 
-`unobserved_ns = 0` 能排除丢事件吗？不能。比如漏掉睡眠结束时的 `sched_waking`，导入器可能一直到线程重新上 CPU 才关闭 `S`。这时 `S` 和 `Running` 仍然首尾相接，原本属于 `R` 的时间却算进了 `S`。看到这种跳转，我们得先核对唤醒事件和丢失统计，不能把整段 `S` 都归给锁或 Binder。
+`unobserved_ns = 0` 也排除不了丢事件。比如漏掉睡眠结束时的 `sched_waking`，导入器可能一直到线程重新上 CPU 才关闭 `S`。这时 `S` 和 `Running` 仍然首尾相接，原本属于 `R` 的时间却算进了 `S`。看到这种跳转，我们得先核对唤醒事件和丢失统计，再决定这段 `S` 里有多少能归给锁或 Binder。
 
 
 Android 12 及以上，我们可以先在 FrameTimeline 中确定目标进程、Layer、Actual / Expected 的 token 与完整区间，再按其截止超时和 jank 分类选择帧。注意表内 row id、应用 token、display token 是三个不同的标识，统称 `frame_id` 会把不同对象混在一起。把选定窗口及明确的目标 `utid` 交给状态函数，得到的是该线程在此窗口的状态分解；GPU / SurfaceFlinger 侧的整帧归因要各自去做。该 tag 的这些区间函数面向少量窗口，批量分析大量 Slice 时应查看 `slices.time_in_state` 等相应标准库。
@@ -607,7 +607,7 @@ Android 12 及以上，我们可以先在 FrameTimeline 中确定目标进程、
 <!-- gracker-diagram: ed14-03-window-identity-and-state-coverage -->
 ![先选唯一业务对象，再裁状态覆盖并报告未知](../../assets/diagrams/ch14/ed14-03-window-identity-and-state-coverage.png)
 
-图：上面的 SQL 只在同名候选进程恰好对应一个 upid 时才继续，选出正时长且已闭合的最长 doFrame，按 dur/ts/id 稳定排序并保留 slice id 与 utid；最长的 doFrame 只是候选，未必就是最差的那一帧。FrameTimeline 那边则按 Actual/Expected、进程与 layer、完整区间和 token 身份来选帧，row id、应用 token、display token 各是不同的标识，GPU 与 SurfaceFlinger 另线关联。状态函数固定同一线程的半开窗口，只裁 dur>0 的闭合状态：known 是 observed 正区间之和，unknown 等于窗口减覆盖，反映的是区间覆盖，不能用来证明事件齐全。目标存在而没有已知状态时，LEFT JOIN 仍保留一行，state_ms 为 NULL 而非 0；覆盖超过窗口或 unknown 为负，要先查区间重叠和输入错误。标准库与批量函数以当前版本的 schema 为准。
+图：上面的 SQL 只在同名候选进程恰好对应一个 upid 时才继续，选出正时长且已闭合的最长 doFrame，按 dur/ts/id 稳定排序并保留 slice id 与 utid；最长的 doFrame 只是候选，未必就是最差的那一帧。FrameTimeline 那边则按 Actual/Expected、进程与 layer、完整区间和 token 身份来选帧，row id、应用 token、display token 各是不同的标识，GPU 与 SurfaceFlinger 另线关联。状态函数固定同一线程的半开窗口，只裁 dur>0 的闭合状态：known 是 observed 正区间之和，unknown 等于窗口减覆盖，反映的是区间覆盖，证明不了事件齐全。目标存在而没有已知状态时，LEFT JOIN 仍保留一行，state_ms 为 NULL 而非 0；覆盖超过窗口或 unknown 为负，要先查区间重叠和输入错误。标准库与批量函数以当前版本的 schema 为准。
 
 ### 从状态走到修改点
 
@@ -637,7 +637,7 @@ Running 只表示线程被调度。我们还要确认它是否位于关键路径
 
 ### “`R+` 就是某条高优先级线程抢占”
 
-`R+` 只保存这次切出带有抢占标志。具体抢占者和原因需要查看相同 CPU 上后续运行的任务、调度类和优先级。
+`R+` 只保存这次切出带有抢占标志。具体抢占者和原因，我们要看相同 CPU 上后续运行的任务、调度类和优先级。
 
 ### “Sleeping 不消耗 CPU，所以不影响性能”
 
