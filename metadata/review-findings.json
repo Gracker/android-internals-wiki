@@ -23722,6 +23722,75 @@
       "summary": "工具选型与产物说明未区分宿主、组件和采集条件",
       "type": "tooling-compatibility",
       "updated_at": "2026-12-17T18:33:20.242622+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/06-contentprovider-timeout-anr.md",
+      "close_note": "按宿主 reason、PID、时间和 am 报告入口定位；区分 bindApplication、providerInstall: 与 query:。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-183557-idle-audit-b2a40f30",
+      "created_at": "2026-12-17T18:56:04.267435+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-183557-idle-audit-b2a40f30",
+      "details": "§8.2–8.3 把需要 AnrInfo 的通用事件用于只有客户端 Handler 的报告；§8.1 未分开批量安装与 INSTALL_PROVIDER 消息。",
+      "id": "finding-faf3a8171517",
+      "log_path": "logs/audit/2026-12-17-20261217-183557-idle-audit-b2a40f30-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java#815",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/utils/AnrTimer.java#977",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/TimeoutRecord.java#173",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ContentProviderHelper.java#1007"
+      ],
+      "status": "fixed",
+      "summary": "Provider detector 没有 ExpiredTimer，不能用 ANR Detected 定位宿主",
+      "type": "trace-attribution",
+      "updated_at": "2026-12-17T18:56:04.341306+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/06-contentprovider-timeout-anr.md",
+      "close_note": "分开应用与 external 的失败条件、输出字段、提前唤醒和回调计时；同步更正退出查询限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-183557-idle-audit-b2a40f30",
+      "created_at": "2026-12-17T18:56:04.413462+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-183557-idle-audit-b2a40f30",
+      "details": "§4、§7 用单条日志判 ready，未区分直接失败、回报缺 Provider 和 external 等待；§5 未限定 getType 回退和等待重叠。",
+      "id": "finding-731aa56bf231",
+      "log_path": "logs/audit/2026-12-17-20261217-183557-idle-audit-b2a40f30-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8702",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ContentProviderRecord.java#233",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ContentProviderHelper.java#620",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentResolver.java#956"
+      ],
+      "status": "fixed",
+      "summary": "获取失败日志不能证明 ready 等满，回调期限取决于调用分支",
+      "type": "diagnostic-ambiguity",
+      "updated_at": "2026-12-17T18:56:04.487983+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/06-contentprovider-timeout-anr.md",
+      "close_note": "明确主线程任务、引用、权限和宿主条件，补充 client 关闭与弃用约束，区分 WTF_IS_FATAL 对调用方的处置和宿主 ANR。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-183557-idle-audit-b2a40f30",
+      "created_at": "2026-12-17T18:56:04.563146+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-183557-idle-audit-b2a40f30",
+      "details": "开头把超出配置值等同于宿主进入 ANR；§6 将 6 小时诊断任务描述成只写日志。",
+      "id": "finding-ac0e568bc00a",
+      "log_path": "logs/audit/2026-12-17-20261217-183557-idle-audit-b2a40f30-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProviderClient.java#275",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/Log.java#291",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java#425",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#10296"
+      ],
+      "status": "fixed",
+      "summary": "检测任务执行、共享清理和 Log.wtf 对调用方的影响未区分",
+      "type": "detector-lifecycle",
+      "updated_at": "2026-12-17T18:56:04.640509+08:00"
     }
   ],
   "schema_version": 1
