@@ -10,8 +10,9 @@ tags:
 - http
 last_draft_polish_at: '2026-08-08T15:36:16+08:00'
 last_rework_at: '2026-07-30T13:35:29+08:00'
-last_verified: '2026-10-25'
-last_verified_against: Android android-17.0.0_r1 / kernel android17-6.18-2026-06_r6 / Android Developers Data Saver, NetworkCapabilities, NetworkStatsManager and WorkManager references reviewed 2026-10-25; verified Android TV Data Saver exception and no Android 18/API 38+ conclusions.
+last_verified: '2026-12-17'
+last_verified_against: Android android-17.0.0_r1 / kernel android17-6.18-2026-06_r6 / Android Developers Data Saver, ConnectivityManager, NetworkCapabilities, NetworkStatsManager, TelephonyManager and WorkManager references / AndroidX work-runtime 2.6.0 sources.
+last_idle_audit_at: '2026-12-17T22:41:47+08:00'
 last_review_finalize_at: '2026-08-08T16:07:26+08:00'
 confidence: high
 sources:
@@ -35,8 +36,30 @@ sources:
   path: https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/ConnectivityService.java
 - type: aosp
   path: https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/BpfNetMapsUtils.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/net/NetworkPolicy.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/telephony/java/android/telephony/TelephonyManager.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkPolicyManagerShellCommand.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework-t/src/android/app/usage/NetworkStatsManager.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service-t/src/com/android/server/net/NetworkStatsRecorder.java
+- type: aosp
+  path: https://android.googlesource.com/platform/system/netd/+/refs/tags/android-17.0.0_r1/server/NetlinkHandler.cpp
 - type: kernel
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/netfilter/xt_quota2.c
+- type: kernel
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/arch/arm64/configs/gki_defconfig
+- type: official
+  path: https://developer.android.com/reference/android/telephony/TelephonyManager
+- type: official
+  path: https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback
+- type: official
+  path: https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.6.0/work-runtime-2.6.0-sources.jar
 - type: official
   path: https://developer.android.com/reference/android/net/ConnectivityManager
 - type: official
@@ -62,20 +85,20 @@ Android 17 的网络用量控制包含统计、周期策略、告警、阻断和
 - `NetworkStatsService` 已位于 Connectivity Mainline 模块。Mainline 是可通过系统组件更新机制独立升级的 Android 模块，它不再使用旧的 `frameworks/base/services/core/...` 路径。
 - `NetworkPolicyManagerService` 仍位于 `frameworks/base`，运行在承载 Android 核心服务的 `system_server` 进程中。
 - 接口配额由 `NetworkPolicyManagerService` 计算为剩余字节，经 `NetworkManagementService` 和原生网络守护进程 `netd` 写入 `quota2` 规则。Netfilter 是 Linux 内核的报文过滤框架，`quota2` 是其中按报文字节递减计数的匹配器。
-- 周期总量超过强制上限且未延后提醒时，Android 的电话与移动网络框架还会通过 `TelephonyManager.setPolicyDataEnabled(false)` 停用策略数据。
+- 当 `NetworkPolicy.isOverLimit()` 判定超限，且用户在本周期内没有延后强制上限时，策略服务会请求 Android 的电话与移动网络框架（Telephony）停用匹配订阅的移动数据。即使接口还有少量配额，这个条件也可能已经成立。
 - 在本节追踪的手机移动数据路径中，流量节省程序（Data Saver）和应用用户标识符（UID）规则控制某个应用能否在计量网络上传输，不提供速率整形。Android TV 是官方明确记录的例外，会对前台和后台流量设置不同速率。
 
-这几条路径共享统计结果，却有不同的触发条件和执行对象。排查问题时要先确认关注的是用量记录、阈值提醒、接口总量限制，还是 UID 后台访问限制。
+用量记录有出入、没收到阈值提醒，或怀疑接口配额耗尽时，先查统计和周期策略。如果只有某个应用退到后台就无法联网，即使套餐还有余量，也要查网络是否计量、UID 状态和访问规则。
 
 ## 2. 五类容易混淆的配额概念
 
 | 名称 | 计算或保存位置 | 作用 | 是否限速 |
 | --- | --- | --- | --- |
 | 历史网络用量 | `NetworkStatsService`、`NetworkStatsRecorder` | 保存接口、UID、标签维度的字节和报文统计 | 否 |
-| `NetworkPolicy.warningBytes` | `NetworkPolicyManagerService` | 触发用量提醒并调整采集时机 | 否 |
-| `NetworkPolicy.limitBytes` | `NetworkPolicyManagerService`、`netd`、`quota2` | 计算接口剩余字节；耗尽后拒绝报文，并可停用移动数据 | 否，属于总量限制 |
+| `NetworkPolicy.warningBytes` | `NetworkPolicyManagerService` | 用于判断是否提醒用户，也会影响统计轮询时机 | 否 |
+| `NetworkPolicy.limitBytes` | `NetworkPolicyManagerService`、`netd`、`quota2` | 用于计算接口剩余字节。内核按报文拒绝流量，策略服务另按周期用量判断是否停用移动数据 | 否，属于总量限制 |
 | Data Saver / UID 规则 | `NetworkPolicyManagerService`、Connectivity、BPF/防火墙规则 | 限制后台 UID 使用计量网络，处理前台和允许名单例外 | 手机路径为访问控制；Android TV 另有速率限制 |
-| 机会型配额（opportunistic quota） | `NetworkPolicyManagerService` | 为可等待的作业、多路径传输等流量给出预算 | 否，与用户套餐强制上限无关 |
+| 机会型配额（opportunistic quota） | `NetworkPolicyManagerService` | 为可等待的作业和多路径传输分配预算。非漫游时，限量套餐的预算取决于订阅计划的剩余流量和剩余天数 | 否，不直接用作接口拒绝阈值 |
 
 UID 是 Android 基于 Linux 用户标识符为应用分配的隔离身份。BPF（Berkeley Packet Filter）在这里指内核中执行的网络统计与规则程序，以及供系统服务读写的映射表。
 
@@ -98,7 +121,7 @@ UID 是 Android 基于 Linux 用户标识符为应用分配的隔离身份。BPF
 | 周期策略 | [`NetworkPolicyManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkPolicyManagerService.java) | 匹配网络策略，计算警告/上限余量，更新通知、接口规则和 UID 规则 |
 | Java 到 `netd` | [`NetworkManagementService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkManagementService.java) | 校验权限和接口状态，通过 Binder 跨进程调用接口 `INetd` 调用原生服务 |
 | 原生执行 | [`NetdNativeService.cpp`](https://android.googlesource.com/platform/system/netd/+/refs/tags/android-17.0.0_r1/server/NetdNativeService.cpp)、[`BandwidthController.cpp`](https://android.googlesource.com/platform/system/netd/+/refs/tags/android-17.0.0_r1/server/BandwidthController.cpp) | 安装、更新和移除接口 `quota2` 规则 |
-| 内核匹配器 | [`xt_quota2.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/netfilter/xt_quota2.c) | 按报文字节递减命名计数器，跨越阈值时发出事件 |
+| 内核匹配器 | [`xt_quota2.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/netfilter/xt_quota2.c) | 按报文字节扣减命名计数器，余量归零时按配置上报事件 |
 
 模块位置也会影响源码检索。沿旧版路径 `frameworks/base/services/core/java/com/android/server/net/NetworkStatsService.java` 查找 Android 17 会得到错误结论，因为这一服务的实现已经进入 `packages/modules/Connectivity/service-t`。
 
@@ -134,7 +157,7 @@ UID 是 Android 基于 Linux 用户标识符为应用分配的隔离身份。BPF
 
 ### 4.3 全局告警负责促使系统及时轮询
 
-`NetworkStatsService.registerGlobalAlert()` 调用 `INetd.bandwidthSetGlobalAlert()`，同时把阈值发给已注册的统计提供方。内核命名计数器耗尽后，`AlertObserver.onQuotaLimitReached()` 针对 `globalAlert` 安排一次延迟轮询，轮询完成后重新注册全局告警。
+`NetworkStatsService.registerGlobalAlert()` 调用 `INetd.bandwidthSetGlobalAlert()`，同时把阈值发给已注册的统计提供方。`AlertObserver.onQuotaLimitReached()` 收到 `globalAlert` 后，如果还没有同类轮询在等待，就安排一次延迟轮询。轮询完成后，服务重新注册全局告警。
 
 全局告警的用途是促使系统及时刷新统计数据。它不会替代某个套餐周期的 `warningBytes` 或 `limitBytes`，也不会单独关闭网络。
 
@@ -170,15 +193,15 @@ if (hasWarning && policy.lastWarningSnooze < start
 }
 ```
 
-这里下发的是从当前用量到阈值还剩多少字节。该路径的 `netd.setInterfaceQuota()` 拒绝 0 字节输入，所以余量用 `Math.max(1, ...)` 保持至少 1；服务随后还会根据完整周期统计停用移动数据。
+`BandwidthController::setInterfaceQuota()` 拒绝 0 字节配额，所以计算接口余量时用 `Math.max(1, ...)` 保留至少 1 字节。看到这个值，不能推断应用还能发送 1 字节：内核按整个报文扣减，Telephony 是否停用移动数据另由周期策略判断。
 
 源码中的 `snooze` 表示用户暂时延后警告或强制上限。它只在当前周期内影响对应阈值；进入新周期后，旧的延后时间早于新周期起点，限制重新生效。
 
 ### 5.1 计量接口没有套餐上限，也会安装规则入口
 
-计量网络（metered network）表示传输可能计入用户套餐或产生费用。`updateNetworkRulesNL()` 对设有警告阈值、强制上限，或被标记为 `policy.metered` 的接口调用 `setInterfaceQuotasAsync()`。没有有效周期、没有强制上限或已延后提醒时，余量可为 `Long.MAX_VALUE`。
+计量网络（metered network）表示传输可能计入用户套餐或产生费用。`updateNetworkRulesNL()` 对设有警告阈值、强制上限，或被标记为 `policy.metered` 的接口调用 `setInterfaceQuotasAsync()`。没有有效周期、没有强制上限，或用户已在本周期延后强制上限时，接口上限取 `Long.MAX_VALUE`。只延后警告不会解除强制上限。
 
-Android 17 还会为没有显式 `NetworkPolicy` 的计量接口下发 `Long.MAX_VALUE`。这个值接近 64 位有符号整数上限，用来为计量接口安装规则入口，使 Data Saver 和 UID 计量网络限制有执行位置；它表示接口总量近似不受限，不代表该网络免费。
+Android 17 还会为没有显式 `NetworkPolicy` 的计量接口下发 `Long.MAX_VALUE`。这是 64 位有符号整数的最大值。用它安装接口规则，既能让 Data Saver 和 UID 计量网络限制生效，又能让接口总量近似不受限。网络仍可能计费。
 
 同一策略同时匹配多个接口时，源码会记录 `shared quota unsupported; generating rule for each iface`，表示当前实现不支持跨接口共享同一内核配额。每个接口各自获得一份相同余量，所以不能把多个接口的内核计数器相加视作共享套餐的精确强制限制。策略服务仍以模板历史总量判断周期是否超限。
 
@@ -193,9 +216,9 @@ Android 17 还会为没有显式 `NetworkPolicy` 的计量接口下发 `Long.MAX
 
 - 移除接口旧上限；
 - 调用 `setInterfaceLimit(iface, limit)` 安装新上限；
-- 调用 `NetworkStatsService.setStatsProviderWarningAndLimitAsync()`，把警告和上限告知自定义统计提供方。
+- 通过 `NetworkStatsManager.setStatsProviderWarningAndLimitAsync()` 把两项余量交给 `NetworkStatsService`，由它回调统计提供方的 `onSetWarningAndLimit()`。
 
-`setInterfaceLimit()` 只把 `limitBytes` 传给 `NetworkManagementService.setInterfaceQuota()`。警告值用于提醒和统计提供方回调，平台通过轮询后的周期总量更新通知。文档或监控中的 `warning` 字段应解释为提醒阈值，不能写成内核拒绝流量的阈值。
+`setInterfaceLimit()` 只把 `limitBytes` 传给 `NetworkManagementService.setInterfaceQuota()`。达到 `warningBytes` 不会触发接口拒绝，也不保证能看到系统提醒。`updateNotificationsNL()` 只处理默认或当前活跃的数据订阅，还要确认运营商配置已识别且允许提醒。用量达到警告值、尚未判定超限且本周期未延后警告时，才会发出用量警告。
 
 <!-- gracker-diagram: a270-05-warning-and-limit-dispatch -->
 ![warning送统计提供方而limit进入接口拒绝规则](../../assets/diagrams/ch24/a270-05-warning-and-limit-dispatch.png)
@@ -204,9 +227,9 @@ Android 17 还会为没有显式 `NetworkPolicy` 的计量接口下发 `Long.MAX
 
 ## 6. 接口上限如何进入 `netd` 与内核
 
-`NetworkManagementService.setInterfaceQuota()` 需要仅系统网络组件持有的 Network Stack 特权。同一接口已有未移除的上限时，它会拒绝重复安装，随后调用 `INetd.bandwidthSetInterfaceQuota(iface, quotaBytes)`。`NetdNativeService` 再把请求交给 `BandwidthController.setInterfaceQuota()`。
+`NetworkManagementService.setInterfaceQuota()` 先检查 Network Stack 权限。如果 `mActiveQuotas` 中已有该接口，它会抛出 `IllegalStateException`，请求到不了 `netd`。这也是更新配额前要先移除旧上限的原因。检查通过后，服务调用 `INetd.bandwidthSetInterfaceQuota(iface, quotaBytes)`，由 `NetdNativeService` 转交给 `BandwidthController::setInterfaceQuota()`。
 
-末尾的 `REJECT` 决定了这项接口上限的执行语义：
+`BandwidthController::setInterfaceQuota()` 构造的规则中，`! --quota` 配合 `REJECT` 决定哪些报文会被拒绝。以下为规则片段，省略了命令列表和转发链：
 
 ```cpp
 const std::string chain = "bw_costly_" + iface;
@@ -219,16 +242,21 @@ StringPrintf("-A %s -m quota2 ! --quota %" PRId64
              chain.c_str(), maxBytes, cost.c_str());
 ```
 
-`bw_costly_<iface>` 同时挂到输入、输出和转发路径。在这里使用的字节递减模式下，`quota2` 只有在剩余字节严格大于当前 `skb->len` 时才扣减并通过；剩余字节小于或等于当前报文长度时，首次非零余量会记录事件并归零。配合 `! --quota`，这个边界报文及后续报文匹配到 `REJECT`，因此不保证恰好把预算中的每一个字节都发送出去。这是一条按总字节数触发的拒绝规则，没有令牌桶、队列调度或目标速率参数。令牌桶按固定速率补充发送额度以控制吞吐，是常见的整形算法。
+`bw_costly_<iface>` 同时挂到输入、输出和转发路径。报文走到这条反向匹配规则时，`quota2` 取 `skb->len` 作为本次要扣的字节数：
+
+- 余量大于报文长度时，扣掉相应字节，这条 `REJECT` 规则不匹配。
+- 余量小于或等于报文长度时，计数器归零，当前报文和后续抵达这条规则的报文都会被拒绝，直到配额更新或规则移除。即使余量刚好够一个报文，该报文也过不去。
+
+这条规则没有目标速率参数，也没有按固定速率补充额度的令牌桶或调度报文的队列。
 
 <!-- gracker-diagram: a270-06-packet-quota-decision -->
 ![quota2以剩余字节与当前报文长度比较](../../assets/diagrams/ch24/a270-06-packet-quota-decision.png)
 
 图：这是总字节阈值控制；边界报文可使余量直接归零，不保证恰好允许传完每一个预算字节。
 
-同一命名计数器可通过 `/proc/net/xt_quota/<name>` 更新。`/proc` 是内核向用户空间暴露运行状态和控制入口的虚拟文件系统。`BandwidthController.updateQuota()` 会向该路径写入新值；内核 `xt_quota2.c` 在计数器从非零跨到零时记录事件，`netd` 再把 `onQuotaLimitReached(alertName, ifName)` 传给 `NetworkManagementService` 的观察器。
+`BandwidthController::updateQuota()` 可以通过内核虚拟文件 `/proc/net/xt_quota/<name>` 更新同名计数器。报文使非零余量归零时，`xt_quota2.c` 调用 `quota2_log()`。所列内核的 arm64 GKI 默认配置启用了 `CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG`；如果内核没编入这项支持，或 `event_num` 为 0，就不会发送这条 Netlink 事件，拒绝规则仍然生效。
 
-`NetworkPolicyManagerService` 收到接口上限事件后会：
+`netd` 收到带有告警名和接口名的事件后，通过 `onQuotaLimitReached(alertName, ifName)` 通知 `NetworkManagementService`，后者再调用观察器的 `limitReached()`。`NetworkPolicyManagerService` 会跳过 `globalAlert`，对接口上限事件依次执行以下操作：
 
 1. 确认该接口仍属于当前计量接口集合。
 2. 强制 `NetworkStatsService` 更新统计。
@@ -238,19 +266,21 @@ StringPrintf("-A %s -m quota2 ! --quota %" PRId64
 
 触发事件只说明某个内核计数器到达阈值。策略判断仍使用强制刷新后的模板周期总量，避免仅凭一次接口事件决定用户套餐状态。
 
-## 7. 超过强制上限后，移动数据还会被策略关闭
+## 7. 接口还有余量，移动数据为什么会被策略关闭？
 
-`updateNetworkEnabledNL()` 对每个带周期和强制上限的策略查询当前周期总量。当 `policy.isOverLimit(totalBytes)` 成立，且 `lastLimitSnooze` 早于周期起点，匹配网络会被标记为禁用。
+`updateNetworkEnabledNL()` 按模板查询当前周期的收发字节总量。对设有周期和强制上限的策略，只有 `policy.isOverLimit(totalBytes)` 成立且 `lastLimitSnooze` 早于周期起点，服务才会请求禁用匹配的网络。
 
-移动网络和运营商模板进入 `setNetworkTemplateEnabledInner()` 后，服务查出匹配订阅，逐个执行：
+[`NetworkPolicy.isOverLimit()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/net/NetworkPolicy.java#191) 在比较前给 `totalBytes` 加上 `2 * DEFAULT_MTU`。这个版本把默认最大传输单元（MTU）定为 1500 字节。假设本周期没有延后上限，用量还差 3000 字节才达到 `limitBytes`，按同一份统计计算出的接口余量就是 3000 字节，策略却已经判定超限。这个修正只用于超限判断，不会改写历史用量。`isOverWarning()` 直接比较 `totalBytes >= warningBytes`，不加这 3000 字节。
+
+对于移动网络和运营商模板，服务通过消息调用 `setNetworkTemplateEnabledInner()`，查出匹配的订阅，逐个执行：
 
 ```java
 tm.createForSubscriptionId(subId).setPolicyDataEnabled(enabled);
 ```
 
-Telephony 是 Android 的电话与移动网络框架。这段调用在套餐强制上限成立时改变该订阅的策略数据开关，不设置无线连接速率。用户延后限制或进入新周期后，重新计算会把 `enabled` 改回 `true`。
+Android 17 仍调用这个[已弃用的隐藏方法](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/telephony/java/android/telephony/TelephonyManager.java#14220)。它转调 API 31 引入的 [`setDataEnabledForReason(DATA_ENABLED_REASON_POLICY, enabled)`](https://developer.android.com/reference/android/telephony/TelephonyManager#setDataEnabledForReason(int,%20boolean))。设备须支持 `FEATURE_TELEPHONY_DATA`，按策略原因设置开关需要 `MODIFY_PHONE_STATE` 权限。仅有运营商权限也不能设置这个原因。
 
-接口 `quota2` 的即时拒绝和 Telephony 策略开关互相补充：前者在剩余字节耗尽时阻止继续传输，后者按模板周期总量控制移动数据连接。VPN、叠加接口和多接口场景中，两者观察的对象并不完全相同。
+用户延后强制上限，或新周期用量未达到超限条件时，服务会请求将 `enabled` 设回 `true`。这只解除了 Telephony 的策略限制，不改变用户的数据开关，也不保证连接恢复。排查 VPN、叠加接口和多接口场景时，还要分别核对模板的周期用量和各接口的 `quota2` 计数器。
 
 <!-- gracker-diagram: a270-07-quota-feedback-and-telephony -->
 ![接口事件触发复核而周期策略控制移动数据](../../assets/diagrams/ch24/a270-07-quota-feedback-and-telephony.png)
@@ -259,7 +289,9 @@ Telephony 是 Android 的电话与移动网络框架。这段调用在套餐强�
 
 ## 8. Data Saver 与 UID 计量网络规则
 
-Data Saver 的全局状态由 `NetworkPolicyManagerService.setRestrictBackgroundUL()` 更新。服务先重新计算 UID 规则，再调用 `NetworkManagementService.setDataSaverModeEnabled()`。Android 17 的 `NetworkManagementService` 转发到 `ConnectivityManager.setDataSaverEnabled()`；Connectivity 服务同时更新 `netd.bandwidthEnableDataSaver()` 和 `BpfNetMaps.setDataSaverEnabled()`。
+`NetworkPolicyManagerService.setRestrictBackgroundUL()` 先重新计算 UID 规则，再调用 `NetworkManagementService.setDataSaverModeEnabled()`。Android 17 通过 `ConnectivityManager.setDataSaverEnabled()` 把请求交给 `ConnectivityService`。
+
+`ConnectivityService` 先调用 `netd.bandwidthEnableDataSaver()`，成功后才调用 `BpfNetMaps.setDataSaverEnabled()`。如果后一步抛出 `ServiceSpecificException` 或 `UnsupportedOperationException`，服务会记录错误并返回，前一步的改动不会随之撤销。排查开关状态与应用表现不符的问题时，不能只看 Java 层的开关值。
 
 对单个 UID，`updateRulesForDataUsageRestrictionsULInner()` 计算两组原因：
 
@@ -283,11 +315,13 @@ Data Saver 的全局状态由 `NetworkPolicyManagerService.setRestrictBackground
 
 ### 9.1 观察 Data Saver
 
-`ConnectivityManager.getRestrictBackgroundStatus()` 返回：
+从 API 24 起，`ConnectivityManager.getRestrictBackgroundStatus()` 可以查询调用应用在后台使用计量网络时受到的限制。Android 17 会检查调用方的 `ACCESS_NETWORK_STATE` 权限。返回值有三种：
 
-- `RESTRICT_BACKGROUND_STATUS_DISABLED`：全局后台数据限制关闭；
+- `RESTRICT_BACKGROUND_STATUS_DISABLED`：全局后台数据限制关闭，当前 UID 也没有单独的后台拒绝策略；
 - `RESTRICT_BACKGROUND_STATUS_WHITELISTED`：限制开启，但当前应用位于允许名单；
-- `RESTRICT_BACKGROUND_STATUS_ENABLED`：当前应用在后台受限制。
+- `RESTRICT_BACKGROUND_STATUS_ENABLED`：当前应用在后台使用计量网络受限。
+
+为什么关了 Data Saver，应用还读到 `ENABLED`？Android 17 的 [`getRestrictBackgroundStatusInternal()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkPolicyManagerService.java#3748) 先检查 UID 策略。若策略为 `POLICY_REJECT_METERED_BACKGROUND`，直接返回 `ENABLED`，不会再查全局开关。这个返回值也不能用来判断前台请求能否通过。
 
 变化通知使用 `ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED`。系统只把这条广播发送给运行时通过 `registerReceiver()` 动态注册的接收器，清单中的静态接收器收不到。接收广播后仍要再次调用 `getRestrictBackgroundStatus()`，因为广播本身不携带可直接采用的新状态。
 
@@ -295,15 +329,17 @@ Data Saver 的全局状态由 `NetworkPolicyManagerService.setRestrictBackground
 
 ### 9.2 判断当前网络是否计量
 
-`ConnectivityManager.isActiveNetworkMetered()` 适合取得当前默认网络的即时判断。需要持续跟踪时，应注册异步网络回调 `NetworkCallback` 并读取最新 `NetworkCapabilities`；具有 `NET_CAPABILITY_NOT_METERED` 的网络视为非计量网络。网络能力可能在连接存续期间变化，长下载不能只在开始时判断一次。
+`ConnectivityManager.isActiveNetworkMetered()`（API 16）只能回答当前默认网络是否计量。长时间下载可用 `registerDefaultNetworkCallback()`（单参数版本从 API 24 起可用）跟踪变化。两者都需要 `ACCESS_NETWORK_STATE` 权限。直接读取 [`onCapabilitiesChanged()`](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback#onCapabilitiesChanged(android.net.Network,%20android.net.NetworkCapabilities)) 传入的 `NetworkCapabilities`，不要在回调中同步查询，避免拿到过期结果或 `null`。不再监听时调用 `unregisterNetworkCallback()`，以免耗尽同一 UID 共享的网络请求额度。
 
-`NET_CAPABILITY_TEMPORARILY_NOT_METERED` 表示通常计量的网络暂时不计量。AndroidX 持久化后台任务库 WorkManager 对应 `NetworkType.TEMPORARILY_UNMETERED`。该能力可随时消失；一旦消失，不应继续消耗计量流量的传输需要停止。
+大多数应用只需检查 `NET_CAPABILITY_NOT_METERED`（API 21）：有这项能力，网络就按非计量处理。Android 11（API 30）起，通常计量的网络还可能临时获得 [`NET_CAPABILITY_TEMPORARILY_NOT_METERED`](https://developer.android.com/reference/android/net/NetworkCapabilities#NET_CAPABILITY_TEMPORARILY_NOT_METERED)。AndroidX 后台任务库 WorkManager 2.6.0 中对应的 [`NetworkType.TEMPORARILY_UNMETERED`](https://developer.android.com/reference/androidx/work/NetworkType#TEMPORARILY_UNMETERED) 同样要求 API 30，Android 10 上不能使用。临时能力随时可能撤销；一旦撤销，应用或执行任务的 `ListenableWorker` 要停止不应使用计量流量的传输。
 
 ### 9.3 查询历史用量
 
-[`NetworkStatsManager`](https://developer.android.com/reference/android/app/usage/NetworkStatsManager) 返回按时间桶保存的历史统计。时间桶是把一段连续时间内的字节数聚合为一条记录。Android 7.0 及以上，应用默认可查询自己的用量；设备汇总或其他应用用量需要声明 `PACKAGE_USAGE_STATS`，并由用户在设置中授予使用情况访问权。设备所有者、资料所有者和具备运营商权限的应用另有授权范围。
+[`NetworkStatsManager`](https://developer.android.com/reference/android/app/usage/NetworkStatsManager) 从 API 23 起提供按时间桶保存的历史统计，每个桶汇总一段时间内的用量。从 API 24 起，应用默认可查询自己的用量。普通应用要查设备汇总或其他应用的用量，需声明 `PACKAGE_USAGE_STATS`，并由用户在设置中授予使用情况访问权。资料所有者可查所管理的资料，但不能仅凭这一身份查询整台设备。设备所有者和具备运营商权限的应用可查询设备上所有用户的用量。
 
-这些查询可能耗时数秒，应放在工作线程。统计桶通常以小时为粒度，API 文档也明确说明明细查询不会对只覆盖部分时间范围的桶做比例估算。它适合用量分析，不适合实时测速，也不能代替运营商账单。
+从 API 29 起，读取 `subscriberId` 另有权限限制。查移动网络用量时，拿不到该标识的应用可以传 `null`，结果涵盖权限范围内的所有移动网络。在双卡设备上，不能拿这个结果直接和某一张卡的套餐余量对账。
+
+这些查询可能耗时数秒，应放在工作线程。`queryDetails()` 只返回完整落在查询区间内的桶，不对部分重叠的桶做比例估算。桶的时长通常以小时计，适合分析历史用量，不适合实时测速，也不能代替运营商账单。
 
 ### 9.4 调度大流量工作
 
@@ -328,17 +364,21 @@ val request = OneTimeWorkRequestBuilder<LargeSyncWorker>()
 
 ## 10. 诊断与验证
 
-Android 调试桥（Android Debug Bridge，ADB）的 `dumpsys` 命令可读取系统服务诊断信息。这组命令用于检查策略、统计和 Java 到 `netd` 的状态；`--poll` 会要求系统刷新统计，不应在高频采样循环中反复执行：
+用 Android 调试桥（Android Debug Bridge，ADB）检查策略和用量时，强制轮询与读取历史要分两次执行：
 
 ```shell
 adb shell dumpsys netpolicy
 adb shell dumpsys netstats --poll
+adb shell dumpsys netstats --full --uid
 adb shell dumpsys network_management
 ```
 
-`dumpsys netpolicy` 适合核对周期、警告阈值 `warning`、强制上限 `limit`、延后状态 `snooze`、计量接口和 UID 规则；`dumpsys netstats --poll` 适合确认接口与 UID 历史是否刷新；`dumpsys network_management` 可检查活动接口配额、告警和 Data Saver 状态。面向普通用户的 `user` 构建可能隐藏部分原生规则和 BPF 表内容，命令没有输出不能证明规则不存在。
+- `netpolicy`：在 `Network policies` 中找到匹配的模板，核对 `cycleRule`、`warningBytes`、`limitBytes`、`lastWarningSnooze` 和 `lastLimitSnooze`，再看计量接口和 UID 规则。
+- `netstats --poll`：请求强制轮询和持久化。服务打印 `Forced poll` 后就返回，即使同一条命令带了 `--uid` 也不会打印历史。不要在高频采样循环中反复执行。
+- `netstats --full --uid`：查看 `Xt stats` 和 `UID stats`，比较同一时段的接口与 UID 用量。省略 `--full` 时，默认只看本次开机以来的历史。
+- `network_management`：检查接口配额、告警和 Data Saver 状态。`Active quota ifaces` 列出 Java 服务保存的下发值，不能当作内核扣减后的实时余量。`user` 构建可能隐藏部分原生规则和 BPF 表内容，命令没有输出不能证明规则不存在。
 
-测试应用的 Data Saver 行为时，可以使用 Android 官方指南给出的 `cmd netpolicy`：
+测试 Data Saver 前，先用 `adb shell cmd netpolicy get restrict-background` 记录全局开关，用 `adb shell cmd netpolicy list restrict-background-whitelist` 和 `adb shell cmd netpolicy list restrict-background-blacklist` 核对测试 UID。添加允许策略会覆盖原 UID 策略，移除时只会重置为 `POLICY_NONE`。以下示例假设开关原本关闭，测试 UID 没有单独策略。把 `<UID>` 换成应用的数字 UID，逐条执行：
 
 ```shell
 adb shell cmd netpolicy set restrict-background true
@@ -347,15 +387,15 @@ adb shell cmd netpolicy remove restrict-background-whitelist <UID>
 adb shell cmd netpolicy set restrict-background false
 ```
 
-这些命令会修改设备状态。测试完成后应恢复 Data Saver 开关，并移除为测试加入的 UID。应用进程要覆盖前台、后台、允许名单三种状态；只验证开关打开时请求失败，无法说明规则是否正确。
+在计量网络上，先比较同一应用在前台和后台的请求，再把它加入允许名单，重试后台请求。测试结束后核对开关和 UID 策略是否恢复原状。如果设备初始状态与示例不同，不要照搬最后两条命令。
 
 平台或设备厂商验证还应覆盖：
 
 | 场景 | 观察点 |
 | --- | --- |
-| 警告阈值（`warning`）前后 | 通知是否按周期总量出现；接口流量不应因警告阈值被拒绝 |
-| 强制上限（`limit`）前后 | `quota2` 事件、强制统计刷新、接口拒绝与移动数据策略开关 |
-| 延后处理（`snooze`） | 当前周期强制限制是否解除；下一周期是否恢复 |
+| 警告阈值（`warning`）前后 | 检查订阅、运营商通知配置和周期用量；警告本身不应导致接口拒绝报文 |
+| 强制上限（`limit`）前后 | 分别核对 `quota2` 拒绝报文、事件上报、强制轮询、`NetworkPolicy.isOverLimit()` 的结果和 Telephony 的策略开关 |
+| 延后处理（`snooze`） | 分开测试延后警告和延后强制上限，进入下一周期后复查对应阈值 |
 | VPN / 464xlat | UID 归因与接口总量差异是否符合预期 |
 | 多接口匹配同一模板 | 每接口余量规则与模板总量判断是否产生可解释差异 |
 | Data Saver | 后台 UID、前台 UID、用户允许名单是否得到不同结果 |
