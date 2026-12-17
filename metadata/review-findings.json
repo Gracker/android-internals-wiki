@@ -22790,6 +22790,122 @@
       "summary": "4.10.4 示例映射整块区域后才检查长度，缺少接收预算与异常边界",
       "type": "sample-scope",
       "updated_at": "2026-12-17T10:23:41.460808+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/03-thread-cpu-states.md",
+      "close_note": "对齐 task_newtask、sched_waking、切出与首次入队的关系；校正 R+ 图注、waker 查法和 SQL 排名口径，保留纳秒。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "created_at": "2026-12-17T11:00:09.408146+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "details": "新任务在入队前就可能有带创建者的 R；紧邻 Running 的一行可能只是 R+ 被拆分后的尾段，毫秒舍入也会掩盖非零延迟。后继任务无法指出原线程被打断时的执行模式。",
+      "id": "finding-14-3-runnable-origin",
+      "log_path": "logs/audit/2026-12-17-20261217-103557-idle-audit-94b1fae5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/common/thread_state_tracker.cc",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/fork.c",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/core.c",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/sched/latency.sql",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/sched/runnable.sql"
+      ],
+      "status": "fixed",
+      "summary": "Runnable 的起点和抢占等待的计量范围不清",
+      "type": "runnable-origin",
+      "updated_at": "2026-12-17T11:00:09.470902+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/03-thread-cpu-states.md",
+      "close_note": "补齐统计汇总和版本分流、紧凑事件跳过条件、UI 到 SQL 的核对方式和事件采样前提。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "created_at": "2026-12-17T11:00:09.533542+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "details": "FtraceStats 的两个事件列表没有同名 stats 行；UI 显示 TID 而非 utid，唤醒及中断详情受编码、起点和记录完整性限制。",
+      "id": "finding-14-3-ftrace-observation",
+      "log_path": "logs/audit/2026-12-17-20261217-103557-idle-audit-94b1fae5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/ftrace_parser.cc",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/ftrace_sched_event_tracker.cc",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/ui/src/plugins/dev.perfetto.Sched/sched_details_tab.ts",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/getting-started/cpu-profiling.md"
+      ],
+      "status": "fixed",
+      "summary": "采集错误、紧凑调度缺口和 UI 字段容易查错",
+      "type": "ftrace-observation",
+      "updated_at": "2026-12-17T11:00:09.595521+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/03-thread-cpu-states.md",
+      "close_note": "补齐 linux.system_info、容量与最高频率分组、频率和 idle 对照、轮询条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "created_at": "2026-12-17T11:00:09.657805+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "details": "导入器可按最高频率估算分组，变频事件没有初始快照保证，idle 时可能沿用旧值。",
+      "id": "finding-14-3-cpu-topology",
+      "log_path": "logs/audit/2026-12-17-20261217-103557-idle-audit-94b1fae5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/system_probes_parser.cc",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/cpu-freq.md",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/sys_stats/sys_stats_config.proto"
+      ],
+      "status": "fixed",
+      "summary": "不能用 cluster_id 和频率轨道直接确认实时硬件状态",
+      "type": "cpu-topology",
+      "updated_at": "2026-12-17T11:00:09.724163+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/03-thread-cpu-states.md",
+      "close_note": "对照 __task_state_index、try_to_wake_up 和 PushBlockedReason，标出查找事件的时点和信号语义边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "created_at": "2026-12-17T11:00:09.799072+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "details": "TASK_RTLOCK_WAIT 和 TASK_FROZEN 也可被报告为 D，唤醒路径另查原始位；缺少 blocked_function 不一定是采集故障。",
+      "id": "finding-14-3-d-report",
+      "log_path": "logs/audit/2026-12-17-20261217-103557-idle-audit-94b1fae5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/linux/sched.h",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/trace/events/sched.h",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/core.c",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/common/thread_state_tracker.cc"
+      ],
+      "status": "fixed",
+      "summary": "D 的报告编码和阻塞原因事件的触发条件不同",
+      "type": "d-report",
+      "updated_at": "2026-12-17T11:00:09.866194+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/03-thread-cpu-states.md",
+      "close_note": "明确采集前提、overrun 正负号和辅助区间排除条件，返回 Slice 名与未覆盖纳秒数；用缺事件对照说明覆盖边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "created_at": "2026-12-17T11:00:09.929363+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-103557-idle-audit-94b1fae5",
+      "details": "调度配置未启用 view 和 FrameTimeline，宽前缀还会匹配 resynced 辅助区间。漏掉 waking 后窗口可能没有缺口，却把 R 算进 S。",
+      "id": "finding-14-3-frame-window",
+      "log_path": "logs/audit/2026-12-17-20261217-103557-idle-audit-94b1fae5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/frames/timeline.sql",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/frames/per_frame_metrics.sql",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/sched/time_in_state.sql",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/common/thread_state_tracker.cc"
+      ],
+      "status": "fixed",
+      "summary": "帧查询的输入条件和状态覆盖容易被误读",
+      "type": "frame-window",
+      "updated_at": "2026-12-17T11:00:09.992625+08:00"
     }
   ],
   "schema_version": 1
