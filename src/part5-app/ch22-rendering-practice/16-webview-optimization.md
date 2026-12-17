@@ -55,6 +55,18 @@ sources:
   path: https://developer.android.com/reference/androidx/webkit/Profile
 - type: official
   path: https://developer.android.com/reference/androidx/webkit/WebViewCompat
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.18.0/webkit-1.18.0-sources.jar
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/private/hwui/WebViewFunctor.h
+- type: chromium
+  path: https://chromium.googlesource.com/chromium/src/+/refs/heads/main/android_webview/docs/architecture.md
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-buf.c
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/sync_file.c
+- type: official
+  path: https://docs.kernel.org/6.18/driver-api/dma-buf.html
 - type: research-note
   path: OpenClaw定时任务/AutoResearchClaw调研报告/2026-05-02-webview-render-process-recovery.md
 - type: research-note
@@ -70,6 +82,7 @@ related_chapters:
 - '13.9'
 - '26.2'
 last_idle_audit_at: '2026-08-19T14:38:36+08:00'
+last_body_apply_at: '2026-12-17T09:19:48+08:00'
 ---
 
 # WebView 性能优化实战
