@@ -195,7 +195,7 @@ Android vitals 与自建 APM 的数值可能不同，原因我们要先找出来
 - ANR 的线程堆栈、reason、前后台和近期操作；
 - Java/native crash 的符号化栈（把地址还原为函数和源码位置）与 Build-ID（构建产物标识）；
 - OOM/LMK 附近的 PSS（按共享比例折算的内存）、RSS（驻留物理内存）、heap 摘要和页面；
-- 网络请求的 DNS（域名解析） 解析、TCP 建连、TLS 握手和 TTFB 分段。
+- 网络请求的 DNS（域名解析）、TCP 建连、TLS 握手和 TTFB 分段。
 
 我们要把样本数还原成发生率，中间隔着一层可见性：异常触发采样、设备离线、磁盘满、进程死亡和上传限流都会改变样本被看见的概率。
 
@@ -207,9 +207,9 @@ Android vitals 与自建 APM 的数值可能不同，原因我们要先找出来
 - simpleperf 解释 CPU 耗时集中位置与 native 调用栈；
 - Hprof（Java 堆转储格式）、heapprofd（native 堆分析器）或 LeakCanary 解释对象、分配和引用关系；
 - AGI 解释 GPU 命令、shader（着色器程序）、资源和渲染 pipeline（流水线）；
-- ProfilingManager 在受支持版本上提供受控的 system trace（系统时间线）、heap dump、heap profile（堆分配采样） 或 stack sample。
+- ProfilingManager 在受支持版本上提供受控的 system trace（系统时间线）、heap dump、heap profile（堆分配采样）或 stack sample。
 
-这类文件较大、采集成本也高，逐事件上传不现实，所以常见策略是先用轻量指标筛选，再对少量样本采集更深一层的材料。
+这类文件较大、采集成本也高，逐事件上传不现实，所以常见的策略是，我们先用轻量指标筛选，再对少量样本采集更深一层的材料。
 
 #### 上下文：决定样本能否比较
 
@@ -424,7 +424,7 @@ API 36 增加 `ProfilingTrigger`，应用可以注册 ANR、`reportFullyDrawn()`
 
 一份可执行的数据合同至少定义：
 
-- 事件名、schema version、字段类型、单位，以及字段是否允许空值的 nullable（是否允许空值） 规则；
+- 事件名、schema version、字段类型、单位，以及字段的 nullable（是否允许空值）规则；
 - 指标窗口、分母、去重、分位数算法和时区；
 - 用户/session/event/trace 的关联与生命周期；
 - Java Mapping ID、native Build-ID 和 source revision（对应的源码版本）；
@@ -451,13 +451,13 @@ API 36 增加 `ProfilingTrigger`，应用可以注册 ANR、`reportFullyDrawn()`
 
 #### 本地缓冲
 
-缓冲区应有总字节、单事件、单文件、条数和年龄上限。临时文件完整写入后，在同一文件系统内原子 rename，可以减少读到半份文件；原子目录项替换之外，断电持久性仍需处理文件/目录同步、恢复和损坏校验，或使用事务存储。重文件与普通指标分目录管理，优先淘汰过期和低价值事件。
+缓冲区我们要设总字节、单事件、单文件、条数和年龄上限。临时文件完整写入后，在同一文件系统内原子 rename，可以减少读到半份文件；原子目录项替换之外，断电持久性仍需处理文件/目录同步、恢复和损坏校验，或使用事务存储。重文件与普通指标分目录管理，优先淘汰过期和低价值事件。
 
 敏感数据应在写盘前完成裁剪或脱敏。原始 URL、token（认证凭据）、日志和用户数据一旦落盘，进程死亡后就可能留在磁盘上，等上传阶段再处理已经晚了。
 
 #### 上传
 
-上传要成批量、做压缩，失败后按指数退避（失败越多，重试间隔越长）重试，并给重试时间加一点随机抖动（给重试时间加入随机偏移）；事件用幂等 event ID（重复上传仍识别为同一事件），服务端再做去重。网络、充电、温度、前后台等条件按文件价值设置，目的是不让 APM 自身制造启动竞争、流量尖峰或发热。
+上传我们要成批量、做压缩，失败后按指数退避（失败越多，重试间隔越长）重试，并给重试时间加一点随机抖动（给重试时间加入随机偏移）；事件用幂等 event ID（重复上传仍识别为同一事件），服务端再做去重。网络、充电、温度、前后台等条件按文件价值设置，目的是不让 APM 自身制造启动竞争、流量尖峰或发热。
 
 服务端收到多少事件，取决于客户端丢了多少。所以客户端要上报丢弃原因计数，例如 quota（配额耗尽）、serialization error（序列化失败）、disk full（磁盘已满）、expired（已过期）、rate limited（触发频率限制）、upload failed（上传失败）；缺了这些计数，看板描述的就只是“成功上传的人群”。
 
@@ -762,6 +762,8 @@ custom trace 的命名要保持长期稳定，也要符合控制台和后端的�
 
 另有 FAQ 把 trace/metric 名称上限写成 32，与专题页的 100 及固定 SDK 校验都对不上；所以我们要明确所用规则和 SDK 版本，别把不同资料拼成一条“后端保证”。
 
+下面这张表按场景给出 trace 名、metric 名、attribute 和不要写的内容：
+
 | <span style="white-space:nowrap">场景</span> | trace 名 | metric 名 | attribute | 不要写 |
 | --- | --- | --- | --- | --- |
 | <span style="white-space:nowrap">首屏首批内容</span> | <code>home_<wbr>first_<wbr>feed</code> | <code>item_<wbr>count</code>、<code>payload_<wbr>kb</code> | <code>entry=<wbr>cold_<wbr>start</code> | 完整接口 URL、user id |
@@ -1037,7 +1039,7 @@ APMPlus 是火山引擎的应用性能监控产品，覆盖 Android、iOS、鸿�
 
 它适合国内业务、需要托管平台和移动端专项能力的团队。当前 Android 接入页把国内与海外 artifact 分开：国内版上报到中国，海外版上报到马来西亚柔佛。数据地域要以合同、网络抓包和实际项目配置三方核对，依赖后缀说明不了全部。
 
-公开验证页称 crash 不受采样控制，但离线或故障时仍不保证 100% 送达。其他监控项要命中平台采样配置。ANR 需要同时接入 crash 组件，只有性能组件时看不到 ANR 日志。网络自动监控依赖 Gradle plugin 和对应网络开关。所以 PoC 设备要加入测试白名单，让它强制进入采集范围，或把目标模块临时调到 100%；否则“没有数据”可能只是设备没有命中采样。
+公开验证页称 crash 不受采样控制，但离线或故障时仍不保证 100% 送达；其他监控项则要命中平台采样配置。ANR 需要同时接入 crash 组件，只有性能组件时看不到 ANR 日志；网络自动监控则依赖 Gradle plugin 和对应网络开关。所以 PoC 设备要加入测试白名单，让它强制进入采集范围，或把目标模块临时调到 100%；否则“没有数据”可能只是设备没有命中采样。
 
 进入选型核对时，我们要逐项验证：SDK 支持的 Android 版本、targetSdk、ABI（此处主要指 `arm64-v8a` 等 CPU 架构）、主流网络库，卡顿 / ANR / OOM / native crash 的采集定义，符号文件与版本的绑定方式，日志回捞授权流程，以及远程采样和阈值调整能力。
 
@@ -1328,7 +1330,7 @@ interface AppMonitor {
 商业 APM 的实现不在 AOSP 里，Android 17 platform tag（AOSP 对应版本标签）验证不了厂商闭源逻辑。核验采用三层依据：
 
 1. 厂商公开接入页、功能页和 changelog，用于确认制品版本、开关和产品定义。
-2. 可下载 AAR 的 Manifest、source package（源码包） 和最终 APK，用于确认 `minSdk`、API 分支、native library 与打包结果。
+2. 可下载 AAR 的 Manifest、source package（源码包）和最终 APK，用于确认 `minSdk`、API 分支、native library 与打包结果。
 3. Android 8～17 真机或模拟器的构造样本，用于确认运行行为、采样、上传、符号化和开销。
 
 “文档写了支持”只完成第一层。采购验收我们要把第二、三层的制品哈希、测试包 build id、设备、系统版本和平台截图归档。
