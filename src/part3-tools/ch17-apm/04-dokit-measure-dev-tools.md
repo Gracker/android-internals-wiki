@@ -2,11 +2,12 @@
 title: DoKit 调试工具与 Measure APM 平台
 chapter: '17.4'
 section: '17.4'
-status: ready-for-review
+status: finalized
 last_body_apply_at: '2026-12-17T15:22:26+08:00'
-applicable_versions: DoKit Android 3.7.11；旧插件不支持 AGP 8+；Measure SDK 0.22.0 / 插件 0.14.0 / self-host v0.13.0；API 37 与最终包需宿主回归
-last_verified: '2026-10-26'
-last_verified_against: DoKit 3.7.11 POM/AAR/source JAR/plugin; master 626827c; Measure 0.22.0 AAR/source JAR at 34d2b917, plugin 0.14.0 artifacts, self-host v0.13.0 at 59505fd7; main 98a69b90 versus current docs; Android 17 fixed AOSP; actual ELF checks
+applicable_versions: Android 17 / API 37；DoKit 3.7.11 原插件不支持 AGP 8+；Measure Android 0.22.0 / 插件 0.14.0；self-host v0.13.0 不接收该版历史 ANR，v0.14.0 对照格式；最终包须回归
+last_verified: "2026-12-17"
+last_source_verified_at: "2026-12-17T16:46:39+08:00"
+last_verified_against: android-17.0.0_r1; DoKit 3.7.11 AAR/POM/sources and plugin; Measure 0.22.0 34d2b917 and plugin 0.14.0; ingest v0.13.0 59505fd7 vs v0.14.0 b57fddec; ELF PT_LOAD and isolated SQLite window checks
 confidence: medium
 tags:
 - apm
@@ -107,6 +108,50 @@ sources:
   path: https://developer.android.com/about/versions/17/features
 - type: aosp
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1
+- type: artifact
+  path: https://repo.maven.apache.org/maven2/io/github/didi/dokit/dokitx-plugin/3.7.11/dokitx-plugin-3.7.11-sources.jar
+- type: artifact
+  path: https://repo.maven.apache.org/maven2/io/github/didi/dokit/dokitx/3.7.11/dokitx-3.7.11.aar
+- type: official
+  path: https://developer.android.com/build/releases/gradle-plugin-api-updates
+- type: official
+  path: https://developer.android.com/guide/practices/page-sizes
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Looper.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java
+- type: artifact
+  path: https://plugins.gradle.org/m2/sh/measure/sh.measure.android.gradle.gradle.plugin/0.14.0/sh.measure.android.gradle.gradle.plugin-0.14.0-sources.jar
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/appexit/AppExitProvider.kt#L41-L128
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/appexit/AppExitCollector.kt#L23-L69
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/SignalStore.kt#L160-L205
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/DataCleanupService.kt#L202-L227
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/DbConstants.kt#L585-L591
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/Database.kt#L637-L670
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/event/event.go#L813-L817
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/ingest/measure/event.go#L930-L944
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/exporter/Exporter.kt#L370-L397
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/b57fddec14d8abfdb7942e87b9685b74eb8fe52b/backend/libs/event/event.go#L946-L961
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/event/attachment.go#L74-L100
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/b57fddec14d8abfdb7942e87b9685b74eb8fe52b/backend/libs/event/attachment.go#L74-L107
+- type: official
+  path: https://measure.sh/docs/hosting/migration-guides/v0.14.x
+- type: reference
+  path: https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/frontend/dashboard/content/docs/getting-started/android.mdx#L7-L24
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part3-tools/ch17-apm/06-dokit.md
@@ -115,7 +160,7 @@ consolidated_from:
 
 # DoKit 调试工具与 Measure APM 平台
 
-DoKit 提供应用内调试面板和多类检查插件，适合 Debug / QA 现场复现；Measure 是覆盖端侧采集、会话时间线、查询告警与自托管服务的生产 APM 平台。两者都能提供性能线索，但各自所处的接入阶段、承担的数据责任和发布要求完全不同。本文分别核对两者的采集能力、工程代价与适用范围：调试工具留在 Debug 现场，完整 APM 平台也不当成局部计时库来用。
+同样是“打开详情页后卡住”，测试能在真机上复现时，我们可以用 DoKit 改变网络条件，观察请求和性能浮窗。问题只在线上出现时，我们更想知道用户点了哪里、哪个请求超时、主线程停在什么地方。Measure 能把这些线索放到会话时间线上，团队还得负责采样、数据保留和告警。前者留在 Debug / QA 包里，后者按生产 APM（Application Performance Monitoring，应用性能监控）平台来评估。
 
 
 > 源码基线：Android 17 / API 37 / `android-17.0.0_r1`。
@@ -124,22 +169,22 @@ DoKit 提供应用内调试面板和多类检查插件，适合 Debug / QA 现�
 
 ### DoKit 的定位：研发现场工具
 
-排查一个只在真机上出现的问题时，我们最需要的是一台设备上就能改变条件的工具箱。DoraemonKit（DoKit）把网络查看、弱网模拟、Mock（用预设数据替换响应）、文件与数据库浏览、日志、性能浮窗、UI 检查和业务自定义入口放进同一个 Android 调试包。测试人员用它直接在设备上改变测试条件，开发人员也在同一场景里查看请求与进程状态——这类现场调试正是它擅长的场景。
+DoraemonKit（DoKit）把网络查看、弱网模拟、Mock（用预设数据替换响应）、文件与数据库浏览、日志、性能浮窗、UI 检查和业务自定义入口放进同一个 Android 调试包。测试人员可以直接在设备上改变条件，开发人员在同一场景里查看请求与进程状态。
 
-同时要留意，这些工具本身也在改变被测环境：浮窗增加绘制工作，性能面板定时采样，网络模块插入 interceptor（请求拦截器），部分功能还依赖编译期字节码插桩（构建时改写 class）或 hidden API（应用 SDK 未公开的接口）。所以我们用 DoKit 回答“哪个页面、哪个操作或哪个网络条件值得继续调查”，把浮窗读数当作现场线索；版本级性能结论交给专项测量，生产 APM（Application Performance Monitoring，应用性能监控）的持续采集交给专门的平台。
+调试工具也会改变被测环境：浮窗增加绘制工作，性能面板定时采样，网络模块插入 interceptor（请求拦截器），部分功能还依赖编译期字节码插桩（构建时改写 class）或 hidden API（应用 SDK 未公开的接口）。所以我们用 DoKit 回答“哪个页面、哪个操作或哪个网络条件值得继续调查”，把浮窗读数当作现场线索；要比较两个版本的性能，还得关掉无关工具，在相同条件下做专项测量。
 
-DoKit 对 API 37 没有官方兼容承诺。本次核对的是固定源码、指定发布物与静态产物；要得出“可用”结论，团队还得用自己的 AGP、完整依赖、目标设备和最终安装包验证。
+DoKit 的接入说明没有承诺兼容 API 37。源码和发布物能告诉我们哪些功能依赖插桩或隐藏接口。它们能否在项目里正常工作，还得用宿主的 AGP（Android Gradle Plugin）、完整依赖、目标设备和最终安装包验证。
 
 ### 公开版本与源码的四条时间线
 
-截至 2026-10-26，DoKit 的公开资料仍有四条容易混淆的时间线，我们逐条核对：
+选 Android 依赖时，先分清 README 示例、Maven 发布物、跨平台 Release 和开发分支。
 
 | 对象 | 可核对状态 | 工程判断 |
 |---|---|---|
-| 官方 README | 示例仍以 `3.5.0`、`3.5.0.1` 和 AGP 3.3.0+ 为主 | 只能说明旧接入方式，不能证明 AGP 8/9 或 API 37 兼容 |
+| 官方 README | 旧示例为 `3.5.0`、`3.5.0.1` 和 AGP 3.3.0+；从 JCenter 迁到 Maven Central 时更换了 groupId，旧 Support 分支停止更新 | 只能说明旧接入方式，不能证明 AGP 8/9 或 API 37 兼容 |
 | Maven Central | `dokitx`、`dokitx-plugin`、`dokitx-no-op` 的 latest/release 字段均为 `3.7.11`，仓库元数据更新时间为 2023-02-06 | 引入公开版本时应按 3.7.11 的 AAR、POM 和 source JAR 审计 |
-| GitHub Releases | 最新可见的 `3.1.7` 发布于 2025-06-20，但标题明确是 `iOS: 3.1.7` | 不能把跨平台仓库的 iOS release 当成 Android Maven 新版 |
-| GitHub <code>master</code> | 审阅提交为 <code>626827cd<wbr>db2feb2f<wbr>3aee87a5<wbr>2a064b4e<wbr>5ca2bed4</code>；<code>Android/<wbr>config.<wbr>gradle</code> 写的是未公开发布的 <code>3.<wbr>7.<wbr>14.<wbr>9-kotlin-13</code> | <code>master</code> 可用于理解后续代码，不能替代 3.7.11 发布物的行为 |
+| GitHub Releases | `3.1.7` 发布于 2025-06-20，但标题明确是 `iOS: 3.1.7` | 不能把跨平台仓库的 iOS release 当成 Android Maven 新版 |
+| GitHub <code>master</code> | 固定提交为 <code>626827cd<wbr>db2feb2f<wbr>3aee87a5<wbr>2a064b4e<wbr>5ca2bed4</code>；<code>Android/<wbr>config.<wbr>gradle</code> 写的是上述 Maven 坐标中没有的 <code>3.<wbr>7.<wbr>14.<wbr>9-kotlin-13</code> | <code>master</code> 可用于理解后续代码，不能替代 3.7.11 发布物的行为 |
 
 3.7.11 的 POM（Maven 依赖描述文件）仍依赖 Kotlin 1.4.32、OkHttp 3.14.7 和较早的 AndroidX 组件。Gradle 能把依赖下载下来，只说明 Maven 坐标可解析；这些旧依赖能否与当前工程的 Kotlin、R8（代码压缩与优化工具）、AndroidX 或 targetSdk 37 正常配合，还要靠实际构建和运行来回答。
 
@@ -147,11 +192,11 @@ DoKit 对 API 37 没有官方兼容承诺。本次核对的是固定源码、指
 审阅第三方调试 SDK 时，我们固定收齐四样材料：
 
 - Maven POM：确认传递依赖，也就是该库还会自动带进哪些库。
-- AAR（Android 库归档）与合并后的 manifest（Android 清单）：确认权限、组件、资源和 native（C/C++ 原生） 库。
+- AAR（Android 库归档）与合并后的 manifest（Android 清单）：确认权限、组件、资源和 native（C/C++ 原生）库。
 - 同版本 source JAR（源码归档）：确认发布版本的运行语义。
 - 最终 APK/AAB（安装包/应用商店包）：确认正式构建中实际留下了什么。
 
-GitHub `master` 的代码用来理解后续演进是合适的，公开 3.7.11 的行为还要以发布物为准；README 的 AGP 下限也只代表当时验证过的范围。
+从旧工程迁移时，先核对 AndroidX 依赖和 Maven 坐标。若仍使用原插件，按 Android README 的要求让插件和运行时的 groupId、版本号一致。
 
 ### 能力地图：每项能力能回答什么
 
@@ -170,7 +215,9 @@ DoKit 负责提供线索和测试条件，可复核的结果由专项工具产�
 
 ### 接入由运行时 AAR（Android Archive，Android 库归档） 和编译插件两部分组成
 
-`dokitx` 是运行时工具箱，`dokitx-plugin` 负责构建期字节码改写。3.7.11 的插件在 `DoKitPlugin.kt` 中取得旧版 `AppExtension` / `LibraryExtension`，随后调用 `registerTransform()`。AGP 8.0 已移除 Transform API，官方替代接口在 AGP 7.2 时已经齐备，因此 AGP 8+ 的项目加载不了这套旧插件实现，出路见下表的迁移选项。
+`dokitx` 是运行时工具箱，`dokitx-plugin` 在构建时改写字节码。3.7.11 的 `DoKitPlugin.kt` 从 `AppExtension` / `LibraryExtension` 调用 `registerTransform()`。Transform API 在 AGP 7.2 弃用，8.0 移除，所以 AGP 8+ 不能照搬这套插件。
+
+迁移时要看改写范围。逐个 class 插桩用 `variant.instrumentation`，不要再用 AGP 7.2 已弃用的 `Component.transformClassesWith()`。库模块只能处理自己的类；要改写依赖里的 OkHttp 类，需在应用模块选择覆盖依赖的范围。需要一次处理全部类时，`Artifacts.forScope` 从 AGP 7.4 才提供。
 
 插件有两层基于名称的 Release 判断：入口检查顶层 Gradle task 名是否包含 `release` / `Release`，`AbsClassTransformer.onCommInterceptor()` 等后续路径还检查变体/Transform context 名。`assemble` 聚合任务可能注册 Transform，标准 Release 变体是否真的被插桩，要看具体变体名；自定义正式变体一旦不含这两个子串，就游离在这层判断之外，需要显式隔离。名称判断只是启发式，完整的发布隔离策略要另外制定。
 
@@ -183,7 +230,7 @@ DoKit 负责提供线索和测试条件，可复核的结果由专项工具产�
 | 维护内部 fork（从上游代码派生并自行维护的版本） | 可按项目需要迁移字节码能力 | 要改用 Android Components 的 Instrumentation API（改写 class）与 Artifacts API（读写构建产物），并持续测试 AGP 版本 |
 | Release 接 `dokitx-no-op` | 共享源码可继续引用 DoKit API | no-op 是不执行实际工作的占位实现；它只能降低误引用成本，仍要检查最终产物 |
 
-3.7.11 发布插件把 OkHttp 改写放在 `CommClassTransformer`，当前 `master` 已拆出 `Okhttp3ClassTransformer`。类名变化说明这是两条源码线，引用实现时要以各自版本的源码为准。
+3.7.11 发布插件把 OkHttp 改写放在 `CommClassTransformer`，`master` 的固定提交 `626827c` 中已拆出 `Okhttp3ClassTransformer`。类名变化说明这是两条源码线，引用实现时要以各自版本的源码为准。
 
 团队若不准备维护插件 fork，在 API 37 工程中更稳妥的选择是只评估运行时 AAR，把字节码类功能交给 Perfetto（Android 系统 trace 分析工具）、Macrobenchmark（Jetpack 场景基准测试）、Profiler，或由网络库显式安装调试 interceptor。
 
@@ -199,7 +246,7 @@ dependencies {
 }
 ```
 
-这种写法让 Release 源码仍能解析 DoKit API，但不会带入完整运行时。若项目有 `internal`、`qa`、`benchmark` 等 product flavor（产品维度的构建配置），应逐个声明允许的组合；`debugImplementation` 只描述 build type（Debug/Release 这类构建类型），不会自动表达所有变体的发布意图。
+这两行依赖只给 Release 引入 no-op 提供的 API。其他模块是否又带回了完整运行时，要看最终依赖图。若项目有 `internal`、`qa`、`benchmark` 等 product flavor（产品维度的构建配置），应逐个声明允许的组合；`debugImplementation` 只描述 build type（Debug/Release 这类构建类型），不会自动表达所有变体的发布意图。
 
 业务代码里，我们也不宜四处直接打开 DoKit 页面。下面的接口把业务诊断入口集中到一个注册点，Release 使用空实现：
 
@@ -216,7 +263,7 @@ class NoopDevToolRegistry : DevToolRegistry {
 Debug 实现可以把“切换接口环境”“清理指定缓存”“打开当前页面状态”“导出诊断日志”注册为自定义 kit；Release 注入 `NoopDevToolRegistry`。这样可以保留共享业务代码，同时把 DoKit 类型限制在调试模块内。
 
 
-初始化时我们要主动关闭默认的使用统计。下面的调用只放进允许 DoKit 的 source set（例如仅参与 Debug 编译的 `src/debug`）中，`customKits` 接收项目自己的 `AbstractKit` 列表：
+建议在 `Application` 中初始化时主动关闭默认统计上传。下面的调用只放进允许 DoKit 的 source set（例如仅参与 Debug 编译的 `src/debug`）中，`customKits` 接收项目自己的 `AbstractKit` 列表：
 
 ```kotlin
 DoKit.Builder(this)
@@ -226,63 +273,67 @@ DoKit.Builder(this)
     .build()
 ```
 
-`disableUpload()` 只把 `DoKitManager.ENABLE_UPLOAD` 设为 false，阻止初始化时上传应用基本信息，空 `productId` 也不会自动关闭这项默认统计。内置“健康体检”、Mock 平台和业务自定义 kit 有各自的请求路径，因此还要抓包核对测试包实际发出的流量。
+`disableUpload()` 把 `DoKitManager.ENABLE_UPLOAD` 设为 `false`。`DoKitReal.install()` 据此跳过应用基本信息上传，`DataPickManager.postData()` 也会直接返回，不上传使用埋点。留空 `productId` 不会关掉这两条路径。“健康体检”、Mock 平台和业务自定义 kit 仍可能发请求，要另外抓包核对。
 
 ### 性能面板：数据从哪里来
 
 #### FPS（frames per second）
 
-浮窗上的 FPS 数字，统计的是每秒收到的帧回调数。3.7.11 的 `PerformanceDataManager` 注册连续的 `Choreographer.FrameCallback`（每次界面帧调度时收到回调），每次界面帧调度收到一次回调就把计数加一；主线程上的 `Handler` 任务每 1000 ms 读取并清零计数。显示上限取自 `defaultDisplay.refreshRate`（屏幕刷新率），超过上限的计数会被截到该值。
+3.7.11 的 `PerformanceDataManager` 每收到一次 `Choreographer.FrameCallback` 就把计数加一。主线程上的 `Handler` 任务按 1000 ms 的延迟排队，读取并清零计数。浮窗显示的是这段时间内的回调次数，最高显示到 `defaultDisplay.refreshRate`（屏幕刷新率），不能直接当成屏幕实际呈现的帧数。
 
 这套计数有两个问题：
 
 - 统计任务也在主线程。主线程阻塞时，“一秒窗口”可能延后执行，但代码没有按真实经过时间归一化。
 - 内置“健康体检”的保存路径还会把帧率上限压到 60。90 Hz、120 Hz 设备上的高刷新率信息会丢失。
 
-滑动列表时，浮窗上的 FPS 降了。怎么找到慢的那一帧？复现时可以用 JankStats 把慢帧和页面状态关联起来，同时录一份带 FrameTimeline（帧时间线）的 Perfetto 系统 trace。
+滑动列表时，浮窗上的 FPS 降了。怎么找到慢的那一帧？复现时可以用 JankStats 把慢帧和页面状态关联起来，在 Android 12 及以上录一份带 FrameTimeline（帧时间线）的 Perfetto 系统 trace。先确认目标图层有帧数据，FrameTimeline 暂不支持 `SurfaceView`。
 
-先在 trace 里找到目标应用和这次滑动的时间段，再看 `actual_frame_timeline_slice` 表里的 `jank_type`。一帧可能带多个标签，要找应用错过截止时间的帧，可以用 `jank_type GLOB '*App Deadline Missed*'`，别把 16.7 ms 当成所有刷新率下的慢帧阈值。找到问题帧后，再对照主线程、RenderThread（渲染线程）和系统合成的时间线，看时间花在了哪里。[来源: android-profiler · system-trace-analysis](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md#L46-L60)
+在 trace 里找到目标应用和这次滑动的时间段，用 `android_frames.actual_frame_timeline_id = actual_frame_timeline_slice.id` 关联帧记录，再看 `jank_type`。一帧可能带多个标签，要找应用错过截止时间的帧，可以用 `jank_type GLOB '*App Deadline Missed*'`，别把 16.7 ms 当成所有刷新率下的慢帧阈值。找到问题帧后，再对照主线程、RenderThread（渲染线程）和系统合成的时间线，看时间花在了哪里。[来源: android-profiler · system-trace-analysis](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md#L46-L60)
 
 #### CPU
 
-CPU 百分比在 Android 8.0 及以上来自 `top -n 1`：后台 Handler 完成本轮采集后再延迟 500 ms 排下一轮，前台时查找当前 PID 所在行，再把 `%CPU` 除以 `availableProcessors()`；更早的系统读取 `/proc/stat` 与 `/proc/<pid>/stat`。实际周期还包含命令执行和排队时间，间隔只能按约 500 ms 看待。
+Android 8.0 及以上，DoKit 在前台执行 `top -n 1`，查找以当前 PID 字符串开头的行，把 CPU 列的值除以 `availableProcessors()`。这里用的是前缀匹配，读数异常时要核对原始输出的 PID 整列。更早的系统读取 `/proc/stat` 与 `/proc/<pid>/stat`。后台 Handler 完成采集后再延迟 500 ms 排队，所以两次采样之间还隔着命令执行和排队的时间。
 
 `top` 的输出格式在 Android SDK 兼容契约之外，执行命令本身也有开销。除以核数后的百分比，与 Profiler、Perfetto 或其他监控库的算法可能各不相同。它适合发现“某一步骤 CPU 持续升高”；要做版本对比，几次浮窗读数远远不够。
 
 #### 内存
 
-内存面板显示的值来自 PSS：Android 10 及以上调用 `Debug.getMemoryInfo()`，较低版本调用 `ActivityManager.getProcessMemoryInfo()`，再以 `totalPss / 1024` 显示。PSS 原值以 KiB 计，除后实际是 MiB；同样是采集完成后延迟 500 ms，且只在前台执行。这里的采集走 Debug 分支，ActivityManager 在 Android 10+ 的限频说明是另一条路径的事。
+内存面板显示的值来自 PSS：Android 10 及以上调用 `Debug.getMemoryInfo()`，较低版本调用 `ActivityManager.getProcessMemoryInfo()`，再以 `totalPss / 1024` 显示。PSS 原值以 KiB 计，除后实际是 MiB；同样是采集完成后延迟 500 ms，且只在前台执行。Android 10 起 `ActivityManager.getProcessMemoryInfo()` 的限频不适用于这里的 `Debug` 分支。
 
 PSS（Proportional Set Size）是进程在采样时刻的驻留内存：私有页全部计入，共享页按比例分摊。要判断哪个对象仍被引用、一次上涨是不是泄漏，我们还得往下走一层：解释 Java/Kotlin 对象看 heap dump（堆转储）和引用链，解释进程整体内存要把 `dumpsys meminfo`、Perfetto 和 native 分配信息放在一起看。
 
 
 #### 网络流量
 
-网络浮窗的这个数字，含义是当前累计计数差；把它读成“每 500 ms 的流量增量”会读错。3.7.11 每轮用 `NetworkManager` 累计量减去 `mUpBytes` / `mDownBytes`，但这两个基线字段在该类中从未更新，初值一直为 0，于是每轮读到的都是从 0 起算的累计值，而非上一窗口的增量。500 ms 只是重排任务的延迟，也没有据真实时间换算速率。
+网络浮窗读数为什么有时反而变小了？`NetworkManager` 每次遍历当前保留的 `mRecords`，分别加总请求和响应长度。列表超出容量后，再添加记录会先移走最旧的一条。移走的响应比新响应大，合计值就可能下降。
 
-3.7.11 插件为 OkHttp / HttpURLConnection 路径安装代理或采集逻辑，覆盖面取决于实际注入与使用路径，按“系统 UID 全流量”预期它会高估；现代 AGP 项目不加载该插件时，覆盖面还会进一步缩小。健康体检和 Mock 模板保存都存在 `peekBody(Long.MAX_VALUE)` 路径，大响应可能被完整缓冲或复制，干扰内存与网络测试。
+`PerformanceDataManager` 虽然从这两个合计值里减去了 `mUpBytes` 和 `mDownBytes`，但 3.7.11 没有更新这两个字段，减去的始终是 0。浮窗显示的是现存记录的合计，既不是每 500 ms 的增量，也不是从进程启动算起的总流量。
 
-网络面板适合确认“哪个请求、哪类 Body（请求或响应内容）值得查”。若要分别测量 DNS 解析、TCP connect、TLS 握手、请求发送和响应读取，应使用 OkHttp `EventListener`、服务端 trace（一次调用链） 或系统 trace。
+3.7.11 插件为 OkHttp / HttpURLConnection 路径安装代理或采集逻辑，只能看到实际经过这些路径的请求，不能据此推算系统按 UID 统计的总流量。不加载插件时，还要确认项目是否显式安装了拦截器。健康体检和 Mock 模板保存都存在 `peekBody(Long.MAX_VALUE)` 路径，大响应可能被完整缓冲或复制，干扰内存与网络测试。
+
+网络面板适合确认“哪个请求、哪类 Body（请求或响应内容）值得查”。若要分别测量 DNS 解析、TCP connect、TLS 握手、请求发送和响应读取，应使用 OkHttp `EventListener`、服务端 trace（一次调用链）或系统 trace。
 
 
 #### 启动、函数耗时与卡顿
 
 启动和函数耗时的采集主要落在插件插桩上，不加载插件时，这些面板就没有完整的采集路径。即便插件能够运行，Debug 构建、字节码改写和浮窗本身也会改变启动与方法耗时，正式性能结论仍要用 Macrobenchmark 与 Perfetto 复测。
 
-DoKit 自带的卡顿监控按固定机制工作：
+为什么主线程卡了 250 ms，DoKit 却没报？要分开看判定阈值和采样时间：
 
 - 判定条件严格为墙上耗时 `> 200 ms`，不是 `>= 200 ms`。
 - 堆栈采样在 300 ms 后开始，并继续以 300 ms 间隔采样。
-- 200～300 ms 的主线程事件可能已越过阈值，却因没有采到堆栈而被丢弃。
+- 超过 200 ms、不到 300 ms 的主线程消息可能已越过阈值，却因没有采到堆栈而被丢弃。
 - `MonitorCore` 依赖 `Looper.setMessageLogging()` 在主线程消息执行前后发出的日志，并同时记录墙上时间与主线程 CPU 时间。
 - 堆栈最多保留 100 份，连续相同的堆栈会被过滤。
 
-Android 17 的 `Looper` 仍只有一个 `mLogging` 字段，`setMessageLogging()` 每次都会替换这个 `Printer`。DoKit 的卡顿与 TimeCounter（页面跳转耗时）模块会互相停用，停止时还会把 logger 设为 null；应用内另一个使用相同接口的监控器也可能被覆盖。所以遇到“现场没有记录”的情况，先查监控是否被停用或覆盖，再判断有没有卡顿；一份堆栈也只代表某个 300 ms 采样时刻。
+Android 17 的 `Looper` 只有一个 `mLogging` 字段。每次调用 `setMessageLogging()` 都会替换原来的 `Printer`。3.7.11 启动卡顿监控时，`BlockMonitorManager.start()` 会先停掉 TimeCounter（页面跳转耗时），再装上自己的 `Printer`。反过来，`TimeCounterManager.start()` 只负责打开浮窗，没有对称地停掉卡顿监控。
+
+两个模块各自在运行状态下停止时，都会把主线程的 logger 置为 `null`，不会恢复原来的 `Printer`。如果开关显示正在监控，现场却没有记录，先查最后是谁调用了 `setMessageLogging()`，再查消息区间内有没有采到堆栈。
 
 <!-- gracker-diagram: ch17-04-07-block-sampling -->
 ![卡顿阈值、延迟采样与单个Looper logger](../../assets/diagrams/ch17/ch17-04-07-block-sampling.png)
 
-图：超过200ms仍要有区间内堆栈才报告，首次采样延迟300ms会产生盲区。 调度可能继续延后；logger只有一个，停止置null也不会恢复其他监控器。
+图：消息耗时超过 200 ms，还得在这条消息执行期间采到堆栈才会上报。首次采样延迟 300 ms，调度还可能更晚。主线程只有一个 logger，停止监控时清空它不会恢复原来的监控器。
 
 ### Android 17 上的运行时兼容性
 
@@ -294,14 +345,14 @@ Android 17 的 `Looper` 仍只有一个 `mLogging` 字段，`setMessageLogging()
 - `ActivityThread.mH`
 - `Handler.mCallback`
 
-`android-17.0.0_r1` 源码中这些成员仍存在，但它们不在公开 SDK 兼容契约内。`HandlerHooker` 没有检查 `unseal()` 的整数返回值，后续反射仍可能失败；它捕获 `Exception` 并打印堆栈，依赖 hook 的功能可能失效。包内 dex 还会经历写入 code cache、`DexFile` 加载和删除，Android 14+ 的动态代码加载只读要求也须在走到该回退分支时核验。API 37 测试要检查具体功能与日志，只看 App 是否崩溃会漏掉失效的 hook。
+`android-17.0.0_r1` 源码中这些成员仍存在，但它们不在公开 SDK 兼容契约内。`HandlerHooker` 没有检查 `unseal()` 的整数返回值，后续反射仍可能失败；它捕获 `Exception` 并打印堆栈，依赖 hook 的功能可能失效。回退分支把 dex 写入 code cache，再用 `DexFile` 加载并删除文件，写入前没有设置只读。在 Android 14 及以上，targetSdk 34+ 的应用动态加载的文件必须只读；官方建议打开文件后、写入内容前就标成只读。API 37 测试要检查具体功能与日志，只看 App 是否崩溃会漏掉失效的 hook。
 
 公开 3.7.11 还在 Android 12（API 31）及以上跳过 SandHook 全局 runtime hook；SandHook 是一种原生方法 hook 框架，源码注释直接写明 Android S 上会崩溃。API 37 设备至少要覆盖冷启动、Activity 跳转、横竖屏、分屏、前后台切换和加固后的安装包，只验证面板能打开的话，覆盖面太窄。
 
 <!-- gracker-diagram: ch17-04-08-reflection-fallback -->
 ![主线程Handler代理与隐藏API回退](../../assets/diagrams/ch17/ch17-04-08-reflection-fallback.png)
 
-图：主进程先尝试隐藏API豁免，再代理ActivityThread主Handler的callback。 忽略unseal返回值时豁免未必成功；私有字段与动态dex均须按系统策略验证。
+图：DoKit 在主进程尝试豁免隐藏 API 限制，再代理 `ActivityThread` 主线程 `Handler` 的回调。`unseal()` 的返回值没有被检查，排查时要分别确认反射和动态加载是否成功。
 
 #### Manifest、权限与前台服务
 
@@ -311,11 +362,11 @@ Android 17 的 `Looper` 仍只有一个 `mLogging` 字段，`setMessageLogging()
 
 - `READ_EXTERNAL_STORAGE`、`WRITE_EXTERNAL_STORAGE`：target 30 及以上，`requestLegacyExternalStorage` 恢复不了旧存储模型。文件工具应改用应用私有目录、SAF（Storage Access Framework，由用户选择文件）或受控的测试导出路径。
 - `SYSTEM_ALERT_WINDOW`：这是允许界面显示在其他 App 上方的特殊权限。能用应用内悬浮层完成的调试包，优先避免请求系统级悬浮窗。
-- `POST_NOTIFICATIONS`：库没有声明。target 33 及以上若依赖通知展示状态，需要由宿主声明并按产品流程请求；拒绝通知时功能也应可诊断。
-- `FOREGROUND_SERVICE_MEDIA_PROJECTION`：库的录屏 service 标了 `mediaProjection` 类型，却没有 Android 14 起所需的对应前台服务权限。宿主还要先通过 `createScreenCaptureIntent()` 让用户授权，再按规定启动服务；不准备维护这套流程时应禁用录屏工具。
+- `POST_NOTIFICATIONS`：核心库未声明。Android 13 起，非豁免通知受运行时权限控制；宿主 targetSdk 33+ 时可自行选择请求时机。用户拒绝后，前台服务仍需提供通知，用户可以在任务管理器中看到提示，通知栏里却看不到。
+- `FOREGROUND_SERVICE_MEDIA_PROJECTION`：库的录屏服务声明了 `mediaProjection` 类型，却缺少对应权限。在 Android 14 及以上、宿主 targetSdk 34+ 时，除 `FOREGROUND_SERVICE` 外还要声明这项权限。每次录屏先通过 `createScreenCaptureIntent()` 请求用户授权，启动对应的前台服务后再调用 `getMediaProjection()`。先注册 `MediaProjection.Callback`，再创建虚拟显示；不能重复使用授权结果或同一个投屏实例，收到 `onStop()` 时释放资源。无法维护这套流程就禁用录屏。
 - `READ_PHONE_STATE`、`CAMERA`、Wi-Fi 与存储权限：若团队不用对应 kit，应在 Debug manifest 中用 manifest merger（清单合并）规则移除，减少测试包权限范围。
 
-AAR 还声明了未导出的 `FileProvider`，authority（ContentProvider 的唯一名称）为 `${applicationId}.debugfileprovider`，其 paths 配置是 `<root-path path="" />`。即使 provider 不导出，获得临时 URI grant（单个 URI 的临时访问授权）的接收方仍可读取被授予的文件。只在受控测试包启用文件能力，并检查分享目标、可生成的 URI 范围和日志。
+AAR 还声明了未导出的 `FileProvider`，authority（ContentProvider 的唯一名称）为 `${applicationId}.debugfileprovider`，其 paths 配置是 `<root-path name="name" path="" />`。即使 provider 不导出，获得临时 URI grant（单个 URI 的临时访问授权）的接收方仍可读取被授予的文件。只在受控测试包启用文件能力，并检查分享目标、可生成的 URI 范围和日志。
 
 库中附带 `dokit_network_config.xml`，内容允许明文 HTTP 流量，但核心 manifest 没有自动引用它。风险判断应看最终合并 manifest：只有宿主把它设为 `android:networkSecurityConfig` 时，这条明文策略才会生效。
 
@@ -324,32 +375,34 @@ AAR 还声明了未导出的 `FileProvider`，authority（ContentProvider 的唯
 
 3.7.11 的核心 `dokitx` AAR 不含 `.so`，但这个结论只对核心包成立，可选模块要逐个看：
 
-- `dokitx-gps-mock` 带多 ABI（CPU 架构）的 native 库。3.7.11 AAR 中 6 个 arm64 `.so` 的 ELF `LOAD` 段对齐均为 `0x10000`（64 KB），满足 16 KB 的 ELF 对齐要求；最终 APK/AAB 的 ZIP 条目对齐和设备安装运行仍要另测。
+- `dokitx-gps-mock` 带多 ABI（CPU 架构）的 native 库。3.7.11 AAR 中 6 个 arm64 `.so` 的 ELF `LOAD` 段对齐均为 `0x10000`（64 KB），满足 16 KB 的 ELF 对齐要求；还要检查生成的 APK 和设备运行情况。
 - `dokitx-pthread-hook` 会传递依赖 Matrix 2.0.2 的 hooks / fd 模块。`matrix-hooks` 与 `matrix-fd` AAR 中 6 个 arm64 `.so` 的 `LOAD` 对齐均为 `0x1000`（4 KB），不满足 16 KB ELF 对齐要求。
 
-启用这些可选模块的项目，应展开完整依赖图，替换或重新编译 4 KB native 依赖，再对最终 APK/AAB 做 16 KB 检查，内容分别覆盖 ELF `LOAD` 段、包内 ZIP 对齐和目标设备运行。
+先展开依赖图，替换或重新编译 4 KB 对齐的库。再用 `bundletool dump config --bundle=<app.aab>` 看 AAB 请求的对齐方式。`PAGE_ALIGNMENT_16K` 只说明打包要求；对实际分发的 APK，另用 `zipalign -v -c -P 16 4 <app.apk>` 检查未压缩 `.so` 的 ZIP 对齐，最后在 16 KB 页设备上安装运行。官方建议用 AGP 8.5.1 及以上打包未压缩的共享库；改为压缩存储也修不了 ELF 段本身的对齐。面向 Android 15（API 35）及以上、经 Google Play 分发的应用要在 64 位设备上支持 16 KB 页。
 
 `android17-6.18-2026-06_r6`、`r39` 是历史 common kernel 标签，只能提供版本线索。目标设备用的 vendor kernel、实际页大小、应用的 ELF 对齐和最终安装包的运行情况都要分别核验。
 
 
 ### 弱网模式的执行顺序与真实请求
 
-3.7.11 的 `DokitWeakNetworkInterceptor` 是 OkHttp 的 network interceptor，执行位置贴近真实的网络收发。我们按源码的执行顺序理解这几个模式：
+打开弱网开关，为什么有的请求毫无变化，另一些接口却一起报错？先看 OkHttp 客户端的创建时机。3.7.11 插件注入的 `OkHttpHook.addDoKitIntercept()` 在 DoKit 尚未初始化时直接返回。只接运行时 AAR 也不会自动完成这次注入。可以在断点处检查目标客户端的 `networkInterceptors` 里有没有 `DokitWeakNetworkInterceptor`。直接命中缓存、没有走网络的请求不会经过它。
+
+拦截器读取 `WeakNetworkManager` 的单例开关和模式，不按 URL 或 HTTP 方法筛选。同一进程中，其他装了这个拦截器的客户端也可能受影响。打开开关前，先把写入接口和后台同步隔离到测试环境，不能只看当前页面发的是不是 GET。
 
 | <span style="white-space:nowrap">模式</span> | 代码做了什么 | <span style="white-space:nowrap">能测试什么</span> | 不能测试什么 |
 |---|---|---|---|
-| <span style="white-space:nowrap">断网</span> | 先调用 <code>chain.<wbr>proceed(<wbr>chain.<wbr>request(<wbr>))</code>；真实请求成功后，丢弃其响应内容并构造 HTTP 400 | UI 收到 400 响应后的状态 | 请求未出网、<code>Unknown<wbr>Host<wbr>Exception</code>、无服务端副作用 |
-| <span style="white-space:nowrap">超时</span> | 先 sleep 配置时长，再执行真实请求；真实请求成功后构造 HTTP 400 | 页面延迟一段时间后收到错误码 | <code>Socket<wbr>Timeout<wbr>Exception</code>、连接超时、读取超时 |
+| <span style="white-space:nowrap">断网</span> | 先调用 <code>chain.<wbr>proceed(<wbr>chain.<wbr>request(<wbr>))</code>；拿到原响应后，换成空 Body 和 HTTP 400 | UI 收到 400 响应后的状态 | 请求未出网、<code>Unknown<wbr>Host<wbr>Exception</code>、无服务端副作用 |
+| <span style="white-space:nowrap">超时</span> | 先 sleep 配置时长，再执行真实请求；拿到原响应后构造 HTTP 400 | 页面延迟一段时间后收到错误码 | <code>Socket<wbr>Timeout<wbr>Exception</code>、连接超时、读取超时 |
 | <span style="white-space:nowrap">限速</span> | 包装请求/响应 Body，按 KB 窗口 sleep | 大 Body 慢速读写时的 UI 表现 | DNS、TCP、TLS、丢包、切网、无线电状态 |
 
-如果底层真实请求本身抛出异常，异常会向上返回，这一轮轮不到 DoKit 生成 HTTP 400。所谓“断网”和“超时”在真实请求成功后才改成 400，因此仍可能产生服务端副作用；上游这两条分支还没有关闭被替换的原响应 Body。支付、下单、创建、删除、上传等状态修改接口的失败验证要走别的路；拿它们做重试，还可能重复提交；“收到了 400”在网络异常的语义之外。
+只要 `chain.proceed()` 返回响应，哪怕原状态码不是 2xx，“断网”和“超时”模式也会把它改成 400。底层抛出异常时，异常向上传递，DoKit 没有机会改写响应。两个分支都没有主动关闭原响应 Body。看到 HTTP 400，不能断定服务端没有处理请求；这时重试支付、下单、创建、删除或上传操作，可能造成重复提交。
 
 要验证 `IOException`、`UnknownHostException`、`SocketTimeoutException` 分支，可使用受控测试服务器、MockWebServer、网络代理或系统级网络条件，按目标异常构造真实失败。DoKit 弱网只适合安全、幂等的接口，幂等表示同一请求重复执行不会产生额外业务结果；它也可用于观察慢 Body 对页面状态的影响。
 
 
 ### Mock 的执行时机与服务端影响
 
-`DokitMockInterceptor.intercept()` 先执行 `chain.proceed(oldRequest)`；默认 OkHttp 注入把它放在 application interceptor 链，因此这一步可能命中缓存、被前置拦截器短路，或实际访问后端。原响应不是图片、不是 Mock 主机且规则启用并选中场景时，才关闭旧响应，再向 Mock 平台发第二个 GET。平台返回 200 且 Body 非 null 才交付新响应；`newResponseHasData()` 只判断非 null，内容是否非空要另行确认。
+`DokitMockInterceptor.intercept()` 先执行 `chain.proceed(oldRequest)`；默认 OkHttp 注入把它放在 application interceptor 链，因此这一步可能命中缓存、被后续拦截器短路，或实际访问后端。原响应不是图片、不是 Mock 主机且规则启用并选中场景时，才关闭旧响应，再向 Mock 平台发第二个 GET。平台返回 200 且 Body 非 null 才交付新响应；`newResponseHasData()` 只判断非 null，内容是否非空要另行确认。
 
 这带来三个直接后果：
 
@@ -362,17 +415,17 @@ AAR 还声明了未导出的 `FileProvider`，authority（ContentProvider 的唯
 <!-- gracker-diagram: ch17-04-12-mock-replacement -->
 ![原请求、规则、第二请求与回退](../../assets/diagrams/ch17/ch17-04-12-mock-replacement.png)
 
-图：Mock在原请求返回后判规则，满足场景才关闭旧响应并请求Mock平台。 原proceed可能缓存命中；平台失败回退可返回已关闭旧响应，不保证透明回退。
+图：原请求可能命中缓存，也可能到达后端。匹配场景后，DoKit 关闭原响应，再请求 Mock 平台。第二次请求失败时，应用可能拿到已经关闭的原响应。
 
 ### 一个可复现的网络测试场景
 
-我们以商品列表页为例，目标是检查慢响应、缓存和降级逻辑，不碰状态修改接口：
+以商品列表页为例，只测慢响应、缓存和降级逻辑。先确认测试包里所有可能经过弱网拦截器的请求都安全，暂停无关同步，只触发幂等的列表查询。做不到隔离，就改用只服务于该测试的 MockWebServer。
 
 | 步骤 | 条件 | 观察点 | 合格标准 |
 |---|---|---|---|
 | <span style="white-space:nowrap">正常条件</span> | 测试环境、正常网络 | 首屏、分页、图片与缓存 | 记录请求顺序，作为后续场景的对照；不把浮窗值当性能基准 |
-| <span style="white-space:nowrap">慢 Body</span> | DoKit 对 GET 列表接口限速 | loading、取消请求、页面退出 | 无主线程阻塞，退出后不更新旧页面 |
-| <span style="white-space:nowrap">HTTP 400</span> | DoKit“断网”模式，仅用于该幂等 GET | 错误页、重试入口 | 文案正确，不清掉可用缓存 |
+| <span style="white-space:nowrap">慢 Body</span> | 开启限速后发起列表 GET，确认未命中本地缓存 | loading、取消请求、页面退出 | 无主线程阻塞，退出后不更新旧页面 |
+| <span style="white-space:nowrap">HTTP 400</span> | 在隔离环境开启“断网”，发起列表 GET 并核对服务端日志 | 错误页、重试入口 | 文案正确，不清掉可用缓存 |
 | <span style="white-space:nowrap">空列表</span> | Mock 平台或本地 repository 返回空数组 | 无数据页面与统计事件 | 不应崩溃，不误显示网络错误 |
 | <span style="white-space:nowrap">大列表</span> | Mock 返回上限数据 | 列表差量计算（diff）、布局、图片请求 | 用 Perfetto / Macrobenchmark 复核卡顿 |
 | <span style="white-space:nowrap">真实超时</span> | MockWebServer 或代理制造 read timeout（读取超时） | 异常分类、逐步延长间隔的重试策略 | 命中 `SocketTimeoutException` 分支，重试次数受控 |
@@ -383,11 +436,11 @@ AAR 还声明了未导出的 `FileProvider`，authority（ContentProvider 的唯
 
 | 工具 | 适合回答 | 何时改用该工具 |
 |---|---|---|
-| Android Studio Profiler | 方法调用、对象分配、heap dump、进程内存与网络细节 | 已找到 CPU 或内存突变的操作 |
+| Android Studio Profiler / Network Inspector | Profiler 查方法调用、对象分配、heap dump 与进程内存；在 App Inspection 里用 Network Inspector 查请求 | 已找到 CPU、内存或网络异常的操作；Network Inspector 只支持 `HttpsURLConnection` 和 OkHttp |
 | Perfetto | 主线程、RenderThread、GPU、Binder（Android 进程间通信）、调度、I/O、FrameTimeline 的时间关系 | 已有稳定复现路径，需要判断事件的先后与因果关系 |
-| JankStats | 带 App 状态标签的 jank（视觉卡顿/慢帧）事件 | 要把页面、交互状态与慢帧关联 |
+| JankStats | 带 App 状态的慢帧；API 24 起基于 FrameMetrics，更早版本用 OnPreDrawListener 估算 | 要把页面、交互状态与慢帧关联 |
 | FrameMetrics | Window 帧耗时及 layout、draw、sync 等阶段 | 要检查单个窗口内帧耗时构成 |
-| Macrobenchmark | 在独立测试进程中重复测量启动、滚动与交互 | 修复前后需要同设备、同条件的统计比较 |
+| Macrobenchmark | 在独立测试进程中重复测量启动、滚动与交互 | 修复前后用同设备、同条件比较；目标包应可分析（`profileable`）、不可调试，尽量接近 Release |
 | OkHttp `EventListener` | DNS、connect、TLS、请求与响应阶段 | DoKit 网络列表只显示总体请求信息 |
 
 我们可以按下面的顺序处理：
@@ -410,7 +463,7 @@ DoKit 缩短“发现到复现”的时间，专项工具负责定位原因和�
 - `https://www.dokit.cn/pointData/addPointData`
 - `https://www.dokit.cn/healthCheck/addCheckData`
 
-空 `productId` 不会自动关闭默认统计，应显式调用 `disableUpload()`。2026-08-14 的证书与握手探测只保留为历史网络记录，本次没有重新探测这些服务，当时结果只说明当时状态。接入时应核对证书、服务、数据保留和实际出站流量；不使用的平台功能应关闭并抓包验证。
+留空 `productId` 仍会走默认统计路径。调用 `disableUpload()` 后，分别检查初始化、打开工具和启用“健康体检”时的请求。源码里的地址只说明客户端打算访问哪里。即使过去握手成功，接入时也要核对证书、服务状态、数据保留策略和实际出站流量。
 
 网络面板还可能记录 URL、Header、token（访问凭据）、Cookie、请求 Body 和响应 Body。截图、日志导出与文件分享会让更多人或系统接触这些数据，测试账号也可能含真实用户信息；包名带 `debug` 只是命名约定，隐私审查要按数据内容来做。
 
@@ -419,7 +472,7 @@ DoKit 缩短“发现到复现”的时间，专项工具负责定位原因和�
 
 3.7.11 的 no-op AAR 只保留一组空实现 API，manifest 只有 minSdk/targetSdk 信息，适合作为 Release 编译占位。开发者仍可能误加完整运行时、可选模块或本地重打包 AAR，因此 CI（持续集成任务）要同时检查解析后的依赖和成品内容。
 
-下面的 Gradle 任务在执行时检查 `releaseRuntimeClasspath`，只允许 `dokitx-no-op`。示例同时把检查挂到 `check`；CI 必须执行 `check` 或显式执行该任务，只调用 `assembleRelease` 不会自动触发它：
+下面的例子用于没有 flavor、未启用 Gradle 配置缓存的应用模块，只放行 `releaseRuntimeClasspath` 中 DoKit 组的 `dokitx-no-op`。它在 `doLast` 里访问项目的 `configurations`，不适合直接用于启用了配置缓存的构建；这种情况下应改为给任务传入依赖解析结果，避免执行阶段访问 `Project`。CI 必须调用 `check` 或显式执行校验任务，单独调用 `assembleRelease` 不会触发它。
 
 ```kotlin
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
@@ -464,7 +517,7 @@ Release 隔离最终要验收签名后的 APK/AAB，Gradle 文件里的依赖声
 <!-- gracker-diagram: ch17-04-15-release-verification -->
 ![CI任务执行、依赖检查与成品验收](../../assets/diagrams/ch17/ch17-04-15-release-verification.png)
 
-图：CI实际执行check或校验任务，再从解析依赖追到签名后的代码、清单和行为。 只调用assembleRelease不运行示例check依赖；group规则不覆盖本地重打包。
+图：CI 要执行 `check` 或示例校验任务，单独执行 `assembleRelease` 不会触发这项检查。按 groupId 过滤会漏掉本地重打包的库，签名后还要检查代码、清单和实际行为。
 
 ### 团队如何使用 DoKit
 
@@ -487,9 +540,9 @@ DoKit 的优势是把调试入口和测试条件带到设备现场。它可以�
 
 接入前要确认几个限制：公开 3.7.11 插件仍依赖已从 AGP 8 移除的 Transform API；运行时使用 hidden API hook；旧 manifest 需要按 target 37 重审；可选 native 模块还可能引入不满足 16 KB 对齐的依赖。
 
-弱网和 Mock 都不能保证拦住原请求。尤其是 Mock：它先调用 `chain.proceed(oldRequest)`，拿到的响应可能来自缓存，也可能来自业务后端。看到页面显示了 Mock 数据，不能据此认定服务端没收到请求。[已验证: DoKit 3.7.11 `WeakNetworkManager.java`、`DokitMockInterceptor.java`]
+弱网和 Mock 都不能保证拦住原请求。尤其是 Mock：它先调用 `chain.proceed(oldRequest)`，拿到的响应可能来自缓存，也可能来自业务后端。看到页面显示了 Mock 数据，不能据此认定服务端没收到请求。源码见 3.7.11 的 `DokitWeakNetworkInterceptor.java`、`WeakNetworkManager.java` 和 `DokitMockInterceptor.java`。
 
-可执行的接入方式是：Debug / QA 变体按需启用，默认关闭上传，只在安全接口上构造网络条件；DoKit 找到复现路径后，再用 Perfetto、Profiler、JankStats、FrameMetrics 或 Macrobenchmark 验证。Release 是否隔离成功，要以最终 APK/AAB 不含 DoKit 实现、入口、权限、数据和出站行为为准。
+Debug / QA 包按需启用 DoKit，显式关闭统计上传，隔离写请求后再模拟弱网。找到复现路径后，用 Perfetto、Profiler、JankStats、FrameMetrics 或 Macrobenchmark 验证。Release 包可以保留 no-op，但要在签名产物中排除完整实现、入口、多余权限和调试数据，再运行安装包检查出站请求。
 
 ## Measure APM 的端侧采集与平台组成
 
@@ -497,50 +550,54 @@ DoKit 负责研发现场的调试入口；到了 Release 环境，持续采集�
 
 ### 产品定位与版本现状
 
-Measure 是一套面向移动端的 APM 与问题诊断平台。项目提供 Android、iOS、Flutter、React Native SDK，官网还提供 KMP（Kotlin Multiplatform）薄封装，让共享 Kotlin 代码调用 Android、iOS 原生 SDK。它的核心是把 Crash（未捕获崩溃）、ANR、启动、HTTP、CPU、内存、点击、页面导航、业务 span 和 bug report（用户主动提交的问题报告） 放进同一套 session（一次连续使用会话） 模型。
+Measure 是一套面向移动端的 APM 与问题诊断平台。项目提供 Android、iOS、Flutter、React Native SDK，官网还提供 KMP（Kotlin Multiplatform）薄封装，让共享 Kotlin 代码调用 Android、iOS 原生 SDK。它的核心是把 Crash（未捕获崩溃）、ANR、启动、HTTP、CPU、内存、点击、页面导航、业务 span 和 bug report（用户主动提交的问题报告）放进同一套 session（一次连续使用会话）模型。
 
 Matrix、KOOM 更偏向在设备内完成专项采集与诊断；Measure 还提供事件入库、检索、聚合、告警、附件保存和团队协作。它们解决的问题有交集，部署层次与运维范围不同，可以同时使用。
 
-截至 2026-10-26，Maven Central 最新稳定 Android SDK 为 `0.22.0`，Plugin Portal 最新插件为 `0.14.0`，self-host 最新稳定版为 `v0.13.0`。本文按 SDK 标签提交 `34d2b917156abbd8d6b0f28d717b32f263d48398`、实际 AAR/source JAR、插件发布物和 self-host 提交 `59505fd70be0b728c3bb5682865e7145315daf32` 核对；三者分别发布，查证时各认各的版本号。
+本文以 Android SDK `0.22.0`（`34d2b917`）和 Gradle 插件 `0.14.0` 的发布物为准。服务端用 self-host `v0.13.0`（`59505fd7`）看部署结构，用 `v0.14.0`（`b57fddec`）对照接收规则。**如果要收 API 30+ 的历史 ANR，不要把 SDK 0.22.0 和原版 self-host v0.13.0 配在一起。** 两端对 ANR 数据格式的要求不同，含有这类事件的上传批次可能整批丢失。
 
-本次另核对 main 提交 `98a69b904c9def27d54fe1d947ff8e2b71d9461a`（2026-10-25），其 SDK / 插件为 `0.23.0-SNAPSHOT` / `0.15.0-SNAPSHOT`。当前官网的 native crash 说明明确要求 `>=0.23.0` / `>=0.15.0`；稳定 0.22.0 是否已覆盖，下文按实际代码核对。旧 0.19.0 与两份 7～8 月快照仅保留为历史参考。
+SDK、插件和自托管服务分别发版。`98a69b90` 的 `0.23.0-SNAPSHOT` 和 `0.15.0-SNAPSHOT` 是开发快照。截至 2026-12-17，Maven Central 和 Plugin Portal 的 release 字段分别是 `0.24.1` 和 `0.15.0`。对照官网时，先看文档示例用的哪一版，再决定哪些配置能用在自己的包里。
 
 
-评估前我们先记住三件事：
+选版本时，有三处容易误判：
 
-- 本文稳定 SDK 0.22.0 不采集 C/C++ native crash。系统 `ApplicationExitInfo` 里虽有 `REASON_CRASH_NATIVE` 常量，但 0.22.0 的 `AppExitCollector` 实际只处理 ANR，这条常量留在系统侧；官网要求更高版本的 native 能力需待对应发布物单独验收。
+- SDK 0.22.0 的 `AppExitCollector` 只处理 ANR，不上报 C/C++ 崩溃。系统提供 `REASON_CRASH_NATIVE` 不代表 SDK 已经处理它。[官方接入条件](https://measure.sh/docs/error-monitoring#native-crashes-android)是 Android 12 及以上、SDK 至少 `0.23.0`、插件至少 `0.15.0`，且要在 `measure` 块显式打开默认关闭的 `enableNativeCrashReporting`。
 - Measure 能给出线上问题发生前后的上下文，但 CPU 抖动、对象泄漏、掉帧或调度问题仍需 Perfetto、heap dump 和 Android Studio Profiler 等专项工具继续定位。
-- SDK 0.22.0 仍以 `compileSdk 36` 构建，却已在 API 37 注册 OOM、过量 CPU 退出和冷启动 trigger：代码复制 API 37 的整数常量并按运行版本与注册结果处理。编译版本只是线索，能力要看实际注册列表，后文按这个思路说明。
+- SDK 0.22.0 虽用 `compileSdk 36` 构建，却把 API 37 新增触发器中三种类型的整数值写进了代码。满足运行条件时，它会尝试注册 OOM、过量 CPU 退出和冷启动触发器。能否拿到文件还取决于平台和采样策略。
 
-开源产品 Measure 的入口是 `sh.measure.android.Measure`，SDK 把数据上传到配置的 Measure ingest 服务。排查丢报时，先查应用里的采集记录和这个接收端。Android 的 `android.os.DropBoxManager`、系统统计守护进程 `statsd` 和 Google Play 的质量指标服务 Play Vitals 都不能代替这两端的记录。[已验证: Measure 0.22.0 `Measure.kt`、`Exporter.kt`；self-host v0.13.0 `compose.yml`]
+开源产品 Measure 的入口是 `sh.measure.android.Measure`，SDK 把数据上传到配置的 Measure ingest 服务。排查丢报时，先查应用里的采集记录和这个接收端。Android 的 `android.os.DropBoxManager`、系统统计守护进程 `statsd` 和 Google Play 的质量指标服务 Play Vitals 都不能代替这两端的记录。[端侧上传实现](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/exporter/Exporter.kt#L190-L218)
 
 ### 平台数据怎样流动
 
-从手机到看板，事件要经过端侧采集、支持重试的上传、服务端处理和查询。下图只画事件的主要路径，附件与构建符号另行上传。
+从手机到看板，事件要经过端侧采集、批量上传、服务端处理和查询。下图只画事件的主要路径，附件与构建符号另行上传。
 
-事件经过 Ingest API、Apache Iggy 与 Ingest Worker，再写入供查询的 ClickHouse；团队、应用和构建配置等元数据在 PostgreSQL，附件与符号对象在 self-host 的 MinIO，Valkey 处理缓存。Gradle 插件先调用构建 API 获取上传描述，再按预签名地址上传 mapping；Ingest Worker 的符号化流程按构建身份选取 mapping 并调用 Symbolicator。`Symboloader` 的系统符号同步是另一条职责，与 Android mapping 的接收入口是两回事。
+在 self-host `v0.13.0` 中，通过校验的事件经过 Ingest API、Apache Iggy 与 Ingest Worker，再写入供查询的 ClickHouse；团队、应用和构建配置等元数据在 PostgreSQL，附件与符号对象在 self-host 的 MinIO，Valkey 处理缓存。Gradle 插件先调用构建 API 获取上传描述，再按预签名地址上传 mapping；Ingest Worker 的符号化流程按构建身份选取 mapping 并调用 Symbolicator。`Symboloader` 同步的是 iOS 系统框架符号，不接收 Android mapping。
 
 <!-- gracker-diagram: ch17-04-17-measure-data-flow -->
 ![本地持久化、流式缓冲与查询](../../assets/diagrams/ch17/ch17-04-17-measure-data-flow.png)
 
-图：端侧先持久化再上传，服务端经Iggy与worker写入事件存储，查询层组合元数据。 附件和构建符号另有上传路径；图省略副本、重试与安全组件。
+图：事件在端侧持久化，通过接收端校验后，经 Iggy 和 Ingest Worker 写入事件库，查询时再关联元数据。附件和构建符号另行上传。图中省略了副本、重试与安全组件。
 
-SDK 先把 event 与 span 写入本地 SQLite 数据库，再按批上传；附件走独立上传路径。默认本地空间上限为 50 MB，可配置在 20～1500 MB，达到上限后会先清理旧数据。离线、服务不可达或附件偏大时，本地容量决定故障现场能保留多久，网络重试次数只是其中一个因素。
+在端上，`SignalStore` 用 SQLite 保存事件记录和 span。ANR、异常以及带请求或响应 Body 的 HTTP 事件把具体内容另存为文件，数据库记录文件路径。附件也有独立的上传流程。排查离线积压时，别只看数据库大小。反过来，写过文件也不等于事件已经入库。比如进程在会话写入前就崩溃，SDK 可能保存不了异常。[`SignalStore` 的插入失败处理](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/SignalStore.kt#L255-L274)仍未覆盖这种情况。
 
-self-host `v0.13.0` 的 Compose 定义了 dashboard、API、语言模型应用服务、ingest、ingest-worker、cleanup、alerts、symboloader、migrator、Symbolicator、PostgreSQL、ClickHouse、MinIO、Apache Iggy 和 Valkey。基础文件把 ClickStack 和 Iggy Web 放在 `debug` profile 下。生产配置移除了 ClickStack，默认也不启用 `debug`。判断哪些服务在运行，还得看实际部署。[来源: self-host v0.13.0 `compose.yml`](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/self-host/compose.yml#L181-L234)
+`maxDiskUsageInMb` 默认 50，超出 20～1500 的设置会被限制到最近的边界。`DataCleanupService` 按事件和 span 的总条数估算用量，每条按 2 KB 计。估算值超过阈值时，它查找最早还有数据的会话；如果不是当前会话，才清理那次会话的数据。这个阈值管不住文件的实际字节数，尤其要单独观察截图和 profile 的磁盘占用。
+
+self-host `v0.13.0` 的 Compose 定义了 dashboard、API、语言模型应用服务、ingest、ingest-worker、cleanup、alerts、symboloader、migrator、Symbolicator、PostgreSQL、ClickHouse、MinIO、Apache Iggy 和 Valkey。基础文件把 ClickStack 和 Iggy Web 放在 `debug` profile 下。生产配置移除了 ClickStack，默认也不启用 `debug`。判断哪些服务在运行，还得看实际部署。[来源: self-host v0.13.0 `compose.yml`](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/self-host/compose.yml#L30-L845)
 
 ### 会话、事件、span 与附件
 
 #### Session 的生命周期
 
-SDK 初始化时创建 session。应用进入后台超过 30 秒后再次回到前台，会创建新 session；更短的前后台切换仍属于原 session。每个 event 和 span 都带 `session_id`，页面、点击、资源曲线、错误与业务耗时由此按时间归入同一次使用过程。
+SDK 初始化时创建 session。同一进程在后台停留超过 30 秒再回前台，SDK 会新建 session；不超过 30 秒则沿用原会话。每个 event 和 span 都带 `session_id`，页面、点击、资源曲线、错误与业务耗时由此按时间归入同一次使用过程。
 
-默认动态配置为 fatal error、ANR 和 bug report 各保留问题前 300 秒的 replay 上下文；unhandled/handled error 的 replay 默认关闭。“5 分钟”是错误现场窗口。服务端 retention 是另一项：self-host 关闭计费时可设 30～365 天，默认 30 天；云服务受套餐权益约束，范围跟着套餐走。
+0.22.0 默认在 fatal error、ANR 和 bug report 发生时，把截至该事件时间、往前 300 秒内已入库的事件标为需要上报。unhandled 和 handled error 的回放默认关闭。这里有个容易看错的地方：[`markTimelineForReporting` 的 SQL](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/DbConstants.kt#L585-L591)只按时间筛选事件。[下一条语句](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/Database.kt#L637-L670)才用 `session_id` 提高指定会话的优先级。如果刚切过会话，窗口内上一次会话的事件也可能被标记，归属的会话不会变。
+
+排查回放里缺了哪些事件，先查本地有没有对应记录，再查上传批次。回放窗口不会补回没采到的数据，也不决定服务端的保留期。
 
 
 #### Event 与 span 是两种对象
 
-我们把两类对象分开看。Event 表示一个时间点发生的事情或一次状态采样，它有统一外壳：`id`、`session_id`、时间、类型、类型专属 `data`、系统属性、用户自定义属性、附件引用和采样标记。事件枚举含 `exception`、`anr`、`app_exit`、`gesture_click`、`screen_view`、`http`、`cpu_usage`、`memory_usage`、`cold_launch`、`profile` 等；枚举里有名字是一回事，自动采集路径是另一回事，0.22.0 的历史退出 collector 就只生成 ANR。
+Event 表示一个时间点发生的事情或一次状态采样。本地记录包含`id`、`session_id`、时间、类型、类型专属数据（上传时以事件类型为键，如 `anr`）、系统属性、用户自定义属性、附件引用和采样标记。事件枚举含 `exception`、`anr`、`app_exit`、`gesture_click`、`screen_view`、`http`、`cpu_usage`、`memory_usage`、`cold_launch`、`profile` 等；枚举里有名字是一回事，自动采集路径是另一回事，0.22.0 的历史退出 collector 就只生成 ANR。
 
 Span 表示一段持续时间，单独保存；核心字段是 `trace_id`、`span_id`、`parent_id`、`session_id`、起止时间、耗时、状态、属性与 checkpoints，checkpoint 是 span 内某个阶段完成时的时间标记。一个 trace 可以由多个有父子关系的 span 组成；event 即使出现在同一条时间线上，也不会自动变成 span。
 
@@ -594,7 +651,7 @@ Span 表示一段持续时间，单独保存；核心字段是 `trace_id`、`spa
 
 #### 一条 ANR 时间线能提供什么
 
-假设用户反馈“打开详情页后卡住”：ANR 堆栈只描述取样那一刻各线程的位置，时间线却能还原问题发生前的顺序。下例是合成时间线，PSS 按共享页比例分摊。API 30+ 的 ANR 来自后续启动读取的退出记录，时间戳回填到问题现场；实时上传不是保证。低于 API 30 的 SDK 分支才拦截 `SIGQUIT`。
+假设用户反馈“打开详情页后卡住”。下面是一条合成时间线，为便于阅读，内存读数已换算成 MB。API 30 及以上，Measure 0.22.0 在后续启动时读取历史退出记录，给 ANR 事件填的是 `ApplicationExitInfo.getTimestamp()`，也就是进程退出时间。它既不是主线程开始阻塞的时刻，也不是 SDK 读到记录的时刻。[Android 17 的时间戳定义](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#943)
 
 ```text
 00:00  lifecycle_app: foreground
@@ -605,85 +662,97 @@ Span 表示一段持续时间，单独保存；核心字段是 `trace_id`、`spa
 00:07  http: GET /recommendations, timeout
 00:07  memory_usage: PSS 420 MB -> 680 MB
 00:08  gesture_click: back
-00:10  ANR occurrence (API 30+ record is read on a later launch)
+00:10  process exit: REASON_ANR (read on a later launch)
 ```
 
-推荐接口在 `00:07` 超时，`00:10` 发生 ANR。能说主线程等了三秒网络吗？光看这条时间线还不行。先对照服务端请求日志和 ANR 线程堆栈，查详情页加载、超时回调和返回操作有没有阻塞主线程。PSS 也在上涨，它和这次卡顿有没有关系，还得另查。
+推荐接口在 `00:07` 超时，进程在 `00:10` 因 ANR 退出。能说主线程等了三秒网络吗？光看这条时间线还不行。先对照服务端请求日志和 ANR 线程堆栈，查详情页加载、超时回调和返回操作有没有阻塞主线程。PSS 也在上涨，它和这次卡顿有没有关系，还得另查。
 
-排查时先分清两种 trace。API 30 及以上，Measure 0.22.0 从 `ApplicationExitInfo` 的 ANR 记录中解析 ART 线程转储，写入 `art_thread_dump`。堆栈能告诉我们取样时主线程停在哪里，却还原不了这几秒的线程调度。[已验证: Measure 0.22.0 `AppExitProvider.kt`、`AppExitCollector.kt`]
+先找线程堆栈。API 30 及以上，`AppExitProvider` 最多读 3 条历史退出记录，按 PID 归并。`AppExitCollector` 只处理退出原因为 ANR 的记录，还要找到旧会话，并从 ART 线程转储中读到有效的主线程 Java 栈帧，才能把 `art_thread_dump` 写进事件。系统保存的转储可能已被覆盖，`getTraceInputStream()` 也可能返回 `null`。低于 API 30 才走 `SIGQUIT` 和现场 Java 栈这条路径。[系统的转储保留条件](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999)
 
-要看调度，得另找系统 trace。API 36 及以上且宿主引入 WorkManager 时，SDK 才会尝试注册 ANR 触发器。系统返回的 trace 通过有效性检查和采样后，SDK 才把它记为 `profile` 事件的附件。所以，看到 `anr` 事件，不代表就有 `.perfetto-trace` 文件。[已验证: Measure 0.22.0 `MeasureInternal.kt`、`ProfileCollector.kt`；`android-17.0.0_r1` `ProfilingTrigger.TRIGGER_TYPE_ANR`]
+再找系统 trace。API 36 及以上，SDK 开始采集且能加载 WorkManager 类时，才尝试注册 ANR 触发器。系统在判定 ANR 后、尝试杀进程前触发它，应用可能恢复并继续运行。这时即使拿到了 trace，也未必有一条因 ANR 退出的记录。反过来，历史 `anr` 事件也不保证有 `.perfetto-trace` 附件。两条路径要分开查。
 
-用 `android/skills` 的 `android-profiler` 排查时，先看手头有没有覆盖现场的系统 trace。[来源: 03-skills-dump.md]
+**端上有 ANR，为什么看板上没有？** 以 SDK `0.22.0` 为例，先在测试环境按请求头 `msr-req-id` 对照上传批次和 ingest 日志。
 
-- 有，就用 `system-trace-analysis` 分析。先用 PerfettoSQL 查 `stats` 表中 `severity` 为 `data_loss` 或 `error` 且 `value > 0` 的记录，检查丢失的数据或错误是否影响判断。再看这段时间主线程是在运行、等 CPU，还是阻塞在某次调用上。[来源: system-trace-analysis](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md#L10-L44)
-- 只有线程堆栈，或现有 trace 缺了关键时段，就在开启 USB 调试的测试机上用 `perfetto-trace-recording` 录制系统 trace，重走“打开详情页、请求超时、返回”这条路径。即使复现了卡顿，也要对照线上堆栈和日志，才能判断两次是不是同一个问题。[来源: android-profiler](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/SKILL.md#L42-L52)
+1. 看事件载荷。[历史 ANR 的构造代码](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/appexit/AppExitCollector.kt#L54-L69)把线程转储放进 `anr.art_thread_dump`，`exceptions` 和 `threads` 都是空数组。原版 [self-host v0.13.0](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/event/event.go#L813-L817) 要求这两个数组各至少有一项，转储再完整也过不了这项校验。
+2. 看响应和批次。该版本 [ingest 逐条校验，失败时对整个请求返回 HTTP 400](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/ingest/measure/event.go#L930-L944)，可从响应的 `details` 或服务端日志定位原因。若 0.22.0 收到这个 400，[`Exporter` 会删除该批数据](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/exporter/Exporter.kt#L370-L397)，同批的其他事件和 span 也会受影响。不要等网络恢复后自动补发。
+3. 核对服务端版本。[v0.14.0 的校验](https://github.com/measure-sh/measure/blob/b57fddec14d8abfdb7942e87b9685b74eb8fe52b/backend/libs/event/event.go#L946-L961)已允许用 ART 转储代替 `exceptions` 和 `threads`，但还会校验转储大小、主线程栈帧和 `subject` 长度。换版本后，用新的测试样本核对接收结果、看板堆栈和旧会话归属。源码能说明校验规则，不能替代部署后的端到端测试。
+
+有了主线程堆栈，我们知道取样时线程停在哪里。要判断它之前在等什么，还得看这段时间的调度。用 `android/skills` 的 `android-profiler` 时，先确认有没有覆盖现场的系统 trace。
+
+- 有，就用 `system-trace-analysis` 分析。先用 PerfettoSQL 查 `stats` 表中 `severity` 为 `data_loss` 或 `error` 且 `value > 0` 的记录，检查丢失的数据或错误是否影响判断。再看 `thread_state`：`Running` 表示正在执行，`R` / `R+` 表示可运行、等待调度。看到 `S` 或 `D` 时，再对照唤醒者、Binder 调用和锁竞争；单凭 `D` 不能断定在等磁盘 I/O。[来源: system-trace-analysis](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md#L10-L44)
+- 只有线程堆栈，或现有 trace 缺了关键时段，就用 USB 连接已开启 USB 调试的 Android 测试机，用 `perfetto-trace-recording` 录制系统 trace。指定应用时还需要包名。录制时重走“打开详情页、请求超时、返回”这条路径。即使复现了卡顿，也要对照线上堆栈和日志，才能判断两次是不是同一个问题。[来源: android-profiler](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/SKILL.md#L42-L52)
 
 
 ### Android 端能力与源码核对
 
-我们把稳定版 `0.22.0` 标签、实际发布制品与插件 `0.14.0` 交叉检查，整理成下表。表中保留原始类名、字段名与行业术语，便于检索；文档与源码冲突时，以目标 release 的实际代码和远端下发配置为准。
+下表描述 Android SDK `0.22.0` 和插件 `0.14.0` 的端侧行为。确认线上到底采到了什么，还要查实际变体、已生效的远端配置和服务端接收记录。
 
 | 能力 | 端侧来源与主要字段 | 能回答的问题 | 不能据此得出的结论 |
 |---|---|---|---|
 | Java / Kotlin Crash | 包装 <code>Thread.<wbr>Uncaught<wbr>Exception<wbr>Handler</code>；<code>exception</code> 含异常链、线程、frames（栈帧）、severity（严重级别）、前后台状态 | 崩溃分组、版本回归、混淆栈还原 | 未覆盖 C/C++ native crash；截图也不能替代线程和状态分析 |
-| ANR | API 30+ 后续启动读 <code>Application<wbr>Exit<wbr>Info</code>，匹配旧 session 并验证 ART thread dump；低于 30 才用 native SIGQUIT + Java 栈 | ANR 现场与之前的 session 上下文 | API 30+ 无 ANR 截图；缺 session/有效主线程 Java frame 会丢弃，非每次 ANR 都能上报 |
+| ANR | API 30+ 后续启动读 <code>Application<wbr>Exit<wbr>Info</code>，匹配旧 session 并验证 ART thread dump；低于 30 才用 native SIGQUIT + Java 栈 | ANR 现场与之前的 session 上下文 | API 30+ 无 ANR 截图；找不到旧会话或有效主线程 Java 栈帧会丢弃；原版 self-host v0.13.0 不接受这条历史 ANR 的格式 |
 | 历史退出记录 | API 30+ 读取最多 3 条，并按 PID 放入 map；0.22.0 的 collector 仅将其中 ANR 转成事件 | 为 ANR 匹配旧 session 与 ART trace | <code>APP_<wbr>EXIT</code> 枚举和模型仍在，但不是自动上报所有退出原因；native crash / LMK 不能当作已覆盖 |
 | HTTP | Gradle 插件对 OkHttp 4.7.0～5.3.2 做自动 instrumentation（构建期插桩）；0.18.0 起支持包装 <code>Http<wbr>URL<wbr>Connection</code>；记录 URL、method、status、起止时间、失败、client，可按 URL 开启 body/header | 端侧耗时、失败率、请求与页面/错误的时序 | Retrofit 若只带 transitive dependency（传递依赖），自动插桩可能失效；请求 body 默认关闭；HTTP event 不等同于服务端 trace |
-| 启动 | <code>Measure<wbr>Init<wbr>Provider.<wbr>attach<wbr>Info</code>、进程启动时间、Activity 生命周期与下一帧 draw；生成 cold/warm/hot launch | TTID（Time to Initial Display，首帧显示时间）趋势、启动 Activity、版本对比 | 初始化太晚会丢失早期崩溃并降低起点精度；当前 launch metric 不计算 TTFD（Time to Full Display，内容完整呈现时间），<code>report<wbr>Fully<wbr>Drawn(<wbr>)</code> 在 Measure 中用于触发 profile，TTFD 趋势需另建业务 span |
-| App size | Gradle 插件在 <code>assemble&lt;Variant&gt;</code> / <code>bundle&lt;Variant&gt;</code> 后调用 <code>Gzip<wbr>Size<wbr>Calculator</code>，或 bundletool 的 <code>Build<wbr>Apks<wbr>Command</code> / <code>Get<wbr>Size<wbr>Command</code>；variant 指 build type 与 product flavor 组合出的构建变体 | APK（直接安装包）估算下载大小、AAB（应用包发布格式）可生成 APK 的最大大小趋势 | AAB 数值不代表所有设备的真实商店下载量；关闭该 variant 的插件后不会上传 |
+| 启动 | <code>Measure<wbr>Init<wbr>Provider.<wbr>attach<wbr>Info</code>、进程启动时间、Activity 生命周期与下一帧 draw；生成 cold/warm/hot launch | 以首次 draw 估算的 TTID（Time to Initial Display，首帧显示时间）趋势、启动 Activity、版本对比 | 初始化太晚会丢失早期崩溃并降低起点精度；当前 launch metric 不计算 TTFD（Time to Full Display，内容完整呈现时间），<code>report<wbr>Fully<wbr>Drawn(<wbr>)</code> 在 Measure 中用于触发 profile，TTFD 趋势需另建业务 span |
+| App size | Gradle 插件在 <code>assemble&lt;Variant&gt;</code> / <code>bundle&lt;Variant&gt;</code> 后调用 <code>Gzip<wbr>Size<wbr>Calculator</code>，或 bundletool 的 <code>Build<wbr>Apks<wbr>Command</code> / <code>Get<wbr>Size<wbr>Command</code>；variant 指 build type 与 product flavor 组合出的构建变体 | APK（直接安装包）估算下载大小、AAB（应用包发布格式）生成的 APK 下载大小估算上界 | AAB 数值不代表所有设备的真实商店下载量；关闭该 variant 的插件后不会上传 |
 | CPU | 前台周期采样 <code>/<wbr>proc/<wbr>self/<wbr>stat</code> 的 utime、stime、cutime、cstime，并按核数、<code>_<wbr>SC_<wbr>CLK_<wbr>TCK</code>（每秒时钟 tick 数）和间隔计算百分比 | 错误前后进程 CPU 趋势 | 该数据不是线程级火焰图，也不能说明某个函数耗时 |
-| 内存 | Java/native heap、Debug PSS；<code>/<wbr>proc/<wbr>self/<wbr>status</code> 读取 <code>Vm<wbr>RSS</code> / <code>Rss<wbr>Anon</code> / <code>Vm<wbr>Swap</code>，Linux kB 按 1024 字节解释 | 前后台相关内存趋势，版本与错误现场压力 | 已不再从 statm 页数换算；曲线上涨不能直接判泄漏，缺字段与进程状态会限制样本 |
+| 内存 | Java/native heap、Debug PSS；<code>/<wbr>proc/<wbr>self/<wbr>status</code> 读取 <code>Vm<wbr>RSS</code> / <code>Rss<wbr>Anon</code> / <code>Vm<wbr>Swap</code>，Linux kB 按 1024 字节解释 | 前后台相关内存趋势，版本与错误现场压力 | API 28 起才取 RssAnon；它和 VmSwap 任一缺失时只返回这组字段中的 RSS。曲线上涨不能直接判泄漏 |
 | 点击与滚动 | Curtains 拦截 Window touch；View hit test（按触摸坐标查找目标 View）；Compose 遍历 semantics（语义树）；事件含 target、id/label、坐标、尺寸和触摸时间 | 用户操作顺序、点击或滚动目标的估算 | 无可识别 target 的触摸会被丢弃，时间线无法覆盖所有 dead click（没有产生预期反馈的点击）；Compose 未设置 <code>test<wbr>Tag</code> 时，target id 信息有限 |
 | 页面与生命周期 | Activity、Fragment、应用前后台；插件 0.14.0 的 Navigation Compose 范围 2.4.0～2.9.8；可手动 <code>track<wbr>Screen<wbr>View</code> | 页面路径、错误和耗时关联 | 按实际变体依赖与插桩结果核验；route 的动态 ID 会增加基数并泄露业务数据 |
 | Trace / span | 手动 span、父子 span、自动 Activity/Fragment screen-load trace；span 含 trace/session/parent、duration、status、attributes、checkpoints | 登录、首屏、支付等业务路径耗时 | 当前 SDK 没有实现通用 OpenTelemetry SDK 的全部能力，也不会自动生成服务端 span |
-| Trigger-based profile | WorkManager 存在时 API 36+ 自动注册 APP_<wbr>FULLY_<wbr>DRAWN / ANR；API 37 再注册 OOM / KILL_<wbr>EXCESSIVE_<wbr>CPU_<wbr>USAGE / COLD_<wbr>START | 取得平台 trace、stack sample 或 Java heap dump 附件 | 依赖注册成功、系统策略与 SDK 采样；不是每次触发都产出，也未注册其余全部新类型 |
+| Trigger-based profile | 开始采集且能加载 WorkManager 类时，API 36+ 尝试注册 APP_<wbr>FULLY_<wbr>DRAWN / ANR；API 37 再尝试注册 OOM / KILL_<wbr>EXCESSIVE_<wbr>CPU_<wbr>USAGE / COLD_<wbr>START | 取得平台 trace、stack sample 或 Java heap dump 附件 | 依赖注册成功、系统策略与 SDK 采样；不是每次触发都产出，也未注册其余全部新类型 |
 
 #### 从 0.19.0 到 0.22.0 的行为变化
+
+对比两版源码，`0.19.0` 的 `AppExitCollector` 为匹配到会话的 ANR 生成 `app_exit`，`0.22.0` 改为生成带 ART 线程转储的 `anr`。内存读数也变了：`MemoryReader` 从读取 `statm` 页数改为读取 `/proc/self/status` 的 kB 字段。升级前后若曲线突变，先核对采集口径。
 
 `0.22.0` 的 `DynamicConfig` 默认前台 CPU / 内存间隔均为 5 秒，内存后台间隔为 10 秒；后台内存采集还受 session 采样与进程 importance 筛选。默认 `memoryUsageSessionSamplingRate=0.01f` 表示 0.01%，不是 1%。这些是缺省值，实际运行还要检查远端缓存配置和采集条件。
 
 
-0.22.0 默认 fatal error 截图开启，遮罩为 `AllTextAndMedia`；低于 API 30 的 SIGQUIT ANR 分支可请求截图，API 30+ 的历史 ANR 分支不请求截图。遮罩和截取成功与否都要在目标环境验证。pre-30 的 `ExceptionFactory` 常量虽然为 16，循环却以 `count <= 16` 判断且每个遍历项都加计数，所以“保证收集全部其他线程”“精确 16 条”这类说法都站不住。
+0.22.0 默认 fatal error 截图开启，遮罩为 `AllTextAndMedia`；低于 API 30 的 SIGQUIT ANR 分支可请求截图，API 30+ 的历史 ANR 分支不请求截图。遮罩和截取成功与否都要在目标环境验证。低版本路径中，`ExceptionFactory` 的常量是 16，但循环条件为 `count <= 16`，每遍历一项就递增计数。不能据此推断一定能拿到 16 条其他线程的栈，更不能指望拿到全部线程。
 
 <!-- gracker-diagram: ch17-04-21-anr-api-branches -->
 ![ANR两条路径与被丢弃的历史现场](../../assets/diagrams/ch17/ch17-04-21-anr-api-branches.png)
 
-图：API30+从历史退出记录还原，较低API才拦截SIGQUIT并现取Java栈。 最多读3条且按PID合并；缺session或有效主线程frame会丢弃，pre30栈也有遍历上限。
+图：API 30 起，SDK 从最多 3 条历史退出记录中按 PID 匹配会话。没有匹配的会话或有效的主线程 Java 栈帧，就丢弃这条 ANR。低版本在收到 `SIGQUIT` 时取 Java 栈，遍历线程数也有限制。
 
-插件 0.14.0 已把 Navigation Compose 上限从旧 0.13.0 的 2.9.7 提升到 2.9.8。其版本 map 只遍历根组件的直接依赖，直接声明动态版本时还可能先采用 requested version；因此 Retrofit 只传递引入 OkHttp 的工程应直接固定 OkHttp，或显式安装采集器，并在发布变体验证。
+插件 0.14.0 已把 Navigation Compose 上限从旧 0.13.0 的 2.9.7 提升到 2.9.8。其版本 map 只遍历根组件的直接依赖，先解析声明版本，解析不到有效版本时才尝试读取解析结果；因此 Retrofit 只传递引入 OkHttp 的工程应直接固定 OkHttp，或显式安装采集器，并在发布变体验证。
 
 <!-- gracker-diagram: ch17-04-22-http-instrumentation -->
 ![直接依赖识别、版本范围与网络插桩](../../assets/diagrams/ch17/ch17-04-22-http-instrumentation.png)
 
-图：插件按变体识别依赖版本，在支持范围内插入网络与导航采集代码。 版本map只遍历根的直接依赖；代码存在只是一半，发布变体的实际采集要另外验证。
+图：插件按变体检查直接依赖的版本，决定是否插入网络与导航采集代码。要确认插桩是否生效，还得在发布变体发起请求、切换页面，检查实际事件。
 
 #### Android 17 / API 37 的新增机会
 
-Measure 0.22.0 为 pre-30 SIGQUIT 分支仍带 `libmeasure-ndk.so`。CMake 使用 `-Wl,-z,max-page-size=16384`，本次实际 0.22.0 AAR 四个 ABI `.so` 的所有 LOAD 段对齐均为 16384；这只证明这些 ELF 段的静态对齐。RSS 已改读 `/proc/self/status` 的 kB 值，不再依赖旧版 statm 的页数换算。
+Measure 0.22.0 为 pre-30 SIGQUIT 分支仍带 `libmeasure-ndk.so`。CMake 使用 `-Wl,-z,max-page-size=16384`，0.22.0 AAR 中四个 ABI 的 `.so` 所有 `LOAD` 段对齐值均为 16384；这只证明这些 ELF 段的静态对齐。
 
 应用这边仍要对最终 release APK/AAB 做 16 KB page-size 检查，因为宿主工程的 AGP、NDK（Native Development Kit）、其他 `.so` 和 ZIP 打包对齐都不由 Measure 控制。
 
-Android 17 为 `ProfilingTrigger` 新增了九种类型。与性能和内存最相关的例子包括 `TRIGGER_TYPE_COLD_START`、`TRIGGER_TYPE_OOM`、`TRIGGER_TYPE_ANOMALY`、`TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE`：冷启动触发器返回新启动的 system trace 与 stack sampling profile（按时间抽样的调用栈），OOM 返回 Java heap dump，anomaly 的附件随异常类型变化，过量 CPU 退出触发器返回 running system trace 快照。
+与 API 36 相比，API 37 的 `ProfilingTrigger` 新增九种类型。与性能和内存最相关的例子包括 `TRIGGER_TYPE_COLD_START`、`TRIGGER_TYPE_OOM`、`TRIGGER_TYPE_ANOMALY`、`TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE`：冷启动触发器返回新启动的 system trace 与 stack sampling profile（按时间抽样的调用栈），OOM 返回 Java heap dump，anomaly 的附件随异常类型变化（同一 UID 下有多个包注册时，部分异常可能没有产物），过量 CPU 退出触发器返回正在录制的系统 trace 快照。
 
-0.22.0 的 `ProfileCollector` 先注册 API 36 的两类 trigger；API 37 再尝试批量加入 OOM=7、过量 CPU 退出=9、冷启动=10。批量失败后逐项重试，不支持的项会记录日志。代码仍 compileSdk 36，但复制的整数值与固定 API 37 `ProfilingTrigger` 一致；ANOMALY 等未注册类型是否支持，看注册代码即可，与文件格式无关。
+`ProfileCollector` 先注册全局结果回调，再添加 API 36 的 `APP_FULLY_DRAWN` 和 `ANR`。这一步抛出异常就退出。到 API 37，SDK 再批量添加 OOM（7）、过量 CPU 退出（9）和冷启动（10）；这批调用抛出异常时才逐项重试。这三个值来自 SDK 内复制的 API 37 常量。`ANOMALY` 不在列表中。
 
 
-- API 36+ 且宿主依赖 WorkManager 时会启用注册，没有独立的默认关闭开关；缺 WorkManager 则不注册。
-- SDK 为每种 trigger 请求至少间隔 1 小时，平台还有独立限额与特性开关；这个间隔只是请求侧的下限，每小时稳定产出一次并无保证。
-- OOM 依赖未捕获异常处理器继续调用系统默认处理器；冷启动窗口到 fully drawn 或固定 AOSP 默认 5 秒，实际受平台配置影响。
-- 附件还须通过结果码、文件存在、扩展名、trigger 与 profileSamplingRate 检查；默认采样为 100%，不覆盖系统拒绝或丢失。
+- `MeasureConfig.autoStart` 默认为 `true`。若设为 `false`，要等 `Measure.start()` 才进入注册路径。WorkManager 是 `compileOnly` 依赖，宿主运行时缺少这个类就跳过注册。`Measure.stop()` 会尝试移除已记录的触发器并注销回调。
+- 同一类型重复注册会替换旧设置。SDK 为每种类型请求至少间隔 1 小时，平台还有限额和特性开关。Android 17 的 `ProfilingManager` 在连接不上系统服务时可以直接返回，所以 SDK 日志里的注册数量不等于系统一定接受了请求。
+- OOM 要求自定义异常处理器继续调用系统默认处理器。冷启动采集在应用调用 `reportFullyDrawn()` 时结束，未调用时 AOSP 默认窗口为 5 秒。采集可能延迟开始，缓冲区满后还会丢弃较新的事件。`APP_FULLY_DRAWN` 则是在冷启动调用 `reportFullyDrawn()` 后截取已有系统 trace 的快照。
+- SDK 只处理成功结果，还会核对文件是否存在、扩展名和触发类型，再按 `profileSamplingRate` 采样。默认 100% 指通过这些检查的结果，不代表每次故障都有文件。
 
-0.22.0 按 `.perfetto-trace`、`.perfetto-java-heap-dump`、`.perfetto-heap-profile`、`.perfetto-stack-sample` 判断格式，旧的 `.hprof` / `.heapprofd` 描述已经对不上。文件名时间优先用于匹配旧 session；ANR 还有最长 3 分钟的关联窗口，这属于启发式关联。附件由有网络约束的 WorkManager worker 独立上传，服务端拒绝、链接过期与本地清理仍需验收；识别出文件，离“已采到可分析的结果”还有一段距离。
+0.22.0 识别 `.perfetto-trace`、`.perfetto-java-heap-dump`、`.perfetto-heap-profile` 和 `.perfetto-stack-sample`。SDK 优先用文件名里的时间，解析失败再看修改时间，最后才用当前时间。对 ANR，先找该时间点之前或当时、相距不超过 3 分钟的最近 ANR 会话。没有匹配时，和其他 profile 一样按文件时间查会话，再找不到才用当前会话。这是推断出来的关联。
+
+文件存在但看板下载不了时，先查事件批次，再查 WorkManager。SDK 会把附件类型随事件一起提交。原版 [v0.13.0 的类型列表](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/event/attachment.go#L74-L100)里有 `perfetto_trace`，却没有 `perfetto_java_heap_dump`、`perfetto_heap_profile` 和 `perfetto_stack_sample`，带这些类型的请求过不了校验。[v0.14.0](https://github.com/measure-sh/measure/blob/b57fddec14d8abfdb7942e87b9685b74eb8fe52b/backend/libs/event/attachment.go#L74-L107) 已列出这四种类型。事件获接收并拿到上传地址后，才检查有网络约束的上传任务、地址是否过期和本地文件是否还在。
 
 <!-- gracker-diagram: ch17-04-25-profile-artifact-pipeline -->
 ![平台结果、采样、session关联与独立上传](../../assets/diagrams/ch17/ch17-04-25-profile-artifact-pipeline.png)
 
-图：平台产物先过SDK有效性与采样检查，再按时间关联session，由独立worker上传附件。 SDK请求每类至少1小时并有系统限额；触发、注册或扩展名识别都不保证结果产出。
+图：平台返回的文件通过 SDK 检查和采样后，按时间关联会话。服务端接收事件并签发上传地址后，WorkManager 才接手附件。SDK 请求的每类 1 小时间隔不代表系统会按时交付文件。
 
 ### 接入还包括平台侧工作
 
-当前接入页的最低表列 minSdk 21、compileSdk 34、AGP 8.1.0、JDK 17，并没有 targetSdk 35 这一条。SDK 自身 compileSdk 36、宿主编译 API 和宿主 targetSdk 是三个概念；采用的 WorkManager、AndroidX 等完整依赖可能再抬高构建下限。稳定坐标如下，升级时同时查看 release notes 和 self-host 兼容表。
+[SDK 0.22.0 随附的接入页](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/frontend/dashboard/content/docs/getting-started/android.mdx#L7-L24)列出的最低要求是 minSdk 21、compileSdk 34、AGP 8.1.0、JDK 17，没有指定 targetSdk 35。SDK 自身以 compileSdk 36 构建。宿主能用多低的编译版本，还要看 WorkManager、AndroidX 等完整依赖。
+
+[官网接入页](https://measure.sh/docs/getting-started/android)的示例已换成 SDK `0.24.1` 和插件 `0.15.0`，最低要求表把 AGP 列为 8.1.1，并列出 Compose UI 1.6.0（BOM `2024.01.00`）。下面这组坐标对应前文分析的版本：
 
 ```kotlin
 plugins {
@@ -697,13 +766,13 @@ dependencies {
 
 Gradle 插件负责 OkHttp、HttpURLConnection、AndroidX Navigation 等字节码插桩，还负责构建大小与 R8/ProGuard mapping 上传。R8/ProGuard 会压缩并混淆 Java/Kotlin 字节码，mapping 文件记录混淆前后的名称对应关系，服务端用它还原调用栈。禁用某个 variant 的插件会减少构建步骤，也可能让该 variant 缺少自动网络采集、包大小趋势或混淆栈还原。
 
-初始化要尽量靠近 `Application.onCreate()` 开头，并把 API key 与 ingest URL 放在不同 build type、product flavor 的 manifest placeholder 或其他受控配置中；build type 是 release/debug 等构建模式，product flavor 是产品或环境维度，manifest placeholder 会在构建时把指定值代入 Manifest。若延迟初始化，早期 Crash 与启动耗时会缺少数据，事后也补不回来。
+采集授权允许时，在 `Application.onCreate()` 开头尽早调用 `Measure.init(this, MeasureConfig())`，并把 API key 与 ingest URL 放在不同 build type、product flavor 的 manifest placeholder 或其他受控配置中；build type 是 release/debug 等构建模式，product flavor 是产品或环境维度，manifest placeholder 会在构建时把指定值代入 Manifest。若延迟初始化，早期 Crash 与启动耗时会缺少数据，事后也补不回来。
 
 SDK 接好后，平台侧仍有这些工作：
 
 - 为线上 release、预发 staging、调试 debug 决定是否拆分应用或环境，防止测试数据混入线上参照值。
 - 让 API key、API URL、mapping、版本名、version code（整型构建版本号）与构建产物一一对应。
-- 配置采样率（实际保留的数据比例）、URL 规则、截图、日志、retention、权限与告警。
+- 配置采样率（目标采样比例）、URL 规则、截图、日志、retention、权限与告警。
 - 建立告警负责人、去重规则、分批发布判断和处置时限。
 - 监控 SDK 自身的启动耗时、主线程操作、磁盘占用、网络量与附件量。
 
@@ -763,13 +832,13 @@ try {
 <!-- gracker-diagram: ch17-04-27-span-exception-close -->
 ![父子span在成功与失败路径都收尾](../../assets/diagrams/ch17/ch17-04-27-span-exception-close.png)
 
-图：令牌化子span和支付父span分别设置状态，各自finally结束，异常继续交还业务层。 nullable builder或采样可能没有数据；父span的结束替代不了子span收尾。
+图：令牌化子 span 与支付父 span 各自设置状态，在 `finally` 中结束。异常继续交给业务层处理。若拿不到 builder，或 span 未被采样，看板就可能缺少这段记录。
 
 #### 与 OpenTelemetry 的关系
 
 移动 session 和分布式 trace 解决不同问题。session 关注应用前后台、设备、页面、手势、Crash、ANR 和资源曲线；OpenTelemetry（OTel，一套跨语言可观测性标准）trace 关注跨进程调用树、服务与依赖耗时。二者可以通过 W3C Trace Context 关联：它规定如何在请求头中传递 trace 上下文，无需把 session ID 改造成服务端 trace ID。
 
-Measure Android SDK 能从 span 生成 `traceparent`，值中包含版本、trace ID、发送方 span ID 与采样标记。下面只构造请求，使用已开始且仍有效的 `activeSpan`；调用方执行请求并在成功、失败或取消后结束该 span。构造 Request 不会发送网络请求。
+Measure Android SDK 能从 span 生成 `traceparent`，值中包含版本、trace ID、发送方 span ID 与采样标记。先完成 SDK 初始化并启动采集。`startSpan()` 未初始化时会返回无效 span，而获取请求头的两个方法会直接访问内部实例。下面只构造请求，使用已开始且仍有效的 `activeSpan`；调用方执行请求并在成功、失败或取消后结束该 span。构造 Request 不会发送网络请求。
 
 ```kotlin
 val request = Request.Builder()
@@ -798,7 +867,7 @@ val request = Request.Builder()
 
 当前官方文档把安装脚本定位为单台虚拟机部署，并说明 self-host 更适合云服务不可用、又有资深基础设施工程师持续维护的强监管环境。若需要分布式、安全且可横向扩展的部署，官方推荐其托管云。文档同时警告，配置错误可能造成数据丢失、安全漏洞和停机。最低机器规格是 x86-64 Ubuntu 24.04 / Debian 12、4 vCPU、16 GB RAM、100 GB 系统盘。
 
-这组配置只是安装下限。估算容量时，先把日活用户数换成每天的会话数。按计划的采样率做试点，分别记录每千次会话写入 ClickHouse 的事件和写入 MinIO 的附件各占多少空间。用“每日会话数 ÷ 1000 × 每千次会话占用的空间 × 保留天数”分别估算两边的存储需求，再测试 ClickHouse 查询、MinIO 增长、Iggy 积压和清理吞吐。[来源: 本节“数据分别保存在哪里”和“小团队也要算的账”中的试点口径]
+这组配置只是安装下限。估算容量时，先把日活用户数换成每天的会话数。按计划的采样率做试点，分别记录每千次会话写入 ClickHouse 的事件和写入 MinIO 的附件各占多少空间。用“每日会话数 ÷ 1000 × 每千次会话占用的空间 × 保留天数”分别估算两边的存储需求，再测试 ClickHouse 查询、MinIO 增长、Iggy 积压和清理吞吐。
 
 #### 数据分别保存在哪里
 
@@ -811,12 +880,12 @@ val request = Request.Builder()
 | 缓存/短期状态 | Valkey（Compose 服务名为 `redis`） | 丢失后的可恢复性、内存与淘汰策略 |
 | 符号处理 | 构建 API / Ingest Worker / Symbolicator | mapping 与 App version/build 关联；Symboloader 另管系统符号同步 |
 
-Android R8/ProGuard mapping 由插件在 assemble / bundle 之后的 build upload 路径上传，构建 API 与预签名对象上传分开。自托管环境要保证构建上传与事件 ingest 使用同一个 app/API 配置，并以 version name、version code、app identifier（应用包标识）关联。Compose 中存在 Symbolicator 只说明平台具备符号处理服务；Android native crash reporting 在本文稳定 SDK 0.22.0 上仍是缺项。
+Android R8/ProGuard mapping 由插件在 assemble / bundle 之后的 build upload 路径上传，构建 API 与预签名对象上传分开。自托管环境要保证构建上传与事件 ingest 使用同一个 app/API 配置，并以 version name、version code、app identifier（应用包标识）关联。Compose 中存在 Symbolicator 只说明平台具备符号处理服务；本文采用的 Android SDK 0.22.0 仍不会上报原生崩溃。
 
 <!-- gracker-diagram: ch17-04-29-mapping-symbolication -->
 ![Android mapping经构建API上传与处理](../../assets/diagrams/ch17/ch17-04-29-mapping-symbolication.png)
 
-图：构建信息获取mapping上传描述，对象上传后由事件符号化路径按构建身份查询。 Symboloader不是Android mapping入口；它有系统符号同步职责，服务存在不证明SDK native覆盖。
+图：插件先通过构建 API 拿到地址，上传 mapping。后端按构建身份查找 mapping，还原混淆栈。Symboloader 负责 iOS 系统框架符号，不接收 Android mapping。
 
 #### 保留期、附件与备份
 
@@ -829,7 +898,9 @@ self-host `v0.13.0` 关闭计费时，应用 retention 可设 30～365 天，默
 - Iggy 有积压时升级或重启，是否会漏数据或造成重复入库。
 - 从一个稳定 `vMAJOR.MINOR.PATCH` tag 升级前，是否完成官方 migration guide 要求，并验证回滚数据兼容性。
 
-生产部署要避开 `main`，按自托管文档选择面向部署的稳定 `v*` tag；SDK 与 self-host 也有最低版本配对关系，例如 Android SDK `>=0.16.0` 要求 self-host `>=0.10.0`。
+生产部署选官方自托管的稳定 `vMAJOR.MINOR.PATCH` 标签，避开 `main`。SDK 0.22.0 接入表把 Android SDK `>=0.16.0` 的服务端下限列为 `0.10.0`。这个下限不能代替逐项检查：历史 ANR 和 profile 附件都要核对 ingest 支持的实际字段及类型。
+
+从 `v0.13.0` 升到 `v0.14.x`，按[官方迁移指南](https://measure.sh/docs/hosting/migration-guides/v0.14.x)预留停机窗口。停机期间 SDK 可能收到 HTTP 503，0.22.0 会保留这批数据供后续重试。服务重启后还必须执行 `migrations/v0.14.x-data-backfills.sh` 回填数据，否则看板不能正常工作。跨多个迁移版本时依次执行各版指南。恢复后分别验证积压批次和新样本，不要把停机期间的 503 和格式不兼容的 400 混为一谈。
 
 
 #### 小团队也要算的账
@@ -845,27 +916,29 @@ self-host `v0.13.0` 关闭计费时，应用 retention 可设 30～365 天，默
 
 ### 隐私策略要先于全量采集
 
-Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修改采样、截图遮罩和日志等选项，无需发布新 APK。Android SDK 启动时先读取并应用磁盘缓存；缓存到期后才请求新配置，成功获取后写入磁盘，留待后续启动应用。离线、缓存未到期或请求失败都会推迟生效，把“两次启动后一定生效”当时间承诺，是会落空的。这个能力便于在故障期临时提高采集率；反过来，有权限的人也能借它扩大数据范围，相关角色和变更记录都应纳入权限审计。
+Measure 用 Adaptive Capture 管理远端采集配置。Dashboard 可以调整采样、截图遮罩和日志，无需发布新 APK。0.22.0 启动时先读磁盘缓存，只有距上次获取的时间超过缓存期限才尝试刷新。新配置写入磁盘，留给后续启动使用。迁移旧配置时，`crash_timeline_duration` 和 `crash_take_screenshot` 已弃用，只有缺少新字段 `error_replay_duration` 和 `error_fatal_take_screenshot` 时才分别回退读取。缓存未过期、离线或请求失败都会推迟生效。敏感页面不能靠临时调低远端采样率来止损；有权扩大采集范围的账号和变更记录也要审计。
+
+`autoStart=false` 只推迟 `start()` 路径。0.22.0 的 `MeasureInternal.init()` 仍会初始化会话、注册启动采集器，并在配置回调中尝试读取 API 30+ 的历史退出记录、调用导出器。若要求授权前不做这些操作，就把初始化本身放到授权之后，再核对本地文件和出站请求。`enableFullCollectionMode` 会覆盖多项采样设置，官方建议仅在调试时使用。
 
 <!-- gracker-diagram: ch17-04-32-adaptive-capture-cache -->
 ![远端配置的下载与下次启动应用](../../assets/diagrams/ch17/ch17-04-32-adaptive-capture-cache.png)
 
-图：启动先应用磁盘缓存，再按缓存期限向服务端获取新配置并写盘，后续启动才应用。 两次启动不是时限保证；缓存未过期、离线或请求失败都会推迟生效。
+图：SDK 启动时先用磁盘缓存，缓存过期才尝试更新。新配置留到后续启动使用。遇到离线或请求失败，重启两次也未必能看到变化。
 
 | 采集内容 | 当前默认或控制点 | 建议 |
 |---|---|---|
 | 用户 ID | <code>set<wbr>User<wbr>Id(<wbr>)</code> 会跨启动持久化，<code>clear<wbr>User<wbr>Id(<wbr>)</code> 只影响后续标识 | 使用匿名内部 ID；登出清理；不要上传邮箱、手机号 |
 | Intent data | <code>track<wbr>Activity<wbr>Intent<wbr>Data=<wbr>false</code> | 保持关闭，除非逐字段确认 deep link（打开应用内页面的链接）与 extras（Intent 附加参数）不含 token 或账号 |
-| HTTP body/header | 默认不采；按 URL 精确或 <code>*</code> 规则开启；Authorization、Cookie、Set-Cookie、Proxy-Authorization、WWW-Authenticate、X-Api-Key 永久阻断 | 只对白名单接口短期开启；业务层先脱敏；不要把 GraphQL 全量 body 当成普通诊断字段 |
-| URL | HTTP event 会记录完整 URL | 上传前去掉 query（<code>?</code> 后参数）、fragment（<code>#</code> 后片段）、签名参数和路径中的用户/订单 ID；统一成取值数量受控的 endpoint（接口路径） |
+| HTTP body/header | 自动采集默认关闭；请求和响应分别按完整 URL 匹配，忽略大小写，支持 <code>*</code>；OkHttp 的 Body 还要求 JSON 类型；Authorization、Cookie、Set-Cookie、Proxy-Authorization、WWW-Authenticate、X-Api-Key 在 0.22.0 的自动采集路径中始终过滤 | 只对白名单接口短期开启；业务层先脱敏；不要把 GraphQL 全量 body 当成普通诊断字段 |
+| URL | OkHttp 在 <code>callStart</code> 读取完整 URL，关闭 Body 采集也不会隐藏它 | 敏感接口可用 <code>httpDisableEventForUrls</code> 排除自动事件。自行记录时去掉 query（<code>?</code> 后参数）、fragment（<code>#</code> 后片段）、签名参数和路径中的用户/订单 ID；统一成取值数量受控的 endpoint（接口路径） |
 | 自动日志 | 默认关闭，最低采集 severity 与 ignore regex 可远端配置 | severity 是日志级别，regex 是正则过滤规则；日志正文仍要按敏感级别审查，异常对象不要直接拼完整请求 |
 | Crash/ANR 截图 | 0.22.0 默认 fatal error 截图和 AllTextAndMedia；ANR 截图仅 pre-30 分支 | API 30+ 不期待 ANR 截图；敏感页面验证实际禁采与遮罩 |
 | 点击 layout snapshot | click 默认可生成，连续 snapshot 有 750 ms 节流 | 检查文本、content description、Compose semantics 和 <code>test<wbr>Tag</code> 是否泄露业务数据 |
 | Bug report 附件 | 最多 5 个，描述最多 4000 字符 | 让用户预览并删除附件；服务端校验类型、大小和访问权限 |
-| 本地磁盘 | 默认 50 MB，离线时保留到上限 | 退出登录、账号切换和用户拒绝采集时定义本地数据处置方式 |
+| 本地磁盘 | 默认 50 MB 是按记录条数估算的清理阈值，非磁盘硬上限 | 分开量数据库、事件文件和附件；明确登出、换账号和拒绝采集后的处置方式 |
 | 服务端 retention | self-host 非计费 30～365 天，默认 30；云端按套餐 | 同时确认库、对象和备份期限 |
 
-`clearUserId()` 会清除本地持久化标识，让后续 event 不再带该 ID，已经上传的历史 session 则不会自动删除。公开 API 中可验证的是应用 retention 配置，“按 user ID 擦除所有历史数据”的完整流程目前还验证不到。上线前要用自己的部署版本演练检索、导出、删除、缓存失效、对象删除和备份到期；在这些演练做到位之前，先不上传可直接识别个人的数据。
+`clearUserId()` 会清除本地持久化标识，让后续 event 不再带该 ID，已经上传的历史 session 则不会自动删除。应用级保留期配置也不能证明平台能按用户 ID 擦除全部历史数据。上线前要用自己的部署版本演练检索、导出、删除、缓存失效、对象删除和备份到期；在这些演练做到位之前，先不上传可直接识别个人的数据。
 
 
 ### Firebase、Sentry 与 Measure 怎样选
@@ -874,10 +947,10 @@ Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修�
 
 | 维度 | Firebase Crashlytics + Performance | Sentry | Measure |
 |---|---|---|---|
-| 托管形态 | Google 托管，无官方 self-host | 官方 SaaS；提供 self-hosted 发行版 | 官方云；Apache-2.0 仓库与单机 self-host |
-| Android 错误 | JVM、NDK Crash；Crashlytics 在 Android 11+ 通过历史退出原因报告 ANR | JVM/NDK 错误、ANR、breadcrumbs（错误前的简短事件轨迹）等，覆盖面成熟 | 0.22.0：JVM Crash、按 API 分支采 ANR；无 native crash |
-| 性能视角 | 自动启动、HTTP、屏幕渲染、自定义 trace | 跨端 error、transaction/span、profiling/replay 能力丰富 | 启动、HTTP、screen-load/custom span、资源曲线与 session timeline |
-| 会话上下文 | Crashlytics breadcrumbs 依赖 Analytics；Performance 数据在 Firebase 看板 | breadcrumbs、release health、移动 replay 等 | 点击、导航、HTTP、CPU、内存、错误、附件围绕移动 session 组织 |
+| 托管形态 | Google 托管，无官方 self-host | 官方 SaaS；自托管版的 Android 系统符号解析受限 | 官方云；Apache-2.0 仓库与单机 self-host |
+| Android 错误 | JVM、NDK Crash；Crashlytics 在 Android 11+ 通过历史退出原因报告 ANR | JVM/NDK 错误、breadcrumbs（错误前的简短事件轨迹）；致命 ANR 在 Android 11 起读退出记录，低版本用 Watchdog | 0.22.0：JVM Crash、按 API 分支采 ANR；无 native crash |
+| 性能视角 | 启动、屏幕渲染、自定义 trace；自动 HTTP/S 采集需 Performance 插件 | 跨端 error、transaction/span；按配置开启 profiling 和 replay | 启动、HTTP、screen-load/custom span、资源曲线与 session timeline |
+| 会话上下文 | Crashlytics breadcrumbs 依赖 Analytics；Performance 数据在 Firebase 看板 | breadcrumbs、release health、移动 replay（Android 8.0 / API 26 起）等 | 点击、导航、HTTP、CPU、内存、错误、附件围绕移动 session 组织 |
 | 数据控制 | 服从 Firebase 服务区域、条款与导出能力 | SaaS 或自运维 self-hosted | 适合需要查看完整源码并控制自托管数据面的团队 |
 | 运维成本 | 客户端与控制台配置为主 | self-hosted 架构复杂；SaaS 可降低运维负担 | 官方脚本是单机定位；全套服务仍需容量、备份、升级和安全运营 |
 
@@ -886,7 +959,7 @@ Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修�
 - 已深度使用 Firebase，需求集中在 Crash/ANR、启动、HTTP 和屏幕渲染指标：优先验证 Firebase，接入和团队学习成本通常较低。
 - 需要 Web、后端、移动统一错误与 trace，或已经使用 Sentry：优先评估 Sentry，避免再建一套跨端问题系统。
 - 主要是移动应用，希望源码透明、自托管，并重视错误前的点击、页面、网络与资源上下文：Measure 值得试点。
-- 核心需求是 native crash：不要把 Measure 作为唯一稳定性平台。
+- 核心需求是 native crash：本文的 Measure 0.22.0 不能单独承担。评估新版时，分别验证系统版本、插件开关、服务端接收和符号还原。
 - 核心需求是精确掉帧归因：仍要以 FrameTimeline、Perfetto 与源码分析为准，三者的聚合指标都替代不了。
 
 
@@ -896,9 +969,9 @@ Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修�
 
 #### 第 1 周：接入与数据边界
 
-- 固定 SDK `0.22.0`、插件 `0.14.0` 和 self-host `v0.13.0` 或已确认兼容的 cloud 版本。
+- 固定 SDK `0.22.0` 与插件 `0.14.0`。自托管可从已支持上述 ANR 和附件格式的 `v0.14.0` 开始验证，或选择已核对接收规则的其他部署版本。记录实际版本和生效配置。
 - 验证 release mapping 上传、混淆 Crash 还原、冷/温/热启动分类。
-- 制造前台/后台 JVM Crash、Java deadlock ANR；API 30+ 验证下次启动还原 ANR，不把全部 app exit 当成已采能力。
+- 在隔离测试包中复现前后台 JVM Crash 和主线程死锁。API 30+ 先确认系统有 `REASON_ANR` 退出记录，再重启应用，逐项核对旧会话、转储、ingest 响应和看板。验证后移除故障注入代码。
 - 抓包检查 URL、header、body、用户 ID、截图、layout snapshot。
 - 记录 SDK 对 TTID、主线程、网络量和本地磁盘的影响。
 
@@ -927,7 +1000,7 @@ Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修�
 | 告警噪声 | 每类告警有负责人、抑制规则和可接受误报率 |
 | Trace 规范 | 名称无动态 ID；属性有类型、单位、基数与隐私约束 |
 | 平台成本 | 已测每千 session 数据量、附件占比、查询延迟和恢复时间 |
-| Android 17 | API 37 既有采集及 OOM / cold-start / excessive-CPU profile 分别回归，核对注册日志、实际附件与 WorkManager 上传；未收到结果不直接判无故障 |
+| Android 17 | 在 API 37 上分别回归既有采集和 OOM / cold-start / excessive-CPU profile，核对注册日志、事件批次响应、实际附件与 WorkManager 上传；未收到结果不直接判无故障 |
 
 判断试点是否通过，要看“采到数据”能否转化为“更快找到根因”，以及团队是否愿意持续投入数据治理和平台维护。
 
@@ -977,10 +1050,10 @@ Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修�
 - [Measure 0.22.0：读取历史退出记录和 ART 线程转储](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/appexit/AppExitProvider.kt#L41-L128)
 - [Measure 0.22.0：ANR 事件中的 `art_thread_dump`](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/appexit/AppExitCollector.kt#L23-L69)
 - [Measure 0.22.0：WorkManager 与 `ProfileCollector` 的注册条件](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/MeasureInternal.kt#L422-L426)
-- [Android `ProfileCollector` 当前注册的触发类型](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/profiling/ProfileCollector.kt)
+- [Android `ProfileCollector` 0.22.0 尝试注册的触发类型](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/profiling/ProfileCollector.kt)
 - [Android span 与 W3C `traceparent` API](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/Measure.kt)
 - [Measure self-host production Compose](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/self-host/compose.prod.yml)
-- [Measure 当前 self-host Compose](https://github.com/measure-sh/measure/blob/7501820c8e6f8bfc8a512061e1d2504b465e0466/self-host/compose.yml)
+- [Measure 历史 self-host Compose](https://github.com/measure-sh/measure/blob/7501820c8e6f8bfc8a512061e1d2504b465e0466/self-host/compose.yml)
 - [历史快照的 Navigation Compose 插桩上限](https://github.com/measure-sh/measure/blob/7501820c8e6f8bfc8a512061e1d2504b465e0466/android/measure-gradle-plugin/src/main/kotlin/sh/measure/asm/NavigationTransformer.kt)
 - [Measure Android SDK 接入指南](https://measure.sh/docs/sdk-integration-guide)
 - [Measure 当前 Android 接入页](https://measure.sh/docs/getting-started/android)
@@ -1008,14 +1081,43 @@ Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修�
 - [Firebase Performance Monitoring for Android](https://firebase.google.com/docs/perf-mon/get-started-android)
 - [Sentry Android 文档](https://docs.sentry.io/platforms/android/)
 - [Sentry self-hosted](https://github.com/getsentry/self-hosted)
-- [Measure 稳定 SDK 0.22.0](https://github.com/measure-sh/measure/releases/tag/android-v0.22.0)
+- [Measure Android SDK 0.22.0](https://github.com/measure-sh/measure/releases/tag/android-v0.22.0)
 - [Measure 0.22.0 source JAR](https://repo.maven.apache.org/maven2/sh/measure/measure-android/0.22.0/measure-android-0.22.0-sources.jar)
 - [Measure 插件 0.14.0 source JAR](https://plugins.gradle.org/m2/sh/measure/sh.measure.android.gradle.gradle.plugin/0.14.0/sh.measure.android.gradle.gradle.plugin-0.14.0-sources.jar)
 - [self-host v0.13.0](https://github.com/measure-sh/measure/releases/tag/v0.13.0)
-- [本次 main 快照 98a69b90](https://github.com/measure-sh/measure/tree/98a69b904c9def27d54fe1d947ff8e2b71d9461a)
+- [开发分支快照 98a69b90](https://github.com/measure-sh/measure/tree/98a69b904c9def27d54fe1d947ff8e2b71d9461a)
 - [self-host 固定 Compose](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/self-host/compose.yml)
 - [构建 API 与符号对象](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/measure/build.go)
 - [Symboloader 系统符号同步职责](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/symboloader/README.md)
 - [保留期与计费权益](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/measure/billing.go)
 - [Android 14 动态代码加载要求](https://developer.android.com/about/versions/14/behavior-changes-14#safer-dynamic-code-loading)
 - [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+- [Android 17：进程退出时间与转储](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#943)
+- [Android 17：重复注册、回调和服务不可用时的行为](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#641)
+- [Android 录屏授权与资源释放](https://developer.android.com/media/grow/media-projection)
+- [Gradle 配置缓存：任务执行时不可访问的对象](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html)
+- [OkHttp 应用与网络拦截器的区别](https://square.github.io/okhttp/features/interceptors/)
+- [Perfetto FrameTimeline 的适用范围](https://github.com/google/perfetto/blob/3b3471c8991255ef74421049555629cfc4082554/docs/data-sources/frametimeline.md)
+- [Android Studio Network Inspector](https://developer.android.com/studio/debug/network-profiler)
+- [Measure Android 0.23.0：从 tombstone 上报原生崩溃](https://github.com/measure-sh/measure/releases/tag/android-v0.23.0)
+- [Measure 0.22.0：本地事件与文件](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/SignalStore.kt#L160-L205)
+- [Measure 0.22.0：按估算用量清理](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/DataCleanupService.kt#L202-L227)
+- [Measure 0.22.0：上传报文和请求 ID](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/exporter/NetworkClient.kt#L100-L164)
+- [Measure 0.22.0：响应分类](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/exporter/HttpUrlConnectionClient.kt#L262-L269)
+- [self-host v0.13.0：逐事件和附件校验](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/ingest/measure/event.go#L725-L759)
+- [self-host v0.14.0：解析 ART 转储](https://github.com/measure-sh/measure/blob/b57fddec14d8abfdb7942e87b9685b74eb8fe52b/backend/ingest-worker/measure/event.go#L332-L360)
+- [self-host 迁移版本顺序](https://measure.sh/docs/hosting/migration-guides)
+- [Sentry 自托管与 SaaS 差异](https://develop.sentry.dev/self-hosted/)
+- [OkHttp 3.14.7：RealCall、CacheInterceptor 与 EventListener](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/3.14.7/okhttp-3.14.7-sources.jar)
+- [JankStats 的平台差异](https://developer.android.com/topic/performance/jankstats)
+- [Macrobenchmark 的测试模块与目标包](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
+- [Measure Android 0.18.0：HttpURLConnection 自动采集](https://github.com/measure-sh/measure/releases/tag/android-v0.18.0)
+- [Measure Android 0.19.0 源码](https://repo.maven.apache.org/maven2/sh/measure/measure-android/0.19.0/measure-android-0.19.0-sources.jar)
+- [Measure 插件 0.13.0 源码](https://plugins.gradle.org/m2/sh/measure/sh.measure.android.gradle.gradle.plugin/0.13.0/sh.measure.android.gradle.gradle.plugin-0.13.0-sources.jar)
+- [Measure 0.22.0：初始化与导出](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/MeasureInternal.kt#L58-L128)
+- [Measure 0.22.0：配置缓存与刷新](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/config/ConfigLoader.kt#L28-L86)
+- [Measure 0.22.0：HTTP 采集过滤](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/config/ConfigProvider.kt#L176-L221)
+- [Firebase Crashlytics：Android 退出记录](https://github.com/firebase/firebase-android-sdk/blob/0c383a4cebad3491d1a3b2ffeee3b5c2db233990/firebase-crashlytics/src/main/java/com/google/firebase/crashlytics/internal/common/CrashlyticsController.java#L1080-L1100)
+- [Firebase Crashlytics：NDK](https://firebase.google.com/docs/crashlytics/ndk-reports)
+- [Sentry：致命 ANR](https://docs.sentry.io/platforms/android/responsiveness/fatal-anrs/)
+- [Sentry：NDK 接入](https://docs.sentry.io/platforms/android/configuration/using-ndk/)
