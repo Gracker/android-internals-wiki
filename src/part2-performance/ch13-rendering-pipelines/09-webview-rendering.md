@@ -150,7 +150,14 @@ sources:
   role: SurfaceTexture消费端语义
 - type: primary
   path: https://perfetto.dev/docs/data-sources/frametimeline
-  role: 宿主与独立Surface采集覆盖
+  role: Android 12 起的 FrameTimeline 采集范围；文档注明暂不支持 SurfaceView
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp
+  role: 用 SurfaceFrame 和 DisplayFrame 的 token 关联图层帧与显示帧
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp
+  role: 区分显示设备的 present fence 和各图层的 release fence
+last_body_apply_at: '2026-12-17T19:19:12+08:00'
 last_idle_audit_at: '2026-07-27T14:35:45+08:00'
 last_verified: '2026-10-24'
 last_verified_against: android-17.0.0_r1 (WebView.java, WebViewFactory.java, WebViewUpdateServiceImpl2.java, WebChromeClient.java, WebViewClient.java, WebViewFunctor.h, WebViewFunctorManager.cpp, TextureView.java, DeferredLayerUpdater.cpp, SurfaceFlinger.cpp) / Chromium 4e18c703f7cd950c890e14105da8eff42192af6a (architecture, DrawFn, AwContents, BrowserViewRenderer, HardwareRenderer, OverlayProcessorWebView, ImageReaderGLOwner) / AndroidX WebKit 1.16.0 docs / android17-6.18-2026-06_r6 (dma-buf.c, dma-fence.c, sync_file.c)
