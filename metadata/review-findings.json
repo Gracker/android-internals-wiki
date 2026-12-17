@@ -22906,6 +22906,73 @@
       "summary": "帧查询的输入条件和状态覆盖容易被误读",
       "type": "frame-window",
       "updated_at": "2026-12-17T11:00:09.992625+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "补充 present_type 与丢弃分支、显示帧端点回退及版本分界。用合成事件执行正文 SQL，验证已丢弃和正常帧均可连到同一显示帧，缺失连线时保留应用行。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-120557-50dc04fc",
+      "created_at": "2026-12-17T12:18:01.076790+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-120557-50dc04fc",
+      "details": "显示帧 token 和连线也可能关联 dropped 帧；DisplayFrame 的 actual 结束点还有无效 present 时间的回退分支。Android 11 的排查清单提前要求读取 Android 12 的 DisplayFrame。",
+      "id": "finding-ch02-01-frametimeline-flow-present",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp",
+        "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/protos/perfetto/trace/android/frame_timeline_event.proto",
+        "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/proto/frame_timeline_event_parser.cc"
+      ],
+      "status": "fixed",
+      "summary": "FrameTimeline 排查没有区分 flow 关联、被覆盖的 SurfaceFrame 和实际呈现",
+      "type": "trace-interpretation",
+      "updated_at": "2026-12-17T12:24:20.758767+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "按 Android 17 的写入点和指标差值修正，标出 animation / insets_animation、首绘单列与相对预算，保留监测限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-120557-50dc04fc",
+      "created_at": "2026-12-17T12:18:01.140744+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-120557-50dc04fc",
+      "details": "ANIMATION_DURATION 的结束点在两类回调之后；UNKNOWN_DELAY_DURATION 起算于 intended VSync。首绘标记和 DEADLINE 的时长含义也影响卡顿统计。",
+      "id": "finding-ch02-01-animation-insets-endpoints",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Choreographer.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/FrameInfo.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java"
+      ],
+      "status": "fixed",
+      "summary": "FrameMetrics 动画区间未区分普通动画与 Insets，起始等待容易归因过度",
+      "type": "metric-scope",
+      "updated_at": "2026-12-17T12:24:20.826122+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
+      "close_note": "补出正速率、逐帧重报、显式值与速度候选比较的适用分支及实际呈现核对方法，保留 QPR1、HAL、AndroidX 与设备配置边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-120557-50dc04fc",
+      "created_at": "2026-12-17T12:18:01.202916+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-120557-50dc04fc",
+      "details": "同一 View 的数值偏好与速度候选需先比较，速度写入、映射查询和根窗口投票有不同门槛。",
+      "id": "finding-ch02-01-arr-view-vote-gates",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Display.java"
+      ],
+      "status": "fixed",
+      "summary": "速度上报与帧率投票之间缺少 View 附着、开关和显式偏好的条件",
+      "type": "api-boundary",
+      "updated_at": "2026-12-17T12:24:20.893564+08:00"
     }
   ],
   "schema_version": 1
