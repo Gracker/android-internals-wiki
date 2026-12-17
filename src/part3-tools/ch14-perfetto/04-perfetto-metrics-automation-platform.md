@@ -62,7 +62,8 @@ tags:
   - ai-assistant
   - sql-guardrail
   - observability
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-17T17:41:26+08:00'
 related_chapters:
 - '14.2'
 - '14.7'
@@ -110,7 +111,9 @@ PerfettoSQL 还定义了 `CREATE PERFETTO MACRO`，在查询执行前展开表�
 
 本文源码基线和 v57.2 的命令帮助都把 v1 指标标为 soft deprecated：已有指标与命令行兼容接口继续工作，官方不再为这套体系增加新功能或新指标，新项目应使用 Trace Summarization。两者的 SQL 能力接近，输出契约差异很大，我们选型时主要看这一部分。
 
-v1 指标要求每个团队维护独立的输出 protobuf（消息类型由 `.proto` 文件定义，textproto 是消息实例的文本表示）；Trace Summarization 则统一输出 `TraceSummary`，并在规格中声明维度、数值列、单位和极性。这里的维度是进程名、场景这类分组字段，极性说明数值升高或降低哪一侧更好。有了统一的结构，批量处理、仪表板和长期性能回归追踪才好接上。
+自定义 v1 指标时，团队要在 `.proto` 文件里定义并维护输出所用的 protobuf 消息类型。比如，进程名字段叫什么、用什么类型，由这个文件规定。textproto 则用文本表示一条具体的消息，写出字段名和对应的值。
+
+Trace Summarization 统一输出 `TraceSummary`。写指标规格时，除了指定维度和数值列，还可以注明单位和极性。这里的维度是进程名、场景这类分组字段，极性说明数值升高或降低哪一侧更好。有了统一的结构，批量处理、仪表板和长期性能回归追踪才好接上。
 
 一个可维护的选择顺序如下：
 
@@ -410,7 +413,7 @@ Perfetto UI 擅长对一份轨迹做交互诊断。工作区、查询页和调�
 
 Python 侧的入口是 `pip`：`pip install perfetto` 会安装 Perfetto Python 客户端。客户端默认按包内 prebuilt manifest 下载固定的 Trace Processor，也允许显式指定二进制。Python 包版本号与原生二进制版本号是两回事：例如本次复核的 `perfetto==0.57.2` 包内清单固定的是原生 v56.1。实际运行哪个版本，我们要看显式指定的二进制。
 
-所以本文示例的 `tools/perfetto/trace_processor` 应放置并验证所选 v57.2 二进制。Pandas 示例还需安装 `pandas`。CI（持续集成）更适合固定 Python 依赖和二进制摘要。摘要就是用来确认文件内容未变的哈希值，应与版本一起写入报告。
+所以本文示例的 `tools/perfetto/trace_processor` 应放置并验证所选 v57.2 二进制。Pandas 示例还需安装 `pandas`。在 CI 里，建议同时固定 Python 依赖版本和 Trace Processor 二进制文件的摘要。摘要就是用来确认文件内容未变的哈希值，应与版本一起写入报告。
 
 下面的示例使用指定二进制查询 `slice` 表中最长的正时长事件：
 
