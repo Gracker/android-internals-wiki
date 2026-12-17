@@ -22690,6 +22690,106 @@
       "summary": "同档选择“内存占用最大”未给比较指标；终止日志的 dma-buf 数值未交代读取失败时填零。",
       "type": "measurement-boundary",
       "updated_at": "2026-12-17T08:48:36.169566+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "对照 MemoryLimiter.java、JNI 的 setLimits/resetLimits/testAnonSwap 和 AMS dump，区分 configured、ignored、disabled、写入余量与内部阈值。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-100557-1a43acf3",
+      "created_at": "2026-12-17T10:13:32.102788+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-100557-1a43acf3",
+      "details": "核对原生监控与 swap 开关、跳过写入和写 max 的区别、高水位后的余量及组合阈值。",
+      "id": "AIW-4.10-P2-memorylimiter-runtime-limits",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-100557-20261217-100557-1a43acf3-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/jni/com_android_server_am_MemoryLimiter.cpp"
+      ],
+      "status": "fixed",
+      "summary": "4.10.9 把进程状态对应的配置当成了 cgroup 生效值",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-17T10:23:41.202249+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "核对 API 36/37 及 r1 的服务和动态注册路径，补齐作用域、Executor、冻结、强引用、注销与未解包转发条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-100557-1a43acf3",
+      "created_at": "2026-12-17T10:13:32.168540+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-100557-1a43acf3",
+      "details": "区分静态服务和 API 37 运行时注册的线程、可用期与注销；限定权限分支及文档转发。",
+      "id": "AIW-4.10-P2-appfunctions-static-dispatch",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-100557-20261217-100557-1a43acf3-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/core/java/android/app/appfunctions/AppFunctionManager.java"
+      ],
+      "status": "fixed",
+      "summary": "4.10.7 把服务绑定与主线程回调泛化到所有 App Functions",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-17T10:23:41.266722+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "拆开用途与存储位置，按同时存活的副本核算峰值；核对页记账，复算权重和 KV 教学示例。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-100557-1a43acf3",
+      "created_at": "2026-12-17T10:13:32.241539+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-100557-1a43acf3",
+      "details": "用途、分配器与驱动统计会重叠；分阶段说明如何对照实际驻留，避免把示例权重字节数当成 RSS。",
+      "id": "AIW-4.10-P2-inference-accounting-overlap",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-100557-20261217-100557-1a43acf3-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "kernel/common/Documentation/filesystems/proc.rst"
+      ],
+      "status": "fixed",
+      "summary": "4.10.8 的进程可见内存等式可能把同一份分配算两次",
+      "type": "accounting-scope",
+      "updated_at": "2026-12-17T10:23:41.331495+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "按 ContentResolver.java:1644–1651,1740–1757 说明文件片段异常，并给出 AssetFileDescriptor 读取方法。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-100557-1a43acf3",
+      "created_at": "2026-12-17T10:13:32.309187+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-100557-1a43acf3",
+      "details": "核实 Provider 返回文件片段时的失败条件和流式读取方式。",
+      "id": "AIW-4.10-P2-provider-subsection",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-100557-20261217-100557-1a43acf3-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/core/java/android/content/ContentResolver.java"
+      ],
+      "status": "fixed",
+      "summary": "4.10.6 并列的两个打开接口不能互换读取文件片段",
+      "type": "api-boundary",
+      "updated_at": "2026-12-17T10:23:41.396371+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "按 SharedMemory.java:219–250,266–305 增加映射前预算检查，核准接口异常与 libcutils 后端选择条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-100557-1a43acf3",
+      "created_at": "2026-12-17T10:13:32.378345+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-100557-1a43acf3",
+      "details": "说明 mapReadOnly 的范围、映射前如何按预算拒绝过大的共享区，以及 memfd 与 ashmem 的选择条件。",
+      "id": "AIW-4.10-P2-sharedmemory-receive-size",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-100557-20261217-100557-1a43acf3-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/core/java/android/os/SharedMemory.java"
+      ],
+      "status": "fixed",
+      "summary": "4.10.4 示例映射整块区域后才检查长度，缺少接收预算与异常边界",
+      "type": "sample-scope",
+      "updated_at": "2026-12-17T10:23:41.460808+08:00"
     }
   ],
   "schema_version": 1
