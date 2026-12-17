@@ -24306,6 +24306,24 @@
       "summary": "16.5 受保护括注与图内状态标签构成 rank 结构下限：最差 H2「性能基线与回归检测」3.9 = 「证据不足」回归状态标签 3 处（L451 判定步骤第 5 条、L453 inconclusive（证据不足）受保护括注、L458 图注——SVG ch16-05-17 可见标签即「通过 / 阻断 / 证据不足」）+ 受保护括注「控制限（历史波动边界）」L465；第 7 轮 aiw-chinese-rewrite 清掉 2 处「完成边界」与 6 行 ≥2 分号长句后本文仍在 rank --top 20 --exclude-days 3 第 12 行（第 20 行 1.9）；需人工决定状态标签措辞（正文、图注、SVG 一起改）或豁免该语境，之后再被选中时直接 close needs-human-review 引用本 finding",
       "type": "style-gloss",
       "updated_at": "2026-12-18T06:38:38.334826+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
+      "created_at": "2026-12-18T07:38:54.440757+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261218-073057-cn-rewrite-2ba0d41046ebfa1a",
+      "details": "第 7 轮 aiw-chinese-rewrite（20261218-073057-cn-rewrite-2ba0d41046ebfa1a；此前 changed 轮：20261009-223034 → b28d31b0a、20261020-003020 → 0fb1581d8、20261023-093020 → 0497d8f6f、20261209-020018 → 379a626ba、20261212-060018 → 06c7dbe54、20261215-070007（第六轮，只在 Obsidian 报告里记了地板、未开 finding）；另有 1 轮已退役的 deepseek 轮 20261007-130032）。本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0、banned 0、long_paras 0；改写前正文已无 >80 汉字或 ≥2 分号的句子，无 >220 汉字段落，标题与表格此前已清过审计词。本轮做了 9 处改动：4 处括号后多余空格（其中 L198「DNS（域名解析） 解析」、L427「字段是否允许空值的 nullable（是否允许空值） 规则」顺手删掉与括注重复的正文词）；3 个原先没有讲述者的 H4（「Trace / profile：还原时间与资源关系」L212、「本地缓冲」L454、「上传」L460）各补 1 处「我们」；L765 场景表前补 1 句只复述表头、不带计数的引导句；L1042 APMPlus 四个短断言句用「；…则…」并成两句（文字不变）。GPT 一轮 ok=false，1 条第 5 类意见（L420 删掉「`schema_version`（事件结构版本）」这条与后文正文逐字重复的括注），按合同改回原句后 compare 仍 pass，未再送审。唯一改善杠杆是「我们」+3（71→74），diff +10/−8。\n最差 H2「客户端信号、采集架构与选型维度」score 2.0 = regloss 2（本轮改写后行号）：\n1) ABI ×2（H2 内）：L220「ABI（Application Binary Interface，原生二进制接口）」/ L242「ABI（应用二进制接口，此处主要指 `arm64-v8a` 等 CPU 架构）」。\n2) PSS ×2：L197「PSS（按共享比例折算的内存）」/ L487「PSS（Proportional Set Size，按共享比例分摊后的进程物理内存）」。\n全文 regloss 4 的另外 2 处不计入任何可排名 H2 的分（导语 cjk 79 不可排名；H2-3 内 ABI 只出现 1 次）：\n3) ANR ×2：导语 L100「ANR（Application Not Responding）」/ H2-1 L116「ANR（Application Not Responding，应用无响应）」。\n4) ABI ×3：H2-3 L1044「ABI（此处主要指 `arm64-v8a` 等 CPU 架构）」。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（ABI / PSS / ANR 在正文里到处都是），所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前改后都在第 16 行（2.0），第 20 行阈值 1.6（前 15 行多为 iCloud 重复文件 * 2.md / * 3.md）；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-55c656d03293 / finding-d75f95e4d904 的处理，在非 cn-rewrite 提交里：ABI 保留 L220 的完整释义，L242 把括注并入正文（例如「更依赖 ABI——此处主要指 `arm64-v8a` 等 CPU 架构——、动态链接器…」）或改裸术语，L1044 改裸术语；PSS 把 L487 的完整释义前移到首次出现的 L197、L487 改裸术语（或 L197 保留短释义、L487 改裸术语，二选一）；ANR 把 L116 的完整释义前移到导语 L100、L116 改裸术语。合并后最差 H2 降到 0.0、全文 regloss 0，本章退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+N。另：冻结表格数据列里仍有「文档口径」「口径」「证据」「边界」等 19 处，图 ch17-01-01 的 SVG 标签仍显示「按需取得深证据」，正文已改用「材料 / 记录 / 定义」，是否同步图与表留给人工决定（第六轮报告已记）。",
+      "id": "finding-f2c385efd43b",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261218-073057-cn-rewrite-2ba0d41046ebfa1a）",
+        "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-073057-cn-rewrite-2ba0d41046ebfa1a.evidence.json"
+      ],
+      "status": "open",
+      "summary": "17.1 受保护括注构成 rank 结构下限（最差 H2「客户端信号、采集架构与选型维度」2.0 = ABI L220/L242 与 PSS L197/L487 两组同术语不同解释的括注；全文 regloss 4 还含导语 ANR L100/L116 与 H2-3 的 ABI L1044），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 --exclude-days 3 第 16 行（第 20 行阈值 1.6），每次 cooldown 后被重新选中只换来「我们」+3；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-18T07:38:54.440757+08:00"
     }
   ],
   "schema_version": 1
