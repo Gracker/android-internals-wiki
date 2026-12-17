@@ -21325,6 +21325,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "close_note": "合并 slot、mutable Bitmap 和 jank type 的重复释义，按图层范围说明 Offscreen 裁剪。区分拿到 slot 与安全写回 buffer、App 完成与显示呈现。依据 android-17.0.0_r1 的 IGraphicBufferProducer.h:214–236、BufferQueueConsumer.cpp:561–574、Bitmap.java:628–635/2723–2736、FrameTimeline.cpp:1215–1238/1260–1264 及 Compose UI 1.11.4 GraphicsLayerScope.kt:215–220。详见 logs/rework/2026-12-17-20261217-133557-rework-1244ab57-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261217-133557-rework-1244ab57",
       "created_at": "2026-12-16T08:43:00.766881+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-083057-cn-rewrite-1244ab57be9ccbae",
@@ -21335,10 +21338,10 @@
       "source_paths": [
         "agent-run"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "ch02-rendering/04 的 style_lint rank 残留全是 compare 冻结的同术语双括注（slot / mutable Bitmap / jank type）与括注内文「图层边界」，改写车道无法合并",
       "type": "style-gloss",
-      "updated_at": "2026-12-16T08:43:00.766881+08:00"
+      "updated_at": "2026-12-17T13:44:50.413407+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/01-stability-metrics-aggregation-attribution.md",
