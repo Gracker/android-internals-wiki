@@ -23299,6 +23299,99 @@
       "summary": "17.2 受保护括注构成 rank 结构下限（最差 H2「btrace 运行时 Hook 与方法采样」3.0 = AGP、GC、mangled symbol 三组同术语不同解释的括注；另一 H2「应用 Trace API 与埋点边界」1.0 = APM 一组；另有 FrameTimeline / category / variant 三组跨 H2 双释义），第 6 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 36 行、选择器口径第 15 行（前面全是 iCloud 副本），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-17T15:25:00.716211+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "created_at": "2026-12-17T16:17:53.815078+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-160557-d2d8eec1",
+      "details": "核对 AppExitCollector、AttachmentType 与两版 ingest 校验，追踪 HTTP 400 后的批次处置和升级前提。",
+      "id": "finding-17-4-measure-ingest-schema",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-160557-20261217-160557-d2d8eec1-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://repo.maven.apache.org/maven2/sh/measure/measure-android/0.22.0/measure-android-0.22.0-sources.jar",
+        "https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/event/event.go#L813-L817",
+        "https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/event/attachment.go#L90-L99",
+        "https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/ingest/measure/event.go#L935-L943"
+      ],
+      "status": "open",
+      "summary": "试点把 SDK 0.22.0 与 self-host v0.13.0 配成一套，历史 ANR 和部分 profile 附件会被拒收",
+      "type": "version-compatibility",
+      "updated_at": "2026-12-17T16:17:53.815078+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "created_at": "2026-12-17T16:17:53.879143+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-160557-d2d8eec1",
+      "details": "OkHttpHook 在初始化前直接返回；DokitWeakNetworkInterceptor 只看单例开关和类型，不筛选 URL 或方法。",
+      "id": "finding-17-4-dokit-weak-scope",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-160557-20261217-160557-d2d8eec1-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://repo.maven.apache.org/maven2/io/github/didi/dokit/dokitx/3.7.11/dokitx-3.7.11-sources.jar"
+      ],
+      "status": "open",
+      "summary": "弱网示例暗示可按单个 GET 开启，未隔离同进程其他写请求",
+      "type": "unsafe-test-scope",
+      "updated_at": "2026-12-17T16:17:53.879143+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "created_at": "2026-12-17T16:17:53.941546+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-160557-d2d8eec1",
+      "details": "核对退出时间、系统触发顺序、SDK 启停、关联与采样，给出缺失时的检查路径。",
+      "id": "finding-17-4-measure-anr-clock",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-160557-20261217-160557-d2d8eec1-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://repo.maven.apache.org/maven2/sh/measure/measure-android/0.22.0/measure-android-0.22.0-sources.jar",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#943",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#42"
+      ],
+      "status": "open",
+      "summary": "历史 ANR 把退出时间当作发生时刻，未区分平台回调与退出记录的产生条件",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-17T16:17:53.941546+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "created_at": "2026-12-17T16:17:54.003426+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-160557-d2d8eec1",
+      "details": "复查 PerformanceDataManager、NetworkManager、BlockMonitorManager、TimeCounterManager 与 DataPickManager，区分平台和构建版本条件。",
+      "id": "finding-17-4-dokit-runtime-limits",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-160557-20261217-160557-d2d8eec1-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://repo.maven.apache.org/maven2/io/github/didi/dokit/dokitx/3.7.11/dokitx-3.7.11-sources.jar",
+        "https://developer.android.com/build/releases/gradle-plugin-api-updates"
+      ],
+      "status": "open",
+      "summary": "DoKit 面板的计数来源、TimeCounter 互斥和统计上传开关范围不准确",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-17T16:17:54.003426+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "created_at": "2026-12-17T16:17:54.065383+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-160557-d2d8eec1",
+      "details": "核对 SignalStore、DataCleanupService、配置刷新及采集开关；区分固定发布物和新版文档。",
+      "id": "finding-17-4-measure-storage-policy",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-160557-20261217-160557-d2d8eec1-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://repo.maven.apache.org/maven2/sh/measure/measure-android/0.22.0/measure-android-0.22.0-sources.jar",
+        "https://measure.sh/docs/getting-started/android",
+        "https://measure.sh/docs/error-monitoring"
+      ],
+      "status": "open",
+      "summary": "把磁盘清理估算值写成硬上限，混用新旧接入条件和采集默认值",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-17T16:17:54.065383+08:00"
     }
   ],
   "schema_version": 1
