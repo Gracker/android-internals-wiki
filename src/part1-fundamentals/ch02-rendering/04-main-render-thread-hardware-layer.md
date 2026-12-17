@@ -1,22 +1,23 @@
 ---
 title: MainThread、RenderThread 与 Hardware Layer
 chapter: '2.4'
-status: ready-for-review
+status: finalized
 section: '2.4'
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
-last_verified: '2026-11-13'
-last_verified_against: AOSP android-17.0.0_r1 frameworks/base HWUI/View/animation; frameworks/native BufferQueue/BLAST; Compose UI 1.11.4 graphicsLayer; android17-6.18-2026-06_r6 kernel scheduler; historical tags only for version evolution
+last_verified: '2026-12-17'
+last_verified_against: AOSP android-17.0.0_r1 frameworks/base HWUI/View/animation/ADPF, frameworks/native BufferQueue/BLAST/SurfaceFlinger, Perfetto and public SDK; Compose UI 1.11.4 graphicsLayer; android17-6.18-2026-06_r6 scheduler and dma-buf; historical tags only for version evolution
 confidence: medium
 last_idle_audit_at: '2026-11-13T14:41:54+08:00'
 last_rework_at: '2026-12-17T13:43:03+08:00'
 last_deep_review_at: '2026-12-17T16:49:06+08:00'
 last_source_verified_at: '2026-12-17'
 verification_scope_note: >-
-  2026-12-17 spot-check covered Android 17 BufferQueue slot reuse and release fences,
-  Bitmap mutability and uploads, FrameTimeline jank type, and Compose UI 1.11.4 offscreen clipping.
-  Additional Android 17 checks: View recording, HWUI buffer prefetch and image pinning,
-  GL/Vulkan submission, layer creation and redraw, FrameTimeline tokens and GPU_DURATION.
-  2026-11-13 source spot-check covered Android 17 animation drivers and hidden APIs, DrawFrameTask/CanvasContext, Hardware Layer allocation and promotion, and App FrameTimeline semantics; no device benchmark or full kernel/Compose re-verification
+  Android 17 source checks cover View recording and animation drivers, DrawFrameTask wakeups,
+  image pinning and Bitmap uploads, GL/Vulkan submission, slot reuse, unsignaled latching,
+  FrameTimeline and GPU_DURATION, hint session accounting and headroom availability,
+  Hardware Layer promotion, allocation, damage, debug overlays, TextureView and PixelCopy.
+  Compose UI 1.11.4 and kernel checks are scoped to the cited code. SQL tested on synthetic
+  traces only; no device benchmarks, vendor driver validation or full historical survey.
 sources:
 - type: aosp
   path: platform/frameworks/base/libs/hwui/renderthread/RenderThread.cpp
@@ -86,6 +87,21 @@ sources:
   path: platform/frameworks/native/libs/gui/include/gui/IGraphicBufferProducer.h
 - type: aosp
   path: platform/frameworks/native/services/surfaceflinger/Scheduler/FrameTimeline.cpp
+- type: aosp
+  path: platform/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
+- type: aosp
+  path: platform/frameworks/native/services/surfaceflinger/FrontEnd/RequestedLayerState.cpp
+- type: aosp
+  path: platform/frameworks/native/services/surfaceflinger/FrontEnd/TransactionHandler.cpp
+- type: aosp
+  path: platform/frameworks/base/core/java/android/os/health/SystemHealthManager.java
+- type: aosp
+  path: platform/frameworks/base/libs/hwui/pipeline/skia/RenderNodeDrawable.cpp
+- type: aosp
+  path: platform/packages/apps/Settings/src/com/android/settings/development/HardwareLayersUpdatesPreferenceController.java
+- type: kernel
+  path: kernel/common/drivers/dma-buf/sync_file.c
+  ref: android17-6.18-2026-06_r6
 - type: aosp
   path: platform/external/perfetto/docs/data-sources/frametimeline.md
 - type: kernel
@@ -211,9 +227,10 @@ flowchart LR
     P --> D["CanvasContext::draw&#40;&#41;<br/>HWUI / Skia 后端"]
     D --> B["Surface / BLASTBufferQueue<br/>queueBuffer + Producer completion fence"]
     D --> G["GPU 异步执行"]
-    B --> F["SurfaceFlinger<br/>latch / compose"]
-    G -. "signal acquire fence" .-> F
-    F --> H["HWC / Display"]
+    B --> F["SurfaceFlinger<br/>检查 transaction / latch"]
+    F --> C["合成与显示<br/>读取 buffer 内容"]
+    G -. "acquire fence 约束读取" .-> C
+    C --> H["HWC / Display"]
     P -. "满足提前解锁条件" .-> U
 ```
 
@@ -458,33 +475,16 @@ void CanvasContext::draw(bool solelyTextureViewUpdates) {
 
 ### Fence：先按“谁等待谁”来命名
 
-读 fence 相关 slice 之前，我们先按“谁等待谁”给 fence 命名：同一个 fence 沿着 Producer/Consumer 传递时，名称会随观察方变化。下面的时间线说明两种常见方向：
+如果在 Trace 里看到 SurfaceFlinger 已经 latch，能不能据此认定 App 的 GPU 工作已经结束？不能。我们先看同一块 buffer 上的两条读写依赖：
 
-```text
-Producer / RenderThread
-  dequeueBuffer(slot, release fence)
-      │ 等 Consumer 结束对旧内容的使用
-      ▼
-  GPU 写入新内容
-      │
-  queueBuffer(slot, input fence)
-      │ input fence 描述 Producer 写入完成
-      ▼
-Consumer / BLAST / SurfaceFlinger
-  acquireBuffer → 把 input fence 作为 acquire fence
-      │ 使用内容前遵守 acquire fence
-      ▼
-  latch / compose / present
-      │ 使用结束后产生 release 信息
-      └────────────────────────────→ slot 后续可供 Producer 复用
-```
+| 谁要访问 buffer | fence 从哪里来 | 什么时候可以访问 |
+|:---|:---|:---|
+| Consumer 读新内容 | Producer 随 `queueBuffer()` 提交的 input fence，到 Consumer 侧叫 acquire fence | Producer 写完才可以读。BLAST 可以先取得 `BufferItem`，把 fence 随 buffer 交给 SurfaceFlinger |
+| Producer 覆盖旧内容 | Consumer 归还 slot 时交回的 release fence，复用原 buffer 时由 `dequeueBuffer()` 返回 | Consumer 读完才可以写。拿到 slot 时，这条 fence 可能还没发出信号 |
 
-从 Producer 视角看：
+在 Android 17 的 `AutoSingleLayer` 模式下，SurfaceFlinger 可以在 acquire fence 发信号前选中 buffer。`shouldLatchUnsignaled()` 要求事务只更新一个 Layer、是这批事务中的第一笔，且当前没有使用 early VSync 配置。`isSimpleBufferUpdate()` 还要确认是简单的 buffer 更新，比如同时改变位置或 alpha 就不符合条件。即使提前选中，实际读取像素时仍得满足 acquire fence 的依赖。
 
-- 拿到 slot 后，Producer 何时能改写对应的 buffer，要看 `dequeueBuffer()` 返回的 fence；
-- 提交 buffer 后，Consumer 何时能读取新内容，要看 `queueBuffer()` 携带的 input fence。
-
-从 Consumer 视角看，后一条 fence 就是 acquire fence。反过来，Consumer 交还 slot 时，对旧内容的异步读取可能还没结束。如果返回的 release fence 还没发出信号，Producer 即使拿到了这个 slot，也得等信号发出后才能改写原来的 buffer。SurfaceFlinger/HWC 的 present fence 描述显示管线的提交完成进度。我们分析 trace 时，先把 fence 的生产者、等待者和所保护的 buffer 写清楚，再讨论耗时。
+Perfetto 里如果出现 `fence unsignaled try allowLatchUnsignaled`，说明这笔事务进入了候选范围。`TransactionHandler::applyUnsignaledBufferTransaction()` 最后还会检查：如果已经选了其他事务，就不会再取这笔。要判断它何时显示，继续查对应的 DisplayFrame 和 present fence，别把这条候选记录当成 latch 或 present 的时间。
 
 #### buffer 数量由哪些配置决定
 
@@ -576,9 +576,13 @@ Perfetto 中可把 UI 的 animation 回调、traversal 与 RT 的 `prepareAndDra
 
 ### ADPF：性能提示与频率的关系
 
-trace 里出现 hint session 更新时，我们紧接着要问的是频率有没有跟上来。先看 ADPF（Android Dynamic Performance Framework）是什么：它让应用或系统组件向平台提供性能目标与实际工作时长。`CanvasContext.cpp` 通过 `HintSessionWrapper` 更新目标工作时长并上报帧的实际工作时长，这条 HWUI hint session（持续提交性能提示的会话）路径在 AOSP Android 14 源码中已经能看到。Android 16 增加的 CPU/GPU headroom API 则用于查询距离性能上限还有多少余量，我们把它和 hint session 当作两套 API 分别看。
+Trace 里有 ADPF（Android Dynamic Performance Framework）的性能提示，CPU 就提频了吗？要回答这个问题，先分清 HWUI 上报的工作时长和 CPU 实际运行的时间。
 
-ADPF 是系统调度与电源策略的提示输入：收到提示后，系统仍会综合温控、功耗、并发负载和设备策略。所以看到 hint session 更新，我们先核对频率与 idle（CPU 空闲状态） counter（频率与空闲状态轨道）、线程运行位置、GPU 工作和帧结果。CPU/GPU 频率有没有提升、帧是否按时，由这些数据回答。
+AOSP Android 14 已经用 `HintSessionWrapper` 上报工作时长。Android 17 的 `CanvasContext::draw()` 把 `WorkloadTarget` 交给这个封装来更新会话的目标时长。`didDraw` 为真时，HWUI 从帧开始到统计点的时长里扣除本帧的 dequeue 时长和 `mIdleDuration`，再扣除同步延迟与上次 dequeue 时长中较小的一个，才把结果交给 `reportActualWorkDuration()`。这里的 `mIdleDuration` 由 RT 动画回调按帧时间计算，和 CPU 空闲状态无关。会话初始化失败或时长超出有效范围时，相应的上报会跳过。
+
+提示只给调度和电源策略提供参考。温控、功耗、并发负载和设备策略都会影响结果。我们要核对线程在哪个 CPU 上运行、对应的频率和空闲状态，再看 GPU 工作和这一帧是否按时完成。
+
+Android 16（API 36）起，`SystemHealthManager.getCpuHeadroom()` 和 `getGpuHeadroom()` 可以查询估算的剩余算力，不能用来确认某次提示是否生效。设备不支持相应查询时会抛出 `UnsupportedOperationException`；暂时取不到数据时可能返回 `Float.NaN`，别把它当成余量为零。查询涉及同步 Binder 调用，首次调用可能更慢，短于最小查询间隔还可能拿到缓存结果。不要在 UI 线程或 RenderThread 上调用或等结果。
 
 ### Perfetto：沿同一个 VSync ID 找证据
 
@@ -619,15 +623,15 @@ UI 线程上看到的只是等待，`syncFrameState` 的工作本身运行在 Re
 
 #### 第四步：继续追 buffer、GPU 与显示
 
-从 App actual 切片沿 flow 连线找到对应的 DisplayFrame。查 `actual_frame_timeline_slice` 时，用 App 行里的 `display_frame_token` 关联显示帧，别拿 `surface_frame_token` 直接去匹配。没有对应连线时，先检查丢帧状态和采集数据，再核对这些事件：
+从 App actual 切片沿 flow 连线找到对应的 DisplayFrame。查 `actual_frame_timeline_slice` 时，拿 App 行里的 `display_frame_token` 去匹配 SurfaceFlinger 的 DisplayFrame 行。同一次合成里，多个 App 行可能共用这个值。不要拿 `surface_frame_token` 去匹配显示帧。没有对应连线时，先检查丢帧状态和采集数据，再核对这些事件：
 
-- App 进程的 BufferQueue/BLAST slot 状态；
-- `BufferTX - <layerName>`、transaction ready 与 latch；
-- Producer completion/acquire/release fence；
-- GPU queue、GPU completion 与厂商提供的 busy/counter（忙碌状态或硬件计数器）；
-- SurfaceFlinger composition、HWC present 和 FrameTimeline DisplayFrame。
+- App 进程的 BufferQueue slot 状态，以及 BLAST 的 `acquireNextBufferLocked`、`releaseBuffer`；
+- SurfaceFlinger 收到 transaction 的时间、就绪检查和 latch；
+- Producer 写入完成的 acquire fence，以及保护后续复用的 release fence；
+- GPU 队列、完成时间和设备提供的忙碌率等硬件计数器；
+- SurfaceFlinger 合成、HWC present 和 FrameTimeline DisplayFrame。
 
-`queueBuffer()`、BLAST acquire、SurfaceFlinger 收到 transaction、latch、GPU 完成和 present 是不同事件，把它们摆到同一条时间轴上，延迟落在哪个所有权环节就清楚了。
+例如，`queueBuffer()` 按时返回，SurfaceFlinger 也已 latch，但 acquire fence 很晚才发信号。这时还得回头查 App 的 GPU 队列和它等待的依赖，不能把 latch 到 present 的整段时间都算给 SurfaceFlinger。
 
 #### 一条可移植性较高的 SQL 起点
 
@@ -697,7 +701,9 @@ hardware layer（把 View 内容缓存为可复用纹理的硬件层）适合内
 
 `FrameMetrics` 从 API 24 提供，`GPU_DURATION` 从 API 31 才有。Android 17 用 `GPU_COMPLETED` 减去 `COMMAND_SUBMISSION_COMPLETED`，单位为纳秒。`getMetric()` 返回 `-1` 表示数据不可用。
 
-这两个时间戳怎么来的？`CanvasContext::draw()` 取后端报告的提交时间和 `SwapBuffers` 时间戳中较晚的一个，记为 `CommandSubmissionCompleted`。收到 Surface 统计回调并找到对应帧时，`onSurfaceStatsAvailable()` 再取 acquire 完成时间和 `CommandSubmissionCompleted` 中较晚的一个，记为 `GpuCompleted`。如果需要交换 buffer 却不接收这类回调，HWUI 会用 `FrameCompleted` 填入 `GpuCompleted`。所以这个差值不能直接当成 GPU 忙于执行本帧命令的时长。
+这两个时间戳怎么来的？`CanvasContext::draw()` 取后端报告的提交时间和 `SwapBuffers` 时间戳中较晚的一个，记为 `CommandSubmissionCompleted`。
+
+如果 SurfaceFlinger 提前 latch，Surface 统计回调里拿到的可能还是一条 fence。`onSurfaceStatsAvailable()` 会等它发信号，再取信号时间。找到对应帧后，HWUI 把 acquire 完成时间和 `CommandSubmissionCompleted` 中较晚的一个记为 `GpuCompleted`。如果需要交换 buffer 却不接收这类回调，HWUI 会用 `FrameCompleted` 填入 `GpuCompleted`。所以这个差值不能直接当成 GPU 忙于执行本帧命令的时长。这里等的 acquire fence 和前面 `waitOnFences()` 等的线程池任务也要分开看。
 
 “GPU utilization（利用率）接近 100%”也要结合频率与采样周期解读：低频运行时的高利用率和满频饱和含义不同；某些 counter 还混合 App、SurfaceFlinger 和其他进程工作。优化时保持刷新率、分辨率、场景、温度和固件一致。
 
@@ -913,7 +919,9 @@ Software Layer 的 Bitmap 在硬件加速窗口中仍需成为 GPU 可采样资�
 
 `View.buildLayer()` 内部仍会为软件层调用 `buildDrawingCache(true)`，但公开的 `buildDrawingCache()` 和它的布尔参数重载从 API 28 起都已废弃。硬件加速窗口里手动建这份缓存，可能多做一次软件绘制并占用内存。动画需要临时层时用 `setLayerType()`。
 
-如果只想给小块 View 做软件快照，可以用 Bitmap 创建 Canvas，再调用 `view.draw(canvas)`，但硬件 Bitmap、实时阴影和轮廓裁剪等效果可能不兼容。要截取窗口内容，API 26 起可用 `PixelCopy.request()` 的 Window 重载。先确认 DecorView 已有 Surface 且至少绘制过一次，否则可能抛出异常或收到失败回调。
+如果只想给一小块 View 做软件快照，可以用 Bitmap 创建 Canvas，再调用 `view.draw(canvas)`。这种方式可能无法还原硬件 Bitmap、实时阴影和轮廓裁剪，`TextureView` 的外部内容也画不出来。
+
+要截取窗口内容，API 26 起可以用 `PixelCopy.request()` 的 Window 重载。先确认窗口有 DecorView 和有效的 Surface，至少绘制过一次再请求复制，否则可能抛出 `IllegalArgumentException` 或收到失败回调。目标 Bitmap 必须可变且未回收，前面提到的 `Bitmap.Config.HARDWARE` 不能用作复制目标。
 
 ### `buildLayer()`：显式预建的调用链
 
@@ -964,48 +972,43 @@ public void buildLayer() {
 // AOSP android-17.0.0_r1
 bool fitsOnLayer() const {
     const DeviceInfo* deviceInfo = DeviceInfo::get();
-    return mWidth <= deviceInfo->maxTextureSize()
-            && mHeight <= deviceInfo->maxTextureSize()
-            && mWidth > 0 && mHeight > 0;
+    return mPrimitiveFields.mWidth <= deviceInfo->maxTextureSize() &&
+           mPrimitiveFields.mHeight <= deviceInfo->maxTextureSize() &&
+           mPrimitiveFields.mWidth > 0 && mPrimitiveFields.mHeight > 0;
 }
 
 bool promotedToLayer() const {
-    return mLayerProperties.mType == LayerType::None
-            && fitsOnLayer()
-            && (mNeedLayerForFunctors
-                || mLayerProperties.mImageFilter != nullptr
-                || mLayerProperties.getStretchEffect().requiresLayer()
-                || (!MathUtils::isZero(mAlpha)
-                    && mAlpha < 1
-                    && mHasOverlappingRendering));
+    return mLayerProperties.mType == LayerType::None && fitsOnLayer() &&
+           (mComputedFields.mNeedLayerForFunctors || mLayerProperties.mImageFilter != nullptr ||
+            mLayerProperties.getStretchEffect().requiresLayer() ||
+            (!MathUtils::isZero(mPrimitiveFields.mAlpha) && mPrimitiveFields.mAlpha < 1 &&
+             mPrimitiveFields.mHasOverlappingRendering));
 }
 
 LayerType effectiveLayerType() const {
-    return promotedToLayer()
-            ? LayerType::RenderLayer
-            : mLayerProperties.mType;
+    return CC_UNLIKELY(promotedToLayer()) ? LayerType::RenderLayer : mLayerProperties.mType;
 }
 ```
 
-摘录中的字段名做了类成员前缀压缩，条件与源码一致。自动升层覆盖四类情况，我们逐条看：
+显式类型为 `None`、宽高都大于零且不超过最大纹理尺寸时，以下条件满足一条就会请求升层：
 
-- functor（由外部渲染组件交给 HWUI 执行的绘制回调）需要隔离；
+- functor（外部渲染组件交给 HWUI 执行的绘制回调）需要隔离；
 - 设置了 `ImageFilter` 图像滤镜；
-- 需要 `StretchEffect` 拉伸效果；
-- 非零半透明 alpha 与 overlapping rendering（子树中的绘制内容彼此重叠）同时成立。
-
-尺寸超过最大纹理限制时，这条 RenderLayer 路径就走不通了。
+- `StretchEffect` 要求使用离屏层；
+- alpha 小于 1、按 `MathUtils::isZero()` 判断不为零，且节点声明内容可能重叠。
 
 <!-- gracker-diagram: ch02-04-auto-layer-conditions -->
 ![自动升层由语义条件触发](../../assets/diagrams/ch02/ch02-04-auto-layer-conditions.png)
 
-图：自动升层要求显式类型为 None、尺寸适合，并至少满足一个效果条件。半透明 alpha 这一分支还要求有重叠绘制。这些条件决定是否请求离屏层，不保证分配成功或后续能复用。
+图：半透明只是一种升层条件。即使没有重叠绘制的声明，滤镜等其他条件也可能触发升层。满足条件不保证分配成功或后续能复用。
 
 #### `hasOverlappingRendering()` 为什么重要
 
-把 alpha 直接乘到每条绘制操作上，和先把整棵子树画到离屏层、再对整体乘 alpha，在重叠区域会得到不同结果。View 声明没有 overlapping rendering 时，HWUI 有机会直接调制每条绘制指令的 alpha，避免创建离屏 buffer。
+比如文字画在背景图上，分别给文字和背景乘 alpha，和先把两者画到离屏层、再对整体乘 alpha，文字覆盖的区域可能看起来不一样。内容互不重叠时，HWUI 才有机会直接给每条绘制指令乘 alpha，省掉为透明度单独建的层。
 
-自定义 View 只有在语义可靠时才应让 `hasOverlappingRendering()` 返回 `false`。错误声明可能改变视觉结果，这个返回值因此同时承担正确性语义；我们调整它之前，先确认子树内没有重叠内容。
+Android 17 的 `promotedToLayer()` 读的是节点上的标记，并不逐个像素检查有没有重叠。`View.hasOverlappingRendering()` 从 API 16 提供，默认返回 `true`。API 24 起，调用过 `forceHasOverlappingRendering()` 的 View 会优先采用指定值，重写 `hasOverlappingRendering()` 也改变不了它。`View.setDisplayListProperties()` 把 `getHasOverlappingRendering()` 返回的有效值写进 RenderNode。
+
+所以，自定义 View 做淡入淡出时，如果看不到内容重叠却发生了升层，先查这个有效值。只有确认背景、内容和子 View 等在动画期间都不会重叠，才考虑声明 `false`，否则可能改变画面。
 
 #### `RenderNode.setUseCompositingLayer()`
 
@@ -1092,11 +1095,9 @@ H = ceil(h / 64) × 64
 
 首次建立要创建或取得 layer surface，并把整个有效 dirty 区域栅格化。对只使用一次的内容，这一步还增加一轮离屏 render pass（向一个渲染目标提交的一组 GPU 绘制）和一次把结果合成回窗口的工作。
 
-多帧复用带来的节省能否抵消建层成本，我们要比较的是：
+比如给一棵内容不变的子树做平移动画，我们可以在同一台设备上跑两遍：一遍保持 `LAYER_TYPE_NONE`，一遍用 `withLayer()`。从动画准备开始录，先看建层有没有拖慢第一帧，再看后续帧有没有反复出现同一节点的 `drawLayer`，最后比较整段动画错过 deadline 的情况。只截取动画中段，容易漏掉最贵的那次建层。
 
-`多帧直接重放子树的成本 - 多帧复用 layer 的成本 > 首次建立 + 额外内存/合成成本`
-
-这个不等式没有跨设备固定阈值。刷新率、分辨率、GPU、Skia backend、内容复杂度和复用帧数都会改变结果。
+内存单独比较，不能和帧耗时相加。即使两次都没掉帧，也要看多占了多少图形内存。刷新率、分辨率、GPU、Skia 后端、子树复杂度和复用帧数都会影响判断，没有跨设备通用的建层阈值。
 
 #### 3. 内容重绘
 
@@ -1199,7 +1200,11 @@ HWUI 侧我们可以关注这些线索：
 
 #### “显示硬件层更新”的用途与局限
 
-开发者选项中的“显示硬件层更新”（Show hardware layer updates）会在 hardware layer 更新时闪色，适合快速确认某一区域是否持续更新；耗时、GPU 工作和内存它都给不了，我们的最终结论仍要回到 Perfetto 与设备内存数据。
+打开开发者选项里的“显示硬件层更新”（Show hardware layer updates），看到整块区域闪绿，不一定是整层都重画了。
+
+Android 17 的 `SkiaPipeline::renderLayerImpl()` 按 `layerDamage` 限制绘制范围，并把 `hasRenderedSinceRepaint` 置为 `false`。重绘后第一次把这层画回去时，`RenderNodeDrawable::drawContent()` 把标记改回 `true`。如果打开了调试开关，它还会按节点宽高叠一层半透明绿色。
+
+所以，闪绿能帮我们找到反复更新的节点，却量不出实际重绘面积。要查 HWUI 限定的重绘范围，可以在 `renderLayerImpl()` 记录 `layerDamage`。要测耗时和内存，关掉闪色再采集 Perfetto 和设备内存数据。
 
 ### RenderEffect 与 Hardware Layer
 
@@ -1228,9 +1233,9 @@ Compose UI 1.11.4 的核心语义是：
 |:---|:---|:---|
 | `Auto` | 默认；alpha < 1 或在 Android 12+ 设置 RenderEffect 等条件会使用 offscreen | 由参数决定，不能只看 modifier 名称 |
 | `Offscreen` | 总是先渲染到离屏 buffer，再合成到目标 | 增加内存、render pass 和边界裁剪 |
-| `ModulateAlpha` | 把 alpha 调制到每条绘制指令；无 RenderEffect 时可避免 alpha 离屏 | 重叠内容可能得到不同视觉结果 |
+| `ModulateAlpha` | 把 alpha 乘到每条绘制指令上，避免单为 alpha 创建离屏层 | 内容重叠时，结果可能和整层混合不同 |
 
-Compose 默认的混合模式是 `SrcOver`（源内容覆盖到目标内容之上的默认混合模式）。除 `CompositingStrategy.Offscreen` 外，1.11.4 的 `GraphicsLayerScope` 还规定：非 `SrcOver` 的 `blendMode` 和非空 `colorFilter` 都会强制离屏，行为等价于 Offscreen；`Auto` 仍可能离屏，会根据 alpha、RenderEffect 和这些合成属性选择中间 buffer。
+选了 `ModulateAlpha` 也可能看到离屏绘制。先查有没有生效的 `RenderEffect`，以及是否正在做需要离屏层的越界滚动效果。再查 `GraphicsLayerScope` 的两个属性：在 Compose UI 1.11.4 中，`blendMode` 只要不是默认的 `SrcOver`（源内容覆盖目标），或者 `colorFilter` 不为 `null`，都会强制离屏，效果等同于 `Offscreen`。
 
 下面的代码显式要求 Offscreen，适合需要把 `BlendMode` 限制在当前 composable 内容范围内的场景：
 
@@ -1255,7 +1260,7 @@ Box(
 - 两者最终都进入宿主窗口 buffer；
 - HWC 通常只能把宿主 App Window 当成一个 SurfaceFlinger Layer 处理。
 
-`TextureView` 的 `getLayerType()` 固定返回 `LAYER_TYPE_HARDWARE`，`setLayerType()` 忽略类型，只更新 Paint，`buildLayer()` 也不做预建。这个返回值不能用来判断是否有独立的 HWC overlay。外部 Producer 入队、SurfaceTexture 获取 buffer 或 fence 等待的问题，要沿输入路径排查。
+`TextureView` 只能在硬件加速窗口里显示外部内容，软件绘制时不会画出这部分内容。它的 `getLayerType()` 固定返回 `LAYER_TYPE_HARDWARE`，`setLayerType()` 忽略类型，只更新 Paint，`buildLayer()` 也不做预建。把它设成 `LAYER_TYPE_SOFTWARE` 解决不了软件截图缺图的问题，返回的层类型也说明不了 HWC 是否分配了独立 overlay。外部 Producer 入队、SurfaceTexture 获取 buffer 或 fence 等待的问题，要沿输入路径排查。
 
 ### 常见误解
 
@@ -1359,6 +1364,12 @@ Compose 的 `graphicsLayer`、`CompositingStrategy` 与 `rememberGraphicsLayer()
 - [api-versions.xml](https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/current/public/data/api-versions.xml#20355)
 - [frame_timeline_event_parser.cc](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/proto/frame_timeline_event_parser.cc#394)
 - [FrameTimeline.cpp](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#481)
+- [SurfaceFlinger：acquire fence 未就绪时的事务检查](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp#5442)
+- [RequestedLayerState：简单 buffer 更新的条件](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/RequestedLayerState.cpp#708)
+- [TransactionHandler：何时选取候选事务](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/TransactionHandler.cpp#118)
+- [SystemHealthManager：CPU 与 GPU headroom 查询限制](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java#151)
+- [PixelCopy：Window 与目标 Bitmap 检查](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/view/PixelCopy.java#256)
+- [RenderNodeDrawable：显示硬件层更新](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/RenderNodeDrawable.cpp#378)
 
 #### Kernel
 
