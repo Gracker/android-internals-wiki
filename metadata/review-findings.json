@@ -23791,6 +23791,106 @@
       "summary": "检测任务执行、共享清理和 Log.wtf 对调用方的影响未区分",
       "type": "detector-lifecycle",
       "updated_at": "2026-12-17T18:56:04.640509+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "close_note": "按 SurfaceFlinger.cpp:5442-5455、5543-5577 与 TransactionHandler.cpp:118-139 改图和读写依赖表。补充未发信号的候选事务与 Surface 统计回调实际等 fence 的分支。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-200557-c6a59585",
+      "created_at": "2026-12-17T20:12:02.325553+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-200557-c6a59585",
+      "details": "Android 17 AutoSingleLayer 允许满足条件的事务在 fence 未就绪时被选取。需要区分选取、读取、归还和覆盖。",
+      "id": "AIW-2.4-SF-LATCH-FENCE-ORDER",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "android-17.0.0_r1:frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp"
+      ],
+      "status": "fixed",
+      "summary": "时序图把 acquire fence 发信号画成 latch 的前提，容易把候选事务当成已上屏。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-17T20:16:31.824647+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "close_note": "恢复 RenderProperties.h:545-562 原字段与条件；对照 View.java:19883-19936、25112-25114 说明默认 true、API 24 强制值优先以及有效值的传递。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-200557-c6a59585",
+      "created_at": "2026-12-17T20:12:02.388985+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-200557-c6a59585",
+      "details": "核对 View 默认值、强制覆盖及 RenderProperties 的实际判断。",
+      "id": "AIW-2.4-HWUI-OVERLAP-DECLARATION",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "android-17.0.0_r1:frameworks/base/libs/hwui/RenderProperties.h"
+      ],
+      "status": "fixed",
+      "summary": "自动升层条件把重叠声明写成像素是否实际重叠，压缩后的字段名也无法直接回查。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-17T20:16:31.889752+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "close_note": "按 SystemHealthManager.java:151-181、232-259、331-358 补齐 API 36、同步调用、缓存、不可用与不支持的区别。核对 CanvasContext.cpp:913-929 的工作时长统计。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-200557-c6a59585",
+      "created_at": "2026-12-17T20:12:02.452638+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-200557-c6a59585",
+      "details": "区分 HWUI 的工作时长上报与应用主动查询，避免在关键线程等待结果。",
+      "id": "AIW-2.4-ADPF-HEADROOM-AVAILABILITY",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "android-17.0.0_r1:frameworks/base/core/java/android/os/health/SystemHealthManager.java"
+      ],
+      "status": "fixed",
+      "summary": "介绍 headroom 时漏掉设备支持、同步 Binder 和结果不可用的约束。",
+      "type": "api-boundary",
+      "updated_at": "2026-12-17T20:16:31.956560+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "close_note": "用同场景首帧和后续帧的 A/B 对照取代混算。SkiaPipeline.cpp:81-107 与 RenderNodeDrawable.cpp:244、378-383 表明 damage 限制绘制，闪色按节点 bounds。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-200557-c6a59585",
+      "created_at": "2026-12-17T20:12:02.515178+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-200557-c6a59585",
+      "details": "按动画阶段比较帧结果，结合渲染节点范围、damage 和资源分配判断。",
+      "id": "AIW-2.4-LAYER-COST-OBSERVATION",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "android-17.0.0_r1:frameworks/base/libs/hwui/pipeline/skia/RenderNodeDrawable.cpp"
+      ],
+      "status": "fixed",
+      "summary": "建层成本不等式混合耗时和内存，闪色说明没有区分节点范围和实际重画区域。",
+      "type": "diagnostics",
+      "updated_at": "2026-12-17T20:16:32.021674+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "close_note": "按 PixelCopy.java:241-300、Bitmap.java:628-635、TextureView.java:45-46、370-396 写明复制目标、窗口状态与软件绘制限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-200557-c6a59585",
+      "created_at": "2026-12-17T20:12:02.578138+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-200557-c6a59585",
+      "details": "明确 PixelCopy 的目标必须可变且未回收，以及软件路径无法画出 TextureView 外部内容。",
+      "id": "AIW-2.4-WINDOW-COPY-TEXTURE-BOUNDARY",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "android-17.0.0_r1:frameworks/base/graphics/java/android/view/PixelCopy.java"
+      ],
+      "status": "fixed",
+      "summary": "截图与 TextureView 说明缺少目标 Bitmap 和软件绘制限制。",
+      "type": "api-boundary",
+      "updated_at": "2026-12-17T20:16:32.090939+08:00"
     }
   ],
   "schema_version": 1
