@@ -22973,6 +22973,21 @@
       "summary": "速度上报与帧率投票之间缺少 View 附着、开关和显式偏好的条件",
       "type": "api-boundary",
       "updated_at": "2026-12-17T12:24:20.893564+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "created_at": "2026-12-17T12:26:00.482519+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261217-120057-cn-rewrite-f013e101a5d8cc3d",
+      "details": "第三轮 aiw-chinese-rewrite（20261217-120057-cn-rewrite-f013e101a5d8cc3d；此前 changed 轮：20261013-000033 → 6df3d2092、20261210-180018 → aa249026f，另有 1 轮已退役的 deepseek 轮 20261006-170034；2026-12-17 body-apply ad7f69838 新增 Crashlytics 堆快照小节后本章重回 rank 窗口）确认的结构下限。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。改写前：最差 H2「HPROF 生成、传输与引用图」2.18 = 2×neg 0.59（3 处：L1189 不代表 / L1191 不能回到崩溃时刻补采 / L1222 不能据此排除泄漏）+ regloss 1；「按 Java、Native、图形与映射选择工具」1.33 = 2×neg 0.11（L622 不能据此排除泄漏）+ jargon 0.11（L776 崩溃证据）+ regloss 1。本轮把 4 处否定改成正面陈述、证据→记录、参考资料「版本边界」→「版本差异」、两个标题去「边界」、HPROF H2 开头悬空冒号（定义段移到表格之前）、49 行分号拆句（55 个拆分点）、14 处「） 」多余空格、「我们」26→55；全文 neg 0.29→0、jargon 0.14→0、regloss 2→2；两个可排名 H2 都降到 1.0 = regloss 地板。rank --top 60 --exclude-days 3：改后第 60 行（1.0），第 20 行阈值 1.9，本章已退出选择窗口；若 cutoff 下探到 1.0，再选中时只剩「我们」+1 这一杠杆。\nregloss 地板（本轮改写后行号）：\n1) arena ×2：L337「arena（批量管理内存的预留区）」/ L499「arena（为批量管理内存而申请的内存区）」——同义不同文，分属两个 H2。\n2) UID ×2：L955「UID（Linux 用来标识用户身份的数字）」/ L1025「UID（系统服务使用的身份）」——第二处窄化为系统服务 UID，语义不同，两条都应保留。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（arena / UID 在正文里仍出现），所以本车道删不了也合并不了。建议人工或 rework 车道在非 cn-rewrite 提交里：arena 保留 L337，L499 改为裸术语（或把 L499 括注改成与 L337 相同文字后删掉）；UID 保留 L955，L1025 的括注并入正文（例如「系统服务使用的 UID」）。合并后两个可排名 H2 都降到 0.0。",
+      "id": "finding-eda42788de5c",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "15.3 两组同义不同文的重复括注构成 rank 结构下限（arena L337/L499、UID L955/L1025，两个可排名 H2 均 1.0 = regloss 1）；neg/jargon 已清零，再被选中时只剩「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-17T12:26:00.482519+08:00"
     }
   ],
   "schema_version": 1
