@@ -9795,6 +9795,30 @@
       "status": "appended",
       "title": "最近 Android 有什么更新：Android Dev Summit 2026 技术解读Android Studio"
     },
+    "source/juejin-android/2026-12-18-76933584-AI 时代，我们都将成为通才型开发者：只.md": {
+      "chapter": "待分类",
+      "entry_id": "5790e8aa09e154e7",
+      "last_appended": "2026-12-18T05:25:57.503678+08:00",
+      "last_seen": "2026-12-18T05:25:57.503678+08:00",
+      "mtime": 1797539143.7748652,
+      "score": 13,
+      "sha256": "9f901f58384a9880a8977219dc135e95be181346f52707778bc659bf8858f60b",
+      "size": 8022,
+      "status": "appended",
+      "title": "AI 时代，我们都将成为通才型开发者：只懂 Android，已经不够了AI 时代，我们都将成为通才 大家好，今天分享的主"
+    },
+    "source/juejin-android/2026-12-18-77135722-移动开发周报 ：一句话出 App、低端机.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "74b567b9a5631a42",
+      "last_appended": "2026-12-18T05:25:57.503678+08:00",
+      "last_seen": "2026-12-18T05:25:57.503678+08:00",
+      "mtime": 1797539143.7733448,
+      "score": 17,
+      "sha256": "a877ecdf618febaff59161b19ae6abda99b74ed0927e80dfceca7483a886665d",
+      "size": 9009,
+      "status": "appended",
+      "title": "移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码前言 这周 Android AI 圈刷屏最🔥的 5"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -14018,24 +14042,24 @@
     }
   },
   "last_report": {
-    "appended": 3,
-    "considered": 3,
-    "cutoff": "2026-12-16T05:20:57.665085+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-17.md",
+    "appended": 2,
+    "considered": 2,
+    "cutoff": "2026-12-17T05:20:57.712284+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-18.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2822,
+    "scanned": 2824,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1457,
       "path": 36,
-      "unchanged": 1326
+      "unchanged": 1329
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-17T05:25:57.712284+08:00",
+  "last_run_at": "2026-12-18T05:25:57.503678+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }

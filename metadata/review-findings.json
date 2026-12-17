@@ -24270,6 +24270,24 @@
       "summary": "临时非计量能力缺少 API 30 边界，应用侧查询缺少权限和订阅范围限制。",
       "type": "api-availability",
       "updated_at": "2026-12-17T22:48:40.730984+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "created_at": "2026-12-18T00:44:19.419450+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261218-003057-cn-rewrite-65bfff0c4de42bc9",
+      "details": "第 5 轮 aiw-chinese-rewrite（20261218-003057-cn-rewrite-65bfff0c4de42bc9；此前 cn-rewrite 提交：9df4500a3 2026-12-14、e5f6b05c0 2026-12-11、5daca568b 2026-10-21、7f6e4367f 2026-10-14；另有 12-15 aiw-polish-idle-audit 提交 8761ee539 补入已核实材料，计数否定随之回到 0.69/1k）复核确认的结构下限。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮清掉全部 5 个计数否定（L500 remember 生命周期、L553 回调次数与手势、L574 prefetchScheduler、L621 1.13.0 缓存窗口、L816 1.13.0 开关对照），并把 Compose 库基线折进导语单行引用块、删掉 L687 的「Android 17 平台」默认平台复读；我们 31→43；diff +22/−22；GPT 审查 {\"ok\": true} 一轮。改后全文 neg 0、jargon 0.08（1 处在 RecyclerView H2 的受保护括注 beyond-bounds（越过当前布局边界）内）、banned 0、long_paras 0。\n最差 H2「LazyList 组合、测量与预取」score 2.38→1.00 = regloss 1（本轮改写后行号）：\n1) DSL ×2：L435「DSL（声明列表用的配置语法）」（H3「1. LazyLayout 每次滚动会做什么」首段）/ L557「DSL（用于声明列表结构的配置语法）」（H3「6. 项目切分与尺寸对首屏的影响」首段）。L872 检查清单里的「一个 DSL 项目」是裸术语，不计。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（DSL 在正文多处出现），所以本车道删不了、也合并不了。rank --top 60 --exclude-days 3：改前第 16 行（2.4），改后不在前 60 行（第 60 行 1.0，第 20 行阈值 1.7），本章已退出选择窗口；只有阈值降到 1.0 以下时才会再被选中。\n建议人工或 rework 车道比照 finding-55c656d03293 / finding-d75f95e4d904 的处理，在非 cn-rewrite 提交里：保留 L435 的首次解释，L557 改为裸术语（「`LazyLayout` 的虚拟化单位是 DSL 中的一个 `item`」）或改成与 L435 逐字相同的括注。合并后最差 H2 降到 0.0；在此之前若再次选中本章，建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-23553887124a",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261218-003057-cn-rewrite-65bfff0c4de42bc9）",
+        "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-003057-cn-rewrite-65bfff0c4de42bc9.evidence.json"
+      ],
+      "status": "open",
+      "summary": "22.2 受保护括注构成 rank 结构下限（最差 H2「LazyList 组合、测量与预取」1.0 = DSL 一组同术语不同解释的括注 L435「DSL（声明列表用的配置语法）」/ L557「DSL（用于声明列表结构的配置语法）」）；第 5 轮 aiw-chinese-rewrite 清掉全部 5 个计数否定后本章已不在 rank --top 60 --exclude-days 3 内（第 20 行阈值 1.7）；需在非车道提交里合并括注对，之后再被选中时直接 close needs-human-review 引用本 finding",
+      "type": "style-gloss",
+      "updated_at": "2026-12-18T00:44:19.419450+08:00"
     }
   ],
   "schema_version": 1
