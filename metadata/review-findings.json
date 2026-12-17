@@ -24077,6 +24077,104 @@
       "summary": "将复用设计写成已降低临时 SQL 占比，并把不含可执行 SQL 的投影说成截断版 SQL。",
       "type": "evidence-scope",
       "updated_at": "2026-12-17T20:54:59.290228+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md",
+      "close_note": "Android 17 行为变更指南及三份 r1 队列源码：区分 target 37 默认无锁路径和 Legacy 的 mMessages、needWake，补上测试库迁移与地址证据要求。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-220557-2c504cb3",
+      "created_at": "2026-12-17T22:15:19.308013+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-220557-2c504cb3",
+      "details": "需要区分 targetSdk 37 的默认行为和 Legacy 的等待、唤醒路径，避免把旧字段当作当前队列状态或伪共享证据。",
+      "id": "AIW-5.8-P1-mq-target37",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-220557-20261217-220557-2c504cb3-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md"
+      ],
+      "status": "verified",
+      "summary": "MessageQueue 案例缺少 Android 17 无锁队列的启用条件和 mMessages 兼容语义",
+      "type": "version-boundary",
+      "updated_at": "2026-12-17T22:25:26.689072+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md",
+      "close_note": "核对官方创建、确认与 Macrobenchmark 指南及插件源码，分开规则生成和消费；两组 APK 只改变 DEX 布局开关，组内复用各自产物，补齐诊断、编译重置和真机条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-220557-2c504cb3",
+      "created_at": "2026-12-17T22:15:19.373820+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-220557-2c504cb3",
+      "details": "区分生成规则和消费规则的变体，明确两组 release 产物如何只改变布局开关，说明真机复测时的编译与进程状态。",
+      "id": "AIW-5.8-P1-startup-layout-ab",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-220557-20261217-220557-2c504cb3-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md"
+      ],
+      "status": "verified",
+      "summary": "构建期 DEX 布局 A/B 不能在两组共用同一个 APK",
+      "type": "measurement",
+      "updated_at": "2026-12-17T22:25:26.763769+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md",
+      "close_note": "对照 r1 事件表、stat/record 参数和 android17-6.18 PMUv3 映射；统一应用和用户态范围，补充授权、运行时间和栈回溯条件，按 task_mmu.c 修正页统计名。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-220557-2c504cb3",
+      "created_at": "2026-12-17T22:15:19.439247+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-220557-2c504cb3",
+      "details": "核对通用事件在 arm_pmuv3 的映射、--verbose、应用授权及 DWARF 限制；修正 AnonHugePages 和 FilePmdMapped 的实际拼写。",
+      "id": "AIW-5.8-P2-pmu-scope",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-220557-20261217-220557-2c504cb3-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md"
+      ],
+      "status": "verified",
+      "summary": "Simpleperf 计数和采样范围不一致，smaps 字段名有误",
+      "type": "measurement",
+      "updated_at": "2026-12-17T22:25:26.836983+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md",
+      "close_note": "改用 Arm 三份规格表，区分 sysfs 属性、编译期常量和 CWG 回退；通过两个 NDK 目标的布局断言及偏移计算，复核 12/40 为字段占比。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-220557-2c504cb3",
+      "created_at": "2026-12-17T22:15:19.506414+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-220557-2c504cb3",
+      "details": "替换失效的 109140 页面，给出查询设备拓扑的入口，区分对齐常量、实际共享范围与连续对象的字段比例。",
+      "id": "AIW-5.8-P2-cache-layout-bounds",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-220557-20261217-220557-2c504cb3-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md"
+      ],
+      "status": "verified",
+      "summary": "Arm 比较页失效，内核常量与字段占比容易被当成实机数据",
+      "type": "source-boundary",
+      "updated_at": "2026-12-17T22:25:26.913442+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/01-performance-principles-evidence-governance.md",
+      "created_at": "2026-12-17T22:19:07.983413+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261217-220057-cn-rewrite-4f1d4e134608e76e",
+      "details": "第 7 轮 aiw-chinese-rewrite（20261217-220057-cn-rewrite-4f1d4e134608e76e；此前 changed 轮：20261010-090034、20261018-190020、20261021-193020、20261208-203019、20261211-210018、20261214-213007，另有 2026-10-07 已退役的 deepseek 轮；2026-12-13 idle-audit bba4e61e1 补入 ProfileVerifier / SurfaceView 材料后又由第 6 轮清掉审计腔）复核确认的结构下限，与第 6 轮结论一致；第 6 轮只在 Obsidian 报告和 evidence 里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0.06（只剩 1 处术语括注）、jargon 0.06（只剩 1 处受保护括注）、banned 0、regloss 12、long_paras 0；正文无 >80 汉字或 ≥2 分号的句子，无 220 字以上段落，无「） 汉字」多余空格，表格与列表均有导语。本轮 17 处改动（diff +22/−13）：6 个原本没有正文、直接接 H4 / 列表的 H3 补一句不计数的导语（投入产出与性能预算 / 性能工程师的能力模型 / 交付前检查表 / 数据从哪里来 / 用户、开发者与研究者的关注点 / 从数据看排查优先级）；3 处衔接（freezer 段把 DeviceConfig 定义并入首句、重复提醒「“10 秒”只是默认值，不同设备可以改成别的数值」并入同一句的结果从句；预算术语段并入悬空的 Baseline Profile 定义句；数据生命周期段 schema 升版本句前补「回到表里的版本字段：」）；1 处长句拆分（system_server 崩溃案例，词不变）；1 处导语与列表之间的多余空行；「我们」86→98。GPT 审查 {\"ok\": true} 一轮。\n最差 H2「目标、指标、工具与实验设计」score 7.0 = regloss 7（本轮改写后行号）：\n1) TTID ×2：L179「TTID（Time to Initial Display）」 / L191「TTID（Time To Initial Display）」（只差 To / to 的大小写）。\n2) ANR ×2：L194「ANR（应用无响应）」 / L204「ANR（Application Not Responding，应用无响应）」。\n3) OOM ×3：L194「OOM（内存不足错误）」 / L309「OOM（Out of Memory，内存不足）」 / L405「OOM（内存不足）」。\n4) Macrobenchmark ×2：L203「Macrobenchmark（端到端性能基准测试）」 / L285「Macrobenchmark（从进程外测量完整用户交互）」。\n5) Android vitals ×2：L204「Android vitals（Google Play 汇总的线上质量数据）」 / L425「Android vitals（Play Console 汇总的应用质量指标）」。\n6) heap dump ×2：L309「heap dump（堆快照）」 / L389「heap dump（堆内对象及引用关系的快照）」。\n次差 H2「真实问题模式与证据要求」score 2.0 = regloss 2：\n7) owner ×3：L637「owner（管理任务生命周期的对象）」 / L650「owner（负责管理任务生命周期的对象）」 / L658「owner（持有注册关系的对象）」（第三处是“持有注册关系”的另一层意思）。\n第三 H2「基线、归因、门禁与长期治理」score 1.66 = regloss 1 + 否定 0.22 + 术语腔 0.22：\n8) WakeLock ×2：L1005「WakeLock（阻止设备部分休眠的锁）」 / L1048「WakeLock（阻止设备进入部分休眠状态的系统锁）」。\n9) L1093 工单终态术语括注「`cannot-reproduce`（无法复现）」，NEG 计数词「无法」在括注里。\n10) L915 受保护括注「指标合同（指标定义、分母、单位、采集范围和平台边界）」，JARGON 词「边界」在括注里，且是平台边界的技术义。\n另有 2 组跨 H2 的同术语异文括注，不计入单个 H2 的 rank 分，但计入全文 regloss 12：\n11) ProfileInstaller ×2：L313「ProfileInstaller（Jetpack profile 安装库）」 / L1180「ProfileInstaller（在设备上安装 Baseline Profile 的 AndroidX 库）」。\n12) slice ×2：L376「slice（自定义时间区间）」 / L599「slice（有起止时长的区间事件）」。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（TTID / ANR / OOM / Macrobenchmark / Android vitals / heap dump / owner / WakeLock / ProfileInstaller / slice 在正文里都多处出现），所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：最差 H2 在第 4 行（7.0），第二、三个 H2 在第 17 / 22 行（2.0 / 1.7），第 20 行阈值 1.9（由 iCloud 重名副本占着）；因此本章每次 3 天 cooldown 后都会再被选中，唯一 compare 杠杆是「我们」+1。\n建议人工或 rework 车道在非 cn-rewrite 提交里：TTID 两处统一为「Time To Initial Display」（官方大小写）；ANR 把完整释义「Application Not Responding，应用无响应」放到首次出现的 L194，L204 改裸术语；OOM 把「Out of Memory，内存不足」放到首次出现的 L194，L309 / L405 改裸术语；Macrobenchmark 统一为「从进程外测量完整用户交互」，L203 首次出现处保留释义、L285 改裸术语；Android vitals 保留 L204，L425 改裸术语；heap dump 保留更具体的「堆内对象及引用关系的快照」并放到首次出现处，另一处改裸术语；owner 保留 L637，L650 改裸术语，L658 改写为「按 API 约定和注册关系持有者的生命周期判断」避开术语加注；WakeLock 统一为「阻止设备进入部分休眠状态的系统锁」或 L1005 改裸术语；ProfileInstaller 保留 L313，L1180 改裸术语；slice 的 L599 改写为「子 slice（有起止时长的区间事件）」以外的说法，例如「子 slice 这类有起止时长的区间事件」。合并 1–6 后最差 H2 降到 0.0；再合并 7–8、10–12 并处理 L915 / L1093 两处括注后三个 H2 全部降到 0.0，本章退出 rank 列表。在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-333dd562efc4",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261217-220057-cn-rewrite-4f1d4e134608e76e.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261217-220057-cn-rewrite-4f1d4e134608e76e）",
+        "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261217-220057-cn-rewrite-4f1d4e134608e76e.evidence.json"
+      ],
+      "status": "open",
+      "summary": "16.1 rank 结构下限：最差 H2 7.0 全部来自同术语异文括注（TTID / ANR / OOM×2 / Macrobenchmark / Android vitals / heap dump），cn-rewrite 无法合并",
+      "type": "style-gloss",
+      "updated_at": "2026-12-17T22:19:07.983413+08:00"
     }
   ],
   "schema_version": 1
