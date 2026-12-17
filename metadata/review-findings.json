@@ -23150,6 +23150,155 @@
       "summary": "15.3 Crashlytics 预览版缺少访问、保留与堆范围限制",
       "type": "version-boundary",
       "updated_at": "2026-12-17T14:30:41.513914+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/03-wakelock-alarm-workmanager.md",
+      "close_note": "移除不必要的 inline，保留固定标签、超时和 finally。用 API 37.0 与 Kotlin 2.1.21 对照编译。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "created_at": "2026-12-17T15:00:46.614833+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "details": "移除不必要的 inline，保留固定标签、超时和 finally。用 API 37.0 与 Kotlin 2.1.21 对照编译。",
+      "id": "finding-25-3-wakelock-inline",
+      "log_path": "logs/audit/2026-12-17-20261217-143557-idle-audit-ece90a3d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://kotlinlang.org/docs/inline-functions.html",
+        "https://developer.android.com/develop/background-work/background-tasks/awake/wakelock/best-practices"
+      ],
+      "status": "verified",
+      "summary": "公开 inline 持锁函数引用 private 标签，Kotlin 编译失败。",
+      "type": "sample-compile",
+      "updated_at": "2026-12-17T15:00:46.686920+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/03-wakelock-alarm-workmanager.md",
+      "close_note": "按 r1 的窗口计算、配额分支和官方授权生命周期修订，区分重载及新装、恢复、升级与撤销。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "created_at": "2026-12-17T15:00:46.755675+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "details": "按 r1 的窗口计算、配额分支和官方授权生命周期修订，区分重载及新装、恢复、升级与撤销。",
+      "id": "finding-25-3-alarm-window-access",
+      "log_path": "logs/audit/2026-12-17-20261217-143557-idle-audit-ece90a3d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/background-work/services/alarms",
+        "https://developer.android.com/about/versions/14/changes/schedule-exact-alarms",
+        "frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java"
+      ],
+      "status": "verified",
+      "summary": "窗口下限、Listener 配额和精确 Alarm 资格检查缺少适用条件。",
+      "type": "platform-contract",
+      "updated_at": "2026-12-17T15:00:46.831299+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/03-wakelock-alarm-workmanager.md",
+      "close_note": "区分运行下限与构建下限：三份 AAR 的 minSdkVersion 为 23、minCompileSdk 为 35；API 37 示例另需对应平台。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "created_at": "2026-12-17T15:00:46.904145+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "details": "区分运行下限与构建下限：三份 AAR 的 minSdkVersion 为 23、minCompileSdk 为 35；API 37 示例另需对应平台。",
+      "id": "finding-25-3-work-2112-compile-sdk",
+      "log_path": "logs/audit/2026-12-17-20261217-143557-idle-audit-ece90a3d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/jetpack/androidx/releases/work",
+        "https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.11.2/work-runtime-2.11.2.aar",
+        "https://dl.google.com/dl/android/maven2/androidx/work/work-runtime-ktx/2.11.2/work-runtime-ktx-2.11.2.aar",
+        "https://dl.google.com/dl/android/maven2/androidx/work/work-multiprocess/2.11.2/work-multiprocess-2.11.2.aar"
+      ],
+      "status": "verified",
+      "summary": "通用 compileSdk 33 提示不足以满足示例所用 2.11.2 AAR。",
+      "type": "dependency-metadata",
+      "updated_at": "2026-12-17T15:00:46.974063+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/03-wakelock-alarm-workmanager.md",
+      "close_note": "对照 WorkerWrapper、Configuration 和系统调度适配层，解释周期重置、重启重排、协程执行器及可空网络。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "created_at": "2026-12-17T15:00:47.042563+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "details": "对照 WorkerWrapper、Configuration 和系统调度适配层，解释周期重置、重启重排、协程执行器及可空网络。",
+      "id": "finding-25-3-work-periodic-runtime",
+      "log_path": "logs/audit/2026-12-17-20261217-143557-idle-audit-ece90a3d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.11.2/work-runtime-2.11.2-sources.jar",
+        "https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/states"
+      ],
+      "status": "verified",
+      "summary": "一次性任务终态被套用到周期任务，重启调度、线程池和网络约束的描述也遗漏了实现分支。",
+      "type": "workmanager-contract",
+      "updated_at": "2026-12-17T15:00:47.112568+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/03-wakelock-alarm-workmanager.md",
+      "close_note": "补充加急约束及重试、前台信息、FGS 类型及启动失败和超时路径，标明 UIDT 适用版本。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "created_at": "2026-12-17T15:00:47.189228+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "details": "补充加急约束及重试、前台信息、FGS 类型及启动失败和超时路径，标明 UIDT 适用版本。",
+      "id": "finding-25-3-work-expedited-fgs",
+      "log_path": "logs/audit/2026-12-17-20261217-143557-idle-audit-ece90a3d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.11.2/work-runtime-2.11.2-sources.jar",
+        "https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work",
+        "https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running",
+        "https://developer.android.com/develop/background-work/background-tasks/uidt"
+      ],
+      "status": "verified",
+      "summary": "加急、长时 Worker 与 UIDT 选型未区分部分系统版本和失败条件。",
+      "type": "api-boundary",
+      "updated_at": "2026-12-17T15:00:47.265959+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/03-wakelock-alarm-workmanager.md",
+      "close_note": "对 stopReason 加 API 31 检查；按 API 35 区分平台追踪标签，分开处理当前原因哨兵值与历史、统计查询异常。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "created_at": "2026-12-17T15:00:47.336703+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-143557-idle-audit-ece90a3d",
+      "details": "对 stopReason 加 API 31 检查；按 API 35 区分平台追踪标签，分开处理当前原因哨兵值与历史、统计查询异常。",
+      "id": "finding-25-3-work-job-diagnostics",
+      "log_path": "logs/audit/2026-12-17-20261217-143557-idle-audit-ece90a3d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.11.2/work-runtime-2.11.2-sources.jar",
+        "frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobSchedulerService.java",
+        "https://developer.android.com/reference/android/app/job/JobScheduler"
+      ],
+      "status": "verified",
+      "summary": "WorkInfo.stopReason、Job 追踪标签和查询失效 Job 的说明缺少 API 或返回值边界。",
+      "type": "diagnostics",
+      "updated_at": "2026-12-17T15:00:47.407058+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-17T15:25:00.716211+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261217-150057-cn-rewrite-fe9bd304c54041c8",
+      "details": "第 6 轮 aiw-chinese-rewrite（20261217-150057-cn-rewrite-fe9bd304c54041c8；此前 changed 轮：20261010-160034、20261020-213020、20261031-140020、20261211-140018、20261214-143007）复核确认的结构下限。第 5 轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0.07（仅「dispatch 边界」技术用法）、banned 0、long_paras 0；正文已无 ≥2 分号的行，无括号后多余空格，无连续空行，所有表格均有 lead-in。本轮做了 75 处改动：64 个分号改句号/逗号（字词不变）、1 处段落拆分（构建期 / 运行时）、10 处「我们」（58→68）、1 处否定提醒改正面条件（L288）、1 处删去无对比的「Android 17 上的」（H2-3 导语）；diff +65/−63，GPT 审查 {\"ok\": true} 一轮。\n最差 H2「btrace 运行时 Hook 与方法采样」score 3.0 = regloss 3（本轮改写后行号）：\n1) mangled symbol ×2：L498「mangled symbol（编译器编码后的符号名）」/ L708「mangled symbol（编译器编码后的 C++ 符号名）」。\n2) GC ×2：L499「GC（垃圾回收）」/ L511「GC（garbage collection，垃圾回收）」。\n3) AGP ×2：L500「AGP（Android Gradle Plugin）」/ L505「AGP（Android Gradle Plugin，Android 构建插件）」。\n次差 H2「应用 Trace API 与埋点边界」score 1.0 = regloss 1：\n4) APM ×2：L391「APM（应用性能监控）」/ L401「APM（Application Performance Monitoring，应用性能监控）」。\n另有 3 组跨 H2 的同术语双释义（不计入单个 H2 的 rank 分，但计入全文 regloss 7）：\n5) FrameTimeline：L417「记录每帧生命周期的系统时间线」/ L629「帧是否按期限完成的系统时间线」。\n6) category：L383「要启用的一组 trace 事件」/ L583「要启用的 trace 事件组」。\n7) variant：L108「variant（针对 Android 的发布变体）」/ L775「variant（如 `debug`、`release`）」——L775 其实是句内举例而不是术语解释，但 TERM_GLOSS 同样把它记成第二处括注。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（mangled symbol / GC / AGP / APM 在正文里多处出现），所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 0：改前改后都在第 36 行（3.0），第 20 行为 4.0；选择器口径 rank --exclude-days 3：本文在第 15 行，前 14 行全是 iCloud 重名副本「* 2.md / * 3.md」（选择器无法解析、整行丢弃），第 20 行阈值 1.9。因此只要副本还在，本章每次 3 天 cooldown 后都会被选中，唯一 compare 杠杆是「我们」+1。\n建议人工或 rework 车道在非 cn-rewrite 提交里：mangled symbol 保留 L498、L708 改裸术语（或两处统一为「编译器编码后的 C++ 符号名」）；GC 两处统一为「GC（garbage collection，垃圾回收）」或 L511 改裸术语；AGP 两处统一为「AGP（Android Gradle Plugin，Android 构建插件）」或 L505 改裸术语；APM 两处统一为完整释义或 L401 改裸术语；FrameTimeline L629、category L583 改裸术语；variant L775 改写为「仍挂在旧的 variant/task 对象上（如 `debug`、`release`）」让括号不再紧跟术语。合并 1–4 后两个可排名 H2 都降到 0.0，本章退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-1e22d9a04963",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261217-150057-cn-rewrite-fe9bd304c54041c8.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261217-150057-cn-rewrite-fe9bd304c54041c8）"
+      ],
+      "status": "open",
+      "summary": "17.2 受保护括注构成 rank 结构下限（最差 H2「btrace 运行时 Hook 与方法采样」3.0 = AGP、GC、mangled symbol 三组同术语不同解释的括注；另一 H2「应用 Trace API 与埋点边界」1.0 = APM 一组；另有 FrameTimeline / category / variant 三组跨 H2 双释义），第 6 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 36 行、选择器口径第 15 行（前面全是 iCloud 副本），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-17T15:25:00.716211+08:00"
     }
   ],
   "schema_version": 1
