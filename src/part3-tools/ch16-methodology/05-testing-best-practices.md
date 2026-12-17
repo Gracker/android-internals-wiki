@@ -134,7 +134,7 @@ Macrobenchmark 的目标应用要尽量接近 release：
 
 `StartupMode.COLD` 会在每轮正式启动前终止目标进程；固定 1.4.1 的实现还尝试清理 shader cache 和内核页缓存，清理成功的程度要按版本、设备支持与日志核对。所以我们在报告里写“完全冷缓存”之前，先在日志里找到清理成功的依据。业务数据、登录和全新安装语义仍需另行定义。
 
-编译重置也可能影响数据：该版在 API 34+ 用 verify 与 clear-app-profiles；API 24～33 的 root 会话走编译 reset，非 root 则卸载重装且不保留 App data。所有模式的状态准备都要把这一步算进去；`None()` 走的也是上面这些平台路径，照样可能动到数据。
+编译重置也可能影响数据：该版在 API 34+ 用 verify 与 clear-app-profiles。API 24～33 的 root 会话走编译 reset，非 root 则卸载重装且不保留 App data。所有模式的状态准备都要把这一步算进去。`None()` 走的也是上面这些平台路径，照样可能动到数据。
 
 <!-- gracker-diagram: ch16-05-03-reset-data-boundary -->
 ![编译重置何时会清掉应用数据](../../assets/diagrams/ch16/ch16-05-03-reset-data-boundary.png)
@@ -153,7 +153,7 @@ Macrobenchmark 的目标应用要尽量接近 release：
 4. 超出门控条件时暂停并冷却，样本标记为环境无效；
 5. 保存每次运行的起止热状态与冷却时间。
 
-`cmd thermalservice override-status` 改写 `ThermalManagerService` 暴露的状态并通知 Framework，依赖这一状态的上层策略可能随之响应；Thermal HAL、内核和厂商引擎的真实热控制照常运转。拿覆盖后的状态制造“未降频”的性能基准，得到的数字只反映被改写的状态。测试回调后我们要执行对应 `reset`，并重新验收环境；至于传感器温度和 headroom 预测有没有被改写，要另外核对。
+`cmd thermalservice override-status` 改写 `ThermalManagerService` 暴露的状态并通知 Framework，依赖这一状态的上层策略可能随之响应。Thermal HAL、内核和厂商引擎的真实热控制照常运转。拿覆盖后的状态制造“未降频”的性能基准，得到的数字只反映被改写的状态。测试回调后我们要执行对应 `reset`，并重新验收环境。至于传感器温度和 headroom 预测有没有被改写，要另外核对。
 
 ### 峰值路径与热稳定态
 
@@ -242,7 +242,7 @@ CI 里通过 instrumentation（插桩测试运行） argument（插桩测试参�
 | 暂停 JobScheduler 启动 | <code>adb shell pm bg-dexopt-job --disable</code> | 取消已由 JobScheduler（系统任务调度器）启动的任务，并停止后续调度 |
 | 恢复调度 | <code>adb shell pm bg-dexopt-job --enable</code> | 重新调度后台 dexopt |
 
-`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。A17 的 `--disable` 状态在 `system_server` 退出后丢失，作用范围限于 JobScheduler 一条路径，shell 或系统内部的其他启动方式照常能拉起任务；`--cancel` 则是发出请求后立即返回，取消是否完成要看任务输出。脚本应保存已知初始协议并检查命令输出，采用外层 finally/trap 恢复；仅当初态应为启用时，我们才执行 `--enable`，随后核验环境。
+`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。A17 的 `--disable` 状态在 `system_server` 退出后丢失，作用范围限于 JobScheduler 一条路径，shell 或系统内部的其他启动方式照常能拉起任务。`--cancel` 则是发出请求后立即返回，取消是否完成要看任务输出。脚本应保存已知初始协议并检查命令输出，采用外层 finally/trap 恢复。仅当初态应为启用时，我们才执行 `--enable`，随后核验环境。
 
 Android 17 的 `PackageManagerShellCommand` 只保留 ART Service 命令的兼容分发列表，处理代码在 `art/libartservice/.../ArtShellCommand.java`，调度与执行由 `BackgroundDexoptJob*` 和 `ArtManagerLocal` 完成；旧版 `BackgroundDexOptService` 路径不必再依赖。`setprop`（修改系统属性的命令）这类权限和恢复行为都确认不了的写法，也换成上面这些命令更稳妥。
 
@@ -294,9 +294,9 @@ Microbenchmark 用 `AndroidBenchmarkRunner`，这个 runner（插桩测试运行
 
 `StartupTimingMetric` 的 JSON 里没有现成的 P90 字段，需要启动尾部分位时，我们从 `runs` 按版本化算法自己算，并保证足够的独立启动样本。`FrameTimingMetric` 的 P90/P95/P99 来自帧样本池，所以我们写成“10 次滑动的 P90”时，务必说明这 10 轮的帧是怎么合并的。
 
-API 31+ 的逐帧诊断可优先保留 `frameOverrunMs`：正值是超过该指标采用的完成边界与 deadline，负值为预算余量，零值单独保留。
+API 31+ 的逐帧诊断可优先保留 `frameOverrunMs`：正值是超过该指标采用的完成时刻与 deadline，负值为预算余量，零值单独保留。
 
-固定 1.4.1 的 `frameDurationCpuMs` 为匹配帧的 RenderThread 末端减 UI 起点，包含跨线程路径与等待，与两线程 sched Running 的求和是两回事；`frameOverrunMs` 为 `max(actual末端, RenderThread末端) - expected末端`，时间差统一从 ns 换算为 ms。匹配、过滤与目标 Layer 覆盖也要一并核对；归因到 App/GPU/SF 之前，先把这几项前提过一遍，单个数值撑不起结论。
+固定 1.4.1 的 `frameDurationCpuMs` 为匹配帧的 RenderThread 末端减 UI 起点，包含跨线程路径与等待，与两线程 sched Running 的求和是两回事。`frameOverrunMs` 为 `max(actual末端, RenderThread末端) - expected末端`，时间差统一从 ns 换算为 ms。匹配、过滤与目标 Layer 覆盖也要一并核对。归因到 App/GPU/SF 之前，先把这几项前提过一遍，单个数值撑不起结论。
 
 <!-- gracker-diagram: ch16-05-09-metric-aggregation -->
 ![启动run与帧样本池的区别](../../assets/diagrams/ch16/ch16-05-09-metric-aggregation.png)
@@ -315,7 +315,7 @@ API 31+ 的逐帧诊断可优先保留 `frameOverrunMs`：正值是超过该指�
 
 帧体验优先用 `frameOverrunMs`、慢帧率或每轮帧时长分布来描述；平均 FPS 会掩盖少量冻结帧，也容易受静止画面和帧率上限影响。
 
-### Warm-up（预热） 有三种不同含义
+### Warm-up（预热）有三种不同含义
 
 Warm-up 在不同工具里改变的状态并不相同。要分清这三种 warm-up，我们先看编译这一侧的几个词：JIT（Just-In-Time）是运行时即时编译，AOT（Ahead-Of-Time）是运行前预编译；ART profile 记录运行中出现的热点代码，`speed-profile` 再按这些热点做预编译。
 
@@ -330,7 +330,7 @@ Warm-up 在不同工具里改变的状态并不相同。要分清这三种 warm-
 
 ### AndroidX Benchmark 1.4.1 的 CompilationMode
 
-截至 2026-10-26，官方发布页列出的稳定版为 1.5.0，alpha 为 1.6.0-alpha01；我们刻意把讲解固定在 1.4.1 上，下表以固定 1.4.1 的 Maven 源码说明 `CompilationMode`。项目应固定实际使用的版本，升级后重新核对实现和噪声；本表只对 1.4.1 负责，别把它当成所有后续版本的行为承诺。
+截至 2026-10-26，官方发布页列出的稳定版为 1.5.0，alpha 为 1.6.0-alpha01。我们刻意把讲解固定在 1.4.1 上，下表以固定 1.4.1 的 Maven 源码说明 `CompilationMode`。项目应固定实际使用的版本，升级后重新核对实现和噪声。本表只对 1.4.1 负责，别把它当成所有后续版本的行为承诺。
 
 
 | 模式 | 语义 | 使用建议 |
@@ -386,7 +386,7 @@ Macrobenchmark 的 `StartupMode` 控制启动前的进程/Activity 状态：
 - `HOT`：保留进程和 Activity，恢复到前台。
 
 
-数据、账号、缓存和入口 Intent 仍需测试控制。固定 1.4.1 的 COLD 顺序是 `setupBlock` → shader cache 清理 → 终止进程 → 内核页缓存清理 → 正式测量；清理支持度和结果需看日志。只存在 setup 创建的目标进程内存里的准备，随进程终止一起消失；我们想跨轮保留，就落到持久数据或外部 fixture，或在新进程启动后重新建立。
+数据、账号、缓存和入口 Intent 仍需测试控制。固定 1.4.1 的 COLD 顺序是 `setupBlock` → shader cache 清理 → 终止进程 → 内核页缓存清理 → 正式测量。清理支持度和结果需看日志。只存在 setup 创建的目标进程内存里的准备，随进程终止一起消失。我们想跨轮保留，就落到持久数据或外部 fixture，或在新进程启动后重新建立。
 
 WARM/HOT 首轮还会额外运行未计入统计的准备/测量块来预热进程，这与 `Partial.warmupIterations` 不同。
 
@@ -471,7 +471,7 @@ PR 闸门拦截明确的回归，长期趋势负责发现一次次小幅累积�
 
 ## 测试报告的撰写规范
 
-一份性能报告要同时支持两件事：复现实验和做出决策。
+我们写的性能报告要同时支持两件事：复现实验和做出决策。
 
 ### 支持复现与决策的报告结构
 
@@ -527,7 +527,7 @@ Gradle 会把额外测试输出复制到 `build/outputs/connected_android_test_a
 
 ### 真机与模拟器的分工
 
-不同环境各自适合的任务如下：
+不同环境各自适合的任务，我们先并排对照：
 
 | 环境 | 适用任务 |
 |---|---|
@@ -608,7 +608,7 @@ Macrobenchmark 为每个 measured iteration 生成独立 Perfetto trace，我们
 - I/O 与 ART：`dex2oat`（ART 的 DEX 编译工具）、JIT、GC、文件系统和 Binder（Android 跨进程调用机制）；
 - 测试动作：目标控件是否出现、滚动区间是否一致。
 
-TTID 与 TTFD 我们分别保留来源和缺失。`StartupTimingMetric.timeToFullDisplayMs` 依赖 `reportFullyDrawn()`，测量止于该声明所在或之后首个匹配帧的完成边界，调用瞬间只是声明发出的时刻。固定 1.4.1 源码注释提示 API 29 之前可能无结果，实际还取决于所需 slice 是否存在并能匹配，所以“API 29 及以下一律不支持”这样的概括过宽；缺失样本照实记为缺失，补零会把缺失混进测量值。Fully-drawn 声明之后业务是否都可交互，要另设区间与断言确认。
+TTID 与 TTFD 我们分别保留来源和缺失。`StartupTimingMetric.timeToFullDisplayMs` 依赖 `reportFullyDrawn()`，测量止于该声明所在或之后首个匹配帧的完成时刻，调用瞬间只是声明发出的时刻。固定 1.4.1 源码注释提示 API 29 之前可能无结果，实际还取决于所需 slice 是否存在并能匹配，所以“API 29 及以下一律不支持”这样的概括过宽；缺失样本照实记为缺失，补零会把缺失混进测量值。Fully-drawn 声明之后业务是否都可交互，要另设区间与断言确认。
 
 API 31+ 可将 `frameOverrunMs` 与目标 Layer 的 FrameTimeline 作为帧时序的依据，再沿相关线程、GPU、fence 与显示路径验证原因；库的匹配过滤、Surface覆盖和缺失仍要记录。动态刷新与预测 deadline 都在变，`DrawFrame > 16 ms` 这样的统一阈值在它们面前站不住，所以根因要多条依据合起来看，单条 `DrawFrame` slice 或一个 jank 分类都只是线索。
 
