@@ -2,7 +2,8 @@
 title: DoKit 调试工具与 Measure APM 平台
 chapter: '17.4'
 section: '17.4'
-status: finalized
+status: ready-for-review
+last_body_apply_at: '2026-12-17T15:22:26+08:00'
 applicable_versions: DoKit Android 3.7.11；旧插件不支持 AGP 8+；Measure SDK 0.22.0 / 插件 0.14.0 / self-host v0.13.0；API 37 与最终包需宿主回归
 last_verified: '2026-10-26'
 last_verified_against: DoKit 3.7.11 POM/AAR/source JAR/plugin; master 626827c; Measure 0.22.0 AAR/source JAR at 34d2b917, plugin 0.14.0 artifacts, self-host v0.13.0 at 59505fd7; main 98a69b90 versus current docs; Android 17 fixed AOSP; actual ELF checks
@@ -20,6 +21,18 @@ sources:
   path: https://github.com/didi/DoKit/blob/master/README.md
 - type: official
   path: https://github.com/didi/DoKit/blob/master/Android/README.md
+- type: artifact
+  path: https://repo.maven.apache.org/maven2/io/github/didi/dokit/dokitx/3.7.11/dokitx-3.7.11-sources.jar
+- type: official
+  path: https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/SKILL.md
+- type: official
+  path: https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md
+- type: official
+  path: https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/perfetto-trace-recording/perfetto-trace-recording.md
+- type: artifact
+  path: https://repo.maven.apache.org/maven2/sh/measure/measure-android/0.22.0/measure-android-0.22.0-sources.jar
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java
 - type: historical-reference
   path: https://raw.githubusercontent.com/measure-sh/measure/main/docs/hosting/README.md
 - type: reference
@@ -226,7 +239,9 @@ DoKit.Builder(this)
 - 统计任务也在主线程。主线程阻塞时，“一秒窗口”可能延后执行，但代码没有按真实经过时间归一化。
 - 内置“健康体检”的保存路径还会把帧率上限压到 60。90 Hz、120 Hz 设备上的高刷新率信息会丢失。
 
-所以浮窗 FPS 能提示“这次滑动明显异常”；慢帧出在应用、RenderThread（渲染线程） 还是系统合成阶段，要交给专项数据回答：用 FrameTimeline（帧各阶段时间线）看慢在哪个阶段，用 JankStats（关联 App 状态与慢帧的库）把慢帧和它发生时的页面状态关联起来。
+滑动列表时，浮窗上的 FPS 降了。怎么找到慢的那一帧？复现时可以用 JankStats 把慢帧和页面状态关联起来，同时录一份带 FrameTimeline（帧时间线）的 Perfetto 系统 trace。
+
+先在 trace 里找到目标应用和这次滑动的时间段，再看 `actual_frame_timeline_slice` 表里的 `jank_type`。一帧可能带多个标签，要找应用错过截止时间的帧，可以用 `jank_type GLOB '*App Deadline Missed*'`，别把 16.7 ms 当成所有刷新率下的慢帧阈值。找到问题帧后，再对照主线程、RenderThread（渲染线程）和系统合成的时间线，看时间花在了哪里。[来源: android-profiler · system-trace-analysis](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md#L46-L60)
 
 #### CPU
 
@@ -314,7 +329,7 @@ AAR 还声明了未导出的 `FileProvider`，authority（ContentProvider 的唯
 
 启用这些可选模块的项目，应展开完整依赖图，替换或重新编译 4 KB native 依赖，再对最终 APK/AAB 做 16 KB 检查，内容分别覆盖 ELF `LOAD` 段、包内 ZIP 对齐和目标设备运行。
 
-早期记录中的 `android17-6.18-2026-06_r6`、`r39` 是历史 common kernel 标签，与本次最新内核是两回事。App 的 ELF 对齐、最终包和实际页大小分别核验；common kernel 标签只提供版本线索，vendor kernel 与目标设备运行结果仍要单独核验。
+`android17-6.18-2026-06_r6`、`r39` 是历史 common kernel 标签，只能提供版本线索。目标设备用的 vendor kernel、实际页大小、应用的 ELF 对齐和最终安装包的运行情况都要分别核验。
 
 
 ### 弱网模式的执行顺序与真实请求
@@ -470,7 +485,9 @@ Release 隔离最终要验收签名后的 APK/AAB，Gradle 文件里的依赖声
 
 DoKit 的优势是把调试入口和测试条件带到设备现场。它可以帮助团队更快找到异常页面、稳定复现步骤，并把网络、本地状态和业务诊断入口集中管理。
 
-接入前要确认几个限制：公开 3.7.11 插件仍依赖已从 AGP 8 移除的 Transform API；运行时使用 hidden API hook；旧 manifest 需要按 target 37 重审；弱网与 Mock 都会先发送真实请求；可选 native 模块还可能引入不满足 16 KB 对齐的依赖。
+接入前要确认几个限制：公开 3.7.11 插件仍依赖已从 AGP 8 移除的 Transform API；运行时使用 hidden API hook；旧 manifest 需要按 target 37 重审；可选 native 模块还可能引入不满足 16 KB 对齐的依赖。
+
+弱网和 Mock 都不能保证拦住原请求。尤其是 Mock：它先调用 `chain.proceed(oldRequest)`，拿到的响应可能来自缓存，也可能来自业务后端。看到页面显示了 Mock 数据，不能据此认定服务端没收到请求。[已验证: DoKit 3.7.11 `WeakNetworkManager.java`、`DokitMockInterceptor.java`]
 
 可执行的接入方式是：Debug / QA 变体按需启用，默认关闭上传，只在安全接口上构造网络条件；DoKit 找到复现路径后，再用 Perfetto、Profiler、JankStats、FrameMetrics 或 Macrobenchmark 验证。Release 是否隔离成功，要以最终 APK/AAB 不含 DoKit 实现、入口、权限、数据和出站行为为准。
 
@@ -495,13 +512,11 @@ Matrix、KOOM 更偏向在设备内完成专项采集与诊断；Measure 还提�
 - Measure 能给出线上问题发生前后的上下文，但 CPU 抖动、对象泄漏、掉帧或调度问题仍需 Perfetto、heap dump 和 Android Studio Profiler 等专项工具继续定位。
 - SDK 0.22.0 仍以 `compileSdk 36` 构建，却已在 API 37 注册 OOM、过量 CPU 退出和冷启动 trigger：代码复制 API 37 的整数常量并按运行版本与注册结果处理。编译版本只是线索，能力要看实际注册列表，后文按这个思路说明。
 
-此前流传的 `android.app.Measure`、`MeasureSession` 以及 “Measure → DropBoxManager → statsd → Play Vitals” 链路不存在于 `android-17.0.0_r1`。开源产品 Measure 的入口是 `sh.measure.android.Measure`，数据上传到配置的 Measure ingest 服务，也就是接收 SDK 上报数据的入口。Android 平台的 `DropBoxManager` 位于 `android.os`，`statsd` 是系统统计守护进程，Play Vitals 是 Google Play 的质量指标服务，这些名称都证明不了它们与开源产品 Measure 有调用关系。
+开源产品 Measure 的入口是 `sh.measure.android.Measure`，SDK 把数据上传到配置的 Measure ingest 服务。排查丢报时，先查应用里的采集记录和这个接收端。Android 的 `android.os.DropBoxManager`、系统统计守护进程 `statsd` 和 Google Play 的质量指标服务 Play Vitals 都不能代替这两端的记录。[已验证: Measure 0.22.0 `Measure.kt`、`Exporter.kt`；self-host v0.13.0 `compose.yml`]
 
 ### 平台数据怎样流动
 
-我们把 Measure 的数据流分成端侧采集、支持重试的上传、服务端处理和查询四段。下面这张图只画影响容量与故障处理的主要部件。
-
-数据分成端侧事件与附件、服务端处理、构建符号上传三类。本图先画事件主路径，符号链路在后文单独说明；箭头只保留主要依赖。
+从手机到看板，事件要经过端侧采集、支持重试的上传、服务端处理和查询。下图只画事件的主要路径，附件与构建符号另行上传。
 
 事件经过 Ingest API、Apache Iggy 与 Ingest Worker，再写入供查询的 ClickHouse；团队、应用和构建配置等元数据在 PostgreSQL，附件与符号对象在 self-host 的 MinIO，Valkey 处理缓存。Gradle 插件先调用构建 API 获取上传描述，再按预签名地址上传 mapping；Ingest Worker 的符号化流程按构建身份选取 mapping 并调用 Symbolicator。`Symboloader` 的系统符号同步是另一条职责，与 Android mapping 的接收入口是两回事。
 
@@ -512,7 +527,7 @@ Matrix、KOOM 更偏向在设备内完成专项采集与诊断；Measure 还提�
 
 SDK 先把 event 与 span 写入本地 SQLite 数据库，再按批上传；附件走独立上传路径。默认本地空间上限为 50 MB，可配置在 20～1500 MB，达到上限后会先清理旧数据。离线、服务不可达或附件偏大时，本地容量决定故障现场能保留多久，网络重试次数只是其中一个因素。
 
-self-host `v0.13.0` 的 Compose 定义 dashboard、API、agent、ingest、ingest-worker、cleanup、alerts、symboloader、migrator、Symbolicator、PostgreSQL、ClickHouse、MinIO、Apache Iggy 和 Valkey。基础文件的 `debug` profile 还带 ClickStack 与 Iggy Web；生产覆盖移除 ClickStack，默认生产启动也不带 debug profile。服务定义或 profile 的存在只说明“有这个选项”，每次安装实际运行哪些服务，取决于部署与持续运维。
+self-host `v0.13.0` 的 Compose 定义了 dashboard、API、语言模型应用服务、ingest、ingest-worker、cleanup、alerts、symboloader、migrator、Symbolicator、PostgreSQL、ClickHouse、MinIO、Apache Iggy 和 Valkey。基础文件把 ClickStack 和 Iggy Web 放在 `debug` profile 下。生产配置移除了 ClickStack，默认也不启用 `debug`。判断哪些服务在运行，还得看实际部署。[来源: self-host v0.13.0 `compose.yml`](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/self-host/compose.yml#L181-L234)
 
 ### 会话、事件、span 与附件
 
@@ -574,7 +589,7 @@ Span 表示一段持续时间，单独保存；核心字段是 `trace_id`、`spa
 }
 ```
 
-示例里 `session_id` 把移动端现场归在一起，`trace_id` 标识一次耗时调用树。用户 ID、session ID 与分布式 trace ID 的生命周期和用途各不相同，后文“与 OpenTelemetry 的关系”一节会把三者的分工固定下来。
+示例里，`session_id` 把同一次使用过程中的事件和 span 串起来，`trace_id` 标识一次调用树。用户 ID 和这两个 ID 的生命周期、用途都不同。后文“与 OpenTelemetry 的关系”会说明怎么用 `session_id`、`trace_id` 和服务端的 `request_id` 排查同一次请求。
 
 
 #### 一条 ANR 时间线能提供什么
@@ -593,7 +608,16 @@ Span 表示一段持续时间，单独保存；核心字段是 `trace_id`、`spa
 00:10  ANR occurrence (API 30+ record is read on a later launch)
 ```
 
-这段记录能提出“详情页加载、超时回调、内存增长或返回流程是否阻塞主线程”等假设；要坐实根因，下一步应对照 ANR 全线程堆栈、`ApplicationExitInfo` trace 和服务端请求日志，仍定位不了时再复现并采集 Perfetto trace。
+推荐接口在 `00:07` 超时，`00:10` 发生 ANR。能说主线程等了三秒网络吗？光看这条时间线还不行。先对照服务端请求日志和 ANR 线程堆栈，查详情页加载、超时回调和返回操作有没有阻塞主线程。PSS 也在上涨，它和这次卡顿有没有关系，还得另查。
+
+排查时先分清两种 trace。API 30 及以上，Measure 0.22.0 从 `ApplicationExitInfo` 的 ANR 记录中解析 ART 线程转储，写入 `art_thread_dump`。堆栈能告诉我们取样时主线程停在哪里，却还原不了这几秒的线程调度。[已验证: Measure 0.22.0 `AppExitProvider.kt`、`AppExitCollector.kt`]
+
+要看调度，得另找系统 trace。API 36 及以上且宿主引入 WorkManager 时，SDK 才会尝试注册 ANR 触发器。系统返回的 trace 通过有效性检查和采样后，SDK 才把它记为 `profile` 事件的附件。所以，看到 `anr` 事件，不代表就有 `.perfetto-trace` 文件。[已验证: Measure 0.22.0 `MeasureInternal.kt`、`ProfileCollector.kt`；`android-17.0.0_r1` `ProfilingTrigger.TRIGGER_TYPE_ANR`]
+
+用 `android/skills` 的 `android-profiler` 排查时，先看手头有没有覆盖现场的系统 trace。[来源: 03-skills-dump.md]
+
+- 有，就用 `system-trace-analysis` 分析。先用 PerfettoSQL 查 `stats` 表中 `severity` 为 `data_loss` 或 `error` 且 `value > 0` 的记录，检查丢失的数据或错误是否影响判断。再看这段时间主线程是在运行、等 CPU，还是阻塞在某次调用上。[来源: system-trace-analysis](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md#L10-L44)
+- 只有线程堆栈，或现有 trace 缺了关键时段，就在开启 USB 调试的测试机上用 `perfetto-trace-recording` 录制系统 trace，重走“打开详情页、请求超时、返回”这条路径。即使复现了卡顿，也要对照线上堆栈和日志，才能判断两次是不是同一个问题。[来源: android-profiler](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/SKILL.md#L42-L52)
 
 
 ### Android 端能力与源码核对
@@ -774,7 +798,7 @@ val request = Request.Builder()
 
 当前官方文档把安装脚本定位为单台虚拟机部署，并说明 self-host 更适合云服务不可用、又有资深基础设施工程师持续维护的强监管环境。若需要分布式、安全且可横向扩展的部署，官方推荐其托管云。文档同时警告，配置错误可能造成数据丢失、安全漏洞和停机。最低机器规格是 x86-64 Ubuntu 24.04 / Debian 12、4 vCPU、16 GB RAM、100 GB 系统盘。
 
-这组配置是安装下限，容量承诺要从写入量算起：上线前至少用“日活用户数 × 每会话事件数 × 采样率 × 单事件/附件大小 × 保留天数”估算写入量，再测试 ClickHouse 查询、MinIO 增长、Iggy 积压与清理吞吐。
+这组配置只是安装下限。估算容量时，先把日活用户数换成每天的会话数。按计划的采样率做试点，分别记录每千次会话写入 ClickHouse 的事件和写入 MinIO 的附件各占多少空间。用“每日会话数 ÷ 1000 × 每千次会话占用的空间 × 保留天数”分别估算两边的存储需求，再测试 ClickHouse 查询、MinIO 增长、Iggy 积压和清理吞吐。[来源: 本节“数据分别保存在哪里”和“小团队也要算的账”中的试点口径]
 
 #### 数据分别保存在哪里
 
@@ -946,6 +970,13 @@ Measure 把远端采集配置称为 Adaptive Capture：可以在 Dashboard 修�
 - [Android ANR `SIGQUIT` handler](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/jni/anr_handler.c)
 - [Measure native library 16 KB linker alignment](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/CMakeLists.txt)
 - [Measure 0.22.0 RSS：proc status kB 字段](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/performance/MemoryReader.kt)
+- [android-profiler：录制新 trace 和分析现有 trace 分别需要什么](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/SKILL.md#L37-L52)
+- [Perfetto 系统 trace 录制条件](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/perfetto-trace-recording/perfetto-trace-recording.md#L1-L15)
+- [Perfetto 系统 trace 分析：数据缺失、线程状态和慢帧](https://github.com/android/skills/blob/196e1a6768014b45b7743cb8d47fb23468f5145f/profilers/android-profiler/workflows/system-trace-analysis/system-trace-analysis.md#L10-L60)
+- [Android 17 `ProfilingTrigger`：ANR 触发的系统 trace 快照](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#42)
+- [Measure 0.22.0：读取历史退出记录和 ART 线程转储](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/appexit/AppExitProvider.kt#L41-L128)
+- [Measure 0.22.0：ANR 事件中的 `art_thread_dump`](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/appexit/AppExitCollector.kt#L23-L69)
+- [Measure 0.22.0：WorkManager 与 `ProfileCollector` 的注册条件](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/MeasureInternal.kt#L422-L426)
 - [Android `ProfileCollector` 当前注册的触发类型](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/profiling/ProfileCollector.kt)
 - [Android span 与 W3C `traceparent` API](https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/Measure.kt)
 - [Measure self-host production Compose](https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/self-host/compose.prod.yml)
