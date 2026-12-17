@@ -22979,6 +22979,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "保留 arena 和 UID 的首次定义，删除第二处 arena 括注；按 Android 17 CanProfileAndroid() 写清系统服务与部分应用共用平台 UID 时走的授权分支。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-140557-0b9821a0",
       "created_at": "2026-12-17T12:26:00.482519+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261217-120057-cn-rewrite-f013e101a5d8cc3d",
@@ -22987,10 +22990,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "verified",
       "summary": "15.3 两组同义不同文的重复括注构成 rank 结构下限（arena L337/L499、UID L955/L1025，两个可排名 H2 均 1.0 = regloss 1）；neg/jargon 已清零，再被选中时只剩「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-17T12:26:00.482519+08:00"
+      "updated_at": "2026-12-17T14:30:41.591221+08:00"
     },
     {
       "chapter": "src/part2-performance/ch07-smoothness/01-jank-definition-causes.md",
@@ -23009,6 +23012,144 @@
       "summary": "7.1 受保护括注构成 rank 结构下限（最差 H2「帧截止时间、卡顿类型与统计口径」2.0 = RenderEngine、present fence 两组同术语不同解释的括注），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 16 行（第 20 行阈值 2.0，前 15 行全是 iCloud 重名副本），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-17T13:14:11.809712+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "据官方提示和版本说明改为 Quail 2，分开构建脚本与 JUnit 规则，保留 release 实验性说明。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-140557-0b9821a0",
+      "created_at": "2026-12-17T14:30:40.014991+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-140557-0b9821a0",
+      "details": "Heap Dump 页提示和 Quail 2 发布说明均将 LeakCanary 专用任务归于 Quail 2。测试规则也要与 Gradle 声明分开。",
+      "id": "finding-153-studio-profiler-release-docs",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/studio/profile/capture-heap-dump",
+        "https://square.github.io/leakcanary/ui-tests/"
+      ],
+      "status": "verified",
+      "summary": "15.3 现行 Heap Dump 页面与 Quail 2 公告一致，文中仍称两者冲突",
+      "type": "source-drift",
+      "updated_at": "2026-12-17T14:30:41.108155+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "补充转换会删除堆标识、改写根类型，改用 ANDROID_HOME，区分公开重载，加入日志和原件检查。已用合成记录验证转换。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-140557-0b9821a0",
+      "created_at": "2026-12-17T14:30:40.085546+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-140557-0b9821a0",
+      "details": "原文把 hprof-conv 解释成只改编码，未区分平台内部入口与公开 SDK，也没有指出写入异常后仍可能发回调。",
+      "id": "finding-153-hprof-conversion-loss",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/dalvik/+/refs/tags/android-17.0.0_r1/tools/hprof-conv/HprofConv.c",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java",
+        "https://developer.android.com/tools/variables"
+      ],
+      "status": "verified",
+      "summary": "15.3 HPROF 转换会丢失 Android 扩展信息，回调也不保证文件有效",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-17T14:30:41.188443+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "区分性能分析和完整转储，注明旧设备和全进程采样风险，给出各版本的选项约束。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-140557-0b9821a0",
+      "created_at": "2026-12-17T14:30:40.155930+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-140557-0b9821a0",
+      "details": "profileable 的作用被缩成只能读取栈和统计。零间隔、全进程采样与小缓冲阻塞模式有明确警告；verbose、范围过滤需要区分版本。",
+      "id": "finding-153-heapprofd-version-safety",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto",
+        "https://perfetto.dev/docs/data-sources/native-heap-profiler",
+        "https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/memory/malloc_debug/README.md",
+        "https://developer.android.com/guide/topics/manifest/profileable-element"
+      ],
+      "status": "verified",
+      "summary": "15.3 heapprofd 和 malloc debug 的版本限制与阻塞风险缺失",
+      "type": "version-boundary",
+      "updated_at": "2026-12-17T14:30:41.275379+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "注明 PSS 列计算、保留的对象统计、Scudo 分类和 BPF 到 sysfs 的回退，区分进程 fd 与映射。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-140557-0b9821a0",
+      "created_at": "2026-12-17T14:30:40.225965+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-140557-0b9821a0",
+      "details": "App Summary 的 System 是差值，不能只按共享页解读。-s 不保证只有摘要。Android 17 的逐缓冲统计不能用 debugfs 解释。",
+      "id": "finding-153-meminfo-dmabuf-accounting",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java",
+        "https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/androidprocheaps.cpp",
+        "https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/libdmabufinfo/dmabuf_per_buffer_stats.cpp",
+        "https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/libdmabufinfo/tools/dmabuf_dump.cpp"
+      ],
+      "status": "verified",
+      "summary": "15.3 System 的 SwapPss、-s 输出及 dma-buf 统计来源需纠正",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-17T14:30:41.357858+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "说明重扫与权限分支，补齐 HPROF 连接键及可达统计列。用含不可达实例的双快照样本验证四段 SQL。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-140557-0b9821a0",
+      "created_at": "2026-12-17T14:30:40.295980+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-140557-0b9821a0",
+      "details": "显式 PID 不随重启自动更新。reachable_obj_count > 0 只过滤类，obj_count 和 size_bytes 仍包含不可达实例。",
+      "id": "finding-153-heapgraph-sampling-and-counts",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/java_hprof_producer.cc",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/common/producer_support.cc",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/memory/heap_graph/heap_graph_class_aggregation.sql",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/tables/profiler_tables.py"
+      ],
+      "status": "verified",
+      "summary": "15.3 进程筛选与类聚合容易把目标进程、全部实例和可达实例混淆",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-17T14:30:41.435795+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "补充预览风险、云存储、读写权限、筛选、R8 类合并及 MLK 观测范围。仅核对文档，未访问项目。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-140557-0b9821a0",
+      "created_at": "2026-12-17T14:30:40.365414+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-140557-0b9821a0",
+      "details": "需保留预览访问、兼容性、存储和权限告知；区分 OOM 与总内存超限，避免将托管堆大小当成进程总内存。",
+      "id": "finding-153-crashlytics-preview-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors",
+        "https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_list",
+        "https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_describe",
+        "https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_download",
+        "https://developer.android.com/tools/agents/android-cli/release-notes"
+      ],
+      "status": "verified",
+      "summary": "15.3 Crashlytics 预览版缺少访问、保留与堆范围限制",
+      "type": "version-boundary",
+      "updated_at": "2026-12-17T14:30:41.513914+08:00"
     }
   ],
   "schema_version": 1
