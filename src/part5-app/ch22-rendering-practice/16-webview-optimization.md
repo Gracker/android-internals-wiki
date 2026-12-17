@@ -23,6 +23,8 @@ sources:
   note: Historical consolidation source retained in consolidated_from; the former file is absent and its current content is in this article.
 - type: existing-aiw
   path: src/part2-performance/ch13-rendering-pipelines/09-webview-rendering.md
+- type: existing-aiw
+  path: src/part5-app/ch20-stability/05-oom-webview-renderer-recovery.md
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebView.java
 - type: aosp
@@ -81,8 +83,9 @@ related_chapters:
 - '22.1'
 - '13.9'
 - '26.2'
+- '20.5'
 last_idle_audit_at: '2026-08-19T14:38:36+08:00'
-last_body_apply_at: '2026-12-17T09:19:48+08:00'
+last_body_apply_at: '2026-12-17T21:17:58+08:00'
 ---
 
 # WebView 性能优化实战
