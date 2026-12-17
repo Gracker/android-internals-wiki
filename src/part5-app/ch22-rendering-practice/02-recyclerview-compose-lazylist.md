@@ -119,9 +119,9 @@ last_consolidated_at: '2026-08-24'
 
 # RecyclerView 与 Compose LazyList 性能
 
-滑动列表时，`RV OnLayout` 很短，列表就没有布局瓶颈吗？RecyclerView 开启 AutoMeasure 后，部分布局工作可能已经在测量阶段做完了。排查时要对齐同一条慢帧，看 `ViewHolder` 的创建与绑定、列表更新、预取和嵌套滑动各花了多少时间。换成 Compose LazyList，还要分清组合（Composition）、测量和放置。
+滑动列表时，`RV OnLayout` 很短，列表就没有布局瓶颈吗？RecyclerView 开启 AutoMeasure 后，部分布局工作可能已经在测量阶段做完了。排查时我们要对齐同一条慢帧，看 `ViewHolder` 的创建与绑定、列表更新、预取和嵌套滑动各花了多少时间。换成 Compose LazyList，还要分清组合（Composition）、测量和放置。
 
-> 源码基线：平台行为以 Android 17 / API 37 / AOSP `android-17.0.0_r1` 为准；RecyclerView 是独立发布的 AndroidX 库，本文固定使用 `androidx.recyclerview:recyclerview:1.4.0` 的 `sources.jar`（源码包），平台源码标签里查不到它——截至 2026 年 12 月 15 日，[RecyclerView 发布说明](https://developer.android.com/jetpack/androidx/releases/recyclerview)仍将 1.4.0 列为稳定版。
+> 源码基线：平台行为以 Android 17 / API 37 / AOSP `android-17.0.0_r1` 为准；RecyclerView 是独立发布的 AndroidX 库，本文固定使用 `androidx.recyclerview:recyclerview:1.4.0` 的 `sources.jar`（源码包），平台源码标签里查不到它——截至 2026 年 12 月 15 日，[RecyclerView 发布说明](https://developer.android.com/jetpack/androidx/releases/recyclerview)仍将 1.4.0 列为稳定版；Compose 部分以 BOM 2026.08.00 对应的 Foundation 1.12.0 为准。
 
 RecyclerView 的 trace 主要呈现主线程侧的输入、滚动、绑定与 Traversal（View 树的测量（measure）、布局和绘制遍历）；之后还有 RenderThread、图形缓冲区、SurfaceFlinger 与 HWC（硬件合成器）的工作，完整链路见 [2.4 MainThread、RenderThread 与 Hardware Layer](../../part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md)。
 
@@ -426,13 +426,13 @@ RecyclerView 优化完成后，我们至少要跑一次本地 trace 和一次线
 
 RecyclerView 的复用单位是 ViewHolder，LazyList 的复用单位跟组合和 key 相关；我们把两边的机制对照着看，迁移时缓存数量和预取参数都要按这边的模型重新评估。
 
-惰性布局（Lazy layout）把数据集总量与同时参与组合的列表项数量分开；单项耗时过长、身份错误、重复测量、同步输入输出或 GPU 过载这些老问题，仍要我们逐项排查。Compose 部分的库基线是 BOM 2026.08.00 对应的 Foundation 1.12.0；Compose Foundation 独立发布，LazyList 的键、复用和预取语义由库版本决定，`targetSdk=37` 改变的只是平台侧行为。
+惰性布局（Lazy layout）把数据集总量与同时参与组合的列表项数量分开；单项耗时过长、身份错误、重复测量、同步输入输出或 GPU 过载这些老问题，仍要我们逐项排查。Compose Foundation 独立发布，LazyList 的键、复用和预取语义由库版本决定，`targetSdk=37` 改变的只是平台侧行为。
 
 普通 `LazyColumn` 和惰性网格仍通过宿主应用窗口的标准 HWUI 路径生成画面。主线程上的组合、测量、放置（placement）和 `DisplayList` 更新只是前半程，后续还有 `RenderThread`、GPU、图形缓冲区提交、`SurfaceFlinger`、HWC 与送显。完整显示链路见 [13.8 Jetpack Compose 渲染管线：Composition、Layout 与 RenderNode](../../part2-performance/ch13-rendering-pipelines/08-compose-rendering-pipeline.md)，重组基础见 [22.3 Compose 性能、Compiler 与 Modifier.Node 诊断](03-compose-compiler-modifier-diagnostics.md)，列表动画的阶段判断见 [22.7 View、Compose 动画与共享元素性能](07-view-compose-animation-shared-transition.md)。
 
 ### 1. LazyLayout 每次滚动会做什么
 
-Foundation 1.12.0 的 `LazyColumn`、`LazyRow`、普通网格和交错网格都用到 `LazyLayout`，它在内部调用 `SubcomposeLayout`。DSL（声明列表用的配置语法）描述整个数据集，测量策略只为当前需要的索引请求界面内容。焦点或无障碍功能要求的 beyond-bounds 项目、粘性项目和动画暂时保留的项目，都可能让测量范围超出可见窗口。预取项和留待复用的槽位也会占内存，但不一定参与这次测量。
+一次滚动到底触发多少工作，我们从 `LazyLayout` 的测量策略看起。Foundation 1.12.0 的 `LazyColumn`、`LazyRow`、普通网格和交错网格都用到 `LazyLayout`，它在内部调用 `SubcomposeLayout`；DSL（声明列表用的配置语法）描述整个数据集，测量策略只为当前需要的索引请求界面内容。焦点或无障碍功能要求的 beyond-bounds 项目、粘性项目和动画暂时保留的项目，都可能让测量范围超出可见窗口。预取项和留待复用的槽位也会占内存，但不一定参与这次测量。
 
 滚动增量不一定触发一次完整重测。Compose 1.12.0 的 `LazyListState.onScroll()` 会先尝试 `copyWithScrollDeltaWithoutRemeasure()`：
 
@@ -497,7 +497,7 @@ RecyclerView 的 `viewType` 与 Compose 的 `contentType` 都表达兼容分组�
 
 ### 4. 项目状态：remember、rememberSaveable 与数据状态
 
-列表项滚出屏幕后，普通 `remember` 的值能保留多久？对应的组合还在使用、`remember` 的键也没变时，重组会沿用这个值。组合被移除后，值也随之丢失。即使节点还留着准备复用，`ReusableComposition.deactivate()` 也会清掉记住的值。稳定键能标识同一项，不能延长 `remember` 的生命周期。
+列表项滚出屏幕后，普通 `remember` 的值能保留多久？对应的组合还在使用、`remember` 的键也没变时，重组会沿用这个值；组合被移除后，值也随之丢失，即使节点还留着准备复用，`ReusableComposition.deactivate()` 也会清掉记住的值。所以稳定键管的是身份，`remember` 的值能活多久，只看组合是否还在、`remember` 自己的键有没有变。
 
 `LazyLayout` 用 `SaveableStateHolder` 包装列表项。键和值都可保存时，`rememberSaveable` 可以让项目滚回来时恢复少量界面状态。但滚回来和重建 `Activity` 有个区别：Foundation 1.12.0 的 `LazySaveableStateHolder.performSave()` 会先清掉已离开组合且尚未回来的项目状态，避免把整份列表塞进 `Bundle`。别指望重建后能恢复每个离屏项。业务数据和大对象应交给 `ViewModel`、数据仓库或专用缓存。
 
@@ -519,13 +519,13 @@ RecyclerView 的 `viewType` 与 Compose 的 `contentType` 都表达兼容分组�
 
 ### 5. 高频滚动状态放在合适的观察位置
 
-显示「回到顶部」按钮，通常只需读 `LazyListState.firstVisibleItemIndex`。这个索引不计入只出现在内容内边距里的项目。首项已经滚走一部分时，索引可能仍是 0，变化的是 `LazyListState.firstVisibleItemScrollOffset`。这两个属性都直接属于 `LazyListState`。
+先看「回到顶部」按钮：它的显示条件通常只需读 `LazyListState.firstVisibleItemIndex`。这个索引不计入只出现在内容内边距里的项目；首项已经滚走一部分时，索引可能仍是 0，变化的是 `LazyListState.firstVisibleItemScrollOffset`。这两个属性都直接属于 `LazyListState`。
 
-要看包括内边距在内的可见项，再读 `layoutInfo.visibleItemsInfo`。`layoutInfo` 每次滚动或重测后都会更新，在组合中直接读取它可能引起频繁重组，甚至陷入重组循环。
+要看包括内边距在内的可见项，我们再读 `layoutInfo.visibleItemsInfo`。代价是 `layoutInfo` 每次滚动或重测后都会更新，在组合中直接读取它可能引起频繁重组，甚至陷入重组循环。
 
-`derivedStateOf` 适合把高频输入转换成低频布尔值或离散结果；`snapshotFlow` 适合把滚动变化发送给埋点等副作用逻辑。前者控制状态通知频率，后者把 Compose 状态转换成可收集的数据流。
+读取位置上我们按用途选工具：`derivedStateOf` 适合把高频输入转换成低频布尔值或离散结果，`snapshotFlow` 适合把滚动变化发送给埋点等副作用逻辑；前者控制状态通知频率，后者把 Compose 状态转换成可收集的数据流。
 
-示例中，按钮的显示条件是 `firstVisibleItemIndex > 0`。只要索引还在 0，偏移量再大也不会触发 `onLeftTop()`。如果开始收集时索引就大于 0，首次发出的 `true` 也会触发回调。
+下面示例里，按钮的显示条件是 `firstVisibleItemIndex > 0`。只要索引还在 0，偏移量再大也不会触发 `onLeftTop()`；如果开始收集时索引就大于 0，首次发出的 `true` 也会触发回调。
 
 ```kotlin
 @Composable
@@ -550,7 +550,7 @@ fun ScrollSignals(
 }
 ```
 
-`snapshotFlow` 只在观察到的结果与上次不同时再发值，`.filter { it }` 只放行 `true`。收集期间如果先观察到 `false`，再观察到 `true`，就会再次回调。快速往返时，中间状态可能被合并，不能用回调次数统计每一次手势。若界面需要连续视差，可在 `Modifier.offset { ... }`、绘制回调或 `graphicsLayer` 回调中读取偏移量，把更新延后到布局或绘制阶段。
+`snapshotFlow` 只在观察到的结果与上次不同时再发值，`.filter { it }` 只放行 `true`。收集期间如果先观察到 `false`，再观察到 `true`，就会再次回调。快速往返时，中间状态可能被合并，回调次数和手势次数也就对不上。若界面需要连续视差，我们可以在 `Modifier.offset { ... }`、绘制回调或 `graphicsLayer` 回调中读取偏移量，把更新延后到布局或绘制阶段。
 
 ### 6. 项目切分与尺寸对首屏的影响
 
@@ -569,17 +569,17 @@ fun ScrollSignals(
 
 ### 7. 预取运行在主线程的剩余时间里
 
-Foundation 1.12.0 的默认策略会沿滚动方向请求相邻的下一项，执行预组合和预测量。方向改变或目标失效时，策略会取消旧请求。如果再滚动同样的距离就可能用到这项，策略会将请求标为 urgent（紧急）。这时只要可用时间大于 0，就能通过 `shouldExecute()` 检查，无需超过该步骤的历史平均耗时。
+预取用的是主线程每一帧剩下的时间。Foundation 1.12.0 的默认策略会沿滚动方向请求相邻的下一项，执行预组合和预测量；方向改变或目标失效时，策略会取消旧请求。如果再滚动同样的距离就可能用到这项，策略会将请求标为 urgent（紧急），这时只要可用时间大于 0，就能通过 `shouldExecute()` 检查，无需超过该步骤的历史平均耗时。
 
-这一版的 `LazyListPrefetchStrategy` 仍是实验 API。它的 `prefetchScheduler` 属性已弃用，`LazyLayout` 在内部选择调度器，应用不应通过这个属性替换调度器。
+这一版的 `LazyListPrefetchStrategy` 仍是实验 API。它的 `prefetchScheduler` 属性已弃用，调度器由 `LazyLayout` 在内部选择，应用代码里通过这个属性替换调度器的做法已经不再适用。
 
-嵌套场景中，父 `LazyLayout` 预取到包含子 LazyList 的项目后，会解析子列表的预取状态。默认内层策略从当前首项开始预组合 2 个子项目，并可依据历史结果调整数量。嵌套预取是尽力而为的：数据或子树在解析后再变化，这轮预取就可能白做。
+嵌套场景里，父 `LazyLayout` 预取到包含子 LazyList 的项目后，会解析子列表的预取状态；默认内层策略从当前首项开始预组合 2 个子项目，并可依据历史结果调整数量。我们看嵌套预取时按尽力而为理解：数据或子树在解析后再变化，这轮预取就可能白做。
 
-Android 的 `AndroidPrefetchScheduler` 通过 `View.post` 和 `Choreographer.FrameCallback` 调度请求。通常它取 `View.drawingTime` 和最近一次帧起点中较晚的时刻，加上缓存的刷新周期，估算下一帧开始前还剩多少时间。预算不够时，未完成的工作留到后续帧。
+回到 Android 平台，`AndroidPrefetchScheduler` 通过 `View.post` 和 `Choreographer.FrameCallback` 调度请求。通常它取 `View.drawingTime` 和最近一次帧起点中较晚的时刻，加上缓存的刷新周期，估算下一帧开始前还剩多少时间；预算不够时，未完成的工作留到后续帧。
 
-有个例外：Foundation 1.12.0 中，如果距上次绘制时间已超过两个刷新周期，调度器会进入 `compose:lazy:prefetch:idle_frame`，给队首请求返回 `Long.MAX_VALUE` 作为可用时间。执行一次后就重置空闲标记，同一轮后续请求重新按剩余时间判断。这个分支和 urgent 都在主线程执行。
+有个例外：Foundation 1.12.0 中，如果距上次绘制时间已超过两个刷新周期，调度器会进入 `compose:lazy:prefetch:idle_frame`，给队首请求返回 `Long.MAX_VALUE` 作为可用时间。请求执行一次后就重置空闲标记，同一轮后续请求重新按剩余时间判断；该分支和 urgent 都在主线程执行。
 
-Compose Foundation 1.12.0 中，实验性回退标志 `ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled` 默认是 `true`。启用后，复杂项目的预组合可以多次恢复和暂停，后续有预算时再继续；组合完成后才应用结果，按需预测量。分段可能缩短单次占用主线程的时间，总耗时和内存占用还得分别测。`ComposeFoundationFlags` 允许应用在遇到回归时临时关闭新路径；官方也把这些标志定义为临时入口，长期方案要另外安排。
+分段执行还有一个实验开关：Foundation 1.12.0 中，回退标志 `ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled` 默认是 `true`，启用后复杂项目的预组合可以多次恢复和暂停，后续有预算时再继续；组合完成后才应用结果，按需预测量。分段可能缩短单次占用主线程的时间，总耗时和内存占用我们还得分别测。遇到回归时，`ComposeFoundationFlags` 允许应用临时关闭新路径；官方也把这些标志定义为临时入口，长期方案要另外安排。
 
 <!-- gracker-diagram: a233-19-compose-prefetch -->
 ![Compose 预取的阶段门禁](../../assets/diagrams/ch22/a233-19-compose-prefetch.png)
@@ -616,9 +616,9 @@ fun CachedFeed(rows: List<FeedRow>) {
 }
 ```
 
-`200.dp/100.dp` 只用于说明 API，算不上推荐参数。窗口越大，越可能提前完成组合和测量，也会保留更多组合、图片请求和状态；是否采用及窗口大小，应根据目标设备上的滚动速度、项目成本、内存峰值和帧耗时决定。API 31 及以上还可以看 `frameOverrunMs`。
+上面的 `200.dp/100.dp` 只用于说明 API，算不上推荐参数。窗口越大，越可能提前完成组合和测量，也会保留更多组合、图片请求和状态；是否采用及窗口大小，我们按目标设备上的滚动速度、项目成本、内存峰值和帧耗时决定，API 31 及以上还可以看 `frameOverrunMs`。
 
-升级到 Foundation 1.13.0 时，[窗口配置已迁到布局组件](https://developer.android.com/develop/ui/compose/lists)。`LazyListPrefetchStrategy` 和 `rememberLazyListState(cacheWindow = …)` 重载已弃用。保留 `val state = rememberLazyListState()`，把窗口传给 `LazyColumn(state = state, cacheWindow = window)` 或 `LazyRow`。这一版默认使用缓存窗口，不能再按 1.12.0 的「只预取相邻一项」估算工作量。
+升级到 Foundation 1.13.0 时，[窗口配置已迁到布局组件](https://developer.android.com/develop/ui/compose/lists)。`LazyListPrefetchStrategy` 和 `rememberLazyListState(cacheWindow = …)` 重载已弃用，我们保留 `val state = rememberLazyListState()`，把窗口传给 `LazyColumn(state = state, cacheWindow = window)` 或 `LazyRow`。这一版默认使用缓存窗口，工作量估算的依据也从 1.12.0 的「只预取相邻一项」换成了缓存窗口。
 
 ### 8. 嵌套滚动的约束与轴向
 
@@ -684,7 +684,7 @@ Compose Foundation 1.12.0 包含 `LazyVerticalStaggeredGrid` 和 `LazyHorizontal
 - 交错网格图片是否提前提供宽高比，避免加载后轨道大幅调整。
 - 项目位置动画是否与列数变化同时运行。
 
-大屏、多窗口和桌面模式下，交叉轴尺寸约束可能频繁变化。Android 17 平台决定窗口、VSync、`FrameTimeline` 和 HWUI 行为，网格的行/跨列算法仍由所用 Compose Foundation 版本决定。
+大屏、多窗口和桌面模式下，交叉轴尺寸约束可能频繁变化。窗口、VSync、`FrameTimeline` 和 HWUI 行为由平台决定，网格的行/跨列算法仍由所用 Compose Foundation 版本决定。
 
 ### 11. 内存占用的来源与评估
 
@@ -813,9 +813,9 @@ Pausable Composition 是 Compose Runtime 与 Foundation 的库能力，不由 An
   --configuration releaseRuntimeClasspath
 ```
 
-`ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled` 是临时实验开关，1.10.6 曾因稳定性问题默认关闭，1.12.0 默认开启。[Foundation 发布说明](https://developer.android.com/jetpack/androidx/releases/compose-foundation)在 1.13.0-alpha03 记录了移除这个开关的变更，1.13.0 正式版已没有这个字段。升级到 1.13.0 时应移除赋值和对应的 R8 规则，不能再用这个开关做对照。
+`ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled` 是临时实验开关，1.10.6 曾因稳定性问题默认关闭，1.12.0 默认开启。[Foundation 发布说明](https://developer.android.com/jetpack/androidx/releases/compose-foundation)在 1.13.0-alpha03 记录了移除这个开关的变更，1.13.0 正式版已没有这个字段。升级到 1.13.0 时我们应移除赋值和对应的 R8 规则；那一版已经没有这个字段，再拿这个开关做对照也就无从谈起。
 
-排查 Foundation 1.12.0 的回归时，用同一份代码构建两个独立变体，在同一台设备上对照：一个保留默认值，一个在首次使用 Compose 前关闭该标志。下面使用 `attachBaseContext()`，早于通常的 ContentProvider 初始化；仍须检查 Application 的静态/字段初始化及其他更早入口是否已经使用 Compose。
+排查 Foundation 1.12.0 的回归时，我们用同一份代码构建两个独立变体，在同一台设备上对照：一个保留默认值，一个在首次使用 Compose 前关闭该标志。下面使用 `attachBaseContext()`，早于通常的 ContentProvider 初始化；仍须检查 Application 的静态/字段初始化及其他更早入口是否已经使用 Compose。
 
 Compose 代码加载后再改标志属于未定义行为，所以同一进程运行中也没法动态切换；两组都要冷启动独立进程，并保持 R8、Baseline Profile、数据、图片缓存、刷新率和温度条件一致。发布变体还应按该版本 `ComposeFoundationFlags` 的源码建议，配套固定值的 R8 `-assumevalues` 规则，并核查最终 APK 的分支；运行时赋值之外，发布构建仍要单独核验。
 
@@ -829,7 +829,7 @@ class BenchmarkLegacyPrefetchApp : Application() {
 }
 ```
 
-对照这两个 1.12.0 变体时，在 API 31 及以上设备上先比较 `frameOverrunMs` 的 p50/p90/p95/p99 与内存峰值，再在 Perfetto 中区分 `compose:lazy:prefetch:compose`、`apply`、`resolve-nested` 和 `measure`。只有同版本对照稳定指向可暂停预取，而且短期没有已修复补丁时，才把关闭标志当成生产回退。长期方案仍是升级修复版本、减轻列表项工作或调整缓存窗口，并在回退后重新测量旧的完整组合路径。
+我们对照这两个 1.12.0 变体时，在 API 31 及以上设备上先比较 `frameOverrunMs` 的 p50/p90/p95/p99 与内存峰值，再在 Perfetto 中区分 `compose:lazy:prefetch:compose`、`apply`、`resolve-nested` 和 `measure`。只有同版本对照稳定指向可暂停预取，而且短期没有已修复补丁时，才把关闭标志当成生产回退。长期方案仍是升级修复版本、减轻列表项工作或调整缓存窗口，并在回退后重新测量旧的完整组合路径。
 
 ### 17. 源码与资料索引
 
