@@ -22590,6 +22590,100 @@
       "summary": "14.4 受保护括注构成 rank 结构下限（最差 H2「SQL Metric、批处理与回归比较」2.0 = CI、protobuf 两组同术语不同解释的括注），第 8 轮 aiw-chinese-rewrite 后仍在 rank --top 60 第 17 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+N；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-17T07:43:58.538715+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "4.10.2、4.10.8 依据 task_mmu.c、fs/proc/internal.h、proc.rst 与 filemap.c 改按当前映射数分摊，加入双映射解除示例，拆开原页共享和私有/设备副本。 章节元数据、目录链接、diff 和正文中文检查通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261217-083557-deep-review-574f7c56",
+      "created_at": "2026-12-17T08:43:18.387762+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261217-083557-deep-review-574f7c56",
+      "details": "target_range=原 109、170–196、430–435 行；4.10.2、4.10.8; claim=按不同进程数平分普通驻留页，漏算同一进程重复映射；把无重排副本、无设备副本列为共享原文件页的前提。; evidence=K1、K2、K3：smaps 按映射计 RSS，按 mapcount 分摊后累加 PSS。普通文件页按 mapping 和 index 查页缓存。另行分配的副本与保留下来的原映射可以同时存在。; recommended_action=按每页当前的页表映射数计算，用同一 PID 两处映射解释分摊变化，保留大页近似与采样限制；把只读原页、COW 和独立副本分别核算。",
+      "id": "AIW-4.10-P2-pss-mapcount-and-weight-copies",
+      "log_path": "logs/deep-review/2026-12-17-20261217-083557-deep-review-574f7c56-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/task_mmu.c",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/internal.h#164",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/filemap.c"
+      ],
+      "status": "fixed",
+      "summary": "按不同进程数平分普通驻留页，漏算同一进程重复映射；把无重排副本、无设备副本列为共享原文件页的前提。",
+      "type": "accounting-boundary",
+      "updated_at": "2026-12-17T08:48:35.921869+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "4.10.2、4.10.10 对照 ActivityThread.java:3960–3970、Debug.java:425–426、android_os_Debug.cpp:192–242 和 proc.rst，分列 Pss、SwapPss 与 TOTAL PSS，避免重复加总。 章节元数据、目录链接、diff 和正文中文检查通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261217-083557-deep-review-574f7c56",
+      "created_at": "2026-12-17T08:43:18.547796+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261217-083557-deep-review-574f7c56",
+      "details": "target_range=原 189、547、557、564–571 行；4.10.2、4.10.10; claim=要求同时记录 PSS 和交换空间，但没有区分 smaps_rollup 的 Pss 与 dumpsys meminfo 的 TOTAL PSS，容易重复计入 SwapPss。; evidence=K1、K2、A1、A2、A3：r1 的 App Summary 汇总调用 getTotalPss()，包含按比例换出量；JNI 在 memtrack 可用时还会计入相应统计。内核 Pss、SwapPss 分列。; recommended_action=给出同一 PID 下的核对方法、换出量不可重复相加及不支持 SwapPss 时的字段差别，不把相减结果等同于内核 Pss。",
+      "id": "AIW-4.10-P2-meminfo-total-pss-scope",
+      "log_path": "logs/deep-review/2026-12-17-20261217-083557-deep-review-574f7c56-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Debug.java",
+        "https://developer.android.com/reference/android/os/Debug.MemoryInfo#getTotalPss()",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ActivityThread.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/jni/android_os_Debug.cpp",
+        "https://android.googlesource.com/platform/system/memory/libmeminfo/+/android-17.0.0_r1/include/meminfo/androidprocheaps.h#41",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst"
+      ],
+      "status": "fixed",
+      "summary": "要求同时记录 PSS 和交换空间，但没有区分 smaps_rollup 的 Pss 与 dumpsys meminfo 的 TOTAL PSS，容易重复计入 SwapPss。",
+      "type": "measurement-boundary",
+      "updated_at": "2026-12-17T08:48:36.013037+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "4.10.7 按 API 37 和 AppFunctionUriGrant.java:40–65,102–118、Intent.java:7304–7307 区分 URI 与授权列表，补上读写位校验，保留 permission-v2 和重启/持久化条件。 章节元数据、目录链接、diff 和正文中文检查通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261217-083557-deep-review-574f7c56",
+      "created_at": "2026-12-17T08:43:18.614392+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261217-083557-deep-review-574f7c56",
+      "details": "target_range=原 390–392 行；4.10.7; claim=读、写、前缀与持久化并列，未说明构造授权时必须具备读写之一，也未区分 URI 载荷与授权列表。; evidence=U1、U2：API 37 的构造器经 Intent.isAccessUriMode 检查读写位，缺少时抛 IllegalArgumentException。服务只在 permission-v2 下处理授权列表中的 content URI。; recommended_action=交代结果文档或 extras 与 uriGrants 的分工，注明必选位、修饰位、接收方和持久化条件。",
+      "id": "AIW-4.10-P2-appfunctions-uri-grant-modes",
+      "log_path": "logs/deep-review/2026-12-17-20261217-083557-deep-review-574f7c56-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionUriGrant.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/content/Intent.java#7304",
+        "https://developer.android.com/reference/android/app/appfunctions/AppFunctionUriGrant",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/ExecuteAppFunctionResponse.java#119",
+        "https://developer.android.com/reference/android/app/appfunctions/ExecuteAppFunctionResponse#getUriGrants()"
+      ],
+      "status": "fixed",
+      "summary": "读、写、前缀与持久化并列，未说明构造授权时必须具备读写之一，也未区分 URI 载荷与授权列表。",
+      "type": "api-contract",
+      "updated_at": "2026-12-17T08:48:36.090471+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
+      "close_note": "4.10.9 按 lmkd.cpp:1073–1097,2294–2326,2498–2519,2602–2635 说明档位、统计来源、读取失败填零及进程存活时的复查入口。 章节元数据、目录链接、diff 和正文中文检查通过。",
+      "closed_by": "aiw-polish-deep-review",
+      "closed_run_id": "20261217-083557-deep-review-574f7c56",
+      "created_at": "2026-12-17T08:43:18.681904+08:00",
+      "created_by": "aiw-polish-deep-review",
+      "created_run_id": "20261217-083557-deep-review-574f7c56",
+      "details": "target_range=原 510–518 行；4.10.9; claim=同档选择“内存占用最大”未给比较指标；终止日志的 dma-buf 数值未交代读取失败时填零。; evidence=L1、K2：proc_get_heaviest 在同档多候选时以 statm 的 RSS 页数加可读的 dmabuf_pss 折算页数作比较。kill_one_process 在任一 dma-buf 字段读取失败时把对应字段置零。; recommended_action=区分最低 adj、同档选择策略和终止时日志，给出配置覆盖、观测节点及零值的解释边界。",
+      "id": "AIW-4.10-P2-lmkd-heaviest-and-dmabuf",
+      "log_path": "logs/deep-review/2026-12-17-20261217-083557-deep-review-574f7c56-deep-review.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/memory/lmkd/+/android-17.0.0_r1/lmkd.cpp",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst"
+      ],
+      "status": "fixed",
+      "summary": "同档选择“内存占用最大”未给比较指标；终止日志的 dma-buf 数值未交代读取失败时填零。",
+      "type": "measurement-boundary",
+      "updated_at": "2026-12-17T08:48:36.169566+08:00"
     }
   ],
   "schema_version": 1
