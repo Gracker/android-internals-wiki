@@ -2,11 +2,12 @@
 title: CPU Cache 友好代码与数据布局优化
 chapter: '5.8'
 section: '5.8'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-10-23'
 last_source_verified_at: '2026-10-23'
 last_idle_audit_at: '2026-10-23'
+last_rework_at: '2026-12-17'
 last_verified_against: AOSP android-17.0.0_r1, Android common kernel android17-6.18-2026-06_r6, Android Simpleperf and Startup Profile docs, Arm Cortex-A documentation
 confidence: medium
 sources:
@@ -152,7 +153,7 @@ cache 模型建对之后，我们接着看访问模式这一侧：局部性有�
 
 图：对象引用连续，对象本体却未必连续。改用基本类型数组的收益还可能来自减少装箱与分配。
 
-把热循环从装箱集合改成 primitive（基本类型）array（基本类型数组），收益可能同时来自减少装箱、减少分配和改善局部性。写报告时我们要把这几个因素都列出来，别把全部收益都归给 cache。
+把热循环里的装箱集合换成 primitive array（基本类型数组）后，装箱和对象分配可能减少，访问局部性也可能改善。写报告时我们要把这几个因素都列出来，别把全部收益都归给 cache。
 
 ### 时间局部性
 
@@ -216,7 +217,7 @@ static_assert(sizeof(CounterSlot) == 64);
 
 我们拿 `MessageQueue` 当例子。它有 Legacy、Combined 与 CombinedDeli 等实现变体，字段布局还要再经过一层 ART 对象布局。`mPtr` 与 `mMessages` 在源码中相邻，这只说明源码里相邻；它们是否落在同一条 cache line，要看到实际布局才算数，“引发了可测 false sharing”又是更远的一步。
 
-`enqueueMessage()` 与队列消费里还混着锁、native 层的 poll/wake 等待唤醒（poll/wake）和主线程调度。所以在没有 PMU、地址级采样和对照布局的时候，这个例子适合当作共享队列案例来分析；要给它标上“framework 已经存在 false sharing”，手里的依据还不够。
+排查主线程消息队列的延迟时，还要看锁竞争、线程调度和 native 层的 poll/wake（等待与唤醒）。以 Legacy 实现为例，取消息的线程可以等到下一条消息到期，`enqueueMessage()` 只在需要时才唤醒它。缺少 PMU 数据、地址级采样和布局对照实验，单凭共享队列的耗时还不足以认定 framework 存在 false sharing。
 
 ## C/C++ 数据布局：AoS、SoA 与 hot/cold split（冷热字段拆分）
 
@@ -310,7 +311,7 @@ ART 的线程局部分配路径很快，存活时间短的对象也能在 GC 年
 
 - 状态重置不完整；
 - 生命周期和线程安全更复杂；
-- 池保留对象，扩大 live set（仍存活、无法被 GC 回收的对象集合）；
+- 池仍在使用时，它通过强引用保留的空闲对象也计入 live set（GC 判定为存活的对象集合）；
 - 旧对象未必仍在目标 CPU 的 cache；
 - 池自身产生锁竞争或共享写入。
 
