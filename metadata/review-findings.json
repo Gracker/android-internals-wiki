@@ -22587,6 +22587,9 @@
     },
     {
       "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "14.4 保留 protobuf、CI 首次释义。把 .proto 消息类型与 textproto 实例的区别写进正文，CI 后文直接说明固定 Python 依赖版本与二进制摘要。Android 17 r1 external/perfetto/docs/analysis/metrics.md:284–315、trace-summary.md:636–649；external/protobuf/src/google/protobuf/text_format.h:97–109；Perfetto v57.2 python/perfetto/trace_processor/platform.py:43–57。用该章内存规格完成 TraceSummarySpec 编解码往返，重复括注 2→0。详见 logs/rework/2026-12-17-20261217-173557-rework-643a31dd-rework.md",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261217-173557-rework-643a31dd",
       "created_at": "2026-12-17T07:43:58.538715+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261217-073057-cn-rewrite-643a31dd47360eba",
@@ -22595,10 +22598,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "14.4 受保护括注构成 rank 结构下限（最差 H2「SQL Metric、批处理与回归比较」2.0 = CI、protobuf 两组同术语不同解释的括注），第 8 轮 aiw-chinese-rewrite 后仍在 rank --top 60 第 17 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+N；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-17T07:43:58.538715+08:00"
+      "updated_at": "2026-12-17T17:41:47.088287+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch04-memory/10-cross-process-memory-ai-inference.md",
