@@ -137,7 +137,7 @@ consolidated_from:
 
 发版前的检查清单要能直接执行，所以每一项我们至少写清被测产物、场景与设备、指标定义、比较基线、判定方法、失败动作和负责人。这七项凑齐，指标数字才能落成明确的发布决定；缺任何一项，数字就只是数字。
 
-发布单要先冻结产物身份：`versionCode`（Android 用来判断版本新旧的整数）、Git 提交、AAB/APK 文件摘要、签名证书摘要、`compileSdk`、`targetSdk`、构建变体、R8（Android 的代码压缩、优化与混淆工具）映射文件、原生代码符号文件、Baseline Profile（预先提供给 ART 的热点代码配置）版本、动态特性模块版本和远程配置快照。测试报告与生产事件都引用同一个构建 ID，这样实验室和生产环境观察的才是同一份代码与配置。
+发布单要先冻结产物身份：`versionCode`（Android 用来判断版本新旧的整数）、Git 提交、AAB/APK 文件摘要、签名证书摘要、`compileSdk`、`targetSdk` 和构建变体。与之配套的文件和配置也要记下：R8（Android 的代码压缩、优化与混淆工具）映射文件、原生代码符号文件、Baseline Profile（预先提供给 ART 的热点代码配置）版本、动态特性模块版本和远程配置快照。测试报告与生产事件都引用同一个构建 ID，这样实验室和生产环境观察的才是同一份代码与配置。
 
 检查清单按检查域整理，每个域都写明怎么判定、不通过时做什么，以及关联章节。
 
@@ -162,7 +162,7 @@ Android 官方迁移指南把升级验证分成两条可以并行推进的路径
 
 测试清单从官方“影响所有应用”和“以 Android 17 为目标版本”两份行为变化文档生成，每轮验证时更新。
 
-对目标 API 37 及以上的应用，新的无锁`MessageQueue`实现可能破坏依赖其私有字段或方法的反射代码。另一个独立变化是`static final`字段不可修改：通过反射修改会抛出 `IllegalAccessException`，通过 JNI 修改则直接崩溃。证书透明度（Certificate Transparency）默认启用；通过 `System.load()` 动态加载的原生库文件必须为只读。后台音频限制和大屏方向、宽高比、可调整大小规则，也可能影响媒体或布局。
+对目标 API 37 及以上的应用，新的无锁 `MessageQueue` 实现可能破坏依赖其私有字段或方法的反射代码。另一个独立变化是 `static final` 字段不可修改：通过反射修改会抛出 `IllegalAccessException`，通过 JNI 修改则直接崩溃。证书透明度（Certificate Transparency）默认启用；通过 `System.load()` 动态加载的原生库文件必须为只读。后台音频限制和大屏方向、宽高比、可调整大小规则，也可能影响媒体或布局。
 
 应用可以只挑与自身代码路径相关的条目，但每个排除项都要留下理由。
 
@@ -170,11 +170,11 @@ Android 官方迁移指南把升级验证分成两条可以并行推进的路径
 
 #### 门禁阈值的来源
 
-定阈值时，我们要把它绑定到指标版本、设备群、场景和发布阶段，推导关系是固定的：相对退化阈值来自历史噪声和业务可接受的最小变化，绝对阈值来自服务等级目标（SLO）或稳定性预算，最小样本量取决于历史方差和希望识别出的变化幅度。要引用其他项目的百分比、毫秒数或样本量，先把这层推导在自己的数据上补齐，再写进配置。
+定阈值时，我们要把它绑定到指标版本、设备群、场景和发布阶段。推导关系是固定的：相对退化阈值来自历史噪声和业务可接受的最小变化，绝对阈值来自服务等级目标（SLO）或稳定性预算，最小样本量则取决于历史方差和希望识别出的变化幅度。要引用其他项目的百分比、毫秒数或样本量，先把这层推导在自己的数据上补齐，再写进配置。
 
 Android vitals 是 Google Play 汇总的外部质量信号，Play 每天用最近 28 天窗口检查关键指标。ANR Reporting API 中的 28 天率按每日 `distinctUsers` 加权滚动，不是把每日百分比简单平均；其他指标按各自的聚合规则解释。
 
-当前 Core vitals 按适用应用类型分列：稳定性包括用户感知崩溃率与 ANR 率，电池包括过度 partial wake lock 及表盘应用的过度耗电，移动应用还包括 Memory usage（Anonymous RSS + Swap）与 Bitmap memory usage。官方标明内存、位图内存或代码优化阈值的商店可见性影响可能从 2027 年 2 月开始；不要把内存指标读成 PSS 或只列旧版三项。
+当前 Core vitals 按适用应用类型分列：稳定性包括用户感知崩溃率与 ANR 率，电池包括过度 partial wake lock 及表盘应用的过度耗电，移动应用还包括 Memory usage（Anonymous RSS + Swap）与 Bitmap memory usage。官方标明内存、位图内存或代码优化阈值的商店可见性影响可能从 2027 年 2 月开始；内存指标是 Anonymous RSS + Swap，与 PSS 是两个量，列清单时也以当前这份为准，旧版三项之外的项目都写上。
 
 做发布报告时，我们要把自建应用性能监控（APM）与 vitals 的分子、分母、统计窗口和设备范围分别保存：内部会话数与 Play 的用户、会话统计方式不同，分母要各算各的。
 
@@ -182,14 +182,14 @@ Android vitals 是 Google Play 汇总的外部质量信号，Play 每天用最�
 
 自动化测试覆盖的是一部分真实设备，它的职责是让候选包带着可复现的测试结果进入灰度。风险较高的候选包若没有实验室性能报告，就停在发布候选阶段。
 
-Android 官方建议在物理设备上运行 Benchmark，模拟器结果会受宿主机和虚拟化环境影响，不宜拿来代表用户体验。目标 APK 要尽量接近生产构建：不可调试、允许性能剖析（profiling），代码优化配置（R8 的压缩、优化与混淆设置）、资源压缩、签名后处理和 Baseline Profile 与生产保持一致。测试 APK 与目标 APK 分开构建，免得把 Benchmark 专用配置带进生产包。
+Android 官方建议在物理设备上运行 Benchmark；模拟器结果会受宿主机和虚拟化环境影响，代表用户体验的还是物理设备上的数据。目标 APK 要尽量接近生产构建：不可调试、允许性能剖析（profiling），代码优化配置（R8 的压缩、优化与混淆设置）、资源压缩、签名后处理和 Baseline Profile 与生产保持一致。测试 APK 与目标 APK 分开构建，免得把 Benchmark 专用配置带进生产包。
 
 Macrobenchmark 指标进门禁之前，我们要逐项核对 API 可用范围和测量语义：
 
 - `StartupTimingMetric` 输出的 `timeToInitialDisplayMs` 从系统收到启动 Intent 计时，到目标 Activity 的首帧显示为止。`timeToFullDisplayMs` 同样从启动 Intent 计时，到包含 `reportFullyDrawn()` 信号的帧或随后第一帧渲染完成时结束，在 Android 10 / API 29 之前可能不可用。场景里没有明确的完整绘制点时，TTFD（完整内容可用所需时间）也不适合拿来卡门禁。
-- `FrameTimingMetric` 输出的 `frameDurationCpuMs` 衡量帧在 CPU 侧生成的经过时间；以 AndroidX Benchmark 1.3.0 的实现为例，它从 UI 线程的 `Choreographer#doFrame` 开始，计到对应 RenderThread 的 `DrawFrame` 结束。这段时间可能包含等待，不能当作两个线程实际 Running 时间的总和，也不包含 `doFrame` 开始前的延迟。`frameOverrunMs` 只在 Android 12 / API 31 及以上可用，表示相对帧截止时间的提前或超时量；可用时优先用它检测帧回归，两项指标分别设阈值。
+- `FrameTimingMetric` 输出的 `frameDurationCpuMs` 衡量帧在 CPU 侧生成的经过时间；以 AndroidX Benchmark 1.3.0 的实现为例，它从 UI 线程的 `Choreographer#doFrame` 开始，计到对应 RenderThread 的 `DrawFrame` 结束。这段时间可能包含等待，和两个线程实际 Running 时间的总和是两回事；`doFrame` 开始前的延迟也不包含在内。`frameOverrunMs` 只在 Android 12 / API 31 及以上可用，表示相对帧截止时间的提前或超时量；可用时优先用它检测帧回归，两项指标分别设阈值。
 - `TraceSectionMetric` 仍标记为实验性 API，用来统计 Trace 中带名称的代码区段（section）。AndroidX Benchmark 1.3.0 及以上默认只统计目标进程（`targetPackageOnly = true`），并以 `Mode.Sum` 汇总一次测量中所有同名 section 的耗时。要看第一次或最长一次，必须显式选择 `Mode.First` 或 `Mode.Max`；业务阶段可能重复出现时，先确定需要的聚合方式。未闭合的 section（`dur = -1`）会被忽略，结果只反映已闭合的匹配区段。
-- `PowerMetric` 仍标记为实验性 API，要求 API 29 及以上，测量系统级消耗，不能直接归因到单个应用。高精度的 `Type.Power` / `Type.Energy` 模式受硬件支持限制，官方列出 Pixel 6、Pixel 6 Pro 及后续设备。AndroidX Benchmark 1.3.0 起提供 `deviceSupportsHighPrecisionTracking()` 与 `deviceBatteryHasMinimumCharge()`，分别用于检查高精度测量能力与电池测量所需电量。`Type.Battery` 测量电池电量变化，精度较低；两类结果不能混成同一条基线。无论哪种模式，测试时都要压低其他进程的干扰。
+- `PowerMetric` 仍标记为实验性 API，要求 API 29 及以上，测量的是系统级消耗，要直接归因到单个应用，光凭这一个数还不够。高精度的 `Type.Power` / `Type.Energy` 模式受硬件支持限制，官方列出 Pixel 6、Pixel 6 Pro 及后续设备。AndroidX Benchmark 1.3.0 起提供 `deviceSupportsHighPrecisionTracking()` 与 `deviceBatteryHasMinimumCharge()`，分别用于检查高精度测量能力与电池测量所需电量。`Type.Battery` 测量电池电量变化，精度较低；两类结果各自建基线，分开比较。无论哪种模式，测试时都要压低其他进程的干扰。
 
 门禁配置里可移植的是下面这些字段和它们的约束，示例数字要换成项目自己的数据：
 
@@ -204,19 +204,19 @@ Macrobenchmark 指标进门禁之前，我们要逐项核对 API 可用范围和
 | `sample_count` / `effect_interval` | 测量次数、效应值和不确定区间分别是什么 |
 | `decision` / `owner` / `waiver_expiry` | 失败后做什么，由谁处理，豁免何时失效 |
 
-`baseline_id` 永久指向前一轮构建并不稳妥：该构建可能已经退化，连续的小变化也可能被滚动比较漏掉。已知质量合格的固定版本适合判断累计漂移，近期稳定趋势适合发现设备环境变化，人工固定基线适合重大重构。所以报告里必须写出实际使用的基线和它的更新时间。
+`baseline_id` 永久指向前一轮构建是有隐患的：该构建可能已经退化，连续的小变化也可能被滚动比较漏掉。已知质量合格的固定版本适合判断累计漂移，近期稳定趋势适合发现设备环境变化，人工固定基线适合重大重构。所以我们的报告里必须写出实际使用的基线和它的更新时间。
 
 Benchmark 库输出测量 JSON 和性能剖析 Trace，Macrobenchmark 还会为每次测量迭代生成一份 Perfetto Trace。持续集成（CI）系统要按构建、设备、场景和测试名归档这些 JSON 与 Trace。失败报告除了给出通过与不通过，还要附上新包值、基线值、效应区间、测试轮数、热降频（设备过热后主动降速）等环境标记、失败迭代的 Trace 和候选提交。
 
-拉取请求（PR）阶段适合跑编译校验和试运行（dry run），确认测试能执行起来；固定物理设备上的重复测量，放在主干定时任务和候选包门禁更合适。噪声大的单次 Benchmark 不足以自动判定业务回归——门禁还要区分测试基础设施失败、环境漂移和可重复的应用退化，并给每类失败定义不同的动作。
+拉取请求（PR）阶段适合跑编译校验和试运行（dry run），确认测试能执行起来；固定物理设备上的重复测量，放在主干定时任务和候选包门禁更合适。噪声大的单次 Benchmark 在自动判定业务回归时只能当参考——门禁还要区分测试基础设施失败、环境漂移和可重复的应用退化，并给每类失败定义不同的动作。
 
 ### 灰度发布与性能监控联动
 
 灰度发布（staged rollout）先把候选包提供给一部分符合条件的用户，再分阶段提高比例。走到每一步，做决定要看的数据各不相同：实验室测试决定能否开始灰度，生产数据决定能否扩大覆盖，数据健康度决定当前窗口能否支持发布判断。
 
-Google Play staged rollout 只适用于应用更新，首次发布用不上它。Play 按发布协议从符合条件的用户中选择群组；同一发布暂停后恢复仍是同一组。若前一版分阶段发布尚未完成就开始新版，新版会按扩量比例沿用前一版用户群，别默认每版都独立重新随机。暂停只是让更多用户拿不到该版本，已经装上的用户会停留在原地。
+Google Play staged rollout 只适用于应用更新，首次发布用不上它。Play 按发布协议从符合条件的用户中选择群组；同一发布暂停后恢复仍是同一组。若前一版分阶段发布尚未完成就开始新版，新版会按扩量比例沿用前一版用户群；每版各自独立重新随机，这个设想和实际机制对不上。暂停只是让更多用户拿不到该版本，已经装上的用户会停留在原地。
 
-生产轨道可以在开始灰度前选择国家范围；灰度开始后，Play 不允许从这次发布中移除国家。某个国家出现异常时，可以暂停这次发布，或通过已有的应用侧开关降低该人群的功能风险；缩小这次 Play 灰度的范围靠的是这两种动作，移除国家不在其中。Developer API 的 `countryTargeting` 也只适用于生产轨道中状态为 `inProgress` 的发布。
+生产轨道可以在开始灰度前选择国家范围；灰度开始后，Play 不允许从这次发布中移除国家。某个国家出现异常时，可以暂停这次发布，或通过已有的应用侧开关降低该人群的功能风险；缩小这次 Play 灰度的范围，靠的就是这两种动作。Developer API 的 `countryTargeting` 也只适用于生产轨道中状态为 `inProgress` 的发布。
 
 staged rollout 也撑不起严格 A/B Test 的设计条件：严格实验需要一个由实验协议定义、可以稳定复现的旧版本对照组，而 Play 那里拿不到；版本覆盖还会受国家、设备资格、自动更新、安装时间和渠道影响。所以版本间的差异可以触发风险处置；我们要断定“灰度用户比旧版用户差”就是代码变化造成的，还得回到 26.4 节的受控实验或可复现的回退记录上。
 
@@ -272,7 +272,7 @@ Google Play 也允许暂停已全量发布的版本，内部测试轨道除外�
 
 自动化可以生成建议、检查权限、准备 Play edit；但暂停、恢复、完成发布这些动作会改变用户能拿到的版本，要保留明确的审批、操作者、请求内容和 Play 返回结果。重试前先读取当前轨道，避免网络超时后对着未知状态重复修改。
 
-回滚记录包至少包含：轨道、版本、`versionCode`、构建 ID、目标覆盖率与有效覆盖率、异常指标定义、基线与效应区间、数据完整性、受影响分群、按堆栈指纹归组的崩溃或 ANR 问题、Trace 或日志样本、配置快照、可恢复提供的旧版本、已执行动作和负责人。对于动态配置，还要保存旧值、新值、作用条件、配置版本和客户端生效时机。
+回滚记录包至少包含：轨道、版本、`versionCode`、构建 ID、目标覆盖率与有效覆盖率，以及异常指标定义、基线与效应区间、数据完整性和受影响分群。按堆栈指纹归组的崩溃或 ANR 问题、Trace 或日志样本、配置快照、可恢复提供的旧版本、已执行动作和负责人，也要一并保存。对于动态配置，还要保存旧值、新值、作用条件、配置版本和客户端生效时机。
 
 处置之后要验证恢复是否与动作时间对得上。配置回退要检查配置拉取、激活与功能实际使用的转化步骤；修复包要检查新 `versionCode` 的有效覆盖和关键指标。Play 侧的长期质量继续看 vitals 的滚动窗口。恢复可以证明处置有效，根因仍要靠代码、Trace 或受控实验确认。我们在事故中发现的设备群、场景或数据缺口，应加入下一版门禁。
 
@@ -280,7 +280,7 @@ Google Play 也允许暂停已全量发布的版本，内部测试轨道除外�
 
 发布单既是审批记录，也是事故复盘和下一轮门禁的输入。每个发布单至少保存四类附件：CI Benchmark 报告、灰度监控快照、配置或实验快照、人工审批与豁免记录。豁免要写明规则、原因、依据、责任人、适用版本和失效时间，新版本不得自动继承。
 
-发布单还要保存每一次状态转换，只保留当前状态是不够的：谁在什么时间依据哪一版数据把版本从候选包转为灰度、扩大到哪个比例，以及何时暂停、恢复或完成。这些不可变的事件记录，能帮我们复原退化出现的时间窗口、当时生效的开关和继续发布的依据。
+发布单还要保存每一次状态转换，当前状态只是最后一次转换的结果：谁在什么时间依据哪一版数据把版本从候选包转为灰度、扩大到哪个比例，以及何时暂停、恢复或完成。这些不可变的事件记录，能帮我们复原退化出现的时间窗口、当时生效的开关和继续发布的依据。
 
 ## Performance Score：分项、证据与工程归因
 
@@ -306,7 +306,7 @@ App Performance Score 适合研发阶段的快速评估。官方页面给出 0�
 | Perfetto / Android Studio Profiler | 某次慢启动、慢帧或线程调度异常的时间线证据 | 根因定位、案例复盘、前后 trace 对比 | 单次 trace 不能代表用户总体分布 |
 | 自建应用性能监控（APM） | 版本、设备、渠道、用户路径上的长期指标和报警 | 灰度、发布、线上治理 | 指标口径容易漂移，需要记录定义和版本 |
 
-评分项命中后，我们要带着它回到受测场景。启动问题结合 TTID（首次画面显示所需时间）、TTFD、主线程和进程状态；渲染问题结合 FrameTimeline（记录每帧预期与实际时间线的平台数据，要求 Android 12 及以上；当前 Perfetto 文档注明不支持 SurfaceView）、UI thread、RenderThread、SurfaceFlinger 与 GPU。设备差异结合 SoC（系统级芯片）、内存、存储、温度和后台负载。分数用来选调查方向，根因还是要靠可复现路径与 trace。
+评分项命中后，我们要带着它回到受测场景。启动问题结合 TTID（首次画面显示所需时间）、TTFD、主线程和进程状态。渲染问题结合 FrameTimeline（记录每帧预期与实际时间线的平台数据，要求 Android 12 及以上；当前 Perfetto 文档注明不支持 SurfaceView）、UI thread、RenderThread、SurfaceFlinger 与 GPU。设备差异结合 SoC（系统级芯片）、内存、存储、温度和后台负载。分数用来选调查方向，根因还是要靠可复现路径与 trace。
 
 ### 静态评分的检查项
 
@@ -333,9 +333,9 @@ Google Play 的常规安装流程可在安装时利用 Baseline Profile；非 Pl
 
 Startup Profiles 在构建时影响 DEX 布局，官方建议与 Baseline Profiles 同时使用。
 
-profile 生成构建与发布构建的配置不同：生成 profile 的 variant（构建变体）要关闭 R8 混淆和优化，保持规则与方法签名可匹配；最终 release 则启用 R8，由构建工具把规则重写到优化后的代码上。CI 只检查仓库里有没有 `baseline-prof.txt`，证明不了 release 产物已经包含并在使用 profile。
+profile 生成构建与发布构建的配置不同：生成 profile 的 variant（构建变体）要关闭 R8 混淆和优化，保持规则与方法签名可匹配；最终 release 则启用 R8，由构建工具把规则重写到优化后的代码上。CI 要确认的是 release 产物已经包含并在使用 profile；仓库里有没有 `baseline-prof.txt`，只能当作线索。
 
-R8 输出后的 DEX 二次加工可能破坏代码优化、DEX 布局或 Baseline Profile。发布链路若包含这类工具，应对最终产物重新验证 profile 与性能，不能直接沿用加工前的 benchmark 结论。
+R8 输出后的 DEX 二次加工可能破坏代码优化、DEX 布局或 Baseline Profile。发布链路若包含这类工具，就要对最终产物重新验证 profile 与性能；加工前的 benchmark 结论只属于加工前的产物。
 
 静态检查应当成为版本基线：新用户路径没有 profile 覆盖、keep 规则范围扩大、release 关闭 R8、关键启动入口缺少 TTFD 报告，都要生成带模块、产物和负责人信息的诊断结果。
 
@@ -343,7 +343,7 @@ R8 输出后的 DEX 二次加工可能破坏代码优化、DEX 布局或 Baselin
 
 动态评分依赖应用运行期间的测量数据，运行条件由官方划定：必须使用物理设备，并建议覆盖能代表用户群体的多台设备——低端设备可能把性能差异放大。分数绑定在特定设备、特定构建和特定观察条件上，横向排名要等这些条件对齐之后才有意义。
 
-当前动态评分有启动和渲染两类评估：启动用 TTFD；渲染统计滚动、动画和全屏路径的 slow/frozen frames 比例。slow/frozen frames 属于渲染分项，动态评分的两大类别仍是启动和渲染。具体评分阈值我们以所保存的规则版本为准。
+当前动态评分有启动和渲染两类评估：启动用 TTFD；渲染统计滚动、动画和全屏路径的 slow/frozen frames 比例，slow/frozen frames 因此归在渲染分项下面。具体评分阈值我们以所保存的规则版本为准。
 
 启动和渲染的官方评估方式、工程侧补充字段和关联章节列在下表。
 
@@ -383,7 +383,7 @@ TTFD 依赖 App 在合适的时机调用 `reportFullyDrawn()`。首页首帧已�
 
 ### 和 Android Vitals / Play Console 的关系
 
-Android Vitals 反映 Play 用户的线上质量，App Performance Score 反映研发评估表覆盖的改进空间。两者之间可以建立指标映射，但字段、样本和时间窗口要保留各自的定义，更不要把它们合成一个总分。
+Android Vitals 反映 Play 用户的线上质量，App Performance Score 反映研发评估表覆盖的改进空间。两者之间可以建立指标映射；字段、样本和时间窗口各用各的定义，总分也只算 App Performance Score 自己这一侧的。
 
 两边的时间位置、数据来源、主要指标、决策用途和盲区对照如下：
 
@@ -397,7 +397,7 @@ Android Vitals 反映 Play 用户的线上质量，App Performance Score 反映�
 
 [Android Vitals 官方说明](https://developer.android.com/topic/performance/vitals)覆盖稳定性、性能、电池和权限等问题。
 
-partial wake lock 会让 CPU 在屏幕关闭后继续运行，持续时间过长会造成额外耗电。部分阈值会影响 Google Play 可见性，具体阈值、设备类型和执行日期见 26.8；App Performance Score 不提供这些线上阈值。
+partial wake lock 会让 CPU 在屏幕关闭后继续运行，持续时间过长会造成额外耗电。部分阈值会影响 Google Play 可见性，具体阈值、设备类型和执行日期见 26.8；这些线上阈值出自 Vitals 一侧，App Performance Score 管的是研发评估。
 
 发版前用 App Performance Score 与 benchmark 查出可预防的问题，例如 release 未启用 R8、profile 未进入产物、受控设备上的启动或渲染回归；上线后用 Vitals 与自建 APM 判断用户是否受影响。实验室结果良好而线上指标恶化时，我们按版本、设备、入口和用户路径比较 Play 分组、内部 APM、benchmark trace 与变更记录——这时实验室分数否定不了线上数据。
 
@@ -435,7 +435,7 @@ App Performance Score 接入门禁时，总分只是入口，我们让门禁保�
 
 普通 Android App 的启动、UI 线程和逐帧时间线分析（通过 FrameTimeline 对比每帧的预期与实际时间线）以 Perfetto 或 Android Studio 为主；包含 Vulkan 游戏渲染时，再使用 APA 的专用视图。
 
-不同评分异常对应的工具与后续动作：
+不同评分异常对应的工具与后续动作，我们列在下表：
 
 | 评分异常 | 主要工具与观察点 | 后续动作 |
 |---|---|---|
@@ -476,27 +476,29 @@ App Performance Score 接入门禁时，总分只是入口，我们让门禁保�
 | 弱网场景 | 区分业务可用时间中的网络与本地执行 | 固定网络整形参数，即人为设定带宽、延迟和丢包；与 App Performance Score 分项报告 |
 | 高温前后 | 检查热状态（thermal）对 CPU / GPU 频率和动态分的影响 | 同场景冷机、热机各跑多轮 |
 
-每台设备都要绑定维护规则：系统版本、刷新率、供电、后台状态、编译模式、缓存和数据处理、可用存储、温度起点，一样样记录。官方也提醒动态分数可能在代码未变时波动，所以要连续运行多轮，报告常见表现与分布。环境字段缺失时，评分只能当线索用。
+我们给每台设备绑定维护规则：系统版本、刷新率、供电、后台状态、编译模式、缓存和数据处理、可用存储、温度起点，一样样记录。官方也提醒动态分数可能在代码未变时波动，所以要连续运行多轮，报告常见表现与分布。环境字段缺失时，评分只能当线索用。
 
 ### Android 17 的 CPU/GPU headroom
 
 CPU/GPU headroom 是处理器与图形处理器的剩余容量估计，独立于 App Performance Score、Play 和自建 APM 的指标。这项能力在 Android 16（API 36）加入，适合在重复、持续且负载较高的场景中，作为 trace 与 benchmark 的环境旁证。
 
-Android 17 通过 [`SystemHealthManager`](https://developer.android.com/reference/android/os/health/SystemHealthManager) 提供公开查询入口；`PerformanceHintManager` 用于另一类运行时协作。
+查询入口在 Android 17 由 [`SystemHealthManager`](https://developer.android.com/reference/android/os/health/SystemHealthManager) 公开提供；`PerformanceHintManager` 做的是另一类运行时协作，本节后面一起讲。
 
-`android-17.0.0_r1` 的 [`SystemHealthManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java) 暴露 `getCpuHeadroom(params)` 与 `getGpuHeadroom(params)`（参数可为 null 使用默认值）。有效结果为 0～100，0 表示当前估算没有更多容量；估算暂不可用时可能返回 `Float.NaN`，设备不支持时抛出 `UnsupportedOperationException`。
+先看查询接口本身。`android-17.0.0_r1` 的 [`SystemHealthManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java) 暴露 `getCpuHeadroom(params)` 与 `getGpuHeadroom(params)`（参数可为 null 使用默认值）。有效结果为 0～100，0 表示当前估算没有更多容量；估算暂不可用时可能返回 `Float.NaN`，设备不支持时抛出 `UnsupportedOperationException`。
 
-覆盖 Android 10～17 的采集器要先检查系统为 API 36 及以上，再查询 headroom；Android 16/17 设备也可能不支持 CPU 或 GPU 查询。调用方还要读取设备支持的计算窗口、CPU TID（线程 ID）数量上限与最小轮询间隔；这些能力查询同样可能抛出 `UnsupportedOperationException`，不能只保护取值调用。比最小间隔更频繁地轮询可能拿到缓存结果，不能把它们当成新的独立样本。
+覆盖 Android 10～17 的采集器要先检查系统为 API 36 及以上，再查询 headroom；Android 16/17 设备也可能不支持 CPU 或 GPU 查询。调用方还要读取设备支持的计算窗口、CPU TID（线程 ID）数量上限与最小轮询间隔；这些能力查询同样可能抛出 `UnsupportedOperationException`，异常保护要把它们和取值调用一起盖住。比最小间隔更频繁地轮询可能拿到缓存结果，这样的读数只能当参考，和新的独立样本分开记。
 
 自定义 CPU TID 时，线程必须属于同一进程且 CPU affinity（允许运行的 CPU 集合）一致。参数无效、线程归属不符和 affinity 不一致分别可能触发 `IllegalArgumentException`、`SecurityException`、`IllegalStateException`；采集器应分别记录参数错误、设备不支持和暂时无结果。
 
-headroom 侧重近期历史负载，预测不了未来性能。AOSP 注释里所说的 TOCTOU，指查询与采取动作之间系统状态已经变化：快速调度和动态调频可能让刚读到的余量迅速失效，所以每次轮询都激进调整工作负载并不合适。热限制或电源控制降低频率时，相同工作量的容量占比也会变化。headroom 适合在同一设备、同一路径、相近温度和供电状态下做辅助比较；单次读数定义不了“低端机”，CPU 或 GPU 的单项值也定不了根因。
+headroom 侧重近期历史负载，要预测未来的性能表现，还得另找依据。AOSP 注释里所说的 TOCTOU，指查询与采取动作之间系统状态已经变化：快速调度和动态调频可能让刚读到的余量迅速失效，所以每次轮询都激进调整工作负载并不合适。热限制或电源控制降低频率时，相同工作量的容量占比也会变化。
 
-每次有效查询至少包含一次同步 Binder 调用，也就是调用线程要停下来等系统服务返回的跨进程请求。源码说明这一步可能超过 1ms，首次查询或参数变化后还可能更慢，所以别在 UI、RenderThread 或受测关键区间里同步等待。采集器需保留 `unsupported`、`NaN` 与参数信息，禁止把缺失值记成 0。
+用法上，headroom 适合放在辅助比较的位置上：同一设备、同一路径、相近温度和供电状态下对照着看；单次读数定义不了“低端机”，CPU 或 GPU 的单项值也定不了根因。
+
+每次有效查询至少包含一次同步 Binder 调用，也就是调用线程要停下来等系统服务返回的跨进程请求。源码说明这一步可能超过 1ms，首次查询或参数变化后还可能更慢，所以 UI、RenderThread 和受测关键区间里要避开同步等待。采集器需保留 `unsupported`、`NaN` 与参数信息，缺失值原样保留，和 0 这个有效读数分开。
 
 [`PerformanceHintManager`](https://developer.android.com/reference/android/os/PerformanceHintManager) 提供性能提示 API。它从 Android 12（API 31）开始允许 App 为周期性工作创建 hint session；这种会话把执行同一周期任务的一组长期线程视为整体。App 创建会话时设置目标时长，每轮工作完成后报告实际时长，目标变化时再更新目标；系统尝试据此调整线程放置或 CPU 频率，不保证一定满足期限。
 
-Android 17 实现见 [`PerformanceHintManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java)。接入时先检查 API 31 及以上，并处理 `createHintSession()` 返回 null 的情况；接口存在不代表设备支持会话。线程列表必须非空且属于本进程，初始目标时长必须为正。调用方负责会话的线程安全，结束时调用 `close()`，关闭后不再调用该对象。CPU/GPU headroom 查询仍属于 `SystemHealthManager`。
+Android 17 实现见 [`PerformanceHintManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java)。接入时先检查 API 31 及以上，并处理 `createHintSession()` 返回 null 的情况；接口存在只是一个前提，设备是否支持会话是另一回事。线程列表必须非空且属于本进程，初始目标时长必须为正。调用方负责会话的线程安全，结束时调用 `close()`，关闭后不再调用该对象。CPU/GPU headroom 查询仍属于 `SystemHealthManager`。
 
 隐藏的 AIDL（Android 接口定义语言，用于声明跨进程接口）、测试专用 hint 常量和 HAL（硬件抽象层）内部方法，都不是普通 App 可以依赖的稳定接口。
 
