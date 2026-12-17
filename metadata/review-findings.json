@@ -24288,6 +24288,24 @@
       "summary": "22.2 受保护括注构成 rank 结构下限（最差 H2「LazyList 组合、测量与预取」1.0 = DSL 一组同术语不同解释的括注 L435「DSL（声明列表用的配置语法）」/ L557「DSL（用于声明列表结构的配置语法）」）；第 5 轮 aiw-chinese-rewrite 清掉全部 5 个计数否定后本章已不在 rank --top 60 --exclude-days 3 内（第 20 行阈值 1.7）；需在非车道提交里合并括注对，之后再被选中时直接 close needs-human-review 引用本 finding",
       "type": "style-gloss",
       "updated_at": "2026-12-18T00:44:19.419450+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "created_at": "2026-12-18T06:38:38.334826+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261218-063057-cn-rewrite-05983a9cfb0b6059",
+      "details": "第 7 轮 aiw-chinese-rewrite（20261218-063057-cn-rewrite-05983a9cfb0b6059；此前 changed 轮：20261009-183034、20261022-023020、20261029-030020（落入 703d26560 polish 批量提交）、20261208-230018、20261211-233018、20261215-000007，另有 2026-10-07 已退役的 deepseek 轮；f7ef25e9c diagrams 提交也触及本文）复核确认的结构下限。第 6 轮只在 Obsidian 报告与 evidence 里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0.82（7 处，全部是回归状态标签或受保护括注）、banned 0、regloss 0、long_paras 0；正文已无 >80 汉字或 ≥2 分号的句子（剩余 1 行在 frontmatter），无括号后多余空格。本轮 17 处改动（diff +11/−11）：12 个分号改句号（6 行，字词不变）、2 处「完成边界」→「完成时刻」（L297、L611，指标采用的帧完成时间点，技术义）、2 处「我们」（L474 测试报告 H2 导语、L530 真机与模拟器的分工表前导语，52→54）、1 处标题内「） 有」多余空格（L318，无入站锚点）。GPT 审查 {\"ok\": true} 一轮。\n最差 H2「性能基线与回归检测」score 3.89 = jargon 3.89（4 处，本轮改写后行号，与改前相同）：\n1) L451 判定步骤第 5 条「输出通过、阻断或证据不足；数据不足时回归与否仍属未知」——回归闸门三种输出状态之一的中文标签。\n2) L453「样本量不足时标成 inconclusive（证据不足）」——受保护术语括注，术语仍在则 inner 文本不可改。\n3) L458 图注「再按预定义规则形成通过、阻断或证据不足」——与 src/assets/diagrams/ch16/ch16-05-17-absolute-relative-gates.svg 的可见 <text> 标签「通过 / 阻断 / 证据不足」逐字对应，图注改词会造成图/文不一致。\n4) L465「控制限（历史波动边界）」——受保护术语括注（控制限 = SPC 控制限，历史波动范围），术语仍在则 inner 文本不可改。\n次差 H2「测试报告的撰写规范」score 9.04（cjk 332 < 800，不可排名）= 3 处：L480「决策摘要：通过、阻断或证据不足」同一状态标签；L484「5. 证据：JSON、每轮 trace…」报告结构项名称，与 L89 表格列「证据」、L502 受保护括注「evidence（证据）」同一类别名。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以 L453 / L465 / L502 本车道改不了；L451 / L458 / L480 若改成「inconclusive」能与 L453 的术语对上，但会与 SVG 可见标签「证据不足」和 L453 的中文释义不一致，第 5、6 轮与本轮都判断保留。rank --top 20 --exclude-days 3：改前改后都在第 12 行（3.9），前 11 行里 10 行是 iCloud 重名副本「* 2.md / * 3.md」（选择器无法解析、整行丢弃），第 20 行阈值 1.9。因此本章每次 3 天 cooldown 后都会被选中，compare 唯一可用杠杆是「我们」+1。\n建议人工或 rework 车道在非 cn-rewrite 提交里二选一：(a) 把「证据不足」作为回归状态标签从 JARGON 的审计词计数里豁免（对「证据不足」整词放行，其余「证据」用法照计）；(b) 统一改标签——正文 L451 / L480、图注 L458、L453 括注 inner 文本与 SVG ch16-05-17 的标签一起改成不含 JARGON 词的措辞，并接受 compare 配对变化；「控制限（历史波动边界）」可同步改成「控制限（历史波动范围）」。处理后最差 H2 降到 0.0，本章退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-81435f6f04ef",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-063057-cn-rewrite-05983a9cfb0b6059.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261218-063057-cn-rewrite-05983a9cfb0b6059）",
+        "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-063057-cn-rewrite-05983a9cfb0b6059.evidence.json"
+      ],
+      "status": "open",
+      "summary": "16.5 受保护括注与图内状态标签构成 rank 结构下限：最差 H2「性能基线与回归检测」3.9 = 「证据不足」回归状态标签 3 处（L451 判定步骤第 5 条、L453 inconclusive（证据不足）受保护括注、L458 图注——SVG ch16-05-17 可见标签即「通过 / 阻断 / 证据不足」）+ 受保护括注「控制限（历史波动边界）」L465；第 7 轮 aiw-chinese-rewrite 清掉 2 处「完成边界」与 6 行 ≥2 分号长句后本文仍在 rank --top 20 --exclude-days 3 第 12 行（第 20 行 1.9）；需人工决定状态标签措辞（正文、图注、SVG 一起改）或豁免该语境，之后再被选中时直接 close needs-human-review 引用本 finding",
+      "type": "style-gloss",
+      "updated_at": "2026-12-18T06:38:38.334826+08:00"
     }
   ],
   "schema_version": 1

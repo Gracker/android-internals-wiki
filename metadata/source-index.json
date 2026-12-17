@@ -7771,6 +7771,24 @@
         "perfetto"
       ],
       "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "https://juejin.cn/post/7713572230265700379",
+      "title": "[掘金Android]",
+      "summary": "Carson 11-30 周报：AI Studio 一句话生成 Kotlin+Compose 全栈 App，自动配 Firestore/Sign-In、官方 CLI 兜底构建、签名 .aab 直发 Play 个人库；Android Bench 2.0 旗舰通过率 12%→24%，单轮 66.2h→27.4h、$418→$317，榜首 40%；Gemini 重构版下沉 Android Go（2GB 内存）；AICore v26 降首字延迟；免 Root 手机跑 Claude Code 仍偏玩具。",
+      "chapter": "ch04",
+      "processed_at": "2026-12-18T06:20:57.556088+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "studio",
+        "app",
+        "cli",
+        "bench"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
