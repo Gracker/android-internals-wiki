@@ -7,11 +7,18 @@ applicable_versions: Android 5.0 (API 21) – Android 17 (API 37)
 last_verified: '2026-12-13'
 last_source_verified_at: '2026-12-13'
 last_idle_audit_at: '2026-12-13T22:41:00+08:00'
+last_body_apply_at: '2026-12-17T13:18:46+08:00'
 last_verified_against: AOSP android-17.0.0_r1 PowerMonitorReadings.java / PowerStatsService.java / IntervalRandomNoiseGenerator.java / BatteryUsageStatsQuery.java / android_power_config.proto / power_rails.sql; AndroidX Metric.kt d153d87ed76372ece0c99dac837ff07ab845d495; Android Developers power documentation
 confidence: medium
 sources:
 - path: https://source.android.com/docs/core/power/power-stats-hal
   type: official
+- path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/power/android_power_config.proto
+  type: source
+- path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/power_rails.sql
+  type: source
+- path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/counters/intervals.sql
+  type: source
 - path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java
   type: source
 - path: https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt
