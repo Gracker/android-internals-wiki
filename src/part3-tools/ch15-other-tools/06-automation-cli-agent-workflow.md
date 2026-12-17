@@ -134,7 +134,7 @@ consolidated_from:
 
 # 自动化性能测试与 CLI Agent 工作流
 
-同一个列表，第一次从顶部滑，第二次从上回停下的位置滑。即使手势完全一样，两次测到的也可能是不同的内容。做自动化性能测试，我们得先固定设备状态、场景起点、采集窗口和统计方式。CLI 和 Agent 可以重放操作、保存现场；要判断哪次改动让应用变慢，还得能从测试结果找到对应的 APK、命令、Trace 和日志。
+同一个列表，第一次从顶部滑，第二次从上回停下的位置滑。即使手势完全一样，两次测到的也可能是不同的内容。做自动化性能测试，我们得先固定设备状态、场景起点、采集窗口和统计方式。CLI 和 Agent 可以重放操作、保存现场。要判断哪次改动让应用变慢，还得能从测试结果找到对应的 APK、命令、Trace 和日志。
 
 > 平台基线：Android 17（API 37），AOSP `android-17.0.0_r1`；内核 [`android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/)。
 
@@ -170,7 +170,7 @@ Macrobenchmark 从目标应用外部启动 Activity、注入手势并采集系�
 
 入口是 `MacrobenchmarkRule.measureRepeated()`：`setupBlock` 负责把应用放到一致的初始状态，`measureBlock` 定义计入测量的操作。所谓 iteration，指同一次测试启动中的一次重复测量；一次 `measureRepeated()` 可以执行一个或多个 iteration，并为每个测量 iteration 保存一份系统 Trace。
 
-`StartupTimingMetric` 按迭代汇总最小值、中位数（median）和最大值。`FrameTimingMetric` 的两个时间指标则把各次迭代的帧合在一起算 P50、P90、P95、P99。比如 P90 取排序后第 90 百分位的位置，必要时在相邻样本间插值。一次滑动产生的帧越多，它在这组分位数里占的比重就越大。所以不能用各次滑动的 P90 的平均值代替整组帧的 P90。
+`StartupTimingMetric` 按迭代汇总最小值、中位数（median）和最大值。`FrameTimingMetric` 的两个时间指标则把各次迭代的帧合在一起算 P50、P90、P95、P99。比如 P90 取排序后第 90 百分位的位置，必要时在相邻样本间插值。按这种方式算，一次滑动产生的帧越多，它在这组分位数里占的比重就越大。所以整组帧的 P90 要在合并后的帧样本上直接算，各次滑动的 P90 再取平均，得到的是另一个数。
 
 常用指标和各自的适用条件如下：
 
@@ -181,9 +181,9 @@ Macrobenchmark 从目标应用外部启动 Activity、注入手势并采集系�
 | `TraceSectionMetric` | 实验 API；依赖 Trace 中存在同名 section | section 是应用写入 Trace 的命名时间片；默认只查目标包，以 `Mode.Sum` 汇总本次 Trace 中匹配的 section 时长与次数；首次匹配需显式指定 `Mode.First` |
 | `PowerMetric` | 实验 API，最低 API 29 | 高精度 power/energy 是系统总量，依赖设备 power rail（硬件供电通路）；官方限定 Pixel 6、Pixel 6 Pro 及更新机型 |
 
-`TraceSectionMetric` 的 `Mode.Sum` 会逐段相加。两个同名 section 有重叠，重叠的时间就会算两遍。没匹配到时，以 `SumMs` 和 `Count` 结尾的两项指标都是 0；`Mode.First` 则不返回这项测量。看到总耗时为 0，先查次数，再去 Trace 里核对包名、标记名和采集范围。
+`TraceSectionMetric` 的 `Mode.Sum` 会逐段相加。两个同名 section 有重叠，重叠的时间就会算两遍。没匹配到时，以 `SumMs` 和 `Count` 结尾的两项指标都是 0；`Mode.First` 则不返回这项测量。看到总耗时为 0，我们先查次数，再去 Trace 里核对包名、标记名和采集范围。
 
-`PowerMetric` 测到的是整机数据，包含测试进程、系统服务、屏幕和网络活动。选 `Power` 或 `Energy` 前，先用 `deviceSupportsHighPrecisionTracking()` 检查设备能否读取供电通路。精度较低的 `Battery` 读的是电量差值，测量期间会请求暂停充电。1.5.0 对 `Battery` 要求初始电量至少为 50%，可用 `deviceBatteryHasMinimumCharge()` 检查。两种读数都不能直接归给某个应用。见 [1.5.0 的 `Metric.kt` 和 `BatteryCharge.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar)、[官方指标说明](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)。
+`PowerMetric` 测到的是整机数据，包含测试进程、系统服务、屏幕和网络活动。选 `Power` 或 `Energy` 前，先用 `deviceSupportsHighPrecisionTracking()` 检查设备能否读取供电通路。精度较低的 `Battery` 读的是电量差值，测量期间会请求暂停充电。1.5.0 对 `Battery` 要求初始电量至少为 50%，可用 `deviceBatteryHasMinimumCharge()` 检查。两种读数都只到整机这一层，说明不了单个应用的功耗。见 [1.5.0 的 `Metric.kt` 和 `BatteryCharge.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar)、[官方指标说明](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)。
 
 #### Microbenchmark：代码级热点分析
 
@@ -210,7 +210,7 @@ class JsonBenchmark {
 
 这里的 AGP 版本只说明插件何时启用 AOT。若项目用 `compileSdk = 37`，还要满足 [API 37.0 的构建工具要求](https://developer.android.com/build/releases/about-agp#api-level-support)：AGP 9.1.1、Android Studio Panda 3（2025.3.3 Patch 1）或更高版本。
 
-我们想观察非全量 AOT 状态下的 JIT 行为时，要分别关闭构建端的强制编译和运行端的 AOT 检查：在 `gradle.properties` 中设置 `androidx.benchmark.forceaotcompilation=false`，并在 Microbenchmark 模块的 `android.defaultConfig` 中设置 `testInstrumentationRunnerArguments["androidx.benchmark.requireAot"] = "false"`。按 [Benchmark 1.5.0 发布源码](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar)，`requireAot` 默认是 `true`；只关掉强制编译时，非 `speed` 编译状态会触发 `NOT-AOT-COMPILED`，在未抑制该错误的常规测量中测试会直接失败。这组实验要和默认全量 AOT 基线分开记录；循环预热之后测到的是代码跑热时的状态，首次执行的性能是另一个问题。
+我们想观察非全量 AOT 状态下的 JIT 行为时，要分别关闭构建端的强制编译和运行端的 AOT 检查：在 `gradle.properties` 中设置 `androidx.benchmark.forceaotcompilation=false`，并在 Microbenchmark 模块的 `android.defaultConfig` 中设置 `testInstrumentationRunnerArguments["androidx.benchmark.requireAot"] = "false"`。按 [Benchmark 1.5.0 发布源码](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar)，`requireAot` 默认是 `true`。只关掉强制编译时，非 `speed` 编译状态会触发 `NOT-AOT-COMPILED`，在未抑制该错误的常规测量中测试会直接失败。这组实验要和默认全量 AOT 基线分开记录。循环预热之后测到的是代码跑热时的状态，首次执行的性能是另一个问题。
 
 准备输入或重置容器时，把不参与测量的工作放进 `runWithMeasurementDisabled {}`。它会暂停所有指标，旧名 `runWithTimingDisabled {}` 已在 Benchmark 1.4.0 弃用。前面的解析测试用 `measureRepeated` 就够了；如果绑定 View 的代码必须在主线程执行，从测试线程调用 [`measureRepeatedOnMainThread`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-junit4/1.5.0/benchmark-junit4-1.5.0-sources.jar)，不要把整个测试搬到主线程。
 
@@ -223,7 +223,7 @@ class JsonBenchmark {
 3. Microbenchmark 比较候选实现，确认局部变化。
 4. Macrobenchmark 回到原场景，确认端到端指标与 Trace 都得到改善。
 
-选设备时还要看指标。比如在 API 30 的真机上可以运行 `FrameTimingMetric`，但不会有 `frameOverrunMs`。这个字段缺失，不能填成 0 再和 API 31 及以上设备比较。
+选设备时还要看指标。比如在 API 30 的真机上可以运行 `FrameTimingMetric`，但不会有 `frameOverrunMs`。这个字段缺失就是缺失，别填成 0 再和 API 31 及以上设备比较。
 
 ### 使用 Macrobenchmark 测量启动时间和滑动帧时间
 
@@ -255,24 +255,24 @@ class StartupBenchmark {
 }
 ```
 
-`pressHome()` 先回到桌面。`StartupMode.COLD` 会在 `setupBlock` 与 `measureBlock` 之间终止目标进程，不用再手动 `force-stop`。`startActivityAndWait()` 启动应用并等待新帧，列表里的数据这时未必已经出现。`iterations = 10` 是示例配置，实际取值要看设备上的波动和 CI 可用时间。
+`pressHome()` 先回到桌面。`StartupMode.COLD` 会在 `setupBlock` 与 `measureBlock` 之间终止目标进程，不用再手动 `force-stop`。`startActivityAndWait()` 启动应用并等待新帧，列表里的数据这时未必已经出现。`iterations = 10` 是示例配置，实际取值我们要看设备上的波动和 CI 可用时间。
 
-[启动指标文档](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)把起点描述为系统收到启动 Intent。在 Trace 里找这个起点，要看 [1.5.0 的 `StartupTimingQuery.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar) 如何区分系统版本。API 29 起取 `launching` 之前最后一条 `MetricsLogger:launchObserverNotifyIntentStarted`；API 24–28 的冷启动和温启动取 `launching` 的起点，热启动则用 `activityResume` 的起点估算。别把这几组数据接成一条趋势线。
+[启动指标文档](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)把起点描述为系统收到启动 Intent。在 Trace 里找这个起点，我们要看 [1.5.0 的 `StartupTimingQuery.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar) 如何区分系统版本。API 29 起取 `launching` 之前最后一条 `MetricsLogger:launchObserverNotifyIntentStarted`；API 24–28 的冷启动和温启动取 `launching` 的起点，热启动则用 `activityResume` 的起点估算。别把这几组数据接成一条趋势线。
 
 `timeToInitialDisplayMs`（TTID）计到目标界面的首帧渲染完成。`timeToFullDisplayMs`（TTFD）计到包含 `reportFullyDrawn()` 信号的那一帧渲染完成；如果信号落在两帧之间，就取下一帧。库用对应的 RenderThread `DrawFrame` 结束时间计算这两个终点。
 
-如果要测列表内容何时可用，应用要在主要内容就绪时调用 `reportFullyDrawn()`，测试也要在 `measureBlock` 里等到相应的界面标记出现。只像上例那样等待启动，录制可能在内容画完前就结束了。缺少 TTFD 时先查 Trace 里有没有信号和后续帧；API 29 之前还可能拿不到这个字段。比较启动耗时以中位数为主，同时保留最小值、最大值和单次 Trace。
+如果要测列表内容何时可用，应用要在主要内容就绪时调用 `reportFullyDrawn()`，测试也要在 `measureBlock` 里等到相应的界面标记出现。只像上例那样等待启动，录制可能在内容画完前就结束了。缺少 TTFD 时先查 Trace 里有没有信号和后续帧。API 29 之前还可能拿不到这个字段。比较启动耗时，我们以中位数为主，同时保留最小值、最大值和单次 Trace。
 
 <!-- gracker-diagram: ch15-06-05-startup-boundaries -->
 ![冷启动准备与 TTID、TTFD 两个终点](../../assets/diagrams/ch15/ch15-06-05-startup-boundaries.png)
 
-图：冷启动时，库在准备工作结束后处理缓存并停止进程。TTID 和 TTFD 共用起点，主要内容随首帧一起画完时，两者可以相同。图中线段长度不代表实测耗时。
+图：冷启动时，库在准备工作结束后处理缓存并停止进程。TTID 和 TTFD 共用起点，主要内容随首帧一起画完时，两者可以相同。图中线段长度仅作示意，未按实测耗时绘制。
 
 `StartupMode` 提供 `COLD`、`WARM`、`HOT`，三种模式改变启动前的进程和 Activity 状态，趋势曲线要按模式分开画，所以测试名称、JSON 基线和告警规则里都带上启动模式。
 
 #### 测量滑动帧时间
 
-假设测试使用固定数据，列表首项的文字是「条目 1」，只在数据加载完成后出现。下面的 `setupBlock` 等这个标记，超时就让测试失败。实际使用时，换成应用里的包名、列表 ID 和能识别初始位置的标记。这里沿用前面的 `Partial()` 配置和 `benchmarkRule`。
+假设测试使用固定数据，列表首项的文字是「条目 1」，只在数据加载完成后出现。下面的 `setupBlock` 等这个标记，超时就让测试失败。实际使用时，我们要换成应用里的包名、列表 ID 和能识别初始位置的标记。这里沿用前面的 `Partial()` 配置和 `benchmarkRule`。
 
 ```kotlin
 @Test
@@ -303,11 +303,11 @@ fun scrollList() = benchmarkRule.measureRepeated(
 }
 ```
 
-`killProcess()` 只负责停进程，应用重启后可能从磁盘恢复上次的滚动位置。只检查列表容器也不够，空列表照样有这个节点。上例能确认首项可见；如果要求首项恰好贴着顶部，还得在准备阶段重置位置并检查边界。
+`killProcess()` 只负责停进程，应用重启后可能从磁盘恢复上次的滚动位置。只检查列表容器也不够，空列表照样有这个节点。上例能确认首项可见；如果我们要求首项恰好贴着顶部，还得在准备阶段重置位置，并确认首项已经贴顶。
 
-`setGestureMargin()` 让手势避开屏幕边缘。[UI Automator 2.4.0 的 `fling()`](https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.4.0/uiautomator-2.4.0-sources.jar) 返回 `true` 表示还能朝这个方向滚动，滚到末尾和没收到滚动事件都可能返回 `false`。要确认滑动确实发生，检查可见条目是否按预期变化；如果要覆盖整段惯性滚动，把结束条件也写进 `measureBlock`，再对照 Trace 检查最后几帧是否录全。需要固定手势距离时，可改用 `swipe()`，并固定起点、方向和速度。
+`setGestureMargin()` 让手势避开屏幕边缘。[UI Automator 2.4.0 的 `fling()`](https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.4.0/uiautomator-2.4.0-sources.jar) 返回 `true` 表示还能朝这个方向滚动，滚到末尾和没收到滚动事件都可能返回 `false`。要确认滑动确实发生，我们检查可见条目是否按预期变化。如果要覆盖整段惯性滚动，把结束条件也写进 `measureBlock`，再对照 Trace 检查最后几帧是否录全。需要固定手势距离时，可改用 `swipe()`，并固定起点、方向和速度。
 
-排查时先看 `frameCount`。如果新版少画了很多耗时很短的帧，剩下的帧在分布里占比就会上升，P90 可能变大。先核对两边滑过的内容和帧数，再判断慢帧有没有变慢。
+排查时我们先看 `frameCount`。如果新版少画了很多耗时很短的帧，剩下的帧在分布里占比就会上升，P90 可能变大。先核对两边滑过的内容和帧数，再判断慢帧有没有变慢。
 
 [Benchmark 1.5.0 的 `FrameTimingQuery.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar) 用纳秒时间戳做差，`Metric.kt` 再换算成毫秒：
 
@@ -317,11 +317,11 @@ fun scrollList() = benchmarkRule.measureRepeated(
 <!-- gracker-diagram: ch15-06-06-frame-elapsed-time -->
 ![帧的经过时间与 deadline 超期](../../assets/diagrams/ch15/ch15-06-06-frame-elapsed-time.png)
 
-图：`frameDurationCpuMs` 是跨线程的经过时间，`frameOverrunMs` 衡量相对截止时间的偏差。两者都不能直接当作帧率。
+图：`frameDurationCpuMs` 是跨线程的经过时间，`frameOverrunMs` 衡量相对截止时间的偏差。两者与帧率是两回事。
 
 #### CompilationMode：量化编译优化效果
 
-下面列出常用编译模式，重点看 `DEFAULT` 与 `Ignore` 各自的适用范围：
+下面我们列出常用编译模式，重点看 `DEFAULT` 与 `Ignore` 各自的适用范围：
 
 ```kotlin
 // 使用库的默认策略。
@@ -351,9 +351,9 @@ CompilationMode.Ignore()
 
 `Ignore()` 保留设备当前编译状态，适合由外部脚本精确控制 ART 编译的场景。它目前带有 `ExperimentalMacrobenchmarkApi` 标记，调用处要用 opt-in 显式确认实验 API。
 
-Android 14（API 34）起，Macrobenchmark 可以在重置编译状态时保留应用数据；更低版本常需要重装 APK。测试必须保留登录态或预置数据时，优先使用 API 34—37 的固定设备；旧设备可由外部脚本管理编译，再选 `CompilationMode.Ignore()`。
+Android 14（API 34）起，Macrobenchmark 可以在重置编译状态时保留应用数据；更低版本常需要重装 APK。测试必须保留登录态或预置数据时，优先使用 API 34—37 的固定设备。旧设备可由外部脚本管理编译，再选 `CompilationMode.Ignore()`。
 
-要估算 Baseline Profile 对自己应用的影响，就在同一设备上用同一个 APK，固定启动模式，分别测 `None()` 和 `Partial()`。比较前先确认后一组安装 Profile 成功。
+要估算 Baseline Profile 对自己应用的影响，我们就在同一设备上用同一个 APK，固定启动模式，分别测 `None()` 和 `Partial()`。比较前先确认后一组安装 Profile 成功。
 
 ### adb（Android Debug Bridge） shell am instrument：性能测试的命令行入口
 
@@ -374,7 +374,7 @@ adb shell am instrument -w \
 
 这些 `-e` 参数的传递路径是：`-e class` 写入 instrumentation 的参数 `Bundle`（一组键值对），由 `AndroidJUnitRunner` 解释为测试过滤条件。Microbenchmark 的组件 runner 则是 `androidx.benchmark.junit4.AndroidBenchmarkRunner`；两边的组件名各认各的，照抄会跑错目标。
 
-本地跑整个 Macrobenchmark 模块或单个方法时，可以让 Gradle 一并负责构建、安装、执行和拉取产物：
+本地跑整个 Macrobenchmark 模块或单个方法时，我们可以让 Gradle 一并负责构建、安装、执行和拉取产物：
 
 ```bash
 ./gradlew :macrobenchmark:connectedCheck
@@ -389,12 +389,12 @@ com.example.macrobenchmark.StartupBenchmark#coldStartup
 Benchmark 常用参数由测试库解释，不属于 `am` 内建选项：
 
 - `-e class 包名.类名#方法名`：由 runner 过滤测试。
-- `-e androidx.benchmark.dryRunMode.enable true`：只验证测试逻辑。Microbenchmark 跳过预热，只执行一个循环，不报告正式指标，也不录系统 Trace。Macrobenchmark 只跑一次测量迭代，默认跳过编译，仍会尝试录制系统 Trace 并提取指标。两者都关闭 Benchmark JSON 输出，不能用作基线。
+- `-e androidx.benchmark.dryRunMode.enable true`：只验证测试逻辑。Microbenchmark 跳过预热，只执行一个循环，不报告正式指标，也不录系统 Trace。Macrobenchmark 只跑一次测量迭代，默认跳过编译，仍会尝试录制系统 Trace 并提取指标。两者都关闭 Benchmark JSON 输出，跑出来的结果只用于验证逻辑，不当基线用。
 - `-e androidx.benchmark.iterations N`：覆盖 Microbenchmark 的 measurement 数，每次 measurement 内部仍可根据预热时长运行多个循环；Macrobenchmark 的 iteration 数由测试代码中的 `measureRepeated` 参数定义。
-- `-e androidx.benchmark.suppressErrors 错误名`：把允许抑制的配置错误降为警告。比如 Macrobenchmark 的 `DEVICE-TRACING-MISCONFIGURED` 就不能这样跳过。带错误前缀的结果只用于诊断，基线里不放。
+- `-e androidx.benchmark.suppressErrors 错误名`：把允许抑制的配置错误降为警告。比如 Macrobenchmark 的 `DEVICE-TRACING-MISCONFIGURED` 就不在可抑制的范围内。带错误前缀的结果只用于诊断，基线里不放。
 - `-e additionalTestOutputDir 路径`：为直接 ADB 或云设备运行指定可写的产物目录。
 
-常规测量默认写 JSON。如果 CI 里只看到了 Trace，先检查有没有传 `dryRunMode.enable`，再查输出目录的写权限。见 [1.5.0 的 `Arguments.kt` 和 `ResultWriter.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar)。
+常规测量默认写 JSON。如果 CI 里只看到了 Trace，我们先检查有没有传 `dryRunMode.enable`，再查输出目录的写权限。见 [1.5.0 的 `Arguments.kt` 和 `ResultWriter.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar)。
 
 源码这一侧，[`Am.runInstrument()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/cmds/am/src/com/android/commands/am/Am.java) 解析 `-w`、`-e`、用户和 ABI（Application Binary Interface，native 二进制接口）等参数，把 `-e` 写入 `Instrument.args`。随后 [`Instrument.run()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/cmds/am/src/com/android/commands/am/Instrument.java) 创建结果 watcher 与 UiAutomationConnection，并通过 Binder（跨进程通信）调用 `IActivityManager.startInstrumentation()`。watcher/connection 是否创建，取决于等待或 protobuf 报告模式；本例带 `-w`，走的就是会创建的那条分支。
 
@@ -415,7 +415,7 @@ UI Automator 可以检查用户应用和系统应用的 accessibility node（无
 
 平台把 [`UiAutomation`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/UiAutomation.java) 定义为一种特殊的 `AccessibilityService` 客户端；带 `-w` 或 protobuf 报告的 `am instrument` 会在 `Instrument.run()` 中创建 `UiAutomationConnection` 并交给 instrumentation。UI Automator 在测试进程里通过这条系统连接读取节点和注入手势，整个过程中无需在设备上安装或常驻启用一个普通无障碍服务。
 
-测试进程与目标应用进程分离，可以避免驱动代码计入目标进程的堆和调用栈；但两个进程仍共享 CPU、内存带宽、Binder 服务和内核调度资源，节点查询与输入注入还有 IPC（跨进程通信）开销。想降低扰动，我们就把页面查找、登录和数据准备放入 `setupBlock`，`measureBlock` 中只保留固定输入和必要等待。
+测试进程与目标应用进程分离，可以避免驱动代码计入目标进程的堆和调用栈。但两个进程仍共享 CPU、内存带宽、Binder 服务和内核调度资源，节点查询与输入注入还有 IPC（跨进程通信）开销。想降低扰动，我们就把页面查找、登录和数据准备放入 `setupBlock`，`measureBlock` 中只保留固定输入和必要等待。
 
 [UI Automator 2.4.0](https://developer.android.com/jetpack/androidx/releases/test-uiautomator#2.4.0) 已于 2026 年 7 月 1 日稳定发布，引入了 `uiAutomator {}`、`onElement {}`、`waitForAppToBeVisible()` 等 Kotlin DSL（针对测试场景设计的调用语法），并加入内置等待、应用状态管理和截图能力。
 
@@ -423,7 +423,7 @@ UI Automator 可以检查用户应用和系统应用的 accessibility node（无
 
 #### Espresso：白盒功能断言
 
-Espresso 是白盒测试工具，测试代码可以访问目标应用内部的 View 和同步状态。每次 `onView()` 操作前，它会等需要处理的消息队列、`AsyncTask` 和已注册 `IdlingResource` 进入空闲状态；`IdlingResource` 是业务或组件向 Espresso 报告“已空闲”的同步接口。这个模型适合验证点击后的 View 状态，也适合确认性能优化没有破坏功能。
+Espresso 是白盒测试工具，测试代码可以访问目标应用内部的 View 和同步状态。每次 `onView()` 操作前，它会等需要处理的消息队列、`AsyncTask` 和已注册 `IdlingResource` 进入空闲状态。`IdlingResource` 是业务或组件向 Espresso 报告“已空闲”的同步接口。这个模型适合验证点击后的 View 状态，也适合确认性能优化没有破坏功能。
 
 代价在时序上：同步等待会改变输入的节奏，matcher（判定 View 是否符合条件的匹配器）等测试代码还会进入目标进程的 CPU、内存和调度数据。用 Espresso 包住一段操作再读墙钟时间（真实经过时间），测到的是框架同步、断言和应用工作的总和，我们只把它当功能结果看，Macrobenchmark 指标另算。
 
@@ -431,7 +431,7 @@ Espresso 是白盒测试工具，测试代码可以访问目标应用内部的 V
 
 #### UI Automator 与 Espresso 的分工
 
-Macrobenchmark 的自 instrumentation 测试 APK 运行在目标应用进程之外，Espresso 的 `onView()` 进不了目标应用进程当 matcher 用，这条限制决定了两者的分工。跨应用操作、权限弹窗和系统界面统一交给 UI Automator；目标应用内部要暴露“主要内容已就绪”这类语义，可以调用 `reportFullyDrawn()` 或写自定义 Trace section，再由 Macrobenchmark 从 Trace 读取。所以我们的 `measureBlock` 里放的是 UI Automator 驱动。
+Macrobenchmark 的自 instrumentation 测试 APK 运行在目标应用进程之外，Espresso 的 `onView()` 进不了目标应用进程当 matcher 用，这条限制决定了两者的分工。跨应用操作、权限弹窗和系统界面统一交给 UI Automator。目标应用内部要暴露“主要内容已就绪”这类语义，可以调用 `reportFullyDrawn()` 或写自定义 Trace section，再由 Macrobenchmark 从 Trace 读取。所以我们的 `measureBlock` 里放的是 UI Automator 驱动。
 
 ### Monkey、SoloPi 与 Appium：自动化工具的另一类用途
 
@@ -439,7 +439,7 @@ Macrobenchmark 的自 instrumentation 测试 APK 运行在目标应用进程之�
 
 #### Monkey：低成本压力测试
 
-`Monkey` 在设备端生成伪随机点击、滑动、按键和系统事件，适合在夜间任务里发现崩溃与 ANR（Application Not Responding，应用无响应）。seed 是伪随机数生成器的初始值，固定 seed 可以重放相同事件序列；不过页面数据、网络响应和系统弹窗仍可能让后续路径分叉。
+`Monkey` 在设备端生成伪随机点击、滑动、按键和系统事件，适合在夜间任务里发现崩溃与 ANR（Application Not Responding，应用无响应）。seed 是伪随机数生成器的初始值，固定 seed 可以重放相同事件序列。不过页面数据、网络响应和系统弹窗仍可能让后续路径分叉。
 
 这条命令把事件限制在单个包中，固定 seed，并监控 native crash：
 
@@ -452,13 +452,13 @@ adb shell monkey -p com.example.app \
   -v 10000
 ```
 
-`10000` 是事件数，`--throttle 200` 在事件之间加入 200 ms 间隔，`--monitor-native-crashes` 额外监视 C/C++ 等 native 代码崩溃。我们复查现场时要保留命令、seed、应用与系统版本、logcat 日志、bugreport 诊断包与 tombstone（native 崩溃报告）。Monkey 既不管业务范围，也不管编译和设备状态；启动耗时、帧时间这类回归判定，交回基准测试做。
+`10000` 是事件数，`--throttle 200` 在事件之间加入 200 ms 间隔，`--monitor-native-crashes` 额外监视 C/C++ 等 native 代码崩溃。我们复查现场时要保留命令、seed、应用与系统版本、logcat 日志、bugreport 诊断包与 tombstone（native 崩溃报告）。Monkey 既不管业务范围，也不管编译和设备状态。启动耗时、帧时间这类回归判定，交回基准测试做。
 
 #### SoloPi：专项性能脚本和视觉拆帧
 
 要复现一段长操作，可以用 [SoloPi Harness](https://github.com/alipay/SoloPi/blob/a1c49b43d7788bb5e418594d534d69192aaf1011/README.md) 录制、回放，结合录屏和 CPU、内存趋势缩小排查范围。仓库里的 Harness APK 面向 Android 8.0 及以上的 `arm64-v8a` 和 `x86_64` 设备，录制前要开启无障碍服务。副屏操控另需 Android 14 及以上和本机 ADB。
 
-[经典版 `solopi-app`](https://github.com/alipay/SoloPi/blob/a1c49b43d7788bb5e418594d534d69192aaf1011/solopi-app/README.md) 的构建说明列出的是 Target API 29、Gradle 6.1.1 和 NDK 16。经典版通过视频差分计算响应耗时要用 `hulu_screenRecord` 插件，测冷启动和暖启动则不依赖它。接入 Android 17 真机前，先验证所用版本的权限和设备兼容性。面板上的异常区间可以用来选取复现场景，发布门禁仍看 Benchmark JSON 与 Trace。
+[经典版 `solopi-app`](https://github.com/alipay/SoloPi/blob/a1c49b43d7788bb5e418594d534d69192aaf1011/solopi-app/README.md) 的构建说明列出的是 Target API 29、Gradle 6.1.1 和 NDK 16。经典版通过视频差分计算响应耗时要用 `hulu_screenRecord` 插件，测冷启动和暖启动则不依赖它。接入 Android 17 真机前，我们先验证所用版本的权限和设备兼容性。面板上的异常区间可以用来选取复现场景，发布门禁仍看 Benchmark JSON 与 Trace。
 
 #### Appium：跨端业务脚本编排
 
@@ -500,7 +500,7 @@ buildTypes {
 
 测 `Partial()` 时，检查目标 APK 里的 ProfileInstaller 版本。在未 root 的真机上做冷启动测试，清理着色器缓存要用到 1.3.0-alpha02 引入的接口。API 34–37 上，按 [Benchmark 1.5.0 的安装错误提示](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar) 使用 1.4.0 或更高版本。[ProfileInstaller 1.4.0](https://developer.android.com/jetpack/androidx/releases/profileinstaller#1.4.0) 也修复了 Android 14 上清理着色器缓存时的崩溃。
 
-**设备准备阶段**固定型号、Android build fingerprint（唯一标识系统构建的字符串）、电量区间、充电方式、网络、屏幕亮度、刷新率、账号与后台应用。AndroidX Benchmark 会检查低电量、模拟器、debuggable 等配置错误，在未锁频且未启用持续性能模式时，Microbenchmark 还会检测热降频，必要时暂停并等待冷却。已 root 的 Microbenchmark 设备可用 `lockClocks` 锁定 CPU 频率；面向用户体验的 Macrobenchmark 则不做这种锁定。
+**设备准备阶段**固定型号、Android build fingerprint（唯一标识系统构建的字符串）、电量区间、充电方式、网络、屏幕亮度、刷新率、账号与后台应用。AndroidX Benchmark 会检查低电量、模拟器、debuggable 等配置错误，在未锁频且未启用持续性能模式时，Microbenchmark 还会检测热降频，必要时暂停并等待冷却。已 root 的 Microbenchmark 设备可用 `lockClocks` 锁定 CPU 频率。面向用户体验的 Macrobenchmark 则不做这种锁定。
 
 **执行阶段**按用途分层：
 
@@ -508,17 +508,17 @@ buildTypes {
 - 夜间趋势：固定少量物理设备，运行完整迭代并保存全部产物。
 - 发布候选：在固定趋势设备之外增加一组机型，用于发现厂商系统或屏幕配置相关问题。
 
-模拟器适合我们在 PR 阶段验证脚本能否执行。Benchmark 会把模拟器判为配置错误；即使通过 `suppressErrors` 继续运行，产物也只用于诊断。物理设备的性能基线，收的是真机数据。
+模拟器适合我们在 PR 阶段验证脚本能否执行。Benchmark 会把模拟器判为配置错误。即使通过 `suppressErrors` 继续运行，产物也只用于诊断。物理设备的性能基线，收的是真机数据。
 
 **产物收集阶段**保存 JSON 与 `.perfetto-trace`，并把 Git commit、目标 APK 哈希、测试 APK 哈希和设备指纹写入同一次运行记录——哈希是由文件内容计算的固定长度摘要，用来确认实际测量的 APK。
 
 Macrobenchmark 每个测量 iteration 保存一份系统 Trace。Microbenchmark 默认也录系统 Trace；部分系统的 ART 在采集方法 Trace 后会影响后续测量，库会默认关闭方法追踪。CI 里还应保留[方法追踪的 ANR 保护](https://developer.android.com/topic/performance/benchmarking/microbenchmark-profile)，避免为了生成诊断文件让测试长时间无响应。
 
-**回归判定阶段**比较同名测试、同名指标、同一启动/编译模式和同类设备：启动看 median，帧指标看 P50 与尾部分位，功耗看设备是否支持对应数据源。阈值要从该设备的历史方差（数据波动幅度）与业务预算推导；一个固定百分比套住所有项目，是套不住的。
+**回归判定阶段**比较同名测试、同名指标、同一启动/编译模式和同类设备：启动看 median，帧指标看 P50 与尾部分位，功耗看设备是否支持对应数据源。阈值要从该设备的历史方差（数据波动幅度）与业务预算推导。一个固定百分比套住所有项目，是套不住的。
 
 #### Firebase Test Lab 与 GitHub Actions
 
-Firebase Test Lab（FTL）已弃用，计划于 **2027 年 9 月 30 日关闭**。下面的命令用于维护现有任务。迁移到 Developer Device Platform 时，`gcloud beta device-run` 仍处于 Preview，不能只替换命令前缀。比如拉取目录用 `--paths-to-pull`，传给 instrumentation 的选项用 `--additional-test-options`。迁移后重新建立性能基线。参见 [Firebase 迁移公告](https://firebase.google.com/docs/test-lab/migrate)和[命令参数对照表](https://docs.cloud.google.com/developer-device-platform/device-run/migrate/flag-command-translation)。
+Firebase Test Lab（FTL）已弃用，计划于 **2027 年 9 月 30 日关闭**。下面的命令用于维护现有任务。迁移到 Developer Device Platform 时，`gcloud beta device-run` 仍处于 Preview，光换命令前缀不够：比如拉取目录用 `--paths-to-pull`，传给 instrumentation 的选项用 `--additional-test-options`。迁移后重新建立性能基线。参见 [Firebase 迁移公告](https://firebase.google.com/docs/test-lab/migrate)和[命令参数对照表](https://docs.cloud.google.com/developer-device-platform/device-run/migrate/flag-command-translation)。
 
 可用设备与系统组合会变化，我们提交测试前先查当前目录：
 
@@ -580,39 +580,41 @@ jobs:
 
 APK 文件名随 product flavor、AGP 和项目配置变化，`APP_APK`、`TEST_APK` 要指向实际构建产物。`androidx.benchmark.enabledRules=Macrobenchmark` 只启用 Macrobenchmark 规则，不同时生成 Baseline Profile。
 
-这里显式关闭 [Android Test Orchestrator](https://firebase.google.com/docs/test-lab/android/instrumentation-test#orchestrator)。它会为每个用例重新启动 instrumentation，而 Benchmark 按模块写 JSON，后一个进程可能覆盖前一个进程的结果。发现报告里只剩部分用例时，先核对 runner 和预期的测试名。见 [1.5.0 的 `Arguments.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar)。
+这里显式关闭 [Android Test Orchestrator](https://firebase.google.com/docs/test-lab/android/instrumentation-test#orchestrator)。它会为每个用例重新启动 instrumentation，而 Benchmark 按模块写 JSON，后一个进程可能覆盖前一个进程的结果。发现报告里只剩部分用例时，我们先核对 runner 和预期的测试名。见 [1.5.0 的 `Arguments.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar)。
 
 `additionalTestOutputDir` 指定设备上的写入目录，`--directories-to-pull` 让 FTL 把该目录拉到 Cloud Storage 存储桶。API 29 起，按 [Benchmark CI 指南](https://developer.android.com/topic/performance/benchmarking/benchmarking-in-ci#save-and-locate-files) 使用 `/sdcard/Download` 时，示例传入 `no-isolated-storage=true`，测试 APK 的 `<application>` 还要声明 `android:requestLegacyExternalStorage="true"`。
 
-别把这组测试配置当成应用的存储权限。Android 11 起，[面向 API 30 或更高版本的应用不能靠该声明退出分区存储](https://developer.android.com/about/versions/11/privacy/storage)。直接用 `am instrument` 时，平台解析的是 `--no-isolated-storage`；`-e` 只把键值传给 runner。先在目标设备上确认 JSON 和 Trace 都能写入、拉回，再接入门禁。应用的分区存储兼容性要在未放宽限制的环境里另测。
+这组测试配置只管测试运行，应用的存储权限是另一回事。Android 11 起，[面向 API 30 或更高版本的应用，该声明已不足以退出分区存储](https://developer.android.com/about/versions/11/privacy/storage)。直接用 `am instrument` 时，平台解析的是 `--no-isolated-storage`；`-e` 只把键值传给 runner。我们先在目标设备上确认 JSON 和 Trace 都能写入、拉回，再接入门禁。应用的分区存储兼容性要在未放宽限制的环境里另测。
 
-Google 的 [performance-samples FTL workflow](https://github.com/android/performance-samples/blob/main/.github/workflows/firebase_test_lab.yml) 可作为完整参考。结果路径靠 `bucket/latest/*.json` 去猜并不可靠；我们应读取本次 gcloud 返回的 test matrix（这次测试的设备与配置组合）信息，或者由 Cloud Storage 事件处理对应结果目录。
+Google 的 [performance-samples FTL workflow](https://github.com/android/performance-samples/blob/main/.github/workflows/firebase_test_lab.yml) 可作为完整参考。结果路径靠 `bucket/latest/*.json` 去猜并不可靠。我们应读取本次 gcloud 返回的 test matrix（这次测试的设备与配置组合）信息，或者由 Cloud Storage 事件处理对应结果目录。
 
 #### 结果持久化与趋势追踪
 
-JSON 的 `context` 包含设备型号、build fingerprint（构建的唯一标识字符串）和 CPU 等运行上下文。写入趋势数据库时，把这些信息和测试名、参数、指标数组一起保存。注意 1.5.0 的 `context.compilationMode` 查的是 instrumentation 的 `targetContext` 所属包。Macrobenchmark 的测试 APK 指向自身，所以这个字段不能告诉你被测应用用的是 `None()` 还是 `Partial()`。把传给 `measureRepeated()` 的编译模式另记在测试名或实验记录里。设备重刷系统、Benchmark 库升级、编译模式变化或 Baseline Profile 更新时，我们建立一条新基线，把环境迁移和代码回归分开看。
+JSON 的 `context` 包含设备型号、build fingerprint（构建的唯一标识字符串）和 CPU 等运行上下文。写入趋势数据库时，把这些信息和测试名、参数、指标数组一起保存。注意 1.5.0 的 `context.compilationMode` 查的是 instrumentation 的 `targetContext` 所属包。Macrobenchmark 的测试 APK 指向自身，所以这个字段查的是测试 APK 自己；被测应用用的是 `None()` 还是 `Partial()`，要把传给 `measureRepeated()` 的编译模式另记在测试名或实验记录里。
+
+设备重刷系统、Benchmark 库升级、编译模式变化或 Baseline Profile 更新时，我们建立一条新基线，把环境迁移和代码回归分开看。
 
 告警可以同时比较近期稳定窗口和业务能接受的绝对上限。前者帮助发现持续退化，后者防止历史基线本身已经过慢。
 
-如果告警说 `frameOverrunMs` 的 P95 变大了，该打开哪份 Trace？分位数可能是插值得到的，也不对应某一次固定的滑动。按 [1.5.0 的 `BenchmarkData.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar) 定义的 JSON 结构，在对应测试的 `sampledMetrics.frameOverrunMs.runs` 里逐组查找慢帧。外层按迭代排列，内层是该次采集的帧样本。找到慢帧所在的迭代（从 0 开始编号），再查 `profilerOutputs` 中 `label` 为 `Trace Iteration N` 的记录，按 `filename` 打开文件，按同一操作范围对照基线。
+如果告警说 `frameOverrunMs` 的 P95 变大了，该打开哪份 Trace？分位数可能是插值得到的，也不对应某一次固定的滑动。按 [1.5.0 的 `BenchmarkData.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar) 定义的 JSON 结构，我们在对应测试的 `sampledMetrics.frameOverrunMs.runs` 里逐组查找慢帧。外层按迭代排列，内层是该次采集的帧样本。找到慢帧所在的迭代（从 0 开始编号），再查 `profilerOutputs` 中 `label` 为 `Trace Iteration N` 的记录，按 `filename` 打开文件，按同一操作范围对照基线。
 
-量产设备通常还带着厂商内核提交、调频策略和 thermal（温控）配置；两台同为 API 37 的设备，结果也要分开看，趋势库必须以设备 build fingerprint 分组。
+量产设备通常还带着厂商内核提交、调频策略和 thermal（温控）配置。两台同为 API 37 的设备，结果也要分开看，趋势库必须以设备 build fingerprint 分组。
 
 #### 门禁统计与测量波动
 
-判回归前，先确定比较口径。启动以 median 为主并保留每次 iteration 值。API 31 起看 `frameOverrunMs` 的 P90、P95、P99，较早版本看 `frameDurationCpuMs`，并保留慢帧 Trace。自定义 section 要明确取出现次数（count）、总时长（sum）还是首次匹配（first）。功耗只做同机、稳定窗口的系统级 A/B。
+判回归前，我们先定好比较方式。启动以 median 为主并保留每次 iteration 值。API 31 起看 `frameOverrunMs` 的 P90、P95、P99，较早版本看 `frameDurationCpuMs`，并保留慢帧 Trace。自定义 section 要明确取出现次数（count）、总时长（sum）还是首次匹配（first）。功耗只做同机、稳定窗口的系统级 A/B。
 
-这里的 benchmark invocation，指一次完整的基准测试调用或进程启动。同一 invocation 内的多个 iteration 共享温度、缓存和后台状态，彼此相关；我们把它们当作多个独立设备样本来统计的话，结论就是错的。
+这里的 benchmark invocation，指一次完整的基准测试调用或进程启动。同一 invocation 内的多个 iteration 共享温度、缓存和后台状态，彼此相关。我们把它们当作多个独立设备样本来统计的话，结论就是错的。
 
-AndroidX JSON schema（字段与类型约定）会随库版本扩展。门禁前先把原始结果转换为内部稳定结构，校验 benchmark 名、metric 名、unit、device/build fingerprint、compilation mode、iteration 数、APK hash 和实验区组——实验区组把同一设备、系统与环境条件下的运行归为一组。字段缺失时中止比较，缺失值不按 0 处理。
+AndroidX JSON schema（字段与类型约定）会随库版本扩展。门禁前我们先把原始结果转换为内部稳定结构，校验 benchmark 名、metric 名、unit、device/build fingerprint、compilation mode、iteration 数、APK hash 和实验区组——实验区组把同一设备、系统与环境条件下的运行归为一组。字段缺失时中止比较，缺失值不按 0 处理。
 
 稳定门禁可采用配对设计：在同一设备和环境区组内，分别运行 baseline（参考构建）与 candidate（候选构建），交替或随机安排顺序；每次 invocation 先形成一个摘要，再把环境接近的 baseline/candidate 摘要组成一对。
 
-预算同时包含业务定义的绝对增量和相对增量。样本不足时拒绝比较；置信区间（根据样本估计的效果可能范围）一旦跨越门槛，就标为 inconclusive（证据不足），待设备冷却后补充独立配对。在同一 invocation 的 iteration 里重复抽样，添不出新的独立样本。
+预算同时包含业务定义的绝对增量和相对增量。样本不足时拒绝比较。置信区间（根据样本估计的效果可能范围）一旦跨越门槛，就标为 inconclusive（证据不足），待设备冷却后补充独立配对。在同一 invocation 的 iteration 里重复抽样，添不出新的独立样本。
 
 波动控制至少记录电量与充电状态、thermal、CPU frequency/idle（频率/空闲状态）、刷新率、后台账号与每轮时间。后半段随温度单调变慢时，停止并冷却设备。网络用固定离线数据、测试服务器或录制响应，账号、缓存、A/B flag（分组实验开关）和列表内容都要固定。
 
-`StartupMode.COLD` 默认先尝试清理 shader cache（着色器缓存），再终止目标进程，请求清理内核的 page cache（文件页缓存），最后检查进程是否还活着。API 31 之前的普通用户版设备可能拒绝清理页缓存；在日志里看到 `Failed to drop kernel page cache` 时，别把这次启动当成文件页都已清空。清理页缓存影响整机，和设备重启也不等价。不要在同一台设备上并行跑别的任务，或在外层脚本重复清理。见 [1.5.0 的 `Macrobenchmark.kt` 和 `MacrobenchmarkScope.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar)。
+`StartupMode.COLD` 默认先尝试清理 shader cache（着色器缓存），再终止目标进程，请求清理内核的 page cache（文件页缓存），最后检查进程是否还活着。API 31 之前的普通用户版设备可能拒绝清理页缓存。在日志里看到 `Failed to drop kernel page cache` 时，别把这次启动当成文件页都已清空。清理页缓存影响整机，和设备重启也不等价。不要在同一台设备上并行跑别的任务，或在外层脚本重复清理。见 [1.5.0 的 `Macrobenchmark.kt` 和 `MacrobenchmarkScope.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar)。
 
 指标退化后，我们找到 candidate 的异常 iteration 和同设备 baseline，按相同 journey（完整用户操作路径）的时间范围比较 Trace：启动看 process start、Binder、class load（类加载）、GC（垃圾回收）、I/O（输入/输出）和首帧；帧问题看 FrameTimeline、UI thread、RenderThread、GPU 与 SurfaceFlinger（系统显示合成服务）。
 
@@ -620,7 +622,7 @@ AndroidX JSON schema（字段与类型约定）会随库版本扩展。门禁前
 
 ### 在 Perfetto 中的表现
 
-通过 Gradle 运行连机测试时，先看模块的 `build/outputs/connected_android_test_additional_output/`。下面是官方文档里的 `debugAndroidTest` 示例，实际子目录要看构建变体和设备：
+通过 Gradle 运行连机测试时，我们先看模块的 `build/outputs/connected_android_test_additional_output/`。下面是官方文档里的 `debugAndroidTest` 示例，实际子目录要看构建变体和设备：
 
 ```text
 project_root/module/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected/device_id/
@@ -635,13 +637,13 @@ project_root/module/build/outputs/connected_android_test_additional_output/debug
 3. 查看 RenderThread、GPU queue（提交给 GPU 的工作队列）与 FrameTimeline，区分 UI 线程、RenderThread、GPU 和 SurfaceFlinger 侧等待。
 4. 用 Binder、线程调度和 CPU frequency 轨道解释空洞或抢占，避免把所有墙钟时间都归给应用函数。
 
-[FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline) 从 Android 12（API 31）起提供。看普通应用的滚动 Trace，先对照 Expected 和 Actual 两条轨道，再沿同一帧查看主线程 `doFrame`、RenderThread、GPU 和 SurfaceFlinger。Perfetto 文档注明这套分析不支持 `SurfaceView`。遇到这类画面或旧系统，先查实际采到的线程、调度和合成事件。只用 60 Hz 下约 16.67 ms 的刷新间隔去判断 `doFrame`，很容易漏掉高刷新率下的超期或合成侧的延迟。
+[FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline) 从 Android 12（API 31）起提供。看普通应用的滚动 Trace，我们先对照 Expected 和 Actual 两条轨道，再沿同一帧查看主线程 `doFrame`、RenderThread、GPU 和 SurfaceFlinger。Perfetto 文档注明这套分析不支持 `SurfaceView`。遇到这类画面或旧系统，先查实际采到的线程、调度和合成事件。只用 60 Hz 下约 16.67 ms 的刷新间隔去判断 `doFrame`，很容易漏掉高刷新率下的超期或合成侧的延迟。
 
 ## CLI 编排、Agent 任务与证据回传
 
 测试协议稳定之后，剩下的大头是重复步骤：CLI 和 Agent 负责执行、收集产物和生成候选结论。这里我们守一条底线：一条自动结论如果回不到原始记录，就进不了门禁。
 
-Android CLI（命令行界面）1.0 已经统一了环境、设备、运行和 IDE（集成开发环境）查询。后续版本又提供了 `build`、`input`、`preview`、`profiler` 和 `signals` 等入口。这里说的 Agent 是能规划步骤、调用工具的 AI 程序。它可以用 CLI 准备实验、重放操作，也可以直接发起系统 Trace 录制。下面的采集示例按 Android CLI 1.1.17205650 说明；`android profiler systemtrace` 从 1.1.16717390 起提供，不能只看设备的 Android 版本判断命令是否可用。[来源: [Android CLI 命令参考](https://developer.android.com/tools/agents/android-cli/commands)、[版本记录](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-16717390)]
+Android CLI（命令行界面）1.0 已经统一了环境、设备、运行和 IDE（集成开发环境）查询。后续版本又提供了 `build`、`input`、`preview`、`profiler` 和 `signals` 等入口。这里说的 Agent 是能规划步骤、调用工具的 AI 程序。它可以用 CLI 准备实验、重放操作，也可以直接发起系统 Trace 录制。下面的采集示例按 Android CLI 1.1.17205650 说明。`android profiler systemtrace` 从 1.1.16717390 起提供；这条命令是否可用，单看设备的 Android 版本判断不了，要看 CLI 版本。[来源: [Android CLI 命令参考](https://developer.android.com/tools/agents/android-cli/commands)、[版本记录](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-16717390)]
 
 ### Android CLI 在性能工具链里的位置
 
@@ -655,15 +657,15 @@ Android CLI 把项目、SDK、设备、APK、UI 状态和 IDE 查询接到同一
 | Perfetto UI / Trace Processor | 线程、slice、counter 和帧时间如何对应 | 系统 Trace、SQL 查询和表格结果，详见 14.7 和 14.9 节 | Perfetto UI 也能录制系统 Trace，重现场景和重复测量仍需另行安排 [来源: Perfetto 录制指南](https://perfetto.dev/docs/getting-started/system-tracing) |
 | Macrobenchmark / Jetpack Benchmark | 同一场景在多次运行里的指标是否稳定 | 启动耗时、帧时间、Baseline Profile 验证结果 | 需要设计可重复场景和设备基线，见本章前半部分 |
 
-[Android CLI 的堆快照](https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture)和系统 Trace 有不同的采集条件。普通用户版设备上，`--type=hprof` 要求 API 29+ 和可调试应用；`--type=perfetto` 要求 API 31+，应用可调试或允许 shell 分析即可。Perfetto 格式只保留对象和引用关系，不保存字段值。`userdebug` 和 `eng` 系统对应用权限有例外。脚本如果依赖 HPROF 格式，应显式指定 `--type=hprof`，默认值将来可能变化。
+[Android CLI 的堆快照](https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture)和系统 Trace 有不同的采集条件。普通用户版设备上，`--type=hprof` 要求 API 29+ 和可调试应用。`--type=perfetto` 要求 API 31+，应用可调试或允许 shell 分析即可。Perfetto 格式只保留对象和引用关系，不保存字段值。`userdebug` 和 `eng` 系统对应用权限有例外。脚本如果依赖 HPROF 格式，应显式指定 `--type=hprof`，默认值将来可能变化。
 
-表里 APA 一行的前提条件写在它的 [System Profiler Quickstart](https://developer.android.com/android-performance-analyzer/quickstart) 里：受支持的 Android 12（API 31）及以上设备；本文平台范围内对应 Android 12—17。首次连接设备须通过验证，不同设备与 GPU 暴露的数据也不同，部分 Trace 数据可能不可用。macOS 主机要求 macOS 12+ 与 ARM 芯片，不支持 Intel Mac；其他主机要求按 Quickstart 准备。
+表里 APA 一行的前提条件写在它的 [System Profiler Quickstart](https://developer.android.com/android-performance-analyzer/quickstart) 里：受支持的 Android 12（API 31）及以上设备，本文平台范围内对应 Android 12—17。首次连接设备须通过验证，不同设备与 GPU 暴露的数据也不同，部分 Trace 数据可能不可用。macOS 主机要求 macOS 12+ 与 ARM 芯片，不支持 Intel Mac。其他主机要求按 Quickstart 准备。
 
 同样是 debuggable 开关，Vulkan 专项采集还建议将应用设为 `debuggable=true`，以包含 Vulkan 专属数据；Java/Kotlin 应用的性能测量则建议使用 `debuggable=false`，让 ART 保持优化执行。这两种配置的产物要分开记录，带调试开销的数据不与非 debuggable 的 Macrobenchmark 基线直接比较。
 
 **要录启动，还是只录列表里的一次滑动？** 两种情况都能用 `android profiler systemtrace`，区别在于把 `--launch` 放在哪一步。下面假设只连了一台真机或模拟器，没有活动的采集会话。把 `com.example.app` 换成已安装应用的包名。[来源: Android CLI 系统 Trace 示例](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace#examples)
 
-查启动慢，把 `--launch` 传给 `start`，这样先录制，再启动应用。默认情况下，录制一开始，`start` 就会返回，不能把命令返回当成首帧已经画完。[来源: systemtrace start](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)
+查启动慢，把 `--launch` 传给 `start`，这样先录制，再启动应用。默认情况下，录制一开始，`start` 就会返回；命令返回和首帧画完是两回事。[来源: systemtrace start](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)
 
 ```bash
 android profiler systemtrace start --package=com.example.app --launch --output=startup.perfetto-trace
@@ -675,7 +677,7 @@ android profiler systemtrace start --package=com.example.app --launch --output=s
 android profiler systemtrace stop
 ```
 
-用 Perfetto UI 打开 `startup.perfetto-trace`，找到目标进程，沿主线程看首帧前有哪些 slice（有起止时间的事件），再对照同一段时间的 CPU 调度轨道，看主线程什么时候真的在执行。要判断是不是冷启动，还得确认启动前目标进程不存在。单看 `--launch` 这个参数，判断不了。[来源: [Perfetto 系统追踪](https://perfetto.dev/docs/getting-started/system-tracing)、[Macrobenchmark StartupMode](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode)]
+我们用 Perfetto UI 打开 `startup.perfetto-trace`，找到目标进程，沿主线程看首帧前有哪些 slice（有起止时间的事件），再对照同一段时间的 CPU 调度轨道，看主线程什么时候真的在执行。要判断是不是冷启动，还得确认启动前目标进程不存在。单看 `--launch` 这个参数，判断不了。[来源: [Perfetto 系统追踪](https://perfetto.dev/docs/getting-started/system-tracing)、[Macrobenchmark StartupMode](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode)]
 
 只查滑动，把 `--launch` 传给可选的 `prepare`。这一步建立会话并启动应用，等我们进入列表页再用 `start` 开始录制。要指定 `--package`、`--preset`、`--enable` 或 `--disable`，就在创建会话时传；用过 `prepare` 之后，`start` 不再接受这些参数。下面的命令按注释分步执行。[来源: systemtrace prepare](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_prepare)
 
@@ -692,9 +694,9 @@ android profiler systemtrace stop
 
 图：后台进程在命令之间维持会话。`stop` 默认结束会话并恢复设备和应用状态。想沿用同一套配置再录一段，用 `stop --keep-session`；录完后若仍保留着会话，或会话卡住了，用 `android profiler session terminate` 清理。[来源: [会话生命周期](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace)、[保留会话](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_stop)]
 
-**没看到 GPU counter，先看采集配置。** 上面两例都用默认配置，录制 CPU 调度、线程 slice 和帧生命周期。从 Android CLI 1.1.17205650 起，默认还录制进程和系统内存。要看 GPU 计数器和 Vulkan CPU 耗时，在创建会话时指定 `--package` 和 `--preset=graphics`。实际能读到哪些数据还取决于设备、系统和内核，缺少轨道不能当作读数为零。[来源: [内存采集变更](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-17205650)、[采集预设](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)、[Perfetto 数据源](https://developer.android.com/tools/perfetto#other_sources)]
+**没看到 GPU counter，先看采集配置。** 上面两例都用默认配置，录制 CPU 调度、线程 slice 和帧生命周期。从 Android CLI 1.1.17205650 起，默认还录制进程和系统内存。要看 GPU 计数器和 Vulkan CPU 耗时，在创建会话时指定 `--package` 和 `--preset=graphics`。实际能读到哪些数据还取决于设备、系统和内核；缺少某条轨道和读数为零是两回事。[来源: [内存采集变更](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-17205650)、[采集预设](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)、[Perfetto 数据源](https://developer.android.com/tools/perfetto#other_sources)]
 
-排查 Compose 重组时，别把输出文件直接当成一份系统 Trace。Android CLI 1.1.16919734 加入了 `--enable=compose.composition` 和 `--enable=compose.recomposition`。两者都要求指定 `--package`，应用还要引入 1.13 或更高版本的 `androidx.compose.runtime:runtime-tracing`。这时拿到的是 ZIP，用 Android Studio Profiler 打开，就能把里面的系统 Trace 和 Compose Trace 放在一起看。`compose.recomposition` 还记录触发重组的状态读写，开销较高，我们只用它查原因，不用它测性能。[来源: [Compose 追踪版本记录](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-16919734)、[systemtrace 的 Compose 选项](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)]
+排查 Compose 重组时，先分清输出文件的格式：它和一份系统 Trace 是两回事。Android CLI 1.1.16919734 加入了 `--enable=compose.composition` 和 `--enable=compose.recomposition`。两者都要求指定 `--package`，应用还要引入 1.13 或更高版本的 `androidx.compose.runtime:runtime-tracing`。这时拿到的是 ZIP，用 Android Studio Profiler 打开，就能把里面的系统 Trace 和 Compose Trace 放在一起看。`compose.recomposition` 还记录触发重组的状态读写，开销较高，我们只用它查原因，不用它测性能。[来源: [Compose 追踪版本记录](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-16919734)、[systemtrace 的 Compose 选项](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)]
 
 Android 10 起，也可以用 [`adb shell perfetto`](https://developer.android.com/tools/perfetto) 指定数据源和录制配置。要借助 `android-profiler` 录制、分析 Trace 或生成 PerfettoSQL 查询，用 `android skills add android-profiler` 安装。复查结论时，在 Trace Processor 里对同一份 Trace、同一时间段重跑查询。
 
@@ -710,11 +712,11 @@ Android 10 起，也可以用 [`adb shell perfetto`](https://developer.android.c
 
 举例来说，Perfetto 读取的录制配置，对应 `external/perfetto/protos/perfetto/config/trace_config.proto`；调度分析使用 `include/trace/events/sched.h` 中的 `sched_switch`、`sched_wakeup` 等事件，我们分析真机 trace 时，以该设备内核实际提供的事件为准。CLI 能启动 App、保存画面或触发测试，这些事件的含义和 CLI 无关。
 
-版本记完，再说这些实验材料能证明什么。截图、布局树和 Journey 结果只能证明“agent 看到了什么、执行了什么”；帧耗时、CPU 调度、GPU 执行和功耗结论，依据仍是 trace、benchmark metric（基准测试指标）或硬件测量。官方 Macrobenchmark 文档把模拟器测量视为配置错误，不建议用它的数字代表终端用户体验；模拟器的长处在验证安装、页面路径和断言，发布级性能结论放到受控的物理设备上采集。
+版本记完，再说这些实验材料能证明什么。截图、布局树和 Journey 结果只能证明“agent 看到了什么、执行了什么”。帧耗时、CPU 调度、GPU 执行和功耗结论，依据仍是 trace、benchmark metric（基准测试指标）或硬件测量。官方 Macrobenchmark 文档把模拟器测量视为配置错误，不建议用它的数字代表终端用户体验。模拟器的长处在验证安装、页面路径和断言，发布级性能结论放到受控的物理设备上采集。
 
 ### 项目描述、SDK 与设备基线
 
-我们做性能复现实验，先固定环境。`android --version`、`describe`、`info`、`sdk` 和 `emulator` 命令适合在 agent 操作前生成基线记录。这里容易混的两条命令：`android update` 更新的是 Android CLI 本身，`android sdk update` 更新的是 SDK package（SDK 软件包）。[SDK 更新命令](https://developer.android.com/tools/agents/android-cli/commands/sdk_update)默认查 Stable 渠道。已装预览包时，更新可能涉及降级，命令会告警并失败；要保留这些包，用 `--no-downgrade`，不要在基线设备上直接用 `--force`。
+我们做性能复现实验，先固定环境。`android --version`、`describe`、`info`、`sdk` 和 `emulator` 命令适合在 agent 操作前生成基线记录。这里容易混的两条命令：`android update` 更新的是 Android CLI 本身，`android sdk update` 更新的是 SDK package（SDK 软件包）。[SDK 更新命令](https://developer.android.com/tools/agents/android-cli/commands/sdk_update)默认查 Stable 渠道。已装预览包时，更新可能涉及降级，命令会告警并失败。要保留这些包，用 `--no-downgrade`，不要在基线设备上直接用 `--force`。
 
 | 命令 | 适合记录的基线 | 在性能流程里的用法 |
 |---|---|---|
@@ -727,7 +729,7 @@ Android 10 起，也可以用 [`adb shell perfetto`](https://developer.android.c
 | `android emulator create/list/start/stop` | 虚拟设备 profile、设备名、serial | 先创建 AVD，用 `android emulator list --long` 核对名称和状态，再按名称启动。Windows 主机先用所装 CLI 验证命令是否可用 [来源: [AVD 管理](https://developer.android.com/tools/agents/android-cli/commands/emulator)、[AVD 列表](https://developer.android.com/tools/agents/android-cli/commands/emulator_list)] |
 | `android docs search/fetch` | Android Knowledge Base（官方知识库）查询及返回内容 | 为 agent 提供官方文档上下文；不能替代项目源码与设备 trace |
 
-`android describe` 输出描述项目结构、构建目标和产物位置的 JSON 文件路径。产物位置可能指向 APK，也可能指向重定向文件。拿到路径后，按构建变体确认实际文件，核对时间戳、哈希和代码提交。仅有项目描述，不能证明这次要测的 APK 已经构建完成。
+`android describe` 输出描述项目结构、构建目标和产物位置的 JSON 文件路径。产物位置可能指向 APK，也可能指向重定向文件。拿到路径后，按构建变体确认实际文件，核对时间戳、哈希和代码提交。项目描述给的只是文件路径，这次要测的 APK 是否已经构建完成，还得靠上面的核对。
 
 SDK 和设备这一层的基线，至少记录 Android SDK 路径、`platforms/android-37` package revision（软件包修订号）、build-tools / platform-tools 版本，以及设备 serial 或 emulator profile——serial 是 adb 区分设备的标识，emulator profile 是虚拟设备配置。涉及帧率、启动耗时、功耗和 GPU counter 的测试，还要保存设备型号、build fingerprint、刷新率、电池与温度状态及 GPU driver，这些内容要由测试脚本或人工补齐。
 
@@ -737,7 +739,7 @@ SDK 和设备这一层的基线，至少记录 Android SDK 路径、`platforms/a
 
 ### `run`、`layout`、`screen` 在复现流程中的用法
 
-当前 [`android run`](https://developer.android.com/tools/agents/android-cli/commands/run) 有两条路径：传入 `--apks` 或预构建 APK 路径时，部署已有文件；传入 build reference（如 `:app`）时，可以先构建再部署，并通过 `--` 把后续参数传给构建系统。本文性能示例显式使用预构建 APK，以便保存构建身份；多 APK 用逗号分隔的 `--apks`。
+当前 [`android run`](https://developer.android.com/tools/agents/android-cli/commands/run) 有两条路径：传入 `--apks` 或预构建 APK 路径时，部署已有文件。传入 build reference（如 `:app`）时，可以先构建再部署，并通过 `--` 把后续参数传给构建系统。本文性能示例显式使用预构建 APK，以便保存构建身份。多 APK 用逗号分隔的 `--apks`。
 
 下面的命令演示安装单 APK、指定设备和显式启动 Activity；它们都假设 APK 已经构建完成。
 
@@ -752,15 +754,15 @@ android run --apks=app-debug.apk --device=emulator-5554
 android run --apks=app-debug.apk --type=ACTIVITY --activity=.MainActivity
 ```
 
-上面三条命令分别覆盖默认设备、指定 serial 和指定 Activity 三种启动方式。发布级性能测试要用接近 `release` 优化配置、同时满足 non-debuggable（不可调试）与 profileable（允许 shell 进行低开销性能采样）的构建；`--debug` 适合断点和诊断，相关结果要和发布构建的基线数字分开存放。如果 APK 有多个可启动的 Activity，用 `--activity` 指明目标。`--type` 支持 `ACTIVITY` 和命令参考列出的 Wear 组件，不要把 `SERVICE` 当成可用值。
+上面三条命令分别覆盖默认设备、指定 serial 和指定 Activity 三种启动方式。发布级性能测试要用接近 `release` 优化配置、同时满足 non-debuggable（不可调试）与 profileable（允许 shell 进行低开销性能采样）的构建。`--debug` 适合断点和诊断，相关结果要和发布构建的基线数字分开存放。如果 APK 有多个可启动的 Activity，用 `--activity` 指明目标。`--type` 支持 `ACTIVITY` 和命令参考列出的 Wear 组件，不要把 `SERVICE` 当成可用值。
 
-`android layout` 返回当前活动 App 的 UI 布局树 JSON，也就是按层级组织的界面节点数据；当前 `--diff` 已弃用且是 no-op，差异要自己算：保存前后 JSON，再按稳定节点身份与业务规则比较。我们用它确认 agent 是否进入了正确页面、某个按钮是否出现、操作前后哪些节点改变。它回答不了帧耗时，也带不来 Layout Inspector 的完整交互能力；分析 measure / layout / draw 成本，仍要用 Perfetto、Profiler 或相关章节介绍的 View 绘制流程。
+`android layout` 返回当前活动 App 的 UI 布局树 JSON，也就是按层级组织的界面节点数据。当前 `--diff` 已弃用且是 no-op，差异要自己算：保存前后 JSON，再按稳定节点身份与业务规则比较。我们用它确认 agent 是否进入了正确页面、某个按钮是否出现、操作前后哪些节点改变。它回答不了帧耗时，也带不来 Layout Inspector 的完整交互能力。分析 measure / layout / draw 成本，仍要用 Perfetto、Profiler 或相关章节介绍的 View 绘制流程。
 
-`android screen capture` 负责截屏，`--annotate` 给识别到的 UI 元素画编号框。`android screen resolve --screenshot=ui.png --string="input tap #5"` 把截图上的编号替换为该截图中编号框的中心坐标；命令只返回替换后的字符串，输入命令要由调用方执行。这组能力能留住当时的屏幕状态、说清点击坐标是怎么来的；某一帧为什么卡，则要交给 FrameTimeline、SurfaceFlinger 合成记录或 GPU counter（随时间采样的 GPU 数值）回答。
+`android screen capture` 负责截屏，`--annotate` 给识别到的 UI 元素画编号框。`android screen resolve --screenshot=ui.png --string="input tap #5"` 把截图上的编号替换为该截图中编号框的中心坐标。命令只返回替换后的字符串，输入命令要由调用方执行。这组能力能留住当时的屏幕状态、说清点击坐标是怎么来的。某一帧为什么卡，则要交给 FrameTimeline、SurfaceFlinger 合成记录或 GPU counter（随时间采样的 GPU 数值）回答。
 
-当前 `layout` 与 `screen capture` 都已公开 `--device`。多设备 CI 应在 `run`、`layout`、截图及输入命令中显式绑定同一 serial；`screen resolve` 只读取给定截图，不需要选择设备。截图编号只对对应画面有效，界面变化后应重新采集。[多显示屏设备](https://developer.android.com/tools/agents/android-cli/commands/screen_capture)还要核对屏幕：`screen capture` 可以指定其他物理显示屏，`android input` 只操作默认屏。
+当前 `layout` 与 `screen capture` 都已公开 `--device`。多设备 CI 应在 `run`、`layout`、截图及输入命令中显式绑定同一 serial。`screen resolve` 只读取给定截图，不需要选择设备。截图编号只对对应画面有效，界面变化后应重新采集。[多显示屏设备](https://developer.android.com/tools/agents/android-cli/commands/screen_capture)还要核对屏幕：`screen capture` 可以指定其他物理显示屏，`android input` 只操作默认屏。
 
-性能复现的完整流程：依次安装目标 APK、进入目标页面、截屏确认状态、导出布局树并执行交互，最后把 trace 或 benchmark 输出放进同一份报告。这样得到的是一组可复查的输入与结果：APK、设备、页面状态、操作坐标、trace 文件和指标数据。
+性能复现的完整流程，我们按这个顺序走：依次安装目标 APK、进入目标页面、截屏确认状态、导出布局树并执行交互，最后把 trace 或 benchmark 输出放进同一份报告。这样得到的是一组可复查的输入与结果：APK、设备、页面状态、操作坐标、trace 文件和指标数据。
 
 <!-- gracker-diagram: ch15-06-16-ui-evidence-flow -->
 ![APK、布局树、截图与实际输入的链路](../../assets/diagrams/ch15/ch15-06-16-ui-evidence-flow.png)
@@ -841,11 +843,11 @@ Android skills 是供 AI 工具和 agent 使用的指令包：每个 skill 通�
 | 分析 | `android studio find-declaration/find-usages/open-file` 关联源码 | Perfetto SQL、APA、Profiler 做证据分析 | SQL、截图、源码定位 |
 | 回归 | 在计时窗口外用 Journey 准备相同的入口状态 | Macrobenchmark 重复测量，CI 比较同一基线下的指标 | 趋势表、阈值判断、失败截图 |
 
-CLI 录到的一次启动可以用来排查延迟。要判断这次改动有没有让启动变慢，还得让 Macrobenchmark 在相同条件下重复测量。游戏或 Vulkan 场景可以用 APA 对照同一时间段的系统和图形活动（见 15.13 节）；要量化 Trace 里的耗时，用 Perfetto SQL（见 14.7 节）。复查时把设备基线、APK、脚本、Trace 和查询放在一起。
+CLI 录到的一次启动可以用来排查延迟。要判断这次改动有没有让启动变慢，还得让 Macrobenchmark 在相同条件下重复测量。游戏或 Vulkan 场景可以用 APA 对照同一时间段的系统和图形活动（见 15.13 节）。要量化 Trace 里的耗时，用 Perfetto SQL（见 14.7 节）。复查时把设备基线、APK、脚本、Trace 和查询放在一起。
 
 ### CI 与本地 agent 工作流模板
 
-一条最小可复现流程包含六类材料：环境记录、项目描述、设备状态、Journey 或操作脚本、trace / benchmark 输出和分析报告。下面的冒烟脚本假设已经创建 AVD、分配好设备并构建了 APK。它会检查启动状态，但不负责创建 AVD。脚本中的 `release-like/profileable` 指接近 release 优化配置、同时允许低开销 profiling 的测量构建；当前 `layout` 与 `screen capture` 支持 `--device`，示例统一传入已分配的 serial。真实性能数字仍应在固定的物理设备上采集。
+一条最小可复现流程包含六类材料：环境记录、项目描述、设备状态、Journey 或操作脚本、trace / benchmark 输出和分析报告。下面的冒烟脚本假设已经创建 AVD、分配好设备并构建了 APK。它会检查启动状态，但不负责创建 AVD。脚本中的 `release-like/profileable` 指接近 release 优化配置、同时允许低开销 profiling 的测量构建。当前 `layout` 与 `screen capture` 支持 `--device`，示例统一传入已分配的 serial。真实性能数字仍应在固定的物理设备上采集。
 
 ```bash
 set -euo pipefail
@@ -912,15 +914,17 @@ android layout --device="$TEST_DEVICE_SERIAL" --pretty \
   --output="$PERF_OUT_DIR/layout-after.json"
 ```
 
-当前 `emulator start` 按文档阻塞到启动就绪；脚本再核对分配的 AVD 名、serial、adb 状态及 `sys.boot_completed=1`，不另开无限等待循环。
+当前 `emulator start` 按文档阻塞到启动就绪。脚本再核对分配的 AVD 名、serial、adb 状态及 `sys.boot_completed=1`，不另开无限等待循环。
 
-这里我们跑的是模拟器上的编排冒烟骨架，注释步骤 6 还要换成项目自己的 Benchmark 执行命令；只保存前后画面，说明的是编排走通了，性能还没有测。启动就绪也只说明系统可用，温度、编译状态、网络和后台任务是否满足测量条件，还要另行确认。
+这里我们跑的是模拟器上的编排冒烟骨架，注释步骤 6 还要换成项目自己的 Benchmark 执行命令。只保存前后画面，说明的是编排走通了，性能还没有测。启动就绪也只说明系统可用，温度、编译状态、网络和后台任务是否满足测量条件，还要另行确认。
 
 启动回归用 Macrobenchmark。卡顿排查用 Perfetto，游戏 / Vulkan 场景还可用 APA。功耗分析还要采集电源、温度和电池数据。检查 Compose UI 变更可用 `android preview render` 看预览，帧时间另测。[来源: Compose 预览命令](https://developer.android.com/tools/agents/android-cli/commands/preview_render)
 
 ### 隐私与 Telemetry（遥测）
 
-Telemetry 是工具为了解使用情况和故障而发送的数据。Android CLI 官方文档写明会收集 `android` 命令与子命令、选项名称、固定枚举型系统选项值，以及匿名化处理的堆栈和异常消息。命令响应，以及用户创建的位置参数或外部标识符的值（例如 Maven 坐标——依赖的 group、artifact 与 version 标识、文件路径和自定义项目名）都不收集。官方提供 `--no-metrics` 关闭这项 CLI 数据收集；这不会代替对 agent 外发上下文或自行保存日志的管理。
+Telemetry 是工具为了解使用情况和故障而发送的数据。Android CLI 官方文档写明会收集 `android` 命令与子命令、选项名称、固定枚举型系统选项值，以及匿名化处理的堆栈和异常消息。命令响应，以及用户创建的位置参数或外部标识符的值（例如 Maven 坐标——依赖的 group、artifact 与 version 标识、文件路径和自定义项目名）都不收集。
+
+官方提供 `--no-metrics` 关闭这项 CLI 数据收集。这不会代替对 agent 外发上下文或自行保存日志的管理。
 
 企业内网使用时，我们的报告里应单独记录三类内容：
 
@@ -928,7 +932,7 @@ Telemetry 是工具为了解使用情况和故障而发送的数据。Android CL
 - agent 上下文：是否把 trace、截图、布局树或源码片段交给外部模型。
 - skill 来源：官方 skill、团队内部 skill、第三方 skill 分开管理，更新记录要可追溯。
 
-`screen capture` 和 `layout` 直接读取设备画面与 UI 树，比 `android info` 或 `sdk list` 更容易带上业务数据；`android-profiler` 还可能读取本地 trace，Journey agent 会接收自然语言步骤和设备画面。涉及用户数据、测试账号、订单页、聊天页或健康数据时，我们用隔离测试环境，并在报告发布前删除或遮盖可识别个人与业务的信息。
+`screen capture` 和 `layout` 直接读取设备画面与 UI 树，比 `android info` 或 `sdk list` 更容易带上业务数据。`android-profiler` 还可能读取本地 trace，Journey agent 会接收自然语言步骤和设备画面。涉及用户数据、测试账号、订单页、聊天页或健康数据时，我们用隔离测试环境，并在报告发布前删除或遮盖可识别个人与业务的信息。
 
 ## 常见误区
 
@@ -946,7 +950,7 @@ Telemetry 是工具为了解使用情况和故障而发送的数据。Android CL
 
 ## 结论
 
-回到本文的主线：自动化性能测试要同时固定操作路径、测量窗口、设备状态和判废规则，再靠重复测量建立基线与回归门禁。Microbenchmark 负责局部工作，Macrobenchmark 负责完整用户场景；CLI 与 Agent 负责准备环境、复现操作和回传材料——截图、布局树和 Journey 成功，单独哪一项都撑不起性能结论。最终结果应绑定 APK、脚本与工具版本、设备 build fingerprint、实际 kernel 与 vendor driver，并保留指标及对应 trace。
+回到本文的主线：自动化性能测试要同时固定操作路径、测量窗口、设备状态和判废规则，再靠重复测量建立基线与回归门禁。Microbenchmark 负责局部工作，Macrobenchmark 负责完整用户场景。CLI 与 Agent 负责准备环境、复现操作和回传材料——截图、布局树和 Journey 成功，单独哪一项都撑不起性能结论。最终结果应绑定 APK、脚本与工具版本、设备 build fingerprint、实际 kernel 与 vendor driver，并保留指标及对应 trace。
 
 ## 参考资料
 
