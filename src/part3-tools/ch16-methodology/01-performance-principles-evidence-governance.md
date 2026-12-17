@@ -227,7 +227,7 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 
 ##### 1. 定义现象
 
-先记录 CUJ、出现频率、受影响版本、设备和网络条件。若线索来自线上告警，还要记下指标怎么算、时间窗口和样本量。根因留到提出假设那一步再谈。
+我们先记录 CUJ、出现频率、受影响版本、设备和网络条件。若线索来自线上告警，还要记下指标怎么算、时间窗口和样本量。根因留到提出假设那一步再谈。
 
 ##### 2. 建立基线
 
@@ -247,7 +247,7 @@ TTID（Time to Initial Display）描述启动首帧出现的时间；TTFD（Time
 
 ##### 6. 复测并检查副作用
 
-用相同协议复测，比较分布与置信区间（估计结果的不确定范围），并检查内存、功耗、稳定性和业务正确性。把主线程工作挪到后台线程可能改善帧耗时，也可能带来 CPU 竞争、启动后的尾部延迟或耗电。
+我们用相同协议复测，比较分布与置信区间（估计结果的不确定范围），并检查内存、功耗、稳定性和业务正确性。把主线程工作挪到后台线程可能改善帧耗时，也可能带来 CPU 竞争、启动后的尾部延迟或耗电。
 
 <!-- gracker-diagram: ch16-01-03-six-step-investigation -->
 ![从现象到复测的六步流程](../../assets/diagrams/ch16/ch16-01-03-six-step-investigation.png)
@@ -304,7 +304,7 @@ Android 官方文档把 Perfetto 定义为 Android 10 起的平台级 tracing �
 
 ##### ProfilingManager 与 ProfilingTrigger
 
-Profiling Mainline 模块（可独立更新的系统性能采集模块）保留主动采集接口 `requestProfiling()`，并用 `registerForAllProfilingResults()` 注册全局结果回调，也支持由系统事件触发的 profiling trigger。这里有一个版本标注上的细节：`addAllProfilingTriggers()` 和 `requestRunningSystemTrace()` 都存在于 API 37 SDK 与 `ProfilingManager.java` 中，但官方 API 参考把它们的首次引入版本标为 36.1。所以需要兼容 minor SDK（同一主版本内追加 API 的小版本）的代码，要用 `SDK_INT_FULL` 和 `VERSION_CODES_FULL` 做判断，只比较 `SDK_INT` 是不够的。
+Profiling Mainline 模块（可独立更新的系统性能采集模块）保留主动采集接口 `requestProfiling()`，并用 `registerForAllProfilingResults()` 注册全局结果回调，也支持由系统事件触发的 profiling trigger。这里有一个版本标注上的细节：`addAllProfilingTriggers()` 和 `requestRunningSystemTrace()` 都存在于 API 37 SDK 与 `ProfilingManager.java` 中，但官方 API 参考把它们的首次引入版本标为 36.1。所以写需要兼容 minor SDK（同一主版本内追加 API 的小版本）的代码时，我们要用 `SDK_INT_FULL` 和 `VERSION_CODES_FULL` 做判断，只比较 `SDK_INT` 是不够的。
 
 `ProfilingTrigger.java` 在 `android-17.0.0_r1` 里枚举了 fully drawn、ANR、运行中 trace 请求、若干 kill 原因、OOM（Out of Memory，内存不足）、异常、过量 CPU、冷启动和兼容性等类型。源码的 `isValidRequestTriggerType()` 对多种类型使用 feature flag（系统功能开关），系统还会做限流、权限和资源判断。系统触发的结果只能走全局回调，内容可能是 Trace、调用栈采样或 heap dump（堆快照）；注册成功也不保证每次事件都返回文件。
 
@@ -312,7 +312,7 @@ Profiling Mainline 模块（可独立更新的系统性能采集模块）保留�
 
 Baseline Profile 是构建、分发和 ART 编译三方的协作能力，不绑定某个 Android 大版本。当前官方流程会先把人类可读的规则编译成二进制：APK 中的路径是 `assets/dexopt/baseline.prof`（dexopt 指 DEX 优化与编译），AAB（Android App Bundle）中是 `BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof`。Play 安装、ProfileInstaller（Jetpack profile 安装库）和设备后台 dexopt 各自怎么参与，取决于 Android 版本与安装渠道。
 
-`art/profman/profman.cc` 仍负责读取、合并和分析 profile，编译决策还会进入 ART 的 dexopt/dex2oat 路径。APK 里有 `baseline.prof` 只说明规则已经打包。`ProfileVerifier` 提供应用级的 profile 安装与编译状态，检查依据包括 profile 文件及其大小，不逐一核验已编译方法，也不区分 Cloud Profile（云端汇总的编译规则）与 Baseline Profile。特定方法是否完成 AOT 编译、目标 CUJ 是否获益，结果枚举只能当参考。
+`art/profman/profman.cc` 仍负责读取、合并和分析 profile，编译决策还会进入 ART 的 dexopt/dex2oat 路径。APK 里有 `baseline.prof` 只说明规则已经打包。`ProfileVerifier` 提供应用级的 profile 安装与编译状态，检查依据包括 profile 文件及其大小，不逐一核验已编译方法，也不区分 Cloud Profile（云端汇总的编译规则）与 Baseline Profile。特定方法是否完成 AOT 编译、目标 CUJ 是否获益，我们只能把结果枚举当参考。
 
 以 AndroidX ProfileInstaller 1.4.1 为固定参考，`ProfileVerifier` 不支持 API 28 以下和 Android 11（API 30）：这些版本受 reference profile（系统保存的参考 profile）目录权限限制，返回 `RESULT_CODE_ERROR_UNSUPPORTED_API_VERSION`。这时 `isCompiledWithProfile()` 和 `hasProfileEnqueuedForCompilation()` 都返回 `false`，含义是工具在这些版本上没有核验能力；应用有没有按 profile 编译，单凭这个 `false` 判断不了。
 
@@ -393,6 +393,8 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 ### 投入产出与性能预算
 
+工具选好之后，下一个问题是先修什么、指标修到什么程度算够、改完之后又拿什么盯回归。我们按这个顺序看。
+
 #### 排优先级时看四个维度
 
 - **影响人数**：受影响用户、设备型号、系统版本和发布版本占比。
@@ -424,6 +426,8 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 ### 性能工程师的能力模型
 
+这套方法最后都要靠人来执行。我们把性能工程师需要的能力拆开列，每一条写的是这类能力要做到什么：
+
 - **系统理解**：能从 App、Framework、Native 服务、内核调度到硬件资源解释一次 CUJ。
 - **实验设计**：知道怎样固定变量、选择样本和识别测量扰动。
 - **工具使用**：能配置采集、写查询、处理符号，并识别工具的不可见范围。
@@ -441,6 +445,8 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 机制文档与操作手册分开维护：前者解释源码、数据语义和版本差异，后者记录环境、命令、预期输出、失败处理与清理步骤。这样机制变了，操作记录可以沿用；工具入口变了，历史结论也保持原样。我们最后把问题、数据、修改、复测和未确认项归到同一个版本化记录里，交给后文的团队治理流程持续验收。
 
 ### 交付前检查表
+
+调查有了结论、准备交付之前，我们按下面的清单过一遍：
 
 - [ ] CUJ、起止信号和成功条件是否明确？
 - [ ] Android、App、构建、设备和编译状态是否记录？
@@ -478,6 +484,8 @@ AOSP 在 Android 11 tag 已包含 `frameworks/native/libs/gui/BLASTBufferQueue.c
 
 ### 数据从哪里来
 
+引用这些比例之前，我们先看样本是怎么筛出来的。
+
 研究的现实世界部分采用“原始采集 → 87 个性能关键词过滤标题 → 两名作者人工核查”的流程。最终用于分类的样本远小于原始采集量：
 
 | 数据源 | 原始数据 | 关键词过滤后 | 人工核查后 | 代表的视角 |
@@ -511,6 +519,8 @@ Google Play 的 60,684 条负面评论，是情感分析模型从 909,430 条评
 还有几个先天限制我们要记着：关键词只匹配标题，可能漏掉没有性能词的记录。最终用户评论只有 114 条，GitHub issue 只有 69 条。开源应用与商业闭源应用也可能不同。论文的 threats to validity（研究局限）章节把这些——情感模型、抓取完整性、人工标注和样本代表性——都明确列了出来。
 
 ### 用户、开发者与研究者的关注点
+
+前面的覆盖比例回答“研究有没有涉及某个因素”；这一节我们换一组数字，看用户、开发者和研究者各自最常报告哪一类问题。
 
 #### 同一张表中的分母不同
 
@@ -684,7 +694,7 @@ Android Lint 的 `DrawAllocation` 能发现一部分 draw/layout 内分配。Lin
 
 一张 4000 × 3000、每像素 4 byte 的 ARGB_8888 bitmap，像素数据为 48,000,000 byte，约 45.8 MiB（1 MiB = 2²⁰ byte）；实际占用还受 row bytes（每行实际占用字节数）、额外副本、纹理与解码流程影响。估算内存时别只按压缩图片文件大小来。
 
-审查大数据路径时记录：
+审查大数据路径时，我们记录：
 
 - 输入上限和异常 payload；
 - 是否把完整文件或响应读入单个数组/String；
@@ -764,7 +774,7 @@ Compose 这边我们关注 state 读取范围、recomposition（状态变化后�
 
 Cached apps freezer（缓存进程冻结机制）从 Android 11 开始受到平台支持。cached 进程已经离开前台，系统仍把它留在内存里，好让后续恢复更快。后面分析切回慢或恢复后首个交互时，我们会回到这套机制。Android 14 及以上的官方行为说明是：受支持设备上的 cached 进程通常在进入 cached 状态一段时间后被冻结；生命周期事件会让进程解冻，context-registered broadcast（代码动态注册的广播）可以排队到解冻后再交付。
 
-资源 `config_defaultFreezerDebounceTimeout` 默认是 10,000 ms；DeviceConfig namespace `activity_manager_native_boot` 下的 key `freeze_debounce_timeout` 可以调整它，厂商资源也会影响行为。DeviceConfig 是平台运行时配置系统，“10 秒”只是默认值，不同设备可以改成别的数值。
+资源 `config_defaultFreezerDebounceTimeout` 默认是 10,000 ms；平台运行时配置系统 DeviceConfig 的 namespace `activity_manager_native_boot` 下，key `freeze_debounce_timeout` 可以调整它，厂商资源也会影响行为，所以“10 秒”只是默认值，不同设备上的实际数值可能不同。
 
 进程冻结后，所有线程停止执行，做不了 GC，也收不到 trim 回调——系统借它要求进程主动收缩内存。Android 14 及以上可能在进入 cached 状态后请求预冻结 GC；冻结后还可能执行 compaction（回收或换出进程内存页），包括把匿名页交换到 ZRAM（内存中的压缩交换设备）。系统恢复 Activity 等生命周期时会先解除冻结，之后线程调度、page fault（缺页处理）、GC、消息与业务工作才继续。
 
@@ -772,7 +782,7 @@ Cached apps freezer（缓存进程冻结机制）从 Android 11 开始受到平�
 
 官方 freezer 文档写得很明确：客户端向被冻结的 app 进程发出同步 Binder transaction 时，系统会立即终止被冻结的服务端进程，免得客户端无限等待。异步 `oneway` transaction（不等待返回的单向调用）的 buffer 也在监控之下，空间耗尽同样可能导致被冻结进程被终止。
 
-所以“向 frozen 进程发同步 Binder”要按 kill 路径理解，而不是“系统解冻后处理积压请求”。正常生命周期提升可以触发解冻；错误 IPC 可能走 kill 路径。退出原因可结合 `ApplicationExitInfo.REASON_FREEZER`（系统记录的冻结相关退出原因）和系统日志调查。
+所以“向 frozen 进程发同步 Binder”要按 kill 路径理解，而不是“系统解冻后处理积压请求”。正常生命周期提升可以触发解冻；错误 IPC 可能走 kill 路径。退出原因我们可以结合 `ApplicationExitInfo.REASON_FREEZER`（系统记录的冻结相关退出原因）和系统日志调查。
 
 #### 解冻与短时卡顿的关联判断
 
@@ -795,6 +805,8 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 图：区分 cached 等待、真正冻结、正常恢复和错误 IPC 的终止路径。Freezer instant 不独自证明操作成功；10 秒是可覆盖资源默认值，Unfreeze 邻近慢帧仍需机制和对照数据。
 
 ### 从数据看排查优先级
+
+前面的比例落到排查上，用户面、工程面和研究面各有一组重点，我们分开看，最后再说这份研究更适合怎么用。
 
 #### 用户面：响应性的稳定入口
 
@@ -922,9 +934,7 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 
 #### 1. 预算：字段与三层结构
 
-“启动 2 秒以内”这样的预算，拿到执行时还要补上一组字段。我们先把几个字段的术语约定好：warm start 指应用进程仍在、Activity 可能需要重建的启动。frame overrun 表示一帧超过显示截止时间的幅度。TTID、TTFD、RSS 沿用前文定义。
-
-Baseline Profile 是随应用或库发布的类与方法规则，用来指导 ART 对关键代码做 AOT 编译。
+“启动 2 秒以内”这样的预算，拿到执行时还要补上一组字段。我们先把几个字段的术语约定好：warm start 指应用进程仍在、Activity 可能需要重建的启动。frame overrun 表示一帧超过显示截止时间的幅度。TTID、TTFD、RSS 沿用前文定义，Baseline Profile 则是随应用或库发布的类与方法规则，用来指导 ART 对关键代码做 AOT 编译。
 
 预算至少包含以下字段：
 
@@ -973,7 +983,6 @@ Baseline Profile 是随应用或库发布的类与方法规则，用来指导 AR
 | 线上门禁 | 灰度 ANR/crash、启动 tail（高百分位的慢样本）、慢帧、OOM、退出原因 | 暂停扩量、关闭开关或回滚 |
 
 Benchmark 的测量带噪声：同一条件下重复运行，结果仍会随机波动。Android 官方 CI 文档明确提醒：它不像普通测试那样天然只有 pass/fail。要建可靠的门禁，我们先量出设备自身的历史噪声，再规定：
-
 
 - 候选与基线的最小重复次数；
 - 可以比较的设备池；
@@ -1072,7 +1081,7 @@ PR 模板可以要求作者填写：
 
 “trace 里 system_server 很忙”这样一句话还完成不了转交，要沿 Binder flow（跨进程调用的因果连线）、线程状态、锁、I/O 或调度数据指出可调查的入口；涉及内核的判断，按文首内核基线复核对应源码。
 
-如果转交对象是 native 崩溃或 system_server 崩溃循环，交接材料还要把 tombstone 与 logcat 对齐。一个公开案例中，排查者先用 tombstone 头部确认 `system_server`、Binder 线程、`SIGSEGV`、`fault addr 0x0` 和较短 uptime，再用 backtrace、寄存器与 `memory near` 的 ASCII 片段定位到 KeyEvent 打印时的空指针，随后按设备版本回到 AOSP `frameworks/native` 源码验证 `getLabelByKeyCode()` 返回 `nullptr` 的路径。tombstone 栈没有直接给出调用方；排查者改用 logcat 的 `Fatal signal` 时间、崩溃前几毫秒的 `CAR.INPUT` 日志、8 次触发与 8 次崩溃的对应关系，以及 OK 键走不同分支的对照组来确认。[来源: https://juejin.cn/post/7694564397684359208]
+如果转交对象是 native 崩溃或 system_server 崩溃循环，交接材料还要把 tombstone 与 logcat 对齐。一个公开案例中，排查者先用 tombstone 头部确认 `system_server`、Binder 线程、`SIGSEGV`、`fault addr 0x0` 和较短 uptime，再用 backtrace、寄存器与 `memory near` 的 ASCII 片段定位到 KeyEvent 打印时的空指针。随后排查者按设备版本回到 AOSP `frameworks/native` 源码，验证 `getLabelByKeyCode()` 返回 `nullptr` 的路径。tombstone 栈没有直接给出调用方；排查者改用 logcat 的 `Fatal signal` 时间、崩溃前几毫秒的 `CAR.INPUT` 日志、8 次触发与 8 次崩溃的对应关系，以及 OK 键走不同分支的对照组来确认。[来源: https://juejin.cn/post/7694564397684359208]
 
 这类材料覆盖的版本与设备有限，结论要留在对应版本里；更适合的用法是转成工单要求：保存 tombstone、完整 logcat、触发输入、源码 tag、符号文件、对照组和修复验证用例。性能事故里也一样，只有把“谁触发、在哪个线程等待或崩溃、哪段源码解释这个现象、修复后用什么条件复测”写清楚，转交才有可执行入口。[来源: https://juejin.cn/post/7694564397684359208]
 
@@ -1098,7 +1107,7 @@ PR 模板可以要求作者填写：
 | <code>build_<wbr>id</code> / <code>version_<wbr>code</code> | 对齐二进制、mapping、symbols 和发布记录 |
 | <code>event_<wbr>schema_<wbr>version</code> / <code>sampling_<wbr>config_<wbr>version</code> | 解释字段、算法与采样策略的变化 |
 
-进程内阶段耗时用明确的 monotonic clock（单调不回退，不受系统校时影响），并记录是否计入休眠；跨设备和发布窗口可用 UTC wall time 关联，但须考虑设备校时误差。不同 clock domain 的原始时间戳要先换算到同一时间域再比较。schema 改变单位、分母或含义时升版本，数据上报端、查询端、看板和告警在同一份变更记录里写明兼容窗口。
+进程内阶段耗时用明确的 monotonic clock（单调不回退，不受系统校时影响），并记录是否计入休眠；跨设备和发布窗口可用 UTC wall time 关联，但须考虑设备校时误差。不同 clock domain 的原始时间戳要先换算到同一时间域再比较。回到表里的版本字段：schema 改变单位、分母或含义时升版本，数据上报端、查询端、看板和告警在同一份变更记录里写明兼容窗口。
 
 
 存储按用途分层：近期聚合和可检索事件服务告警，降采样（降低时间粒度或样本密度）后的趋势用于长期比较，trace、heap、tombstone 等高敏附件单独加密、缩短保留期并记录访问审计。每个数据源都要写明 owner、日量、保留期、删除机制和停采条件。
