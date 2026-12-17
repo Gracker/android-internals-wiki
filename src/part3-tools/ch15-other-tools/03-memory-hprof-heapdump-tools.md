@@ -2,10 +2,12 @@
 title: 内存分析、HPROF 与 Heap Dump 工具
 chapter: '15.3'
 section: '15.3'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) – Android 17 (API 37)
 last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
+last_source_verified_at: '2026-12-17'
+last_body_apply_at: '2026-12-17'
+verification_scope_note: '2026-12-17：Android CLI 与 Firebase Crashlytics 堆快照文档、Android 17 的 dumpheap、ART 和 Perfetto 源码；未连接设备或下载生产数据。'
 last_idle_audit_at: '2026-10-22'
 last_verified_against: Android Studio Quail 2 release announcement (2026-07-16) + LeakCanary 2.14 UI-tests docs and tagged rule source + AOSP android-17.0.0_r1 (ART HPROF/Perfetto plugin, frameworks/base dumpheap, bionic malloc_debug/malloc_hooks, Perfetto producer/config/SQL) + Android NDK/AOSP MTE docs
 confidence: high
@@ -14,6 +16,20 @@ sources:
   path: bionic/libc/memory/malloc_debug
 - type: official
   path: https://developer.android.com/blog/posts/android-studio-quail-2-is-stable-multi-task-with-the-android-studio-ai-agent
+- type: official
+  path: https://developer.android.com/blog/posts/android-cli-skills-compose-previews-crashlytics-profiling
+- type: official
+  path: https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/release-notes
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/signals_heaps
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_list
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_download
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace
 - type: official
   path: https://developer.android.com/ndk/guides/arm-mte
 - type: official
@@ -249,7 +265,7 @@ Android Studio 的 Heap Dump 页面能直接采集与浏览 Android HPROF；分�
 
 #### 采集与转换
 
-`am dumpheap` 支持进程名或 PID（Process ID，进程号）；`-g` 会在 dump 前请求一次 GC。下面的命令要求调用方提供本次实测 PID，再用 PID 组成设备端和主机端文件名。
+`am dumpheap` 可以按进程名或 PID（Process ID，进程号）指定目标。加上 `-g` 后，Android 17 的 `ActivityThread.handleDumpHeap()` 会在转储前调用两次 `System.gc()`，中间调用 `System.runFinalization()`。下面用实测 PID 组成设备端和主机端的文件名。[已验证: Android 17 的 GC 调用顺序](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#7698)
 
 ```bash
 : "${APP_PID:?Set APP_PID to the target process id}"
@@ -401,7 +417,7 @@ Java 对象分配得太频繁时，我们也可以用 heapprofd 来看：Android
     --heaps com.android.art
 ```
 
-`com.android.art` 是 ART 注册的 heap 名称。这个模式定位的是分配频繁的调用栈与类型；对象何时删除、被谁持有，要回到 HPROF、LeakCanary 或 MAT 去看。
+`com.android.art` 是 ART 注册的 heap 名称。采样能告诉我们哪些调用栈频繁创建哪类对象，不记录它们何时被 GC 回收。要查快照里谁还持有某个对象，可以用 LeakCanary 或 MAT 分析 HPROF；单份快照也给不出回收时刻。[来源: Perfetto ART 分配采样](https://perfetto.dev/docs/data-sources/native-heap-profiler#art-allocation-profiling)
 
 #### 读火焰图
 
@@ -587,17 +603,23 @@ Android 12 的 bionic README 还记录了 `wrap.<APP>` 属性可能失效的兼�
 | 只记录特定大小范围 | `backtrace_min_size`、`backtrace_max_size`、`backtrace_size` |
 | 收集仍可达性之外的 native 泄漏候选 | `check_unreachable_on_signal` |
 
-这些动作仍由 Linux 实时信号控制。下面的命令先检查真实 PID，再依次切换 backtrace、写出 backtrace heap，以及触发 API 34 起的不可达内存扫描。
+这些信号要按进程实际启用的选项分别发送。先从 `verbose` 日志核对 PID 和信号编号。上面的 `wrap.sh` 只开启了 `backtrace_enable_on_signal` 和 `verbose`，没有配置不可达内存扫描，不要给这个进程发 `-48`。[已验证: Android 17 的 malloc debug 信号与选项](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/memory/malloc_debug/README.md#116)
 
 ```bash
 : "${APP_PID:?Set APP_PID to the target process id}"
-
 adb shell kill -45 "${APP_PID}"  # SIGRTMAX-19：切换 backtrace
+# 确认记录已开启，复现目标操作后再请求转储（API 28 起）
 adb shell kill -47 "${APP_PID}"  # SIGRTMAX-17：请求 backtrace heap dump
+```
+
+从 API 34 起，只有配置了 `check_unreachable_on_signal`，且日志提示用 `kill -48` 触发扫描时，才对该进程执行下面的命令。[已验证: 不可达内存扫描的触发条件](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/memory/malloc_debug/README.md#217)
+
+```bash
+: "${APP_PID:?Set APP_PID to the process configured for unreachable scans}"
 adb shell kill -48 "${APP_PID}"  # SIGRTMAX-16：请求 unreachable scan
 ```
 
-堆转储与不可达内存扫描会等到下一次分配器调用再执行。`-47` 需要已启用 backtrace；`-48` 需要配置 `check_unreachable_on_signal`。受保护进程还可能因权限失败——遇到无输出，先按“没采到数据”处理，泄漏有无要另行排查。
+转储和扫描都要等到下一次 `malloc`、`free` 等调用才执行。受保护进程还可能因权限不足而扫描失败。没有输出时，先确认触发条件，不能据此排除泄漏。
 
 另一条入口是 `dumpsys meminfo --unreachable <process>`。libmemunreachable 会在 native 地址空间中做保守的可达性扫描，报告没有从已知根扫描到的分配。下面的命令要求调用方提供 PID，再请求目标进程执行扫描。
 
@@ -800,9 +822,9 @@ Android 上的“Java 堆转储”至少包含两类产物：
 | `-n` | 调用 `Debug.dumpNativeHeap()`，输出 native heap dump；native heap 指由 C/C++ 分配器管理的内存，这份产物不是 HPROF |
 | `-m` | 调用 `Debug.dumpNativeMallocInfo()`，输出 `malloc` 分配信息，不是 HPROF；Android 17 的帮助文本没有列出这个解析器仍接受的选项 |
 
-除非带了 `-g`，系统不会主动在转储前运行 GC。输出文件参数在解析器中可省略，省略后使用 `/data/local/tmp/heapdump-<时间>.prof`；自动化脚本宜显式给出设备侧路径，省得之后猜文件名。
+不带 `-g` 时，`handleDumpHeap()` 跳过这组显式 GC 请求。输出文件参数可省略，默认路径是 `/data/local/tmp/heapdump-<时间>.prof`。脚本里最好直接指定设备端路径，方便随后拉取文件。[已验证: Android 17 的参数解析与默认路径](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#1578)
 
-下面的命令用于抓取一次已回收明显垃圾、且包含 PNG 编码 Bitmap 内容的完整 HPROF：
+下面的命令在转储前请求 GC，并要求把 Bitmap 内容按 PNG 编码写入 HPROF：
 
 ```bash
 adb shell am dumpheap -g -b png \
@@ -939,7 +961,7 @@ Java producer 只负责找进程、做授权和发信号：它不接收 HPROF �
 
 fork 把父进程的暂停范围缩到准备快照和创建子进程的阶段，图遍历由派生进程继续完成。父子进程起初共享物理内存页，某一方修改页面时才复制该页（Copy-on-Write），所以采集仍有 fork、页表、页面复制、子进程内存和序列化开销，谈不上零成本。这里描述的是普通 `DumpPerfetto()` 信号路径。
 
-A17 的 `android.java_hprof.oom` 使用 `DumpPerfettoOutOfMemory()` 与 `ResumeParentPolicy::DEFERRED`：为避免进程组清理杀掉转储子进程，它要等子进程完成后再恢复父进程。所以 OOME 的暂停范围要按这条路径单独看，普通路径的结论套不过去。
+Android 17 的 `android.java_hprof.oom` 处理 `OutOfMemoryError`（OOME）时，`DumpPerfettoOutOfMemory()` 先检查是否有等待这个事件的跟踪会话。会话数为零就直接返回。否则，首次进入转储路径时，父进程按 `ResumeParentPolicy::DEFERRED` 策略等到子进程退出或等待超时，再恢复托管线程。如果父进程过早退出，系统清理进程组时可能连转储子进程也一起杀掉。所以估算 OOME 现场的停顿时，还得算上这段等待时间。[已验证: Android 17 的 OOME 触发条件与等待策略](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/perfetto_hprof/perfetto_hprof.cc#1252)
 
 <!-- gracker-diagram: ch15-03-16-direct-heap-graph-fork -->
 ![普通 android.java_hprof 的信号与父子进程链路](../../assets/diagrams/ch15/ch15-03-16-direct-heap-graph-fork.png)
@@ -1026,7 +1048,7 @@ Trace Processor 也能导入完整 ART HPROF，导入后填充 HPROF 专用的�
 | 通用实例基本类型字段 | 无；专项提取见正文 | 有 |
 | 解码后的 `String`、基本类型数组数据 | 无 | 有 |
 | 与 trace 时间轴直接对齐 | 有 | 取决于导入方式 |
-| 常规采集时父进程是否全程暂停 | 普通信号路径否，fork 后由派生进程遍历；OOME 路径另看下文 | 传统 HPROF 在父进程内暂停并完成两遍 |
+| 采集时父进程是否全程暂停 | 普通信号路径在 fork 后恢复托管线程；OOME 路径还要等待子进程退出或超时 | 传统 HPROF 在父进程内暂停并完成两遍 |
 
 ### Trace Processor 表与正确的 SQL 用法
 
@@ -1160,6 +1182,45 @@ LIMIT 100;
 
 Java heap graph 和 native allocation profile（原生内存分配采样） 是两个数据源：Java 对象的 `native_size` 只反映 `NativeAllocationRegistry` 登记给该对象的近似原生内存值，替代不了 native heap 分配采样。
 
+#### 线上 OOM：从 Crashlytics 下载堆快照
+
+<!-- material_id: 00-research-frame.md; sha256_utf8_16: 3cdca2e383f8df5a -->
+
+Crashlytics 里能看到 OOM，为什么找不到对应的堆快照？先查目标应用的 `Heap dump collection settings`。有崩溃记录不代表已经开启堆快照采集。按 Firebase 的预览版接入指南，在 Android 17（API 37）上使用这项功能，应用要接入 Crashlytics Android SDK 21.1.1 或更高版本，项目要采用 Blaze 方案。[来源: Firebase 采集条件与设置](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors#prerequisites)
+
+开启采集后，`ProfilingManager` 仍会限制设备上的采集频率。即使快照已经写到设备上，Crashlytics SDK 也要等应用再次正常启动且网络不按流量计费时才会上传。`android signals heaps download` 从 Cloud Storage 下载已有的快照，不能回到崩溃时刻补采。[来源: Firebase 缺少快照的原因](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors#attached-heap-dumps) [来源: Android CLI 下载命令](https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_download)
+
+先用 `android auth login` 登录。账号需要能查看 Crashlytics 事件、列出并读取存储桶里的对象。用 `android signals context` 查出 Firebase App ID，填入 `FIREBASE_APP_ID`。下面只列出 OOM 对应的快照，默认查最近 7 天；查更早的事件时，可加 `--timeframe=30d`。[来源: 读取权限](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors#needed-permissions) [来源: 登录与应用选择](https://developer.android.com/tools/agents/android-cli/commands/signals) [来源: 快照筛选条件](https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_list)
+
+```bash
+: "${FIREBASE_APP_ID:?Set FIREBASE_APP_ID from android signals context}"
+android signals heaps list --firebase-app="${FIREBASE_APP_ID}" --kind=oom
+```
+
+按采集时间、应用版本和设备选中一行，把完整的 `Heap ID`（含 `firebase/` 前缀）填入 `HEAP_ID`，不要填崩溃分组的 `Issue ID`。先用 `describe` 核对关联事件和日志。[来源: Android CLI 堆快照命令](https://developer.android.com/tools/agents/android-cli/commands/signals_heaps)
+
+```bash
+: "${FIREBASE_APP_ID:?Set FIREBASE_APP_ID from android signals context}"
+: "${HEAP_ID:?Copy the full Heap ID from android signals heaps list}"
+android signals heaps describe "${HEAP_ID}" --firebase-app="${FIREBASE_APP_ID}"
+```
+
+确认是要查的那次崩溃，再在同一终端里下载快照：
+
+```bash
+android signals heaps download "${HEAP_ID}" --firebase-app="${FIREBASE_APP_ID}" --output=./heaps
+```
+
+`android signals heaps download` 把堆快照以 Perfetto trace 的形式保存到 `./heaps`。文件名是 `<session_id>.perfetto`，内容是压缩归档。用 `trace_processor` 58.3 或更高版本可以直接打开，不用解压，也不用 `hprof-conv`。先查有哪些进程、哪些时刻的堆快照，再选定一组 `(upid, graph_sample_ts)`，用前面的支配树查询按类比较 `dominated_size_bytes`。[来源: Firebase 归档格式与分析方法](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors#analyze-with-android-cli) [已验证: Android 17 的快照分组键](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/tables/profiler_tables.py#884)
+
+```sql
+SELECT upid, graph_sample_ts, COUNT(*) AS object_rows
+FROM heap_graph_object
+GROUP BY upid, graph_sample_ts;
+```
+
+本地复现时，可以用 `android profiler systemtrace` 在连接的设备或模拟器上录制系统轨迹。Android CLI 1.1.17205650 默认记录进程和系统内存指标。线上快照和本地轨迹都能用 Perfetto 分析，但内存曲线能看出哪段时间用量上涨，看不出哪个对象还持有某个 `Activity`。如果上面的查询没有返回记录，只能说明没读到对象图，不能据此排除泄漏。[来源: 系统轨迹采集](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace) [来源: Android CLI 1.1.17205650](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-17205650)
+
 #### KOOM fork-dump 的适用条件
 
 KOOM 2.2.1 的 `ForkJvmHeapDumper` 源码执行 `suspendAndFork()`：子进程调用 `Debug.dumpHprofData(path)`，父进程走 `resumeAndWait(pid)`。`ForkStripHeapDumper` 在这条路径上安装 HPROF 裁剪逻辑，仓库同时提供用于处理裁剪产物的 `koom-fill-crop.jar`。
@@ -1183,7 +1244,7 @@ Perfetto ART Heap Graph 自身也使用 fork。只需要引用图和时间轴时
 2. `ActivityManagerService.dumpHeap()`：`SET_ACTIVITY_WATCHER`、`enforceDebuggable()` 与 Freezer；
 3. `ActivityThread.handleDumpHeap()`：`-g` 的 GC 序列和三种 dump 分支；
 4. `art::hprof::DumpHeap()`、`Hprof::Dump()`：GC critical section、long suspend 与两遍遍历；
-5. `JavaHprofProducer::DataSource::SendSignal()`：PID、UID、`CanProfile()` 与 `SIGRTMIN + 6`；
+5. `JavaHprofProducer::DataSource::SendSignal()`：PID、UID、`CanProfile()` 与 `__SIGRTMIN + 6`。[已验证: Android 17 的信号常量](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/java_hprof_producer.cc#32)
 6. `art/perfetto_hprof/perfetto_hprof.cc`：pipe listener、fork、父进程恢复和派生进程写 packet；
 7. `profiler_tables.py` 与 `android.memory.heap_graph.*` SQL 模块：表列、采样键和 dominator 聚合。
 
@@ -1245,4 +1306,7 @@ Perfetto ART Heap Graph 自身也使用 fork。只需要引用图和时间轴时
 - [Perfetto JavaHprofConfig proto（android-17.0.0_r1）](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/java_hprof_config.proto)
 - [Perfetto Java heap profiler 文档](https://perfetto.dev/docs/data-sources/java-heap-profiler)
 - [Perfetto Heap Dump Explorer 文档](https://perfetto.dev/docs/visualization/heap-dump-explorer)
+- [Firebase：Android OOM 堆快照的采集条件、权限与分析方法](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors)
+- [Android CLI：Crashlytics 堆快照与本地性能分析](https://developer.android.com/blog/posts/android-cli-skills-compose-previews-crashlytics-profiling)
+- [Android CLI 版本说明：堆快照命令与系统轨迹默认配置](https://developer.android.com/tools/agents/android-cli/release-notes)
 - [KOOM 2.2.1](https://github.com/KwaiAppTeam/KOOM/tree/v2.2.1)
