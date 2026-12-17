@@ -7637,7 +7637,8 @@
       "summary": "--- phase: 1 lane: community --- # Dump · 反证与限制 1. 77% / 25% / 5.5x 为官方 internal，不可当公开基准。 2. signals 要 Firebase；device remote 要 GCP + Device Streaming 配额。 3. 采集 ≠ 结论；根因仍靠人 + skill + Perfetto UI/SQL。 4. 社区 skill 与官方 catal",
       "chapter": "ch13",
       "processed_at": "2026-12-17T06:20:57.581631+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
+      "status": "quarantined",
       "score": 19,
       "target_path": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
       "route_confidence": 19,
@@ -7648,7 +7649,30 @@
         "perfetto",
         "sql"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 19,
+      "quarantined_at": "2026-12-17T13:18:46+08:00",
+      "quarantined_run_id": "20261217-131558-78e85a24",
+      "run_id": "20261217-131558-78e85a24",
+      "quarantine_reason": "材料讨论 Android CLI 的使用限制，没有提供可核验的功耗数据、工具行为或版本边界。",
+      "routing_finding": {
+        "id": "routing-ef68694216c62638",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "Android CLI 调研的限制说明误投到 15.5「Battery Historian 与功耗分析工具」。",
+        "details": "材料只笼统提到用 Perfetto UI/SQL 追查根因，且明确没有真机 trace。章节已说明如何结合线程调度、业务标记和对照实验判断功耗归因。材料没有提供能修正这些判断的证据。",
+        "chapter": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/05-limits-dump.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261217-131558-78e85a24",
+        "created_at": "2026-12-17T13:18:46+08:00"
+      }
     },
     {
       "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-16-morning-AndroidCLI-Perfetto-Crashlytics-Agent-研究材料/03-skills-dump.md",
