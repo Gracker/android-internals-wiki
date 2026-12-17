@@ -23302,6 +23302,9 @@
     },
     {
       "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "close_note": "不再推荐不兼容组合。对照两端校验、400 删除批次、附件类型、v0.14.x 停机与回填。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-160557-d2d8eec1",
       "created_at": "2026-12-17T16:17:53.815078+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-160557-d2d8eec1",
@@ -23315,13 +23318,16 @@
         "https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/libs/event/attachment.go#L90-L99",
         "https://github.com/measure-sh/measure/blob/59505fd70be0b728c3bb5682865e7145315daf32/backend/ingest/measure/event.go#L935-L943"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "试点把 SDK 0.22.0 与 self-host v0.13.0 配成一套，历史 ANR 和部分 profile 附件会被拒收",
       "type": "version-compatibility",
-      "updated_at": "2026-12-17T16:17:53.815078+08:00"
+      "updated_at": "2026-12-17T16:46:39.617340+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "close_note": "明确注入时机、进程开关、缓存旁路和原请求副作用；示例先隔离后台写请求。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-160557-d2d8eec1",
       "created_at": "2026-12-17T16:17:53.879143+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-160557-d2d8eec1",
@@ -23332,13 +23338,16 @@
       "source_paths": [
         "https://repo.maven.apache.org/maven2/io/github/didi/dokit/dokitx/3.7.11/dokitx-3.7.11-sources.jar"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "弱网示例暗示可按单个 GET 开启，未隔离同进程其他写请求",
       "type": "unsafe-test-scope",
-      "updated_at": "2026-12-17T16:17:53.879143+08:00"
+      "updated_at": "2026-12-17T16:46:39.686096+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "close_note": "区分退出时间、线程转储与系统触发；注明旧会话、触发条件、采样和上传排查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-160557-d2d8eec1",
       "created_at": "2026-12-17T16:17:53.941546+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-160557-d2d8eec1",
@@ -23351,13 +23360,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#943",
         "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#42"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "历史 ANR 把退出时间当作发生时刻，未区分平台回调与退出记录的产生条件",
       "type": "source-accuracy",
-      "updated_at": "2026-12-17T16:17:53.941546+08:00"
+      "updated_at": "2026-12-17T16:46:39.754891+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "close_note": "按发布源码修正计数、采样和单 logger 互斥，区分统计开关与其他出站。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-160557-d2d8eec1",
       "created_at": "2026-12-17T16:17:54.003426+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-160557-d2d8eec1",
@@ -23369,13 +23381,16 @@
         "https://repo.maven.apache.org/maven2/io/github/didi/dokit/dokitx/3.7.11/dokitx-3.7.11-sources.jar",
         "https://developer.android.com/build/releases/gradle-plugin-api-updates"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "DoKit 面板的计数来源、TimeCounter 互斥和统计上传开关范围不准确",
       "type": "source-accuracy",
-      "updated_at": "2026-12-17T16:17:54.003426+08:00"
+      "updated_at": "2026-12-17T16:46:39.826515+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "close_note": "按记录数估算阈值，区分事件文件与附件，说明授权前初始化、配置回退与各版依赖。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-160557-d2d8eec1",
       "created_at": "2026-12-17T16:17:54.065383+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-160557-d2d8eec1",
@@ -23388,10 +23403,31 @@
         "https://measure.sh/docs/getting-started/android",
         "https://measure.sh/docs/error-monitoring"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "把磁盘清理估算值写成硬上限，混用新旧接入条件和采集默认值",
       "type": "source-accuracy",
-      "updated_at": "2026-12-17T16:17:54.065383+08:00"
+      "updated_at": "2026-12-17T16:46:39.901315+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
+      "close_note": "用原 SQL 在 SQLite 内存库核对跨会话窗口及两端，区分标记事件与提高会话优先级。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-160557-d2d8eec1",
+      "created_at": "2026-12-17T16:38:33.617535+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-160557-d2d8eec1",
+      "details": "SignalStore 传入 sessionId，但 Database 只在第二条语句使用它。用原查询对跨会话边界和窗口两端做内存 SQLite 验证。",
+      "id": "finding-17-4-measure-replay-window",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-160557-20261217-160557-d2d8eec1-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/DbConstants.kt#L585-L591",
+        "https://github.com/measure-sh/measure/blob/34d2b917156abbd8d6b0f28d717b32f263d48398/android/measure-android/measure/src/main/java/sh/measure/android/storage/Database.kt#L637-L670"
+      ],
+      "status": "fixed",
+      "summary": "回放窗口按时间标记事件，不能把会话优先级更新当成 session_id 过滤条件",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-17T16:46:39.973993+08:00"
     }
   ],
   "schema_version": 1
