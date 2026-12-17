@@ -23628,6 +23628,88 @@
       "summary": "推荐 withLayer 时只提恢复类型，未说明自定义 Paint 的丢失和 TextureView 的例外。",
       "type": "source-mismatch",
       "updated_at": "2026-12-17T16:56:17.168304+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "created_at": "2026-12-17T18:25:44.771364+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-180557-27f06f63",
+      "details": "两个 JUnit4 入口及其运行库的 AAR 都声明 minSdkVersion=24。切换 Full 无法让测试 APK 在 API 23 安装。API 34+ 的 ProfileInstaller 版本也需要单独说明。",
+      "id": "finding-ch15-6-benchmark-150-manifest",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-180557-20261217-180557-27f06f63-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro-junit4/1.5.0/benchmark-macro-junit4-1.5.0.aar",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-junit4/1.5.0/benchmark-junit4-1.5.0.aar",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0.aar",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0.aar",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar"
+      ],
+      "status": "open",
+      "summary": "Benchmark 1.5.0 的最低 API 与 ProfileInstaller 条件不符",
+      "type": "version-boundary",
+      "updated_at": "2026-12-17T18:25:44.771364+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "created_at": "2026-12-17T18:25:44.849849+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-180557-27f06f63",
+      "details": "旧系统启动起点存在分支。杀进程和列表节点出现不能证明首项与数据就绪。帧分位跨迭代合并，超期计算还要考虑 RenderThread 终点。",
+      "id": "finding-ch15-6-metric-window-and-aggregation",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-180557-20261217-180557-27f06f63-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.4.0/uiautomator-2.4.0-sources.jar",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "open",
+      "summary": "启动起点、列表初态与逐帧统计口径可能造成错误归因",
+      "type": "measurement-semantics",
+      "updated_at": "2026-12-17T18:25:44.849849+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "created_at": "2026-12-17T18:25:44.927408+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-180557-27f06f63",
+      "details": "clearPackageData 属于 Orchestrator 使用场景，Benchmark 1.5.0 明确警告测试进程频繁重启可能覆盖同模块 JSON；全局目录也需区分测试参数与平台 flag。",
+      "id": "finding-ch15-6-ftl-orchestrator",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-180557-20261217-180557-27f06f63-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar",
+        "https://developer.android.com/topic/performance/benchmarking/benchmarking-in-ci",
+        "https://firebase.google.com/docs/test-lab/migrate",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/cmds/am/src/com/android/commands/am/Am.java",
+        "https://docs.cloud.google.com/sdk/gcloud/reference/firebase/test/android/run"
+      ],
+      "status": "open",
+      "summary": "FTL 示例混用 Orchestrator 参数，缺少结果覆盖与存储边界",
+      "type": "ci-output",
+      "updated_at": "2026-12-17T18:25:44.927408+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "created_at": "2026-12-17T18:25:45.005165+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261217-180557-27f06f63",
+      "details": "SoloPi 经典版的构建条件不能套用到 Harness；Network Inspector 与 Profiler 的入口不同，CLI 堆格式和多屏输入也有条件。",
+      "id": "finding-ch15-6-tool-availability",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-17-180557-20261217-180557-27f06f63-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/alipay/SoloPi/blob/a1c49b43d7788bb5e418594d534d69192aaf1011/README.md",
+        "https://github.com/alipay/SoloPi/blob/a1c49b43d7788bb5e418594d534d69192aaf1011/solopi-app/README.md",
+        "https://developer.android.com/tools/agents/android-cli/commands/screen_capture",
+        "https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture",
+        "https://developer.android.com/studio/debug/network-profiler"
+      ],
+      "status": "open",
+      "summary": "工具选型与产物说明未区分宿主、组件和采集条件",
+      "type": "tooling-compatibility",
+      "updated_at": "2026-12-17T18:25:45.005165+08:00"
     }
   ],
   "schema_version": 1
