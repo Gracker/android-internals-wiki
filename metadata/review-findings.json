@@ -23631,6 +23631,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "close_note": "按四份 AAR 统一为 API 24+，说明 Full 不改变安装条件；按 CompilationMode.kt、ProfileInstallBroadcast.kt 区分可选安装、异常和 API 34+ 版本建议。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-180557-27f06f63",
       "created_at": "2026-12-17T18:25:44.771364+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-180557-27f06f63",
@@ -23645,13 +23648,16 @@
         "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0.aar",
         "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Benchmark 1.5.0 的最低 API 与 ProfileInstaller 条件不符",
       "type": "version-boundary",
-      "updated_at": "2026-12-17T18:25:44.771364+08:00"
+      "updated_at": "2026-12-17T18:33:20.009137+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "close_note": "补齐启动事件、TTFD 窗口和滚动前置校验，按 1.5.0 说明超期公式、frameCount、跨迭代汇总及回查方式。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-180557-27f06f63",
       "created_at": "2026-12-17T18:25:44.849849+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-180557-27f06f63",
@@ -23664,13 +23670,16 @@
         "https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.4.0/uiautomator-2.4.0-sources.jar",
         "https://perfetto.dev/docs/data-sources/frametimeline"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "启动起点、列表初态与逐帧统计口径可能造成错误归因",
       "type": "measurement-semantics",
-      "updated_at": "2026-12-17T18:25:44.849849+08:00"
+      "updated_at": "2026-12-17T18:33:20.087176+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "close_note": "移除 clearPackageData，显式关闭 Orchestrator。区分云端环境变量和直接 am 参数，说明存储限制、产物验证与迁移范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-180557-27f06f63",
       "created_at": "2026-12-17T18:25:44.927408+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-180557-27f06f63",
@@ -23685,13 +23694,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/cmds/am/src/com/android/commands/am/Am.java",
         "https://docs.cloud.google.com/sdk/gcloud/reference/firebase/test/android/run"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "FTL 示例混用 Orchestrator 参数，缺少结果覆盖与存储边界",
       "type": "ci-output",
-      "updated_at": "2026-12-17T18:25:44.927408+08:00"
+      "updated_at": "2026-12-17T18:33:20.165029+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/06-automation-cli-agent-workflow.md",
+      "close_note": "按固定提交区分 SoloPi 两个目录，补充 Studio 网络检查入口、CLI 堆格式权限、默认屏幕与录制会话限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261217-180557-27f06f63",
       "created_at": "2026-12-17T18:25:45.005165+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261217-180557-27f06f63",
@@ -23706,10 +23718,10 @@
         "https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture",
         "https://developer.android.com/studio/debug/network-profiler"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "工具选型与产物说明未区分宿主、组件和采集条件",
       "type": "tooling-compatibility",
-      "updated_at": "2026-12-17T18:25:45.005165+08:00"
+      "updated_at": "2026-12-17T18:33:20.242622+08:00"
     }
   ],
   "schema_version": 1
