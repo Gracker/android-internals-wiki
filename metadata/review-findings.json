@@ -24175,6 +24175,101 @@
       "summary": "16.1 rank 结构下限：最差 H2 7.0 全部来自同术语异文括注（TTID / ANR / OOM×2 / Macrobenchmark / Android vitals / heap dump），cn-rewrite 无法合并",
       "type": "style-gloss",
       "updated_at": "2026-12-17T22:19:07.983413+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/10-android17-network-quota-management.md",
+      "close_note": "区分接口余量与 isOverLimit 的 2 × 1500 字节修正；补充警告、机会型预算和已弃用的 Telephony 入口及其权限。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "created_at": "2026-12-17T22:41:47.613513+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "details": "原稿把停用策略数据写成必须超过套餐上限，漏了 isOverLimit 的预留量及旧 Telephony 入口的弃用边界；机会型预算也会用到订阅计划上限。",
+      "id": "aiw-24-10-policy-threshold",
+      "log_path": "logs/audit/2026-12-17-20261217-223557-idle-audit-7720b8e0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/net/NetworkPolicy.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkPolicyManagerService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/telephony/java/android/telephony/TelephonyManager.java",
+        "https://developer.android.com/reference/android/telephony/TelephonyManager"
+      ],
+      "status": "fixed",
+      "summary": "周期超限判断与接口剩余字节的比较条件不同。",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-17T22:48:40.516066+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/10-android17-network-quota-management.md",
+      "close_note": "核对重复配额异常与 quota2_log 条件；分开 --poll 和 --full --uid，标明 Active quota ifaces 的口径。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "created_at": "2026-12-17T22:41:47.680688+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "details": "重复安装会抛异常；内核事件有配置条件。netstats --poll 提前返回，不能用这次输出确认历史；network_management 保存下发值。",
+      "id": "aiw-24-10-quota-observation",
+      "log_path": "logs/audit/2026-12-17-20261217-223557-idle-audit-7720b8e0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkManagementService.java",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/netfilter/xt_quota2.c",
+        "https://android.googlesource.com/platform/system/netd/+/refs/tags/android-17.0.0_r1/server/BandwidthController.cpp",
+        "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service-t/src/com/android/server/net/NetworkStatsService.java",
+        "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service-t/src/com/android/server/net/NetworkStatsRecorder.java"
+      ],
+      "status": "fixed",
+      "summary": "接口拒绝、事件上报和统计输出的观察条件没有分开。",
+      "type": "diagnostic-boundary",
+      "updated_at": "2026-12-17T22:48:40.588919+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/10-android17-network-quota-management.md",
+      "close_note": "按源码标明 UID 显式拒绝优先、netd 与 BPF 的更新顺序；列出策略变更前的检查与恢复条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "created_at": "2026-12-17T22:41:47.748101+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "details": "显式拒绝先于全局开关判断；切换开关及增删允许名单不保证恢复原状态。Connectivity 的两次更新也可能分别失败。",
+      "id": "aiw-24-10-uid-restriction",
+      "log_path": "logs/audit/2026-12-17-20261217-223557-idle-audit-7720b8e0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/ConnectivityService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkPolicyManagerService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/net/NetworkPolicyManagerShellCommand.java",
+        "https://developer.android.com/develop/connectivity/network-ops/data-saver"
+      ],
+      "status": "fixed",
+      "summary": "应用后台限制状态与全局开关可能不同，测试名单操作会覆盖原 UID 策略。",
+      "type": "diagnostic-boundary",
+      "updated_at": "2026-12-17T22:48:40.660437+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/10-android17-network-quota-management.md",
+      "close_note": "核对 Android Developers 和 work-runtime 2.6.0 源码；补上临时非计量的 API 30 门槛、能力撤销、订阅查询与回调限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "created_at": "2026-12-17T22:41:47.813951+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261217-223557-idle-audit-7720b8e0",
+      "details": "覆盖范围含 API 29。需标明临时能力可撤销、回调限制、移动网络 subscriberId 受限时的统计口径。",
+      "id": "aiw-24-10-metered-api",
+      "log_path": "logs/audit/2026-12-17-20261217-223557-idle-audit-7720b8e0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/net/NetworkCapabilities",
+        "https://developer.android.com/reference/androidx/work/NetworkType",
+        "https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.6.0/work-runtime-2.6.0-sources.jar",
+        "https://developer.android.com/reference/android/net/ConnectivityManager",
+        "https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback",
+        "https://developer.android.com/reference/android/app/usage/NetworkStatsManager"
+      ],
+      "status": "fixed",
+      "summary": "临时非计量能力缺少 API 30 边界，应用侧查询缺少权限和订阅范围限制。",
+      "type": "api-availability",
+      "updated_at": "2026-12-17T22:48:40.730984+08:00"
     }
   ],
   "schema_version": 1
