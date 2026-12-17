@@ -1,15 +1,19 @@
 ---
 title: MainThread、RenderThread 与 Hardware Layer
 chapter: '2.4'
-status: finalized
+status: ready-for-review
 section: '2.4'
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
 last_verified: '2026-11-13'
 last_verified_against: AOSP android-17.0.0_r1 frameworks/base HWUI/View/animation; frameworks/native BufferQueue/BLAST; Compose UI 1.11.4 graphicsLayer; android17-6.18-2026-06_r6 kernel scheduler; historical tags only for version evolution
 confidence: medium
 last_idle_audit_at: '2026-11-13T14:41:54+08:00'
-last_source_verified_at: '2026-11-13'
-verification_scope_note: 2026-11-13 source spot-check covered Android 17 animation drivers and hidden APIs, DrawFrameTask/CanvasContext, Hardware Layer allocation and promotion, and App FrameTimeline semantics; no device benchmark or full kernel/Compose re-verification
+last_rework_at: '2026-12-17T13:43:03+08:00'
+last_source_verified_at: '2026-12-17'
+verification_scope_note: >-
+  2026-12-17 spot-check limited to Android 17 BufferQueue slot reuse and release fences,
+  Bitmap mutability and uploads, FrameTimeline jank type, and Compose UI 1.11.4 offscreen clipping.
+  2026-11-13 source spot-check covered Android 17 animation drivers and hidden APIs, DrawFrameTask/CanvasContext, Hardware Layer allocation and promotion, and App FrameTimeline semantics; no device benchmark or full kernel/Compose re-verification
 sources:
 - type: aosp
   path: platform/frameworks/base/libs/hwui/renderthread/RenderThread.cpp
@@ -39,6 +43,14 @@ sources:
   path: platform/frameworks/native/libs/gui/BLASTBufferQueue.cpp
 - type: aosp
   path: platform/frameworks/native/libs/gui/BufferQueueProducer.cpp
+- type: aosp
+  path: platform/frameworks/native/libs/gui/BufferQueueConsumer.cpp
+- type: aosp
+  path: platform/frameworks/native/libs/gui/include/gui/IGraphicBufferProducer.h
+- type: aosp
+  path: platform/frameworks/native/services/surfaceflinger/Scheduler/FrameTimeline.cpp
+- type: aosp
+  path: platform/external/perfetto/docs/data-sources/frametimeline.md
 - type: kernel
   path: kernel/common/kernel/sched/core.c
   ref: android17-6.18-2026-06_r6
@@ -419,16 +431,16 @@ Consumer / BLAST / SurfaceFlinger
 
 从 Producer 视角看：
 
-- `dequeueBuffer()` 返回的 fence 约束“何时可以重新写旧 slot（BufferQueue 中可复用的编号位置）”；
-- `queueBuffer()` 携带的 input fence 约束“Consumer 何时可以读取新内容”。
+- 拿到 slot 后，Producer 何时能改写对应的 buffer，要看 `dequeueBuffer()` 返回的 fence；
+- 提交 buffer 后，Consumer 何时能读取新内容，要看 `queueBuffer()` 携带的 input fence。
 
-从 Consumer 视角看，后一条 fence 就是 acquire fence。release fence 表示 Consumer 何时不再使用 buffer，决定 slot 何时可回收；SurfaceFlinger/HWC 的 present fence 描述显示管线的提交完成进度。我们分析 trace 时，先把 fence 的生产者、等待者和所保护的 buffer 写清楚，再讨论耗时。
+从 Consumer 视角看，后一条 fence 就是 acquire fence。反过来，Consumer 交还 slot 时，对旧内容的异步读取可能还没结束。如果返回的 release fence 还没发出信号，Producer 即使拿到了这个 slot，也得等信号发出后才能改写原来的 buffer。SurfaceFlinger/HWC 的 present fence 描述显示管线的提交完成进度。我们分析 trace 时，先把 fence 的生产者、等待者和所保护的 buffer 写清楚，再讨论耗时。
 
 #### buffer 数量由哪些配置决定
 
 `CanvasContext.cpp` 里有一个文件内静态函数 `setBufferCount()`：它查询 `NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS`，再设置 `min_undequeued_buffers + 2`；`CanvasContext::setupPipelineSurface()` 只在 NativeSurface 尚未设置额外 buffer 时调用它。
 
-这个值很容易被读成“每个 Surface 固定三块 buffer”，但设备、Surface 和时刻不同时，块数未必都是三块。Producer 能否继续 dequeue，我们还要结合下面这些条件：
+这个值很容易被读成“每个 Surface 固定三块 buffer”，但设备、Surface 和时刻不同时，块数未必都是三块。要判断 Producer 能否继续 dequeue、拿到 slot 后能否立即写入，我们还要看这些条件：
 
 - max dequeued 与 max acquired 配置；
 - async / non-blocking（异步/不等待）模式；
@@ -455,7 +467,7 @@ Consumer / BLAST / SurfaceFlinger
 
 #### `Bitmap.Config.HARDWARE`
 
-Android 8.0 引入 `Bitmap.Config.HARDWARE`。官方文档对它的描述是：像素只存储在图形内存（graphic memory）、不可变、适合只绘制的用途。它可以减少普通 mutable Bitmap（允许修改像素的位图）的重复上传机会。GraphicBuffer 导入、资源绑定、同步和内存占用的成本仍在，软件 Canvas 的访问也仍受限制。
+Android 8.0 引入了 `Bitmap.Config.HARDWARE`。官方文档说明，这种 Bitmap 不可变，像素只存储在图形内存（graphic memory）中，适合只需绘制的场景。相比普通 mutable Bitmap，它可以减少因像素改动引起的重复上传。GraphicBuffer 导入、资源绑定、同步和内存占用的成本仍在，软件 Canvas 的访问也仍受限制。
 
 选择 HARDWARE Bitmap 前，我们先确认后续是否需要读写像素、软件绘制、序列化或兼容旧 API。把它当成“零上传、零首帧成本”的开关，只会带来新的误判。
 
@@ -520,7 +532,7 @@ ADPF 是系统调度与电源策略的提示输入：收到提示后，系统仍
 
 #### 第一步：从 FrameTimeline 选择问题帧
 
-第一步从 Android 12+ 的 FrameTimeline 选问题帧：它提供 App `SurfaceFrame` 与系统 `DisplayFrame` 的 expected/actual 时间线，expected 是系统计划的呈现窗口，actual 是实际执行与呈现结果。选中一帧后，我们记下 VSync ID、deadline、jank type（异常原因分类）和关联 layer。高刷新率、可变刷新率和调度 offset（相对目标 VSync 的时间偏移）都会改变可用预算，所以 16.67 ms 这个数别当成所有设备的固定阈值。
+Android 12+ 的 FrameTimeline 分别列出 App `SurfaceFrame` 和系统 `DisplayFrame` 的 expected/actual 时间线。选中 App 的 actual 切片后，我们记下 VSync ID、关联 layer 和 jank type（系统给出的卡顿分类）。如果这帧没有被丢弃，也有对应的 expected 切片，就对照两条切片的结束时间，看 App 的实际完成时间与 deadline 相差多少。高刷新率、可变刷新率和调度 offset（相对目标 VSync 的时间偏移）都会改变可用预算，所以 16.67 ms 这个数别当成所有设备的固定阈值。
 
 App actual timeline 的结束点还会把 GPU completion（完成时间）、buffer post（提交时间）这些阶段算进去，所以它比单看 UI `doFrame` 更接近窗口帧结果；至于显示那一端，仍要结合 display/present 的数据。
 
@@ -701,7 +713,7 @@ GPU 与 display fence 的等待点还涉及 `dma_fence`（内核表示异步硬�
 
 #### “所有窗口都使用相同的 buffer 数量”
 
-buffer 数由 NativeWindow 的最小不可 dequeue 数量和其他队列配置计算得出；能否继续 dequeue，还要看 slot 状态、模式、上限与 fence。
+buffer 数由 NativeWindow 的最小不可 dequeue 数量和其他队列配置计算得出。能否继续 dequeue，要看 slot 状态、队列模式和上限；拿到 slot 后能否立即改写原来的 buffer，还要看 release fence。
 
 ### 源码锚点速查
 
@@ -1101,7 +1113,7 @@ HWUI 侧我们可以关注这些线索：
 - UI 线程：DisplayList record、View invalidation、Software Layer 的 drawing cache 工作；
 - RenderThread：`buildLayer`、`draw layers`、`drawLayer [name]`、目标帧 `DrawFrame`；
 - GPU：离屏 pass、GPU duration，以及 texture/render-target allocation（设备支持时）；
-- FrameTimeline：App SurfaceFrame 的 expected/actual timeline 与 jank type（系统给出的卡顿分类）。显示呈现另看 DisplayFrame 与 present 数据；
+- FrameTimeline：对照 App SurfaceFrame 的 expected/actual 时间线，查看 jank type。要判断这一帧有没有按时显示，再沿连线找到对应的 DisplayFrame，核对 present 数据；
 - 内存：memtrack、GPU memory counter 或厂商图形工具。
 
 slice 名会受 build、atrace category（Trace 采集时启用的数据类别）和 Skia backend 影响。看到 `buildLayer` 一次，只能说明发生过预建或 layer 更新；连续出现也可能来自预期的内容变化，我们对齐 View/RenderNode 名称、dirty 来源和动画阶段再下判断。
@@ -1164,7 +1176,7 @@ Box(
 )
 ```
 
-Offscreen 会把绘制限制在 layer bounds（图层边界）内。只有 rotation/translation 变化且内容不变时，复用概率较高；state 变化导致内容重新绘制时，离屏结果也要更新。优化 Compose 时，recomposition（状态变化触发的重算）、measure/layout、draw layer、宿主 RenderThread 与 GPU 要一起看，别把所有成本都归到 `graphicsLayer`。
+用 Offscreen 时，如果一部分内容没画出来，先对照绘制坐标和 layer bounds（图层范围）。超出这个范围的内容会在离屏绘制时被裁掉。只有 rotation/translation 变化且内容不变时，复用概率较高；state 变化导致内容重新绘制时，离屏结果也要更新。优化 Compose 时，recomposition（状态变化触发的重算）、measure/layout、draw layer、宿主 RenderThread 与 GPU 要一起看，别把所有成本都归到 `graphicsLayer`。
 
 ### 与 TextureView、SurfaceFlinger Layer 的区别
 
