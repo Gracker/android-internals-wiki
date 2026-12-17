@@ -3,10 +3,11 @@ applicable_versions: Android 6.0 (API 23) – Android 17 (API 37)
 chapter: '15.6'
 confidence: medium
 last_verified: '2026-11-14'
-last_source_verified_at: '2026-11-14'
+last_source_verified_at: '2026-12-17'
+last_body_apply_at: '2026-12-17'
 last_idle_audit_at: '2026-11-14'
 last_verified_against: AndroidX Benchmark 1.5.0 release sources (Arguments, Errors, Metric, Gradle plugin) + Benchmark and Android CLI official docs 2026-11-14 + UI Automator 2.4.0 release notes + AndroidX source d153d87 + Android skills 4ebabf2 + Android 17 / API 37 + android-17.0.0_r1
-verification_scope_note: 源码与官方文档核对，未执行设备端基准测试；Benchmark 保持 1.5.0 稳定版边界，不采用 1.6.0-alpha01 的行为变化。
+verification_scope_note: 2026-12-17 对照 Android CLI 1.1.17205650 及以前的发布说明、命令参考和 Perfetto 文档核对采集选项与输出，未在设备上录制 Trace 或执行基准测试。Benchmark 的源码基线保持 1.5.0 稳定版，不采用 1.6.0-alpha01 的行为变化。
 related_chapters:
 - '21.4'
 - '14.7'
@@ -33,6 +34,12 @@ sources:
 - type: official
   path: https://developer.android.com/tools/agents/android-cli/commands/emulator_create
 - type: official
+  path: https://developer.android.com/tools/agents/android-cli/release-notes
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/preview_render
+- type: official
+  path: https://developer.android.com/guide/topics/manifest/profileable-element
+- type: official
   path: https://developer.android.com/android-performance-analyzer/quickstart
 - type: official
   path: developer.android.com/topic/performance/benchmarking/benchmarking-in-ci
@@ -42,6 +49,22 @@ sources:
   path: developer.android.com/training/testing/ui-testing/espresso
 - type: official
   path: https://developer.android.com/tools/agents/android-cli
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_prepare
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_stop
+- type: official
+  path: https://developer.android.com/tools/perfetto
+- type: official
+  path: https://perfetto.dev/docs/getting-started/system-tracing
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
 - type: official
   path: https://developer.android.com/tools/agents/android-cli/journeys
 - type: official
@@ -66,7 +89,7 @@ sources:
   path: https://android-developers.googleblog.com/2026/05/whats-new-android-developer-tools.html
 - type: blog
   path: intake/daily-info/2026-05-21.md
-status: finalized
+status: ready-for-review
 tags:
   - benchmark
   - macrobenchmark
@@ -115,7 +138,7 @@ Jetpack Benchmark 把场景、编译状态、重复次数和产物格式都写�
 
 #### Macrobenchmark：端到端的用户体验测量
 
-Macrobenchmark 从目标应用外部启动 Activity、注入手势并采集系统 Trace，测的是启动、滚动和动画这类完整交互。写测试代码时，模块和构建各有一条硬要求：代码放在独立的 `com.android.test` 模块中，目标 APK 用接近 release 的非 debuggable 构建，并保留 R8（Android 构建中的代码压缩与优化工具）的压缩和优化。Manifest 里的 `<profileable>` 则让 shell 可以对非 debuggable 应用做低干扰 Trace 采集。
+Macrobenchmark 从目标应用外部启动 Activity、注入手势并采集系统 Trace，测的是启动、滚动和动画这类完整交互。测试代码放在独立的 `com.android.test` 模块里。目标 APK 要关闭调试，构建配置尽量与 release 一致。如果发布版用 R8 压缩和优化代码，测试时也保留这些优化。Android 10（API 29）起，可以在目标应用的 `<application>` 下声明 `<profileable android:shell="true" />`，允许 shell 工具分析非 debuggable 应用。[来源: [Macrobenchmark 构建配置](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)、[Manifest 的 profileable 元素](https://developer.android.com/guide/topics/manifest/profileable-element)]
 
 入口是 `MacrobenchmarkRule.measureRepeated()`：`setupBlock` 负责把应用放到一致的初始状态，`measureBlock` 定义计入测量的操作。所谓 iteration，指同一次测试启动中的一次重复测量；一次 `measureRepeated()` 会执行多个 iteration，并为每个测量 iteration 保存一份系统 Trace。
 
@@ -202,7 +225,7 @@ class StartupBenchmark {
 
 `StartupMode.COLD` 会在 `setupBlock` 与 `measureBlock` 之间终止目标进程，测试无需自行执行 `force-stop`。`pressHome()` 固定启动前的可见界面，`startActivityAndWait()` 发出启动 Intent 并等待 Activity 首帧。`iterations = 10` 只是该场景的采样配置，要按本机测量波动和 CI 时长调整；通用门槛按场景自己定，10 次来自本例。
 
-`StartupTimingMetric` 输出 `timeToInitialDisplayMs` 和 `timeToFullDisplayMs`：前者从系统收到启动 Intent 计到目标 Activity 首帧，后者计到应用调用 `reportFullyDrawn()` 后的首个完整帧。所以读 TTFD 之前，我们先确认应用调用了该 API；API 29 之前还可能拿不到这个字段。报告比较以 median 为主，同时保留 min、max 和单次 Trace。
+`StartupTimingMetric` 的两个指标都从系统收到启动 Intent 开始计时。`timeToInitialDisplayMs` 计到目标 Activity 的首帧。`timeToFullDisplayMs` 要看 fully drawn 信号：如果某一帧包含这个信号，就计到该帧渲染完成；否则计到信号之后的第一帧渲染完成。读 TTFD 时，先确认应用何时报告主要内容已就绪；API 29 之前还可能拿不到这个字段。报告比较以 median 为主，同时保留 min、max 和单次 Trace。[来源: Macrobenchmark 启动指标](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
 
 <!-- gracker-diagram: ch15-06-05-startup-boundaries -->
 ![冷启动准备与 TTID、TTFD 两个终点](../../assets/diagrams/ch15/ch15-06-05-startup-boundaries.png)
@@ -423,7 +446,7 @@ buildTypes {
 }
 ```
 
-`matchingFallbacks` 允许依赖模块没有同名 `benchmark` 变体时，Gradle 回退选择 `release`，单模块项目不一定需要。目标 APK 还要包含 `<profileable>`，并按当前 Macrobenchmark 文档接入 ProfileInstaller 1.3 或更新版本——ProfileInstaller 帮助测试环境把 APK 携带的 Baseline Profile 安装到设备上。
+`matchingFallbacks` 允许依赖模块没有同名 `benchmark` 变体时，Gradle 回退选择 `release`，单模块项目不一定需要。目标 APK 按前面的方式声明 `<profileable>`。在 Android 10 和 11 上，Macrobenchmark 需要这项授权才能采集目标进程内的详细 Trace，例如应用或库写入的 section。目标应用还要接入 ProfileInstaller 1.3 或更新版本，帮助测试环境把 APK 携带的 Baseline Profile 安装到设备上。[来源: [NOT-PROFILEABLE 条件](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-instrumentation-args#suppresserrors)、[Macrobenchmark 配置](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)]
 
 **设备准备阶段**固定型号、Android build fingerprint（唯一标识系统构建的字符串）、电量区间、充电方式、网络、屏幕亮度、刷新率、账号与后台应用。AndroidX Benchmark 会检查低电量、模拟器、debuggable 等配置错误，也会在 Microbenchmark 中检测热降频并暂停等待冷却。已 root 的 Microbenchmark 设备可用 `lockClocks` 锁定 CPU 频率；面向用户体验的 Macrobenchmark 则不做这种锁定。
 
@@ -561,7 +584,7 @@ project_root/module/build/outputs/connected_android_test_additional_output/debug
 
 测试协议稳定之后，剩下的大头是重复步骤：CLI 和 Agent 负责执行、收集产物和生成候选结论。这里我们守一条底线：一条自动结论如果回不到原始记录，就进不了门禁。
 
-Android CLI 在 1.0 发布时已统一环境、设备、运行与 IDE 查询；截至 2026-11-14 的命令参考还列出 `build`、`input`、`preview`、`profiler` 和 `signals` 等入口。下文按核对日的命令文档说明，实际实验仍要固定所用 CLI 版本。先约定几个词：本文所说的 agent，是能规划步骤并调用命令或其他工具的 AI 执行程序。CLI 是 command-line interface，即命令行界面。IDE 是 integrated development environment，即集成开发环境。agent 用 CLI 准备实验并重放操作路径，性能数据的采集和计算仍交给 Profiler、Perfetto、APA（Android Performance Analyzer）或 Macrobenchmark。
+Android CLI（命令行界面）1.0 已经统一了环境、设备、运行和 IDE（集成开发环境）查询。后续版本又提供了 `build`、`input`、`preview`、`profiler` 和 `signals` 等入口。这里说的 Agent 是能规划步骤、调用工具的 AI 程序。它可以用 CLI 准备实验、重放操作，也可以直接发起系统 Trace 录制。下面的采集示例按 Android CLI 1.1.17205650 说明；`android profiler systemtrace` 从 1.1.16717390 起提供，不能只看设备的 Android 版本判断命令是否可用。[来源: [Android CLI 命令参考](https://developer.android.com/tools/agents/android-cli/commands)、[版本记录](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-16717390)]
 
 ### Android CLI 在性能工具链里的位置
 
@@ -571,22 +594,50 @@ Android CLI 把项目、SDK、设备、APK、UI 状态和 IDE 查询接到同一
 |---|---|---|---|
 | Android CLI | 环境、构建部署、UI 操作、IDE 查询及 profiling 会话编排 | 项目描述、设备状态、截图、UI 树、IDE 查询、Perfetto Trace 或堆快照 | 现有 profiler 入口可采集数据；受控重复实验、指标定义与门禁统计仍要另行设计 |
 | Android Studio Profiler | App 进程内 CPU、内存、网络、功耗如何变化 | CPU / Memory / Power / System Trace 数据，详见 15.1 节 | IDE 交互强，批量回归和跨 trace 对比能力有限 |
-| Android Performance Analyzer | 游戏 / Vulkan 图形工作负载的 CPU、GPU 与相关系统活动 | Trace 项目、GPU counter、截图时间线，详见 15.13 节 | 当前官方定位是游戏与 Vulkan；其他应用优先使用 Android Studio Profiler |
-| Perfetto UI / Trace Processor | Trace 里的线程、slice、counter、帧时间如何定量分析 | `.perfetto-trace`、SQL 查询、表格结果，详见 14.7 和 14.9 节 | 采集、场景复现和项目管理需要另行组织 |
-| Macrobenchmark / Jetpack Benchmark | 同一场景在多次运行里的指标是否稳定 | 启动耗时、帧时间、Baseline Profile 验证结果 | 需要设计可重复场景和设备基线，详见 17.6 节 |
+| Android Performance Analyzer（APA） | 游戏 / Vulkan 图形工作负载的 CPU、GPU 与相关系统活动 | Trace 项目、GPU counter、截图时间线，详见 15.13 节 | 当前官方定位是游戏与 Vulkan；其他应用优先使用 Android Studio Profiler |
+| Perfetto UI / Trace Processor | 线程、slice、counter 和帧时间如何对应 | 系统 Trace、SQL 查询和表格结果，详见 14.7 和 14.9 节 | Perfetto UI 也能录制系统 Trace，重现场景和重复测量仍需另行安排 [来源: Perfetto 录制指南](https://perfetto.dev/docs/getting-started/system-tracing) |
+| Macrobenchmark / Jetpack Benchmark | 同一场景在多次运行里的指标是否稳定 | 启动耗时、帧时间、Baseline Profile 验证结果 | 需要设计可重复场景和设备基线，见本章前半部分 |
 
 表里 APA 一行的前提条件写在它的 [System Profiler Quickstart](https://developer.android.com/android-performance-analyzer/quickstart) 里：受支持的 Android 12（API 31）及以上设备；本文平台范围内对应 Android 12—17。首次连接设备须通过验证，不同设备与 GPU 暴露的数据也不同，部分 Trace 数据可能不可用。macOS 主机要求 macOS 12+ 与 ARM 芯片，不支持 Intel Mac；其他主机要求按 Quickstart 准备。
 
 同样是 debuggable 开关，Vulkan 专项采集还建议将应用设为 `debuggable=true`，以包含 Vulkan 专属数据；Java/Kotlin 应用的性能测量则建议使用 `debuggable=false`，让 ART 保持优化执行。这两种配置的产物要分开记录，带调试开销的数据不与非 debuggable 的 Macrobenchmark 基线直接比较。
 
-先把三个词说清：trace 是按时间记录系统与 App 事件的文件，slice 是带时间戳和持续时间的一段事件，counter 是随时间变化的数值轨道；Baseline Profile 则是帮助系统提前编译常用代码路径的规则。有了这几个词，一次排查的顺序也就清楚了：我们先用 CLI 固定复现状态，再用 Trace 或 Profiler 采集数据，最后通过 SQL、APA 或 Benchmark 得出可复查的结果。
+**要录启动，还是只录列表里的一次滑动？** 两种情况都能用 `android profiler systemtrace`，区别在于把 `--launch` 放在哪一步。下面假设只连了一台真机或模拟器，没有活动的采集会话。把 `com.example.app` 换成已安装应用的包名。[来源: Android CLI 系统 Trace 示例](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace#examples)
 
-当前 [`android profiler systemtrace`](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace) 还提供 `prepare → start → stop` 会话：prepare 可先设置 profiling 状态，start 录制，stop 停止并拉取 Perfetto 文件。后台 daemon 在命令间保留会话，结束时恢复设备与应用状态；`stop --keep-session` 可保留会话继续分段，卡住时用 `android profiler session terminate` 清理。GPU counter、Vulkan 等内容仍取决于配置和设备支持。这个采集入口只管采集；受控重复测试、统计摘要与回归阈值，由本章的 Benchmark 与 CI 协议负责。
+查启动慢，把 `--launch` 传给 `start`，这样先录制，再启动应用。默认情况下，录制一开始，`start` 就会返回，不能把命令返回当成首帧已经画完。[来源: systemtrace start](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)
+
+```bash
+android profiler systemtrace start --package=com.example.app --launch --output=startup.perfetto-trace
+```
+
+等要观察的页面内容出现，再停录。`stop` 会从设备拉回 Trace，保存到 `start` 指定的路径。[来源: systemtrace stop](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_stop)
+
+```bash
+android profiler systemtrace stop
+```
+
+用 Perfetto UI 打开 `startup.perfetto-trace`，找到目标进程，沿主线程看首帧前有哪些 slice（有起止时间的事件），再对照同一段时间的 CPU 调度轨道，看主线程什么时候真的在执行。要判断是不是冷启动，还得确认启动前目标进程不存在。单看 `--launch` 这个参数，判断不了。[来源: [Perfetto 系统追踪](https://perfetto.dev/docs/getting-started/system-tracing)、[Macrobenchmark StartupMode](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupMode)]
+
+只查滑动，把 `--launch` 传给可选的 `prepare`。这一步建立会话并启动应用，等我们进入列表页再用 `start` 开始录制。要指定 `--package`、`--preset`、`--enable` 或 `--disable`，就在创建会话时传；用过 `prepare` 之后，`start` 不再接受这些参数。下面的命令按注释分步执行。[来源: systemtrace prepare](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_prepare)
+
+```bash
+android profiler systemtrace prepare --package=com.example.app --launch
+# 进入列表页，等列表加载完成后再开始录制
+android profiler systemtrace start --output=interaction.perfetto-trace
+# 滑动一次，等滚动结束后再停录
+android profiler systemtrace stop
+```
 
 <!-- gracker-diagram: ch15-06-17-profiler-session -->
 ![CLI 系统 Trace 的会话生命周期](../../assets/diagrams/ch15/ch15-06-17-profiler-session.png)
 
-图：prepare 设置 profiling 状态，start 录制片段，stop 拉取文件；daemon 连接分开的命令并负责会话恢复。 prepare 可选；keep-session 保留会话供下一片段，卡住可 terminate。实际 GPU / Vulkan 数据依设备与配置，不自动建立回归统计。
+图：后台进程在命令之间维持会话。`stop` 默认结束会话并恢复设备和应用状态。想沿用同一套配置再录一段，用 `stop --keep-session`；录完后若仍保留着会话，或会话卡住了，用 `android profiler session terminate` 清理。[来源: [会话生命周期](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace)、[保留会话](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_stop)]
+
+**没看到 GPU counter，先看采集配置。** 上面两例都用默认配置，录制 CPU 调度、线程 slice 和帧生命周期。从 Android CLI 1.1.17205650 起，默认还录制进程和系统内存。要看 GPU 计数器和 Vulkan CPU 耗时，在创建会话时指定 `--package` 和 `--preset=graphics`。实际能读到哪些数据还取决于设备、系统和内核，缺少轨道不能当作读数为零。[来源: [内存采集变更](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-17205650)、[采集预设](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)、[Perfetto 数据源](https://developer.android.com/tools/perfetto#other_sources)]
+
+排查 Compose 重组时，别把输出文件直接当成一份系统 Trace。Android CLI 1.1.16919734 加入了 `--enable=compose.composition` 和 `--enable=compose.recomposition`。两者都要求指定 `--package`，应用还要引入 1.13 或更高版本的 `androidx.compose.runtime:runtime-tracing`。这时拿到的是 ZIP，用 Android Studio Profiler 打开，就能把里面的系统 Trace 和 Compose Trace 放在一起看。`compose.recomposition` 还记录触发重组的状态读写，开销较高，我们只用它查原因，不用它测性能。[来源: [Compose 追踪版本记录](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-16919734)、[systemtrace 的 Compose 选项](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)]
+
+已有脚本用 `adb shell perfetto` 指定数据源和录制配置，可以继续用。要借助 `android-profiler` 录制、分析 Trace 或生成 PerfettoSQL 查询，用 `android skills add android-profiler` 安装。复查结论时，我们在 Trace Processor 里对同一份 Trace、同一时间段重跑查询。[来源: Android SDK 的 perfetto 命令与 android-profiler](https://developer.android.com/tools/perfetto)
 
 ### 源码基线与版本记录
 
@@ -612,7 +663,7 @@ Android CLI 把项目、SDK、设备、APK、UI 状态和 IDE 查询接到同一
 | `android info` | 当前默认 Android SDK 路径 | 记录本轮测试使用的 SDK，避免多 SDK 环境使用不同版本 |
 | `android --sdk=<path> ...` | 单次命令使用的 SDK | 在 CI 或多项目机器上显式绑定 SDK |
 | `android sdk list/install/update` | 平台包、build-tools、system image 版本 | 建立 Android 平台、工具链和模拟器镜像版本基线 |
-| `android emulator create/list/start/stop` | 虚拟设备 profile、设备名、serial | 先创建 AVD，再启动列表中的设备；Windows 侧 `android emulator` 命令当前被官方禁用 |
+| `android emulator create/list/start/stop` | 虚拟设备 profile、设备名、serial | 先创建 AVD，用 `android emulator list --long` 核对名称和状态，再按名称启动。Windows 主机先用所装 CLI 验证命令是否可用 [来源: [AVD 管理](https://developer.android.com/tools/agents/android-cli/commands/emulator)、[AVD 列表](https://developer.android.com/tools/agents/android-cli/commands/emulator_list)] |
 | `android docs search/fetch` | Android Knowledge Base（官方知识库）查询及返回内容 | 为 agent 提供官方文档上下文；不能替代项目源码与设备 trace |
 
 `android describe` 输出一个 JSON 文件路径，该文件描述项目结构、build target（构建目标）和 artifact（构建输出）位置。命令本身不执行 Gradle 构建，调用前仍要明确 build variant（构建变体，如 `debug`、`benchmark` 或 `release`），并确认 APK 的时间戳、校验值和代码提交。有了这份描述，agent 就能直接定位 APK，省掉从 `app/build/outputs/` 猜文件、把临时路径写死在提示词里这两件事。
@@ -668,7 +719,7 @@ Journeys 用自然语言描述用户在 App 中要完成的路径：agent 把指
 - 性能采集窗口：明确从哪个动作前开始 trace、在哪个 UI 标记出现后停止，也就是界定纳入统计的时间范围。
 - 失败处理：页面未出现、登录失效、网络超时、权限弹窗干扰时如何退出并保存截图。
 
-Journey 擅长准备登录态、导航到目标页面、确认异常是否出现，并记录失败画面。它的波动来源也多：自然语言理解、视觉识别、坐标选择和 agent 模型都会带来执行差异，所以计时区间里 Journey 只做区间外的准备，测量窗口内的启动、滚动和动画交给 Macrobenchmark 与 UI Automator 驱动——UI Automator 是 Android 的跨 App 界面自动化框架。
+我们用 Journey 准备登录态、进入目标页面，检查异常并保留失败画面。自然语言理解、视觉识别、坐标选择和模型差异都会影响操作时机，所以 Journey 的准备工作放在计时区间外。进入测量窗口后，启动、滚动和动画由 Macrobenchmark 与 UI Automator 驱动。
 
 <!-- gracker-diagram: ch15-06-18-journey-handoff -->
 ![Journey 准备状态与受控测量窗口](../../assets/diagrams/ch15/ch15-06-18-journey-handoff.png)
@@ -690,10 +741,11 @@ Journey 擅长准备登录态、导航到目标页面、确认异常是否出现
 | `android studio find-declaration <symbol>` | 符号声明位置，可用 `--context-file` 消歧 | 从 trace 里的类名、方法名跳到源码定义 |
 | `android studio find-usages <symbol>` | 符号引用位置 | 判断某个性能入口是否还有其他调用方 |
 | `android studio open-file <path>` | 在 Android Studio 当前编辑器打开文件 | 把 agent 找到的源码、trace、报告交给人工复核 |
-| `android studio render-compose-preview <path> <composable>` | Compose Preview PNG，可选语义树 JSON | 改 Compose UI 后确认画面和供无障碍、测试使用的语义节点 |
 | `android studio version-lookup <artifacts...>` | Maven、AGP（Android Gradle Plugin）、Gradle、NDK（Native Development Kit）、SDK、Compose、Kotlin 等版本信息 | 核对工具链和依赖版本，减少手工查版本带来的误差 |
 
-这组命令适合源码定位和人工复核。举例：trace 显示某段 Compose 页面在滑动时发生大量重组，即 Compose 多次重新执行相关 UI 代码。我们先用 `find-declaration` 找到相关函数，用 `analyze-file` 检查修改后的文件，再通过 `render-compose-preview --print-semantics` 为目标预览函数生成预览图和语义树；预览函数必须带 `@Preview`，通常也带 `@Composable`。release trace 里的符号已混淆或只剩地址时，还要 mapping（混淆前后名称映射）、native symbol（本地代码地址与函数名的映射）或对应源码版本协助定位。帧时间是否改善，最终仍由 trace 或 benchmark 验证。
+比如 Trace 里看到滑动时某个 Compose 组件频繁重组，我们先用 `find-declaration` 找到对应函数，改完后用 `analyze-file` 检查源码。release 构建里的符号已经混淆或只剩地址时，还得对照 mapping（混淆前后的名称映射）、native symbol（地址与函数名的映射）或对应版本的源码。
+
+检查画面时，Android CLI 从 1.1.17123800 起已弃用 `android studio render-compose-preview`，改用 `android preview render`。例如 `android preview render :app --component-tree` 会为 `:app` 中的 `@Preview` 函数生成 PNG 和包含语义信息的组件树 JSON，不需要启动 IDE。预览能帮我们检查界面，滑动时的帧时间有没有改善，还要回到同一场景看 Trace 和基准测试结果。[来源: [CLI 弃用说明](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-17123800)、[preview render](https://developer.android.com/tools/agents/android-cli/commands/preview_render)]
 
 `version-lookup` 返回仓库或工具渠道中的可用新版本，适合与否由项目自己判断，Stable、Beta、Canary 之间的选择也轮不到它替团队做——三者大致对应稳定发布、较成熟预览和早期预览。升级时仍要检查版本目录、依赖锁、AGP/Gradle 兼容表和回归测试。
 
@@ -723,12 +775,12 @@ Android skills 是供 AI 工具和 agent 使用的指令包：每个 skill 通�
 | 阶段 | Android CLI 做什么 | 其他工具做什么 | 输出 |
 |---|---|---|---|
 | 环境 | `android info`、`android sdk list`、`android emulator list/start` 记录 SDK 和设备 | CI 记录构建号、git commit、设备温度、电量、刷新率 | 环境基线 |
-| 复现 | `android run` 安装 APK，Journey 或 screen/layout 驱动页面 | 人工确认测试账号、弱网、权限弹窗等条件 | 页面状态、截图、布局树 |
-| 采集 | CLI 触发前置动作和结束动作 | Profiler / Perfetto / APA / Macrobenchmark 采集 trace 或指标 | trace、profile、benchmark JSON |
+| 复现 | `android run` 安装并启动应用，Journey 或 `android input` 执行交互，截图与布局树供核对 [来源: Android CLI 输入命令](https://developer.android.com/tools/agents/android-cli/commands/input) | 人工确认测试账号、弱网、权限弹窗等条件 | 页面状态、截图、布局树 |
+| 采集 | `android profiler systemtrace` 可直接录制并拉回系统 Trace [来源: 系统追踪命令](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace) | 按场景选用 Profiler、Perfetto、APA 或 Macrobenchmark 采集 Trace 或指标 | Trace、profile、Benchmark JSON |
 | 分析 | `android studio find-declaration/find-usages/open-file` 关联源码 | Perfetto SQL、APA、Profiler 做证据分析 | SQL、截图、源码定位 |
-| 回归 | agent 准备同一入口状态；计时窗口外可用 Journey | Macrobenchmark 或 CI 阈值检查对比指标 | 趋势表、阈值判断、失败截图 |
+| 回归 | 在计时窗口外用 Journey 准备相同的入口状态 | Macrobenchmark 重复测量，CI 比较同一基线下的指标 | 趋势表、阈值判断、失败截图 |
 
-这一层的分工是：Android CLI 准备环境、运行 App 和定位源码。15.13 节的 APA 在游戏 / Vulkan 适用范围内分析同窗系统与图形活动。14.7 节的 Perfetto SQL 从 trace 表中计算定量结果。17.6 节的 Macrobenchmark 重复执行受控场景并输出指标。设备基线、APK、操作脚本、trace 和查询共同标识一次实验，各工具的结果因此可以相互核对。
+CLI 录到的一次启动可以用来排查延迟。要判断这次改动有没有让启动变慢，还得让 Macrobenchmark 在相同条件下重复测量。游戏或 Vulkan 场景可以用 APA 对照同一时间段的系统和图形活动（见 15.13 节）；要量化 Trace 里的耗时，用 Perfetto SQL（见 14.7 节）。复查时把设备基线、APK、脚本、Trace 和查询放在一起。
 
 ### CI 与本地 agent 工作流模板
 
@@ -803,7 +855,7 @@ android layout --device="$TEST_DEVICE_SERIAL" --pretty \
 
 这里我们跑的是模拟器上的编排冒烟骨架，注释步骤 6 还要换成项目自己的 Benchmark 执行命令；只保存前后画面，说明的是编排走通了，性能还没有测。启动就绪也只说明系统可用，温度、编译状态、网络和后台任务是否满足测量条件，还要另行确认。
 
-后面按问题分工：启动回归用 Macrobenchmark。卡顿排查用 Perfetto，游戏 / Vulkan 场景还可用 APA。功耗分析还要采集电源、温度和电池数据。Compose UI 变更可以用 `android studio render-compose-preview` 检查预览结果。
+启动回归用 Macrobenchmark。卡顿排查用 Perfetto，游戏 / Vulkan 场景还可用 APA。功耗分析还要采集电源、温度和电池数据。检查 Compose UI 变更可用 `android preview render` 看预览，帧时间另测。[来源: Compose 预览命令](https://developer.android.com/tools/agents/android-cli/commands/preview_render)
 
 ### 隐私与 Telemetry（遥测）
 
@@ -862,6 +914,11 @@ Telemetry 是工具为了解使用情况和故障而发送的数据。Android CL
 
 - [Android CLI](https://developer.android.com/tools/agents/android-cli)
 - [Android CLI 当前命令参考](https://developer.android.com/tools/agents/android-cli/commands)
+- [Android CLI 发布记录](https://developer.android.com/tools/agents/android-cli/release-notes)
+- [Android CLI 系统 Trace 会话与示例](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace)
+- [Android CLI 录制预设与 Compose 追踪](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)
+- [通过 ADB 调用 perfetto 与安装 android-profiler](https://developer.android.com/tools/perfetto)
+- [Perfetto 系统追踪入门](https://perfetto.dev/docs/getting-started/system-tracing)
 - [Android CLI 创建 AVD 的参数](https://developer.android.com/tools/agents/android-cli/commands/emulator_create)
 - [AndroidX Benchmark 发布记录](https://developer.android.com/jetpack/androidx/releases/benchmark)
 - [AndroidX d153d87 FrameTimingQuery 实现](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt)
