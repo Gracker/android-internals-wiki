@@ -20837,6 +20837,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/08-cpu-cache-friendly-code-data-layout.md",
+      "close_note": "5.8 合并 primitive array 和 poll/wake 的重复括注，区分 Legacy 取消息时的等待与入队时的按需唤醒；说明仍在使用的池所强引用的空闲对象也计入 live set。IPC 两义原样保留。android-17.0.0_r1：art/runtime/mirror/array.h:173-187，LegacyMessageQueue/MessageQueue.java:362-395,699-769，java/lang/ref/package-info.java:105-124，Message.java:214-239,388-406。详见 logs/rework/2026-12-17-20261217-213557-rework-b7df5fa7-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261217-213557-rework-b7df5fa7",
       "created_at": "2026-12-15T22:11:26.865810+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261215-220007-cn-rewrite-b7df5fa77229369c",
@@ -20845,10 +20848,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "5.8 受保护括注构成 rank 结构下限（最差 H2「应用层热路径」2.4 = live set 括注内的计数否定「无法」；另有 primitive/array、等待唤醒 两组句内重复加注），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里改括注措辞 / 合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-15T22:11:26.865810+08:00"
+      "updated_at": "2026-12-17T21:42:08.396176+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/01-rendering-architecture-evolution.md",
