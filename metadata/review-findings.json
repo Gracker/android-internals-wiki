@@ -24472,6 +24472,157 @@
       "summary": "SoC 两处不同括注受 compare 保护，构成 rank 结构下限（regloss 1）",
       "type": "style-gloss",
       "updated_at": "2026-12-18T09:14:22.075250+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "已区分默认比较与布尔 true 的回填，核实 SQL 条件、缺项过滤、写回和来源标识；用隔离的查询替身复核已存在、重复、不支持和失败分支。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-100557-026740f9",
+      "created_at": "2026-12-18T10:34:57.074247+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-100557-026740f9",
+      "details": "正文和图注未区分比较请求的 allowTraceBackfill 分支；会误判原始数据访问、已保存的补算值及指标可比性。",
+      "id": "finding-14-4-snapshot-backfill-opt-in",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/routes/comparisonRoutes.ts",
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/services/standardMetricBackfillService.ts",
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/services/analysisResultSnapshotStore.ts"
+      ],
+      "status": "verified",
+      "summary": "快照对比被写成绝不会重查原始 Trace，遗漏显式回填与持久化。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T10:39:35.505637+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "移除含错误 owner 条件的图文，按仓库查询、有效期和 trace:read 逐层说明；核对 viewer 路由与迁移开关。隔离测试覆盖同工作空间非所有者、跨工作空间和跨租户。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-100557-026740f9",
+      "created_at": "2026-12-18T10:34:57.140008+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-100557-026740f9",
+      "details": "图文将 owner 当作读取条件，未区分工作空间内的读权限、过期记录及接口前置权限检查。迁移计划解析异常也不等于进程必定在启动时退出。",
+      "id": "finding-14-4-trace-read-scope",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/services/traceMetadataStore.ts",
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/services/rbac.ts",
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/services/enterpriseRepository.ts",
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/services/enterpriseMigration.ts"
+      ],
+      "status": "verified",
+      "summary": "迁移后读取 Trace 元数据被误写成必须匹配 owner。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T10:39:35.573442+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "两端都要求非空白字符串；重新执行章节代码，双 null 和双空白均返回 1，恰达阈值为 0、超出为 2。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-100557-026740f9",
+      "created_at": "2026-12-18T10:34:57.209282+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-100557-026740f9",
+      "details": "旧脚本只比较等值，两份 JSON 的 fingerprint 同为 null 或 model 同为空白字符串时退出 0。",
+      "id": "finding-14-4-gate-build-identity",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/support/+/186a547242af3a9298ad5af40f988293edf2d8ce/benchmark/benchmark-common/src/main/java/androidx/benchmark/json/BenchmarkData.kt"
+      ],
+      "status": "verified",
+      "summary": "门禁把两份报告中同样无效的机型或系统指纹判为匹配。",
+      "type": "example-correctness",
+      "updated_at": "2026-12-18T10:39:35.640130+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "区分 Android 17 设计状态和 v57.2 解析能力。用同一合成 TrackEvent 对比带描述符和缺描述符的 args 输出。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-100557-026740f9",
+      "created_at": "2026-12-18T10:34:57.274071+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-100557-026740f9",
+      "details": "设备端设计文档对扩展有未就绪提示，不能用已实现的 descriptor 解析路径推断任意自定义消息都能直接查询。",
+      "id": "finding-14-4-track-event-extension-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/docs/design-docs/extensions.md",
+        "https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/importers/proto/proto_trace_reader.cc",
+        "https://github.com/google/perfetto/blob/v57.2/docs/instrumentation/extensions.md"
+      ],
+      "status": "verified",
+      "summary": "TrackEvent 字段解码与任意 TracePacket 的导入要求混在一起。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-18T10:39:35.707751+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "核对无参选择器、aiEngine 字段和访问权限，区分服务存活、默认配置和旧会话快照。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-100557-026740f9",
+      "created_at": "2026-12-18T10:34:57.340623+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-100557-026740f9",
+      "details": "GET /api/runtime-health 不带会话参数选择运行时，需要 runtime:manage；不能据此推断历史会话用的模型。",
+      "id": "finding-14-4-runtime-health-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/index.ts",
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/agentRuntime/runtimeHealth.ts"
+      ],
+      "status": "verified",
+      "summary": "把默认运行配置诊断写成特定会话的执行身份。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T10:39:35.774389+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "核对迁移 ID、命令白名单、NULL 与异常传播。验证示例 SQL 的边界和分组键，未声称实际点击 UI。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-100557-026740f9",
+      "created_at": "2026-12-18T10:34:57.409168+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-100557-026740f9",
+      "details": "旧设置迁移后的 ID 可能影响启动命令；透视列为 NULL 会导致命令失败。",
+      "id": "finding-14-4-ui-macro-compat",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/google/perfetto/blob/v57.2/docs/visualization/ui-automation.md",
+        "https://github.com/google/perfetto/blob/v57.2/docs/visualization/commands-automation-reference.md",
+        "https://github.com/google/perfetto/blob/v57.2/ui/src/core/command_manager.ts"
+      ],
+      "status": "verified",
+      "summary": "UI 宏缺少旧格式迁移规则与分组列的非空约束。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-18T10:39:35.840788+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
+      "close_note": "核对 WITH、嵌套 SELECT、JOIN、窗口函数的处理分支，区分静态结果和执行观察值。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-100557-026740f9",
+      "created_at": "2026-12-18T10:34:57.481771+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-100557-026740f9",
+      "details": "部分解析的置信度属于读取表和过滤项；JOIN、窗口的限制另有记录，不能将整份结果都说成自动标 partial。",
+      "id": "finding-14-4-query-review-confidence",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/services/queryReview/sqlReviewIntrospector.ts",
+        "https://github.com/Gracker/SmartPerfetto/blob/24eba544cebf231524294aa50def33ee0e267c9e/backend/src/types/queryReviewContract.ts"
+      ],
+      "status": "verified",
+      "summary": "Query Review 把表和条件的静态推断说成实际读取记录。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T10:39:35.912369+08:00"
     }
   ],
   "schema_version": 1
