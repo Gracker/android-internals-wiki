@@ -25186,6 +25186,72 @@
       "summary": "进程重建不能单独区分冷启动与温启动，TTFD 缺少上报条件",
       "type": "measurement-boundary",
       "updated_at": "2026-12-18T14:46:42.348036+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/05-background-audio-audiotrack-offload.md",
+      "close_note": "按 Android 12、14、15、17 标明后台启动、类型权限、开机广播和焦点门槛；区分 r1 AudioService 提前拦截、MediaFocusControl 仲裁和延迟授予，并写明 Media3 前台超时。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-160557-183878b9",
+      "created_at": "2026-12-18T16:12:10.520203+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-160557-183878b9",
+      "details": "区分 target 31 后台启动例外、34 类型权限、35 开机限制与焦点规则、37 WIU；明确延迟授予与拒绝。",
+      "id": "finding-361845ce50c2",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/about/versions/15/behavior-changes-15",
+        "https://developer.android.com/media/optimize/audio-focus",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/audio/AudioService.java#12795"
+      ],
+      "status": "fixed",
+      "summary": "25.5 迁移表没有标明开机广播启动 mediaPlayback FGS 的禁令，容易把服务启动失败和焦点仲裁失败都归因于 WIU。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-18T16:18:59.637777+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/05-background-audio-audiotrack-offload.md",
+      "close_note": "按 Builder 公开契约限定 USAGE_MEDIA，分清直通与卸载位、API 33 查询迁移、Media3 ENABLED 和 REQUIRED，以及仅在需要无缝时生效的限制。同步修正助手和回退策略。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-160557-183878b9",
+      "created_at": "2026-12-18T16:12:10.594124+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-160557-183878b9",
+      "details": "核对偏好、格式支持、实际建轨和按位置 flush 的不同条件，避免误用 REQUIRED、改写助手用途或把普通 PCM 当成必然未卸载。",
+      "id": "finding-10a298b587d7",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/media3/common/TrackSelectionParameters.AudioOffloadPreferences",
+        "https://developer.android.com/reference/android/media/AudioTrack.Builder#setOffloadedPlayback(boolean)",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/media/java/android/media/AudioTrack.java#1520"
+      ],
+      "status": "fixed",
+      "summary": "25.5 将 Media3 的 gapless 条件写成强制无缝，且助手场景未指出 AudioTrack 卸载接口对 USAGE_MEDIA 的限制。",
+      "type": "api-contract",
+      "updated_at": "2026-12-18T16:18:59.712069+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/05-background-audio-audiotrack-offload.md",
+      "close_note": "核对 r1 AudioStream、AudioPolicyManager、传统 AudioTrack 和 MMAP 两条实现。补充压缩卸载不支持按位置 flush、传统分支不实际回退、时间戳可能复用旧位置与低 32 位回绕。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-160557-183878b9",
+      "created_at": "2026-12-18T16:13:11.901614+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-160557-183878b9",
+      "details": "分别核对 r1 能力查询、传统后端未完成的回退实现、MMAP 的安全余量和时间戳回退；避免把成功返回当成已经丢弃数据或已有播放进度。",
+      "id": "finding-a10454aba423",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaaudio/src/core/AudioStream.cpp#832",
+        "https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaudioclient/AudioTrack.cpp#1040",
+        "https://android.googlesource.com/platform/frameworks/av/+/refs/tags/android-17.0.0_r1/media/libaudioclient/AudioTrackMmap.cpp#337"
+      ],
+      "status": "fixed",
+      "summary": "25.5 未交代压缩卸载和按位置 flush 的能力差异，也没有提示 r1 MMAP 时间戳可能沿用上次帧位置。",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-18T16:18:59.785731+08:00"
     }
   ],
   "schema_version": 1
