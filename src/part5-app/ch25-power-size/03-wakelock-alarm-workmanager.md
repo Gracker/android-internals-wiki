@@ -120,13 +120,13 @@ WakeLock 阻止设备进入部分休眠状态，Alarm 安排未来的时间通�
 
 这两个接口常被误当作进程保活接口，但它们各管一段：WakeLock 只管阻止休眠，进程存活和后台启动资格要交给其他机制；Alarm 回调只完成短小的分发工作，耗时任务要另行调度。
 
-持锁范围过大会阻止系统进入低功耗状态。唤醒型 Alarm 排得太密，可能增加设备唤醒次数。用 `PendingIntent` 设置精确 Alarm 时，如果应用需要精确闹钟权限却没有调度资格，调用会抛出 `SecurityException`。
+搭配出问题时，代价落在这些地方：持锁范围过大会阻止系统进入低功耗状态，唤醒型 Alarm 排得太密，可能增加设备唤醒次数。用 `PendingIntent` 设置精确 Alarm 时，如果应用需要精确闹钟权限却没有调度资格，调用会抛出 `SecurityException`。
 
 系统电源（power）状态机见 §5.2 和 §11.3，后台任务分类见 §25.2，WorkManager 实践见「约束任务、重试与执行窗口」。这里我们只讨论应用侧的选择、生命周期、权限和诊断。
 
 #### 源码中的调用路径
 
-WakeLock 和 Alarm 分别由不同的系统服务管理。Alarm 投递期间，系统用一把共享锁保护在途的回调，保护范围不包括应用随后自行启动的长任务。
+这张图把两条系统路径放在一起看：WakeLock 和 Alarm 分别由不同的系统服务管理。Alarm 投递期间，系统用一把共享锁保护在途的回调；应用随后自行启动的长任务，在这份保护之外。
 
 <!-- gracker-diagram: a276-02-framework-wake-alarm-boundaries -->
 ![两条系统路径分别管理休眠阻止与未来投递](../../assets/diagrams/ch25/a276-02-framework-wake-alarm-boundaries.png)
@@ -163,7 +163,7 @@ WakeLock 和 Alarm 分别由不同的系统服务管理。Alarm 投递期间，�
 | 到时提醒 | AlarmManager，默认使用非精确 Alarm | 持锁等待目标时间 |
 | 长时间用户可感知任务 | 合适类型的 FGS + 通知 + 取消入口 | 静默持锁运行 |
 
-这段封装只负责同步代码的持锁与释放：超时时间由调用场景传入，WakeLock 标签保持固定。
+按上面的约束，这段封装只负责同步代码的持锁与释放：超时时间由调用场景传入，WakeLock 标签保持固定。
 
 ```kotlin
 private const val SYNC_WAKELOCK_TAG = "com.example.app:SyncWorker"
@@ -244,7 +244,7 @@ Android Vitals 的判定门槛和豁免规则决定线上哪些锁会被记为�
 
 AlarmManager 解决的是跨越应用生命周期的时间通知。应用还在运行时的界面计时、动画或请求超时，用 Handler（进程内消息调度器）、协程这类进程内工具就够了；允许延后的持久化工作交给 WorkManager。用户指定的闹钟、日历事件和到时提醒，才需要评估 AlarmManager。参见 [Schedule alarms](https://developer.android.com/develop/background-work/services/alarms)。
 
-Doze 指设备空闲时的低功耗模式。下表按 `PendingIntent` 重载说明权限要求。选接口时，要同时判断是否要唤醒设备、允许多大时间偏差，以及进程结束后是否仍然触发。
+Doze 指设备空闲时的低功耗模式。下表按 `PendingIntent` 重载说明权限要求。我们选接口时，要同时判断是否要唤醒设备、允许多大时间偏差，以及进程结束后是否仍然触发。
 
 | API | 系统行为 | 适用边界 |
 |-----|----------|----------|
@@ -256,7 +256,7 @@ Doze 指设备空闲时的低功耗模式。下表按 `PendingIntent` 重载说�
 | `setExactAndAllowWhileIdle()` | Doze 中允许分发的精确 Alarm，受权限和频率限制 | 闹钟、日历提醒等强时效场景 |
 | `setAlarmClock()` | 用户可见的闹钟；系统必要时离开低功耗模式 | 闹钟应用的核心功能 |
 
-在 Android 12 及以上系统上，面向 API 31 及以上的应用调用 `setWindow()` 时，官方建议窗口至少留十分钟。距触发时间很近时，系统可能接受更短的窗口，但不保证按原窗口投递。选窗口时先看业务能接受多大偏差，不能把十分钟当成固定延迟。
+在 Android 12 及以上系统上，面向 API 31 及以上的应用调用 `setWindow()` 时，官方建议窗口至少留十分钟。距触发时间很近时，系统可能接受更短的窗口，但不保证按原窗口投递。选窗口时我们先看业务能接受多大偏差，十分钟只是官方的建议值，业务的窗口要另外定。
 
 为什么有时能用更短的窗口？在 `android-17.0.0_r1` 中，`AlarmManagerService.getMinimumAllowedWindow()` 取两个值中较小的一个：距有效触发时刻剩余时间的 75%，以及 `MIN_WINDOW`（默认十分钟）。如果应用受最小窗口限制，请求的普通窗口又短于这个值，系统就会把窗口扩展到这个下限。
 
@@ -339,9 +339,9 @@ fun scheduleProcessLocalIdleAlarm(
 
 使用这个重载需同时满足四个条件：活跃组件仍在、设备空闲时需要唤醒、回调能快速同步完成、回调丢失后能够恢复。AlarmManager 会在投递前获取共享 WakeLock；`ListenerWrapper` 在 `onAlarm()` 返回后的 `finally` 中报告完成，系统再按 in-flight 计数释放。但保护有上限：r1 的 `listener_timeout` 默认 5 秒且可配置，从系统投递起计，Executor 排队也会占用；超时后即使回调尚未结束，系统仍可完成这笔投递的持锁统计。因此回调必须短小：这份保护罩不住任意长的回调，另起线程后立即返回、再假定那条线程仍受保护，同样靠不住。
 
-系统通过 Binder（Android 进程间通信机制）把回调送回应用进程。进程进入 cached（缓存）状态后，不能再指望监听器按时收到回调。`android-17.0.0_r1` 中，`AlarmManagerService` 在 UID 进入 frozen（冻结）状态且相应兼容性开关生效时移除精确 Listener Alarm；监听器的 Binder 失效也会触发移除。
+系统通过 Binder（Android 进程间通信机制）把回调送回应用进程。进程进入 cached（缓存）状态后，监听器能否按时收到回调就没有保证了。`android-17.0.0_r1` 中，`AlarmManagerService` 在 UID 进入 frozen（冻结）状态且相应兼容性开关生效时移除精确 Listener Alarm；监听器的 Binder 失效也会触发移除。
 
-在 `android-17.0.0_r1` 中，`Flags.allowAlarmsWithRelaxedQuota()` 开启且 Alarm 带有 `FLAG_ALLOW_WHILE_IDLE` 时，系统才对这类 Listener Alarm 单独计算空闲分发配额（quota）。默认配额和实测间隔都不能保证固定心跳。每次回调完成后，我们按当前协议状态决定是否再安排一次 Alarm，同时记录请求时间、实际触发时间和回调完成时间。
+在 `android-17.0.0_r1` 中，`Flags.allowAlarmsWithRelaxedQuota()` 开启且 Alarm 带有 `FLAG_ALLOW_WHILE_IDLE` 时，系统才对这类 Listener Alarm 单独计算空闲分发配额（quota）。默认配额和实测间隔，都当不了固定心跳的保证。每次回调完成后，我们按当前协议状态决定是否再安排一次 Alarm，同时记录请求时间、实际触发时间和回调完成时间。
 
 ### Exact Alarm 权限变化（Android 12+）
 
@@ -353,7 +353,7 @@ fun scheduleProcessLocalIdleAlarm(
 | Android 13 / API 33 | 目标版本 33 及以上可在 `SCHEDULE_EXACT_ALARM` 与 `USE_EXACT_ALARM` 中选择 |
 | Android 14 / API 34 | 目标版本 33 及以上的新安装应用通常不会预先获得 `SCHEDULE_EXACT_ALARM`；通过备份恢复到 Android 14 时该权限会被拒绝，原设备就地升级前已获授权的应用则保留授权 |
 
-`USE_EXACT_ALARM` 会自动授予，用户无法撤销。Google Play 限制了它的用途，只有符合政策的闹钟、日历等核心功能才能使用。如果提醒是辅助功能，又需要精确到时刻，可以选用户可授予和撤销的 `SCHEDULE_EXACT_ALARM`。普通同步任务不该声明这两项权限。
+`USE_EXACT_ALARM` 会自动授予，用户也撤销不了。Google Play 限制了它的用途，只有符合政策的闹钟、日历等核心功能才能使用。如果提醒是辅助功能，又需要精确到时刻，可以选用户可授予和撤销的 `SCHEDULE_EXACT_ALARM`。普通同步任务不该声明这两项权限。
 
 同一台设备上只申请其中一项。符合条件的应用如果从 Android 13 起改用 [`USE_EXACT_ALARM`](https://developer.android.com/reference/android/Manifest.permission#USE_EXACT_ALARM)，又要兼容 Android 12 和 12L，应给旧的 `SCHEDULE_EXACT_ALARM` 声明加上 `android:maxSdkVersion="32"`。
 
@@ -407,7 +407,7 @@ fun scheduleExactReminder(
 
 对声明 `SCHEDULE_EXACT_ALARM` 的应用，UI 层收到 `PERMISSION_REQUIRED` 后，先解释哪项功能需要精确时间，再由用户操作打开 `Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM`。从设置页返回时重新检查资格。用户拒绝时，根据业务改用 `setWindow()`、WorkManager 或下次进入应用时补偿。
 
-[官方调度指南](https://developer.android.com/develop/background-work/services/alarms)指出，撤销 `SCHEDULE_EXACT_ALARM` 会停止应用，已确认的调度资格在当前应用生命周期内有效。调用仍抛出 `SecurityException` 时，要保留异常信息排查，不能一概按用户拒绝授权处理。
+[官方调度指南](https://developer.android.com/develop/background-work/services/alarms)指出，撤销 `SCHEDULE_EXACT_ALARM` 会停止应用，已确认的调度资格在当前应用生命周期内有效。调用仍抛出 `SecurityException` 时，要保留异常信息排查，用户拒绝授权只是可能原因之一。
 
 权限状态还影响已安排的 Alarm：
 
@@ -485,7 +485,7 @@ adb shell dumpsys battery reset
 
 ### WakeLock 与 Alarm 小结
 
-已开始的工作必须在息屏后保持 CPU 运行时，先确认平台接口是否已代为持锁，再决定要不要手动申请 WakeLock。需要在未来某个时间通知应用时，再评估 Alarm。前者要交代所有权、超时和释放，后者要交代时间基准、精度、唤醒类型、回调身份和权限。
+已开始的工作必须在息屏后保持 CPU 运行时，我们先确认平台接口是否已代为持锁，再决定要不要手动申请 WakeLock；需要在未来某个时间通知应用时，再评估 Alarm。WakeLock 这边要交代所有权、超时和释放，Alarm 这边要交代时间基准、精度、唤醒类型、回调身份和权限。
 
 Android 17 的 Listener 版 `setExactAndAllowWhileIdle()` 可以在进程内组件仍存活时替代持续持锁等待，作用范围也止于进程存活期间。需要在进程退出后仍能送达的用户提醒使用 `PendingIntent`，只有选择精确 Alarm 时才需要核对精确调度资格。诊断时，框架源码解释调度与归因，`android17-6.18-2026-06_r6` 内核源码解释休眠阻止和定时唤醒，我们要把两边放在同一条时间线上对照。
 
@@ -531,7 +531,7 @@ dependencies {
 - WorkManager 将 `WorkSpec`（任务配置的内部数据库记录）、依赖关系和状态保存在自己的数据库中，并把符合调度条件的工作交给系统。
 - 在 API 23–37 上，WorkManager 把系统调度交给 `JobScheduler`。应用进程存活时，`GreedyScheduler`（WorkManager 的进程内机会调度器）还可以就地运行满足条件的工作。
 
-设备重启后，恢复工作靠的是 WorkManager 数据库。2.11.2 的 `SystemJobInfoConverter` 对平台 Job 调用 `setPersisted(false)`，重启后 WorkManager 会重新调度符合条件的工作。排查重启后任务去了哪里，要查 `WorkInfo` 和重新注册的 Job，不能只找重启前的 Job ID。
+设备重启后，恢复工作靠的是 WorkManager 数据库。2.11.2 的 `SystemJobInfoConverter` 对平台 Job 调用 `setPersisted(false)`，重启后 WorkManager 会重新调度符合条件的工作。排查重启后任务去了哪里，我们要查 `WorkInfo` 和重新注册的 Job，单凭重启前的 Job ID 查不全。
 
 WorkManager 向 `JobScheduler` 注册的服务是 `androidx.work.impl.background.systemjob.SystemJobService`。系统侧由 `JobSchedulerService` 和一组约束控制器决定 Job 何时具备运行资格，配额由 `QuotaController` 等组件参与计算。WorkManager 能把我们的业务意图转换成 Job 约束，但 Doze、App Standby（应用待机）、后台限制和系统负载的决策权仍在系统手里。
 
@@ -542,9 +542,9 @@ WorkManager 向 `JobScheduler` 注册的服务是 `androidx.work.impl.background
 
 #### Worker 类型与线程语义
 
-`Worker.doWork()` 在 WorkManager 配置的后台 `Executor`（线程任务执行器）上同步执行。`CoroutineWorker.doWork()` 是挂起函数。在 2.11.2 中，`setWorkerCoroutineContext()` 指定了它的执行上下文；如果只调用 [`setExecutor()`](https://developer.android.com/reference/androidx/work/Configuration.Builder)，协程也会用这个线程池。沿用默认配置时，协程使用 `Dispatchers.Default`（Kotlin 协程的默认计算调度器）。
+`Worker.doWork()` 在 WorkManager 配置的后台 `Executor`（线程任务执行器）上同步执行，`CoroutineWorker.doWork()` 则是挂起函数。在 2.11.2 中，`setWorkerCoroutineContext()` 指定了它的执行上下文；如果只调用 [`setExecutor()`](https://developer.android.com/reference/androidx/work/Configuration.Builder)，协程也会用这个线程池。沿用默认配置时，协程使用 `Dispatchers.Default`（Kotlin 协程的默认计算调度器）。
 
-旧代码如果重写了 `CoroutineWorker.coroutineContext`，它会优先于上述配置生效。这个属性已废弃。网络、文件和数据库接口如果会阻塞线程，可以在 `doWork()` 内用 `withContext()` 切换调度器。把函数声明成挂起函数不会消除阻塞 I/O（输入输出）。
+旧代码如果重写了 `CoroutineWorker.coroutineContext`，它会优先于上述配置生效，这个属性已废弃。我们调用网络、文件和数据库接口时，如果它们会阻塞线程，可以在 `doWork()` 内用 `withContext()` 切换调度器——把函数声明成挂起函数，阻塞 I/O（输入输出）照样还在。
 
 这个 Worker 展示可取消的协程工作以及三种结果语义：
 
@@ -629,7 +629,7 @@ WorkManager.getInstance(context).enqueueUniquePeriodicWork(
 
 六项常用约束分别表示：
 
-- `setRequiredNetworkType()` 表达基础网络条件，包括 `CONNECTED`、`UNMETERED`、`NOT_ROAMING` 和 `METERED`。`TEMPORARILY_UNMETERED` 要求 API 30 及以上。临时免计费能力随时可能消失，不能走计费网络的传输要及时停止。
+- `setRequiredNetworkType()` 表达基础网络条件，包括 `CONNECTED`、`UNMETERED`、`NOT_ROAMING` 和 `METERED`。`TEMPORARILY_UNMETERED` 要求 API 30 及以上。临时免计费能力随时可能消失，只能走免计费网络的传输要及时停止。
 - `setRequiresCharging(true)` 要求系统报告设备正在充电。
 - `setRequiresBatteryNotLow(true)` 要求系统报告电量处于非低电量状态。
 - `setRequiresStorageNotLow(true)` 要求系统报告存储处于非低存储状态。
@@ -640,7 +640,7 @@ WorkManager.getInstance(context).enqueueUniquePeriodicWork(
 
 #### 精确网络能力
 
-WorkManager 2.10.0 增加了 `setRequiredNetworkRequest()`。它在 API 28 及以上把 `NetworkRequest`（Android 网络能力请求）交给 JobScheduler，第二个 `NetworkType` 参数用于在较低平台上提供回退条件。不要传入设置了 `NetworkSpecifier` 或启用了 `setIncludeOtherUidNetworks` 的请求，接口不支持这两种配置，可能抛出 `IllegalArgumentException`。
+WorkManager 2.10.0 增加了 `setRequiredNetworkRequest()`。它在 API 28 及以上把 `NetworkRequest`（Android 网络能力请求）交给 JobScheduler，第二个 `NetworkType` 参数用于在较低平台上提供回退条件。我们传入的请求要避开两种配置——设置了 `NetworkSpecifier`，或启用了 `setIncludeOtherUidNetworks`——接口不支持它们，可能抛出 `IllegalArgumentException`。
 
 这项约束要求网络已通过系统联网验证且不计费：
 
@@ -659,7 +659,7 @@ val constraints = Constraints.Builder()
     .build()
 ```
 
-在 API 28 及以上，`SystemJobService` 会把平台选定的网络传给 Worker。拿到非空的 `WorkerParameters.network` 时，要让客户端使用这个网络，否则请求可能走默认网络。进程内的 `GreedyScheduler` 启动任务时没有传入这份网络信息，`network` 可能为 `null`。如果不能接受计费网络，发请求前还要确认实际使用的网络满足要求。这项约束不承诺吞吐、时延或信号强度。
+在 API 28 及以上，`SystemJobService` 会把平台选定的网络传给 Worker。拿到非空的 `WorkerParameters.network` 时，要让客户端使用这个网络，否则请求可能走默认网络。进程内的 `GreedyScheduler` 启动任务时没有传入这份网络信息，`network` 可能为 `null`。如果业务只接受免计费网络，发请求前还要确认实际使用的网络满足要求。这项约束不承诺吞吐、时延或信号强度。
 
 #### 约束在运行期间也会变化
 
@@ -673,7 +673,7 @@ val constraints = Constraints.Builder()
 
 WorkManager 没有 `setPriority(Int)`。普通任务的相对顺序受入队、依赖、约束和系统调度共同影响，先入队不保证先执行。我们需要严格顺序时，用任务链或数据库状态机。
 
-`setExpedited()` 适合短小、对用户重要且需要尽快开始的一次性工作，不保证立即执行。WorkManager 2.11.2 不允许为加急请求指定大于零的初始延迟，约束只支持网络条件和 `setRequiresStorageNotLow(true)`。周期任务不能加急。
+`setExpedited()` 适合短小、对用户重要且需要尽快开始的一次性工作，不保证立即执行。WorkManager 2.11.2 不允许为加急请求指定大于零的初始延迟，约束只支持网络条件和 `setRequiresStorageNotLow(true)`。周期任务用不了加急。
 
 在 Android 12（API 31）及以上，WorkManager 向 JobScheduler 提交首次加急请求时会申请 expedited job（加急系统任务），重试时不会再设置加急标志。API 23–30 的兼容路径可能启动前台服务；在这些平台上使用下例前，要给 `ProfileSyncWorker` 加上后面的 `getForegroundInfo()` 实现，缺少有效的 `ForegroundInfo`（通知与前台服务信息）可能导致运行时异常。
 
@@ -707,7 +707,7 @@ WorkManager 在需要以前台服务承载加急工作时调用它。返回的 `
 
 #### 三类工作的时长与配额
 
-普通 Worker 的一次执行通常有十分钟上限，超时后会收到停止信号。加急工作面向短任务，官方建议控制在数分钟内；「数分钟」是量级描述，没有固定的三分钟承诺。
+三类工作的时长上限不一样，我们先看普通 Worker：一次执行通常有十分钟上限，超时后会收到停止信号。加急工作面向短任务，官方建议控制在数分钟内；「数分钟」是量级描述，没有固定的三分钟承诺。
 
 需要超过普通上限时，`CoroutineWorker` 可以调用 `setForeground()`，由 WorkManager 管理前台服务和通知。面向 API 29 及以上且需要定位时，要声明 `location` 类型；面向 API 30 及以上且需要相机或麦克风时，要声明 `camera` 或 `microphone`。面向 API 34 及以上时，所有长时 Worker 都必须声明相符的前台服务类型和权限，并在 `ForegroundInfo` 中传入类型。Android 14 起，系统还会在进入前台时检查对应类型的启动条件。
 
@@ -778,7 +778,7 @@ Android 16、17 上，长时 Worker 仍受 [JobScheduler 配额](https://develop
 
 ### 重试、取消与幂等
 
-幂等指同一业务操作重复执行时，不会产生重复扣款、重复写入等额外副作用。
+重试会让同一项工作再次执行，所以我们先把幂等说清楚：它指同一业务操作重复执行时，不会产生重复扣款、重复写入等额外副作用。
 
 #### 退避与错误分类
 
@@ -804,7 +804,7 @@ WorkManager 可能因为取消、约束失效、超时或系统抢占停止 Work
 
 这里我们要认清一个现实：WorkManager 数据库中的状态变化与服务端写入、文件替换、支付请求等外部副作用分属两边，中间不存在共同的事务。一个上传可能已被服务器接受，但本地还没来得及返回 `success()`。所以可靠实现通常需要：
 
-- 用业务操作 ID 作为幂等键；只有业务操作与一次性请求一一对应、重试也沿用同一请求时，才可直接用该 WorkRequest ID（标识）；
+- 用业务操作 ID 作为幂等键。只有业务操作与一次性请求一一对应、重试也沿用同一请求时，才可直接用该 WorkRequest ID（标识）；
 - 大任务记录可恢复检查点；
 - 文件先写临时文件，再用原子重命名发布，使其他读取者只能看到完整旧文件或完整新文件；
 - 服务端返回的操作结果先持久化，再向 WorkManager 返回成功。
@@ -868,7 +868,7 @@ val merge = OneTimeWorkRequestBuilder<MergeWorker>()
 
 - `KEEP`：已有未完成同名链时忽略新请求；
 - `REPLACE`：取消并删除现有链，再插入新请求；
-- `APPEND`：把新请求附加到现有链的叶子节点；旧链已经失败或取消时，新请求会继承该终态；
+- `APPEND`：把新请求附加到现有链的叶子节点。旧链已经失败或取消时，新请求会继承该终态；
 - `APPEND_OR_REPLACE`：旧链可继续时追加，旧链失败或取消时新建链。
 
 这个写法用 `KEEP` 保证同一账户同一时间只保留一条同步链：
@@ -885,7 +885,7 @@ WorkManager.getInstance(context).enqueueUniqueWork(
 
 ### 任务生命周期监控
 
-`WorkInfo.State` 中，`ENQUEUED`、`RUNNING`、`BLOCKED` 是非终态。`BLOCKED` 表示前置工作还没有成功，等待网络或充电的任务可以一直处于 `ENQUEUED`。一次性工作有 `SUCCEEDED`、`FAILED` 和 `CANCELLED` 三种终态，[周期工作](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/states)只有 `CANCELLED` 一种终态。
+我们先看 `WorkInfo.State`：`ENQUEUED`、`RUNNING`、`BLOCKED` 是非终态。`BLOCKED` 表示前置工作还没有成功，等待网络或充电的任务可以一直处于 `ENQUEUED`。一次性工作有 `SUCCEEDED`、`FAILED` 和 `CANCELLED` 三种终态，[周期工作](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/states)只有 `CANCELLED` 一种终态。
 
 WorkManager 2.9.0 起提供 Kotlin Flow（异步数据流）查询。这段观察代码绑定到页面可见生命周期，避免 `observeForever()` 留下释放不掉的观察者。示例中 `renderState()` 的 `stopReason` 参数为 `Int?`，旧系统传 `null`：
 
@@ -910,7 +910,7 @@ lifecycleScope.launch {
 }
 ```
 
-`progress` 只适合做界面提示，业务提交记录要另存。API 31 及以上可以查 [`WorkInfo.stopReason`](https://developer.android.com/reference/androidx/work/WorkInfo#getStopReason())，它记录上一次执行被停止的原因。看到 `ENQUEUED` 且 `runAttemptCount > 0` 时，先检查这个值：Worker 主动返回 `retry()` 也会重新入队，此时是 `STOP_REASON_NOT_STOPPED`。单凭重新入队不能断定系统中断了任务，更不能认定业务已永久失败。
+`progress` 只适合做界面提示，业务提交记录要另存。API 31 及以上可以查 [`WorkInfo.stopReason`](https://developer.android.com/reference/androidx/work/WorkInfo#getStopReason())，它记录上一次执行被停止的原因。看到 `ENQUEUED` 且 `runAttemptCount > 0` 时，先检查这个值：Worker 主动返回 `retry()` 也会重新入队，此时是 `STOP_REASON_NOT_STOPPED`。所以单凭重新入队，我们分不清是系统中断还是 Worker 自己重试，业务是否已永久失败也要另行判断。
 
 #### 从三层排查未运行原因
 
@@ -973,7 +973,7 @@ Perfetto 适合分析 Worker 运行时占用的线程和 CPU 时间；至于任�
 - `getPendingJobReason()` 返回 `PENDING_JOB_REASON_INVALID_JOB_ID`，`getPendingJobReasons()` 返回包含该值的数组。
 - `getPendingJobReasonsHistory()` 和 `getPendingJobReasonStats()` 会抛出 `IllegalArgumentException`。
 
-这两种情况都要回查应用自己的完成记录，不能把「查不到 Job」记成「没有等待」。
+这两种情况都要回查应用自己的完成记录，把「查不到 Job」和「没有等待」分开记。
 
 原因常量只给出排查方向，我们把它们当索引用：`CONSTRAINT_*` 指向显式约束，`QUOTA` 指向待机分组或运行额度，`BACKGROUND_RESTRICTION` / `APP_STANDBY` 指向应用状态，`DEVICE_STATE` 还可能包含 Doze、热状态、内存压力或并发槽位。它们必须与 WorkInfo、停止原因、`dumpsys jobscheduler` 和业务阶段日志一起解释。
 
@@ -1017,7 +1017,7 @@ class App : Application(), Configuration.Provider {
 </provider>
 ```
 
-移除默认初始化项后，首次调用 `WorkManager.getInstance(context)` 时，WorkManager 会读取 `Configuration.Provider` 提供的配置并初始化。无参 `getInstance()` 自 2.1.0 起已废弃。只有在启动架构不适合用 Provider 时，才考虑手动调用 `WorkManager.initialize()`，同一进程不能重复初始化。
+移除默认初始化项后，首次调用 `WorkManager.getInstance(context)` 时，WorkManager 会读取 `Configuration.Provider` 提供的配置并初始化。无参 `getInstance()` 自 2.1.0 起已废弃。只有在启动架构不适合用 Provider 时，才考虑手动调用 `WorkManager.initialize()`，同一进程里它只初始化一次。
 
 #### 并发的多层限制
 
