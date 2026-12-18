@@ -2,14 +2,19 @@
 title: Java Crash、异常架构与线程堆栈分析
 chapter: '20.2'
 section: '20.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-11-20'
 last_verified_against: AOSP android-17.0.0_r1 fatal-handler, stack, SIGQUIT, exit-info and persistence sources; Android Developers ApplicationExitInfo and WebViewClient; kotlinx.coroutines 1.11.0 API/source; Google Play Device and Network Abuse policy checked on 2026-11-20
 last_source_verified_at: '2026-11-20'
 last_idle_audit_at: '2026-11-20T22:39:40+08:00'
+last_rework_at: '2026-12-18T17:43:09+08:00'
 confidence: medium-high
 sources:
+- type: official
+  path: https://developer.android.com/reference/java/util/concurrent/locks/LockSupport#park()
+- type: official
+  path: https://source.android.com/docs/core/tests/debug#debuggerd
 - type: clippings-structure-ref
   path: Clippings/Android 应用稳定性剖析与优化 - Java Crash 监控：实现自定义 Crash 处理器.md
 - type: clippings-structure-ref
@@ -231,13 +236,13 @@ fun installFatalHandler(crashSpool: CrashSpool) {
 
 - 固定容量的 breadcrumb（近期用户操作和状态变化线索）环形缓冲区；
 - 版本、进程、会话、页面和关键状态的紧凑快照；
-- R8 混淆映射文件、构建 ID（符号化匹配用的版本标识）、动态模块与配置版本；
+- R8 混淆映射文件、构建 ID、动态模块与配置版本。符号化时，用构建 ID 核对二进制文件和符号文件是否匹配；
 - 已打开并可独占写入的应用私有暂存区，或不需要复杂初始化的追加写入策略。
 
 致命异常处理器内只尝试写入：
 
 - 墙上时钟时间（可对应日志中的日期）与单调时间（只向前递增，适合计算耗时）；
-- 进程名、线程名和线程 ID（用于区分进程中的线程；二进制与符号版本另用构建 ID 匹配）；
+- 进程名、线程名和线程 ID，便于区分同一进程内的线程；
 - 异常类、限制长度的消息、原因链（cause（异常原因链））与附加异常（suppressed）摘要；
 - 已准备好的 breadcrumb；
 - 完整性字段，如长度、版本和校验值。
@@ -346,7 +351,7 @@ RecyclerView 点击时，我们应重新读取 `bindingAdapterPosition` 并处�
 
 类型转换失败常见于 JSON 多态字段、Bundle/Intent 参数、`Serializable`/`Parcelable`、反射和插件接口。同一 APK 的多个进程通常来自同一安装版本；动态模块、插件 class loader（类加载器）以及进程重启时恢复的旧状态，仍可能造成类定义或 schema（数据结构约定）不匹配。
 
-安全转换 `as?` 适合业务允许该类型缺失的场景。若类型是协议必需项，解析失败时应带上字段、实际类型和 schema（数据结构版本）；这时再套默认值往下写，写进去的就是错误数据。
+安全转换 `as?` 适合业务允许该类型缺失的场景。若协议要求字段必须是指定类型，解析失败时应记录字段名、实际类型和 schema 版本。这时再套默认值往下写，写进去的就是错误数据。
 
 #### `IllegalStateException` 与生命周期错误
 
@@ -361,7 +366,7 @@ RecyclerView 点击时，我们应重新读取 `bindingAdapterPosition` 并处�
 
 #### `OutOfMemoryError`、`StackOverflowError` 与链接错误
 
-- OOM 要区分 Java 堆、线程创建、Native 或图形内存的间接压力与 LMK（低内存终止），详见 [20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md)。
+- 排查 OOM 时，要区分 Java 堆分配失败、线程创建失败和 Native 或图形内存带来的间接压力。LMK（Low Memory Killer）指系统因内存压力终止进程，要与 OOM 分开排查。详见 [20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md)。
 - 栈溢出要从重复栈帧、递归深度、线程栈大小和生成代码入手；捕获后继续在同一深栈执行也有风险。
 - `NoSuchMethodError`、`NoClassDefFoundError` 要按依赖图、R8 keep rules、API 级别、动态模块和类加载器排查，它们不属于普通业务异常。
 
@@ -700,7 +705,11 @@ Android 8 的 debuggerd handler 会先创建一个与故障进程共享地址空
 
 #### 5.1 从线程状态到锁类型
 
-`BLOCKED`、`WAITING` 和 `TIMED_WAITING` 是 Java 线程状态，只描述采样时的等待形态。会制造等待的机制远不止 Java monitor 一种：AQS（`ReentrantLock` 等并发工具使用的队列同步框架）、Binder 同步调用、Looper 事件循环和 Native 条件变量都可能让线程等待，它们都不归 ART Java monitor 的 owner 模型管理。其中 AQS (AbstractQueuedSynchronizer，`ReentrantLock` 等并发工具使用的队列同步框架) 常用 `LockSupport.park()` 做线程暂停原语，直到收到唤醒许可、中断或发生伪唤醒才返回。
+`BLOCKED`、`WAITING` 和 `TIMED_WAITING` 只描述采样时 Java 线程的等待状态。要判断线程在等什么，还得看栈帧。
+
+AQS（AbstractQueuedSynchronizer）是 `ReentrantLock` 等并发工具使用的队列同步框架，常用 `LockSupport.park()` 暂停线程。线程已有许可时，调用会立即返回。否则，线程会等到获得许可、收到中断或发生伪唤醒。调用返回时并不报告原因，调用方还要重新检查等待条件。
+
+这类等待和 Binder 同步调用、Looper 事件循环、Native 条件变量引起的等待，都不属于 Java monitor 竞争。只看 ART 的 monitor 记录，找不出线程在等谁。
 
 我们把状态、栈帧和对应的同步机制放在一起看：
 
@@ -768,7 +777,7 @@ Perfetto 里查不到锁竞争事件时，竞争照样可能存在：trace 配�
 #### 6.3 Native fatal handler
 
 - 使用预注册的 signal handler、备用信号栈、固定内存，以及预先打开的 IPC 通道和 FD（文件描述符）。
-- 只保存 signal、fault address、寄存器上下文和预存注解，或通知外部 dumper（独立转储进程）进程。
+- 只保存 signal、fault address、寄存器上下文和预存注解，或通知 dumper（独立转储进程）保存现场。
 - 继续交给 debuggerd/既有 handler，避免吞掉系统 tombstone。
 - Java 全线程与 monitor 图留给 ANR/SIGQUIT、正常期采样或平台级工具。
 
@@ -890,7 +899,9 @@ Crash handler（未捕获异常处理器）所在的左半段只适合做有上�
 
 Native signal handler 的限制比 Java 处理器更严格。`SIGSEGV`、`SIGABRT` 等信号可能发生在内存分配器、动态链接器或持锁代码里。处理函数只能调用 [async-signal-safe 函数](https://man7.org/linux/man-pages/man7/signal-safety.7.html)，即 POSIX 明确允许在信号处理期间调用的有限函数集合。日志框架、C++ 容器、JNI、`malloc`、互斥锁和大部分文件封装都不在这个集合里。
 
-生产方案通常使用 Crashpad、Breakpad 或经过验证的 APM（Application Performance Monitoring）Native SDK，由预先打开的文件描述符、独立 dumper（转储）进程或系统调试守护进程 debuggerd 保留现场。应用自己的信号处理函数还要考虑旧处理函数链、用于取得详细信号信息的 `SA_SIGINFO`、备用信号栈、重入，以及恢复默认 disposition（信号处置动作）。系统信号链路、回溯与符号化细节统一见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
+生产方案通常使用 Crashpad、Breakpad 或经过验证的 APM（Application Performance Monitoring）Native SDK。保存现场时，可以通过预先打开的文件描述符写入记录，也可以通知 dumper，或沿用系统的 debuggerd 转储流程。Android 8 起，系统按需启动 `crash_dump32/64`。如果调试器已在跟踪故障进程，系统转储进程可能会附加失败。
+
+应用自己的信号处理函数还要考虑旧处理函数链、用于取得详细信号信息的 `SA_SIGINFO`、备用信号栈、重入，以及恢复默认 disposition（信号处置动作）。系统信号链路、回溯与符号化细节统一见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
 
 #### 协程异常在统一上报模型中的位置
 
@@ -962,7 +973,7 @@ Crash 文件属于应用私有诊断数据，我们同样要限制文件数量�
 
 ### ApplicationExitInfo 与应用采集的分工
 
-API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 返回近期进程死亡记录。它可以补充异常处理器没来得及写完的事件，也能解释用户强停、系统 LMK（Low Memory Killer，系统因内存压力终止进程）和包更新等非 Crash 退出。
+API 30 起，可以用 `ActivityManager.getHistoricalProcessExitReasons()` 查询近期进程退出记录，补充异常处理器没来得及写完的事件。用户强停、LMK 和包更新也可能留下退出记录，统计时要和 Crash 分开。
 
 #### reason 分类与 SafeMode 处理
 
