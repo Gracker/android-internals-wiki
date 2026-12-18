@@ -2,11 +2,11 @@
 title: Java Crash、异常架构与线程堆栈分析
 chapter: '20.2'
 section: '20.2'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-11-20'
-last_verified_against: AOSP android-17.0.0_r1 fatal-handler, stack, SIGQUIT, exit-info and persistence sources; Android Developers ApplicationExitInfo and WebViewClient; kotlinx.coroutines 1.11.0 API/source; Google Play Device and Network Abuse policy checked on 2026-11-20
-last_source_verified_at: '2026-11-20'
+last_verified: '2026-12-18'
+last_verified_against: Android 17 (API 37), AOSP android-17.0.0_r1, android17-6.18-2026-06_r6, Android SDK and AndroidX references, kotlinx.coroutines 1.11.0, Google Play staged rollout and Device and Network Abuse policies (2026-12-18)
+last_source_verified_at: '2026-12-18'
 last_idle_audit_at: '2026-11-20T22:39:40+08:00'
 last_rework_at: '2026-12-18T17:43:09+08:00'
 confidence: medium-high
@@ -20,7 +20,7 @@ sources:
 - type: clippings-structure-ref
   path: Clippings/Android 应用稳定性剖析与优化 - Java 堆栈：深入了解 Throwable.md
 - type: aosp
-  path: frameworks/base/core/java/com/android/internal/os/RuntimeInit.java
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/Log.java
 - type: official
   path: developer.android.com/reference/java/lang/Thread.UncaughtExceptionHandler
   url: https://developer.android.com/reference/java/lang/Thread.UncaughtExceptionHandler
@@ -77,7 +77,27 @@ sources:
 - type: aosp
   path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_set.h
 - type: aosp
-  path: frameworks/base/core/java/com/android/internal/os/RuntimeInit.java (android-17.0.0_r1)
+  path: art/runtime/thread.cc (android-17.0.0_r1)
+- type: aosp
+  path: art/runtime/thread.h (android-17.0.0_r1)
+- type: aosp
+  path: libcore/ojluni/src/main/java/java/lang/Throwable.java (android-17.0.0_r1)
+- type: aosp
+  path: frameworks/base/core/java/android/app/ActivityThread.java (android-17.0.0_r1)
+- type: official
+  path: https://developer.android.com/reference/java/lang/Thread
+- type: official
+  path: https://developer.android.com/reference/android/util/AtomicFile
+- type: official
+  path: https://developer.android.com/reference/android/os/DropBoxManager
+- type: official
+  path: https://developer.android.com/reference/android/webkit/WebView#destroy()
+- type: reference
+  path: https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/Builders.common.kt
+- type: reference
+  path: https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/CoroutineExceptionHandler.kt
+- type: official
+  path: https://support.google.com/googleplay/android-developer/answer/6346149?hl=en
 - type: aosp
   path: system/core/debuggerd (android-8.0.0_r1)
 - type: aosp
@@ -120,17 +140,17 @@ consolidated_from:
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
-本文负责 Java Crash 的异常架构、现场记录和下次启动恢复；Native（原生/C++） Crash、ANR 和 OOM 的系统机制分别见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)、[20.4 ANR 治理策略](04-anr-governance.md) 和 [20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md)。
+本章讨论 Java Crash 的异常处理、现场记录和下次启动恢复。Native（原生/C++）Crash、ANR 和 OOM 的系统机制分别见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)、[20.4 ANR 治理策略](04-anr-governance.md) 和 [20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md)。
 
 本文把一次应用启动尝试简称为 launch；SafeMode 指应用在下次启动时主动跳过高风险模块的安全模式。
 
-Java 异常先在调用栈中传播，未被处理时进入 UncaughtExceptionHandler 并触发进程终止。治理既要定好异常在哪一层处理，也要在 Crash 状态下可靠记录当前线程、其他线程和锁等待。我们先从一次异常如何一步步变成进程退出看起。
+排查 Java Crash 时，看到 `FATAL EXCEPTION`，能不能认定进程已经退出？还不能。Android 把写日志和终止进程交给了两个处理器。我们先看异常在哪一层还能处理，再看它有没有走到平台的退出逻辑。
 
 ## 未捕获异常、现场记录与退出
 
-排查一次 Java Crash 时，我们先要回答两个问题：哪一层把哪些错误留在局部处理，剩余的未捕获异常怎样走进 Crash 路径；现场采集又怎样在递归异常、死锁和长时间阻塞的风险下完成。
+本文说的 Java Crash，指未处理的 Java 或 Kotlin 异常导致应用进程意外退出。常见路径是 `Throwable` 一直传播到线程入口之外，最终由 Android 的 `KillApplicationHandler` 终止进程。协程库也可能直接调用线程的未捕获异常处理器。两条路径的日志顺序有区别。
 
-Java Crash 指 `Throwable` 沿当前线程的调用路径传播时一直没有被处理，最终逃出线程入口，随后由 Android 的默认 fatal（致命、会终止进程） handler 终止应用进程。异常类型只帮我们选排查方向。恢复与否，取决于失败发生在哪一层、数据与状态是否一致，以及调用方能否返回明确的失败或降级结果。
+异常类型只帮我们选排查方向。能否恢复，还要看失败发生在哪一层、数据与状态是否一致，以及调用方能否返回明确的失败或降级结果。
 
 ### Java 异常分类与恢复策略
 
@@ -144,9 +164,9 @@ Java Crash 指 `Throwable` 沿当前线程的调用路径传播时一直没有�
 
 这张表只提供线索：Checked Exception 也可能由程序错误引起，例如关闭顺序错误导致读写失败；`RuntimeException` 也可能来自系统或第三方 API 的版本差异。
 
-先澄清一个常见误解：`Error` 抛出后，它和其他 `Throwable` 一样可以被异常捕获，只有未处理并逃出线程入口时才进入未捕获异常处理链。抛出 `Error` 这个动作本身，并不会让虚拟机自动终止进程。许多 `Error` 表示进程资源或链接状态已经异常：
+`Error` 和其他 `Throwable` 一样可以被捕获。抛出 `Error` 本身不会让虚拟机自动终止进程，但许多 `Error` 表示进程资源或链接状态已经异常：
 
-- `OutOfMemoryError` 发生后，再分配日志对象或创建上传线程都可能失败。堆上限（heap limit）由 ART（Android Runtime，执行 Java/Kotlin 字节码并管理对象、线程和垃圾回收的运行时）为该设备配置，应用代码突破不了它。
+- `OutOfMemoryError` 发生后，再分配日志对象或创建上传线程都可能失败。ART（Android 运行时）会限制应用的 Java 堆大小。清单里的 [`android:largeHeap`](https://developer.android.com/guide/topics/manifest/application-element#largeHeap) 会影响进程启动时的堆配置，不能保证多出固定容量。多数应用应优先减少内存占用。
 - `StackOverflowError` 常见于无界递归，也可能来自过深的合法递归或较小线程栈。
 - `NoSuchMethodError`、`NoClassDefFoundError` 属于链接错误（linkage error），应检查依赖解析、R8、动态特性模块、插件化、设备厂商差异和 API 兼容；额外包一层异常捕获通常只会隐藏错误。
 
@@ -175,10 +195,12 @@ Java 层的顺序是：
 
 | 处理器 | 安装位置 | Android 17 行为 |
 |---|---|---|
-| `LoggingHandler` | 前置处理器（pre-handler） | 写入 `FATAL EXCEPTION`、线程、进程、PID（进程编号）和异常栈。应用通过公开 `Thread` API 不能替换它。 |
+| `LoggingHandler` | 前置处理器（pre-handler） | 普通应用首次分发时，写入 `FATAL EXCEPTION`、线程名、可用的进程名和 PID（进程编号），并尝试输出异常栈。应用不能通过公开 `Thread` API 替换它。 |
 | `KillApplicationHandler` | 默认处理器（default handler） | 必要时补写日志，调用 ActivityManager 上报 Crash，并在 `finally` 中执行 `Process.killProcess()` 与 `System.exit(10)`。 |
 
-应用调用 `Thread.setDefaultUncaughtExceptionHandler()` 替换的是默认处理器这一层。平台前置处理器照常先执行，`KillApplicationHandler` 则要等自定义处理器把调用交回安装前保存的旧处理器才会运行。
+应用调用 `Thread.setDefaultUncaughtExceptionHandler()` 只替换默认处理器。异常从线程入口逃出时，前置处理器仍会先执行。要让平台继续上报并终止进程，自定义处理器必须把异常交回安装前保存的处理器，后续每一层也都要继续委托。
+
+因此，看到 `FATAL EXCEPTION` 只能确认执行过日志路径。反过来，有这行日志却没有完整栈，也不一定是采集器截断了输出。Android 17 的 [`Log.printlns()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/Log.java) 遍历原因链时，遇到 `UnknownHostException` 会跳过栈输出，遇到 `DeadSystemException` 则只写一条简短说明。
 
 线程级处理器的优先级更高，排在 `ThreadGroup` 和默认处理器之前。某个线程通过 `setUncaughtExceptionHandler()` 装了自己的处理器之后若不再委托，进程级采集链就在这里断掉。所以排查 SDK（Software Development Kit，软件开发工具包）冲突时，线程级和默认这两种注册方式都要检查。
 
@@ -189,7 +211,7 @@ Java 层的顺序是：
 
 #### 自定义处理器的最小正确结构
 
-下面的示例，我们主要看委托和故障隔离。`CrashSpool.tryAppendMinimal()` 代表正常运行时已经初始化好的有界暂存区。spool 是等待下次启动校验并上传的追加式临时存储。致命异常路径里不要临时创建复杂对象。
+下面是应用侧 Kotlin 片段，省略了导入和存储实现。`CrashSpool.tryAppendMinimal()` 代表正常运行时已经初始化好的有界暂存区。spool 是等待下次启动校验并上传的追加式临时存储。致命异常路径里不要临时创建复杂对象。
 
 ```kotlin
 class DelegatingFatalHandler(
@@ -224,7 +246,7 @@ fun installFatalHandler(crashSpool: CrashSpool) {
 }
 ```
 
-`AtomicBoolean` 保证多个线程接近同时崩溃时，只有一个线程进入最小写入路径。`finally` 保证自有采集失败后仍委托旧处理器。Android 应用进程里的 `previous` 通常是平台处理器或先注册的 SDK 处理器。示例保留空值分支，避免异常线程返回后留下状态未知的进程。
+`AtomicBoolean` 让同一处理器实例最多尝试一次写入。采集返回或抛异常后，`finally` 仍会委托旧处理器。它拦不住另一个崩溃线程先走到平台退出逻辑，也救不了卡在写入中的线程。`previous` 通常是平台或先注册的 SDK 处理器。空值分支只负责结束进程，补不了平台的 Crash 上报。
 
 这个示例给出的只是一条尽力而为的保存路径。致命路径可能同时面临 OOM、磁盘满、文件锁被占用、栈溢出或进程被外部终止，记录与上报都可能在半途失败。
 
@@ -236,20 +258,20 @@ fun installFatalHandler(crashSpool: CrashSpool) {
 
 - 固定容量的 breadcrumb（近期用户操作和状态变化线索）环形缓冲区；
 - 版本、进程、会话、页面和关键状态的紧凑快照；
-- R8 混淆映射文件、构建 ID、动态模块与配置版本。符号化时，用构建 ID 核对二进制文件和符号文件是否匹配；
+- 构建标识、动态模块与配置版本。构建时另行归档 R8 混淆映射文件与 Native 符号文件，符号化时用构建 ID 核对二进制与符号文件；
 - 已打开并可独占写入的应用私有暂存区，或不需要复杂初始化的追加写入策略。
 
 致命异常处理器内只尝试写入：
 
 - 墙上时钟时间（可对应日志中的日期）与单调时间（只向前递增，适合计算耗时）；
 - 进程名、线程名和线程 ID，便于区分同一进程内的线程；
-- 异常类、限制长度的消息、原因链（cause（异常原因链））与附加异常（suppressed）摘要；
+- 异常类型、脱敏并限长的消息、原因链（cause）与被抑制异常（suppressed）的摘要；
 - 已准备好的 breadcrumb；
 - 完整性字段，如长度、版本和校验值。
 
 不要在这里发送同步网络请求、生成完整堆转储、等待其他线程释放普通业务锁，或初始化数据库与大型序列化框架。即使把记录传给独立进程，IPC（Inter-Process Communication，进程间通信）也只能尽力而为：对端可能尚未启动，同一 UID（应用身份）下的进程可能同时被系统处理，Binder 调用也可能阻塞。
 
-普通第三方应用要避免把系统 `DropBoxManager` 当作自有崩溃暂存区。它是系统级、容量受限的诊断设施，条目可能被丢弃，写入与读取还受平台权限和设备策略约束。自有数据应写入应用私有存储，并在下次进程启动后校验、去重、脱敏和上传。
+普通第三方应用应把崩溃记录写入应用私有存储，下次启动再校验、去重、脱敏和上传。系统 `DropBoxManager` 可能因标签被禁用或空间不足而丢弃条目，写入也不代表应用有权读回。
 
 
 #### 安装时机与多 SDK 链
@@ -266,7 +288,7 @@ fun installFatalHandler(crashSpool: CrashSpool) {
 - 两个线程接近同时崩溃；
 - SDK 初始化顺序变化。
 
-测试的验收项是平台退出链完整、记录未损坏、重启后只上传一次；处理器回调被调用，只是其中最基本的一项。
+测试时分别确认：平台退出链有没有走完，写到一半的文件会不会被当成完整记录，重启后同一事件会不会重复上报。磁盘满或并发崩溃时还要覆盖没有留下记录的情况。
 
 <!-- gracker-diagram: a208-04-sdk-chain -->
 ![后安装的 SDK 只能委托注册当时的前一个处理器](../../assets/diagrams/ch20/a208-04-sdk-chain.png)
@@ -296,7 +318,7 @@ fun installFatalHandler(crashSpool: CrashSpool) {
 
 #### `Thread.getStackTrace()` 的成本
 
-换一个 API 也省不掉这笔开销：`new Throwable()`、`Throwable.getStackTrace()`、`Thread.currentThread().getStackTrace()` 和跨线程取栈都会产生不同程度的栈遍历、`StackTraceElement` 对象创建或目标线程停顿，所以改用 `Thread.getStackTrace()` 未必成本更低。
+`new Throwable()` 默认记录构造时的栈。第一次调用 `Throwable.getStackTrace()` 时，通常才把内部记录转成 `StackTraceElement[]`，后续读取仍会复制数组。`Thread.currentThread().getStackTrace()` 则采集调用当下的栈。要取另一条线程的栈，还可能让目标线程停顿。换 API 前，先想清楚需要的是哪个时刻的栈。
 
 在高频路径采集调用来源时，应先定义：
 
@@ -323,11 +345,11 @@ R8 混淆映射文件必须和产生 Crash 的构建一一对应。重复使用�
 
 ### 高频 Crash 模式：从栈顶继续追状态
 
-异常分布由业务和技术栈决定，“前五类占 80%”这类通用比例换个应用就对不上；下面这些模式常见，但治理优先级仍要按本应用的数据来排。
+异常分布随业务和技术栈而变。下面这些模式可以帮我们找线索，修复优先级仍要按本应用的数据来排。
 
 #### `NullPointerException`
 
-NPE 的栈顶只说明在哪里解引用（dereference）了 `null`，未必说明它为什么变成 `null`。我们排查时按来源拆分：
+先看 NPE 是在哪里抛出的。除了直接解引用 `null`，应用代码也可能在检查参数时主动抛出 `NullPointerException`。找到了报错行，还要往前追这个值的来源：
 
 - **外部数据**：服务端字段、数据库迁移、Intent/Bundle 参数是否声明可空，缺失时是拒绝、默认还是降级；
 - **初始化顺序**：依赖是否在多进程、延迟初始化或冷启动竞态中尚未准备；
@@ -345,7 +367,7 @@ NPE 的栈顶只说明在哪里解引用（dereference）了 `null`，未必说�
 - Adapter 已提交新列表，点击回调仍保存旧位置；
 - 多个 `add/remove/clear` 没有在同一串行状态容器中执行。
 
-RecyclerView 点击时，我们应重新读取 `bindingAdapterPosition` 并处理表示位置已经失效的 `NO_POSITION`，但这只是 UI 这一层的保护。数据层仍应使用不可变列表、单一写入者或受控同步，确保“选择项”和“读取项”来自同一版本。
+AndroidX RecyclerView 1.2.0 起，`getAdapterPosition()` 已弃用。点击时要从绑定当前条目的 Adapter 取数据，就重新读取 `bindingAdapterPosition`；要找整个 RecyclerView 中的位置，则用 `absoluteAdapterPosition`。拿到 `NO_POSITION` 就停止按该位置取值。数据层仍要用不可变列表、单一写入者或受控同步，确保选择和读取的是同一版数据。
 
 #### `ClassCastException`
 
@@ -362,7 +384,9 @@ RecyclerView 点击时，我们应重新读取 `bindingAdapterPosition` 并处�
 - 生命周期已经低于所需状态，回调或收集任务仍运行；
 - 同一个一次性结果、导航动作或状态转换被重复消费。
 
-`commitAllowingStateLoss()` 只适合允许丢失的展示事务。支付结果、用户输入、导航主状态等不该用它掩盖时序错误。更稳妥的做法，我们是把任务绑定到 `viewLifecycleOwner` 表示的 Fragment View 生命周期，使用 `repeatOnLifecycle` 在指定生命周期内启动或停止数据收集，并让状态机拒绝重复或过期事件。
+`commitAllowingStateLoss()` 允许在保存状态后提交事务，但 Activity 重建时可能丢失这次提交。只有能接受丢失的展示事务才适合用它。支付结果、用户输入和导航主状态都不能靠它保住。
+
+收集页面数据时，我们通常在 `onViewCreated()` 里绑定 `viewLifecycleOwner`。AndroidX Lifecycle 2.4.0 起可以用 `repeatOnLifecycle(STARTED)`：进入 `STARTED` 或更高状态时启动收集，低于它时取消，再次进入时重新启动。不要传 `INITIALIZED`，否则会抛出 `IllegalArgumentException`。重复或过期事件仍要由状态机拒绝。
 
 #### `OutOfMemoryError`、`StackOverflowError` 与链接错误
 
@@ -372,27 +396,27 @@ RecyclerView 点击时，我们应重新读取 `bindingAdapterPosition` 并处�
 
 ### Kotlin 协程异常如何到达 Java 致命异常处理器
 
-协程异常是否触发 Java Crash，取决于它能否传播给调用者、父协程或结果对象。`Job` 是表示协程生命周期及父子关系的句柄，子协程的失败通常沿这层关系向上传；安装 `CoroutineExceptionHandler` 只是决定去向的条件之一。
+以 `kotlinx.coroutines` 1.11.0 为例，先看异常能否传播给调用者、父协程或结果对象。`Job` 是表示协程生命周期及父子关系的句柄，子协程的失败通常沿这层关系向上传；安装 `CoroutineExceptionHandler` 只是决定去向的条件之一。
 
 | 场景 | 异常去向 |
 |---|---|
 | `coroutineScope` 内的子协程失败 | 取消异常以外的失败通常传播给父协程并取消同级任务，`coroutineScope` 再向调用者抛出异常 |
 | 没有父 `Job` 的根 `launch`，或 `SupervisorJob`（子任务失败不会自动取消监督者及其他子任务）下没有其他传播路径的 `launch` | 交给 `CoroutineExceptionHandler`；没有合适处理器时进入平台最终处理，JVM/Android 上可能调用当前线程的未捕获异常处理器 |
-| `async` | 异常保存在返回的 `Deferred` 结果对象中，由 `await()` 重新抛出；作为子协程时还要考虑父 `Job` 的传播关系 |
+| `async` | `Deferred` 保存结果，`await()` 会重新抛出失败。普通父 `Job` 还会因子任务的非取消异常而被取消，即使调用方尚未执行 `await()` |
 | 在具体挂起调用外捕获异常 | 当前边界可以转换为重试、失败结果或继续向上抛 |
 | `CancellationException` | 通常表示协程之间的协作取消，不应当作业务 Crash；捕获 `Throwable` 时要重新抛出或以其他方式保留取消语义 |
 
 `CoroutineExceptionHandler` 在协程已经失败、继续不下去时收到异常，只用于报告或失败后的动作，恢复不了该协程。给普通子 `launch` 单独安装处理器也未必生效，因为结构化并发会把子任务的生命周期和失败绑定到父协程，异常可能先传播给父协程。
 
-协程行为应以项目锁定的 `kotlinx.coroutines` 版本为准。我们核对的 1.11.0 官方 [`CoroutineExceptionHandler`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-exception-handler/) 文档说明：JVM 的最终处理流程会调用通过 `ServiceLoader`（运行时发现服务实现的标准机制）找到的处理器，以及当前线程的 `Thread.uncaughtExceptionHandler`。旧版 `kotlinx-coroutines-android` 的反射实现要当作历史差异的补偿，而非 Android 17 平台的固定机制。
+排查时要以项目实际锁定的 `kotlinx.coroutines` 版本为准。
 
 ### Kotlin Coroutine 异常处理
 
-上一节我们从异常的去向看传播，这一节换到构建函数这一头。当前官方 [Coroutine exceptions handling](https://kotlinlang.org/docs/exception-handling.html) 把协程构建函数（builder）分成两类：根协程 `launch` 把未处理异常视为未捕获异常。根协程 `async` / `produce` 把异常保存在结果中，调用方通过 `await()` / `receive()` 消费。这里的根协程指没有父协程继续接管其异常的协程。
+假设两个请求都用 `async` 发出，第一个请求失败，第二个请求还能继续吗？要看它们的直接父级。在普通 `coroutineScope` 中，第一个请求抛出非取消异常就会取消父作用域。即使在 `await()` 处捕获了异常，退出 `coroutineScope` 时仍会向外抛出失败。
 
-其余场景见上一节的对照表：普通子协程的异常向父协程传播并取消父级。`supervisorScope` 或 `SupervisorJob` 下同级任务不互相取消（每个子任务仍要处理自己的失败）。`CancellationException` 用于协作取消，通常不进入错误上报。子协程上的 `CoroutineExceptionHandler` 通常不会截断这类传播。
+如果两个请求可以各自失败，可在 `supervisorScope` 内分别处理结果。一个直接子任务失败不会自动取消另一个。但如果让 `await()` 抛出的异常逃出 `supervisorScope` 的代码块，作用域本身就失败了，剩余子任务仍会被取消。
 
-`CoroutineExceptionHandler` 适合记录根协程未处理异常，代替不了 `try/catch`、`await()` 处的错误处理或结构化并发（用父子作用域约束任务生命周期和取消传播）。
+[协程异常处理指南](https://kotlinlang.org/docs/exception-handling.html) 还举了 `produce` 的例子。生产者失败时会尝试用异常关闭通道。如果关闭成功，接收方读完缓冲元素后再调用 `receive()`，就会收到这个异常。1.11.0 的 [`produce`](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/channels/Produce.kt) 仍标有 `ExperimentalCoroutinesApi`，父子任务间的取消和错误处理行为可能变化。
 
 下面的例子只捕获调用契约中允许恢复的网络错误，其他编程错误继续传播：
 
@@ -409,13 +433,13 @@ viewModelScope.launch {
 }
 ```
 
-这里的 `IOException` 已被转换成页面状态，按业务错误统计就好。若数据仓库接口还声明了明确的业务错误，可以逐类处理。换成 `runCatching` 来接，`Error` 等任意 `Throwable` 就会和 `IOException` 一起被转成页面错误，这里要避开这种写法。
+这里把约定可重试的 `IOException` 转成页面错误。若仓库接口还定义了其他可恢复错误，可以逐类处理。`runCatching` 会把包括 `CancellationException` 和 `Error` 在内的任何 `Throwable` 封装成失败结果。若把所有失败都映射为重试页，就会吞掉取消和编程错误。
 
-若希望多个子任务互不取消，可在 `supervisorScope` 内分别处理。每个子任务的失败结果仍要各自处理，加了一个 `CoroutineExceptionHandler` 之后就把它们放到一边，同样是要避开的写法。
+异常没有其他传播路径时，先看协程上下文中的 [`CoroutineExceptionHandler`](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/CoroutineExceptionHandler.kt)。它正常返回，报告流程就结束了，失败的协程不会恢复。处理器缺失或自己又抛出异常，才进入全局处理。
 
-kotlinx.coroutines 1.11.0 的 [JVM `CoroutineExceptionHandlerImpl.kt`](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/jvm/src/internal/CoroutineExceptionHandlerImpl.kt) 就是这条加载路径的实现：它通过 Java 服务发现机制 `ServiceLoader` 加载平台处理器，最终兜底时调用当前线程的 `uncaughtExceptionHandler`。
+全局处理通常先通知 `ServiceLoader` 发现的处理器，再由 [JVM 实现](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/jvm/src/internal/CoroutineExceptionHandlerImpl.kt) 直接调用当前线程的 `uncaughtExceptionHandler`。这次调用绕过了 `Thread.dispatchUncaughtException()`，不能据此判断线程正在退出。
 
-Android 模块的 [`AndroidExceptionPreHandler.kt`](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/ui/kotlinx-coroutines-android/src/AndroidExceptionPreHandler.kt) 只为 API 26/27 的 Oreo pre-handler 差异做反射补偿；Android 17 仍回到线程未捕获异常处理器与 `RuntimeInit` 的平台路径。
+[`AndroidExceptionPreHandler.kt`](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/ui/kotlinx-coroutines-android/src/AndroidExceptionPreHandler.kt) 只在 API 26/27 尝试通过反射补调前置处理器。Android 17 上，如果调用最终到达 `KillApplicationHandler`，它会在前置处理器尚未触发时通过 `ensureLogging()` 补记日志，再走平台退出路径。若 SDK 截断了委托，连这条日志都可能看不到。
 
 协程记录要带 `CoroutineName`、作用域类型、页面生命周期和 Dispatcher（决定协程在哪个线程或线程池执行的调度器）。`CoroutineExceptionHandler` 可能运行在主线程或已经处于失败传播过程的工作线程上，里面要避免同步访问网络和大规模序列化。
 
@@ -424,7 +448,7 @@ Android 模块的 [`AndroidExceptionPreHandler.kt`](https://github.com/Kotlin/ko
 
 ### 第三方 SDK 的线程隔离与进程存活
 
-把 SDK 放到独立线程池，可以限制排队长度、线程数和耗时任务之间的干扰，却拦不住未捕获异常。后台线程的异常到达 Android 默认处理器后，`KillApplicationHandler` 仍会终止整个应用进程。
+把 SDK 放到独立、有界的线程池，可以限制排队长度和线程数。判断任务失败会不会杀进程，还要看提交方式。以标准 `ThreadPoolExecutor` 为例：`execute()` 直接执行的普通 `Runnable` 若抛出未捕获异常，异常可以逃出工作线程；`submit()` 默认用 `FutureTask` 保存任务失败，调用 `Future.get()` 时会收到包装了原因的 `ExecutionException`。忽略返回的 `Future` 就可能漏报错误。
 
 治理第三方 SDK 时，我们按风险从低到高处理：
 
@@ -434,7 +458,7 @@ Android 模块的 [`AndroidExceptionPreHandler.kt`](https://github.com/Kotlin/ko
 - 为非关键功能提供本地或远程关闭开关，并确保关闭路径不依赖故障 SDK 初始化成功；
 - 对不可信、可独立关闭且 IPC 成本可接受的能力使用独立进程；同时处理进程死亡、重连和状态恢复。
 
-不要用线程级 `UncaughtExceptionHandler` 吞掉未知 SDK 异常后继续运行。异常线程已经终止，共享状态是否一致已无从确认；这类处理会把显式 Crash 变成更难诊断的数据错乱或无响应。
+后台线程的异常一旦到达 `KillApplicationHandler`，平台仍会终止整个进程。不要用线程级 `UncaughtExceptionHandler` 吞掉未知 SDK 异常。即使进程暂时存活，因未捕获异常退出的线程也不会从出错处继续执行，共享状态是否一致仍然未知。
 
 ### 治理优先级与反馈流程
 
@@ -478,9 +502,7 @@ Android 模块的 [`AndroidExceptionPreHandler.kt`](https://github.com/Kotlin/ko
 
 ## 线程快照、锁等待与采集风险
 
-Crash 发生时，主异常堆栈告诉我们触发点在哪里，其他线程和锁关系用来判断并发背景。此时的运行时可能已经受损，所以采集策略要有时间上限，也要允许降级。这一节我们把四类故障现场的取证路径依次走一遍。
-
-Crash 时要获取全部 Java 栈，我们先区分四类现场：Java 未捕获异常、Native 致命信号、系统 ANR，以及进程退出后的记录读取。它们的运行时状态、权限和安全限制各不相同。若统一塞进 signal handler（信号处理函数），一次可诊断的故障可能演变成死锁、二次崩溃或残缺报告。
+主异常堆栈通常能帮我们定位报错代码，其他线程和锁关系则能补充当时的并发情况。采集前，先看进程还在不在、运行时还能做什么。Java 未捕获异常、Native 致命信号、系统 ANR 和进程退出后的记录读取，对权限和安全性的要求各不相同。把全部取栈逻辑都塞进 signal handler（信号处理函数），可能引发死锁或二次崩溃。
 
 取证常常要落到 futex 与线程调度上，这一层的内核以 `android17-6.18-2026-06_r6` 为准。futex 是 Linux 的快速用户态互斥机制：无竞争时主要在用户态完成，发生竞争后才进入内核等待。
 
@@ -528,7 +550,7 @@ for (int i = 0; i < record.count; i++) {
 }
 ```
 
-整个流程里没有全局的 `SuspendAll`，每条栈都在各自调用 `getStackTrace()` 时单独取得。这段流程会分配线程数组、`HashMap`、各线程的栈数组和 `StackTraceElement` 对象。
+这段代码不靠 `SuspendAll` 冻结所有线程。每条栈都在各自调用 `getStackTrace()` 时单独取得。这段流程会分配线程数组、`HashMap`、各线程的栈数组和 `StackTraceElement` 对象。
 
 线程列表本身也不保证完整：`getAllThreadsInternal()` 先用 `ThreadGroup.activeCount()` 估算数组大小，再调用 `enumerate()`，线程正在并发创建时，枚举结果不承诺覆盖每条活动线程。线程列表与各条栈的采样时刻同样对不齐，遍历期间线程仍可运行、创建或退出。公开 API 文档把每条栈定义为快照，并注明它们可能在不同时间取得。
 
@@ -549,13 +571,13 @@ for (int i = 0; i < record.count; i++) {
 `Thread.getStackTrace()` 会进入 Android 私有的 `VMStack.getThreadStackTrace()`。[`dalvik_system_VMStack.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/native/dalvik_system_VMStack.cc) 在 `GetThreadStack()` 中区分两种情况：
 
 1. 目标就是调用线程：直接调用 `Thread::CreateInternalStackTrace()`。
-2. 目标是另一条 Java 线程：调用线程先离开 Runnable 状态，再用 `ThreadList::SuspendThreadByPeer()` 挂起目标线程；栈对象生成后恢复目标线程。
+2. 目标是另一条 Java 线程：调用线程先离开 Runnable 状态，再用 `ThreadList::SuspendThreadByPeer()` 尝试挂起目标。取得内部栈记录后先恢复目标，再把记录转成 `StackTraceElement[]`。
 
 这一段我们先把两个术语说清：Runnable 是 ART 中可执行托管代码并持有 mutator lock 共享访问权的线程状态。mutator lock 是 ART 用来协调 Java 堆访问、垃圾回收与线程挂起的运行时锁。
 
-调用线程要先离开这个状态，才有资格等待并检查另一条线程，跨线程取栈因此变成逐个挂起目标线程，每次只挂一条。目标线程若迟迟到不了 suspend point（安全暂停检查点），取栈延迟会增加；目标已经退出时，结果可以为空。
+目标线程迟迟到不了 suspend point（安全暂停检查点），取栈延迟就可能增加。ART 还会跳过 `HeapTaskDaemon` 的栈，因为生成栈记录本身就需要分配内存。`Thread.getStackTrace()` 取不到栈时返回零长度数组。线程未启动、已退出或虚拟机没有可用栈信息，都可能得到这个结果，不能凭空栈判定线程已退出。
 
-`CreateInternalStackTrace()` 用 `StackVisitor` 遍历 managed stack（ART 管理的调用栈），再在 Java 堆上构造内部 trace 和后续的 `StackTraceElement[]`。所以这条路径要成立，ART 的线程协调、对象访问与内存分配都得还在正常工作。
+`CreateInternalStackTrace()` 用 `StackVisitor` 遍历 managed stack（ART 管理的调用栈），构造内部栈记录。`VMStack_getThreadStackTrace()` 再负责把它转成 `StackTraceElement[]`。所以这条路径要成立，ART 的线程协调、对象访问与内存分配都得还在正常工作。
 
 它也不满足 async-signal-safe（异步信号安全）要求，该术语指函数可在异步信号打断任意指令时安全调用。到了 OOM 现场，最小数据写入也要另找路径。
 
@@ -582,13 +604,13 @@ handler 再调用 `thread.getStackTrace()` 得到的是较晚的采样，栈顶�
 
 我们先看 ART 怎样接收 `SIGQUIT`。ART 会让相关线程屏蔽 `SIGQUIT`，再由专门的 SignalCatcher 线程同步等待这个信号。`SignalCatcher::WaitForSignal()` 调用 [`SignalSet::Wait()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_set.h)，底层使用 `sigwaitinfo64()` 取得信号编号与 `siginfo_t`。等待返回后，诊断逻辑在 SignalCatcher 的普通线程控制流中继续执行，不会插入某条业务线程正在执行的指令中。[`SignalCatcher::HandleSigQuit()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_catcher.cc) 调用 `Runtime::DumpForSigQuit()`，后者再进入 `ThreadList::DumpForSigQuit()` 等诊断模块。
 
-整个流程里，`SIGQUIT` 只由 SignalCatcher 一条线程接收。Java 堆的遍历也不会发生在任意业务线程的异步 signal handler 里。这条线程已附着到 ART，可以按运行时规则使用锁、C++ 输出流和诊断对象。普通应用的 Native fatal handler 缺的就是这些前提。
+在 ART 默认的信号配置下，SignalCatcher 负责接收这个转储请求。Java 堆的遍历也不会发生在任意业务线程的异步 signal handler 里。这条线程已附着到 ART，可以按运行时规则使用锁、C++ 输出流和诊断对象。普通应用的 Native fatal handler 缺的就是这些前提。
 
-[`ThreadList::Dump()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/thread_list.cc) 创建 `DumpCheckpoint`，通过 `RunCheckpoint()` 请求各线程执行 dump checkpoint，再等待并按诊断价值排序输出。checkpoint 是 ART 发给线程的协作式诊断请求：运行中的线程到达安全位置后执行。已经挂起的线程可由请求方代为检查。native unwind 指沿保存的寄存器和栈内存回溯 C/C++ 调用帧，也在这条诊断路径中发生。
+[`ThreadList::Dump()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/thread_list.cc) 创建 `DumpCheckpoint`，通过 `RunCheckpoint()` 请求各线程执行 dump checkpoint，再等待并按诊断价值排序输出。checkpoint 是 ART 发给线程的协作式诊断请求：运行中的线程到达安全位置后执行。已经挂起的线程可由请求方代为检查。如果启用了 Native 栈转储，还要沿寄存器和栈内存回溯 C/C++ 调用帧（native unwind）。
 
 由此得到三条诊断上的限制：
 
-- 各线程的 dump 逐线程取得，各自对应不同的 CPU 指令时刻；
+- 不同线程可以并行生成各自的 dump，采样时刻并不严格同步；
 - checkpoint、栈遍历、native unwind 和输出都可能耗时，故障或进程退出也可能让 trace 缺帧；
 - 这条系统路径服务于 ANR 和调试场景，普通 SDK 拿不到它的前提，照抄 `ThreadList::ForEach()` 行不通。
 
@@ -619,12 +641,14 @@ monitor owner 是当前持有对象 monitor 的线程，held lock 是线程在�
   - locked <0x01234567>
 ```
 
-我们拿这份样本读一遍：它支持“main 正在等待 thread 23 持有的第一个 monitor”。第二个 `waiting on` 表示 `cache-writer` 在等待通知或超时，第二个对象是否被某线程长期持有，从这里看不出来。`held by thread 23` 应与同一份 ART dump 头部的 Java `tid=23` 对应。`sysTid` 才是 Linux 内核线程 ID，两个编号要分开用。
+`main` 等的是 `<0x01234567>`。在同一份 dump 中找到 `tid=23`，它的 `locked` 行也指向这个对象。`cache-writer` 调用 `Object.wait()` 时释放的是另一个对象 `<0x07654321>` 的锁，仍可能持有第一把锁。这里能画出一条从 `main` 指向 `cache-writer` 的等待边，还不能画出反向的边。
+
+先分清三种线程编号。`held by thread 23` 对应这份 ART dump 中的 `tid=23`。关联 Linux 调度事件要看 `sysTid`。Java `Thread` 对象的编号另行分配，不能拿它直接匹配前两者。读取 Java 编号时，API 36 起应使用 `threadId()`，同版弃用的 `getId()` 可能被子类重写。
 
 <!-- gracker-diagram: a208-11-monitor-evidence -->
 ![只把有 owner 的等待关系加入 monitor 图](../../assets/diagrams/ch20/a208-11-monitor-evidence.png)
 
-图：held by thread 23 对应同一份 dump 的 Java tid，sysTid 才是 Linux 线程 ID；等待 B 的通知这条关系，光凭猜测加不出另一条 owner 边。
+图：held by thread 23 对应同一份 dump 的 ART tid，sysTid 才是 Linux 线程 ID；等待 B 的通知这条关系，光凭猜测加不出另一条 owner 边。
 
 #### 3.3 隐藏的 `AnnotatedStackTraceElement`
 
@@ -635,7 +659,7 @@ ART 的 `Thread::CreateAnnotatedStackTrace()` 能构造带 `blockedOn`（当前�
 - 它是 `system_server` 等平台代码可用的内部接口。`system_server` 是承载 Android 大多数 Java 系统服务的核心进程，普通应用不具备相同权限与类路径。
 - 实现会遍历 Java 栈、访问对象并分配数组，不是 Native fatal signal 下的安全替代方案。
 
-公开的 `Thread.getStackTrace()` 只返回 `StackTraceElement[]`，不包含持锁对象、阻塞对象或 owner。普通应用不要假设存在稳定的 `thread.getLockedObjects()`。Java SE 提供 `ThreadMXBean.findDeadlockedThreads()` 等管理接口，而[公共 API 清单](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/api/current.txt)里没有 `java.lang.management.ThreadMXBean`，把它当作 Android SDK 能力没有依据。
+公开的 `Thread.getStackTrace()` 只返回 `StackTraceElement[]`，不包含持锁对象、阻塞对象或 owner。Java SE 提供 `ThreadMXBean.findDeadlockedThreads()` 等管理接口，而[公共 API 清单](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/api/current.txt)里没有 `java.lang.management.ThreadMXBean`，把它当作 Android SDK 能力没有依据。
 
 ### 4. 不同故障现场怎样取 Java 栈
 
@@ -647,7 +671,7 @@ ART 的 `Thread::CreateAnnotatedStackTrace()` 能构造带 `blockedOn`（当前�
 
 1. 设置一次性 guard（原子进入标记），避免多线程同时崩溃时重复进入采集器。
 2. 优先保存传入的 `Throwable`、崩溃线程标识和正常运行期已经准备好的 breadcrumb。
-3. 只有在不是 `OutOfMemoryError`、`StackOverflowError`，并且写入预算允许时，补采主线程或少量白名单线程。
+3. 遇到 `OutOfMemoryError` 或 `StackOverflowError` 就跳过补采。其余情况也只在预算允许时补采主线程或少量白名单线程。
 4. 限制 frame 数、cause 深度、suppressed 数量和总字节数。
 5. 在 `finally` 中委托安装前保存的 default handler，让 Android 的上报与进程终止链继续执行。
 
@@ -671,11 +695,13 @@ OOM 路径需要把操作压到最少。`getAllStackTraces()` 会创建 `Map` �
 
 按设备版本维护偏移只会增加脆弱性，已损坏的进程也当不成可信的调试目标。采样 profiler 可以在受控挂起点完成 Java unwind（调用栈回溯）。同一逻辑换到任意 fatal signal 中就未必安全。
 
-Android 8 的 debuggerd handler 会先创建一个与故障进程共享地址空间的辅助线程；该线程再创建子进程，并按进程位数 `exec` [`/system/bin/crash_dump32` 或 `crash_dump64`](https://android.googlesource.com/platform/system/core/+/refs/tags/android-8.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)。`exec` 会用指定程序替换子进程当前执行的程序映像。随后 `crash_dump` 连接负责接收保存 tombstone 的 tombstoned（接收并保存系统 tombstone 的守护进程）并生成诊断数据。系统 tombstone 至少包含崩溃线程寄存器、进程虚拟内存映射 maps（进程虚拟内存映射）和进程内各线程的 Native backtrace。
+Android 8 起，系统按需启动 `crash_dump32` 或 `crash_dump64`。在 [Android 8 的实现](https://android.googlesource.com/platform/system/core/+/refs/tags/android-8.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)中，辅助线程与故障进程共享地址空间，再创建子进程执行 `crash_dump`。可执行文件的路径不能写死，[Android 17 的实现](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)会按构建配置选择路径。
+
+`crash_dump` 连接负责接收转储的守护进程 tombstoned。完整的 tombstone 通常包含崩溃线程寄存器、进程虚拟内存映射和各线程的 Native 回溯。如果调试器已经附加到目标进程，系统转储可能失败。
 
 能否识别托管代码帧取决于运行时与回溯器可获得的信息；采集端要把它与 ART SIGQUIT 的 Java monitor dump 区分开；Java monitor owner 仍以后者为准。
 
-普通应用应保留 debuggerd 的 signal 链。Android 12 / API 31 起，应用可在下次启动查询 `ApplicationExitInfo.REASON_CRASH_NATIVE`，并从 `getTraceInputStream()` 读取 tombstone protobuf（二进制结构化格式）；protobuf 是 Protocol Buffers 的二进制序列化格式，要按二进制解析。Native 栈回溯、符号化与系统 signal/debuggerd 链路统一见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
+普通应用应保留 debuggerd 的信号处理链。API 30 起可在下次启动查询 `ApplicationExitInfo.REASON_CRASH_NATIVE`。到 Android 12（API 31）才可以尝试从 `getTraceInputStream()` 读取 tombstone，格式是 Protocol Buffers 二进制数据，流也可能为空。详见 [20.3 Native Crash、堆栈回溯与符号化](03-native-crash-unwinding-symbolication.md)。
 
 #### 4.3 ANR：系统 trace 与事前采样互补
 
@@ -685,7 +711,7 @@ Android 8 的 debuggerd handler 会先创建一个与故障进程共享地址空
 
 - trace 位于独立的全局循环存储，可能被后续记录覆盖，所以流可以为 `null`；
 - 进程发生 ANR 后若恢复、后来因别的原因退出，该退出记录仍可能带有早先 ANR trace；
-- trace 抓取可能晚于阻塞点。`nativePollOnce()` 表示 Looper 正在等待事件，主线程此前是否一直空闲，要另找依据；
+- trace 可能抓晚了。`nativePollOnce()` 说明采样落在 Looper 轮询路径上，单凭这个栈帧无法判断主线程此前是否空闲。先查 ANR 类型，再对照更早的主线程样本和调度记录；
 - 系统 trace 缺失时，单个 crash handler 或单次主线程栈补不出完整 ANR 因果。
 
 端侧 watchdog 可以在正常 Java 环境中定期或按触发条件采集主线程栈，并在持续卡顿期间保留少量连续样本。它能补充“阻塞从何时开始、栈是否变化”，却没有 system_server 掌握的输入分发、广播、Service 或 ContentProvider 超时上下文，只能标记为疑似卡顿或疑似 ANR。系统侧方法见 [ANR 分析](../../part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md)。
@@ -694,12 +720,12 @@ Android 8 的 debuggerd handler 会先创建一个与故障进程共享地址空
 
 旧进程死亡后，旧 ART 的线程、Java 对象或 monitor，新的应用进程已访问不到。重启后我们要做的是：
 
-1. 查询 `ApplicationExitInfo`，按时间、进程名、PID（进程 ID）、reason 和 status 去重。
+1. API 30 起查询 `ApplicationExitInfo`，按时间、进程名、PID、reason 和 status 去重。API 29 只能另找本地或进程外证据。
 2. 区分 ANR 文本 trace 与 API 31+ Native tombstone protobuf，前者按文本、后者按二进制解析。
 3. 用进程启动时生成的 `process_start_id`（本次进程生命周期的唯一标识）关联 Crash 前 breadcrumb、资源水位和业务阶段。
 4. 保存“系统记录”“端侧预判”“服务端推断”三种来源，不用一个字段混写。
 
-没有拿到 trace 时，应记录缺失原因和采集版本。退出时间附近的一条普通日志只能作为旁证，写不成“完整线程现场”。
+没有拿到 trace 时，记录采集版本和实际结果，例如流为空、读取失败或内容截断。只拿到 `null` 时无法区分从未生成和已被覆盖。退出时间附近的一条普通日志只能作为旁证。
 
 ### 5. 锁等待分析：先确认等待类型
 
@@ -717,10 +743,10 @@ AQS（AbstractQueuedSynchronizer）是 `ReentrantLock` 等并发工具使用的�
 | --- | --- | --- | --- |
 | `BLOCKED` + `waiting to lock` | `synchronized` 进入对象 monitor | 通常可以，dump 可给 `held by thread N` | owner 的栈、持锁栈帧、等待链 |
 | `WAITING` + `Object.wait()` | monitor 的等待集合 | 不能把等待对象当成当前 owner；调用者已释放 monitor | 谁负责 `notify/notifyAll`、条件是否可能成立 |
-| `WAITING/TIMED_WAITING` + `LockSupport.park()` | AQS、`ReentrantLock`、`Condition` | 不属于 ART monitor owner 模型 | AQS 队列、业务锁对象、重复样本或锁事件记录 |
+| `WAITING/TIMED_WAITING` + `park()` 或限时的 `parkNanos()`、`parkUntil()` | AQS、`ReentrantLock`、`Condition` | 不属于 ART monitor owner 模型 | AQS 队列、业务锁对象、重复样本或锁事件记录 |
 | native `futex_wait*` | `pthread_mutex`、condvar（条件变量）或其他 futex 用户 | 不能 | Native 栈、锁事件记录、调度时间线 |
-| `BinderProxy.transact*` | 同步 Binder IPC 等待回复 | 不能 | 客户端请求、服务端线程与后续等待 |
-| `nativePollOnce()` / `epoll_wait()` | Looper 或事件循环等待事件 | 通常没有需要修复的 owner | 是否有到期消息、trace 是否抓晚 |
+| `BinderProxy.transact*` | Binder IPC，可能是同步调用，也可能是单向调用 | 不能 | 先核对 `FLAG_ONEWAY`；同步调用再追服务端线程与回复 |
+| `nativePollOnce()` / `epoll_wait()` | Looper 轮询或等待事件 | 通常没有需要修复的 owner | 是否有到期消息、trace 是否抓晚 |
 
 `ReentrantLock` 底层可能使用 park/futex，它和对象 monitor 是两回事。Native mutex 同样在 ART monitor 表之外。内核的 `futex_wait` 只说明线程进入某个 futex 竞争等待。它对应哪一把上层锁、owner 是谁，都要靠 native/Java 栈和事件去关联。
 
@@ -731,7 +757,7 @@ wait-for graph（等待关系图）以线程为节点，以“等待者正在等
 
 一个可用的判断流程是：
 
-1. 在同一份 dump 内按 Java `tid` 关联 waiter 与 owner。
+1. 在同一份 dump 内按 ART `tid` 关联 waiter 与 owner。
 2. 核对 waiter 等待的对象标识与 owner 的 `locked` 对象是否一致。
 3. 继续检查 owner 是否又 `waiting to lock` 另一把 monitor。
 4. 出现循环等待时，用第二份样本或 Perfetto 再确认；各线程快照没有严格的同时性。
@@ -743,13 +769,13 @@ wait-for graph（等待关系图）以线程为节点，以“等待者正在等
 
 堆栈回答“采样时在哪里”，trace 回答“持续多久、期间怎样变化”。我们用的工具是 Perfetto，Android 的系统级 trace 采集与分析工具：trace 里的 slice 是带开始时间和持续时间的区间事件，data source 是配置中指定的数据生产来源，PerfettoSQL 则是查询 Perfetto trace 的 SQL 方言。按问题类型可以这样选：
 
-- Java monitor：采集包含 ART monitor-contention slice 的 Perfetto trace，导入 [`android.monitor_contention` PerfettoSQL 模块](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/monitor_contention.sql)，再查询 `android_monitor_contention` 表中的 waiter、owner、双方方法和等待时长。模块名是 SQL 导入入口，不是 trace 配置里的 data source 名。
+- Java monitor：采集包含 ART 锁竞争事件的 trace，导入 [`android.monitor_contention` 模块](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/monitor_contention.sql)。在 `android_monitor_contention` 表里，`blocked_thread_tid` 是等待者，`blocking_tid` 是从事件名提取的持锁线程号。两者按 Linux 线程号与 `sysTid` 关联。Android 14 之前的事件可能缺少持锁线程号。模块名是 SQL 导入入口，不是采集配置里的 data source。
 - 线程调度：查看 `sched_switch`（内核线程切换事件）和线程状态，确认 owner 正在运行、等待 CPU，还是已经睡眠。
 - Binder：关联 transaction 与 reply，沿同步 IPC 进入服务端线程。
 - Native 锁：结合 Native 调用栈、futex wait 和应用或平台记录的锁事件。
 - 主线程长任务：结合 Looper/atrace slice、帧时间线和多次主线程栈。
 
-Perfetto 里查不到锁竞争事件时，竞争照样可能存在：trace 配置、采样窗口、设备实现和数据裁剪都会影响可见性。系统化的锁诊断见 [锁竞争与同步性能分析](../../part1-fundamentals/ch01-architecture/08-messagequeue-lock-contention.md)。
+查到竞争事件后，用 `blocked_method` 和 `blocking_method` 定位双方代码。`ts` 和 `dur` 给出这次竞争的时间区间，不能据此认定同一个线程全程持锁。查不到事件也不能排除竞争：采集配置、时间窗口、设备实现和数据裁剪都会影响结果。详见 [锁竞争与同步性能分析](../../part1-fundamentals/ch01-architecture/08-messagequeue-lock-contention.md)。
 
 <!-- gracker-diagram: a208-13-lock-timeline -->
 ![等待时长、持锁区间与 CPU 调度分别取证](../../assets/diagrams/ch20/a208-13-lock-timeline.png)
@@ -797,7 +823,9 @@ Perfetto 里查不到锁竞争事件时，竞争照样可能存在：trace 配�
 | Android 8 / API 26 | Native crash 进入按需启动的 `crash_dump32/64` 架构；普通应用仍不能读取系统 tombstone 目录 |
 | Android 11 / API 30 | `ApplicationExitInfo` 与历史退出查询公开，可在 trace 尚未被覆盖时读取 ANR 记录 |
 | Android 12 / API 31 | `REASON_CRASH_NATIVE` 的 trace stream 可返回 tombstone protobuf |
-| Android 17 / API 37 | 源码锚点；公开 `Thread` API 仍不给普通应用 monitor owner 或原子全线程快照 |
+| Android 13 / API 33 | 新增 `REASON_FREEZER` |
+| Android 14 / API 34 | 包状态变化与包更新有各自的退出原因 |
+| Android 17 / API 37 | `getAnrInfo()` 可提供结构化 ANR 信息；公开 `Thread` API 仍不给普通应用 monitor owner 或原子全线程快照 |
 
 Java monitor 的解释到 ART 为止，套不到内核上：`android17-6.18-2026-06_r6` 的 scheduler/futex 记录用来说明线程为何睡眠或迟迟未运行；`synchronized` 对象、held lock 与 owner 的解释仍以 `android-17.0.0_r1` 的 ART dump 为准。
 
@@ -826,11 +854,11 @@ Java monitor 的解释到 ART 为止，套不到内核上：`android17-6.18-2026
 - [ ] OOM 与 `StackOverflowError` 不执行全线程 `Map`、压缩或数据库事务。
 - [ ] 正常期线程采样限制线程数、frame 数、总字节和会话频率。
 - [ ] Native handler 不调用 JNI、Java、私有 ART、allocator 或普通 mutex。
-- [ ] Native crash 后能保留系统 tombstone，API 31+ 按 protobuf 读取。
+- [ ] Native Crash 保留系统转储路径；API 31+ 能处理 tombstone protobuf、空流和读取失败。
 - [ ] ANR trace 与端侧 watchdog 样本分别标明系统记录和疑似事件。
 - [ ] `waiting to lock`、`waiting on`、park、Binder 和 futex 使用不同解释。
-- [ ] wait-for graph 使用 Java `tid`，并通过重复样本或 Perfetto 确认循环等待。
-- [ ] 无 trace、截断、读取失败和被覆盖都作为明确结果上报。
+- [ ] wait-for graph 使用 ART `tid`，并通过重复样本或 Perfetto 确认循环等待。
+- [ ] 分别记录空流、截断和读取失败；有独立证据时才标记为已覆盖。
 
 ### 常见误判
 
@@ -843,15 +871,15 @@ Java monitor 的解释到 ART 为止，套不到内核上：`android17-6.18-2026
 | Native Crash 时直接调用 ART `ThreadList::ForEach()` 更完整 | 私有 ABI、运行时锁和对象分配在 fatal signal 下都不安全 |
 | SIGQUIT 会逐个 signal 所有 Java 线程 | ART SignalCatcher 用 `sigwaitinfo64()` 接收，再通过 checkpoint 组织线程 dump |
 | 公开 `StackTraceElement[]` 能看到锁 owner | 普通公开栈没有 blocked/held object；详细注解来自 ART/platform 私有路径 |
-| `WAITING` 就是等某线程持锁 | `Object.wait()` 已释放 monitor；park、Binder、I/O 也可表现为等待 |
+| `WAITING` 就是等某线程持锁 | `Object.wait()` 在等待期间释放目标 monitor，`park()` 也可能表现为 `WAITING`。Binder 和 I/O 是否阻塞，要另看调用栈和调度状态 |
 | 一个 `futex_wait` frame 就能定位 Java 锁 | futex 是底层等待原语，还要用 native/Java 栈和事件关联语义 |
 | 单次线程 dump 能证明死锁和等待时长 | 它只是一组时间接近的快照；循环等待与持续时间应由重复样本或 trace 确认 |
 | Crash handler 返回后继续运行能保住用户数据 | 未捕获异常后的共享状态不可依赖，还会截断 Android 的报告与终止链 |
-| `ApplicationExitInfo` 一定带完整 trace | trace 可能缺失或被全局循环存储覆盖，类型也随退出原因不同 |
+| `ApplicationExitInfo` 一定带完整 trace | 流可为空；进程从 ANR 恢复后，早先的 trace 还可能附在其他退出原因的记录上 |
 
 ## Crash 恢复架构、SafeMode 与发布治理
 
-前两节解决的是故障当下怎么把记录留住。这一节处理另一半工作——进程已经终止，恢复只能发生在下一次启动。我们在启动早期判断这次失败是否属于反复出现的启动故障，再决定是否进入 SafeMode 受限模式、关闭哪些可疑模块、页面和进程降级到什么程度，并用分阶段发布控制新版本到达哪些设备。贯穿的原则是：当前进程里少做事，下次启动时多做判断。
+进程退出后，下次启动要先判断上一次失败发生在哪个阶段。同一个可选 SDK 连续阻断启动，可以考虑先跳过它；如果用户早已进入首页，稍后才在别的页面崩溃，就不该把这次退出算进启动循环。
 
 ### 全局异常捕获框架设计
 
@@ -866,7 +894,7 @@ Java monitor 的解释到 ART 为止，套不到内核上：`android17-6.18-2026
 flowchart LR
   A["Java 未捕获异常"] --> D["最小 crash envelope"]
   B["Native fatal signal"] --> D
-  C["系统 ANR / 异常退出"] --> E["ApplicationExitInfo"]
+  C["进程退出（包括部分 ANR）"] -->|API 30 起，若有记录| E["ApplicationExitInfo"]
   D --> F["交还平台退出路径"]
   F --> G["下次进程启动"]
   E --> G
@@ -884,7 +912,7 @@ Crash handler（未捕获异常处理器）所在的左半段只适合做有上�
 
 #### Java 未捕获异常入口
 
-[`RuntimeInit.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java) 在 `commonInit()` 中安装的两个入口见本章「默认致命异常处理链」，这里补上应用侧要保留的约束：`LoggingHandler` 通过 `RuntimeHooks.setUncaughtExceptionPreHandler()` 注册为 pre-handler（前置处理器，在默认未捕获异常处理器之前运行），应用换不掉它。
+[`RuntimeInit.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java) 在 `commonInit()` 中安装的两个入口见本章「默认致命异常处理链」，这里补上应用侧要保留的约束：`LoggingHandler` 通过 `RuntimeHooks.setUncaughtExceptionPreHandler()` 注册为 pre-handler（前置处理器，在默认未捕获异常处理器之前运行），应用不能通过公开 API 替换它。
 
 应用或 Crash SDK 替换默认处理器时，要保存替换前的处理器，并在自己的最小记录结束后调用它。不再调用默认处理器，会改变系统对 fatal 异常的处理：可能留下状态损坏的进程，也会绕过 `KillApplicationHandler` 向 ActivityManager 报告并终止进程的默认路径。
 
@@ -905,17 +933,15 @@ Native signal handler 的限制比 Java 处理器更严格。`SIGSEGV`、`SIGABR
 
 #### 协程异常在统一上报模型中的位置
 
-Kotlin 协程改变异常的传播位置，却没有增加一种 Android 进程退出原因。未处理异常到达线程的未捕获异常处理器时，仍按 Java Crash 进入 `RuntimeInit`。在业务层被捕获并转为失败状态时，它只是一条业务错误或 non-fatal（已捕获上报、不结束进程）记录。
-
-因此，我们在统一上报模型里区分这几类事件：
+协程改变了异常的传播路径。我们按异常最后有没有导致进程退出统计 Crash，不能只数处理器回调。业务层已经处理并转成页面状态的错误，可以单独记为 non-fatal。
 
 | 事件 | 进程是否必然退出 | 进入稳定性 Crash 指标 |
 |---|---|---|
-| Java/Kotlin 未捕获异常到达默认 handler | 是 | 是 |
-| Native fatal signal | 通常是 | 是 |
-| `async` 的异常被 `await()` 捕获 | 否 | 否，按业务错误统计 |
-| `CancellationException` | 否 | 否 |
-| `CoroutineExceptionHandler` 收到根协程未处理异常 | 取决于平台如何继续传播 | 只有进入线程未捕获异常处理器并导致退出时才算 Crash |
+| Java/Kotlin 异常到达平台 `KillApplicationHandler` | 平台执行终止逻辑 | 是 |
+| Native fatal signal | 通常是 | 发生致命退出时计入 |
+| `await()` 抛出的异常被调用方捕获 | 还要检查普通父 `Job` 的失败是否继续向外传播 | 只在最终导致进程崩溃时计入，不重复计数 |
+| 正常协程取消（`CancellationException`） | 否 | 否 |
+| 协程上下文中的 `CoroutineExceptionHandler` 正常返回 | 该次报告到此结束 | 否，处理器收到异常不等于进程崩溃 |
 
 #### 最小崩溃记录（crash envelope）的字段选择
 
@@ -930,7 +956,7 @@ Kotlin 协程改变异常的传播位置，却没有增加一种 Android 进程�
 | 当前页面、功能开关版本的短标识 | 判断故障范围 |
 | 完整长度、格式版本、校验值 | 下次启动识别 partial（只写入一部分的残缺）文件 |
 
-账号、访问令牌（Token）、URL 查询参数、用户输入和完整 Intent 都不要写进 Crash 文件。`ActivityManager.setProcessStateSummary()`（API 30+）可以向后续 `ApplicationExitInfo` 附带最多 128 字节的非敏感状态，但系统可能限制过于频繁的调用；它适合写版本、`process_start_id` 和阶段标识，不适合频繁同步页面状态。
+账号、访问令牌、URL 查询参数、用户输入和完整 Intent 都不要写进 Crash 文件。API 30 起，`ActivityManager.setProcessStateSummary()` 允许当前进程附带最多 128 字节的非敏感诊断数据。只在关键阶段更新，别用它恢复 UI。系统可能限流，调用过于频繁可能抛出 `RuntimeException`。Android 17 上超过长度限制会抛出 `IllegalArgumentException`。
 
 ### Crash 文件的持久化
 
@@ -938,28 +964,32 @@ Kotlin 协程改变异常的传播位置，却没有增加一种 Android 进程�
 
 崩溃记录最终要写到文件系统里，这一步我们直接看平台自己的写法。AOSP 的 [`AtomicFile.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/util/AtomicFile.java) 采用 `.new` 文件：
 
-1. `startWrite()` 打开新文件；
+1. `startWrite()` 打开新文件。不要自行关闭返回的流，写完后按成败调用下面两个方法之一；
 2. `finishWrite()` 调用 `FileUtils.sync()`，关闭后重命名为目标文件；
 3. `failWrite()` 同步、关闭并删除 `.new`。
 
-这能让读取者在旧完整版本与新完整版本之间选择，避免直接覆盖目标文件留下半截内容。实现没有对父目录执行 `fsync`（把缓冲中的文件或目录元数据写向存储），所以掉电条件下它给不了严格的事务保证。应用若要求重命名后的目录项也尽量持久化，可通过公开的 `android.system.Os.open()`、`Os.fsync()` 和 `Os.close()` 处理父目录的 file descriptor。还要按文件系统能力处理失败，各设备表现未必一致。
+`AtomicFile`（API 17 起）解决的是单文件替换，不提供线程或跨进程锁。调用方必须串行读写。Android 17 的 `finishWrite()` 遇到同步失败会记日志并继续，重命名失败也只记日志。方法正常返回不能证明新内容已经持久化，下次启动仍要校验。
+
+这条路径没有对父目录执行 `fsync`，突然掉电时不能保证目录项已经持久化。需要进一步同步目录项时，可以在正常运行期用 `android.system.Os.open()` 打开父目录，调用 `Os.fsync()` 并在 `finally` 中用 `Os.close()` 关闭文件描述符。还要处理文件系统不支持或调用失败的情况。
 
 <!-- gracker-diagram: a208-16-atomic-file -->
 ![AtomicFile 解决单文件替换，掉电时给不了严格的事务保证](../../assets/diagrams/ch20/a208-16-atomic-file.png)
 
 图：文件还需长度、版本与校验；AtomicFile 没有父目录 fsync，也不提供线程或跨进程锁。
 
-文件协议本身还要包含 magic（固定文件头，用来快速识别格式）、schema version（结构版本）、payload length（有效内容长度）、序号和校验值。下次启动扫描时：
+下表描述应用自己管理临时文件时的一种恢复协议。文件头至少要能识别格式、版本、有效内容长度、序号和校验值。不要照此接管 `AtomicFile` 的 `.new` 文件：当它和目标文件同时存在时，Android 17 的 `openRead()` 会尝试删除 `.new`。
 
 | 状态 | 处理 |
 |---|---|
 | `completed`（完成）且校验通过 | 消除重复记录后进入待上报队列 |
 | `completed` 但校验失败 | 标记为 `corrupt`（损坏），保留短摘要后隔离 |
-| `tmp/new`（临时文件）且完整 | 可按协议恢复为 `completed` |
-| `tmp/new` 不完整 | 记录 `partial`（残缺）计数后删除 |
+| 自有临时文件完整 | 确认写入者已退出且协议允许恢复后，转为 `completed` |
+| 自有临时文件不完整 | 确认写入已中断，记录 `partial`（残缺）计数后删除 |
 | 已上报 | 按保留周期清理 |
 
-AOSP [`DropBoxManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/DropBoxManagerService.java) 采用只尽力完成、不保证成功的轻量协议：临时文件关闭后直接重命名，没有额外 `fsync`（要求系统把缓冲中的文件或目录元数据写向存储）；服务启动扫描到 `.tmp` 时直接删除。
+系统 [`DropBoxManagerService`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/DropBoxManagerService.java) 关闭临时文件后通过重命名提交，初始化扫描时直接删除残留的 `.tmp`。这条提交路径没有额外的 `fsync`。
+
+[`getNextEntry()`](https://developer.android.com/reference/android/os/DropBoxManager#getNextEntry(java.lang.String,%20long)) 还受读取权限和使用情况访问权限约束。按公开契约，目标 API 低于 35 时读取需要 `READ_LOGS`，目标 API 35 起改用 `READ_DROPBOX_DATA`，还要满足 `PACKAGE_USAGE_STATS` 相关检查。读到的 `Entry` 用完必须关闭。
 
 [`ActivityManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java) 只有在 system_server 自身 Crash 的特定路径上才等待 DropBox 后台线程最多两秒。普通应用要从这些实现推导出“异步 Crash 上报一定来得及”，依据并不充分。
 
@@ -973,7 +1003,9 @@ Crash 文件属于应用私有诊断数据，我们同样要限制文件数量�
 
 ### ApplicationExitInfo 与应用采集的分工
 
-API 30 起，可以用 `ActivityManager.getHistoricalProcessExitReasons()` 查询近期进程退出记录，补充异常处理器没来得及写完的事件。用户强停、LMK 和包更新也可能留下退出记录，统计时要和 Crash 分开。
+API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 返回近期退出记录，时间从新到旧。历史记录数量有限。包名传 `null` 时会匹配调用方 UID 下的所有包，跨 UID 查询需要 `DUMP` 权限；用 `BIND_EXTERNAL_SERVICE` 绑定过的外部服务进程也可能出现在结果中。不能把第一条记录直接当成主进程上次启动的结果。
+
+Android 10（API 29）没有这组接口。应用只能依据已保存的启动标记、崩溃记录和其他可用证据判断。没有记录时保留未知状态。
 
 #### reason 分类与 SafeMode 处理
 
@@ -981,30 +1013,32 @@ API 30 起，可以用 `ActivityManager.getHistoricalProcessExitReasons()` 查�
 
 | 分类 | reason | SafeMode 处理 |
 |---|---|---|
-| 明确故障候选 | `REASON_CRASH`、`REASON_CRASH_NATIVE`、`REASON_ANR`、`REASON_INITIALIZATION_FAILURE` | 只有时间、进程和未完成 launch 同时匹配才计数 |
-| 通常不是应用缺陷 | `REASON_EXIT_SELF`、`REASON_USER_REQUESTED`、`REASON_USER_STOPPED`、`REASON_PACKAGE_UPDATED`、`REASON_PACKAGE_STATE_CHANGE`、`REASON_PERMISSION_CHANGE`、`REASON_FREEZER` | 不计入启动失败 |
+| 明确故障候选 | `REASON_CRASH`、`REASON_CRASH_NATIVE`、`REASON_ANR`、`REASON_INITIALIZATION_FAILURE` | 核对版本、进程、时间窗和未完成的启动标记，排除歧义并去重后再计数 |
+| 默认不按启动崩溃处理 | `REASON_EXIT_SELF`、`REASON_USER_REQUESTED`、`REASON_USER_STOPPED`、`REASON_PACKAGE_UPDATED`、`REASON_PACKAGE_STATE_CHANGE`、`REASON_PERMISSION_CHANGE`、`REASON_FREEZER` | 不计入启动失败 |
 | 资源或依赖变化 | `REASON_LOW_MEMORY`、`REASON_DEPENDENCY_DIED` | 单独统计，不直接触发代码降级 |
 | 需要更多证据 | `REASON_UNKNOWN`、`REASON_SIGNALED`、`REASON_EXCESSIVE_RESOURCE_USAGE`、`REASON_OTHER` | 结合公开的退出状态 `status`、进程重要级 `importance`、现场记录 `trace` 和本地最小崩溃记录判断 |
 
-部分设备不支持准确报告 `REASON_LOW_MEMORY`。官方 API 要求先检查 `ActivityManager.isLowMemoryKillReportSupported()`。不支持时，LMK 可能表现为 `REASON_SIGNALED` 与 `SIGKILL`。所以拿到 `SIGKILL` 时，LMK、系统或用户终止以及其他信号来源都有可能；要把它归到 Native Crash，还得另找依据。
+`REASON_FREEZER` 从 API 33 起可用。API 34 才把包更新和包状态变化分为 `REASON_PACKAGE_UPDATED`、`REASON_PACKAGE_STATE_CHANGE`。API 30～33 上，更新应用或改变组件状态导致的退出也可能记作 `REASON_USER_REQUESTED`，不能一律解释成用户强停。`REASON_USER_STOPPED` 则指多用户设备上的用户被停止。
 
-API 37 的 `ApplicationExitInfo.getAnrInfo()` 只在 `reason == REASON_ANR` 时可能返回结构化 `AnrInfo`；该返回值仍需判空，其他 reason 返回 `null`。`getDescription()` 是面向人的不稳定文本，长期分类协议要以结构化字段为准。
+先用 `ActivityManager.isLowMemoryKillReportSupported()` 检查设备能否单独报告 LMK。不支持时，LMK 会表现为 `REASON_SIGNALED` 和 `getStatus() == OsConstants.SIGKILL`。反过来，单凭 `SIGKILL` 确认不了 LMK，也不能算作 Native Crash。
+
+`ApplicationExitInfo.getAnrInfo()` 从 API 37 起公开。Android 17 源码中它标有 `@FlaggedApi(Flags.FLAG_INCLUDE_ANR_INFO)`。只有 `reason == REASON_ANR` 时才可能返回结构化 `AnrInfo`，其他原因返回 `null`。即使是 ANR，也要处理没有详情的情况。`getDescription()` 是面向人的不稳定文本，长期分类协议要以结构化字段为准。
 
 
 #### 历史记录的容量与持久化时机
 
 AOSP 的 [`AppExitInfoTracker.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java) 和系统资源默认值 [`config.xml`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/res/res/values/config.xml) 给出两个实现细节：
 
-- `APP_EXIT_INFO_PERSIST_INTERVAL` 为 30 分钟；
-- `config_app_exit_info_history_list_size` 的 AOSP 默认值为每包 16 条。
+- 普通写盘请求按 `APP_EXIT_INFO_PERSIST_INTERVAL` 延迟 30 分钟调度，已有待执行任务时合并请求。要求立即持久化的路径可以提前调度；
+- `config_app_exit_info_history_list_size` 默认为 16。系统按包名和 UID 找到对应的历史记录容器，超过容量时移除时间戳最早的记录。
 
-这两个数字来自实现取值，公开 API 并未承诺。历史容量来自系统资源，厂商可以调整。30 分钟表示 Android 核心系统进程 system_server 限制内存状态写入磁盘频率的周期，应用查询不必等满 30 分钟。若设备在写盘前重启，近期记录可能丢失，所以我们仍要保留自己的小型 launch marker（记录一次启动是否走到成功点）与最小崩溃记录。
+这两个数字来自实现取值，公开 API 并未承诺。历史容量来自系统资源，厂商可以调整。查询读取的是已有记录，不必等满 30 分钟。若设备在写盘前重启，近期记录可能丢失，所以我们仍要保留自己的小型 launch marker（记录一次启动是否走到成功点）与最小崩溃记录。
 
 `getTraceInputStream()` 同样允许为空。API 30 起可能返回 ANR trace，API 31 起 `REASON_CRASH_NATIVE` 可能返回 tombstone 的 protobuf 数据。底层 trace 使用全局环形缓冲，只保留有限的近期条目，可能被其他应用的新记录覆盖；该方法允许返回 `null`，读取时也可能抛出 `IOException`。
 
 #### 退出记录与启动尝试的关联
 
-仅判断“历史列表里存在一个 Crash”，会把几天前的故障归到本次启动。要关联到本次启动，我们至少检查：
+要判断上一次启动是否失败，先保留那次启动的标记，再从退出历史里筛选候选。否则，同一进程几天前的故障也可能被算进这次启动。至少检查以下条件：
 
 - `processName` 与本地启动标记一致；
 - 退出时间戳位于启动开始之后、成功标记之前或允许的短窗口内；
@@ -1012,42 +1046,51 @@ AOSP 的 [`AppExitInfoTracker.java`](https://android.googlesource.com/platform/f
 - 同一退出记录只匹配一次；
 - 已经写入 `launch_success` 的运行期 Crash 不计作启动循环。
 
-下一段示意代码只演示 exit reason 与 launch 的相关性，不负责持久化：
+下面的 Kotlin 片段只筛选有进程摘要可核对的系统记录。`PreviousLaunch` 和 `ExitSample` 是应用自定义的数据类型。API 30 起，把 `ApplicationExitInfo` 中的字段映射到 `ExitSample`，其中 `processStartId` 由应用从已校验版本的摘要中解出。摘要缺失、解析失败或版本不符时传 `null`。
 
 ```kotlin
 data class PreviousLaunch(
     val processName: String,
+    val processStartId: String,
     val startedAtEpochMs: Long,
-    val state: LaunchState,
-    val hasLocalFatalEnvelope: Boolean,
+    val unfinished: Boolean,
 )
 
-fun isCorrelatedStartupFailure(
-    launch: PreviousLaunch,
-    exit: ApplicationExitInfo?,
+data class ExitSample(
+    val processName: String,
+    val processStartId: String?,
+    val timestamp: Long,
+    val reason: Int,
+)
+
+fun startupExitCandidate(
+    launch: PreviousLaunch?,
+    exits: List<ExitSample>,
     startupWindowMs: Long,
-): Boolean {
-    if (launch.state != LaunchState.ATTEMPTED) return false
+): ExitSample? {
+    if (launch == null || !launch.unfinished || launch.processStartId.isBlank()) return null
+    if (launch.startedAtEpochMs < 0L || startupWindowMs < 0L) return null
 
-    if (exit == null) {
-        return launch.hasLocalFatalEnvelope
-    }
-    if (exit.processName != launch.processName) return false
-
-    val delayMs = exit.timestamp - launch.startedAtEpochMs
-    if (delayMs !in 0..startupWindowMs) return false
+    val exit = exits.singleOrNull {
+        it.processName == launch.processName &&
+            it.processStartId == launch.processStartId &&
+            it.timestamp >= launch.startedAtEpochMs &&
+            it.timestamp - launch.startedAtEpochMs <= startupWindowMs
+    } ?: return null
 
     return when (exit.reason) {
         ApplicationExitInfo.REASON_CRASH,
         ApplicationExitInfo.REASON_CRASH_NATIVE,
         ApplicationExitInfo.REASON_ANR,
-        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> true
-        else -> false
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> exit
+        else -> null
     }
 }
 ```
 
-启动标记缺失要当作未知状态，而非失败：首次安装、数据被清理或写入尚未开始都会出现这种状态。只有“未完成的启动标记 + 相关系统记录”或“未完成的启动标记 + 本地 fatal 最小记录”才形成一次启动失败的依据。生产代码还要持久化已经匹配过的退出记录标识，避免重复计数，并处理系统时间变化。
+举个例子：同名进程接连启动了两次，两条记录都落在时间窗内。先按旧启动标记里的 `processStartId` 排除另一次启动；如果仍有多条匹配记录，就先不计数，不能只挑出其中的 Crash。返回 `null` 也不代表启动成功。摘要缺失时，还可以核对同一次未完成启动留下的本地 fatal 记录。
+
+累加失败次数前，还要排除时钟异常、跨版本和已消费的记录。把匹配结果和 `launch_id` 一起持久化，同一次失败即使有系统记录和本地记录，也只计一次。首次安装、数据清理或写入中断都可能让启动标记缺失，缺少标记时按未知处理。
 
 
 ### 安全气囊（SafeMode）机制
@@ -1089,7 +1132,7 @@ stateDiagram-v2
 
 阈值要按启动量、故障代价和误触发成本选择。阈值可以由远程配置更新，但启动时只能依赖已经校验并缓存到本地的配置。正在崩溃循环的设备常常拉取不到网络。本地保守默认值必须独立可用。
 
-启动标记的写入位置要早于可选 SDK 和动态业务容器。若应用支持 Direct Boot（设备重启后、用户首次解锁前也能运行部分组件），还要明确标记存放在 device-protected storage（解锁前可读）还是 credential-protected storage（解锁后可读）的存储域。用户尚未解锁时，要避免误读另一存储域的旧状态。
+启动标记的写入位置要早于可选 SDK 和动态业务容器。应用默认不会在 Direct Boot（设备重启后、用户首次解锁前）运行。若某些组件需要在此时启动，只把解锁前必需的非敏感标记放进 device-protected storage。私人数据和其余记录应留在解锁后才可用的 credential-protected storage。读取租约时要区分这两个存储域。
 
 #### 分级动作
 
@@ -1107,7 +1150,7 @@ stateDiagram-v2
 
 #### 退出与防振荡
 
-退出 SafeMode 可由新版本安装、已签名的本地修复配置、问题模块被关闭，或一组成功试运行触发。我们每次只恢复一组依赖，失败后回到上一个已知可用状态。
+版本更新、已签名的修复配置生效或问题模块被关闭后，可以从 SafeMode 转入试运行。我们每次只恢复一组依赖，失败就退回上一个可用状态。只有试运行满足健康启动条件才恢复正常模式。
 
 需要额外限制：
 
@@ -1120,7 +1163,7 @@ stateDiagram-v2
 
 启动租约（`LaunchLease`）是一份带版本、进程和阶段的短记录，用来说明某次启动进行到了哪里。
 
-一个残留的启动标记只说明上一次没有走到成功点。用户强停、LMK、设备重启、覆盖安装、并发进程写入和文件提交中断都可能留下相同状态，单凭它认定 Crash 依据不足。我们把 SafeMode 的数据按下面三类分开：
+一个残留的启动标记只说明没有读到上一次成功的记录。用户强停、LMK、设备重启、覆盖安装、并发进程写入和文件提交中断都可能留下相同状态，单凭它认定 Crash 依据不足。我们把 SafeMode 的数据按下面三类分开：
 
 | 数据 | 回答的问题 | 保存边界 |
 |---|---|---|
@@ -1128,29 +1171,29 @@ stateDiagram-v2
 | `FailureOccurrence`（一次失败证据） | 哪个退出证据能与该启动关联 | 有数量、时间和隐私上限 |
 | `DegradationPlan`（降级计划） | 下次启动跳过哪些模块 | 按模块、页面、进程和版本限定 |
 
-启动租约可按 `LAUNCHING → PROCESS_READY → INTERACTIVE → PROBATION → HEALTHY` 推进。入口必须先读取旧租约，再写入本轮 `launchId`；若先覆盖文件，上一轮阶段和时间窗都会丢失。
+例如，可以把一次启动的阶段记为 `LAUNCHING → PROCESS_READY → INTERACTIVE → PROBATION → HEALTHY`。这是应用自定义的进度记录，和上面跨多次启动的 SafeMode 状态分开保存。先读取旧租约，再写入这次启动的 `launchId`，否则就丢了上次启动的阶段和时间窗。
 
-租约至少保存 schema 版本、`versionCode`、安装时间、进程角色、随机 `launchId`、大致启动入口、系统日历时间、`elapsedRealtime`、boot sequence（本次开机的标识）、阶段和 plan ID（降级计划标识）。不要保存 URL、账号或 Intent 参数。
+租约至少保存 schema 版本、`versionCode`、安装时间、进程角色、随机 `launchId`、`process_start_id`、大致启动入口、系统日历时间、`elapsedRealtime`、boot sequence（本次开机的标识）、阶段和 plan ID（降级计划标识）。不要保存 URL、账号或 Intent 参数。
 
 `ApplicationExitInfo.getTimestamp()` 使用系统日历时间，`elapsedRealtime()` 只适合同一次开机内计算时长，两者不可直接相减。开机标识变化、`elapsedRealtime` 倒退或系统日历时间偏移异常时，应降低置信度并停止累加失败次数。
 
-`AtomicFile` 可以让单文件保持旧版或新版可读，但不提供线程锁和跨进程锁。单进程仍需串行读写。多进程应使用 `lease-main`、`lease-push`、`lease-web` 等独立文件，再指定一个汇总进程统一处理。格式还要有版本、长度上限、校验和与损坏文件隔离，读不到时按保守默认值运行。
+即使用 `AtomicFile` 替换租约，同一文件的读写也要串行。多进程应使用 `lease-main`、`lease-push`、`lease-web` 等独立文件，再指定一个汇总进程统一处理。格式还要有版本、长度上限、校验和与损坏文件隔离，读不到时按保守默认值运行。
 
 <!-- gracker-diagram: a208-20-launch-lease -->
-![先读取上一轮租约，再建立本轮启动身份](../../assets/diagrams/ch20/a208-20-launch-lease.png)
+![先读取上次启动的租约，再记录这次启动的标识](../../assets/diagrams/ch20/a208-20-launch-lease.png)
 
-图：若先覆盖旧文件就会丢失上一轮阶段；wall clock、elapsedRealtime 和开机标识分别保存，多进程各写独立租约。
+图：若先覆盖旧文件就会丢失上次启动的阶段；wall clock、elapsedRealtime 和开机标识分别保存，多进程各写独立租约。
 
 #### 两阶段记录核对
 
 我们把 SafeMode 决策分成快速路径和补全路径：
 
 1. **快速路径**只读取此前已经确认的本地失败样本，在可选 SDK、插件和 WebView 预热之前选择计划。单独残留的 `LAUNCHING` 只允许触发低风险动作，例如推迟非必要预热。
-2. **补全路径**在启动后查询 `ApplicationExitInfo`，按进程、时间窗、版本、旧租约阶段、本地 fatal 最小记录和已消费标识关联上一轮退出。先筛选进程、时间等元数据，再在后台限量读取 trace；trace 为空时，ANR 或 Native Crash 也仍可能存在。
+2. **补全路径**在 API 30 及以上设备启动应用后查询 `ApplicationExitInfo`，按进程、时间窗、版本、旧租约阶段、本地 fatal 最小记录和已消费标识关联上次退出。先筛选进程、时间等元数据，再在后台限量读取 trace；trace 为空时，ANR 或 Native Crash 也仍可能存在。
 
 退出原因要分类处理：`REASON_CRASH`、`REASON_CRASH_NATIVE`、启动窗口内的 `REASON_ANR` 和 `REASON_INITIALIZATION_FAILURE` 在完成关联后可参与 crash loop（连续启动崩溃）判断。`REASON_LOW_MEMORY` 与过量资源进入资源保护。用户停止、包更新、权限变化和主动退出默认不增加 Crash 计数。`SIGKILL` 也不自动解释为 LMK。
 
-`ActivityManager.setProcessStateSummary()` 可附带最多 128 字节的关联摘要，适合保存格式版本、`launchId` 短哈希（由完整标识计算出的定长摘要）、进程角色、阶段和 plan ID。它保存的是关联摘要，UI 状态和隐私保护要另找机制；只在关键里程碑更新。
+`ActivityManager.setProcessStateSummary()` 可附带最多 128 字节的关联摘要，适合保存格式版本、构建标识、`process_start_id`、`launchId` 短哈希（由完整标识计算出的定长摘要）、进程角色、阶段和 plan ID。只在关键阶段更新，不能写入敏感数据。
 
 #### 多进程、版本和恢复计划
 
@@ -1207,13 +1250,13 @@ installationEpoch / versionCode / processRole / startupRoute / signature
 
 页面降级要在导航或页面状态切换处处理。兜底页保持依赖小：不加载广告、运行时加载页面或业务的动态容器、WebView、复杂图片管线和非必要分析 SDK。它至少提供可理解的错误说明、有限次数的重试、更新入口和反馈入口。
 
-Compose 没有通用的 Error Boundary（用备用 UI 替换异常的整段组件树），外围 `try/catch` 也换不来“在组合阶段捕获任意异常后继续生成 UI”的保证。数据加载异常应在协程和状态层转为错误状态；组合期间的编程错误仍可能导致进程 Crash。
+Compose 页面也要在协程和状态层把可恢复的数据加载异常转成错误状态。不要指望在外围包一层 `try/catch`，就能让出错的组合过程继续生成 UI。组合期间的编程错误仍可能导致进程 Crash。
 
 #### WebView renderer 退出
 
 系统 WebView renderer 由 WebView 提供方管理，不同于应用在 manifest 中声明的 `:web` 进程；应用在该渲染进程内安装不了自己的 Crash 处理器。API 26 起，[`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail)) 通知宿主清理受影响的 WebView。
 
-我们用下面的代码展示单个回调要完成的最小清理：
+下面是 `WebViewClient` 的回调片段，假设回调在创建该 WebView 的线程执行。上报、实例登记、重试预算和兜底页由应用实现，诊断上报不能阻塞或打断清理。
 
 ```kotlin
 override fun onRenderProcessGone(
@@ -1234,9 +1277,11 @@ override fun onRenderProcessGone(
 }
 ```
 
-同一个渲染进程可能服务多个 WebView，系统会为每个受影响实例分别调用回调。代码只清理参数给出的实例，同时确保 Activity、Fragment、适配器和 WebView 注册表不再持有它。第一次回调时其他 WebView 未必仍可用。返回 `false` 时，渲染进程崩溃会连带应用一起 Crash。渲染进程被系统结束时，应用也会被终止。
+一个渲染进程可能服务多个 WebView。系统会为每个受影响的实例分别调用回调，每次只清理传入的实例，不推断其他实例是否受影响。从视图层级移除它，清掉 Activity、Fragment、适配器和注册表里的引用，再在创建它的线程上调用 `destroy()`。销毁后不能再调用这个实例的任何方法。
 
-`didCrash() == false` 表示渲染进程被系统结束，常见背景是内存压力。仅凭该布尔值还断言不了 OOM。恢复策略要限制重建次数。持续内存压力下立即创建同样的 WebView，容易形成反复重建。[20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md) 专门讨论 WebView renderer OOM 恢复。
+返回 `true` 表示宿主已处理这次退出。默认实现返回 `false`。如果没有处理，渲染进程崩溃会导致宿主崩溃；渲染进程被系统结束时，宿主也会被系统结束。
+
+`didCrash() == false` 表示渲染进程被系统结束，常见背景是内存压力。仅凭该布尔值还断言不了 OOM。`rendererPriorityAtExit()` 是进程退出时的优先级，可能高于单个 WebView 请求的优先级。恢复策略要限制重建次数。持续内存压力下立即创建同样的 WebView，容易形成反复重建。[20.5 OOM、进程资源治理与 WebView Renderer 恢复](05-oom-webview-renderer-recovery.md) 专门讨论 WebView renderer OOM 恢复。
 
 <!-- gracker-diagram: a208-22-webview-recovery -->
 ![WebView renderer 退出是逐实例的页面恢复](../../assets/diagrams/ch20/a208-22-webview-recovery.png)
@@ -1257,12 +1302,14 @@ override fun onRenderProcessGone(
 - 通过 Google Play 发布更高 `versionCode` 的修复构建。需要恢复旧逻辑时，用已验证源码重建并提高版本号；
 - 启用已随 APK 交付的本地降级实现。
 
-“暂停 staged rollout（分阶段发布）”只阻止更多用户获得该版本，已安装的设备并不会自动退回旧包。恢复旧逻辑也需要发布更高版本号的新构建，见[Android 版本号与降级保护](https://developer.android.com/studio/publish/versioning)和[暂停分阶段发布的官方说明](https://support.google.com/googleplay/android-developer/answer/6346149?hl=en)。SafeMode 和服务端开关用于保护已经安装新版本的设备，新包用于修复代码。
+Google Play 的分阶段发布只适用于更新，不适用于首次发布。暂停后，Google Play 不再向其他用户分发这次更新，已更新的设备不会自动回退。要给这些设备恢复旧逻辑，通常需要用更高的 `versionCode` 发布修复包。发布期间可用 SafeMode 和服务端开关保护已经更新的用户。见[版本号与降级保护](https://developer.android.com/studio/publish/versioning)和[分阶段发布说明](https://support.google.com/googleplay/android-developer/answer/6346149?hl=en)。
 
 
 #### 热修复的分发渠道与安全限制
 
-热修复指不等待用户完整安装下一版本，直接调整已发布应用行为。Android 平台没有通用、无风险的应用热修复 API。对 Google Play 分发的应用，[Device and Network Abuse 政策](https://support.google.com/googleplay/android-developer/answer/16559646) 禁止从 Google Play 之外下载 dex、JAR 或 `.so` 等可执行代码来修改、替换或更新应用。该限制不适用于在虚拟机或解释器中运行、只间接访问 Android API 的代码，例如 WebView 中的 JavaScript；运行时加载的解释型代码仍不得帮助应用违反其他 Google Play 政策。
+热修复指不等用户安装完整新版本，就调整已发布应用的行为。对 Google Play 分发的应用，[Device and Network Abuse 政策](https://support.google.com/googleplay/android-developer/answer/16559646) 有两条限制：应用不得绕过 Google Play 的更新机制修改、替换或更新自身；应用和集成的 SDK 也不得从 Google Play 以外的来源下载 dex、JAR、`.so` 等可执行代码。
+
+政策列出的例外是运行在虚拟机或解释器中、通过它们间接访问 Android API 的代码，例如 WebView 中的 JavaScript。运行时加载的解释型代码仍不得让应用或 SDK 违反 Google Play 政策。
 
 因此，Play 应用的在线恢复手段我们优先选这几种：
 
@@ -1312,7 +1359,7 @@ override fun onRenderProcessGone(
 
 ## 小结
 
-回头看，Java Crash 治理的三段责任要连起来：正常运行期靠分层处理异常和有界采样保留记录，fatal 阶段委托 Android 默认终止链并避免高开销采集，下次启动再用 SafeMode、发布门禁和历史退出记录恢复。线程快照、锁等待和 Native tombstone 都是为这条链提供记录，原始 `Throwable` 和精确构建信息仍然是它们替代不了的主要依据。
+排查 Java Crash，先用原始 `Throwable` 和对应构建的映射文件定位报错，再看异常有没有走到平台终止逻辑。怀疑锁竞争时，用同一份 ART dump 找等待关系，用时间线核对持续时间。到了下次启动，还要把退出记录和那次启动的标记对上，才能决定是否需要跳过某个模块。
 
 ## 参考资料
 
@@ -1332,3 +1379,8 @@ override fun onRenderProcessGone(
 - [kotlinx.coroutines 1.11.0 Android 模块](https://github.com/Kotlin/kotlinx.coroutines/tree/1.11.0/ui/kotlinx-coroutines-android)
 - [Google Play Device and Network Abuse 政策](https://support.google.com/googleplay/android-developer/answer/16559646)
 - [signal-safety(7)：async-signal-safe 函数集合](https://man7.org/linux/man-pages/man7/signal-safety.7.html)
+- [AndroidX RecyclerView 的位置与失效条件](https://developer.android.com/reference/androidx/recyclerview/widget/RecyclerView.ViewHolder) · [Fragment 事务与状态丢失](https://developer.android.com/reference/androidx/fragment/app/FragmentTransaction) · [Lifecycle 2.4.0](https://developer.android.com/jetpack/androidx/releases/lifecycle#2.4.0)
+- [kotlinx.coroutines 1.11.0 的 `launch` 和 `async`](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/Builders.common.kt) · [`supervisorScope`](https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/Supervisor.kt) · [`runCatching`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/run-catching.html)
+- Android 17 [`ThreadPoolExecutor`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java) · [`FutureTask`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/FutureTask.java) · [ART 线程标识](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/thread.h)
+- [`AtomicFile` 写入契约](https://developer.android.com/reference/android/util/AtomicFile) · [`WebView.destroy()`](<https://developer.android.com/reference/android/webkit/WebView#destroy()>)
+- [`nativePollOnce` 与 ANR 取证](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs#nativepollonce) · [Direct Boot 存储域](https://developer.android.com/privacy-and-security/direct-boot)
