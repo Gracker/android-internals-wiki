@@ -24820,6 +24820,74 @@
       "summary": "SDK Runtime 退役状态和旧兼容路径的 DEX 加载条件不完整",
       "type": "sdk-runtime-lifecycle",
       "updated_at": "2026-12-18T10:56:25.522849+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "created_at": "2026-12-18T12:24:47.485626+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-120557-5edc6111",
+      "details": "核对两个 AAR、POM 和参数逻辑，区分回调、设备恢复与正式产物。",
+      "id": "aiw-16-5-benchmark141-listener-output",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-120557-20261218-120557-5edc6111-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
+      ],
+      "status": "open",
+      "summary": "Macrobenchmark 1.4.1 的 listener 类名与依赖不配套，快速模式不能验收 JSON。",
+      "type": "ci-configuration",
+      "updated_at": "2026-12-18T12:24:47.485626+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "created_at": "2026-12-18T12:24:47.571913+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-120557-5edc6111",
+      "details": "检查超时、缺少 TTFD 时的合并、按轮与按帧取样边界。",
+      "id": "aiw-16-5-benchmark141-missing-samples",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-120557-20261218-120557-5edc6111-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
+      ],
+      "status": "open",
+      "summary": "等待结果没有直接断言，启动单值的缺测可能使 JSON 与 trace 错位。",
+      "type": "measurement-validity",
+      "updated_at": "2026-12-18T12:24:47.571913+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "created_at": "2026-12-18T12:24:47.656462+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-120557-5edc6111",
+      "details": "检查 profileable、编译重置、锁频任务迁移、温控覆盖、ART 的取消回执和显示时间线。",
+      "id": "aiw-16-5-versioned-measurement-contract",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-120557-20261218-120557-5edc6111-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
+      ],
+      "status": "open",
+      "summary": "环境控制和编译配置缺少平台、库版本及恢复边界。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-18T12:24:47.656462+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "created_at": "2026-12-18T12:24:47.747553+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-120557-5edc6111",
+      "details": "区分文档建议与 SDK 校验，核对近实时数据覆盖。",
+      "id": "aiw-16-5-fpm-naming-sampling",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-120557-20261218-120557-5edc6111-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
+      ],
+      "status": "open",
+      "summary": "Firebase 两份文档的命名限制不一致，采样说明遗漏设备端限制。",
+      "type": "source-conflict",
+      "updated_at": "2026-12-18T12:24:47.747553+08:00"
     }
   ],
   "schema_version": 1
