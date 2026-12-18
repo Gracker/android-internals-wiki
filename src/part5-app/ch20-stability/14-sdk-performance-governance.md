@@ -109,7 +109,7 @@ sources:
 
 ## 1. 先定义“SDK”，再讨论数量
 
-治理的第一步是把“SDK”定义清楚：它并不只是一份 AAR。一次商业能力接入可能同时带来：
+治理的第一步是把“SDK”定义清楚。一份 AAR 只是制品本身，一次商业能力接入可能同时带来：
 
 - 多个 Maven artifact（以 groupId、artifactId 和版本区分的独立发布单元），以及它们继续引入的传递依赖；
 - Java/Kotlin 字节码、资源、Manifest 合并项，以及按 ABI（应用二进制接口，如 `arm64-v8a`）区分的 `.so`；
@@ -147,7 +147,7 @@ sources:
 
 第一条命令给出直接依赖和传递依赖，第二条命令显示版本选择与依赖路径。它们仍然只是构建输入；还要检查最终合并 Manifest、APK/AAB 和动态交付模块。
 
-APK 是可直接安装的应用包，应用商店则可以根据 AAB（Android App Bundle）和设备配置生成安装包。用 Android Studio 的 [APK Analyzer](https://developer.android.com/studio/debug/apk-analyzer) 比较两个版本时，可以核对文件组成、DEX 和最终 Manifest。注意区分两列：Raw File Size 是文件在 APK 中占的字节数，Download Size 是 Google Play 分发时的压缩大小估计值，不能当作用户的实测下载量。
+APK 是可直接安装的应用包，应用商店则可以根据 AAB（Android App Bundle）和设备配置生成安装包。用 Android Studio 的 [APK Analyzer](https://developer.android.com/studio/debug/apk-analyzer) 比较两个版本时，我们可以核对文件组成、DEX 和最终 Manifest。注意区分两列：Raw File Size 是文件在 APK 中占的字节数，Download Size 是 Google Play 分发时的压缩大小估计值，和用户实际下载量是两回事。
 
 每个 SDK 至少要记录这些字段：
 
@@ -164,7 +164,7 @@ APK 是可直接安装的应用包，应用商店则可以根据 AAB（Android A
 
 Google Play 的[《安全可靠地使用 SDK》](https://support.google.com/googleplay/android-developer/answer/13326895?hl=zh-Hans)要求应用开发者对第三方代码和数据处理行为负责。SDK 版本不符合政策时，开发者必须移除它或换用合规版本。收到 [Play 管理中心的 SDK 问题通知](https://support.google.com/googleplay/android-developer/answer/10358880?hl=zh-Hans)时，先核对受影响的版本和通知里的发布限制。供应商标记版本过时和应用违反政策，处理要求不同。
 
-[Google Play SDK Index](https://developer.android.com/distribute/sdk-index) 提供版本采用率、权限、可靠性和供应商消息等风险信号，但只覆盖部分 SDK。本应用的实测与代码审查仍然省不掉。
+[Google Play SDK Index](https://developer.android.com/distribute/sdk-index) 提供版本采用率、权限、可靠性和供应商消息等风险信号，但只覆盖部分 SDK。我们自己做的实测与代码审查仍然省不掉。
 
 ### 2.2 版本升级也按新依赖准入
 
@@ -192,7 +192,7 @@ SDK 评估最常见的误判，是“工具显示了数字，于是数字属于 
 
 单 SDK 实验用于判断边际成本，也就是有无该 SDK 或版本变更时的场景差值；全部 SDK 的集成实验用于识别竞争和叠加效应。两个问题，两套实验，各管各的。
 
-### 3.2 证据强度
+### 3.2 从观察到归因
 
 | 结论 | 弱证据 | 较强证据 |
 | --- | --- | --- |
@@ -209,13 +209,13 @@ SDK 评估最常见的误判，是“工具显示了数字，于是数字属于 
 
 ### 4.1 Provider 早于 `Application.onCreate`
 
-看 [`ActivityThread`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java) 的启动路径：普通 `bindApplication` 启动中，系统先创建 `Application`，在非 `restrictedBackupMode` 且存在 Provider 列表时调用 `installContentProviders(...)`，随后通过 `Instrumentation.callApplicationOnCreate(...)` 调用 `Application.onCreate()`。`Instrumentation` 是 Android 用来创建和驱动应用组件的框架入口。因此，SDK 的自动 `ContentProvider` 初始化发生在应用自己的 `Application.onCreate()` 之前。
+启动排查的第一步，是找出 SDK 代码有哪些自动入口。看 [`ActivityThread`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java) 的启动路径：普通 `bindApplication` 启动中，系统先创建 `Application`，在非 `restrictedBackupMode` 且存在 Provider 列表时调用 `installContentProviders(...)`，随后才通过 `Instrumentation.callApplicationOnCreate(...)` 调用 `Application.onCreate()`。`Instrumentation` 是 Android 用来创建和驱动应用组件的框架入口。所以，SDK 通过自动 `ContentProvider` 做的初始化，发生在应用自己的 `Application.onCreate()` 之前。
 
 常见主线程成本包括：
 
 - Provider 构造、类加载与静态初始化；
 - SharedPreferences、文件、数据库或 PackageManager 查询；
-- Binder（Android 跨进程调用机制） 调用、锁等待和同步网络探测；
+- Binder（Android 跨进程调用机制）调用、锁等待和同步网络探测；
 - 初始化时注册监听器、创建线程池或加载原生库；
 - 多个 SDK 争用主线程、磁盘和类加载锁。
 
@@ -230,7 +230,7 @@ SDK 评估最常见的误判，是“工具显示了数字，于是数字属于 
 
 [Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) 能在应用进程外重复驱动冷、温、热启动，并保存 Perfetto Trace。冷启动从无进程状态开始，温启动保留进程但重新启动 Activity，热启动则把仍在内存中的 Activity 带回前台。
 
-比较 SDK 版本时，我们用同一台真机，固定 release 配置、启动模式和编译模式。目标应用要用非 debuggable 的发布变体。Android 10（API 29）起，在 `<application>` 内声明 [`<profileable android:shell="true" />`](https://developer.android.com/guide/topics/manifest/profileable-element)，允许本地性能工具采样。`profileable` 是子元素，不能写成 `android:profileable` 属性。API 30 起还要检查合并后的 Manifest。这个元素的 `android:enabled` 如果是 `false`，即使打开了 `android:shell` 也无法采样。
+比较 SDK 版本时，我们用同一台真机，固定 release 配置、启动模式和编译模式。目标应用要用非 debuggable 的发布变体。Android 10（API 29）起，在 `<application>` 内声明 [`<profileable android:shell="true" />`](https://developer.android.com/guide/topics/manifest/profileable-element)，允许本地性能工具采样。`profileable` 是子元素，`android:profileable` 这种属性写法是错的。API 30 起还要检查合并后的 Manifest。这个元素的 `android:enabled` 如果是 `false`，`android:shell` 打开了也采不到数据。
 
 这个冷启动示例要求目标 APK 包含 Baseline Profile 和 `ProfileInstaller`。缺少其中任何一项，[`BaselineProfileMode.Require`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/BaselineProfileMode) 都会让测试在编译阶段失败，避免两组产物在不同的编译条件下比较：
 
@@ -264,7 +264,9 @@ class SdkStartupBenchmark {
 - `timeToInitialDisplayMs` 量到目标页面首帧绘制完成。
 - `timeToFullDisplayMs` 依赖应用[上报界面已可用](https://developer.android.com/topic/performance/issues/launch-time)，量到包含 `reportFullyDrawn()` 信号的那一帧或信号后的第一帧绘制完成。两组要用相同的就绪条件。以 Compose 为主的页面可用 `ReportDrawnWhen` 等组件上报，避免手动调用时机不对。
 
-没上报就没有完整显示耗时，[API 29 之前也可能拿不到这项指标](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupTimingMetric)。缺失时别填零，也别拿首帧耗时顶替。`StartupTimingMetric` 汇总的是最小值、中位数和最大值。要看启动 P95，得用各次启动的原始样本另算。迭代十次只是示例，保证不了统计显著性；样本量要按设备噪声和回归幅度来定。
+没上报就没有完整显示耗时，[API 29 之前也可能拿不到这项指标](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupTimingMetric)。遇到缺失，别填零，也别拿首帧耗时顶替。
+
+`StartupTimingMetric` 汇总的是最小值、中位数和最大值，所以要看启动 P95，得用各次启动的原始样本另算。迭代十次只是示例，保证不了统计显著性；样本量要按设备噪声和回归幅度来定。
 
 [Baseline Profiles](https://developer.android.com/topic/performance/baselineprofiles/overview)可以预编译关键代码路径，SDK 也能随库交付 profile rules。同步磁盘、网络、锁等待这些成本它管不掉，静态初始化语义也保持原样。评估 profile 收益时，仍要固定 [`CompilationMode.Partial`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/CompilationMode.Partial) 配置。
 
@@ -290,7 +292,7 @@ class SdkStartupBenchmark {
 
 合并后的 Manifest 里找不到 `AnalyticsInitializer`，它就一定会等到用户同意后才运行吗？还得看其他初始化器的 `dependencies()`。只要从任一保留的自动入口能沿依赖链走到 `AnalyticsInitializer`，App Startup 仍会在启动时调用它。它依赖的组件如果有自己的 `<meta-data>`，或被别的入口依赖，也会自动初始化。
 
-我们从 `InitializationProvider` 下保留的每个入口查一遍依赖图，确认没有哪条路径会提前触发目标组件。需要用户同意的，等同意后再调 `AppInitializer.getInstance(context).initializeComponent(AnalyticsInitializer::class.java)`；只想推迟开销的，可以等到功能首次使用时再调。App Startup 会先调用依赖项的 `create()`，跳过已初始化的组件。如果 `create()` 只是提交了异步任务，返回时任务可能还没完成。
+我们从 `InitializationProvider` 下保留的每个入口查一遍依赖图，确认没有哪条路径会提前触发目标组件。需要用户同意的，等同意后再调 `AppInitializer.getInstance(context).initializeComponent(AnalyticsInitializer::class.java)`；只想推迟开销的，可以等到功能首次使用时再调。还有一点要记住：App Startup 会先调用依赖项的 `create()`，跳过已初始化的组件。如果 `create()` 只是提交了异步任务，返回时任务可能还没完成。
 
 <!-- gracker-diagram: a220-05-initializer-reachability -->
 ![移除一个自动入口不保证共享依赖完全不再执行](../../assets/diagrams/ch20/a220-05-initializer-reachability.png)
@@ -317,7 +319,9 @@ class SdkStartupBenchmark {
 
 ### 4.5 `BOOT_COMPLETED` 的触发语义
 
-有些 SDK 会同时放 Provider、App Startup 和 `BOOT_COMPLETED` Receiver。评估这类 SDK 时，我们要把三个信号分开：`system_server` 进程存在、`sys.boot_completed=1`、应用 Receiver 执行，它们是三个不同的里程碑。Android 17 的 `SystemService` 契约里，phase 600 表示系统服务可以启动或绑定第三方应用；`ActivityManagerService.finishBooting()` 后续进入 phase 1000、设置 `sys.boot_completed` / `dev.bootcomplete`，再调用 `UserController.onBootComplete(...)` 推动用户启动、解锁与相关广播流程；`ACTION_BOOT_COMPLETED` 的实际发送还取决于用户状态和异步流程。写入 `sys.boot_completed=1` 在这条广播流程之前。等我们读到这个值时，广播可能还在排队，也可能早已处理完。要判断某个 SDK 的 Receiver 是否执行成功，得查它自己的执行记录。（来源：[SystemService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/SystemService.java)、[ActivityManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)、[UserController](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/UserController.java)，固定 Android 17 tag。）
+有些 SDK 会同时放 Provider、App Startup 和 `BOOT_COMPLETED` Receiver。评估这类 SDK 时，我们要把三个信号分开：`system_server` 进程存在、`sys.boot_completed=1`、应用 Receiver 执行，它们是三个不同的里程碑。`SystemService` 契约里，phase 600 表示系统服务可以启动或绑定第三方应用。随后 `ActivityManagerService.finishBooting()` 进入 phase 1000、设置 `sys.boot_completed` / `dev.bootcomplete`，再调用 `UserController.onBootComplete(...)` 推动用户启动、解锁与相关广播流程。`ACTION_BOOT_COMPLETED` 的实际发送还取决于用户状态和异步流程。
+
+顺序上，`sys.boot_completed=1` 的写入在这条广播流程之前。等我们读到这个值时，广播可能还在排队，也可能早已处理完。要判断某个 SDK 的 Receiver 是否执行成功，得查它自己的执行记录。（来源：[SystemService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/SystemService.java)、[ActivityManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)、[UserController](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/UserController.java)，固定 Android 17 tag。）
 
 <!-- gracker-diagram: a220-06-boot-milestones -->
 ![系统阶段、全局属性与应用 Receiver 完成是不同里程碑](../../assets/diagrams/ch20/a220-06-boot-milestones.png)
@@ -326,36 +330,38 @@ class SdkStartupBenchmark {
 
 落到记录上，三类入口要分开：进程创建时的 Provider / App Startup、业务首用时的显式初始化、开机后由 `LOCKED_BOOT_COMPLETED` 或 `BOOT_COMPLETED` 触发的后台工作。第三类还要按用户、Direct Boot 状态、stopped package 状态和广播结果回调核对；只看到全局属性或旧 `system_server` 日志，还归因不到当前 Framework generation 或当前应用进程。（来源：[SystemService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/SystemService.java)、[ActivityManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)、[UserController](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/UserController.java)，固定 Android 17 tag。）
 
-观察 BOOT_COMPLETED 型 SDK 时，至少要记录 Receiver 被调起的用户 ID、进程 PID、触发时间、任务 ID 和后续 Job/Work/网络请求；若设备发生 runtime restart，还要确认 phase、property 和广播记录来自同一个 `system_server` 实例。否则很容易把“系统全局里程碑到了”误写成“SDK 已经完成初始化”。（来源：[SystemService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/SystemService.java)、[ActivityManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)、[UserController](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/UserController.java)，固定 Android 17 tag。）
+观察 BOOT_COMPLETED 型 SDK 时，我们至少要记录 Receiver 被调起的用户 ID、进程 PID、触发时间、任务 ID 和后续 Job/Work/网络请求；若设备发生 runtime restart，还要确认 phase、property 和广播记录来自同一个 `system_server` 实例。否则很容易把“系统全局里程碑到了”误写成“SDK 已经完成初始化”。（来源：[SystemService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/SystemService.java)、[ActivityManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)、[UserController](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/UserController.java)，固定 Android 17 tag。）
 
 ## 5. 内存：同进程没有可靠的“每 SDK PSS”
+
+评估 SDK 的内存成本时，我们最想拿到的是一个数：这个 SDK 在这个场景占了多少内存。同一进程里，宿主和各 SDK 共用 Java heap 与 native 分配器，下面这些工具没有一种会直接把内存归属到某个 SDK。这一节先分清每种工具的观察对象，再用 A/B 实验把差值算出来、解释清楚。
 
 ### 5.1 先辨认工具的观察对象
 
 `dumpsys meminfo`、`procrank` 和 `/proc/<pid>/smaps` 都以进程或虚拟内存区域为观察对象：
 
-- PSS（Proportional Set Size，比例集大小）按映射次数分摊共享页，适合进程级比较。同一进程可以多次映射同一页，所以不能简单地用进程数作分母。部分内核配置还会用平均映射次数估算大页的分摊值，见 [`smaps_account()`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/task_mmu.c)；
+- PSS（Proportional Set Size，比例集大小）按映射次数分摊共享页，适合进程级比较。同一进程可以多次映射同一页，所以分母按映射次数来数，单看进程数不够。部分内核配置还会用平均映射次数估算大页的分摊值，见 [`smaps_account()`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/task_mmu.c)；
 - RSS（Resident Set Size，驻留集大小）统计当前驻留在物理内存中的页，读取成本较低，但共享页会在多个进程重复出现；
 - `smaps` 描述每个 VMA（Virtual Memory Area，虚拟内存区域）的地址、权限、对应文件与页统计。
 
 内核接口的定义可核对 [`Documentation/filesystems/proc.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst)。要追到对象和分配栈，还得换工具：
 
 - Java heap dump 是 Java/Kotlin 托管堆在某一时刻的对象与引用快照；
-- Android 10（API 29）起，可用 Perfetto 的 [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler) 按调用栈采样原生堆分配。系统为 `user` 构建时，目标应用需要是 `profileable` 或 `debuggable`。拿到空报告先查采样资格，不能据此认定 SDK 没有分配内存。
+- Android 10（API 29）起，可用 Perfetto 的 [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler) 按调用栈采样原生堆分配。系统为 `user` 构建时，目标应用需要是 `profileable` 或 `debuggable`。拿到空报告先查采样资格；空报告只说明这次没采到，SDK 有没有分配内存还得另找依据。
 
-这些工具本身不会把内存归属到某个 SDK：
+这些工具本身不会把内存归属到某个 SDK，原因有下面几条：
 
 - 同一进程的 Java heap 与 native 内存分配器被宿主和各 SDK 共用；
 - 包名只能定位类的来源，定不了保留责任，宿主自己也可能把对象长期放进缓存；
 - `.so` 文件映射的 RSS 里既有代码页也有共享干净页，读不出该 SDK 的活跃 native heap；
 - native 分配可能经过宿主封装、JNI 回调或公共库，必须看符号化调用栈。
 
-按包名汇总 heap dump、查 `.so` 的 RSS，都能提供线索。要回答“接入这个 SDK 后，应用在这个场景多用了多少内存”，我们看 A/B 实验的进程差值，再用保留路径和分配栈解释差异。差值还包含宿主随之增加或减少的开销，不能把它当成 SDK 独占的 PSS。
+按包名汇总 heap dump、查 `.so` 的 RSS，都能提供线索。要回答“接入这个 SDK 后，应用在这个场景多用了多少内存”，我们看 A/B 实验的进程差值，再用保留路径和分配栈解释差异。差值里还包含宿主随之增加或减少的开销，它和 SDK 独占的 PSS 是两回事。
 
 
 ### 5.2 推荐的 A/B 内存实验
 
-一次可审计的内存评估应包含：
+一次可审计的内存评估，我们按下面的步骤做：
 
 1. 生成只相差一个 SDK 或一个版本的两个 release 产物。
 2. 在相同设备档位、冷进程、账号数据和固定脚本下运行相同场景。
@@ -376,7 +382,7 @@ SDK 使用独立进程时，可以分别观测宿主和子进程，却仍要报�
 
 ### 5.3 Android 17 内存上限
 
-Android 17 的[应用内存限制](https://developer.android.com/about/versions/17/behavior-changes-all)只在部分设备上启用。限制值取决于设备的 RAM 和配置，不能拿一个固定阈值套用到所有设备。做准入实验时，至少覆盖一个低内存档位，用 `adb shell am memory-limiter status` [查看限制状态](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java)。如果显示 `disabled`，这台设备上的测试就不能证明应用在触发限制后能正常降级和恢复。
+Android 17 的[应用内存限制](https://developer.android.com/about/versions/17/behavior-changes-all)只在部分设备上启用。限制值取决于设备的 RAM 和配置，所以要按设备分别取值。做准入实验时，至少覆盖一个低内存档位，用 `adb shell am memory-limiter status` [查看限制状态](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java)。如果显示 `disabled`，这台设备上的测试就覆盖不到“限制触发后应用能否正常降级和恢复”这一段。
 
 嵌入宿主进程的 SDK 和宿主共用这份内存预算。在 Android 17 首发版（`android-17.0.0_r1`）上排查 [`MemoryLimiter`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java) 引起的退出，要同时看两项线索：`ApplicationExitInfo.getReason()` 返回 `REASON_OTHER`，且 `getDescription()` 包含 `MemoryLimiter:AnonSwap`。单看 `REASON_OTHER` 分不出原因。描述可能为空，[格式也不保证跨设备、跨版本稳定](https://developer.android.com/reference/android/app/ApplicationExitInfo#getDescription())。排查时记下系统完整版本，不要把这条匹配规则套到所有 Android 17 维护版本上。
 
@@ -384,7 +390,7 @@ Android 17 的[应用内存限制](https://developer.android.com/about/versions/
 
 ### 6.1 后台线程与后台执行资格
 
-嵌入式 SDK 与宿主共享 UID（Linux 用户标识，也是 Android 权限与部分资源统计的边界）以及进程状态、权限和后台限制。把任务提交到线程池、协程或 native 线程（通常由 `pthread` 创建），并不会取得新的后台执行豁免。
+嵌入式 SDK 与宿主共享 UID（Linux 用户标识，也是 Android 权限与部分资源统计的边界）以及进程状态、权限和后台限制。把任务提交到线程池、协程或 native 线程（通常由 `pthread` 创建）之后，后台执行资格还是宿主进程的那一份，没有多出新的豁免。
 
 治理时我们要清点这些入口和资源：
 
@@ -398,7 +404,7 @@ Android 17 的[应用内存限制](https://developer.android.com/about/versions/
 
 ### 6.2 CPU 归因需要调用栈
 
-`top` 能告诉我们哪个进程或线程在采样窗口里占了 CPU；至于谁安排了这些工作，要看 simpleperf（Android NDK 提供的 CPU 采样与性能计数器工具） 与 Perfetto 的调用栈。调用栈更接近归因依据，但仍受这些条件影响：
+`top` 能告诉我们哪个进程或线程在采样窗口里占了 CPU；至于这些工作是谁安排的，要看 simpleperf（Android NDK 提供的 CPU 采样与性能计数器工具）与 Perfetto 的调用栈。调用栈更接近归因依据，但仍受这些条件影响：
 
 - 应用是否可 profile，以及 Java/native 符号是否齐全；
 - 异步提交后，执行线程可能只有公共执行器名称；
@@ -411,7 +417,7 @@ Android 17 的[应用内存限制](https://developer.android.com/about/versions/
 
 `TrafficStats` 的 UID 统计适合观察应用总体网络量，但同 UID 内分不清宿主和多个 SDK。应用 HTTP interceptor（HTTP 客户端的请求拦截器）只覆盖经过该客户端的请求；SDK 的自建客户端、Cronet（Chromium 网络库）、WebView 或 native socket 可能绕开它。
 
-较可靠的组合是：
+较可靠的组合是我们把下面这几件事一起做：
 
 
 - 实验环境抓包或受控代理，核对域名、协议、字节量和重试；
@@ -426,7 +432,7 @@ Android 17 的[应用内存限制](https://developer.android.com/about/versions/
 
 请求次数少，耗电未必低：频繁唤醒、差网络下重传、无线电尾部能耗、过密 Alarm、持续定位和音频资源都可能放大成本。我们在固定场景中比较 CPU 时间、唤醒、调度、网络字节与电量指标。
 
-Macrobenchmark 的 [`PowerMetric`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric) 要求 API 29 及以上，仍标有 `ExperimentalMetricApi`。能调用这个 API 不等于能读到高精度功率和能量数据。[指标文档](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#power)列出的支持范围是 Pixel 6、Pixel 6 Pro 及后续机型的真机。用 `benchmark-macro` 1.3.0 及以上版本时，可以先调用 `PowerMetric.deviceSupportsHighPrecisionTracking()` 检查设备支持情况。
+Macrobenchmark 的 [`PowerMetric`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/PowerMetric) 要求 API 29 及以上，仍标有 `ExperimentalMetricApi`。API 能调用了，高精度功率和能量数据也未必读得到。[指标文档](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics#power)列出的支持范围是 Pixel 6、Pixel 6 Pro 及后续机型的真机。用 `benchmark-macro` 1.3.0 及以上版本时，可以先调用 `PowerMetric.deviceSupportsHighPrecisionTracking()` 检查设备支持情况。
 
 这些数据反映测量窗口内的系统总消耗，分不出某个应用或 SDK 独占多少。Perfetto power rails（设备供电轨功耗计数器）也受硬件支持和归因范围的限制。读不到的数据标为缺失，按零处理会低估成本。
 
@@ -442,7 +448,7 @@ Macrobenchmark 的 [`PowerMetric`](https://developer.android.com/reference/kotli
 评估报告要写明 SDK 行为依赖的是公开 API 还是私有实现。Android 17 的目标 SDK 变更可从 [target 37 行为变更](https://developer.android.com/about/versions/17/behavior-changes-17)逐项核对。
 
 
-## 7. Crash、ANR（Application Not Responding，应用无响应） 与进程退出归因
+## 7. Crash、ANR（Application Not Responding，应用无响应）与进程退出归因
 
 ### 7.1 栈顶信息的归因分档
 
@@ -470,7 +476,7 @@ ANR 也一样，光看栈里有没有 SDK 帧远远不够；我们要找的是�
 
 [Android vitals](https://support.google.com/googleplay/android-developer/answer/9859174?hl=zh-Hans)可能标记“可能与 SDK 有关”的问题，这仍是线索；SDK 供应商可通过 [Google Play SDK Console](https://support.google.com/googleplay/android-developer/answer/12246095?hl=zh-Hans)接收聚合信息并上传反混淆文件。
 
-没有 Java 或 native 崩溃栈时，先对照进程退出前后的系统日志、内存样本和前后台状态。Android 11（API 30）起，还可以用 [`ActivityManager.getHistoricalProcessExitReasons()`](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)) 查询本应用最近的 `ApplicationExitInfo` 记录，按进程名、PID 和退出时间核对。系统只保留最近一批记录，查不到不能排除进程曾经退出。
+没有 Java 或 native 崩溃栈时，先对照进程退出前后的系统日志、内存样本和前后台状态。Android 11（API 30）起，还可以用 [`ActivityManager.getHistoricalProcessExitReasons()`](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)) 查询本应用最近的 `ApplicationExitInfo` 记录，按进程名、PID 和退出时间核对。系统只保留最近一批记录，所以一次查不到，还说明不了进程从未退出。
 
 部分设备[不支持单独报告低内存杀进程](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_LOW_MEMORY)。在这些设备上，系统因内存压力杀进程时，记录可能只显示 `REASON_SIGNALED` 和 `SIGKILL`。反过来，单凭 `SIGKILL` 也定不了原因。低内存杀进程、用户停止、系统更新和 SDK 崩溃要分开统计。
 
@@ -585,18 +591,18 @@ class GovernedAnalytics(
 }
 ```
 
-在上述串行契约内，开关拦住之后的 `record()`，停止操作只在供应商支持时执行。供应商异常会传播给上层；`start()` 部分失败后的清理交给供应商契约，避免盲目自动重试；异步初始化要另建 STARTING/READY/FAILED 状态，就绪与否以状态机为准，“提交成功”只代表任务交了出去。这个例子覆盖不到已经进入供应商内部的工作；已经加载的 DEX/`.so` 会留在进程里，静态初始化、未知监听器或已排队任务的撤销同样要靠 SDK 自己。所以 SDK 必须提供成对的注册/反注册和可重复调用的停止契约。
+在上述串行契约内，开关拦住之后的 `record()`，停止操作只在供应商支持时执行。供应商异常会传播给上层。`start()` 部分失败后的清理交给供应商契约，避免盲目自动重试；异步初始化要另建 STARTING/READY/FAILED 状态，就绪与否以状态机为准，“提交成功”只代表任务交了出去。这个例子覆盖不到已经进入供应商内部的工作；已经加载的 DEX/`.so` 会留在进程里，静态初始化、未知监听器或已排队任务的撤销同样要靠 SDK 自己。所以 SDK 必须提供成对的注册/反注册和可重复调用的停止契约。
 
 <!-- gracker-diagram: a220-15-serial-consent-gate -->
 ![在同一非重入线程中，start 成功后才开放 record](../../assets/diagrams/ch20/a220-15-serial-consent-gate.png)
 
 图：同步示例不假设AtomicBoolean能完成生命周期同步；异步start必须另建STARTING/READY/FAILED状态。
 
-### 10.2 用双视图测试守住供应商边界
+### 10.2 用双视图测试守住适配层
 
-适配层这条线，要靠构建和源码两条线一起守住：Gradle 依赖图能暴露业务模块是否直接依赖供应商 SDK 模块或同级实现模块；Kotlin 源模型能暴露 `UiState`、领域接口、公共 repository 等签名是否导入或返回供应商 DTO、持久化实体或 Android/框架类型。（工程架构规则示例；依赖视图可依据 [Gradle 官方依赖报告](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)，源码侧的签名约束要由项目实际分析器与 CI 用例验证。）
+适配层这条线，我们要靠构建和源码两条线一起守住：Gradle 依赖图能暴露业务模块是否直接依赖供应商 SDK 模块或同级实现模块；Kotlin 源模型能暴露 `UiState`、领域接口、公共 repository 等签名是否导入或返回供应商 DTO、持久化实体或 Android/框架类型。（工程架构规则示例；依赖视图可依据 [Gradle 官方依赖报告](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)，源码侧的签名约束要由项目实际分析器与 CI 用例验证。）
 
-可执行规则应放在普通测试和 CI 中，而不是只靠代码审查记忆。对 SDK 治理来说，最低限度可以检查三类契约：只有适配层可以依赖供应商 artifact；公共接口只暴露应用自有类型；KMP 或共享模块禁止意外导入 Android 框架或供应商实现包。若规则太宽，例如笼统禁止 `kotlinx..`，会误伤协程、序列化等合法跨平台库；应从少量高信号规则开始，写明例外并跟随架构演进维护。
+可执行规则应放在普通测试和 CI 中，而不是只靠代码审查记忆。对 SDK 治理来说，最低限度可以检查三类契约：只有适配层可以依赖供应商 artifact；公共接口只暴露应用自有类型；KMP 或共享模块禁止意外导入 Android 框架或供应商实现包。若规则太宽，例如笼统禁止 `kotlinx..`，会误伤协程、序列化等合法跨平台库。所以应从少量高信号规则开始，写明例外并跟随架构演进维护。
 
 
 ### 10.3 远程开关的适用条件
@@ -656,11 +662,11 @@ WebView 或视频卡顿不一定由 SDK 主线程代码直接引起；需结合�
 
 ## 12. SDK Runtime：只按遗留路径评估
 
-### 12.1 Android 17 的 SDK sandbox 已不再受支持
+### 12.1 SDK sandbox 在 Android 17 的状态
 
 Google 在 2025 年 10 月 17 日宣布[退役 SDK Runtime 等 Privacy Sandbox 技术](https://privacysandbox.google.com/blog/update-on-plans-for-privacy-sandbox-technologies)。官方[功能状态页](https://privacysandbox.google.com/overview/status)已将 Android SDK Runtime 列为“已废弃，计划移除”，旧文档仅供历史参考。[`SdkSandboxManager`](https://developer.android.com/reference/android/app/sdksandbox/SdkSandboxManager) 从 API 33 引入，也见于 Ad Services Extensions 3。Android 17（API 37）已废弃该类，API 文档明确说明 SDK sandbox 不再受支持。AndroidX `privacysandbox-sdkruntime` 的 [`1.0.0-alpha19`](https://developer.android.com/jetpack/androidx/releases/privacysandbox-sdkruntime) 同样已废弃且不会继续更新。
 
-API 符号、旧设计页或系统服务类仍然存在，只代表兼容代码还在；能力还能否用于新项目，以公开 API 的废弃契约为准。Android 17 AOSP 仍保留 [`SdkSandboxManagerService`](https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-17.0.0_r1/sdksandbox/service/java/com/android/server/sdksandbox/SdkSandboxManagerService.java) 等兼容代码，面向 API 37 的接入决策同样要服从这份契约。新项目不要围绕 runtime-enabled SDK bundle、`SdkSandboxManager.loadSdk()` 或旧 sandbox 生命周期设计广告架构。
+API 符号、旧设计页或系统服务类仍然存在，只代表兼容代码还在；能力还能否用于新项目，以公开 API 的废弃契约为准。Android 17 AOSP 仍保留 [`SdkSandboxManagerService`](https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-17.0.0_r1/sdksandbox/service/java/com/android/server/sdksandbox/SdkSandboxManagerService.java) 等兼容代码，我们面向 API 37 做接入决策时同样要服从这份契约。新项目不要围绕 runtime-enabled SDK bundle、`SdkSandboxManager.loadSdk()` 或旧 sandbox 生命周期设计广告架构。
 
 现有产品要按 Android 版本和 SDK 精确版本分流：Android 14–16 上只维护已经发布的遗留能力，并做可用性探测和失败降级；Android 17 上关闭 sandbox 路径，转回受支持的普通嵌入式 SDK 或供应商明确支持的其他进程模型。
 
@@ -676,7 +682,7 @@ API 符号、旧设计页或系统服务类仍然存在，只代表兼容代码�
 - 远端 UI 的 Surface 与帧同步；
 - 进程死亡后的状态恢复和重新加载。
 
-旧 Runtime 路径如果仍在运行，我们评估时报告宿主与 Runtime 的逐进程 PSS/RSS；需要合计时说明范围与采样时刻。PSS 按共享页比例分摊，用于进程级比较；RSS 直接相加会重复计算共享驻留页，得到的数与去重后的总物理内存是两回事。并同时测量加载延迟、Binder 回调、远端 UI 帧时间、进程死亡率与恢复成功率。两端没有共享堆；应用商店曾提出的可信分发可能影响下载或磁盘存储，但由此推不出运行时 RAM 会下降。
+旧 Runtime 路径如果仍在运行，我们评估时报告宿主与 Runtime 的逐进程 PSS/RSS；需要合计时说明范围与采样时刻。PSS 按共享页比例分摊，用于进程级比较；RSS 直接相加会重复计算共享驻留页，得到的数与去重后的总物理内存是两回事。加载延迟、Binder 回调、远端 UI 帧时间、进程死亡率与恢复成功率也要一起测。两端没有共享堆；应用商店曾提出的可信分发可能影响下载或磁盘存储，但由此推不出运行时 RAM 会下降。
 
 历史兼容方案里，Android Gradle Plugin（AGP）和 Bundletool 把 SDK 打进应用变体。加载随应用打包的 SDK 时，客户端库通常从 assets 把 DEX 提取到 `code_cache`，后续加载可以复用。按[旧版兼容文档](https://privacysandbox.google.com/private-advertising/sdk-runtime/backward-compatibility)，如果存储空间不足且还没有提取好的 DEX，客户端库在支持这条路径的设备（API 27 起）上会尝试直接从 assets 加载，内存开销会更大。评估旧包时要分清这两种加载方式。两者都在宿主进程里用独立的 classloader（类加载器）减少类名冲突，都不提供进程隔离。
 
@@ -715,7 +721,7 @@ AndroidX 兼容库已经停止更新，所以它只能解释现有发布包的�
 
 ## 小结
 
-SDK 治理的输出应当是一组能被重复执行的实验、制品差异和运行时记录，而不是一份静态名单。当团队能回答“哪段代码在什么条件下运行、成本如何复现、出错后如何停止”时，SDK 才处于可控状态。
+SDK 治理的输出应当是一组能被重复执行的实验、制品差异和运行时记录；一份静态名单给不了这些。当团队能回答“哪段代码在什么条件下运行、成本如何复现、出错后如何停止”时，SDK 才处于可控状态。
 
 ## 参考资料
 
