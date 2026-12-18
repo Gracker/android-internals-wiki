@@ -3,11 +3,12 @@ title: APM 全景、Firebase 与商业平台选型
 chapter: '17.1'
 section: '17.1'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-26'
-last_verified_against: 2026-10-26 官方API/Jetpack/Firebase/Sentry/Bugly/APMPlus文档与仓库元数据；固定AOSP android-17.0.0_r1、kernel android17-6.18-2026-06_r39、Firebase22.0.6/BoM34.17.0/plugin2.0.2和Sentry8.53.0制品；最新制品坐标另记
+last_verified: '2026-12-18'
+last_verified_against: 'android-17.0.0_r1、Android API 30–37 退出与 profiling 文档、16 KB 指南、Metrics 1.0.0、Firebase BoM 34.17.0 / Performance 22.0.6 / plugin 2.0.2、Sentry 8.53.0、APMPlus 与 Bugly Pro 文档及 Maven 元数据'
 confidence: medium
-last_source_verified_at: '2026-10-26'
-verification_scope_note: '原始1277行全文读取；按固定平台和库制品核对机制，部分动态厂商文档经只读渲染核对。当前仓库版本与固定分析版本分别标注；静态制品和宿主检查不代表Android真机采集、上传、兼容或性能PoC，示例预算并非实测结果。'
+last_source_verified_at: '2026-12-18'
+last_idle_audit_at: '2026-12-18T18:48:56+08:00'
+verification_scope_note: '2026-12-18 全文审读并抽核退出归因、profiling 触发及回调、ABI 与内存、16 KB 打包、Firebase 网络和告警、商业 SDK 版本与依赖。其余沿用 2026-10-26 基线，含 kernel android17-6.18-2026-06_r39。仓库发布坐标与固定分析版本分开；文档、源码和制品静态核对不代表真机采集、上传、兼容或性能 PoC，示例预算并非实测结果。'
 tags:
 - apm
 related_chapters:
@@ -91,13 +92,29 @@ sources:
   path: https://repo1.maven.org/maven2/com/tencent/bugly/bugly-pro/maven-metadata.xml
 - type: official
   path: https://repo1.maven.org/maven2/com/tencent/bugly_16kb/bugly-pro/maven-metadata.xml
+- type: official
+  path: https://developer.android.com/ndk/guides/abis
+- type: official
+  path: https://developer.android.com/topic/performance/memory-overview
+- type: official
+  path: https://developer.android.com/tools/zipalign
+- type: official
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java
+- type: official
+  path: https://firebase.google.com/docs/android/kotlin-migration
+- type: official
+  path: https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-perf/22.0.6/firebase-perf-22.0.6-sources.jar
+- type: official
+  path: https://repo1.maven.org/maven2/com/tencent/bugly/bugly-pro/4.4.8.2/bugly-pro-4.4.8.2.pom
+- type: official
+  path: https://repo1.maven.org/maven2/com/tencent/bugly_16kb/bugly-pro/4.4.8.2/bugly-pro-4.4.8.2.pom
 status: finalized
 last_consolidated_at: '2026-08-24'
 ---
 
 # APM 全景、Firebase 与商业平台选型
 
-APM 在客户端采集启动、帧、网络、资源、Crash 和 ANR（Application Not Responding）这些应用看得见的信号，再交给服务端聚合和归因。我们先建立客户端信号的总体图景，再看 Firebase 与商业平台在信号覆盖、数据模型、部署成本和生态集成上的差异。
+APM 在客户端采集启动、帧、网络、资源、Crash 和 ANR（Application Not Responding，应用无响应）这些应用看得见的信号，再交给服务端聚合和归因。选 Firebase 还是其他商业平台，要看它们能采到哪些信号、怎样组织数据、部署成本多高，以及能否接入团队已有的工具。
 
 ## 客户端信号、采集架构与选型维度
 
@@ -113,7 +130,7 @@ APM（Application Performance Monitoring，应用性能监控）负责回答三�
 
 APM SDK 通常看得到的，是应用有权限采集的那部分信号。所以我们拿到一份慢帧报告时，先确认它满足了该 SDK 的指标定义，再依次核对帧范围、刷新率、报告丢失和采样这几项。至于责任段落在主线程、RenderThread、CPU 调度、Binder、I/O、GPU 还是 SurfaceFlinger，要等我们把同一事件的运行现场接回来才能判断。
 
-进程死亡同样有多种来源：Java crash、native（C/C++ 等本地代码） crash、ANR（Application Not Responding，应用无响应）、LMK（Low Memory Kill）、force-stop、安装更新或系统策略。光凭一个耗时数字或 `reason`（退出原因字段），我们还到不了根因；要往下走，手里得有一份能继续展开的现场。
+进程可能因 Java crash、native crash（C/C++ 等本地代码崩溃）、ANR、LMK（Low Memory Kill）、force-stop、安装更新或系统策略而退出。一次 ANR 也可能自行恢复，进程后来才因别的原因退出。我们要把 `reason`（退出原因字段）和当时的线程栈、系统记录对起来，才能继续查根因。
 
 所以分工是：APM 负责发现问题和筛选样本，Perfetto、Android Studio Profiler、simpleperf（CPU 采样工具）、heap dump（堆对象快照）、AGI（Android GPU Inspector）和 dumpsys（系统状态查询命令）负责复现并定位原因。线上系统先给出分布和样本，我们再挑出样本，用线下及系统工具把它展开到线程、调用栈、资源、GPU 和显示路径。
 
@@ -194,7 +211,7 @@ Android vitals 与自建 APM 的数值可能不同，原因我们要先找出来
 - 慢帧的 UI state、frame duration 与主线程堆栈；
 - ANR 的线程堆栈、reason、前后台和近期操作；
 - Java/native crash 的符号化栈（把地址还原为函数和源码位置）与 Build-ID（构建产物标识）；
-- OOM/LMK 附近的 PSS（按共享比例折算的内存）、RSS（驻留物理内存）、heap 摘要和页面；
+- OOM/LMK 附近的 PSS（Proportional Set Size，共享页按比例分摊后的进程物理内存）、RSS（驻留物理内存）、heap 摘要和页面；
 - 网络请求的 DNS（域名解析）、TCP 建连、TLS 握手和 TTFB 分段。
 
 我们要把样本数还原成发生率，中间隔着一层可见性：异常触发采样、设备离线、磁盘满、进程死亡和上传限流都会改变样本被看见的概率。
@@ -206,7 +223,7 @@ Android vitals 与自建 APM 的数值可能不同，原因我们要先找出来
 - Perfetto 解释线程调度、Binder、I/O、渲染和系统服务；
 - simpleperf 解释 CPU 耗时集中位置与 native 调用栈；
 - Hprof（Java 堆转储格式）、heapprofd（native 堆分析器）或 LeakCanary 解释对象、分配和引用关系；
-- AGI 解释 GPU 命令、shader（着色器程序）、资源和渲染 pipeline（流水线）；
+- AGI 解释 GPU 命令、shader（着色器程序）、资源和渲染流水线；
 - ProfilingManager 在受支持版本上提供受控的 system trace（系统时间线）、heap dump、heap profile（堆分配采样）或 stack sample。
 
 这类文件较大、采集成本也高，逐事件上传不现实，所以常见的策略是，我们先用轻量指标筛选，再对少量样本采集更深一层的材料。
@@ -217,7 +234,7 @@ Android vitals 与自建 APM 的数值可能不同，原因我们要先找出来
 
 - App version、version code、build variant（构建变体）、发布渠道；
 - ProGuard/R8 Mapping ID（混淆映射表的版本标识）、native ELF（native 可执行文件格式） Build-ID；
-- Android 版本、build fingerprint（系统构建标识）、机型、ABI（Application Binary Interface，原生二进制接口）、RAM 容量档位；
+- Android 版本、build fingerprint（系统构建标识）、机型、进程使用的 ABI（Application Binary Interface，应用二进制接口，如 `arm64-v8a`）、RAM 容量档位；
 - 进程、页面/场景、前后台、刷新率、实验组；
 - `event_id`、`session_id`、`trace_id` 与用户匿名标识；
 - 采样概率、SDK 版本、采集配置版本。
@@ -239,7 +256,7 @@ Android vitals 与自建 APM 的数值可能不同，原因我们要先找出来
 | 系统 profiling | 调度、系统服务、heap、stack 等 | 少量高价值现场 | 受权限、频率限制、redaction（敏感字段裁剪）和系统支持约束 |
 | 外部测试采样 | FPS、CPU、内存、温度、功耗等 | QA、竞品或设备对比 | 不等于线上用户数据；采样源和指标定义要核对 |
 
-PLT/inline hook 改写 native 函数跳转，JVMTI（Java Virtual Machine Tool Interface）提供 Java 虚拟机观测接口，malloc hook 观察 native 内存分配。这三条路线能看到更底层的事件，代价是更依赖 ABI（应用二进制接口，此处主要指 `arm64-v8a` 等 CPU 架构）、动态链接器（linker）和设备 ROM（厂商系统）的实现。
+PLT/inline hook 改写 native 函数跳转，JVMTI（Java Virtual Machine Tool Interface）提供 Java 虚拟机观测接口，malloc hook 观察 native 内存分配。用这些方式采集底层事件时，要核对 ABI、动态链接器（linker）和设备 ROM（厂商系统）。以 `arm64-v8a` 为例，ABI 除了规定可用的指令集，还规定函数调用时怎样传参、怎样使用栈和寄存器。只看 CPU 型号，判断不了 hook 是否兼容。
 
 采集代码也会改变被测系统。主线程抓栈、每帧序列化、Hprof dump、native allocation tracking（原生内存分配跟踪）和长 trace 都可能造成额外卡顿、内存或 I/O。上线前，我们要在高端与低端设备上把 CPU 时间、主线程时间、内存、包体、磁盘、流量和电量都测一遍；确认“功能能否收到数据”只是起点。
 
@@ -262,7 +279,7 @@ PLT/inline hook 改写 native 函数跳转，JVMTI（Java Virtual Machine Tool I
 
 图：固定JankStats1.0.0的isJank和API31+ overrun使用不同输入与判定标准。 默认multiplier为2.0；正overrun换算不出isJank，回调报告丢失也推不出显示丢帧数。
 
-FrameMetrics 的 `TOTAL_DURATION` 表示该帧从开始到提交给显示子系统的总时长；各 stage 可能重叠，子项之和与 total 对不上是正常现象。它也量不到物理屏幕真正 present 的时间，要回答这一段，我们转向 Perfetto FrameTimeline、SurfaceFlinger/HWC（Hardware Composer，显示硬件合成器）和 GPU/display 侧的记录，分析 display present。
+FrameMetrics 的 `TOTAL_DURATION` 从这一帧开始渲染算到提交给显示子系统，单位是纳秒。各阶段可能重叠，所以分段耗时相加未必等于总耗时。要判断这一帧何时显示在屏幕上，我们还要看 Perfetto FrameTimeline、SurfaceFlinger/HWC（Hardware Composer，显示硬件合成器）和 GPU/display 侧的 present 记录。
 
 回到 JankStats：它的 UI state 要由应用自己维护。页面、滚动、过渡、列表类型等状态没有及时清理时，慢帧就会被关联到过期场景，服务端会精确地算出一个错误结论。
 
@@ -303,10 +320,13 @@ UID 是 Android 基于 Linux 用户标识实现的应用隔离身份。上面的
 | `REASON_CRASH` | 4 | Java 未处理异常，不等于 native crash |
 | `REASON_CRASH_NATIVE` | 5 | API 31+ 可能附带 protobuf 格式的 tombstone stream（结构化 native 崩溃数据流），也可能因覆盖而为空 |
 | `REASON_ANR` | 6 | 通常可取得系统保存的 ANR trace，但不保证永远存在 |
-| `REASON_USER_REQUESTED` | 10 | 包含 force-stop、最近任务移除等用户相关路径，需结合 description 和当时场景 |
+| `REASON_USER_REQUESTED` | 10 | 包括强行停止、从最近任务移除等。API 30～33 还可能是包更新，或更改组件状态时未指定 `DONT_KILL_APP` 导致进程退出 |
 | `REASON_OTHER` | 13 | 依赖 description 与上下文，不能直接归为应用缺陷 |
 | `REASON_FREEZER` | 14 | API 33+ 的 freezer（缓存进程冻结机制）相关退出 |
-| <code>REASON_<wbr>PACKAGE_<wbr>STATE_CHANGE</code> / `UPDATED` | 15 / 16 | API 34+ 区分组件状态变化与包更新 |
+| <code>REASON_<wbr>PACKAGE_<wbr>STATE_CHANGE</code> | 15 | API 34+，应用被停用，或更改组件状态时未指定 `DONT_KILL_APP` 导致进程退出 |
+| <code>REASON_<wbr>PACKAGE_<wbr>UPDATED</code> | 16 | API 34+，进程因包更新而退出 |
+
+如果看板把 `reason = 10` 全算作用户强行停止，API 30～33 上因应用更新而退出的进程也可能被误计。我们先按系统版本分组，再结合当时的场景人工核对 `getDescription()`。这段说明可能为空，格式也会随设备和系统版本变化，只适合人工查看，不宜解析成分类字段。原因不明的记录单独保留。
 
 除了 reason，我们还要看清记录里内存值的来源：`getPss()` 与 `getRss()` 取的是系统上一次采样值，可能为 0，也不是死亡瞬间的内存。`getTraceInputStream()` 通常用于 ANR；API 31+ 还可返回 native tombstone（native 崩溃转储文件）protobuf。进程曾发生并恢复的 ANR，其 trace 也可能附在之后因其他 reason 死亡的记录上。trace 和 tombstone 由独立循环存储管理，可能被更新事件覆盖，因此返回 `null` 是合法结果。
 
@@ -340,11 +360,18 @@ executor.execute {
 
 ### ProfilingManager 的请求与触发器
 
-除了翻历史记录，系统也允许应用主动请求一份现场。API 35 引入 `android.os.ProfilingManager`，支持四类请求：Java heap dump（Java 堆转储）、heap profile、stack sampling（调用栈采样）和 system trace。这类请求受频率限制，系统不承诺一定执行；返回的结果会裁剪敏感和无权限数据，只包含请求进程可访问的信息。
+API 35 起，应用可以通过 `android.os.ProfilingManager` 主动请求 Java heap dump（Java 堆转储）、heap profile、stack sampling（调用栈采样）或 system trace。结果会裁剪敏感和无权限数据，只包含请求进程可访问的信息。多数场景下，Android 官方建议用 AndroidX 封装来构造请求。
 
-API 36 增加 `ProfilingTrigger`，应用可以注册 ANR、`reportFullyDrawn()` 等系统触发事件。API 37 又增加 OOM、冷启动、应用兼容性异常和过量 CPU 使用等类型；不同 trigger 返回的文件不同，例如 OOM 返回 Java heap dump，冷启动返回 system trace 和 stack sampling。trigger 同样不保证产生结果。
+主动调用 `requestProfiling()` 时，执行器和结果监听器要成对提供。可以在这次请求里传入，也可以事先用 `registerForAllProfilingResults()` 注册接收该 UID 全部结果的全局监听器。两种方式可以同时用。系统触发的采集则只把结果交给全局监听器。
 
-调用方要注册一个全局 result listener（接收该 UID 全部结果的回调），处理应用重启后的重新交付，并为文件过期、上传和去重设计流程。
+API 36 起可以注册 `ProfilingTrigger`。拿到 ANR 触发的系统 trace 快照，表示系统已识别出 ANR，此时进程未必会被杀。另一个触发点是应用在冷启动时调用 `reportFullyDrawn()`，系统同样截取正在记录的 trace。
+
+API 37 新增了冷启动、OOM、应用兼容性异常和因 CPU 使用过量被系统终止等触发类型。排查启动和内存问题时，尤其要分清采集条件：
+
+- `TRIGGER_TYPE_COLD_START` 会在冷启动时尽早启动 system trace 和调用栈采样，但开始采集可能有延迟。应用调用 `reportFullyDrawn()` 时采集结束；没有调用时，默认 5 秒后停止。缓冲区满了会丢弃后续事件，优先保留启动早期的记录。
+- `TRIGGER_TYPE_OOM` 可在应用发生 OOM 异常时提供 Java heap dump。若应用或 SDK 自定义了 `Thread.UncaughtExceptionHandler`，必须继续把异常传给默认处理器，否则触发器不会生效。
+
+主动请求和系统触发都受限流约束，触发了也未必有文件。采集期间进程退出、回调失败时，系统可能在应用重启并注册全局监听器后尝试重新交付。处理结果时要考虑文件过期、上传和去重。
 
 <!-- gracker-diagram: ch17-01-08-profiling-requests-triggers -->
 ![主动profile与系统trigger的共同交付路径](../../assets/diagrams/ch17/ch17-01-08-profiling-requests-triggers.png)
@@ -484,13 +511,13 @@ API 36 增加 `ProfilingTrigger`，应用可以注册 ANR、`reportFullyDrawn()`
 
 测试至少覆盖冷启动、前台空闲、固定交互、高频 Looper Message、后台静置和受控异常；轮次按 baseline 与 variant（构建变体）交替或随机排列，每轮使用相同的温度、电量、刷新率、网络和数据状态。还要覆盖 4 KB 环境，以及关闭 16 KB backcompat（向后兼容）模式的 16 KB 环境，后者用于暴露真实 16 KB 条件下的加载失败与运行错误。业务占比高的厂商 ROM 也要单独测试。
 
-开销怎么量，我们按资源分开。CPU 用 Perfetto 里的进程/线程 running time（实际占用 CPU 的时间）。帧用 FrameTimeline、JankStats 或 FrameMetrics。内存同时记录 PSS（Proportional Set Size，按共享比例分摊后的进程物理内存）、RSS、Java/native heap 和峰值。启动由 Macrobenchmark 固定测试模式。I/O、网络、唤醒、包体、事件丢失、关闭后残留线程和异常恢复也要进入结果。
+开销怎么量，我们按资源分开。CPU 用 Perfetto 里的进程/线程 running time（实际占用 CPU 的时间）。帧用 FrameTimeline、JankStats 或 FrameMetrics。内存同时记录 PSS、RSS、Java/native heap 和峰值。启动由 Macrobenchmark 固定测试模式。I/O、网络、唤醒、包体、事件丢失、关闭后残留线程和异常恢复也要进入结果。
 
 开销数字要来自实测，源码操作数估不出“低于 0.1%”这类结论。周期 tracker（定时采集器）和一次 heap dump 的量级也不同，要分别记录。
 
 发布表同时给绝对差值、相对差值、中位数、尾部值、最差有效轮和样本数。没有实测的数据保留为空；性能差但流程完整的轮次要留在表里，按异常值删除会丢信息。
 
-最终 APK/AAB（Android 安装包/应用包）中的所有 native 依赖，还要分别检查 ELF 的 LOAD segment（可加载段）对齐、ZIP 内文件对齐和真机 page size（内存页大小）；三项检查回答的问题不同，要逐项做。
+发布 AAB（Android 应用包）时，先用 `bundletool dump config` 查看打包配置。`PAGE_ALIGNMENT_16K` 表示请求按 16 KB 对齐，还要检查生成的 APK（Android 安装包）。逐个核对 native 库的 ELF 可加载段，另查 APK 中未压缩 `.so` 的 ZIP 对齐。最后在设备上确认实际 page size（内存页大小），跑一遍采集流程。
 
 
 #### APM 接入准入清单
@@ -553,7 +580,9 @@ Matrix、KOOM、btrace/RheaTrace、Measure、Firebase、Sentry、APMPlus 等工�
 - [`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo) 与 [`ActivityManager.getHistoricalProcessExitReasons()`](<https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,int,int)>)：核对 reason、status、PSS/RSS、trace 和访问范围。
 - Android 17 的 [`ApplicationExitInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)、[`ActivityManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ActivityManager.java)、[`ActivityManagerService（AMS）.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)、[`ProcessList.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java) 与 [`AppExitInfoTracker.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java)：核对 Binder 查询、记录容量、持久化、lmkd/zygote 修正与 tombstone 合并。
 - [`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager)、[`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger) 与 Android 17 [`ProfilingManager.java`](https://android.googlesource.com/platform/packages/modules/Profiling/+/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java)：核对 API 35 主动请求、API 36 基础 trigger、API 37 新 trigger、频率限制、结果交付与敏感字段裁剪。
-- [16 KB page-size 指南](https://developer.android.com/guide/practices/page-sizes)：核对 ELF/ZIP 对齐、backcompat 模式，以及 Android 17 让不兼容二进制立即中止的测试开关。
+- [Android ABI](https://developer.android.com/ndk/guides/abis) 与 [Android 内存管理概览](https://developer.android.com/topic/performance/memory-overview)：核对指令集、调用约定和 PSS 中共享页的分摊方式。
+- Android 17 [`ProfilingTrigger.java`](https://android.googlesource.com/platform/packages/modules/Profiling/+/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java)：核对 ANR、冷启动和 OOM 触发条件。
+- [16 KB page-size 指南](https://developer.android.com/guide/practices/page-sizes) 与 [`zipalign`](https://developer.android.com/tools/zipalign)：核对 ELF 段布局、未压缩库的 ZIP 对齐、兼容模式及 Android 17 的不兼容二进制中止开关。
 - [Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) 与 [Microbenchmark](https://developer.android.com/topic/performance/benchmarking/microbenchmark-overview)：核对端到端场景和局部代码 benchmark 的分工。
 - [Perfetto Android trace](https://perfetto.dev/docs/getting-started/system-tracing)：核对 scheduler、Binder、I/O、内存和图形等系统侧记录的采集范围。
 - 本文固定 kernel `android17-6.18-2026-06_r39` 的 [PSI 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/Documentation/accounting/psi.rst) 与 [ftrace 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/Documentation/trace/ftrace.rst)：核对内存压力和内核 trace 机制。此前核验使用的 `r6` [PSI 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/accounting/psi.rst) / [ftrace 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/trace/ftrace.rst) 链接继续保留，便于复现旧基线；普通应用的权限范围仍由 Android 平台与设备策略决定。
@@ -594,7 +623,9 @@ Firebase Performance Monitoring 是 Firebase 提供的托管型性能监控服�
 | Performance Gradle plugin | `2.0.2` | 网络请求和 `@AddTrace` 字节码插桩 |
 | Google services plugin | `4.5.0` | 处理 `google-services.json` |
 
-BoM（Bill of Materials）用于让一组 Firebase 库采用彼此兼容的版本。`firebase-perf:22.0.6` 的 AAR（Android Archive 库包）声明最低支持 API 23；本文内容按 Android 8（API 26）到 Android 17（API 37）复核。本篇固定 BoM34.17.0，不列独立 KTX 构件；所用 Kotlin 扩展位于 firebase-perf 22.0.6 主 module，依赖写 firebase-perf。
+BoM（Bill of Materials）统一 Firebase Android 库的版本。`firebase-perf:22.0.6` 的 AAR（Android Archive 库包）声明最低支持 API 23，本文讨论 Android 8（API 26）到 Android 17（API 37）。
+
+旧项目升级时要检查独立的 KTX 依赖。Firebase 从 BoM `32.5.0` 对应的库版本起把 Kotlin 扩展放进主模块；2025 年 7 月停止发布独立 KTX 模块，并从 BoM `34.0.0` 起移除它们。已发布的旧模块仍可使用，但不再维护。下面的示例用 BoM `34.17.0`，直接依赖 `firebase-perf`，扩展函数也从主模块导入。
 
 ### 数据模型：trace、metric、attribute
 
@@ -834,7 +865,9 @@ suspend fun executeWithMetric(request: ApiRequest): ApiResponse {
 }
 ```
 
-`HttpMetric` 不保证线程安全，一次请求应创建一个实例，避免放进 singleton（全局共享的单例对象）反复使用。异常分支也要执行 `stop()`。若网络 client 能区分 DNS、TLS、timeout 等错误，我们可以在应用自己的少量固定分类字段或错误监控中记录；`HttpMetric` 没有通用的 network-stage 字段。
+`HttpMetric` 不保证线程安全，每次请求都要新建一个实例。示例中的 URL 和 GET 方法只适用于这一个接口，封装其他请求时要传入对应的 URL 和方法。`HttpMetric` 没有通用的网络阶段字段。
+
+如果 `cronetClient.execute()` 在拿到 HTTP 响应码前就抛出异常，`finally` 仍会执行 `stop()`。但在 `firebase-perf:22.0.6` 中，`FirebasePerfNetworkValidator` 会拒绝没有响应码的记录。遇到 DNS 解析失败、TLS 握手失败或收到响应前超时，我们要在应用侧按固定的错误类别另记，再和请求总数对照。只看控制台的 HTTP 成功率，会漏掉这类失败。
 
 
 #### URL pattern 的分组规则
@@ -879,13 +912,20 @@ SDK 记录到事件，只是第一跳，我们顺着这条链路往下看。采�
 
 `firebase-perf:22.0.6` 已进入近实时处理路径，含义是数据通常在采集后几分钟内显示。这几分钟只是常态而非承诺：设备离线、省电策略、初始化失败、上传失败或服务端处理都可能继续推迟数据，严格的实时 SLA（Service Level Agreement，服务时效约定）要另找方案。
 
-官方 troubleshooting 文档给出的设备限流数字是：code trace 和 network request trace 合计每台设备每 10 分钟最多发送 300 个事件。SDK 还会通过 Firebase Remote Config（远程配置服务）取得针对该 app 的动态采样率，随机选择哪些设备发送 trace；服务端仍可能丢弃一部分已收到的事件。启用 BigQuery 集成的项目会获得较高的 network request trace 数量上限，全量采集仍然谈不上。因此：
+Firebase 的排障文档把设备限流概括为每 10 分钟 300 条代码和网络请求 trace。排查 `firebase-perf:22.0.6` 为什么少了样本时，要分开看两类事件。`RateLimiter` 给代码 trace 和网络请求各设一个令牌桶，两者不共用固定配额。令牌随时间补充，桶空了就丢弃受限的事件。应用切换前后台时会调整补充速率和容量，具体参数还受远程配置影响。
+
+SDK 还会通过 Firebase Remote Config（远程配置服务）取得应用的动态采样率，随机选择发送 trace 的设备。服务端还可能丢弃部分已收到的事件。启用 BigQuery 集成的项目有较高的网络请求 trace 数量上限，仍不保证全量采集。因此：
 
 - 高频轮询和图片请求不会保证逐条保留；
 - 小流量分阶段发布可能因为样本不足而看不出变化；
 - 控制台分布只能代表被捕获并被接受的事件。
 
-Performance alerts 也有样本门槛。App start、custom trace、network 和 screen rendering 告警需要过去一小时至少 100 个样本；这里的样本是 Firebase 已记录并用于相应指标的事件。低流量版本没触发告警时，先查样本量再下结论。
+灰度版本的看板上有 100 个样本，为什么还没收到告警？先确认 SDK 支持近实时处理，再看过去一小时里哪些样本算在这条规则下。Android 的 Performance alerts 按两种范围统计：
+
+- 启动、自定义代码和屏幕渲染告警只看最新应用版本。对应的 trace 或屏幕至少要有 100 个样本，指标越过设定阈值，且该版本此前没有针对同一阈值发过告警。
+- 网络告警把所有应用版本中匹配同一 URL pattern 的样本合在一起，至少要有 100 个。响应时间按所设分位数判断是否超出阈值，成功率看所有用户的汇总值是否低于阈值。过去 3 天内同一阈值已经告警过，就不会重复触发。
+
+所以排查灰度版本的网络回归时，即使收到了告警，也要按应用版本拆开看，确认是哪批请求变慢了。告警配置由整个 Firebase 项目共享，改阈值会影响项目里所有接收这类告警的成员。
 
 #### BigQuery 导出与采样的关系
 
@@ -989,7 +1029,9 @@ APM 收集和分析的是 App 的稳定性、耗时与运行上下文；Sentry�
 | APMPlus 海外版 | `apm_insight:1.5.24.oversea`、`apm_insight_crash:1.5.21.oversea` | 当前公开接入页写明上报到马来西亚柔佛 |
 | Bugly Pro | 2026-10-26 Maven Central 最新为 `com.tencent.bugly:bugly-pro:4.4.8.2` | 16KB page size 要选择 `com.tencent.bugly_16kb` 下的同版本；公开更新日志目前只说明到 `4.4.7.8` |
 
-仓库元数据只说明发布坐标这一层，未公开的行为说明要另找材料补上。比如 Bugly 公开 changelog 仍只说明到 4.4.7.8，而仓库已经到 4.4.8.2；这中间新增或修复了什么，我们要用实际 AAR、厂商说明和 PoC 结果来核对。
+选型时还要核对传递依赖。Bugly Pro `4.4.8.2` 的两个 POM 都声明了已废弃的 `kotlin-android-extensions-runtime`，但 `com.tencent.bugly` 声明的是 `1.3.41`，`com.tencent.bugly_16kb` 声明的是 `1.6.21`。切换 groupId 后，先看 Gradle 最终解析到了哪个版本。按厂商接入指南，项目不需要这项依赖或已使用更高版本的 Kotlin 时可以考虑排除它，排除后要重新验证 SDK 功能。
+
+2026-12-18 查询 Maven Central 时，两组制品都已发布 `4.4.8.3`，公开 Android 更新日志仍只写到 `4.4.7.8`。版本号看不出其间修复了哪些问题，接入前还要核对所选版本的 AAR、厂商说明和 PoC 结果。
 
 
 Android 17 / API 37 没有一套通用于所有商业 APM 的新采集协议，所以我们要逐项验证厂商 SDK 在 API 37 上使用的公开 API、native library（C/C++ 等本地代码库）、前后台判断、网络插桩和采样行为。“兼容 Android 17”这句宣传本身，形成不了一条可复现的验收结论。
@@ -1041,7 +1083,7 @@ APMPlus 是火山引擎的应用性能监控产品，覆盖 Android、iOS、鸿�
 
 公开验证页称 crash 不受采样控制，但离线或故障时仍不保证 100% 送达；其他监控项则要命中平台采样配置。ANR 需要同时接入 crash 组件，只有性能组件时看不到 ANR 日志；网络自动监控则依赖 Gradle plugin 和对应网络开关。所以 PoC 设备要加入测试白名单，让它强制进入采集范围，或把目标模块临时调到 100%；否则“没有数据”可能只是设备没有命中采样。
 
-进入选型核对时，我们要逐项验证：SDK 支持的 Android 版本、targetSdk、ABI（此处主要指 `arm64-v8a` 等 CPU 架构）、主流网络库，卡顿 / ANR / OOM / native crash 的采集定义，符号文件与版本的绑定方式，日志回捞授权流程，以及远程采样和阈值调整能力。
+进入选型核对时，我们要逐项验证：SDK 支持的 Android 版本、targetSdk、各 ABI 下的 native 库和主流网络库，卡顿 / ANR / OOM / native crash 的采集定义，符号文件与版本的绑定方式，日志回捞授权流程，以及远程采样和阈值调整能力。
 
 若采购专有云或私有化形态，应让厂商给出采集网关、消息缓冲、计算、查询存储、对象存储、冷热分层（近期高频数据与历史低频数据分开存放）、备份恢复的实际 BOM（Bill of Materials，组件与资源清单）和容量模型。APMPlus 用了哪种数据库或流处理组件，答案就在这份 BOM 里，同厂商其他产品推测不出来。
 
@@ -1071,7 +1113,11 @@ Bugly Pro 要按 Pro 版自己的文档评估。Pro 版公开文档覆盖 crash�
 
 ### 商业 APM 的评审维度
 
-我们先看 16 KB 静态检查，它包括 ELF LOAD segment 对齐和 APK 中未压缩 .so 的 ZIP 位置对齐，两者回答的问题不同，互相替代不了；AAB 还需检查实际生成的 APK。这两项通过只是静态前提，仍须在真实 16 KB 环境、关闭 backcompat 时验证安装、运行及采集路径，代码里的 4 KB 假设也可能出问题。
+验收 16 KB 兼容性时，我们先检查最终 APK 里的 `.so`。`zipalign -c -P 16 -v 4 existing.apk` 只校验、不改包，`-P 16` 检查未压缩 `.so` 在 ZIP 里的起始位置。压缩存放的库安装时会解压，占用更多磁盘空间，剩余空间不足时还可能导致安装失败。官方建议用 AGP 8.5.1 或更高版本打包未压缩库。无论怎样打包，都要检查库本身的 ELF 布局。预编译库不兼容时，需要重新编译或向供应商取得兼容版本，再打进 APK。
+
+用 `llvm-readelf -Wl` 查看每个库的程序头。除了检查 `LOAD` 段对齐，还要看 `GNU_RELRO` 段后面有没有可写数据。若两者共用一个可写 `LOAD` 段，`GNU_RELRO` 的末地址（`VirtAddr + MemSiz`）必须按 16 KB 对齐。否则链接器按页设置只读保护时，可能把后面还要写的数据也保护起来，写入时就会崩溃。若同一段内后面没有可写数据，这条末地址限制不适用。
+
+静态检查通过后，还要在 16 KB 设备上关闭兼容模式，验证安装、运行和采集路径。代码里写死的 4 KB 假设，检查打包对齐时看不出来。
 
 评审时要问的问题和验收方式，按维度列在下面这张表里：
 
@@ -1079,7 +1125,7 @@ Bugly Pro 要按 Pro 版自己的文档评估。Pro 版公开文档覆盖 crash�
 |---|---|---|
 | SDK 覆盖 | Android 版本、targetSdk、ABI、主流网络库、Flutter / React Native（RN）/ WebView 是否支持 | 用试点 App 接入，覆盖 release、debug、混淆和包含多种 ABI 的包 |
 | 稳定性 | SDK 自身 crash、ANR、启动开销、线程数、包体积 | 先发布给 1% 用户，跟踪 SDK crash、启动 P95（95% 样本不超过的耗时）、主线程耗时和包体积增量 |
-| 16KB Page Size 兼容（Android 15+） | SDK 及其传递依赖中的 `.so` 是否支持 16KB ELF alignment，APK/AAB 中未压缩 native library 的 ZIP alignment 是否正确 | 用 16KB 模拟器或真机运行 release 包；执行官方 `check_elf_alignment.sh`，再用 `zipalign -c -P 16 -v 4` 检查 APK；关注加载失败与 native crash |
+| 16KB Page Size 兼容（Android 15+） | SDK 及其传递依赖的 `.so` 是否满足 16 KB ELF 要求？最终 APK 中未压缩的库是否按 16 KB 对齐？ | 对 APK 运行 `check_elf_alignment.sh`，核对 `GNU_RELRO`，再用 `zipalign -c -P 16 -v 4` 校验 APK。在 16 KB 模拟器或真机上运行 release 包，检查加载失败与 native crash |
 | 性能数据 | 启动、慢帧、卡顿、ANR、OOM、网络、磁盘、功耗是否有清晰口径 | 用已知慢帧、弱网、OOM、ANR 样本回放，核对平台展示与本地 trace / log 是否一致 |
 | 故障证据 | 堆栈、日志回捞、trace、截图、session replay、用户路径 | 检查是否有授权流程、脱敏规则、采样上限和故障时的人工取证路径 |
 | 符号化 | ProGuard mapping、native symbol、版本和 build id（一次构建的唯一标识）绑定 | 用一个已知混淆 crash 和一个 native crash 验证堆栈还原率 |
@@ -1191,7 +1237,7 @@ Bugly Pro 各增强能力存在 SDK 版本门槛，PoC 前要确认当前集成�
 | 页面回放 | Android SDK `4.4.7.3+` | 检查二次启动后的附件上报、采样、敏感页面与数据遮盖 |
 | 16KB Page Size | `4.4.6.2+` 开始提供独立 16KB artifact；2026-10-26 Maven 版本为 `4.4.8.2` | 依赖必须来自 `com.tencent.bugly_16kb`；对 release APK 做 ELF/ZIP alignment 和运行验证 |
 
-Bugly 的 16 KB 文档存在历史措辞差异：changelog 和 Android 接入页从 4.4.6.2 开始说明，升级指南以 4.4.6.4 举例。2026-10-26 仓库已发布 `com.tencent.bugly_16kb:bugly-pro:4.4.8.2`；这里我们只核对了元数据，实际接入还须固定 AAR 哈希、检查最终 release 包并运行验证。groupId 是发布组织坐标，仅升级版本号而仍选 com.tencent.bugly，证明不了选用了 16 KB 制品。
+Bugly 的 16 KB 文档举例用的版本不同：changelog 和 Android 接入页从 `4.4.6.2` 开始说明，升级指南用 `4.4.6.4` 演示。核对 `4.4.8.2` 时要看完整坐标 `com.tencent.bugly_16kb:bugly-pro:4.4.8.2`。只升级版本号、沿用 `com.tencent.bugly` 这个 groupId（发布组织坐标），拿到的仍是另一组制品。Maven 元数据和 POM 只能核对坐标和依赖声明，实际接入还要固定 AAR 哈希，检查最终 release APK 并上机验证。
 
 页面回放在当前文档中仍标为完善中的功能。它每秒采集一张 view hierarchy 与 screenshot，crash 后缓存为附件，等 App 二次启动再上传；截图采用整图马赛克，敏感信息是否已被可靠识别，要逐屏确认。默认采样率是 0，文档建议 `0.01～0.1`。PoC 应检查 `replay.zip` 中的 JPEG 和 JSON 原始内容、资源开销、附件权限与删除流程。
 
@@ -1214,7 +1260,7 @@ Bugly 的 16 KB 文档存在历史措辞差异：changelog 和 Android 接入页
 | 采样准确性 | 白名单设备发固定数量事件，再把采样率改为 25% 重复测试 | 100% 配置下无系统性漏报；采样配置的生效时间、误差和服务端限流可解释 |
 | 告警噪声 | 构造一次低量级异常和一次集中异常 | 告警阈值可控；不会因采样波动反复报警 |
 | 低端机开销 | 低端设备跑 30 分钟常用场景 | SDK 线程数、CPU、内存、流量、包体积增量在接入预算内 |
-| 16KB Page Size | Android 15～17 的 16KB 环境运行 release 包并触发 crash / ANR / profiling | 所有 `.so` 的 ELF/ZIP alignment 通过；App 与 native 采集能力正常 |
+| 16KB Page Size | Android 15～17 的 16 KB 环境关闭兼容模式，运行 release 包并触发 crash / ANR / profiling | 各 `.so` 通过 ELF 检查，APK 中未压缩的 `.so` 通过 ZIP 对齐检查；App 与 native 采集能力正常 |
 | 删除与权限 | 创建专用测试用户，产生 event、replay、log、attachment 后发起删除 | 数据在合同 SLA 内删除；导出、审计和离职权限回收均有记录 |
 
 ### 成本模型与 ROI 估算
@@ -1347,6 +1393,7 @@ interface AppMonitor {
 - [Performance alerts](https://firebase.google.com/docs/perf-mon/alerts)
 - [Disable Performance Monitoring](https://firebase.google.com/docs/perf-mon/disable-sdk?platform=android)
 - [Export Performance Monitoring data to BigQuery](https://firebase.google.com/docs/perf-mon/bigquery-export)
+- [Firebase Kotlin 扩展迁移指南](https://firebase.google.com/docs/android/kotlin-migration)
 - [Firebase Android SDK release notes](https://firebase.google.com/support/release-notes/android)
 - [Firebase Android BoM 版本元数据](https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-bom/maven-metadata.xml)
 - [`firebase-perf` 版本元数据](https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-perf/maven-metadata.xml)
@@ -1386,6 +1433,7 @@ interface AppMonitor {
 - [Bugly Pro 16KB `4.4.7.16` Maven artifact](https://repo1.maven.org/maven2/com/tencent/bugly_16kb/bugly-pro/4.4.7.16/)
 - [Bugly Pro `4.4.7.16` Maven artifact](https://repo1.maven.org/maven2/com/tencent/bugly/bugly-pro/4.4.7.16/)
 - [Bugly Pro 16KB `4.4.7.8` Maven artifact](https://repo1.maven.org/maven2/com/tencent/bugly_16kb/bugly-pro/4.4.7.8/)
+- [Bugly Pro 4.4.8.2 POM](https://repo1.maven.org/maven2/com/tencent/bugly/bugly-pro/4.4.8.2/bugly-pro-4.4.8.2.pom) 与 [16 KB 版 POM](https://repo1.maven.org/maven2/com/tencent/bugly_16kb/bugly-pro/4.4.8.2/bugly-pro-4.4.8.2.pom)
 - [Bugly Pro Maven metadata](https://repo1.maven.org/maven2/com/tencent/bugly/bugly-pro/maven-metadata.xml)
 - [Bugly Pro 16KB Maven metadata](https://repo1.maven.org/maven2/com/tencent/bugly_16kb/bugly-pro/maven-metadata.xml)
 - [Bugly Pro ANR](https://bugly.tds.qq.com/docs/tutorial/Android/anr)
