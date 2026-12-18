@@ -21151,6 +21151,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
+      "close_note": "15.16 L226/253/309/501/520/1001：ftrace、attach、BTF、PMU 各保留一处括注，区分 UID 频点累计与线程时间线、头文件生成与加载时重定位。全文 regloss 5→0。android-17.0.0_r1：timeInState.c:65–75,105–123,157–185，cpu-scheduling.md:61–69,87–99，bpfloader.rs:658–675，simpleperf/doc/executable_commands_reference.md:7–13,66–67；android17-6.18-2026-06_r6：Documentation/bpf/libbpf/libbpf_overview.rst:51–63,141–166，kernel/events/core.c:11131–11149。详见 logs/rework/2026-12-18-20261218-213557-rework-d627b6c1-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261218-213557-rework-d627b6c1",
       "created_at": "2026-12-16T07:07:07.375252+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-070057-cn-rewrite-d627b6c1f107dd73",
@@ -21161,10 +21164,10 @@
       "source_paths": [
         "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "15.16 受保护括注构成 rank 结构下限（最差 H2「Hook 点、Map 与性能观测场景」4.0 = BTF×3 / attach×2 / ftrace×2 内文不同；全文另有 PMU×2），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-16T07:07:07.375252+08:00"
+      "updated_at": "2026-12-18T21:42:21.443242+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/08-bufferqueue-gralloc-sync-fence.md",
