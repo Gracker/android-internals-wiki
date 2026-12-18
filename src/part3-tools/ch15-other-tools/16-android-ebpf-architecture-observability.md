@@ -2,10 +2,10 @@
 title: Android eBPF 架构与性能观测
 chapter: '15.16'
 section: '15.16'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 9 (API 28) - Android 17 (API 37)
 last_verified: '2026-11-24'
-last_rework_at: '2026-10-23T13:36:37+08:00'
+last_rework_at: '2026-12-18T21:40:44+08:00'
 last_idle_audit_at: '2026-11-24T18:39:24+08:00'
 last_source_verified_at: '2026-11-24'
 verification_scope_note: 2026-10-23 按固定 tag 复核加载链、descriptor 与错误策略、timeInState 和 GPU 消费端、UprobeStats、四组扩展程序、Perfetto 配置、heapprofd 及内核事件定义；历史迁移仅对照 Android 15/16 tag。sched_ext ABI、bpffs 读取和锁竞争配对边界已与同一内核 tag 核对。2026-11-24 重新获取固定 tag 的 bpfloader、timeInState、GpuMemTracer、kernelWakelockDuration、bpfLockContention、heapprofd 文档、sched_ext 文档和 bpffs 实现，复核 descriptor 权限、附加与消费、初始化和聚合限制、工具可用条件及 ABI 警告，修正 timeInState 的 DAC mode 分组；未进行设备侧加载、权限或开销实测。
@@ -223,7 +223,7 @@ Rust 路径执行完成后，入口会创建 vendor pin 目录并调用 `vendorB
 
 输出侧，StatsD atom 是 statsd 接收的结构化指标记录。bridge event 则经 UprobeStats 的 Binder 桥接服务送往有权限的 framework 消费者，这里的 framework 是承载系统 Java API 与系统服务的 Android 框架层。
 
-`timeInState.bpf` 在调度事件发生时更新累计 map，Perfetto 里的线程运行状态则通常来自 ftrace（内核函数与事件跟踪器）的 `sched_switch`、`sched_waking` 等事件。两者能观察同一内核活动，区别在输出形态：一个保留累计值，一个保留事件顺序。
+`timeInState.bpf` 在任务切换时更新 map，按 UID 和频点累计 CPU 运行时间。要看某个线程从唤醒到上 CPU 等了多久，我们通常用 Perfetto 采集 ftrace 的 `sched_waking`、`sched_switch` 等事件，按时间顺序还原线程状态。
 
 ### Attach 点决定了 `ctx` 的结构
 
@@ -250,7 +250,7 @@ Rust 路径执行完成后，入口会创建 vendor pin 目录并调用 `vendorB
 - 把 `SEC("tp/raw_syscalls/sys_enter")` 与 `bpf_raw_tracepoint_args` 拼在一起，会把两种 ABI 混成一段代码；
 - raw tracepoint（原始跟踪点）中的 syscall 参数藏在寄存器上下文里，读取方式与 CPU 架构有关。
 
-下面的片段只展示常规 tracepoint 的字段关系。`vmlinux.h` 是从目标内核 BTF（BPF Type Format，保存内核类型信息的格式）生成的 C 头文件；CO-RE（Compile Once – Run Everywhere）利用 BTF（BPF Type Format，内核类型信息格式）重定位字段访问，以适配一组兼容内核。示例所需的完整头文件、CO-RE 处理和 Android 构建规则仍要由所在模块补齐。
+`vmlinux.h` 是从内核的 BTF（BPF Type Format，内核类型信息格式）生成的 C 头文件。加载采用 CO-RE（Compile Once – Run Everywhere）的程序时，libbpf 对照目标内核的 BTF 调整字段偏移，让同一份程序能在一组兼容的内核上运行。下面的片段只展示常规 tracepoint 的字段关系，完整的头文件、CO-RE 处理和 Android 构建规则仍要由所在模块补齐。
 
 ```c
 struct syscall_key {
@@ -306,7 +306,7 @@ kprobe 入口能看到函数参数，kretprobe 返回点能看到返回值，但
 - 函数可能被内联、换名或改成只做转发的 wrapper（只做转发的包装函数），kprobe 名称不属于稳定 Android API；
 - `pt_regs` 的取参宏依赖目标架构；
 - 入口有记录、返回点丢事件时，临时 map 会残留；
-- 量产设备可能禁止相应 attach（连接到内核触发点）操作。
+- 量产设备可能禁止这类 attach 操作。
 
 对内存问题，我们先检查平台已有的 OOM、vmscan（内核页面回收事件）、LMK、dma-buf、GPU memory 和 allocator 数据源。只有问题落在一个没有稳定 tracepoint 的内核函数里，才考虑 kprobe。
 
@@ -498,7 +498,7 @@ Mainline 是 Android 可通过模块更新独立发布部分系统组件的机�
 1. 写清要测的是累计量、时间线、采样热点，还是一次事件的参数。
 2. 检查 Perfetto、simpleperf、heapprofd、系统 `dumpsys` 和平台现有 BPF map 是否已经提供答案。
 3. 核对权限：普通应用、系统应用、root 调试还是自有系统镜像。
-4. 对照目标设备的内核版本、Kconfig、tracefs 事件和 BTF（BPF Type Format，内核类型信息）；Android API level 单独不足以证明内核能力。
+4. 核对目标设备的内核版本和 Kconfig，检查所需的 tracefs 事件和 BTF 是否可用。单看 Android API level 不足以判断内核支持哪些功能。
 5. 优先选稳定 tracepoint；没有合适事件时，再评估 kprobe 或 uprobe 的版本成本。
 6. 在内核侧设置最窄过滤条件和有界 map，显式记录丢事件。
 7. 用已知负载验证字段语义，再做探针开关 A/B。
@@ -517,7 +517,7 @@ Mainline 是 Android 可通过模块更新独立发布部分系统组件的机�
 | 网络请求时序 | 应用网络埋点、Perfetto | 系统网络统计或策略本身有问题 |
 | 平台长期轻量记账 | 已有系统 BPF map | 自有系统组件有明确且稳定的新指标 |
 
-表里的 PMU（Performance Monitoring Unit）是 CPU 的硬件性能计数单元，可记录 cycles、cache miss 等事件。simpleperf 是 Android 对 perf 能力的命令行封装。同属工具层的 atrace 则是 Android 写入 ftrace/Perfetto 的用户态标记接口，适合表示 framework 或应用中的区间和瞬时事件。
+CPU 的 PMU（Performance Monitoring Unit，性能监控单元）用硬件计数器记录 cycles、cache miss 等事件。具体支持哪些事件，取决于设备的硬件和内核。simpleperf 是 Android 对 perf 能力的命令行封装。同属工具层的 atrace 则是 Android 写入 ftrace/Perfetto 的用户态标记接口，适合表示 framework 或应用中的区间和瞬时事件。
 
 ### 常见误读
 
@@ -998,7 +998,7 @@ Rust 库为每个 CPU 打开 `PERF_COUNT_HW_CPU_CYCLES` perf event，把 fd 填�
 - `/sys/class/powercap/intel-rapl:0/energy_uj`
 - `/sys/class/powercap/intel-rapl:0/max_energy_range_uj`
 
-因此，这条链路只面向 x86 平台，ARM 手机上的通用 per-UID（按 Linux UID 汇总）cycle 方案用不上它。CPU cycle 的含义还会受到频率、IPC（instructions per cycle，每周期指令数）、微架构和 PMU（Performance Monitoring Unit，性能监控单元）实现的影响，不同 SoC（System on Chip，片上系统）的绝对值不适合直接排名。
+因此，这条链路只面向 x86 平台，ARM 手机上的通用 per-UID（按 Linux UID 汇总）cycle 方案用不上它。解读 CPU cycle 计数时还要考虑频率、IPC（instructions per cycle，每周期指令数）、微架构和 PMU 实现，不宜直接按计数的绝对值给不同 SoC（System on Chip，片上系统）排名。
 
 #### 能量分摊的估算模型
 
