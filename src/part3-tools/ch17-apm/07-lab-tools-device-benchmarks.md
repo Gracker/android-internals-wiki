@@ -224,7 +224,7 @@ PerfDog 官方客户端手册把 Android 设备分为“非安装模式”和“
 | <span style="white-space:nowrap">适用场景</span> | 回归、竞品测试、希望减少手机端组件干扰 | 现场观察、演示或需要手机端实时读数 |
 | <span style="white-space:nowrap">常见误解</span> | “没有浮窗”不代表没有采集 | 手机端显示进程被系统回收，不一定会中断 PC 端采集 |
 
-辅助功能、通知读取或 `android.permission.DUMP` 这类权限，官方没有给出固定的授予清单：不同客户端、Service 版本和所选指标会提示的内容各不相同，以当前官方安装包和设备页面为准。若某个侧载组件在 Android 13 至 Android 17 上请求辅助功能或通知读取，系统可能显示 Restricted Settings（受限设置），这是针对侧载 App 敏感能力的确认页；我们只对来源可信、用途已确认的版本开放对应入口，测试结束后撤销不再需要的权限。
+辅助功能、通知读取或 `android.permission.DUMP` 这类权限，官方没有给出固定的授予清单：不同客户端、Service 版本和所选指标会提示的内容各不相同，以当前官方安装包和设备页面为准。某个侧载组件在 Android 13 至 Android 17 上请求辅助功能或通知读取时，系统可能显示 Restricted Settings（受限设置），这是针对侧载 App 敏感能力的确认页。我们只对来源可信、用途已确认的版本开放对应入口，测试结束后撤销不再需要的权限。
 
 
 #### USB 与 Wi-Fi 的采集条件
@@ -297,7 +297,7 @@ GPU 是最容易出现“设备已连接但字段缺失”的一组数据。Perf
 - 游戏、视频、小程序是否使用独立 Surface。
 - 旋转、画中画、弹窗或场景切换后，目标窗口是否发生变化。
 
-登录并初始化设备后，调用 PerfDog Service 的 `getAppWindowsMap`，按 PID 核对 Activity 和 `SurfaceView`。手册的小标题少了一个 s，接入时以 RPC 定义和安装包里的 `perfdog.proto` 为准。也可以查看 SurfaceFlinger（Android 的系统显示合成服务）的 layer 列表。layer 是参与合成的显示层，名称相似只能提供线索，不能证明归属。
+登录并初始化设备后，调用 PerfDog Service 的 `getAppWindowsMap`，按 PID 核对 Activity 和 `SurfaceView`。手册的小标题少了一个 s，接入时以 RPC 定义和安装包里的 `perfdog.proto` 为准。也可以查看 SurfaceFlinger（Android 的系统显示合成服务）的 layer 列表。layer 是参与合成的显示层，名称相似只是线索，归属还要靠前面的 PID 核对来确认。
 
 <!-- gracker-diagram: ch17-07-06-window-selection -->
 ![从包名追到当前被测窗口](../../assets/diagrams/ch17/ch17-07-06-window-selection.png)
@@ -371,6 +371,8 @@ PerfDog 的 Android Battery Power 统计的是整机，屏幕、基带（蜂窝�
 
 ### PerfDog、Perfetto、Profiler 与 Macrobenchmark（Jetpack 宏基准测试） 的分工
 
+选工具先看它擅长回答什么问题，再看哪些结论要留给别的工具；下表把这两列并排放。
+
 | 工具 | 擅长回答的问题 | 不宜单独负责的结论 |
 |---|---|---|
 | PerfDog 常规指标 | 哪个版本、设备或时间段的外部指标异常 | 单凭外部曲线定位具体函数的因果 |
@@ -379,7 +381,7 @@ PerfDog 的 Android Battery Power 统计的是整机，屏幕、基带（蜂窝�
 | Android Studio 的 App Inspection → Network Inspector | 查看 `HttpsURLConnection` 和 `OkHttp` 的请求、响应和调用栈 | 看不到请求不代表其他网络库没有流量 |
 | Macrobenchmark（Jetpack 宏基准测试框架） | 在受控启动和交互场景中重复测量启动与帧时序 | 第三方 App 的完整系统侧观测 |
 
-PerfDog 的深度分析也能看调度、线程状态和调用栈，但常规采集的条件不能照搬过来。按 Android 接入说明，普通 App 用 Systrace 模式要准备 debug 包并通过 USB 连接。引擎分析另有版本和构建要求：手册列出 UE 4.24～5.4 和 Unity 5.6～2023，分别要求 development/test 包和 development 包。别把调试包的耗时并进发版基线。
+PerfDog 的深度分析也能看调度、线程状态和调用栈，但接入条件和常规采集是两套，要按深度分析自己的说明来准备。按 Android 接入说明，普通 App 用 Systrace 模式要准备 debug 包并通过 USB 连接。引擎分析另有版本和构建要求：手册列出 UE 4.24～5.4 和 Unity 5.6～2023，分别要求 development/test 包和 development 包。既然跑的是调试包，它的耗时就别并进发版基线。
 
 我们常用的流程是这样的：
 
@@ -388,7 +390,7 @@ PerfDog 的深度分析也能看调度、线程状态和调用栈，但常规采
 3. 能修改源码时，增加低开销 trace，或使用 Profiler、simpleperf、heap dump（堆内存快照）定位代码。
 4. 对可自动重放的启动或滑动场景，补 Macrobenchmark 用例。被测包尽量接近正式版，按框架要求配置为可分析（`profileable`）、不可调试（`debuggable=false`）。
 
-PerfDog 的 `StartupTiming` 会重新拉起 App。要保留当前运行状态，就别勾选它。TTID 看首帧，TTFD 还得看 App 在什么时候通过 `reportFullyDrawn()` 等机制上报界面已可用。没上报就不能用首帧时间代填 TTFD。
+PerfDog 的 `StartupTiming` 会重新拉起 App。要保留当前运行状态，就别勾选它。TTID 看首帧，TTFD 还得看 App 在什么时候通过 `reportFullyDrawn()` 等机制上报界面已可用。没上报时，首帧时间就顶替不了 TTFD。
 
 用 Macrobenchmark 控制冷、温、热启动时，注意 `StartupTimingMetric` 的 `timeToFullDisplayMs` 计到包含上报信号的那一帧或其后第一帧渲染完成，API 29 以前可能拿不到。跨工具比较前，除了启动模式和上报位置，还要核对计时终点。
 
@@ -490,11 +492,11 @@ PerfDog Service 的公开 gRPC（跨进程远程调用框架） 接口覆盖设�
 - <PerfDog 原始文件、导出表、脚本日志、Perfetto trace、截图>
 ```
 
-表头的 P95 要注明统计对象。比如比较长帧，可以先算每轮 FTime 的 P95，再比较各轮 P95 的中位数。把所有帧合并后只算一次 P95，帧数多的轮次就占了更大权重。只有每轮一个汇总值、有效轮次又很少时，保留各轮原值和最差有效轮，不硬填跨轮 P95。连接方式、起止温度、脚本版本和判废规则也要随报告保存。
+我们要求表头的 P95 注明统计对象。比如比较长帧，可以先算每轮 FTime 的 P95，再比较各轮 P95 的中位数。把所有帧合并后只算一次 P95，帧数多的轮次就占了更大权重。只有每轮一个汇总值、有效轮次又很少时，保留各轮原值和最差有效轮，不硬填跨轮 P95。连接方式、起止温度、脚本版本和判废规则也要随报告保存。
 
 ### 用 AOSP（Android Open Source Project，Android 开源项目） 源码交叉核验
 
-PerfDog 没有公开 Android 客户端每个指标的完整采集实现，公开资料里也找不到“Power 一定调用 PowerStats HAL（Hardware Abstraction Layer，硬件抽象层）”或“FPS 一定通过 `SurfaceFlinger --latency` 获取”的依据。下面这些 AOSP（Android Open Source Project） 接口用来解释系统能够提供什么；字段缺失或曲线可疑时，我们可以拿它们做独立核验。PerfDog 闭源实现走哪条调用链，以工具厂商的公开说明为准。
+字段缺失或曲线可疑时，我们可以拿下面这些 AOSP（Android Open Source Project） 接口做独立核验，它们能说明系统能够提供什么。PerfDog 没有公开 Android 客户端每个指标的完整采集实现，公开资料里也找不到“Power 一定调用 PowerStats HAL（Hardware Abstraction Layer，硬件抽象层）”或“FPS 一定通过 `SurfaceFlinger --latency` 获取”的依据，所以 PerfDog 闭源实现走哪条调用链，以工具厂商的公开说明为准。
 
 下面的命令在电脑端的 Bash 中执行。把 `com.example.app` 换成被测包名，从 `--list` 输出里复制完整的 layer 名替换 `<layer-name>`。名称里常有空格或括号，外层双引号给本机 shell，内层单引号留给设备端 shell，避免把一个名称拆成几个参数。示例适用于不含引号、反引号、美元符号和反斜杠的名称。
 
@@ -511,16 +513,16 @@ adb shell dumpsys meminfo com.example.app
 
 #### 帧时间：SurfaceFlinger 与 FrameTimeline
 
-在 `android-17.0.0_r1` 源码中，`SurfaceFlinger.cpp` 把 `--latency` 分派给 `SurfaceFlinger::dumpStats()`。该函数先输出当前 pacesetter VSYNC（SurfaceFlinger 用作节奏参考的垂直同步信号）周期，再按完整 layer 名查找目标并调用 `Layer::dumpFrameStats()`。`Layer.cpp` 随后经 `Layer::getFrameStats()` 从对应 timeline 生成 `desiredPresentTimesNano`、`actualPresentTimesNano` 和 `frameReadyTimesNano` 三列。
+我们先看 `--latency` 在 `android-17.0.0_r1` 源码里走的路径：`SurfaceFlinger.cpp` 把 `--latency` 分派给 `SurfaceFlinger::dumpStats()`。该函数先输出当前 pacesetter VSYNC（SurfaceFlinger 用作节奏参考的垂直同步信号）周期，再按完整 layer 名查找目标并调用 `Layer::dumpFrameStats()`。`Layer.cpp` 随后经 `Layer::getFrameStats()` 从对应 timeline 生成 `desiredPresentTimesNano`、`actualPresentTimesNano` 和 `frameReadyTimesNano` 三列。
 
 这条源码路径能解释几个常见现象：
 
-- `--latency` 只返回一行，不能据此记成 0 FPS。第一行是周期，单位为纳秒，查找 layer 之前就已输出。先用 `--list` 核对全名；旋转或 Surface 重建后再查一次。
+- `--latency` 只返回一行时，这一行是周期，单位为纳秒，查找 layer 之前就已输出；它和 0 FPS 是两回事。先用 `--list` 核对全名；旋转或 Surface 重建后再查一次。
 - 名称对了也可能没有帧记录。`FrameTimeline::generateFrameStats()` 只遍历有限的显示帧历史，跳过实际呈现时间不大于 0 的显示帧，再按 layer ID 选取记录。让目标画面动起来，随即重采，别拿静止一段时间后的输出推算整场 FPS。
-- `gfxinfo framestats` 主要反映 Android UI 工具包的近期帧。游戏直接用 OpenGL ES 或 Vulkan 绘制时，窗口里有 UI 帧记录，也不能据此还原游戏画面的呈现节奏。
+- `gfxinfo framestats` 主要反映 Android UI 工具包的近期帧。游戏直接用 OpenGL ES 或 Vulkan 绘制时，窗口里有 UI 帧记录，但它们只是 UI 工具包那部分帧，游戏画面的呈现节奏还得另找来源。
 - Android 12（API 31）起，可在 Perfetto 的 FrameTimeline 里对照预期和实际时间线，查哪一帧错过了截止时间。Perfetto 文档明确提示暂不支持 `SurfaceView`。遇到独立视频层或游戏层，用目标 layer 的呈现记录和应用自己的帧标记交叉检查，别拿主窗口的轨道代替。
 
-`FrameTracer` 是 SurfaceFlinger 内记录部分帧时间戳和 fence（协调 GPU 与显示完成时序的同步对象） 事件的模块；把 `--latency` 路径简化成“直接读取 FrameTracer”，这个说法并不成立。
+`FrameTracer` 是 SurfaceFlinger 内记录部分帧时间戳和 fence（协调 GPU 与显示完成时序的同步对象） 事件的模块；`--latency` 走的是上面这条 dumpStats 路径，和“直接读取 FrameTracer”是两回事。
 
 <!-- gracker-diagram: ch17-07-14-sf-independent-check -->
 ![SurfaceFlinger 的独立帧核验](../../assets/diagrams/ch17/ch17-07-14-sf-independent-check.png)
@@ -529,7 +531,7 @@ adb shell dumpsys meminfo com.example.app
 
 #### 温度与限频：`thermalservice`
 
-Android 17 的系统温控服务实现在：
+系统温控服务的实现在：
 
 `frameworks/base/services/core/java/com/android/server/power/thermal/ThermalManagerService.java`
 
@@ -539,7 +541,7 @@ AIDL 接口位于：
 
 `hardware/interfaces/thermal/aidl/android/hardware/thermal/IThermal.aidl`
 
-它提供温度、按类型过滤的温度、CoolingDevice（降频、限流或风扇等冷却执行项）、静态阈值和温度变化回调。节流等级位于返回的 `Temperature.throttlingStatus`，HAL 里并没有 `getThrottlingStatus()` 这个方法。设备温控策略可能包含迟滞（阈值上下留出回差，避免状态反复切换）。AIDL 注释提醒，静态阈值只能作参考，要判断当前是否节流，查 `getTemperatures()` 的返回值或监听温度变化回调。
+它提供温度、按类型过滤的温度、CoolingDevice（降频、限流或风扇等冷却执行项）、静态阈值和温度变化回调。节流等级位于返回的 `Temperature.throttlingStatus`，HAL 里并没有 `getThrottlingStatus()` 这个方法。设备温控策略可能包含迟滞（阈值上下留出回差，避免状态反复切换）。AIDL 注释提醒，静态阈值只能作参考，要判断当前是否节流，我们查 `getTemperatures()` 的返回值或监听温度变化回调。
 
 Android 10 引入 framework thermal service 和 Thermal HAL 2.0；Android 14 将 `IThermal` 从 HIDL（旧一代 HAL 接口描述语言）迁移到 AIDL。保留旧 HAL 回退是设备兼容策略，具体某台设备会不会暴露 CPU、GPU、NPU 和机身传感器，还要逐台确认。
 
@@ -550,16 +552,16 @@ Android 10 引入 framework thermal service 和 Thermal HAL 2.0；Android 14 将
 
 `frameworks/base/services/core/java/com/android/server/powerstats/PowerStatsService.java`
 
-`PowerStatsService` 发布 `powerstats` Binder 服务。先用 `dumpsys powerstats` 看设备提供了哪些硬件实体（`PowerEntity`）、能耗消费者（`EnergyConsumer`）和能量计通道（`Channel`）。通过 HAL 可以查询硬件在某个状态停留了多久，也可以读取累计能量。具体能否区分显示、CPU、GPU 和 Wi-Fi，要看设备实现。
+`PowerStatsService` 发布 `powerstats` Binder 服务。我们先用 `dumpsys powerstats` 看设备提供了哪些硬件实体（`PowerEntity`）、能耗消费者（`EnergyConsumer`）和能量计通道（`Channel`）。通过 HAL 可以查询硬件在某个状态停留了多久，也可以读取累计能量。具体能否区分显示、CPU、GPU 和 Wi-Fi，要看设备实现。
 
-`PowerStatsHALWrapper.getPowerStatsHalImpl()` 优先连接 AIDL 服务 `android.hardware.power.stats.IPowerStats/default`。如果 HAL 2.0 初始化失败，框架会回退到通过 JNI 调用原生代码的 HAL 1.0 实现。这个实现还能查驻留时间、读能量计，但查询 `EnergyConsumer` 信息和结果都会返回空数组。看不到分项时，先排查接口支持情况，别把空数组算成零能耗，也别据此判断 PerfDog 的整机读数失效。
+`PowerStatsHALWrapper.getPowerStatsHalImpl()` 优先连接 AIDL 服务 `android.hardware.power.stats.IPowerStats/default`。如果 HAL 2.0 初始化失败，框架会回退到通过 JNI 调用原生代码的 HAL 1.0 实现。这个实现还能查驻留时间、读能量计，但查询 `EnergyConsumer` 信息和结果都会返回空数组。看不到分项时，先排查接口支持情况；空数组本身既算不上零能耗，也给不出 PerfDog 整机读数失效的结论。
 
 PerfDog 官方把 Android Battery Power 描述为 Wi-Fi 模式下的整机 Current、Voltage 和 Power。PowerStats HAL 则可能提供硬件能量表或子系统累计能量，两者的对象、单位、采样周期和计算过程都可能不同。两者之间有没有直接依赖，要等工具厂商公开采集细节才能下结论。
 
 
 #### CPU、内存、GPU 与网络
 
-`dumpsys meminfo <package>` 可核对 PSS 分类，但多进程应用要逐个确认进程，汇总规则也要与 PerfDog 选择项一致。CPU 还要区分 AppCPU/TotalCPU、规范化/未规范化以及采样窗口。
+我们用 `dumpsys meminfo <package>` 核对 PSS 分类，但多进程应用要逐个确认进程，汇总规则也要与 PerfDog 选择项一致。CPU 还要区分 AppCPU/TotalCPU、规范化/未规范化以及采样窗口。
 
 Android 没有向普通工具保证一套跨厂商一致的 GPU 利用率、频率和 Counter API。PerfDog 能否显示这些字段取决于机型适配与驱动接口，`gfxinfo` 也推不出 GPU 使用率，它主要是用来看应用图形与帧统计的。
 
@@ -569,14 +571,16 @@ Android 没有向普通工具保证一套跨厂商一致的 GPU 利用率、频�
 
 拿到一份 SoloPi 报告，先查 APK 包名。下面的字段表对应 2026 年 10 月 21 日发布的 SoloPi `v1.0.3`（`com.alipay.hulu`）。这一版开源了录制回放和性能测试，可以在设备上复现操作、用悬浮窗查看指标，也能分析画面响应。一机多控（让多台设备同步执行一套操作）没有随这一版开源。
 
-[2026 年 12 月 7 日发布的 SoloPiHarness 2.0.1](https://github.com/alipay/SoloPi/releases/tag/2.0.1) 是另一个包（`com.alipay.pi`）。发布说明确认的是从官方 2.0.0 APK 覆盖升级。项目列出的设备条件是 Android 8.0 及以上、`arm64-v8a` 或 `x86_64`；副屏操控另需 Android 14 及以上、本机 ADB 和无障碍服务，悬浮预览还要悬浮窗权限。换成 Harness 后，先重新验收脚本和采集字段，不能照搬下表的实现和旧基线。
+[2026 年 12 月 7 日发布的 SoloPiHarness 2.0.1](https://github.com/alipay/SoloPi/releases/tag/2.0.1) 是另一个包（`com.alipay.pi`）。发布说明确认的是从官方 2.0.0 APK 覆盖升级。项目列出的设备条件是 Android 8.0 及以上、`arm64-v8a` 或 `x86_64`；副屏操控另需 Android 14 及以上、本机 ADB 和无障碍服务，悬浮预览还要悬浮窗权限。换成 Harness 后，先重新验收脚本和采集字段；下表的实现和旧基线都留在 `v1.0.3` 这一边。
 
-`v1.0.3` 的源码固定在 `47d12f4904488b9c4bab5db3b0d164a83df36519`，构建配置为 `appVersionName=1.0.3`、`versionCode=38`、AGP 4.0.2、compile/targetSdk 29 和 NDK 21.1.6352462。这个版本将控制用的 HTTP 服务限制在本机，校验动态补丁签名，加载已安装补丁时还会再次校验。上游提到的 Pixel 8（API 36）回归针对补丁和 HTTP 边界，正式 APK 当时因 ADB 未授权没有重新装机回归。这里没有实测 APK，不能从安全修复推断性能变化或 API 37 兼容性。
+`v1.0.3` 的源码固定在 `47d12f4904488b9c4bab5db3b0d164a83df36519`，构建配置为 `appVersionName=1.0.3`、`versionCode=38`、AGP 4.0.2、compile/targetSdk 29 和 NDK 21.1.6352462。这个版本将控制用的 HTTP 服务限制在本机，校验动态补丁签名，加载已安装补丁时还会再次校验。上游提到的 Pixel 8（API 36）回归针对补丁和本机 HTTP 服务的改动，正式 APK 当时因 ADB 未授权没有重新装机回归。这里没有实测 APK，性能有没有变化、API 37 兼容与否，都从这批安全修复里看不出来。
 
 对 `v1.0.3`，我们还要区分两种验收：原来 targetSdk 29 的 APK 能否在某台 API 37 设备上运行，以及把源码迁到 targetSdk 37 后，构建、权限、前台服务和存储是否符合要求。前者即使通过，也只对这份 APK、系统镜像和厂商配置有效。Android 15 起有设备采用 16 KB 内存页，用到原生库时还要检查 APK 打包对齐、库的 ELF 段对齐，并在 16 KB 环境中实际加载插件。
 
 
 #### 准入验收项
+
+验收时我们按下面的关卡逐项过，每一项都对照通过条件和失败信号。
 
 | 关卡 | 通过条件 | 失败信号 |
 |---|---|---|
@@ -602,6 +606,8 @@ Android 15 QPR1 起，锁屏会自动停止投影，用户也可以从状态栏�
 
 #### 字段含义的逐项标注
 
+下表按 `v1.0.3` 源码列出各字段的采集路径，以及读数时要留意的条件。
+
 | 字段 | 公开源码路径 | 使用边界 |
 |---|---|---|
 | CPU | 高权限 shell 读取 `/proc/stat` 与 <code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>stat</code> | 依赖 ADB、PID（进程号）和 procfs（`/proc` 虚拟文件系统）；多进程要核对归属 |
@@ -621,14 +627,14 @@ Android 15 QPR1 起，锁屏会自动停止投影，用户也可以从状态栏�
 每个字段分别标注 `verified`（已核验）、`degraded`（降级）、`unavailable`（不可用）或 `unknown`（未知）。视觉响应可以补充说明用户等了多久，启动的 TTID、TTFD 和完整绘制上报时机另记。
 
 
-录制回放的性能价值来自路径一致性。固定数据、账号、刷新率和动画，用状态等待替代无条件的固定 sleep（无条件暂停）；正式轮次前先跑正确性，通过后再启用 PerfDog、Macrobenchmark 或 Perfetto。回放失败率与性能结果分开统计，避免把等待控件超时当成 App 变慢。
+录制回放的性能价值来自路径一致性。我们固定数据、账号、刷新率和动画，用状态等待替代无条件的固定 sleep（无条件暂停）；正式轮次前先跑正确性，通过后再启用 PerfDog、Macrobenchmark 或 Perfetto。回放失败率与性能结果分开统计，避免把等待控件超时当成 App 变慢。
 
 
 ### Emmagee 的历史定位
 
 Emmagee `V2.5.1` 发布于 2017 年 8 月 25 日，上游 `master` 最后提交于 2018 年 3 月 16 日，README 已明确 Android 7.0 不受支持。它的目标 PID、前台 Activity、CPU、PSS、流量和电流依赖受限的进程枚举、`/proc`、跨 UID API、旧 sysfs 或 root shell。上游没有提供可核验的 Android 17 适配依据，采样失败时，仅凭“降低精度”解释不了；Android 17 回归也不直接用它。
 
-旧 CSV 只能在原工具、原版本、相近设备与系统条件下阅读。缺少版本和统计方式说明时，把数值当作背景材料，不重新接入、补跑，也不与 PerfDog/SoloPi 当前字段直接换算。
+旧 CSV 我们只在原工具、原版本、相近设备与系统条件下阅读。缺少版本和统计方式说明时，把数值当作背景材料，不重新接入、补跑，也不与 PerfDog/SoloPi 当前字段直接换算。
 
 
 ### 三种工具怎样协作
@@ -642,7 +648,7 @@ Emmagee `V2.5.1` 发布于 2017 年 8 月 25 日，上游 `master` 最后提交�
 | <span style="white-space:nowrap">Macrobenchmark</span> | 受控编译/启动状态下的可重复基准 | 第三方 App 和真实用户分布 |
 | <span style="white-space:nowrap">Perfetto</span> | 调度、Binder、渲染、I/O 与系统时间线 | 业务正确性断言 |
 
-也可以用确定性的 UI Automator 脚本替代 SoloPi。只在隔离设备上用测试账号操作，按需授权受限设置和无线 ADB。录屏、截图和 CSV 都要脱敏，限定访问范围和保留期限。
+我们也可以用确定性的 UI Automator 脚本替代 SoloPi。只在隔离设备上用测试账号操作，按需授权受限设置和无线 ADB。录屏、截图和 CSV 都要脱敏，限定访问范围和保留期限。
 
 ### 结论
 
@@ -698,6 +704,8 @@ Geekbench 7 于 2026 年 7 月 23 日发布。当前设备库若已积累大量 
 
 ### 工具分工：先选问题，再选分数
 
+我们先定要回答的问题，再从下表选首选信号；右边一列提醒这个信号之外还有哪些问题要另找依据。
+
 | 要回答的问题 | 首选信号 | 它没有回答什么 |
 |---|---|---|
 | 单线程通用 CPU 容量怎样 | Geekbench CPU single-core（单核） | App 主线程具体花在 Java、Binder（Android 跨进程通信）、I/O 还是锁等待 |
@@ -725,7 +733,7 @@ Geekbench 6 的公开内部文档说明：各工作负载按参考系统归一�
 
 图：归一化后的工作负载先按组取几何均值，再按整数 65%、浮点 35% 算术加权。 单核与多核分别组合；综合分和 App 耗时之间没有直接换算关系。
 
-下表把公开工作负载映射到 Android 工程问题。表中的“可提出假设”只用于确定下一步测量方向：
+我们在下表把公开工作负载映射到 Android 工程问题。表中的“可提出假设”只用于确定下一步测量方向：
 
 | Geekbench 6 工作负载 | 主要资源或算法 | 可提出的 Android 假设 | App 内验证方式 |
 |---|---|---|---|
@@ -775,9 +783,9 @@ Geekbench 6 的 GPU Benchmark 测的是计算负载。按 2024 年 5 月的内�
 
 #### Stability 需要和帧率共同解释
 
-Wild Life 普通测试跑一分钟。Stress Test 用相同场景连续跑二十轮，观察帧率和温度怎么变。Android 端把应用显示的 stability、最好和最差轮次、每轮帧率曲线及热状态一起存下来。
+Wild Life 普通测试跑一分钟。Stress Test 用相同场景连续跑二十轮，观察帧率和温度怎么变。我们在 Android 端把应用显示的 stability、最好和最差轮次、每轮帧率曲线及热状态一起存下来。
 
-常见的 97% 通过线来自 UL 的 PC 版说明。PC 版用最差一轮的平均帧率除以最好一轮的平均帧率，再乘以 100%，要求所有循环都跑完且结果至少为 97%。不能直接拿这个公式给 Android 端补分，也不能把这条线搬来验收 App。
+常见的 97% 通过线来自 UL 的 PC 版说明。PC 版用最差一轮的平均帧率除以最好一轮的平均帧率，再乘以 100%，要求所有循环都跑完且结果至少为 97%。这条通过线属于 PC 版；Android 端的 stability 按应用显示的值记录，App 的验收门槛另定。
 
 看曲线时注意两种情况：
 
@@ -797,7 +805,7 @@ Android 10（API 29）起，应用可以用 `PowerManager.getCurrentThermalStatu
 
 这个等级是怎么来的？`ThermalManagerService` 接收 Thermal HAL 的温度与节流状态。在 `android-17.0.0_r1` 中，若没有通过 shell 覆写状态，`onTemperatureMapChangedLocked()` 从 `NONE` 开始，只取 `TYPE_SKIN` 传感器上报的最大节流等级。因此，即使读到 `THERMAL_STATUS_NONE`，我们仍要看温度和频率曲线，确认设备是否冷却到起始区间，CPU 或 GPU 有没有局部限频。
 
-内核侧以 `android17-6.18-2026-06_r6` 为源码锚点。`/sys` 下的内核设备接口 thermal sysfs 文档说明，`thermal_zone` 暴露当前温度与 trip point（触发温控动作的阈值），cooling device（降频、限流或风扇等冷却执行项） 参与温控。量产设备对传感器名称、可见性和温度标定的实现不同，两个厂商的 `thermal_zone0` 数值直接横向比较没有意义。
+内核侧以 `android17-6.18-2026-06_r6` 为源码基线。`/sys` 下的内核设备接口 thermal sysfs 文档说明，`thermal_zone` 暴露当前温度与 trip point（触发温控动作的阈值），cooling device（降频、限流或风扇等冷却执行项） 参与温控。量产设备对传感器名称、可见性和温度标定的实现不同，两个厂商的 `thermal_zone0` 数值直接横向比较没有意义。
 
 做温控测试时，我们更关心同一设备的相对变化：起始表面温度、每轮温度或 thermal status、首轮到稳定轮的性能衰减，以及冷却回基线所需时间。
 
@@ -808,7 +816,7 @@ Android 10（API 29）起，应用可以用 `PowerManager.getCurrentThermalStatu
 
 ### PCMark 工作负载与总分
 
-PCMark Android 3.1.4119 把目标 SDK 提升到 36，并更新 Firebase 库，修复应用可能无响应的问题。应用升级后，先到设置页确认测试版本。Work 3.0 包含 Web Browsing、Video Editing、Writing、Photo Editing 和 Data Manipulation；Storage 2.0 覆盖内部存储、外部存储和 SQLite 数据库操作。
+PCMark Android 3.1.4119 把目标 SDK 提升到 36，并更新 Firebase 库，修复应用可能无响应的问题。应用升级后，我们先到设置页确认测试版本。Work 3.0 包含 Web Browsing、Video Editing、Writing、Photo Editing 和 Data Manipulation；Storage 2.0 覆盖内部存储、外部存储和 SQLite 数据库操作。
 
 读旧报告时要留意 3.1.4113（2026 年 6 月 15 日）这次更新。当时应用以 SDK 35 为目标，更新了支持 16 KB 页面大小的库，并修复 Storage 测试不返回最终分数的问题。部分旧调试输出曾把吞吐量 `KB/s` 误标为时延 `ms`；阅读旧日志时要核对输出项与工具版本，按标签直接当成单次 I/O 时延会读错。库支持 16 KB，和“所有 Android 17 设备与测试路径都已验收”是两回事。
 
@@ -854,6 +862,8 @@ IOPS 脱离 block size 和 QD 就没有工程意义。吞吐越高越好，差�
 
 #### 路径、缓存与持久化语义
 
+同一个分数换一条存储路径，含义就变了。下表列出各路径的访问模型，以及读数时要留意的条件。
+
 | 路径 | Android 17 访问模型 | 结果边界 |
 |---|---|---|
 | `filesDir` / `cacheDir` / database | App 私有内部存储 | 接近业务私有数据，但仍包含加密、文件系统和内核缓存 |
@@ -881,7 +891,9 @@ SQLite 分数也使用工具自己的表、索引、journal（事务日志） �
 
 既有安兔兔 V11 基线包含 CPU、GPU、MEM（内存） 和 UX（用户交互体验） 等组合测试。官方 V11 公测说明明确写出，V11 因测试项调整与 V10 不可比，并给出 27℃±1℃、电量 80% 以上、亮度 300 nit 的示例测试条件；nit 是屏幕亮度常用单位，1 nit 等于 1 cd/m²。这些条件说明跑分对环境敏感；各团队采用什么电量，按自己的测试规范定即可。
 
-2026 年 12 月 18 日，官方下载页列出的 Android 应用和 3D 资源包都是 V12.0.4，但应用发布于 12 月 11 日，资源包发布于 11 月 26 日。完整测试需要配套的 3D 资源包。标准包基于 UE5，要求 Android 10 及以上且内存至少 8 GB；精简包面向 Android 10 以下设备，另有 x86 包。遇到 Android 10 及以上、内存不足 8 GB 的设备，不能只凭内存小就认定精简包适用。报告分别记下实际安装的两个版本，标准、精简和 x86 模式分开评分。保留旧 V11 字段，V12 另建字段，分档线也重新算。
+2026 年 12 月 18 日，官方下载页列出的 Android 应用和 3D 资源包都是 V12.0.4，但应用发布于 12 月 11 日，资源包发布于 11 月 26 日。完整测试需要配套的 3D 资源包。标准包基于 UE5，要求 Android 10 及以上且内存至少 8 GB；精简包面向 Android 10 以下设备，另有 x86 包。
+
+遇到 Android 10 及以上、内存不足 8 GB 的设备，标准包和精简包的官方条件都要对照一遍，仅凭内存大小定不了精简包是否适用。报告分别记下实际安装的两个版本，标准、精简和 x86 模式分开评分。保留旧 V11 字段，V12 另建字段，分档线也重新算。
 
 若产品、测试和市场已经习惯用安兔兔总分描述设备档位，可以保留总分，但设备字典还要保存大版本和子项。工程排查时，我们从相关子项入手：
 
@@ -910,9 +922,11 @@ Qualcomm 2012 年官方资料把 Vellamo 描述为包含 HTML5 与 Metal 等章�
 
 ### Performance Class 的能力下限定位
 
-Android 的 Media Performance Class（MPC，媒体性能等级）自 Android 12 引入，用 CDD（Compatibility Definition Document，Android 兼容性定义文档） 规定能力要求，并由 CTS（Compatibility Test Suite，兼容性测试套件） 验证。`Build.VERSION.MEDIA_PERFORMANCE_CLASS` 从 API 31 起可用。Android 17 的实现从设备属性读取声明值，未声明时返回 0。旧系统上没读到这个字段，别直接填 0。Jetpack Core Performance 是读取设备性能等级的 Jetpack 库，可以从系统 build 信息或 Google Play services（Google Play 服务组件） 查询兼容等级。
+Android 的 Media Performance Class（MPC，媒体性能等级）自 Android 12 引入，用 CDD（Compatibility Definition Document，Android 兼容性定义文档） 规定能力要求，并由 CTS（Compatibility Test Suite，兼容性测试套件） 验证。`Build.VERSION.MEDIA_PERFORMANCE_CLASS` 从 API 31 起可用。实现上，它从设备属性读取声明值，未声明时返回 0。旧系统上没读到这个字段，别直接填 0。Jetpack Core Performance 是读取设备性能等级的 Jetpack 库，可以从系统 build 信息或 Google Play services（Google Play 服务组件） 查询兼容等级。
 
 截至 2026 年 12 月 18 日，Android 官方 Performance Class 指南列出的等级为 30、31、33、34、35，没有单列 MPC 32；0 表示未定义。Performance Class 可向前兼容：设备升级到 Android 17 后，仍可能报告它原先满足的 33、34 或 35。指南中的等级列表和 API 37 实际的固定返回值集合是两码事；实际分档应读取设备声明并核对对应 CDD，“MPC 37”这种值不要从 Android 版本号自己推出来。
+
+下面把 Performance Class 和跑分、线上数据放在一起，看它们各自能表达什么、适用到哪里。
 
 | 信号 | 可以表达什么 | 不能表达什么 |
 |---|---|---|
@@ -920,7 +934,7 @@ Android 的 Media Performance Class（MPC，媒体性能等级）自 Android 12 
 | Geekbench / 3DMark / PCMark | 固定测试里的 CPU、GPU、工作流和存储代理信号 | 业务代码路径的直接结果 |
 | 线上 APM 和 App 基准 | 指定 App 版本与真实用户/受控场景的体验 | 脱离样本分布后的通用硬件排名 |
 
-因此，Performance Class 适合做设备字典中的官方标签，不适合作为唯一档位。服务端要把它和 CPU、GPU、RAM、存储、热稳定性及线上表现组合使用。
+因此，我们把 Performance Class 放进设备字典当官方标签；档位由它和 CPU、GPU、RAM、存储、热稳定性及线上表现一起决定，服务端按这个组合来用。
 
 
 ### 可复现测试规范
@@ -968,15 +982,15 @@ adb shell dumpsys webviewupdate
 
 #### Gemini Nano 第一次响应慢，预热那轮怎么算？
 
-如果要查的是首次响应，恰好不能丢掉预热那轮。选定模型后的第一次推理可能要先把模型初始化到内存里。我们单列这次耗时，再算后续请求的中位数。下载模型又是另一段等待，别把它和初始化混在一起。
+如果要查的是首次响应，预热那轮恰好就是目标，要单独留着。选定模型后的第一次推理可能要先把模型初始化到内存里。我们单列这次耗时，再算后续请求的中位数。下载模型又是另一段等待，和初始化分开记。
 
 先查 [ML Kit 设备支持说明](https://developers.google.com/ml-kit/genai)里的自定义生成列表。即使 Android 版本相同，内存配置和 AICore 更新状态也可能影响可用的模型和版本。在支持的设备上将 AICore 更新到最新版，在开发者选项里打开 `AICore Settings` → `Enable AICore Developer Preview`，阅读并接受条款。到 AICore 的 `Test` 页选模型，需要下载时先等下载完成。固定输入和生成参数，每次回答后点 `Debug info`，记录模型、配置、`Time to first token`（首个 token 的等待时间）和 `Total inference time`（整次推理耗时）。
 
-首个 token 出来，用户就能看到第一个字了吗？`Test` 页流式显示回答，App 用 ML Kit 的非流式接口却要等整段回答生成完才拿到结果。即使用了流式接口，收到第一段内容和把它画到屏幕上也有时间差。要测用户的等待时间，就在 App 里从点击发送计到回答的第一个字上屏，同时记下响应方式和实际模型版本。直接调用模型时，用 `GenerativeModel.getBaseModelName()` 记录该实例的基础模型名，别假定 App 用的就是 `Test` 页选中的模型。
+首个 token 出来时，用户未必已经看到第一个字。`Test` 页流式显示回答，App 用 ML Kit 的非流式接口却要等整段回答生成完才拿到结果。即使用了流式接口，收到第一段内容和把它画到屏幕上也有时间差。要测用户的等待时间，就在 App 里从点击发送计到回答的第一个字上屏，同时记下响应方式和实际模型版本。直接调用模型时，用 `GenerativeModel.getBaseModelName()` 记录该实例的基础模型名，别假定 App 用的就是 `Test` 页选中的模型。
 
 ML Kit 建议开发和内部测试用预览模型，公开发布用稳定模型。预览配置不可用时，回退到默认稳定配置，结果另记。部分预览设备不支持一次生成多个候选答案，`candidateCount` 大于 1 会报错。别把预览读数当成线上基线。
 
-测试交互式生成时让界面留在前台，后台调用可能被拒绝。遇到 `BUSY`，先记录失败和重试等待，排查并发占用或短时间请求过多，别把等待算成推理耗时。若测试时临时关闭了配额限制，结束后记得恢复，这个开关会影响设备上所有使用 AICore 的 App。退出开发者预览后，应用也不能再访问预览模型。
+测试交互式生成时让界面留在前台，后台调用可能被拒绝。遇到 `BUSY`，先记录失败和重试等待，排查并发占用或短时间请求过多，别把等待算成推理耗时。若测试时临时关闭了配额限制，结束后记得恢复，这个开关会影响设备上所有使用 AICore 的 App。退出开发者预览后，应用随之失去预览模型的访问权。
 
 ### 用分项能力建立机型分层
 
@@ -995,7 +1009,7 @@ ML Kit 建议开发和内部测试用预览模型，公开发布用稳定模型�
 
 #### 四档分界线的计算
 
-入门、中端、高端、旗舰四档的分界线，应从团队已冻结版本的设备样本分布中计算。例如，可在同一国家/渠道覆盖集内按关键维度的 P20、P50、P80（第 20、50、80 百分位）切四档，再由线上数据校正。换 Geekbench 大版本、3DMark 测试或设备覆盖集后，分界线要重新算。这里的性能预算，是每档设备对启动时延、慢帧率、内存等指标设定的上限。
+入门、中端、高端、旗舰四档的分界线，我们从团队已冻结版本的设备样本分布中计算。例如，可在同一国家/渠道覆盖集内按关键维度的 P20、P50、P80（第 20、50、80 百分位）切四档，再由线上数据校正。换 Geekbench 大版本、3DMark 测试或设备覆盖集后，分界线要重新算。这里的性能预算，是每档设备对启动时延、慢帧率、内存等指标设定的上限。
 
 | <span style="white-space:nowrap">档位</span> | 设备能力特征 | 性能预算与产品策略 |
 |---|---|---|
@@ -1004,12 +1018,12 @@ ML Kit 建议开发和内部测试用预览模型，公开发布用稳定模型�
 | <span style="white-space:nowrap">高端</span> | 关键维度位于主流上半区且持续性能稳定 | 可开放更高质量资源，但仍受线上耗时和内存预算约束 |
 | <span style="white-space:nowrap">旗舰</span> | 多个相关维度处于高分位 | 可试验高规格效果；不能因档位高而跳过启动、慢帧、功耗和温控验收 |
 
-分档应围绕业务选择维度。资讯 App 可能重视 CPU single、Storage 和 RAM；游戏更重视 GPU graphics 与 Thermal；离线视频编辑还要加入媒体编解码业务基准。不存在一套对所有 App 都合理的总分权重。
+分档应围绕业务选择维度。资讯 App 可能重视 CPU single、Storage 和 RAM，游戏更重视 GPU graphics 与 Thermal，离线视频编辑还要加入媒体编解码业务基准。不存在一套对所有 App 都合理的总分权重。
 
 
 ### 把设备字典连接到线上数据
 
-不建议让每个客户端在线跑 Benchmark，也不建议在每条 APM 事件里上传跑分。团队可以维护版本化设备字典，也就是一张从设备与系统标识映射到能力字段的表。客户端只上报已有标识，分析平台再关联对应字段。
+不建议让每个客户端在线跑 Benchmark，也不建议在每条 APM 事件里上传跑分。我们可以维护一份版本化设备字典，也就是一张从设备与系统标识映射到能力字段的表。客户端只上报已有标识，分析平台再关联对应字段。
 
 下面的字段模板用于把启动事件与设备字典关联。设备身份来自实际采集，能力档位和 MPC 来自有来源记录的字典项；匹配不到的字段填写 `unknown`。
 
@@ -1034,7 +1048,7 @@ device_dictionary_join:
 
 #### 关联表背后的混杂因素
 
-按 CPU single 档位比较冷启动 P95 时，还要检查低档设备是否同时具有更慢存储、更小 RAM、旧系统或不同地区网络。分档与启动 P95 同时变化，单凭这一组对应关系还证明不了 CPU 容量限制了启动。
+我们按 CPU single 档位比较冷启动 P95 时，还要检查低档设备是否同时具有更慢存储、更小 RAM、旧系统或不同地区网络。分档与启动 P95 同时变化，单凭这一组对应关系还证明不了 CPU 容量限制了启动。
 
 分析时固定 App 版本与启动计算规则，按存储、RAM、Android 版本、网络和地区分别比较，再用区间趋势或 Spearman 秩相关（比较两组数据排序的一致程度）判断关系是否稳定。要证明某段 CPU 代码受限，还要回到 Macrobenchmark、trace 或 Microbenchmark。
 
@@ -1054,7 +1068,7 @@ device_dictionary_join:
 
 假设设备 A 的 CPU single 很强、存储随机读写较弱，设备 B 的 CPU single 较弱、存储较强，两者恰好拥有相同综合分。图片解码计算重的 App 可能在 A 上更快；冷启动读取许多小文件的 App 可能在 B 上更快——相同总分下，排序取决于业务吃哪一维资源。
 
-工程报告应从业务关键路径反推资源维度，再选择子项。综合分可以留在摘要中，结论和行动项必须落到相关分项和 App 实测上。
+我们写工程报告时，从业务关键路径反推资源维度，再选择子项。综合分可以留在摘要中，结论和行动项必须落到相关分项和 App 实测上。
 
 ### 历史数据与工具迁移
 
