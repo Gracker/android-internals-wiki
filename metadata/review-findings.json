@@ -25255,6 +25255,106 @@
       "summary": "25.5 未交代压缩卸载和按位置 flush 的能力差异，也没有提示 r1 MMAP 时间戳可能沿用上次帧位置。",
       "type": "implementation-boundary",
       "updated_at": "2026-12-18T16:18:59.785731+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "created_at": "2026-12-18T18:21:07.591776+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-180557-cba50671",
+      "details": "普通 async 失败仍可能取消父任务；协程直接调用线程 handler 时未走 ART 的 pre-handler 分发。需统一传播表、日志判断和 Crash 指标。",
+      "id": "finding-ch20-2-coroutine-fatal-routing",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-180557-20261218-180557-cba50671-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java",
+        "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/CoroutineExceptionHandler.kt",
+        "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/jvm/src/internal/CoroutineExceptionHandlerImpl.kt",
+        "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/Builders.common.kt",
+        "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/ui/kotlinx-coroutines-android/src/AndroidExceptionPreHandler.kt"
+      ],
+      "status": "open",
+      "summary": "协程最终回调与线程退出混用，await 处捕获被当成不会崩溃的保证",
+      "type": "exception-routing",
+      "updated_at": "2026-12-18T18:21:07.591776+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "created_at": "2026-12-18T18:21:07.667399+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-180557-cba50671",
+      "details": "同名进程重复启动时，仅按时间和 reason 判断可能错计；应区分 API 29 本地证据、30 起的退出记录、33/34 原因差异和可空信息。",
+      "id": "finding-ch20-2-exit-attribution",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-180557-20261218-180557-cba50671-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo?hl=en",
+        "https://developer.android.com/reference/android/app/ActivityManager?hl=en",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java"
+      ],
+      "status": "open",
+      "summary": "启动失败示例未隔离歧义记录，退出原因的版本差异与摘要限流风险缺失",
+      "type": "api-boundary",
+      "updated_at": "2026-12-18T18:21:07.667399+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "created_at": "2026-12-18T18:21:07.743102+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-180557-cba50671",
+      "details": "解释取栈失败时的零长度数组、monitor 关联键、旧系统 owner 缺失和 nativePollOnce 的取证限制。",
+      "id": "finding-ch20-2-stack-identity",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-180557-20261218-180557-cba50671-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/java/lang/Thread?hl=en",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/thread.cc",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/native/dalvik_system_VMStack.cc",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/monitor.cc",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/monitor_contention.sql"
+      ],
+      "status": "open",
+      "summary": "ART dump 的 tid、Java 线程编号和 Perfetto 线程号易混淆，空栈与采样时刻缺少边界",
+      "type": "diagnostic-accuracy",
+      "updated_at": "2026-12-18T18:21:07.743102+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "created_at": "2026-12-18T18:21:07.819069+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-180557-cba50671",
+      "details": "openRead 可能清理 .new，finishWrite 正常返回不能保证写盘成功；同时核实 DropBox 权限与写入边界。",
+      "id": "finding-ch20-2-storage-contract",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-180557-20261218-180557-cba50671-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/util/AtomicFile.java",
+        "https://developer.android.com/reference/android/os/DropBoxManager?hl=en",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/DropBoxManagerService.java"
+      ],
+      "status": "open",
+      "summary": "临时文件恢复规则混淆应用自有协议和 AtomicFile 语义",
+      "type": "persistence",
+      "updated_at": "2026-12-18T18:21:07.819069+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "created_at": "2026-12-18T18:21:07.892885+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-180557-cba50671",
+      "details": "明确 renderer 被杀时宿主一并终止的条件、销毁线程和共享实例范围；区分 Play 自更新禁令与站外下载可执行代码禁令。",
+      "id": "finding-ch20-2-recovery-boundaries",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-180557-20261218-180557-cba50671-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/webkit/WebViewClient?hl=en",
+        "https://developer.android.com/reference/android/webkit/WebView?hl=en",
+        "https://support.google.com/googleplay/android-developer/answer/16559646?hl=en"
+      ],
+      "status": "open",
+      "summary": "WebView 未处理分支与 Play 更新、代码分发限制表述不完整",
+      "type": "api-boundary",
+      "updated_at": "2026-12-18T18:21:07.892885+08:00"
     }
   ],
   "schema_version": 1
