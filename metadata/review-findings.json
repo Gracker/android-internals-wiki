@@ -24291,6 +24291,9 @@
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "16.5 L445–466 把重复的三态枚举改为判定条件与报告对照表，图注解释同机对照缺样时何时仍可独立阻断；L470–478 将控制限与趋势排查问题对应。原括注及 SVG 三态原样保留。依据 ch16-05-17-absolute-relative-gates.svg:3,16–17,21–22,26–27,31–32，枚举两项的 9 种组合，结果互斥且完备。按 scripts/style_lint.py:34,44–49,67–86,115–118 仅复算本章，符合排名条件的最高分由 3.89 降至 0.00；未改脚本、图片或报告用词。详见 logs/rework/2026-12-18-20261218-093557-rework-05983a9c-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261218-093557-rework-05983a9c",
       "created_at": "2026-12-18T06:38:38.334826+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261218-063057-cn-rewrite-05983a9cfb0b6059",
@@ -24302,10 +24305,10 @@
         "scripts/style_lint.py compare + rank（run 20261218-063057-cn-rewrite-05983a9cfb0b6059）",
         "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-063057-cn-rewrite-05983a9cfb0b6059.evidence.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "16.5 受保护括注与图内状态标签构成 rank 结构下限：最差 H2「性能基线与回归检测」3.9 = 「证据不足」回归状态标签 3 处（L451 判定步骤第 5 条、L453 inconclusive（证据不足）受保护括注、L458 图注——SVG ch16-05-17 可见标签即「通过 / 阻断 / 证据不足」）+ 受保护括注「控制限（历史波动边界）」L465；第 7 轮 aiw-chinese-rewrite 清掉 2 处「完成边界」与 6 行 ≥2 分号长句后本文仍在 rank --top 20 --exclude-days 3 第 12 行（第 20 行 1.9）；需人工决定状态标签措辞（正文、图注、SVG 一起改）或豁免该语境，之后再被选中时直接 close needs-human-review 引用本 finding",
       "type": "style-gloss",
-      "updated_at": "2026-12-18T06:38:38.334826+08:00"
+      "updated_at": "2026-12-18T09:42:59.485858+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
