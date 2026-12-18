@@ -24324,6 +24324,24 @@
       "summary": "17.1 受保护括注构成 rank 结构下限（最差 H2「客户端信号、采集架构与选型维度」2.0 = ABI L220/L242 与 PSS L197/L487 两组同术语不同解释的括注；全文 regloss 4 还含导语 ANR L100/L116 与 H2-3 的 ABI L1044），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 --exclude-days 3 第 16 行（第 20 行阈值 1.6），每次 cooldown 后被重新选中只换来「我们」+3；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-18T07:38:54.440757+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "created_at": "2026-12-18T08:13:33.456125+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261218-080057-cn-rewrite-44ab9e51e72bc150",
+      "details": "第 7 轮 aiw-chinese-rewrite（20261218-080057-cn-rewrite-44ab9e51e72bc150；此前 changed 轮：20261009-163034、20261020-053020、20261023-100020、20261209-003018、20261212-070018、20261215-073007；另有已退役的 deepseek 轮）复核确认的结构下限，与第六轮结论一致；第六轮只在 Obsidian 报告里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文 neg 0、jargon 0.23/1k（4 处均为技术含义或链接标题：「三种统计口径」、9.3 章节标题「跨边界 ANR」、「证据流程」链接描述、参考资料标题「统计口径与数据范围」）、banned 0、long_paras 0；改写前后正文都没有 >80 汉字或 ≥2 分号的句子，无括号后多余空格，表格与清单均有引导句。本轮改动 12 行：9 处「我们」（89→98）补在此前没有讲述者的 H3/H4 操作句（「已验证的公开 API 演进」末句、「常见误区」导语与 4 个 H3、6.1 Binder 查询说明、7.3 阈值段、12. 生产采集策略）、1 处「避免进行依据不足的一对一配对」→「避免在依据不足时做一对一配对」、2 处图注 CJK–拉丁间距；另折叠 42 个连续空行（git numstat +12/-54）。GPT 审查 {\"ok\": true} 一轮。\n最差 H2「现场保护、线程栈与责任链」score 3.09 = regloss 3 + jargon 0.09（本轮改写后行号）：\n1) wall time ×2：L132「build fingerprint（墙上时钟时间）」 / L422「build fingerprint（从开始到结束的实际经过时间）」。\n2) direct reclaim ×2：L233「build fingerprint（线程同步参与内存回收）」 / L467「build fingerprint（由申请内存的线程直接回收内存页）」。\n3) uclamp ×2：L366「build fingerprint（调度器利用率约束）」 / L456「build fingerprint（CPU 性能需求上下限）」。\n另有 1 处「三种统计口径」（线上指标与聚类）属允许保留的技术含义，jargon 0.09 由此而来。\n不计入该 H2 分数、但让全文 regloss 停在 7 的另两组：\n- build fingerprint：L559「build fingerprint（系统构建指纹）」（H2「现场保护、线程栈与责任链」） / L816「build fingerprint（系统构建标识）」（H2「调度、锁、I/O 与内核等待」）\n- persistent：L165「build fingerprint（常驻）」（H2「现场保护、线程栈与责任链」） / L1361「build fingerprint（常驻系统进程）」（H2「调度、锁、I/O 与内核等待」）\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（wall time / direct reclaim / uclamp 在正文里多次出现），所以本车道一条都删不了、也合并不了。rank --top 80 --exclude-days 3：改前第 15 行（3.1）/ 改后第 15 行（3.1），第 20 行阈值 1.9（前 20 行多为 iCloud 重复文件 * 2.md / * 3.md）；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-55c656d03293 / finding-d75f95e4d904 的处理，在非 cn-rewrite 提交里：wall time 保留 L132，L422 改为裸术语（或把 L132 改为合并释义「wall time（从开始到结束的实际经过时间，即墙上时钟时间）」后两处都按裸术语引用）；direct reclaim 把 L233 改为完整释义「direct reclaim（由申请内存的线程直接回收内存页）」，L467 与 H2「调度、锁、I/O 与内核等待」里的那处改为裸术语；uclamp 保留 L366，L456 改为裸术语（或合并为「uclamp（调度器对线程 CPU 性能需求的利用率上下限约束）」）。合并后最差 H2 降到 0.09（只剩「三种统计口径」）并退出 rank 列表；在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-88987269f7e1",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261218-080057-cn-rewrite-44ab9e51e72bc150）",
+        "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-080057-cn-rewrite-44ab9e51e72bc150.evidence.json"
+      ],
+      "status": "open",
+      "summary": "9.2 受保护括注构成 rank 结构下限（最差 H2「现场保护、线程栈与责任链」3.1 = wall time、direct reclaim、uclamp 三组同术语不同解释的括注），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 15 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-18T08:13:33.456125+08:00"
     }
   ],
   "schema_version": 1
