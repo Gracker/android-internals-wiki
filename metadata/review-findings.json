@@ -24330,6 +24330,9 @@
     },
     {
       "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "9.2 的 wall time、direct reclaim、uclamp、build fingerprint、persistent 各保留一处释义。按 AOSP android-17.0.0_r1 的 SystemClock.java:43–74、IPCThreadState.cpp:948–995、Build.java:1648–1649、ProcessErrorStateRecord.java:484–518，以及 ACK android17-6.18-2026-06_r6 的 page_alloc.c:4709–4757、vmscan.c:6852–6860、init/Kconfig:868–882 和 fair.c:8044–8068 核对。全文 regloss 7→0，现场保护 H2 3.09→0.09；状态为 ready-for-review。详见 logs/rework/2026-12-18-20261218-133557-rework-44ab9e51-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261218-133557-rework-44ab9e51",
       "created_at": "2026-12-18T08:13:33.456125+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261218-080057-cn-rewrite-44ab9e51e72bc150",
@@ -24341,10 +24344,10 @@
         "scripts/style_lint.py compare + rank（run 20261218-080057-cn-rewrite-44ab9e51e72bc150）",
         "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-080057-cn-rewrite-44ab9e51e72bc150.evidence.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "9.2 受保护括注构成 rank 结构下限（最差 H2「现场保护、线程栈与责任链」3.1 = wall time、direct reclaim、uclamp 三组同术语不同解释的括注），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 15 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-18T08:13:33.456125+08:00"
+      "updated_at": "2026-12-18T13:45:10.707770+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
