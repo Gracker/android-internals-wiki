@@ -94,31 +94,31 @@ consolidated_from:
 
 # Privacy Sandbox 退场与广告 SDK 启动治理
 
-Android 上的 Privacy Sandbox 曾是一组用于隐私广告与第三方 SDK 隔离的平台技术：Topics 提供粗粒度兴趣主题，Protected Audience 负责设备端广告受众与选取，Attribution Reporting 负责广告归因，SDK Runtime 用独立进程承载适配后的 SDK。Google 已决定让这四项技术退出。我们翻旧文章和设计页时，仍会看到 `getTopics()`、`selectAds()`、`registerSource()`、`SdkSandboxManager.loadSdk()` 与独立 sandbox（隔离运行环境） 进程的写法；写新代码时，这些已经是历史方案，不再是可采用的平台路径。
+Android 上的 Privacy Sandbox 曾是一组用于隐私广告与第三方 SDK 隔离的平台技术：Topics 提供粗粒度兴趣主题，Protected Audience 负责设备端广告受众与选取，Attribution Reporting 负责广告归因，SDK Runtime 用独立进程承载适配后的 SDK。Google 已决定让这四项技术退出。我们翻旧文章和设计页时，仍会看到 `getTopics()`、`selectAds()`、`registerSource()`、`SdkSandboxManager.loadSdk()` 与独立 sandbox（隔离运行环境）进程的写法；写新代码时，这些已经是历史方案，不再是可采用的平台路径。
 
 维护 Android 14–16 的旧产品时，我们还要处理 sandbox 加载失败和进程死亡。到了 Android 17，平台已不再支持 SDK sandbox。换用普通嵌入式广告 SDK 后，先查它有没有通过 Provider 提前启动，再决定页面要不要等它。
 
-这些环节的做法见同章其他小节：启动任务编排见 [启动任务编排框架](02-startup-task-lazy-concurrency.md)，懒初始化见 [延迟与懒初始化](02-startup-task-lazy-concurrency.md)；Provider 自动初始化见 [ContentProvider 启动优化](03-contentprovider-multiprocess-startup.md)，多进程成本见 [多进程启动优化](03-contentprovider-multiprocess-startup.md)；指标设计见 [启动监控与度量](01-app-startup-path-monitoring.md)。
+这些环节的做法见同章其他小节。启动任务编排见 [启动任务编排框架](02-startup-task-lazy-concurrency.md)，懒初始化见 [延迟与懒初始化](02-startup-task-lazy-concurrency.md)。Provider 自动初始化见 [ContentProvider 启动优化](03-contentprovider-multiprocess-startup.md)，多进程成本见 [多进程启动优化](03-contentprovider-multiprocess-startup.md)。指标设计见 [启动监控与度量](01-app-startup-path-monitoring.md)。
 
 ## 1. Android 17 版本结论
 
 ### 1.1 平台 API 已明确退场
 
-Android 17 / API 37 的公开 API 文档把 `SdkSandboxManager`、`SandboxedSdkProvider` 和 `SandboxedSdk` 都标为 deprecated（已废弃），并明确写着 SDK sandbox 不再受支持。
+我们先看平台自己的说法：Android 17 / API 37 的公开 API 文档把 `SdkSandboxManager`、`SandboxedSdkProvider` 和 `SandboxedSdk` 都标为 deprecated（已废弃），并明确写着 SDK sandbox 不再受支持。
 
 在 `android-17.0.0_r1` 的 `packages/modules/AdServices` 里，`sandbox_app_flags.aconfig` 定义了两个用途不同的功能开关：
 
 - `sdk_sandbox_api_deprecation` 对应 API 废弃标记。`SdkSandboxManager` 类上能看到 `@Deprecated` 和对应的 `@FlaggedApi`。
 - `sdk_sandbox_no_op_impl` 控制是否跳过实际操作。进入这个分支时，`getSdkSandboxState()` 返回 `SDK_SANDBOX_STATE_DISABLED`。`loadSdk()` 通过调用方传入的 `Executor` 执行 `receiver.onError()`，传回 `LoadSdkException`，错误码为 `LOAD_SDK_SDK_SANDBOX_DISABLED`。`Executor` 决定回调在哪个线程执行，也可以直接在调用线程上执行。
 
-API 符号仍然存在，只说明代码可以编译；设备上的能力是否可用，`SDK_INT >= 34` 判断不了，要以 API 37 的废弃说明和运行期行为为准。所以新项目的广告架构要避开 `SdkSandboxManager`、runtime-enabled SDK（为 SDK Runtime 改造的 SDK）交付包和旧 sandbox 生命周期。
+API 符号仍然存在，只说明代码可以编译。设备上的能力是否可用，要以 API 37 的废弃说明和运行期行为为准；`SDK_INT >= 34` 只是系统版本，和这项能力是两回事。所以我们给新项目做广告架构时，要避开 `SdkSandboxManager`、runtime-enabled SDK（为 SDK Runtime 改造的 SDK）交付包和旧 sandbox 生命周期。
 
 
 ### 1.2 其他 AdServices API 的退场状态
 
-Google 在 2025 年 10 月 17 日宣布逐步退出这些技术。官方状态页的 Android 栏把 Topics、Protected Audience、Attribution Reporting 和 SDK Runtime 列为“Deprecated; scheduled for removal”（已废弃，计划移除），没有给出统一的移除版本。旧接入文档已归档。即使还能拿到 manager 对象，也不能据此判断调用能成功。
+Google 在 2025 年 10 月 17 日宣布逐步退出这些技术。官方状态页的 Android 栏把 Topics、Protected Audience、Attribution Reporting 和 SDK Runtime 列为“Deprecated; scheduled for removal”（已废弃，计划移除），没有给出统一的移除版本。旧接入文档已归档。即使还能拿到 manager 对象，调用是否成功也要另行确认。
 
-Android 17 源码中，Topics、广告选取、受众管理和归因测量的类注释都要求停止集成，并注明没有直接替代 API。排查旧请求时，要看客户端怎样处理服务端的回调：
+Android 17 源码中，Topics、广告选取、受众管理和归因测量的类注释都要求停止集成，并注明没有直接替代 API。我们排查旧请求时，要看客户端怎样处理服务端的回调：
 
 | 能力 | Android 17 行为 | 迁移判断 |
 | --- | --- | --- |
@@ -131,7 +131,7 @@ Android 17 源码中，Topics、广告选取、受众管理和归因测量的类
 
 旧的 Topics epoch（主题更新周期）、竞价 JavaScript、注册端点 URI 的网络请求和延迟报告可用来解释遗留流量，不必再为它们优化启动路径。
 
-Privacy Sandbox 退场不会改变 GAID（Google Advertising ID，广告标识符）、App Set ID 或第一方标识的用途限制。App Set ID 可用于分析、防欺诈等非广告场景，作用范围可能是同一 Google Play 开发者账号下的应用，也可能只有当前应用。不要把它当成广告标识符。替代方案仍要重新通过隐私、政策、安全和性能评审。
+Privacy Sandbox 退场不会改变 GAID（Google Advertising ID，广告标识符）、App Set ID 或第一方标识的用途限制。App Set ID 可用于分析、防欺诈等非广告场景，作用范围可能是同一 Google Play 开发者账号下的应用，也可能只有当前应用。它和广告标识符是两回事。替代方案仍要重新通过隐私、政策、安全和性能评审。
 
 ### 1.3 版本表
 
@@ -143,9 +143,11 @@ Privacy Sandbox 退场不会改变 GAID（Google Advertising ID，广告标识�
 | AndroidX `privacysandbox-sdkruntime` | 预发布版 `1.0.0-alpha19` 已 deprecated，release note 说明不会再更新 | 不作为 Android 17 替代方案；现有使用方制定移除计划 |
 | 普通嵌入式广告 SDK | 通常随 AAR（Android 库归档）放入宿主 App 进程，除非 SDK 自己提供其他受支持的进程模型 | 按 Provider、Application、线程、I/O、内存和隐私约定治理 |
 
-SDK Runtime 的架构提案和开发指南都已标为历史资料，提案中的生命周期设计也可能变动。判断 Android 17 的支持情况，要看 API 37 的废弃说明、AndroidX 版本说明和 `android-17.0.0_r1` 源码。
+SDK Runtime 的架构提案和开发指南都已标为历史资料，提案中的生命周期设计也可能变动。我们判断 Android 17 的支持情况时，要看 API 37 的废弃说明、AndroidX 版本说明和 `android-17.0.0_r1` 源码。
 
 ## 2. Android 14–16 的历史行为
+
+我们只有维护 Android 14–16 旧设备、迁移遗留代码时才会用到这一节；Android 17 上的新路径从第 3 节讲起。
 
 ### 2.1 `loadSdk()` 做了什么
 
@@ -161,13 +163,13 @@ App process
   -> App 通过 Binder 调用 SDK 接口
 ```
 
-`system_server` 承载 Android 核心系统服务。App 加载第一个 SDK 时，系统为它创建独立的 sandbox 进程，后续 SDK 可以复用这个进程。`loadSdk()` 异步返回结果。如果页面要等 receiver（结果接收回调）才能显示，创建进程、加载 SDK 代码、准备 Provider 和 Binder 回调都可能拖慢首帧。
+对照上面的调用链：`system_server` 承载 Android 核心系统服务。App 加载第一个 SDK 时，系统为它创建独立的 sandbox 进程，后续 SDK 可以复用这个进程。`loadSdk()` 异步返回结果。我们关心的是成本：如果页面要等 receiver（结果接收回调）才能显示，创建进程、加载 SDK 代码、准备 Provider 和 Binder 回调这几步都可能拖慢首帧。
 
 - App 只能加载已在 Manifest 中用 `<uses-sdk-library>` 声明的依赖。`loadSdk()` 要在前台调用，后台调用会通过 receiver 返回 `LoadSdkException`。
-- `SandboxedSdkProvider.onLoadSdk()` 只做处理后续请求所需的准备。不要在这里做耗时 I/O、发网络请求，或依赖其他 SDK 已加载。在这个回调之前也不能执行需要 `Context` 的操作。
+- `SandboxedSdkProvider.onLoadSdk()` 只做处理后续请求所需的准备。不要在这里做耗时 I/O、发网络请求，或依赖其他 SDK 已加载。需要 `Context` 的操作，要等进入这个回调之后才能做。
 - `SandboxedSdk.getInterface()` 返回的 `IBinder` 是跨进程接口句柄。SDK 卸载后，如果句柄已不可用，这个方法可能返回 `null`。即使取到了句柄，调用时仍要处理线程安全、远程进程死亡、超时和大 payload（一次调用携带的大量数据）。
 
-排查 Android 14 上的进程退出时，先看 App 有没有通过 `addSdkSandboxProcessDeathCallback()` 注册死亡回调。`android-14.0.0_r1` 的 `SdkSandboxManagerService` 在 sandbox 死亡时会检查客户端状态：客户端仍存活、已有 SDK 加载且没有注册回调时，系统会终止加载第一个 SDK 的客户端进程。客户端若仍在运行，也不能沿用旧接口和远程 UI；需要继续使用时，要重新加载 SDK、取得接口并重建界面。
+我们排查 Android 14 上的进程退出时，先看 App 有没有通过 `addSdkSandboxProcessDeathCallback()` 注册死亡回调。`android-14.0.0_r1` 的 `SdkSandboxManagerService` 在 sandbox 死亡时会检查客户端状态：客户端仍存活、已有 SDK 加载且没有注册回调时，系统会终止加载第一个 SDK 的客户端进程。客户端若仍在运行，旧接口和远程 UI 已经用不上，要继续使用就得重新加载 SDK、取得接口并重建界面。
 
 ### 2.2 SharedPreferences 同步的用途
 
@@ -184,7 +186,7 @@ App process
 
 ### 2.3 遗留能力探测
 
-这段迁移代码只维护 API 34–36 的设备，并检查 sandbox 状态。若还要维护靠 SDK Extensions 提供接口的旧设备，可用 `SdkExtensions.getExtensionVersion(SdkExtensions.AD_SERVICES)` 查看扩展版本，再逐个核对用到的方法。`getSdkSandboxState()`、`loadSdk()` 和 `addSyncedSharedPreferencesKeys()` 在 API 文档里分别列为 Ad Services Extensions 3、4 和 5。能调用 `loadSdk()` 不代表也能同步配置，还要核对设备状态和供应方支持。
+这段迁移代码只维护 API 34–36 的设备，并检查 sandbox 状态。若还要维护靠 SDK Extensions 提供接口的旧设备，我们可以用 `SdkExtensions.getExtensionVersion(SdkExtensions.AD_SERVICES)` 查看扩展版本，再逐个核对用到的方法：`getSdkSandboxState()`、`loadSdk()` 和 `addSyncedSharedPreferencesKeys()` 在 API 文档里分别列为 Ad Services Extensions 3、4 和 5。所以能调用 `loadSdk()` 只是其中一步，能否同步配置，还要核对设备状态和供应方支持。
 
 面向 API 37 编译时，旧接口会触发废弃警告。这里把 `@Suppress("DEPRECATION")` 限定在待移除的兼容函数上，不屏蔽其他调用点的警告。
 
@@ -206,14 +208,14 @@ fun canUseLegacyPlatformSdkSandbox(): Boolean {
 
 旧版向后兼容方案用 `SdkSandboxManagerCompat` 统一调用接口。针对没有平台 Runtime 的设备，Android Gradle Plugin 和 Bundletool 会生成包含 SDK 的 APK 变体。每个 SDK 单独打成一个 split APK，DEX（Android 字节码文件）放在其中的 assets（随包资源）里。
 
-排查启动耗时时，先确认 SDK 有没有随 App 打包。`SdkSandboxManagerCompat.loadSdk()` 对随包 SDK 走本地加载，未随包的才交给平台。以 `1.0.0-alpha19` 为例，客户端先查 `code_cache`，通常只提取缺失的 DEX。如果缺少 DEX 且存储空间低于提取阈值，客户端会在支持的设备上尝试从 assets 读入内存，用 `InMemoryDexClassLoader` 加载。这条路径可能占用更多内存。只看有没有写入 `code_cache`，会漏掉这部分加载成本。
+我们排查启动耗时时，先确认 SDK 有没有随 App 打包。`SdkSandboxManagerCompat.loadSdk()` 对随包 SDK 走本地加载，未随包的才交给平台。以 `1.0.0-alpha19` 为例，客户端先查 `code_cache`，通常只提取缺失的 DEX。如果缺少 DEX 且存储空间低于提取阈值，客户端会在支持的设备上尝试从 assets 读入内存，用 `InMemoryDexClassLoader` 加载。这条路径可能占用更多内存。只看有没有写入 `code_cache`，会漏掉这部分加载成本。
 
 随包 SDK 有几项容易和平台隔离混淆的地方：
 
 - 代码仍在应用进程内执行；
-- 独立 ClassLoader（类加载器）能减少类名冲突，但不会给 SDK 分配独立的 Linux 进程、UID 或内存空间；
-- 走文件加载路径时，提取 DEX 会占用存储空间；两条本地路径都要计入类加载和资源处理的启动成本；
-- Binder 形式的接口可以保持同一套调用方式，但 bundled SDK（随 App 打包的 SDK）位于本进程时，不一定发生跨进程事务；
+- 独立 ClassLoader（类加载器）能减少类名冲突，SDK 用的仍是应用进程自己的 Linux 进程、UID 和内存空间；
+- 走文件加载路径时，提取 DEX 会占用存储空间。两条本地路径都要计入类加载和资源处理的启动成本；
+- Binder 形式的接口可以保持同一套调用方式，而 bundled SDK（随 App 打包的 SDK）位于本进程时，调用可能就在进程内完成；
 - AndroidX 该库已经 deprecated，撑不起面向 Android 17 的长期抽象。
 
 alpha19 本来就是尚未稳定的预发布版本，而这个库已经停止更新。现有产品若仍依赖它，应固定版本、保留兼容测试，并与 SDK/广告供应方确认替代交付；只给 `SdkSandboxManagerCompat` 换一层名字再继续扩展新功能，算不上迁移。
@@ -240,7 +242,7 @@ SDK Runtime 退场后，广告 SDK 的常见形态回到宿主进程：AAR、dyn
 | 数据 | 读取字段、同意状态、上传时机、保留与删除策略 |
 | 控制 | 负责人、分批放量开关、关闭广告位和回滚 SDK 的路径 |
 
-即使 SDK 文档声称“异步初始化”，我们也要在 trace（系统时间线） 里验证：异步 API 可能在返回前就同步执行类加载、Manifest 查询、Preferences 读取和线程创建，完成回调也可能回到主线程。
+即使 SDK 文档声称“异步初始化”，我们也要在 trace（系统时间线）里验证：异步 API 可能在返回前就同步执行类加载、Manifest 查询、Preferences 读取和线程创建，完成回调也可能回到主线程。
 
 ### 3.2 把广告能力拆成阶段
 
@@ -260,9 +262,9 @@ SDK Runtime 退场后，广告 SDK 的常见形态回到宿主进程：AAR、dyn
 
 ### 3.3 用状态机管理一次会话的初始化
 
-同一进程里的页面共用一个 App 级广告网关。网关把并发的初始化请求合并成一个任务，缓存结果供页面读取。如果主进程和 `:ads` 进程各建一个网关，它们不会共享内存里的任务。
+页面并发发起初始化时，我们让同一进程里的页面共用一个 App 级广告网关：它把并发的初始化请求合并成一个任务，缓存结果供页面读取。如果主进程和 `:ads` 进程各建一个网关，它们不会共享内存里的任务。
 
-示例中的 `AdClient` 代表业务侧的广告客户端。`AdSdkState` 有四种状态：`Idle`（未开始）、`Initializing`（进行中）、`Ready`（可用）、`Failed`（会话失败）。网关内部共享同一个 `Deferred`，也就是可以被多个协程等待的结果；页面只调用 `prewarm()` 或 `awaitReady()`，不拿到可被任意调用方 `cancel()` 的共享任务。`initializer` 要按供应方要求切到正确线程，不能假设 SDK 支持在后台线程初始化：
+示例中的 `AdClient` 代表业务侧的广告客户端。`AdSdkState` 有四种状态：`Idle`（未开始）、`Initializing`（进行中）、`Ready`（可用）、`Failed`（会话失败）。网关内部共享同一个 `Deferred`，也就是可以被多个协程等待的结果；页面只调用 `prewarm()` 或 `awaitReady()`，可被任意调用方 `cancel()` 的共享任务只留在网关内部。`initializer` 要按供应方要求切到正确线程，SDK 是否支持在后台线程初始化，也以供应方的要求为准：
 
 ```kotlin
 sealed interface AdSdkState {
@@ -335,9 +337,9 @@ class AdSdkGateway(
 }
 ```
 
-`appScope` 由 App 管理并包含受控的 `Job`，通常使用 `SupervisorJob`。普通初始化异常作为 `Result.failure` 缓存；`CancellationException` 继续传播；致命 `Error` 不包装成业务失败。即使任务体还没开始就被取消，完成钩子也会把状态从 `Initializing` 改为 `Failed`。这个钩子可能在不同线程上执行，里面只更新线程安全的 `StateFlow`，不调 SDK，也不操作 UI。
+读完代码，我们把几个设计点说清楚。`appScope` 由 App 管理并包含受控的 `Job`，通常使用 `SupervisorJob`。普通初始化异常作为 `Result.failure` 缓存，`CancellationException` 继续传播，致命 `Error` 保持原样。即使任务体还没开始就被取消，完成钩子也会把状态从 `Initializing` 改为 `Failed`。这个钩子可能在不同线程上执行，里面只更新线程安全的 `StateFlow`，SDK 调用和 UI 操作都留在外面。
 
-`awaitReady()` 的时限覆盖 `start()` 和 `await()`。页面等到超时会拿到 `null`；如果共享任务已经创建，它仍由 `appScope` 持有，其他页面可以继续等。调用方或共享任务被取消时，`await()` 会抛出取消异常，不能把它记成页面超时或普通初始化错误。协程取消需要代码配合，供应方若阻塞主线程，页面就无法保证按时放行。要停止 SDK 内部的工作，还得确认供应方提供了可用的取消接口。
+再看等待这一侧。`awaitReady()` 的时限覆盖 `start()` 和 `await()`。页面等到超时会拿到 `null`；如果共享任务已经创建，它仍由 `appScope` 持有，其他页面可以继续等。调用方或共享任务被取消时，`await()` 会抛出取消异常，记录时要和页面超时、普通初始化错误分开。协程取消需要代码配合，供应方若阻塞主线程，页面能否按时放行就在这个时限的保证范围之外。要停止 SDK 内部的工作，还得确认供应方提供了可用的取消接口。
 
 <!-- gracker-diagram: a227-10-shared-waiters -->
 ![页面等待有自己的时限，共享初始化由 App 持有](../../assets/diagrams/ch21/a227-10-shared-waiters.png)
@@ -360,19 +362,19 @@ class AdSdkGateway(
 
 - SDK 未 ready 时跳过本次广告；
 - 展示固定尺寸占位，内容 ready 后再填充；
-- 给页面设置很短的等待时限，到期就跳过广告；要让页面能按时显示，等待期间不能阻塞主线程；
+- 给页面设置很短的等待时限，到期就跳过广告。要让页面能按时显示，等待期间主线程得照常处理其他工作；
 - 广告是业务入口本身时，使用独立且可取消的加载页，并把等待计入 TTFD/业务 ready（业务就绪时间）。
 
-无限加载页等广告、新路径失败后立刻回主线程跑旧 SDK 的同步初始化，这两条路都要避开。若备用路径比正常路径更重，少量错误样本就可能集中到 P99（99% 分位耗时）、ANR（Application Not Responding，应用无响应） 和用户差评上。
+无限加载页等广告、新路径失败后立刻回主线程跑旧 SDK 的同步初始化，这两条路我们都要避开。若备用路径比正常路径更重，少量错误样本就可能集中到 P99（99% 分位耗时）、ANR（Application Not Responding，应用无响应）和用户差评上。
 
-广告容器还要避免素材出现后让正文突然移位。预留尺寸时使用产品确定的广告规格；跳过广告时及时移除占位。远程素材到达后触发的布局和图片解码，应纳入首屏帧耗时与内存 guardrail（实验不可越过的保护指标）。
+广告容器还要处理素材出现后正文突然移位的问题。预留尺寸时使用产品确定的广告规格，跳过广告时及时移除占位。远程素材到达后触发的布局和图片解码，应纳入首屏帧耗时与内存 guardrail（实验不可越过的保护指标）。
 
 
 ## 5. Provider 与多进程边界
 
 ### 5.1 启动时安装的 Provider 先于 `Application.onCreate()` 初始化
 
-Android 17 正常启动应用进程时，`ActivityThread.handleBindApplication()` 先创建 `Application` 实例并绑定 Context，再安装本次启动需要的 Provider，最后调用 `Application.onCreate()`。广告 SDK 如果在 `ContentProvider.onCreate()` 里初始化，等到 `Application.onCreate()` 再判断进程、读取延迟开关就晚了。
+应用进程正常启动时，`ActivityThread.handleBindApplication()` 先创建 `Application` 实例并绑定 Context，再安装本次启动需要的 Provider，最后调用 `Application.onCreate()`。所以广告 SDK 如果在 `ContentProvider.onCreate()` 里初始化，等到 `Application.onCreate()` 再判断进程、读取延迟开关就晚了。
 
 我们先在 Android Studio 的 Merged Manifest 里查清这些组件从哪个依赖引入：
 
@@ -429,9 +431,9 @@ Android 17 正常启动应用进程时，`ActivityThread.handleBindApplication()
 | `ad_first_render_ready` | 素材达到可提交 UI 的状态 |
 | `ad_first_impression` | 按供应方定义产生一次广告曝光 |
 
-把这些事件与 TTID（首次显示时间）、TTFD、首屏帧和首次操作放在同一次启动的时间线上。系统根据首帧确定 TTID；TTFD 需要 App 在主要内容已绘制、用户能操作时调用 `reportFullyDrawn()`。如果广告位可以跳过，正文已经可用，就别为了等广告曝光而推迟上报。
+把这些事件与 TTID（首次显示时间）、TTFD、首屏帧和首次操作放在同一次启动的时间线上。系统根据首帧确定 TTID；TTFD 需要 App 在主要内容已绘制、用户能操作时调用 `reportFullyDrawn()`。如果广告位可以跳过、正文已经可用，就按正文可用的时刻上报。
 
-分别看 `ad_sdk_init_call` 到 `ad_sdk_init_callback`、`ad_first_request_call` 到 `ad_first_response` 的耗时。拿到素材后，再看从响应到 `ad_first_render_ready` 花了多久。只记一个 `ad_ready`，就说不清慢在初始化、请求还是渲染准备上。
+我们分别看 `ad_sdk_init_call` 到 `ad_sdk_init_callback`、`ad_first_request_call` 到 `ad_first_response` 的耗时。拿到素材后，再看从响应到 `ad_first_render_ready` 花了多久。只记一个 `ad_ready`，就说不清慢在初始化、请求还是渲染准备上。
 
 <!-- gracker-diagram: a227-14-ad-timeline -->
 ![把初始化、请求、素材与曝光拆成不同时间线](../../assets/diagrams/ch21/a227-14-ad-timeline.png)
@@ -454,7 +456,7 @@ PSS（Proportional Set Size）按比例分摊进程间共享的内存页，RSS�
 
 ### 7.3 A/B 条件
 
-A/B 实验把条件相同的用户随机分到基准组与改动组，再对比两组结果。分组时还要统一启动类型的判定口径。按 Android 启动文档的例子，冷启动（cold）从创建进程开始，热启动（hot）把仍在内存中的 Activity 带回前台。温启动（warm）可能只需重建 Activity，也可能连进程都要重建，但能利用已保存的实例状态恢复页面。只看进程是不是新建的，容易把后一种情况也算进冷启动。
+A/B 实验把条件相同的用户随机分到基准组与改动组，再对比两组结果。分组时还要统一启动类型的判定标准。按 Android 启动文档的例子，冷启动（cold）从创建进程开始，热启动（hot）把仍在内存中的 Activity 带回前台。温启动（warm）可能只需重建 Activity，也可能连进程都要重建，但能利用已保存的实例状态恢复页面。只看进程是不是新建的，容易把后一种情况也算进冷启动。
 
 我们做广告初始化实验时，至少固定：
 
@@ -464,7 +466,7 @@ A/B 实验把条件相同的用户随机分到基准组与改动组，再对比�
 - 设备档位、Android 版本和渠道；
 - 相同超时、占位和跳过策略。
 
-实验要同时观察启动、稳定性和广告业务保护指标。首帧变快但广告填充骤降，或收入改善但 ANR/P99（99% 的样本不超过的耗时） 上升，都要产品与技术一起决定，单个指标说了不算。
+实验要同时观察启动、稳定性和广告业务保护指标。首帧变快但广告填充骤降，或收入改善但 ANR/P99（99% 的样本不超过的耗时）上升，都要产品与技术一起决定，单个指标说了不算。
 
 
 ## 8. 迁移清单
@@ -483,7 +485,7 @@ A/B 实验把条件相同的用户随机分到基准组与改动组，再对比�
 - [ ] 搜索 `TopicsManager`、`AdSelectionManager`、`CustomAudienceManager` 与 `MeasurementManager` 的调用点、权限、配置和依赖。
 - [ ] 用远程开关停止新请求，页面布局和广告填充不再等待这些结果。
 - [ ] 区分已废弃（deprecated）、不支持（unsupported）、已关闭（disabled）、权限/安全拒绝（security）、频率受限（rate limit）、网络错误、调用方本地超时与取消；永久废弃错误不进入重试队列。
-- [ ] 盘点 registration、bidding（竞价）、trusted-data（竞价所需可信数据） 与 reporting endpoint（报告地址） 的剩余流量，确认旧后台任务和数据库记录的删除范围。
+- [ ] 盘点 registration、bidding（竞价）、trusted-data（竞价所需可信数据）与 reporting endpoint（报告地址）的剩余流量，确认旧后台任务和数据库记录的删除范围。
 - [ ] 只记录受控的功能名、调用位置、平台/Ad Services extension 版本、结果分类、端到端时间和备用路径；不上传 topic、audience、竞价信号或完整 registration URI。
 - [ ] 替代广告、归因和标识方案分别完成合规评审，不把 GAID 当作默认回退。
 
@@ -491,7 +493,7 @@ A/B 实验把条件相同的用户随机分到基准组与改动组，再对比�
 
 - [ ] 搜索 `SdkSandboxManager`、`SandboxedSdkProvider`、`SandboxedSdk` 和 `*Compat` 使用点。
 - [ ] 记录 runtime-enabled SDK、ASB、Manifest `<uses-sdk-library>` 与商店交付依赖。
-- [ ] API 37 明确关闭平台 sandbox 路径，不仅检查类是否存在。
+- [ ] 确认 API 37 已关闭平台 sandbox 路径，类是否存在只作参考。
 - [ ] 删除 `loadSdk()` 的首帧前等待和同步备用路径。
 - [ ] 与 SDK 供应方确认 Android 17 支持的嵌入式/替代版本。
 - [ ] 移除或冻结 deprecated AndroidX alpha19，验证构建产物不再携带无用 DEX/assets。
@@ -500,7 +502,7 @@ A/B 实验把条件相同的用户随机分到基准组与改动组，再对比�
 - [ ] 分批放量时观察 TTID、TTFD、帧耗时、ANR/Crash、PSS 和广告保护指标。
 - [ ] 为旧 Android 14–16 用户保留受控迁移窗口和可回滚版本。
 
-### Android 17 广告 SDK 启动检查清单
+### 广告 SDK 启动检查清单
 
 - [ ] merged manifest 与传递依赖已经纳入检查。
 - [ ] 自动初始化可以关闭时，使用供应方支持的手动路径。
@@ -525,7 +527,7 @@ Android 17 已终止 SDK sandbox 的平台支持。API 37 新代码应停止探�
 ## 参考资料
 
 - [Android 17 `SdkSandboxManager.java`](https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-17.0.0_r1/sdksandbox/framework/java/android/app/sdksandbox/SdkSandboxManager.java)：API 37 deprecation 与 no-op `loadSdk()` 路径。
-- [Android 17 `SandboxedSdkProvider.java`](https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-17.0.0_r1/sdksandbox/framework/java/android/app/sdksandbox/SandboxedSdkProvider.java)：Provider deprecation 与历史 `onLoadSdk()` 边界。
+- [Android 17 `SandboxedSdkProvider.java`](https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-17.0.0_r1/sdksandbox/framework/java/android/app/sdksandbox/SandboxedSdkProvider.java)：Provider deprecation 与历史 `onLoadSdk()` 的调用约束。
 - [Android 17 SDK sandbox flags](https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-17.0.0_r1/sdksandbox/flags/sandbox_app_flags.aconfig)：no-op 与 API deprecation flag。
 - [Privacy Sandbox technology retirement announcement](https://privacysandbox.google.com/blog/update-on-plans-for-privacy-sandbox-technologies)：2025 年 10 月 17 日的退场决定与后续分阶段移除说明。
 - [Privacy Sandbox feature status](https://privacysandbox.google.com/overview/status)：Android 各项技术当前的 phaseout 状态。
