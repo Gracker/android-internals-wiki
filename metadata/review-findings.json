@@ -25258,6 +25258,9 @@
     },
     {
       "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "close_note": "核对 ART、RuntimeInit 和 kotlinx.coroutines 1.11.0 源码，修正日志、协程父子关系、直接回调和退出统计的判断条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-180557-cba50671",
       "created_at": "2026-12-18T18:21:07.591776+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-180557-cba50671",
@@ -25272,13 +25275,16 @@
         "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/Builders.common.kt",
         "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/ui/kotlinx-coroutines-android/src/AndroidExceptionPreHandler.kt"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "协程最终回调与线程退出混用，await 处捕获被当成不会崩溃的保证",
       "type": "exception-routing",
-      "updated_at": "2026-12-18T18:21:07.591776+08:00"
+      "updated_at": "2026-12-18T18:31:35.455203+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "close_note": "核对 API 30–37 及 AOSP r1，补充分级条件、限流异常、记录关联和去重，示例仅作候选筛选。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-180557-cba50671",
       "created_at": "2026-12-18T18:21:07.667399+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-180557-cba50671",
@@ -25292,13 +25298,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "启动失败示例未隔离歧义记录，退出原因的版本差异与摘要限流风险缺失",
       "type": "api-boundary",
-      "updated_at": "2026-12-18T18:21:07.667399+08:00"
+      "updated_at": "2026-12-18T18:31:35.536033+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "close_note": "对照 Thread、VMStack、ART 和 PerfettoSQL，区分线程标识、空栈、采样区间及版本差异。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-180557-cba50671",
       "created_at": "2026-12-18T18:21:07.743102+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-180557-cba50671",
@@ -25313,13 +25322,16 @@
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/monitor.cc",
         "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/monitor_contention.sql"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "ART dump 的 tid、Java 线程编号和 Perfetto 线程号易混淆，空栈与采样时刻缺少边界",
       "type": "diagnostic-accuracy",
-      "updated_at": "2026-12-18T18:21:07.743102+08:00"
+      "updated_at": "2026-12-18T18:31:35.616581+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "close_note": "核对 AOSP AtomicFile 的错误分支和 openRead 清理规则，明确自有协议、DropBox 读权限和丢弃风险。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-180557-cba50671",
       "created_at": "2026-12-18T18:21:07.819069+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-180557-cba50671",
@@ -25332,13 +25344,16 @@
         "https://developer.android.com/reference/android/os/DropBoxManager?hl=en",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/DropBoxManagerService.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "临时文件恢复规则混淆应用自有协议和 AtomicFile 语义",
       "type": "persistence",
-      "updated_at": "2026-12-18T18:21:07.819069+08:00"
+      "updated_at": "2026-12-18T18:31:35.696132+08:00"
     },
     {
       "chapter": "src/part5-app/ch20-stability/02-java-crash-exception-stack-analysis.md",
+      "close_note": "核对 WebView 生命周期、Google Play 更新分发政策与分阶段发布限制，修正条件与例外。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-180557-cba50671",
       "created_at": "2026-12-18T18:21:07.892885+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-180557-cba50671",
@@ -25351,10 +25366,10 @@
         "https://developer.android.com/reference/android/webkit/WebView?hl=en",
         "https://support.google.com/googleplay/android-developer/answer/16559646?hl=en"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "WebView 未处理分支与 Play 更新、代码分发限制表述不完整",
       "type": "api-boundary",
-      "updated_at": "2026-12-18T18:21:07.892885+08:00"
+      "updated_at": "2026-12-18T18:31:35.777116+08:00"
     }
   ],
   "schema_version": 1
