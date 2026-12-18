@@ -24342,6 +24342,118 @@
       "summary": "9.2 受保护括注构成 rank 结构下限（最差 H2「现场保护、线程栈与责任链」3.1 = wall time、direct reclaim、uclamp 三组同术语不同解释的括注），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 15 行（第 20 行阈值 1.9），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-18T08:13:33.456125+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "区分 SurfaceView 和 TextureView，补 API 31、SurfaceView 限制、跨 shell 引号和有限的 layer 历史。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-080841-62708ca2",
+      "created_at": "2026-12-18T08:28:01.365369+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-080841-62708ca2",
+      "details": "区分 SurfaceView 和 TextureView，补 API 31、SurfaceView 限制、跨 shell 引号和有限的 layer 历史。",
+      "id": "finding-17-7-android-frame-source-coverage",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-080841-20261218-080841-62708ca2-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://developer.android.com/tools/adb",
+        "https://perfdog.qq.com/article_detail?id=10081&issue_id=0&plat_id=1"
+      ],
+      "status": "fixed",
+      "summary": "独立 Surface 与窗口帧混读，缺少 FrameTimeline 支持范围与空记录排查",
+      "type": "measurement-scope",
+      "updated_at": "2026-12-18T08:28:01.432864+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "区分 USB、Wi-Fi、安装、付费和构建条件；把网络设置与实测分开。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-080841-62708ca2",
+      "created_at": "2026-12-18T08:28:01.499885+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-080841-62708ca2",
+      "details": "区分 USB、Wi-Fi、安装、付费和构建条件；把网络设置与实测分开。",
+      "id": "finding-17-7-perfdog-capture-prerequisites",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-080841-20261218-080841-62708ca2-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfdog.qq.com/article_detail?id=10089&issue_id=0&plat_id=1",
+        "https://perfdog.qq.com/article_detail?id=10241&issue_id=0&plat_id=1",
+        "https://perfdog.qq.com/article_detail?id=10206&issue_id=0&plat_id=1",
+        "https://perfdog.qq.com/article_detail?id=10214&issue_id=0&plat_id=1"
+      ],
+      "status": "fixed",
+      "summary": "常规采集条件不能套用到网络测试、深度分析和 Wi-Fi 日志",
+      "type": "availability",
+      "updated_at": "2026-12-18T08:28:01.565932+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "按包名限定 v1.0.3 字段，区分 2.0.1，核对普通与详细内存列、60 Hz 回退、电流方向和录屏清理。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-080841-62708ca2",
+      "created_at": "2026-12-18T08:28:01.633762+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-080841-62708ca2",
+      "details": "按包名限定 v1.0.3 字段，区分 2.0.1，核对普通与详细内存列、60 Hz 回退、电流方向和录屏清理。",
+      "id": "finding-17-7-solopi-harness-version-scope",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-080841-20261218-080841-62708ca2-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/alipay/SoloPi/releases/tag/v1.0.3",
+        "https://github.com/alipay/SoloPi/releases/tag/2.0.1",
+        "https://github.com/alipay/SoloPi/releases/tag/2.0.0"
+      ],
+      "status": "fixed",
+      "summary": "原采集表可能误用于 SoloPiHarness，且未说明帧周期和电流的失败返回值",
+      "type": "version-boundary",
+      "updated_at": "2026-12-18T08:28:01.701683+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "采用 UL 分测试要求；同步应用与资源包快照，区分 PCMark 两版目标 SDK 与旧日志单位。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-080841-62708ca2",
+      "created_at": "2026-12-18T08:28:01.771874+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-080841-62708ca2",
+      "details": "采用 UL 分测试要求；同步应用与资源包快照，区分 PCMark 两版目标 SDK 与旧日志单位。",
+      "id": "finding-17-7-ul-astc-and-app-builds",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-080841-20261218-080841-62708ca2-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://support.benchmarks.ul.com/support/solutions/articles/44002528073-steel-nomad-light-requirements",
+        "https://support.benchmarks.ul.com/support/solutions/articles/44002199189-pcmark-for-android-application-release-notes",
+        "https://support.benchmarks.ul.com/support/solutions/articles/44002142020-3dmark-android-application-release-notes",
+        "https://antutu.com/download.htm"
+      ],
+      "status": "fixed",
+      "summary": "Steel Nomad Light 遗漏无硬件 ASTC 时的内存门槛，PCMark 旧版被称为当前版本",
+      "type": "compatibility",
+      "updated_at": "2026-12-18T08:28:01.837888+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "补齐可用模型与实际模型、下载与首次推理、前台与配额、稳定版回退和首字上屏的记录方法。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-080841-62708ca2",
+      "created_at": "2026-12-18T08:28:01.903595+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-080841-62708ca2",
+      "details": "补齐可用模型与实际模型、下载与首次推理、前台与配额、稳定版回退和首字上屏的记录方法。",
+      "id": "finding-17-7-aicore-preview-observations",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-080841-20261218-080841-62708ca2-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developers.google.com/ml-kit/genai",
+        "https://developers.google.com/ml-kit/genai/prompt/android/select-model",
+        "https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerativeModel"
+      ],
+      "status": "fixed",
+      "summary": "AICore 预览测试缺少模型回退、限额失败和首字上屏的对照条件",
+      "type": "measurement-scope",
+      "updated_at": "2026-12-18T08:28:01.970176+08:00"
     }
   ],
   "schema_version": 1
