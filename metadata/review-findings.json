@@ -25058,6 +25058,134 @@
       "summary": "应用回捞示例未限定 UID 和条数，Profiling 回调使用主线程",
       "type": "source-accuracy",
       "updated_at": "2026-12-18T14:23:04.633398+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/06-sdk-runtime-ad-sdk-startup.md",
+      "close_note": "按 Android 状态页及 API 37 参考区分计划移除、不再支持和 no-op 分支；补充服务回调、IPC 异常及标识用途边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "created_at": "2026-12-18T14:41:16.405763+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "details": "官方已将 Android 各项标为已废弃、计划移除，旧指南已归档。需要把支持状态、客户端回调转换与功能开关分开。",
+      "id": "aiw-21-6-phaseout",
+      "log_path": "logs/audit/2026-12-18-20261218-143557-idle-audit-5ce8b583-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://privacysandbox.google.com/overview/status",
+        "https://developer.android.com/reference/android/app/sdksandbox/SdkSandboxManager",
+        "https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-17.0.0_r1/adservices/framework/java/android/adservices/topics/TopicsManager.java"
+      ],
+      "status": "fixed",
+      "summary": "Android 退场状态引文过期，旧版参考页缺少 API 37 的废弃提示",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-18T14:46:41.955943+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/06-sdk-runtime-ad-sdk-startup.md",
+      "close_note": "按单个 API 标记核对扩展版本，限定维护策略，并按 Android 14 源码说明进程死亡条件和可空接口。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "created_at": "2026-12-18T14:41:16.483968+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "details": "34..36 是应用策略，扩展版本还须按方法核对。getInterface() 可空；Android 14 的死亡回调注册会影响客户端进程的存活。",
+      "id": "aiw-21-6-legacy-sandbox",
+      "log_path": "logs/audit/2026-12-18-20261218-143557-idle-audit-5ce8b583-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/sdksandbox/SdkSandboxManager",
+        "https://developer.android.com/reference/android/app/sdksandbox/SandboxedSdk",
+        "https://android.googlesource.com/platform/packages/modules/AdServices/+/refs/tags/android-14.0.0_r1/sdksandbox/service/java/com/android/server/sdksandbox/SdkSandboxManagerService.java"
+      ],
+      "status": "fixed",
+      "summary": "旧版加载条件、失效接口与进程死亡的处理边界不完整",
+      "type": "api-boundary",
+      "updated_at": "2026-12-18T14:46:42.031225+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/06-sdk-runtime-ad-sdk-startup.md",
+      "close_note": "核对 alpha19 源码，区分随包与平台路径、已有缓存、缺失文件提取及低空间时的内存加载。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "created_at": "2026-12-18T14:41:16.562251+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "details": "未区分随包与平台加载，遗漏缓存缺失且可用空间不足时的内存加载分支。",
+      "id": "aiw-21-6-compat-dex",
+      "log_path": "logs/audit/2026-12-18-20261218-143557-idle-audit-5ce8b583-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://privacysandbox.google.com/private-advertising/sdk-runtime/backward-compatibility",
+        "https://developer.android.com/jetpack/androidx/releases/privacysandbox-sdkruntime"
+      ],
+      "status": "fixed",
+      "summary": "兼容库首次加载被写成必然把 DEX 提取到磁盘",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-18T14:46:42.105537+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/06-sdk-runtime-ad-sdk-startup.md",
+      "close_note": "按 handleBindApplication 调用顺序区分 Application 创建与 onCreate；列出同 UID 多进程实例、多个 authority 和 dependencies() 入口。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "created_at": "2026-12-18T14:41:16.638363+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "details": "原小标题混淆 Application 实例化和 onCreate，未区分 multiprocess 的本地实例及 App Startup 经依赖发现的入口。",
+      "id": "aiw-21-6-provider-start",
+      "log_path": "logs/audit/2026-12-18-20261218-143557-idle-audit-5ce8b583-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java",
+        "https://developer.android.com/guide/topics/manifest/provider-element",
+        "https://developer.android.com/topic/libraries/app-startup"
+      ],
+      "status": "fixed",
+      "summary": "Provider 的安装时序、进程归属和自动发现条件不准确",
+      "type": "startup-order",
+      "updated_at": "2026-12-18T14:46:42.182867+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/06-sdk-runtime-ad-sdk-startup.md",
+      "close_note": "逐项对照示例，分开业务准入和四种初始化状态，明确页面超时不改写共享任务结果。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "created_at": "2026-12-18T14:41:16.713138+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "details": "示例没有 Disabled；页面等待到期不能直接记为初始化失败或取消。等待时限也无法强制放行被阻塞的主线程。",
+      "id": "aiw-21-6-gateway-state",
+      "log_path": "logs/audit/2026-12-18-20261218-143557-idle-audit-5ce8b583-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch21-startup/06-sdk-runtime-ad-sdk-startup.md",
+        "https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-timeout-or-null.html"
+      ],
+      "status": "fixed",
+      "summary": "业务禁用、页面超时与共享任务失败混在同一组状态里",
+      "type": "example-consistency",
+      "updated_at": "2026-12-18T14:46:42.265275+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/06-sdk-runtime-ad-sdk-startup.md",
+      "close_note": "对照 Android 启动文档，补入温启动恢复场景、reportFullyDrawn() 上报条件及广告分段计时。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "created_at": "2026-12-18T14:41:16.787841+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-143557-idle-audit-5ce8b583",
+      "details": "官方温启动示例包含进程重建后恢复状态；TTFD 依赖应用报告可用时刻，需与单独的广告可用时刻区分。",
+      "id": "aiw-21-6-startup-measure",
+      "log_path": "logs/audit/2026-12-18-20261218-143557-idle-audit-5ce8b583-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/vitals/launch-time"
+      ],
+      "status": "fixed",
+      "summary": "进程重建不能单独区分冷启动与温启动，TTFD 缺少上报条件",
+      "type": "measurement-boundary",
+      "updated_at": "2026-12-18T14:46:42.348036+08:00"
     }
   ],
   "schema_version": 1
