@@ -24903,6 +24903,161 @@
       "summary": "Firebase 两份文档的命名限制不一致，采样说明遗漏设备端限制。",
       "type": "source-conflict",
       "updated_at": "2026-12-18T12:33:44.752767+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "区分定时器起点、到期通知时已过时长、检测记录与消费时刻；补充应用侧按类型和 ID 关联预警与退出记录的条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-140557-3d8df91a",
+      "created_at": "2026-12-18T14:17:08.218516+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-140557-3d8df91a",
+      "details": "旧稿用 TimeoutStart 加 Timeout 计算理论到期点，忽略了 native 传回的是含延长的实际 elapsed；reportLatency 和开机条件也要用 uptime。",
+      "id": "AIW-9.2-20261218-timer-elapsed",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/jni/com_android_server_utils_AnrTimer.cpp#1131",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/utils/AnrTimer.java#332",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java#240",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrHelper.java#235"
+      ],
+      "status": "fixed",
+      "summary": "计时头 Timeout 被当作初始配置期限",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T14:23:04.230049+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "用同进程的 held by thread 与 ART tid 建边，再用类型、标识和栈核对；区分等待时间与持锁时间。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-140557-3d8df91a",
+      "created_at": "2026-12-18T14:17:08.295898+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-140557-3d8df91a",
+      "details": "常规 <0x…> 是身份哈希，只有 <@addr=…> 才是地址。仅靠相同哈希可能误连线程，dvm_lock_sample 记录等待。",
+      "id": "AIW-9.2-20261218-monitor-identity",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/thread.cc#2551",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/monitor_android.cc#35",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/monitor.cc#575"
+      ],
+      "status": "fixed",
+      "summary": "ART monitor 身份哈希被当成对象地址，争锁时间被当成持锁时长",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T14:23:04.297887+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "按线程的下一条记录、窗口终点及 trace 末尾限定未知区间；仅闭合片段贡献状态时长与 CPU 排名，用历史 trace 回归。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-140557-3d8df91a",
+      "created_at": "2026-12-18T14:17:08.369119+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-140557-3d8df91a",
+      "details": "丢事件时 dur=-1 后还会有下一条状态。公开历史样本 utid=436 的 R 后有 S，旧查询仍把 R 延伸到整个窗口末尾。",
+      "id": "AIW-9.2-20261218-open-state-overlap",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/common/thread_state_tracker.cc#37",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/common/thread_state_tracker.cc#200"
+      ],
+      "status": "fixed",
+      "summary": "未闭合调度片段延伸到 trace 末尾导致状态时长重复计算",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T14:23:04.364742+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "说明任务状态映射、抢占和唤醒两种等待路径，以及 blocked_reason 的触发位置与缺失含义。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-140557-3d8df91a",
+      "created_at": "2026-12-18T14:17:08.448114+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-140557-3d8df91a",
+      "details": "冻结和 RT 锁等待可映射成 D，sched_blocked_reason 在唤醒路径触发；抢占后等待不要求新唤醒。",
+      "id": "AIW-9.2-20261218-sched-state-causality",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/linux/sched.h#1752",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/trace/events/sched.h#193",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/core.c#4818"
+      ],
+      "status": "fixed",
+      "summary": "D 的显示值、唤醒与调度等待的判据过强",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T14:23:04.432290+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "按 r1 文本输出核对分母与基准更新，解释 major 记账和 PSI 趋势、累计量与采样增量的差别。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-140557-3d8df91a",
+      "created_at": "2026-12-18T14:17:08.521214+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-140557-3d8df91a",
+      "details": "线程行用所属进程 rel_uptime；发生重试的缺页也可记为 major；单次 full 非零不能定位本次 ANR。",
+      "id": "AIW-9.2-20261218-cpu-pressure-accounting",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java#898",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/memory.c#6427",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/psi.c#1281"
+      ],
+      "status": "fixed",
+      "summary": "ProcessCpuTracker 分母、major fault 与 PSI 的时间解释有误",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T14:23:04.498661+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "明确客户端与服务端切片边界、关联与丢事件条件；补充直接下发、重排队和部分完成的排查入口。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-140557-3d8df91a",
+      "created_at": "2026-12-18T14:17:08.592691+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-140557-3d8df91a",
+      "details": "同步 Binder 查询实际过滤双方未闭合事件，客户端切片不覆盖全部编解码；请求可以直接下发、合并或重排队，reclaim 不是 thread_state 的枚举值。",
+      "id": "AIW-9.2-20261218-binder-and-block-boundaries",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/binder.sql#183",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/binder_tracker.cc#355",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/block/blk-mq.c#3311",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/trace/events/block.h#156"
+      ],
+      "status": "fixed",
+      "summary": "Binder 事务切片与接口全程、块层请求与应用等待边界混淆",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T14:23:04.565796+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
+      "close_note": "明确包名、外部服务、环形历史与查询上限；处理服务不可用，区分恢复监听与更新注册，校验 API 级别及回调条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-140557-3d8df91a",
+      "created_at": "2026-12-18T14:17:08.664043+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261218-140557-3d8df91a",
+      "details": "null 查询匹配调用 UID 下全部包，示例只在最近 20 条中筛选。ProfilingManager 可能用同一执行器清理旧产物，建议在启动后用后台执行器。",
+      "id": "AIW-9.2-20261218-collection-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityManager.java#4788",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#433",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/Context.java#4911"
+      ],
+      "status": "fixed",
+      "summary": "应用回捞示例未限定 UID 和条数，Profiling 回调使用主线程",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-18T14:23:04.633398+08:00"
     }
   ],
   "schema_version": 1
