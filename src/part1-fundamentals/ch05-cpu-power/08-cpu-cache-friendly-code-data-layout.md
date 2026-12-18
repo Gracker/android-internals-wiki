@@ -108,9 +108,9 @@ Cache 优化要解决两个问题：让经常一起使用的数据在时间和�
 
 ## 先建立准确的 cache 模型
 
-手机上两个线程跑在不同的核心上，能不能共用 L2？只知道核心型号还不够。移动 CPU 通常有每核私有的 L1 指令 cache 和数据 cache，L2 可能每核独享，也可能由一组核心共用。再往上还可能有 cluster（核心簇）或整个 SoC 共享的 cache。Cortex-A510、A710、A715 都允许多种 L1/L2 配置，A510 的 L2 甚至是可选的。
+手机上两个线程跑在不同的核心上，是否能共用 L2？只知道核心型号还不够。移动 CPU 通常有每核私有的 L1 指令 cache 和数据 cache，L2 可能每核独享，也可能由一组核心共用。再往上还可能有 cluster（核心簇）或整个 SoC 共享的 cache。Cortex-A510、A710、A715 都允许多种 L1/L2 配置，A510 的 L2 甚至是可选的。所以优化之前，我们先把要依赖的 cache 模型建对：层级怎么分、每层多大、哪些核心共享同一层。
 
-设备允许读取 sysfs 时，按实际运行的 CPU 查看 `/sys/devices/system/cpu/cpu*/cache/index*/`。先用 `level` 和 `type` 找到目标层级和类型，再看 `size`、`ways_of_associativity`、`coherency_line_size` 和 `shared_cpu_list`，分别核对容量、组相联路数、行大小和共享这一层的逻辑 CPU。别把 `index` 编号当成层级。设备没暴露某项属性，也不能据此断定硬件没有这一层 cache。
+设备允许读取 sysfs 时，我们按实际运行的 CPU 查看 `/sys/devices/system/cpu/cpu*/cache/index*/`。先用 `level` 和 `type` 找到目标层级和类型，再看 `size`、`ways_of_associativity`、`coherency_line_size` 和 `shared_cpu_list`，分别核对容量、组相联路数、行大小和共享这一层的逻辑 CPU。`index` 编号和层级是两回事，层级以 `level` 为准。某项属性没有暴露时，硬件有没有这一层 cache，还要查设备资料才能确认。
 
 <!-- gracker-diagram: ch05-08-cache-hierarchy-boundary -->
 ![移动 CPU 内存层级的配置差异](../../assets/diagrams/ch05/ch05-08-cache-hierarchy-boundary.png)
@@ -134,7 +134,7 @@ Android common kernel `android17-6.18-2026-06_r6` 的 arm64 `arch/arm64/include/
 #define L1_CACHE_BYTES  (1 << L1_CACHE_SHIFT)
 ```
 
-这里的 `L1_CACHE_BYTES` 是 64 字节。同一文件里的 `cache_line_size_of_cpu()` 读取 `CTR_EL0.CWG`（cache 写回粒度编码）。`CWG` 非零时返回 `4 << cwg`，为零时回退到 `ARCH_DMA_MINALIGN`，即 128 字节。不要拿 DMA 的对齐要求去推断 L1 的行大小，也别据此决定两个计数器要隔多远。
+这里的 `L1_CACHE_BYTES` 是 64 字节。同一文件里的 `cache_line_size_of_cpu()` 读取 `CTR_EL0.CWG`（cache 写回粒度编码）。`CWG` 非零时返回 `4 << cwg`，为零时回退到 `ARCH_DMA_MINALIGN`，即 128 字节。所以这里是三个各有依据的问题：L1 的行大小、DMA 的对齐要求、两个计数器之间该隔多远。前两个来自各自的常量，第三个要等测量证实了热点之后再回答。
 
 应用代码可以把 64 字节当作当前常见设备的实验起点；这个数字来自内核基线，Armv8/Armv9 规范里的保证要另行查阅。涉及共享库、DMA 或多代设备时，我们还要结合目标 ABI、设备资料和测量来决定布局。
 
@@ -177,10 +177,10 @@ cache 模型建对之后，我们接着看访问模式这一侧：局部性有�
 在 Java/Kotlin 里，我们还要分清容器实际保存的内容：
 
 - `IntArray` 连续保存基本类型值；
-- `Array<Int>` 存放装箱后的整数引用；`List<Int>` 是接口，底层怎么存取要看实现；
+- `Array<Int>` 存放装箱后的整数引用。`List<Int>` 是接口，底层怎么存取要看实现；
 - `Array<MyObject>` 连续存放对象引用，对象本体未必相邻；
 - `ByteArray` / `FloatArray` 适合紧凑的批量处理；
-- Java 二维数组的外层存放行数组的引用，不能假定上一行末尾紧挨着下一行开头。
+- Java 二维数组的外层存放行数组的引用，每一行是独立对象，上一行末尾与下一行开头未必相邻。
 
 <!-- gracker-diagram: ch05-08-values-versus-references -->
 ![连续数组里的值与引用](../../assets/diagrams/ch05/ch05-08-values-versus-references.png)
@@ -249,11 +249,11 @@ static_assert(sizeof(CounterSlot) == 64);
 
 ### MessageQueue 案例
 
-如果看到 `MessageQueue.mMessages` 为 `null`，能不能断定主线程没有待处理的消息？在 Android 17 上，`targetSdkVersion` 为 37 的应用默认使用无锁队列。新实现为兼容保留了 `mMessages`，即使队列里有消息，这个字段也始终为 `null`。
+看到 `MessageQueue.mMessages` 为 `null`，能否据此断定主线程没有待处理的消息？在 Android 17 上，`targetSdkVersion` 为 37 的应用默认使用无锁队列。新实现为兼容保留了 `mMessages`，即使队列里有消息，这个字段也始终为 `null`。
 
-AOSP `android-17.0.0_r1` 里能找到 Legacy、Combined 和 CombinedDeli 三份 `MessageQueue.java`。以 CombinedDeli 为例，`enqueueMessage()` 按 `sUseDeliQueue` 选择入队路径。只有走 Legacy 路径时，才适合拿 `mMessages` 链表和队列锁解释这里的行为：取消息的线程可以等到下一条消息到期，入队线程根据 `needWake` 决定是否调用 `nativeWake()`。
+要解释这个现象，得先知道队列走的是哪条路径。AOSP `android-17.0.0_r1` 里能找到 Legacy、Combined 和 CombinedDeli 三份 `MessageQueue.java`。以 CombinedDeli 为例，`enqueueMessage()` 按 `sUseDeliQueue` 选择入队路径。只有走 Legacy 路径时，才适合拿 `mMessages` 链表和队列锁解释这里的行为：取消息的线程可以等到下一条消息到期，入队线程根据 `needWake` 决定是否调用 `nativeWake()`。
 
-排查延迟时，先对照线程调度和 native 层的 poll/wake（等待与唤醒），走 Legacy 路径时再查队列锁竞争。即便在 Legacy 源码里，`mPtr` 和 `mMessages` 声明相邻也说明不了它们是否共用一条 cache line。ART 分配字段偏移时会按类型排序、填补空隙。要把延迟归因于伪共享，还得核对实际地址、跨核读写和改变布局后的测量结果。
+排查延迟时，我们先对照线程调度和 native 层的 poll/wake（等待与唤醒），走 Legacy 路径时再查队列锁竞争。即便在 Legacy 源码里，`mPtr` 和 `mMessages` 声明相邻也说明不了它们是否共用一条 cache line。ART 分配字段偏移时会按类型排序、填补空隙。要把延迟归因于伪共享，还得核对实际地址、跨核读写和改变布局后的测量结果。
 
 应用和测试库都别靠反射检查队列。按 Android 17 的迁移指南，相关测试应升级到 Espresso 3.7.0、Robolectric 4.17 或各自的更新版本；使用 `@LooperMode(LEGACY)` 的测试要迁到 `@LooperMode(PAUSED)`。在可调试构建上，可以临时切换兼容性变更 `USE_NEW_MESSAGEQUEUE`，确认问题是否随实现切换而复现。
 
@@ -272,7 +272,7 @@ struct Particle {
 std::vector<Particle> particles;
 ```
 
-假设 `float` 占 4 字节，`sizeof(Particle)` 为 40，循环只读 `x/y/z`，用到的字段就占 `12/40 = 30%`。能不能再拿 12 除以行大小，算出每行用了多少？假设数组从 64 字节的行边界开始，第一个粒子的位置在偏移 0–11，第二个在 40–51。第一行已经有两组位置数据，后面还有位置字段跨行的情况。要判断布局改变了多少访存流量，得看实际访问和计数器。
+假设 `float` 占 4 字节，`sizeof(Particle)` 为 40，循环只读 `x/y/z`，用到的字段就占 `12/40 = 30%`。能否再拿 12 除以行大小，算出每行用了多少？假设数组从 64 字节对齐的地址开始，第一个粒子的位置在偏移 0–11，第二个在 40–51。第一行已经有两组位置数据，后面还有位置字段跨行的情况。要判断布局改变了多少访存流量，得看实际访问和计数器。
 
 Structure of Arrays（SoA，分字段数组）把同类字段拆成连续数组：
 
@@ -357,7 +357,7 @@ Parcel 的布局主要服务于 Binder 传输格式（wire format）、安全检
 
 ### 分支预测开销与 cache miss 的区分
 
-分支预测错误时，CPU 要丢弃错误路径上的推测执行结果，重新从正确路径取指。不能按分支条数推算清空流水线的次数。间接跳转的目标预测也影响取指和译码，这与 data-cache miss 是两种机制。三元表达式未必生成无分支指令，`__builtin_expect` 也只是告诉编译器你预期表达式取什么值。
+分支预测错误时，CPU 要丢弃错误路径上的推测执行结果，重新从正确路径取指。分支条数和清空流水线的次数之间没有一一对应的关系。间接跳转的目标预测也影响取指和译码，这与 data-cache miss 是两种机制。三元表达式未必生成无分支指令，`__builtin_expect` 也只是告诉编译器你预期表达式取什么值。
 
 优化分支时，我们要把 `branch-misses`、生成后的机器码和端到端时间放在一起看。把错误路径移出热函数可能改善指令布局，但函数内联、LTO（链接时优化）和 PGO（运行数据驱动的优化）会再次改变代码，源码排列直接代表不了最终的 instruction-cache 布局。
 
@@ -373,7 +373,7 @@ prefetch 距离太近，数据可能来不及到达；距离太远，又可能�
 
 Android 工具链在两个阶段使用这些规则：
 
-- Baseline Profile 供 ART 对常用方法进行 AOT 编译。Android 8.0–8.1 上，接入 `androidx.profileinstaller` 后，首次运行时安装规则，ART 可在设备空闲时编译。Android 9 起，Google Play 可在安装应用时利用 Baseline Profile；不能假设每种安装方式的编译状态都一样。
+- Baseline Profile 供 ART 对常用方法进行 AOT 编译。Android 8.0–8.1 上，接入 `androidx.profileinstaller` 后，首次运行时安装规则，ART 可在设备空闲时编译。Android 9 起，Google Play 可在安装应用时利用 Baseline Profile；安装方式不同，编译状态也可能不同，要分别确认。
 - Startup Profile 在构建期指导 R8 优化 DEX 布局。它只需要覆盖应用首次显示所必需的路径。
 
 把启动关键类和方法集中到首个 `classes.dex`，有机会减少启动时触及的 DEX 页。首个 DEX 装不下时，启动代码还会溢出到后续 DEX。要解释启动时间的变化，可以对照缺页、映射和编译状态；只看启动时间，推不出 instruction-cache miss 减少了多少。
@@ -389,14 +389,14 @@ Android 工具链在两个阶段使用这些规则：
 
 ### 生成、验证、A/B 测量
 
-依赖库可以贡献 Baseline Profile，却不能贡献 Startup Profile。后者只收录应用自己定义的启动测试生成的规则。先覆盖常用的桌面图标、deep link（直接打开应用内指定页面的链接）、通知等入口。首屏之后的滚动、跳转可留在 Baseline Profile 里，别让它们挤占首个 DEX。
+依赖库可以贡献 Baseline Profile；Startup Profile 则只收录应用自己定义的启动测试生成的规则。先覆盖常用的桌面图标、deep link（直接打开应用内指定页面的链接）、通知等入口。首屏之后的滚动、跳转可留在 Baseline Profile 里，别让它们挤占首个 DEX。
 
-先检查产物。下面两种方法可以任选，也可以交叉核对：
+我们先检查产物。下面两种方法可以任选，也可以交叉核对：
 
 1. 用 APK Analyzer 查看启动类的分布。如果 Android Studio 提示启动类放不进一个 DEX，使用 R8 8.3.21 或更新版本执行 `./gradlew assembleRelease --info`，查看启动类里包含了多少非启动方法。应用或依赖库引用了 desugared API 时，随包提供的兼容实现总在最后一个 DEX，这个 DEX 不参与布局优化。
 2. AGP 8.8 起还可以检查 AAB 里的 `BUNDLE-METADATA/com.android.tools/r8.json`。查看 `dexFiles` 中是否至少有一项 `"startup": true`，把各项 `checksum` 与包内对应 DEX 的 SHA-256 逐一核对。全为 `false` 时，先检查是否启用了布局优化、输入规则是否已混淆。校验和不匹配时，查 R8 之后是否还有步骤改写 DEX。官方这套命令只在 Linux 上测试过。
 
-再测收益。用同一份代码、同一套规则和工具链构建两份 release APK：A 关掉 `dexLayoutOptimization`，B 打开。两组都保留 Baseline Profile，组内重复测量用同一份 APK。比较包大小，并用 Macrobenchmark 在同一台真机上对照各入口的启动时间。两组保持相同的系统版本、编译模式和初始应用数据，控制设备温度；别拿模拟器耗时代替真机结果。
+再测收益。我们用同一份代码、同一套规则和工具链构建两份 release APK：A 关掉 `dexLayoutOptimization`，B 打开。两组都保留 Baseline Profile，组内重复测量用同一份 APK。比较包大小，并用 Macrobenchmark 在同一台真机上对照各入口的启动时间。两组保持相同的系统版本、编译模式和初始应用数据，控制设备温度；别拿模拟器耗时代替真机结果。
 
 被测应用要允许性能分析，使用非调试构建。`StartupMode.COLD` 会在 `setupBlock` 与 `measureBlock` 之间杀掉应用进程，`WARM` 则保留进程、重启 Activity，两种结果分开看。Android 14 之前，Macrobenchmark 重置编译状态需要重装 APK；依赖登录状态的测试要恢复数据，或自行控制编译并使用 `CompilationMode.Ignore`。
 
@@ -413,9 +413,9 @@ Android 工具链在两个阶段使用这些规则：
 
 ### 先查看设备支持哪些 PMU 事件
 
-下面用 Android 17 基线的 Simpleperf，在设备 shell 的可写目录里执行。老设备先检查本机工具支持哪些选项。普通非 root 设备上，用 `--app` 分析允许调试或允许 shell 分析的应用。示例里的 `com.example.app` 要换成实际包名，先启动应用，再在采集窗口内重复目标操作。
+下面我们用 Android 17 基线的 Simpleperf，在设备 shell 的可写目录里执行。老设备先检查本机工具支持哪些选项。普通非 root 设备上，用 `--app` 分析允许调试或允许 shell 分析的应用。示例里的 `com.example.app` 要换成实际包名，先启动应用，再在采集窗口内重复目标操作。
 
-Android 10（API 29）起，可以在 `<application>` 下声明 `<profileable android:shell="true" />`，让预装工具分析非调试构建。API 30 起，`android:enabled` 默认为 `true`，设为 `false` 会禁用分析。调试构建会改变运行开销，适合排查，不宜用来验收耗时。应用允许分析也不代表所有 PMU 事件都可用。
+Android 10（API 29）起，可以在 `<application>` 下声明 `<profileable android:shell="true" />`，让预装工具分析非调试构建。API 30 起，`android:enabled` 默认为 `true`，设为 `false` 会禁用分析。调试构建会改变运行开销，适合排查，不宜用来验收耗时。应用允许分析，只是满足了权限这一项；具体哪些 PMU 事件可用，还要看下面 `list` 的输出。
 
 ```bash
 simpleperf list
@@ -424,7 +424,7 @@ simpleperf list --show-features
 simpleperf stat --print-hw-counter
 ```
 
-`list` 列出可用事件，`list raw` 只看原始硬件事件。留意每个事件后面的 CPU 列表：`may supported on cpu` 表示内核允许打开事件，但探测时计数为零，还不能确认支持。`--show-features` 可以查 `dwarf-based-call-graph`，`--print-hw-counter` 则显示每个 CPU 可用的硬件计数器数量。像 `raw-l2d-cache-refill` 这样的事件名和适用核心，都以本机输出为准。
+`list` 列出可用事件，`list raw` 只看原始硬件事件。留意每个事件后面的 CPU 列表：`may supported on cpu` 表示内核允许打开事件，但探测时计数为零，支持状态仍待确认。`--show-features` 可以查 `dwarf-based-call-graph`，`--print-hw-counter` 则显示每个 CPU 可用的硬件计数器数量。像 `raw-l2d-cache-refill` 这样的事件名和适用核心，都以本机输出为准。
 
 ### 先做分组计数
 
@@ -439,13 +439,13 @@ simpleperf stat --app com.example.app --verbose \
 
 同一个 `--group` 里的事件一起调入、调出。第一组用指令数除以周期数，得到 IPC（instructions per cycle，每周期指令数）；第二组用 `cache-misses` 除以 `cache-references`。计数器不够时，不同组可能分时复用。看 `--verbose` 输出里的 `time_enabled` 和 `time running`：实际计数时间很短或出现复用警告时，减少同时测的事件，分组重测。没有运行时间或分母为零时，不算比值。
 
-这里的 `cache-misses` 到底是哪一级？沿着 Simpleperf 的 `event_table_generator.py` 查到内核 `drivers/perf/arm_pmuv3.c` 的 `armv8_pmuv3_perf_map`，在这个基线上，`cache-misses` 对应 `L1D_CACHE_REFILL`，`cache-references` 对应 `L1D_CACHE`。一次 L1 数据 cache 重新填入，数据可能来自 L2，不能把它算成一次末级 cache 未命中或 DRAM 访问。换内核、PMU 或核心类型，要重新核对映射和支持情况。
+这里的 `cache-misses` 到底是哪一级？沿着 Simpleperf 的 `event_table_generator.py` 查到内核 `drivers/perf/arm_pmuv3.c` 的 `armv8_pmuv3_perf_map`，在这个基线上，`cache-misses` 对应 `L1D_CACHE_REFILL`，`cache-references` 对应 `L1D_CACHE`。一次 L1 数据 cache 重新填入，数据可能来自 L2，它和一次末级 cache 未命中或 DRAM 访问是两回事。换内核、PMU 或核心类型，要重新核对映射和支持情况。
 
-没有适用于所有负载的 miss 比例阈值。比如两版循环处理同样多的粒子，一版访问次数和 refill 次数都减少了，若访问次数降得更快，比例反倒会上升。把每个粒子的 refill 次数、总耗时和吞吐量列在一起，再决定改动值不值得保留。
+没有适用于所有负载的 miss 比例阈值。比如两版循环处理同样多的粒子，一版访问次数和 refill 次数都减少了，若访问次数降得更快，比例反倒会上升。我们把每个粒子的 refill 次数、总耗时和吞吐量列在一起，再决定改动值不值得保留。
 
 ### 再做热点采样
 
-在同一入口、同样的输入下重放负载：
+做热点采样时，我们在同一入口、同样的输入下重放负载：
 
 ```bash
 simpleperf record --app com.example.app \
@@ -459,7 +459,7 @@ Android 8 上，Simpleperf 对 Java 代码的分析限于已完全编译的代�
 
 ### 低 IPC 与 memory-bound 的判断
 
-IPC 低的原因不止 memory-bound（主要受内存访问限制）一种：
+IPC 低有很多可能的来源，memory-bound（主要受内存访问限制）只是其中之一：
 
 - branch miss 或 instruction-cache / TLB 压力；
 - 长依赖链；
@@ -470,7 +470,7 @@ IPC 低的原因不止 memory-bound（主要受内存访问限制）一种：
 
 要判断负载是否真的受内存访问限制，我们至少要结合以下几类信息中的一部分：cache/TLB refill、backend stall（执行后端停顿）、内存带宽或访问延迟采样；同时通过改变数据布局或工作集做可控实验，看指标是否随之移动。
 
-用 Perfetto 的 `sched_slice` 对照线程何时在哪个 CPU 上运行，再结合线程状态和应用标记的时间区间看它在等什么。Android 9 起可采集 CPU 频率信息，但 `power/cpu_frequency` 并非所有平台都支持。只有调度和频率轨迹，算不出每个线程的 IPC；还需要同一计数范围内的指令数和周期数。用 Simpleperf 和 Perfetto 对照同一负载时，要注明数据来自一次采集，还是两次重放。
+用 Perfetto 的 `sched_slice` 对照线程何时在哪个 CPU 上运行，再结合线程状态和应用标记的时间区间看它在等什么。Android 9 起可采集 CPU 频率信息，`power/cpu_frequency` 的支持情况则因平台而异。每个线程的 IPC，要用同一计数范围内的指令数和周期数来算；调度和频率轨迹给的是时间上下文，这两个数得从计数器拿。用 Simpleperf 和 Perfetto 对照同一负载时，要注明数据来自一次采集，还是两次重放。
 
 ### False sharing 的地址级定位
 
@@ -480,11 +480,11 @@ IPC 低的原因不止 memory-bound（主要受内存访问限制）一种：
 2. 结合带符号的二进制文件、对象基址和 `pahole` 或 `offsetof` 给出的字段偏移，把访问地址对应到字段。
 3. 如果线程争用的是同一个计数器，那是真实共享。只有定位到同一行里的不同字段，才有理由按伪共享继续查。
 
-量产 Android 设备上未必有这些条件。可以先做前面两个计数器的对照实验：保持线程数、每线程更新次数和原子操作的内存序不变，确认线程在不同核心上并发运行，只改字段间距。比较吞吐量和可测到的原子操作重试次数、cache 事件、功耗。改成分片后批量归并是另一组实验，因为它还改变了共享写入次数。没有地址证据时，结论写到“现象与共享 cache line 竞争一致”为止。
+量产 Android 设备上未必有这些条件。可以先做前面两个计数器的对照实验：保持线程数、每线程更新次数和原子操作的内存序不变，确认线程在不同核心上并发运行，只改字段间距。比较吞吐量和可测到的原子操作重试次数、cache 事件、功耗。改成分片后批量归并是另一组实验，因为它还改变了共享写入次数。没有地址级数据时，结论写到“现象与共享 cache line 竞争一致”为止。
 
 ### 内存统计与 cache 事件的分工
 
-`Debug.MemoryInfo` 的 `dalvikPss`、`nativePss` 和 `otherPss` 用于进程内存归因。PSS 会把共享页按比例分摊。再看 `/proc/<pid>/smaps`，`AnonHugePages` 统计匿名透明大页占用，`FilePmdMapped` 统计通过 PMD（页中间目录）映射的文件大页。这些数字都不能告诉你两个字段是否共用一条 cache line，也不能直接当作 TLB miss 次数。
+`Debug.MemoryInfo` 的 `dalvikPss`、`nativePss` 和 `otherPss` 用于进程内存归因。PSS 会把共享页按比例分摊。再看 `/proc/<pid>/smaps`，`AnonHugePages` 统计匿名透明大页占用，`FilePmdMapped` 统计通过 PMD（页中间目录）映射的文件大页。这些数字描述的是进程内存和大页映射的状态；两个字段是否共用一条 cache line，要回到 cache 事件与地址级采样上来判断，TLB miss 次数也要用 TLB 事件去数。
 
 <!-- gracker-diagram: ch05-08-false-sharing-evidence-boundary -->
 ![False sharing 测量与内存统计的分工](../../assets/diagrams/ch05/ch05-08-false-sharing-evidence-boundary.png)
