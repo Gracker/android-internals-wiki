@@ -24454,6 +24454,21 @@
       "summary": "AICore 预览测试缺少模型回退、限额失败和首字上屏的对照条件",
       "type": "measurement-scope",
       "updated_at": "2026-12-18T08:28:01.970176+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "created_at": "2026-12-18T09:14:22.075250+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261218-090057-cn-rewrite-f2e8fcf33846f36c",
+      "details": "第 2 轮 aiw-chinese-rewrite（20261218-090057-cn-rewrite-f2e8fcf33846f36c；此前 changed 轮：20261209-000018 → 59ef2fe10，之后 2026-12-18 的 body-apply 066cd9800 / review-finalize-apply 8f6021200 以审计腔补入 SoloPiHarness、UL/PCMark/安兔兔版本要求、AICore 预览等材料，使 rank 首位回到「附件」伪 H2 3.5 分）复核确认的结构下限。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮改后全文 neg 0、jargon 0、banned 0、long_paras 0、>80 汉字或 ≥2 分号句子 0；12 处计数否定与 2 处审计词全部清掉，我们 39→57，GPT 审查 {\"ok\": true} 一轮。\\n最差 H2「场景测试、指标采集与自动化」score 1.0 = regloss 1（本轮改写后行号）：\\n1) SoC ×2：L238「SoC（System on Chip，集成 CPU、GPU 等模块的系统级芯片）」/ L263「跨 SoC（System on Chip，系统级芯片）」。两处括注文字不同，compare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（SoC 在正文里多处出现），所以 cn-rewrite 车道删不了也合并不了。上一轮（12-09）记录的 Restricted Settings 双括注已被后续轮次消化，现在只剩这一对。\\nrank --top 400：改前「附件」3.5 / 「场景测试」2.38 / 「设备能力基线」1.41（前 3 行内）；改后「场景测试」1.0 在第 66 行，「附件」「设备能力基线」均 0.0（第 394/395 行），第 20 行阈值 1.7（前 20 行多为 iCloud 重复文件 * 2.md / * 3.md）。本章暂时退出选择窗口；只要 SoC 这对括注还在，下一次 cooldown 后若第 20 行阈值降到 1.0 以下就会被重新选中，而 compare 的唯一改善杠杆只剩「我们」+1。\\n建议人工或 rework 车道在非 cn-rewrite 提交里合并：L238 保留完整释义「SoC（System on Chip，集成 CPU、GPU 等模块的系统级芯片）」，L263 改为裸术语「跨 SoC」（按规则保留第一次解释、删后文重复加注）。合并后该 H2 降到 0.0，本章彻底退出 rank 列表；在此之前下一次选中本章时建议直接引用本 finding 关闭为 needs-human-review，而不是再跑一轮我们 pass。",
+      "id": "finding-56e39e2a81e0",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-18-090057-20261218-090057-cn-rewrite-f2e8fcf33846f36c-aiw-chinese-rewrite.md",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "SoC 两处不同括注受 compare 保护，构成 rank 结构下限（regloss 1）",
+      "type": "style-gloss",
+      "updated_at": "2026-12-18T09:14:22.075250+08:00"
     }
   ],
   "schema_version": 1
