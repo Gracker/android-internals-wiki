@@ -25663,6 +25663,103 @@
       "summary": "kprobe 示例把 vmalloc 宏当成了内核函数符号",
       "type": "version-boundary",
       "updated_at": "2026-12-18T22:34:36.168519+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/14-surfaceview-textureview.md",
+      "close_note": "区分暂停后对帧、连续渲染、BLAST 已越过目标帧与组超时；注明公开重载和调用条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "created_at": "2026-12-18T22:56:36.962890+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "details": "",
+      "id": "finding-c6ba428073b5",
+      "log_path": "logs/audit/2026-12-18-20261218-223557-idle-audit-c0c07d4f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/SurfaceSyncGroup.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/current.txt"
+      ],
+      "status": "fixed",
+      "summary": "连续渲染时不能保证事务跟随指定内容帧，组完成也不保证所有子帧到齐",
+      "type": "frame-sync",
+      "updated_at": "2026-12-18T22:56:37.039378+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/14-surfaceview-textureview.md",
+      "close_note": "区分计数、latch 与 present，给出缺少 token 时的查证路径；说明取得 slot 与可写时点的差异。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "created_at": "2026-12-18T22:56:37.121078+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "details": "",
+      "id": "finding-b16557276070",
+      "log_path": "logs/audit/2026-12-18-20261218-223557-idle-audit-c0c07d4f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.h#556",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueConsumer.cpp#561",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferProducer.h#233"
+      ],
+      "status": "fixed",
+      "summary": "BufferTX 计数、FrameTimeline 覆盖和 release fence 的含义不清",
+      "type": "trace-semantics",
+      "updated_at": "2026-12-18T22:56:37.200609+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/14-surfaceview-textureview.md",
+      "close_note": "按控件分开排查，补充 setSecure 时点、层级接口迁移、HDR、DRM、纹理未覆盖视图时的透明设置和行跨度例外。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "created_at": "2026-12-18T22:56:37.282343+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "details": "",
+      "id": "finding-0f921345e851",
+      "log_path": "logs/audit/2026-12-18-20261218-223557-idle-audit-c0c07d4f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceView.java",
+        "https://developer.android.com/reference/android/view/SurfaceView",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/TextureView.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/current.txt",
+        "https://developer.android.com/reference/android/media/Image.Plane"
+      ],
+      "status": "fixed",
+      "summary": "遗漏 SurfaceView 安全设置时点、层级迁移和 TextureView 变换限制",
+      "type": "surface-contract",
+      "updated_at": "2026-12-18T22:56:37.358308+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/14-surfaceview-textureview.md",
+      "close_note": "补全主线程绑定顺序、旋转回退 TODO 和 STREAMING 限制；按 1.11.1 区分 PlayerView 开关、PlayerSurface 内置处理和 UnstableApi。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "created_at": "2026-12-18T22:56:37.435334+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-223557-idle-audit-c0c07d4f",
+      "details": "",
+      "id": "finding-541498a974a7",
+      "log_path": "logs/audit/2026-12-18-20261218-223557-idle-audit-c0c07d4f-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/android/maven2/androidx/camera/camera-view/1.6.2/camera-view-1.6.2-sources.jar",
+        "https://dl.google.com/android/maven2/androidx/camera/camera-core/1.6.2/camera-core-1.6.2-sources.jar",
+        "https://developer.android.com/media/media3/ui/surface",
+        "https://dl.google.com/android/maven2/androidx/media3/media3-ui/1.11.1/media3-ui-1.11.1-sources.jar",
+        "https://dl.google.com/android/maven2/androidx/media3/media3-ui-compose/1.11.1/media3-ui-compose-1.11.1-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "CameraX 切换模式缺少重设 SurfaceProvider 步骤，Media3 同步开关缺少适用条件",
+      "type": "jetpack-surface-lifecycle",
+      "updated_at": "2026-12-18T22:56:37.512090+08:00"
     }
   ],
   "schema_version": 1
