@@ -24823,6 +24823,9 @@
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "1.4.1 两个 AAR 的类路径分开说明，限定 listener 的适用范围；明确 dryRunMode 的单次测量、编译默认值和 JSON 开关。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-120557-5edc6111",
       "created_at": "2026-12-18T12:24:47.485626+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-120557-5edc6111",
@@ -24833,13 +24836,16 @@
       "source_paths": [
         "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Macrobenchmark 1.4.1 的 listener 类名与依赖不配套，快速模式不能验收 JSON。",
       "type": "ci-configuration",
-      "updated_at": "2026-12-18T12:24:47.485626+08:00"
+      "updated_at": "2026-12-18T12:33:44.532388+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "直接检查 UiDevice.wait 返回值，解释完整键集合、缺测日志、单值样本数和二维帧样本；保留业务终点与指标终点的区别。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-120557-5edc6111",
       "created_at": "2026-12-18T12:24:47.571913+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-120557-5edc6111",
@@ -24850,13 +24856,16 @@
       "source_paths": [
         "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "等待结果没有直接断言，启动单值的缺测可能使 JSON 与 trace 错位。",
       "type": "measurement-validity",
-      "updated_at": "2026-12-18T12:24:47.571913+08:00"
+      "updated_at": "2026-12-18T12:33:44.605848+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "补充 API 门槛、重置时点和例外、Android 17 设备复验入口、锁频任务归属及帧匹配限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-120557-5edc6111",
       "created_at": "2026-12-18T12:24:47.656462+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-120557-5edc6111",
@@ -24867,13 +24876,16 @@
       "source_paths": [
         "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "环境控制和编译配置缺少平台、库版本及恢复边界。",
       "type": "version-boundary",
-      "updated_at": "2026-12-18T12:24:47.656462+08:00"
+      "updated_at": "2026-12-18T12:33:44.678501+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "分别标注文档、Android SDK 23.0.2 校验与建议，补充设备端限流、动态采样、服务端限流和新旧 SDK 的显示差异。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261218-120557-5edc6111",
       "created_at": "2026-12-18T12:24:47.747553+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-120557-5edc6111",
@@ -24884,10 +24896,10 @@
       "source_paths": [
         "src/part3-tools/ch16-methodology/05-testing-best-practices.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Firebase 两份文档的命名限制不一致，采样说明遗漏设备端限制。",
       "type": "source-conflict",
-      "updated_at": "2026-12-18T12:24:47.747553+08:00"
+      "updated_at": "2026-12-18T12:33:44.752767+08:00"
     }
   ],
   "schema_version": 1
