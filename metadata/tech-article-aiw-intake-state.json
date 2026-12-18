@@ -9819,6 +9819,66 @@
       "status": "appended",
       "title": "移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码前言 这周 Android AI 圈刷屏最🔥的 5"
     },
+    "source/juejin-android/2026-12-19-76800243-曾经安卓开发人手一个的 EventBus.md": {
+      "chapter": "待分类",
+      "entry_id": "6a7cf76b8ee690a5",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797624974.0872707,
+      "score": 9,
+      "sha256": "bdfdd190fade7d173c89f2fb21977df6857ba29ee8c03920673d6aa50a04e7a7",
+      "size": 9372,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？EventBus 的崛起，是因为它解决了当年安卓组件通信"
+    },
+    "source/juejin-android/2026-12-19-76809960-日常修改，3秒生效：腾讯音乐 Andro.md": {
+      "chapter": "待分类",
+      "entry_id": "d8376c471a897c40",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797624974.0866404,
+      "score": 19,
+      "sha256": "b352a194a6a4cb1c0843bfe31ac1ff32e9e7cd3b854bc0b65be696969c74b83c",
+      "size": 36702,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件"
+    },
+    "source/juejin-android/2026-12-19-76940645-Android 以后可能不会再有横竖屏适.md": {
+      "chapter": "待分类",
+      "entry_id": "c63ba7cfae934393",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797624974.0868585,
+      "score": 15,
+      "sha256": "84a7ed2ef51c9c7711800d9416b6bf6876a1001fdf3e4981a48ab47ffee28568",
+      "size": 15736,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了各位 Android 爱好者们，大家好。 多年来，几乎所有的 Android"
+    },
+    "source/juejin-android/2026-12-19-76948663-我开源了一个 Android_iOS 加.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "88f92d694dec4e6f",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797624974.0870574,
+      "score": 7,
+      "sha256": "e61c93a9b4a831dd3d7431b7b629bda42019faed6905f507388c30d85cc2e7d6",
+      "size": 5051,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-19-77086493-同一个 App，五种手机五种死法：202.md": {
+      "chapter": "待分类",
+      "entry_id": "b93c4aeb20e5b6d8",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797624974.086312,
+      "score": 22,
+      "sha256": "88300ba4948af5a3b445626372c22af13f4b2d694247e5d154824a7bfbc207f1",
+      "size": 52265,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12235,6 +12295,206 @@
       "size": 3687,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-19-A-Lean-introduction-to-dependent-types.md": {
+      "chapter": "待分类",
+      "entry_id": "41d53b647238442c",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620849.3328826,
+      "score": 10,
+      "sha256": "dbc765a0eddf3c93d82d95f75ee91bb8a5815c084a42bb0702a694168ffa3072",
+      "size": 18836,
+      "status": "appended",
+      "title": "A Lean introduction to dependent types"
+    },
+    "source/rss-snapshot/2026-12-19-Allison-Johnson-on-What-It-s-Like-Using-ChatGPT-.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620875.1564677,
+      "sha256": "5856d8e1a9e39f86cce78bf2500d4db1a2b9901b652a9759fee789612236a146",
+      "size": 4661,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Baldur-s-Gate-II.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620739.0924613,
+      "sha256": "6b91ec7d315ed6bac8024e0230c536c83304bef63fb13f2080c0c1ccddccc777",
+      "size": 45318,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Biking-through-your-feelings-in-Copenhagen.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620775.551789,
+      "sha256": "3a3c7eccb703e91c06f3b0d459e64e992b0168c975a824788999f726c7b6038f",
+      "size": 9203,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Crossing-the-unread-book-event-horizon.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620782.162054,
+      "sha256": "52d4c802100ef57c536418bffeb772c1d9ab40af3129d70c72d92b96ba7b8f0b",
+      "size": 5039,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Datasette-Enrichments-Datasette-Advent-Day-16.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620862.7669947,
+      "sha256": "621d9ddb2571b8aa04e672a0c8a54bbc0914770b03c88721670db7dbe153beb3",
+      "size": 726,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Datasette-Paper-collaborative-markdown-documents.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620822.9298058,
+      "sha256": "8b698778e1b9dc209d0f19a83a560dab41859961cc7b350bf08f2572f3066050",
+      "size": 1657,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-FLAME-Marco-Arment-s-New-MP3-Encoder.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620771.527215,
+      "sha256": "4f0aa6ea080bffe488240c79e268d01d1da3661b321ad3f8bb715578003c9c77",
+      "size": 1167,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-I-M-COMING-WITH-YOU.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620843.8027296,
+      "sha256": "44c60cdeacf02a46a73972fc458fde504e029df48c5c4ad12b5f2472fa918fd4",
+      "size": 1903,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-If-We-re-Not-Being-Honest-This-Whole-Thing-Is-St.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620829.458338,
+      "sha256": "276c760bf86bf8d3e91e03c48fbc7cba1ed3ebc777c3a27f443d3c4cc3a4bd62",
+      "size": 3947,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-In-Store-Good-vs-At-Home-Good.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620816.992281,
+      "sha256": "a1a3874ad782832b61aec99b9ae90315fad3c558129fc291d1fb502928655f8c",
+      "size": 5843,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Jensen-Huang-Admitted-to-Affairs-With-More-Forei.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620762.0515628,
+      "sha256": "ae4c25d291afd3b3292d5fec2e6d3cccb2d1de07bdbf2bbc8dba2bcf91a3f870",
+      "size": 3449,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-One-of-These-News-Organizations-Is-Not-Like-the-.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620745.4970074,
+      "sha256": "8e4d3a1d7c4e373ecd9e0c99cd653c78c56f177597baf0256a33dd0ed7b26320",
+      "size": 7329,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Pell-s-equation-and-Chebyshev-s-polynomials.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620831.3803563,
+      "sha256": "e6b1ea0ed3bc6718361cd4a3e63fe7df43cf6914a510228e6376d867c029adfe",
+      "size": 3784,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Pluralistic-More-of-something-worse-16-Dec-2026.md": {
+      "chapter": "ch05-cpu-power",
+      "entry_id": "145bad03f5bd1da6",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620879.7015595,
+      "score": 8,
+      "sha256": "4739740de425c0d638d99d811fcc7e7c7f199eb2e21018523b8eaa08200ce45f",
+      "size": 22681,
+      "status": "appended",
+      "title": "Pluralistic: More of something worse (16 Dec 2026) – Pluralistic: Daily links from Cory Doctorow"
+    },
+    "source/rss-snapshot/2026-12-19-Quoting-Gilad-Edelman.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620797.5343058,
+      "sha256": "dcdc2cae9ec532918ab6ec9713f2b4543a3d30f022600d4b2e78503eb8bf36da",
+      "size": 1110,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Quoting-Hang-Xu.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620789.2053843,
+      "sha256": "c7d4c93e1b41e162d1b694729fff9a683794e34ecce5577f00896667bb82f8c2",
+      "size": 1523,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Reminder-Version-Numbering-Is-Off-by-One-in-the-.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620808.6668458,
+      "sha256": "b380bb16ddc875dac4820ad6b844cff298801e749ed5b565a662fd2ebae36531",
+      "size": 4781,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Skydemo.md": {
+      "chapter": "待分类",
+      "entry_id": "5b22f433cb1a91fb",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620825.8560147,
+      "score": 13,
+      "sha256": "f6c6afb6c8edc6aced5734e0c8b3662467cc009481879d9ffda6df436358550b",
+      "size": 17918,
+      "status": "appended",
+      "title": "Skydemo"
+    },
+    "source/rss-snapshot/2026-12-19-Stumbling-into-an-interesting-problem.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620786.1962712,
+      "sha256": "e314a9b0f317d4195caf3103abb0a392f2c9aab9f6f985407116d8be6bf21945",
+      "size": 2338,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Superintelligence-Is-Not-a-Useful-Concept.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620856.67491,
+      "sha256": "57c382f18879e5124ae61c6145f863b990fdabbbeff24a6016996b060755efbd",
+      "size": 4518,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-The-iPhone-Duo-Is-Marques-Brownlee-s-Phone-of-th.md": {
+      "chapter": "待分类",
+      "entry_id": "afa01f749f495a84",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620733.6486962,
+      "score": 9,
+      "sha256": "f26c24b7f4fa2066771bb9cfe4495bac79e6c4811e393ed1c3dadf45e33bc960",
+      "size": 29415,
+      "status": "appended",
+      "title": "Smartphone Awards 2026!"
+    },
+    "source/rss-snapshot/2026-12-19-The-internet-didn-t-get-worse-you-just-got-old.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620801.4956555,
+      "sha256": "437992a44a48ad4ea4055b51d5efcbc8764565dbdb4264de2584803475f40ce5",
+      "size": 7085,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-19-Theatre-Review-Choir-of-Man.md": {
+      "chapter": "待分类",
+      "entry_id": "b2556dfa3a33280a",
+      "last_appended": "2026-12-19T05:25:57.315533+08:00",
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620841.3839612,
+      "score": 8,
+      "sha256": "6bfadb95cb6c0e91acb37971808aab52c819d844eb9b9cfb9bc49af97cb9d241",
+      "size": 7113,
+      "status": "appended",
+      "title": "Theatre Review: Choir of Man"
+    },
+    "source/rss-snapshot/2026-12-19-UK-mountains-in-the-Grand-Canyon.md": {
+      "last_seen": "2026-12-19T05:25:57.315533+08:00",
+      "mtime": 1797620820.026898,
+      "sha256": "a28724158ca9be8a0bb971f7ec22c2120cf2345256c589d8c45b1ff684f5c974",
+      "size": 1088,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -14042,24 +14302,24 @@
     }
   },
   "last_report": {
-    "appended": 2,
-    "considered": 2,
-    "cutoff": "2026-12-17T05:20:57.712284+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-18.md",
+    "appended": 10,
+    "considered": 35,
+    "cutoff": "2026-12-18T05:20:57.503678+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-19.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2824,
+    "scanned": 2859,
     "skipped": {
       "existing_link": 0,
-      "low_score": 0,
-      "max_files": 0,
+      "low_score": 20,
+      "max_files": 5,
       "old_unseen": 1457,
       "path": 36,
-      "unchanged": 1329
+      "unchanged": 1331
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-18T05:25:57.503678+08:00",
+  "last_run_at": "2026-12-19T05:25:57.315533+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
