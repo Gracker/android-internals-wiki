@@ -2,12 +2,12 @@
 title: ANR 与 Kernel Trace 联合诊断
 chapter: '9.2'
 section: '9.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-12-08'
-last_source_verified_at: '2026-12-08'
-verification_scope_note: '2026-12-08 核验覆盖 ANR 转储路径与时间参照、ApplicationExitInfo 回捞边界、ProfilingManager 触发类型与生命周期、native poll 等待/回调分支、CPU/PSI 与调度/Binder/block 关键字段，以及 Android vitals 统计范围。Perfetto SQL 在公开历史 trace 上执行，配置按 android-17.0.0_r1 schema 解析；Binder 顶层模块取自该 tag，传递依赖来自主机 Perfetto v58.2。未做设备采集、Kotlin 编译或开销实测。'
-last_rework_at: '2026-12-08T21:38:57+08:00'
+last_verified: '2026-12-18'
+last_source_verified_at: '2026-12-18'
+verification_scope_note: '2026-12-18 仅核对 wall time 与同步 Binder 等待、direct reclaim、uclamp、构建指纹及 persistent 进程的转储条件。2026-12-08 核验覆盖 ANR 转储路径与时间参照、ApplicationExitInfo 回捞边界、ProfilingManager 触发类型与生命周期、native poll 等待/回调分支、CPU/PSI 与调度/Binder/block 关键字段，以及 Android vitals 统计范围。Perfetto SQL 在公开历史 trace 上执行，配置按 android-17.0.0_r1 schema 解析；Binder 顶层模块取自该 tag，传递依赖来自主机 Perfetto v58.2。未做设备采集、Kotlin 编译或开销实测。'
+last_rework_at: '2026-12-18T13:41:56+08:00'
 last_body_apply_at: '2026-12-08T19:22:37+08:00'
 last_verified_against: "AOSP android-17.0.0_r1（ANR/Java dump/CPU/Profiling/native Looper/atrace）；Android Common Kernel android17-6.18-2026-06_r6（sched、binder、block、futex、PSI）；Android Developers ApplicationExitInfo、ProfilingTrigger 与 trigger-based capture、Google Play Console Help Android vitals，2026-12-08 核对；Perfetto v58.2 与 android-17.0.0_r1 Binder 顶层 stdlib 查询执行"
 last_idle_audit_at: '2026-09-02T10:46:17+08:00'
@@ -78,6 +78,26 @@ sources:
 - type: aosp
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/futex/waitwake.c
 - type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemClock.java#43
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Looper.java#283
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/IPCThreadState.cpp#948
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Build.java#1648
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessRecord.java#859
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/page_alloc.c#4709
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/vmscan.c#6852
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/init/Kconfig#868
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-util-clamp.rst#15
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/fair.c#8044
+- type: aosp
   path: external/perfetto/src/traced/
 - type: research
   path: intake/research-feeds/2026-04-02-19-ch09-anr-helper-aosp-pipeline.md
@@ -129,7 +149,7 @@ last_consolidated_at: '2026-08-24'
 1. **哪个检测器判定了超时**：输入、广播、Service、ContentProvider、Job 等类型的期限和触发点不同。
 2. **目标进程在采样时停在哪里**：ANR trace 提供线程栈、锁等待和部分进程状态。
 3. **主线程在期限内经历了什么**：Perfetto、系统事件和业务埋点提供连续时间线。
-4. **系统当时能否及时调度它**：CPU 调度、频率、内存和 I/O 压力会影响代码从开始到结束的 wall time（墙上时钟时间）。
+4. **系统当时能否及时调度它**：一段代码的 wall time（从开始到结束的实际耗时）包括线程在 CPU 上运行、等待调度和阻塞的时间。CPU 频率、内存和 I/O 压力也会影响这段耗时。
 5. **采集晚了多久、缺了哪些进程**：采样延迟和 dump 范围决定结论能有多大把握。
 
 `nativePollOnce`、高 Load、某个 `D` 状态，每一条都只是线索。我们把这些线索和调用链、时间线、资源记录对应起来之后，责任才能落定；所以写报告时先记事实，再写这些事实支持或排除了哪些解释，最后才把某个解释升级成根因。
@@ -162,7 +182,7 @@ ANR 文件由 `system_server` 创建并组织，Java 转储走的仍是 `SIGQUIT
 
 `ProcessErrorStateRecord.appNotResponding()` 会构造三组候选：
 
-- `firstPids` 以 ANR 目标进程开头，还可以包含其 parent（父进程）、`system_server`、persistent（常驻）进程，以及服务状态被标为 `treatLikeActivity` 的进程（源码注释把它视作可能的输入法）；
+- `firstPids` 以 ANR 目标进程开头，还可以包含其 parent（父进程）、`system_server`、系统标为 persistent（常驻）的进程，以及服务状态被标为 `treatLikeActivity` 的进程（源码注释把它视作可能的输入法）；
 - `lastPids` 收集剩余的 LRU（最近最少使用顺序） Java 进程，随后由 `ProcessCpuTracker` 根据本轮 CPU 活动挑选额外进程；
 - `nativePids` 来自 `NATIVE_STACKS_OF_INTEREST`（系统关心的原生进程清单），并受调用方、进程类型和系统配置限制。
 
@@ -230,7 +250,7 @@ ANR 文件由 `system_server` 创建并组织，Java 转储走的仍是 `SIGQUIT
 
 ART 状态 `Native` 表示线程正在原生代码中；至于有没有在消耗 CPU，我们要回到调度轨迹上确认——主线程在 epoll 中等待消息时，显示的同样是 `Native`。`sCount` 度量的是当前挂起的 suspend count（暂停请求计数）；线程历史上被 GC 或调试器暂停过几次，这个字段并不记录。
 
-6.18 内核里，`D` 对应 `TASK_UNINTERRUPTIBLE` 一类不可中断等待，I/O、direct reclaim（线程同步参与内存回收）、驱动 completion、内核锁等待等路径都可能落到这一状态。状态字母本身不带等待原因，归因要靠后面的内核轨迹。
+6.18 内核里，`D` 对应 `TASK_UNINTERRUPTIBLE` 一类不可中断等待。I/O、direct reclaim（申请内存的线程同步尝试回收内存页）、驱动 completion 和内核锁等待都可能让线程进入这个状态。状态字母本身不带等待原因，归因要看内核轨迹。
 
 普通 futex（快速用户态互斥锁）等待在该内核源码中设置为 `TASK_INTERRUPTIBLE|TASK_FREEZABLE`，通常按 `S` 等待分析。所以要把 D-state 归到用户态锁头上，光有 `futex_wait` 还不够。
 
@@ -363,7 +383,9 @@ Perfetto 配置决定 trace 包含哪些数据；bugreport 补充 ANR 报告、E
 
 CPU 饥饿的判据有两条：Runnable 区间远大于 Running 区间，并且唤醒后有显著的调度延迟。
 
-整机 CPU 百分比高，只能提供环境背景。大小核调度、cpuset（允许线程运行的 CPU 集合）限制、uclamp（调度器利用率约束）、温控降频，或者某一个高优先级线程，都可能让主线程得不到 CPU——即使整机还有空闲核。
+整机 CPU 占用率只能提供背景。即使还有空闲核，也要看它是否在主线程的 cpuset（允许线程运行的 CPU 集合）里，再查可用的核上有没有更高优先级的线程在运行。
+
+如果内核启用了 uclamp（利用率约束），再查它的上下限。这两个值向调度器提示线程需要多少算力，可能影响大小核的选择，但不保证线程能分到多少 CPU 时间。使用 schedutil 调频时，uclamp 还会影响选频，分析实际频率时要一并核对温控降频记录。
 
 #### 跟踪同步 Binder
 
@@ -419,7 +441,7 @@ ORDER BY process.upid, thread_state.ts;
 
 #### 主线程 I/O
 
-Java 栈可能出现 `FileInputStream.read()`、`FileOutputStream.write()`、SQLite、`fsync()`、资源解压或类加载；native 栈和 Perfetto 则可能显示 page fault（缺页）、block（块设备） I/O 或 `D` 等待。即使代码量很少，冷页、存储抖动和同步落盘也可能产生很长的 wall time（从开始到结束的实际经过时间）。
+Java 栈可能出现 `FileInputStream.read()`、`FileOutputStream.write()`、SQLite、`fsync()`、资源解压或类加载；native 栈和 Perfetto 则可能显示 page fault（缺页）、block（块设备） I/O 或 `D` 等待。即使代码很短，遇到冷页、存储抖动或同步落盘，wall time 也可能很长。
 
 `SharedPreferences.apply()` 会把数据写入异步排队，但组件停止阶段可能通过 `QueuedWork.waitToFinish()` 等待此前未完成的工作。分析时我们要检查累计写入量、生命周期时点和 `fsync()`；即使 `apply()` 本身返回很快，它对后续等待的影响也要查。
 
@@ -453,7 +475,7 @@ Java 栈可能出现 `FileInputStream.read()`、`FileOutputStream.write()`、SQL
 CPU 饥饿的直接表现是目标线程已经可以运行，却迟迟没有进入 Running 状态。我们通常按以下顺序追查：
 
 1. 同一个 CPU 或 cpuset 上有哪些竞争线程；
-2. 目标线程的 nice（普通调度优先级）值、调度组、uclamp（CPU 性能需求上下限）和优先级是否异常；
+2. 目标线程的 nice（普通调度优先级）值、调度组、uclamp 上下限和优先级是否异常；
 3. CPU 频率、idle 和 thermal 状态是否降低可用算力；
 4. GC、JIT、编解码、system_server 或厂商守护进程是否制造突发负载；
 5. 唤醒路径是否存在调度器或驱动异常。
@@ -464,7 +486,7 @@ CPU 饥饿的直接表现是目标线程已经可以运行，却迟迟没有进�
 
 判断 GC 影响时，我们同时看 pause slice（暂停区间）、并发阶段、对象分配速率和主线程停顿。`minor faults` 表示无需从块设备读取就能处理的缺页；`major fault（需要从存储载入页面的缺页）s` 通常需要读入后备页。fault 计数要放回采样区间、进程工作集和 I/O 时间线里解释；单个 major fault 计数推不出“ANR 来自磁盘”的结论。
 
-若 `kswapd`（内核后台回收线程）、direct reclaim（由申请内存的线程直接回收内存页）、频繁 major fault、memory PSI 和 lmkd 事件出现在同一窗口，内存压力解释会更可信。还要区分应用工作集增长、系统全局压力和厂商内存策略。
+若 `kswapd`（内核后台回收线程）、direct reclaim、频繁的 major fault、memory PSI 和 lmkd 事件出现在同一窗口，内存压力的解释会更可信。还要区分应用工作集增长、系统全局压力和厂商内存策略。
 
 ### 解读 ANR 报告里的 CPU 与压力信息
 
@@ -556,7 +578,7 @@ AOSP `ProcessCpuTracker` 的标准输出不附带 `R/S/D`，若报告中带有�
 
 #### 1. 固定事件身份
 
-我们先记录 build fingerprint（系统构建指纹）、Android 版本、进程、PID/UID、ANR 类型、`anrId/errorId`（若有）、组件、`T_deadline` 和用户动作。一个 bugreport 可能包含多次 ANR，PID 也会被新进程复用，因此时间与事件 ID 必须一起使用。
+我们先记录 build fingerprint（系统构建指纹），保留原值，不拆开解析。再记下 Android 版本、进程、PID/UID、ANR 类型、`anrId/errorId`（若有）、组件、`T_deadline` 和用户动作。一个 bugreport 可能包含多次 ANR，PID 也会被新进程复用，因此时间与事件 ID 必须一起使用。
 
 #### 2. 检查采集完整性
 
@@ -774,7 +796,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 
 - 主线程停在 `nativePollOnce`，可能只是消息队列在正常休眠；若超时消息仍未执行，还要检查输入焦点、消息投递和取样延迟。
 - 主线程等待同步 Binder，瓶颈可能在调用方、对端用户空间代码、对端调度、嵌套 Binder 调用或驱动路径。
-- 线程处于 `D` 状态，说明它在不可中断睡眠中；块 I/O、direct reclaim（申请内存的线程同步回收页）、驱动等待都可能产生这种状态。
+- 线程处于 `D` 状态，说明它在不可中断睡眠中。块 I/O、direct reclaim、驱动等待都可能产生这种状态。怀疑是 direct reclaim 时，先核对回收事件是否发生在这个线程上，回收区间是否与等待重合。
 
 所以，看到 native 帧，先别急着下“内核故障”的结论；这些现象我们要分别放回后面的调度、Binder 和块设备轨迹里解释。
 
@@ -813,7 +835,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 2. 目标包名、进程 PID、主线程 TID，以及 trace 内用于区分生命周期的 `upid/utid`；
 3. 需要覆盖的时间窗；
 4. 想验证的假设，例如“主线程等 system_server 的同步 Binder”；
-5. 目标 build fingerprint（系统构建标识）、平台 tag 与 kernel release（内核版本）。
+5. 目标设备的 build fingerprint、平台 tag 与 kernel release（内核版本）。
 
 不同 ANR 的 deadline 并不相同，窗口不要一律向前看 5 秒：输入超时、广播、Service、ContentProvider 和 Job 的计时起点各不相同，窗口要从对应 timeout record（超时记录）或业务事件起点向后覆盖到系统识别 ANR。起点未知时，可以先抓一段更宽的环形窗口，再靠到手的数据缩小范围。
 
@@ -828,7 +850,7 @@ Java 或 Native 栈给出线程停留位置，内核轨迹解释它为什么长�
 | ActivityManager 标记 | atrace `am`；Track Event `debug.anr` | `slice`（带起止时间的事件片段）、Track Event（自定义时间标记） | ANR instant、系统侧阶段与 error id（事件标识） |
 | 调度 | atrace `sched` | `sched`、`thread_state` | 运行、Runnable、Sleep、D-state 各持续多久 |
 | CPU 频率 | atrace `freq`，按需加 `idle` | CPU frequency/idle counters（计数器） | 当时的频点、idle 和频率上限 |
-| Binder | atrace `binder_driver` | Binder slices、flow（跨线程关联线）、`android.binder` stdlib（标准查询库） | 调用方、对端、事务与回复的 wall time（实际经过时间） |
+| Binder | atrace `binder_driver` | Binder slices、flow（跨线程关联线）、`android.binder` stdlib（标准查询库） | 调用方、对端、事务与回复的 wall time |
 | 文件系统与 bio | atrace `disk` | raw ftrace（原始内核事件）、filesystem slices | sync、writeback（脏页写回）、bio queue/complete |
 | 块请求 | 显式启用 `block/block_rq_*` | `ftrace_event` 与 `args` | request 的 insert（入队）、issue（下发）、complete（完成）阶段 |
 | 内存回收 | atrace `memreclaim` | reclaim slices/raw ftrace | 主线程或系统是否进入 direct reclaim |
@@ -1141,7 +1163,7 @@ Perfetto 会把可解析结果放入 `thread_state.blocked_function` 和 `io_wai
 
 ### 6. Binder：拆开客户端等待与服务端处理
 
-同步 Binder 的客户端 wall time（从调用开始到返回的实际经过时间）包含多段：
+从客户端发起同步 Binder 调用到调用返回，这段 wall time 可以拆成以下几段：
 
 1. 客户端组包和进入驱动；
 2. 事务投递及服务端 Binder 线程获得运行机会；
@@ -1358,7 +1380,9 @@ ORDER BY event.ts, event.name, args.key;
 
 ### 9. AnrHelper 与取样偏差
 
-ANR 处理走异步队列：目标进程的转储先提交，完整 ANR 处理可能排队。检测路径把记录交给 `AnrHelper.appNotResponding()`；`AnrHelper` 先把目标进程的临时转储提交给 early-dump executor（执行器），再由 `AnrConsumer` 依次处理队列并调用 `ProcessErrorStateRecord.appNotResponding()`。后者设置 `notResponding` 状态、写入 `AM_ANR` EventLog、发出 Perfetto ANR instant（瞬时事件），随后组织目标进程、parent、`system_server`、persistent（常驻系统进程）及 native interest（系统关注的 native 进程）进程转储。
+ANR 处理走异步队列：目标进程的转储先提交，完整 ANR 处理可能排队。检测路径把记录交给 `AnrHelper.appNotResponding()`；`AnrHelper` 先把目标进程的临时转储提交给 early-dump executor（执行器），再由 `AnrConsumer` 依次处理队列并调用 `ProcessErrorStateRecord.appNotResponding()`。后者设置 `notResponding` 状态、写入 `AM_ANR` EventLog，并在条件满足时发出 Perfetto ANR instant（瞬时事件）。
+
+目标进程排在转储清单的首位。只有在非静默 ANR 且未启用 `onlyDumpSelf` 时，parent、`system_server` 和 persistent 进程才可能作为额外候选进入 `firstPids`。native interest（系统关注的 native 进程）另行筛选，还要看目标应用的类型。
 
 `AnrHelper` 还会对同一 PID 的 predump（预转储）、queued ANR（已排队记录）和正在处理的 ANR 去重，由 consumer（队列消费者）串行处理记录。因此文件里各段栈来自不同时刻：
 
