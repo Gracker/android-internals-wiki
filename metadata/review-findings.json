@@ -24315,6 +24315,9 @@
     },
     {
       "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
+      "close_note": "ANR、PSS、ABI 各在首次出现时解释。保留 arm64-v8a 示例，区分 ABI 的指令集、调用约定与 CPU 型号。style_lint.py check 的 regloss 从 4 降至 0。未改图和与技术问题无关的表格。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-183557-idle-audit-2ba0d410",
       "created_at": "2026-12-18T07:38:54.440757+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261218-073057-cn-rewrite-2ba0d41046ebfa1a",
@@ -24326,10 +24329,10 @@
         "scripts/style_lint.py compare + rank（run 20261218-073057-cn-rewrite-2ba0d41046ebfa1a）",
         "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-073057-cn-rewrite-2ba0d41046ebfa1a.evidence.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "17.1 受保护括注构成 rank 结构下限（最差 H2「客户端信号、采集架构与选型维度」2.0 = ABI L220/L242 与 PSS L197/L487 两组同术语不同解释的括注；全文 regloss 4 还含导语 ANR L100/L116 与 H2-3 的 ABI L1044），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 --exclude-days 3 第 16 行（第 20 行阈值 1.6），每次 cooldown 后被重新选中只换来「我们」+3；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-18T07:38:54.440757+08:00"
+      "updated_at": "2026-12-18T18:56:33.205679+08:00"
     },
     {
       "chapter": "src/part2-performance/ch09-anr/02-anr-kernel-trace-diagnosis.md",
@@ -25370,6 +25373,114 @@
       "summary": "WebView 未处理分支与 Play 更新、代码分发限制表述不完整",
       "type": "api-boundary",
       "updated_at": "2026-12-18T18:31:35.777116+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
+      "close_note": "按 API 30～33 与 34+ 区分包更新和组件状态变更；描述仅人工核对。区分主动请求和系统触发的监听器，说明冷启动窗口、ANR 与退出关系、OOM 默认处理器要求及重投的不确定性。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "created_at": "2026-12-18T18:56:32.530499+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "details": "按 API 30～33 与 34+ 区分包更新和组件状态变更；描述仅人工核对。区分主动请求和系统触发的监听器，说明冷启动窗口、ANR 与退出关系、OOM 默认处理器要求及重投的不确定性。",
+      "id": "finding-1cf486b52d89",
+      "log_path": "logs/audit/2026-12-18-20261218-183557-idle-audit-2ba0d410-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo",
+        "https://developer.android.com/reference/android/os/ProfilingManager",
+        "https://developer.android.com/reference/android/os/ProfilingTrigger"
+      ],
+      "status": "fixed",
+      "summary": "17.1 退出原因跨版本归因与系统 profiling 的触发和回调条件不完整",
+      "type": "api-boundary",
+      "updated_at": "2026-12-18T18:56:32.597555+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
+      "close_note": "按 22.0.6 从 stop 追到校验器，明确无响应码样本会被拒绝，DNS、TLS 等错误另记；区分 SDK 两个独立令牌桶与 FAQ 概述。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "created_at": "2026-12-18T18:56:32.663108+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "details": "按 22.0.6 从 stop 追到校验器，明确无响应码样本会被拒绝，DNS、TLS 等错误另记；区分 SDK 两个独立令牌桶与 FAQ 概述。",
+      "id": "finding-d8695ee4fae7",
+      "log_path": "logs/audit/2026-12-18-20261218-183557-idle-audit-2ba0d410-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-perf/22.0.6/firebase-perf-22.0.6-sources.jar",
+        "https://firebase.google.com/docs/perf-mon/troubleshooting?platform=android"
+      ],
+      "status": "fixed",
+      "summary": "17.1 Firebase 手工请求的无响应样本与 SDK 分流限速条件缺失",
+      "type": "sdk-behavior",
+      "updated_at": "2026-12-18T18:56:32.729096+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
+      "close_note": "按 Android 告警类型区分最新版本与同 URL pattern 的所有版本，补上近实时 SDK、阈值、去重周期与项目共享范围。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "created_at": "2026-12-18T18:56:32.796352+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "details": "按 Android 告警类型区分最新版本与同 URL pattern 的所有版本，补上近实时 SDK、阈值、去重周期与项目共享范围。",
+      "id": "finding-78fa60bc4f19",
+      "log_path": "logs/audit/2026-12-18-20261218-183557-idle-audit-2ba0d410-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://firebase.google.com/docs/perf-mon/alerts",
+        "https://firebase.google.com/docs/perf-mon/troubleshooting?platform=android"
+      ],
+      "status": "fixed",
+      "summary": "17.1 Firebase 告警的版本范围和重复告警限制缺失",
+      "type": "metric-scope",
+      "updated_at": "2026-12-18T18:56:32.865605+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
+      "close_note": "AAB 查看请求配置，最终 APK 的未压缩库检查 ZIP 页对齐；库本身另查 LOAD 和 GNU_RELRO 与后续可写数据的布局。接入说明和两处验收表一致。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "created_at": "2026-12-18T18:56:32.937683+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "details": "AAB 查看请求配置，最终 APK 的未压缩库检查 ZIP 页对齐；库本身另查 LOAD 和 GNU_RELRO 与后续可写数据的布局。接入说明和两处验收表一致。",
+      "id": "finding-34f6c9374d53",
+      "log_path": "logs/audit/2026-12-18-20261218-183557-idle-audit-2ba0d410-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/guide/practices/page-sizes",
+        "https://developer.android.com/tools/zipalign"
+      ],
+      "status": "fixed",
+      "summary": "17.1 将 APK 未压缩库的 ZIP 对齐检查泛化到所有库及 AAB",
+      "type": "packaging",
+      "updated_at": "2026-12-18T18:56:33.006747+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/01-apm-landscape-firebase-commercial.md",
+      "close_note": "说明独立 KTX 停止维护和 BoM 移除时间、主模块使用方式；对照 Bugly Pro 4.4.8.2 两组 POM 的废弃依赖版本，说明排除条件与回归要求。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "created_at": "2026-12-18T18:56:33.073372+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261218-183557-idle-audit-2ba0d410",
+      "details": "说明独立 KTX 停止维护和 BoM 移除时间、主模块使用方式；对照 Bugly Pro 4.4.8.2 两组 POM 的废弃依赖版本，说明排除条件与回归要求。",
+      "id": "finding-8ffaf934998c",
+      "log_path": "logs/audit/2026-12-18-20261218-183557-idle-audit-2ba0d410-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://firebase.google.com/docs/android/kotlin-migration",
+        "https://bugly.tds.qq.com/docs/sdk/android/",
+        "https://repo1.maven.org/maven2/com/tencent/bugly/bugly-pro/4.4.8.2/bugly-pro-4.4.8.2.pom",
+        "https://repo1.maven.org/maven2/com/tencent/bugly_16kb/bugly-pro/4.4.8.2/bugly-pro-4.4.8.2.pom"
+      ],
+      "status": "fixed",
+      "summary": "17.1 缺少 KTX 停更与 Bugly Pro 传递依赖的迁移限制",
+      "type": "dependency-scope",
+      "updated_at": "2026-12-18T18:56:33.139220+08:00"
     }
   ],
   "schema_version": 1
