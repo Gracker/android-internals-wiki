@@ -176,13 +176,13 @@ FD（file descriptor，文件描述符）耗尽通常报 `EMFILE`。即使 FD �
 
 如果 LMKD（Low Memory Killer Daemon，低内存终止守护进程）在内存压力下直接结束进程，应用连抛 Java 异常的机会都没有。
 
-我们先保留原始错误、退出原因和进程资源快照。比如 WebView 页面突然白屏，原生按钮却还能点，先查有没有收到 `onRenderProcessGone()`，不要把白屏直接算作宿主 OOM。多进程模式下，宿主仍在运行时，应用才有机会通过回调处理 Renderer 退出并重建页面。
+我们先保留原始错误、退出原因和进程资源快照。比如 WebView 页面突然白屏，原生按钮却还能点，先查有没有收到 `onRenderProcessGone()`，再决定它是宿主 OOM 还是 Renderer 退出。多进程模式下，宿主仍在运行时，应用才有机会通过回调处理 Renderer 退出并重建页面。
 
 ## OOM 类型、现场证据与恢复边界
 
 ### OOM 与 OOME 如何出现
 
-先按错误文本和退出记录选排查入口。没有 Java 异常栈时，不要只查 Java heap。
+先按错误文本和退出记录选排查入口。没有 Java 异常栈时，排查范围就要扩到 Java heap 以外。
 
 | 事件 | 常见表现 | 主要证据 | 是否经过 Java `OutOfMemoryError` |
 |---|---|---|---|
@@ -195,7 +195,7 @@ FD（file descriptor，文件描述符）耗尽通常报 `EMFILE`。即使 FD �
 | FD 耗尽或高编号 FD 误用 | `EMFILE`、创建 socket/pipe/Looper 失败，或 FORTIFY abort | `/proc/self/fd`、rlimit、FD 创建与关闭记录 | 通常否 |
 | 虚拟地址空间或 VMA（virtual memory area，虚拟内存区域）耗尽 | `mmap` 返回 `MAP_FAILED`，`errno` 为 `ENOMEM`，后续表现取决于调用方 | `/proc/self/maps`、VmSize、映射数、失败栈 | 不一定 |
 
-Heap dump 记录 Java 对象与引用关系，但看不全 native 映射。heapprofd 采样 native 分配调用栈，看不到 Java 对象的引用关系。遇到 LMKD 直接终止进程的情况，崩溃捕获 SDK 来不及执行收尾代码，我们得查系统侧的退出记录和日志。
+Heap dump 记录 Java 对象与引用关系，但看不全 native 映射；heapprofd 采样 native 分配调用栈，同样看不到 Java 对象的引用关系。遇到 LMKD 直接终止进程的情况，崩溃捕获 SDK 来不及执行收尾代码，这时我们得查系统侧的退出记录和日志。
 
 
 #### ART 如何抛出 OOME
@@ -243,21 +243,21 @@ java.lang.OutOfMemoryError: Failed to allocate a <size> byte allocation with
 growth limit <limit>; giving up on allocation because <1% of heap free after GC.
 ```
 
-检索日志时，注意区分 `free bytes` 和 `until OOM`：
+检索日志时，我们先区分 `free bytes` 和 `until OOM`：
 
 - **allocation size**：本次请求大小。请求很小仍失败，通常说明堆已接近限制；一次超大请求则要检查输入尺寸和乘法溢出。
-- **free bytes**：`GetFreeMemory()` 计算当前 `GetTotalMemory()` 与已分配字节数之差。这个版本的 ART 取目标堆大小和已分配量中的较大值作为总量。这里的余量既不是设备可用 RAM，也不保证目标分配区有这么大的连续块。
+- **free bytes**：`GetFreeMemory()` 计算当前 `GetTotalMemory()` 与已分配字节数之差。这个版本的 ART 取目标堆大小和已分配量中的较大值作为总量。这里的余量只描述 heap 自身的统计，设备可用 RAM 是另一回事，目标分配区也未必有这么大的连续块。
 - **until OOM（到 OOME 还可增长的空间）**：`GetFreeMemoryUntilOOME()` 用 growth limit 减去已分配的字节数，估算离 OOME 还有多少空间。
 - **target footprint（目标堆占用）**：GC 用来调节 heap 增长的目标值，和硬上限是两回事。
 - **growth limit（增长上限）**：应用 Java heap 的增长限制。设备通过 `dalvik.vm.heapgrowthlimit`、`dalvik.vm.heapsize` 等属性配置 Runtime；`android:largeHeap="true"` 会让 `ActivityThread` 调用 `VMRuntime.clearGrowthLimit()`，普通应用走 `clampGrowthLimit()`。
 - **fragmentation（碎片）文本**：空闲总量足够、目标 allocator（内存分配器）支持碎片诊断时，看 `LogFragmentationAllocFailure()` 的输出。例如，`RegionSpace` 会扣除为对象搬迁预留的空间；如果请求仍然太大，日志会给出它估算的最大连续可分配量。分配目标是 ART 的 LOS（Large Object Space，大对象空间）时，日志里没有这段详情。
-- **`<1% of heap free after GC`**：ART 在没有报告碎片的这条分支上追加的诊断。它不能单独证明引用泄漏，也不表示每次分配后都要留出 1% 的堆。
+- **`<1% of heap free after GC`**：ART 在没有报告碎片的这条分支上追加的诊断。单凭它证明不了引用泄漏，它也不表示每次分配后都要留出 1% 的堆。
 
 #### ART 分配失败路径
 
 `Heap::AllocateInternalWithGc()` 会尝试分配、按需执行 GC 并决定是否重试。以 `have_reclaimed_enough()` 为例，分母都是 `growth_limit_`：GC 后距增长上限的余量达到 1%，或者这段时间新回收的字节数达到 5%，就满足这一步的重试条件。重试仍可能拿不到对象。这里的两个比例是 `android-17.0.0_r1` 的实现细节，不适合作为应用的告警线。
 
-下面节选 `Heap::ThrowOutOfMemoryError()` 拼接日志的部分，省略分配区选择代码。
+下面节选 `Heap::ThrowOutOfMemoryError()` 拼接日志的部分，我们省略分配区选择代码。
 
 ```cpp
   std::ostringstream oss;
@@ -305,7 +305,7 @@ growth limit <limit>; giving up on allocation because <1% of heap free after GC.
 
 #### `largeHeap` 的适用条件
 
-[`largeHeap`](https://developer.android.com/guide/topics/manifest/application-element) 请求更大的 Java heap，不保证多出固定容量。这个配置作用于应用创建的各进程；同一进程加载多个应用时，以第一个加载的应用为准，共享进程的应用应保持配置一致。设备的物理内存不会增加，native、图形缓冲和线程栈仍在占用内存。更大的存活集还可能加剧系统内存竞争。
+[`largeHeap`](https://developer.android.com/guide/topics/manifest/application-element) 请求更大的 Java heap，不保证多出固定容量。这个配置作用于应用创建的各进程；同一进程加载多个应用时，以第一个加载的应用为准，共享进程的应用应保持配置一致。设备的物理内存总量不变，native、图形缓冲和线程栈仍在占用内存。更大的存活集还可能加剧系统内存竞争。
 
 所以 `largeHeap` 只适合少数有大内存工作集的产品去评估，前提是低内存设备、后台切换、进程重建和系统压力测试都拿到了数据；泄漏、无界缓存和错误尺寸分配属于另一类问题，要另想办法。至于修改 ART 私有字段、反射调用隐藏接口或动态“扩堆”，这类做法依赖内部实现，还可能破坏 GC 假设，生产方案里直接排除。
 
@@ -313,7 +313,7 @@ growth limit <limit>; giving up on allocation because <1% of heap free after GC.
 
 到了 native 这边，我们查不到统一的“native heap 上限”：`malloc()` 可能因为地址空间用尽、系统拿不出更多内存、allocator 元数据不足或系统策略而失败；`mmap()`、图形缓冲和线程栈又各自走不同的分配路径。有时进程还会在分配函数返回失败之前，就被 LMKD 结束。
 
-Bionic 的 `malloc.h` 还提醒，Android 允许内存过量承诺（overcommit）。拿到非空指针，不代表请求的物理页已经全部到位。用 `adb shell` 启动的测试进程与普通应用的内存回收待遇也可能不同，复现时要记录启动方式。
+Bionic 的 `malloc.h` 还提醒，Android 允许内存过量承诺（overcommit）。拿到非空指针时，请求的物理页可能还没有全部到位。用 `adb shell` 启动的测试进程与普通应用的内存回收待遇也可能不同，复现时要记录启动方式。
 
 #### 哪些路径会转换为 OOME
 
@@ -353,13 +353,13 @@ Bionic 的 `malloc.h` 还提醒，Android 允许内存过量承诺（overcommit�
 1. Android 11 / API 30 起，用 [`ActivityManager.getHistoricalProcessExitReasons()`](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int)) 查近期退出记录，按进程名、PID（进程号）和时间核对。系统只保留最近一批记录。Android 10 / API 29 没有这组 API，要靠系统日志、崩溃记录和重启前留下的轻量标记。
 
    - [`REASON_CRASH`](https://developer.android.com/reference/android/app/ApplicationExitInfo) 表示未捕获的 Java 异常。要确认 OOME，得查异常类型和栈。`REASON_CRASH_NATIVE` 则要对照 native 崩溃现场。
-   - 先用 `ActivityManager.isLowMemoryKillReportSupported()` 确认设备能否上报 `REASON_LOW_MEMORY`。不支持时，低内存终止会记成 `REASON_SIGNALED`，`getStatus()` 为 `SIGKILL`。反过来，单凭 `SIGKILL` 不能认定是低内存终止。
-   - [Android 17 的应用内存限额](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)取决于设备 RAM 和设备是否启用限制，与应用的 `targetSdkVersion` 无关。按本文的 **Android 17.0 / API 37.0** 基线，进程触及限额被终止时，查 `REASON_OTHER` 和 `getDescription()` 中的 `MemoryLimiter:AnonSwap`。描述可能为空，格式也不保证跨设备或版本稳定，不能把这段文本当成通用判据。复现时可用 `adb shell am memory-limiter status` 核对设备策略，和整机内存紧张时的 LMKD 回收分开统计。
+   - 先用 `ActivityManager.isLowMemoryKillReportSupported()` 确认设备能否上报 `REASON_LOW_MEMORY`。不支持时，低内存终止会记成 `REASON_SIGNALED`，`getStatus()` 为 `SIGKILL`。反过来，单凭 `SIGKILL` 还认定不了是低内存终止。
+   - [Android 17 的应用内存限额](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)取决于设备 RAM 和设备是否启用限制，与应用的 `targetSdkVersion` 无关。按本文的 **Android 17.0 / API 37.0** 基线，进程触及限额被终止时，查 `REASON_OTHER` 和 `getDescription()` 中的 `MemoryLimiter:AnonSwap`。描述可能为空，格式也不保证跨设备或版本稳定，这段文本只适合当线索。复现时可用 `adb shell am memory-limiter status` 核对设备策略，和整机内存紧张时的 LMKD 回收分开统计。
 2. 对比同场景的 PSS/RSS、Java heap、native malloc、图形内存、线程和映射数，先确定哪一类内存在增长。
-3. 查 `malloc` 时，可用 [Android Studio 的 native 分配分析器](https://developer.android.com/studio/profile/record-native-allocations)或 [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler)。后者从 Android 10 起可用，在 `user` 构建上，目标应用通常要声明 `profileable` 或 `debuggable`。在 Android 10 上，heapprofd 不能在 64 位设备上选取 32 位进程，也不支持 x86 / x86_64；启动采样可能缺少部分栈帧名称，遇到符号不准时可尝试离线符号化。拿到空结果时先核对这些条件。看聚合栈时，把累计分配量和未释放量分开；释放记录归在分配点下，不能据此还原 `free()` 的调用栈。
+3. 查 `malloc` 时，可用 [Android Studio 的 native 分配分析器](https://developer.android.com/studio/profile/record-native-allocations)或 [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler)。后者从 Android 10 起可用，在 `user` 构建上，目标应用通常要声明 `profileable` 或 `debuggable`。在 Android 10 上，heapprofd 选取不到 64 位设备上的 32 位进程，也不支持 x86 / x86_64；启动采样可能缺少部分栈帧名称，遇到符号不准时可尝试离线符号化。拿到空结果时先核对这些条件。看聚合栈时，把累计分配量和未释放量分开；释放记录归在分配点下，`free()` 自己的调用栈从这里还原不出来。
 4. `mmap()` 映射解析 `/proc/self/maps` 与 `smaps`（逐映射的内存统计），按文件路径、匿名映射名称和权限汇总。
 5. 排查图形与媒体对象时，用 Perfetto（可在时间线上查看系统跟踪数据的工具）、`dumpsys meminfo` 和 dma-buf（内核共享缓冲区）/GraphicBuffer 工具，对照对象的生命周期检查资源占用。
-6. 对 JNI 资源，先明确谁持有、谁释放。无论用 `close()`、RAII（对象离开作用域时由析构函数释放所持资源）还是引用计数，都要检查失败路径。Android 13 / API 33 起可用 [`java.lang.ref.Cleaner`](https://developer.android.com/reference/java/lang/ref/Cleaner) 兜底。自动清理的时机不确定，清理动作也不能反过来持有待回收的对象。
+6. 对 JNI 资源，先明确谁持有、谁释放。无论用 `close()`、RAII（对象离开作用域时由析构函数释放所持资源）还是引用计数，都要检查失败路径。Android 13 / API 33 起可用 [`java.lang.ref.Cleaner`](https://developer.android.com/reference/java/lang/ref/Cleaner) 兜底。自动清理的时机不确定，清理动作要避免反过来持有待回收的对象。
 
 采样本身就会带来内存与 CPU 开销，线上要限制时长、采样率和目标进程。资源接近内部告警线时，我们优先保存轻量计数与场景，详细分析放到受控小流量版本或可复现设备上做。
 
@@ -387,7 +387,7 @@ soa.Self()->ThrowOutOfMemoryError(msg.c_str());
 
 这里要记录的是 `pthread_create()` 的**返回码**。Bionic 会恢复调用前的 `errno`，直接读它可能拿到上一次操作的错误。ART 把返回码传给 `strerror()`，所以线上只有 OOME 时要保留原文，再对照 Bionic 日志、线程数和地址空间。单凭 `EAGAIN` 区分不了栈映射失败和内核限额。
 
-`FixStackSize()` 会调整请求值或默认值，不能按“每线程固定 1 MB”估算。诊断时我们从 OOME 错误文本里的栈大小、`/proc/self/task` 数量和 maps 中的 stack/guard 映射出发。
+`FixStackSize()` 会调整请求值或默认值，按“每线程固定 1 MB”去估就会偏。诊断时我们从 OOME 错误文本里的栈大小、`/proc/self/task` 数量和 maps 中的 stack/guard 映射出发。
 
 <!-- gracker-diagram: a211-07-thread-creation -->
 ![线程创建失败沿阶段保留原始错误](../../assets/diagrams/ch20/a211-07-thread-creation.png)
@@ -408,7 +408,9 @@ soa.Self()->ThrowOutOfMemoryError(msg.c_str());
 
 ### FD 泄漏导致的资源型崩溃
 
-创建 socket、pipe 或 Looper 失败、日志里报 `EMFILE`，或者进程被 FORTIFY abort 直接结束，都是 FD 这一类资源问题的常见现场。我们先从 FD 的分配规则看起。FD 是内核分配给文件、socket、pipe 等已打开资源的整数句柄。新分配 FD 的编号上界由 `RLIMIT_NOFILE` 的软限制规定：正常分配要找到小于该值的空闲编号，所以要判断还剩多少余量，得把 FD 总数和这条软限制放在一起看。找不到可用编号时，`open()`、`socket()`、`pipe()`、`eventfd()` 或 `epoll_create1()` 可能返回 `EMFILE`；系统级打开文件表耗尽还可能表现为 `ENFILE`。`android17-6.18-2026-06_r6/fs/file.c` 的 FD 分配路径，就是按当前进程的 files table 和限制返回 `-EMFILE` 的。
+创建 socket、pipe 或 Looper 失败、日志里报 `EMFILE`，或者进程被 FORTIFY abort 直接结束，都是 FD 这一类资源问题的常见现场。我们先从 FD 的分配规则看起。FD 是内核分配给文件、socket、pipe 等已打开资源的整数句柄。新分配 FD 的编号上界由 `RLIMIT_NOFILE` 的软限制规定：正常分配要找到小于该值的空闲编号，所以要判断还剩多少余量，得把 FD 总数和这条软限制放在一起看。
+
+找不到可用编号时，`open()`、`socket()`、`pipe()`、`eventfd()` 或 `epoll_create1()` 可能返回 `EMFILE`；系统级打开文件表耗尽还可能表现为 `ENFILE`。`android17-6.18-2026-06_r6/fs/file.c` 的 FD 分配路径，就是按当前进程的 files table 和限制返回 `-EMFILE` 的。
 
 FD 耗尽一般不走 ART OOME 这条路，但治理上我们仍应把内存、线程、FD 和地址空间放进同一套进程资源看板，事件类型各自分开统计。
 
@@ -532,9 +534,9 @@ override fun onTrimMemory(level: Int) {
 
 全局 `UncaughtExceptionHandler` 里只放轻量动作，`Debug.getMemoryInfo()`、heap dump、JSON 序列化或网络上报都会继续申请内存，要排除在外。若产品需要 OOM 标记，应预先准备固定大小的记录和写入量受限的路径，失败时立即放弃。
 
-安装自定义处理器前，先保存原处理器。即使写标记失败，也要把未捕获的 `Throwable` 继续交给它，确保最终调用平台默认处理器。绕过默认处理器，[`ProfilingTrigger.TRIGGER_TYPE_OOM`](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_OOM) 就不能自动触发。官方给出的替代方式是应用主动调用 `ProfilingManager.requestProfiling()`，不要把这项工作塞进崩溃回调。
+安装自定义处理器前，先保存原处理器。即使写标记失败，也要把未捕获的 `Throwable` 继续交给它，确保最终调用平台默认处理器。平台默认处理器是 [`ProfilingTrigger.TRIGGER_TYPE_OOM`](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_OOM) 自动触发的前提。官方给出的替代方式是应用主动调用 `ProfilingManager.requestProfiling()`，不要把这项工作塞进崩溃回调。
 
-接入时，区分注册触发器和接收结果这两件事：
+接入时，我们区分注册触发器和接收结果这两件事：
 
 1. `ProfilingManager` 从 API 35 起提供 `registerForAllProfilingResults()` 全局监听，API 36 增加 `addProfilingTriggers()`。**OOM 触发器到 API 37 才提供**，先检查系统版本，拿不到服务就跳过。应用正常运行时先注册监听，再用 `ProfilingTrigger.Builder(ProfilingTrigger.TRIGGER_TYPE_OOM).build()` 构造触发器，把它放进列表传给 `addProfilingTriggers()`。
 2. OOME 导致崩溃时，系统可能采集 Java heap dump。应用下次启动并重新注册全局监听后，才能接收上次的结果。检查 `ProfilingResult` 的错误码和文件路径；系统会限流，不保证每次都有文件。
@@ -568,7 +570,7 @@ override fun onTrimMemory(level: Int) {
 
 #### 从产品预算到模块责任
 
-预算制定可以按以下步骤执行：
+我们按下面的步骤制定预算：
 
 1. 选择低内存、主流和高配置设备组，记录 `ActivityManager.getMemoryClass()`、`getLargeMemoryClass()`、`isLowRamDevice()` 与进程位数。
 2. 为冷启动、首页完成加载后的短暂稳定窗口、重页面峰值、后台驻留和多次往返分别建立基线，至少重复多轮并报告分布。
@@ -596,7 +598,7 @@ override fun onTrimMemory(level: Int) {
 
 我们常见的现场是：WebView 页面突然变白，宿主 Activity 还能响应，导航栏和原生按钮也都正常。如果这时收到 `onRenderProcessGone()`，就可以确认关联的 Renderer（负责网页解析、脚本执行与绘制的渲染进程）已经退出。旧 `WebView` 随之失效，`reload()`、`goBack()`、`evaluateJavascript()` 和 JS Bridge（JavaScript 与原生代码的通信接口）都救不回它。
 
-本节主要讨论系统在内存压力下结束 Renderer 这一类情况；单次白屏或单个 `didCrash=false` 只能算线索，归因到 OOM 还需要后面几节的其他现场。
+这一节我们主要讨论系统在内存压力下结束 Renderer 的情况；单次白屏或单个 `didCrash=false` 只能算线索，归因到 OOM 还需要后面几节的其他现场。
 
 下文把一次 `onRenderProcessGone()` 回调简称为 gone 事件。WebView provider（向 framework 提供 WebView 实现的可更新系统包）可以独立于系统版本更新，可能来自 Chromium，也可能由厂商定制；排查时要记录设备上的 provider 包名与版本。
 
@@ -617,7 +619,7 @@ override fun onTrimMemory(level: Int) {
 2. 沙箱 Renderer 运行 Blink 排版引擎、JavaScript，以及样式计算、布局、绘制和部分页面合成工作；
 3. 宿主的 HWUI RenderThread（Android UI 硬件加速渲染线程）通过 WebView functor 接收 provider 的绘制回调。functor 是 provider 与 HWUI 之间的原生绘制桥，结果通常先合入应用窗口，再交给 SurfaceFlinger（Android 的系统画面合成服务）和 HWC（Hardware Composer，硬件合成器）完成合成上屏。
 
-视频、受保护内容或 provider overlay（由 provider 单独提交的叠加画面）可能增加独立的 `SurfaceControl` 图层。Renderer 退出后，已提交的旧帧可能短暂保留，也可能变成空白或静止画面。仅凭屏幕上还有旧画面，无法判断宿主是否存活或网页是否可交互。
+视频、受保护内容或 provider overlay（由 provider 单独提交的叠加画面）可能增加独立的 `SurfaceControl` 图层。Renderer 退出后，已提交的旧帧可能短暂保留，也可能变成空白或静止画面。仅凭屏幕上还有旧画面，判断不了宿主是否存活或网页是否可交互。
 
 <!-- gracker-diagram: a211-12-webview-domains -->
 ![WebView 同时跨平台版本、provider 与三个执行域](../../assets/diagrams/ch20/a211-12-webview-domains.png)
@@ -645,19 +647,19 @@ Android 8 / API 26 起，`WebViewClient.onRenderProcessGone(view, detail)` 是 R
 
 #### `didCrash()` 的二分类含义
 
-直接读取回调给出的 `RenderProcessGoneDetail`，不要自行构造。API 29 弃用的是它的构造器，`didCrash()` 和 `rendererPriorityAtExit()` 仍可使用。`didCrash()` 的含义是：
+我们直接读取回调给出的 `RenderProcessGoneDetail`，不要自行构造。API 29 弃用的是它的构造器，`didCrash()` 和 `rendererPriorityAtExit()` 仍可使用。`didCrash()` 的含义是：
 
 - `true`：Renderer 被观察到发生崩溃；
 - `false`：Renderer 被系统结束，AOSP 注释说明最常见背景是低内存。
 
-`false` 不能证明页面 OOM。API 29 起，应用也能调用 `WebViewRenderProcess.terminate()` 请求终止 Renderer。还有一种完全不同的情况：当前 WebView provider 包变更时，系统会结束已经加载 WebView 的应用进程。下次启动要重新记录 provider，不能指望原宿主通过 gone 回调恢复。
+单凭 `false` 还证明不了页面 OOM。API 29 起，应用也能调用 `WebViewRenderProcess.terminate()` 请求终止 Renderer。还有一种完全不同的情况：当前 WebView provider 包变更时，系统会结束已经加载 WebView 的应用进程。下次启动要重新记录 provider；原宿主已经结束，gone 回调在这条路径上派不上用场。
 
-如果应用提供主动终止功能，调用前记录会话、调用时间、有效期和关联实例，作为短时的预期终止标记（termination token）。请求失败就撤销标记。请求成功且随后收到匹配的回调时，可以在业务统计中标为「预期终止」，但仍应保留 `didCrash()` 原值。时间吻合是关联线索，不能证明退出原因。
+如果应用提供主动终止功能，调用前记录会话、调用时间、有效期和关联实例，作为短时的预期终止标记（termination token）。请求失败就撤销标记。请求成功且随后收到匹配的回调时，可以在业务统计中标为「预期终止」，但仍应保留 `didCrash()` 原值。时间吻合只是关联线索，退出原因还得靠其他现场。
 
 
 `rendererPriorityAtExit()` 返回退出时的最终 Renderer 优先级。一个 Renderer 可被多个 WebView 共享；`WebView.java` 规定，最终优先级取所有关联实例请求值中的最高值，实例销毁后不再参与计算。`RenderProcessGoneDetail.java` 也提醒，退出值可能高于某个单独实例请求的值。这个字段适合描述现场；我们要反推是哪个 WebView 提高了优先级、解释它为何被回收，还得靠其他现场信息。
 
-`RenderProcessGoneDetail` 不提供 Renderer PID、页面内存、JavaScript 堆、native 调用栈或最近的网络请求。宿主的 PSS 也只能描述宿主自己，不能代替独立 Renderer 的内存读数。
+`RenderProcessGoneDetail` 里没有 Renderer PID、页面内存、JavaScript 堆、native 调用栈或最近的网络请求。宿主的 PSS 也只描述宿主自己，独立 Renderer 的内存读数要另找来源。
 
 ### 恢复是一段状态迁移
 
@@ -692,7 +694,7 @@ ACTIVE
 
 ### 一个可控的 Activity 恢复骨架
 
-这个单 WebView 示例只处理宿主存活、没有主动终止请求的情况。`WebCheckpoint` 是项目定义的检查点，保存去敏后的安全重载地址、页面类型和重放许可。`checkpointFor()` 只能为业务确认可重复加载的只读路由放行。`onPageStarted()` 只说明主框架开始加载，不能用它的 URL 推断请求方法、交易状态或页内路由。`canReplayNow()` 要再查当前业务状态，无法确认就拒绝。进入编辑或提交状态时，业务层还要主动撤销重放许可。
+我们先看一个单 WebView 示例，它只处理宿主存活、没有主动终止请求的情况。`WebCheckpoint` 是项目定义的检查点，保存去敏后的安全重载地址、页面类型和重放许可。`checkpointFor()` 只能为业务确认可重复加载的只读路由放行。`onPageStarted()` 只说明主框架开始加载，单凭它的 URL 推断不了请求方法、交易状态或页内路由。`canReplayNow()` 要再查当前业务状态，确认不了就拒绝。进入编辑或提交状态时，业务层还要主动撤销重放许可。
 
 下面是 Kotlin 片段，省略布局、业务检查、上报和握手实现。`showFallbackPage()` 只显示原生界面，不会自动加载传入的地址。
 
@@ -815,18 +817,18 @@ class H5Activity : AppCompatActivity() {
 }
 ```
 
-先从视图树移除旧实例，清除引用，再调用 `destroy()`。之后连 `stopLoading()` 都不能再调。上报函数要自行处理失败，不能打断清理。示例中的 `reportVisualCommit()` 只接收导航 URL 作本地匹配，必须去敏后才能上报，也不能把它当成重放许可。
+先从视图树移除旧实例，清除引用，再调用 `destroy()`。之后连 `stopLoading()` 也跟着失效。上报函数要自行处理失败，清理流程要一路走完。示例中的 `reportVisualCommit()` 只接收导航 URL 作本地匹配，必须去敏后才能上报，它和重放许可是两回事。
 
 `container.post` 把重建推迟到回调返回后。排队期间 Activity 可能已经退出，容器也可能装入了新实例，所以任务执行时要再检查。仅仅没被销毁还不够：示例只在容器已挂载且 Activity 处于 `RESUMED` 时自动重建。退到后台就保留原生提示，等用户回来再决定是否重试。
 
-如果 Renderer 崩溃，立即加载同一页面可能再次触发崩溃。示例只给非崩溃退出一次自动重建机会。Activity 重建则走另一条路径：即使 `savedInstanceState` 里有地址，也先展示原生界面，等用户确认并重新检查业务状态。Bundle 只是保存时刻的快照，不能保证跨进程的会话次数上限；需要严格限次时，另存可恢复的业务状态。检查点不保存完整历史、POST 数据和 JavaScript 运行时状态。
+如果 Renderer 崩溃，立即加载同一页面可能再次触发崩溃。示例只给非崩溃退出一次自动重建机会。Activity 重建则走另一条路径：即使 `savedInstanceState` 里有地址，也先展示原生界面，等用户确认并重新检查业务状态。Bundle 只是保存时刻的快照，跨进程的会话次数上限靠它保证不了；需要严格限次时，另存可恢复的业务状态。检查点不保存完整历史、POST 数据和 JavaScript 运行时状态。
 
 
-示例会给 `next.webViewClient` 赋值。如果项目原本通过 `WebViewClient` 检查导航，就要把检查和退出回调放在同一个 client 中，避免覆盖已有策略。`configureWebView()` 要统一配置允许访问的 origin（协议、主机与端口）、Safe Browsing、Cookie、文件访问、混合内容、`WebChromeClient` 和 JS Bridge。注意 `addJavascriptInterface()` 会把对象暴露给页面内所有 frame，宿主无法据此识别调用方的 origin。只校验顶层 URL 不够；如果不能保证 iframe 等内容也可信，不要注入这个对象。Bridge 方法在 WebView 的私有后台线程执行，更新界面前要切回 UI 线程。
+示例会给 `next.webViewClient` 赋值。如果项目原本通过 `WebViewClient` 检查导航，就要把检查和退出回调放在同一个 client 中，避免覆盖已有策略。`configureWebView()` 要统一配置允许访问的 origin（协议、主机与端口）、Safe Browsing、Cookie、文件访问、混合内容、`WebChromeClient` 和 JS Bridge。注意 `addJavascriptInterface()` 会把对象暴露给页面内所有 frame，宿主据此识别不了调用方的 origin。只校验顶层 URL 不够；只有 iframe 等内容也可信，才注入这个对象。Bridge 方法在 WebView 的私有后台线程执行，更新界面前要切回 UI 线程。
 
 #### 多 WebView 容器
 
-共享 Renderer 时，同一次退出会触发多个回调。每个回调只清理参数中的 `view`，处理完成后返回 `true`。不要根据第一个回调猜测其他实例是否受影响，也不要等一个未知的回调总数。后台、缓存池和 `ViewHolder` 里的实例同样要安装处理器。容器管理器再按页面栈决定展示错误页还是重建。
+共享 Renderer 时，同一次退出会触发多个回调。每个回调只清理参数中的 `view`，处理完成后返回 `true`。其他实例是否受影响，以各自的回调为准；回调总数事先未知，也不必去等它。后台、缓存池和 `ViewHolder` 里的实例同样要安装处理器。容器管理器再按页面栈决定展示错误页还是重建。
 
 我们清理引用时至少覆盖：
 
@@ -859,7 +861,7 @@ webView.setRendererPriorityPolicy(
 
 降低优先级只是让系统在内存紧张时更容易选中 Renderer，页面内存并不会因此立即释放。所以我们要等容器同时具备三个条件，再打开这项策略：能处理全部关联 WebView 的 `onRenderProcessGone()`、能识别不可重放页面、允许后台页面重建；可见交易页通常保持原优先级，单纯为了省内存去降并不合适。
 
-默认策略不分可见性，始终请求 `IMPORTANT`。共享 Renderer 取关联实例请求的最高优先级。只改一个后台实例，最终优先级未必变化；销毁的实例不再参与计算，最后一个实例销毁后优先级降为 `WAIVED`。
+默认策略不分可见性，始终请求 `IMPORTANT`；共享 Renderer 取关联实例请求的最高优先级，所以只改一个后台实例，最终优先级未必变化。销毁的实例不再参与计算，最后一个实例销毁后，优先级就降为 `WAIVED`。
 
 
 ### 怎样判断内存诱因
@@ -890,7 +892,7 @@ PSS 把共享内存按比例计入进程，适合估算进程对物理内存的�
 
 在 Android 8 及以上，`WebView.getCurrentWebViewPackage()` 可在 WebView 加载前后调用。已经加载时，它返回当前进程实际使用的 provider；尚未加载时，它返回“此刻加载将会使用”的 provider，这个结果随后可能过期。没有可用的 provider 时，返回值可能为 `null`。读版本号用 [`PackageInfo.getLongVersionCode()`](https://developer.android.com/reference/android/content/pm/PackageInfo#getLongVersionCode())，旧字段 `versionCode` 已在 API 28 弃用。
 
-使用 AndroidX WebKit 时，需按具体接口要求用 `WebViewFeature.isFeatureSupported()` 检查依赖的特性，不能只看 Android 版本。
+使用 AndroidX WebKit 时，除了 Android 版本，还要按具体接口要求用 `WebViewFeature.isFeatureSupported()` 检查依赖的特性。
 
 provider `versionName` 常能帮助定位 Chromium 版本，但厂商格式不统一；从版本号解析 milestone（Chromium 主版本号）只对特定 provider 成立。
 
@@ -900,7 +902,7 @@ provider `versionName` 常能帮助定位 Chromium 版本，但厂商格式不�
 
 线上公开 API 通常拿不到 Renderer 的精确 PSS，反射、读取其他进程 `/proc` 和私有 Chromium 接口也都要避开。
 
-API 30 起，`ApplicationExitInfo` 可以补充宿主退出原因。如果应用用 `BIND_EXTERNAL_SERVICE` 绑定外部服务，该服务进程的退出记录也会包含在应用的查询结果里。不能把最新一条直接当作宿主或 Renderer 的记录。以 `onRenderProcessGone()` 确认受影响实例，只有进程身份和时间都对得上，才关联退出记录。
+API 30 起，`ApplicationExitInfo` 可以补充宿主退出原因。如果应用用 `BIND_EXTERNAL_SERVICE` 绑定外部服务，该服务进程的退出记录也会包含在应用的查询结果里。查询结果里的最新一条未必属于宿主或 Renderer；以 `onRenderProcessGone()` 确认受影响实例，只有进程身份和时间都对得上，才关联退出记录。
 
 ### WebViewRenderProcessClient 的卡死检测与终止决策
 
@@ -947,7 +949,7 @@ Renderer 持续无响应时，WebView 会重复通知应用，同一个 WebView 
 
 `onPageFinished()` 不保证下一帧已经反映当前 DOM。统计恢复成功时，视觉提交和业务握手都要设超时，并核对实例代号和导航标识，避免迟到的回调被算到新页面。共享 Renderer 退出可能产生多条 gone 回调，按回调数计算页面受影响次数时，别把它当成进程退出次数。
 
-这两个信号仍不能证明某帧已经上屏。Android 12 / API 31 起可在 Perfetto 的 FrameTimeline 中关联宿主窗口和 SurfaceFlinger 的帧。应用侧切片结束只表示这一侧完成了相应工作，还要看合成和实际显示时间。本文基线下该工具不支持 `SurfaceView`，不能据此判断独立视频图层已经恢复。
+这两个信号仍不足以证明某帧已经上屏。Android 12 / API 31 起可在 Perfetto 的 FrameTimeline 中关联宿主窗口和 SurfaceFlinger 的帧。应用侧切片结束只表示这一侧完成了相应工作，还要看合成和实际显示时间。本文基线下该工具不支持 `SurfaceView`，独立视频图层有没有恢复，从这里看不出来。
 
 
 ### 分批启用、紧急停用和自动恢复次数
@@ -988,7 +990,7 @@ API 26 以下没有 `onRenderProcessGone()`。若产品仍支持更低版本，�
 
 ### 常见误判
 
-下表左列是常见误判，右列是更严谨的结论。
+我们把常见误判和更严谨的结论并排列在下表，左列是误判，右列是结论。
 
 | 误判 | 更严谨的结论 |
 | --- | --- |
@@ -1010,9 +1012,9 @@ Renderer gone 的恢复原则可以压缩成五句话：
 2. 回调中的旧 WebView 只能移除、销毁和清引用；
 3. 每个受影响实例都要处理到，共享 Renderer 的实例要逐个确认；
 4. 自动恢复必须受页面可否重复加载、Activity 状态和次数上限约束；
-5. 同一导航的视觉提交与业务握手都成功，才按应用侧口径计为恢复。
+5. 同一导航的视觉提交与业务握手都成功，才按应用侧的统计方式计为恢复。
 
-把 gone 事件、旧实例清理、新实例状态和 provider 版本串起来，就能看出恢复停在哪一步。归因到低内存，还要补系统侧的证据。
+把 gone 事件、旧实例清理、新实例状态和 provider 版本串起来，就能看出恢复停在哪一步。归因到低内存，还要补系统侧的记录。
 
 ### 源码与官方资料
 
