@@ -9879,6 +9879,42 @@
       "status": "appended",
       "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
     },
+    "source/juejin-android/2026-12-20-77119559-为什么成熟 Android 项目几乎看不.md": {
+      "chapter": "待分类",
+      "entry_id": "a75e42106d53515a",
+      "last_appended": "2026-12-20T05:25:57.372589+08:00",
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797712092.0280292,
+      "score": 14,
+      "sha256": "b3e9cc4709ddb20d9c518c43e32e2d8c5b28c90987f0f66dc9e2713e82ced207",
+      "size": 8463,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
+    },
+    "source/juejin-android/2026-12-20-77182071-Android 17 QPR2 解读，看.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "f1c779c8634e0455",
+      "last_appended": "2026-12-20T05:25:57.372589+08:00",
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797712092.0268772,
+      "score": 23,
+      "sha256": "028129fe63f3bfd0729c73f4cb090feac5fc3db6e9ccd093e9b87ae86a5c0d63",
+      "size": 10416,
+      "status": "appended",
+      "title": "Android 17 QPR2 解读，看下谷歌还有什么花活Google 正式推了 Android 17 QPR2 到了"
+    },
+    "source/juejin-android/2026-12-20-77190483-Flutter Release 也有机会.md": {
+      "chapter": "ch04-memory",
+      "entry_id": "8011cbbd0e2dfee1",
+      "last_appended": "2026-12-20T05:25:57.372589+08:00",
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797712092.029155,
+      "score": 14,
+      "sha256": "073044a1a96da20653808269ae85ef6f478014b62eff6afff23d129f7ae319f6",
+      "size": 7608,
+      "status": "appended",
+      "title": "Flutter Release 也有机会抓取 Dart Heap 引用链了Dart 最近提出的几个 VM API 想法还"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12495,6 +12531,205 @@
       "size": 1088,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-20-Basic-beep-theory.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706968.6159863,
+      "sha256": "c669266b0756761b21e07329b10e855b5ba3b3784d2066da98112fa7b436cf51",
+      "size": 15765,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Ben-Sandofsky-s-iPhone-18-Pro-Camera-Review-The-.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706977.7530336,
+      "sha256": "825060d7e3b9a640a8536fc1f092da1509b6bad8d4220055f2a2d72b9eb0ce0a",
+      "size": 23533,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Ben-Sandofsky-s-iPhone-Duo-Camera-Review.md": {
+      "chapter": "待分类",
+      "entry_id": "b4d0f71a5ebce606",
+      "last_appended": "2026-12-20T05:25:57.372589+08:00",
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706982.4964442,
+      "score": 7,
+      "sha256": "d06d1a319409cd16ae04b50eb86b27a991ef0c27704d2bac6a1b5d4ea56919dd",
+      "size": 23442,
+      "status": "appended",
+      "title": "iPhone Duo Camera Review: Form Brings Function"
+    },
+    "source/rss-snapshot/2026-12-20-Book-Review-The-End-of-Everything-by-M-John-Harr.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706955.84416,
+      "sha256": "f20db683b8065e14ebe5f3fde9459e56ee1405302db84b7540e5b7d96b54dfb0",
+      "size": 7194,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Brilliant-Computer-Chip-Din-Weaving.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706936.447941,
+      "sha256": "4fe8689a22cf399c7e51aafd19a7455153e5352c79d24f31597c9685e872f033",
+      "size": 1426,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Connecting-statistics-and-complex-analysis.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706942.565447,
+      "sha256": "fd74f3643d4b612f3e78b65968b829f73e4810cdc1b88f97778bcaaa20877370",
+      "size": 2616,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Crossing-the-unread-book-event-horizon.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707035.8634806,
+      "sha256": "52d4c802100ef57c536418bffeb772c1d9ab40af3129d70c72d92b96ba7b8f0b",
+      "size": 5039,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-FLAME-Marco-Arment-s-New-MP3-Encoder.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707029.6619558,
+      "sha256": "4f0aa6ea080bffe488240c79e268d01d1da3661b321ad3f8bb715578003c9c77",
+      "size": 1167,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Fermat-s-Latest-Theorem.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706940.5461984,
+      "sha256": "2a1cab2ea5e44af27497afda17b0afa5a47a0025c1e6edd72223886fdfec3a1e",
+      "size": 1453,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Jensen-Huang-Admitted-to-Affairs-With-More-Forei.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707023.4465714,
+      "sha256": "ae4c25d291afd3b3292d5fec2e6d3cccb2d1de07bdbf2bbc8dba2bcf91a3f870",
+      "size": 3449,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-One-of-These-News-Organizations-Is-Not-Like-the-.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707012.5652778,
+      "sha256": "8e4d3a1d7c4e373ecd9e0c99cd653c78c56f177597baf0256a33dd0ed7b26320",
+      "size": 7329,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Premium-The-Hater-s-Guide-to-Supermicro.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706997.2075737,
+      "sha256": "a0976577f7690610856800e60fd00ea14ff7b06b482cde76aff9eded2f08d5c3",
+      "size": 13792,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Quoting-Gilad-Edelman.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707048.341521,
+      "sha256": "dcdc2cae9ec532918ab6ec9713f2b4543a3d30f022600d4b2e78503eb8bf36da",
+      "size": 1110,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Quoting-Hang-Xu.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707040.5243137,
+      "sha256": "c7d4c93e1b41e162d1b694729fff9a683794e34ecce5577f00896667bb82f8c2",
+      "size": 1523,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Reading-List-12-19-26.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706949.4757068,
+      "sha256": "91588a2e5f5ed76b77e408099ddb0966a0b43a4b4d4d1cb5325b86e368686dc0",
+      "size": 8740,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Search-open-data-portals-and-import-data-into-Da.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706980.4200044,
+      "sha256": "dc06d5510b896e2668c3c3a485c32e75d7407ec70d117c891ef620bda910785b",
+      "size": 1187,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Stumbling-into-an-interesting-problem.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707038.2490242,
+      "sha256": "e314a9b0f317d4195caf3103abb0a392f2c9aab9f6f985407116d8be6bf21945",
+      "size": 2338,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-The-Talk-Show-Scheme-Theorists.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706971.9073062,
+      "sha256": "d3adc43dc40307415849b3da941fa839e09f136187dfb46f132113a089f7aea6",
+      "size": 2162,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-The-iPhone-Duo-Is-Marques-Brownlee-s-Phone-of-th.md": {
+      "chapter": "待分类",
+      "entry_id": "99282c8f22552256",
+      "last_appended": "2026-12-20T05:25:57.372589+08:00",
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707007.4723666,
+      "score": 9,
+      "sha256": "73a865720657d04d18b81583f4d6203a12aa21a9ccd925a9caac26563defb397",
+      "size": 28738,
+      "status": "appended",
+      "title": "Smartphone Awards 2026!"
+    },
+    "source/rss-snapshot/2026-12-20-The-internet-didn-t-get-worse-you-just-got-old.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707050.8685882,
+      "sha256": "437992a44a48ad4ea4055b51d5efcbc8764565dbdb4264de2584803475f40ce5",
+      "size": 7085,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-This-Week-in-Package-Management-19-December-2026.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706961.031971,
+      "sha256": "a5fa459ac7b17ad3b5d85c05203d7afd851c8d93235d3f1c97312fdf71d8ebfe",
+      "size": 16323,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-Tyler-Stalman-s-Photographer-s-Review-of-the-iPh.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706992.5999863,
+      "sha256": "6cbac1f7c44d7231cd5bf474c7ed0a2e2d8a02a01ac937b0d4340e906796b59d",
+      "size": 21254,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-XKCD-Internet-Friends.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707046.6698685,
+      "sha256": "08d07557729e4aaf7c0825164ea127538cefdd739fb15889f3074a4456aeb56a",
+      "size": 3158,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-datasette-import-from-url-0-1a1.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797706998.9070435,
+      "sha256": "f1616138bf11830115f2a2d3936545096708a40217ecda2cb4c2759f50b5d2bf",
+      "size": 737,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-datasette-open-data-search-0-1a0.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707000.6061614,
+      "sha256": "6c6f929c82cd14aceb05a476dad4e0f2c38fe69aefc2ffdf86f18c70cbcd8a0b",
+      "size": 736,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-datasette-unsafe-root-for-all-0-1a0.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707014.269041,
+      "sha256": "58bf84aa0e5b5e564d87ea5bf5e93b3c6aff465983e4ee2811b8fa58e151af09",
+      "size": 903,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-20-ijson-pyodide-3-6-0-post1.md": {
+      "last_seen": "2026-12-20T05:25:57.372589+08:00",
+      "mtime": 1797707009.172284,
+      "sha256": "ed8fdcca7aedfee4624c639b629c937218583a396bb12b0f584f96e940c0ee6a",
+      "size": 1073,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -14302,24 +14537,24 @@
     }
   },
   "last_report": {
-    "appended": 10,
-    "considered": 35,
-    "cutoff": "2026-12-18T05:20:57.503678+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-19.md",
+    "appended": 5,
+    "considered": 31,
+    "cutoff": "2026-12-19T05:20:57.315533+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-20.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2859,
+    "scanned": 2890,
     "skipped": {
       "existing_link": 0,
-      "low_score": 20,
-      "max_files": 5,
-      "old_unseen": 1457,
+      "low_score": 25,
+      "max_files": 1,
+      "old_unseen": 1462,
       "path": 36,
-      "unchanged": 1331
+      "unchanged": 1361
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-19T05:25:57.315533+08:00",
+  "last_run_at": "2026-12-20T05:25:57.372589+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
