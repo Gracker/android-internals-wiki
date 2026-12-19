@@ -25487,9 +25487,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
-      "close_note": "示例限定在允许采集的 userdebug 构建。说明 atrace_apps 不过滤系统调用，缓冲区写满会覆盖旧数据，分享 trace 前应检查参数和返回值。",
+      "close_note": "示例限定在允许采集的 userdebug 构建。说明 atrace_apps 不过滤系统调用，缓冲区写满会覆盖旧数据，分享 trace 前应检查参数和返回值。 2026-12-19 对照固定版本复核，补回基线章节中缺少的上述修正。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261218-220557-6fa67b6b",
+      "closed_run_id": "20261219-080602-710c7d90",
       "created_at": "2026-12-18T22:13:56.686467+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-220557-6fa67b6b",
@@ -25507,16 +25507,16 @@
         "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/ftrace/ftrace_config.proto",
         "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/trace_config.proto"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "Perfetto 系统调用示例缺少构建限制，未区分采集权限和实际记录的字段",
       "type": "availability",
-      "updated_at": "2026-12-18T22:34:35.755222+08:00"
+      "updated_at": "2026-12-19T08:16:57.733446+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
-      "close_note": "把 Android 16 的 r1 和 r4 分列，说明 r1 的开关如何选择依赖，以及为什么不能据此判断设备同时加载了两份程序。",
+      "close_note": "把 Android 16 的 r1 和 r4 分列，说明 r1 的开关如何选择依赖，以及为什么不能据此判断设备同时加载了两份程序。 2026-12-19 对照固定版本复核，补回基线章节中缺少的上述修正。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261218-220557-6fa67b6b",
+      "closed_run_id": "20261219-080602-710c7d90",
       "created_at": "2026-12-18T22:13:56.754590+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-220557-6fa67b6b",
@@ -25536,16 +25536,16 @@
         "https://android.googlesource.com/platform/system/bpfprogs/+/refs/tags/android-17.0.0_r1/Android.bp",
         "https://android.googlesource.com/platform/system/bpf/+/refs/tags/android-17.0.0_r1/loader/bpfloader.rs"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "把 Android 16 首版的双产物规则推广到了整个版本",
       "type": "version-boundary",
-      "updated_at": "2026-12-18T22:34:35.822604+08:00"
+      "updated_at": "2026-12-19T08:16:57.810976+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
-      "close_note": "分开说明 API 级别、打包的 rc、桥接开关和加载入口。补充可选 loader 无法执行时的回退路径。",
+      "close_note": "分开说明 API 级别、打包的 rc、桥接开关和加载入口。补充可选 loader 无法执行时的回退路径。 2026-12-19 对照固定版本复核，补回基线章节中缺少的上述修正。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261218-220557-6fa67b6b",
+      "closed_run_id": "20261219-080602-710c7d90",
       "created_at": "2026-12-18T22:13:56.823485+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-220557-6fa67b6b",
@@ -25562,16 +25562,16 @@
         "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/bpf/loader/NetBpfLoad.cpp",
         "https://android.googlesource.com/platform/packages/modules/UprobeStats/+/refs/tags/android-17.0.0_r1/bpfloader/UprobeStatsBpfLoad.cpp"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "UprobeStats 的 Binder 启动和桥接缺少 APEX 构建条件",
       "type": "availability",
-      "updated_at": "2026-12-18T22:34:35.892029+08:00"
+      "updated_at": "2026-12-19T08:16:57.890368+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
-      "close_note": "补齐日志标签，区分 program 和 link。目录不可见时先排查权限，再结合 attach 返回值、首键读取和 link 类型判断。",
+      "close_note": "补齐日志标签，区分 program 和 link。目录不可见时先排查权限，再结合 attach 返回值、首键读取和 link 类型判断。 2026-12-19 对照固定版本复核，补回基线章节中缺少的上述修正。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261218-220557-6fa67b6b",
+      "closed_run_id": "20261219-080602-710c7d90",
       "created_at": "2026-12-18T22:13:56.892941+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-220557-6fa67b6b",
@@ -25587,16 +25587,16 @@
         "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/bpfloader.te",
         "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/tools/bpf/bpftool/Documentation/bpftool-link.rst"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "启动、pin 与实际取数的排查信号混在一起",
       "type": "observability",
-      "updated_at": "2026-12-18T22:34:35.960792+08:00"
+      "updated_at": "2026-12-19T08:16:57.968338+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
-      "close_note": "解释 USER_HZ 和轮询间隔的区别。用线程中途升频的例子说明结算时间，补上 RAPL 首次读数、回绕和分摊条件。",
+      "close_note": "解释 USER_HZ 和轮询间隔的区别。用线程中途升频的例子说明结算时间，补上 RAPL 首次读数、回绕和分摊条件。 2026-12-19 对照固定版本复核，补回基线章节中缺少的上述修正。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261218-220557-6fa67b6b",
+      "closed_run_id": "20261219-080602-710c7d90",
       "created_at": "2026-12-18T22:13:56.961351+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-220557-6fa67b6b",
@@ -25613,16 +25613,16 @@
         "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/cpucycleperuid/lib.rs",
         "https://android.googlesource.com/platform/system/bpf/+/refs/tags/android-17.0.0_r1/progs/include/bpf_cycleperuid.h"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "CPU 累计值、调频结算和 RAPL 首次读取的解释不够准确",
       "type": "measurement-semantics",
-      "updated_at": "2026-12-18T22:34:36.029915+08:00"
+      "updated_at": "2026-12-19T08:16:58.042691+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
-      "close_note": "区分打开和读取 iterator 的时机，说明返回 1 时内核如何提示重试，以及四行检查为何不能证明快照完整。",
+      "close_note": "区分打开和读取 iterator 的时机，说明返回 1 时内核如何提示重试，以及四行检查为何不能证明快照完整。 2026-12-19 对照固定版本复核，补回基线章节中缺少的上述修正。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261218-220557-6fa67b6b",
+      "closed_run_id": "20261219-080602-710c7d90",
       "created_at": "2026-12-18T22:13:57.029925+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-220557-6fa67b6b",
@@ -25637,16 +25637,16 @@
         "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/bpf/inode.c",
         "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/bpf/bpf_iter.c"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "把打开 DMA-BUF iterator 当成已遍历，且未说明读取失败时的重试语义",
       "type": "measurement-semantics",
-      "updated_at": "2026-12-18T22:34:36.098892+08:00"
+      "updated_at": "2026-12-19T08:16:58.119594+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
-      "close_note": "示例改用源码实际定义的 vmalloc_noprof，并提示核对目标设备的符号、内核配置和附加权限。",
+      "close_note": "示例改用源码实际定义的 vmalloc_noprof，并提示核对目标设备的符号、内核配置和附加权限。 2026-12-19 对照固定版本复核，补回基线章节中缺少的上述修正。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261218-220557-6fa67b6b",
+      "closed_run_id": "20261219-080602-710c7d90",
       "created_at": "2026-12-18T22:27:54.097977+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261218-220557-6fa67b6b",
@@ -25659,10 +25659,10 @@
         "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/vmalloc.c",
         "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/trace/kprobes.rst"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "kprobe 示例把 vmalloc 宏当成了内核函数符号",
       "type": "version-boundary",
-      "updated_at": "2026-12-18T22:34:36.168519+08:00"
+      "updated_at": "2026-12-19T08:16:58.202004+08:00"
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/14-surfaceview-textureview.md",
@@ -25760,6 +25760,26 @@
       "summary": "CameraX 切换模式缺少重设 SurfaceProvider 步骤，Media3 同步开关缺少适用条件",
       "type": "jetpack-surface-lifecycle",
       "updated_at": "2026-12-18T22:56:37.512090+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/16-android-ebpf-architecture-observability.md",
+      "close_note": "已按官方文档标出 Android 9 首发且内核 4.9 及以上的强制要求、升级建议及面向 API 28 及以上应用的 proc 访问限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-080602-710c7d90",
+      "created_at": "2026-12-19T08:11:21.843492+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-080602-710c7d90",
+      "details": "按官方 Requirements 与 Legacy xt_qtaguid deprecation process 标明首发版本、内核门槛、应用限制与升级建议，避免把历史迁移当作所有设备的现状。",
+      "id": "finding-3f61452f0e18",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/core/data/ebpf-traffic-monitor"
+      ],
+      "status": "verified",
+      "summary": "网络记账迁移未区分 Android 9 首发设备和升级设备，旧接口的访问限制不清",
+      "type": "version-boundary",
+      "updated_at": "2026-12-19T08:16:58.287219+08:00"
     }
   ],
   "schema_version": 1
