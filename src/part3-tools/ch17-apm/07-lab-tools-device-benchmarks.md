@@ -2,14 +2,14 @@
 title: 实验室测试工具与设备 Benchmark
 chapter: '17.7'
 section: '17.7'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_body_apply_at: '2026-12-18T07:21:09+08:00'
 last_verified: '2026-12-18'
 last_verified_against: PerfDog client, Service, network, deep analysis and Android prerequisites; Android 17 android-17.0.0_r1 SurfaceFlinger, Layer, Scheduler/FrameTimeline, ThermalManagerService, IThermal, PowerStats, ActivityThread, BatteryManager, MediaProjection and Build; android17-6.18-2026-06_r6; Perfetto FrameTimeline; Android Studio and Macrobenchmark; SoloPi v1.0.3 (47d12f4904488b9c4bab5db3b0d164a83df36519), SoloPiHarness 2.0.1 (a1c49b43d7788bb5e418594d534d69192aaf1011), Emmagee V2.5.1; Geekbench 6 Internals and 7 release; UL 3DMark 2.7.5130, PCMark 3.1.4119 and workload requirements; AnTuTu V12.0.4 and V11; Speedometer 3.1, Vellamo, AndroBench preview and CPDT; Google ML Kit AICore Developer Preview, model selection, GenerativeModel and GenAI APIs
 last_source_verified_at: '2026-12-18T08:31:56+08:00'
 verification_scope_note: 2026-12-18 全文、表格、图注及示例复核。按 Android 17 固定源码和工具官方资料核对图层选择、帧统计、温控与能耗范围、旧版采集失败路径、录屏授权、基准版本与设备要求。SoloPi 字段以 v1.0.3 为准，不能外推到 SoloPiHarness。Gemini Nano 的首次推理、首个 token 和应用首字上屏分别记录。仅核对文档、源码和示例语法，未安装 APK、实测设备性能或比较模型速度。
-last_rework_at: '2026-10-24T12:20:00+08:00'
+last_rework_at: '2026-12-19T13:38:01+08:00'
 confidence: medium
 tags:
   - apm
@@ -260,7 +260,7 @@ Android 常规测试的 `Recv/Send` 只告诉我们目标进程收发了多少�
 GPU 是最容易出现“设备已连接但字段缺失”的一组数据。PerfDog 官方文档也把 Android GPU Usage 和 GPU Frequency 标为仅支持部分手机，并按 Adreno、Mali、PowerVR 提供不同 Counter 集。由此得到两条使用经验：
 
 - 同一设备、同一驱动上的版本对比价值较高。
-- 跨 SoC（System on Chip，系统级芯片） 的 GPU 利用率绝对值通常缺乏可比性——即使 Counter 名称相同，硬件含义也未必一致。
+- 跨 SoC 的 GPU 利用率绝对值通常缺乏可比性——即使 Counter 名称相同，硬件含义也未必一致。
 
 采集本身也可能改变结果。客户端手册注明，截图仅支持 USB 模式，部分机型的截图操作会影响性能；极高帧率测试中，少数低端机采集 `Memory Usage` 和 `Memory Detail` 也会增加开销。所以正式回归前，我们先比较启用和停用这些采集项的结果，同一比较组保持采集项一致；功耗测试需要拔线时，USB 截图就不作为必备项。
 
