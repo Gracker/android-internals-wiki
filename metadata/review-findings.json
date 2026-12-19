@@ -25971,6 +25971,117 @@
       "summary": "gRPC 等待、按方法重试和跨方法节流的边界不清",
       "type": "source-mismatch",
       "updated_at": "2026-12-19T14:57:50.218594+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/13-performance-analyzer-gaps.md",
+      "close_note": "两阶段使用同一新输出目录，核对 stats.csv、目标键和非空指令。抽取快照函数离线复现默认 ./out 缺文件退出码 1，改用共同目录后初始化成功；两套 Click 参数和六种指令输入检查通过。未操作设备。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-180557-5fd9349f",
+      "created_at": "2026-12-19T18:12:31.969514+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-180557-5fd9349f",
+      "details": "静态命令指定 gaps-output，动态命令省略 -o 时回到 ./out。GAPSRUN 在读取指令前就要求输出根目录存在 stats.csv，缺失会退出，且同名 APK 的旧 PoR 可能阻止重复实验。",
+      "id": "finding-ch15-13-gaps-output-contract",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/cli.py",
+        "https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/static/gaps.py",
+        "https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/gaps_run.py"
+      ],
+      "status": "fixed",
+      "summary": "GAPS 两阶段示例没有共用统计文件目录",
+      "type": "broken-example",
+      "updated_at": "2026-12-19T18:25:35.623854+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/13-performance-analyzer-gaps.md",
+      "close_note": "已对照指南 HTML Note 和 12 月 2 日发布说明，区分稳定版 System Profiler 与 Canary 的 Frame Profiler 代理和 Frame Inspector，保留 Windows 着色器限制及设备兼容条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-180557-5fd9349f",
+      "created_at": "2026-12-19T18:12:32.037354+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-180557-5fd9349f",
+      "details": "Agentic analysis 的 Note 仍限 System Profiler；1.1.0.1-Canary 1 发布说明已列出 Frame Profiler 交互。需要按通道明确适用范围和测量粒度。",
+      "id": "finding-ch15-13-apa-canary-frame-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/android-performance-analyzer/agentic",
+        "https://developer.android.com/android-performance-analyzer/release-notes",
+        "https://developer.android.com/android-performance-analyzer/frame-profiler"
+      ],
+      "status": "fixed",
+      "summary": "APA 代理说明没有区分稳定版指南和 12 月 Canary 的逐帧能力",
+      "type": "stale-version-boundary",
+      "updated_at": "2026-12-19T18:25:35.693295+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/13-performance-analyzer-gaps.md",
+      "close_note": "已对照开发指南、API 参考和 Android 17 ProfilingManager.java，补 API 35/36、限流、脱敏范围、AndroidX 建议与回调要求。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-180557-5fd9349f",
+      "created_at": "2026-12-19T18:12:32.103920+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-180557-5fd9349f",
+      "details": "全章覆盖 API 31–37，但应用发起采集从 API 35 可用，系统触发采集从 API 36 可用。还需区分脱敏结果与本地整机 trace。",
+      "id": "finding-ch15-13-profilingmanager-api-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/overview",
+        "https://developer.android.com/reference/android/os/ProfilingManager"
+      ],
+      "status": "fixed",
+      "summary": "线上采集建议遗漏 ProfilingManager 的版本门槛和限流",
+      "type": "missing-availability-boundary",
+      "updated_at": "2026-12-19T18:25:35.763865+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/13-performance-analyzer-gaps.md",
+      "close_note": "核对快照 cli.py、gaps_run.py、utils.py、phil.py 和 uv.lock。区分论文终态、路径日志、主机时钟和设备标记，说明首次设置后的重启、不同层级重置和 Frida 版本。离线验证日志字段。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-180557-5fd9349f",
+      "created_at": "2026-12-19T18:12:32.172844+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-180557-5fd9349f",
+      "details": "--manual-setup 在 restart_app 之前；path_result.reached 是布尔值，日志 ts 取主机时钟。独立 Trace 示例未发出执行器所需的命中消息；快照也未提供直接关闭 PHIL 的命令行开关。",
+      "id": "finding-ch15-13-gaps-monitor-and-reset",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/gaps_run.py",
+        "https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/utils.py",
+        "https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/phil.py",
+        "https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/cli.py",
+        "https://arxiv.org/html/2511.23213v3"
+      ],
+      "status": "fixed",
+      "summary": "GAPS 示例混淆论文状态、快照日志和进程重启范围",
+      "type": "source-claim-mismatch",
+      "updated_at": "2026-12-19T18:25:35.833964+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/13-performance-analyzer-gaps.md",
+      "close_note": "对照 TraceConfig.BufferConfig 及 Perfetto 两处 WARNING，补齐首尾丢数据和配置格式限制。核实 APA 的 USB 充电旁注及 Perfetto 电池计数器说明，要求核实实际供电状态。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-180557-5fd9349f",
+      "created_at": "2026-12-19T18:12:32.243464+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-180557-5fd9349f",
+      "details": "Perfetto 配置指南明确提醒 DISCARD 会影响结束才提交的数据。APA 的 Battery Usage 旁注按 USB 测试期间充电解释读数，Perfetto 只说很可能观察到充电，需分别说明。",
+      "id": "finding-ch15-13-apa-buffer-usb-notes",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/concepts/config",
+        "https://developer.android.com/android-performance-analyzer/view/data",
+        "https://perfetto.dev/docs/data-sources/battery-counters"
+      ],
+      "status": "fixed",
+      "summary": "采集说明缺失 DISCARD 末尾丢数据和 USB 充电影响的原文提示",
+      "type": "missing-source-warning",
+      "updated_at": "2026-12-19T18:25:35.905986+08:00"
     }
   ],
   "schema_version": 1
