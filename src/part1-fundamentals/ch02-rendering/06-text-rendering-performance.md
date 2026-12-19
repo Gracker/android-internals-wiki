@@ -1,12 +1,12 @@
 ---
-status: ready-for-review
+status: finalized
 title: 文字渲染性能
 chapter: '2.6'
 section: '2.6'
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
 last_verified: '2026-12-19'
 last_source_verified_at: '2026-12-19'
-verification_scope_note: 2026-12-19 核对了 android-17.0.0_r1 的字体回退、候选断点、连字符编辑与整形缓存键、TextView 显示文本转换及 Perfetto FrameTimeline；其余内容沿用 2026-10-24 的核验记录。
+verification_scope_note: 2026-12-19 核对了 android-17.0.0_r1 的 TextView 重排、布局选择、整形与断行、缓存、HWUI 录制和回放、FrameTimeline 及 SDK 版本表；AndroidX 部分按当日 androidx-main 核对。示例做了编译检查，未在设备上测量耗时。
 last_rework_at: '2026-12-19T09:41:39+08:00'
 last_idle_audit_at: '2026-10-24T10:39:20+08:00'
 last_verified_against: AOSP android-17.0.0_r1 frameworks/base + frameworks/minikin + external/harfbuzz_ng + external/skia; AndroidX androidx-main emoji2 + appcompat; Android Developers PrecomputedText + StaticLayout.Builder + emoji2; Perfetto Android system tracing
@@ -56,6 +56,34 @@ sources:
   path: https://android.googlesource.com/platform/external/harfbuzz_ng/+/refs/tags/android-17.0.0_r1/meson.build
 - type: aosp
   path: https://android.googlesource.com/platform/external/skia/+/refs/tags/android-17.0.0_r1/src/text/gpu/StrikeCache.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ThreadedRenderer.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs.xml
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/text/TextLine.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/include/minikin/Constants.h
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/Font.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/prebuilts/sdk/+/refs/tags/android-17.0.0_r1/current/public/data/api-versions.xml
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/androidx-main/appcompat/appcompat/src/main/java/androidx/appcompat/widget/AppCompatTextView.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/androidx-main/core/core/src/main/java/androidx/core/text/PrecomputedTextCompat.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/androidx-main/emoji2/emoji2/src/main/java/androidx/emoji2/text/EmojiCompat.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/androidx-main/emoji2/emoji2/src/main/java/androidx/emoji2/text/EmojiCompatInitializer.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/androidx-main/emoji2/emoji2/src/main/java/androidx/emoji2/text/TypefaceEmojiRasterizer.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/androidx-main/recyclerview/recyclerview/src/main/java/androidx/recyclerview/widget/RecyclerView.java
+- type: official
+  path: https://perfetto.dev/docs/data-sources/atrace
 - type: official
   path: https://developer.android.com/reference/android/text/PrecomputedText
 - type: official
@@ -94,7 +122,9 @@ related_chapters:
 1. 本帧为什么需要重新排版或重录文字？
 2. 最早超时的是主线程、RenderThread 与 GPU，还是后续窗口显示链路？
 
-列表滚动时，可见 `TextView` 未必每个都在每帧重新 measure；反过来，RenderThread 上出现文字相关开销，也说明不了主线程必然重新执行了文字整形（shaping）。这两个方向要分别取证，下面我们按层次把工作拆开来看。
+比如，列表项换了一段文字，trace 里 `setText()` 很长，后面却没有对应的 `TextView.onMeasure()`。这时就能排除排版开销吗？不能。宽度固定时，`TextView` 可能在 `setText()` 返回之前就排好了版。反过来，RenderThread 上有文字绘制开销，也不能据此断定主线程重新做了文字整形（shaping）。
+
+下面以 Android 17（`android-17.0.0_r1`）的硬件加速 View 窗口为例。内部方法、缓存容量和 trace 名称按这个版本解读，公开 API 的起始版本另行标注。
 
 ## 文字工作的五个层次
 
@@ -110,29 +140,32 @@ related_chapters:
 
 标准 View 路径中，`SkiaCanvas::drawGlyphs()` 在主线程录制时就通过 `SkTextBlobBuilder` 构造 text blob，并把绘制命令交给 `SkiaRecordingCanvas` 的内部录制器。RenderThread 后续回放这些命令，准备绘制所需的 strike/glyph 资源。排查时我们要把 text blob 构造与字形资源准备分开计时。
 
-下面的流程图标出排版和出图的分界，描述的是标准硬件加速 View 页面；软件 Canvas、自定义原生文字引擎或独立 Surface 要另行分析。
+以已有文字 Layout 的 `TextView` 为例，换了内容之后，重排可能发生在两个地方。图中只画需要重新排版的路径；软件 Canvas、自定义原生文字引擎或独立 Surface 要另行分析。
 
 ```mermaid
 flowchart LR
-    ST["setText / Span / EmojiCompat"] --> RL["checkForRelayout / requestLayout"]
-    RL --> OM["TextView.onMeasure"]
-    OM --> LS{"Layout 选择"}
+    ST["setText"] --> RL{"checkForRelayout"}
+    RL -->|可沿用布局宽度| LS["makeNewLayout / makeSingleLayout"]
+    RL -->|需重新确定宽度| RQ["nullLayouts / requestLayout"]
+    RQ --> OM["后续 TextView.onMeasure"]
+    OM --> LS
     LS --> BL["BoringLayout"]
     LS --> DL["DynamicLayout"]
     LS --> SL["StaticLayout"]
-    SL --> MP["MeasuredParagraph / MeasuredText"]
-    MP --> MK["Minikin itemize + HarfBuzz shaping"]
+    SL --> MP["取得或构建 MeasuredParagraph / MeasuredText"]
     MP --> LB["LineBreaker 换行"]
     BL --> LD["Layout.draw / TextLine"]
     DL --> LD
-    SL --> LD
+    LB --> LD
     LD --> RN["RecordingCanvas / RenderNode DisplayList"]
     RN --> RT["RenderThread / Skia"]
     RT --> BW["App Window buffer / BLAST"]
     BW --> SF["SurfaceFlinger / HWC / present"]
 ```
 
-`measure`、`layout` 和 `draw` 是否执行，由 `ViewRootImpl.performTraversals()` 根据 dirty flag（需要重新处理的脏标记）决定。只改变滚动位置、item（列表项）与 DisplayList 都能复用时，文字布局可能完全不重建；新的 item bind（列表项数据绑定）、宽度变化、字体参数变化或 `requestLayout()`，才会把排版工作带回本帧。后面讲到的优化手段，大多围绕“让能复用的层继续复用”这一条展开。
+看一个常见的例子：列表标题宽高固定，扣掉内边距后还有空间，没有 hint（提示文字），也没开跑马灯。`checkForRelayout()` 会按原宽度直接调用 `makeNewLayout()`。这条分支可以在 `autoSizeText()` 和 `invalidate()` 后返回，无须再为这次换字调用 `requestLayout()`。如果高度随内容变化，排完发现高度变了，仍可能再请求 View 布局。
+
+反过来，看到 `requestLayout()` 也不能断定文字 Layout 重建了。`ViewRootImpl.performTraversals()` 处理窗口的布局请求，`View.measure()` 还要看尺寸约束和测量缓存。即使进了 `TextView.onMeasure()`，已有布局仍可能满足要求。滚动时如果只是列表项的位置变了，连 DisplayList 也可能复用。
 
 ## `TextView` 怎样选择 Layout
 
@@ -145,7 +178,7 @@ flowchart LR
 - 文本可选择；
 - `mSpannable` 非空，并且当前文本没有以 `PrecomputedText` 形式保存。
 
-`DynamicLayout` 的适用面比 `EditText` 宽：可选择的普通 `TextView`、需要监听 Span 变化的文本都可能用它。它通过 `reflow()` 只重新排版受编辑影响的区域，并维护供硬件加速绘制使用的 block（文本分块）信息，增量更新因此不必每次重建全部文本；不过单次编辑的成本仍可能不小。
+可选择的普通 `TextView` 也可能走这条路。`DynamicLayout.reflow()` 会把修改范围扩到段落边界，遇到 `WrapTogetherSpan` 还可能继续往外扩，排完再更新供硬件加速绘制使用的文本分块。所以改一个字不必重排全文，但如果全文只有一个长段落，改一个字也可能要重排整段。
 
 ### `BoringLayout` 的资格条件
 
@@ -156,9 +189,13 @@ flowchart LR
 - 按 text-direction heuristic（文本方向判断规则）判定为 RTL（从右向左）的整段文本；
 - 任意 `ParagraphStyle`。
 
-这份清单比“单行无 Span”的直觉细得多：判据落在字符和段落结构上，`CharacterStyle` 就未必让 `isBoring()` 失败。通过资格检查后还有宽度一关——文字宽度和 ellipsize（超宽时截断并显示省略号）条件要适合当前可用宽度，`TextView` 才会构造或复用 `BoringLayout`。
+`CharacterStyle` 未必让 `isBoring()` 失败。通过检查后，还要看两个宽度：文字宽度不能超过排版宽度 `wantWidth`；如果只超过了省略宽度 `ellipsisWidth`，允许 ellipsize（截断并显示省略号）时仍可用 `BoringLayout`。启用横向滚动后，`wantWidth` 可能远大于控件的可见宽度。
 
-单行配置不保证使用 `BoringLayout`，还要区分两种设置：`maxLines = 1` 限制最大行数；`setSingleLine(true)` 还会启用横向滚动，并安装 `SingleLineTransformationMethod`，把换行符显示为空格、回车符替换为不可见的 `U+FEFF`。原始文本含换行时，我们先看转换后的显示文本，再判断它会不会被 `isBoring()` 拒绝。
+`maxLines = 1` 只限制最大行数。`setSingleLine(true)` 还会启用横向滚动，安装 `SingleLineTransformationMethod`，把换行符显示为空格、回车符替换为不可见的 `U+FEFF`。所以原文里有换行符，显示文本里未必还有。要确认实际走了哪条路，等布局完成后再看 `textView.layout?.javaClass?.simpleName`；刚改完文字或宽度时，`getLayout()` 可能返回 `null`。
+
+XML 属性 `android:singleLine` 从 API 15 起已弃用。静态文本用 `android:maxLines` 限制行数，可编辑文本用 `android:inputType` 中的 `textMultiLine` 标志控制多行输入。两者同时指定时，`inputType` 的标志优先于 `singleLine`。
+
+Java 方法 `setSingleLine(boolean)` 没有弃用。在 Android 17 上，对 `EDITABLE` 缓冲区开启单行时，如果没有 `InputFilter.LengthFilter`，系统会加上 5000 个 UTF-16 代码单元的长度限制，并重新过滤已有文本。关闭单行也不会自动还原之前的所有自定义设置。
 
 显示文本仍包含 RTL、用 UTF-16 代理对表示的 emoji 或段落级样式时，单行显示仍可能落到 `StaticLayout`；反过来，部分 BMP（Unicode 基本多文种平面）文字即使不是拉丁字母，只要满足上述条件，也可能被判定为 boring。
 
@@ -171,16 +208,18 @@ flowchart LR
 
 ### `StaticLayout`：不可变多行文本的主路径
 
-其余常见文本由 `StaticLayout.Builder` 构建，构造大致分两步：
+`StaticLayout.Builder` 从 API 23 起可用，旧的公开构造方法从 API 28 起弃用。自己构建 `StaticLayout` 时，用 `StaticLayout.Builder.obtain()` 取得 Builder。调用 `build()` 后就不能再用这个 Builder，即使只想换个宽度，也要重新 `obtain()`。
+
+`StaticLayout` 排版时主要做两件事：
 
 1. 为每个段落取得或创建 `PrecomputedText.ParagraphInfo`，其中保存 `MeasuredParagraph`；
-2. 把 `MeasuredParagraph` 与当前宽度、缩进、断行策略、hyphenation（自动连字符）、两端对齐等约束交给 `LineBreaker.computeLineBreaks()`。
+2. 用断行策略、hyphenation（自动连字符）、两端对齐等参数配置 `LineBreaker`。逐段调用 `computeLineBreaks()` 时，传入 `measuredPara.getMeasuredText()`、包含宽度和缩进等信息的段落约束，以及已经排出的行数。
 
-`StaticLayout` 还要处理 `LeadingMarginSpan`、`LineHeightSpan`、tab、ellipsize、最大行数、行高和每行方向信息。排查长文本的排版耗时，我们先看段落数、run（连续采用同类排版属性的文本段）数量、Span 的分布、可用宽度和断行策略，还要看有没有发生字体 fallback（当前字体缺字时尝试换用其他字体）。即使字符数相同，这些因素也会影响排版的工作量。
+`StaticLayout` 还要处理 `LeadingMarginSpan`、`LineHeightSpan`、制表位、ellipsize、最大行数、行高和每行方向信息。排查长文本时，除了字符数，我们还要看段落数、Span 把文本切成了多少个测量片段、可用宽度、断行策略，以及有没有发生字体 fallback（当前字体缺字时尝试换用其他字体）。
 
 ## Minikin：字体选择、整形和断行
 
-Layout 选定之后，排版准备进入 Minikin。这一层做三件事：字体选择、整形和断行；文字慢的问题落到这一层时，我们要把三者的开销分开算，后面的断行和缓存小节会分别展开。`LayoutPiece` 先调用 `FontCollection.itemize()`，按字体覆盖范围把输入拆成若干 font run（采用同一字体匹配结果的连续文本段），再对每个 script run（采用同一文字体系规则的连续文本段）调用 HarfBuzz 的 `hb_shape()`。`android-17.0.0_r1` 中的 `external/harfbuzz_ng` 对应 HarfBuzz 11.4.1。
+字体选择和整形不一定要等到选定 Layout 以后。前面 `isBoring()` 要算宽度，后面讲的 `PrecomputedText` 也能提前测量。需要新建 `LayoutPiece` 时，Minikin 调用 `FontCollection::itemize()`，根据字体覆盖范围等条件把输入分成连续的文本片段。每个片段内再按文字体系细分，分别调用 HarfBuzz 的 `hb_shape()`。`android-17.0.0_r1` 中的 `external/harfbuzz_ng` 对应 HarfBuzz 11.4.1。
 
 整形（shaping）把 Unicode 输入映射成 glyph、cluster（共同参与排版的一组字符）、advance（排版推进距离）和 offset（字形偏移）。按“一个 Unicode 码点对应一个 glyph”来估整形复杂度会走样：连字、组合附加符号、emoji ZWJ（Zero Width Joiner，零宽连接符）序列、variation selector（变体选择符）和字体 fallback 都会影响码点与 glyph 的对应关系。不同语言文字体系之间也没有固定的开销倍数，所以复杂度这一项，我们以目标字体、真实语料和设备上的实测为准。
 
@@ -188,13 +227,13 @@ Layout 选定之后，排版准备进入 Minikin。这一层做三件事：字�
 
 Minikin 的 `WordBreaker` 通常用 ICU break iterator（Unicode 断行迭代器）查找候选断点，再做筛选。比如，ZWJ 后面紧跟 emoji 时，`WordBreaker` 会跳过两者之间的断点。URL 有专门的断行规则，CJK（中日韩文字）和泰文的规则也各不相同，“CJK 都靠字典查找”的说法只覆盖了部分情况。
 
-有了候选断点，`LineBreaker` 再结合整形得到的字形推进距离、当前可用宽度和 break strategy（断行策略），决定每一行在哪里断开。
+有了候选断点，`LineBreaker` 再结合测量结果、当前可用宽度和 break strategy（断行策略），决定每一行在哪里断开。比如 Android 17 的 `breakIntoLines()` 遇到制表符就会走贪心断行，即使设置了高质量断行。做断行策略的对照实验时，先检查语料里有没有制表符。
 
-自动连字符要进入对应的测量路径，前提是断行策略不是 `BREAK_STRATEGY_SIMPLE`，且 hyphenation frequency（自动连字符频率）不是 `NONE`。`TextView` 的注释里还留着一段版本历史：
+在 `PrecomputedText.createMeasuredParagraphs()` 里，只有断行策略不为 `BREAK_STRATEGY_SIMPLE`，且 hyphenation frequency（自动连字符频率）不为 `NONE`，才会开启连字符测量。高质量或平衡断行配合 `NORMAL`、`FULL` 会增加排版工作。几个入口的默认值并不一样：
 
-- Android 10 之前，主题默认可能是 `HYPHENATION_FREQUENCY_NORMAL`；
-- Android 10 起，`TextView` 和 `EditText` 的主题默认改为 `NONE`；
-- 自建 `PrecomputedText.Params.Builder` 的默认值与 `TextView` 未必相同，应优先从目标 View 取得 `getTextMetricsParams()`。
+- Android 10 之前，主题默认可能是 `HYPHENATION_FREQUENCY_NORMAL`；Android 10 起，`TextView` 和 `EditText` 的主题默认改为 `NONE`；
+- Android 17 上，`StaticLayout.Builder.obtain()` 默认用 `SIMPLE` 和 `NONE`；
+- `PrecomputedText.Params.Builder(TextPaint)` 默认用 `HIGH_QUALITY` 和 `NORMAL`。给已有 `TextView` 预计算时，优先从目标 View 取得 `getTextMetricsParams()`（API 28 起）。
 
 动手优化前，我们先读出设备上实际的 `breakStrategy` 和 `hyphenationFrequency`：默认已是 `NONE` 的设备上再设置一遍，省不下排版工作。
 
@@ -232,26 +271,25 @@ Span 和 emoji 是文字内容里最常见的两个变量。它们把成本加�
 
 | Span 类型 | 主要影响 |
 |---|---|
-| `MetricAffectingSpan` | 改变字号、Typeface、scale 等测量参数，会切分测量 run（连续文本段） |
+| `MetricAffectingSpan` | 改变字号、Typeface、scale 等测量参数，可能把原来连续的文本切成多个测量片段 |
 | `ReplacementSpan` 与 `ImageSpan` | 通过 `getSize()` 提供替代宽度，并在 draw 阶段执行自定义绘制 |
 | `ParagraphStyle` | 影响 margin（边距）、tab stop（制表位）、行高或段落布局；也会让 `BoringLayout.isBoring()` 失败 |
 | `CharacterStyle` | 通常改变颜色、背景或绘制效果；不一定改变测量 |
 | `ClickableSpan` | 主要增加点击命中和 movement method（键盘、触摸移动处理）开销，本身不是文字测量参数 |
 
-所以评估富文本时，我们要数的是会改变 metrics（测量指标）的 Span 切分点、`ReplacementSpan` 数量和段落级 Span；Span 总数里混着只影响绘制和交互的条目，直接换算成排版耗时会把它们也带上。
+这几个类型有继承关系。`MetricAffectingSpan` 也是 `CharacterStyle`，`ReplacementSpan` 又是 `MetricAffectingSpan` 的子类。评估富文本时，我们看测量参数在哪些位置变了，再单独看替换内容的 `getSize()`、`draw()` 和段落级样式，别把各类 Span 的数量直接相加。
 
 ### 系统 emoji 与 EmojiCompat 是两条路径
 
-系统 emoji 走系统或厂商字体的正常路径，参与 fallback、整形和 Skia 绘制。EmojiCompat（emoji2）是另一条路：它先把需要兼容的序列处理成带 `EmojiSpan` 的 `Spanned`；在当前 AndroidX 实现里，`TypefaceEmojiSpan` 最终切换到 emoji typeface 并调用 `Canvas.drawText()`，“每次绘制都先解码 bitmap（位图）”的描述并不成立。
+系统 emoji 走系统或厂商字体的正常路径，参与 fallback、整形和 Skia 绘制。Android 11 及以下的系统 emoji 字体不能独立更新。用 AppCompat 接入 emoji2 时，官方指南要求 AppCompat 1.4.0-alpha01 或更高版本，还要确认实际用的是支持 emoji2 的控件。
 
-EmojiCompat 的成本，我们也按阶段拆开看：
+`EmojiCompat` 会给需要兼容的序列加上 `EmojiSpan`。在 AndroidX `androidx-main` 的实现里，`TypefaceEmojiSpan` 最终切换到 emoji 字体并调用 `Canvas.drawText()`，并不需要每次绘制都先解码位图。
 
-- 初始化和可下载字体的准备属于字体加载阶段；
-- `EmojiCompat.process()` 扫描并生成 Span，官方允许在后台处理并缓存结果；
-- `EmojiSpan.getSize()` 和 `draw()` 属于布局/绘制阶段；
-- 新 glyph 的 Skia 资源准备属于后续绘制执行阶段。
+排查时要分开看字体加载、文本处理和绘制：
 
-AndroidX 默认的 initializer（初始化器）会把字体加载推迟到首个 Activity 进入 resumed（可交互）状态之后，避免与首屏直接争用资源；手动配置时，下载、初始化和首屏绘制要分别测量。
+- 默认的 `EmojiCompatInitializer` 先配置 EmojiCompat，等首个 Activity 进入 resumed 状态后再安排加载字体。首屏可能短暂显示系统 emoji。手动加载时也应避开首屏，分别测量字体下载和初始化。
+- 手动调用 `EmojiCompat.process()` 前，先确认 `getLoadState()` 为 `LOAD_STATE_SUCCEEDED`，否则可能抛出 `IllegalStateException`。可以在后台处理并缓存结果，但传入 `Spannable` 时可能直接修改原对象，不要和界面共用一份可变文本。
+- `EmojiSpan` 继承自 `ReplacementSpan`。排版时看 `getSize()`，录制时看 `draw()`，首次绘制新字形时再查 Skia 的资源准备。
 
 ## 减少无效重建
 
@@ -259,51 +297,65 @@ AndroidX 默认的 initializer（初始化器）会把字体加载推迟到首�
 
 ### `PrecomputedText` 预计算了什么
 
-API 28 的 `PrecomputedText.create()` 提前算好每个段落的 `MeasuredParagraph` 与 native 层 `MeasuredText`，覆盖文字测量和 glyph positioning（字形位置计算）；`StaticLayout` 收到兼容的 `PrecomputedText` 后，可以直接复用这些 `ParagraphInfo`。
+平台从 API 28 起提供 `PrecomputedText.create()`，可以提前测量段落、计算字形位置。Android 17 上，`StaticLayout` 收到 `PrecomputedText` 后，会检查文本范围和测量参数。两者都匹配时，可以直接复用 `ParagraphInfo` 里的 `MeasuredParagraph` 和底层 `MeasuredText`。如果过滤器或显示转换把它换成了普通字符串，这条复用路径就走不通了。
 
-预计算的内容由 `PrecomputedText.Params` 决定：`TextPaint`、text direction（文字方向）、断行策略、hyphenation frequency 和 `LineBreakConfig` 都在其中；View 的最终可用宽度留到了后面，line breaking（断行）、maxLines、ellipsize、行距和高度计算也仍在创建 `Layout` 时完成。
+`PrecomputedText.Params` 包括 `TextPaint`、文字方向、断行策略和自动连字符频率，API 33 起还支持 `LineBreakConfig`。里面没有 View 的最终可用宽度。哪怕预计算结果完全可用，`StaticLayout` 仍要按宽度断行，处理 `maxLines`、省略、行距和高度。
 
-下面的示例演示两个工程要点，我们写预计算时两点都要照顾到：参数从目标 `TextView` 取得；异步结果写回时，要防止 RecyclerView holder（列表项持有者）复用后写入旧内容。
+富文本要先加好影响测量的 Span。`create()` 不会把原文的 `NoCopySpan` 复制到结果里；对结果再添加或移除 `MetricAffectingSpan` 会抛出 `IllegalArgumentException`。比如要用 `EmojiSpan` 替换表情，就要把这一步放在预计算之前。
+
+下面是列表项的写回示例（API 28 起）。`bind()` 和 `recycle()` 在主线程调用，`executor` 是后台执行器。这里用不可变的 `String`，避免后台测量时原文还在变。
 
 ```kotlin
 class MessageHolder(
     private val textView: TextView,
     private val executor: Executor
 ) {
+    private val main = textView.context.mainExecutor
     private var bindGeneration = 0
 
-    fun bind(content: CharSequence) {
+    fun bind(content: String) {
         val generation = ++bindGeneration
+        textView.text = "" // 等待期间不显示上一个列表项的文字
         val params = textView.textMetricsParams
 
         executor.execute {
             val computed = PrecomputedText.create(content, params)
-            textView.post {
-                if (generation == bindGeneration
-                    && textView.textMetricsParams == params
-                ) {
-                    textView.text = computed
+            main.execute {
+                if (generation == bindGeneration) {
+                    textView.text = if (textView.textMetricsParams == params) {
+                        computed
+                    } else {
+                        content
+                    }
                 }
             }
         }
     }
+
+    fun recycle() {
+        ++bindGeneration
+    }
 }
 ```
 
-这段代码演示的是写回条件：`generation` 未变、测量参数仍一致，两项都过才把预计算结果设回 `TextView`。实际项目里还要取消无用任务、限制队列长度，并按 API 版本选择平台或 AndroidX 实现。`TextView.setText(PrecomputedText)` 遇到不兼容的测量参数会抛出 `IllegalArgumentException`；只有可重新计算的文字方向存在差异时，framework（框架层）也可能重新计算。
+在 `Adapter.onViewRecycled()` 中调用 `recycle()`。列表项被回收或重新绑定后，旧任务的结果直接丢弃。如果还是同一条消息，只是字号等参数变了，就用原文让 `TextView` 按当前参数排版。示例先清空旧文字，代价是多一次 `setText()`，等待期间还会留白。实际项目里，能提前预取就尽量在绑定时直接显示结果，同时限制队列长度、取消无用任务。
+
+为什么要检查参数？Android 17 的 `TextView.setText(CharSequence)` 收到 `PrecomputedText` 并进入参数检查分支时，如果断行策略、连字符频率、`LineBreakConfig` 或画笔的测量参数不匹配，会抛出 `IllegalArgumentException`。仅文字方向判断规则不同时，框架会在这里重新计算。
 
 <!-- gracker-diagram: ch02-06-precompute-bind-guard -->
 ![预计算提前测量，写回仍要核对 holder 与参数](../../assets/diagrams/ch02/ch02-06-precompute-bind-guard.png)
 
 图：从目标 TextView 取得 Params 后，在后台计算段落测量与 glyph positioning。写回 UI 时同时检查 bind generation 和测量参数；兼容结果可复用，但最终宽度、maxLines、省略和行高仍需在 Layout 阶段处理。
 
-AndroidX 的 `AppCompatTextView.setTextFuture()` 会在 `onMeasure()` 中调用 `future.get()`，后台任务没算完，主线程就阻塞等待。它适合提前 prefetch（预取）。用了它之后，主线程还有多少文字处理成本，我们要看后台任务是否及时算完。
+AndroidX 还要看依赖版本。以 `androidx-main` 为例，`PrecomputedTextCompat.create()` 在 API 29 及以上且有平台参数时才委托给平台实现；在 API 26～28 上，它构造一次 `StaticLayout` 来预热内部缓存，随后丢弃这个布局。
+
+`AppCompatTextView.setTextFuture()` 只是保存任务并请求布局。之后 `getText()` 和 `onMeasure()` 哪个先消费这个任务，哪个就会调用 `future.get()`。后台没算完，主线程哪怕只是读一下 `textView.text` 也可能等在那里。要尽量提前预取，提交任务后也别再改字号、字体或字距，否则应用结果时可能抛出 `IllegalArgumentException`。
 
 ### 列表场景的触发源
 
-列表里重复创建 Layout 的触发源屈指可数，我们优先处理这几类：
+列表里反复创建 Layout 时，我们优先检查这几处：
 
-1. 用 payload（局部更新信息）或内容 diff（差异比较）避免对未变化字段重复 `setText()`；
+1. 用 payload（局部更新信息）或内容 diff（差异比较）避免对未变化字段重复 `setText()`。RecyclerView 可能丢弃未附着列表项的 payload，收到空列表时仍要完整绑定；
 2. 固定 item 的文字宽度约束，避免动画期间反复改变可用宽度；
 3. 在数据层预先生成稳定的富文本或 EmojiCompat 结果，避免 bind（数据绑定）时重复扫描；
 4. 缩小 `MetricAffectingSpan` 与 `ReplacementSpan` 的数量和覆盖范围；
@@ -314,9 +366,9 @@ AndroidX 的 `AppCompatTextView.setTextFuture()` 会在 `onMeasure()` 中调用 
 
 ### `includeFontPadding` 与 glyph bounds（字形边界）选项
 
-`includeFontPadding` 决定首尾行用 font top/bottom 还是 ascent/descent（基线上方与下方的高度指标）。关掉它，布局可能更紧凑；至于“测量会更快”，这个依据站不住。对阿拉伯文、Kannada（卡纳达文）或带高低延伸的字体，我们还要验证会不会裁切。
+`includeFontPadding` 决定首尾行用 font top/bottom 还是 ascent/descent（基线上方与下方的高度指标）。关掉它，布局可能更紧凑，但不能据此推断测量会更快。对阿拉伯文、Kannada（卡纳达文）或带高低延伸的字体，还要验证首尾有没有裁切。相邻两行挤在一起则要另查回退字体的行高。自建 `StaticLayout` 时，`setUseLineSpacingFromFallbacks()`（API 28 起）默认关闭；官方建议开启，尤其是可能显示缅甸文或藏文时。
 
-API 35 增加了以 glyph bounds 计算宽度和处理 start overhang（起始悬垂）的相关 API。`TextView` 对 target SDK 35 及以上默认启用 `useBoundsForWidth`；`shiftDrawingOffsetForStartOverhang` 默认仍为 false，并且只有前者启用时才生效。自建 `StaticLayout.Builder` 的话，默认值要按 Builder 文档单独确认。
+API 35 起，`TextView` 在应用 target SDK 为 35 及以上时默认启用 `useBoundsForWidth`，而 `StaticLayout.Builder.obtain()` 在 Android 17 上默认关闭它。两边用同一段文字对比换行时，记得显式对齐这个选项。`shiftDrawingOffsetForStartOverhang` 控制是否为起始悬垂平移绘制位置，默认关闭，只有启用了 `useBoundsForWidth` 才生效。
 
 这一组选项的用途，是修正 advance width（排版推进宽度）与 glyph bounds 对不上时造成的裁切和对齐问题，会影响宽度、断行或 drawing offset（绘制偏移）。开启前我们做的是视觉回归和基准测试；“只有微秒级成本”这类脱离字体与文本的结论，并不可靠。
 
@@ -328,27 +380,31 @@ Minikin 的 `Font.cpp` 会缓存调整过的 HarfBuzz font 和 typeface；variat
 
 ## 用 Perfetto 定位文字卡顿
 
-机制讲完，回到 trace 上。`ViewRootImpl` 在 `TRACE_TAG_VIEW`（View 子系统的 trace 标签）下稳定记录的是窗口级 `measure`、`layout` 和 `draw`；逐个 View 的 `onMeasure TextView ...`、`onLayout ...` 要启用 framework 的 traversal tracing（逐 View 遍历跟踪）才会出现。所以普通应用 trace 里，我们先按窗口级 slice（时间片）分析，不假定能看到 `TextView.onMeasure()` slice。
+在 Android 17 上，先在主线程找 `measure`、`layout` 和以 `draw-` 开头的时间片（例如 `draw-VRI[窗口名]`）。`ViewRootImpl` 用 `TRACE_TAG_VIEW` 记录的是整个窗口的工作。要看到 `onMeasure TextView ...`、`onLayout ...`，还得启用框架的逐 View 遍历跟踪。没看到控件名，不能据此判断它没测量过。
 
-采集时至少启用：
+`draw-...` 也不等于录制耗时。`ThreadedRenderer.draw()` 先更新 DisplayList，再调用 `syncAndDrawFrame()`。把里面的 `Record View#draw()` 和随后的同步分开看，才知道该查哪一边。
 
-- `view`、`gfx` atrace category（Android 用户态跟踪分类）；
-- 目标应用进程的 atrace 事件；
-- `sched` 调度数据与 CPU frequency/idle（频率和空闲状态）；
-- Android 12 及以上的标准应用窗口：FrameTimeline（应用帧与显示帧的时间线），这里不含 `SurfaceView` 独立提交的帧；
-- 需要判断 GPU 时，再加入设备支持的 GPU data source（数据源）。
+用设备自带的 Perfetto 采集时，Android 11 起跟踪服务默认启用；Android 9、10 先确认服务已开启。Android 9 不支持 `--txt`，要用二进制 protobuf 配置。Android 12 之前的非 root 设备建议从标准输入传配置，Android 10 之前若不能直接拉取 trace 文件，可用 `adb shell` 输出文件内容。Android 8 上可以采集 ATrace 事件，不能照搬下面的 FrameTimeline 步骤。
 
-排查 jank frame（卡顿帧）时，我们先在 FrameTimeline 里选中应用 `Actual Timeline` 上的时间片，查看 `Jank Type`，再沿连线找到对应的显示帧。把应用和 SurfaceFlinger 的实际时间线分别与各自的 `Expected Timeline` 对照，就能分开看两个问题：应用有没有按时完成？画面有没有按时送显？
+采集时按设备能力选择：
+
+- `view`、`gfx` 两个 atrace 分类和目标应用的 atrace 事件；
+- `sched` 调度数据与 CPU 频率、空闲状态；
+- Android 12 及以上的标准应用窗口：启用 `android.surfaceflinger.frametimeline`。这里不含 `SurfaceView` 独立提交的帧；
+- 需要判断 GPU 时，再加入设备支持的 GPU 数据源。
+
+有 FrameTimeline 时，在应用的 `Actual Timeline` 选中卡顿帧。同一个 token 对应多个窗口时，用 `Layer Name` 找到目标窗口。看 `On time finish` 和 `Jank Type`，再沿连线找到 SurfaceFlinger 的显示帧，把两边的实际时间线分别与各自的 `Expected Timeline` 对照。应用帧的结束时间取 GPU 完成和提交给 SurfaceFlinger 两者中较晚的时刻，不能拿主线程 `doFrame` 的结束时间代替。
 
 | 观察结果 | 下一步 |
 |---|---|
-| 主线程窗口级 `measure` 很长 | 检查本帧为何调用 `requestLayout()`，再用采样栈或自定义 trace 定位 TextView、Span 或业务解析 |
-| `measure` 正常，主线程的 draw/DisplayList 录制时间长 | 检查大量脏 TextView、复杂 `ReplacementSpan`、阴影或路径文字，以及重复调用的 `invalidate()` |
-| 主线程按时，RenderThread `DrawFrame` 变长 | 区分 Skia 与 GPU 工作、glyph 资源冷启动、其他 View 绘制和 buffer wait（缓冲区等待） |
+| `setText()` 很长，窗口 `measure` 很短或没出现 | 用采样栈区分过滤器、监听器和 `checkForRelayout()` 内的同步重排 |
+| 主线程窗口级 `measure` 很长 | 检查本帧的布局请求和宽度变化，再用采样栈或自定义 trace 定位具体控件 |
+| `Record View#draw()` 很长 | 检查哪些 View 重录了 DisplayList，再查 `ReplacementSpan.draw()`、阴影、路径文字和重复的 `invalidate()` |
+| 录制很短，同步阶段或 RenderThread 的 `DrawFrames <vsyncId>` 很长 | 对照线程状态和 GPU 轨道，区分缓冲区等待、Skia 字形资源准备、其他 View 的绘制和 GPU 工作 |
 | App SurfaceFrame（应用窗口帧）按时，DisplayFrame（显示帧）超时 | 沿 BLAST 缓冲队列、SurfaceFlinger、HWC 和 present（提交显示）继续分析，不能只改文字布局 |
 | 只在首次字体、emoji 或生僻字出现时变慢 | 对比首次运行与缓存已热的运行，检查字体准备、EmojiCompat 初始化和 Skia strike/glyph cache（字形资源缓存） |
 
-窗口级 `measure` 定位不到具体控件时，我们可以在应用可控的位置补少量 trace。下面的标记用于区分业务富文本构造和 `setText()`，不用在每个字符或每个 Span 上打点。
+回到开头那个问题。要知道换字时究竟慢在哪儿，可以在主线程绑定代码里加两处标记。下面是片段，`buildMessageSpans()` 代表业务里的富文本构造函数，`textView` 是目标控件。`Trace.beginSection()` 和 `endSection()` 要在同一线程配对使用。打点本身有开销，不用给每个字符或每个 Span 都打点。
 
 ```kotlin
 Trace.beginSection("messageText/buildSpans")
@@ -360,17 +416,17 @@ val displayText = try {
 
 Trace.beginSection("messageText/setText")
 try {
-    holder.textView.text = displayText
+    textView.text = displayText
 } finally {
     Trace.endSection()
 }
 ```
 
-`buildSpans` 已经超时，问题在内容处理，先修它；它很短而后续窗口级 `measure` 变长，再回头看 Layout、可用宽度和 metrics。自定义 trace 给出的只是 wall time（墙钟时间），线程当时在执行、被抢占还是等待，我们要配合 CPU 采样栈、线程状态和 FrameTimeline 才能判断。
+先对照线程状态看这两段墙钟时间：主线程是在执行、等调度，还是阻塞了？如果 CPU 采样集中在 `buildSpans`，先查富文本构造。如果 `setText` 很长，采样栈里又有 `checkForRelayout()` → `makeNewLayout()`，排版就发生在绑定时。两段都短而后续窗口 `measure` 很长，再看那次测量涉及哪些控件、宽度和字体参数有没有变。
 
 ### 基准测试的对照组
 
-文字缓存可能让一次 warm run 掩盖冷启动成本，所以我们做基准测试时，要靠对照组把变量拆开：
+重复显示同一段文字可能掩盖首次显示的开销。做基准测试时，我们分别控制下面几个变量：
 
 | 维度 | 对照组 |
 |---|---|
@@ -402,7 +458,7 @@ try {
 
 ### 列表滚动时，每个 TextView 都会重走 measure、layout、draw
 
-排查列表滚动时，我们先看 Traversal 依据什么决定工作量：脏标记、`MeasureSpec`（父 View 下发的尺寸约束）和缓存。能复用 DisplayList 的列表项，可能只需改变位置；新 bind、宽度变化或 `requestLayout()` 才可能重建文字 Layout。
+滚动时先看脏标记、`MeasureSpec`（父 View 下发的尺寸约束）和缓存。能复用 DisplayList 的列表项可能只需改变位置。要确认文字有没有重排，既要看绑定时的 `setText()`，也要看后续测量，不能只数 `requestLayout()` 的次数。
 
 ### 单行文本一定使用 BoringLayout
 
@@ -457,6 +513,16 @@ try {
 - [Android Developers：EmojiCompat / emoji2](https://developer.android.com/develop/ui/views/text-and-emoji/emoji2)
 - [AndroidX `AppCompatTextView`](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/appcompat/appcompat/src/main/java/androidx/appcompat/widget/AppCompatTextView.java)
 - [AndroidX `PrecomputedTextCompat`](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/core/core/src/main/java/androidx/core/text/PrecomputedTextCompat.java)
+- [AOSP Android 17：`setText()` 内直接重排与请求布局的分支](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/widget/TextView.java#11770)
+- [AOSP Android 17：`android:singleLine` 的迁移说明](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs.xml#5914)
+- [AOSP Android 17：`ThreadedRenderer` 更新 DisplayList 与同步](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ThreadedRenderer.java#827)
+- [AOSP Android 17：RenderThread 的 `DrawFrames` 标记](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp#89)
+- [AOSP Android 17：公开 API 的引入和弃用版本](https://android.googlesource.com/platform/prebuilts/sdk/+/refs/tags/android-17.0.0_r1/current/public/data/api-versions.xml)
+- [Minikin Android 17：整形缓存的长度阈值](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/include/minikin/Constants.h#28)
+- [AndroidX：`EmojiCompat.process()` 的调用条件](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/emoji2/emoji2/src/main/java/androidx/emoji2/text/EmojiCompat.java#1001)
+- [AndroidX：`EmojiCompatInitializer` 的加载时机](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/emoji2/emoji2/src/main/java/androidx/emoji2/text/EmojiCompatInitializer.java#84)
+- [AndroidX：`TypefaceEmojiRasterizer` 绘制字形](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/emoji2/emoji2/src/main/java/androidx/emoji2/text/TypefaceEmojiRasterizer.java#121)
+- [AndroidX：RecyclerView 局部绑定与完整绑定](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/recyclerview/recyclerview/src/main/java/androidx/recyclerview/widget/RecyclerView.java#8196)
 - [Perfetto：Android system tracing](https://perfetto.dev/docs/learning-more/android)
 - [Perfetto：用 FrameTimeline 关联应用帧和显示帧（Android 17 源码附带文档）](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/frametimeline.md)
 - [Perfetto：ATrace](https://perfetto.dev/docs/data-sources/atrace)
