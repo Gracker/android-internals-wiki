@@ -1,11 +1,13 @@
 ---
-status: finalized
+status: ready-for-review
 title: 文字渲染性能
 chapter: '2.6'
 section: '2.6'
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-24'
-last_source_verified_at: '2026-10-24'
+last_verified: '2026-12-19'
+last_source_verified_at: '2026-12-19'
+verification_scope_note: 2026-12-19 核对了 android-17.0.0_r1 的字体回退、候选断点、连字符编辑与整形缓存键、TextView 显示文本转换及 Perfetto FrameTimeline；其余内容沿用 2026-10-24 的核验记录。
+last_rework_at: '2026-12-19T09:41:39+08:00'
 last_idle_audit_at: '2026-10-24T10:39:20+08:00'
 last_verified_against: AOSP android-17.0.0_r1 frameworks/base + frameworks/minikin + external/harfbuzz_ng + external/skia; AndroidX androidx-main emoji2 + appcompat; Android Developers PrecomputedText + StaticLayout.Builder + emoji2; Perfetto Android system tracing
 confidence: high
@@ -40,6 +42,16 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/include/minikin/LayoutCache.h
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/LayoutCore.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/FontCollection.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/WordBreaker.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/LineBreaker.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/include/minikin/Hyphenator.h
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/frametimeline.md
 - type: aosp
   path: https://android.googlesource.com/platform/external/harfbuzz_ng/+/refs/tags/android-17.0.0_r1/meson.build
 - type: aosp
@@ -164,17 +176,19 @@ flowchart LR
 1. 为每个段落取得或创建 `PrecomputedText.ParagraphInfo`，其中保存 `MeasuredParagraph`；
 2. 把 `MeasuredParagraph` 与当前宽度、缩进、断行策略、hyphenation（自动连字符）、两端对齐等约束交给 `LineBreaker.computeLineBreaks()`。
 
-`StaticLayout` 还要处理 `LeadingMarginSpan`、`LineHeightSpan`、tab、ellipsize、最大行数、行高和每行方向信息。一段长文本慢不慢，字符数说明不了全部：段落数、run（连续采用同类排版属性的文本段）数量、Span 的分布、宽度和断行策略都会改变工作量，字体 fallback（缺字时换用其他字体）也在其列。我们拿到一段慢文本时，先看的就是这些结构因素。
+`StaticLayout` 还要处理 `LeadingMarginSpan`、`LineHeightSpan`、tab、ellipsize、最大行数、行高和每行方向信息。排查长文本的排版耗时，我们先看段落数、run（连续采用同类排版属性的文本段）数量、Span 的分布、可用宽度和断行策略，还要看有没有发生字体 fallback（当前字体缺字时尝试换用其他字体）。即使字符数相同，这些因素也会影响排版的工作量。
 
 ## Minikin：字体选择、整形和断行
 
 Layout 选定之后，排版准备进入 Minikin。这一层做三件事：字体选择、整形和断行；文字慢的问题落到这一层时，我们要把三者的开销分开算，后面的断行和缓存小节会分别展开。`LayoutPiece` 先调用 `FontCollection.itemize()`，按字体覆盖范围把输入拆成若干 font run（采用同一字体匹配结果的连续文本段），再对每个 script run（采用同一文字体系规则的连续文本段）调用 HarfBuzz 的 `hb_shape()`。`android-17.0.0_r1` 中的 `external/harfbuzz_ng` 对应 HarfBuzz 11.4.1。
 
-整形（shaping）把 Unicode 输入映射成 glyph、cluster（共同参与排版的一组字符）、advance（排版推进距离）和 offset（字形偏移）。按“一个 Unicode 对应一个 glyph”来估整形复杂度会走样：连字、组合附加符号、emoji ZWJ（Zero Width Joiner，零宽连接符）序列、variation selector（变体选择符）和字体 fallback（当前字体缺字时换用其他字体）都会改变码点与 glyph 的关系。不同语言文字体系之间也没有固定的开销倍数，所以复杂度这一项，我们以目标字体、真实语料和设备上的实测为准。
+整形（shaping）把 Unicode 输入映射成 glyph、cluster（共同参与排版的一组字符）、advance（排版推进距离）和 offset（字形偏移）。按“一个 Unicode 码点对应一个 glyph”来估整形复杂度会走样：连字、组合附加符号、emoji ZWJ（Zero Width Joiner，零宽连接符）序列、variation selector（变体选择符）和字体 fallback 都会影响码点与 glyph 的对应关系。不同语言文字体系之间也没有固定的开销倍数，所以复杂度这一项，我们以目标字体、真实语料和设备上的实测为准。
 
 ### 断行包含两个阶段
 
-整形给出 glyph 和推进距离之后，剩下的问题是每一行在哪里断开。Minikin 的 `WordBreaker` 先用 ICU break iterator（Unicode 文本边界迭代器）给出候选断点，`LineBreaker` 再按当前宽度和 break strategy（断行策略）从候选里选出实际行断点。CJK（中日韩文字）、泰文、URL、emoji 序列适用的规则各不相同，“CJK 都靠字典查找”的说法只覆盖其中一部分。
+Minikin 的 `WordBreaker` 通常用 ICU break iterator（Unicode 断行迭代器）查找候选断点，再做筛选。比如，ZWJ 后面紧跟 emoji 时，`WordBreaker` 会跳过两者之间的断点。URL 有专门的断行规则，CJK（中日韩文字）和泰文的规则也各不相同，“CJK 都靠字典查找”的说法只覆盖了部分情况。
+
+有了候选断点，`LineBreaker` 再结合整形得到的字形推进距离、当前可用宽度和 break strategy（断行策略），决定每一行在哪里断开。
 
 自动连字符要进入对应的测量路径，前提是断行策略不是 `BREAK_STRATEGY_SIMPLE`，且 hyphenation frequency（自动连字符频率）不是 `NONE`。`TextView` 的注释里还留着一段版本历史：
 
@@ -193,9 +207,11 @@ Layout 选定之后，排版准备进入 Minikin。这一层做三件事：字�
 
 整形结果和字形资源各有自己的缓存，我们先把每个缓存各自复用的对象分清。整形结果缓存在 Minikin 的 `LayoutCache` 里：这是进程内单例的 LRU（Least Recently Used，最近最少使用）缓存，当前最多保存 5000 个条目；待整形的 piece（文本片段）长度达到 128 个 UTF-16 code unit 时，会绕过这层缓存直接计算。
 
-缓存键里装了大量排版参数：文字上下文与 range（范围）、font collection ID（字体集合标识）、字号、scale/skew（缩放与倾斜）、letter/word spacing（字距与词距）、locale（语言区域）、方向、font feature（字体特性）、variation settings（可变字体轴设置）和 hyphen edit（连字符边界状态）都在其中。可用宽度恰恰不在键里，我们由此得出三条实用判断：
+缓存键包括文字上下文与 range（范围）、font collection ID（字体集合标识）、字号、scale/skew（缩放与倾斜）、letter/word spacing（字距与词距）、locale（语言区域）、方向、font feature（字体特性）和 variation settings（可变字体轴设置）。
 
-- 宽度变化通常会让 `StaticLayout` 重新断行，但相同 shaping piece 仍可能命中 Minikin 缓存；
+可用宽度本身不在键里，但 Minikin 会把行首和行尾的 hyphen edit（断词时对文本所做的编辑）分别记入缓存键。排查整形结果能否复用时，我们要区分这几种情况：
+
+- 宽度变化通常会让 `StaticLayout` 重新断行，但相同的 shaping piece 仍可能命中 Minikin 缓存。如果同一片段原先不用改动，现在要在行尾补一个连字符，缓存键就变了；
 - 文本、字体、locale、方向或 variation settings 改变，会形成不同的缓存键；
 - 两条业务文本只有局部字词相同时未必共享缓存，因为键里还包含传入的文字上下文和 range。
 
@@ -294,7 +310,7 @@ AndroidX 的 `AppCompatTextView.setTextFuture()` 会在 `onMeasure()` 中调用 
 5. 对长文本使用预计算，并让任务在 item measure 前完成；
 6. 把字体下载、Typeface 创建和大段文本解析移出首个需要显示它们的帧。
 
-`TextView.setText()` 除了保存引用，还可能执行 filter、listener（监听器）通知、spannable/watcher（富文本变化监听）处理、auto-link（自动识别链接）和 transformation（文本转换），并通过 `checkForRelayout()` 立即重建内部 Layout 或申请新的 View layout。应用层能守住的一条是：相同内容不再重复设置。
+`TextView.setText()` 除了保存引用，还可能执行 filter、通知 listener（监听器）、处理 spannable/watcher（富文本变化监听）和 auto-link（自动识别链接）。如果配置了 transformation，排版用的就是转换后的显示文本。已有 Layout 时，`TextView` 会通过 `checkForRelayout()` 判断是否要立即重建文字 Layout、请求 View 重新布局。列表项的内容没变，就别重复调用 `setText()`。
 
 ### `includeFontPadding` 与 glyph bounds（字形边界）选项
 
@@ -319,10 +335,10 @@ Minikin 的 `Font.cpp` 会缓存调整过的 HarfBuzz font 和 typeface；variat
 - `view`、`gfx` atrace category（Android 用户态跟踪分类）；
 - 目标应用进程的 atrace 事件；
 - `sched` 调度数据与 CPU frequency/idle（频率和空闲状态）；
-- FrameTimeline（应用帧与显示帧的时间线）；
+- Android 12 及以上的标准应用窗口：FrameTimeline（应用帧与显示帧的时间线），这里不含 `SurfaceView` 独立提交的帧；
 - 需要判断 GPU 时，再加入设备支持的 GPU data source（数据源）。
 
-我们先用 FrameTimeline（关联应用帧与显示帧的时间线）锁定 jank frame（超过截止时间的帧），再按以下顺序判断：
+排查 jank frame（卡顿帧）时，我们先在 FrameTimeline 里选中应用 `Actual Timeline` 上的时间片，查看 `Jank Type`，再沿连线找到对应的显示帧。把应用和 SurfaceFlinger 的实际时间线分别与各自的 `Expected Timeline` 对照，就能分开看两个问题：应用有没有按时完成？画面有没有按时送显？
 
 | 观察结果 | 下一步 |
 |---|---|
@@ -430,6 +446,9 @@ try {
 - [Minikin Android 17 `LayoutCache`](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/include/minikin/LayoutCache.h)
 - [Minikin Android 17 `LayoutCore`](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/LayoutCore.cpp)
 - [Minikin Android 17 `WordBreaker`](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/WordBreaker.cpp)
+- [Minikin Android 17：断行策略与可用宽度](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/LineBreaker.cpp#24)
+- [Minikin Android 17：行首和行尾的连字符编辑](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/include/minikin/Hyphenator.h#69)
+- [Minikin Android 17：字体回退与字符覆盖范围](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/FontCollection.cpp#410)
 - [Minikin Android 17 `Font`](https://android.googlesource.com/platform/frameworks/minikin/+/refs/tags/android-17.0.0_r1/libs/minikin/Font.cpp)
 - [HarfBuzz Android 17 snapshot](https://android.googlesource.com/platform/external/harfbuzz_ng/+/refs/tags/android-17.0.0_r1/meson.build)
 - [Skia Android 17 `StrikeCache`](https://android.googlesource.com/platform/external/skia/+/refs/tags/android-17.0.0_r1/src/text/gpu/StrikeCache.cpp)
@@ -439,4 +458,5 @@ try {
 - [AndroidX `AppCompatTextView`](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/appcompat/appcompat/src/main/java/androidx/appcompat/widget/AppCompatTextView.java)
 - [AndroidX `PrecomputedTextCompat`](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/core/core/src/main/java/androidx/core/text/PrecomputedTextCompat.java)
 - [Perfetto：Android system tracing](https://perfetto.dev/docs/learning-more/android)
+- [Perfetto：用 FrameTimeline 关联应用帧和显示帧（Android 17 源码附带文档）](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/frametimeline.md)
 - [Perfetto：ATrace](https://perfetto.dev/docs/data-sources/atrace)
