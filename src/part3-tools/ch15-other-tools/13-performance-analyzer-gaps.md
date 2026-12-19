@@ -2,7 +2,7 @@
 title: Android Performance Analyzer 与 GAPS：性能追踪与目标可达性
 chapter: '15.13'
 section: '15.13'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)（APA System Profiler 要求受支持的 Android 12+ 设备；平台源码说明以 Android 17 为锚点）
 tags:
 - 工具使用
@@ -19,7 +19,7 @@ last_verified_against: APA System Profiler Quickstart, recording and trace-data 
 last_idle_audit_at: '2026-11-26T22:40:52+08:00'
 confidence: medium
 last_deep_review_at: '2026-07-26T20:36:00+08:00'
-last_rework_at: '2026-07-26T21:35:26+08:00'
+last_rework_at: '2026-12-19T17:40:10+08:00'
 sources:
 - type: official
   path: https://developer.android.com/android-performance-analyzer
@@ -283,7 +283,7 @@ APA `1.0.0-Stable` 已内置分析代理与 `android-profiler` skill，也可通
 - GPU slice 可用时，它比 counter 更适合估算 GPU frame time；
 - GPU slice 缺失时，可以用 GPU utilization（利用率）、instruction（指令活动）或 queue counter 的周期模式估算出大致范围，但精度较低；
 - 一帧可能包含多次 Vulkan submission，应使用 Vulkan Events 与 `submission_id` 关联同一帧的 GPU 工作；
-- Actual Timeline 的 jank（卡顿帧） slice（卡顿帧区间）、SurfaceFlinger On Display 和 expected/actual present（预期/实际显示时间）用来确认用户是否晚看到这一帧。
+- 在 Actual Timeline 上选中 jank（卡顿帧）对应的 slice，再对照 SurfaceFlinger 的 On Display 轨道和 expected/actual present（预期/实际显示时间），判断这一帧是否延迟显示。
 
 Perfetto 的 FrameTimeline 指南要求 Android 12 及以上，并仍注明 SurfaceView 暂不支持。所以分析 Vulkan 或游戏时，我们先用目标 layer 名称、`surface_frame_token` 和 `display_frame_token` 确认目标 surface 的帧已经进入 trace，再去关联 expected/actual 与 SurfaceFlinger；Android 版本达标，或者进程下挂着 Actual Timeline，都还确认不了这层覆盖。反过来，这条提示也说明不了所有 Android 17 构建都缺少支持。缺少目标帧时，我们继续使用 GPU queue、buffer/fence 和呈现侧的记录，并记下缺失的数据。
 
@@ -338,7 +338,7 @@ Java/Kotlin 对象增长、GC（垃圾回收）与调用栈，交给 Android Stu
 
 Battery Historian 可用于查看已有的历史报告，但官方已明确提示它不再积极维护，并建议尽可能改用 system tracing、Macrobenchmark power metric 或 Power Profiler。选择替代工具时仍需核对设备支持和测试时长，短时 trace 顶替不了长时间离线功耗实验。
 
-表中几个工具我们先认一下。要看 WindowManager 与 SurfaceFlinger 的状态，用 Winscope；要跑可重复的基准测试，用 Macrobenchmark（Jetpack 的可重复性能测试框架）。CI（Continuous Integration）是持续集成流水线，`ProfilingManager` 是面向真实用户设备采集脱敏 profile 的 Android API，statsd 是 Android 系统统计守护进程。它们各管一段，本地 system trace 的交互分析主要交给 APA。
+我们用 Winscope 查看 WindowManager 与 SurfaceFlinger 的状态，用 Macrobenchmark 跑可重复的基准测试。CI（Continuous Integration）是持续集成流水线，`ProfilingManager` 是面向真实用户设备采集脱敏 profile 的 Android API，statsd 是 Android 系统统计守护进程。它们各管一段，本地 system trace 的交互分析主要交给 APA。
 
 官方仍推荐 APA 做 system profiling；AGI Frame Profiler、Android Studio Profiler、Perfetto CLI、Trace Processor 也都还没有停用的说法。
 
