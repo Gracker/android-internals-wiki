@@ -7806,6 +7806,46 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "https://juejin.cn/post/7718207197440507913",
+      "title": "[掘金Android]",
+      "summary": "Dart VM 提案 #65170 给 Embedder 提供 Dart_VisitLiveObjectGraph，Release 构建可遍历存活对象/引用/GC Roots 并流式输出 Heap Graph；#65169 采样回调取原始 PC 栈，#65171 输出 AOT Build ID 供符号化；目标是写进 Android Perfetto，配合 ProfilingManager 在真实设备定位 OOM。约束了快照内存成本，避免抓快照先 OOM。",
+      "chapter": "ch04",
+      "processed_at": "2026-12-20T06:20:57.231638+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization 2.md",
+      "route_confidence": 24,
+      "route_terms": [
+        "dart",
+        "heap",
+        "graph",
+        "perfetto",
+        "juejin.cn",
+        "sdk"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-20-77182071-Android 17 QPR2 解读，看.md",
+      "title": "[技术文章] Android 17 QPR2 解读，看下谷歌还有什么花活Google 正式推了 Android 17 QPR2 到了",
+      "summary": "> 发布时间: 2026-12-12T12:55:59.000Z > 原文链接: https://juejin.cn/post/7718207197440507913 2026-12-12 900 阅读7分钟 Google 正式推了 Android 17 QPR2 到了 AOSP，对应的是 SDK 37.2，这次还是又整了不少好东西，比如： App 可以自己定义内存预算...",
+      "chapter": "ch04",
+      "processed_at": "2026-12-20T06:20:57.231638+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization.md",
+      "route_confidence": 24,
+      "route_terms": [
+        "google",
+        "t12",
+        "juejin.cn",
+        "aosp",
+        "sdk",
+        "app"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
