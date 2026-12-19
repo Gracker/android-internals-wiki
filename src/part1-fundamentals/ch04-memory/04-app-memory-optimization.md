@@ -1,14 +1,14 @@
 ---
-status: finalized
+status: ready-for-review
 title: App 内存优化与诊断
 section: '4.4'
 chapter: '4.4'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-11-29'
-last_source_verified_at: '2026-11-29'
-verification_scope_note: '2026-11-29 通读全篇，核对 Bitmap 与缓存所有权、ART/Dart 与 Flutter 原型、trim 分发、Debug 口径、原生工具、Compose、线上诊断、16 KB 与 PSS/card 边界；已执行主机侧采样函数和 Perfetto 配置检查，未做 Android 设备、Sanitizer 或 16 KB APK 测试。'
+last_source_verified_at: '2026-12-20'
+verification_scope_note: '2026-12-20 通读全篇，核对 r1 的 MemoryLimiter、memcg、超限退出路径和应用预算的版本边界，复查 Bitmap、trim、原生工具、Profiling、16 KB、Compose 与 Dart 采样资料。2026-11-29 已执行主机侧采样函数和 Perfetto 配置检查。未做设备超限、进程终止、Sanitizer 或 16 KB APK 测试。'
 last_review_finalize_at: '2026-11-29T12:20:19+08:00'
-last_body_apply_at: '2026-11-29T07:17:39+08:00'
+last_body_apply_at: '2026-12-20T07:26:24+08:00'
 last_rework_at: '2026-11-29T09:41:11+08:00'
 last_idle_audit_at: '2026-11-04T14:40:19+08:00'
 last_verified_against: AOSP android-17.0.0_r1; kernel android17-6.18; Perfetto and Android Developers guidance; Flutter PR 197182 prototype and pinned Dart API
@@ -88,6 +88,30 @@ sources:
   path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/sys_stats/sys_stats_config.proto
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java
+- type: article
+  path: https://juejin.cn/post/7718207197440507913
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/api/current.txt
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/heads/android17-6.18/Documentation/admin-guide/cgroup-v2.rst
+- type: official
+  path: https://developer.android.com/topic/performance/memory/guide/concepts
+- type: official
+  path: https://developer.android.com/topic/performance/memory/app-memory-budgets
+- type: official
+  path: https://developer.android.com/reference/android/app/ApplicationExitInfo
+- type: official
+  path: https://developer.android.com/ndk/guides/wrap-script
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-8.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java
 tags:
   - lru-cache
   - cache-pollution
@@ -193,7 +217,7 @@ ART 的垃圾收集器和代际策略随版本、设备配置与运行状态变�
 - 分配速率、存活对象数量与回收后基线；
 - 60 Hz、90 Hz、120 Hz 等目标刷新率下的业务负载。
 
-120 Hz 的帧间隔约为 8.33 ms，60 Hz 约为 16.67 ms。刷新率越高，每帧可用时间越短，同样时长的暂停占的比例就越大。是否掉帧，还取决于该帧的其他工作、线程调度和设备性能，所以固定的“3 ms GC 黄金线”缺少跨设备依据。
+120 Hz 的帧间隔约为 8.33 ms，60 Hz 约为 16.67 ms。刷新率越高，同样时长的暂停占一帧的比例就越大。是否掉帧，还取决于该帧的其他工作、线程调度和设备性能，不能给所有设备划一条固定的 GC 耗时线。
 
 判断 GC 是否干扰了帧执行，我们先用可用的帧时序记录找问题帧（Android 12+ 可用 FrameTimeline，但需注意 SurfaceView 覆盖限制），再检查主线程暂停、分配等待与 CPU 调度。GC 时间重叠只是调查入口，因果结论要落在这些检查上。
 
@@ -226,7 +250,7 @@ Bitmap 像素数据所在位置经历过三段变化：
 | Android 3.0～7.1 / API 11～25 | Dalvik/ART 堆 | 像素数据计入受管理堆 |
 | Android 8.0 / API 26 及以后 | 原生内存 | 平台通过 `NativeAllocationRegistry` 把原生分配压力反馈给运行时 |
 
-API 26+ 的像素数据离开了 Java 堆，但仍在进程内存限制之内：Bitmap 照样增加物理内存压力，原生分配注册也会影响 ART 的回收决策，分配失败仍可能表现为 `OutOfMemoryError`。所以排查时，Java、原生堆、图形内存、`memtrack` 和 DMA-BUF 要一起看。
+从 API 26 起，普通软件 Bitmap 的像素通常分配在原生堆上。平台把原生分配登记给运行时，仍会影响 ART 的回收决策，分配失败也可能表现为 `OutOfMemoryError`。硬件 Bitmap 的像素由图形缓冲区承载，不能把所有 Bitmap 都算进同一个进程内存限额。排查时还得看图形内存、`memtrack` 和 DMA-BUF。[已验证: `Bitmap.java` 154～191 行、Android Developers《Optimize bitmap memory》中的 Heap versus graphics and shared buffers]
 
 ### `inSampleSize` 与解码尺寸
 
@@ -456,7 +480,7 @@ adb shell monkey -p com.example.app 1
 adb logcat -d -s libc:I
 ```
 
-README 给出的系统级绕过涉及修改 Zygote 配置并重启 Android 运行环境，会中断其他应用，不适合作为普通应用排查的默认步骤。包装属性未生效时，可优先考虑可调试构建的 `wrap.sh` 或 heapprofd；API 26+ 非 root 设备的 malloc debug 接入应按官方 `wrap.sh` 指南配置。
+README 给出的系统级绕过要修改 Zygote 配置并重启 Android 运行环境，会中断其他应用。非 root 设备上，给可调试 APK 打包 `wrap.sh` 时要注意版本：bionic README 写的是 API 26 起，Android 8.0 的 `ActivityManagerService` 也有查找脚本的代码，但 NDK 的 `wrap.sh` 指南只承诺支持 API 27 起的系统。在 API 26 上要单独确认脚本有没有执行、malloc debug 有没有启用。[已验证: bionic `malloc_debug/README.md` 732～744 行、[Android 8.0 的启动代码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-8.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#3875)、[NDK Wrap shell script](https://developer.android.com/ndk/guides/wrap-script)]
 
 复现问题后，可以让 `dumpsys meminfo` 搜出从已知根引用不到的原生内存块：
 
@@ -535,11 +559,11 @@ Flutter 应用还要单独看 Dart 堆。Dart 对象由 Dart VM 管理，默认�
 
 ## `onTrimMemory`
 
-系统把内存压力通知到应用时，靠的是 `onTrimMemory` 回调；级别不同，该释放的东西也不同。这一节我们先看级别在版本间的变化，再看分发路径与响应策略。
+音乐还在播放，播放器界面却已经不可见了。这时收到 `TRIM_MEMORY_UI_HIDDEN`，可以少缓存几张大封面，播放本身还得继续。这个回调告诉我们的是 UI 状态，不能据此判断进程超过了内存限额。[已验证: `ComponentCallbacks2.java` 37～53、118～124 行]
 
 ### 回调级别的版本变化
 
-`ComponentCallbacks2` 的内存整理级别（trim level）历经多次版本变化。Android 14 / API 34 起，平台不再向应用发送这些已废弃级别：
+在 Android 14～17（API 34～37）上，平台不再向应用发送以下级别。`android-17.0.0_r1` 的 `ComponentCallbacks2` 把它们标为已废弃。[已验证: `ComponentCallbacks2.java` 91～161 行]
 
 - `TRIM_MEMORY_RUNNING_MODERATE`（5）
 - `TRIM_MEMORY_RUNNING_LOW`（10）
@@ -569,13 +593,14 @@ Flutter 应用还要单独看 Dart 堆。Dart 对象由 Dart VM 管理，默认�
 
 ### 推荐响应策略
 
-以下实现只依赖 Android 14+ 仍投递的级别：
+下面是 `Application` 子类的回调片段。先调 `super.onTrimMemory(level)`，让 `Application` 把通知转给已注册的回调。示例里的预取队列和缓存由应用管理，`imageCache` 是覆写了 `sizeOf()`、按字节计量的 `android.util.LruCache`。`trimToSize()` 会把当前占用降到 `backgroundLimitBytes` 以内，不改变后续写入时的容量上限。[已验证: `Application.java` 298～299 行、`ComponentCallbacks2.java` 55～71 行、`LruCache.java` 97～105、191～225、301～310 行]
 
 ```kotlin
 override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
     when {
         level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
-            imageCache.trimTo(backgroundLimitBytes)
+            imageCache.trimToSize(backgroundLimitBytes)
             decodedDocumentCache.clear()
         }
         level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
@@ -649,7 +674,7 @@ Compose 改变了 UI 对象的组织方式，生命周期和所有权原则照�
 
 ## 大型应用的内存预算
 
-固定的“核心 30%、业务 40%、缓存 20%、预留 10%”缺少设备和场景依据。更可用的预算来自重复测试。
+刷完图片列表，应用退到后台，只剩同步任务在跑。刚才滚动时用的图片还要缓存多少？按固定比例分内存，回答不了这个问题。我们可以试着缩小缓存，测两件事：在后台省了多少内存，回到列表又要多解码多少张图。[来源: [恋猫de小郭的前后台切换示例](https://juejin.cn/post/7718207197440507913)；`ComponentCallbacks2.java` 49～53 行]
 
 ### 建立设备与场景分组
 
@@ -676,6 +701,18 @@ val javaHeadroom = runtime.maxMemory() - javaUsed
 ```
 
 Bitmap、DMA-BUF 或原生堆还剩多少空间，这套计算看不到；缓存上限要同时参考设备档位、业务峰值和系统回收信号，并为突发分配留出经过压力测试的余量。
+
+### `MemoryLimiter` 限制的是哪部分内存？
+
+图片缓存没超出业务定的上限，为什么退到后台还会触发回收？在 `android-17.0.0_r1` 上，系统启用 `MemoryLimiter` 后，会按进程状态选取限额。以刚才的播放器为例，如果进程状态从 `TOP` 变成 `FOREGROUND_SERVICE`，系统就改用 `notVisible` 这组限额。服务名字里有“前台”，进程却不再按 `visible` 计算。[已验证: `MemoryLimiter.java` 574～614、1025～1068、1170～1181 行]
+
+应用自己设预算还要看小版本。清单里的 `<memory-budget>` 和 `MemoryBudgetManager` 都不属于 r1 的公开接口，官方标注的起点是 Android 17 QPR2（SDK 37.2）。[来源: Android Developers《Set app memory budgets》；已验证: r1 `core/api/current.txt`、`attrs_manifest.xml`]
+
+系统按内存控制组（memcg）统计用量。比如，应用读过一批文件，即使没把它们映射到进程地址空间，归到这个组的文件缓存也会计入 `memory.current`。硬件 Bitmap 的图形缓冲区通常又不计入应用的 memcg。拿预算减去 `dumpsys meminfo` 的 `TOTAL PSS` 或 Flutter DevTools 里的 Dart 堆大小，都算不出还剩多少额度。[已验证: Android Developers《Fundamental concepts》memcg 一节、Flutter DevTools Memory]
+
+`memory.high` 是软阈值。超过它，内核就可能让分配内存的线程慢下来，参与本组的直接回收。即使整机内存还够用，也可能发生这种回收。越过这条线本身不会触发内核 OOM killer。[已验证: r1 `com_android_server_am_MemoryLimiter.cpp` 的 `setLimit()`；内核 `cgroup-v2.rst` 1355～1366、1490～1496 行]
+
+在测试机上，先用 `adb shell am memory-limiter status` 看系统有没有启用限制。r1 的输出可能是 `disabled`；启用时，`limits`、`monitoring` 和 `killing` 分别表示是否设置限额、监测超限、允许终止进程。能读取目标进程的 cgroup 文件时，滚动列表、退到后台、回到列表各读一次 `memory.events`，比较 `high` 计数的增量。它记录的是越过阈值后发生的节流和直接回收次数。要查回到列表时的卡顿，再把这段时间和帧耗时、图片解码记录对齐。[已验证: `ActivityManagerShellCommand.runMemoryLimiter()`、`MemoryLimiter.dump()`、内核 `cgroup-v2.rst` 的 `memory.events`]
 
 ### 采样成本与指标解释
 
@@ -737,7 +774,11 @@ Android 11 / API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` �
 
 PSS/RSS 值可能为 0，也不保证等于死亡瞬间峰值。应先用 `ActivityManager.isLowMemoryKillReportSupported()` 检查设备是否支持低内存原因上报：支持时，`REASON_LOW_MEMORY` 表示系统按低内存原因记录了退出；不支持时，内存压力终止可能只显示 `REASON_SIGNALED`，且 `getStatus()` 为 `SIGKILL`。其他终止也可能使用 `SIGKILL`，把这类记录全算成低内存终止会高估问题，仍要结合设备内存档位、业务场景和系统侧记录来分析。
 
-Android vitals 的用户可感知低内存终止率适合观察整体影响。它能指出问题规模。我们要定位具体个案，仍要依靠可复现路径、退出信息和内存采样。
+如果 `getReason()` 返回 `REASON_OTHER`，`getDescription()` 里又有 `MemoryLimiter:AnonSwap`，该怎么查？在 `android-17.0.0_r1` 上，`MemoryLimiter` 监测到 `memory.high` 事件后，还会从 `memory.stat` 读出 `anon` 和 `shmem`，再加上 `memory.swap.current` 的读数。只有三项之和超过对应阈值，才会触发 `anon+swap` 事件。系统随后发出一条延迟消息，处理消息时还会检查是否允许终止进程。[已验证: `com_android_server_am_MemoryLimiter.cpp` 的 `anonMetric()`、`testAnonSwap()`、`handle_timeout()`；`MemoryLimiter.java` 512～519、799～836 行]
+
+r1 没有公开的 `REASON_MEMORY_LIMITER`。沿这条路径终止进程时，`ActivityManagerService.killPids()` 传给 `killLocked()` 的原因码是 `REASON_OTHER`。能拿到系统日志的话，按 PID 和退出时间往前找 `MemoryLimiter` 的 `onLimitExceeded` 记录，核对 `type=anon+swap`。说明文本可能为空，格式也不固定，`MemoryLimiter:AnonSwap` 只适合作为排查线索。不要把 `REASON_OTHER` 整类计入低内存终止率。[来源: 掘金 7718207197440507913「启动和进程退出原因更细分了」；已验证: r1 `core/api/current.txt`、`MemoryLimiter.java` 774～779 行、`ActivityManagerService.java` 9375～9386 行、`ApplicationExitInfo.java` 952～975 行]
+
+Android vitals 的用户可感知低内存终止率适合估计整体影响。定位个案仍要结合复现路径、退出信息和内存采样。
 
 ### `ProfilingManager`
 
@@ -746,7 +787,7 @@ Android 15 / API 35 引入 `ProfilingManager`，应用可以请求由系统管�
 - `TRIGGER_TYPE_OOM`：应用注册触发器后，发生未捕获的 `OutOfMemoryError` 可触发 Java 堆转储；自定义 `UncaughtExceptionHandler` 必须继续调用默认处理器；
 - `TRIGGER_TYPE_ANOMALY`：由系统检测异常并触发相应的诊断产物；同一 UID 下多个包都注册该触发器时，部分异常可能不提供产物。
 
-接入系统触发采集时，我们要先通过 `addProfilingTriggers()` 注册所需触发器，再通过 `registerForAllProfilingResults()` 注册全局 listener 及其 executor。系统触发的结果只投递给这类全局监听器，单次 `requestProfiling()` 的 listener 收不到它们。Android 17 基线中的触发器还受功能开关与服务支持约束，注册不保证每次事件都有产物。该能力受系统策略、速率限制和用户构建条件约束，接入时要记录注册情况、请求结果、回调状态、文件上传策略和隐私方面的约束。
+接入时，用 `addProfilingTriggers()` 注册所需触发器，用 `registerForAllProfilingResults()` 注册全局监听器并指定 executor。系统触发的结果只投递给全局监听器，单次 `requestProfiling()` 的监听器收不到。即使注册成功，能否拿到文件仍受功能开关、服务支持、构建类型和系统限流策略影响。排查时要记录注册情况、请求结果和回调状态，上传前还要检查文件内容与隐私要求。[已验证: `ProfilingManager.java` 640～667 行、`ProfilingTrigger.java` 85～115 行]
 
 ### 从现象选择工具
 
@@ -828,7 +869,7 @@ API 26+ 的像素位于原生侧，平台仍会登记这部分分配，进程也
 
 ### `onTrimMemory` 的通知语义
 
-Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，系统可以直接终止缓存进程。内存缩减回调只负责快速释放可重建资源，状态保存仍要遵守正常生命周期。
+Android 14～17 向应用投递的公开级别只有 `UI_HIDDEN` 和 `BACKGROUND`。系统可以直接终止缓存进程，不能等到收到回调才保存状态。回调里只做能快速完成的清理，释放可以重建的资源。[已验证: `ComponentCallbacks2.java` 37～69、91～161 行]
 
 ### `largeHeap` 的适用条件
 
@@ -873,13 +914,18 @@ Android 14+ 只保留 `UI_HIDDEN` 和 `BACKGROUND` 两个公开投递级别，�
 - [ProfilingManager，640～667 行](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#640)与 [ProfilingTrigger，85～115 行](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java#85)：触发器注册、全局结果监听和 OOM/ANOMALY 条件。
 - [ProcessStatsConfig，48～69 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/process_stats/process_stats_config.proto#48)与 [SysStatsConfig，23～81 行](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/sys_stats/sys_stats_config.proto#23)：进程轮询、`smaps_rollup` 权限与系统计数器配置。
 - [ART CardTable，45～55 行](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/accounting/card_table.h#45)：引用写屏障与 `kCardShift = 10`。
-- [MemoryLimiter，72～99、296～305 行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#72)：进程内存限制的统计域与启用开关。
+- [MemoryLimiter.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#574)：进程状态与限额；[超限回调](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#774)与[状态输出](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#891)。
+- [MemoryLimiter JNI](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#442)：`memory.high`、`memory.swap.max` 与 `anon+swap` 的计算和判断；[ActivityManagerShellCommand](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#4876)：`status` 入口。
+- [ActivityManagerService.killPids()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#9375) 与 [ApplicationExitInfo.getDescription()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#952)：退出原因码与说明文本的区别。
+- [公开 API 签名](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/api/current.txt#5505)与[清单属性定义](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml)：核对 r1 能用的接口。
 
 以上源码均按 `android-17.0.0_r1` 核查。
 
 ### 官方文档
 
 - [Memory overview](https://developer.android.com/topic/performance/memory)
+- [Fundamental concepts：memcg](https://developer.android.com/topic/performance/memory/guide/concepts#memcg) 与 [Android 内核 cgroup v2 文档](https://android.googlesource.com/kernel/common/+/refs/heads/android17-6.18/Documentation/admin-guide/cgroup-v2.rst#1355)：文件缓存、交换空间、软阈值与直接回收计数。
+- [Set app memory budgets](https://developer.android.com/topic/performance/memory/app-memory-budgets)：清单声明和运行时接口的适用版本。
 - [Manage your app's memory](https://developer.android.com/topic/performance/memory/manage-app-memory)：对象池的同步、状态清理和存活集成本。
 - [Manage Bitmap memory](https://developer.android.com/topic/performance/graphics/manage-memory)
 - [BitmapFactory.Options.inBitmap](https://developer.android.com/reference/android/graphics/BitmapFactory.Options#inBitmap)
