@@ -122,7 +122,7 @@ related_chapters:
 1. 本帧为什么需要重新排版或重录文字？
 2. 最早超时的是主线程、RenderThread 与 GPU，还是后续窗口显示链路？
 
-比如，列表项换了一段文字，trace 里 `setText()` 很长，后面却没有对应的 `TextView.onMeasure()`。这时就能排除排版开销吗？不能。宽度固定时，`TextView` 可能在 `setText()` 返回之前就排好了版。反过来，RenderThread 上有文字绘制开销，也不能据此断定主线程重新做了文字整形（shaping）。
+比如，列表项换了一段文字，trace 里 `setText()` 很长，后面却没有对应的 `TextView.onMeasure()`。这时排版开销就排除掉了吗？未必：宽度固定时，`TextView` 可能在 `setText()` 返回之前就排好了版。反过来，RenderThread 上有文字绘制开销时，主线程是否重新做了文字整形（shaping）要另行确认。
 
 下面以 Android 17（`android-17.0.0_r1`）的硬件加速 View 窗口为例。内部方法、缓存容量和 trace 名称按这个版本解读，公开 API 的起始版本另行标注。
 
@@ -165,11 +165,11 @@ flowchart LR
 
 看一个常见的例子：列表标题宽高固定，扣掉内边距后还有空间，没有 hint（提示文字），也没开跑马灯。`checkForRelayout()` 会按原宽度直接调用 `makeNewLayout()`。这条分支可以在 `autoSizeText()` 和 `invalidate()` 后返回，无须再为这次换字调用 `requestLayout()`。如果高度随内容变化，排完发现高度变了，仍可能再请求 View 布局。
 
-反过来，看到 `requestLayout()` 也不能断定文字 Layout 重建了。`ViewRootImpl.performTraversals()` 处理窗口的布局请求，`View.measure()` 还要看尺寸约束和测量缓存。即使进了 `TextView.onMeasure()`，已有布局仍可能满足要求。滚动时如果只是列表项的位置变了，连 DisplayList 也可能复用。
+反过来，看到 `requestLayout()`，文字 Layout 是否重建还要结合后面的测量来判断。`ViewRootImpl.performTraversals()` 处理窗口的布局请求，`View.measure()` 还要看尺寸约束和测量缓存。即使进了 `TextView.onMeasure()`，已有布局仍可能满足要求。滚动时如果只是列表项的位置变了，连 DisplayList 也可能复用。
 
 ## `TextView` 怎样选择 Layout
 
-一段文本最终交给哪个 Layout 排版，`TextView` 有一套固定的判断顺序。`TextView.makeNewLayout()` 最终调用 `makeSingleLayout()`：先看文本是否需要 `DynamicLayout`；其余文本由 `BoringLayout.isBoring()` 做资格检查，资格和宽度条件都通过时用 `BoringLayout`，否则用 `StaticLayout`。常见的“单行用 Boring、多行用 Static、EditText 用 Dynamic”只是这条顺序的粗略概括。我们评估文字测量成本前，先要弄清目标文本实际落在哪条路径上。
+要评估一段文字的测量成本，我们先要弄清它实际落在哪条排版路径上。一段文本最终交给哪个 Layout，`TextView` 有一套固定的判断顺序：`TextView.makeNewLayout()` 最终调用 `makeSingleLayout()`，先看文本是否需要 `DynamicLayout`；其余文本由 `BoringLayout.isBoring()` 做资格检查，资格和宽度条件都通过时用 `BoringLayout`，否则用 `StaticLayout`。常见的“单行用 Boring、多行用 Static、EditText 用 Dynamic”只是这条顺序的粗略概括。
 
 ### `DynamicLayout`：面向可变或可选择文本
 
@@ -178,7 +178,7 @@ flowchart LR
 - 文本可选择；
 - `mSpannable` 非空，并且当前文本没有以 `PrecomputedText` 形式保存。
 
-可选择的普通 `TextView` 也可能走这条路。`DynamicLayout.reflow()` 会把修改范围扩到段落边界，遇到 `WrapTogetherSpan` 还可能继续往外扩，排完再更新供硬件加速绘制使用的文本分块。所以改一个字不必重排全文，但如果全文只有一个长段落，改一个字也可能要重排整段。
+可选择的普通 `TextView` 也可能走这条路。`DynamicLayout.reflow()` 会把修改范围扩到所在段落的起点和终点，遇到 `WrapTogetherSpan` 还可能继续往外扩，排完再更新供硬件加速绘制使用的文本分块。所以改一个字不必重排全文，但如果全文只有一个长段落，改一个字也可能要重排整段。
 
 ### `BoringLayout` 的资格条件
 
@@ -189,13 +189,13 @@ flowchart LR
 - 按 text-direction heuristic（文本方向判断规则）判定为 RTL（从右向左）的整段文本；
 - 任意 `ParagraphStyle`。
 
-`CharacterStyle` 未必让 `isBoring()` 失败。通过检查后，还要看两个宽度：文字宽度不能超过排版宽度 `wantWidth`；如果只超过了省略宽度 `ellipsisWidth`，允许 ellipsize（截断并显示省略号）时仍可用 `BoringLayout`。启用横向滚动后，`wantWidth` 可能远大于控件的可见宽度。
+`CharacterStyle` 未必让 `isBoring()` 失败。通过检查后，还要看两个宽度：文字宽度不超过排版宽度 `wantWidth`；如果只超过了省略宽度 `ellipsisWidth`，允许 ellipsize（截断并显示省略号）时仍可用 `BoringLayout`。启用横向滚动后，`wantWidth` 可能远大于控件的可见宽度。
 
-`maxLines = 1` 只限制最大行数。`setSingleLine(true)` 还会启用横向滚动，安装 `SingleLineTransformationMethod`，把换行符显示为空格、回车符替换为不可见的 `U+FEFF`。所以原文里有换行符，显示文本里未必还有。要确认实际走了哪条路，等布局完成后再看 `textView.layout?.javaClass?.simpleName`；刚改完文字或宽度时，`getLayout()` 可能返回 `null`。
+`maxLines = 1` 只限制最大行数。`setSingleLine(true)` 还会启用横向滚动，安装 `SingleLineTransformationMethod`，把换行符显示为空格、回车符替换为不可见的 `U+FEFF`。所以原文里有换行符，显示文本里未必还有。我们要确认实际走了哪条路，等布局完成后再看 `textView.layout?.javaClass?.simpleName`；刚改完文字或宽度时，`getLayout()` 可能返回 `null`。
 
 XML 属性 `android:singleLine` 从 API 15 起已弃用。静态文本用 `android:maxLines` 限制行数，可编辑文本用 `android:inputType` 中的 `textMultiLine` 标志控制多行输入。两者同时指定时，`inputType` 的标志优先于 `singleLine`。
 
-Java 方法 `setSingleLine(boolean)` 没有弃用。在 Android 17 上，对 `EDITABLE` 缓冲区开启单行时，如果没有 `InputFilter.LengthFilter`，系统会加上 5000 个 UTF-16 代码单元的长度限制，并重新过滤已有文本。关闭单行也不会自动还原之前的所有自定义设置。
+Java 方法 `setSingleLine(boolean)` 没有弃用。对 `EDITABLE` 缓冲区开启单行时，如果没有 `InputFilter.LengthFilter`，系统会加上 5000 个 UTF-16 代码单元的长度限制，并重新过滤已有文本。关闭单行也不会自动还原之前的所有自定义设置。
 
 显示文本仍包含 RTL、用 UTF-16 代理对表示的 emoji 或段落级样式时，单行显示仍可能落到 `StaticLayout`；反过来，部分 BMP（Unicode 基本多文种平面）文字即使不是拉丁字母，只要满足上述条件，也可能被判定为 boring。
 
@@ -208,7 +208,7 @@ Java 方法 `setSingleLine(boolean)` 没有弃用。在 Android 17 上，对 `ED
 
 ### `StaticLayout`：不可变多行文本的主路径
 
-`StaticLayout.Builder` 从 API 23 起可用，旧的公开构造方法从 API 28 起弃用。自己构建 `StaticLayout` 时，用 `StaticLayout.Builder.obtain()` 取得 Builder。调用 `build()` 后就不能再用这个 Builder，即使只想换个宽度，也要重新 `obtain()`。
+`StaticLayout.Builder` 从 API 23 起可用，旧的公开构造方法从 API 28 起弃用。自己构建 `StaticLayout` 时，用 `StaticLayout.Builder.obtain()` 取得 Builder。这个 Builder 只在 `build()` 之前可用：调用之后哪怕只想换个宽度，也要重新 `obtain()`。
 
 `StaticLayout` 排版时主要做两件事：
 
@@ -227,11 +227,11 @@ Java 方法 `setSingleLine(boolean)` 没有弃用。在 Android 17 上，对 `ED
 
 Minikin 的 `WordBreaker` 通常用 ICU break iterator（Unicode 断行迭代器）查找候选断点，再做筛选。比如，ZWJ 后面紧跟 emoji 时，`WordBreaker` 会跳过两者之间的断点。URL 有专门的断行规则，CJK（中日韩文字）和泰文的规则也各不相同，“CJK 都靠字典查找”的说法只覆盖了部分情况。
 
-有了候选断点，`LineBreaker` 再结合测量结果、当前可用宽度和 break strategy（断行策略），决定每一行在哪里断开。比如 Android 17 的 `breakIntoLines()` 遇到制表符就会走贪心断行，即使设置了高质量断行。做断行策略的对照实验时，先检查语料里有没有制表符。
+有了候选断点，`LineBreaker` 再结合测量结果、当前可用宽度和 break strategy（断行策略），决定每一行在哪里断开。比如 `breakIntoLines()` 遇到制表符就会走贪心断行，即使设置了高质量断行。做断行策略的对照实验时，先检查语料里有没有制表符。
 
 在 `PrecomputedText.createMeasuredParagraphs()` 里，只有断行策略不为 `BREAK_STRATEGY_SIMPLE`，且 hyphenation frequency（自动连字符频率）不为 `NONE`，才会开启连字符测量。高质量或平衡断行配合 `NORMAL`、`FULL` 会增加排版工作。几个入口的默认值并不一样：
 
-- Android 10 之前，主题默认可能是 `HYPHENATION_FREQUENCY_NORMAL`；Android 10 起，`TextView` 和 `EditText` 的主题默认改为 `NONE`；
+- Android 10 之前，主题默认可能是 `HYPHENATION_FREQUENCY_NORMAL`。Android 10 起，`TextView` 和 `EditText` 的主题默认改为 `NONE`；
 - Android 17 上，`StaticLayout.Builder.obtain()` 默认用 `SIMPLE` 和 `NONE`；
 - `PrecomputedText.Params.Builder(TextPaint)` 默认用 `HIGH_QUALITY` 和 `NORMAL`。给已有 `TextView` 预计算时，优先从目标 View 取得 `getTextMetricsParams()`（API 28 起）。
 
@@ -297,7 +297,7 @@ Span 和 emoji 是文字内容里最常见的两个变量。它们把成本加�
 
 ### `PrecomputedText` 预计算了什么
 
-平台从 API 28 起提供 `PrecomputedText.create()`，可以提前测量段落、计算字形位置。Android 17 上，`StaticLayout` 收到 `PrecomputedText` 后，会检查文本范围和测量参数。两者都匹配时，可以直接复用 `ParagraphInfo` 里的 `MeasuredParagraph` 和底层 `MeasuredText`。如果过滤器或显示转换把它换成了普通字符串，这条复用路径就走不通了。
+平台从 API 28 起提供 `PrecomputedText.create()`，可以提前测量段落、计算字形位置。`StaticLayout` 收到 `PrecomputedText` 后，会检查文本范围和测量参数。两者都匹配时，可以直接复用 `ParagraphInfo` 里的 `MeasuredParagraph` 和底层 `MeasuredText`。如果过滤器或显示转换把它换成了普通字符串，这条复用路径就走不通了。
 
 `PrecomputedText.Params` 包括 `TextPaint`、文字方向、断行策略和自动连字符频率，API 33 起还支持 `LineBreakConfig`。里面没有 View 的最终可用宽度。哪怕预计算结果完全可用，`StaticLayout` 仍要按宽度断行，处理 `maxLines`、省略、行距和高度。
 
@@ -340,7 +340,7 @@ class MessageHolder(
 
 在 `Adapter.onViewRecycled()` 中调用 `recycle()`。列表项被回收或重新绑定后，旧任务的结果直接丢弃。如果还是同一条消息，只是字号等参数变了，就用原文让 `TextView` 按当前参数排版。示例先清空旧文字，代价是多一次 `setText()`，等待期间还会留白。实际项目里，能提前预取就尽量在绑定时直接显示结果，同时限制队列长度、取消无用任务。
 
-为什么要检查参数？Android 17 的 `TextView.setText(CharSequence)` 收到 `PrecomputedText` 并进入参数检查分支时，如果断行策略、连字符频率、`LineBreakConfig` 或画笔的测量参数不匹配，会抛出 `IllegalArgumentException`。仅文字方向判断规则不同时，框架会在这里重新计算。
+为什么要检查参数？`TextView.setText(CharSequence)` 收到 `PrecomputedText` 并进入参数检查分支时，如果断行策略、连字符频率、`LineBreakConfig` 或画笔的测量参数不匹配，会抛出 `IllegalArgumentException`。仅文字方向判断规则不同时，框架会在这里重新计算。
 
 <!-- gracker-diagram: ch02-06-precompute-bind-guard -->
 ![预计算提前测量，写回仍要核对 holder 与参数](../../assets/diagrams/ch02/ch02-06-precompute-bind-guard.png)
@@ -366,9 +366,9 @@ AndroidX 还要看依赖版本。以 `androidx-main` 为例，`PrecomputedTextCo
 
 ### `includeFontPadding` 与 glyph bounds（字形边界）选项
 
-`includeFontPadding` 决定首尾行用 font top/bottom 还是 ascent/descent（基线上方与下方的高度指标）。关掉它，布局可能更紧凑，但不能据此推断测量会更快。对阿拉伯文、Kannada（卡纳达文）或带高低延伸的字体，还要验证首尾有没有裁切。相邻两行挤在一起则要另查回退字体的行高。自建 `StaticLayout` 时，`setUseLineSpacingFromFallbacks()`（API 28 起）默认关闭；官方建议开启，尤其是可能显示缅甸文或藏文时。
+`includeFontPadding` 决定首尾行用 font top/bottom 还是 ascent/descent（基线上方与下方的高度指标）。关掉它，布局可能更紧凑；测量会不会因此变快，要单独验证。对阿拉伯文、Kannada（卡纳达文）或带高低延伸的字体，还要验证首尾有没有裁切。相邻两行挤在一起则要另查回退字体的行高。自建 `StaticLayout` 时，`setUseLineSpacingFromFallbacks()`（API 28 起）默认关闭；官方建议开启，尤其是可能显示缅甸文或藏文时。
 
-API 35 起，`TextView` 在应用 target SDK 为 35 及以上时默认启用 `useBoundsForWidth`，而 `StaticLayout.Builder.obtain()` 在 Android 17 上默认关闭它。两边用同一段文字对比换行时，记得显式对齐这个选项。`shiftDrawingOffsetForStartOverhang` 控制是否为起始悬垂平移绘制位置，默认关闭，只有启用了 `useBoundsForWidth` 才生效。
+API 35 起，`TextView` 在应用 target SDK 为 35 及以上时默认启用 `useBoundsForWidth`，而 `StaticLayout.Builder.obtain()` 默认关闭它。两边用同一段文字对比换行时，记得显式对齐这个选项。`shiftDrawingOffsetForStartOverhang` 控制是否为起始悬垂平移绘制位置，默认关闭，只有启用了 `useBoundsForWidth` 才生效。
 
 这一组选项的用途，是修正 advance width（排版推进宽度）与 glyph bounds 对不上时造成的裁切和对齐问题，会影响宽度、断行或 drawing offset（绘制偏移）。开启前我们做的是视觉回归和基准测试；“只有微秒级成本”这类脱离字体与文本的结论，并不可靠。
 
@@ -380,11 +380,11 @@ Minikin 的 `Font.cpp` 会缓存调整过的 HarfBuzz font 和 typeface；variat
 
 ## 用 Perfetto 定位文字卡顿
 
-在 Android 17 上，先在主线程找 `measure`、`layout` 和以 `draw-` 开头的时间片（例如 `draw-VRI[窗口名]`）。`ViewRootImpl` 用 `TRACE_TAG_VIEW` 记录的是整个窗口的工作。要看到 `onMeasure TextView ...`、`onLayout ...`，还得启用框架的逐 View 遍历跟踪。没看到控件名，不能据此判断它没测量过。
+排查文字卡顿时，我们先在主线程找 `measure`、`layout` 和以 `draw-` 开头的时间片（例如 `draw-VRI[窗口名]`）。`ViewRootImpl` 用 `TRACE_TAG_VIEW` 记录的是整个窗口的工作。要看到 `onMeasure TextView ...`、`onLayout ...`，还得启用框架的逐 View 遍历跟踪。没看到控件名时，这个控件有没有测量过要另找依据。
 
-`draw-...` 也不等于录制耗时。`ThreadedRenderer.draw()` 先更新 DisplayList，再调用 `syncAndDrawFrame()`。把里面的 `Record View#draw()` 和随后的同步分开看，才知道该查哪一边。
+`draw-...` 与录制耗时是两回事。`ThreadedRenderer.draw()` 先更新 DisplayList，再调用 `syncAndDrawFrame()`。我们把里面的 `Record View#draw()` 和随后的同步分开看，才知道该查哪一边。
 
-用设备自带的 Perfetto 采集时，Android 11 起跟踪服务默认启用；Android 9、10 先确认服务已开启。Android 9 不支持 `--txt`，要用二进制 protobuf 配置。Android 12 之前的非 root 设备建议从标准输入传配置，Android 10 之前若不能直接拉取 trace 文件，可用 `adb shell` 输出文件内容。Android 8 上可以采集 ATrace 事件，不能照搬下面的 FrameTimeline 步骤。
+用设备自带的 Perfetto 采集时，Android 11 起跟踪服务默认启用；Android 9、10 先确认服务已开启。Android 9 不支持 `--txt`，要用二进制 protobuf 配置。Android 12 之前的非 root 设备建议从标准输入传配置；Android 10 之前如果直接拉取 trace 文件失败，可用 `adb shell` 输出文件内容。Android 8 上可以采集 ATrace 事件，下面 FrameTimeline 那几步则要放到支持它的设备上做。
 
 采集时按设备能力选择：
 
@@ -393,7 +393,7 @@ Minikin 的 `Font.cpp` 会缓存调整过的 HarfBuzz font 和 typeface；variat
 - Android 12 及以上的标准应用窗口：启用 `android.surfaceflinger.frametimeline`。这里不含 `SurfaceView` 独立提交的帧；
 - 需要判断 GPU 时，再加入设备支持的 GPU 数据源。
 
-有 FrameTimeline 时，在应用的 `Actual Timeline` 选中卡顿帧。同一个 token 对应多个窗口时，用 `Layer Name` 找到目标窗口。看 `On time finish` 和 `Jank Type`，再沿连线找到 SurfaceFlinger 的显示帧，把两边的实际时间线分别与各自的 `Expected Timeline` 对照。应用帧的结束时间取 GPU 完成和提交给 SurfaceFlinger 两者中较晚的时刻，不能拿主线程 `doFrame` 的结束时间代替。
+有 FrameTimeline 时，在应用的 `Actual Timeline` 选中卡顿帧。同一个 token 对应多个窗口时，用 `Layer Name` 找到目标窗口。看 `On time finish` 和 `Jank Type`，再沿连线找到 SurfaceFlinger 的显示帧，把两边的实际时间线分别与各自的 `Expected Timeline` 对照。应用帧的结束时间取 GPU 完成和提交给 SurfaceFlinger 两者中较晚的时刻，主线程 `doFrame` 的结束时间在这里只能当参考。
 
 | 观察结果 | 下一步 |
 |---|---|
@@ -422,7 +422,7 @@ try {
 }
 ```
 
-先对照线程状态看这两段墙钟时间：主线程是在执行、等调度，还是阻塞了？如果 CPU 采样集中在 `buildSpans`，先查富文本构造。如果 `setText` 很长，采样栈里又有 `checkForRelayout()` → `makeNewLayout()`，排版就发生在绑定时。两段都短而后续窗口 `measure` 很长，再看那次测量涉及哪些控件、宽度和字体参数有没有变。
+我们先对照线程状态看这两段墙钟时间：主线程是在执行、等调度，还是阻塞了？如果 CPU 采样集中在 `buildSpans`，先查富文本构造。如果 `setText` 很长，采样栈里又有 `checkForRelayout()` → `makeNewLayout()`，排版就发生在绑定时。两段都短而后续窗口 `measure` 很长，再看那次测量涉及哪些控件、宽度和字体参数有没有变。
 
 ### 基准测试的对照组
 
@@ -456,23 +456,23 @@ try {
 
 ## 常见误区
 
-### 列表滚动时，每个 TextView 都会重走 measure、layout、draw
+### “列表滚动时，每个 TextView 都会重走 measure、layout、draw”
 
-滚动时先看脏标记、`MeasureSpec`（父 View 下发的尺寸约束）和缓存。能复用 DisplayList 的列表项可能只需改变位置。要确认文字有没有重排，既要看绑定时的 `setText()`，也要看后续测量，不能只数 `requestLayout()` 的次数。
+滚动时先看脏标记、`MeasureSpec`（父 View 下发的尺寸约束）和缓存。能复用 DisplayList 的列表项可能只需改变位置。要确认文字有没有重排，既要看绑定时的 `setText()`，也要看后续测量，单凭 `requestLayout()` 的次数判断不了。
 
-### 单行文本一定使用 BoringLayout
+### “单行文本一定使用 BoringLayout”
 
 单行配置还要经过文本转换、字符与方向检查、段落级 Span 检查，以及宽度和 ellipsize 判断。`isBoring()` 检查的是显示文本；`setSingleLine(true)` 会转换换行符，所以我们判断 Layout 类型时，看的是转换后的显示文本。
 
-### 所有 Span 都会让 shaping 成本成倍增加
+### “所有 Span 都会让 shaping 成本成倍增加”
 
 直接改变对应排版阶段的，是改变 metrics 的 Span、`ReplacementSpan` 或段落级 Span；颜色和点击 Span 的主要成本在绘制或交互，我们统计时要把它们与 `MetricAffectingSpan` 分开算。
 
-### PrecomputedText 已经算好最终换行
+### “PrecomputedText 已经算好最终换行”
 
 我们要分清它预计算的范围。它预计算的是段落测量和 glyph positioning，Params 里没有最终宽度；`StaticLayout` 仍要按当时的宽度、maxLines、ellipsize 和行距计算行布局。
 
-### RenderThread 慢说明 TextView.onMeasure 慢
+### “RenderThread 慢说明 TextView.onMeasure 慢”
 
 `onMeasure()` 在主线程执行，RenderThread 处理 DisplayList、Skia 与 GPU 工作以及窗口 buffer。同一次文本变化可能让两边同时变忙，归因时我们要分别取证。
 
