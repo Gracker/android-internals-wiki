@@ -25855,6 +25855,9 @@
     },
     {
       "chapter": "src/part5-app/ch24-io-network/06-http2-http3-grpc-ech.md",
+      "close_note": "核对 r1 解析器、默认兼容开关及 Conscrypt 的 GREASE 分支，区分公开文档和固定实现，统一示例、正文与小结，保留 Android 17 小版本限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261219-143746-idle-audit-95da3ba9",
       "created_at": "2026-12-19T14:47:16.048776+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261219-143746-idle-audit-95da3ba9",
@@ -25868,13 +25871,16 @@
         "https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/common/src/main/java/org/conscrypt/SSLParametersImpl.java",
         "https://developer.android.com/privacy-and-security/security-config"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "把公开文档的 ECH 默认模式和 XML 取值当成 r1 的解析结果",
       "type": "source-mismatch",
-      "updated_at": "2026-12-19T14:47:16.048776+08:00"
+      "updated_at": "2026-12-19T14:58:28.063796+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/06-http2-http3-grpc-ech.md",
+      "close_note": "按 Connectivity r1、TLS API、RFC 9460/9848/9849 区分地址族、限时等待、空配置、失配认证和连接失败，改正 CT、证书和普通 TLS 回退条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261219-143746-idle-audit-95da3ba9",
       "created_at": "2026-12-19T14:47:16.136358+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261219-143746-idle-audit-95da3ba9",
@@ -25888,13 +25894,16 @@
         "https://www.rfc-editor.org/rfc/rfc9849",
         "https://developer.android.com/reference/android/net/ssl/EchConfigMismatchException"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "HTTPS 记录、ECH 失配与普通 TLS 回退的条件不完整",
       "type": "protocol-boundary",
-      "updated_at": "2026-12-19T14:47:16.136358+08:00"
+      "updated_at": "2026-12-19T14:58:27.979049+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/06-http2-http3-grpc-ech.md",
+      "close_note": "对照 r1 和 API 参考修正 S 扩展判断、迁移组合、直连常量、磁盘缓存顺序、关停和详细时序的限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261219-143746-idle-audit-95da3ba9",
       "created_at": "2026-12-19T14:47:16.224623+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261219-143746-idle-audit-95da3ba9",
@@ -25908,13 +25917,16 @@
         "https://android.googlesource.com/platform/external/cronet/+/android-17.0.0_r1/android/java/src/android/net/http/ConnectionMigrationOptions.java",
         "https://developer.android.com/reference/android/net/http/HttpEngine"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "HttpEngine 的扩展版本、迁移、代理和关停条件不完整",
       "type": "api-boundary",
-      "updated_at": "2026-12-19T14:47:16.224623+08:00"
+      "updated_at": "2026-12-19T14:57:50.050282+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/06-http2-http3-grpc-ech.md",
+      "close_note": "按 RFC 与 OkHttp 5.4.0 源码区分调度、流数和字节窗口；修复响应首部、缓存、空协议示例及传输重试判断。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261219-143746-idle-audit-95da3ba9",
       "created_at": "2026-12-19T14:47:16.311916+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261219-143746-idle-audit-95da3ba9",
@@ -25929,13 +25941,16 @@
         "https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/cache/CacheInterceptor.kt",
         "https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Dispatcher.kt"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "协议分层、流量窗口和缓存响应的观测口径混在一起",
       "type": "protocol-boundary",
-      "updated_at": "2026-12-19T14:47:16.311916+08:00"
+      "updated_at": "2026-12-19T14:57:50.135840+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/06-http2-http3-grpc-ech.md",
+      "close_note": "对照 Wait-for-Ready、Service Config、gRFC A6 和 grpc-java，区分截止时间、按方法重试、按服务器名节流和提交条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261219-143746-idle-audit-95da3ba9",
       "created_at": "2026-12-19T14:47:16.399035+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261219-143746-idle-audit-95da3ba9",
@@ -25949,10 +25964,10 @@
         "https://grpc.io/docs/guides/service-config/",
         "https://github.com/grpc/proposal/blob/master/A6-client-retries.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "gRPC 等待、按方法重试和跨方法节流的边界不清",
       "type": "source-mismatch",
-      "updated_at": "2026-12-19T14:47:16.399035+08:00"
+      "updated_at": "2026-12-19T14:57:50.218594+08:00"
     }
   ],
   "schema_version": 1
