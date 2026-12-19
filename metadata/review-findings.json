@@ -25783,6 +25783,72 @@
       "summary": "网络记账迁移未区分 Android 9 首发设备和升级设备，旧接口的访问限制不清",
       "type": "version-boundary",
       "updated_at": "2026-12-19T08:16:58.287219+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/06-text-rendering-performance.md",
+      "close_note": "按 TextView.java:11770–11822 拆开同步重排与延后测量；按 ViewRootImpl:2035、ThreadedRenderer:731,827–848 和 DrawFrameTask:89–91 区分窗口 draw、录制和同步，补上双打点与线程状态检查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-100557-17201b42",
+      "created_at": "2026-12-19T10:16:11.361518+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-100557-17201b42",
+      "details": "checkForRelayout 可先 makeNewLayout 再仅 invalidate；ViewRootImpl 的窗口 draw 范围还包含同步。需按 Android 17 的实际 trace 名和分支修正流程图、正文与诊断步骤。",
+      "id": "finding-ecb2b90ded5e",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/widget/TextView.java#11770",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ThreadedRenderer.java#827",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp#91"
+      ],
+      "status": "verified",
+      "summary": "§2.6 流程图把 setText 后的排版都画到 onMeasure 下，遗漏固定宽度同步重排，排查表也未区分录制和同步等待",
+      "type": "wrong-layout-attribution",
+      "updated_at": "2026-12-19T10:23:35.103112+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/06-text-rendering-performance.md",
+      "close_note": "核对 TextView:7277,7399–7430 及 PrecomputedText:300–308,615–622,770–788，修正参数、范围、Span 与回收处理；AppCompatTextView:557–573,608–629 确认两处等待入口。示例补 imports 与业务参数后用 API 28、35 android.jar 编译通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-100557-17201b42",
+      "created_at": "2026-12-19T10:16:11.435577+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-100557-17201b42",
+      "details": "核对平台参数兼容检查、NoCopySpan 与 MetricAffectingSpan、兼容库分支及列表回收写回条件。",
+      "id": "finding-f5d4eb9e35a3",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/text/PrecomputedText.java#300",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/widget/TextView.java#7399",
+        "https://android.googlesource.com/platform/frameworks/support/+/androidx-main/appcompat/appcompat/src/main/java/androidx/appcompat/widget/AppCompatTextView.java#557"
+      ],
+      "status": "verified",
+      "summary": "§2.6 预计算示例遗漏文本和 Span 的使用限制，误写 setText 重载且漏掉 getText 可能阻塞的入口",
+      "type": "precomputed-text-contract",
+      "updated_at": "2026-12-19T10:23:35.176683+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/06-text-rendering-performance.md",
+      "close_note": "按 attrs.xml:5908–5918、TextView:12442–12520、SDK api-versions.xml、StaticLayout.Builder 的 build 警示和 emoji2 的初始化与 process 前置条件补齐版本与迁移限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261219-100557-17201b42",
+      "created_at": "2026-12-19T10:16:11.508275+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261219-100557-17201b42",
+      "details": "区分 XML singleLine 和 Java 方法，说明 Builder 不可重复使用、emoji2 初始化未完成时的约束，补齐实际适用版本。",
+      "id": "finding-c5611989420d",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs.xml#5914",
+        "https://developer.android.com/reference/android/text/StaticLayout.Builder#build()",
+        "https://android.googlesource.com/platform/frameworks/support/+/androidx-main/emoji2/emoji2/src/main/java/androidx/emoji2/text/EmojiCompat.java#1129"
+      ],
+      "status": "verified",
+      "summary": "§2.6 单行配置、StaticLayout 构建和 emoji2 处理缺少弃用迁移与可用条件",
+      "type": "missing-lifecycle-boundaries",
+      "updated_at": "2026-12-19T10:23:35.247294+08:00"
     }
   ],
   "schema_version": 1
