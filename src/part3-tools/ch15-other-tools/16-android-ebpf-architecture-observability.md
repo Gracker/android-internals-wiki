@@ -368,7 +368,7 @@ int count_syscalls(struct trace_event_raw_sys_enter *ctx)
 
 #### kprobe 与 kretprobe 的上下文保存
 
-在本文的 6.18 内核里，`vmalloc()` 是宏，展开后调用 `vmalloc_noprof(unsigned long size)`。要把分配大小和返回的指针配对，先核对设备内核是否保留了这个函数符号、是否允许附加。kprobe 在入口按目标架构的 ABI 读取 `size`，连同时间戳一起按 TID 存进临时 map。kretprobe 在返回点读取返回值，取出并删除对应的入口记录。返回时的寄存器不保证还保留着入口参数。
+在本文的 6.18 内核里，`vmalloc()` 是宏，展开后调用 `vmalloc_noprof(unsigned long size)`。我们要把分配大小和返回的指针配对，先核对设备内核是否保留了这个函数符号、是否允许附加。kprobe 在入口按目标架构的 ABI 读取 `size`，连同时间戳一起按 TID 存进临时 map；kretprobe 在返回点读取返回值时，再取出并删除对应的入口记录。参数要放在入口存，是因为返回时的寄存器不保证还保留着入口参数。
 
 这类程序还要处理几种特殊情况：
 
@@ -392,7 +392,7 @@ UprobeStats 还会检查允许插桩的方法、配置限制和同时使用同�
 
 Android 17 的守护进程先判断平台 SDK 版本。API 37 上，`handle_tasks()` 注册按需启动的 Binder 服务 `uprobestats_service`，任务活动期间由 `LazyServiceGuard` 保持进程存活。兼容低于 API 37 的平台时，才从 `/data/misc/uprobestats-configs/config` 读取配置。
 
-判断设备能否按需拉起服务，还要看 APEX 打包了哪份 init 配置。`RELEASE_UPROBESTATS_SERVICE` 开启时，`UprobeStats-service-mainline.rc` 声明了 `interface aidl uprobestats_service`，并配置 `SYS_ADMIN` 和 `PERFMON` 两项 Linux capability（可单独授予的特权）。默认的 `UprobeStats-mainline.rc` 没有这条接口声明，只配置 `SYS_ADMIN`。两份配置都有 `disabled` 和 `oneshot`，表示服务不随 class 自动启动、退出后不自动重启。桥接服务所需的类路径组件另由 `RELEASE_UPROBESTATS_BRIDGE_SERVICE` 控制。
+判断设备能否按需拉起服务，我们还要看 APEX 打包了哪份 init 配置。`RELEASE_UPROBESTATS_SERVICE` 开启时，`UprobeStats-service-mainline.rc` 声明了 `interface aidl uprobestats_service`，并配置 `SYS_ADMIN` 和 `PERFMON` 两项 Linux capability（可单独授予的特权）；默认的 `UprobeStats-mainline.rc` 则没有这条接口声明，只配置 `SYS_ADMIN`。两份配置都有 `disabled` 和 `oneshot`，表示服务不随 class 自动启动、退出后不自动重启。桥接服务所需的类路径组件，另由 `RELEASE_UPROBESTATS_BRIDGE_SERVICE` 控制。
 
 UprobeStats 面向平台控制的系统诊断，第三方应用拿不到任意插桩能力。量产 user build 的 guardrail 默认按完整方法名的允许前缀检查，但指定的 `prog_Accessibility_uprobe_dispatch_gesture` 程序会走一条提前返回允许的分支，所以方法白名单并不逐一覆盖所有探针。该 tag 的函数注释把 user 条件写反，判断应以 `if !is_user_build { return Ok(true) }` 等实际控制流为准。即使方法检查放行，具体探针仍受功能开关、守护进程的 UID/GID、SELinux 和 capability 限制。
 
@@ -411,11 +411,11 @@ UprobeStats 面向平台控制的系统诊断，第三方应用拿不到任意�
 
 我们要回答的若是线程为何晚被调度、runnable（已经可以运行、正在等待 CPU）状态持续了多久，则应采集 Perfetto 的 `sched_switch`、`sched_waking`、`sched_wakeup` 等 ftrace 事件。时间线保留事件顺序和线程状态，更适合定位抢占、CPU 饱和、优先级与 affinity 问题。affinity 是限制线程可在哪些 CPU 上运行的亲和性掩码。
 
-`/proc/stat` 的 `cpu` 行给出整机累计时间，`cpuN` 行按 CPU 分列，时间单位是 `USER_HZ` 的一个节拍。轮询间隔由采集方决定。即使读得更频繁，两次读数之差也只能告诉我们这段时间各类 CPU 时间增加了多少，无法还原某个线程何时被唤醒、何时上 CPU。
+`/proc/stat` 的 `cpu` 行给出整机累计时间，`cpuN` 行按 CPU 分列，时间单位是 `USER_HZ` 的一个节拍，轮询间隔由采集方决定。两次读数之差告诉我们的是这段时间各类 CPU 时间增加了多少，读得再频繁也是这个粒度；某个线程何时被唤醒、何时上 CPU，要回到上面那组调度事件的时间线里看。
 
 #### 系统调用频率与耗时
 
-在允许采集的 `userdebug` 设备上，我们可以用 Perfetto 的 `raw_syscalls/sys_enter` 和 `raw_syscalls/sys_exit` 查看某段操作发起了哪些系统调用。量产 `user` 构建不能预设这两个事件可用。需要长期按进程和 syscall ID 聚合、又无法接受完整事件流的数据量时，再考虑用特权 BPF 程序在内核里过滤和计数。
+在允许采集的 `userdebug` 设备上，我们可以用 Perfetto 的 `raw_syscalls/sys_enter` 和 `raw_syscalls/sys_exit` 查看某段操作发起了哪些系统调用；换到量产 `user` 构建，这两个事件就未必可用了。需要长期按进程和 syscall ID 聚合、而完整事件流的数据量又大到不可接受时，再考虑用特权 BPF 程序在内核里过滤和计数。
 
 系统调用延迟必须关联 enter 与 exit，关联键至少要包含 TID。线程退出、信号打断、嵌套与重入、map 容量和丢事件都要纳入设计。对所有进程采集六个参数再送入 ring buffer，通常会制造大量无用数据；应尽量在内核侧按 TGID、UID、cgroup 或 syscall ID 过滤。
 
@@ -448,13 +448,13 @@ Android 的网络 BPF 由 Connectivity 与 netd 体系管理。netd 是系统网
 | dma-buf 或图形缓冲增长 | dma-buf 统计、GPU memory、SurfaceFlinger/BufferQueue |
 | 某个内核函数疑似泄漏 | 受控设备上的 tracepoint；没有稳定事件时再评估 kprobe |
 
-heap dump 是堆对象与引用关系的快照，allocation tracking/sampling 记录对象分配。排查 native 堆时，heapprofd 要求 Android 10 及以上。量产 `user` 构建只允许分析声明了 `debuggable` 或 `profileable` 的应用，目标不符合条件时可能得到空结果。`userdebug` 默认也排除部分关键服务。排查旧设备时还要看对应版本的已知问题，例如 Android 10 不支持 x86/x86_64，Android 10 和 11 都不能在 64 位设备上分析 32 位目标。malloc debug 与 LeakSanitizer（LSan）各有调试或插桩要求。
+heap dump 是堆对象与引用关系的快照，allocation tracking/sampling 记录对象分配。排查 native 堆时，heapprofd 要求 Android 10 及以上；量产 `user` 构建只允许分析声明了 `debuggable` 或 `profileable` 的应用，目标不符合条件时可能得到空结果，`userdebug` 默认也排除部分关键服务。排查旧设备时我们还要看对应版本的已知问题，例如 Android 10 不支持 x86/x86_64，Android 10 和 11 在 64 位设备上不支持 32 位目标。malloc debug 与 LeakSanitizer（LSan）各有调试或插桩要求。
 
 eBPF 擅长在事件发生时按条件计数；对象所有权要我们另外从分配与释放配对、进程生命周期和上层资源语义里推导，泄漏结论也就靠这几项来证明。
 
 ### 与 Perfetto 的关系
 
-Android 17 的 Perfetto 有哪些数据源能用？先看 `DataSourceConfig` 里的配置字段，再看设备上的 producer 注册了哪些数据源：
+要看这个 tag 的 Perfetto 有哪些数据源能用，我们先看 `DataSourceConfig` 里的配置字段，再看设备上的 producer 注册了哪些数据源：
 
 - `linux.ftrace` 对应 `ftrace_config`；
 - `linux.perf` 对应 `perf_event_config`；
@@ -482,9 +482,9 @@ data_sources {
 duration_ms: 10000
 ```
 
-这份配置请求采集 10 秒。`atrace_apps` 只请求启用 `com.example.app` 的应用侧标记，`sched` 和 `raw_syscalls` 事件仍来自全系统。要看目标进程，采集后再按进程和线程筛选。`RING_BUFFER` 写满时新数据会覆盖旧数据。若时间线缺了一段，先缩短采集窗口、减少事件，再检查采集权限和数据丢失情况。
+这份配置请求采集 10 秒。`atrace_apps` 只请求启用 `com.example.app` 的应用侧标记，`sched` 和 `raw_syscalls` 事件仍来自全系统，所以要看目标进程，采集后再按进程和线程筛选。`RING_BUFFER` 写满时新数据会覆盖旧数据；若时间线缺了一段，先缩短采集窗口、减少事件，再检查采集权限和数据丢失情况。
 
-分享 trace 前要检查系统调用参数和返回值。[系统调用文档](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/syscalls.md#3)限定 Android 端使用 `userdebug`，但其中“只记录调用号”的说明与同一 tag 的 [`CpuReader` 实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/ftrace/cpu_reader.cc#1023) 不符。事件格式匹配时，`ParseSysEnter()` 会写入 6 个参数槽的数值，`ParseSysExit()` 会写入返回值。UI 只显示调用名，也不能据此认定 trace 里没有这些字段。
+分享 trace 前我们要检查系统调用参数和返回值。[系统调用文档](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/syscalls.md#3)限定 Android 端使用 `userdebug`，但其中“只记录调用号”的说明与同一 tag 的 [`CpuReader` 实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/ftrace/cpu_reader.cc#1023) 不符：事件格式匹配时，`ParseSysEnter()` 会写入 6 个参数槽的数值，`ParseSysExit()` 会写入返回值。UI 只显示调用名，所以只凭界面，还判断不了 trace 里有没有这些字段。
 
 BPF map 或 ring buffer 不会自动出现在 Perfetto UI。若自研平台 BPF 程序需要进入 trace，用户态消费者还要完成一段桥接：
 
@@ -500,7 +500,7 @@ track 是 Perfetto 中承载一组相关事件的轨道；counter 表示随时�
 
 ### BPF 探针的开销评估
 
-把探针挂在 `sched_switch` 上，每次切换都要执行它。评估开销时，除了事件频率，还要看执行了多少条指令、调用了哪些 helper、用了哪种 map，以及锁竞争、跨 CPU 通信、栈回溯和输出量。换设备或换观测点后，原先测得的开销不能直接套用。
+把探针挂在 `sched_switch` 上，每次切换都要执行它。我们评估开销时，除了事件频率，还要看执行了多少条指令、调用了哪些 helper、用了哪种 map，以及锁竞争、跨 CPU 通信、栈回溯和输出量；换设备或换观测点后，原先测得的开销就未必还能直接沿用。
 
 评估一项探针时，应记录以下数据：
 
@@ -543,7 +543,7 @@ BPF ring buffer 空间不足时，`bpf_ringbuf_reserve()` 会直接失败，不�
 /sys/kernel/sched_ext/enable_seq
 ```
 
-`enable_seq` 记录本次开机以来调度器成功启用的次数。它大于零，只说明曾经启用过。要判断采样当时谁在调度，先读 `state`，处于 `enabled` 时再看 `root/ops` 给出的调度器名称。平台 bpfloader 的完成属性不能回答这个问题。
+`enable_seq` 记录本次开机以来调度器成功启用的次数，它大于零，只说明曾经启用过。我们要判断采样当时谁在调度，先读 `state`，处于 `enabled` 时再看 `root/ops` 给出的调度器名称；平台 bpfloader 的完成属性和这件事是两回事。
 
 sched_ext 的接口也有版本限制。该内核 tag 的官方文档明确说明，`sched_ext_ops` 回调、常量和 `scx_bpf_*` kfunc（供 BPF 调用的内核函数）均无跨内核版本的稳定性保证，可能不经预告改变。所以迁移调度器时，我们要按目标内核重新核对这些接口，`CONFIG_SCHED_CLASS_EXT` 已开启只是第一步。
 
@@ -636,7 +636,7 @@ tracepoint 通常比函数符号稳定，但不属于 Android SDK API。我们�
 
 ## bpfloader、对象组织与权限
 
-拿到一条 bpffs 路径，我们通常想知道三个问题：对象由谁加载，程序由谁附加，数据最终由谁读走？以 Android 17 的启动过程和两个平台消费者为例，分别沿源码查下去。
+拿到一条 bpffs 路径，我们通常想弄清三件事：对象由谁加载，程序由谁附加，数据最终由谁读走。下面以这个 tag 的启动过程和两个平台消费者为例，分别沿源码查下去。
 
 理解下面的启动链时，先把三个动作分开：
 
@@ -648,7 +648,7 @@ tracepoint 通常比函数符号稳定，但不属于 Android SDK API。我们�
 
 `bpfloader` 这个名字容易让人误判入口：init service 实际由 Connectivity APEX 覆盖。init 是 Android/Linux 的第一个用户空间进程，负责按 `.rc` 文件启动服务。
 
-启动期间，`netbpfload` 通过 `execve()` 把控制权交给下一个可执行文件。成功时进程映像被替换，PID 不变。平台 Rust 入口调用 C++ 的 `vendorBpfLoader()` 则是同一映像内的函数调用。
+启动期间，`netbpfload` 通过 `execve()` 把控制权交给下一个可执行文件，成功时进程映像被替换，PID 不变；而平台 Rust 入口调用 C++ 的 `vendorBpfLoader()`，则是同一映像内的函数调用。
 
 下面的流程图用于标出每一段进程负责的对象范围：
 
@@ -675,14 +675,14 @@ netbpfload done
   └─ return to init; init can start netd
 ```
 
-`NetBpfLoad.cpp` 先检查 `uprobestatsbpfload` 是否存在。存在时尝试执行它，由它加载模块对象后再转到平台 loader。文件不存在或这次 `execve()` 失败时，`netbpfload` 直接尝试执行 `/system/bin/bpfloader`。因此，平台加载链走到 `done` 也不能证明 UprobeStats 对象已加载。
+`NetBpfLoad.cpp` 先检查 `uprobestatsbpfload` 是否存在：存在时尝试执行它，由它加载模块对象后再转到平台 loader；文件不存在或这次 `execve()` 失败时，`netbpfload` 直接尝试执行 `/system/bin/bpfloader`。所以我们看到平台加载链走到 `done` 时，UprobeStats 对象是否已加载还要单独确认。
 
 <!-- gracker-diagram: ch15-16-13-boot-exec-chain -->
 ![启动加载链沿 execve 传递控制](../../assets/diagrams/ch15/ch15-16-13-boot-exec-chain.png)
 
 图：init 同步等待加载进程退出。成功的 `execve()` 保留 PID；UprobeStats 是条件分支，vendor 阶段由平台入口直接调用。
 
-查启动日志时，按 PID 和时间对照 `NetBpfLoad`、`UprobeStatsBpfLoad`、`BpfLoader-rs` 和 `BpfLoader`，可以分清同一次启动里的不同阶段。
+我们查启动日志时，按 PID 和时间对照 `NetBpfLoad`、`UprobeStatsBpfLoad`、`BpfLoader-rs` 和 `BpfLoader`，就能分清同一次启动里的不同阶段。
 
 #### init 为什么在这个时机运行加载器
 
@@ -694,7 +694,7 @@ netbpfload done
 
 Connectivity APEX 覆盖的服务带有 `reboot_on_failure reboot,bpfloader-failed`。若加载进程在设置属性前异常退出，等待条件不成立，还会触发重启。APEX 缺失时，平台保留的占位服务执行 `/system/bin/false`，重启原因是 `netbpfload-missing`。
 
-单个对象报错，为什么还能看到 `bpf.progs_loaded=1`？`libbpf_worker()` 返回错误时，`load_libbpf_progs()` 只对 `critical=true` 的对象触发 panic。若 `critical=false`，加载器会记录错误，继续处理下一个对象。worker 逐项 pin，中途出错不会把此前的 pin 全部撤销。判断某个程序是否可用，还得核对该对象的日志、pin 类型和 attach 状态。
+单个对象报错，为什么还能看到 `bpf.progs_loaded=1`？因为 `libbpf_worker()` 返回错误时，`load_libbpf_progs()` 只对 `critical=true` 的对象触发 panic；若 `critical=false`，加载器会记录错误，继续处理下一个对象。worker 又是逐项 pin 的，中途出错时，此前已 pin 的对象可能仍在。所以我们判断某个程序是否可用，还得核对该对象的日志、pin 类型和 attach 状态。
 
 #### 三类对象由谁装载
 
@@ -710,11 +710,11 @@ Connectivity APEX 覆盖的服务带有 `reboot_on_failure reboot,bpfloader-fail
 
 `libbpf-rs` 是 libbpf 的 Rust binding（语言绑定）。平台 Rust 加载器按 `BpfFileDesc` descriptor（描述文件路径、权限和对象清单的数据结构）打开指定对象，逐个核对 map、program 名称；`/system/etc/bpf` 目录里哪些文件会被加载，以 descriptor 的登记为准。
 
-[Android BPF 文档](https://source.android.com/docs/core/architecture/kernel/bpf#loader) 用 `/system/etc/bpf/bpf_test.o` 说明构建和安装位置。不能照这个例子推断 Android 17 的平台 loader 会扫描整个目录：`load_libbpf_progs()` 只处理 `get_file_vec()` 选中的文件。
+[Android BPF 文档](https://source.android.com/docs/core/architecture/kernel/bpf#loader) 用 `/system/etc/bpf/bpf_test.o` 说明构建和安装位置；这个例子讲的是文件放在哪，Android 17 的平台 loader 实际处理哪些文件，以 `load_libbpf_progs()` 从 `get_file_vec()` 选中的为准。
 
 ### 从 Android 15 到 Android 17 的加载器迁移
 
-看 `timeInState` 和 `fuseMedia` 的迁移，Android 16 要分两个 tag 读。下表列的是源码里定义的构建目标，不能据此推断设备同时加载了几份对象。
+看 `timeInState` 和 `fuseMedia` 的迁移，Android 16 要分两个 tag 读。下表列的是源码里定义的构建目标；设备实际加载了几份对象，要结合后面的构建开关判断。
 
 | 平台版本 | 平台入口 | <code>time<wbr>In<wbr>State</code> 构建方式 | <code>fuse<wbr>Media</code> 构建方式 |
 | --- | --- | --- | --- |
@@ -773,7 +773,7 @@ descriptor 明确写入 `auto_attach: true` 时，loader 才会调用 libbpf 的
 | <code>dmabuf<wbr>Iter.<wbr>bpf</code> | 是 | loader pin iterator link |
 | <code>bpf<wbr>Lock<wbr>Contention.<wbr>bpf</code> | 是 | loader 在内核 6.1+ pin 两个 tracepoint link |
 
-同样以 `prog_` 开头的路径可能指向 program，也可能指向 link。前者不能证明程序已附加；后者要核对 link 指向的程序和附加点。两者都不能证明事件已经触发。
+同样以 `prog_` 开头的路径可能指向 program，也可能指向 link。前者只说明 program 已加载并 pin，attach 要另外确认；后者要核对 link 指向的程序和附加点。至于事件有没有触发，要从 map 更新和日志里另外确认。
 
 #### 基础清单与条件清单
 
@@ -840,7 +840,7 @@ map 的 PERCPU、HASH、ARRAY 类型以 `timeInState.c` 中的 `DEFINE_BPF_MAP_*
 4. 把 delta 写入 UID 驻留时间、UID 并发时间与整机总量；
 5. 若 TGID 在跟踪列表中，再写入进程级频率驻留 map。
 
-CPU policy 是共享同一调频策略的一组 CPU。`ktime` 是内核单调时钟时间，delta 是相邻两次切换的时间差。频点索引和 map 的 bucket 不是同一个数：UID 的 key 是 `{uid, bucket}`，每个 bucket 存放 `FREQS_PER_ENTRY`（32）个频点的时间。读数时还要按 CPU 所属的 policy 还原频率表。
+CPU policy 是共享同一调频策略的一组 CPU。`ktime` 是内核单调时钟时间，delta 是相邻两次切换的时间差。频点索引和 map 的 bucket 不是同一个数：UID 的 key 是 `{uid, bucket}`，每个 bucket 存放 `FREQS_PER_ENTRY`（32）个频点的时间，所以我们读数时还要按 CPU 所属的 policy 还原频率表。
 
 举个例子，线程在低频时上 CPU，中途升频，直到切出才停止运行。`cpu_frequency` 只更新 policy 的频点索引，不结算已经过去的时间。如果切出时仍是高频，这段运行时间就全部记在高频上。要区分升频前后各跑了多久，需要把调频事件和调度时间线对齐。
 
@@ -871,11 +871,11 @@ framework 的 `KernelCpuBpfTracking.isSupported()` 通过 JNI 调用 `isTracking
 
 图：`libtimeinstate` 初始化 policy 和频率表，附加三个程序，再读取累计值。支持跟踪与已经启动是两回事；调用进程退出后需要重新启动跟踪。
 
-Perfetto 里有一条现成的消费路径。设备提供 `android.cpu_per_uid` 数据源且跟踪正常时，[`GetCpuTimes()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/android_internal/cpu_time_in_state.cc#31) 会读取更新过的 UID，把同一 CPU 簇内各频点的时间加起来，换算成毫秒。[轮询器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/common/android_cpu_per_uid_poller.cc#110) 按 UID 和 CPU 簇保存上次读数：首次见到这个组合时取累计值，之后取差值。各簇增量全为零的 UID 会被省略。用它可以看 UID 在各簇上用了多少 CPU 时间，但还原不了逐频点明细，也不是后文 `cyclePerUid` 的耗电估算。至于 `dumpsys batterystats` 中的某个字段，还得单独追踪它的读取路径。
+Perfetto 里有一条现成的消费路径。设备提供 `android.cpu_per_uid` 数据源且跟踪正常时，[`GetCpuTimes()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/android_internal/cpu_time_in_state.cc#31) 会读取更新过的 UID，把同一 CPU 簇内各频点的时间加起来，换算成毫秒。[轮询器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/common/android_cpu_per_uid_poller.cc#110) 按 UID 和 CPU 簇保存上次读数：首次见到这个组合时取累计值，之后取差值。各簇增量全为零的 UID 会被省略。我们用它可以看出 UID 在各簇上用了多少 CPU 时间，但还原不了逐频点明细，也不是后文 `cyclePerUid` 的耗电估算。至于 `dumpsys batterystats` 中的某个字段，还得单独追踪它的读取路径。
 
 ### gpuMem：loader、GpuService 与 Perfetto 的分工
 
-`gpuMem.c` 挂在 `gpu_mem/gpu_mem_total` tracepoint。Android 17 common kernel 的 `include/trace/events/gpu_mem.h` 定义了 `gpu_id`、`pid` 和 `size` 三个字段，其中 `pid=0` 表示全局总量，正数 PID 表示进程总量。
+`gpuMem.c` 挂在 `gpu_mem/gpu_mem_total` tracepoint。这个内核 tag 的 `include/trace/events/gpu_mem.h` 定义了 `gpu_id`、`pid` 和 `size` 三个字段，其中 `pid=0` 表示全局总量，正数 PID 表示进程总量。
 
 BPF 程序使用 64 位 key：
 
@@ -904,7 +904,7 @@ GpuService 注册的 Perfetto producer data source 名为 `android.gpu.memory`�
 <!-- gracker-diagram: ch15-16-21-gpu-snapshot-event-stream -->
 ![GPU memory 的起始快照与后续事件](../../assets/diagrams/ch15/ch15-16-21-gpu-snapshot-event-stream.png)
 
-图：GpuService 附加 BPF 程序来维护 map。`GpuMemTracer` 只在采集开始时读取已有条目；后续变化来自另行启用的 ftrace 事件。字节数曲线不能说明每次分配归谁所有。
+图：GpuService 附加 BPF 程序来维护 map。`GpuMemTracer` 只在采集开始时读取已有条目；后续变化来自另行启用的 ftrace 事件。字节数曲线只给出按 GPU 和 PID 汇总的总量，每次分配归谁所有要另外推导。
 
 ### 调试：按加载、附着、数据三层检查
 
@@ -958,7 +958,7 @@ adb shell ls /sys/kernel/tracing/events/sched/sched_switch
 adb shell ls /sys/kernel/tracing/events/power/cpu_frequency
 ```
 
-`dumpsys gpu --gpumem` 输出 `Failed to initialize GPU memory eBPF` 时，先查初始化和 map 句柄。若输出 `GPU memory total usage map is empty`，`GpuMem::dump()` 只确认了 `getFirstKey()` 没有成功，并未区分空表和其他读取错误。先核对 map 访问权限和附加结果，再触发 GPU 工作并比较前后读数。tracefs 目录存在只能证明事件已导出。
+`dumpsys gpu --gpumem` 输出 `Failed to initialize GPU memory eBPF` 时，我们先查初始化和 map 句柄。若输出 `GPU memory total usage map is empty`，说明 `GpuMem::dump()` 只确认了 `getFirstKey()` 没有成功，并未区分空表和其他读取错误；我们先核对 map 访问权限和附加结果，再触发 GPU 工作并比较前后读数。tracefs 目录存在只能证明事件已导出。
 
 #### 4. 解释常见故障形态
 
@@ -990,7 +990,7 @@ adb shell ls /sys/kernel/tracing/events/power/cpu_frequency
 
 ## Android 17 程序、事件与消费端
 
-对比 `android-16.0.0_r4` 和 `android-17.0.0_r1` 的 `system/bpfprogs` 目录与平台加载清单，可以看到后者多了下面四组程序。它们的构建、加载和附加条件各不相同：
+我们对比 `android-16.0.0_r4` 和 `android-17.0.0_r1` 的 `system/bpfprogs` 目录与平台加载清单，可以看到后者多了下面四组程序。它们的构建、加载和附加条件各不相同：
 
 - `cyclePerUid.bpf`：x86_64 平台按 Linux UID 汇总的 CPU cycle（处理器周期）统计。
 - `dmabufIter.bpf`：遍历全局 DMA-BUF 集合，查看共享缓冲区的大小和导出方。
@@ -1042,7 +1042,7 @@ ANDROID_SH
 
 这里用带引号的 here-document（标准输入脚本块）把脚本原样交给设备上的 `sh -s`，`-T` 禁用伪终端，避免多层 `sh -c` 引号在宿主与设备之间丢失。设备需要提供可用的 `su root`；若已用 `adb root` 启动 adbd，可去掉 `su root`。
 
-目录检查失败，先看当前身份、路径权限和 SELinux 拒绝日志。确认目录确实不存在后，再查架构、产品开关、对象是否安装和 loader 报错。即使目录存在，也要对照清单核对其中的 map、program 和 link。
+目录检查失败时，我们先看当前身份、路径权限和 SELinux 拒绝日志；确认目录确实不存在后，再查架构、产品开关、对象是否安装和 loader 报错。即使目录存在，我们也要对照清单核对其中的 map、program 和 link。
 
 ### `cyclePerUid`：x86 CPU cycle 与 RAPL 归因
 
@@ -1058,7 +1058,7 @@ ANDROID_SH
 | <code>tsc_<wbr>events</code> | <code>PERF_<wbr>EVENT_<wbr>ARRAY</code> | 保存每个 CPU 的 perf event fd |
 | <code>desync_<wbr>counter</code> | <code>PERCPU_<wbr>ARRAY</code> | 记录上下文切换序列不连续的次数 |
 
-程序附加到 `tp_btf/sched_switch`。正常情况下，两次切换之间的 cycle 差值记到被切出任务的 UID。若 perf event 读取失败，程序直接返回；上次计数为零、切出的是 idle 或本次 `prev->pid` 与上次记录的 `next->pid` 不一致时，也不分摊这段 cycles。只有 PID 对不上的分支才增加 `desync_counter`，例如挂起恢复附近的切换序列不连续时。这个计数为零也不能排除漏记。
+程序附加到 `tp_btf/sched_switch`。正常情况下，两次切换之间的 cycle 差值记到被切出任务的 UID。若 perf event 读取失败，程序直接返回；上次计数为零、切出的是 idle 或本次 `prev->pid` 与上次记录的 `next->pid` 不一致时，也不分摊这段 cycles。这几条分支里，只有 PID 对不上的那条才增加 `desync_counter`，例如挂起恢复附近的切换序列不连续时。所以这个计数为零，也只说明没有碰到 PID 对不上的情况；前面几种分支有没有漏记，要单独判断。
 
 归因键来自 `bpf_get_current_uid_gid()` 返回值的低 32 位，即 UID；map 中没有 PID 或线程维度。所以同一 UID 下的多个进程会合并统计，我们要继续定位到进程、线程和函数时，还得配合 `simpleperf` 等采样工具。
 
