@@ -4,8 +4,9 @@ chapter: '24.4'
 section: '24.4'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37); queryDeletedFiles API 37.1 / S Extension 23
-last_verified: '2026-10-25'
-last_verified_against: Android and AOSP docs accessed 2026-10-25; fixed android-17.0.0_r1 MediaProvider source; examples retain Activity 1.11.0 and embedded PhotoPicker alpha02 baseline; checked Activity 1.13.0 and PhotoPicker alpha03 release notes; API 37.1 / S Extension 23; current Google Play All files access policy
+last_verified: '2026-12-19'
+last_idle_audit_at: '2026-12-19T10:42:51+08:00'
+last_verified_against: Android and AOSP docs accessed 2026-12-19; android-17.0.0_r1 MediaProvider, Photo Picker and framework URI grants; Activity 1.11.0 sources and AAR; embedded PhotoPicker alpha02 baseline; Activity 1.13.0 and PhotoPicker alpha03 / beta01 release notes; queryDeletedFiles API 37.1 / S Extension 23; Google Play All files access policy
 confidence: high
 tags:
   - mediastore
@@ -82,6 +83,46 @@ sources:
   path: packages/providers/MediaProvider/src/com/android/providers/media/PhotoPickerTranscodeHelper.java
 - type: aosp
   path: packages/providers/MediaProvider/src/com/android/providers/media/photopicker/PhotoPickerActivity.java
+- type: official
+  path: https://developer.android.com/reference/android/Manifest.permission
+- type: official
+  path: https://developer.android.com/about/versions/14/changes/partial-photo-video-access
+- type: official
+  path: https://developer.android.com/about/versions/16/behavior-changes-16
+- type: official
+  path: https://developer.android.com/reference/android/provider/MediaStore.MediaColumns
+- type: official
+  path: https://developer.android.com/training/data-storage/shared/photo-picker/standard
+- type: official
+  path: https://developer.android.com/reference/android/widget/photopicker/PhotoPickerSelectionParams.Builder
+- type: official
+  path: https://developer.android.com/reference/androidx/activity/result/PickVisualMediaRequest.Builder
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/activity/activity/1.11.0/activity-1.11.0-sources.jar
+- type: aosp
+  path: frameworks/base/core/java/android/content/ContentResolver.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/uri/UriGrantsManagerService.java
+- type: aosp
+  path: packages/providers/MediaProvider/src/com/android/providers/media/MediaGrants.java
+- type: aosp
+  path: packages/providers/MediaProvider/src/com/android/providers/media/ConfigStore.java
+- type: aosp
+  path: packages/providers/MediaProvider/photopicker/src/com/android/photopicker/MainActivity.kt
+- type: aosp
+  path: packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/preparemedia/MediaPreparerViewModel.kt
+- type: aosp
+  path: packages/providers/MediaProvider/photopicker/src/com/android/photopicker/features/preparemedia/TranscoderImpl.kt
+- type: official
+  path: https://developer.android.com/reference/android/os/Build.VERSION
+- type: official
+  path: https://developer.android.com/reference/android/os/Build.VERSION_CODES_FULL
+- type: official
+  path: https://developer.android.com/reference/android/os/ext/SdkExtensions
+- type: official
+  path: https://developer.android.com/reference/android/content/res/AssetFileDescriptor
+- type: official
+  path: https://developer.android.com/reference/android/content/ContentUris
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part5-app/ch24-io-network/11-mediastore-mediaprovider-performance.md
@@ -90,7 +131,7 @@ consolidated_from:
 
 # MediaStore、Photo Picker 与媒体转码
 
-MediaStore 和 MediaProvider 管理共享媒体的索引、权限与文件访问，Photo Picker 提供受控的选择入口，系统转码则可能在交付 URI 内容时改变格式、带来额外延迟。这篇文章我们把两条链路放在一起看：查询和打开各要花多少成本，授权如何随选择与时间变化，缓存又该跟着什么失效。
+MediaStore 和 MediaProvider 管理共享媒体的索引、权限与文件访问，Photo Picker 让用户逐项授权。同样是发视频慢，用户点了确认，应用迟迟收不到 `Uri`，可能是选择器还在转码。要是已经拿到文件描述符，却读不出第一个字节，就得查读取时有没有触发兼容转码。我们把查询、选择、打开和读取分开计时，再看授权变化后哪些缓存还能用。
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`。
 
@@ -110,7 +151,7 @@ MediaStore 和 MediaProvider 管理共享媒体的索引、权限与文件访问
 - 用文件系统遍历重复完成 `MediaProvider` 已经维护的索引工作。
 - 把 `ContentObserver` 回调当作完整、按顺序到达的变更日志。
 - 把 `generation`（由 `MediaProvider` 递增的变更序号）查询误当成包含删除记录的完整同步协议。
-- 未声明媒体能力，导致分享或上传路径发生未计划的转码。
+- 上传服务只接受 SDR，应用却没声明格式限制，也没检查读到的视频，直到上传时才发现拿到的还是 HDR 原片。
 
 Scoped Storage（分区存储）按文件归属和授权范围限制应用访问，相关演进见 6.1、6.3 节。图片加载与缓存见 22.9、24.3 节。普通文件 I/O 的线程管理见 24.1 节。
 
@@ -123,14 +164,18 @@ Scoped Storage（分区存储）按文件归属和授权范围限制应用访问
 | `ContentResolver.query()` | 列表、筛选、搜索、同步 | 复用 `MediaProvider` 索引，只传回所需列 | 权限决定可见行；`Cursor` 仍需在工作线程读取并及时关闭 |
 | `openFileDescriptor()` / `openInputStream()` | 上传、编辑、分享、播放单项媒体 | 以 `content://` 为稳定访问入口 | 打开操作可能包含权限检查、重定向或转码，不能在列表绑定阶段批量执行 |
 | `ContentResolver.loadThumbnail()` | Android 10 及以上的网格和列表预览 | `MediaProvider` 可利用已有缩略图，并按目标尺寸返回 `Bitmap` | 调用仍可能涉及 Binder、磁盘和解码，需要工作线程与取消信号 |
-| 直接路径 / `File` / `fopen()` | 已获授权的现有媒体、旧库或原生库 | 减少第三方库迁移成本 | 路径可能失效；随机读写可能受 FUSE 影响；不能用 `DATA` 创建或移动媒体 |
+| 直接路径 / `File` / `fopen()` | 已获授权的现有媒体、旧库或原生库 | 减少第三方库迁移成本 | 路径可能失效；随机读写可能受 FUSE 影响；创建或移动媒体用 `DISPLAY_NAME` 和 `RELATIVE_PATH` |
 | Photo Picker | 用户主动选择图片或视频 | 系统选择器只授予所选项目，无需申请整个媒体库的读取权限，并支持云媒体提供方 | 返回项未必有本地路径；后台全库同步不适用 |
 
 访问方式由用户授权范围和当前操作共同决定。我们用索引查询缩小集合，打开文件和解码只针对当前需要的项目；表中任何方式都不会绕过权限检查。
 
 #### 先确定应用能看到哪些媒体
 
-Android 13 及以上把读取权限分为 `READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO` 和 `READ_MEDIA_AUDIO`。Android 14 及以上还提供 `READ_MEDIA_VISUAL_USER_SELECTED`，用于表示应用只能访问用户选中的图片和视频。应用自己写入的媒体在 Android 10 及以上不需要读取权限即可再次访问。Photo Picker 返回逐项 `Uri` 授权，其可见集合与整个媒体库的读取权限不同。
+在 Android 13 及以上，`targetSdkVersion` 为 33 及以上的应用要读取其他应用创建的整类媒体，按需申请 `READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO` 或 `READ_MEDIA_AUDIO`。目标版本为 32 及以下时仍按 `READ_EXTERNAL_STORAGE` 处理。只想让用户挑几项，用 Photo Picker 取得逐项 `Uri` 授权就够了。
+
+自建相册要区分完整访问和部分访问。Android 14 起，申请图片或视频读取权限时应一并请求 `READ_MEDIA_VISUAL_USER_SELECTED`。如果漏掉这项请求，兼容模式下即便图片或视频权限返回 `PERMISSION_GRANTED`，应用也可能只能看到用户选中的项目。这种权限检查结果会持续到应用进入后台。回到前台时，在 `onResume()` 重新检查权限并刷新列表。
+
+Android 10 起，应用通常无需存储权限就能访问仍归自己所有的媒体。这里有个容易漏掉的例外：在 Android 16 及以上设备上，如果应用的目标版本至少为 36，用户在照片和视频权限对话框里选择部分访问时，应用自有的照片会被预选。用户取消勾选，就会撤销应用对相应项目的访问。卸载重装后，原来创建的文件也不再归新安装的应用所有。
 
 所以，“查询结果里没有某条记录”至少有三种可能：文件被删除、存储卷被卸载、当前授权不可见。备份应用要判断云端副本该不该删，我们要同时看权限范围、存储卷状态和同步检查点，单凭查询缺失下不了结论。
 
@@ -260,7 +305,7 @@ fun publishJpeg(
 }
 ```
 
-这段代码应在负责阻塞 I/O 的后台调度器上执行。`IS_PENDING` 表示尚未发布，失败分支会删除调用方刚创建的待发布记录，避免留下长期不可见的半成品。清理操作本身也可能失败，生产实现应记录待清理的 `Uri`，并避免让清理异常覆盖最初的写入异常。创建和移动媒体应使用 `DISPLAY_NAME`、`RELATIVE_PATH` 等列。`DATA` 是旧式绝对路径列，只服务于打开已有媒体。
+这段代码应在负责阻塞 I/O 的后台调度器上执行。`IS_PENDING` 表示尚未发布，失败分支会删除调用方刚创建的待发布记录，避免留下长期不可见的半成品。清理操作本身也可能失败，生产实现应记录待清理的 `Uri`，并避免让清理异常覆盖最初的写入异常。创建和移动媒体应使用 `DISPLAY_NAME`、`RELATIVE_PATH` 等列。`DATA` 记录已有媒体的绝对路径。Android 11 起，对目标版本为 30 及以上的应用，这一列只读。
 
 <!-- gracker-diagram: a264-04-pending-publish -->
 ![IS_PENDING 的发布与失败补偿](../../assets/diagrams/ch24/a264-04-pending-publish.png)
@@ -271,13 +316,13 @@ fun publishJpeg(
 
 `MediaProvider` 是 Mainline 可更新模块，可以随 Google Play 系统更新独立升级，不必等整机系统升级。它维护共享存储中的图片、视频、音频和下载项索引，并在查询、打开文件和扫描时执行可见性检查、位置元数据移除等规则。查询结果来自这些已建立的索引，目录并没有被实时遍历一遍。
 
-应用自己通过 `MediaStore.insert()` 创建媒体时，应保留返回的 `Uri`。外部程序直接写入共享目录后，索引更新可能晚于文件出现；读取端要容忍文件存在但索引尚未更新，以及索引行存在但文件打开失败的短暂状态。
+应用调用 `ContentResolver.insert()` 向 `MediaStore` 集合插入媒体时，应保留成功返回的 `Uri`。外部程序直接写入共享目录后，索引更新可能晚于文件出现；读取端要容忍文件存在但索引尚未更新，以及索引行存在但文件打开失败的短暂状态。
 
 #### `version` 判断是否重建，`generation` 定位增量
 
 `MediaStore.java` 对两者给出了不同契约：
 
-- `getVersion(context, volume)` 返回内部格式不供解析的版本字符串，媒体库发生重大变化时它会改变。应用不必每次查询都调用，进程启动或开始一轮同步时检查即可。
+- `getVersion(context, volume)` 返回内部格式不供解析的版本字符串，媒体库发生重大变化时它会改变。调用前先用 `getExternalVolumeNames()` 确认卷仍挂载。应用不必每次查询都调用，进程启动或开始一轮同步时检查即可。
 - `getGeneration(context, volume)` 返回该卷当前的变更序号。只要 `version` 没变，`generation` 就单调递增，可以直接比较大小。
 - 每行的 `GENERATION_ADDED` 表示记录加入索引时的 `generation`。
 - 每行的 `GENERATION_MODIFIED` 表示该记录元数据最近变化时的 `generation`。
@@ -301,7 +346,7 @@ fun queryChangedImages(
 ): Pair<Long, Cursor?> {
     val versionBefore = MediaStore.getVersion(context, volume)
     require(versionBefore == checkpoint.version) {
-        "MediaStore version changed; run a full synchronization"
+        "MediaStore version changed; full synchronization required"
     }
 
     val endGeneration = MediaStore.getGeneration(context, volume)
@@ -338,18 +383,22 @@ fun queryChangedImages(
 }
 ```
 
-我们处理并持久化所有行后，还要再次读取 `version`：前后相同，才可把 `endGeneration` 写入检查点——检查点记录的是已经完整处理到哪个位置。查询期间发生且 `generation` 大于 `endGeneration` 的变化留给下一轮。代码把 `Cursor` 交给调用方是为了突出查询区间，业务实现必须用 `use` 关闭它。
+这里要分清两种结果：`Cursor` 有效但没有行，表示区间内没有匹配项；`query()` 返回 `null`，可能是提供方崩溃或没返回结果，不能当成空集合。调用方用 `use` 遍历并关闭游标。查询失败、取消或只处理了部分数据，都要保留上次的检查点。
 
-`android-17.0.0_r1` 的公开 API 没有删除记录查询。原始媒体行删除后，`GENERATION_MODIFIED` 查询不会返回替代它的删除标记；保留“某项已删除”信息的记录，常称为删除墓碑。因此，以基础 API 为基准的可靠同步需要两条路径：
+全部结果处理并持久化后，再次读取 `version`。卷在查询中途卸载时，`getVersion(context, volume)` 可能返回 `null`；基线 `MediaProvider` 找不到卷时也可能抛出 `IllegalArgumentException`。遇到这种情况先核对已挂载卷，等目标卷重新挂载后再同步。只有前后版本都有效且一致、授权范围也没变，才把 `endGeneration` 写入检查点。比它大的变更留给下一轮。
+
+`android-17.0.0_r1` 的 `MediaStore` 公开 API 没有 `queryDeletedFiles()`。原始媒体行删除后，`GENERATION_MODIFIED` 查询不会返回替代它的删除标记；保留“某项已删除”信息的记录，常称为删除墓碑。因此，以基础 API 为基准的可靠同步需要两条路径：
 
 1. `generation` 增量查询处理新增和修改。
 2. 定期分页查询该卷当前可见的 `_ID`，与本地记录逐项比较，补偿进程停止期间遗漏的删除。
 
-比较前先确认卷仍然挂载、媒体读取权限没有收窄；权限收窄造成的“不可见”属于权限问题，别记成用户删除。
+对账前先确认卷仍挂载，授权范围和查询条件也没变。部分访问下，用户重新选了照片，权限名称可能没变，可见的 `_ID` 却换了一批。此时要重新分页读取可见集合，不能只查 `generation` 增量，更不能据此删除云端副本。
 
 SDK 扩展版本让 Mainline 模块在基础 Android API 级别不变时增加公开 API。当前 API 37.1 / S 扩展 23 已增加 `MediaStore.queryDeletedFiles()`，这里的 S 指 Android 12 的 SDK 扩展线。该方法返回外部卷的删除记录，包括原 `_ID`、媒体类型、删除 `generation` 和卷名。内部卷的删除不会返回，外部卷移除后，其删除记录也不再保留。
 
-应用应在运行时检查 SDK 扩展版本：支持时用新增/修改查询配合删除查询，不支持时继续比较当前 `_ID` 集合。即使支持该 API，卷移除和权限收窄仍要单独处理。
+`SDK_INT` 只能区分大版本。判断平台是否到了 37.1，在 API 36 及以上用 `Build.VERSION.SDK_INT_FULL` 与 `Build.VERSION_CODES_FULL.CINNAMON_BUN_1` 比较；走扩展分支，在 Android 12 及以上检查 `SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 23`。两条路径都不支持就继续做 `_ID` 对账。
+
+能调用 `queryDeletedFiles()` 时，按 `VOLUME_NAME` 和 `DELETED_GENERATION` 查询同一卷、同一区间的删除记录。删除查询也可能返回 `null`。如果两种查询共用一个检查点，等新增、修改和删除都处理完再更新它。
 
 <!-- gracker-diagram: a264-05-generation-checkpoint -->
 ![版本、增量与删除补偿共同恢复同步](../../assets/diagrams/ch24/a264-05-generation-checkpoint.png)
@@ -421,7 +470,7 @@ fun createDeleteRequestForItems(
 }
 ```
 
-这段校验把代表整张表的集合 `Uri` 和超限列表挡在请求之外，并在所有目标版本上都采用 2000 项上限，便于服务端或共享模块使用同一分批规则。用户取消时，本地媒体状态保持原样。收到 `RESULT_OK` 后要重新查询受影响项，旧缓存一律按待验证处理。
+示例在所有目标版本上都按 2000 项分批校验。`ContentUris.parseId()` 只把路径最后一段转成数字，遇到 `images/media` 这样的集合路径会抛出 `NumberFormatException`。能解析出数字也不保证它指向有效的媒体项，传入的 `Uri` 应来自已查询到的具体记录。用户取消时，本地媒体状态保持原样。收到 `RESULT_OK` 后要重新查询受影响项，旧缓存一律按待验证处理。
 
 <!-- gracker-diagram: a264-07-batch-user-requests -->
 ![系统确认请求的写权限与已执行操作](../../assets/diagrams/ch24/a264-07-batch-user-requests.png)
@@ -507,11 +556,17 @@ contentResolver.openTypedAssetFileDescriptor(
     cancellationSignal,
 ).use { descriptor ->
     val opened = checkNotNull(descriptor)
-    // 从 opened.fileDescriptor 读取并上传兼容内容。
+    opened.createInputStream().use { input ->
+        // 顺序读取 input，核对实际格式后再上传。
+    }
 }
 ```
 
-调用级声明优先于应用资源中的通用声明，适合“本机播放器支持 HDR、上传服务只接受 SDR”这类不同路径。能力声明过宽，应用可能收到自己处理不了的源格式。声明过窄则会增加转码。应用完全不声明媒体能力时，当前平台按“支持所有格式”处理，兼容转码默认关闭。依赖转换的路径必须显式声明不支持的格式。
+`AssetFileDescriptor` 可能只描述文件的一段，底层也可能是不能随机定位的管道。用 `createInputStream()` 读取这段内容，别拿裸文件描述符从头读到尾。
+
+打开时传入的能力声明优先于资源声明。比如本机播放器能处理 HDR，上传服务却只能收 SDR，就给上传这次打开单独传参数。样例只声明不支持 HDR10。如果上传服务也不接受 HDR10+，还要调用 `.addUnsupportedHdrType(MediaFeature.HdrType.HDR10_PLUS)`。声明过宽可能拿到处理不了的原片，过窄又会增加不必要的转码。
+
+兼容转码默认关闭。对于没声明的格式，Android 12 默认不转码，不能把这个默认值当成所有设备的保证。`android-17.0.0_r1` 的 `TranscodeHelperImpl.doesAppNeedTranscoding()` 在调用参数不足以判断时，还会检查应用兼容设置、清单声明和系统配置。需要转换时显式声明不支持的格式，排查设备差异时也要看开发者选项有没有覆盖默认值。
 
 资源级声明会影响应用的多条媒体访问路径。仅在各路径能力一致时使用，否则缩略图或本机播放也可能受到不需要的转换影响。
 
@@ -561,7 +616,7 @@ adb shell dumpsys activity provider \
 1. 仅 `query()` 阶段慢：查看调用线程、Binder 往返、`MediaProvider` CPU 和磁盘等待。
 2. `Cursor` 很快返回但列表仍慢：查看 `Cursor` 遍历、对象分配和排序后的界面更新。
 3. 网格慢：暂停缩略图后复测，再检查解码并发、`Bitmap` 内存与取消是否生效。
-4. 打开视频慢：比较普通文件打开与带媒体能力的类型化打开，确认是否等待转码。
+4. 打开或读取视频慢：用同一文件对比普通打开和带媒体能力的类型化打开，分别记录打开描述符和第一次读取花了多长时间。`MediaProvider` 可以在打开时决定走 FUSE，`FuseDaemon.cpp` 则可能等到第一次读才调用 `Transform()`。只量打开耗时会漏掉这段等待。
 5. 扫描期间波动：检查卷挂载、`MediaProvider` I/O、数据库写入和 `ContentObserver` 唤醒密度。
 
 ### 大图库首屏加载与分页同步策略
@@ -587,9 +642,9 @@ adb shell dumpsys activity provider \
   → 按业务周期执行可见 ID 对账
 ```
 
-这段状态机区分全量恢复、增量更新和删除补偿。每一步完成后再保存对应检查点，失败时从上一份完整检查点恢复。支持 `queryDeletedFiles()` 的系统可以把删除查询放在 `generation` 增量阶段，但仍要保留卷和权限检查。
+如果授权范围变了，先刷新可见集合。按 `generation` 同步时，支持 `queryDeletedFiles()` 的设备可以在增量阶段一并查询删除记录。保存检查点前再核对卷、权限和 `version`；任何一步失败，都从上一份完整检查点恢复。Android 10 没有 `generation` 列，按全量分页或可见 `_ID` 对账处理。
 
-其他应用中 `IS_PENDING=1` 的媒体默认不在普通查询结果中，回收站项目也默认被过滤。需要管理回收站的应用应显式使用对应查询参数，并把该状态与普通图库分开。上传任务在打开文件前再次查询记录并处理 `FileNotFoundException`、`SecurityException`，因为排队期间媒体可能被删除、移出可见范围，或所在存储卷被卸载。
+其他应用中 `IS_PENDING=1` 的媒体默认不在普通查询结果中。Android 11 起，回收站项目也默认被过滤。需要管理回收站的应用应显式使用 `MediaStore.QUERY_ARG_MATCH_TRASHED`，并把该状态与普通图库分开。上传任务在打开文件前再次查询记录并处理 `FileNotFoundException`、`SecurityException`，因为排队期间媒体可能被删除、移出可见范围，或所在存储卷被卸载。
 
 性能验收应覆盖：
 
@@ -603,7 +658,7 @@ adb shell dumpsys activity provider \
 
 ### `MANAGE_EXTERNAL_STORAGE` 权限与扫描成本
 
-`MANAGE_EXTERNAL_STORAGE` 是“所有文件访问”特殊权限。Google Play 当前只允许它服务于需要广泛文件访问的核心功能，例如文件管理、备份与恢复、防病毒、文档管理、设备内文件搜索、文件加密和设备迁移。开发者需要在 Play Console 提交权限声明并通过审核。只访问媒体，或让用户手动选择单个文件，都算不上申请该权限的理由。这些场景应使用 `MediaStore` 或 Storage Access Framework（由系统文件选择器和文档提供方组成的授权框架）。
+`MANAGE_EXTERNAL_STORAGE` 是“所有文件访问”特殊权限。Google Play 要求这项权限直接用于需要广泛文件访问的核心功能，例如文件管理、备份与恢复、防病毒、文档管理、设备内文件搜索、文件加密和设备迁移。开发者需要在 Play Console 提交权限声明并通过审核。申请临时例外时，还要解释为什么 `MediaStore` 或系统文件选择器满足不了核心需求，以及如何降低隐私风险。只访问媒体，或让用户手动选择单个文件，都算不上申请该权限的理由。这些场景应使用 `MediaStore` 或 Storage Access Framework（由系统文件选择器和文档提供方组成的授权框架）。
 
 这项权限不会让目录遍历或随机 I/O 自动变快，也不会取消 FUSE 的所有工作。可见范围扩大后，待扫描条目更多，启动时全盘遍历会增加 I/O、电量、温度和隐私成本。
 
@@ -620,8 +675,8 @@ adb shell dumpsys activity provider \
 
 - 查询是否按具体卷、必要列和稳定的排序位置分页，并带 `CancellationSignal`。
 - 是否区分完整媒体权限、部分媒体权限、Photo Picker 授权和应用自有媒体。
-- `version` 改变时是否全量同步；`version` 未变时是否使用 `generation`。
-- 是否处理 `android-17.0.0_r1` 的 `generation` 不含删除记录这一限制，并按扩展版本选择 `queryDeletedFiles()` 或 `_ID` 集合比较。
+- 卷卸载、可见范围变化或查询返回 `null` 时，有没有误把缺失记成删除、提前推进检查点？`version` 改变时是否全量同步？
+- Android 11 起能否按 `generation` 同步新增和修改，并根据 `queryDeletedFiles()` 的可用性选择删除查询或 `_ID` 对账？
 - `ContentObserver` 是否只唤醒重新查询，没有充当持久事件日志。
 - 是否避免在 RecyclerView 或 Compose 条目绑定期间同步打开文件、提取视频帧或解码原图。
 - 缩略图缓存键是否包含内容版本、目标尺寸和变换参数。
@@ -634,11 +689,17 @@ adb shell dumpsys activity provider \
 ### MediaStore 部分的参考与验证
 
 - [Android Developers：访问共享存储中的媒体](https://developer.android.com/training/data-storage/shared/media)
+- [Android API：媒体权限与兼容模式](https://developer.android.com/reference/android/Manifest.permission#READ_MEDIA_VISUAL_USER_SELECTED)
+- [Android Developers：照片和视频的部分访问](https://developer.android.com/about/versions/14/changes/partial-photo-video-access)
+- [Android 16 行为变更：应用自有照片](https://developer.android.com/about/versions/16/behavior-changes-16)
+- [Android API：`MediaStore.MediaColumns`](https://developer.android.com/reference/android/provider/MediaStore.MediaColumns)
 - [Android Developers：媒体缩略图](https://developer.android.com/social-and-messaging/guides/media-thumbnails)
 - [Android Developers：兼容媒体转码](https://developer.android.com/media/platform/transcoding)
 - [Android Developers：Photo Picker](https://developer.android.com/training/data-storage/shared/photo-picker)
 - [Android API：`MediaStore`](https://developer.android.com/reference/android/provider/MediaStore)
 - [Android API：`ContentResolver`](https://developer.android.com/reference/android/content/ContentResolver)
+- [Android API：平台小版本 `SDK_INT_FULL`](https://developer.android.com/reference/android/os/Build.VERSION#SDK_INT_FULL)
+- [Android API：`CINNAMON_BUN_1`](https://developer.android.com/reference/android/os/Build.VERSION_CODES_FULL#CINNAMON_BUN_1)
 - [Android API：`ApplicationMediaCapabilities`](https://developer.android.com/reference/android/media/ApplicationMediaCapabilities)
 - [AndroidX API：Photo Picker `MediaCapabilities`](https://developer.android.com/reference/androidx/activity/result/contract/ActivityResultContracts.PickVisualMedia.MediaCapabilities)
 - [Android Developers：管理设备上的所有文件](https://developer.android.com/training/data-storage/manage-all-files)
@@ -655,7 +716,7 @@ adb shell dumpsys activity provider \
 
 ## Photo Picker 选择授权、转码与缓存生命周期
 
-媒体索引确定可访问对象后，我们来看用户主动选择的场景：Photo Picker 只授予选中内容。读取阶段仍可能触发转码，调用方要处理耗时、格式变化和授权失效。
+用户只想选一段视频发出去，应用可以直接启动 Photo Picker，无需先查一遍 `MediaStore`。Picker 可能在返回 `Uri` 前就开始准备视频。拿到 `Uri` 之后，应用还要确认能否读取、格式能否上传、授权能保留多久。
 
 ### Photo Picker 负责选择授权，后续处理仍在应用侧
 
@@ -686,7 +747,7 @@ SAF（Storage Access Framework，存储访问框架）是 Android 通用的文�
 | 厂商相册 Intent | 已有厂商专用协议的产品 | 返回格式和授权行为需要逐设备验证，不适合作为通用默认路径 |
 | 应用自建媒体页 | 相册管理、备份和长期媒体库同步 | 由应用负责权限、分页、缩略图、云端同步和索引一致性 |
 
-AndroidX Activity 是 Jetpack 中封装 Activity 与结果回调的兼容库。使用 1.7.0 或更高版本的 `PickVisualMedia` / `PickMultipleVisualMedia` 合约，库会选择设备支持的 Photo Picker；不可用时再回退到 SAF 的 `ACTION_OPEN_DOCUMENT`。单选接入只需注册一次结果合约：
+AndroidX Activity 是 Jetpack 中封装 Activity 与结果回调的兼容库。使用 1.7.0 或更高版本的 `PickVisualMedia` / `PickMultipleVisualMedia` 合约，库会选择设备支持的 Photo Picker；不可用时再回退到 SAF 的 `ACTION_OPEN_DOCUMENT`。探测可用性用 `isPhotoPickerAvailable(context)`，无参重载已在 1.7.0 弃用。单选接入只需注册一次结果合约：
 
 ```kotlin
 private val pickVideo = registerForActivityResult(
@@ -723,7 +784,9 @@ fun chooseVideo() {
 
 这张阶段图用来定位等待发生在哪一段。标准 Picker 运行在系统 Activity 里，“系统网格首张缩略图出现”的时间，普通应用在线上拿不到准确的观测值。点击到回调的时长里还混着用户浏览和选择的时间。实验室里可用 UiAutomator 驱动系统界面，用 Macrobenchmark 执行跨进程性能测试，再用 Perfetto 系统跟踪分析调度与 I/O。线上会话时长反推不出 Picker 的启动或缩略图性能。
 
-`Uri` 回调到文件描述符返回的这段时间，可能包含云媒体下载或转码。文件描述符是进程访问已打开文件或数据流的句柄。描述符返回后还要单独测“首字节可读”的时间——系统可能先返回管道的一端，再异步供应内容。上传流程能读完整内容、编辑流程拿到可用输入与本地副本，媒体准备才算完成。
+用户点了确认，应用为什么还收不到 `Uri`？看 `android-17.0.0_r1` 的 `MainActivity.kt`：如果启用了媒体准备功能，`onMediaSelectionConfirmed()` 会等准备完成再返回选择结果。预加载云媒体和 Picker 的 HDR 转码都可能发生在回调之前。
+
+收到 `Uri` 后，我们再分两段计时：从回调到拿到文件描述符，从拿到描述符到读出第一个字节。文件描述符是进程访问已打开文件或数据流的句柄，系统可能先返回管道的一端，再异步供应内容。此时还可能要从云端取数据。上传流程能读完整内容、编辑流程拿到可用输入与本地副本，媒体准备才算完成。
 
 <!-- gracker-diagram: a264-10-observable-media-phases -->
 ![应用可观测的阶段与系统内部工作](../../assets/diagrams/ch24/a264-10-observable-media-phases.png)
@@ -732,9 +795,9 @@ fun chooseVideo() {
 
 #### API 36 及以上优先使用 `MediaStore.open*`
 
-Android 16 / API 36 起，`MediaStore.openFileDescriptor()`、`openAssetFileDescriptor()` 和 `openTypedAssetFileDescriptor()` 可用于打开 `ACTION_PICK_IMAGES` 返回的 MediaStore URI；同组入口也通过 Android 11 R 的 SDK Extension 15 提供。官方 API 文档建议优先使用这些入口，以增强系统稳定性。AndroidX 回退到 SAF 时，URI authority 不再是 `media`，此时仍需使用 `ContentResolver`。
+Android 16 / API 36 起，`MediaStore.openFileDescriptor()`、`openAssetFileDescriptor()` 和 `openTypedAssetFileDescriptor()` 可用于打开 `ACTION_PICK_IMAGES` 返回的 MediaStore URI；同组入口也通过 Android 11 R 的 SDK Extension 15 提供。官方 API 文档建议优先使用这些入口，以增强系统稳定性。这些方法只接受 scheme 为 `content`、authority 为 `media` 的 URI。AndroidX 回退到 SAF 时，按文档 URI 使用 `ContentResolver`。
 
-下面的函数按版本和 authority 选择读取入口，并把取消信号传给 Provider：
+下面的函数检查平台版本、scheme 和 authority，并把取消信号传给 Provider：
 
 ```kotlin
 fun openSelectedMedia(
@@ -744,6 +807,7 @@ fun openSelectedMedia(
 ): ParcelFileDescriptor? {
     return if (
         Build.VERSION.SDK_INT >= 36 &&
+        uri.scheme == ContentResolver.SCHEME_CONTENT &&
         uri.authority == MediaStore.AUTHORITY
     ) {
         MediaStore.openFileDescriptor(resolver, uri, "r", signal)
@@ -775,14 +839,21 @@ fun persistPickerGrant(
 }
 ```
 
-这段代码延长读取授权，不会把远端媒体下载到本地。Android 平台允许每个应用同时保留最多 5000 个媒体授权。继续新增时会移除最早的授权。草稿删除、任务结束和账号退出时应调用 `releasePersistableUriPermission()`，并在后台任务开始前重新验证读取能力。
+持久化只延长读取授权，不会下载远端媒体。只有提供方授予了可持久化权限，`takePersistableUriPermission()` 才能成功。没有相应授权时，这个调用会抛出 `SecurityException`，别把任务标成已持久授权。
+
+排查旧草稿打不开时，先看 `ContentResolver.getPersistedUriPermissions()` 里还有没有对应的读授权。`android-17.0.0_r1` 里有两个容易混淆的上限：
+
+- 标准 Picker 返回的 `Uri` 交给 `takePersistableUriPermission()` 后，由 `UriGrantsManagerService` 按 UID 统计持久 URI 授权。同一 UID 下的持久 URI 授权合计超过 512 条时，系统先回收持久化时间最早的授权。
+- 在照片和视频权限对话框里选择部分访问时，`MediaProvider` 用 `MediaGrants` 按包名和用户 ID 记录授权，默认保留最近 5000 条。不能拿这个数给草稿里的持久 URI 分配额度。
+
+这两个数都是该版本的实现细节。草稿删除、任务结束或账号退出时，用 `releasePersistableUriPermission()` 释放其他任务不再需要的授权。后台任务恢复时再试着打开内容，授权仍在也可能读不到文件，比如设备重启后用户还没解锁。
 
 
 #### Android 17 可在 Picker 中执行选择限制
 
-`android-17.0.0_r1` 的 `MediaStore.getPickImagesMaxLimit()` 返回 100，应用的多选数量以平台值为上限。设备回退到 `ACTION_OPEN_DOCUMENT` 时，系统会忽略 AndroidX 传入的最大数量，回调后仍要做一次数量校验。
+`android-17.0.0_r1` 的 `MediaStore.getPickImagesMaxLimit()` 返回 100，`EXTRA_PICK_IMAGES_MAX` 必须大于 1 且不超过运行时读到的上限，否则系统会返回 `RESULT_CANCELED`。只选一项就用单选合约。设备回退到 `ACTION_OPEN_DOCUMENT` 时，系统会忽略 AndroidX 传入的最大数量，回调后仍要做一次数量校验。
 
-API 37 的 `PhotoPickerSelectionParams` 还能按 MIME、单项大小、批次总大小、分辨率和视频时长限制可选内容。超出限制的媒体仍显示在网格中，但处于禁选状态。这能减少选择完成后才拒绝文件的情况。限制值必须来自服务端协议、设备可用空间上限或产品规则。
+API 37 的 `PhotoPickerSelectionParams` 可以限制 MIME 类型、单项大小、分辨率、视频时长和整批总字节数。`Intent.type` 先过滤网格里的内容，再由 `setMimeTypes()` 等单项条件把不符合要求的项目置灰。批次限制看的是合计值：再选一项就会超限时，Picker 会提示用户先取消部分选择。限制值应来自服务端协议、设备可用空间或产品规则。
 
 下面的函数按调用方传入的限制创建视频选择 Intent：
 
@@ -808,15 +879,15 @@ fun createConstrainedVideoPicker(
 }
 ```
 
-SDK Extension 是模块化系统组件的功能版本号，同一 Android 大版本可因系统组件更新获得新增 API。这段代码以 `@RequiresApi(37)` 表示平台版本分支。同一 API 也通过 Android 14 U 的 SDK Extension 22 提供，扩展路径要检查 U Extension 22，并把调用隔离在受 `@RequiresExtension` 约束的函数中。更早的版本需要在选择后校验。Picker 的元数据限制能减少无效选择，但云端内容是否已下载、打开读取上传阶段的错误，仍要由后续流程自己确认。
+`@RequiresApi(37)` 标的是这段代码的平台分支。Android 14 的 U Extension 22 也提供 `PhotoPickerSelectionParams` 和 Builder。`MediaStore.EXTRA_PICK_IMAGES_SELECTION_PARAMS` 在 API 参考中标为 API 37，只用于 `ACTION_PICK_IMAGES`。能构造参数，不代表接收端会执行所有约束。走扩展分支要检查 U 扩展版本，用 `@RequiresExtension` 隔离调用。不支持时在选择后校验，云媒体能否下载、文件能否打开还要在读取时确认。
 
 ### 嵌入式 Photo Picker 的接入成本
 
 嵌入式 Photo Picker 把系统媒体网格放进应用页面的 `SurfaceView`：`SurfaceView` 为独立图形表面预留显示区域，`setChildSurfacePackage()` 再把系统进程提供的 `SurfacePackage` 接入该区域。宿主 Activity 保持 Resumed（可交互的前台生命周期）状态，可以连续接收选择与取消选择事件。媒体内容的授权范围与标准 Picker 相同。
 
-该能力要求 Android 14 及以上，且 U SDK Extension 至少为 15。平台类从 API 36 公开，也通过扩展提供给 Android 14。本文嵌入式 API 说明固定以 Jetpack `androidx.photopicker` 1.0.0-alpha02 为基线，API 标记 `ExperimentalPhotoPickerApi`。Alpha 阶段允许接口变化，升级依赖时应复核回调和生命周期行为。不满足条件或会话打开失败时，使用标准 Photo Picker。
+该能力要求 Android 14 及以上，且 U SDK Extension 至少为 15。平台类从 API 36 公开，也通过扩展提供给 Android 14。本文嵌入式 API 说明固定以 Jetpack `androidx.photopicker` 1.0.0-alpha02 为基线，View 接口标记为 `ExperimentalPhotoPickerApi`，Compose 接口标记为 `ExperimentalPhotoPickerComposeApi`。Alpha 阶段允许接口变化，升级依赖时应复核回调和生命周期行为。不满足条件或会话打开失败时，使用标准 Photo Picker。
 
-截至 2026-10-25，版本说明已列出 1.0.0-alpha03：嵌入式 artifact/package 改名为 `photopicker-embedded` / `androidx.photopicker.embedded` 系列，选择合约迁入 `photopicker-activity`，并有会话状态接口调整。升级应以该版迁移记录与 API 为准，不要直接混用本篇旧基线签名。
+从 1.0.0-alpha03 起，嵌入式组件改用 `photopicker-embedded` 和 `photopicker-embedded-compose`，包名也相应改成 `androidx.photopicker.embedded` 和 `androidx.photopicker.embedded.compose`。选择合约迁入 `photopicker-activity`。升级 Compose 代码时，`rememberEmbeddedPhotoPickerState` 不再接受 `inputs`，需要随输入变化重置状态就用 `key` 包住调用。1.0.0-beta01 移除了 `ExperimentalPhotoPickerComposeApi`，将 `EmbeddedPhotoPicker`、`EmbeddedPhotoPickerState` 和 `rememberEmbeddedPhotoPickerState` 列为稳定 API。这个变更不适用于 alpha02。
 
 嵌入式路径我们需要单独处理四类成本：
 
@@ -858,7 +929,7 @@ HDR 视频默认不会自动转成 SDR，需要请求时显式开启转换。这
 
 AndroidX Activity 的 `PickVisualMediaRequest.Builder.setMediaCapabilitiesForTranscoding()` 接收 `MediaCapabilities`。列出的 HDR 类型表示应用支持；未列出的类型视为不支持。传入 `null` 会关闭该请求的转码。
 
-下面的请求表示应用能处理 HLG10，其他 HDR 类型可由 Picker 按平台能力转换：
+这里用的是 `ActivityResultContracts.PickVisualMedia.MediaCapabilities`。下面的请求表示应用能处理 HLG10，其他 HDR 类型可由 Picker 按平台能力转换：
 
 ```kotlin
 @RequiresApi(33)
@@ -866,7 +937,7 @@ fun chooseCompatibleVideo(
     launcher: ActivityResultLauncher<PickVisualMediaRequest>,
 ) {
     val capabilities = MediaCapabilities.Builder()
-        .addSupportedHdrType(MediaCapabilities.HdrType.TYPE_HLG10)
+        .addSupportedHdrType(MediaCapabilities.TYPE_HLG10)
         .build()
 
     launcher.launch(
@@ -885,7 +956,7 @@ fun chooseCompatibleVideo(
 我们按业务路径决定是否请求转换：
 
 - 播放、编辑和上传均支持 HDR：声明支持相应 HDR 类型，保留源质量。
-- 上传协议只接收 SDR：在选择请求中声明不支持的 HDR 类型，并在提交上传前处理等待。
+- 上传协议只接收 SDR：传入 `MediaCapabilities.Builder().build()`，支持列表留空。传 `null` 反而会关闭转码。上传前仍要检查结果。
 - 只显示缩略图：直接请求缩略图，不为预览请求整段视频转码。
 
 转码会创建新文件并占用处理时间，且只处理不超过 1 分钟的视频。超过限制、设备能力不足或平台未执行转换时，应用可能拿到原内容。上传协议只接受 SDR 时，读取后仍需验证视频轨道的色彩信息，并为不支持的结果提供应用侧转换或拒绝流程。
@@ -894,9 +965,11 @@ fun chooseCompatibleVideo(
 
 Android 17 延续 Android 12 引入的兼容转码。AOSP 文档规定的标准来源，是 OEM 原生相机写入主外部卷 `DCIM/Camera/` 的本机视频；二级存储以及通过邮件、SD 卡等外部来源导入的媒体不在标准支持范围内，厂商只能通过资源覆盖增加 `DCIM/` 中的路径。
 
-标准转换包含 HEVC 8-bit→AVC（H.264），以及设备具备色调映射插件时的 HDR10+ 10-bit→AVC（H.264，高级视频编码） SDR。色调映射把 HDR 的亮度和颜色映射到 SDR 可表达的范围。MediaStore、直接路径、SAF、使用 MediaStore URI 的系统分享，以及 MTP/PTP（USB 媒体或相机传输协议）都可能进入转码。取出 SD 卡以及 Nearby Share、蓝牙等设备间传输路径会绕过它。
+标准转换包含 HEVC 8-bit→AVC（H.264），以及设备具备色调映射插件时的 HDR10+ 10-bit→AVC（H.264，高级视频编码） SDR。色调映射把 HDR 的亮度和颜色映射到 SDR 可表达的范围。MediaStore、直接路径、SAF、使用 MediaStore URI 的系统分享，以及 MTP/PTP（USB 媒体或相机传输协议）都可能进入转码。USB 传输默认关闭转码，用户可以在 USB 偏好设置中开启转换为 AVC 的选项。取出 SD 卡以及 Nearby Share、蓝牙等设备间传输路径会绕过它。
 
-标准实现只处理不超过 1 分钟的视频。平台还限制连续转码会话和累计运行时间，AOSP 文档给出的限制是连续 10 个会话、累计 3 分钟，两项都超出后返回原描述符。设备缺少 HDR 插件时同样返回原描述符。多选上传仍要按“可能拿到原内容”设计处理分支。
+`android-17.0.0_r1` 的 `ConfigStore` 把兼容转码的默认片长上限设为 1 分钟，厂商可以调高，设备配置也会影响这个值。排查时可在 `MediaProvider` 的 `dump()` 输出里查 `transcodeMaxDurationMs`。这个值不控制 Picker 的 HDR 转码。
+
+平台还限制连续转码会话和累计运行时间，AOSP 文档给出的限制是连续 10 个会话、累计 3 分钟，两项都超出后返回原描述符。设备缺少 HDR 转 SDR 插件时，读取 HDR 视频也会拿到原描述符。多选上传仍要按“可能拿到原内容”设计处理分支。
 
 资源级 `media_capabilities.xml` 会影响应用的多条读取路径，可能让本机播放或缩略图发生非预期转换。播放、上传等功能支持的格式不同时，宜在每次打开媒体时传入对应的 `ApplicationMediaCapabilities`，具体代码见本文前半部分“按调用路径声明媒体能力”。
 
@@ -1051,7 +1124,7 @@ AndroidX 回退到 SAF 时，使用 `ContentResolver.getType()` 与 `OpenableCol
 
 #### 云媒体路径
 
-系统 Picker 会尝试预加载已选云媒体。在基线 AOSP 的 `PhotoPickerActivity.java` 实现中，设备离线且云端媒体未缓存时会提示错误，并从选择中移除不可用项。这是当前源码行为，不表示返回 URI 后内容会持续可用。应用打开时仍可能遇到网络变化、云账号变化或缓存清理。
+系统 Picker 可以预加载已选云媒体。基线的 `PhotoPickerActivity.java` 会先用 `shouldPreloadSelectedItems()` 判断是否预加载。在这条预加载路径上，设备离线且云媒体未缓存时，选择器会提示错误，并从选择中移除不可用项。这是当前源码行为，不表示返回 URI 后内容会持续可用。应用打开时仍可能遇到网络变化、云账号变化或缓存清理。
 
 界面至少区分：
 
@@ -1069,9 +1142,9 @@ URI 打开和顺序复制主要消耗 I/O。图片缩放、编码和哈希摘要
 
 | 指标 | 起点与终点 | 说明 |
 | --- | --- | --- |
-| `picker_session_ms` | 启动请求→收到结果 | 包含用户浏览时间，只用于选择流程完成率和异常长会话，不是启动性能 |
-| `selection_to_open_ms` | 收到 URI→描述符返回 | 包含授权检查、Provider、云端获取或转码等待 |
-| `open_to_first_byte_ms` | 描述符返回→首字节读取 | 区分描述符建立与内容供应 |
+| `picker_session_ms` | 启动请求→收到结果 | 包含用户浏览，还可能含云端预加载和 Picker 转码，不能当成启动耗时 |
+| `selection_to_open_ms` | 收到 URI→描述符返回 | 区分应用排队、权限检查、Provider 打开和云端取数 |
+| `open_to_first_byte_ms` | 描述符返回→首字节读取 | 检查管道供数、磁盘 I/O 和首次读取触发的 FUSE 兼容转码 |
 | `prepare_queue_ms` | 任务入队→开始处理 | 判断 I/O 或 CPU 队列拥塞 |
 | `prepare_work_ms` | 开始处理→内容可上传或可编辑 | 复制、解码、压缩、转码或摘要计算 |
 | `upload_ms` | 网络请求开始→完成 | 与本地准备分开 |
@@ -1087,7 +1160,7 @@ adb shell dumpsys activity provider \
   com.android.providers.media.module/com.android.providers.media.MediaProvider
 ```
 
-第一条命令查看当前和历史媒体转码会话；第二条查看基线 AOSP MediaProvider 的存储卷、转码辅助器和访问状态。OEM 或 Google MediaProvider 的组件名可能不同，应先用 `adb shell dumpsys activity providers | grep -i media` 定位。
+第一条命令查看系统媒体转码服务的当前和历史会话。基线的 `PhotoPickerTranscodeHelper` 使用 Media3，不能因为这里没有会话就断定 Picker 没转码。第二条查看基线 AOSP MediaProvider 的存储卷、转码辅助器和访问状态。OEM 或 Google MediaProvider 的组件名可能不同，应先用 `adb shell dumpsys activity providers | grep -i media` 定位。
 
 Perfetto 可采集应用、MediaProvider 和媒体服务的调度、Binder 跨进程调用、CPU 频率、文件系统、块设备 I/O、内存与网络，并在应用代码中标记 URI 打开、首字节、复制、解码、编码和上传区间。标准 Picker 的启动和网格内容使用 Macrobenchmark / UiAutomator 驱动。嵌入式路径还要记录宿主首帧、会话打开与图形表面尺寸变化。
 
@@ -1109,13 +1182,13 @@ Perfetto 可采集应用、MediaProvider 和媒体服务的调度、Binder 跨�
 
 | 能力 | 平台边界 | 接入与回退 |
 | --- | --- | --- |
-| 标准 Photo Picker | Android 13 / API 33 原生；符合条件的 Android 11 及以上设备通过模块更新获得 | AndroidX Activity 1.7.0 及以上；使用 `isPhotoPickerAvailable(context)` 做能力探测 |
+| 标准 Photo Picker | Android 13 / API 33 原生；符合条件的 Android 11 及以上设备通过模块更新获得 | Activity 1.7.0 起使用 `isPhotoPickerAvailable(context)` 做能力探测 |
 | Google Play services backport | Android 4.4–10，以及支持 Google Play services 的 Android Go 11/12 | 清单声明模块依赖后可安装；不可用时由 AndroidX 回退 SAF |
 | SAF 回退 | Android 4.4 / API 19 及以上 | `ACTION_OPEN_DOCUMENT` 会忽略多选最大数量；按文档 URI 处理，不能调用 MediaStore 专用打开入口 |
 | Photo Picker HDR→SDR | Android 13 及以上 | AndroidX Activity 1.11.0 及以上；只为业务不支持的 HDR 类型请求转换 |
 | 嵌入式 Photo Picker | Android 14 及以上且 U Extension 15；平台 API 36 | Jetpack PhotoPicker 1.0.0-alpha02 的 API 仍为实验性；会话失败或能力不足时使用标准 Picker |
-| `MediaStore.open*` Picker helper | API 36，同时在 R Extension 15 提供 | authority 为 `media` 时优先；SAF URI 继续使用 `ContentResolver` |
-| 选择属性约束 | API 37，同时在 U Extension 22 提供 | `PhotoPickerSelectionParams` 可限制 MIME、大小、总批次、分辨率和时长 |
+| `MediaStore.open*` Picker helper | API 36，同时在 R Extension 15 提供 | `content://media/…` 优先；SAF URI 继续使用 `ContentResolver` |
+| 选择属性约束 | 参数类：API 37 / U Extension 22；示例的 Intent extra：API 37 | 区分单项禁选和批次总量提醒，回退时由应用校验 |
 | 多选数量 | `android-17.0.0_r1` 上限为 100 | 运行时读取 `getPickImagesMaxLimit()`；业务上限不得超过平台值 |
 | 兼容媒体转码 | Android 12 及以上 | 受设备、来源、格式、片长和会话限制；调用方必须能处理原内容回退 |
 
@@ -1132,6 +1205,8 @@ Photo Picker 适合“用户明确选择少量媒体”的流程，可以减少 
 - 嵌入式会话报错时关闭会话并使用标准 Picker，不在同一页面无限重连。
 - SAF 回退 URI 按其 authority 和可持久化授权处理。
 
+`ACTION_OPEN_DOCUMENT` 和 backport 能覆盖到 API 19，不代表任一新版依赖都能装到 Android 4.4。Activity 1.11.0 的 AAR 声明 `minSdk` 为 21，1.13.0 为 23。标准选择器指南建议用 Activity 1.13.0 及以上接入基础选择与 HDR 转码；前面示例标出的 1.11.0 是引入 `MediaCapabilities` 的版本。
+
 OEM 差异通过 `isPhotoPickerAvailable(context)`、SDK Extension、实际 Intent 解析结果和错误分类观测。官方兼容方案覆盖不到、且有长期验证要求时，才增加厂商专用分支。
 
 ### 与本节前文 MediaStore / MediaProvider 内容的关系
@@ -1141,8 +1216,8 @@ OEM 差异通过 `isPhotoPickerAvailable(context)`、SDK Extension、实际 Inte
 媒体选择慢时，我们按阶段定位：
 
 1. 系统 Picker 在实验室打开慢：检查平台、模块、嵌入式/标准路径与 MediaProvider 状态。
-2. 回调后描述符打开慢：检查授权、云媒体、兼容转码和取消信号。
-3. 描述符已返回而首字节慢：检查管道供应、云端获取与磁盘 I/O。
+2. 用户确认后迟迟收不到结果：检查云端预加载和 Picker 的 HDR 转码。收到 URI 后才卡在打开阶段，再查排队、授权、云端取数和取消信号。
+3. 描述符已返回而首字节慢：检查管道供应、云端获取、磁盘 I/O，以及 FUSE 首次读取有没有触发兼容转码。
 4. 内容可读而准备慢：检查应用复制、解码、编码、摘要和队列等待。
 5. 准备完成而发送慢：进入网络上传与服务端处理范围。
 
@@ -1155,7 +1230,7 @@ OEM 差异通过 `isPhotoPickerAvailable(context)`、SDK Extension、实际 Inte
 - API 36 及以上的 MediaStore picker URI 是否优先使用 `MediaStore.open*`。
 - SAF URI 是否继续使用 `ContentResolver`，并容忍多选上限失效。
 - 长时任务是否持久化读取授权，并在任务结束后释放无用授权。
-- 是否监控 5000 个持久媒体授权上限及最早授权被移除的情况。
+- 旧草稿打不开时，能否区分持久 URI 授权已被回收，还是授权仍在、媒体暂时不可读？
 - Android 17 是否把已知的大小、批次、分辨率和时长限制传给 Picker。
 - HDR 能力是否按业务路径声明，读取后是否验证最终格式。
 - 是否避免为本机播放和缩略图请求兼容转码。
@@ -1189,3 +1264,10 @@ Photo Picker 负责逐项选择授权。云媒体、格式转换和后台任务�
 - [Android 17 源码：`TranscodeHelperImpl.java`](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/src/com/android/providers/media/TranscodeHelperImpl.java)
 - [Android 17 源码：`PhotoPickerTranscodeHelper.java`](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/src/com/android/providers/media/PhotoPickerTranscodeHelper.java)
 - [Android 17 源码：`PhotoPickerActivity.java`](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/src/com/android/providers/media/photopicker/PhotoPickerActivity.java)
+- [Android Developers：标准 Photo Picker](https://developer.android.com/training/data-storage/shared/photo-picker/standard)
+- [Android API：`PhotoPickerSelectionParams.Builder`](https://developer.android.com/reference/android/widget/photopicker/PhotoPickerSelectionParams.Builder)
+- [AndroidX Activity：`PickVisualMediaRequest.Builder`](https://developer.android.com/reference/androidx/activity/result/PickVisualMediaRequest.Builder)
+- [Android 17 源码：Picker 准备媒体与返回授权](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/photopicker/src/com/android/photopicker/MainActivity.kt)
+- [Android 17 源码：`UriGrantsManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/uri/UriGrantsManagerService.java)
+- [Android 17 源码：`MediaGrants.java`](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/src/com/android/providers/media/MediaGrants.java)
+- [Android 17 源码：`ConfigStore.java`](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/tags/android-17.0.0_r1/src/com/android/providers/media/ConfigStore.java)
