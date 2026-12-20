@@ -26618,6 +26618,106 @@
       "summary": "旧录像质量接口只查 SDR，高速与扩展会话不能照搬普通用例组合",
       "type": "api-availability",
       "updated_at": "2026-12-20T10:57:10.226503+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/01-performance-principles-evidence-governance.md",
+      "close_note": "核对 android-17.0.0_r1 的 SurfaceFrame::traceActuals 和 setAcquireFenceTime，说明起点替代、丢弃与 pending。用公开 Trace 运行正文和扩展 SQL；边界来自源码，不声称该样本触发边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-140557-681107fb",
+      "created_at": "2026-12-20T14:15:19.380817+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-140557-681107fb",
+      "details": "预测过期、起点缺失和丢弃帧有不同写入路径，需说明如何与线程轨道核对。",
+      "id": "finding-ch16-01-frametimeline-actual-fallback",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp"
+      ],
+      "status": "verified",
+      "summary": "把 SurfaceFrame 的 Actual 起止点一概当成真实回调和 buffer 完成时刻",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-20T14:24:53.689089+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/01-performance-principles-evidence-governance.md",
+      "close_note": "核对 1.4.1 AAR、Metric、CompilationMode、Macrobenchmark、Arguments、DeviceInfo 与 ConfigurationError。区分缺失值、冒烟和正式测量，保留 eng/userdebug 条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-140557-681107fb",
+      "created_at": "2026-12-20T14:15:19.458499+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-140557-681107fb",
+      "details": "核对 Benchmark 1.4.1 的 TTFD、frameOverrunMs、编译模式、dryRunMode 和 profileable 检查。",
+      "id": "finding-ch16-01-benchmark-measurement-availability",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/benchmarking/macrobenchmark-instrumentation-args"
+      ],
+      "status": "verified",
+      "summary": "基准测试未区分指标缺失、脚本冒烟与可用于门禁的正式测量",
+      "type": "version-boundary",
+      "updated_at": "2026-12-20T14:24:53.767522+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/01-performance-principles-evidence-governance.md",
+      "close_note": "对照 Android Studio 堆快照文档和 Eclipse MAT 的 Dominator Tree、Path to GC Roots。支配关系只缩小范围，实际字段沿引用链查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-140557-681107fb",
+      "created_at": "2026-12-20T14:15:19.532875+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-140557-681107fb",
+      "details": "区分内存保留量、支配关系和对象引用链，交代抓取条件与扰动。",
+      "id": "finding-ch16-01-heap-dominator-reference",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://help.eclipse.org/latest/topic/org.eclipse.mat.ui.help/concepts/dominatortree.html"
+      ],
+      "status": "verified",
+      "summary": "支配树的父子关系被当成通向 GC root 的实际引用路径",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-20T14:24:53.847331+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/01-performance-principles-evidence-governance.md",
+      "close_note": "按固定提交 0716986579b2649b0f6062ab37f2a203ba078b99 独立复算 CSV 的两层筛选和多标签拆分。区分论文、final_label 和脚本口径。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-140557-681107fb",
+      "created_at": "2026-12-20T14:15:19.608139+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-140557-681107fb",
+      "details": "区分论文报告、固定标注数据、脚本过滤条件和多标签分母。",
+      "id": "finding-ch16-01-paper-denominator-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Dianshu-Liao/Android-Performance-Analysis/blob/0716986579b2649b0f6062ab37f2a203ba078b99/Large_Scale_Exploration/statistic_real_world.py"
+      ],
+      "status": "verified",
+      "summary": "把全部比例归于论文正文，与图 2 分母取自公开数据的说明冲突",
+      "type": "evidence-scope",
+      "updated_at": "2026-12-20T14:24:53.922783+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/01-performance-principles-evidence-governance.md",
+      "close_note": "核对 API 参考、Android 17 实现和 ProfileInstaller 1.4.1。明确丢报告、API 35/36/36.1/37、触发器列表、全局回调、退出原因和禁用初始化器后的处理。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-140557-681107fb",
+      "created_at": "2026-12-20T14:15:19.682828+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-140557-681107fb",
+      "details": "核对 FrameMetrics、ProfilingManager 小版本、冻结退出原因及 ProfileVerifier 初始化条件。",
+      "id": "finding-ch16-01-diagnostic-api-lifecycle",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/ProfilingManager"
+      ],
+      "status": "verified",
+      "summary": "诊断 API 只写版本上限，缺少分字段可用性与触发前提",
+      "type": "version-boundary",
+      "updated_at": "2026-12-20T14:24:53.999343+08:00"
     }
   ],
   "schema_version": 1
