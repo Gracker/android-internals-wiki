@@ -2,10 +2,11 @@
 title: RecyclerView 与 Compose LazyList 性能
 chapter: '22.2'
 section: '22.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-12-15'
 last_source_verified_at: '2026-12-15'
+last_rework_at: '2026-12-20T17:38:19+08:00'
 last_idle_audit_at: '2026-12-15T14:43:09+08:00'
 last_verified_against: RecyclerView 1.4.0; Compose BOM 2026.08.00, Foundation and Runtime 1.12.0; Foundation 1.13.0 migration; Android 17 android-17.0.0_r1, MessageQueue guidance, Paging Compose, FrameTimingMetric and Perfetto FrameTimeline checked 2026-12-15
 confidence: medium-high
@@ -554,7 +555,7 @@ fun ScrollSignals(
 
 ### 6. 项目切分与尺寸对首屏的影响
 
-`LazyLayout` 的虚拟化单位是 DSL（用于声明列表结构的配置语法）中的一个 `item`，所以项目怎么切分，会影响首屏要做多少组合和测量。一个项目代码块同时生成多个大型组件时，即使只有一部分需要显示，整个代码块也要参与组合和测量；`scrollToItem()` 也只能定位到这个共同索引。分隔线很轻时，我们可以把它与相邻内容放在同一项目；大块内容则应各有索引。
+排查首屏的组合和测量开销时，我们先看列表 DSL 里每个 `item` 放了多少内容。`LazyLayout` 按索引请求列表项。把多个大型组件放在同一项里，哪怕首屏只露出其中一个，其余组件也要一起组合和测量。大块内容应各占一项，这样 `scrollToItem()` 才能按索引分别定位。轻量的分隔线可以和相邻内容放在同一项里。
 
 零尺寸或严重低估尺寸的占位内容（placeholder），会让容器误判可见区域（viewport）能容纳很多项目，从而在首轮请求更多内容。异步加载后尺寸突变，又会改变可见范围和滚动位置。图片流应尽早给出宽高比或稳定高度；Paging 占位内容应接近加载后的尺寸。
 
