@@ -9915,6 +9915,138 @@
       "status": "appended",
       "title": "Flutter Release 也有机会抓取 Dart Heap 引用链了Dart 最近提出的几个 VM API 想法还"
     },
+    "source/juejin-android/2026-12-21-76800243-曾经安卓开发人手一个的EventBus为.md": {
+      "chapter": "待分类",
+      "entry_id": "d438fa5439c51224",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3559742,
+      "score": 9,
+      "sha256": "6ee64ecd0b4196e563388d0a59dc7d84031151f8325c30d52c45af0318a7591b",
+      "size": 9372,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？EventBus 的崛起，是因为它解决了当年安卓组件通信"
+    },
+    "source/juejin-android/2026-12-21-76845736-Kotlin2026裁员AIRust黄金时代结.md": {
+      "chapter": "待分类",
+      "entry_id": "609dda4084c0b4b6",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3565881,
+      "score": 8,
+      "sha256": "29688e31e285f28d6ce773db0842ed52923f2b1127acb212006412cd1535fe3a",
+      "size": 7853,
+      "status": "appended",
+      "title": "Kotlin 2026：裁员、AI、Rust——黄金时代结束了吗？Jake Wharton 为你解答 > **前言：**"
+    },
+    "source/juejin-android/2026-12-21-76940645-Android以后可能不会再有横竖屏适.md": {
+      "chapter": "待分类",
+      "entry_id": "ac8c1e210d72ccbc",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3504841,
+      "score": 15,
+      "sha256": "dea574c2fd734cb98ca5cc54027b3d750b318a637b937a7e213357122f958240",
+      "size": 15736,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了各位 Android 爱好者们，大家好。 多年来，几乎所有的 Android"
+    },
+    "source/juejin-android/2026-12-21-76945065-端侧推理排查实录为什么我的手机跑.md": {
+      "chapter": "待分类",
+      "entry_id": "8bc03f5a8d35d03f",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.351166,
+      "score": 18,
+      "sha256": "54d8248d442b703822b7f73ffc7f9760d13b5671b69df008002f32ccd7cee5e5",
+      "size": 8472,
+      "status": "appended",
+      "title": "端侧推理排查实录：为什么我的手机跑 LLM 比别人慢 80 倍我在 Pixel 4（骁龙 855，2019 年）上跑 Q"
+    },
+    "source/juejin-android/2026-12-21-76948663-我开源了一个AndroidiOS加固工具顺.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "bf4ad0f48c4550fc",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3537304,
+      "score": 7,
+      "sha256": "49ad387f27d1817863e2024bc61b29dd9b05d43bbe8547e9c0d64b75562daa34",
+      "size": 5051,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-21-76979102-把AndroidApp打包成系统应用Syste.md": {
+      "chapter": "ch08-responsiveness",
+      "entry_id": "5a347d50674ec57e",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3569129,
+      "score": 11,
+      "sha256": "8d749833e2b9004773ead0b0e3777290acf3bc41cea30b5bd8138e6c383796ae",
+      "size": 5411,
+      "status": "appended",
+      "title": "把 Android App 打包成系统应用（System App）一句话结论 只有被平台私钥签名的 APK，放到 /sy"
+    },
+    "source/juejin-android/2026-12-21-77005929-不想开会员我写了一个记账App.md": {
+      "chapter": "待分类",
+      "entry_id": "3a1576c1c894c860",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3533828,
+      "score": 7,
+      "sha256": "e654a7b5b2178e24a775c60c08498c7714b66516b78766ce8c71e4d89be356c8",
+      "size": 12157,
+      "status": "appended",
+      "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
+    },
+    "source/juejin-android/2026-12-21-77086493-同一个App五种手机五种死法2026年And.md": {
+      "chapter": "待分类",
+      "entry_id": "f9b95a78230fcb41",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.350142,
+      "score": 22,
+      "sha256": "5c74c4820074286532daae3c5718c2ff14c7b559bb3086567d6c2236f2ca2a22",
+      "size": 52265,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
+    "source/juejin-android/2026-12-21-77087280-FlutterNativeInterop稳定了Plat.md": {
+      "chapter": "待分类",
+      "entry_id": "7d893bf65747ff51",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3551383,
+      "score": 14,
+      "sha256": "99403b7dd5663a1007ab1da60f453b02216b0282118afc1e3d7f3d3ecddf780d",
+      "size": 3870,
+      "status": "appended",
+      "title": "Flutter Native Interop 稳定了，Platform Channel 要退场了Flutter 3.50"
+    },
+    "source/juejin-android/2026-12-21-77119559-为什么成熟Android项目几乎看不到I.md": {
+      "chapter": "待分类",
+      "entry_id": "a1d1d6cb17e1958f",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3522608,
+      "score": 14,
+      "sha256": "12d295fe6f4dea14c86d5a591512908bae5d5189450e5c0278b2d341fc5e1ca4",
+      "size": 8463,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
+    },
+    "source/juejin-android/2026-12-21-77125359-现代Android屏幕适配完全指南.md": {
+      "chapter": "待分类",
+      "entry_id": "e6dd8427bed35a33",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797797999.3546329,
+      "score": 14,
+      "sha256": "0bf246718b81002876432d84661aa97da0fb464c6e7ea466e311265aa36541a9",
+      "size": 33028,
+      "status": "appended",
+      "title": "现代 Android 屏幕适配完全指南现在的Android手机屏幕也太多了吧，这篇文章正是应对这种情况。现代 Andro"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -12730,6 +12862,144 @@
       "size": 1073,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-21-Brilliant-Computer-Chip-Din-Weaving.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793394.3785372,
+      "sha256": "d2d8c09fbadc47f26f2da4eb6ad7f5f35f4073ed785461d8178ed0834175008a",
+      "size": 4833,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Connecting-statistics-and-complex-analysis.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793397.9283338,
+      "sha256": "fd74f3643d4b612f3e78b65968b829f73e4810cdc1b88f97778bcaaa20877370",
+      "size": 2616,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Fermat-s-Latest-Theorem.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793396.1274025,
+      "sha256": "2a1cab2ea5e44af27497afda17b0afa5a47a0025c1e6edd72223886fdfec3a1e",
+      "size": 1453,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Finding-hay-in-a-haystack.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793385.463177,
+      "sha256": "421111f21054733b225947d7fa5591bde91bf26a50d613a6f22531a5cb16c32c",
+      "size": 1379,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-How-datasette-io-and-the-Datasette-advent-calend.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793389.992843,
+      "sha256": "17d7f4f54c929168913fc3f7c75a36922371d0559281a5b3839aedba9b6a4498",
+      "size": 1021,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-It-s-already-too-late.md": {
+      "chapter": "待分类",
+      "entry_id": "71bcd717e103fd83",
+      "last_appended": "2026-12-21T05:25:57.495175+08:00",
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793380.7154198,
+      "score": 7,
+      "sha256": "04b193773e28d548d4799493b8d96c3a485a43a0e873b589fec66dc518b84c0f",
+      "size": 3642,
+      "status": "appended",
+      "title": "It’s already too late"
+    },
+    "source/rss-snapshot/2026-12-21-One-of-These-News-Organizations-Is-Not-Like-the-.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793422.7739441,
+      "sha256": "8e4d3a1d7c4e373ecd9e0c99cd653c78c56f177597baf0256a33dd0ed7b26320",
+      "size": 7329,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Quoting-Maciej-Ceg-owski.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793391.646504,
+      "sha256": "385e0d48550fb107431b70fd419b81bfcb7539cf9780341bbb916208ba74514a",
+      "size": 905,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Search-open-data-portals-and-import-data-into-Da.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793406.299121,
+      "sha256": "dc06d5510b896e2668c3c3a485c32e75d7407ec70d117c891ef620bda910785b",
+      "size": 1187,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Tensor-rank.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793370.511111,
+      "sha256": "2e72aa6cc97872451df84d2f5c133dbdbb9865a41de6061d486244c124319c3d",
+      "size": 3280,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-The-Talk-Show-Scheme-Theorists.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793401.0290978,
+      "sha256": "d3adc43dc40307415849b3da941fa839e09f136187dfb46f132113a089f7aea6",
+      "size": 2162,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Tomy-Tutor-Transfer-a-bitbanged-serial-port-in-T.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793383.1770568,
+      "sha256": "004f9672452ef3c8c13d2e8ce7ab24dbeab103a2990e8c5de59098097cc0f9be",
+      "size": 1454,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Two-Years-of-FIRE-what-s-worked-what-hasn-t.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793378.293955,
+      "sha256": "74a9ca4a9954596dad9294def72f83d59b5134bdfe59762e3c9348c1eaa97689",
+      "size": 10977,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Tyler-Stalman-s-Photographer-s-Review-of-the-iPh.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793414.5785842,
+      "sha256": "6f0ff49524152c36a4d3024f17f95c08bb1e6cdd41110f93bbaeecb454b5b40f",
+      "size": 21668,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Winter-solstice.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793368.5526037,
+      "sha256": "bc1e1be056983b4ac4863a8f8d132e8902ea6a7016cb299c3f499704e3ce30a1",
+      "size": 1905,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-WorkOS-Give-AI-Agents-Their-Own-Identity.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793364.543749,
+      "sha256": "900bc83ffff8dd757e04e6015c9f82fb04b22cdec78a6e9ef448d92ce0c96320",
+      "size": 11431,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-Write-What-You-Understood-Don-t-Send-a-Copy-and-.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793358.686459,
+      "sha256": "620ff5a93a08e22f5696592f3089d6617f374a801e2b89a47b7ab87765d15f2c",
+      "size": 1476,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-advent-of-places-alameda-non-potable-pumping-sta.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793404.322674,
+      "sha256": "d442ee0edcd3005c69dc0489d5b3039607396a045dbfebc84b7879570e0eeed2",
+      "size": 11026,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-21-datasette-import-from-url-0-1a1.md": {
+      "last_seen": "2026-12-21T05:25:57.495175+08:00",
+      "mtime": 1797793416.238016,
+      "sha256": "f1616138bf11830115f2a2d3936545096708a40217ecda2cb4c2759f50b5d2bf",
+      "size": 737,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -14537,24 +14807,24 @@
     }
   },
   "last_report": {
-    "appended": 5,
-    "considered": 31,
-    "cutoff": "2026-12-19T05:20:57.315533+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-20.md",
+    "appended": 12,
+    "considered": 32,
+    "cutoff": "2026-12-20T05:20:57.372589+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-21.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2890,
+    "scanned": 2923,
     "skipped": {
       "existing_link": 0,
-      "low_score": 25,
-      "max_files": 1,
-      "old_unseen": 1462,
-      "path": 36,
-      "unchanged": 1361
+      "low_score": 18,
+      "max_files": 2,
+      "old_unseen": 1463,
+      "path": 37,
+      "unchanged": 1391
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-20T05:25:57.372589+08:00",
+  "last_run_at": "2026-12-21T05:25:57.495175+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
