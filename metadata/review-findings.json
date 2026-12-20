@@ -26523,6 +26523,95 @@
       "summary": "被测包配置没有交代 profileable 的最低 API，容易把推荐配置误读为所有系统都执行同一项检查。",
       "type": "version-boundary",
       "updated_at": "2026-12-20T10:31:32.455905+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/18-camerax-rendering.md",
+      "close_note": "区分 1.6.1 实验接口、1.7.0 稳定 API、1.8.0-alpha01 预览记录，补齐 PRIVATE 输出和 HardwareBuffer 的不同要求。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-104351-idle-audit-01ad1887",
+      "created_at": "2026-12-20T10:57:09.715041+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-104351-idle-audit-01ad1887",
+      "details": "区分 1.6.1 实验接口、1.7.0 稳定 API、1.8.0-alpha01 预览记录，补齐 PRIVATE 输出和 HardwareBuffer 的不同要求。",
+      "id": "finding-22-18-camerax-release-interop",
+      "log_path": "logs/audit/2026-12-20-20261220-104351-idle-audit-01ad1887-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/jetpack/androidx/releases/camera",
+        "https://developer.android.com/media/camera/camerax/analyze",
+        "https://developer.android.com/reference/androidx/camera/camera2/interop/Camera2Interop.Extender"
+      ],
+      "status": "verified",
+      "summary": "CameraX 1.7 仍写作 RC，Interop 与扩展旧接口缺少迁移边界",
+      "type": "version-boundary",
+      "updated_at": "2026-12-20T10:57:09.786787+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/18-camerax-rendering.md",
+      "close_note": "说明流共享及 ZSL 额外输出；按 PreviewView 实际实现区分窗口采样和独立层，限制回压、热状态和 FrameTimeline 的归因。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-104351-idle-audit-01ad1887",
+      "created_at": "2026-12-20T10:57:09.854616+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-104351-idle-audit-01ad1887",
+      "details": "说明流共享及 ZSL 额外输出；按 PreviewView 实际实现区分窗口采样和独立层，限制回压、热状态和 FrameTimeline 的归因。",
+      "id": "finding-22-18-preview-stream-attribution",
+      "log_path": "logs/audit/2026-12-20-20261220-104351-idle-audit-01ad1887-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/media/camera/camerax/architecture",
+        "https://developer.android.com/reference/androidx/camera/view/PreviewView.ImplementationMode",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "verified",
+      "summary": "用例数与底层流数混用，首帧步骤默认跟踪独立预览层",
+      "type": "diagnostic-scope",
+      "updated_at": "2026-12-20T10:57:09.924545+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/18-camerax-rendering.md",
+      "close_note": "对照 1.6.1 AAR、源码与 Camera2 契约，修正尺寸异常、闪光灯条件和普通请求回退，区分会话、单次请求、入队及完成证据。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-104351-idle-audit-01ad1887",
+      "created_at": "2026-12-20T10:57:09.997523+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-104351-idle-audit-01ad1887",
+      "details": "对照 1.6.1 AAR、源码与 Camera2 契约，修正尺寸异常、闪光灯条件和普通请求回退，区分会话、单次请求、入队及完成证据。",
+      "id": "finding-22-18-zsl-request-evidence",
+      "log_path": "logs/audit/2026-12-20-20261220-104351-idle-audit-01ad1887-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/media/camera/camerax/take-photo/zsl",
+        "https://developer.android.com/reference/android/hardware/camera2/CaptureRequest",
+        "https://dl.google.com/dl/android/maven2/androidx/camera/camera-camera2/1.6.1/camera-camera2-1.6.1.aar"
+      ],
+      "status": "verified",
+      "summary": "ZSL 配置、取帧和重处理失败的日志不能互相替代",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-20T10:57:10.073015+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/18-camerax-rendering.md",
+      "close_note": "标明 1.3.0 弃用点，改用 VideoCapabilities 分动态范围查询；单列高速配置与扩展拍照限制，调整排查步骤。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-104351-idle-audit-01ad1887",
+      "created_at": "2026-12-20T10:57:10.153377+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-104351-idle-audit-01ad1887",
+      "details": "标明 1.3.0 弃用点，改用 VideoCapabilities 分动态范围查询；单列高速配置与扩展拍照限制，调整排查步骤。",
+      "id": "finding-22-18-recording-session-scope",
+      "log_path": "logs/audit/2026-12-20-20261220-104351-idle-audit-01ad1887-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/camera/video/QualitySelector",
+        "https://developer.android.com/reference/androidx/camera/video/VideoCapabilities",
+        "https://developer.android.com/reference/androidx/camera/video/HighSpeedVideoSessionConfig",
+        "https://developer.android.com/reference/androidx/camera/extensions/ExtensionSessionConfig"
+      ],
+      "status": "verified",
+      "summary": "旧录像质量接口只查 SDR，高速与扩展会话不能照搬普通用例组合",
+      "type": "api-availability",
+      "updated_at": "2026-12-20T10:57:10.226503+08:00"
     }
   ],
   "schema_version": 1
