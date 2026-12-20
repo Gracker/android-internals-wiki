@@ -2,15 +2,15 @@
 title: RecyclerView 与 Compose LazyList 性能
 chapter: '22.2'
 section: '22.2'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-12-15'
-last_source_verified_at: '2026-12-15'
+last_verified: '2026-12-20'
+last_source_verified_at: '2026-12-20'
 last_rework_at: '2026-12-20T17:38:19+08:00'
 last_idle_audit_at: '2026-12-15T14:43:09+08:00'
-last_verified_against: RecyclerView 1.4.0; Compose BOM 2026.08.00, Foundation and Runtime 1.12.0; Foundation 1.13.0 migration; Android 17 android-17.0.0_r1, MessageQueue guidance, Paging Compose, FrameTimingMetric and Perfetto FrameTimeline checked 2026-12-15
+last_verified_against: RecyclerView 1.4.0; Compose BOM 2026.08.00, Foundation, Runtime and UI 1.12.0; Foundation 1.13.0 migration; Android 17 android-17.0.0_r1, MessageQueue guidance, Paging 3.2.0, Benchmark 1.3.0, Compose tracing and Perfetto FrameTimeline checked 2026-12-20
 confidence: medium-high
-androidx_source_note: 截至 2026-12-15，RecyclerView 官方发布说明仍以 androidx.recyclerview:recyclerview:1.4.0 为稳定版。本文以其 sources.jar 为不可变源码基线；RecyclerView 是独立 AndroidX artifact，不属于 android-17.0.0_r1 platform tag。
+androidx_source_note: 截至 2026-12-20，RecyclerView 官方发布说明仍以 androidx.recyclerview:recyclerview:1.4.0 为稳定版。本文以其 sources.jar 为不可变源码基线；RecyclerView 是独立 AndroidX artifact，不属于 android-17.0.0_r1 platform tag。
 sources:
 - type: androidx
   path: androidx.recyclerview:recyclerview:1.4.0 sources.jar (RecyclerView.java)
@@ -75,7 +75,31 @@ sources:
 - type: androidx
   path: androidx.compose.runtime:runtime-saveable:1.12.0 sources.jar (RememberSaveable.kt, SaveableStateHolder.kt)
 - type: androidx
-  path: androidx.compose.foundation:foundation:1.13.0 sources.jar (LazyDsl.kt, LazyListState.kt, LazyListPrefetchStrategy.kt, ComposeFoundationFlags.kt, LazyLayoutPrefetchState.kt)
+  path: androidx.compose.foundation:foundation:1.13.0 sources.jar (LazyDsl.kt, LazyList.kt, LazyListState.kt, LazyListPrefetchStrategy.kt, LazyListDefaults.kt, LazyListLayoutInfo.kt, LazyLayoutCacheWindow.kt, ComposeFoundationFlags.kt, LazyLayoutPrefetchState.kt)
+- type: androidx
+  path: androidx.compose:compose-bom:2026.08.00 POM
+- type: androidx
+  path: androidx.compose.ui:ui-android:1.12.0 sources.jar (SubcomposeLayout.kt, NestedScrollModifier.kt)
+- type: androidx
+  path: androidx.recyclerview:recyclerview:1.4.0 sources.jar (DefaultItemAnimator.java, AsyncDifferConfig.java, ConcatAdapter.java, NestedAdapterWrapper.java)
+- type: androidx
+  path: androidx.paging:paging-compose:3.2.0 sources.jar (LazyPagingItems.kt, LazyFoundationExtensions.kt)
+- type: androidx
+  path: androidx.paging:paging-common:3.2.0 sources.jar (PagingConfig.kt, Pager.kt, RemoteMediator.kt)
+- type: androidx
+  path: androidx.benchmark:benchmark-common:1.3.0 sources.jar (Arguments.kt)
+- type: androidx
+  path: androidx.benchmark:benchmark-macro:1.3.0 sources.jar (Macrobenchmark.kt, Metric.kt, FrameTimingQuery.kt)
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Trace.java
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.h
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp
+- type: official
+  path: https://developer.android.com/develop/ui/compose/performance/stability/strongskipping
 - type: official
   path: https://developer.android.com/jetpack/androidx/releases/compose-foundation
 - type: official
@@ -122,9 +146,9 @@ last_consolidated_at: '2026-08-24'
 
 滑动列表时，`RV OnLayout` 很短，列表就没有布局瓶颈吗？RecyclerView 开启 AutoMeasure 后，部分布局工作可能已经在测量阶段做完了。排查时我们要对齐同一条慢帧，看 `ViewHolder` 的创建与绑定、列表更新、预取和嵌套滑动各花了多少时间。换成 Compose LazyList，还要分清组合（Composition）、测量和放置。
 
-> 源码基线：平台行为以 Android 17 / API 37 / AOSP `android-17.0.0_r1` 为准；RecyclerView 是独立发布的 AndroidX 库，本文固定使用 `androidx.recyclerview:recyclerview:1.4.0` 的 `sources.jar`（源码包），平台源码标签里查不到它——截至 2026 年 12 月 15 日，[RecyclerView 发布说明](https://developer.android.com/jetpack/androidx/releases/recyclerview)仍将 1.4.0 列为稳定版；Compose 部分以 BOM 2026.08.00 对应的 Foundation 1.12.0 为准。
+> 平台源码以 Android 17（API 37）的 `android-17.0.0_r1` 为准。RecyclerView 独立于平台发布，本文使用 `androidx.recyclerview:recyclerview:1.4.0` 的 `sources.jar`。截至 2026 年 12 月 20 日，[RecyclerView 发布说明](https://developer.android.com/jetpack/androidx/releases/recyclerview)仍将 1.4.0 列为稳定版。Compose 以 BOM 2026.08.00 对应的 Foundation、Runtime 和 UI 1.12.0 为准，另列 Foundation 1.13.0 的迁移差异。
 
-RecyclerView 的 trace 主要呈现主线程侧的输入、滚动、绑定与 Traversal（View 树的测量（measure）、布局和绘制遍历）；之后还有 RenderThread、图形缓冲区、SurfaceFlinger 与 HWC（硬件合成器）的工作，完整链路见 [2.4 MainThread、RenderThread 与 Hardware Layer](../../part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md)。
+RecyclerView 的 trace 主要反映主线程上的输入、滚动、绑定和 Traversal（遍历 View 树，完成测量、布局和绘制）。之后还有 RenderThread、图形缓冲区、SurfaceFlinger 与 HWC（硬件合成器）的工作，完整链路见 [2.4 MainThread、RenderThread 与 Hardware Layer](../../part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md)。
 
 RecyclerView 通过 ViewHolder 复用和预取控制滚动成本，Compose LazyList 通过组合、测量和槽位复用管理可见项。两者都要稳定 item 身份、减少重复工作并限制预取压力。
 
@@ -142,7 +166,9 @@ RecyclerView 通过 ViewHolder 复用和预取控制滚动成本，Compose LazyL
 
 `consumePendingUpdateOperations()` 在首次布局尚未完成、数据集整体失效或有增删、移动操作时走 `RV FullInvalidate`。若首次布局已完成、数据集没有整体失效，且待处理的操作只有 `UPDATE`，就先走 `RV PartialInvalidate`：若没有推迟的布局请求，RecyclerView 会检查当前子 View，有 holder 需要更新才调用 `dispatchLayout()`。如果预处理期间推迟了布局请求，结束拦截时也可能补做布局。
 
-AutoMeasure 还会把成本移到 `onMeasure()`：宽高不都是 `EXACTLY` 时，测量阶段可以先执行 step1/step2，`onLayout()` 随后只补 step3，或因尺寸变化再次执行 step2；`shouldMeasureTwice()` 为真时还会多一轮。所以 `RV OnLayout` 很短时，布局工作可能被移进了测量阶段，我们仍要检查同一帧 framework 的 `measure` 和调用栈，再判断列表布局的实际轻重。
+开启 AutoMeasure 且已设置 Adapter 时，只要宽高有一个不是 `EXACTLY`，`onMeasure()` 就可能先执行 step1 和 step2。`shouldMeasureTwice()` 为真时，RecyclerView 还会按第一次测出的宽高再做一次 step2。到了 `onLayout()`，如果前两步已经完成，可能只剩 step3；有待处理的更新或尺寸变化时，也可能再做一次 step2。
+
+所以 `RV OnLayout` 很短时，往前看同一帧的 `measure`。这是 `ViewRootImpl` 测量整棵 View 树的区间。要判断有多少时间花在列表上，得结合调用栈或给自定义 `LayoutManager.onLayoutChildren()` 加跟踪，不能把整段 `measure` 都算给 RecyclerView。
 
 ## ViewHolder 复用、绑定与 GapWorker 预取
 
@@ -163,7 +189,7 @@ ViewHolder 设计的目标是让滑动尽量命中缓存，少做反复 `inflate
 | `RecycledViewPool` | 前面都没有兼容 holder | 重置内部状态后通常要 bind |
 | 新建 holder | Pool 也未命中且 deadline 允许 | 有截止时间时，create 成功后还要单独判断 bind 预算 |
 
-Attached scrap 只是布局期间暂时分离的 holder，复用它也可能重新 bind。trace 里出现 bind，说明的是当前 holder 需要绑定；它来自哪个缓存层，我们要回到上面的查找顺序确认。
+Attached scrap 是布局期间暂时分离的 holder，复用它也可能重新 bind。1.4.0 的 create 和 bind 切片只标了十六进制的 `viewType`，看不出 holder 来自哪层缓存，也没有 position。要验证预取和上屏时处理的是不是同一项，可以在调试构建的绑定入口记录业务 ID、当时的 position 和 holder 实例标识，再对照滚动前后的切片。
 
 <!-- gracker-diagram: a233-02-holder-lookup -->
 ![Holder 查找按状态逐层降级](../../assets/diagrams/ch22/a233-02-holder-lookup.png)
@@ -199,7 +225,9 @@ fun bindHorizontalList(holder: SectionHolder, items: List<Card>) {
 }
 ```
 
-这段代码把多个子列表的回收池合并到一个对象里。Pool 按整数 `viewType` 分桶，与 Adapter 无关；两个 Adapter 恰好用同一个整数却创建不同布局时，交叉复用会导致类型转换异常、错误绑定或残留状态。`TYPE_CARD` 的容量可按“屏幕上可能同时出现的子列表数 × 每个子列表可见卡片数”估算，再用 Perfetto 验证稳定滑动阶段的 `RV onCreateViewHolder` 是否减少。调高 `setMaxRecycledViews()` 的上限不会预先创建 holder；调低时，Pool 会立即移除超出新上限的 holder。池里留的对象越多，View 及其仍引用的图片等资源就越占内存。
+这段代码让子列表共用一个 Pool，原来各个池里的 holder 不会自动搬过来。Pool 只按整数 `viewType` 分桶。两个 Adapter 恰好用同一个整数却创建不同布局时，交叉复用可能导致类型转换异常、错误绑定或残留状态。用 `ConcatAdapter` 时还要注意，它默认会把各子 Adapter 的类型映射到不同的编号。只有同一编号的 holder 确实能互换，才考虑用 `setIsolateViewTypes(false)` 关闭隔离。
+
+示例中的 12 和 4 是容量上限。可以用同屏子列表数乘以每个子列表的可见卡片数，粗估同屏需要多少张卡片，但屏幕上正在用的 holder 不在池里。调大 `setMaxRecycledViews()` 不会预先创建 holder，调小则会立即移除超出上限的 holder。我们在同一路径上来回滑动，比较 `RV onCreateViewHolder` 的次数和内存占用，再决定多保留这些 View 和图片引用是否划算。
 
 `setHasStableIds(true)` 只适合每个 item 都有唯一且稳定业务 ID 的列表：即使条目移动到新位置，`getItemId(position)` 返回的 `long` 也必须保持不变，当前列表中的不同条目之间也不共用 ID。stable ID 帮的是 RecyclerView 在更新和动画期间识别同一个 item；增量更新交给 DiffUtil 做，错误的 `viewType` 设计要单独修。ID 重复或随位置变化，换来的是动画异常、状态串扰和错误复用。
 
@@ -207,7 +235,7 @@ fun bindHorizontalList(holder: SectionHolder, items: List<Card>) {
 
 整表刷新是列表卡顿的高发来源。`notifyDataSetChanged()` 不区分哪些条目发生了插入、删除或内容变化，LayoutManager 只好重新绑定并布局全部可见 View；启用 stable ID 时，RecyclerView 可以为可见项推导部分结构变化以维持动画，这次完整的重新绑定和重新布局仍然省不掉。`DiffUtil` 则比较两份列表，把插入、删除、移动和内容变化分发成细粒度的 Adapter 更新。
 
-`DiffUtil` 使用 Eugene W. Myers 差分算法寻找把旧列表变成新列表所需的最短插入/删除序列；移动不属于该算法的直接输出，需要再做一次检测。它的预期时间复杂度是 O(N + D²)，其中 N 是列表长度之和，D 是最短编辑序列长度；开启 move detection 后还会增加与新增项、删除项数量相关的扫描成本。`calculateDiff(callback, detectMoves)` 的第二个参数用于控制这轮移动检测。
+`DiffUtil` 用 Eugene W. Myers 的差分算法找出把旧列表变成新列表所需的最短插入/删除序列，预期时间复杂度为 O(N + D²)。N 是两份列表的长度之和，D 是最短编辑序列长度。识别移动还要再扫描一遍，额外耗时为 O(新增项数 × 删除项数)。`calculateDiff(callback, detectMoves)` 的第二个参数控制这一步。1.4.0 的 `DiffUtil` 对单份列表有 `2^26` 项的实现上限。
 
 `ListAdapter#submitList()` 把列表交给 `AsyncListDiffer`。新旧列表都不为 `null` 且引用不同时，即使其中一份是空列表，默认也会在后台计算 diff。主线程只分发最新一代的结果；新提交不会中止已经在算的 diff，过期提交的 commit callback 也不保证执行。
 
@@ -290,6 +318,8 @@ GapWorker 执行时，用可见 RecyclerView 中最近的 drawing time（绘制�
 
 - `RV Prefetch forced - needed next frame`：当条目距离不大于这次横纵滚动量的绝对值之和时，外层任务使用 `FOREVER_NS`，跳过创建和绑定的耗时检查。
 - `RV Nested Prefetch forced - needed next frame`：`flushTaskWithDeadline()` 把原始 `deadlineNs` 传给内层列表，外层的 `FOREVER_NS` 不会传下去。`prefetchInnerRecyclerViewWithDeadline()` 恰好在截止时间有限时选用这个带 `forced` 的名字。看到它，仍要检查内层的 create 和 bind 是否都在预取时完成。
+
+还有个容易看错的地方：1.4.0 的 `GapWorker.prefetchPositionWithDeadline()` 只在 `deadlineNs == FOREVER_NS` 且跟踪开启时调用 `Trace.beginSection()`，却在 `finally` 里无条件调用 `Trace.endSection()`。按 Android 17 的 [`Trace.endSection()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Trace.java) 规则，它会结束同一线程上最近打开的区间。普通预取走到这里时，外层 `RV Prefetch` 或嵌套预取切片可能提前结束。遇到 bind 看起来落在预取切片之外，先核对调用栈和目标条目，别直接把外层切片的长度当成整轮预取耗时。
 
 <!-- gracker-diagram: a233-08-prefetch-budgets -->
 ![两种紧急预取的预算检查不同](../../assets/diagrams/ch22/a233-08-prefetch-budgets.png)
@@ -392,7 +422,9 @@ RecyclerView 1.4.0 的 `GapWorker.postFromTraversal()` 仍通过 `RecyclerView.p
 
 ### RecyclerView 1.4 与自适应刷新率协作
 
-RecyclerView 1.4.0 要求 `compileSdk >= 35`；运行在 API 35 及以上时，它会在 `OverScroller` 驱动的 fling（手指离开后的惯性滑动）和 smooth scroll（程序控制的平滑滚动）路径中调用 `View.setFrameContentVelocity()`，把滚动速度作为平台刷新率策略的输入。在 `android-17.0.0_r1` 的 `View.java` 中，只有 View 已挂接且 `mViewVelocityApi` 开启时才记录速度，上报的速度只在下一次绘制前有效。系统结合面板能力决定刷新率。我们要判断实际效果，就应同时核对 RecyclerView 版本、速度上报、Display 支持范围、系统刷新率决策和帧数据，别把面板切换结果归因给单个 Adapter 参数。
+RecyclerView 1.4.0 要求 `compileSdk >= 35`。运行在 API 35 及以上时，`OverScroller` 驱动的 fling（惯性滑动）或 smooth scroll（平滑滚动）如果还要继续，`ViewFlinger` 会尝试调用 `View.setFrameContentVelocity()`。设备上这个方法不可用时，`Api35Impl` 会捕获 `LinkageError`。
+
+在 `android-17.0.0_r1` 的 `View.java` 中，只有 View 已挂接且 `mViewVelocityApi` 开启时才记录速度，有效期到下一次绘制。开启 `view` 跟踪后，可以找 `RecyclerView - setFrameContentVelocity:` 事件；自定义子类要按实际类名查。它只说明上报了速度。判断刷新率有没有变，还得对照 Display 支持范围、系统的刷新率决策和实际帧数据。
 
 ### 验收清单
 
@@ -402,7 +434,7 @@ RecyclerView 优化完成后，我们至少要跑一次本地 trace 和一次线
 - `RV onBindViewHolder type=...` 应结合完整帧 deadline 与同一帧其他主线程工作判断；如果 bind 耗时的高分位值持续变长，回看 payload、图片加载、文本处理和同步 I/O。
 - `RV Prefetch` / `RV Nested Prefetch` 及 forced 变体出现后，核对目标 position 的 create / bind 是否前移，并检查后续关键帧成本；不要只按切片是否存在判断命中。
 - 慢帧集中在 `RV OnLayout` 时，回到 22.1 节查 item 布局层级、`requestLayout()` 来源和 change animation。
-- UI 线程按时完成后仍有 jank（卡顿），就继续沿显示链往下查：RenderThread、图形缓冲区入队 `queueBuffer`、目标图层的 `BufferTX - <layerName>` 缓冲区事务、SurfaceFlinger 采纳缓冲区的 latch，以及 Android 12（API 31）及以上 FrameTimeline 中对应 DisplayFrame 的送显时刻；列表切片解释不了完整显示链。
+- UI 线程按时完成后仍有 jank（卡顿），继续看 RenderThread、图形缓冲区入队 `queueBuffer` 和 SurfaceFlinger。Android 17 的 [`BufferTX - <layerName>`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.h) 是目标图层待处理缓冲区的计数器。计数上升说明有缓冲区到达，下降既可能是被采纳（latch），也可能是被丢弃。对照 `latchBuffer` 和 `setBuffer` 区分两种情况，再看对应 DisplayFrame 的送显时刻。FrameTimeline 需要 Android 12（API 31）及以上。
 - 线上按页面、机型、刷新率、列表类型拆指标；只看全局平均值会把低端机和复杂页面的问题稀释掉。
 
 这套检查的目标是把 RecyclerView 问题拆成四类：复用没命中、增量更新没生效、预取没赶上、嵌套布局太重。分类清楚后，优化动作才不会互相抵消。
@@ -506,7 +538,9 @@ RecyclerView 的 `viewType` 与 Compose 的 `contentType` 都表达兼容分组�
 
 #### 列表数据更新时缩小无效工作
 
-我们在页面层收集一份列表 `State`，这是常见结构。新值是否让读取它的作用域失效，要看状态的比较策略。例如 `mutableStateOf` 默认按结构判等，换成内容相等的新列表不会触发更新。即使列表状态变了，`LazyLayout` 也只为当前需要的项目执行内容；强跳过模式（Strong Skipping）还能跳过参数未变且满足比较条件的行。把同一个 `Flow` 分散到每个项目中收集，可能建立大量收集协程，算不上通用优化。
+页面层收到一份新列表，哪些行会重组？先看列表 `State` 的比较策略。`mutableStateOf` 默认按结构判等，换成内容相等的新列表不会触发更新。即使列表状态变了，`LazyLayout` 也只请求当前需要的项目。
+
+再看行参数。Kotlin 2.0.20 起默认启用[强跳过模式（Strong Skipping）](https://developer.android.com/develop/ui/compose/performance/stability/strongskipping)。对于可跳过的行函数，稳定参数按 `equals()` 比较，不稳定参数按 `===` 比较。把每一行都重新构造成内容相同的新实例，如果行参数被推断为不稳定，仍可能失去跳过重组的机会。把同一个 `Flow` 分散到每行收集，又可能多出大量收集协程。
 
 更可靠的做法包括：
 
@@ -572,11 +606,11 @@ fun ScrollSignals(
 
 预取用的是主线程每一帧剩下的时间。Foundation 1.12.0 的默认策略会沿滚动方向请求相邻的下一项，执行预组合和预测量；方向改变或目标失效时，策略会取消旧请求。如果再滚动同样的距离就可能用到这项，策略会将请求标为 urgent（紧急），这时只要可用时间大于 0，就能通过 `shouldExecute()` 检查，无需超过该步骤的历史平均耗时。
 
-这一版的 `LazyListPrefetchStrategy` 仍是实验 API。它的 `prefetchScheduler` 属性已弃用，调度器由 `LazyLayout` 在内部选择，应用代码里通过这个属性替换调度器的做法已经不再适用。
+1.12.0 的 `LazyListPrefetchStrategy` 仍是实验 API，`prefetchScheduler` 属性已弃用，官方不再支持自定义调度器。排查旧项目时却不能假定这个属性已经失效。`LazyListState` 仍会把它传给 `LazyLayoutPrefetchState`，`LazyLayout` 只有在它为 `null` 时才选用平台默认调度器。下文的 Android 调度时序以默认实现为准。
 
-嵌套场景里，父 `LazyLayout` 预取到包含子 LazyList 的项目后，会解析子列表的预取状态；默认内层策略从当前首项开始预组合 2 个子项目，并可依据历史结果调整数量。我们看嵌套预取时按尽力而为理解：数据或子树在解析后再变化，这轮预取就可能白做。
+嵌套场景里，父 `LazyLayout` 预组合出包含子列表的项目后，会尝试预取子项。没有历史估算时，内层 LazyList 默认从首个可见索引开始请求预组合 2 项。测量结果会提供实际可见项数，供后续预取调整。若子树或数据随后改变，这些工作就可能白做。
 
-回到 Android 平台，`AndroidPrefetchScheduler` 通过 `View.post` 和 `Choreographer.FrameCallback` 调度请求。通常它取 `View.drawingTime` 和最近一次帧起点中较晚的时刻，加上缓存的刷新周期，估算下一帧开始前还剩多少时间；预算不够时，未完成的工作留到后续帧。
+Android 上的默认调度器 `AndroidPrefetchScheduler` 通过 `View.post` 和 `Choreographer.FrameCallback` 调度请求。通常它取 `View.drawingTime` 和最近一次帧起点中较晚的时刻，加上缓存的刷新周期，估算下一帧开始前还剩多少时间。预算不够时，未完成的工作留到后续帧。1.12.0 检测到 Robolectric 时会改用空调度器，别用这类单元测试判断真机上的预取是否生效。
 
 有个例外：Foundation 1.12.0 中，如果距上次绘制时间已超过两个刷新周期，调度器会进入 `compose:lazy:prefetch:idle_frame`，给队首请求返回 `Long.MAX_VALUE` 作为可用时间。请求执行一次后就重置空闲标记，同一轮后续请求重新按剩余时间判断；该分支和 urgent 都在主线程执行。
 
@@ -619,7 +653,9 @@ fun CachedFeed(rows: List<FeedRow>) {
 
 上面的 `200.dp/100.dp` 只用于说明 API，算不上推荐参数。窗口越大，越可能提前完成组合和测量，也会保留更多组合、图片请求和状态；是否采用及窗口大小，我们按目标设备上的滚动速度、项目成本、内存峰值和帧耗时决定，API 31 及以上还可以看 `frameOverrunMs`。
 
-升级到 Foundation 1.13.0 时，[窗口配置已迁到布局组件](https://developer.android.com/develop/ui/compose/lists)。`LazyListPrefetchStrategy` 和 `rememberLazyListState(cacheWindow = …)` 重载已弃用，我们保留 `val state = rememberLazyListState()`，把窗口传给 `LazyColumn(state = state, cacheWindow = window)` 或 `LazyRow`。这一版默认使用缓存窗口，工作量估算的依据也从 1.12.0 的「只预取相邻一项」换成了缓存窗口。
+升级到 Foundation 1.13.0 时，`LazyListPrefetchStrategy` 和在 `LazyListState` 上配置策略或窗口的重载都已弃用。按[迁移指南](https://developer.android.com/develop/ui/compose/lists)改用 `val state = rememberLazyListState()`，把窗口传给 `LazyColumn(state = state, cacheWindow = window)` 或 `LazyRow`。只改布局参数还不够。若创建 `state` 时仍传了旧策略或窗口，1.13.0 的 `LazyList` 会优先用 `state.legacyPrefetchStrategy`，新传的窗口就不起作用。
+
+没有自定义配置时，1.13.0 的 LazyList 按可见项的主轴平均尺寸加上项间距估算前向窗口。估算值为 0 时窗口为 0，否则限制在视口的 10% 到 50% 之间。默认后向窗口为 0，非滚动事件也不会主动填充默认窗口。这样一来，短行可能一次预取多项，高卡片则可能预取得太晚。升级后先看目标项何时开始组合、何时完成测量，再决定是否调整窗口。
 
 ### 8. 嵌套滚动的约束与轴向
 
@@ -658,9 +694,11 @@ LazyColumn {
 }
 ```
 
-`itemKey` 让已加载实体保持身份，`itemContentType` 为占位项提供单独的内容类型。把示例中的 `72.dp` 换成接近实际列表项的高度。占位项太矮，列表会继续请求后面的索引，可能让 `RemoteMediator`（负责协调远端与本地数据）连续加载多页，直到填满视口或数据耗尽。Paging 3.2.0 中，`RemoteMediator` 和接收它的 `Pager` 构造函数仍需选择启用 `ExperimentalPagingApi`。
+只有启用 `PagingConfig.enablePlaceholders`，而且 `PagingSource` 能算出尚未加载的条目数，Paging 才会为这些位置提供 `null` 占位项。示例中 `itemKey` 为已加载的消息保留业务身份，`itemContentType` 给占位项单独的内容类型。
 
-`lazyPagingItems[index]` 会把这次访问通知给 Paging，可能触发数据预取。只想检查当前位置的内容时，`peek(index)` 不发送访问通知。
+把示例中的 `72.dp` 换成接近实际列表项的高度。占位项太矮，列表会继续请求后面的索引，可能让 `RemoteMediator`（负责协调远端与本地数据）连续加载多页，直到填满视口或数据耗尽。Paging 3.2.0 中，使用 `RemoteMediator` 和接收它的 `Pager` 构造函数仍需显式选择启用 `ExperimentalPagingApi`。
+
+`lazyPagingItems[index]` 会把这次访问通知给 Paging，可能触发数据预取。上面的代码在组合列表项时就读取了数据，所以即使条目还没上屏，预组合也可能带来加载请求。排查请求为什么提前时，把索引访问和预组合的时间对齐。只想检查当前位置的内容时，用 `peek(index)`，它不发送访问通知。
 
 下拉刷新等界面操作可以调用 `refresh()`。Paging 会创建新的 `PagingSource` 和新一代 `PagingData`，无需重新收集 `pager.flow`。配置了 `RemoteMediator` 时还会触发 `LoadType.REFRESH`。数据库更新等仓库层信号应走 `PagingSource.invalidate()`。刷新后要重组多少项目，仍取决于当前窗口、数据快照、键、`contentType` 和加载状态。
 
@@ -709,15 +747,20 @@ Compose Foundation 1.12.0 包含 `LazyVerticalStaggeredGrid` 和 `LazyHorizontal
 我们按下面的顺序收集数据：
 
 1. Macrobenchmark 用 UI Automator 重复同一次惯性滚动或拖动，采集 `FrameTimingMetric`。
-2. 查看 `frameDurationCpuMs` 和 `frameCount`（[Benchmark 1.3.0](https://developer.android.com/jetpack/androidx/releases/benchmark#1.3.0) 已提供）。前者覆盖 UI 线程和 RenderThread 的帧生产时间，不含 `doFrame` 开始前的等待。Android 12（API 31）及以上优先看 `frameOverrunMs`，正值表示超出截止时间。
+2. 对照 `frameDurationCpuMs` 和 `frameCount`。[Benchmark 1.3.0](https://developer.android.com/jetpack/androidx/releases/benchmark#1.3.0) 的 `FrameTimingQuery` 从主线程 `Choreographer#doFrame` 开始算到对应的 RenderThread `DrawFrame` 结束。这个时间差不含 `doFrame` 开始前的等待，也不能拿两条线程的 CPU 时间相加来算。去掉不必要的轻量帧后，剩余帧的耗时分位数可能反而升高，这时要看帧数变了多少。Android 12（API 31）及以上优先看 `frameOverrunMs`，正值表示超出截止时间。
 3. Android 12 及以上，在 Perfetto 的 `FrameTimeline` 中对齐应用帧的预期和实际时间线，再看对应的显示帧。Perfetto 文档注明这条路径不支持 `SurfaceView`，不要用宿主窗口的帧代替独立 Surface 的送显结果。
 4. 查看主线程上的组合、测量、放置、输入输出和 ART/GC 区间。
 5. 查看 `RenderThread`、GPU、图形缓冲区入队与 SurfaceFlinger，排查图片、阴影、透明度、模糊或缓冲区反压。
 6. 用组合跟踪（Composition tracing）定位哪些项目执行了组合，用 [Layout Inspector](https://developer.android.com/develop/ui/compose/tooling/debug) 核对重组和跳过次数。
 
-`Choreographer#doFrame` 覆盖应用主线程帧回调，GPU 完成和送显要看后续轨道。普通系统跟踪默认看不到各个可组合函数。按[官方组合跟踪指南](https://developer.android.com/develop/ui/compose/tooling/tracing)用 Android Studio 采集时，至少需要 Flamingo、Compose UI 和 Compiler 1.3.0、API 30，并在应用中引入 `androidx.compose.runtime:runtime-tracing`。跟踪字符串会增加 APK 体积。
+`Choreographer#doFrame` 覆盖主线程的帧回调，GPU 完成和送显要看后续轨道。普通系统跟踪默认看不到各个可组合函数。按[官方组合跟踪指南](https://developer.android.com/develop/ui/compose/tooling/tracing)用 Android Studio 采集时，至少需要 Flamingo、Compose UI 和 Compiler 1.3.0、API 30。应用要引入 `androidx.compose.runtime:runtime-tracing`，本文的 BOM 对应 1.12.0。跟踪字符串会增加 APK 体积。
 
-手动配置 Perfetto 时要启用 `track_event` 数据源。用 Macrobenchmark 采集组合跟踪时，还要在测试模块引入 `tracing-perfetto` 和 `tracing-perfetto-binary`，设置 `androidx.benchmark.fullTracing.enable=true`。系统没有通用的 `compose-recomposition` atrace 开关，[`slice` 表](https://perfetto.dev/docs/analysis/sql-tables#slice)也没有可直接求和的通用 `skipped` 列。写查询前先核对实际的区间名和字段。
+手动录制和用 Macrobenchmark 录制时，`androidx.tracing:tracing-perfetto` 和 `androidx.tracing:tracing-perfetto-binary` 加在哪个模块，取决于谁发起采集：
+
+- 从终端录制：把这两个依赖加到应用模块，给 Perfetto 配置 `track_event` 数据源。启动应用后，按指南向目标应用的 `androidx.tracing.perfetto.TracingReceiver` 发送 `androidx.tracing.perfetto.action.ENABLE_TRACING` 广播，再开始录制。
+- 用 Macrobenchmark 录制：把两个依赖加到测试模块。Benchmark 1.3.0 在 API 30 及以上才会启用这条路径。测试参数用 `androidx.benchmark.perfettoSdkTracing.enable=true`。指南里的 `androidx.benchmark.fullTracing.enable` 是兼容名，只有没设前者时才会读取。
+
+要查哪次状态写入引发了重组，官方另有重组跟踪（Recomposition tracing），需要 `runtime-tracing` 1.13.0 及以上和 API 29 及以上。它的开销更高，适合定位原因，不要用这份录制结果比较帧耗时。系统没有通用的 `compose-recomposition` atrace 开关，[`slice` 表](https://perfetto.dev/docs/analysis/sql-tables#slice)也没有可直接求和的通用 `skipped` 列。写查询前先核对实际的区间名和字段。
 
 下面的 PerfettoSQL 用于列出与指定交互时段相交、标有卡顿类型的应用帧（API 31 及以上，需采集 FrameTimeline）。
 
@@ -773,7 +816,9 @@ LIMIT 100;
 
 `PausableComposition` 是 Compose Runtime 提供的可暂停子组合状态机，Foundation 的惰性预取决定是否使用它。它能暂停的只有组合阶段，测量、图片解码、Binder、GPU 或任意 Kotlin 代码都切分不了。Foundation 1.12.0 的可暂停预取先组合、再应用结果；有嵌套列表时还会尝试预取子项，请求带有测量约束时才预测量。只有组合阶段能在编译器生成的合法暂停点让出执行权。
 
-公开控制流是 `setPausableContent()` → 多次 `resume(shouldPause)` → `apply()`。`shouldPause=true` 只是暂停请求，当前调用可能继续到下一个合法暂停点；组合完成后，如果已读取的 `State` 在 `apply()` 前发生变化，`isComplete` 也可能恢复为 `false`。`cancel()` 后创建该暂停句柄的组合处于不确定状态，必须丢弃；异常也会让暂停组合失效。普通业务代码直接构造和管理它的场景很少。
+`setPausableContent()` 返回 `PausedComposition`。反复调用 `resume(shouldPause)`，直到 `isComplete` 为 `true`，再调用 `apply()`。`shouldPause` 返回 `true` 只是请求暂停，当前调用可能继续到下一个合法暂停点。若没有立即 `apply()`，其间读过的 `State` 又变了，`isComplete` 可能变回 `false`。所以应用结果前要再检查一次，必要时继续 `resume()`。
+
+`apply()` 或 `cancel()` 后都不能再用这个暂停句柄。取消后，创建句柄的组合处于不确定状态，必须丢弃。执行中抛出异常也会让暂停组合失效。普通列表由 Foundation 管理这些步骤。
 
 Android 端预取调度器在主线程消息队列的帧间空隙运行。Foundation 1.12.0 使用 `View.drawingTime`、最近一次帧起点、静态缓存的显示刷新周期，以及历史组合/测量成本判断是否还有预算；它不直接读取 Android 17 `FrameData` 的截止时间。平台首选 `FrameTimeline` 与 Compose 预取预算来自不同数据源，跟踪分析时要分别记录。
 
