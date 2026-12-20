@@ -24291,6 +24291,9 @@
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "22.2 保留首处 DSL 释义（现 L436），L558 改为从同一项包含多少内容排查首屏开销，交代整项组合、测量和索引定位，保留轻量分隔线例外。L873 清单未动。Foundation 1.12.0 LazyListIntervalContent.kt:39–60、LazyLayoutMeasuredItem.kt:110–122、LazyListState.kt:389–400；Android Developers「Lazy lists and lazy grids」#lazylistscope、#multiple-elements-one-item（英文导出 L68–72、916–949）。全文 regloss 1→0，章节交回复审。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261220-173557-rework-65bfff0c",
       "created_at": "2026-12-18T00:44:19.419450+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261218-003057-cn-rewrite-65bfff0c4de42bc9",
@@ -24302,10 +24305,10 @@
         "scripts/style_lint.py compare + rank（run 20261218-003057-cn-rewrite-65bfff0c4de42bc9）",
         "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261218-003057-cn-rewrite-65bfff0c4de42bc9.evidence.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "22.2 受保护括注构成 rank 结构下限（最差 H2「LazyList 组合、测量与预取」1.0 = DSL 一组同术语不同解释的括注 L435「DSL（声明列表用的配置语法）」/ L557「DSL（用于声明列表结构的配置语法）」）；第 5 轮 aiw-chinese-rewrite 清掉全部 5 个计数否定后本章已不在 rank --top 60 --exclude-days 3 内（第 20 行阈值 1.7）；需在非车道提交里合并括注对，之后再被选中时直接 close needs-human-review 引用本 finding",
       "type": "style-gloss",
-      "updated_at": "2026-12-18T00:44:19.419450+08:00"
+      "updated_at": "2026-12-20T17:40:12.052104+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
