@@ -112,8 +112,8 @@ related_chapters:
 - '1.1'
 - '14.2'
 - '4.3'
-status: finalized
-last_rework_at: '2026-08-19T09:49:30+08:00'
+status: ready-for-review
+last_rework_at: '2026-12-20T09:42:35+08:00'
 last_consolidated_at: '2026-08-24'
 ---
 
@@ -135,7 +135,7 @@ last_consolidated_at: '2026-08-24'
 
 1. 复现并固定环境；
 2. 检查 trace（跟踪记录）是否已包含所需 probe（采集探针）；
-3. 定位异常 SurfaceFrame 和对应 DisplayFrame（整屏显示帧记录）；
+3. 在 FrameTimeline 里选中异常 SurfaceFrame，沿关联线找到对应的 DisplayFrame；
 4. 按 JankType 选择 App、SurfaceFlinger、HWC（Hardware Composer，硬件合成器）/display（显示末端）或 buffer（图形缓冲区）路径；
 5. 在帧窗口内分析线程状态、Binder、GC（垃圾回收）、I/O、GPU 与 fence；
 6. 用相同设备状态和操作脚本验证修复。
@@ -195,7 +195,11 @@ data_sources: {
 duration_ms: 15000
 ```
 
-该配置提供 FrameTimeline、应用/系统 atrace（Android 跟踪标记）、调度、blocked reason（阻塞原因）、CPU 频率和 Binder 基线。GPU render stages（GPU 渲染阶段）、memory counters（内存计数器）、heapprofd（堆分析数据源）、thermal 或厂商图形数据源则按设备支持情况和问题类型决定；一次加入所有高频 probe 会增加采集开销并缩短有效窗口。
+该配置提供 FrameTimeline、应用/系统 atrace（Android 跟踪标记）、调度、blocked reason（阻塞原因）、CPU 频率和 Binder 基线。GPU render stages（GPU 渲染阶段）、memory counters（内存计数器）、heapprofd（堆分配采样工具）、thermal 和厂商图形数据源按设备支持情况和问题类型选用。一次加入所有高频 probe 会增加采集开销并缩短有效窗口。
+
+heapprofd 从 Android 10 起可用，默认采样原生堆分配并跟踪释放。在 user 构建上，目标应用须标为 debuggable 或 profileable。采集前先核对[各版本的已知限制](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/docs/data-sources/native-heap-profiler.md#known-issues)。
+
+我们要查的是谁分配了 Java 对象，还是谁还持有它？Android 12 起，heapprofd 可以改为采样 Java 堆分配，记录创建对象时的调用栈。要查引用链，用 [Java 堆转储](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/docs/data-sources/java-heap-profiler.md)。Perfetto 从 Android 11 起支持采集这类转储。
 
 采集结束后，我们先核对 `traced` / `traced_probes` 有没有报错、数据源是否启动、目标 App 是否出现在 atrace 中、FrameTimeline 表是否有记录，以及 trace buffer 是否发生 overwrite（旧数据被覆盖）。某项数据缺失时，先检查数据源支持、采集配置、目标时间窗口、过滤条件，以及这条路径是否在工具覆盖范围内；另一种可能是现场本来就没有触发相应事件。一条空轨道说明的只是这一列没有数据；结论里写清哪些数据暂时拿不到，以及下一步补采什么。
 
@@ -213,9 +217,11 @@ duration_ms: 15000
 
 颜色只用于导航。红色、黄色或浅绿色都只是界面提示，我们读取的是字段本身：`JankType` 是位标志，同一帧可能有多个原因。分析 `BufferStuffing`、Dropped、PredictionError 和显示模式切换时，还要读取相邻帧。
 
-SurfaceView、视频 overlay（硬件叠加层）、Camera 和某些引擎路径可能没有完整的 App FrameTimeline。这时我们改从目标 layer、buffer update、acquire fence（等待生产完成的同步栅栏）、SF latch（锁定本帧 buffer）、composition type（合成类型）、present fence（显示呈现栅栏）与 release fence（buffer 可复用栅栏）把这条链上的记录组织起来。
+SurfaceView、视频 overlay（硬件叠加层）、Camera 和某些引擎路径可能没有完整的 App FrameTimeline。这时我们先找到目标 layer 的 buffer update，再对照 acquire fence（等待生产完成的同步栅栏）、SF latch、composition type（合成类型）、present fence（显示呈现栅栏）与 release fence（buffer 可复用栅栏）。
 
-这几个对象各管一段：acquire fence（缓冲区可读栅栏）等的是生产完成，SF latch 把本帧 buffer 锁定下来。present fence 按 HWC 接口定义，常见物理屏上对应本帧开始扫描显示、或开始向面板内存传送的 VSync，全屏扫描在这之后才结束；虚拟显示则对应输出 buffer 写完。release fence 表示相应消费者已读完 buffer，随后才可安全重写，实际仍要遵守缓冲队列的所有权规则。接口语义见 [HWC 基线头文件](https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h)。出图类型识别参见 [渲染管线总览](../ch13-rendering-pipelines/01-android-view-pipeline-analysis.md)。
+SF latch 记的是 SurfaceFlinger 何时选定这块 buffer。消费者何时可以安全读取它，要看同一帧的 acquire fence 何时发出信号。提交时 buffer 已经可读，HWC 接口允许用 -1 代替这个 fence。如果 trace 里没有有效的信号时间，别拿 latch 时间代替。
+
+按 HWC 接口定义，常见物理屏上的 present fence 对应本帧开始扫描显示或开始向面板内存传送的 VSync，全屏扫描在这之后才结束；虚拟显示上则对应输出 buffer 写完。release fence 表示相应消费者已读完 buffer，随后才可安全重写，实际仍要遵守缓冲队列的所有权规则。接口语义见 [HWC 基线头文件](https://android.googlesource.com/platform/hardware/libhardware/+/android-17.0.0_r1/include_all/hardware/hwcomposer2.h)。出图类型识别参见 [渲染管线总览](../ch13-rendering-pipelines/01-android-view-pipeline-analysis.md)。
 
 ### 从帧回到线程与系统
 
@@ -232,11 +238,13 @@ SurfaceView、视频 overlay（硬件叠加层）、Camera 和某些引擎路径
 
 主线程 `doFrame` 开始较晚时，我们先检查前序 Looper（消息循环）消息、同步 Binder、锁、I/O 和 wakeup（唤醒） latency（唤醒延迟）。`doFrame` 内部耗时较长时，再分别检查 callback 与业务 slice。MainThread 在 `syncFrameState` 附近等待，可能是与 RenderThread 的预期同步，也可能被前一帧、纹理上传或 buffer backpressure（缓冲区背压）放大；这时沿 wait 的唤醒源继续追。
 
-RenderThread 的 `DrawFrame` 较长时，我们先分清时间去了哪里：Running（运行中）是正在执行，Runnable（可运行但未获得 CPU）是可运行但还没拿到 CPU，buffer/fence wait（等待）是在等缓冲或栅栏，GPU completion（GPU 完成时间）要看 GPU 侧何时完成。`DrawFrame` 的 slice 长度是该记录区间的 wall time，实际 CPU 执行还要从 Running 区间统计。整帧与 GPU 是否按时完成，要核对 FrameTimeline 的 finish、GPU track（轨道）与 acquire fence。
+`DrawFrame` 的 slice 很长，RenderThread 在 CPU 上跑了多久？这个 slice 记录的是从开始到结束的总时长。算 CPU 执行时间时，我们只累加 RenderThread 的 Running（正在 CPU 上执行）区间与 `DrawFrame` 重叠的部分。剩下的时间里，先看 Runnable（可运行但未获得 CPU）占了多久，再查线程有没有等 buffer 或 fence。要判断 GPU 和整帧是否按时完成，还要核对 GPU track（轨道）、acquire fence 与 FrameTimeline 的 finish。
 
 #### SurfaceFlinger 与显示末端
 
-遇到 `SurfaceFlingerCpuDeadlineMissed`，我们检查 SF 主线程、transaction（图层状态事务）、layer snapshot（图层快照）、composition strategy（合成策略）和 HWC validate（能力校验）/present（验证合成方案/提交显示）。遇到 `SurfaceFlingerGpuDeadlineMissed`（SF GPU 合成错过截止时间），检查 RenderEngine、client target（客户端合成目标）和 GPU fence（同步栅栏）。遇到 `DisplayHAL`，继续检查 Composer HAL、present fence、显示模式与驱动。
+遇到 `SurfaceFlingerCpuDeadlineMissed`，我们检查 SF 主线程、transaction（图层状态事务）、layer snapshot（图层快照）和 composition strategy（合成策略）。在 HWC 侧，validate 检查哪些图层需要调整合成类型，present 提交显示。支持跳过校验时，HWC 可能直接完成提交，trace 里未必有单独的 validate。
+
+遇到 `SurfaceFlingerGpuDeadlineMissed`（SF GPU 合成错过截止时间），检查 RenderEngine、client target（接收 CLIENT 图层合成结果的缓冲区）和 GPU fence（同步栅栏）。遇到 `DisplayHAL`，继续检查 Composer HAL、present fence、显示模式与驱动。
 
 `onMessageReceived` 是旧版和底层 trace 中常见的 SF 工作入口，但 slice 名称、拆分方式和厂商插桩都会变化。现代分析优先依赖 DisplayFrame、flow 与明确的 SF/HWC 事件；SF 有没有做合成，以 DisplayFrame 与 flow 为准，slice 名称只作参考。
 
@@ -251,7 +259,7 @@ RenderThread 的 `DrawFrame` 较长时，我们先分清时间去了哪里：Run
 | Sleeping (`S`) | 可中断等待 | 查找等待对象、Binder flow、锁 owner（持有者）或唤醒源 |
 | Uninterruptible Sleep (`D`) | 内核不可中断等待 | 结合 `io_wait`、`blocked_function` 与内核事件 |
 
-Runnable（可运行但尚未获得 CPU） duration（持续时间）量的是等待 CPU 的时间，要测它就用 `thread_state` 的 Runnable 区间，必要时结合 `sched_waking` 的唤醒关系；前一条 `sched_slice` 的 `dur` 量的是上一次在 CPU 上的运行。`sched_slice.end_state = R` 或 `R+` 表示线程离开 CPU 时仍可运行，适合解释它为何被切出，后续的等待时长则回到 Runnable 区间读。
+要知道线程等了多久才拿到 CPU，我们看 `thread_state` 里 Runnable 区间的时长，必要时沿 `sched_waking` 找到唤醒它的线程。前一条 `sched_slice` 的 `dur` 只记录上一次在 CPU 上跑了多久。`sched_slice.end_state = R` 或 `R+` 表示切出时线程仍可运行，其中 `R+` 还标明了抢占。后续等了多久，要看切出后的状态区间。
 
 <!-- gracker-diagram: ch07-02-thread-state-waits -->
 ![区间耗时如何拆成运行与等待](../../assets/diagrams/ch07/ch07-02-thread-state-waits.png)
@@ -540,7 +548,7 @@ AndroidX RecyclerView 在系统跟踪中留下了自己的一组 slice；不同�
 | `RV CreateView` | inflate 并创建 ViewHolder | item 树过深、View 类型多、复用不足 | 简化高频 item，按 viewType 检查创建频率 |
 | `RV Prefetch` | GapWorker 执行预取 | 嵌套列表、预取量不合适、共享池边界错误 | 按真实滚动方向和嵌套关系调整参数 |
 
-`onBindViewHolder()` 运行在主线程，但它不一定嵌在名为 measure 或 layout 的 slice 里。判断 bind 是否拖慢一帧，我们直接看 RecyclerView slice 或应用自定义 marker，再观察它与 `Choreographer#doFrame`、traversal（界面遍历）的时间关系。
+`onBindViewHolder()` 运行在主线程，但它不一定嵌在名为 measure 或 layout 的 slice 里。判断 bind 是否拖慢一帧，我们先用 RecyclerView 的 slice 或应用自定义 marker 圈出 bind 区间，再对照同一帧的 `Choreographer#doFrame` 和 traversal，看这段工作发生在什么时候、持续了多久。
 
 `onCreateViewHolder()` 偶尔出现是正常行为。只有它在用户可感知的滚动区间反复出现、并与异常帧对齐，创建或复用才需要处理。盲目增大 `RecycledViewPool` 会增加常驻 View 的数量，也可能错误共享配置或语义不同的 ViewHolder；缓存大小由 viewType 分布、窗口尺寸、嵌套列表结构和内存实验共同决定。
 
@@ -567,7 +575,7 @@ AndroidX RecyclerView 在系统跟踪中留下了自己的一组 slice；不同�
 
 RenderThread 在某一帧运行于低容量 CPU，只能说明“当时在哪里执行”。要确认调度因素，我们要同时检查：
 
-- wakeup 到 Running（开始运行）的等待时间；
+- RenderThread 从被唤醒到首次进入 Running 状态等了多久；
 - 线程的调度策略、优先级、uclamp（CPU 利用率约束）与 task group（任务组）；
 - CPU capacity（算力容量）、频率、idle（空闲状态）退出和迁核；
 - 同核更高优先级任务的抢占；
@@ -618,7 +626,9 @@ AndroidX Fragment 的 `commit()` 会把事务加入 FragmentManager 队列：它
 
 #### Shared element
 
-共享元素转场的成本取决于具体实现和元素类型，可能涉及源/目标 View 的名称匹配、布局坐标捕获、overlay（覆盖层）/ghost（叠加层/临时镜像视图）、snapshot、图片资源准备、matrix/clip（变换矩阵/裁剪）更新，以及两个窗口的可见性协调。把所有共享元素都概括为“复制一张 bitmap（位图）”，会漏掉大部分工作。
+共享元素转场要做哪些工作，取决于具体实现和元素类型。以平台的 Activity 转场为例，启用共享元素覆盖层时，框架可以通过 GhostView 在 ViewGroup 的 overlay 上绘制原 View 的临时镜像。这里的 overlay 属于 View 层级，和视频合成用的硬件叠加层是两回事。
+
+如果只看“复制一张 bitmap（位图）”花了多久，就可能漏掉源和目标 View 的名称匹配、布局坐标捕获、snapshot 和图片资源准备、matrix/clip（变换矩阵/裁剪）更新，以及两个窗口的可见性协调。
 
 常见的断点包括：
 
@@ -694,7 +704,7 @@ Dialog 和 PopupWindow 都会向 WindowManager 增加窗口对象，并拥有各
 - IME/Insets（输入法与系统栏等占用区域）变化；
 - dim（背景变暗）、blur（模糊）、圆角、阴影和动画；
 - 新 layer 加入后，HWC 的 DEVICE（显示硬件合成）/CLIENT（GPU 客户端合成）分配变化；
-- GPU 带宽、client target（GPU 合成后的整屏目标缓冲区）或 present fence 延迟。
+- GPU 带宽压力增大、client target 的 acquire fence 迟迟没有发出信号，或 present fence 延迟。
 
 “出现额外 layer”离“走 GPU client composition（客户端合成）”还差一步：HWC 是否使用 overlay，要看整组 layers 的格式、变换、混合、保护属性、硬件资源和厂商能力。我们把弹出前后的 layer composition type（合成类型）、client target、GPU 时长与 present 结果放在一起比较。深入案例见 [HWC Overlay Plane 与合成降级排查](05-hwc-overlay-composition-downgrade.md)。
 
@@ -959,7 +969,7 @@ RecyclerView、Fragment、WebView provider 和地图 SDK 都可以独立更新�
 
 1. 相同操作循环下，Java/native/graphics（原生/图形）内存或存活对象持续增长；
 2. ART（Android Runtime，Android 运行时） GC 的 pause 或 allocation（内存分配） stall（分配停顿）更频繁，并与异常帧相交；
-3. Heap dump（堆转储）、heapprofd（原生堆分析器）或引用分析指向释放不掉的对象；
+3. 查 Java 对象，能从 heap dump（堆转储）里沿引用链找到仍持有它的对象；查原生堆，能从 heapprofd 的采样里找到未释放内存对应的分配调用栈；
 4. 修掉引用或限制缓存后，内存曲线、GC 事件和耗时较长的尾部帧同步改善。
 
 ART 的并发 GC 仍包含暂停阶段，但整个 Concurrent GC slice（并发回收区间）里，属于主线程 Stop-The-World（所有线程暂停）时间的只是其中一部分。我们查看 trace 中明确的 pause、线程状态和分配等待。不同 Android/ART 版本的事件名称会变化，只搜索固定名称 `GC For Alloc` 容易漏掉其他事件。
