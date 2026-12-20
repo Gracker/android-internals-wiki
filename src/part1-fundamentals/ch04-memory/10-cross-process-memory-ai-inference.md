@@ -155,13 +155,13 @@ related_chapters:
 
 # 跨进程内存共享与端侧推理预算
 
-把智能体和推理服务拆进多个进程之后，内存算在谁头上、数据怎么跨进程共享，Android 17 / API 37 没有为此新造机制：平台里没有名为“智能体进程”的内核对象，也没有智能体专用的内存命名空间。模型推理、工具调用和跨应用协作，仍由 Android 现有机制管着——应用身份 UID、进程地址空间、Binder、文件描述符 fd、SELinux、cgroup v2、AMS 的进程状态，以及低内存终止守护进程 lmkd。
+把智能体和推理服务拆进多个进程之后，我们先要弄清：内存算在谁头上、数据怎么跨进程共享。Android 17 / API 37 没有为此新造机制：平台里没有名为“智能体进程”的内核对象，也没有智能体专用的内存命名空间。模型推理、工具调用和跨应用协作，仍由 Android 现有机制管着——应用身份 UID、进程地址空间、Binder、文件描述符 fd、SELinux、cgroup v2、AMS 的进程状态，以及低内存终止守护进程 lmkd。
 
 > 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；内核示例用 `android17-6.18-2026-06_r6`。Android 14–16 可参考通用的进程、映射和 IPC 排查方法；App Functions 要看具体 API 级别，MemoryLimiter 的配置和行为只按上述 Android 17 源码说明。
 
-产品侧如果用了 AICore（`com.google.android.aicore`）、私有推理服务或厂商 NPU 服务，先在目标设备上确认包名和服务进程。AOSP `android-17.0.0_r1` 的通用策略只能当参照，不能据此推断这些服务在设备上的生命周期、优先级和缓存策略。
+产品侧如果用了 AICore（`com.google.android.aicore`）、私有推理服务或厂商 NPU 服务，我们先在目标设备上确认包名和服务进程。AOSP `android-17.0.0_r1` 的通用策略只能当参照，这些服务的生命周期、优先级和缓存策略，得按设备逐个确认。
 
-- 进程 RSS/PSS 与 cgroup 内存控制器是两套记账方式；共享页的 cgroup 用量不会按映射者重复计入或按 PSS 分摊；
+- 进程 RSS/PSS 与 cgroup 内存控制器是两套记账方式。共享页的 cgroup 用量不会按映射者重复计入或按 PSS 分摊；
 - 同一普通驻留页可以多次计入 RSS。内核按映射次数分摊这页的 PSS，同一进程也可能分到多份；
 - Binder 适合传递控制消息和小数据，大块内容走 fd、共享缓冲区或受控 URI；
 - `android:process`、隔离服务（isolated service）和系统推理服务提供的隔离强度不同；
@@ -180,7 +180,7 @@ related_chapters:
 
 ### 独立进程的 `oom_score_adj`
 
-进程跑起来之后，AMS 会根据组件状态、绑定关系和前台可感知性等信息，持续计算每个进程的状态和 `oom_score_adj`；分值越高，内存紧张时通常越容易被选中终止。同一应用的主进程和 `:inference` 进程可以拿到不同分值；被前台组件绑定的服务，也可能因为依赖关系拿到更高的优先级。
+进程跑起来之后，AMS 会根据组件状态、绑定关系和前台可感知性等信息，持续计算每个进程的状态和 `oom_score_adj`。分值越高，内存紧张时通常越容易被选中终止。同一应用的主进程和 `:inference` 进程可以拿到不同分值。被前台组件绑定的服务，也可能因为依赖关系拿到更高的优先级。
 
 所以“推理服务”的 `oom_score_adj` 没有可照抄的固定区间，系统推理服务也未必比调用方更难被终止。实际分值要到目标设备和目标场景里读：
 
@@ -197,7 +197,7 @@ RSS/PSS 与 `oom_score_adj` 之间没有固定换算关系，AMS 主要依据组
 
 ### `android:process` 的隔离范围
 
-进程名以冒号开头时，组件通常运行在应用自己的另一个 Linux 进程里，用的仍是应用 UID。它适合：
+进程名以冒号开头时，组件通常运行在应用自己的另一个 Linux 进程里，用的仍是应用 UID。我们用它来：
 
 - 把原生推理引擎的崩溃限制在单独的 PID；
 - 让主界面与推理进程分别观测内存；
@@ -250,7 +250,7 @@ Manifest 可以声明：
 
 同一张共享页算在哪个 cgroup 里？cgroup v2 内存控制器把用量记在实际分配这页的组里。进程迁移不会把这笔用量带到新组，其他组的进程映射这页也不会再记一份。只看谁映射了模型，判断不了这页记在哪个组。归属规则见内核文档的 [Memory Ownership](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/cgroup-v2.rst#1938)。
 
-排查 MemoryLimiter 时，先从 `/proc/<pid>/cgroup` 找到进程所在的组，再看 `memory.current` 和 `memory.stat`。这里有两处容易算重：`memory.current` 已经包括子组用量；`memory.stat` 的 `file` 已经包括 tmpfs 和共享内存，不能再把 `shmem` 加上去。[已验证: kernel/common/Documentation/admin-guide/cgroup-v2.rst:1299–1304,1523–1549,1577–1580 @ android17-6.18-2026-06_r6]
+排查 MemoryLimiter 时，先从 `/proc/<pid>/cgroup` 找到进程所在的组，再看 `memory.current` 和 `memory.stat`。这里有两处容易算重：`memory.current` 已经包括子组用量；`memory.stat` 的 `file` 已经包括 tmpfs 和共享内存，`shmem` 已经算在里面，加总时略过它。[已验证: kernel/common/Documentation/admin-guide/cgroup-v2.rst:1299–1304,1523–1549,1577–1580 @ android17-6.18-2026-06_r6]
 
 <!-- gracker-diagram: ch04-10-shared-page-rss-pss-accounting -->
 ![同一驻留物理页可以计入两份 RSS，PSS 按映射分摊](../../assets/diagrams/ch04/ch04-10-shared-page-rss-pss-accounting.png)
@@ -330,7 +330,7 @@ try (SharedMemory region = SharedMemory.create("inference-context", capacity)) {
 
 示例的顺序是先解除发送方的可写映射，再调用 `setProtect(PROT_READ)`，此后基于该区域创建的映射就可以是只读的。源码明确说明，`setProtect()` 只能移除权限，而且不会改变已经存在的映射。所以发送方如果还留着旧的可写映射，这块区域就谈不上不可变快照。
 
-接收方只打算读 `validBytes` 个字节，为什么还要查 `getSize()`？因为 `mapReadOnly()` 会映射整个区域，后面调 `ByteBuffer.limit()` 也不会缩小映射。下面的 `maxRegionBytes` 是接收方按单次请求预算设定的上限。先检查区域大小，再检查实际要读的长度。读取完成后分别解除映射、关闭 fd。[已验证: frameworks/base/core/java/android/os/SharedMemory.java:219–221,239–250,266–281 @ android-17.0.0_r1]
+接收方只打算读 `validBytes` 个字节，为什么我们还要查 `getSize()`？因为 `mapReadOnly()` 会映射整个区域，后面调 `ByteBuffer.limit()` 也不会缩小映射。下面的 `maxRegionBytes` 是接收方按单次请求预算设定的上限。先检查区域大小，再检查实际要读的长度。读取完成后分别解除映射、关闭 fd。[已验证: frameworks/base/core/java/android/os/SharedMemory.java:219–221,239–250,266–281 @ android-17.0.0_r1]
 
 ```java
 try (SharedMemory received = region) {
@@ -422,7 +422,7 @@ try (SharedMemory received = region) {
 处理大对象时，我们这样做：
 
 - Cursor 只返回 id、类型、长度、版本和内容 URI；
-- 只需顺序读取二进制大对象（blob）时，用 `ContentResolver.openInputStream()`。如果 Provider 返回文件片段，用 `openAssetFileDescriptor()` 取得偏移和长度，再用 `createInputStream()` 读取。`openFileDescriptor()` 不能处理文件片段，遇到这种返回值会抛出 `FileNotFoundException`，这时文件不一定丢了；
+- 只需顺序读取二进制大对象（blob）时，用 `ContentResolver.openInputStream()`。如果 Provider 返回文件片段，用 `openAssetFileDescriptor()` 取得偏移和长度，再用 `createInputStream()` 读取。`openFileDescriptor()` 遇到文件片段这种返回值会抛出 `FileNotFoundException`，这时文件不一定丢了；
 - 通过 URI 授权（URI grant）限定接收方和有效期；
 - 对查询结果分页，避免单次构造过大的 Cursor 或 Bundle；
 - 及时关闭 Cursor、用过的文件描述符和输入流。
@@ -436,19 +436,21 @@ try (SharedMemory received = region) {
 
 ## 4.10.7 App Functions：受控函数调用，不是共享内存 API
 
-`AppFunctionManager.executeAppFunction()` 的四参数版本和 `AppFunctionService` 从 Android 16 / API 36 开始提供。在 Android 17 上，`system_server` 先检查谁能调用，再决定把请求交给谁。对普通应用，先查这几项：
+`AppFunctionManager.executeAppFunction()` 的四参数版本和 `AppFunctionService` 从 Android 16 / API 36 开始提供。`system_server` 先检查谁能调用，再决定把请求交给谁。对普通应用，我们先查这几项：
 
-- 调用包名要与 Binder 记录的 UID 匹配。开启 permission-v2 后，普通应用不能跨用户执行，也不能从次要用户配置文件（secondary profile）发起执行。旧分支只有跨用户时才要求 `INTERACT_ACROSS_USERS_FULL`，还会检查调用包是否安装在目标用户下。两条路径都检查 DevicePolicyManager 策略。
+- 调用包名要与 Binder 记录的 UID 匹配。开启 permission-v2 后，普通应用的执行只在发起调用的用户内进行，次要用户配置文件（secondary profile）下的发起则不在允许之列。旧分支只有跨用户时才要求 `INTERACT_ACROSS_USERS_FULL`，还会检查调用包是否安装在目标用户下。两条路径都检查 DevicePolicyManager 策略。
 - 调用自己的函数不要求跨包执行权限。跨包调用需要 `EXECUTE_APP_FUNCTIONS`。能否取得这项权限要看系统配置：`app_function_access_api_enabled` 关闭时它是 `internal|privileged`，开启时为普通权限，执行仍受用户授权约束。permission-v2 还要检查调用包和目标包的组合是否命中允许列表。持有 `EXECUTE_APP_FUNCTIONS_SYSTEM` 的系统调用方可跳过这项列表检查。
 - 目标函数必须已启用。即使通过权限检查，也可能因函数已停用而执行失败。
 
 [已验证: frameworks/base/core/res/AndroidManifest.xml:9477–9515；services/appfunctions/java/com/android/server/appfunctions/CallerValidatorImpl.java:73–206,216–301；AppFunctionManagerServiceImpl.java:399–509 @ android-17.0.0_r1]
 
-通过服务提供函数时，目标应用要在 Manifest 里声明服务的 action 和函数元数据，并要求 `android.permission.BIND_APP_FUNCTION_SERVICE`，防止普通应用直接绑定。`AppFunctionService.onExecuteFunction()` 在主线程回调，推理和耗时 I/O 要交给工作线程。无论成功还是失败都要回调，并尽可能响应 `CancellationSignal`。从 Android 17 起，公开接口约定 `callingPackage` 为空字符串，`callingPackageSigningInfo` 为未知签名信息。r1 在 permission-v2 分支传入这两个值，服务不能靠它们鉴权。[已验证: frameworks/base/core/java/android/app/appfunctions/AppFunctionService.java:51–82,128–169,205–231 @ android-17.0.0_r1]
+通过服务提供函数时，目标应用要在 Manifest 里声明服务的 action 和函数元数据，并要求 `android.permission.BIND_APP_FUNCTION_SERVICE`，防止普通应用直接绑定。`AppFunctionService.onExecuteFunction()` 在主线程回调，推理和耗时 I/O 要交给工作线程。无论成功还是失败都要回调，并尽可能响应 `CancellationSignal`。从 Android 17 起，公开接口约定 `callingPackage` 为空字符串，`callingPackageSigningInfo` 为未知签名信息。r1 在 permission-v2 分支传入这两个值，服务的鉴权要另找依据。[已验证: frameworks/base/core/java/android/app/appfunctions/AppFunctionService.java:51–82,128–169,205–231 @ android-17.0.0_r1]
 
 `AppFunctionService` 的单服务限制也有版本差异：Android 17 之前，同一应用同时启用多个实现会产生未定义行为。`android-17.0.0_r1` 在 `enableMultiServiceBugfix()` 开启时，会从目标函数元数据读取服务类名，并按包名和类名解析目标服务；关闭时仍走只按包名解析的旧路径。所以声明多个服务前，我们要把设备的功能开关和函数元数据一起核对，API 级别只给出其中一层信息。[来源: https://developer.android.com/reference/android/app/appfunctions/AppFunctionService][已验证: frameworks/base/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java, 529-549, 610-718; ServiceHelperImpl.java, 39-68 @ android-17.0.0_r1]
 
-Android 17 / API 37 还支持运行时注册。开启 `enableDynamicAppFunctions()` 后，动态函数走注册表，由注册时传入的 `Executor` 调用 `AppFunction.onExecuteAppFunction()`，不能套用上面的主线程规则。应用要在 `<application>` 下用 `android.app.appfunctions` 属性引用函数元数据，从 Activity 或 Service 的上下文调用 `registerAppFunction()`。从 Activity 注册时优先选 Activity 作用域，除非能确定这个 Activity 只会有一个实例。该作用域的函数只能从 Activity 注册，调用时要指定对应的 `AppFunctionActivityId`；全局函数则不能带这个 ID。[已验证: frameworks/base/core/java/android/app/appfunctions/AppFunctionMetadata.java:129–136,159–167；AppFunctionManager.java:791–853,1398–1413,1495–1516；services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java:513–549,571–603 @ android-17.0.0_r1]
+Android 17 / API 37 还支持运行时注册。开启 `enableDynamicAppFunctions()` 后，动态函数走注册表，由注册时传入的 `Executor` 调用 `AppFunction.onExecuteAppFunction()`，上面的主线程规则在这里不适用。
+
+应用要在 `<application>` 下用 `android.app.appfunctions` 属性引用函数元数据，从 Activity 或 Service 的上下文调用 `registerAppFunction()`。从 Activity 注册时优先选 Activity 作用域，除非能确定这个 Activity 只会有一个实例。该作用域的函数只能从 Activity 注册，调用时要指定对应的 `AppFunctionActivityId`；全局函数则要省掉这个 ID。[已验证: frameworks/base/core/java/android/app/appfunctions/AppFunctionMetadata.java:129–136,159–167；AppFunctionManager.java:791–853,1398–1413,1495–1516；services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java:513–549,571–603 @ android-17.0.0_r1]
 
 进程冻结时，动态函数可能返回 `ERROR_DISABLED`；注册所用的上下文销毁后，注册也会移除。排查会话结束后模型为什么还在内存里，可以看看函数实现是否引用了会话对象。注册期间框架会持有函数实现的强引用，函数不再需要时要显式调用 `AppFunctionRegistration.unregister()`。[来源: https://developer.android.com/reference/android/app/appfunctions/AppFunctionManager][已验证: frameworks/base/core/java/android/app/appfunctions/AppFunctionRegistration.java:24–41；services/appfunctions/java/com/android/server/appfunctions/dynamic/DynamicAppFunctionRegistry.java:246–308 @ android-17.0.0_r1]
 
@@ -464,7 +466,7 @@ Android 17 / API 37 新增了 `AppFunctionUriGrant` 和 `ExecuteAppFunctionRespo
 
 临时授权通常持续到设备重启；可持久化标志只表示接收方可以调用 `takePersistableUriPermission()`，不会自动把授权持久化。需要更短的生命周期时，仍要由 ContentProvider 设计一次性 URI、过期检查或主动撤销。
 
-App Functions 也不会自动拿到目标应用的全部数据：目标函数读的是目标应用自己有权访问的内容，返回哪些字段也由函数实现决定。
+App Functions 拿到的数据有明确的范围：目标函数读的是目标应用自己有权访问的内容，返回哪些字段也由函数实现决定。
 
 ### 生成式 UI 描述的物化与读取
 
@@ -481,11 +483,11 @@ Flutter A2UI 的 Async A2UI 示例把实时生成界面拆成两个生命周期�
 - 拿来做什么：权重与常量、KV 缓存或循环状态、计算工作区、运行时与业务对象、代码、输入输出缓冲。
 - 放在哪里：Java 堆、原生堆、文件映射、共享区、dma-buf，还是驱动管理的内存。再看是谁持有，释放会话后分配器或驱动是否还保留着它。
 
-例如，预填充和解码复用同一块工作区，算峰值时就只计一份。如果驱动另外复制了一份输入，而原缓冲区还没释放，这段时间内就要计两份。各阶段的峰值不能直接相加，先在同一时刻核对哪些分配确实同时存在。
+例如，预填充和解码复用同一块工作区，算峰值时就只计一份。如果驱动另外复制了一份输入，而原缓冲区还没释放，这段时间内就要计两份。各阶段的峰值要核对之后再相加：只算同一时刻确实同时存在的分配。
 
 ### 权重大小与位宽下限
 
-参数量为 `P`、平均权重位宽为 `q` 时，纯权重的理论下限是：
+参数量为 `P`、平均权重位宽为 `q` 时，我们先算纯权重的理论下限：
 
 ```text
 weight_bytes = P × q / 8
@@ -493,7 +495,7 @@ weight_bytes = P × q / 8
 
 假设模型有 20 亿个参数，每个权重紧密存储为 4 位，纯权重就占 1,000,000,000 字节，约 0.93 GiB。文件里还可能有量化比例因子（scale）、零点（zero point）、张量元数据、词表和对齐填充。运行时可能只访问了部分文件页，也可能另外保留重排后的权重副本。只知道模型是 INT4，推不出文件大小，更推不出进程 RSS。
 
-两个进程用 `MAP_PRIVATE` 映射同一份模型，原文件页能不能共享？走普通文件的页缓存路径时，内核按底层文件和页索引查找缓存。只要两个进程仍映射同一张未修改的驻留文件页，就能共享它。有权限读 `/proc/<pid>/smaps` 时，可以先用设备号、inode 和文件偏移范围找出两边对应的映射，再看 `Rss`、`Pss` 和 `Anonymous`。私有写入触发 COW 后，写入方对应的文件页会换成匿名副本。仅凭两边文件名相同，算不出共享了多少页。[已验证: kernel/common/mm/filemap.c:3534–3562；Documentation/filesystems/proc.rst:415–421,446–486,518–520 @ android17-6.18-2026-06_r6]
+两个进程用 `MAP_PRIVATE` 映射同一份模型，原文件页能否共享？走普通文件的页缓存路径时，内核按底层文件和页索引查找缓存。只要两个进程仍映射同一张未修改的驻留文件页，就能共享它。有权限读 `/proc/<pid>/smaps` 时，可以先用设备号、inode 和文件偏移范围找出两边对应的映射，再看 `Rss`、`Pss` 和 `Anonymous`。私有写入触发 COW 后，写入方对应的文件页会换成匿名副本。仅凭两边文件名相同，算不出共享了多少页。[已验证: kernel/common/mm/filemap.c:3534–3562；Documentation/filesystems/proc.rst:415–421,446–486,518–520 @ android17-6.18-2026-06_r6]
 
 还要单独问一句：推理后端用的是哪份权重？运行时可以保留原映射，同时把权重解压、反量化或重排到私有缓冲区，驱动也可能为每个会话（session）另存一份设备侧权重。原文件页仍能共享，新增的副本要另算。
 
@@ -533,7 +535,7 @@ kv_bytes
 
 图：示意轨道标记初始化、模型映射、预填充、解码和释放；它们的内存分量并不都同步变化。模型页按访问驻留，KV 随缓存策略和 token 变化，临时工作区受后端与形状影响。会话结束后若 RSS 未下降，应分别查真实引用、allocator 留存、干净文件驻留与驱动引用，泄漏只是其中一种解释。
 
-## 4.10.9 Android 17 MemoryLimiter 与 lmkd 的边界
+## 4.10.9 MemoryLimiter 与 lmkd 的分工
 
 推理进程的内存涨上去以后，谁来管它，要看 MemoryLimiter 和 lmkd 各自读什么配置、按什么计数。我们先看 MemoryLimiter 在生产设备上的配置从哪里来。
 
@@ -547,7 +549,7 @@ kv_bytes
 
 `system_server` 先看 `memoryLimiterEnable()`。开关打开后，还要有配置文件，且设备总内存要够得上其中至少一档。符合条件的有多档时，选最低内存要求最高的那一档。缺文件或没有匹配项时，不会退回测试配置。[已验证: frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java:162–186,925–975,1025–1067 @ android-17.0.0_r1]
 
-在设备上怎么确认？用 `adb shell dumpsys activity` 查 `Memory limiter` 段。r1 只有在总开关打开时才输出这一段。看到 `disabled`，说明控制器未启用；看到 `enabled`，还要分开读 `limits`、`monitoring` 和 `killing`。后面的 `visibleMem`、`visibleSwap` 等是选中的配置，输出标作 MB，实际按 1024 × 1024 字节换算。只跑 `dumpsys activity processes` 看不到这段完整信息。[已验证: frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java:11201–11203,11260–11263,11642–11650；MemoryLimiter.java:276–277,891–914,1209–1212 @ android-17.0.0_r1]
+在设备上怎么确认？我们用 `adb shell dumpsys activity` 查 `Memory limiter` 段。r1 只有在总开关打开时才输出这一段。看到 `disabled`，说明控制器未启用；看到 `enabled`，还要分开读 `limits`、`monitoring` 和 `killing`。后面的 `visibleMem`、`visibleSwap` 等是选中的配置，输出标作 MB，实际按 1024 × 1024 字节换算。只跑 `dumpsys activity processes` 看不到这段完整信息。[已验证: frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java:11201–11203,11260–11263,11642–11650；MemoryLimiter.java:276–277,891–914,1209–1212 @ android-17.0.0_r1]
 
 下面列的是 Java 层按进程状态给出的配置。`limits=false` 时，后续更新进程状态会选用不限额配置。`monitoring=false` 时，原生层的 `setLimits()` 直接返回。即使开启了监控，`memoryLimiterSwap()` 关闭时也会跳过对 `memory.swap.max` 的写入。因此，表里的配置和当时从 cgroup 读到的值可能不同。[已验证: MemoryLimiter.java:296–305,464–466,715–720,1170–1179；frameworks/base/services/core/jni/com_android_server_am_MemoryLimiter.cpp:841–850 @ android-17.0.0_r1]
 
@@ -562,26 +564,26 @@ kv_bytes
 
 还有一个与端侧推理直接相关的例外，我们要单独记下：`initializeExemptList()` 会读取 `config_defaultOnDeviceSandboxedInferenceService`，把配置的包加入豁免列表，设备默认的沙箱推理服务可能因此不受 MemoryLimiter 管理。第三方 `:inference` 进程并不会因为名字里带 `inference` 就自动拿到豁免。
 
-`memory.high` 管的是回收和节流。越过这条线本身不会触发内核 OOM，`memory.swap.max` 则限制该组可用的交换空间。延迟受工作集、页面类型、交换空间、存储和回收行为影响，不能从阈值推算固定的 P99（第 99 百分位）延迟倍数。
+`memory.high` 管的是回收和节流。越过这条线本身不会触发内核 OOM，`memory.swap.max` 则限制该组可用的交换空间。延迟受工作集、页面类型、交换空间、存储和回收行为影响，从阈值推不出一个固定的 P99（第 99 百分位）延迟倍数。
 
 那为什么日志里会出现 `MemoryLimiter:AnonSwap`？在内存和交换空间都按配置限额的情况下，沿着 r1 的代码看两步：
 
 1. 原生层监控 `memory.events`。发现 `high` 计数变化后，它开始轮询，并在重写 `memory.high` 时给原来的 `memHigh` 加上 100 MiB 余量。这里看的是 `high` 计数，不要求先把交换空间用完。
-2. 原生层先从 `memory.stat` 取 `anon` 和 `shmem`，再加上从 `memory.swap.current` 读到的换出量。三项之和大于内部阈值 `memHigh + swapMax` 时，才会上报 `LIMIT_TYPE_ANON_SWAP`。上一步的 100 MiB 没加进这个阈值，所以事后把两个限额文件的读数相加，未必能还原触发条件。这里用的是 cgroup 计数，不能拿进程 PSS 代替。[已验证: frameworks/base/services/core/jni/com_android_server_am_MemoryLimiter.cpp:127–129,215–218,330–343,413–451,457–499,527–547,563,987–1009,1130–1151 @ android-17.0.0_r1]
+2. 原生层先从 `memory.stat` 取 `anon` 和 `shmem`，再加上从 `memory.swap.current` 读到的换出量。三项之和大于内部阈值 `memHigh + swapMax` 时，才会上报 `LIMIT_TYPE_ANON_SWAP`。上一步的 100 MiB 没加进这个阈值，所以事后把两个限额文件的读数相加，未必能还原触发条件。这里用的是 cgroup 计数，进程 PSS 只能作参考。[已验证: frameworks/base/services/core/jni/com_android_server_am_MemoryLimiter.cpp:127–129,215–218,330–343,413–451,457–499,527–547,563,987–1009,1130–1151 @ android-17.0.0_r1]
 
-收到 `LIMIT_TYPE_ANON_SWAP` 后，Java 层先请求解除两项限制，再把 `MESSAGE_KILL` 延迟 30 秒发送，给可选的诊断采集留时间。处理消息时会检查 `memory_limiter_disable_kill`。如果没有禁止终止，框架就以 `MemoryLimiter:AnonSwap` 为由调用 AMS 的 `killPids()`，不会因为用量回落而自动取消。AMS 还要检查 PID 对应的进程记录和 `adj`，发出请求不等于进程已经退出。[已验证: frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java:112–114,343–350,399–427,512–519,799–835；ActivityManagerService.java:9328–9373 @ android-17.0.0_r1]
+收到 `LIMIT_TYPE_ANON_SWAP` 后，Java 层先请求解除两项限制，再把 `MESSAGE_KILL` 延迟 30 秒发送，给可选的诊断采集留时间。处理消息时会检查 `memory_limiter_disable_kill`。如果没有禁止终止，框架就以 `MemoryLimiter:AnonSwap` 为由调用 AMS 的 `killPids()`，不会因为用量回落而自动取消。AMS 还要检查 PID 对应的进程记录和 `adj`，发出请求和进程退出是两回事。[已验证: frameworks/base/services/core/java/com/android/server/am/MemoryLimiter.java:112–114,343–350,399–427,512–519,799–835；ActivityManagerService.java:9328–9373 @ android-17.0.0_r1]
 
 我们排查退出原因时，要分别查 lmkd 终止日志和 MemoryLimiter 的 `onLimitExceeded`、`MemoryLimiter:AnonSwap` 记录，再对照目标 cgroup 的 `memory.events`、`memory.stat`、`memory.swap.current`、`memory.high` 与 `memory.swap.max`。高水位节流、框架主动终止和 lmkd 压力终止是三条不同的路径，归因时把日志和 cgroup 计数对上才能分开这三条，RSS/PSS 下降本身分辨不出它们。
 
 ### lmkd 的终止目标选择
 
-为什么推理服务占的内存更多，lmkd 却先停了另一个进程？`android-17.0.0_r1` 的 `find_and_kill_process()` 先从最高的 `oom_score_adj` 逐档往下找，直到本次允许的最低分值。只有在同一档内才可能比较大小。[已验证: system/memory/lmkd/lmkd.cpp:2602–2635 @ android-17.0.0_r1]
+为什么推理服务占的内存更多，lmkd 却先停了另一个进程？我们顺着 `android-17.0.0_r1` 的 `find_and_kill_process()` 看：它先从最高的 `oom_score_adj` 逐档往下找，直到本次允许的最低分值。只有在同一档内才可能比较大小。[已验证: system/memory/lmkd/lmkd.cpp:2602–2635 @ android-17.0.0_r1]
 
 选哪一个，先看 `ro.lmk.kill_heaviest_task`，再查有没有 `persist.device_config.lmkd_native.kill_heaviest_task` 覆盖它。开关打开时选同档最重的进程。开关关闭时优先取队尾，但搜到用户可感知档位（`adj <= PERCEPTIBLE_APP_ADJ`）后也会改选最重的进程。[已验证: system/memory/lmkd/lmkd.cpp:107–115,2607–2627,4105–4106 @ android-17.0.0_r1]
 
-这里的“最重”跟 `dumpsys meminfo` 的 `TOTAL PSS` 排名可能不同。`proc_get_heaviest()` 遇到同档只有一个候选时直接返回。需要比较时，它读 `/proc/<pid>/statm` 第二列的 RSS 页数；如果还能读到 `/proc/<pid>/dmabuf_pss`，就把这个字节数除以系统页大小，取整后加到 RSS 页数上。`statm` 的 RSS 统计可能滞后，这个数用于排序，不能当作终止后能回收的物理内存量。[已验证: system/memory/lmkd/lmkd.cpp:1073–1097,1126–1147,2294–2326 @ android-17.0.0_r1；kernel/common/Documentation/filesystems/proc.rst:221–224,301–309 @ android17-6.18-2026-06_r6]
+这里的“最重”跟 `dumpsys meminfo` 的 `TOTAL PSS` 排名可能不同。`proc_get_heaviest()` 遇到同档只有一个候选时直接返回。需要比较时，它读 `/proc/<pid>/statm` 第二列的 RSS 页数；如果还能读到 `/proc/<pid>/dmabuf_pss`，就把这个字节数除以系统页大小，取整后加到 RSS 页数上。`statm` 的 RSS 统计可能滞后，这个数只用于排序，终止后能回收的物理内存量要另找依据。[已验证: system/memory/lmkd/lmkd.cpp:1073–1097,1126–1147,2294–2326 @ android-17.0.0_r1；kernel/common/Documentation/filesystems/proc.rst:221–224,301–309 @ android17-6.18-2026-06_r6]
 
-排查硬件推理进程退出时，把 lmkd 终止日志里的 RSS、匿名 RSS、交换空间、`dmabuf_pss` 和 `dmabuf_rss` 放在一起看。后两项有个容易误判的地方：`kill_one_process()` 读不到哪一项，就把那一项记为 0。看到 0，不能就此排除 dma-buf 占用。复现时要趁进程还在，核对 `/proc/<pid>/dmabuf_pss` 和 `/proc/<pid>/dmabuf_rss` 是否存在，以及 lmkd 能否读取。[已验证: system/memory/lmkd/lmkd.cpp:1126–1147,2498–2519,2556–2575 @ android-17.0.0_r1]
+我们排查硬件推理进程退出时，把 lmkd 终止日志里的 RSS、匿名 RSS、交换空间、`dmabuf_pss` 和 `dmabuf_rss` 放在一起看。后两项有个容易误判的地方：`kill_one_process()` 读不到哪一项，就把那一项记为 0。看到 0，有可能是没读到，dma-buf 占用仍然可能存在。复现时要趁进程还在，核对 `/proc/<pid>/dmabuf_pss` 和 `/proc/<pid>/dmabuf_rss` 是否存在，以及 lmkd 能否读取。[已验证: system/memory/lmkd/lmkd.cpp:1126–1147,2498–2519,2556–2575 @ android-17.0.0_r1]
 
 把推理拆到另一个进程后，我们要分别记录两个 PID 的进程状态、`adj` 和内存。推理占用增加会加重系统压力，进程也不会因此得到“AI 保护”。即使是系统推理服务占用了大量内存，先被终止的也可能是当时 `adj` 更高的其他进程，具体还要看设备策略和候选进程。
 
@@ -589,7 +591,7 @@ kv_bytes
 
 ### 第一步：画出 PID、UID 与 fd 所有权
 
-先按进程列出资源的创建者和使用者：
+我们先按进程列出资源的创建者和使用者：
 
 - 包名、PID、UID 和 SELinux 安全域；
 - AMS 进程状态、`oom_score_adj` 和绑定关系；
@@ -600,7 +602,7 @@ kv_bytes
 
 ### 第二步：记录推理阶段
 
-至少划分：
+我们至少划分：
 
 1. 进程启动；
 2. 推理运行时与硬件后端委托器初始化；
@@ -616,11 +618,13 @@ kv_bytes
 
 ### 后台样本先分清页面与共享引擎
 
-采后台样本时，我们先把单个页面的生命周期和共用资源的使用范围分开来看。`onPause()`、`onStop()` 描述的是单个 Activity 的状态；在同一应用内打开另一个 Activity，也可能触发旧 Activity 的这些回调。多窗口模式下，paused Activity 仍可能可见；Android 10 起，系统还允许多个 Activity 同时处于 resumed 状态。所以单个页面停下来，只能说明这个 Activity 停了；整个应用有没有退后台、共享资源还有没有人在用，要看汇总后的应用状态。汇总应用状态时，“没有 resumed Activity”和“没有可见容器”也是两回事，释放共享资源前仍要确认实际使用者。[已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
+采后台样本时，我们先把单个页面的生命周期和共用资源的使用范围分开来看。`onPause()`、`onStop()` 描述的是单个 Activity 的状态。在同一应用内打开另一个 Activity，也可能触发旧 Activity 的这些回调。多窗口模式下，paused Activity 仍可能可见。Android 10 起，系统还允许多个 Activity 同时处于 resumed 状态。
+
+所以单个页面停下来，只能说明这个 Activity 停了。整个应用有没有退后台、共享资源还有没有人在用，要看汇总后的应用状态。汇总应用状态时，“没有 resumed Activity”和“没有可见容器”也是两回事，释放共享资源前仍要确认实际使用者。[已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
 
 FlutterBoost 的一篇项目复盘记录了这种误判：多个容器共用一个引擎，首页打开另一个 Flutter 页面时，首页也会经历 `onPause → onStop`。作者在这个时机停止共用引擎的渲染，结果新页面不出帧；手动 detach 还破坏了容器栈记录。页面生命周期和共用资源的使用范围是两回事，按前者释放，就会影响仍在使用引擎的其他容器。[来源: 2026-12-06-77126937-后台内存 827MB，我一行业务逻辑都没.md]
 
-该项目随后用 `Application.ActivityLifecycleCallbacks` 汇总 Activity 状态，把释放范围收窄到地图 PlatformView、图片缓存等可重建资源。作者观察到，`onPageHide` 到来时引擎仍能出帧，可以先让地图移出 Widget 树并完成 dispose，随后引擎再进入 paused。原文没有列出 Android、Flutter 或 FlutterBoost 的具体版本，也未附完整实现；这套释放时序在 Android 17 上是否成立，需要对照实际框架版本确认，节省幅度也要重新测量。[来源: https://juejin.cn/post/7712693734223675419]
+该项目随后用 `Application.ActivityLifecycleCallbacks` 汇总 Activity 状态，把释放范围收窄到地图 PlatformView、图片缓存等可重建资源。作者观察到，`onPageHide` 到来时引擎仍能出帧，可以先让地图移出 Widget 树并完成 dispose，随后引擎再进入 paused。原文没有列出 Android、Flutter 或 FlutterBoost 的具体版本，也未附完整实现；这套释放时序是否成立，需要对照实际框架版本确认，节省幅度也要重新测量。[来源: https://juejin.cn/post/7712693734223675419]
 
 测量这类应用时，我们分别覆盖应用内页面切换、按 Home 退后台、返回前台，以及分屏窗口间的焦点切换，把 Activity 回调、引擎状态及地图 dispose/重建记录放在同一时间线上。按 PID 采集 `dumpsys meminfo`，对比 TOTAL PSS、Graphics 和原生堆，同时确认返回后页面能出帧、地图和手势可用。内存下降与界面可用性要一起验收，避免重现“清理资源时把其他容器也停掉”的故障。[来源: https://juejin.cn/post/7712693734223675419][已验证: frameworks/base/core/java/android/app/Activity.java, 424-445, 2683-2708 @ android-17.0.0_r1]
 
@@ -636,7 +640,7 @@ adb shell cat /proc/<pid>/smaps_rollup
 adb shell cat /proc/<pid>/oom_score_adj
 ```
 
-同一推理阶段按 PID 采样，把 `smaps_rollup` 的 `Pss`、`SwapPss` 和 `dumpsys meminfo` 的 `TOTAL PSS` 分列。`App Summary` 如果显示 `TOTAL SWAP (KB)`，说明这次没有拿到按比例分摊的换出量，不能用它代替 `TOTAL SWAP PSS`。排查共享内存时还要留意，底层共享内存对象换出的页可能计入映射的 `Swap`，却不计入该映射的 `SwapPss`。[已验证: frameworks/base/core/java/android/app/ActivityThread.java:3960–3970 @ android-17.0.0_r1；kernel/common/Documentation/filesystems/proc.rst:542–545,617–629 @ android17-6.18-2026-06_r6]
+同一推理阶段按 PID 采样，把 `smaps_rollup` 的 `Pss`、`SwapPss` 和 `dumpsys meminfo` 的 `TOTAL PSS` 分列。`App Summary` 如果显示 `TOTAL SWAP (KB)`，说明这次没有拿到按比例分摊的换出量，它和 `TOTAL SWAP PSS` 是两回事。排查共享内存时还要留意，底层共享内存对象换出的页可能计入映射的 `Swap`，却不计入该映射的 `SwapPss`。[已验证: frameworks/base/core/java/android/app/ActivityThread.java:3960–3970 @ android-17.0.0_r1；kernel/common/Documentation/filesystems/proc.rst:542–545,617–629 @ android17-6.18-2026-06_r6]
 
 `/proc` 的可见性受用户版本（user build）、adb 权限和 SELinux 限制，读取失败时先核对这三项，指标本身并不因此消失。cgroup 路径也由设备配置决定，我们先从进程的 `/proc/<pid>/cgroup` 查找归属，而不把路径硬编码成 `/dev/memcg/<uid>`。
 
@@ -651,7 +655,7 @@ heapprofd 从 Android 10 起可用。量产 `user` 构建中，目标应用须�
 
 没采到模型加载时的分配，还要看采样从哪一刻开始。按进程名从启动阶段采集，Java 应用在 Zygote 特化早期的部分分配仍可能漏掉；附加到已运行的进程时，从发出请求到采样生效也有间隔。最好在加载模型前开始采集，并把后端初始化时间和采样区间对齐。[来源: https://perfetto.dev/docs/data-sources/native-heap-profiler#startup-profiling]
 
-Android 12 起，heapprofd 还可以通过 `heaps: "com.android.art"` 配置采样 Java/ART 分配。它记录的是对象创建时的分配调用栈，对象随后何时释放或被 GC 回收要靠别的手段看；存活对象的保留关系，看的还是 ART 堆转储。默认原生堆采样同样覆盖不了只读模型文件映射的全部驻留页，也替代不了 dma-buf 和加速器驱动统计；Java 堆分析应按问题组合 ART 堆转储、分配采样或 `dumpsys meminfo`。[来源: https://perfetto.dev/docs/data-sources/native-heap-profiler#art-allocation-profiling]
+Android 12 起，heapprofd 还可以通过 `heaps: "com.android.art"` 配置采样 Java/ART 分配。它记录的是对象创建时的分配调用栈，对象随后何时释放或被 GC 回收要靠别的手段看。存活对象的保留关系，看的还是 ART 堆转储。默认原生堆采样同样覆盖不了只读模型文件映射的全部驻留页，也替代不了 dma-buf 和加速器驱动统计。Java 堆分析应按问题组合 ART 堆转储、分配采样或 `dumpsys meminfo`。[来源: https://perfetto.dev/docs/data-sources/native-heap-profiler#art-allocation-profiling]
 
 
 ## 4.10.11 设计评审清单
@@ -728,6 +732,6 @@ Android 12 起，heapprofd 还可以通过 `heaps: "com.android.art"` 配置采�
 - HardwareBuffer 能否避免复制，取决于双方格式、用途、HAL 导入和同步协议。
 - ContentProvider 与 App Functions 提供访问控制和业务协议，大块数据仍应使用 URI、fd 或共享缓冲区。
 - 预生成/缓存 A2UI 这类生成式 UI 描述属于应用层数据物化：它能把实时模型调用拆到后台生命周期，但读入、解析和智能体状态恢复后的内存仍按持有进程记账，和 Android 平台的内存共享语义是两回事。[来源: https://juejin.cn/post/7675633667490267179]
-- 估算权重、KV 缓存和工作区时，把每份分配对应到文件映射、堆、dma-buf 或驱动记录。同一份权重不能按用途和存储位置各算一次，峰值要看同一时刻有哪些副本。
-- MemoryLimiter 从厂商 XML 选配置，源码中的 4 GiB/2 GiB 内存和 2 GiB/2 GiB 交换空间只是测试值。确认目标包是否豁免，再对照 `dumpsys activity` 的开关与 cgroup 实际限额。高水位事件本身不能证明进程被终止；还要查 `anon + shmem + swap` 是否超限、AMS 是否收到终止请求。
+- 估算权重、KV 缓存和工作区时，把每份分配对应到文件映射、堆、dma-buf 或驱动记录。同一份权重只算一次，按用途和存储位置分别去数就会重复。峰值要看同一时刻有哪些副本。
+- MemoryLimiter 从厂商 XML 选配置，源码中的 4 GiB/2 GiB 内存和 2 GiB/2 GiB 交换空间只是测试值。确认目标包是否豁免，再对照 `dumpsys activity` 的开关与 cgroup 实际限额。高水位事件本身说明不了进程是否被终止；还要查 `anon + shmem + swap` 是否超限、AMS 是否收到终止请求。
 - lmkd 不识别“AI”标签。进程状态、`oom_score_adj`、设备策略、当时的进程集合与内存压力共同决定结果。
