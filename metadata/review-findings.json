@@ -21082,6 +21082,9 @@
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/07-view-compose-animation-shared-transition.md",
+      "close_note": "22.7 保留 §6.1 的 caller-managed visibility 首注。§8 的 LazyList 清单改查 sharedElementWithCallerManagedVisibility() 的 visible 参数与源端移除时机：通常等作用域内共享过渡都结束后，再移除仍不可见的源端。Compose Animation 1.12.0 SharedTransitionScope.kt:289–293、408–411、742–748、812–820；该节与全文 regloss 均从 1 降至 0。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261220-213557-rework-259a8bb7",
       "created_at": "2026-12-16T00:18:30.443958+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-000057-cn-rewrite-259a8bb7023da310",
@@ -21092,10 +21095,10 @@
       "source_paths": [
         "scripts/style_lint.py compare / metadata/review-findings.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "22.7 同一术语两套解释受保护，构成 rank 下限：caller-managed visibility 在 L951「（由调用方管理可见性）」与 L1021「（由调用方直接传入可见状态的 API）」各带一条不同括注（idle-audit d436acbf7 把后者从半角括号改成全角后 regloss 0→1），compare 的删除括注检查两条都保护；最差 H2「SharedTransition 元素匹配、绘制与同步」停在 1.0 = regloss 1，需人工合并括注",
       "type": "style-gloss",
-      "updated_at": "2026-12-16T00:18:30.443958+08:00"
+      "updated_at": "2026-12-20T21:39:41.777399+08:00"
     },
     {
       "chapter": "src/part3-tools/ch14-perfetto/13-frametracer-frame-timeline 2.md",
