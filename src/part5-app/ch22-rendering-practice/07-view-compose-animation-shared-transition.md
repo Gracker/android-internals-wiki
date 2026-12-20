@@ -2,10 +2,11 @@
 title: View、Compose 动画与共享元素性能
 chapter: '22.7'
 section: '22.7'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-12-15'
-last_verified_against: AOSP android-17.0.0_r1; Compose BOM 2026.08.00 (Animation 1.12.0); Macrobenchmark 1.5.0; Lottie 6.7.1; ConstraintLayout 2.2.2
+last_verified: '2026-12-20'
+last_source_verified_at: '2026-12-20T22:21:35+08:00'
+last_verified_against: AOSP android-17.0.0_r1; Compose BOM 2026.08.00 (Animation 1.12.0); Activity Compose 1.12.0; Macrobenchmark 1.5.0; Lottie 6.7.1; ConstraintLayout 2.2.2
 last_idle_audit_at: '2026-12-15T22:47:25+08:00'
 last_rework_at: '2026-12-20T21:39:21+08:00'
 confidence: high
@@ -53,9 +54,25 @@ sources:
 - type: official
   path: developer.android.com/develop/ui/views/animations/transitions
 - type: source
-  path: github.com/airbnb/lottie-android/LottieAnimationView.java
+  path: https://repo.maven.apache.org/maven2/com/airbnb/android/lottie/6.7.1/lottie-6.7.1-sources.jar
 - type: official
   path: androidx.constraintlayout:constraintlayout:2.2.2
+- type: aosp
+  path: frameworks/base/libs/hwui/renderthread/DrawFrameTask.cpp @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/core/java/android/window/WindowOnBackInvokedDispatcher.java @ android-17.0.0_r1
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation/1.12.0/animation-1.12.0-sources.jar
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.12.0/foundation-1.12.0-sources.jar
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/activity/activity-compose/1.12.0/activity-compose-1.12.0-sources.jar
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/activity/compose/PredictiveBackHandler.composable
 - type: research
   path: DeepResearch/2026-06-01-android-compose-animation-performance-bottlenecks.md
 - type: research
@@ -124,7 +141,7 @@ last_consolidated_at: '2026-08-24'
 
 `vsync-app → Choreographer#doFrame → input → animation → insets animation → traversal → commit`
 
-这五类回调依次处理输入、动画、窗口边衬区变化动画（如系统栏或输入法区域变化）、View 树遍历和提交。普通 View 动画需要绘制时，UI 线程在 `traversal` 中就会经 `ViewRootImpl.performDraw()` 和 `ThreadedRenderer.draw()` 调用 `HardwareRenderer.syncAndDrawFrame()`。所以看 trace 时，我们要在 `traversal` 里找这次同步；`commit` 回调排在它后面，GPU 是否完成要另外确认。
+这五类回调依次处理输入、动画、窗口边衬区变化动画（如系统栏或输入法区域变化）、View 树遍历和提交。普通 View 动画需要绘制时，UI 线程在 `traversal` 中就会经 `ViewRootImpl.performDraw()` 和 `ThreadedRenderer.draw()` 调用 `HardwareRenderer.syncAndDrawFrame()`。所以看 trace（系统与应用的事件时间线）时，我们要在 `traversal` 里找这次同步；`commit` 回调排在它后面，GPU 是否完成要另外确认。
 
 沿同一帧继续看 HWUI（Android 硬件加速 UI 渲染系统）和显示系统：
 
@@ -223,25 +240,29 @@ view.animate()
 
 `LottieAnimationView` 的 `cacheComposition` 默认开启。这里缓存的是 Lottie 解析后的动画模型，与 Jetpack Compose 的组合阶段无关。常规 assets 目录资源、raw 资源和 URL 加载通过 `LottieCompositionFactory` 返回异步任务，编辑器预览分支仍有同步解析。异步加载只把动画模型的解析与构建移出当前调用，播放期间的进度传播、动态属性回调和 Canvas 绘制仍要计入帧成本。
 
-Lottie 6.7.1 还提供 `setPerformanceTrackingEnabled()` 与 `getPerformanceTracker()`，用于观察各图层的渲染时间。`AsyncUpdates` 在该版本被标为实验 API，`AUTOMATIC` 的注释写明当前按禁用处理；节点更新是否离开 UI 线程，要看项目是否显式启用并验证过。
+如果 `PerformanceTracker` 里各层的耗时都是 0，先检查计时有没有打开。Lottie 6.7.1 的 `BaseLayer.draw()` 把 `L.endSection()` 的返回值交给统计器。默认关闭追踪时，这个方法直接返回 0，单独调用 `setPerformanceTrackingEnabled(true)` 也拿不到有效耗时。
+
+在诊断构建里，给全局 `LottieConfig.Builder` 加上 `.setEnableSystraceMarkers(true)`，把构建好的配置传给 `Lottie.initialize()`，再对目标 `LottieAnimationView` 调用 `setPerformanceTrackingEnabled(true)`。等动画模型加载完成再取 `getPerformanceTracker()`，否则可能拿到 `null`。统计器按图层名汇总绘制代码的平均用时，不能据此判断 GPU 何时完成。追踪本身有开销，按库的说明，不要在生产环境常开。
+
+`AsyncUpdates` 在该版本仍是实验 API。`AUTOMATIC` 当前按禁用处理；只有设为 `ENABLED` 才会开启异步更新。节点更新实际在哪条线程执行，还要看 trace。
 
 
 我们评审一份 Lottie 资源时，可以按四组输入记录结果：
 
 | 输入 | 要核对的内容 | 验证方法 |
 | --- | --- | --- |
-| 动画模型（composition） | 图层、路径点、trim path（路径裁切）、表达式或动态回调 | PerformanceTracker、CPU trace、设计稿简化前后对比 |
+| 动画模型（composition） | 图层、路径点、trim path（路径裁切）和动态回调；导出文件含表达式时先查解析警告，Lottie Android 6.7.1 不支持表达式 | PerformanceTracker、CPU trace、设计稿简化前后对比 |
 | 合成效果 | mask、matte、透明叠加和大面积裁剪 | 检查导出 JSON，并比较 `AUTOMATIC`、`HARDWARE`、`SOFTWARE` |
 | 图片资源 | 解码尺寸、复用、色彩格式和首次上传 | 内存记录、RenderThread/GPU 轨迹、冷启动与热启动对比 |
 | 播放策略 | 同屏数量、循环、可见性和生命周期 | RecyclerView 滚动、页面切后台与长时间功耗测试 |
 
-这四组输入要随同一份动画资源一起记录；之后解释一次资源简化、缓存命中或同屏数量变化带来的差异，我们就回到这四组输入里找原因。
+对比两次结果时，先确认用的是同一份资源。要看路径简化有没有用，就固定图片缓存状态和同屏播放数量。
 
 落到 RecyclerView 里，动画应绑定列表项可见性和业务焦点：离屏列表项停止播放，回收时移除动态回调或引用。同屏数量多时，可以给非焦点列表项使用静态帧。首屏动画模型的预加载和缓存要与内存预算一起评估，避免每次绑定数据时重复发起加载。
 
 ### RenderEffect：控制输入面积、效果状态与降级
 
-`RenderEffect` 从 API 31 公开。`View.setRenderEffect()` 把效果设置到 View 背后的 RenderNode。RenderNode 状态变化后，View 会触发属性失效，让渲染系统同步新状态。blur（模糊）、shader（着色器）或多个效果组成的链可能需要中间渲染目标，成本随输入区域、采样范围、像素格式、效果组合和更新频率变化。
+`RenderEffect` 和 `View.setRenderEffect()` 从 API 31 起可用。下面的模糊示例只在 API 31 及以上创建和调用 `BlurController`；API 29—30 走静态背景等降级方案。如果用的是 `createRuntimeShaderEffect()`，还要等到 API 33。`View.setRenderEffect()` 把效果设置到 View 背后的 RenderNode。RenderNode 状态变化后，View 会触发属性失效，让渲染系统同步新状态。blur（模糊）、shader（着色器）或多个效果组成的链可能需要中间渲染目标，成本随输入区域、采样范围、像素格式、效果组合和更新频率变化。
 
 我们评审 RenderEffect 时，先记录这一帧处理了多少像素、处理了几次，以及输入是否改变。全屏模糊、滚动容器上的模糊、半径持续变化，以及效果与复杂透明叠加同时出现，这几种情况都要单独测量。到了低性能设备档位和省电模式，降级路径可以关闭效果、缩小作用 View，或改用经过设计确认的静态背景与半透明色块。
 
@@ -286,7 +307,7 @@ class BlurController(
 这个示例把两个开启档位限定为有限正半径，避免在每帧重复创建相同效果，并保留 `null` 清理路径。半径由视觉目标与实机数据决定，关闭状态直接传 `null`。动画必须连续改变半径时，每帧输入都在变化，这时应缩小 View 的输入面积，并比较关闭效果前后的 FrameTimeline（关联应用、系统合成与显示阶段的帧时间线）、RenderThread、GPU 和功耗差值。
 
 
-`RenderThread DrawFrame` 变长时，先别急着写成“GPU 慢”：这段时间可能包含 RenderThread 的 CPU 工作、runnable（线程已就绪但仍在等 CPU）时间、`dequeueBuffer` 等待、驱动调用或 GPU 同步。我们要接着检查线程状态、调度延迟、`dequeueBuffer` / `queueBuffer` 耗时、GPU slice（时间轴上的工作区间）和 fence。UI 与 RenderThread 都按时而 present 偏晚时，再往下看 BLAST 的缓冲区积压、SurfaceFlinger 的 latch（接收本帧缓冲区）与合成、HWC 和显示反馈。
+在 Android 17 的 RenderThread 上，按 `DrawFrame` 前缀搜，`DrawFrameTask` 记录的区间名是 `DrawFrames <vsyncId>`。区间变长时，先别急着写成“GPU 慢”。它可能包含 RenderThread 的 CPU 工作、runnable（线程已就绪但仍在等 CPU）时间、`dequeueBuffer` 等待、驱动调用或 GPU 同步。我们要接着检查线程状态、调度延迟、`dequeueBuffer` / `queueBuffer` 耗时、GPU slice（时间轴上的工作区间）和 fence。UI 与 RenderThread 都按时而 present 偏晚时，再往下看 BLAST 的缓冲区积压、SurfaceFlinger 的 latch（接收本帧缓冲区）与合成、HWC 和显示反馈。
 
 ### 动画与 UI 线程：按显示阶段归因
 
@@ -297,7 +318,7 @@ class BlurController(
 | 阶段 | Perfetto 观察点 | 可以支持的结论 | 还不能推出的结论 |
 | --- | --- | --- | --- |
 | UI 线程 | `Choreographer#doFrame`、animation 回调、`performTraversals`、自定义 trace | 回调计算、布局或 DisplayList 重录是否超预算 | GPU 是否已经完成 |
-| RenderThread | `syncFrameState`、`DrawFrame`、线程状态、dequeue / queue 耗时 | RenderNode 同步、绘制准备或缓冲区等待位于何处 | 整段 `DrawFrame` 都是 GPU 执行 |
+| RenderThread | `syncFrameState`、`DrawFrames <vsyncId>`、线程状态、dequeue / queue 耗时 | RenderNode 同步、绘制准备或缓冲区等待位于何处 | 整段 `DrawFrames` 都是 GPU 执行 |
 | GPU / 图像生产者 | `GPU slices`（GPU 工作区间）、提交与完成栅栏 | GPU 工作是否跨过应用帧 deadline（截止时间） | 缓冲区是否已经上屏 |
 | BLAST / SurfaceFlinger | `BufferTX - <layerName>`、latch（接收缓冲区）、composition（合成）、FrameTimeline | 缓冲区到达、合成和 display frame（显示帧）是否按期 | 屏幕面板的像素响应已经完成 |
 | HWC / 显示设备 | composition type（合成类型）、present feedback（上屏反馈）、相关 fence | Android 显示栈观察到的 present 时刻 | 用户已经感知到像素变化 |
@@ -347,7 +368,7 @@ ValueAnimator.ofFloat(0f, 1f).apply {
 
 在 Perfetto 中遇到动画帧间隔异常时，我们先搜索 `Buffer stuffing recovery`、`buffer stuffed` 和 `Negative offset`，再对齐 `dequeueBuffer` 等待、FrameTimeline 的 `Buffer Stuffing` 与目标图层的 `BufferTX - <layerName>` 计数。计数增加表示缓冲区到达 SurfaceFlinger，减少可能是 `latchBuffer` 接收了缓冲区，也可能是 `setBuffer` 丢弃了缓冲区。要判断这一帧有没有显示，还得看对应的显示帧和 present 反馈。
 
-出现主动延迟时，应先确认恢复机制的影响，再评估 Animator 计算或 CPU 算力是否不足。`bufferStuffingMultiRecovery`、`bufferStuffingRecoveryThreshold` 等 aconfig（平台功能开关）配置会改变恢复细节，设备行为要以当前构建配置和 trace (按时间记录系统与应用事件的性能轨迹) 为准。
+出现主动延迟时，应先确认恢复机制的影响，再评估 Animator 计算或 CPU 算力是否不足。`bufferStuffingMultiRecovery`、`bufferStuffingRecoveryThreshold` 等 aconfig（平台功能开关）配置会改变恢复细节，设备行为要以当前构建配置和 trace 为准。
 
 <!-- gracker-diagram: a238-10-stuffing-recovery -->
 ![缓冲区积压恢复与动画时间基准](../../assets/diagrams/ch22/a238-10-stuffing-recovery.png)
@@ -358,7 +379,7 @@ ValueAnimator.ofFloat(0f, 1f).apply {
 
 `AnimatedVectorDrawable`（AVD）默认使用 `VectorDrawableAnimatorRT`，API 25 起可以在 RenderThread 推进动画。软件 Canvas 绘制时，只有当前 RT 动画尚未运行且存在待处理动画操作（`mPendingAnimationActions` 非空），源码才调用 `fallbackOntoUI()` 切到 UI 实现。单独绘制一张尚无待处理动画的静态矢量不满足这个分支。平台内部也保留强制 UI 动画的入口。
 
-`Animatable2.AnimationCallback` 不会让动画退回 UI 线程——RenderThread 动画完成后，结束回调经 Handler 返回 UI 侧，而且可能比 RenderThread 完成晚一帧。因此排查时要在 Perfetto 中分别查看主线程、RenderThread 和 GPU。主线程看不到逐帧更新，说明不了动画是否按期 present，还要结合 GPU 与显示侧确认。
+注册 `Animatable2.AnimationCallback` 不会让动画退回 UI 线程。按平台文档，RenderThread 动画完成后，`onAnimationEnd()` 在下一帧回调。源码通过 Handler 把通知送回 UI 侧，UI 线程阻塞时，RenderThread 可能仍在推进动画。不要用这个回调和 UI 线程动画做逐帧同步，也别用它判断是否按期 present。排查时在 Perfetto 中对齐主线程、RenderThread、GPU 与显示反馈。
 
 
 AVD 适合路径、颜色和 transform 数量有限的图标动画。路径节点、关键帧和同时播放实例越多，属性插值、矢量绘制与 GPU 覆盖成本越高。退回 UI 线程时还要承担主线程更新与绘制记录。可以从 `Drawable.ConstantState` 创建实例以复用不可变配置，但每个可见控件仍需独立的可变动画状态。列表复用时必须在从窗口分离或回收时停止动画并重置进度，避免不可见 ViewHolder 继续占用帧时钟。
@@ -385,6 +406,8 @@ filterPanel.isVisible = showFilters
 ```
 
 `resultList` 自身可以随筛选面板展开而移动，RecyclerView 的子 View 不会成为 transition target。`contentContainer` 必须同时包含两个目标。如果页面结构不满足这个前提，应调整 scene root 或改成局部动画。
+
+这里移动的是 RecyclerView 外框。不要直接把示例套到 `ListView` 上：`AdapterView` 管理子 View 的方式与平台转场不兼容，可能导致界面无响应。`SurfaceView` 的画面更新也可能与其他 View 的动画不同步，部分转场用在 `TextureView` 上会偏离预期。给 `TextView` 做尺寸动画时，文字可能先跳到新位置，尽量避免直接改变含文字视图的尺寸。
 
 <!-- gracker-diagram: a238-12-transition-capture -->
 ![平台转场先捕获再比较目标](../../assets/diagrams/ch22/a238-12-transition-capture.png)
@@ -419,7 +442,7 @@ filterPanel.isVisible = showFilters
 - 记录 Android 平台、Lottie / ConstraintLayout 等库版本、设备固件、刷新率和测试输入。
 - 区分绘制变换与布局几何；同时验证触摸区域、无障碍屏幕范围和同级 View 排布。
 - 检查 Animator 更新回调、setter 和动态属性回调中是否存在重复计算、对象分配、I/O 或 `requestLayout()`。
-- 逐帧图片按解码尺寸估算像素内存。用堆转储查看 Bitmap 实例和 Native Size，再看 GPU 渲染分析中的 Upload 耗时；纹理何时上传，单凭 ART 堆记录还下不了结论。
+- 逐帧图片按解码尺寸估算像素内存。在可调试构建上用 Android Studio 抓堆转储，查看 Bitmap 实例和 Native Size，再看 GPU 渲染分析中的 Upload 耗时；纹理何时上传，单凭 ART 堆记录还下不了结论。
 - Lottie 对比目标资源的三种 RenderMode，记录 mask / matte、图片和同屏播放数量。
 - RenderEffect 限制输入区域，复用固定状态，提供 `null` 清理和设备降级。
 - 转场使用最小 scene root，并显式配置 target / exclude；验证取消、页面退出和重复触发。
@@ -476,12 +499,14 @@ fun FadingPanel(
 
 ### 2. 动画时钟与帧时间
 
-Compose 1.12.0 的 `AndroidUiFrameClock.withFrameNanos()` 会注册 `Choreographer.FrameCallback`，这就是标准 Android UI 协程上下文的帧时钟。`Transition` 和 `Animatable` 的逐帧循环，都通过 `withFrameNanos` 一类接口等待下一帧。测试或调用方提供的自定义 `MonotonicFrameClock` 可以替换这个帧时钟，所以某个 Compose 上下文是否直接使用 `Choreographer`，要看它实际拿到的是哪一种帧时钟。
+Compose 1.12.0 里，`Transition` 和 `Animatable` 调用 `withFrameNanos` 等接口等待下一帧。普通 Android 窗口中，`AndroidUiFrameClock` 经 `AndroidUiDispatcher` 或直接向 `Choreographer` 注册帧回调。`Recomposer` 从上层帧时钟拿到时间戳，再通过 `BroadcastFrameClock` 唤醒等待这一帧的动画协程。所以在 trace 里，不能按动画个数去找同样多的 `Choreographer.FrameCallback`。
+
+窗口默认使用的 `Recomposer` 在 `ON_STOP` 时暂停向组合内的协程分发帧，`ON_START` 时恢复。动画还在组合中，不代表此刻仍能收到帧。测试或调用方也可以替换 `MonotonicFrameClock`，这时要看实际使用的帧时钟。
 
 主线程及时收到回调时，动画按本次帧时间计算已经播放的时长。主线程一旦被阻塞，回调就会延迟，下一次执行看到更大的时间差，动画值随之向前跳。Compose 不会补画所有错过的中间帧，用户通常看到的是画面停顿后直接跳到较后的状态。
 
 
-在 Perfetto 里，Android 12（API 31）起我们可以用 FrameTimeline 对齐应用帧和 SurfaceFlinger 帧的预期与实际时间。应用的 Actual Timeline 结束于 GPU 完成和提交帧给 SurfaceFlinger 两者中较晚的时刻，离最终 present 还有一段。这里看的是普通应用窗口，独立 `SurfaceView` 的内容是否按时呈现，单凭这条时间线判断不了。API 29—30 上要结合 UI 线程、RenderThread、BufferQueue 和 SurfaceFlinger 的轨迹来判断。
+在 Perfetto 里，Android 12（API 31）起我们可以用 FrameTimeline 对齐应用帧和 SurfaceFlinger 帧的预期与实际时间。应用的 Actual Timeline 结束于 GPU 完成和提交帧给 SurfaceFlinger 两者中较晚的时刻，离最终 present 还有一段。Perfetto 文档明确指出 FrameTimeline 目前不支持 `SurfaceView`。这里看的是普通应用窗口，不能据此判断独立 `SurfaceView` 的内容是否按时呈现。API 29—30 上要结合 UI 线程、RenderThread、BufferQueue 和 SurfaceFlinger 的轨迹来判断。
 
 应用代码要读取候选帧时间线，得等到 API 33 才能用 `Choreographer.VsyncCallback`。在 `onVsync()` 里从 `FrameData` 取出首选 `FrameTimeline`，读出截止时间和预计呈现时间。回调返回后这两个对象都不再有效，需要稍后分析就保存数值。Compose 常用的 `FrameCallback` 只收到帧时间戳。16.6 ms、11.1 ms、8.3 ms 只是特定刷新率下的周期换算值，可变刷新率、帧率请求和调度选择都会改变某一帧可用的时间。
 
@@ -489,7 +514,7 @@ Perfetto 里的 `Choreographer#doFrame` slice 覆盖应用主线程回调，不�
 
 ### 3. Animatable：互斥动画与手势跟随
 
-`Animatable<T, V>` 内部持有 `AnimationState`，其 `value` 由 `mutableStateOf` 保存，由此拿到数值连续性、取值范围约束、速度信息和互斥控制；至于失效发生在哪个阶段，仍由读取位置决定。
+`Animatable<T, V>` 内部持有 `AnimationState`，用 `mutableStateOf` 保存 `value`。在哪里读取这个值，就在哪里建立观察关系。动画中断后的数值和速度衔接、取值范围约束与互斥控制由 `Animatable` 管理。
 
 同一个 `Animatable` 启动新的 `animateTo`、`animateDecay`、`snapTo` 或 `stop` 时，`MutatorMutex` 会取消正在运行的变更。新的 `animateTo` 从当前值继续，spring（弹簧动画）还会延续当前速度。旧动画的调用协程会收到 `CancellationException`，同一协程中后续语句不会继续执行，需要释放的资源应在 `finally` 中清理。正常的子协程取消本身不会作为失败自动取消父协程。如果要继续其他工作，应按结构化并发设计各动画的协程作用域。
 
@@ -579,7 +604,7 @@ Compose 1.12.0 已弃用接收 `MutableTransitionState` 的 `updateTransition` �
 
 `snapshotFlow` 把 Snapshot `State` 的读取转换成冷流（cold Flow），有人收集时才开始执行。读取代码块运行在只读快照里，结果与上次发出的值相等时不会再发。短时间内多次写入也可能只触发一次读取。例如，要记录列表是否滚过第一项，可以在读取代码块里直接返回布尔值，在下游收集结果并埋点或持久化。如果先发出索引、再用 `map` 转成布尔值，可以在 `map` 后接 `distinctUntilChanged()` 去掉连续的重复值。`sample` 和 `debounce` 还会改变收到更新的时机。要记录每个原始样本或驱动逐帧动画，就不要依赖这条链路。
 
-再往“少通知”的方向走一步就是 `derivedStateOf`：它适合输入变化频繁、输出变化较少的派生结果，例如滚动偏移不断变化，而界面只关心“是否越过阈值”。它根据派生结果的相等性策略决定是否通知读取方。若派生结果每帧都不同，`derivedStateOf` 只会增加观察与计算开销。
+`derivedStateOf` 适合输入变化频繁、界面关心的结果却很少变的场景。例如滚动偏移每帧都变，按钮只关心“是否越过阈值”。这里要分清派生值重算和按钮重组：不传 `SnapshotMutationPolicy` 时，依赖变化仍会触发派生状态更新。Compose 1.12.0 的重组作用域会比较新旧结果，默认按结构相等性判断。只读这个布尔值的按钮，不必因为偏移变化就逐帧重组。若派生结果每帧都不同，这种写法省不下更新，还多了一层观察和计算。
 
 
 ### 8. 强跳过模式能解决什么
@@ -603,7 +628,7 @@ Compose 1.12.0 已弃用接收 `MutableTransitionState` 的 `updateTransition` �
 
 列表数据的新增、删除和重排我们应优先使用稳定且唯一的键，配合 `Modifier.animateItem()`；列表项内部局部区域的显示隐藏再使用 `AnimatedVisibility`。这样可以分别处理数据项身份变化与项内内容可见性。
 
-`rememberInfiniteTransition` 在宿主仍处于组合时持续请求动画帧。在可组合函数体读取它返回的值会触发组合。在绘制或图层回调中读取，才能把更新限定到后续阶段。离屏列表项是否仍在运行，要看惰性布局是否仍保留该项，单看像素是否可见会误判。
+判断离屏列表项的无限动画是否还在跑，先看这个列表项是否还在组合中，再看帧时钟是否仍在分发、动画时长缩放是否为 0。窗口仍在前台、列表项只滚出了屏幕时，`rememberInfiniteTransition()` 的子动画可能还在更新。在可组合函数体里读取动画值会让对应作用域随值变化而重组；只在绘制或图层回调中读，就能把更新限定在后续阶段。
 
 大量列表动画的检查项包括：
 
@@ -619,21 +644,21 @@ Compose 1.12.0 已弃用接收 `MutableTransitionState` 的 `updateTransition` �
 
 `ComposeView` 与 View 动画共用窗口和主线程帧回调；`AndroidView` 同样共用这套帧预算。混合页面我们应通过同一条 `FrameTimeline` 分析 View 树遍历、Compose 工作、`RenderThread` 和系统合成，单独某个跟踪区间代表不了整帧耗时。
 
-内核侧的调度器、cpufreq 调频（cpufreq）、thermal 热限制（thermal）和 fence wait 会影响线程何时运行或等待。`Animatable`、`Transition` 和内容移除的语义由 Compose 定义。跟踪数据出现线程可运行但迟迟未获调度、频率受限或栅栏等待时，再检查内核侧的依据。单凭动画卡顿，还不足以把责任归给调度器。
+内核调度、CPU 调频（cpufreq）、温控限频和 fence 等待都会影响线程何时运行。`Animatable`、`Transition` 和内容移除的语义由 Compose 定义。跟踪数据出现线程可运行但迟迟未获调度、频率受限或栅栏等待时，再检查内核侧的依据。单凭动画卡顿，还不足以把责任归给调度器。
 
 ### 11. Perfetto、Studio 与线上指标各看什么
 
 排查一次动画卡顿，我们可以按下面的顺序进行：
 
 1. 在发布（release）、可分析（profileable）且不可调试（non-debuggable）的构建上复现固定交互。
-2. 用 `FrameTimeline` 对齐预期与实际时间线，确认哪些帧迟到，以及应用是否按时完成。
+2. API 31 起，在 `FrameTimeline` 的 Actual Timeline 选中慢帧。若同一 token 对应多个窗口，先按 `Layer Name` 选对图层，再对照 `On time finish` 和 `Present Type`，分清应用完成晚和上屏晚。API 29—30 改用 UI 线程、RenderThread、BufferQueue 和 SurfaceFlinger 轨迹。
 3. 查看主线程 `Choreographer#doFrame`、Compose 组合跟踪、布局和绘制相关区间。
 4. 查看 `RenderThread`、GPU、应用窗口缓冲区入队和 SurfaceFlinger，避免把 GPU 或送显时间算进 `doFrame`。
 5. 将慢帧对应到动画状态、目标切换、仍然活跃的内容数量和状态读取阶段。
 
 工具的职责要分开：
 
-- **组合跟踪（Composition tracing）**：在系统跟踪数据中显示可组合函数调用，适合定位重组代码和耗时。
+- **组合跟踪（Composition tracing）**：系统 trace 默认不列出各个可组合函数。按官方的 Android Studio 配置，至少需要 Flamingo、Compose UI 和 Compiler 1.3.0，设备或模拟器至少为 API 30。本文的 BOM 下还要显式依赖 `androidx.compose.runtime:runtime-tracing`，才能跟踪可组合函数调用和耗时。
 - **Layout Inspector**：显示运行中可组合函数的组合/跳过计数，适合验证重组范围；连接工具本身有开销。
 - **Animation Preview**：可以暂停动画、拖动时间轴并检查动画值，适合验证曲线与多动画协调；它不分析真实运行时性能。
 - **FrameTimeline**：把应用帧和 SurfaceFlinger 帧的预期/实际时间，以及卡顿类型放在同一时间轴上。
@@ -680,22 +705,27 @@ class ExpandAnimationBenchmark {
 }
 ```
 
-`toggle_animation`、`reset_collapsed`、`animation_idle_collapsed` 与 `animation_idle_expanded` 需要通过根语义上的 `testTagsAsResourceId = true` 或真实资源 ID 暴露。Compose test tag 对应用例中的 `By.res("tag")`，不要擅自补包名前缀。完成标记应在对应目标状态达到且 `Transition` 空闲后出现，并及时移除旧标记。`UiDevice.waitForIdle()` 本身不证明动画已经结束。每轮准备阶段都等待同一折叠状态，测量区间只包含目标交互。
+上例把 `toggle_animation`、`reset_collapsed`、`animation_idle_collapsed` 和 `animation_idle_expanded` 当作 Compose test tag。要在它们共同的上层语义节点设置 `testTagsAsResourceId = true`，UiAutomator 才能用 `By.res("tag")` 直接查找，不要给 tag 补包名。如果换成 View 的真实资源 ID，选择器也要改，例如 `By.res("com.example.app", "toggle_animation")`。
+
+每轮先等到折叠标记出现，再开始测量。目标状态已达到且 `Transition` 空闲时才显示相应的完成标记，同时移除旧标记。`UiDevice.waitForIdle()` 不能证明动画结束，测试标记也只说明状态迁移完成，末帧何时上屏仍要查 trace。
 
 <!-- gracker-diagram: a238-22-benchmark-protocol -->
 ![可重复动画基准要等待两个空闲状态](../../assets/diagrams/ch22/a238-22-benchmark-protocol.png)
 
 图：UiAutomator 事件空闲不证明 Compose 动画结束，测试标记要同时验证目标和 Transition 空闲。
 
-我们看结果时，应同时关注 `frameOverrunMs` 的 P50/P90/P95/P99、`frameDurationCpuMs` 和 `frameCount`。`frameOverrunMs` 在 API 31 及以上按每帧截止时间计算，能适应高刷新率和可变帧率。按本文核对的 Macrobenchmark 1.5.0 中该指标的计算方式，`frameDurationCpuMs` 是从 UI 帧区间开始到对应 RenderThread 区间结束的墙钟跨度（`rtSlice.endTs - uiSlice.ts`），其中可能包含等待和线程未获调度的时间。它不是两条线程 Running 时间的加总，也不覆盖 GPU 完成和最终 present。
+看 Macrobenchmark 1.5.0 的结果时，我们先核对 `frameCount`，再比较耗时的 P50、P90、P95 和 P99。`FrameTimingMetric()` 按 `FrameTimingQuery` 成功配对的帧记录计数。API 29—30 要能配上 UI 与 RenderThread 区间，API 31 起还要配上应用帧的 Expected 和 Actual 区间。比如 trace 末尾缺少对应的时间线记录，那一帧就不会计入。两组 `frameCount` 差很多时，先检查采样边界和配对情况，再看实现是否减少了不必要的绘制。
 
-`frameCount` 是辅助指标：它变化时，可能表示实现减少或增加了请求帧数量，耗时分位值之外要一并看它。`FrameTimingMetric` 不提供通用的 `jankFrameCount`，按固定 16.6 ms 自行推导卡顿帧数同样站不住。
+- `frameDurationCpuMs`：从 UI 帧开始到对应 RenderThread 区间结束的墙钟跨度（`rtSlice.endTs - uiSlice.ts`），包括其中的等待和调度延迟。它不是两条线程 Running 时间的加总，也不以 GPU 完成或上屏为终点。
+- `frameOverrunMs`（API 31 起）：取应用 Actual 区间和 RenderThread 区间中较晚的结束时间，减去 Expected 区间的结束时间。正值表示超期，负值表示还有余量。用的是每帧自己的截止时间，适合比较高刷新率和可变刷新率下的表现。
+
+`FrameTimingMetric()` 不提供通用的 `jankFrameCount`。要判断超期帧最后有没有按时显示，回到 FrameTimeline 看 `Present Type`，别按固定的 16.6 ms 数卡顿帧。
 
 基准配置文件（Baseline Profile）可以让 ART 提前编译关键用户流程覆盖的应用与库代码，减少首次运行时的解释执行和 JIT 成本。GPU 着色器预编译、离屏合成的消除、Snapshot 失效范围，都在它的能力之外。用同一组 Macrobenchmark 对比应用 Baseline Profile 前后的数据，才能判断当前动画是否受编译状态影响。
 
 ### 13. 无限动画、VectorConverter 与资源动画
 
-`rememberInfiniteTransition()` 表达“进入组合后持续运行，离开组合后停止”。同一个 `InfiniteTransition` 的子动画共享一条逐帧循环，不会为每个值注册独立 VSync。每个子项仍要维护状态并计算插值。只给组件设置 `alpha = 0f`、移到屏外或用其他内容遮挡，都不会使它离开组合。加载指示、呼吸光和背景粒子不可见且无需继续计时时，应让对应分支移出组合，或由业务状态停止动画。
+`rememberInfiniteTransition()` 的子动画随组合启动，离开组合后停止。在帧时钟正常分发、动画时长缩放不为 0 时，同一个 `InfiniteTransition` 的子动画共享一条逐帧循环，不会为每个值注册独立 VSync。每个子项仍要维护状态并计算插值。只给组件设置 `alpha = 0f`、移到屏外或用其他内容遮挡，都不会使它离开组合。加载指示、呼吸光和背景粒子不可见且无需继续计时时，应让对应分支移出组合，或由业务状态停止动画。
 
 系统动画时长缩放为 0 时，Compose 会把无限动画推进到目标值并等待缩放恢复，不会继续逐帧更新。产品要验证该目标值能否作为合理的静止画面，并为“减少动态效果”保留易于理解的界面状态。
 
@@ -722,9 +752,10 @@ Compose 行为按 BOM 2026.08.00 与以下 1.12.0 source JAR 复核：
 - [Compose BOM 2026.08.00 POM](https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.08.00/compose-bom-2026.08.00.pom)。
 - [`androidx.compose.animation:animation:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation/1.12.0/animation-1.12.0-sources.jar)：`AnimatedVisibility.kt`、`AnimatedContent.kt`。
 - [`androidx.compose.animation:animation-core:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core/1.12.0/animation-core-1.12.0-sources.jar)：`Animatable.kt`、`AnimationState.kt`、`Transition.kt`、`InfiniteTransition.kt`。
-- [`androidx.compose.ui:ui-android:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar)：`AndroidUiFrameClock.android.kt`、`AndroidUiDispatcher.android.kt`、图层与绘制修饰符实现。
+- [`androidx.compose.ui:ui-android:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar)：`AndroidUiFrameClock.android.kt`、`AndroidUiDispatcher.android.kt`、`WindowRecomposer.android.kt`、图层与绘制修饰符实现。
+- [`androidx.compose.foundation:foundation:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/foundation/foundation/1.12.0/foundation-1.12.0-sources.jar)：`LazyItemScope.kt`、`Pager.kt`、`PagerState.kt`。
 - [`androidx.compose.animation:animation-graphics-android:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-graphics-android/1.12.0/animation-graphics-android-1.12.0-sources.jar)：`AnimatedVectorResources.android.kt`、`AnimatedVectorPainterResources.android.kt`、`Animator.kt`。浮点属性的转换见 `animation-core` 的 `Transition.kt` 和 `VectorConverters.kt`。
-- [`androidx.compose.runtime:runtime:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.12.0/runtime-1.12.0-sources.jar)：`ProduceState.kt`、`SnapshotFlow.kt`。
+- [`androidx.compose.runtime:runtime:1.12.0` 源码](https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.12.0/runtime-1.12.0-sources.jar)：`Recomposer.kt`、`ProduceState.kt`、`SnapshotFlow.kt`、`DerivedState.kt`、`RecomposeScopeImpl.kt`。
 
 使用 Compose 1.10.0 的项目可对照同版本源码：
 
@@ -814,7 +845,7 @@ Compose 1.12.0 还提供 `SharedTransitionScope { modifier -> ... }` 这个 Comp
 
 Compose 的 `key()` 可以在组合结构移动时保留节点身份，但要缩小重组范围，还是得从稳定参数、延后状态读取、避免每帧在 Composition 中读取动画值这些方面下手。
 
-相同 `key` 通常应同时存在一个退出 `entry` 和一个进入 `entry`。快速连续导航可能短暂产生多条记录，源码会从可见记录中选择目标。若同一个 `key` 出现多个正在进入的内容，匹配结果便不明确。
+同一个 `key` 通常只应有一个退出端和一个进入端。快速连续导航可能让多条记录短暂共存。1.12.0 的 `SharedTransitionStateMachine` 会按记录顺序找第一个 `target` 为真的候选。若两个列表项同时用同一个 `key` 进入，框架无法判断业务上想让哪一个接手。
 
 <!-- gracker-diagram: a238-23-scope-key-visibility -->
 ![共享 scope 内以业务 key 和可见性匹配](../../assets/diagrams/ch22/a238-23-scope-key-visibility.png)
@@ -936,7 +967,7 @@ placeholder 是共享内容过渡时留在原布局中的占位区域。默认�
 | 常见用途 | 跨页主图（hero image）、相同图标、可移动内容 | 卡片到详情、`Text` 样式变化、容器变换 |
 | 透明混合 | 通常只有目标内容 | 默认 `fadeIn`/`fadeOut` 可能同时混合两端 |
 
-`sharedBounds()` 可能保留两棵内容子树并同时绘制；alpha 混合区域较大时，GPU 成本会上升。`sharedElement()` 只绘制目标内容，但仍有逐帧 constraints 变化和 `GraphicsLayer` 记录成本。哪一种更快我们要按内容实测，`Modifier` 类型本身给不出答案。
+`sharedBounds()` 可能同时保留并绘制两棵内容子树，大面积 alpha 混合可能增加 GPU 开销。正常匹配的 `sharedElement()` 只绘制目标内容；尺寸变化时仍可能逐帧重测，进入 overlay 时还要记录 `GraphicsLayer`。哪一种更快我们要按内容实测，`Modifier` 类型本身给不出答案。
 
 两者也没有固有的重组范围差异。重组来自各自内容读取的 Compose 可观察状态；`sharedBounds()` 的进入和退出内容同时存活，可能带来更多活跃的 Composition，具体范围仍由调用方的状态结构决定。
 
@@ -994,7 +1025,7 @@ Compose 1.12.0 不会在 `SharedBoundsNode.onAttach()` 时立刻分配图形层�
 
 #### 7.3 大面积 alpha 与 overdraw（同一像素在一帧内被重复绘制）
 
-`sharedBounds()` 默认同时显示进入和退出内容，并用 `fadeIn`/`fadeOut` 过渡。两张全屏图或复杂列表长时间重叠，像素填充（fill rate）和显存带宽压力都会明显上升，overdraw 也随之增加。
+`sharedBounds()` 默认同时显示进入和退出内容，并用 `fadeIn`/`fadeOut` 过渡。两张全屏图或复杂列表长时间重叠时，同一像素可能被多次绘制，增加像素填充和显存带宽压力。
 
 可以缩小共享容器范围、减少同时变化的背景层、调整进入/退出动画，或把静态不透明背景放在共享区域外。优化依据是覆盖面积和 GPU duration（GPU 完成该帧所需时间），不是共享 `key` 的数量。
 
@@ -1004,11 +1035,11 @@ Compose 1.12.0 不会在 `SharedBoundsNode.onAttach()` 时立刻分配图形层�
 
 产品交互允许时，可以结束 fling（松手后的惯性滚动）再切换详情；需要并行时，保持 item key（列表项身份）稳定，分别测量图片缓存命中和未命中的情况，并减少 `AnimatedSize`、`RemeasureToBounds` 和大面积渐变的叠加。
 
-#### 7.5 动画 spec 的求值成本通常较小
+#### 7.5 动画 spec 的求值成本怎么判断
 
-默认 bounds transform 使用中低 stiffness（弹簧刚度）的 spring。spring 的结束时间由收敛条件决定，tween（按时间插值的动画）的 duration（持续时间）固定；两者逐帧求值的成本通常远小于复杂内容重测、文字排版和 GPU 绘制。
+默认的 bounds transform 用 `Spring.StiffnessMediumLow`。spring 的结束时间取决于收敛条件，tween（按时间插值的动画）则指定固定时长。比较两者时，固定内容、起止位置和尺寸，把 CPU 轨迹里的插值计算、子树重测、文字排版分开看，再对齐 GPU 工作区间。整段动画用时不同，不能直接说明哪种插值计算更慢。
 
-选择 animation spec（动画规格）时，应先满足交互与中断连续性，再观察它让高成本内容活跃了多少帧。缩短 duration 可能减少总工作，也可能增大逐帧变化幅度并造成视觉突兀，别只按“spring 更耗性能”下结论。
+选择 animation spec（动画规格）时，应先满足交互与中断连续性，再观察它让高成本内容活跃了多少帧。缩短动画时长可能减少总工作，也可能增大逐帧变化幅度并造成视觉突兀，别只按“spring 更耗性能”下结论。
 
 ### 8. LazyList 中的共享元素
 
@@ -1034,21 +1065,21 @@ Compose 1.12.0 不会在 `SharedBoundsNode.onAttach()` 时立刻分配图形层�
 
 Predictive Back（预测性返回）让用户在返回手势完成前预览目的地。`SharedTransitionLayout` 自身不读取系统 back progress（返回手势进度）；Navigation 或调用方负责把进度送入目的地的 transition，共享元素再从对应的 `AnimatedVisibilityScope` 获得进入、退出状态和目标。
 
-截至 2026 年 8 月，官方给出的集成要求是：
+接入时分开查导航库、系统版本和清单。能看到系统的返回动画，不代表应用就能收到连续的手势进度。
 
-- Navigation 3 各版本支持 Predictive Back；
-- Navigation Compose 2 使用 2.8.0 或更高版本；
-- Android 15 及以上不再提供 Predictive Back 开发者开关。系统版本、`targetSdk`、manifest 配置与实际启用的返回回调应分别核对。低目标版本迁移时按官方指南显式设置 `enableOnBackInvokedCallback="true"`。Activity 配置还可以覆盖 application 默认值，所以不要仅凭 `targetSdk >= 35` 推断所有设备和 Activity 都已启用；
-- Android 14 设备还要在开发者选项中启用 Predictive Back；
-- 应用运行在 Android 16—17 且 `targetSdk >= 36` 时，系统预测性返回动画默认启用。默认行为下，系统不再调用 `Activity.onBackPressed()`，也不再分发 `KEYCODE_BACK`。原来靠这两个入口拦截返回的代码，应迁移到受支持的返回回调。迁移期间仍可在 `<application>` 或 `<activity>` 上将 `android:enableOnBackInvokedCallback` 设为 `false` 临时退出，此时系统忽略平台 `OnBackInvokedCallback`，AndroidX `OnBackPressedCallback` 仍可工作。
+- Navigation 3 各版本都支持预测性返回。Navigation 2 需要 `navigation-compose` 2.8.0 或更高版本。用 AndroidX 迁移返回拦截逻辑时，`OnBackPressedCallback` 的适配基线是 Activity 1.6.0。
+- Android 13、14 可以在开发者选项中开启返回主屏幕的动画测试。系统从 Android 14（API 34）起才分发手势开始、进度与取消回调；在 Android 14 上测试共享元素跟手返回，还要打开预测性返回选项。Android 15 起取消了这个开发者开关。
+- 应用运行在 Android 16—17 且 `targetSdk >= 36` 时，系统预测性返回动画默认启用。默认行为下，系统不再调用 `Activity.onBackPressed()`，也不再分发 `KEYCODE_BACK`。依赖这两个入口的代码应迁移到受支持的返回回调。迁移期间可以在 `<application>` 或 `<activity>` 上设置 `android:enableOnBackInvokedCallback="false"` 临时退出。此时系统忽略平台 `OnBackInvokedCallback`，AndroidX `OnBackPressedCallback` 仍可工作。
 
-Android 17 沿用这套标准机制，没有独立的 SharedTransitionLayout 帧同步平台 API。手势事件、Compose 过渡状态、Choreographer 与 HWUI 提交，仍要在 Perfetto 中按同一条 FrameTimeline 检查。
+如果同一设备上只有部分页面能跟手，先核对合并后的清单。Android 17 的 `ParsingPackageUtils` 在应用未声明该属性时，以 `targetSdk > VANILLA_ICE_CREAM`（即大于 35）作为默认值。目标版本不高于 35 的应用要在这条路径上启用预测性返回，可以显式设为 `true`。`WindowOnBackInvokedDispatcher` 优先读取 Activity 的显式设置，再看应用默认值。共享元素没有专用的平台同步接口，排查手势和画面是否同步时，仍要在 Perfetto 中对齐输入、Compose 过渡、Choreographer、HWUI 和 FrameTimeline。
 
 #### 9.1 BackHandler 与 PredictiveBackHandler
 
-`BackHandler` 适合处理一次完成的返回动作，不提供连续 progress。需要自定义手势驱动动画时使用 `PredictiveBackHandler`，它提供一串 `BackEventCompat` 事件及 0 到 1 的进度；使用 Navigation 内建 Predictive Back 时，不要再添加会抢先消费同一手势的 handler（回调处理器）。
+`BackHandler` 处理一次完成的返回动作，不提供连续进度。Navigation 已经负责返回时，别再注册一个处理器抢先消费同一手势。需要自己驱动动画时，可用 `activity-compose` 1.8.0 起提供的 `PredictiveBackHandler`。
 
-自定义进度流应更新专门的动画状态，避免每个事件都重建导航图、重发图片请求或重组整页。取消手势时要恢复初始状态，手势完成后再提交返回栈变化。
+以 `activity-compose` 1.12.0 为例，在组合中无条件调用 `PredictiveBackHandler`，用 `enabled` 控制是否启用。默认情况下，生命周期至少达到 `STARTED` 才能响应；多个处理器同时启用时，最后进入组合的优先。注意一个容易漏测的时序：刚把 `enabled` 改为 `false`，同一帧开始的手势仍可能读到旧值。提交返回前要再确认当前页面是否还允许返回。若项目用实验开关 `ActivityFlags.isOnBackPressedLifecycleOrderMaintained = false` 恢复了旧行为，处理器会随 `ON_START` 注册、随 `ON_STOP` 移除，页面回到前台后还要复查分发顺序。
+
+处理器必须收集 `Flow<BackEventCompat>`。用事件里的 `progress`（0 到 1）更新动画状态，不要每次都重建导航图或重发图片请求。流正常结束后再修改返回栈；手势取消时，捕获 `CancellationException`，恢复初始状态后重新抛出异常。不要把某个进度值当作提交信号。
 
 手势驱动的过渡可以暂停、反向或取消，比固定 tween 更容易暴露源端 detach、重复 `key` 和目标端尚未放置的问题。测试应覆盖完成、取消、快速往返和滚动中返回。
 
@@ -1064,7 +1095,7 @@ Android 17 沿用这套标准机制，没有独立的 SharedTransitionLayout 帧
 Compose 1.12.0 的 `SharedTransitionScope.kt`、`SharedContentNode.kt` 与 `SharedElementEntry.kt` 没有为每个 `key` 写入固定的 Perfetto slice，我们分析时要自己组合观察：
 
 - UI Thread（应用主线程）上的 Choreographer、Compose recomposition、measure/layout 与 draw；
-- RenderThread 的 `DrawFrame`、资源更新和命令提交；
+- RenderThread 上以 `DrawFrame` 开头的区间、资源更新和命令提交；
 - FrameTimeline 的 expected/actual frame（计划帧与实际帧）；
 - GPU completion（GPU 完成时刻）与 GPU duration (GPU 执行时长)；
 - 图片解码、列表预取和其他并行工作；
@@ -1089,7 +1120,7 @@ GPU 渲染 pass 数量、`GraphicsLayer` backing 或 SurfaceFlinger composition 
 
 Compose Animation 1.12.0 继续提供实验性的 Lookahead animation visual debugging，可显示目标 `bounds`、运动轨迹、匹配数量、未匹配元素和过渡活跃状态。该 API 仍需使用 `ExperimentalLookaheadAnimationVisualDebugApi`，别把它包进正式页面的常驻路径。
 
-这段包装只用于 debug 构建，帮助定位 `key` 匹配和目标位置问题。
+下面的包装用于 debug 构建，帮助定位 `key` 和目标位置问题。按 1.12.0 的默认 R8 规则，优化构建会移除这部分调试代码，不能指望只切换 `isEnabled` 就能在这类包里看到轨迹。
 
 ```kotlin
 @OptIn(ExperimentalLookaheadAnimationVisualDebugApi::class)
@@ -1178,7 +1209,7 @@ Compose Shared Transition 只在同一个 `SharedTransitionScope` 内匹配。�
 
 ### 14. SharedTransition 小结
 
-`SharedTransitionLayout` 的性能成本主要来自额外的 Lookahead/approach 布局、活跃 overlay `entry` 按需使用的 `GraphicsLayer`，以及进入与退出内容可能同时绘制。SurfaceFlinger 通常只处理同一个 App Window，瓶颈更可能出现在应用 UI Thread、RenderThread 和 GPU。
+`SharedTransitionLayout` 增加的工作包括 Lookahead/approach 布局、活跃 overlay `entry` 按需记录的 `GraphicsLayer`，以及两端内容可能同时参与的绘制。普通 Compose 页面仍向同一个应用窗口提交画面。先看 UI 线程、RenderThread 和 GPU 的变化，再用显示帧确认是否按时上屏。
 
 `sharedElement()` 与 `sharedBounds()` 的选择取决于内容关系：相同视觉内容用 `sharedElement()`；容器连续但内容变化时用 `sharedBounds()`，再在 `scaleToBounds()` 与 `RemeasureToBounds` 之间选择。元素数量、spring 或 `key()` 脱离具体内容，都单独得不出性能结论。
 
@@ -1188,7 +1219,7 @@ Compose Shared Transition 只在同一个 `SharedTransitionScope` 内匹配。�
 
 ### API 版本由 Compose 依赖决定
 
-Shared Transition API 在 Compose Animation 1.7 以实验 API 形式发布，到 1.10 转为稳定 API。本文固定使用 2026 年 8 月 15 日复核的 1.12.0 稳定基线与 1.13.0-alpha01 预览记录。后续已有 1.12.1 稳定补丁，1.12.0 已经算不上当前最新稳定版。本文的具体实现结论仍只对照固定的 1.12.0 源码。1.12.0 继续提供实验性的共享元素可视化调试能力。
+Shared Transition API 在 Compose Animation 1.7 以实验 API 形式发布，到 1.10 转为稳定 API。2026 年 8 月 15 日对照的版本有 1.12.0 稳定版和 1.13.0-alpha01 预览版，后来又发布了 1.12.1 补丁。本节只按 1.12.0 的源码解释实现。这个版本的共享元素 API 已稳定，可视化调试仍需显式选择加入。
 
 这套 API 没有 Android 15 / API 35 的平台门槛。只要应用使用的 Compose 版本及其 Android 最低版本满足要求，就能使用共享元素。Android 15 起取消了 Predictive Back 开发者开关；应用迁移到受支持的返回 API 后可以获得对应系统动画。这与 `SharedTransitionLayout` 的引入版本无关。
 
@@ -1215,13 +1246,22 @@ SharedTransition overlay 是 `SharedTransitionScope` 根节点 draw pass 内的�
 
 ### 共享元素数量的影响
 
-源码没有 `≤5` 的限制或推荐值。一个简单图标和一个包含大图、模糊、阴影的卡片，成本差距远大于元素数量本身。活跃数量应结合内容复杂度、屏幕覆盖面积、resize mode、设备 GPU 和目标刷新率评估。
+Compose Animation 1.12.0 没有给共享元素设定通用的数量上限。一个简单图标和一张带大图、模糊、阴影的卡片，各自都只算一个元素，测量和绘制工作却不同。我们可以固定设备和刷新率，先比较同样数量的图标与卡片，再固定内容和 resize mode，逐步增加同时活跃的元素，记录屏幕覆盖面积和超期帧的变化。
 
 ## 全文小结
 
 动画优化先确认每一帧改变了什么：View 属性更新是否触发布局，Compose 状态读取是否扩大重组范围，共享元素是否增加测量、图形层记录和混合成本。共享元素匹配成功、动画回调按时执行，也只是前半程。画面是否按时呈现，验收时要关联 UI 线程、RenderThread/GPU、窗口缓冲区与实际显示，并覆盖进入、退出和取消三种路径。
 
 ## 参考资料
+
+- [AOSP Android 17 `DrawFrameTask.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)：`DrawFrames` 与 `syncFrameState` 的跟踪位置。
+- [Lottie 6.7.1 源码](https://repo.maven.apache.org/maven2/com/airbnb/android/lottie/6.7.1/lottie-6.7.1-sources.jar)：`LottieConfig`、`Lottie.initialize()`、`L.endSection()`、`BaseLayer.draw()` 与 `PerformanceTracker` 的计时条件。
+- [Compose 与 UiAutomator 互操作](https://developer.android.com/develop/ui/compose/testing/interoperability)：`testTagsAsResourceId` 与 `By.res()`。
+- [Android 17 清单解析](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java)：应用未声明 `enableOnBackInvokedCallback` 时的默认值。
+- [Android 17 返回回调分发](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/window/WindowOnBackInvokedDispatcher.java)：Activity 与应用配置的优先级。
+- [`OnBackAnimationCallback`](https://developer.android.com/reference/android/window/OnBackAnimationCallback)：API 34 起的手势进度与取消通知。
+- [Activity 1.8.0 发布说明](https://developer.android.com/jetpack/androidx/releases/activity#1.8.0)：`PredictiveBackHandler` 的引入版本。
+- [`PredictiveBackHandler`](https://developer.android.com/reference/kotlin/androidx/activity/compose/PredictiveBackHandler.composable)：处理器优先级、生命周期和同帧更新 `enabled` 的限制。
 
 - [AOSP Android 17 `ValueAnimator.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/animation/ValueAnimator.java)：`start()` 的线程与 Looper 要求。
 - [AOSP Android 17 `ViewPropertyAnimator.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewPropertyAnimator.java)
