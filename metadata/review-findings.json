@@ -26801,6 +26801,180 @@
       "summary": "WeSing 案例标题与责任表把线程汇总写成单帧调度结论",
       "type": "evidence-boundary",
       "updated_at": "2026-12-20T16:21:57.093381+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.082184+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "BatteryStatsService 在创建 BatteryStatsImpl 前用资源覆盖 Builder，设备 overlay 还能改变高电量分支。",
+      "id": "finding-11-1-unplug-resource-threshold",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/java/com/android/server/power/stats/BatteryStatsConfig.java",
+        "frameworks/base/core/res/res/values/config_battery_stats.xml",
+        "frameworks/base/services/core/java/com/android/server/am/BatteryStatsService.java",
+        "frameworks/base/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java"
+      ],
+      "status": "open",
+      "summary": "拔电重置把 Builder 初始值当成服务生效阈值",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-20T18:48:15.082184+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.154648+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "纯 profile 下 getWakelockStats() 直接返回 null；设备与 UID 还各自要求能读到对应状态的数据。",
+      "id": "finding-11-1-cpu-wakelock-consumer-gate",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/java/com/android/server/power/stats/processor/CpuPowerStatsProcessor.java"
+      ],
+      "status": "open",
+      "summary": "CPU 正文和图注遗漏 WakeLock 扣减的 energy consumer 前提",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-20T18:48:15.154648+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.226309+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "单轨只能覆盖相应供电域；屏幕累计读数要先求差，使用硬件读数不能保证精度提升。ODPM 还有设备、系统和工具版本边界。",
+      "id": "finding-11-1-energy-measurement-scope",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/studio/profile/power-profiler",
+        "frameworks/base/core/java/android/os/BatteryUsageStats.java",
+        "frameworks/base/services/core/java/com/android/server/power/stats/PowerStatsCollector.java",
+        "frameworks/base/services/core/java/com/android/server/power/stats/processor/ScreenPowerStatsProcessor.java",
+        "https://developer.android.com/reference/android/os/health/SystemHealthManager"
+      ],
+      "status": "open",
+      "summary": "把单轨差值列作整机功率证据，混淆功率、电流和归因百分比",
+      "type": "measurement-scope",
+      "updated_at": "2026-12-20T18:48:15.226309+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.294803+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "固定 r1 会检查等待解锁、quick-doze 启用时机及强制状态。",
+      "id": "finding-11-1-doze-exit-conditions",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/apex/jobscheduler/service/java/com/android/server/DeviceIdleController.java",
+        "https://developer.android.com/training/monitoring-device-state/doze-standby"
+      ],
+      "status": "open",
+      "summary": "亮屏与移动被写成 Deep Doze 的无条件退出信号",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-20T18:48:15.294803+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.365716+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "固定 r1 按类型和兼容条件选择窗口与历史；AlarmClock 会提前唤出 Doze，listener 和 PendingIntent 的生命周期、精确闹钟授权不同。",
+      "id": "finding-11-1-idle-alarm-policy",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/training/monitoring-device-state/doze-standby",
+        "https://developer.android.com/reference/android/app/AlarmManager",
+        "frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java",
+        "https://developer.android.com/develop/background-work/services/alarms/schedule",
+        "https://developer.android.com/about/versions/14/changes/schedule-exact-alarms"
+      ],
+      "status": "open",
+      "summary": "把 allow-while-idle 配额解释成统一间隔，混淆闹钟与 Doze 退出时序",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-20T18:48:15.365716+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.439025+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "需区分 Doze 指南的消息配置迁移、Firebase 预览客户端的兼容回退和应用执行机会，避免误读为 HTTP v1 传输接口弃用。",
+      "id": "finding-11-1-fcm-config-migration",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/training/monitoring-device-state/doze-standby",
+        "https://firebase.google.com/docs/cloud-messaging/send/v2-api"
+      ],
+      "status": "open",
+      "summary": "Doze 推送段遗漏 v1 弃用与迁移提示",
+      "type": "lifecycle",
+      "updated_at": "2026-12-20T18:48:15.439025+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.509342+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "Restricted 不是 API 28 引入；充电、并批和豁免影响执行，Active 的两类 Job 额度与 API 37 等待原因查询都有条件。",
+      "id": "finding-11-1-standby-restricted-job-limits",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/appstandby",
+        "https://developer.android.com/topic/performance/power/power-details",
+        "https://developer.android.com/reference/android/app/job/JobScheduler"
+      ],
+      "status": "open",
+      "summary": "分桶起点、Restricted 批处理条件和 Job 额度适用范围不清",
+      "type": "version-boundary",
+      "updated_at": "2026-12-20T18:48:15.509342+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.581628+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "O 的 started service 限制与后台定位不用同一 targetSdk 条件。FGS 启动、敏感权限和转授 BAL 也有各自门槛。",
+      "id": "finding-11-1-background-targetsdk-gates",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/about/versions/oreo/background",
+        "https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start",
+        "https://developer.android.com/guide/components/activities/secure-bal",
+        "https://developer.android.com/reference/android/app/ActivityOptions",
+        "https://developer.android.com/about/versions/14/behavior-changes-14"
+      ],
+      "status": "open",
+      "summary": "后台 Service、FGS 和 BAL 规则遗漏 targetSdk 与旧模式迁移边界",
+      "type": "version-boundary",
+      "updated_at": "2026-12-20T18:48:15.581628+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/01-android-power-model-system-optimization.md",
+      "created_at": "2026-12-20T18:48:15.649587+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-183800-idle-audit-d4f62ead",
+      "details": "普通应用需要动态注册电源状态广播；Routine 关闭阈值是防止 provider 异常持续触发的保护条件。",
+      "id": "finding-11-1-power-mode-notices",
+      "log_path": "logs/audit/2026-12-20-20261220-183800-idle-audit-d4f62ead-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/PowerManager",
+        "https://source.android.com/docs/core/power/routine-battery-saver",
+        "frameworks/base/services/core/java/com/android/server/power/LowPowerStandbyController.java"
+      ],
+      "status": "open",
+      "summary": "省电模式广播遗漏接收条件，Routine 配置缺少关闭阈值警告",
+      "type": "lifecycle",
+      "updated_at": "2026-12-20T18:48:15.649587+08:00"
     }
   ],
   "schema_version": 1
