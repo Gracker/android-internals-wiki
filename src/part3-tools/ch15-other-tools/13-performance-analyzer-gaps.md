@@ -2,7 +2,7 @@
 title: Android Performance Analyzer 与 GAPS：性能追踪与目标可达性
 chapter: '15.13'
 section: '15.13'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)（APA System Profiler 要求受支持的 Android 12+ 设备；平台源码说明以 Android 17 为锚点）
 tags:
 - 工具使用
@@ -15,7 +15,7 @@ tags:
 - android-testing
 last_verified: '2026-12-20'
 last_source_verified_at: '2026-12-20'
-last_verified_against: APA System Profiler Quickstart, recording, trace data and agentic guides; 1.0.0-Stable and 1.1.0.1-Canary 1 release notes and experimental Frame Profiler guides; Battery Historian maintenance warning; ProfilingManager API 35; Perfetto FrameTimeline and ATrace; AOSP android-17.0.0_r1 TraceConfig, tracing service and Trace.java; android17-6.18-2026-06_r6 scheduler tracepoints; GAPS arXiv 2511.23213v3 and matching 4open.science README, gaps_run.py, path_generation.py and phil.py snapshots, source review only, no device experiment
+last_verified_against: APA 1.0.0-Stable and 1.1.0.1-Canary 1 release notes, System Profiler and experimental Frame Profiler guides; Battery Historian maintenance warning; ProfilingManager API 35 requests and API 36 triggers; Perfetto FrameTimeline, ATrace, battery counters and Trace Processor v58.2; AOSP android-17.0.0_r1 TraceConfig, tracing service and Trace.java; android17-6.18-2026-06_r6 scheduler tracepoints; GAPS arXiv 2511.23213v3 and 4open.science README, uv.lock, cli.py, static/gaps.py, path_generation.py, gaps_run.py, utils.py and phil.py; offline SQL and file contract checks, no device experiment
 last_idle_audit_at: '2026-11-26T22:40:52+08:00'
 confidence: medium
 last_deep_review_at: '2026-12-20T12:42:12+08:00'
@@ -77,6 +77,27 @@ sources:
 - type: artifact
   path: https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/phil.py
   snapshot: retrieved 2026-11-26; content SHA-256 364c4be825cb57dac44a257d884a42b0430aad427a2ab02b2c8a1ffd2fb1d88e
+- type: artifact
+  path: https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/cli.py
+  snapshot: checked 2026-12-20; content SHA-256 dc96e984cd205fa4aa84ae88ccf2936679827b958b23b4682e132e2249dfcac0
+- type: artifact
+  path: https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/static/gaps.py
+  snapshot: checked 2026-12-20; content SHA-256 74b7f11ab5f10a6886e7f76508469e5ec4c129e6a1166057b043bb6182cf569b
+- type: artifact
+  path: https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/utils.py
+  snapshot: checked 2026-12-20; content SHA-256 48a28e8a06075edfdffa3bbe526850effd2dc034e2099e31f329b8b7f0e6f031
+- type: official
+  path: https://frida.re/docs/javascript-api/
+- type: official
+  path: https://perfetto.dev/docs/data-sources/battery-counters
+- type: official
+  path: https://perfetto.dev/docs/data-sources/cpu-scheduling
+- type: official
+  path: https://perfetto.dev/docs/analysis/perfetto-sql-getting-started
+- type: official
+  path: https://perfetto.dev/docs/analysis/sql-tables
+- type: official
+  path: https://source.android.com/docs/core/graphics/sync
 - type: historical-repo
   path: https://github.com/samudoria/GAPS
   availability: GitHub repository API still returned 404 on 2026-10-25; historical v1 reference retained; current code reviewed through the public 4open.science artifact
@@ -122,7 +143,9 @@ APA 是 Google 独立分发的性能分析工具。官方首页把它定位在�
 
 System Profiler 于 2026 年 5 月 19 日进入公开测试。这里用 `1.0.0-Stable`（2026 年 11 月）的独立版录制 system trace（系统追踪）。一个 Project 可以保存多份 trace，我们可以在同一时间轴上对照 CPU、GPU、内存、功耗和 SurfaceFlinger 事件，也可以用 PerfettoSQL 查询。
 
-单帧分析要另记 APA 的版本和通道。实验性 Frame Profiler 从 `0.10.0-Canary 1`（2026 年 9 月）开始提供，11 月发布了 `0.10.0-Canary 6`，12 月 2 日发布了 `1.1.0.1-Canary 1`。Frame Profiler 仅在 Canary 通道提供，支持 Vulkan，OpenGL 需要通过 ANGLE 运行在 Vulkan 上。它用 GFXR 捕获单帧，预热 GPU 后反复重放，测量整帧和各个 render pass 的耗时。重放无法可靠还原原应用的 CPU 负载，排查原线程在等什么，仍要看现场的 system trace。需要用 RenderDoc 调试时可以导出 `.rdc`。兼容范围和重复测量条件见 15.11。
+单帧分析要另记 APA 的版本和通道。实验性 Frame Profiler 仅在 Canary 通道提供，从 `0.10.0-Canary 1`（2026 年 9 月）开始，11 月发布了 `0.10.0-Canary 6`，12 月 2 日发布了 `1.1.0.1-Canary 1`。它支持 Vulkan，OpenGL 需要通过 ANGLE 运行在 Vulkan 上。兼容性指南列出的是从 Pixel 6 起、运行 Android 12 或更高版本的大多数 Pixel 设备。其他设备即使通过了设备验证，单帧捕获和重放也可能遇到兼容性问题。自研引擎也要单独确认。
+
+Frame Profiler 用 GFXR 捕获单帧，测量前先用计算着色器把 GPU 频率拉到最高，再反复重放，统计整帧和各个 render pass 的平均耗时。重放无法可靠还原原应用的 CPU 负载。要查当时哪个线程在等什么，仍得看现场的 system trace。需要用 RenderDoc 调试时可以导出 `.rdc`。重复测量条件见 15.11。
 
 ## 统一性能检查与系统证据
 
@@ -145,9 +168,9 @@ APA 的 System Profiler 依赖 Perfetto 采集 system trace，所以我们先分
 <!-- gracker-diagram: ch15-13-03-device-desktop-dataflow -->
 ![设备产出与桌面查询的分工](../../assets/diagrams/ch15/ch15-13-03-device-desktop-dataflow.png)
 
-图：App、framework 与内核提供事件，设备侧 Perfetto 协调并保存，APA 取回后展示和查询。没采到的数据在时间轴上留空，时间上相邻的两个事件先只当线索看。
+图：App、framework 与内核提供事件，设备侧 Perfetto 协调录制并保存数据，APA 取回后展示和查询。数据没采到，时间轴上就可能留空。
 
-这也划定了 APA 能证明什么：时间上相邻的两个事件，我们先当相关线索看；要写成因果结论，还要核对线程状态、flow（跨时间轨道的事件关联）、fence（GPU 或 buffer 的异步完成信号）、调用栈、源码或可重复实验。
+时间上相邻的两个事件只能提供线索。要判断它们有没有因果关系，还要核对线程状态、flow（跨时间轨道的事件关联）、fence（GPU 或 buffer 的异步完成信号）和调用栈，必要时再查源码或做对照实验。
 
 ### 2. 安装与设备要求
 
@@ -220,7 +243,9 @@ System Profiler 默认采集一组 CPU/GPU 指标。官方建议，录制超过�
 
 ### 5. Vulkan Layers：能力与扰动
 
-System Profiler 可以在录制时注入 Vulkan layer，拦截 Vulkan API 调用，把 CPU 侧调用耗时、render pass 名称或截图写进 trace。要看单次 draw 的状态，在 `1.1.0.1-Canary 1` 中把 Frame Profiler 捕获的单帧切到 Frame Inspector，在 Vulkan 命令树里选中对应的 draw call。这里查看的是绘制状态，不能把整个 render pass 的耗时算到这一次 draw 上。
+System Profiler 可以在录制时注入 Vulkan layer，拦截 Vulkan API 调用，把 CPU 侧调用耗时、render pass 名称或截图写进 trace。
+
+要看单次 draw 的状态，在 `1.1.0.1-Canary 1` 中把 Frame Profiler 捕获的单帧切到 Frame Inspector，在 Vulkan 命令树里选中对应的 draw call。这里能查 render pass 和管线配置，还能以只读 GLSL 打开着色器，但这个版本在 Windows 上暂不支持打开着色器。选中一次 draw 只能查看它的状态，不能把整个 render pass 的耗时算给它。
 
 #### 5.1 CPU Timing
 
@@ -260,19 +285,21 @@ Trace View 里的时间轨道（track）上有三类事件：
 | Processes / Threads | 进程、线程、counter、async event | 回到主线程、RenderThread 与工作线程 |
 | Actual Timeline | janky frame（卡顿帧）的严重程度与详情 | 从问题帧进入跨层分析 |
 
-APA Quickstart 要求 USB 连接，Battery Usage track 显示的是流入或流出电池的电流，详情面板另列 charge 和 capacity。测量时把 USB 供电与充电状态一并记下；单看这条轨道还得不到 App 的脱机功耗，能量类结论要结合规范化功耗测试、Batterystats（Android 电池用量统计）、power rail（硬件电源域计量）或实验室仪器。
+Battery Usage 显示的是流入或流出电池的电流，详情面板另列 charge 和 capacity。APA Quickstart 要求连接 USB，数据指南提醒，按这种接法测试，设备在测试期间会一直充电。Perfetto 的电池计数器文档说得更谨慎：接上 USB 后，很可能看到电流流入、电量上升。我们先看电流方向和电量变化，把实际供电和充电状态记下来。要测 App 的脱机功耗，还得做规范化功耗测试，结合 Batterystats（Android 电池用量统计）、power rail（硬件电源域计量）或实验室仪器判断。
 
 ### 7. 浏览、对照与 SQL
 
 Trace View 支持按名称过滤 track、缩放和平移、pin track（把轨道固定在顶部）、添加 bookmark（时间书签）、选择时间范围，以及用 box selection 一次框选多条轨道中的事件。关闭 trace 后，APA 会保存 pinned tracks、bookmark、zoom 与 scroll position。多份 trace 可以用 tab、window 或 split view（分栏视图）同时打开；视觉对齐适合复盘，定量比较还是要回到相同的 SQL 或 benchmark metric（固定定义的基准指标）。
 
-SQL 标签页执行 PerfettoSQL，并保存跨 trace、跨 Project 共享的 query history（历史查询）。下面的查询用于查找 `com.android.systemui` 中持续至少 8 ms 的 Runnable 区间。
+SQL 标签页执行 PerfettoSQL，历史查询在不同 trace 和 Project 之间共享。下面查的是 `com.android.systemui` 里持续至少 8 ms 的单段 Runnable 时间。8 ms 只是筛选条件，不是卡顿判据。
 
 ```sql
 SELECT
   p.name AS process_name,
   t.name AS thread_name,
-  ts.ts / 1e9 AS start_s,
+  t.tid, t.utid, ts.state,
+  ts.ts AS start_ns,
+  (ts.ts - trace_start()) / 1e6 AS from_trace_start_ms,
   ts.dur / 1e6 AS runnable_ms
 FROM thread_state AS ts
 JOIN thread AS t USING (utid)
@@ -283,9 +310,13 @@ WHERE ts.state IN ('R', 'R+')
 ORDER BY ts.dur DESC;
 ```
 
-查出来的每一行都在说同一件事：线程已经可运行，但在该区间内没有执行。`R` 与 `R+` 都纳入查询，后者表示被抢占后仍可运行；两类的来源可继续分开分析。原因可能在 CPU 竞争、优先级、调度约束或更高优先级工作上，仅凭一行结果还定不了根因。下一步我们回到对应时间窗，检查 CPU Scheduling、wakeup、当前运行线程、频率与相关 slice。更多查询模式见 14.7 的 Perfetto SQL 查询手册。
+回到时间轴时先看时间原点。`start_ns` 是 trace 主时钟上的原始时间戳，单位是纳秒。若界面从 trace 起点计时，用 `from_trace_start_ms` 定位。按 `tid` 找线程，遇到同名线程或 TID 复用，再用这份 trace 内唯一的线程标识 `utid` 区分。
 
-APA `1.0.0-Stable` 内置分析代理和 `android-profiler` skill，也可通过 ACP（Agent Client Protocol，代理客户端协议）连接外部代理。从侧栏的 Agent、菜单 View > Tool Windows > Agent 或 Trace View 的 Ask AI 打开面板，按所选代理的要求完成认证。独立安装的 `perfetto-sql`、`perfetto-trace-analyzer` 等外部 skill 需要分别配置。拿到生成的 SQL 后，我们还要逐项核对当前 trace 的表、字段、单位和进程范围，看查询结果能否支持给出的解释。
+`R` 和 `R+` 都表示线程可运行，但这段时间没在 CPU 上执行。看到 `R+`，先看哪个线程抢占了它；看到 `R`，沿调度轨道往前查，区分刚被唤醒和切出后仍可运行。再对照 CPU Scheduling、频率和相关 slice，检查 CPU 竞争、优先级和调度约束。没有查到结果，只能说现有记录里没有满足条件的区间。先确认目标进程和调度事件覆盖了问题时段。更多查询模式见 14.7 的 Perfetto SQL 查询手册。
+
+APA `1.0.0-Stable` 内置分析代理和 `android-profiler` skill，也可通过 ACP（`Agent Client Protocol`，代理客户端协议）连接外部代理。点侧栏的 `Agent`、菜单 `View > Tool Windows > Agent` 或 Trace View 里的 `Ask AI` 打开面板，按所选代理的要求完成认证。另装的外部 skill 需要分别配置。
+
+代理能查询整份 trace，范围不限于屏幕上选中的片段。接入外部代理前先确认这份数据允许交给它分析。拿到生成的 SQL 后，我们还要核对表、字段、单位和进程范围，看查询结果能否支持给出的解释。
 
 官方《Agentic analysis》指南注明只支持 System Profiler。另据 `1.1.0.1-Canary 1` 发布说明，这个预览版还允许代理读取 Frame Profiler 已打开的单帧捕获，选择渲染阶段和 GPU counter。用稳定版分析系统 trace 时，不要照搬 Canary 的单帧操作。
 
@@ -323,7 +354,9 @@ APA 官方的 Memory Efficiency 分析主要讨论 GPU counter 与 memory bandwi
 
 Adreno 与 Mali 的 counter 名称和计算方法不同，阈值还依赖 GPU、总线、分辨率与工作负载。团队看板要把 GPU 型号、driver、counter 名称和单位绑定在一起；一台设备的数值，换到其他 SoC（System on Chip，片上系统）上就没有直接可比性。
 
-Java/Kotlin 对象增长、GC（垃圾回收）与调用栈，交给 Android Studio Memory Profiler、heap dump（堆转储）或 LeakCanary；native heap 则可以结合 `heapprofd`（Perfetto 原生堆采样器）来分析。APA 提供的是系统时间线上下文。
+APA 提供系统时间线。定位 Java/Kotlin 对象增长、GC（垃圾回收）和调用栈，可以结合 Android Studio Memory Profiler、heap dump（堆转储）或 LeakCanary。要在 Android Studio 里记录 Java/Kotlin 分配或抓 heap dump，官方建议改用可调试构建。定位后再换回接近发布配置的构建测帧耗时，别把调试开销算成业务开销。
+
+分析 native heap 可以用 `heapprofd`（Perfetto 原生堆采样器，Android 10 起可用）。在 `user` 构建上先检查目标应用是否为 `profileable` 或 `debuggable`。两者都没开时，拿到空的采样结果不能说明应用没有分配内存。
 
 #### 8.3 线程调度
 
@@ -355,7 +388,11 @@ Java/Kotlin 对象增长、GC（垃圾回收）与调用栈，交给 Android Stu
 
 Battery Historian 可用于查看已有的历史报告，但官方已明确提示它不再积极维护，并建议尽可能改用 system tracing、Macrobenchmark power metric 或 Power Profiler。选择替代工具时仍需核对设备支持和测试时长，短时 trace 顶替不了长时间离线功耗实验。
 
-`ProfilingManager` 从 Android 15（API 35）起提供。官方建议大多数应用优先用 AndroidX 封装。直接调用 `requestProfiling()` 时，要为请求配好监听器和执行器。系统会对请求限流，采集可能延后开始，也可能不执行。即便拿到了脱敏的系统 trace，也要先确认它覆盖了问题时段。
+从 Android 15（API 35）起，应用可以通过 `ProfilingManager` 主动请求采集。官方建议大多数场景优先用 AndroidX 封装。直接调用 `requestProfiling()` 时，监听器和执行器要成对设置：可以随请求一起传入，也可以事先用 `registerForAllProfilingResults()` 注册全局监听器，或两者都用。系统会限流，采集可能延后开始，也可能不执行。
+
+从 Android 16（API 36）起，还可以用 `addProfilingTriggers()` 注册系统触发条件。系统触发同样受限流约束。对于依赖后台 trace 的触发器，事件发生时还得有后台 trace 在录制。满足条件也不保证拿到结果，有结果时只通知全局监听器。
+
+拿到线上 trace，先确认它覆盖了问题时段。返回的数据经过脱敏，只保留与请求进程有关的特定信息。看不到其他进程的活动，不能据此排除它们的影响。
 
 Winscope 用来看 WindowManager 与 SurfaceFlinger 的状态，Macrobenchmark 用来跑可重复的基准测试。CI（Continuous Integration）指持续集成，statsd 是 Android 系统统计守护进程。AGI 的系统分析指南推荐使用 APA，单帧调试、应用分析和批量查询按上表选工具。
 
@@ -442,7 +479,7 @@ GAPS 把一次查询分成静态分析与动态执行两半，处理链如下。
 
 #### 1. 从 APK/DEX（Android 字节码）建立分析表示
 
-静态阶段使用 Androguard 的 `AnalyzeAPK`/`AnalyzeDex` 读取 APK、DEX、基本块和 smali（DEX 的汇编式文本表示）指令，并用 Python 图算法库 NetworkX 表示局部调用图。Apktool 负责反编译资源表，后续可把 smali 中的整型资源值映射为 `public.xml` 里的字面量资源 ID。
+论文用 Androguard 的 `AnalyzeAPK` 和 `AnalyzeDex` 说明静态分析的入口。查公开快照的 `static/gaps.py` 时要注意，APK 分支调用的是项目里的 `myAndroguard.AnalyzeAPK()`，DEX 分支才直接调用 Androguard 的 `AnalyzeDex()`。GAPS 读取方法的基本块和 smali（DEX 的汇编式文本表示）指令，用 Python 图算法库 NetworkX 表示局部调用图。Apktool 负责反编译资源表，后续可借助 `public.xml` 把 smali 中的整型资源值映射成可读的资源 ID。
 
 这条路线直接分析编译产物，不要求应用源码。代价是信息上限受 DEX、资源表、混淆和框架建模能力约束；源码中的类型语义、生成过程和运行期状态不会自动恢复。
 
@@ -512,33 +549,52 @@ PHIL 线程最多进行 15 轮尝试，其中可能只有焦点或层级检查�
 
 #### 当前仓库命令的含义
 
-4open.science 复现快照有静态分析和动态执行两个命令入口。`uv` 是 Python 环境与依赖管理工具，`uv.lock` 锁定具体依赖版本；实际使用时我们还应保存快照文件哈希：
+在 2026-11-26 的 4open.science 快照里，`static` 按 `-sig` 给出的 smali 签名生成候选路径，`run` 负责操作设备。两条命令要用同一个 `-o` 目录。`-instr` 只指定指令 JSON 的位置，执行器初始化时还要读输出根目录里的 `stats.csv`。漏掉第二个 `-o`，它会去 `./out` 找统计文件，找不到就退出。如果表里同名 APK 已有 `PoR`（触达率），执行器也会提前退出，所以每次实验都新建目录。
+
+在 GAPS 项目目录下运行下面的 Bash 示例，先把 APK 和签名换成实际目标。用 `uv` 管理 Python 环境和依赖，保留 `uv.lock` 和快照文件哈希。把 `apktool`、`adb`、`aapt` 加入 `PATH`。`-frida` 需要具有 root 权限且运行 frida-server 的测试设备或模拟器。触发 PHIL 时，快照从 `OPENAI_API_KEY` 读取凭据，并把筛选后的界面内容和目标路径发给模型。请用测试账号和允许外发的数据。
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 apk_path=app-under-test.apk
-output_dir=gaps-output
+target='Lcom/example/Target;->work(Ljava/lang/String;)V'
 [[ -f "$apk_path" ]] || { printf '%s\n' '找不到目标 APK' >&2; exit 1; }
-uv sync
-
-uv run gaps static \
-  -i "$apk_path" \
-  -sig 'Lcom/example/Target;->work(Ljava/lang/String;)V' \
-  -cond \
-  -o "$output_dir"
+uv sync --locked
+output_dir=$(mktemp -d ./gaps-output.XXXXXXXX)
+printf '输出目录：%s\n' "$output_dir"
+uv run gaps static -i "$apk_path" -sig "$target" -cond -o "$output_dir"
 
 apk_stem=${apk_path##*/}
 apk_stem=${apk_stem%.*}
 instructions="$output_dir/$apk_stem/$apk_stem-instr.json"
-[[ -f "$instructions" ]] || { printf '%s\n' '未生成指令 JSON，停止动态阶段' >&2; exit 1; }
-uv run gaps run \
-  -i "$apk_path" \
-  -instr "$instructions" \
-  -frida
+[[ -s "$output_dir/stats.csv" && -s "$instructions" ]] || {
+  printf '%s\n' '缺少统计表或指令 JSON，停止动态阶段' >&2; exit 1;
+}
+uv run python - "$instructions" "$target" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    data = json.load(f)
+if not isinstance(data, dict) or set(data) != {sys.argv[2]}:
+    raise SystemExit("指令文件与单个目标签名不符")
+paths = data[sys.argv[2]]
+if not isinstance(paths, dict) or not paths:
+    raise SystemExit("目标没有候选路径")
+usable = False
+for entry in paths.values():
+    steps = entry.get("path") if isinstance(entry, dict) else None
+    if not isinstance(steps, list) or not steps or not all(
+        isinstance(step, list) and step for step in steps
+    ):
+        raise SystemExit("候选路径为空或指令格式不符")
+    if steps[0][0] != "intent":
+        usable = True
+if not usable:
+    raise SystemExit("只有以 intent 开头的路径，执行器会全部跳过")
+PY
+uv run gaps run -i "$apk_path" -instr "$instructions" -o "$output_dir" -frida
 ```
 
-`static` 生成路径和高层指令，`-sig` 接收 smali 格式的方法签名；`run` 才会操作设备。示例按实际输出规则构造 `<输出目录>/<APK 基名>/<APK 基名>-instr.json`，检查文件存在后才执行动态阶段。命令需在已取回的 GAPS 项目目录中运行，并把 APK 与签名改为实际目标。`-frida` 需要具有 root 权限且运行 frida-server 的设备或模拟器；PHIL 所用模型还可能要求通过环境变量提供 API 凭据。自动化环境里只记一句“使用最新版”是不够的。
+这段检查只确认单目标指令的结构，并排除执行器会全部跳过的情况。能不能走通，还要看设备上的执行记录。README 把 `-t` 写成接收目标文本的选项，但这个快照的 `cli.py` 把它声明成布尔开关。示例在静态阶段限定目标，不依赖 `-t`。论文里的关闭 PHIL 对照实验也不能靠省略 `-frida` 复现：这个选项控制的是方法监测，快照的动态命令没有单独关闭 PHIL 的开关。
 
 ### Runtime monitor 的触达判定
 
@@ -547,7 +603,11 @@ uv run gaps run \
 - AndroTest 应用可重新打包，使用 AndroLog 在方法中插入日志；
 - 在真实应用实验中，论文作者未能用 AndroLog 重新打包 APK 来记录方法调用，改用 GAPS 的 Frida integration（Frida 集成模块）动态 Hook 目标方法。
 
-这两种判据都比“页面已经打开”严格：页面完成未必意味着特定方法执行。它们回答的只是“到没到”——一次 hook 命中说明方法执行过；至于耗时多少、调用是否落在 missed frame、ANR 前兆或功耗尖峰内，还在它们的回答范围之外。
+页面打开了，目标方法未必执行过。反过来，即使监测到了调用，也还不知道它用了多长时间，是否赶上了卡顿帧、ANR 前的阻塞或功耗尖峰。
+
+在这份快照里，先看 `phil_log.jsonl`。`path_result` 里的 `reached` 和 `phil_used` 分别表示这条路径是否命中、是否用过 PHIL。`path_not_attempted` 表示没有尝试，不能算作执行失败。`REACHED` 和 `FAILED` 是论文对整个目标的判定，不是这里的日志值。日志里的 `ts` 取自主机的 `time.time()`，记录的是写日志的时刻。要定位调用落在哪一帧，得在设备的 trace 上找对应标记。
+
+如果 `path_result` 显示命中，末尾的文本日志却写着 `was not reached`，先核对方法签名。`-frida` 命中时，`_process_method()` 按 smali 签名计数，末尾生成文本日志时却拿转换后的 Java 签名查表。两个键不同，汇总就可能把命中写成未命中。保留原始监测记录，别只按最后一行统计。
 
 Frida Hook 本身会改变执行时间，短方法、锁竞争、JIT（运行时即时编译）/AOT（预先编译）边界和高频调用尤其容易受探针开销干扰。所以做性能实验时，我们把“无 Hook 的基线 trace”和“带 Hook 的定位 trace”分开录，必要时改用应用源码中的 `Trace.beginSection()` 或 Perfetto SDK 埋点做低扰动复测。
 
@@ -586,7 +646,9 @@ GAPS 论文没有把 Perfetto 纳入路径生成、动态执行或 reachability�
 
 #### 用 Frida 注入时间锚点
 
-下面的示例用于测试设备：它在目标 Java 方法的同一线程上包一层 `android.os.Trace` section，Perfetto 必须在 GAPS 执行前启动并采集该应用的 atrace。
+下面是独立的计时示例，适用于有 Java 运行时和 Frida Java bridge 的测试进程。它只给目标调用加 `android.os.Trace` 标记，不会向 GAPS 的 `on_message()` 发送命中消息，不能直接替换执行器生成的监测脚本。录制前先在 Perfetto 中选中目标应用的 atrace，再开始交互。
+
+这份 `uv.lock` 固定的是 Frida `16.7.19`。从 Frida 17 起，GumJS 不再内置 Java bridge；自行加载脚本时要确认环境提供了 `frida-java-bridge`。Frida 的 JavaScript API 文档注明，REPL 和 `frida-trace` 加载的脚本暂时不需要另行导入。
 
 ```javascript
 Java.perform(() => {
@@ -653,7 +715,7 @@ Hook 有命中记录，应用线程上却找不到 `gaps_target:Target.work`，�
 论文 v3 直接列出的限制包括：
 
 - Flutter/React Native 的主要逻辑不在传统 Dalvik/DEX 字节码中；
-- 混淆会引发 path explosion（候选路径数量快速膨胀）并增加分析时间；
+- 混淆可能引发 path explosion（候选路径数量快速膨胀），增加分析时间；
 - 库中的 dead code（不可达但仍留在输入中的代码）会拖慢路径重建；
 - callback mapping（回调映射）未覆盖的 implicit flow 会造成 call graph unsoundness（调用图漏掉真实运行时边）；
 - 当前不支持 Jetpack Compose；
@@ -716,7 +778,10 @@ APA 和 GAPS 的共同点，是帮自动化工作流拿到“实际发生了什�
 - [APA 发布说明：Stable 与 Canary 通道](https://developer.android.com/android-performance-analyzer/release-notes)
 - [APA Agentic analysis：System Profiler 指南](https://developer.android.com/android-performance-analyzer/agentic)
 - [Canary Frame Profiler：单帧重放与测量](https://developer.android.com/android-performance-analyzer/frame-profiler)、[兼容性](https://developer.android.com/android-performance-analyzer/frame-profiler/compatibility)、[导出到 RenderDoc](https://developer.android.com/android-performance-analyzer/frame-profiler/export)
-- [ProfilingManager：平台版本与请求限制](https://developer.android.com/reference/android/os/ProfilingManager)
+- [ProfilingManager：平台版本与请求限制](https://developer.android.com/reference/android/os/ProfilingManager)、[系统触发条件](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)
+- [Android Studio Profiler：构建选择](https://developer.android.com/studio/profile)、[AGI 单帧分析](https://developer.android.com/agi/frame-trace/frame-profiler)、[heapprofd 采样条件](https://perfetto.dev/docs/data-sources/native-heap-profiler)
+- Perfetto：[USB 供电时的电池读数](https://perfetto.dev/docs/data-sources/battery-counters)、[CPU 调度](https://perfetto.dev/docs/data-sources/cpu-scheduling)、[SQL 时间戳](https://perfetto.dev/docs/analysis/perfetto-sql-getting-started)、[线程状态表](https://perfetto.dev/docs/analysis/sql-tables)
+- [Android 图形同步：acquire、release 和 present fence](https://source.android.com/docs/core/graphics/sync)
 - [Record a system trace](https://developer.android.com/android-performance-analyzer/run)
 - [View a system trace](https://developer.android.com/android-performance-analyzer/view)
 - [Understand trace data](https://developer.android.com/android-performance-analyzer/view/data)
@@ -736,8 +801,10 @@ APA 和 GAPS 的共同点，是帮自动化工作流拿到“实际发生了什�
 
 - GAPS 论文 v3：[GAPS: Targeted Execution of Android Apps via Static Path Reconstruction](https://arxiv.org/abs/2511.23213v3)
 - 旧数字对照：[GAPS 论文 v1](https://arxiv.org/abs/2511.23213v1)
-- GAPS 公开复现快照：[GAPS README](https://anonymous.4open.science/r/GAPS/README.md)
-- GAPS 执行器：[gaps_run.py](https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/gaps_run.py)
+- GAPS 公开复现快照：[README](https://anonymous.4open.science/r/GAPS/README.md)、[依赖锁文件](https://anonymous.4open.science/api/repo/GAPS/file/uv.lock)
+- GAPS 参数和文件布局：[cli.py](https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/cli.py)、[static/gaps.py](https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/static/gaps.py)
+- GAPS 执行器与签名转换：[gaps_run.py](https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/gaps_run.py)、[utils.py](https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/utils.py)
+- [Frida Java bridge 版本说明](https://frida.re/docs/javascript-api/#java)、[uv 依赖锁定与同步](https://docs.astral.sh/uv/concepts/projects/sync/)
 - GAPS 路径预算：[path_generation.py](https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/static/path_generation.py)
 - PHIL 模型与请求循环：[phil.py](https://anonymous.4open.science/api/repo/GAPS/file/src/gaps/run/phil.py)
 - 动态交互库：[AndroidViewClient](https://github.com/dtmilano/AndroidViewClient)
