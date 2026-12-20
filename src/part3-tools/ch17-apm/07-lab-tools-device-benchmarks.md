@@ -5,10 +5,11 @@ section: '17.7'
 status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_body_apply_at: '2026-12-18T07:21:09+08:00'
-last_verified: '2026-12-18'
+last_verified: '2026-12-20'
 last_verified_against: PerfDog client, Service, network, deep analysis and Android prerequisites; Android 17 android-17.0.0_r1 SurfaceFlinger, Layer, Scheduler/FrameTimeline, ThermalManagerService, IThermal, PowerStats, ActivityThread, BatteryManager, MediaProjection and Build; android17-6.18-2026-06_r6; Perfetto FrameTimeline; Android Studio and Macrobenchmark; SoloPi v1.0.3 (47d12f4904488b9c4bab5db3b0d164a83df36519), SoloPiHarness 2.0.1 (a1c49b43d7788bb5e418594d534d69192aaf1011), Emmagee V2.5.1; Geekbench 6 Internals and 7 release; UL 3DMark 2.7.5130, PCMark 3.1.4119 and workload requirements; AnTuTu V12.0.4 and V11; Speedometer 3.1, Vellamo, AndroBench preview and CPDT; Google ML Kit AICore Developer Preview, model selection, GenerativeModel and GenAI APIs
-last_source_verified_at: '2026-12-18T08:31:56+08:00'
-verification_scope_note: 2026-12-18 全文、表格、图注及示例复核。按 Android 17 固定源码和工具官方资料核对图层选择、帧统计、温控与能耗范围、旧版采集失败路径、录屏授权、基准版本与设备要求。SoloPi 字段以 v1.0.3 为准，不能外推到 SoloPiHarness。Gemini Nano 的首次推理、首个 token 和应用首字上屏分别记录。仅核对文档、源码和示例语法，未安装 APK、实测设备性能或比较模型速度。
+last_source_verified_at: '2026-12-20T08:46:11+08:00'
+last_deep_review_at: '2026-12-20T08:46:11+08:00'
+verification_scope_note: 2026-12-20 对照 android-17.0.0_r1、Android 官方文档和 SoloPi v1.0.3 源码，复核完整绘制上报时机、录屏前台服务、帧率估算、电流异常返回和平均功率算法。2026-12-18 全文、表格、图注及示例复核。按 Android 17 固定源码和工具官方资料核对图层选择、帧统计、温控与能耗范围、旧版采集失败路径、录屏授权、基准版本与设备要求。SoloPi 字段以 v1.0.3 为准，不能外推到 SoloPiHarness。Gemini Nano 的首次推理、首个 token 和应用首字上屏分别记录。仅核对文档、源码和示例语法，未安装 APK、实测设备性能或比较模型速度。
 last_rework_at: '2026-12-19T13:38:01+08:00'
 confidence: medium
 tags:
@@ -186,6 +187,22 @@ sources:
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/sysctl/vm.rst
 - type: article
   path: https://juejin.cn/post/7713572230265700379
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/Activity.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/media/java/android/media/projection/MediaProjectionManager.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/media/projection/MediaProjectionManagerService.java
+- type: official
+  path: https://developer.android.com/about/versions/14/behavior-changes-14
+- type: official
+  path: https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/app/src/main/AndroidManifest.xml
+- type: official
+  path: https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/util/FpsUtil.java
+- type: official
+  path: https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/BatteryInfo.java
 last_review_finalize_at: '2026-12-18T08:31:56+08:00'
 last_idle_audit_at: '2026-08-21T18:42:54+08:00'
 last_consolidated_at: '2026-08-24'
@@ -390,7 +407,9 @@ PerfDog 的深度分析也能看调度、线程状态和调用栈，但接入条
 3. 能修改源码时，增加低开销 trace，或使用 Profiler、simpleperf、heap dump（堆内存快照）定位代码。
 4. 对可自动重放的启动或滑动场景，补 Macrobenchmark 用例。被测包尽量接近正式版，按框架要求配置为可分析（`profileable`）、不可调试（`debuggable=false`）。
 
-PerfDog 的 `StartupTiming` 会重新拉起 App。要保留当前运行状态，就别勾选它。TTID 看首帧，TTFD 还得看 App 在什么时候通过 `reportFullyDrawn()` 等机制上报界面已可用。没上报时，首帧时间就顶替不了 TTFD。
+PerfDog 的 `StartupTiming` 会重新拉起 App。要保留当前运行状态，就别勾选它。系统自动记录首帧时间（TTID）。App 没有通过 `reportFullyDrawn()` 等机制上报界面已可用，系统就没有完整显示时间（TTFD）可报。
+
+如果系统报出的 TTFD 和 TTID 一样，先查 `reportFullyDrawn()` 调早了没有。Android 17 的 `ActivityMetricsLogger.notifyFullyDrawn()` 收到上报时，如果窗口还没画完，就等窗口画完再记，取的也是首帧耗时。首页先显示占位图、再异步加载内容时，我们要对照主要内容上屏和页面可交互的时间，不能凭两个数相等就认定首帧已经可用。上报过早或过晚还可能影响系统对启动过程的优化。
 
 用 Macrobenchmark 控制冷、温、热启动时，注意 `StartupTimingMetric` 的 `timeToFullDisplayMs` 计到包含上报信号的那一帧或其后第一帧渲染完成，API 29 以前可能拿不到。跨工具比较前，除了启动模式和上报位置，还要核对计时终点。
 
@@ -595,7 +614,11 @@ Android 没有向普通工具保证一套跨厂商一致的 GPU 利用率、频�
 
 `v1.0.3` 通过 `AccessibilityUtil.buildCurrentNode()` 构建节点，辅助方法仍会反射调用非 SDK 接口 `AccessibilityNodeInfo.getSourceNodeId()`，失败时返回 0。Android 9 起逐步限制非 SDK 接口。回放时别把 0 当成唯一标识，改用公开的资源 ID、类名、文本、描述、窗口和节点范围组合定位，再确认实际点中的是哪个控件。
 
-每次录屏都要重新取得用户授权。一个 MediaProjection 会话对应一次 `createVirtualDisplay()` 调用。对 targetSdk 34 及以上的应用，要声明 `mediaProjection` 前台服务类型和相应权限，在创建虚拟显示前注册回调。漏注册会抛出 `IllegalStateException`；重复使用授权结果或同一个令牌创建虚拟显示，可能抛出 `SecurityException`。
+录屏拿到了用户授权，调 `getMediaProjection()` 却抛出 `SecurityException`，先查前台服务。Android 10 起，targetSdk 29 及以上的普通 App 要在清单里声明 `mediaProjection` 服务类型，获取投影和整个录制期间都要有该类型的前台服务在运行。SoloPi `v1.0.3` 的 `RecordService` 和 `SimpleRecordService` 都声明了这个类型。在 Android 17 上，系统会按 UID 检查服务是否在运行，光看清单还不够。
+
+每次录屏都要重新取得用户授权。一个会话只调用一次 `createVirtualDisplay()`。如果只是旋转屏幕后尺寸变了，可以对原来的虚拟显示调用 `resize()`，再用 `setSurface()` 换上匹配新尺寸的 Surface。
+
+在 Android 14 及以上系统上，targetSdk 34 及以上的普通 App 除了声明 `FOREGROUND_SERVICE`，还要声明 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 权限。先取得用户授权，再启动 `mediaProjection` 类型的前台服务，随后调用 `getMediaProjection()`。创建虚拟显示前要注册 `MediaProjection.Callback`，漏掉这一步会抛出 `IllegalStateException`。复用授权结果或用同一个令牌再次创建虚拟显示，可能抛出 `SecurityException`。
 
 Android 15 QPR1 起，锁屏会自动停止投影，用户也可以从状态栏停止。验收时不妨录到一半锁屏，检查 `MediaProjection.Callback.onStop()` 是否触发、虚拟显示和 Surface 是否释放。把提前结束的轮次单列，别把录屏中断误判为画面已经稳定。
 
@@ -616,13 +639,16 @@ Android 15 QPR1 起，锁屏会自动停止投影，用户也可以从状态栏�
 | 网络 | 高权限 shell 读取 <code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>net/<wbr>dev</code> 中写死的 `wlan0`，或使用全局 TrafficStats | 前者是 network namespace（网络命名空间）的接口计数，后者含全机流量，均不是目标进程精确字节；蜂窝网络或接口名变化时，`wlan0` 路径不能代表当前流量 |
 | FPS | 解析 <code>dumpsys gfxinfo ... framestats</code> 的 `IntendedVsync` 与 `FrameCompleted`，结合屏幕周期估算 | 属于 UI 帧统计估算，不能当作 Surface 的实际呈现帧率；Activity 匹配、文本格式和刷新率都需验收，不替代 FrameTimeline |
 | 视觉响应 | MediaProjection 录屏 + 图像差异 | 点击到画面稳定，不是系统 TTID/TTFD |
-| 电流/功率 | `BatteryInfo` 读取 `BatteryManager` 的瞬时电流，结合电池电压估算功率 | API 26 起，接口被标记为不可用后，后续调用会返回 `{-1, -1}`，不能指望旧 sysfs 路径兜底 |
+| 电流/功率 | `BatteryInfo` 读取 `BatteryManager` 的瞬时电流，结合电池电压估算功率 | 属性不支持时也可能读到一对 0。接口一旦被标为不可用，API 26 起后续调用返回 `{-1, -1}`，不会再走旧的 sysfs 路径 |
 
 怎么判断脚本跑通了，字段却不可信？以 `v1.0.3` 为例：
 
 - **内存**：`MemoryTools` 在 API 29 起取 `TOTAL` 后的前两列。对照 Android 17 的 `ActivityThread.dumpMemInfoTable()`，普通表里是 PSS 和 Private Dirty，详细表的第二列却是 Pss Clean。保留同一 PID 的原始表头和总计行，别拿下面的 `TOTAL PSS:` 摘要去对列。换用普通 App 的 `getProcessMemoryInfo()` 也有局限：Android 10 起，跨 UID 查询会得到零值，采样太密还可能重复上次的结果。
-- **帧率**：`FpsUtil` 从 `SurfaceFlinger --latency` 首行取屏幕周期。输出为空或首行解析失败时，它退回到 60 Hz。高刷设备上先检查首行和实际刷新率，别把这个默认值当成屏幕实测值。
-- **电流**：`BATTERY_PROPERTY_CURRENT_NOW` 的单位是微安，电池放电时为负。`BatteryInfo` 反转符号，再按读数大小判断是否换算成毫安。对比前先用原始电流和充放电状态核对方向与单位。
+- **刷新率**：`FpsUtil` 只在 `FPS_PERIOD` 为空时读 `SurfaceFlinger --latency` 的首行。输出为空或首行解析失败时，缓存的就是 60 Hz 的回退值。中途切换刷新率，事后再查首行，看到的周期未必和 SoloPi 用的一样。我们在采集前后各查一次，周期变了就固定刷新率，重启采集进程再测。
+- **帧率**：画面没怎么动，SoloPi 的 FPS 怎么还接近刷新率？`FpsUtil` 从最后一帧的 `FrameCompleted` 往前取一秒，把每帧耗时除以刷新周期，向上取整后累加。如果占用的周期数少于一秒的总周期数，它会把剩余周期数加到帧数上。反过来，没解析到有效帧时也可能返回 0。遇到这两种读数，先看 `framestats` 里有几行有效记录，再查目标图层的实际呈现时间。
+- **电流和功率都为 0**：Android 17 上，设备不支持 `BATTERY_PROPERTY_CURRENT_NOW` 时，`getLongProperty()` 返回 `Long.MIN_VALUE`。这个值会触发 `BatteryInfo` 的越界判断，当次返回 `{0, 0}`，后续才返回 `{-1, -1}`。如果连 `BatteryManager` 都没拿到，当次就返回 `{-1, -1}`。先核对原始返回值和 `BatteryInfo` 日志，确认是采集失败再标为不可用。
+- **电流单位**：系统返回的是微安，放电为负。`BatteryInfo` 先反转符号，直到有效电流的绝对值超过 100000 微安，才把 `needProcess` 设为 `true`，从这次起除以 1000 换算成毫安。点“清零”也不会重置这个开关。对比两轮数据前，先用原始电流和充放电状态核对方向与单位。
+- **平均功率**：`BatteryInfo` 分别统计电流和功率，只在读数变化时才把新值计入各自的平均值。功率连续多次相同，后面的样本就不会增加这段时间的权重。要估算整段操作的平均功率，先核对瞬时功率的单位，再根据时间戳按持续时间加权。
 
 每个字段分别标注 `verified`（已核验）、`degraded`（降级）、`unavailable`（不可用）或 `unknown`（未知）。视觉响应可以补充说明用户等了多久，启动的 TTID、TTFD 和完整绘制上报时机另记。
 
@@ -1224,5 +1250,13 @@ conclusion:
 - [AOSP Android 17 ActivityManager.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityManager.java)
 - [AOSP Android 17 BatteryManager.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/BatteryManager.java)
 - [AOSP Android 17 MediaProjection.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/media/java/android/media/projection/MediaProjection.java)
+- [AOSP Android 17 Activity.reportFullyDrawn() 的上报时机](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/Activity.java#3051)
+- [AOSP Android 17 ActivityMetricsLogger：首帧前收到完整绘制信号时如何计时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java#1560)
+- [AOSP Android 17 MediaProjectionManager：前台服务与授权顺序](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/media/java/android/media/projection/MediaProjectionManager.java#297)
+- [AOSP Android 17 MediaProjectionManagerService：前台服务检查](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/media/projection/MediaProjectionManagerService.java#1276)
+- [Android 14 录屏授权、旋转与回调要求](https://developer.android.com/about/versions/14/behavior-changes-14)
+- [SoloPi v1.0.3 录屏服务声明](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/app/src/main/AndroidManifest.xml#L142-L145)
+- [SoloPi v1.0.3 FpsUtil：帧统计窗口和刷新周期](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/util/FpsUtil.java#L540-L594)
+- [SoloPi v1.0.3 BatteryInfo：电流换算、异常返回和平均值](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/BatteryInfo.java#L209-L307)
 - [Android 公共内核 6.18 的 drop_caches 说明](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/sysctl/vm.rst)
 - [Carson 带你学 Android《移动开发周报》快讯 2：模型加载与首字等待问题](https://juejin.cn/post/7713572230265700379)
