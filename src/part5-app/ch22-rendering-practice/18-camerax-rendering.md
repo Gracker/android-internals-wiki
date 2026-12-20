@@ -151,7 +151,7 @@ last_review_finalize_at: '2026-08-15T06:18:26+08:00'
 
 CameraX 是 Jetpack 的相机库。它把预览、拍照、图像分析和录像分别表达为 `Preview`、`ImageCapture`、`ImageAnalysis` 与 `VideoCapture` 四类 UseCase（相机用例）。UseCase 描述应用需要的输出及其配置约束，和产品文档里的业务用例是两回事。排查缓冲区占用时，别按用例数推算 HAL 输出流数：预览和录像可能共享一路流，开启 ZSL 拍照又可能多出一路候选帧输出。
 
-拿到一个 CameraX 性能问题，我们先把“多了一层封装”这个说法放一边：设备上实际执行的仍是相机服务、Camera HAL、sensor、ISP、输出 Surface、编码器和各个消费者，一次卡顿可能落在用例配置、会话重建、HAL 出帧、预览合成、分析线程、编码或文件写入中的任何一段。
+拿到一个 CameraX 性能问题，我们先把“多了一层封装”这个说法放一边。设备上实际执行的仍是相机服务、Camera HAL、sensor、ISP、输出 Surface、编码器和各个消费者，一次卡顿可能落在用例配置、会话重建、HAL 出帧、预览合成、分析线程、编码或文件写入中的任何一段。
 
 > 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；CameraX 稳定版 1.6.1；内核 `android17-6.18-2026-06_r6`。
 
@@ -213,7 +213,7 @@ CameraX 的关键版本变化，我们可以按下面的顺序理解：
 - CameraX 1.2 引入实验性的 ZSL 捕获模式；
 - CameraX 1.3 扩展了并发相机与录像镜像等能力；
 - CameraX 1.5 开始提供 `SessionConfig`、高速录像会话和更完整的特性组合表达；
-- CameraX 1.5.2 修复 Android 17 新 dynamic range profile（动态范围档位标识） 造成的绑定崩溃；
+- CameraX 1.5.2 修复 Android 17 新 dynamic range profile（动态范围档位标识）造成的绑定崩溃；
 - CameraX 1.6 把默认 Camera2 实现迁移到 CameraPipe，录像的 MP4 / 3GPP 封装默认使用 Media3 Muxer，并稳定 `SessionConfig`、`HighSpeedVideoSessionConfig` 与 `isSessionConfigSupported()`；
 - CameraX 1.6.1 修复 1.6.0 的依赖编译问题；
 - CameraX 1.7.0-alpha02 加入面向 GPU 的 `ImageAnalysis` 和 QHD（2560 × 1440）录像接口；1.7.0-alpha03 加入 Camera2Interop V2、UseCase Kotlin DSL（领域专用配置语法），并移除预览与录像镜像控制的实验注解。1.7.0-rc01（2026-10-21）修复了效果 Surface 生命周期问题，以及 `ImageAnalysis` 动态旋转或解绑时可能发生的资源泄漏。这些新接口已随 1.7.0 稳定版发布，不属于 1.6.1。要判断 1.6.1 是否包含某项修复，得查对应版本的源码或发布记录。
@@ -324,7 +324,7 @@ if (!cameraInfo.isSessionConfigSupported(sessionConfig)) {
 
 界面状态变化若只影响覆盖层、焦点框或分析开关，优先保留会话：停止分析可以清除 Analyzer，恢复时再设置回来，无需为每次暂停重建全部用例。
 
-`CameraCaptureSession.updateOutputConfigurations()` 是 Android 17 / API 37 新增的 Camera2 平台接口，可以替换属性兼容的既有输出 Surface，无需重建整个会话；也可给延迟配置的输出补上 Surface，或把已有输出标为延迟配置。每项都要对应已有的 `OutputConfiguration`，数量必须一致，不能增删输出配置。CameraX 1.6 没有承诺把任意用例切换自动映射为该 API，需要精确控制 Android 17 的动态输出更新时，应评估 Camera2。此调用还会停止目标为被替换 Surface 的活跃请求，框架继续跟踪旧 Surface 以接收在途 buffer；调用方需重新面向新目标组织请求。“不重建会话”只覆盖会话对象本身；请求与画面是否中断，要按换面路径单独验证。
+`CameraCaptureSession.updateOutputConfigurations()` 是 Android 17 / API 37 新增的 Camera2 平台接口，可以替换属性兼容的既有输出 Surface，无需重建整个会话；也可给延迟配置的输出补上 Surface，或把已有输出标为延迟配置。每项都要对应已有的 `OutputConfiguration`，数量保持一致，增删输出配置都不在这条接口的范围内。CameraX 1.6 没有承诺把任意用例切换自动映射为该 API，需要精确控制 Android 17 的动态输出更新时，我们再去评估 Camera2。此调用还会停止目标为被替换 Surface 的活跃请求，框架继续跟踪旧 Surface 以接收在途 buffer；调用方需重新面向新目标组织请求。“不重建会话”只覆盖会话对象本身；请求与画面是否中断，要按换面路径单独验证。
 
 
 ## 4. Preview：请求模式与实际显示路径
@@ -420,7 +420,7 @@ analysis.setAnalyzer(analysisExecutor) { imageProxy ->
 }
 ```
 
-`ImageProxy.close()` 把底层图像归还 CameraX。1.6.1 的 `ImageProxy.getImage()` 是实验接口，需要显式启用 `ExperimentalGetImage`，返回的 `android.media.Image` 可能为空。多个 `ImageProxy` 可能共享同一个 `Image`，不要直接关闭这个 `Image`，否则其他持有者也无法再读图。漏关图像会让后续帧被丢弃或停住；在 `BLOCK_PRODUCER` 下，还可能影响 Preview 和其他绑定用例。
+`ImageProxy.close()` 把底层图像归还 CameraX。1.6.1 的 `ImageProxy.getImage()` 是实验接口，需要显式启用 `ExperimentalGetImage`，返回的 `android.media.Image` 可能为空。多个 `ImageProxy` 可能共享同一个 `Image`，不要直接关闭这个 `Image`，否则其他持有者就读不到图了。漏关图像会让后续帧被丢弃或停住；在 `BLOCK_PRODUCER` 下，还可能影响 Preview 和其他绑定用例。
 
 <!-- gracker-diagram: a249-10-synchronous-analysis-close -->
 ![同步Analyzer的访问和关闭责任](../../assets/diagrams/ch22/a249-10-synchronous-analysis-close.png)
@@ -551,7 +551,7 @@ ZSL 从 CameraX 1.2 起提供，需要显式启用 `ExperimentalZeroShutterLag`�
 - `getValidOutputFormatsForInput(PRIVATE)` 不包含 JPEG；
 - 拍照时环形队列为空，或取出的图像缺少匹配的捕获结果。
 
-闪光灯模式会影响单次请求。1.6.1 的 `CameraControlAdapter.setFlashMode()` 针对 `ON` 和 `AUTO` 设置 ZSL 禁用标志。CameraX 可以保留已建立的可重处理会话，切回 `OFF` 后不必仅为这次切换重建会话。这段判断没列出 `FLASH_MODE_SCREEN`，不能据此推断屏幕闪光支持 ZSL。用例配置、设备能力或兼容性特例不允许 ZSL 时，`ZslControlImpl` 可以直接跳过输入流配置。
+闪光灯模式会影响单次请求。1.6.1 的 `CameraControlAdapter.setFlashMode()` 针对 `ON` 和 `AUTO` 设置 ZSL 禁用标志。CameraX 可以保留已建立的可重处理会话，切回 `OFF` 后不必仅为这次切换重建会话。这段判断没列出 `FLASH_MODE_SCREEN`，屏幕闪光是否支持 ZSL 要另行验证。用例配置、设备能力或兼容性特例不允许 ZSL 时，`ZslControlImpl` 可以直接跳过输入流配置。
 
 
 CameraX 1.6.1 的兼容性特例列表包含若干 Samsung Fold4、S22、S24 型号和 Xiaomi Mi 8，原因是重处理图像可能出现颜色异常或变焦冻结；机型名单属于库版本的实现细节，升级 CameraX 后应重新检查相应版本的 `ZslDisablerQuirk`。
@@ -691,7 +691,7 @@ imageWriter.queueInputImage(selectedImage)
 
 图：CameraPipe 先用源帧的 `TotalCaptureResult` 创建请求构建器，加入输出目标，再把历史帧交给 `ImageWriter`。
 
-这一步把 CameraX 持有的 `PRIVATE` 图像排入 Camera2 会话的输入队列，全程既没有复制出应用可访问的位图，也没有把 JPEG 数据送回 HAL。 这是 API 层的图像移交描述，不承诺 ISP/驱动内部全程无拷贝；外部 Image 排入时还需要可用的 ImageWriter 输入槽，无空槽时该调用可能阻塞。
+这一步把 CameraX 持有的 `PRIVATE` 图像排入 Camera2 会话的输入队列，全程既没有复制出应用可访问的位图，也没有把 JPEG 数据送回 HAL。这是 API 层的图像移交描述，不承诺 ISP/驱动内部全程无拷贝；外部 Image 排入时还需要可用的 ImageWriter 输入槽，无空槽时该调用可能阻塞。
 
 ##### TotalCaptureResult 初始化 reprocess request
 
@@ -701,7 +701,7 @@ CameraPipe 从 `FrameInfo` 中解包同一源帧的 `TotalCaptureResult`，再�
 cameraDevice.createReprocessCaptureRequest(totalCaptureResult)
 ```
 
-设备利用原始捕获结果中的曝光、白平衡、镜头、裁剪和厂商元数据，按源图像的拍摄条件重处理。Camera2 要求输入来自同一台相机、同一个会话，构建请求时使用对应源帧的结果。按 Android 17 的 `CameraDevice` 契约，以共享模式打开的相机不支持 `createReprocessCaptureRequest()`，调用会抛出 `UnsupportedOperationException`。
+设备利用原始捕获结果中的曝光、白平衡、镜头、裁剪和厂商元数据，按源图像的拍摄条件重处理。Camera2 要求输入来自同一台相机、同一个会话，构建请求时使用对应源帧的结果。按 `CameraDevice` 契约，以共享模式打开的相机不支持 `createReprocessCaptureRequest()`，调用会抛出 `UnsupportedOperationException`。
 
 
 创建请求构建器后，CameraPipe 会添加本次静态拍照的目标 `Surface`，通常是 CameraX 图像流水线的 JPEG 输出端，并写入 JPEG 方向、质量等请求参数。
@@ -716,9 +716,9 @@ cameraDevice.createReprocessCaptureRequest(totalCaptureResult)
 - 请求中止；
 - 完整捕获结果到达。
 
-多个回调可能先后发生，`getAndSet(null)` 保证这一监听器对包装对象最多发起一次关闭。我们若自行实现 Camera2 ZSL，同样要在提交失败、会话关闭、请求中止和异常路径中按当前所有者回收资源；成功 queue 之后原 Image 就此封存，再读写属于越界；wrapper.close 只传播包装层的关闭通知，下游是否已释放缓冲区，要另行确认。
+多个回调可能先后发生，`getAndSet(null)` 保证这一监听器对包装对象最多发起一次关闭。我们若自行实现 Camera2 ZSL，同样要在提交失败、会话关闭、请求中止和异常路径中按当前所有者回收资源。成功 queue 之后原 Image 就此封存，再读写属于越界。wrapper.close 只传播包装层的关闭通知，下游是否已释放缓冲区，要另行确认。
 
-取不到候选帧和重处理提交失败要分开看。前者走非重处理请求。后者已经构造了 `InputRequest`，若 `createReprocessCaptureRequest()` 创建构建器失败，或随后的 `ImageWriter.queueInputImage()` 失败，本次捕获序列就无法构建。不能假定 CameraPipe 会自动重试普通拍照。
+取不到候选帧和重处理提交失败要分开看。前者走非重处理请求。后者已经构造了 `InputRequest`，若 `createReprocessCaptureRequest()` 创建构建器失败，或随后的 `ImageWriter.queueInputImage()` 失败，本次捕获序列就构建不出来。CameraPipe 会自动重试普通拍照这一点，别去指望。
 
 
 #### 候选帧也占用 stream buffer
@@ -735,7 +735,7 @@ cameraDevice.createReprocessCaptureRequest(totalCaptureResult)
 
 这类问题要按 [Camera 平台管线的逐 stream Buffer 方法](../../part2-performance/ch13-rendering-pipelines/10-camera-pipeline.md) 对每条流分别检查。预览正常只说明预览那一路没问题，ZSL 输出流和输入队列要单独检查。
 
-#### 应用条件、降级与日志证据
+#### 应用条件、降级与日志核对
 
 ##### 记录应用层条件
 
@@ -767,16 +767,15 @@ cameraDevice.createReprocessCaptureRequest(totalCaptureResult)
 CameraX 1.6.1 源码中可直接定位的诊断文本包括：
 
 - `Private reprocessing isn't supported`；
-- `Unable to find a supported size for ZSL`；
-- `Unable to find a supported size for ZSL`（源码中的判空分支，不能靠它排除输入尺寸异常）；
+- `Unable to find a supported size for ZSL`（源码中的判空分支，单凭它排除不了输入尺寸异常）；
 - `Selected ZSL size`；
 - `No such element`；
 - `Queuing image ... for reprocessing to ImageWriter`；
 - `Failed to create a ReprocessingCaptureRequest.Builder`。
 
-`Selected ZSL size` 只表示选出了尺寸，后面还要检查 JPEG 输出和配置会话。`No such element` 表示这次从空队列取帧，和选尺寸时 `maxBy` 可能抛出的异常发生在不同阶段。`Queuing image` 打印在调用 `queueInputImage()` 之前，之后还可能出现 `Failed to queue image`。看到前一条日志，不能算入队成功，更不能算拍照成功。
+`Selected ZSL size` 只表示选出了尺寸，后面还要检查 JPEG 输出和配置会话。`No such element` 表示这次从空队列取帧，和选尺寸时 `maxBy` 可能抛出的异常发生在不同阶段。`Queuing image` 打印在调用 `queueInputImage()` 之前，之后还可能出现 `Failed to queue image`。看到前一条日志，入队成功和拍照成功都还没有依据。
 
-#### CameraX 1.6.1 与 Android 17 的双版本边界
+#### CameraX 1.6.1 与 Android 17 的双版本对照
 
 | 版本 | 相关边界 |
 |---|---|
@@ -802,9 +801,9 @@ CameraX 是独立于 Android 系统发布的 Jetpack 库，同一台 Android 17 
 
 `QualitySelector.getSupportedQualities(cameraInfo)` 从 CameraX 1.3.0 起已弃用。1.6.1 的旧接口固定查询 SDR。普通录像用 `Recorder.getVideoCapabilities(cameraInfo).getSupportedQualities(DynamicRange.SDR)` 查询，返回的质量档位适用于单独运行 `VideoCapture` 或 `Preview + VideoCapture`。再绑定 `ImageCapture` 或 `ImageAnalysis` 时，组合仍可能不受支持。
 
-录 HDR 时，按目标动态范围重新查询。比如传入 `DynamicRange.HDR_UNSPECIFIED_10_BIT`，拿到的是所有匹配的 10 位 HDR 格式所支持档位的并集。列表里有 FHD，不代表每种格式都能录 FHD。选定具体格式后，再把防抖、效果和其他用例一起放进会话配置检查。
+录 HDR 时，按目标动态范围重新查询。比如传入 `DynamicRange.HDR_UNSPECIFIED_10_BIT`，拿到的是所有匹配的 10 位 HDR 格式所支持档位的并集。列表里有 FHD，说的是并集里有它，每种格式各自能录什么还要分开看。选定具体格式后，再把防抖、效果和其他用例一起放进会话配置检查。
 
-下面的选择器优先 1080p，其次 720p、SD，未命中列表时仅尝试低于 FHD 的质量；若不存在可用质量，应由产品处理不支持分支，不能悄悄回退到更高成本的 UHD。
+下面的选择器优先 1080p，其次 720p、SD，未命中列表时仅尝试低于 FHD 的质量；若不存在可用质量，应由产品处理不支持分支，别悄悄回退到更高成本的 UHD。
 
 ```kotlin
 val qualitySelector = QualitySelector.fromOrderedList(
@@ -836,10 +835,10 @@ val videoCapture = VideoCapture.withOutput(recorder)
 
 ### 7.3 高速录像与多路输出
 
-CameraX 1.6 的 `HighSpeedVideoSessionConfig` 已是稳定 API。先用 `Recorder.getHighSpeedVideoCapabilities(cameraInfo)` 查高速录像能力，返回 `null` 就不走高速模式。按所选质量构造高速会话配置，传给 `cameraInfo.getSupportedFrameRateRanges(sessionConfig)`，从返回的范围里选一个设到会话上。普通会话的帧率列表不能替代这次查询，绑定不支持的帧率范围会抛出 `IllegalArgumentException`。
+CameraX 1.6 的 `HighSpeedVideoSessionConfig` 已是稳定 API。先用 `Recorder.getHighSpeedVideoCapabilities(cameraInfo)` 查高速录像能力，返回 `null` 就不走高速模式。按所选质量构造高速会话配置，传给 `cameraInfo.getSupportedFrameRateRanges(sessionConfig)`，从返回的范围里选一个设到会话上。普通会话的帧率列表替代不了这次查询，绑定不支持的帧率范围会抛出 `IllegalArgumentException`。
 
 
-1.6.1 的高速会话只包含 `VideoCapture` 和可选的 `Preview`。不要给这两个用例单独设目标帧率，录像镜像要关闭。预览跟随录像分辨率，不能另设分辨率选择器、目标尺寸或宽高比；也不能按录像帧率考核预览。高速会话不支持 `ViewPort` 和 `CameraEffect`。
+1.6.1 的高速会话只包含 `VideoCapture` 和可选的 `Preview`。不要给这两个用例单独设目标帧率，录像镜像要关闭。预览跟随录像分辨率，分辨率选择器、目标尺寸和宽高比都不要再设，也别按录像帧率考核预览。高速会话不支持 `ViewPort` 和 `CameraEffect`。
 
 普通会话同时请求高帧率、4K、HDR、防抖、分析或效果时，先检查组合能否绑定，再看 sensor mode、ISP、内存带宽、编码器和热预算。产品降级顺序由业务定义，例如：
 
@@ -853,14 +852,14 @@ CameraX 1.6 的 `HighSpeedVideoSessionConfig` 已是稳定 API。先用 `Recorde
 
 ## 8. Extensions：把厂商算法当作独立工作模式
 
-夜景 Night（夜景）、HDR、背景虚化 Bokeh（背景虚化）、人像润饰 Face Retouch（人像润饰） 等 Extensions 会建立扩展会话，并调用设备厂商实现。它们可能使用多帧采集、额外中间缓冲区和后处理线程，延迟、内存与热表现要在扩展会话里单独测，普通 `ImageCapture` 的数据参照价值有限。
+Night（夜景）、HDR、Bokeh（背景虚化）、Face Retouch（人像润饰）等 Extensions 会建立扩展会话，并调用设备厂商实现。它们可能使用多帧采集、额外中间缓冲区和后处理线程，延迟、内存与热表现要在扩展会话里单独测，普通 `ImageCapture` 的数据参照价值有限。
 
-CameraX 1.6 的 `ExtensionSessionConfig` 已是稳定 API。先用 `ExtensionsManager.isExtensionAvailable()` 检查目标相机和模式，再构造配置。绑定时用例列表不能为空，通常用 `Preview + ImageCapture`。通过 `getCameraInfo(cameraSelector, sessionConfig)` 取得对应的 `CameraInfo`，再查询 `isSessionConfigSupported(sessionConfig)`。如果选择器和会话配置找不到匹配的相机，`getCameraInfo()` 会抛出 `IllegalArgumentException`。
+CameraX 1.6 的 `ExtensionSessionConfig` 已是稳定 API。我们先用 `ExtensionsManager.isExtensionAvailable()` 检查目标相机和模式，再构造配置。绑定时用例列表至少要有一项，通常用 `Preview + ImageCapture`。通过 `getCameraInfo(cameraSelector, sessionConfig)` 取得对应的 `CameraInfo`，再查询 `isSessionConfigSupported(sessionConfig)`。如果选择器和会话配置找不到匹配的相机，`getCameraInfo()` 会抛出 `IllegalArgumentException`。
 
-CameraX 1.6.1 的 `ExtensionSessionConfig` 不支持 `ImageAnalysis`，也不能为 `VideoCapture` 启用扩展。需要分析时，单独切回普通会话。1.7.0 已弃用 `ExtensionsManager.getExtensionEnabledCameraSelector()`，迁移时改用 `ExtensionSessionConfig`。
+CameraX 1.6.1 的 `ExtensionSessionConfig` 不支持 `ImageAnalysis`，`VideoCapture` 也不在可启用扩展的用例之内。需要分析时，单独切回普通会话。1.7.0 已弃用 `ExtensionsManager.getExtensionEnabledCameraSelector()`，迁移时改用 `ExtensionSessionConfig`。
 
 
-Android 17（API 37）起，Camera2 的 `CameraExtensionCharacteristics.isExtensionSupported(int)` 可以按相机 ID 查询已知的厂商自定义扩展模式，`getSupportedExtensions()` 不列出这类模式。一台设备支持某个模式，不能推到它的每个镜头上。需要的模式若无法用 CameraX 1.6.1 表达，再评估 Camera2。
+Android 17（API 37）起，Camera2 的 `CameraExtensionCharacteristics.isExtensionSupported(int)` 可以按相机 ID 查询已知的厂商自定义扩展模式，`getSupportedExtensions()` 不列出这类模式。一台设备支持某个模式，它的每个镜头还要分别查询。需要的模式如果 CameraX 1.6.1 表达不了，再评估 Camera2。
 
 我们记录 Extensions 测试时，至少包含：
 
@@ -881,7 +880,7 @@ ML Kit 集成通常运行在 `ImageAnalysis` 消费端，CameraEffect 或自研 
 - 逐帧 YUV → RGB 与 Bitmap 分配会增加 CPU、内存和 GC（垃圾回收） 压力；
 - 结果覆盖层若每帧触发复杂 UI 重绘，还会增加宿主窗口的帧耗时。
 
-如果从 1.6.1 升级到 1.7.0，想把 `ImageAnalysis` 的 `PRIVATE` 图像交给 GPU，先确认设备至少是 API 29，并用 `ImageAnalysis.getImageAnalysisCapabilities(cameraInfo).isOutputFormatSupported(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)` 查询支持情况。`ImageProxy.getHardwareBuffer()` 本身要求 API 28，返回值可以为空；这不降低 `PRIVATE` 输出对系统版本的要求。
+如果从 1.6.1 升级到 1.7.0，想把 `ImageAnalysis` 的 `PRIVATE` 图像交给 GPU，我们先确认设备至少是 API 29，并用 `ImageAnalysis.getImageAnalysisCapabilities(cameraInfo).isOutputFormatSupported(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)` 查询支持情况。`ImageProxy.getHardwareBuffer()` 本身要求 API 28，返回值可以为空；这不降低 `PRIVATE` 输出对系统版本的要求。
 
 这种格式的 `getPlanes()` 返回空数组。开启输出图像旋转会在构建用例时抛出 `IllegalArgumentException`，调用 `toBitmap()` 也会抛出该异常。等 GPU 停止访问后，先关闭每次取得的 `HardwareBuffer`，再关闭 `ImageProxy`。
 
@@ -904,7 +903,7 @@ ML Kit 集成通常运行在 `ImageAnalysis` 消费端，CameraEffect 或自研 
 
 降级要由状态机控制。按可获得的热状态和实测信号设置不同的升降级阈值与最短驻留时间，避免温度在阈值附近时反复重绑会话。只降低应用线程优先级，通常解决不了 ISP、GPU、编码器或 DDR 的热限制。
 
-从 API 29 起，普通应用可用 `PowerManager.addThermalStatusListener()` 监听系统热状态，测试结束后用 `removeThermalStatusListener()` 移除监听。热状态不等于具体传感器的温度。有些设备可能一直报告 `THERMAL_STATUS_NONE`，单凭这个值不能排除热限制。
+从 API 29 起，普通应用可用 `PowerManager.addThermalStatusListener()` 监听系统热状态，测试结束后用 `removeThermalStatusListener()` 移除监听。热状态和具体传感器的温度是两回事。有些设备可能一直报告 `THERMAL_STATUS_NONE`，单凭这个值，热限制排除不了。
 
 
 公共 kernel 的 dma-buf 与 dma-fence 源码，分别回答“设备间如何共享同一缓冲区”和“设备间如何表达工作完成”。相机 sensor、ISP、频率和带宽策略通常位于厂商驱动、固件与 HAL，所以缺少厂商轨迹时，我们不把 kernel 调度等待直接写成 ISP 结论。
@@ -937,14 +936,14 @@ CameraX 问题的基础采集通常包括：
 - thermal（热状态）、CPU / GPU / 内存频率：持续运行；
 - 应用 ATrace：用于标出页面动作、绑定、Analyzer、拍照与录制状态。
 
-FrameTimeline 从 Android 12 起可用，记录应用和 SurfaceFlinger 两侧的帧时间线。Perfetto 文档注明它尚不支持 `SurfaceView`。应用窗口没有 jank（卡顿帧），不能证明独立预览层没掉帧；还要关联相机输出与预览层的 present。`TextureView` 则要跟踪宿主 HWUI 如何采样纹理并提交窗口帧。
+FrameTimeline 从 Android 12 起可用，记录应用和 SurfaceFlinger 两侧的帧时间线。Perfetto 文档注明它尚不支持 `SurfaceView`。应用窗口没有 jank（卡顿帧），说明不了独立预览层没掉帧；还要关联相机输出与预览层的 present。`TextureView` 则要跟踪宿主 HWUI 如何采样纹理并提交窗口帧。
 
 <!-- gracker-diagram: a249-36-trace-correlation-tracks -->
 ![Perfetto按生产、消费者和显示关联](../../assets/diagrams/ch22/a249-36-trace-correlation-tracks.png)
 
 图：独立预览layer与应用窗口帧分开；以实际帧ID与时基映射关联。
 
-[15.14 Android Camera 性能与 Perfetto 分析](../../part3-tools/ch15-other-tools/14-camera-performance-analysis.md) 给出了 Android 17 的 Perfetto 配置、CameraService 打开相机阶段、输出流首缓冲区、请求延迟直方图与 ZSL 时间点拆分，采集配置可作起点，但必须按设备实际支持的 atrace 类别、数据源与权限校验；缺失的厂商 ISP/GPU/thermal 轨迹要标为不可见。
+[15.14 Android Camera 性能与 Perfetto 分析](../../part3-tools/ch15-other-tools/14-camera-performance-analysis.md) 给出了 Perfetto 配置、CameraService 打开相机阶段、输出流首缓冲区、请求延迟直方图与 ZSL 时间点拆分，采集配置可作起点，但必须按设备实际支持的 atrace 类别、数据源与权限校验；缺失的厂商 ISP/GPU/thermal 轨迹要标为不可见。
 
 ### 11.3 内存必须分域
 
@@ -956,7 +955,7 @@ FrameTimeline 从 Android 12 起可用，记录应用和 SurfaceFlinger 两侧�
 - GPU、ISP、codec 与厂商私有池；
 - ZSL、Extensions 和多帧算法的候选图像。
 
-进程 RSS（常驻物理内存）的增长，要经过归因才能对应到 `ImageAnalysis` 的队列大小。我们先确认未关闭的 `ImageProxy`、Bitmap 分配和 native heap，再结合 dma-buf、Surface 与厂商数据判断。 共享映射可能在多个进程中重复计入 RSS；唯一物理占用以去重后的数据为准。PRIVATE 格式的步长、对齐、压缩与多平面布局需按实际分配数据核实。
+进程 RSS（常驻物理内存）的增长，要经过归因才能对应到 `ImageAnalysis` 的队列大小。我们先确认未关闭的 `ImageProxy`、Bitmap 分配和 native heap，再结合 dma-buf、Surface 与厂商数据判断。共享映射可能在多个进程中重复计入 RSS；唯一物理占用以去重后的数据为准。PRIVATE 格式的步长、对齐、压缩与多平面布局需按实际分配数据核实。
 
 
 ## 12. CameraX、Camera2Interop 与 Camera2 的选择
@@ -972,9 +971,9 @@ FrameTimeline 从 Android 12 起可用，记录应用和 SurfaceFlinger 两侧�
 
 CameraX 1.6 的 CameraPipe 和稳定 `SessionConfig` 已经覆盖比旧版本更宽的高级配置范围，迁移到 Camera2 之前，我们先确认当前稳定版是否已有对应能力。
 
-### 12.2 Camera2Interop 的边界
+### 12.2 Camera2Interop 的适用范围
 
-CameraX 1.6.1 的 `Camera2Interop` 需要显式启用 `ExperimentalCamera2Interop`。通过 `Camera2Interop.Extender` 可以设置部分 `CaptureRequest` 选项，也可以用 `setSessionCaptureCallback()` 观察拍照请求和结果。回调里可以查询会话属性，但自行提交或停止请求、关闭会话、挂接新 Surface，都会让 CameraX 无法再保证会话状态。
+CameraX 1.6.1 的 `Camera2Interop` 需要显式启用 `ExperimentalCamera2Interop`。通过 `Camera2Interop.Extender` 可以设置部分 `CaptureRequest` 选项，也可以用 `setSessionCaptureCallback()` 观察拍照请求和结果。回调里可以查询会话属性，但自行提交或停止请求、关闭会话、挂接新 Surface，都会让 CameraX 保证不了会话状态。
 
 `setCaptureRequestOption()` 会覆盖 CameraX 为同一个键设置的值，可能干扰 `CameraControl` 和 3A。帧率、防抖等参数也要和特性组一起检查。设置成功只表示参数进入了配置，设备是否接受、效果如何，仍要对照 `CaptureResult` 和实测。
 
@@ -982,13 +981,13 @@ CameraX 1.6.1 的 `Camera2Interop` 需要显式启用 `ExperimentalCamera2Intero
 
 ### 12.3 需要 Camera2 的明确条件
 
-出现以下需求时再评估 Camera2：
+出现以下需求时，我们再评估 Camera2：
 
 - 精确创建 `OutputConfiguration`、输入 / reprocess 会话或物理相机输出；
 - 使用 Android 17 `updateOutputConfigurations()` 管理既有输出 Surface；
 - 指定 API 37 `RAW14` 或读取 CameraX 未暴露的格式；
 - 管理 vendor tag（厂商自定义相机元数据键）、厂商自定义 Extension 或细粒度手动曝光；
-- 使用 CameraX 无法表达的 Surface 组合、高速模式或请求序列；
+- 使用 CameraX 表达不了的 Surface 组合、高速模式或请求序列；
 - 已有轨迹证明瓶颈来自 CameraX 配置选择，且 Camera2 能给出不同的可支持配置。
 
 改用 Camera2，设备能力查询、生命周期、会话恢复、quirk 和错误处理就都交回应用维护。性能收益必须用相同 camera id、输出组合、分辨率、帧率、dynamic range、预热状态和首帧定义来对比。
@@ -1006,7 +1005,7 @@ CameraX 1.6.1 的 `Camera2Interop` 需要显式启用 `ExperimentalCamera2Intero
 6. 分别降低分析尺寸、录像质量或效果负载，每次只改一个变量；
 7. 采集 Perfetto，把 camera output、消费者和显示时间轴对齐；
 8. 复测长时间热稳定状态；
-9. CameraX 无法表达目标会话时，评估 Camera2；若怀疑瓶颈在 CameraX 的配置选择，先用相同配置做对照，再单独改变要比较的选项。
+9. CameraX 表达不了目标会话时，评估 Camera2；若怀疑瓶颈在 CameraX 的配置选择，先用相同配置做对照，再单独改变要比较的选项。
 
 排查结论要能回答三个问题：慢在哪一段、哪个持有方在等待、哪项配置改变了结果。“CameraX 慢”“设备差”或“HAL 卡住”这样的结论，指导不了任何修复。
 
