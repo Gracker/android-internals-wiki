@@ -7869,10 +7869,11 @@
       "summary": "> 发布时间: 2026-10-19T06:38:46.000Z > 原文链接: https://juejin.cn/post/7697910269141893147 hai\\_android 2026-10-19 1,235 阅读2分钟 Kotlin Flow 全栈进阶专栏：从入门源码到生产级Android响应式架构 只有被平台私钥签名的 APK，放到 /system/...",
       "chapter": "ch16",
       "processed_at": "2026-12-21T06:20:57.408537+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
+      "status": "quarantined",
       "score": 19,
       "target_path": "src/part2-performance/ch12-apk-network/02-netd-dnsresolver-network-diagnostics.md",
-      "route_confidence": 19,
+      "route_confidence": 0,
       "route_terms": [
         "app",
         "system",
@@ -7880,7 +7881,30 @@
         "kotlin",
         "aosp"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 19,
+      "quarantined_at": "2026-12-21T07:20:55+08:00",
+      "quarantined_run_id": "20261221-071558-a95a4c75",
+      "run_id": "20261221-071558-a95a4c75",
+      "quarantine_reason": "材料讲 APK 签名、预装和特权权限检查，没有提供 DNS 查询、网络选择或解析故障的证据。",
+      "routing_finding": {
+        "id": "finding-957d3270aa2d",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "系统应用打包教程误投到 12.2「netd 与 DnsResolver：DNS 解析性能和故障诊断」",
+        "details": "材料第 105–157 行用 dumpsys package 和 pm path 检查 UID、安装路径和电话状态权限。第 12.2 章第 296–314 行用 dumpsys connectivity 和 dumpsys dnsresolver 核对网络配置、上游统计和查询日志。两者检查的对象不同，材料也没有验证读取 resolver 状态所需的权限。",
+        "chapter": "src/part2-performance/ch12-apk-network/02-netd-dnsresolver-network-diagnostics.md",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-21-76979102-把AndroidApp打包成系统应用Syste.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261221-071558-a95a4c75",
+        "created_at": "2026-12-21T07:20:55+08:00"
+      }
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
