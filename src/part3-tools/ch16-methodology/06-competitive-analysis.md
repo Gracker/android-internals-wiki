@@ -4,8 +4,9 @@ chapter: '16.6'
 section: '16.6'
 status: finalized
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-26'
-last_verified_against: AOSP android-17.0.0_r1 ActivityManagerShellCommand / WaitResult / ActivityTaskSupervisor / ActivityMetricsLogger / ActivityRecord / FrameMetrics / FrameTimeline / PowerStatsService；固定 AndroidX Benchmark 1.4.1 Maven 源码；2026-10-26 Android Developers 与 Perfetto 官方文档。定点源码与宿主代码检查，非设备实测。
+last_verified: '2026-12-20'
+last_idle_audit_at: '2026-12-20T22:43:07+08:00'
+last_verified_against: AOSP android-17.0.0_r1 启动等待与绘制回报、Window / View / FrameMetrics、FrameTimeline、PowerStatsService 与 BatteryStatsService；AndroidX Benchmark 1.4.1 Maven 源码；2026-12-20 Android Developers、ART 和 Perfetto 官方文档。定点核对与宿主检查，非设备实测。
 confidence: high
 sources:
 - type: official
@@ -28,6 +29,24 @@ sources:
   path: frameworks/base/core/java/android/view/FrameMetrics.java
 - type: aosp
   path: frameworks/native/services/surfaceflinger/Scheduler/FrameTimeline.cpp
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/Window.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/View.java
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
+- type: official
+  path: https://developer.android.com/guide/app-bundle/app-bundle-format
+- type: official
+  path: https://developer.android.com/tools/bundletool
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar
 tags:
 - competitive-analysis
 - benchmark
@@ -75,7 +94,7 @@ related_chapters:
 
 **同场景**：使用用户可感知的起点、终点和成功条件。例如“从 Launcher 点击图标，到首个可操作 Feed 出现”，还要补上账号是否登录、缓存是否存在、广告是否展示、列表有多少项。两个产品的信息架构不同，页面名称对不上没关系，工作量和用户目标要相近。
 
-**同网络**：记录 Wi-Fi 或蜂窝网络、带宽、往返延迟、丢包、DNS（域名解析）、代理和服务端数据集。可控环境可以使用网络整形和固定响应；真实网络测试则交替执行 A/B（在同一条件下交替测试应用 A 和 B），并把网络时间单列。TLS 会话是否复用、内容是否命中 CDN 边缘缓存、服务端负载如何，这三样靠“连同一个 Wi-Fi”消不掉，要单独记录。
+**同网络**：记录 Wi-Fi 或蜂窝网络、带宽、往返延迟、丢包、DNS（域名解析）、代理和服务端数据集。可控环境可以使用网络整形和固定响应；在真实网络下，我们交替测试 A 和 B，单独记录网络耗时。TLS 会话是否复用、内容是否命中 CDN 边缘缓存、服务端负载如何，这三样靠“连同一个 Wi-Fi”消不掉，要单独记录。
 
 **同热状态**：记录环境条件、可用传感器、Thermal Service 状态和测试前的静置协议。执行顺序上我们用 ABBA（A1、B1、B2、A2）或预先随机化，可以减少一部分时间漂移。缓存、携带和非线性热效应能压到多低，则要靠静置协议和初态门控来约束，顺序本身管不到这一层。短路径违反预定义初态门控时，保留原因后重跑。
 
@@ -83,10 +102,10 @@ related_chapters:
 
 ### 测试前的设备准备
 
-我们把准备项写进机器可读的 run manifest，也就是每轮测试随结果保存的配置清单，避免依靠测试人员记忆：
+先确认两边用的都是非调试构建，别拿 debug 包去比商店版。我们把准备项写进机器可读的配置清单，随每轮测试结果一起保存：
 
 - 设备序列号、型号、build fingerprint（系统构建标识）、API level、安全补丁和刷新率；
-- App 的包名、versionName、完整 long versionCode、安装来源、签名摘要，以及 APK 和 split APK（按设备配置拆分的安装包）文件摘要；
+- App 的包名、versionName、完整 long versionCode、安装来源、签名摘要，以及 APK 和 split APK（按设备配置或功能模块拆分的安装包）的文件摘要；
 - 账号、地区、语言、主题、权限、实验开关和本地数据状态；
 - 电量、充电状态、节电/性能模式、亮度、音量、屏幕方向和网络参数；
 - ART（Android Runtime）编译策略，以及 Baseline Profile（随 App 发布的热点代码清单）是否保留。Cloud Profile（Google Play 根据线上数据生成的热点代码清单）是否保留同样要记录；
@@ -122,7 +141,11 @@ related_chapters:
 - **TTID（Time to Initial Display，首次画面显示时间）**：系统记录的、从启动到应用初始画面的时间。画面出来时，业务内容可能还没完成，画面也未必已经光学呈现、可以交互；
 - **TTFD（Time to Full Display，应用报告完整显示的时间）**：依赖 `reportFullyDrawn()` 声明，具体工具还可能取匹配帧完成的时间点；应用声明的那一刻，交互未必已经就绪。
 
-TTID 由系统记录，我们仍要核对实际启动的是哪个 Activity、入口和显示边界。TTFD 靠应用埋点，竞品有没有调用、调用位置是否等价，从外部未必看得出来；拿不到等价埋点时，TTFD 就退出横向排名，缺失记为缺失。这时手里还有可解释的 TTID，再用两侧等价的视觉/UI 成功断言补上“业务就绪”区间，分别标明工具、起点和终点。
+如果 TTID 和 TTFD 一样长，能说首帧出来就能操作了吗？在 Android 17 上，应用要是在系统检测到首帧之前就调用了 `reportFullyDrawn()`，`ActivityMetricsLogger` 会推迟报告，沿用窗口绘制耗时。两个数相同，也可能是应用报早了。
+
+还要看用什么工具测。Macrobenchmark 1.4.1 的 `timeToFullDisplayMs` 取包含这次调用或在它之后的第一帧渲染完成的时间作为终点，API 29 之前可能拿不到这个指标。
+
+我们会核对启动入口、实际启动的 Activity 和计入 TTID 的首帧。竞品有没有调用 `reportFullyDrawn()`、调用时页面处于什么状态，从外部未必看得出来。两边埋点不等价或无法确认时，TTFD 不参与排名，缺失值也不补。除了 TTID，再用两边相同的视觉或 UI 条件判断业务何时就绪，分别写明工具和计时起止点。
 
 ### adb am start -W 的原理与正确使用
 
@@ -142,27 +165,17 @@ adb shell am start -S -W \
   com.example.app/.MainActivity
 ```
 
-`-S` 在指定 Android 用户下对解析出的包执行 force-stop，再发起启动。停止和启动都成功、结果校验也符合预期，这一轮才算一个进程冷启动样本。文件页缓存、业务数据和服务端缓存，它都原样留着；首次安装、首次登录与冷数据另设场景。遇到后台重启、重定向或启动失败，就用原始输出和 Trace 排查。
+`-S` 在指定 Android 用户下对解析出的包执行 force-stop，再发起启动。停止和启动都成功，实际组件符合预期，`LaunchState` 也返回 `COLD`，才算一个进程冷启动样本。`-S` 不负责清空文件页缓存、业务数据或服务端缓存。要测首次安装、首次登录或冷数据，得另设场景。遇到后台重启、重定向或启动失败，就用原始输出和 Trace 排查。
 
-`android-17.0.0_r1` 上成功时，输出的形状大致如下；组件、耗时和 Intent 排版都是示意，仅作格式参考：
-
-```text
-Stopping: com.example.app
-Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER]
-                  cmp=com.example.app/.MainActivity }
-Status: ok
-LaunchState: COLD
-Activity: com.example.app/.MainActivity
-TotalTime: 1024
-WaitTime: 1038
-Complete
-```
+在 `android-17.0.0_r1` 上，先看 `Stopping:` 和 `Starting:` 指向哪个包、哪个 Intent，再核对 `Status: ok`、`LaunchState: COLD` 和 `Activity:` 后面的实际组件。保存 `TotalTime` 和 `WaitTime` 的原始毫秒值。末尾的 `Complete` 只表示 shell 已经输出完这组结果，不能单凭它判定冷启动成功。
 
 三个字段怎么读，以源码为准：
 
-- **LaunchState**：`WaitResult` 里有 `COLD`、`WARM`、`HOT`、`RELAUNCH` 和 `UNKNOWN` 几种。报告里保存原始状态和实际组件，同时检查 Status、警告和错误；预期 COLD 却对不上，就按预定义的失败协议处理。
-- **TotalTime**：在正常绘制跟踪路径中，就是跟踪起点到窗口绘制报告的毫秒延迟。它接近系统侧的 TTID，但各家工具给出的同名值未必都能互换。它可能缺失，也可能没有有效延迟；数据是否齐备、页面是否可操作，另看等价的业务断言。
+- **LaunchState**：Android 17 的 shell 会打印 `COLD`、`WARM`、`HOT` 或 `RELAUNCH`。其他值按 `UNKNOWN (数值)` 输出，例如 `UNKNOWN (0)`。保存原始状态和实际组件，同时检查 `Status`、警告和错误；预期 `COLD` 却对不上，就按预定义的失败规则处理。
+- **TotalTime**：在正常绘制跟踪路径中，就是跟踪起点到窗口绘制报告的毫秒延迟。它接近系统侧的 TTID，但各家工具给出的同名值未必都能互换。Android 17 的 shell 只在 `totalTime >= 0` 时打印这个字段。数据是否齐备、页面是否可操作，另看等价的业务断言。
 - **WaitTime**：shell 在调用附近用 `uptimeMillis()` 取差，覆盖选项准备、启动调用、等待与返回这一整段时间。计时从 `-S` 的 force-stop 和该路径 250 ms 等待之后才开始，也不含完整的 adb 传输。它适合诊断这段命令自身等了多久；WaitTime 减去 `TotalTime` 得到的差值里混着选项准备、调用与返回，归到某项业务开销上就归因错位了。
+
+遇到 `Status: ok`、`LaunchState: UNKNOWN (0)`、`TotalTime: 0`，先看有没有 “Activity not started” 警告。Android 17 的 [`ActivityStarter#waitResultIfNeeded()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityStarter.java) 在 Intent 交给栈顶实例时，或任务切到前台且目标 Activity 已可见并处于 `RESUMED` 状态时，直接把 `totalTime` 置零返回。这里没有等一次新的窗口绘制，不能把这个零当成一次极快的热启动。
 
 旧版本曾输出 `ThisTime`，Android 17 的 [`WaitResult.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/WaitResult.java) 已无该字段，[`ActivityManagerShellCommand.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java) 也不再打印它。所以解析脚本要按目标系统版本识别字段，遇到 `TotalTime` 缺失、负值或未知状态就不填零；原始输出保存下来，并把未启动、无有效跟踪与超时分开标注。
 
@@ -180,7 +193,7 @@ Complete
 
 ### 启动对比的注意事项
 
-**SplashScreen**：Android 12 起的系统启动画面可能先于应用内容帧出现，而 `TotalTime` 的完成点仍来自目标 Activity 的窗口绘制，所以它说明不了“页面数据可用”。报告里可以同时保留“启动画面出现”“应用首帧”“业务可操作”三个视觉时间点；后两者需要 Trace、视频或等价的 UI 状态检测。
+**SplashScreen**：从 Android 12 起，冷启动和温启动会有系统启动画面。自有应用如果还用单独的 Activity 展示旧启动页，用户可能接连看到两次启动画面，按[迁移指南](https://developer.android.com/guide/topics/ui/splash-screen/migrate)改用 `SplashScreen` API。对比时把“启动画面出现”“应用首帧”“业务可操作”分开记。正常跟踪下，`TotalTime` 计到目标 Activity 的窗口绘制报告。首页数据是否可用，还得结合 Trace、视频或等价的 UI 状态检测来判断。
 
 **编译状态**：Play 安装的包可能带 Baseline Profile，用一段时间后还可能积累 JIT（Just-In-Time，运行时即时编译）产物或 Cloud Profile。竞品对比先选一种协议并写进报告：
 
@@ -193,13 +206,13 @@ Complete
 adb shell cmd package compile -m speed -f com.example.app
 ```
 
-它偏离了用户从 Play 安装后的自然状态，报告里要把这种结果和“商店体验”分开标注。`speed-profile` 只按设备上已有的 profile 预编译热点代码；各 App 的 profile 是否存在、质量是否相近，我们并没有核验过，用它反而引入新的不一致。
+按 [ART 的编译过滤器定义](https://source.android.com/docs/core/runtime/configure#compiler_filters)，`speed` 对所有方法做预编译，不优化类加载。这和用户从 Play 安装后的自然状态有差别，报告里要把两种结果分开。`speed-profile` 则按 profile 预编译其中列出的方法，并优化所列类的加载。我们没有核验各个 App 有没有可用的 profile、质量是否相近。就算两边都指定了 `speed-profile`，也得分别检查它们覆盖了哪些启动路径，否则可能多引入一个变量。
 
 **窗口与显示状态**：锁屏、分屏、画中画、外接显示器、刷新率切换和系统转场都会改变启动路径，这些状态在轮与轮之间可能漂移，所以每轮开始前我们都校验一遍。
 
 ## 竞品流畅性对比
 
-平均 FPS（Frames Per Second，每秒帧数）会把停顿的位置和长度抹平，所以我们看流畅性时，除了这个平均值，还要看帧 deadline（每帧的完成时限）的命中情况、长尾帧、连续卡顿段、场景阶段和帧归属。加载中的临时界面、页面转场和稳定滑动，分开统计。
+平均 FPS（Frames Per Second，每秒帧数）会把停顿的位置和长度抹平，所以我们看流畅性时，除了这个平均值，还要看有多少帧赶上了 deadline（平台为每帧分配的完成时限），长尾帧和连续卡顿段出现在什么阶段、涉及哪个图层。加载中的临时界面、页面转场和稳定滑动，分开统计。
 
 ### 抓 Trace 对比帧耗时分布
 
@@ -212,7 +225,9 @@ Android 12 起，SurfaceFlinger（负责图层合成与呈现的系统服务）�
 - 目标包的 atrace events，也就是 App 通过 Android Trace 标记写入的事件；
 - 场景开始、结束和阶段切换标记。
 
-采集项选定之后，我们还要核对目标 Layer、Surface/Display token 的关联、完整的结束事件，以及有没有数据丢失。多 Layer 的帧各有归属，直接拼成一条“应用帧序列”会张冠李戴；SurfaceView、游戏、自定义 Surface 和设备/版本的覆盖情况，要实证确认。空帧集合只说明这一段没有采到帧，离“无卡顿”的结论还差得远。
+先找到目标 Layer，按 `cookie` 配对同一帧的开始和结束事件，再用 `SurfaceFrame.display_frame_token` 关联 `DisplayFrame.token`。同一帧画面可能合成了多个图层，把它们的记录首尾相接，会把不同图层的帧误当成应用连续绘制的帧。
+
+[Perfetto 的 FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline)明确标注不支持 `SurfaceView`。比如视频用 `SurfaceView` 播放，Trace 里能看到播放器控件的帧，也不能据此判断视频有没有卡顿。游戏和自定义 Surface 同样要在目标设备和系统版本上核对采集范围。找不到目标帧时，先查数据源、结束事件和丢包，别把空集合报成零卡顿。
 
 <!-- gracker-diagram: ch16-06-10-frametimeline-object-join -->
 ![从目标Layer关联Surface与Display](../../assets/diagrams/ch16/ch16-06-10-frametimeline-object-join.png)
@@ -225,9 +240,7 @@ Trace 时长要覆盖完整的操作路径：短动画可能几秒就够，长�
 
 ### 帧耗时分析的关键指标
 
-读帧耗时数据时，我们按下面几项分别看。
-
-**deadline（平台为每帧分配的完成时限） miss 率**：没有按时完成的帧所占的比例。先声明统计的是 App 完成、显示呈现还是工具 overrun——这三种条件和 jank type 各说各的事。然后给每一帧配上它自己匹配的 deadline：可变刷新率、App 对期望帧率的投票和 SurfaceFlinger 调度都会让相邻帧的预算不同，硬编码 60 Hz 的 16.6 ms 或 120 Hz 的 8.3 ms 会误判。
+**deadline miss 率**：没有按时完成的帧占有效帧的比例。先说清楚看的是 App 有没有按时画完、画面有没有按时呈现，还是工具算出的超时时长。例如 Macrobenchmark 的 `frameOverrunMs` 只在 API 31 及以上可用，正值表示超时，不能直接当作平台标记的卡顿类型。可变刷新率、App 对期望帧率的投票和 SurfaceFlinger 调度都可能改变相邻帧的预算。判断一帧有没有超时，用这帧对应的 deadline，别给所有帧套用 60 Hz 的 16.6 ms 或 120 Hz 的 8.3 ms。
 
 **P50/P90/P99**：分位数描述的是主体与长尾。统计对象必须写明是应用帧实际时长、预期时长、超出 deadline 的时长，还是帧间隔；对象一致，两组 P99 才有可比性。
 
@@ -239,14 +252,14 @@ Trace 时长要覆盖完整的操作路径：短动画可能几秒就够，长�
 
 ### FrameMetrics 能做什么
 
-`FrameMetrics` 从 API 24 提供 `Window` 帧的分阶段耗时，适合接在**我们自己控制的应用**里；未授权的竞品进程注入不了，所以它当不了任意竞品的线上采集方案。
+从 API 24 起，`FrameMetrics` 可以记录 `Window` 每帧各阶段的耗时。[窗口帧监听接口](https://developer.android.com/reference/android/view/Window#addOnFrameMetricsAvailableListener(android.view.Window.OnFrameMetricsAvailableListener,%20android.os.Handler))要求窗口使用硬件渲染。监听器得注册在目标窗口上，拿到竞品包名也没法直接订阅它的帧数据。
 
 即使双方都接入了同类 APM（Application Performance Monitoring，应用性能监控）系统，也要确认采样率、过滤规则、窗口范围和用户分群一致。
 
-下面的监听器用于自有应用记录总时长、deadline 和首绘标记。`DEADLINE` 从 API 31 才可用，因此示例显式保留旧系统的缺失值：
+下面是自有应用里的注册片段。`metricsHandler` 绑定到已启动的专用 `HandlerThread`，这是我们为了减少回调阻塞选的做法。`recordFrame` 只把数值放进有界队列。`DEADLINE` 从 API 31 才可用，旧系统保留缺失值：
 
 ```java
-activity.getWindow().addOnFrameMetricsAvailableListener(
+Window.OnFrameMetricsAvailableListener listener =
     (window, frameMetrics, dropCountSinceLastInvocation) -> {
         long totalDuration = frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION);
         long deadline = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -255,20 +268,25 @@ activity.getWindow().addOnFrameMetricsAvailableListener(
         boolean firstDraw =
                 frameMetrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 1L;
         recordFrame(totalDuration, deadline, firstDraw, dropCountSinceLastInvocation);
-    },
-    metricsHandler
-);
+    };
+activity.getWindow().addOnFrameMetricsAvailableListener(listener, metricsHandler);
 ```
 
-回调要交给一个已经启动的专用 `HandlerThread` 对应的 Handler，并在窗口生命周期结束时移除监听器、回收线程。`FrameMetrics` 对象每次都会被复用，所以本例立即提取原始数值。`recordFrame` 应只做轻量有界入队，延后处理只使用已提取的数值，原对象留给系统复用。`dropCountSinceLastInvocation` 是丢失的监听报告数，不是显示掉帧数，要和收到的报告、缺失一起保存。各指标单位为 ns，负值作为不可用保留。只有 total、deadline 均有效且 deadline 为正时才分类。API 26–30 的 deadline 缺失原样保留，填成固定刷新周期等于造数。
+保存 `listener`，停止采集时在原窗口上调用 `removeOnFrameMetricsAvailableListener(listener)`，再回收专用线程。Android 17 的 [`View` 按实例查找监听器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/View.java)，重新写一个相同的 lambda 不能替代原来的实例。
 
-平台的 [`FrameMetrics.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/FrameMetrics.java) 定义 `TOTAL_DURATION = INTENDED_VSYNC → FRAME_COMPLETED` 和 `DEADLINE = INTENDED_VSYNC → FRAME_DEADLINE`，源码注释用 `TOTAL_DURATION < DEADLINE` 表示按时完成，两者相等时按未命中处理。这里我们比较的只是该 Window 帧的生产时限。显示栈其他阶段有没有 jank、FrameTimeline 里的全部 jank 类型，要回到各自的数据里看。各阶段耗时可能互相重叠，逐项相加当总时长靠不住。`FIRST_DRAW_FRAME` 在动画卡顿统计中按预定义规则单列，并单独上报首绘。不同 Surface 的覆盖另外核对。
+回调里的 `FrameMetrics` 对象会复用，异步处理只用当场取出的值。`totalDuration` 和 `deadline` 的单位是 ns，`FIRST_DRAW_FRAME` 是 0/1 标记。回调太慢可能丢报告，`dropCountSinceLastInvocation` 记的是上次回调以来丢失的报告数，不能计入显示掉帧数。把它和收到的报告一起保存。
+
+耗时为负时保留为不可用。只有 `totalDuration` 非负且 `deadline` 为正时才判断是否按时完成。API 26–30 没有 `DEADLINE`，不要拿固定刷新周期补值。
+
+平台的 [`FrameMetrics.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/FrameMetrics.java) 定义 `TOTAL_DURATION = INTENDED_VSYNC → FRAME_COMPLETED` 和 `DEADLINE = INTENDED_VSYNC → FRAME_DEADLINE`，源码注释用 `TOTAL_DURATION < DEADLINE` 表示按时完成。我们按这个严格小于的条件统计，恰好相等的帧也算未命中。这条规则只用来判断 Window 帧是否赶上了应用的生产时限。显示栈其他阶段有没有 jank、FrameTimeline 里的全部 jank 类型，要回到各自的数据里看。各阶段耗时可能互相重叠，逐项相加当总时长靠不住。`FIRST_DRAW_FRAME` 在动画卡顿统计中按预定义规则单列，并单独上报首绘。不同 Surface 的覆盖另外核对。
 
 `dumpsys gfxinfo <package> framestats` 可以作为无侵入备选，但它主要反映 HWUI（Android 硬件加速界面渲染管线）窗口帧，输出字段随平台演进，覆盖面也不等同 FrameTimeline。解析器必须按 API 版本测试，并保留原始 dump 输出。
 
 ## 竞品包体积对比
 
-包体积对比，我们第一步先选定比较对象。“包有多大”至少对应四种东西：AAB（Android App Bundle，上传到应用商店的发布包）、单个 APK、某台设备实际收到的 base + split APK（按设备配置拆分交付的安装包）集合，以及压缩下载估算。对象选错，比出来的数字就没有意义：只拿竞品的 `base.apk` 对自家的 universal APK（含多种设备资源的通用包），就是对象错位。
+“包有多大”至少有四种答法：AAB（Android App Bundle，上传到应用商店的发布包）有多大、单个 APK 有多大、目标设备收到的 base 和所有 split APK 加起来有多大、压缩后预计下载多少字节。只拿竞品的 `base.apk` 对自家的 universal APK（包含多种设备资源的通用安装包），两边比的东西就不同。
+
+按 [App Bundle 的交付方式](https://developer.android.com/guide/app-bundle/app-bundle-format)，除了匹配设备的配置包，还要核对装了哪些功能模块。反过来，[`bundletool`](https://developer.android.com/tools/bundletool) 生成 universal APK 时，也只会合入声明了 `<dist:fusing dist:include="true"/>` 的功能模块。
 
 ### APK Analyzer 的使用
 
@@ -300,7 +318,7 @@ apkanalyzer -h apk compare --different-only app-a.apk app-b.apk
 
 **DEX**：大小受功能量、依赖、编译器、R8（Android 代码压缩与优化工具）配置、字符串、调试信息和压缩率共同影响。看到 DEX 大就断言代码质量差、或归因到 Kotlin/Java 的语言选择，都跳步了；它只说明上面某几项大。
 
-**Native libraries**：按 ABI 和压缩状态拆分。AAB 交付通常只向设备发送匹配的 ABI；universal APK（包含多种设备资源的通用安装包）则可能包含多套 `.so`。还要看调试符号是否剥离、库是否按内存页对齐，以及相同库是否在多个动态模块重复出现。
+**Native libraries**：按 ABI 和压缩状态拆分。Google Play 从 AAB 生成配置包时，通常只向设备发送匹配的 ABI；universal APK 则可能包含多套 `.so`。还要看调试符号是否剥离、库是否按内存页对齐，以及相同库是否在多个动态模块重复出现。
 
 **Resources 与 `resources.arsc`**：分别检查图片、字体、音视频、密度/语言变体和资源表。位图改成矢量图可能减小文件，也可能增加运行时栅格化（把矢量图转换成像素）成本，要结合场景判断。
 
@@ -314,7 +332,7 @@ apkanalyzer -h apk compare --different-only app-a.apk app-b.apk
 
 ### 误区一：只看单次数据就下结论
 
-单次结果只是观察记录，重复采样之后看的是差值分布和区间。样本再多，也救不回测试顺序、网络或热状态已经失控的轮次。报告里我们用“在本实验条件下，A 的配对中位数比 B 低 X ms，区间为……”这类可核查的表述。
+单次结果只是观察记录，重复采样之后看的是差值分布和区间。样本再多，也救不回测试顺序、网络或热状态已经失控的轮次。比如事先选了配对差值的中位数，就在每对样本里用 A 的耗时减去 B 的耗时，再报告这些差值的中位数和区间。这样读者知道负值表示 A 用时更短，也不会把它看成两组中位数之差。
 
 ### 误区二：不同量级的场景放在一起比
 
@@ -350,7 +368,14 @@ SoC（System on Chip，系统级芯片）、GPU 驱动、内存、存储、厂�
 6. **统一计算**：从原始文件生成帧集合、分位数、配对差值和区间，分析代码与原始数据一起版本化。
 7. **报告门禁**：缺版本、样本不足、状态不匹配、目标失败与必需证据缺失分别分类；不生成超出证据的排名。Trace 不是所有指标的共同有效性条件，应在合同里说明它用于计量、归因还是补充诊断。
 
-Macrobenchmark 适合自有应用，并提供 JSON 与逐轮 Perfetto 产物，但目标配置、启动入口、编译重置和测试工作负载仍需适配。当前官方指南要求 profileable；在固定的 1.4.1 源码里，`NOT-PROFILEABLE` 错误实际只在 API 29–30 且 `DeviceInfo.profileableEnforced` 时成立，API 31+ 的 app trace tag 已经不再以此为同一硬门槛。所以“竞品 manifest 改不了，Macrobenchmark 全线用不了”这个判断下早了，按实际库/API、权限和依赖逐项验收才是正路。需要时我们改用外部 UI Automator/adb 与 shell Perfetto，并记录覆盖限制。suppressErrors 只是把错误咽下去，条件并没有被满足。`FrameMetrics` 监听代码则需要可控制的目标进程。
+自有应用用 Macrobenchmark，可以拿到 JSON 结果和每次测量的 Perfetto Trace。换成竞品，我们先检查目标配置、启动入口、权限、依赖和测试负载。[官方指南](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)要求目标应用可供分析（`profileable`）。在 1.4.1 源码里，只有 API 29–30、`DeviceInfo.profileableEnforced` 为真且目标不允许 shell 分析时，才会触发 `NOT-PROFILEABLE`。从 API 31 起，app trace tag 不再要求这个标记。没报错也要检查 Trace 里有没有所需的事件，`suppressErrors` 不会补齐缺失的数据。
+
+有两个地方容易把准备好的状态弄丢：
+
+- **编译重置**：1.4.1 在 API 34 之前的非 root shell 下，如果需要重置编译状态，会卸载再安装目标包。API 34 起改用 `verify` 编译并清理 profile。要保留登录态，重置后先检查账号和本地数据；也可以自行控制编译，使用 `CompilationMode.Ignore` 跳过库的编译重置。
+- **冷启动**：`StartupMode.COLD` 会在 `setupBlock` 之后、`measureBlock` 之前结束目标进程，还会尝试清理内核页缓存。准备阶段只存在内存里的数据留不下来。需要保留进程、重建 Activity 时，用 `StartupMode.WARM`，结果和冷启动分开报。
+
+竞品无法满足测试条件时，我们改用外部 UI Automator/adb 与 shell Perfetto，并记录覆盖限制。`FrameMetrics` 监听仍需在目标进程内接入。
 
 `dumpsys gfxinfo` 若作为兼容路径，流水线应按 Android API 版本选择解析器，并用固定样本验证字段。遇到未知格式直接失败——静默填 0 会把错误带进结论。
 
@@ -365,18 +390,21 @@ Macrobenchmark 适合自有应用，并提供 JSON 与逐轮 Perfetto 产物，�
 
 ### 软件测量方案
 
-Battery Historian 已不再积极维护，但仍可把 batterystats（Android 系统累计的电池使用统计）里的 wake lock（唤醒锁）、job（系统调度任务）、alarm（定时唤醒事件）、网络和进程状态放到时间线上，帮我们解释行为。注意它展示的是组件何时活跃；组件消耗了多少能量，还要另行测量。
+Battery Historian 已不再积极维护。官方建议优先考虑系统 Trace、Macrobenchmark 功耗指标或 Power Profiler。已有的 batterystats（Android 系统累计的电池使用统计）仍可以用 Historian 分析。把 wake lock（唤醒锁）、job（系统调度任务）、alarm（定时事件）、网络和进程状态放到时间线上，能看到耗电时哪些组件在活动，不能从色条读出每个组件消耗了多少能量。
 
-下面的命令用于重置统计，并在执行场景后导出 bugreport（包含系统诊断信息的压缩包）：
+在开启 USB 调试的专用测试机上，先重置当前统计。执行完测试场景，再用第二条命令导出 bugreport（包含系统诊断信息的压缩包）：
 
 ```bash
 adb shell dumpsys batterystats --reset
 adb bugreport bugreport.zip
 ```
 
-重置会影响全设备统计，需在专用测试机执行。bugreport 可能包含账号、网络与系统日志，归档前按团队安全规范处理。
+重置会清除全设备当前的统计数据。要看应用逐个唤醒锁的获取和释放，还得在场景开始前启用详细历史记录。Android 17 的 [`BatteryStatsService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/BatteryStatsService.java) 支持 `adb shell dumpsys batterystats --enable full-wake-history`。详细事件容易写满历史缓冲区，只在短测时开启，测完恢复原设置。bugreport 可能包含账号、网络与系统日志，归档前按团队安全规范处理。
 
-截至 2026-10-26，官方 Macrobenchmark 指南仍把实验性 `PowerMetric` 的高精度 power/energy 采集列在 Pixel 6、Pixel 6 Pro 及后续实体设备的范围内，而且数值是系统级观测。可用与否，我们还要检查实际的库、API、powerstats rail 通道和采集结果。型号名只说明官方列出的范围，担保以这些检查为准。固定 1.4.1 的高精度支持检查读取的是 `dumpsys powerstats` 的 `ChannelId`。`Type.Battery` 走的是电荷变化这条路径，rail 能量与平均功率是另外的量，混算会出错。这些结果也都停留在系统级观测，竞品进程独占的能耗要用归因方法另算。
+AndroidX Benchmark 1.4.1 的 `PowerMetric` 是实验性 API，要求 API 29 及以上。它测的是整机，不能把差值全算到竞品进程头上。选哪种测法，要看设备能提供什么数据：
+
+- **功率和能量**：官方指南列出的高精度采集范围是 Pixel 6、Pixel 6 Pro 及后续实体设备。1.4.1 的 `deviceSupportsHighPrecisionTracking()` 检查 `dumpsys powerstats` 输出里有没有 `ChannelId`。有通道还得核对目标通道有没有样本，再分别报告平均功率和能量。
+- **电荷变化**：`Type.Battery` 检查初始电量是否至少为 50%，测量时尝试暂停充电，记录起止电荷量和差值（mAh）。这组数不能和硬件通道测到的能量混算。
 
 平台的 Power Stats 入口可从 [`PowerStatsService.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java) 继续追到设备 HAL（Hardware Abstraction Layer，硬件抽象层）；具体可用的 channel（能量测量通道）和 consumer（逻辑耗能单元）由硬件实现决定。
 
