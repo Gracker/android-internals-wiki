@@ -27065,6 +27065,86 @@
       "summary": "手动组合跟踪缺少启用步骤，Benchmark 参数未区分主名称与兼容名",
       "type": "source-accuracy",
       "updated_at": "2026-12-20T20:17:50.190802+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/07-view-compose-animation-shared-transition.md",
+      "close_note": "按 6.7.1 的 BaseLayer、L、LottieConfig 和 PerformanceTracker 补齐全局开关、空值、均值口径、生产环境禁用提示和表达式限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-220557-a7822ee9",
+      "created_at": "2026-12-20T22:14:19.376571+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-220557-a7822ee9",
+      "details": "6.7.1 的 BaseLayer.draw 把 L.endSection 返回值记入 PerformanceTracker；未开启 trace 时返回 0，模型未就绪时 tracker 可为空。",
+      "id": "aiw-22-7-lottie-layer-timing",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://repo.maven.apache.org/maven2/com/airbnb/android/lottie/6.7.1/lottie-6.7.1-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "Lottie 分层计时缺少追踪开关和生产环境限制",
+      "type": "source-boundary",
+      "updated_at": "2026-12-20T22:21:34.532146+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/07-view-compose-animation-shared-transition.md",
+      "close_note": "对照 ui-android、runtime 与 animation-core 1.12.0，区分帧广播、窗口暂停、时长缩放为零与离开组合；区分派生值重算和作用域重组。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-220557-a7822ee9",
+      "created_at": "2026-12-20T22:14:19.454815+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-220557-a7822ee9",
+      "details": "需对照标准 WindowRecomposer、Recomposer、InfiniteTransition 的分发和挂起条件，同时区分派生状态重算和读取方失效。",
+      "id": "aiw-22-7-compose-clock-lifecycle",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "仅凭还在组合就断定无限动画持续请求帧，忽略窗口生命周期和帧时钟暂停",
+      "type": "source-boundary",
+      "updated_at": "2026-12-20T22:21:34.613528+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/07-view-compose-animation-shared-transition.md",
+      "close_note": "按 Android 17 DrawFrameTask、Perfetto 和 Macrobenchmark 1.5.0 核对区间名、配对条件、超期公式与最终 present，补上组合跟踪条件及两种选择器写法。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-220557-a7822ee9",
+      "created_at": "2026-12-20T22:14:19.534755+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-220557-a7822ee9",
+      "details": "frameCount 来自配对成功的记录。区分 API 29–30 与 31+ 及 Android 17 DrawFrames 实际名称，补足组合跟踪前提。",
+      "id": "aiw-22-7-frame-sample-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "帧样本数、截止时间与最终显示口径不清，部分工具缺少适用条件",
+      "type": "source-boundary",
+      "updated_at": "2026-12-20T22:21:34.690768+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/07-view-compose-animation-shared-transition.md",
+      "close_note": "核对 Android 17 清单默认值和 Activity 覆盖，区分 API 34 的进度回调与系统动画；按 Activity Compose 1.12.0 说明启用时序、优先级与取消。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-220557-a7822ee9",
+      "created_at": "2026-12-20T22:14:19.610585+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-220557-a7822ee9",
+      "details": "区分 API 34 连续进度、系统动画、目标 SDK 默认值及处理器优先级。核对 Android 17 清单解析和 AndroidX 回调警告。",
+      "id": "aiw-22-7-predictive-back-dispatch",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/kotlin/androidx/activity/compose/PredictiveBackHandler.composable"
+      ],
+      "status": "fixed",
+      "summary": "预测性返回缺少连续进度门槛和同帧禁用竞态，清单默认值不够明确",
+      "type": "source-boundary",
+      "updated_at": "2026-12-20T22:21:34.766447+08:00"
     }
   ],
   "schema_version": 1
