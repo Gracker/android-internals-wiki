@@ -26506,7 +26506,7 @@
     },
     {
       "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
-      "close_note": "区分清单配置和运行时检查。<profileable> 从 API 29 引入，android:enabled 从 API 30 引入。AndroidX Benchmark 1.2.0、1.5.0 的 Macrobenchmark 只在 API 29、30 且非 eng/userdebug 时检查被测包是否允许 shell 分析。补充最终 APK 清单排查方法，保留 debuggable 独立检查。",
+      "close_note": "已对照 AndroidX Benchmark 1.2.0、1.5.0 的 Macrobenchmark.kt、DeviceInfo.kt 与 Android 17 清单解析源码。<profileable> 自 API 29 引入，android:enabled 自 API 30 引入。两个版本的 NOT-PROFILEABLE 仅在 API 29、30 且非 eng/userdebug 时检查；debuggable 单独检查。已核对最终 APK 清单排查说明与引用。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261220-120557-4b098215",
       "created_at": "2026-12-20T10:31:32.455905+08:00",
@@ -26522,10 +26522,10 @@
         "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.2.0/benchmark-macro-1.2.0-sources.jar",
         "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.2.0/benchmark-common-1.2.0-sources.jar"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "被测包配置没有交代 profileable 的最低 API，容易把推荐配置误读为所有系统都执行同一项检查。",
       "type": "version-boundary",
-      "updated_at": "2026-12-20T12:14:17.608732+08:00"
+      "updated_at": "2026-12-20T12:27:29.311940+08:00"
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/18-camerax-rendering.md",
