@@ -173,7 +173,7 @@ Macrobenchmark 的目标应用要尽量接近 release：
 4. 超出门控条件时暂停并冷却，样本标记为环境无效；
 5. 保存每次运行的起止热状态与冷却时间。
 
-在 Android 17 上，`cmd thermalservice override-status` 让 `ThermalManagerService` 覆盖对外报告的热状态。状态变化时，监听者会收到通知，上层策略可能随之调整。这个命令没有改写传感器读数，也没有关闭 Thermal HAL、内核或厂商的温控。即使报告的状态正常，设备仍可能在降频。
+`cmd thermalservice override-status` 让 `ThermalManagerService` 覆盖对外报告的热状态。状态变化时，监听者会收到通知，上层策略可能随之调整。这个命令改的只是对外报告的状态，传感器读数照旧，Thermal HAL、内核和厂商的温控也都还在工作。即使报告的状态正常，设备仍可能在降频。
 
 测试回调后执行 `cmd thermalservice reset`，再看 `dumpsys thermalservice` 的 `IsStatusOverride` 是否为 `false`。这只能确认覆盖已经解除。要判断设备能否继续测，还得对照温度、频率和冷机基线；热余量（headroom）预测有独立的采样和计算路径。
 
@@ -206,7 +206,7 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 60 Hz、90 Hz、120 Hz 和动态刷新率对应不同的 deadline（帧完成时限）。所以比较性能回归时，我们要固定同一显示策略，至少也要记录每帧的实际 deadline。`DisplayModeDirector` 汇总设置、功耗和热状态等 mode votes（模式约束投票），应用帧率请求还会参与显示栈后续策略；写入了 `peak_refresh_rate` 和 `min_refresh_rate`，厂商也未必采用我们指定的模式。
 
-改设置前先保存原值，改完用 `dumpsys display` 核对实际显示模式。Android 12（API 31）起，还可以在 Perfetto 的 expected FrameTimeline（系统期望帧时间线）上查看应用各帧的时限。帧预算不能代替面板模式读数。报告里同时记下请求模式和实测模式，确认符合约定后再比较。
+改设置前先保存原值，改完用 `dumpsys display` 核对实际显示模式。Android 12（API 31）起，还可以在 Perfetto 的 expected FrameTimeline（系统期望帧时间线）上查看应用各帧的时限。帧预算只给出时限，面板模式仍以读数为准。报告里我们同时记下请求模式和实测模式，确认符合约定后再比较。
 
 亮度、自动亮度、主题和显示内容同样要保持一致。OLED 上切换深浅主题既改变显示功耗，也改变被测 UI，为散热把生产场景换成另一套主题不可取。测动画或转场时保留发布配置的 animation scale（动画时长缩放）；系统动画一关，被测路径就变了。
 
@@ -237,13 +237,15 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 - 记录 `top`、I/O、thermal 和异常系统任务作为数据质量的依据；
 - 所有变更都有 tear-down（测试后的恢复动作），设备重启后重新验收状态。
 
-Android 17 的 `adb shell am kill-all` 以 `CACHED_APP_MIN_ADJ` 为进程筛选门槛。它不会让设备上所有系统服务、前台服务和维护工作都停下来。要判断还有哪些任务在抢 CPU 或做 I/O，得看测试时段的任务记录和系统 trace。
+`adb shell am kill-all` 以 `CACHED_APP_MIN_ADJ` 为进程筛选门槛，设备上的系统服务、前台服务和维护工作未必都会停下来。要判断还有哪些任务在抢 CPU 或做 I/O，得看测试时段的任务记录和系统 trace。
 
 ### AndroidX SideEffectRunListener
 
 启用 `SideEffectRunListener` 前，先看测试 APK 里打进了哪个类。官方参数页示例用的是 `androidx.benchmark.junit4.SideEffectRunListener`，这个类在 1.4.1 的 `benchmark-junit4` 制品里。只引入 `benchmark-macro-junit4:1.4.1` 时，用该制品自带的 `androidx.benchmark.macro.junit4.SideEffectRunListener`。这两个类都供插桩参数按名称加载，升级时要重新核对。
 
-两个实现都把工作交给 `DisablePackages` 和 `DisableDexOpt`。前者按名单执行 `force-stop` 和 `disable-user`，结束时对名单执行 `enable`。名单里包括 Play services 和 Google 输入法，如果登录或输入依赖它们，先别启用这个监听器。后者从 API 24 起尝试依次取消后台 dexopt、暂停调度，结束时再启用调度。库发出了命令，不代表每个系统版本都支持这些选项。
+两个实现都把工作交给 `DisablePackages` 和 `DisableDexOpt`。前者按名单执行 `force-stop` 和 `disable-user`，结束时对名单执行 `enable`。名单里包括 Play services 和 Google 输入法，如果登录或输入依赖它们，先别启用这个监听器。
+
+后者 `DisableDexOpt` 从 API 24 起尝试依次取消后台 dexopt、暂停调度，结束时再启用调度。库发出了命令，各系统版本未必都支持这些选项。
 
 例如，使用 `benchmark-macro-junit4:1.4.1` 的模块可以这样注册监听器：
 
@@ -252,7 +254,7 @@ Android 17 的 `adb shell am kill-all` 以 `CACHED_APP_MIN_ADJ` 为进程筛选�
   -Pandroid.testInstrumentationRunnerArguments.listener=androidx.benchmark.macro.junit4.SideEffectRunListener
 ```
 
-Gradle 任务名随模块和构建变体变化。CI 要保存命令、版本和日志，在 logcat 中查 `SideEffectRunListener#onTestRunStarted` 和 `SideEffectRunListener#onTestRunFinished`，再核对包和任务的实际状态。结束回调只管重新启用，并不恢复原值；测试进程被杀时，回调还可能根本没执行。让外层脚本按测试前记录或设备池协议恢复并复验，别把原本禁用的包留在启用状态。
+Gradle 任务名随模块和构建变体变化。CI 要保存命令、版本和日志，在 logcat 中查 `SideEffectRunListener#onTestRunStarted` 和 `SideEffectRunListener#onTestRunFinished`，再核对包和任务的实际状态。结束回调只管重新启用，原值的恢复留给外层脚本：测试进程被杀时，回调可能没来得及执行。所以让外层脚本按测试前记录或设备池协议恢复并复验，原本禁用的包要回到禁用状态。
 
 ### 后台 dexopt 的手动控制
 
@@ -264,11 +266,11 @@ Gradle 任务名随模块和构建变体变化。CI 要保存命令、版本和�
 | 暂停 JobScheduler 启动 | <code>adb shell pm bg-dexopt-job --disable</code> | 取消已由 JobScheduler（系统任务调度器）启动的任务，并停止后续调度 |
 | 恢复调度 | <code>adb shell pm bg-dexopt-job --enable</code> | 请求重新调度后台 dexopt，不等于立即执行 |
 
-`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。即便没有任务在运行，`--cancel` 也可能打印 `Background dexopt job cancelled`。这行回执不能证明后台负载已经消失。先复查任务记录和 trace，别用不带选项的 `pm bg-dexopt-job` 查状态：它会启动任务并等待结束。
+`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。即便没有任务在运行，`--cancel` 也可能打印 `Background dexopt job cancelled`。单凭这行回执，判断不了后台负载是否已经消失，先复查任务记录和 trace。不带选项的 `pm bg-dexopt-job` 会启动任务并等待结束，查状态时避开它。
 
 `--disable` 只管 JobScheduler 调度的任务，挡不住 shell 或系统通过其他路径启动任务；`system_server` 退出后，禁用状态也会丢失。脚本要记录初态，在外层 `finally` 或 `trap` 中按初态恢复，原本应当启用才执行 `--enable`。
 
-在 Android 17 源码里，从 `PackageManagerShellCommand` 的 `ART_SERVICE_COMMANDS` 跟到 `ArtShellCommand` 看参数分发，再查 `ArtManagerLocal`、`BackgroundDexoptJob` 和 `BackgroundDexoptJobService` 的调度与取消逻辑。旧版 `BackgroundDexOptService` 不能用来解释这条路径。
+在 Android 17 源码里，从 `PackageManagerShellCommand` 的 `ART_SERVICE_COMMANDS` 跟到 `ArtShellCommand` 看参数分发，再查 `ArtManagerLocal`、`BackgroundDexoptJob` 和 `BackgroundDexoptJobService` 的调度与取消逻辑。解释这条路径，依据就是上面这几个类；旧版 `BackgroundDexOptService` 不在其列。
 
 
 ### 锁频的适用范围
@@ -305,7 +307,7 @@ Microbenchmark 的 `AndroidBenchmarkRunner` 在常规测量时启动全屏的 `I
 <!-- gracker-diagram: ch16-05-08-sampling-hierarchy -->
 ![独立运行、迭代与帧不是同一层](../../assets/diagrams/ch16/ch16-05-08-sampling-hierarchy.png)
 
-图：十次启动的 P90 只描述这十次启动。一次 CI 任务里可以有多次迭代，一次滑动又会产生多帧。多采几帧不能替代多次独立运行。
+图：十次启动的 P90 只描述这十次启动。一次 CI 任务里可以有多次迭代，一次滑动又会产生多帧。独立样本靠多跑几个独立任务来增加，多采几帧只是多了迭代内的帧。
 
 ### Macrobenchmark 两类指标的聚合方式
 
@@ -323,7 +325,7 @@ Microbenchmark 的 `AndroidBenchmarkRunner` 在常规测量时启动全屏的 `I
 1.4.1 对匹配成功的帧这样计时，先按纳秒相减，再换算成毫秒：
 
 - `frameDurationCpuMs`：从 UI 线程帧开始到 RenderThread 帧结束的经过时间，包含等待。把两个线程在 CPU 上实际运行的时间加起来，算不出这个值。
-- `frameOverrunMs`：取 actual 帧和 RenderThread 帧两个结束时刻中较晚的一个，减去 expected 帧的结束时刻。它能告诉我们超了多久，不能单凭它把原因归到应用、GPU 或 SurfaceFlinger。
+- `frameOverrunMs`：取 actual 帧和 RenderThread 帧两个结束时刻中较晚的一个，减去 expected 帧的结束时刻。它能告诉我们超了多久；超时的原因在应用、GPU 还是 SurfaceFlinger，单凭它判断不了。
 
 <!-- gracker-diagram: ch16-05-09-metric-aggregation -->
 ![启动迭代与帧样本池的区别](../../assets/diagrams/ch16/ch16-05-09-metric-aggregation.png)
@@ -438,7 +440,7 @@ fun coldStartupWithRequiredBaselineProfile() {
 <!-- gracker-diagram: ch16-05-15-invalid-failed-slow-samples -->
 ![无效环境、目标失败与有效慢样本](../../assets/diagrams/ch16/ch16-05-15-invalid-failed-slow-samples.png)
 
-图：先按预定义规则区分环境无效、目标失败和有效慢值，再决定统计、阻断与补证。 崩溃或错误页记为目标失败，判通过时要把它们算在内；缺失不填零，排除数量和原始记录都需保留。
+图：先按预定义规则区分环境无效、目标失败和有效慢值，再决定统计、阻断与补证。崩溃或错误页记为目标失败，判通过时要把它们算在内；缺失的样本保持缺失，排除数量和原始记录都需保留。
 
 ## 性能基线与回归检测
 
@@ -466,7 +468,7 @@ fun coldStartupWithRequiredBaselineProfile() {
 <!-- gracker-diagram: ch16-05-16-paired-versioned-baseline -->
 ![版本化基线与同机交错对照](../../assets/diagrams/ch16/ch16-05-16-paired-versioned-baseline.png)
 
-图：基线绑定构建、状态、工具和协议，在同机block中交错或随机运行基线与候选。 A/B/B/A是控制漂移的示例；它不自动消除所有热、缓存、网络和顺序效应。
+图：基线绑定构建、状态、工具和协议，在同机 block 中交错或随机运行基线与候选。A/B/B/A 是控制漂移的示例；它不自动消除所有热、缓存、网络和顺序效应。
 
 ### 阈值来自 SLO 与噪声下限
 
@@ -573,13 +575,13 @@ Gradle 会把额外测试输出复制到 `build/outputs/connected_android_test_a
 | Firebase Test Lab 真机 | 设备覆盖、周期性趋势；先量化共享环境噪声 |
 | 模拟器 / GMD | 安装、导航和断言的冒烟测试；验证产物时另跑开启输出的用例 |
 
-只想确认能不能进首页，可以设 `androidx.benchmark.dryRunMode.enable=true`。在 1.4.1 中，Macrobenchmark 只做一次正式测量，默认跳过编译准备，且不写 `*-benchmarkData.json`。因此，即使用例里写了 `Require`，快速模式按默认参数跑通也不能证明 Baseline Profile 安装成功。验收 JSON 和 trace 归档时，关闭快速模式、开启输出，另跑一次。模拟器和快速模式的结果都不进性能基线。
+只想确认用例能否进首页，可以设 `androidx.benchmark.dryRunMode.enable=true`。在 1.4.1 中，Macrobenchmark 只做一次正式测量，默认跳过编译准备，且不写 `*-benchmarkData.json`。因此，即使用例里写了 `Require`，快速模式按默认参数跑通，也证明不了 Baseline Profile 已经安装成功。验收 JSON 和 trace 归档时，我们关闭快速模式、开启输出，另跑一次。模拟器和快速模式的结果都留在性能基线之外。
 
 ### suppressErrors 的使用限制
 
-`androidx.benchmark.suppressErrors` 可以把 `DEBUGGABLE`、`LOW-BATTERY`、`EMULATOR`、`NOT-PROFILEABLE` 等错误降为警告。1.4.1 在启用 profileable 检查的 API 29、30 设备上才会报 `NOT-PROFILEABLE`。不要因为其他版本没报错，就认定所需的 trace 数据一定齐全。
+`androidx.benchmark.suppressErrors` 可以把 `DEBUGGABLE`、`LOW-BATTERY`、`EMULATOR`、`NOT-PROFILEABLE` 等错误降为警告。1.4.1 在启用 profileable 检查的 API 29、30 设备上才会报 `NOT-PROFILEABLE`。其他版本没报错时，所需的 trace 数据是否齐全，我们仍要单独核对。
 
-1.4.1 已把 `METHOD-TRACING-ENABLED` 当作警告处理，`DEVICE-TRACING-MISCONFIGURED` 则不能靠这个参数压掉。开启方法跟踪会影响执行速度，跟踪阶段的数据不能与未开启时直接比较。正式回归测试要修复环境，只有特意研究低电量表现时才考虑放宽电量检查。
+1.4.1 已把 `METHOD-TRACING-ENABLED` 当作警告处理，`DEVICE-TRACING-MISCONFIGURED` 则在这个参数的作用范围之外。开启方法跟踪会影响执行速度，跟踪阶段的数据要和未开启时的数据分开看。正式回归测试要修复环境，只有特意研究低电量表现时才考虑放宽电量检查。
 
 CI 要避免同一设备并发测试，定期用固定工作负载检查设备漂移。更换设备、电池老化、系统更新或升级 Benchmark 后，重新估计噪声。
 
@@ -590,7 +592,7 @@ CI 要避免同一设备并发测试，定期用固定工作负载检查设备�
 - `metrics` 保存单值指标的 `minimum`、`maximum`、`median` 和一维 `runs`。合并时，库先取所有迭代中出现过的单值指标名的并集，再跳过指标名不全的迭代。比如只有部分启动报出了 TTFD，缺 TTFD 的那次启动即使有 TTID，它的 TTID 也不会进入 `runs`。如果所有迭代都没有 TTFD，结果里就没有这个字段。
 - `sampledMetrics` 用二维 `runs` 保留每轮的样本数组，按所有帧合并后的分布计算 `P50`、`P90`、`P95`、`P99`。某个采样指标只在部分迭代出现时，合并会报错。
 
-所以，先对照 `repeatIterations` 和实际样本数。如果启动次数对不上，在 logcat 里搜 `Skipping results from iter`，按迭代编号回查 trace。跳过一轮后，别再按数组下标把数值和 trace 一一配对。估计不确定性时，还要区分独立任务、任务内的迭代和迭代内的帧，不能把相邻帧当作独立重复。解析器还应：
+所以，我们先对照 `repeatIterations` 和实际样本数。如果启动次数对不上，在 logcat 里搜 `Skipping results from iter`，按迭代编号回查 trace。跳过一轮后，数值和 trace 的配对就按迭代编号来，别再按数组下标一一对应。估计不确定性时，还要区分独立任务、任务内的迭代和迭代内的帧：独立重复按前两层来数，相邻帧留在第三层里。解析器还应：
 
 - 校验 schema（字段结构及版本约定）和 Benchmark 版本；
 - 保留 `runs`，不只保存 median；
@@ -620,17 +622,17 @@ Firebase 的 Android 自定义代码跟踪指南给出了以下约束：
 - attribute name 最长 32 个字符，只允许 `A-Z`、`a-z`、`_`，不含空格或首尾空白，首字符要避开下划线；
 - 每条 trace 最多 5 个 custom attributes（自定义属性），不得包含可识别个人的信息。
 
-排查名称问题时，注意两份官方文档的差异。故障排查页把 trace 和 metric 名称上限都写成了 32 个字符。Android 的 `firebase-perf:23.0.2` 对这两类名称都按 100 校验，与自定义代码跟踪指南一致。属性名则不同：这个版本的客户端允许最长 40 个字符，首位必须是英文字母，后续还允许数字和下划线，但不能以 `firebase_`、`google_` 或 `ga_` 开头。我们按指南把属性名限制在 32 个字符内，只用英文字母和下划线，并避开这些保留前缀。客户端接受不等于服务端一定收录。
+排查名称问题时，注意两份官方文档的差异。故障排查页把 trace 和 metric 名称上限都写成了 32 个字符。Android 的 `firebase-perf:23.0.2` 对这两类名称都按 100 校验，与自定义代码跟踪指南一致。属性名则不同：这个版本的客户端允许最长 40 个字符，首位必须是英文字母，后续还允许数字和下划线，开头则要避开 `firebase_`、`google_` 或 `ga_`。我们按指南把属性名限制在 32 个字符内，只用英文字母和下划线，并避开这些保留前缀。客户端接受了，服务端未必收录。
 
-一条 trace 在控制台里找不到，先查有没有按顺序开始和结束，再查名称和采集配置。设备端限流、动态采样和服务端限流都会影响样本量。不要逐帧创建 trace，频繁埋点会增加开销，也不能保证每帧都有记录。
+一条 trace 在控制台里找不到，我们先查有没有按顺序开始和结束，再查名称和采集配置。设备端限流、动态采样和服务端限流都会影响样本量。不要逐帧创建 trace，频繁埋点会增加开销，每帧也未必都有记录。
 
 FPM 可以按版本、设备、国家等维度筛选。它的 session 时间线展示同一次应用会话里采集到的事件，要查线程调度还得看 Perfetto 系统时间线。
 
 ### 延迟与报警
 
-Android Performance Monitoring SDK 19.0.10 起（对应 Firebase Android BoM 26.1.0 起）支持近实时处理。数据通常在采集后几分钟内显示在控制台，这不是上传或告警时限。首次检测、离线、批量上传和服务故障都可能带来额外延迟。
+Android Performance Monitoring SDK 19.0.10 起（对应 Firebase Android BoM 26.1.0 起）支持近实时处理。数据通常在采集后几分钟内显示在控制台，这里说的是控制台上的可见延迟，上传和告警的时限另算。首次检测、离线、批量上传和服务故障都可能带来额外延迟。
 
-不兼容近实时处理的旧 SDK，数据可能晚约 36 小时才显示。如果刚发布的版本升级了 SDK，先看新旧版本各有多少数据已经到达，再比较同一时间窗内的趋势。报告里要写明数据新鲜度、覆盖范围和 SDK 组成。
+不兼容近实时处理的旧 SDK，数据可能晚约 36 小时才显示。如果刚发布的版本升级了 SDK，我们先看新旧版本各有多少数据已经到达，再比较同一时间窗内的趋势。报告里要写明数据新鲜度、覆盖范围和 SDK 组成。
 
 
 ### 与其他数据源的分工
@@ -657,11 +659,13 @@ Macrobenchmark 为每个 measured iteration 生成独立 Perfetto trace，我们
 - I/O 与 ART：`dex2oat`（ART 的 DEX 编译工具）、JIT、GC、文件系统和 Binder（Android 跨进程调用机制）；
 - 测试动作：用测试日志和业务断言核对控件是否出现，再对照 trace 检查滚动区间。
 
-复核 TTID 和 TTFD，先找起点。1.4.1 在 API 29 起取目标 `launching` 之前最后一个 `MetricsLogger:launchObserverNotifyIntentStarted` 的起点。在更早的系统上，冷启动和温启动从 `launching` 算起，热启动用 `activityResume` 的起点估算。跨版本比较时要标明这个差别。
+复核 TTID 和 TTFD，我们先找起点。1.4.1 在 API 29 起取目标 `launching` 之前最后一个 `MetricsLogger:launchObserverNotifyIntentStarted` 的起点。在更早的系统上，冷启动和温启动从 `launching` 算起，热启动用 `activityResume` 的起点估算。跨版本比较时要标明这个差别。
 
-TTID 看首个匹配帧的 RenderThread 结束时刻。TTFD 还要找到 `reportFullyDrawn()` 对应的信号，取包含该信号或在其后出现的首个匹配帧的 RenderThread 结束时刻。Compose 页面可以用 `ReportDrawnWhen` 等接口按内容状态发出信号。API 29 以前可能取不到 TTFD；即使在较新的系统上，缺少关键 slice 也可能导致指标缺失或匹配失败。缺失不能补零，页面是否可交互仍要单独断言。
+TTID 看首个匹配帧的 RenderThread 结束时刻。TTFD 还要找到 `reportFullyDrawn()` 对应的信号，取包含该信号或在其后出现的首个匹配帧的 RenderThread 结束时刻。Compose 页面可以用 `ReportDrawnWhen` 等接口按内容状态发出信号。API 29 以前可能取不到 TTFD；即使在较新的系统上，缺少关键 slice 也可能导致指标缺失或匹配失败。缺失的指标保持缺失，页面是否可交互仍要单独断言。
 
-在 API 31 及以上，先看目标图层的 expected 和 actual FrameTimeline，用帧标识对照 `doFrame` 和 RenderThread，再查 GPU、同步栅栏和 SurfaceFlinger。1.4.1 会过滤未结束的 slice 和重同步记录，匹配不全的帧也可能不进样本池。Perfetto 文档还注明 FrameTimeline 不支持 `SurfaceView`，别把宿主窗口的帧当作视频或游戏画面的全部帧。动态刷新下，每帧的时限可能不同，不能拿 `DrawFrame > 16 ms` 统一判定卡顿，更不能只凭一个分类就认定根因。
+在 API 31 及以上，我们先看目标图层的 expected 和 actual FrameTimeline，用帧标识对照 `doFrame` 和 RenderThread，再查 GPU、同步栅栏和 SurfaceFlinger。1.4.1 会过滤未结束的 slice 和重同步记录，匹配不全的帧也可能不进样本池。Perfetto 文档还注明 FrameTimeline 不支持 `SurfaceView`，别把宿主窗口的帧当作视频或游戏画面的全部帧。
+
+动态刷新下，每帧的时限可能不同，卡顿要对照每帧自己的时限来判，统一的 `DrawFrame > 16 ms` 阈值套不上所有帧；一个分类也只能当线索，认定根因还需要别的依据。
 
 trace 和结果对不上时，我们按顺序检查 metric 语义、测量范围、应用断言、编译/启动模式和环境。后台 I/O 只是可能原因之一，把它写进结论之前，先在 trace 里找到依据。
 
