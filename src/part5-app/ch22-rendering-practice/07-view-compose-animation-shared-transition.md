@@ -2,11 +2,12 @@
 title: View、Compose 动画与共享元素性能
 chapter: '22.7'
 section: '22.7'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-12-15'
 last_verified_against: AOSP android-17.0.0_r1; Compose BOM 2026.08.00 (Animation 1.12.0); Macrobenchmark 1.5.0; Lottie 6.7.1; ConstraintLayout 2.2.2
 last_idle_audit_at: '2026-12-15T22:47:25+08:00'
+last_rework_at: '2026-12-20T21:39:21+08:00'
 confidence: high
 sources:
 - type: aosp
@@ -1018,7 +1019,7 @@ Compose 1.12.0 不会在 `SharedBoundsNode.onAttach()` 时立刻分配图形层�
 - 源端与目标端位于同一个 `SharedTransitionScope`；
 - 目标端完成组合、测量和放置后，系统才能获得有效的 Lookahead `bounds`；
 - 如果需要复用同一张解码后的图片，检查两端请求使用的内存缓存 `key` 和实际命中情况。图片缓存命中与否不决定共享元素能否匹配；
-- 使用 caller-managed visibility（由调用方直接传入可见状态的 API）时，在过渡结束后移除不可见节点。
+- 使用 `sharedElementWithCallerManagedVisibility()` 时，检查传入 `visible = false` 后是否过早移除了源端。通常要等同一 `SharedTransitionScope` 内的共享过渡都结束后，再移除仍不可见的源端。
 
 若点击后立刻替换整个列表树，源 `entry` 可能在目标端获得 `bounds` 前 detach。`AnimatedContent`、Navigation 或官方 `AnimatedVisibility` 示例会让进入和退出内容在过渡窗口内同时存在，应优先选作可见性容器。
 
