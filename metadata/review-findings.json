@@ -22023,6 +22023,9 @@
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/06-competitive-analysis.md",
+      "close_note": "A/B、split APK、deadline、universal APK 各处只保留一次完整括注；补全功能模块和配置包的区别，明确计入 TTID 的首帧。未据此推断排名变化。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-223557-idle-audit-386c3684",
       "created_at": "2026-12-16T18:14:48.682637+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-180057-cn-rewrite-386c36843d7d8bfb",
@@ -22031,10 +22034,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "16.6 四组同术语不同释义的重复括注构成 rank 结构下限（最差 H2 1.0 = A/B / deadline regloss；启动速度 0.59 为显示边界），第 6 轮后已跌到 rank --top 80 第 57 行（第 20 行阈值 1.7），但每次 cooldown 后仍会被 cn-rewrite 重新选中只换来「我们」+1；需人工或 rework 合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-16T18:14:48.682637+08:00"
+      "updated_at": "2026-12-20T22:49:05.333320+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
@@ -27145,6 +27148,73 @@
       "summary": "预测性返回缺少连续进度门槛和同帧禁用竞态，清单默认值不够明确",
       "type": "source-boundary",
       "updated_at": "2026-12-20T22:21:34.766447+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/06-competitive-analysis.md",
+      "close_note": "按 android-17.0.0_r1 补出 UNKNOWN (0) 与直接返回零的条件、TTFD 过早上报分支、启动画面与编译状态的判读，去掉模拟耗时。固定 1.4.1 帧终点及 API 29 前可用性。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-223557-idle-audit-386c3684",
+      "created_at": "2026-12-20T22:44:15.351015+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-223557-idle-audit-386c3684",
+      "details": "Android 17 的 waitResultIfNeeded 有无需等待、直接置零的路径，UNKNOWN 的 shell 文本带数值。过早调用 reportFullyDrawn 可使系统 TTID 与 TTFD 相同；不同工具的终点、缓存和启动画面也需对齐。",
+      "id": "finding-53185e694984",
+      "log_path": "logs/audit/2026-12-20-20261220-223557-idle-audit-386c3684-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java",
+        "frameworks/base/core/java/android/app/WaitResult.java",
+        "https://developer.android.com/topic/performance/vitals/launch-time"
+      ],
+      "status": "fixed",
+      "summary": "16.6 启动对比未区分已在前台的零耗时返回、过早报告完整显示与实际就绪",
+      "type": "startup-measurement",
+      "updated_at": "2026-12-20T22:49:05.104406+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/06-competitive-analysis.md",
+      "close_note": "按 Window、View、FrameMetrics 与 Perfetto 的限制补足硬件渲染、同实例移除、首绘布尔值、报告丢失和 SurfaceView 覆盖；监听代码在 API 31/35 桩上编译通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-223557-idle-audit-386c3684",
+      "created_at": "2026-12-20T22:44:15.427688+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-223557-idle-audit-386c3684",
+      "details": "Window 帧监听要求硬件渲染，按同一监听器实例移除。FIRST_DRAW_FRAME 为 0/1，报告缺失数为计数。Perfetto 明示 SurfaceView 支持限制。",
+      "id": "finding-92aaa0b22723",
+      "log_path": "logs/audit/2026-12-20-20261220-223557-idle-audit-386c3684-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/core/java/android/view/Window.java",
+        "frameworks/base/core/java/android/view/View.java",
+        "frameworks/base/core/java/android/view/FrameMetrics.java",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "16.6 帧采集缺少硬件渲染与 SurfaceView 限制，首绘标记误列为纳秒，示例未保留监听器",
+      "type": "frame-observability",
+      "updated_at": "2026-12-20T22:49:05.180833+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/06-competitive-analysis.md",
+      "close_note": "核对 Benchmark 1.4.1 的编译重置、冷启动、PowerMetric API 29、ChannelId 与 Battery 初始电量检查，补足 Historian 的维护状态、替代选项和详细记录条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261220-223557-idle-audit-386c3684",
+      "created_at": "2026-12-20T22:44:15.508147+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261220-223557-idle-audit-386c3684",
+      "details": "编译重置可能重装目标包，冷启动模式会结束准备阶段进程。PowerMetric 要求 API 29，Battery 检查初始电量且与 rail 分支不同。Historian 的逐锁明细还受采集选项限制。",
+      "id": "finding-0bfefcd77787",
+      "log_path": "logs/audit/2026-12-20-20261220-223557-idle-audit-386c3684-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar",
+        "https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview",
+        "https://developer.android.com/topic/performance/power/battery-historian"
+      ],
+      "status": "fixed",
+      "summary": "16.6 缺少 Benchmark 1.4.1 重置与功耗采集的版本和设备前提",
+      "type": "benchmark-availability",
+      "updated_at": "2026-12-20T22:49:05.258052+08:00"
     }
   ],
   "schema_version": 1
