@@ -7852,6 +7852,35 @@
         "app"
       ],
       "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-21-76945065-端侧推理排查实录为什么我的手机跑.md",
+      "title": "[技术文章] 端侧推理排查实录：为什么我的手机跑 LLM 比别人慢 80 倍我在 Pixel 4（骁龙 855，2019 年）上跑 Q",
+      "summary": "> 发布时间: 2026-10-09T11:15:30.000Z > 原文链接: https://juejin.cn/post/7694506513244241935 2026-10-09 552 阅读6分钟 > 标签：端侧推理 / llama.cpp / Android / 性能优化 我在 Pixel 4（骁龙 855，2019 年）上跑 Qwen2.5-1.5B-In...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-21T06:20:57.408537+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-21-76979102-把AndroidApp打包成系统应用Syste.md",
+      "title": "[技术文章] 把 Android App 打包成系统应用（System App）一句话结论 只有被平台私钥签名的 APK，放到 /sy",
+      "summary": "> 发布时间: 2026-10-19T06:38:46.000Z > 原文链接: https://juejin.cn/post/7697910269141893147 hai\\_android 2026-10-19 1,235 阅读2分钟 Kotlin Flow 全栈进阶专栏：从入门源码到生产级Android响应式架构 只有被平台私钥签名的 APK，放到 /system/...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-21T06:20:57.408537+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part2-performance/ch12-apk-network/02-netd-dnsresolver-network-diagnostics.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "app",
+        "system",
+        "apk",
+        "kotlin",
+        "aosp"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
