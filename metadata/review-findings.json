@@ -27002,6 +27002,66 @@
       "summary": "省电模式广播遗漏接收条件，Routine 配置缺少关闭阈值警告",
       "type": "lifecycle",
       "updated_at": "2026-12-20T18:58:07.668761+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "按 GapWorker.java:278–360 与 Android 17 Trace.java:521–529 区分标签、预算和外层区间；说明按条目核对绑定、速度上报可用性及 BufferTX 计数下降的两种原因。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-200557-625ad542",
+      "created_at": "2026-12-20T20:12:44.737730+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-200557-625ad542",
+      "details": "1.4.0 的 GapWorker.prefetchPositionWithDeadline 只在特定条件下开始切片，却在 finally 结束切片。应说明对时间线的影响、位置归因方式和平台速度上报的可用条件。",
+      "id": "finding-22-2-gapworker-trace-pairing",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-20-200557-20261220-200557-625ad542-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md"
+      ],
+      "status": "fixed",
+      "summary": "预取外层切片不能当作整轮耗时，创建和绑定标签也没有位置字段",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-20T20:17:50.046827+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "按 1.12.0 LazyLayout.kt:123 与 PrefetchScheduler.android.kt:37–52 核对调度器；按 1.13.0 LazyList.kt:106–120 和 LazyLayoutCacheWindow.kt:164–187 补足策略优先级、动态范围和非滚动条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-200557-625ad542",
+      "created_at": "2026-12-20T20:12:44.809759+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-200557-625ad542",
+      "details": "区分 1.12.0 不再支持定制与仍读取旧属性的实现；核对 1.13.0 的 legacyPrefetchStrategy 分支及动态窗口和非滚动缓存条件。",
+      "id": "finding-22-2-window-strategy-precedence",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-20-200557-20261220-200557-625ad542-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md"
+      ],
+      "status": "fixed",
+      "summary": "预取调度器弃用与旧状态策略在升级后的优先级不清",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-20T20:17:50.120062+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md",
+      "close_note": "按组合跟踪指南、Benchmark 1.3.0 Arguments.kt:157–161、Macrobenchmark.kt:380–391、FrameTimingQuery.kt:102–106 修正录制步骤、参数优先级和测量口径，区分重组跟踪。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261220-200557-625ad542",
+      "created_at": "2026-12-20T20:12:44.882161+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261220-200557-625ad542",
+      "details": "核对应用和测试模块依赖、手动广播、Benchmark 1.3.0 两个参数的优先级、API 下限与帧耗时测量区间。",
+      "id": "finding-22-2-tracing-entrypoints",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-20-200557-20261220-200557-625ad542-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch22-rendering-practice/02-recyclerview-compose-lazylist.md"
+      ],
+      "status": "fixed",
+      "summary": "手动组合跟踪缺少启用步骤，Benchmark 参数未区分主名称与兼容名",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-20T20:17:50.190802+08:00"
     }
   ],
   "schema_version": 1
