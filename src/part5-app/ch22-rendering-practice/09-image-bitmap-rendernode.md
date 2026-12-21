@@ -107,11 +107,7 @@ consolidated_from:
 
 > 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
-软件 Bitmap 解码完成后，宿主 View 还要更新 DisplayList（记录待执行绘制命令的显示列表）；随后专用渲染线程 RenderThread 通过 HWUI 采样 Bitmap，提交应用窗口缓冲区。
-
-硬件 Bitmap 的像素存储位于图形内存，适合只在硬件加速 Canvas 上显示；它仍占用图形资源，图片是否按期上屏还要看显示管线后段。显示阶段可结合 [Android View 标准渲染路径](../../part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md) 阅读。
-
-Hardware Bitmap 与 RenderNode 能减少这条链路上的一部分复制或录制成本，但要受可变性、内存和生命周期约束。
+解码完成之后，图片还没到屏幕上。软件 Bitmap 解码完成后，宿主 View 先更新 DisplayList（记录待执行绘制命令的显示列表）；随后专用渲染线程 RenderThread 通过 HWUI 采样 Bitmap，提交应用窗口缓冲区。硬件 Bitmap 的像素存储位于图形内存，适合只在硬件加速 Canvas 上显示；它同样占用图形资源，图片是否按期上屏还要看显示管线后段，这一段可以结合 [Android View 标准渲染路径](../../part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md) 阅读。Hardware Bitmap 与 RenderNode 能减少这条链路上的一部分复制或录制成本，代价是要受可变性、内存和生命周期约束，后文会围绕这两样展开。
 
 <!-- gracker-diagram: a240-01-request-to-present -->
 ![图片请求成功后仍要进入窗口显示](../../assets/diagrams/ch22/a240-01-request-to-present.png)
@@ -120,9 +116,11 @@ Hardware Bitmap 与 RenderNode 能减少这条链路上的一部分复制或录�
 
 ## 请求、缓存、尺寸与显示生命周期
 
+首图慢、列表掉帧和内存峰值这三类问题，在请求这一层就有线索：选了哪个加载框架、请求怎么配、命中了哪层缓存、解码成多大、显示目标什么时候拿到图。这一节我们按这个顺序走一遍，最后收成诊断与上线检查。
+
 ### Glide 与 Coil：按版本和约束选型
 
-截至 2026-08-14，第三方库相关行为以 Glide `5.0.9` 与 Coil `3.5.0` 为准。两者独立于 Android 平台发布；库升级之后，我们要重新核对默认解码器、缓存键、网络组件和 Compose API。
+选框架之前先定版本。截至 2026-08-14，第三方库相关行为以 Glide `5.0.9` 与 Coil `3.5.0` 为准。两者独立于 Android 平台发布；库升级之后，我们要重新核对默认解码器、缓存键、网络组件和 Compose API。
 
 | 维度 | Glide 5.0.9 | Coil 3.5.0 | 评审问题 |
 | --- | --- | --- | --- |
@@ -132,15 +130,15 @@ Hardware Bitmap 与 RenderNode 能减少这条链路上的一部分复制或录�
 | 磁盘 | 原始数据与变换后资源可按策略缓存 | 同一进程内的 `ImageLoader` 默认共享一个 `DiskCache` | 缓存的是原始响应还是输出结果；失效标识是什么 |
 | 网络 | 默认可用 HttpURLConnection，也可接入其他网络栈 | 核心依赖模块默认不含网络支持，需要 OkHttp、Ktor 或自定义 `NetworkClient` 组件 | 连接池是否共享；HTTP 缓存语义是否满足服务端协议 |
 
-即使 URL 相同，目标尺寸、变换、色彩配置、硬件位图策略和生命周期也会影响内存峰值与首帧时间。对比框架时，用同一台设备和同一批资源，固定目标尺寸，把各层缓存命中与未命中的请求分开看。
+即使 URL 相同，目标尺寸、变换、色彩配置、硬件位图策略和生命周期也会影响内存峰值与首帧时间。所以对比框架时，我们用同一台设备和同一批资源，固定目标尺寸，把各层缓存命中与未命中的请求分开看。
 
 #### Glide 的请求管理与资源释放
 
-Glide 5.0.9 的 `Engine` 在请求允许内存缓存时，先查正在使用的资源和内存缓存；未命中或跳过内存时，再查进行中的 `EngineJob`。任务去重除了相同缓存键，还区分 `onlyRetrieveFromCache`（只允许从缓存取）；同组已有任务则加入回调，否则启动新的 `DecodeJob`。原始数据和变换后资源怎么进磁盘缓存，由请求决定。
+先看一次请求在 Glide 里怎么走。Glide 5.0.9 的 `Engine` 在请求允许内存缓存时，先查正在使用的资源和内存缓存；未命中或跳过内存时，再查进行中的 `EngineJob`。任务去重除了相同缓存键，还区分 `onlyRetrieveFromCache`（只允许从缓存取）；同组已有任务则加入回调，否则启动新的 `DecodeJob`。原始数据和变换后资源怎么进磁盘缓存，由请求决定。
 
-再次调用 `into(imageView)` 时，Glide 会先比较新旧请求。请求等价时，正在执行的旧请求可以继续跑，已完成的请求可以重新交付结果。若旧请求已完成且新请求跳过内存缓存，即使两者等价也会替换。请求不等价时，Glide 会清理旧请求再绑定新请求。RecyclerView 回收列表项后若暂时不绑定新图，应调用 `clear(imageView)`。
+同一个 ImageView 上再次调用 `into(imageView)` 时，Glide 先比较新旧请求：请求等价，正在执行的旧请求可以继续跑，已完成的请求可以重新交付结果；若旧请求已完成而新请求跳过内存缓存，即使两者等价也会替换。请求不等价时，Glide 会清理旧请求再绑定新请求。RecyclerView 回收列表项后若暂时不绑定新图，我们主动调用 `clear(imageView)`。
 
-页面停止后仍在加载图片，先看 `Glide.with()` 命中了哪个重载。在主线程传入 AndroidX 的 `FragmentActivity` 或已附着的 `Fragment`，`RequestManager` 会跟随对应的生命周期。Glide 5.0.9 已弃用接收 `android.app.Activity` 和 `android.app.Fragment` 的重载，两者都转用 Application Context（应用级 Context），页面停止时不会自动暂停请求。即使对象是 `FragmentActivity`，如果变量声明为 `android.app.Activity`，直接传入也会选中已弃用的重载。
+页面停止后仍在加载图片，先看 `Glide.with()` 命中了哪个重载。在主线程传入 AndroidX 的 `FragmentActivity` 或已附着的 `Fragment`，`RequestManager` 会跟随对应的生命周期。Glide 5.0.9 已弃用接收 `android.app.Activity` 和 `android.app.Fragment` 的重载，两者都转用 Application Context（应用级 Context），页面停止时它不会自动暂停请求。即使对象是 `FragmentActivity`，如果变量声明为 `android.app.Activity`，直接传入也会选中已弃用的重载。
 
 `Glide.with(view)` 在主线程查找宿主 `FragmentActivity`，优先使用其中包含该 View 的 AndroidX `Fragment`。找不到 `FragmentActivity`，或者在后台线程调用这些界面入口时，会回退到应用级 `RequestManager`。
 
@@ -150,15 +148,15 @@ Glide 可能通过引用计数和 `BitmapPool` 管理 Bitmap。清理请求后�
 
 Coil 3.5.0 建议全应用共享一个 `ImageLoader`。按页面分别调用 `ImageLoader.Builder(context)` 构建实例，默认会各建一份内存缓存，还可能重复创建网络资源。磁盘缓存不同：默认构建路径调用 `singletonDiskCache()`，同一进程里的多个加载器会用到同一个实例。
 
-如果两个账号用相同的 URL 请求不同图片，只分开 `ImageLoader` 并不能隔离磁盘数据。`NetworkFetcher` 默认用 URL 作磁盘键。要核对内存键和磁盘键是否都区分了账号；需要物理隔离时，给各自的 `DiskCache` 配置不同目录并明确生命周期。**同一目录不能同时由两个 `DiskCache` 实例管理，否则可能损坏缓存。**
+如果两个账号用相同的 URL 请求不同图片，只分开 `ImageLoader`，磁盘数据仍然共用，因为 `NetworkFetcher` 默认用 URL 作磁盘键。所以要核对内存键和磁盘键是否都区分了账号；需要物理隔离时，给各自的 `DiskCache` 配置不同目录并明确生命周期。**同一个目录只交给一个 `DiskCache` 实例管理；两个实例同时管同一目录，缓存可能损坏。**
 
 Compose 中，`AsyncImage` 会结合可组合项的布局约束（constraints）与 `ContentScale` 推导请求尺寸。直接调用 `rememberAsyncImagePainter(model)` 感知不到显示尺寸，默认会请求原始尺寸，要按显示尺寸加载就得提供 `SizeResolver`。`SubcomposeAsyncImage` 用子组合为不同状态提供插槽（slot）。官方文档提示，子组合开销更高，可能不适合 `LazyList` 这类性能敏感的场景。
 
 Coil 3 的网络行为要单独配置：
 
-- `coil-compose` 或 `coil` 本身不提供 URL 网络获取，需要引入一个 `coil-network-*` 依赖模块；
+- URL 网络获取要靠单独引入的 `coil-network-*` 依赖模块，`coil-compose` 或 `coil` 本身不含；
 - 3.5.0 可使用 `coil-network-okhttp`、`coil-network-ktor2` 或 `coil-network-ktor3`；
-- 默认缓存策略不遵循 HTTP `Cache-Control`。允许写盘时，`NetworkFetcher` 可缓存 2xx 和部分其他状态码的响应，收到 304 且有旧响应时只更新元数据；
+- 默认缓存策略与 HTTP `Cache-Control` 无关。允许写盘时，`NetworkFetcher` 可缓存 2xx 和部分其他状态码的响应，收到 304 且有旧响应时只更新元数据；
 - 需要遵循响应缓存头时，引入 `coil-network-cache-control` 并配置 `CacheControlCacheStrategy`；相关 `CacheStrategy` API 在该版本仍标记为 `ExperimentalCoilApi`。
 
 这些行为与 OkHttp 自身的 HTTP 缓存属于两层。评审缓存命中时，我们要记录命中的具体层和 Coil 网络组件配置。
@@ -170,7 +168,7 @@ Coil 3 的网络行为要单独配置：
 
 ### 解码尺寸、像素内存与硬件位图
 
-排查内存峰值时，我们先算像素：压缩文件大小说明不了解码后内存，解码内存要按像素算。一张 4000 × 3000 的 ARGB_8888 Bitmap 仅按像素计算就是：
+排查内存峰值时，我们先算像素。压缩文件大小和解码后内存是两回事，解码内存要按像素算：一张 4000 × 3000 的 ARGB_8888 Bitmap 仅按像素计算就是：
 
 `4000 × 3000 × 4 = 48,000,000 bytes ≈ 45.8 MiB`
 
@@ -182,9 +180,9 @@ Android 8.0 / API 26 起，普通软件 Bitmap 的像素数据默认位于原生
 `Bitmap.Config.HARDWARE` 的像素存放在图形内存，并且始终不可变：`getPixel()`、`getPixels()` 与 `copyPixelsToBuffer()` 等直接访问会抛出异常，软件 Canvas 也画不了它。把硬件 Bitmap 显式复制成软件 Bitmap 时，可能触发把图形内存读回 CPU 可访问内存的回读（readback），这部分开销要单独测量。
 
 
-#### BitmapFactory：先读边界尺寸，再按 2 的幂采样
+#### BitmapFactory：先读宽高，再按 2 的幂采样
 
-下面的函数只负责文件解码，调用方必须把它放到解码线程池。它会先读取文件头拿到图片宽高，并在原图足够大的前提下，选择让宽、高各自都不小于请求尺寸的最大 2 的幂。原图任一维已小于请求值时保留采样 1，不在这里补做放大。
+先看 `BitmapFactory` 这条路。下面的函数只负责文件解码，调用方必须把它放到解码线程池。它会先读取文件头拿到图片宽高，再在原图足够大的前提下，选择让宽、高各自都不小于请求尺寸的最大 2 的幂；原图任一维已经小于请求值时保留采样 1，这里只管缩小。
 
 ```kotlin
 @WorkerThread
@@ -222,9 +220,9 @@ fun decodeSampledFile(
 }
 ```
 
-`BitmapFactory.Options` 文档规定，`inSampleSize <= 1` 按 1 处理；大于 1 时，非 2 的幂会向下取到最近的 2 的幂。上面的代码主动选用 2 的幂。
+`BitmapFactory.Options` 文档规定，`inSampleSize <= 1` 按 1 处理；大于 1 时，非 2 的幂会向下取到最近的 2 的幂。所以上面的代码主动选用 2 的幂。
 
-如果传入 3，能不能直接按 2 估算内存？Android 17 的 `BitmapFactory.cpp` 中，`doDecode()` 把非正值修正为 1，随后把采样值传给 `getSampledDimensions()`，必要时再缩放，并没有统一把 3 改成 2。排查尺寸偏差时，记录请求的 `inSampleSize` 和返回 Bitmap 的宽高，再看 ImageView 或图片库做了哪些缩放与裁剪。服务端能提供接近目标的资源时，应先减少下载尺寸。
+如果传入 3，内存是否可以直接按 2 估算？`android-17.0.0_r1` 的 `BitmapFactory.cpp` 中，`doDecode()` 把非正值修正为 1，随后把采样值传给 `getSampledDimensions()`，必要时再缩放，并不会统一把 3 改成 2。所以排查尺寸偏差时，我们记录请求的 `inSampleSize` 和返回 Bitmap 的宽高，再看 ImageView 或图片库做了哪些缩放与裁剪。服务端能提供接近目标的资源时，应先减少下载尺寸。
 
 <!-- gracker-diagram: a240-06-bitmapfactory-sampling -->
 ![BitmapFactory 先读宽高再确定粗采样](../../assets/diagrams/ch22/a240-06-bitmapfactory-sampling.png)
@@ -235,7 +233,7 @@ fun decodeSampledFile(
 
 #### ImageDecoder：默认结果通常是硬件 Bitmap
 
-`ImageDecoder` 从 API 28 提供。`decodeBitmap()` 是同步调用，头信息回调也不会自动把解码移出主线程。下面的函数接收专用协程调度器（dispatcher），按目标尺寸等比缩小；只有调用方需要像素访问或软件 Canvas 时，才强制使用软件内存。
+`ImageDecoder` 从 API 28 提供。`decodeBitmap()` 是同步调用，头信息回调也跑在调用它的线程上，解码线程要由调用方安排。下面的函数接收专用协程调度器（dispatcher），按目标尺寸等比缩小；只有调用方需要像素访问或软件 Canvas 时，才强制使用软件内存。
 
 ```kotlin
 @RequiresApi(Build.VERSION_CODES.P)
@@ -271,7 +269,7 @@ suspend fun decodeSized(
 
 #### 从解码完成到图片可见
 
-在 Glide 5.0.9 里，`RequestListener.onResourceReady()` 先于显示目标的 `Target.onResourceReady()` 执行。只要有监听器返回 `true`，Glide 就会跳过这次对 Target 的调用。只记监听器的时间，连 ImageView 有没有收到新图都判断不了。
+解码完成的回调时间，离图片可见还有距离。在 Glide 5.0.9 里，`RequestListener.onResourceReady()` 先于显示目标的 `Target.onResourceReady()` 执行；只要有监听器返回 `true`，Glide 就会跳过这次对 Target 的调用。所以只记监听器的时间还不够，我们还要确认 ImageView 是否真的收到了新图。
 
 目标收到图片后，软件 Bitmap 第一次被硬件 Canvas 使用时，RenderThread / GPU 可能还要准备纹理；硬件 Bitmap 省掉一部分软件像素到图形资源的转换，但图形内存分配、同步和采样成本还在。排查首图慢时，我们先分四类现象：
 
@@ -282,9 +280,9 @@ suspend fun decodeSized(
 | UI 按时，RenderThread 首次绘制变长 | `DrawFrame`、纹理与图形内存、GPU 工作区间 | 软件 Bitmap 上传、图形分配、复杂裁剪或混合 |
 | 应用帧已提交，上屏仍晚 | FrameTimeline、BLAST（应用窗口缓冲区交接）、SurfaceFlinger（系统合成服务）、HWC（硬件合成器） | 缓冲区积压、合成或显示阶段 |
 
-给请求、目标更新和首次绘制这张图的操作标上同一个请求标识。Android 12 / API 31 起，可以在 Perfetto 的 FrameTimeline（帧时间线）中，按帧令牌和图层名找到对应的窗口帧，再沿关联线查看 SurfaceFlinger 的呈现记录。同一帧可能画了多张图片，帧令牌本身区分不了图片。Perfetto 文档注明这项分析不覆盖 `SurfaceView`。Android 10—11 可对齐应用切片和 `FrameMetrics` 分析窗口绘制，缺少呈现证据时不要把提交时间当成上屏时间。
+然后给请求、目标更新和首次绘制这张图的操作标上同一个请求标识。Android 12 / API 31 起，我们可以在 Perfetto 的 FrameTimeline（帧时间线）中，按帧令牌和图层名找到对应的窗口帧，再沿关联线查看 SurfaceFlinger 的呈现记录。同一帧可能画了多张图片，帧令牌只能定位到帧，具体是哪张图要靠请求标识。Perfetto 文档注明这项分析不覆盖 `SurfaceView`。Android 10—11 可以对齐应用切片和 `FrameMetrics` 分析窗口绘制；没有呈现记录时，提交时间只能记作提交时间。
 
-`getAllocationByteCount()` 统计单个 Bitmap 的底层像素存储。Android 17 的硬件 Bitmap 也有这个值：HWUI 先向图形缓冲区映射器查询分配大小，查询失败或返回 0 时再按缓冲区尺寸、行跨度和格式估算。它不包含编解码临时缓冲区、额外的纹理副本和其他缓存对象。
+`getAllocationByteCount()` 统计单个 Bitmap 的底层像素存储，硬件 Bitmap 也有这个值：HWUI 先向图形缓冲区映射器查询分配大小，查询失败或返回 0 时再按缓冲区尺寸、行跨度和格式估算。这个值只覆盖像素存储，编解码临时缓冲区、额外的纹理副本和其他缓存对象都在它之外。
 
 排查进程内存峰值时，还要一起看原生堆、图形资源与 dma-buf（设备间共享缓冲区）、PSS（按比例归属进程的物理内存）、GC（垃圾回收）、缺页（page fault）、内存回收（reclaim）和进程 OOM（内存不足）状态。
 
@@ -292,7 +290,7 @@ Linux 6.18 内核基线下，还可以补看 PSI memory（内存压力停顿）�
 
 ### 大图与 BitmapRegionDecoder
 
-长图、地图和超高分辨率海报要走分块（tile）模型。一次解码完整图片再裁切，仍要占用完整图片的像素内存，所以这里换一种做法：我们按缩放层级计算可见源坐标，只解码当前视口和有限预取区，离开视口的分块进入有上限的缓存。
+长图、地图和超高分辨率海报的内存问题要换一种模型来看。一次解码完整图片再裁切，占的是完整图片的像素内存；所以我们按缩放层级计算可见源坐标，只解码当前视口和有限预取区，离开视口的分块进入有上限的缓存，这就是分块（tile）模型。
 
 典型状态包括：
 
@@ -302,7 +300,7 @@ Linux 6.18 内核基线下，还可以补看 PSI memory（内存压力停顿）�
 4. 每个缩放层级对应的 `inSampleSize`；
 5. 内存预算和预取距离。
 
-调用方要把 `decodeTile()` 放到工作线程，`@WorkerThread` 只标明调用要求。函数取请求矩形和原图的交集，解码一个分块。这里有意不设置 `inBitmap`：`decodeRegion()` 复用时保留候选 Bitmap 的宽、高和配置，采样后的内容超出这块区域就会被裁掉。要从池里取 Bitmap，除了看容量，还要核对分块的输出宽高。
+调用方要把 `decodeTile()` 放到工作线程，`@WorkerThread` 只标明调用要求。函数取请求矩形和原图的交集，解码一个分块。这里有意不用 `inBitmap`：`decodeRegion()` 复用时保留候选 Bitmap 的宽、高和配置，采样后的内容超出这块区域就会被裁掉。所以要从池里取 Bitmap，除了看容量，我们还要核对分块的输出宽高。
 
 ```kotlin
 @WorkerThread
@@ -343,13 +341,13 @@ fun decodeTile(
 这是 Android 框架当前公开的格式范围，设备编解码器、具体文件编码特征和损坏输入仍要实测。服务端向 Android 10/11 下发需要平移缩放的超大图时，应准备 JPEG / PNG 分块或客户端支持的替代解码器；AVIF 区域解码要到 Android 17 才进入平台 `BitmapRegionDecoder` 的声明。
 
 
-Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已忽略这个参数。Android 12 / API 31 起，这些重载弃用。字节数组、输入流和文件路径改用不带布尔参数的重载；文件描述符入口从 `newInstance(FileDescriptor, boolean)` 改为 `newInstance(ParcelFileDescriptor)`。等所有分块请求结束且不再使用解码器时，再调用 `recycle()` 释放原生对象。回收后不能再读宽高或解码。
+Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已忽略这个参数。Android 12 / API 31 起，这些重载弃用。字节数组、输入流和文件路径改用不带布尔参数的重载；文件描述符入口从 `newInstance(FileDescriptor, boolean)` 改为 `newInstance(ParcelFileDescriptor)`。等所有分块请求结束且不再使用解码器时，再调用 `recycle()` 释放原生对象；回收之后，这个实例就不再提供宽高读取和解码。
 
 `ImageDecoder.setCrop()` 发生在解码和缩放输出流程中，源码明确说明它不用于替代 `BitmapRegionDecoder.decodeRegion()`。单次裁掉边缘用裁剪（crop）就够了；可缩放长图仍需分块、请求调度和缓存。
 
 ### 内存、磁盘与网络缓存
 
-图片缓存不止一层：每层回答的问题不同，我们看指标时也要把它们分开。
+图片缓存有好几层，每层省掉的工作不同，我们看指标时也要把它们分开。
 
 | 层级 | 常见内容 | 命中省掉的工作 | 主要风险 |
 | --- | --- | --- | --- |
@@ -365,7 +363,7 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 
 #### 缓存键与内容身份
 
-缓存键要分层看。Glide 的内存键会纳入尺寸、Transformation、Options 和结果类型。Coil 3.5.0 自动生成内存键时，有变换才会额外写入目标尺寸；网络请求的磁盘键则取 `diskCacheKey`，未指定时用 URL。不能指望改了目标尺寸，原始数据就跟着失效。
+缓存键要分层看。Glide 的内存键会纳入尺寸、Transformation、Options 和结果类型。Coil 3.5.0 自动生成内存键时，有变换才会额外写入目标尺寸；网络请求的磁盘键则取 `diskCacheKey`，未指定时用 URL。所以改了目标尺寸，别指望原始数据会跟着失效，磁盘键仍由 URL 或 `diskCacheKey` 决定。
 
 内容版本由业务和服务端提供，优先使用内容哈希或版本化 URL。URL 不变而内容会更新时，Glide 可使用 `signature`；Coil 要分别核对内存键和磁盘键是否包含版本。不同用户、鉴权请求头、租户或隐私域共享缓存前，要确认缓存键和缓存目录不会串数据。
 
@@ -374,11 +372,11 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 
 #### 峰值场景下的缓存容量
 
-- 信息流要同时计算可见列表项、预取列表项、交叉淡入淡出（crossfade）期间的新旧 Drawable 和请求并发；同一时刻的解码峰值，扩大内存缓存也消不掉。
+- 信息流要同时计算可见列表项、预取列表项、交叉淡入淡出（crossfade）期间的新旧 Drawable 和请求并发；这些加起来就是同一时刻的解码峰值，扩大内存缓存也消不掉它。
 - 相册与聊天应让缩略图、预览图、原图使用不同内容标识和目标尺寸，避免原图挤掉高复用缩略图。
-- 多进程各有独立堆，进程内的单例也不会跨进程共享。只有展示图片的进程才应初始化完整图片栈。多个进程都要用 Coil 磁盘缓存时，分别指定目录。
+- 多进程各有独立堆，进程内的单例只在它自己那个进程里有效。只有展示图片的进程才应初始化完整图片栈。多个进程都要用 Coil 磁盘缓存时，分别指定目录。
 - 页面退出时主动释放不再使用的 RecyclerView adapter（适配器）、Compose 状态、预取结果和自建强引用。框架按策略裁剪缓存，应用还可在收到 `TRIM_MEMORY_UI_HIDDEN` 或 `TRIM_MEMORY_BACKGROUND` 时释放可重建的资源。API 34 起系统不再发送 `TRIM_MEMORY_RUNNING_*`、`TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE`，这些常量在 API 35 弃用。
-- 清空整个缓存会把后续访问变成冷加载。它属于诊断或明确的账户 / 隐私清理操作，不是常规掉帧修复。
+- 清空整个缓存会把后续访问变成冷加载。它属于诊断或明确的账户 / 隐私清理操作，常规掉帧修复用不上它。
 
 
 #### 响应头与客户端网络缓存
@@ -386,15 +384,15 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 服务端应提供版本化 URL，或正确的 `ETag`、`Last-Modified`、`Cache-Control` 与 `Vary`。客户端是否使用这些响应头取决于网络组件：
 
 - Glide 的原始数据磁盘缓存与底层 HTTP 缓存是两层；接入 OkHttp 后也要确认是否配置了 `Cache`；
-- Coil 3 默认磁盘缓存行为不会自动遵循 `Cache-Control`；
+- Coil 3 默认磁盘缓存行为自行判断，`Cache-Control` 要额外配置才会生效；
 - 使用带签名 URL 时，短期 token（临时凭证）进入 URL 可能降低缓存命中，应由安全与后端共同设计稳定内容标识；
 - 失败响应、重定向和认证差异也要进入缓存测试。
 
-命中率统计应分成正在使用的资源、内存、变换结果磁盘、原始数据磁盘、HTTP 与网络六类。只记录 `from cache` 的话，下一步该调整哪一层就无从判断。
+命中率统计应分成正在使用的资源、内存、变换结果磁盘、原始数据磁盘、HTTP 与网络六类。只记录一个 `from cache`，下一步该调整哪一层就看不出来了，所以要分层记。
 
 ### AVIF、WebP、JPEG 与 PNG
 
-服务端要下发 AVIF，先分清整图解码、位深和区域解码。Android 12 / API 31 起支持基线配置的 8 位 AVIF 整图解码，10 位解码是可选能力。Android 17 的 `ImageDecoder.isMimeTypeSupported("image/avif")` 检查设备能否解码 10 位 AV1，返回 `false` 也不能据此排除 8 位 AVIF。Android 10—11 需要 WebP、JPEG、PNG 或库自带解码器作为兼容路径。
+服务端要下发 AVIF，先分清整图解码、位深和区域解码。Android 12 / API 31 起支持基线配置的 8 位 AVIF 整图解码，10 位解码是可选能力，设备能否解码 10 位 AV1 由 `ImageDecoder.isMimeTypeSupported("image/avif")` 检查；它返回 `false` 时，8 位 AVIF 仍可能正常解码。Android 10—11 需要 WebP、JPEG、PNG 或库自带解码器作为兼容路径。
 
 | 格式 | 适合内容 | Android 10—17 边界 | 评审重点 |
 | --- | --- | --- | --- |
@@ -403,7 +401,7 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 | WebP | 有损照片、无损或透明图片 | Android 10—17 均可解码 | 编码模式、质量、动画需求、区域解码的平台差异 |
 | AVIF | 服务端可协商的高压缩静态图；图像序列需另验具体解码器 | API 31 起支持基线 8 位整图，10 位需另验；区域解码声明到 Android 17 才包含 AVIF | 低端机解码时间、色彩 / HDR（高动态范围）、兼容回退、图片库解码器 |
 
-文件更小省的是传输和磁盘字节，解码或首个可见帧却不一定更短。同一组代表性图片要在目标设备上比较：
+文件更小省的是传输和磁盘字节，解码或首个可见帧却未必跟着变短。所以同一组代表性图片要在目标设备上比较：
 
 
 - CDN 输出字节、TTFB（首字节到达时间）与完整下载时间；
@@ -414,6 +412,8 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 - Android 10、Android 11 与 Android 12—17 的兼容回退。
 
 ### 诊断与上线检查
+
+上面几节的问题收成一张表：遇到哪类问题，至少要记下哪些项。
 
 | 问题 | 至少记录的证据 |
 | --- | --- |
@@ -441,7 +441,7 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 
 ## 解码、像素存储与绘制提交
 
-请求和缓存由加载框架控制，像素格式、内存位置和 GPU 上传则由解码与绘制阶段决定；请求与解码两层的目标尺寸要保持一致。
+请求这一层定了之后，剩下的耗时落在解码和绘制上：像素格式、内存位置和 GPU 上传由这两个阶段决定，请求与解码两层的目标尺寸还要保持一致。这一节我们按顺序看一次解码包含哪些工作、像素放在哪里、线程怎么排、内存怎么统计，以及 RenderNode 在首次纹理准备里的角色。
 
 > **本节源码**：Java 侧 `ImageDecoder.java`、`BitmapFactory.java`、`Bitmap.java`；Native 侧 `frameworks/base/libs/hwui/jni/ImageDecoder.cpp`、`BitmapFactory.cpp`。编解码器实现、图形内存分配和内存统计还会受 SoC（片上系统）、厂商图形缓冲分配器 `gralloc` 与驱动影响，设备实测仍是性能结论的一部分。
 
@@ -461,13 +461,13 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 
 这几步的成本性质并不相同：文件读取受页缓存和存储影响，像素解码主要消耗 CPU 与内存带宽，Hardware Bitmap 的创建还包含图形缓冲分配和上传。所以诊断时我们要把阶段分开，只记 `decodeBitmap()` 的总耗时就把问题归因到格式，结论下得太早。
 
-压缩文件大小同样说明不了解码后内存。普通 `ARGB_8888` 图片的像素存储通常接近 `rowBytes × height`，`rowBytes` 是一行像素实际占用的字节数；行对齐、色彩格式、增益图和中间缓冲会让实际分配偏离简单的 `width × height × 4`。
+压缩文件大小和解码后内存同样是两回事。普通 `ARGB_8888` 图片的像素存储通常接近 `rowBytes × height`，`rowBytes` 是一行像素实际占用的字节数；行对齐、色彩格式、增益图和中间缓冲会让实际分配偏离简单的 `width × height × 4`。
 
 ### 2. ImageDecoder 与 BitmapFactory 的分工
 
-`BitmapFactory` 和 `ImageDecoder` 都是同步 API，适合在工作线程调用，但它们自己不会创建后台任务。
+`BitmapFactory` 和 `ImageDecoder` 都是同步 API，适合在工作线程调用，后台任务要由调用方自己创建。
 
-`ImageDecoder.decodeBitmap()` 与 `decodeDrawable()` 标注了 `@WorkerThread`。`OnHeaderDecodedListener` 是头信息回调，但别把它当成异步通知：它在调用解码方法的同一线程执行，并且发生在方法返回之前。这个时机正好给调用方一个窗口，在头信息已读到、完整像素解码尚未开始时配置本次请求。
+`ImageDecoder.decodeBitmap()` 与 `decodeDrawable()` 标注了 `@WorkerThread`。`OnHeaderDecodedListener` 是头信息回调，它在调用解码方法的同一线程执行，并且发生在方法返回之前，和异步通知是两回事。这个时机正好给调用方一个窗口，在头信息已读到、完整像素解码尚未开始时配置本次请求。
 
 | 维度 | `BitmapFactory` | `ImageDecoder` |
 | --- | --- | --- |
@@ -481,7 +481,7 @@ Android 10—11 要用带 `isShareable` 的 `newInstance()` 重载，平台已�
 | 动画输出 | 不负责通用动画 Drawable | `decodeDrawable()` 可返回 `AnimatedImageDrawable` |
 | 损坏输入 | 返回 `null`、抛异常或给出部分结果，取决于入口与错误 | `OnPartialImageListener` 决定是否接受可用的部分结果 |
 
-`ImageDecoder.setCrop()` 只是从已经解码、缩放后的结果中裁剪输出，官方文档明确说明它不替代 `BitmapRegionDecoder.decodeRegion()`。超大图只显示局部时，应先判断格式和区域解码能力；把 `setCrop()` 当成降低完整解码成本的保证，是靠不住的。
+`ImageDecoder.setCrop()` 只是从已经解码、缩放后的结果中裁剪输出，官方文档明确说明它不替代 `BitmapRegionDecoder.decodeRegion()`。所以超大图只显示局部时，应先判断格式和区域解码能力；把 `setCrop()` 当成降低完整解码成本的保证，是靠不住的。
 
 #### 2.1 ImageDecoder 的后台解码用法
 
@@ -524,7 +524,7 @@ suspend fun decodeForDisplay(
 
 图：withContext 负责调度，ImageDecoder 不会因存在回调就自动后台执行。
 
-若输出需要 `getPixel()`、`copyPixelsToBuffer()` 或作为软件 Canvas 的图片源，应选择 `ALLOCATOR_SOFTWARE`；如果还要在返回后原地修改像素或把结果作为可写 Canvas 目标，必须再设置 `setMutableRequired(true)`。软件分配本身不改变默认不可变契约。如果只需要在解码时画一次圆角，可以用 `ImageDecoder.setPostProcessor()` 在内部软件像素上绘制，保留默认的不可变输出。后处理不能与 `setUnpremultipliedRequired(true)` 同时使用，否则解码会抛出 `IllegalStateException`。
+若输出需要 `getPixel()`、`copyPixelsToBuffer()` 或作为软件 Canvas 的图片源，应选择 `ALLOCATOR_SOFTWARE`；如果还要在返回后原地修改像素或把结果作为可写 Canvas 目标，必须再设置 `setMutableRequired(true)`，因为软件分配本身仍然遵守默认的不可变契约。如果只需要在解码时画一次圆角，可以用 `ImageDecoder.setPostProcessor()` 在内部软件像素上绘制，保留默认的不可变输出。后处理与 `setUnpremultipliedRequired(true)` 互斥，同时设置会让解码抛出 `IllegalStateException`。
 
 
 #### 2.2 BitmapFactory 的两阶段尺寸决策
@@ -563,11 +563,11 @@ fun decodeSampledFileOrNull(
 }
 ```
 
-这里的 `inSampleSize` 只做粗粒度降采样。若 View 需要精确尺寸，后续仍可能发生缩放。对资源解码还要考虑 `inDensity` 与 `inTargetDensity`，单凭文件原始宽高推断最终 Bitmap 尺寸并不可靠。
+这里的 `inSampleSize` 只做粗粒度降采样。若 View 需要精确尺寸，后续仍可能发生缩放。对资源解码还要考虑 `inDensity` 与 `inTargetDensity`；所以推断最终 Bitmap 尺寸时，文件原始宽高之外还要算上密度缩放。
 
 ### 3. Source 的文件读取路径
 
-`ImageDecoder.Source` 只是数据来源描述，创建 Source 通常不会完成像素解码，读取发生在 `decodeBitmap()` 或 `decodeDrawable()` 中。
+`ImageDecoder.Source` 只是数据来源描述，创建 Source 通常只是记下来源，读取发生在 `decodeBitmap()` 或 `decodeDrawable()` 中。
 
 `android-17.0.0_r1` 的具体路径如下：
 
@@ -577,7 +577,7 @@ fun decodeSampledFileOrNull(
 - Java `InputStream` 在原生层由输入流适配器包装，并增加满足编解码器探测需求的前置缓冲；
 - `ByteBuffer` 与 `byte[]` 使用各自的流适配器。
 
-`mmap` 是把文件区间映射到进程虚拟地址空间的内存映射机制。源码并不保证文件 Source 必然使用 `mmap`。`SkFILEStream`、C 标准 I/O、内核页缓存和具体编解码器可以减少重复物理读取，但离零拷贝还有距离。即使应用自己建立 `MappedByteBuffer`，编解码器仍要读取压缩数据并写入新的像素存储。
+`mmap` 是把文件区间映射到进程虚拟地址空间的内存映射机制。文件 Source 是否走 `mmap`，源码没有给出保证。`SkFILEStream`、C 标准 I/O、内核页缓存和具体编解码器可以减少重复物理读取，但离零拷贝还有距离。即使应用自己建立 `MappedByteBuffer`，编解码器仍要读取压缩数据并写入新的像素存储。
 
 
 是否采用映射应由访问模式决定：
@@ -587,11 +587,11 @@ fun decodeSampledFileOrNull(
 - `content://` 的真实来源可能是本地文件、Binder 代理、云端文档或动态生成数据；
 - 加密缓存、压缩容器和只支持顺序读取的流会改变 I/O 路径。
 
-我们测量文件 I/O 时，要区分冷缓存与热缓存，并把网络下载、解密、磁盘读取和像素解码分别计时。想跨设备判断内存映射是否更优，靠固定文件大小阈值做不到。
+我们测量文件 I/O 时，要区分冷缓存与热缓存，并把网络下载、解密、磁盘读取和像素解码分别计时。想跨设备判断内存映射是否更优，固定文件大小阈值给不出答案，要回到上面的访问模式上判断。
 
 ### 4. Hardware Bitmap 的图形存储与解码
 
-`Bitmap.Config.HARDWARE` 表示结果的像素由图形缓冲持有，普通 CPU 像素 API 读写不了它。JPEG、PNG、WebP、HEIF 或 AVIF 是否由专用硬件编解码器处理，它并不保证。
+`Bitmap.Config.HARDWARE` 表示结果的像素由图形缓冲持有，普通 CPU 像素 API 读写不了它。它说明的是像素存在哪里；JPEG、PNG、WebP、HEIF 或 AVIF 是否由专用硬件编解码器处理，这个配置本身没有承诺。
 
 静态图的关键顺序，我们直接看 `ImageDecoder_nDecodeBitmap()`：
 
@@ -602,7 +602,7 @@ fun decodeSampledFileOrNull(
 5. 若最终结果应为 Hardware Bitmap，`Bitmap::allocateHardwareBitmap(bm)` 再创建图形缓冲并上传；
 6. DEFAULT 的硬件分配失败时可以返回软件 Bitmap，HARDWARE 被显式要求时则报告失败。
 
-因此 Hardware Bitmap 并未消除 CPU 解码和像素传输：它把图形缓冲准备挪到解码结果构建阶段，免掉普通软件 Bitmap 首次绘制时再由 HWUI 建立纹理副本这一步。成本发生的时间和后续存储形态变了，把它写成“图片由 GPU 直接解码”是错误的。
+所以 Hardware Bitmap 没有省掉 CPU 解码和像素传输，它做的是把图形缓冲准备挪到解码结果构建阶段，免掉普通软件 Bitmap 首次绘制时再由 HWUI 建立纹理副本这一步。变的是成本发生的时间和后续存储形态，“图片由 GPU 直接解码”这个说法与源码顺序对不上。
 
 <!-- gracker-diagram: a240-16-hardware-decode-allocation -->
 ![硬件位图把图形分配与上传前移到结果构建](../../assets/diagrams/ch22/a240-16-hardware-decode-allocation.png)
@@ -618,16 +618,16 @@ fun decodeSampledFileOrNull(
 | `ALLOCATOR_SHARED_MEMORY` | 共享内存像素 | 跨进程传递且确有共享需求 | 仍需计算像素内存与 IPC 生命周期 |
 | `ALLOCATOR_HARDWARE` | 必须返回 `Config.HARDWARE` | 调用方能满足全部硬件限制的静态图 | 与可变输出、透明度蒙版（alpha mask）等选项冲突时抛异常 |
 
-官方 API 文档说 DEFAULT “通常”产生 Hardware Bitmap，也保留小图走软件或不兼容时回退的权利。业务判断要看返回值的 `config`，默认策略当不了固定兼容性契约。
+官方 API 文档说 DEFAULT “通常”产生 Hardware Bitmap，也保留小图走软件或不兼容时回退的权利。所以业务判断要看返回值的 `config`，默认策略只是起点，兼容性以实际返回值为准。
 
 
 #### 4.2 可变性、后处理和动画
 
 `setMutableRequired(true)` 只适用于 `decodeBitmap()`，并与 `ALLOCATOR_HARDWARE` 冲突。`decodeDrawable()` 请求可变结果会抛出 `IllegalStateException`。
 
-`setPostProcessor()` 在解码和缩放后获得一个 `Canvas`，适合一次性绘制遮罩、圆角或颜色效果。原生实现先完成这一步，再尝试生成 Hardware Bitmap；使用 PostProcessor 不会把最终结果限制为软件 Bitmap。如果业务要在返回后继续修改，仍需可变的软件结果。
+`setPostProcessor()` 在解码和缩放后获得一个 `Canvas`，适合一次性绘制遮罩、圆角或颜色效果。原生实现先完成这一步，再尝试生成 Hardware Bitmap，所以用了 PostProcessor 的结果仍然可以是 Hardware Bitmap。如果业务要在返回后继续修改，仍需可变的软件结果。
 
-当输入是动画且调用 `decodeDrawable()` 时，返回的是 `AnimatedImageDrawable`。allocator 对动画 Drawable 会被忽略，数据源还可能在返回后继续被动画对象读取。由 `byte[]` 或 `ByteBuffer` 创建动画 Source 时，不得在动画仍使用数据时修改底层内容。
+当输入是动画且调用 `decodeDrawable()` 时，返回的是 `AnimatedImageDrawable`。allocator 对动画 Drawable 会被忽略，数据源还可能在返回后继续被动画对象读取。由 `byte[]` 或 `ByteBuffer` 创建动画 Source 时，底层内容要等动画不再使用后再修改。
 
 #### 4.3 Hardware Bitmap 在显示管线中的位置
 
@@ -655,7 +655,7 @@ Hardware Bitmap 是应用绘制命令使用的资源，它自己不会变成 Sur
 
 Android 14 / API 34 起，Ultra HDR 图片可以在 SDR 基础图之外携带增益图（gainmap），记录从 SDR 基础图恢复 HDR 亮度所需的增益信息。`BitmapFactory.cpp` 在主图解码成功后尝试取得增益图，单独解码成 Bitmap。硬件路径还要为增益图分配硬件存储，分配成功才会把它附到硬件基础图上。`Gainmap.java` 保存增益图内容 Bitmap 与显示参数。
 
-`ImageDecoder.cpp` 只在主图解码成功、未设置 `PostProcessor` 且未选择优先节省 RAM 的内存策略时自动提取增益图。后处理会跳过提取，因为平台推断不出任意 Canvas 处理应怎样等价作用于增益图；`MEMORY_POLICY_LOW_RAM` 也会跳过自动提取。Ultra HDR 输入若还要做解码期后处理，应同时验证 `hasGainmap()` 和显示效果，只检查最终 Bitmap 是否为 `Config.HARDWARE` 是不够的。
+`ImageDecoder.cpp` 只在主图解码成功、未设置 `PostProcessor` 且未选择优先节省 RAM 的内存策略时自动提取增益图。后处理会跳过提取，因为平台推断不出任意 Canvas 处理应怎样等价作用于增益图；`MEMORY_POLICY_LOW_RAM` 也会跳过自动提取。Ultra HDR 输入若还要做解码期后处理，验收时要同时看 `hasGainmap()` 和显示效果，只检查最终 Bitmap 是否为 `Config.HARDWARE` 还不够。
 
 <!-- gracker-diagram: a240-18-gainmap-gates -->
 ![Ultra HDR 增益图有独立的提取与存储条件](../../assets/diagrams/ch22/a240-18-gainmap-gates.png)
@@ -664,9 +664,9 @@ Android 14 / API 34 起，Ultra HDR 图片可以在 SDR 基础图之外携带增
 
 计算这类图片的驻留内存与解码峰值时，要纳入基础 Bitmap、增益图 Bitmap 和解码、缩放期间的临时缓冲；生成硬件结果时，软件像素与硬件像素存储还可能短暂共存。
 
-基础图的 `getAllocationByteCount()` 包含自身的像素存储，不会把附着的增益图算进去。`hasGainmap()` 返回 `true` 时，可通过 `getGainmap().getGainmapContents()` 取得第二张 Bitmap。分别记录两张图的分配大小、尺寸、配置和行跨度（row stride，即相邻两行像素起始位置之间的字节数），再对照进程 Graphics、Native Heap 和 PSS 的变化。两张图的分配量之和也不能代表解码峰值。
+基础图的 `getAllocationByteCount()` 只包含自身的像素存储，附着的增益图要另外算：`hasGainmap()` 返回 `true` 时，可通过 `getGainmap().getGainmapContents()` 取得第二张 Bitmap。我们分别记录两张图的分配大小、尺寸、配置和行跨度（row stride，即相邻两行像素起始位置之间的字节数），再对照进程 Graphics、Native Heap 和 PSS 的变化。两张图的分配量之和只是驻留量，解码峰值还要把上面说的临时缓冲算进去。
 
-`bitmap.setGainmap(null)` 只解除基础 Bitmap 对增益图的关联；其他 Java 或原生层引用结束后，对应资源才具备释放条件。移除增益图还会改变 HDR 效果、显示能力适配和色彩一致性，把它当作低端机无条件的省内存开关是危险的。
+`bitmap.setGainmap(null)` 只解除基础 Bitmap 对增益图的关联；其他 Java 或原生层引用结束后，对应资源才具备释放条件。移除增益图还会改变 HDR 效果、显示能力适配和色彩一致性，所以在低端机上把它当成无条件的省内存开关并不安全。
 
 
 选择线上格式时，我们对同一视觉内容记录：
@@ -690,7 +690,7 @@ Android 14 / API 34 起，Ultra HDR 图片可以在 SDR 基础图之外携带增
 | 有界线程池 | 可以提高吞吐，也会增加 CPU 竞争和同时存活的中间像素 | 列表、多路图片请求，且已通过设备实测确定并发上限 |
 | 协程 + 有界调度器（dispatcher） | 生命周期与请求取消更易表达 | Kotlin 项目；底层仍需要受控的执行器或并行度 |
 
-`Dispatchers.IO` 的名字不表示任务是轻量 I/O。图片解码在读完数据后会长时间占用 CPU，和数据库、网络或文件任务共用一个宽线程池时可能互相影响。自定义图片管线应给解码建立可观测的有界执行资源，并根据以下信号调节：
+`Dispatchers.IO` 的名字不表示任务是轻量 I/O。图片解码在读完数据后会长时间占用 CPU，和数据库、网络或文件任务共用一个宽线程池时可能互相影响。所以自定义图片管线应给解码建立可观测的有界执行资源，并根据以下信号调节：
 
 - 主线程与 RenderThread 已可运行但仍在等待 CPU 的调度延迟；
 - 单次解码 CPU 时间和墙钟时间；
@@ -709,14 +709,14 @@ Android 14 / API 34 起，Ultra HDR 图片可以在 SDR 基础图之外携带增
 2. 正在读取自定义数据源：关闭来源或让读取逻辑响应取消；
 3. 已进入 `BitmapFactory` 或 `ImageDecoder` 原生层解码：公开 API 没有可靠的逐请求强制中断协议。`BitmapFactory.Options.requestCancelDecode()` 从 API 24 起已弃用，调用它不会中断解码。
 
-所以列表复用时，必须在完成回调处比较请求键、条目标识或代次编号（generation）。旧任务返回的 Bitmap 可以进入合适的缓存，但要避开已绑定新数据的 View 或 Compose 状态。
+所以列表复用时，完成回调处必须比较请求键、条目标识或代次编号（generation）。旧任务返回的 Bitmap 可以进入合适的缓存，只是要避开已绑定新数据的 View 或 Compose 状态。
 
 
 ### 7. inBitmap 的复用规则
 
 `BitmapFactory.Options.inBitmap` 允许符合条件的解码复用一块可变 Bitmap 存储。原生实现会检查现有 `allocationByteCount`，并在有密度缩放或其他中间步骤时选择不同分配器。
 
-普通 `BitmapFactory` 整图解码的复用规则如下。`BitmapRegionDecoder` 保留候选宽高和配置、超出时裁切，不能套用整图的容量判定。
+下面是普通 `BitmapFactory` 整图解码的复用规则。`BitmapRegionDecoder` 保留候选宽高和配置、超出时裁切，是另一套判定，整图的容量规则套不到它身上。
 
 - Android 4.4 / API 19 起，候选 Bitmap 必须可变，且新结果的字节数不大于候选的 `allocationByteCount`；
 - API 19 以前还有额外限制：输入需为 JPEG 或 PNG、尺寸相同、`inSampleSize == 1`；
@@ -732,7 +732,7 @@ Android 14 / API 34 起，Ultra HDR 图片可以在 SDR 基础图之外携带增
 
 ### 8. Android 17 的 Bitmap 内存模型
 
-普通软件 Bitmap 的像素存储随平台版本变化。下表不含共享内存和硬件 Bitmap。
+普通软件 Bitmap 的像素存储随平台版本变化，下表只看普通软件 Bitmap，共享内存和硬件 Bitmap 不在其中。
 
 | 平台区间 | 像素数据位置 |
 | --- | --- |
@@ -744,13 +744,13 @@ Android 14 / API 34 起，Ultra HDR 图片可以在 SDR 基础图之外携带增
 
 #### 8.1 ashmem 与共享像素
 
-`ashmem` 是 Android 的匿名共享内存机制。解码时指定 `ImageDecoder.ALLOCATOR_SHARED_MEMORY`，Android 17 会调用 `Bitmap::allocateAshmemBitmap()`。如果手里已有 Bitmap，Android 12 / API 31 起可以调用公开的 `Bitmap.asShared()`，取得适合通过 Parcel 跨进程传递的不可变共享位图。原图已满足条件时，返回的可能就是原对象。`Bitmap.java` 中的 `createAshmemBitmap()` 是隐藏接口，应用不要直接调用。
+`ashmem` 是 Android 的匿名共享内存机制。解码时指定 `ImageDecoder.ALLOCATOR_SHARED_MEMORY`，走的是 `Bitmap::allocateAshmemBitmap()`。如果手里已有 Bitmap，Android 12 / API 31 起可以调用公开的 `Bitmap.asShared()`，取得适合通过 Parcel 跨进程传递的不可变共享位图。原图已满足条件时，返回的可能就是原对象。`Bitmap.java` 中的 `createAshmemBitmap()` 是隐藏接口，应用不要直接调用。
 
-共享内存不会降低解码后的像素总量。它改变了后端存储和跨进程共享方式，还会引入文件描述符、映射和对象生命周期问题。
+共享内存改变的是后端存储和跨进程共享方式，解码后的像素总量原样保留，另外还会引入文件描述符、映射和对象生命周期问题。
 
 #### 8.2 HardwareBuffer、dma-buf 与厂商实现
 
-从 Android 12 / API 31 起，可以调用 `Bitmap.getHardwareBuffer()` 取得硬件 Bitmap 的 `HardwareBuffer`。对软件 Bitmap 或已回收的 Bitmap 调用会抛出 `IllegalStateException`。句柄不附带颜色空间，要同时保留 `Bitmap.getColorSpace()`。Bitmap 还在访问缓冲区时修改其内容，行为未定义。由应用负责关闭的 `HardwareBuffer` 包装对象，等其他使用者不再依赖它时再 `close()`，关闭后不能继续使用该对象。
+从 Android 12 / API 31 起，可以调用 `Bitmap.getHardwareBuffer()` 取得硬件 Bitmap 的 `HardwareBuffer`。对软件 Bitmap 或已回收的 Bitmap 调用会抛出 `IllegalStateException`。句柄不附带颜色空间，要同时保留 `Bitmap.getColorSpace()`。Bitmap 还在访问缓冲区时修改其内容，行为未定义。由应用负责关闭的 `HardwareBuffer` 包装对象，等其他使用者不再依赖它时再 `close()`，关闭之后这个对象就不再可用。
 
 应用层拿到的是标准化的 AHardwareBuffer/HardwareBuffer 图形缓冲句柄；实际 `gralloc` 分配堆、压缩布局、IOMMU（I/O 内存管理单元）映射与统计归类由设备实现决定。
 
@@ -771,6 +771,8 @@ adb shell dumpsys SurfaceFlinger
 
 ### 9. FrameMetrics 与 Perfetto 的分工
 
+`FrameMetrics` 按窗口帧统计耗时，Perfetto 里看到的是线程上的切片，两者覆盖的阶段不同。这一节我们看它们各自能回答什么。
+
 #### 9.1 FrameMetrics 覆盖的阶段
 
 `FrameMetrics` 按窗口帧统计耗时。排查图片首次绘制时，先按设备版本选指标：
@@ -782,7 +784,7 @@ adb shell dumpsys SurfaceFlinger
 | API 24 起 | `TOTAL_DURATION` | 从帧开始到渲染并提交给显示子系统的总时长；各阶段可能重叠，不能直接相加 |
 | API 31 起 | `GPU_DURATION`、`DEADLINE` | 前者是 GPU 完成该帧所用的时间，后者是系统给应用的帧时间预算，可与 `TOTAL_DURATION` 比较 |
 
-`getMetric()` 返回 `-1` 表示指标不可用，统计时不要当成零耗时。`TOTAL_DURATION` 给不出屏幕实际呈现的时刻，也无法单独量出后台解码耗时。
+`getMetric()` 返回 `-1` 表示指标不可用，统计时要把这些值单独标出来，别混成零耗时。`TOTAL_DURATION` 覆盖的是帧开始到提交这一段；屏幕实际呈现的时刻它给不出，后台解码耗时单靠它也量不出来。
 
 如果在主线程解码，先看它是否推迟了 VSync 响应，或占用了某个 UI 阶段。解码在后台时，再看 CPU 竞争、内存带宽和内存回收有没有拖慢 UI 线程或 RenderThread。解码已经结束、首次绘制才变慢，还要查软件 Bitmap 的纹理准备。
 
@@ -797,7 +799,7 @@ adb shell dumpsys SurfaceFlinger
 
 开启相应跟踪类别后，外层 `ImageDecoder#decodeBitmap` 从创建解码器之前开始，包含读取头信息和执行头信息回调的时间。内层 `ID#…` 在回调之后、计算资源密度缩放之前开始。对资源图片，还要拿返回 Bitmap 的宽高核对最终尺寸。
 
-原生 `ImageDecoder_nDecodeBitmap()` 中的 `Decoding <width>x<height> bitmap` 从分配好可写像素、即将调用 `decoder->decode()` 时开始，直到函数退出才结束。它可能覆盖增益图提取、`PostProcessor` 或硬件 Bitmap 分配与上传。看到这个切片变长，先核对分配器和后处理配置，不能把整段时间都算给编解码器。
+原生 `ImageDecoder_nDecodeBitmap()` 中的 `Decoding <width>x<height> bitmap` 从分配好可写像素、即将调用 `decoder->decode()` 时开始，直到函数退出才结束。它可能覆盖增益图提取、`PostProcessor` 或硬件 Bitmap 分配与上传。看到这个切片变长，先核对分配器和后处理配置；整段时间里有多少属于编解码器，要扣掉这几步再算。
 
 这段代码给业务自己的获取、解码和交付阶段增加同一个请求标识，便于与系统切片对齐。
 
@@ -850,7 +852,7 @@ inline fun <T> tracedImageStage(
 7. **内存预算**：同时存活的解码中间结果、内存缓存和待上传 Bitmap 都要计入；
 8. **预取验证**：预取命中和浪费都要记录，单看缓存命中率会漏掉浪费。
 
-按 dp（密度无关像素）把图片固定分成“小、中、大”，内存是估不准的。解码目标最终是像素尺寸，还要受屏幕密度、输出配置、广色域和增益图影响。预算至少用预计 `rowBytes × height`，解码完成后再用实际 `allocationByteCount` 校准。
+按 dp（密度无关像素）把图片固定分成“小、中、大”，内存估不准：解码目标最终是像素尺寸，还要受屏幕密度、输出配置、广色域和增益图影响。预算至少用预计 `rowBytes × height`，解码完成后再用实际 `allocationByteCount` 校准。
 
 只凭上一帧耗时调整并发数，容易让队列反复波动。我们还要看刷新率、CPU 压力和图片内存峰值；Android 12 起可对照 FrameTimeline 中应用帧的预期完成时间。可按设备组离线确定安全区间，线上只做缓慢、可回退的调整。
 
@@ -890,11 +892,11 @@ Android 17 / API 37 的公开 API 差异为 `ImageDecoder` 增加了四个默认
 
 业务请求若只需要配置自己的尺寸、分配器或颜色空间，继续使用每次调用的显式监听器更清楚。使用默认监听器时，还要明确安装、覆盖和清理时机，避免测试或线程池复用带来隐藏状态。
 
-`setTargetColorSpace()`、`setOnPartialImageListener()` 和四种分配器都早于 API 37，要排除在 Android 17 新增能力之外；Android 17 的公开变化以 API 差异中的这四个监听方法为准。
+`setTargetColorSpace()`、`setOnPartialImageListener()` 和四种分配器都早于 API 37，属于 Android 17 之前的既有能力；Android 17 的公开变化以 API 差异中的这四个监听方法为准。
 
 ### 13. RenderNode 与首次纹理准备
 
-`RenderNode` 是 HWUI 中可跨帧复用的绘制节点，`DisplayList` 是它录制的绘制命令列表。Hardware Bitmap 进入 View 或 Compose 后，仍是宿主 RenderNode 的 DisplayList 所引用的图片资源。RenderNode 保存的是命令和属性，而非整块栅格结果；`translation`、`scale`、`alpha` 等属性可在内容不变时复用已录制命令，图片对象或绘制内容变化仍要重录。
+`RenderNode` 是 HWUI 中可跨帧复用的绘制节点，`DisplayList` 是它录制的绘制命令列表。Hardware Bitmap 进入 View 或 Compose 后，仍是宿主 RenderNode 的 DisplayList 所引用的图片资源。RenderNode 保存的是命令和属性，整块栅格结果不在这里；`translation`、`scale`、`alpha` 等属性可在内容不变时复用已录制命令，图片对象或绘制内容变化仍要重录。
 
 `RecordingCanvas` 会保留所画 Bitmap 的引用，业务缓存移除对象后，仍存活的 View 或 RenderNode 可能还引用着它；自建 RenderNode 结束生命周期时可调用 `discardDisplayList()`，框架 View 的内部节点交给框架管理。
 
@@ -903,7 +905,7 @@ Android 17 / API 37 的公开 API 差异为 `ImageDecoder` 增加了四个默认
 
 图：RenderNode 缓存的是命令和属性，不是自动缓存整张栅格图；框架内部节点交给框架管理。
 
-从 API 24 起，`Bitmap.prepareToDraw()` 可以为尚未上传的软件 Bitmap 提前发起异步上传。要改像素，先改完再调用；上传后又修改，绘制时还要重新上传。Android 17 的 Hardware Bitmap 已有图形存储，会跳过这段纹理准备路径。格式转换、AHardwareBuffer 分配、GL/Vulkan 提交和驱动等待仍可能发生在解码返回前或首次使用时。
+从 API 24 起，`Bitmap.prepareToDraw()` 可以为尚未上传的软件 Bitmap 提前发起异步上传。要改像素，先改完再调用；上传后又修改，绘制时还要重新上传。Hardware Bitmap 已有图形存储，会跳过这段纹理准备路径；格式转换、AHardwareBuffer 分配、GL/Vulkan 提交和驱动等待仍可能发生在解码返回前或首次使用时。
 
 `prepareToDraw()` 是提前发起准备：`RenderProxy` 没有现成 RenderThread 时会直接返回，有线程时把工作投递给它；GPU context 可用且 Bitmap 非硬件时才执行 pin/unpin 与提交。方法返回时 GPU 可能还没完成，图片也未必已经上屏。参见 [RenderProxy](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/renderthread/RenderProxy.cpp) 与 [SkiaGpuPipeline](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp)。
 
@@ -914,7 +916,7 @@ Hardware Bitmap 不会变成 SurfaceFlinger 独立图层，`computeApproximateMe
 
 ### 14. 错误恢复与不可信输入
 
-解码器能提供部分结果时，`OnPartialImageListener` 会收到 `DecodeException`。不设监听器或返回 `false`，默认中止解码并抛出异常；返回 `true` 则接受部分结果，尚未解码的行可能为空白。即使基础图看起来完整，也要留意增益图是否丢失，特别是还要编辑和保存图片时。接受部分结果不等于支持渐进式网络加载，也不能证明损坏的输入安全。
+解码器能提供部分结果时，`OnPartialImageListener` 会收到 `DecodeException`。不设监听器或返回 `false`，默认中止解码并抛出异常；返回 `true` 则接受部分结果，尚未解码的行可能为空白。即使基础图看起来完整，也要留意增益图是否丢失，特别是还要编辑和保存图片时。接受部分结果与支持渐进式网络加载是两回事；它也证明不了损坏的输入是安全的。
 
 对不可信图片来源，我们要同时限制：
 
@@ -924,7 +926,7 @@ Hardware Bitmap 不会变成 SurfaceFlinger 独立图层，`computeApproximateMe
 - 超时、取消和失败回退；
 - 原生编解码器安全更新对应的系统版本。
 
-在 `android-17.0.0_r1` 中，原生解码路径会在分配像素前检查非零的分配上限。配置上限的 Java 接口标有 `@FlaggedApi`，不在 API 36 → 37 的公开新增方法中。面向 API 37 的应用不能依赖这个配置入口，仍要在请求层预检尺寸、控制并发和内存预算。
+在 `android-17.0.0_r1` 中，原生解码路径会在分配像素前检查非零的分配上限。配置上限的 Java 接口标有 `@FlaggedApi`，不在 API 36 → 37 的公开新增方法中。所以面向 API 37 的应用拿不到这个公开配置入口，尺寸预检、并发和内存预算仍然放在请求层做。
 
 ### 15. 评审清单
 
@@ -948,15 +950,15 @@ Hardware Bitmap 不会变成 SurfaceFlinger 独立图层，`computeApproximateMe
 
 Bitmap 解码优化需要控制输出像素、明确存储需求，并把 I/O、编解码器、分配、上传和绘制分别测量。
 
-`ImageDecoder` 提供同一次同步调用中的头信息配置、四种分配器、静态与动画 Drawable 支持；它不提供现有 Bitmap 复用，也不会自动把工作移到后台。`BitmapFactory` 仍是有效且持续维护的 API，尤其适合需要 `inBitmap` 的成熟管线。
+`ImageDecoder` 提供同一次同步调用中的头信息配置、四种分配器、静态与动画 Drawable 支持；现有 Bitmap 复用和后台调度都要调用方自己解决。`BitmapFactory` 仍是有效且持续维护的 API，尤其适合需要 `inBitmap` 的成熟管线。
 
 Hardware Bitmap 解决的是最终图形存储与绘制准备问题，与硬件解码是两回事。静态图源码显示，CPU 可写像素解码完成后才分配 Hardware Bitmap；这一顺序可以解释“解码变慢但首绘更稳定”“软件 Bitmap 解码快但首次显示多一次资源准备”这类现象。
 
 ## 全文小结
 
-排查首图慢时，把同一次请求的缓存命中、数据获取、目标尺寸、解码、变换、目标更新和首个可见帧对齐。比如 Glide 的成功监听器很早就返回了，先查目标有没有收到图片，再看哪一帧画了它，以及那一帧何时呈现。换用另一个图片库，也要重新核对缓存键、目标像素、并发、取消和显示生命周期。
+排查首图慢时，我们把同一次请求的缓存命中、数据获取、目标尺寸、解码、变换、目标更新和首个可见帧对齐。比如 Glide 的成功监听器很早就返回了，先查目标有没有收到图片，再看哪一帧画了它，以及那一帧何时呈现。换用另一个图片库，也要重新核对缓存键、目标像素、并发、取消和显示生命周期。
 
-Bitmap 侧则要区分压缩字节、CPU 可写像素、共享内存、图形缓冲和 RenderNode 引用。最终验收要在发布构建中用相同资源、目标尺寸和缓存状态，同时证明解码、内存峰值、RenderThread/GPU 资源准备与 actual present 都在预算内；“图片库回调成功”离验收结论还差得远。
+Bitmap 侧我们则要区分压缩字节、CPU 可写像素、共享内存、图形缓冲和 RenderNode 引用。最终验收要在发布构建中用相同资源、目标尺寸和缓存状态，同时证明解码、内存峰值、RenderThread/GPU 资源准备与 actual present 都在预算内；“图片库回调成功”离验收结论还差得远。
 
 ## 参考资料
 
@@ -993,7 +995,7 @@ Bitmap 侧则要区分压缩字节、CPU 可写像素、共享内存、图形缓
 - [Coil network 文档](https://coil-kt.github.io/coil/network/)
 - [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
 - [FrameMetrics 指标及可用版本](https://developer.android.com/reference/android/view/FrameMetrics) 与 [AOSP `TraceUtils.h`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/include/gui/TraceUtils.h)：窗口帧统计与原生切片的作用域。
-- [Android 图片格式支持表](https://developer.android.com/media/platform/supported-formats)、[Bitmap API](https://developer.android.com/reference/android/graphics/Bitmap) 与 [ComponentCallbacks2](https://developer.android.com/reference/android/content/ComponentCallbacks2)：位深、共享内存、硬件缓冲区和内存回调的版本边界。
+- [Android 图片格式支持表](https://developer.android.com/media/platform/supported-formats)、[Bitmap API](https://developer.android.com/reference/android/graphics/Bitmap) 与 [ComponentCallbacks2](https://developer.android.com/reference/android/content/ComponentCallbacks2)：位深、共享内存、硬件缓冲区和内存回调的版本范围。
 - Android 17 [`Bitmap.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/hwui/Bitmap.cpp)、[`SkAndroidCodec.cpp`](https://android.googlesource.com/platform/external/skia/+/refs/tags/android-17.0.0_r1/src/codec/SkAndroidCodec.cpp) 与 [`SkSampledCodec.cpp`](https://android.googlesource.com/platform/external/skia/+/refs/tags/android-17.0.0_r1/src/codec/SkSampledCodec.cpp)：硬件像素存储计量和采样尺寸计算。
 - [Android 17 kernel common `android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/)
 
