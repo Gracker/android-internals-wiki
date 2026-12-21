@@ -4,8 +4,9 @@ chapter: '18.9'
 section: '18.9'
 status: finalized
 applicable_versions: Android 16 (API 36) - Android 17 (API 37)
-last_verified: '2026-10-06'
-last_verified_against: arXiv 2606.23449v1; AOHP aohp b8ab9e98, platform_frameworks_base a2d4a80b, platform_system_core d1fc184b; AOSP android-17.0.0_r1 AppFunctions/OnDeviceIntelligence/SystemServer sources and API 37 docs
+last_verified: '2026-12-21'
+last_idle_audit_at: '2026-12-21T22:42:37+08:00'
+last_verified_against: arXiv 2606.23449v1; AOHP aohp b8ab9e98, platform_frameworks_base a2d4a80b, platform_system_core d1fc184b; AOSP android-17.0.0_r1 AppFunctions/OnDeviceIntelligence/SystemServer/URI grants and service permissions; API 37 docs; AppFunctions overview 2026-12-09
 confidence: medium
 consolidated_from:
 - src/part1-fundamentals/ch05-cpu-power/5.21-cross-app-agent-system-primitive.md
@@ -18,7 +19,11 @@ sources:
 - type: repository
   path: https://github.com/aohp-os/aohp
 - type: source
+  path: https://github.com/aohp-os/aohp/blob/b8ab9e98a2bd51f7fbd01a95d3b45dca078c5884/README.md
+- type: source
   path: https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpVirtualDisplayService.java
+- type: source
+  path: https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/display/DisplayManagerService.java
 - type: source
   path: https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpEventStreamService.java
 - type: source
@@ -44,11 +49,29 @@ sources:
 - type: official
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionManager.java
 - type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionService.java
+- type: official
+  path: https://developer.android.com/reference/android/app/appfunctions/AppFunctionService
+- type: official
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionManagerConfiguration.java
 - type: official
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerService.java
 - type: official
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionMetadata.java
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/IExecuteAppFunctionCallback.aidl
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/SafeOneTimeExecuteAppFunctionCallback.java
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/uri/UriGrantsManagerService.java
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/res/AndroidManifest.xml
+- type: official
+  path: https://developer.android.com/guide/topics/manifest/service-element
+- type: official
+  path: https://developer.android.com/reference/android/app/appfunctions/AppFunctionUriGrant
 - type: official
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/ServiceConfigImpl.java
 - type: official
@@ -57,6 +80,8 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/NeuralNetworks/framework/module/java/android/app/ondeviceintelligence/OnDeviceIntelligenceManager.java
 - type: official
   path: https://developer.android.com/ai/appfunctions
+- type: official
+  path: https://developer.android.com/ai/appfunctions/create-manage-connected-apps
 - type: official
   path: https://developer.android.com/reference/android/app/appfunctions/AppFunctionManager
 - type: official
@@ -87,7 +112,7 @@ related_chapters:
 
 本文沿用 agent 这个术语，指能观察环境、调用工具并连续执行多步任务的 AI agent（智能体）。AOHP 为它提供 OS-level harness，也就是由系统服务、接口和策略组成的运行支架；能力调用、策略检查和审计都放进系统控制面，由这个控制面决定“谁能调用什么、数据可流向哪里”。
 
-论文与开源仓库都把 AOHP 标为早期研究项目，尚未达到生产环境或高安全场景的可用程度。
+论文报告的是初步实验结果。项目 README 明确提醒：AOHP 还是早期研究原型，不适合部署到生产环境或承担安全关键任务。
 
 全文的结论来自四类材料，读的时候我们心里要清楚每一条各属于哪一类：
 
@@ -115,7 +140,7 @@ related_chapters:
 
 表里最后一行提到 source 到 sink 的传播，我们先把这对词说清楚：source 是数据进入任务的位置，sink 是数据离开受控范围或触发动作的地方。联系人地址是典型的 source，上传接口或支付确认是典型的 sink，第 4 节会反复用到它们。
 
-这些维度，标准 Android 各有现成的机制：Binder、权限、AppOps、URI grant、Keystore、Accessibility、VirtualDisplay 和后台执行规则都在，只是各管一段。AppOps 负责对敏感操作做运行时记录与限制，URI grant 把某个 `content://` 对象的临时访问权交给指定组件。缺口集中在跨工具的任务语义、数据传播和 agent 专用控制面。AOHP 的选择是修改 framework 与系统服务，把这些能力放进统一的 harness。
+这些维度，标准 Android 各有现成的机制：Binder、权限、AppOps、URI grant、Keystore、Accessibility、VirtualDisplay 和后台执行规则都在，只是各管一段。AppOps 负责对敏感操作做运行时记录与限制，URI grant 可以让接收应用读写指定的 `content://` URI，具体能读还是能写取决于授权模式。缺口集中在跨工具的任务语义、数据传播和 agent 专用控制面。AOHP 的选择是修改 framework 与系统服务，把这些能力放进统一的 harness。
 
 论文把方案归为三部分：
 
@@ -198,7 +223,9 @@ effectiveFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
 effectiveFlags |= DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_FOCUS;
 ```
 
-我们逐个看这些 flag：`PUBLIC` 允许其他 UID 的 Activity 按策略进入 display；`OWN_CONTENT_ONLY` 禁止在无内容时回退到默认屏幕镜像；`TRUSTED` 让 display 参与可信显示策略，允许承载相应受限窗口——它与 `SECURE` 是两回事，读取 `FLAG_SECURE` 内容需要另外的授权；`SUPPORTS_TOUCH` 声明它支持触摸；`OWN_FOCUS` 给它独立输入焦点。这些 flag 仍依赖系统权限与内部 display policy；`SUPPORTS_TOUCH` 只声明触摸支持，输入注入走另外的权限。
+`PUBLIC` 允许其他 UID 的 Activity 按策略进入 display；`OWN_CONTENT_ONLY` 禁止在无内容时回退到默认屏幕镜像。`TRUSTED` 让 display 参与可信显示策略，允许承载相应受限窗口，但不等于 `SECURE`，也不授予读取 `FLAG_SECURE` 内容的权限。`SUPPORTS_TOUCH` 只声明触摸支持，输入注入另需权限。
+
+换了 flags 之后，如果虚拟显示拿不到独立输入焦点，先查 `TRUSTED`。AOHP 的默认组合包含它，但传入非零 flags 时，`AohpVirtualDisplayService` 只追加 `OWN_FOCUS`。同一份 fork 里的 `DisplayManagerService.createVirtualDisplayInternal()` 会检查这组标志：没有 `TRUSTED`，就清掉 `OWN_FOCUS`。
 
 
 `AohpVirtualDisplayService` 通过 `DisplayManagerInternal` 创建 display，并用 system_server 内部 Activity 启动路径把应用放到目标 display。display 建好之后归谁管，由固定 commit 的 `AohpVirtualDisplayPolicy` 记录：它用全局 `sOwnerUid` 加一组 display ID 表示当前 session，同一 owner 可以挂多个 display，owner 表却全局只有一份，display、agent、user 各自的租户映射并不存在；另一次 `registerSession()` 会更新全局 owner。这组能力依托特权路径，普通应用拿公共 `VirtualDisplay` API 复现不出；产品化要谈多 agent 隔离，至少先把 owner 表按租户拆开。
@@ -230,7 +257,15 @@ display 上的画面怎么取出来？AOHP 为每个虚拟显示挂接一个 RGB
 
 AOHP 的 Structured UI（SUI）从 Android accessibility tree（可访问性节点树） 导出节点类型、文本、层级、resource ID、可操作性、bounds 和 display 信息——resource ID 是应用为 View 声明的资源标识，bounds 是节点在屏幕上的矩形坐标。相比截图，这种表示省去了纹理、阴影和其他像素细节。
 
-仓库中的 `AohpUiTreeDumper` 负责导出这棵树，`AohpUiTreeSanitizer` 在结果进入 agent 视野前处理敏感字段。当前 sanitizer 只处理导出节点的 `text` 与 `contentDescription`：按 resource ID 查询应用声明，再用形似 11 位手机号、16 位银行卡号的正则补充。正则只认形态，真实号码校验与全量敏感文本覆盖都在它能力之外。`filterUiTreeTrusted()` 的行为要分两种情况看：前台 package 确定不了时，它标记错误并保留原树；正常过滤路径抛异常时，才返回空 nodes。所以“所有未知状态都先脱敏再返回”这个结论，和源码的这两种情况都对不上。
+仓库中的 `AohpUiTreeDumper` 负责导出这棵树，`AohpUiTreeSanitizer` 在结果进入 agent 视野前处理敏感字段。当前 sanitizer 只处理导出节点的 `text` 与 `contentDescription`：按 resource ID 查询应用声明，再用形似 11 位手机号、16 位银行卡号的正则补充。正则只认形态，真实号码校验与全量敏感文本覆盖都在它能力之外。
+
+读 `filterUiTreeTrusted()` 的返回值时，先查 `aohpFilterError`：
+
+- `bridge_unavailable`：安全服务不可用，返回空 `nodes`；
+- `foreground_package_unresolved`：服务可用，但无法确定前台包，保留原树，节点里可能还有明文；
+- `exception` 或 `fatal`：过滤过程中抛出异常，返回空 `nodes`，此时 `aohpFiltered` 仍为 `true`。
+
+前两个分支如果在构造错误响应时又抛出异常，会直接返回原始 JSON。正常过滤时，`aohpFiltered` 也只表示有没有替换过字段。单看这个布尔值，判断不了整棵树是否已脱敏。
 
 SUI 也有它看不到的地方，评估覆盖率时下面几处要当心：
 
@@ -273,12 +308,14 @@ SUI 也有它看不到的地方，评估覆盖率时下面几处要当心：
 
 AOHP 把 GUI 产生的文件与 CLI/API 消费的文件归一成任务对象，减少 agent 从截图猜路径的行为。这个设计依赖 privileged file bridge——具有系统权限的文件服务——以及后续工具与策略协作。固定 commit 的 `AohpFileBridgeService` 目前提供的主要是 `stat/list/recent/snapshot/diff` 这类有界查找与元数据比对，显式路径限定在公共外部存储；任意文件内容转发、跨用户共享和完整信息流检查，这个类尚未实现。
 
-对照一下标准 Android 的做法：应用之间传文件，优先走 Storage Access Framework（系统文件选择框架）、`ContentProvider`/`FileProvider`、`content://` URI 与临时 URI grant；grant 是针对具体 URI 和目标组件的临时读写凭证。共享存储的绝对路径还会受到 scoped storage（分区存储）、用户选择、MIME type、provider 生命周期和目标应用支持的影响。所以评估文件桥时，别下“比 Intent 更可靠”这类笼统判断，按上述因素逐项核对更稳妥。
+标准 Android 上，应用之间传文件，优先走 Storage Access Framework（系统文件选择框架）、`ContentProvider`/`FileProvider`、`content://` URI 与临时 URI grant。即使 Intent 指向某个 Activity，授权范围也不限于这个组件。`UriGrantsManagerService` 按接收方 UID 查找授权，再核对 URI 范围和读写模式。
+
+共享存储的绝对路径还会受到 scoped storage（分区存储）、用户选择、MIME type、provider 生命周期和目标应用支持的影响。所以评估文件桥时，别下“比 Intent 更可靠”这类笼统判断，按上述因素逐项核对更稳妥。
 
 落到一次具体的文件交接上，可审计的记录至少要包含下面几项：
 
 - source provider、URI、MIME type、长度和内容摘要；
-- grant 的读写方向、目标 package 与过期时间；
+- grant 的读写方向、目标 package 与 UID、失效条件和持久化状态；
 - 文件是否包含 vault token 或敏感派生内容；
 - 目标动作是否会上传、分享、覆盖或删除；
 - 操作完成后 grant 和临时文件怎样回收。
@@ -316,7 +353,7 @@ chroot 本身只改变路径解析的根目录。完整的安全隔离要按下�
 
 其中三个术语先交代清楚：typed placeholder 是带有数据类别但不含明文的占位引用，例如 `<home-address:uuid>`；trusted executor 是获准解析引用并执行敏感操作的系统组件；consent 是绑定 source、用途、目的地和动作的用户确认。
 
-这套模型要控制的是“数据已经交给某个 agent 之后又流向哪里”。Android 已有的机制回答的是另外两个问题：运行时权限回答某个 UID 能否访问资源，URI grant 回答某个组件能否访问一个对象。至于 LLM prompt、tool result 和跨工具派生数据，两者的语义里都没有这一层。
+这套模型要控制的是“数据已经交给某个 agent 之后又流向哪里”。Android 已有的机制回答的是另外两个问题：运行时权限回答某个 UID 能否访问资源，URI grant 回答接收方 UID 能否按指定模式访问某个 URI。至于 LLM prompt、tool result 和跨工具派生数据，两者的语义里都没有这一层。
 
 <!-- gracker-diagram: ch18-09-14-flow-design -->
 ![论文设计把明文控制放在 source 与 sink 两端](../../assets/diagrams/ch18/ch18-09-14-flow-design.png)
@@ -424,7 +461,9 @@ skill 一侧按规则状态走分支：`checkSkillOutputPolicy()` 在没有 sour
 | AOHP | 129 | 18.93 min | 3,441,759 | 143 |
 | 降幅 | 44.64% | 44.21% | 51.55% | 47.62% |
 
-其中 input token 降低 51.50%，output token 降低 57.48%。结构化观察与更短的操作路径，减少了这个子集的上下文和往返。
+表中降幅沿用论文表 1。用表里显示的 33.94 和 18.93 分钟复算，时长降幅约为 44.23%，与论文报告的 44.21% 略有出入。论文没有列出更高精度的时长，差异原因无法确认。
+
+这 11 个任务的 input token 降低了 51.50%，output token 降低了 57.48%。论文作者的解释是，操作步骤少了，返回的观察结果也更紧凑，模型收到的上下文随之缩短，请求次数也少了。
 
 论文表格给出的是这 11 个任务的汇总值。复现实验时，下面这些信息仍然缺失，需要自己补齐：
 
@@ -446,7 +485,7 @@ skill 一侧按规则状态走分支：`checkSkillOutputPolicy()` 在没有 sour
 
 AppFunctions 是目标应用主动发布结构化 function、再由获授权 caller 搜索和执行的平台接口。它从 API 36 进入平台，Android 17 / API 37 扩展了动态注册、搜索、观察和 activity-scoped function 等能力。
 
-本次核对的官方概览页（页面更新日期 2026-10-22）仍标为 experimental preview（实验性预览），并说明 Gemini 集成处于 trusted testers 的 private preview，完整开发体验另有 Early Access Program。所以平台类虽然存在，离“所有 Android 16/17 设备都有可用的端到端产品链路”还有距离。
+官方概览（2026-12-09 更新）仍把 AppFunctions 标为 experimental preview（实验性预览），API 还可能调整。设备上能查到 function，Gemini 却用不了，先核对接入资格和测试版本。要在 Gemini 中测试和发布，开发者需要申请加入 Connected Apps Platform 开发者预览，在 Google Connected Console 保存应用详情后再上传 App Bundle 并提交。Connected App 发布前，只有测试名单上的账号能用这项集成，而且仅限已提交的 App Bundle 版本。
 
 接入时先分清两种 provider（能力提供方）形态：
 
@@ -455,15 +494,21 @@ AppFunctions 是目标应用主动发布结构化 function、再由获授权 cal
 | `AppFunctionService` | XML metadata + manifest service | 系统可按调用绑定服务，适合全局能力 |
 | runtime registration | XML metadata + `registerAppFunction(s)` | 只能从 Activity 或 Service context 注册，随 registration/context 生命周期 |
 
-metadata 是 function 的标识、参数、作用域等描述信息。r1 描述的两种形态都在 XML asset 声明 function，差别在 property 所在位置：service-based 放在 `<service>` 下，并要求 `BIND_APP_FUNCTION_SERVICE` 与对应 intent action，scope 始终 global；runtime 放在 `<application>` 下，activity scope 只能从 Activity context 注册。runtime registration 只是为已声明标识绑定实现，agent 能执行的仍限于应用声明过的 function；identifier、scope、注册状态、权限、package visibility 和 enabled state 都参与校验。
+metadata 是 function 的标识、参数、作用域等描述信息。r1 描述的两种形态都在 XML asset 声明 function，差别在 property 所在位置：service-based 放在 `<service>` 下，并要求 `BIND_APP_FUNCTION_SERVICE` 与对应 intent action，scope 始终 global；runtime 放在 `<application>` 下，activity scope 只能从 Activity context 注册。运行时注册只能给已声明的标识绑定实现。`setAppFunctionEnabled()` 只适用于服务提供的 function，运行时实现要靠注册和注销来管理。
+
+兼容 Android 16 时，同一个应用一次只能启用一个 `AppFunctionService` 实现。同时启用多个实现，行为未定义。Android 17 r1 的服务分派还要看 `enableMultiServiceBugfix()`：开启时按包名和 function 标识查服务类名，关闭时按包解析服务。兼容两版的应用建议仍用一个服务，按 `getFunctionIdentifier()` 分派请求。
 
 
-权限这一块，搜索和执行要分开看。搜索其他 package 的 function 时，caller 需要 `EXECUTE_APP_FUNCTIONS`、`EXECUTE_APP_FUNCTIONS_SYSTEM` 或 `DISCOVER_APP_FUNCTIONS` 之一，并且目标 package 对 caller 可见；执行跨包 function 时，`DISCOVER_APP_FUNCTIONS` 不够。r1 的 V2 模型下，`EXECUTE_APP_FUNCTIONS` 还要通过 caller→target 的 allowlist，`EXECUTE_APP_FUNCTIONS_SYSTEM` 可免此 allowlist；V2 关闭时按 legacy 的 `EXECUTE_APP_FUNCTIONS` 路径检查。身份、用户/企业策略、可见性和 enabled state 等后续条件仍须满足。
+应用可以搜索和执行自己包里声明的 function，无需跨包权限。搜索其他包的 function 时，caller 需要 `EXECUTE_APP_FUNCTIONS`、`EXECUTE_APP_FUNCTIONS_SYSTEM` 或 `DISCOVER_APP_FUNCTIONS` 之一，并且目标包对 caller 可见。搜索结果是当时的快照，应用更新后，执行时的 metadata 可能已经变了。
+
+跨包执行时，单有 `DISCOVER_APP_FUNCTIONS` 不够。r1 的 V2 模型下，`EXECUTE_APP_FUNCTIONS` 还要通过 caller→target 的 allowlist，`EXECUTE_APP_FUNCTIONS_SYSTEM` 可免此 allowlist；V2 关闭时按 legacy 的 `EXECUTE_APP_FUNCTIONS` 路径检查。调用身份、用户和企业策略、function 是否启用也会影响执行结果。
 
 公开文档把这类 caller 视为受信任调用方，普通应用默认发现和执行不了所有其他应用的 function。
 
 
-API 37 的 runtime function 还有一个容易遗漏的限制：注册进程被冻结时，系统不会进入该实现，注册 context 销毁后 registration 会被移除——context 指发起注册的 Activity 或 Service 生命周期对象。AppFunctions 因此替代不了 AOHP 的虚拟显示后台 GUI session。
+从 Activity 注册时，官方建议优先用 activity scope，能保证该 Activity 同时只存在一个实例时才考虑 global。调用 activity-scoped function 要指定已注册的 Activity ID；调用 global function 则要留空。r1 在校验 scope 时发现 ID 缺失、多传或不匹配，会返回 `ERROR_FUNCTION_NOT_FOUND`。
+
+注册进程被冻结时，系统不会进入该实现。发起注册的 Activity 或 Service 销毁后，系统会移除注册。但只要注册还在，系统就持有实现对象的强引用，所以功能不再可用时，注册方应主动调用 `AppFunctionRegistration.unregister()`。AppFunctions 替代不了 AOHP 的虚拟显示后台 GUI session。
 
 <!-- gracker-diagram: ch18-09-26-runtime-lifecycle -->
 ![runtime 注册随 context、进程和冻结状态变化](../../assets/diagrams/ch18/ch18-09-26-runtime-lifecycle.png)
@@ -496,12 +541,20 @@ V2 permission 模型还有独立的 `enableAppFunctionPermissionV2()` gate，`Sy
 1. 应用在 XML asset 与 manifest property/service 中声明 function；
 2. 应用声明与系统索引链路提供 metadata，system_server 的 reader/cache/sync 组件关联这些描述与运行时状态；
 3. `AppFunctionManager.searchAppFunctions()` 通过 `AppSearchManager` 查询可见 metadata，`AppSearchManager` 提供设备内结构化索引与搜索；
-4. caller 组装 `ExecuteAppFunctionRequest`；
-5. `AppFunctionManagerServiceImpl` 做身份、权限、可见性、enabled state、URI grant 和目标服务校验；
-6. 调用进入 `AppFunctionService` 或 runtime registry 中的实现；
-7. cancellation、结果、异常和日志沿 Binder callback 返回。
+4. caller 组装 `ExecuteAppFunctionRequest`，调用 `executeAppFunction()`；
+5. `AppFunctionManagerServiceImpl` 校验调用身份、用户和企业策略、执行权限及启用状态。启用动态 function 时还会核对请求的 scope；
+6. 对运行时注册的 function，系统从注册表找到对应实现；对服务提供的 function，系统解析并绑定目标 `AppFunctionService`；
+7. 执行成功时，系统先处理响应中的 URI 授权，再通过 Binder 回调 `IExecuteAppFunctionCallback.onSuccess()` 返回结果。`AppFunctionManager` 把结果交给应用的 `onResult()`，错误则交给 `onError()`。
 
-走完这条路径，AppFunctions 提供的是结构化参数和结果；业务授权仍留在 provider 这一边，创建订单、分享文件、读取账号或修改设备状态，仍要由应用检查登录态、用户确认、数据权限和幂等性。
+如果调用成功却读不到返回的文件，先看响应。API 37 的 `AppFunctionUriGrant` 受 V2 权限开关控制。提供方要把 `content://` URI 放进结果文档或 extras，构造 `ExecuteAppFunctionResponse` 时还要传入对应的授权列表，指定读、写或两者。`ContentProvider` 也得允许对该 URI 授权。只返回 URI 不会给调用方新增权限。
+
+这类授权通常持续到设备重启，调用结束时不会自动回收。若提供方设置了 `FLAG_GRANT_PERSISTABLE_URI_PERMISSION`，接收方还要调用 `ContentResolver.takePersistableUriPermission()` 才能跨重启保留授权。
+
+取消和日志都不走结果回调。`AppFunctionManager` 把服务端返回的 `ICancellationSignal` 接到调用方的 `CancellationSignal` 上，调用方通过它发出取消请求。执行日志由服务端记录；要查请求和响应的落盘记录，还得确认构建可调试，且 `enableRequestResponseLogging()` 已开启。
+
+系统校验过 caller，提供方能拿到它的包名吗？API 37 对 `AppFunctionService.onExecuteFunction()` 的约定是：`callingPackage` 为空字符串，`callingPackageSigningInfo` 表示签名未知。r1 在 V2 开启时传入这两个值，关闭时沿用旧的传参路径。官方建议不要根据这两个参数改变业务行为，也别指望用它们还原调用方身份。
+
+`onExecuteFunction()` 在主线程执行。耗时操作要移到工作线程，尽量响应取消请求，无论成功或失败都要回调。业务授权仍由提供方负责：创建订单、分享文件、读取账号或修改设备状态时，应用还得检查登录态、用户确认、数据权限和幂等性。
 
 
 ### 6.4 DeviceConfig 参数的准确含义
@@ -530,7 +583,9 @@ debounce（防抖）会在连续变更后等待一小段时间再处理，避免
 
 ## 7. AOHP 与 AppFunctions 的准确对照
 
-做选型时，标准 Android 上常被用于跨应用 agent 的三条入口，我们先分清各自的位置：`AccessibilityService` 面向辅助功能，依据可访问性树观察和操作 UI；`VoiceInteractionService` 是每个用户选择的 assistant 角色入口；AppFunctions 则由目标应用主动发布结构化能力。三者定位不同，各守各的位置；`BIND_*` 权限约束的也是服务实现者，调用方在 manifest 中声明之后，通行证并不会随之到手。
+标准 Android 上常见的三条入口用途不同：`AccessibilityService` 面向辅助功能，依据可访问性树观察和操作 UI；`VoiceInteractionService` 是每个用户选择的 assistant 角色入口；AppFunctions 则由目标应用主动发布结构化能力。
+
+这里容易把权限方向看反。服务提供方在 `<service android:permission="…">` 中指定绑定所需的权限，系统检查的是发起绑定的调用方。以 `AppFunctionService` 为例，服务要求签名权限 `BIND_APP_FUNCTION_SERVICE`，由系统来绑定。跨包执行 function 的应用走 `AppFunctionManager`，要查的是第 6.1 节的执行权限。普通应用只在 manifest 里请求 `BIND_APP_FUNCTION_SERVICE`，拿不到这项签名权限。
 
 我们的建议是，产品优先采用目标应用明确发布的 function；只有业务确属辅助功能或系统 assistant 时，才使用相应服务角色，并把用户授权、可见提示与撤销路径纳入设计。
 
@@ -563,7 +618,7 @@ debounce（防抖）会在连续变更后等待一小段时间再处理，避免
 4. 对支付、发送、发布、删除和权限变更要求用户确认；
 5. 返回可验证的结果 ID、状态和幂等键；幂等键用于识别重试，防止同一动作执行两次；
 6. 文件通过 `content://` URI 和最小范围 grant 交接；
-7. 日志中记录 caller、function、目标对象、结果和取消状态，过滤敏感参数。
+7. 日志中记录 function、目标对象、结果和取消状态，过滤敏感参数。只有能可靠识别调用方时才记录 caller；API 37 的服务回调不能提供这个保证。
 
 结构化接口的价值来自少走 GUI 步骤和减少观察噪声。AOHP 实验给出的是方向性证据，落到我们自己的项目上，仍要测自己的成功率、延迟、token、回退率和错误后果。
 
@@ -631,7 +686,9 @@ debounce（防抖）会在连续变更后等待一小段时间再处理，避免
 
 - [AOHP 论文：arXiv 2606.23449](https://arxiv.org/abs/2606.23449)
 - [AOHP 项目仓库](https://github.com/aohp-os/aohp)
+- [AOHP README：原型适用范围与构建基线](https://github.com/aohp-os/aohp/blob/b8ab9e98a2bd51f7fbd01a95d3b45dca078c5884/README.md)
 - [AOHP framework fork：`AohpVirtualDisplayService`](https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpVirtualDisplayService.java)
+- [AOHP framework fork：`DisplayManagerService` 的焦点检查](https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/display/DisplayManagerService.java#L2050-L2055)
 - [AOHP framework fork：`AohpEventStreamService`](https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpEventStreamService.java)
 - [AOHP framework fork：`AohpSecurityBridgeService`](https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpSecurityBridgeService.java)
 - [AOHP framework fork：`AohpVaultService`](https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpVaultService.java)
@@ -647,13 +704,19 @@ debounce（防抖）会在连续变更后等待一小段时间再处理，避免
 ### Android 17 一手资料
 
 - [Android 17 `AppFunctionManager`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionManager.java)
+- [`AppFunctionService` API：服务数量和调用方信息的版本限制](https://developer.android.com/reference/android/app/appfunctions/AppFunctionService) 与 [Android 17 服务回调实现](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionService.java)
 - [Android 17 `AppFunctionManagerConfiguration`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionManagerConfiguration.java)
 - [Android 17 `AppFunctionManagerService`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerService.java)
 - [Android 17 `AppFunctionManagerServiceImpl`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java)
+- [Android 17 `AppFunctionMetadata`：作用域与 Activity ID](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionMetadata.java)
+- [执行回调 `IExecuteAppFunctionCallback`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/IExecuteAppFunctionCallback.aidl) 与 [回调顺序](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/SafeOneTimeExecuteAppFunctionCallback.java)
+- [Android 17 `UriGrantsManagerService`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/uri/UriGrantsManagerService.java) 与 [`AppFunctionUriGrant` API](https://developer.android.com/reference/android/app/appfunctions/AppFunctionUriGrant)
+- [服务的 `android:permission` 属性](https://developer.android.com/guide/topics/manifest/service-element) 与 [Android 17 平台权限声明](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/res/AndroidManifest.xml)
 - [Android 17 `ServiceConfigImpl`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/ServiceConfigImpl.java)
 - [Android 17 `SystemServer`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/java/com/android/server/SystemServer.java)
 - [Android 17 `OnDeviceIntelligenceManager`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/NeuralNetworks/framework/module/java/android/app/ondeviceintelligence/OnDeviceIntelligenceManager.java)
 - [AppFunctions 概览](https://developer.android.com/ai/appfunctions)
+- [Connected Apps 的测试与发布条件](https://developer.android.com/ai/appfunctions/create-manage-connected-apps)
 - [平台 `AppFunctionManager` API](https://developer.android.com/reference/android/app/appfunctions/AppFunctionManager)
 - [平台 `android.app.appfunctions` API](https://developer.android.com/reference/android/app/appfunctions/package-summary)
 - [DisplayManager `VirtualDisplay` API](https://developer.android.com/reference/android/hardware/display/DisplayManager)
