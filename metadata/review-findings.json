@@ -22596,6 +22596,9 @@
     },
     {
       "chapter": "src/part5-app/ch25-power-size/02-background-power-foreground-service.md",
+      "close_note": "§25.2 保留 Job、WakeLock、DeviceConfig 的首次释义。把另一任务可来自其他应用写入普通 Job 的批处理条件，明确 Doze 豁免、充电约束和临时授权时长的适用范围。Android Developers「App Standby Buckets」L85–117、「Optimize for Doze and App Standby」L31–58、106–108；android-17.0.0_r1 JobSchedulerService.java:4026–4035、PowerManagerService.java:4823–4845、ActivityManagerConstants.java:1971–1983、DeviceIdleController.java:3340–3348。目标章 regloss 3→0，两个相关 H2 得分 2.0/1.0→0.0/0.0。详见 logs/rework/2026-12-21-20261221-173557-rework-a0198a12-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261221-173557-rework-a0198a12",
       "created_at": "2026-12-17T02:13:04.859962+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261217-020057-cn-rewrite-a0198a12611021ee",
@@ -22607,10 +22610,10 @@
         "scripts/style_lint.py compare + rank（run 20261217-020057-cn-rewrite-a0198a12611021ee）",
         "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261217-020057-cn-rewrite-a0198a12611021ee.evidence.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "25.2 受保护括注构成 rank 结构下限（最差 H2「后台唤醒、网络与任务预算」2.0 = Job、WakeLock 两组同术语不同解释的括注；另一 H2「前台服务类型、启动与停止语义」1.0 = DeviceConfig 一组），第 4 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 21 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-17T02:13:04.859962+08:00"
+      "updated_at": "2026-12-21T17:43:02.796962+08:00"
     },
     {
       "chapter": "src/part3-tools/ch14-perfetto/04-perfetto-metrics-automation-platform.md",
