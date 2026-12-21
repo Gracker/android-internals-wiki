@@ -23024,6 +23024,9 @@
     },
     {
       "chapter": "src/part2-performance/ch07-smoothness/01-jank-definition-causes.md",
+      "close_note": "7.1 保留 RenderEngine、present fence、Producer、acquire fence、dma-fence 首处释义，合并后文五处异文括注。显示侧与应用 GPU 侧分别核对 present / acquire fence 的信号时刻。android-17.0.0_r1：Output.cpp:1419–1440,1470–1474；FrameTimeline.cpp:481–488,1727–1730,2121–2133；IGraphicBufferProducer.h:66–75,362–363；FrameTimestamps.cpp:84–89。android17-6.18-2026-06_r6：drivers/dma-buf/dma-fence.c:39–65。全文 regloss 5→0，首个 H2 得分 2.0→0.0。章节转为 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261221-093607-rework-1eb45e55",
       "created_at": "2026-12-17T13:14:11.809712+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261217-130057-cn-rewrite-1eb45e55e33ef560",
@@ -23035,10 +23038,10 @@
         "scripts/style_lint.py compare + rank（run 20261217-130057-cn-rewrite-1eb45e55e33ef560）",
         "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261217-130057-cn-rewrite-1eb45e55e33ef560.evidence.json"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "7.1 受保护括注构成 rank 结构下限（最差 H2「帧截止时间、卡顿类型与统计口径」2.0 = RenderEngine、present fence 两组同术语不同解释的括注），第 7 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 16 行（第 20 行阈值 2.0，前 15 行全是 iCloud 重名副本），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-17T13:14:11.809712+08:00"
+      "updated_at": "2026-12-21T09:40:57.476826+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
