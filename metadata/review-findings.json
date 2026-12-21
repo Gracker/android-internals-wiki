@@ -27444,6 +27444,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "close_note": "查询示例使用当前 Activity；核对 ContextImpl、DisplayInfo 和 API 21～37 公开签名，说明异常、弃用期、默认分辨率回退与合成模式。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-140557-1dc34a8f",
       "created_at": "2026-12-21T14:22:18.447433+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-140557-1dc34a8f",
@@ -27454,13 +27457,16 @@
       "source_paths": [
         "DisplayInfo.java:773-795; public SDK 23/35/36/37.0; Context#getDisplay"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "显示查询漏掉 Context 前提、旧 SDK 弃用期与合成模式",
       "type": "display-api-availability",
-      "updated_at": "2026-12-21T14:22:18.447433+08:00"
+      "updated_at": "2026-12-21T14:38:44.425596+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "close_note": "对照 DisplayModeController 两个重载与 SurfaceFlinger 的 commit，分开旧路径延后清理、按 token 批量提交和无需刷新/等待 fence 的完成路径；计数器不能替代受理时间和模式 ID。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-140557-1dc34a8f",
       "created_at": "2026-12-21T14:22:18.519355+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-140557-1dc34a8f",
@@ -27471,13 +27477,16 @@
       "source_paths": [
         "Display/DisplayModeController.cpp:189-199,237-314,317-356; SurfaceFlinger.cpp:1623-1828"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "旧模式路径的 HasDesiredMode 和多屏请求被当成单屏未消费状态",
       "type": "sf-mode-trace-semantics",
-      "updated_at": "2026-12-21T14:22:18.519355+08:00"
+      "updated_at": "2026-12-21T14:38:44.495032+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "close_note": "标明 API 26 时间戳、-1、回调副本与漏报；补 actual 时间回退和丢弃边界，已用 Perfetto 样例验证两个图层同一 token、同一显示帧。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-140557-1dc34a8f",
       "created_at": "2026-12-21T14:22:18.593592+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-140557-1dc34a8f",
@@ -27488,13 +27497,16 @@
       "source_paths": [
         "Window.java:733-747; Scheduler/FrameTimeline.cpp:481-487,1172-1192; frames.sql:20-63"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "计时与帧计数忽略通知复用、缺失时间和同 token 多图层",
       "type": "fps-actual-window",
-      "updated_at": "2026-12-21T14:22:18.593592+08:00"
+      "updated_at": "2026-12-21T14:38:44.564677+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "close_note": "API 37 公开签名和 android.jar 均不含 Surface.FrameRateParams；对照 Surface.java 传参 TODO 与 NDK 头文件，区分视频、游戏、独立 UI、非显示消费者和错误返回。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-140557-1dc34a8f",
       "created_at": "2026-12-21T14:22:18.664085+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-140557-1dc34a8f",
@@ -27505,13 +27517,16 @@
       "source_paths": [
         "Surface.java:1228-1246,1346-1358; 37.0/public/api/android.txt; Surface#FRAME_RATE_COMPATIBILITY_AT_LEAST"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "误将 FrameRateParams 视作公开接口，示例与兼容性边界不一致",
       "type": "fps-sdk-and-compatibility",
-      "updated_at": "2026-12-21T14:22:18.664085+08:00"
+      "updated_at": "2026-12-21T14:38:44.633743+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "close_note": "按 RefreshRateSelector.cpp 分开请求值与阈值一半、模式峰值与完整阈值的比较，说明 Scheduler 传入基准屏渲染帧率和跟随屏查找回退。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-140557-1dc34a8f",
       "created_at": "2026-12-21T14:22:18.737117+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-140557-1dc34a8f",
@@ -27522,10 +27537,10 @@
       "source_paths": [
         "Scheduler/RefreshRateSelector.cpp:641-658,922-997; Scheduler/Scheduler.cpp:1693-1719"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "低帧率图层阈值与跟随屏比较对象不准确",
       "type": "fps-threshold-and-follower",
-      "updated_at": "2026-12-21T14:22:18.737117+08:00"
+      "updated_at": "2026-12-21T14:38:44.702343+08:00"
     }
   ],
   "schema_version": 1
