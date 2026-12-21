@@ -28022,6 +28022,179 @@
       "summary": "Moshi 代码生成、TTFD 与状态保存的适用范围不够明确。",
       "type": "api-compatibility",
       "updated_at": "2026-12-21T22:19:20.557183+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "区分 README 风险提示、论文解释和表 1 显示值的复算；保留论文原数及共同成功子集。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:42:19.494680+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "生产适用性警告出自 README。论文将结果称为初步实验；表 1 所报时长降幅与展示值复算有差别，且未单独测量各机制贡献。",
+      "id": "finding-18-9-paper-scope",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://arxiv.org/abs/2606.23449v1",
+        "https://github.com/aohp-os/aohp/blob/b8ab9e98a2bd51f7fbd01a95d3b45dca078c5884/README.md"
+      ],
+      "status": "verified",
+      "summary": "项目警告和效率数据的归因不清",
+      "type": "source-attribution",
+      "updated_at": "2026-12-21T22:49:19.333342+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "按 a2d4a80b 的创建和校验两条路径解释 TRUSTED 前置条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:42:19.564330+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "非零 flags 未带 TRUSTED 时，AOHP fork 的 DisplayManagerService 会清除 OWN_FOCUS。",
+      "id": "finding-18-9-display-focus",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpVirtualDisplayService.java",
+        "https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/display/DisplayManagerService.java"
+      ],
+      "status": "verified",
+      "summary": "虚拟显示追加 OWN_FOCUS 不保证获得独立焦点",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-21T22:49:19.402307+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "补齐错误码、空节点与原树的区别，以及 aohpFiltered 的含义。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:42:19.633702+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "原文把空 nodes 限于过滤异常。bridge 不可用也可返回空数组，前台包未知时则可能保留原树。",
+      "id": "finding-18-9-ui-filter-result",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpSecurityBridgeService.java",
+        "https://github.com/aohp-os/platform_frameworks_base/blob/a2d4a80ba16211ac73eee4baf6e73d6c7ba669fe/services/core/java/com/android/server/aohp/AohpUiTreeSanitizer.java"
+      ],
+      "status": "verified",
+      "summary": "UI 树过滤遗漏 bridge 不可用时的返回分支",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-21T22:49:19.471657+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "统一按接收 UID、URI 和模式解释授权，写明 V2 开关、持久化条件及响应授权时点。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:42:19.701933+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "授权按接收 UID、URI 范围及模式检查；AppFunctions 的响应授权还受 V2 与持久化条件限制。",
+      "id": "finding-18-9-uri-grant-scope",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/uri/UriGrantsManagerService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java",
+        "https://developer.android.com/reference/android/app/appfunctions/AppFunctionUriGrant"
+      ],
+      "status": "verified",
+      "summary": "URI grant 被误解为单个组件的临时凭证",
+      "type": "permission-scope",
+      "updated_at": "2026-12-21T22:49:19.540347+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "按 2026-12-09 概览和接入文档校正 Gemini 测试资格与提交版本，保留实验性预览提示。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:42:19.770357+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "官方概览和 FAQ 已改为 Connected Apps Platform developer preview，发布前还要核对测试账号及提交版本。",
+      "id": "finding-18-9-appfunctions-availability",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/ai/appfunctions",
+        "https://developer.android.com/ai/appfunctions/create-manage-connected-apps",
+        "https://developer.android.com/reference/android/app/appfunctions/AppFunctionManager"
+      ],
+      "status": "verified",
+      "summary": "Gemini 接入沿用旧预览计划，未区分平台可用性与测试资格",
+      "type": "availability",
+      "updated_at": "2026-12-21T22:49:19.609370+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "区分运行时与服务分派、作用域检查、结果回调、取消信号和有条件的服务端日志。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:42:19.839355+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "运行时注册与绑定服务分流；响应授权在成功回调前处理。取消走单独的信号，服务端日志不作为执行结果返回。",
+      "id": "finding-18-9-appfunctions-dispatch",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionManager.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/appfunctions/java/com/android/server/appfunctions/AppFunctionManagerServiceImpl.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/IExecuteAppFunctionCallback.aidl"
+      ],
+      "status": "verified",
+      "summary": "执行流程混淆服务绑定、回调、取消和日志",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-21T22:49:19.677388+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "核对服务属性、签名权限和绑定调用方，分开说明系统绑定及应用的跨包执行权限。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:42:19.912146+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "服务端在 service 上要求绑定权限，系统按绑定调用方身份检查；执行 function 的应用与直接绑定服务的系统是两个主体。",
+      "id": "finding-18-9-service-bind-permission",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/res/AndroidManifest.xml",
+        "https://developer.android.com/guide/topics/manifest/service-element"
+      ],
+      "status": "verified",
+      "summary": "BIND_* 的声明方与被检查方写反",
+      "type": "permission-scope",
+      "updated_at": "2026-12-21T22:49:19.775126+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/09-agent-native-os.md",
+      "close_note": "标明 API 37 的空包名和未知签名约定、r1 V2 分支及提供方日志限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-223557-idle-audit-ada350b0",
+      "created_at": "2026-12-21T22:46:50.631434+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-223557-idle-audit-ada350b0",
+      "details": "API 37 文档要求不依赖 callingPackage 和 callingPackageSigningInfo。r1 的 V2 分支给服务传空包名和未知签名，须区分系统校验和应用看到的值。",
+      "id": "finding-18-9-provider-caller-identity",
+      "log_path": "logs/audit/2026-12-21-20261221-223557-idle-audit-ada350b0-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/appfunctions/AppFunctionService",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/appfunctions/AppFunctionService.java",
+        "https://developer.android.com/reference/android/app/appfunctions/package-summary"
+      ],
+      "status": "verified",
+      "summary": "提供方日志建议默认可以取得原调用者身份",
+      "type": "api-contract",
+      "updated_at": "2026-12-21T22:49:19.845419+08:00"
     }
   ],
   "schema_version": 1
