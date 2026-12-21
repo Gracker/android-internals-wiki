@@ -27670,6 +27670,9 @@
     },
     {
       "chapter": "src/part5-app/ch25-power-size/02-background-power-foreground-service.md",
+      "close_note": "已对照 API 34 的 UIDT 指南、JobInfo、JobService 和 JobServiceContext。选型表排除本地导出，补充网络、通知、配额与用户停止边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-180557-80055fa9",
       "created_at": "2026-12-21T18:14:24.928713+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-180557-80055fa9",
@@ -27682,13 +27685,16 @@
         "https://developer.android.com/reference/android/app/job/JobService",
         "https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "25.2 将本地导出列为 UIDT 候选，未交代其网络、配额、通知与停止边界",
       "type": "execution-boundary",
-      "updated_at": "2026-12-21T18:14:24.928713+08:00"
+      "updated_at": "2026-12-21T18:26:56.240979+08:00"
     },
     {
       "chapter": "src/part5-app/ch25-power-size/02-background-power-foreground-service.md",
+      "close_note": "对照 r1 ActiveServices、Service、IntentSender 和官方变更页，已区分请求与晋升拒绝、静默忽略、开机限制、权限检查、超时及 API 36/37 BAL 差异。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-180557-80055fa9",
       "created_at": "2026-12-21T18:14:25.004965+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-180557-80055fa9",
@@ -27701,13 +27707,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActiveServices.java",
         "https://developer.android.com/reference/android/app/ActivityOptions"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "25.2 前台服务示例漏掉晋升阶段拒绝，启动例外、超时回调和 BAL 迁移缺少版本边界",
       "type": "lifecycle-boundary",
-      "updated_at": "2026-12-21T18:14:25.004965+08:00"
+      "updated_at": "2026-12-21T18:26:56.316253+08:00"
     },
     {
       "chapter": "src/part5-app/ch25-power-size/02-background-power-foreground-service.md",
+      "close_note": "对照 JobScheduler、JobParameters 与 WorkInfo 修正诊断入口。按 r1 shell 读取并恢复原分组，明确测试覆盖的清理前提。Bash 片段通过静态语法检查，未执行设备命令。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-180557-80055fa9",
       "created_at": "2026-12-21T18:14:25.084209+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261221-180557-80055fa9",
@@ -27720,10 +27729,10 @@
         "https://developer.android.com/reference/android/app/job/JobParameters",
         "https://developer.android.com/reference/kotlin/androidx/work/WorkInfo"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "25.2 待执行原因与停止原因的入口混用，回归命令未按原值恢复测试环境",
       "type": "diagnostics",
-      "updated_at": "2026-12-21T18:14:25.084209+08:00"
+      "updated_at": "2026-12-21T18:26:56.391454+08:00"
     }
   ],
   "schema_version": 1
