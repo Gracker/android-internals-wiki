@@ -27308,6 +27308,136 @@
       "summary": "DeliQueue 迁移限制、温控采样与性能提示的可用条件不完整",
       "type": "api-boundary",
       "updated_at": "2026-12-21T10:24:58.569518+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/09-image-bitmap-rendernode.md",
+      "close_note": "按 5.0.9 区分 AndroidX 与平台重载、等价请求和监听器接管；交付与首次呈现分别记录。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "created_at": "2026-12-21T10:43:18.488244+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "details": "平台 Activity 与 Fragment 重载已弃用；等价请求可能复用。监听器先于 Target 调用，可能接管交付。",
+      "id": "aiw-22-9-glide-target",
+      "log_path": "logs/audit/2026-12-21-20261221-103557-idle-audit-cf7ff848-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/bumptech/glide/blob/v5.0.9/library/src/main/java/com/bumptech/glide/Glide.java",
+        "https://github.com/bumptech/glide/blob/v5.0.9/library/src/main/java/com/bumptech/glide/RequestBuilder.java",
+        "https://github.com/bumptech/glide/blob/v5.0.9/library/src/main/java/com/bumptech/glide/request/SingleRequest.java"
+      ],
+      "status": "fixed",
+      "summary": "Glide 的重载、等价请求和成功通知被当成相同的界面交付行为",
+      "type": "library-contract",
+      "updated_at": "2026-12-21T10:50:56.815068+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/09-image-bitmap-rendernode.md",
+      "close_note": "按 3.5.0 Builder 和 NetworkFetcher 更正共享实例、目录互斥、账号分键与写盘条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "created_at": "2026-12-21T10:43:18.564304+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "details": "默认实例共享磁盘缓存；相同 URL 不自动按认证域隔离，写盘还受策略约束。",
+      "id": "aiw-22-9-coil-cache",
+      "log_path": "logs/audit/2026-12-21-20261221-103557-idle-audit-cf7ff848-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/coil-kt/coil/blob/3.5.0/coil-core/src/commonMain/kotlin/coil3/ImageLoader.kt",
+        "https://github.com/coil-kt/coil/blob/3.5.0/coil-network-core/src/commonMain/kotlin/coil3/network/NetworkFetcher.kt"
+      ],
+      "status": "fixed",
+      "summary": "Coil 多个 ImageLoader 的默认磁盘缓存被误写为各自独立",
+      "type": "library-contract",
+      "updated_at": "2026-12-21T10:50:56.891124+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/09-image-bitmap-rendernode.md",
+      "close_note": "依据官方 README 保留旧版可用、内部改动仍可能发生及不再公开发版的区别，补充迁移建议。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "created_at": "2026-12-21T10:43:18.639953+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "details": "维护方确认原版本可继续使用，不计划向 Maven Central 继续发布。",
+      "id": "aiw-22-9-picasso-deprecation",
+      "log_path": "logs/audit/2026-12-21-20261221-103557-idle-audit-cf7ff848-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/square/picasso/blob/e94d6116e3fff99b3932103e0ab22ff5b44a1273/README.md"
+      ],
+      "status": "fixed",
+      "summary": "Picasso 选型缺少上游弃用和迁移提示",
+      "type": "library-lifecycle",
+      "updated_at": "2026-12-21T10:50:56.966938+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/09-image-bitmap-rendernode.md",
+      "close_note": "区分公开采样说明与 JNI、Skia 实现，补充区域裁切、API 31 迁移、AVIF 位深和错误恢复边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "created_at": "2026-12-21T10:43:18.717994+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "details": "核对 Android 17 的实际采样参数、分块裁切、构造重载迁移及 AVIF 位深条件。",
+      "id": "aiw-22-9-decode-bounds",
+      "log_path": "logs/audit/2026-12-21-20261221-103557-idle-audit-cf7ff848-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/jni/BitmapFactory.cpp",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/graphics/java/android/graphics/BitmapFactory.java",
+        "https://developer.android.com/reference/android/graphics/BitmapRegionDecoder",
+        "https://developer.android.com/media/platform/supported-formats"
+      ],
+      "status": "fixed",
+      "summary": "通用采样规则被写成所有解码器的固定行为，区域解码与整图复用边界不清",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-21T10:50:57.045086+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/09-image-bitmap-rendernode.md",
+      "close_note": "区分硬件缓冲区分配量、额外纹理与增益图；核实 API 31 入口、API 34 停发和 API 35 弃用的内存等级。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "created_at": "2026-12-21T10:43:18.793878+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "details": "硬件缓冲区自身有统计值或估算值，增益图另计。共享与句柄入口受版本限制，不能依赖旧压力等级回调。",
+      "id": "aiw-22-9-bitmap-backing",
+      "log_path": "logs/audit/2026-12-21-20261221-103557-idle-audit-cf7ff848-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/hwui/Bitmap.cpp",
+        "https://developer.android.com/reference/android/graphics/Bitmap",
+        "https://developer.android.com/reference/android/content/ComponentCallbacks2"
+      ],
+      "status": "fixed",
+      "summary": "单张硬件位图的分配量与进程图形内存混淆，遗漏共享存储 API 和内存回调边界",
+      "type": "api-boundary",
+      "updated_at": "2026-12-21T10:50:57.128238+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/09-image-bitmap-rendernode.md",
+      "close_note": "区分监听器、原生切片、窗口提交和呈现；补齐 API 31 指标、-1 缺失值和 FrameTimeline 的适用范围。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "created_at": "2026-12-21T10:43:18.873826+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261221-103557-idle-audit-cf7ff848",
+      "details": "原生切片可能覆盖后处理及上传；FrameTimeline、GPU_DURATION、DEADLINE 不能套用到 Android 10/11。",
+      "id": "aiw-22-9-frame-attribution",
+      "log_path": "logs/audit/2026-12-21-20261221-103557-idle-audit-cf7ff848-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/jni/ImageDecoder.cpp",
+        "https://developer.android.com/reference/android/view/FrameMetrics",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "解码切片、窗口帧时长和实际呈现的观测范围不清",
+      "type": "measurement-scope",
+      "updated_at": "2026-12-21T10:50:57.204846+08:00"
     }
   ],
   "schema_version": 1
