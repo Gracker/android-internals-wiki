@@ -2,7 +2,8 @@
 title: 卡顿定义、分类与原因体系
 section: '7.1'
 chapter: '7.1'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-21T09:39:05+08:00'
 applicable_versions: Android 4.1 (API 16) - Android 17 (API 37)
 last_verified: '2026-10-23'
 last_verified_against: AOSP android-17.0.0_r1 JankInfo/FrameTimeline legacy+experimental and calculateJankSeverity + metrics-performance 1.0.0 sources/AAR + Perfetto FrameTimeline + Android Developers vitals/ANR docs
@@ -209,8 +210,8 @@ trace 定级由 calculateJankSeverity() 完成。设 T 为传入的 frame interv
 工程排查时，我们可以把位标志按责任方归成三层，当作导航来用；源码枚举本身仍然是权威：
 
 - App 层关注 `AppDeadlineMissed`、`AppResyncedJitter`，并检查 UI 线程、RenderThread、应用 GPU 与 buffer 提交；
-- SurfaceFlinger 层关注 CPU/GPU deadline、SF scheduling 与 SF stuffing，检查合成线程、RenderEngine（SurfaceFlinger 的 GPU 合成引擎）、HWC 调用和调度；
-- Display 层关注 `DisplayHAL`（Hardware Abstraction Layer）及显示状态变化，检查 Composer HAL（显示合成硬件抽象层）、present fence（同步栅栏）、显示模式与电源模式切换。
+- SurfaceFlinger 层关注 CPU/GPU deadline、SF scheduling 与 SF stuffing，检查合成线程、RenderEngine、HWC 调用和调度；
+- Display 层关注 `DisplayHAL`（Hardware Abstraction Layer）及显示状态变化，检查 Composer HAL（显示合成硬件抽象层）调用、present fence 发出信号的时刻，以及显示模式与电源模式切换。
 
 `PredictionError`、`Dropped`、`Unknown` 和 `BufferStuffing` 这几位要结合 SurfaceFrame、DisplayFrame 及相邻帧才能解释。直接把结果归到单一进程，会漏掉它依赖的前后帧条件。
 
@@ -290,7 +291,7 @@ Android vitals（Google Play 质量指标）对 View / Canvas UI 的传统渲染
 2. 偏差产生在 App、SurfaceFlinger、HWC/display，还是跨帧的 buffer 节奏；
 3. 哪个事件位于该责任方的依赖路径，并能解释 finish 或 present 为什么变晚。
 
-标准 HWUI 窗口沿 `Choreographer#doFrame → ViewRootImpl traversal → RenderThread → BLASTBufferQueue → SurfaceFlinger → HWC → present` 这条链观察。SurfaceView、WebView、Camera、Video、Flutter、游戏和 Native Graphics 可能改变 Producer（生产者）、Surface 或 layer 的组织方式；这类场景缺少 App FrameTimeline（应用逐帧时间线）时，我们要转向目标 layer、buffer、fence 与 DisplayFrame，主线程不再是唯一入口。
+标准 HWUI 窗口沿 `Choreographer#doFrame → ViewRootImpl traversal → RenderThread → BLASTBufferQueue → SurfaceFlinger → HWC → present` 这条链观察。SurfaceView、WebView、Camera、Video、Flutter、游戏和 Native Graphics 可能改变 Producer、Surface 或 layer 的组织方式；这类场景缺少 App FrameTimeline（应用逐帧时间线）时，我们要转向目标 layer、buffer、fence 与 DisplayFrame，主线程不再是唯一入口。
 
 ### App 主线程原因
 
@@ -371,7 +372,7 @@ DeliQueue 的 producer（消息生产者）通过 `MessageStack` 的 CAS（Compa
 
 #### GPU 执行与 fence
 
-RenderThread 提交之后，还要看 GPU 的执行和 fence。GPU 压力常来自高分辨率 fill（像素填充）、overdraw（重复绘制）、复杂 fragment shader（片元着色器）、多 pass 效果、频繁切换 render target（渲染目标）、纹理带宽，以及多个工作负载争用。排查时我们看应用 GPU queue、GPU completion（GPU 完成时间）、acquire fence（缓冲区可读取栅栏）、频率与利用率，以及 FrameTimeline 的 App finish 状态。
+RenderThread 提交之后，还要看 GPU 的执行和 fence。GPU 压力常来自高分辨率 fill（像素填充）、overdraw（重复绘制）、复杂 fragment shader（片元着色器）、多 pass 效果、频繁切换 render target（渲染目标）、纹理带宽，以及多个工作负载争用。排查时我们看应用 GPU queue、GPU completion（GPU 完成时间）、acquire fence 发出信号的时刻、GPU 频率与利用率，以及 FrameTimeline 的 App finish 状态。
 
 GPU busy 只说明设备整体在忙。要归因到目标帧，我们还要把 GPU submission（任务提交）、buffer 或 fence 与该 SurfaceFrame 关联起来。SurfaceFlinger 用 RenderEngine 做 CLIENT composition（客户端合成）时同样占 GPU，应用与系统合成的工作负载可能相互推迟。
 
@@ -550,7 +551,7 @@ flowchart TD
 
 - Android 12 / API 31：FrameTimeline 进入现代逐帧归因流程；旧设备仍需依赖 Choreographer、RenderThread、SurfaceFlinger 与 VSync 时序。
 - Android 17 / API 37：源码结论以 `android-17.0.0_r1` 的 Scheduler/FrameTimeline 与 `JankInfo.h` 为准；`NonAnimating`、`AppResyncedJitter` 和显示状态相关位均按该版本标签解释。
-- Kernel：相关结论位于 framework、SurfaceFlinger、Composer HAL 与 trace 数据层。追踪 dma-buf（设备间共享的 DMA 缓冲区）、dma-fence（DMA 同步栅栏）、sync_file（承载栅栏的文件对象）或显示驱动时，内核结论以 `android17-6.18-2026-06_r6` 为准。
+- Kernel：相关结论位于 framework、SurfaceFlinger、Composer HAL 与 trace 数据层。追踪 dma-buf（设备间共享的 DMA 缓冲区）、dma-fence、sync_file（承载栅栏的文件对象）或显示驱动时，内核结论以 `android17-6.18-2026-06_r6` 为准。
 
 
 ## 常见误区
