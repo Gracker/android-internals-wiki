@@ -27441,6 +27441,91 @@
       "summary": "解码切片、窗口帧时长和实际呈现的观测范围不清",
       "type": "measurement-scope",
       "updated_at": "2026-12-21T10:50:57.204846+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "created_at": "2026-12-21T14:22:18.447433+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-140557-1dc34a8f",
+      "details": "无 Display 关联的 Context 可能直接抛异常；旧 API 的刷新率列表不只一个值，且不能把模式列表等同硬件档位。",
+      "id": "finding-2785451e7f23",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "DisplayInfo.java:773-795; public SDK 23/35/36/37.0; Context#getDisplay"
+      ],
+      "status": "open",
+      "summary": "显示查询漏掉 Context 前提、旧 SDK 弃用期与合成模式",
+      "type": "display-api-availability",
+      "updated_at": "2026-12-21T14:22:18.447433+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "created_at": "2026-12-21T14:22:18.519355+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-140557-1dc34a8f",
+      "details": "旧路径在消费后仍可暂存 desired；新旧状态、批量请求和 VSYNC 读数需要分开。",
+      "id": "finding-098fdd832af5",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "Display/DisplayModeController.cpp:189-199,237-314,317-356; SurfaceFlinger.cpp:1623-1828"
+      ],
+      "status": "open",
+      "summary": "旧模式路径的 HasDesiredMode 和多屏请求被当成单屏未消费状态",
+      "type": "sf-mode-trace-semantics",
+      "updated_at": "2026-12-21T14:22:18.519355+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "created_at": "2026-12-21T14:22:18.593592+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-140557-1dc34a8f",
+      "details": "FrameMetrics 两个 VSync 时间戳从 API 26 才可用；FrameTimeline actual 起止有回退，按行数或 dur 直接归因有误。",
+      "id": "finding-b0fd87f8e4f3",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "Window.java:733-747; Scheduler/FrameTimeline.cpp:481-487,1172-1192; frames.sql:20-63"
+      ],
+      "status": "open",
+      "summary": "计时与帧计数忽略通知复用、缺失时间和同 token 多图层",
+      "type": "fps-actual-window",
+      "updated_at": "2026-12-21T14:22:18.593592+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "created_at": "2026-12-21T14:22:18.664085+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-140557-1dc34a8f",
+      "details": "API 37.0 公开 SDK 不含该嵌套类；固定源与最小值择一使用，最大值没有传到底层。UI、游戏和非显示消费者需分别说明。",
+      "id": "finding-5a8d9479b53c",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "Surface.java:1228-1246,1346-1358; 37.0/public/api/android.txt; Surface#FRAME_RATE_COMPATIBILITY_AT_LEAST"
+      ],
+      "status": "open",
+      "summary": "误将 FrameRateParams 视作公开接口，示例与兼容性边界不一致",
+      "type": "fps-sdk-and-compatibility",
+      "updated_at": "2026-12-21T14:22:18.664085+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/02-framerate-refresh-display-mode.md",
+      "created_at": "2026-12-21T14:22:18.737117+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-140557-1dc34a8f",
+      "details": "低帧率判定比较阈值的一半；跟随屏候选峰值比较的是基准屏选出的渲染帧率。",
+      "id": "finding-3fb9892de5e8",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "Scheduler/RefreshRateSelector.cpp:641-658,922-997; Scheduler/Scheduler.cpp:1693-1719"
+      ],
+      "status": "open",
+      "summary": "低帧率图层阈值与跟随屏比较对象不准确",
+      "type": "fps-threshold-and-follower",
+      "updated_at": "2026-12-21T14:22:18.737117+08:00"
     }
   ],
   "schema_version": 1
