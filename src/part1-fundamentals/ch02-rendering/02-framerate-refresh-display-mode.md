@@ -2,15 +2,15 @@
 title: 帧率、刷新率与显示模式选择
 chapter: '2.2'
 section: '2.2'
-status: ready-for-review
+status: finalized
 last_rework_at: '2026-12-21T13:41:03+08:00'
 applicable_versions: Android 4.1 (API 16) - Android 17 (API 37)
-last_verified: '2026-10-31'
-last_source_verified_at: '2026-10-31T22:19:23+08:00'
+last_verified: '2026-12-21'
+last_source_verified_at: '2026-12-21T14:39:01+08:00'
 last_idle_audit_at: '2026-10-30T14:46:17+08:00'
 last_body_apply_at: '2026-10-31T22:19:23+08:00'
-last_verified_against: 'AOSP android-17.0.0_r1: Display/Surface/FrameMetrics/SurfaceControl/Choreographer, DisplayModeDirector, LayerHistory, RefreshRateSelector.h/.cpp, FrameRateOverrideMappings, DisplayModeController, Scheduler/SurfaceFlinger, Composer3; kernel android17-6.18-2026-06_r6 drm_vblank.c; Perfetto FrameTimeline; Android Developers ARR/API references'
-verification_scope_note: '通读全文，以 Android 17 源码核验候选回退、分类与距离评分、提前返回条件、UID 覆盖、模式动作及完成边界；核对 Display/Surface/FrameMetrics/SurfaceControl 的 API 级别、失效与不可用值语义，抽查 Composer3 与内核 VBlank 边界。保留源码中尚未完成的配置化与参数传递 TODO。通过本地元数据、目录链接和差异检查；未做设备运行、真实 trace 查询、切换时延、功耗或厂商面板行为实测。'
+last_verified_against: 'AOSP android-17.0.0_r1: Context, Display, Surface, FrameMetrics, Choreographer, ViewRootImpl, DisplayModeDirector, LayerHistory, RefreshRateSelector, FrameRateOverrideMappings, DisplayModeController, Scheduler, SurfaceFlinger, FrameTimeline, Composer3; public SDK 21–37; kernel android17-6.18-2026-06_r6; Android Developers; Perfetto wattson_jank_cuj.pb'
+verification_scope_note: '核对显示查询、帧率投票、候选过滤与评分、UID 覆盖、单屏和批量模式切换、帧计时与计数口径。用 API 37 公开 SDK 编译加上外围声明的 Java 和 Kotlin 片段，以 Android 17 头文件检查 NDK 示例语法，在 Perfetto 公开样例上运行三段 SQL。样例用于核对字段和多图层关联，不代表特定设备的 Android 17 行为。未做真机切换时延、功耗或面板响应实测。'
 confidence: high
 sources:
 - type: official
@@ -26,7 +26,13 @@ sources:
 - type: official
   path: https://developer.android.com/reference/android/view/Display
 - type: official
-  path: https://developer.android.com/develop/ui/views/layout/swinging-area
+  path: https://developer.android.com/reference/android/content/Context#getDisplay()
+- type: aosp
+  path: frameworks/base/core/java/android/app/ContextImpl.java
+- type: aosp
+  path: https://android.googlesource.com/platform/prebuilts/sdk/+/refs/tags/android-17.0.0_r1/37.0/public/api/android.txt
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/test/data/wattson_jank_cuj.pb.sha256
 - type: official
   path: https://developer.android.com/reference/android/view/FrameMetrics
 - type: official
@@ -233,13 +239,9 @@ consolidated_from:
 
 > 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；内核 `android17-6.18-2026-06_r6`。
 
-这三个量分别进入 Choreographer、`LayerHistory`（图层历史记录）、RefreshRateSelector、FrameTimeline 和 HWC（Hardware Composer，硬件合成器）；涉及 Linux 显示子系统 DRM/KMS（Direct Rendering Manager / Kernel Mode Setting）与 VBlank 的通用机制时，见后文内核部分。
-
-应用帧率、显示刷新率和物理显示模式各有自己的控制路径：系统先收集内容需求和设备约束，再选择模式并安排切换。所以我们排查掉帧、抖动与功耗问题时，也按这个顺序分别检查帧生产、模式评分和切换时序。
+回到这帧，我们先沿 FrameTimeline 看应用有没有按时交帧，再查 `LayerHistory`（图层历史记录）收到了哪些需求、`RefreshRateSelector` 选了什么模式。如果确实要切换物理模式，还得看 SurfaceFlinger 何时发出请求，HWC（Hardware Composer，硬件合成器）怎样回应。
 
 ## 帧率、刷新率与截止时间
-
-这一节先把帧率、刷新率和帧时间各自的统计对象分开，再看内容帧率与显示刷新率怎样匹配、SurfaceFlinger 怎样选择 render rate、应用怎样表达需求，最后给出一套可重复的诊断顺序。
 
 ### 1. 术语与统计口径
 
@@ -278,15 +280,15 @@ refresh period = 1 second / refresh rate
 | 口径 | 起点与终点 | 能证明什么 |
 | --- | --- | --- |
 | `Choreographer#doFrame` duration | 主线程进入到退出该回调 | 主线程本轮 frame callback 的占用时间 |
-| RenderThread `DrawFrame` duration | RenderThread 处理该任务的 CPU 区间 | 同步、准备、提交及可能的等待 |
-| App SurfaceFrame actual duration | 应用帧起点到 `max(GPU completion, buffer post)` | 应用侧是否按 expected timeline 完成 |
+| RenderThread `DrawFrame` duration | RenderThread 进入到退出该任务的经过时间 | 包含同步、准备、提交和等待，不能全算成 CPU 执行时间 |
+| App SurfaceFrame actual duration | 普通已呈现缓冲帧的起点到入队与 acquire fence 就绪两者中较晚的时刻 | 结合预期截止时间判断应用侧是否按时，时间戳缺失和丢弃帧另看 |
 | DisplayFrame actual duration | SurfaceFlinger/display 帧的 actual timeline | 系统合成与显示端是否按计划完成 |
 
-这四种量法的覆盖范围各不相同：`doFrame` 覆盖不到完整的 GPU 和显示阶段，RenderThread CPU duration 也代替不了 GPU duration。所以看到文章、指标平台或测试报告只写“Frame Time”时，我们先追问它用的是哪一组时间戳。
+`doFrame` 覆盖不到完整的 GPU 和显示阶段，`DrawFrame` 的时长也代替不了 GPU 耗时。所以看到文章、指标平台或测试报告只写“Frame Time”时，我们先追问它用的是哪一组时间戳。
 
 #### 1.4 呈现间隔与视觉节奏
 
-平均 FPS 相同，节拍也可能差很多，所以我们再看连续新画面的 present-to-present 间隔，它直接反映节拍是否均匀。例如，60 FPS 可以是稳定的 16.67 ms，也可能夹杂 8 ms、25 ms、8 ms、25 ms 的交替。节拍不均匀常见于下面几种情况：
+平均 FPS 相同，节拍也可能差很多。比如在固定 120 Hz 的屏幕上，连续新画面可以每隔 2 个刷新周期呈现一次，也可以交替间隔 1 个和 3 个周期。两者平均都是 60 FPS，前者的呈现间隔约为 16.67 ms，后者却在约 8.33 ms 和 25 ms 之间交替。节拍不均匀常见于下面几种情况：
 
 - 内容帧率与显示刷新率没有良好的整数倍关系；
 - Producer（buffer 生产者）没有正确进行 frame pacing（主动对齐帧的生成与提交节奏），帧时早时晚；
@@ -347,7 +349,7 @@ MRR 的特征是：选择结果可能要求从一个 display mode 切换到另�
 
 #### 3.2 ARR：单个显示配置内按离散 VSync 步进更新
 
-Android 15 引入自适应刷新率（Adaptive Refresh Rate，ARR）。在支持 ARR 的配置中：
+Android 15 引入自适应刷新率（Adaptive Refresh Rate，ARR）。面向应用的[开发指南](https://developer.android.com/develop/ui/views/animations/adaptive-refresh-rate)把可用范围限定为 Android 15 QPR1 及以上、实现相应 HAL 接口的设备。在支持 ARR 的配置中：
 
 - display VSync/TE（Tearing Effect）节拍与内容实际刷新节拍可以解耦，TE（Tearing Effect，防撕裂同步信号）是面板给出的扫描时序信号；
 - 面板在同一 display mode 内按离散 VSync 步进选择呈现时机；
@@ -365,12 +367,12 @@ Composer3 的 `DisplayConfiguration.aidl` 与 `VrrConfig.aidl` 用 `vsyncPeriod`
 
 可变刷新率（Variable Refresh Rate，VRR）描述显示硬件可以改变刷新节拍的能力。AOSP ARR 代码中也会使用 `vrr` 命名，所以我们读代码时要留意：硬件市场语境里的 VRR、Composer3 `VrrConfig` 和 Android 的 ARR policy 是三个不同层面的东西，需要分开理解。
 
-验证 Android ARR 应至少确认：
+判断一段刷新率变化是否来自 ARR，先查能力，再查实际节拍：
 
 1. 系统版本与设备实现满足 ARR 要求；
-2. `Display.hasArrSupport()` 在 API 36 及以上返回 true；
-3. trace 或 dumpsys 显示当前配置和 render rate（内容渲染帧率）确有变化；
-4. HWC/vendor 实现按该配置提供相应能力。
+2. API 36 起可用 `Display.hasArrSupport()` 查当前显示器的能力。Android 15 QPR1 没有这个公开方法，需从系统侧核对当前配置的 `vrrConfig`；
+3. 在同一物理显示上对齐 mode ID、render rate 和实际送显间隔。ARR 可以保持 mode ID 不变；单看 render rate 变化也不能证明面板改变了刷新节奏；
+4. 需要确认面板实际怎样刷新时，再查 HWC、厂商驱动或硬件测量记录。
 
 #### 3.4 LTPO 面板与 Android 可见的能力
 
@@ -487,7 +489,7 @@ RefreshRateSelector：过滤候选、评分、排序
 
 #### 5.1 `Surface.setFrameRate()`
 
-Android 11 / API 30 增加两参数版本，Android 12 / API 31 增加带切换策略的三参数版本。它向系统表达该 Surface 的内容帧率；产帧速度仍由应用自己控制，系统也不一定切到相同的刷新率。
+Android 11 / API 30 增加两参数版本，Android 12 / API 31 增加带切换策略的三参数版本。这个请求只对交给系统合成器显示的 Surface 有效。若消费者是媒体编码器，调用它不会改变显示刷新率。应用仍要自己控制产帧速度，系统也不一定采用请求值。
 
 下面的调用用于长时间播放的固定 24 FPS 视频：
 
@@ -498,7 +500,7 @@ surface.setFrameRate(
         Surface.CHANGE_FRAME_RATE_ALWAYS);
 ```
 
-`FIXED_SOURCE` 适合视频等固有帧率内容。`CHANGE_FRAME_RATE_ALWAYS` 允许 non-seamless 切换，长视频可以在用户接受一次切换中断的前提下使用。短视频、普通 UI 和游戏通常另有更合适的参数。
+`FIXED_SOURCE` 适合视频等固有帧率内容。`CHANGE_FRAME_RATE_ALWAYS` 表示应用接受非无缝切换；用户也要在系统设置中允许这类切换。长视频可以考虑接受播放前后的短暂中断，短视频预览通常只允许无缝切换。
 
 游戏或自建渲染器若以 60 FPS 为目标，通常使用默认兼容性（default compatibility），并自行 pacing：
 
@@ -563,9 +565,9 @@ Choreographer.getInstance().postVsyncCallback(frameData -> {
 
 #### 5.6 `preferredDisplayModeId` 的适用场景
 
-`WindowManager.LayoutParams.preferredDisplayModeId` 指定包含分辨率、刷新率等属性的 display mode。它比帧率 hint 更容易触发 mode 变化，适合明确知道目标 mode 且能处理切换影响的场景，例如部分电视播放。
+需要同时指定分辨率和刷新率时，例如部分电视播放场景，可从当前 Display 的 `getSupportedModes()` 里选一个 ID，写入 `WindowManager.LayoutParams.preferredDisplayModeId`（API 23+）。0 表示没有偏好。系统可以忽略这个请求；一旦指定了模式 ID，同一窗口的 `preferredRefreshRate` 就不再生效。
 
-只需要表达内容帧率时，我们优先使用 Surface/View 的帧率 API，让系统结合其他 Layer 和 policy 选择。
+只关心内容帧率时，优先用 Surface/View 的帧率 API。若使用窗口的 `preferredRefreshRate`（API 21+），API 34 以前要从该显示器支持的刷新率中选择，应用于默认模式；API 34 起可填写期望值，由系统选择匹配的刷新率。
 
 ### 6. Choreographer 与 Frame Pacing
 
@@ -620,7 +622,7 @@ AGDK（Android Game Development Kit）中的 Frame Pacing Library 又称 Swappy�
 - Choreographer 时序；
 - presentation timestamp（期望显示时间戳）；
 - EGL/Vulkan 同步对象；
-- swap interval（每隔多少个显示周期交换一次缓冲区）与 pipeline mode（帧在 CPU/GPU 阶段的并行方式）；
+- swap interval（每帧保持的时间）与 CPU、GPU 各阶段的并行方式；
 - 多刷新率设备的 frame-rate hint。
 
 Swappy 可以主动等待以限制队列深度。我们在 trace 中看到 swap 或 fence wait 时，要先判断它是合理的 pacing、GPU 依赖还是被动背压，三种情况的含义不同。
@@ -646,7 +648,7 @@ Choreographer/HWUI 还包含 buffer stuffing recovery（积压恢复机制）。
 
 API 37 增加 `Surface.setProducerThrottlingEnabled(boolean)`，用于控制 Vulkan/EGL Producer 的 CPU throttling（主动阻塞生产线程以限制提交速度）。默认机制会在 Consumer 仍处理前一缓冲区时给 Producer 施加背压。
 
-这个 API 管的是队列节拍；刷新率由前面讲的投票与选择决定，frame pacing 仍由应用自己安排。官方建议 Vulkan Producer 在具备正确显式同步时关闭默认 throttling，避免把 `vkQueuePresentKHR()` 中的 CPU stall（阻塞等待）当成 Producer/Consumer 同步；队列耗尽时的自然 dequeue 背压仍会发生。异步模式下 throttling 始终启用，此开关没有效果。
+这个 API 管的是队列节拍。官方建议 Vulkan Producer 做好显式同步并关闭默认 throttling，不要依赖 `vkQueuePresentKHR()` 阻塞 CPU 来同步生产者和消费者。没有空闲缓冲区时，dequeue 仍可能阻塞。异步模式下 throttling 始终启用，开关无效；原生窗口无效时，调用会抛出 `IllegalArgumentException`。
 
 ### 7. Janky、late、dropped 与 missed
 
@@ -670,7 +672,9 @@ FrameTimeline 同时描述：
 
 #### 7.2 Expected 与 Actual
 
-Expected timeline 是调度器给该帧的预期时间窗口，Actual timeline 记录实际执行或呈现的时间。沿 flow（Perfetto 中连接应用帧与显示帧的跨轨道连线）对照两条 actual 时间线时，先看清各自的终点。应用 SurfaceFrame 取 buffer 提交与 GPU 完成两者中较晚的时刻，SurfaceFlinger 的 DisplayFrame 还包括系统合成与显示呈现。所以应用按时完成，只说明 producer 侧达标；DisplayFrame 是否按时，我们还要看系统侧的时间线。
+Expected timeline 是调度器给该帧的预期时间窗口。沿 flow（连接应用帧和显示帧的跨轨道连线）查看 actual 时，先看终点：普通应用缓冲帧通常取入队时间与 acquire fence 信号时间中的较晚者，DisplayFrame 还涉及系统合成和送显。应用按时完成，显示帧仍可能迟到。
+
+有些时间戳不能按普通帧解释。Android 17 的 [`SurfaceFrame::setAcquireFenceTime()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#481) 收到 `SIGNAL_TIME_PENDING` 时用入队时间作终点，不能据此断定 GPU 已完成。`traceActuals()` 对丢弃帧记录丢弃时间；实际起点缺失时可能借用预测起点，预测过期时甚至会从终点倒推一个起点。遇到这些情况，先查 `prediction_type`、`present_type` 和 fence，再解释 `dur`。
 
 #### 7.3 当前 Perfetto 文档中的颜色
 
@@ -698,7 +702,7 @@ Perfetto 文档对帧颜色的说明如下。
 - 一帧被更新的帧替代；
 - UI 状态没有及时同步到 RenderThread。
 
-在高刷、ARR、pipeline overlap（不同阶段并行处理不同帧）和调度相位场景里，拿固定的 16.67 ms 或 8.33 ms 去比任意 slice，会把判断带偏。
+在高刷或 ARR 场景里，目标间隔可能变化，不同阶段还会并行处理不同帧。拿固定的 16.67 ms 或 8.33 ms 去比任意 slice，会把判断带偏。
 
 #### 7.5 Missed 与 dropped 的指代对象
 
@@ -728,13 +732,13 @@ Perfetto 文档对帧颜色的说明如下。
 | `SYNC_DURATION` | DisplayList 与 RenderThread 同步时间 |
 | `COMMAND_ISSUE_DURATION` | 向 GPU 发出绘制命令的时间 |
 | `SWAP_BUFFERS_DURATION` | 向显示子系统提交 framebuffer 的时间 |
-| `INTENDED_VSYNC_TIMESTAMP` / `VSYNC_TIMESTAMP` | 预期与实际应用 VSync 时间 |
+| `INTENDED_VSYNC_TIMESTAMP` / `VSYNC_TIMESTAMP` | 预期起点与本帧回调、动画和绘制实际采用的 VSync 时间戳，API 26+ |
 
 API 31 及以上，我们先确认 `TOTAL_DURATION` 与 `DEADLINE` 都可用，再用 `TOTAL_DURATION < DEADLINE` 判断应用是否满足其生产 deadline。`getMetric()` 对不可用的指标返回 `-1`，这些值应先剔除；`FIRST_DRAW_FRAME` 标识的首绘帧通常也应单列，和稳定动画的 jank 比率分开算。
 
 `TOTAL_DURATION` 统计到提交给显示子系统为止，屏幕 present 时间在它之外；各阶段还可能并行，所以它和所有 duration 字段之和也未必相等。`GPU_DURATION` 按 `GPU_COMPLETED - COMMAND_SUBMISSION_COMPLETED` 计算，是两个内部时间戳的差值，表示的是时长；GPU 完成时刻要另找。[源码：FrameMetrics.java](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/FrameMetrics.java) 定义了这些端点及不可用值的返回规则。
 
-监听回调可能因处理线程繁忙而丢失中间通知，`dropCountSinceLastInvocation` 表达的是 listener（监听器）通知丢失数量，和屏幕掉帧数量是两个量。
+`Window.OnFrameMetricsAvailableListener` 会复用传入的 `FrameMetrics`。要异步统计，先在回调内用 `new FrameMetrics(frameMetrics)` 复制，再把副本交给其他线程。处理不及时可能丢通知，`dropCountSinceLastInvocation` 统计的是丢失的通知数，不能当作屏幕掉帧数。
 
 #### 8.2 JankStats
 
@@ -758,14 +762,16 @@ JankStats、FrameMetrics 和 FrameTimeline 的“jank count”覆盖面与判定
 
 #### 8.4 Perfetto FrameTimeline
 
-我们先用下面的查询列出目标进程的 actual SurfaceFrame，以它为准统计帧数：
+我们先列出目标进程的 actual SurfaceFrame。每行对应一条记录，进程一次更新可能涉及多个图层，行数不能直接当作显示帧数：
 
 ```sql
 SELECT
+  a.upid,
   a.ts,
   a.dur,
   a.surface_frame_token,
   a.display_frame_token,
+  a.prediction_type,
   a.jank_type,
   a.present_type,
   a.on_time_finish,
@@ -776,7 +782,9 @@ WHERE p.name = 'com.example.app'
 ORDER BY a.ts;
 ```
 
-同一进程里，不同 Surface 的帧可能有相同的 token。先按 `layer_name` 区分图层，再用该进程的帧 token 对照 actual 和 expected。在 Perfetto 中选中应用的 actual slice，沿 flow 查看它关联的 SurfaceFlinger DisplayFrame。分析 SurfaceView 或独立视频输出时，要另查对应的 Layer、buffer 时间戳和 fence，光看宿主 App Window 的记录还不够。表结构可能随 Perfetto 版本变化，执行前先查当前 trace processor 的表与字段定义。
+用 Perfetto 的 [wattson_jank_cuj.pb](https://storage.googleapis.com/perfetto/test_data/wattson_jank_cuj.pb-dc1a17d76931b24cf4e07a2f13f6072145e783215321457d31c7e74474b51d1a) 试一下。把包名换成 `com.android.systemui`，查看 `surface_frame_token = 289884` 的两行：一行是 `TX - StatusBar#1206`，另一行是 `TX - NotificationShade#1284`，两行的 `display_frame_token` 都是 `289905`。两个图层参与了同一显示帧，按行计数就会多算一帧。
+
+所以，统计单个 Surface 的更新时，先按 `upid` 和 `layer_name` 限定范围，再用帧 token 对照 actual 和 expected。想知道这次更新何时显示，就选中应用的 actual slice，沿 flow 找到对应的 SurfaceFlinger DisplayFrame。分析 SurfaceView 或独立视频输出时，要另查对应的 Layer、buffer 时间戳和 fence，光看宿主窗口的记录还不够。表结构可能随 Perfetto 版本变化，执行前先查当前 trace processor 的表与字段定义。
 
 ### 9. 一套可重复的诊断顺序
 
@@ -844,7 +852,7 @@ ORDER BY a.ts;
 - present fence（显示提交完成信号）；
 - display mode 或 render rate 是否在该帧附近改变。
 
-若应用 SurfaceFrame 按时、DisplayFrame 迟到，问题范围才进入 SurfaceFlinger、HWC 或显示端。
+若应用 SurfaceFrame 按时、DisplayFrame 迟到，优先查 SurfaceFlinger、HWC 和显示端。两边都晚时，先对齐交帧和锁存时间，再看系统合成是否也超时。
 
 #### 第六步：解释刷新率选择
 
@@ -873,7 +881,7 @@ Game Mode API 在部分 Android 12 设备上提供，Android 13 及以上设备�
 - OEM（设备厂商）一定采用相同 intervention（厂商侧干预策略）；
 - 切到 PERFORMANCE 后 FPS 一定提高。
 
-游戏应在 `onResume()` 查询当前模式，并根据自身能力选择分辨率、画质、目标 FPS 和 pacing。测试时我们还要记录 OEM intervention 是否生效。
+游戏每次从暂停恢复时都要在 `onResume()` 重新查询 `getGameMode()`。`BATTERY` 只针对游戏，不改变系统省电模式。厂商可能自行启用干预；游戏一旦声明支持某个模式，就要自己实现相应优化，平台会重置此前应用的厂商干预。测试时要记录实际生效的配置，再比较分辨率、画质、目标 FPS 和 pacing。
 
 #### 10.2 高刷新率的功耗构成
 
@@ -902,7 +910,7 @@ Swappy 或引擎 pacing 应根据这些数据选择 swap interval，并保持稳
 
 ### 11. Kernel 与 vendor 显示层
 
-RefreshRateSelector 根据 Layer 投票给 policy 允许的候选打分、排序，Composer HAL 再把所选配置或 present 时机交给设备实现。再往下可能涉及 vendor display driver、面板 TE、DRM/KMS、VBlank、时钟和电源管理。DRM/KMS 是 Linux 内核的显示设备与模式设置框架。VBlank 指相邻两帧有效扫描之间的垂直消隐期。
+SurfaceFlinger 通过 Composer HAL 把显示配置请求或预期送显时间交给设备实现。再往下可能涉及厂商显示驱动、面板 TE、DRM/KMS、VBlank、时钟和电源管理。DRM/KMS（Direct Rendering Manager / Kernel Mode Setting）是 Linux 内核的显示设备与模式设置框架。VBlank 指相邻两帧有效扫描之间的垂直消隐期。
 
 在 `android17-6.18-2026-06_r6` 中，`drivers/gpu/drm/drm_vblank.c`（垂直消隐期相关实现）与 `include/drm/drm_vblank.h` 提供通用 DRM VBlank 计数、事件和时间戳机制。这几份源码能说明的范围有限：
 
@@ -989,12 +997,12 @@ RefreshRateSelector 根据 Layer 投票给 policy 允许的候选打分、排序
 | 误判 | 更可靠的检查 |
 | --- | --- |
 | 相邻 `doFrame` 间隔 33 ms，所以屏幕掉了一帧 | 查看目标 SurfaceFrame 与 DisplayFrame；静态窗口本就可能没有回调 |
-| 120 Hz 下每个线程都必须在 8.33 ms 内结束 | 以目标帧 deadline 和跨线程依赖为准，保留 pipeline overlap |
+| 120 Hz 下每个线程都必须在 8.33 ms 内结束 | 查目标帧的 deadline 和跨线程依赖，区分各阶段的并行工作与串行等待 |
 | 60 FPS 在 120 Hz 一定浪费一半 GPU | 应用只需生产 60 帧；显示重复不要求 GPU 重画同一帧 |
 | 高刷新率一定更流畅 | 检查应用是否按时、cadence、输入延迟和队列深度 |
 | LTPO 等于 Android ARR | 查询 `hasArrSupport()`、HWC 配置和 trace |
 | 1–120 Hz LTPO 可以取任意连续值 | 查看设备报告的离散能力和限制条件 |
-| `setFrameRate(120)` 会把屏幕锁到 120 Hz | 它是 Layer vote，最终受 policy、其他 Layer 和设备能力影响 |
+| `surface.setFrameRate(120f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)` 会把屏幕锁到 120 Hz | 这是一项图层投票，结果还受 policy、其他图层和设备能力影响 |
 | `Display.getRefreshRate()` 不等于请求值，所以发生 override | 可能是正常选模、policy、其他 Layer 或 ARR；需要系统侧证据 |
 | Game Mode PERFORMANCE 会锁高频 | Game Mode 表达用户选择，游戏和 OEM intervention（厂商按模式施加的帧率、分辨率等调整）共同决定策略 |
 | FrameMetrics `TOTAL_DURATION` 是触摸到屏幕延迟 | 它只计算到提交给显示子系统为止，不包含完整输入与面板边界 |
@@ -1003,13 +1011,14 @@ RefreshRateSelector 根据 Layer 投票给 policy 允许的候选打分、排序
 
 ## 自适应刷新率的输入与约束
 
-固定刷新率下，我们只需要判断应用是否按期产帧；自适应刷新还要结合触摸、动画、视频节奏、功耗和面板能力动态调整。
+即使刷新率固定，应用按时交帧之后，合成和送显也可能迟到。分析自适应刷新时，我们还得先弄清楚：这一帧原本应该什么时候显示？
 
 习惯固定刷新率之后，容易把帧预算当成常数：60 Hz 永远是 16.67 ms，120 Hz 永远是 8.33 ms。支持 ARR 的设备会按内容更新节奏改变显示间隔。滚动时可以提高刷新率，页面静止后可以降低刷新率。这时再拿固定的 16.67 ms 阈值检查每一帧，会把正常降频误判成卡顿，也可能漏掉高刷场景中的超时。
 
-所以在 ARR 配置里，我们要把这三个量分开看：
+所以在 ARR 配置里，我们要把这几个量分开看：
 
-- **内容帧率（content/render rate）**：应用或某个 Layer 产生新帧的节奏，例如视频 24 FPS、UI 60 FPS、游戏 120 FPS。
+- **内容帧率**：视频源或应用内容的更新节奏，例如视频 24 FPS、UI 60 FPS、游戏 120 FPS。
+- **渲染帧率（render rate）**：调度器选出的目标节拍。多个图层可以共用这个节拍，各自的产帧速度却不同。
 - **显示刷新率**：面板更新屏幕图像的节奏。
 - **VSync/TE 信号频率**：系统和面板用来对齐时序的硬件节拍。TE 通常由面板提供；在 ARR 配置里，它的频率可以高于实际显示刷新率。
 
@@ -1025,7 +1034,7 @@ Android 11 / API 30 公开 `Surface.setFrameRate()` 后，应用可以声明 Sur
 
 Android 15 引入 ARR 平台能力。面向应用的官方指南把可用范围写为 Android 15 QPR1（Quarterly Platform Release 1，季度平台更新 1）及以上，并要求设备实现对应的 Composer HAL 接口。系统版本满足条件仍不够，我们还要在 API 36 及以上调用 `Display.hasArrSupport()` 检查当前 Display。
 
-ARR 配置中，显示 VSync/TE 信号频率与实际刷新率可以解耦。面板按照 TE 周期接收机会，但不必在每个 TE 都刷新；实际刷新率只能取 TE 频率的整数分频。
+ARR 配置中，显示 VSync/TE 信号频率与实际刷新率可以解耦。相邻两次呈现可以间隔整数个 TE 周期。间隔固定时，呈现频率就是 TE 频率的整数分频；间隔变化时，不能把一段时间的平均帧率当成固定档位。
 
 以官方示例为例：
 
@@ -1033,7 +1042,7 @@ ARR 配置中，显示 VSync/TE 信号频率与实际刷新率可以解耦。面
 - `minFrameIntervalNs = 8.33 ms`，表示两次有效刷新至少间隔 8.33 ms，因此最高刷新率是 120 Hz；
 - 之后可以在满足最小间隔的 TE 时机展示新帧，例如 120 Hz、80 Hz、60 Hz 等离散档位。
 
-`DisplayConfiguration.vrrConfig != null` 表示该显示配置支持 ARR；`vrrConfig == null` 表示普通非 ARR 配置。Composer3 的定义要求一个配置在 ARR 或 MRR 之间二选一，同一个配置不会同时是两者。
+`DisplayConfiguration.vrrConfig != null` 表示该显示配置支持 ARR；`vrrConfig == null` 表示普通非 ARR 配置。检查的是具体配置，不能用一块屏的某个配置推断其他配置。Composer3 用 `getDisplayConfigurations()` 查询配置，旧的 `getDisplayConfigs()` 和 `getDisplayAttribute()` 已弃用，保留用于兼容。
 
 LTPO 面板常用于实现宽范围刷新率，不过 Android 公共 API 并没有要求应用先判断面板材料；应用关注的是 `hasArrSupport()`、系统支持的 render rate 和自身内容节奏。
 
@@ -1093,13 +1102,13 @@ mScheduler->chooseRefreshRateForContent(
 
 SurfaceFlinger 的 `onExpectedPresentTimePosted()` 会读取当前 mode 的 `VrrConfig.notifyExpectedPresentConfig`。`notifyExpectedPresentIfRequired()` 判断下一帧是否仍在原 cadence 内、是否超时；需要通知时，再经 `HWComposer::notifyExpectedPresent()` 进入 Composer HAL。
 
-`notifyExpectedPresentConfig == null` 时，框架不会调用这项 HAL 提示；`timeoutNs == 0` 表示每帧都要提示。非零 `headsUpNs` 则给出提示必须领先下一次 expected-present（预期显示时刻）的最短时间。它们描述的是显示硬件需要多少准备时间，应用的帧预算并不因此增加。
+按 `VrrConfig.aidl` 的约定，`notifyExpectedPresentConfig == null` 表示无需这项提示，`timeoutNs == 0` 则要求每帧提示。`headsUpNs` 给出提示至少要领先预期送显时刻多久，不会增加应用的帧预算。读 Android 17 的 `isExpectedPresentWithinTimeout()` 时还要注意：没有 timeout 只会排除超时触发，是否偏离原有节拍另有判断。排查实际调用要对照 HAL 记录。
 
 这套接口允许面板在不切换 mode 的情况下准备下一次刷新。它的作用也只到这里：晚提交、错误时间戳、BufferQueue 堆积或 acquire fence 过晚，仍要在应用和队列那一侧解决。
 
 #### 2.4 VsyncModulator 与工作预算
 
-`VsyncModulator` 经常和刷新率切换同时出现在 trace 中，但职责不同：它在以下配置间切换：
+刷新率变化时，trace 里还可能看到 `VsyncModulator` 在以下配置间切换：
 
 - `Early`：刷新率正在变化、有提前唤醒请求或近期 transaction；
 - `EarlyGpu`：近期使用 GPU composition（GPU 合成）；
@@ -1145,7 +1154,7 @@ private void clearFrameRateVote(View animatedView) {
 - View 只有在需要重绘时才参与当前帧投票；
 - 在 `ViewGroup` 上设置请求时，偏好留在 ViewGroup 这一层，传给子 View 要靠 Android 16 / API 36 的 `ViewGroup.propagateRequestedFrameRate()`。
 
-`View.java` 仍含受 flag（功能开关）管理的 `REQUESTED_FRAME_RATE_CATEGORY_LOW`，不过当前 ARR 开发指南的标准类别列表里，`LOW` 并不是普通应用的主要入口。若项目准备使用它，应以所用 `compileSdk`（编译时采用的 Android API 版本）、设备 flag 和 API 文档为准；通用代码优先使用 `DEFAULT`、`NO_PREFERENCE`、`NORMAL`、`HIGH` 或明确的正数。
+[`View.REQUESTED_FRAME_RATE_CATEGORY_LOW`](https://developer.android.com/reference/android/view/View#REQUESTED_FRAME_RATE_CATEGORY_LOW) 从 API 35 起也是公开常量。ARR 开发指南主要介绍上面四种类别。`LOW` 不能指定某个固定的低刷新率，具体还要看系统怎样合并其他投票。
 
 #### 3.2 滚动组件的速度输入
 
@@ -1154,7 +1163,7 @@ private void clearFrameRateVote(View animatedView) {
 - `androidx.recyclerview:recyclerview:1.4.0`；
 - `androidx.core:core:1.15.0`，用于 `NestedScrollView` 等组件。
 
-自定义滚动组件需要在 fling 的每一帧调用 `View.setFrameContentVelocity(float)`，单位是像素每秒。该值会在 View 每次重绘后重置，只在启动 fling 时设置一次，后续帧就读不到速度了。
+自定义滚动组件从 API 35 起可以用 `View.setFrameContentVelocity(float)` 上报速度的绝对值，单位是像素每秒。手指还在屏幕上时，默认的 touch boost 仍会起作用；抬手后才随惯性滚动速度调整。速度在每次重绘后重置，平滑滚动或 fling 期间要逐帧更新。
 
 下面的片段展示自定义 View 在每帧把当前速度交给框架：
 
@@ -1177,7 +1186,7 @@ Android 15 / API 35 提供两个 Window 级控制：
 - `setFrameRateBoostOnTouchEnabled(boolean)`：控制触摸时是否升频，默认启用；
 - `setFrameRatePowerSavingsBalanced(boolean)`：控制该 Window 是否允许 ARR 的功耗平衡策略，默认启用。
 
-关闭 touch boost 会影响触摸响应；关闭 power-savings balance（功耗平衡）可能增加高刷新率驻留时间和功耗。官方指南建议，只有在问题严重影响用户体验时才考虑关闭 ARR。要判断是否有必要关闭，我们先看目标设备上的 trace 和功耗数据。
+官方指南不建议关闭 touch boost，这可能明显影响触摸体验。关闭功耗平衡也可能增加高刷新率驻留时间和功耗。只有在问题严重影响用户体验时才考虑关闭窗口的 ARR 策略，先用目标设备的 trace 和功耗数据确认影响。
 
 ### 4. Surface：给独立 Layer 声明内容节奏
 
@@ -1189,7 +1198,7 @@ Android 15 / API 35 提供两个 Window 级控制：
 | 游戏 | `FRAME_RATE_COMPATIBILITY_DEFAULT` | 游戏可以适应系统最终选择的 render rate |
 | UI、动画、滚动、fling | `FRAME_RATE_COMPATIBILITY_AT_LEAST` | API 36 起，请求显示帧率不低于给定值 |
 
-下面的代码分别声明 24 FPS 视频和最低 60 FPS 的 UI Surface，并在内容结束时清理旧请求：
+下面的 API 36+ 片段分别为视频请求固定源 24 FPS、为 UI 请求至少 60 FPS。最后一行用于视频停止交帧但画面仍可见的时刻，UI 的请求不受影响：
 
 ```java
 videoSurface.setFrameRate(
@@ -1202,6 +1211,7 @@ uiSurface.setFrameRate(
         Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST,
         Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
 
+// 播放暂停或结束后，视频 Surface 仍可见且不再交帧时执行：
 videoSurface.clearFrameRate(); // API 34+
 ```
 
@@ -1215,11 +1225,11 @@ Android 17 / API 37 的 `Surface.setProducerThrottlingEnabled()` 调整 EGL/Vulk
 
 #### 5.1 Display 能力查询
 
-API 36 及以上可以先判断 ARR 能力，再读取系统对 Normal/High 类别的建议值：
+API 36 及以上可以先判断 ARR 能力，再读取系统对 Normal/High 类别的建议值。这里的 `activity` 是承载当前窗口的 Activity。[`Context.getDisplay()`](https://developer.android.com/reference/android/content/Context#getDisplay()) 从 API 30 起可用。在没有关联 Display 的 Context 上调用它会抛出 `UnsupportedOperationException`，检查返回值是否为 `null` 也没用。
 
 ```java
-Display display = context.getDisplay();
-if (display != null && display.hasArrSupport()) {
+Display display = activity.getDisplay();
+if (display.hasArrSupport()) {
     float normal = display.getSuggestedFrameRate(
             Display.FRAME_RATE_CATEGORY_NORMAL);
     float high = display.getSuggestedFrameRate(
@@ -1228,13 +1238,11 @@ if (display != null && display.hasArrSupport()) {
 }
 ```
 
-这段代码有三条语义限制：
+`getSuggestedFrameRate(int)` 只接受 Display 的 `FRAME_RATE_CATEGORY_NORMAL` 和 `FRAME_RATE_CATEGORY_HIGH`，其他类别会抛出 `IllegalArgumentException`。折叠屏的内外屏和外接显示器可能支持不同的帧率，窗口移到另一块屏幕后要重新查询。
 
-- `getSuggestedFrameRate(int)` 只接受 `FRAME_RATE_CATEGORY_NORMAL` 和 `FRAME_RATE_CATEGORY_HIGH`，没法把任意帧率映射到最接近的显示档位；
-- `getSupportedRefreshRates()` 从 API 21 就存在，但 API 36 起返回 Display 支持的 render rate。API 35 及以下只返回默认 mode 的刷新率，需要更多物理 mode 时读取 `getSupportedModes()`。
-- 多屏、折叠屏内外屏或外接显示器的能力可以不同，窗口迁移 Display 后要重新查询。
+`getSupportedRefreshRates()` 从 API 21 起提供，API 23～35 标为已弃用，API 36 起取消弃用标记，返回支持的渲染帧率。旧版按默认模式的分辨率收集刷新率，可能返回多个值。Android 17 的 `DisplayInfo.getDefaultRefreshRates()` 在渲染帧率列表为空时仍按旧办法查询。要查模式，用 API 23 起的 `getSupportedModes()`。返回列表里可能有系统合成的模式，不能直接当成硬件配置清单。
 
-`DisplayInfo#getRefreshRate()` 会优先返回应用可感知的 override/render frame rate（覆盖值或内容渲染帧率）；没有这两项时才回退到 active mode refresh rate。`Display.getRefreshRate()` 因而适合观察当前框架报告给应用的节奏；整个测试区间的 ARR 行为，要靠持续变化的记录和实际 present 来判断，一次读取只代表那一刻。
+`DisplayInfo.getRefreshRate()` 先取有效的应用覆盖值，再看 `renderFrameRate`，两者都不可用才取活动模式刷新率；没有可用模式时返回 0。`Display.getRefreshRate()` 反映的是框架当时报告给应用的值，判断整段 ARR 行为仍要看连续的调度和送显记录。
 
 #### 5.2 Choreographer.FrameData 的字段
 
@@ -1276,7 +1284,7 @@ Choreographer.getInstance().postVsyncCallback(frameData -> {
 3. **系统选择**：SurfaceFlinger 的 `Refresh Rate Selection`、active mode、render rate 与相关 counter；
 4. **最终显示**：FrameTimeline、SurfaceFlinger DisplayFrame、HWC、present fence 和设备显示驱动事件。
 
-滑动期间应用节拍变短，fling 减速后逐步变长，同时 FrameTimeline 没有连续 jank，通常符合 ARR 策略。若 mode change 附近出现黑屏或长间隔，更接近传统 MRR 的非无缝切换。若 Producer 已经晚交 buffer，刷新率变化只是背景条件，根因要往 Producer 那一侧去找。
+滑动时应用帧间隔变短，fling 减速后逐步变长，同时 FrameTimeline 没有连续 jank，通常符合 ARR 策略。若切换配置时出现黑屏或长间隔，优先核对 MRR 是否发生了非无缝切换。若 Producer 晚交 buffer，先对齐它收到的目标时间、队列等待和实际交帧时间，不能仅凭先后顺序排除刷新率变化的影响。
 
 Perfetto 官方文档注明尚不支持 SurfaceView 的 FrameTimeline。标准 HWUI 应用窗口可以优先查看应用的 actual/expected timeline；SurfaceView、视频和游戏还需要核对独立 Layer、buffer timestamp、fence、HWC 与 present。
 
@@ -1287,11 +1295,15 @@ Perfetto 官方文档注明尚不支持 SurfaceView 的 FrameTimeline。标准 H
 ```sql
 SELECT
   process.name AS process_name,
+  actual.upid,
   actual.name AS frame_id,
   actual.layer_name,
+  actual.prediction_type,
   ROUND(actual.ts / 1e6, 2) AS actual_start_ms,
   ROUND(actual.dur / 1e6, 2) AS actual_duration_ms,
   ROUND(expected.dur / 1e6, 2) AS expected_duration_ms,
+  ROUND((expected.ts + expected.dur) / 1e6, 2) AS expected_end_ms,
+  ROUND((actual.ts + actual.dur) / 1e6, 2) AS actual_end_ms,
   actual.present_type,
   actual.on_time_finish,
   actual.jank_type
@@ -1299,13 +1311,17 @@ FROM actual_frame_timeline_slice AS actual
 LEFT JOIN expected_frame_timeline_slice AS expected
   ON expected.upid = actual.upid
  AND expected.name = actual.name
+ AND expected.dur > 0
 JOIN process
   ON process.upid = actual.upid
 WHERE process.name = 'your.package.name'
+  AND actual.dur > 0
 ORDER BY actual.ts;
 ```
 
-查询结果适合回答两个问题：系统给应用的预算是否随节奏变化，以及实际帧是否伴随 `jank_type`、`present_type` 恶化。`actual.ts` 是 actual timeline slice（实际时间线片段）的起点，不是面板物理 present 时间；判断最终上屏仍要结合 SurfaceFlinger timeline、flow、present fence 或显示驱动侧的记录。
+把包名换成 trace 里的进程名，按 `upid` 和 `layer_name` 看同一条输出。`expected_duration_ms` 用来看预算怎么变；判断有没有赶上截止时间，要对齐起点再比较两条时间线的终点。比如应用晚启动，实际耗时即使比预算短，结束时也可能已经迟了。表中毫秒值经过舍入，临界帧要回到纳秒时间戳和 `on_time_finish`、`jank_type`、`present_type`。
+
+查询只保留时长为正的 actual 记录。缺少有效 expected 时，左连接保留 actual，预算和预期终点留空，不拿固定刷新周期补齐。若同一 `upid + name` 对应多条 expected，先查清匹配关系，不能直接累加连接后的行数。`actual.ts` 是应用时间线的起点，最终上屏还要沿 flow 对照 DisplayFrame、present fence 或显示驱动记录。
 
 `display_frame_token` 是否逐一连续，单凭它判断不了 ARR 是否正常：应用可以按低于 TE 的节奏产帧，Surface 也不必每个 VSync 都提交新 buffer，trace 裁剪还会造成 token gap（标识不连续）。token 的用途是关联同一帧；“漏 VSync”要另找计数依据。
 
@@ -1324,7 +1340,7 @@ ORDER BY actual.ts;
 
 ### 7. 功耗、体验与设备实现
 
-高刷新率会增加面板、显示控制器、合成和应用产帧负担；具体增加多少，没有一个适用于所有设备的固定百分比，面板、亮度、分辨率、SoC、内容、OEM 策略和环境温度都会改变结果。评估应同时记录：
+高刷新率可能增加面板和显示控制器的负担，合成和应用产帧的工作量是否增加，还要看内容有没有跟着提速。面板、亮度、分辨率、SoC、内容、OEM 策略和环境温度都会改变结果。评估应同时记录：
 
 - 高刷新率驻留时间与实际 render/present cadence；
 - 应用、GPU、SurfaceFlinger 和显示子系统功耗；
@@ -1351,7 +1367,7 @@ ARR 的面板控制、TE 分频、self-refresh、带宽和时钟策略通常位�
 |---|---|
 | Android 11/API 30 | `Surface.setFrameRate(float, int)` 与 Surface frame-rate compatibility 公开，多刷新率设备可按 Layer 内容选择 mode |
 | Android 12/API 31 | 三参数 `setFrameRate()` 允许说明是否接受非无缝切换；FrameTimeline 成为现代显示诊断基线 |
-| Android 13/API 33 | `Choreographer.FrameData` 与 `FrameTimeline` 公开；HWC HAL 转向 AIDL |
+| Android 13/API 33 | `Choreographer.FrameData` 与 `FrameTimeline` 公开；HWC HAL 开始采用 AIDL，HIDL Composer 2.1～2.4 已弃用，旧设备仍可能使用 |
 | Android 14/API 34 | `Surface.clearFrameRate()` 公开，便于撤销旧请求 |
 | Android 15/API 35 | ARR 平台能力进入支持设备；View/Window 帧率管理 API 与触摸、滚动策略成为应用入口 |
 | Android 16/API 36 | `Display.hasArrSupport()`、`getSuggestedFrameRate()` 与 render-rate 查询语义公开；增加 `FRAME_RATE_COMPATIBILITY_AT_LEAST` |
@@ -1391,7 +1407,7 @@ ARR 可以在同一显示配置内按 TE 的离散分频改变刷新间隔；MRR
 
 ## 模式切换、应用适配与抖动
 
-策略选出目标刷新率后，显示链路还要完成 mode switch。应用请求、SurfaceFlinger 调度与硬件切换是三件前后相接的事，一旦不同步，就会出现短时卡顿或节奏波动。我们在刷新率变化附近看到掉帧时，这一节就来回答它和切换有没有关系。
+看到刷新率变化附近有掉帧，我们先查 SurfaceFlinger 有没有请求切换物理模式。只调整渲染节拍时，根本不必切换配置；确实发起了切换，也要对齐交帧、合成和送显记录，才能判断两者有没有关系。
 
 先分清三个时刻：
 
@@ -1399,13 +1415,13 @@ ARR 可以在同一显示配置内按 TE 的离散分频改变刷新间隔；MRR
 2. Composer HAL 开始执行模式切换；
 3. SurfaceFlinger 将目标模式更新为 active。
 
-第三步有两种完成方式：DisplayCommand modeset（通过显示命令切换模式）成功且不要求刷新帧时，平台立即更新 active（当前生效）状态；HAL（硬件抽象层）要求先提交刷新帧时，SurfaceFlinger 会等待相关 `FrameTarget`（本轮显示提交的状态记录）退出待定状态。
+第三步取决于 `refreshRequired`。如果不需要额外的刷新帧，SurfaceFlinger 可以直接更新 active 状态，DisplayCommand modeset（通过显示命令切换模式）成功时就走这条路径。如果 HAL（硬件抽象层）要求先提交刷新帧，SurfaceFlinger 会等待相关 `FrameTarget`（显示提交的状态记录）退出待定状态。
 
 后一条路径要看 present fence 是否已发出信号。这个信号标记对应显示提交的完成时刻。至于硬件是否重配了 PLL（Phase-Locked Loop，锁相环）、面板执行了哪些命令、扫描周期怎样变化，单靠它判断不了。
 
 这些时刻可能相隔若干次合成。模式切换是否已经完成、掉帧是否由它引起，要沿显示链路往下查；应用主线程、`Choreographer#doFrame` 或某一帧的 CPU 耗时，都给不出这个答案。
 
-这一节讨论离散多刷新率（MRR）的模式切换、应用帧率请求和系统侧诊断。ARR（Adaptive Refresh Rate，自适应刷新率）面板可在同一配置内按 TE/VSync 同步信号的离散倍数改变刷新节奏，无需为每次节奏变化切换显示配置；相关机制见 [2.2 帧率、刷新率与显示模式选择](02-framerate-refresh-display-mode.md)。
+下面重点看离散多刷新率（MRR）的切换。ARR 在同一配置内调整呈现间隔的机制，见前文[自适应刷新率的输入与约束](#自适应刷新率的输入与约束)。
 
 ### 1. 先区分三类变化
 
@@ -1425,7 +1441,7 @@ ARR 可以在同一显示配置内按 TE 的离散分频改变刷新间隔；MRR
 - 没有可合并请求、`force` 为 false、mode ID 相同，且满足当前状态机的 pending 与分辨率条件时，才区分渲染帧率变化和无需变化，分别返回 `InitiateRenderRateSwitch` 或 `None`；
 - 其余情况记录新的 desired 请求，返回 `InitiateDisplayModeSwitch`。
 
-Perfetto 中看到应用或 SurfaceFlinger 的调度频率变化时，我们先去查 `ActiveModeFps` 等显示模式的记录，确认面板是否真的从 60 Hz 切到了 120 Hz。
+看 Perfetto 时，把 `ActiveModeFps` 和 `RenderRateFps` 放在一起。前者记录模式的 VSync 基准频率，后者记录渲染节拍。即使两者都变了，也要核对 mode ID 和送显记录，才能判断显示设备实际怎样刷新。
 
 #### 1.2 MRR 是离散配置之间的切换
 
@@ -1458,7 +1474,7 @@ Composer3 的 `DisplayConfiguration.configGroup` 是显示配置分组标识。�
 - `EX_SEAMLESS_NOT_ALLOWED`：请求要求无缝，但目标配置与当前配置不在同一组；
 - `EX_SEAMLESS_NOT_POSSIBLE`：配置关系允许无缝切换，但显示硬件在当前条件下避不开可见伪影。
 
-当条件变化后，Composer HAL 可以通过 `onSeamlessPossible` 回调通知客户端重试。所以对应用来说，“同分辨率”或“同组”只说明具备请求条件，切换是否成功我们要看返回结果。
+按 `IComposerClient.setActiveConfigWithConstraints()` 的契约，若先前返回 `EX_SEAMLESS_NOT_POSSIBLE`，条件变化后有可能无缝切换时，HAL 必须通过 `onSeamlessPossible` 通知客户端重试。仅凭分辨率相同判断不了两个配置是否同组，同组也不保证此刻能成功切换。
 
 #### 2.2 应用如何表达是否接受非无缝切换
 
@@ -1484,7 +1500,7 @@ Android 12/API 31 增加了 `Display.Mode.getAlternativeRefreshRates()`。返回
 
 ### 3. 模式切换状态机
 
-从诊断角度，我们把显示模式请求分成 `desired`（已选目标）、`pending`（已提交、待完成）和 `active`（当前生效）三个阶段。这套模型能解释“选择已经发生，但 SurfaceFlinger 还没有把目标模式记为 active”的 trace。
+从诊断角度，我们把显示模式请求分成 `desired`（已选目标）、`pending`（正在发起或等待完成）和 `active`（平台当前记录的模式）。控制器在调用 HWC 前就写入 `pendingModeOpt`，所以看到这个字段有值，还不能断定 HWC 已接受请求。
 
 源码中的内部状态还受 `modeset_state_machine` 平台 flag 控制。启用新状态机时，`pendingModeOpt` 明确保存待完成请求；旧路径还会使用 `isModeSetPending`。flag 会改变请求合并、pending 保存和完成清理的实现。下面的三阶段模型及四组 trace 计数器仍适合跨设备定位问题；某台设备的系统镜像内部走哪个代码分支，还要看它的 flag 配置。
 
@@ -1496,10 +1512,10 @@ Layer 请求 / 内容检测 / 系统策略
                 │
                 ▼
              desired
-                │  提交给 HWC
+                │  取出目标，准备提交
                 ▼
              pending
-                │  立即完成，或等待刷新帧退出 pending
+                │  HWC 调用成功后直接完成，或等刷新帧退出 pending
                 ▼
              active
 ```
@@ -1515,14 +1531,14 @@ Layer 请求 / 内容检测 / 系统策略
 | 应用参数 | SurfaceFlinger 投票语义 | 适用内容 |
 |---|---|---|
 | `FRAME_RATE_COMPATIBILITY_DEFAULT` | `ExplicitDefault` | 游戏及一般渲染 |
-| `FRAME_RATE_COMPATIBILITY_FIXED_SOURCE` | `ExactOrMultiple` | 固定帧率视频 |
-| `FRAME_RATE_COMPATIBILITY_AT_LEAST` | `Gte`（greater than or equal，不低于请求值）；MRR 上按高刷新倾向处理 | UI 动画、滚动、fling |
+| `FRAME_RATE_COMPATIBILITY_FIXED_SOURCE` | `ExactOrMultiple` 映射为 `ExplicitExactOrMultiple` | 固定帧率视频 |
+| `FRAME_RATE_COMPATIBILITY_AT_LEAST` | `Gte` 在 VRR 上映射为 `ExplicitGte`，在 MRR 上映射为 `Max` | UI 动画、滚动、fling |
 
 `AT_LEAST` 从 API 36 提供，适合 UI 动画一类“显示刷新率至少达到请求值”的需求。普通游戏的默认选择仍是 `DEFAULT`，之后再根据稳定帧率和功耗目标调整请求。
 
 #### 3.2 `desired`：记录最新请求
 
-SurfaceFlinger 调用 `DisplayModeController::setDesiredMode()`。同一帧内出现多个请求时，控制器保留最新的 desired 请求，后续在合成时处理。
+SurfaceFlinger 调用 `DisplayModeController::setDesiredMode()`。如果已有可合并的目标请求，控制器用新目标替换旧目标，保留两次请求中置位的 `force` 和 `emitEvent`。启用 `modeset_state_machine` 时，只有分辨率一致才走这个合并分支。
 
 若需要物理模式切换，`SurfaceFlinger::setDesiredMode()` 会：
 
@@ -1542,16 +1558,18 @@ SurfaceFlinger 调用 `DisplayModeController::setDesiredMode()`。同一帧内�
 
 `seamlessRequired` 在接口契约中表示是否要求无缝，但这个调用点有分支：不支持 DisplayCommand modeset 时，SurfaceFlinger 因旧 `setActiveConfig` 的无缝约束支持问题而把它设为 `false`；支持 DisplayCommand 时才使用请求的 `seamless` 值。应用偏好仍参与上层候选评分与过滤；某台设备怎样执行无缝限制，我们要结合分支和 HAL 参数一起看，单看参数名会推断错。
 
-`DisplayModeController::initiateModeChange()` 会根据 Composer 能力选择两条路径：
+未启用批量提交时，SurfaceFlinger 调用 `DisplayModeController::initiateModeChange()` 的单显示重载，按 Composer 能力分两条路径：
 
 - Composer 不支持 DisplayCommand modeset：调用 `setActiveModeWithConstraints()`，向 HAL 请求受约束的 active config（当前生效配置）切换，并接收 `VsyncPeriodChangeTimeline`；
 - Composer 支持 DisplayCommand modeset：调用 `setDisplayMode()`，由 `DisplayCommand.activeConfig` 携带目标 config 和 `seamlessRequired`。源码把成功结果视为立即生效，设置 `refreshRequired = false`，并以当前 `systemTime()` 填入 `newVsyncAppliedTimeNanos`。
+
+同时开启 `modeset_multi_display`、`modeset_state_machine` 且 Composer 支持 DisplayCommand 时，SurfaceFlinger 按 `displaySynchronizationToken` 归集请求。即便这批只有一块屏，也走批量重载。控制器对同批请求的 `seamless` 取逻辑与，再调用 `setDisplayModes()`。只有全部请求都要求无缝时，整批才要求无缝。成功后也无须额外刷新帧。
 
 受约束切换路径返回的 `VsyncPeriodChangeTimeline` 是硬件预计的周期切换时间线，包含：
 
 - `newVsyncAppliedTimeNanos`：硬件预计开始使用新周期的时间；
 - `refreshRequired`：切换前是否需要客户端再提交一帧；
-- `refreshTimeNanos`：需要提交该帧的预计时间。
+- `refreshTimeNanos`：需要提交该帧的预计时间，`refreshRequired` 为假时忽略。
 
 Scheduler 使用时间线调整 VSync 预测。如果 `refreshRequired` 为真，SurfaceFlinger 会安排相应的合成；Composer 后续也可以通过 timing-changed（切换时间变化）回调更新这条时间线。DisplayCommand 分支以及其他返回 `refreshRequired = false` 的成功路径会直接调用 `finalizeDisplayModeChange()`，不进入刷新帧等待。
 
@@ -1559,9 +1577,9 @@ Scheduler 使用时间线调整 VSync 预测。如果 `refreshRequired` 为真�
 
 需要刷新帧的模式切换在命令提交后不会立即被记为 active。commit（提交）路径通过 `FrameTarget::isFramePending()` 检查相关前序显示提交；该状态包含 present fence 的完成情况：
 
-- `FrameTarget` 仍 pending：安排下一帧，继续等待；
-- `FrameTarget` 退出待定状态：调用 `finalizeDisplayModeChange()`；
-- 完成后更新 active mode、active render rate 和 `RefreshRateSelector` 的当前模式。
+- 只要有一块屏同时满足 `isFramePending()` 和 `isModeSetPending()`，SurfaceFlinger 就安排下一帧，提前结束这次 commit；
+- 没有这样的屏时，逐屏检查仍待完成的模式请求，调用 `finalizeDisplayModeChange()`。如果它返回 `false`，SurfaceFlinger 也会重新调度；
+- 正常完成时，`RefreshRateSelector` 记录新的活动模式和渲染帧率。
 
 DisplayCommand modeset 成功且 `refreshRequired = false` 时不经过这段等待，SurfaceFlinger 会立即 finalize（完成状态更新）。对于需要等待的路径，present fence 给出了“对应显示提交已经完成”的时序记录，通常比请求发起时间更接近用户看到新模式的时刻；面板内部时序单靠它是测不出来的。
 
@@ -1586,7 +1604,7 @@ DisplayCommand modeset 成功且 `refreshRequired = false` 时不经过这段等
 
 - 屏幕已经在 120 Hz；
 - 游戏请求了 120 FPS；
-- 游戏引擎能否持续按 8.33 ms 预算生产帧。
+- 游戏引擎能否持续平均每 8.33 ms 交一帧，并赶上各帧自己的 deadline。
 
 第三项要我们用 FrameTimeline、CPU/GPU slice（时间片段）和 present timing（显示时序）来确认，display mode 本身给不出答案。
 
@@ -1615,7 +1633,7 @@ DisplayCommand modeset 成功且 `refreshRequired = false` 时不经过这段等
 
 #### 5.1 视频：提交源的准确帧率
 
-视频应提交准确源帧率，29.97 就写 29.97，不要四舍五入成 30：
+视频应提交准确源帧率，29.97 就写 29.97，不要四舍五入成 30。下面的视频和游戏片段用三参数重载，要求 API 31 及以上；API 30 请用两参数重载，只允许无缝切换：
 
 ```kotlin
 fun updateVideoFrameRate(
@@ -1699,12 +1717,12 @@ ORDER BY c.ts;
 
 读数时我们要注意：
 
-- `HasDesiredMode` 为 1：存在尚未消费的目标请求；归零表示请求已被取走或清除，HWC 是否已接受请求，要另找依据。[已验证: frameworks/native/services/surfaceflinger/Display/DisplayModeController.cpp::takeDesiredModeIfMatches、clearDesiredMode @ android-17.0.0_r1]
-- `PendingModeFps` 写入目标 VSYNC 频率：`initiateModeChange()` 返回 `Changed`，说明设置模式的调用已成功；它只说明调用已成功，切换是否仍在等待完成要另看记录。[已验证: frameworks/native/services/surfaceflinger/Display/DisplayModeController.cpp::initiateModeChange @ android-17.0.0_r1]
-- `ActiveModeFps` 变化：SurfaceFlinger 已完成模式状态更新；
+- `HasDesiredMode` 为 1：控制器还保留着目标请求。新状态机取出匹配的请求时就归零；旧路径可能已经用过请求，却要等到清理时才归零。不能拿它的下降沿当作 HWC 受理时间；
+- `PendingModeFps` 写入目标 VSync 频率：设置模式的调用返回 `OK`，`initiateModeChange()` 返回 `Changed`；
+- `ActiveModeFps` 变化：SurfaceFlinger 记录的活动模式 VSync 频率变了。这个计数器不含模式 ID，也测不到面板实际刷新间隔；
 - 只有 `RenderRateFps` 变化：可能只是调度节奏变化，没有发生物理 modeset。
 
-`clearPendingMode()` 和 `finalizeModeChange()` 不会把 `PendingModeFps` 清零，所以这个计数器保留的非零值只说明曾经写入过目标频率；切换完成时刻要结合 `finalizeDisplayModeChange` 区间、`ActiveModeFps` 和相关显示提交的 present fence 判断。DisplayCommand 的成功路径还可能立即完成平台状态更新，无须等待额外刷新帧。[已验证: frameworks/native/services/surfaceflinger/Display/DisplayModeController.cpp::clearPendingMode、finalizeModeChange; SurfaceFlinger.cpp::initiateDisplayModeChanges @ android-17.0.0_r1]
+[`DisplayModeController`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Display/DisplayModeController.cpp#254) 的 `clearPendingMode()` 和 `finalizeModeChange()` 都不清零 `PendingModeFps`。比如它一直显示 120，可能只是上次成功调用写入的值。查完成时间要找 `finalizeDisplayModeChange` 区间和活动模式记录；只有需要额外刷新帧的路径才沿着相关 present fence 查等待时间。
 
 计数器名字包含 physical display ID（物理显示标识）。折叠屏、外接屏或虚拟显示场景中，我们先确认分析的是哪块物理显示。
 
@@ -1716,7 +1734,7 @@ SurfaceFlinger 的 trace 中可见 `Refresh Rate Selection` 一类选择区间�
 
 1. 找到用户可见的 jank 帧；
 2. 查看相邻时间内的 `HasDesiredMode` 和选择事件；
-3. 按物理显示 ID 和目标模式，对照 `initiateDisplayModeChanges`、`finalizeDisplayModeChange` 区间与模式计数器；`PendingModeFps` 的非零区间和切换等待区间是两回事。[已验证: frameworks/native/services/surfaceflinger/Display/DisplayModeController.cpp::initiateModeChange; SurfaceFlinger.cpp::initiateDisplayModeChanges、finalizeDisplayModeChange @ android-17.0.0_r1]
+3. 按物理显示 ID 和目标模式，对照 `initiateDisplayModeChanges`、`finalizeDisplayModeChange` 区间与模式计数器，确认是否有合并、拒绝或额外刷新；
 4. 对齐 SurfaceFlinger commit、present fence 和 FrameTimeline；
 5. 回到应用、RenderThread、GPU/HWC 路径确定最长阶段。
 
@@ -1805,7 +1823,7 @@ AOSP 给出契约与上层状态机，内核和厂商实现决定具体硬件时
 
 ### 常见误区
 
-#### 误区一：`setFrameRate(60)` 会把屏幕固定到 60 Hz
+#### 误区一：请求 60 FPS 会把屏幕固定到 60 Hz
 
 它是内容偏好。系统可能选择 60 Hz、可整除的更高刷新率，或因策略限制保持当前模式。
 
@@ -1819,7 +1837,7 @@ ARR 或 render rate 调整也会改变调度观测。确认 MRR modeset 时，�
 
 #### 误区四：高刷新率一定更流畅
 
-高刷新率缩短了帧预算。应用稳不住这个更短的预算时，呈现间隔仍会抖动，还会增加功耗。
+刷新周期变短，应用的目标帧率却未必提高。即使应用也提速了，赶不上新的 deadline 时，呈现间隔仍会抖动，功耗也可能增加。
 
 #### 误区五：相机、多任务、游戏都有固定刷新率
 
@@ -1835,7 +1853,7 @@ SurfaceFlinger 把多类投票转成候选模式分数。我们复现模式选�
 
 这一节只讲源码能确认的行为；面板切换耗时、显示驱动跟踪点和功耗收益仍由具体设备实现决定。
 
-我们先核对三组源码：`DisplayModeController` 判断目标模式无需处理、只需更新渲染节拍、可以合并到待处理请求，还是必须切换物理模式。SurfaceFlinger 的帧调度器 Scheduler 通过 `RefreshRateSelector` 同时接收图层投票、全局信号与 DisplayManager 策略。`FrameRateOverrideMappings` 维护按 UID 生效的帧率覆盖，其中内部接口直接写入的覆盖值优先于根据内容计算的覆盖值。[来源: DeepResearch/2026-07-17-android17-displaymode-refreshrateselector-sourcecode.md; 已验证: frameworks/native/services/surfaceflinger/Display/DisplayModeController.cpp, Scheduler/RefreshRateSelector.cpp, Scheduler/FrameRateOverrideMappings.cpp @ android-17.0.0_r1]
+例如，屏幕保持 120 Hz，应用却只收到 60 fps 的回调。先看 `RefreshRateSelector` 选了哪个模式和渲染节拍，再看 `DisplayModeController` 执行了什么动作。若渲染节拍仍是 120 fps，还要查 `FrameRateOverrideMappings` 有没有给这个 UID 单独设置覆盖值。
 
 ### 1. 选择链路
 
@@ -1846,11 +1864,11 @@ SurfaceFlinger 把多类投票转成候选模式分数。我们复现模式选�
 3. `Scheduler::chooseDisplayModes()` 为各物理显示器调用 `RefreshRateSelector`，得到排序后的 `FrameRateMode`。
 4. `Scheduler::applyPolicy()` 把选中结果包装成 `DisplayModeRequest`，经回调交给 SurfaceFlinger。
 5. `SurfaceFlinger::setDesiredMode()` 调用 `DisplayModeController::setDesiredMode()`，按返回的 `DesiredModeAction` 更新渲染帧率，或发起物理模式切换。
-6. 需要更换模式 ID 时，`DisplayModeController::initiateModeChange()` 通过 Composer 调用 HWC；切换完成后再更新活动模式、VSYNC 模型和显示事件。
+6. 物理模式请求通过检查后，`DisplayModeController::initiateModeChange()` 经 Composer 调用 HWC。活动模式在完成阶段更新；VSync 重同步可以更早开始。需要同步切换分辨率时，SurfaceFlinger 还会提前发模式变化事件，让 DisplayManager 提交尺寸事务。
 
 在这条路径中，DisplayManager 策略划定允许范围，图层投票（vote）表达内容偏好，Scheduler 负责排列候选顺序，`DisplayModeController` 负责执行。`DisplayModeRequest` 是 SurfaceFlinger 内部请求，应用提交不了这个接口。
 
-排障时我们可以按照“策略范围 → 图层需求 → 评分排名 → 执行动作”拆分日志：策略只决定候选集合，`LayerHistory` 决定每个可见图层的投票，`getRankedFrameRatesLocked()` 再把投票、触摸、空闲、点亮等全局信号和并列裁决规则（tie-break）合成排序结果。最终是否调用 HWC 设置物理模式，还要看 `DisplayModeController::setDesiredMode()` 返回的动作。[来源: DeepResearch/2026-07-17-android17-displaymode-refreshrateselector-sourcecode.md; 已验证: frameworks/native/services/surfaceflinger/Scheduler/RefreshRateSelector.cpp, Display/DisplayModeController.cpp @ android-17.0.0_r1]
+排障时先看目标档位是否进入候选集合，再看 `getRankedFrameRatesLocked()` 是否提前返回。只有进入逐图层评分的分支，才需要按权重和同分规则复算排名。
 
 #### 1.1 策略包含两层范围
 
@@ -1888,9 +1906,9 @@ SurfaceFlinger 把多类投票转成候选模式分数。我们复现模式选�
 - 渲染帧率位于渲染范围，关闭帧率覆盖时，物理峰值也要满足渲染范围；
 - 开启 `enable_user_preferred_hdr_mode` 时，HDR 输出类型与默认模式相同。
 
-选择器分别构造 `mPrimaryFrameRates`、`mAppRequestFrameRates` 和 `mAllFrameRates`。实际参与图层评分的主要集合是 `mAppRequestFrameRates`，设备公布的所有模式并不都在其中。
+选择器分别构造 `mPrimaryFrameRates`、`mAppRequestFrameRates` 和 `mAllFrameRates`。逐图层评分主要用 `mAppRequestFrameRates`，不一定覆盖设备公布的所有模式。非 VRR 显示器开启 `mrr_full_frame_rate_list` 时，构造 `mAllFrameRates` 可以跨组，但只有默认模式所在组能用大于 1 的除数生成候选。这项放宽不适用于前两个集合。
 
-构造结果为空时，`filterRefreshRates()` 会记录 `No matching frame rate modes for %s range.` 日志，再以空的 render range 调用 `createFrameRateModes()`，忽略渲染范围重试。物理范围、分辨率、DPI、模式组与 HDR 等模式过滤条件仍沿用；重试后仍无候选则触发致命检查。源码的 `TODO(b/292105422)` 说明 DisplayManager 可能下发低于支持下限的渲染范围。我们诊断候选越界时应先检查这条日志；异常配置下 render min/max 是可能被放宽的。
+构造结果为空时，`filterRefreshRates()` 会记录 `No matching frame rate modes for %s range.`，再把空的 render range 传给 `createFrameRateModes()`。这一步放宽了渲染帧率过滤，却仍沿用原来的模式过滤函数：物理范围、分辨率、DPI、模式组和 HDR 条件都保留，关闭帧率覆盖时，物理峰值也仍要满足原渲染范围。重试后仍无候选会触发致命检查。源码的 `TODO(b/292105422)` 说明 DisplayManager 可能下发低于支持下限的渲染范围，排查越界时先找这条日志。
 
 #### 2.3 MRR 与 VRR 的渲染帧率候选
 
@@ -1901,7 +1919,7 @@ MRR 在多个固定刷新率模式之间切换，VRR 允许显示器在可变范
 - 有 VRR 配置的模式先使用帧率锚点 `{1, 2, 5, 10, 15, 20, 24, 30, 48, 60} Hz`，加入允许范围的端点，并过滤范围或峰值之外的锚点。每个锚点再按 `round(vsyncRate / anchorFps)` 转成整数除数，去重后在较大的帧率间隙中补充候选，目标数量为 15；
 - 同一个渲染帧率、同一个组出现多个物理模式时，通常保留物理峰值更低的那个；主物理范围是单值时，优先保留该范围内的模式。
 
-这里的 VRR 候选是 SurfaceFlinger 为调度和帧率覆盖建立的一组离散 `FrameRateMode`，仍然受 HWC 能力与设备策略约束；面板能否在 1 Hz 到 120 Hz 之间任意连续取值，是另一个问题。
+去重后，`createFrameRateModes()` 还会找到 VSync 基准频率最低的物理模式对应的第一个候选，删除排在它前面的条目。因此按除数算出来的帧率未必留在最终列表里。这些离散 `FrameRateMode` 用于调度和帧率覆盖，不能据此推断面板在 1 Hz 到 120 Hz 之间可以任意取值。
 
 <!-- gracker-diagram: ch02-02-candidate-layers -->
 ![先构造可用候选，再按投票分支排名](../../assets/diagrams/ch02/ch02-02-candidate-layers.png)
@@ -1937,9 +1955,9 @@ Java 公共常量 `FRAME_RATE_COMPATIBILITY_AT_LEAST` 进入原生图层后，�
 游戏模式的两个值保存在 `LayerHistory::mGameFrameRateOverride`，每个 UID 对应一个系统干预帧率和一个游戏默认帧率。活动图层按以下优先级选择帧率意见：
 
 1. 有效的游戏模式干预值；
-2. 应用自己的 `setFrameRate()` 或帧率类别；
+2. 在该显示器上有效的应用帧率投票，或 `Default`、`NoPreference` 以外的有效类别；
 3. 游戏默认帧率；
-4. 在 ARR 上仍有效、但在 MRR 上不适用的其他意见；
+4. 其余仍有效的投票，例如 ARR 上的 `NoPreference`；
 5. 没有可用意见时恢复普通内容检测。
 
 这可以解释游戏请求 90 fps、系统却稳定给出 60 fps 的情况。若设备配置了 FPS 限速干预，平台侧意见会优先于应用投票。排障时我们应同时检查游戏模式、应用请求和当前渲染帧率。
@@ -1948,7 +1966,7 @@ Java 公共常量 `FRAME_RATE_COMPATIBILITY_AT_LEAST` 进入原生图层后，�
 
 旧资料常把 `RefreshRateSelector` 简化为“计算目标值与候选值的距离，再累加所有图层的分数”。实际代码按照投票类型进入不同分支，距离分只适用于其中一部分。
 
-源码在多个分支使用距离或比例分数，但 `ExplicitCategory`、`ExplicitExact`、`ExplicitDefault`、触摸后的延迟升频、空闲状态的提前返回，以及分数相同后的高低帧率偏好，都会改变最终顺序。因此，一次异常我们要结合具体投票类型和当时的全局信号来解释，“目标帧率越近，得分越高”只是其中一部分分支的规律。[来源: DeepResearch/2026-07-17-android17-displaymode-refreshrateselector-sourcecode.md; 已验证: frameworks/native/services/surfaceflinger/Scheduler/RefreshRateSelector.cpp @ android-17.0.0_r1]
+比如同样请求 60 fps，`ExplicitGte` 关心候选是否达到下限，`ExplicitExact` 还要看设备能否按内容覆盖应用帧率。两者得分的差别可以从 [`calculateLayerScoreLocked()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/RefreshRateSelector.cpp#526) 开始查。
 
 #### 4.1 距离分的含义
 
@@ -1971,14 +1989,18 @@ Java 公共常量 `FRAME_RATE_COMPATIBILITY_AT_LEAST` 进入原生图层后，�
 | `ExplicitExact` | 支持内容帧率覆盖时，目标帧率的整数倍可以得分；不支持时只接受除数 1 |
 | `ExplicitGte` | 达到或高于目标时基础匹配分为 1，低于目标时按距离降分；最终得分还受通用匹配惩罚影响 |
 | `ExplicitDefault` | 可以接受非整数倍，但会按节拍匹配质量降分 |
-| `ExplicitExactOrMultiple`、`Heuristic` | 整数倍得高分；59.94 与 60 一类分数帧率对可得 0.8；其他比例按最多 10 个显示帧的拟合结果评分 |
+| `ExplicitExactOrMultiple`、`Heuristic` | 优先匹配整数倍。非整数倍时，符合条件的分数帧率对及其倍数可得 0.8 基础分，其他情况按周期余数和拟合次数计算，迭代上限为 10 |
 | `Min`、`NoVote` 或类别 `NoPreference` | 在常规逐图层评分循环中跳过，并由专门分支处理；`NoPreference` 是帧率类别，不是第十种投票类型 |
 
 走通用整数倍或非精确匹配分支时，跨组的非无缝候选乘以 `0.95`，非精确匹配再乘以一个 `0.95`；前面已返回的类别、`Max` 和 `ExplicitExact` 分支不统一乘这两项。焦点图层、允许的切换类型、主范围以及当前模式组和默认模式组，都可能使某个候选不参与该图层的评分。
 
 每个图层的贡献是 `layer.weight × layerScore`，也就是图层权重乘以该候选在此图层上的得分。
 
-固定源图层低于设备配置的倍数阈值时，源码会把阈值以上和阈值以下的分数暂存到两个集合，再根据其他图层是否已经让最佳模式超过阈值，决定是否合入高刷新率一侧的分数。这样既能避免 24 fps 视频单独让显示器长期保持过高的物理刷新率，也允许 UI 或其他内容推动系统选择高刷新率。
+以 59.94 fps 内容和 60 Hz 候选为例，二者的比值偏离 1 超过 `getFrameRateDivisor()` 的容差 `0.0009`，所以不会直接拿整数倍的分数。非整数倍分支先检查低于 60 Hz 的特殊限制，再看候选与请求之比是否至少为 `0.75`，以及是否符合 `1000/1001` 分数帧率对或其倍数关系。这里的 0.8 是乘惩罚系数和图层权重之前的分数。
+
+`frameRateMultipleThreshold` 有两处比较。先看图层：阈值非零时，只有 `ExplicitExactOrMultiple` 或 `Heuristic` 图层的请求值低于 `frameRateMultipleThreshold / 2`（整数除法），才暂存它的分数。按源码的 120 Hz 阈值示例，24 fps 进入暂存分支，60 fps 刚好等于一半，不进入。
+
+再看物理模式峰值。选择器先不计暂存分数，找出得分最高的候选。如果它的峰值已经达到阈值，就把暂存分数全部加回；否则只给峰值低于阈值的候选加回暂存分数。
 
 分数相同时的选择有规则可循：
 
@@ -1990,7 +2012,7 @@ Java 公共常量 `FRAME_RATE_COMPATIBILITY_AT_LEAST` 进入原生图层后，�
 
 `getRankedFrameRatesLocked()` 按下面的源码顺序检查提前返回条件；命中前面的分支后，就不会继续检查后面的条件：
 
-- 跟随显示器在相关开关关闭时，尝试跟随节奏基准显示器的峰值帧率；
+- 旧的跟随屏分支在 `pacesetterFps` 有效时，尝试用跟随屏的模式峰值匹配基准屏选出的渲染帧率，匹配成功就返回；
 - `powerOnImminent` 选择当前组的最高候选；
 - 有触摸且没有显式投票时直接选择高候选；
 - 没有触摸、处于空闲且不满足“单值主范围 + 显式投票”例外时选择低候选；
@@ -1998,7 +2020,9 @@ Java 公共常量 `FRAME_RATE_COMPATIBILITY_AT_LEAST` 进入原生图层后，�
 - 图层仅包含类别 `NoPreference` 和 `NoVote`，且至少有一个 `NoPreference` 时，保留活动的 `FrameRateMode`；
 - 图层仅包含 `Min` 和 `NoVote`，且至少有一个 `Min` 时，选择低候选。
 
-有显式投票时，是否因触摸升频要等评分完成后再判断。`ExplicitDefault` 常用于游戏限帧，因此会阻止全局触摸信号直接覆盖该请求。只有同一 UID 没有 `ExplicitDefault` 时，`HighHint` 才会作为应用侧的触摸升频提示。
+这里的低候选不一定是列表中的最低 fps。`rankFrameRates()` 做升序排名时，按物理模式优先保留不低于 60 fps 的最低候选；该模式没有这样的值时，保留它最高的可选帧率。`Min` 分支还会检查是否只允许在当前模式内平滑调整。
+
+`HighHint` 不计入提前返回时的显式投票数。同一 UID 没有 `ExplicitDefault` 时，它才会触发应用侧的升频判断。评分后，全局触摸升频还要求没有 `ExplicitDefault`，并受精确值、类别等投票组合限制。非 VRR 显示器的主物理范围只有一个值时，代码会在这一步前返回；源码仍有 `TODO(b/364651864)`，要评估这个单值判断是否合适。
 
 “触摸一律 120 Hz”“空闲一律最低 Hz”这样的概括与源码不符：两种信号还要经过策略、模式组、显式投票、显示器类型和候选集合的约束。
 
@@ -2006,7 +2030,7 @@ Java 公共常量 `FRAME_RATE_COMPATIBILITY_AT_LEAST` 进入原生图层后，�
 
 Scheduler 会为多个物理显示器生成选择结果。节奏基准显示器（pacesetter）提供全局调度参照；跟随显示器能否独立选择，取决于 `follower_arbitrary_refresh_rate_selection_combined` 等平台配置。
 
-在旧路径中，跟随显示器收到有效的 `pacesetterFps` 时，会先在活动模式组内寻找峰值帧率相同的候选，找不到时才继续常规选择。新路径允许综合考虑多个显示器，内屏和外接屏未必完全独立。分析投屏、桌面模式或双屏设备时，应分别记录：
+`Scheduler::chooseDisplayModes()` 传给跟随屏的是基准屏排名第一的 `FrameRateMode::fps`，不是基准屏物理模式的峰值。旧路径先在跟随屏的活动组内按峰值匹配；组内没有结果时，`rankFrameRates()` 会去掉组限制重试，不再沿用原来的匹配谓词。只有返回列表仍为空，选择器才继续后面的分支。开启上述开关后，跟随屏使用自己的全局信号，跳过这次优先匹配。分析投屏、桌面模式或双屏设备时，应分别记录：
 
 - 每个显示器的物理 ID、活动模式 ID 和组；
 - 哪块显示器是节奏基准；
@@ -2030,26 +2054,24 @@ Scheduler 会为多个物理显示器生成选择结果。节奏基准显示器�
 
 这四个值是 `setDesiredMode()` 对本次调用返回的动作分类，调用方不必依次经过它们。表中的渲染帧率分支还要求 `force` 为 false；启用 `modeset_state_machine` 后，还要求 `pendingModeOpt` 为空且目标与当前分辨率匹配。已有 desired 请求会优先尝试合并，所以这次调用返回哪个动作，我们还要看有没有待合并的请求，单凭 mode ID 相同判断不了。
 
-发起物理切换前，控制器会暂时把当前模式的渲染帧率恢复到峰值，使下一帧尽早进入调度。启用 `modeset_state_machine` 后，`desiredModeOpt` 表示尚未交给 HWC 的目标请求，`pendingModeOpt` 表示已经交给 HWC、正在等待完成的请求；新请求能否合并还取决于分辨率是否兼容。
-
-`setDesiredMode()` 依次进行三项判断：先检查是否已有可合并且尚未处理的 `desiredModeOpt`。若目标模式 ID 已经处于活动状态，再判断是否只需切换渲染帧率。其余情况才创建物理显示模式请求。启用 `modeset_state_machine()` 后，`pendingModeOpt` 与 `desiredModeOpt` 分开保存，避免已经交给 HWC 的请求被后续请求覆盖。
+合并请求时，新目标会继承旧请求的 `emitEvent` 和 `force` 标志。启用 `modeset_state_machine` 后，还要求新目标与已有 `desiredModeOpt` 分辨率相同。真正发起物理切换前，控制器会暂时把当前模式的渲染帧率恢复到峰值，让下一帧尽早进入调度。此时看到 `RenderRateFps` 先升高，并不意味着目标模式已经生效。
 
 #### 6.2 两条 Composer 与 HWC 路径
 
-`initiateModeChange()` 会根据 Composer（SurfaceFlinger 到 HWC 的合成接口）能力选择以下路径：
+未启用批量提交时，`initiateModeChange()` 根据 Composer 能力选择以下路径：
 
 - 不支持 DisplayCommand 模式设置时：调用 `setActiveModeWithConstraints()`，由 HAL 返回 `VsyncPeriodChangeTimeline`（VSYNC 周期变更时间线）；
 - 支持 DisplayCommand 模式设置时：调用 `setDisplayMode()`；调用成功后，SurfaceFlinger 在该分支把 `refreshRequired` 设为 `false`，并把 `newVsyncAppliedTimeNanos` 设为当前 `systemTime()`。
 
 源码中的“立即”只描述 SurfaceFlinger 在 DisplayCommand 成功分支中的状态处理，外推不到“面板像素会在固定帧数内完成响应”。另一条路径的时间线由厂商 HAL 提供，AOSP 同样没有统一规定 1～3 帧的切换延迟。
 
-`initiateModeChange()` 的结果还决定后续是否进入完成路径：`OK` 返回 `Changed`，`FAILED_TRANSACTION` 返回 `Rejected`，其他错误返回 `Aborted`。HAL 调用失败时，启用 `modeset_state_machine` 的分支会清除 `pendingModeOpt`；旧分支则把 `isModeSetPending` 设为 `false`。[来源: DeepResearch/2026-07-17-android17-displaymode-refreshrateselector-sourcecode.md §2; 已验证: frameworks/native/services/surfaceflinger/Display/DisplayModeController.cpp::initiateModeChange @ android-17.0.0_r1]
+`initiateModeChange()` 把 `OK` 映射为 `Changed`，把 `FAILED_TRANSACTION` 映射为 `Rejected`，其他错误返回 `Aborted`。HAL 调用失败时，新状态机清除 `pendingModeOpt`，旧分支则把 `isModeSetPending` 设为 `false`。
 
-SurfaceFlinger 只在结果为 `Changed` 时把切换时间线交给 Scheduler，再根据 `refreshRequired` 选择立即完成或等待刷新帧。返回 `Rejected` 或 `Aborted` 时，它会清除 Scheduler 的模式切换待处理标记；`Rejected` 还会通知 `onDisplayModeRejected()`。排查目标模式没有变成 active 的问题时，我们应先核对 Composer 返回码和这三个结果，再判断是否需要沿 present fence 等待路径继续检查。[已验证: frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp::initiateDisplayModeChanges @ android-17.0.0_r1]
+目标一直没有变成 active 时，先查 [`SurfaceFlinger::initiateDisplayModeChanges()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp#1791) 收到了哪个结果。只有 `Changed` 才会把时间线交给 Scheduler，按 `refreshRequired` 选择直接完成或等待刷新帧。`Rejected` 和 `Aborted` 都会清除 Scheduler 的待处理标记，前者还会通知 `onDisplayModeRejected()`。这两种情况继续等 present fence 找不到原因。
 
 #### 6.3 完成模式切换时的状态更新
 
-新的待处理模式通过检查后，`finalizeModeChange()` 会完成以下状态更新：
+启用新状态机时，单参数重载 `finalizeModeChange(displayId)` 取出待处理请求，按以下条件更新状态并返回结果：
 
 - 比较旧活动模式与待处理模式的分辨率；
 - 更新选择器的活动模式 ID 与渲染帧率；
@@ -2080,8 +2102,6 @@ Perfetto 的 `FrameRateOverride <uid>` 计数器由 `RefreshRateSelector::getFra
 
 图：游戏干预先进入 LayerHistory 改变投票；内容计算结果才可更新按 UID 的内容覆盖表。内部接口直接写入的覆盖表是另一条路径，查询时优先。120 Hz 显示配合 60 fps 应用回调只是可能结果，还需满足覆盖能力与内容条件。
 
-如果我们正在排查“应用请求了 60 fps，但 UID 覆盖值不是 60”的问题，先区分两个映射表：直接写入表按 UID 设置并优先返回，内容表则由选择器根据当前内容需求整体刷新。[来源: DeepResearch/2026-07-17-android17-displaymode-refreshrateselector-sourcecode.md; 已验证: frameworks/native/services/surfaceflinger/Scheduler/FrameRateOverrideMappings.cpp, Scheduler/LayerHistory.cpp @ android-17.0.0_r1]
-
 ### 8. 内核空闲计时器
 
 内核空闲计时器用于在显示长时间没有更新时触发更低的刷新节奏；具体能否降频以及降到哪里由设备实现。`DisplayModeController` 支持两种配置通道：
@@ -2089,7 +2109,7 @@ Perfetto 的 `FrameRateOverride <uid>` 计数器由 `RefreshRateSelector::getFra
 - `HwcApi`：调用 Composer `setIdleTimerEnabled(displayId, timeout)`；
 - `Sysprop`：通过系统属性 `graphics.display.kernel_idle_timer.enabled` 开关该能力。
 
-`RefreshRateSelector::getIdleTimerAction()` 按以下条件判断应开启还是关闭：
+`RefreshRateSelector::getIdleTimerAction()` 里的 `deviceMinFps` 取自默认模式所在组的最低模式，比较的是物理模式峰值。它按以下条件决定是否开启计时器：
 
 - 设备最低值低于策略最低值：关闭，避免内核把刷新率降到策略不允许的值；
 - 策略最低值与最高值指向同一模式：只有主物理范围最低值低于设备最低值时开启，否则关闭；
@@ -2105,7 +2125,7 @@ Perfetto 的 `FrameRateOverride <uid>` 计数器由 `RefreshRateSelector::getFra
 
 #### 9.1 Java `Surface.setFrameRate()`
 
-下面的游戏或普通 UI 示例表示：“这个 `Surface` 偏好 60 fps，并且能够适应系统选择的其他帧率。”
+下面的 API 31+ 游戏示例表示：“这个 `Surface` 偏好 60 fps，并且能够适应系统选择的其他帧率。”
 
 ```java
 surface.setFrameRate(
@@ -2114,7 +2134,7 @@ surface.setFrameRate(
         Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
 ```
 
-`DEFAULT` 适合游戏、UI 和非固定源内容。这个调用只向系统提供选择依据；应用的渲染循环仍由应用控制，显示器是否立即切换到 60 Hz 也由系统决定，所以应用仍应使用 `Choreographer`、Swappy 帧节奏库或引擎自身的帧节奏机制控制提交频率。
+游戏通常用 `DEFAULT`，再通过 `Choreographer`、Swappy 或引擎自身的帧节奏机制控制提交频率。普通 UI 优先使用 View 的类别投票；API 36 起，独立 UI Surface 需要表达帧率下限时用 `AT_LEAST`。
 
 下面示例用于 24 fps 固定帧率视频：
 
@@ -2129,11 +2149,11 @@ surface.setFrameRate(
 
 视频暂停或播放结束后，若 `Surface` 仍可见但已停止提交 buffer，应在 API 34 及以上调用 `surface.clearFrameRate()`，或传入帧率 0 清除旧请求；改作其他用途时按新内容更新请求。Surface 已销毁，或因切换应用而隐藏时，无需额外清除。
 
-Android 17 还提供受功能开关控制的 `Surface.FrameRateParams`，源码中的 TODO 明确说明当前传递链路尚未完成：实现会在固定源帧率与最小、最大范围之间选择一种表达。所以只看 API 的字段形态，还判断不了完整区间语义是否已在所有设备上可用。生产代码使用它之前，我们应确认设备功能开关、SDK 暴露情况，以及 CTS 和厂商实现行为。
+Android 17 的 [`Surface.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/Surface.java#1228) 里有受功能开关控制的 `Surface.FrameRateParams`，但 [API 37 公开 SDK](https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/37.0/public/api/android.txt) 不包含这个类和对应重载。`TODO(b/362798998)` 说明传递逻辑还没完成：固定源帧率非零时传这个值，否则只传期望最小值，最大值没有传给 `nativeSetFrameRate()`。普通应用应使用公开的两参数或三参数重载，不能靠这个类指定完整区间。
 
 #### 9.2 NDK `ANativeWindow`
 
-原生图形缓冲区生产者可以用下面的 API 提交同类帧率提示：
+原生图形缓冲区生产者也可以提交帧率提示。下面的示例要求设备运行 API 31 或更高版本，并使用声明了该接口的 NDK 头文件 `<android/native_window.h>`：
 
 ```cpp
 ANativeWindow_setFrameRateWithChangeStrategy(
@@ -2143,13 +2163,13 @@ ANativeWindow_setFrameRateWithChangeStrategy(
         ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
 ```
 
-`ANativeWindow_setFrameRate()` 从 API 30 开始提供；带有切换策略的 `ANativeWindow_setFrameRateWithChangeStrategy()` 从 API 31 开始提供。传入 0 可以清除请求。NDK 注释同样说明：系统可能不采用目标值，这个调用也不会自动限制应用提交缓冲区的速率。
+API 30 只能用不带切换策略的 `ANativeWindow_setFrameRate()`。API 31 起可以用上面的 `ANativeWindow_setFrameRateWithChangeStrategy()`，把 `frameRate` 设为 0 可清除请求。调用返回 0 表示成功，窗口、帧率或兼容性参数无效时返回 `-EINVAL`。即使成功，系统也不一定采用目标值，更不会自动限制应用提交缓冲区的速率。若窗口交给媒体编码器而非系统合成器，这个提示不起作用。
 
 ### 10. 24 fps、游戏和混合场景怎么读
 
 #### 10.1 24 fps 视频
 
-24 fps 视频在 120 Hz 上可以让每个视频帧连续显示 5 个刷新周期，也就是采用 5:5 节拍，无须切换到 24 Hz。选择器还要同时考虑 UI 叠加层、字幕、触摸、功耗策略、模式组切换和其他可见图层。`setFrameRate(24, FIXED_SOURCE, ...)` 调用成功只表示请求已被记录，不表示下一帧已经完成模式切换。
+24 fps 视频在固定 120 Hz 上可以让每帧保持 5 个刷新周期，无须切换到 24 Hz。选择器还要考虑字幕、触摸、功耗策略、模式组和其他可见图层。Java 的 `Surface.setFrameRate()` 不返回受理结果：参数非法会抛出异常，部分原生错误只写日志。方法正常返回也不能证明请求已经生效。
 
 即使活动模式选择正确，下面几种问题仍会造成视频卡顿：
 
@@ -2190,14 +2210,14 @@ Perfetto 中至少关联这些记录：
 | `ActiveModeFps <displayId>` | 当前物理模式的 VSYNC 频率是否变化 |
 | `RenderRateFps <displayId>` | Scheduler 采用的渲染节拍是否变化 |
 | `PendingModeFps <displayId>` | 成功设置模式的请求写入了哪个目标 VSYNC 频率，不能据此判断请求是否仍在等待完成 |
-| `HasDesiredMode <displayId>` | 是否还有尚待消费的目标请求，不代表 HWC 已受理 |
+| `HasDesiredMode <displayId>` | 控制器是否仍保留目标请求，旧路径可能在消费后才清理，不能据此判断 HWC 是否已受理 |
 | `FrameRateOverride <uid>` | 内容评分算出的 UID 覆盖值；未合并优先级更高的 backdoor 值，也不能仅凭旧采样确认覆盖仍生效 |
 | 图层投票与帧率类别 | 哪个可见图层推动了这次选择 |
 | FrameTimeline 预期值与实际值 | 帧是否赶上当前调度预测 |
 | 缓冲区时间戳、获取栅栏、锁存 | 生产者是否按时交付且内容可读 |
 | 显示送显栅栏 | 本轮显示在 Android 用户态可观察的送显边界何时完成 |
 
-表中 `HasDesiredMode` 与 `PendingModeFps` 的读数分别对应目标请求是否待消费、成功调用设置模式时写入的频率；`PendingModeFps` 在完成切换时不清零。判断切换起止应结合 Composer 结果和 `finalizeDisplayModeChange` 区间，详见前文[模式计数器的读数限制](#61-先看-android-17-的四组显示计数器)。[已验证: frameworks/native/services/surfaceflinger/Display/DisplayModeController.cpp::takeDesiredModeIfMatches、initiateModeChange、finalizeModeChange; SurfaceFlinger.cpp::finalizeDisplayModeChange @ android-17.0.0_r1]
+`PendingModeFps` 在完成切换时不清零。判断切换起止要结合 Composer 结果和 `finalizeDisplayModeChange` 区间，详见前文[模式计数器的读数限制](#61-先看-android-17-的四组显示计数器)。
 
 `ActiveModeFps` 不变而 `RenderRateFps` 改变，通常表示系统在同一个物理模式内调整了渲染节拍。成功设置模式时的计数器写入时刻，和面板的光学响应时刻是两回事。送显栅栏是 Android 显示栈中较靠后的时间参照，它也不等同于像素已经完成扫描或人眼已经看到画面。
 
@@ -2234,7 +2254,7 @@ FrameTimeline 的令牌、预期与实际 `SurfaceFrame`、`DisplayFrame` 和栅
 | Android 12（API 31） | 公共 API 增加帧率切换策略；NDK 增加带 `WithChangeStrategy` 后缀的版本 |
 | Android 15 QPR1 | ARR 平台能力在满足 Composer3 与设备配置的硬件上进入系统路径 |
 | Android 16（API 36） | `Display.hasArrSupport()` 公开报告当前显示器是否支持 ARR |
-| Android 17（API 37） | `DisplayModeController`、`RefreshRateSelector`、图层类别、ARR 候选与受功能开关控制的 `FrameRateParams` 均以 `android-17.0.0_r1` 为准 |
+| Android 17（API 37） | `DisplayModeController`、`RefreshRateSelector`、图层类别与 ARR 候选以 `android-17.0.0_r1` 为准；源码中的 `FrameRateParams` 不在公开 SDK 内 |
 
 表中描述各版本可确认的 API 或平台节点；具体设备从该版本起支持多大的刷新率范围，还要看面板、Composer HAL、厂商策略、系统功能开关和功耗配置。
 
@@ -2312,7 +2332,7 @@ FrameTimeline 的令牌、预期与实际 `SurfaceFrame`、`DisplayFrame` 和栅
 - SurfaceFlinger Scheduler 根据可见 Layer 的更新节奏选择 render rate/mode；
 - DisplayModeController 在 MRR 路径上执行物理模式切换，Composer3 则在 ARR 路径上把 `frameIntervalNs` 和必要的 `notifyExpectedPresent` 提示交给显示硬件。
 
-诊断时先区分 MRR 与 ARR，再分别观察应用产帧、刷新率选择和最终展示。`setFrameRate()` 用于投票，ARR 调整显示 cadence，Swappy 或引擎 pacing 控制提交时机。区分这三层之后，我们才能判断问题来自应用、SurfaceFlinger、HWC 还是设备显示驱动。
+回到开头那帧：如果应用在自己的截止时间前已经交帧，沿 flow 关联的 DisplayFrame 却晚了，就继续查合成和送显。怀疑 120 Hz 切到 60 Hz 引起卡顿时，先核对模式 ID 和渲染节拍，分清 MRR 切换与同一配置内的调整，再看迟到发生在切换的哪一步。`setFrameRate()` 只负责表达偏好，提交时机仍要靠 Swappy 或引擎自己控制。
 
 ## 参考资料
 
