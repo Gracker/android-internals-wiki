@@ -2,11 +2,11 @@
 title: 后台功耗与前台服务执行边界
 chapter: '25.2'
 section: '25.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: Android Developers App Standby, Android 16/17 behavior, FGS and location docs retrieved 2026-08-15 + AOSP android-17.0.0_r1
+last_verified: '2026-12-21'
+last_source_verified_at: '2026-12-21'
+last_verified_against: Android Developers App Standby, Android 16/17 behavior, FGS and location docs retrieved 2026-08-15 + AOSP android-17.0.0_r1; 2026-12-21 仅核对 Doze 与 WakeLock、restricted 普通 Job 批处理、FGS 晋升和临时授权的 DeviceConfig 配置
 confidence: high
 sources:
 - type: official
@@ -100,6 +100,7 @@ related_chapters:
 - '8.5'
 last_draft_polish_at: '2026-08-15T14:15:48+08:00'
 last_review_finalize_at: '2026-08-15T14:15:48+08:00'
+last_rework_at: '2026-12-21T17:40:42+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part5-app/ch25-power-size/13-fgs-timeout-jobscheduler-quota.md
@@ -133,7 +134,7 @@ consolidated_from:
 
 后台任务被推迟或者迟迟没有触发时，我们回到三组条件上找原因——后台工作能否执行，至少受它们的共同影响：
 
-- **设备状态**：设备未充电、静止且屏幕关闭一段时间后，可能进入 Doze。系统会暂停后台网络，忽略普通 WakeLock（用于在特定场景保持 CPU 唤醒的锁），并延后普通 Job、同步和 Alarm，直到维护窗口或退出 Doze。
+- **设备状态**：设备未充电、静止且屏幕关闭一段时间后，可能进入 Doze。对未获豁免的后台应用，系统会暂停网络访问，忽略用于保持 CPU 运行的普通 WakeLock，并把普通 Job、同步和常规 Alarm 推迟到维护窗口或设备退出 Doze 时。
 - **应用使用状态**：App Standby Buckets（应用待机分组）根据用户近期与应用的交互情况，对 Job、Alarm 和网络施加不同限制。
 - **任务接口与权限**：WorkManager（Jetpack 的持久后台工作调度库）、JobScheduler（Android 系统任务调度器）、AlarmManager 和前台服务各有调度语义、配额、启动资格及权限要求。
 
@@ -150,9 +151,9 @@ consolidated_from:
 | Android 16 | Job 运行配额覆盖更多情形，包括应用离开前台后继续执行的 Job，以及与 FGS 并行的 Job | 记录停止原因和待执行原因历史；不要用 FGS 规避 Job 配额 |
 | Android 17 | 后台音频播放、音频焦点和音量操作受到更严格的生命周期检查 | 媒体任务按 Android 17 的音频资格要求审查，参见 §25.5 |
 
-`restricted` 是限制最严的待机分组，但仍保留受限的执行机会。我们看 Android 13 及以上的官方规则：豁免范围之外的应用每天可在一次十分钟批处理时段内运行 Job；该批次还要求至少有另一个正在运行或待执行的 Job（可以来自其他应用），受限 Job 不会单独运行。可用的 expedited Job（加急任务）更少，并且每天只能触发一次 Alarm。
+`restricted` 是限制最严的待机分组。按 Android 13 及以上的官方规则，未获豁免的应用进入这个分组后，每天最多有一次集中运行普通 Job 的机会，最长十分钟。即使还有配额，系统也不会单独运行这类 Job：同时至少还要有一个 Job 正在运行或等待执行，它可以来自其他应用。与限制较宽的分组相比，应用能运行的 expedited Job（加急任务）也更少，每天最多触发一次 Alarm。
 
-充电时这些限制仍然存在；设备同时处于充电、空闲和非计费网络时，限制会放宽。分组算法允许 OEM（设备厂商）调整；应用侧别去尝试诱导系统把自己放进某个分组。参见 [App Standby Buckets](https://developer.android.com/topic/performance/appstandby)。
+在 Android 17 的 AOSP 实现里，充电不会自动解除这个分组的 Job 配额限制。普通 Job 用完配额后，如果设备正在充电、处于空闲状态且电量不低，任务仍有机会运行。需要联网的 Job 还得用非计费网络。分组算法允许 OEM（设备厂商）调整；应用侧别去尝试诱导系统把自己放进某个分组。参见 [App Standby Buckets](https://developer.android.com/topic/performance/appstandby)。
 
 #### 平台源码中的职责分工
 
@@ -412,7 +413,7 @@ ANR 指 Application Not Responding：应用主线程长时间失去响应时系�
 
 `android-17.0.0_r1` 的 `ActiveServices.scheduleServiceForegroundTransitionTimeoutLocked()` 会启动晋升计时器。计时器到期后，`serviceForegroundTimeout()` 停止仍在等待晋升的服务，并准备 ANR 记录；Service 在等待期间被提前销毁时，`serviceForegroundCrash()` 可向应用投递 `ForegroundServiceDidNotStartInTimeException`。
 
-AOSP 中，`ActivityManagerConstants.DEFAULT_SERVICE_START_FOREGROUND_TIMEOUT_MS` 是 30 秒，后续 ANR 延迟默认 10 秒，两个值都能通过 DeviceConfig（系统动态配置项）改写。这 30 秒里要装下进程启动、主线程排队、依赖初始化和设备配置，留给业务的时间只是其中一部分，所以 Service 进入回调后应尽早调用 `startForeground()`。
+AOSP 中，`ActivityManagerConstants.DEFAULT_SERVICE_START_FOREGROUND_TIMEOUT_MS` 默认为 30 秒，超时后默认再延迟 10 秒处理 ANR。系统组件通过 DeviceConfig（系统动态配置机制）读取这两个值，设备上的实际配置可能与默认值不同。系统在向应用进程发送服务启动参数前就开始计时，冷启动时的主线程排队和依赖初始化都可能占用这段时间，所以 Service 进入回调后应尽早调用 `startForeground()`。
 
 #### 2.2 晋升前的初始化时机
 
@@ -571,7 +572,7 @@ private fun startSyncOnApi31(context: Context, intent: Intent) {
 
 这些例外都有来源和时效。以 FCM 为例，系统可能把高优先级消息下调为普通优先级，所以应用应在启动前检查 `RemoteMessage.getPriority()`；业务代码里，“收到推送就一定有 FGS 许可”这个假定要拿掉。
 
-`FgsTempAllowList` 的作用是临时放行 FGS 启动：`ActivityManagerService.mFgsStartTempAllowList` 按 UID 保存到期时间、原因码、原因文本和授权调用方 UID，`ActiveServices` 查询该列表，把命中的原因码用于本次后台启动判断。源码里没有“FCM 固定 10 秒”“每小时固定 5 次”这样的通用规则；持续时间由产生例外的系统组件和 DeviceConfig（系统组件可动态读取的配置项）决定。
+`FgsTempAllowList` 用于临时放行 FGS 启动。排查时，我们可以按 UID 在 `ActivityManagerService.mFgsStartTempAllowList` 中核对到期时间、原因码、原因文本和授权调用方 UID。`ActiveServices` 查询该列表，命中有效条目时会用其中的原因码判断这次后台启动能否放行。授权组件传入的时长还可能受 DeviceConfig 中的上限约束。源码里没有“FCM 固定 10 秒”“每小时固定 5 次”这样的通用规则。
 
 `OomAdjusterImpl` 根据进程是否已经承载 FGS 来调整进程状态，UID 进入该列表只是一段有时效的授权；进程档位，看的仍是这个进程有没有承载 FGS。授权窗口、进程存活权重和 Doze 的临时豁免列表是三份独立的东西，各管各的。
 
