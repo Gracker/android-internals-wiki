@@ -7905,6 +7905,59 @@
         "created_run_id": "20261221-071558-a95a4c75",
         "created_at": "2026-12-21T07:20:55+08:00"
       }
+    },
+    {
+      "path": "https://juejin.cn/post/7721150596523425802",
+      "title": "[掘金Android] Android CLI 又更新了！40+ skills、77% 提速、自操作UI",
+      "summary": "Google Android CLI 更新解读：android preview 渲染 @Preview 并输出组件树 JSON（官方称 UI 任务快 77%），android input 用无障碍语义选择器不猜坐标；官方插件进 Antigravity/Claude Code/Codex，skills 扩到 40+；signals 拉 Crashlytics、profiler 录 Perfetto、analyze 看产物。",
+      "chapter": "ch02",
+      "processed_at": "2026-12-22T06:20:57.227775+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "route_confidence": 28,
+      "route_terms": [
+        "cli",
+        "skills",
+        "google",
+        "preview",
+        "signals",
+        "crashlytics",
+        "profiler",
+        "perfetto"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-22-77209627-Android系统服务_22_权限系统怎.md",
+      "title": "[技术文章] Android系统服务 22：权限系统怎样保护服务入口从权限定义、授予与自身查询出发，用私有两进程 App 和独立 Ja",
+      "summary": "> 发布时间: 2026-12-21T02:12:26.000Z > 原文链接: https://juejin.cn/post/7720962766128070690 2026-12-21 0 阅读35分钟 开发 Android 应用时，有时会遇到这样的情况：系统服务的 Manager 对象（应用调用相关系统能力的 Java API 对象）已经拿到，方法也调用了，结果却是...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-22T06:20:57.227775+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part5-app/ch22-rendering-practice/19-app-widget-performance.md",
+      "route_confidence": 25,
+      "route_terms": [
+        "系统服务",
+        "app",
+        "juejin.cn",
+        "系统服务的",
+        "manager",
+        "java",
+        "api"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-22-77214866-Android_端_Monorepo_实.md",
+      "title": "[技术文章] Android 端 Monorepo 实践：单仓模式下的模块治理、构建优化与落地路径多仓模式下，版本同步、跨仓改动与代码",
+      "summary": "> 发布时间: 2026-12-21T06:05:03.000Z > 原文链接: https://juejin.cn/post/7721486630225199119 2026-12-21 69 阅读14分钟 > **摘要：** 多仓模式下，版本同步、跨仓改动与代码复用都慢半拍。本文结合 Android 工程实践，拆解 Monorepo 的目录设计、模块治理、Gradle...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-22T06:20:57.227775+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
