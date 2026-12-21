@@ -120,7 +120,7 @@ consolidated_from:
 
 拿到一段 trace（跟踪记录），我们先分开看两个时间：应用何时准备好这一帧，显示设备何时呈现它。应用即使按时交帧，画面也可能晚一个刷新周期才出现。如果后面几帧都晚了同样长的时间，滑动看起来仍然很匀，手指和画面之间却始终差了一截。
 
-FrameTimeline（逐帧时间线）把实际时间和 Scheduler（调度器）的预测放在一起。分类时还要看预测是否有效、偏差是否超过阈值，以及相邻帧的节奏。单看两个时间戳不相等，不能判定这一帧发生了 jank。
+FrameTimeline（逐帧时间线）把实际时间和 Scheduler（调度器）的预测放在一起。单看两个时间戳不相等还判定不了 jank，我们还要看预测是否有效、偏差是否超过阈值，以及相邻帧的节奏。
 
 刷新周期给出最直观的时间尺度：
 
@@ -132,7 +132,7 @@ FrameTimeline（逐帧时间线）把实际时间和 Scheduler（调度器）的
 
 120 Hz 下相邻两次刷新相隔约 8.33 ms。应用准备下一帧时，SurfaceFlinger 还可以在合成上一帧。把主线程、RenderThread 和 SurfaceFlinger 的耗时加起来，再跟 8.33 ms 比，判断不出哪一帧晚了。
 
-以 Android 17 的标准 HWUI（Android 硬件加速 UI 渲染器）窗口为例，`Choreographer#doFrame` 按显示节奏分发帧回调，RenderThread 提交绘制工作，BLASTBufferQueue 把缓冲区交给 SurfaceFlinger，最终由 HWC（Hardware Composer，硬件合成器）提交显示。`presentDisplay` 返回时，像素还未必已经上屏，还要查 present fence（显示完成栅栏）的信号时间。读 trace 时，我们把各阶段的 slice（时间区间）跟各自的调度窗口比，分别看 finish（工作完成）和 present（画面呈现）。
+以标准 HWUI（Android 硬件加速 UI 渲染器）窗口为例，`Choreographer#doFrame` 按显示节奏分发帧回调，RenderThread 提交绘制工作，BLASTBufferQueue 把缓冲区交给 SurfaceFlinger，最终由 HWC（Hardware Composer，硬件合成器）提交显示。`presentDisplay` 返回时，像素还未必已经上屏，还要查 present fence（显示完成栅栏）的信号时间。读 trace 时，我们把各阶段的 slice（时间区间）跟各自的调度窗口比，分别看 finish（工作完成）和 present（画面呈现）。
 
 <!-- gracker-diagram: ch07-01-pipeline-overlap -->
 ![刷新周期与流水线重叠](../../assets/diagrams/ch07/ch07-01-pipeline-overlap.png)
@@ -150,14 +150,14 @@ Android 12（API 31）起，可以在 Perfetto 里看 SurfaceFlinger 的 FrameTi
 
 应用侧 `Expected Timeline` 是调度器给这一帧的渲染窗口，起点是 Choreographer 计划运行回调的时间。正常提交 buffer 时，`Actual Timeline` 通常从 `Choreographer#doFrame` 或原生 VSync 回调开始，到提交和 GPU 完成两者中较晚的时刻结束。SurfaceFlinger 有自己的两条轨道，实际区间还覆盖合成和显示末端的 present。
 
-读应用侧的时间戳前，先看这帧有没有完整记录。r1 的 `SurfaceFrame::trace()` 在任一侧 token（帧标识）无效时不写这对记录。预测过期时只写 actual，起点从结束时间往前推，不能拿这个区间算应用耗时。预测有效但缺少实际起点时，`traceActuals()` 会用预测起点。
+读应用侧的时间戳前，先看这帧有没有完整记录。r1 的 `SurfaceFrame::trace()` 在任一侧 token（帧标识）无效时不写这对记录。预测过期时只写 actual，起点是从结束时间往前推出来的，算应用耗时要避开这个区间。预测有效但缺少实际起点时，`traceActuals()` 会用预测起点。
 
 结束时间也有例外。带 buffer 的帧通常取提交时间和 acquire fence 信号时间中的较晚值；`setAcquireFenceTime()` 收到的信号时间仍为 pending 时只取提交时间。无 buffer 的事务可以用提交时间作为终点，丢弃帧则写丢弃时刻。
 
 选中 actual slice 后，结合这些字段判断：
 
 - `Prediction Type`：预测有效、过期还是未知；
-- `Present Type`：提前、按时、延后、丢弃或无法判断；
+- `Present Type`：提前、按时、延后、丢弃或未知；
 - `On time finish`：当前分类是否明确判为按时完成。完成状态未知时这个布尔值也是 false；
 - `Jank Type`：SurfaceFlinger 给出的原因和状态位；
 - `GPU Composition`：在 SurfaceFrame 上看该图层是否需要客户端合成，在 DisplayFrame 上看是否有合成用的 GPU fence。两者都不表示应用自己的 GPU 工作有多长；
@@ -185,7 +185,7 @@ Perfetto SQL 同时提供 `surface_frame_token` 和 `display_frame_token`。toke
 
 Perfetto 的 FrameTimeline 文档明确标注，当前不支持 `SurfaceView`。比如视频画面卡住，播放控件却很流畅，宿主窗口的 App timeline 正常只能说明控件所在的窗口没暴露同样的问题。独立 Surface、视频 overlay（硬件叠加层）、Camera 或 Native Graphics 的内容也未必能关联到应用的 `doFrame`。
 
-这时先确认 trace 开了对应的数据源，再从真正更新画面的 layer 入手：有没有新 buffer，acquire fence（生产完成栅栏）何时就绪，SurfaceFlinger 何时 latch（选取本帧 buffer），采用哪种合成方式，present fence 何时发出信号。要是生产者在等可复用的 buffer，再往前查 release fence（释放栅栏）。没有 App slice，不能据此判断应用没在出图。
+这时先确认 trace 开了对应的数据源，再从真正更新画面的 layer 入手：有没有新 buffer，acquire fence（生产完成栅栏）何时就绪，SurfaceFlinger 何时 latch（选取本帧 buffer），采用哪种合成方式，present fence 何时发出信号。要是生产者在等可复用的 buffer，再往前查 release fence（释放栅栏）。没有 App slice，只说明 App timeline 上没有记录，应用是否在出图，还要从目标 layer 的 buffer 和 fence 上看。
 
 
 ### JankType 位标志
@@ -228,7 +228,7 @@ r1 的 `JankSeverityType` 有 Unknown、None、Partial 和 Full 四种取值。l
 3. 整个掩码恰好等于 `Dropped`，返回 Unknown。多带了其他位就不满足这个条件。
 4. 其余情况，取传入的帧周期 T、120 Hz 对应的周期 T120Hz 和 `Δ = abs(expectedPresentDelta − actualPresentDelta)`，计算 `score = log2(1 + Δ/T) × sqrt(T / T120Hz)`。分数为 0 是 None，大于 0 且小于 0.9 是 Partial，达到 0.9 就是 Full。
 
-这里比较的是预期与实际的呈现间隔，不能直接拿某帧的 CPU 耗时代入。还有一条例外：`DisplayFrame::addSkippedFrame()` 为跳过的显示帧补写 `Dropped` 记录时，直接把严重度写成 None。
+这里比较的是预期与实际的呈现间隔，某帧的 CPU 耗时是另一个量。还有一条例外：`DisplayFrame::addSkippedFrame()` 为跳过的显示帧补写 `Dropped` 记录时，直接把严重度写成 None。
 
 <!-- gracker-diagram: ch07-01-weighted-severity -->
 ![trace 加权严重度的判断顺序](../../assets/diagrams/ch07/ch07-01-weighted-severity.png)
@@ -276,11 +276,11 @@ Perfetto 当前 UI 用绿色、浅绿色、红色、黄色和蓝色区分正常�
 
 这组统计覆盖 Android UI 工具包绘制的可见内容，包括 Jetpack Compose、Canvas 和 View。完全绕开这套工具包的 Vulkan、Unity、Unreal 或 OpenGL 画面没有这组统计。面板上没数据时，先用 `adb shell dumpsys gfxinfo PACKAGE_NAME` 检查设备有没有记录目标应用的渲染时间，再核对出问题的是哪个 Surface。
 
-[Slow rendering 的对照表](https://developer.android.com/topic/performance/issues/render#jank-relationship)把慢帧、冻结帧和 ANR 分别列在 16–700 ms、700 ms–5 s 和超过 5 s 三栏，方便对照用户看到的现象。不能拿这张表给每一帧划互斥区间，再按时长推断系统是否触发了 ANR。16 ms 是面向 60 FPS 的传统参考值；在 90 Hz、120 Hz 或动态刷新率下，要判断某一帧是否按时完成，还得看它自己的 deadline。
+[Slow rendering 的对照表](https://developer.android.com/topic/performance/issues/render#jank-relationship)把慢帧、冻结帧和 ANR 分别列在 16–700 ms、700 ms–5 s 和超过 5 s 三栏，方便对照用户看到的现象。给每一帧划互斥区间、再按时长推断系统是否触发了 ANR，都超出了这张表的用途。16 ms 是面向 60 FPS 的传统参考值；在 90 Hz、120 Hz 或动态刷新率下，要判断某一帧是否按时完成，还得看它自己的 deadline。
 
 #### ANR 判定与渲染统计
 
-遇到 ANR，先读系统记录的触发原因。以输入分发超时为例，AOSP 和 Pixel 的默认超时时间是 5 秒，厂商可以调整。广播、服务执行、前台服务启动和远程 ContentProvider 调用各有触发条件，不能套用同一个时限。
+遇到 ANR，先读系统记录的触发原因。以输入分发超时为例，AOSP 和 Pixel 的默认超时时间是 5 秒，厂商可以调整。广播、服务执行、前台服务启动和远程 ContentProvider 调用各有触发条件，时限也按类型分别查。
 
 一帧超过 700 ms，系统可能仍未触发 ANR；ANR 发生时，应用也未必正在绘制某一帧。两者可以由同一次主线程阻塞共同引发，但我们要把结论分开引用：渲染一侧看 FrameTimeline 或渲染统计，ANR 一侧看 ANR reason 与系统栈。
 
@@ -306,14 +306,14 @@ Perfetto 当前 UI 用绿色、浅绿色、红色、黄色和蓝色区分正常�
 
 ### JankStats 的角色
 
-应用内监测时，我们可以用 `JankStats` 把页面和交互状态随 `FrameData` 一起记录。接入前先核对版本：API 文档从 API 16 讲起，但 `androidx.metrics:metrics-performance:1.0.0` 发布的 AAR 把 `minSdkVersion` 设为 23。`JankStatsApi16Impl` 这个类名不能用来判断发布包支持哪些设备。
+应用内监测时，我们可以用 `JankStats` 把页面和交互状态随 `FrameData` 一起记录。接入前先核对版本：API 文档从 API 16 讲起，但 `androidx.metrics:metrics-performance:1.0.0` 发布的 AAR 把 `minSdkVersion` 设为 23。`JankStatsApi16Impl` 这个类名只是个名字，发布包支持哪些设备要看 AAR 的 `minSdkVersion`。
 
-在 UI 线程调用 `createAndTrack()` 时，窗口要处于活动状态，`peekDecorView()` 不能为 null。回调里的 `FrameData` 会复用，要留到回调外分析，先复制需要的字段。
+在 UI 线程调用 `createAndTrack()` 时，窗口要处于活动状态，`peekDecorView()` 要返回非 null 值。回调里的 `FrameData` 会复用，要留到回调外分析，先复制需要的字段。
 
 1.0.0 的 `isJank` 判断 UI 耗时是否严格大于预期时长乘以 `jankHeuristicMultiplier`，默认倍数是 2。把倍数设为 0 适合测试，不建议用于生产。两个时长怎么取，要看设备版本：
 
 - API 23：`onPreDraw()` 往队首发一条异步消息，消息执行时用当前时间减去帧起点，估算 UI 耗时。
-- API 24–30：通过硬件渲染窗口的 `FrameMetrics` 累加未知延迟、输入、动画、测量布局、绘制和同步六项。API 26 起用 `INTENDED_VSYNC_TIMESTAMP` 取得帧起点。API 23–30 的预期时长按刷新率估算并缓存，不能当作每帧重新测得的预算。
+- API 24–30：通过硬件渲染窗口的 `FrameMetrics` 累加未知延迟、输入、动画、测量布局、绘制和同步六项。API 26 起用 `INTENDED_VSYNC_TIMESTAMP` 取得帧起点。API 23–30 的预期时长按刷新率估算并缓存，读到的是估算值，和每帧重新测得的预算要分开看。
 - API 31 起：仍用这六项算 UI 耗时，预期时长改取 `FrameMetrics.DEADLINE`。另一个字段 `frameOverrunNanos` 用 `TOTAL_DURATION − DEADLINE`，跟倍数无关。自己读 `FrameMetrics` 时，`getMetric()` 返回 `-1` 表示该指标不可用。
 
 所以，同一帧完全可能出现 `frameOverrunNanos > 0`，而 `isJank` 为 false。前者看整帧有没有超预算，后者看 UI 耗时有没有超过启发式阈值。至于这帧何时呈现，还得看 FrameTimeline。
@@ -323,7 +323,7 @@ Perfetto 当前 UI 用绿色、浅绿色、红色、黄色和蓝色区分正常�
 
 图：图中的六项合计适用于 API 24 起的 `FrameMetrics` 后端。API 31 起，`isJank` 的阈值取 `DEADLINE` 乘以倍数，`frameOverrunNanos` 则不乘倍数。
 
-如果直接监听窗口的 `FrameMetrics`，回调也要尽快返回，耗时分析留到复制数据之后做。回调太慢会丢报告。`dropCountSinceLastInvocation` 统计的是漏掉的报告，不能加到 `Dropped` 帧数里。
+如果直接监听窗口的 `FrameMetrics`，回调也要尽快返回，耗时分析留到复制数据之后做。回调太慢会丢报告。`dropCountSinceLastInvocation` 统计的是漏掉的报告，和 `Dropped` 帧数分开记。
 
 线上数据适合回答“哪个 UI 状态经常出现异常帧”，Perfetto 适合回答“这一帧在 App、SurfaceFlinger、HWC 或显示末端发生了什么”。常见的流程是我们先用 JankStats 或回归平台圈出高风险场景，再采集 trace 做单帧归因。
 
@@ -393,13 +393,13 @@ Traversal（测量、布局和绘制遍历）变长时，先看常见触发条�
 
 #### Android 17 DeliQueue
 
-Android 17（API 37）上，`targetSdkVersion` 为 37 及以上的应用默认使用无锁的 `MessageQueue`。r1 把兼容性变更 `USE_NEW_MESSAGEQUEUE` 定义为 `421623328L`，用 `@EnabledAfter(targetSdkVersion = android.os.Build.VERSION_CODES.BAKLAVA)` 标明默认启用条件。普通应用启动时，`ProcessList` 从 `PlatformCompat` 取得选择结果，`ActivityThread` 再交给 `MessageQueue.setUseDeliQueue()`。查实机还要核对兼容性覆盖和平台开关，不能只看系统版本。
+Android 17（API 37）上，`targetSdkVersion` 为 37 及以上的应用默认使用无锁的 `MessageQueue`。r1 把兼容性变更 `USE_NEW_MESSAGEQUEUE` 定义为 `421623328L`，用 `@EnabledAfter(targetSdkVersion = android.os.Build.VERSION_CODES.BAKLAVA)` 标明默认启用条件。普通应用启动时，`ProcessList` 从 `PlatformCompat` 取得选择结果，`ActivityThread` 再交给 `MessageQueue.setUseDeliQueue()`。查实机时，除了系统版本，还要核对兼容性覆盖和平台开关。
 
 消息生产者通过 CAS（比较并交换）把消息压进 `MessageStack`，Looper 线程再用 `heapSweep()` 把消息分到同步和异步两个 `MessageHeap`。这条路径避开了旧队列的单锁竞争，业务锁、同步 Binder、I/O、调度等待和长回调仍然会拖慢主线程。
 
 如果监控工具靠反射读 `MessageQueue.mMessages`，换到新实现后，即使队列里有消息，读到的也是 null。先排除工具误判，再查消息是否真的没入队。按[官方迁移说明](https://developer.android.com/about/versions/17/changes/messagequeue)，不要再反射私有队列；使用 Espresso 的测试升级到 3.7.0 或更高版本，Robolectric 升级到 4.17 或更高版本，并把 `@LooperMode(LEGACY)` 迁到 `@LooperMode(PAUSED)`。
 
-在 Android 17 的可调试应用上，可以用 `adb shell am compat enable USE_NEW_MESSAGEQUEUE <package>` 开启，用 `disable` 替换 `enable` 做对照。命令默认会结束目标进程，每次都要重新启动应用、复现同一操作。测完用 `adb shell am compat reset USE_NEW_MESSAGEQUEUE <package>` 清除这项覆盖。
+在可调试应用上，可以用 `adb shell am compat enable USE_NEW_MESSAGEQUEUE <package>` 开启，用 `disable` 替换 `enable` 做对照。命令默认会结束目标进程，每次都要重新启动应用、复现同一操作。测完用 `adb shell am compat reset USE_NEW_MESSAGEQUEUE <package>` 清除这项覆盖。
 
 <!-- gracker-diagram: ch07-01-deliqueue-boundary -->
 ![DeliQueue 改动消息入队与整理](../../assets/diagrams/ch07/ch07-01-deliqueue-boundary.png)
@@ -457,9 +457,9 @@ buffer 路径会把上游慢帧传播到后续帧，几类等待的含义并不�
 
 r1 的 `DisplayFrame::classifyJank()` 先看 SF 侧何时完成。没有合成用的 GPU fence，就看 SF 的 CPU 结束时间；有 fence 时，取 CPU 结束和 fence 信号两者中较晚的时刻，再与截止时间比较。
 
-进入超时归因分支后，源码按有没有 GPU fence 选择标志。没有时记 `SurfaceFlingerCpuDeadlineMissed`，先看调度、锁、transaction 和图层处理，再查 HWC 的 validate/present 调用。这里的 CPU 阶段也包括阻塞等待，不能把整段当成 CPU 执行时间。
+进入超时归因分支后，源码按有没有 GPU fence 选择标志。没有时记 `SurfaceFlingerCpuDeadlineMissed`，先看调度、锁、transaction 和图层处理，再查 HWC 的 validate/present 调用。这里的 CPU 阶段也包括阻塞等待，整段时长里执行和等待是混在一起的。
 
-有 fence 时记 `SurfaceFlingerGpuDeadlineMissed`。先看 SF 主线程提交时是否已经晚了，再查 RenderEngine 的合成工作、client target fence 和 GPU 队列。仅凭这个标志，不能断定 CPU 按时完成、GPU 单独拖慢了这一帧。
+有 fence 时记 `SurfaceFlingerGpuDeadlineMissed`。先看 SF 主线程提交时是否已经晚了，再查 RenderEngine 的合成工作、client target fence 和 GPU 队列。仅凭这个标志，还断定不了 CPU 按时完成、GPU 单独拖慢了这一帧。
 
 #### DEVICE 与 CLIENT composition
 
@@ -470,13 +470,13 @@ SurfaceFlinger 与 HWC 按帧处理 layer 的 DEVICE、CLIENT 等 composition ty
 
 图：每个 layer 的合成类型按策略与硬件能力确定。CLIENT 需要重画时先生成 client target，再与 DEVICE layer 一起提交显示；可以复用结果或跳过完整 validate。
 
-plane（硬件叠加平面）的数量、图层位置、缩放、旋转、混合和重叠情况都可能影响 HWC 的选择。遇到 HDR（高动态范围）、色彩转换或受保护内容，再核对设备对这些组合的支持和带宽约束。硬件规格里列出的 plane 数量，不能告诉我们这一帧到底用了几个。
+plane（硬件叠加平面）的数量、图层位置、缩放、旋转、混合和重叠情况都可能影响 HWC 的选择。遇到 HDR（高动态范围）、色彩转换或受保护内容，再核对设备对这些组合的支持和带宽约束。硬件规格里列出的 plane 数量是规格上的数，这一帧到底用了几个，我们还要看 HWC 在前面这些条件下的实际选择。
 
 FrameTimeline 的 `jank_type`、`present_type`、`layer_name` 和 `on_time_finish` 用来锁定异常帧，字段里看不到每个 layer 的 composition type；我们还要结合 SurfaceFlinger trace、Winscope layer snapshot（图层快照）、RenderEngine slice 或设备上的 `dumpsys SurfaceFlinger`。输出格式和可见字段会随版本与厂商实现变化。
 
 #### DisplayHAL、模式切换与 present
 
-看到 `DisplayHAL`，先看同一条记录有没有 `Unknown`。r1 中，如果 present 时间早于 SF 开始时间，`DisplayFrame::classifyJank()` 会把这个时间判为无效，用 SF 结束时间代替，legacy 同时标记 `Unknown` 和 `DisplayHAL`。写 trace 时，如果终点仍不晚于起点，`traceActuals()` 会用起点加 4 ms 作为终点。这个 4 ms 是源码的回退值，不能当成实测显示耗时。
+看到 `DisplayHAL`，先看同一条记录有没有 `Unknown`。r1 中，如果 present 时间早于 SF 开始时间，`DisplayFrame::classifyJank()` 会把这个时间判为无效，用 SF 结束时间代替，legacy 同时标记 `Unknown` 和 `DisplayHAL`。写 trace 时，如果终点仍不晚于起点，`traceActuals()` 会用起点加 4 ms 作为终点。这个 4 ms 是源码的回退值，和实测显示耗时是两回事。
 
 如果时间有效、SF 按时完成、画面却晚了，再对照 VSync 节奏检查 Composer HAL、present fence、驱动和显示模式。还要留意切换时的标志：experimental 分支在已有异常时会追加 `DisplayModeChangeInProgress`，遇到电源模式切换则可能用 `DisplayPowerModeChangeInProgress` 替换原来的分类。
 
@@ -501,19 +501,19 @@ FrameTimeline 的 `jank_type`、`present_type`、`layer_name` 和 `on_time_finis
 <!-- gracker-diagram: ch07-01-gc-pause-duration -->
 ![GC 总时长与应用暂停分开](../../assets/diagrams/ch07/ch07-01-gc-pause-duration.png)
 
-图：先看暂停区间是否与目标线程停下来的时间重合，再查线程当时是否在等 GC。线程也可能正好在等 Binder 或锁，这段重合时间不能全算到 GC 头上。
+图：先看暂停区间是否与目标线程停下来的时间重合，再查线程当时是否在等 GC。线程也可能正好在等 Binder 或锁，这段重合时间里有多少属于 GC，要看线程当时在等什么。
 
-高频分配会增加分配器和 GC 的工作，但只看到几个临时对象，还不足以解释卡顿。ART 的 Concurrent Copying 收集器从 Android 10 起支持分代回收。看 Android 17 的记录时，先确认实际使用的收集器，分开看年轻代回收与全堆回收，再对照每帧分配量、暂停分布、大对象、堆增长和分配失败重试。
+高频分配会增加分配器和 GC 的工作，但只看到几个临时对象，还不足以解释卡顿。ART 的 Concurrent Copying 收集器从 Android 10 起支持分代回收。读这些记录时，先确认实际使用的收集器，分开看年轻代回收与全堆回收，再对照每帧分配量、暂停分布、大对象、堆增长和分配失败重试。
 
 系统内存紧张还会带来 file fault（文件页缺页）、direct reclaim（当前线程直接回收内存）、compaction（内存规整）、swap/zram（交换空间/内存压缩交换设备）、I/O 与进程回收。`lmkd`（低内存终止守护进程）杀后台进程和应用自身 GC 是两套机制；把两者概括成“低内存触发前台 GC”，中间缺了必要的因果环节，应分别验证 ART heap 状态和 kernel（内核）内存压力。涉及 PSI（Pressure Stall Information，资源压力停顿信息）、reclaim（内存回收）与调度时，kernel 源码以 `android17-6.18-2026-06_r6` 为准。
 
 #### 温控、DVFS 与持续负载
 
-看到 CPU 或 GPU 降频，先看负载是不是也降了。调频策略、电源策略和温控都可能改变频率。要判断是不是热限频，得把同一负载下的帧耗时、频率、利用率和冷却设备状态按时间对齐。传感器位置、机身设计和厂商策略不同，不能给所有设备划一条温度线。
+看到 CPU 或 GPU 降频，先看负载是不是也降了。调频策略、电源策略和温控都可能改变频率。要判断是不是热限频，得把同一负载下的帧耗时、频率、利用率和冷却设备状态按时间对齐。传感器位置、机身设计和厂商策略不同，温度线只能按具体设备来划。
 
 应用侧可以从 API 29 起读 `PowerManager.getCurrentThermalStatus()`，从 API 30 起读 `getThermalHeadroom(0)`。后者的数值越接近 1.0，表示越接近严重限频阈值，不是还剩多少余量；数值也可以超过 1.0。设备不支持或采样过密时可能返回 `NaN`。有些设备始终报告 `THERMAL_STATUS_NONE`，单看这个状态也排除不了温控影响。
 
-API 31 起，ADPF（Android 动态性能框架）的 `PerformanceHintManager` 可以为本进程的一组线程创建会话，报告目标时长和实际工作时长。`createHintSession()` 要求线程列表非空、初始目标时长为正；设备不支持或线程不属于应用时可能返回 null。即使会话创建成功，性能提示也不保证固定频率或核心，更不能绕过温控限制。持续负载下仍要按设备表现调整画质、分辨率、更新率或每帧工作量。
+API 31 起，ADPF（Android 动态性能框架）的 `PerformanceHintManager` 可以为本进程的一组线程创建会话，报告目标时长和实际工作时长。`createHintSession()` 要求线程列表非空、初始目标时长为正；设备不支持或线程不属于应用时可能返回 null。即使会话创建成功，性能提示也不保证固定频率或核心，温控限制照常生效。持续负载下仍要按设备表现调整画质、分辨率、更新率或每帧工作量。
 
 
 ### WebView、多窗口与交互场景
@@ -523,7 +523,7 @@ API 31 起，ADPF（Android 动态性能框架）的 `PerformanceHintManager` �
 多窗口和分屏会增加可见 layer、transaction、分辨率变化和多个应用的 CPU/GPU 工作负载，却未必触发 CLIENT composition。我们比较进入多窗口前后的 HWC 决策、DisplayFrame、GPU queue，以及每个可见应用的 SurfaceFrame；独立路径详见 [Android View 多窗口渲染](../../part1-fundamentals/ch02-rendering/14-multiwindow-desktop-rendering.md)。
 
 
-比如排查跟手滑动，我们可以从 `InputDispatcher` 分发事件开始，跟到应用消费事件、更新滚动位置、提交目标 buffer，再找到首次呈现这次变化的 DisplayFrame。先写清测量的起点和终点：这段时间不包含手指接触到系统分发之前的延迟，也不能替代对屏幕像素变化的实测。r1 的 `SurfaceFrame::trace()` 还没有把 `inputEventId` 写进这条记录。找不到事件与画面变化的对应关系，或 present 时间只是替代值时，不能用最近的 `doFrame` 凑出一次输入延迟。
+比如排查跟手滑动，我们可以从 `InputDispatcher` 分发事件开始，跟到应用消费事件、更新滚动位置、提交目标 buffer，再找到首次呈现这次变化的 DisplayFrame。先写清测量的起点和终点：这段时间从系统分发算起，手指接触到系统分发之前的延迟在它之外，屏幕像素变化的实测也要另外做。r1 的 `SurfaceFrame::trace()` 还没有把 `inputEventId` 写进这条记录。找不到事件与画面变化的对应关系，或 present 时间只是替代值时，单靠最近的 `doFrame` 凑不出一次输入延迟。
 
 <!-- gracker-diagram: ch07-01-input-visible-feedback -->
 ![输入到可见反馈的端到端链](../../assets/diagrams/ch07/ch07-01-input-visible-feedback.png)
