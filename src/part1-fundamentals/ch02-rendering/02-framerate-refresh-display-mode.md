@@ -2,7 +2,8 @@
 title: 帧率、刷新率与显示模式选择
 chapter: '2.2'
 section: '2.2'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-21T13:41:03+08:00'
 applicable_versions: Android 4.1 (API 16) - Android 17 (API 37)
 last_verified: '2026-10-31'
 last_source_verified_at: '2026-10-31T22:19:23+08:00'
@@ -340,7 +341,7 @@ refresh period = 1 second / refresh rate
 
 Android 11 为多刷新率（Multiple Refresh Rate，MRR）增加了专门的平台和 Composer HAL（显示合成硬件抽象层） 2.4 支持。设备可以暴露多个 display config（包含分辨率、刷新率等参数的显示配置），例如 1080p@60 Hz 和 1080p@120 Hz。
 
-`CONFIG_GROUP` 用于标识哪些配置适合相互切换。同组通常表示除刷新率外的关键显示属性兼容，平台可以据此要求 seamless switch（无明显画面中断的切换）。至于某个时刻是否真的无缝，我们以 HWC（硬件合成器）返回的结果为准。
+`CONFIG_GROUP` 标识显示配置所属的组。同组配置除刷新率外的关键显示属性通常兼容，平台可以据此要求 seamless switch（无明显画面中断的切换）。硬件当时能否满足无缝切换的要求，我们还要看 HWC 的返回结果。
 
 MRR 的特征是：选择结果可能要求从一个 display mode 切换到另一个 mode。
 
@@ -531,7 +532,7 @@ Android 15 / API 35 的 Window API 包括：
 - `setFrameRatePowerSavingsBalanced(boolean)`；
 - `setFrameRateBoostOnTouchEnabled(boolean)`。
 
-前者允许系统在该窗口上更积极地平衡帧率与功耗；后者控制窗口是否参与 touch boost（触摸期间短暂偏向更高帧率）。两者都是提示：具体的刷新率、持续时间和功耗比例仍由系统决定。
+前者允许系统在该窗口上更积极地平衡帧率与功耗；后者控制窗口是否参与 touch boost（触摸时短暂提高目标帧率）。在 Android 17 的实现中，只有相应的框架功能开关开启，这两个方法才会更新窗口属性。两者都是提示，具体的刷新率、持续时间和功耗比例仍由系统决定。
 
 #### 5.4 查询 ARR 与设备建议值
 
@@ -669,7 +670,7 @@ FrameTimeline 同时描述：
 
 #### 7.2 Expected 与 Actual
 
-Expected timeline 是调度器给该帧的预期时间窗口，Actual timeline 是该帧的实际执行/呈现结果。对应用 SurfaceFrame，actual end 覆盖的是应用提交到 GPU 完成为止的这一段；对 SurfaceFlinger DisplayFrame，actual timeline 覆盖系统合成与显示呈现。所以应用 actual 按时，只说明 producer 侧达标；DisplayFrame 是否按时，我们还要看系统侧的 timeline。
+Expected timeline 是调度器给该帧的预期时间窗口，Actual timeline 记录实际执行或呈现的时间。沿 flow（Perfetto 中连接应用帧与显示帧的跨轨道连线）对照两条 actual 时间线时，先看清各自的终点。应用 SurfaceFrame 取 buffer 提交与 GPU 完成两者中较晚的时刻，SurfaceFlinger 的 DisplayFrame 还包括系统合成与显示呈现。所以应用按时完成，只说明 producer 侧达标；DisplayFrame 是否按时，我们还要看系统侧的时间线。
 
 #### 7.3 当前 Perfetto 文档中的颜色
 
@@ -683,7 +684,7 @@ Perfetto 文档对帧颜色的说明如下。
 | 蓝色 | 丢帧（dropped frame） |
 | 浅绿色 | 高延迟状态（high-latency state），节拍可能稳定但整体呈现偏晚 |
 
-颜色是 UI 辅助。我们下结论时读取 `jank_type`（卡顿类型，即异常原因分类）、`present_type`（呈现结果类型）、`on_time_finish`（是否按期完成）、Layer 名称和对应的 flow（Perfetto 中连接相关事件的因果线）。
+颜色只作提示。我们判断一帧为什么标红时，还要看 `jank_type`（卡顿类型，即异常原因分类）、`present_type`（呈现结果类型）、`on_time_finish`（是否按期完成）、Layer 名称，以及 flow 指向哪个 DisplayFrame。
 
 #### 7.4 Janky 的判定条件
 
@@ -775,7 +776,7 @@ WHERE p.name = 'com.example.app'
 ORDER BY a.ts;
 ```
 
-查询结果先按 `layer_name` 区分 App Window、SurfaceView、视频或其他 Surface。再用 token 和 flow（跨轨道关联线）找到对应 expected frame 与 SurfaceFlinger DisplayFrame。表结构可能随 Perfetto 版本演进，执行前应先查当前 trace processor 的表与字段定义。
+同一进程里，不同 Surface 的帧可能有相同的 token。先按 `layer_name` 区分图层，再用该进程的帧 token 对照 actual 和 expected。在 Perfetto 中选中应用的 actual slice，沿 flow 查看它关联的 SurfaceFlinger DisplayFrame。分析 SurfaceView 或独立视频输出时，要另查对应的 Layer、buffer 时间戳和 fence，光看宿主 App Window 的记录还不够。表结构可能随 Perfetto 版本变化，执行前先查当前 trace processor 的表与字段定义。
 
 ### 9. 一套可重复的诊断顺序
 
@@ -786,7 +787,7 @@ ORDER BY a.ts;
 至少记录：
 
 - 设备、系统 build、分辨率和 display mode；
-- 当前 physical refresh（显示配置的物理刷新基准）、render rate 与 ARR 支持；
+- 当前显示配置的 physical refresh、系统选定的 render rate，以及该配置是否支持 ARR；
 - App 目标 FPS 与调用的帧率 API；
 - Surface 类型和 Layer 名称；
 - 电量模式、Game Mode、温度、亮度和充电状态；
@@ -901,7 +902,7 @@ Swappy 或引擎 pacing 应根据这些数据选择 swap interval，并保持稳
 
 ### 11. Kernel 与 vendor 显示层
 
-RefreshRateSelector 在 policy 允许的候选中给 Layer 投票评分排序，Composer HAL 再把所选配置或 present 时机交给设备实现。再往下可能涉及 vendor display driver、面板 TE、DRM/KMS（Linux 的显示与模式设置框架）、VBlank、时钟和电源管理。DRM/KMS 是 Linux 内核的显示设备与模式设置框架，VBlank 是一次扫描结束到下一次扫描开始之间的垂直消隐事件。
+RefreshRateSelector 根据 Layer 投票给 policy 允许的候选打分、排序，Composer HAL 再把所选配置或 present 时机交给设备实现。再往下可能涉及 vendor display driver、面板 TE、DRM/KMS、VBlank、时钟和电源管理。DRM/KMS 是 Linux 内核的显示设备与模式设置框架。VBlank 指相邻两帧有效扫描之间的垂直消隐期。
 
 在 `android17-6.18-2026-06_r6` 中，`drivers/gpu/drm/drm_vblank.c`（垂直消隐期相关实现）与 `include/drm/drm_vblank.h` 提供通用 DRM VBlank 计数、事件和时间戳机制。这几份源码能说明的范围有限：
 
@@ -1148,7 +1149,7 @@ private void clearFrameRateVote(View animatedView) {
 
 #### 3.2 滚动组件的速度输入
 
-触摸按下期间，系统通常通过 touch boost（触摸升频）提高 render rate；手指抬起进入 fling（惯性滚动）后，刷新率可以随速度下降。`ScrollView`、`ListView`、`GridView` 已接入这类策略。AndroidX 侧至少需要：
+启用 touch boost 的窗口收到按下事件时，系统通常会提高 render rate。手指抬起后，较高的帧率还可能维持一小段时间。进入 fling（惯性滚动）后，刷新率可以随滚动速度降低。`ScrollView`、`ListView`、`GridView` 已接入这类策略。AndroidX 侧至少需要：
 
 - `androidx.recyclerview:recyclerview:1.4.0`；
 - `androidx.core:core:1.15.0`，用于 `NestedScrollView` 等组件。
@@ -1176,7 +1177,7 @@ Android 15 / API 35 提供两个 Window 级控制：
 - `setFrameRateBoostOnTouchEnabled(boolean)`：控制触摸时是否升频，默认启用；
 - `setFrameRatePowerSavingsBalanced(boolean)`：控制该 Window 是否允许 ARR 的功耗平衡策略，默认启用。
 
-关闭 touch boost 会影响触摸响应；关闭 power-savings balance（功耗平衡）可能增加高刷新率驻留时间和功耗。官方指南只建议在出现严重兼容问题时关闭，并要求用目标设备上的 trace 和功耗数据证明必要性。
+关闭 touch boost 会影响触摸响应；关闭 power-savings balance（功耗平衡）可能增加高刷新率驻留时间和功耗。官方指南建议，只有在问题严重影响用户体验时才考虑关闭 ARR。要判断是否有必要关闭，我们先看目标设备上的 trace 和功耗数据。
 
 ### 4. Surface：给独立 Layer 声明内容节奏
 
@@ -1400,7 +1401,7 @@ ARR 可以在同一显示配置内按 TE 的离散分频改变刷新间隔；MRR
 
 第三步有两种完成方式：DisplayCommand modeset（通过显示命令切换模式）成功且不要求刷新帧时，平台立即更新 active（当前生效）状态；HAL（硬件抽象层）要求先提交刷新帧时，SurfaceFlinger 会等待相关 `FrameTarget`（本轮显示提交的状态记录）退出待定状态。
 
-后一条路径用到 present fence 状态。fence 能证明的是对应显示提交已经完成；面板内部的 PLL（锁相环）、命令序列或扫描周期，单靠它证明不了。
+后一条路径要看 present fence 是否已发出信号。这个信号标记对应显示提交的完成时刻。至于硬件是否重配了 PLL（Phase-Locked Loop，锁相环）、面板执行了哪些命令、扫描周期怎样变化，单靠它判断不了。
 
 这些时刻可能相隔若干次合成。模式切换是否已经完成、掉帧是否由它引起，要沿显示链路往下查；应用主线程、`Choreographer#doFrame` 或某一帧的 CPU 耗时，都给不出这个答案。
 
@@ -1730,7 +1731,7 @@ FrameTimeline 可以区分应用生产帧和 SurfaceFlinger 展示帧各自的 d
 | `ActiveModeFps` 已改变，后续应用连续 missed | 新帧预算下应用负载过高 |
 | 只有 `RenderRateFps` 改变 | 先按调度/帧节奏问题分析，不要归因于 modeset |
 
-Perfetto 呈现的是时序线索。某个 OEM 是否在显示驱动内执行 PLL（Phase-Locked Loop，锁相环）重配置、面板命令序列如何安排，我们要用该设备的 Composer、内核或固件资料确认，通用 AOSP trace 名称给不出这个答案。
+我们可以在 Perfetto 里对齐应用帧、显示帧和模式计数器。光看通用的 AOSP trace 名称，判断不了某个 OEM 的显示驱动是否重配了 PLL，也看不出面板命令的执行顺序。这些细节要查该设备的 Composer、内核或固件资料。
 
 #### 6.4 `dumpsys` 快照
 
@@ -1893,9 +1894,9 @@ SurfaceFlinger 把多类投票转成候选模式分数。我们复现模式选�
 
 #### 2.3 MRR 与 VRR 的渲染帧率候选
 
-MRR 在多个固定刷新率模式之间切换，VRR 允许显示器在可变范围内调整刷新节拍。`createFrameRateModes()` 会为每个通过过滤的 `DisplayMode` 生成一个或多个渲染帧率，源码用 divisor（除数）表示“物理频率每经过多少个周期产生一次渲染节拍”：
+MRR 在多个固定刷新率模式之间切换，VRR 允许显示器在可变范围内调整刷新节拍。对每个通过过滤的 `DisplayMode`，`createFrameRateModes()` 用该模式的 VSYNC 频率除以 divisor，算出候选渲染帧率。除数越大，一个渲染周期跨过的 VSYNC 周期就越多：
 
-- 帧率覆盖关闭时，只生成除数 1，也就是渲染节拍与物理频率相同；
+- 帧率覆盖关闭时，除数只有 1，算出的帧率等于该模式的 VSYNC 频率。如果它超过模式的峰值刷新率，这个候选仍会被过滤掉；
 - 没有 VRR 配置的模式按 VSYNC 频率的整数除数枚举，除数大于 1 时，低于 20 Hz 的候选会被截掉；
 - 有 VRR 配置的模式先使用帧率锚点 `{1, 2, 5, 10, 15, 20, 24, 30, 48, 60} Hz`，加入允许范围的端点，并过滤范围或峰值之外的锚点。每个锚点再按 `round(vsyncRate / anchorFps)` 转成整数除数，去重后在较大的帧率间隙中补充候选，目标数量为 15；
 - 同一个渲染帧率、同一个组出现多个物理模式时，通常保留物理峰值更低的那个；主物理范围是单值时，优先保留该范围内的模式。
