@@ -179,7 +179,7 @@ consolidated_from:
 
 按 [App Standby Buckets](https://developer.android.com/topic/performance/appstandby) 的说明，Android 13 及以上未获豁免的应用进入 `restricted` 分组后，普通 Job 每天最多有一次集中运行的机会，最长十分钟。即使还有配额，同时也得有至少一个其他 Job 正在运行或等待执行，它可以来自其他应用。应用能运行的 expedited Job（加急任务）也更少，每天最多触发一次 Alarm。这些[资源限制](https://developer.android.com/topic/performance/power/power-details)是排查时的参考值，不保证每天都能拿到一个执行窗口。
 
-在 Android 17 的 AOSP 实现里，充电不会自动解除这个分组的 Job 配额限制。普通 Job 用完配额后，如果设备正在充电、处于空闲状态且电量不低，任务仍有机会运行。需要联网的 Job 还得用非计费网络。Doze 豁免名单中的应用不受待机分组限制。OEM（设备厂商）可以调整分组算法，应用侧应测试不同分组下的表现，别去诱导系统分组。
+在 r1 的 AOSP 实现里，充电不会自动解除这个分组的 Job 配额限制；不过普通 Job 用完配额后，如果设备正在充电、处于空闲状态且电量不低，任务仍有机会运行，需要联网的 Job 还得用非计费网络。Doze 豁免名单中的应用不受待机分组限制。OEM（设备厂商）可以调整分组算法，应用侧应测试不同分组下的表现，别去诱导系统分组。
 
 #### 平台源码中的职责分工
 
@@ -270,7 +270,7 @@ fun enqueueBulkInboxSync(
 收件箱一直没更新，先看 Worker 有没有开始过。一次都没开始，就查网络、电量、Doze、待机分组和调度队列。开始过又回到队列，再区分主动重试和系统中断：
 
 - WorkManager 2.9.0 起，Kotlin 读 [`WorkInfo.stopReason`](https://developer.android.com/reference/kotlin/androidx/work/WorkInfo#stopReason)，Java 调用 `getStopReason()`。`runAttemptCount > 0` 且状态为 `ENQUEUED`，也可能是 Worker 主动返回了 `Result.retry()`，这时原因是 `STOP_REASON_NOT_STOPPED`。
-- 直接使用 JobScheduler 时，API 31 起在 `JobService.onStopJob()` 里读 [`JobParameters.getStopReason()`](https://developer.android.com/reference/android/app/job/JobParameters#getStopReason())。低版本没有这个接口。停止原因用于诊断，不能单凭它决定是否重放业务操作。Android 14 及以上，Job 频繁超时可能让应用进入 `restricted` 分组。
+- 直接使用 JobScheduler 时，API 31 起在 `JobService.onStopJob()` 里读 [`JobParameters.getStopReason()`](https://developer.android.com/reference/android/app/job/JobParameters#getStopReason())。低版本没有这个接口。停止原因用于诊断，单凭它决定不了是否重放业务操作。Android 14 及以上，Job 频繁超时可能让应用进入 `restricted` 分组。
 
 Android 16 进一步扩大了 Job 运行配额的适用范围：
 
@@ -307,7 +307,7 @@ Android 16 进一步扩大了 Job 运行配额的适用范围：
 
 ### 后台定位与传感器管控
 
-从 Android 8.0 起，无论目标 SDK 是多少，系统通常每小时只为后台应用计算几次新位置。批量回调里可以有更密的历史点，但回调本身仍可能每小时只有几次。长期请求接近实时的位置会明显缩短续航，也不能靠缩短请求间隔保证准点到达。
+从 Android 8.0 起，无论目标 SDK 是多少，系统通常每小时只为后台应用计算几次新位置。批量回调里可以有更密的历史点，但回调本身仍可能每小时只有几次。长期请求接近实时的位置会明显缩短续航，缩短请求间隔也保证不了准点到达。
 
 区域进入或离开可使用 Geofencing API（地理围栏接口），允许延迟的轨迹可使用批量位置；只希望复用其他客户端已经计算的位置时，可使用被动请求。参见[后台位置限制](https://developer.android.com/about/versions/oreo/background-location-limits)和[位置功耗场景指南](https://developer.android.com/develop/sensors-and-location/location/battery/scenarios)。
 
@@ -345,7 +345,7 @@ fun buildPassiveLocationRequest(
 
 `desiredIntervalMillis` 同样只是期望值。业务如果要在规定时间内拿到位置，应在用户可见阶段使用与精度需求匹配的优先级，并限制持续时间，避免把被动请求悄悄改成长时间 `PRIORITY_HIGH_ACCURACY`。参见 [`Priority` API](https://developers.google.com/android/reference/com/google/android/gms/location/Priority)。
 
-Android 14 起，目标 API 34 及以上的 `health` FGS 要声明 `FOREGROUND_SERVICE_HEALTH`，还得满足至少一项类型前提，例如声明 `HIGH_SAMPLING_RATE_SENSORS`、获授 `ACTIVITY_RECOGNITION` 或相应的健康数据读取权限。能用 `health` 类型，不代表就能读心率。身体传感器的权限按系统版本区分：
+Android 14 起，目标 API 34 及以上的 `health` FGS 要声明 `FOREGROUND_SERVICE_HEALTH`，还得满足至少一项类型前提，例如声明 `HIGH_SAMPLING_RATE_SENSORS`、获授 `ACTIVITY_RECOGNITION` 或相应的健康数据读取权限。能用 `health` 类型，和能读心率是两回事。身体传感器的权限按系统版本区分：
 
 - API 35 及以下的身体传感器使用 `BODY_SENSORS`。
 - 设备和目标 API 都达到 36 时，改用相应的细分读取权限，例如 `READ_HEART_RATE`、`READ_SKIN_TEMPERATURE`、`READ_OXYGEN_SATURATION`。手机应用[迁移到细分权限](https://developer.android.com/about/versions/16/behavior-changes-16#health-fitness-permissions)时还要声明展示隐私政策的 Activity。旧目标版本仍需核对兼容授权路径。
@@ -387,7 +387,7 @@ adb shell dumpsys battery reset
 adb shell am get-standby-bucket "$pkg"
 ```
 
-在 `android-17.0.0_r1` 中，`get-standby-bucket` 返回编号，`set-standby-bucket` 也接受编号。先确认镜像支持数字回写、原分组可设置；读数异常或应用享有豁免时不要强行改组。中途退出也要解除强制空闲、恢复分组和电池状态。强制分组能复现这个条件下的行为，不能预测设备何时会自动把应用分到这里。
+在 `android-17.0.0_r1` 中，`get-standby-bucket` 返回编号，`set-standby-bucket` 也接受编号。先确认镜像支持数字回写、原分组可设置；读数异常或应用享有豁免时不要强行改组。中途退出也要解除强制空闲、恢复分组和电池状态。强制分组能复现这个条件下的行为，预测不了设备何时会自动把应用分到这里。
 
 回归场景里的息屏时长和推送条数，要从本业务推出来：测试周期应覆盖本业务完整的调度、超时和重试窗口，事件数量来自线上基线或明确的容量目标。测试分五步进行：
 
@@ -428,7 +428,7 @@ Android 17 沿用了 Android 12 至 Android 16 逐步增加的 FGS 限制，并�
 
 ANR（Application Not Responding，应用无响应）不一定是主线程卡死。即使主线程还能处理消息，`shortService` 超时后迟迟不退出也会触发 ANR。另一类故障是系统向应用进程投递的 `RemoteServiceException`，它和 Binder（Android 的跨进程调用机制）调用中的 `RemoteException` 是两回事。
 
-比如，实际按高优先级送达的 FCM 消息可能临时允许应用从后台启动 FGS。此时能不能用摄像头、麦克风或位置，还得看 WIU 和资源权限。即使服务已经在运行，打开 Activity 也要另查 BAL。
+比如，实际按高优先级送达的 FCM 消息可能临时允许应用从后台启动 FGS。此时能否使用摄像头、麦克风或位置，还得看 WIU 和资源权限。即使服务已经在运行，打开 Activity 也要另查 BAL。
 
 这张图把主状态变化压缩成一条可用于日志设计的路径：图中的 `ServiceRecord` 是 AMS 为每个 Service 保存的内部运行记录，不是应用可以创建或持有的公开对象。
 
@@ -437,7 +437,7 @@ ANR（Application Not Responding，应用无响应）不一定是主线程卡死
 <!-- gracker-diagram: a275-05-fgs-start-promotion-runtime -->
 ![FGS启动、晋升与持续运行是三次检查](../../assets/diagrams/ch25/a275-05-fgs-start-promotion-runtime.png)
 
-`startForeground()` 正常返回，能不能据此认定服务已在前台？在 `android-17.0.0_r1` 中，应用操作策略（AppOps）返回 `MODE_IGNORED` 或某些后台限制生效时，`ActiveServices` 可以只记警告，忽略晋升请求。遇到调用没抛异常、服务状态却不对的情况，按 §10.1 对照 `isForeground` 和系统日志。即使确认晋升，资源访问、时间额度、用户停止和进程回收仍要分开看。
+`startForeground()` 正常返回，能否据此认定服务已在前台？在 `android-17.0.0_r1` 中，应用操作策略（AppOps）返回 `MODE_IGNORED` 或某些后台限制生效时，`ActiveServices` 可以只记警告，忽略晋升请求。遇到调用没抛异常、服务状态却不对的情况，按 §10.1 对照 `isForeground` 和系统日志。即使确认晋升，资源访问、时间额度、用户停止和进程回收仍要分开看。
 
 ### 2. 从 `startForegroundService()` 到 `startForeground()`
 
@@ -451,7 +451,7 @@ AOSP 中，`ActivityManagerConstants.DEFAULT_SERVICE_START_FOREGROUND_TIMEOUT_MS
 
 #### 2.2 晋升前的初始化时机
 
-如果在 `onCreate()` 里同步创建数据库、恢复大对象、连接网络或等 Binder 调用返回，主线程可能一直排不到 `startForeground()`。计时器从系统安排晋升检查时开始计时，不能把进程冷启动的全部耗时都算进去，也不要把 AOSP 默认值当作可用的初始化预算。
+如果在 `onCreate()` 里同步创建数据库、恢复大对象、连接网络或等 Binder 调用返回，主线程可能一直排不到 `startForeground()`。计时器从系统安排晋升检查时开始计时，进程冷启动的全部耗时并不都算在里面；也不要把 AOSP 默认值当作可用的初始化预算。
 
 更稳妥的顺序，我们按下面的步骤走：
 
@@ -471,7 +471,7 @@ FGS 不会把 Service 回调移出主线程。`onCreate()`、`onStartCommand()`�
 
 #### 3.1 公开的类型集合
 
-下表按 API 37 列出公开类型，不代表旧版本都支持。以 API 29 及以上为目标时，持续定位要声明 `location`；以 API 30 及以上为目标时，使用相机、麦克风要分别声明 `camera`、`microphone`。Android 14 起，目标 API 34 及以上的应用须为每个 FGS 声明适当的类型、基础权限和适用的类型专用权限。类型专用权限是普通权限，不能替代访问资源的运行时授权。通过 Google Play 分发时还要按要求在 Play Console 申报类型。
+下表按 API 37 列出公开类型，旧版本未必全都支持。以 API 29 及以上为目标时，持续定位要声明 `location`；以 API 30 及以上为目标时，使用相机、麦克风要分别声明 `camera`、`microphone`。Android 14 起，目标 API 34 及以上的应用须为每个 FGS 声明适当的类型、基础权限和适用的类型专用权限。类型专用权限是普通权限，访问资源仍然要靠运行时授权。通过 Google Play 分发时还要按要求在 Play Console 申报类型。
 
 | 类型 | 适用工作 | 额外条件摘要 |
 |---|---|---|
@@ -490,9 +490,9 @@ FGS 不会把 Service 回调移出主线程。`onCreate()`、`onStartCommand()`�
 | `specialUse` | 其他有效且无法归类的 FGS 场景 | `FOREGROUND_SERVICE_SPECIAL_USE`，Manifest 中说明子类型，并接受商店审核 |
 | `systemExempted` | 满足平台指定资格的场景 | `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`；仅声明权限不够，还要满足系统规定的资格 |
 
-`ServiceInfo` 里还有个隐藏的 `fileManagement` 常量。`ForegroundServiceTypePolicy` 定义了策略对象，却没有注册它。单独传入这个未知类型时，策略查询会回退到 `none`；组合里有 `specialUse` 时，`ActiveServices` 传入的回退类型是 `specialUse`。这不代表三方应用可以使用 `fileManagement`。`FOREGROUND_SERVICE_TYPE_NONE` 也已弃用，目标 API 34 及以上不能用它代替有效类型。
+`ServiceInfo` 里还有个隐藏的 `fileManagement` 常量。`ForegroundServiceTypePolicy` 定义了策略对象，却没有注册它。单独传入这个未知类型时，策略查询会回退到 `none`；组合里有 `specialUse` 时，`ActiveServices` 传入的回退类型是 `specialUse`。这些回退行为，和三方应用能否使用 `fileManagement` 是两回事。`FOREGROUND_SERVICE_TYPE_NONE` 也已弃用，目标 API 34 及以上仍要声明一个有效类型。
 
-类型描述业务目的。晋升时系统校验声明、类型权限和运行前提，Camera、Audio、Location、MediaProjection 等子系统在访问资源时还会检查权限和状态。仅凭某一刻没在用硬件，不能推断系统会移除通知或把服务降为普通 Service。
+类型描述业务目的。晋升时系统校验声明、类型权限和运行前提，Camera、Audio、Location、MediaProjection 等子系统在访问资源时还会检查权限和状态。仅凭某一刻没在用硬件，系统会不会移除通知、会不会把服务降为普通 Service，都还下不了结论。
 
 #### 3.2 Manifest 类型与运行时类型
 
@@ -610,17 +610,17 @@ private fun startSyncOnApi31(context: Context, intent: Intent) {
 
 #### 4.1 后台启动例外的来源与时效
 
-排查后台启动失败，先问许可从哪里来。Android 12 起，目标 API 31 及以上的应用默认不能从后台启动 FGS。跨应用启动时，这条限制要求双方的目标 API 都达到 31。用户界面交互、用户请求的精确闹钟、实际按高优先级送达的 FCM、特定系统广播或角色、NFC 交易等都可能构成例外，具体要看[后台启动条件](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)：
+排查后台启动失败，我们先问许可从哪里来。Android 12 起，目标 API 31 及以上的应用从后台启动 FGS，默认会被系统拒绝。跨应用启动时，这条限制要求双方的目标 API 都达到 31。用户界面交互、用户请求的精确闹钟、实际按高优先级送达的 FCM、特定系统广播或角色、NFC 交易等都可能构成例外，具体要看[后台启动条件](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)：
 
 - 通过配套设备管理器启动，还要声明相应的后台启动权限，优先用 `REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND`。
 - Android 15 起，目标 API 35 及以上的应用要靠 `SYSTEM_ALERT_WINDOW` 获得例外，调用时还得有可见的悬浮窗。
-- `BOOT_COMPLETED` 并不放行所有类型。Android 14 起，目标 API 34 及以上不能借开机广播启动 `microphone`；[Android 15 起](https://developer.android.com/about/versions/15/behavior-changes-15#fgs-boot-completed)，目标 API 35 及以上还禁止 `camera`、`dataSync`、`mediaPlayback`、`mediaProjection` 和 `phoneCall`。不要从开机广播启动上面的 `SyncService`。
+- `BOOT_COMPLETED` 只放行部分类型。Android 14 起，目标 API 34 及以上的开机广播例外对 `microphone` 无效；[Android 15 起](https://developer.android.com/about/versions/15/behavior-changes-15#fgs-boot-completed)，目标 API 35 及以上还禁止 `camera`、`dataSync`、`mediaPlayback`、`mediaProjection` 和 `phoneCall`。不要从开机广播启动上面的 `SyncService`。
 
 旧版 FCM 消息可能被降为普通优先级。在 `onMessageReceived()` 中检查 `RemoteMessage.getPriority()`，不要只看服务端发送时设置的优先级。即使消息没有降级，临时许可也可能在异步处理期间过期。
 
 在框架侧，按 UID 查 `ActivityManagerService.mFgsStartTempAllowList`，可以核对到期时间、原因码、原因文本和授权调用方 UID。`ActiveServices` 查询到有效条目时会用其中的原因码判断能否放行。经 `DeviceIdleController` 加入临时名单时，授权时长还可能受 DeviceConfig 上限约束。不要把消息回调的处理时限当成 FGS 启动许可的有效期。
 
-Doze 临时豁免和 FGS 启动许可可能来自同一次授权，但生效条件不同。UID 出现在启动许可名单里，也不能证明进程已获得 FGS 对应的内存回收优先级。后者要看 `OomAdjusterImpl` 计算出的进程状态。
+Doze 临时豁免和 FGS 启动许可可能来自同一次授权，但生效条件不同。UID 出现在启动许可名单里，与进程是否已获得 FGS 对应的内存回收优先级，是两回事；后者要看 `OomAdjusterImpl` 计算出的进程状态。
 
 #### 4.2 WIU 能力的独立检查
 
@@ -663,7 +663,7 @@ Android 14（API 34）引入 `shortService`。从 `startForeground()` 调用时�
 
 #### 5.3 `dataSync` 与 `mediaProcessing` 的累计额度
 
-Android 15（API 35）引入 `mediaProcessing` 和双参数 `onTimeout()`。从这个版本起，目标 API 35 及以上的应用在后台运行 `dataSync` 和 `mediaProcessing` 时，每种类型各有 24 小时内累计 6 小时的额度。低版本不能依赖双参数回调来收尾。r1 按 UID 和类型记录用量：
+Android 15（API 35）引入 `mediaProcessing` 和双参数 `onTimeout()`。从这个版本起，目标 API 35 及以上的应用在后台运行 `dataSync` 和 `mediaProcessing` 时，每种类型各有 24 小时内累计 6 小时的额度。低版本没有这个回调，收尾要靠业务自己完成。r1 按 UID 和类型记录用量：
 
 - 两个 `dataSync` 服务共同消耗同一份 `dataSync` 额度。
 - `dataSync` 与 `mediaProcessing` 分开计时。
@@ -671,7 +671,7 @@ Android 15（API 35）引入 `mediaProcessing` 和双参数 `onTimeout()`。从�
 - 额度耗尽后继续运行会收到 `onTimeout(int, int)`；宽限期内仍不停止时，源码会通过 `ForegroundServiceDidNotStopInTimeException` 这一 `RemoteServiceException` 子类终止应用。
 - 额度尚未重置就再次晋升为同一类型，可能在 `startForeground()` 处抛出 `ForegroundServiceStartNotAllowedException`，日志包含 `Time limit already exhausted`。
 
-`getTimeLimitedFgsType()` 只处理 `dataSync` 和 `mediaProcessing`。上面的独立计时指分别运行这两类服务。若同一个服务同时传入两种类型，r1 在这个方法里只选一个计时类型，默认时限相同时选 `mediaProcessing`，不能把两份额度相加。播放、定位、通话不套用这套累计时限，但仍受子系统状态、用户停止、后台限制和内存回收影响。
+`getTimeLimitedFgsType()` 只处理 `dataSync` 和 `mediaProcessing`。上面的独立计时指分别运行这两类服务。若同一个服务同时传入两种类型，r1 在这个方法里只选一个计时类型，默认时限相同时选 `mediaProcessing`，这个服务也就只按一份额度计时。播放、定位、通话不套用这套累计时限，但仍受子系统状态、用户停止、后台限制和内存回收影响。
 
 <!-- gracker-diagram: a275-10-three-timeout-classes -->
 ![晋升、shortService与累计额度三种超时](../../assets/diagrams/ch25/a275-10-three-timeout-classes.png)
@@ -680,12 +680,12 @@ Android 15（API 35）引入 `mediaProcessing` 和双参数 `onTimeout()`。从�
 
 #### 5.4 Android 16 以后的 Job 配额
 
-长时间运行的 FGS 可以让应用进入 `active` 分组，但从 Android 16 起，这个分组也有 Job 配额。比如 [WorkManager 的长时间 Worker](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running) 即使用了 FGS，底层仍靠 JobScheduler 调度。同步服务没超时，Job 却因为配额用尽停了，两条日志完全可能同时成立。排查时，把 FGS 类型、起止时间和超时回调，与 Job 的运行区间、待机分组、待执行原因和停止原因放在一起看。
+长时间运行的 FGS 可以让应用进入 `active` 分组，但从 Android 16 起，这个分组也有 Job 配额。比如 [WorkManager 的长时间 Worker](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running) 即使用了 FGS，底层仍靠 JobScheduler 调度。同步服务没超时，Job 却因为配额用尽停了，两条日志完全可能同时成立。排查时，我们把 FGS 类型、起止时间和超时回调，与 Job 的运行区间、待机分组、待执行原因和停止原因放在一起看。
 
 用户点了「下载」并等着看进度，文件又很大，可以考虑 [UIDT（user-initiated data transfer）](https://developer.android.com/develop/background-work/background-tasks/uidt)。它从 API 34 起可用，不占用待机分组的 Job 配额。短时、可中断的传输可以继续用 WorkManager；纯本地导出、自动同步不属于 UIDT。
 
 1. 声明 `RUN_USER_INITIATED_JOBS`，用 `JobInfo.Builder.setUserInitiated(true)` 并指定所需网络。目标 API 34 及以上使用网络约束还须声明 `ACCESS_NETWORK_STATE`。缺权限可能抛 `SecurityException`。
-2. 趁应用可见或满足 UIDT 允许的其他条件时调度，检查 `schedule()` 的返回值。启动条件不符会返回 `RESULT_FAILURE`，不能套用 FGS 后台启动例外。
+2. 趁应用可见或满足 UIDT 允许的其他条件时调度，检查 `schedule()` 的返回值。启动条件不符会返回 `RESULT_FAILURE`，FGS 的后台启动例外在这里并不适用。
 3. 每次进入 `onStartJob()` 都检查 `params.isUserInitiatedJob()`。如果为真，[`JobService` 的接口约定](https://developer.android.com/reference/android/app/job/JobService)要求在 10 秒内调用 `setNotification()`，逾期可能触发 ANR 并停止任务。这个时限与 FGS 晋升无关。
 4. 把取消入口放在通知里。约束失效、设备过热或内存不足都可能中断传输。用户通过任务管理器停止 UIDT 时，系统直接终止进程，不调用 `onStopJob()`，也不允许自动重排这项用户可见的工作。
 
@@ -707,7 +707,7 @@ Job/Worker 收到停止，只表示调度器结束了本次执行，应用自建
 
 #### 6.1 常见内存回收档位
 
-在 r1 的 `services/core/java/com/android/server/am/psc/` 下，可以对照 `OomAdjusterImpl` 的分支和 [`Constants.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/psc/Constants.java) 的取值。TOP 的典型场景是进程承载着用户正在操作的 Activity。`oom_score_adj` 是内存回收评分的调整值，数值越小，通常越不容易被选中，不能仅凭它预测回收顺序。
+在 r1 的 `services/core/java/com/android/server/am/psc/` 下，可以对照 `OomAdjusterImpl` 的分支和 [`Constants.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/psc/Constants.java) 的取值。TOP 的典型场景是进程承载着用户正在操作的 Activity。`oom_score_adj` 是内存回收评分的调整值，数值越小，通常越不容易被选中；回收顺序单凭这个值预测不了。
 
 | 状态 | `oom_score_adj` 基准值 | 进程状态 |
 |---|---:|---|
@@ -753,7 +753,7 @@ FGS 启动延迟和进程被回收的比例没有统一的 API 保证。我们�
 
 普通 FGS 要打开详情页，通常让用户点击通知里的 `PendingIntent`。它允许另一方稍后以创建方的身份发送预先封装的操作。系统分别检查两条路径：创建方是否委托了权限且当前符合 BAL 例外，发送方是否贡献了权限且当前符合例外。满足其中一条即可，不要求双方同时授权。
 
-不要拿 `fullScreenIntent` 代替点击。Android 14 起，目标 API 34 及以上的应用要注意[来电和闹钟场景的全屏通知限制](https://developer.android.com/about/versions/14/behavior-changes-14)。核对通知权限、渠道和 `USE_FULL_SCREEN_INTENT`，用 `NotificationManager.canUseFullScreenIntent()` 检查当前授权，不能只看清单。
+不要拿 `fullScreenIntent` 代替点击。Android 14 起，目标 API 34 及以上的应用要注意[来电和闹钟场景的全屏通知限制](https://developer.android.com/about/versions/14/behavior-changes-14)。核对通知权限、渠道和 `USE_FULL_SCREEN_INTENT`；清单声明之外，还要用 `NotificationManager.canUseFullScreenIntent()` 检查当前授权。
 
 Android 14 起，目标 API 34 及以上的发送方若要贡献自己的 BAL 权限，须通过 `ActivityOptions.setPendingIntentBackgroundActivityStartMode()` 显式授权。Android 15 起，目标 API 35 及以上的创建方若要委托自身权限，也要显式设置创建方模式。旧的 `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` 已在 API 36 弃用。[Android 17 的迁移建议](https://developer.android.com/about/versions/17/behavior-changes-17)是优先使用 `MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE`。只有确实需要后台授权时才考虑范围更宽的 `MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS`。
 
@@ -773,7 +773,7 @@ if (Build.VERSION.SDK_INT >= 36) {
 }
 ```
 
-片段只展示 API 36 及以上的发送分支，发送方仅在窗口可见时贡献权限。即使 `sendIntent()` 没抛异常，也不代表 Activity 已打开。BAL 拦截通常不会直接通知发送方，可在 Logcat 搜索 `Background activity launch blocked!`。
+片段只展示 API 36 及以上的发送分支，发送方仅在窗口可见时贡献权限。即使 `sendIntent()` 没抛异常，Activity 也未必已经打开。BAL 拦截通常不会直接通知发送方，可在 Logcat 搜索 `Background activity launch blocked!`。
 
 <!-- gracker-diagram: a275-14-bal-creator-sender-opt-in -->
 ![BAL授权看创建方、发送方与实际可见性](../../assets/diagrams/ch25/a275-14-bal-creator-sender-opt-in.png)
@@ -807,7 +807,7 @@ Android 17 对播放、音频焦点和音量修改增加了后台状态检查。
 播放应用宜使用 Media3 `MediaSessionService`，在用户启动播放时创建 `mediaPlayback` FGS。短暂缓冲或收到 `AUDIOFOCUS_LOSS_TRANSIENT` 时，用户可能还在等播放恢复，别急着停服务。官方建议在不足 10 分钟的短暂中断期间保留 FGS，这不是系统超时值。播放结束且没有下一首、永久失焦或遇到不可恢复的错误时，再结束媒体会话并停止 FGS，等用户明确要求后再恢复。
 
 
-先用 `adb shell cmd audio help` 核对设备镜像。下面的命令来自 `android-17.0.0_r1` 的 [`AudioManagerShellCommand`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/audio/AudioManagerShellCommand.java)，假设测试前没有其他音频策略覆盖。先在默认策略下复现，再强制开启限制做对照：
+我们先用 `adb shell cmd audio help` 核对设备镜像。下面的命令来自 `android-17.0.0_r1` 的 [`AudioManagerShellCommand`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/audio/AudioManagerShellCommand.java)，假设测试前没有其他音频策略覆盖。先在默认策略下复现，再强制开启限制做对照：
 
 ```bash
 adb shell cmd audio help
@@ -860,7 +860,7 @@ adb logcat -v threadtime ActivityManager:I ActivityTaskManager:I '*:S'
 
 #### 10.2 压缩限时类型的测试周期
 
-在 Android 15 及以上的专用测试机上，先读出并保存以下两个配置的原值，确认测试包没有既有的兼容开关覆盖。DeviceConfig 的改动会影响设备上的其他应用。以下示例要求设备允许修改配置，测试包允许切换兼容行为。目标 API 35 及以上默认启用时限，可跳过 `compat enable`。
+在 Android 15 及以上的专用测试机上，我们先读出并保存以下两个配置的原值，确认测试包没有既有的兼容开关覆盖。DeviceConfig 的改动会影响设备上的其他应用。以下示例要求设备允许修改配置，测试包允许切换兼容行为。目标 API 35 及以上默认启用时限，可跳过 `compat enable`。
 
 ```bash
 adb shell device_config get activity_manager data_sync_fgs_timeout_duration
@@ -895,9 +895,9 @@ adb shell am compat reset FGS_INTRODUCE_TIME_LIMITS com.example.app
 6. `onTimeout()`、`onTaskRemoved()`、`onDestroy()`。
 7. 主动停止、用户停止、崩溃、ANR 或进程死亡原因。
 
-从 Android 13（API 33）起，无论目标 SDK 是多少，用户在[任务管理器中停止运行 FGS 的应用](https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping)，停的是整个应用。系统不会发停止回调，不能等 `onDestroy()` 才保存进度。已排定的普通 Job 和 Alarm 仍可按调度执行；用户主动停止的 UIDT 则按 §5.4 处理。
+从 Android 13（API 33）起，无论目标 SDK 是多少，用户在[任务管理器中停止运行 FGS 的应用](https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping)，停的是整个应用。系统不会发停止回调，进度要在用户停止之前就保存好。已排定的普通 Job 和 Alarm 仍可按调度执行；用户主动停止的 UIDT 则按 §5.4 处理。
 
-在测试机上可用 `adb shell cmd activity stop-app com.example.app` 复现。下次启动时用 `ActivityManager.getHistoricalProcessExitReasons()` 查最近的退出记录。`ApplicationExitInfo.REASON_USER_REQUESTED` 也可能来自设置里的强行停止等操作，不能单凭这个值断定用户点了任务管理器的停止按钮。
+在测试机上可用 `adb shell cmd activity stop-app com.example.app` 复现。下次启动时用 `ActivityManager.getHistoricalProcessExitReasons()` 查最近的退出记录。`ApplicationExitInfo.REASON_USER_REQUESTED` 也可能来自设置里的强行停止等操作，单凭这个值断定不了用户点的是任务管理器的停止按钮。
 
 事件中保存 FGS 类型位、startId、任务 ID 和触发源 ID，把系统日志与业务任务对应起来。日志里不要写通知正文、定位数据和用户内容。
 
