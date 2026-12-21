@@ -22346,9 +22346,9 @@
     },
     {
       "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
-      "close_note": "24.2 L167/230、L374、L687/860/955：Migration、ashmem、Macrobenchmark 各保留一次释义。保留结构升级、非空窗口 FD 与直接复制分支、从应用进程外测启动和滚动的用法。全文 regloss 4→0。依据：Room 2.8.4 RoomDatabase.android.kt L1130–1151、1183–1195；android-17.0.0_r1 CursorWindow.cpp L216–242；Benchmark 1.5.0 MacrobenchmarkRule.kt L34–86、Macrobenchmark.kt L123–155、446–459。详见 logs/rework/2026-12-21-20261221-213823-rework-4c001dec-rework.md；章节转 ready-for-review。",
-      "closed_by": "aiw-polish-rework",
-      "closed_run_id": "20261221-213823-rework-4c001dec",
+      "close_note": "复查原修复：首次解释 Migration、ashmem 和 Macrobenchmark，后文保留机制与使用场景，未恢复重复释义。对应 Room 2.8.4、CursorWindow.cpp:216–242 与 Benchmark 1.5.0。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
       "created_at": "2026-12-16T19:41:13.643251+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261216-193057-cn-rewrite-4c001dec02aa1763",
@@ -22357,10 +22357,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "fixed",
+      "status": "verified",
       "summary": "24.2 受保护括注构成 rank 结构下限（最差 H2「事务、索引、查询计划与并发」2.5 = Migration、ashmem 两组不同解释括注 regloss 2 + 4 处保留的锚点/边界用词 jargon 0.48），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-21T21:46:38.863066+08:00"
+      "updated_at": "2026-12-21T22:19:20.631954+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/03-vsync-choreographer-sf-scheduling.md",
@@ -27882,6 +27882,146 @@
       "summary": "系统录制与应用收到的受限结果容易混淆，单独栈采样与同会话采栈的可用版本不同。",
       "type": "api-availability",
       "updated_at": "2026-12-21T18:56:38.977183+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "close_note": "Room 2.8.4 的 Migration.android.kt:49–85、MigrationTestHelper.android.kt:93–135,199–224,245–330 与 RoomDatabase.android.kt:1599–1607,1772–1782。示例改为 Class 构造器，区分驱动回调、测试及事务路径，补齐两版结构和 assets 条件。宿主 SQLite 核对 SQL，未执行设备测试。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
+      "created_at": "2026-12-21T22:12:04.620705+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-220557-50054d14",
+      "details": "目录重载不能测试自动迁移。示例未说明 8/9 版实体与测试 assets 的对应关系；setDriver 后不能照搬 SupportSQLiteDatabase 迁移、withTransaction 和 QueryCallback 配置。",
+      "id": "finding-ch24-2-room-driver-migration-test",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/02-database-serialization-performance.md"
+      ],
+      "status": "verified",
+      "summary": "Room 2.8.4 迁移测试使用已弃用的目录构造器，未区分驱动与兼容路径。",
+      "type": "api-compatibility",
+      "updated_at": "2026-12-21T22:19:20.118988+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "close_note": "SQLite wal_checkpoint_v2 锁说明与 rescode #busy/#locked；补齐 PASSIVE 锁冲突、逐连接配置及 API 30 边界。宿主双连接验证旧快照和释放后两次 PASSIVE。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
+      "created_at": "2026-12-21T22:12:04.690586+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-220557-50054d14",
+      "details": "需要区分检查点锁与旧快照，说明状态列、写回累计值以及 busy_timeout 和逐连接 PRAGMA 的作用范围。",
+      "id": "finding-ch24-2-sqlite-lock-checkpoint",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/02-database-serialization-performance.md"
+      ],
+      "status": "verified",
+      "summary": "PASSIVE 返回值解释漏掉并发检查点，SQLITE_LOCKED 与 SQLITE_BUSY 的排查入口混用。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-21T22:19:20.189245+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "close_note": "Android SQLite 性能指南 dumpsys meminfo/dbinfo，android-17.0.0_r1 SQLiteConnectionPool.collectDbStats:512–537、SQLiteDebug:206–209；明确 QPR2 口径变化和空闲连接范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
+      "created_at": "2026-12-21T22:12:04.760910+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-220557-50054d14",
+      "details": "按 Android 大版本推算缓存数会把命中与未命中之和当成容量，或把连接借出误判为缓存淘汰。",
+      "id": "finding-ch24-2-sqlite-cache-stats-qpr",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/02-database-serialization-performance.md"
+      ],
+      "status": "verified",
+      "summary": "POOL STATS 的 cache size 漏了空闲连接范围和 Android 16 QPR2 分界。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-21T22:19:20.259534+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "close_note": "Room 3.0.2/3.0.3、SQLite 2.7.0/2.7.1 发布说明，Room3 插件 AndroidPluginIntegration.kt:57–75 及两种驱动源码。补齐事务修复、Kotlin 插件、线程与 Web 异步边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
+      "created_at": "2026-12-21T22:12:04.831730+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-220557-50054d14",
+      "details": "区分 Room 3.0.1 / SQLite 2.7.0 示例与补丁版本，保留驱动线程、Web 异步和事务取消边界。",
+      "id": "finding-ch24-2-room3-release-boundaries",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/02-database-serialization-performance.md"
+      ],
+      "status": "verified",
+      "summary": "Room 3 迁移清单把源码基线写成依赖建议，漏掉后续事务修复。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-21T22:19:20.331985+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "close_note": "Room 3.0.1 RoomDatabase.kt:596–606,626–636 与 ConnectionPoolImpl.kt:69–70,149–161,183–203,229–247；已区分自建池记录重试和驱动内部等待。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
+      "created_at": "2026-12-21T22:12:35.867075+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-220557-50054d14",
+      "details": "应区分 API 文档与自建池的默认日志和重试分支，以及驱动自带池路径。",
+      "id": "finding-ch24-2-room3-pool-timeout",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/02-database-serialization-performance.md"
+      ],
+      "status": "verified",
+      "summary": "Room 3.0.1 连接等待超时被概括成调用方必然得到异常。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-21T22:19:20.405477+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "close_note": "首屏、计划和续页统一按 sent_at 与 id 降序；补全写 DAO，明确完整快照。SQLite 3.51.0 同时间戳样本逐页结果与完整排序一致。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
+      "created_at": "2026-12-21T22:19:19.963540+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-220557-50054d14",
+      "details": "同一会话里的相同时间戳应按 id 排序，分页结果不能用来替换整段会话。",
+      "id": "finding-ch24-2-paging-tiebreaker",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/02-database-serialization-performance.md"
+      ],
+      "status": "verified",
+      "summary": "首屏和续页排序键不一致，整批替换缺少 DAO 写方法及输入条件。",
+      "type": "sample-consistency",
+      "updated_at": "2026-12-21T22:19:20.481737+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/02-database-serialization-performance.md",
+      "close_note": "Moshi README Kotlin/Limitations、Benchmark 1.5.0 Metric.kt:367–393、Parcelize 和 Parcelables and bundles。补齐代码生成和 RawValue 限制，明确 TTFD 终点、rememberSaveable 与 Intent 的不同范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-220557-50054d14",
+      "created_at": "2026-12-21T22:19:20.038948+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-220557-50054d14",
+      "details": "核对混合语言继承、计时终点和 50 KB 建议的特定对象；补上 RawValue 运行时失败条件。",
+      "id": "finding-ch24-2-codec-profiling-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch24-io-network/02-database-serialization-performance.md"
+      ],
+      "status": "verified",
+      "summary": "Moshi 代码生成、TTFD 与状态保存的适用范围不够明确。",
+      "type": "api-compatibility",
+      "updated_at": "2026-12-21T22:19:20.557183+08:00"
     }
   ],
   "schema_version": 1
