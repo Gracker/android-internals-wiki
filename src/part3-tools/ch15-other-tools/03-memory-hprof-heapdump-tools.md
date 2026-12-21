@@ -2,12 +2,12 @@
 title: 内存分析、HPROF 与 Heap Dump 工具
 chapter: '15.3'
 section: '15.3'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) – Android 17 (API 37)
 last_verified: '2026-12-17'
-last_source_verified_at: '2026-12-17'
-last_body_apply_at: '2026-12-17'
-verification_scope_note: 'Android 17 源码与官方文档核对；用合成样本检查 HPROF 转换、Perfetto 配置与 SQL。未连接设备、运行仪器化测试或下载生产数据。'
+last_source_verified_at: '2026-12-22'
+last_body_apply_at: '2026-12-22'
+verification_scope_note: 'Android 17 源码与官方文档核对；用合成样本检查 HPROF 转换、Perfetto 配置与 SQL。12 月 22 日按官方文档核对 Android CLI 本地采集条件与 Crashlytics 事件选择。未连接设备、运行仪器化测试或下载生产数据。'
 last_idle_audit_at: '2026-10-22'
 last_verified_against: Android Studio Quail 2 release announcement (2026-07-16) + LeakCanary 2.14 UI-tests docs and tagged rule source + AOSP android-17.0.0_r1 (ART HPROF/Perfetto plugin, frameworks/base dumpheap, bionic malloc_debug/malloc_hooks, Perfetto producer/config/SQL) + Android NDK/AOSP MTE docs + Android Studio Heap Dump and Quail 2 release notes + Firebase Crashlytics heap dump preview + Android CLI 1.1.17205650 + Perfetto v59.1 (synthetic traces)
 confidence: high
@@ -30,6 +30,18 @@ sources:
   path: https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_download
 - type: official
   path: https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_list
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_samples
+- type: official
+  path: https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_describe
+- type: blog
+  path: https://juejin.cn/post/7721150596523425802
 - type: official
   path: https://developer.android.com/ndk/guides/arm-mte
 - type: official
@@ -1220,6 +1232,14 @@ LIMIT 100;
 - HPROF 中是否可能出现 token、账号、文本、图片或其他用户数据；
 - 分析器是否支持 Android 扩展 HPROF。
 
+要看字段值、字符串或数组内容，用 Android CLI 抓快照时最好写明 `--type=hprof`。HPROF 目前是默认格式，后续版本可能会改。这条命令要求设备或模拟器运行 Android 10（API 29）及以上版本，`user` 构建上的目标应用还必须是 `debuggable`。我们可以用 `--process` 指定进程名，也可以用 `--pid` 指定进程号，二选一。需要在转储前请求 GC 时再加 `--gc`，它只适用于 HPROF。[来源: Android CLI 的堆快照格式与采集条件](https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture)
+
+```bash
+: "${TARGET_PROCESS:?Set TARGET_PROCESS to the running app process name}"
+android profiler heapdump capture --process="${TARGET_PROCESS}" \
+    --type=hprof --output=app.hprof
+```
+
 采集完成后先保留原文件的只读副本，再让转换、裁剪或脱敏工具处理副本。这样能区分“采集不完整”和“后处理破坏格式”。
 
 #### 需要时间关联或较短的父进程停顿
@@ -1232,6 +1252,26 @@ LIMIT 100;
 - native heap 问题需要另行启用的 `android.heapprofd`。
 
 Java heap graph 和 native allocation profile（原生内存分配采样）是两个数据源：Java 对象的 `native_size` 只反映 `NativeAllocationRegistry` 登记给该对象的近似原生内存值，替代不了 native heap 分配采样。
+
+本地复现时，用 `android profiler systemtrace start --output=trace.perfetto-trace` 可以录制整机轨迹。如果内存在应用启动时就开始涨，等看到首页再录就晚了。新建录制会话时，指定包名并加上 `--launch`，Android CLI 会先开始录制，再启动应用。[来源: Carson 的 Android CLI 启动跟踪示例](https://juejin.cn/post/7721150596523425802) [来源: 启动顺序与参数](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace_start)
+
+```bash
+: "${APP_PACKAGE:?Set APP_PACKAGE to the installed application id}"
+android profiler systemtrace start --package="${APP_PACKAGE}" \
+    --launch --output=trace.perfetto-trace
+```
+
+复现后执行 `android profiler systemtrace stop`，停止录制并从连接的设备或模拟器拉回轨迹。Android CLI 1.1.17205650 默认记录进程和系统内存指标。从曲线上能看出哪段时间内存上涨，看不出谁还持有已经销毁的 `Activity`。[来源: 系统轨迹采集](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace) [来源: Android CLI 1.1.17205650](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-17205650)
+
+要查这个 `Activity` 的引用链，可以在它销毁后单独抓一份对象图。Android CLI 从 1.1.16919734 起支持 `--type=perfetto`，要求设备运行 Android 12（API 31）及以上版本。`user` 构建上的普通应用须允许 shell 做性能分析，或是 `debuggable`。[来源: CLI 新增 Perfetto 格式的版本](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-16919734) [来源: 进程选择与权限](https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture)
+
+```bash
+: "${TARGET_PROCESS:?Set TARGET_PROCESS to the running app process name}"
+android profiler heapdump capture --process="${TARGET_PROCESS}" \
+    --type=perfetto --output=app.perfetto-java-heap-dump
+```
+
+用 Perfetto UI 打开这份文件，在目标进程的 `ART heap dump` 轨道上点击菱形标记，查看对象的引用路径。要把对象图和调度事件放在同一份轨迹里，就在前面的 `TraceConfig` 中同时配置两类数据源。Android 11 已经可以直接配置 `android.java_hprof` 采集对象图。要求 Android 12 起步的是上面这条 CLI 命令。[来源: Perfetto 数据源、最低版本与查看方法](https://perfetto.dev/docs/data-sources/java-heap-profiler) [来源: CLI 采集条件](https://developer.android.com/tools/agents/android-cli/commands/profiler_heapdump_capture)
 
 #### 线上 OOM：从 Crashlytics 下载堆快照
 
@@ -1258,7 +1298,17 @@ android signals heaps list --firebase-app="${FIREBASE_APP_ID}" --kind=oom
 android signals heaps describe "${HEAP_ID}" --firebase-app="${FIREBASE_APP_ID}"
 ```
 
-确认是要查的那次崩溃，再在同一终端里下载快照：
+要对照这次 OOM 的调用栈，只给 `android signals crashes describe` 传 `Issue ID` 还不够。它默认取分组里一条样本，可能是另一次崩溃。先从 `android signals crashes list` 复制带 `firebase/` 前缀的 `Issue ID`，再用 `android signals crashes samples` 列出该分组的事件。核对快照所属会话的事件 ID，把匹配的 `Sample ID` 传给 `--sample-id`。[来源: 崩溃分组](https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_list) [来源: 事件样本](https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_samples) [来源: 指定事件查看调用栈](https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_describe)
+
+```bash
+: "${FIREBASE_APP_ID:?Set FIREBASE_APP_ID from android signals context}"
+: "${ISSUE_ID:?Copy the full Issue ID from android signals crashes list}"
+: "${SAMPLE_ID:?Set SAMPLE_ID to the crash event matching this heap dump}"
+android signals crashes describe "${ISSUE_ID}" --firebase-app="${FIREBASE_APP_ID}" \
+    --sample-id="${SAMPLE_ID}" --include=stack
+```
+
+即使事件对上了，调用栈也只告诉我们内存耗尽时应用在做什么。要查哪些对象还占着堆，在同一终端里用刚才核对过的 `Heap ID` 下载快照。[来源: Firebase 对 OOM 调用栈的说明](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors#android-heap-dumps) [来源: 按 Heap ID 下载](https://developer.android.com/tools/agents/android-cli/commands/signals_heaps_download)
 
 ```bash
 android signals heaps download "${HEAP_ID}" --firebase-app="${FIREBASE_APP_ID}" --output=./heaps
@@ -1277,8 +1327,6 @@ GROUP BY upid, graph_sample_ts;
 如果要查系统因应用总内存超限而终止进程的事件（Memory Limiter Kill），把 `--kind=oom` 换成 `--kind=mlk`。两类快照里的对象图都只覆盖 ART 托管堆，不能用它估算进程的总内存。看到 Java 堆不大，还要对照事件的内存记录，回到本地用 heapprofd 查 native 分配，用 `showmap` 查独立映射，用 `dmabuf_dump` 查图形缓冲区。[来源: 终止时 Java 堆占用不高的原因](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors#low-java-kotlin-memory-usage)
 
 类名或字段名仍然混淆时，先确认使用了 Crashlytics Gradle 插件 3.0.8 或更高版本，并上传了对应构建的映射文件。即使有映射文件，R8 合并过的类也可能共用一个还原后的类名。字段看起来挂错了类时，别只凭类名认定是哪段代码持有对象。[来源: R8 类合并的限制](https://firebase.google.com/docs/crashlytics/debug-oom-and-memory-limiter-errors#references-to-wrong-class)
-
-本地复现时，我们可以用 `android profiler systemtrace start --output=trace.perfetto-trace` 开始录制，再用 `android profiler systemtrace stop` 停止录制并从连接的设备或模拟器拉取系统轨迹。Android CLI 1.1.17205650 默认记录进程和系统内存指标。线上快照和本地轨迹都能用 Perfetto 分析，但内存曲线能看出哪段时间用量上涨，看不出哪个对象还持有某个 `Activity`。[来源: 系统轨迹采集](https://developer.android.com/tools/agents/android-cli/commands/profiler_systemtrace) [来源: Android CLI 1.1.17205650](https://developer.android.com/tools/agents/android-cli/release-notes#version-1-1-17205650)
 
 #### KOOM fork-dump 的适用条件
 
