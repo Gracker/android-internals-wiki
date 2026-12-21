@@ -2,13 +2,14 @@
 title: 数据库与序列化性能
 chapter: '24.2'
 section: '24.2'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-21T21:42:12+08:00'
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-11-05'
+last_verified: '2026-12-21'
 last_idle_audit_at: '2026-11-05T18:39:46+08:00'
-last_source_verified_at: '2026-11-05T18:39:46+08:00'
-verification_scope_note: 全文正文审读；来源抽检限于 AOSP SQLiteGlobal/config.xml/Parcel、Room 2.8.4 与 3.0.1 连接池及破坏性迁移、Room/SQLite 发布与迁移说明、SQLite WAL、Gson 生命周期；未执行 Android 设备测试
-last_verified_against: AOSP android-17.0.0_r1; AndroidX Room 2.8.4 and Room 3.0.1 source/release notes; AndroidX SQLite 2.7.0 source/release notes; SQLite official documentation; MongoDB Atlas Device SDK deprecation and Realm Kotlin repository
+last_source_verified_at: '2026-12-21T21:42:12+08:00'
+verification_scope_note: 2026-12-21 全文审读，来源核对限于 Room 的 Migration 注册、CursorWindow 跨进程传输和 Macrobenchmark 测量范围。2026-11-05 全文审读，来源抽检限于 AOSP SQLiteGlobal/config.xml/Parcel、Room 2.8.4 与 3.0.1 连接池及破坏性迁移、Room/SQLite 发布与迁移说明、SQLite WAL、Gson 生命周期。均未执行 Android 设备测试。
+last_verified_against: 2026-12-21：AOSP android-17.0.0_r1、AndroidX Room 2.8.4、AndroidX Benchmark 1.5.0 源码；2026-11-05：AOSP android-17.0.0_r1; AndroidX Room 2.8.4 and Room 3.0.1 source/release notes; AndroidX SQLite 2.7.0 source/release notes; SQLite official documentation; MongoDB Atlas Device SDK deprecation and Realm Kotlin repository
 confidence: high
 sources:
 - type: aosp
@@ -23,6 +24,8 @@ sources:
   path: frameworks/base/core/java/android/database/CursorWindow.java @ android-17.0.0_r1
 - type: aosp
   path: frameworks/base/libs/androidfw/CursorWindow.cpp @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/core/java/android/database/CursorToBulkCursorAdaptor.java @ android-17.0.0_r1
 - type: aosp
   path: frameworks/base/core/res/res/values/config.xml @ android-17.0.0_r1
 - type: official
@@ -81,6 +84,12 @@ sources:
   path: https://developer.android.com/reference/android/os/Parcelable
 - type: official
   path: https://developer.android.com/topic/performance/benchmarking/microbenchmark-overview
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro-junit4/1.5.0/benchmark-macro-junit4-1.5.0-sources.jar
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar
 - type: official
   path: https://github.com/google/gson/blob/main/README.md
 - type: official
@@ -218,7 +227,7 @@ PRAGMA wal_checkpoint(PASSIVE);
 
 判断 Room 2.8.4 的日志模式，我们先要分清看的是哪个 `source set`（Kotlin Multiplatform 按目标平台区分的源码集合）。Android `actual` 实现有 `AUTOMATIC`、`TRUNCATE` 和 `WRITE_AHEAD_LOGGING` 三档，Builder 默认 `AUTOMATIC`：普通设备解析为 WAL，低内存设备解析为 `TRUNCATE`。common/KMP（Kotlin Multiplatform）声明只有后两项，Builder 默认 WAL。官网聚合 API 可能把不同 `source set` 的说明混在一起，所以 Android 项目核对 `RoomDatabase.android.kt`，KMP 或自定义驱动项目核对实际目标和依赖源码。
 
-下面这段配置把 Room 的打开入口写得足够明确：日志模式和 Migration（数据库结构迁移）都在同一个 builder 里声明；执行器先保留 Room 默认值，等追踪结果证明默认调度不合适，再自定义。
+在同一个 Room Builder 里设置日志模式，注册数据库结构升级所需的 Migration。查询和事务先用 Room 的默认执行器，等追踪结果表明默认调度不合适时再自定义。
 
 ```kotlin
 val database = Room.databaseBuilder(
@@ -362,7 +371,7 @@ Android 17 的 `dumpsys meminfo <package>` 在 `DATABASES` 和 `POOL STATS` 中�
 
 窗口装得下多行，未必装得下任意大的单行。单行文本或 BLOB（二进制大对象）放不进窗口时，减少总行数没有帮助，该做的是缩小这一行的宽度、收紧投影列集合。窗口创建成功、滚动时却不断跨出窗口重填，则要减少结果宽度、改进分页，并在 trace 里统计 refill（窗口重新填充）次数——放大窗口放到最后再考虑。调用方还应及时关闭 Cursor，给允许取消的查询传入 `CancellationSignal`。
 
-ContentProvider 跨进程返回 Cursor 时，Provider 侧的 `CursorToBulkCursorAdaptor` 按位置获取或重新填充窗口。原生函数 `CursorWindow::writeToParcel()` 会为基于 ashmem（匿名共享内存）的窗口传递一份文件描述符副本；没有 ashmem（anonymous shared memory，匿名共享内存） FD（file descriptor，文件描述符）时，则按已用容量把数据写进 Parcel（Binder 传输的数据容器）。所以 `TransactionTooLargeException`、单行过宽和窗口反复填充是三类不同的问题，我们要分开归因；“2 MB Binder 限制”这个说法会把它们混成一类。
+ContentProvider 跨进程返回 Cursor 时，Provider 侧的 `CursorToBulkCursorAdaptor` 按位置获取或重新填充窗口。处理非空窗口时，原生函数 `CursorWindow::writeToParcel()` 会检查窗口有没有 ashmem（anonymous shared memory，匿名共享内存）对应的 FD（file descriptor，文件描述符）。有这个 FD，就把它的副本写进 Parcel（Binder 传输的数据容器）；没有，就把窗口里已用的部分直接复制到 Parcel。`TransactionTooLargeException`、单行过宽和窗口反复填充是三类不同的问题，我们要分开归因；“2 MB Binder 限制”这个说法会把它们混成一类。
 
 #### 从 ANR 还原数据库等待
 
@@ -848,7 +857,7 @@ class FeedJsonBenchmark {
 
 Jetpack Microbenchmark 会预热代码，记录执行时间和对象分配次数，并把明细写入 JSON 报告。使用 Benchmark 1.3.0-beta01 以上和 Android Gradle Plugin 8.4.0 以上版本时，`androidx.benchmark` 插件默认对基准测试 APK 做 AOT（Ahead-of-Time，运行前）完整编译；这与 R8 缩减与混淆是两回事。要验证 R8 处理后的差异，库模块用 AGP 8.3 以上并单独启用测试最小化。
 
-可调试包或模拟器结果，决定不了生产环境选型；首次使用成本和完整用户路径，交给 Macrobenchmark（从应用外部测量启动、滚动等场景）与 Perfetto 系统追踪验证。
+别拿可调试包或模拟器上的结果决定生产环境选型。要看首次使用的成本和完整用户路径上的耗时，可以用 Macrobenchmark 从应用进程外测量启动、滚动等场景，再对照 Perfetto 系统追踪，找出时间花在哪一步。
 
 [Microbenchmark 概览](https://developer.android.com/topic/performance/benchmarking/microbenchmark-overview) · [编写 Microbenchmark](https://developer.android.com/topic/performance/benchmarking/microbenchmark-write) · [`BlackHole`](https://developer.android.com/reference/kotlin/androidx/benchmark/BlackHole)
 
@@ -943,7 +952,7 @@ fun parcelSizeBytes(card: UserCard): Int {
 - 在真实冷启动中测首次类加载、生成序列化器初始化、磁盘读取、解析和业务模型转换。
 - 解析后的内容要跨启动复用时，写成有版本的数据库或文件格式——Parcel 持久化不了。
 
-Microbenchmark 的预热与完整编译，适合比较预热后的函数；“这次解析是否延迟初始画面或可交互状态”，要靠 Macrobenchmark（Android 宏基准测试）和 Perfetto 回答。我们可以添加只包围解析调用的自定义追踪区段，再结合采样调用栈、对象分配与 GC，判断时间花在 JSON 扫描、对象构造还是业务转换。
+完整编译并预热后，Microbenchmark 适合比较函数的稳态耗时。首次解析会不会拖慢初始画面的显示，或推迟应用进入可交互状态？我们可以给解析调用单独加一个追踪区段，用 Macrobenchmark 测冷启动，再到 Perfetto 里看这段解析发生在什么时候。至于时间花在 JSON 扫描、对象构造还是业务转换上，还要结合采样调用栈、对象分配和 GC 来判断。
 
 [应用启动性能](https://developer.android.com/topic/performance/vitals/launch-time)
 
