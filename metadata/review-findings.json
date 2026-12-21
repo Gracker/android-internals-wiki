@@ -27218,6 +27218,96 @@
       "summary": "16.6 缺少 Benchmark 1.4.1 重置与功耗采集的版本和设备前提",
       "type": "benchmark-availability",
       "updated_at": "2026-12-20T22:49:05.258052+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/01-jank-definition-causes.md",
+      "close_note": "核对 android-17.0.0_r1 FrameTimeline.cpp、Layer.cpp、JankInfo.h、frame_timeline_event.proto 及 Perfetto 文档。区分编码、过期与缺失、时间回退、SF 合成与显示异常，逐行对照了 15 个非零位。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-100557-f4c55b16",
+      "created_at": "2026-12-21T10:13:41.611496+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-100557-f4c55b16",
+      "details": "原稿把实际起止、有效预测和 DisplayHAL 写成无条件结论，弱化了 SurfaceView 不受支持的提示，也没有区分 JankInfo 与 trace proto 编码。需覆盖过期预测、丢帧、系统合成归因和复核入口。",
+      "id": "finding-7-1-frametimeline-trace-contracts",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-21-100557-20261221-100557-f4c55b16-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "frameworks/native/services/surfaceflinger/Scheduler/FrameTimeline.cpp",
+        "frameworks/native/libs/gui/include/gui/JankInfo.h",
+        "external/perfetto/protos/perfetto/trace/android/frame_timeline_event.proto",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "verified",
+      "summary": "FrameTimeline 的记录边界和原因位不能直接当作实测时间与唯一根因",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-21T10:24:58.330207+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/01-jank-definition-causes.md",
+      "close_note": "对照 Play vitals 指标定义和 Slow rendering 的关系表，补足 Compose 覆盖、首帧与无数据排查，5 秒限定为输入分发默认值及 OEM 边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-100557-f4c55b16",
+      "created_at": "2026-12-21T10:13:41.688415+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-100557-f4c55b16",
+      "details": "指标覆盖包括 Compose；诊断文档确实列出分段示意。需与 Play 的独立阈值以及按触发类型判断的 ANR 分开。",
+      "id": "finding-7-1-vitals-ui-and-anr",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-21-100557-20261221-100557-f4c55b16-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/google/play/vitals/render",
+        "https://developer.android.com/topic/performance/issues/render",
+        "https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs"
+      ],
+      "status": "verified",
+      "summary": "Android vitals 的 UI 覆盖与 Slow rendering 分段表被混为同一口径",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-21T10:24:58.413877+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/01-jank-definition-causes.md",
+      "close_note": "核对 1.0.0 AAR、源码包四个计时实现及 Window/FrameMetrics，明确 API 23 估时、24 起六项计时、31 起 deadline/overrun 与报告丢失。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-100557-f4c55b16",
+      "created_at": "2026-12-21T10:13:41.764084+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-100557-f4c55b16",
+      "details": "按 1.0.0 发布清单和源码区分后端、硬件渲染条件、回调复用和 overrun 算法。",
+      "id": "finding-7-1-jankstats-timing-backends",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-21-100557-20261221-100557-f4c55b16-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/metrics/metrics-performance/1.0.0/metrics-performance-1.0.0-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/metrics/metrics-performance/1.0.0/metrics-performance-1.0.0.aar",
+        "frameworks/base/core/java/android/view/Window.java"
+      ],
+      "status": "verified",
+      "summary": "JankStats 1.0.0 的 API 23 估时不能套用 FrameMetrics 六项合计",
+      "type": "api-boundary",
+      "updated_at": "2026-12-21T10:24:58.492853+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/01-jank-definition-causes.md",
+      "close_note": "核对 r1 消息队列选择、兼容命令和官方迁移要求；校正 headroom 方向与可用性、会话限制、GC 暂停归因和旧 saveLayer 重载。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261221-100557-f4c55b16",
+      "created_at": "2026-12-21T10:13:41.838846+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261221-100557-f4c55b16",
+      "details": "反射 mMessages 不能判断新队列是否为空；说明测试依赖迁移和可逆对照。明确 headroom 的方向、不可用值与 hint session 的限制，不作无数据的跨版本 GC 性能判断。",
+      "id": "finding-7-1-diagnostics-lifecycle",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-21-100557-20261221-100557-f4c55b16-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/about/versions/17/changes/messagequeue",
+        "frameworks/base/core/java/android/os/PowerManager.java",
+        "frameworks/base/core/java/android/os/PerformanceHintManager.java",
+        "https://source.android.com/docs/core/runtime/gc-debug"
+      ],
+      "status": "verified",
+      "summary": "DeliQueue 迁移限制、温控采样与性能提示的可用条件不完整",
+      "type": "api-boundary",
+      "updated_at": "2026-12-21T10:24:58.569518+08:00"
     }
   ],
   "schema_version": 1
