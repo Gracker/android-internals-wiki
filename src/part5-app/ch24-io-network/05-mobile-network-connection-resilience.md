@@ -183,7 +183,7 @@ last_rework_at: '2026-12-22T13:39:16+08:00'
 
 # 移动网络架构、连接与容灾
 
-从 Wi-Fi 切到蜂窝网络，刚才提交的订单超时了。应用可以通过 `ConnectivityManager` 看到默认 `Network`（系统分配给一条具体网络的句柄）和网络能力的变化，却不能据此判断服务端有没有创建订单。切网后，解析结果和连接能否沿用，要看它们属于哪条网络；能否重发请求，要看这笔订单的幂等约定和剩余时间。
+从 Wi-Fi 切到蜂窝网络，刚才提交的订单超时了。应用可以通过 `ConnectivityManager` 看到默认 `Network`（系统分配给一条具体网络的句柄）和网络能力的变化，但服务端有没有创建订单，从这两个信号判断不了。切网后，解析结果和连接能否沿用，要看它们属于哪条网络；能否重发请求，要看这笔订单的幂等约定和剩余时间。
 
 > 源码基线：平台 AOSP `android-17.0.0_r1`，Android 17 / API 37；客户端 OkHttp 5.4.0，2026 年 6 月 8 日发布。OkHttp 独立于 Android 发布，升级客户端版本后，默认参数、拦截器能力和事件定义要按所升版本重新核对。
 
@@ -206,7 +206,7 @@ last_rework_at: '2026-12-22T13:39:16+08:00'
 | 调度 | 哪些请求立即执行，哪些延迟、取消或批量执行 | 首屏流量被大文件占用、同步调用绕过并发限制 | 业务队列、Dispatcher 队列、取消率、后台约束 |
 | 容错 | 失败是否重试，何时读取缓存或进入离线队列 | 重试风暴、重复写入、切网后持续使用旧地址 | 失败阶段、尝试次数、幂等键、缓存状态、网络变化序号 |
 
-四类职责各自保留接口与指标。它们如果全部写进一个拦截器，一次逻辑调用里的重定向、认证、传输恢复和业务重试就会搅在一起，统一的调用截止时间也难以设置。OkHttp 5.4.0 的应用拦截器可以为后续调用链覆盖缓存、连接池、DNS 和套接字工厂。网络拦截器执行时已经选好了连接，`RealInterceptorChain` 会拒绝这些修改。诊断日志里要记下实际采用的配置，不能只看客户端构造时的默认值。
+四类职责各自保留接口与指标。它们如果全部写进一个拦截器，一次逻辑调用里的重定向、认证、传输恢复和业务重试就会搅在一起，统一的调用截止时间也难以设置。OkHttp 5.4.0 的应用拦截器可以为后续调用链覆盖缓存、连接池、DNS 和套接字工厂。网络拦截器执行时已经选好了连接，`RealInterceptorChain` 会拒绝这些修改。所以诊断日志里要记下实际采用的配置，客户端构造时的默认值只能作参考。
 
 ### OkHttp 连接池与复用策略
 
@@ -302,7 +302,7 @@ class NetworkEventListener : EventListener() {
 
 `responseHeadersStart` 很容易被当成收到第一个字节的时刻。看一下 5.4.0 的 [`CallServerInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/CallServerInterceptor.kt#L47-L127)：它先调用 `readResponseHeaders()`，返回后才通知 `responseHeadersStart`。遇到 `Expect: 100-continue`，这个事件甚至可能早于请求体写入。服务端先回 `103` 等临时响应时，它也未必对应最终响应。
 
-对普通非双工请求，我们在同一次 HTTP 交换里，从 `requestBodyEnd`（无请求体时用 `requestHeadersEnd`）量到 `responseHeadersEnd`。这段时间包含等响应和读取首部的开销，不能直接当作服务端处理时间或首字节时间（TTFB）。接收首部的回调里不要读响应体。缺少起点或终点就记录原因；流式上传、双工请求、协议升级及提前响应另行统计。
+对普通非双工请求，我们在同一次 HTTP 交换里，从 `requestBodyEnd`（无请求体时用 `requestHeadersEnd`）量到 `responseHeadersEnd`。这段时间包含等响应和读取首部的开销，与服务端处理时间或首字节时间（TTFB）是两回事。接收首部的回调里不要读响应体。缺少起点或终点就记录原因；流式上传、双工请求、协议升级及提前响应另行统计。
 
 我们把指标按四层分开，免得重试把一次用户动作统计成多次失败：
 
@@ -326,7 +326,7 @@ class NetworkEventListener : EventListener() {
 
 我们先看默认链路。OkHttp 5.4.0 的 `Dns.SYSTEM` 最终调用 `InetAddress.getAllByName()`，进入当前 Android `Network`（系统分给一条网络的句柄）对应的系统解析链路；这条路会受 VPN、Private DNS（系统级加密 DNS 设置）、每个网络的缓存和网络切换影响。DNS Resolver 自 Android 10 起由可独立更新的 `com.android.resolv` Mainline 模块提供，应用无需再自己维护一份永久 IP 表。
 
-`Dns.lookup()` 是同步接口，OkHttp 在选择连接路径时调用它，实现类还必须支持并发调用。HTTPDNS 指应用通过 HTTP 或 HTTPS 接口获取域名地址的自定义解析方案；它未必采用标准化的 DNS over HTTPS（DoH）协议。
+`Dns.lookup()` 是同步接口，OkHttp 在选择连接路径时调用它，实现类还必须支持并发调用。再看自定义解析：HTTPDNS 指应用通过 HTTP 或 HTTPS 接口获取域名地址的自定义解析方案；它未必采用标准化的 DNS over HTTPS（DoH）协议。
 
 若 `lookup()` 内使用同一个业务客户端向 HTTPDNS 服务发请求，该服务的域名也可能重新进入自定义 `Dns`，形成递归解析；若查询又依赖同一组受限执行资源，还可能出现线程相互等待。排查这类问题时，我们先检查解析路径有没有依赖自身——把它归因成“连接池没有空闲连接”，方向就查偏了。
 
@@ -374,9 +374,9 @@ class CachedHttpDns(
 
 这里把 `elapsedRealtime()` 的返回值传给进程内缓存，用来判断 TTL 是否已到期。这样，即使用户把设备时间往回调，也不会延长缓存有效期。缓存要跨重启持久化的话，还要同时保存可恢复的过期依据，并在重启后按协议重新校验。缓存写入端应直接解析数值 IP，避免在同步 `lookup()` 中用主机名解析 API 间接触发另一轮 DNS。
 
-示例只适用于允许回退到系统 DNS 的场景。禁止回退时，缓存未命中就要显式报告解析失败。`currentNetwork()` 只代表查缓存那一刻的网络；拿不到网络身份时，应跳过按网络缓存的结果，不能把所有未知网络都归到同一个 `null` 键下。
+示例只适用于允许回退到系统 DNS 的场景。禁止回退时，缓存未命中就要显式报告解析失败。`currentNetwork()` 只代表查缓存那一刻的网络；拿不到网络身份时，应跳过按网络缓存的结果，别把所有未知网络都归到同一个 `null` 键下。
 
-如果请求必须走指定的 `Network`，就捕获这个对象，用它的 `getAllByName()` 做系统解析，用它的 `getSocketFactory()` 创建直连套接字，并为这条网络单独管理连接池。为什么连池也要管？[`RealRoutePlanner.plan()`](https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealRoutePlanner.kt#L63-L82) 在解析新路由前就会查池。切网后如果只看到 `connectionAcquired`，没有 `dnsStart` 和 `connectStart`，先核对连接创建时的网络编号与当前目标是否一致。网络断开后，对应的套接字工厂和套接字也会失效，不能拿它们给重连后的网络用。
+如果请求必须走指定的 `Network`，就捕获这个对象，用它的 `getAllByName()` 做系统解析，用它的 `getSocketFactory()` 创建直连套接字，并为这条网络单独管理连接池。为什么连池也要管？[`RealRoutePlanner.plan()`](https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealRoutePlanner.kt#L63-L82) 在解析新路由前就会查池。切网后如果只看到 `connectionAcquired`，没有 `dnsStart` 和 `connectStart`，先核对连接创建时的网络编号与当前目标是否一致。网络断开后，对应的套接字工厂和套接字也会失效，重连后的网络要另外获取工厂和套接字。
 
 排查时我们要分清四种事件。HTTPDNS 查询失败、返回空地址，属于解析服务与缓存策略。地址连接失败要落到具体连接路径上，TLS 校验失败则回到证书与主机名。关闭主机名校验换来的“兼容”，只是把故障藏了起来。
 
@@ -387,7 +387,7 @@ class CachedHttpDns(
 
 - `NET_CAPABILITY_INTERNET` 表示网络被配置为访问一般互联网，当前是否可达要另行确认。
 - `NET_CAPABILITY_VALIDATED` 表示系统最近一次验证一般互联网成功，业务端点此刻是否可达要另行确认。
-- `NET_CAPABILITY_NOT_METERED` 表示系统把这条网络标记为非计费网络。大传输要看这个标记和用户偏好，不能只看接入方式，更不能用它推算实际账单。
+- `NET_CAPABILITY_NOT_METERED` 表示系统把这条网络标记为非计费网络。大传输要看这个标记和用户偏好；接入方式只能作参考，这个标记也推算不出实际账单。
 
 `VALIDATED` 适合用来提示离线状态、延迟非紧急公网同步和标记监控数据，不适合当作每个 API 请求的前置条件：系统验证可能刚失效，业务端点仍可达。局域网、企业专网和登录门户（captive portal，需要网页登录或同意条款的受限网络）也可能没有一般互联网验证。Android 17 的局域网访问约束见 [24.9 低带宽、流媒体与本地网络适配](09-low-bandwidth-streaming-local-network.md)。
 
@@ -530,11 +530,11 @@ Jetpack 尚未提供 UIDT 的兼容实现。Android 14 以下可考虑 WorkManag
 
 以下以带强 ETag、总长度已知的单区间下载为例。范围请求按 [RFC 9110 §14](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) 处理，该规范已取代 RFC 7233：
 
-- 以本地已验证的连续字节数为偏移，发送 `Range: bytes=<offset>-`，用 `If-Range` 携带强 ETag，不能用弱 ETag；
+- 以本地已验证的连续字节数为偏移，发送 `Range: bytes=<offset>-`，用 `If-Range` 携带强 ETag，不用弱 ETag；
 - 收到 `206 Partial Content` 时先检查 `Content-Type` 和 `Content-Range`。对 `bytes start-end/total`，确认表示未变、`start` 等于偏移、`start ≤ end < total`，且总长度与记录一致。收到的字节数应为 `end - start + 1`，校验通过才推进断点。服务端可以只返回所请求范围的一部分，尚未到文件末尾就从 `end + 1` 继续；
 - 收到 `200 OK` 说明服务端发送完整表示，此时要丢弃或重建旧临时文件，从头接收；
-- 收到 `416 Range Not Satisfiable` 时，若有 `Content-Range: bytes */total`，用它核对本地长度。缺少该字段或无法确认版本时，重新获取资源信息，不能把 `416` 当成完成通知；
-- 字节范围按内容编码后的表示计算。首次下载和续传要使用同一种表示，例如都请求 `Accept-Encoding: identity` 并检查实际响应编码。不能把本地解压后的长度当作压缩表示的偏移；
+- 收到 `416 Range Not Satisfiable` 时，若有 `Content-Range: bytes */total`，用它核对本地长度。缺少该字段或版本确认不了时，重新获取资源信息，`416` 和完成通知是两回事；
+- 字节范围按内容编码后的表示计算。首次下载和续传要使用同一种表示，例如都请求 `Accept-Encoding: identity` 并检查实际响应编码。本地解压后的长度并不适用，偏移要按压缩表示计算；
 - 完成后校验长度、摘要或签名，再用一次不可分割的替换发布正式文件，避免其他读取方看到半成品。
 
 上传前不要把整份文件读入字节数组。可以把 `content://` 指向的内容复制到应用自己的不可变暂存文件。若要跨重启读取原文档，用 `ACTION_OPEN_DOCUMENT` 让用户选择文档后，还要根据返回的授权标志调用 `ContentResolver.takePersistableUriPermission()`。持久授权不保证内容不变，文档移动或删除后可能要请用户重新选择。
@@ -616,7 +616,7 @@ HTTP 语义提供起点，但服务端契约仍需确认：
 
 默认网络为空时，应用可以显示离线提示，但切网回调与请求执行之间仍有时序差。网络带 `VALIDATED`，业务域名也可能故障；没有 `VALIDATED`，局域网端点仍可能可达。所以我们要把请求结果、端点健康和 `NetworkCapabilities` 分别记录。
 
-回到开头那笔超时的订单。如果请求可能已经送达，先用原操作标识查询结果。已创建就展示原订单；结果仍未知时，只有服务端支持按同一个幂等键去重、请求体可重放且时间允许，才考虑重发。换一条网络不等于换一笔订单。
+回到开头那笔超时的订单。如果请求可能已经送达，先用原操作标识查询结果。已创建就展示原订单；结果仍未知时，只有服务端支持按同一个幂等键去重、请求体可重放且时间允许，才考虑重发。换了网络，订单还是同一笔。
 
 弱网体验还要数据策略配合：列表可展示带新鲜度标记的缓存，图片可按资源版本选择较小变体，上传可持久化进度并支持断点，非必要模块可以延迟请求。缓存控制与离线写入见 [24.3 数据缓存与离线优先架构](03-data-cache-offline-first.md)。
 
@@ -632,7 +632,7 @@ Android 的网络调用要放在后台线程执行。AOSP 的 `StrictMode` 在�
 
 ### 账号、安全与资源隔离
 
-复用连接本身不会复制上一条请求的 `Cookie` 或 `Authorization`，但 `newBuilder()` 默认继承原客户端的 `CookieJar`、认证器和拦截器。OkHttp 默认不保存 Cookie；一旦配置了 `CookieJar`，`BridgeInterceptor` 就会按请求 URL 取出匹配的 Cookie。匿名请求即使没手写 `Cookie`，也可能带上登录态。排查时先检查这些对象和缓存是否按账号隔离，不能指望换个连接池就退出登录。
+复用连接本身不会复制上一条请求的 `Cookie` 或 `Authorization`，但 `newBuilder()` 默认继承原客户端的 `CookieJar`、认证器和拦截器。OkHttp 默认不保存 Cookie；一旦配置了 `CookieJar`，`BridgeInterceptor` 就会按请求 URL 取出匹配的 Cookie。匿名请求即使没手写 `Cookie`，也可能带上登录态。排查时先检查这些对象和缓存是否按账号隔离，换个连接池是退不出登录的。
 
 按请求认证的普通 HTTP 业务可以共享兼容连接。认证绑定在连接上、客户端证书不同或必须走指定网络时，要单独检查连接池的共享范围。核对 DNS、代理、TLS 套接字工厂、主机名校验器和证书固定策略，尤其不要把普通 `socketFactory` 当成连接池的隔离条件。任何情况下都要保留证书链和主机名校验。
 
@@ -771,7 +771,9 @@ P50、P95、P99 分别表示 50%、95%、99% 的样本不超过该值；P95/P99 
 | 响应体消费 | 响应体开始到读取完成或关闭 | 提前关闭要记录取消或截断 | 可能包含内联解压与消费方等待，需额外埋点才能拆分 |
 | 本地消费 | 字节可用到业务消费完成 | 后台预取可能没有界面事件 | 网络等待 |
 
-阶段值允许为空，但要连同原因一起记录：阶段未发生、请求提前失败，还是所用网络栈没有暴露数据。复用连接时缺失的 DNS、connect、TLS 就留空，填成零会把它写成“瞬间完成”；只有实际计时起止相同，才可按接口契约解释为未阻塞或零观测间隔。另有两处重叠要留意：OkHttp HTTPS 的 connect 包含 TLS 子区间，流式响应体读取也可能与解压、本地消费重叠，所以各段相加之前，先确认它们的起止互不重叠。聚合前，按缓存路径、连接复用、协议、成功/失败和取消分别统计。
+阶段值允许为空，但要连同原因一起记录：阶段未发生、请求提前失败，还是所用网络栈没有暴露数据。复用连接时缺失的 DNS、connect、TLS 就留空，填成零会把它写成“瞬间完成”；只有实际计时起止相同，才可按接口契约解释为未阻塞或零观测间隔。
+
+另有两处重叠要留意：OkHttp HTTPS 的 connect 包含 TLS 子区间，流式响应体读取也可能与解压、本地消费重叠，所以各段相加之前，先确认它们的起止互不重叠。聚合前，按缓存路径、连接复用、协议、成功/失败和取消分别统计。
 
 <!-- gracker-diagram: a265-12-missing-and-overlapping-stages -->
 ![未发生、不可观测与重叠阶段区别表达](../../assets/diagrams/ch24/a265-12-missing-and-overlapping-stages.png)
@@ -826,7 +828,7 @@ data class NetworkBaselineSample(
 )
 ```
 
-`networkSessionId` 是进程内为每个新观察到的 `Network` 分配的临时编号，系统网络句柄本身不上传。还没收到能力回调就失败时，未知字段留空，不要把计费状态写成 `false`。同一次操作走了多条路径就标 `MIXED`，无法判断时标 `UNKNOWN`。切网前后的网络编号、能力和协议另外记到各次尝试上，汇总时不要随便选一条代表整次操作。
+字段怎么填，我们按样本的实际情况来。`networkSessionId` 是进程内为每个新观察到的 `Network` 分配的临时编号，系统网络句柄本身不上传；还没收到能力回调就失败时，未知字段留空，计费状态也别写成 `false`。请求路径这一项按实际走过的路来标：同一次操作走了多条路径就标 `MIXED`，判断不了时标 `UNKNOWN`。切网前后的网络编号、能力和协议另外记到各次尝试上，汇总时我们逐条看各次尝试，不随便选一条代表整次操作。
 
 实验室里可以保存完整系统构建号；线上数据则按预先定义的版本或设备类别分组，属性组合一旦过细，就可能形成可识别单台设备的指纹。这种把连续或高种类数据归入有限类别的做法常称“分桶”。
 
@@ -836,7 +838,7 @@ data class NetworkBaselineSample(
 
 ### DNS 与地址选择的基线怎么建
 
-Android 10 / API 29 起，应用可以通过 `DnsResolver` 异步查询域名。指定 `Network` 后，[`DnsResolver.query()`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/DnsResolver.java#453) 用这条网络的内部编号发起系统解析。它和应用自行向 HTTPDNS 服务请求地址是两条路径。
+解析这一段，我们先看系统提供的查询入口。Android 10 / API 29 起，应用可以通过 `DnsResolver` 异步查询域名。指定 `Network` 后，[`DnsResolver.query()`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/DnsResolver.java#453) 用这条网络的内部编号发起系统解析。它和应用自行向 HTTPDNS 服务请求地址是两条路径。
 
 [`DnsResolver.getInstance()`](https://developer.android.com/reference/android/net/DnsResolver#getInstance()) 在 API 37 已弃用。新构造器 `DnsResolver(Context, Looper)` 从 API 37 或 S 扩展 22 起可用，未提供该构造器的旧设备仍用 `getInstance()`。这里的 `Looper` 用于监听 DNS 应答，传 `null` 时使用主线程的 Looper；查询回调交给 `query()` 的 `Executor` 执行。测回调耗时时，要把执行器排队也考虑进去。
 
@@ -888,7 +890,7 @@ HTTP/1.1 的并发通常依赖多条连接。HTTP/2 让多个请求在一条 TCP
 | 平台 `HttpEngine` | API/SDK 扩展版本、模块版本、缓存与 QUIC/Brotli 配置 | `UrlResponseInfo` 的协议、接收字节、缓存标记和应用记录的回调时间 | 基础 API 从 API 34 或 S 扩展 7 起可用；`android-17.0.0_r1` 的公开签名没有 `FinishedRequestTimings`，不能据此填写 DNS、建连和 TLS 分段 |
 | Mars 或自有长连接 | 仓库提交、协议版本、心跳、连接复用、加密与重连策略 | 团队定义的消息确认、积压、重连和字节指标 | 指标需和 HTTP 请求分开，不能用库名称代替具体实现 |
 
-Cronet 的 `RequestFinishedInfo.Metrics` 可以提供请求、DNS、连接、TLS、发送和响应等时间。`getSocketReused()` 为真时，DNS、连接和 TLS 时间为空。`getMetrics()` 把重定向链的 TTFB 定义为从最初发起请求到最终响应首部，不能直接和前面按单次交换计算的 OkHttp 首部耗时比较。接收字节还有一处容易读错，见下文「数据体积与传输成本的两个轴」。
+Cronet 的 `RequestFinishedInfo.Metrics` 可以提供请求、DNS、连接、TLS、发送和响应等时间。`getSocketReused()` 为真时，DNS、连接和 TLS 时间为空。`getMetrics()` 把重定向链的 TTFB 定义为从最初发起请求到最终响应首部，和前面按单次交换计算的 OkHttp 首部耗时起止点不同，两者要分开看。接收字节还有一处容易读错，见下文「数据体积与传输成本的两个轴」。
 
 NetLog 会记录所有活跃 Cronet 引擎的事件。开启 `logAll` 还可能写入 Cookie、凭据和传输内容，只有用户同意且日志不公开时才考虑用于受控诊断。日常统计用 `UrlRequest.Builder.addRequestAnnotation()` 标记请求类型，从固定集合里取值，不放 URL、用户 ID 或其他个人信息。
 
@@ -907,7 +909,7 @@ QUIC 是主要运行在用户空间、以 UDP 为承载的传输协议，HTTP/3 
 - 直接响应、重定向、HTTP 缓存命中和条件请求。
 - 请求前切网、上传期间切网、等待响应时切网、下载期间切网。
 
-每次切网实验记录旧、新 `Network` 的临时编号和能力快照、切换发生时的请求阶段、已发送与已接收字节、最终协议、是否重新建连、业务层是否重复提交。QUIC 允许连接在地址变化后继续使用，但握手确认前不能主动发起迁移。迁移还受对端的 `disable_active_migration` 参数、路径验证和客户端实现限制。代理、VPN 和 NAT（网络地址转换）都会影响观测结果。只看到切网后请求成功，分不清是连接迁移还是重新建连。
+每次切网实验记录旧、新 `Network` 的临时编号和能力快照、切换发生时的请求阶段、已发送与已接收字节、最终协议、是否重新建连、业务层是否重复提交。QUIC 允许连接在地址变化后继续使用，不过主动迁移要等握手确认之后。迁移还受对端的 `disable_active_migration` 参数、路径验证和客户端实现限制。代理、VPN 和 NAT（网络地址转换）都会影响观测结果。只看到切网后请求成功，分不清是连接迁移还是重新建连。
 
 UDP 阻断测试必须保留从首次 QUIC 尝试到 HTTP 回退完成的总耗时；只比较成功的 HTTP/3 与成功的 HTTP/2，协议探测失败造成的慢请求就漏掉了。服务端同时记录 ALPN（Application-Layer Protocol Negotiation，TLS 握手中的应用协议协商）、QUIC 版本、连接 ID 迁移、重试令牌和错误分类，协议以这些记录为准，客户端不要从端口或 URL 反推。
 
@@ -916,7 +918,7 @@ UDP 阻断测试必须保留从首次 QUIC 尝试到 HTTP 回退完成的总耗�
 
 图：同时换库与协议，差异就归不到单一变量；最终协议用网络栈结果或受控服务端记录确认。
 
-0-RTT 允许在恢复 TLS/QUIC 会话时提前发送应用数据，可能省去一次往返等待。早期数据有重放风险，要单独建组。没有额外的安全依据时，只能考虑安全方法；PUT、DELETE 虽然幂等，却不是安全方法。客户端和服务端还要验证重复到达时的业务效果。收到 `425 Too Early` 后若重试，不能再用早期数据发送这条请求。
+0-RTT 允许在恢复 TLS/QUIC 会话时提前发送应用数据，可能省去一次往返等待。早期数据有重放风险，要单独建组。没有额外的安全依据时，只能考虑安全方法；PUT、DELETE 虽然幂等，却不是安全方法。客户端和服务端还要验证重复到达时的业务效果。收到 `425 Too Early` 后若重试，这条请求不再带早期数据。
 
 QUIC 状态机位于用户空间网络栈，也就是普通进程可实现的协议层；UDP 套接字、IP、路由、队列和驱动归 Android common kernel（Android 通用内核）负责。内核源码以 `android17-6.18-2026-06_r6` 为准，UDP 发送路径可从 [`net/ipv4/udp.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/ipv4/udp.c) 继续检查。内核 UDP 统计说的是套接字层面的事，要看 HTTP/3 的请求结果，还得回到应用层指标。
 
@@ -935,7 +937,7 @@ QUIC 状态机位于用户空间网络栈，也就是普通进程可实现的协
 | 网络切换、VPN 变化 | 取消或恢复符合幂等规则 | 全量清池与集中重建 |
 | 页面退出与任务取消 | 取消无人订阅的调用，关闭迟到的响应，不再更新已退出的页面 | 遗留下载和无效解码 |
 
-DNS 返回 NXDOMAIN 表示域名不存在，NODATA 表示域名存在但没有所查类型的记录。查询超时则没有拿到答案。若采集点只拿到 `UnknownHostException`，没有 DNS 响应码，就不能直接归为 NXDOMAIN。计算总等待时间时，网络库内部恢复、业务重试、图片库重试和 WorkManager 退避都要算进同一个逻辑操作。
+DNS 这一行先分清结果：NXDOMAIN 表示域名不存在，NODATA 表示域名存在但没有所查类型的记录，查询超时则根本没有拿到答案。若采集点只拿到 `UnknownHostException`，没有 DNS 响应码，它属于哪一类还判断不了，NXDOMAIN 要以响应码为准。计算总等待时间时，网络库内部恢复、业务重试、图片库重试和 WorkManager 退避都要算进同一个逻辑操作。
 
 熔断器在某类请求连续失败达到阈值后暂时拒绝新请求，等待后再用少量探测判断服务是否恢复。熔断范围通常限定到具体服务、路由或接入点，并限制探测并发；对全站共用一个状态，局部故障可能就此扩大成整站不可用。切换到备用域名或 IP 时，仍须核对证书、SNI、Host、Cookie、鉴权和服务端反滥用规则。如果只换了连接用的 IP，URL 中的域名没变，TLS 握手时仍应通过 SNI 指明原主机名。
 
@@ -959,7 +961,7 @@ Cronet 有两个同名的 `getReceivedByteCount()`，统计时要把类名也记
 - [`UrlResponseInfo`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/UrlResponseInfo) 给出解压前网络接收字节数的下限，含重定向的首部和数据，不保证计入 IP、TCP/UDP、TLS 和代理等全部开销。传输中数值还会变化，等请求结束再取最终值。
 - [`RequestFinishedInfo.Metrics`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo.Metrics) 的方法注释写明不含先前重定向的字节，未采集时可为 `null`；外层 `getMetrics()` 的概述却说接收字节包含整条重定向链。两处说明不一致。要比较这项指标，先固定提供程序和版本，分别请求直达地址和带已知大小重定向响应的地址，逐次对照两个返回值与服务端记录。确认前分列保存，不要相加或互相填补。
 
-OkHttp 事件字节、响应体长度和 `TrafficStats` 的 UID 差值也要分开。比如同一 UID 下还有后台上传，前后两次读数之差就不能全算给前台下载。
+OkHttp 事件字节、响应体长度和 `TrafficStats` 的 UID 差值也要分开。比如同一 UID 下还有后台上传，前后两次读数之差里就混着后台上传的字节。
 
 
 序列化和解压 CPU 用 Microbenchmark 在固定输入上重复测量单段代码；端到端页面用 Macrobenchmark 启动应用并测量完整用户流程。两者都应配合本地固定响应：远程网络波动会混入 CPU 微基准，真实互联网请求就别放进循环测试。
@@ -1032,13 +1034,13 @@ IPv6 同样不单独判定快慢：IPv6-only 表示接入网络只提供 IPv6，
 
 ### 扩展：安全策略与基线条件
 
-证书透明度（CT）用于核验证书是否按要求记入公开日志。Android 16 / API 36 支持应用主动开启 CT；在 Android 17 上，面向 API 37 的应用默认开启，也可以全局或按域名退出。实验还要记录实际信任锚：域名配置包含用户证书库或应用内置证书时，默认不做 CT 验证，除非显式开启。未单独配置的 `localhost` 默认也不强制 CT。本地测试成功，不能据此推断公网证书也会通过。
+证书透明度（CT）用于核验证书是否按要求记入公开日志。Android 16 / API 36 支持应用主动开启 CT；在 Android 17 上，面向 API 37 的应用默认开启，也可以全局或按域名退出。实验还要记录实际信任锚：域名配置包含用户证书库或应用内置证书时，默认不做 CT 验证，除非显式开启。未单独配置的 `localhost` 默认也不强制 CT。本地测试通过了，公网证书还要单独验证。
 
 Android 17 加入了 ECH（Encrypted Client Hello）支持，用来加密 TLS ClientHello 中的 SNI。这里要区分平台默认策略和显式配置。按 `android-17.0.0_r1` 的 [`defaultDomainEncryptionMode()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java#245)，目标版本对应的兼容变更和功能开关都开启时，默认策略是 `opportunistic`，否则是 `disabled`。[前者在服务端不支持时不使用 GREASE](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/NetworkSecurityPolicy.java#148)；显式设为 `enabled` 时，没有可用的 ECH 配置也可以发送模拟 ECH 的 GREASE 扩展。
 
-在 API 37 上，可以用 `NetworkSecurityPolicy.getInstance().getDomainEncryptionMode(hostname)` 查看应用对这个主机的策略。网络库必须接入 ECH，服务端也必须支持。看到 GREASE 不代表 SNI 已加密，不能只凭 `targetSdk`（应用的目标 API 版本）或配置文件判断协商结果。要确认某次请求是否用了 ECH，查网络栈公开的结果或受控服务端记录。详细机制见 24.6。
+在 API 37 上，可以用 `NetworkSecurityPolicy.getInstance().getDomainEncryptionMode(hostname)` 查看应用对这个主机的策略。网络库必须接入 ECH，服务端也必须支持。看到 GREASE，SNI 未必已加密；`targetSdk`（应用的目标 API 版本）和配置文件也只能作参考。要确认某次请求是否用了 ECH，查网络栈公开的结果或受控服务端记录。详细机制见 24.6。
 
-性能实验不能靠信任所有证书、放宽主机名校验或回退到明文来消除握手失败。`TrustManager` 校验服务端证书链；直接用 `SSLSocket` 时，还要单独校验预期主机名。调用 `HostnameVerifier.verify()` 要检查返回值，不能靠有没有抛异常来判断。测试代理需要解密 HTTPS 时，只在测试构建中配置调试 CA（证书颁发机构），把经过代理和直接连接的样本分开。
+性能实验里，握手失败不靠信任所有证书、放宽主机名校验或回退到明文来消除。`TrustManager` 校验服务端证书链；直接用 `SSLSocket` 时，还要单独校验预期主机名。调用 `HostnameVerifier.verify()` 要检查返回值，抛没抛异常说明不了校验结果。测试代理需要解密 HTTPS 时，只在测试构建中配置调试 CA（证书颁发机构），把经过代理和直接连接的样本分开。
 
 
 Android 官方文档不建议普通应用做证书固定。网络安全配置里的公钥固定要求可信证书链中至少有一个公钥匹配预设值。若评估后仍采用，应准备多个备用公钥，至少一个由自己控制，并设置足够短的有效期。过期后固定规则不再生效。轮换演练要覆盖旧版客户端，毕竟客户端连不上服务端时，远程配置也未必送得达。
@@ -1072,12 +1074,12 @@ TLS 会话恢复与 0-RTT 在基线里要分成两个字段：0-RTT 有重放风
 - A/B 只改变计划验证的变量；网络栈与协议同时变化时，报告明确写出两个变量都变了，单独归因给其中一个并不成立。
 - 弱网用例检查幂等、取消、资源关闭和尝试上限。
 - 压缩比较区分 JSON/Protocol Buffers 等数据表示、网络内容编码、解压后字节和 UID 总流量。
-- Android 17 的 CT、ECH、网络能力和 Mainline 模块状态进入实验记录。
+- CT、ECH、网络能力和 Mainline 模块状态进入实验记录。
 - 发布阻断规则说明阈值来源，并同时检查成功率、P95/P99、字节、功耗与业务正确性。
 
 ## 全文小结
 
-移动网络治理的主线，是先把一次用户操作拆成业务排队、网络调用、连接尝试和 HTTP 交换，再分别管理连接复用、解析、调度与失败恢复。网络切换、HTTPDNS、超时和重试的调参，都要放在 `Network` 生命周期、请求幂等性和总截止时间的约束之下。
+回到整章，我们的主线是先把一次用户操作拆成业务排队、网络调用、连接尝试和 HTTP 交换，再分别管理连接复用、解析、调度与失败恢复。网络切换、HTTPDNS、超时和重试的调参，都要放在 `Network` 生命周期、请求幂等性和总截止时间的约束之下。
 
 性能基线则要把确定性测试、设备实验室和线上分布分开，允许未发生的阶段为空，并同时报告成功率、尾延迟、调用数、尝试数和字节。协议、网络栈或安全策略变化必须做单变量对照；弱网不变量和发布停止条件应先于平均耗时收益。
 
