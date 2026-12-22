@@ -28684,6 +28684,9 @@
     },
     {
       "chapter": "src/part5-app/ch24-io-network/05-mobile-network-connection-resilience.md",
+      "close_note": "OkHttp 5.4.0 Address.kt:194–204、RealRoutePlanner.kt:63–82：普通 socketFactory 不是池隔离条件。JVM 同源回环实测共享池复用，独立池才调用新工厂；说明按网络选 DNS、工厂和池，区分 CookieJar 与连接，限定应用拦截器。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-140557-ab6d8168",
       "created_at": "2026-12-22T14:18:46.593598+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261222-140557-ab6d8168",
@@ -28700,13 +28703,16 @@
         "https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/RealInterceptorChain.kt",
         "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/Network.java"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "24.5 仅替换普通 SocketFactory 不能隔离 OkHttp 5.4.0 的池连接",
       "type": "connection-isolation",
-      "updated_at": "2026-12-22T14:18:46.593598+08:00"
+      "updated_at": "2026-12-22T14:34:26.380913+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/05-mobile-network-connection-resilience.md",
+      "close_note": "CallServerInterceptor.kt:47–127 与回环 POST 验证 Start 可早于 requestBodyEnd。正文和两处表格改用同次交换的 responseHeadersEnd，明确非 TTFB。按 Dispatcher.kt:236–258、RealCall.kt:575–580 和 FastFallbackExchangeFinder.kt:54–83 区分排队、执行与竞速。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-140557-ab6d8168",
       "created_at": "2026-12-22T14:18:46.665829+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261222-140557-ab6d8168",
@@ -28720,13 +28726,16 @@
         "https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealCall.kt",
         "https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/FastFallbackExchangeFinder.kt"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "24.5 OkHttp 首部等待与调度计时的起止不准确",
       "type": "timing-boundary",
-      "updated_at": "2026-12-22T14:18:46.665829+08:00"
+      "updated_at": "2026-12-22T14:34:26.466824+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/05-mobile-network-connection-resilience.md",
+      "close_note": "CronetEngine 查询的启用前提、异常和未知值已分开。RequestFinishedInfo.java:257–261 与 295–309 说明冲突，保留具体方法限定并给出同版本对照步骤；UrlResponseInfo.java:111–123 单列。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-140557-ab6d8168",
       "created_at": "2026-12-22T14:18:46.740313+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261222-140557-ab6d8168",
@@ -28739,13 +28748,16 @@
         "https://chromium.googlesource.com/chromium/src/+/lkgr/components/cronet/android/api/src/org/chromium/net/RequestFinishedInfo.java",
         "https://chromium.googlesource.com/chromium/src/+/lkgr/components/cronet/android/api/src/org/chromium/net/UrlResponseInfo.java"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "24.5 Cronet 未启用估计器时的异常与重定向字节统计",
       "type": "cronet-metrics",
-      "updated_at": "2026-12-22T14:18:46.740313+08:00"
+      "updated_at": "2026-12-22T14:34:26.550062+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/05-mobile-network-connection-resilience.md",
+      "close_note": "API 37.0 android.txt:44230–44238、45318–45685、61113–61122：区分 DnsResolver 实例迁移和回调线程；HttpEngine 只列首版能力。按 NetworkSecurityConfig.java:229–249、435–463 说明 CT 例外与 ECH 默认条件，策略查询不代替协商记录。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-140557-ab6d8168",
       "created_at": "2026-12-22T14:18:46.812764+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261222-140557-ab6d8168",
@@ -28760,13 +28772,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/NetworkSecurityPolicy.java"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "24.5 Android 17 解析器迁移、公开计时接口及安全配置边界",
       "type": "platform-lifecycle",
-      "updated_at": "2026-12-22T14:18:46.812764+08:00"
+      "updated_at": "2026-12-22T14:34:26.635321+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/05-mobile-network-connection-resilience.md",
+      "close_note": "依据 UIDT 停止说明、长运行 Worker 的前台服务要求、持久 URI 授权限制及 RFC 9110 §§13.1.5、14、15.3.7、15.5.17，补充保存进度的时机、编码后范围、部分 206 与 416 处理。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-140557-ab6d8168",
       "created_at": "2026-12-22T14:18:46.889752+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261222-140557-ab6d8168",
@@ -28780,10 +28795,10 @@
         "https://www.rfc-editor.org/rfc/rfc9110.txt",
         "https://developer.android.com/training/data-storage/shared/documents-files"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "24.5 后台传输停止与 HTTP 分段恢复条件不完整",
       "type": "transfer-recovery",
-      "updated_at": "2026-12-22T14:18:46.889752+08:00"
+      "updated_at": "2026-12-22T14:34:26.725023+08:00"
     }
   ],
   "schema_version": 1
