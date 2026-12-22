@@ -7972,6 +7972,25 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-23-77182071-Android_17_QPR2_解读，看.md",
+      "title": "[技术文章] Android 17 QPR2 解读，看下谷歌还有什么花活Google 正式推了 Android 17 QPR2 到了",
+      "summary": "> 发布时间: 2026-12-12T12:55:59.000Z > 原文链接: https://juejin.cn/post/7718207197440507913 2026-12-12 984 阅读7分钟 Google 正式推了 Android 17 QPR2 到了 AOSP，对应的是 SDK 37.2，这次还是又整了不少好东西，比如： App 可以自己定义内存预算...",
+      "chapter": "ch04",
+      "processed_at": "2026-12-23T06:20:57.448537+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization 2.md",
+      "route_confidence": 21,
+      "route_terms": [
+        "google",
+        "juejin.cn",
+        "aosp",
+        "sdk",
+        "app"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
