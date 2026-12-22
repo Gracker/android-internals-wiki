@@ -4,14 +4,28 @@ chapter: '14.10'
 section: '14.10'
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: Fixed17 BQP/BQC/Core/BLAST/release channel, Choreographer recovery flags and SurfaceFrame actual endpoint; fixed15/16 wait transport comparison; public FrameTimeline/state schema and native57/58 synthetic SQL validation (2026-10-25)
+last_verified: '2026-12-22'
+last_verified_against: android-17.0.0_r1 BufferQueue, BLAST release and recovery, SurfaceFrame trace bounds, classification and Perfetto parser; Android 15/16 r1 wait paths; android17-6.18-2026-06_r6 sched and dma-fence; synthetic SQL on Trace Processor 57.2/58.2
 confidence: medium
 sources:
 - type: material
   path: OpenClaw定时任务/AutoResearchClaw调研报告/2026-05-03-bufferqueue-dequeueblocking-mechanism-detail.md
 - type: aosp
   path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/frametimeline.md
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.h
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/trace/android/frame_timeline_event.proto
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/frame_timeline_event_parser.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/prelude/after_eof/events.sql
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferProducer.h
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferConsumer.h
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp
 - type: aosp
@@ -23,11 +37,21 @@ sources:
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/include/gui/BufferReleaseChannel.h
 - type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferReleaseChannel.cpp
+- type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Layer.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Layer.h
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferStuffing.md
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/TextureView.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-16.0.0_r1/libs/gui/BufferQueueProducer.cpp
 - type: aosp
@@ -53,14 +77,14 @@ related_chapters:
 
 # BufferQueue 阻塞的 Perfetto 识别
 
-在 Perfetto 里追一帧为什么慢，常常会追到 Producer 在 `dequeueBuffer()` 上等待。要判断这种等待是不是 BufferQueue backpressure（背压）、责任落在哪一层，得先把队列机制看清楚。图形 Producer（生产者）与 Consumer（消费者）之间的 `BufferQueue` 是有界缓冲队列：Producer 通过 `dequeueBuffer()` 取得可复用的 slot（带编号的 buffer 位置），完成绘制后用 `queueBuffer()` 提交；Consumer 通过 `acquireBuffer()` 取走 buffer，并在不再使用时 release。fence 是表示 GPU、合成器或显示硬件何时完成访问的同步对象。一旦下游迟迟不 release，Producer 就可能因没有可用 slot 而在 `dequeueBuffer()` 里等下去——这就是本文要识别的 backpressure。
+在 Perfetto 里追一帧为什么慢，常常会追到 Producer 在 `dequeueBuffer()` 上等待。要判断这种等待是不是 BufferQueue backpressure（背压）、责任落在哪一层，得先把队列机制看清楚。图形 Producer（生产者）与 Consumer（消费者）之间的 `BufferQueue` 是有界缓冲队列：Producer 通过 `dequeueBuffer()` 取得 slot（带编号的 buffer 位置），用 `queueBuffer()` 提交 buffer 和 acquire fence；Consumer 通过 `acquireBuffer()` 取走 buffer，结束本次持有时归还 slot，并传回 release fence。归还时硬件可能还在访问 buffer。fence 是表示 GPU、合成器或显示硬件何时完成访问的同步对象。一旦下游迟迟不 release，Producer 就可能因没有可用 slot 而在 `dequeueBuffer()` 里等下去——这就是本文要识别的 backpressure。
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；内核 `android17-6.18-2026-06_r6`。Android 12—16 只用于解释版本演进。
 
 <!-- gracker-diagram: ed14-10-slot-ownership-and-fence-access-cycle -->
 ![slot 流转与 fence 读写依赖属于两层条件](../../assets/diagrams/ch14/ed14-10-slot-ownership-and-fence-access-cycle.png)
 
-图：非shared常规路径示意：Producer dequeue取得可复用slot及上次release fence，但fence可能尚未signal；必须按图形API/driver满足该依赖后才可安全复写，依赖可以在CPU或GPU侧处理。绘制后queue提交buffer及acquire fence，Consumer acquire取得buffer，读取前遵守acquire fence，Consumer结束本轮持有后release归还slot并传回release fence，实际访问完成仍由fence依赖约束。release通知只促使Producer重查谓词，不保证本线程立刻获slot；SF present fence与per-layer release fence分开关联，回收不是当前帧present后固定立即发生。
+图：常规非 shared 路径中，Producer 取得 slot 时，上次的 release fence 可能还没 signal。复写前要按图形 API 和驱动的要求，在 CPU 或 GPU 侧满足这个依赖。若返回 `Fence::NO_FENCE`，则无需等这道 fence。Consumer 取得 buffer 后，读取前也要满足 acquire fence 的依赖。release 通知只让 Producer 重新检查 slot，不保证当前线程就能拿到。显示帧的 present fence 和各 layer 的 release fence 要分开追，不能按当前帧的 present 时刻推算回收时刻。
 
 Perfetto 文档把 `Buffer Stuffing` 定义为一种队列状态：App 在前一帧尚未 present（显示到屏幕）时继续提交新帧，未显示的 buffer 增加，后续帧即使按时完成也会带着额外延迟。可复用 slot 用尽后，Producer 还可能进入 `dequeueBuffer()` 等待。这个分类是很好的切入点，但要判断 App 是否绘制超时、阻塞落在哪条 BufferQueue 上，还要靠后面的证据。
 
@@ -73,7 +97,7 @@ Perfetto 文档把 `Buffer Stuffing` 定义为一种队列状态：App 在前一
 
 - 标准 HWUI（Android 硬件加速 UI 渲染器）窗口的 RenderThread 把宿主 App Window buffer 交给窗口 BLAST（App 进程内的窗口 BufferQueue 实现）队列；
 - SurfaceView 内容拥有独立 Surface、BufferQueue 和 SurfaceFlinger child layer，宿主窗口与内容队列要分开归因；
-- TextureView 先由外部 Producer 写 SurfaceTexture，再由宿主 HWUI 采样进 App Window，至少要区分输入队列与宿主窗口队列；
+- TextureView 需要硬件加速窗口，软件渲染时不会绘出内容。外部 Producer 写入 SurfaceTexture，宿主 HWUI 再把它采样进 App Window，要分开看输入队列和宿主窗口队列；
 - Camera、视频和游戏的 Producer 可能跨进程，并且可以有不同的排队策略。
 
 <!-- gracker-diagram: ch14-10-03-surface-topology -->
@@ -85,67 +109,77 @@ BufferQueue 的 slot 与 fence 细节见 2.8；标准窗口、SurfaceView、Text
 
 ## 从 FrameTimeline 找到目标 Surface
 
-排查的第一步，是在 FrameTimeline 里锁定目标 Surface。Android 12 起，FrameTimeline 在 App 和 SurfaceFlinger 两侧提供 Expected / Actual Timeline：Expected 是预测时序；App Actual 从 `Choreographer#doFrame` 或原生 vsync callback 对应的软件起点开始；`SurfaceFrame::setAcquireFenceTime()` 通常取 acquire fence signal 与提交 queue time 的较大值，fence 仍为 `SIGNAL_TIME_PENDING` 时暂取 queue time。这样算出的 Actual end 既未必是 GPU 完成时刻，也不是屏幕光学显示时刻；SF DisplayFrame 与 App SurfaceFrame 又是两个对象，核对时要分开。
+Android 12 起，FrameTimeline 在 App 和 SurfaceFlinger 两侧提供 Expected / Actual Timeline。Expected 是预测时序。App 的 SurfaceFrame 和 SF 的 DisplayFrame 是两个对象，一帧 DisplayFrame 可以合成多个 SurfaceFrame。
+
+用 App Actual 圈定等待窗口前，先看 `prediction_type`。Perfetto 文档把起点描述为 `Choreographer#doFrame` 或原生 vsync callback 开始的时刻。Android 17 的 `SurfaceFrame::traceActuals()` 还有两种回退：预测未过期但实际起点为 0 时，借用预测起点；预测过期（`Expired Prediction`）时，从结束时刻倒推 2 ms 画出这段 slice，也不输出该帧的 Expected。这里的 2 ms 只为让帧在 trace 里可见，不能拿来量 App 耗时或裁切实际等待。
+
+结束点也要看帧的去向。丢弃的帧用 `mDropTime`；正常提交的 buffer 帧，`SurfaceFrame::setAcquireFenceTime()` 取 acquire fence signal 和 queue time 中较晚的一个，遇到 `SIGNAL_TIME_PENDING` 则用 queue time。因此，光看 Actual 结束点无法确认 GPU 何时完成，更无法测出屏幕何时发光。
 
 <!-- gracker-diagram: ch14-10-04-frame-end-identity -->
 ![App Actual结束点与帧身份分别核对](../../assets/diagrams/ch14/ch14-10-04-frame-end-identity.png)
 
-图：App Actual通常取queue与acquire signal较晚者，pending时固定实现回退queue。 Actual end不无条件证明GPU完成或物理显示；关联保留upid、Layer和Actual行ID。
+图：未丢弃的 buffer 帧通常取 queue 与 acquire signal 中较晚的时刻，fence 仍 pending 时取 queue time。关联帧时保留 `upid`、Layer 和 Actual 行 ID。
 
-我们排查时先读取四组字段：
+选中 App Actual 后，在详情里看 Prediction Type。用 SQL 查询时，对应字段是 `actual_frame_timeline_slice.prediction_type`。定位目标 Surface 还要看以下字段：
 
 | 字段 | 含义 | 用途 |
 |---|---|---|
 | `surface_frame_token` | App SurfaceFrame token | 关联 App `doFrame`、RenderThread slice |
 | `display_frame_token` | SurfaceFlinger display frame token | 关联 SF `Actual Timeline` 和 flow |
 | `jank_type` | 帧分类字符串 | 筛选 `Buffer Stuffing` |
-| `layer_name` | 该帧对应的 Layer / Surface | 区分主窗口、视频、Camera、SurfaceView 等独立 Surface |
+| `layer_name` | 该帧对应的 Layer / Surface | 区分同一 token 下已记录的多个 Surface，不能据此列出全部内容队列 |
 
 `upid` 是 Trace 内部进程实例ID，token 用于关联帧。我们先发现候选，再把实际 `upid`、精确 `layer_name` 与 Actual slice ID 固定下来；同一 token 可能涉及多个 Layer/Surface，按 token 归并时要连 Layer 一起看。随后用 App/SF token、track、Layer ID、BufferQueue 名称及 frame number 把证据联系起来。同名 Layer 还可能跨生命周期，要构成唯一队列身份，名称和同进程之外还得靠这些 ID 补齐。
 
-固定 Perfetto FrameTimeline 文档仍标注 SurfaceView 未完整支持，这是本文文档基线的限定；各版本与厂商实现以现场采集为准。SurfaceView主体内容优先沿独立child Layer、实际Producer、BufferQueue frame number、fence和SF present重建；缺少App Actual时，内容是否仍在更新，就沿这些线索继续查。
+Android 17 标签下的 Perfetto 文档明确标注 FrameTimeline 暂不支持 SurfaceView。设备上能采到哪些轨道要看系统版本和厂商实现。即使看到了宿主窗口的 App Actual，也不能据此判断 SurfaceView 的内容是否更新。要沿它独立的 child layer，核对实际 Producer、BufferQueue frame number、fence 和 SF present。
 
 TextureView 的 App FrameTimeline 主要描述宿主窗口，外部 SurfaceTexture 输入帧仍要另行关联。UI 颜色会随版本与主题调整，我们在报告中保存 `jank_type` 原始字符串。
 
 
 ## `dequeueBuffer` 为什么会等
 
-锁定目标 Surface 之后，我们回到 Producer 这一侧，看 `dequeueBuffer()` 何时会等下去。`BufferQueueProducer::dequeueBuffer()` 会先调用 `waitForFreeSlotThenRelock()`，源码里有两类等待条件：
+`BufferQueueProducer::dequeueBuffer()` 可能还没开始找 slot 就已经在等了。如果没有空闲 buffer，且队列正在分配 buffer，Producer 会先在 `waitWhileAllocatingLocked()` 等这次分配结束。到了 `waitForFreeSlotThenRelock()`，常规非 shared 路径有两种情况需要重试：
 
-1. 找不到可复用的 free buffer 或 free slot；
+1. 找不到可用的 buffer。Producer 优先取已有 buffer 的空闲 slot，只有 `mAllowAllocation` 为真时才会选空 slot 来分配新 buffer。禁止分配时，即使还有空 slot，也可能要等；已有 buffer 若需要重新分配，Producer 会清掉它再找；
 2. 快速断开重连等场景造成 `mQueue.size() > getMaxBufferCountLocked()`。
 
 阻塞模式下，Producer 调用虚函数 `waitForBufferRelease()`，它有两种实现：
 
-- 通用 `BufferQueueProducer` 仍在条件变量 `mDequeueCondition` 上执行 `wait()` 或带超时的 `wait_for()`；条件变量用于让线程睡眠，直到释放方发出状态可能已变化的通知；
+- 通用 `BufferQueueProducer` 在条件变量 `mDequeueCondition` 上执行 `wait()` 或带超时的 `wait_for()`。Consumer 取走或丢弃 buffer、队列上限变化等也可能触发通知，唤醒后要重新检查条件；
 - App Window 使用的 `BBQBufferQueueProducer` 覆盖了该函数，通过 `BufferReleaseReader::readBlocking()` 在 `BufferReleaseChannel` 上等待。这个通道是 SurfaceFlinger 到 App 的 Unix domain socket（同一设备上进程间通信所用的本地套接字），消息携带 `ReleaseCallbackId`、release fence 和当前 `maxAcquiredBufferCount`；`eventfd` 是内核提供的事件通知文件描述符，出现其他释放原因时用它中断阻塞读取，让等待方重新检查 slot。
 
 <!-- gracker-diagram: ch14-10-07-wait-transports -->
 ![条件变量与release通道最终都回到谓词检查](../../assets/diagrams/ch14/ch14-10-07-wait-transports.png)
 
-图：通用队列等条件变量，BLAST专用队列等socket，eventfd中断可促使重查slot。 socket携带ID/fence/max acquired；收到句柄只说明消息到达，fence是否signal要另查，超时或中断后仍需重查slot。
+图：通用队列等条件变量，BLAST 专用队列等 socket。`eventfd` 唤醒后，`readBlocking()` 返回的 `WOULD_BLOCK` 由 BLAST 内部处理，Producer 重新检查 slot。等待超时则直接返回 `TIMED_OUT`，这次调用不再重试。收到 release 消息也要另查 fence 是否已 signal。
 
-需要重试时，仅当 `(mDequeueBufferCannotBlock || mAsyncMode)` 且 `acquiredCount <= mMaxAcquiredBufferCount` 才直接返回 `WOULD_BLOCK`，超额临时acquire等条件下仍可等待。`mBufferHasBeenQueued` 且Producer已dequeue到上限时，返回 `INVALID_OPERATION`；等待超时另返回 `TIMED_OUT`。这些返回分支都只描述 slot 与队列状态，并不是 GPU 超时本身。BLAST 覆盖函数带 `ATRACE_CALL()`，因此外层 dequeue slice 内还能看到 waitForBufferRelease；通用实现则未必记录此内层 slice。
+`dequeueBuffer()` 向调用方返回的 `WOULD_BLOCK` 要看另一处判断。需要重试时，只有 `(mDequeueBufferCannotBlock || mAsyncMode)` 且 `acquiredCount <= mMaxAcquiredBufferCount` 才走这个分支。Consumer 临时超额 acquire 时，Producer 仍可能等待。还有一项检查在找 slot 之前：如果 `mBufferHasBeenQueued` 为真且 Producer 已 dequeue 到上限，直接返回 `INVALID_OPERATION`。这些返回值都不能用来判定 GPU 超时。
+
+BLAST 的 `waitForBufferRelease()` 带 `ATRACE_CALL()`。采到了对应的跟踪事件，就能在外层 dequeue slice 里找到这段调用。通用实现未必有这个内层 slice。
 
 <!-- gracker-diagram: ch14-10-06-slot-predicate -->
 ![等待、非阻塞与超额dequeue是不同分支](../../assets/diagrams/ch14/ch14-10-06-slot-predicate.png)
 
 图：缺可用buffer或队列超限时重试，非阻塞返回还受acquired数量条件约束。 简化主要非shared分支；已有queued且dequeue到上限先报INVALID_OPERATION，唤醒不保证获得slot。
 
-回到 trace 上。先约定这一段的术语：acquire 表示 Consumer 取走 buffer；latch 表示 SurfaceFlinger 为目标显示帧选中该 buffer；composition 表示合成多个 layer；present 表示把最终帧送到显示设备；release 表示该 layer buffer 已可交还复用。acquire fence 通知 Consumer 何时可以读取，release fence 通知 Producer 何时可以复写。我们把下面的信号组合起来检查：
+在 trace 里，acquire 表示 Consumer 取走 buffer，latch 表示 SurfaceFlinger 为目标显示帧选中该 buffer，composition 表示合成多个 layer，present 表示把最终帧送到显示设备。跟踪 release 时，分开看 SF 发出回收消息、BLAST 归还本地 slot 以及 release fence 允许复写的时刻。我们把下面的信号组合起来检查：
 
 - `RenderThread` 或原生渲染线程出现 `dequeueBuffer`、`waitForBufferRelease`、EGL swap（OpenGL ES 交换前后缓冲）或 HWUI 提交 slice；
 - 同一线程的 `thread_state` 与等待窗口重叠；条件变量和 `epoll_wait` 常表现为 `S`，`D` 往往指向另一类内核或驱动等待；
 - App Actual Timeline 出现 `Buffer Stuffing`，目标 layer 的 BLAST 计数器同期变化；
 - SurfaceFlinger 侧的 acquire、latch、composition、present 或 release 能解释 buffer 何时返回；
-- App/SF deadline 字段与 `present_type` 能排除单纯的 App CPU 超时。
+- 对照 App 和 SF 的 `on_time_finish`、`present_type`，分清哪一侧完成晚、哪一帧显示晚。判断 App 是否把时间花在 CPU 执行上，还要看主线程和渲染线程的 `Running` 区间。
 
 外层 `dequeueBuffer` 的墙钟时长里可能混着多种成分：执行、mutex竞争、等待正在进行的分配、slot重试、调度排队以及新buffer分配都可能计入，拆开之后才谈得上“等slot”占多少。BLAST内层等待还包含release读取后的回调处理；外层与嵌套内层时间重叠，直接相加会把同一段时间算两次。CPU周期采样主要覆盖Running，睡眠中的等待点需明确slice、thread_state、内核原因或可符号化调试trace补证。
 
 
-`App Deadline Missed` 是App帧时间超过分类截止的结果，时间里面可以包含CPU/GPU工作、Runnable或BufferQueue及其他等待，把它读成CPU执行超时会看错方向；背压与该分类也可以同时出现。legacy Buffer Stuffing分类还参考前一latch和预测时间，并可调整判定App是否按时完成的截止，所以on_time_finish要按分类算法解读，直接当原始Expected预算比较会出错。
+`App Deadline Missed` 和背压可以同时出现。一帧经过的时间里可能有 CPU 执行、GPU 工作、Runnable 排队和 BufferQueue 等待。还有一种容易误判的情况：预测已过期、帧已显示且 present 时间有效时，Android 17 的 legacy 路径直接标记 `App Deadline Missed`，并没有拿这帧的实测时长和 Expected 比较。
 
-BLAST成功读到release并处理回调后，可以把这次 `waitForBufferRelease` 调用的经过时长传给Choreographer；超时、被中断或错误返回的路径则未必都会上报。`durationNanos > mLastFrameIntervalNanos / 2` 时标记stuffed，随后doFrame可返回DELAY_FRAME以等下次Vsync，并在恢复中施加动画offset。是否多次恢复、是否达到累计延迟阈值，还受 `bufferStuffingMultiRecovery()` / `bufferStuffingRecoveryThreshold()` 等flag控制。
+即使预测有效，`on_time_finish` 也不等于把 Actual 结束点和原始 Expected 结束点比一次。legacy 路径判定 `Buffer Stuffing` 时会参考上一帧的 latch 和预测显示时间，再以上次 latch 加一个渲染周期作为新的截止时间。另一套算法在初判时会从超出预算的时间里扣除 `mDequeueBufferDuration`。Android 17 用 `use_experimental_jank_classification()` 选择写入主字段的算法。分析时读主字段 `jank_type` 和 `present_type`；协议明确要求不使用 `jank_type_experimental` 和 `present_type_experimental` 做卡顿归因。
+
+标准 HWUI 窗口通过 `ViewRootImpl` 注册 Choreographer 的内部回调。BLAST 从进入 `waitForBufferRelease()` 开始计时，成功读到 release 并处理完 `releaseBufferCallback()` 后，才把这段耗时传给已注册的回调。超时、`eventfd` 中断或读取出错时会提前返回，不上报这段耗时。
+
+`durationNanos > mLastFrameIntervalNanos / 2` 时，Choreographer 标记 stuffed。随后 `doFrame()` 调用 `updateBufferStuffingState()`。如果后者返回 `DELAY_FRAME`，`doFrame()` 就安排下一次 Vsync 并提前返回；收到 `OFFSET` 时才调整动画时间。能否多次恢复、是否检查累计延迟阈值，还取决于 `bufferStuffingMultiRecovery()` 和 `bufferStuffingRecoveryThreshold()`。
 
 在trace里看到的 `Buffer stuffing recovery`、`buffer stuffed`、`Negative offset` 指向恢复路径；它们描述的是恢复行为，FrameTimeline分类与CPU执行快慢要另外判断。设计说明中的“一次动画仅一次”也只针对未启用multi-recovery的路径。
 
@@ -160,9 +194,9 @@ BLAST成功读到release并处理回调后，可以把这次 `waitForBufferRelea
 
 `mNumFrameAvailable + mNumAcquired - mPendingRelease.size()`
 
-这个计数器描述 App 进程内 BLAST 的内部状态，不等同于 `BufferQueueCore::mQueue.size()`。公式中的 `mNumFrameAvailable` 是等待 BLAST 消费的可用 frame 数，`mNumAcquired` 是 BLAST 已取得的 buffer 数，`mPendingRelease` 保存已收到release、但按策略尚待归还本地队列的buffer记录（ID与fence）。相减后的值是三个成员的组合，直接换算成 QUEUED slot 数会出错。
+这个计数器描述 App 进程内 BLAST 的内部状态，不等同于 `BufferQueueCore::mQueue.size()`。`mNumFrameAvailable` 是等待 BLAST 消费的可用帧数，`mNumAcquired` 是 BLAST 已取得的 buffer 数，`mPendingRelease` 保存尚待归还本地队列的记录（ID 和 fence）。除了正常的 release 回调，BLAST 在处理 transaction 完成回调时也可能为旧帧补做释放。看到 `FakeReleaseCallback` 时，不能把它当成从 socket 收到对应 release 消息的证据。
 
-另一个常见计数器是 SurfaceFlinger 侧的 `BufferTX - <layerName>`。这里的 buffer transaction 是 App 向 SurfaceFlinger 提交、携带新 buffer 的 layer 状态更新。`Layer` 在 transaction 到达服务端时增加该值，在 latch 或 drop 时减少。它描述尚未 latch/drop 的服务端 buffer transaction；App BufferQueue 的 slot 数要另外看。
+另一个常见计数器是 SurfaceFlinger 侧的 `BufferTX - <layerName>`。这里的 buffer transaction 是 App 向 SurfaceFlinger 提交、携带新 buffer 的 layer 状态更新。SF 收到带有效 buffer 的更新后，通过 `BufferCountTracker` 增加对应 Layer 的计数。`Layer` 在 latch 新 buffer 或丢弃待处理的 buffer 时减少计数。它和前面的 `Buffer Stuffing`、`QueuedBuffer` 都不能直接读成队列长度。要看本地队列里有几个待取的 `BufferItem`，对照表中最后一行。
 
 | 信号 | 所在层 | 能回答什么 |
 |---|---|---|
@@ -242,7 +276,7 @@ present fence描述display present的同步边界，per-layer release fence描�
 
 1. **App工作主导**：doFrame、traversal、bind或回调窗口长且缺少明确slot等待时，继续拆Running、Runnable、应用锁与同步；长slice本身仍不是纯CPU执行时间。
 2. **GPU 或 fence 等待**：GPU 写入、SF/HWC 读取或 release fence 尚未完成，证据落在 fence、GPU timeline 和 driver wait。
-3. **SF/HWC 合成慢**：SF Actual Timeline 变长，jank type 指向 `SurfaceFlingerCpuDeadlineMissed`、`SurfaceFlingerGpuDeadlineMissed` 或 `DisplayHAL`。Producer 等待可能是下游变慢的反馈。
+3. **SF 合成或显示延迟**：在 SF 的 `jank_type` 里查 `SurfaceFlinger CPU Deadline Missed`、`SurfaceFlinger GPU Deadline Missed` 或 `Display HAL`。同一行可能有多个分类，用逗号分隔。看到 `Display HAL` 时先核对 present 时间是否有效。即使 SF 按时完成，帧也可能晚显示；要判断 Producer 是否因此等待，还得对上同一队列的回收时刻。
 4. **应用同步或 Binder 等待**：渲染相关线程卡在应用锁、Binder 进程间调用或资源加载，时间窗与 BufferQueue release 对不上。
 
 
@@ -256,7 +290,7 @@ present fence描述display present的同步边界，per-layer release fence描�
 |---|---|---|
 | `android-15.0.0_r1` | 直接等待 `mDequeueCondition`，释放点调用 `notify_all()` | 沿用条件变量路径 |
 | `android-16.0.0_r1` | `BUFFER_RELEASE_CHANNEL` 分支启用时经虚函数进入通用条件变量实现；关闭时仍在调用点直接等待条件变量 | 同一开关启用时，`BBQBufferQueueProducer` 覆盖 `waitForBufferRelease()` 并读取 release 通道；关闭时回到条件变量 |
-| `android-17.0.0_r1` | 无条件调用虚函数，默认实现仍等待 `mDequeueCondition` | `BufferReleaseChannel` 成为无条件实现；BLAST 覆盖函数用 `epoll_wait` 读取 release 消息，`BBQBufferQueueCore` 用 `eventfd` 中断等待 |
+| `android-17.0.0_r1` | 需要阻塞等待时不再受上述开关控制，虚函数的默认实现仍等待 `mDequeueCondition` | BLAST 专用路径用 `epoll_wait` 等待事件，socket 就绪后由 `readReleaseFence()` 读取消息；`BBQBufferQueueCore` 用 `eventfd` 中断等待 |
 
 Android 17 的通道消息带有明确的 `ReleaseCallbackId` 与 release fence，SurfaceFlinger 可经该通道把 release 结果直接送到对应 BLAST 客户端。BLAST 的阻塞读取使用 `epoll_wait`（等待文件描述符事件的系统调用），并可由 `eventfd` 唤醒。这个变化只覆盖使用 BLAST 专用 Producer 的队列；SurfaceTexture、ImageReader 或其他通用 BufferQueue 仍可能走条件变量。源码结构的变化最终要落到具体设备上验证：等待时长、目标队列、release fence 和下游帧时序，仍要在 Perfetto 里逐项核对。
 
@@ -289,7 +323,9 @@ ORDER BY afts.ts, afts.id;
 
 ## PerfettoSQL：关联同进程的 dequeue slice
 
-下一步把等待slice关联到同进程的候选帧。先从上一查询选定实际upid和精确Layer名称，替换下面123与REPLACE_WITH_LAYER_NAME。结果固定目标进程实例与Layer候选，分别保留Actual和等待slice的ID/track/parent/depth，同时返回完整slice墙钟与窗口内交集时长。它覆盖固定17外层dequeue/内层waitForBufferRelease以及固定16通道路径的waiting for free buffer；这些名称只用作发现规则。
+从上一条查询选定 `upid` 和精确的 `layer_name`，替换下面两处 `123` 和 `REPLACE_WITH_LAYER_NAME`。结果保留 Actual 和等待 slice 各自的 ID、track，以及等待 slice 的 `parent_id`、`depth`。用后两个字段检查调用是否嵌套，再对照完整调用时长与帧内重叠时长。
+
+这里按名称找 Android 17 的外层 `dequeueBuffer`、内层 `waitForBufferRelease` 和 Android 16 通道路径的 `waiting for free buffer`。Layer 名只筛选帧，等待 slice 按进程和时间相交来匹配，还不能确定它属于哪个窗口。
 
 ```sql
 WITH target_frames AS (
@@ -396,7 +432,9 @@ ORDER BY overlap_ms DESC, g.state;
 
 图：合成外层slice45ms中，闭合状态30ms：Running10、S17、R3，覆盖率66.67%。 首段5ms无状态、末段10ms开放状态被排除；缺匹配保留NULL，输入重叠时数值置NULL先排错。
 
-`blocked_function` 主要来自内核 `sched_blocked_reason` 事件，对 `D` 状态更有帮助。字段为 `NULL` 可能是线程处于可中断睡眠、事件未采集或内核符号不可见，看到它先别急着排除等待。线程状态只说明调度层发生了什么，仍需和等待 slice、release 消息与目标队列相互印证。 本轮仅做固定源码核对、native Trace Processor57.2/58.2受控合成导入及SQL校验；未运行Android设备录制、系统/内核构建、release通道实机或GPU/display性能测量。
+`blocked_function` 主要来自内核 `sched_blocked_reason` 事件，对 `D` 状态更有帮助。字段为 `NULL` 可能是线程处于可中断睡眠、事件未采集或内核符号不可见，看到它先别急着排除等待。线程状态只说明调度层发生了什么，仍需和等待 slice、release 消息与目标队列相互印证。
+
+图中的时长来自合成 trace。用原生 Trace Processor 57.2 和 58.2 可以复现 SQL 的区间交集和状态覆盖率。这些数值不代表设备上的 release 通道、GPU 或显示耗时。
 
 ## 小结
 
@@ -406,12 +444,18 @@ ORDER BY overlap_ms DESC, g.state;
 ## 源码与官方资料
 
 - [Android 17 Perfetto FrameTimeline 文档](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/frametimeline.md)
+- Android 17 SurfaceFrame 的时序与分类：[FrameTimeline.cpp](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp)、[FrameTimeline.h](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.h)
+- Android 17 Perfetto 的 [FrameTimeline 事件协议](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/trace/android/frame_timeline_event.proto)、[分类字符串解析](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/frame_timeline_event_parser.cc)和 [Actual 表定义](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/prelude/after_eof/events.sql)
+- Android 17 归还 slot 与复写 buffer 的条件：[IGraphicBufferConsumer](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferConsumer.h)、[IGraphicBufferProducer](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/include/gui/IGraphicBufferProducer.h)
 - [Android 17 BufferQueueProducer](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp)
 - [Android 17 BufferQueueConsumer](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferQueueConsumer.cpp)
 - [Android 17 BufferQueueCore](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferQueueCore.cpp)
 - [Android 17 BLASTBufferQueue](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp)
 - [Android 17 BufferReleaseChannel](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/include/gui/BufferReleaseChannel.h)
+- [Android 17 BufferReleaseChannel 的 socket 读写](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferReleaseChannel.cpp)
 - [Android 17 SurfaceFlinger Layer release](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Layer.cpp)
+- Android 17 `BufferTX` 的[计数定义](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Layer.h)和[服务端接收路径](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp)
+- Android 17 [ViewRootImpl 的窗口队列与恢复回调](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java)、[TextureView 的硬件加速要求](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/TextureView.java)
 - [Android 17 Buffer stuffing 设计说明](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BufferStuffing.md)
 - [Android 17 Choreographer recovery](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java)
 - [Android 16 BufferQueueProducer](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-16.0.0_r1/libs/gui/BufferQueueProducer.cpp)
