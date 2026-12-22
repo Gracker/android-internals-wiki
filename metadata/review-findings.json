@@ -28578,6 +28578,106 @@
       "summary": "MemoryFile 两个可回收性方法缺少弃用 API 级别",
       "type": "memoryfile-purging-api-level",
       "updated_at": "2026-12-22T10:53:19.290900+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "依 17492799 迁移提示核对 18852573 完整表格及两项 vitals 文档；改用滚动 7 天每日 P90，区分详情摘要、官方采集范围与预览 FAQ，不推定争议版本的达标范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-120557-689c4985",
+      "created_at": "2026-12-22T12:12:53.962666+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-120557-689c4985",
+      "details": "",
+      "id": "AIW-23-5-PLAY-MEMORY-WINDOW",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://support.google.com/googleplay/android-developer/answer/18852573"
+      ],
+      "status": "fixed",
+      "summary": "Play 旧页已迁移，28 天详情摘要不能作为门槛评估窗口，两个指标的版本范围也不能一概写成 Android 13 起。",
+      "type": "stale-requirement",
+      "updated_at": "2026-12-22T12:21:52.480735+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "对照 r1 的 onLimitExceeded、killPids 和 API 30 退出记录契约，注明延迟请求、版本内标记、可空描述和可缺失的诊断数据。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-120557-689c4985",
+      "created_at": "2026-12-22T12:12:54.041659+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-120557-689c4985",
+      "details": "",
+      "id": "AIW-23-5-LIMITER-ATTRIBUTION",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo#getDescription()"
+      ],
+      "status": "fixed",
+      "summary": "退出描述不是跨版本固定格式；剖析文件可缺失，不能把 30 秒延迟终止请求写成必然退出。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-22T12:21:52.562886+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "对照 r1 原生组合阈值、UID 忽略及状态更新分支；设限前检查 PID 与正整数，保存数据后按当前用户手动清理。脚本通过 Bash 语法与模拟 adb 分支检查，未做设备注入。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-120557-689c4985",
+      "created_at": "2026-12-22T12:12:54.121438+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-120557-689c4985",
+      "details": "",
+      "id": "AIW-23-5-LIMITER-TEST-SCOPE",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#2093"
+      ],
+      "status": "fixed",
+      "summary": "故障注入脚本紧跟 force-stop，会中断观察且默认涉及所有用户；需说明组合阈值、忽略 UID 和状态覆盖。",
+      "type": "diagnostics",
+      "updated_at": "2026-12-22T12:21:52.643304+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "补入 Service 结束条件、Android 13 缓存进程边界、API 28 WebView 数据目录、共享渲染退出、SharedMemory 解绑与 Application 父类转发。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-120557-689c4985",
+      "created_at": "2026-12-22T12:12:54.198441+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-120557-689c4985",
+      "details": "",
+      "id": "AIW-23-5-PROCESS-RELEASE-BOUNDARIES",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/webkit/WebView#setDataDirectorySuffix(java.lang.String)"
+      ],
+      "status": "fixed",
+      "summary": "多进程 WebView 目录、Service 启动与绑定、缓存进程执行限制和 Application 回调转发需明确。",
+      "type": "lifecycle",
+      "updated_at": "2026-12-22T12:21:52.726860+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "按 ProcessState.cpp、Debug.java、proc.rst、ART thread.cc 和 Bionic 校正事务缓冲区、SwapPss 与栈映射；区分线程创建与堆分配 OOM。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-120557-689c4985",
+      "created_at": "2026-12-22T12:12:54.277892+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-120557-689c4985",
+      "details": "",
+      "id": "AIW-23-5-MEMORY-ACCOUNTING",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Debug.java#425"
+      ],
+      "status": "fixed",
+      "summary": "区分 Binder 文档容量与映射、meminfo 总 PSS 与内核 Pss，按源码校正 ART 栈大小计算顺序。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-22T12:21:52.805050+08:00"
     }
   ],
   "schema_version": 1
