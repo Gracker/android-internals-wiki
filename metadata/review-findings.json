@@ -20074,6 +20074,9 @@
     },
     {
       "chapter": "src/part4-system/ch19-oem/04-power-hal-schedutil-power-stats.md",
+      "close_note": "§19.4 L214、238–240、403、619、726：FMQ/HIDL 各保留一次完整释义，说明按进程建立的共享内存通道、旧 HIDL 回退和 EnergyConsumer 空数组；区分 API 31 的会话与 API 35 的 uptimeNanos()，说明兼容 API 31～34 的计时方法。android-17.0.0_r1 IPower.aidl:117–153、PowerHalController.cpp:35–53、PowerStatsHALWrapper.java:287–319,334–340、SystemClock.java:58–68,206–214；API 文档及复核记录见 logs/rework/2026-12-22-20261222-173557-rework-3575c680-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261222-173557-rework-3575c680",
       "created_at": "2026-12-15T04:41:02.874346+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261215-043007-cn-rewrite-3575c680b35da708",
@@ -20082,10 +20085,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "19.4 FMQ/HIDL 同术语不同解释的重复括注 + 冻结 ⚠️ 提示块构成 rank 结构下限（最差 H2 1.5 = FMQ regloss 1 + 提示块内「不代表」「边界」各 1），停在 rank 第 18 行（第 20 行阈值 1.5），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需人工或 rework 合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-15T04:41:02.874346+08:00"
+      "updated_at": "2026-12-22T17:44:26.911115+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch03-input/05-input-method-manager-performance.md",
