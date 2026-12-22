@@ -2,7 +2,7 @@
 title: 移动网络架构、连接与容灾
 chapter: '24.5'
 section: '24.5'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 tags:
   - okhttp
@@ -111,8 +111,21 @@ sources:
   path: Clippings/线上疑难问题该如何排查和跟踪？-Android开发高手课-极客时间 18.md
 - type: clipping-structure
   path: Clippings/线上疑难问题该如何排查和跟踪？-Android开发高手课-极客时间 19.md
-last_verified: '2026-10-25'
-last_verified_against: fixed AOSP android-17.0.0_r1 and OkHttp 5.4.0 sources including RealCall, Dispatcher and FastFallbackExchangeFinder; Android Developers network state, transfer, HttpEngine timing and security docs accessed 2026-10-25; RFC 9110, RFC 6585, RFC 7233, RFC 9000 and RFC 9114
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/LinkProperties.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemClock.java
+- type: reference
+  path: https://www.rfc-editor.org/rfc/rfc8767.txt
+- type: reference
+  path: https://www.rfc-editor.org/rfc/rfc6066.txt
+- type: reference
+  path: https://www.rfc-editor.org/rfc/rfc8586.txt
+last_verified: '2026-12-22'
+verification_scope_note: '2026-12-22 仅核对共享客户端示例、Private DNS、TTL、SNI 与 CDN 的用法。其余内容沿用 2026-10-25 的核验范围。'
+last_verified_against: >-
+  2026-12-22: AOSP android-17.0.0_r1 LinkProperties, SystemClock and res_cache.cpp; OkHttp 5.4.0 OkHttpClient, Dns, ConnectPlan and Cookie; RFC 8767 §4, RFC 6066 §3 and RFC 8586 §1.
+  2026-10-25: fixed AOSP android-17.0.0_r1 and OkHttp 5.4.0 sources including RealCall, Dispatcher and FastFallbackExchangeFinder; Android Developers network state, transfer, HttpEngine timing and security docs accessed 2026-10-25; RFC 9110, RFC 6585, RFC 7233, RFC 9000 and RFC 9114
 related_chapters:
 - '24.6'
 - '12.1'
@@ -126,6 +139,7 @@ consolidated_from:
 - src/part5-app/ch24-io-network/13-network-performance-baseline.md
 last_review_finalize_at: '2026-08-15T10:05:57+08:00'
 last_draft_polish_at: '2026-08-15T10:05:57+08:00'
+last_rework_at: '2026-12-22T13:39:16+08:00'
 ---
 
 # 移动网络架构、连接与容灾
@@ -161,7 +175,7 @@ last_draft_polish_at: '2026-08-15T10:05:57+08:00'
 
 连接复用要从客户端对象说起。`OkHttpClient` 持有连接池、Dispatcher、DNS、TLS 配置和拦截器，这些资源都跟着客户端对象走。所以 OkHttp 官方建议在应用内共享客户端；每次请求都新建客户端，得到的是彼此隔离的连接池与线程资源。
 
-下面的代码建立一个进程级共享客户端，我们让它保持 OkHttp 默认的连接池、并发和超时参数——这类参数由项目的链路数据和服务等级目标（可接受的耗时、成功率等边界）决定。
+示例中，我们让进程级共享客户端沿用 OkHttp 默认的连接池、并发和超时参数。实际取值要看项目的链路数据和服务等级目标，比如请求耗时要控制在多久以内、成功率至少要达到多少。
 
 ```kotlin
 object NetworkClient {
@@ -273,13 +287,13 @@ class NetworkEventListener : EventListener() {
 
 HTTPDNS 可用于处理特定地区的解析污染、CDN（Content Delivery Network，内容分发网络）地址选择或解析时延；接入之前，先把以下规则写清楚：
 
-- HTTPS URL 继续使用原主机名。自定义 `Dns` 只返回地址；SNI（TLS 握手携带的主机名提示）、主机名校验、证书或公钥固定和 Cookie 域规则仍按主机名执行。
-- TTL（Time to Live，解析结果的有效期）取 HTTPDNS 响应或服务协议给出的值；“统一取 TTL（Time to Live，解析结果的缓存有效期）的某个百分比”这样的通用规则并不存在。
+- HTTPS URL 保留原主机名，自定义 `Dns` 只返回候选地址。TLS 握手中的 SNI（Server Name Indication，服务器名称指示）扩展用来向服务端指明目标主机名。主机名校验、证书或公钥固定和 Cookie 域规则仍以原主机名为准。
+- TTL（Time to Live，解析结果的缓存有效期）以 HTTPDNS 响应或服务协议为准。没有通用规则要求把缓存时长设为 TTL 的某个固定百分比。
 - 缓存键至少包含主机名与 Android `Network` 身份；默认网络变化后，旧网络的结果不要直接沿用。
 - 缓存保留 IPv4、IPv6 和多个候选地址。OkHttp 5.4.0 默认开启 Fast Fallback，会并行错峰尝试候选连接；只保留一个地址会丢失这项恢复能力。这类策略也常称为 Happy Eyeballs。
 - HTTPDNS 查询要用独立的引导解析策略，避免依赖正在执行的自定义解析器本身。
 - 系统 DNS 回退由产品策略决定。严格隐私模式若承诺只使用指定解析服务，静默转向系统 DNS 就违反了承诺；允许回退时也要记录原因。
-- 自定义 HTTPDNS 会绕开系统解析器为 Private DNS（Android 的加密 DNS 设置）、企业 VPN 和分流 DNS（不同域名交给不同解析器）提供的解析语义。应用仍可能通过 VPN 传输后续连接，但域名解析结果已不再由该系统策略决定。企业内网、专网和本地域名尤其需要实机验证。
+- 自定义 HTTPDNS 绕过了系统解析器。当前网络启用 Private DNS 时，应用自行发起的 DNS 查询也必须加密。严格模式指定了服务器名，应用要先验证证书，验证通过后只能向该服务器查询。机会模式不指定服务器名，应用应使用 `LinkProperties` 列出的 DNS 服务器。即使后续连接仍走企业 VPN，HTTPDNS 查询也不会自动遵循系统的分流 DNS（不同域名交给不同解析器）规则。企业内网、专网和本地域名尤其需要实机验证。
 
 下面的工程骨架只在同步路径读取缓存。`HttpDnsCache` 是应用接口，异步刷新、持久化和服务鉴权应在它的实现外完成。
 
@@ -310,7 +324,7 @@ class CachedHttpDns(
 }
 ```
 
-这里用 `elapsedRealtime()` 判断进程内有效期，避免用户修改设备日期或时间后错误延长 TTL（Time to Live，生存时间）。缓存要跨重启持久化的话，还要同时保存可恢复的过期依据，并在重启后按协议重新校验。缓存写入端应直接解析数值 IP，避免在同步 `lookup()` 中用主机名解析 API 间接触发另一轮 DNS。
+这里把 `elapsedRealtime()` 的返回值传给进程内缓存，用来判断 TTL 是否已到期。这样，即使用户把设备时间往回调，也不会延长缓存有效期。缓存要跨重启持久化的话，还要同时保存可恢复的过期依据，并在重启后按协议重新校验。缓存写入端应直接解析数值 IP，避免在同步 `lookup()` 中用主机名解析 API 间接触发另一轮 DNS。
 
 示例适用于明确允许系统 DNS 回退的策略。严格解析策略应把回退实现作为依赖传入，并让失败显式返回。若客户端绑定到指定 Android `Network`，回退解析也应使用该网络的 `getAllByName()`，并与对应的套接字绑定策略保持一致。要注意，`Network` 进了缓存键，只影响查缓存这一步，后续连接并不会因此自动绑定到这条网络；需要固定网络时，我们捕获同一网络身份，统一配置解析与套接字，并处理捕获后网络失效的情况。示例的 `currentNetwork()` 只表示读取缓存那一刻的当前值，不是跨越解析与建连的原子网络快照。
 
@@ -668,7 +682,7 @@ TLS、代理与套接字配置会参与连接资格判断。使用不同的证�
 | 设备实验室基线 | 固定真机、系统版本、接入点、服务端，并人为控制带宽、延迟和丢包 | DNS、建连、协议、切网与功耗改动是否符合预期 | 分阶段分布、成功率、协议使用率、恢复时间、能耗 |
 | 线上基线 | 真实地区、运营商、设备与服务端版本 | 改动对用户路径和慢请求有什么影响 | 页面完成、请求成功、P50/P95/P99、后台流量、业务正确性与资源上限 |
 
-P50、P95、P99 分别表示 50%、95%、99% 的样本不超过该值；P95/P99 描述分布尾部的慢请求，常称“尾延迟”。三类基线里，确定性基线可以进入 CI（持续集成）随每次提交执行。公共互联网和生产 CDN（内容分发网络）受调度、拥塞、证书、服务端发布与时间段影响，适合定时实验和分阶段发布验证，当不了每次提交的单一阻断条件。分阶段发布是先让少量用户用上候选版本，观察指标后再逐步扩大范围，也常称“灰度发布”。
+P50、P95、P99 分别表示 50%、95%、99% 的样本不超过该值；P95/P99 描述分布尾部的慢请求，常称“尾延迟”。三类基线里，确定性基线可以进入 CI（持续集成）随每次提交执行。公共互联网和生产 CDN 受调度、拥塞、证书、服务端发布与时间段影响，适合定时实验和分阶段发布验证，当不了每次提交的单一阻断条件。分阶段发布是先让少量用户用上候选版本，观察指标后再逐步扩大范围，也常称“灰度发布”。
 
 
 基线对象也应从用户路径开始。“首页可交互”这样的路径可能包含配置、列表、图片和本地解码，单个 API 变快，页面未必跟着变快。每条关键路径都要定义：
@@ -852,7 +866,7 @@ QUIC 状态机位于用户空间网络栈，也就是普通进程可实现的协
 
 我们读这张表前先分清 NXDOMAIN：它表示 DNS 明确回答“该域名不存在”，与查询超时、返回空记录是不同的失败。超时参数来自用户路径截止时间和各阶段历史分布，全局复制一组数字行不通。网络库内部恢复、业务重试、图片库重试和 WorkManager 退避都要计入同一个逻辑操作——退避指连续失败后逐步延长下一次尝试前的等待。实现顺序与幂等规则见前文。
 
-熔断器在某类请求连续失败达到阈值后暂时拒绝新请求，等待后再用少量探测判断服务是否恢复。熔断范围通常限定到具体服务、路由或接入点，并限制探测并发；对全站共用一个状态，局部故障可能就此扩大成整站不可用。备用域名和 IP 还必须通过证书、SNI（Server Name Indication，服务器名称指示）、Host、Cookie、鉴权和服务端反滥用规则校验。SNI（TLS 握手携带的目标主机名提示）是 TLS 握手中用于表明目标主机名的扩展，换成备用 IP 后同样不该省略。
+熔断器在某类请求连续失败达到阈值后暂时拒绝新请求，等待后再用少量探测判断服务是否恢复。熔断范围通常限定到具体服务、路由或接入点，并限制探测并发；对全站共用一个状态，局部故障可能就此扩大成整站不可用。切换到备用域名或 IP 时，仍须核对证书、SNI、Host、Cookie、鉴权和服务端反滥用规则。如果只换了连接用的 IP，URL 中的域名没变，TLS 握手时仍应通过 SNI 指明原主机名。
 
 ### 数据体积与传输成本的两个轴
 
