@@ -10215,6 +10215,66 @@
       "status": "appended",
       "title": "Android 端 Monorepo 实践：单仓模式下的模块治理、构建优化与落地路径多仓模式下，版本同步、跨仓改动与代码"
     },
+    "source/juejin-android/2026-12-23-76809960-日常修改，3秒生效：腾讯音乐_Andro.md": {
+      "chapter": "待分类",
+      "entry_id": "5975ae8931d0c530",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797970567.3921318,
+      "score": 19,
+      "sha256": "a5a59087a9df263fd78eb57ae31b269732e70c074beeb5eff65c26cf263b859f",
+      "size": 33789,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件"
+    },
+    "source/juejin-android/2026-12-23-76948663-我开源了一个_Android_iOS_加.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "d73d669dec2bf246",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797970575.2446177,
+      "score": 7,
+      "sha256": "3a4252af7518e6eabb16b2c7323e1815aca406a16ec6dd3cd2237c0e1e396bbc",
+      "size": 5051,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-23-77086493-同一个_App，五种手机五种死法：202.md": {
+      "chapter": "待分类",
+      "entry_id": "2ef0c2a0d8f1e3eb",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797970572.802336,
+      "score": 22,
+      "sha256": "3de31aa0b7eb49619b1d2b897345c9d9be806350b934bc7903f89911978edd9e",
+      "size": 52261,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
+    "source/juejin-android/2026-12-23-77182071-Android_17_QPR2_解读，看.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "e21dadabc0fa8d81",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797970556.1881914,
+      "score": 23,
+      "sha256": "729b5c9a7298f0b4dd3a5d5ade0467e37d417a9159f985a052bca5f84b044cf4",
+      "size": 10177,
+      "status": "appended",
+      "title": "Android 17 QPR2 解读，看下谷歌还有什么花活Google 正式推了 Android 17 QPR2 到了"
+    },
+    "source/juejin-android/2026-12-23-77190483-Flutter_Release_也有机会.md": {
+      "chapter": "ch04-memory",
+      "entry_id": "699cce744ce19190",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797970561.4844615,
+      "score": 14,
+      "sha256": "677b3c3f87e34c37ed420823b3bdeec606118e58b70630ac270e1be94c132997",
+      "size": 7098,
+      "status": "appended",
+      "title": "Flutter Release 也有机会抓取 Dart Heap 引用链了Dart 最近提出的几个 VM API 想法还"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13168,6 +13228,201 @@
       "size": 737,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-23-2026-was-another-great-year-for-this-blog.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966138.56626,
+      "sha256": "e599ac2d2695a3cc726394415c5b1bfcc8f0c2c84129e07fe280b11d4c18f374",
+      "size": 10553,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-A-Link-To-Links-About-Links.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966185.758561,
+      "sha256": "a2c2e78b9e2cef25bcdf74cd93b45c6d2f1814e8f35cbba0d044b245c86d094f",
+      "size": 3228,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-A-Two-Minute-Taste-of-Newsmax.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966182.0050464,
+      "sha256": "9904d3a5f5ada61fd35f5b3885f7741cf5fe54cd219ec156a261f38ee41f0731",
+      "size": 397,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Alleged-ShinyHunters-Members-Indicted-as-Murder-.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966169.7838507,
+      "sha256": "37034879938d7ba0040b4298e11cafa0d8bf0eed7297050fc37c30d338db0c23",
+      "size": 16996,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Before-coming-up-with-a-solution-to-a-problem-ma.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966201.7948325,
+      "sha256": "18bec9525e4b674756fc0600e441532ef79130f14f71339833778c1ffc3afd21",
+      "size": 4385,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Claude-5-6-Sonnet-and-Opus-provided-Anthropic-wi.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966162.1471095,
+      "sha256": "0355725e3e43918c3b6daae2b874e1070ad4f29f931f3af778b9bfed96ff76fa",
+      "size": 9471,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Datasette-Files-Datasette-Advent-Day-21.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966175.9662838,
+      "sha256": "f797663aea86808394a365b52b317501e75abd8a34de8680945c0bea99581a76",
+      "size": 990,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Gadget-Review-Cheap-ZigBee-Lux-Sensor.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966130.0307348,
+      "sha256": "7f65f15b6971859956a7e130ff94584af5a68cb8726d779f5e3a07939b0f2dda",
+      "size": 3799,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Gadget-Review-Cheap-ZigBee-Presence-Detector.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966208.4478035,
+      "sha256": "ad31dbeb7c58cb9c991e2dcd424df1f7e9877081f532ecea9ef39b11d0571e99",
+      "size": 4026,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-How-bad-might-things-get.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966121.0738893,
+      "sha256": "44e50515cffbf4be80d88f5fd9231485fd06c3990436e7f0a9b873e26049ef27",
+      "size": 8661,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Human-Knowledge-and-Misuse-Risk.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966214.355495,
+      "sha256": "f69da07e0d543da66866efc7ce38d0a00ad6aa90b9fc3995f5466688f9fc46f0",
+      "size": 3624,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-My-challenge-to-everyone-making-TLA-model-checke.md": {
+      "chapter": "待分类",
+      "entry_id": "e2d406e8e29b9d00",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966115.8057542,
+      "score": 10,
+      "sha256": "6a4591cdb80510b69a8991d0ceef936cc6ff6307abd07a39a53466e07587b9b7",
+      "size": 10076,
+      "status": "appended",
+      "title": "My challenge to everyone making TLA+ model checkers"
+    },
+    "source/rss-snapshot/2026-12-23-Nano-Banana-3-can-reliably-generate-images-that-.md": {
+      "chapter": "待分类",
+      "entry_id": "9cf887127d2df3ae",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966224.6840887,
+      "score": 13,
+      "sha256": "e9b78214e0d68cf379205286574b2b4e938ef0986fedb82e2ee40bc3d73db9ee",
+      "size": 35746,
+      "status": "appended",
+      "title": "Nano Banana 3 can reliably generate images that are not “AI Slop”"
+    },
+    "source/rss-snapshot/2026-12-23-Nine-predictions-for-2027-from-a-generative-AI-r.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966219.0233557,
+      "sha256": "0133ec0ce40ab12196115e756772d645d9d23287673996c70691f59fe91cfa30",
+      "size": 4981,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Pay-me-nine-figures-and-nobody-gets-hurt.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966194.7325158,
+      "sha256": "6114f08099c510dc03b0469219a2bff99db3cc554b9d33f07eb3cedfdc8c50d1",
+      "size": 4847,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Post-quantum-digital-signatures.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966123.7215831,
+      "sha256": "ae2f41e166f62c144e54e6b5793af893531c6ec59ccc18165d921d9dda5d53e2",
+      "size": 2497,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Quoting-Artificial-Analysis.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966140.8836792,
+      "sha256": "3a380c17aff95cf9ff407645fbe0cf4b38cc5899fe6ae026b0665f028879aa3c",
+      "size": 772,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Sergey-Levine-Will-we-unlock-general-purpose-rob.md": {
+      "chapter": "待分类",
+      "entry_id": "8e903ac2768ec00d",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966112.4683084,
+      "score": 7,
+      "sha256": "44c8e673a5ee9e711174b3ebe280e8684db3e69e121fbadf210b03ecf2c27b34",
+      "size": 84725,
+      "status": "appended",
+      "title": "Sergey Levine – Will we unlock general"
+    },
+    "source/rss-snapshot/2026-12-23-Shape-vs-Position.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966196.9037035,
+      "sha256": "16a92a44e655901846dfe185fef4e8c1d90d150bfc49318cea193108efe6712e",
+      "size": 1076,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Sponsor-Queue-Your-New-Contacts-App.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966160.3995023,
+      "sha256": "2c42cd2e28e15a229c052fa7989f9a1c2ad4d94fb2ec625fa8d79bbdcd63076d",
+      "size": 20605,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-The-NetBSD-Underneath-Xen-NVMM-and-ZFS.md": {
+      "chapter": "待分类",
+      "entry_id": "e52782911cb9b2d4",
+      "last_appended": "2026-12-23T05:25:57.552820+08:00",
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966211.096742,
+      "score": 15,
+      "sha256": "0c5e409091c491b57f1ea2f2df67fe5a8cfdded965e586fd925cddaa1dd06976",
+      "size": 11835,
+      "status": "appended",
+      "title": "The NetBSD Underneath: Xen, NVMM and ZFS"
+    },
+    "source/rss-snapshot/2026-12-23-The-datasette-lite-Web-Component-Datasette-Adven.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966221.431545,
+      "sha256": "d47510426b6d170929079cb801cf80de8a1f7b00d7a34c2e699e15e283735d44",
+      "size": 1308,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-VC-time-travelling-in-Emacs.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966173.6149795,
+      "sha256": "83648aae82cd1cbe7b1e8958c5c483b945d9f581dd0d8702e4fc953e33aca4bf",
+      "size": 4785,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-Weekly-Update-535-Live-From-Oslo-With-Stef-n.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966192.4075089,
+      "sha256": "9bc097c3d436857e5205c2c6d1774c0af8ff4c0ca23a3efead7a24a8d2b3a4cb",
+      "size": 2013,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-23-What-s-that-file-on-your-computer.md": {
+      "last_seen": "2026-12-23T05:25:57.552820+08:00",
+      "mtime": 1797966135.897142,
+      "sha256": "1e3487755333ce75a8003cf0ab63b4878222a2f89f3a2c57aeef771959c9cdfc",
+      "size": 3810,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -14975,24 +15230,24 @@
     }
   },
   "last_report": {
-    "appended": 14,
-    "considered": 14,
-    "cutoff": "2026-12-21T05:20:57.495175+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-22.md",
+    "appended": 9,
+    "considered": 33,
+    "cutoff": "2026-12-22T05:20:57.497817+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-23.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2937,
+    "scanned": 2970,
     "skipped": {
       "existing_link": 0,
-      "low_score": 0,
-      "max_files": 0,
+      "low_score": 21,
+      "max_files": 3,
       "old_unseen": 1465,
       "path": 37,
-      "unchanged": 1421
+      "unchanged": 1435
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-22T05:25:57.497817+08:00",
+  "last_run_at": "2026-12-23T05:25:57.552820+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
