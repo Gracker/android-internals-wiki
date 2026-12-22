@@ -20572,6 +20572,9 @@
     },
     {
       "chapter": "src/part5-app/ch23-memory-practice/05-large-heap-multiprocess.md",
+      "close_note": "23.5 L373–377 分开说明 r1 的 MiB 换算、max 解析错误和 none 跳过写入；以目标 PID 的 cgroup 文件核对恢复结果。依据 android-17.0.0_r1 ActivityManagerShellCommand.java:4839–4873,4898–4900，MemoryLimiter.java:117,845–846,1218–1219，com_android_server_am_MemoryLimiter.cpp:119–121,461–492,841–850。L409 拆进程条件与小结一致，见 TransactionTooLargeException.java:23–47。进程内存预算管理 H2 原有两处命中消除，按原规则单节得分 1.3→0.0。未改筛选器，未做设备实测。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261222-093557-rework-095295f0",
       "created_at": "2026-12-15T14:44:27.613766+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261215-143007-cn-rewrite-095295f008012930",
@@ -20582,10 +20585,10 @@
       "source_paths": [
         "agent-run"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "H2「进程内存预算管理」rank 1.3 是冻结「版本警告」提示块内 2 处否定的地板，改写车道无法清零，本章每次冷却后都会重入选",
       "type": "style-negation-floor",
-      "updated_at": "2026-12-15T14:44:27.613766+08:00"
+      "updated_at": "2026-12-22T09:41:32.958140+08:00"
     },
     {
       "chapter": "src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md",
