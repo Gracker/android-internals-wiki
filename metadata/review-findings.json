@@ -28195,6 +28195,137 @@
       "summary": "提供方日志建议默认可以取得原调用者身份",
       "type": "api-contract",
       "updated_at": "2026-12-21T22:49:19.845419+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "对照参数解析及 findProcessLOSP 的 PID 和同名分支，补明默认用户、all 限制及采集前的身份检查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-080934-6e9f91e8",
+      "created_at": "2026-12-22T08:32:06.187797+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-080934-6e9f91e8",
+      "details": "按进程名时偏好目标用户；PID 命中直接采用，同名进程未匹配指定用户时仍可能返回首项。多用户设备上要先核对用户、进程名和 PID。",
+      "id": "finding-153-dumpheap-user-selection",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#1583",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#16884"
+      ],
+      "status": "verified",
+      "summary": "am dumpheap 的 --user 不能保证按用户隔离目标",
+      "type": "target-selection",
+      "updated_at": "2026-12-22T08:36:37.355742+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "按固定源码说明大小分支、非零间隔与未命中含义，不把采样值等同于驻留页。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-080934-6e9f91e8",
+      "created_at": "2026-12-22T08:32:06.280128+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-080934-6e9f91e8",
+      "details": "Android 17 Sampler::SampleSize 对达到间隔的单笔分配返回实际请求大小，较小分配才按命中次数计权。",
+      "id": "finding-153-heapprofd-large-allocation",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.h#56",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto#31",
+        "https://perfetto.dev/docs/data-sources/native-heap-profiler#sampling-interval"
+      ],
+      "status": "verified",
+      "summary": "heapprofd 的按字节采样说明没有区分大块分配",
+      "type": "sampling",
+      "updated_at": "2026-12-22T08:36:37.426122+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "区分设备能力、系统本次启动状态与进程模式；补上 cpuinfo 观察入口和重启风险。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-080934-6e9f91e8",
+      "created_at": "2026-12-22T08:32:06.366696+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-080934-6e9f91e8",
+      "details": "API 31 提供 memtagMode，不能据此认定目标机已启用 MTE。NDK 说明了 Android 13 起部分设备的检查入口和实验性重启风险。",
+      "id": "finding-153-mte-device-check",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/ndk/guides/arm-mte#check",
+        "https://source.android.com/docs/security/test/memory-safety/arm-mte"
+      ],
+      "status": "verified",
+      "summary": "MTE 平台接口版本与设备实际启用条件需要分开检查",
+      "type": "availability",
+      "updated_at": "2026-12-22T08:36:37.498015+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "说明 OOME 不能仅凭 pid 命中，以及 smaps 过滤范围和 PID 的区别。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-080934-6e9f91e8",
+      "created_at": "2026-12-22T08:32:06.448683+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-080934-6e9f91e8",
+      "details": "OOME 另查会话权限和 process_cmdline；DumpSmaps 在派生进程读 /proc/self/smaps，用 getpid() 标记，HeapGraph 则使用原进程 PID。",
+      "id": "finding-153-perfetto-fork-targets",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/perfetto_hprof/perfetto_hprof.cc#176",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/perfetto_hprof/perfetto_hprof.cc#548",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/perfetto_hprof/perfetto_hprof.cc#1152"
+      ],
+      "status": "verified",
+      "summary": "Perfetto 的 OOME 选择条件和 smaps 所属进程容易与普通引用图混淆",
+      "type": "data-source",
+      "updated_at": "2026-12-22T08:36:37.572998+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "用 Perfetto v59.1 合成图验证 native 子节点、可达实例与支配字节的不同口径，并用未结束的图验证异常查询。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-080934-6e9f91e8",
+      "created_at": "2026-12-22T08:32:06.532088+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-080934-6e9f91e8",
+      "details": "helpers.sql 为正 native_size 生成额外子节点，class_summary_tree 对其一起累加。另需在选最新图前核对丢包、坏包和未结束的图。",
+      "id": "finding-153-heapgraph-native-tree",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/memory/heap_graph/helpers.sql#78",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/memory/heap_graph/class_summary_tree.sql#20",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/storage/stats.h#335",
+        "https://perfetto.dev/docs/data-sources/java-heap-profiler"
+      ],
+      "status": "verified",
+      "summary": "类路径树的累计数可能包括 [native] 节点，不能当作 Java 实例数或支配字节",
+      "type": "measurement",
+      "updated_at": "2026-12-22T08:36:37.650345+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/03-memory-hprof-heapdump-tools.md",
+      "close_note": "补充对齐查询时间窗和结果上限的做法，要求匹配事件后再取栈，区分分布与样本。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-080934-6e9f91e8",
+      "created_at": "2026-12-22T08:32:06.617102+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-080934-6e9f91e8",
+      "details": "crashes list 和 crashes samples 各自默认查最近 7 天、最多 100 条；crashes describe 的 timeframe 不负责选择样本。",
+      "id": "finding-153-crashlytics-sample-window",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_list",
+        "https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_samples",
+        "https://developer.android.com/tools/agents/android-cli/commands/signals_crashes_describe"
+      ],
+      "status": "verified",
+      "summary": "扩展 heap 列表时间窗后可能仍找不到对应的崩溃样本",
+      "type": "cli-usage",
+      "updated_at": "2026-12-22T08:36:37.728779+08:00"
     }
   ],
   "schema_version": 1
