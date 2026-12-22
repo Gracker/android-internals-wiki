@@ -57,6 +57,16 @@ sources:
   path: external/perfetto/src/trace_processor/perfetto_sql/stdlib/android/binder.sql @ android-17.0.0_r1
 - type: aosp
   path: external/perfetto/src/trace_processor/perfetto_sql/stdlib/android/binder_breakdown.sql @ android-17.0.0_r1
+- type: aosp
+  path: external/perfetto/src/trace_processor/importers/ftrace/binder_tracker.cc @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/native/cmds/atrace/atrace.cpp @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/core/java/android/app/ContextImpl.java @ android-17.0.0_r1
+- type: aosp
+  path: frameworks/base/core/java/android/app/ActivityThread.java @ android-17.0.0_r1
 - type: kernel
   path: drivers/android/binder.c @ android17-6.18-2026-06_r6
 - type: kernel
@@ -72,6 +82,8 @@ sources:
 - type: official
   path: https://developer.android.com/reference/android/os/SharedMemory
 - type: official
+  path: https://developer.android.com/reference/android/os/MemoryFile
+- type: official
   path: https://developer.android.com/reference/android/database/CursorWindow
 - type: official
   path: https://source.android.com/docs/core/architecture/kernel/dma-buf-heaps
@@ -81,6 +93,8 @@ sources:
   path: https://source.android.com/docs/core/architecture/aidl/fmq
 - type: official
   path: https://source.android.com/docs/core/architecture/hal
+- type: official
+  path: https://source.android.com/docs/core/architecture/hidl
 - type: official
   path: https://source.android.com/docs/core/virtualization/microdroid
 - type: official
@@ -111,9 +125,11 @@ sources:
   path: https://source.android.com/docs/core/architecture/hidl/binder-ipc
 - type: official
   path: https://source.android.com/docs/core/architecture/kernel/generic-kernel-image
-last_verified: '2026-10-21'
-last_source_verified_at: '2026-10-21'
-verification_scope_note: '2026-10-21 通读全文，并按 Android 17 固定源码与官方文档复核 Binder 事务布局、调用方身份、缓冲区、线程池、oneway、冻结与优先级、共享内存、InputChannel、Looper、FMQ、HAL 和 AVF 边界；Perfetto SQL 使用 Android 17 固定模块及公开轨迹执行，未做设备性能测量。'
+- type: official
+  path: https://developer.android.com/about/versions/14/behavior-changes-all#pending-broadcasts-queued
+last_verified: '2026-12-22'
+last_source_verified_at: '2026-12-22'
+verification_scope_note: '2026-12-22 通读全文，按 Android 17 固定源码和官方文档抽核 Binder 收发、线程池、优先级、冻结回调、共享内存、FMQ、HAL 与 AVF；对照 Perfetto 导入器和 SQL 模块，用公开测试轨迹核对同步区间与 oneway 收发事件。未做设备性能测量。'
 last_verified_against: AOSP android-17.0.0_r1; ACK android17-6.18-2026-06_r6; Android Developers; source.android.com
 related_chapters:
 - '1.1'
@@ -174,7 +190,7 @@ IPC 选型先看数据形态、方向、频率、生命周期和权限范围。B
 
 分层里的控制信息包括建连、权限、状态和命令，持续数据则可能是图像、音频或传感器样本。这四层在真实链路里经常组合使用：
 
-- AIDL（Stable AIDL）定义接口，普通跨进程调用由 Binder 承载。
+- AIDL 定义接口，普通跨进程调用由 Binder 承载。需要跟踪接口版本和兼容性时，可使用 Stable AIDL。
 - Binder 先传递 `SharedMemory` 的文件描述符，之后双方直接读写各自映射出的同一块内存。
 - InputManager 通过 Binder 把 `InputChannel` 的文件描述符交给应用，后续输入事件走 Unix `SOCK_SEQPACKET` 套接字。
 - HAL 用 AIDL/HIDL 建立 FMQ，持续数据走共享内存队列。
@@ -222,17 +238,19 @@ IPC 选型先看数据形态、方向、频率、生命周期和权限范围。B
 
 #### 2.6 如何证明性能结论
 
-IPC 延迟至少包含：
+测一次跨进程同步 Binder 调用，从客户端开始编组到收到回复并解包，可以按以下阶段拆开：
 
 ```text
 client 编组
 + driver / kernel transport
 + server 排队与调度
 + server 业务
-+ reply 编组与返回
++ reply 编组、返回与 client 解包
 ```
 
-各项相加才是调用方实际感受到的时长。固定写“Binder 0.5ms、Socket 0.1ms、Pipe 0.05ms”没有工程价值：数据量、CPU、系统构建版本、线程池、SELinux、调度和服务端工作稍有变化，数字就会改变。需要比较时，我们在同一设备上用相同负载、同步语义和统计口径做基准。
+远程 `oneway` 没有业务回复。调用方多久能返回，看调用前后的时间戳；通知多久能送到，看收发两端的时间戳。要知道业务何时完成，还得在处理结束处打点。
+
+比较不同 IPC 机制时，我们在同一设备上对齐负载、同步语义和计时起止点。数据量、CPU、系统构建版本、线程池、SELinux、调度和服务端工作都会影响结果。
 
 ### 3. Binder：Android 控制面的主干
 
@@ -291,7 +309,7 @@ Java `TransactionTooLargeException` 文档把 Binder 事务缓冲区描述为当
 #define DEFAULT_MAX_BINDER_THREADS 15
 ```
 
-这个值配置的是驱动可以按需启动的 Binder 线程池默认上限。`startThreadPool()` 启动的线程、主动调用 `joinThreadPool()` 加入线程池的线程，以及进程自行调整的配置都会影响总数；把它简化成「每个进程固定 16 个 Binder 线程」会误导容量分析。
+默认配置下，驱动可以通过 `BR_SPAWN_LOOPER` 请求 libbinder 按需创建最多 15 个工作线程。`startThreadPool()` 启动的首个线程、主动调用 `joinThreadPool()` 加入的线程，以及进程自行调整的配置都会影响总数；把它简化成「每个进程固定 16 个 Binder 线程」会误导容量分析。
 
 线程池饥饿指所有工作线程都被占用，新事务长时间得不到处理。判断时我们要看的是：
 
@@ -354,7 +372,7 @@ Messenger 用 Binder 传递 `Message`，接收端最终把消息投递到指定�
 - 后台启动、广播队列与缓存进程策略。
 - 有序广播的结果传播。
 
-所以 Intent 的耗时不该只用「一次 Binder 耗时」解释：冷启动目标进程、组件调度和生命周期回调的成本，通常远大于底层传输本身。
+例如，排查广播送达慢，我们要从发送端追到目标进程的 `onReceive()`。发送端调用 ActivityManager 的 Binder 耗时只覆盖其中一段，还要看广播何时获准分发、目标进程是否需要冷启动，以及接收线程何时执行回调。
 
 #### 4.4 ContentProvider 的数据路径
 
@@ -514,7 +532,7 @@ try (SharedMemory shm = SharedMemory.create("model-input", size)) {
 
 #### 7.3 `MemoryFile` 是兼容包装
 
-`MemoryFile.java` 已明确实现为 `SharedMemory` 的兼容包装。新代码通常优先使用 SharedMemory；`allowPurging()` 与 `isPurgingAllowed()` 已标记弃用，源码建议应用响应内存回调、按需释放共享区域，不要把历史可回收（purgeable）行为作为新通用共享内存协议的基础。
+Android 17 的 `MemoryFile` 在构造时调用 `SharedMemory.create()` 和 `mapReadWrite()`。从 API 27 起，`allowPurging()` 与 `isPurgingAllowed()` 已弃用。新代码通常直接用 `SharedMemory`，应用收到内存回调时可按需释放共享区域，不要依赖历史上的可回收（purgeable）行为。
 
 #### 7.4 ashmem 兼容文件描述符的 memfd 分流
 
@@ -594,7 +612,7 @@ FMQ 先通过 HIDL 或 AIDL RPC 传递 `MQDescriptor` 描述对象，双方再�
 - 需要每条消息独立权限检查的协议。
 - 无界队列。
 
-HIDL FMQ 从 Android 8 开始提供；AIDL NDK 代码生成后端从 Android 12 起可使用 FMQ。Java 后端可以转交描述对象，但没有 Java FMQ 库可直接读写队列。
+HIDL FMQ 从 Android 8 开始提供，只支持 C++。AIDL NDK 代码生成后端从 Android 12 起可使用 FMQ。AIDL Java 后端可以转交描述对象，但没有 Java FMQ 库可直接读写队列。
 
 ### 11. HAL IPC：HIDL/hwbinder 与 Stable AIDL / binder
 
@@ -604,13 +622,13 @@ Android 8 的 Treble 把系统框架与厂商（vendor）实现分开升级，�
 - 厂商原生代码使用 NDK 或 Rust 代码生成后端等稳定运行时。只有 `system/system_ext` 可直接使用 C++ `libbinder`，其他分区应使用 `libbinder_ndk`、`libbinder_rs` 或适用的 Java 后端；Java 后端不能用于与 vendor 分区的服务管理器通信，vendor 分区可用的系统 API 则以 API 34 为上限。
 - 系统与厂商之间的 AIDL 类型使用 `@VintfStability`，接口构建声明 `stability: "vintf"`，再通过厂商接口清单（VINTF）、冻结的接口版本和厂商测试套件（VTS）管理兼容性。
 
-HIDL 从 Android 13 起进入弃用状态，但既有 HIDL HAL 仍受支持；分析具体设备时，以它实际暴露的接口为准，单看系统版本下不了「所有 HAL 都已迁移到 AIDL」的结论。
+[HIDL 文档](https://source.android.com/docs/core/architecture/hidl)将弃用时间标为 Android 10。[HAL 概览](https://source.android.com/docs/core/architecture/hal)在 Android 13 的说明中指出，已有的 HIDL HAL 仍受支持。新接口优先用 AIDL；上游 HAL 仍要求 HIDL 时，设备实现也要用 HIDL。排查时先确认设备实际暴露的接口和版本。
 
 | HAL 接口 | 常见驱动域 | 当前定位 |
 | --- | --- | --- |
 | HIDL Binder 化 HAL | `/dev/hwbinder` | 存量兼容，不用于新接口 |
 | Stable AIDL HAL | `/dev/binder` | 新实现优先 |
-| `/dev/vndbinder` + vndservicemanager | 厂商进程间旧 AIDL | Android 11 起弃用 |
+| 厂商进程间旧 AIDL | `/dev/vndbinder` + `vndservicemanager` | `vndservicemanager` 从 Android 11 起弃用；首发版本为 Android 11 或更高的设备如仍需使用，须在产品配置中显式加入 `PRODUCT_PACKAGES += vndservicemanager` |
 
 控制调用之外，音频、相机、传感器和图形的持续数据仍常放在 FMQ、SharedMemory 或 DMA-BUF 中——AIDL/HIDL 管接口语言和控制信息传输，高吞吐数据有自己的通道。
 
@@ -659,7 +677,7 @@ host RpcSession
 ├─ 是命令、状态、权限或生命周期 RPC？
 │  ├─ App / Framework → AIDL + Binder
 │  ├─ 新 HAL → Stable AIDL HAL + /dev/binder
-│  ├─ 存量 HIDL HAL → /dev/hwbinder
+│  ├─ 存量 Binder 化 HIDL HAL → /dev/hwbinder
 │  └─ 已有流式本地协议 → Unix domain socket
 │
 ├─ 是持续大数据或高频数据面？
@@ -703,21 +721,21 @@ eventfd/fence/event flag：完成通知与同步
 adb shell perfetto \
   -o /data/misc/perfetto-traces/ipc.perfetto-trace \
   -t 10s -b 64mb \
-  sched freq binder_driver aidl
+  sched freq binder_driver aidl am
 
 adb pull \
   /data/misc/perfetto-traces/ipc.perfetto-trace
 ```
 
-`aidl` 分类为接口与方法解析提供用户态标记；能否采到目标进程的标记和内核事件，还受构建类型、权限、应用可调试性与采集配置限制。轨迹到手后，我们把 Binder 区段的总耗时分成：
+`aidl` 分类为接口与方法解析提供用户态标记，`am` 分类用于查看 ActivityManager 记录的进程冻结和解冻事件。能否采到目标进程的标记和内核事件，还受构建类型、权限、应用可调试性与采集配置限制。排查一次同步调用时，我们沿时间线看这几处：
 
 1. 客户端编组前后的应用轨迹区段。
-2. `binder transaction` 到服务端线程开始执行之间的排队。
+2. 从客户端 `binder_transaction` 到服务端 `binder_transaction_received`。发送端打点时，驱动还没分配目标缓冲区，这段时间包含驱动处理，也可能有排队和调度等待。
 3. 服务端线程处于运行、等待 CPU、休眠或阻塞状态的时间。
 4. 服务端内部的嵌套 Binder 调用、锁与 I/O。
 5. 回复返回，以及客户端重新获得 CPU 的时间。
 
-Perfetto SQL 标准库已经提供 Binder 结构化表。下面的查询按接口和方法聚合调用次数、平均耗时与最大耗时：
+先查同步事务。按客户端进程名、线程名、接口和方法分组，找出 `client_dur` 最大的前 50 组：
 
 ```sql
 INCLUDE PERFETTO MODULE android.binder;
@@ -727,18 +745,37 @@ SELECT
   client_thread,
   interface,
   method_name,
-  is_sync,
   COUNT(*) AS calls,
   AVG(client_dur) / 1e6 AS avg_ms,
   MAX(client_dur) / 1e6 AS max_ms
 FROM android_binder_txns
+WHERE is_sync = 1
 GROUP BY
-  client_process, client_thread, interface, method_name, is_sync
+  client_process, client_thread, interface, method_name
 ORDER BY max_ms DESC
 LIMIT 50;
 ```
 
-结果按最大耗时降序列出前 50 组调用，并以 `is_sync` 区分同步与 `oneway`。同步事务的 `client_dur` 包含等待回复；`oneway` 的该字段只描述客户端提交区间，服务端业务完成时长要另外度量。
+同步事务的 `client_dur` 包含等回复的时间。对 `oneway` 事务，Android 17 源码中的 Perfetto 导入器把 `binder transaction async` 和 `binder async rcv` 记作两个瞬时事件。`android_binder_txns` 直接取这两个事件的时长，所以 `client_dur` 和 `server_dur` 都是 0。用它们算不出客户端提交耗时，也算不出服务端处理耗时。
+
+要查哪些 `oneway` 通知迟迟才送到，可以按收发时间戳之差排序：
+
+```sql
+INCLUDE PERFETTO MODULE android.binder;
+
+SELECT
+  binder_txn_id, client_process, server_process, server_thread,
+  interface, method_name, client_ts, server_ts,
+  (server_ts - client_ts) / 1e6 AS send_to_receive_ms
+FROM android_binder_txns
+WHERE is_sync = 0
+ORDER BY send_to_receive_ms DESC
+LIMIT 50;
+```
+
+这里只能看到收发事件配对成功的事务。`send_to_receive_ms` 算到服务端收到事务为止，不含后面的业务处理。要测客户端提交耗时，在调用前后打点。
+
+标准库在同一线程轨道上向后查找 AIDL/HIDL 服务端标记。如果先遇到下一条 `binder async rcv`，这次接收就没有匹配的接口标记。即使 `aidl_ts` 和 `aidl_dur` 有值，也要在时间线上核对它们对应哪次调用；如果服务端只负责投递任务，还要追到执行任务的线程。
 
 不同 Perfetto 版本的标准库字段会演进；遇到 `method_name` 等列缺失，先用 `PRAGMA table_info(android_binder_txns);` 检查当前表结构，再对照该 Trace Processor 版本的模块文档。
 
@@ -771,10 +808,10 @@ LIMIT 50;
 | --- | --- | --- |
 | Android 8（API 26） | Treble、HIDL/hwbinder、FMQ；Binder 分散—聚集优化 | HAL 控制信息与高吞吐数据开始更明确地分离 |
 | Android 8.1（API 27） | Java `SharedMemory` 公共 API | 应用可显式传递共享区域的文件描述符 |
-| Android 10 | Stable AIDL 稳定性机制 | 面向系统与厂商边界的 AIDL 接口需要显式考虑稳定性 |
-| Android 11 | AIDL HAL；`vndbinder` 路线进入弃用状态 | 新 HAL 可使用 Stable AIDL `/dev/binder` |
+| Android 10 | 引入 Stable AIDL；HIDL 文档已标注弃用 | 面向系统与厂商边界的 AIDL 接口需要显式考虑稳定性 |
+| Android 11 | 支持 AIDL HAL；`vndservicemanager` 弃用 | 新 HAL 可使用 Stable AIDL 和 `/dev/binder` |
 | Android 12 | AIDL NDK 后端支持 FMQ；GKI 2.0 推进 ION → DMA-BUF 堆 | SharedMemory 与 DMA-BUF 内存分配器仍是两条路线 |
-| Android 13 | HIDL 进入弃用状态；AVF/Microdroid 扩展 Binder RPC over vsock 场景 | 存量 HIDL 仍可能存在；跨虚拟机通信不走内核 Binder |
+| Android 13 | 已有 HIDL HAL 仍受支持；AVF/Microdroid 扩展 Binder RPC over vsock 场景 | 按实际 HAL 接口排查；跨虚拟机通信不走内核 Binder |
 | Android 17（API 37） | 默认的 ashmem 兼容 memfd 路径增加厂商 API 202604、`targetSdk` 37 等启用条件 | 当前 AOSP 源码以 `android-17.0.0_r1` 为准 |
 
 ### 常见反模式
@@ -797,7 +834,7 @@ for (long id : ids) {
 List<State> states = remote.getStates(ids);
 ```
 
-批量接口减少了往返次数，但仍要设置合理上限。把 N 次小事务合成一个超大 `Bundle`，只会把高频调用问题换成 `TransactionTooLargeException`。
+批量接口减少了往返次数，但仍要设置合理上限。把 N 次小事务合成一个超大 `Bundle`，可能触发 `TransactionTooLargeException`。
 
 #### 把 oneway 当成无限队列
 
@@ -861,9 +898,7 @@ List<State> states = remote.getStates(ids);
 
 ## Binder 慢调用的事务与等待链
 
-前文站在选型视角说明了 Binder 的同步语义、共享缓冲区和线程池约束；本节我们换个视角，把同一组事实重新组织成慢调用的调查顺序——先还原事务层次，再区分服务端排队、锁、I/O、嵌套调用和回复。同步与 `oneway` 只改变等待方式，服务端工作和资源约束一样都在。
-
-性能分析要先回答三个问题：
+同样是服务端排队，同步调用会让客户端等得更久，`oneway` 则可能在调用方返回后还没送到。排查慢调用时，我们先回答三个问题：
 
 1. 这是本地调用还是远程 Binder 调用？
 2. 调用方是否同步等待结果？
@@ -892,8 +927,8 @@ Client
 1. 客户端 Proxy 把接口标识（token）和参数写入 `Parcel`，方法事务码（transaction code）作为 `transact(code, data, reply, flags)` 的独立参数传入。
 2. libbinder 将事务码写入 `binder_transaction_data.code`，由 `data.ptr.buffer` 指向 Parcel 数据，再通过 `BINDER_WRITE_READ` 这个 ioctl 命令把事务交给 Binder 驱动。
 3. 驱动解析目标句柄（handle），找到目标 Binder 节点和宿主进程，为目标进程分配事务缓冲区（transaction buffer）。
-4. 驱动选择目标线程，或把工作放入目标进程的待处理队列并请求补充工作线程（worker）。
-5. 服务端线程收到 `BR_TRANSACTION`，进入服务端 Stub 的 `onTransact()`，反序列化参数并调用实现。
+4. 驱动选择目标线程，或把工作放入目标进程的待处理队列。是否请求增加工作线程，还要看有没有空闲线程、上次创建请求是否已处理，以及线程数是否达到配置上限。
+5. 服务端线程收到 `BR_TRANSACTION`，附带安全上下文时收到 `BR_TRANSACTION_SEC_CTX`。libbinder 分发事务，Stub 的 `onTransact()` 解包参数并调用实现。
 6. 同步调用把结果与异常状态写入回复事务；驱动再把回复投递给原调用线程。
 
 排查方法分发时，我们把 `binder_transaction` 跟踪点中的 `code` 字段与生成的 Stub 中的 `TRANSACTION_*` 常量对照。事务码位于事务头，接口标识和业务参数位于 Parcel 数据区，读取源码或轨迹时要分别检查。
@@ -907,7 +942,7 @@ Binder 还能在传输时转换 Binder 对象、句柄和文件描述符。内�
 
 权限检查应在 IPC 入口完成。将任务交给其他线程前，先获取 `Binder.getCallingUid()` 并完成鉴权；新线程不在原入站事务上下文中，再调用它得到的是本进程 UID。客户端写进 `Parcel` 的「身份字段」要当作普通数据，鉴权身份以驱动提供的为准。
 
-如果客户端代理（Proxy）发现目标对象就在本进程，`queryLocalInterface()` 可以返回本地实现，调用不经内核驱动。此时 AIDL 的 `oneway` 也没有远程异步语义，方法仍在调用线程同步执行；写性能测试时必须确认接口跨进程。
+Java AIDL 在创建代理前就会检查本地接口。`Stub.asInterface()` 对传入的非空 `IBinder` 调用 `queryLocalInterface(DESCRIPTOR)`，找到类型匹配的本地实现就直接返回，找不到才创建 `Proxy`。本地直调不经驱动，即使标了 `oneway`，方法也在调用线程上同步执行。测跨进程开销前，先确认两端 PID 不同。
 
 ### AIDL 生成了什么
 
@@ -1041,13 +1076,14 @@ libbinder 默认请求启用 `BINDER_ENABLE_ONEWAY_SPAM_DETECTION`。当某个�
 
 #### 冻结进程
 
-对已被冻结的进程调用 Binder，还有额外语义；缓存状态本身还到不了「已经冻结」：
+Android 11（API 30）起支持缓存应用冻结器，是否启用取决于设备配置和内核支持。应用进入缓存状态后仍可能在运行。排查回调积压时，可以在 Perfetto 的 `system_server` 进程下找 `Freezer` 轨道，对照目标进程的 `Freeze`、`Unfreeze` 事件和事务时间戳。原生守护进程不一定有这套应用生命周期。
 
-- 同步事务会被内核以 `BR_FROZEN_REPLY` 拒绝；平台的缓存进程冻结策略可能终止目标进程，调用方收到 `RemoteException` 或对应的冻结错误。
-- 异步事务可留在目标进程的待处理队列；同一节点已有异步事务时，后续事务进入该节点的 `async_todo`。它们要等目标解冻后才能继续处理，缓冲区溢出时目标进程可能被终止。
-- 延迟到解冻后才处理的回调可能已经过期。
+- 向已冻结的应用进程发同步事务，驱动返回 `BR_FROZEN_REPLY`。Android 17 的 libbinder 根据错误码开关返回 `FROZEN_OBJECT` 或 `FAILED_TRANSACTION`。系统可因此终止目标应用进程，Java 调用方要处理 `RemoteException`。
+- `oneway` 事务可以暂存在目标端。同一节点已有异步事务时，后续异步事务进入该节点的 `async_todo`。libbinder 收到 `BR_TRANSACTION_PENDING_FROZEN` 时会打印 `Sending oneway calls to frozen process.` 这条警告。即使调用方正常返回，回调也要等目标解冻后才能执行，届时事件可能已过期。异步缓冲区溢出还可能导致目标应用进程被终止。
 
-对客户端来说，「远端进程还活着」和「它现在能处理 IPC」是两回事：解绑后应丢弃旧 Binder 引用；状态型高频回调要支持合并或丢弃，解冻后补发全部历史值没有意义。
+客户端解绑服务后应丢弃旧 Binder 引用。服务端若长期持有客户端的回调，必须在客户端冻结期间暂停派发，解冻后再按协议恢复。只关心当前状态的回调可以合并为最新值。
+
+从 Android 16（API 36）起，Java 代码可以对远端 `IBinder` 调用 `addFrozenStateChangeCallback(executor, callback)`。注册时会收到最新状态，后续通知可能合并，不能靠回调次数统计冻结次数。注册时还要处理 `RemoteException`；内核 Binder 驱动不支持冻结通知时会抛出 `UnsupportedOperationException`。
 
 ### 优先级继承能解决什么
 
@@ -1055,8 +1091,8 @@ libbinder 默认请求启用 `BINDER_ENABLE_ONEWAY_SPAM_DETECTION`。当某个�
 
 Android 支持三层规则：
 
-- 事务优先级继承（transaction priority inheritance）：同步事务继承调用方优先级；`oneway` 默认不继承。
-- 节点最低优先级（node priority inheritance）：服务端通过 `BBinder::setMinSchedulerPolicy()` 为节点设置最低调度优先级。
+- 事务优先级继承（transaction priority inheritance）：同步事务在调用线程的调度策略受驱动支持时，以调用方优先级为起点。`oneway` 和调度策略不受支持的同步事务从目标进程的默认优先级起算。
+- 节点最低优先级（node priority inheritance）：服务端通过 `BBinder::setMinSchedulerPolicy()` 为节点设置最低调度优先级，同步和异步事务都受它约束。
 - 实时优先级继承（real-time priority inheritance）：原生 libbinder 的默认值为关闭，可由节点的 `setInheritRt(true)` 显式启用。Android 17 另有 `BBinder::setGlobalInheritRt()` 改变进程级默认值，分析具体节点时还要核对 `isInheritRt()` 的最终取值；单凭这个取值，判断不了该节点是否单独调用过 `setInheritRt(true)`。
 
 `setMinSchedulerPolicy()` 与 `setInheritRt()` 都必须在对象首次被编组、传给其他进程之前设置；当前源码对传出后再修改使用 `LOG_ALWAYS_FATAL_IF` 检查。
@@ -1076,7 +1112,7 @@ B 持有 LB -> 同步调用 A -> 等待 LA
 
 工程上应遵守：
 
-- 不要持有业务锁发起未知耗时的同步 Binder 调用。
+- 发起 Binder 调用前先释放业务锁。`oneway` 也按这个规则处理：本地直调仍是同步的，远程接口日后也可能改成同步调用。
 - `Stub` 入口不要持锁调用不受自己控制的远端回调。
 - 状态修改与外部通知分成两个阶段：锁内复制快照，锁外发 IPC。
 - 设计明确的超时、死亡通知和幂等重试限制；Binder 同步调用本身不提供业务超时。
@@ -1097,11 +1133,11 @@ INCLUDE PERFETTO MODULE android.binder;
 - `server_process`、`server_thread`、`server_ts`、`server_dur`。
 - `is_main_thread`、`is_sync`。
 - `aidl_name`、`interface`、`method_name`。
-- 客户端和服务端的内存回收优先级 `oom_score`。
+- `client_oom_score`、`server_oom_score`：分别取自两端进程的 `oom_score_adj` 计数器。轨迹缺少对应数据时，字段可能为空。
 
 接口名依赖跟踪数据中可解析的 `AIDL::*Server` 或 HIDL 的 slice；只采集 ftrace 的 Binder 事件时，`interface` 与 `method_name` 可以为空。
 
-下面的查询列出主线程发起、总等待时间最长的同步事务：
+要找主线程发起的慢同步事务，按客户端事务区间的墙钟时长排序：
 
 ```sql
 INCLUDE PERFETTO MODULE android.binder;
@@ -1113,7 +1149,7 @@ SELECT
   coalesce(interface || '.' || method_name, aidl_name, '<unknown>') AS endpoint,
   client_dur / 1e6 AS client_ms,
   server_dur / 1e6 AS server_ms,
-  (server_ts - client_ts) / 1e6 AS dispatch_start_ms
+  (server_ts - client_ts) / 1e6 AS send_to_receive_ms
 FROM android_binder_txns
 WHERE is_sync = 1
   AND is_main_thread = 1
@@ -1121,7 +1157,9 @@ ORDER BY client_dur DESC
 LIMIT 50;
 ```
 
-`client_dur` 是客户端事务时间片段（slice）实际经过的总时间（墙钟时间，包括等待），`server_dur` 是服务端响应时间片段实际经过的时间。两者之差里除了驱动，还可能有客户端调度、服务端开始前排队、嵌套调用、系统挂起（suspend）和跟踪数据建模差异，直接叫「Binder 驱动耗时」会误导。
+对一次配对完整的同步事务，`client_dur` 从客户端发出请求算到收到回复，`server_dur` 从服务端收到请求算到发出回复。两者都按驱动跟踪点计时，不包括客户端在发出请求前的编组和收到回复后的解包。
+
+把 `server_dur` 从 `client_dur` 里减掉，剩下的是请求送达和回复送达两段时间，可能包含驱动处理、排队、调度等待和系统挂起（suspend）。服务端在回复前等待下游 Binder 的时间已算进 `server_dur`。要查这类嵌套调用，展开服务端的 `binder reply`，别把两端的时长差当成驱动耗时。
 
 Perfetto 标准库还提供：
 
@@ -1129,12 +1167,12 @@ Perfetto 标准库还提供：
 INCLUDE PERFETTO MODULE android.binder_breakdown;
 ```
 
-`android_binder_client_server_breakdown` 会按 `monitor_contention`、`art_lock_contention`、`mutex_contention`、`io`、`binder`、内存回收和线程状态等原因划分事务区间。它比手工用 `client_dur - server_dur` 猜原因可靠，具体代码仍要回到时间线和调用栈确认。
+`android_binder_client_server_breakdown` 会按 `monitor_contention`、`art_lock_contention`、`mutex_contention`、`io`、`binder`、内存回收和线程状态等原因划分事务区间。Android 17 的模块只拆解时长大于 0 的区间，`oneway` 的两个瞬时事件不会出现在这里。具体阻塞位置仍要回到时间线和调用栈确认。
 
 #### 一次慢调用的排查顺序
 
-1. 在客户端线程找到 `binder transaction` 时间片段，确认是否同步、是否位于主线程关键路径。
-2. 沿事务流向找到服务端 `binder reply` 或 AIDL 服务端时间片段，记录 `server_ts` 与 `server_dur`。
+1. 先看 `is_sync` 和客户端线程。若是 `oneway`，沿 `binder transaction async` 找 `binder async rcv`，再追服务端任务。同步调用则检查 `binder transaction` 是否位于主线程关键路径。
+2. 对同步调用，沿事务流向找到服务端 `binder reply`，记录 `server_ts` 与 `server_dur`，再对照 AIDL 服务端时间片段。
 3. 服务端开始得晚：检查工作线程、调度唤醒、线程池和前序事务。
 4. 服务端执行得久：展开子时间片段，检查锁、I/O、GC、直接内存回收（direct reclaim）和下游 Binder。
 5. 接口名缺失：不要猜方法，补采 AIDL atrace 事件，或用事务码与服务端调用栈交叉确认。
@@ -1145,10 +1183,10 @@ INCLUDE PERFETTO MODULE android.binder_breakdown;
 ### 版本与实现边界
 
 - Android 8：Treble 架构把系统框架与厂商实现分开，引入 framework 与 vendor 的 Binder 上下文隔离；Binder 驱动增加 scatter-gather 传输与细粒度锁等改进。历史设备上还可能看到 `/dev/hwbinder` 与 HIDL。
-- Android 11：HAL 可以使用稳定版 AIDL；HIDL 现已废弃，新 HAL 优先 AIDL，已有 HIDL HAL 仍按设备实际接口分析。
-- Android 11 及以后：缓存应用冻结器改变冻结进程的同步与异步 Binder 行为。
+- Android 11：HAL 可以使用稳定版 AIDL；新 HAL 优先 AIDL，已有 HIDL HAL 仍按设备实际接口分析。
+- Android 11 及以后：支持缓存应用冻结器。Java 公开的远端冻结状态回调从 Android 16（API 36）起提供，另需内核驱动支持。
 - Android 12：AOSP `frameworks/native` 已通过 `BINDER_ENABLE_ONEWAY_SPAM_DETECTION` 请求驱动启用 `oneway` 滥用检测；它用于诊断缓冲区异常，不是业务流量控制机制。
-- Android 14 及以后：平台会暂存发往缓存应用的运行时注册广播（context-registered broadcast），并在应用解冻后再投递；清单注册的接收器（manifest receiver）仍会触发立即解冻。
+- Android 14 起：应用处于缓存状态时，系统可以暂存发往运行时注册接收器的广播（context-registered broadcast），等应用离开缓存状态后再投递，某些重复广播还可能合并。清单注册的接收器（manifest receiver）不走这套延迟队列，进程已冻结时系统会立即解冻以投递广播。
 - Android 17：原生 libbinder 仍以 `BINDER_VM_SIZE = 1 MiB - 2 × page_size`、`DEFAULT_MAX_BINDER_THREADS = 15` 为默认源码参考；实际服务可以改变线程池配置。Perfetto `android.binder` 与 `android.binder_breakdown` 应以当前 Trace Processor 模块和实际录制事件为准。
 
 厂商内核的扩展钩子、服务线程池大小、SELinux 的可见性和 user build 的调试权限，仍要在目标设备上确认。
@@ -1161,7 +1199,7 @@ INCLUDE PERFETTO MODULE android.binder_breakdown;
 
 #### 用 `oneway` 掩盖服务端过载
 
-调用方不等待以后，延迟转移到了队列。没有合并、丢弃和流量控制，最终会表现为旧事件集中回放、异步缓冲区耗尽或目标进程被终止。
+如果发送速度持续超过接收方的处理能力，又没有合并、丢弃或限流，旧事件可能积压，甚至耗尽异步缓冲区。目标应用被冻结时，还要考虑缓冲区溢出导致进程被终止的风险。
 
 #### 看到 15 个线程就直接加大线程池
 
@@ -1199,11 +1237,13 @@ Binder 缓冲区是进程级共享资源。大列表、`Bitmap` 和完整对象�
 - [Android API：IBinder](https://developer.android.com/reference/android/os/IBinder)
 - [Android API：TransactionTooLargeException](https://developer.android.com/reference/android/os/TransactionTooLargeException)
 - [Android API：SharedMemory](https://developer.android.com/reference/android/os/SharedMemory)
+- [Android API：MemoryFile](https://developer.android.com/reference/android/os/MemoryFile)
 - [Android API：CursorWindow](https://developer.android.com/reference/android/database/CursorWindow)
 - [AOSP：Fast Message Queue](https://source.android.com/docs/core/architecture/hidl/fmq)
 - [AOSP：FMQ with AIDL](https://source.android.com/docs/core/architecture/aidl/fmq)
 - [AOSP：HAL overview](https://source.android.com/docs/core/architecture/hal)
 - [AOSP：AIDL for HALs](https://source.android.com/docs/core/architecture/aidl/aidl-hals)
+- [AOSP：Binder IPC（含 vndservicemanager 的启用与迁移要求）](https://source.android.com/docs/core/architecture/hidl/binder-ipc)
 - [AOSP：Microdroid / Binder RPC](https://source.android.com/docs/core/virtualization/microdroid)
 - [PerfettoSQL standard library](https://perfetto.dev/docs/analysis/stdlib-docs)
 - [AOSP：ProcessState.cpp（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/ProcessState.cpp)
@@ -1228,5 +1268,10 @@ Binder 缓冲区是进程级共享资源。大列表、`Bitmap` 和完整对象�
 - [AOSP：AVF security（含宿主安全前提）](https://source.android.com/docs/core/virtualization/security)
 - [AOSP：Handle threads](https://source.android.com/docs/core/architecture/ipc/binder-threading)
 - [AOSP：Priority inheritance](https://source.android.com/docs/core/architecture/ipc/priority-inheritance)
+- [AOSP：Handle cached and frozen apps](https://source.android.com/docs/core/architecture/ipc/binder-freezer)
+- [AOSP：Cached apps freezer](https://source.android.com/docs/core/perf/cached-apps-freezer)
+- [Android 14：缓存应用的广播排队与合并](https://developer.android.com/about/versions/14/behavior-changes-all#pending-broadcasts-queued)
+- [AOSP：CachedAppOptimizer.java（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/CachedAppOptimizer.java)
+- [AOSP：binder_tracker.cc（android-17.0.0_r1，收发事件与事务区间）](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/binder_tracker.cc)
 - [AOSP：binder.sql（android-17.0.0_r1）](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/binder.sql)
 - [AOSP：binder_breakdown.sql（android-17.0.0_r1）](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/binder_breakdown.sql)
