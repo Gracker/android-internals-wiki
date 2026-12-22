@@ -2,12 +2,13 @@
 title: Power HAL、schedutil 与 Power Stats
 chapter: '19.4'
 section: '19.4'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 14 (API 34) - Android 17 (API 37)
-last_verified: '2026-11-07'
-last_verified_against: AOSP android-17.0.0_r1 Power framework and frozen Power AIDL v7/PowerStats AIDL v2; public API availability checked against Android 17 source and PowerManager reference on 2026-11-07; android17-6.18-2026-06_r6 schedutil, sched_ext and vendor driver sources
+last_verified: '2026-12-22'
+last_verified_against: AOSP android-17.0.0_r1 Power AIDL v7 session channel, Power and PowerStats HAL wrappers, PerformanceHintManager and SystemClock sources and API references (2026-12-22); Power framework, frozen PowerStats AIDL v2, PowerManager reference and android17-6.18-2026-06_r6 schedutil, sched_ext and vendor driver sources (2026-11-07)
 confidence: medium
-last_source_verified_at: '2026-11-07'
+last_source_verified_at: '2026-12-22'
+last_rework_at: '2026-12-22T17:41:25+08:00'
 last_idle_audit_at: '2026-11-07T22:40:09+08:00'
 verification_scope_note: Source-level verification of Power AIDL, schedutil/SCX, headroom API boundaries, PowerStats logging and public Power Monitor visibility; no target-device or closed vendor HAL validation.
 sources:
@@ -79,6 +80,21 @@ sources:
 - type: official-doc
   path: PerformanceHintManager API
   url: https://developer.android.com/reference/android/os/PerformanceHintManager
+- type: official-doc
+  path: PerformanceHintManager.Session API
+  url: https://developer.android.com/reference/android/os/PerformanceHintManager.Session
+- type: official-doc
+  path: SystemClock.uptimeNanos() API
+  url: https://developer.android.com/reference/android/os/SystemClock#uptimeNanos()
+- type: official-doc
+  path: Fast Message Queue with AIDL
+  url: https://source.android.com/docs/core/architecture/aidl/fmq
+- type: official-doc
+  path: HIDL
+  url: https://source.android.com/docs/core/architecture/hidl
+- type: official-doc
+  path: AIDL for HALs
+  url: https://source.android.com/docs/core/architecture/aidl/aidl-hals
 - type: official-doc
   path: PowerManager API
   url: https://developer.android.com/reference/android/os/PowerManager
@@ -195,7 +211,7 @@ last_consolidated_at: '2026-08-24'
 
 系统与厂商实现之间隔着一层跨进程接口，接口契约由 AIDL 描述，并且是冻结的。`android-17.0.0_r1` 冻结的 `android.hardware.power` AIDL 是 v7：`Mode.aidl` 定义 19 个持续状态，包括 `LOW_POWER`、`SUSTAINED_PERFORMANCE`、`LAUNCH`、`GAME` 与多档相机流模式；`Boost.aidl` 定义 6 个短时提示，包括 `INTERACTION`、`DISPLAY_UPDATE_IMMINENT`、`ML_ACC`、音频和相机提示。
 
-Hint Session 让一组线程持续报告目标时长和实际用时，`IPower` 还定义 FMQ（Fast Message Queue，快速消息队列）Session Channel、CPU/GPU headroom 和显示合成反馈等接口；headroom 是当前还能分配多少 CPU 或 GPU 资源的估计值。FMQ（Fast Message Queue）基于共享内存，可减少高频 Binder 调用。
+Hint Session 让一组线程持续报告目标时长和实际用时。设备支持时，`IPower` 可按进程提供 Session Channel。通道建立后，FMQ（Fast Message Queue，快速消息队列）通过共享内存传递会话更新，可减少高频报告时的 Binder 调用。`IPower` 还定义了 CPU/GPU headroom 和显示合成反馈等接口；headroom 是当前还能分配多少 CPU 或 GPU 资源的估计值。
 
 从版本沿革看，CPU/GPU headroom、`SupportInfo`、`sendCompositionData()` 和 `sendCompositionUpdate()` 在冻结的 v6 接口里就已经有了，v7 契约继续保留这些能力。
 
@@ -219,7 +235,9 @@ private boolean setPowerModeInternal(int mode, boolean enabled) {
 }
 ```
 
-调用从 `PowerManagerService` 经 JNI 进入 native C++ 层，再依次经过 `PowerHalController`、`PowerHalLoader` 和 `AidlHalWrapper`。这一路的 wrapper 会缓存 Mode/Boost 支持查询，连接失效后由后续调用尝试重连，并且仍保留 HIDL（旧版 HAL 接口）封装来兼容旧实现。所以在量产机上，进程间通信接口要以运行时读取为准，平台版本推不出来。
+`PowerManagerService` 通过 JNI 调用 C++ 层的 `PowerHalController`。建立连接时，控制器先通过 `PowerHalLoader` 加载 AIDL 服务。连接成功后，`AidlHalWrapper` 会缓存各个 Mode 和 Boost 的支持情况。连接失效后，控制器会在后续调用时尝试重连。
+
+如果 AIDL 服务不可用，控制器还会尝试连接 HIDL（HAL Interface Definition Language，HAL 接口定义语言）服务。HIDL 已弃用，Android 17 保留这条路径是为了兼容旧实现，新的 Power HAL 应使用 AIDL。排查量产机时，要看设备实际连上了哪种服务，光看 Android 版本推不出来。
 
 普通应用的另一条入口是 `PerformanceHintManager`，请求会进入 `HintManagerService`。系统端校验 UID（应用身份）、TGID（进程 ID）、TID（线程 ID）、进程状态和会话生命周期，再交给 `IPowerHintSession`。AIDL v7 支持 `createHintSessionWithConfig()`；v5 起还可通过可选 FMQ Channel 减少高频报告的 Binder 往返，FMQ 不可用时仍走 Binder 会话路径。
 
@@ -380,9 +398,9 @@ try {
 }
 ```
 
-`frameCount` 和 `renderOneFrame()` 代表业务自己的周期循环。`createHintSession()` 接收 Linux TID 数组和正数目标时长；设备不支持 Hint Session，或线程不属于当前进程时，可以返回 `null`。使用时要守住几条约定：参与线程长期存活且属于当前进程，每个周期都报告工作时长，目标预算变化时再调用 `updateTargetWorkDuration()`。目标时长应取该线程组在整条处理管线中的工作预算。示例两端都用 `System.nanoTime()` 测量单调时钟时差，兼容本文覆盖的 API 34；`SystemClock.uptimeNanos()` 与其同属不包含深度休眠的 uptime 时间基准，但该公开方法从 API 35 才提供。
+`frameCount` 和 `renderOneFrame()` 代表业务自己的周期循环。`createHintSession()` 接收 Linux TID 数组和正数目标时长；设备不支持 Hint Session，或线程不属于当前进程时，可以返回 `null`。使用时要守住几条约定：参与线程长期存活且属于当前进程，每个周期都报告工作时长，目标预算变化时再调用 `updateTargetWorkDuration()`。目标时长应取该线程组在整条处理管线中的工作预算。
 
-> ⚠️ API 边界校勘：Hint Session 从 API 31 提供，不代表示例中的所有计时方法也都能在 API 31～34 使用。[来源：SystemClock API](https://developer.android.com/reference/android/os/SystemClock#uptimeNanos())
+> ⚠️ API 级别说明：`createHintSession()` 从 API 31 起可用，`SystemClock.uptimeNanos()` 到 API 35 才公开。为了兼容 API 31～34，示例在 `renderOneFrame()` 前后各调用一次 `System.nanoTime()`，用两次读数之差计算耗时。两种计时方法都以 uptime 为单调时间基准，不计入深度休眠时间。[来源：SystemClock API](https://developer.android.com/reference/android/os/SystemClock#uptimeNanos())
 
 ADPF（Android Dynamic Performance Framework，Android 动态性能框架）提供反馈信号，频率、核心或功耗结果仍由厂商实现结合温控和整机预算决定。所以应用侧该做的优化一件不少：减少无效工作、控制并发和缩短持锁区间。
 
@@ -598,7 +616,7 @@ OEM 差异也从这里开始：
 
 图：日志、公开 Power Monitor 和 StatsD 是从服务分开的使用路径；公开 Monitor 不经过 Logger 文件，HIDL 回退也不提供 EnergyConsumer。
 
-`PowerStatsHALWrapper` 优先连接稳定 AIDL v2；连接不到时会尝试旧版 HIDL（旧版 HAL 接口定义） 1.0，后者能提供 rail 与状态驻留，Framework 的兼容封装会把 EnergyConsumer 信息和结果返回为空数组。所以设备有 PowerStats 服务，只说明接口连上了，三组数据是否齐全要分别确认。
+`PowerStatsHALWrapper` 初始化时优先连接 AIDL 服务，连接不上才尝试 HIDL 1.0。走 HIDL 1.0 时，Framework 可以读取设备支持的 rail 能量和状态驻留。至于 EnergyConsumer，兼容封装对组件列表和能量结果这两项查询都返回空数组。即使连上了 PowerStats 服务，也要分别检查这三类数据是否可用。
 
 下面列出主要类名，便于在源码中定位。其中公开 Power Monitor 这一路使用服务自己的缓存，不经过 Logger 或日志文件。
 
@@ -705,7 +723,7 @@ adb shell dumpsys powerstats --proto residency
 验收清单：
 
 - `dumpsys powerstats` 中是否能列出 PowerEntity、Channel、EnergyConsumer；
-- 明确 Framework 连接的是 AIDL v2 还是 HIDL（HAL Interface Definition Language） 1.0，后者不会提供 EnergyConsumer；
+- 核对 Framework 实际连接的接口和版本，区分 AIDL v2 和 HIDL 1.0。后者不提供 EnergyConsumer 数据，别把空数组当成零耗电；
 - 在亮屏、灭屏、视频、网络和定位等场景中，比较前后两次 meter/model 累计值是否合理增长；
 - `EnergyConsumerResult` 是否带 UID 分摊，分摊总和是否不超过组件总能量；
 - 重启或 OTA 后重新采集对象 ID、名称与类型，旧映射作废；
