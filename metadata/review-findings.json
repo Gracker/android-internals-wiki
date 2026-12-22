@@ -28923,6 +28923,95 @@
       "summary": "SF 分类名和等待查询输出说明与 Trace Processor 不符",
       "type": "technical-accuracy",
       "updated_at": "2026-12-22T15:05:36.482061+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/04-power-hal-schedutil-power-stats.md",
+      "close_note": "PowerStatsService:605–632,711–838 与 libcore ArrayList:405–410 均已复核；Java 最小复现实验确认元素共享。正文区分刷新阈值和状态对象，说明首次样本、缺项、扰动和差分条件，移除与实现冲突的配图引用。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-180557-1b726e43",
+      "created_at": "2026-12-22T18:12:52.767787+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-180557-1b726e43",
+      "details": "ensurePowerMonitors() 对同一列表两次 toArray，数组各自持有同一组可变元素。应区分刷新阈值和硬件采样，说明前后读数均可用才扰动，并处理缺失和重复时间戳。",
+      "id": "finding-19-4-monitor-cache",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-180557-20261222-180557-1b726e43-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java#605",
+        "https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/util/ArrayList.java#405",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PowerMonitorReadings.java#93"
+      ],
+      "status": "verified",
+      "summary": "Power Monitor 两种权限的缓存状态被误写成相互独立，刷新与扰动缺少前提",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-22T18:20:37.483648+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/04-power-hal-schedutil-power-stats.md",
+      "close_note": "对照 Logger、ProtoStreamUtils、TimerTrigger 和 StatsPullAtomCallbackImpl：高频主动省略分摊；低频仅保留 HAL 返回的分摊。补齐滚动文件前缀、校时、导出和 StatsD 过滤条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-180557-1b726e43",
+      "created_at": "2026-12-22T18:12:52.841615+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-180557-1b726e43",
+      "details": "需区分原始 HAL、定时日志和公开读数；澄清 dumpsys 导出的是存量日志、滚动文件前缀、StatsD 注册和计量筛选条件。",
+      "id": "finding-19-4-stats-attribution",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-180557-20261222-180557-1b726e43-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsLogger.java#83",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/TimerTrigger.java#58",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/StatsPullAtomCallbackImpl.java#90",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/util/FileRotator.java#478"
+      ],
+      "status": "verified",
+      "summary": "把 model 日志缺少 UID 分摊直接归因于 HAL，忽略了高频日志主动省略分摊",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-22T18:20:37.554822+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/04-power-hal-schedutil-power-stats.md",
+      "close_note": "核对 6.18 r6 的 sugov_start、sugov_update_single_perf、SCX 加载及运行时拒绝分支；补充硬件反馈节点和切换时序。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-180557-1b726e43",
+      "created_at": "2026-12-22T18:12:52.912231+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-180557-1b726e43",
+      "details": "核对 sugov_start()、sugov_update_single_perf()，区分请求频率和硬件反馈。nr_rejected 在启用时清零，不能覆盖运行中的所有拒绝。",
+      "id": "finding-19-4-scx-observation",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-180557-20261222-180557-1b726e43-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/cpufreq_schedutil.c#865",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/ext.c#2850",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/pm/cpufreq.rst#294"
+      ],
+      "status": "verified",
+      "summary": "schedutil 漏掉单 CPU 性能请求分支，SCX 拒绝计数和切换标志的解释过宽",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-22T18:20:37.625645+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch19-oem/04-power-hal-schedutil-power-stats.md",
+      "close_note": "对照 API 签名、公开参考和 android-17.0.0_r1 Java 实现：补默认 null 参数、轮询与温控回调限制、会话同步和正时差判断。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-180557-1b726e43",
+      "created_at": "2026-12-22T18:12:52.984928+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-180557-1b726e43",
+      "details": "公开签名需要可空参数；轮询可能复用缓存，温控回调不能替代预测查询，Session 用时必须为正且需自行同步。",
+      "id": "finding-19-4-sdk-contract",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-180557-20261222-180557-1b726e43-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java#166",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PowerManager.java#3088",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java#231"
+      ],
+      "status": "verified",
+      "summary": "CPU/GPU headroom 写成无参调用，温控监听和 Hint Session 缺少使用限制",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-22T18:20:37.699876+08:00"
     }
   ],
   "schema_version": 1
