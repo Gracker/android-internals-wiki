@@ -2,12 +2,12 @@
 title: 大内存与多进程策略
 chapter: '23.5'
 section: '23.5'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-12-02'
-last_source_verified_at: '2026-12-02'
-last_rework_at: '2026-12-02T09:38:48+08:00'
-verification_scope_note: 官方文档与 android-17.0.0_r1 源码复核；Play 内存指标覆盖 Android 13 及以上，平台实现仍固定于 Android 17 r1；未进行设备实测。
+last_source_verified_at: '2026-12-22'
+last_rework_at: '2026-12-22T09:39:54+08:00'
+verification_scope_note: 2026-12-02 复核官方文档与 android-17.0.0_r1 源码；Play 内存指标覆盖 Android 13 及以上，平台实现仍固定于 Android 17 r1。2026-12-22 仅复核 MemoryLimiter 手动设限、进程生命周期与 Binder 传参。未进行设备实测。
 last_verified_against: Android 17 / API 37 官方 App memory limits、source.android Memory Limiter、Manage memory、ComponentCallbacks2、Binder、WebView 与 Google Play 64 位文档；AOSP android-17.0.0_r1 ActivityThread、ActivityManager、ComponentCallbacks2、TransactionTooLargeException、MemoryLimiter、ActivityManagerShellCommand、ActivityManagerService、ART thread.cc；Google Play 2027-02 技术质量门槛文档（17492799）与 2026-08-26 Android Developers Blog；Manifest sharedUserId、WebViewClient.onRenderProcessGone、WebViewRenderProcess 警告；android17-6.18-2026-06_r6 cgroup-v2.rst
 last_review_finalize_at: '2026-12-02T10:17:45+08:00'
 confidence: high
@@ -370,7 +370,11 @@ cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个
 
 `getPss()` / `getRss()` 可能返回零，也不保证记录的是终止瞬间；`getTraceInputStream()` 同样不保证返回 `MemoryLimiter` 的诊断文件。命中只能证明匿名页、共享内存页与交换空间的组合量超过了设备策略。单凭这一条记录判定不了内存泄漏：大图处理、端侧模型推理、WebView 或音视频处理的短时峰值，也可能触发限制。
 
-> **版本警告**：r1 的帮助文本与实际调用链也不一致。帮助仍写 `manual <PID> <PERCENT|none>` 和 1–99%，但 `ActivityManagerShellCommand` 实际把数字解析为 `int`，交给 `MemoryLimiter.setManualLimit(..., limitInMB)` 乘以 `1024²`，再分别设为 `memory.high` 与 `memory.swap.max`；因此这一源码按 MiB 转换数字，不能按帮助当作总 RAM 百分比。r1 解析 `none` 为 `-1` 后也会乘以 MiB，进入 native `setLimit()` 的忽略负值范围，不能据此保证恢复默认限制。r1 解析器也不接受 `max`。现行 [developer 文档](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)把整数写作 MB 并提供 `max` / `none`，[source 文档](https://source.android.com/docs/core/perf/memory-limiter)还示例字节值与单位后缀；测试必须核对目标构建的解析和执行链，而非只看帮助或版本名称。
+> **版本警告**：Android 17 r1 的 `am memory-limiter manual` 按 MiB 解释整数。命令帮助写的是 `manual <PID> <PERCENT|none>`，把数字解释为总 RAM 的 1–99%。但 `ActivityManagerShellCommand` 只把数字解析为 `int`，`MemoryLimiter.setManualLimit(..., limitInMB)` 再乘以 `1024²` 换算成字节。控制器用同一个值请求设置 `memory.high` 和 `memory.swap.max`，实际写入仍受监控开关控制。
+>
+> 在 r1 上，传入 `max` 会在解析整数时报错。`none` 能通过解析，但得到的 `-1` 也会乘以 `1024²`，原生 `setLimit()` 会跳过这个换算后的负值。即使命令返回成功，我们仍要在有权限的测试设备上核对目标 PID 的 cgroup 文件，确认默认限制是否恢复。
+>
+> 现行 [Android 开发者文档](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)把整数单位写作 MB，并列出 `max` 和 `none`；[AOSP 文档](https://source.android.com/docs/core/perf/memory-limiter)还给出了字节值和带单位后缀的写法。测试命令只在启用了应用内存限制的设备上生效，参数怎么填要看目标构建如何解析和执行命令。
 
 <!-- gracker-diagram: a257-10-manual-source-trace -->
 ![r1 manual 帮助与实际参数链](../../assets/diagrams/ch23/a257-10-manual-source-trace.png)
@@ -402,7 +406,7 @@ r1 的 Java 控制逻辑与命令解析见 [`MemoryLimiter.java`](https://androi
 | --- | --- | --- | --- |
 | Java 堆 OOM，GC 后仍无法分配对象 | `java.lang.OutOfMemoryError`、堆转储、`getMemoryClass()` | 按 [23.1 Java Heap、GC 与 Compose 内存分配](01-java-heap-gc-compose-allocation.md) 检查对象和缓存；短时峰值可评估 `largeHeap` | 直接拆进程却不修改对象生命周期 |
 | `pthread_create` 失败或 `maps` 显示虚拟地址碎片严重 | 线程数、`/proc/<pid>/maps`、32 / 64 位状态 | 限制线程池和常驻线程，迁移到 64 位 | 未经压力测试便统一缩小线程栈 |
-| WebView / 图片编辑使主进程峰值过高 | 宿主进程、渲染进程、原生/图形内存、任务生命周期 | 数据边界清楚时拆进程；停止已完成任务的组件并关闭资源 | 把 `largeHeap` 当作 WebView 或图形内存方案 |
+| WebView / 图片编辑使主进程峰值过高 | 宿主进程、渲染进程、原生/图形内存、任务生命周期 | 任务生命周期和 IPC 数据范围都清楚时再拆进程；任务完成后停止组件并关闭资源 | 把 `largeHeap` 当作 WebView 或图形内存方案 |
 | 后台发生低内存终止 | Android Vitals、进程重要性、PSS、后台任务和缓存 | 响应状态回调，减少可重建缓存与后台并发，缩短组件活跃时间 | 提高 Java 堆上限或用常驻组件延长进程寿命 |
 | Android 17 `MemoryLimiter` 命中 | `ApplicationExitInfo` 的退出原因与描述、`MemoryLimiter` 状态 | 定位匿名页、共享内存页或交换空间的异常增长，在目标设备复现并修复 | 把 `ignore all` 或 `max` 用作发布配置 |
 | 低内存设备运行不稳 | `isLowRamDevice()`、ABI、RAM、zRAM、lmkd 日志 | 降低分辨率、批大小、缓存和并发数 | 沿用高内存设备的预算 |
