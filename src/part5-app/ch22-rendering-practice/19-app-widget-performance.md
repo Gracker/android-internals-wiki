@@ -1,7 +1,7 @@
 ---
 title: App Widget 更新性能：RemoteViews IPC 与 Glance 渲染
 chapter: '22.19'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - appwidget
@@ -15,9 +15,10 @@ related_chapters:
 - '14.1'
 last_verified: '2026-10-25'
 last_verified_against: AOSP android-17.0.0_r1；Jetpack Glance 1.2.0 源码 JAR 与官方文档
-last_source_verified_at: '2026-10-25'
+last_source_verified_at: '2026-12-22'
+verification_scope_note: Android 17 按实例 ID 更新时的身份与 URI 校验、批量处理、集合容量和宿主回调；Glance 以 1.2.0 源码为准。
 last_idle_audit_at: '2026-10-18T18:39:38+08:00'
-last_body_apply_at: '2026-08-31T07:18:51+08:00'
+last_body_apply_at: '2026-12-22T09:24:27+08:00'
 last_review_finalize_at: '2026-08-31T08:38:03+08:00'
 confidence: high
 sources:
@@ -31,6 +32,14 @@ sources:
   path: frameworks/base/core/java/android/appwidget/AppWidgetHostView.java
 - type: aosp
   path: frameworks/base/core/java/android/appwidget/AppWidgetManager.java
+- type: aosp
+  path: frameworks/base/core/java/android/content/Context.java
+- type: aosp
+  path: frameworks/base/core/java/android/app/AppOpsManager.java
+- type: aosp
+  path: frameworks/base/core/java/android/app/PendingIntent.java
+- type: article
+  path: https://juejin.cn/post/7720962766128070690
 - type: aosp
   path: frameworks/base/apex/jobscheduler/framework/java/android/app/AlarmManager.java
 - type: aosp
@@ -91,7 +100,7 @@ App Widget 的界面绘制发生在宿主进程：提供方生成 `RemoteViews` 
 
 所以排查时要把“调用返回”和“成功显示”分开：业务要保留数据版本，以及提交、宿主观察各阶段的记录，显示是否成功以宿主侧的观察为准。
 
-这张时序图定位的是不含旧式集合转换的一次完整更新；兼容转换开启时，提供方还会在提交前收集集合项。
+下图以按实例 ID 提交的完整更新为例，假设实例可访问、宿主已连接，且不涉及旧式集合。图中只画出提交成功并通知宿主的路径。[已验证: AppWidgetServiceImpl.java#updateAppWidgetIds、scheduleNotifyUpdateAppWidgetLocked@android-17.0.0_r1]
 
 ```mermaid
 sequenceDiagram
@@ -231,7 +240,7 @@ Android 12 / API 31 增加了 `RemoteViews.setRemoteAdapter(viewId, RemoteCollec
 `remoteAdapterConversion` 功能开关开启时，旧式 `Intent` 适配器也会转换成集合快照：`AppWidgetManager.tryAdapterConversion()` 在提供方收集列表项后才提交更新；集合刷新则通过 `notifyCollectionWidgetChange()` 重新收集指定集合，再调用服务端的 `updateAppWidgetIds()`。继续使用 `RemoteViewsService` 的话，宿主是否仍按滚动位置逐项取数就没有保证。[已验证: frameworks/base/core/java/android/appwidget/AppWidgetManager.java@android-17.0.0_r1]
 
 
-转换时，内部方法 `RemoteViewsFactory.getRemoteCollectionItems()` 会顺序读取项目，达到序列化数据或位图容量限制时就停止收集。所以较大的集合要检查实际交付的项目数量；排查列表缺项时，也要先看转换阶段的容量限制。[已验证: frameworks/base/core/java/android/widget/RemoteViewsService.java@android-17.0.0_r1] 固定源码中，单项序列化后 `dataSize > capSize` 或位图累计 `>= capBitmapSize` 会在加入当前项之前停止；`getViewAt()` 返回 null 也会结束本次收集。这些只是内部实现细节，应用要自己核对实际交付的 item 数，并提供有界的数据。
+列表尾部缺项时，除了看 `getCount()`，还要核对实际交付了多少项。Android 17 的 `RemoteViewsFactory.getRemoteCollectionItems()` 把各项依次写入同一个 `Parcel`。写入当前项后，如果累计的 `dataSize()` 大于 `capSize`，或合并后的位图缓存用量大于等于 `capBitmapSize`，就停止收集，当前项也不会交给宿主。`getViewAt()` 返回 `null` 同样会中止收集。这些判断只适用于这里的集合转换路径。[已验证: frameworks/base/core/java/android/widget/RemoteViewsService.java@android-17.0.0_r1]
 
 <!-- gracker-diagram: a250-08-collection-capacity-stop -->
 ![集合转换在加入超限当前项之前停止](../../assets/diagrams/ch22/a250-08-collection-capacity-stop.png)
@@ -340,7 +349,7 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 
 源码注释给出的含义是 1.5 个屏幕、每像素 4 字节。对非系统 UID（Android 用来标识应用身份的 Linux 用户编号）提交的非空快照，服务会在缓存合并或替换后检查 `RemoteViews` 的图像估算值。检查的对象是合并/替换后的该 Widget 快照，既不是提供方传入的 delta 本身，也不是整个进程的总内存预算。
 
-`targetSdkVersion` 不高于 37 时，强制上限只计普通位图缓存，超限会清空该 Widget 的缓存并抛出 `IllegalArgumentException`；`Icon` 对象内携带的位图会计入总量，总量超限时记录警告。这里的 targetSdk 取的是提供方 ActivityInfo 中的值，和 Launcher 的 targetSdk 无关；同一份源码还写有 targetSdk>37 时按 Bitmap+Icon 总量强制检查的分支。
+服务从提供方的 `ActivityInfo` 读取 `targetSdkVersion`，看的是提供方而非 Launcher 的目标版本。目标版本不高于 37 时，普通位图缓存超限会清空当前实例的快照并抛出 `IllegalArgumentException`。如果普通位图缓存没超限，加上 `Icon` 里的位图才超限，服务只记警告。[已验证: AppWidgetServiceImpl.java#ensureWidgetViewsMemoryLimitLocked、getWidgetTargetSdkLocked@android-17.0.0_r1]
 
 
 所以我们要把普通位图与 `Icon` 合并起来估算内存，仅凭“没有抛异常”判断快照大小，会漏掉只告警的超限。
@@ -359,7 +368,7 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 - 提交新图片前先取消已经过时的下载或解码任务，并在完成回调重新核对用户、实例和数据版本；取消未必及时生效，旧结果晚到时，要靠回调里的核对来拦住。
 - 集合中的缩略图要按总量估算，只盯着单项大小会漏算。
 
-我们用 URI 传图时，还要知道服务端会遍历 `RemoteViews` 中的 URI：`content://` 要求调用 UID 自己具有读权限，`android.resource://` 可以通过，`file://` 和其他 URI 方案会被拒绝。宿主一侧的读权限，仍要提供方自己安排。URI 可以减少在动作中直接携带大位图的压力，但宿主权限、文件存活和读取耗时同样影响性能与正确性。
+按实例 ID 更新时，`AppWidgetServiceImpl.checkRemoteViewsUris()` 会遍历 `RemoteViews` 中的 URI。对于 `content://`，服务检查的是调用 UID 能不能读；`android.resource://` 可以通过，`file://` 和其他方案会被拒绝。即使通过了这一步，也得单独确认宿主读得到图片。用 URI 可以少传大位图，但文件要保留到宿主读取时，读取耗时也要算在内。[已验证: AppWidgetServiceImpl.java#updateAppWidgetIds、checkRemoteViewsUris@android-17.0.0_r1]
 
 
 ### 3. 动作数量的累积
@@ -370,11 +379,11 @@ Android 17 / API 37 为 `AlarmManager` 增加了带 `Executor` 的监听器重�
 - 把多字段变化合成一次完整更新；
 - 只改一个稳定属性时使用局部更新；
 - 多个实例内容相同且接口允许时，使用 `int[]` 批量提交；
-- 避免在每次更新中重复设置从未变化的点击动作、可见性和资源。
+- 局部更新时省去未变的点击动作、可见性和资源，完整更新仍要能独立还原界面。[已验证: AppWidgetManager.java#updateAppWidget、partiallyUpdateAppWidget@android-17.0.0_r1]
 
-批量提交减少提供方发起调用和重复构造的次数，但系统仍要逐个维护 Widget 实例并通知相应宿主，一次 API 调用的工作量要按多次宿主工作来估算。
+批量提交能省下提供方重复构造和调用的开销，服务端仍要逐个处理实例。在 Android 17 上，服务收到非空 ID 数组后，先校验包名和 URI。这一步抛出异常，整批都还没开始更新。通过校验后，服务按数组顺序查找实例；找不到调用者可访问的实例，就跳过这个 ID，继续查下一个。[已验证: AppWidgetServiceImpl.java#updateAppWidgetIds、lookupWidgetLocked@android-17.0.0_r1]
 
-批量接口对每个实例分别生效，没有跨实例的事务语义：某实例因为权限、内存或宿主状态失败时，其余实例各自成功或失败，所以业务要保留每个实例的状态与重试范围。
+图像内存检查则发生在循环里。比如用 `partiallyUpdateAppWidget()` 给多个实例换图，每个实例已有的图片可能不同。某个实例合并后的快照超出强制上限，服务就会清空该实例的快照，抛出 `IllegalArgumentException`，中断循环。前面已写入的快照不会回滚，后面的 ID 还没处理。重试前要按实例核对数据版本。[已验证: AppWidgetServiceImpl.java#updateAppWidgetIds、updateAppWidgetInstanceLocked、ensureWidgetViewsMemoryLimitLocked@android-17.0.0_r1]
 
 
 ## 五、Glance 的成本模型
@@ -439,15 +448,23 @@ Glance 更适合集中维护声明式状态，手写 `RemoteViews` 对更新类�
 
 ### 1. 更新调用的身份校验
 
-更新调用到了服务端，先过身份校验这一关。`AppWidgetServiceImpl.updateAppWidgetIds()` 会校验调用包与 UID，并检查调用者是否有权访问目标 Widget。服务还会遍历 `RemoteViews` 中的 URI，通过 URI 授权服务确认调用 UID 对 `content://` URI 具有读权限。
+回到第二节的天气组件。假设后台任务取数时，用户删掉了其中一张卡片。任务仍把原来的 ID 数组交给 `updateAppWidget()`，我们怎么知道哪些 ID 还有效？
 
-平台没有公开的 `RemoteViews.CallingIdentity` API 可以替代这些校验，应用也不需要这样的接口。所以更新失败时，我们先确认：
+拿到 `AppWidgetManager` 只说明找到了调用入口。`Context.checkSelfPermission()` 查的是应用自身有没有某项权限，查不出某个 `appWidgetId` 是否还归这个提供方更新。服务端得根据这次 Binder 调用的身份和目标实例来判断，不能只信传入的包名。[来源: 温杰Jay《权限系统怎样保护服务入口》][2026-12-22-77209627-Android系统服务_22_权限系统怎.md] [已验证: Context.java#checkSelfPermission、AppWidgetServiceImpl.java#SecurityPolicy.canAccessAppWidget@android-17.0.0_r1]
 
-- 当前进程的包名是否与提供方一致；
-- `appWidgetId` 是否仍属于当前提供方和用户；
-- 工作资料或多用户环境中是否使用了错误用户的数据；
-- 内容 URI 是否由正确用户下的 `ContentProvider` 提供，并具有可授予的读权限；
-- `PendingIntent` 的可变性和目标是否符合当前平台安全要求。
+在 Android 17 上，我们先看调用的是哪个重载。`updateAppWidget(ComponentName, RemoteViews)` 走 `updateAppWidgetProvider()`；下面讨论的是按 ID 提交的完整更新和局部更新，两者在服务端都走 `updateAppWidgetIds()`。[已验证: AppWidgetManager.java#updateAppWidget、partiallyUpdateAppWidget、AppWidgetServiceImpl.java#partiallyUpdateAppWidgetIds@android-17.0.0_r1]
+
+**调用正常返回，某个实例没变。** `lookupWidgetLocked()` 找不到匹配且可访问的实例时返回 `null`，服务不会为这个 ID 单独报错。先在当前用户下调用 `appWidgetManager.getAppWidgetIds(provider)`，把这个提供方当前绑定的 ID 和后台任务保存的 ID 对照一下。确认实例已删除，就别再拿旧 ID 重试。列表里还有这个 ID，也只能说明查询时实例仍然绑定，不能证明宿主已经画出了新内容。[已验证: AppWidgetServiceImpl.java#getAppWidgetIds、lookupWidgetLocked、updateAppWidgetIds@android-17.0.0_r1]
+
+**报 `SecurityException`。** `AppWidgetManager` 从 `Context.getOpPackageName()` 取包名，服务用 `Binder.getCallingUid()` 核对包名归属。看异常信息就能区分下面几种情况。涉及旧式集合异步转换时，还要看 `AppWidgetManager` 的错误日志，异常未必会抛到调用处。[已验证: AppWidgetManager.java#tryAdapterConversion、AppWidgetServiceImpl.java#SecurityPolicy.enforceCallFromPackage、checkRemoteViewsUris、AppOpsManager.java#checkPackage@android-17.0.0_r1]
+
+| 异常信息片段 | 先查什么 |
+| --- | --- |
+| `does not belong to` | 传入的包名是否属于发起 Binder 调用的 UID |
+| `cannot access URI` | 调用 UID 能否读取该用户下的 `content://` URI |
+| `Disallowed URI` | `RemoteViews` 中是否混入了 `file://` 等不允许的 URI 方案 |
+
+工作资料里的实例还要核对数据来自哪个用户、图片由哪个 `ContentProvider` 提供，以及能否把读权限授给宿主。若界面已经刷新，只有点击没反应，再查 `PendingIntent` 的目标和可变性是否符合平台要求。[已验证: RemoteViews.java#setOnClickPendingIntent、PendingIntent.java#checkPendingIntent@android-17.0.0_r1]
 
 ### 2. 每个用户和配置文件分别维护状态
 
@@ -489,7 +506,9 @@ Widget 更新涉及多个进程，任何一段都可能暂时不可用。我们�
 adb shell dumpsys appwidget
 ```
 
-输出适合确认实例归属、`updatePeriodMillis`、宿主和提供方状态；耗时分析它给不了，仍要与系统跟踪、应用日志以及 Launcher 行为对应。所以我们要为每次业务更新附带用户/实例/数据版本，在可控宿主记录收到与完成应用的标记。不可控的 Launcher 缺少回执时，报告里要写明只能观察到哪一层，API 返回时间就记作 API 返回时间，屏幕刷新时间只能来自宿主侧的观察。
+在 Android 17 输出的 `Widgets:` 一节，按 `id=` 找到实例，核对同一条记录下的 `provider=` 和 `host=`。如果 `host.callbacks=null`，说明抓取时服务没有这个宿主的回调。调度更新时若也处于这个状态，服务就不会向宿主投递这次通知。单凭事后的一次 `dumpsys`，还不能断定提交时宿主就没连上。[已验证: AppWidgetServiceImpl.java#dumpInternalLocked、dumpWidget、scheduleNotifyUpdateAppWidgetLocked@android-17.0.0_r1]
+
+`dumpsys` 还能查提供方的 `updatePeriodMillis`，但测不出更新耗时。我们在应用日志里记下用户、实例 ID 和数据版本，再对照系统跟踪。宿主可控时，分别记录收到快照和应用完成的时间；Launcher 没有回执时，报告里就写明能观察到哪一步，别把 API 返回时间记成屏幕刷新时间。
 
 
 ### 2. 建立可复现的更新实验
@@ -509,7 +528,7 @@ adb shell dumpsys appwidget
 
 | 现象 | 优先检查 |
 | --- | --- |
-| 更新调用成功，桌面没有变化 | 实例 ID、宿主连接、完整快照是否存在、数据版本是否被去重 |
+| 更新调用正常返回，桌面没有变化 | 对照当前用户下的绑定 ID 和宿主连接，再查完整快照是否存在、数据版本是否被去重 |
 | 局部更新第一次无效 | 该实例是否先收到过完整更新 |
 | 列表长时间显示旧数据 | 是否调用正确的集合刷新接口，`onDataSetChanged()` 是否完成快照替换 |
 | 调整尺寸时跳变 | 尺寸模式、布局变体数量、是否使用 `SizeMode.Exact` |
@@ -547,6 +566,10 @@ Glance 改善的是状态到界面描述的组织方式，最终仍要生成 `Re
 
 - [AppWidgetManager.java（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/appwidget/AppWidgetManager.java)
 - [AppWidgetServiceImpl.java（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/appwidget/java/com/android/server/appwidget/AppWidgetServiceImpl.java)
+- [Context.java：应用自身的权限查询（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/Context.java#7499)
+- [AppOpsManager.java：服务端使用的包名与 UID 校验（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/AppOpsManager.java#10494)
+- [PendingIntent.java：目标与可变性检查（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/PendingIntent.java#442)
+- [温杰Jay：Android 系统服务 22：权限系统怎样保护服务入口][2026-12-22-77209627-Android系统服务_22_权限系统怎.md]
 - [AppWidgetHost.java（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/appwidget/AppWidgetHost.java)
 - [AppWidgetHostView.java（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/appwidget/AppWidgetHostView.java)
 - [RemoteViews.java（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/widget/RemoteViews.java)
@@ -570,5 +593,7 @@ Glance 改善的是状态到界面描述的组织方式，最终仍要生成 `Re
 - [广播 ANR 的版本与优先级门槛](https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs)
 - [TransactionTooLargeException](https://developer.android.com/reference/android/os/TransactionTooLargeException)
 - [Chronometer时基](https://developer.android.com/reference/android/widget/Chronometer)：宿主本地计时。
+
+[2026-12-22-77209627-Android系统服务_22_权限系统怎.md]: https://juejin.cn/post/7720962766128070690
 
 升级 Android 或 Glance 后，要重新核对局部更新缓存、图像上限、集合适配器弃用状态、`GlanceAppWidget` 的会话执行方式和尺寸模式实现。
