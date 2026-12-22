@@ -214,7 +214,7 @@ last_consolidated_at: '2026-08-24'
 ### 先分清四层职责
 
 
-在 trace 里看到一次启动提示，紧接着几个 CPU 一起升频，能说是这次提示让它们升频的吗？先看各层能提供什么证据。这里的 governor 指 CPU 调频策略，HAL 连接系统与厂商实现。
+在 trace 里看到一次启动提示，紧接着几个 CPU 一起升频，我们很自然地会把它归因于这次提示。要确认这一点，先得弄清各层各自能给出什么依据。这里的 governor 指 CPU 调频策略，HAL 连接系统与厂商实现。
 
 | 层次 | 典型接口或组件 | 谁能直接使用 | 可确认的职责 |
 |---|---|---|---|
@@ -225,7 +225,7 @@ last_consolidated_at: '2026-08-24'
 
 表里几个组件先交代一下：cpufreq、devfreq 和 cpuidle 分别管理 CPU 频率、其他设备频率与 CPU 空闲状态，thermal 是内核温控子系统，DVFS（Dynamic Voltage and Frequency Scaling）配合负载调整电压和频率，PMIC（Power Management Integrated Circuit）是电源管理芯片。这四层相互牵连：每层都会改变下一层收到的输入或约束，再根据温度、性能和能耗结果继续调整。
 
-`IPower.aidl` 允许平台忽略某个 `Mode` 或 `Boost`。系统侧可用 `isModeSupported()`、`isBoostSupported()` 查询支持情况。看 `setBoost(type, durationMs)` 的调用记录时，注意区分两个值：`0` 表示预计时长未知，平台可自行选择超时；负值才表示取消之前的 Boost。即使传入正值，也不能据此断定硬件会维持高频这么久。
+`IPower.aidl` 允许平台忽略某个 `Mode` 或 `Boost`。系统侧可用 `isModeSupported()`、`isBoostSupported()` 查询支持情况。看 `setBoost(type, durationMs)` 的调用记录时，注意区分两个值：`0` 表示预计时长未知，平台可自行选择超时；负值才表示取消之前的 Boost。传入正值，也只是给出了预计时长；硬件是否真会维持高频这么久，还要在目标设备上确认。
 
 ### 冻结的 Power AIDL 契约
 
@@ -259,7 +259,7 @@ private boolean setPowerModeInternal(int mode, boolean enabled) {
 
 如果 AIDL 服务不可用，控制器还会尝试连接 HIDL（HAL Interface Definition Language，HAL 接口定义语言）服务。HIDL 从 Android 10 起弃用，Android 11 起支持用 AIDL 实现 HAL。Android 17 保留 HIDL 兼容路径。新开发的 Power HAL 应使用 AIDL，跨 `system` 和 `vendor` 分区通信时必须使用稳定版 AIDL。排查量产机时，要看设备实际连上了哪种服务，光看 Android 版本推不出来。
 
-普通应用通过 `PerformanceHintManager` 创建会话。`HintManagerService` 校验调用方的 UID（用户 ID）、TGID（进程 ID）和 TID（线程 ID），并跟踪进程状态和会话生命周期。Android 12 起，AIDL 的 NDK 后端支持 FMQ；具体到 Power HAL，`createHintSessionWithConfig()` 和 `getSessionChannel()` 从冻结的 v5 起提供。应用每周期报告一次，不代表每次都发起 Binder 调用：原生客户端可以合并多次报告，发送时先尝试 FMQ，未能通过 FMQ 发送时再调用 Binder 会话的 `reportActualWorkDuration2()`。
+普通应用通过 `PerformanceHintManager` 创建会话，`HintManagerService` 校验调用方的 UID（用户 ID）、TGID（进程 ID）和 TID（线程 ID），并跟踪进程状态和会话生命周期。至于报告走哪条通道，Android 12 起，AIDL 的 NDK 后端支持 FMQ；具体到 Power HAL，`createHintSessionWithConfig()` 和 `getSessionChannel()` 从冻结的 v5 起提供。应用每周期报告一次，Binder 调用却未必每周期都有一次：原生客户端可以合并多次报告，发送时先尝试 FMQ，未能通过 FMQ 发送时再调用 Binder 会话的 `reportActualWorkDuration2()`。
 
 <details>
 <summary>Mermaid 源码（保留供复查）</summary>
@@ -287,7 +287,7 @@ flowchart TD
 ### schedutil 的频率决策
 
 
-`schedutil` 是基于调度器负载的 CPU 调频策略。在 `android17-6.18-2026-06_r6` 中，读 `sugov_get_util()` 时要区分两个量：公平调度类（CFS/fair class）提供的利用率，以及 `sched_ext`（简称 SCX）提供的 CPU 性能目标。SCX 允许用运行在内核受限环境中的 BPF 程序定义调度策略。分析调频时，要先确认 BPF 调度器有没有接管普通任务。
+`schedutil` 是基于调度器负载的 CPU 调频策略。在 `android17-6.18-2026-06_r6` 中，读 `sugov_get_util()` 时我们要区分两个量：公平调度类（CFS/fair class）提供的利用率，以及 `sched_ext`（简称 SCX）提供的 CPU 性能目标。SCX 允许用运行在内核受限环境中的 BPF 程序定义调度策略。分析调频时，要先确认 BPF 调度器有没有接管普通任务。
 
 下面的节选展示 CFS 与 SCX 同时参与时的计算入口。
 
@@ -329,7 +329,7 @@ iowait boost 可以在任务等待 I/O 后唤醒时临时抬高利用率，uclam
 - OPP 表、热限频和总功耗预算的取值；
 - SCX 调度器是否启用，以及接管了哪些调度类。
 
-有读取权限时，在 `/sys/devices/system/cpu/cpufreq/policyX/` 下看 `related_cpus`、`scaling_driver`、`scaling_governor` 和 `scaling_min_freq` / `scaling_max_freq`。`scaling_cur_freq` 常常是驱动上次请求的频率。要看硬件反馈，可对照 `cpuinfo_cur_freq`；驱动无法获取实际频率时，这个节点可能不存在。再把频率表、空闲状态和温区读数与 trace 对齐，结合内核配置和设备树解释差异。[CPUFreq 的 sysfs 字段说明](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/pm/cpufreq.rst#220)
+有读取权限时，在 `/sys/devices/system/cpu/cpufreq/policyX/` 下看 `related_cpus`、`scaling_driver`、`scaling_governor` 和 `scaling_min_freq` / `scaling_max_freq`。`scaling_cur_freq` 常常是驱动上次请求的频率。要看硬件反馈，可对照 `cpuinfo_cur_freq`；这个节点依赖驱动读取实际频率，驱动读不到时它可能不存在。再把频率表、空闲状态和温区读数与 trace 对齐，结合内核配置和设备树解释差异。[CPUFreq 的 sysfs 字段说明](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/pm/cpufreq.rst#220)
 
 #### Android 厂商扩展钩子与异常恢复
 
@@ -368,7 +368,7 @@ SCX 遇到 BPF 错误、可运行任务长时间得不到执行（runnable task 
 
 `mediatek-cpufreq.c` 会协调 CPU 核心电压 Vproc、可选的 SRAM 电压 Vsram、CPU 时钟与 PLL（Phase-Locked Loop，锁相环）。regulator 是内核中的稳压器接口；升频和降频阶段要按电压约束安排顺序，切换 PLL 时还会使用稳定的中间时钟。另一条路径 `mediatek-cpufreq-hw.c` 从最多 32 项的硬件 LUT 建表，并包含 Energy Model（内核能耗模型）注册和软硬件混合 DVFS 变体支持。
 
-这两份驱动不能说明所有 Dimensity 产品都用同一个硬件预测器，也不能确定 Power HAL 经过哪些用户空间服务或固件。要判断设备有没有把可运行任务集中到较少的 CPU 上（task packing）、怎样选核和加速，还得看目标内核和跟踪记录，单凭 CorePilot 这个品牌名推不出来。
+所有 Dimensity 产品是否都用同一个硬件预测器、Power HAL 又经过哪些用户空间服务或固件，单凭这两份驱动还确认不了。要判断设备有没有把可运行任务集中到较少的 CPU 上（task packing）、怎样选核和加速，还得看目标内核和跟踪记录，单凭 CorePilot 这个品牌名推不出来。
 
 #### Samsung：ASV 与 TMU 的公开实现
 
@@ -424,7 +424,7 @@ try {
 
 这段代码要在执行 `renderOneFrame()` 的线程上创建会话，因为 `android.os.Process.myTid()` 取的是当前线程的 ID。示例假设可以访问 `Context`，`frameCount` 和渲染函数由业务提供。6 ms 只是这组线程的工作预算，不是整帧的周期。`createHintSession()` 要求传入本进程的线程 ID，参与线程应长期存活。数组为空或目标时长非正会抛出 `IllegalArgumentException`。设备不支持会话，或线程不属于应用时，可能返回 `null`，此时照常渲染。
 
-每个周期都应报告实际用时。`reportActualWorkDuration(long)` 只接受正数，所以示例跳过无效时差。预算变化时调用 `updateTargetWorkDuration()`。同一会话的调用要自行同步，`close()` 后就不能再使用它。
+每个周期都应报告实际用时。`reportActualWorkDuration(long)` 只接受正数，所以示例跳过无效时差。预算变化时调用 `updateTargetWorkDuration()`。同一会话的调用要自行同步，会话以 `close()` 收尾，之后这个会话对象就不再可用。
 
 > ⚠️ API 级别说明：`createHintSession()` 从 API 31 起可用，`SystemClock.uptimeNanos()` 到 API 35 才公开。为了兼容 API 31～34，示例在 `renderOneFrame()` 前后各调用一次 `System.nanoTime()`，用两次读数之差计算耗时。两种计时方法都以 uptime 为单调时间基准，不计入深度休眠时间。[来源：SystemClock API](https://developer.android.com/reference/android/os/SystemClock#uptimeNanos())
 
@@ -437,7 +437,7 @@ ADPF（Android Dynamic Performance Framework，Android 动态性能框架）提�
 
 图：thermal headroom 和 CPU/GPU headroom 的读数方向不同；设备阈值、查询间隔和计算窗口均需单独读取。
 
-`PowerManager.getThermalHeadroom(forecastSeconds)` 从 API 30 起可用，预测时间为 0 到 60 秒。名字里虽然有 headroom（热余量），它返回的却是归一化的热压力。有效读数非负，越高表示热压力越大。`1.0` 对应 `THERMAL_STATUS_SEVERE` 阈值，超过 `1.0` 后不能按数值直接推算更高的温控等级。`0.0` 也不对应某个固定温度或温控状态。
+`PowerManager.getThermalHeadroom(forecastSeconds)` 从 API 30 起可用，预测时间为 0 到 60 秒。名字里虽然有 headroom（热余量），它返回的却是归一化的热压力。有效读数非负，越高表示热压力越大。`1.0` 对应 `THERMAL_STATUS_SEVERE` 阈值，超过 `1.0` 后，读数升高只表示热压力更大，更高的温控等级按数值推算不出来。`0.0` 也不对应某个固定温度或温控状态。
 
 接口可能返回 `NaN`（Not a Number，表示当前没有有效数值），例如设备不支持或调用过快。首次调用后的几秒内，如果温度样本还不足以预测，系统会返回当前 headroom，暂不使用 `forecastSeconds` 指定的预测时间。AOSP 文档建议调用频率不超过约每秒一次；更频繁地读取慢变化传感器没有收益。我们把 headroom 与 `getCurrentThermalStatus()` 放在一起用，可以决定何时降低画质、减小批量任务或延后预取。
 
@@ -456,7 +456,7 @@ API 36 起，应用可调用 `SystemHealthManager` 的 `getCpuHeadroom(null)` �
 
 这几项查询在设备不支持时也会抛出 `UnsupportedOperationException`。轮询间隔过短可能拿到缓存值，计算窗口超出范围会抛出 `IllegalArgumentException`。指定 CPU 线程时，TID 必须属于本进程，且各线程的 CPU affinity（允许运行的 CPU 集合）必须相同，否则分别可能遇到 `SecurityException` 和 `IllegalStateException`。
 
-CPU/GPU headroom 主要反映近期负载。查询后可用容量还会变化，不能据此预测下一周期的性能。负载稀疏或不稳定时，读数可能不足以指导调整。我们要避免每次轮询都激进地增减工作量，以免产生振荡。[SystemHealthManager 源码说明（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java#76)
+CPU/GPU headroom 主要反映近期负载。查询后可用容量还会变化，这个读数只能作参考，下一周期的性能要另找依据预测。负载稀疏或不稳定时，读数可能不足以指导调整。我们要避免每次轮询都激进地增减工作量，以免产生振荡。[SystemHealthManager 源码说明（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/health/SystemHealthManager.java#76)
 
 #### 应用与调度策略的分工
 
@@ -477,7 +477,7 @@ sysfs 是 Linux 通过虚拟文件暴露内核设备和状态的接口。应用�
 
 #### Perfetto 的 Android power 数据源
 
-Perfetto 从 Android 10 起支持采集电池计数器和电源轨，两者都依赖设备的测量硬件。下面是 `android.power` 数据源配置片段，`battery_poll_ms` 指定轮询间隔，不能据此推断硬件多久更新一次读数。
+Perfetto 从 Android 10 起支持采集电池计数器和电源轨，两者都依赖设备的测量硬件。下面是 `android.power` 数据源配置片段，`battery_poll_ms` 指定轮询间隔，硬件多久更新一次读数则要另行确认。
 
 ```textproto
 data_sources {
@@ -522,7 +522,7 @@ sched_ext 的运行状态从两组 sysfs 节点读取：顶层节点描述全局
 | `/sys/kernel/sched_ext/root/ops` | 当前活动 BPF 调度器名称 |
 | `/sys/kernel/sched_ext/root/events` | 当前内核标签定义的选核回退、任务派发和绕过调度器等计数 |
 
-`root/` 只在调度器对象存在时创建，采集脚本要允许缺失。切换期间，`switch_all` 读的是 `scx_switching_all`，它和 `schedutil` 检查的 `scx_switched_all()` 并非同时更新。跨内核版本还要核对 `events` 的字段；[内核文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-ext.rst#357)明确说明，SCX 提供给 BPF 调度器的回调、常量和 `scx_bpf_` 函数没有稳定性保证。
+`root/` 只在调度器对象存在时创建，采集脚本要允许缺失。切换期间，`switch_all` 读的是 `scx_switching_all`，它和 `schedutil` 检查的 `scx_switched_all()` 先后更新，两个值可能对不上。跨内核版本还要核对 `events` 的字段；[内核文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-ext.rst#357)明确说明，SCX 提供给 BPF 调度器的回调、常量和 `scx_bpf_` 函数没有稳定性保证。
 
 配置固定后，我们按以下顺序缩小问题：
 
@@ -625,11 +625,11 @@ EnergyMeasurement[]        readEnergyMeter(in int[] channelIds);
 2. **组件能量**：`EnergyConsumer` / `EnergyConsumerResult` 记录自开机以来的累计能量与采集时间，也可附带 `EnergyConsumerAttribution[]` 做 UID 分摊。分摊数组是可选项，其总和不得超过该组件的累计能量。
 3. **计量通道**：`Channel` / `EnergyMeasurement` 记录采集时间 `timestampMs`、累计时长 `durationMs` 和累计能量。通道可能对应总线、采样电阻或电源 rail，名称与子系统字段由设备定义。
 
-能量字段的单位是微瓦秒（µW·s，数值上等于微焦耳）。两类能量结果的 `timestampMs` 使用从开机起计时且包含休眠时间的 `CLOCK_BOOTTIME`。`durationMs` 则表示通道累计能量覆盖了多长时间。查询时，空 ID 数组表示请求全部可用对象；某个对象暂时没有结果时，HAL 可以不返回该项。所以要按 ID 匹配两次结果，不能按数组下标相减。
+能量字段的单位是微瓦秒（µW·s，数值上等于微焦耳）。两类能量结果的 `timestampMs` 使用从开机起计时且包含休眠时间的 `CLOCK_BOOTTIME`。`durationMs` 则表示通道累计能量覆盖了多长时间。查询时，空 ID 数组表示请求全部可用对象；某个对象暂时没有结果时，HAL 可以不返回该项。所以两次结果要按 ID 配对后再相减，别依赖数组下标。
 
 #### AOSP 默认实现与真实设备
 
-AOSP 默认实现位于 `hardware/interfaces/power/stats/aidl/default/`。`main.cpp` 注册 3 条虚构 rail、2 个虚构状态提供者和 2 个虚构 EnergyConsumer，供接口联调与 VINTF（Vendor Interface，系统和厂商组件之间的兼容契约）验证。这些 fake 数据只服务于测试，真实设备的数据基线要另行确认。
+我们先看 AOSP 默认实现，它位于 `hardware/interfaces/power/stats/aidl/default/`。`main.cpp` 注册 3 条虚构 rail、2 个虚构状态提供者和 2 个虚构 EnergyConsumer，供接口联调与 VINTF（Vendor Interface，系统和厂商组件之间的兼容契约）验证。这些 fake 数据只服务于测试，真实设备的数据基线要另行确认。
 
 OEM 差异也从这里开始：
 
@@ -646,7 +646,7 @@ OEM 差异也从这里开始：
 
 `PowerStatsHALWrapper` 初始化时优先连接 AIDL 服务，连接不上才尝试 HIDL 1.0。走 HIDL 1.0 时，Framework 可以读取设备支持的 rail 能量和状态驻留。至于 EnergyConsumer，兼容封装对组件列表和能量结果这两项查询都返回空数组。即使连上了 PowerStats 服务，也要分别检查这三类数据是否可用。
 
-下面列出主要类名，便于在源码中定位。其中公开 Power Monitor 这一路使用服务自己的缓存，不经过 Logger 或日志文件。
+下面我们列出主要类名，便于在源码中定位。其中公开 Power Monitor 这一路使用服务自己的缓存，不经过 Logger 或日志文件。
 
 ```text
 vendor PowerStats HAL
@@ -663,9 +663,9 @@ vendor PowerStats HAL
 2. **公开 Power Monitor**：`SystemHealthManager` 通过 `PowerStatsService` 获取 Channel 或 EnergyConsumer 的读数。服务在内存中缓存读数，不读取 `PowerStatsLogger` 的文件。
 3. **StatsD 拉取**：`StatsPullAtomCallbackImpl` 从本地服务读取数据。通道列表非空时，向系统统计守护进程 StatsD 注册 `ON_DEVICE_POWER_MEASUREMENT`；电源实体列表非空时，注册 `SUBSYSTEM_SLEEP_STATE`。前者只上报 `durationMs == timestampMs` 的读数。因此，HAL 列出了某条 rail，StatsD 里也可能没有它的能量记录。
 
-`BatteryTrigger` 在系统报告的电池电量等级下降时记录状态驻留。`TimerTrigger` 启动时就会触发高频和低频记录，并安排下一次触发。默认周期分别是 2 分钟和 1 小时，启用相应开关后可由产品资源配置覆盖。定时器使用不唤醒设备的 `ELAPSED_REALTIME`，休眠期间到期的记录可能推迟到唤醒后。
+持久化日志这一路靠触发器安排记录时机。`BatteryTrigger` 在系统报告的电池电量等级下降时记录状态驻留。`TimerTrigger` 启动时就会触发高频和低频记录，并安排下一次触发；默认周期分别是 2 分钟和 1 小时，启用相应开关后可由产品资源配置覆盖。定时器使用不唤醒设备的 `ELAPSED_REALTIME`，休眠期间到期的记录可能推迟到唤醒后。
 
-两种定时记录都会写入 `model` 日志。高频记录还写入 `meter`，但保存组件能量时明确传入 `getProtoBytes(ecrNoAttribution, false)`，即使 HAL 返回了 UID 分摊，也不会写进去。低频记录传入 `true`，保留 HAL 实际提供的分摊。要判断设备能否按 UID 归因，不能只看一条高频记录。[PowerStatsLogger 的写入分支](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsLogger.java#83)
+两种定时记录都会写入 `model` 日志。高频记录还写入 `meter`，但保存组件能量时明确传入 `getProtoBytes(ecrNoAttribution, false)`，即使 HAL 返回了 UID 分摊，也不会写进去。低频记录传入 `true`，保留 HAL 实际提供的分摊。要判断设备能否按 UID 归因，单凭一条高频记录判断不了，要看保留分摊的低频记录。[PowerStatsLogger 的写入分支](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsLogger.java#83)
 
 持久化目录是设备加密存储中的 `/data/system_de/0/powerstats/`。下面是滚动日志的文件名前缀，`FileRotator` 还会在后面加上起始时间、连字符和归档时的结束时间：
 
@@ -673,7 +673,7 @@ vendor PowerStats HAL
 - `log.powerstats.model.0`
 - `log.powerstats.residency.0`
 
-`PowerStatsLogger` 初始化时保存 `currentTimeMillis() - SystemClock.elapsedRealtime()`，写文件前用这个偏移把时间戳换算为 Unix 时间，累计时长不加偏移。这个版本还不会在系统校时后更新偏移。如果采集期间调过系统时间，先核对时间基准，再与其他日志对齐。重启后如果对象元数据变了，Logger 会清理对应的旧日志。
+`PowerStatsLogger` 初始化时保存 `currentTimeMillis() - SystemClock.elapsedRealtime()`，写文件前用这个偏移把时间戳换算为 Unix 时间，累计时长不加偏移。这个版本还不会在系统校时后更新偏移。如果采集期间调过系统时间，我们先核对时间基准，再与其他日志对齐。重启后如果对象元数据变了，Logger 会清理对应的旧日志。
 
 `powerstats` Binder 服务即使在 HAL 初始化失败时也会发布。等到开机完成且 HAL 初始化成功，系统才启动 Logger。此后有 `DUMP` 权限的调用方可以用 `dumpsys powerstats` 查看当前对象与 Logger 状态。
 
@@ -695,22 +695,22 @@ vendor PowerStats HAL
 <!-- gracker-diagram: a202-13-monitor-cache-noise -->
 ![Power Monitor 的缓存与读数](../../assets/diagrams/ch19/a202-13-monitor-cache-noise.png)
 
-图：权限决定服务用哪个刷新阈值。普通应用可以读到能量和时间戳，不能直接读取粒度等级或 UID 分摊。
+图：权限决定服务用哪个刷新阈值。普通应用的读数只有能量和时间戳，粒度等级与 UID 分摊都不在公开范围内。
 
-API 35 起，`getSupportedPowerMonitors()` 异步返回两类对象：直接测量的 `POWER_MONITOR_TYPE_MEASUREMENT` 与直接测量或模型计算的 `POWER_MONITOR_TYPE_CONSUMER`。功能关闭或没有可用对象时，列表可以为空。应用应使用本次查询返回的对象，内部索引 `index` 在重启后不保证稳定。一个 consumer 可能由多条 rail 合成，也可能只占某条 rail 的一部分，别把两类读数直接相加。
+API 35 起，`getSupportedPowerMonitors()` 异步返回两类对象：直接测量的 `POWER_MONITOR_TYPE_MEASUREMENT` 与直接测量或模型计算的 `POWER_MONITOR_TYPE_CONSUMER`。功能关闭或没有可用对象时，列表可以为空。内部索引 `index` 在重启后不保证稳定，所以应用应使用本次查询返回的对象。读的时候还有一点要注意：一个 consumer 可能由多条 rail 合成，也可能只占某条 rail 的一部分，别把两类读数直接相加。
 
-Android 17 的 `ACCESS_FINE_POWER_MONITORS` 权限受 `android.permission.flags.fine_power_monitor_permission` 开关控制，保护级别为 `signature|privileged|development`，普通第三方应用通常拿不到。`PowerStatsService` 按调用方权限选取刷新阈值：
+在本篇基线中，`ACCESS_FINE_POWER_MONITORS` 权限受 `android.permission.flags.fine_power_monitor_permission` 开关控制，保护级别为 `signature|privileged|development`，普通第三方应用通常拿不到。`PowerStatsService` 按调用方权限选取刷新阈值：
 
 - 无该权限：20 秒，结果标为 `GRANULARITY_UNSPECIFIED`；
 - 有该权限：250 毫秒，结果标为 `GRANULARITY_FINE`。
 
-普通应用能不能在 20 秒内读到新值？有可能。看 [`ensurePowerMonitors()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java#605)：它对同一个 `states` 列表调用两次 `toArray()`。两个数组不同，但同一监视器对应的是同一个 `PowerMonitorState` 对象。细粒度调用刷新了这个对象，普通调用也能读到更新后的时间戳和累计值。
+普通应用在 20 秒内也可能读到新值，原因要看 [`ensurePowerMonitors()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java#605)：它对同一个 `states` 列表调用两次 `toArray()`。两个数组不同，但同一监视器对应的是同一个 `PowerMonitorState` 对象。细粒度调用刷新了这个对象，普通调用也能读到更新后的时间戳和累计值。
 
-服务看的是本次请求中最早的时间戳。它为 0 或距今超过相应阈值时，服务会尝试刷新整批请求。如果 HAL 没返回某一项，那一项可能仍是旧值。20 秒和 250 毫秒都不是硬件采样周期，也不保证每次过期后都能取到新样本。
+服务看的是本次请求中最早的时间戳。它为 0 或距今超过相应阈值时，服务会尝试刷新整批请求。如果 HAL 没返回某一项，那一项可能仍是旧值。20 秒和 250 毫秒只是服务的刷新阈值，硬件采样周期要另行确认，每次过期后也未必能取到新样本。
 
 两种权限下，只有前后两次累计值都可用，服务才按调用方 UID 对返回能量加随机扰动。首次取得有效读数时没有前值，直接返回当前值。扰动用的随机样本会复用到下次刷新。这里的 UID 用于选择扰动样本，和 `EnergyConsumerAttribution[]` 里的耗能归属无关。公开结果以 µW·s 记录开机以来的累计能量，包括电池供电和外接电源期间的能量，重启后重新累计。
 
-`PowerMonitorReadings.getGranularity()` 和两项 `GRANULARITY_*` 常量是隐藏的 `@SystemApi`。普通应用应对同一个监视器同时读取 [`getConsumedEnergy(monitor)` 和 `getTimestampMillis(monitor)`](https://developer.android.com/reference/android/os/PowerMonitorReadings)。能量为 `ENERGY_UNAVAILABLE`、时间戳为 0 或两次时间戳没有递增时，跳过这个窗口。比如任务前后两次回调拿到同一时间戳，只能说明没有两个可供差分的采样点，不能把这次任务记成零耗电。
+`PowerMonitorReadings.getGranularity()` 和两项 `GRANULARITY_*` 常量是隐藏的 `@SystemApi`。这时我们应对同一个监视器同时读取 [`getConsumedEnergy(monitor)` 和 `getTimestampMillis(monitor)`](https://developer.android.com/reference/android/os/PowerMonitorReadings)。能量为 `ENERGY_UNAVAILABLE`、时间戳为 0 或两次时间戳没有递增时，跳过这个窗口。比如任务前后两次回调拿到同一时间戳，只说明此时没有两个可供差分的采样点，这和零耗电是两回事。
 
 ### 能力分级与部署
 
@@ -737,7 +737,7 @@ Android 17 的 `ACCESS_FINE_POWER_MONITORS` 权限受 `android.permission.flags.
 2. **使用累计值差分**：同一对象的结束累计值减去开始累计值，得到的是两个采样点之间的能量。只有窗口与任务对齐，才适合比较任务能量。若计数器下降，先排查重启、HAL 复位、回绕或对象映射变化，不把负差值计入结果。
 3. **区分时间戳**：原始能量结果使用 `CLOCK_BOOTTIME`，公开监视器使用 `elapsedRealtime()` 时间基准，两者都包含休眠时间。Logger 的落盘数据已转换为 Unix 时间。先对齐时间轴，不要直接拿回调到达时间或渲染线程的 `System.nanoTime()` 当作能量采样时间。
 4. **对齐实验窗口**：保持工作负载、屏幕状态、电量区间、温度和网络条件一致。平均功率可用能量差除以同一窗口的时长计算。
-5. **单独标注 UID 分摊**：先确认采集路径是否保留分摊，再看 HAL 是否提供。公开监视器和高频 `model` 记录都不带分摊，不能据此判断某个应用没有耗电。
+5. **单独标注 UID 分摊**：先确认采集路径是否保留分摊，再看 HAL 是否提供。公开监视器和高频 `model` 记录都不带分摊，从这两路数据里判断不出某个应用有没有耗电。
 6. **用外部仪器校验**：片上 rail 可能漏掉屏幕、射频或 PMIC 转换损耗。跨设备总能量结论应同时给出外部功耗仪或电池侧测量的校验结果。
 7. **记录来源**：写明机型、软件构建指纹、内核版本、HAL 路径、对象清单、采样时长和权限。使用 Power Monitor 时记录读数时间戳，能访问系统接口时再记粒度等级。
 
