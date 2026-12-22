@@ -132,7 +132,7 @@ consolidated_from:
 
 # 大内存与多进程策略
 
-批量导入时报 `OutOfMemoryError`，先看异常消息。分配 Java 大数组失败，要看 GC 后堆里还留着哪些对象。如果消息里写着 `pthread_create` 失败，[ART 创建 Java 线程时也会抛出这个异常](https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/thread.cc#1047)，这时得查线程数和进程里还能不能映射出一段连续地址。给应用开了 `largeHeap`，线程栈也不会因此多出地址空间。把导入任务拆到独立进程，又得算上新进程的内存、启动和通信开销。
+批量导入时报 `OutOfMemoryError`，我们先看异常消息。分配 Java 大数组失败，要看 GC 后堆里还留着哪些对象。如果消息里写着 `pthread_create` 失败，[ART 创建 Java 线程时也会抛出这个异常](https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/thread.cc#1047)，这时要查的就是线程数，以及进程里是否还映射得出一段连续地址。给应用开了 `largeHeap`，线程栈也不会因此多出地址空间。把导入任务拆到独立进程，又得算上新进程的内存、启动和通信开销。
 
 > 源码基线：Android 17 / API 37，AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`，设备可能使用其他内核分支。
 
@@ -217,20 +217,22 @@ fun readHeapPolicyInputs(context: Context): HeapPolicyInputs? {
 
 ## 多进程内存隔离与共享
 
-Android 默认让同一应用的组件共用一个 Linux 进程和一个主线程。组件可以在清单中用 `android:process` 指定其他进程。跨进程通信（IPC）常通过 Binder 完成，参数和返回值用 `Parcel` 传递。以绑定服务为例，`Service.onBind()` 在服务进程的主线程执行；客户端直接调用同进程的本地 Binder 方法时，方法在调用线程执行。跨进程调用则通常由服务端 Binder 线程池处理，同一个方法可能被并发调用。详见 [1.1 Android 分层架构、进程模型与线程协作](../../part1-fundamentals/ch01-architecture/01-android-architecture-process-threading.md)。
+拆进程的收益是隔离，代价是每个进程各有一套运行时，进程之间常靠 Binder 通信。决定拆之前，我们先把进程模型和通信方式对一遍。Android 默认让同一应用的组件共用一个 Linux 进程和一个主线程；要让某个组件搬到别的进程，在清单里用 `android:process` 指定即可。搬过去以后，跨进程通信（IPC）常通过 Binder 完成，参数和返回值用 `Parcel` 传递。以绑定服务为例，`Service.onBind()` 在服务进程的主线程执行；客户端直接调用同进程的本地 Binder 方法时，方法在调用线程执行，而跨进程调用通常由服务端 Binder 线程池处理，同一个方法可能被并发调用。进程模型和线程协作的细节见 [1.1 Android 分层架构、进程模型与线程协作](../../part1-fundamentals/ch01-architecture/01-android-architecture-process-threading.md)。
 
-把图片编辑、插件运行时或批处理服务放进独立进程，可以隔离地址空间，缩小崩溃的影响范围。进程退出时，它的 Java 堆、原生堆、线程栈、JIT 缓存和文件映射随之释放；其他进程还在用的共享页仍可能驻留。组件停止不等于进程退出，Android 还会根据组件状态、进程间依赖和系统资源决定何时回收进程。
+隔离落到具体模块上，就是把图片编辑、插件运行时或批处理服务放进独立进程，这样可以隔离地址空间，缩小崩溃的影响范围。进程退出时，它的 Java 堆、原生堆、线程栈、JIT 缓存和文件映射随之释放；其他进程还在用的共享页仍可能驻留。这里要分清：组件停止和进程退出是两回事，Android 还会根据组件状态、进程间依赖和系统资源决定何时回收进程。
 
-任务完成后先保存结果、关闭句柄。通过启动方式运行的 `Service` 在没有待处理任务后应调用 `stopSelf()`，或由调用方用 `stopService()` 停止；绑定的客户端用完要解除绑定。两种方式同时使用时，只做一项还不够。从 Android 13 起，[缓存进程可能只得到很少的执行时间，甚至完全不能执行](https://developer.android.com/guide/components/activities/process-lifecycle)。别等进程进入缓存状态再写结果，也别靠主动杀进程清理资源。
+任务结束后，组件这一侧要主动收尾：先保存结果、关闭句柄。通过启动方式运行的 `Service` 在没有待处理任务后应调用 `stopSelf()`，或由调用方用 `stopService()` 停止；绑定的客户端用完要解除绑定。两种方式同时使用时，两项都要做。从 Android 13 起，[缓存进程可能只得到很少的执行时间，甚至一点也得不到](https://developer.android.com/guide/components/activities/process-lifecycle)，所以结果要在进程进入缓存状态之前写完，清理资源也别靠主动杀进程。
 
-拆成多个进程，应用总内存并不会自动变少。每个应用进程都有自己的 ART 运行时、类加载器（`ClassLoader`）、线程、Binder 线程池和原生内存分配器状态。两个进程如果都初始化了同一套业务缓存，也要付两份内存成本。`.so`、`.dex` 与 Android 框架的只读代码页可以共享；写时复制产生的私有脏页、应用新建的普通 Java 对象、线程栈和多数原生分配则归各进程所有。估算多个进程的驻留成本时，共享页按 PSS 分摊，私有页全额计入当前进程。RSS 计算较快，但直接相加会重复计算共享页。
+拆开之后，应用总内存并不会自动变少。每个应用进程都有自己的 ART 运行时、类加载器（`ClassLoader`）、线程、Binder 线程池和原生内存分配器状态；两个进程如果都初始化了同一套业务缓存，也要付两份内存成本。能共享的是 `.so`、`.dex` 与 Android 框架的只读代码页；写时复制产生的私有脏页、应用新建的普通 Java 对象、线程栈和多数原生分配则归各进程所有。
+
+估算多个进程的驻留成本时，我们按 PSS 把共享页分摊，私有页全额计入当前进程。RSS 计算较快，但直接相加会重复计算共享页。
 
 <!-- gracker-diagram: a257-03-multiprocess-pages -->
 ![多进程的私有成本与共享页](../../assets/diagrams/ch23/a257-03-multiprocess-pages.png)
 
 图：私有内存分别付费，共享页按 PSS 分摊。多个进程 RSS 直接相加会重复计算共享页。
 
-适合拆进程的模块通常有这些特征：
+照这样算完成本，适合拆出去的模块通常有下面这些特征：
 
 - 峰值高且生命周期清楚：任务完成后没有继续活跃的组件或绑定关系，系统可以将该进程转为缓存进程（`cached process`，没有用户可感知工作、可按需回收）。
 - 需要隔离崩溃：原生代码崩溃、WebView 渲染进程异常或插件崩溃，不该连带终止主进程。
@@ -239,24 +241,26 @@ Android 默认让同一应用的组件共用一个 Linux 进程和一个主线�
 
 反过来，这几类模块拆出去容易吃亏：高频小调用、强共享内存状态、需要大量 Java 对象跨进程传输、每次都要同步 UI 状态。硬拆的结果，往往是把内存问题换成 Binder 成本、序列化成本和一致性问题。
 
-比如拆分批量导入，主进程只负责调度并保留少量状态。服务按任务 ID 读取输入，将产物写入文件或数据库，Binder 只返回状态和结果引用。官方文档把每个进程的 Binder 事务缓冲区描述为 1 MB，r1 的 [libbinder](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/binder/ProcessState.cpp#48) 实际映射大小为 1 MiB 减去两个系统页。所有进行中的事务还要共享这块空间。即使单次参数不大，并发时也可能触发 `TransactionTooLargeException`，不能把 1 MB 当作单次 `Parcel` 的安全配额。
+拿批量导入举例，我们让主进程只负责调度并保留少量状态，服务按任务 ID 读取输入，把产物写入文件或数据库，Binder 只返回状态和结果引用。Binder 这条通道的容量有限：官方文档把每个进程的 Binder 事务缓冲区描述为 1 MB，r1 的 [libbinder](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/binder/ProcessState.cpp#48) 实际映射大小为 1 MiB 减去两个系统页，所有进行中的事务还要共享这块空间。所以即使单次参数不大，并发时也可能触发 `TransactionTooLargeException`；单次 `Parcel` 的配额要在 1 MB 以下给并发的事务留出余量。
 
 请求参数和返回值都可能超出事务缓冲区。抛出 [`TransactionTooLargeException`](https://developer.android.com/reference/android/os/TransactionTooLargeException) 时，请求可能没有送达，也可能服务已经执行、只是响应回传失败，客户端分不清这两种情况，必须按部分失败处理。所以前面的任务 ID 要同时用于查询执行结果和去重，让重试保持幂等，避免重复导入或写入。
 
-大数组和 Bitmap 可以放在文件或共享内存中，通过 `ContentProvider` 提供的 URI、`ParcelFileDescriptor` 或 `SharedMemory` 传递引用。双方要约定访问权限、并发读写和关闭时机。以 [SharedMemory](https://developer.android.com/reference/android/os/SharedMemory)（API 27 起）为例，`close()` 只关闭文件描述符，已有映射仍有效。确认没有线程再用缓冲区或它的副本后，才能调用 `SharedMemory.unmap()`，解除映射后不能再访问它。传句柄省了 `Parcel` 里的数据量，数据本身仍有内存和 I/O 成本。
+大数组和 Bitmap 则可以放在文件或共享内存中，通过 `ContentProvider` 提供的 URI、`ParcelFileDescriptor` 或 `SharedMemory` 传递引用。双方要约定访问权限、并发读写和关闭时机。以 [SharedMemory](https://developer.android.com/reference/android/os/SharedMemory)（API 27 起）为例，`close()` 只关闭文件描述符，已有映射仍有效；确认没有线程再用缓冲区或它的副本后，才能调用 `SharedMemory.unmap()`，映射一旦解除，这块缓冲区就不可访问了。传句柄省了 `Parcel` 里的数据量，数据本身仍有内存和 I/O 成本。
 
 <!-- gracker-diagram: a257-04-ipc-task-boundary -->
 ![任务进程以小消息和资源句柄协作](../../assets/diagrams/ch23/a257-04-ipc-task-boundary.png)
 
 图：大数据通过文件或共享内存通道传递，Binder 保留小消息；组件停止后，进程回收时机仍由系统决定。
 
-WebView 要单独统计。从 Android 8.0（API 26）起，WebView 可在多进程模式下使用与应用进程隔离的沙箱渲染进程。同一应用进程中的多个 WebView 可能共享渲染进程，该渲染进程不会与其他应用进程共享。把承载 WebView 的 `Activity` 放入应用自定义进程，只会再增加一个应用进程，合并或替代不了 WebView 渲染进程。
+WebView 的进程关系要单独说，测量时也要单独统计。从 Android 8.0（API 26）起，WebView 可在多进程模式下使用与应用进程隔离的沙箱渲染进程。同一应用进程中的多个 WebView 可能共享渲染进程，该渲染进程不会与其他应用进程共享。把承载 WebView 的 `Activity` 放入应用自定义进程，只会再增加一个应用进程，合并或替代不了 WebView 渲染进程。
 
-如果主进程和自定义进程都要创建 WebView，先检查数据目录。官方建议尽量让同一个应用进程承载所有 WebView。确实要用多个宿主进程时，只有一个能用默认目录，其余进程必须在创建首个 WebView 或调用任何其他 `android.webkit` 方法之前，调用 [`WebView.setDataDirectorySuffix()`](https://developer.android.com/reference/android/webkit/WebView#setDataDirectorySuffix(java.lang.String))（API 28 起）。各进程的后缀要唯一，不能含路径分隔符。WebView 初始化后再设置会抛出 `IllegalStateException`。不同目录也不会自动共享登录 Cookie。
+如果主进程和自定义进程都要创建 WebView，先检查数据目录。官方建议尽量让同一个应用进程承载所有 WebView。确实要用多个宿主进程时，只有一个能用默认目录，其余进程必须在创建首个 WebView 或调用任何其他 `android.webkit` 方法之前，调用 [`WebView.setDataDirectorySuffix()`](https://developer.android.com/reference/android/webkit/WebView#setDataDirectorySuffix(java.lang.String))（API 28 起）。各进程的后缀要唯一，并避开路径分隔符。WebView 初始化后再设置会抛出 `IllegalStateException`。不同目录也不会自动共享登录 Cookie。
 
 API 29 起，`WebView.getWebViewRenderProcess()` 可以获取渲染进程句柄。必须在创建该 WebView 的线程调用，非多进程模式下返回 `null`。测量时分开记主进程、WebView 宿主进程、渲染进程和 GPU 使用量。主进程本身就是宿主时，别重复计数。
 
-API 26 起，[`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail)) 会逐个通知受影响的 WebView。每次只清理回调传入的实例：在创建它的线程上将它从视图树移除，调用 `destroy()`，清除引用。需要继续显示网页时再新建 WebView，原实例不能复用。每个受影响的实例都要处理退出并返回 `true`，否则渲染进程崩溃会导致宿主崩溃，渲染进程被系统终止也会连带终止宿主。即使是主动调用 `WebViewRenderProcess.terminate()`（API 29 起），也要处理所有共用该渲染进程的实例；渲染进程尚未启动或已经终止时，调用不起作用。
+渲染进程退出时，API 26 起的 [`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail)) 会逐个通知受影响的 WebView。每次只清理回调传入的实例：在创建它的线程上将它从视图树移除，调用 `destroy()`，清除引用；需要继续显示网页时再新建 WebView，原实例就丢弃。
+
+每个受影响的实例都要处理退出并返回 `true`，否则渲染进程崩溃会导致宿主崩溃，渲染进程被系统终止也会连带终止宿主。即使是主动调用 `WebViewRenderProcess.terminate()`（API 29 起），也要处理所有共用该渲染进程的实例；渲染进程尚未启动或已经终止时，调用不起作用。
 
 <!-- gracker-diagram: a257-05-webview-processes -->
 ![WebView 宿主与沙箱渲染进程](../../assets/diagrams/ch23/a257-05-webview-processes.png)
@@ -305,11 +309,11 @@ else
 fi
 ```
 
-同一进程的两份输出怎么对？先看字段。r1 的 `dumpsys meminfo` 在 `App Summary` 里用 [`Debug.MemoryInfo.getTotalPss()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Debug.java#425) 汇总 `TOTAL PSS`，其中已经加上了可用的 `SwapPss`，别再加一次 `TOTAL SWAP PSS`。内核的 [`smaps_rollup`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst#617) 则把驻留页的 `Pss` 和换出页的 `SwapPss` 分列。不同系统版本的输出也可能不同。前后对比要固定设备、版本、场景和采样工具，不要把两边的数字混进同一条时间序列。
+同一进程的两份输出，我们先对字段。r1 的 `dumpsys meminfo` 在 `App Summary` 里用 [`Debug.MemoryInfo.getTotalPss()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Debug.java#425) 汇总 `TOTAL PSS`，其中已经加上了可用的 `SwapPss`，所以 `TOTAL SWAP PSS` 那一行不必再加一次。内核的 [`smaps_rollup`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst#617) 则把驻留页的 `Pss` 和换出页的 `SwapPss` 分列。不同系统版本的输出也可能不同。前后对比要固定设备、版本、场景和采样工具，两边的数字各自记成一条时间序列。
 
-### 把 Play 技术质量线纳入发布预算
+### Play 技术质量线与发布预算
 
-在 Play Console 里看到最近 28 天的内存摘要，能直接拿来判断发布风险吗？不能。Android vitals 详情页默认展示 28 天的滚动摘要，也能切到 7 天。Play 评估门槛时看的是滚动 7 天内**每天的第 90 百分位数（P90）**。P90 描述内存样本的分布，不能解读成「90% 的用户或会话达标」。
+在 Play Console 里看到最近 28 天的内存摘要时，发布风险要按 Play 评估门槛的方式来看。Android vitals 详情页默认展示 28 天的滚动摘要，也能切到 7 天；Play 评估门槛时看的是滚动 7 天内**每天的第 90 百分位数（P90）**。P90 描述的是内存样本的分布，「90% 的用户或会话达标」是对它的误读。
 
 Google Play 在 [2026 年 8 月 26 日的公告](https://android-developers.googleblog.com/2026/08/app-quality-memory-optimization-secure-onboarding.html)中提出了内存要求。[原帮助页](https://support.google.com/googleplay/android-developer/answer/17492799)已提示即将停用，具体要求移到了 [Memory Usage Optimization 预览页](https://support.google.com/googleplay/android-developer/answer/18852573)。截至 2026 年 12 月 22 日，预览页列出的生效日期是 2027 年 2 月 15 日，适用范围是手机和平板上的应用和游戏，覆盖有数据的全部应用版本。超限可能影响应用在 Google Play 上的曝光和发布。
 
@@ -329,7 +333,7 @@ Google Play 在 [2026 年 8 月 26 日的公告](https://android-developers.goog
 
 Bitmap 门槛按进程状态分别评估，应用和游戏通用，不分 RAM 档。Foreground 只供诊断；User-perceived services 和 Background 的每日 P90 门槛都是 200 MB，Cached 是 400 MB。比如上表的 Cached 列全是「-」，但缓存进程仍有 Bitmap 门槛。发现大图长期驻留，先查 UI 隐藏后图片缓存是否缩减、页面销毁后还有谁持有 Bitmap。
 
-排查时，先在 Play Console 或 Google Play Developer Reporting API 里按应用版本、系统版本、进程状态和 RAM 档缩小范围。Android vitals 按单个进程的 `oom_score_adj` 分组，不能拿整个 UID 的状态代替。再用 `dumpsys meminfo`、Perfetto、堆转储与 `/proc` 在本机复现。Play 的门槛既不是 ART 的 `memoryClass`，也不能当作 Android 17 `am memory-limiter manual` 的参数；本机 PSS 低于表中数值同样不能证明达标。
+排查时，我们先在 Play Console 或 Google Play Developer Reporting API 里按应用版本、系统版本、进程状态和 RAM 档缩小范围。Android vitals 按单个进程的 `oom_score_adj` 分组，所以筛选要落到单个进程这一级。范围缩小之后，再用 `dumpsys meminfo`、Perfetto、堆转储与 `/proc` 在本机复现。Play 的门槛、ART 的 `memoryClass` 和 Android 17 `am memory-limiter manual` 的参数各是各的数字，要分开看；单凭本机 PSS 低于表中数值，也判断不了是否达标。
 
 <!-- gracker-diagram: a257-07-metric-boundaries -->
 ![三种内存观察入口](../../assets/diagrams/ch23/a257-07-metric-boundaries.png)
@@ -347,7 +351,7 @@ Bitmap 门槛按进程状态分别评估，应用和游戏通用，不分 RAM �
 
 这张表的重点，是给每个进程指定可观测的输入和明确的释放时机。缺了这两项，单个“内存上限”既说不清是哪类分配在增长，也判断不了任务完成后有没有回收可重建资源。
 
-### 用进程状态信号释放可重建资源
+### 进程状态信号与可重建资源
 
 释放资源时，`onTrimMemory()` 的实现应关注 `TRIM_MEMORY_UI_HIDDEN` 与 `TRIM_MEMORY_BACKGROUND`。前者表示进程原先显示的 UI 已不可见，后者表示进程进入按最近使用顺序维护的后台 LRU 列表；两者描述的都是状态变化，而不是连续的系统内存压力等级。其余等级已经不在投递范围内：从 Android 14（API 34）开始，系统不再投递 `TRIM_MEMORY_RUNNING_*`、`TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE`，这些常量在 Android 15（API 35）废弃。低内存设备还要通过 `ActivityManager.isLowRamDevice()` 选择更小的资源规格。
 
@@ -374,7 +378,7 @@ override fun onTrimMemory(level: Int) {
 
 图：示例使用两个 >= 分支；收到 40 时两者都会执行，因此释放职责应明确且可重复调用。
 
-### 把线程数纳入虚拟地址预算
+### 线程数与虚拟地址预算
 
 线程栈会占用虚拟地址，实际驻留的页才计入 RSS/PSS。以 ART 创建的 Java 线程为例，`Thread::CreateNativeThread()` 调用 `FixStackSize()`，先把零值请求换成运行时默认值，加上兼容空间，再按构建条件和 `PTHREAD_STACK_MIN` 检查最小值。随后才加上栈溢出检查所需的预留空间，向上按页对齐。ART 通过 `pthread_attr_setstacksize()` 把这个值交给 `pthread_create()`。[Bionic 分配线程映射](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/pthread_create.cpp#226)时还要考虑保护页等开销。直接用线程数乘以代码里请求的栈大小，既算不准地址占用，也算不出 RSS。
 
@@ -390,7 +394,7 @@ override fun onTrimMemory(level: Int) {
 
 cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个 `PROCESS_STATE_CACHED_*` 状态映射为 `Limits(LIMIT_IS_IGNORED, LIMIT_IS_DISABLED)`。原生监控开启时，前一个值表示跳过 `memory.high` 的更新；后一个值只有在交换空间监控也开启时，才会将 `memory.swap.max` 写成 `max`。所以进入 cached 时，别想当然地认为两个值都会重新套用 `not-visible` 配置。我们复现状态切换问题时，要在有权限的测试设备上记录切换前后的 cgroup 值。对应代码见 [`MemoryLimiter.java` 第 574–607 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#574)、[原生层第 461–492 行](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#461)与[监控开关分支](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#841)。
 
-这套限制独立于 ART `memoryClass`、`largeHeap` 和 lmkd。r1 的 `memoryLimiterEnable` 控制 Java 控制器能否启用，`memoryLimiterTrigger` 控制原生监控和限制写入，`memoryLimiterSwap` 控制交换空间上限的写入。查询 `status` 时要一起看 `enabled`、`limits`、`monitoring`、`killing` 和 `ignored`。默认策略还会检查 PID、UID 和包名豁免名单，不能看到 `enabled` 就认定某个进程已经受限。
+这套限制独立于 ART `memoryClass`、`largeHeap` 和 lmkd。r1 的 `memoryLimiterEnable` 控制 Java 控制器能否启用，`memoryLimiterTrigger` 控制原生监控和限制写入，`memoryLimiterSwap` 控制交换空间上限的写入。查询 `status` 时要一起看 `enabled`、`limits`、`monitoring`、`killing` 和 `ignored`。默认策略还会检查 PID、UID 和包名豁免名单，所以看到 `enabled` 之后，某个进程是否已经受限还要单独核对。
 
 看到进程的 `memory.events` 里 `high` 计数增加，能断定它会被终止吗？r1 的原生层收到这个事件后，会给 `memory.high` 留出额外余量，转而轮询这个进程的 `AnonSwap`：
 
@@ -398,7 +402,7 @@ cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个
 
 `anon` 统计匿名映射，`shmem` 包括 tmpfs、共享内存段和共享匿名映射等，`memory.swap.current` 是该 cgroup 当前使用的交换空间。超过 `memory.high` 会促使内核回收页面并限制分配速度，本身不会触发内核 OOM killer。`memory.swap.max` 才是交换空间的硬上限。
 
-当内存和交换空间监控都开启、两项配置都是正数时，[`setLimits()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#489) 把 `memHigh + swapMax` 存为组合阈值。只有轮询时上面的用量**大于**这个阈值，[`testAnonSwap()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#535) 才判定超限。不要用临时加过余量的 `memory.high` 读数反推阈值，也不能用 PSS、RSS 或 Java 堆大小代替这项用量。
+当内存和交换空间监控都开启、两项配置都是正数时，[`setLimits()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#489) 把 `memHigh + swapMax` 存为组合阈值。只有轮询时上面的用量**大于**这个阈值，[`testAnonSwap()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp#535) 才判定超限。反推阈值时，临时加过余量的 `memory.high` 读数派不上用场，直接看 `memHigh + swapMax` 的配置值；这项用量以 `AnonSwap` 的分项为准，PSS、RSS 或 Java 堆大小和它是不同的量。
 
 确认 `AnonSwap` 超限后，r1 请求把当前进程的 `memory.high` 和 `memory.swap.max` 恢复为 `max`，实际写入仍受监控开关控制。相关剖析功能标志都开启、系统能取得包名时，控制器会发送 [`TRIGGER_TYPE_ANOMALY`](https://developer.android.com/reference/android/os/ProfilingTrigger#TRIGGER_TYPE_ANOMALY)（API 37）。产物因异常类型而异；同一 UID 下多个包都注册该触发器时，部分异常可能没有产物。
 
@@ -413,7 +417,9 @@ cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个
 
 对 `android-17.0.0_r1`，检查 `getReason() == ApplicationExitInfo.REASON_OTHER`，再看 [`getDescription()`](https://developer.android.com/reference/android/app/ApplicationExitInfo#getDescription()) 是否包含 `MemoryLimiter:AnonSwap`。只看 `REASON_OTHER` 不足以归因。描述可能为 `null`，格式也不保证跨设备、跨版本稳定；其他构建要先核对对应版本的退出原因定义。
 
-把退出时间和进程状态、操作步骤、内存采样对齐，有剖析文件时再一起看。`getPss()` 和 `getRss()` 是最后一次采样值，单位 kB，没采到时为零。`getTraceInputStream()` 可能返回 `null`，也可能指向先前的 ANR，不能把它当作异常剖析文件的获取接口。即使确认是 `MemoryLimiter` 终止了进程，也只能说明组合用量超限。大图处理、端侧模型推理、WebView 或音视频处理的短时峰值都可能触发限制，判断泄漏还要查任务结束后哪些对象仍被持有。
+把退出时间和进程状态、操作步骤、内存采样对齐，有剖析文件时再一起看。`getPss()` 和 `getRss()` 是最后一次采样值，单位 kB，没采到时为零。`getTraceInputStream()` 可能返回 `null`，也可能指向先前的 ANR，取异常剖析文件时别指望它。
+
+即使确认是 `MemoryLimiter` 终止了进程，也只能说明组合用量超限。大图处理、端侧模型推理、WebView 或音视频处理的短时峰值都可能触发限制，判断泄漏还要查任务结束后哪些对象仍被持有。
 
 > **版本警告**：Android 17 r1 的 `am memory-limiter manual` 按 MiB 解释整数。命令帮助写的是 `manual <PID> <PERCENT|none>`，把数字解释为总 RAM 的 1–99%。但 `ActivityManagerShellCommand` 只把数字解析为 `int`，`MemoryLimiter.setManualLimit(..., limitInMB)` 再乘以 `1024²` 换算成字节。控制器用同一个值请求设置 `memory.high` 和 `memory.swap.max`，实际写入仍受监控开关控制。
 >
@@ -426,7 +432,7 @@ cached 状态在 r1 中有单独的分支：`initializeMemoryLimits()` 将四个
 
 图：r1 实际按 MiB 转换数字；none 的负值进入 native 忽略范围，默认策略是否恢复并未得到验证。
 
-只在专用测试设备上做故障注入。先执行 `adb shell am memory-limiter status`，核对默认配置、监控及终止开关。r1 会跳过被 `ignored` 命中的 UID 的配置消息，手动设限也走这条路径。若目标 UID 被忽略、监控未启用或无法确认命令单位，先停止测试。`ignore all` 影响整台设备，不要拿它处理单个应用的回归问题。
+只在专用测试设备上做故障注入。先执行 `adb shell am memory-limiter status`，核对默认配置、监控及终止开关。r1 会跳过被 `ignored` 命中的 UID 的配置消息，手动设限也走这条路径。若目标 UID 被忽略、监控未启用，或者拿不准命令单位，先停止测试。`ignore all` 影响整台设备，不要拿它处理单个应用的回归问题。
 
 启动当前用户的 `com.example.app:editor`，确认设备上没有其他用户运行同名进程。把测试所需的正整数 MiB 值设为环境变量 `TEST_LIMIT_MIB`，再用 Bash 执行：
 
@@ -440,7 +446,7 @@ else
 fi
 ```
 
-`status` 展示全局开关、默认配置与统计，不能证明手工值已经写入目标 PID。配置消息异步处理，进程状态切换到另一组限制时还可能覆盖手工值。在有权限的测试设备上，先核对该 PID 的 `memory.high` 和 `memory.swap.max`，再复现操作，记录状态变化、`memory.events`、`memory.stat`、`memory.swap.current` 和系统日志。若进程重启，别再用旧 PID 继续采样。
+`status` 展示全局开关、默认配置与统计，手工值是否已经写入目标 PID，要核对该 PID 的 `memory.high` 和 `memory.swap.max` 才知道。配置消息异步处理，进程状态切换到另一组限制时还可能覆盖手工值。所以在有权限的测试设备上先核对这两个文件，再复现操作，记录状态变化、`memory.events`、`memory.stat`、`memory.swap.current` 和系统日志。若进程重启，采样要换成新 PID。
 
 保存诊断数据后再单独执行 `adb shell am force-stop --user current com.example.app`。这会停止当前用户下整个测试包，不只停止 `:editor`。重新启动应用和编辑任务，按新 PID 核对默认策略。这样既不依赖 r1 的 `none`，也不会把主动停止误当成超限退出。
 
