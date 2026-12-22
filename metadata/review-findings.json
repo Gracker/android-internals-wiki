@@ -28329,6 +28329,106 @@
       "summary": "扩展 heap 列表时间窗后可能仍找不到对应的崩溃样本",
       "type": "cli-usage",
       "updated_at": "2026-12-22T08:36:37.728779+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/19-app-widget-performance.md",
+      "close_note": "已核对 AppWidgetManager.java:842-904 与 AppWidgetServiceImpl.java:3134-3148,3267-3306,6614-6636,6771-6773，分别说明两重载、遮罩、延迟回调和重连，图中区分 Host 分派与 HostView 接收。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-100557-4ee16acd",
+      "created_at": "2026-12-22T10:12:53.413608+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-100557-4ee16acd",
+      "details": "区分单 ID 和数组重载的文档承诺、r1 的统一实现、资料遮罩及旧集合延迟回调；核实宿主重连条件。",
+      "id": "finding-c9abb67608e7",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-100557-20261222-100557-4ee16acd-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "AppWidgetServiceImpl.java#scheduleNotifyUpdateAppWidgetLocked"
+      ],
+      "status": "verified",
+      "summary": "局部更新把合并缓存等同于宿主实际收到的内容",
+      "type": "cache-contract",
+      "updated_at": "2026-12-22T10:24:27.082090+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/19-app-widget-performance.md",
+      "close_note": "已核对 AppWidgetManager.java:686-736,1001-1028、RemoteViewsService.java:132-168 与 RemoteViews.java:1357-1376,10414-10442。区分配置未完成、容量截断和空项标记导致的动作异常，并给出日志入口。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-100557-4ee16acd",
+      "created_at": "2026-12-22T10:12:53.491022+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-100557-4ee16acd",
+      "details": "核对首次配置跳过、集合预算、空项标志的传递和应用阶段异常，给出区分这几条路径的观察点。",
+      "id": "finding-4a415527517a",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-100557-20261222-100557-4ee16acd-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "RemoteViews.java#SetRemoteCollectionItemListAdapterAction.apply"
+      ],
+      "status": "verified",
+      "summary": "旧集合转换把空项和超限都解释成尾部缺项",
+      "type": "collection-conversion",
+      "updated_at": "2026-12-22T10:24:27.159873+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/19-app-widget-performance.md",
+      "close_note": "已按官方换图建议改为完整提交；对照 r1 服务 3152-3179、3851-3866 和 RemoteViews.java:6821-6848，解释合计预算、普通位图强制上限、缓存清空及 dumpsys 缺行，区分 Binder 失败。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-100557-4ee16acd",
+      "created_at": "2026-12-22T10:12:53.568416+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-100557-4ee16acd",
+      "details": "核对官方换图指引、合计预算和 r1 强制检查的区别，区分 dumpsys 输出、异常和 Binder 部分失败。",
+      "id": "finding-bb3ab1bab5c8",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-100557-20261222-100557-4ee16acd-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "AppWidgetServiceImpl.java#ensureWidgetViewsMemoryLimitLocked"
+      ],
+      "status": "verified",
+      "summary": "局部换图示例缺少完整更新建议和合计内存告警边界",
+      "type": "image-budget",
+      "updated_at": "2026-12-22T10:24:27.237221+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/19-app-widget-performance.md",
+      "close_note": "已核对 Glance 1.2.0 LazyListTranslator.kt:72-101、GlanceRemoteViewsService.kt:217-263、AppWidgetUtils.kt:71-99、GlanceAppWidget.kt:196-229，明确 API 31 与 32–37 的差别、尺寸回退和错误恢复。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-100557-4ee16acd",
+      "created_at": "2026-12-22T10:12:53.645364+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-100557-4ee16acd",
+      "details": "核对 1.2.0 子项翻译、平台适配器分支、Exact 缺尺寸回退和会话错误处理。",
+      "id": "finding-174c1b6dc567",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-100557-20261222-100557-4ee16acd-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "glance-appwidget-1.2.0-sources.jar#GlanceRemoteViewsService.kt"
+      ],
+      "status": "verified",
+      "summary": "Glance 列表交付粒度、API 31 分支和尺寸回退未说明",
+      "type": "glance-delivery",
+      "updated_at": "2026-12-22T10:24:27.313447+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/19-app-widget-performance.md",
+      "close_note": "已核对官方 ANR 超时表、AlarmManager.java:1439-1472、AlarmManagerService.java:1880-1904,2877-2937 与精确闹钟指南，补齐标志、冷启动、异步收尾和监听器生命周期、授权限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261222-100557-4ee16acd",
+      "created_at": "2026-12-22T10:12:53.722787+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261222-100557-4ee16acd",
+      "details": "区分广播标志和进程前后台，核对 API 37 监听器的可用性、组件退出与冻结、PendingIntent 的授权和撤销。",
+      "id": "finding-0a677f15cde8",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-22-100557-20261222-100557-4ee16acd-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "AlarmManager.java#setExactAndAllowWhileIdle"
+      ],
+      "status": "verified",
+      "summary": "广播超时缺少优先级判断入口，精确闹钟权限和生命周期条件不完整",
+      "type": "scheduling-lifecycle",
+      "updated_at": "2026-12-22T10:24:27.395522+08:00"
     }
   ],
   "schema_version": 1
