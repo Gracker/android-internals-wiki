@@ -116,13 +116,15 @@ last_rework_at: '2026-08-15T22:34:03+08:00'
 
 > 源码基线：AOSP `android-17.0.0_r1`；平台语义以 Android 17 / API 37 为准；AGP 的 Instrumentation API 固定在 9.3.3，以覆盖本页用到的 `POST_COMPILATION_CLASSES`。
 
-AGP（Android Gradle Plugin）把 Android 模块接入 Gradle 构建流程。[AGP 9.3 兼容表](https://developer.android.com/build/releases/agp-9-3-0-release-notes)列出的最高 API 级别是 37，最低要求是 Gradle 9.5.0 和 JDK 17。升级时要查目标版本的兼容表。选稳定版也别只读 Google Maven 的 `release` 标签：2026 年 12 月 23 日查到的 [版本列表](https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/maven-metadata.xml)里，最新的无预览后缀版本是 9.5.3，`release` 却指向 9.7.0-alpha01。
+AGP（Android Gradle Plugin）把 Android 模块接入 Gradle 构建流程。[AGP 9.3 兼容表](https://developer.android.com/build/releases/agp-9-3-0-release-notes)列出的最高 API 级别是 37，最低要求是 Gradle 9.5.0 和 JDK 17；升级时，我们按目标版本的兼容表来。选稳定版时，我们直接看 Google Maven 的 [版本列表](https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/maven-metadata.xml)：2026 年 12 月 23 日查到，最新的无预览后缀版本是 9.5.3，`release` 标签指向的却是 9.7.0-alpha01。
 
-在 Android 17 上，App 构建期的 visitor 只能改写进入当前构建且落在插桩范围内的 class。应用模块可以把依赖库纳入范围，但我们只处理验证过的库版本和调用点。设备上的 Android framework（随系统镜像发布的 Java/Kotlin 框架代码）和 ART（`Android Runtime`，负责执行 DEX 并管理应用运行）都不在这些输入里。
+App 构建期的 visitor 能改写的，是进入当前构建且落在插桩范围内的 class。应用模块可以把依赖库纳入范围，我们仍然只处理验证过的库版本和调用点。设备上的 Android framework（随系统镜像发布的 Java/Kotlin 框架代码）和 ART（`Android Runtime`，负责执行 DEX 并管理应用运行）都来自系统镜像，在这份构建输入之外。
 
-性能问题的因果关系要靠运行时数据推导。我们排查时能用的数据，仍然来自公开 Trace API、Perfetto（系统级跟踪的采集与分析工具）、JankStats、网络库接口和业务指标。
+所以性能问题的因果关系要靠运行时数据推导。我们排查时能用的数据，仍然来自公开 Trace API、Perfetto（系统级跟踪的采集与分析工具）、JankStats、网络库接口和业务指标。
 
 ## 先确定插桩边界
+
+动手之前，我们先把一套可维护的插桩监控方案拆开看：选择规则、字节码变换、运行时桥接、验证与发布各管一段职责，也各有典型的出错方式。这张表也是后面各节的路线图。
 
 | 层级 | 责任 | 常见错误 |
 |---|---|---|
@@ -131,16 +133,16 @@ AGP（Android Gradle Plugin）把 Android 模块接入 Gradle 构建流程。[AG
 | 运行时桥接 | 采样、限流、隐私处理并写入 Trace/APM | 在热路径分配对象、同步 I/O 或递归调用 |
 | 验证与发布 | 校验 class、D8/R8 产物、运行时 trace 和成本 | 只看编译成功，没有检查优化后产物 |
 
-variant 指由构建类型、产品风味等配置组合出的构建变体。表里的 frame 指 [stack map frame](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html#jvms-4.7.4)，记录特定字节码位置上局部变量和操作数栈的验证类型，供 JVM verifier（字节码验证器）核对。运行时每次调用方法创建的栈帧（stack frame）是另一个概念。
+表里有几个词先约定一下。variant 指由构建类型、产品风味等配置组合出的构建变体。frame 指 [stack map frame](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html#jvms-4.7.4)，记录特定字节码位置上局部变量和操作数栈的验证类型，供 JVM verifier（字节码验证器）核对；运行时每次调用方法创建的栈帧（stack frame）则是另一个概念。
 
 表里还有两个监控侧的词：APM（Application Performance Monitoring）指应用性能监控；热路径指调用频繁的代码路径，少量额外工作也可能累积成明显开销。
 
-业务代码里没手写埋点，编译出的 class 也已经变了。构建多花多少时间、哪些调用会走到新增指令，还得看插桩范围和优化后的产物。是否启用、覆盖哪些方法、容许多少成本，我们都以当前工程的测量结果为准。
+业务代码里没有手写埋点，编译出的 class 照样已经变了：构建多花多少时间、哪些调用会走到新增指令，要看插桩范围和优化后的产物。所以是否启用、覆盖哪些方法、容许多少成本，我们都以当前工程的测量结果为准。
 
 
 ## ASM Core API 与 Tree API
 
-ASM 是一个直接读写 JVM class 的字节码库。Core API 采用 visitor（访问器）回调：`ClassVisitor` 接收类级结构，`MethodVisitor` 依次接收方法指令；它适合局部、流式的变换，通常无需把整个类的表示保存在内存中。
+字节码变换这一层，我们靠 ASM 来做。ASM 是一个直接读写 JVM class 的字节码库：Core API 采用 visitor（访问器）回调，`ClassVisitor` 接收类级结构，`MethodVisitor` 依次接收方法指令，它适合局部、流式的变换，通常无需把整个类的表示保存在内存中。
 
 Tree API 走另一条路：把类读入 `ClassNode`，方法指令保存在 `InsnList`。需要多次遍历同一方法、重排较长指令序列或分析控制流时，它更容易编写，代价是更多内存和对象分配。
 
@@ -148,32 +150,32 @@ Tree API 走另一条路：把类读入 `ClassNode`，方法指令保存在 `Ins
 
 - 入口、出口、调用点替换等局部操作优先使用 Core API。
 - 需要查看一个方法的完整指令、异常表和跳转关系时考虑 Tree API。
-- 需要全程序调用图、跨类数据流或统一改写 jar 时，逐 class 的 Instrumentation API 看不到这么宽的视野，应通过 AGP Scoped Artifacts（按当前模块或连同依赖取得整组构建产物的 API）注册独立 task。
+- 需要全程序调用图、跨类数据流或统一改写 jar 时，视野已经超出单个 class，我们改用 AGP Scoped Artifacts（按当前模块或连同依赖取得整组构建产物的 API）注册独立 task。
 
 ### ASM 在构建流程中的位置
 
-以 Kotlin 为例，[KSP](https://kotlinlang.org/docs/ksp-overview.html)（Kotlin Symbol Processing）让处理器读取程序符号，生成源码、资源等文件。Kotlin 编译器把原有源码和生成的 Kotlin 源码一起编译。使用 Compose 时，Compose Compiler 也参与编译。AGP 的 ASM visitor 处理的是编译后的 JVM `.class`，看不到 KSP 的源码模型。
+把 ASM 放回构建流程里看。以 Kotlin 为例，[KSP](https://kotlinlang.org/docs/ksp-overview.html)（Kotlin Symbol Processing）让处理器读取程序符号，生成源码、资源等文件；Kotlin 编译器再把原有源码和生成的 Kotlin 源码一起编译，使用 Compose 时 Compose Compiler 也参与进来。AGP 的 ASM visitor 处理的是编译后的 JVM `.class`，KSP 那一步生成的源码到这里已经编译成了 class，visitor 手里只有字节码。
 
-后续构建会按需做 desugar（把较新的 Java 字节码特性转换成旧 Android 版本可执行的形式）。[D8](https://developer.android.com/tools/d8) 把 JVM 字节码转换成 DEX；开启代码压缩的构建由 [R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization) 按配置做压缩、优化和混淆，输出 DEX。
+再往后，构建会按需做 desugar（把较新的 Java 字节码特性转换成旧 Android 版本可执行的形式）；然后 [D8](https://developer.android.com/tools/d8) 把 JVM 字节码转换成 DEX，开启代码压缩的构建则由 [R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization) 按配置做压缩、优化和混淆，同样输出 DEX。
 
 
 ## AGP 9.3.3 的插桩入口
 
-我们通过 Instrumentation API 给 variant 注册一次 factory，AGP 再逐个 class 筛选和创建 ASM visitor。这个过程支持增量处理，不同依赖也可以并行插桩。[`ClassContext.loadClassData()`](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/instrumentation/ClassContext) 在当前类的运行时 classpath 中查询类信息，找不到时返回 `null`。
+我们通过 Instrumentation API 给 variant 注册一次 factory，AGP 再逐个 class 筛选和创建 ASM visitor；这个过程支持增量处理，不同依赖也可以并行插桩。查询类信息用 [`ClassContext.loadClassData()`](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/instrumentation/ClassContext)，它在当前类的运行时 classpath 中查询，查不到时返回 `null`。
 
-写多个 visitor 时要分清两份输入。`ClassContext` 保存插桩前的静态信息；前一个 visitor 改了父类或接口，后一个 visitor 从 `ClassContext` 查到的仍是原来的继承关系。要看上游传下来的类声明，检查 `ClassVisitor.visit()` 收到的 `superName` 和 `interfaces`。
+写多个 visitor 时，我们要分清两份输入：`ClassContext` 保存的是插桩前的静态信息，前一个 visitor 改了父类或接口，后一个 visitor 从 `ClassContext` 查到的仍是原来的继承关系。所以要看上游传下来的类声明，得检查 `ClassVisitor.visit()` 收到的 `superName` 和 `interfaces`。
 
 ### Transform API 已被移除
 
-旧的 `com.android.build.api.transform.Transform` 在 AGP 7.2 被废弃，并从 AGP 8.0 移除。[AGP API 更新说明](https://developer.android.com/build/releases/gradle-plugin-api-updates)还列出了两处容易混淆的废弃入口：从 7.2 起，直接挂在 `Component` 上的 `transformClassesWith()` 和 `setAsmFramesComputationMode()` 也已废弃。迁移时按任务选接口：
+旧的 `com.android.build.api.transform.Transform` 在 AGP 7.2 被废弃，并从 AGP 8.0 移除。[AGP API 更新说明](https://developer.android.com/build/releases/gradle-plugin-api-updates)还列出了两处容易混淆的废弃入口：从 7.2 起，直接挂在 `Component` 上的 `transformClassesWith()` 和 `setAsmFramesComputationMode()` 也已废弃。迁移时，我们按任务选接口：
 
 - 独立处理每个 class：使用 `variant.instrumentation.transformClassesWith()`。
 - 读取或变换整组 class：从 AGP 7.4 起可用 `variant.artifacts.forScope()` 和 [`ScopedArtifact.CLASSES`](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/artifact/ScopedArtifact.CLASSES)。`CLASSES` 包含用户变换，不含 JaCoCo 插桩。全量变换的构建成本较高，建议按构建类型显式开启。
-- 在编译后生成新 class 且还要读取已编译 class：用只读的 [`ScopedArtifact.POST_COMPILATION_CLASSES`](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/artifact/ScopedArtifact.POST_COMPILATION_CLASSES) 作输入，把生成目录追加到 `ScopedArtifact.CLASSES`，避免读写同一个产物形成循环依赖。追加或变换 `CLASSES` 不会更新这份只读视图。`POST_COMPILATION_CLASSES` 在 9.3.3 才加入且标有 `@Incubating`，使用它的插件应固定 AGP 版本并保留升级集成测试。
+- 在编译后生成新 class 且还要读取已编译 class：用只读的 [`ScopedArtifact.POST_COMPILATION_CLASSES`](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/artifact/ScopedArtifact.POST_COMPILATION_CLASSES) 作输入，把生成目录追加到 `ScopedArtifact.CLASSES`，避免读写同一个产物形成循环依赖。追加或变换 `CLASSES` 时，这份只读视图保持原样。`POST_COMPILATION_CLASSES` 在 9.3.3 才加入且标有 `@Incubating`，使用它的插件应固定 AGP 版本并保留升级集成测试。
 
 ### 注册 AsmClassVisitorFactory
 
-下面的 Kotlin 代码把 factory（为每个 class 创建 visitor 的工厂）注册到应用模块的 release variant，并让 AGP 为修改或新增的方法重算 stack map frame 和最大栈深度。示例使用 `PROJECT`，只处理当前 Android 模块的 class。
+下面的 Kotlin 代码把 factory（为每个 class 创建 visitor 的工厂）注册到应用模块的 release variant，并让 AGP 为修改或新增的方法重算 stack map frame 和最大栈深度。示例使用 `PROJECT`，处理范围是当前 Android 模块的 class。
 
 ```kotlin
 import com.android.build.api.instrumentation.FramesComputationMode
@@ -208,18 +210,18 @@ class TraceInstrumentationPlugin : Plugin<Project> {
 }
 ```
 
-这段代码只展示注册关系；工程上应把包前缀和启用 variant 暴露为插件扩展，避免把示例值复制到多个模块。
+这段代码只展示注册关系；到了工程里，我们把包前缀和启用 variant 暴露为插件扩展，免得把示例值复制到多个模块。
 
-`InstrumentationScope` 决定 visitor 处理哪些 class。应用和测试模块可选择 `PROJECT` 或 `ALL`；Android library 的注册范围仅限本项目 class。`ALL` 会处理传递依赖，可能重复修改已插桩库，也会把第三方版本差异纳入兼容范围，所以默认从 `PROJECT` 起步，确有处理传递依赖的需求时再评估 `ALL`。
+`InstrumentationScope` 决定 visitor 处理哪些 class。应用和测试模块可选择 `PROJECT` 或 `ALL`；Android library 的注册范围仅限本项目 class。`ALL` 会处理传递依赖，可能重复修改已插桩库，也会把第三方版本差异纳入兼容范围，所以我们默认从 `PROJECT` 起步，确有处理传递依赖的需求时再评估 `ALL`。
 
-[`COPY_FRAMES`](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/instrumentation/FramesComputationMode) 是默认模式，沿用原有 frame 和最大栈深度，适合只加注解或自行维护这些值的 visitor。给方法增加异常处理分支时，用示例中的 `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`。如果改动继承关系后，两个类的最近公共父类也变了，就要按变换后的类层次计算。`COMPUTE_FRAMES_FOR_ALL_CLASSES` 会为此额外做一遍非增量的全类计算，构建成本较高。
+frame 计算模式跟着变换类型选。[`COPY_FRAMES`](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/instrumentation/FramesComputationMode) 是默认模式，沿用原有 frame 和最大栈深度，适合只加注解或自行维护这些值的 visitor；给方法增加异常处理分支时，用示例中的 `COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS`。如果改动继承关系后，两个类的最近公共父类也变了，就要按变换后的类层次计算，这时用 `COMPUTE_FRAMES_FOR_ALL_CLASSES`，它会为此额外做一遍非增量的全类计算，构建成本较高。
 
 
 ### Factory 回调的异步约束
 
-[`AsmClassVisitorFactory` 的 8.6 文档](https://developer.android.com/reference/tools/gradle-api/8.6/com/android/build/api/instrumentation/AsmClassVisitorFactory)和 [9.3 文档](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/instrumentation/AsmClassVisitorFactory)都要求 `isInstrumentable()` 和 `createClassVisitor()` 能处理异步调用。factory 要写成有无参构造器的抽象类，留给 AGP 注入 `parameters` 和 `instrumentationContext`。返回的 visitor 必须把回调传给 `nextClassVisitor`；决定不改时，直接返回 `nextClassVisitor`。
+写 factory 前，我们先看它的调用契约：[`AsmClassVisitorFactory` 的 8.6 文档](https://developer.android.com/reference/tools/gradle-api/8.6/com/android/build/api/instrumentation/AsmClassVisitorFactory)和 [9.3 文档](https://developer.android.com/reference/tools/gradle-api/9.3/com/android/build/api/instrumentation/AsmClassVisitorFactory)都要求 `isInstrumentable()` 和 `createClassVisitor()` 能处理异步调用。factory 要写成有无参构造器的抽象类，留给 AGP 注入 `parameters` 和 `instrumentationContext`；返回的 visitor 要把回调传给 `nextClassVisitor`，决定不改时直接返回 `nextClassVisitor`。
 
-不同 class 的回调还可能并发发生。所以 factory 要保持无共享状态：可变全局集合、回调里读写共享文件都避开，需要全局统计时放到独立的可缓存任务里做。
+不同 class 的回调还可能并发发生，所以 factory 要保持无共享状态：可变全局集合、回调里读写共享文件都避开；需要全局统计时，我们放到独立的可缓存任务里做。
 
 下面的代码用于声明可缓存的输入参数、过滤生成类，并把 AGP 提供的 ASM API 版本交给 visitor。
 
@@ -266,26 +268,26 @@ abstract class TraceClassVisitorFactory :
 }
 ```
 
-ASM 的库版本和 visitor 构造器的 `api` 参数要分开看。[上游发布的 9.11.1](https://asm.ow2.io/versions.html)（2026 年 10 月 17 日）是库版本。示例把 `instrumentationContext.apiVersion.get()` 传给 visitor，使用 AGP 提供的 ASM API 级别，避免插件要求的级别高于构建环境支持的范围。
+ASM 的库版本和 visitor 构造器的 `api` 参数要分开看：[上游发布的 9.11.1](https://asm.ow2.io/versions.html)（2026 年 10 月 17 日）是库版本；示例把 `instrumentationContext.apiVersion.get()` 传给 visitor，用的是 AGP 提供的 ASM API 级别，这样插件要求的级别就落在构建环境支持的范围之内。
 
-`ClassData.className` 使用点分隔的全限定类名，过滤逻辑据此匹配。除了包前缀，还要覆盖 `R` 的内部类，并按工程情况排除生成代码、Data Binding、Hilt、Compose synthetic（编译器合成的方法或类）以及监控 SDK 自身。
+`ClassData.className` 使用点分隔的全限定类名，过滤逻辑据此匹配。除了包前缀，我们还要覆盖 `R` 的内部类，并按工程情况排除生成代码、Data Binding、Hilt、Compose synthetic（编译器合成的方法或类）以及监控 SDK 自身。
 
-把参数写成 `Property`、`ListProperty` 或 `RegularFileProperty`，Gradle 还不知道它是不是任务输入。像 `packagePrefixes` 这样的值用 `@get:Input` 标记；需要读取单个配置文件的内容时，用 `@get:InputFile` 声明文件输入。如果回调直接读取未声明的 YAML 或 JSON，改了规则后 Gradle 仍可能判定任务已是最新，或从 [build cache](https://docs.gradle.org/9.5.0/userguide/build_cache.html)（跨构建复用任务输出的缓存）取回按旧规则插桩的 class。
+参数写成 `Property`、`ListProperty` 或 `RegularFileProperty` 之后，我们还得向 Gradle 声明它算不算任务输入：像 `packagePrefixes` 这样的值用 `@get:Input` 标记，需要读取单个配置文件的内容时，用 `@get:InputFile` 声明文件输入。原因就在后面：回调如果直接读取未声明的 YAML 或 JSON，改了规则后 Gradle 仍可能判定任务已是最新，或从 [build cache](https://docs.gradle.org/9.5.0/userguide/build_cache.html)（跨构建复用任务输出的缓存）取回按旧规则插桩的 class。
 
 
 ## 方法 trace 的控制流
 
 ### 显式退出与隐式退出
 
-给方法加 trace，能不能在每条返回指令和 `ATHROW` 前插入 `Trace.endSection()`？先看正常返回：`RETURN` 只用于无返回值的方法，带返回值的还要覆盖 `IRETURN`、`LRETURN`、`FRETURN`、`DRETURN` 和 `ARETURN`。
+给方法加 trace，能否在每条返回指令和 `ATHROW` 前插入 `Trace.endSection()`？先看正常返回：`RETURN` 只用于无返回值的方法，带返回值的还要覆盖 `IRETURN`、`LRETURN`、`FRETURN`、`DRETURN` 和 `ARETURN`。
 
-异常有两种容易判断错的情况。当前方法执行了 `ATHROW`，自己的 `catch` 可能就把异常接住了。这时结束 section 会把后面的处理时间漏掉，等方法返回又会多调一次 `endSection()`。反过来，`repository.load()` 抛出的异常如果没人接，当前方法会从调用点退出，字节码里可能连一条 `ATHROW` 都没有。漏掉的 `endSection()` 会让同线程后续的嵌套记录错位。
+异常有两种容易判断错的情况。一种是当前方法执行了 `ATHROW`，自己的 `catch` 却可能先把异常接住了：这时结束 section 会把后面的处理时间漏掉，等方法返回又会多调一次 `endSection()`。另一种反过来，`repository.load()` 抛出的异常没人接，当前方法会从调用点退出，字节码里可能连一条 `ATHROW` 都没有，漏掉的 `endSection()` 会让同线程后续的嵌套记录错位。
 
-[JVM 按异常表顺序查找处理块](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-2.html#jvms-2.10)。我们保留原来的 `catch` 和 `finally`，在表尾追加 catch-all handler（捕获所有传播到方法边界的 `Throwable` 的异常处理块）。正常返回前调用 `endSection()`；只有逃出方法的异常才由这个 handler 调用 `endSection()` 后原样抛出。
+[JVM 按异常表顺序查找处理块](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-2.html#jvms-2.10)，我们就利用这个顺序：保留原来的 `catch` 和 `finally`，在表尾追加 catch-all handler（捕获所有传播到方法边界的 `Throwable` 的异常处理块）。正常返回前调用 `endSection()`；只有逃出方法的异常才由这个 handler 调用 `endSection()` 后原样抛出。
 
-构造器涉及未初始化的 `this` 和 `this()`/`super()` 构造链。`AdviceAdapter` 能帮我们在实例初始化后找入口，但缺少 stack map frame 时，它对字节码形态有额外假设，`onMethodEnter()` 可能漏调或位置不对。给方法加异常处理块时，还要保留原异常表的优先级，并在访问相关 label 之前调用 `visitTryCatchBlock()`。
+构造器要单独对待：它涉及未初始化的 `this` 和 `this()`/`super()` 构造链。`AdviceAdapter` 能帮我们在实例初始化后找入口，但缺少 stack map frame 时，它对字节码形态有额外假设，`onMethodEnter()` 可能漏调或位置不对。所以给方法加异常处理块时，我们还要保留原异常表的优先级，并在访问相关 label 之前调用 `visitTryCatchBlock()`。
 
-示例用 `MethodNode` 缓冲一个方法的指令和异常表，追加 catch-all 后再按 ASM 要求的顺序输出，代价是这棵方法树占用的内存。示例跳过 abstract、native、synthetic 方法、实例构造器 `<init>` 和类初始化方法 `<clinit>`，并写入运行时反射不可见的版本标记，供同一规则再次处理时识别。
+示例用 `MethodNode` 缓冲一个方法的指令和异常表，追加 catch-all 后再按 ASM 要求的顺序输出，代价是这棵方法树占用的内存。它跳过 abstract、native、synthetic 方法、实例构造器 `<init>` 和类初始化方法 `<clinit>`，并写入运行时反射不可见的版本标记，供同一规则再次处理时识别。
 
 <!-- gracker-diagram: a297-05-normal-return-and-propagating-exception -->
 ![先保留原 catch/finally，最后的 catch-all 才清理逃逸异常](../../assets/diagrams/ch26/a297-05-normal-return-and-propagating-exception.png)
@@ -424,9 +426,9 @@ private fun String.takeUtf16Safely(maxCodeUnits: Int): String {
 }
 ```
 
-这里假定 Trace 调用本身不出错。注意 `bodyStart` 放在 `beginSection()` 之后，正常返回前插入的 `endSection()` 仍在保护区内。如果这个调用抛出异常，原来的处理块或新增的 catch-all 也可能接到它。新增异常分支后还要让 AGP 重算 frame。
+回看这段代码：这里假定 Trace 调用本身不出错；`bodyStart` 放在 `beginSection()` 之后，正常返回前插入的 `endSection()` 仍在保护区内，如果这个调用抛出异常，原来的处理块或新增的 catch-all 也可能接到它。新增异常分支后，还要让 AGP 重算 frame。
 
-生产环境的桥接层则必须独立隔离自身故障：诊断代码出错时，业务原本的返回或异常也要原样通过。另外，同步方法自动获取 monitor 发生在方法体之前，本例的 section 也不包含那段锁等待。
+生产环境的桥接层则必须独立隔离自身故障：诊断代码出错时，业务原本的返回或异常也要原样通过。另外，同步方法自动获取 monitor 发生在方法体之前，那段锁等待在本例的 section 之外。
 
 
 到了生产环境，visitor 还要按注解、大小、访问标志和业务规则缩小范围。示例里的 V1 标记只保证同一规则的重复处理；规则升级时，我们要从未插桩的输入重新构建，或者明确拒绝旧标记，免得新旧标记叠在一起。
@@ -453,16 +455,16 @@ tag 截断和 UTF-16 代理对需要专门测试：短哈希仍可能和别的�
 - 采样：运行时桥接可按会话、场景或设备分群启用，begin/end 配对在任何分群下都保持成立；
 - 预算：用本项目的 clean build、增量 build、APK/Dex 和基准测试建立门禁。
 
-注解只用于构建期筛选时，Kotlin 用 [`@Retention(AnnotationRetention.BINARY)`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.annotation/-annotation-retention/)，Java 用 `@Retention(RetentionPolicy.CLASS)`。ASM 在 R8 之前就能从 class 读到这些注解。
+注解只用于构建期筛选时，我们在 Kotlin 侧用 [`@Retention(AnnotationRetention.BINARY)`](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.annotation/-annotation-retention/)，Java 侧用 `@Retention(RetentionPolicy.CLASS)`；ASM 在 R8 之前就能从 class 读到这些注解。
 
-如果运行时还要通过反射读取方法注解，先把保留策略设为 `RUNTIME`，再按 [R8 的方法注解示例](https://developer.android.com/topic/performance/app-optimization/keep-rule-examples)检查 `RuntimeVisibleAnnotations` 属性、注解类型和被反射访问的方法是否保留。只加 `-keepattributes` 不能让 `BINARY` 注解变得对反射可见。
+如果运行时还要通过反射读取方法注解，先把保留策略设为 `RUNTIME`，再按 [R8 的方法注解示例](https://developer.android.com/topic/performance/app-optimization/keep-rule-examples)检查 `RuntimeVisibleAnnotations` 属性、注解类型和被反射访问的方法是否保留。单加 `-keepattributes`，`BINARY` 注解对反射依然不可见。
 
 ## 与 R8 的关系
 
 AGP Instrumentation 产生的 class 会继续进入 D8/R8。我们按 R8 看见桥接代码的方式分三类：
 
 - 注入的是直接方法调用：R8 能从调用关系找到桥接类，通常无需为整包添加 `-keep`。
-- 桥接类通过反射或 JNI（Java/Kotlin 与原生 C/C++ 代码互调的接口）按名称查找：R8 从普通调用图里找不到这些目标，这一类要配精确的 keep 规则。
+- 桥接类通过反射或 JNI（Java/Kotlin 与原生 C/C++ 代码互调的接口）按名称查找：这些目标在 R8 的普通调用图之外，这一类要配精确的 keep 规则。
 - 监控要求与源码方法一一对应：R8 的内联、合并、删除和 outlining 会改变发布产物中的执行形态。outlining 是把多个位置的重复指令抽成共享方法的优化；这类需求要在 minified release（经过压缩和优化的发布构建）上验证 trace，只看未优化 class 会漏掉真实执行形态。
 
 trace tag 的内容在这里也有代价：tag 里若保存插桩前的类名，读源码时会有帮助，内部命名也可能因此暴露。另一种方案是使用稳定的 method ID，并随构建产出一份受控的“ID 到源码符号”映射。崩溃栈仍然用 R8 `mapping.txt` 还原，这两种映射要分开保存和授权。
@@ -484,24 +486,22 @@ trace tag 的内容在这里也有代价：tag 里若保存插桩前的类名，
 - shaded 依赖、不同主版本和厂商分支的 owner/descriptor 可能不同。shaded 指库在打包时改写了依赖的包名。owner 是调用指令引用的类或接口的内部名，调用继承来的方法时，它可能指向子类。descriptor 则编码了方法参数和返回类型；
 - 监控 interceptor 自己发请求时可能形成递归。
 
-这些风险决定了变换的纪律：同时匹配 owner、方法名和 descriptor，只在验证过的库版本上生效，遇到不支持的版本就停止变换，或者给出构建错误。桥接层要保留请求成功、失败、取消和重试的语义；授权头、Cookie、请求体、完整 URL 查询参数等敏感数据，我们一律排除在采集范围之外。
+这些风险决定了变换的纪律：同时匹配 owner、方法名和 descriptor，只在验证过的库版本上生效，遇到不支持的版本就停止变换，或者给出构建错误。桥接层要保留请求成功、失败、取消和重试的语义。授权头、Cookie、请求体、完整 URL 查询参数等敏感数据，我们一律排除在采集范围之外。
 
-`HttpURLConnection` 这边同理，“某 Android 版本默认切换到 Cronet”之类的假设靠不住。boot classpath 是系统启动时提供给 App 的核心 framework class 集合，其中的 `URL` 或其他系统实现，App 构建期的 visitor 够不着。
+`HttpURLConnection` 这边同理，“某 Android 版本默认切换到 Cronet”之类的假设靠不住。boot classpath 是系统启动时提供给 App 的核心 framework class 集合，其中的 `URL` 或其他系统实现，都在 App 构建期 visitor 的改写范围之外。
 
 包装返回对象还可能破坏调用方的具体类型转换。所以工程若仍在用 `HttpURLConnection`，我们优先在自有网络抽象层计时，或者只改写已经验证过的自有调用点。
 
 ## 帧与主线程监控的边界
 
-`Choreographer`、`ActivityThread` 和 `Looper` 属于 Android framework；普通 App 的 AGP 插桩只处理 App 与所选依赖的 class，设备上的 boot classpath 在它的改写范围之外。
+这一节我们先把对象划分清楚：`Choreographer`、`ActivityThread` 和 `Looper` 属于 Android framework；普通 App 的 AGP 插桩只处理 App 与所选依赖的 class，设备上的 boot classpath 在它的改写范围之外。
 
-运行时反射或 ART hook（在应用运行时替换方法入口）会受隐藏 API、版本差异和完整性策略影响，我们在生产方案里只把它们当非常规手段。
-
-隐藏 API 是系统保留、未向普通 App 承诺兼容性的接口。
+运行时反射或 ART hook（在应用运行时替换方法入口）会受隐藏 API、版本差异和完整性策略影响，我们在生产方案里只把它们当非常规手段。这里的隐藏 API 指系统保留、未向普通 App 承诺兼容性的接口。
 
 那帧问题该怎么监控？优先用现成工具链：
 
-- [JankStats](https://developer.android.com/topic/performance/jankstats)：按 Window 提供帧时长、库自身的 jank 启发式判断和 App UI 状态。这个标记和 SurfaceFlinger 的呈现是否逾期并不直接对应。回调要尽快返回，异步分析前先复制所需字段，库会复用 `FrameData`；
-- `FrameMetrics` 提供 View 窗口的帧阶段数据；[`FrameMetricsAggregator`](https://developer.android.com/reference/androidx/core/app/FrameMetricsAggregator) 按耗时统计样本数，不能从分布还原某一帧的执行顺序；
+- [JankStats](https://developer.android.com/topic/performance/jankstats)：按 Window 提供帧时长、库自身的 jank 启发式判断和 App UI 状态。这个标记和 SurfaceFlinger 的呈现是否逾期之间，只有间接的对应关系。回调要尽快返回，异步分析前先复制所需字段，库会复用 `FrameData`；
+- `FrameMetrics` 提供 View 窗口的帧阶段数据，[`FrameMetricsAggregator`](https://developer.android.com/reference/androidx/core/app/FrameMetricsAggregator) 按耗时统计样本数，单凭这份分布还原不了某一帧的执行顺序；
 - Macrobenchmark 与 Perfetto：用 Macrobenchmark 在设备上重复运行用户场景，再用 Perfetto 检查 UI thread（执行界面逻辑的主线程）、RenderThread、SurfaceFlinger 和系统调度；
 - Android vitals：应用看[慢帧和冻结帧](https://developer.android.com/google/play/vitals/render)；[慢会话（Slow Sessions）](https://developer.android.com/google/play/vitals/slow-session)是游戏专用指标。
 
@@ -514,13 +514,13 @@ trace tag 的内容在这里也有代价：tag 里若保存插桩前的类名，
 
 ## Kotlin、协程与 Compose 的特殊形态
 
-按源码函数名写插桩规则时，要核对 Kotlin 编译器生成的方法和调用点。默认参数、`inline`、`suspend`、lambda 和 synthetic accessor 都可能让源码和字节码无法一一对应。synthetic accessor 是编译器为访问受可见性限制的成员而生成的辅助方法。
+插桩规则按源码写，字节码却由编译器生成，这道缝隙在 Kotlin 上最明显：默认参数、`inline`、`suspend`、lambda 和 synthetic accessor 都可能让源码和字节码对不上号。synthetic accessor 是编译器为访问受可见性限制的成员而生成的辅助方法，所以按源码函数名写规则时，我们要核对 Kotlin 编译器生成的方法和调用点。
 
-排查协程时，先反汇编目标 class，看看状态分支落在哪个方法里。具名 `suspend` 函数的状态机可能留在原方法中，编译器生成的 `ContinuationImpl` 子类在 `invokeSuspend()` 里回调它；挂起 lambda 的状态分支则可能就在生成类的 `invokeSuspend()` 里。只按一个方法名匹配，容易漏掉执行片段。
+协程把这道缝隙拉得更大，所以排查协程时，我们先反汇编目标 class，看看状态分支落在哪个方法里：具名 `suspend` 函数的状态机可能留在原方法中，编译器生成的 `ContinuationImpl` 子类在 `invokeSuspend()` 里回调它。挂起 lambda 的状态分支则可能就在生成类的 `invokeSuspend()` 里。只按一个方法名匹配，容易漏掉执行片段。
 
-一次源码调用可能挂起多次，还可能换线程恢复。同步 section 只记录当前线程上的执行片段，挂起返回时就要结束，恢复执行后再开一段。要把中间的等待也算进去，用异步 trace 或能跨线程传递关联标识的 tracing API。
+一次源码调用可能挂起多次，还可能换线程恢复。同步 section 只记录当前线程上的执行片段，所以挂起返回时就要结束，恢复执行后再开一段。要把中间的等待也算进去，我们用异步 trace 或能跨线程传递关联标识的 tracing API。
 
-`android.os.Trace.beginAsyncSection()` 和 `endAsyncSection()` 从 API 29 提供。每个 begin 都要用相同的名称和 cookie 调用一次 end；同名并发事件要分配不同的 cookie。API 26～28 可考虑用 [AndroidX Trace](https://developer.android.com/reference/androidx/tracing/Trace) 的同名接口，并在目标设备上核对事件能否成对采到。无论用 cookie 还是其他工具的 flow 标识，都要让标识跟着这次调用一起恢复，不能只存在原线程上。
+`android.os.Trace.beginAsyncSection()` 和 `endAsyncSection()` 从 API 29 提供。每个 begin 都要用相同的名称和 cookie 调用一次 end；同名并发事件要分配不同的 cookie。API 26～28 可考虑用 [AndroidX Trace](https://developer.android.com/reference/androidx/tracing/Trace) 的同名接口，并在目标设备上核对事件能否成对采到。无论用 cookie 还是其他工具的 flow 标识，都要让标识跟着这次调用一起恢复，恢复到哪个线程，标识就跟到哪个线程。
 
 <!-- gracker-diagram: a297-10-coroutine-logical-and-thread-segments -->
 ![协程逻辑生命周期与每次线程执行片段分开记录](../../assets/diagrams/ch26/a297-10-coroutine-logical-and-thread-segments.png)
@@ -531,13 +531,13 @@ Compose 面对同样的问题。Compose Compiler 会改变 `@Composable` 函数�
 
 要在系统 trace 里看 composable 函数，按官方 [Composition tracing](https://developer.android.com/develop/ui/compose/tooling/tracing) 的 Android Studio 方案接入 `androidx.compose.runtime:runtime-tracing`。这条路径要求 Android Studio Flamingo 或更新版、Compose UI 和 Compose Compiler 至少 1.3.0，采集设备至少 API 30。编译器嵌入的跟踪字符串未经混淆，会增加 APK 体积。
 
-如果要查哪次状态读写触发了重组，官方另有 Recomposition tracing 脚本，要求 `runtime-tracing` 1.13.0 或更新版、设备至少 API 29。这种采集开销较高，只用于调试重组，不用来量耗时。排查 UI 卡顿仍结合 JankStats、Macrobenchmark 与 Perfetto；公开工具覆盖不了、支持的版本又可控时，我们才给 Compose 产物单写 visitor。
+如果要查哪次状态读写触发了重组，官方另有 Recomposition tracing 脚本，要求 `runtime-tracing` 1.13.0 或更新版、设备至少 API 29。这种采集开销较高，只用于调试重组，不用来量耗时。排查 UI 卡顿仍结合 JankStats、Macrobenchmark 与 Perfetto。公开工具覆盖不了、支持的版本又可控时，我们才给 Compose 产物单写 visitor。
 
 ## 多模块与依赖范围
 
 Instrumentation 注册在每个 Android 模块的 variant 上。根工程插件可以统一应用配置，但 application、library、dynamic feature 和 test 模块仍要分别注册适配的 Android Components 扩展。
 
-dynamic feature 是独立编译的功能模块，[默认随应用安装，也可以按条件或按需交付](https://developer.android.com/guide/playcore/feature-delivery)。前面的插件只监听 `com.android.application`。即使在功能模块里应用同一个插件，这段注册代码也不会执行。
+dynamic feature 是独立编译的功能模块，[默认随应用安装，也可以按条件或按需交付](https://developer.android.com/guide/playcore/feature-delivery)，它容易漏：前面的插件只监听 `com.android.application`，功能模块即使应用了同一个插件，这段注册代码也不会执行。
 
 范围策略上，我们从最小范围开始：
 
@@ -547,19 +547,19 @@ dynamic feature 是独立编译的功能模块，[默认随应用安装，也可
 - 只有明确要修改未插桩依赖时，application 才使用 `ALL`，并设置依赖坐标、class 和方法签名白名单；
 - 跨类全局分析使用 Scoped Artifacts 独立 task，并为它比逐 class visitor 更高的构建成本预留预算。
 
-插件版本、规则版本、AGP 版本和 ASM API 版本都应写入构建产物或诊断信息。多插件共同处理 class 时，注册顺序和最终结果也要用集成测试固定下来。
+插件版本、规则版本、AGP 版本和 ASM API 版本都应写入构建产物或诊断信息。多插件共同处理 class 时，我们也要用集成测试把注册顺序和最终结果固定下来。
 
 
 ## 验证一套插桩规则
 
-主机上跑通插桩后的 class，还要检查 R8 优化后的发布包，并在设备上验证实际执行路径和开销。
+规则写完只是一半；验证从 class 字节码一路做到设备性能数据，我们一层一层往下走：先在主机上跑通插桩后的 class，再检查 R8 优化后的发布包，最后在设备上验证实际执行路径和开销。
 
 ### class 级测试
 
 class 级测试先给 visitor 准备足够的 fixture。fixture 是内容固定、用于重复测试某条变换规则的样例 class，形态上要覆盖正常返回、多个 return、显式 throw、被调用方法抛异常、try/catch/finally、synchronized、宽类型返回值和大方法。验证项包括：
 
-- `CheckClassAdapter.verify()` 的数据流检查没有报错。它和 JVM 的字节码验证并不完全相同，也不检查 DEX；
-- class 可由隔离 ClassLoader 加载和执行；ClassLoader 是把 class 字节定义成运行时类的加载器，隔离加载可避免测试进程中已有同名类干扰；
+- `CheckClassAdapter.verify()` 的数据流检查通过。它和 JVM 的字节码验证有差别，检查的也只到 JVM class，DEX 留到后面的环节再验；
+- class 可由隔离 ClassLoader 加载和执行。ClassLoader 是把 class 字节定义成运行时类的加载器，隔离加载可避免测试进程中已有同名类干扰；
 - 正常与异常路径的 begin/end 数量相等，嵌套顺序正确。尤其要测方法内抛出又自行捕获的情况：进入原 `catch` 时，当前方法的 section 应当还开着；
 - 原返回值、异常类型、异常 cause（原因异常）和 suppressed（随主异常保留的附加异常）信息不变；
 - 已插桩输入再次经过插件时不会重复注入。
@@ -570,7 +570,7 @@ class 级测试先给 visitor 准备足够的 fixture。fixture 是内容固定�
 
 用 Gradle TestKit 或样例工程覆盖 clean build（清理输出后重建）、incremental build（只重做受改动影响部分的增量构建）、`configuration cache`（复用 Gradle 配置阶段结果）、`build cache`、不同 variant、多模块和依赖范围。`clean` 后仍可能从构建缓存恢复输出。要测不复用任务输出的构建，清理后加上 `--no-build-cache`，再和开启缓存时的结果对照。
 
-分别构建走 D8 的未压缩版本和走 R8 的 minified release，检查 desugar 和 DEX 输出。构建成功还不能证明设备上的 [ART 校验](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/verifier/class_verifier.cc)通过。在设备上安装发布包，加载改过的类并执行目标方法，检查有无 `VerifyError`。
+分别构建走 D8 的未压缩版本和走 R8 的 minified release，检查 desugar 和 DEX 输出。构建成功和设备上的 [ART 校验](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/verifier/class_verifier.cc)是两回事：我们要在设备上安装发布包，加载改过的类并执行目标方法，检查有无 `VerifyError`。
 
 产物检查至少包含：
 
@@ -582,7 +582,7 @@ class 级测试先给 visitor 准备足够的 fixture。fixture 是内容固定�
 
 ### 设备与性能验证
 
-在 Android 8 到 Android 17 的代表设备或模拟器上跑关键场景，检查 section 嵌套、线程、异常退出和 R8 优化后的名称。[系统 trace 的采集方式](https://developer.android.com/topic/performance/tracing)要按版本选：Android 8 可用旧版 Systrace 工具指定目标进程，Android 9 的「系统跟踪」应用保存 Systrace 格式，Android 10 起优先用 Perfetto。两种格式都可以用 Perfetto UI 查看。
+在 Android 8 到 Android 17 的代表设备或模拟器上，我们跑关键场景，检查 section 嵌套、线程、异常退出和 R8 优化后的名称。[系统 trace 的采集方式](https://developer.android.com/topic/performance/tracing)要按版本选：Android 8 可用旧版 Systrace 工具指定目标进程，Android 9 的「系统跟踪」应用保存 Systrace 格式，Android 10 起优先用 Perfetto。两种格式都可以用 Perfetto UI 查看。
 
 如果系统轨道有数据，业务 section 却没出现，先确认采集配置选中了目标进程，再查 [App 跟踪条件](https://developer.android.com/reference/androidx/tracing/Trace#forceEnableAppTracing())。默认情况下，API 26～28 要求应用可调试，API 29～30 也支持 `profileable` 应用。API 31 起应用跟踪标记默认开放，仍要启动采集才能看到记录。
 
@@ -595,25 +595,25 @@ class 级测试先给 visitor 准备足够的 fixture。fixture 是内容固定�
 <!-- gracker-diagram: a297-12-semantic-build-and-device-validation -->
 ![插桩验收从业务语义到 Android 发布产物逐层推进](../../assets/diagrams/ch26/a297-12-semantic-build-and-device-validation.png)
 
-图：主机测试检查返回值和异常路径，AGP 集成测试检查发布产物，设备测试检查运行时行为和性能。重算 frame 和栈、局部变量的上限不能代替这些测试。
+图：主机测试检查返回值和异常路径，AGP 集成测试检查发布产物，设备测试检查运行时行为和性能。重算 frame 和栈、局部变量的上限，代替不了这些测试。
 
 ## 运行时桥接的安全要求
 
 我们让插桩代码只调用参数少、职责单一的接口，采样与存储等复杂策略留在版本化桥接层。这一层要满足：
 
 - 可快速关闭，失败时不阻塞业务；
-- 不在主线程执行文件或网络 I/O；
-- 不记录密钥、访问令牌、正文、完整 URL 或用户输入；
+- 文件或网络 I/O 放到主线程之外；
+- 密钥、访问令牌、正文、完整 URL 和用户输入都排除在记录之外；
 - 有递归保护，监控 SDK 自身不再触发同类监控；
-- 处理采样、缓冲上限、背压和进程退出；背压是下游写入或上传变慢时，限制上游继续产生日志，避免内存无界增长；
-- 事件包含 schema、插件、规则、App 和 Android 版本；schema 是事件字段、类型与兼容规则的版本化定义；
-- 监控异常独立计数，不用吞掉业务异常来维持上报。
+- 处理采样、缓冲上限、背压和进程退出。背压是下游写入或上传变慢时，限制上游继续产生日志，避免内存无界增长；
+- 事件包含 schema、插件、规则、App 和 Android 版本。schema 是事件字段、类型与兼容规则的版本化定义；
+- 监控异常独立计数，业务异常照常抛出。
 
-Android trace 通常用于短时诊断；生产环境需要长期数据时，保存的是聚合结果——场景级耗时、计数、分位数和低基数状态；每个方法的原始事件留给诊断现场。
+Android trace 通常用于短时诊断。生产环境需要长期数据时，保存的是聚合结果——场景级耗时、计数、分位数和低基数状态，每个方法的原始事件留给诊断现场。
 
 低基数表示字段只有少量可枚举取值，例如页面类型；它比完整 URL 或用户 ID 更适合聚合。
 
-碰到罕见问题，先获得授权，限定采集范围。Android 15（API 35）起，App 可以通过 [`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager) 请求系统采集指定类型的性能数据。大多数场景下，官方建议用 AndroidX 封装来构造请求。系统会限流，采集也可能延迟启动，提交请求不保证能拿到结果。系统返回的数据经过脱敏，仍要按隐私与存储策略处理。低版本设备或没拿到结果时，可按设备支持的方式采集系统 trace，或在可控环境里复现。
+碰到罕见问题，我们先获得授权，限定采集范围。Android 15（API 35）起，App 可以通过 [`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager) 请求系统采集指定类型的性能数据，大多数场景下官方建议用 AndroidX 封装来构造请求。系统会限流，采集也可能延迟启动，所以提交了请求，结果仍可能拿不到。系统返回的数据经过脱敏，仍要按隐私与存储策略处理。低版本设备或没拿到结果时，可按设备支持的方式采集系统 trace，或在可控环境里复现。
 
 
 ## 验收清单
