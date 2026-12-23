@@ -2,7 +2,7 @@
 title: 低带宽、流媒体与本地网络适配
 chapter: '24.9'
 section: '24.9'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 15 (API 35) - Android 17 (API 37); Android 16 QPR2 约束卫星网络能力；低带宽/高时延网络场景
 last_verified: '2026-12-23'
 last_source_verified_at: '2026-12-23'
@@ -43,6 +43,10 @@ sources:
   path: https://developer.android.com/reference/android/net/ConnectivityManager
 - type: official
   path: https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback
+- type: aosp
+  path: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
+- type: official
+  path: https://developer.android.com/reference/androidx/work/NetworkType#UNMETERED
 - type: official
   path: https://developer.android.com/reference/android/telephony/satellite/SatelliteManager
 - type: official
@@ -88,6 +92,10 @@ sources:
 - type: official
   path: https://developer.android.com/reference/android/telephony/SubscriptionManager#getActiveDataSubscriptionId()
 - type: official
+  path: https://developer.android.com/reference/android/telephony/TelephonyCallback.ActiveDataSubscriptionIdListener
+- type: aosp
+  path: frameworks/base/telephony/java/android/telephony/SubscriptionManager.java
+- type: official
   path: https://developer.android.com/reference/android/net/NetworkCapabilities#getSubscriptionIds()
 - type: official
   path: https://developer.android.com/privacy-and-security/local-network-permission
@@ -102,6 +110,10 @@ sources:
 - type: official
   path: https://developer.android.com/reference/android/net/nsd/NsdManager.ServiceInfoCallback
 - type: official
+  path: https://developer.android.com/reference/android/net/nsd/NsdServiceInfo
+- type: official
+  path: https://developer.android.com/reference/android/net/Network#getSocketFactory()
+- type: official
   path: https://developer.android.com/reference/android/net/nsd/DiscoveryRequest
 - type: aosp
   path: frameworks/native/include/android/multinetwork.h
@@ -112,9 +124,13 @@ sources:
 - type: official
   path: https://developer.android.com/reference/androidx/media3/exoplayer/upstream/DefaultBandwidthMeter
 - type: official
+  path: https://developer.android.com/reference/androidx/media3/exoplayer/upstream/BandwidthMeter
+- type: official
   path: https://developer.android.com/reference/androidx/media3/common/util/UnstableApi
 - type: official
   path: https://developer.android.com/privacy-and-security/security-config
+- type: official
+  path: https://developer.android.com/about/versions/17/changes/messagequeue
 - type: official
   path: https://developer.android.com/ndk/reference/group/networking
 - type: research-feed
@@ -155,7 +171,7 @@ Android 15 和 Android 16 QPR2 用于说明公开 API 的版本变化；QPR（Qu
 
 表里的 `TRANSPORT_SATELLITE = 10` 和 `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED = 37` 都定义在 [`NetworkCapabilities.java`](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/NetworkCapabilities.java) 中：前者在 API 35 / U 扩展 12 公开，后者在 API 36 / U 扩展 16 公开。Android 17 功能页说明，约束卫星网络支持随 Android 16 QPR2 上线，17 延续并记录了这项能力。
 
-判断是否要减少用量，要分开看传输方式和带宽约束：
+旧设备如果不支持带宽约束位，查不到它只能记为“未知”。在支持这两个信号的设备上，传输方式和带宽约束要分开看：
 
 - `hasTransport(TRANSPORT_SATELLITE)` 表示网络使用卫星传输。
 - 缺少 `NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED` 表示网络受带宽约束。
@@ -193,7 +209,9 @@ Android 应用默认绕开约束卫星网络，完成数据预算适配之后，
 
 ### 以“最佳匹配网络”驱动应用预算
 
-普通 `registerNetworkCallback()` 会报告所有匹配网络。如果应用把任一网络的能力直接写进一个全局布尔值，那么 Wi-Fi、蜂窝与卫星并存时，较晚到达的回调会覆盖先写入的值。所以我们跟随官方示例使用 `registerBestMatchingNetworkCallback()`，让一个回调只跟踪满足请求的最佳网络；这个调用用于监听，本身不会请求系统建立新的网络。
+先看请求走哪条网络。如果应用只走[默认网络](https://developer.android.com/develop/connectivity/network-ops/reading-network-state#listening-events)，用 `registerDefaultNetworkCallback()` 跟踪它就够了。默认网络可以是 VPN。切网后，新连接走新的默认网络，已有连接却可能还在原来的网络上。
+
+如果要像卫星网络指南那样监听满足特定条件的网络，`registerNetworkCallback()` 会报告所有匹配项。Wi-Fi、蜂窝与卫星并存时，把每次回调都写进同一个布尔值，最后留下的只是最近一次回调的结果。下面用 `registerBestMatchingNetworkCallback()` 只跟踪满足这份请求的最佳网络。它不会要求系统新建网络，也不会把应用的流量切过去。
 
 `registerBestMatchingNetworkCallback()` 从 API 31 起可用。示例还用到了 API 36 的带宽约束位，按 Android 16 和 Android 17 的要求处理 `ConnectivityManager` 异常。监听器复用调用方的 `Handler`，把同一条网络的状态合成一份不可变快照。`null` 表示当前没有可用的预算，自动传输先暂停。
 
@@ -351,13 +369,13 @@ class ConstrainedNetworkMonitor(
 }
 ```
 
-`NetworkRequest.Builder` 默认只匹配“不受带宽约束”的网络，代码里显式移除该能力，约束网络才能进入匹配范围。
+示例从 `NetworkRequest.Builder` 的默认条件里移除了“不受带宽约束”，所以受约束和不受约束的网络都能匹配。请求仍保留 `NET_CAPABILITY_NOT_VPN`。如果应用走 VPN，回调里这条非 VPN 网络的预算不能直接用作隧道的预算。
 
 Android 16 和 Android 17 上，网络初次可用时的公开回调顺序是 `onAvailable()` → `onCapabilitiesChanged()` → `onLinkPropertiesChanged()` → `onBlockedStatusChanged()`。示例不需要链路属性，所以没覆写第三个方法。别在 `onAvailable()` 里同步查询能力或链路属性，查询结果可能已经过时。
 
 `onAvailable()` 先让旧预算失效。等同一条网络的能力和阻断状态都到齐，监听器才发布快照。`blocked` 指系统是否限制当前 UID（应用的 Linux 用户标识）访问这条网络。`onLost()` 只清除当前网络，避免旧网络的丢失事件清掉新预算。
 
-`canTransfer` 只检查公网验证、暂停和阻断状态。在约束网络上，即使它返回 `true`，调度器仍要按快照里的上下行估算值限速并控制访问频率。估算值未知时，我们建议先推迟自动传输。
+`canTransfer` 只检查公网验证、暂停和阻断状态。在约束网络上，即使它返回 `true`，调度器仍要按快照里的上下行估算值限速并控制访问频率。Android 17 [用 `0` 表示首跳带宽未指定](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/NetworkCapabilities.java#1760)。这时我们建议先推迟相应方向的自动传输，别把 `0` 当成不限速。
 
 每个监听器只启动一次。`start()`、`close()` 和回调都在同一 `Handler` 线程上执行。`close()` 先停止处理回调，再尝试注销，即使注销失败也会清空预算。调用方应在 `onMonitorError` 中记录异常，注销失败时按配额尚未释放来处理。若调用方持有 `HandlerThread`（带消息循环的后台线程），应先注销再退出线程。
 
@@ -365,7 +383,7 @@ Android 16 和 Android 17 上，网络初次可用时的公开回调顺序是 `o
 
 接入约束卫星网络本身没有特定的 SDK 依赖。编译 SDK 决定代码能否引用符号，设备 API 级别和 SDK 扩展版本决定运行时提供哪些能力。官方允许在较低版本上直接使用前述两个常量的整数值，但设备是否支持相应能力，要另行确认。没有跨 QPR 验证环境时，把数值留在适配层；不支持相应能力时，继续使用默认网络回调和应用实测指标。
 
-还有一点，`registerBestMatchingNetworkCallback()` 反映的是请求的最佳匹配网络。若应用把某个 `Network` 显式绑定到专用客户端，我们应读取该绑定网络自己的能力，全局快照照搬过去会出错。请求还保留默认的 `NOT_VPN` 等能力，最佳匹配结果不保证就是应用默认网络或某个现有套接字的实际路径。VPN 场景下，这个非 VPN 候选快照只能当参考，隧道真实预算要结合默认网络回调、绑定关系和实际路径验证，测试覆盖 VPN 开关。
+排查“明明切了网，为什么还在限速”时，把回调里的 `Snapshot.network` 和客户端绑定的 `Network` 对照起来。两者不同时，按绑定网络自己的能力做预算。没显式绑定的连接，还要看它建立时的默认网络以及之后有没有重连。测试时把 VPN 打开、关掉各试一次。
 
 ### NTN（非地面网络）状态与数据网络能力的分工
 
@@ -386,7 +404,7 @@ NTN 是 non-terrestrial network，即非地面网络。Android 15 的 [`ServiceS
 - 用户没有立即发起时，这项请求能否推迟；
 - 发送失败后，数据是否已经安全保存在本地；
 - 同一目标能否和相邻操作合并；
-- 服务端能否用幂等键识别重复提交。幂等键是客户端为一次业务操作生成的唯一标识；同一个操作重传时沿用该标识，服务端据此只处理一次。
+- 服务端能否用幂等键识别重复提交。幂等键是客户端为一次业务操作生成的唯一标识。重试时沿用同一个键，服务端要在约定的有效期内据此去重，避免重复扣款等业务后果。
 
 在此基础上，我们可以把请求分成四类。分类依据是这项操作对用户的意义，URL 和 HTTP 方法只是表面特征：
 
@@ -411,7 +429,7 @@ NTN 是 non-terrestrial network，即非地面网络。Android 15 的 [`ServiceS
 - 请求是幂等的，或服务端支持幂等键；
 - 失败发生在可恢复的网络阶段；
 - 本地仍有足够的数据预算；
-- 计划的重试时间不早于服务端 `Retry-After` 响应头指定的时间；
+- 服务端给出 [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3) 时，重试时间不能早于它指定的时间。这个值可以是 HTTP 日期，也可以是从收到响应起要等的秒数；
 - 新尝试不会越过用户可理解的任务期限。
 
 连续失败后，我们逐步延长等待时间，这就是重试退避；再在等待时间上加一点随机偏移，让大量设备错开同一时刻再次请求，这个偏移常称为随机抖动。退避状态按主机、接口和业务队列隔离。HTTP 429 表示请求过多，503 表示服务暂时不可用，这两类要和网络不可达分别记录；TLS 证书错误、身份验证（鉴权）失败和业务校验失败则要另行处理，网络重试帮不上忙。应用从无网络恢复时也别同时启动所有队列，调度器应按优先级分批提交。
@@ -451,13 +469,13 @@ Android 后台任务框架 WorkManager 的 `UNMETERED` 约束只表示网络不�
 
 客户端主动关闭推送时，用 `unregister()` 替代 `deleteToken()`。注销只停止接收 FCM 消息，不删除 FID。要让下次启动后仍保持注销，还要关闭自动初始化。仍用旧版 Instance ID API 管理注册的应用也要迁移：[Firebase 提醒](https://firebase.google.com/docs/cloud-messaging/android/client)，Instance ID 支持最早可能于 2027 年 9 月 29 日停止。这个日期只针对 Instance ID，`token` 字段的移除时间是另一回事。
 
-多个项目给同一个实例发消息时，实例只能在一个主项目下注册一个 FID，其他项目需取得跨项目授权。改用主项目的发送端点会占用主项目配额，非主题消息的发送方标识也会变成主项目的发送方 ID。旧客户端若靠这个字段区分发送方，迁移期间要保留旧令牌对应的发送路径。
+多个项目给同一个实例发消息时，实例只能在一个主项目下注册一个 FID。其他项目取得跨项目授权后，也要通过主项目的端点向这个 FID 发消息，消耗主项目的配额。非主题消息的发送方标识会变成主项目的发送方 ID。旧客户端若靠这个字段区分发送方，迁移期间要保留旧令牌对应的发送路径。新客户端别再依赖已弃用的 `RemoteMessage.getSenderId()`；确实要区分业务来源时，可在 `data` 中显式传递来源标识。
 
 只有验证过应用能在约束网络上处理消息，才给需要及时送达的轻量提示设置 `bandwidth_constrained_ok: true`。不设置时，FCM 会等到设备连上非约束网络再投递，消息仍受存活时间限制。提示里只带资源标识，客户端按当前预算决定是否获取详情。
 
 `restricted_satellite_ok` 单独控制受限卫星网络上的投递。只有应用已获准使用这类网络、消息也能在该网络上处理时才开启。能否接入还取决于运营商设置和设备型号。两项标记在 [Firebase Admin Node.js SDK](https://firebase.google.com/docs/reference/admin/node/firebase-admin.messaging.androidconfig) 中分别叫 `bandwidthConstrainedOk` 和 `restrictedSatelliteOk`。用该 SDK 发送 FID 消息至少需要 `14.1.0`。
 
-`collapse_key` 是折叠键：同一设备上属于同一组、尚未投递的旧消息可以由新消息替代，适合“只需最新状态”的提示。TTL（time to live，存活时间）决定 FCM 最长为发送端保留消息多久。两者都要按消息语义设置，避免网络恢复后集中投递已经过期的通知。
+`collapse_key` 是折叠键。假设设备离线时，服务端按上面的格式连发了两条提示，`id` 不同，折叠键都是 `message_hint`。恢复联网时，客户端可能只收到后一条。只关心最新状态时，按最后一个 `id` 拉取详情就够了。要补齐每一条消息，就把提示当作同步信号，按本地保存的游标拉取缺失的记录。TTL（time to live，存活时间）决定 FCM 最长保留消息多久，应按提示的有效期设置。
 
 <!-- gracker-diagram: a269-06-fcm-two-conditions -->
 ![FCM投递标记与业务数据拉取分别控制](../../assets/diagrams/ch24/a269-06-fcm-two-conditions.png)
@@ -491,7 +509,7 @@ Android 后台任务框架 WorkManager 的 `UNMETERED` 约束只表示网络不�
 
 ### 协议选型
 
-HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网关、服务端、握手复用与连接存活时间。RTT（round-trip time，往返时间）是数据从客户端到对端再返回所需的时间。RTT 较高时，减少往返次数、复用已建立连接通常有价值；至于哪个协议在卫星网络上固定胜出，从这些机制本身是推不出来的。
+HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网关、服务端、握手复用与连接存活时间。RTT（往返时间）是数据从客户端到对端再返回所需的时间。RTT 较高时，减少往返次数、复用已建立连接通常有价值；至于哪个协议在卫星网络上固定胜出，从这些机制本身是推不出来的。
 
 工程决策上，我们靠得住的是这几条：
 
@@ -556,7 +574,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 - 库是否避免替宿主声明 `PROPERTY_SATELLITE_DATA_OPTIMIZED`；
 - 用于监听或接受约束网络的请求是否移除默认的 `NOT_BANDWIDTH_CONSTRAINED` 能力；
 - 是否同时检查缺少该能力和 `TRANSPORT_SATELLITE`；
-- 是否用最佳匹配网络或实际绑定网络生成预算，避免所有网络共用一个布尔值；
+- 是否按连接实际使用的网络生成预算，区分默认网络、请求的最佳匹配网络和显式绑定的网络；
 - 回调是否按生命周期注销，`HandlerThread` 若由应用创建是否正常退出；
 - 是否把 `ServiceState` 限定为电话业务视角；
 - 是否避免调用 `SatelliteManager` 的 `@SystemApi` 方法；
@@ -597,7 +615,7 @@ Android 17 增加了流媒体数据计划速率接口和本地网络访问权限
 - `SubscriptionInfo` 的新接口描述运营商为某个订阅提供的流媒体速率上限，用于视频、音频、直播或实时音视频通信（RTC）的质量预算。
 - `ACCESS_LOCAL_NETWORK` 授予广泛的局域网访问权，涵盖设备发现、主动连接和本地服务器接收入站连接。只连接用户选中的设备时，可以走系统选择器。
 
-登录、信息流（Feed）、配置和图片列表等互联网请求不受这两项改动影响，仍按域名解析（DNS）、连接、重试与弱网规则处理。
+登录、信息流（Feed）、配置和图片列表等请求如果访问的是公网服务，仍按域名解析（DNS）、连接、重试与弱网规则处理。相同的 HTTP 请求一旦改为访问局域网地址，就得检查本地网络授权。
 
 低带宽与卫星网络的处理见本文前半部分；通用请求预算见 [24.5 移动网络架构、连接生命周期与容灾策略](05-mobile-network-connection-resilience.md)，ECH 与证书透明度见 [24.6 HTTP/2、HTTP/3、gRPC 与 ECH](06-http2-http3-grpc-ech.md)。
 
@@ -633,7 +651,9 @@ Android 17 为 `SubscriptionInfo` 增加了两个读取接口：
 
 #### 匹配承载媒体的订阅
 
-双卡设备的两份 `SubscriptionInfo` 可能对应不同套餐。对所有可见订阅取最小值，会让未承载当前媒体流量的 SIM 限制另一张 SIM。所以示例里我们只读取用户设置的系统默认数据订阅，并把未知、无权限和不支持都表示为 `null`。
+假设卡 1 仍是默认数据卡，系统临时用卡 2 上网。此时 `getDefaultDataSubscriptionId()` 返回的是卡 1 的订阅 ID。按它查套餐，或者取两张卡的最低上限，都可能让卡 1 限制卡 2 上的播放质量。我们要找的是承载这次媒体传输的订阅。
+
+如果播放器走的是当前蜂窝互联网连接，用 [`SubscriptionManager.getActiveDataSubscriptionId()`](https://developer.android.com/reference/android/telephony/SubscriptionManager#getActiveDataSubscriptionId()) 取活动数据订阅 ID。如果客户端显式绑定了为指定订阅请求的蜂窝 `Network`，用申请这条网络时保存的订阅 ID。下面的函数只负责在可见订阅里查找传入的 ID，不猜测媒体走哪张卡。
 
 ```kotlin
 data class StreamingPlanLimit(
@@ -643,8 +663,9 @@ data class StreamingPlanLimit(
 )
 
 @RequiresApi(37)
-fun readDefaultDataStreamingPlanLimit(
+fun readStreamingPlanLimit(
     context: Context,
+    subscriptionId: Int,
 ): StreamingPlanLimit? {
     val supportsSubscriptions = context.packageManager.hasSystemFeature(
         PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION,
@@ -653,7 +674,6 @@ fun readDefaultDataStreamingPlanLimit(
         return null
     }
 
-    val subscriptionId = SubscriptionManager.getDefaultDataSubscriptionId()
     if (!SubscriptionManager.isValidSubscriptionId(subscriptionId)) {
         return null
     }
@@ -692,11 +712,11 @@ fun readDefaultDataStreamingPlanLimit(
 }
 ```
 
-这段代码读不出上限就返回 `null`，默认码率仍交给调用方：收到 `null` 后继续使用经过验证的初始质量和实时吞吐估计。
+找不到匹配的订阅、没有读取权限、设备不支持订阅，或两个方向都没有可用上限时，函数返回 `null`。只有一个方向有值，就只用这个方向的上限。示例只采用正数，这是应用的取值策略；平台表示未知用的是 `BITRATE_UNKNOWN`。没有可用上限时，继续用经过验证的初始质量和实时吞吐估计。
 
-默认数据订阅只表示用户配置的默认项，它可能不同于当前承载蜂窝互联网流量的活动数据订阅。机会型订阅是系统在条件合适时临时选用的辅助蜂窝订阅。支持这种订阅或自动数据切换的应用，应优先读取 `SubscriptionManager.getActiveDataSubscriptionId()`，并在 `TelephonyCallback.ActiveDataSubscriptionIdListener` 通知后重新计算；注册这个回调同样需要 `READ_PHONE_STATE` 或运营商特权。
+系统可能临时选用一份辅助蜂窝订阅，也就是机会型订阅。收到 [`TelephonyCallback.ActiveDataSubscriptionIdListener`](https://developer.android.com/reference/android/telephony/TelephonyCallback.ActiveDataSubscriptionIdListener) 的通知时，先让走活动数据订阅的旧预算失效，再按新 ID 查询。注册这个回调同样需要 `READ_PHONE_STATE` 或运营商特权。
 
-Wi-Fi、虚拟专用网络（VPN）、企业专用网络，以及应用主动绑定的其他 `Network`，都不适用默认订阅值。若应用请求了指定订阅的蜂窝网络，应在请求网络时自行保留订阅 ID；`NetworkCapabilities.getSubscriptionIds()` 帮不上这个忙，系统只为持有 `NETWORK_FACTORY` 特权的调用方填充该字段。确认不了媒体流量由哪份订阅承载时，忽略运营商上限比误用另一张 SIM 的值更稳妥。
+Wi-Fi、虚拟专用网络（VPN）和企业专网不能直接套用活动数据订阅的上限。普通应用也不能靠 `NetworkCapabilities.getSubscriptionIds()` 反查：系统只为持有 `NETWORK_FACTORY` 特权的调用方填充这个集合。无法确认媒体走哪份订阅时，跳过这项优化，别退回默认数据卡的上限。
 
 默认或活动数据订阅变化、飞行模式恢复以及媒体连接从 Wi-Fi 切到蜂窝时，我们都要重新计算。`subscriptionId` 只在设备本地用于匹配，当作稳定用户标识上传是靠不住的。
 
@@ -713,7 +733,7 @@ Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现�
 
 按 2026-12-23 的 Media3 API 参考，`AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION` 为 `0.7f`，选轨时默认按估算带宽的 70% 计算可用带宽。`DefaultBandwidthMeter.DEFAULT_INITIAL_BITRATE_ESTIMATE` 为 `1_000_000` bps（bits per second，每秒比特），用于设备离线或网络类型未知时的默认初始估计。
 
-这两个类都标有 [`@UnstableApi`](https://developer.android.com/reference/androidx/media3/common/util/UnstableApi)。Media3 不保证它们跨版本兼容，升级时接口可能改变或移除。直接引用时，默认的 lint 检查会报错，可用 `@OptIn` 显式声明接受这项风险。记录性能基线时写清播放器和 Media3 的精确版本，升级后重新核对默认值。
+这两个类和 `BandwidthMeter` 接口都标有 [`@UnstableApi`](https://developer.android.com/reference/androidx/media3/common/util/UnstableApi)。Media3 不保证它们跨版本兼容，升级时接口可能改变或移除。直接引用时，默认的 lint 检查会报错，可用 `@OptIn` 显式声明接受这项风险。记录性能基线时写清播放器和 Media3 的精确版本，升级后重新核对默认值。
 
 `SubscriptionInfo` 给出的是这份订阅的流媒体上下行速率上限。单凭这两个值，我们不知道运营商如何统计整场会话的流量。播放器做预算时，建议把音频、封装、媒体清单、加密、请求头、重传和质量探测的开销也算进去，视频只分到下行上限的一部分。候选轨道指同一内容的不同码率或分辨率版本。具体选轨或设置上行编码目标时，可以这样做：
 
@@ -739,7 +759,7 @@ Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现�
 
 ### 本地网络的界定范围
 
-本地网络保护作用于具有广播或组播能力的 Wi-Fi、以太网等接口，不包含蜂窝无线广域网（WWAN）或 VPN 连接。判断某个地址受不受保护之前，我们先把官方界定的范围过一遍；它比 RFC 1918 私有 IPv4 地址更广：
+判断请求是否受本地网络保护，先看它走的接口，再看目标地址。[官方定义](https://developer.android.com/privacy-and-security/local-network-definition)涵盖 Wi-Fi、以太网等支持广播的接口，排除蜂窝无线广域网（WWAN）和 VPN 连接。地址范围比 RFC 1918 私有 IPv4 地址更广：
 
 - IPv4 链路本地地址、运营商级网络地址转换（CGNAT）使用的 `100.64.0.0/10` 共享地址，以及 RFC 1918 私有地址。
 - IPv6 链路本地地址、直连路由、Thread 等存根网络和多子网。存根网络只连接上级网络，不转发其他网络之间的流量；这里的 Thread 是面向物联网设备的低功耗网状网络协议，不是程序线程。
@@ -824,13 +844,17 @@ fun showNsdServicePicker(
 }
 ```
 
-页面提前退出、选择尚未结束时，可以把函数返回的回调对象传给 `unregisterServiceInfoCallback()`，主动取消选择。正常选完或取消后，无需再注销。连接时用所选 `NsdServiceInfo` 给出的 `getHostAddresses()`、端口和 `getNetwork()`。
+页面提前退出、选择尚未结束时，可以把函数返回的回调对象传给 `unregisterServiceInfoCallback()`，主动取消选择。正常选完或取消后，无需再注销。
 
-如果要持续跟踪选中的服务，另建一个回调，调用 `registerServiceInfoCallback(selectedService, executor, listener)`，其中 `selectedService` 是选中的 `NsdServiceInfo`。这个重载从 API 34 / T 扩展 7 起可用。用 `onServiceUpdated()` 刷新地址和网络，服务丢失时关闭失效连接并更新界面。API 37 / T 扩展 22 的 `onServiceLost(NsdServiceInfo)` 还能区分同名服务在哪条网络上丢失。
+选中服务后，把 `NsdServiceInfo` 返回的地址列表、端口和 `Network` 一起用。例如建立 TCP 连接时，可用这条网络的 [`getSocketFactory()`](https://developer.android.com/reference/android/net/Network#getSocketFactory()) 创建套接字，连接到 `getHostAddresses()` 中的地址和 `getPort()` 指定的端口。不要只存一个 IP，下次拿默认网络去连。
+
+[`getNetwork()` 可能返回 `null`](https://developer.android.com/reference/android/net/nsd/NsdServiceInfo#getNetwork())，例如服务来自没有对应 `Network` 的网络共享下游接口。依赖指定网络建连的客户端此时应暂停这条连接，提示当前没有可用路径，别把它记成用户拒绝了权限。原网络一旦断开，从它取得的套接字工厂和套接字也就不能再用了。
+
+`getHost()` 和一次性解析服务的 `resolveService()` 在 API 34 已弃用。前者只给出一个地址，后者返回的结果可能马上过期。要持续跟踪选中的服务，另建一个回调，调用 `registerServiceInfoCallback(selectedService, executor, listener)`，其中 `selectedService` 是选中的 `NsdServiceInfo`。这个重载从 API 34 / T 扩展 7 起可用。用 `onServiceUpdated()` 刷新地址和网络，服务丢失时关闭失效连接并更新界面。API 37 / T 扩展 22 的 `onServiceLost(NsdServiceInfo)` 还能区分同名服务在哪条网络上丢失。
 
 停止跟踪时主动调用 `unregisterServiceInfoCallback(listener)`，收到注销通知后才能复用 `listener`。T 扩展低于 22 时，注销未注册的回调会抛出 `IllegalArgumentException`。
 
-系统会记住用户批准的服务，授权可跨重启保留，但用户或系统仍可能撤销。DHCP（动态主机配置协议）可能重新分配 IPv4 地址，IPv6 地址和承载网络也会变。重连前用 `checkPermissionForService()` 确认授权，再通过服务回调获取最新地址。只查找已批准的服务且不显示选择界面时，用 `FLAG_USER_APPROVED_ONLY`；它与 `FLAG_SHOW_PICKER` 互斥。
+系统会记住用户批准的服务，授权可跨重启保留，但用户或系统仍可能撤销。DHCP（动态主机配置协议）可能重新分配 IPv4 地址，IPv6 地址和承载网络也会变。重连前把服务实例名和类型传给 `checkPermissionForService()`。回调返回 `SERVICE_PERMISSION_GRANTED` 时，通过服务回调重新获取地址和网络；返回 `SERVICE_PERMISSION_DENIED` 时，让用户重新选择。只查找已批准的服务且不显示选择界面时，用 `FLAG_USER_APPROVED_ONLY`；它与 `FLAG_SHOW_PICKER` 互斥。
 
 
 #### 路径二：运行时权限
@@ -931,7 +955,7 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 上线前我们先把新输入放进实验里验证：对照组和候选组使用相同播放器、Media3 版本、媒体清单、内容分发网络（CDN）和服务端配置，只改变运营商速率上限如何进入质量选择。至少并列报告：
 
 - 速率上限已知、未知、无读取权限和不支持订阅功能的样本数。
-- 当前网络、默认数据订阅是否匹配，以及网络切换前后的重新计算结果。
+- 当前网络、媒体流量所用订阅与默认、活动数据订阅的匹配情况，以及切网前后重新计算的结果。双卡测试要覆盖默认卡和上网卡不同、切卡后新订阅不可见两种情况，检查播放器是否还在沿用旧上限。
 - 启播成功率、首缓冲分布、首个媒体分片质量、升降档次数、重缓冲次数与时长。
 - 下行媒体字节、重复下载字节、直播延迟或 RTC 上行质量。
 - 按运营商分组的结果，但不保存原始订阅标识。
@@ -953,13 +977,13 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 
 - 出站 TCP，入站 TCP，本地 UDP 单播、组播和广播。
 - mDNS、SSDP、`.local` 名称、本地 HTTP/HTTPS、WebView 内本地请求。
-- 系统设备选择器选中或取消后自动注销；持续监听另行注册和注销，覆盖跨重启重连、服务地址变化和授权撤销。
+- 系统设备选择器选中或取消后自动注销；持续监听另行注册和注销，覆盖 `getNetwork()` 为空、跨重启重连、服务地址变化和授权撤销。
 - 广泛权限首次允许、拒绝、设置中撤销和再次进入功能。
 - Wi-Fi、以太网、IPv4、IPv6、多子网，以及 VPN 和蜂窝路径，确认它们未被误判为本地网络阻断。
 
 #### 区分回调延迟与网络传输延迟
 
-套接字或播放器已经收到数据后，主线程排队仍可能延迟界面更新。Android 17 为目标 API 37 及以上应用启用新的无锁 `MessageQueue` 实现，源码中称为 DeliQueue；它改变的是消息入队和投递，不是网络传输。我们应分别记录网络完成、播放器消费和界面提交事件，再按 1.8 的回调投递方法排查。
+套接字或播放器已经收到数据后，主线程排队仍可能延迟界面更新。Android 17 为目标 API 37 及以上应用启用新的无锁 `MessageQueue` 实现，源码中称为 DeliQueue。别靠反射读取 `mMessages` 判断主线程有没有积压：[新实现里这个字段始终为 `null`](https://developer.android.com/about/versions/17/changes/messagequeue)，即使队列里还有消息。分别记录网络完成、播放器消费和界面提交的时间，再按 1.8 的回调投递方法排查，避免把排队时间算进网络耗时。
 
 <!-- gracker-diagram: a269-15-network-to-ui-delay -->
 ![数据到达、播放器消费与界面提交分别计时](../../assets/diagrams/ch24/a269-15-network-to-ui-delay.png)
@@ -1013,7 +1037,7 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 - [Android 本地网络权限](https://developer.android.com/privacy-and-security/local-network-permission)
 - [Android 本地网络定义](https://developer.android.com/privacy-and-security/local-network-definition)
 - [`SubscriptionInfo` API](https://developer.android.com/reference/android/telephony/SubscriptionInfo)
-- [`SubscriptionManager.getActiveSubscriptionInfoList()`](https://developer.android.com/reference/android/telephony/SubscriptionManager#getActiveSubscriptionInfoList)
+- [`SubscriptionManager.getActiveSubscriptionInfoList()`](https://developer.android.com/reference/android/telephony/SubscriptionManager#getActiveSubscriptionInfoList())
 - [`SubscriptionManager.getActiveDataSubscriptionId()`](https://developer.android.com/reference/android/telephony/SubscriptionManager#getActiveDataSubscriptionId())
 - [`NetworkCapabilities.getSubscriptionIds()`](https://developer.android.com/reference/android/net/NetworkCapabilities#getSubscriptionIds())
 - [`SubscriptionPlan.BITRATE_UNKNOWN`](https://developer.android.com/reference/android/telephony/SubscriptionPlan#BITRATE_UNKNOWN)
