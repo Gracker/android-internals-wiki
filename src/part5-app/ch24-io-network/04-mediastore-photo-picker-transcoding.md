@@ -173,7 +173,7 @@ Scoped Storage（分区存储）按文件归属和授权范围限制应用访问
 
 在 Android 13 及以上，`targetSdkVersion` 为 33 及以上的应用要读取其他应用创建的整类媒体，按需申请 `READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO` 或 `READ_MEDIA_AUDIO`。目标版本为 32 及以下时仍按 `READ_EXTERNAL_STORAGE` 处理。只想让用户挑几项，用 Photo Picker 取得逐项 `Uri` 授权就够了。
 
-自建相册要区分完整访问和部分访问。Android 14 起，申请图片或视频读取权限时应一并请求 `READ_MEDIA_VISUAL_USER_SELECTED`。如果漏掉这项请求，兼容模式下即便图片或视频权限返回 `PERMISSION_GRANTED`，应用也可能只能看到用户选中的项目。这种权限检查结果会持续到应用进入后台。回到前台时，在 `onResume()` 重新检查权限并刷新列表。
+自建相册要区分完整访问和部分访问。Android 14 起，申请图片或视频读取权限时应一并请求 `READ_MEDIA_VISUAL_USER_SELECTED`。漏掉它的后果是，兼容模式下即便图片或视频权限返回 `PERMISSION_GRANTED`，应用也可能只能看到用户选中的项目。这个检查结果会持续到应用进入后台，所以我们回到前台时在 `onResume()` 重新检查权限并刷新列表。
 
 Android 10 起，应用通常无需存储权限就能访问仍归自己所有的媒体。这里有个容易漏掉的例外：在 Android 16 及以上设备上，如果应用的目标版本至少为 36，用户在照片和视频权限对话框里选择部分访问时，应用自有的照片会被预选。用户取消勾选，就会撤销应用对相应项目的访问。卸载重装后，原来创建的文件也不再归新安装的应用所有。
 
@@ -383,7 +383,7 @@ fun queryChangedImages(
 }
 ```
 
-这里要分清两种结果：`Cursor` 有效但没有行，表示区间内没有匹配项；`query()` 返回 `null`，可能是提供方崩溃或没返回结果，不能当成空集合。调用方用 `use` 遍历并关闭游标。查询失败、取消或只处理了部分数据，都要保留上次的检查点。
+这里要分清两种结果：`Cursor` 有效但没有行，表示区间内没有匹配项；`query()` 返回 `null`，则可能是提供方崩溃或没返回结果，要按查询失败处理。调用方用 `use` 遍历并关闭游标。查询失败、取消或只处理了部分数据时，上次的检查点原样保留。
 
 全部结果处理并持久化后，再次读取 `version`。卷在查询中途卸载时，`getVersion(context, volume)` 可能返回 `null`；基线 `MediaProvider` 找不到卷时也可能抛出 `IllegalArgumentException`。遇到这种情况先核对已挂载卷，等目标卷重新挂载后再同步。只有前后版本都有效且一致、授权范围也没变，才把 `endGeneration` 写入检查点。比它大的变更留给下一轮。
 
@@ -392,7 +392,7 @@ fun queryChangedImages(
 1. `generation` 增量查询处理新增和修改。
 2. 定期分页查询该卷当前可见的 `_ID`，与本地记录逐项比较，补偿进程停止期间遗漏的删除。
 
-对账前先确认卷仍挂载，授权范围和查询条件也没变。部分访问下，用户重新选了照片，权限名称可能没变，可见的 `_ID` 却换了一批。此时要重新分页读取可见集合，不能只查 `generation` 增量，更不能据此删除云端副本。
+对账前先确认卷仍挂载，授权范围和查询条件也没变。部分访问下，用户重新选了照片，权限名称可能没变，可见的 `_ID` 却换了一批。此时我们要重新分页读取可见集合，单凭 `generation` 增量查不全。云端副本的删除决定，放到对账之后。
 
 SDK 扩展版本让 Mainline 模块在基础 Android API 级别不变时增加公开 API。当前 API 37.1 / S 扩展 23 已增加 `MediaStore.queryDeletedFiles()`，这里的 S 指 Android 12 的 SDK 扩展线。该方法返回外部卷的删除记录，包括原 `_ID`、媒体类型、删除 `generation` 和卷名。内部卷的删除不会返回，外部卷移除后，其删除记录也不再保留。
 
@@ -470,7 +470,7 @@ fun createDeleteRequestForItems(
 }
 ```
 
-示例在所有目标版本上都按 2000 项分批校验。`ContentUris.parseId()` 只把路径最后一段转成数字，遇到 `images/media` 这样的集合路径会抛出 `NumberFormatException`。能解析出数字也不保证它指向有效的媒体项，传入的 `Uri` 应来自已查询到的具体记录。用户取消时，本地媒体状态保持原样。收到 `RESULT_OK` 后要重新查询受影响项，旧缓存一律按待验证处理。
+示例在所有目标版本上都按 2000 项分批校验。`ContentUris.parseId()` 只把路径最后一段转成数字，遇到 `images/media` 这样的集合路径会抛出 `NumberFormatException`。能解析出数字也不保证它指向有效的媒体项，所以传入的 `Uri` 应来自已查询到的具体记录。用户取消时，本地媒体状态保持原样。收到 `RESULT_OK` 后要重新查询受影响项，旧缓存一律按待验证处理。
 
 <!-- gracker-diagram: a264-07-batch-user-requests -->
 ![系统确认请求的写权限与已执行操作](../../assets/diagrams/ch24/a264-07-batch-user-requests.png)
@@ -562,11 +562,13 @@ contentResolver.openTypedAssetFileDescriptor(
 }
 ```
 
-`AssetFileDescriptor` 可能只描述文件的一段，底层也可能是不能随机定位的管道。用 `createInputStream()` 读取这段内容，别拿裸文件描述符从头读到尾。
+`AssetFileDescriptor` 可能只描述文件的一段，底层也可能是一条只能顺序读取的管道。所以我们用 `createInputStream()` 读取这段内容，别拿裸文件描述符从头读到尾。
 
 打开时传入的能力声明优先于资源声明。比如本机播放器能处理 HDR，上传服务却只能收 SDR，就给上传这次打开单独传参数。样例只声明不支持 HDR10。如果上传服务也不接受 HDR10+，还要调用 `.addUnsupportedHdrType(MediaFeature.HdrType.HDR10_PLUS)`。声明过宽可能拿到处理不了的原片，过窄又会增加不必要的转码。
 
-兼容转码默认关闭。对于没声明的格式，Android 12 默认不转码，不能把这个默认值当成所有设备的保证。`android-17.0.0_r1` 的 `TranscodeHelperImpl.doesAppNeedTranscoding()` 在调用参数不足以判断时，还会检查应用兼容设置、清单声明和系统配置。需要转换时显式声明不支持的格式，排查设备差异时也要看开发者选项有没有覆盖默认值。
+兼容转码默认关闭。对于没声明的格式，Android 12 默认不转码，但各台设备未必都保持这个默认值。`android-17.0.0_r1` 的 `TranscodeHelperImpl.doesAppNeedTranscoding()` 在调用参数判断不了的时候，还会检查应用兼容设置、清单声明和系统配置。
+
+所以需要转换时显式声明不支持的格式，排查设备差异时也看一下开发者选项有没有覆盖默认值。
 
 资源级声明会影响应用的多条媒体访问路径。仅在各路径能力一致时使用，否则缩略图或本机播放也可能受到不需要的转换影响。
 
@@ -642,9 +644,11 @@ adb shell dumpsys activity provider \
   → 按业务周期执行可见 ID 对账
 ```
 
-如果授权范围变了，先刷新可见集合。按 `generation` 同步时，支持 `queryDeletedFiles()` 的设备可以在增量阶段一并查询删除记录。保存检查点前再核对卷、权限和 `version`；任何一步失败，都从上一份完整检查点恢复。Android 10 没有 `generation` 列，按全量分页或可见 `_ID` 对账处理。
+走这段状态机之前先看授权范围，授权变了就先刷新可见集合。按 `generation` 同步时，支持 `queryDeletedFiles()` 的设备可以在增量阶段一并查询删除记录。保存检查点前再核对卷、权限和 `version`；任何一步失败，都从上一份完整检查点恢复。Android 10 没有 `generation` 列，按全量分页或可见 `_ID` 对账处理。
 
-其他应用中 `IS_PENDING=1` 的媒体默认不在普通查询结果中。Android 11 起，回收站项目也默认被过滤。需要管理回收站的应用应显式使用 `MediaStore.QUERY_ARG_MATCH_TRASHED`，并把该状态与普通图库分开。上传任务在打开文件前再次查询记录并处理 `FileNotFoundException`、`SecurityException`，因为排队期间媒体可能被删除、移出可见范围，或所在存储卷被卸载。
+另外两类内容也默认不出现在普通查询结果里：其他应用中 `IS_PENDING=1` 的媒体，以及 Android 11 起的回收站项目。需要管理回收站的应用应显式使用 `MediaStore.QUERY_ARG_MATCH_TRASHED`，并把该状态与普通图库分开。
+
+上传任务在打开文件前再次查询记录，并处理 `FileNotFoundException`、`SecurityException`，因为排队期间媒体可能被删除、移出可见范围，或所在存储卷被卸载。
 
 性能验收应覆盖：
 
@@ -658,9 +662,11 @@ adb shell dumpsys activity provider \
 
 ### `MANAGE_EXTERNAL_STORAGE` 权限与扫描成本
 
-`MANAGE_EXTERNAL_STORAGE` 是“所有文件访问”特殊权限。Google Play 要求这项权限直接用于需要广泛文件访问的核心功能，例如文件管理、备份与恢复、防病毒、文档管理、设备内文件搜索、文件加密和设备迁移。开发者需要在 Play Console 提交权限声明并通过审核。申请临时例外时，还要解释为什么 `MediaStore` 或系统文件选择器满足不了核心需求，以及如何降低隐私风险。只访问媒体，或让用户手动选择单个文件，都算不上申请该权限的理由。这些场景应使用 `MediaStore` 或 Storage Access Framework（由系统文件选择器和文档提供方组成的授权框架）。
+`MANAGE_EXTERNAL_STORAGE` 是“所有文件访问”特殊权限。Google Play 要求这项权限直接用于需要广泛文件访问的核心功能，例如文件管理、备份与恢复、防病毒、文档管理、设备内文件搜索、文件加密和设备迁移。开发者需要在 Play Console 提交权限声明并通过审核。申请临时例外时，还要解释为什么 `MediaStore` 或系统文件选择器满足不了核心需求，以及如何降低隐私风险。
 
-这项权限不会让目录遍历或随机 I/O 自动变快，也不会取消 FUSE 的所有工作。可见范围扩大后，待扫描条目更多，启动时全盘遍历会增加 I/O、电量、温度和隐私成本。
+只访问媒体，或让用户手动选择单个文件，都算不上申请该权限的理由。这些场景应使用 `MediaStore` 或 Storage Access Framework（由系统文件选择器和文档提供方组成的授权框架）。
+
+这项权限不会让目录遍历或随机 I/O 自动变快，也不会取消 FUSE 的所有工作。它扩大的是可见范围，待扫描条目更多，启动时全盘遍历会增加 I/O、电量、温度和隐私成本。
 
 具备全文件访问的应用仍应分类处理：
 
@@ -716,7 +722,7 @@ adb shell dumpsys activity provider \
 
 ## Photo Picker 选择授权、转码与缓存生命周期
 
-用户只想选一段视频发出去，应用可以直接启动 Photo Picker，无需先查一遍 `MediaStore`。Picker 可能在返回 `Uri` 前就开始准备视频。拿到 `Uri` 之后，应用还要确认能否读取、格式能否上传、授权能保留多久。
+用户只想选一段视频发出去，应用可以直接启动 Photo Picker，无需先查一遍 `MediaStore`。Picker 可能在返回 `Uri` 前就开始准备视频。拿到 `Uri` 之后，我们要确认它能否读取、格式能否上传、授权能保留多久。
 
 ### Photo Picker 负责选择授权，后续处理仍在应用侧
 
@@ -786,7 +792,9 @@ fun chooseVideo() {
 
 用户点了确认，应用为什么还收不到 `Uri`？看 `android-17.0.0_r1` 的 `MainActivity.kt`：如果启用了媒体准备功能，`onMediaSelectionConfirmed()` 会等准备完成再返回选择结果。预加载云媒体和 Picker 的 HDR 转码都可能发生在回调之前。
 
-收到 `Uri` 后，我们再分两段计时：从回调到拿到文件描述符，从拿到描述符到读出第一个字节。文件描述符是进程访问已打开文件或数据流的句柄，系统可能先返回管道的一端，再异步供应内容。此时还可能要从云端取数据。上传流程能读完整内容、编辑流程拿到可用输入与本地副本，媒体准备才算完成。
+收到 `Uri` 后，我们再分两段计时：从回调到拿到文件描述符，从拿到描述符到读出第一个字节。
+
+文件描述符是进程访问已打开文件或数据流的句柄，系统可能先返回管道的一端，再异步供应内容，此时还可能要从云端取数据。上传流程能读完整内容、编辑流程拿到可用输入与本地副本，媒体准备才算完成。
 
 <!-- gracker-diagram: a264-10-observable-media-phases -->
 ![应用可观测的阶段与系统内部工作](../../assets/diagrams/ch24/a264-10-observable-media-phases.png)
@@ -817,7 +825,7 @@ fun openSelectedMedia(
 }
 ```
 
-示例只在 `SDK_INT >= 36` 时进入新 API 分支，便于展示平台版本判断。若产品还要在 Android 11–15 上使用 R Extension 15 提供的同名 API，需要额外检查 R 扩展版本，并把调用隔离在受 `@RequiresExtension` 约束的函数中；只检查 `SDK_INT` 不够。
+示例只在 `SDK_INT >= 36` 时进入新 API 分支，便于展示平台版本判断。若产品还要在 Android 11–15 上使用 R Extension 15 提供的同名 API，需要额外检查 R 扩展版本，并把调用隔离在受 `@RequiresExtension` 约束的函数中。只检查 `SDK_INT` 不够。
 
 返回的描述符归我们所有，使用后必须关闭。用户取消任务、页面退出或新选择替代旧选择时调用 `signal.cancel()`。云端失败、权限取消、Provider 崩溃和媒体被删除都应作为可恢复的读取失败处理。
 
@@ -839,17 +847,17 @@ fun persistPickerGrant(
 }
 ```
 
-持久化只延长读取授权，不会下载远端媒体。只有提供方授予了可持久化权限，`takePersistableUriPermission()` 才能成功。没有相应授权时，这个调用会抛出 `SecurityException`，别把任务标成已持久授权。
+持久化只延长读取授权，不会下载远端媒体。只有提供方授予了可持久化权限，`takePersistableUriPermission()` 才能成功。没有相应授权时，这个调用会抛出 `SecurityException`，任务要等它成功后再标成已持久授权。
 
-排查旧草稿打不开时，先看 `ContentResolver.getPersistedUriPermissions()` 里还有没有对应的读授权。`android-17.0.0_r1` 里有两个容易混淆的上限：
+排查旧草稿打不开时，我们先看 `ContentResolver.getPersistedUriPermissions()` 里还有没有对应的读授权。`android-17.0.0_r1` 里有两个容易混淆的上限：
 
 - 标准 Picker 返回的 `Uri` 交给 `takePersistableUriPermission()` 后，由 `UriGrantsManagerService` 按 UID 统计持久 URI 授权。同一 UID 下的持久 URI 授权合计超过 512 条时，系统先回收持久化时间最早的授权。
-- 在照片和视频权限对话框里选择部分访问时，`MediaProvider` 用 `MediaGrants` 按包名和用户 ID 记录授权，默认保留最近 5000 条。不能拿这个数给草稿里的持久 URI 分配额度。
+- 在照片和视频权限对话框里选择部分访问时，`MediaProvider` 用 `MediaGrants` 按包名和用户 ID 记录授权，默认保留最近 5000 条。这个数管的是部分访问的选择记录，草稿里的持久 URI 额度按上一条算。
 
 这两个数都是该版本的实现细节。草稿删除、任务结束或账号退出时，用 `releasePersistableUriPermission()` 释放其他任务不再需要的授权。后台任务恢复时再试着打开内容，授权仍在也可能读不到文件，比如设备重启后用户还没解锁。
 
 
-#### Android 17 可在 Picker 中执行选择限制
+#### Picker 内的选择限制
 
 `android-17.0.0_r1` 的 `MediaStore.getPickImagesMaxLimit()` 返回 100，`EXTRA_PICK_IMAGES_MAX` 必须大于 1 且不超过运行时读到的上限，否则系统会返回 `RESULT_CANCELED`。只选一项就用单选合约。设备回退到 `ACTION_OPEN_DOCUMENT` 时，系统会忽略 AndroidX 传入的最大数量，回调后仍要做一次数量校验。
 
@@ -879,7 +887,7 @@ fun createConstrainedVideoPicker(
 }
 ```
 
-`@RequiresApi(37)` 标的是这段代码的平台分支。Android 14 的 U Extension 22 也提供 `PhotoPickerSelectionParams` 和 Builder。`MediaStore.EXTRA_PICK_IMAGES_SELECTION_PARAMS` 在 API 参考中标为 API 37，只用于 `ACTION_PICK_IMAGES`。能构造参数，不代表接收端会执行所有约束。走扩展分支要检查 U 扩展版本，用 `@RequiresExtension` 隔离调用。不支持时在选择后校验，云媒体能否下载、文件能否打开还要在读取时确认。
+`@RequiresApi(37)` 标的是这段代码的平台分支。Android 14 的 U Extension 22 也提供 `PhotoPickerSelectionParams` 和 Builder。`MediaStore.EXTRA_PICK_IMAGES_SELECTION_PARAMS` 在 API 参考中标为 API 37，只用于 `ACTION_PICK_IMAGES`。能构造参数是一回事，接收端会执行哪些约束是另一回事。所以走扩展分支要检查 U 扩展版本，用 `@RequiresExtension` 隔离调用。不支持时在选择后校验，云媒体能否下载、文件能否打开还要在读取时确认。
 
 ### 嵌入式 Photo Picker 的接入成本
 
@@ -1160,7 +1168,9 @@ adb shell dumpsys activity provider \
   com.android.providers.media.module/com.android.providers.media.MediaProvider
 ```
 
-第一条命令查看系统媒体转码服务的当前和历史会话。基线的 `PhotoPickerTranscodeHelper` 使用 Media3，不能因为这里没有会话就断定 Picker 没转码。第二条查看基线 AOSP MediaProvider 的存储卷、转码辅助器和访问状态。OEM 或 Google MediaProvider 的组件名可能不同，应先用 `adb shell dumpsys activity providers | grep -i media` 定位。
+第一条命令查看系统媒体转码服务的当前和历史会话。基线的 `PhotoPickerTranscodeHelper` 使用 Media3，这里没有会话时，Picker 也可能已经转了码。
+
+第二条查看基线 AOSP MediaProvider 的存储卷、转码辅助器和访问状态。OEM 或 Google MediaProvider 的组件名可能不同，应先用 `adb shell dumpsys activity providers | grep -i media` 定位。
 
 Perfetto 可采集应用、MediaProvider 和媒体服务的调度、Binder 跨进程调用、CPU 频率、文件系统、块设备 I/O、内存与网络，并在应用代码中标记 URI 打开、首字节、复制、解码、编码和上传区间。标准 Picker 的启动和网格内容使用 Macrobenchmark / UiAutomator 驱动。嵌入式路径还要记录宿主首帧、会话打开与图形表面尺寸变化。
 
@@ -1205,7 +1215,7 @@ Photo Picker 适合“用户明确选择少量媒体”的流程，可以减少 
 - 嵌入式会话报错时关闭会话并使用标准 Picker，不在同一页面无限重连。
 - SAF 回退 URI 按其 authority 和可持久化授权处理。
 
-`ACTION_OPEN_DOCUMENT` 和 backport 能覆盖到 API 19，不代表任一新版依赖都能装到 Android 4.4。Activity 1.11.0 的 AAR 声明 `minSdk` 为 21，1.13.0 为 23。标准选择器指南建议用 Activity 1.13.0 及以上接入基础选择与 HDR 转码；前面示例标出的 1.11.0 是引入 `MediaCapabilities` 的版本。
+`ACTION_OPEN_DOCUMENT` 和 backport 能覆盖到 API 19，但依赖库能否装到 Android 4.4，要看它自己的 `minSdk`：Activity 1.11.0 的 AAR 声明 `minSdk` 为 21，1.13.0 为 23。标准选择器指南建议用 Activity 1.13.0 及以上接入基础选择与 HDR 转码；前面示例标出的 1.11.0 是引入 `MediaCapabilities` 的版本。
 
 OEM 差异通过 `isPhotoPickerAvailable(context)`、SDK Extension、实际 Intent 解析结果和错误分类观测。官方兼容方案覆盖不到、且有长期验证要求时，才增加厂商专用分支。
 
