@@ -228,7 +228,7 @@ last_body_apply_at: '2026-10-11T07:16:50+08:00'
 
 ### 道、术、器的分工
 
-同一段代码换个设备、系统版本或构建产物，结果可能就变了。一次卡顿，可能是主线程排队，也可能是跨进程调用在等 Binder 回复、RenderThread 迟迟没提交绘制命令、GPU 忙着执行图形任务，或者 SurfaceFlinger（系统显示合成服务）没能按时完成图层合成。查启动还得看编译状态、磁盘缓存、进程状态和业务初始化。只盯一个函数的耗时，很容易把症状当成原因。
+同一段代码换个设备、系统版本或构建产物，结果可能就变了。一次卡顿，可能是主线程排队，也可能是跨进程调用在等 Binder 回复、RenderThread 迟迟没提交绘制命令、GPU 忙着执行图形任务，或者 SurfaceFlinger（系统显示合成服务）没能按时完成图层合成。查启动时我们还得看编译状态、磁盘缓存、进程状态和业务初始化。只盯一个函数的耗时，很容易把症状当成原因。
 
 「道、术、器」分别承担三类工作：
 
@@ -308,7 +308,7 @@ TTID（Time to Initial Display）从系统收到启动请求算到应用首帧�
 
 ##### 2. 建立基线
 
-改代码之前先跑同一套测试，保留原始结果、构建产物标识、设备温度、刷新率、编译模式和系统版本。P50（中位数）反映典型情况，P90/P95/P99 等高分位用来看长尾；样本小的时候，每次测量值都要留着。
+改代码之前我们先跑同一套测试，保留原始结果、构建产物标识、设备温度、刷新率、编译模式和系统版本。P50（中位数）反映典型情况，P90/P95/P99 等高分位用来看长尾；样本小的时候，每次测量值都要留着。
 
 ##### 3. 采集能区分假设的证据
 
@@ -316,7 +316,7 @@ TTID（Time to Initial Display）从系统收到启动请求算到应用首帧�
 
 ##### 4. 提出可证伪的假设
 
-“某 SDK 很慢”这样的假设过于宽泛。更可用的写法是：“冷启动首帧前，主线程同步调用该 SDK 的初始化函数，并占据一段连续执行时间；延后该调用后，TTID 分布应下降，且 TTFD 和功能可用性不回退。”一条合格的假设要同时包含依据、改动和预期结果。
+“某 SDK 很慢”这样的假设过于宽泛。我们把它改写成：“冷启动首帧前，主线程同步调用该 SDK 的初始化函数，并占据一段连续执行时间；延后该调用后，TTID 分布应下降，且 TTFD 和功能可用性不回退。”一条合格的假设要同时包含依据、改动和预期结果。
 
 ##### 5. 一次只改变一个主要变量
 
@@ -368,7 +368,7 @@ TTID（Time to Initial Display）从系统收到启动请求算到应用首帧�
 
 从 API 24 起，应用可以用 `FrameMetrics` 查看窗口帧的阶段耗时。API 31 增加了 `DEADLINE` 和 `GPU_DURATION`。判断窗口是否按时完成，要读 `TOTAL_DURATION` 和 `DEADLINE`。两者都有效时，`TOTAL_DURATION < DEADLINE` 表示应用窗口赶上了这一帧的时限。SurfaceFlinger 和 HWC（硬件合成器）后续有没有按时完成，还要另查。
 
-要把窗口帧关联到时间线，从 API 36 起可以读取 `FRAME_TIMELINE_VSYNC_ID`。Android 17 的 `getMetric()` 还会检查 `Flags.jankApi()`；开关关闭时，读取这个字段会返回 `-1`，不要拿它关联帧。另一个容易误读的数是 `onFrameMetricsAvailable()` 的 `dropCountSinceLastInvocation`：它数的是两次回调之间丢失的**报告**，不能当成屏幕掉帧数。回调里先复制 `FrameMetrics`，把计算和存储挪到其他线程，以免处理太慢丢掉报告。
+要把窗口帧关联到时间线，从 API 36 起可以读取 `FRAME_TIMELINE_VSYNC_ID`。Android 17 的 `getMetric()` 还会检查 `Flags.jankApi()`；开关关闭时，读取这个字段会返回 `-1`，不要拿它关联帧。另一个容易误读的数是 `onFrameMetricsAvailable()` 的 `dropCountSinceLastInvocation`：它数的是两次回调之间丢失的**报告**，和屏幕掉帧数是两回事。回调里先复制 `FrameMetrics`，把计算和存储挪到其他线程，以免处理太慢丢掉报告。
 
 Android 12 引入的 FrameTimeline 为应用帧与 SurfaceFlinger 帧建立关联并给出 jank（卡顿帧）信息。我们分析 Trace 时，沿实际 vsync ID（垂直同步标识）、deadline 和 jank type（卡顿类型）去追，60 Hz 预算只作参照。
 
@@ -387,11 +387,11 @@ Android 官方文档把 Perfetto 定义为 Android 10 起的平台级 tracing �
 
 从 API 36 起，应用可以用 `addProfilingTriggers()` 订阅系统事件。先用 `registerForAllProfilingResults()` 注册全局回调，系统触发的结果只走这个回调。如果应用在采集期间退出，系统可能在回调重新注册后尝试补发。
 
-提交前，先按设备版本筛选支持的触发类型，再去重。API 文档提示，列表含重复或无效类型时，请求会被忽略。别依赖整批忽略的行为：在 [Android 17 的 `ProfilingService`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java) 里，服务端逐项处理，重复类型会覆盖已有配置，遇到不支持的类型还可能抛出 `IllegalArgumentException`。
+提交前，我们先按设备版本筛选支持的触发类型，再去重。API 文档提示，列表含重复或无效类型时，请求会被忽略。别依赖整批忽略的行为：在 [Android 17 的 `ProfilingService`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java) 里，服务端逐项处理，重复类型会覆盖已有配置，遇到不支持的类型还可能抛出 `IllegalArgumentException`。
 
 `addAllProfilingTriggers()` 和 `requestRunningSystemTrace()` 从 36.1 起提供。兼容旧系统时，先确认 `SDK_INT >= 36`，再判断 `SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1`。`requestRunningSystemTrace()` 只请求已有后台 Trace 的快照，不会新开一条 Trace。要收到结果，应用还得事先注册 `TRIGGER_TYPE_APP_REQUEST_RUNNING_TRACE` 或全部触发器。
 
-`android-17.0.0_r1` 的 `ProfilingTrigger.java` 还列出了内容绘制完成、ANR、进程终止、OOM、异常、CPU 使用过量、冷启动和兼容性等触发类型。`isValidRequestTriggerType()` 会按系统功能开关判断其中多种类型是否可用。注册成功不保证每次都有文件。例如，同一 UID 下多个包注册了 `TRIGGER_TYPE_ANOMALY` 时，部分异常可能不返回文件。交付给应用的数据经过脱敏，不能代替整机 Trace。
+`android-17.0.0_r1` 的 `ProfilingTrigger.java` 还列出了内容绘制完成、ANR、进程终止、OOM、异常、CPU 使用过量、冷启动和兼容性等触发类型。`isValidRequestTriggerType()` 会按系统功能开关判断其中多种类型是否可用。注册成功不保证每次都有文件。例如，同一 UID 下多个包注册了 `TRIGGER_TYPE_ANOMALY` 时，部分异常可能不返回文件。交付给应用的数据经过脱敏；要看整机的情况，还得靠整机 Trace。
 
 API 36 的 ANR 触发器可返回运行中的系统 Trace 快照。API 37 的冷启动触发器会新开 Trace 并采样调用栈，采集到应用调用 `reportFullyDrawn()` 为止；没有上报时，默认采集 5 秒。开始采集可能有延迟，缓冲区满了又会丢弃后续事件。启动头尾缺少记录时，先核对采集窗口。
 
@@ -403,11 +403,11 @@ Baseline Profile 是构建、分发和 ART 编译三方的协作能力，不绑�
 
 安装方式要看系统版本和渠道。API 21—23 安装时采用全量 AOT；API 24—27 的应用可依赖 AndroidX ProfileInstaller，在首次运行时安装规则。API 28 起，Google Play 安装时可以使用 Baseline Profile 和可用的 Cloud Profile（云端汇总的编译规则）。以 ProfileInstaller 1.4.1 为例，它的默认初始化器从 API 24 起在首帧回调后安排延迟安装，后台线程从 APK 读取规则，按设备支持的格式写入。包里没有规则或设备不允许写入时，这条路径就装不上。写入后还要看设备上的 dexopt 编译状态。
 
-`art/profman/profman.cc` 负责读取、合并和分析 profile，编译还涉及 ART 的 dexopt/dex2oat。APK 里有 `baseline.prof` 只说明规则已打包。`ProfileVerifier` 检查应用的 profile 文件及大小，不区分 Cloud Profile 和 Baseline Profile，也不逐个核验方法。判断目标方法是否已经 AOT 编译、这条用户路径是否变快，还需要各自的证据。
+`art/profman/profman.cc` 负责读取、合并和分析 profile，编译还涉及 ART 的 dexopt/dex2oat。APK 里有 `baseline.prof` 只说明规则已打包。`ProfileVerifier` 检查应用的 profile 文件及大小，不区分 Cloud Profile 和 Baseline Profile，也不逐个核验方法。判断目标方法是否已经 AOT 编译、这条用户路径是否变快，我们得各自另外验证。
 
 以 AndroidX ProfileInstaller 1.4.1 为固定参考，`ProfileVerifier` 不支持 API 28 以下和 Android 11（API 30）：这些版本受 reference profile（系统保存的参考 profile）目录权限限制，返回 `RESULT_CODE_ERROR_UNSUPPORTED_API_VERSION`。这时 `isCompiledWithProfile()` 和 `hasProfileEnqueuedForCompilation()` 都返回 `false`，含义是工具在这些版本上没有核验能力；应用有没有按 profile 编译，单凭这个 `false` 判断不了。
 
-如果禁用了 `ProfileInstallerInitializer`，按官方说明在启动几秒后从后台线程调用 `ProfileVerifier.writeProfileVerification(context)`。它要做 I/O，不能放在主线程。漏掉这一步，`getCompilationStatusAsync()` 返回的结果可能一直等不到。1.4.1 已弃用 `RESULT_CODE_NO_PROFILE`，判断未安装时改用 `RESULT_CODE_NO_PROFILE_INSTALLED`。
+如果禁用了 `ProfileInstallerInitializer`，按官方说明在启动几秒后从后台线程调用 `ProfileVerifier.writeProfileVerification(context)`。它要做 I/O，主线程上要避开它。漏掉这一步，`getCompilationStatusAsync()` 返回的结果可能一直等不到。1.4.1 已弃用 `RESULT_CODE_NO_PROFILE`，判断未安装时改用 `RESULT_CODE_NO_PROFILE_INSTALLED`。
 
 <!-- gracker-diagram: ch16-01-07-profile-three-proofs -->
 ![Profile生成、编译状态与收益](../../assets/diagrams/ch16/ch16-01-07-profile-three-proofs.png)
@@ -464,7 +464,7 @@ Perfetto 也能采集调用栈。Simpleperf 能否分析 Java 代码则要看 An
 
 ##### 启动
 
-1. 用 Macrobenchmark 固定 `StartupMode`、`CompilationMode` 和 CUJ，分别看 `timeToInitialDisplayMs` 和 `timeToFullDisplayMs`。后者计到包含 `reportFullyDrawn()` 调用的那一帧或之后第一帧渲染完成，API 29 之前可能拿不到。遇到缺值，先检查设备版本和上报信号，不要填成 0 或拿 TTID 补齐。
+1. 用 Macrobenchmark 固定 `StartupMode`、`CompilationMode` 和 CUJ，分别看 `timeToInitialDisplayMs` 和 `timeToFullDisplayMs`。后者计到包含 `reportFullyDrawn()` 调用的那一帧或之后第一帧渲染完成，API 29 之前可能拿不到。遇到缺值，我们先检查设备版本和上报信号，不要填成 0 或拿 TTID 补齐。
 2. Perfetto 查看进程创建、首帧前主线程、Binder、I/O、ART、RenderThread 与 SurfaceFlinger。
 3. 在可疑函数的入口和出口加上自定义标记，把这段执行过程记成一个 slice（记录起点和时长的区间事件），也可以用 CPU Profiler 或 Simpleperf 采样。
 4. 修改后复跑相同基准，检查启动后的交互、内存和功耗。
@@ -474,13 +474,13 @@ Perfetto 也能采集调用栈。Simpleperf 能否分析 Java 代码则要看 An
 1. 用 JankStats 或线上指标找到受影响的页面、版本和设备组。
 2. 在 Android 12 及以上设备上，固定刷新率和数据集，采集 FrameTimeline。旧系统结合窗口帧统计和线程轨道排查。
 3. 沿超时帧检查主线程、RenderThread、GPU、SurfaceFlinger、fence 和调度。
-4. 用 Macrobenchmark 的 `FrameTimingMetric` 或项目指标复测。`frameOverrunMs` 从 API 31 起可用，正值表示超时，负值表示距离时限还有余量。旧系统可以看 `frameDurationCpuMs`，但它只反映 UI 线程和 RenderThread 的制帧耗时，不能当作超时时长。
+4. 我们用 Macrobenchmark 的 `FrameTimingMetric` 或项目指标复测。`frameOverrunMs` 从 API 31 起可用，正值表示超时，负值表示距离时限还有余量。旧系统可以看 `frameDurationCpuMs`，但它只反映 UI 线程和 RenderThread 的制帧耗时，超时时长要另找依据。
 
 ##### 内存
 
 1. 用 RSS/PSS、Java/native heap 和 GC 趋势确认增长发生在哪个内存域。
 2. 查 Java 对象为什么还留在堆里，打开 heap dump 追踪谁还引用着它；查 native 分配，用 heapprofd 或其他采样工具找分配点。
-3. 将调用栈映射到版本一致的函数符号和源码，区分业务持有、allocator 保留和共享内存。
+3. 我们将调用栈映射到版本一致的函数符号和源码，区分业务持有、allocator 保留和共享内存。
 4. 重复同一 CUJ，验证增长斜率、峰值和退出后的回落。
 
 
@@ -513,7 +513,7 @@ Perfetto 也能采集调用栈。Simpleperf 能否分析 Java 代码则要看 An
 
 #### 回归测试与线上观察
 
-基准测试适合监控稳定的 CUJ。CI（Continuous Integration，持续集成）里出现波动时，我们先检查设备、温度、系统任务和测试脚本，再怀疑代码回退。单次失败先留作待查样本，最近的提交只是候选之一；连续的分布漂移要继续查下去，查清原因之前，还不能把回退归咎于脚本。
+基准测试适合监控稳定的 CUJ。CI（Continuous Integration，持续集成）里出现波动时，我们先检查设备、温度、系统任务和测试脚本，再怀疑代码回退。单次失败先留作待查样本，最近的提交只是候选之一；连续的分布漂移要继续查下去，回退归脚本还是归代码，等查清原因再下结论。
 
 发布后，我们按版本和设备组跟踪 Android vitals 里的用户感知崩溃率、ANR、慢渲染和电量指标。各项指标的采集条件和评估窗口不同。和项目内指标对照时，先核对样本范围：Android vitals 只统计同意共享数据的用户在认证设备上经 Google Play 安装的应用，项目内也要记录采样率和分母。统计部分唤醒锁时，Play 只计应用在后台或运行前台服务期间的持锁时间，还会排除音频、定位及 JobScheduler 用户发起的任务等指定 API 创建的豁免锁。不要直接拿应用内的持锁总时长和它比。
 
@@ -617,7 +617,7 @@ Google Play 的 60,684 条负面评论，是情感分析模型从 909,430 条评
 
 #### 同一张表中的分母不同
 
-这张表里的比例，分母各不相同。先把每个视角的主导类别、比例和它的计算依据放在一起看：
+这张表里的比例，分母各不相同。我们先把每个视角的主导类别、比例和它的计算依据放在一起看：
 
 | 视角与数据源 | 图 2/正文报告的主导类别 | 比例 | 分子、分母与来源 |
 |---|---|---:|---|
@@ -629,18 +629,18 @@ Google Play 的 60,684 条负面评论，是情感分析模型从 909,430 条评
 
 前四行的分母可以用作者仓库的固定提交 `0716986579b2649b0f6062ab37f2a203ba078b99` 复算。按 `statistic_real_world.py` 的做法，先排除 `performance issue` 为 `No` 的记录。开发者的三组数据还要排除 `factor` 为 `No` 的记录。然后按换行符拆开每条记录的问题标签，分别计数。
 
-Stack Overflow 这组数据最容易算错。论文报告人工核查后有 1,484 条，CSV 中 `final_label` 为 1 的有 1,482 条。脚本没用 `final_label` 筛选：按问题列排除 `No` 后剩 1,487 条，再按因素列过滤剩 1,373 条，拆出 1,396 个标签。其中 923 个是内存问题，才得到图中的 66.1%。这个比例描述的是筛选后的标签，不能解释成全部讨论中有 66.1% 涉及内存。
+Stack Overflow 这组数据最容易算错。论文报告人工核查后有 1,484 条，CSV 中 `final_label` 为 1 的有 1,482 条。脚本没用 `final_label` 筛选：按问题列排除 `No` 后剩 1,487 条，再按因素列过滤剩 1,373 条，拆出 1,396 个标签。其中 923 个是内存问题，才得到图中的 66.1%。这个比例描述的是筛选后的标签；要说“全部讨论中有 66.1% 涉及内存”，得先换分母重算。
 
 <!-- gracker-diagram: ch16-01-12-research-label-denominators -->
 ![记录数、标签数与筛选子集](../../assets/diagrams/ch16/ch16-01-12-research-label-denominators.png)
 
-图：同一条记录可以有多个问题标签。开发者数据还要按 `factor` 筛选。复算图 2 时，不能一律拿人工核查后的记录数作分母。
+图：同一条记录可以有多个问题标签。开发者数据还要按 `factor` 筛选。复算图 2 时，分母要跟着各数据源的筛选步骤取。
 
 换个分母，连排第一的类别都可能变。全部 69 条 GitHub issue 拆出 70 个标签，响应性有 29 个，内存有 26 个。按因素列筛选后，内存才以 15/25 排第一。用户也会谈能耗、存储和网络，研究者也研究内存；表里列的是各自样本中占比最高的一类。
 
 #### 57.14%、63.41%、70.73% 的正确分子
 
-论文报告了 63 个来自现实样本的 contributing factors（促成因素），综合分类体系中共有 82 个因素。§3.2.1 和 §4.1 都明确写到，19 个因素只在文献中出现。不过，§3.2.1 说文献共涉及 45 个因素，按同文报告的 27 个重合因素加上 19 个文献独有因素却是 46 个。下表沿用论文报告的覆盖数，不能据此画出一张各项计数都吻合的集合图。
+再看覆盖率。论文报告了 63 个来自现实样本的 contributing factors（促成因素），综合分类体系中共有 82 个因素。§3.2.1 和 §4.1 都明确写到，19 个因素只在文献中出现。不过，§3.2.1 说文献共涉及 45 个因素，按同文报告的 27 个重合因素加上 19 个文献独有因素却是 46 个。下表里我们沿用论文报告的覆盖数；受这处出入影响，画成集合图时各项计数对不上。
 
 | 覆盖对象 | 已覆盖 | 未覆盖 | 未覆盖比例 |
 |---|---:|---:|---:|
@@ -653,7 +653,7 @@ Stack Overflow 这组数据最容易算错。论文报告人工核查后有 1,48
 <!-- gracker-diagram: ch16-01-13-reported-factor-coverage -->
 ![研究、工具与数据集覆盖的报告值](../../assets/diagrams/ch16/ch16-01-13-reported-factor-coverage.png)
 
-图：研究覆盖率以 63 个现实因素为分母，工具和数据集覆盖率以 82 个综合因素为分母。论文关于文献因素的计数有出入，图中保留各项报告值，不代表实际检测率。
+图：研究覆盖率以 63 个现实因素为分母，工具和数据集覆盖率以 82 个综合因素为分母。论文关于文献因素的计数有出入，图中保留各项报告值，它们和实际检测率是两回事。
 
 ### 七类性能后果与 63/82 因素
 
@@ -691,9 +691,9 @@ Stack Overflow 这组数据最容易算错。论文报告人工核查后有 1,48
 | Android 10—11 | 可使用 Perfetto system trace；FrameTimeline 尚不可用 |
 | Android 12—17 | 可采集 FrameTimeline，并结合 sched、Binder、frequency、memory 与自定义 trace |
 
-在 Android 12 及以上采集 FrameTimeline 时，先确认启用了 `android.surfaceflinger.frametimeline` 数据源。Expected Timeline 给出预计的帧起止时间，不代表 Linux 分给线程的 CPU 时间。应用的 SurfaceFrame 和 SurfaceFlinger 合成的 DisplayFrame 也要分开看：应用交出一帧，并不意味着屏幕已经显示了它。
+在 Android 12 及以上采集 FrameTimeline 时，先确认启用了 `android.surfaceflinger.frametimeline` 数据源。Expected Timeline 给出预计的帧起止时间，Linux 分给线程的 CPU 时间则是另一回事。应用的 SurfaceFrame 和 SurfaceFlinger 合成的 DisplayFrame 也要分开看：应用交出一帧，和屏幕显示出这一帧，是前后两件事。
 
-Perfetto 文档把应用侧 Actual Timeline 的起点解释为 `Choreographer#doFrame` 或原生帧回调开始执行的时刻。排查「主线程晚了多久才开始跑」时，我们还要核对主线程轨道。Android 17 的 `SurfaceFrame::traceActuals()` 在缺少实际起点时会用预测起点；预测过期时，则从结束或丢弃时刻往前推一个替代起点。这两种情况下，不能用两条时间线的起点差计算调度延迟。
+Perfetto 文档把应用侧 Actual Timeline 的起点解释为 `Choreographer#doFrame` 或原生帧回调开始执行的时刻。排查「主线程晚了多久才开始跑」时，我们还要核对主线程轨道。`android-17.0.0_r1` 的 `SurfaceFrame::traceActuals()` 在缺少实际起点时会用预测起点；预测过期时，则从结束或丢弃时刻往前推一个替代起点。这两种情况下，单凭两条时间线的起点差算不出调度延迟，要回到主线程轨道上核对。
 
 再看终点。对正常提交的 buffer，`setAcquireFenceTime()` 取入队和 acquire fence 发出信号两者中较晚的时刻；信号仍在等待时，暂用入队时间。对丢弃的帧，`traceActuals()` 写入的是丢弃时间。顺着 flow（跨轨道事件关联）对齐两侧的帧，结合 `present_type` 和 `jank_type` 判断哪一侧需要继续查，再展开同一时间窗内的线程状态和子 slice。
 
@@ -739,13 +739,13 @@ Kotlin 把 `GlobalScope` 标为 `DelicateCoroutinesApi`。使用它不一定泄�
 
 ##### `requestLayout()` 与 `invalidate()` 的分工
 
-布局条件变了，调用 `View.requestLayout()`。在 Android 17 的通常路径上，它会清理测量缓存，设置 `PFLAG_FORCE_LAYOUT` 和 `PFLAG_INVALIDATED`，并在父节点尚未请求布局时向上传递。请求到达 `ViewRootImpl` 后，根节点设置 `mLayoutRequested` 并调度 traversal（遍历视图树）。是否重测整棵树，还要看父容器、尺寸约束、缓存和可见性。
+布局条件变了，调用 `View.requestLayout()`。在通常路径上，它会清理测量缓存，设置 `PFLAG_FORCE_LAYOUT` 和 `PFLAG_INVALIDATED`，并在父节点尚未请求布局时向上传递。请求到达 `ViewRootImpl` 后，根节点设置 `mLayoutRequested` 并调度 traversal（遍历视图树）。是否重测整棵树，还要看父容器、尺寸约束、缓存和可见性。
 
 不要在布局过程中调用 `requestLayout()`。这时 `ViewRootImpl` 会通过 `requestLayoutDuringLayout()` 检查请求，实际布局可能推迟到当前布局结束后或下一帧。重写 `requestLayout()` 时要调用父类实现。
 
 只改了绘制内容，尺寸和位置没变，在 UI 线程调用 `invalidate()`；从其他线程请求重绘用 `postInvalidate()`。从 API 21 起，系统自行计算重绘区域，忽略调用方传入的脏矩形。带矩形参数的两个 `invalidate` 重载已在 API 28 弃用，直接用无参版本。只改 transform、alpha 等渲染属性时，还可能走属性动画路径。
 
-两种请求都可能让根节点调度遍历。同一轮里如果还有其他布局请求，即使我们只调用了 `invalidate()`，也可能看到 measure 和 layout。反过来，调用一次 `requestLayout()` 也不意味着整棵树必定重新测量、布局和绘制。
+两种请求都可能让根节点调度遍历。同一轮里如果还有其他布局请求，即使我们只调用了 `invalidate()`，也可能看到 measure 和 layout。反过来，调用一次 `requestLayout()` 之后，整棵树也未必重新测量、布局和绘制。
 
 
 #### 2. Unreleased References（未释放引用）
@@ -887,7 +887,7 @@ Cached apps freezer（缓存进程冻结机制）从 Android 11 开始受到平�
 
 按官方 freezer 文档，客户端向已冻结的服务端进程发起同步 Binder 调用，系统会终止服务端，客户端收到 `RemoteException`。例如，调用 `unbindService()` 后还留着旧的 `IBinder`，下次再用时，原来的服务进程可能已经冻结。解绑时就应该丢弃这个引用。异步 `oneway` 调用不等回复，但缓冲区空间不足也可能导致冻结进程被终止。
 
-排查时别把同步调用当作「等进程解冻再处理」。Android 17 的 `CachedAppOptimizer` 既会处理 `BR_FROZEN_REPLY`，也会在解冻前检查冻结期间有没有收到同步调用。要确认具体的终止时刻和原因，得对齐系统日志和进程退出记录。`ApplicationExitInfo` 从 API 30 起可用，其中 `REASON_FREEZER` 从 API 33 起才有；这个原因还可能对应冻结相关的其他错误，不能单凭它认定有同步调用。
+排查时别把同步调用当作「等进程解冻再处理」。`android-17.0.0_r1` 的 `CachedAppOptimizer` 既会处理 `BR_FROZEN_REPLY`，也会在解冻前检查冻结期间有没有收到同步调用。要确认具体的终止时刻和原因，我们得对齐系统日志和进程退出记录。`ApplicationExitInfo` 从 API 30 起可用，其中 `REASON_FREEZER` 从 API 33 起才有；这个原因还可能对应冻结相关的其他错误，单凭它判断不了有没有同步调用。
 
 #### 解冻与短时卡顿的关联判断
 
@@ -967,7 +967,7 @@ Unfreeze 与慢帧相邻，只说明时间上相关。要在调度、page fault�
 
 `commit()` 同步写盘，主线程上要避开它。`apply()` 立即更新进程内数据，异步写盘，不向调用方报告写盘失败。Activity 或 Service 切换生命周期状态时，Framework 仍会等未完成的写入。遇到页面退出时卡住，除了查退出回调本身，也要往前找密集调用 `apply()` 的位置，对照主线程等待和磁盘活动。
 
-内存读到了新值，数据未必已落盘；写完前进程退出，更新可能丢失。`SharedPreferences` 也不支持跨进程使用。Android 官方强烈不建议把它用于新的存储需求：少量数据可以考虑 DataStore，关系型数据或较大数据集可以考虑 Room。已有代码先核对读取是否触发磁盘访问、写入频率、持久化和一致性要求，再决定怎样迁移。
+内存读到了新值，数据未必已落盘；写完前进程退出，更新可能丢失。`SharedPreferences` 也不支持跨进程使用。Android 官方强烈不建议把它用于新的存储需求：少量数据可以考虑 DataStore，关系型数据或较大数据集可以考虑 Room。已有代码我们先核对读取是否触发磁盘访问、写入频率、持久化和一致性要求，再决定怎样迁移。
 
 <!-- gracker-diagram: ch16-01-20-preferences-lifecycle-wait -->
 ![apply异步写入与生命周期等待](../../assets/diagrams/ch16/ch16-01-20-preferences-lifecycle-wait.png)
@@ -1098,7 +1098,7 @@ Benchmark 的测量带噪声：同一条件下重复运行，结果仍会随机�
 
 PR（Pull Request，合入请求）里可以先验证安装、导航和业务完成信号。Macrobenchmark 1.4.1 也支持 `androidx.benchmark.dryRunMode.enable`。设为 `true` 时，测量阶段只跑一次，默认不执行基准测试的编译步骤，即使有平时会让配置检查失败的错误，也可能跑完。冒烟测试通过了，还得按原来的测量协议反复跑，才能判断性能有没有回退。
 
-正式测量要关掉冒烟模式，在真机上运行接近发布配置的构建。按官方指南，被测应用应允许性能分析（`profileable`），关闭调试（`debuggable`）。1.4.1 对 `NOT-PROFILEABLE` 的检查比配置建议窄：只在 API 29、30 且 `DeviceInfo.profileableEnforced` 为真时，才检查目标应用是否允许 shell 分析，`eng` 和 `userdebug` 构建除外。没报这个错，不能反推应用已按要求配置。
+正式测量要关掉冒烟模式，在真机上运行接近发布配置的构建。按官方指南，被测应用应允许性能分析（`profileable`），关闭调试（`debuggable`）。1.4.1 对 `NOT-PROFILEABLE` 的检查比配置建议窄：只在 API 29、30 且 `DeviceInfo.profileableEnforced` 为真时，才检查目标应用是否允许 shell 分析，`eng` 和 `userdebug` 构建除外。没报这个错，应用有没有按要求配置还得另行核对。
 
 遇到可调试构建、模拟器或低电量等错误，先调整构建和设备。确需抑制某一项时，记下理由和到期时间。模拟器可以检查脚本，符合生成条件时也可以生成 Baseline Profile，但官方强烈不建议用它的耗时代表用户体验。团队可按变更风险和真机池稳定性，决定在 PR、合入队列、夜间测试还是发布前做性能判断。
 
@@ -1312,7 +1312,7 @@ PR 模板可以要求作者填写：
 
 ### 迷信“过早优化”这句口号
 
-设计阶段可以选择同样清晰、成本更低的实现；复杂优化则需要基线和热点数据。Jeff Dean 与 Sanjay Ghemawat 的 Performance Hints 也建议：当可读性和复杂度没有明显代价时，选择更快的方案，同时用性能剖析和基准测试验证。
+我们可以在设计阶段选择同样清晰、成本更低的实现；复杂优化则需要基线和热点数据。Jeff Dean 与 Sanjay Ghemawat 的 Performance Hints 也建议：当可读性和复杂度没有明显代价时，选择更快的方案，同时用性能剖析和基准测试验证。
 
 ## 参考资料
 
