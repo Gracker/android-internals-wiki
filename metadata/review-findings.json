@@ -29584,6 +29584,142 @@
       "summary": "固定的 GKI 快照缺少所属发布分支的维护期限",
       "type": "version-scope",
       "updated_at": "2026-12-23T14:46:44.706053+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:19:20.776484+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "API 31–37 行把 shell=false 当作经典埋点的独立禁用条件，忽略平台和 AndroidX 文档的区别；forceEnableAppTracing 的反射范围应覆盖到 API 30。",
+      "id": "finding-fe5839a603ec",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "Android 17 的应用 trace 放行条件与 shell 性能分析权限混用",
+      "type": "platform-availability",
+      "updated_at": "2026-12-23T18:19:20.776484+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:19:20.853047+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "Maven 3.0.0 解析器没有 -launcher。空记录不会正常合并输出；部分自动 Hook 也会传 force=true。",
+      "id": "finding-440e4df83ac9",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "btrace 3.0.0 命令混用仓库参数和发布包，空样本与采样间隔的判断不完整",
+      "type": "artifact-source-mismatch",
+      "updated_at": "2026-12-23T18:19:20.853047+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:19:20.932870+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "默认监听器会记录完整 Issue；基类已写入 process 和 time。cost 已是累计读写毫秒，repeat 在 type 1 中用作位标志。",
+      "id": "finding-1aa3216f14a7",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "Matrix 的原始报告字段、日志路径与 IO 事件解码混在一起",
+      "type": "matrix-payload",
+      "updated_at": "2026-12-23T18:19:20.932870+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:19:21.007352+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "两个 processor 有 API 31 上限，FORK_ANALYSE 实际路由到 NativeForkAnalyzeProcessor。10 次是默认触发阈值，不保证停止观察。",
+      "id": "finding-45c46209b25c",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "Resource Canary 未区分各 fork 模式在 API 31 以上的实际分支",
+      "type": "matrix-resource-api",
+      "updated_at": "2026-12-23T18:19:21.007352+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:19:21.084569+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "固定实现从进程内记录起点计算冷启动，窗口焦点、闪屏分支和栈内最大耗时都影响报告，不等于进程创建到首帧。",
+      "id": "finding-b46005338449",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "Matrix 的 startup_duration 被当成完整系统启动时间",
+      "type": "matrix-startup-window",
+      "updated_at": "2026-12-23T18:19:21.084569+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:19:21.160866+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "补充进程内默认初始化与采集的区别、tracing-perfetto 启用下限、Benchmark 版本差异及 Sum 重叠计时。",
+      "id": "finding-454aabead6aa",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "混淆 Tracing 与 Benchmark 的版本、启用条件和计时口径",
+      "type": "androidx-versions",
+      "updated_at": "2026-12-23T18:19:21.160866+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:19:21.241547+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "默认注册顺序不能外推到 legacy 注入，包内未压缩库的 ZIP 对齐也不等于 ELF 对齐。",
+      "id": "finding-b7bc7b820d46",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "Matrix 的注入分支和 16 KB 检查条件需要分开说明",
+      "type": "matrix-build-boundary",
+      "updated_at": "2026-12-23T18:19:21.241547+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "created_at": "2026-12-23T18:24:02.701704+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-180557-733e0f8e",
+      "details": "分析器假定 Bitmap 有 mBuffer，SQLite Lint 的 HOOK 模式也有系统版本限制，不能用空报告排除问题。",
+      "id": "finding-86d3e9233995",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md"
+      ],
+      "status": "open",
+      "summary": "重复 Bitmap 与 SQLite Lint 的旧检测方式缺少 Android 17 可用性边界",
+      "type": "matrix-legacy-probes",
+      "updated_at": "2026-12-23T18:24:02.701704+08:00"
     }
   ],
   "schema_version": 1
