@@ -133,7 +133,7 @@ consolidated_from:
 
 # 低带宽、流媒体与本地网络适配
 
-卫星直连指手机与卫星直接通信，在地面基站覆盖不足时提供有限连接。这类网络通常吞吐较低、往返时延较高，连接可能间歇可用，系统还可能限制后台应用访问。本文把应用在一种网络状态下允许使用的字节数、访问频率和后台活动范围统称为“数据预算”，请求优先级、离线队列、媒体规格、推送投递和监控都从这一份预算里支出。适配做到这一步才算完成，只在状态栏挂一个卫星图标是交代不过去的。
+卫星直连指手机与卫星直接通信，在地面基站覆盖不足时提供有限连接。这类网络通常吞吐较低、往返时延较高，连接可能间歇可用，系统还可能限制后台应用访问。我们在本文里把应用在一种网络状态下允许使用的字节数、访问频率和后台活动范围统称为“数据预算”，请求优先级、离线队列、媒体规格、推送投递和监控都从这一份预算里支出。适配做到这一步才算完成，只在状态栏挂一个卫星图标是交代不过去的。
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`。
 
@@ -145,7 +145,7 @@ Android 15 和 Android 16 QPR2 用于说明公开 API 的版本变化；QPR（Qu
 
 ### 平台版本与公开能力
 
-Android 平台分三步向应用公开相关信号：
+我们先看 Android 平台分三步公开了哪些信号：
 
 | 版本 | 公开能力 | 应用能得出的结论 |
 | --- | --- | --- |
@@ -162,7 +162,7 @@ Android 平台分三步向应用公开相关信号：
 - 卫星网络也可能带有“不受带宽约束”能力。官方仍建议在所有卫星网络上减少数据用量。
 - 非卫星网络也可能缺少“不受带宽约束”能力，应用应按约束网络处理。
 
-`NET_CAPABILITY_NOT_METERED` 描述计费属性，`NET_CAPABILITY_NOT_CONGESTED` 描述当前拥塞状况，两者都不能代替带宽约束位。`getLinkDownstreamBandwidthKbps()` 和 `getLinkUpstreamBandwidthKbps()` 估算的是设备与接入网络之间的首跳带宽。应用到服务端的吞吐要另测。
+`NET_CAPABILITY_NOT_METERED` 描述计费属性，`NET_CAPABILITY_NOT_CONGESTED` 描述当前拥塞状况，这两个位各有各的用途，带宽约束位要单独看。`getLinkDownstreamBandwidthKbps()` 和 `getLinkUpstreamBandwidthKbps()` 估算的是设备与接入网络之间的首跳带宽，应用到服务端的吞吐要另测。
 
 应用请求并使用[受带宽约束的网络](https://developer.android.com/reference/android/net/NetworkCapabilities#NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED)时，下载和上传速率必须分别低于对应的首跳估算值，还要限制访问频率。哪怕每次只传几个字节，轮询太频繁也可能被系统阻断。高带宽传输同样可能触发阻断，系统还可能禁止非前台应用访问这条网络。
 
@@ -359,11 +359,11 @@ Android 16 和 Android 17 上，网络初次可用时的公开回调顺序是 `o
 
 `canTransfer` 只检查公网验证、暂停和阻断状态。在约束网络上，即使它返回 `true`，调度器仍要按快照里的上下行估算值限速并控制访问频率。估算值未知时，我们建议先推迟自动传输。
 
-每个监听器只启动一次。`start()`、`close()` 和回调都在同一 `Handler` 线程上执行。`close()` 先停止处理回调，再尝试注销，即使注销失败也会清空预算。调用方应在 `onMonitorError` 中记录异常，不能把注销失败当成已经释放了配额。若调用方持有 `HandlerThread`（带消息循环的后台线程），应先注销再退出线程。
+每个监听器只启动一次。`start()`、`close()` 和回调都在同一 `Handler` 线程上执行。`close()` 先停止处理回调，再尝试注销，即使注销失败也会清空预算。调用方应在 `onMonitorError` 中记录异常，注销失败时按配额尚未释放来处理。若调用方持有 `HandlerThread`（带消息循环的后台线程），应先注销再退出线程。
 
 排查注册失败时，别只数这个监听器。[每个 UID 最多有 100 个尚未释放的请求或回调](https://developer.android.com/reference/android/net/ConnectivityManager)。`registerBestMatchingNetworkCallback()`、`registerNetworkCallback()` 及其变体、`requestNetwork()` 和 `ConnectivityDiagnosticsManager.registerConnectivityDiagnosticsCallback()` 共享这份配额。超限会抛出 `RuntimeException`，应查找未注销的回调，避免反复注册。
 
-接入约束卫星网络本身没有特定的 SDK 依赖。编译 SDK 决定代码能否引用符号，设备 API 级别和 SDK 扩展版本决定运行时提供哪些能力。官方允许在较低版本上直接使用前述两个常量的整数值，但数值本身不能证明设备支持该能力。没有跨 QPR 验证环境时，把数值留在适配层；不支持相应能力时，继续使用默认网络回调和应用实测指标。
+接入约束卫星网络本身没有特定的 SDK 依赖。编译 SDK 决定代码能否引用符号，设备 API 级别和 SDK 扩展版本决定运行时提供哪些能力。官方允许在较低版本上直接使用前述两个常量的整数值，但设备是否支持相应能力，要另行确认。没有跨 QPR 验证环境时，把数值留在适配层；不支持相应能力时，继续使用默认网络回调和应用实测指标。
 
 还有一点，`registerBestMatchingNetworkCallback()` 反映的是请求的最佳匹配网络。若应用把某个 `Network` 显式绑定到专用客户端，我们应读取该绑定网络自己的能力，全局快照照搬过去会出错。请求还保留默认的 `NOT_VPN` 等能力，最佳匹配结果不保证就是应用默认网络或某个现有套接字的实际路径。VPN 场景下，这个非 VPN 候选快照只能当参考，隧道真实预算要结合默认网络回调、绑定关系和实际路径验证，测试覆盖 VPN 开关。
 
@@ -447,9 +447,9 @@ Android 后台任务框架 WorkManager 的 `UNMETERED` 约束只表示网络不�
 
 按 [FID 迁移指南](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids)，Android 客户端的 `firebase-messaging` 最低版本是 `25.1.0`，推荐 `25.1.2` 或更高版本。在清单中把 `firebase_messaging_installation_id_enabled` 设为 `true`，用 `FirebaseMessagingService.onRegistered()` 替代 `onNewToken()`。SDK 默认开启自动初始化。手动注册时，用 `register()` 替代 `getToken()`。`register()` 只触发注册，FID 从回调里取。即使回调给出的 FID 没变，也要同步到服务端，因为上一次上传可能没成功。
 
-新旧客户端并存时，建议服务端按上报的标识类型选字段，别靠字符串长度或格式猜。未迁移实例的有效旧令牌仍走 `token`，已注册的 FID 走 `fid`。暂时分不清类型时，过渡期内 `token` 可以接收两种标识。这个字段将来会移除，迁移完成后应切到 `fid`。一旦某个实例用 FID 注册成功，它原来的令牌就失效了。继续向旧令牌发送会收到 `UNREGISTERED`（HTTP `404`），应清理旧记录，别当成弱网重试。
+新旧客户端并存时，建议服务端按上报的标识类型选字段，别靠字符串长度或格式猜。未迁移实例的有效旧令牌仍走 `token`，已注册的 FID 走 `fid`。暂时分不清类型时，过渡期内 `token` 可以接收两种标识。这个字段将来会移除，迁移完成后应切到 `fid`。一旦某个实例用 FID 注册成功，它原来的令牌就失效了。继续向旧令牌发送会收到 `UNREGISTERED`（HTTP `404`），这时该清理旧记录，它和弱网重试是两回事。
 
-客户端主动关闭推送时，用 `unregister()` 替代 `deleteToken()`。注销只停止接收 FCM 消息，不删除 FID。要让下次启动后仍保持注销，还要关闭自动初始化。仍用旧版 Instance ID API 管理注册的应用也要迁移：[Firebase 提醒](https://firebase.google.com/docs/cloud-messaging/android/client)，Instance ID 支持最早可能于 2027 年 9 月 29 日停止。这个日期只针对 Instance ID，不能据此推算 `token` 字段的移除时间。
+客户端主动关闭推送时，用 `unregister()` 替代 `deleteToken()`。注销只停止接收 FCM 消息，不删除 FID。要让下次启动后仍保持注销，还要关闭自动初始化。仍用旧版 Instance ID API 管理注册的应用也要迁移：[Firebase 提醒](https://firebase.google.com/docs/cloud-messaging/android/client)，Instance ID 支持最早可能于 2027 年 9 月 29 日停止。这个日期只针对 Instance ID，`token` 字段的移除时间是另一回事。
 
 多个项目给同一个实例发消息时，实例只能在一个主项目下注册一个 FID，其他项目需取得跨项目授权。改用主项目的发送端点会占用主项目配额，非主题消息的发送方标识也会变成主项目的发送方 ID。旧客户端若靠这个字段区分发送方，迁移期间要保留旧令牌对应的发送路径。
 
@@ -475,7 +475,7 @@ Android 后台任务框架 WorkManager 的 `UNMETERED` 约束只表示网络不�
 - 产品行为事件（常称埋点）先聚合和采样，超过保留期限后按产品规则丢弃低价值事件；
 - 服务端响应避免重复返回客户端已持有的静态配置。
 
-加密和压缩是两件事。比如，看到连接使用 [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2)，推不出应用有没有压缩载荷。给已压缩的图片或视频再套一层通用压缩，也未必能省流量。[RFC 1951 §1.1](https://www.rfc-editor.org/rfc/rfc1951#section-1.1) 指出，无损压缩算法无法让所有输入都变小。取同一批业务数据，比较开启和关闭压缩时传输的字节数，再看设备 CPU 时间、耗电和服务端兼容性。压缩算法、缓存策略、离线写入与冲突处理见 [24.3 数据缓存与离线优先](03-data-cache-offline-first.md)。
+加密和压缩是两件事。比如，看到连接使用 [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2)，推不出应用有没有压缩载荷。给已压缩的图片或视频再套一层通用压缩，也未必能省流量。[RFC 1951 §1.1](https://www.rfc-editor.org/rfc/rfc1951#section-1.1) 指出，不存在能让所有输入都变小的无损压缩算法。取同一批业务数据，比较开启和关闭压缩时传输的字节数，再看设备 CPU 时间、耗电和服务端兼容性。压缩算法、缓存策略、离线写入与冲突处理见 [24.3 数据缓存与离线优先](03-data-cache-offline-first.md)。
 
 ### 本地队列与投递状态
 
@@ -508,7 +508,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 
 平台元数据只表明应用已经按低数据预算适配；运营商仍可按设备、套餐、地区、覆盖和合作范围决定服务可用性。T-Mobile 的 [`T-Satellite` 服务页](https://www.t-mobile.com/coverage/satellite-phone-service) 和 [应用扩展公告](https://www.t-mobile.com/news/network/t-satellite-data-ready-app-expansion)可以用于了解一个商用产品的限制；其他 Android 卫星网络是否采用相同的受支持应用列表、速度或应用类别，要逐家确认。
 
-落到客户端，我们按平台能力控制数据预算，再由服务端功能配置决定自家功能是否开放；一家运营商的公开列表只能说明它自己的状态。应用清单声明只代表应用侧完成了适配，界面上的“服务已经开通”要另有依据。
+落到客户端，我们按平台能力控制数据预算，再由服务端功能配置决定自家功能是否开放；一家运营商的公开列表只能说明它自己的状态。界面上的“服务已经开通”要另有依据。
 
 ### 观测数据的分层与隐私
 
@@ -588,7 +588,7 @@ HTTP/1.1、HTTP/2、HTTP/3、gRPC 和 WebSocket 的表现取决于代理、网�
 
 ## 区分流媒体、本地网络与普通互联网请求
 
-通用低带宽策略确定后，流媒体按播放缓冲和码率控制流量；局域网功能则要在权限未授予时停止发现或提供替代入口。
+通用低带宽策略确定后，我们把剩下的请求按路径分开看：流媒体按播放缓冲和码率控制流量；局域网功能则要在权限未授予时停止发现或提供替代入口。
 
 ### Android 17 的两项新网络输入
 
@@ -611,11 +611,11 @@ Android 17 增加了流媒体数据计划速率接口和本地网络访问权限
 | 本地网络 | Google Cast 投屏、物联网（IoT）、mDNS、SSDP、本地 HTTP 服务 | 目标 API 升到 37 时默认阻断，需系统设备选择器或运行时权限 | 发现失败、UDP `EPERM`、TCP 超时、入站连接失败 | 权限与设备选择流程 |
 | 普通互联网请求 | 登录、信息流、配置、图片、诊断事件 | 不由上述速率上限或本地网络权限统一控制 | DNS、传输层安全协议（TLS）、连接、服务端或队列失败 | 24.7、24.6、26.10 |
 
-建议在诊断事件中记录 `request_class` 这类取值种类固定且较少的低基数字段，例如 `media_segment`、`lan_discovery` 和 `api`。低基数字段便于聚合，也不会因每个用户或设备都产生新取值而放大存储成本。订阅标识、设备地址和服务实例名不得写入通用诊断事件。
+我们建议在诊断事件中记录 `request_class` 这类取值种类固定且较少的低基数字段，例如 `media_segment`、`lan_discovery` 和 `api`。低基数字段便于聚合，也不会因每个用户或设备都产生新取值而放大存储成本。订阅标识、设备地址和服务实例名不得写入通用诊断事件。
 
 ## 流媒体码率预算
 
-蜂窝流媒体的初始质量选得太高，播放时就容易卡在缓冲上。直播推流则要防止上行编码码率超出预算。两种场景都可以参考当前订阅的速率上限，但要分清上下行方向。
+蜂窝流媒体的初始质量选得太高，播放时就容易卡在缓冲上；直播推流则是上行编码码率超出预算的问题。这一节我们给两种场景找同一个参照：当前订阅的速率上限，用的时候要分清上下行方向。
 
 ### 流媒体速率接口表达什么
 
@@ -703,7 +703,7 @@ Wi-Fi、虚拟专用网络（VPN）、企业专用网络，以及应用主动绑
 
 ### 把运营商上限接入 ABR
 
-Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现。播放器通过 `BandwidthMeter` 估计可用带宽。即便订阅上限没变，刚下载完的几个分片也可能让播放器下调吞吐估计。选轨时要分开看这几项输入：
+Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现。播放器通过 `BandwidthMeter` 估计可用带宽。即便订阅上限没变，刚下载完的几个分片也可能让播放器下调吞吐估计。选轨时我们要分开看这几项输入：
 
 | 输入 | 含义 | 更新时机 | 适合影响 |
 | --- | --- | --- | --- |
@@ -711,11 +711,11 @@ Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现�
 | `BandwidthMeter` 估计 | 最近媒体传输样本推导的可用吞吐 | 分片传输持续更新 | 播放中的升降档 |
 | 缓冲与播放状态 | 已缓冲时长、卡顿、直播延迟和解码能力 | 播放会话内更新 | 是否允许升档、是否快速降档 |
 
-按 2026-12-23 的 Media3 API 参考，`AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION` 为 `0.7f`，选轨时默认按估算带宽的 70% 计算可用带宽。`DefaultBandwidthMeter.DEFAULT_INITIAL_BITRATE_ESTIMATE` 为 `1_000_000` bps（bits per second，每秒比特），用于设备离线或无法确定网络类型时的默认初始估计。
+按 2026-12-23 的 Media3 API 参考，`AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION` 为 `0.7f`，选轨时默认按估算带宽的 70% 计算可用带宽。`DefaultBandwidthMeter.DEFAULT_INITIAL_BITRATE_ESTIMATE` 为 `1_000_000` bps（bits per second，每秒比特），用于设备离线或网络类型未知时的默认初始估计。
 
 这两个类都标有 [`@UnstableApi`](https://developer.android.com/reference/androidx/media3/common/util/UnstableApi)。Media3 不保证它们跨版本兼容，升级时接口可能改变或移除。直接引用时，默认的 lint 检查会报错，可用 `@OptIn` 显式声明接受这项风险。记录性能基线时写清播放器和 Media3 的精确版本，升级后重新核对默认值。
 
-`SubscriptionInfo` 给出的是这份订阅的流媒体上下行速率上限。单凭这两个值，我们不知道运营商如何统计整场会话的流量。播放器做预算时，建议把音频、封装、媒体清单、加密、请求头、重传和质量探测的开销也算进去，别把下行上限全分给视频。候选轨道指同一内容的不同码率或分辨率版本。具体选轨或设置上行编码目标时，可以这样做：
+`SubscriptionInfo` 给出的是这份订阅的流媒体上下行速率上限。单凭这两个值，我们不知道运营商如何统计整场会话的流量。播放器做预算时，建议把音频、封装、媒体清单、加密、请求头、重传和质量探测的开销也算进去，视频只分到下行上限的一部分。候选轨道指同一内容的不同码率或分辨率版本。具体选轨或设置上行编码目标时，可以这样做：
 
 1. 将已知的 Kbps 按十进制换算为 bps。
 2. 根据音频与协议成本，为视频或上行编码保留经过实验验证的余量。
@@ -727,13 +727,15 @@ Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现�
 <!-- gracker-diagram: a269-09-media-plan-and-abr -->
 ![运营商上限约束候选而实时ABR继续择档](../../assets/diagrams/ch24/a269-09-media-plan-and-abr.png)
 
-图：计划上限、路径测量和缓冲分别参与选轨。图中的 0.7 和 1 Mbps 是库的默认参数，不能拿来当作性能目标。
+图：计划上限、路径测量和缓冲分别参与选轨。图中的 0.7 和 1 Mbps 是库的默认参数，不是性能目标。
 
 点播与直播下行可以约束候选视频轨道，RTC 或直播推流则使用上行接口约束编码目标。信令、小型控制请求和鉴权走控制路径，它们的开销和视频轨道或编码器的码率目标是两回事；它们仍消耗整体网络流量和链路容量，应在应用数据预算中预留成本。上行速率未知时，应用仍然可以建连。
 
 若服务端参与清晰度选择，客户端只需上传离散的预算档位或受控区间。服务端仍要保留兼容的媒体清单和切换能力。HLS 和 DASH 是两种常见的分段流媒体协议，它们用媒体清单列出可选轨道；一次上报只反映当时的预算，低质量轨道要继续保留。
 
 ## Android 17 本地网络授权
+
+在 Android 17 上，目标 API 升到 37 之后，应用访问局域网默认被阻断，要么由用户在系统选择器里点选设备，要么由应用申请运行时权限。这一节我们按范围、两条授权路径、失败归因的顺序过一遍。
 
 ### 本地网络的界定范围
 
@@ -743,7 +745,7 @@ Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现�
 - IPv6 链路本地地址、直连路由、Thread 等存根网络和多子网。存根网络只连接上级网络，不转发其他网络之间的流量；这里的 Thread 是面向物联网设备的低功耗网状网络协议，不是程序线程。
 - IPv4/IPv6 组播地址以及 IPv4 广播地址。组播把数据发给加入同一组的一批接收者，广播则面向同一广播域内的所有设备。
 
-应用判断要不要权限时，要按上面这几类地址范围来核对，`192.168.x.x` 只是其中一种。以下行为都落在影响范围内：
+我们判断某个功能要不要权限时，按上面这几类地址范围来核对，`192.168.x.x` 只是其中一种。以下行为都落在影响范围内：
 
 - mDNS、SSDP、`.local` 名称解析；
 - 局域网 HTTP、OkHttp 或 Cronet 访问本地地址、WebView 内的本地请求；
@@ -756,7 +758,7 @@ WebView 沿用宿主应用的权限状态。
 
 ### Android 16 到 Android 17 的迁移
 
-判断应用能否直接访问局域网，要同时看设备系统版本和应用的目标 API。Android 17 上，同一台设备里的两个应用可能因为目标 API 不同，拿到不同的默认权限。
+判断应用能否直接访问局域网，我们要同时看设备系统版本和应用的目标 API。Android 17 上，同一台设备里的两个应用可能因为目标 API 不同，拿到不同的默认权限。
 
 | 环境 | 默认行为 | 测试或发布要求 |
 | --- | --- | --- |
@@ -781,7 +783,7 @@ NSD 是 Network Service Discovery 的缩写，即 Android 的网络服务发现 
 
 这里的 T 指 Android 13，SDK Extension 是系统模块更新带来的 API 版本，让设备在不升级完整 Android 大版本的情况下也可能获得新接口。运行在可接收模块更新的旧平台时，应检查 T 扩展版本；示例只展示 Android 17 直接路径。
 
-带 `FLAG_SHOW_PICKER` 的请求只选一次。用户选中服务时，`onServiceUpdated()` 交回所选服务，随后系统自动注销回调。用户取消时，系统也会自动注销，但不会交回服务。所以，单看 `onServiceInfoCallbackUnregistered()` 无法判断用户是否取消。
+带 `FLAG_SHOW_PICKER` 的请求只选一次。用户选中服务时，`onServiceUpdated()` 交回所选服务，随后系统自动注销回调。用户取消时，系统也会自动注销，但不会交回服务。所以，单看 `onServiceInfoCallbackUnregistered()` 判断不了用户是否取消。
 
 示例要求传入按顺序串行执行回调的 `Executor`，例如主线程执行器。`onResult(null)` 表示选择结束时没有拿到服务。注册失败则单独走 `onError`，不再等待注销通知。
 
@@ -868,7 +870,7 @@ private fun startLanFeature() {
 }
 ```
 
-权限属于 `NEARBY_DEVICES`（附近设备）权限组。用户已经允许同组其他权限时，系统可能直接返回已授权，不显示新弹窗。拒绝或在设置中撤销后，要停止扫描、关闭相关套接字，并改用系统设备选择器或说明功能暂不可用。手动输入本地 IP 仍会撞上同一道权限，从这里绕不过去；应用也别在后台反复发起权限请求。
+权限属于 `NEARBY_DEVICES`（附近设备）权限组。用户已经允许同组其他权限时，系统可能直接返回已授权，不显示新弹窗。拒绝或在设置中撤销后，要停止扫描、关闭相关套接字，并改用系统设备选择器或说明功能暂不可用。手动输入本地 IP 仍会撞上同一道权限；后台里也别反复发起权限请求。
 
 <!-- gracker-diagram: a269-12-lan-two-authorizations -->
 ![设备选择授权与广泛局域网权限两条路径](../../assets/diagrams/ch24/a269-12-lan-two-authorizations.png)
@@ -886,9 +888,9 @@ private fun startLanFeature() {
 | 弱网与低带宽 | 首包慢、媒体分片超时、缓冲下降 | 网络会话、吞吐估计、缓冲时长、运营商速率是否已知 | 运营商上限一定生效 |
 | NSD 选择器 | `FAILURE_PERMISSION_DENIED`、未选择服务、服务授权被撤销 | API/扩展版本、服务类型分组、授权查询结果 | 用户拒绝广泛权限 |
 
-TCP 超时后，如果网络库能拿到仍未关闭的套接字描述符，可以在 Android 17（API 37）上调用 NDK 的 [`android_getnetworkblockedreason(sockFd)`](https://developer.android.com/ndk/reference/group/networking#android_getnetworkblockedreason)。[头文件 `android/multinetwork.h`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/multinetwork.h#314) 把它标为 `__INTRODUCED_IN(37)`。兼容旧设备的库要检查构建所用 NDK 和运行时符号可用性，不能无条件依赖该符号。
+TCP 超时后，如果网络库能拿到仍未关闭的套接字描述符，可以在 Android 17（API 37）上调用 NDK 的 [`android_getnetworkblockedreason(sockFd)`](https://developer.android.com/ndk/reference/group/networking#android_getnetworkblockedreason)。[头文件 `android/multinetwork.h`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/multinetwork.h#314) 把它标为 `__INTRODUCED_IN(37)`。兼容旧设备的库要先检查构建所用 NDK 和运行时符号可用性，再决定是否调用该符号。
 
-查询会读出并清除该套接字的阻断记录，建议在关闭套接字前查一次，把结果交给上层。只有 `ANDROID_NETWORK_BLOCKED_REASON_LNP` 能确认本地网络保护（Local Network Protection，LNP）阻断。`ANDROID_NETWORK_BLOCKED_REASON_NONE` 既可能表示没有阻断，也可能只是没有记录；负值表示查询遇到了 POSIX 错误。只拿到 Java/Kotlin 层的 TCP 超时，无法据此认定用户拒绝了权限。
+查询会读出并清除该套接字的阻断记录，建议在关闭套接字前查一次，把结果交给上层。只有 `ANDROID_NETWORK_BLOCKED_REASON_LNP` 能确认本地网络保护（Local Network Protection，LNP）阻断。`ANDROID_NETWORK_BLOCKED_REASON_NONE` 既可能表示没有阻断，也可能只是没有记录；负值表示查询遇到了 POSIX 错误。只拿到 Java/Kotlin 层的 TCP 超时，还认定不了用户拒绝了权限。
 
 `android-17.0.0_r1` 的实现里有两处我们可以直接核对：
 
@@ -903,6 +905,8 @@ TCP 超时后，如果网络库能拿到仍未关闭的套接字描述符，可�
 图：权限经 PermissionMonitor 进入 BPF 策略；更换 OkHttp/Cronet/Socket 不改变系统授权结论。
 
 ## 跨路径诊断、验证与发布
+
+前面几节各有各的预算和权限规则，到了发布阶段它们会在同一条诊断事件、同一次实验里碰头。这一节我们先把几类输入的分工说清，再按实验顺序验证，最后列发布前的检查项。
 
 ### 预算、权限与安全配置的分工
 
@@ -962,7 +966,7 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 
 图：网络已经完成后，线程排队、播放器处理和主线程提交仍可增加用户等待；分别记录各阶段的时间点。
 
-### `android-17.0.0_r1` 源码锚点
+### `android-17.0.0_r1` 源码位置
 
 我们按职责列出 `android-17.0.0_r1` 中的源码位置与复核重点：
 
