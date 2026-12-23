@@ -29425,6 +29425,162 @@
       "summary": "选择 NSD 服务后未说明 getNetwork() 可能为空，读者无法判断该把连接发往哪张网络。",
       "type": "api-boundary",
       "updated_at": "2026-12-23T12:23:45.441921+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/02-aosp-build.md",
+      "close_note": "区分两节的适用范围，分别在初始化前后核对 launcher 和完整客户端。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-143611-idle-audit-085fb309",
+      "created_at": "2026-12-23T14:46:43.655014+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-143611-idle-audit-085fb309",
+      "details": "通用 glibc 要求不能代替安装章节对 Ubuntu 的要求。首次初始化前可能只有 launcher。",
+      "id": "finding-18-2-host-repo-init",
+      "log_path": "logs/audit/2026-12-23-20261223-143611-idle-audit-085fb309-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/setup/start/requirements",
+        "https://android.googlesource.com/tools/repo/+/refs/heads/stable/repo",
+        "https://android.googlesource.com/tools/repo/+/refs/heads/stable/subcmds/version.py"
+      ],
+      "status": "fixed",
+      "summary": "构建主机条件和 Repo 版本检查混用了不同阶段的要求",
+      "type": "source-scope",
+      "updated_at": "2026-12-23T14:46:43.734473+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/02-aosp-build.md",
+      "close_note": "核对 r1 清单、linkfile 和移动分支，改到 build/make 对照完整 HEAD，补上未发布提交的保留条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-143611-idle-audit-085fb309",
+      "created_at": "2026-12-23T14:46:43.814212+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-143611-idle-audit-085fb309",
+      "details": "r1 的 platform/build 项目路径是 build/make。sync -c 不决定项目集合；导出清单只记录选中项目的提交号。",
+      "id": "finding-18-2-manifest-project-head",
+      "log_path": "logs/audit/2026-12-23-20261223-143611-idle-audit-085fb309-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/manifest/+/android-17.0.0_r1/default.xml",
+        "https://android.googlesource.com/tools/repo/+/refs/heads/stable/subcmds/sync.py",
+        "https://android.googlesource.com/tools/repo/+/refs/heads/stable/manifest_xml.py",
+        "https://git-scm.com/docs/git-bundle"
+      ],
+      "status": "fixed",
+      "summary": "平台构建仓库路径写成 build，且把记录 HEAD 等同于归档本地提交",
+      "type": "incorrect-command",
+      "updated_at": "2026-12-23T14:46:43.892651+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/02-aosp-build.md",
+      "close_note": "核对 flag 权限、persist 适用条件和 r1 SystemProperties 的本地使用限定。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-143611-idle-audit-085fb309",
+      "created_at": "2026-12-23T14:46:43.976620+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-143611-idle-audit-085fb309",
+      "details": "发布配置区分 READ_ONLY 与 READ_WRITE，不能把开关均视为构建期固定。跨独立更新单元的属性需要稳定接口。",
+      "id": "finding-18-2-flags-sysprop-boundary",
+      "log_path": "logs/audit/2026-12-23-20261223-143611-idle-audit-085fb309-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/setup/build/feature-flagging/set-values",
+        "https://source.android.com/docs/core/architecture/configuration/add-system-properties",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/SystemProperties.java"
+      ],
+      "status": "fixed",
+      "summary": "运行时开关权限和跨模块属性的稳定性约束写得过宽",
+      "type": "api-contract",
+      "updated_at": "2026-12-23T14:46:44.062195+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/02-aosp-build.md",
+      "close_note": "统一同 build 同目录的启动命令，区分主机包、KVM 设备权限和实际启动。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-143611-idle-audit-085fb309",
+      "created_at": "2026-12-23T14:46:44.145427+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-143611-idle-audit-085fb309",
+      "details": "主机包和镜像应共同解压，代码块省略了官方 HOME 设置，ls -l 不展示 ACL 条目。",
+      "id": "finding-18-2-cvd-launch-dir",
+      "log_path": "logs/audit/2026-12-23-20261223-143611-idle-audit-085fb309-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/devices/cuttlefish/get-started",
+        "https://www.gnu.org/software/coreutils/manual/html_node/What-information-is-listed.html",
+        "https://man7.org/linux/man-pages/man1/getfacl.1.html"
+      ],
+      "status": "fixed",
+      "summary": "Cuttlefish 启动示例缺少运行目录设置，权限检查混淆了组和 ACL",
+      "type": "command-context",
+      "updated_at": "2026-12-23T14:46:44.225671+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/02-aosp-build.md",
+      "close_note": "分开挂载与同步，补入解锁检查、文件预览、同步失败处置、APEX 更新条件及覆盖层注意事项。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-143611-idle-audit-085fb309",
+      "created_at": "2026-12-23T14:46:44.306390+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-143611-idle-audit-085fb309",
+      "details": "r1 reboot_later 分支可返回 EXIT_SUCCESS。原示例没有停下来检查重启提示；分区同步、APEX 激活和 OverlayFS 恢复的限制也不明确。",
+      "id": "finding-18-2-remount-before-sync",
+      "log_path": "logs/audit/2026-12-23-20261223-143611-idle-audit-085fb309-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/fs/fs_mgr/+/android-17.0.0_r1/fs_mgr_remount.cpp",
+        "https://android.googlesource.com/platform/system/fs/fs_mgr/+/android-17.0.0_r1/README.overlayfs.md",
+        "https://android.googlesource.com/platform/packages/modules/adb/+/android-17.0.0_r1/docs/user/adb.1.md",
+        "https://source.android.com/docs/core/ota/apex"
+      ],
+      "status": "fixed",
+      "summary": "remount 提示重启也可能返回成功，串联执行会过早停服务",
+      "type": "command-sequence",
+      "updated_at": "2026-12-23T14:46:44.388671+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/02-aosp-build.md",
+      "close_note": "把清除数据警告移到命令前，分开解锁确认和刷写，核对序列号及 ANDROID_PRODUCT_OUT。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-143611-idle-audit-085fb309",
+      "created_at": "2026-12-23T14:46:44.468384+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-143611-idle-audit-085fb309",
+      "details": "解锁与 -w 都可能销毁数据。需要在操作之前说明风险、检查设备模式和目标，按许可使用专用二进制。",
+      "id": "finding-18-2-pixel-fastboot-confirm",
+      "log_path": "logs/audit/2026-12-23-20261223-143611-idle-audit-085fb309-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/setup/test/running",
+        "https://developers.google.com/android/drivers",
+        "https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/fastboot/fastboot.cpp"
+      ],
+      "status": "fixed",
+      "summary": "Pixel 解锁和全量刷写被串成一条命令，未留出重新确认目标的步骤",
+      "type": "command-sequence",
+      "updated_at": "2026-12-23T14:46:44.547853+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/02-aosp-build.md",
+      "close_note": "补充官方 ASB 例外及弃用日期，区分 Kleaf 引入时间和 build.sh 停止支持的时间。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-143611-idle-audit-085fb309",
+      "created_at": "2026-12-23T14:46:44.626539+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-143611-idle-audit-085fb309",
+      "details": "r6 是六月分支的快照；respin 限制及弃用时间针对该分支，构建系统也需按分支选择。",
+      "id": "finding-18-2-gki-june-lifecycle",
+      "log_path": "logs/audit/2026-12-23-20261223-143611-idle-audit-085fb309-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds",
+        "https://source.android.com/docs/setup/build/building-kernels",
+        "https://source.android.com/docs/setup/reference/bazel-support"
+      ],
+      "status": "fixed",
+      "summary": "固定的 GKI 快照缺少所属发布分支的维护期限",
+      "type": "version-scope",
+      "updated_at": "2026-12-23T14:46:44.706053+08:00"
     }
   ],
   "schema_version": 1
