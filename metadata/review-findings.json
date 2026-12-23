@@ -29383,6 +29383,48 @@
       "summary": "Slow Sessions 仅用于游戏，Compose 采集和 Macrobenchmark 也有不同测试条件。",
       "type": "measurement-scope",
       "updated_at": "2026-12-23T10:51:59.186043+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/09-low-bandwidth-streaming-local-network.md",
+      "close_note": "示例按调用方确认的承载订阅 ID 匹配，区分普通蜂窝、指定网络和无法匹配的情况。Android 17 r1 SubscriptionManager.java L2243–2262、2989–2997、4668–4679；API 37 编译通过，字节码按 ID 匹配，不再读取默认卡。双卡切换列为设备验收项。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261223-120557-dbfb3d6d",
+      "created_at": "2026-12-23T12:19:52.588697+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-120557-dbfb3d6d",
+      "details": "将承载媒体的订阅 ID 作为输入，分开说明活动数据订阅、显式指定的订阅和无法匹配时的处理，测试覆盖切换后旧值失效。",
+      "id": "aiw-24-9-streaming-subscription-match",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/telephony/SubscriptionManager#getActiveDataSubscriptionId()",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/telephony/java/android/telephony/SubscriptionManager.java#4668"
+      ],
+      "status": "fixed",
+      "summary": "流媒体示例固定读取默认数据订阅，双卡切换后可能套用另一张卡的上限。",
+      "type": "example-contract",
+      "updated_at": "2026-12-23T12:23:45.362580+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/09-low-bandwidth-streaming-local-network.md",
+      "close_note": "补充空网络与权限拒绝的区别、地址与 Network 配对、断开后重取和两项 API 34 弃用边界。Android 17 r1 NsdServiceInfo.java L509–519、Network.java L286–295、NsdManager.java L135–151、2317–2344。示例已按 API 37 编译，未实机联网。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261223-120557-dbfb3d6d",
+      "created_at": "2026-12-23T12:19:52.663377+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261223-120557-dbfb3d6d",
+      "details": "按服务返回的 Network 使用地址；给出无 Network、断网重连与授权失效时的处理，区分过期的单次解析与持续更新。",
+      "id": "aiw-24-9-nsd-network-scope",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/net/nsd/NsdServiceInfo#getNetwork()",
+        "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework-t/src/android/net/nsd/NsdManager.java#138"
+      ],
+      "status": "fixed",
+      "summary": "选择 NSD 服务后未说明 getNetwork() 可能为空，读者无法判断该把连接发往哪张网络。",
+      "type": "api-boundary",
+      "updated_at": "2026-12-23T12:23:45.441921+08:00"
     }
   ],
   "schema_version": 1
