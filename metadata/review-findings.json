@@ -29015,6 +29015,9 @@
     },
     {
       "chapter": "src/part5-app/ch24-io-network/09-low-bandwidth-streaming-local-network.md",
+      "close_note": "示例只用已注册的 FID。区分未迁移实例的旧令牌、过渡期字段兼容和注册成功后的 UNREGISTERED（HTTP 404），补全客户端回调、注销与跨项目发送条件。 Message L185–211；Firebase 迁移指南 HTML L11606–11641、11852–11879、12335–12337。详见 logs/rework/2026-12-23-20261223-093557-rework-79b9eff3-rework.md",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261223-093557-rework-79b9eff3",
       "created_at": "2026-12-22T18:47:58.189349+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261222-184040-idle-audit-79b9eff3",
@@ -29026,13 +29029,16 @@
         "https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages#Message",
         "https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "FCM HTTP v1 示例错误地排除 fid，并把已弃用的 token 当成首选目标。",
       "type": "api-migration",
-      "updated_at": "2026-12-22T18:47:58.189349+08:00"
+      "updated_at": "2026-12-23T09:57:14.555475+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/09-low-bandwidth-streaming-local-network.md",
+      "close_note": "区分首跳估算和端到端测速，补充双向限速、访问频率及可能阻断的条件。示例处理 Android 16 和 17 的注册、注销异常，说明初始回调顺序、UID 共享配额及 API 36 与 36.1 的区别。 NetworkCapabilities.java L762–779；ConnectivityManager.java L4245–4256、5516–5544；卫星指南 HTML L9043–9048；SatelliteManager API L86–110。详见 logs/rework/2026-12-23-20261223-093557-rework-79b9eff3-rework.md",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261223-093557-rework-79b9eff3",
       "created_at": "2026-12-22T18:47:58.267839+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261222-184040-idle-audit-79b9eff3",
@@ -29046,13 +29052,16 @@
         "https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback",
         "https://developer.android.com/reference/android/telephony/satellite/SatelliteManager"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "遗漏约束网络的限速、访问频率和阻断条件，混淆回调顺序与版本边界。",
       "type": "api-boundary",
-      "updated_at": "2026-12-22T18:47:58.267839+08:00"
+      "updated_at": "2026-12-23T09:57:15.280966+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/09-low-bandwidth-streaming-local-network.md",
+      "close_note": "按每次尝试实际收发的字节核算，用连接复用和请求体发出前收到 401 说明差异。加密不能证明载荷已压缩，压缩收益用同批数据对比。 RFC 9112 L1335–1340；RFC 9110 L4435–4457；RFC 1951 L130–133；RFC 8446 L1631–1638。详见 logs/rework/2026-12-23-20261223-093557-rework-79b9eff3-rework.md",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261223-093557-rework-79b9eff3",
       "created_at": "2026-12-22T18:47:58.345438+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261222-184040-idle-audit-79b9eff3",
@@ -29065,13 +29074,16 @@
         "https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1",
         "https://www.rfc-editor.org/rfc/rfc1951#section-1.1"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "把每次重试都计入握手和全部载荷，且把加密当成已压缩的依据。",
       "type": "incorrect-claim",
-      "updated_at": "2026-12-22T18:47:58.345438+08:00"
+      "updated_at": "2026-12-23T09:57:15.389011+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/09-low-bandwidth-streaming-local-network.md",
+      "close_note": "移除 Android 16 已弃用的发布前置测试。区分选择、取消、注册失败与持续跟踪，说明何时注销、何时刷新地址，以及 API 37 阻断原因的读取与清除。 本地网络权限指南 HTML L9003–9007；NsdManager.java L135–151、171–192、2223–2248；multinetwork.h L292–314。详见 logs/rework/2026-12-23-20261223-093557-rework-79b9eff3-rework.md",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261223-093557-rework-79b9eff3",
       "created_at": "2026-12-22T18:47:58.427373+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261222-184040-idle-audit-79b9eff3",
@@ -29084,13 +29096,16 @@
         "https://developer.android.com/reference/android/net/nsd/NsdManager",
         "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/include/android/multinetwork.h"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Android 16 旧测试入口仍列为发布前提，且未区分 NSD 单次选择与持续监听。",
       "type": "api-lifecycle",
-      "updated_at": "2026-12-22T18:47:58.427373+08:00"
+      "updated_at": "2026-12-23T09:57:15.500958+08:00"
     },
     {
       "chapter": "src/part5-app/ch24-io-network/09-low-bandwidth-streaming-local-network.md",
+      "close_note": "只把订阅上下行上限归于平台，音视频和协议开销预留属于应用策略。标明两个 Media3 类的 @UnstableApi、默认值的适用场景和升级风险。 SubscriptionInfo.java L885–919；AdaptiveTrackSelection API L66–69、339–341；DefaultBandwidthMeter API L51–58、259–261；UnstableApi L33–49。详见 logs/rework/2026-12-23-20261223-093557-rework-79b9eff3-rework.md",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261223-093557-rework-79b9eff3",
       "created_at": "2026-12-22T18:47:58.508147+08:00",
       "created_by": "aiw-polish-idle-audit",
       "created_run_id": "20261222-184040-idle-audit-79b9eff3",
@@ -29103,10 +29118,10 @@
         "https://developer.android.com/reference/androidx/media3/exoplayer/trackselection/AdaptiveTrackSelection",
         "https://developer.android.com/reference/androidx/media3/exoplayer/upstream/DefaultBandwidthMeter"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "把会话总开销的预算建议写成运营商规则，遗漏 Media3 默认值所在类的兼容性标注。",
       "type": "source-scope",
-      "updated_at": "2026-12-22T18:47:58.508147+08:00"
+      "updated_at": "2026-12-23T09:57:15.614661+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/08-statsd-system-metrics.md",
