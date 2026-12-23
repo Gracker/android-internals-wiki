@@ -3,8 +3,9 @@ title: AOSP 源码编译与调试环境
 chapter: '18.2'
 status: finalized
 applicable_versions: Android 11 (API 30) - Android 17 (API 37)
-last_verified: '2026-10-26'
-last_verified_against: AOSP android-17.0.0_r1 + android-latest-release pointing to android17-release + official build/Cuttlefish docs checked 2026-10-26 + android17-6.18-2026-06_r6
+last_verified: '2026-12-23'
+last_verified_against: AOSP android-17.0.0_r1 + Repo stable + official build/Cuttlefish docs + android17-6.18-2026-06_r6 (source and documentation review)
+last_idle_audit_at: '2026-12-23T14:47:19+08:00'
 confidence: high
 sources:
 - type: official
@@ -35,6 +36,24 @@ sources:
   path: https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds
 - type: official
   path: https://developers.google.com/android/drivers
+- type: official
+  path: https://android.googlesource.com/platform/manifest/+/android-17.0.0_r1/default.xml
+- type: official
+  path: https://android.googlesource.com/platform/manifest/+/android-latest-release/default.xml
+- type: official
+  path: https://android.googlesource.com/tools/repo/+/refs/heads/stable/manifest_xml.py
+- type: official
+  path: https://source.android.com/docs/setup/build/feature-flagging/set-values
+- type: official
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/SystemProperties.java
+- type: official
+  path: https://android.googlesource.com/platform/system/fs/fs_mgr/+/android-17.0.0_r1/README.overlayfs.md
+- type: official
+  path: https://android.googlesource.com/platform/system/fs/fs_mgr/+/android-17.0.0_r1/fs_mgr_remount.cpp
+- type: official
+  path: https://source.android.com/docs/core/ota/apex
+- type: official
+  path: https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/fastboot/fastboot.cpp
 section: '18.2'
 tags:
 - aosp
@@ -69,7 +88,7 @@ related_chapters:
 
 软件方面还有几条约束：
 
-- 官方的 Android 11 及以上依赖安装命令以 Ubuntu 18.04 或更新版本为基线；其他满足 glibc 条件的 64 位 Linux 发行版也可以，软件包要自行对应。
+- 官方文档在操作系统一节列出通用的 Linux 和 glibc 要求，在安装依赖一节又明确要求构建 Android 11 及以上版本使用 Ubuntu 18.04 或更新版本。换用其他发行版，不能只凭 glibc 版本判断构建环境是否可用。
 - AOSP 从 2021 年 6 月 22 日起不再支持 macOS 平台构建。
 - 最新 release checkout 已携带 OpenJDK、Make 和 Python 3 预编译版本，直接使用即可。
 - Cuttlefish 还依赖 KVM（Kernel-based Virtual Machine，Linux 内核虚拟机）。云主机和虚拟机要先确认嵌套虚拟化可用，并检查 `/dev/kvm` 权限。
@@ -84,12 +103,12 @@ sudo apt-get install git-core gnupg flex bison build-essential \
   xsltproc unzip fontconfig repo
 ```
 
-安装完成后运行 `repo version`，确认 Repo launcher（负责初始化源码工作区并下载完整 Repo 工具的启动脚本）可以工作。官方页面检查的是 Repo launcher 版本至少 2.4；`repo version` 里实际下载的完整 Repo 工具与 Python 版本也要一并保存——launcher 和完整客户端是两个版本，记录时分开写。
+安装后运行 `repo version`，先看 `repo launcher version` 是否至少为 2.4。Repo launcher 是初始化工作区并下载完整 Repo 客户端的启动脚本。在新工作区执行 `repo init` 之前，看到 `<repo not installed>` 也可能只是完整客户端还没下载。初始化成功后，在该目录再运行一次 `repo version`，分别记录客户端、launcher 和 Python 的版本。
 
 
 ## 固定 Android 17 源码
 
-官方面向日常构建和贡献工作推荐 `android-latest-release`。它是供 Repo 使用的 manifest branch（清单分支），指向最新的公开 release branch；本次 2026-10-26 读取该 manifest 的默认 revision 是 `android17-release`。指向会随时间移动：跟进最新代码时用它合适，复现固定版本的结论要用下面的固定 tag。
+日常构建和贡献代码时，官方推荐 Repo 使用清单分支 `android-latest-release`。看它的 `default.xml` 就能知道各项目默认跟踪哪个公开发布分支：2026-10-26 读到的默认 revision 是 `android17-release`，到 2026-12-23 已变为 `android17-qpr2-release`。要复现 Android 17 r1，我们直接指定平台 tag。
 
 下面的命令创建固定在 `android-17.0.0_r1` 的平台 checkout：
 
@@ -100,16 +119,21 @@ repo init --partial-clone --no-use-superproject \
 repo sync -c -j8
 ```
 
-manifest 是一份 XML 清单，描述各个 Git 项目、存放位置和 revision（项目版本）。`--partial-clone` 请求按需获取对象，后续构建或 Git 操作仍可补下载；`repo sync -c` 收窄的是项目获取的 revision/分支范围，检出的仍是全部项目仓库，manifest 分支也照常随上游移动。`-j8` 来自官方示例，并发数可以按网络、文件系统和服务器响应调整，“CPU 核数的数倍”只是经验参考。
+manifest 是一份 XML 清单，描述各个 Git 项目、存放位置和 revision（项目版本）。`--partial-clone` 请求按需获取对象，后续构建或 Git 操作仍可补下载。`repo sync -c` 按各项目的 revision 限制抓取范围；同步哪些项目，还取决于清单、项目组和命令行指定的项目。上面的命令没有指定单个项目，r1 清单的默认 revision 固定在 `refs/tags/android-17.0.0_r1`。如果初始化时选的是移动分支，`-c` 不会把它锁定在某次提交上。
 
-要让构建可复现，我们还需要一份解析到具体 revision 的 manifest。下面的命令把每个项目解析到具体提交：
+`-j8` 来自官方示例，并发数可以按网络、文件系统和服务器响应调整，“CPU 核数的数倍”只是经验参考。
+
+在工作区根目录导出各项目的当前提交，再拿 `platform/build` 对照一下：
 
 ```bash
 repo manifest -r -o pinned-manifest.xml
-git -C build describe --tags --always
+git -C build/make rev-parse HEAD
+git -C build/make describe --tags --always
 ```
 
-`pinned-manifest.xml` 保存可复取的项目 revision；未提交文件、未跟踪输入和外部二进制内容要另外归档——对应 patch/本地提交与未跟踪构建输入存档，预编译依赖和工具另做摘要。`repo status` 只负责列出状态，还原修改靠这些归档。cherry-pick 若已在项目 HEAD 中，`repo manifest -r` 解析到的就是该提交，按已捕获处理即可。
+r1 把 `platform/build` 检出到 `build/make`，再把其中的 `envsetup.sh` 链接到 `build/envsetup.sh`。`build/` 下还有 `build/soong` 等独立仓库。核对时，在 `pinned-manifest.xml` 里找到 `name="platform/build"`，把它的 `revision` 和 `rev-parse HEAD` 输出的完整提交号比较。`describe` 给出的标签描述或短提交号只方便人读。
+
+`repo manifest -r` 记录各项目的 `HEAD`，不打包 Git 对象。比如我们在本地做了一次 cherry-pick，清单会记下新的提交号，另一台机器却可能从远端取不到这个提交。要按原提交号复现，得保留能取到该提交的仓库，或另存包含它和所需历史的 Git bundle。`repo status` 只列状态，未提交的修改要保存补丁，未跟踪的构建输入和外部二进制文件要另行归档，预编译依赖和工具还要记录摘要。
 
 
 ## Soong、Kati 与 Ninja 的职责
@@ -128,7 +152,7 @@ AOSP 平台用 Soong 做构建：Soong 读取 `Android.bp`，Kati 处理仍留�
 m nothing
 ```
 
-这个目标只解析并验证构建结构，产物留到真正构建时生成。通过之后仍要编译受影响的模块：类型检查、链接和生成代码的错误，要到对应 action 真正执行时才会暴露。
+`m nothing` 只解析并验证构建结构。通过后仍要编译受影响的模块，才能发现执行代码生成、类型检查和链接时的错误。
 
 Android 17 的平台构建还会限制 action 写源码树。生成代码、缓存和中间产物应写到构建输出目录；出现只读错误时先修复生成路径和依赖声明，默认保持源码只读保护开启。
 
@@ -150,7 +174,7 @@ lunch product_name-release_config-build_variant
 ```
 
 - `product_name` 选择产品，例如 `aosp_cf_x86_64_only_phone`。
-- `release_config` 选择 feature launch flag（构建时功能开关）的发布配置，例如 `aosp_current`。
+- `release_config` 选择发布配置，例如 `aosp_current`。它指定 feature launch flag（功能开关）的值和读写权限。排查设备上的实际行为时，还要区分 `READ_ONLY` 和 `READ_WRITE`，后者的值可以在运行时调整。
 - `build_variant` 选择 `user`、`userdebug` 或 `eng`。
 
 我们先在当前 shell 里加载构建环境，再用官方文档给出的 Cuttlefish target 做一次完整构建：
@@ -219,21 +243,20 @@ test -c /dev/kvm && test -r /dev/kvm && test -w /dev/kvm
 ls -l /dev/kvm
 ```
 
-检查 `/dev/kvm` 是否为可访问的字符设备，并核对所属组与 ACL——`ls -l` 只展示权限位，可用性要靠后面的实际启动来验证。x86_64 的 `vmx`/`svm` 和 `/dev/kvm` 节点都只是前置信号；KVM ioctl、嵌套虚拟化与运行权限是否都就绪，最终以虚拟设备成功启动为准。
+第一条命令检查 `/dev/kvm` 是否为当前用户可读写的字符设备。`ls -l` 能看到权限位、所有者和所属组；要查 ACL（访问控制列表）的具体条目，可以用 `getfacl /dev/kvm`。即使 x86_64 主机有 `vmx` 或 `svm` 标记，设备节点也能读写，仍要启动虚拟设备，验证 KVM ioctl、运行权限和所需的嵌套虚拟化是否可用。
 
 ARM64 Linux 主机可以运行匹配架构的 Cuttlefish 预编译镜像；平台源码构建文档对编译主机的要求仍是 x86_64。在这类主机上，“运行预编译虚拟设备”和“本地编译完整 AOSP”要分开记录。
 
-启动前还需按官方指南安装 Cuttlefish host Debian 包（如 cuttlefish-base、cuttlefish-user），配置 kvm/cvdnetwork/render 等所需组并使组权限和 udev 规则生效；这层主机准备是解压 host tarball 覆盖不到的部分，要单独完成。Android CI 的 `cvd-host_package.tar.gz` 与设备 images 要取自同一 build、匹配架构；这样配好的是用户态工具与镜像，主机驱动、KVM、依赖和网络要逐项验证。
+首次配置主机时，按官方指南安装 `cuttlefish-base`、`cuttlefish-user` 等 Debian 包，把用户加入 `kvm`、`cvdnetwork`、`render` 组，再重启主机，让组权限、内核模块和 udev 规则生效。只解压 host package 不能替代这些步骤，主机驱动、KVM、依赖和网络仍要逐项确认。
 
-
-解压 host package 后，在该目录启动 Cuttlefish，再用包内的 ADB（Android Debug Bridge，主机与设备通信工具） 检查设备。以下只展示两个可执行文件的主体；完整运行目录设置须结合后文官方示例与同 build 说明：
+从 Android CI 下载与架构匹配的设备镜像和 `cvd-host_package.tar.gz`，两者必须来自同一 build。把镜像 ZIP 和主机包解压到同一目录，在这个目录里启动 Cuttlefish，再用包内的 ADB（Android Debug Bridge，主机与设备通信工具）检查设备：
 
 ```bash
-./bin/launch_cvd --daemon
+HOME=$PWD ./bin/launch_cvd --daemon
 ./bin/adb devices
 ```
 
-官方当前示例是 `HOME=$PWD ./bin/launch_cvd --daemon`：只为这一条命令临时指定运行目录，用户 shell 里的 `HOME` 保持原样。具体版本仍以同 build 的启动说明为准。
+`HOME=$PWD` 只给这条启动命令指定运行目录，不会改掉当前 shell 的 `HOME`。不同版本的启动参数以同一 build 的说明为准。
 
 Cuttlefish 启动后会自动向 ADB 注册设备，手工连接 `0.0.0.0:6520` 通常可以省略；`0.0.0.0` 表示监听地址，作为客户端目标时要填实际地址。多实例环境下，TCP 端口会随实例号变化。
 
@@ -242,19 +265,30 @@ Cuttlefish 启动后会自动向 ADB 注册设备，手工连接 `0.0.0.0:6520` 
 
 ### 编译、同步、重启
 
-下面针对同一 lunch 输出、匹配的 userdebug/eng 设备，且已完成 root/remount 准备的 system 模块示意同步。多设备时给每条 adb 命令选择同一 serial；remount 若要求重启，先按提示重启并重新准备，把这一步走通再继续同步。
+以 `services` 为例，先确认 `userdebug` 或 `eng` 设备的镜像和当前 lunch 输出匹配。多台设备同时在线时，每条 ADB 命令都要选同一个序列号。先编译模块，检查设备能否重新挂载分区：
 
 ```bash
 m services && \
   adb root && \
   adb wait-for-device && \
-  adb remount && \
-  adb shell stop && \
+  adb remount
+```
+
+先看 `adb remount` 的输出。r1 的 `fs_mgr_remount.cpp` 在 `reboot_later` 分支提示重启后也会返回成功。看到 `Now reboot your device for settings to take effect`，先按提示重启，再执行 `adb root`、`adb wait-for-device` 和 `adb remount`。如果只用 `&&` 串起所有命令，分区还没准备好，脚本就可能已经停了服务。
+
+确认分区可写后，用 `adb sync -l system` 预览待复制的文件。`-l` 只列文件，不复制。`adb sync system` 从 `$ANDROID_PRODUCT_OUT` 同步 `system` 分区的文件，范围不限于刚编译的 `services`。核对清单后再停服务、同步并启动：
+
+```bash
+adb shell stop && \
   adb sync system && \
   adb shell start
 ```
 
-`adb sync system` 同步当前产品输出中的对应分区文件。参数位置要填分区名：`framework` 是主机模块名，vendor/system_ext/product 等目标要先确认真实安装路径再填。APEX 的同步也比复制到分区多几步：已安装在 /data 的更新可能覆盖系统预装版本，签名、版本、staged 安装与激活条件均要核对；普通路径按 `adb install <apex>` 后重启并确认活动版本，只有满足明确 rebootless 条件时才走非 staged 更新。boot image、内核和 early-boot 修改需匹配整套镜像并完整重启。
+如果同步失败，`&&` 后面的 `adb shell start` 不会执行。先查清哪些文件已写入，恢复到一致的版本后再启动服务。`adb sync` 的参数位置要填分区名，不能填主机模块名 `framework`。产物装在 `vendor`、`system_ext` 还是 `product`，先查安装路径再选分区。
+
+如果改的是可更新的 APEX，`/data/apex` 里的更新可能覆盖系统预装版本。核对签名和版本后，通常用 `adb install <apex>` 做 staged 安装，重启后检查 `/apex/<apex_name>` 对应的活动版本。只有 `apex_manifest.json` 中的 `supportsRebootlessUpdate` 为 `true`，且没有进程在使用当前版本时，才考虑用 `--force-non-staged` 免重启更新。旧设备上的 flattened APEX 只能随常规 OTA 更新，这种形式从 Android 15 起已弃用。
+
+改动 boot image、内核或 early-boot 代码时，要匹配整套镜像并完整重启。
 
 固定 r1 的无参数 `stop`/`start` 经 `ctl.stop`/`ctl.start` 控制默认服务组，包含 netd、SurfaceFlinger、audioserver、zygote，双架构时还可能包含 zygote_secondary；zygote 之外，这些 native 服务同样会被重启。它中断的是网络、显示、音频和应用状态；bootloader、kernel、init 与 early-boot 路径在这轮重启里保持原样。所以系统启动时延必须用完整重启测；服务重新注册之后，采样前还要另等明确的 ready 条件，确认业务就绪。
 
@@ -295,7 +329,7 @@ atest FrameworksServicesTests
 
 系统属性是全系统共享的键值配置，调试时想拿它当开关，就要受命名、类型、稳定性、所属分区、`property_contexts` 和 SELinux 规则控制。`property_contexts` 负责把属性名映射到安全上下文与数据类型；SELinux 是 Android 的强制访问控制机制。
 
-可写的 `persist.debug.*` 属性也在这些规则管控之下，shell 侧新建之前，先确认规则允许；`persist` 前缀只用在确有跨重启需求、且系统属性是合适载体的场合。
+在 shell 里写 `persist.debug.*` 之前，先确认策略允许。官方对 `persist` 前缀有两个要求：值必须跨重启保留，并且没有其他合适的存储方式。
 
 平台新增属性时，流程包括：
 
@@ -305,7 +339,9 @@ atest FrameworksServicesTests
 4. 优先用 `.sysprop` 描述文件和 `sysprop_library` 构建模块生成 Java、C++、Rust 类型安全 API。
 5. 补充 API 文件、单元测试和拒绝访问测试。
 
-平台内部低层 `android.os.SystemProperties` 仍可用，普通应用的公开 SDK 里没有它，官方建议在可行时改用 Sysprop API。读一个现有属性之前，先找到它的定义和消费者；`getprop` 里有值，只说明属性当前存在，目标代码是否会在运行时重新读取，要看代码本身。
+r1 的 `android.os.SystemProperties` 不在普通应用的公开 SDK 里。平台代码直接用这个类时，范围限于本地属性。比如 `system` 和 `vendor` 要共享一个属性，或两个可独立更新的 Mainline 模块都要访问它，就必须把它定义为稳定的 Sysprop API，通过生成的接口读写。
+
+读一个现有属性之前，先找到它的定义和消费者；`getprop` 里有值，只说明属性当前存在，目标代码是否会在运行时重新读取，要看代码本身。
 
 
 ### dumpsys
@@ -325,7 +361,9 @@ adb shell dumpsys SurfaceFlinger
 
 ## adb root、remount 与 OverlayFS
 
-`adb root` 和 `adb remount` 面向 `userdebug`、`eng` 或明确支持调试的构建，量产 `user` 构建通常不提供同等能力。关闭 dm-verity（块级文件系统完整性校验）会降低设备保护，只用于隔离的开发设备。首次 remount 可能需要先关闭 verity 并重启：
+`adb root` 和 `adb remount` 面向 `userdebug`、`eng` 或明确支持调试的构建，量产 `user` 构建通常不提供同等能力。即使 `adb root` 成功，r1 的 remount 工具还会检查 `ALLOW_ADBD_DISABLE_VERITY`、`ro.debuggable` 和 bootloader 解锁状态。遇到 `Device must be bootloader unlocked`，先用 `adb shell getprop ro.boot.verifiedbootstate` 核对，r1 在这里要求值为 `orange`。
+
+关闭 dm-verity（块级文件系统完整性校验）会降低设备保护，只用于隔离的开发设备。首次 remount 可能需要先关闭 verity 并重启：
 
 ```bash
 adb root
@@ -336,7 +374,9 @@ adb root
 adb remount
 ```
 
-是否使用直接 remount 或 OverlayFS，由文件系统类型、空间和设备支持决定。OverlayFS 保留只读 lower，将修改写到可写 upper，通常可跨普通重启继续覆盖原内容。`adb enable-verity` 等受支持的恢复流程会清理覆盖层；重刷、切镜像、scratch 清理的具体结果依工具与布局——覆盖层还在不在，以保存并核查到的覆盖层状态为准，避免旧 upper 掩盖新 lower。
+是否直接 remount 或使用 OverlayFS，取决于文件系统类型、剩余空间和设备支持。OverlayFS 保留只读 lower，把修改写到可写 upper。重启后 upper 可能继续遮住原文件，也可能因存储错误被忽略或丢弃。尤其是用 bootloader fastboot 单刷分区时，系统可能没检测到这次刷写。重启后再核对挂载状态和目标文件的哈希，别只看刷写结果。
+
+覆盖层还可能占用 OTA 所需的资源，让更新引擎无法运行。动态分区扩容失败时，也要检查 `scratch` 分区是否占用了所需空间。`adb enable-verity` 会清理 OverlayFS 覆盖层，需要保留的调试修改先另行保存。第一阶段的 init（first stage init）和 ramdisk 无法靠这层覆盖来替换。
 
 单文件 push 的风险高于分区同步：类路径里可能还留着 dexpreopt（构建期 DEX 预编译）产物、架构变体、映射表或关联 APEX。稳妥的做法是先确认 Soong 的安装路径，用对应分区的 `adb sync`，再按组件的激活条件执行重启。
 
@@ -352,26 +392,29 @@ SoC 调度、热、GPU、相机和功耗的量产结论只能来自真机。把�
 1. 当前平台 tag 中存在目标产品和 lunch 配置。
 2. driver binaries（设备专用闭源支持文件）与设备、平台 build 匹配。
 3. bootloader 和 radio 固件满足该系统镜像要求。
-4. 设备允许 OEM unlocking（解锁引导加载程序），且已备份全部数据。
+4. 已备份全部数据。若 bootloader 仍锁定，先在开发者选项里启用 OEM unlocking（允许解锁引导加载程序）。用 ADB 进入引导加载程序时，还要启用 USB 调试。
 
-AOSP 可直接面向 Cuttlefish 构建；物理设备还需要与产品、系统 build 和固件匹配的专用支持文件。当前 Pixel drivers 页面同时提供 vendor image 等不同形式，历史包也可能是带许可证的自解压脚本；执行脚本会向源码 vendor/ 装进哪些内容，以该包说明为准。页面出现过某型号，只说明提供过某些版本的二进制；固定 Android 17 tag 里有没有对应产品配置，要回到 checkout 的 lunch 配置确认。
+AOSP 可直接面向 Cuttlefish 构建；物理设备还需要与产品、系统 build 和固件匹配的专用支持文件。Pixel drivers 页面提供 vendor image 等文件，历史包也可能是自解压脚本。脚本向源码 `vendor/` 目录安装哪些内容，以包内说明为准。Google 限定这些文件仅供个人设备按随附许可使用，不得再分发。页面列过某型号，只说明提供过某些版本的二进制；固定 Android 17 tag 里有没有对应产品配置，要回到 checkout 的 lunch 配置确认。
 
 
-完成上述匹配、备份与恢复准备，并在已选择正确产品输出和设备的构建 shell 中，解锁与全量刷写的顺序如下；这些命令会实际改写设备，属于写操作：
+**解锁会清除设备上的全部用户数据，包括应用私有数据和照片。`fastboot flashall -w` 也会请求清除用户数据。** 先备份并移除个人数据和生产凭据，记下匹配的 factory image（官方出厂镜像），准备好官方恢复路径。
+
+在选好目标产品的构建 shell 中，先让设备进入 Fastboot 模式。等设备切换完成，再核对序列号：
 
 ```bash
-adb reboot bootloader && \
-  fastboot flashing unlock && \
-  fastboot flashall -w
+adb reboot bootloader
+fastboot devices
 ```
 
-`fastboot flashing unlock` 和 `fastboot flashall -w` 都会涉及数据清除；前者由设备端再次确认，后者的 `-w` 请求清除用户数据，实际擦除/格式化分区以该 fastboot 与设备实现为准。刷写前记下 factory image（官方出厂镜像），并准备官方恢复路径；平台调试设备上，个人数据和生产凭据一律提前清掉。
+如果 bootloader 仍锁定，执行 `fastboot flashing unlock` 并在设备端确认。已解锁的设备跳过这一步。刷写前确认设备仍在 Fastboot 模式，必要时重新进入。再次用 `fastboot devices` 核对目标，确认 `$ANDROID_PRODUCT_OUT` 指向匹配的产品输出后，再执行 `fastboot flashall -w`。实际擦除或格式化哪些分区，取决于 fastboot 和设备实现。
 
 ## 修改 Android 17 内核时使用独立构建
 
 AOSP 平台树里主要是预编译 kernel binary；完整的 kernel 源码、工具链和构建规则在独立的 kernel checkout 里。Android 17 的 GKI（Generic Kernel Image，通用内核镜像）新分支是 `android17-6.18`，本文选择的分析/复现实验快照为 `android17-6.18-2026-06_r6`，不是该分支唯一或最新 release。
 
-Android 13 起的现代 Android Common Kernel 使用 Bazel/Kleaf，`build.sh` 在 Android 14 及以上不再受支持。典型的 GKI arm64 distribution target 是：
+`android17-6.18-2026-06` 分支有单独的维护期限。按官方发布表，从 2027-01-01 起，只有合作伙伴明确请求修复 Android 安全公告（ASB）列出的安全问题，才可申请重新出包（respin）；从 2027-10-01 起分支弃用，不再接受这类请求。这些日期针对整个 6 月分支，和选哪个 tag 复现实验是两回事。
+
+Android 13 引入了 Bazel/Kleaf，具体支持情况要看内核分支。Android 14 起不再支持 `build.sh`。在独立的内核工作区根目录，典型的 GKI arm64 distribution target 是：
 
 ```bash
 tools/bazel run //common:kernel_aarch64_dist
@@ -425,9 +468,16 @@ Cuttlefish 可以用 `cvd create` 指定 kernel 和 initramfs（启动早期的�
 
 ## 参考资料
 
+- [r1 平台清单：项目路径与链接](https://android.googlesource.com/platform/manifest/+/android-17.0.0_r1/default.xml) · [移动分支的默认 revision](https://android.googlesource.com/platform/manifest/+/android-latest-release/default.xml)
+- Repo：[项目组与 linkfile](https://android.googlesource.com/tools/repo/+/refs/heads/stable/docs/manifest-format.md) · [sync 的抓取范围](https://android.googlesource.com/tools/repo/+/refs/heads/stable/subcmds/sync.py) · [导出 HEAD](https://android.googlesource.com/tools/repo/+/refs/heads/stable/manifest_xml.py) · [Git bundle](https://git-scm.com/docs/git-bundle)
+- [发布配置与功能开关权限](https://source.android.com/docs/setup/build/feature-flagging/set-values)
+- [GNU ls 的长格式](https://www.gnu.org/software/coreutils/manual/html_node/What-information-is-listed.html) · [getfacl](https://man7.org/linux/man-pages/man1/getfacl.1.html)
+- [r1 SystemProperties 的使用范围](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/SystemProperties.java)
+- [r1 Fastboot：设备列表、产品输出与清除数据](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/fastboot/fastboot.cpp)
 - [r1 envsetup：lunch 参数、默认值与菜单移除](https://android.googlesource.com/platform/build/+/android-17.0.0_r1/envsetup.sh)
 - [r1 release 配置映射](https://android.googlesource.com/platform/build/release/+/android-17.0.0_r1/release_config_map.textproto)
 - [r1 OverlayFS 与 remount](https://android.googlesource.com/platform/system/fs/fs_mgr/+/android-17.0.0_r1/README.overlayfs.md)
+- [r1 remount 的解锁检查、重启提示与返回值](https://android.googlesource.com/platform/system/fs/fs_mgr/+/android-17.0.0_r1/fs_mgr_remount.cpp)
 - [r1 stop/start 服务组](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/toolbox/start.cpp)
 - [APEX 安装与激活](https://source.android.com/docs/core/ota/apex)
 - [Atest](https://source.android.com/docs/core/tests/development/atest)
