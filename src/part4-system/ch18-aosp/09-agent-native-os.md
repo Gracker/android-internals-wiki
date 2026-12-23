@@ -164,14 +164,14 @@ related_chapters:
 | AOHP 能力层 | 管理可复用状态和执行能力 | system memory、skills、UI utilities |
 | 服务组合层 | 围绕任务生成用户入口 | task schema、service graph、presentation policy |
 
-几个名词先交代：这里的 system memory 指 OS 管理的偏好与任务状态，与物理内存无关；skill 指可复用的能力描述和执行步骤；task schema 规定任务输入，service graph 描述服务发现与组合，presentation policy 决定结果的呈现方式。
+几个名词先交代。这里的 system memory 指 OS 管理的偏好与任务状态，与物理内存无关。skill 指可复用的能力描述和执行步骤，task schema 规定任务输入，service graph 描述服务发现与组合，presentation policy 决定结果的呈现方式。
 
 这张图是论文的研究架构图，图上哪个框有稳定的 API，我们要到仓库代码里找答案：`AohpVirtualDisplayService`、`AohpEventStreamService`、`AohpContainerService`、`AohpFileBridgeService`、`AohpVaultService` 和 `AohpSecurityBridgeService` 提供了可追踪的实现入口，后面各节就从这几个类看起。服务组合的质量，则仍取决于 skill 描述、应用适配和 agent 规划。
 
 
 ### 2.2 生成式服务入口
 
-论文中的 generated entrance 是围绕当前任务生成的用户入口，Android 已有的组件类型里没有对应物。它包含三个要素：
+论文中的 generated entrance 是围绕当前任务生成的用户入口，Android 已有的组件类型里没有对应物。它包含三个要素，我们逐个看：
 
 - **task schema**：任务字段契约，包括目标、输入和完成条件；
 - **service graph**：API、CLI、GUI 或 skill 之间的依赖与执行关系；
@@ -192,7 +192,7 @@ AOHP 也允许 legacy 应用通过 GUI 或结构化 UI 参与；legacy 在这里
 | task-local | 当前任务的候选项和中间状态 | 任务结束后清理 |
 | sensitive memory | 地址、支付凭据等私密值 | 由 vault token 间接引用 |
 
-这里的 profile 是长期偏好档案，和性能 profile 无关；task-local 表示状态只在当前任务内有效；vault token 是对敏感明文的间接引用，它的实现限制我们放到第 4 节再说。
+这里的 profile 是长期偏好档案，和性能 profile 无关。task-local 表示状态只在当前任务内有效。vault token 是对敏感明文的间接引用，它的实现限制我们放到第 4 节再说。
 
 这套 memory 是论文里由 OS 管理的状态，读的时候容易和两个概念混在一起。一个是 LLM context window：它是一次模型请求可容纳的输入范围，跨任务的持久存储要靠别的机制。另一个是标准平台的 `OnDeviceIntelligenceManager`：它在 AOSP 中是受权限管理的 `@SystemApi` 推理服务接口，部分能力还受 feature flag（功能开关）约束；API 37 公开文档里没有 `FoundationModelManager` 这个平台类，它的接口里也没有 AOHP 的跨应用记忆协议。
 
@@ -213,7 +213,7 @@ AOHP 也允许 legacy 应用通过 GUI 或结构化 UI 参与；legacy 在这里
 - 向其他应用注入输入，需要另外的权限；
 - 进程冻结、后台启动、前台服务和资源限制依旧全部适用。
 
-AOHP 通过 `signature|privileged` 权限 `MANAGE_AOHP_VIRTUAL_DISPLAY` 和 framework 内部接口扩展了这条路径；这类权限只授予使用系统签名、或位于特权分区且进入许可名单的应用。原型在调用参数 `flags=0` 时采用下面的默认 flag 组合，并始终追加 `OWN_FOCUS`；传入非零 flags 时，其余默认 flag 由调用方自己负责。下面的片段来自 framework 内部；阅读时按内部实现对待，公开 SDK 的写法另查官方文档。
+AOHP 通过 `signature|privileged` 权限 `MANAGE_AOHP_VIRTUAL_DISPLAY` 和 framework 内部接口扩展了这条路径。这类权限只授予使用系统签名、或位于特权分区且进入许可名单的应用。原型在调用参数 `flags=0` 时采用下面的默认 flag 组合，并始终追加 `OWN_FOCUS`；传入非零 flags 时，其余默认 flag 由调用方自己负责。下面的片段来自 framework 内部，阅读时按内部实现对待，公开 SDK 的写法另查官方文档。
 
 ```java
 effectiveFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
@@ -223,31 +223,33 @@ effectiveFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
 effectiveFlags |= DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_FOCUS;
 ```
 
-`PUBLIC` 允许其他 UID 的 Activity 按策略进入 display；`OWN_CONTENT_ONLY` 禁止在无内容时回退到默认屏幕镜像。`TRUSTED` 让 display 参与可信显示策略，允许承载相应受限窗口，但不等于 `SECURE`，也不授予读取 `FLAG_SECURE` 内容的权限。`SUPPORTS_TOUCH` 只声明触摸支持，输入注入另需权限。
+`PUBLIC` 允许其他 UID 的 Activity 按策略进入 display；`OWN_CONTENT_ONLY` 禁止在无内容时回退到默认屏幕镜像。`TRUSTED` 让 display 参与可信显示策略，允许承载相应受限窗口。它和 `SECURE` 是不同的 flag，读取 `FLAG_SECURE` 内容的权限并不随之而来。`SUPPORTS_TOUCH` 只声明触摸支持，输入注入另需权限。
 
 换了 flags 之后，如果虚拟显示拿不到独立输入焦点，先查 `TRUSTED`。AOHP 的默认组合包含它，但传入非零 flags 时，`AohpVirtualDisplayService` 只追加 `OWN_FOCUS`。同一份 fork 里的 `DisplayManagerService.createVirtualDisplayInternal()` 会检查这组标志：没有 `TRUSTED`，就清掉 `OWN_FOCUS`。
 
 
-`AohpVirtualDisplayService` 通过 `DisplayManagerInternal` 创建 display，并用 system_server 内部 Activity 启动路径把应用放到目标 display。display 建好之后归谁管，由固定 commit 的 `AohpVirtualDisplayPolicy` 记录：它用全局 `sOwnerUid` 加一组 display ID 表示当前 session，同一 owner 可以挂多个 display，owner 表却全局只有一份，display、agent、user 各自的租户映射并不存在；另一次 `registerSession()` 会更新全局 owner。这组能力依托特权路径，普通应用拿公共 `VirtualDisplay` API 复现不出；产品化要谈多 agent 隔离，至少先把 owner 表按租户拆开。
+`AohpVirtualDisplayService` 通过 `DisplayManagerInternal` 创建 display，并用 system_server 内部 Activity 启动路径把应用放到目标 display。display 建好之后归谁管，由固定 commit 的 `AohpVirtualDisplayPolicy` 记录：它用全局 `sOwnerUid` 加一组 display ID 表示当前 session。这样同一 owner 可以挂多个 display，但 owner 表全局只有一份，里面没有 display、agent、user 各自的租户映射，另一次 `registerSession()` 还会更新全局 owner。
+
+这组能力依托特权路径，普通应用拿公共 `VirtualDisplay` API 复现不出。产品化要谈多 agent 隔离，至少先把 owner 表按租户拆开。
 
 <!-- gracker-diagram: ch18-09-07-display-owner -->
 ![多个 display 仍共享一份当前 owner 状态](../../assets/diagrams/ch18/ch18-09-07-display-owner.png)
 
-图：当前策略保存一组 display ID 和一个全局 owner UID，输入入口据此校验调用方。 同一 owner 可管理多个 display；新的 registerSession 会更新全局 owner，每 agent/user 的独立租户映射在这里还谈不上。
+图：当前策略保存一组 display ID 和一个全局 owner UID，输入入口据此校验调用方。同一 owner 可管理多个 display，新的 registerSession 会更新全局 owner，每 agent/user 的独立租户映射在这里还谈不上。
 
-display 上的画面怎么取出来？AOHP 为每个虚拟显示挂接一个 RGBA 像素格式的 `ImageReader`，把 `maxImages` 设为 3，在后台线程持续获取并关闭最新帧。`maxImages` 管的是同一时刻已获取、未释放的 image 数量；至于系统会不会长期保存 3 张截图，要从别的证据判断。
+display 上的画面怎么取出来？AOHP 为每个虚拟显示挂接一个 RGBA 像素格式的 `ImageReader`，把 `maxImages` 设为 3，在后台线程持续获取并关闭最新帧。`maxImages` 管的是同一时刻已获取、未释放的 image 数量；系统会不会长期保存 3 张截图，要靠别的依据来判断。
 
 这个 `ImageReader` 还有一个作用：它向 display 暴露一个 producer surface，也就是显示帧写入缓冲队列的端点，display 因此有了输出目标，不会因为缺 surface 而进入 `STATE_OFF`；`ImageReader` 在另一端消费并及时关闭这些帧。代价也在这里：WindowManager、SurfaceFlinger、应用进程、图形 buffer、GPU 合成和输入分发都要工作。
 
 <!-- gracker-diagram: ch18-09-08-display-buffers -->
 ![ImageReader 提供输出 Surface 并及时消费帧](../../assets/diagrams/ch18/ch18-09-08-display-buffers.png)
 
-图：AOHP 的 ImageReader Surface 接住虚拟显示输出，后台线程获取并关闭最新 image。 maxImages=3 限制同时已获取未关闭的 image，与长期保存三张截图是两回事；图形 buffer、合成和应用工作仍需独立测量。
+图：AOHP 的 ImageReader Surface 接住虚拟显示输出，后台线程获取并关闭最新 image。maxImages=3 限制同时已获取未关闭的 image，与长期保存三张截图是两回事。图形 buffer、合成和应用工作仍需独立测量。
 
 论文没有报告虚拟显示的 CPU、GPU、内存、thermal 和能量开销，并把资源调度列为 future work。这部分数据要我们自己采，做工程评估时至少要记录：
 
 - 同时运行的 display、task 和应用进程数量；
-- `ImageReader` buffer、图形内存、PSS（按共享页折算的进程内存）与 LMKD（Android 的低内存回收守护进程） 压力；
+- `ImageReader` buffer、图形内存、PSS（按共享页折算的进程内存）与 LMKD（Android 的低内存回收守护进程）压力；
 - SurfaceFlinger layer、GPU busy、帧率和无效重绘；
 - agent 与前台用户争用 CPU/GPU 时的延迟；
 - screen-off、Doze、thermal throttling（过热降频）与进程冻结行为；
@@ -255,14 +257,14 @@ display 上的画面怎么取出来？AOHP 为每个虚拟显示挂接一个 RGB
 
 ### 3.2 Structured UI
 
-AOHP 的 Structured UI（SUI）从 Android accessibility tree（可访问性节点树） 导出节点类型、文本、层级、resource ID、可操作性、bounds 和 display 信息——resource ID 是应用为 View 声明的资源标识，bounds 是节点在屏幕上的矩形坐标。相比截图，这种表示省去了纹理、阴影和其他像素细节。
+看完后台 GUI 的运行环境，再看 agent 怎样读界面。AOHP 的 Structured UI（SUI）从 Android accessibility tree（可访问性节点树）导出节点类型、文本、层级、resource ID、可操作性、bounds 和 display 信息——resource ID 是应用为 View 声明的资源标识，bounds 是节点在屏幕上的矩形坐标。相比截图，这种表示省去了纹理、阴影和其他像素细节。
 
 仓库中的 `AohpUiTreeDumper` 负责导出这棵树，`AohpUiTreeSanitizer` 在结果进入 agent 视野前处理敏感字段。当前 sanitizer 只处理导出节点的 `text` 与 `contentDescription`：按 resource ID 查询应用声明，再用形似 11 位手机号、16 位银行卡号的正则补充。正则只认形态，真实号码校验与全量敏感文本覆盖都在它能力之外。
 
-读 `filterUiTreeTrusted()` 的返回值时，先查 `aohpFilterError`：
+读 `filterUiTreeTrusted()` 的返回值时，我们先查 `aohpFilterError`：
 
 - `bridge_unavailable`：安全服务不可用，返回空 `nodes`；
-- `foreground_package_unresolved`：服务可用，但无法确定前台包，保留原树，节点里可能还有明文；
+- `foreground_package_unresolved`：服务可用，但确定不了前台包，保留原树，节点里可能还有明文；
 - `exception` 或 `fatal`：过滤过程中抛出异常，返回空 `nodes`，此时 `aohpFiltered` 仍为 `true`。
 
 前两个分支如果在构造错误响应时又抛出异常，会直接返回原始 JSON。正常过滤时，`aohpFiltered` 也只表示有没有替换过字段。单看这个布尔值，判断不了整棵树是否已脱敏。
@@ -282,11 +284,11 @@ SUI 也有它看不到的地方，评估覆盖率时下面几处要当心：
 
 论文的 Event Stream 覆盖瞬态 UI 事件和传感器流。我们先看队列结构：当前 `AohpEventStreamService` 有一个共享 `mEvents` 队列，各 session 只维护自己的 `nextSeq` 游标；入口包括 Toast、notification posted/removed 和 heads-up。队列是全服务共享的，下面这些语义细节都由此而来：
 
-- 注册选项的条数限制在 1–2000；共享队列的实际容量取 `max(200, 各会话 maxEvents)`，选项再小也保持在 200 以上；
-- 注册 TTL 选项限制在 10 秒到 1 小时，共享队列实际 TTL 取 `max(10分钟, 各会话 ttlMs)`；这个 TTL 只管事件保留，session 的注销走显式 unregister，清理在新增事件或 drain 时执行；
-- `register` 从当前全局序号开始订阅，`drain` 推进本会话游标，`unregister` 移除会话；最后一个会话退出时清空事件；
-- notification 与 heads-up 在这些入口写入 `displayId=0`，相关 activity 可另行尽力匹配；通知所属 display 的可靠推断，目前还给不出；
-- 可附截图；2 MiB 是决定是否内联的原始 JPEG 字节阈值，Base64 后会更大。超过阈值的截图转为不内联，捕获缓存和返回 JSON 的总大小是否也压在 2 MiB 内，要另外核查。
+- 注册选项的条数限制在 1–2000。共享队列的实际容量取 `max(200, 各会话 maxEvents)`，选项再小也保持在 200 以上；
+- 注册 TTL 选项限制在 10 秒到 1 小时，共享队列实际 TTL 取 `max(10分钟, 各会话 ttlMs)`。这个 TTL 只管事件保留，session 的注销走显式 unregister，清理在新增事件或 drain 时执行；
+- `register` 从当前全局序号开始订阅，`drain` 推进本会话游标，`unregister` 移除会话。最后一个会话退出时清空事件；
+- notification 与 heads-up 在这些入口写入 `displayId=0`，相关 activity 可另行尽力匹配。通知所属 display 的可靠推断，目前还给不出；
+- 可附截图。2 MiB 是决定是否内联的原始 JPEG 字节阈值，Base64 后会更大。超过阈值的截图转为不内联，捕获缓存和返回 JSON 的总大小是否也压在 2 MiB 内，要另外核查。
 
 为什么 AOHP 能收到这些事件？因为它在 NotificationManagerService、SystemUI 和 Toast 路径加入了 system_server hook；hook 是插入原有系统路径的回调点。这条路线的能力来自系统位置。换到应用侧，第三方 `NotificationListenerService` 走标准应用路径，先要拿到用户授予的通知访问权，对其他应用的 Toast 也捕获不全。
 
@@ -295,14 +297,14 @@ SUI 也有它看不到的地方，评估覆盖率时下面几处要当心：
 <!-- gracker-diagram: ch18-09-10-event-queue -->
 ![事件共享队列配合每会话读取游标](../../assets/diagrams/ch18/ch18-09-10-event-queue.png)
 
-图：系统 hook 写入共享事件队列，注册保存当前序号，drain 独立推进每个会话游标。 实际容量至少200、事件TTL至少10分钟，并取各会话较大值；TTL 只管事件保留，会话注销走显式路径，dropped 是全局累计值。
+图：系统 hook 写入共享事件队列，注册保存当前序号，drain 独立推进每个会话游标。实际容量至少200、事件TTL至少10分钟，并取各会话较大值。TTL 只管事件保留，会话注销走显式路径，dropped 是全局累计值。
 
-敏感事件这条线上，几类内容走的路径不同，我们分开看：`sanitizeEventJsonInner()` 跳过 Toast 顶层 `text`；`drain()` 的 `resolveToastVaultText()` 会把可解析的 Toast vault 引用恢复为明文，再写入 summary；通知的选定字符串才按号码形态或长度启发式替换。截图像素在这套字符串脱敏之外，安全 bridge 缺位时事件入口也可保留原始 JSON。论文“敏感事件脱敏”的测试结果，覆盖的是它实际测试的路径；上面这些例外，我们要单独对待。
+敏感事件这条线上，几类内容走的路径不同，我们分开看。`sanitizeEventJsonInner()` 跳过 Toast 顶层 `text`。`drain()` 的 `resolveToastVaultText()` 会把可解析的 Toast vault 引用恢复为明文，再写入 summary。通知的选定字符串才按号码形态或长度启发式替换。截图像素在这套字符串脱敏之外，安全 bridge 缺位时事件入口也可保留原始 JSON。论文“敏感事件脱敏”的测试结果，覆盖的是它实际测试的路径，上面这些例外我们要单独对待。
 
 <!-- gracker-diagram: ch18-09-11-event-privacy -->
 ![Toast、其他字符串与截图走不同的隐私路径](../../assets/diagrams/ch18/ch18-09-11-event-privacy.png)
 
-图：当前 Toast 顶层文本可保留明文，drain 还可解析 Toast token；其他选定字符串才经过启发式替换。 截图像素不经过字符串 sanitizer；2MiB是原始JPEG的内联阈值，Base64会变大，超限转为不内联，缓存与捕获状态要另查。
+图：当前 Toast 顶层文本可保留明文，drain 还可解析 Toast token，其他选定字符串才经过启发式替换。截图像素不经过字符串 sanitizer。2MiB是原始JPEG的内联阈值，Base64会变大，超限转为不内联，缓存与捕获状态要另查。
 
 ### 3.4 文件桥
 
@@ -325,7 +327,7 @@ AOHP 把 GUI 产生的文件与 CLI/API 消费的文件归一成任务对象，�
 
 `AohpContainerService` 通过 init 创建的 Unix domain socket 与设备侧 daemon 通信；daemon 是在后台处理容器命令的 native 进程。当前 CLI 把执行环境描述为 Linux chroot sandbox，skill 文档还说明这些 sandbox 共享设备 network namespace（网络命名空间）。名字叫 sandbox，隔离做到哪一步，要看 daemon 实际做了什么。
 
-固定到 `d1fc184b...` 的实现会尝试 `unshare(CLONE_NEWNS)` 创建独立 mount namespace，进入每个 sandbox 的 cgroup，再执行 `chroot()`。mount namespace 隔离挂载视图，cgroup 可提供资源分组与限制，但这两步在当前实现里都是 best effort：namespace 创建失败时继续使用宿主挂载视图，cgroup 创建失败会记录“continuing without limits”，加入 cgroup 失败时调用处也照常往下走。所以评估时要把“调用过接口”和“隔离与限额已生效”分开，后者的证据要来自失败路径的实测。
+固定到 `d1fc184b...` 的实现会尝试 `unshare(CLONE_NEWNS)` 创建独立 mount namespace，进入每个 sandbox 的 cgroup，再执行 `chroot()`。mount namespace 隔离挂载视图，cgroup 可提供资源分组与限制，但这两步在当前实现里都是 best effort：namespace 创建失败时继续使用宿主挂载视图，cgroup 创建失败会记录“continuing without limits”，加入 cgroup 失败时调用处也照常往下走。所以评估时要把“调用过接口”和“隔离与限额已生效”分开，后者要拿失败路径上的实测结果作依据。
 
 再看身份。init 配置让 daemon 以 root 和多项 Linux capability 启动，当前子进程路径上未见 `setuid()`/`setgid()` 降权；capability 是拆分后的 root 特权，seccomp 是系统调用过滤器。结合共享的 network namespace，这套实现有了文件系统视图、挂载和资源分组机制，强身份与网络隔离仍是缺口。
 
@@ -334,7 +336,7 @@ chroot 本身只改变路径解析的根目录。完整的安全隔离要按下�
 <!-- gracker-diagram: ch18-09-13-sandbox-boundaries -->
 ![chroot、mount namespace 与 cgroup 都需检查失败路径](../../assets/diagrams/ch18/ch18-09-13-sandbox-boundaries.png)
 
-图：AOHP 经特权 Binder 与 Unix socket 调用 root daemon，尝试 namespace、资源分组后进入 chroot 执行。 当前网络 namespace 共享、子路径未降UID；namespace或cgroup失败可继续。命令中拒绝 token 字面量，离完整语义或出口策略还有距离。
+图：AOHP 经特权 Binder 与 Unix socket 调用 root daemon，尝试 namespace、资源分组后进入 chroot 执行。当前网络 namespace 共享、子路径未降UID，namespace或cgroup失败可继续。命令中拒绝 token 字面量，离完整语义或出口策略还有距离。
 
 ## 4. 安全信息流：设计目标与原型现状
 
@@ -351,14 +353,14 @@ chroot 本身只改变路径解析的根目录。完整的安全隔离要按下�
 5. trusted executor 检查 source、purpose、destination、action 与 consent；
 6. sink 前执行放行、确认或拒绝，并写审计记录。
 
-其中三个术语先交代清楚：typed placeholder 是带有数据类别但不含明文的占位引用，例如 `<home-address:uuid>`；trusted executor 是获准解析引用并执行敏感操作的系统组件；consent 是绑定 source、用途、目的地和动作的用户确认。
+其中三个术语先交代清楚。typed placeholder 是带有数据类别但不含明文的占位引用，例如 `<home-address:uuid>`。trusted executor 是获准解析引用并执行敏感操作的系统组件。consent 是绑定 source、用途、目的地和动作的用户确认。
 
 这套模型要控制的是“数据已经交给某个 agent 之后又流向哪里”。Android 已有的机制回答的是另外两个问题：运行时权限回答某个 UID 能否访问资源，URI grant 回答接收方 UID 能否按指定模式访问某个 URI。至于 LLM prompt、tool result 和跨工具派生数据，两者的语义里都没有这一层。
 
 <!-- gracker-diagram: ch18-09-14-flow-design -->
 ![论文设计把明文控制放在 source 与 sink 两端](../../assets/diagrams/ch18/ch18-09-14-flow-design.png)
 
-图：论文期望先识别敏感 source，以 token 交给 agent，再由可信执行端检查用途与目标并执行动作。 这是设计目标；六步设计与当前所有入口的强制执行之间，还要逐方法核对实现与例外。
+图：论文期望先识别敏感 source，以 token 交给 agent，再由可信执行端检查用途与目标并执行动作。这是设计目标，六步设计与当前所有入口的强制执行之间，还要逐方法核对实现与例外。
 
 ### 4.2 当前 vault 是内存 token 表
 
@@ -453,7 +455,7 @@ skill 一侧按规则状态走分支：`checkSkillOutputPolicy()` 在没有 sour
 
 ### 5.2 执行成本
 
-工具调用、时长、token 和 LLM 请求只统计两组都完整完成的 11 个任务；token 是模型处理文本时使用的计量单位：
+成本这一侧，工具调用、时长、token 和 LLM 请求只统计两组都完整完成的 11 个任务；token 是模型处理文本时使用的计量单位：
 
 | 设置 | 工具调用 | 时长 | Token | LLM 请求 |
 | --- | ---: | ---: | ---: | ---: |
@@ -461,13 +463,13 @@ skill 一侧按规则状态走分支：`checkSkillOutputPolicy()` 在没有 sour
 | AOHP | 129 | 18.93 min | 3,441,759 | 143 |
 | 降幅 | 44.64% | 44.21% | 51.55% | 47.62% |
 
-表中降幅沿用论文表 1。用表里显示的 33.94 和 18.93 分钟复算，时长降幅约为 44.23%，与论文报告的 44.21% 略有出入。论文没有列出更高精度的时长，差异原因无法确认。
+表中降幅沿用论文表 1。用表里显示的 33.94 和 18.93 分钟复算，时长降幅约为 44.23%，与论文报告的 44.21% 略有出入。论文没有列出更高精度的时长，差异的原因也就确认不了。
 
 这 11 个任务的 input token 降低了 51.50%，output token 降低了 57.48%。论文作者的解释是，操作步骤少了，返回的观察结果也更紧凑，模型收到的上下文随之缩短，请求次数也少了。
 
 论文表格给出的是这 11 个任务的汇总值。复现实验时，下面这些信息仍然缺失，需要自己补齐：
 
-- 模型名称、版本、采样参数和输入计费口径；
+- 模型名称、版本、采样参数和输入 token 的计数方式；
 - stock 与 AOHP 的提示词、tool schema（工具参数契约）和重试策略；
 - 每个任务的多次运行分布，光有单组 aggregate（汇总值）不够；
 - 设备/模拟器配置、温度、网络和应用版本；
@@ -513,11 +515,11 @@ metadata 是 function 的标识、参数、作用域等描述信息。r1 描述�
 <!-- gracker-diagram: ch18-09-26-runtime-lifecycle -->
 ![runtime 注册随 context、进程和冻结状态变化](../../assets/diagrams/ch18/ch18-09-26-runtime-lifecycle.png)
 
-图：runtime function只对已注册的对应scope可调用；注册进程被冻结时返回不可用，销毁或死亡时清理注册。 任意后台GUI workspace它当不了；注册方应显式unregister，activity scope也要匹配目标activity，AOHP显示session它也替代不了。
+图：runtime function只对已注册的对应scope可调用；注册进程被冻结时返回不可用，销毁或死亡时清理注册。任意后台GUI workspace它当不了，注册方应显式unregister，activity scope也要匹配目标activity，AOHP显示session它也替代不了。
 
 ### 6.2 system_server 如何启动服务
 
-`android-17.0.0_r1` 的 `SystemServer` 通过 `AppFunctionManagerConfiguration.isSupported(context)` 决定是否启动主服务；gate 是控制某段代码是否生效的条件开关。启动条件如下：
+我们先看服务怎样启动。`android-17.0.0_r1` 的 `SystemServer` 通过 `AppFunctionManagerConfiguration.isSupported(context)` 决定是否启动主服务；gate 是控制某段代码是否生效的条件开关。启动条件如下：
 
 ```java
 if (AppFunctionManagerConfiguration.isSupported(context)) {
@@ -536,14 +538,14 @@ V2 permission 模型还有独立的 `enableAppFunctionPermissionV2()` gate，`Sy
 
 ### 6.3 metadata、搜索与动态注册
 
-在 `android-17.0.0_r1` 中，一次调用可追踪的主要路径如下：
+服务起来之后，我们跟着一次调用走一遍。在 `android-17.0.0_r1` 中，可追踪的主要路径如下：
 
 1. 应用在 XML asset 与 manifest property/service 中声明 function；
 2. 应用声明与系统索引链路提供 metadata，system_server 的 reader/cache/sync 组件关联这些描述与运行时状态；
 3. `AppFunctionManager.searchAppFunctions()` 通过 `AppSearchManager` 查询可见 metadata，`AppSearchManager` 提供设备内结构化索引与搜索；
 4. caller 组装 `ExecuteAppFunctionRequest`，调用 `executeAppFunction()`；
 5. `AppFunctionManagerServiceImpl` 校验调用身份、用户和企业策略、执行权限及启用状态。启用动态 function 时还会核对请求的 scope；
-6. 对运行时注册的 function，系统从注册表找到对应实现；对服务提供的 function，系统解析并绑定目标 `AppFunctionService`；
+6. 对运行时注册的 function，系统从注册表找到对应实现。对服务提供的 function，系统解析并绑定目标 `AppFunctionService`；
 7. 执行成功时，系统先处理响应中的 URI 授权，再通过 Binder 回调 `IExecuteAppFunctionCallback.onSuccess()` 返回结果。`AppFunctionManager` 把结果交给应用的 `onResult()`，错误则交给 `onError()`。
 
 如果调用成功却读不到返回的文件，先看响应。API 37 的 `AppFunctionUriGrant` 受 V2 权限开关控制。提供方要把 `content://` URI 放进结果文档或 extras，构造 `ExecuteAppFunctionResponse` 时还要传入对应的授权列表，指定读、写或两者。`ContentProvider` 也得允许对该 URI 授权。只返回 URI 不会给调用方新增权限。
@@ -577,13 +579,13 @@ debounce（防抖）会在连续变更后等待一小段时间再处理，避免
 <!-- gracker-diagram: ch18-09-27-config-read-times -->
 ![DeviceConfig getter 与消费者取值时机分开](../../assets/diagrams/ch18/ch18-09-27-config-read-times.png)
 
-图：r1 使用 appfunctions 命名空间；一般getter实时读取，搜索page size还有测试覆盖与1–10,000范围校验。 读取新值与既有消费者立即重配是两回事；allowlist reader构造LruCache时取cache size，已建连接和延迟任务也须看自己的取值点。
+图：r1 使用 appfunctions 命名空间；一般getter实时读取，搜索page size还有测试覆盖与1–10,000范围校验。读取新值与既有消费者立即重配是两回事。allowlist reader构造LruCache时取cache size，已建连接和延迟任务也须看自己的取值点。
 
-最后是一处容易看错的参数：`services/appfunctions/Android.bp` 中 stats log generator 的 `--minApiLevel 35` 只属于生成 `AppFunctionsStatsLog` 的构建命令。API 35 以下是否“不生成服务”、AppFunctions 主 API 的引入版本，都要另找依据；API 的版本边界以 SDK stubs（SDK 暴露的 API 签名）、`@AddedIn` 文档和 feature flag 为准。
+最后是一处容易看错的参数：`services/appfunctions/Android.bp` 中 stats log generator 的 `--minApiLevel 35` 只属于生成 `AppFunctionsStatsLog` 的构建命令。API 35 以下是否“不生成服务”、AppFunctions 主 API 的引入版本，都要另找依据。API 的版本范围以 SDK stubs（SDK 暴露的 API 签名）、`@AddedIn` 文档和 feature flag 为准。
 
 ## 7. AOHP 与 AppFunctions 的准确对照
 
-标准 Android 上常见的三条入口用途不同：`AccessibilityService` 面向辅助功能，依据可访问性树观察和操作 UI；`VoiceInteractionService` 是每个用户选择的 assistant 角色入口；AppFunctions 则由目标应用主动发布结构化能力。
+标准 Android 上常见的三条入口用途不同。`AccessibilityService` 面向辅助功能，依据可访问性树观察和操作 UI。`VoiceInteractionService` 是每个用户选择的 assistant 角色入口。AppFunctions 则由目标应用主动发布结构化能力。
 
 这里容易把权限方向看反。服务提供方在 `<service android:permission="…">` 中指定绑定所需的权限，系统检查的是发起绑定的调用方。以 `AppFunctionService` 为例，服务要求签名权限 `BIND_APP_FUNCTION_SERVICE`，由系统来绑定。跨包执行 function 的应用走 `AppFunctionManager`，要查的是第 6.1 节的执行权限。普通应用只在 manifest 里请求 `BIND_APP_FUNCTION_SERVICE`，拿不到这项签名权限。
 
@@ -614,18 +616,18 @@ debounce（防抖）会在连续变更后等待一小段时间再处理，避免
 
 1. 对稳定业务能力使用 AppFunctions、公开 SDK、Provider 或受控 deep link（应用内深链入口）；
 2. 对未提供结构化入口的 UI，使用 Accessibility/UI automation 只做兼容路径；
-3. 为每个动作标明 read-only（只读）、reversible（可撤销）、destructive（破坏性） 或 external side effect（外部副作用）——只读、可撤销、破坏性或有外部副作用；
+3. 为每个动作标明 read-only（只读）、reversible（可撤销）、destructive（破坏性）或 external side effect（外部副作用）——只读、可撤销、破坏性或有外部副作用；
 4. 对支付、发送、发布、删除和权限变更要求用户确认；
-5. 返回可验证的结果 ID、状态和幂等键；幂等键用于识别重试，防止同一动作执行两次；
+5. 返回可验证的结果 ID、状态和幂等键。幂等键用于识别重试，防止同一动作执行两次；
 6. 文件通过 `content://` URI 和最小范围 grant 交接；
-7. 日志中记录 function、目标对象、结果和取消状态，过滤敏感参数。只有能可靠识别调用方时才记录 caller；API 37 的服务回调不能提供这个保证。
+7. 日志中记录 function、目标对象、结果和取消状态，过滤敏感参数。只有能可靠识别调用方时才记录 caller；API 37 的服务回调给不了这个保证。
 
-结构化接口的价值来自少走 GUI 步骤和减少观察噪声。AOHP 实验给出的是方向性证据，落到我们自己的项目上，仍要测自己的成功率、延迟、token、回退率和错误后果。
+结构化接口的价值来自少走 GUI 步骤和减少观察噪声。AOHP 实验给出的是方向性的佐证，落到我们自己的项目上，仍要测自己的成功率、延迟、token、回退率和错误后果。
 
 
 ### 8.2 系统与 ROM 开发者
 
-系统级 agent 至少要拆分以下权力：
+做系统级 agent，我们至少要把下面这些权力拆开：
 
 - 发现能力；
 - 读取结构化状态；
@@ -658,7 +660,7 @@ debounce（防抖）会在连续变更后等待一小段时间再处理，避免
 4. derived value（由敏感输入计算出的派生值）的标签怎样合并和降级；
 5. 每个 sink 的策略是 implemented、partial、stub 还是 unobserved；
 6. consent UI 是否绑定准确的 source、destination、amount 和 action；
-7. prompt injection（把外部数据伪装成指令的提示注入） 能否改变 purpose 或绕过 confirmation；
+7. prompt injection（把外部数据伪装成指令的提示注入）能否改变 purpose 或绕过 confirmation；
 8. 审计日志是否可篡改，保留多久，由谁读取；
 9. 服务重启、设备重启、备份恢复和用户切换时怎样处理；
 10. fail closed 会不会被攻击者反复触发，形成可利用的拒绝服务。
