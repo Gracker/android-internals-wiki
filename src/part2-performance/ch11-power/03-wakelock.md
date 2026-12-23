@@ -16,8 +16,8 @@ related_chapters:
 - '5.3'
 - '11.1'
 - '11.2'
-last_verified: '2026-10-24'
-last_verified_against: AOSP android-17.0.0_r1；Android common kernel android17-6.18-2026-06_r6；Android Developers wake lock / Android vitals / AlarmManager docs 2026-10；Perfetto android-17.0.0_r1；原图与正文预览核对，主机示例检查不代表真机功耗测量
+last_verified: '2026-12-23'
+last_verified_against: AOSP 与 Perfetto android-17.0.0_r1；Android common kernel android17-6.18-2026-06_r6；Android Developers PowerManager / UIDT / 传感器 / AlarmManager / Android vitals、Firebase AndroidConfigV2 预览文档 2026-12；源码与文档核对，未做真机功耗测量
 confidence: high
 sources:
 - type: official
@@ -26,6 +26,16 @@ sources:
   path: https://developer.android.com/develop/background-work/background-tasks/awake
 - type: official
   path: https://developer.android.com/develop/background-work/background-tasks/awake/wakelock
+- type: official
+  path: https://developer.android.com/develop/background-work/background-tasks/awake/wakelock/identify-wls
+- type: official
+  path: https://developer.android.com/develop/background-work/background-tasks/uidt
+- type: official
+  path: https://source.android.com/docs/core/interaction/sensors/batching
+- type: official
+  path: https://developer.android.com/reference/android/app/AlarmManager
+- type: official
+  path: https://firebase.google.com/docs/cloud-messaging/send/v2-api
 - type: official
   path: https://developer.android.com/topic/performance/vitals/excessive-wakelock
 - type: official
@@ -36,6 +46,12 @@ sources:
   path: frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
 - type: aosp
   path: frameworks/base/core/java/android/os/PowerManager.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/power/Notifier.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/am/BatteryStatsService.java
 - type: official
   path: https://developer.android.com/develop/background-work/background-tasks/persistent
 - type: official
@@ -53,13 +69,15 @@ sources:
 - type: kernel
   path: drivers/base/power/wakeup_stats.c
 - type: kernel
+  path: kernel/power/main.c
+- type: kernel
   path: kernel/power/suspend.c
 status: finalized
 ---
 
 # WakeLock 机制与功耗分析
 
-WakeLock 解决一个很窄的问题：设备准备进入 system suspend（整机挂起）时，让某段仍需要 CPU 的工作继续执行。它的职责也仅止于此——线程能拿到多少 CPU、跑在什么频率，应用能否后台启动、能否联网、进程是否存活，都另有机制负责，WakeLock 一概管不着。
+`PARTIAL_WAKE_LOCK` 解决一个很窄的问题：一段工作还需要 CPU 时，生效的锁能阻止设备自动进入 system suspend（整机挂起）。线程能拿到多少 CPU、跑在什么频率，应用能否后台启动、能否联网、进程是否存活，都另有机制负责，WakeLock 一概管不着。
 
 这组分工决定了排查方法。我们看到客户端对象显示 held（已持有），知道的只是客户端 `mHeld` 当前仍为真——它随正常释放或超时释放变化，跟“应用还没调用过 release（释放）”是两回事。同一时刻，PowerManagerService 可能已经因电源策略禁用了这把锁；BatteryStats 中的应用 tag（标签）、SystemSuspend 中的用户态锁和内核 `wakeup_source`（唤醒源）又分属不同的统计层级。排查要做的，就是把这几层对齐。
 
@@ -80,12 +98,14 @@ Google 在 [2026-03-04 的官方说明](https://developer.android.com/blog/posts
 | Level | 语义 | 应用建议 |
 |---|---|---|
 | `PARTIAL_WAKE_LOCK` | 屏幕可灭；正常自动挂起路径中，生效的锁阻止 system suspend | 只在专用 API 无法覆盖时短时使用 |
-| `PROXIMITY_SCREEN_OFF_WAKE_LOCK` | 距离传感器靠近时控制屏幕关闭 | 通话等专用场景；先检查设备支持 |
-| `SCREEN_DIM_WAKE_LOCK` | 保持屏幕暗亮 | API 17 废弃 |
-| `SCREEN_BRIGHT_WAKE_LOCK` | 保持屏幕亮 | API 13 废弃 |
-| `FULL_WAKE_LOCK` | 保持屏幕与设备唤醒 | API 17 废弃 |
+| `PROXIMITY_SCREEN_OFF_WAKE_LOCK` | 距离传感器检测到物体靠近时关屏 | 通话等专用场景；先用 `isWakeLockLevelSupported()` 检查支持情况 |
+| `SCREEN_DIM_WAKE_LOCK` | 保持亮屏，允许调暗 | API 17 废弃 |
+| `SCREEN_BRIGHT_WAKE_LOCK` | 保持屏幕全亮，键盘背光可灭 | API 14 废弃 |
+| `FULL_WAKE_LOCK` | 保持屏幕和键盘背光全亮 | API 17 废弃 |
 
-要让当前界面保持亮屏，用 `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` 或 View 的 `keepScreenOn` 就够了，这类状态由系统根据窗口可见性管理。`PROXIMITY_SCREEN_OFF_WAKE_LOCK` 主要控制显示；要保持 CPU 唤醒，用的是 partial 锁。
+要让当前界面保持亮屏，用 `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` 或 View 的 `keepScreenOn` 就够了，系统会根据窗口可见性管理。按电源键熄屏后，表中最后三种屏幕锁就不能再保护熄屏后的工作。`PROXIMITY_SCREEN_OFF_WAKE_LOCK` 由距离传感器控制屏幕，也不能拿来替代 partial 锁。
+
+要在 Activity 恢复并可见时点亮屏幕，API 27 起可用 `Activity.setTurnScreenOn(true)`。旧的 `ACQUIRE_CAUSES_WAKEUP` 标志从 API 33 起废弃，不能和 `PARTIAL_WAKE_LOCK` 或 `PROXIMITY_SCREEN_OFF_WAKE_LOCK` 搭配。按 [PowerManager 的 API 约定](https://developer.android.com/reference/android/os/PowerManager#ACQUIRE_CAUSES_WAKEUP)，面向 API 35 及以上的应用还需 `TURN_SCREEN_ON` 权限才能用该标志点亮屏幕。排查旧代码时要分开看申请锁和点亮屏幕的结果：即使锁已拿到，亮屏请求也可能被拒绝。
 
 下面的简图只表达 partial wake lock 的作用位置。
 
@@ -115,15 +135,19 @@ PowerManagerService 判断是否需要 CPU suspend blocker
 | 工作 | 优先机制 | wake lock 由谁管理 |
 |---|---|---|
 | 可延迟后台任务 | WorkManager / JobScheduler | 调度框架在 Job 执行期管理 |
-| 用户发起的长时上传或下载 | user-initiated data transfer job（用户发起的数据传输任务） | JobScheduler |
+| 用户发起的长时上传或下载 | Android 14（API 34）起可用 user-initiated data transfer job（用户发起的数据传输任务，UIDT） | JobScheduler |
 | 普通下载 | DownloadManager | 系统 |
 | 音频播放 | Media APIs；Media3 可配置 wake mode（唤醒模式） | 音频栈或播放器 |
 | 定位 | LocationManager / Fused Location（融合定位） | 定位栈在采集与投递期管理 |
-| 传感器批处理 | wake-up sensor（唤醒型传感器）或 batching（批量上报） | Sensor framework |
+| 传感器数据采集 | 挂起时也要唤醒设备上报，先用 `Sensor.isWakeUpSensor()` 确认传感器支持唤醒 | 传感器框架在投递唤醒型事件时持锁；单独开启 batching（批量上报）不会让框架代持锁 |
 | 到点提醒 | AlarmManager | Alarm 投递期由系统管理 |
 | 用户可见的连续自定义工作 | 合适类型的 Foreground Service；确需 CPU 连续运行时再配 partial wake lock | 应用负责显式锁 |
 
-Foreground Service（前台服务，FGS）会提高进程重要性并展示通知，但阻止整机 suspend 靠的是别的条件，FGS 本身带不来这层保护。也因此，直接持 partial wake lock 的后台工作通常应处在用户可见的 FGS 中；反过来，业务若不适合 FGS，通常也不适合直接持锁。
+[UIDT](https://developer.android.com/develop/background-work/background-tasks/uidt) 只适合用户明确发起的传输。应用要声明 `RUN_USER_INITIATED_JOBS`，指定所需网络，在应用对用户可见或符合后台调度条件时提交任务，并在执行时通过 `JobService.setNotification()` 提供通知。低于 API 34 时可评估 WorkManager 的前台执行方式；短时、可中断的传输已经用上 WorkManager，就不必为此迁移。
+
+传感器能否唤醒设备和数据能否攒成一批上报，是两个问题。应用处理器挂起时，非唤醒型传感器即使开了批处理，也不会在 `maxReportLatencyUs` 到期时唤醒处理器。硬件 FIFO（先进先出队列）存满后，新事件还会覆盖旧事件。排查漏报时，除了看传感器类型和 FIFO 容量，还要检查 [Android 9 起的后台传感器访问限制](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview)。
+
+Foreground Service（前台服务，FGS）会提高进程重要性，应用也要提供通知，但 FGS 本身不能阻止整机 suspend。直接持 partial wake lock 的后台工作通常应处在用户可见的 FGS 中；反过来，业务若不适合 FGS，通常也不适合直接持锁。
 
 
 ## 11.3.3 应用层的安全持锁模式
@@ -169,7 +193,7 @@ public final class CpuBoundExport {
 }
 ```
 
-`acquire(timeout)` 的释放由客户端 Handler 安排，只算兜底保护，当不成严格实时的截止器：Handler 阻塞或设备状态都可能让回调延后，锁到期时，仍在执行的导出照跑。所以正常路径仍要尽早 release；接近保护上限的任务应分段、保存进度，或改用调度 API。`@WorkerThread` 来自 AndroidX annotations，只表达线程契约。多个线程共享非引用计数锁时，任意一次 release 都会解除此前的 acquire，所以本例只对自己的独立锁做 `isHeld()` 保护，这套写法别照搬到共享锁上。
+`acquire(timeout)` 由客户端 Handler 安排释放，Handler 阻塞或设备状态都可能让回调延后。超时释放不会取消导出，导出也不再受这把锁保护，设备可能在任务完成前挂起。所以正常路径仍要尽早 release；接近保护上限的任务应分段、保存进度，或改用调度 API。`@WorkerThread` 来自 AndroidX annotations，只表达线程契约。多个线程共享非引用计数锁时，任意一次 release 都会解除此前的 acquire，所以本例只对自己的独立锁做 `isHeld()` 保护，这套写法别照搬到共享锁上。
 
 <!-- gracker-diagram: ed11-03-reference-count-and-shared-nonref -->
 ![引用计数配对与共享 non-ref 提前解除，是两种不同的所有权问题](../../assets/diagrams/ch11/ed11-03-reference-count-and-shared-nonref.png)
@@ -215,7 +239,7 @@ if (Build.VERSION.SDK_INT >= 33) {
 
 ### PowerManager.WakeLock 到 PowerManagerService
 
-我们沿着一条调用链把整个过程串起来。下面的链路省略日志与权限检查，只保留客户端和服务端如何创建、持有及删除锁记录。
+以默认引用计数、没有超时介入的 partial 锁为例。第一次 `acquire()` 才向服务端申请，最后一次配对的 `release()` 才通知服务端释放。假设系统已就绪，申请时策略允许这把锁生效：
 
 ```text
 PowerManager.newWakeLock()
@@ -223,15 +247,15 @@ PowerManager.newWakeLock()
 WakeLock.acquire()
   → IPowerManager.acquireWakeLock(token, flags, tag, package, WorkSource, ...)
 PowerManagerService.acquireWakeLockInternal()
-  → 创建或更新服务端 WakeLock 记录
-  → 对客户端 token 执行 linkToDeath()
-  → 更新 WakeLock summary、Notifier 与 BatteryStats
+  → 首次见到这个 token，构造服务端 WakeLock 时执行 linkToDeath()
+  → 加入锁列表，检查禁用条件，更新 WakeLock summary
+  → 通过 Notifier 通知 BatteryStats
 WakeLock.release()
   → IPowerManager.releaseWakeLock(token, ...)
   → 删除服务端记录并重新计算电源状态
 ```
 
-链上有三个角色要先认清：Binder token 是服务端识别某次持锁关系的令牌，`linkToDeath()` 注册客户端进程死亡回调，WakeLock summary 是服务端汇总后的锁状态。客户端进程死亡时，Binder death 回调会清理服务端记录。这套死亡清理只是故障兜底，应用的正常 release 仍要自己完成——进程还活着、业务逻辑已经泄漏时，token 依然有效，系统也就无从判断任务其实已经结束。
+服务端用 Binder token 识别锁记录。只要记录还在，同一个 token 再次传到服务端时，PMS 就会复用这条记录，按需更新属性，不会重复注册死亡回调。WakeLock summary 则是服务端汇总后的锁状态。客户端进程死亡时，`linkToDeath()` 注册的回调会清理服务端记录。进程还活着、业务却忘了释放锁时，系统凭 token 判断不出任务已经结束。
 
 <!-- gracker-diagram: ch11-03-11-binder-lifetime -->
 ![Binder death 只能清理进程死亡这一类故障](../../assets/diagrams/ch11/ch11-03-11-binder-lifetime.png)
@@ -258,7 +282,9 @@ Android 17 的 `setWakeLockDisabledStateLocked()` 会检查：
 - Low Power Standby（低功耗待机）allowlist；
 - force-suspend（强制挂起）或按 power group（电源组）强制禁用。
 
-状态变化后，`updateWakeLockDisabledStatesLocked()` 会给禁用的锁发逻辑 release 通知、给重新启用的锁发逻辑 acquire 通知，再重算 `mWakeLockSummary`。这类“逻辑通知”只更新服务端状态和统计，客户端并没有真的调用对应方法。App Standby bucket（应用待机分组）限制的是 Job、Alarm 与网络入口；wake lock 在服务端是否有效，要结合上面的 UID 与电源状态一起判断，单凭 bucket 推不出结论。
+`updateWakeLockDisabledStatesLocked()` 重新检查已有锁。生效中的锁被禁用时，PMS 发出逻辑 release 通知；重新启用时发出逻辑 acquire 通知，随后重算 `mWakeLockSummary`。Notifier 会更新统计，也会异步通知已注册的监听器。这个过程中，客户端可以一次 `release()` 都没调过，`isHeld()` 仍返回 `true`。
+
+如果申请时锁就被禁用，PMS 不会发出首次 acquire 通知，也就不一定有一条 `enabled=false` 回调可查。我们可以在 `dumpsys power` 里按 UID 和 tag 找到记录，看有没有 `DISABLED` 标记。App Standby bucket（应用待机分组）限制的是 Job、Alarm 与网络入口，单凭 bucket 推不出这把锁是否生效。
 
 <!-- gracker-diagram: ed11-03-held-policy-and-logical-events -->
 ![客户端仍 held 时，PMS 可以禁用、通知并重新启用同一把锁](../../assets/diagrams/ch11/ed11-03-held-policy-and-logical-events.png)
@@ -307,7 +333,7 @@ SystemSuspend 的 suspend 线程循环执行：
 4. 仅写回成功后才向 `/sys/power/state` 写 `mem`，由内核继续检查和尝试挂起；
 5. 挂起返回后记录结果与唤醒原因，并按成功、失败或短挂起策略安排下一轮。
 
-写回失败最常见的原因是期间来了新的唤醒事件；此外，读取、写入和挂起本身的 I/O 错误也要逐一核对。我们排查时把四个阶段分开看：counter 归零、握手成功、内核尝试、实际休眠成功，各是各的里程碑。
+内核的 `pm_save_wakeup_count()` 要同时满足两个条件才接受写回：当前已完成的唤醒事件计数仍等于先前读值，并且没有正在处理的唤醒事件。写回失败时要检查这两个条件，也要排除文件 I/O 错误。排查时把用户态 counter 归零、握手成功、内核开始尝试挂起、设备进入休眠分开看。
 
 在默认 suspend-counter（挂起计数器）路径中，普通用户态锁靠计数阻止 suspend；`SystemSuspend.cpp` 仍会短暂写 `userspace-abort` 到 `/sys/power/wake_lock`，用来中止“用户态锁变化与 suspend 同时发生”的竞态。只有设备关闭 counter 路径后，才会按锁名使用 `/sys/power/wake_lock` 兼容接口。
 
@@ -375,7 +401,9 @@ Android 17 kernel 表头包括：
 
 Doze（设备空闲省电模式）在维护窗口之外限制网络、Job、Sync、普通 Alarm，并忽略非豁免应用的 wake lock——多持一把锁换不来豁免。维护窗口时序由系统状态和设备实现决定，写死的十分钟、三十分钟序列靠不住。
 
-allow-while-idle Alarm（可在设备空闲时交付的闹钟）和符合条件的 FCM 提供受控的交付机会，同时带着频率、时长或使用政策。旧 FCM `AndroidConfig` 的 high priority 对应时间敏感的可见结果；当前 `AndroidConfigV2` 预览按 RemoteNotification / BackgroundSync 意图区分，默认通知可由 Play services 直接展示，而不必启动 App 代码——把每次推送都画成“应用拿到 CPU 执行窗口”，就跟实际交付路径对不上了。
+allow-while-idle Alarm（可在设备空闲时交付的闹钟）和符合条件的 FCM 提供受控的交付机会，仍受频率、时长或使用政策限制。旧 FCM `AndroidConfig` 的 high priority 用于时间敏感、用户可见的内容。
+
+预览版 [AndroidConfigV2](https://firebase.google.com/docs/cloud-messaging/send/v2-api) 区分 `RemoteNotification` 和 `BackgroundSync`：前者默认可由 Google Play services 直接展示，不必运行应用后台代码；后者可能延迟或分批交付。客户端没实现对应的 v2 回调时，还可能回退到 `onMessageReceived()`。查推送耗电时，先确认消息走了哪条路径，不能把每次通知展示都算成应用拿到了一段 CPU 执行时间。
 
 ### Low Power Standby
 
@@ -400,7 +428,7 @@ App Standby bucket 直接影响 Job、Alarm、网络与后台运行机会，但�
 | Location | 获取和投递位置期间持有 | 精度、间隔、生命周期与后台资格 |
 | Audio / Media | 播放栈或播放器管理 | 会话和 FGS 是否在播放结束后停止 |
 
-WorkManager 管理锁的生命周期，Worker 的执行仍受配额约束，库代持也不自动构成 Play 指标豁免。Android 16 的相关 Job runtime quota 变化同时影响 WorkManager、JobScheduler 与 DownloadManager；API 31+ 可结合 `WorkInfo.getStopReason()` 或 `JobParameters.getStopReason()` 排查，重试、约束和完成度要一起记录。
+WorkManager 管理锁的生命周期，Worker 的执行仍受配额约束，库代持也不自动构成 Play 指标豁免。Android 16 对普通和加急 Job 运行时配额的调整会影响 WorkManager、JobScheduler 与 DownloadManager。API 31 起，Job 可在 `onStopJob()` 中查 `JobParameters.getStopReason()`；用 WorkManager 2.9.0 及以上版本时，还可以查 `WorkInfo.getStopReason()`，看 Worker 上一次执行为何停止。排查时把重试、约束和完成情况一起记下来。
 
 ### Alarm Receiver
 
@@ -413,18 +441,23 @@ AlarmManager 在投递期间维护共享的 `*alarm*` 锁和 in-flight 引用计
 
 ### Android 17 listener 型 allow-while-idle Alarm
 
-`setExact(..., OnAlarmListener, Handler)` 从 API 24 起公开，进程终止后就不会再投递。用 `OnAlarmListener` 设置 exact Alarm 时，`SCHEDULE_EXACT_ALARM` 可以省去。
+`setExact(..., OnAlarmListener, Handler)` 从 API 24 起公开。排查旧设备上的权限异常，先看系统版本和应用的 `targetSdk`：
+
+- Android 12、13 上，面向 API 31 及以上且未获电池限制豁免的应用，使用这个重载也要满足精确闹钟权限要求，通常需要 `SCHEDULE_EXACT_ALARM`。Android 13 起，面向 API 33 及以上、以精确闹钟为核心功能且符合商店政策的应用可改用 `USE_EXACT_ALARM`，同一设备上只申请其一。
+- Android 14 起，这个 listener 重载不再要求 `SCHEDULE_EXACT_ALARM`。调用应用退出生命周期时，系统会丢弃这类闹钟，进程还活着也不能保证收到回调。
 
 API 37 新增公开重载：
 
 `setExactAndAllowWhileIdle(int, long, String, Executor, OnAlarmListener)`
 
-它适合精确的 idle（设备空闲期）回调，前提是回调只在当前组件存活期间有意义：系统可在调用进程不再有 Activity、Service 或 ContentProvider 时取消 Alarm，所以组件结束时我们要记得 `cancel(listener)`。需要在进程终止后继续投递的闹钟、日历提醒，仍走合适的 `PendingIntent` 路径，并满足 exact Alarm 资格。
+这个重载允许在 idle（设备空闲期）回调，`tag`、`Executor` 和 `OnAlarmListener` 都不能为 `null`。系统可在调用进程不再有 Activity、Service 或 ContentProvider 时取消闹钟。如果回调只在当前组件存活期间有意义，就可以用它，组件结束时记得调用 `cancel(listener)`。
+
+闹钟、日历提醒若要在进程终止后继续投递，应使用 `PendingIntent`。这条路径不享受 listener 的权限例外。API 31 起，设置精确闹钟前用 `canScheduleExactAlarms()` 检查资格。Android 14 上，面向 API 33 及以上的大多数新装应用默认拿不到 `SCHEDULE_EXACT_ALARM`。
 
 <!-- gracker-diagram: ch11-03-25-listener-alarm-owner -->
 ![Listener Alarm 的生存期与持久提醒分开](../../assets/diagrams/ch11/ch11-03-25-listener-alarm-owner.png)
 
-图：listener 例外不需要 SCHEDULE_EXACT_ALARM，也不提供进程退出后的重建交付；它不是保活通道。允许 idle 交付仍不免除限频，唤醒还取决于 alarm type。
+图：Android 17 的 listener 版 `setExactAndAllowWhileIdle()` 不要求 `SCHEDULE_EXACT_ALARM`，也不会在进程退出后重建进程投递回调。允许 idle 交付仍不免除限频，能否唤醒设备还取决于 alarm type。
 
 ## 11.3.8 本地诊断
 
@@ -433,7 +466,7 @@ API 37 新增公开重载：
 | 层级 | 工具 | 能回答的问题 |
 |---|---|---|
 | 应用 | 日志、Background Task Inspector | 哪段业务申请、完成、取消或重试 |
-| Framework | `dumpsys power`、BatteryStats、Historian | token、tag、UID、WorkSource、前后台时间 |
+| Framework | `dumpsys power`、BatteryStats、Historian | 当前记录的 tag、owner UID、WorkSource、禁用状态，以及历史归因和前后台时间 |
 | SystemSuspend | `dumpsys suspend_control_internal` | Native/Kernel 分类、blocker、suspend/wakeup 统计 |
 | Kernel/硬件 | wakeup sources、Perfetto、PowerMonitor、电源轨 | 哪个 source 活跃，整机能量是否变化 |
 
@@ -442,7 +475,7 @@ API 35+ 起可以通过 `SystemHealthManager` 枚举 `PowerMonitor` 描述、读
 
 ### 第一步：确认 Framework 记录
 
-我们先从 Framework 记录看起。下面的命令分别查看当前 PMS 锁、UID 历史和 SystemSuspend 统计。
+我们先查 PMS 当前的锁记录，再对照 BatteryStats 历史和 SystemSuspend 统计。
 
 ```bash
 adb shell dumpsys power
@@ -451,7 +484,11 @@ adb shell dumpsys suspend_control_internal --wakelocks
 adb shell dumpsys suspend_control_internal --wakeups
 ```
 
-`dumpsys power` 回答“现在有哪些客户端记录”；BatteryStats 回答“谁在什么时间持有并被归因”；SystemSuspend 的 `--wakelocks` 还会列出标为 Native/Kernel 的来源，这些行里混有用户态锁之外的条目，读的时候要分开；原生条目时间以 ms 展示，额外的 kernel 总活动时长行以 ns 标注。`suspend_control_internal` 的可用选项和权限会随 build（系统构建）类型与厂商实现变化。
+`dumpsys power` 显示的是 PMS 当前保存的记录。按 `uid=` 查到的是持有者，归因还要看 `ws=`（WorkSource）。`dumpsys batterystats --history` 显示已记录的历史，不保证每把锁都有独立的起止时间。比如 A 持锁期间 B 也拿了锁，随后 B 先释放。Android 17 默认按 partial 锁的总嵌套计数记录从 0 到 1、从 1 到 0 的边界，单看这段历史，可能看不到 B 的申请和释放。
+
+在支持该选项的专用测试机上，复现前可用 `adb shell dumpsys batterystats enable full-history` 增记 `wake_lock_in` 等事件，采集后用 `adb shell dumpsys batterystats disable full-history` 关闭。这个开关不会补录过去的事件。多个任务共用同一 UID 和 tag 时，仍要结合业务日志区分各次调用。
+
+SystemSuspend 的 `--wakelocks` 输出要分开看 Native 和 Kernel 两类条目。表内时间以 ms 展示，额外的 `Kernel wakelock total duration` 行有数值时以 ns 标注。`suspend_control_internal` 的可用选项和权限会随 build（系统构建）类型与厂商实现变化。
 
 <!-- gracker-diagram: ch11-03-26-diagnostic-drilldown -->
 ![沿所有权和状态逐层定位](../../assets/diagrams/ch11/ch11-03-26-diagnostic-drilldown.png)
@@ -571,10 +608,10 @@ Android vitals 在以下条件下把一次应用会话计入 excessive partial w
 | Android 8 / API 26 | 兼容范围起点；后台执行与位置限制已开始影响持锁场景 |
 | Android 9 / API 28 | App Standby buckets；SystemSuspend 迁移前的历史分界 |
 | Android 10 / API 29 | SystemSuspend 取代 libsuspend 成为现代用户态挂起协调路径 |
-| Android 12 / API 31 | 后台 FGS 启动限制；exact-alarm 权限 |
+| Android 12 / API 31 | 面向 API 31 及以上的应用受后台 FGS 启动限制；引入精确闹钟权限 |
 | Android 13 / API 33 | `WakeLockStateListener`、Low Power Standby；`ACQUIRE_CAUSES_WAKEUP` 废弃 |
-| Android 14 / API 34 | LPS policy 查询能力；FGS 类型与 while-in-use 权限检查范围扩大 |
-| Android 15 / API 35 | PowerMonitor；限时 FGS 行为 |
+| Android 14 / API 34 | UIDT；listener 版 `setExact()` 的权限与生命周期变化；LPS policy 查询能力；面向 API 34 及以上的应用须注意 FGS 类型与 while-in-use 权限检查 |
+| Android 15 / API 35 | PowerMonitor；面向 API 35 及以上的应用在后台运行 `dataSync`、`mediaProcessing` 类型的 FGS 时有时长限制 |
 | Android 16 / API 36 | Job runtime quota 变化影响 WorkManager、JobScheduler、DownloadManager |
 | Android 17 / API 37 | 公开 listener 版 `setExactAndAllowWhileIdle()`；平台源码锚点 `android-17.0.0_r1` |
 | 2026-03 | Google Play excessive partial wake lock 可见性处理开始执行 |
@@ -606,15 +643,26 @@ Android vitals 在以下条件下把一次应用会话计入 excessive partial w
 - [Task scheduling and WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent)
 - [Excessive partial wake locks](https://developer.android.com/topic/performance/vitals/excessive-wakelock)
 - [PowerManager API](https://developer.android.com/reference/android/os/PowerManager)
+- [Activity.setTurnScreenOn](https://developer.android.com/reference/android/app/Activity#setTurnScreenOn(boolean))
+- [User-initiated data transfer](https://developer.android.com/develop/background-work/background-tasks/uidt)
+- [Sensor.isWakeUpSensor](https://developer.android.com/reference/android/hardware/Sensor#isWakeUpSensor())
+- [WorkInfo.getStopReason](https://developer.android.com/reference/androidx/work/WorkInfo#getStopReason())
 - [AlarmManager API](https://developer.android.com/reference/android/app/AlarmManager)
+- [Android 14 精确闹钟权限变化](https://developer.android.com/about/versions/14/changes/schedule-exact-alarms)
+- [USE_EXACT_ALARM 的适用条件](https://developer.android.com/reference/android/Manifest.permission#USE_EXACT_ALARM)
 - [PowerMonitor API](https://developer.android.com/reference/android/os/PowerMonitor)
 - [Doze and App Standby](https://developer.android.com/training/monitoring-device-state/doze-standby)
 - [Android 16 JobScheduler quota changes](https://developer.android.com/about/versions/16/behavior-changes-all#job-quota-opt)
+- [前台服务的版本变化](https://developer.android.com/develop/background-work/services/fgs/changes)
 
 ### AOSP `android-17.0.0_r1`
 
 - `frameworks/base/core/java/android/os/PowerManager.java`
 - `frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java`
+- `frameworks/base/services/core/java/com/android/server/power/Notifier.java`
+- `frameworks/base/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java`
+- `frameworks/base/services/core/java/com/android/server/am/BatteryStatsService.java`
+- `frameworks/native/services/sensorservice/SensorService.cpp`
 - `frameworks/base/services/core/jni/com_android_server_power_PowerManagerService.cpp`
 - `frameworks/base/apex/jobscheduler/framework/java/android/app/AlarmManager.java`
 - `frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java`
@@ -625,6 +673,7 @@ Android vitals 在以下条件下把一次应用会话计入 excessive partial w
 
 - `drivers/base/power/wakeup.c`
 - `drivers/base/power/wakeup_stats.c`
+- `kernel/power/main.c`
 - `kernel/power/suspend.c`
 - `kernel/power/wakelock.c`
 
@@ -635,5 +684,7 @@ Android vitals 在以下条件下把一次应用会话计入 excessive partial w
 - [AOSP：当前 SystemSuspend AIDL 实现](https://android.googlesource.com/platform/system/hardware/interfaces/+/refs/tags/android-17.0.0_r1/suspend/aidl/default/SystemSuspendAidl.cpp)
 - [AOSP：Perfetto wakeup-source 解析器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/ftrace_parser.cc)
 - [SystemSuspend service](https://source.android.com/docs/core/power/systemsuspend)
+- [传感器批处理与挂起期间的事件投递](https://source.android.com/docs/core/interaction/sensors/batching)
+- [Firebase：从 AndroidConfig 迁移到 AndroidConfigV2（预览）](https://firebase.google.com/docs/cloud-messaging/send/v2-api)
 - [Perfetto power data sources](https://perfetto.dev/docs/data-sources/battery-counters)
 - [Battery Historian](https://developer.android.com/topic/performance/power/setup-battery-historian)
