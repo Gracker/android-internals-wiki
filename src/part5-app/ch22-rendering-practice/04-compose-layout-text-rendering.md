@@ -16,8 +16,9 @@ related_chapters:
 - '22.2'
 - '22.1'
 - '2.3'
-last_verified: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1；Compose UI、Runtime 与 Foundation 1.12.0 源码（发行范围终点 963bf914f78b389bdddef0da7f36bee19d897274）
+last_verified: '2026-12-23'
+last_idle_audit_at: '2026-12-23T22:47:28+08:00'
+last_verified_against: AOSP android-17.0.0_r1；Compose UI、Runtime 与 Foundation 1.12.0 源码（发行范围终点 963bf914f78b389bdddef0da7f36bee19d897274）；Benchmark 1.5.0 源码
 confidence: medium-high
 sources:
 - type: androidx-source
@@ -73,6 +74,34 @@ sources:
   path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview
 - type: official
   path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-instrumentation-args#fullTracing
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
+- type: androidx-source
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar
+- type: androidx-source
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar
+- type: androidx-source
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-tracing/1.12.0/runtime-tracing-1.12.0-sources.jar
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/ComposeView.android.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/Recomposer.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/layout/LazyLayout.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/LazyDsl.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime-annotation/src/commonMain/kotlin/androidx/compose/runtime/Stable.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime-annotation/src/commonMain/kotlin/androidx/compose/runtime/Immutable.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui-text/src/commonMain/kotlin/androidx/compose/ui/text/SpanStyle.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui-text/src/commonMain/kotlin/androidx/compose/ui/text/TextStyle.kt
+- type: androidx-source
+  path: https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/draw/DrawModifier.kt
 - type: android-kernel
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6
 - type: aosp
@@ -165,7 +194,7 @@ last_consolidated_at: '2026-08-24'
 
 布局耗时、优化百分比和重组阈值都要按场景来定：帧预算随刷新率变化，布局成本还受节点数量、文本、约束、设备性能、编译状态和业务数据影响。所有收益都要回到目标场景中测量。
 
-Compose 布局由约束、测量和放置组成，SubcomposeLayout 在测量阶段引入额外组合；文字渲染还包含字体解析、整形、换行、布局和绘制。文本频繁变化会同时影响两条路径，所以我们先看布局这一段，再看文字渲染这条路径。
+Compose 布局由约束、测量和放置组成。`SubcomposeLayout` 可以把部分组合推迟到测量或放置时执行。文本频繁变化时，除了看父子节点的布局，还要看字体解析、整形、换行、段落布局和绘制。
 
 ## 约束、测量、放置与 Subcompose
 
@@ -205,7 +234,9 @@ Compose UI 1.12.0 的 `AndroidComposeView` 提供了几处明确入口：
 - `dispatchDraw()` 在绘制前再次处理待完成的 `measureAndLayout()`，随后调用根 `LayoutNode.draw()`。
 - `onRequestMeasure()` 和 `onRequestRelayout()` 把节点失效交给 `MeasureAndLayoutDelegate`，再决定调用 View `requestLayout()` 还是 `invalidate()`。
 
-`ViewRootImpl` 组织宿主 View 的测量、布局和绘制，再由 `ThreadedRenderer` 进入 HWUI，Compose 的测量、放置与绘制都通过这些宿主入口执行。组合则另有两个来源：一是 Recomposer 的帧时钟驱动，二是在 Subcompose 测量中按需发生，所以一次 Composition 可能出现在 View 遍历之外。回到 trace 上，我们在 Perfetto 中要同时观察 Compose 跟踪事件、`AndroidOwner:*`、`performTraversals()` 和 `syncAndDrawFrame()`。
+`ViewRootImpl` 组织宿主 View 的测量、布局和绘制，硬件加速路径再由 `ThreadedRenderer` 进入 HWUI。组合和 View 遍历没有固定的先后关系。`ComposeView` 在挂载时可以创建组合，`onMeasure()` 也会检查组合是否已创建。后续重组可由 `Recomposer` 的帧时钟驱动，出现在 View 遍历之外；`SubcomposeLayout` 则可以在测量或放置时按需组合。
+
+所以在 Perfetto 里看到组合事件时，先看它落在哪个调用区间，再对照 `AndroidOwner:*`、`performTraversals()` 和 `syncAndDrawFrame()`。如果子组合嵌在布局时间片里，两段时长就有重叠。
 
 ### 二、测量与放置的重启作用域
 
@@ -321,8 +352,8 @@ Compose UI 1.12.0 的 `MeasurePassDelegate` 是处理常规测量的内部委托
 
 排查时我们要分开看：
 
-- Compose Compiler 报告（编译期生成的稳定性与可跳过性信息）和 Layout Inspector（Android Studio 的布局检查器）回答“哪些 Composable 运行或跳过”；
-- Compose 布局跟踪事件和源码标记回答“哪些节点测量或放置”；
+- Compose Compiler 报告列出哪些 Composable 可以跳过，Layout Inspector（Android Studio 的布局检查器）显示观察期间的重组和跳过次数；
+- Compose 布局跟踪事件标出测量与放置区间，要定位具体节点还需结合调用栈或自定义标记；
 - FrameTimeline（把应用帧与显示截止时间对应起来的 Perfetto 数据源）回答“这些工作是否影响目标帧”。
 
 ### 四、固有尺寸（Intrinsic）查询
@@ -351,7 +382,7 @@ Compose UI 1.12.0 的 `MeasurePassDelegate` 是处理常规测量的内部委托
 
 Compose UI 1.12.0 的 `SubcomposeLayout` 使用 `NoIntrinsicsMeasurePolicy`。错误消息明确列出 Lazy 列表、`BoxWithConstraints`、`TabRow` 等基于 Subcompose 的组件：这些组件在测量时才决定要组合哪些内容，组合之前父节点还拿不到可靠的固有尺寸。
 
-需要“与父尺寸匹配”时，可以让外层自定义布局控制测量顺序，或给 Subcompose 组件明确尺寸约束。对 `LazyColumn` 调用 `height(IntrinsicSize.Min)` 不会得到低成本的列表总高度查询。
+对 `LazyColumn` 使用 `height(IntrinsicSize.Min)`，查询一旦传到列表的测量策略就会抛出异常，拿不到列表总高度。要匹配父尺寸，可以让外层自定义布局控制测量顺序，或用能直接返回所需固有尺寸的尺寸 Modifier 避免向内查询。
 
 ### 五、Modifier 链怎样映射到 `LayoutNode`
 
@@ -419,21 +450,25 @@ Modifier 从外到内包装内容。`padding(16.dp).size(40.dp)` 与 `size(40.dp
 
 普通 `Layout` 在测量前已经拿到确定的 `Measurable`；`SubcomposeLayout` 则允许测量代码根据约束或兄弟尺寸调用 `subcompose(slotId, content)`。它适合 Lazy 布局、`BoxWithConstraints`、先测主体再决定覆盖层这类确有测量依赖的场景；组件“复杂”本身并不是换用它的理由。
 
-`slotId` 是子组合的身份标识；子组合指 `SubcomposeLayout` 独立创建并管理的一组内容。同一逻辑槽位的 ID 在相邻测量中必须稳定，在一次测量中必须唯一。无参 `SubcomposeLayoutState()` 使用 `NoOpSubcomposeSlotReusePolicy`，默认不保留已经离场的槽位；自定义复用策略还要分别定义保留哪些 ID、两个 ID 是否兼容。
+`slotId` 是子组合的身份标识；子组合指 `SubcomposeLayout` 独立创建并管理的一组内容。同一逻辑槽位的 ID 在相邻测量中必须稳定，同一遍布局内不能重复使用。无参 `SubcomposeLayoutState()` 使用 `NoOpSubcomposeSlotReusePolicy`，默认不保留已经离场的槽位。直接传保留数量的构造方法已弃用，按数量保留时改用 `SubcomposeLayoutState(SubcomposeSlotReusePolicy(maxSlotsToRetainForReuse))`。自定义策略要分别定义保留哪些 ID、两个 ID 是否兼容。
 
-Foundation 1.12.0 的 LazyLayout 在这套机制之上用业务键（`key`）维护身份，用 `contentType` 判断内容结构，并在同一次测量中缓存已经组合的 `Measurable`。这些是当前源码实现，不构成跨版本固定的复用池容量契约。
+Foundation 1.12.0 的 `LazyLayout` 用 `key` 标识列表项，用 `contentType` 判断槽位能否复用。`LazyLayoutMeasureScope.compose(index)` 在同一遍测量中按索引缓存 `Measurable` 列表。再次取到同一列表，不代表能把同一个子节点再测一遍。旧的实验性接口 `measure(index, constraints)` 已弃用，替代写法是 `compose(index).map { it.measure(constraints) }`。复用池容量也要按具体版本核对。
 
 一次测量的成本来自实际请求的槽位数、内容是否失效、产生的节点数量和子树测量，固定“两趟”的说法对不上它，嵌套层数本身也未必带来指数增长。父约束变化会重新执行测量策略。若结构只在少数尺寸断点变化，可先归纳为紧凑或展开模式（compact / expanded），避免每个列表项各自套一层 `BoxWithConstraints`。
 
-`SubcomposeLayout` 使用 `NoIntrinsicsMeasurePolicy`。父级通过 `IntrinsicSize.Min/Max` 查询到它时会直接失败，失败发生在固有尺寸组合之前。要实现匹配父尺寸一类依赖，应重写父布局的测量顺序；组件尺寸能由外层约束表达时，直接传入约束。Compose UI 1.12.0 也没有公开的 `@IntrinsicMeasurer` 注解可绕过这项限制。
+如果调用栈里出现 `NoIntrinsicsMeasurePolicy`，先找出哪一层发起了 `IntrinsicSize.Min/Max` 查询。只改正式测量时传入的约束，解决不了此前已经失败的查询。Compose UI 1.12.0 没有公开的 `@IntrinsicMeasurer` 注解可绕过这项限制。
 
-Lookahead 和 Subcompose 是两种能力：前者先得到目标尺寸和坐标，接近阶段再逐步到达目标；后者在测量时才决定组合哪些内容。嵌套两者时，我们要分别观察前瞻布局、正式测量、子组合和绘制；额外那一轮布局仍属于布局工作，与 GPU 渲染分开统计。Compose Compiler 报告只能解释槽位内容能否跳过，Layout Inspector 只提供组合线索；实际的子组合与测量次数需要 Perfetto、自定义稳定计数或最小对照实验。
+`SubcomposeLayout` 嵌在 `LookaheadScope` 里时，接近阶段可以直接取回前瞻阶段已组合的子节点。只有接近阶段才需要的槽位，1.12.0 的 `approachSubcompose()` 还可能为它预组合内容。若约束决定子树结构，官方建议两遍都按前瞻约束选择结构。排查时分开记录两遍布局请求的槽位和新增的子组合，别把两次请求都算成新组合。
+
+前瞻布局和正式布局的耗时与 GPU 渲染分开统计。要知道子组合和测量各执行了几次，可以结合 Perfetto、自定义计数或最小对照实验，单看 Compose Compiler 报告和 Layout Inspector 不够。
 
 ### 八、`Remeasurement.forceRemeasure()` 的适用场景
 
-公开的 `Remeasurement` 关联一个布局节点。`forceRemeasure()` 会在不另行安排下一轮布局的情况下请求重测量，并立即调用宿主的 `measureAndLayout()`；节点会同步重测量，待处理的放置工作也可能随这次调用执行。官方 API 只建议把它用于少数复杂布局，例如滚动过程中必须同步消费偏移并重新测量子节点。
+`RemeasurementModifier` 在挂到布局节点时，通过 `onRemeasurementAvailable()` 交出该节点的 `Remeasurement`。常规业务更新走 Snapshot 失效。只有滚动中必须同步消费偏移并重新测量子节点这类复杂布局，才需要考虑 `forceRemeasure()`。
 
-常规业务状态更新走 Snapshot 失效。附着到 Owner 的节点会把同步测量请求放到调用线程，调用方应在 UI 线程进入；节点没有 Owner 时，源码的安全调用不会立即执行宿主布局。也就是说，它是一个放在调用线程上的同步入口，后台测量不在其列；同步重测的保证也要看节点当时所处的生命周期状态。`RemeasurementModifier` 是把关联节点的 `Remeasurement` 对象交给调用方的公开接口；项目中出现它时，要确认调用频率、线程、约束和帧内位置。Compose UI 1.12.0 没有公开的 `Modifier.remeasure` 便捷扩展。
+Compose UI 1.12.0 的 `LayoutNode.forceRemeasure()` 先请求重测，不另行调度下一轮布局。节点有 Owner 和上次约束时，它在调用线程同步调用 `owner.measureAndLayout(this, lastConstraints)`。这条路径会跳过已停用的节点；节点已放置且 `layoutPending` 为真时，还会重新放置。没有上次约束时，调用退回宿主的 `measureAndLayout()`；没有 Owner 时，宿主布局不会执行。
+
+调用方应在 UI 线程使用这个入口，检查调用频率和帧内位置。`MeasureAndLayoutDelegate` 禁止在测量布局过程中重入，根约束尚未就绪时也不会执行测量块。Compose UI 1.12.0 没有公开的 `Modifier.remeasure` 便捷扩展。
 
 <!-- gracker-diagram: a235-10-force-remeasure -->
 ![强制重测走附着 Owner 的同步入口](../../assets/diagrams/ch22/a235-10-force-remeasure.png)
@@ -455,12 +490,14 @@ Lookahead 和 Subcompose 是两种能力：前者先得到目标尺寸和坐标�
 
 布局成本先从跟踪事件看起。Compose UI 1.12.0 的 `AndroidComposeView` 会写入 `AndroidOwner:onMeasure`、`AndroidOwner:onLayout` 和 `AndroidOwner:measureAndLayout`。更细的 `Compose:*` 布局事件受 `ComposeToolingFlags.isVerboseTracingEnabled` 控制；该开关默认是 `false`，因为详细跟踪会增加运行开销。
 
-需要这些详细事件时，应在专用诊断构建中选择加入 `ComposeToolingApi`，并在 Compose 库代码加载前把 `ComposeToolingFlags.isVerboseTracingEnabled` 设为 `true`。比较性能数据时，基线与实验组必须使用相同开关状态。观察时应区分两层事件：
+需要这些详细事件时，应在专用诊断构建中选择加入 `ComposeToolingApi`，并在 Compose 库代码加载前把 `ComposeToolingFlags.isVerboseTracingEnabled` 设为 `true`。加载后再切换可能导致未定义行为。比较性能数据时，基线与实验组必须使用相同开关状态。观察时应区分两层事件：
 
 - 宿主入口：`AndroidOwner:onMeasure`、`AndroidOwner:onLayout`、`AndroidOwner:measureAndLayout`；
 - 开启详细跟踪后：`Compose:measure`、`Compose:layout`；
 - 开启详细跟踪后：`Compose:lookaheadMeasure`、`Compose:lookaheadLayout`；
-- 开启详细跟踪后，局部处理还可能出现 `Compose:remeasure`、`Compose:lookaheadRemeasure`。
+- 开启详细跟踪后，`AndroidOwner:onMeasure` 下的 `measureOnly()` 还可能出现 `Compose:lookaheadRemeasure`、`Compose:remeasure`。
+
+最后两个时间片记录的是从根节点检查待测量工作的过程。开启详细跟踪后，只要待处理集合非空、根约束已就绪，`measureOnly()` 就会进入这两个跟踪区间。是否需要重测前瞻布局，要进入 `Compose:lookaheadRemeasure` 后才判断。看到这个名字，不能据此认定有节点执行了前瞻测量，也不能用时间片个数统计重测节点数。
 
 Perfetto UI 会给时间片（一段带开始时间和持续时间的跟踪事件）分配颜色；“测量”“警告”“超预算”这些含义读不进颜色里。我们分析时以名称、线程、开始时间、持续时间和调用上下文为准。
 
@@ -501,12 +538,12 @@ ORDER BY total_ms DESC;
 
 #### 2. Layout Inspector 与 Compose Compiler 报告的覆盖范围
 
-Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compose Compiler 报告中的 `restartable`、`skippable` 分别表示函数可因状态变化重新执行、可在输入稳定时跳过；报告还会列出参数稳定性。两类工具回答的都是组合层的问题，节点测量次数和布局耗时要靠跟踪事件来回答。
+Layout Inspector 可以显示 Composable 的重组次数和跳过次数。Compose Compiler 报告中的 `restartable` 表示重组可以从这里开始，`skippable` 表示满足条件时可以跳过。报告还会列出参数稳定性。开启强跳过后，即便参数类型不稳定，传入同一个实例也可能跳过。反过来，参数没变，函数内部读取的状态变了，仍可能触发重组。这些信息都不能用来推算节点测量次数。
 
-这两类工具的使用可以按层推进：
+排查掉帧时，先定位帧，再决定用哪种工具：
 
-1. Macrobenchmark（从应用进程外启动并测量完整场景的基准测试库）的 `FrameTimingMetric` 记录目标交互的 `frameOverrunMs`（相对显示截止时间的超前或逾期）和 `frameDurationCpuMs`（产帧区间时长；Benchmark 1.5.0 从 UI 帧开始量到对应 RenderThread 区间结束，不是两线程 Running CPU 时间之和）分布，并输出跟踪文件。
-2. FrameTimeline 找到错过截止时间的应用帧，区分 UI 线程、RenderThread 和显示侧问题。
+1. 用 Macrobenchmark（从应用进程外启动并测量完整场景的基准测试库）记录目标交互，保留每次迭代的跟踪文件。`FrameTimingMetric` 中的 `frameOverrunMs` 从 API 31 起可用，正值表示超时，负值表示提前完成。Benchmark 1.5.0 的 `frameDurationCpuMs` 从 UI 帧开始量到对应 RenderThread 区间结束，不能按两个线程的 Running CPU 时间之和来读。
+2. 在 Android 12（API 31）及以上，用 FrameTimeline 对照同一帧的 Expected Timeline 和 Actual Timeline，再按帧标识关联 `doFrame`、RenderThread 和 SurfaceFlinger。这里看的是普通应用窗口，Perfetto 文档注明该方法不支持 `SurfaceView`。
 3. UI 线程变长时查看 `AndroidOwner:*`、已开启的 `Compose:*` 与业务自定义跟踪事件。
 4. 组合时间片变长再看 Layout Inspector、组合跟踪和 Compose Compiler 报告。
 5. 布局时间片变长再检查约束变化、状态读取阶段、固有尺寸、Subcompose、Lookahead 和 Modifier 类型。
@@ -516,11 +553,16 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 
 #### 3. 组合跟踪（Composition tracing）的覆盖范围
 
-系统跟踪默认不会列出每个 Composable。需要函数级组合事件时，按官方文档加入由 BOM 管理版本的 `androidx.compose.runtime:runtime-tracing`，并保证 Perfetto 配置包含 `track_event` 数据源。这个依赖会保留跟踪字符串并增加一定安装包体积，测试报告应记录是否启用。
+系统跟踪默认不会列出每个 Composable。要看函数级组合事件，先在应用模块加入 `androidx.compose.runtime:runtime-tracing`，版本可由 Compose BOM 管理。官方给出的 Android Studio 采集条件是 Flamingo 或更高版本、Compose UI 和 Compose Compiler 均至少 1.3.0、设备或模拟器至少 API 30。
 
-`runtime-tracing` 负责显示可组合函数，不会替应用开启 `ComposeToolingFlags.isVerboseTracingEnabled`；函数级组合事件和详细布局事件是两套独立配置。
+在 Android Studio 以外采集时，还要看是谁启用 Perfetto SDK：
 
-即使启用了组合跟踪，布局节点归因仍可能需要自定义 `Trace.beginSection()`、最小复现或基准变体。某个 Composable 的组合时间片只包含组合工作，它的测量与绘制成本要另外度量。
+- 从终端录制：按[官方步骤](https://developer.android.com/develop/ui/compose/tooling/tracing#terminal)在应用模块加入 `androidx.tracing:tracing-perfetto` 和 `androidx.tracing:tracing-perfetto-binary`，在 Perfetto 配置中加入 `track_event` 数据源。启动应用，向目标应用的 `TracingReceiver` 发送 `androidx.tracing.perfetto.action.ENABLE_TRACING` 广播，再开始录制。
+- 用 Macrobenchmark 录制：这两个额外依赖加在基准测试模块。Benchmark 1.5.0 默认关闭这项采集，可传入测试参数 `androidx.benchmark.perfettoSdkTracing.enable=true`。源码优先读取这个参数，未设置时才读取[文档中的兼容参数](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-instrumentation-args#fullTracing) `androidx.benchmark.fullTracing.enable`。冷启动时初始化跟踪会增加启动工作，两组测试要保持配置一致。
+
+从 1.3.0 起，Compose Compiler 会向应用注入未混淆的跟踪字符串，保留它们会增加 APK 体积。若发布构建用收缩规则移除了这些调用和字符串，排查时要核对受测包是否也做了同样的处理。`runtime-tracing` 负责把组合事件交给 Perfetto SDK，不会替应用开启详细布局跟踪。测试报告里要分别记录它和 `ComposeToolingFlags.isVerboseTracingEnabled` 的配置。
+
+Composable 的时间片记录的是组合函数从进入到返回的区间。要知道它生成的节点后来花了多少时间测量和绘制，仍要看对应阶段，必要时用自定义 `Trace.beginSection()`、最小复现或基准变体来定位。
 
 ### 十、排查案例的判断顺序
 
@@ -552,7 +594,7 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 4. 区分尺寸动画和纯图层变换，确认点击区域与语义要求。
 5. 用相同动画进度、帧数和节点数据比较前后的系统跟踪。
 
-只比较平均帧率会掩盖少数长帧。`FrameTimingMetric` 的分位数和对应跟踪文件能保留异常帧位置。
+只比较平均帧率会掩盖少数长帧。`FrameTimingMetric` 的分位数能反映长帧耗时，却不含帧的位置。要找出动画在哪一帧变慢，打开对应迭代的跟踪文件，在 FrameTimeline 里定位。
 
 ### 十一、提交前检查清单
 
@@ -576,9 +618,9 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 
 ## 字体整形、文本布局与绘制缓存
 
-通用布局确定可用尺寸后，文本组件才能整形和换行。排版结果的复用靠缓存键判断，它必须包含字体、样式、宽度和文本内容。
+文本组件在测量时根据约束排版，再把测得的尺寸交给父布局。固有尺寸查询和后台预热都可能更早触发文字度量。判断能否沿用上次的排版结果，要看文本、字体、样式和约束变了没有。
 
-排查 Compose 文本卡顿时，我们第一个核对的是重组次数，而它只解释组合阶段。一次文本更新可能停在测量、字体解析、绘制或显示系统中的任意一段；同样的 `Text` 调用还可能进入两套不同的 Modifier 节点实现。排查时要同时回答：哪项输入变了、是否重新排版、目标帧在哪个阶段错过显示截止时间。
+即使重组次数没变，文本更新也可能慢在测量、字体解析、绘制或显示系统。同样的 `Text` 调用还可能进入两套不同的 Modifier 节点实现。排查时我们要同时回答：哪项输入变了、是否重新排版、目标帧在哪个阶段错过显示截止时间。
 
 本部分涉及调度、缺页（访问尚未驻留内存页时由内核处理）或内存回收时，应核对被测设备实际内核与跟踪配置，文首标签只作源码参考；普通文本排版的结论，沿应用侧路径单独推导。
 
@@ -599,7 +641,7 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 
 图：回调、选择与自动字号有产品价值时保留；测试要记录具体节点路径，再追平台文本布局。
 
-`Text` 的组合节点负责保存输入和发起失效，`Paragraph`/`MultiParagraph` 负责文本测量与排版。Android 实现只在同时满足三个条件时才走适合单行简单文本的 `BoringLayout`：
+组合阶段把文本和样式传给文字 Modifier 节点。节点比较新旧输入，按需请求重新测量或重绘，`Paragraph`/`MultiParagraph` 负责文本测量与排版。Android 实现只在同时满足三个条件时才走适合单行简单文本的 `BoringLayout`：
 
 - 系统判定文本适合简化路径；
 - 内容不换行时所需的最大宽度不超过可用宽度；
@@ -609,7 +651,7 @@ Layout Inspector 可以显示 Composable 的组合次数和跳过次数。Compos
 
 绘制结果记录到宿主 `ComposeView` 所在窗口，再沿普通应用窗口的显示流程提交。声明一个 `Text` 不会创建独立图形缓冲层（Surface）。
 
-这条分层对诊断很有用。Perfetto 中的 `TextLayout:initLayout` 时间片很长，说明 Android 文本排版工作较重；RenderThread 或 SurfaceFlinger 较晚时，继续调整重组稳定性通常解决不了那一帧。
+`TextLayout:initLayout` 时间片很长时，先对照线程调度，看这段时间里 UI 线程是在执行排版代码，还是中途没拿到 CPU。若延迟出在 RenderThread 或 SurfaceFlinger，继续调整重组稳定性通常解决不了那一帧。
 
 #### 2. 普通 `String` 文本有专用实现
 
@@ -638,10 +680,10 @@ Compose Foundation 1.12.0 的 `BasicText(String, ...)` 在以下条件都满足�
 | 变化 | 常见例子 | 节点动作 |
 |---|---|---|
 | 文本内容或文字注解变化 | 字符、字符范围样式、段落样式、占位内容 | 更新缓存输入，重新测量并重绘 |
-| 影响布局的样式变化 | 字号、字重、字体、字距、行高、断行相关样式 | 重新测量并重绘 |
+| 影响布局的样式变化 | 字号、字重、字体、字距、行高、断行相关样式，以及 1.12.0 纳入布局比较的 `TextStyle.background` | 重新测量并重绘 |
 | 布局参数变化 | 约束、`maxLines`、`minLines`、`softWrap`、`overflow`、布局方向、密度 | 重新计算或更新布局结果 |
 | 字体异步解析完成 | 回退字体换成目标 `Typeface`（Android 字体对象） | 旧的固有尺寸结果过期，重新测量 |
-| 只影响绘制的样式变化 | 颜色、画刷、阴影、文字装饰、部分绘制参数 | 保留排版，重绘 |
+| 只改变顶层 `TextStyle` 的绘制属性 | 前景色、画刷、阴影、文字装饰、绘制样式 | 保留排版，重绘 |
 | 回调对象变化 | `onTextLayout`、占位内容回调、选择控制器 | 完整节点会请求重新测量 |
 
 表中的回调项我们常会忽略。`TextAnnotatedStringNode.doInvalidations()` 把回调对象变化纳入测量失效条件。高频父级重组中反复创建语义相同、身份不同的回调，会增加无用的测量请求；Compose Compiler 对匿名函数的记忆规则还受构建版本和实际参数影响，应通过编译器报告确认。
@@ -650,9 +692,13 @@ Compose 1.12.0 还把 `softWrap` 显式传入 `ParagraphIntrinsics` 和 `TextLay
 
 #### 2. 宽度与高度变化对复用的影响
 
-`ParagraphLayoutCache.newLayoutWillBeDifferent()` 会检查旧段落、字体解析状态、布局方向和新约束。约束完全相同时可直接复用。宽度不变且新的高度仍能容纳旧段落时，断行不会变化，缓存可以保留已有 `Paragraph`；最大宽度或最小宽度变化时需要重新排版。
+`ParagraphLayoutCache` 和 `MultiParagraphLayoutCache` 都先检查有没有旧结果、字体解析结果是否过期、布局方向是否变化。旧结果仍有效、方向没变时，`newLayoutWillBeDifferent()` 才比较约束：
 
-高度仍可能影响裁剪和省略。旧段落高于新的最大高度，或旧结果已经超过 `maxLines` 时，缓存会重新计算。列表项宽度在滚动期间保持不变，通常有利于复用；窗口尺寸、折叠状态、Insets 或父布局反复改变宽度，会让文本重新断行。
+- 约束完全相同，直接复用。即使上次 `didExceedMaxLines` 为真，也不会单凭这个标记重新排版。
+- `minWidth` 或 `maxWidth` 变化，需要重新排版。
+- 只有高度约束变化时，若新的 `maxHeight` 小于旧段落高度，或旧段落的 `didExceedMaxLines` 为真，就要重新排版；否则可以沿用旧段落。
+
+例如，列表项宽度没变，父节点只放宽了高度上限，旧段落没有超过行数限制，新高度也能容纳它。此时 `MultiParagraphLayoutCache` 可以沿用原来的 `MultiParagraph`，同时按新约束生成 `TextLayoutResult`。所以即使收到了 `onTextLayout` 回调，也不能据此认定文本重新断行了。反过来，窗口尺寸、折叠状态或 Insets 变化时，要检查父布局传下来的宽度约束是否跟着变了。
 
 更完整的 Compose 测量失效机制见前一部分“约束、测量、放置与 Subcompose”。
 
@@ -695,7 +741,9 @@ Foundation Android 1.12.0 另有可选的文本度量预热：`LocalBackgroundTe
 
 #### 2. 自动字号的候选字号试排
 
-Compose 1.12.0 的 `TextAutoSize.StepBased` 使用二分查找选择能放入约束的最大字号。每个候选字号都通过 `performLayout()` 试排；搜索收敛后，源码还会尝试再增大一个步长。缓存能复用所选布局结果，但新的文本或约束仍可能触发多轮试排。
+Compose 1.12.0 的 `TextAutoSize.StepBased` 用二分查找寻找能放入约束的最大字号，每次用 `performLayout()` 试排。搜索结束后先按步长向下取整，只有再加一步不超过 `maxFontSize` 时，才会试排大一档的字号。步长超过整个字号范围时直接用 `minFontSize`。如果连最小字号都放不下，文本仍可能溢出。
+
+试排结果也有复用条件：最后一次试排的字号与选定字号相同，且 `overflow` 一致，`MultiParagraphLayoutCache` 才能直接沿用这次结果。否则还要按选定字号排版。新的文本或约束仍可能触发多轮试排。
 
 步长越小，候选空间越密。标题、按钮等少量短文本可以直接测量；长文档列表中大面积启用自动字号时，我们应记录试排成本以及尺寸变化是否影响父布局。产品只要求限制行数时，固定排版规则通常更容易预测。
 
@@ -764,13 +812,15 @@ fun MeasuredTitle(
 
 #### 2. `@Stable` 与 `@Immutable` 的契约
 
-注解本身只是声明契约，可变对象仍然是可变对象。`@Immutable` 要求构造完成后所有公开属性都不再变化，方法在相同输入下保持相同结果；`@Stable` 允许可变，但 Compose 必须能观察会影响公开结果的变化。错误标注可能让界面漏掉更新。
+`@Immutable` 是作者对类型的承诺：实例构造完成后，公开属性和字段的值不再变化。编译器不会替你验证这项承诺。给类或接口加 `@Stable` 则要同时满足三个条件：同一对实例的 `equals()` 结果始终一致，公开属性变化时会通知组合，所有公开属性的类型也都稳定。违反契约会导致未定义行为，界面可能漏更新。
+
+`@Stable` 也能标注函数或属性，此时承诺的是同样的输入得到同样的结果。这个约定只有在参数和结果本身是稳定类型、不可变类型或基本类型时才有意义。对包含大集合的模型，还要量一下逐项比较的成本；一次 `equals()` 可能比直接重组更慢。
 
 数据类只有 `val` 也不一定满足条件：属性类型如果是普通 `List`、可变容器或来自未运行 Compose Compiler 的模块，编译器仍可能拿不到它的稳定性证明。可选办法包括使用受支持的不可变集合、把外部模型转换为 UI 模型，或在确认契约后通过稳定性配置文件声明编译器分析不了的类型。注解应排在验证之后。
 
 #### 3. Lazy 列表的 key 与身份
 
-稳定的 `key` 是 Lazy 布局识别列表项身份的键。插入、删除和移动后，布局可以据此保留对应的组合身份和可复用状态。它只负责身份：内容变化的文本仍要排版，昂贵的富文本构造也仍要付出成本；同级列表项的键必须唯一、长期稳定，并且不随显示文本变化。
+`LazyColumn` 没有显式指定 `key` 时，默认用列表位置标识项目。插入、删除或移动项目后，位置可能变了。要让可复用的状态跟着同一项走，可以用稳定的业务 ID 做键。同级列表项的键必须唯一，在 Android 上还应能通过 `Bundle` 保存。即便键没变，文本内容变了仍要排版，富文本构造的成本也还在。
 
 下面的示例用业务 ID 维护段落身份，同时复用主题提供的排版样式。这里没有为了一个轻量 `TextStyle.copy()` 强行增加 `remember`。
 
@@ -852,7 +902,9 @@ fun HighlightedParagraph(
 
 普通 `Text` 已有节点级 `ParagraphLayoutCache` 或 `MultiParagraphLayoutCache`，无需再包一层 `TextMeasurer`。`rememberTextMeasurer()` 主要用于 `Canvas`、`drawBehind`、`drawWithCache` 等自定义绘制场景。
 
-`TextMeasurer` 用 LRU（最近最少使用）策略缓存 `TextLayoutInput` 到 `TextLayoutResult` 的映射。缓存键包含文字、布局样式、占位内容、行数、换行、溢出、密度、布局方向、字体解析器和约束；颜色、画刷、阴影和文字装饰等非布局属性不参与键比较。动画只改颜色时可以复用布局，动画字号或宽度时则会产生不同键。
+`TextMeasurer` 用 LRU（最近最少使用）策略缓存 `TextLayoutInput` 到 `TextLayoutResult` 的映射。缓存键包含文字、布局样式、占位内容、最大行数、换行、溢出、密度、布局方向、字体解析器和约束。字号或宽度约束变了，缓存键也会变。即使键相同，字体解析结果过期后也不能复用。
+
+同样是改颜色，要看颜色传在哪里。`CacheTextLayoutInput` 只比较顶层 `TextStyle` 中影响布局的属性，所以只改前景色、画刷、阴影或文字装饰时可以复用排版。`text` 参数却按整个 `AnnotatedString` 比较，包括注解。像上面的高亮示例那样改动范围内的 `SpanStyle.color`，即使字符和字号都没变，缓存键也会变。
 
 下面的示例绘制单行标签：在绘制区域尺寸或文本输入变化时建立测量结果，再用它绘制颜色。调用者必须给 Spacer 有限且非零的尺寸，例如通过 Modifier 设置宽度和高度；绘制代码不会按文字内容反向撑大 Spacer。测量范围扣除两侧内边距，超出时按单行省略处理。
 
@@ -895,7 +947,7 @@ fun LabeledBackground(
 }
 ```
 
-`drawWithCache` 的构建块会在尺寸或读取到的状态变化时重新执行。`color` 在该块中参与背景和文本绘制，所以颜色变化也会重建绘制缓存，但 `TextMeasurer` 仍可复用布局结果。若颜色每帧变化且这段重建产生了可测成本，可在绘制匿名函数中读取最新颜色，把测量输入保持不变。Canvas 的其他约束见 [22.8 Runtime 图形效果与 Compose Canvas](08-runtime-effects-compose-canvas.md)。
+示例里的 `color` 是函数参数，`onDrawBehind` 用它画背景和文字。重组传入新颜色时，捕获它的 `drawWithCache` 构建块也会换掉，节点因此清空绘制缓存。只要测量输入没变，`TextMeasurer` 仍可复用排版。若颜色每帧变化且重建开销可测，可以让构建块保持不变，只在 `onDrawBehind` 中读取颜色状态的 `value`。尺寸或构建时读取的状态变化时，仍要重建绘制缓存。Canvas 的其他约束见 [22.8 Runtime 图形效果与 Compose Canvas](08-runtime-effects-compose-canvas.md)。
 
 <!-- gracker-diagram: a235-25-draw-cache-geometry -->
 ![绘制文字的可用空间先扣除内边距](../../assets/diagrams/ch22/a235-25-draw-cache-geometry.png)
@@ -931,7 +983,7 @@ Macrobenchmark 的 `FrameTimingMetric` 给出 `frameOverrunMs` 与 `frameDuratio
 
 #### 2. 源码中的文本时间片
 
-Compose UI 1.12.0 的文本实现包含 `TextStringSimpleNode::measure`、`TextAnnotatedStringNode:measure` 和 Android 端 `TextLayout:initLayout` 等跟踪名称。前两个名称通过 Compose UI 的 `trace()` 写入，Android 实现会直接调用 `Trace.beginSection()`；第三个名称也直接使用 Android Trace。它们不受 `ComposeToolingFlags.isVerboseTracingEnabled` 控制，但跟踪配置仍要采集应用时间片，目标代码也必须在采集期间执行。
+Foundation 1.12.0 的两个文本节点分别写入 `TextStringSimpleNode::measure` 和 `TextAnnotatedStringNode:measure`，注意前一个名字里有两个冒号。它们调用 Compose UI 的 `trace()`，Android 实现会调用 `Trace.beginSection()`。`TextLayout:initLayout` 来自 Compose UI 的 Android 文本布局实现，直接使用 Android Trace。三个事件都不受 `ComposeToolingFlags.isVerboseTracingEnabled` 控制，但跟踪配置仍要采集应用时间片，目标代码也必须在采集期间执行。
 
 下面的 PerfettoSQL 用于汇总这些已确认的文本测量时间片，并保留进程和线程维度。
 
@@ -977,7 +1029,7 @@ Compose Text 仍使用标准应用窗口显示流程。`queueBuffer()` 只表示
 | 现象 | 先查什么 | 常见原因 | 不应直接得出的结论 |
 |---|---|---|---|
 | 列表滚动时 UI 线程文本测量变长 | 列表项宽度、文本和 `key` 是否稳定 | 新列表项首次排版、宽度变化、字体返回、富文本构造 | “所有 Text 都在重复重组” |
-| 主题切换时大量文本更新 | 变化的是布局样式还是绘制样式 | 字号/字体变化触发测量，颜色变化触发绘制 | “颜色变化必然重新排版” |
+| 主题切换时大量文本更新 | 颜色来自顶层样式还是字符范围注解 | 只改顶层前景色通常只需重绘；字号、字体、背景色或范围注解变化可触发测量 | “颜色变化必然重新排版” |
 | 首次进入页面慢，第二次正常 | 字体、编译、磁盘和文本缓存冷热状态 | 字体解析、类加载、JIT（即时编译）、首次段落构造 | “Paragraph 缓存有内存泄漏” |
 | `onTextLayout` 页面反复测量 | 回调身份与回调写入的状态 | 新回调对象、布局反馈更新、父约束变化 | “回调本身每帧都会执行” |
 | 自动字号卡顿 | 候选范围、步长、文本和约束 | 多轮候选字号试排 | “二分搜索只测一次” |
@@ -1006,7 +1058,7 @@ Compose Text 仍使用标准应用窗口显示流程。`queueBuffer()` 只表示
 
 Compose 布局优化首先要定位状态在哪个阶段被读取，再区分组合、测量、放置和绘制的实际失效范围。约束是否改变、节点是否标记待测量、Subcompose 槽位身份和 Lookahead 范围，决定了布局结果能否复用；重组次数和稳定性注解解释的是组合阶段，布局工作以测量和放置的记录为准。
 
-文本则在通用布局之上增加字体解析、整形、断行、段落缓存和绘制。内容、字体、宽度及布局样式决定能否复用排版，颜色等纯绘制变化通常不必重排。两部分最终我们都要从超时帧出发，用 Compose 时间片、宿主 View 遍历和 FrameTimeline 分层归因。
+文本还涉及字体解析、整形、断行、段落缓存和绘制。只改顶层前景色通常不必重排，改动字符范围内的颜色却会改变注解。排查时要分清节点重新测量、收到布局回调和段落重新排版，再对照 Compose 时间片、宿主 View 遍历和 FrameTimeline，确认哪段工作影响了超时帧。
 
 ## 参考资料
 
@@ -1024,6 +1076,9 @@ Compose 布局优化首先要定位状态在哪个阶段被读取，再区分组
 - [`LookaheadScope` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/LookaheadScope)
 - [Debug your Compose UI](https://developer.android.com/develop/ui/compose/tooling/debug)
 - [Composition tracing](https://developer.android.com/develop/ui/compose/tooling/tracing)
+- [Runtime Tracing 1.12.0 源码：`ComposeTracingInitializer.kt`](https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-tracing/1.12.0/runtime-tracing-1.12.0-sources.jar)
+- [Benchmark 1.5.0 源码：`Arguments.kt`、`PerfettoCaptureWrapper.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.5.0/benchmark-common-1.5.0-sources.jar)
+- [Macrobenchmark 1.5.0 源码：`Macrobenchmark.kt`、`FrameTimingQuery.kt`](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar)
 - [Macrobenchmark metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
 - [`LayoutNode.kt`（Compose UI 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/node/LayoutNode.kt)
 - [`MeasurePassDelegate.kt`（Compose UI 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/node/MeasurePassDelegate.kt)
@@ -1035,6 +1090,10 @@ Compose 布局优化首先要定位状态在哪个阶段被读取，再区分组
 - [`AndroidComposeView.android.kt`（Compose UI 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidComposeView.android.kt)
 - [`ComposeToolingFlags.kt`（Compose Runtime 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/tooling/ComposeToolingFlags.kt)
 - [`LazyLayoutMeasureScope.kt`（Compose Foundation 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/layout/LazyLayoutMeasureScope.kt)
+- [`LazyLayout.kt`（槽位复用）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/layout/LazyLayout.kt)
+- [`LazyDsl.kt`（列表项的键）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/LazyDsl.kt)
+- [`ComposeView.android.kt`（挂载与首次测量）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/ComposeView.android.kt)
+- [`Recomposer.kt`（帧时钟与重组）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/Recomposer.kt)
 - [`ViewRootImpl.java`（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java)
 - [`Choreographer.java`（Android 17）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java)
 - [FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
@@ -1048,6 +1107,11 @@ Compose 布局优化首先要定位状态在哪个阶段被读取，再区分组
 - [Compose 字体](https://developer.android.com/develop/ui/compose/text/fonts)
 - [Compose 稳定性](https://developer.android.com/develop/ui/compose/performance/stability)
 - [强跳过模式](https://developer.android.com/develop/ui/compose/performance/stability/strongskipping)
+- [`Stable.kt`（Compose Runtime 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime-annotation/src/commonMain/kotlin/androidx/compose/runtime/Stable.kt)
+- [`Immutable.kt`（Compose Runtime 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/runtime/runtime-annotation/src/commonMain/kotlin/androidx/compose/runtime/Immutable.kt)
+- [`SpanStyle.kt`（Compose UI 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui-text/src/commonMain/kotlin/androidx/compose/ui/text/SpanStyle.kt)
+- [`TextStyle.kt`（Compose UI 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui-text/src/commonMain/kotlin/androidx/compose/ui/text/TextStyle.kt)
+- [`DrawModifier.kt`（Compose UI 1.12.0）](https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/draw/DrawModifier.kt)
 - [修复稳定性问题](https://developer.android.com/develop/ui/compose/performance/stability/fix)
 - [`TextMeasurer` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/TextMeasurer)
 - [Compose 自定义绘制与文本测量](https://developer.android.com/develop/ui/compose/graphics/draw/overview)
