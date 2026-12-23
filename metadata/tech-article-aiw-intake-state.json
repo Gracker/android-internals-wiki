@@ -10275,6 +10275,78 @@
       "status": "appended",
       "title": "Flutter Release 也有机会抓取 Dart Heap 引用链了Dart 最近提出的几个 VM API 想法还"
     },
+    "source/juejin-android/2026-12-24-76800243-曾经安卓开发人手一个的EventBus为什.md": {
+      "chapter": "待分类",
+      "entry_id": "2034d2d6143095b7",
+      "last_appended": "2026-12-24T05:25:57.349865+08:00",
+      "last_seen": "2026-12-24T05:25:57.349865+08:00",
+      "mtime": 1798056932.443494,
+      "score": 9,
+      "sha256": "7c944ad47fe408789969f9e29c01ea23d27492c9eafc49bed119aeb133042943",
+      "size": 9372,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？EventBus 的崛起，是因为它解决了当年安卓组件通信"
+    },
+    "source/juejin-android/2026-12-24-76800940-别再靠CodeReview守底线我做了一个静.md": {
+      "chapter": "待分类",
+      "entry_id": "f8761d775342b2a8",
+      "last_appended": "2026-12-24T05:25:57.349865+08:00",
+      "last_seen": "2026-12-24T05:25:57.349865+08:00",
+      "mtime": 1798056932.4429202,
+      "score": 14,
+      "sha256": "275e5791d77fb98ad34a6f31c06863fdc34d236aeb2ac8393f902da6fae41c19",
+      "size": 20896,
+      "status": "appended",
+      "title": "别再靠 Code Review 守底线：我做了一个静态分析项目 RedLineAndroid 开发中，协程几乎已经成为异"
+    },
+    "source/juejin-android/2026-12-24-76809960-日常修改3秒生效腾讯音乐Android秒编方.md": {
+      "chapter": "待分类",
+      "entry_id": "9f70956699812786",
+      "last_appended": "2026-12-24T05:25:57.349865+08:00",
+      "last_seen": "2026-12-24T05:25:57.349865+08:00",
+      "mtime": 1798056932.4421175,
+      "score": 19,
+      "sha256": "3c45ba5ebe1f2100cace5e5e46d03b1024ceaaabecff06898e06cc4d168f27e9",
+      "size": 36710,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件"
+    },
+    "source/juejin-android/2026-12-24-76826281-AI时代下Android的边界正在消失.md": {
+      "chapter": "待分类",
+      "entry_id": "c35ffa6a6356488a",
+      "last_appended": "2026-12-24T05:25:57.349865+08:00",
+      "last_seen": "2026-12-24T05:25:57.349865+08:00",
+      "mtime": 1798056932.4448915,
+      "score": 16,
+      "sha256": "ee071ad4aa95a90f2dade1b73c029fc5c278eb64e709dc6e4487314b6378469e",
+      "size": 21456,
+      "status": "appended",
+      "title": "AI时代下，Android的边界正在消失写在前面 好久没发文章了，难得有空闲时间，那就坐下来好好和各位小伙伴聊聊天，聊聊"
+    },
+    "source/juejin-android/2026-12-24-76948663-我开源了一个AndroidiOS加固工具顺便.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "3ee525c51d1d9e06",
+      "last_appended": "2026-12-24T05:25:57.349865+08:00",
+      "last_seen": "2026-12-24T05:25:57.349865+08:00",
+      "mtime": 1798056932.4438725,
+      "score": 7,
+      "sha256": "5cda2ead6d0f9f957b09fedae888909c8e0efbd927c6ae43aacde48b911b9bb3",
+      "size": 5051,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-24-77005929-不想开会员我写了一个记账App.md": {
+      "chapter": "待分类",
+      "entry_id": "d50d970081403dcc",
+      "last_appended": "2026-12-24T05:25:57.349865+08:00",
+      "last_seen": "2026-12-24T05:25:57.349865+08:00",
+      "mtime": 1798056932.44423,
+      "score": 7,
+      "sha256": "1d384e55f17e0f3a99bef18e8f287bdc6f8c11e44d48b3d10da95510be3d2c97",
+      "size": 12155,
+      "status": "appended",
+      "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -15230,24 +15302,24 @@
     }
   },
   "last_report": {
-    "appended": 9,
-    "considered": 33,
-    "cutoff": "2026-12-22T05:20:57.497817+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-23.md",
+    "appended": 6,
+    "considered": 6,
+    "cutoff": "2026-12-23T05:20:57.552820+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-24.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2970,
+    "scanned": 2976,
     "skipped": {
       "existing_link": 0,
-      "low_score": 21,
-      "max_files": 3,
-      "old_unseen": 1465,
+      "low_score": 0,
+      "max_files": 0,
+      "old_unseen": 1468,
       "path": 37,
-      "unchanged": 1435
+      "unchanged": 1465
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-23T05:25:57.552820+08:00",
+  "last_run_at": "2026-12-24T05:25:57.349865+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
