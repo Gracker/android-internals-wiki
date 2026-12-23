@@ -74,15 +74,15 @@ consolidated_from:
 
 # Matrix、btrace 与 Tracing SDK
 
-首页加载慢，先用 `androidx.tracing` 标出请求、数据处理和列表提交各花了多久。如果还不知道该查哪个方法，可以在兼容的测试设备上用 btrace/RheaTrace 3.x，看线程经过运行时 Hook 点时的调用栈。要在线上收集卡顿、资源泄漏或稳定性报告，可以单独评估 Matrix 的客户端插件。三者可以独立使用，接入条件也各不相同。
+首页加载慢，我们先用 `androidx.tracing` 标出请求、数据处理和列表提交各花了多久。如果还不知道该查哪个方法，可以在兼容的测试设备上用 btrace/RheaTrace 3.x，看线程经过运行时 Hook 点时的调用栈。要在线上收集卡顿、资源泄漏或稳定性报告，可以单独评估 Matrix 的客户端插件。三者各自独立，接入条件也不同，本文按这个顺序分别讲。
 
-## 应用 Trace API 与埋点边界
+## 应用 Trace API 与埋点位置
 
-线上指标能告诉我们哪个页面慢。要分清慢在请求、计算还是提交，先给这些阶段起好名字。
+线上指标能告诉我们哪个页面慢；要分清慢在请求、计算还是提交，我们先给这些阶段起好名字。
 
 ### 系统 trace 里的业务语义
 
-系统 trace 能显示线程调度、Binder 进程间通信、I/O、渲染和锁等待的线索，具体能看到哪些取决于采集配置和权限。光看这些事件，很难分清应用是在解析首页数据，还是在提交支付结果。`androidx.tracing` 2.0.0 保留的经典 `Trace.*` / `trace {}` API 可以给这段代码起个稳定的名字。采集包含目标应用时，在 Perfetto、Android Studio System Trace 和 Macrobenchmark（从应用进程外驱动启动、滚动等场景的基准测试）的 trace 里就能按名字查找 slice（时间线上有起止时间的区间）。
+系统 trace 能显示线程调度、Binder 进程间通信、I/O、渲染和锁等待的线索，具体能看到哪些取决于采集配置和权限。我们光看这些事件，很难分清应用是在解析首页数据，还是在提交支付结果。`androidx.tracing` 2.0.0 保留的经典 `Trace.*` / `trace {}` API，作用就是给这段代码起个稳定的名字。只要采集包含目标应用，我们在 Perfetto、Android Studio System Trace 和 Macrobenchmark（从应用进程外驱动启动、滚动等场景的基准测试）的 trace 里就能按名字查找 slice（时间线上有起止时间的区间）。
 
 这里我们要把三件事分开：
 
@@ -90,7 +90,7 @@ consolidated_from:
 - **性能指标**负责统计分位数、失败率、慢帧率等聚合结果。
 - **根因分析**要把 slice 与线程状态、CPU 调度、Binder、I/O、帧时间线放在一起读。
 
-经典 `androidx.tracing` 事件能帮我们定位慢在哪个阶段，不负责上传数据。slice 的时长是墙上时间（wall time），从开始到结束，既包括线程占用 CPU 的时间（CPU time），也可能包括等锁、等 I/O 和等调度的时间。
+经典 `androidx.tracing` 事件帮我们定位慢在哪个阶段，数据上传要应用自己安排。slice 的时长是墙上时间（wall time），从开始到结束，既包括线程占用 CPU 的时间（CPU time），也可能包括等锁、等 I/O 和等调度的时间。
 
 #### 核验基线
 
@@ -106,7 +106,7 @@ consolidated_from:
 | AndroidX Benchmark | 稳定版 `1.5.0`；预发布版 `1.6.0-alpha04`；下文分析 `1.4.1` 的指标实现 | 1.5.0 发布于 2026-09-09，可采集并合并目标包的进程内 trace。`benchmark-macro` 的最低 API 从 1.4.1 的 23 提高到 1.5.0 的 24 |
 | Kernel | `android17-6.18-2026-06_r39` | 仅用于对照 CPU 调度、唤醒等内核事件 |
 
-最低支持 API 23 或更高版本的项目可以用稳定版 `androidx.tracing:tracing:2.0.5`。下文用 2.0.0 解释实现，不把后续修复算在这个版本里。应用仍需运行在 API 21–22 时，可以用 1.3.0：
+最低支持 API 23 或更高版本的项目可以用稳定版 `androidx.tracing:tracing:2.0.5`。下文我们用 2.0.0 解释实现，后续修复不算在这个版本里。应用仍需运行在 API 21–22 时，可以用 1.3.0：
 
 ```kotlin
 dependencies {
@@ -214,7 +214,7 @@ suspend fun loadFirstFeed(): List<FeedItem> {
 
 `traceAsync()` 的 2.0.0 源码仍在 `try-finally` 中结束异步 section，所以正常返回、异常和协程取消都会走关闭路径。Perfetto 里，`Home#loadFirstFeed` 给出的是整个墙上时间跨度；`Home#requestFirstFeed` 要到 I/O 线程的轨道上查看，`Home#submitFirstFeed` 要到主线程的轨道上查看。
 
-`Home#submitFirstFeed` 在 `adapter.submitList()` 返回时结束。外层 `Home#loadFirstFeed` 还包括从 `withContext` 返回、恢复原协程的时间。`ListAdapter` 可能在后台计算 diff，稍后才应用结果。两个 slice 的终点都不能用来判断列表是否已更新、首屏是否已显示。要测到其中某个时刻，得另定完成信号。尤其要注意，后一次提交可能取代前一次，前一次的 commit callback 就不一定执行。只在这个回调里关闭异步区间会漏掉这条路径。
+`Home#submitFirstFeed` 在 `adapter.submitList()` 返回时结束。外层 `Home#loadFirstFeed` 还包括从 `withContext` 返回、恢复原协程的时间。`ListAdapter` 可能在后台计算 diff，稍后才应用结果。这两个 slice 的终点只到代码返回为止，列表是否已更新、首屏是否已显示，要另定完成信号才测得到。后一次提交还可能取代前一次，前一次的 commit callback 就不一定执行；我们如果只在这个回调里关闭异步区间，就会漏掉这条路径。
 
 <!-- gracker-diagram: ch17-02-04-async-terminals -->
 ![异步跨度与实际提交终点](../../assets/diagrams/ch17/ch17-02-04-async-terminals.png)
@@ -246,7 +246,7 @@ fun onDecodeQueueChanged(pendingCount: Int) {
 }
 ```
 
-在 Perfetto 中搜索 `Image#decodeQueueDepth`，应当看到一条随时间变化的 counter 轨道。AndroidX 1.3.0 只有 `Int` 参数；2.0.0 保留这个重载，并增加 API 29+ 可用的 `Long` 重载。Android 17 平台 `android.os.Trace.setCounter()` 接受 `long`。公共库如需传 `Long`，要同时检查 AndroidX 依赖版本和设备 API。
+在 Perfetto 中搜索 `Image#decodeQueueDepth`，应当看到一条随时间变化的 counter 轨道。AndroidX 1.3.0 只有 `Int` 参数；2.0.0 保留这个重载，并增加 API 29+ 可用的 `Long` 重载。平台 `android.os.Trace.setCounter()` 接受 `long`。公共库如需传 `Long`，要同时检查 AndroidX 依赖版本和设备 API。
 
 ### trace 事件的命名规则
 
@@ -296,7 +296,7 @@ androidx.tracing.trace("Home#submitFeed")
 
 ### 版本与采集可见性
 
-`Trace.isEnabled()` 查的是此刻 `TRACE_TAG_APP` 是否启用。排查埋点缺失，要分开查两件事：进程能否写应用事件，采集会话有没有选中它。Android 12 起默认允许应用写入，不等于系统一直在录。
+`Trace.isEnabled()` 查的是此刻 `TRACE_TAG_APP` 是否启用。排查埋点缺失，要分开查两件事：进程能否写应用事件，采集会话有没有选中它。Android 12 起默认允许应用写入，系统是否在录则是另一回事。
 
 下表只讨论非调试进程（non-debuggable）。应用能否接受性能分析（profileable）和 shell 工具能否发起分析，取决于不同的配置。
 
@@ -307,13 +307,13 @@ androidx.tracing.trace("Home#submitFeed")
 | <span style="white-space:nowrap">API 29-30</span> | 保持允许性能分析，在 manifest 设置 <code>&lt;profileable android:shell<wbr>=<wbr>&quot;true&quot;/<wbr>&gt;</code>，或调用 <code>forceEnableAppTracing()</code> | 调用 API 29 新增的公开平台方法 |
 | <span style="white-space:nowrap">API 31-37</span> | 默认允许经典应用标记；在 Android 17 上，<code>&lt;profileable android:enabled=&quot;false&quot;/&gt;</code> 会关闭非调试进程的这项权限 | 调用公开平台方法；<code>forceEnableAppTracing()</code> 在这一范围无操作 |
 
-这里容易把 `android:shell` 和 `android:enabled` 混在一起。[`<profileable>` 文档](https://developer.android.com/guide/topics/manifest/profileable-element)把 `shell` 对 `android.os.Trace` 的要求限定在 Android 11 及以下；`enabled` 从 API 30 引入，默认值为 `true`。AndroidX 2.0.0 的类注释把 `shell=false` 也列为 Android 12 起的例外，但 Android 17 的 [`ActivityThread.handleBindApplication()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8135) 传给 `Trace.setAppTracingAllowed()` 的是 `isAppDebuggable || data.appInfo.isProfileable()`。它不检查 `isProfileableByShell()`。只关掉 `shell` 会限制依赖这项授权的工具，不能据此判定经典 section 写不进去。
+这里 `android:shell` 和 `android:enabled` 容易混在一起，我们分开看。[`<profileable>` 文档](https://developer.android.com/guide/topics/manifest/profileable-element)把 `shell` 对 `android.os.Trace` 的要求限定在 Android 11 及以下；`enabled` 从 API 30 引入，默认值为 `true`。AndroidX 2.0.0 的类注释把 `shell=false` 也列为 Android 12 起的例外，但 Android 17 的 [`ActivityThread.handleBindApplication()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8135) 传给 `Trace.setAppTracingAllowed()` 的是 `isAppDebuggable || data.appInfo.isProfileable()`。它不检查 `isProfileableByShell()`。只关掉 `shell`，受影响的是依赖这项授权的工具；经典 section 写不写得进去，要看上面这个条件。
 
 采集侧也要包含目标应用：
 
 - Macrobenchmark 会自动采集目标应用的自定义 trace point。
 - 旧 systrace 命令需要用 `-a <package>` 指定应用。
-- 自定义 Perfetto 配置用 `linux.ftrace` 采集 ATrace 事件时，在 `ftrace_config.atrace_apps` 中指定目标包。系统类别和应用包名分开配置，只选 `sched` 不能保证看到业务标记。
+- 自定义 Perfetto 配置用 `linux.ftrace` 采集 ATrace 事件时，在 `ftrace_config.atrace_apps` 中指定目标包。系统类别和应用包名分开配置；只选 `sched` 的话，业务标记未必看得到。
 
 两条反射路径的分界不同。`forceEnableAppTracing()` 到 API 30 仍会尝试反射 `setAppTracingAllowed`；async 和 `Int` counter 从 API 29 起就走公开接口。反射可能受隐藏 API 策略或厂商实现影响。先在目标包里标一个已知会执行的同步区间，采集时检查 `isEnabled()` 和线程轨道，再查异步事件的名称与 cookie。
 
@@ -378,7 +378,7 @@ Perfetto 会把 `Video#decodeFrame` 放在执行 `DecodeFrame()` 的 native 线�
 
 ### 与 Perfetto SDK、btrace、Macrobenchmark 的分工
 
-要让一次列表提交出现在系统 trace 里，用经典 API 就够了。如果需要把事件写到应用自己的文件中，采集方式也得跟着换。
+要让一次列表提交出现在系统 trace 里，我们用经典 API 就够了。如果需要把事件写到应用自己的文件中，采集方式也得跟着换。
 
 | 工具 | 适合的任务 | 关键边界 |
 |---|---|---|
@@ -395,7 +395,7 @@ AndroidX Tracing 2.0.0 增加了 `Tracer`，没有弃用经典 `Trace.beginSecti
 
 在 Android 上，保留 `tracing-wire` 默认清单时，AndroidX Startup 会初始化 driver 并注册全局 `Tracer`。没有自定义工厂时，`ConnectedProfilerTracingInitializer` 用 `ConnectedProfilerTracing.readAfterInitialize()` 判断是否记录，文件写到应用的 `noBackupFilesDir/perfetto_traces/`。初始化成功却没看到事件，先查采集开关和类别过滤，再查文件是否已刷出、有没有丢事件。自定义 driver 时，还要控制文件大小，安排清理和关闭时机，确认分析工具能读取输出。
 
-Tracing 2.0.0 的发布说明指出，Android Studio System Trace 不会直接采集这块进程内缓冲区。Benchmark 1.5.0 的 `PerfettoCapture` / `PerfettoTraceRule` 支持事后合并。Macrobenchmark 采用 `UseIfAvailable`，目标包无法启用进程内采集时，不能凭系统 trace 存在就认定两份数据已合并。选版本时还要留意，Tracing 2.0.4 修复了刷出数据包时的竞态，2.0.5 修复了数据包池管理中的竞态和潜在死锁。
+Tracing 2.0.0 的发布说明指出，Android Studio System Trace 不会直接采集这块进程内缓冲区。Benchmark 1.5.0 的 `PerfettoCapture` / `PerfettoTraceRule` 支持事后合并。Macrobenchmark 采用 `UseIfAvailable`，目标包启用不了进程内采集时，有系统 trace 也说明不了两份数据已经合并，这一点我们要单独确认。选版本时还要留意，Tracing 2.0.4 修复了刷出数据包时的竞态，2.0.5 修复了数据包池管理中的竞态和潜在死锁。
 
 Benchmark 1.4.1 的 `TraceSectionMetric(sectionName)` 仍是实验 API，默认只查目标包，按 `Mode.Sum` 逐条累加匹配的 `dur` 并报告次数，不会合并重叠区间。同名 section 如果嵌套或并发，累加值可能超过整段操作的墙上时间。`Mode.First` 只取第一条，没有匹配就不报告该指标。选 mode 前先在 trace 里看一遍各段的起止时间。
 
@@ -413,12 +413,12 @@ Benchmark 1.4.1 的 `TraceSectionMetric(sectionName)` 仍是实验 API，默认�
 
 映射表只记录稳定的业务阶段。请求 ID、trace ID 等关联信息可以写入受控日志或 APM 字段，Perfetto slice 名称里只写阶段名。
 
-JankStats 按 `Window` 统计帧。`Application.onCreate()` 执行时如果还没有受监控的窗口，就用应用 slice 和启动指标，不能指望 JankStats 记录这段时间。窗口开始跟踪后，用 `PerformanceMetricsState.putState()` 写入当前阶段，离开时移除或替换；若忘记清理，后续帧会继续携带过期上下文。线上看到 `phase=first_feed_submit` 的慢帧后，我们可以在线下复现并搜索 `Home#submitFirstFeed`，再用主线程与帧时间线确认慢因。
+JankStats 按 `Window` 统计帧。`Application.onCreate()` 执行时如果还没有受监控的窗口，这段时间 JankStats 还没开始记，我们就用应用 slice 和启动指标。窗口开始跟踪后，用 `PerformanceMetricsState.putState()` 写入当前阶段，离开时移除或替换；若忘记清理，后续帧会继续携带过期上下文。线上看到 `phase=first_feed_submit` 的慢帧后，我们可以在线下复现并搜索 `Home#submitFirstFeed`，再用主线程与帧时间线确认慢因。
 
 <!-- gracker-diagram: ch17-02-11-shared-stage-index -->
 ![业务阶段映射与JankStats状态清理](../../assets/diagrams/ch17/ch17-02-11-shared-stage-index.png)
 
-图：阶段名告诉我们复现时该搜哪个 slice。线上慢帧和线下 trace 即使同名，也不能当成同一次操作。
+图：阶段名告诉我们复现时该搜哪个 slice。线上慢帧和线下 trace 即使同名，也是两次独立的记录。
 
 ### 在 Perfetto 里的阅读顺序
 
@@ -455,6 +455,8 @@ ORDER BY s.ts;
 判断线程何时获得 CPU，要看 `sched_switch`；追查谁唤醒了它，再看 `sched_waking`。内核事件定义见 [`android17-6.18-2026-06_r39` 的 `sched.h`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/include/trace/events/sched.h)，应用标记的 Java/JNI 调用链以 `android-17.0.0_r1` 为准。
 
 ### 常见错误与修正
+
+下表把几类常见错误、它们在 trace 里的表现和对应的修正放在一起，排查时可以先对一遍。
 
 | 错误 | trace 中的表现 | 修正 |
 |---|---|---|
@@ -494,13 +496,13 @@ ORDER BY s.ts;
 
 ## btrace 运行时 Hook 与方法采样
 
-`Home#submitFirstFeed` 很长，里面究竟调用了哪些方法？如果事先没给子调用打点，可以在兼容设备上用 btrace 3.x 采集方法栈。能看到哪些调用，取决于线程经过哪些 Hook 点、采样间隔和 ART 私有接口的兼容性。
+`Home#submitFirstFeed` 很长，里面究竟调用了哪些方法？如果事先没给子调用打点，我们可以在兼容设备上用 btrace 3.x 采集方法栈。能看到哪些调用，取决于线程经过哪些 Hook 点、采样间隔和 ART 私有接口的兼容性。
 
 ### 官方产物在 Android 17 上的兼容现状
 
 btrace 是字节跳动开源的跨平台 tracing 项目，Android 侧代码仍沿用 `RheaTrace3`、`rhea-inhouse` 等历史命名。它把应用线程的 Java 方法栈样本转换成 Perfetto protobuf（Protocol Buffers 编码的 trace 数据），并在 `perfetto` 模式下与系统 trace 合并，便于对照同一时间段内采到的调度、Binder、I/O 和渲染事件。
 
-截至 2026-12-23，仓库最新 tag 和 GitHub release 仍是 [`v3.1.0`](https://github.com/bytedance/btrace/tree/v3.1.0)，对应 2026-06-09 的 commit `2ae621f2d84ad54b2811d675d86ba2815006adb3`。这个 tag 加入了 HarmonyOS，Android 子工程的 `POM_VERSION_NAME`、README 依赖和脚本表仍停在 `3.0.0`。[Maven Central 元数据](https://repo.maven.apache.org/maven2/com/bytedance/btrace/rhea-inhouse/maven-metadata.xml)显示 Android 产物最新是 `3.0.1-alpha01`，稳定版仍是 `3.0.0`。因此，不能把仓库的 `3.1.0` 填进 `rhea-inhouse` 的依赖坐标。
+截至 2026-12-23，仓库最新 tag 和 GitHub release 仍是 [`v3.1.0`](https://github.com/bytedance/btrace/tree/v3.1.0)，对应 2026-06-09 的 commit `2ae621f2d84ad54b2811d675d86ba2815006adb3`。这个 tag 加入了 HarmonyOS，Android 子工程的 `POM_VERSION_NAME`、README 依赖和脚本表仍停在 `3.0.0`。[Maven Central 元数据](https://repo.maven.apache.org/maven2/com/bytedance/btrace/rhea-inhouse/maven-metadata.xml)显示 Android 产物最新是 `3.0.1-alpha01`，稳定版仍是 `3.0.0`。所以依赖坐标以 Maven 元数据为准，仓库的 `3.1.0` 只用来对照源码。
 
 在 Android 17 上，即使 AAR 能打进 APK，也可能抓不到方法栈：
 
@@ -510,9 +512,9 @@ btrace 是字节跳动开源的跨平台 tracing 项目，Android 侧代码仍�
 - 上游 Android 子工程使用的 AGP（Android Gradle Plugin，Android 构建插件）版本是 4.1.0，compileSdk 和 targetSdk 都是 30，NDK 版本是 `21.1.6352462`。这组版本只描述上游构建环境，API 37 上的行为要另行确认。
 - 静态检查实际 `3.0.1-alpha01` 和 `3.0.0` AAR 中 arm64-v8a、armeabi-v7a 的 `librheatrace.so`（ELF 共享库）及随包 `libc++_shared.so`，ELF `LOAD` segment（加载段）都是 `2**12`，即 4096 字节对齐。`npth_dl.c` 还用 `0xfff` / `0x1000` 计算 ELF section 的 `mmap`（内存映射）偏移。这些是 16 KB 兼容性整改项。静态检查只覆盖 ELF 文件本身，运行和最终 APK 的 ZIP 对齐都在它的范围之外。能否加载要在目标设备上验证。
 
-先分清工作目录里的系统 trace 和 `-o` 指定的最终文件。`perfetto` 模式单独生成 `rheatrace.workspace/systemTrace.trace`。如果解码后没有有效样本，`SamplingTraceDecoder` 会打印 `sampling record empty` 并返回 `null`，`PerfettoCapture.process()` 随即报 `decode app sample trace failed`，还没打开最终输出文件。复用文件名时，旧的 `.pb` 可能还在。`Workspace` 初始化时还会清空同级的 `rheatrace.workspace`。每次采集用独立的输出目录，确认新文件里有目标进程、已知调用栈和可读的方法名。
+我们先分清工作目录里的系统 trace 和 `-o` 指定的最终文件。`perfetto` 模式单独生成 `rheatrace.workspace/systemTrace.trace`。如果解码后没有有效样本，`SamplingTraceDecoder` 会打印 `sampling record empty` 并返回 `null`，`PerfettoCapture.process()` 随即报 `decode app sample trace failed`，还没打开最终输出文件。复用文件名时，旧的 `.pb` 可能还在。`Workspace` 初始化时还会清空同级的 `rheatrace.workspace`。每次采集用独立的输出目录，确认新文件里有目标进程、已知调用栈和可读的方法名。
 
-要在 Android 17 上维护这套采样，需要逐项解决 ART 符号、ELF 对齐和页大小假设。团队没有维护私有 ART Hook 的能力时，可以按问题选择 Perfetto、`androidx.tracing`、Perfetto SDK、simpleperf 或 Android Studio Profiler。
+要在 Android 17 上维护这套采样，我们要逐项解决 ART 符号、ELF 对齐和页大小假设。团队没有维护私有 ART Hook 的能力时，可以按问题选择 Perfetto、`androidx.tracing`、Perfetto SDK、simpleperf 或 Android Studio Profiler。
 
 接入 btrace 3.0 时，现代 AGP 工程可以把它当普通 AAR 解析，无需引入 btrace 的 Gradle 插件或 Transform API 字节码任务。这只排除了旧版编译期插桩 API 与构建链不兼容这一项风险。重建 fork 仍要升级上游 AGP/Gradle/NDK。最终 App 还要验证 manifest 合并、`libc++_shared.so` 冲突、ABI 筛选和 16 KB 打包结果。
 
@@ -532,7 +534,7 @@ btrace 2.0 依靠 Gradle 插件和编译期字节码插桩记录方法进入与�
 
 图：Hook 点决定哪里有机会抓栈。普通请求受间隔限制，强制请求可以跳过间隔检查；两者都要能成功遍历调用栈，才能留下可解码的记录。
 
-从 2.0 迁过来时，有两个参数容易用错：
+我们从 2.0 迁过来时，有两个参数容易用错：
 
 - btrace 3.0 没有 2.0 那种方法 include/exclude 插桩表。`-m` 接收的是 ProGuard/R8 mapping，处理器用它从混淆名找回原始类名和方法名；它不是 btrace 2.0 的 method mapping。
 - `-sampleInterval` 控制同一线程普通抓栈请求的间隔，默认 `1,000,000 ns`，即 1 ms。它不会定时唤醒采样器。只有时间差严格大于这个值，普通请求才会尝试抓栈。传入 0 也不会关闭节流，端侧只接受正的间隔值。`SamplingCollector::request()` 在尝试遍历栈之前就更新 `lastJavaNano`，所以一次失败也可能让紧随其后的普通请求被跳过。
@@ -594,9 +596,11 @@ java -jar rhea-trace-processor-3.0.0.jar \
   sched
 ```
 
-`-r` 会重启 App。`-t 10` 是 PC 的等待参数，不能拿它当首帧耗时或两路数据的精确覆盖时长。在 `perfetto` 模式下，给处理器传入 `-a` 和目标包名后，可用 `--list` 查看设备支持的 atrace 类别。命令里的 `sched` 会传给系统采集脚本；省略类别时，解析器会尝试补上 `sched`。要分析 Binder、磁盘或 CPU 频率，先确认相应事件也采到了。设备不支持 Perfetto 时，可用 `simple` 模式单独采应用样本。
+`-r` 会重启 App。`-t 10` 只是 PC 的等待参数，首帧耗时和两路数据的精确覆盖时长要另找依据。在 `perfetto` 模式下，给处理器传入 `-a` 和目标包名后，可用 `--list` 查看设备支持的 atrace 类别。命令里的 `sched` 会传给系统采集脚本；省略类别时，解析器会尝试补上 `sched`。要分析 Binder、磁盘或 CPU 频率，先确认相应事件也采到了。设备不支持 Perfetto 时，可用 `simple` 模式单独采应用样本。
 
 ### perfetto 与 simple 模式
+
+两种模式在 PC 侧实现、自动选择、系统信息和输出上各有不同，我们逐项对比。
 
 | 项目 | `perfetto` | `simple` |
 |---|---|---|
@@ -611,6 +615,8 @@ README 把 Android 8.1 写成 `perfetto` 模式的默认分界，但 `Main.getSy
 README 还说 `simple` 模式能带系统 atrace，但 `2ae621f2` 和发布版 3.0.0 的 `LiteCapture` 都只解码应用样本，没有启动 atrace。
 
 ### 采集参数一览
+
+采集参数的精确含义和容易踩的坑，我们放在一起看。
 
 | 参数 | 精确含义 | 容易踩的坑 |
 |---|---|---|
@@ -660,7 +666,7 @@ Zygote fork 出应用进程后，`ActivityThread` 从 `bindApplication` 开始�
 | 首帧 | Java 提交前的方法候选 | FrameTimeline、RenderThread、SurfaceFlinger |
 | 首帧后 | 延迟任务与后台并发 | 主线程是否被后台工作抢占 |
 
-先从新旧版本各选几次接近相应 P95 的启动，对照各阶段的时间线。两个分位数相差 300 ms，不代表某一次启动里一定能找到一段 300 ms 的慢方法。若 `Application.onCreate()` 的墙上时间增长，主线程却长期处于 Runnable 状态，就先检查后台任务是否在争抢 CPU。只改变后台任务是否开启，重新采集作对照，再决定是否减少启动并发或调整优先级。
+我们先从新旧版本各选几次接近相应 P95 的启动，对照各阶段的时间线。两个分位数相差 300 ms，到了某一次具体启动里，未必找得到一段 300 ms 的慢方法。若 `Application.onCreate()` 的墙上时间增长，主线程却长期处于 Runnable 状态，就先检查后台任务是否在争抢 CPU。只改变后台任务是否开启，重新采集作对照，再决定是否减少启动并发或调整优先级。
 
 若该窗口的 on-CPU 时间也明显增加，多个样本稳定落在同一路径，再检查实际 CPU 工作与相关调用。若样本在同步 I/O 路径，还须分别核对运行和阻塞区间。StrictMode 可以帮我们确认主线程是否触发磁盘或网络访问；判断是否在等存储，还要把线程状态与文件事件、局部计时对齐。
 
@@ -696,6 +702,8 @@ trace("Feed#bindViewHolder") {
 
 ### 工具怎么搭配
 
+我们把 btrace 和身边几件工具放在一起，按更擅长回答的问题和各自的限制来比。
+
 | 工具 | 更擅长回答的问题 | 主要边界 |
 |---|---|---|
 | btrace 3.0 | 系统时间线中的 Java 栈候选、锁/wait/park 等 Hook 上下文 | 私有 ART 符号、事件驱动采样、官方初始化只采主进程；固定源码存在 API 37 符号/ABI 风险 |
@@ -706,7 +714,7 @@ trace("Feed#bindViewHolder") {
 | Android Studio Profiler | 本地交互式 CPU/内存分析 | 工具开销和配置会改变时序，适合可控复现 |
 | Matrix Trace Canary 2.x | 对选中方法做编译期 enter/exit 插桩 | 构建插件依赖旧 AGP 接口，插桩开销需在目标构建上测量 |
 
-常见顺序是：先用线上指标或 Macrobenchmark 固定异常场景，再用 Perfetto 系统 trace 判断 CPU、调度、I/O 或渲染方向。需要业务语义时补 `androidx.tracing` / Perfetto SDK，需要方法候选时在受支持的测试系统上用 btrace、Profiler 或 simpleperf。
+我们常见的顺序是：先用线上指标或 Macrobenchmark 固定异常场景，再用 Perfetto 系统 trace 判断 CPU、调度、I/O 或渲染方向。需要业务语义时补 `androidx.tracing` / Perfetto SDK，需要方法候选时在受支持的测试系统上用 btrace、Profiler 或 simpleperf。
 
 ### Android 17 移植与验收
 
@@ -738,7 +746,7 @@ zipalign -c -P 16 -v 4 app-internal.apk
 
 ### 2026 年接入结论
 
-Matrix 是微信团队开源的客户端 APM 框架，提供可选的 plugin（插件）、数据采集器和部分离线分析工具。上传协议、服务端存储、查询、聚合、告警和工单系统要由接入方另行建设。
+Matrix 是微信团队开源的客户端 APM 框架，提供可选的 plugin（插件）、数据采集器和部分离线分析工具。上传协议、服务端存储、查询、聚合、告警和工单系统，我们接入时要自己建设。
 
 截至 2026-12-23，Maven Central 中 `matrix-android-lib` 的最新正式版仍是 `2.1.0`，元数据更新时间为 2023-03-21。GitHub `master` 顶部提交仍是 2023-07-31 的 README 更新。仓库元数据记录的最后 push 时间是 2024-07-23。提交时间指代码历史中的具体变更，push 时间还可能来自其他分支或标签，两者要分开读。放在一起看，公开维护已经明显放缓。官方 README 只声明 Matrix Gradle 插件可配合 AGP 3.5.0、4.0.0、4.1.0 使用。因此，采用时应更保守：
 
@@ -749,6 +757,8 @@ Matrix 是微信团队开源的客户端 APM 框架，提供可选的 plugin（�
 Matrix 位于应用进程，AOSP 和 `android17-6.18-2026-06_r39` 内核里都没有它的实现。我们查平台侧接口时以 Android 17 / API 37 / `android-17.0.0_r1` 为准；内核基线只在 Perfetto 的调度、锁等待和 I/O 分析里充当系统侧参照。
 
 ### 模块与数据来源
+
+我们先看每个模块从哪里取数据、适合回答什么；最右一列是它单独看时还缺的那部分信息。
 
 | 模块 | 观测来源 | 适合回答 | 不能单独证明 |
 |---|---|---|---|
@@ -765,7 +775,7 @@ Matrix 位于应用进程，AOSP 和 `android17-6.18-2026-06_r39` 内核里都�
 
 PLT（过程链接表）保存共享库调用外部函数时使用的跳转入口，这里的 hook 就是把入口改到 Matrix 的代理函数。Hprof 是 Java/ART 堆快照，记录某一时刻的对象和引用关系，完整的分配事件时间线不在其中。GWP-ASan 是抽样式 native 内存错误检测思路，常用 guard page（故意设为不可访问的保护页）让越界或释放后访问尽快崩溃并留下现场。
 
-在 Android 17 上排查数据库问题，先确认 SQLite Lint 有没有收到 SQL。2.1.0 的 [`SqlExecutionCallbackMode`](https://github.com/Tencent/matrix/blob/1ef57301201f9f65a755573afaee4ebada5a53a1/matrix/matrix-android/matrix-sqlite-lint/matrix-sqlite-lint-android-sdk/src/full/java/com/tencent/sqlitelint/SQLiteLint.java#L187-L203) 注释明确警告，`HOOK` 方式在 Android N 之后会失败。用 `CUSTOM_NOTIFY` 时，先安装目标数据库并启动插件，再由业务代码调用 `notifySqlExecution()`。传入的数据库路径如果和安装时不一致，找不到对应实例，通知会直接返回。IO Canary 看到数据库文件读写，也不能替 SQLite Lint 补上这条 SQL。
+排查数据库问题时，我们先确认 SQLite Lint 有没有收到 SQL。2.1.0 的 [`SqlExecutionCallbackMode`](https://github.com/Tencent/matrix/blob/1ef57301201f9f65a755573afaee4ebada5a53a1/matrix/matrix-android/matrix-sqlite-lint/matrix-sqlite-lint-android-sdk/src/full/java/com/tencent/sqlitelint/SQLiteLint.java#L187-L203) 注释明确警告，`HOOK` 方式在 Android N 之后会失败。用 `CUSTOM_NOTIFY` 时，先安装目标数据库并启动插件，再由业务代码调用 `notifySqlExecution()`。传入的数据库路径如果和安装时不一致，找不到对应实例，通知会直接返回。IO Canary 能看到数据库文件读写，这条 SQL 本身还是要靠 `CUSTOM_NOTIFY` 由业务代码送进来。
 
 Battery Canary、Memory Hook、MemGuard 和 Pthread Hook 都会增加采样、回调、栈回溯或 Hook 开销，不宜面向全部用户长期启用。要同时使用 MemGuard 和 Memory Hook，先安装 MemGuard。`MemoryHook` 的状态一旦是 `COMMIT_SUCCESS`，再首次安装 MemGuard 就会返回 `false`。为各模块分别设置开关、进程范围和采样比例；对支持按库筛选的 Hook，再限制目标 `.so`，并检查停止后哪些状态已恢复。
 
@@ -796,15 +806,15 @@ AGP 8.0 删除了整个 `com.android.build.api.transform` 包。Matrix 2.1.0 的
 
 #### 预编译 native 库与 16 KB page size
 
-内存页是内核管理虚拟内存映射的基本单位。Android 15 起，AOSP 支持内存页大小为 16 KB 的设备。Matrix 2.1.0 发布的 Trace Canary AAR 含 2 个 `.so`，IO Canary AAR 含 4 个。逐个读取 ELF 程序头，这 6 个文件的 `PT_LOAD` 对齐值都是 4096 字节，低于 16 KB 要求。SQLite Lint、Memory Hook、MemGuard、Pthread Hook、Backtrace 等模块的预编译库要分别检查，不能从这 6 个文件推断。
+内存页是内核管理虚拟内存映射的基本单位。Android 15 起，AOSP 支持内存页大小为 16 KB 的设备。Matrix 2.1.0 发布的 Trace Canary AAR 含 2 个 `.so`，IO Canary AAR 含 4 个。我们逐个读取 ELF 程序头，这 6 个文件的 `PT_LOAD` 对齐值都是 4096 字节，低于 16 KB 要求。SQLite Lint、Memory Hook、MemGuard、Pthread Hook、Backtrace 等模块的预编译库要分别检查，这 6 个文件的结果推不到它们身上。
 
-未压缩的 `.so` 还要检查它在最终 APK 里的起始位置。官方建议用 AGP 8.5.1 或更高版本打包；暂时无法升级时，改用压缩库可以避开未压缩库的 ZIP 对齐问题，但不会改变 ELF。AGP 8.0 及以下构建 App Bundle 时，还需在 `gradle.properties` 设置 `android.bundle.enableUncompressedNativeLibs=false`。NDK r28 起默认生成 16 KB 对齐的 ELF，也不会重编项目里已有的 `.so`。所以升级打包工具、迁移 Matrix 插桩器和重编旧库要分别验收。
+未压缩的 `.so` 还要检查它在最终 APK 里的起始位置。官方建议用 AGP 8.5.1 或更高版本打包；暂时升不了级时，改用压缩库可以避开未压缩库的 ZIP 对齐问题，但不会改变 ELF。AGP 8.0 及以下构建 App Bundle 时，还需在 `gradle.properties` 设置 `android.bundle.enableUncompressedNativeLibs=false`。NDK r28 起默认生成 16 KB 对齐的 ELF，也不会重编项目里已有的 `.so`。所以升级打包工具、迁移 Matrix 插桩器和重编旧库要分别验收。
 
-先用 `adb shell getconf PAGE_SIZE` 确认测试设备返回 `16384`。兼容模式可能让部分旧库仍能加载。按[官方 16 KB 测试说明](https://developer.android.com/guide/practices/page-sizes)，Android 17 可在专用测试设备上同时将 `bionic.linker.16kb.app_compat.enabled` 设为 `fatal`、`pm.16kb.app_compat.disabled` 设为 `true`。这是全设备设置，不兼容的二进制会立即中止。再覆盖安装、启动、Hook、停止和异常回调，测试结束后恢复设备配置。
+我们先用 `adb shell getconf PAGE_SIZE` 确认测试设备返回 `16384`。兼容模式可能让部分旧库仍能加载。按[官方 16 KB 测试说明](https://developer.android.com/guide/practices/page-sizes)，Android 17 可在专用测试设备上同时将 `bionic.linker.16kb.app_compat.enabled` 设为 `fatal`、`pm.16kb.app_compat.disabled` 设为 `true`。这是全设备设置，不兼容的二进制会立即中止。再覆盖安装、启动、Hook、停止和异常回调，测试结束后恢复设备配置。
 
 ### 接入结构：注册、build 初始化、安装单例、启动
 
-`Matrix.Builder.plugin()` 检查插件 tag，重复就抛出异常，否则把实例加入 `HashSet`。`pluginListener()` 设置接收 `Issue` 的监听器。`builder.build()` 构造 Matrix 时就会初始化 lifecycle 和 `ProcessSupervisor`，并逐个调用 `plugin.init()`。`Matrix.init()` 只安装进程内单例，随后还得启动插件。`HashSet` 不保证遍历顺序，有依赖的插件要显式安排启动顺序。
+我们先把这几个入口各自的副作用分清。`Matrix.Builder.plugin()` 检查插件 tag，重复就抛出异常，否则把实例加入 `HashSet`；`pluginListener()` 设置接收 `Issue` 的监听器。到了 `builder.build()`，Matrix 被构造出来，lifecycle 和 `ProcessSupervisor` 随之初始化，每个插件的 `plugin.init()` 也在这一步逐个调用。`Matrix.init()` 只负责安装进程内单例，插件要另外启动。`HashSet` 不保证遍历顺序，插件之间有依赖时，我们得显式安排启动顺序。
 
 <!-- gracker-diagram: ch17-02-26-matrix-lifecycle -->
 ![Matrix build与安装单例的不同副作用](../../assets/diagrams/ch17/ch17-02-26-matrix-lifecycle.png)
@@ -854,9 +864,9 @@ public final class MatrixInstaller {
 }
 ```
 
-`MatrixReportQueue` 是应用自建的队列。这里不调用 `super.onReportIssue(issue)`，因为 `DefaultPluginListener` 会把整个 `Issue` 交给 `MatrixLog`，其中可能有原始文件路径和调用栈。队列入口应只复制允许上报的字段，脱敏后再保存。
+`MatrixReportQueue` 是应用自建的队列。我们在这里不调用 `super.onReportIssue(issue)`，因为 `DefaultPluginListener` 会把整个 `Issue` 交给 `MatrixLog`，其中可能有原始文件路径和调用栈。队列入口应只复制允许上报的字段，脱敏后再保存。
 
-把安装器作为主线程上的唯一入口。示例中的锁只保护这个入口。重复调用 `Matrix.init()` 会忽略新实例，却不会撤销 `build()` 的副作用。没通过 `builder.plugin(...)` 注册的实例，`getPluginByClass()` 也找不到。实际接入还要在构造插件前完成进程筛选、采样和实验分组，让 `IDynamicConfig` 返回生效的采集策略。
+我们把安装器作为主线程上的唯一入口。示例中的锁只保护这个入口。重复调用 `Matrix.init()` 会忽略新实例，却不会撤销 `build()` 的副作用。没通过 `builder.plugin(...)` 注册的实例，`getPluginByClass()` 也找不到。实际接入还要在构造插件前完成进程筛选、采样和实验分组，让 `IDynamicConfig` 返回生效的采集策略。
 
 多进程应用里，每个 `Application` 的配置要按进程分别来写。主进程可开启 Trace。WebView、推送、下载或短命进程只选择能回答该进程问题的模块。还要分别记录“未安装”“安装失败”“已停止”三种状态，这样没有报告时，我们才能分清是没发现问题，还是监控压根没在工作。
 
@@ -875,17 +885,17 @@ public final class MatrixInstaller {
 
 2.1.0 的报告按 tag 区分。在本章覆盖的 API 26–37 上，`FrameTracer` 走 `FrameMetrics` 路径，`Trace_FPS` 包含帧率和掉帧分桶，`Trace_EvilMethod` 可带 `scene`、`cost`、`stack`、`stackKey` 和 `detail`，`Trace_StartUp` 另有自己的阶段字段。服务端可以按 `tag + type + payload schema version` 选择解析规则，字段结构版本由接入方维护。
 
-看 `Trace_StartUp` 时，先确认计时的两端。冷启动起点取自 `ActivityThreadHacker.hackSysHandlerCallback()` 记录的 `uptimeMillis()`，此时进程已经创建。由 Activity 拉起时，`StartupTracer` 在窗口获得焦点时计算耗时，配置了闪屏页还可能等到后续窗口获焦。若没识别为 Activity 拉起，部分分支会把 `firstScreenCost` 清零，改用 `getApplicationCost()`。暖启动分支从符合条件的 `onActivityCreated()` 记到获焦。上报前，`AnalyseTask` 取这段耗时和整理后方法栈中最大 `durTime` 的较大值，写入 `startup_duration`。它不能当成系统从创建进程到首帧呈现的耗时。
+看 `Trace_StartUp` 时，我们先确认计时的两端。冷启动起点取自 `ActivityThreadHacker.hackSysHandlerCallback()` 记录的 `uptimeMillis()`，此时进程已经创建。由 Activity 拉起时，`StartupTracer` 在窗口获得焦点时计算耗时，配置了闪屏页还可能等到后续窗口获焦。若没识别为 Activity 拉起，部分分支会把 `firstScreenCost` 清零，改用 `getApplicationCost()`。暖启动分支从符合条件的 `onActivityCreated()` 记到获焦。上报前，`AnalyseTask` 取这段耗时和整理后方法栈中最大 `durTime` 的较大值，写入 `startup_duration`。它和系统从创建进程到首帧呈现的耗时是两回事。
 
-如果 Android 17 上缺启动报告，除了查插桩，还要看 `ActivityThreadHacker.isLaunchActivity()` 有没有识别出启动消息。它反射调用的 [`ClientTransaction.getCallbacks()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/servertransaction/ClientTransaction.java#156) 已弃用，可返回 `null`，且标有 `@UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE, …)`。平台源码指向 `getTransactionItems()`，这不代表应用可以把它当作公开 SDK 调用。
+如果 Android 17 上缺启动报告，除了查插桩，还要看 `ActivityThreadHacker.isLaunchActivity()` 有没有识别出启动消息。它反射调用的 [`ClientTransaction.getCallbacks()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/servertransaction/ClientTransaction.java#156) 已弃用，可返回 `null`，且标有 `@UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE, …)`。平台源码指向 `getTransactionItems()`，这个方法对应用同样算不上公开 SDK。
 
-阈值应按场景配置，不要把一个固定毫秒数写成通用标准。卡顿窗口、冷启动、暖启动和 FPS 分桶使用不同信号。逐帧指标和方法插桩各管一段：JankStats/FrameMetrics 适合确认 jank（未按显示节奏完成的慢帧）及当时的界面状态，Trace Canary 的方法树适合解释较长的主线程工作。需要判断调度、锁、Binder 或 I/O 等系统原因时，再转到 Perfetto。
+阈值应按场景配置，别把一个固定毫秒数写成通用标准。卡顿窗口、冷启动、暖启动和 FPS 分桶使用不同信号。逐帧指标和方法插桩各管一段：JankStats/FrameMetrics 适合确认 jank（未按显示节奏完成的慢帧）及当时的界面状态，Trace Canary 的方法树适合解释较长的主线程工作。需要判断调度、锁、Binder 或 I/O 等系统原因时，再转到 Perfetto。
 
 ### IO Canary 的覆盖范围
 
-2.1.0 的 `io_canary_jni.cc` 通过 xHook（改写 ELF 函数导入入口的库）尝试代理 `libopenjdkjvm.so`、`libjavacore.so`、`libopenjdk.so` 的 `open`、`open64`、`close` 和 `android_fdsan_close_with_tag`。只有 `libjavacore.so` 分支代理 `read`、`write`，对应符号失败时才分别尝试 `__read_chk`、`__write_chk`。非主线程直接走原函数。因此，主线程打开文件、后台线程读写或关闭时，报告可能缺少读写记录，甚至等不到汇总。
+我们先看 2.1.0 的 `io_canary_jni.cc` 代理了哪些入口：它通过 xHook（改写 ELF 函数导入入口的库）尝试代理 `libopenjdkjvm.so`、`libjavacore.so`、`libopenjdk.so` 的 `open`、`open64`、`close` 和 `android_fdsan_close_with_tag`。只有 `libjavacore.so` 分支代理 `read`、`write`，对应符号失败时才分别尝试 `__read_chk`、`__write_chk`。非主线程直接走原函数。因此，主线程打开文件、后台线程读写或关闭时，报告可能缺少读写记录，甚至等不到汇总。
 
-启动和停止都要验证实际效果。`IOCanaryJniBridge.install()` 没有检查 `doHook()` 的布尔返回值。`doUnHook()` 的恢复列表也没有 `android_fdsan_close_with_tag`。可以在启用前、启用中和停止后重复同一组受控文件操作，分别检查代理回调和报告，不能只看插件状态。
+启动和停止都要验证实际效果。`IOCanaryJniBridge.install()` 没有检查 `doHook()` 的布尔返回值。`doUnHook()` 的恢复列表也没有 `android_fdsan_close_with_tag`。我们可以在启用前、启用中和停止后重复同一组受控文件操作，分别检查代理回调和报告；插件状态本身说明不了这些。
 
 跟踪到成功的 `open` 后，收集器按文件描述符保存路径、线程名和当时的 Java 栈。成功的 `read/write` 会更新计数，`opSize` 累加请求字节数，`buffer` 取单次请求的最大值，`opType` 只记首次读写类型。短读时请求字节数会大于实际返回值。`close` 时补上文件大小和打开到关闭的跨度，再把记录送入队列。独立检测线程按配置执行以下检测：
 
@@ -896,35 +906,35 @@ public final class MatrixInstaller {
 <!-- gracker-diagram: ch17-02-28-io-aggregation -->
 ![限定IO入口与聚合字段的含义](../../assets/diagrams/ch17/ch17-02-28-io-aggregation.png)
 
-图：一次文件打开到关闭对应一份汇总记录。`cost` 取自 JNI 中的 `rw_cost_us_ / 1000`，是读写调用累计耗时取整后的毫秒值。它不包含两次调用之间的空档，也不等于线程等待存储的时间。
+图：一次文件打开到关闭对应一份汇总记录。`cost` 取自 JNI 中的 `rw_cost_us_ / 1000`，是读写调用累计耗时取整后的毫秒值。它不包含两次调用之间的空档，和线程等待存储的时间是两个不同的量。
 
-`Closeable` 泄漏走另一条路径。`CloseGuardHooker` 依赖隐藏接口，反射替换 `dalvik.system.CloseGuard` 的 reporter。`IOCloseLeakDetector` 只接受两个参数且第二个是 `Throwable` 的 `report` 调用，从中提取栈并生成 type 4 的 `Issue`。Android 17 的 [`warnIfOpen()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/dalvik/src/main/java/dalvik/system/CloseGuard.java#346) 也可能只传一条字符串，这条路径不会产生上述报告。2.1.0 的 `IOCanaryCore` 没有为预留的网络 I/O 和 cursor 泄漏常量安装对应检测器。
+`Closeable` 泄漏走另一条路径，我们分开看。`CloseGuardHooker` 依赖隐藏接口，反射替换 `dalvik.system.CloseGuard` 的 reporter。`IOCloseLeakDetector` 只接受两个参数且第二个是 `Throwable` 的 `report` 调用，从中提取栈并生成 type 4 的 `Issue`。Android 17 的 [`warnIfOpen()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/dalvik/src/main/java/dalvik/system/CloseGuard.java#346) 也可能只传一条字符串，这条路径不会产生上述报告。2.1.0 的 `IOCanaryCore` 没有为预留的网络 I/O 和 cursor 泄漏常量安装对应检测器。
 
 <!-- gracker-diagram: ch17-02-29-closeguard-state -->
 ![CloseGuard安装尝试与停止状态](../../assets/diagrams/ch17/ch17-02-29-closeguard-state.png)
 
 图：即使反射失败，`hook()` 也会设置已尝试标记。`unHook()` 尝试恢复原 reporter，却把 enabled 设为 `false`，不会恢复原值。与其他使用者共存时，要分别验证失败重试和停止后的状态。
 
-Perfetto 与 IO Canary 给我们的信息不同。数据源和权限允许时，Perfetto 能显示调度、I/O、文件描述符或系统调用线索；Matrix 报告保留的是应用层路径、Java 栈以及一次文件生命周期内的聚合字段。一次主线程 I/O 报告可按以下顺序读：
+Perfetto 与 IO Canary 给我们的信息不同。数据源和权限允许时，Perfetto 能显示调度、I/O、文件描述符或系统调用线索；Matrix 报告保留的是应用层路径、Java 栈以及一次文件生命周期内的聚合字段。一次主线程 I/O 报告我们按以下顺序读：
 
-1. 先看 `thread` 和接入层补充的 `scene`。这类 IO 报告经过异步检测，不能拿报告时间直接当成主线程执行 `read` 的时刻。与 Perfetto 对齐时，另找同一操作的区间标记。
+1. 先看 `thread` 和接入层补充的 `scene`。这类 IO 报告经过异步检测，报告时间和主线程执行 `read` 的时刻是两回事。与 Perfetto 对齐时，另找同一操作的区间标记。
 2. 先看 `type`，再读 `repeat`。type 1 用它记录触发条件：`1` 表示单次读写超阈值，`2` 表示连续读写超阈值，`3` 表示两者都命中。type 2 要结合 `op`、`opSize` 和 `buffer` 判断小块读写；只有 type 3 的 `repeat` 才是重复读取计数。
 3. 从 Java 栈找到调用入口，同时记住这份栈取自 `open` 时刻，和每次 `read/write` 的精确栈是两回事。
 4. 在 Perfetto 中检查相同窗口内主线程是在运行、等待 I/O、等待锁、等待 Binder，还是因调度压力未及时运行。
 5. 若路径属于 SQLite，转去检查 SQL、索引、事务和 SQLite Lint 结果；文件路径本身指不出哪条 SQL 有问题。
 
-上报的内容里，原始私有目录、数据库名、账号、URL query（问号后的查询参数）和缓存 key 都要剔除。受控的路径类型与稳定哈希通常已经足够聚合同类问题。原始路径只留在用户授权的本地调试或受限的小比例测试环境。
+上报的内容里，我们剔除原始私有目录、数据库名、账号、URL query（问号后的查询参数）和缓存 key。受控的路径类型与稳定哈希通常已经足够聚合同类问题。原始路径只留在用户授权的本地调试或受限的小比例测试环境。
 
 ### Resource Canary：Activity 观察与 Hprof 分析
 
-`ActivityRefWatcher` 在 Activity 销毁后保存弱引用，后台任务按间隔请求 GC 并检查对象。默认配置下，连续 10 次检查仍存活才交给泄漏处理器。这个阈值可动态配置。处理器返回 `true`，观察器就移除这个候选；返回 `false`，仍可能继续检查。请求 GC 不保证对象立即回收，达到阈值也不能证明永久泄漏。
+`ActivityRefWatcher` 在 Activity 销毁后保存弱引用，后台任务按间隔请求 GC 并检查对象。默认配置下，连续 10 次检查仍存活才交给泄漏处理器。这个阈值可动态配置。处理器返回 `true`，观察器就移除这个候选；返回 `false`，仍可能继续检查。请求 GC 不保证对象立即回收；达到阈值也只是把它交给处理器，是否永久泄漏还要另行判断。
 
 如果第一次检查就触发了处理器，先查 `getDetectDebugger()`。它为 `true` 时会跳过次数门槛。2.1.0 的 `ResourceConfig.Builder.setDetectDebuger(boolean)` 忽略传入值，即使传 `false` 也会把开关设为 `true`。需要默认行为时，不要调用这个 setter。
 
-2.1.0 默认用 `MANUAL_DUMP`。不要按名字推断它只发通知。`ManualDumpProcessor` 再次确认对象仍存活且没有静音时，会尝试生成并分析堆快照，再按结果决定是否通知。`NO_DUMP`、`AUTO_DUMP`、`SILENCE_ANALYSE` 分别用于只报告、自动生成堆快照、熄屏后生成并分析快照。fork 模式借助子进程生成或分析快照，仍有暂停和磁盘开销。判断它能否工作，要从 `ActivityRefWatcher` 的默认工厂往下看：
+2.1.0 默认用 `MANUAL_DUMP`，我们别按名字推断它只发通知。`ManualDumpProcessor` 再次确认对象仍存活且没有静音时，会尝试生成并分析堆快照，再按结果决定是否通知。`NO_DUMP`、`AUTO_DUMP`、`SILENCE_ANALYSE` 分别用于只报告、自动生成堆快照、熄屏后生成并分析快照。fork 模式借助子进程生成或分析快照，仍有暂停和磁盘开销。判断它能否工作，要从 `ActivityRefWatcher` 的默认工厂往下看：
 
 - `FORK_DUMP` 和 `LAZY_FORK_ANALYZE` 先报告疑似泄漏。设备 API 高于 `FORK_DUMP_SUPPORTED_API_GUARD`（31）时，两者都在生成快照前返回 `false`，后者还报告 `ERR_UNSUPPORTED_API`。因此在 Android 17 上看到 `LEAK_FOUND`，也可能根本没有 Hprof 文件。
-- `FORK_ANALYSE` 实际选中 `NativeForkAnalyzeProcessor`。它调用 `MemoryUtil.dumpAndAnalyze()`，不能把另一个类 `ForkAnalyseProcessor` 中的 API 31 判断套过来。底层仍依赖 ART 私有符号。2.1.0 发布说明只提到 ResourcePlugin 兼容 API 31；在 API 37 上要分别确认初始化、生成快照、分析结果和失败回调。
+- `FORK_ANALYSE` 实际选中 `NativeForkAnalyzeProcessor`。它调用 `MemoryUtil.dumpAndAnalyze()`，另一个类 `ForkAnalyseProcessor` 里的 API 31 判断是那个类自己的，套不到这里。底层仍依赖 ART 私有符号。2.1.0 发布说明只提到 ResourcePlugin 兼容 API 31；在 API 37 上要分别确认初始化、生成快照、分析结果和失败回调。
 
 生产环境里，我们可以把发现和分析分开：
 
@@ -938,7 +948,7 @@ Perfetto 与 IO Canary 给我们的信息不同。数据源和权限允许时，
 
 图：默认的 10 次是交给处理器的门槛。排查没有 Hprof 的情况，先看处理器和系统版本，再查目录配额、超时与清理记录。
 
-重复 Bitmap 分析还有一个容易漏掉的限制。`matrix-resource-canary-analyzer-cli` 的 [`CLIMain.analyzeAndStoreResult()`](https://github.com/Tencent/matrix/blob/1ef57301201f9f65a755573afaee4ebada5a53a1/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-analyzer-cli/src/main/java/com/tencent/matrix/resource/analyzer/CLIMain.java#L286-L300) 先分析 Activity 引用链，只有 `sdkVersion < 26` 才调用 `DuplicatedBitmapAnalyzer` 比较 `mBuffer`。本章覆盖的 Android 8–17 都会跳过这一步，结果里没有重复项不能说明图片缓存没问题。要查同一张图是否重复解码，回到解码入口，结合缓存命中、尺寸、变换参数和生命周期做对照。
+重复 Bitmap 分析还有一个容易漏掉的限制。`matrix-resource-canary-analyzer-cli` 的 [`CLIMain.analyzeAndStoreResult()`](https://github.com/Tencent/matrix/blob/1ef57301201f9f65a755573afaee4ebada5a53a1/matrix/matrix-android/matrix-resource-canary/matrix-resource-canary-analyzer-cli/src/main/java/com/tencent/matrix/resource/analyzer/CLIMain.java#L286-L300) 先分析 Activity 引用链，只有 `sdkVersion < 26` 才调用 `DuplicatedBitmapAnalyzer` 比较 `mBuffer`。本章覆盖的 Android 8–17 都会跳过这一步，所以结果里没有重复项，图片缓存是否有问题还得另查。要查同一张图是否重复解码，我们回到解码入口，结合缓存命中、尺寸、变换参数和生命周期做对照。
 
 ### Battery、Memory Hook、MemGuard 与 Pthread Hook
 
@@ -955,9 +965,9 @@ Matrix MemGuard 借用了 GWP-ASan 的抽样保护思路。它可以用正则表
 
 ### 报告入库的稳定协议
 
-`Issue` 的五个实例字段是 `type`、`tag`、`key`、`content` 和 `plugin`。沿 `Plugin.onDetectIssue()` 到监听器这条路径，基类会给 `content` 加上 `process` 和 `time`，也会写入非空的 tag 和非零的 type。`time` 取自报告时的 `System.currentTimeMillis()`，既不是事件起点，也不能直接和 Perfetto 的 `ts` 相减。需要精确对齐时，接入方还要记录事件窗口和时钟来源。
+我们沿 `Plugin.onDetectIssue()` 到监听器这条路径看 `Issue`：它有 `type`、`tag`、`key`、`content` 和 `plugin` 五个实例字段，基类会给 `content` 加上 `process` 和 `time`，也会写入非空的 tag 和非零的 type。`time` 取自报告时的 `System.currentTimeMillis()`，既不是事件起点，和 Perfetto 的 `ts` 直接相减也得不出有意义的结果。需要精确对齐时，接入方还要记录事件窗口和时钟来源。
 
-建议用带版本号的协议封装各插件的报告，关联应用版本、构建、采样策略、隐私级别和上传状态。下面是可选的字段设计：
+我们建议用带版本号的协议封装各插件的报告，关联应用版本、构建、采样策略、隐私级别和上传状态。下面是可选的字段设计：
 
 | 字段 | 用途 |
 |---|---|
@@ -974,7 +984,7 @@ Matrix MemGuard 借用了 GWP-ASan 的抽样保护思路。它可以用正则表
 | `payload_object_id` | 大栈、Hprof 或 dump 文件在独立对象存储中的索引 |
 | `privacy_class` | 路径、URL、对象数据的处理规则 |
 
-下面是一条自建平台的合成示例，数值不代表实测结果。这里从 `Issue` 读取 `type`，即使它为 0、`content` 中没有对应键，也保留这个值：
+下面是一条自建平台的合成示例，数值只作示意。这里从 `Issue` 读取 `type`，即使它为 0、`content` 中没有对应键，也保留这个值：
 
 ```json
 {
@@ -1017,11 +1027,11 @@ Matrix MemGuard 借用了 GWP-ASan 的抽样保护思路。它可以用正则表
 }
 ```
 
-这组示例字段提示我们去查冷启动时对同类文件的反复小块读取。`86 ms` 是这份汇总记录中的读写累计耗时，不能直接算成磁盘等待，也不能乘上 `repeat_count` 推算整段启动耗时。是否应该增大缓冲区，要结合调用栈、缓存策略和系统时间线判断。
+这组示例字段提示我们去查冷启动时对同类文件的反复小块读取。`86 ms` 是这份汇总记录中的读写累计耗时：磁盘等待要另算，乘上 `repeat_count` 也推不出整段启动耗时。是否应该增大缓冲区，要结合调用栈、缓存策略和系统时间线判断。
 
 ### 从 Matrix 样本到系统时间线
 
-Matrix 给出应用侧的方法、场景和文件路径。只有同一次复现、能对齐时间窗口时，才能直接拿 Perfetto 的系统事件解释这份报告。即使两个区间重叠，也要分清线程当时在做什么：
+Matrix 给出应用侧的方法、场景和文件路径。只有同一次复现、能对齐时间窗口时，我们才能直接拿 Perfetto 的系统事件解释这份报告。即使两个区间重叠，也要分清线程当时在做什么：
 
 - 慢方法的 wall time 很长，但 CPU time 很短：检查锁、Binder、I/O 和调度等待。
 - wall time 与 CPU time 都长：查看 CPU 频点、核心分配、同机并发负载和方法内部工作量。
