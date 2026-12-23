@@ -247,7 +247,7 @@ consolidated_from:
 
 `µWs` 是能量，`µAh` 和 `mAh` 是电荷量。同一窗口内，能量除以时长得到平均功率，电荷量除以时长得到平均电流。要在能量和电荷量之间换算，还要知道对应的电压。
 
-百分比要看分母。`BatteryManager.BATTERY_PROPERTY_CAPACITY` 表示电池剩余容量的比例。Framework 内部的 `BatteryUsageStats.getDischargePercentage()` 统计的是自上次重置以来整机累计放电量占满电容量的比例，中间反复充放电时可以超过 100%。设置页上的应用占比还取决于归因窗口、分组和展示规则，不能把整机放电百分比当成某个 UID 的占比。
+百分比要看分母。`BatteryManager.BATTERY_PROPERTY_CAPACITY` 表示电池剩余容量的比例。Framework 内部的 `BatteryUsageStats.getDischargePercentage()` 统计的是自上次重置以来整机累计放电量占满电容量的比例，中间反复充放电时可以超过 100%。设置页上的应用占比则还取决于归因窗口、分组和展示规则，所以整机放电百分比和某个 UID 的占比，我们分开看。
 
 
 数据从硬件进入 Framework 之后，每一层能走多远，取决于设备提供了什么。设备缺少 energy consumer 时，组件归因可能退回到 controller activity（控制器活动统计） 或 `power_profile.xml` 估算；energy meter 读出的原始 rail 主要用于观测，参与归因的输入由各组件的 collector 和 processor 组织。至于把任意一条 rail 直接按 UID（Linux 用户标识，Android 用它归集应用资源） 时间分配，归因管线里并没有这样一条现成路径。
@@ -288,29 +288,33 @@ AOSP 默认文件里写明，这些数值是故意设置的错误值，OEM 出�
 </device>
 ```
 
-这段 XML 展示了 display、Wi-Fi 和 CPU cluster 三类键的组织方式，读的时候只看结构就好。拿这些默认电流去算真实设备的耗电，算出来的数字没有测量意义。
+这段 XML 展示了 display、Wi-Fi 和 CPU cluster 三类键的组织方式，我们读的时候只看结构就好；拿这些默认电流去算真实设备的耗电，算出来的数字没有测量意义。
 
 
 #### 2.2 CPU 参数按 scaling policy（策略） 与频点组织
 
-异构 CPU 的参数要按 cluster（核簇）写清核数、频点和对应的活动电流。到了归因这一侧，`CpuPowerStatsProcessor` 先从 `CpuScalingPolicies` 拿到 scaling policy（共享调频策略的一组 CPU）和频点，再从 `PowerProfile` 读三类参数：
+异构 CPU 的参数要按 cluster（核簇）写清核数、频点和对应的活动电流；我们先看参数怎么组织，再看归因怎么用它。到了归因这一侧，`CpuPowerStatsProcessor` 先从 `CpuScalingPolicies` 拿到 scaling policy（共享调频策略的一组 CPU）和频点，再从 `PowerProfile` 读三类参数：
 
 - CPU 整体 active 的基础电流；
 - scaling policy 活跃的附加电流；
 - scaling step，也就是某个具体频点的附加电流。
 
-常规 time-in-state（各频点驻留时间）路径在没有 CPU energy consumer 时靠 profile 项计算，模型里备有按 uptime（不含深度休眠的运行时间）、policy 运行时间与频点时间计算的项目。⚠ 采集实现上有一点要留意：固定 r1 的 `CpuTimeInStateCollector.collectStats()` 先清零数组，再填入频点时间、uptime 差值和能量等字段，time-in-cluster 还没填，源码里留着相应的 TODO。模型里有 policy 项是一回事，当前采集路径读到的结果里还没有这项时长（见 [固定 collector](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/CpuTimeInStateCollector.java)）。有 hardware energy（硬件能量读数）时，常规处理器仍会利用 profile 的 power bracket（相近功耗档位分组）和 UID 时间来分配总量。支持 x86 cycle/RAPL 的设备，还可能走下文 §3.1 的另一条路径。
+常规 time-in-state（各频点驻留时间）路径在没有 CPU energy consumer 时靠 profile 项计算，模型里备有按 uptime（不含深度休眠的运行时间）、policy 运行时间与频点时间计算的项目。⚠ 采集实现上有一点要留意：固定 r1 的 `CpuTimeInStateCollector.collectStats()` 先清零数组，再填入频点时间、uptime 差值和能量等字段，time-in-cluster 还没填，源码里留着相应的 TODO。模型里有 policy 项是一回事，当前采集路径读到的结果里还没有这项时长（见 [固定 collector](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/CpuTimeInStateCollector.java)）。
+
+有 hardware energy（硬件能量读数）时，常规处理器仍会利用 profile 的 power bracket（相近功耗档位分组）和 UID 时间来分配总量。支持 x86 cycle/RAPL 的设备，还可能走下文 §3.1 的另一条路径。
 
 所以同样的 CPU time，耗电未必相同：任务跑在哪个 policy、哪些频点上，以及设备是否提供 measured energy，都会改变结果。
 
 
 #### 2.3 modem、Wi-Fi 与 Bluetooth 的 controller 数据
 
-现在的 profile 同时保留两组参数：legacy（兼容旧实现） 项和 controller 项。Wi-Fi 可提供 idle（空闲）、rx、不同 tx level（发射功率档位）及工作电压；modem 配置可区分 RAT（无线接入技术）、NR（5G New Radio） 频段和发射等级；Bluetooth controller 也可提供 idle、rx、tx 统计。
+现在的 profile 同时保留两组参数：legacy（兼容旧实现） 项和 controller 项。Wi-Fi 可提供 idle（空闲）、rx、不同 tx level（发射功率档位）及工作电压；modem 配置可区分 RAT（无线接入技术）、NR（5G New Radio） 频段和发射等级。Bluetooth controller 也可提供 idle、rx、tx 统计。
 
-具体用哪组数据，看芯片、HAL 和 Framework collector（统计采集器） 的能力。就算是同一网络制式，发射功率、驻留状态和 tail（传输结束后保持高功耗状态的一段时间） 行为也由基带、运营商与设备策略决定；把所有设备简化成“开启时间 × 一个固定 mA”，估算就会失真。
+具体用哪组数据，我们要看芯片、HAL 和 Framework collector（统计采集器） 的能力。就算是同一网络制式，发射功率、驻留状态和 tail（传输结束后保持高功耗状态的一段时间） 行为也由基带、运营商与设备策略决定；把所有设备简化成“开启时间 × 一个固定 mA”，估算就会失真。
 
 ### 3. 组件功耗如何进入归因
+
+组件耗电按组件逐个算，每个组件用到的输入也不同。我们按 CPU、屏幕、GPU、通信和其他外设的顺序，看每一类耗电从哪些输入来、再怎样分给 UID。
 
 #### 3.1 CPU
 
@@ -341,7 +345,7 @@ x86 设备还有一条 CPU cycle/RAPL 路径。`BatteryStatsImpl` 在 `x86CpuEne
 
 第二步才把亮屏耗电分给 UID。两种输入都按各 UID 的 top activity duration（最前台 Activity 时长）占比分摊。总时长为 0 时，处理器跳过分配。Android 16 `ScreenPowerCalculator` 里那道 10 分钟的 smear（按时长摊分）门槛，到了 Android 17 已经移除。
 
-硬件读数只改变设备级屏幕耗电的计算依据。要比较它和 profile 估算各自的误差，还得在同一台设备上做参考测量。
+硬件读数只改变设备级屏幕耗电的计算依据。要比较它和 profile 估算各自的误差，我们还得在同一台设备上做参考测量。
 
 <!-- gracker-diagram: ch11-01-07-screen-attribution -->
 ![屏幕总量与 UID 分配分两步完成](../../assets/diagrams/ch11/ch11-01-07-screen-attribution.png)
@@ -378,7 +382,7 @@ GPU 在标准归因里没有自己的位置：`BatteryConsumer.POWER_COMPONENT_*
 
 #### 3.5 GNSS、Camera、Audio、Video 与 Sensor
 
-这些组件也存在多种路径：
+这些组件也存在多种路径，我们放在一起看：
 
 | 组件 | 活动证据 | 能量输入 | UID 归属注意点 |
 |---|---|---|---|
@@ -392,7 +396,7 @@ profile 里的数字反映的是特定设备、特定条件下的测量结果，
 
 ### 4. BatteryStats：活动记账层
 
-归因要用的活动记录，都记在 BatteryStats 这一层。`BatteryStatsService` 运行在 `system_server` 里，主要状态由 `BatteryStatsImpl` 维护；它负责记录活动与归属线索，整机电流并不在它的持续读取范围内。
+归因要用的活动记录，都记在 BatteryStats 这一层。我们读归因结果之前，先弄清这一层记了什么、怎么记。`BatteryStatsService` 运行在 `system_server` 里，主要状态由 `BatteryStatsImpl` 维护；它负责记录活动与归属线索，整机电流并不在它的持续读取范围内。
 
 #### 4.1 Push 与 Pull
 
@@ -459,7 +463,7 @@ Coulomb Counter 对电池的充放电电流做时间积分，得到 charge（电
 
 Fuel Gauge 通常结合 Coulomb counting（库仑计量）、电压、温度、电池模型和校准状态来估计 State of Charge（SOC，剩余电量比例），部分实现还提供 State of Health（SOH，电池健康状态）。它面对的是整块电池：某次电流由哪个 UID 引起，它分辨不出来。
 
-`android17-6.18-2026-06_r6` 中，`include/linux/power_supply.h` 和 `drivers/power/supply/power_supply_core.c` 定义了通用 power_supply 框架。具体 Gauge 驱动、属性集合和校准算法位于厂商实现，Android common kernel 在这里只提供接口。
+到内核这一侧，`android17-6.18-2026-06_r6` 中，`include/linux/power_supply.h` 和 `drivers/power/supply/power_supply_core.c` 定义了通用 power_supply 框架。具体 Gauge 驱动、属性集合和校准算法位于厂商实现，Android common kernel 在这里只提供接口。
 
 #### 5.3 按问题选数据源
 
@@ -492,7 +496,7 @@ Framework 不会把 Coulomb Counter 的总差值直接按应用比例切分。Ba
 | 计算 | `processor/*PowerStatsProcessor` | 计算设备组件和 UID 的 mAh |
 | 输出 | `BatteryUsageStats.Builder` | 生成设备与 UID consumer |
 
-`PowerAttributor` 是接口，默认实现是 `MultiStatePowerAttributor`。每个 processor 的算法各自决定 measured energy、profile 和活动时长怎么组合，所以写不出一条覆盖所有组件的统一分摊公式，要理解某个组件的数字，得进它自己的 processor。
+`PowerAttributor` 是接口，默认实现是 `MultiStatePowerAttributor`。每个 processor 的算法各自决定 measured energy、profile 和活动时长怎么组合，所以写不出一条覆盖所有组件的统一分摊公式；我们要理解某个组件的数字，就得进它自己的 processor。
 
 <!-- gracker-diagram: ed11-01-activity-to-uid-pipeline -->
 ![状态推送与累计快照怎样进入组件和 UID 归因](../../assets/diagrams/ch11/ed11-01-activity-to-uid-pipeline.png)
@@ -541,7 +545,7 @@ Android 12 起的 AIDL `android.hardware.power.stats.IPowerStats` 包含三组�
 - `getEnergyConsumerInfo()` / `getEnergyConsumed()` 返回逻辑 consumer 与 `EnergyConsumerResult.energyUWs`；
 - `getEnergyMeterInfo()` / `readEnergyMeter()` 返回 Channel 与 `EnergyMeasurement.energyUWs`。
 
-这三组累计数据都从开机开始记。接口契约允许某次查询缺少部分对象的结果，所以调用方要按返回的 ID 去匹配，并处理缺失项。AIDL consumer 可以附带 UID attribution（UID 归因），但供应商是否提供、怎么划分，由硬件与 HAL 决定。Channel 更接近物理或逻辑 meter（计量通道），名称不具备跨设备稳定性。
+这三组累计数据都从开机开始记。接口契约允许某次查询缺少部分对象的结果，所以我们调用时要按返回的 ID 去匹配，并处理缺失项。AIDL consumer 可以附带 UID attribution（UID 归因），但供应商是否提供、怎么划分，由硬件与 HAL 决定。Channel 更接近物理或逻辑 meter（计量通道），名称不具备跨设备稳定性。
 
 
 #### 7.2 ODPM 与 Pixel
@@ -621,7 +625,7 @@ fun readSupportedPowerMonitors(
 
 `getConsumedEnergy()` 的公开契约是自开机以来的累计 µWs，包含插电期间的能量，重启后不保留；`getTimestampMillis()` 用 elapsed realtime（含休眠的开机时间）做基准。所以做比较时，我们取同一次开机中同一 monitor 的有效前后读数：`ΔE = E₂ − E₁`；只有 `Δt = t₂ − t₁ > 0` 且累计值未重置时，才计算区间平均功率，`P(mW) = ΔE(µWs) / Δt(ms)`。两次时间戳相同时没有可用的区间，平均功率无从算起，和“测得 0 功率”是两回事；跨重启、负差值或缺项，则应重新建立基线。
 
-按 `SystemHealthManager.getSupportedPowerMonitors()` 的公开契约，设备不支持 ODPM 时，回调会收到空列表。反过来，空列表不能用来判定硬件能力：固定 r1 的 `PowerStatsService` 关闭这项 API 时也会返回空列表。上面的函数还会过滤 `ENERGY_UNAVAILABLE`，所以要区分“没有 monitor”和“这次都没读到值”，得在过滤前检查 `monitors`。
+按 `SystemHealthManager.getSupportedPowerMonitors()` 的公开契约，设备不支持 ODPM 时，回调会收到空列表。反过来，单凭空列表也判断不了硬件能力：固定 r1 的 `PowerStatsService` 关闭这项 API 时同样会返回空列表。上面的函数还会过滤 `ENERGY_UNAVAILABLE`，所以要区分“没有 monitor”和“这次都没读到值”，得在过滤前检查 `monitors`。
 
 ⚠ 实现细节补充：固定 r1 的 `com/android/server/powerstats/PowerStatsService.java` 根据 `ACCESS_FINE_POWER_MONITORS` 权限选择两组缓存，最大缓存年龄候选分别为 20 秒和 250 毫秒；这组数字描述的是服务侧的缓存策略，和硬件采样频率是两回事。有前后有效值时，服务还会按调用 UID 对返回能量加入区间随机扰动，时间戳仍取底层读数。所以调用更频繁、或者拿到 fine 粒度，要确认返回值是不是无缓存、无扰动的 HAL 原始值，还得另行核实。做短窗口回归时，先核对时间戳是否推进、实际粒度与噪声，再结合长窗口及独立参考测量（见 [固定 r1 服务实现](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java)）。
 
@@ -664,7 +668,7 @@ duration_ms: 60000
 
 图：android.power 根据配置轮询设备支持的 counter 与 rail，硬件可能在多个轮询点之间只更新一次。轨道纯为说明更新与取样区别，不表示真实更新周期或测量结果。
 
-#### 8.2 工具回答的问题不同
+#### 8.2 各工具的适用范围
 
 | 工具 | 强项 | 边界 |
 |---|---|---|
@@ -675,7 +679,7 @@ duration_ms: 60000
 | 外接功耗仪 | 受控场景的整机电流和能量 | 无法自动分配到 UID 或组件 |
 | PowerMonitor API | 应用内读取累计 monitor 能量 | 设备支持、名称、范围与更新节奏不同 |
 
-工具选择跟着问题走：整机 A/B 更适合外接仪表，模块变化适合 rail，UID 耗电归属适合 BatteryUsageStats，代码和电源事件的时间关系适合 Perfetto。
+所以我们选工具时跟着问题走：整机 A/B 更适合外接仪表，模块变化适合 rail，UID 耗电归属适合 BatteryUsageStats，代码和电源事件的时间关系适合 Perfetto。
 
 
 ### 9. 如何做可信的功耗实验
@@ -765,7 +769,7 @@ Linux EAS（Energy-Aware Scheduling，能耗感知调度）用 Energy Model 评�
 
 ## 调度、休眠与硬件状态控制
 
-功耗模型指出能量花在哪里；系统策略决定这些工作何时执行、能否批处理、设备能否进入低功耗状态。排查后台任务为什么没跑、或者整机耗电为什么偏高时，我们打交道的就是这一层的机制。
+上一节的功耗模型指出能量花在哪里；系统策略则决定这些工作何时执行、能否批处理、设备能否进入低功耗状态。排查“后台任务为什么没跑”或者“整机耗电为什么偏高”时，我们打交道的就是这一层的机制。
 
 ### 系统为什么要限制后台工作
 
@@ -780,7 +784,7 @@ Linux EAS（Energy-Aware Scheduling，能耗感知调度）用 Energy Model 评�
 | App 当前是否可见 | 进程重要性、FGS、BAL、while-in-use 权限 | 资源配额、界面拉起、位置与敏感资源 |
 | ROM 的附加策略 | OEM 冻结、自启动和应用启动管理 | 进程调度、广播、推送与后台存活 |
 
-下文沿用 Android 文档中的常用名称：FGS 指 Foreground Service（前台服务），BAL 指 Background Activity Launch（后台 Activity 启动）；quota 表示系统分配的资源配额，OEM 指设备厂商，ROM 指设备搭载的系统。它们分别约束不同环节，一个机制的状态推不出另一个机制的状态。
+下文沿用 Android 文档中的常用名称：FGS 指 Foreground Service（前台服务），BAL 指 Background Activity Launch（后台 Activity 启动）；quota 表示系统分配的资源配额，OEM 指设备厂商，ROM 指设备搭载的系统。它们分别约束不同环节，读的时候一个机制一个机制地看，一个机制的状态只说明它自己那一环。
 
 
 同一个 Job 可能同时等待充电约束、Doze 维护窗口、standby quota（待机配额） 和 OEM 调度条件。定位“为什么没运行”时，我们要把这些条件逐项核对一遍，只看 WorkManager 状态往往不够。
@@ -788,7 +792,7 @@ Linux EAS（Energy-Aware Scheduling，能耗感知调度）用 Energy Model 评�
 
 ### Doze：按设备状态集中后台活动
 
-Android 6.0 / API 23 引入 Doze（设备空闲省电模式）。设备长时间未使用时，系统暂停普通后台网络，忽略非豁免 App 的 WakeLock，并延后 Job、Sync 与普通 Alarm；设备会周期性进入维护窗口，批量处理积压工作。
+先看整台设备空闲时的策略。Android 6.0 / API 23 引入 Doze（设备空闲省电模式）。设备长时间未使用时，系统暂停普通后台网络，忽略非豁免 App 的 WakeLock，并延后 Job、Sync 与普通 Alarm；设备会周期性进入维护窗口，批量处理积压工作。
 
 #### Light Doze 与 Deep Doze
 
@@ -801,14 +805,14 @@ Android 7.0 / API 24 加入限制较轻的 Light Doze。Light Doze 与 Deep Doze
 
 亮屏了，为什么还在 Deep Doze？固定 r1 的 `DeviceIdleController` 看的是 `PowerManager.isInteractive()`。如果启用了 `wait_for_unlock`，设备恢复交互时仍锁着屏，控制器会等到解锁才因这次交互退出空闲。移动也有例外：通过 quick-doze 进入空闲时，运动事件可以被忽略；先正常进入空闲、再启用 quick-doze 时，检测到运动仍可短暂退出。开始充电通常会退出空闲，`force-idle` 测试另有强制逻辑。
 
-排查时用 `adb shell dumpsys deviceidle` 分别看 `mLightState` 和 `mState`，再核对 `mScreenOn`、`mScreenLocked`、`mCharging` 和 `mForceIdle`。固定 r1 还可以用 `adb shell cmd deviceidle get quick` 查看 quick-doze 当前是否启用。
+排查时我们用 `adb shell dumpsys deviceidle` 分别看 `mLightState` 和 `mState`，再核对 `mScreenOn`、`mScreenLocked`、`mCharging` 和 `mForceIdle`。固定 r1 还可以用 `adb shell cmd deviceidle get quick` 查看 quick-doze 当前是否启用。
 
 
 #### 维护窗口的节奏
 
-维护窗口会短暂恢复网络，分发积压的 Sync、Job 和 Alarm。设备持续空闲时，维护窗口之间的休眠间隔会逐步拉长。具体时长由平台版本、资源 overlay（资源覆盖配置）、DeviceConfig（系统动态配置） 与设备实现决定；App 在某款手机上量到的窗口间隔，描述的只是那台设备的行为，当不了调度 SLA（服务时限承诺）。
+维护窗口会短暂恢复网络，分发积压的 Sync、Job 和 Alarm。设备持续空闲时，维护窗口之间的休眠间隔会逐步拉长。具体时长由平台版本、资源 overlay（资源覆盖配置）、DeviceConfig（系统动态配置） 与设备实现决定，所以 App 在某款手机上量到的窗口间隔只描述那台设备的行为，我们拿它当不了调度 SLA（服务时限承诺）。
 
-维护窗口到来，只是 Doze 的限制暂时放宽；某个任务要不要马上跑，还要依次过它自身的约束、standby bucket（待机分组）、quota 和并发调度条件这几关。
+维护窗口到来，只是 Doze 的限制暂时放宽；某个任务要不要马上跑，我们还得让它依次过自身约束、standby bucket（待机分组）、quota 和并发调度条件这几关。
 
 <!-- gracker-diagram: ed11-01-maintenance-and-job-gates -->
 ![Doze 维护期只放宽一部分限制，Job 还要同时满足其他条件](../../assets/diagrams/ch11/ed11-01-maintenance-and-job-gates.png)
@@ -826,19 +830,19 @@ Android 7.0 / API 24 加入限制较轻的 Light Doze。Light Doze 与 Deep Doze
 
 通知已经展示，为什么 App 没有执行后台代码？先对照 FCM 的发送配置和客户端版本。旧 `AndroidConfig` 用 high / normal priority 区分紧急可见通知和普通同步，高优先级消息可能让 App 暂时访问网络、持有 partial WakeLock。[Doze 指南](https://developer.android.com/training/monitoring-device-state/doze-standby) 已将这套 v1 消息配置标为弃用，建议迁移到 `AndroidConfigV2`。
 
-[Firebase 迁移说明](https://firebase.google.com/docs/cloud-messaging/send/v2-api)（2026-12-18）仍将 v2 标为预览版，列出的客户端 SDK 是 `26.1.0-eap01`，策略在正式发布前可能调整。`RemoteNotification` 默认由 GMS Core 直接展示，无需执行 App 后台代码；`BackgroundSync` 可以批处理或延迟。旧客户端有兼容转换，未实现 v2 回调时还可能回退到 `onMessageReceived()`。要确认 App 执行了什么，得看客户端回调记录。
+[Firebase 迁移说明](https://firebase.google.com/docs/cloud-messaging/send/v2-api)（2026-12-18）仍将 v2 标为预览版，列出的客户端 SDK 是 `26.1.0-eap01`，策略在正式发布前可能调整。`RemoteNotification` 默认由 GMS Core 直接展示，App 的后台代码无需执行；`BackgroundSync` 可以批处理或延迟。旧客户端有兼容转换，未实现 v2 回调时还可能回退到 `onMessageReceived()`。所以 App 到底执行了什么，我们要看客户端回调记录。
 
-设备会在 `setAlarmClock()` 设定的闹钟响起前退出 Doze。`setAndAllowWhileIdle()` 和 `setExactAndAllowWhileIdle()` 则允许在 Doze 中交付，但频率受限，交付顺序也可能改变。只在用户可感知的事件必须及时处理时用它们，不要拿来做高频轮询。
+设备会在 `setAlarmClock()` 设定的闹钟响起前退出 Doze。`setAndAllowWhileIdle()` 和 `setExactAndAllowWhileIdle()` 则允许在 Doze 中交付，但频率受限，交付顺序也可能改变。我们只在用户可感知的事件必须及时处理时用它们，拿它们做高频轮询并不合适。
 
-Doze 指南对这两种 `PendingIntent` 闹钟给出的限制是每个 App 每 9 分钟最多一次，[资源限制表](https://developer.android.com/topic/performance/power/power-details#device-state) 列的是每小时 7 次。排查 Android 17 时，不能把这些指导值当成两次回调之间的固定间隔。
+Doze 指南对这两种 `PendingIntent` 闹钟给出的限制是每个 App 每 9 分钟最多一次，[资源限制表](https://developer.android.com/topic/performance/power/power-details#device-state) 列的是每小时 7 次。这两个指导值我们只当参考，两次回调之间实际隔了多久，要按下面的方式查交付历史。
 
-[固定 r1 的 AlarmManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java#2521) 按用户和来源包检查窗口内的交付历史。普通配额和兼容配额分开计算，启用 `allowAlarmsWithRelaxedQuota()` 时还可单独计算 listener 配额。用 `adb shell dumpsys alarm` 对照 `allow_while_idle_*` 配置和相应的 `Allow while idle` 历史，再看设备何时退出空闲。
+[固定 r1 的 AlarmManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java#2521) 按用户和来源包检查窗口内的交付历史。普通配额和兼容配额分开计算，启用 `allowAlarmsWithRelaxedQuota()` 时还可单独计算 listener 配额。我们用 `adb shell dumpsys alarm` 对照 `allow_while_idle_*` 配置和相应的 `Allow while idle` 历史，再看设备何时退出空闲。
 
 #### Android 17 的 listener（监听器） 型 allow-while-idle Alarm
 
 API 37 新增 `setExactAndAllowWhileIdle(int, long, String, Executor, OnAlarmListener)`。这是 listener 形式的 allow-while-idle Alarm，可在设备空闲时交付。回调直接在指定 `Executor` 上执行；对仍有组件存活的 App 来说，等待精确回调期间无需持续持有 WakeLock。
 
-这个 `OnAlarmListener` 重载不要求 `SCHEDULE_EXACT_ALARM`。代价是回调依赖组件的生命周期：调用进程没有 Activity、Service 或 ContentProvider 等组件运行时，系统可以取消 Alarm。组件结束时应主动调用 `cancel(listener)`，需要在组件结束或进程退出后继续接收事件，就用 `PendingIntent`。
+这个 `OnAlarmListener` 重载不要求 `SCHEDULE_EXACT_ALARM`。代价是回调依赖组件的生命周期：调用进程没有 Activity、Service 或 ContentProvider 等组件运行时，系统可以取消 Alarm。组件结束时我们要主动调用 `cancel(listener)`；需要在组件结束或进程退出后继续接收事件，就用 `PendingIntent`。
 
 用 `PendingIntent` 设置精确闹钟时，Android 12 起、targetSdk 31 及以上的非豁免应用要先用 `canScheduleExactAlarms()` 检查资格。`SCHEDULE_EXACT_ALARM` 属于可撤销的特殊访问权限，[Android 14 上大多数新安装且 targetSdk 至少为 33 的应用默认拿不到它](https://developer.android.com/about/versions/14/changes/schedule-exact-alarms)。Android 13 起，targetSdk 至少为 33 且符合用途和商店政策的闹钟、日历类应用也可选用 `USE_EXACT_ALARM`。只有用户需要准时触发的功能才适合用精确闹钟（见[闹钟调度指南](https://developer.android.com/develop/background-work/services/alarms/schedule)）。
 
@@ -867,7 +871,7 @@ Doze 状态本身说明的是策略进入了 idle 阶段；设备有没有实际
 
 #### 强制进入 Doze 的测试方法
 
-下面的命令用于专用测试设备，主动驱动 DeviceIdle 状态并保存快照。
+我们在专用测试设备上用下面的命令主动驱动 DeviceIdle 状态，并保存快照。
 
 ```bash
 adb shell dumpsys battery unplug
@@ -886,11 +890,11 @@ adb shell dumpsys battery reset
 
 ### App Standby Buckets：按使用关系分配配额
 
-App Standby（应用待机）不要求整台设备空闲。Android 9 / API 28 引入 App Standby Buckets，系统根据使用模式动态分配 Active（活跃）、Working set（常用）、Frequent（频繁使用）和 Rare（很少使用）等分组。Android 12 / API 31 才加入 Restricted（受限）。安装后从未运行的 App 另有 `Never` 状态。
+Doze 看的是整台设备，bucket 看的是用户和单个 App 的使用关系。App Standby（应用待机）不要求整台设备空闲。Android 9 / API 28 引入 App Standby Buckets，系统根据使用模式动态分配 Active（活跃）、Working set（常用）、Frequent（频繁使用）和 Rare（很少使用）等分组。Android 12 / API 31 才加入 Restricted（受限）。安装后从未运行的 App 另有 `Never` 状态。
 
 #### 当前官方指导额度
 
-下表是 Android 官方在 2026 年给出的近似资源额度，不保证任务一定执行。普通 Job 不含加急任务和设置了 `setUserInitiated(true)` 的用户发起任务。加急任务有单独的配额。设备状态、进程可见性、用户限制和 bucket 变化都可能影响执行。
+下表是 Android 官方在 2026 年给出的近似资源额度，我们读表时先记住：它不保证任务一定执行。普通 Job 不含加急任务和设置了 `setUserInitiated(true)` 的用户发起任务。加急任务有单独的配额。设备状态、进程可见性、用户限制和 bucket 变化都可能影响执行。
 
 | Bucket（待机分组） | Regular jobs（普通任务） | Expedited jobs（加急任务） | Alarms（闹钟） | 后台网络 |
 | --- | --- | --- | --- | --- |
@@ -900,16 +904,16 @@ App Standby（应用待机）不要求整台设备空闲。Android 9 / API 28 �
 | Rare | 滚动 24 小时内最多约 10 分钟 | 滚动 24 小时内最多约 10 分钟 | 每小时最多约 1 次 | 禁用 |
 | Restricted | 每天一次、批量会话最多约 10 分钟 | 滚动 24 小时内最多约 5 分钟 | 每天一次 exact 或 inexact alarm（精确或非精确闹钟） | 禁用 |
 
-Restricted 一行的“每天一次”是批处理机会。按 [App Standby Buckets 指南](https://developer.android.com/topic/performance/appstandby#restricted-bucket)，受限的普通 Job 不单独运行，同时还得有其他 Job 正在运行或等待。充电能放宽多数 bucket 限制，但单靠充电不能解除 Restricted 的 Job 限制；设备同时在充电、空闲并接入非计费网络时，限制会放宽。Doze 豁免列表中的 App 不受基于 bucket 的限制。
+Restricted 一行的“每天一次”是批处理机会。按 [App Standby Buckets 指南](https://developer.android.com/topic/performance/appstandby#restricted-bucket)，受限的普通 Job 不单独运行，同时还得有其他 Job 正在运行或等待。充电能放宽多数 bucket 限制，但单靠充电还解除不了 Restricted 的 Job 限制；设备同时在充电、空闲并接入非计费网络时，限制会放宽。Doze 豁免列表中的 App 不受基于 bucket 的限制。
 
-还要区分“现在可见”和“启动 Job 时可见”。进程可见或处于前台时通常不受 bucket 执行限制。[Android 16 起](https://developer.android.com/about/versions/16/behavior-changes-all#job-quota-opt)，App 退到不可见后仍在运行的 Job 也要遵守 runtime quota（运行时长配额）。只运行 FGS 也不能免除 Job 配额和 Alarm 频率限制。迁移时要复测 Active bucket 和与 FGS 并发的 Job，旧版本对它们的运行时长限制更宽松。
+还要区分“现在可见”和“启动 Job 时可见”。进程可见或处于前台时通常不受 bucket 执行限制。[Android 16 起](https://developer.android.com/about/versions/16/behavior-changes-all#job-quota-opt)，App 退到不可见后仍在运行的 Job 也要遵守 runtime quota（运行时长配额）。只运行 FGS 的 App，Job 配额和 Alarm 频率限制照样适用。迁移时要复测 Active bucket 和与 FGS 并发的 Job，旧版本对它们的运行时长限制更宽松。
 
 `QuotaController` 负责 JobScheduler 的配额判断，`AppStandbyController` 评估 bucket，`JobSchedulerService` 汇总约束并分发任务。表里的数字来自当前默认策略说明，我们当参照看就好；硬编码进业务重试逻辑并不可取。
 
 
 #### Restricted bucket 的触发与例外
 
-Android 12/12L 的无互动阈值为 45 天；Android 13+ 缩短为 8 天，关机时间不计入。Android 13+ 还可能因为 24 小时内广播或 binding（服务绑定）次数过多，把 App 放入 Restricted。设备厂商能调整非 Active App 的分类标准。
+先看 Restricted bucket 怎么触发。Android 12/12L 的无互动阈值为 45 天；Android 13+ 缩短为 8 天，关机时间不计入。Android 13+ 还可能因为 24 小时内广播或 binding（服务绑定）次数过多，把 App 放入 Restricted。设备厂商能调整非 Active App 的分类标准。
 
 Companion Device（配套设备应用）、device/profile owner（设备或工作资料所有者）、persistent（常驻系统应用）、VPN、默认拨号、活动 widget（桌面小组件），以及具备部分官方列出权限或被用户设为“无限制”的 App，可能获得 Restricted 豁免。豁免条件以运行设备和当前官方文档为准。
 
@@ -917,12 +921,12 @@ Companion Device（配套设备应用）、device/profile owner（设备或工�
 
 Adaptive Battery（自适应电量管理）的公开契约只保证 bucket 会动态变化。设备可能预装使用机器学习预测近期使用情况的系统 App，也可以在没有该组件时按最近使用时间排序；厂商还能实现自己的分类标准。
 
-AOSP 和公开文档没有规定统一的模型框架、网络结构、特征集合或训练方式。App 可以依赖 `UsageStatsManager.getAppStandbyBucket()` 的返回结果；预测器内部结构不属于公开契约。
+AOSP 和公开文档没有规定统一的模型框架、网络结构、特征集合或训练方式。我们能依赖的是 `UsageStatsManager.getAppStandbyBucket()` 的返回结果；预测器内部结构不属于公开契约。
 
 
 #### 检查 bucket、quota 与 pending reason（待处理原因）
 
-pending reason 指 Job 仍在等待的原因。下面的命令把测试 App 设为不同 bucket，再对照 UsageStats 与 JobScheduler 两边的输出。
+pending reason 指 Job 仍在等待的原因。下面我们用命令把测试 App 设为不同 bucket，再对照 UsageStats 与 JobScheduler 两边的输出。
 
 ```bash
 bucket_before=$(adb shell am get-standby-bucket com.example.app | tr -d '\r')
@@ -937,11 +941,11 @@ adb shell am set-standby-bucket com.example.app "$bucket_before"
 adb shell dumpsys battery reset
 ```
 
-`battery reset` 只恢复 BatteryService 的电池模拟状态，不会撤销手工分桶；上面的最后两条命令分别还原这两项。设置回原 bucket 数值也不会还原分类器的完整历史，后续仍可能自动重新分桶。测试报告还要记录屏幕、充电、Doze、Battery Saver、网络和 App 进程状态，否则同一 bucket 下的不同结果无从解释。
+`battery reset` 只恢复 BatteryService 的电池模拟状态，不会撤销手工分桶；上面的最后两条命令分别还原这两项。设置回原 bucket 数值也不会还原分类器的完整历史，后续仍可能自动重新分桶。我们写测试报告时还要记录屏幕、充电、Doze、Battery Saver、网络和 App 进程状态，否则同一 bucket 下的不同结果无从解释。
 
 `getPendingJobReason()`（API 34）只返回一个原因。要查同时有哪些条件没满足，API 36 起可以用 `getPendingJobReasons()`；要还原等待过程，用 `getPendingJobReasonsHistory()`。
 
-API 37 的 `JobScheduler.getPendingJobReasonStats(jobId)` 把每个 `PENDING_JOB_REASON_*` 映射到累计等待时长 `Duration`。多个原因可能同时存在，不能把各项相加当成总等待时间。趁 Job 还在等待时查询：如果 `jobId` 不对应待执行的 Job，按接口约定会抛出 `IllegalArgumentException`。统计在任务成功或取消后清除，也不跨重启保留。
+API 37 的 `JobScheduler.getPendingJobReasonStats(jobId)` 把每个 `PENDING_JOB_REASON_*` 映射到累计等待时长 `Duration`。多个原因可能同时存在，各项相加可能偏大，总等待时间要单独看。趁 Job 还在等待时查询：如果 `jobId` 不对应待执行的 Job，按接口约定会抛出 `IllegalArgumentException`。统计在任务成功或取消后清除，也不跨重启保留。
 
 <!-- gracker-diagram: ch11-01-37-pending-overlap -->
 ![多个 pending reason 的累计时长可以重叠](../../assets/diagrams/ch11/ch11-01-37-pending-overlap.png)
@@ -958,7 +962,7 @@ API 37 的 `JobScheduler.getPendingJobReasonStats(jobId)` 把每个 `PENDING_JOB
 
 ### 系统级后台限制
 
-Doze 与 bucket 主要决定任务何时运行、可以运行多久。后台执行、后台界面和 while-in-use（仅使用期间授权）权限规则还会判断当前操作能否开始。
+Doze 与 bucket 主要决定任务何时运行、可以运行多久；后台执行、后台界面和 while-in-use（仅使用期间授权）权限规则则是另一类判断：当前这个操作能否开始。下面我们按后台界面、后台位置和后台 Service 分别看。
 
 #### Background Activity Launch（后台 Activity 启动，BAL）
 
@@ -973,7 +977,7 @@ PendingIntent 与 IntentSender 的授权逐步改为 opt-in（显式选择启用
 | API 36+ | `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` 已弃用。发送方优先用 `MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE`；只有需要在不可见时转授启动资格，才考虑范围更宽的 `MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS` |
 | target 37+ | `IntentSender.sendIntent()` 也要求发送方在转授自己的 BAL 能力时显式 opt-in |
 
-授权链还必须包含一个原本就有后台启动资格的参与者，设置 mode 不会额外产生启动资格。排查 `IntentSender` 时先看调用入口：`Context.startIntentSender()` 从 Android 14 起就要核对发送方授权，不能套用 `sendIntent()` 的版本门槛。另一个容易漏掉的入口是 `bindService()`：Android 14 起，targetSdk 至少为 34 的可见 App 若要把自己的启动资格授予另一个后台 App 的被绑定服务，绑定时要传 `BIND_ALLOW_ACTIVITY_STARTS`。
+授权链还必须包含一个原本就有后台启动资格的参与者，设置 mode 不会额外产生启动资格。排查 `IntentSender` 时先看调用入口：`Context.startIntentSender()` 从 Android 14 起就要核对发送方授权，这条门槛和 `sendIntent()` 的分开记。另一个容易漏掉的入口是 `bindService()`：Android 14 起，targetSdk 至少为 34 的可见 App 若要把自己的启动资格授予另一个后台 App 的被绑定服务，绑定时要传 `BIND_ALLOW_ACTIVITY_STARTS`。
 
 <!-- gracker-diagram: ch11-01-38-bal-eligibility -->
 ![BAL opt-in 必须依附实际已有的资格](../../assets/diagrams/ch11/ch11-01-38-bal-eligibility.png)
@@ -987,7 +991,7 @@ PendingIntent 与 IntentSender 的授权逐步改为 opt-in（显式选择启用
 - Android 11+：从可见界面启动的 `location` FGS 属于 foreground location（前台定位），界面退到后台后仍可继续；App 已在后台才启动 FGS 时，没有 `ACCESS_BACKGROUND_LOCATION` 就拿不到位置。该权限也不免除后续版本的 FGS 后台启动限制。
 - Android 14、target 34+：创建 `location` FGS 时立即校验类型权限与 while-in-use 条件。App 已在后台且不满足例外时，可能抛 `SecurityException` 或 FGS 启动异常。
 
-地理围栏和 batched location（批量定位）可以减少 App 主动轮询，但绕不过权限和系统交付规则。
+地理围栏和 batched location（批量定位）可以减少 App 主动轮询；权限和系统交付规则仍然照常适用。
 
 <!-- gracker-diagram: ch11-01-39-location-gates -->
 ![定位权限与 FGS 启动资格是不同条件](../../assets/diagrams/ch11/ch11-01-39-location-gates.png)
@@ -996,9 +1000,9 @@ PendingIntent 与 IntentSender 的授权逐步改为 opt-in（显式选择启用
 
 #### 后台 Service 与 FGS
 
-Android 8.0 引入的后台 Service 限制默认适用于 targetSdk 26 及以上的 App，用户也可在设置里对旧应用启用大部分限制。App 退到后台后有一段宽限期。宽限期结束后，除非获得临时豁免，App 不能再新启普通后台 Service，系统也会停止它仍在运行的后台 Service。这组规则不限制其他组件通过 `bindService()` 绑定服务。可延迟的任务交给 JobScheduler 或 WorkManager。
+Android 8.0 引入的后台 Service 限制默认适用于 targetSdk 26 及以上的 App，用户也可在设置里对旧应用启用大部分限制。App 退到后台后有一段宽限期。宽限期结束后，App 要再新启普通后台 Service 就得有临时豁免；没有豁免，系统也会停止它仍在运行的后台 Service。这组规则不限制其他组件通过 `bindService()` 绑定服务。可延迟的任务交给 JobScheduler 或 WorkManager。
 
-用户知情、需要持续运行的工作可以用匹配类型的 FGS，但要先检查能否启动。Android 12 起，targetSdk 至少为 31 的 App 在后台启动 FGS 需要满足例外条件，否则会抛出 `ForegroundServiceStartNotAllowedException`。如果通过 `startForegroundService()` 启动另一个 App 的服务，这条限制要求双方的 targetSdk 都至少为 31。满足启动例外后，还得分别检查服务类型、while-in-use 权限和时长限制。
+用户知情、需要持续运行的工作可以用匹配类型的 FGS，动手前我们先检查能否启动。Android 12 起，targetSdk 至少为 31 的 App 在后台启动 FGS 需要满足例外条件，否则会抛出 `ForegroundServiceStartNotAllowedException`。如果通过 `startForegroundService()` 启动另一个 App 的服务，这条限制要求双方的 targetSdk 都至少为 31。满足启动例外后，我们还得分别检查服务类型、while-in-use 权限和时长限制。
 
 运行 FGS 并不会把 App 一直维持在 Active bucket。`AppStandbyController.reportEventLocked()` 有一个首次使用例外：App 尚在 Never bucket 时，`FOREGROUND_SERVICE_START` 事件会把它临时提升为 Active，其他 bucket 都不走这条提升路径。想拿 FGS 当 Doze、Job quota 或 while-in-use 权限的通用豁免是行不通的；Android 16 起与 FGS 并发的 Job 也受 runtime quota 约束。
 
@@ -1018,7 +1022,7 @@ Hibernation（应用休眠）处理长期未用 App；Archiving（应用归档�
 
 Android 15 提供 `PackageInstaller.requestArchive()`，调用者需要 `DELETE_PACKAGES` 或 `REQUEST_DELETE_PACKAGES` 中的一项权限。结果异步交给 `statusReceiver`；若收到 `STATUS_PENDING_USER_ACTION`，还要等系统要求的用户确认走完，调用返回只说明流程开始。是否自动选择长期未用 App、由哪个商店恢复、图标如何显示，取决于安装器和设备体验；Google Play 的 auto-archive（自动归档） 策略是个例，其他 Android 15 设备按各自的实现走。
 
-Hibernation 恢复后，App 应检查权限并重建必要任务。WorkManager 能帮助恢复一部分持久工作，依赖的 Alarm、通知和服务是否重新注册，还要业务自己验证。
+Hibernation 恢复后，App 应检查权限并重建必要任务。WorkManager 能帮助恢复一部分持久工作；依赖的 Alarm、通知和服务有没有重新注册，我们还要在业务侧自己验证。
 
 
 ### Battery Saver 与 Low Power Standby
@@ -1031,13 +1035,13 @@ Battery Saver 是系统级省电模式。`PowerManagerService` 发布 low-power�
 - 普通 App 要动态注册接收器才能收到 `ACTION_POWER_SAVE_MODE_CHANGED`（API 21）。固定 r1 的 `BatterySaverController` 还可以向配置指定的系统包单独发广播，普通 App 只在清单里声明接收器，收不到这条通知。
 - `getLocationPowerSaveMode()`（API 28）返回当前定位节电策略。省电模式关闭时返回 `LOCATION_MODE_NO_CHANGE`。开启后可以保持原样、只向前台 App 提供定位，或在设备不可交互时停用 GPS 或全部位置提供方。不可交互时降低定位请求频率的模式从 API 29 起提供。
 
-Battery Saver 并不会把所有 App 一律改成 Rare bucket。Job、Alarm、位置、网络、显示与性能策略会分别根据 low-power 状态调整，OEM 还能加入刷新率、性能上限或传感器策略。某项功能是否改变，应在目标 build（系统构建版本）上读取状态并测量。
+Battery Saver 并不会把所有 App 一律改成 Rare bucket。Job、Alarm、位置、网络、显示与性能策略会分别根据 low-power 状态调整，OEM 还能加入刷新率、性能上限或传感器策略。某项功能是否改变，我们应在目标 build（系统构建版本）上读取状态并测量。
 
 #### Low Power Standby 的直接限制
 
 Android 13 / API 33 公开 Low Power Standby（低功耗待机）状态。功能开关打开只是前提，限制此刻是否激活还要看另一组条件：固定 r1 的 `updateActiveLocked()` 还要求非交互、已过配置的 standby timeout，并检查维护窗口；`mActiveDuringMaintenance` 可改变维护期是否继续激活，调试强制状态另有分支。限制激活后，非豁免 App 的网络访问被禁用，WakeLock 被忽略，FGS 也不自动豁免。系统角色、ongoing call（进行中的通话）、临时 allowlist（允许列表）或设备 policy 可以提供例外（见 [固定 r1 控制器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/LowPowerStandbyController.java)）。
 
-App 可用 `isLowPowerStandbyEnabled()` 检查功能是否开启。普通 App 要动态注册接收器才能收到 `ACTION_LOW_POWER_STANDBY_ENABLED_CHANGED`；系统还会向持有 `MANAGE_LOW_POWER_STANDBY` 的包单独发送广播。收到的是开关变化，不能据此判定此刻已经断网。排查“FGS 明明活着却断网”时，我们先把 Low Power Standby 与 Doze、Data Saver 分开确认。
+App 可用 `isLowPowerStandbyEnabled()` 检查功能是否开启。普通 App 要动态注册接收器才能收到 `ACTION_LOW_POWER_STANDBY_ENABLED_CHANGED`；系统还会向持有 `MANAGE_LOW_POWER_STANDBY` 的包单独发送广播。收到的是开关变化；此刻是否已经断网，要按激活条件另行确认。排查“FGS 明明活着却断网”时，我们先把 Low Power Standby 与 Doze、Data Saver 分开确认。
 
 <!-- gracker-diagram: ch11-01-42-saver-vs-standby -->
 ![Battery Saver 全局策略与 LPS 激活条件分开看](../../assets/diagrams/ch11/ch11-01-42-saver-vs-standby.png)
@@ -1048,14 +1052,14 @@ App 可用 `isLowPowerStandbyEnabled()` 检查功能是否开启。普通 App �
 
 - Adaptive Battery 影响单个 App 的 bucket 分类，分类器可以使用预测或最近使用排序。
 - Routine Battery Saver（按日常规律触发的省电模式）是 Android 10 的可选 OEM 集成。OEM 通过 `config_batterySaverScheduleProvider` 指定预装 provider，并预授予 `POWER_SAVER` 签名或特权权限，由它提供启用提示。[官方集成说明](https://source.android.com/docs/core/power/routine-battery-saver) 要求只让一个 App 控制这组 API；多个控制者同时使用时，行为不受支持且没有定义。关闭阈值 `config_dynamicPowerSavingsDefaultDisableThreshold` 必须低于 100%，以便 provider 异常、持续请求开启省电模式时，系统仍能按电量关闭它。
-- Adaptive Charging（自适应充电）属于电池健康与充电管理，设备实现可能根据日程、温度和电池状态控制充电。它与 App Standby、Battery Saver 分属不同机制，每台设备的充电曲线由具体实现决定。 [Pixel 官方说明](https://support.google.com/pixelphone/answer/6090612?hl=en)给出了按充电习惯调整满充时机的设备示例；不要把该示例当作全部 Android 设备的统一实现。
+- Adaptive Charging（自适应充电）属于电池健康与充电管理，设备实现可能根据日程、温度和电池状态控制充电。它与 App Standby、Battery Saver 分属不同机制，每台设备的充电曲线由具体实现决定。 [Pixel 官方说明](https://support.google.com/pixelphone/answer/6090612?hl=en)给出了按充电习惯调整满充时机的设备示例；我们别把这个示例当作全部 Android 设备的统一实现。
 
-三项功能可能同时存在，观察入口分别是 bucket、low-power 状态，以及充电与 battery health（电池健康）服务。
+三项功能可能同时存在，我们观察时分别看 bucket、low-power 状态，以及充电与 battery health（电池健康）服务。
 
 
 #### Battery Saver 测试
 
-下面的命令先保存 `low_power` 原值，再模拟设备断开电源并开启 Battery Saver；结束后分别恢复设置项和 BatteryService 的模拟状态。
+我们用下面的命令先保存 `low_power` 原值，再模拟设备断开电源并开启 Battery Saver；结束后分别恢复设置项和 BatteryService 的模拟状态。
 
 ```bash
 low_power_before=$(adb shell settings get global low_power | tr -d '\r')
@@ -1081,7 +1085,7 @@ adb shell dumpsys power
 
 AOSP 允许厂商调整 bucket 分类和低功耗策略。ROM 还可能提供自启动、关联启动、后台活动、睡眠待机、冻结和用户白名单等设置，这些名称、默认值和行为会随品牌、机型、地区与系统版本改变。
 
-社区站点 Don't Kill My App 适合发现兼容性线索，属于稳定的 API 契约之外的参考。文档中出现“十分钟后冻结”“某品牌默认禁止全部自启动”或固定排行时，必须给出机型、build、地区、设置状态和复现记录；缺少这些条件的数字应该删掉。
+排查兼容性问题时，社区站点 Don't Kill My App 适合用来发现线索，它属于稳定的 API 契约之外的参考。文档中出现“十分钟后冻结”“某品牌默认禁止全部自启动”或固定排行时，必须给出机型、build、地区、设置状态和复现记录；缺少这些条件的数字应该删掉。
 
 #### 区分几种容易混淆的现象
 
@@ -1095,7 +1099,7 @@ AOSP 允许厂商调整 bucket 分类和低功耗策略。ROM 还可能提供自
 | Hibernation | 长期未用，权限和后台任务被重置 | unused-app（未使用应用）设置、权限、Job/Alarm 与 push 状态 |
 | Archiving | APK 被移除，用户数据保留 | Launcher/PackageInstaller 的 archive metadata（归档元数据）与 installer 状态 |
 
-只凭 Perfetto 里“线程没有 runnable slice（处于可运行状态的时间段）”证明不了 OEM 冻结：线程可能正在 epoll（I/O 事件等待机制）中等待，Job 也可能尚未分发。判断冻结需要 ROM 侧状态或 vendor 日志支撑。
+只凭 Perfetto 里“线程没有 runnable slice（处于可运行状态的时间段）”还证明不了 OEM 冻结：线程可能正在 epoll（I/O 事件等待机制）中等待，Job 也可能尚未分发。我们判断冻结时，要拿 ROM 侧状态或 vendor 日志来支撑。
 
 
 #### 兼容性测试方法
@@ -1114,7 +1118,7 @@ AOSP 允许厂商调整 bucket 分类和低功耗策略。ROM 还可能提供自
 
 删除系统包、禁用电源管理服务或要求所有用户打开“无限制”，都不适合作为产品修复：前两项会改变系统安全与兼容性，后一项会增加用户电量成本。
 
-### 统一诊断：按控制器收集证据
+### 统一诊断：按控制器取证
 
 同一个“后台任务没跑”的现象，可能出自下面任何一层。排查时我们先在表里找到对应的控制器，再到各自的调试入口去取证。
 
@@ -1128,7 +1132,7 @@ AOSP 允许厂商调整 bucket 分类和低功耗策略。ROM 还可能提供自
 | 后台界面为何被拒绝 | ActivityTaskManager BAL controller、`ActivityOptions` | ActivityTaskManager 日志、调用链与 opt-in mode |
 | 是否进入 kernel suspend | SystemSuspend、kernel PM（内核电源管理） | Perfetto/ftrace `power/suspend_resume`、wakeup sources、CPU idle |
 
-Perfetto 配置至少考虑 `sched/*`、`power/suspend_resume`、`power/cpu_idle`、`power/cpu_frequency`，再按问题加入 Binder、network 和 Framework `power`/`am` category（类别）。轨道名称和可用数据受 build 与厂商影响，`dumpsys` 快照与 trace 必须对应同一测试窗口。
+我们配 Perfetto 时至少考虑 `sched/*`、`power/suspend_resume`、`power/cpu_idle`、`power/cpu_frequency`，再按问题加入 Binder、network 和 Framework `power`/`am` category（类别）。轨道名称和可用数据受 build 与厂商影响，`dumpsys` 快照与 trace 必须对应同一测试窗口。
 
 ### 复核清单
 
@@ -1222,7 +1226,7 @@ PowerMonitor 可能返回直接测量的 rail measurement（直接测量值）�
 - [Background FGS start restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)
 - [用户在 Task Manager 停止 FGS 应用后的行为](https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping)
 - [Background location](https://developer.android.com/develop/sensors-and-location/location/background)
-- [Request location permissions：前台定位与后台定位的边界](https://developer.android.com/develop/sensors-and-location/location/permissions)
+- [Request location permissions：前台定位与后台定位的区分](https://developer.android.com/develop/sensors-and-location/location/permissions)
 - [Background execution limits](https://developer.android.com/about/versions/oreo/background)
 - [App hibernation](https://developer.android.com/topic/performance/app-hibernation)
 - [Android 15 App archiving](https://developer.android.com/about/versions/15/features#app-archiving)
