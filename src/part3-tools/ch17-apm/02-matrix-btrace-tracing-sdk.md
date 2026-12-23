@@ -2,7 +2,8 @@
 title: Matrix、btrace 与 Tracing SDK
 chapter: '17.2'
 section: '17.2'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-23T17:41:31+08:00'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-10-26'
 last_verified_against: Fixed Matrix v2.1.0 and btrace 2ae621f2 source; Android 17 r1 ART/Trace; actual AndroidX 1.3.0/2.0.0 and Matrix/Rhea AAR bytes; current official release notes and Maven metadata; AGP API and 16 KB guidance
@@ -380,7 +381,7 @@ Perfetto 会把 `Video#decodeFrame` 放在执行 `DecodeFrame()` 的 native 线�
 
 AndroidX 2.0.0 的新 `Tracer` API 与经典 `Trace.beginSection()` 是两条用途不同的接口面。经典 API 仍写系统 trace，也没有被弃用。
 
-新路径上，核心模块声明 `AbstractTraceDriver`、`AbstractTraceSink` 和 `Tracer`。固定 `tracing-wire:2.0.0` 提供 `androidx.tracing.wire.TraceDriver` / `TraceSink` 具体实现。driver 持有 tracer 并管理生命周期，sink 决定事件如何序列化和输出；这两组同名接口一组在核心抽象层、一组在 wire 实现层，读源码时要分开对号。筛选事件靠 category（要启用的一组 trace 事件），metadata 给事件附加键值信息，instant event 表示没有持续时间的瞬时点。counter、Perfetto flow 和 `traceCoroutine()` 也都在支持之列。
+新路径上，核心模块声明 `AbstractTraceDriver`、`AbstractTraceSink` 和 `Tracer`。固定 `tracing-wire:2.0.0` 提供 `androidx.tracing.wire.TraceDriver` / `TraceSink` 具体实现。driver 持有 tracer 并管理生命周期，sink 决定事件如何序列化和输出；这两组同名接口一组在核心抽象层、一组在 wire 实现层，读源码时要分开对号。应用可以按 category（事件类别）筛选进程内的 trace 事件。metadata 给事件附加键值信息，instant event 表示没有持续时间的瞬时点。counter、Perfetto flow 和 `traceCoroutine()` 也都在支持之列。
 
 Android Studio System Trace 目前不会直接采集这条进程内路径，Benchmark 1.5 线的 `PerfettoCapture` / `PerfettoTraceRule` 可以采集并在事后合并目标包的进程内 trace。本文固定的 2.0.0 用于机制复核。当前发布说明记录了 2.0.4 的 flush 竞态修复，以及 2.0.5 的 pool 管理竞态/潜在死锁修复，接入时应评估当前稳定线。仍要设计采集启动方式、文件生命周期、丢事件策略、体积与工具兼容性。
 
@@ -388,7 +389,7 @@ Android Studio System Trace 目前不会直接采集这条进程内路径，Benc
 
 ### 与线上指标建立同名索引
 
-线上的慢帧样本要对得上线下 trace，靠的是同一套阶段名。经典 `androidx.tracing` 不会把事件送到线上。2.0 进程内 API 也只负责本地记录，上传仍需应用自行设计。我们可以用一张受版本控制的阶段表，让 Perfetto slice、JankStats context 和 APM（应用性能监控）span 指向同一个业务语义。
+线上发现慢帧，线下复现时该搜哪个 slice？经典 `androidx.tracing` 不会把事件送到线上，2.0 进程内 API 也只负责本地记录，上传仍需应用自行设计。我们可以用一张纳入版本控制的映射表，按业务阶段把 Perfetto slice、JankStats 状态和 APM（Application Performance Monitoring，应用性能监控）里的 span 对应起来。
 
 | <span style="white-space:nowrap">业务阶段</span> | Perfetto slice | JankStats state | APM 事件 |
 |---|---|---|---|
@@ -398,7 +399,7 @@ Android Studio System Trace 目前不会直接采集这条进程内路径，Benc
 | <span style="white-space:nowrap">详情内容可见</span> | <code>Detail#<wbr>renderContent</code> | <code>phase=<wbr>content_<wbr>render</code> | <code>detail.<wbr>content_<wbr>render</code> |
 | <span style="white-space:nowrap">支付提交</span> | <code>Checkout#<wbr>submit</code> | <code>phase=<wbr>checkout_<wbr>submit</code> | <code>checkout.<wbr>submit</code> |
 
-映射表只保存稳定阶段。请求 ID、trace ID 等关联字段可进入受控的日志或 APM（Application Performance Monitoring，应用性能监控）字段，Perfetto slice 名称里只写阶段名。
+映射表只记录稳定的业务阶段。请求 ID、trace ID 等关联信息可以写入受控日志或 APM 字段，Perfetto slice 名称里只写阶段名。
 
 JankStats 的 `PerformanceMetricsState` 是状态，不是瞬时事件。进入阶段时写入，离开阶段时移除或替换；若忘记清理，后续帧会继续携带过期上下文。线上看到 `phase=first_feed_submit` 的慢帧后，我们可以在线下复现并搜索 `Home#submitFirstFeed`，再用主线程与帧时间线确认慢因。
 
@@ -414,7 +415,7 @@ JankStats 的 `PerformanceMetricsState` 是状态，不是瞬时事件。进入�
 1. **搜索精确名称**：确认目标 slice 是否出现，以及出现了几次。
 2. **确认轨道**：同步 slice 看所在的 thread track（每条线程的时间线轨道）；异步 span 看它连接的逻辑轨道和两端事件。
 3. **展开嵌套**：父 slice 的墙上时间只能说明范围，子 slice 才能继续分段归因。
-4. **对齐帧或启动窗口**：慢帧对齐 FrameTimeline（记录每帧生命周期的系统时间线），启动对齐进程创建、activity launch 和首帧。
+4. **对齐帧或启动窗口**：查慢帧时，在 FrameTimeline（系统帧时间线）上找到与业务 slice 重叠的帧，对照每帧的预期区间和实际区间。Perfetto 文档注明，FrameTimeline 从 Android 12 起可用，暂不支持 SurfaceView。查启动时，把 slice 与进程创建、activity launch 和首帧对齐。
 5. **查看线程状态**：Running 表示正在占用 CPU，Runnable 表示可运行但未获 CPU，Sleeping 常见于等待；再结合锁、Binder、I/O 和 wakeup（线程被唤醒）事件往下查。
 6. **检查 gap**：gap 是两个业务 slice 之间的空白，可能来自等待，也可能来自没打标记的代码，要先查清来源再下结论。
 
@@ -495,20 +496,20 @@ btrace 是字节跳动开源的跨平台 tracing 项目，Android 侧代码仍�
 
 当前开源 Android 实现离 Android 17 / API 37 兼容还有一段距离。我们把原因分成源码和产物两端来看：
 
-- btrace 写死了旧 C++ 符号 `_ZN3art12StackVisitor9WalkStackILNS0_16CountTransitionsE0EEEvb`，其中只有一个模板参数且枚举值为 0。按固定 Android 17 `stack.h` 的枚举声明，0 对应 `CountTransitions::kYes`，不是 `kNo`。Android 17 的 [`StackVisitor`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/stack.h) 已给 `WalkStack` 增加第二个模板参数。`android-17.0.0_r1` 显式实例化的新 mangled symbol（编译器编码后的符号名）与 btrace 写死的旧名称不同。若目标 ART 二进制没有兼容的旧符号，核心 `StackVisitor::init()` 会返回 false，后续方法采样失败。固定源码说明了符号和 ABI 风险。逐台的厂商 ART 符号表还要单独核对。
-- 上游只声明 Java 对象创建监控未适配 Android 15+；高版本风险还有同步抓栈、JNI、锁、GC（垃圾回收）、park/wait 等路径，它们都会 Hook 或解析 ART 私有实现，没有公开 SDK/NDK ABI（应用二进制接口）的稳定保证。
-- Android 子工程仍用 compileSdk 30、targetSdk 30、AGP（Android Gradle Plugin） 4.1.0、NDK `21.1.6352462`。这组版本只描述上游构建环境；API 37 上的行为要另行确认。
+- btrace 查找 `WalkStack` 时写死了 mangled symbol（编译器编码后的 C++ 符号名）`_ZN3art12StackVisitor9WalkStackILNS0_16CountTransitionsE0EEEvb`。这个名字只编码了一个模板实参，枚举值为 0。按 Android 17 `stack.h` 中 [`StackVisitor`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/stack.h) 的声明，0 对应 `CountTransitions::kYes`，不是 `kNo`。`android-17.0.0_r1` 显式实例化时还指定了第二个布尔模板实参，生成的符号名也就不同。若目标 ART 二进制没有兼容的旧符号，`StackVisitor::init()` 会返回 false，后续方法采样失败。源码能看出这处 ABI 风险，厂商 ART 是否保留旧符号还要逐台查符号表。
+- 上游 README 注明，采集需要 Android 8.0 及以上版本，32 位设备或应用采不到 trace，建议在 64 位设备上使用 64 位应用。Java 对象创建监控尚未适配 Android 15 及以上版本。同步抓栈、JNI、锁、等待 GC（garbage collection，垃圾回收）和 park/wait 等路径也要逐项验证。它们都会 Hook 或解析 ART 私有实现，没有公开 SDK/NDK ABI（应用二进制接口）的稳定保证。
+- 上游 Android 子工程使用的 AGP（Android Gradle Plugin，Android 构建插件）版本是 4.1.0，compileSdk 和 targetSdk 都是 30，NDK 版本是 `21.1.6352462`。这组版本只描述上游构建环境，API 37 上的行为要另行确认。
 - 静态检查实际 `3.0.1-alpha01` 和 `3.0.0` AAR 中 arm64-v8a、armeabi-v7a 的 `librheatrace.so`（ELF 共享库）及随包 `libc++_shared.so`，ELF `LOAD` segment（加载段）都是 `2**12`，即 4096 字节对齐。`npth_dl.c` 还用 `0xfff` / `0x1000` 计算 ELF section 的 `mmap`（内存映射）偏移。这些是 16 KB 兼容性整改项。静态检查只覆盖 ELF 文件本身，运行和最终 APK 的 ZIP 对齐都在它的范围之外。所有兼容模式下的加载结果，要留到目标设备上验证。
 
 在 Android 17 设备上，我们可能仍会得到一份只有系统轨道的 `.pb`，这样的文件只说明系统 trace 采到了，btrace 方法采样成不成功，要按下面的验收条件来判断。采用方需要维护 source fork（自有维护分支），修复 ART 符号、16 KB ELF 对齐和页大小假设，再把“采样记录数大于零、方法能正确符号化”设为自动验收条件。符号化就是把方法指针或地址还原成可读的方法名。团队没有维护私有 ART Hook 的能力时，可直接使用 Perfetto、`androidx.tracing`、Perfetto SDK、simpleperf 或 Android Studio Profiler。
 
-3.0 的接入侧没有 Gradle 插件或 Transform API 字节码任务，现代 AGP（Android Gradle Plugin，Android 构建插件）工程可以把它当普通 AAR 解析。这只排除了旧版编译期插桩 API 与构建链不兼容这一项风险。重建 fork 仍要升级上游 AGP/Gradle/NDK。最终 App 还要验证 manifest 合并、`libc++_shared.so` 冲突、ABI 筛选和 16 KB 打包结果。
+接入 btrace 3.0 时，现代 AGP 工程可以把它当普通 AAR 解析，无需引入 btrace 的 Gradle 插件或 Transform API 字节码任务。这只排除了旧版编译期插桩 API 与构建链不兼容这一项风险。重建 fork 仍要升级上游 AGP/Gradle/NDK。最终 App 还要验证 manifest 合并、`libc++_shared.so` 冲突、ABI 筛选和 16 KB 打包结果。
 
 ### 3.0 的运行时 Hook 与同步抓栈
 
 btrace 2.0 依靠 Gradle 插件和编译期字节码插桩记录方法进入与退出。3.0 删除了应用方法的编译期全量插桩，改为“运行时动态 Hook + 当前线程同步抓栈”。我们说的同步抓栈，指目标线程在经过 Hook 点时读取自己的调用栈：
 
-1. ShadowHook（用于替换 native 函数入口的 Hook 库）负责替换 native 函数入口，它和 JNI Hook 一起拦截一批高频或可能阻塞的 ART 路径，例如对象分配、JNI 调用、Monitor 对象锁、GC（garbage collection，垃圾回收）、`Object.wait()`、`Unsafe.park()`。
+1. ShadowHook（用于替换 native 函数入口的 Hook 库）和 JNI Hook 一起拦截高频或可能阻塞的 ART 路径，例如 JNI 调用、Monitor 对象锁、等待 GC、`Object.wait()`、`Unsafe.park()`。启用对象分配监控后，btrace 还会尝试拦截对象分配。
 2. Hook 点在目标线程上调用 ART 私有 `StackVisitor`，只保存 `ArtMethod*` 和时间、线程、rusage（线程资源使用计数）等轻量信息。
 3. 停止采集后，再对去重的方法指针批量符号化，转换成 Perfetto 的 stack/slice 数据。
 4. PC 端把应用样本追加到系统 trace，输出 `.pb`。
@@ -580,7 +581,7 @@ java -jar rhea-trace-processor-3.0.0.jar \
   sched
 ```
 
-`-r` 表示重启 App，`sched` 是传给系统 trace 脚本的 category（要启用的 trace 事件组），两者作用不同。源码在没有提供 category 时也会补 `sched`，但复现记录里显式写出更清楚。采集前我们先用 `--list` 查看设备支持的 category。要分析 Binder、磁盘或 CPU 频率，还要确认对应事件确已进入 trace。看到 `.pb` 文件存在，接着核对所需轨道是否齐全。
+`-r` 要求重启 App。在 `perfetto` 模式下，可以先用 `--list` 查看设备支持哪些 atrace category。这里的 `sched` 传给系统 trace 脚本，用来采集 CPU 调度事件。省略类别时，参数解析器会补上 `sched`。为了方便复现，我们在命令里显式指定了它。要分析 Binder、磁盘或 CPU 频率，打开 `.pb` 后还得检查对应轨道上有没有所需的事件。设备不支持 Perfetto 时，改用 `simple` 模式只能拿到应用样本。
 
 ### perfetto 与 simple 模式
 
@@ -626,7 +627,7 @@ README 还说 `simple` 模式能带系统 atrace，当前 `LiteCapture` 源码�
 3. 对照 CPU 轨道和 CPU frequency（运行频率）。多条后台线程同时 `Runnable` 时，主线程慢段可能来自 CPU 竞争。
 4. 再展开 btrace 重建的方法栈，看样本是否连续、是否出现 `[unknown]`，以及 buffer 是否覆盖。
 5. 若线程进入 `Sleeping` 或 `Uninterruptible Sleep`，继续找 Binder、futex（用户态锁的内核等待机制）、I/O、GC 或唤醒者；缺对应 category 时重新采集。
-6. 渲染问题继续对照 FrameTimeline（帧是否按期限完成的系统时间线）、Choreographer、RenderThread、SurfaceFlinger/GPU 轨道。GPU 何时完成，答案在这些系统轨道上，btrace 的 Java 栈只到方法层。
+6. 查渲染问题时，先在 FrameTimeline 上看这一帧有没有按时完成，再对照 Choreographer、RenderThread 和 SurfaceFlinger/GPU 轨道。btrace 的 Java 栈只到方法层，GPU 何时完成要看系统轨道。
 
 一段 30 ms 的“方法 slice”里，CPU 可能只执行了其中 4 ms，其余时间耗在 `Runnable`、sleep、Binder 或 I/O 里。我们的修复记录因此要分别写明 wall duration（现实经过时长）、on-CPU duration（真正占用 CPU 的时长）、线程状态和阻塞依据。
 
@@ -705,7 +706,7 @@ trace("Feed#bindViewHolder") {
 如果团队决定维护 btrace source fork（从官方源码派生的自有分支），至少要完成下面这些工作：
 
 1. 固定 `btrace@2ae621f2` 与 `platform/art@android-17.0.0_r1`，列出每个 `npth_dlsym`（btrace 自带的动态符号查找）、ShadowHook 和 JNI Hook 在 API 37 上要解析或代理的函数。
-2. 更新 `StackVisitor::WalkStack` 的函数类型与 mangled symbol（编译器编码后的 C++ 符号名），并在量产设备使用的 user/release 构建上验证。user/release 是关闭大部分调试能力的系统/App 构建，同名函数要在这样的构建上找。只在便于调试的 AOSP 构建里搜到，验证还没完成。
+2. 按目标 ART 的声明核对 `StackVisitor::WalkStack` 的函数类型，修正不匹配的地方，再更新 btrace 查找时用的 mangled symbol。只在调试用的 AOSP 构建里找到符号还不够。量产设备的 user 系统构建限制了调试权限，要在这样的设备上用关闭调试的 App release 包验证。
 3. 对 `StackVisitor` 构造、vptr（指向虚函数表的指针）替换和 2048-byte holder（为私有对象预留的内存）做 ABI、对齐、析构与 inlined frame（被编译器内联的方法帧）测试；私有类布局本身没有稳定承诺。
 4. 单独适配或关闭 Java object allocation listener（对象分配监听器）；“API 30+ 使用同一 listener vtable（虚函数表）”这条经验，到 API 37 要重新验证后再用。
 5. 用 NDK r28+ 重编 `librheatrace.so` 和 C++ runtime，移除 `npth_dl.c` 的 4 KB 常量，所有映射偏移都按 `getpagesize()` 或 `sysconf(_SC_PAGESIZE)` 返回的运行时 page size 计算。
@@ -771,8 +772,8 @@ AGP 8.0 删除了整个 `com.android.build.api.transform` 包。Matrix 2.1.0 的
 
 - `MatrixPlugin` 把 Gradle 中名为 `android` 的 extension（扩展配置对象）强制转换为旧的 `AppExtension`。
 - `MatrixTraceInjection.inject()` 先无条件调用 `injectTransparentTransform()`，注册旧 API 的 `MatrixTraceTransform`。之后才在 `afterEvaluate` 中按配置选择 task injection 或 transform injection。切换 task 模式不会免除这次旧 Transform 注册。
-- `MatrixTraceTransform` 继承已经删除的 `Transform`，并使用未承诺兼容性的 AGP 内部 pipeline 类型。
-- 源码中的 task injection（把自定义任务直接接到旧 variant/task 对象上）仍挂在旧的 variant（如 `debug`、`release`）/task 对象上，依赖 `BaseVariant`、`DexArchiveBuilderTask` 等旧 API，也没有改用 Android Components Instrumentation API。
+- `MatrixTraceTransform` 继承的 `Transform` 在 AGP 7.2 就已弃用。它还依赖 AGP 的内部类型 `TransformManager`，这个类没有跨版本兼容保证。
+- 插件按应用的构建变体选择注入方式。以没有配置 product flavor 的默认工程为例，`debug` 和 `release` 是两个不同的 variant。走 task injection 时，插件从 `BaseVariant` 取得变体名，用它查找对应的构建任务，再接入自定义任务。这条路径仍依赖 `DexArchiveBuilderTask` 等旧 API，没有改用 Android Components Instrumentation API。
 
 所以，切换到 task injection 仍不足以支持 AGP 8。官方仓库中也没有 `MatrixTraceClassVisitorFactory` 之类的迁移类。现代项目有三种可复核的选择，我们逐个看：
 
@@ -1088,4 +1089,5 @@ Perfetto 复现不到线上样本时，我们保留 Matrix 的 scene、构建 ID
 - [Android 17 common kernel `r39`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39)
 - [Android 17 GKI `android17-6.18-2026-06_r6`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6)
 - [Perfetto Android tracing quickstart](https://perfetto.dev/docs/quickstart/android-tracing)
+- [Perfetto：用 FrameTimeline 对照帧的预期与实际时间](https://perfetto.dev/docs/data-sources/frametimeline)
 - [Android 16 KB page-size 兼容指南](https://developer.android.com/guide/practices/page-sizes)
