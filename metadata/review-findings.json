@@ -29744,6 +29744,135 @@
       "summary": "重复 Bitmap 与 SQLite Lint 的旧检测方式缺少 Android 17 可用性边界",
       "type": "matrix-legacy-probes",
       "updated_at": "2026-12-23T18:42:58.753875+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/03-wakelock.md",
+      "close_note": "校正级别，区分保持亮屏与点亮屏幕，明确迁移、权限和不支持的组合。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "created_at": "2026-12-23T18:57:26.294593+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "details": "11.3.1 原表写 SCREEN_BRIGHT_WAKE_LOCK 在 API 13 废弃；SDK 快照与公开文档均指向 API 14。",
+      "id": "finding-11-3-screen-lock-lifecycle",
+      "log_path": "logs/audit/2026-12-23-20261223-183557-idle-audit-9e5b2afc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/PowerManager#SCREEN_BRIGHT_WAKE_LOCK"
+      ],
+      "status": "fixed",
+      "summary": "屏幕锁的废弃级别及亮屏迁移条件不准确",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-23T18:57:26.363926+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/03-wakelock.md",
+      "close_note": "标明传感器类型与 FIFO 行为，补齐 UIDT、FGS、WorkInfo 的版本前提及 FCM 预览回退路径。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "created_at": "2026-12-23T18:57:26.432233+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "details": "11.3.2、11.3.6–7、11.3.11 未限定批处理能否唤醒处理器、UIDT 最低版本、Worker 停止原因库版本及部分交付路径。",
+      "id": "finding-11-3-delegated-work-scope",
+      "log_path": "logs/audit/2026-12-23-20261223-183557-idle-audit-9e5b2afc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/background-work/background-tasks/awake/wakelock/identify-wls#sensor",
+        "https://developer.android.com/develop/background-work/background-tasks/uidt",
+        "https://developer.android.com/about/versions/16/behavior-changes-all#job-quota-opt",
+        "https://firebase.google.com/docs/cloud-messaging/send/v2-api"
+      ],
+      "status": "fixed",
+      "summary": "传感器批处理与唤醒型事件代持混淆，系统代持条目缺少适用条件",
+      "type": "api-applicability",
+      "updated_at": "2026-12-23T18:57:26.500618+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/03-wakelock.md",
+      "close_note": "区分首次申请、最终释放及已存在 token，说明 Notifier 的异步回调、首次禁用无通知与 DISABLED 入口。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "created_at": "2026-12-23T18:57:26.568390+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "details": "11.3.3–4 调用链未区分记录新建与复用，逻辑通知被描述为只影响服务端，超时后仍可能失去执行机会。",
+      "id": "finding-11-3-wakelock-observation",
+      "log_path": "logs/audit/2026-12-23-20261223-183557-idle-audit-9e5b2afc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/core/java/android/os/PowerManager.java",
+        "frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java",
+        "frameworks/base/services/core/java/com/android/server/power/Notifier.java"
+      ],
+      "status": "fixed",
+      "summary": "锁记录创建、逻辑启停和客户端回调边界混淆",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-23T18:57:26.637589+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/03-wakelock.md",
+      "close_note": "按 cnt == count 与 inpr == 0 解释检查，保留 I/O 错误与后续挂起失败的边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "created_at": "2026-12-23T18:57:26.710161+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "details": "11.3.4 把期间的新事件排为最常见原因，源码只支持检查条件，不支持失败率排序。",
+      "id": "finding-11-3-wakeup-count-check",
+      "log_path": "logs/audit/2026-12-23-20261223-183557-idle-audit-9e5b2afc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "system/hardware/interfaces/suspend/aidl/default/SystemSuspend.cpp",
+        "drivers/base/power/wakeup.c"
+      ],
+      "status": "fixed",
+      "summary": "wakeup_count 写回失败原因缺少频率证据",
+      "type": "unsupported-claim",
+      "updated_at": "2026-12-23T18:57:26.782984+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/03-wakelock.md",
+      "close_note": "对照 API 声明和服务分支，分开说明 listener、API 37 idle 重载和 PendingIntent。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "created_at": "2026-12-23T18:57:26.853843+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "details": "11.3.7 未区分 Android 12、13 的 targetSdk 条件与 Android 14 起 listener 例外，也未限定图注版本。",
+      "id": "finding-11-3-exact-listener-scope",
+      "log_path": "logs/audit/2026-12-23-20261223-183557-idle-audit-9e5b2afc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/AlarmManager",
+        "frameworks/base/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java"
+      ],
+      "status": "fixed",
+      "summary": "精确闹钟 listener 权限例外缺少旧系统和生命周期限制",
+      "type": "api-applicability",
+      "updated_at": "2026-12-23T18:57:26.927490+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/03-wakelock.md",
+      "close_note": "按 owner 与 WorkSource 区分归因，补充重叠示例及在测试机启停 full-history 的方法。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "created_at": "2026-12-23T18:57:26.997539+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261223-183557-idle-audit-9e5b2afc",
+      "details": "11.3.8 未区分 PMS 当前记录、partial 嵌套边界及详细历史事件。",
+      "id": "finding-11-3-batterystats-history",
+      "log_path": "logs/audit/2026-12-23-20261223-183557-idle-audit-9e5b2afc-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "frameworks/base/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java",
+        "frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java",
+        "system/hardware/interfaces/suspend/aidl/default/SuspendControlService.cpp"
+      ],
+      "status": "fixed",
+      "summary": "普通 BatteryStats 历史被当作逐把锁的完整归因时间线",
+      "type": "diagnostic-scope",
+      "updated_at": "2026-12-23T18:57:27.072582+08:00"
     }
   ],
   "schema_version": 1
