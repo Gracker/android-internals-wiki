@@ -88,7 +88,7 @@ related_chapters:
 
 软件方面还有几条约束：
 
-- 官方文档在操作系统一节列出通用的 Linux 和 glibc 要求，在安装依赖一节又明确要求构建 Android 11 及以上版本使用 Ubuntu 18.04 或更新版本。换用其他发行版，不能只凭 glibc 版本判断构建环境是否可用。
+- 官方文档在操作系统一节列出通用的 Linux 和 glibc 要求，在安装依赖一节又明确要求构建 Android 11 及以上版本使用 Ubuntu 18.04 或更新版本。所以换用其他发行版时，glibc 版本只是判断条件之一，构建环境是否可用还要看安装依赖一节的要求。
 - AOSP 从 2021 年 6 月 22 日起不再支持 macOS 平台构建。
 - 最新 release checkout 已携带 OpenJDK、Make 和 Python 3 预编译版本，直接使用即可。
 - Cuttlefish 还依赖 KVM（Kernel-based Virtual Machine，Linux 内核虚拟机）。云主机和虚拟机要先确认嵌套虚拟化可用，并检查 `/dev/kvm` 权限。
@@ -103,12 +103,12 @@ sudo apt-get install git-core gnupg flex bison build-essential \
   xsltproc unzip fontconfig repo
 ```
 
-安装后运行 `repo version`，先看 `repo launcher version` 是否至少为 2.4。Repo launcher 是初始化工作区并下载完整 Repo 客户端的启动脚本。在新工作区执行 `repo init` 之前，看到 `<repo not installed>` 也可能只是完整客户端还没下载。初始化成功后，在该目录再运行一次 `repo version`，分别记录客户端、launcher 和 Python 的版本。
+安装后运行 `repo version`，先看 `repo launcher version` 是否至少为 2.4。Repo launcher 是初始化工作区并下载完整 Repo 客户端的启动脚本。在新工作区执行 `repo init` 之前，看到 `<repo not installed>` 也可能只是完整客户端还没下载。初始化成功后，我们在该目录再运行一次 `repo version`，分别记录客户端、launcher 和 Python 的版本。
 
 
 ## 固定 Android 17 源码
 
-日常构建和贡献代码时，官方推荐 Repo 使用清单分支 `android-latest-release`。看它的 `default.xml` 就能知道各项目默认跟踪哪个公开发布分支：2026-10-26 读到的默认 revision 是 `android17-release`，到 2026-12-23 已变为 `android17-qpr2-release`。要复现 Android 17 r1，我们直接指定平台 tag。
+拿源码有两条路：跟进最新代码，或者复现一个固定版本。日常构建和贡献代码时，官方推荐 Repo 使用清单分支 `android-latest-release`；看它的 `default.xml` 就能知道各项目默认跟踪哪个公开发布分支：2026-10-26 读到的默认 revision 是 `android17-release`，到 2026-12-23 已变为 `android17-qpr2-release`。所以要复现 Android 17 r1，我们直接指定平台 tag。
 
 下面的命令创建固定在 `android-17.0.0_r1` 的平台 checkout：
 
@@ -131,16 +131,16 @@ git -C build/make rev-parse HEAD
 git -C build/make describe --tags --always
 ```
 
-r1 把 `platform/build` 检出到 `build/make`，再把其中的 `envsetup.sh` 链接到 `build/envsetup.sh`。`build/` 下还有 `build/soong` 等独立仓库。核对时，在 `pinned-manifest.xml` 里找到 `name="platform/build"`，把它的 `revision` 和 `rev-parse HEAD` 输出的完整提交号比较。`describe` 给出的标签描述或短提交号只方便人读。
+r1 把 `platform/build` 检出到 `build/make`，再把其中的 `envsetup.sh` 链接到 `build/envsetup.sh`。`build/` 下还有 `build/soong` 等独立仓库。核对时，我们在 `pinned-manifest.xml` 里找到 `name="platform/build"`，把它的 `revision` 和 `rev-parse HEAD` 输出的完整提交号比较。`describe` 给出的标签描述或短提交号只方便人读。
 
 `repo manifest -r` 记录各项目的 `HEAD`，不打包 Git 对象。比如我们在本地做了一次 cherry-pick，清单会记下新的提交号，另一台机器却可能从远端取不到这个提交。要按原提交号复现，得保留能取到该提交的仓库，或另存包含它和所需历史的 Git bundle。`repo status` 只列状态，未提交的修改要保存补丁，未跟踪的构建输入和外部二进制文件要另行归档，预编译依赖和工具还要记录摘要。
 
 
 ## Soong、Kati 与 Ninja 的职责
 
-AOSP 平台用 Soong 做构建：Soong 读取 `Android.bp`，Kati 处理仍留存的 `Android.mk`，两者生成构建图，Ninja 负责执行图里的具体命令。日常入口是构建环境提供的 `m`，直接调用 Ninja 的场合很少。
+构建报错时，我们得先知道错误出在哪一层。AOSP 平台用 Soong 做构建：Soong 读取 `Android.bp`，Kati 处理仍留存的 `Android.mk`，两者生成构建图，Ninja 负责执行图里的具体命令。日常入口是构建环境提供的 `m`，直接调用 Ninja 的场合很少。
 
-构建出错时，三层的故障表现各有位置：
+三层的故障表现各有位置：
 
 - `Android.bp` 属性、模块名或可见性错误发生在 Soong 解析阶段。
 - 遗留 `Android.mk` 的转换问题会出现在 Kati 阶段。
@@ -154,14 +154,14 @@ m nothing
 
 `m nothing` 只解析并验证构建结构。通过后仍要编译受影响的模块，才能发现执行代码生成、类型检查和链接时的错误。
 
-Android 17 的平台构建还会限制 action 写源码树。生成代码、缓存和中间产物应写到构建输出目录；出现只读错误时先修复生成路径和依赖声明，默认保持源码只读保护开启。
+平台构建还会限制 action 写源码树。生成代码、缓存和中间产物应写到构建输出目录；出现只读错误时，我们先修复生成路径和依赖声明，默认保持源码只读保护开启。
 
 平台构建文档把 `Android.bp` 描述为语法接近 Bazel BUILD 文件。平台的常规构建入口仍是 Soong；Android Common Kernel 走的是 Kleaf（基于 Bazel 的 Android 内核构建规则）。在平台树里看到 Bazel 文件时，构建命令仍按平台这一套来用。
 
 <!-- gracker-diagram: ch18-02-04-build-roles -->
 ![Soong 与 Kati 生成图，Ninja 执行](../../assets/diagrams/ch18/ch18-02-04-build-roles.png)
 
-图：Soong 与 Kati 负责各自规则，平台入口组合依赖图，再由 Ninja 执行具体 action。 m nothing 只验证结构，不替代编译和链接；Android 17 的生成产物应写构建输出目录。
+图：Soong 与 Kati 负责各自规则，平台入口组合依赖图，再由 Ninja 执行具体 action。 m nothing 只验证结构，不替代编译和链接；生成产物应写到构建输出目录。
 
 ## lunch 的产品、发布配置与构建变体
 
@@ -187,9 +187,11 @@ m
 
 `envsetup.sh` 会把 `lunch`、`m` 等命令加载到当前 shell，所以每个新 shell 都要重新执行一次。`m` 在未指定 `-j` 时会自行选择并发度；先采用默认值，等主机上有了实测数据再调 `-jN`。
 
-固定 tag 中产品与 release config 以 checkout 定义为准。r1 的无参数 `lunch` 会报 `No target specified`，交互菜单已移除；用 `lunch --help` 查看语法，并按提示使用 `list_products`、`list_releases`、`list_variants` 查候选。省略 release/variant 时，r1 默认 `trunk_staging`/`eng`；我们的实验显式指定 `aosp_current`/`userdebug`，帮助文本里的默认值只当参考，是否适合当前产品要看它所在的 checkout。固定 r1 的 release map 将 `aosp_current` 解析到 `cp2a`，移动分支上可能不同。
+固定 tag 中产品与 release config 以 checkout 定义为准。r1 的无参数 `lunch` 会报 `No target specified`，交互菜单已移除；用 `lunch --help` 查看语法，并按提示使用 `list_products`、`list_releases`、`list_variants` 查候选。
 
-配好之后核对实际 `TARGET_PRODUCT`、`TARGET_RELEASE`、`TARGET_BUILD_VARIANT`、`BUILD_ID` 与 `OUT_DIR`：r1 的 lunch 在 `_lunch_meat` 之后还会执行保存 leftovers 的步骤，后者的状态可能覆盖前者的失败码，外层退出码为 0 只说明整条命令跑完，错误输出和最终变量要单独看。
+省略 release/variant 时，r1 默认 `trunk_staging`/`eng`；我们的实验显式指定 `aosp_current`/`userdebug`。帮助文本里的默认值只当参考，是否适合当前产品要看它所在的 checkout；固定 r1 的 release map 将 `aosp_current` 解析到 `cp2a`，移动分支上可能不同。
+
+配好之后核对实际 `TARGET_PRODUCT`、`TARGET_RELEASE`、`TARGET_BUILD_VARIANT`、`BUILD_ID` 与 `OUT_DIR`。r1 的 lunch 在 `_lunch_meat` 之后还会执行保存 leftovers 的步骤，后者的状态可能覆盖前者的失败码，所以外层退出码为 0 只说明整条命令跑完，错误输出和最终变量要单独看。
 
 ### 三种 build variant 怎么选
 
@@ -204,7 +206,7 @@ m
 
 ## 模块编译与产物归属
 
-`m` 会构建当前 lunch target。小改动可以编译模块名：
+`m` 会构建当前 lunch target；改动只涉及某个模块时，我们可以直接编译模块名：
 
 ```bash
 m services
@@ -247,7 +249,7 @@ ls -l /dev/kvm
 
 ARM64 Linux 主机可以运行匹配架构的 Cuttlefish 预编译镜像；平台源码构建文档对编译主机的要求仍是 x86_64。在这类主机上，“运行预编译虚拟设备”和“本地编译完整 AOSP”要分开记录。
 
-首次配置主机时，按官方指南安装 `cuttlefish-base`、`cuttlefish-user` 等 Debian 包，把用户加入 `kvm`、`cvdnetwork`、`render` 组，再重启主机，让组权限、内核模块和 udev 规则生效。只解压 host package 不能替代这些步骤，主机驱动、KVM、依赖和网络仍要逐项确认。
+首次配置主机时，按官方指南安装 `cuttlefish-base`、`cuttlefish-user` 等 Debian 包，把用户加入 `kvm`、`cvdnetwork`、`render` 组，再重启主机，让组权限、内核模块和 udev 规则生效。只解压 host package 的话，这些步骤仍然要做，主机驱动、KVM、依赖和网络也要逐项确认。
 
 从 Android CI 下载与架构匹配的设备镜像和 `cvd-host_package.tar.gz`，两者必须来自同一 build。把镜像 ZIP 和主机包解压到同一目录，在这个目录里启动 Cuttlefish，再用包内的 ADB（Android Debug Bridge，主机与设备通信工具）检查设备：
 
@@ -284,18 +286,18 @@ adb shell stop && \
   adb shell start
 ```
 
-如果同步失败，`&&` 后面的 `adb shell start` 不会执行。先查清哪些文件已写入，恢复到一致的版本后再启动服务。`adb sync` 的参数位置要填分区名，不能填主机模块名 `framework`。产物装在 `vendor`、`system_ext` 还是 `product`，先查安装路径再选分区。
+如果同步失败，`&&` 后面的 `adb shell start` 不会执行。我们先查清哪些文件已写入，恢复到一致的版本后再启动服务。`adb sync` 的参数位置要填分区名，`framework` 这样的主机模块名和分区名是两回事。产物装在 `vendor`、`system_ext` 还是 `product`，先查安装路径再选分区。
 
 如果改的是可更新的 APEX，`/data/apex` 里的更新可能覆盖系统预装版本。核对签名和版本后，通常用 `adb install <apex>` 做 staged 安装，重启后检查 `/apex/<apex_name>` 对应的活动版本。只有 `apex_manifest.json` 中的 `supportsRebootlessUpdate` 为 `true`，且没有进程在使用当前版本时，才考虑用 `--force-non-staged` 免重启更新。旧设备上的 flattened APEX 只能随常规 OTA 更新，这种形式从 Android 15 起已弃用。
 
 改动 boot image、内核或 early-boot 代码时，要匹配整套镜像并完整重启。
 
-固定 r1 的无参数 `stop`/`start` 经 `ctl.stop`/`ctl.start` 控制默认服务组，包含 netd、SurfaceFlinger、audioserver、zygote，双架构时还可能包含 zygote_secondary；zygote 之外，这些 native 服务同样会被重启。它中断的是网络、显示、音频和应用状态；bootloader、kernel、init 与 early-boot 路径在这轮重启里保持原样。所以系统启动时延必须用完整重启测；服务重新注册之后，采样前还要另等明确的 ready 条件，确认业务就绪。
+固定 r1 的无参数 `stop`/`start` 经 `ctl.stop`/`ctl.start` 控制默认服务组，包含 netd、SurfaceFlinger、audioserver、zygote，双架构时还可能包含 zygote_secondary；zygote 之外，这些 native 服务同样会被重启。它中断的是网络、显示、音频和应用状态；bootloader、kernel、init 与 early-boot 路径则在这轮重启里保持原样。所以系统启动时延必须用完整重启测；服务重新注册之后，采样前我们还要另等明确的 ready 条件，确认业务就绪。
 
-Native 服务能否单独重启，要核对 init 配置、依赖和 onrestart 动作。r1 的 surfaceflinger.rc 含 `onrestart restart --only-if-running zygote`，因此重启 SurfaceFlinger 还可能连带重启原本运行中的 zygote。自动化要等进程、服务、窗口与业务 ready 状态重新确认后再采样——显示服务恢复时，原测试状态可能已经被这轮重启改掉。
+Native 服务能否单独重启，要核对 init 配置、依赖和 onrestart 动作。r1 的 surfaceflinger.rc 含 `onrestart restart --only-if-running zygote`，因此重启 SurfaceFlinger 还可能连带重启原本运行中的 zygote。所以做自动化采样时，我们要等进程、服务、窗口与业务 ready 状态重新确认后再采样——显示服务恢复时，原测试状态可能已经被这轮重启改掉。
 
 <!-- gracker-diagram: ch18-02-09-sync-activation -->
-![编译、同步、激活与就绪的不同边界](../../assets/diagrams/ch18/ch18-02-09-sync-activation.png)
+![编译、同步、激活与就绪各自的条件](../../assets/diagrams/ch18/ch18-02-09-sync-activation.png)
 
 图：构建成功后选择正确分区或 APEX 安装路径，再按组件条件重启并等待就绪。 stop/start 还涉及 native 服务；SurfaceFlinger 的 onrestart 可联动 zygote，完整开机要单独安排。
 
@@ -316,13 +318,13 @@ atest FrameworksServicesTests
 `atest` 是 AOSP 的定向测试入口，会按测试配置选择 host/device、构建和运行步骤；纯 host 测试不需要设备安装。模块名要从目标目录的 `Android.bp` 或 `TEST_MAPPING`（声明目录相关测试的文件）确认；跑通了大型聚合测试，改动附近的单元测试仍然要补上。
 
 
-## 调试信息：优先低扰动证据
+## 调试信息：优先低扰动手段
 
 ### 日志与 Trace
 
 在高频路径上加 Log 会改变锁竞争、调度和 I/O；Choreographer、Binder（Android 进程间调用机制）、SurfaceFlinger 这些路径尤其敏感。我们通常用临时日志确认控制流，进入测量阶段就把它移除，或改成受控的 trace 点。
 
-动态日志级别要求目标代码读取相应属性且策略允许。`log.tag.Choreographer` 影响的是遵循该 log-tag 机制的调用，编译期固定的 DEBUG 常量或其他诊断开关不因此启用；属性可能被缓存，修改后是否立即生效要看消费者读取时机。日志、trace 与额外抓栈分别记录开销，时间戳对齐到明确时钟域后才做关联。
+动态日志级别要求目标代码读取相应属性且策略允许。`log.tag.Choreographer` 影响的是遵循该 log-tag 机制的调用，编译期固定的 DEBUG 常量或其他诊断开关不因此启用；属性可能被缓存，修改后是否立即生效，要看消费者什么时候读取。日志、trace 与额外抓栈的开销分别记录，时间戳对齐到明确时钟域之后再做关联。
 
 
 ### System properties
@@ -341,7 +343,7 @@ atest FrameworksServicesTests
 
 r1 的 `android.os.SystemProperties` 不在普通应用的公开 SDK 里。平台代码直接用这个类时，范围限于本地属性。比如 `system` 和 `vendor` 要共享一个属性，或两个可独立更新的 Mainline 模块都要访问它，就必须把它定义为稳定的 Sysprop API，通过生成的接口读写。
 
-读一个现有属性之前，先找到它的定义和消费者；`getprop` 里有值，只说明属性当前存在，目标代码是否会在运行时重新读取，要看代码本身。
+读一个现有属性之前，我们先找到它的定义和消费者；`getprop` 里有值，只说明属性当前存在，目标代码是否会在运行时重新读取，要看代码本身。
 
 
 ### dumpsys
@@ -374,9 +376,9 @@ adb root
 adb remount
 ```
 
-是否直接 remount 或使用 OverlayFS，取决于文件系统类型、剩余空间和设备支持。OverlayFS 保留只读 lower，把修改写到可写 upper。重启后 upper 可能继续遮住原文件，也可能因存储错误被忽略或丢弃。尤其是用 bootloader fastboot 单刷分区时，系统可能没检测到这次刷写。重启后再核对挂载状态和目标文件的哈希，别只看刷写结果。
+是否直接 remount 或使用 OverlayFS，取决于文件系统类型、剩余空间和设备支持。OverlayFS 保留只读 lower，把修改写到可写 upper。重启后 upper 可能继续遮住原文件，也可能因存储错误被忽略或丢弃。尤其是用 bootloader fastboot 单刷分区时，系统可能没检测到这次刷写。重启后我们再核对挂载状态和目标文件的哈希，别只看刷写结果。
 
-覆盖层还可能占用 OTA 所需的资源，让更新引擎无法运行。动态分区扩容失败时，也要检查 `scratch` 分区是否占用了所需空间。`adb enable-verity` 会清理 OverlayFS 覆盖层，需要保留的调试修改先另行保存。第一阶段的 init（first stage init）和 ramdisk 无法靠这层覆盖来替换。
+覆盖层还可能占用 OTA 所需的资源，更新引擎因此跑不起来。动态分区扩容失败时，也要检查 `scratch` 分区是否占用了所需空间。`adb enable-verity` 会清理 OverlayFS 覆盖层，需要保留的调试修改先另行保存。至于第一阶段的 init（first stage init）和 ramdisk，这层覆盖管不到它们。
 
 单文件 push 的风险高于分区同步：类路径里可能还留着 dexpreopt（构建期 DEX 预编译）产物、架构变体、映射表或关联 APEX。稳妥的做法是先确认 Soong 的安装路径，用对应分区的 `adb sync`，再按组件的激活条件执行重启。
 
@@ -399,14 +401,14 @@ AOSP 可直接面向 Cuttlefish 构建；物理设备还需要与产品、系统
 
 **解锁会清除设备上的全部用户数据，包括应用私有数据和照片。`fastboot flashall -w` 也会请求清除用户数据。** 先备份并移除个人数据和生产凭据，记下匹配的 factory image（官方出厂镜像），准备好官方恢复路径。
 
-在选好目标产品的构建 shell 中，先让设备进入 Fastboot 模式。等设备切换完成，再核对序列号：
+我们在选好目标产品的构建 shell 中，先让设备进入 Fastboot 模式。等设备切换完成，再核对序列号：
 
 ```bash
 adb reboot bootloader
 fastboot devices
 ```
 
-如果 bootloader 仍锁定，执行 `fastboot flashing unlock` 并在设备端确认。已解锁的设备跳过这一步。刷写前确认设备仍在 Fastboot 模式，必要时重新进入。再次用 `fastboot devices` 核对目标，确认 `$ANDROID_PRODUCT_OUT` 指向匹配的产品输出后，再执行 `fastboot flashall -w`。实际擦除或格式化哪些分区，取决于 fastboot 和设备实现。
+如果 bootloader 仍锁定，执行 `fastboot flashing unlock` 并在设备端确认。已解锁的设备跳过这一步。刷写前确认设备仍在 Fastboot 模式，必要时重新进入。我们再次用 `fastboot devices` 核对目标，确认 `$ANDROID_PRODUCT_OUT` 指向匹配的产品输出后，再执行 `fastboot flashall -w`。实际擦除或格式化哪些分区，取决于 fastboot 和设备实现。
 
 ## 修改 Android 17 内核时使用独立构建
 
@@ -444,7 +446,7 @@ Cuttlefish 可以用 `cvd create` 指定 kernel 和 initramfs（启动早期的�
 | <span style="white-space:nowrap">内核</span> | `uname -a`、GKI tag、vendor modules、启动参数 |
 | <span style="white-space:nowrap">测试</span> | 用例 revision、数据集、轮次、温度与电源条件 |
 
-`userdebug`、Cuttlefish、remount、附加 Log、关闭 verity 都会改变环境。把这些信息留在报告里，其他人才能判断结果适合功能验证、方向判断，还是量产性能结论。
+`userdebug`、Cuttlefish、remount、附加 Log、关闭 verity 都会改变环境。我们把这些信息留在报告里，其他人才能判断结果适合功能验证、方向判断，还是量产性能结论。
 
 
 ## 常见故障判断
