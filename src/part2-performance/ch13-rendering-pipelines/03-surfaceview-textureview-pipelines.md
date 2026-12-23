@@ -196,7 +196,7 @@ consolidated_from:
 
 视频还在播，控制条却卡住了。为什么同一页面上的两块内容可以各走各的节奏？先看视频像素最后写进了哪个 buffer。SurfaceView 的内容有独立的 Surface 和 SurfaceFlinger（SF）图层；TextureView 的输入由宿主窗口的 HWUI 取出，再由 GPU 采样，和控制条一起画进窗口 buffer。前者要对齐内容和宿主几何，后者要看输入能否赶上宿主绘制。
 
-> 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。SurfaceView 从 API 1 起可用，SurfaceTexture 从 API 11 起可用，TextureView 和 `Surface(SurfaceTexture)` 则从 API 14 起可用。下文的 BLAST 和 HWUI 实现以 Android 17 为准。
+> 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。SurfaceView 从 API 1 起可用，SurfaceTexture 从 API 11 起可用，TextureView 和 `Surface(SurfaceTexture)` 则从 API 14 起可用。
 
 ## SurfaceView 的独立 Layer 与同步
 
@@ -251,7 +251,7 @@ ViewRootImpl bounds layer
 <!-- gracker-diagram: ed13-03-sv-hierarchy-and-background -->
 ![SurfaceView 的内容与背景是 container 下不同 child](../../assets/diagrams/ch13/ed13-03-sv-hierarchy-and-background.png)
 
-图：实线表示父子关系，虚线表示背景层的显隐条件。即使 `mBackgroundControl` 已经显示，也不能据此判断 `mBlastSurfaceControl` 有没有收到首帧，或该帧是否已显示。
+图：实线表示父子关系，虚线表示背景层的显隐条件。即使 `mBackgroundControl` 已经显示，`mBlastSurfaceControl` 有没有收到首帧、该帧是否已显示，仍要另行确认。
 
 Java `SurfaceView` 位于应用进程，但 buffer 填充者不一定也在该进程：应用内游戏线程可以直接使用 `Surface`，MediaCodec、Camera 或嵌入式层级也可能由系统服务和厂商组件参与生产。确认 Producer 身份时，我们沿目标 BufferQueue 的 connect、dequeue（取出）、queue（放回待消费队列）、fence 和 layer id 回溯；拿常见进程名当依据，只是猜测。
 
@@ -266,17 +266,17 @@ SurfaceView 默认采用 Z-below，即内容层位于宿主窗口下方。宿主
 
 “挖洞”做的事只有一件：在宿主 buffer 的对应区域保留透明度。视频像素留在自己的内容层里，剩下的交给 SurfaceFlinger 按 layer 层级合成宿主与 SurfaceView 内容；宿主这边既没有多出一个黑色 View，也没有发生一次像素复制。
 
-`mDrawFinished` 不是每帧重置的标志。Android 17 r1 的 `handleSyncBufferCallback()` 还会等同步事务，`handleSyncNoBuffer()` 则没有这一步。排查首帧黑屏时，不能只看这个布尔值。我们依次检查 Producer 连接、首次 queue、BLAST 的 buffer transaction、SF 是否 latch（选中这块 buffer）、读前的 acquire fence、图层可见性和目标 Display 的 present。
+`mDrawFinished` 不按帧重置。当前 r1 的 `handleSyncBufferCallback()` 还会等同步事务，`handleSyncNoBuffer()` 则没有这一步。排查首帧黑屏时，这个布尔值只能当线索，我们依次检查 Producer 连接、首次 queue、BLAST 的 buffer transaction、SF 是否 latch（选中这块 buffer）、读前的 acquire fence、图层可见性和目标 Display 的 present。
 
 Z-above 时，内容位于宿主之上，不用挖洞，普通 View 也盖不到它上面。API 36 起可用 [`setCompositionOrder(int)`](https://developer.android.com/reference/android/view/SurfaceView#setCompositionOrder(int)) 控制层级：负数在宿主下方，非负数在上方。同级 SurfaceView 中数值越大越靠上，相同值的相对顺序未定义。
 
 兼容旧系统时，`setZOrderMediaOverlay()` 和 `setZOrderOnTop()`（均从 API 5 起可用）会互相覆盖。前者设为 `true` 时仍在宿主下方，只高于普通 SurfaceView。两者原则上都要在宿主窗口接入 WindowManager 前设置。`setZOrderOnTop()` 有个例外：从 Android 11 起，应用的 `targetSdkVersion` 至少为 30 且底层 Surface 已创建时，可以动态调整。
 
-Android 16 和 17 的 r1 源码都给这两个旧接口标了 `@Deprecated` 和 `@FlaggedApi(FLAG_DEPRECATE_SURFACE_VIEW_Z_ORDER_APIS)`，建议改用 `setCompositionOrder()`。[公开参考页](https://developer.android.com/reference/android/view/SurfaceView#setZOrderOnTop(boolean)) 的弃用级别对应 `Build.VERSION_CODES.CUR_DEVELOPMENT`，是开发占位值，不能据此认定正式弃用始于 API 36 或 37。
+Android 16 和 17 的 r1 源码都给这两个旧接口标了 `@Deprecated` 和 `@FlaggedApi(FLAG_DEPRECATE_SURFACE_VIEW_Z_ORDER_APIS)`，建议改用 `setCompositionOrder()`。[公开参考页](https://developer.android.com/reference/android/view/SurfaceView#setZOrderOnTop(boolean)) 的弃用级别对应 `Build.VERSION_CODES.CUR_DEVELOPMENT`，是开发占位值，正式弃用是否始于 API 36 或 37，要另行核对。
 
 #### alpha、HDR、composition order 与 blur
 
-从 Android 7.0（API 24）起，SurfaceView 的窗口位置随其他 View 的绘制同步更新。透明区域仍按布局位置计算：如果兄弟 View 只靠布局后的变换移到 SurfaceView 上方，二者可能无法正确叠加。排查时要同时看布局边界和变换后的实际位置。
+从 Android 7.0（API 24）起，SurfaceView 的窗口位置随其他 View 的绘制同步更新。透明区域仍按布局位置计算：如果兄弟 View 只靠布局后的变换移到 SurfaceView 上方，二者就可能叠加出错。排查时要把布局定下的范围和变换后的实际位置放在一起看。
 
 | 平台 | SurfaceView 相关变化 | 分析含义 |
 |---|---|---|
@@ -338,14 +338,14 @@ surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
 
 #### 从 Producer 到显示设备
 
-以 Android 17 上最终被选中显示的一块内容 buffer 为例：
+以最终被选中显示的一块内容 buffer 为例：
 
 1. Producer 从目标 Surface 对应的 BufferQueue `dequeue` 一个候选 slot/buffer，并取得约束旧内容复用的 release fence；真正开始写入前仍须满足这项依赖。
 2. Codec、Camera、CPU、GLES 或 Vulkan 填充内容。若写入还没完成，Producer 需提供相应的完成依赖。
 3. Producer 把 buffer `queue` 回待消费队列，随帧提交时间戳、crop、transform、dataspace（颜色空间等解释信息）及适用的 HDR metadata。
 4. BLAST consumer 取得描述该帧的 `BufferItem`，在 `BLASTBufferQueue::acquireNextBufferLocked()` 周围把 buffer、acquire fence、frame number 与 layer 状态写入 `SurfaceComposerClient::Transaction`。
 5. SurfaceFlinger 检查事务的时序与 buffer 就绪条件。通过检查的事务进入 FrontEnd，更新请求状态、图层层级和快照。若新事务还在等待，合成时可能继续使用旧 buffer。
-6. CompositionEngine 为目标 Display 组织可见输出；HWC 按条件走 `validate()` 或 `presentOrValidate()`。后者可直接 present 成功；需要 CLIENT 时才先由 RenderEngine 生成 client target，再走显示提交。
+6. CompositionEngine 为目标 Display 组织可见输出；HWC 按条件走 `validate()` 或 `presentOrValidate()`。后者可直接 present 成功，需要 CLIENT 时才先由 RenderEngine 生成 client target，再走显示提交。
 7. HWC 提供目标 Display 的 present/release 反馈；SF 的 layer release 依赖还可能合并 RenderEngine/client target 的 GPU 完成条件，再沿 BLAST/BufferQueue 返回 Producer。归还的是对应旧 buffer，收到归还通知后仍须满足有效 release fence 才能重写。
 
 下面的时序图把宿主几何和内容提交画在两条线上：
@@ -396,12 +396,12 @@ sequenceDiagram
 常见的对齐方式至少有三种：
 
 - `SurfaceViewPositionUpdateListener` 从记录 View 绘制属性的 RenderNode 取得宿主 frame number，再通过 `ViewRootImpl.mergeWithNextTransaction()`，把 container 的 position、matrix、crop 等状态与对应的宿主 buffer transaction 合并。
-- UI 线程发起的部分状态更新走 `ViewRootImpl.applyTransactionOnDraw()`。在仍有效的硬件加速宿主上，事务并入下一次绘制；如果 ViewRoot 已移除或未启用硬件加速，Android 17 r1 会直接调用 `apply()`。
+- UI 线程发起的部分状态更新走 `ViewRootImpl.applyTransactionOnDraw()`。在仍有效的硬件加速宿主上，事务并入下一次绘制；如果 ViewRoot 已移除或未启用硬件加速，r1 会直接调用 `apply()`。
 - 公开 API `SurfaceView.applyTransactionToFrame()` 以 SurfaceView 内容帧为目标，调用 `mBlastBufferQueue.mergeWithNextTransaction()`。
 
-要让子图层的事务跟某一帧视频一起生效，可以从 API 34 起用第三种方式。先暂停向 SurfaceView 渲染，确认底层 Surface 存在，再调用 `applyTransactionToFrame()`，然后绘制目标帧。系统接管传入的事务；Surface 不存在时会抛出 `IllegalStateException`。持续渲染时无法指定究竟是哪一帧，调用后不再渲染，事务也可能一直不生效。
+要让子图层的事务跟某一帧视频一起生效，可以从 API 34 起用第三种方式。先暂停向 SurfaceView 渲染，确认底层 Surface 存在，再调用 `applyTransactionToFrame()`，然后绘制目标帧。系统接管传入的事务；Surface 不存在时会抛出 `IllegalStateException`。要让事务落在指定的一帧上，就得先暂停渲染。调用后不再渲染，事务也可能一直不生效。
 
-为什么要先暂停？Android 17 r1 先读 BLAST 已取得的最后一个帧号，加一作为目标，再调用合并接口。如果这期间 BLAST 已经取得目标帧，就直接应用事务；否则保存起来等待合并。位置和裁剪通常跟宿主帧走，不能拿宿主帧号去指定内容帧。`getSurfaceControl()`（API 29 起）返回的对象只供应用挂接子图层。不要直接改它的位置或裁剪，SurfaceView 随时可能覆盖这些属性。
+为什么要先暂停？r1 先读 BLAST 已取得的最后一个帧号，加一作为目标，再调用合并接口。如果这期间 BLAST 已经取得目标帧，就直接应用事务；否则保存起来等待合并。位置和裁剪通常跟宿主帧走，宿主帧号和内容帧号是两套计数，这里对不上。`getSurfaceControl()`（API 29 起）返回的对象只供应用挂接子图层。不要直接改它的位置或裁剪，SurfaceView 随时可能覆盖这些属性。
 
 <!-- gracker-diagram: ed13-03-sv-host-versus-content-binding -->
 ![事务先明确绑定宿主帧，还是 SurfaceView 内容帧](../../assets/diagrams/ch13/ed13-03-sv-host-versus-content-binding.png)
@@ -422,9 +422,7 @@ sequenceDiagram
 
 ### BufferQueue 行为与 Triple Buffering
 
-Android 17 没有适用于所有 SurfaceView 场景的固定三槽模型。
-
-`BufferQueueCore` 维护 slot 与 GraphicBuffer 的所有权，可用数量由 `mMaxDequeuedBufferCount`、`mMaxAcquiredBufferCount`、async/cannot-block 和配置上限共同决定。当前 r1 的槽表按 `BufferQueueDefs::NUM_BUFFER_SLOTS` 初始化，默认禁止扩展；Consumer 可在 Producer 连接前通过 `allowUnlimitedSlots(true)` 允许扩展，之后 Producer 才能用 `extendSlotCount()` 请求增大槽表。所以这个常量描述的是初始槽表大小，各连接的上限要按它自己的配置来看。槽表容量、已分配 buffer、queued/acquired/dequeued 数量也各自不同；看到三块活跃 buffer，我们能说的只是这次连接当时呈现出的三缓冲表现。
+SurfaceView 没有适用于所有场景的固定三槽模型：`BufferQueueCore` 维护 slot 与 GraphicBuffer 的所有权，可用数量由 `mMaxDequeuedBufferCount`、`mMaxAcquiredBufferCount`、async/cannot-block 和配置上限共同决定。当前 r1 的槽表按 `BufferQueueDefs::NUM_BUFFER_SLOTS` 初始化，默认禁止扩展。Consumer 可在 Producer 连接前通过 `allowUnlimitedSlots(true)` 允许扩展，之后 Producer 才能用 `extendSlotCount()` 请求增大槽表。所以这个常量描述的是初始槽表大小，各连接的上限要按它自己的配置来看。槽表容量、已分配 buffer、queued/acquired/dequeued 数量也各自不同。看到三块活跃 buffer，我们能说的只是这次连接当时呈现出的三缓冲表现。
 
 #### 状态与背压
 
@@ -484,7 +482,7 @@ TextureView 路径的附加工作，是应用 RenderThread 组织输入 image �
 <!-- gracker-diagram: ed13-03-sv-tv-pixels-and-draw-records -->
 ![SurfaceView 独立送显，TextureView 把输入采样进宿主](../../assets/diagrams/ch13/ed13-03-sv-tv-pixels-and-draw-records.png)
 
-图：SurfaceView 的内容 I 与宿主 H 在 SF 汇合。TextureView 的输入 T 先由 GPU 采样进 H，SF 通常只看到 H。DisplayList 记录绘制引用，不存整帧视频像素。两次生产也不代表固定多等两个刷新周期。
+图：SurfaceView 的内容 I 与宿主 H 在 SF 汇合。TextureView 的输入 T 先由 GPU 采样进 H，SF 通常只看到 H。DisplayList 记录绘制引用，不存整帧视频像素。两次生产多等的时长随时机浮动，未必是固定的两个刷新周期。
 
 按维度对照，两条管线的差异如下：
 
@@ -559,7 +557,7 @@ trace 分析应先记录对象身份：
 | SurfaceView BLAST child | layer id、parent、buffer size、dataspace、composition type | 对齐主体 buffer 与 Producer |
 | background/embedded child | layer id、parent、visible region | 避免把辅助层误认为主体 |
 
-layer 名可能包含 Java tag、`(BLAST)`、SurfaceFlinger 分配的序号或 transaction 前缀；不同 trace 配置下，slice 名也可能变化。识别对象时，我们依赖的是 parent-child 关系、buffer 属性、Producer connection、frame number 和 transaction id；固定字符串在这里算不上稳定 API。
+layer 名可能包含 Java tag、`(BLAST)`、SurfaceFlinger 分配的序号或 transaction 前缀。不同 trace 配置下，slice 名也可能变化。识别对象时，我们依赖的是 parent-child 关系、buffer 属性、Producer connection、frame number 和 transaction id。固定字符串在这里算不上稳定 API。
 
 #### 分开观察宿主组和内容组
 
@@ -581,7 +579,7 @@ layer 名可能包含 Java tag、`(BLAST)`、SurfaceFlinger 分配的序号或 t
 
 宿主与视频内容按相同帧号配对并不可靠，因为视频、相机和宿主刷新可能处于不同节奏。分析一次异常显示帧时，我们至少要确认：宿主使用哪块 buffer、container 使用哪组几何、主体使用哪块 buffer、对应 acquire fence 何时 ready，以及 HWC 选择了哪种 composition type。
 
-#### 常见证据模式
+#### 常见现象与对照记录
 
 下面的表把常见现象、要对照的记录和容易误判的点放在一起：
 
@@ -610,7 +608,7 @@ layer 名可能包含 Java tag、`(BLAST)`、SurfaceFlinger 分配的序号或 t
 
 #### 主线程卡住，内容仍动
 
-这种现象说明主体内容这条生产线没被宿主 draw 卡住；我们还要逐项检查页面状态：宿主控制层是否停止更新、container 是否还在使用旧几何、hole-punch 是否匹配当前位置。此时通常要优化的是主线程工作、宿主 RenderThread 或布局更新；视频还在播，交互卡顿也还在。
+这种现象说明主体内容这条生产线没被宿主 draw 卡住。我们还要逐项检查页面状态：宿主控制层是否停止更新、container 是否还在使用旧几何、hole-punch 是否匹配当前位置。此时通常要优化的是主线程工作、宿主 RenderThread 或布局更新。视频还在播，交互卡顿也还在。
 
 #### Producer 阻塞或主体掉帧
 
@@ -657,7 +655,7 @@ ViewRoot/bounds layer 就绪
 
 #### protected 内容黑屏
 
-我们分别检查 layer 的 `SECURE` 策略、buffer 的 protected usage、目标 Display 保护能力、HDCP/外接屏状态和厂商错误。`SurfaceView.setSecure(true)`（API 17 起）必须在宿主窗口接入 WindowManager 前设置。它限制截屏和在非安全显示设备上显示，不会把普通 buffer 转成受保护分配，也不能替代 DRM/codec 的输出配置。保护要求对普通非保护 CLIENT 路径同样生效；内屏正常而外接屏黑屏时，要先核对目标显示设备与系统策略。
+我们分别检查 layer 的 `SECURE` 策略、buffer 的 protected usage、目标 Display 保护能力、HDCP/外接屏状态和厂商错误。`SurfaceView.setSecure(true)`（API 17 起）必须在宿主窗口接入 WindowManager 前设置。它限制截屏和在非安全显示设备上显示，不会把普通 buffer 转成受保护分配，DRM/codec 的输出配置也要另外完成。保护要求对普通非保护 CLIENT 路径同样生效；内屏正常而外接屏黑屏时，要先核对目标显示设备与系统策略。
 
 #### 输入延迟
 
@@ -745,7 +743,7 @@ TextureView 的价值是让外部内容遵循普通 View 的合成语义。业�
 
 这一段从外部 Producer 开始。它可以是 Camera、codec、GLES、Vulkan、Canvas 或业务引擎，从 `SurfaceTexture` 背后的 BufferQueue 取得可写 buffer，填充内容，再随时间戳、crop、transform、dataspace、HDR metadata 和完成 fence 一起提交。从应用侧 Consumer 的角度看，这个说明写入何时完成的同步条件就是输入 acquire fence。
 
-Producer 没有统一的线程或进程模式。MediaCodec、Camera 的生产链路可能跨越应用、系统服务、provider/HAL 和厂商组件；EGL/Vulkan Producer 也可能就在应用进程内。识别责任对象时，我们沿目标 BufferQueue、frame number 和 fence 回溯；固定进程名当不了依据。
+Producer 没有统一的线程或进程模式。MediaCodec、Camera 的生产链路可能跨越应用、系统服务、provider/HAL 和厂商组件。EGL/Vulkan Producer 也可能就在应用进程内。识别责任对象时，我们沿目标 BufferQueue、frame number 和 fence 回溯。固定进程名当不了依据。
 
 #### 第二阶段：TextureView 与宿主 HWUI
 
@@ -759,7 +757,7 @@ Producer 没有统一的线程或进程模式。MediaCodec、Camera 的生产链
 6. `DrawFrameTask::syncFrameState()` 处理待更新对象；`DeferredLayerUpdater::apply()` 只在初次取得 Consumer ownership 或 `mUpdateTexImage` 标志置位时调用 `ASurfaceTexture_dequeueBuffer()`。后者可返回输入 `AHardwareBuffer`，没有新输入时可沿用旧内容，出错也可返回空，所以每次 apply 未必都取到新帧。
 7. HWUI 按 slot 建立或复用 `SkImage`，应用 crop、transform、dataspace、HDR metadata、alpha 和过滤，再把内容与其他 View 一起绘入 App Window buffer。
 
-`onSurfaceTextureUpdated()` 到底能说明什么？Android 17 r1 在 `applyUpdate()` **内部**调用它，位置就在 `mLayer.updateSurfaceTexture()` 之后。这时 UI 线程已经提交更新请求，RenderThread 却未必取到了新 buffer。用这个回调统计上屏帧数，会把请求和实际显示混在一起。
+`onSurfaceTextureUpdated()` 到底能说明什么？r1 在 `applyUpdate()` **内部**调用它，位置就在 `mLayer.updateSurfaceTexture()` 之后。这时 UI 线程已经提交更新请求，RenderThread 却未必取到了新 buffer。用这个回调统计上屏帧数，会把请求和实际显示混在一起。
 
 如果应用用 OpenGL ES 自行消费 SurfaceTexture，调用 `updateTexImage()` 前要把纹理所属的 GL 上下文绑定到当前线程。Android 12—17 的 TextureView 正常绘制走的是 HWUI 内部的 `DeferredLayerUpdater::apply()` 和 `ASurfaceTexture_dequeueBuffer()`，应用不需要在回调里再取一次。
 
@@ -844,14 +842,14 @@ HWUI `TextureLayer` 属于应用内的绘制对象，SurfaceFlinger layer 则属
 
 取帧的目标是尽量显示较新的输入。`DeferredLayerUpdater::apply()` 在更新标志置位时调用 `ASurfaceTexture_dequeueBuffer()`；循环位于后者内部，反复调用 Consumer 的取帧接口，尝试跳过旧 pending frame，调用方不需要先判断同步/异步模式。队列暂空而已有 current buffer 时还可能返回旧内容。
 
-取帧循环还受 acquire fence 限制。Consumer 遇到未 signal 的 fence 时，会把 `outQueueEmpty` 设为 `true`，再调用后端 `fenceWait()` 建立或等待读取依赖；成功返回后外层即停止追新，CPU 此时未必已经等到 GPU 工作完成。所以这个信号是停止循环的保护提示，队列是否物理为空要另看；取帧失败返回空同样会终止循环。一次调用拿到的，也就未必是返回那一刻队列里最新的 buffer。
+取帧循环还受 acquire fence 限制。Consumer 遇到未 signal 的 fence 时，会把 `outQueueEmpty` 设为 `true`，再调用后端 `fenceWait()` 建立或等待读取依赖。成功返回后外层即停止追新，CPU 此时未必已经等到 GPU 工作完成。所以这个信号是停止循环的保护提示，队列是否物理为空要另看。取帧失败返回空同样会终止循环。一次调用拿到的，也就未必是返回那一刻队列里最新的 buffer。
 
 还有一个读代码时要留意的分支：当前 r1 的 `wb_surfacetexture` 构建开关会选择 `SurfaceTexture/ImageConsumer` 或 `LegacySurfaceTexture/LegacyImageConsumer`，前者按 GraphicBuffer 建立 image-slot 映射，后者使用 BufferQueue slot 索引，两套编号要按分支分开读。
 
 <!-- gracker-diagram: ed13-03-tv-latest-loop-and-exit -->
 ![取帧循环可以追新，也会因 fence、暂空或失败停止](../../assets/diagrams/ch13/ed13-03-tv-latest-loop-and-exit.png)
 
-图：取帧循环能跳过较早的输入，但遇到尚未 signal 的 acquire fence 后，即便队列中还有帧，也可能就此停止。`outQueueEmpty` 在这里表示不用再取，不能直接当作队列深度。
+图：取帧循环能跳过较早的输入，但遇到尚未 signal 的 acquire fence 后，即便队列中还有帧，也可能就此停止。`outQueueEmpty` 在这里表示不用再取，和队列深度是两回事。
 
 <!-- gracker-diagram: ch13-03-42-tv-slot-identity -->
 ![当前构建分支决定输入 image slot 的含义](../../assets/diagrams/ch13/ch13-03-42-tv-slot-identity.png)
@@ -931,14 +929,14 @@ textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener
 }
 ```
 
-多数应用像示例一样返回 `true`。先等 Producer 停止访问，释放自建的 `Surface` 包装，再由 TextureView 释放 `SurfaceTexture`。返回 `false` 时，应用接管 `SurfaceTexture`，要保留它的强引用；仅持有 `Surface(st)` 不足以防止 `st` 被回收。用完后要先停 Producer，再自行调用 `release()`。队列一旦进入 abandoned 状态就不能恢复，其他对象仍持有的 buffer 也未必立即释放。
+多数应用像示例一样返回 `true`。先等 Producer 停止访问，释放自建的 `Surface` 包装，再由 TextureView 释放 `SurfaceTexture`。返回 `false` 时，应用接管 `SurfaceTexture`，要保留它的强引用；仅持有 `Surface(st)` 不足以防止 `st` 被回收。用完后要先停 Producer，再自行调用 `release()`。队列一旦进入 abandoned 状态就是终态，其他对象仍持有的 buffer 也未必立即释放。
 
 <!-- gracker-diagram: ch13-03-44-tv-lifecycle-ownership -->
 ![destroyed 返回值决定谁释放 SurfaceTexture](../../assets/diagrams/ch13/ch13-03-44-tv-lifecycle-ownership.png)
 
 图：返回 true 走停止 Producer 后由 TextureView 释放，false 则应用接管。应用自建 Surface 包装另行负责释放；接管后仍须自管停止和最终 release。
 
-`setSurfaceTexture(newTexture)`（API 16 起）会直接更换输入。TextureView 会立即 release 旧对象，也不会为旧对象调用 `onSurfaceTextureDestroyed()`；传入的新对象同样不会触发 `onSurfaceTextureAvailable()`。调用前，先让旧 Producer 停止访问并释放自建的旧 `Surface` 包装。新对象必须脱离所有 GL 上下文，不能传当前对象或已释放的对象。
+`setSurfaceTexture(newTexture)`（API 16 起）会直接更换输入。TextureView 会立即 release 旧对象，也不会为旧对象调用 `onSurfaceTextureDestroyed()`；传入的新对象同样不会触发 `onSurfaceTextureAvailable()`。调用前，先让旧 Producer 停止访问并释放自建的旧 `Surface` 包装。新对象必须脱离所有 GL 上下文，当前对象和已释放的对象都不符合要求。
 
 <!-- gracker-diagram: ch13-03-45-tv-replace -->
 ![替换 SurfaceTexture 不补发旧新生命周期回调](../../assets/diagrams/ch13/ch13-03-45-tv-replace.png)
@@ -970,9 +968,9 @@ TextureView 的额外成本通常不是 CPU 把整块像素 `memcpy` 到宿主�
 
 #### 宿主调度门槛
 
-我们从 `onFrameAvailable()` 看起：它只会设置待更新标记并调用 `invalidate()`。宿主已有 pending traversal（待执行的遍历）时，请求可以合并；没有的话，ViewRoot 会注册 traversal 回调，是否还需申请 VSync 取决于 Choreographer 有没有安排好这一帧。通知驱动的更新要先赶上 UI `applyUpdate()`，把待更新对象送入 RenderThread；随后由 `ASurfaceTexture_dequeueBuffer()` 从输入队列取帧。
+我们从 `onFrameAvailable()` 看起：它只会设置待更新标记并调用 `invalidate()`。宿主已有 pending traversal（待执行的遍历）时，请求可以合并。没有的话，ViewRoot 会注册 traversal 回调，是否还需申请 VSync 取决于 Choreographer 有没有安排好这一帧。通知驱动的更新要先赶上 UI `applyUpdate()`，把待更新对象送入 RenderThread。随后由 `ASurfaceTexture_dequeueBuffer()` 从输入队列取帧。
 
-`DrawFrameTask::syncFrameState()` 处理完待更新对象后，才有可能提前解除 UI 的同步等待；提前解除不了的话，等待可能延续到 draw/flush 之后。正常消息循环中，内部 listener 与 traversal 在同一个 ViewRoot 线程上串行，所以 UI 在等 RT 的这段时间里，新的 listener 只能等 UI 线程回来再执行。外部 Producer 则可继续并发 queue；updater 已有待消费更新时，RenderThread 可能取得比触发通知的那一帧更新的 buffer。
+`DrawFrameTask::syncFrameState()` 处理完待更新对象后，才有可能提前解除 UI 的同步等待。提前解除不了的话，等待可能延续到 draw/flush 之后。正常消息循环中，内部 listener 与 traversal 在同一个 ViewRoot 线程上串行，所以 UI 在等 RT 的这段时间里，新的 listener 只能等 UI 线程回来再执行。外部 Producer 则可继续并发 queue。updater 已有待消费更新时，RenderThread 可能取得比触发通知的那一帧更新的 buffer。
 
 TextureView 增加的等待有多长，取决于通知与取帧的相对时机：通知及时触发 UI 更新、输入又赶上当前 RenderThread 取帧时，额外等待可能小于一个刷新周期。本次没有待消费更新，或新输入在取帧结束后才入队时，新内容就要等待后续宿主 draw。
 
@@ -1062,7 +1060,7 @@ mUpdateListener.onFrameAvailable(surfaceTexture)
   invalidate()    // mark TextureView dirty
 ```
 
-这段调用关系适用于 TextureView 内部的 listener。应用直接使用 `SurfaceTexture` 时，从 API 21 起可以指定回调 handler；未指定时不能假定回调在哪个线程执行，更不能假定所需的 GL 上下文已经绑定。
+这段调用关系适用于 TextureView 内部的 listener。应用直接使用 `SurfaceTexture` 时，从 API 21 起可以指定回调 handler；未指定时，回调会在哪个线程执行、所需的 GL 上下文是否已绑定，都要当作未知。
 
 #### invalidate 的合并
 
@@ -1075,7 +1073,7 @@ mUpdateListener.onFrameAvailable(surfaceTexture)
 - 已有待消费更新时，Producer 在 RenderThread 取帧期间又 queue 新 buffer，消费者可能选择更新的输入。通知与输入 frame number 不保证一一对应；
 - 宿主当时没有 pending frame，回调触发下一次宿主帧。
 
-先看待更新对象有没有进入目标宿主帧的 `syncFrameState()`，再看取帧循环最后选了哪块输入。`ASurfaceTexture_dequeueBuffer()` 成功时返回 `AHardwareBuffer` 指针，输出参数里有 slot，却没有帧号。能给平台插桩时，可在 `ImageConsumer` 或 `LegacyImageConsumer` 更新 `mCurrentFrameNumber` 的位置记录 `BufferItem.mFrameNumber`、队列和 buffer 身份，再对照循环退出时返回的 buffer。只有应用回调或 `doFrame` 时间时，无法据此认定某个输入帧已被采样。
+所以回到 trace 上，我们先看待更新对象有没有进入目标宿主帧的 `syncFrameState()`，再看取帧循环最后选了哪块输入。`ASurfaceTexture_dequeueBuffer()` 成功时返回 `AHardwareBuffer` 指针，输出参数里有 slot，却没有帧号。能给平台插桩时，可在 `ImageConsumer` 或 `LegacyImageConsumer` 更新 `mCurrentFrameNumber` 的位置记录 `BufferItem.mFrameNumber`、队列和 buffer 身份，再对照循环退出时返回的 buffer。只有应用回调或 `doFrame` 时间时，某个输入帧有没有被采样，仍然是个未知数。
 
 <!-- gracker-diagram: ed13-03-tv-two-gates-and-coalescing -->
 ![本次 updater 与实际取帧，分别决定 T 能否进入 H](../../assets/diagrams/ch13/ed13-03-tv-two-gates-and-coalescing.png)
@@ -1144,7 +1142,7 @@ SurfaceFlinger layer tree 通常只能帮助确认宿主窗口，列不出应用
 8. 宿主 GPU draw 与 host queue；
 9. 宿主 BufferTX、SF/HWC 与 Display present。
 
-回调较早到达时，仍要检查待更新对象是否进入目标宿主帧，以及取帧循环实际返回了哪个输入 frame。acquire fence 决定已取得的 buffer 何时可读；尚未 signal 的 fence 还会触发取帧循环的停止条件，应把等待依赖和选择输入分开记录。通知晚于 UI `applyUpdate()`、且该帧没有其他待消费更新时，新请求要等后续宿主 draw。
+对照完这条时间轴，回调较早到达时，仍要检查待更新对象是否进入目标宿主帧，以及取帧循环实际返回了哪个输入 frame。acquire fence 决定已取得的 buffer 何时可读；尚未 signal 的 fence 还会触发取帧循环的停止条件，应把等待依赖和选择输入分开记录。通知晚于 UI `applyUpdate()`、且该帧没有其他待消费更新时，新请求要等后续宿主 draw。
 
 #### 分开等待位置
 
@@ -1167,7 +1165,7 @@ SurfaceFlinger layer tree 通常只能帮助确认宿主窗口，列不出应用
 
 同一示例中，Launcher 的 `on_time_finish` 是 `1`，`present_type` 却是 `Late Present`，同时标有 `Buffer Stuffing`。应用在前一帧显示前持续提交新帧，可能让 buffer 排队。前一帧占用了当前帧原定的 VSync，即使绘制按时完成，显示也可能推迟。
 
-还要看「按时」是按哪个期限算的。Android 17 r1 的 [`FrameTimeline.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp) 在传统分类中识别到 Buffer Stuffing 后，会以上一次 latch 的时刻加上 `displayFrameRenderRate` 对应的一个周期为新期限，重新判断是否按时完成。实验分类也有按显示延迟调整期限的分支。两种分类中哪一种写入主字段，取决于 `use_experimental_jank_classification`。`on_time_finish = 1` 不能单独证明赶上了原始 deadline；要对照 expected 和 actual 轨迹。这里查的是宿主 SurfaceFrame，别和显示帧的 `SurfaceFlinger Stuffing` 混在一起。
+还要看「按时」是按哪个期限算的。r1 的 [`FrameTimeline.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp) 在传统分类中识别到 Buffer Stuffing 后，会以上一次 latch 的时刻加上 `displayFrameRenderRate` 对应的一个周期为新期限，重新判断是否按时完成。实验分类也有按显示延迟调整期限的分支。两种分类中哪一种写入主字段，取决于 `use_experimental_jank_classification`。`on_time_finish = 1` 只是线索，有没有赶上原始 deadline，要对照 expected 和 actual 轨迹。这里查的是宿主 SurfaceFrame，别和显示帧的 `SurfaceFlinger Stuffing` 混在一起。
 
 TextureView 没有独立的 composition type。宿主 DEVICE 只说明整个窗口 layer 被 HWC 处理，已混入窗口 buffer 的视频矩形没有因此获得独立 Overlay plane。当前 `HWComposer.cpp` 用 `state == 1` 注释为 present succeeded；这个 HAL 返回和保存的 fence 不证明面板完成扫描，也不证明某块外部输入已赶上宿主帧。
 
@@ -1183,15 +1181,15 @@ TextureView 的新内容要经过宿主帧，因此主线程 I/O、锁竞争、G
 
 #### RenderThread 或输入 fence 慢
 
-我们先区分 CPU slice、GPU wait 和 driver queue。`DeferredLayerUpdater::fenceWait()` 会根据 SkiaGL/SkiaVulkan 使用不同的 manager；等待可能直接出现在 CPU 上，也可能表现为 GPU-side dependency（GPU 任务间依赖）。随后沿 fence 创建方继续检查 codec、camera、外部 GPU 或 image import；只优化 TextureView draw，覆盖不了这些来源。
+我们先区分 CPU slice、GPU wait 和 driver queue。`DeferredLayerUpdater::fenceWait()` 会根据 SkiaGL/SkiaVulkan 使用不同的 manager。等待可能直接出现在 CPU 上，也可能表现为 GPU-side dependency（GPU 任务间依赖）。随后沿 fence 创建方继续检查 codec、camera、外部 GPU 或 image import。只优化 TextureView draw，覆盖不了这些来源。
 
 #### 外部 Producer dequeue 变长
 
-先查输入队列里有没有空闲 slot，以及是否因尺寸或格式变化重新分配了 buffer。拿到 slot 后，写入前还要满足旧 buffer 的有效 release fence。若 View 变为不可见、内部 listener 已被移除，再核对 HWUI 是否还在取帧。继续全速供帧可能引起阻塞或丢帧；盲目增加 buffer 数量也可能增加内存开销或排队时延。
+我们先查输入队列里有没有空闲 slot，以及是否因尺寸或格式变化重新分配了 buffer。拿到 slot 后，写入前还要满足旧 buffer 的有效 release fence。若 View 变为不可见、内部 listener 已被移除，再核对 HWUI 是否还在取帧。继续全速供帧可能引起阻塞或丢帧；盲目增加 buffer 数量也可能增加内存开销或排队时延。
 
 #### 宿主窗口背压
 
-宿主 RenderThread 的 `dequeueBuffer()` 变长时，先排除分配耗时。若确实在等宿主窗口的空闲 slot，外部输入队列仍可能完全正常。我们先查旧的宿主 buffer 何时归还，再看对应的 release fence 何时 signal。若宿主帧的 `jank_type` 里有 `Buffer Stuffing`，就把相邻几帧的提交、显示时间与宿主队列的 slot 状态对齐，看排队时是否还有可用的 buffer。同时检查 SF/HWC 的合成方式、Display mode 和其他窗口的合成情况。
+宿主 RenderThread 的 `dequeueBuffer()` 变长时，我们先排除分配耗时。若是在等宿主窗口的空闲 slot，外部输入队列仍可能完全正常。我们先查旧的宿主 buffer 何时归还，再看对应的 release fence 何时 signal。若宿主帧的 `jank_type` 里有 `Buffer Stuffing`，就把相邻几帧的提交、显示时间与宿主队列的 slot 状态对齐，看排队时是否还有可用的 buffer。同时检查 SF/HWC 的合成方式、Display mode 和其他窗口的合成情况。
 
 #### 高分辨率内容导致 GPU/带宽上升
 
@@ -1201,7 +1199,7 @@ TextureView 的新内容要经过宿主帧，因此主线程 I/O、锁竞争、G
 
 黑屏时我们优先检查硬件加速、SurfaceTexture available/destroyed 状态、Producer connection、Surface 是否已 release、View visibility 和 protected usage。destroyed 返回 `false` 后一直没有 release，可能延迟 native 队列与 GraphicBuffer 的回收；调用 `setSurfaceTexture()` 前未停止旧 Producer，则可能留下无效连接或引发生命周期竞态。
 
-[TextureView 的公开能力表](https://developer.android.com/reference/android/view/TextureView)只把 SurfaceView 列为 DRM 内容的播放路径。普通 TextureView 遇到受保护内容时，播放器可能拒绝配置、显示黑屏或改用安全的 SurfaceView，具体表现取决于 DRM、codec、gralloc 和设备能力。Android 7.0 起支持的[受保护纹理播放](https://source.android.com/docs/core/graphics/arch-st#st_vid_play)要求受保护的上下文和相应的 EGL/GLES 扩展，不能据此推断普通 TextureView 也具备这条路径。
+还有一类黑屏来自受保护内容。[TextureView 的公开能力表](https://developer.android.com/reference/android/view/TextureView)只把 SurfaceView 列为 DRM 内容的播放路径。普通 TextureView 遇到受保护内容时，播放器可能拒绝配置、显示黑屏或改用安全的 SurfaceView，具体表现取决于 DRM、codec、gralloc 和设备能力。Android 7.0 起支持的[受保护纹理播放](https://source.android.com/docs/core/graphics/arch-st#st_vid_play)要求受保护的上下文和相应的 EGL/GLES 扩展。普通 TextureView 有没有这条路径，要另行核实。
 
 #### 预览跳帧但交互延迟较低
 
@@ -1209,7 +1207,7 @@ TextureView 的新内容要经过宿主帧，因此主线程 I/O、锁竞争、G
 
 #### HDR、折叠与坐标错位
 
-TextureView 从 Android 13 起对 HDR 的支持仍有限。能读到 HDR metadata，不等于宿主会按输入的动态范围显示。排查时要同时检查 buffer format、dataspace、CTA-861.3/SMPTE 2086 metadata、宿主 Window color mode、Skia backend 和 Display policy。折叠、多窗口或 cutout（屏幕挖孔）不会为 TextureView 增加专用渲染路径；Window bounds 变化仍通过普通 View layout 与 `onSizeChanged()` 传播。排查画面方向、crop 和触摸坐标时，我们要一起核对 View layout、TextureView content transform 与 Producer transform。
+TextureView 从 Android 13 起对 HDR 的支持仍有限。能读到 HDR metadata，和宿主按输入的动态范围显示，是两回事。排查时要同时检查 buffer format、dataspace、CTA-861.3/SMPTE 2086 metadata、宿主 Window color mode、Skia backend 和 Display policy。折叠、多窗口或 cutout（屏幕挖孔）不会为 TextureView 增加专用渲染路径；Window bounds 变化仍通过普通 View layout 与 `onSizeChanged()` 传播。排查画面方向、crop 和触摸坐标时，我们要一起核对 View layout、TextureView content transform 与 Producer transform。
 
 #### 复核清单
 
