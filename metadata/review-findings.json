@@ -23333,6 +23333,9 @@
     },
     {
       "chapter": "src/part3-tools/ch17-apm/02-matrix-btrace-tracing-sdk.md",
+      "close_note": "17.2 已把七组重复括注收在首次说明处。复用处分别解释 GC 等待、ART 符号核对、应用与系统的事件筛选、帧期限和构建变体。style_lint.py check：regloss 7→0。Android 17 r1 runtime/stack.h:137–143、stack.cc:995–999、gc/heap.h:1175–1179，Perfetto frametimeline.md:3–15,24–52，btrace 2ae621f2 Arguments.java:282–295，Matrix v2.1.0 MatrixTraceInjection.kt:68–118。其余出处和复现实验见 logs/rework/2026-12-23-20261223-173557-rework-fe9bd304-rework.md；章节待复核。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261223-173557-rework-fe9bd304",
       "created_at": "2026-12-17T15:25:00.716211+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261217-150057-cn-rewrite-fe9bd304c54041c8",
@@ -23343,10 +23346,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank（run 20261217-150057-cn-rewrite-fe9bd304c54041c8）"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "17.2 受保护括注构成 rank 结构下限（最差 H2「btrace 运行时 Hook 与方法采样」3.0 = AGP、GC、mangled symbol 三组同术语不同解释的括注；另一 H2「应用 Trace API 与埋点边界」1.0 = APM 一组；另有 FrameTimeline / category / variant 三组跨 H2 双释义），第 6 轮 aiw-chinese-rewrite 后仍在 rank --top 80 第 36 行、选择器口径第 15 行（前面全是 iCloud 副本），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-17T15:25:00.716211+08:00"
+      "updated_at": "2026-12-23T17:46:48.782414+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/04-dokit-measure-dev-tools.md",
