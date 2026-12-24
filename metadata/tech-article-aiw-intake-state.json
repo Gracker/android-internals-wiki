@@ -10347,6 +10347,66 @@
       "status": "appended",
       "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
     },
+    "source/juejin-android/2026-12-25-76979102-把 Android App 打包成系统应.md": {
+      "chapter": "待分类",
+      "entry_id": "72a9765b0688292c",
+      "last_appended": "2026-12-25T05:25:57.189067+08:00",
+      "last_seen": "2026-12-25T05:25:57.189067+08:00",
+      "mtime": 1798144044.519074,
+      "score": 11,
+      "sha256": "1012b972a05e9c5e29c84a18aa3b38a5e9d8efed37e80bd6e9b156f2f053e843",
+      "size": 5316,
+      "status": "appended",
+      "title": "把 Android App 打包成系统应用（System App）一句话结论 只有被平台私钥签名的 APK，放到 /sy"
+    },
+    "source/juejin-android/2026-12-25-77034742-Flutter Android 性能修复.md": {
+      "chapter": "待分类",
+      "entry_id": "4584a7663fe29dd3",
+      "last_appended": "2026-12-25T05:25:57.189067+08:00",
+      "last_seen": "2026-12-25T05:25:57.189067+08:00",
+      "mtime": 1798144044.5169911,
+      "score": 16,
+      "sha256": "b8e1fb3866d90e180b85aedbd5024dad932795c1c78560bbe0f3bf0a1bd3cc9d",
+      "size": 7083,
+      "status": "appended",
+      "title": "Flutter Android 性能修复：8 个大核的手机，Raster 居然只跑在 2 个核上？最近 Flutter"
+    },
+    "source/juejin-android/2026-12-25-77045941-Flutter 双端热更新新方案：基于 .md": {
+      "chapter": "待分类",
+      "entry_id": "bea2742044e16bdb",
+      "last_appended": "2026-12-25T05:25:57.189067+08:00",
+      "last_seen": "2026-12-25T05:25:57.189067+08:00",
+      "mtime": 1798144044.518451,
+      "score": 15,
+      "sha256": "dd5a30f965bd9e9503ce7b8ed3ce583bdd2f91f2e2ccecf0a74470dd62885726",
+      "size": 10738,
+      "status": "appended",
+      "title": "Flutter 双端热更新新方案：基于 Dart 官方动态模块的 flutter_patcher 1.0.0一、为什么还"
+    },
+    "source/juejin-android/2026-12-25-77141826-一段 Kotlin 协程代码，藏着 5 .md": {
+      "chapter": "待分类",
+      "entry_id": "5053bebff34665fd",
+      "last_appended": "2026-12-25T05:25:57.189067+08:00",
+      "last_seen": "2026-12-25T05:25:57.189067+08:00",
+      "mtime": 1798144044.517974,
+      "score": 10,
+      "sha256": "5ac9f7b4b82dbfe0ab24f8ab009b2a2124a733bba7211f3b5b895dbc8a393bfe",
+      "size": 10214,
+      "status": "appended",
+      "title": "一段 Kotlin 协程代码，藏着 5 个问题：你能发现几个？先来看一段 Kotlin 协程代码。 这是一个文件导入场景"
+    },
+    "source/juejin-android/2026-12-25-77175727-Flutter 准备重写 Android.md": {
+      "chapter": "待分类",
+      "entry_id": "37727d565fb69b5e",
+      "last_appended": "2026-12-25T05:25:57.189067+08:00",
+      "last_seen": "2026-12-25T05:25:57.189067+08:00",
+      "mtime": 1798144044.5174742,
+      "score": 8,
+      "sha256": "fb93938bb770fbd71908dbb5dc6c8f1193603d2525dcd9abae4b4536aae9531d",
+      "size": 5967,
+      "status": "appended",
+      "title": "Flutter 准备重写 Android Hybrid Composition，终于啊！！天啊，Flutter 最近终于"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -15302,24 +15362,24 @@
     }
   },
   "last_report": {
-    "appended": 6,
-    "considered": 6,
-    "cutoff": "2026-12-23T05:20:57.552820+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-24.md",
+    "appended": 5,
+    "considered": 5,
+    "cutoff": "2026-12-24T05:20:57.349865+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-25.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2976,
+    "scanned": 2981,
     "skipped": {
       "existing_link": 0,
       "low_score": 0,
       "max_files": 0,
       "old_unseen": 1468,
       "path": 37,
-      "unchanged": 1465
+      "unchanged": 1471
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-24T05:25:57.349865+08:00",
+  "last_run_at": "2026-12-25T05:25:57.189067+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
