@@ -8001,6 +8001,42 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-25-77034742-Flutter Android 性能修复.md",
+      "title": "[技术文章] Flutter Android 性能修复：8 个大核的手机，Raster 居然只跑在 2 个核上？最近 Flutter",
+      "summary": "> 发布时间: 2026-11-03T00:53:12.000Z > 原文链接: https://juejin.cn/post/7703474285394657318 2026-11-03 1,195 阅读5分钟 Flutter House 最近 Flutter 刚刚合并了 PR #195071，这个 Bug 挺搞笑的，因为 Android Engine 一套沿用上古的...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-25T06:20:57.114739+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch04-memory/04-app-memory-optimization 2.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "flutter",
+        "juejin.cn",
+        "bug",
+        "engine"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-24-evening-Codex-0.180-研究材料/05-counter-dump.md",
+      "title": "[DeepResearch] dump · 反证与边界",
+      "summary": "--- lane: counter --- # dump · 反证与边界 1. release 只写 eligible，不写 AND 条件 → 以 PR 为准 2. 0.181.0-alpha 在 0.180 后继续发；正式能力钉 0.180.0 3. 非模型发版：与 Cyber / Voyager / Daybreak 分仓 4. effort 取值未在 release 钉死 5. 源码 Feature::GuardianApprov",
+      "chapter": "ch05",
+      "processed_at": "2026-12-25T06:20:57.114739+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part3-tools/ch15-other-tools/13-performance-analyzer-gaps.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "dump",
+        "counter",
+        "release",
+        "and"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
