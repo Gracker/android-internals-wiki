@@ -91,9 +91,9 @@ consolidated_from:
 
 # Perfetto SQL、SPAN_JOIN 与 Jank CUJ
 
-Perfetto UI 适合寻找可疑时间段，SQL 适合回答能复查的定量问题：某一帧错过了多少时间预算，主线程在分析窗口内运行了多久，Binder（Android 的进程间通信机制） 客户端时间由哪些调度状态组成，一次 GC（垃圾回收） 从开始到结束的实际耗时中有多少时间在等待 CPU。我们把这种实际经过的时间称为“墙上时间”，其中既有线程运行时间，也有等待时间。
+排查性能问题时，Perfetto UI 适合寻找可疑时间段，SQL 适合回答能复查的定量问题。比如某一帧错过了多少时间预算，主线程在分析窗口内运行了多久，Binder（Android 的进程间通信机制） 客户端时间由哪些调度状态组成，一次 GC（垃圾回收） 从开始到结束实际用了多久、其中又有多少时间在等待 CPU。我们把这种实际经过的时间称为“墙上时间”，它由线程运行时间和等待时间两部分组成。
 
-查询结果只覆盖 Trace 里已经采集到的事件。FrameTimeline（帧的期望与实际时间线）、调度、Binder（Android 进程间通信） 或 ART（Android Runtime） 事件缺失时，空表只说明“Trace 里没有这条数据”；系统里到底有没有发生过对应行为，要结合采集配置判断。我们拿到一份 Trace，总是先检查数据源，再下结论。
+查询结果只覆盖 Trace 里已经采集到的事件。FrameTimeline（帧的期望与实际时间线）、调度、Binder（Android 进程间通信） 或 ART（Android Runtime） 事件缺失时，空表只说明“Trace 里没有这条数据”；系统里到底有没有发生过对应行为，要结合采集配置判断。所以我们拿到一份 Trace，总是先检查数据源，再下结论。
 
 
 > 源码基线：Android 17 / API 37 / `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`；查询按该版表结构复核，主机侧固定 Trace Processor v57.2，换版本需重新检查。
@@ -105,13 +105,15 @@ Perfetto UI 适合寻找可疑时间段，SQL 适合回答能复查的定量问�
 
 ## 数据模型、窗口选择与基础查询
 
-### 查询前先固定分析对象与窗口
+写第一条查询之前，我们先要把几件事定下来：分析哪个进程、哪个线程、哪段窗口，PerfettoSQL 方言和标准库各自负责什么。这些定下来之后，后面的帧、调度、Binder、启动、ANR 和锁分析就共用同一套对象和窗口。
 
-PerfettoSQL 是基于 SQLite 扩展的 SQL 方言，`INCLUDE PERFETTO MODULE`、`CREATE PERFETTO TABLE`、`SPAN_JOIN` 等追踪分析能力都由它提供，其中 `SPAN_JOIN` 用于计算两组时间区间的交集，后文的时间关联基本都落在它身上。
+### 分析对象与查询窗口
+
+PerfettoSQL 是基于 SQLite 扩展的 SQL 方言，`INCLUDE PERFETTO MODULE`、`CREATE PERFETTO TABLE`、`SPAN_JOIN` 等追踪分析能力都由它提供。其中 `SPAN_JOIN` 用于计算两组时间区间的交集，后文的时间关联基本都落在它身上。
 
 标准库模块会创建整理好的表、视图和函数。以 Binder 为例，`android.binder` 通过 flow（连接相关区间的事件关系）配对客户端事务与服务端回复，并区分同步调用和 `oneway` 单向异步调用；这些语义用 `slice.name GLOB '*binder*'` 做通配匹配拿不到，所以我们优先走标准库。
 
-标准库随 Trace Processor 二进制发布，版本由分析侧决定：设备运行 Android 17，主机上用的 Trace Processor 仍可能是任意年代的老版本。所以团队查询应固定 Trace Processor 版本；升级二进制时，重新执行语法测试与基准 Trace 回归。
+标准库随 Trace Processor 二进制发布，版本由分析侧决定：设备运行 Android 17，主机上用的 Trace Processor 仍可能是任意年代的老版本。所以团队查询要固定 Trace Processor 版本；升级二进制时，我们重新执行语法测试与基准 Trace 回归。
 
 
 #### 四类标识的分工
@@ -124,7 +126,7 @@ PerfettoSQL 是基于 SQLite 扩展的 SQL 方言，`INCLUDE PERFETTO MODULE`、
 - `slice.id`、`frame_id`、`binder_txn_id` 属于对应事件模型，只在该模型规定的关系中关联。
 
 
-我们先查询目标进程、主线程和 Trace 边界，检查对象是否唯一，避免把同名的历史进程实例合并。
+所以我们先查询目标进程、主线程和 Trace 的起止时间，检查对象是否唯一，避免把同名的历史进程实例合并。
 
 ```sql
 WITH settings(process_name) AS (
@@ -150,18 +152,20 @@ WHERE thread.is_main_thread = 1
 ORDER BY process.start_ts, thread.start_ts;
 ```
 
-结果可能有多行：同一个包名在采集期间重启时，会出现多个 `upid`。查询中的 `OR` 只是用 `tid = pid` 兼容 `is_main_thread` 信息缺失的 Trace，同一线程同时满足两个条件也只会返回一行。所以正式查询应选定与问题时段相交的 `upid`，并确认主线程候选唯一。下文直接分析进程的 SQL 使用 `123` 作为 upid 占位，必须替换成这条发现查询的实际结果；它不是 Android PID。`10000000000` 到 `15000000000` 同样只是原始纳秒窗口参数，须替换成目标 Trace 中的有效窗口。按包名选择启动实例、按 ErrorId 选择 ANR 与系统 CUJ 的查询另保留各自稳定身份。
+结果可能有多行：同一个包名在采集期间重启时，会出现多个 `upid`。查询中的 `OR` 只是用 `tid = pid` 兼容 `is_main_thread` 信息缺失的 Trace，同一线程同时满足两个条件也只会返回一行。所以正式查询应选定与问题时段相交的 `upid`，并确认主线程候选唯一。
+
+下文直接分析进程的 SQL 使用 `123` 作为 upid 占位，这个值要替换成上面这条查询的实际结果；它只是 Trace 内的编号，和 Android PID 不是一回事。`10000000000` 到 `15000000000` 同样只是原始纳秒窗口参数，须替换成目标 Trace 中的有效窗口。按包名选择启动实例、按 ErrorId 选择 ANR 与系统 CUJ 的查询另保留各自稳定身份。
 
 
 #### 时间、开放区间与窗口裁剪
 
-`ts` 和 `dur` 的单位都是纳秒。毫秒换算使用 `dur / 1e6`，秒换算使用 `dur / 1e9`。`trace_start()` 与 `trace_end()` 返回 Trace 的起止时间。部分正在进行的 `slice` 或调度状态会以 `dur = -1` 表示未闭合。若分析覆盖时长，可暂按窗口末端和 `trace_end()` 裁剪，并保留 `is_open` / `end_basis`：这个终点属于分析假设，要和观测到的完成时刻分开记录。延迟分位数只纳入已闭合事件，并另报未闭合数量。
+`ts` 和 `dur` 的单位都是纳秒。毫秒换算使用 `dur / 1e6`，秒换算使用 `dur / 1e9`。`trace_start()` 与 `trace_end()` 返回 Trace 的起止时间。部分正在进行的 `slice` 或调度状态会以 `dur = -1` 表示未闭合。若分析覆盖时长，可暂按窗口末端和 `trace_end()` 裁剪，同时保留 `is_open` / `end_basis`，说明这个终点属于分析假设，和观测到的完成时刻分开记录。延迟分位数只纳入已闭合事件，并另报未闭合数量。
 
 
 时间窗口采用半开区间 `[start_ts, end_ts)`，也就是包含起点、不包含终点，这样更容易处理首尾相接的事件。两个区间相交的条件是 `a.ts < b.end_ts AND a.end_ts > b.ts`，交集长度为 `MIN(a.end_ts, b.end_ts) - MAX(a.ts, b.ts)`。先按 `upid`、`utid` 与窗口过滤，再做区间关联，可以大幅减少大 Trace 的计算量。
 
 
-下面的模板把主线程状态裁到由分析者给定的窗口；两个数值只是查询参数，与平台超时或性能标准无关。
+下面的模板把主线程状态裁到我们给定的窗口；两个数值只是查询参数，与平台超时或性能标准无关。
 
 ```sql
 WITH
@@ -212,11 +216,11 @@ WHERE states.ts < settings.end_ts
 ORDER BY ts;
 ```
 
-输出中的每一行都已经裁到目标窗口。需要反复使用结果时，可以用 `CREATE PERFETTO TABLE` 先计算并保存，也就是把查询结果物化；这适合几十秒以上且包含全量调度事件的 Trace。一次性检查则保留 CTE（Common Table Expression，由 `WITH` 定义的临时结果集）即可。
+输出中的每一行都已经裁到目标窗口。需要反复使用结果时，可以用 `CREATE PERFETTO TABLE` 先计算并保存，也就是把查询结果物化；这适合几十秒以上且包含全量调度事件的 Trace。如果只是一次性检查，保留 CTE（Common Table Expression，由 `WITH` 定义的临时结果集）就够了。
 
 #### 指标的分母、对照与帧时间量
 
-我们读指标时先看分母和对照：“主线程 CPU 占用 80%”必须带上窗口才能复查；“Binder 超过 1 ms 就慢”还要交代接口语义、设备负载与调用是否同步。SQL 可以稳定地产生 P50、P90、P99：P50 是中位数，P90 和 P99 分别表示 90% 与 99% 的样本落在该值以内；而分位数要说明问题，还需要同场景、同设备配置、同采集配置的对照组。
+我们读指标时先看分母和对照。“主线程 CPU 占用 80%”必须带上窗口才能复查；“Binder 超过 1 ms 就慢”还要交代接口语义、设备负载与调用是否同步。SQL 可以稳定地产生 P50、P90、P99：P50 是中位数，P90 和 P99 分别表示 90% 与 99% 的样本落在该值以内。而分位数要说明问题，还需要同场景、同设备配置、同采集配置的对照组。
 
 帧分析还要区分三个量：
 
@@ -229,7 +233,7 @@ ORDER BY ts;
 
 #### `Choreographer#doFrame` 用于寻找 UI 线程耗时工作
 
-Android 版本和追踪点实现会让 `doFrame` 名称带上帧号等后缀，因此查询使用 `GLOB 'Choreographer#doFrame*'`；`GLOB` 会按通配模式匹配名称。这张表适合做 UI 线程耗时排序与分布统计；系统级卡顿结论还需要结合 FrameTimeline。
+Android 版本和追踪点实现会让 `doFrame` 名称带上帧号等后缀，因此查询使用 `GLOB 'Choreographer#doFrame*'`；`GLOB` 会按通配模式匹配名称。这张表适合做 UI 线程耗时排序与分布统计；至于系统级的卡顿结论，还要结合 FrameTimeline。
 
 计算目标进程 `doFrame` 的墙上时间分位数，可以判断 UI 线程回调是否相对基线变慢，并找出少量最慢、需要回到时间线检查的样本。
 
@@ -272,10 +276,10 @@ GROUP BY upid;
 
 FrameTimeline 从 Android 12 / API 31 开始提供每帧的期望与实际时间线。`actual_frame_timeline_slice` 包含 `jank_type`、`jank_severity_type`、`on_time_finish` 和 `present_type` 等平台判定；`android.frames.timeline` 会把 UI 线程的 `Choreographer#doFrame`、RenderThread（应用渲染线程） 的 `DrawFrame` 与时间线事件整理为 `android_frames`。
 
-`android_frames` 有几个已知限制，用这张表时要心里有数：同一帧可能关联多个 `layer`（由系统合成的显示图层），表会聚合它们；当前实现只选第一个 `DrawFrame`，源码保留了对应待改进项；`actual_frame_timeline_count` 与 `draw_frame_count` 只计入标准库实际关联的不同 slice ID，多层和多次绘制也可能合法，这些列记录的是关联数量，本身没有判错含义。固定源码把 `expected_frame_timeline_count` 直接写成常数 1，要发现 expected 缺失或重复，需检查具体 ID 并按原始 expected 表的 `(upid, name)` 另计数。自动化统计应保留关联 ID、数量与数据缺口，且上游 INNER JOIN 已经排除的帧不会由这些列补回。
+`android_frames` 有几个已知限制，用这张表时我们要心里有数。同一帧可能关联多个 `layer`（由系统合成的显示图层），表会把它们聚合起来。当前实现只选第一个 `DrawFrame`，源码里保留了对应的待改进项。`actual_frame_timeline_count` 与 `draw_frame_count` 只计入标准库实际关联的不同 slice ID；多层和多次绘制也可能是合法情况，所以这些列记录的是关联数量，本身没有判错含义。固定源码把 `expected_frame_timeline_count` 直接写成常数 1，要发现 expected 缺失或重复，需检查具体 ID，并按原始 expected 表的 `(upid, name)` 另计数。做自动化统计时，我们保留关联 ID、数量与数据缺口；上游 INNER JOIN 已经排除的帧，这些列也补不回来。
 
 
-下面按标准库帧模型列出代表层的平台判定和 legacy 超额量。`actual_frame_timeline_id` 精确指向模型选中的一行，但多层时固定实现选的是最小 actual slice ID，这行标签只描述代表层。`android_frames_overrun` 另按 `frame_id` 对 actual 与 expected 做全局分组并选代表 ID，这个代表值和这里这行 actual 的逐层差值之间没有必然的对应关系；严谨的逐层报告应直接核对 `android_frames_layers` 与原始 expected/actual ID。
+下面我们按标准库帧模型列出代表层的平台判定和 legacy 超额量。`actual_frame_timeline_id` 精确指向模型选中的一行；多层时固定实现选的是最小 actual slice ID，所以这行标签只描述代表层。`android_frames_overrun` 另按 `frame_id` 对 actual 与 expected 做全局分组并选代表 ID，这个代表值和这里这行 actual 的逐层差值之间没有必然的对应关系。严谨的逐层报告应直接核对 `android_frames_layers` 与原始 expected/actual ID。
 
 ```sql
 INCLUDE PERFETTO MODULE android.frames.timeline;
@@ -322,10 +326,10 @@ WHERE frames.upid = 123
 ORDER BY frames.ts;
 ```
 
-本查询只在原始 expected/actual 对该 frame_id 各有一条、且模型指针对应的区间均已闭合时显示 `deadline_overrun_ms`；否则保留 NULL。正值表示该唯一配对的 actual 结束晚于 expected，负值表示该配对仍有余量。下面的分布另外报告 verified_single_pair_overrun_samples 与 excluded_or_missing_overrun_samples；排除的多层、开放或缺失帧仍保留平台标签行，统计“无卡顿”时要把它们排除在外。`jank_type` 由平台记录，可继续区分应用、SurfaceFlinger（Android 的显示合成服务）、调度等类别。表为空时，先检查采集配置、Android 版本与目标进程是否产生了 FrameTimeline 数据。
+本查询只在原始 expected/actual 对该 frame_id 各有一条、且模型指针对应的区间均已闭合时显示 `deadline_overrun_ms`，否则保留 NULL。正值表示该唯一配对的 actual 结束晚于 expected，负值表示该配对仍有余量。下面的分布另外报告 verified_single_pair_overrun_samples 与 excluded_or_missing_overrun_samples；被排除的多层、开放或缺失帧仍保留平台标签行，我们统计“无卡顿”时要把它们排除在外。`jank_type` 由平台记录，可以继续区分应用、SurfaceFlinger（Android 的显示合成服务）、调度等类别。表为空时，先检查采集配置、Android 版本，以及目标进程是否产生了 FrameTimeline 数据。
 
 
-按平台标签聚合帧数与超额分布，适合比较同一测试方案的多次运行。跨设备通用的“卡顿率及格线”这里不设，需要阈值时结合对照数据另行确定，查询只负责把分布算出来。
+按平台标签聚合帧数与超额分布，适合比较同一测试方案的多次运行。这里我们不设跨设备通用的“卡顿率及格线”：需要阈值时结合对照数据另行确定，查询只负责把分布算出来。
 
 ```sql
 INCLUDE PERFETTO MODULE android.frames.timeline;
@@ -375,12 +379,12 @@ GROUP BY upid, jank_type, severity
 ORDER BY frame_count DESC;
 ```
 
-缺少平台判定的行应单独保留。这一类行可能来自采集不完整或关联失败，合入“无卡顿”会把这两种情况掩盖掉；比较版本时也应同步记录缺失比例。
+缺少平台判定的行要单独保留。这一类行可能来自采集不完整或关联失败，合入“无卡顿”会把这两种情况掩盖掉；比较版本时也应同步记录缺失比例。
 
 <!-- gracker-diagram: ed14-07-frame-model-pairing-and-missing-verdict -->
 ![代表层平台判定、完整性和 overrun 配对分别验收](../../assets/diagrams/ch14/ed14-07-frame-model-pairing-and-missing-verdict.png)
 
-图：固定android_frames聚合layer、只选首个DrawFrame、actual代表最小sliceid，actual/drawcount仅实际关联数且多条可合法；expectedcount常数1非完整性，需原expected(upid,name)另查原ID，INNERJOIN已排除帧不补回。legacyandroid_frames_overrun按frameid全局聚合选代表，与当前代表层actual差值不必对应。原查询仅原actual/expected按frameid各唯一且指针对应闭合才显示overrun，否则NULL和排除数，平台标签行仍留。正值为actualend晚于expected，负值该配对有余量，缺标签或无效配对不并入NoJank，跨层严谨报告查android_frames_layers与原始id。
+图：固定版本的 android_frames 会聚合多个 layer，只选首个 DrawFrame，代表 actual 取最小 slice ID；actual 与 draw 的计数列只统计实际关联数，多条也可能合法。expected count 写成常数 1，并不说明完整性，要按原始 expected 的 (upid, name) 另查原始 ID；INNER JOIN 已排除的帧补不回来。legacy 的 android_frames_overrun 按 frame_id 全局聚合后选代表值，与当前代表层 actual 的差值未必对应。原查询只在原始 actual/expected 按 frame_id 各唯一、且指针对应区间都已闭合时才显示 overrun，否则为 NULL 并计入排除数，平台标签行仍然保留。正值表示 actual 结束晚于 expected，负值表示该配对有余量；缺标签或无效配对的行不并入 NoJank，跨层的严谨报告要查 android_frames_layers 与原始 ID。
 
 ### 线程调度与 CPU 使用
 
@@ -448,7 +452,7 @@ GROUP BY utid, tid, thread_name
 ORDER BY SUM(dur) DESC;
 ```
 
-`one_core_occupancy_pct` 以单个 CPU 核心在查询中的 5 秒可用时间为分母。高占用说明线程经常在运行，要把责任落到函数热点，还需结合采样栈、调用栈或 `slice`；低占用伴随长延迟时，我们把注意力转向 `Runnable` 排队、睡眠、I/O 与同步等待。
+`one_core_occupancy_pct` 以单个 CPU 核心在查询中的 5 秒可用时间为分母。高占用说明线程经常在运行；要把责任落到函数热点，我们还需结合采样栈、调用栈或 `slice`。低占用伴随长延迟时，注意力则要转向 `Runnable` 排队、睡眠、I/O 与同步等待。
 
 
 #### `thread_state` 直接给出 `Runnable` 等待
@@ -520,7 +524,7 @@ GROUP BY state, io_wait, blocked_function
 ORDER BY SUM(dur) DESC;
 ```
 
-较长的 `R` / `R+` 区间说明线程已经具备运行条件，却在运行队列中等待。它可能来自 CPU 争用、优先级、CPU 亲和性、`cgroup`（控制组的 CPU 配额或调度限制） 的配额或调度限制，也可能来自频率策略，归因时要把这些因素放在一起看。较长的 `S` 也要与 Binder、`futex`（同步原语争用时的内核等待）、monitor（Java `synchronized` 使用的对象锁）竞争和应用 `slice` 对时。
+较长的 `R` / `R+` 区间说明线程已经具备运行条件，却在运行队列中等待。它可能来自 CPU 争用、优先级、CPU 亲和性、`cgroup`（控制组的 CPU 配额或调度限制） 的配额或调度限制，也可能来自频率策略，归因时我们要把这些因素放在一起看。较长的 `S` 则要和 Binder、`futex`（同步原语争用时的内核等待机制）、monitor（Java `synchronized` 使用的对象锁）竞争以及应用 `slice` 对时。
 
 列出最长的 `Runnable` 区间及唤醒方，可以从汇总值回到具体时刻，并定位谁把主线程唤醒。
 
@@ -556,7 +560,7 @@ ORDER BY state.dur DESC
 LIMIT 30;
 ```
 
-`waker_utid` 为空时，先考虑字段缺失：旧 Trace、缺少 wakeup 事件、数据丢失和内核路径差异都会造成这种情况，唤醒本身仍可能发生过。`sched_switch` 与 `sched_waking` 这两个内核追踪点提供原始事件，Trace Processor 再把它们整理成这里的状态区间。
+`waker_utid` 为空时，我们先考虑字段缺失：旧 Trace、缺少 wakeup 事件、数据丢失和内核路径差异都会造成这种情况，唤醒本身仍可能发生过。`sched_switch` 与 `sched_waking` 这两个内核追踪点提供原始事件，Trace Processor 再把它们整理成这里的状态区间。
 
 
 ### Binder 事务分析
@@ -593,7 +597,7 @@ GROUP BY client_upid, is_sync, interface, method_name, server_upid, server_proce
 ORDER BY p99_client_ms DESC, call_count DESC;
 ```
 
-同步与异步结果的 `client_dur` 含义不同，两组数要分开看延迟分布。接口名缺失的事务也要保留；直接过滤空值的话，最难解释的调用会从报表里消失。
+同步与异步结果的 `client_dur` 含义不同，所以我们要把两组数的延迟分布分开看。接口名缺失的事务也要保留；直接过滤空值的话，最难解释的调用会从报表里消失。
 
 
 #### 把 Binder 墙上时间分解为调度状态
@@ -631,7 +635,7 @@ ORDER BY binder.client_dur DESC, binder.binder_txn_id, state_ms DESC;
 
 图：客户端和服务端各自的事务区间需要关联各自线程状态。 客户端睡眠可能是正常等待回复；服务端 Runnable 才是服务线程排队线索。
 
-所谓“Binder 线程池利用率”也要给出容量与窗口。只累加 Binder 线程 CPU 时间，得到的是运行时间；线程池可能睡眠等待工作，也可能在处理非 Binder `slice`，线程池是否饱和（缺少空闲线程接收新事务），要靠服务端并发事务数、可用 Binder 线程数、事务排队与各线程状态一起判断。
+所谓“Binder 线程池利用率”，我们也要给出容量与窗口。只累加 Binder 线程 CPU 时间，得到的是运行时间；线程池可能睡眠等待工作，也可能在处理非 Binder `slice`。线程池是否饱和（缺少空闲线程接收新事务），要靠服务端并发事务数、可用 Binder 线程数、事务排队与各线程状态一起判断。
 
 
 ### 内存与 GC 分析
@@ -666,7 +670,7 @@ WHERE upid = 123
 ORDER BY gc_ts;
 ```
 
-`reclaimed_mb` 依赖 GC 前后的堆计数器，计数器缺失时相关列可能为空。状态分解描述的是 GC 工作线程；要研究暂停，应在 GC 时间窗内检查主线程和其他应用执行线程的 `slice`、调度状态及 ART 暂停标记。
+`reclaimed_mb` 依赖 GC 前后的堆计数器，计数器缺失时相关列可能为空。状态分解描述的是 GC 工作线程；要研究暂停，我们应在 GC 时间窗内检查主线程和其他应用执行线程的 `slice`、调度状态及 ART 暂停标记。
 
 <!-- gracker-diagram: ch14-07-19-gc-wall-versus-pause -->
 ![GC 工作跨度与全线程暂停分开](../../assets/diagrams/ch14/ch14-07-19-gc-wall-versus-pause.png)
@@ -708,9 +712,9 @@ ORDER BY counter.ts, counter.id;
 
 ### 启动时间分析
 
-#### 平台启动事件优先于手工拼 `slice`
+#### 平台启动事件与显示时间
 
-手工用 `bindApplication` 到第一个 `doFrame` 推导冷启动，容易漏掉 `system_server`（承载 Android 核心系统服务的进程） 发起阶段、`RenderThread` 渲染、可见帧以及热启动分支。
+如果我们手工用 `bindApplication` 到第一个 `doFrame` 推导冷启动，容易漏掉 `system_server`（承载 Android 核心系统服务的进程） 发起阶段、`RenderThread` 渲染、可见帧以及热启动分支。
 
 `android.startup.startups` 会按 Trace 中记录的 SDK 版本与事件格式选择解析路径，输出 `android_startups` 和 `android_startup_processes`。`android.startup.time_to_display` 继续关联首帧与 `reportFullyDrawn()`，给出 TTID（Time To Initial Display，首次显示耗时） 与 TTFD（Time To Full Display，完全显示耗时）。
 
@@ -742,12 +746,12 @@ WHERE startups.package = 'com.example.app'
 ORDER BY startups.ts;
 ```
 
-TTFD 依赖应用调用 `reportFullyDrawn()` 以及对应追踪事件，空值表示未测得，计算时按缺失处理。进程在启动期间死亡并重建时，一个 `startup_id` 可能关联多个进程，查询会保留每个 `upid`，但 TTID / TTFD 仍是该启动实例的一组显示时间，会在这些进程行中重复。要确认标准库最终用哪个进程匹配首帧，同时查看 `android_startup_time_to_display.upid`。
+TTFD 依赖应用调用 `reportFullyDrawn()` 以及对应追踪事件，空值表示未测得，计算时我们按缺失处理。进程在启动期间死亡并重建时，一个 `startup_id` 可能关联多个进程，查询会保留每个 `upid`，但 TTID / TTFD 仍是该启动实例的一组显示时间，会在这些进程行中重复。要确认标准库最终用哪个进程匹配首帧，同时查看 `android_startup_time_to_display.upid`。
 
 <!-- gracker-diagram: ed14-07-startup-identity-and-display-boundaries -->
 ![启动身份先分进程映射，再独立记录 TTID 与 TTFD](../../assets/diagrams/ch14/ed14-07-startup-identity-and-display-boundaries.png)
 
-图：android_startups的startupid标识启动实例与cold/warm/hot类型，非时长分类。startup_processes可同一startup关联多个死亡重建upid，各行显示同一组TTID/TTFD，计数需按startupid；display.upid是显示模块实际匹配实例。TTID首次显示与TTFDreportFullyDrawn/对应事件不同，缺TTFD保留NULL不取首帧补；启动区间dur不同于两显示量。不可用bindApplication到首doFrame代全跨进程启动，需要system_server/RT/可见帧证据。
+图：android_startups 以 startup_id 标识一次启动实例，并保留 cold / warm / hot 类型；类型按进程和 Activity 的条件命名，不是按时长分类。同一个 startup 在 android_startup_processes 里可以关联多个死亡后重建的 upid，各行显示同一组 TTID / TTFD，所以计数要按 startup_id。display.upid 是显示模块实际匹配的实例。TTID 是首次显示，TTFD 来自 reportFullyDrawn 与对应事件，两者不同；缺 TTFD 时保留 NULL，不用首帧补。启动区间的 dur 也不同于这两个显示量。只用 bindApplication 到首个 doFrame 代替不了完整的跨进程启动，还需要 system_server、RenderThread 和可见帧的记录。
 
 #### 标准库分解启动主线程时间
 
@@ -817,12 +821,12 @@ GROUP BY
 ORDER BY startup.startup_id, summed_overlap_ms DESC;
 ```
 
-各事务可能互相重叠，`summed_full_client_ms` 累加完整事务跨度，`summed_overlap_ms` 只累加与启动窗口的交集；两者都可能因并发或嵌套重复覆盖，算独占阻塞时间前要先归并；同步主线程事务更接近直接阻塞候选，后台线程或异步事务需要继续核对依赖关系。
+各事务可能互相重叠：`summed_full_client_ms` 累加完整事务跨度，`summed_overlap_ms` 只累加与启动窗口的交集。两者都可能因并发或嵌套而重复覆盖，算独占阻塞时间前要先归并。同步主线程事务更接近直接阻塞候选；后台线程或异步事务，我们还要继续核对依赖关系。
 
 <!-- gracker-diagram: ch14-07-24-startup-binder-intersection -->
 ![跨启动边界的 Binder 只按交集计窗口时间](../../assets/diagrams/ch14/ch14-07-24-startup-binder-intersection.png)
 
-图：完整事务跨度和启动窗口内交集要分列，且并发事务可能重复覆盖。 两种时长都可能重复覆盖，独占阻塞要另算；后台和异步事务需再核对依赖。
+图：完整事务跨度和启动窗口内的交集要分列，并发事务可能重复覆盖。 独占阻塞时间要另算；后台和异步事务还需再核对依赖。
 
 ### ANR（Application Not Responding，应用无响应） 分析
 
@@ -833,7 +837,7 @@ ORDER BY startup.startup_id, summed_overlap_ms DESC;
 
 `android.anrs` 模块会从 `system_server` 的 ErrorId、Subject 与计时事件中解析 `anr_type`、`anr_dur_ms` 和 `default_anr_dur_ms`；源码也明确标注默认值仅对应 AOSP（Android Open Source Project） / Pixel 的常见配置。
 
-查询 Trace 中的 ANR，可以集中查看派生的类型、主题和时长；各列是解析结果，现场认定还要按下述方式核对。固定源码按 PID 连接 process，没有限制生存期；最近 timer 也是 PID 与时间上的候选，未知主题的 duration 还可能回退为 0。应按 ErrorId 检查重复与身份歧义，再核对平台日志、计时器和实际配置。
+查询 Trace 中的 ANR，可以集中查看派生的类型、主题和时长。各列是解析结果，现场认定还要按下述方式核对：固定源码按 PID 连接 process，没有限制生存期；最近 timer 也是 PID 与时间上的候选，未知主题的 duration 还可能回退为 0。我们按 ErrorId 检查重复与身份歧义，再核对平台日志、计时器和实际配置。
 
 
 ```sql
@@ -860,7 +864,7 @@ ORDER BY ts;
 
 #### 从 ANR 时刻向前检查主线程
 
-分析窗口应由 ANR 类型和现场信息决定。下面的模板选择目标进程最近一次 ANR，并向前查看 10 秒、向后查看 1 秒。两个窗口值是分析参数，运行前应按 `anr_dur_ms`、事件类型和 Trace 覆盖范围修改。
+分析窗口应由 ANR 类型和现场信息决定。下面的模板选择目标进程最近一次 ANR，向前查看 10 秒、向后查看 1 秒。两个窗口值只是分析参数，运行前应按 `anr_dur_ms`、事件类型和 Trace 覆盖范围修改。
 
 ```sql
 INCLUDE PERFETTO MODULE android.anrs;
@@ -921,7 +925,7 @@ FROM resolved a CROSS JOIN main_thread mt LEFT JOIN totals ON 1
 ORDER BY total_ms DESC;
 ```
 
-结果的解释依赖状态：大量 `Running` 要结合调用栈和 `slice` 找 CPU 工作；大量 `R` / `R+` 指向调度排队；`D` 且 `io_wait = 1` 指向内核 I/O 等待；`S` 还需检查 Binder 回复、`futex`（用户空间同步原语发生争用时使用的内核等待机制）、monitor contention 与应用等待事件。`blocked_function` 记录的是内核侧阻塞点，Java 层持锁者不在它的视野内。
+结果的解释依赖状态。大量 `Running` 要结合调用栈和 `slice` 找 CPU 工作；大量 `R` / `R+` 指向调度排队；`D` 且 `io_wait = 1` 指向内核 I/O 等待；`S` 还要检查 Binder 回复、`futex`（用户空间同步原语发生争用时使用的内核等待机制）、monitor contention 与应用等待事件。`blocked_function` 记录的是内核侧阻塞点，Java 层持锁者不在它的视野内。
 
 
 ### 锁竞争与同步分析
@@ -960,7 +964,7 @@ ORDER BY dur DESC
 LIMIT 30;
 ```
 
-`waiter_count` 来自 ART 在竞争入口执行 `num_waiters_.fetch_add(1)` 得到的旧计数，0 表示当时此前没有等待者；它不是固定排队编号，也代表不了整个线程池的等待人数。`binder_reply_id` 有值时，持锁工作可能发生在 Binder 服务线程，应继续检查对应事务和持锁线程状态。
+`waiter_count` 来自 ART 在竞争入口执行 `num_waiters_.fetch_add(1)` 得到的旧计数，0 表示当时此前没有等待者。它只是入口处读到的一个旧值，既不是固定排队编号，也代表不了整个线程池的等待人数。`binder_reply_id` 有值时，持锁工作可能发生在 Binder 服务线程，我们应继续检查对应事务和持锁线程状态。
 
 <!-- gracker-diagram: ch14-07-28-monitor-owner-information -->
 ![锁竞争保留持锁方、竞争方与记录语义](../../assets/diagrams/ch14/ch14-07-28-monitor-owner-information.png)
@@ -1031,7 +1035,7 @@ ORDER BY lock_overlap_ms DESC;
 
 #### `SPAN_JOIN` 计算两个区间流的交集
 
-`SPAN_JOIN` 接受两张至少含 `ts`、`dur` 的表或视图，并输出它们的时间交集。`PARTITIONED cpu` 会先按 CPU 编号分组，只让编号相同的区间求交。每张输入表在同一分区内必须互不重叠，普通业务 `slice` 经常嵌套，直接交给 `SPAN_JOIN` 会破坏这个前提；而违反约束时 Perfetto 未必报错，结果可能静默出错。
+`SPAN_JOIN` 接受两张至少含 `ts`、`dur` 的表或视图，并输出它们的时间交集。`PARTITIONED cpu` 会先按 CPU 编号分组，只让编号相同的区间求交。每张输入表在同一分区内必须互不重叠；普通业务 `slice` 经常嵌套，直接交给 `SPAN_JOIN` 会破坏这个前提，而违反约束时 Perfetto 未必报错，结果可能静默出错。
 
 
 CPU 运行区间和 CPU 频率区间是典型用法。`sched` 已按 CPU 给出不重叠运行片段；`counter` 需要用下一采样点补出 `dur`。把两者交给 `SPAN_JOIN`，可计算目标进程每个线程在各 CPU 频率上的运行时间。
@@ -1070,12 +1074,12 @@ GROUP BY process.upid, thread.utid, thread.tid, process.name, thread.name,
 ORDER BY running_ms DESC;
 ```
 
-该脚本会在当前 SQL 会话创建对象，重复执行前要删除对象或更换名称。它只接受每个 ucpu 一条频率轨道；多轨 CPU 被排除，先用 `COUNT(DISTINCT track_id)` 检查被排除范围，并保留覆盖率。`cpufreq` 只在频率事件或轮询数据存在时有结果；事件驱动采集还可能缺失 Trace 开头的初始频率。空结果先怀疑频率数据缺失，CPU 可能仍在运行。
+该脚本会在当前 SQL 会话创建对象，重复执行前要删除对象或更换名称。它只接受每个 ucpu 一条频率轨道，多轨 CPU 会被排除；我们先用 `COUNT(DISTINCT track_id)` 检查被排除范围，并保留覆盖率。`cpufreq` 只在频率事件或轮询数据存在时有结果；事件驱动采集还可能缺失 Trace 开头的初始频率。空结果先怀疑频率数据缺失，CPU 可能仍在运行。
 
 
 #### 哪些区间流适合做交集
 
-monitor contention slice 覆盖 ART 记录的整段竞争过程，对应到内核状态时，除了睡眠还可能包含别的阶段。固定 `Monitor::Lock()` 在改变线程状态、获取锁之前开始 ATrace，在恢复可运行并更新持锁信息后结束；因此同一 `utid` 的 contention slice 可与 `Running` 相交。先与 `thread_state` 分解运行、Runnable 和睡眠，再只给实际 Running 片段关联 CPU 频率。空交集只描述本次窗口，据此还总结不出“锁竞争与运行必然互斥”的规则。
+monitor contention slice 覆盖 ART 记录的整段竞争过程，对应到内核状态时，除了睡眠还可能包含别的阶段。固定 `Monitor::Lock()` 在改变线程状态、获取锁之前开始 ATrace，在恢复可运行并更新持锁信息后结束；因此同一 `utid` 的 contention slice 可与 `Running` 相交。我们先与 `thread_state` 分解运行、Runnable 和睡眠，再只给实际 Running 片段关联 CPU 频率。空交集只描述本次窗口，据此还总结不出“锁竞争与运行必然互斥”的规则。
 
 <!-- gracker-diagram: ch14-07-30-monitor-includes-running -->
 ![monitor contention 不是纯睡眠区间](../../assets/diagrams/ch14/ch14-07-30-monitor-includes-running.png)
@@ -1198,11 +1202,11 @@ LEFT JOIN lock_totals
 ORDER BY overrun.overrun DESC, frames.ts;
 ```
 
-状态总量接近 `do_frame_ms`，说明调度事件覆盖较完整；差值较大时应检查 Trace 是否从区间中途开始、是否有数据丢失，或 UI 线程标识是否正确。锁竞争是与调度状态相交的业务原因维度，记录区间还可能包含 Running 和 Runnable，与各状态时长相加会重复计数。没有匹配到锁 slice 只表示“未观察到”，还需核对 ART 采集与解析覆盖。
+状态总量接近 `do_frame_ms`，说明调度事件覆盖较完整；差值较大时，我们要检查 Trace 是否从区间中途开始、是否有数据丢失，或 UI 线程标识是否正确。锁竞争是与调度状态相交的业务原因维度，记录区间还可能包含 Running 和 Runnable，与各状态时长相加会重复计数。没有匹配到锁 slice 只表示“未观察到”，还需核对 ART 采集与解析覆盖。
 
 ### I/O：把线程等待与块设备活动分开
 
-块设备事件描述请求何时进入和离开设备队列，文件系统事件描述更高层的读写、同步和页操作。线程进入 `D` 状态还不足以归因到存储，块设备繁忙也不足以说明请求来自目标进程；把线程等待和设备活动关联起来，才能同时回答这两个问题。
+块设备事件描述请求何时进入和离开设备队列，文件系统事件描述更高层的读写、同步和页操作。线程进入 `D` 状态还不足以归因到存储，块设备繁忙也不足以说明请求来自目标进程。所以我们要把线程等待和设备活动关联起来，才能同时回答这两个问题。
 
 录制前先检查目标设备公开的文件系统和块事件：
 
@@ -1211,7 +1215,7 @@ adb shell 'cat /sys/kernel/tracing/available_events' \
   | grep -E '^(block|f2fs|ext4|erofs):'
 ```
 
-设备输出决定 `ftrace_events` 能配置哪些事件。采集结束后先查 `stats` 中 `name = 'ftrace_setup_errors'` 的汇总，再查看 `metadata` 中同名详情。`unknown_ftrace_events` 与 `failed_ftrace_events` 是 setup 报告字段，不是固定 `stats.name`；还要另查 per-CPU overrun 等录制期间丢数。否则容易把未启用或丢失的数据误读成“没有 I/O”。
+设备输出决定 `ftrace_events` 能配置哪些事件。采集结束后，先查 `stats` 中 `name = 'ftrace_setup_errors'` 的汇总，再查看 `metadata` 中同名详情。`unknown_ftrace_events` 与 `failed_ftrace_events` 是 setup 报告字段，不是固定 `stats.name`；per-CPU overrun 等录制期间丢数也要另查。否则容易把未启用或丢失的数据误读成“没有 I/O”。
 
 
 标准库的 `linux.block_io` 模块可以按设备查看仍在队列或设备中的活动请求：
@@ -1306,7 +1310,9 @@ FROM power_summary
 ORDER BY category, total_dur DESC;
 ```
 
-`android_suspend_state` 从已有 suspend 事件派生区间，再补出 awake 空档；主机器完全没有有效 suspend slice 时，会把整段 Trace 回退为 awake，这既说明不了采集完整，也说明不了设备从未休眠。`android_kernel_wakelocks.held_dur` 来自相邻累计计数值之差，描述采样区间内累计持有时间，还原不了每一次 acquire/release 的确切时刻；末点、缺口、重置和同名不同 type 都需单列。唤醒锁持有与耗电相关，但仍需找到持有者和同一区间中的实际工作。
+`android_suspend_state` 从已有 suspend 事件派生区间，再补出 awake 空档。主机器完全没有有效 suspend slice 时，它会把整段 Trace 回退为 awake；这个回退值既说明不了采集完整，也说明不了设备从未休眠。
+
+`android_kernel_wakelocks.held_dur` 来自相邻累计计数值之差，描述采样区间内累计持有时间，还原不了每一次 acquire/release 的确切时刻；末点、缺口、重置和同名不同 type 都需要单列。唤醒锁持有与耗电相关，但我们仍要找到持有者和同一区间中的实际工作。
 
 
 CPU 频率应按区间做时间加权；直接平均离散采样点，会让持续时间不同的频点获得相同权重：
@@ -1336,7 +1342,7 @@ ORDER BY ucpu, cpu;
 PID、TID、进程名和线程名只用于筛选与展示，唯一身份交给上面这些稳定标识。
 
 
-跨进程区间应来自同一录制会话。合并不同设备或不同会话的 Trace 时，必须有可验证的时钟快照和同步事件；时钟快照记录同一已知时刻在不同时间基准下的数值，用于建立换算关系。只按文件起点平移，毫秒级的因果判断就靠不住了。
+跨进程区间应来自同一录制会话。合并不同设备或不同会话的 Trace 时，我们必须有可验证的时钟快照和同步事件；时钟快照记录同一已知时刻在不同时间基准下的数值，用于建立换算关系。只按文件起点平移，毫秒级的因果判断就靠不住了。
 
 ### 从 SQL 排名到可复查结论
 
@@ -1349,7 +1355,7 @@ SQL 排名适合缩小范围，性能结论仍要经过时间、线程、事件�
 5. 回到 Perfetto UI 检查事件的父子关系、相邻事件与数据缺口。
 6. 用平台源码和内核基线确认追踪点语义；缺少依据时保留为候选原因。
 
-一条可复查的结论应写成：“FrameTimeline 将帧 842 标记为 `App Deadline Missed`；该帧 UI 线程有 6.2 ms 的 `R` 状态，其中最长区间由某线程唤醒；同窗口未发现 monitor 锁竞争。”数字必须来自具体 Trace；教程中的示例参数照抄成产品阈值、时间相关性写成因果关系，都是常见错误。
+一条可复查的结论应该写成这样：“FrameTimeline 将帧 842 标记为 `App Deadline Missed`；该帧 UI 线程有 6.2 ms 的 `R` 状态，其中最长区间由某线程唤醒；同窗口未发现 monitor 锁竞争。”数字必须来自具体 Trace。把教程中的示例参数照抄成产品阈值，或者把时间相关性写成因果关系，都是常见错误。
 
 
 ### 基础查询部分的源码与文档依据
@@ -1380,7 +1386,7 @@ SQL 排名适合缩小范围，性能结论仍要经过时间、线程、事件�
 
 基础查询定位对象之后，我们用 SPAN_JOIN 的重叠区间回答多个轨道在同一时刻发生了什么；排序、累计和相邻事件计算则交给窗口函数。
 
-区间关联最容易出现“SQL 能运行，数字却多算或少算”的问题。帧、线程调度状态和锁等待已经用 `ts` 与 `dur` 定义区间，结束时间才写成 `ts + dur`；CPU 频率、内存等计数器只有采样时刻，要先补出有效区间。输入区间一旦重叠、分区键选错或末端边界没有定义，`SPAN_JOIN` 不会替查询者修正语义。
+区间关联最容易出现“SQL 能运行，数字却多算或少算”的问题。帧、线程调度状态和锁等待已经用 `ts` 与 `dur` 定义区间，结束时间写成 `ts + dur` 就行；CPU 频率、内存等计数器只有采样时刻，要先补出有效区间。输入区间一旦重叠、分区键选错或末端终点没有定义，`SPAN_JOIN` 也不会替查询者修正语义，这些都要我们在查询里自己处理。
 
 本节示例基于文首基线的 PerfettoSQL 标准库与 `span_join_operator` 约束。分析历史版本时，按对应字段差异调整查询，结论也不套用高于目标版本的平台假设。
 
@@ -1388,7 +1394,7 @@ SQL 排名适合缩小范围，性能结论仍要经过时间、线程、事件�
 
 Perfetto 把含 `ts` 和 `dur` 的一行称为时间段（`span`）。区间采用半开形式 `[ts, ts + dur)`，即包含起点、不包含终点；相邻区间在同一个端点接触时，交集长度为零。`slice`、`sched` 和 `thread_state` 已经是时间段，`counter` 表中仍是离散采样点。
 
-普通 SQL 也能计算交集。两段时间相交的条件为 `a.ts < b.end_ts AND b.ts < a.end_ts`，交集起点取两个起点的较大值，终点取两个终点的较小值。下面用固定数据验证这套公式，便于观察边界。
+普通 SQL 也能计算交集。两段时间相交的条件为 `a.ts < b.end_ts AND b.ts < a.end_ts`，交集起点取两个起点的较大值，终点取两个终点的较小值。下面用固定数据验证这套公式，便于观察端点相接的情况。
 
 ```sql
 WITH
@@ -1564,12 +1570,12 @@ ORDER BY ucpu, ts;
 
 `sched` 按 `ucpu` 分区时天然互斥，因为同一个 CPU 同一时刻只运行一个线程。`thread_state` 按 `utid` 分区也应形成互斥状态区间。普通线程 `slice` 带有父子嵌套，直接按 `utid` 交给 `SPAN_JOIN` 会重复计算父层和子层。
 
-下面的检查使用“前序最大结束时间”寻找同一 `utid` 中的重叠。`LAG()` 只能读取排序后的上一行，运行最大值则保留截至当前行之前出现过的最晚结束时间，因此还能识别 `[1, 10)`、`[2, 3)`、`[9, 12)` 这类嵌套后再次相交的序列。
+下面的检查用“前序最大结束时间”寻找同一 `utid` 中的重叠。`LAG()` 只能读取排序后的上一行；运行最大值则保留截至当前行之前出现过的最晚结束时间，因此还能识别 `[1, 10)`、`[2, 3)`、`[9, 12)` 这类嵌套后再次相交的序列。
 
 <!-- gracker-diagram: ed14-07-span-input-validation-and-nested-overlap -->
 ![SPAN_JOIN 前先验证分区语义、列和所有前序区间](../../assets/diagrams/ch14/ed14-07-span-input-validation-and-nested-overlap.png)
 
-图：区间分析两侧显式ts/dur>0，开放dur-1先裁明确窗口；底层要求两侧ts至少一侧dur，缺dur侧不自动延续，两侧缺dur失败。分区整数非NULL，同名双侧同实体，NULL被跳过、字符串报错、payload同名需重命名，HASH仅类型不保证实体且有碰撞。一侧分区亦支持但混合空表需特测。每侧同分区须互斥，违反可能静默漏行。排序ts/dur/id，以MAX(ts+dur) over preceding检查当前ts<previousmax，例[1,10)/[2,3)/[9,12)第三段9<10，LAG前行end3漏判。重叠时按目标限定层级、只覆盖则合并或保ID用普通条件/intersect，不直接继续SPAN求和。
+图：区间分析要求两侧显式给出 ts 与正数 dur，开放区间 dur = -1 先裁到明确窗口；底层算子要求两侧都有 ts、至少一侧有 dur，缺 dur 侧不自动延续，两侧都缺则失败。分区列须为整数、非空，双侧同名且代表同一实体；NULL 分区行被跳过，字符串分区报错，payload 同名先重命名，HASH 只解决类型，不保证实体对应，且有碰撞风险。一侧分区也受支持，混合空表需专门测试。每侧同分区必须互斥，违反时可能静默漏行。按 ts/dur/id 排序后，用 MAX(ts+dur) over preceding 检查当前 ts 是否小于前序最大终点；例如 [1, 10)、[2, 3)、[9, 12) 的第三段起点 9 小于 10，只看 LAG 上一行终点 3 会漏判。发现重叠时，限定层级、只统计覆盖就合并区间、要保留 ID 就用普通条件或 intersect，不要直接用 SPAN 求和。
 
 ```sql
 WITH
@@ -1608,7 +1614,7 @@ WHERE ts < previous_max_end
 ORDER BY utid, ts;
 ```
 
-有输出就说明候选表违反互斥约束。处理方式取决于分析目标：限定具体层级或事件名可以保留事件身份；只关心覆盖时长时，可以先合并区间；需要保留多重重叠身份时，应使用普通区间关联或 `intervals.intersect`。
+有输出就说明候选表违反互斥约束。怎么处理取决于分析目标：限定具体层级或事件名可以保留事件身份；只关心覆盖时长时，可以先合并区间；需要保留多重重叠身份时，应使用普通区间关联或 `intervals.intersect`。
 
 `intervals.overlap` 提供 `interval_merge_overlapping_partitioned!` 宏，可以按多个分区列把相交区间合成最小的不重叠覆盖集。下面把目标进程的 `doFrame` 区间按 `upid`、`utid` 合并，适合在只统计覆盖时长时清理输入。
 
@@ -1639,7 +1645,7 @@ FROM interval_merge_overlapping_partitioned!(
 ORDER BY upid, utid, ts;
 ```
 
-合并后就找不回原始 `slice.id`。诊断单个事件时应保留原始表；计算某类事件对窗口的总覆盖时间时，合并可以避免嵌套或重复事件被累计多次。
+合并后就找不回原始 `slice.id`。诊断单个事件时我们应保留原始表；计算某类事件对窗口的总覆盖时间时，合并可以避免嵌套或重复事件被累计多次。
 
 
 ### 案例：每帧运行时间与 CPU 频率
@@ -1648,7 +1654,7 @@ ORDER BY upid, utid, ts;
 
 异构 SoC（System on a Chip，系统级芯片）上，不同 CPU 簇的频率范围与每 MHz 性能不同，把所有 CPU 的 kHz 混成一个平均值没有可比性。查询输出每帧、每个 `ucpu`、每个频点的运行驻留时间，也就是线程在该频点累计运行了多久；解释性能时再结合 CPU capacity（核心的相对计算能力）、簇信息和同设备基线。
 
-下面的脚本以两次交集的输入互斥为前提：先对候选 `cookbook_do_frames` 按 utid 检查前序最大结束时间，再检查同一 ucpu 的频率轨道数量与区间重叠。有重叠时先处理或停止计算；这两层输入即使来自标准表，有效性也要按目标 Trace 逐项验证。满足前提后，先关联调度与频率，再按 utid 裁进 doFrame。
+下面的脚本以两次交集的输入互斥为前提：先对候选 `cookbook_do_frames` 按 utid 检查前序最大结束时间，再检查同一 ucpu 的频率轨道数量与区间重叠。有重叠时先处理或停止计算；这两层输入即使来自标准表，我们也要按目标 Trace 逐项验证其有效性。满足前提后，先关联调度与频率，再按 utid 裁进 doFrame。
 
 
 ```sql
@@ -1753,9 +1759,9 @@ ORDER BY upid, frame_id, ucpu, freq;
 <!-- gracker-diagram: ed14-07-running-frequency-intersections-and-denominator -->
 ![先按 ucpu 联运行与频率，再按 utid 裁帧并分清分母](../../assets/diagrams/ch14/ed14-07-running-frequency-intersections-and-denominator.png)
 
-图：sched用正闭合Running和ucpu，频率选每ucpu单条track，按track(ts,id)生成正区间并查互斥，排除多轨和首前缺口/尾外推；同utid帧亦先验证互斥。第一SPANsched×freq按ucpu，第二与doFrame按utid，输出每frame/ucpu/freq交集dur。doFramewall含等待，总schedrunning是获得CPU时间，knownfrequencyrunning只两证据同时存在子集；frame_running_share以known为分母，另报covered和总运行差，不等CPU占用。加权频率SUM(1.0*freq*dur)/SUMdur先浮点并明kHz/MHz，异构核心MHz不可比能力，频率不是能耗或自动调频错误；同设备配置对照cluster/capacity/idle/suspend/power。
+图：sched 侧用正时长闭合的 Running 区间和 ucpu；频率侧每个 ucpu 只选一条 track，按 track (ts, id) 生成正长度区间并检查互斥，多轨、首个采样点之前的缺口和尾部外推都被排除；同 utid 的帧区间也要先验证互斥。第一次 SPAN_JOIN 让 sched 与 freq 按 ucpu 求交，第二次再与 doFrame 按 utid 求交，输出每 frame / ucpu / freq 的交集 dur。doFrame wall 包含等待，总 sched Running 是获得 CPU 的时间，known-frequency Running 只是两种数据同时存在的子集；frame_running_share 以 known 为分母，另报 covered 和总运行差，与 CPU 占用是两回事。加权频率用 SUM(1.0*freq*dur)/SUMdur，先做浮点乘除并写明 kHz / MHz；异构核心的 MHz 不可比能力，单凭频点也判断不了能耗或调频故障。同设备配置对照 cluster / capacity / idle / suspend / power。
 
-频率低未必是调频故障：线程可能运行在能效核，短任务也可能在升频前完成；温控、ADPF（应用提交性能提示的框架）、线程优先级、CPU affinity（限定线程可用的核心）和厂商调度策略都可能影响选择。判断时应比较同一设备、同一场景和同一采集配置，并把 `ucpu` 映射到 CPU capacity 或簇。
+频率低未必是调频故障：线程可能运行在能效核，短任务也可能在升频前完成；温控、ADPF（应用提交性能提示的框架）、线程优先级、CPU affinity（限定线程可用的核心）和厂商调度策略都可能影响选择。判断时我们应比较同一设备、同一场景和同一采集配置，并把 `ucpu` 映射到 CPU capacity 或簇。
 
 ### 帧 × Binder / 锁 / GC 的交叉分析
 
@@ -1766,7 +1772,7 @@ ORDER BY upid, frame_id, ucpu, freq;
 <!-- gracker-diagram: ed14-07-frame-event-clipping-and-coverage-union -->
 ![事件先裁进帧，再按类型合并覆盖，保留源表追因果](../../assets/diagrams/ch14/ed14-07-frame-event-clipping-and-coverage-union.png)
 
-图：先固定frameid/upid/UIutid及doFramets/dur，Binder取同UIclientutid并区分sync等待与asyncsend，monitor取同blockedutid，GC按进程事件gc_ts/gc_dur。普通区间条件允许事件跨窗口边界，max起点min终点取正dur；只按完全包含会漏起前/终后事件。每frame/eventkind合并同类重叠，再SUMcoveredms，源ID需另查原表。不同类型仍可重叠不可相加总阻塞；monitor含Running/Runnable，GC整段非STW，Binderasync非同步阻塞，因果与缺采需threadstate/ART/采样独立验证。
+图：先固定 frame_id / upid / UI utid 以及 doFrame 的 ts / dur；Binder 取同一 UI client utid，并区分 sync 等待与 async 发送；monitor 取同一 blocked utid；GC 按进程事件的 gc_ts / gc_dur。普通区间条件允许事件横跨窗口起点或终点，起点取 MAX、终点取 MIN，只取正 dur；若只按“完全包含”过滤，会漏掉在帧前开始或在帧后结束的事件。每个 frame / event_kind 先合并同类重叠，再 SUM 出 covered_ms，源 ID 需要另查原表。不同类型的覆盖仍可能重叠，相加得不到总阻塞；monitor 含 Running / Runnable，GC 整段不是 STW，Binder async 也非同步阻塞，因果与缺采要靠 thread_state / ART / 采样独立验证。
 
 ```sql
 INCLUDE PERFETTO MODULE android.frames.timeline;
@@ -1878,14 +1884,14 @@ GROUP BY upid, frame_id, event_kind
 ORDER BY upid, frame_id, covered_ms DESC;
 ```
 
-三类覆盖时间彼此可能重叠，直接相加得不到“总阻塞时间”。同步 Binder 的客户端区间包含等待回复，异步事务的客户端区间只描述发送；monitor 记录的是 UI 线程的竞争过程，纯等待时间仍要用调度状态拆分；`gc_activity` 覆盖整个标准库 GC 事件，包含并发工作与等待，与 stop-the-world（暂停应用受管线程执行）阶段是两个量。
+三类覆盖时间彼此可能重叠，直接相加得不到“总阻塞时间”。同步 Binder 的客户端区间包含等待回复，异步事务的客户端区间只描述发送。monitor 记录的是 UI 线程的竞争过程，纯等待时间仍要用调度状态拆分。`gc_activity` 覆盖整个标准库 GC 事件，包含并发工作与等待，与 stop-the-world（暂停应用受管线程执行）阶段是两个量。
 
 <!-- gracker-diagram: ch14-07-51-causal-dimensions-overlap -->
 ![不同原因维度的覆盖不可直接相加](../../assets/diagrams/ch14/ch14-07-51-causal-dimensions-overlap.png)
 
 图：Binder、锁竞争与 GC 活动可能与同一帧时间重叠。 这些量不是互斥状态；GC 活动与主线程暂停要分开统计。
 
-确定因果关系还要检查 `thread_state` 和事件层级。帧内出现 GC 活动，只说明时间相关；主线程在同一时段是否停顿，要看主线程状态和 ART 暂停事件。合并后的表也不再保留原始事务或 GC `id`，追踪单个事件时应回查标准库源表。
+确定因果关系时我们还要检查 `thread_state` 和事件层级。帧内出现 GC 活动，只说明时间相关；主线程在同一时段是否停顿，要看主线程状态和 ART 暂停事件。合并后的表也不再保留原始事务或 GC `id`，追踪单个事件时应回查标准库源表。
 
 ### 与 Trace Processor 标准库配合
 
@@ -1966,7 +1972,9 @@ ORDER BY ts;
 
 图：左连接把左区间按右侧覆盖切开，未覆盖部分的右侧业务列为 NULL。 影子时间段是算子补出的占位，与采集到的右侧事件要区分开。
 
-空表行为要区分分区形状：固定实现中，只有一侧分区的 mixed partitioning 场景里，空的分区侧参加 SPAN_OUTER_JOIN，或它是 SPAN_LEFT_JOIN 的右侧时，才会使结果为空。两侧按同名键分区时，右表全空仍可保留左侧区间并令右侧业务列为 NULL；未分区右表为空也可保留左侧。固定源码的 InitialEofBehavior 分支和 native 57.2/58.2 合成表测试都区分这些情况，官方文档的概括到这里要止步，“所有空分区表都没有输出”是过度推广。依赖未匹配区间的自动化查询应按实际分区组合测试。
+空表行为要区分分区形状：固定实现中，只有一侧分区的 mixed partitioning 场景里，空的分区侧参加 SPAN_OUTER_JOIN，或它是 SPAN_LEFT_JOIN 的右侧时，才会使结果为空。两侧按同名键分区时，右表全空仍可保留左侧区间并令右侧业务列为 NULL；未分区右表为空也可保留左侧。
+
+固定源码的 InitialEofBehavior 分支和 native 57.2/58.2 合成表测试都区分这些情况，官方文档的概括到这里要止步，“所有空分区表都没有输出”是过度推广。依赖未匹配区间的自动化查询应按实际分区组合测试。
 
 <!-- gracker-diagram: ch14-07-54-empty-partition-shapes -->
 ![空分区要分 mixed 与双侧同名分区](../../assets/diagrams/ch14/ch14-07-54-empty-partition-shapes.png)
@@ -2001,7 +2009,7 @@ trace_processor_shell \
   > frame_cpu_frequency.csv
 ```
 
-每次启动独立进程也能避免前一次查询创建的临时表污染当前运行。判断性能是否相对基线变差，应比较同设备、同场景的分布，并在仓库中记录阈值来源；16.67 ms、某个固定 kHz 或任意百分比都不具备跨设备通用性。
+每次启动独立进程也能避免前一次查询创建的临时表污染当前运行。判断性能是否相对基线变差，应比较同设备、同场景的分布，并在仓库中记录阈值来源。16.67 ms、某个固定 kHz 或任意百分比都不具备跨设备通用性。
 
 
 ### 排查清单
@@ -2027,7 +2035,7 @@ trace_processor_shell \
 - [PerfettoSQL 入门：`SPAN_JOIN` 与窗口函数](https://perfetto.dev/docs/analysis/perfetto-sql-getting-started)
 - [PerfettoSQL 语法与索引](https://perfetto.dev/docs/analysis/perfetto-sql-syntax)
 - [Perfetto SQL 标准库索引](https://perfetto.dev/docs/analysis/stdlib-docs)
-- [CPU 频率采集与已知边界](https://perfetto.dev/docs/data-sources/cpu-freq)
+- [CPU 频率采集与已知限制](https://perfetto.dev/docs/data-sources/cpu-freq)
 - [Android 17 `span_join_operator.cc`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/intrinsics/operators/span_join_operator.cc)
 - [Android 17 `span_join_operator.h`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/intrinsics/operators/span_join_operator.h)
 - [Android 17 `linux.cpu.frequency` 标准库源码](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/linux/cpu/frequency.sql)
@@ -2068,7 +2076,7 @@ v54.0 标签中已经存在节点式查询插件，插件标识为 `dev.perfetto
 
 图：执行服务把节点转成结构化查询，通过 summarizer 管理物化结果。 临时表名和界面状态不作长期稳定接口，UI 与 TP 版本分别保存。
 
-本节分别核对 v54.0 ExplorePage 与 Android 17 DataExplorer 的源码；UI 与 Trace Processor 可以独立更新，当前网页的界面能力以 UI 自己的版本为准，从分析二进制版本是推不出来的。下面只依赖固定 Android 17 的 `android.cujs.base`、`android.cujs.threads` 等明确入口；换用其他 Trace Processor 时，先查配套 schema 并运行样本回归。
+本节我们分别核对 v54.0 ExplorePage 与 Android 17 DataExplorer 的源码。UI 与 Trace Processor 可以独立更新，当前网页的界面能力以 UI 自己的版本为准，从分析二进制的版本是推不出来的。下面只依赖 Android 17 标签里的 `android.cujs.base`、`android.cujs.threads` 等明确入口；换用其他 Trace Processor 时，先查配套 schema 并运行样本回归。
 
 这套执行方式带来两个工程约束：
 
@@ -2080,7 +2088,7 @@ DataGrid 最适合承载“窄表”：一行表示一个 CUJ、一帧或一段�
 
 ### 系统 Jank CUJ 的三组输入
 
-系统的 Jank CUJ 指标汇合三组独立数据。FrameTimeline 同时记录一帧原本应在何时完成的 expected timeline，以及它实际完成时刻的 actual timeline；vsync（垂直同步） ID 用于标识对应帧。
+系统的 Jank CUJ 指标汇合三组独立数据，我们先看它们各自从哪里来。FrameTimeline 同时记录一帧原本应在何时完成的 expected timeline，以及它实际完成时刻的 actual timeline；vsync（垂直同步） ID 用于标识对应帧。
 
 
 | 输入 | 产生者 | 在指标中的用途 |
@@ -2100,17 +2108,17 @@ HWUI（Android 硬件加速 UI 渲染器） 的 C++ `JankTracker` 是另一套�
 
 - CUJ 必须是 `process_track` 上持续时间大于零、名称匹配 `J<*>` 的 slice（有开始和结束时间的事件区间）；
 - 进程名必须匹配 `com.android.*` 或 `com.google.android*`；
-- `FT#end`、`FT#cancel`、begin/end vsync、layer id 和 UI thread 标记用于修正状态与边界；
+- `FT#end`、`FT#cancel`、begin/end vsync、layer id 和 UI thread 标记用于修正状态和 CUJ 的起止；
 - 内部 CASE 可生成 `completed`、`canceled` 或 NULL，但公共 `android_jank_cuj` 随后过滤掉 canceled，并过滤持续时间不超过 4 ms 的未知状态 CUJ；实际保留 completed 及部分 NULL。它不是所有交互尝试的完整分母。
 
-第三方 App 即使写出同名标记，也不会自动进入这张表：过滤发生在 Android 17 标准库源码里，与 DataGrid 的显示条件无关。[Android 17 `android.cujs.base`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/cujs/base.sql)
+第三方 App 即使写出同名标记，也不会自动进入这张表：过滤发生在标准库源码里，与 DataGrid 的显示条件无关。[Android 17 `android.cujs.base`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/cujs/base.sql)
 
 <!-- gracker-diagram: ch14-07-63-cuj-public-filter -->
 ![公共 android_jank_cuj 不是所有交互尝试](../../assets/diagrams/ch14/ch14-07-63-cuj-public-filter.png)
 
 图：固定标准库按系统进程、process track、名称和状态过滤 CUJ。 取消记录以及不超过4 ms的未知状态会被过滤；第三方模仿 J<*> 不会自动纳入。
 
-### 建立可筛选的 CUJ 窄表
+### 可筛选的 CUJ 窄表
 
 这条查询使用公共标准库，列出系统 CUJ 及其 RenderThread，适合作为 DataGrid 或 Data Explorer 的首张表。
 
@@ -2157,7 +2165,9 @@ Java `FrameTracker.finishTraced()` 在 CUJ 收尾后写出：
 - `maxSuccessiveMissedFrames`、`maxFrameTimeMillis`、`totalAnimTime`；
 - `weightedAppJank`、`weightedSfJank`。
 
-计数器名称是 `J<CUJ_NAME>#COUNTER_NAME`。固定标准库先用 upid 筛出具备 CUJ 的进程轨道，但取值函数只按 CUJ 名、counter 名和时间查值，没有 upid 参数；下一次 CUJ 结束时间也只按 CUJ 名分区。同名交互跨进程且时间相邻时可串值：合成 Trace 中两个 Google 进程本应分别读到 7 和 11，原指标却都读到 11。报告查询应显式用 `(upid, cuj_id)` 隔离并检查候选计数。`com.android.*` 与 Pixel Launcher 从 CUJ 结束时刻开始找计数器，其他被标准库纳入的 Google 进程允许向前回看 4 ms。这是 Android 17 SQL 中的兼容规则，第三方 App 不宜照搬成通用时序约定。
+计数器名称是 `J<CUJ_NAME>#COUNTER_NAME`。固定标准库先用 upid 筛出具备 CUJ 的进程轨道，但取值函数只按 CUJ 名、counter 名和时间查值，没有 upid 参数；下一次 CUJ 结束时间也只按 CUJ 名分区。所以同名交互跨进程且时间相邻时可能串值：合成 Trace 中两个 Google 进程本应分别读到 7 和 11，原指标却都读到 11。
+
+报告查询要显式用 `(upid, cuj_id)` 隔离，并检查候选计数。`com.android.*` 与 Pixel Launcher 从 CUJ 结束时刻开始找计数器，其他被标准库纳入的 Google 进程允许向前回看 4 ms。这是 Android 17 SQL 中的兼容规则，第三方 App 不宜照搬成通用时序约定。
 
 <!-- gracker-diagram: ch14-07-65-cuj-counter-cross-process -->
 ![同名 CUJ 的计数器必须按 upid 隔离](../../assets/diagrams/ch14/ch14-07-65-cuj-counter-cross-process.png)
@@ -2237,7 +2247,7 @@ GROUP BY w.upid, w.cuj_id, w.cuj_name, w.state,
 ORDER BY w.ts, w.upid, w.cuj_id;
 ```
 
-原始 weighted 计数器记录“加权分数 / totalAnimationTime × 10^9 × 1000”的整数化结果，除以 1000 后才是 jank/s。这个分母由帧间隔及非负 present delay 累加，和 CUJ slice 的墙上时间对不上。更关键的是，固定 FrameTracker 写 totalAnimTime 时先把纳秒 long 强转 int，再除以 10^6：2.2 秒会得到 -2094 ms；回绕后也可能是正数。这个计数器只能按原样记录，要用它反推精确加权总量，先到设备源码确认改版是否修复。
+原始 weighted 计数器记录“加权分数 / totalAnimationTime × 10^9 × 1000”的整数化结果，除以 1000 后才是 jank/s。这个分母由帧间隔及非负 present delay 累加，和 CUJ slice 的墙上时间对不上。更关键的是，固定 FrameTracker 写 totalAnimTime 时先把纳秒 long 强转 int，再除以 10^6：2.2 秒会得到 -2094 ms；回绕后也可能是正数。这个计数器我们只能按原样记录；要用它反推精确加权总量，先到设备源码确认改版是否修复。
 
 <!-- gracker-diagram: ch14-07-68-java-duration-narrowing -->
 ![totalAnimTime 的强转顺序会使纳秒回绕](../../assets/diagrams/ch14/ch14-07-68-java-duration-narrowing.png)
@@ -2297,7 +2307,7 @@ LIMIT 50;
 
 `app_missed` 与 `sf_missed` 来自 FrameTimeline `jank_type` 的分类函数。它们给出 App 侧或 SurfaceFlinger 侧的责任线索；要落到具体函数、锁、调度或 GPU 等待，还需要继续展开。`sf_callback_missed` / `hwui_callback_missed` 表示 trace 没捕获到预期回调，与 SurfaceFlinger 或 HWUI 自身掉帧是两回事。
 
-Android 17 指标在 expected timeline 缺失时，会用 `16.6 ms` 作为 `dur_expected` 的兼容回退；这个值来自指标源码，设备当时是否运行在 60 Hz，从这里看不出来。所以报告中遇到该回退，应把 expected timeline 缺失列为采集限制。
+指标在 expected timeline 缺失时，会用 `16.6 ms` 作为 `dur_expected` 的兼容回退；这个值来自指标源码，设备当时是否运行在 60 Hz，从这里看不出来。所以报告中遇到该回退，应把 expected timeline 缺失列为采集限制。
 
 
 FrameTimeline 的 `on_time_finish` 同样只是判据之一：Buffer Stuffing（buffer queue 中积压了过多帧）可能在 App 按期完成时仍被标为 jank；Prediction Error 表示 FrameTimeline 的时序预测出现偏差，语义也与普通超时不同。
@@ -2461,7 +2471,7 @@ JOIN process AS p USING (upid)
 ORDER BY h.graph_sample_ts;
 ```
 
-模块把“覆盖 dump 时刻的区间”和“dump 之后 500 ms 内的数据点”一起作为候选，再按区间起点与 dump 的绝对距离排序；覆盖候选并没有优先权。已有一个较早开始且仍覆盖 dump 的区间时，也可能选中更近的未来点；边界还使用含终点的 BETWEEN。报告应保留时间偏移与数据来源，把它当严格同时刻的快照会出错。
+模块把“覆盖 dump 时刻的区间”和“dump 之后 500 ms 内的数据点”一起作为候选，再按区间起点与 dump 的绝对距离排序，覆盖候选并没有优先权。已有一个较早开始且仍覆盖 dump 的区间时，也可能选中更近的未来点；范围比较还使用含终点的 BETWEEN。报告应保留时间偏移与数据来源，把它当严格同时刻的快照会出错。
 
 <!-- gracker-diagram: ch14-07-74-heap-closest-future -->
 ![heap_graph_stats 可能选更近的未来点](../../assets/diagrams/ch14/ch14-07-74-heap-closest-future.png)
@@ -2503,7 +2513,7 @@ v54.0 增加了 Collapsed Stack 和 Firefox Profiler preprocessed JSON 导入：
 3. 区分系统 InteractionJankMonitor CUJ 与第三方 App 自定义窗口。
 4. 按 `(upid, cuj_id)` 生成窄表，核对线程与计数器关联数量、取消过滤、缺失和分类版本，再按已验证的加权速率、丢帧数和最大帧时比较。
 5. 展开异常帧，分别查看 App / SF 分类、回调漏采与 expected timeline 回退。
-6. 对 UI、RenderThread、GPU/HWC 和 SurfaceFlinger 线程做时间交集，再结合函数采样、GPU fence、Binder 进程间通信或内存证据。
+6. 对 UI、RenderThread、GPU/HWC 和 SurfaceFlinger 线程做时间交集，再结合函数采样、GPU fence、Binder 进程间通信或内存侧记录。
 7. 在报告中分开写观测、推断、采集限制和经过对照实验确认的根因。
 
 DataGrid 和 Data Explorer 负责提高浏览效率。提交审阅的结论应能由保存的 SQL 在相同 Trace Processor 上复现，并能回到 Android 17 或 v54.0 的明确源码位置解释字段含义。
