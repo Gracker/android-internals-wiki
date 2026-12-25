@@ -90,7 +90,7 @@ last_body_apply_at: '2026-12-17T21:17:58+08:00'
 
 # WebView 性能优化实战
 
-WebView 页面性能由实例初始化、Chromium 渲染、资源加载和页面脚本共同决定，只优化其中一段，瓶颈往往换个位置。这一篇我们按这个思路展开：先按业务可见节点拆开页面打开时间，再依次处理启动初始化（startup）与实例所有权、离线包与缓存、JS Bridge 和页面侧执行，最后沿显示路径与渲染进程生命周期定位卡顿、内存和恢复问题。
+WebView 页面性能由实例初始化、Chromium 渲染、资源加载和页面脚本共同决定，只优化其中一段，瓶颈往往换个位置。这一篇我们按这个思路展开：先按业务可见节点拆开页面打开时间，再依次处理启动初始化（startup）与实例所有权、离线包与缓存、JS Bridge 和页面侧执行。最后沿显示路径与渲染进程生命周期定位卡顿、内存和恢复问题。
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`；WebView provider（实现包） 由设备上的可更新软件包提供，复现记录还要包含 provider 包名、`versionName` 和 `versionCode`。同为 Android 17 的设备可以安装不同 provider 版本，设备也可能使用其他内核分支。
 
@@ -105,7 +105,7 @@ WebView 页面性能由实例初始化、Chromium 渲染、资源加载和页面
 3. Blink（Chromium 的网页渲染引擎）中的 JavaScript 执行、样式计算、布局、绘制、光栅化与合成；
 4. 宿主 View 树遍历、HWUI（Android 硬件加速 UI 渲染器）的 WebView functor（WebView 交给 HWUI 的绘制接口）、窗口缓冲区、SurfaceFlinger 系统合成与显示。
 
-为什么要拆开？把所有耗时压成一个“WebView 加载时间”，很难判断改动省下了哪一段。预热能缩短首次 provider 装载，也会提高 App 启动期内存；离线包能省掉网络等待，版本混用时却会制造白屏；WebView 池能省掉实例构造，也可能把旧页面状态带入新页面。每项优化都要带上命中、代价、失败和回退四类指标，方便判断收益落在哪一段。
+为什么要拆开？把所有耗时压成一个“WebView 加载时间”，很难判断改动省下了哪一段。预热能缩短首次 provider 装载，也会提高 App 启动期内存。离线包能省掉网络等待，版本混用时却会制造白屏。WebView 池能省掉实例构造，也可能把旧页面状态带入新页面。每项优化都要带上命中、代价、失败和回退四类指标，方便判断收益落在哪一段。
 
 这条基线怎么用，要看查的是什么：框架、HWUI 和显示系统的行为查平台源码；内存回收，以及 dma-buf（设备间共享缓冲区）、fence（跨 CPU、GPU 和显示设备传递完成状态的同步对象）这类基础语义查内核。平台源码能说明 `WebViewFactory` 怎样选择和加载 provider，对应的 Chromium 源码版本（revision）仍要单独核对。更完整的线程与显示路径见 [13.9 Android 17 WebView 渲染管线](../../part2-performance/ch13-rendering-pipelines/09-webview-rendering.md)。
 
@@ -164,7 +164,7 @@ class H5OpenTiming(
 }
 ```
 
-`elapsedRealtimeNanos()` 不受用户改时间或网络校时影响，适合计算进程内耗时。每次需要单独统计的导航创建独立 collector；调用 `mark()` 必须传递回调捕获的 `navigationId`，不要在回调发生时读取可变的“当前 ID”。重定向链是否共享一次业务打开的 ID 由采集协议定义；缺少它时，旧页面的迟到回调可能写进新导航。`WebView.getCurrentWebViewPackage()` 自 API 26 起可用，查询本身不会装载 provider；适用范围最低为 API 29。
+`elapsedRealtimeNanos()` 不受用户改时间或网络校时影响，适合计算进程内耗时。每次需要单独统计的导航创建独立 collector。调用 `mark()` 必须传递回调捕获的 `navigationId`，不要在回调发生时读取可变的“当前 ID”。重定向链是否共享一次业务打开的 ID 由采集协议定义。缺少它时，旧页面的迟到回调可能写进新导航。`WebView.getCurrentWebViewPackage()` 自 API 26 起可用，查询本身不会装载 provider。适用范围最低为 API 29。
 
 报告里我们还要带上页面 bundle（前端构建产物）版本、离线包版本、预热状态、实例来源、网络类型、设备内存档位、前后台状态和错误码。平均值只适合观察趋势；要判定一次发布，至少要看分位数、低内存设备、弱网和各 provider 版本。
 
@@ -293,7 +293,7 @@ class ActivityWebViewSlot(
 
 这个实现没有复用加载过页面的实例，也没有跨 Activity 改 Context，两条红线是有意的：用 Application Context 创建后再展示，可能在主题资源、窗口 token（标识所属窗口的令牌）、文件选择、Autofill（自动填充）、弹窗和其他 UI 能力上出问题。用 `MutableContextWrapper` 切换基础 Context，provider 内部保存的所有引用也未必都已更新。只为启动初始化提速时，异步启动比缓存一个不可见 WebView 更容易控制。
 
-`take()` 交付后，实例所有权转移给页面 owner；slot.close 只销毁仍在槽内的空白实例，已交付实例仍由页面在 Activity 退出/renderer 退出时移除并销毁。slot 关闭后不得再次 prepare/take；“槽已关闭”说的只是槽内那个空白实例，已交付实例仍由页面负责销毁。
+`take()` 交付后，实例所有权转移给页面 owner。slot.close 只销毁仍在槽内的空白实例，已交付实例仍由页面在 Activity 退出/renderer 退出时移除并销毁。slot 关闭后不得再次 prepare/take。“槽已关闭”说的只是槽内那个空白实例，已交付实例仍由页面负责销毁。
 
 <!-- gracker-diagram: a247-08-blank-slot-ownership -->
 ![Activity空白实例槽的所有权转移](../../assets/diagrams/ch22/a247-08-blank-slot-ownership.png)
@@ -414,7 +414,7 @@ class SignedOfflineClient(
 
 ### 动态离线包的发布协议
 
-一份可回退的离线包至少需要：
+做一份可回退的离线包，我们至少需要：
 
 1. manifest 标识业务页面、包版本、最低容器版本、资源列表、MIME 与哈希；
 2. 下载后验证签名和每个资源的哈希；
@@ -438,13 +438,13 @@ HTML、JS 与 CSS 必须来自同一兼容集合。只更新主文档或只更�
 - 旧实验接口 `Profile.prefetchUrlAsync()` 按 HTTPS URL 获取主 HTML 并写入 profile 的网络缓存，不会一并执行 JS 或拉取 CSS，可以从任意线程发起；
 - `WebViewCompat.prerenderUrlAsync()` 绑定具体 WebView，后台创建可激活页面，CPU、内存与网络成本最高。
 
-`prerenderUrlAsync()` 必须从 UI 线程发起。
+其中 `prerenderUrlAsync()` 必须从 UI 线程发起。
 
 预取的后台请求会跳过 `shouldInterceptRequest()`；用户导航时，主 HTML 才进入拦截回调。如果此时返回自定义 `WebResourceResponse`，provider 会采用拦截结果并绕过预取缓存。离线包与 provider 预取同时启用时，必须设计清楚谁拥有主文档。
 
 预取匹配也受请求与 profile 状态影响；旧接口文档明确 `loadUrl(url, additionalHttpHeaders)` 的附加头不参与预取匹配，所以 URL 相同的两个请求，认证/业务变体仍可能不同。取消是 best effort，仍需统计未命中流量和迟到完成。
 
-2026-10-25 核对 1.18.0 发布源码：`Profile.preconnect()` 仍标 `ExperimentalPreconnect`；旧 `Profile.prefetchUrlAsync()` 已标 `@Deprecated` 且仍为 `ExperimentalUrlPrefetch`。源码推荐的 `PrefetchCache.prefetchUrlAsync()` 也仍实验，其获取入口 `Profile.getPrefetchCache()` 在该发布包中还带 `@RestrictTo(LIBRARY_GROUP)`；滚动指南里即使出现这个入口，外部应用能依赖的仍只有已发布的公共接口。迁移需同时核对已发布公共接口、lint、provider feature 和实际 SDK，避免只按方法存在就调用受限接口。带参数的 prerender 配置也需逐个核对注解、灰度与回退。
+2026-10-25 核对 1.18.0 发布源码：`Profile.preconnect()` 仍标 `ExperimentalPreconnect`。旧 `Profile.prefetchUrlAsync()` 已标 `@Deprecated` 且仍为 `ExperimentalUrlPrefetch`。源码推荐的 `PrefetchCache.prefetchUrlAsync()` 也仍实验，其获取入口 `Profile.getPrefetchCache()` 在该发布包中还带 `@RestrictTo(LIBRARY_GROUP)`。滚动指南里即使出现这个入口，外部应用能依赖的仍只有已发布的公共接口。迁移需同时核对已发布公共接口、lint、provider feature 和实际 SDK，避免只按方法存在就调用受限接口。带参数的 prerender 配置也需逐个核对注解、灰度与回退。
 
 触发阈值怎么定？固定点击率或固定字节数都靠不住，我们让它由页面转化率、网络类型、未命中流量、服务端 QPS（每秒请求数）、取消率、过期率、内存压力和用户隐私共同决定，并通过远程配置与 A/B 实验调整。预渲染只适合用户高度可能进入且副作用受控的页面；带登录写操作、支付、音视频或敏感权限的页面要单独评估。
 
@@ -590,7 +590,7 @@ fun WebView.resolveBridgeCall(
 - JS bundle 按路由和功能拆分，非首屏任务延后，长任务拆成可调度的小段；
 - 服务端或页面缓存直接提供首屏数据时，要处理过期与一致性；
 - 图片按显示尺寸与设备能力下发，使用响应式资源，减少解码和 GPU 纹理压力；
-- 滚动中合并样式读写，减少强制同步布局；动画评估 `transform`（几何变换）、`opacity`（透明度）与合成层数量；
+- 滚动中合并样式读写，减少强制同步布局。动画评估 `transform`（几何变换）、`opacity`（透明度）与合成层数量；
 - App 原生侧运行时信息批量提供，避免页面启动阶段循环调用 Bridge；
 - 页面通过 `PerformanceObserver`、资源时间和业务 mark（时间标记）上报可用性，并带 bundle 与容器版本。
 
@@ -608,7 +608,7 @@ fun WebView.resolveBridgeCall(
 4. HWUI RenderThread 执行 DrawFn，把网页内容与其他 View 合入 App 窗口缓冲区；
 5. 窗口缓冲区经 BLAST / BufferQueue（窗口缓冲区队列）交给 SurfaceFlinger，再由 CompositionEngine（合成引擎） / HWC 送显。
 
-这五段描述的是内容与提交的职责关系，时间上可以交错：宿主主线程可能先记录 functor，而 renderer 后续才产生新帧；HWUI draw 再消费届时可用内容。GPU Service、Network Service 在 Chromium WebView 架构中运行于宿主进程内，名称里带 GPU 的服务也在其中；实际 PID 与 provider revision 需取证。
+这五段描述的是内容与提交的职责关系，时间上可以交错：宿主主线程可能先记录 functor，而 renderer 后续才产生新帧。HWUI draw 再消费届时可用内容。GPU Service、Network Service 在 Chromium WebView 架构中运行于宿主进程内，名称里带 GPU 的服务也在其中。实际 PID 与 provider revision 需取证。
 
 普通 DOM 图层、CSS transform、canvas 和图片通常不会逐个成为 SurfaceFlinger layer。视频、受保护内容、provider overlay（叠加层）或 `WebChromeClient.onShowCustomView()` 托管的全屏媒体可能增加独立 Surface / `SurfaceControl` layer。所以看到额外 layer 时，先核对所有者、父节点、缓冲区与 transaction（合成事务），再下结论。
 
@@ -705,7 +705,7 @@ class RecoveringWebViewClient(
 }
 ```
 
-`navigationSnapshotFor()` 读取所有者在导航期间保存的导航快照，避免在渲染进程已退出后再调用旧 WebView 的 `getUrl()`。返回 `true` 表示宿主已经处理这次退出；返回 `false` 时，渲染进程崩溃会导致 App 一起崩溃，系统回收则可能使 App 被终止。多个 WebView 可以共享一个渲染进程，系统会为每个受影响实例分别回调；我们每次只清理参数中的实例。
+`navigationSnapshotFor()` 读取所有者在导航期间保存的导航快照，避免在渲染进程已退出后再调用旧 WebView 的 `getUrl()`。返回 `true` 表示宿主已经处理这次退出。返回 `false` 时，渲染进程崩溃会导致 App 一起崩溃，系统回收则可能使 App 被终止。多个 WebView 可以共享一个渲染进程，系统会为每个受影响实例分别回调。我们每次只清理参数中的实例。
 
 示例中的 `WebViewOwner`、重试策略与 metrics 是业务契约，由应用自己定义；detachAndClearReferences 必须取消该导航任务/Bridge/媒体与权限回调、从父容器移除旧实例，并避免触碰旧 renderer。清理中任一异常都可能妨碍返回 true，生产实现应保证清理路径和错误页显示可终结且幂等。
 
@@ -732,7 +732,7 @@ OOM（out of memory，内存不足）与恢复设计见 [20.5 OOM、进程资源
 2. 用 `navigationId` 关联原生侧、页面侧与显示端的时间点；
 3. 在冷进程中分别测量启动初始化、实例创建、导航和页面可用时间；
 4. 用 `startUpWebView()` 处理已经确认的启动初始化阻塞，再复测启动期 CPU 与内存；
-5. 实例构造仍是显著成本时，评估 Activity 作用域预创建；池化需要另做状态污染和内存实验；
+5. 实例构造仍是显著成本时，评估 Activity 作用域预创建。池化需要另做状态污染和内存实验；
 6. 网络占主导时，按 HTTP 缓存、静态资源、动态离线包、preconnect / prefetch / prerender 的成本逐级选择；
 7. Bridge 按线程、origin、批量、payload（载荷）、超时和取消能力检查；
 8. 滚动与首屏绘制问题按渲染进程、functor、宿主窗口、SurfaceFlinger / HWC 的顺序追踪；
