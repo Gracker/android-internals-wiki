@@ -30057,6 +30057,21 @@
       "summary": "22.16 受保护术语括注构成 rank 结构下限（最差 H2「离线包与资源拦截」1.3 = L411 opaque origin 括注内的计数否定「无法」），第 5 轮（20261226-033057）后仍停在 rank --top 80 第 23 行（第 20 行阈值 1.7），每次 cooldown 后被 cn-rewrite 重新选中；需人工或 rework 在非车道提交里改括注措辞",
       "type": "style-gloss",
       "updated_at": "2026-12-26T03:39:51.295624+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/11-gpu-debug-agi-frame-analysis.md",
+      "created_at": "2026-12-26T06:45:38.967869+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261226-063057-cn-rewrite-ce91ce318085a792",
+      "details": "第六轮 cn-rewrite（20261226-063057-cn-rewrite-ce91ce318085a792）确认的结构下限。最差 H2「API 捕获、计数器与系统 Trace 选型」score 1.21 ≈ regloss 1（attachment ×2）+ jargon 0.21（1 处「边界」= 相关章节链接文字「14.2 Perfetto UI、状态轨道与版本边界」，那是 14.2 自己的标题，本车道不改）；另一 H2「AGI 捕获、重放与单帧分析」score 1.0 = regloss 1（replay payload）。全文 regloss 4（ABI、attachment、replay payload、validation layer 各两处不同解释），neg 0 / banned 0 / long_paras 0。本轮已做完所有可达项（否定转正面 5 处、分号长句拆分 1 处、「我们」43→59 补在原先为 0 的 H3/H4），compare 的改善门只剩「我们」+1 一条杠杆。rank --top 80 --exclude-days 3：改前第 24/57 行，改后第 24/57 行（1.2 / 1.0），因此本章每次 3 天 cooldown 后都会再被选中。compare 的删除括注检查要求每个旧 (term, gloss) 对在术语仍出现时全部保留，所以同术语的两条不同解释在本车道一条都删不了、也合并不了。位置（本轮改写后行号）：attachment L135（渲染输入/输出图像）/ L302（render pass 绑定的颜色或深度图像）；ABI L271（Application Binary Interface，应用二进制接口）/ L496（应用二进制接口，这里对应进程的 CPU 架构）；validation layer L271（检查 Vulkan API 使用是否合法的验证层）/ L583（验证层）；replay payload L487（重放指令及其资源引用）/ L651（待执行的操作码序列）。建议人工或 rework 车道比照 finding-b77a7dad0d43 的处理：同一术语保留第一次出现的解释，后文重复处改为裸术语或并入同一条括注（ABI 建议合并为 L271「ABI（Application Binary Interface，应用二进制接口，这里对应进程的 CPU 架构）」、L496 改裸术语；replay payload 建议 L487「replay payload（重放指令及其资源引用，也就是待执行的操作码序列）」、L651 改裸术语；attachment L302、validation layer L583 改裸术语）。之后全文 regloss 0、两个可 rank 的 H2 降到约 0.2 / 0 并退出 rank 列表。",
+      "id": "finding-e574c5824a6c",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-063057-cn-rewrite-ce91ce318085a792.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "15.11 同术语不同解释的 4 组重复括注构成 rank 结构下限（最差 H2 regloss=1 + 1 处被引用章节标题里的「边界」），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-26T06:45:38.967869+08:00"
     }
   ],
   "schema_version": 1

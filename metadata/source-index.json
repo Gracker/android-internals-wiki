@@ -8037,6 +8037,16 @@
         "and"
       ],
       "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-26-77097619-Android源码第二十三章：Telep.md",
+      "title": "[技术文章] Android源码第二十三章：Telephony、RIL 与 IMS——来电怎么到应用？一通模拟来电怎样到达应用？从 R",
+      "summary": "> 发布时间: 2026-11-20T02:02:00.000Z > 原文链接: https://juejin.cn/post/7709761919902335010 2026-11-20 399 阅读19分钟 Android源码通关实录 手机收到一通来电，系统拨号界面弹了出来。自己的应用如果只想知道「电话正在响」或「电话已经结束」，该监听谁？为什么同样收到 RINGIN...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-26T06:20:56.986750+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
