@@ -30010,6 +30010,21 @@
       "summary": "自动字号的末次加步长试排遗漏上界条件，最小字号也可能溢出。",
       "type": "auto-size-bounds",
       "updated_at": "2026-12-23T22:49:30.824303+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/03-online-troubleshooting-diagnostic-rom.md",
+      "created_at": "2026-12-25T21:55:41.586611+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261225-213057-cn-rewrite-d9713a40fd3489df",
+      "details": "第六轮 cn-rewrite（20261225-213057-cn-rewrite-d9713a40fd3489df）确认的结构下限，行号为改后文件。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned；全文 neg 0、banned 0、long_paras 0。regloss 4 对：L229「Java heap dump（Java 堆转储）」vs L475「Java heap dump（Java 堆对象快照）」；L229「heap profile（堆分配剖析）」vs L475「heap profile（按采样统计内存分配）」；L229「stack sampling（调用栈采样）」vs L475「stack sampling（周期性采集调用栈）」；L258「ABI（应用二进制接口）」vs L579「ABI（应用二进制接口，决定 native 库面向的 CPU 架构）兼容性（native 库面向的 CPU 架构）」（后一组是恢复产物，限定语在正文和括注里各出现一次）。compare 的删除括注检查在术语仍出现时同时保护两处解释，车道内合并会报「删除括注」，只能由 aiw-polish-rework 或人工非车道提交处理。术语级 jargon 保留处：L192 / L287 / L314「证据包」——26.6 有 H3「与 26.3 证据包模板的关系」，26.9、26.10 也按这个名字引用，改名会断跨章引用；L172 图注「证据缺口」逐字对应 src/assets/diagrams/ch26/a288-01 SVG 的「按假设列证据缺口 / 取得代码路径或对照证据 / 先止损和保存证据」标签，改图注要同时改图；L296「统计口径」确指统计怎么算；L362 / L397 / L424「边界」是文件记录边界的技术含义；L410「证据包」；L901 / L1015 / L1048「A 级证据 / 证据等级」是 A—D 分级的定义用词。本轮已把模板字段「证据」改为「材料」（L278）、结论档位「证据仍不充分」改为「材料仍不充分」（L283），这两处是本章局部标签、无跨章引用。改后 rank --top 80：本章第 76 行（1.0），第 20 行截止 1.7；下次再被选中时请先看本 finding，走 preflight-only 的 needs-human-review 快路径，不要再做整篇改写。",
+      "id": "finding-f2bb6d0dbedc",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "26.3 文风结构地板：regloss 4（ABI / Java heap dump / heap profile / stack sampling 各两处不同解释，96449c871 括注恢复产物）+ 术语级 jargon（证据包×3 为 26.6 / 26.9 / 26.10 引用的跨章术语、图注对应 a288-01 SVG 标签、统计口径、A—D 分级「证据等级」、文件记录「边界」）；最差 H2 地板约 1.0，每次 cooldown 后被 cn-rewrite 重选只换来「我们」+N，需人工决定合并括注对或改 SVG 标签",
+      "type": "style-gloss",
+      "updated_at": "2026-12-25T21:55:41.586611+08:00"
     }
   ],
   "schema_version": 1
