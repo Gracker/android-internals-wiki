@@ -30072,6 +30072,23 @@
       "summary": "15.11 同术语不同解释的 4 组重复括注构成 rank 结构下限（最差 H2 regloss=1 + 1 处被引用章节标题里的「边界」），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-26T06:45:38.967869+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md",
+      "created_at": "2026-12-26T07:39:23.144926+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261226-073057-cn-rewrite-371e8f387661b6b2",
+      "details": "第 5 轮 aiw-chinese-rewrite（20261226-073057-cn-rewrite-371e8f387661b6b2；此前 changed 轮：20261010-120034 a377600cb、20261020-140020 c176e0a24、20261031-113019（经 703d26560 leftover sweep 入库）、20261214-210007 05f91ef8b；308e6eb2c diagrams review 改过图注）复核确认的结构下限。第 4 轮（12-14）只在 evidence 里记了地板（受保护括注 bounds（布局边界）+ regloss 1）、未开 finding，本轮按规则补开，并按快路径 close needs-human-review，不再做「我们」+1。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块实时重算（rank 口径）：全文 neg 0.0 / jargon 0.11（仅 1 处）/ banned [] / long_paras 0 / 我们 30 / cjk 8960，与 12-14 第 4 轮 after 值逐项相同；正文无禁用词、无 AI 腔句式（不是…而是 / 这意味着 / 真正的问题在于 / 的核心是 等 0 处）、无 >200 汉字的正文段落、无括号后多余空格；可改的只剩 3 个长句（L99 94 汉字带 1 分号；L492、L688 各 2 分号），只能改标点、不动任何指标；标题均为主题而非断言。\n最差 H2「窗口、Layer 与输入状态时间线」score 1.2 = jargon 0.2 + regloss 1：\n1) SurfaceTexture queue ×2（同一行 L165、同一 H2）：「SurfaceTexture queue（纹理缓冲队列）」/「外部 SurfaceTexture queue（缓冲队列）」（术语全文 2 处）；\n2) 全文唯一计数审计词：L147「bounds（布局边界）」括注内的「边界」（bounds 全文 21 处）。\n跨 H2 双释义（计入全文 regloss 2，不计入单个 H2 的 rank 分）：\n3) BLAST buffer child：L151「BLAST buffer child（接收内容 buffer 的子层）」（H2#1）/ L685「BLAST buffer child（接收独立内容 buffer 的子层）」（H2#2）（术语全文 2 处）。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留。本轮 scratch 合并实验四组：A 去掉 L165 第二处 + L685 括注 -> 删除括注 ×2；B 两组统一为第一处释义 -> 删除括注 ×2 + 文风指标没有明显改善；C 改写 bounds 括注为「布局位置与尺寸」-> 删除括注 + 文风指标没有明显改善；D 仅 L559 加「我们」-> pass=true（唯一合规 compare 杠杆，不是一轮有效改写）。\nrank --top 80 --exclude-days 3：本章第 22 行（1.2，与 pre-run rank_line 逐字相同），第 1–21 行全是 iCloud ` 2.md`/` 3.md` 重名副本（第 20 行阈值 1.7 也是副本），第 23–28 行是 6 个同为 1.2 的真实章节——池子已清到 1.2 这一档。因此本章每次 cooldown 后都会被重新选中。\n建议 rework 车道或人工在非 cn-rewrite 提交里：L165 第二处改成裸术语「外部 SurfaceTexture queue」或统一为「（纹理缓冲队列）」；L685 统一为「（接收内容 buffer 的子层）」或裸术语；L147 括注改成不含计数审计词的等价说法（例如「bounds（布局位置与尺寸）」，与 L592 对 layout bounds「相对父 View 的布局位置和尺寸」的解释一致）。合并后最差 H2 降到 0.0，本章退出 rank 列表；在此之前下一次选中本章时直接 close needs-human-review 引用本 finding（快路径），不再做「我们」+1。\nrework 车道下次 fire 2026-12-26 09:35，但此刻 10 个 gpt-6.3-astra 车道中 7 个 last_status=error（含 aiw-polish-rework-apply 自身 12-25 21:36 error），何时接手取决于路由恢复。",
+      "id": "finding-4566261b451a",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-073057-cn-rewrite-371e8f387661b6b2.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank (run 20261226-073057-cn-rewrite-371e8f387661b6b2)"
+      ],
+      "status": "open",
+      "summary": "15.15 受保护括注构成 rank 结构下限（最差 H2「窗口、Layer 与输入状态时间线」1.2 = SurfaceTexture queue 同一行两条不同解释的括注 L165 + bounds（布局边界）括注内的「边界」L147；另有 BLAST buffer child 跨 H2 双释义 L151/L685），第 5 轮 aiw-chinese-rewrite 后仍位于 rank --exclude-days 3 第 22 行（1.2，前 21 行全是 iCloud 重名副本），每次选中只换来「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
+      "type": "style-gloss",
+      "updated_at": "2026-12-26T07:39:23.144926+08:00"
     }
   ],
   "schema_version": 1
