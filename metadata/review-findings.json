@@ -30025,6 +30025,23 @@
       "summary": "26.3 文风结构地板：regloss 4（ABI / Java heap dump / heap profile / stack sampling 各两处不同解释，96449c871 括注恢复产物）+ 术语级 jargon（证据包×3 为 26.6 / 26.9 / 26.10 引用的跨章术语、图注对应 a288-01 SVG 标签、统计口径、A—D 分级「证据等级」、文件记录「边界」）；最差 H2 地板约 1.0，每次 cooldown 后被 cn-rewrite 重选只换来「我们」+N，需人工决定合并括注对或改 SVG 标签",
       "type": "style-gloss",
       "updated_at": "2026-12-25T21:55:41.586611+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "created_at": "2026-12-25T22:10:55.451200+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261225-220057-cn-rewrite-dd53ab858157a2eb",
+      "details": "第 6 轮 aiw-chinese-rewrite（20261225-220057-cn-rewrite-dd53ab858157a2eb；此前 changed 轮：20261013-053033、20261020-093020、20261211-100018、20261214-103007，另有 20261123-183519 idle-audit）复核确认的结构下限。第 5 轮（12-14）只在 evidence / Obsidian 报告里记了地板、未开 finding，本轮按规则补开，并按快路径 close needs-human-review，不再做「我们」+1。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块实时重算：全文 neg 0.06（仅 1 处）、jargon 0、banned 0、long_paras 0、我们 84 / cjk 17979，与 12-14 第 5 轮 after 值逐项相同；正文无 >80 汉字或 ≥2 分号的句子，无括号后多余空格，13 个表格均有 lead-in。\n最差 H2「任务依赖、关键路径与失败策略」score 1.28 = 2×0.14 + regloss 1：\n1) executor ×2（同一 H2）：L210「executor（负责排队并用工作线程执行任务的执行器）」/ L226「executor（限制线程数与排队方式的执行器）」；\n2) 全文唯一计数否定：L466「rejection handler（线程池无法接收任务时调用的拒绝处理器）」括注内的「无法」。\n次差 H2「线程池容量、并发度与调度开销」score 1.00 = regloss 1：\n3) RSS ×2：L1289「RSS（当前常驻物理内存）」/ L1409「RSS（Resident Set Size，当前常驻物理内存）」。\n另有跨 H2 的双释义（计入全文 regloss 3，不计入单个 H2 的 rank 分）：\n4) Runnable：L480「Runnable（已可运行但仍在等待 CPU）」（H2#1）/ L741「Runnable（可执行任务）」（H2#2）；\n5) executor 第三处 L1431「executor（兜底执行器）」（H2#3，紧跟在 backup executor 后）。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（executor 全文 35 处、Runnable 13 处、RSS 3 处），本车道一条都删不了、也合并不了。本轮 scratch 合并实验三组全部 pass=false：A 去掉 L226 / L741 / L1409 第二处括注 -> 删除括注 ×3；B 把 RSS 两处统一为完整释义 -> 删除括注「RSS（当前常驻物理内存）」+ 文风指标没有明显改善；C 改写 L466 括注去掉「无法」-> 删除括注 + 文风指标没有明显改善。\nrank --top 60 --exclude-days 3：本章第 22 行（1.3，与 pre-run rank_line 逐字相同），第 20 行阈值 1.7（iCloud 副本）；12-14 第 5 轮收口时本章在第 55 行（同为 1.3），之后随上方章节陆续改完而上浮——本章分数未变，是池子变干净了。因此本章每次 cooldown 后都会被重新选中，唯一合规 compare 杠杆是「我们」+1（H2#2「范围」L676–688、#### 3.3 L769、#### 4.2 L857 仍无「我们」），不是一轮有效改写。\n建议人工或 rework 车道在非 cn-rewrite 提交里：executor 两处统一为「executor（负责排队并用工作线程执行任务的执行器）」或把 L226 改成裸术语「executor 排队优先级」；L466 括注改成不含计数否定词的等价说法（例如「线程池队列已满或已关闭时调用的拒绝处理器」，与本篇 2.3 节对拒绝时机的描述一致，改前可再核对 ThreadPoolExecutor.execute() 的 reject 分支）；RSS 两处统一为「RSS（Resident Set Size，当前常驻物理内存）」或把 L1289 改成裸术语；Runnable 把 L741 改成裸术语或两处统一。合并后两个可排名 H2 都降到 0.0，本章退出 rank 列表；在此之前下一次选中本章时直接 close needs-human-review 引用本 finding（快路径），不再做「我们」+1。",
+      "id": "finding-632b9bdb73d7",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261225-220057-cn-rewrite-dd53ab858157a2eb.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261225-220057-cn-rewrite-dd53ab858157a2eb）"
+      ],
+      "status": "open",
+      "summary": "21.2 受保护括注构成 rank 结构下限（最差 H2「任务依赖、关键路径与失败策略」1.28 = executor 一组同术语不同解释的括注 + rejection handler 括注内的计数否定「无法」；另一 H2「线程池容量、并发度与调度开销」1.0 = RSS 一组；另有 Runnable 一组跨 H2 双释义），第 6 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 22 行（1.3），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
+      "type": "style-gloss",
+      "updated_at": "2026-12-25T22:10:55.451200+08:00"
     }
   ],
   "schema_version": 1
