@@ -10407,6 +10407,85 @@
       "status": "appended",
       "title": "Flutter 准备重写 Android Hybrid Composition，终于啊！！天啊，Flutter 最近终于"
     },
+    "source/juejin-android/2026-12-26-77024089-我把 0.6B 大模型塞进安卓手机：59.md": {
+      "chapter": "待分类",
+      "entry_id": "d6cdf8b46d66ba6d",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798231154.5784779,
+      "score": 10,
+      "sha256": "737dcff83b67c667c85b7ed6b67473d2c274504a30a43d058cebb4d73bd7bcd3",
+      "size": 16484,
+      "status": "appended",
+      "title": "我把 0.6B 大模型塞进安卓手机：596 秒到 10 秒这个 App 是我一个人做的，端侧 OCR 加 0.6B 的小"
+    },
+    "source/juejin-android/2026-12-26-77059744-AI 编程工作流的设计：从人工判断到 A.md": {
+      "chapter": "待分类",
+      "entry_id": "f62ac8aeb515ee70",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798231154.5802019,
+      "score": 11,
+      "sha256": "59652851dd9df4fb7de2bdc5c18645e59633a91819c0db0a5e414806cc2eb5b6",
+      "size": 33860,
+      "status": "appended",
+      "title": "AI 编程工作流的设计：从人工判断到 AI裁判前两篇分别解决了两类问题： 第一篇：串行验证。 把开发拆成背景、方案、实现"
+    },
+    "source/juejin-android/2026-12-26-77097619-Android源码第二十三章：Telep.md": {
+      "chapter": "ch16-aosp",
+      "entry_id": "7ded2b9e1ee01442",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798231154.5792089,
+      "score": 19,
+      "sha256": "0f560db2a8cf8fbf7a6141649c88208f73b1252fc2c312bbd823c40032d6f89e",
+      "size": 58042,
+      "status": "appended",
+      "title": "Android源码第二十三章：Telephony、RIL 与 IMS——来电怎么到应用？一通模拟来电怎样到达应用？从 R"
+    },
+    "source/juejin-android/2026-12-26-77142266-Android 13 WindowCon.md": {
+      "chapter": "待分类",
+      "entry_id": "229f7981ed16b5ff",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798231154.5798006,
+      "score": 16,
+      "sha256": "801e56e89c99404cb62684d671a9ffa4999b1b49f6dc3bf199a10aa9a714078a",
+      "size": 24775,
+      "status": "appended",
+      "title": "Android 13 WindowContainer 树是如何一步一步创建出来的WindowContainer 树 在"
+    },
+    "source/juejin-android/2026-12-26-77172173-Android Studio 更新后 G.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798231154.5760858,
+      "sha256": "b451f7faa37bff525efbcf02d76fd6c9f81f16b3fb306a7bbc0751ab0297e439",
+      "size": 7370,
+      "status": "skipped-low-score"
+    },
+    "source/juejin-android/2026-12-26-77183966-Android 逆向不靠隐藏：临时提权、.md": {
+      "chapter": "待分类",
+      "entry_id": "7fa863e4e66cf5c2",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798231154.5812976,
+      "score": 17,
+      "sha256": "366f5bef27273e15142879e475a20b7e126ac8c51cbbc38acbf45a6997b7562c",
+      "size": 13240,
+      "status": "appended",
+      "title": "Android 逆向不靠隐藏：临时提权、init 借域、用完还原的零常驻思路_Android逆向做 Android 逆向"
+    },
+    "source/juejin-android/2026-12-26-77186025-Flutter Deferred Com.md": {
+      "chapter": "待分类",
+      "entry_id": "210450392a1045bd",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798231154.5774083,
+      "score": 12,
+      "sha256": "96a7b369ba1d13d2c626a491deb9381a7fd15edcbb7269cddf9e82edb293c62e",
+      "size": 5163,
+      "status": "appended",
+      "title": "Flutter Deferred Components 终于要支持 Play Feature Delivery"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -13555,6 +13634,133 @@
       "size": 3810,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-26-An-Arm-Hackintosh-with-a-Metal-driver-for-AMD-RD.md": {
+      "chapter": "ch02-rendering",
+      "entry_id": "02b7952897507372",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225586.9679358,
+      "score": 16,
+      "sha256": "c5136c5e1266e69d6daeaccafa24c6d00435fe0affcd1ac23a6d43e2cae94ac9",
+      "size": 16835,
+      "status": "appended",
+      "title": "An Arm Hackintosh with a Metal driver for AMD RDNA3 GPUs"
+    },
+    "source/rss-snapshot/2026-12-26-Another-Southern-Hemisphere-classic-computer-Chr.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225576.2382517,
+      "sha256": "5efa63d7eeae063f48cbde5c9ea34bacf916300a20690cfdb15c3e617a2e1d56",
+      "size": 7739,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-Book-Review-The-Serviceberry-Abundance-and-Recip.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225557.156991,
+      "sha256": "78707df46616f0874e88f8bc77960790645442cefd1829937f9586e069fc53b3",
+      "size": 7855,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-Clint-Eastwood-Dies-at-96.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225616.6920924,
+      "sha256": "4da4a7f6fc0cfb6368852ba7bc624fb159a0bffedfdbc7dc717073b609f6e1ab",
+      "size": 19221,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-Datasette-Edit-Datasette-Advent-Day-23.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225593.7102141,
+      "sha256": "3c36c15137401b4b740d031eea61cbd62ffe0d3ca19a5ebe6abaa01bf64ee2c9",
+      "size": 1059,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-Feeling-the-motion-a-4-in-1-Zigbee-sensor-TZE284.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225589.7155495,
+      "sha256": "f79ecfda87c7119d2988ddb5ddca8a5c5cd7a2d735381a9afcc81cc4894f69e7",
+      "size": 7168,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-How-I-build-and-release-Datasette-plugins-Datase.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225559.2550347,
+      "sha256": "e5689c3795825d462868a17f9762d62fb8f26ff726ceb7af9b6a7198df3b9530",
+      "size": 1036,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-My-vibe-coded-Go-WiFi-supplicant-gets-me-online.md": {
+      "chapter": "待分类",
+      "entry_id": "88a649943b805e79",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225564.2963407,
+      "score": 12,
+      "sha256": "915f62d2a5302f04c3e8566aed18bea5bc063e21948aa8f11f4fb92941db919a",
+      "size": 20019,
+      "status": "appended",
+      "title": "My vibe-coded Go WiFi supplicant gets me online!"
+    },
+    "source/rss-snapshot/2026-12-26-Pelican-brass-band-Christmas-carols.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225553.773396,
+      "sha256": "c1a4a45d9d67fa1c438e4d80bb9e844098c12453073cf16abdbf42facd3bdff6",
+      "size": 750,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-Sharing-SQLite-databases-with-others-on-dbshare-.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225573.8569617,
+      "sha256": "8bec76cc9d878ad3f42196be0eb31ec4ff304aa16b3985853de10c996a7be04c",
+      "size": 964,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-The-2026-Hater-s-Guide-To-The-AI-Bubble-Ad-Free.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225623.7585921,
+      "sha256": "64526d8ffc044210b49a759d5db16e90c6b1f14cae914f6757d96bed81106349",
+      "size": 749,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-The-2026-Hater-s-Guide-To-The-AI-Bubble.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225621.2956684,
+      "sha256": "0f617ce9d735f2698a58b5a853e5d2321c1ea4e3ac7cda40500738ce4cc91b36",
+      "size": 143413,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-This-Week-on-The-Analog-Antiquarian.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225569.4376864,
+      "sha256": "8692cbe5af831a9599eaa50592974f712c8493822f7fbb8922674d3febbb9a09",
+      "size": 870,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-Watch-the-watch.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225581.817254,
+      "sha256": "82e1598f8f51d81d19ffe05ed3cdb7a8538ad0c4dc7b56c9ded66982a180827c",
+      "size": 1748,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-advent-of-places-colmor-cutoff.md": {
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225571.8332138,
+      "sha256": "1839ff91ce4010a790a168d61f56d04bd6838f7e92f5e15fed80be5bbcc77db5",
+      "size": 8072,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-26-advent-of-places-lefty-o-doul-bridge.md": {
+      "chapter": "待分类",
+      "entry_id": "2dbb2e5e6e415ee2",
+      "last_appended": "2026-12-26T05:25:57.198948+08:00",
+      "last_seen": "2026-12-26T05:25:57.198948+08:00",
+      "mtime": 1798225591.4639037,
+      "score": 7,
+      "sha256": "9b462fb26e025f8e7530216a191b24153c70a4bfa6bef5fd3d08886c5f3a1f5b",
+      "size": 10981,
+      "status": "appended",
+      "title": "advent of places"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -15362,24 +15568,24 @@
     }
   },
   "last_report": {
-    "appended": 5,
-    "considered": 5,
-    "cutoff": "2026-12-24T05:20:57.349865+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-25.md",
+    "appended": 9,
+    "considered": 23,
+    "cutoff": "2026-12-25T05:20:57.189067+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-26.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 2981,
+    "scanned": 3004,
     "skipped": {
       "existing_link": 0,
-      "low_score": 0,
+      "low_score": 14,
       "max_files": 0,
       "old_unseen": 1468,
       "path": 37,
-      "unchanged": 1471
+      "unchanged": 1476
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-25T05:25:57.189067+08:00",
+  "last_run_at": "2026-12-26T05:25:57.198948+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }

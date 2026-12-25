@@ -30042,6 +30042,21 @@
       "summary": "21.2 受保护括注构成 rank 结构下限（最差 H2「任务依赖、关键路径与失败策略」1.28 = executor 一组同术语不同解释的括注 + rejection handler 括注内的计数否定「无法」；另一 H2「线程池容量、并发度与调度开销」1.0 = RSS 一组；另有 Runnable 一组跨 H2 双释义），第 6 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 22 行（1.3），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
       "type": "style-gloss",
       "updated_at": "2026-12-25T22:10:55.451200+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "created_at": "2026-12-26T03:39:51.295624+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261226-033057-cn-rewrite-a96724d8e1c9f625",
+      "details": "第五轮 cn-rewrite（20261226-033057-cn-rewrite-a96724d8e1c9f625；此前 changed 轮：20261009-173034、20261019-093020、20261209-060019、20261215-003007；另有 3 轮已退役的 deepseek 轮；12-17 两次 body-apply 只改了 frontmatter）复核确认的结构下限，与第四轮（20261215-003007）结论一致；第四轮只在 Obsidian 报告和 evidence 里记了地板、未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。\n全文 neg 0.12（仅下面 1 处）、jargon 0、banned 0、long_paras 0；正文已无 >80 汉字或 ≥2 分号的句子（本轮拆了 15 处分号），无 >220 汉字段落，无「） 汉字」多余空格，表格均有引导句；除参考资料 H3 外每个 H3 都有「我们」。本轮 11 行改动 = 15 处分号拆句 + 导语 1 处逗号拆句（字不变）+ 1 处「我们」（H3「动态离线包的发布协议」L417，28→29）+ 1 处连接词「其中」（L441）；diff +11/−11，compare pass=true，审查一轮 ok=true。\n最差 H2「离线包与资源拦截」score 1.3 = 2 × neg 0.65（cjk 1534，本轮改写后行号）：\n1) L411「opaque origin（无法与其他来源建立同源关系的不透明来源）」——opaque origin 的定义性否定，括注内文含计数否定词「无法」。compare 的删除括注检查以 (opaque origin, 无法…) 配对，术语仍在时改括注内文必然报「删除括注」，本车道不可达。\n全文层面另有 regloss 2 组同术语异文括注，受保护、不计入任何 H2 的 rank 分（分属不同 H2），可一并处理：\n2) origin ×2：L316「origin（协议、主机和端口共同定义的网页安全来源）」/ L350「origin（来源）」。\n3) PSS ×2：L321「PSS（按比例归属进程的物理内存）」/ L647「PSS（按共享页比例折算的实际物理内存）」。\nrank --top 80 --exclude-days 3：改前改后都在第 23 行（1.3），第 20 行阈值 1.7；前 22 行里 21 行是 iCloud 重名副本（* 2.md / * 3.md，人工清理事项）；因此本章每次 3 天 cooldown 后都会再被选中。\n建议人工或 rework 车道比照 finding-d75f95e4d904 / finding-a0647711887f 的处理，在非 cn-rewrite 提交里：L411 把括注内文改成不含计数否定词的等价说法（例如「opaque origin（不透明来源，与其他来源之间没有同源关系）」）；origin 保留 L316 的完整释义，L350 改为裸术语或同一条释义；PSS 保留 L321，L647 改为裸术语或同一条释义。之后最差 H2 可降到 0.0，全文 regloss 2→0，本章退出 rank 列表。在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，而不是再做一轮「我们」+1。",
+      "id": "finding-c3ad51b71874",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-033057-cn-rewrite-a96724d8e1c9f625.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "22.16 受保护术语括注构成 rank 结构下限（最差 H2「离线包与资源拦截」1.3 = L411 opaque origin 括注内的计数否定「无法」），第 5 轮（20261226-033057）后仍停在 rank --top 80 第 23 行（第 20 行阈值 1.7），每次 cooldown 后被 cn-rewrite 重新选中；需人工或 rework 在非车道提交里改括注措辞",
+      "type": "style-gloss",
+      "updated_at": "2026-12-26T03:39:51.295624+08:00"
     }
   ],
   "schema_version": 1
