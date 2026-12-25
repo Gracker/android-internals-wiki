@@ -221,7 +221,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 下面我们按一轮平台优化的推进顺序，把验证与交付拆成六步，从定义用户动作一直走到回滚路径。
 
-#### 1. 定义用户动作和完成边界
+#### 1. 定义用户动作和起止点
 
 我们用可重复的动作描述问题，例如“点击图标到首个可交互页面”“触摸事件到对应帧的 present feedback（显示栈呈现反馈）”“提交安装会话到包可启动”，并把起点和终点写进指标定义。present feedback 只是显示栈层面的信号；要测“触摸到发光”，还得加上外部光学测量，由它确认面板像素是否完成响应。至于 CPU 利用率、函数耗时或 trace slice（轨迹中的时间区间），我们只用它们解释中间阶段，端到端的起止仍以指标定义为准。
 
@@ -313,7 +313,7 @@ Android Go 能代表一类低资源配置，覆盖不了所有低性能或特殊
 
 层级定位好之后，我们按模块和用户可见行为来记录版本差异；发布说明只当线索，不当设备结论。
 
-### 为什么版本号必须进入性能结论
+### 性能结论里的版本号
 
 同一个 APK 在两个系统版本上可能进入不同的调度、进程管理和运行时路径；`targetSdkVersion` 表示 App 声明适配到的 API 级别，又会单独开启一部分兼容性变更。所以光写“Android 17 上发生”并不够，性能记录至少要包含设备系统版本、`targetSdkVersion`、Mainline 版本和内核版本。
 
@@ -338,7 +338,7 @@ Android Go 能代表一类低资源配置，覆盖不了所有低性能或特殊
 | Android 16 / API 36 | 触发式 Profiling、作业诊断、CPU/GPU headroom、大屏适配 | API 能力与 target 36 行为并存 |
 | Android 17 / API 37 | 无锁 MessageQueue、分代 CMC、新 ProfilingTrigger、App 内存限制 | 同时包含所有 App 与 target 37 |
 
-### Android 12（API 31）：后台执行边界收窄
+### Android 12（API 31）：后台执行限制
 
 Android 12 的性能相关变化集中在后台执行的可达性上，我们先看前台服务的启动限制。
 
@@ -357,13 +357,13 @@ expedited work 是 WorkManager 中希望尽快执行、但会消耗系统配额�
 
 #### 精确闹钟
 
-Android 12 上 target 31 及以上应用使用受保护的精确闹钟路径，应声明 `SCHEDULE_EXACT_ALARM` 并检查特殊访问授权或平台豁免。到 API 33 及以上，符合用途的闹钟/日历类应用还可按政策使用 `USE_EXACT_ALARM`。Android 14 起 `OnAlarmListener` 重载无需前一权限，但它依赖活跃组件的生命周期；进程退出后仍须交付的闹钟，走的还是 `PendingIntent` 路径。周期遥测优先评估非精确闹钟或 WorkManager；精确触发只服务确有需要的用户可见功能。
+再看精确闹钟。Android 12 上 target 31 及以上应用走的是受保护的精确闹钟路径：我们要声明 `SCHEDULE_EXACT_ALARM`，并检查特殊访问授权或平台豁免。到 API 33 及以上，符合用途的闹钟/日历类应用还可以按政策使用 `USE_EXACT_ALARM`。Android 14 起 `OnAlarmListener` 重载无需前一权限，不过它依赖活跃组件的生命周期，所以进程退出后仍须交付的闹钟，走的还是 `PendingIntent` 路径。落到我们自己的任务上，周期遥测优先评估非精确闹钟或 WorkManager，精确触发只留给确有需要的用户可见功能。
 
-Android 14 对大多数新安装且 target 33 及以上、未命中豁免的应用，不再预授予 `SCHEDULE_EXACT_ALARM`；已有授权的系统升级与备份恢复也有不同结果。排查延迟时记录系统/target、所用重载、安装与恢复路径、授权及豁免状态。
+到 Android 14，预授权规则也变了：对大多数新安装且 target 33 及以上、未命中豁免的应用，系统不再预授予 `SCHEDULE_EXACT_ALARM`；已有授权的应用在系统升级与备份恢复后也有不同结果。所以我们排查延迟时，要记录系统/target、所用重载、安装与恢复路径、授权及豁免状态。
 
 #### 通知跳板
 
-对 target 31 的 App，通过通知启动 BroadcastReceiver（广播接收器）或 Service、再由中间组件转启 Activity（界面组件）的跳板路径已经失效；通知点击应直接使用指向 Activity（界面）的 `PendingIntent`，也就是交给系统稍后代表 App 执行的封装操作。迁移后冷启动链路会少一个中间组件，收益大小取决于原有实现，事先预设一个固定时延并不可靠。
+通知这条线也要改。对 target 31 的 App，先通过通知启动 BroadcastReceiver（广播接收器）或 Service、再由中间组件转启 Activity（界面组件）的跳板路径已经失效；通知点击应直接使用指向 Activity（界面）的 `PendingIntent`，也就是交给系统稍后代表 App 执行的封装操作。迁移后冷启动链路会少一个中间组件。我们能拿到多少收益，取决于原有实现，事先预设一个固定时延并不可靠。
 
 #### Stretch Overscroll 与性能提示
 
@@ -382,13 +382,13 @@ Android 13 引入 `POST_NOTIFICATIONS` 运行时权限。通知是前台服务�
 
 #### ART Mainline（可独立更新的 ART 系统模块） 更新
 
-ART 可以作为 Mainline 模块通过 Google Play 系统更新变化，设备的 Android 大版本相同，ART 构建也未必相同。所以我们比较启动、编译或 GC 时要记录 ART 模块版本；一次设备观测只说明那一台设备的情况，据此写全平台结论就越界了。
+ART 可以作为 Mainline 模块通过 Google Play 系统更新变化，所以设备的 Android 大版本相同，ART 构建也未必相同。我们比较启动、编译或 GC 时要记录 ART 模块版本；一次设备观测只说明那一台设备的情况，要写全平台结论，还得看更多设备的 ART 版本。
 
 #### 文本断字与 FrameTimeline（描述一帧预期与实际显示时序）
 
 Android 13 优化了断字实现，官方文档给出的上限描述是“最多约 200%”。开发者可按排版质量与成本选择 `fullFast` 或 `normalFast` 两种快速断字频率。这个百分比来自平台说明，换一段文本、字体或语言就未必复现；正文排版性能还是要在目标语料上量。
 
-Android 13 为 Choreographer（UI 帧回调协调类）和 NDK `ASurfaceControl` 增加公开帧时间线能力：应用可读取多个候选呈现时间及对应 deadline，再把选择传给 SurfaceFlinger。Vsync ID 用于关联相应应用帧与显示流水线记录；跨进程、跨显示器通用的唯一端到端帧号，它给不了。再往前看一步，Perfetto 的系统 FrameTimeline 早在 Android 12 就已出现，API 33 做的是在它之上扩展公开能力。所以记录时我们按进程、Surface/Layer 和 token 的作用域对齐；时间戳相邻只算线索，单凭它猜不出对应关系。
+帧标识能力这边，我们先看 Android 13 加了什么。Choreographer（UI 帧回调协调类）和 NDK `ASurfaceControl` 有了公开的帧时间线能力：应用可读取多个候选呈现时间及对应 deadline，再把选择传给 SurfaceFlinger，并用 Vsync ID 把自己这一帧和显示流水线里的记录关联起来。Vsync ID 的作用范围就到这里，跨进程、跨显示器通用的唯一端到端帧号，它给不了。再往前看一步，Perfetto 的系统 FrameTimeline 早在 Android 12 就已出现，API 33 做的是在它之上扩展公开能力。所以我们记录时按进程、Surface/Layer 和 token 的作用域对齐；时间戳相邻只算线索，单凭它猜不出对应关系。
 
 
 ### Android 14（API 34）：缓存进程和前台服务约束
@@ -422,7 +422,7 @@ Android 15 交到我们手里的东西有两件：进程内 Profiling 把取数�
 
 #### ProfilingManager
 
-`ProfilingManager` 在 API 35 加入公开 SDK，`requestProfiling()` 可主动请求 Java heap dump、Native heap profile、stack sampling 或 system trace。其中 Native heap profile 面向原生堆分配采样，和 Java 对象堆快照是两回事。只注册结果 listener 还不会开始采集，结果还受速率、设备与服务状态约束；独立产物也不会自动并入另一场 Perfetto 会话。
+`ProfilingManager` 在 API 35 加入公开 SDK，`requestProfiling()` 可主动请求 Java heap dump、Native heap profile、stack sampling 或 system trace。其中 Native heap profile 面向原生堆分配采样，Java 对象堆快照看的则是另一块。只注册结果 listener 时采集还没开始，结果还要受速率、设备与服务状态约束；独立产物也不会自动并入另一场 Perfetto 会话。
 
 它适合在用户同意、产品采样策略也允许的场景里取现场数据。系统仍会做速率限制，也可能拒绝请求，所以调用方要把“请求成功提交”“收到结果”“超时或失败”记成三种不同的状态。
 
@@ -439,7 +439,7 @@ API 35 为 `PerformanceHintManager.Session` 增加了 `setPreferPowerEfficiency(
 
 target 35 的 App 在后台运行 `dataSync` 和 `mediaProcessing` 前台服务时，每种类型共享 24 小时内 6 小时的总配额，用户把 App 带到前台会重置计时器。配额耗尽后，系统调用 `Service.onTimeout(int, int)`，服务只有很短的停止窗口。
 
-这 6 小时按同一类型的全部服务累计，逐个 Service 实例分别计算会得到错误的结果。迁移时需要盘点并发服务、重启路径和用户回到前台的状态转换。
+这 6 小时按同一类型的全部服务累计；逐个 Service 实例分别计算，会得到错误的结果。迁移时我们要盘点并发服务、重启路径和用户回到前台的状态转换。
 
 
 #### 16 KB 页面大小
@@ -454,7 +454,7 @@ Android 16 的主题是补全诊断信息：触发式 Profiling、启动组件�
 
 #### 触发式 Profiling
 
-`ProfilingManager.addProfilingTriggers()` 在 API 36 加入，App 可用它登记由系统事件触发的采集规则：API 36 的公开触发类型包括 ANR 和 `APP_FULLY_DRAWN`（冷启动后调用 `reportFullyDrawn()`）；36.1 这个 Android 16 的 minor SDK（小版本 API）又增加了请求运行中 trace、用户强制停止、从最近任务划掉和任务管理器停止等触发类型。
+`ProfilingManager.addProfilingTriggers()` 在 API 36 加入，我们可以用它登记由系统事件触发的采集规则：API 36 的公开触发类型包括 ANR 和 `APP_FULLY_DRAWN`（冷启动后调用 `reportFullyDrawn()`）；36.1 这个 Android 16 的 minor SDK（小版本 API）又增加了请求运行中 trace、用户强制停止、从最近任务划掉和任务管理器停止等触发类型。
 
 触发式采集适合补充低复现率的现场问题，不过它仍受系统速率限制和设备条件约束，事件发生时未必每次都有产物。
 
@@ -506,9 +506,9 @@ Android 17 发布的 ART Concurrent Mark-Compact（并发标记压缩，下文�
 
 我们分析分代 CMC 时，要区分 young/full collection、暂停阶段、并发标记时间、年轻对象进入老年代的晋升量，以及回收后仍驻留内存的集合。
 
-这项 ART 改进还可以通过 Google Play system update 下发到 Android 12 及以上设备，系统版本低于 Android 17 并不说明设备上没有它。实验要同时记录 OS 版本、ART Mainline 模块版本和实际功能状态。
+这项 ART 改进还可以通过 Google Play system update 下发到 Android 12 及以上设备，所以系统版本低于 Android 17 的设备也可能带上它。我们做实验时要同时记录 OS 版本、ART Mainline 模块版本和实际功能状态。
 
-分代回收并不保证每个 App 都降低暂停时间：对象存活率高、跨代引用多或堆压力大时，收益会变化。结论要来自目标设备、目标 ART 构建和稳定负载。
+分代回收带来的暂停时间收益，每个 App 都要单独看：对象存活率高、跨代引用多或堆压力大时，收益会变化。结论要来自目标设备、目标 ART 构建和稳定负载。
 
 #### API 37 的 ProfilingTrigger
 
@@ -520,7 +520,7 @@ OOM 触发要求自定义 `Thread.UncaughtExceptionHandler` 调用默认异常�
 
 #### App 内存限制
 
-Android 17 对所有 App 引入按设备总 RAM 设定的保守内存限制，具体是否实施因设备而异。命中限制后的 `ApplicationExitInfo` 识别方式随系统小版本变化：本文 r1 所属的 Android 17.0 与 QPR1 使用 `REASON_OTHER` 加 description 中的 `MemoryLimiter:AnonSwap`（AnonSwap 是该限制器的匿名内存与 swap 计量口径），QPR2（API 37.2）起使用独立的 `REASON_MEMORY_LIMITER`。排查时先记录系统小版本，再选择对应识别分支；具体范围、复现限制和抓取 heap dump 的命令见后文「运行在 Android 17 时还要检查的项目」。
+Android 17 对所有 App 引入按设备总 RAM 设定的保守内存限制，具体是否实施因设备而异。命中限制后，我们从 `ApplicationExitInfo` 识别退出，识别方式随系统小版本变化：本文 r1 所属的 Android 17.0 与 QPR1 使用 `REASON_OTHER` 加 description 中的 `MemoryLimiter:AnonSwap`（AnonSwap 是该限制器的匿名内存与 swap 计量方式），QPR2（API 37.2）起使用独立的 `REASON_MEMORY_LIMITER`。所以我们排查时先记录系统小版本，再选择对应识别分支；具体范围、复现限制和抓取 heap dump 的命令见后文「运行在 Android 17 时还要检查的项目」。
 
 #### NPU 访问声明与 NNAPI 状态
 
@@ -547,7 +547,7 @@ NNAPI（Neural Networks API）的 NDK App 接口从 Android 15 起已废弃，NN
 | CPU/GPU headroom | <span style="white-space:nowrap">API 36</span> | 估计资源余量 | 设备可选，限制查询频率 |
 | Android 17 新 ProfilingTrigger | <span style="white-space:nowrap">API 37</span> | 冷启动、OOM、异常 CPU 等现场数据 | 受事件条件和速率限制 |
 
-API 级别检查只解决符号可用性。设备能力、服务是否存在、权限、配额和厂商实现仍要单独探测。
+API 级别检查只解决符号可用性；设备能力、服务是否存在、权限、配额和厂商实现，我们要单独探测。
 
 
 ### Deprecated API 与替代路径
@@ -626,7 +626,7 @@ NNAPI NDK 从 Android 15 起废弃。新推理方案应评估目标运行时及�
 - ProfilingManager 生成独立的 profile 产物，别假设它会自动出现在当前 Perfetto 会话里。
 - 前台服务配额、权限拒绝和 JobScheduler 等待原因要结合 `dumpsys`、API 返回和系统日志，trace 只覆盖其中一部分。
 
-一次跨版本实验固定 APK、数据集、操作、温度与电源条件，记录实际 OS build fingerprint、target、ART/Mainline、页大小和内核构建。设备若运行另一内核 revision，要记录并比对差异，各台 6.18 设备以实际 revision 为准。
+做一次跨版本实验时，我们先固定 APK、数据集、操作、温度与电源条件，记录实际 OS build fingerprint、target、ART/Mainline、页大小和内核构建。设备若运行另一内核 revision，要记录并比对差异，各台 6.18 设备以实际 revision 为准。
 
 
 
@@ -1007,7 +1007,7 @@ Android 17 还能把 16KB backcompat（兼容模式）设为 `fatal`，让不兼
 Android 17 在部分设备上按总 RAM 对应用施加保守的内存上限，面向所有应用。退出信息需要按系统小版本解析：
 
 - Android 17.0（包括本文 `android-17.0.0_r1` 基线）与 QPR1（API 37.1）：`ApplicationExitInfo.getReason()` 为 `REASON_OTHER`，还须检查 description 中的 `MemoryLimiter:AnonSwap`，避免混入其他 `REASON_OTHER`。
-- Android 17 QPR2（API 37.2）起：`getReason()` 直接返回 `REASON_MEMORY_LIMITER`（值为 `17`），无需再依赖 description 中的旧标记。该常量在 API 37.2 加入，接入时要检查 minor SDK 的可用性；单凭 `SDK_INT >= 37` 推不出所有 Android 17 构建都提供它。
+- Android 17 QPR2 起：`getReason()` 直接返回 `REASON_MEMORY_LIMITER`（值为 `17`），无需再依赖 description 中的旧标记。该常量在 API 37.2 加入，接入时要检查 minor SDK 的可用性；单凭 `SDK_INT >= 37` 推不出所有 Android 17 构建都提供它。
 
 `TRIGGER_TYPE_ANOMALY` 可在触发限制时请求 heap dump，但交付仍受 trigger 规则约束。上面 QPR2 起的识别方式来自[官方行为变更说明](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)和 [ApplicationExitInfo API](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)，不改变我们其余源码分析的 r1 基线。
 
