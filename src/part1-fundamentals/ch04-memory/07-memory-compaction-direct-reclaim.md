@@ -81,6 +81,8 @@ Linux 物理页规整、页面回收、ZRAM 压缩、Android 缓存应用回收�
 
 ## 1. 四个容易混淆的机制
 
+四种机制各自解决什么问题、由谁执行，我们先放在一起看：
+
 | 机制 | 解决的问题 | 核心动作 | 典型执行者 |
 |---|---|---|---|
 | Linux 物理页规整 | 空闲页总量可能够，但缺少指定阶数（order）的连续物理页 | 迁移可移动页，形成更大的伙伴系统空闲块 | 分配线程或 `kcompactd` |
@@ -90,11 +92,11 @@ Linux 物理页规整、页面回收、ZRAM 压缩、Android 缓存应用回收�
 
 ### 1.1 物理页规整的目标与代价
 
-物理页规整把已占用且可迁移的页搬到别处，再让分散的空闲页按伙伴系统规则合并成连续块。迁移前后，进程看到的虚拟地址与数据内容保持不变。规整要消耗 CPU、内存带宽，还要更新页表等映射状态。我们看这套机制时，关注点应放在“空闲页是否变得更连续”上；它整理的是物理布局，主要目标并不是减少进程常驻内存集（RSS）。
+物理页规整做的事，是把已占用且可迁移的页搬到别处，让分散的空闲页按伙伴系统规则合并成连续块。搬动前后，进程看到的虚拟地址和数据内容都保持不变，代价是 CPU、内存带宽，以及页表等映射状态的更新。所以我们看这套机制时，关注的是“空闲页是否变得更连续”：它整理的是物理布局，减少进程常驻内存集（RSS）并不是它的主要目标。
 
 ### 1.2 页面回收关注“有多少页可用”
 
-页面回收优先处理能够丢弃或写回的页：干净文件页可以丢弃，后续访问时再从文件读取；匿名脏页没有文件作为后备存储，启用交换空间（swap）时可以换出到 ZRAM 或其他后端。回收解决的是可用页数量；这些页在物理上是否连续，回收本身顾不上。
+页面回收优先处理能够丢弃或写回的页。干净文件页可以丢弃，后续访问时再从文件读取；匿名脏页没有文件作为后备存储，启用交换空间（swap）时可以换出到 ZRAM 或其他后端。回收解决的是可用页数量，至于这些页在物理上是否连续，回收本身顾不上。
 
 所以回收得到多个 order-0 页后，高阶分配仍可能失败——这些页的物理位置未必连续。分配器接下来可能再尝试物理页规整，把可用但不连续的页整理成连续空闲块。
 
@@ -102,9 +104,9 @@ Linux 物理页规整、页面回收、ZRAM 压缩、Android 缓存应用回收�
 
 ZRAM 把换出页保存在 RAM 中；可压缩数据通常能减少占用，但不可压缩页可能按原大小保存，内存池碎片和管理开销也要计入。压缩、解压还会消耗 CPU 时间和内存带宽。它回答的是“换出的匿名页放在哪”这个问题。
 
-至于释放出的基础页能否形成连续块，还要取决于物理位置、迁移类型和后续规整——ZRAM 只提供匿名页换出的存放位置，伙伴系统里的离散空闲页要靠规整去合并。
+至于换出释放出的基础页能否形成连续块，还要看物理位置、迁移类型和后续规整：ZRAM 只负责给换出的匿名页找存放位置，伙伴系统里的离散空闲页要靠规整去合并。
 
-### 1.4 Android 的“应用规整”是进程页面回收
+### 1.4 Android 的“应用规整”
 
 Framework 的 `CachedAppOptimizer` 也使用 compaction 这个名称，其 JNI 实现在 `com_android_server_am_CachedAppOptimizer.cpp` 中：
 
@@ -112,12 +114,12 @@ Framework 的 `CachedAppOptimizer` 也使用 compaction 这个名称，其 JNI �
 - 匿名私有映射使用 `MADV_PAGEOUT`；
 - 部分配置可以通过控制组（cgroup）的 `memory.reclaim` 执行进程级回收。
 
-这套机制针对缓存进程的 RSS，与 `mm/compaction.c` 中的伙伴系统物理页规整同名而含义不同。所以我们在 Perfetto 中看到 `Compaction` 轨道时，第一步是确认它来自 Framework 的 ATrace，还是 `compaction/mm_compaction_*` 内核跟踪点（tracepoint）——两个名字相同的事件，讲的并不是同一件事。
+这套机制针对的是缓存进程的 RSS，和 `mm/compaction.c` 里的伙伴系统物理页规整只是同名。所以我们在 Perfetto 里看到 `Compaction` 轨道时，第一步是确认它来自 Framework 的 ATrace，还是 `compaction/mm_compaction_*` 内核跟踪点（tracepoint）。
 
 
 ## 2. order 描述连续物理页数量
 
-伙伴系统分配器（buddy allocator）用 order 表示连续基础页数量的指数：
+接下来各节都会用到 order 这个词。伙伴系统分配器（buddy allocator）用 order 表示连续基础页数量的指数：
 
 ```text
 连续页数 = 2^order
@@ -130,30 +132,30 @@ order-0 是一个基础页，order-1 是两个相邻基础页。要把高阶分�
 - 物理地址连续；
 - 内存区域（zone）、非统一内存访问策略（NUMA policy）、CPU 集合和内存水位允许；
 - 页面迁移类型（migratetype）与分配标志能够满足；
-- 页面没有被无法迁移的使用方式长期占住。
+- 页面没有被不可迁移的使用方式长期占住。
 
-这里有个容易先入为主的判断：大块 `malloc()` 或 Java 大对象申请的是连续虚拟地址，与直接申请同样大小的连续物理页是两回事，应用可能在发生缺页时逐个获得 order-0 页。所以判断一次申请会不会进入高阶分配，我们先看它要的是虚拟地址连续还是物理地址连续。
+这里有个常见的误解：大块 `malloc()` 或 Java 大对象申请的是连续虚拟地址，和直接申请同样大小的连续物理页是两回事——应用可能在发生缺页时逐个获得 order-0 页。所以判断一次申请会不会进入高阶分配，我们先看它要的是虚拟地址连续还是物理地址连续。
 
 需要高阶物理页的，更多是内核对象、透明大页（THP）或大型 folio、连续内存分配器（CMA）以及特定驱动路径。图形和多媒体缓冲区是否要求物理连续，还要看 IOMMU 是否支持地址重映射、使用的 DMA 堆和驱动实现。
 
-举例说明 order 与页大小的数学关系：
+用具体数字看 order 与页大小的关系：
 
 | 目标 | 4 KiB 基础页 | 16 KiB 基础页 |
 |---|---:|---:|
 | order-3 覆盖字节数 | 32 KiB | 128 KiB |
 | 2 MiB 连续区域所需 order | order-9 | order-7 |
 
-注意这个表只做页数换算：设备是否使用 2 MiB THP、某次 2 MiB 虚拟内存申请是否会进入对应 order 的伙伴系统分配，都要另行确认。
+这个表只做页数换算。设备是否使用 2 MiB THP、某次 2 MiB 虚拟内存申请是否会进入对应 order 的伙伴系统分配，都要另行确认。
 
 
 ## 3. 规整如何形成连续空闲区
 
-规整从两个方向扫描内存区域：
+知道了 order 在说什么，我们接着看规整是怎么把分散的空闲页凑成高阶块的。规整从两个方向扫描内存区域：
 
 - 迁移扫描器寻找可以搬走的已占用页；
 - 空闲页扫描器寻找可作为迁移目标的空闲页。
 
-页迁移成功后，低地址或目标区域中的占用页被移走，分散空闲页便有机会按伙伴系统规则合并。哪些页搬得动，直接决定这一轮规整的收获：长期固定（pinned）或无法迁移的页、不可移动的内核分配、受约束的页块，都会降低迁移成功率。
+页迁移成功后，低地址或目标区域中的占用页被移走，分散空闲页便有机会按伙伴系统规则合并。哪些页搬得动，直接决定这一轮规整的收获：长期固定（pinned）或不可迁移的页、不可移动的内核分配、受约束的页块，都会降低迁移成功率。
 
 <!-- gracker-diagram: ch04-07-two-scanners-and-migration -->
 ![迁移页后合并空闲块：空闲总量可以保持不变](../../assets/diagrams/ch04/ch04-07-two-scanners-and-migration.png)
@@ -164,11 +166,11 @@ order-0 是一个基础页，order-1 是两个相邻基础页。要把高阶分�
 
 页块会按用途区分 `MIGRATE_MOVABLE`、`MIGRATE_RECLAIMABLE`、`MIGRATE_UNMOVABLE`、`MIGRATE_CMA` 等迁移类型。这样分组可以减少可移动页与不可移动页交错，降低长期外部碎片。
 
-分组挡不住所有场景：紧急情况下，分配器仍可能退而使用其他迁移类型的空闲块。设备运行越久，这种回退越多，一个页块（pageblock）中就可能混入迁移能力不同的页面，后续高阶规整也更难成功。
+分组针对的是常规情况。紧急情况下，分配器仍可能退而使用其他迁移类型的空闲块；设备运行越久，这种回退越多，一个页块（pageblock）中就可能混入迁移能力不同的页面，后续高阶规整也更难成功。
 
-### 3.2 CMA 也可能需要迁移，但入口不同
+### 3.2 CMA 分配的迁移入口
 
-CMA 为连续内存分配保留适合迁移的区域。CMA 分配或 `alloc_contig_range()` 同样可以触发页面隔离和迁移，只是入口与普通伙伴系统高阶分配中的直接规整分支不同。
+另一条会触发页面迁移的路径是 CMA。CMA 为连续内存分配保留适合迁移的区域。CMA 分配或 `alloc_contig_range()` 同样可以触发页面隔离和迁移，只是入口与普通伙伴系统高阶分配中的直接规整分支不同。
 
 我们分析相机、显示或编解码问题时，应同时确认：
 
@@ -178,7 +180,7 @@ CMA 为连续内存分配保留适合迁移的区域。CMA 分配或 `alloc_cont
 - `/proc/meminfo` 是否提供 `CmaTotal`、`CmaFree`；
 - 性能轨迹中运行的是目标线程、`kcompactd`，还是驱动自己的回收线程。
 
-## 4. Android 17 分配慢路径的真实顺序
+## 4. 分配慢路径的真实顺序
 
 把慢路径概括成“先回收，再规整”会漏掉 `__alloc_pages_slowpath()` 中的一个分支：部分高阶分配会在直接回收（direct reclaim）之前，先尝试直接规整（direct compaction）。两者都在当前请求分配的线程中同步执行，我们按执行顺序把这条路径拆开看。
 
@@ -229,7 +231,7 @@ flowchart TD
     M -- "否" --> N["按分配策略进入 OOM 处理或返回失败"]
 ```
 
-图里没有 `lmkd`，因为它是独立的用户空间守护进程：内核慢路径可以走进内核 OOM Killer，`lmkd` 则根据另一组压力证据，异步选择要终止的 Android 进程。
+图里没有 `lmkd`，因为它是独立的用户空间守护进程：内核慢路径可以走进内核 OOM Killer，`lmkd` 则根据另一组压力信号，异步选择要终止的 Android 进程。
 
 
 ### 4.3 order-0 分配与直接规整
@@ -253,7 +255,7 @@ __alloc_pages_direct_compact(gfp_t gfp_mask, unsigned int order, ...)
 }
 ```
 
-order 为 0 就直接返回。所以 order-0 缺页可以触发直接回收，却轮不到这个入口来执行直接规整；应用主线程因普通缺页卡住时，通常更值得先检查直接回收；要把责任归到物理页规整，需要先看到 order、GFP 和规整性能轨迹的证据。
+order 为 0 就直接返回。所以 order-0 缺页可以触发直接回收，却轮不到这个入口来执行直接规整。应用主线程因普通缺页卡住时，我们通常先查直接回收；要把责任归到物理页规整，要先有 order、GFP 和规整性能轨迹这几项记录。
 
 ### 4.4 直接回收和直接规整都计入 PSI
 
@@ -274,7 +276,7 @@ PSI 直接告诉我们的，是任务因内存资源短缺而停顿这一层信�
 - 趋近 `0.000`：失败更偏向可用内存不足；
 - 趋近 `1.000`：失败更偏向外部碎片。
 
-源码 `fragmentation_index()` 的内部表示则是 `-1000` 或 `0—1000`；`vm.extfrag_threshold` 与内部整数比较，不能把 debugfs 的显示值直接当作 sysctl 的数值尺度。
+源码 `fragmentation_index()` 的内部表示则是 `-1000` 或 `0—1000`，`vm.extfrag_threshold` 和它比较的也是这个内部整数；debugfs 的显示值另算一套尺度。
 
 在 `android17-6.18-2026-06_r6` 的 `compaction_suitable()` 中，内存水位检查先决定该区域是否具备迁移所需的空闲页。只有 `order > PAGE_ALLOC_COSTLY_ORDER` 时，代码才进一步使用外部碎片指数和 `vm.extfrag_threshold`，跳过预期收益偏低的规整：
 
@@ -296,9 +298,11 @@ if (suitable) {
 当前内核源码标签的 sysctl 文档写明 `extfrag_threshold` 默认值为 500；设备的实际值仍应现场读取。该阈值参与高成本阶数的规整适用性判断，即使超过阈值也不保证规整成功。
 
 
-读取 `extfrag_index` 需要 `CONFIG_DEBUG_FS`、`CONFIG_COMPACTION` 和相应权限，量产设备上往往读不到。这时可以退而求其次，用伙伴系统空闲块分布、迁移类型、规整结果和分配 order 建立间接证据；仅凭 `MemAvailable` 就宣布存在物理碎片，依据是不足的。
+读取 `extfrag_index` 需要 `CONFIG_DEBUG_FS`、`CONFIG_COMPACTION` 和相应权限，量产设备上往往读不到。这时可以退而求其次，用伙伴系统空闲块分布、迁移类型、规整结果和分配 order 建立间接依据；只凭 `MemAvailable` 一个数，还不足以宣布存在物理碎片。
 
 ## 6. `kswapd`、`kcompactd` 与分配线程
+
+回收和规整都既有后台线程，也有在分配线程里同步执行的路径。几条路径对应用的影响不一样，我们先放在一起比：
 
 | 路径 | 执行上下文 | 主要工作 | 对应用的影响 |
 |---|---|---|---|
@@ -325,7 +329,7 @@ high = min(low + min(10, low / 2), 100)
 - 更高值会降低触发门槛，提高后台规整积极程度；
 - 极端值可能产生过量后台规整和延迟尖峰。
 
-设备厂商可以改变配置和运行值。我们分析具体设备时应读取实际 sysctl；通用内核默认值只是上游基线，各 Android 17 产品的实际参数以现场读取为准。
+设备厂商可以改变配置和运行值。我们分析具体设备时，读取的是实际 sysctl；通用内核默认值只是上游基线，各产品的实际参数以现场读取为准。
 
 <!-- gracker-diagram: ch04-07-proactive-compaction-hysteresis -->
 ![主动规整以高低阈值控制启动与退出](../../assets/diagrams/ch04/ch04-07-proactive-compaction-hysteresis.png)
@@ -353,17 +357,19 @@ high = min(low + min(10, low / 2), 100)
 
 因此，单看线程状态容易误判：直接回收进行中，线程未必处于 `D` 状态；运行（Running）状态，也未必意味着线程在执行耗时的业务 Java 代码。我们把调度状态与内核栈、ftrace 事件和 PSI 时间窗口对齐之后再下结论。
 
-## 7. Android 17：PSI、lmkd 与 mmd 的责任边界
+## 7. PSI、`lmkd` 与 `mmd` 的分工
 
 这一节把三个角色放到一起看：内核负责分配与回收，`lmkd` 负责在压力下选择要终止的进程，`mmd` 负责 ZRAM 的维护。它们感知的是同一台设备的内存压力，决策却各自独立。我们先看 `lmkd`。
 
-### 7.1 `lmkd` 消费压力信号并选择进程
+### 7.1 `lmkd` 的压力信号与进程选择
 
-Android 10 起，PSI 成为 `lmkd` 的默认压力监控方式。Android 17 的 `init_psi_monitors()` 在新策略下把 LOW 级阈值设为 0，MEDIUM 级使用 `PSI_SOME` 的部分停顿阈值，CRITICAL 级使用 `PSI_FULL` 的完全停顿阈值；AOSP 默认窗口是 1000 ms，非 low-ram 设备的部分停顿默认值是 70 ms，完全停顿默认值是 700 ms，产品属性仍可覆盖。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
+Android 10 起，PSI 成为 `lmkd` 的默认压力监控方式。`init_psi_monitors()` 在新策略下把 LOW 级阈值设为 0，MEDIUM 级使用 `PSI_SOME` 的部分停顿阈值，CRITICAL 级使用 `PSI_FULL` 的完全停顿阈值；AOSP 默认窗口是 1000 ms，非 low-ram 设备的部分停顿默认值是 70 ms，完全停顿默认值是 700 ms，产品属性仍可覆盖。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
 
-PSI trigger 的语义容易被高估：`lmkd.cpp` 明确把默认 PSI 窗口设为 1000 ms，并说明 monitor 每个窗口最多产生一次事件；事件到达后，`lmkd` 会在同一窗口内继续轮询内存状态。一次决策刚执行 kill 或 swap 低时，轮询周期使用 10 ms；其他轮询使用 100 ms；如果正在等待进程死亡通知，则暂停轮询。排查时要把 `lmkd` 日志、`/proc/pressure/memory` 的 `total/avg10` 和采样时间对齐——窗口里没有新的 PSI trigger，决策也可能一直在继续。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-Android高版本LMKD源码解析PSI内存压力监控与查杀全流程.md]
+PSI trigger 只负责“何时唤醒”：`lmkd.cpp` 把默认 PSI 窗口设为 1000 ms，monitor 每个窗口最多产生一次事件；事件到达后，`lmkd` 会在同一窗口内继续轮询内存状态。一次决策刚执行 kill 或 swap 低时，轮询周期使用 10 ms；其他轮询使用 100 ms；如果正在等待进程死亡通知，则暂停轮询。所以我们排查时要把 `lmkd` 日志、`/proc/pressure/memory` 的 `total/avg10` 和采样时间对齐——窗口里没有新的 PSI trigger，决策也可能一直在继续。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-Android高版本LMKD源码解析PSI内存压力监控与查杀全流程.md]
 
-属性与守护进程自身优先级也会影响复现。`GET_LMK_PROPERTY` 让 `persist.device_config.lmkd_native.<name>` 覆盖 `ro.lmk.<name>`；`update_props()` 读取 PSI 窗口、部分/完全停顿阈值、缓存抖动和交换空间等参数。现代 userspace 路径初始化后，`lmkd` 还会尝试 `mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)` 并设置 `SCHED_FIFO` 优先级 1。这些设置失败不会中止启动；锁页失败且 `errno` 为 `EINVAL` 时会忽略该错误，其他锁页失败及调度策略设置失败会记录 warning。这些措施是为了降低 `lmkd` 自身在内存高压下受回收或调度影响的概率；某个分配线程正在进行的直接回收或物理页规整，并不在其保护范围内，仍会按内核路径执行。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-Android高版本LMKD源码解析PSI内存压力监控与查杀全流程.md]
+属性与守护进程自身优先级也会影响复现。`GET_LMK_PROPERTY` 让 `persist.device_config.lmkd_native.<name>` 覆盖 `ro.lmk.<name>`；`update_props()` 读取 PSI 窗口、部分/完全停顿阈值、缓存抖动和交换空间等参数。现代 userspace 路径初始化后，`lmkd` 还会尝试 `mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)` 并设置 `SCHED_FIFO` 优先级 1。这些设置失败不会中止启动；锁页失败且 `errno` 为 `EINVAL` 时会忽略该错误，其他锁页失败及调度策略设置失败会记录 warning。
+
+这些措施是为了降低 `lmkd` 自身在内存高压下受回收或调度影响的概率，保护范围也只有 `lmkd` 自己；某个分配线程正在进行的直接回收或物理页规整，仍会按内核路径执行。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-Android高版本LMKD源码解析PSI内存压力监控与查杀全流程.md]
 
 收到事件后，决策代码还会读取或计算：
 
@@ -375,11 +381,11 @@ PSI trigger 的语义容易被高估：`lmkd.cpp` 明确把默认 PSI 窗口设�
 - 候选进程的 `oom_score_adj` 和 RSS；
 - 设备属性与厂商事件。
 
-Android 17 源码可以通过内存事件监听器识别直接回收和 `kswapd` 活动；该能力不可用时，再根据 `/proc/vmstat` 中 `pgscan_direct`、`pgscan_kswapd` 等计数的变化判断。
+源码里可以通过内存事件监听器识别直接回收和 `kswapd` 活动；该能力不可用时，再根据 `/proc/vmstat` 中 `pgscan_direct`、`pgscan_kswapd` 等计数的变化判断。
 
 终止原因包括 `DIRECT_RECL_AND_THRASHING`、`DIRECT_RECL_STUCK`、`LOW_MEM_AND_SWAP`、`LOW_MEM_AND_THRASHING` 等条件；`/proc/vmstat` 的 `compact_fail`（内核枚举 `COMPACTFAIL`）并不在直接触发终止的条件之列。
 
-读 bugreport 时还要注意，`lmkd` 说的“低内存”与 `/proc/meminfo` 里的 `MemAvailable` 是两套算法：`meminfo_parse()` 解析 `MemFree`、文件页/匿名页、`SwapTotal/SwapFree`、`CmaFree` 等字段；`get_lowest_watermark()` 用 `MemFree - CmaFree` 与 `calc_zone_watermarks()` 汇总出的 `max_protection + min/low/high` 水位比较，得出 `WMARK_HIGH/LOW/MIN`。
+读 bugreport 时，我们先分清两套算法：`lmkd` 说的“低内存”和 `/proc/meminfo` 里的 `MemAvailable` 各算各的。`meminfo_parse()` 解析 `MemFree`、文件页/匿名页、`SwapTotal/SwapFree`、`CmaFree` 等字段；`get_lowest_watermark()` 用 `MemFree - CmaFree` 与 `calc_zone_watermarks()` 汇总出的 `max_protection + min/low/high` 水位比较，得出 `WMARK_HIGH/LOW/MIN`。
 
 因此，`MemAvailable` 看起来仍高时，`lmkd` 仍可能因为马上可分配页贴近水位而把“低内存 + swap/thrashing”等条件纳入候选；反过来，水位没破、swap 充足且 refault 不增长时，PSI 唤醒也可能被判为无需 kill。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-Android高版本LMKD源码解析PSI内存压力监控与查杀全流程.md]
 
@@ -392,22 +398,22 @@ Android 17 源码可以通过内存事件监听器识别直接回收和 `kswapd`
 - `lmkd` 根据这些压力状态和进程优先级决定是否终止进程；
 - 规整失败与某次 LMK 之间是否因果相关，要靠时间和指标证明，相邻发生本身说明不了什么。
 
-`oom_score_adj` 决定哪些进程更适合作为候选，但终止原因、最低候选分值、严重停顿和设备厂商策略都会改变选择范围；把它概括成“永远只终止 RSS 最大的缓存应用”，并不准确。
+`oom_score_adj` 决定哪些进程更适合作为候选，但终止原因、最低候选分值、严重停顿和设备厂商策略都会改变选择范围；“永远只终止 RSS 最大的缓存应用”这个概括和源码对不上。
 
 ### 7.2 `libpsi` 与 PSI 触发协议
 
 `libpsi` 封装 PSI trigger 的注册、事件监听与销毁，并提供统计行解析函数 `parse_psi_line()`；何时杀进程、内存压力为什么高，都在它的职责之外。`init_psi_monitor()` 以 `O_WRONLY | O_CLOEXEC` 打开 `/proc/pressure/memory`、`/proc/pressure/io` 或 `/proc/pressure/cpu`，写入 `"some|full threshold_us window_us"` 后返回同一个 fd；`register_psi_monitor()` 把这个 fd 以 `EPOLLPRI` 加入 `lmkd` 的 epoll，`destroy_psi_monitor()` 关闭 fd 并让内核销毁对应 trigger。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/libpsi/psi.cpp; system/memory/lmkd/libpsi/include/psi/psi.h; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
 
-因此，PSI 在 `lmkd` 中有两条通道：trigger fd 只负责“何时唤醒”，统计读取由 `lmkd.cpp` 的 `reread_file()` 缓存另一个只读 fd 后解析 `some/full avg10/avg60/avg300/total`。`psi_parse_mem()` 解析 memory 的 `some` 与 `full` 两行，`psi_parse_cpu()` 只按 `some` 解析 CPU 压力；把 `/proc/pressure/memory` 的读数和 trigger 唤醒混成同一个 fd，会误判采集链路。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; system/memory/lmkd/libpsi/psi.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
+因此，PSI 在 `lmkd` 中有两条通道：trigger fd 只负责“何时唤醒”，统计读取由 `lmkd.cpp` 的 `reread_file()` 缓存另一个只读 fd 后解析 `some/full avg10/avg60/avg300/total`。`psi_parse_mem()` 解析 memory 的 `some` 与 `full` 两行，`psi_parse_cpu()` 只按 `some` 解析 CPU 压力。分析采集链路时我们把两条分开：`/proc/pressure/memory` 的读数走只读 fd，trigger 唤醒走注册回来的那个 fd。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; system/memory/lmkd/libpsi/psi.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
 
 <!-- gracker-diagram: ch04-07-psi-two-fds-and-lmkd -->
 ![PSI 唤醒与统计读取走两条 fd，终止进程还需后续决策](../../assets/diagrams/ch04/ch04-07-psi-two-fds-and-lmkd.png)
 
-图：libpsi 用写 fd 注册 some/full 阈值与窗口，并让 lmkd 监听 EPOLLPRI；lmkd 另缓存只读 fd 读取 avg 与 total。事件后还会轮询，默认 10 或 100 ms，等待进程退出时暂停。最终决策结合水位、swap、refault、回收与候选优先级；compact_fail 既不是 PSI 事件，也不是直接 kill 条件。
+图：libpsi 用写 fd 注册 some/full 阈值与窗口，并让 lmkd 监听 EPOLLPRI；lmkd 另缓存只读 fd 读取 avg 与 total。事件后还会轮询，默认 10 或 100 ms，等待进程退出时暂停。最终决策结合水位、swap、refault、回收与候选优先级；compact_fail 是 vmstat 计数，PSI 事件和直接 kill 条件里都没有它。
 
 排查“PSI 明明升高但 `lmkd` 没动作”时，我们要同时检查三件事：内核是否支持 PSI trigger、写入的 stall 类型与阈值是否满足、事件监听是否等待 `EPOLLPRI` 而非普通可读事件。即使 `avg10` 抬高，也只说明统计窗口内发生过压力停顿；是否触发 `lmkd` 决策，还取决于上述 trigger 条件、窗口限速、轮询补盲和后续决策树。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/lmkd.cpp; system/memory/lmkd/libpsi/psi.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
 
-### 7.3 Android 17 的 `mmd` 管理 ZRAM 维护
+### 7.3 `mmd` 管理 ZRAM 维护
 
 Android 17 新增内存管理守护进程（memory management daemon，`mmd`）。官方架构文档把它定位为 ZRAM 配置与持续维护服务，可执行：
 
@@ -418,11 +424,15 @@ Android 17 新增内存管理守护进程（memory management daemon，`mmd`）�
 
 这些动作处理的是已经进入交换空间/ZRAM 的页面及其后续存放方式；伙伴系统物理页规整与 `lmkd` 的进程选择，仍归各自原来的模块负责。
 
-这些能力需要产品配置启用。官方文档中，`mmd.zram.enabled`、`mmd.zram.writeback.enabled` 和 `mmd.zram.recompression.enabled` 的默认值均为 `false`。启用 `mmd.zram.enabled` 后，`swapon_all` 中的 ZRAM 配置路径不再执行，原有 `config_zramWriteback` 与 `ro.zram.*` 写回配置也会被忽略。排查时应先确认 ZRAM 由谁配置，再检查写回和重新压缩是否开启。[来源: Android Source Memory management daemon 文档的 ZRAM setup configuration 与 Existing ZRAM setup deprecation]
+这些能力需要产品配置启用。官方文档中，`mmd.zram.enabled`、`mmd.zram.writeback.enabled` 和 `mmd.zram.recompression.enabled` 的默认值均为 `false`。启用 `mmd.zram.enabled` 后，`swapon_all` 中的 ZRAM 配置路径不再执行，原有 `config_zramWriteback` 与 `ro.zram.*` 写回配置也会被忽略。排查时我们先确认 ZRAM 由谁配置，再检查写回和重新压缩是否开启。[来源: Android Source Memory management daemon 文档的 ZRAM setup configuration 与 Existing ZRAM setup deprecation]
 
-按进程写回还会与 `CachedAppOptimizer` 协作：进程完成 Framework 所称的应用规整后，会投递延迟消息；消息到期后，只有写回功能标志和 DeviceConfig 开关均已启用，进程携带 Activity、通过 swap 用量、GPU 内存与 DMA-BUF 阈值检查，且 `mmd` 服务可用并支持按进程 ZRAM 操作时，`system_server` 才会通过进程文件描述符 pidfd 请求写回。基线源码中，DeviceConfig 的 `zram_writeback_enabled` 默认值为 `false`，所以看到应用规整事件，不能据此认定随后发生了 ZRAM 写回。这里的应用规整仍指 `madvise` 或内存控制组页面回收。[已验证: AOSP android-17.0.0_r1 frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java 的 maybeWritebackZram() 与 ZRAM_WRITEBACK_MSG 处理]
+按进程写回还会与 `CachedAppOptimizer` 协作。进程完成 Framework 所称的应用规整后，代码会投递延迟消息；消息到期后，只有写回功能标志和 DeviceConfig 开关均已启用，进程携带 Activity、通过 swap 用量、GPU 内存与 DMA-BUF 阈值检查，且 `mmd` 服务可用并支持按进程 ZRAM 操作，`system_server` 才会通过进程文件描述符 pidfd 请求写回。
+
+基线源码中，DeviceConfig 的 `zram_writeback_enabled` 默认值为 `false`，所以看到应用规整事件后，ZRAM 写回有没有跟着发生，要另外确认。这里的应用规整仍指 `madvise` 或内存控制组页面回收。[已验证: AOSP android-17.0.0_r1 frameworks/base/services/core/java/com/android/server/am/CachedAppOptimizer.java 的 maybeWritebackZram() 与 ZRAM_WRITEBACK_MSG 处理]
 
 ### 7.4 三层关系
+
+按各自要回答的问题，这三层可以这样对照：
 
 | 层 | 主要问题 | Android 17 组件 |
 |---|---|---|
@@ -430,10 +440,12 @@ Android 17 新增内存管理守护进程（memory management daemon，`mmd`）�
 | 系统压力响应 | 何时终止哪个进程 | PSI + 用户空间 `lmkd` |
 | 交换空间后处理 | 如何维护 ZRAM 中的冷页 | `mmd` |
 
-它们共享同一台设备的 CPU、物理内存、交换空间和 I/O，所以可能互相影响，但实现职责仍然分开。
+它们共享同一台设备的 CPU、物理内存、交换空间和 I/O，所以可能互相影响；实现上的职责仍然分开。
 
 
 ## 8. Perfetto：先确认事件，再解释影响
+
+这一节我们先确认 Perfetto 里能看到哪些内核事件，再讨论怎样用它们解释卡顿。
 
 ### 8.1 推荐的内核事件
 
@@ -471,13 +483,13 @@ data_sources {
 
 `mm_compaction_begin/end` 也可能由后台规整产生，我们要结合事件所在 CPU、当前线程和 `kcompactd` 事件判断执行上下文。
 
-### 8.2 一次可信的卡顿归因
+### 8.2 卡顿归因需要满足的条件
 
-要把主线程卡顿归因给直接回收，至少应满足：
+我们要把主线程卡顿归因给直接回收，至少应满足：
 
 1. 卡顿起止与该线程的 `mm_vmscan_direct_reclaim_begin/end` 重叠；
 2. 事件字段与调用栈指向同一次分配；
-3. PSI 或 vmstat 在相同窗口给出压力证据；
+3. PSI 或 vmstat 在相同窗口也显示压力；
 4. 区分回收内部的 I/O、锁等待与操作本身的其他等待，核对 Binder 对端、外部锁竞争等是否另有延迟贡献。
 
 若归因给直接规整，还应补充：
@@ -497,16 +509,18 @@ data_sources {
 - 哪个缓存进程被 `madvise` 建议回收或冷却页面；
 - 匿名页、文件页 RSS 与交换空间占用怎样变化；
 - 是否影响 ZRAM、CPU 和后续启动；
-- 是否随后触发 Android 17 的按进程 ZRAM 写回。
+- 是否随后触发按进程 ZRAM 写回。
 
 统计内核的 `compact_stall` 时，要把 Framework 的 `Compaction` 持续区间单独归类，两者来自不同机制。
 
 <!-- gracker-diagram: ch04-07-trace-thread-context-and-latency -->
 ![同一时间窗里，要把目标线程与后台内存工作分轨](../../assets/diagrams/ch04/ch04-07-trace-thread-context-and-latency.png)
 
-图：示意轨道显示目标线程内部的同步回收或规整，与 kswapd、kcompactd 和 Framework 应用回收可在时间上重叠。归因需要目标 TID、同次分配 order/GFP、成对事件、调用栈及调度状态。后台线程活跃或全局累计计数增长，都不能单独给出目标线程等待了多久。
+图：示意轨道显示目标线程内部的同步回收或规整，与 kswapd、kcompactd 和 Framework 应用回收可在时间上重叠。归因需要目标 TID、同次分配 order/GFP、成对事件、调用栈及调度状态。目标线程等待了多久，要从目标线程自己的这些数据里得出；后台线程活跃或全局累计计数增长，单独哪一样都给不出这个数。
 
-## 9. bugreport 与 adb：用增量，不用单点
+## 9. bugreport 与 adb 中的区间增量
+
+bugreport 和 adb 能拿到的是累计计数和快照，我们把它们统一按区间增量来读。
 
 ### 9.1 `/proc/vmstat`
 
@@ -542,7 +556,7 @@ adb shell cat /proc/zoneinfo
 
 内核将 `/proc/pagetypeinfo` 权限设为 `0400`，而且源码明确提示采集开销较高，不适合高频轮询，量产设备上的 SELinux 还可能限制访问。
 
-某个高 order 的空闲块数量为 0，是连续块不足的信号，但仍需结合目标内存区域、order、迁移类型和水位判断；一个内存区域缺块，另一个区域可能仍然接得住请求。
+我们看到某个高 order 的空闲块数量为 0，这是连续块不足的信号，但仍要结合目标内存区域、order、迁移类型和水位判断；一个内存区域缺块，另一个区域可能仍然接得住请求。
 
 ### 9.3 PSI、ZRAM 与 CMA
 
@@ -555,8 +569,8 @@ adb shell cat /proc/meminfo
 
 这几个文件各自覆盖整条链路的一部分：
 
-- PSI `avg10/60/300` 适合看趋势，`total` 的区间增量适合补充短时停顿证据；
-- `/proc/pressure/memory` 的读数是统计视角，`lmkd` 的 PSI 唤醒是 `libpsi` 写入 trigger 条件后等待 `EPOLLPRI` 的事件视角；没有 `lmkd` 日志或 trace 时，不能只凭一次 `avg10` 抬高还原每次唤醒。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/libpsi/psi.cpp; system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
+- PSI `avg10/60/300` 适合看趋势，`total` 的区间增量适合补充短时停顿的记录；
+- `/proc/pressure/memory` 的读数是统计视角，`lmkd` 的 PSI 唤醒是 `libpsi` 写入 trigger 条件后等待 `EPOLLPRI` 的事件视角；要还原每次唤醒，需要 `lmkd` 日志或 trace，单次 `avg10` 抬高做不到这一点。[已验证: AOSP android-17.0.0_r1 system/memory/lmkd/libpsi/psi.cpp; system/memory/lmkd/lmkd.cpp; 来源: 技术文章/source/juejin-android/2026-08-26-76772546-AndroidPSI详解libpsi源码解析116行架起lmkd与内核的桥.md]
 - `/proc/swaps` 给出交换设备和使用量；
 - ZRAM `mm_stat` 字段含义应按设备内核文档解释；
 - `SwapTotal/SwapFree`、`CmaTotal/CmaFree` 是否存在取决于配置；
@@ -581,11 +595,11 @@ adb shell cat /sys/kernel/debug/extfrag/extfrag_index
 5. 同时比较前台 P95/P99、`kcompactd` CPU 时间、扫描量、直接规整、分配失败、PSI、LMK/OOM 和功耗。
 6. 恢复默认值后复测，排除温度、缓存与执行顺序造成的假收益。
 
-`drop_caches` 不执行物理页规整，还会制造额外缓存未命中和 I/O。除非实验目标就是冷缓存，否则不要用它重置规整测试。
+`drop_caches` 不执行物理页规整，还会制造额外缓存未命中和 I/O；除非实验目标就是冷缓存，重置规整测试我们换别的办法。
 
 ## 10. 应用侧如何降低触发概率
 
-设备的内存水位、`compaction_proactiveness`、ZRAM 算法和 `lmkd` 策略都由系统侧掌控，应用碰不到这些开关；应用能控制的是自身的分配峰值、驻留页和释放时机。
+设备的内存水位、`compaction_proactiveness`、ZRAM 算法和 `lmkd` 策略都由系统侧掌控，应用碰不到这些开关；我们在应用侧能控制的是自身的分配峰值、驻留页和释放时机。
 
 ### 10.1 优先治理峰值
 
@@ -597,16 +611,16 @@ adb shell cat /sys/kernel/debug/extfrag/extfrag_index
 
 ART 大对象、原生分配与内核高阶页之间没有一一对应关系。优化前我们要先证明哪类分配触发了内存压力，避免为了一个驱动或 CMA 问题重写 Java 对象模型。
 
-### 10.2 正确使用 `onTrimMemory()`
+### 10.2 `onTrimMemory()` 回调的用法
 
 Android 官方文档的当前说法要求重点处理：
 
 - `TRIM_MEMORY_UI_HIDDEN`：UI 不再可见，可以释放只服务于界面的 Bitmap、播放缓冲区和动画资源；
 - `TRIM_MEMORY_BACKGROUND`：进程进入后台并可能成为终止候选，应释放可重建的后台资源。
 
-Android 14 起不再投递其他旧版 `onTrimMemory` 级别，相关常量在 Android 15 正式弃用。不要为 Android 17 设计依赖 `TRIM_MEMORY_RUNNING_LOW` 等旧回调的核心策略。[已验证: AOSP android-17.0.0_r1 frameworks/base/core/java/android/content/ComponentCallbacks2.java; 来源: Android Developers ComponentCallbacks2 API reference]
+Android 14 起不再投递其他旧版 `onTrimMemory` 级别，相关常量在 Android 15 正式弃用。所以核心策略里要避开对 `TRIM_MEMORY_RUNNING_LOW` 等旧回调的依赖。[已验证: AOSP android-17.0.0_r1 frameworks/base/core/java/android/content/ComponentCallbacks2.java; 来源: Android Developers ComponentCallbacks2 API reference]
 
-释放缓存可以降低未来压力和 LMK 风险；只是这类回调既非内核直接回收的同步通知，也不能保证在每次压力出现前到达。
+释放缓存可以降低未来压力和 LMK 风险。只是这类回调既非内核直接回收的同步通知，每次压力出现前也未必会到。
 
 ### 10.3 无效或高风险做法
 
@@ -621,7 +635,7 @@ Android 14 起不再投递其他旧版 `onTrimMemory` 级别，相关常量在 A
 
 16 KiB 基础页会改变 order 对应的字节数，也会改变页表、TLB、内部碎片和一次缺页覆盖的数据量。对同一字节数，高阶 order 可能下降；单页内部浪费和一次回收或迁移的数据量也可能增加。
 
-这两组效应方向不同，“16 KiB 一定更少碎片”“一定更容易规整”这类预设都立不住。验证时至少要保持工作负载可比，并记录：
+这两组效应方向不同，“16 KiB 一定更少碎片”“一定更容易规整”这类预设都立不住。我们验证时至少要让工作负载可比，并记录：
 
 - 页大小和内核源码标签；
 - 目标分配的 order、GFP、内存区域；
@@ -632,11 +646,11 @@ Android 14 起不再投递其他旧版 `onTrimMemory` 级别，相关常量在 A
 
 16 KiB 设备上的原生 `mmap()` 和 ELF 对齐兼容属于另一个问题，应结合 4.5 阅读。
 
-### 11.1 mTHP 要按实际字节大小分析
+### 11.1 mTHP 的实际字节大小
 
 多尺寸透明大页（multi-size THP，mTHP）允许匿名内存使用大于基础页、又小于传统 PMD 尺寸 THP 的 2 的幂倍页面。它仍由页表项（PTE）映射，可以减少部分缺页和 TLB 压力，也会引入更高阶的物理页需求。
 
-Android 17 通用内核的 arm64 GKI 配置（`arch/arm64/configs/gki_defconfig`）启用了 `CONFIG_TRANSPARENT_HUGEPAGE=y` 与 `CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y`；具体产品是否启用所有 mTHP 尺寸，要看设备本身。设备会按实际字节数暴露 `hugepages-*kB` 目录；4 KiB 基础页上的 order-2 是 16 KiB，16 KiB 基础页上则是 64 KiB。报告应同时记录基础页、实际大页尺寸、分配与回退计数和规整事件，只写 order 是不够的。
+通用内核的 arm64 GKI 配置（`arch/arm64/configs/gki_defconfig`）启用了 `CONFIG_TRANSPARENT_HUGEPAGE=y` 与 `CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y`；具体产品是否启用所有 mTHP 尺寸，要看设备本身。设备会按实际字节数暴露 `hugepages-*kB` 目录；4 KiB 基础页上的 order-2 是 16 KiB，16 KiB 基础页上则是 64 KiB。所以报告里要同时写基础页、实际大页尺寸、分配与回退计数和规整事件，只写 order 还不够。
 
 ## 12. 低内存设备与厂商差异
 
@@ -650,7 +664,7 @@ Android 17 通用内核的 arm64 GKI 配置（`arch/arm64/configs/gki_defconfig`
 6. `lmkd` 按内存水位、交换空间、缓存抖动、`oom_score_adj` 等条件终止进程；
 7. 用户随后重新打开被终止的后台应用，发生冷启动和页面换入。
 
-这是一种可能序列，设备也可能在任意一步恢复，所以每一步都要有对应证据再确认。
+这是一种可能序列，设备也可能在任意一步恢复，所以每一步都要有对应的记录再确认。
 
 跨设备对比至少记录：
 
@@ -691,15 +705,17 @@ Android 17 通用内核的 arm64 GKI 配置（`arch/arm64/configs/gki_defconfig`
 
 ## 14. 复核清单
 
+得出结论之前，可以用下面这份清单自查：
+
 - [ ] 已区分 Linux 物理页规整和 Android 缓存应用页面回收。
 - [ ] 已确认分配 order、GFP、内存区域和执行线程。
-- [ ] 已按 Android 17 慢路径顺序解释初次规整、页面回收和再次规整。
+- [ ] 已按慢路径顺序解释初次规整、页面回收和再次规整。
 - [ ] 没有用线程 `D` 状态单独证明直接回收。
 - [ ] PSI 只用于确认内存停顿，没有越界解释成队列或碎片指标。
 - [ ] `lmkd` 终止原因与 `oom_score_adj` 来自同一事件。
 - [ ] `/proc/vmstat` 使用区间增量。
 - [ ] `buddyinfo` 与 `pagetypeinfo` 按目标内存区域、order 和迁移类型解读。
-- [ ] 已记录 Android 17 `mmd` 与 ZRAM 后处理是否启用。
+- [ ] 已记录 `mmd` 与 ZRAM 后处理是否启用。
 - [ ] 应用修复聚焦峰值和生命周期，没有尝试修改系统 sysctl。
 
 ## 15. 小结
