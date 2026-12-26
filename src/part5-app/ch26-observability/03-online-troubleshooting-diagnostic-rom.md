@@ -2,13 +2,13 @@
 title: 线上排障、诊断通道与非 Play ROM 适配
 chapter: '26.3'
 section: '26.3'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37); ProfilingManager details include Android 16 minor API version 36.1
 last_verified: '2026-12-26'
 last_source_verified_at: '2026-12-26'
 last_verified_against: >-
-  2026-12-26 targeted check of profiling types, capture timing and native library ABI matching against AOSP android-17.0.0_r1 ProfilingManager, Configs, ART perfetto_hprof, Build and NativeLibraryHelper, Android Developers profiling and Build references and the NDK ABI guide.
-  Targeted source review of AOSP android-17.0.0_r1 ProfilingTrigger, ProfilingManager, Configs, ART perfetto_hprof, ApplicationExitInfo, StatsManagerService and statsd main; Android Developers profiling capture/analysis/API docs, JobScheduler, InstallSourceInfo, logging security, Google Play vitals/staged rollout and Firebase Remote Config docs checked 2026-11-22; heap-graph format, profiling availability, trigger preconditions and pre-API34 exit-reason semantics corrected; source review only, prior host-stub checks not repeated, no Android device test
+  2026-12-26: AOSP android-17.0.0_r1 ProfilingManager, ProfilingService, RateLimiter, ProfilingTrigger, ProfilingResult, Configs, ART perfetto_hprof, StatsManagerService, statsd, LogcatManagerService, ActivityManager, ApplicationExitInfo, UsageStatsManager, PackageManager, JobScheduler, PerformanceHintManager, Build and NativeLibraryHelper;
+  Android Developers API references and guides, NDK ABI, Play vitals and staged rollout, Firebase Remote Config and Crashlytics. Both Kotlin examples compiled together against public API 30, 31 and 37 stubs. No device, OEM ROM or live rollout test.
 last_idle_audit_at: '2026-11-22T18:37:14+08:00'
 confidence: medium
 sources:
@@ -89,9 +89,9 @@ sources:
 - type: android-source
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java
 - type: android-doc
-  path: https://developer.android.com/reference/android/os/ProfilingManager
+  path: https://developer.android.com/reference/android/os/ProfilingResult
 - type: android-doc
-  path: https://developer.android.com/reference/android/os/ProfilingTrigger
+  path: https://developer.android.com/guide/topics/manifest/profileable-element
 - type: android-doc
   path: https://developer.android.com/topic/performance/tracing/profiling-manager/querying-profiles
 - type: android-doc
@@ -111,7 +111,7 @@ sources:
 - type: android-doc
   path: https://developer.android.com/reference/android/app/job/JobScheduler
 - type: android-doc
-  path: https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture
+  path: https://developer.android.com/reference/android/app/job/JobParameters
 - type: android-doc
   path: https://developer.android.com/topic/performance/tracing/profile-types-overview
 - type: android-doc
@@ -122,6 +122,36 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Build.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/content/NativeLibraryHelper.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/RateLimiter.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/logcat/LogcatManagerService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java
+- type: android-doc
+  path: https://developer.android.com/reference/android/content/pm/PackageManager
+- type: android-doc
+  path: https://developer.android.com/reference/android/os/Trace
+- type: android-doc
+  path: https://developer.android.com/reference/android/os/FileObserver
+- type: android-doc
+  path: https://developer.android.com/reference/android/os/Build.VERSION_CODES_FULL
+- type: android-doc
+  path: https://developer.android.com/studio/publish/versioning
+- type: android-doc
+  path: https://developer.android.com/about/versions/15/behavior-changes-all
+- type: android-doc
+  path: https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start
+- type: android-doc
+  path: https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/manage-work
+- type: android-doc
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/will-my-profile-always-be-collected
+- type: android-doc
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/upload-worker
+- type: official
+  path: https://firebase.google.com/docs/remote-config/android/get-started
 tags:
   - troubleshooting
   - remote-logging
@@ -145,7 +175,7 @@ related_chapters:
 - '26.5'
 - '26.13'
 last_draft_polish_at: '2026-08-15T19:23:49+08:00'
-last_review_finalize_at: '2026-08-15T19:23:49+08:00'
+last_review_finalize_at: '2026-12-26T14:29:21+08:00'
 last_rework_at: '2026-12-26T13:39:57+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
@@ -156,7 +186,7 @@ consolidated_from:
 
 # 线上排障、诊断通道与非 Play ROM（系统固件）适配
 
-线上排障时，我们先用指标和版本把影响面缩小，再通过受控日志、Trace（追踪记录）或诊断命令拿到更多现场记录。非 Play 安装的问题未必进入 Play 质量报表；ROM 是否提供某项公共 API、系统服务或厂商报表，要按设备版本和实际能力逐项确认。所以我们提前设计好记录回传与分发路径，渠道名称只用于分组，平台 API 是否缺失以设备上的实际能力为准。
+线上排障时，我们先按指标和版本圈定影响范围，再用受控日志、Trace（追踪记录）或诊断命令补齐现场记录。同一份 APK 从不同市场安装，Android vitals 统计不到非 Play 安装出现的问题。我们得提前准备自己的回传通道。至于设备上能调用哪些 API、能拿到哪些系统或厂商记录，要看系统版本和实际能力，单凭渠道名判断不了。
 
 > 源码基线：AOSP `android-17.0.0_r1`，平台能力上界为 Android 17 / API 37；相关结论不依赖内核专有实现，因此不附加内核版本标签（kernel tag）；设备可能使用其他内核分支。
 
@@ -233,17 +263,19 @@ Android 15 新增的 `ProfilingManager` 给普通 App 开了一条受系统约�
 | Android 12-14 / API 31-34 | 延续退出历史；API 31 起原生崩溃（Native crash）可返回 Protocol Buffers 格式的 tombstone（崩溃转储） | 按 `reason`（退出原因）区分 ANR trace 与 Native tombstone |
 | Android 15 / API 35 | `ProfilingManager.requestProfiling()` | 请求可能延迟、失败或被限流；持续采集类型应提前开始，并用 `CancellationSignal` 取消信号停止 |
 | Android 16 / API 36 | `ProfilingTrigger`、`addProfilingTriggers()` | 系统触发结果只投递给全局监听器（listener），不保证每次触发都有文件 |
-| Android 16次要版本36.1 | `requestRunningSystemTrace()`、`addAllProfilingTriggers()` | 先注册对应触发器；后台trace快照还依赖系统当时正在录制 |
-| Android 17 / API 37 | OOM、冷启动、异常行为、兼容性等新增触发类型 | 各常量有不同采集产物；OOM为Java heap dump，不一律依赖后台trace快照 |
+| Android 16 次要版本 36.1 | `requestRunningSystemTrace()`、`addAllProfilingTriggers()` | 请求快照前要注册对应触发器，系统当时也得有正在录制的后台 trace |
+| Android 17 / API 37 | OOM、冷启动、异常行为、兼容性等新增触发类型 | OOM 触发 Java heap dump，冷启动另起采集，两者都不依赖后台 trace 快照 |
 
-Android 15 的 `requestProfiling()` 支持 system trace（系统追踪）、Java heap dump（Java 堆转储）、heap profile（堆分配剖析）和 stack sampling（调用栈采样）四种类型。请求必须配好接收结果的监听器和执行回调的 executor；系统会同时按应用和全局预算限流，成功、失败还是被限流，要看回调里的 `ProfilingResult`。结果文件交付到应用数据目录后，容量、保留期和上传策略仍由应用自己执行。
+Android 15 的 `requestProfiling()` 支持 system trace（系统追踪）、Java heap dump（Java 堆转储）、heap profile（堆分配剖析）和 stack sampling（调用栈采样）。先确认调用有没有抛异常，再看回调里的 `ProfilingResult`。系统按应用和整台设备分别限流，没收到回调时不能直接判定为限流。
 
-Android 16 的 `ProfilingTrigger` 支持注册 ANR、`APP_FULLY_DRAWN` 等事件；Android 16次要版本36.1 增加了 `requestRunningSystemTrace()` 和 `TRIGGER_TYPE_APP_REQUEST_RUNNING_TRACE`。这个 API 请求的是系统正在后台采集的 trace 快照，系统不会为调用方临时启动不受约束的全局 Trace。到了 Android 17 / API 37，触发类型又多了一批：OOM（内存不足）、冷启动、异常行为、兼容性问题，以及因过量占用 CPU 被终止；不同类型返回 system trace、stack sample、heap dump 或与异常类型对应的产物。客户端按成员的引入版本检查运行时能力：主 API 看 `SDK_INT`，36.1 成员应先确认 API≥36，再用 `SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1` 判断。能力探测看的是上面的版本字段，`targetSdk` 不在其中；次要版本规则见[完整版本常量](https://developer.android.com/reference/android/os/Build.VERSION_CODES_FULL)与[版本判断说明](https://developer.android.com/studio/publish/versioning)。详细 API 用法见 26.6 节。
+同样是查冷启动，API 36 的 `TRIGGER_TYPE_APP_FULLY_DRAWN` 在应用调用 `Activity.reportFullyDrawn()` 后截取正在录制的后台 trace，没在录就拿不到快照。API 37 的 `TRIGGER_TYPE_COLD_START` 则尽早开始新采集。要查启动初期的等待，先弄清手里的记录是怎么来的。
+
+客户端按成员的引入版本判断能否调用。主版本看 `Build.VERSION.SDK_INT`；调用 36.1 的成员时先确认 `SDK_INT >= 36`，再检查 `Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1`。`targetSdk` 不能代替设备版本。次要版本规则见[完整版本常量](https://developer.android.com/reference/android/os/Build.VERSION_CODES_FULL)与[版本判断说明](https://developer.android.com/studio/publish/versioning)。详细 API 用法见 26.6 节。
 
 
 生产环境方案仍要把能力分成三个等级：
 
-- **常驻轻量标记**：在启动、页面切换、列表刷新、图片加载、数据库迁移和网络请求等位置写入 `Trace.beginSection()` / `Trace.endSection()` 或 AndroidX Tracing section，并用独立指标记录耗时。section 只有在 Trace 被采集时才会出现，常驻指标仍要单独记。
+- **常驻轻量标记**：在启动、页面切换、列表刷新、图片加载、数据库迁移和网络请求等位置加追踪区段。`Trace.beginSection()` 和 `Trace.endSection()` 必须在同一线程上成对调用，嵌套时先结束内层。区段只有在采集相应 Trace 时才可见，日常耗时指标仍要单独记。在 Android 10、11 上用本地工具观察发布版的 `Trace` 标记，还要检查 `<profileable android:shell="true" />`。
 - **触发式 App 内记录**：对少量目标用户打开函数耗时、主线程卡顿、请求耗时、I/O 摘要、锁等待摘要。只保留聚合结果和短窗口明细，避免把每次方法调用都上报。
 - **人工协助系统 Trace**：当问题影响面大、复现路径清楚、用户或测试设备可配合时，再引导抓取 bug report 或 Perfetto Trace。文件要带采集时间、场景说明、App 版本和会话 ID。
 
@@ -309,15 +341,15 @@ Firebase Remote Config rollout 支持编辑或回滚灰度配置；客户端只�
 
 ### 平台与 OEM 补充：StatsD 的权限边界
 
-StatsD 是 Android 平台的统计框架，服务对象是 Android 系统、设备厂商（OEM）和具备相应权限的系统组件，为他们提供长期聚合数据，普通第三方 App 则在服务对象之外。它的调用路径是：`StatsManagerService` 通过 Binder 与本地 `statsd` 守护进程通信，`StatsCompanionService` 负责部分系统协作；这条配置/报告控制链走的是 Binder，图上我们就按 Binder 链路画。事件写入另有 `StatsLog` 等入口及 native 实现，某条路径是否经过 JNI，要按那条路径单独看。
+Android 系统、设备厂商（OEM）和有相应权限的系统组件可以用 StatsD 做长期统计。配置和读取报告时，`StatsManagerService` 通过 Binder 与本地 `statsd` 守护进程通信，`StatsCompanionService` 负责部分系统协作。事件写入另有 `StatsLog` 等入口及 native 实现，是否经过 JNI 要看具体写入路径。
 
 权限决定了适用对象：
 
 | 操作 | Android 17 平台权限 | 对普通第三方 App 的含义 |
 |---|---|---|
-| 注册 pull atom callback | `REGISTER_STATS_PULL_ATOM`，`signature|privileged` | pull atom 是由 statsd 按需拉取的结构化统计事件；该权限不能通过运行时申请获得 |
-| 读取受限指标 | `READ_RESTRICTED_STATS`，`internal|privileged` | 不属于公开应用能力 |
-| 配置或读取 statsd 数据 | 服务端检查 `DUMP`、`PACKAGE_USAGE_STATS` 与 usage-stats AppOp | AppOp 是系统对具体操作的授权检查；`DUMP` 明确不供第三方应用使用 |
+| 注册 pull atom callback | `REGISTER_STATS_PULL_ATOM`，`signature\|privileged` | pull atom 是由 statsd 按需拉取的结构化统计事件；该权限不能通过运行时申请获得 |
+| 读取受限指标 | `READ_RESTRICTED_STATS`，`internal\|privileged` | 不属于公开应用能力 |
+| 跨进程配置或读取一般统计数据 | 检查 `DUMP` 和 `PACKAGE_USAGE_STATS`；传入非空包名时还检查 usage-stats AppOp | AppOp 是系统对具体操作的授权检查；仅打开使用情况访问权限并不能获得 `DUMP` |
 
 `signature|privileged` 由 signature 基础类型和 privileged 标志组成，具体授予取决于应用签名、安装位置与适用的许可清单；`internal|privileged` 还带有平台内部使用约束。这两种权限普通 App 在运行时弹窗里申请不到。
 
@@ -334,7 +366,7 @@ StatsD 是 Android 平台的统计框架，服务对象是 Android 系统、设�
 
 排查平台侧 StatsD 时，可以据此区分三类状态：
 
-- 注册调用已返回、守护进程当时不可用：检查 `statsdReady()` 之后系统有没有完成重新注册；重新注册由服务端自己收尾，调用方等它完成就好。
+- 注册调用已返回、守护进程当时不可用：先查 `statsdReady()` 后有没有 `StatsManager failed to (re-)register data with statsd` 日志。`sayHiToStatsd()` 依次恢复各类注册，中途遇到 `RemoteException` 会跳过余下的步骤。再核对目标 atom 的拉取回调有没有实际执行。
 - 读取或配置调用失败：记录具体 API、config key、调用者 UID（Linux 用户标识）、权限 / AppOp 结果和连接超时，重试必须沿用同一配置键，并设置次数或时长上限。
 - 指标时间线有空洞：Java 缓存还在只说明缓存本身在，停机期间的 atom 有没有保存，要同时核对 statsd 生命周期、配置生效时间和 atom 数据源。
 
@@ -359,7 +391,7 @@ StatsD 是 Android 平台的统计框架，服务对象是 Android 系统、设�
 | 诊断命令 | 配置、网络、缓存和文件元数据是否符合预期 | 中 | 工单、线上告警、受控设备排查 | 越权、重放、重复执行、误操作 |
 | 动态采集规则 | 现有字段不足时，临时提高既有观察点的详细度 | 中到高 | 限定版本、设备和时间窗 | 性能回退、范围扩散、配置未及时失效 |
 
-先看读取权限：全设备 `logcat` 的访问被 Android 的 [logging 说明](https://source.android.com/docs/core/tests/debug/understanding-logging)明确限定给 OEM App，并受 `READ_LOGS`、前后台状态等条件约束，所以普通第三方 App 能读的是自己的日志，这方面的规则不受影响。
+普通第三方 App 可以读取自身日志，不能把全设备 `logcat` 当作线上数据源。`READ_LOGS` 不供第三方应用使用。即便持有该权限，按 Android 17 的[设备日志访问规则](https://source.android.com/docs/core/tests/debug/understanding-logging)，新的访问请求也要看进程状态：处于 `PROCESS_STATE_TOP` 时系统可提示用户确认，后台请求默认拒绝，系统 UID、插桩测试等情形另有规则。不能凭应用是否由 OEM 提供来判断它能读哪些日志。
 
 Android 安全文档仍建议生产环境使用应用内部、可治理的日志设施，并避免把敏感数据写进 `logcat`，参见[日志信息泄露风险](https://developer.android.com/privacy-and-security/risks/log-info-disclosure)。
 
@@ -386,13 +418,13 @@ Android 安全文档仍建议生产环境使用应用内部、可治理的日志
 
 采样层决定采集对象、事件范围和有效时长。
 
-- **稳定分桶**：同一匿名标识在策略有效期内始终落入相同样本组，避免一条时间线内反复进入和退出样本。哈希输入、盐值（与标识组合以降低反推风险）或密钥版本、分桶算法、配置版本和命中概率都要随事件保存。
+- **稳定分桶**：在同一策略和标识有效期内，让同一个匿名标识落入同一组，避免把一次会话切成几段。事件里记分桶结果、纳入概率和规则版本。输入字段的定义、分桶算法、盐值或密钥的版本由受控配置管理，别把原始标识、盐值或密钥写进日志。
 - **避免长期跟踪**：未登录标识设置轮换周期和用途范围。跨设备、跨账号或跨产品关联需要另行评估，这一步已经超出"稳定采样"的范围。
 - **事件分级**：Crash、ANR、数据一致性故障等可获得更高持久化和上传优先级；具体业务事件的等级由影响与隐私风险共同决定，名称只是参考。
 - **临时窗口**：指定设备或用户的诊断策略包含生效时间、失效时间、最大记录数、最大文件量、网络预算、命令 ID 和审批 ID。过期后端侧自行恢复默认配置。
 - **未知状态显式化**：配置尚未拉取、匿名标识不可用或策略版本认不出来时，记录 `unknown` 或使用保守默认值，让未知和未命中在数据里分开。
 
-逐事件独立随机采样容易切断事件连续性。若业务必须采用这种方式，事件要携带纳入概率，分析端再做加权，并把缺失片段视为采样结果：一条缺失只代表采样没命中，业务当时有没有发生，要和它分开看。
+逐事件独立随机采样容易切断时间线。必须这样采样时，随事件记录纳入概率，供分析端加权。比如服务端只收到「开始下载」，没收到「下载完成」，可能是下载没完成，也可能是完成事件没采中、没写入或没传到。先对照端侧的采样、写入和上传计数；计数也没传回来时，原因就记为未知。
 
 #### 存储层：用记录边界处理崩溃恢复
 
@@ -432,7 +464,7 @@ Android 不保证某个应用进程长期存活，所以各进程可以写自己
 
 - 每个进程只修改自身正在写入的文件。切片完成后，在同一文件系统内 rename 到待上传目录。
 - 同一文件系统内成功rename提供名称切换原子性；记录长度、序号和校验值用于恢复完整边界，它们说明的是记录是否完整，持久化要另行保证。需要抗掉电时另行设计文件同步及所需的目录同步/提交顺序，并验证具体文件系统；同步失败必须留在失败状态。
-- `FileObserver` 是 Android 的文件与目录变更通知 API，这里只把它作为唤醒提示。观察者未运行、进程死亡或监听范围不完整时都可能丢事件，目录监听也只覆盖登记的那一层目录，子目录需要另行覆盖。进程启动、后台任务运行和上传完成后均要全量重扫索引目录。
+- [`FileObserver`](https://developer.android.com/reference/android/os/FileObserver) 的通知只用来唤醒扫描。API 29 起用接收 `File` 的构造方法替代已弃用的字符串路径构造方法。监听期间要持有观察者的强引用，对象被回收就收不到通知了。要跟踪子目录内部的变化，需另行监听。进程启动、后台任务运行和上传完成后都重扫索引目录，补上漏掉的事件。
 - 上传执行者使用跨进程文件锁或带过期时间的租约。持有者退出后其他进程可以接管；即便出现双执行者，服务端幂等键也应避免产生两份业务结果。
 - WorkManager 的 unique work 会按唯一名称和既定冲突策略处理重复入队，可限制同一调度数据库里的重复工作，但它不是任意多进程代码的锁。多进程初始化方式、实际运行进程和数据库访问策略必须在目标 App 中验证。
 
@@ -488,16 +520,16 @@ Android 15 / API 35 引入 `ProfilingManager`，本节按[`ProfilingManager` 源
 
 官方当前建议多数场景优先使用 AndroidX 高层封装来构造请求，以减少参数组合错误。无论使用哪层封装，系统配额与 `ProfilingResult` 的结果语义都不变。
 
-版本差异还要细分：API 36 加入系统触发器注册；Android 16次要版本36.1加入`requestRunningSystemTrace()`和`addAllProfilingTriggers()`。App 必须先通过 `addProfilingTriggers()` 或 `addAllProfilingTriggers()` 注册 `TRIGGER_TYPE_APP_REQUEST_RUNNING_TRACE`，该方法才会请求系统当前后台 trace 的快照。
+API 36 起可以注册系统触发器。Android 16 次要版本 36.1 增加了 `requestRunningSystemTrace()` 和 `addAllProfilingTriggers()`。要拿到正在录制的后台 trace 快照，先用 `addProfilingTriggers()` 注册 `TRIGGER_TYPE_APP_REQUEST_RUNNING_TRACE`，或用 `addAllProfilingTriggers()` 注册全部类型，再调用 `requestRunningSystemTrace()`。
 
 我们能否拿到结果，取决于系统当时是否在运行后台 trace、配额是否充足、请求是否被执行；结果只通过全局监听器投递。这项 API 的能力范围就是这一类受约束的剖析；任意启动全设备追踪，留给受控测试设备上的 Perfetto 工具路径。
 
-[官方采集指南](https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture)列出的几条限制，需要原样进入命令协议：
+设计一次性采集命令时，先区分调用当场失败和系统接到请求后返回错误：
 
 - 请求会被系统限流，也可能因为另一项 profiling 正在执行、磁盘空间不足、请求无效或执行失败而没有文件；提交了请求，系统也未必生成结果。
-- 请求需要成对提供 `Executor`（决定回调在哪个执行线程运行）与结果监听器，或者提前注册全局结果监听器。没有可投递的监听器时，请求没有可靠的结果出口。
-- 未提供 `CancellationSignal`（取消信号）且未设置时长时，系统使用默认时长；两者都存在时，先到达的结束条件生效。
-- 发布构建采集 Java heap dump、heap profile 和 stack sampling，要求应用允许系统 profiling。该能力默认开启；Manifest 显式设置 `<profileable android:enabled="false" />` 会关闭这条采集路径。版本与配额检查通过，也只是前置条件，这项可用性检查要单独做。
+- `Executor` 安排回调在哪个线程执行，监听器接收 `ProfilingResult`。可以在 `requestProfiling()` 里成对传入这两个参数，也可以提前用 `registerForAllProfilingResults()` 注册全局监听器和对应的 `Executor`。如果这次没传齐，而且当前 `ProfilingManager` 没有注册任何监听器，调用会同步抛出 `IllegalArgumentException`。这时不用等回调。两处都注册时，同一结果可能投递两次，上传前要去重。
+- 请求参数里有系统不认识的键，会收到 `ERROR_FAILED_INVALID_REQUEST`；支持的参数值越界时，系统会就近调整到允许范围。按[采集指南](https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture)，对持续采集可用 `CancellationSignal` 提早停止并保留已有记录。取消和超时哪个先到就按哪个结束；没设时长时仍有系统默认超时。Java heap dump 则要在本地核对实际快照时机。
+- 发布版采集 Java heap dump、heap profile 和 stack sampling，先查合并后的 Manifest。[`<profileable>`](https://developer.android.com/guide/topics/manifest/profileable-element) 的 `android:enabled` 从 API 30 起可用，默认开启，设为 `false` 会禁用 profiling。`android:shell` 控制本地调试工具的访问，不是线上采集的开关。
 - 公开 API 只暴露 Perfetto 配置的一部分。需要任意 Perfetto 配置、设备范围系统追踪或调试构建能力时，应使用受控测试设备上的 Perfetto 工具路径。
 
 [`ProfilingResult`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingResult.java)定义了以下结果码：
@@ -506,7 +538,7 @@ Android 15 / API 35 引入 `ProfilingManager`，本节按[`ProfilingManager` 源
 |---|---|
 | `ERROR_NONE` | 系统生成了可用结果 |
 | `ERROR_FAILED_RATE_LIMIT_SYSTEM` | 系统级配额限制 |
-| `ERROR_FAILED_RATE_LIMIT_PROCESS` | 请求进程配额限制 |
+| `ERROR_FAILED_RATE_LIMIT_PROCESS` | 应用侧配额限制；Android 17 的服务按调用方 UID 计算用量，同一 UID 下换进程不会获得独立配额 |
 | `ERROR_FAILED_PROFILING_IN_PROGRESS` | 已有 profiling 正在进行 |
 | `ERROR_FAILED_EXECUTING` | 采集执行失败 |
 | `ERROR_FAILED_POST_PROCESSING` | 结果后处理失败 |
@@ -514,13 +546,17 @@ Android 15 / API 35 引入 `ProfilingManager`，本节按[`ProfilingManager` 源
 | `ERROR_FAILED_INVALID_REQUEST` | 请求参数无效 |
 | `ERROR_UNKNOWN` | 未归入上述类型的失败 |
 
-只有 `error_code == ERROR_NONE` 时才使用 `getResultFilePath()`；错误结果的路径可为空。文件位于请求 App 的数据目录，App 负责读取、上传、保留和删除，路径只用回调给出的那一个。
+只有 `getErrorCode()` 返回 `ERROR_NONE` 时才取 `getResultFilePath()`，其他结果的路径为 `null`。文件在应用数据目录里，上传任务执行时先检查文件还在不在，服务端确认接收后及时删除。较新的 Profiling 模块会在投递新结果时清理旧文件；如果停止接收回调，清理也可能不再运行。应用仍要自己执行容量和保留期限制，详见[结果上传与清理](https://developer.android.com/topic/performance/tracing/profiling-manager/upload-worker)。
 
 系统 trace 会按平台规则脱敏，其他进程的 CPU 活动只合并显示在 `OtherProcesses` 中，以隐藏进程身份和具体行为；脱敏之后的文件仍要按敏感材料保管。`ProfilingManager` 的 Java heap dump 输出为 `.perfetto-java-heap-dump`，保存类、对象大小、GC roots（垃圾回收根对象）、引用链与少量框架尺寸元数据，不包含普通对象的原始字段值、字符串正文或原始数组载荷。类名与引用结构仍需访问控制和保留期限。通过 `Debug.dumpHprofData()` 等路径取得的 `.hprof` 则可能包含完整对象数据，应按最高敏感级别保管；两种格式的读取能力与隐私风险要分别评估。
 
-[全局结果监听器说明](https://developer.android.com/reference/android/os/ProfilingManager)还规定了回调失败后的行为：例如 App 在采集期间退出时，系统可在 App 重新注册全局监听器后尝试重投递。端侧必须尽早注册该监听器，同时接受结果因配额、进程生命周期或文件问题而缺失的可能性。
+**触发器和监听器的寿命不同。** 按[触发器生命周期说明](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture#trigger-lifecycle)，已登记的触发器可以跨进程重启和设备重启保留，监听器却随进程退出而消失。应用启动完成后，给全局监听器配一个后台 `Executor` 并重新注册。上次回调失败时，系统[可能尝试重新投递](https://developer.android.com/reference/android/os/ProfilingManager)，不能据此保证补齐所有记录。
 
-需要历史 system trace 的触发类型，依赖系统当时有抽样后台 trace 及可用配额；这个前提限于这一类触发器，例如 API 37 的 `TRIGGER_TYPE_OOM` 请求的就是 Java heap dump。按[各触发器契约](https://developer.android.com/reference/android/os/ProfilingTrigger)解释产物；结果依赖全局监听器，并区分“触发已登记”“系统产生结果”“结果已上传”。进程不在时的重投递也只是平台尝试。
+灰度结束后，即使下次启动时不再注册，旧触发器仍可能触发采集。只登记了指定类型，就用 `removeProfilingTriggersByType()` 撤销。注册和撤销前都要去重并剔除无效类型，否则整次请求都可能被忽略。
+
+如果曾用 `addAllProfilingTriggers()`，只移除单项还可能匹配「全部类型」。Android 17 的 [`ProfilingService.getTriggerDataObject()`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java) 会先查具体类型，查不到再查全量注册。要从全量改为部分采集，先确认哪些诊断任务还在用，统一调用 `clearProfilingTriggers()`，再按当前授权重新登记。服务不可用时，撤销调用可能直接返回。下次有运行机会时要重新核对策略，已排队的结果在上传前也要重新检查授权。
+
+排障时分开记「触发器已登记」「系统已产生结果」「文件已上传」。API 36 起，收到结果后可用 `ProfilingResult.getTriggerType()` 对照[各触发器的契约](https://developer.android.com/reference/android/os/ProfilingTrigger)。ANR 等触发器依赖后台 trace 和可用配额，不能把这个前提套到 OOM 上。
 
 Android 17 的几类触发器还有各自的限制：
 
@@ -528,7 +564,7 @@ Android 17 的几类触发器还有各自的限制：
 - `TRIGGER_TYPE_ANOMALY` 若被同一 UID 下的多个包注册，系统对部分异常可能不提供产物。排查缺失结果时，要核对同 UID 的注册情况，并保留 `ProfilingResult.getTag()` 给出的异常类型信息。
 - `TRIGGER_TYPE_COLD_START` 会新启动 system trace 与 stack sampling，采集到应用调用 `Activity.reportFullyDrawn()`，未调用时默认在 5 秒后停止。缓冲区满后丢弃新事件，采集开始仍可能延迟，冷启动最早阶段在结果里是否完整，要以实际采集到的内容为准。
 
-命令回执保存请求参数、平台版本、结果码、错误消息、结果文件 ID 和上传状态。`rate_limited` 这类根据结果码归纳出的字段只是派生值，原始 `error_code` 要一并保存；请求时长或缓冲设置也应标为 `requested_*`，表示这是请求值，除非系统 API 明确返回实际采用值。
+命令回执保存经过筛选的请求参数、平台版本、结果码、脱敏后的错误摘要、结果文件 ID 和上传状态。`tag` 可能进入文件名，不要填账号或请求内容。`rate_limited` 是派生值，原始 `error_code` 要一并保存。时长和缓冲设置记为 `requested_*`，除非系统 API 明确返回实际采用值。
 
 Perfetto 解释线程、调度、Binder、锁、I/O、渲染与 CPU 时间，App 日志解释业务状态、配置和用户操作。两类文件通过 `command_id`、`trace_session_id`、请求 ID 和单调时间窗关联，且各自保持独立的权限与保留期。
 
@@ -563,7 +599,7 @@ JDWP（Java Debug Wire Protocol，用于调试器与虚拟机通信）、远程�
 | 指标 | 定义与边界 | 诊断价值 |
 |---|---|---|
 | 写入结果 | 成功、缓冲丢弃、编码失败、磁盘满等本地计数 | 定位采集与持久化问题 |
-| 可对账到达率 | 服务端收到数 / 以后成功送达的端侧持久计数 | 估算传输损失；尚未回传的计数保持未知 |
+| 可对账到达率 | 只看已回传端侧计数的批次：服务端去重后收到的事件数 / 同批次端侧持久化的待传事件总数 | 另报对账覆盖范围；未回传计数的批次不计入分子或分母，不能据此推算全部设备的到达率 |
 | 上传延迟 | 文件完成时间到服务端确认时间的分布 | 区分调度等待、网络传输和服务端处理 |
 | 本地积压 | 分优先级的文件数、字节数与最老年龄 | 发现调度、网络、拒收或清理异常 |
 | 丢弃原因 | 缓冲溢出、空间预算、TTL（存活期限，过期后清理）、隐私拦截、格式拒收等 | 判断缺失发生的阶段 |
@@ -666,15 +702,17 @@ APM 是 Application Performance Monitoring 的缩写，指持续采集应用性�
 
 表里的构建字段和采集字段需要再解释一下。构建 ID 与证书、APK 摘要用来回答“事件对应哪份产物”。摘要是原数据经过散列函数得到的固定长度值，可用于一致性比较，散列只是摘要，隐私风险仍要另行处理。
 
-fingerprint 是系统构建指纹，通常包含产品、版本和构建标识，属于高基数字段——可能出现大量不同取值。原样 fingerprint 或仅做散列都可能形成很小的设备群组，所以服务端要归一化字段并设置最小样本门槛。
+把 [`Build.FINGERPRINT`](https://developer.android.com/reference/android/os/Build#FINGERPRINT) 当作不透明的系统构建标识，别拆字符串推断产品或版本，分组时直接用对应的公开字段。即使只保存指纹的散列值，也可能把样本切成很小的群组，服务端仍要设最小样本门槛。
 
 collector 则是执行采集的客户端模块；把它的版本、丢弃计数和队列年龄记下来，我们才能区分业务指标的变化与采集器自身的回归。
 
 ANR 是 Application Not Responding（应用无响应），表示主线程等关键响应路径在系统规定时间内没有完成。Native 崩溃指 C/C++ 等本地代码触发的进程故障。
 
-[`PackageManager.getInstallSourceInfo()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/pm/PackageManager.java) 从 API 30 开始提供安装来源信息。逐字段语义见 [`InstallSourceInfo`](https://developer.android.com/reference/android/content/pm/InstallSourceInfo)。
+API 30 起，`getInstallerPackageName()` 已弃用，改用 [`PackageManager.getInstallSourceInfo()`](https://developer.android.com/reference/android/content/pm/PackageManager#getInstallSourceInfo(java.lang.String))。查不到目标包时可能抛出 `NameNotFoundException`。查询成功后，[`InstallSourceInfo`](https://developer.android.com/reference/android/content/pm/InstallSourceInfo) 里的字段仍可能为空。
 
-`installingPackageName` 是当前登记的安装器名称，可以被更改；`initiatingPackageName` 指请求安装或更新的包，来源不可用或该包已经卸载时可能为空。`originatingPackageName` 由发起安装的一方提供且未经框架验证，调用方缺少 `INSTALL_PACKAGES` 权限时拿不到。
+- `installingPackageName` 是当前登记的安装器名称，可以更改。通过 adb 安装时，这个字段可能为空。
+- `initiatingPackageName` 指请求安装或更新的包，不随登记的安装器改名而改变。发起方已卸载时，只有非即时应用查询自身安装信息，才可能拿到发起方信息。
+- `originatingPackageName` 由发起方提供，框架不验证。调用方没有 `INSTALL_PACKAGES` 权限时，这个字段返回 `null`。
 
 应用还应保留编译或分包阶段写入的明确渠道字段。平台字段与自有渠道不一致时记录差异，并把结果标为待解释，"用户来自哪个市场"这个问题等差异解释清楚再回答。
 
@@ -769,12 +807,12 @@ fun readRuntimeCapabilitySnapshot(context: Context): RuntimeCapabilitySnapshot {
 
 standby bucket（应用待机分组）是系统按近期使用情况给应用划分的活跃程度类别，并据此调整后台资源；热状态则是 `PowerManager` 报告的设备热压力等级。存储这些整数值时还要记录 API 与采集器版本，服务端按对应版本的常量解释；读取失败或值不可用时写"未知"，零留给实际取值。
 
-示例只查询当前包，因此 `getAppStandbyBucket()` 不需要 `PACKAGE_USAGE_STATS`。服务端还需归并 `Build.MANUFACTURER` 与 `Build.MODEL` 的别名，并按隐私策略限制原始值的保存期限和访问范围。
+示例只查询当前包，因此 `getAppStandbyBucket()` 不需要 `PACKAGE_USAGE_STATS`。注意 `Readout` 只能记录抛到应用这一层的异常。Android 17 的 `UsageStatsManager` 捕获 `RemoteException` 后会返回 `STANDBY_BUCKET_ACTIVE`。所以，即使 `error == null`，也不能仅凭一个 `ACTIVE` 排除待机限制。服务端归并 `Build.MANUFACTURER` 与 `Build.MODEL` 的别名时，还要限制原始值的保存期限和访问范围。
 
 
 [`ActivityManager.isBackgroundRestricted()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityManager.java) 的文档给出了明确语义。返回 `true` 时，系统至少会阻止作业和闹钟执行，并在应用不处于前台时阻止其启动前台服务；这项用户施加的限制在充电时仍然有效。该值只能证明系统报告了限制状态，具体设置页面、策略模块或厂商组件，要另外排查。
 
-[`UsageStatsManager.getAppStandbyBucket()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java) 查询的是调用应用当前所在的待机分组。系统可随时调整分组，越受限的分组通常获得越少后台运行机会。它适合解释采集时刻附近的任务等待，反映的是采集时刻的状态。
+[`UsageStatsManager.getAppStandbyBucket()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/usage/UsageStatsManager.java) 读到的是当前分组。要查任务等待期间分组有没有变过，用 `queryEventsForSelf()` 按墙钟时间查 `STANDBY_BUCKET_CHANGED` 事件，再对照入队和启动时间。不要直接传 `elapsedRealtime()`。API 30 起，[文档](https://developer.android.com/reference/android/app/usage/UsageStatsManager) 提醒用户尚未解锁时查询可能返回 `null`；Android 17 的封装还会把空返回或远程调用异常转成空结果。没查到事件，不能证明分组没变。
 
 `isIgnoringBatteryOptimizations()` 只说明应用当前是否在电池优化豁免名单中。普通应用改善统计完整度，要靠自己的调度与上传设计；诱导用户豁免并不合适，豁免本身也换不来后台常驻承诺。
 
@@ -784,7 +822,7 @@ Android 11 / API 30 引入 `ApplicationExitInfo`。
 
 [`ApplicationExitInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java) 定义了退出原因、状态码、进程重要性、时间戳、PSS、RSS、描述和可选 trace 流。
 
-`getHistoricalProcessExitReasons()` 返回的是系统仍保留的近期记录，更近的退出可能把它覆盖掉。我们要让应用在下次获得运行机会时尽早读取、限量写入本地队列并上传；可选 trace 也可能为空。
+`getHistoricalProcessExitReasons()` 按从新到旧的顺序返回系统仍保留的记录。传入本包名时，如果应用曾通过 `BIND_EXTERNAL_SERVICE` 绑定外部服务，结果还可能包含外部服务进程。先核对进程名和 UID，再归因。`description` 可能为空，格式在设备和版本间也不稳定，只供人阅读，不要用它解析原因码或直接上传原文。
 
 示例重扫系统仍保留的受限历史窗口，先过滤已经落盘或 ACK 的记录，再按调用方的批量上限选取最旧未处理项。它复用上文 `Readout` 和 `observe`，应在受控后台执行器上调用。
 
@@ -870,7 +908,9 @@ fun readUnseenExitRecords(
 
 从 API 31 开始，Native 崩溃还可能提供 protobuf 格式的 tombstone。tombstone 是系统保存的 Native 崩溃诊断记录，protobuf 是 Protocol Buffers 的二进制编码格式。消费方必须同时检查退出原因和 trace 类型：有 trace 只说明带了 trace，本次退出由什么引起，要看原因码。
 
-示例对带版本的字段元组做长度前缀编码，再取 SHA-256；它是本地尽力去重指纹，唯一性靠后面的存储约束兜底，匿名化也要另行处理。`isPersistedOrAcked` 查询已落盘待上传或已确认索引；调用方必须把记录与唯一键原子提交后才视为已持久化，并在 ACK 后变更状态。并发扫描以存储唯一约束兜底，保留重复/冲突计数。历史会淘汰，已被平台覆盖的记录任何重扫策略都找不回来，所以本地除了最大时间戳，还要有按记录键的已处理索引。
+示例按固定顺序写入版本和数值字段，进程名先写字节长度，再写内容，最后取 SHA-256 作为本地去重键。不同退出记录如果这些字段恰好相同，仍可能被合并。存储层的唯一约束只能防止同一个键重复入库，不能证明它对应唯一一次退出，也不能代替匿名化。
+
+应用下次获得运行机会时尽早重扫。`isPersistedOrAcked` 查询已落盘待上传或已确认的键。调用方把记录和键原子提交，收到服务端确认后再更新状态，并保留重复或冲突计数。不要只记最大时间戳。系统历史窗口一旦覆盖旧记录，重扫也找不回来。
 
 PSS 是 proportional set size（比例集大小），会把共享内存页按共享进程数折算后计入；RSS 是 resident set size（常驻集大小），统计当前驻留在物理内存中的页面，共享页会在每个进程的 RSS 中出现。`pss` 与 `rss` 的单位均为 kB，字段保存的是系统最近一次采样值，可能早于退出时刻；系统没有样本时还会返回零。两者适合辅助分组；要把一次退出归因到内存，还需要其他记录支持。
 
@@ -884,7 +924,7 @@ PSS 是 proportional set size（比例集大小），会把共享内存页按共
 - `REASON_CRASH`、`REASON_CRASH_NATIVE`、`REASON_ANR`、`REASON_USER_REQUESTED`、`REASON_PACKAGE_UPDATED` 等是平台给出的分类，可作为直接信号；
 - `REASON_USER_REQUESTED` 覆盖多种用户发起的停止动作，原因码本身区分不了"设置中的强行停止"和"从最近任务移除"等具体入口；Android 14 / API 34 之前，应用更新或组件状态变化也可能使用这个原因码。API 34 起才分别提供 `REASON_PACKAGE_UPDATED` 与 `REASON_PACKAGE_STATE_CHANGE`，因此旧版本记录要归因到用户主动停止，`REASON_USER_REQUESTED` 一个原因码还不够；
 - 部分设备不支持可靠报告 `REASON_LOW_MEMORY`。先查 `ActivityManager.isLowMemoryKillReportSupported()`；不支持时，低内存终止可能只表现为 `REASON_SIGNALED` 与 `SIGKILL`；
-- `REASON_FREEZER` 表示系统 freezer 相关退出。freezer 是让目标进程暂停执行的一种系统机制，该原因码用于命名某个厂商的后台管理功能并不合适；
+- API 33 起，`REASON_FREEZER` 表示进程被系统的应用冻结机制终止。它不能指明某个厂商后台管理功能；
 - `REASON_UNKNOWN` 或一般的 `REASON_SIGNALED` 信息不足，"被安全中心杀死"这类标记要另有依据；
 - subreason 是比公开 reason 更细的原因码，在平台源码中属于隐藏信息，普通应用的依赖面只放在公开 reason 上。
 
@@ -898,7 +938,7 @@ APM 事件中断只说明服务端没有继续收到数据。以下情况都可�
 - 作业尚未获得运行机会，或者约束未满足；
 - 网络不可用、服务器拒绝请求或本地队列已满；
 - 用户关闭后台运行、撤回采集同意或清除应用数据；
-- 用户对应用执行强行停止；在用户再次显式启动前，作业和闹钟不会恢复正常触发；
+- 用户强行停止应用。处于停止状态时，不能指望原有作业或闹钟唤醒应用。按 [Android 15 的停止状态规则](https://developer.android.com/about/versions/15/behavior-changes-all#enhanced-stop-states)，用户直接启动或通过分享面板等入口主动交互，都可能解除这一状态。Android 15 起，进入停止状态还会取消所有 `PendingIntent`，解除后可在收到 `ACTION_BOOT_COMPLETED` 时按需重新注册；
 - 应用被卸载，此后不会再有"下次启动"上传退出记录。
 
 因此，我们在服务端把会话结束、最近一次成功上传时刻、队列年龄和下一次启动时的退出补记放在一起看。若一直没有下次启动，应用进程也就没有机会自行说明原因；周期性心跳同样受进程、调度和网络条件约束，改变不了这一点。
@@ -923,22 +963,24 @@ A 级证据可以按字段原义陈述平台报告的事实，扩写则以公共
 - 系统契约允许的最早运行条件，不写自行计算的"应当启动"时刻；
 - worker 实际开始、结束、重试次数和输出状态；
 - 当时的网络、充电、存储、standby bucket、后台限制与省电状态；
-- WorkManager 或 JobScheduler 暴露的停止原因；
+- WorkManager 或 JobScheduler 提供的停止原因；API 31 起可在 `onStopJob()` 中读取 `JobParameters.getStopReason()`，用于诊断，不要让关键业务决策依赖这组可能扩展的原因码；
 - 前台服务启动请求、异常类型、`onStartCommand()` 和 `onDestroy()` 时刻。
 
 一个任务晚于业务期望启动，可能仍符合 API 契约。只有在同一应用构建、相同约束和受控设备设置下做对照实验，才能判断某个系统版本是否引入了额外差异。固定延迟值只按观测结果记录，某个 ROM 的默认规则以对照实验结论为准。
 
-Android 14 / API 34 起，[`JobScheduler`](https://developer.android.com/reference/android/app/job/JobScheduler) 可以返回任务仍在等待的原因。Android 17 / API 37 的 `getPendingJobReasonStats(jobId)` 进一步按原因汇总等待时长。
+作业迟迟不启动时，拿着 `JobScheduler` 的 `jobId`，趁它还在等待就查[等待原因](https://developer.android.com/reference/android/app/job/JobScheduler)：
 
-多个约束可能同时成立，因此各项时长相加可以超过总等待时间。这些统计不会跨设备重启保存，任务成功完成或取消时会被清空。查询不对应待执行任务的 ID 会抛出 `IllegalArgumentException`。
+- API 34、35：`getPendingJobReason(jobId)` 只返回一个原因，不能据此排除其他限制。
+- API 36 起：优先用 `getPendingJobReasons(jobId)` 看当前有哪些限制。想知道限制何时变化，再看 `getPendingJobReasonsHistory(jobId)`。历史长度有限，记录间隔不固定，设备重启后不保留。
+- API 37：`getPendingJobReasonStats(jobId)` 按原因汇总等待时长。例如网络和充电条件可能同时不满足，直接相加会重复计算这段时间。统计不跨设备重启保留，作业成功完成或取消后也会清空。用不对应待执行作业的 ID 查询这项统计会抛出 `IllegalArgumentException`。
 
-FGS 是 foreground service（前台服务）的常用缩写，指执行用户可感知工作并按平台规则关联通知的服务。应用要按 Android 版本处理服务类型、启动窗口和权限。记录 `ForegroundServiceStartNotAllowedException` 等公共异常，适合发布版本的线上统计。厂商日志仅作为实验室取证，应用要依赖的稳定协议，以平台公开契约为准。
+前台服务（FGS）用于执行用户可感知的工作，并按平台规则关联通知。排查[后台启动限制](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)时，同时记录系统版本、`targetSdk`、服务类型和当时的前后台状态。Android 12 起，目标 API 31 及以上的应用从后台启动前台服务，不满足豁免条件时会抛出 `ForegroundServiceStartNotAllowedException`。Android 14 起，目标 API 34 及以上的应用还要在创建服务时通过权限检查。即使允许后台启动，也可能因为相机、麦克风等「仅在使用期间」权限当时不可用而抛出 `SecurityException`。两种异常分开统计，厂商日志只作为实验室取证的补充。
 
 ### ADPF：能力协商与效果验证
 
 ADPF 是 Android Dynamic Performance Framework，中文可理解为 Android 动态性能框架。它允许应用描述工作负载和性能目标，由系统结合热状态、功耗与硬件能力做调度决策。
 
-[`PerformanceHintManager`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java) 是 ADPF 的公共入口。
+Android 12 / API 31 起，应用可以通过 [`PerformanceHintManager`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PerformanceHintManager.java) 创建性能提示会话。
 
 hint session（性能提示会话）把一组应用线程、目标工作时长和后续实际工作时长关联起来。SoC 是 system-on-chip（片上系统），即集成 CPU、GPU 等部件的主芯片。
 
@@ -964,17 +1006,15 @@ ADPF 是向系统表达负载意图的控制接口，API 返回值只说明能�
 - heap profile 在发生内存分配时抽样并关联调用位置，适合观察分配热点和内存抖动；
 - stack sampling 按固定频率抽取正在 CPU 上运行的调用栈，适合定位 CPU 热点和代码执行路径。
 
-系统 trace、heap profile 与 stack sampling 是持续一段时间的采集，开始请求和实际开始采集之间可能有延迟；Java heap dump 更接近时点快照。请求会受频率限制，也不保证执行。调用 `requestProfiling()` 时必须成对提供 executor 与 listener，或者事先注册成对的全局 executor 与 listener；两处都没有有效组合时，请求会被丢弃且没有回调。
-
-executor 决定在哪个执行环境处理回调，listener 接收 `ProfilingResult`。结果写入请求应用的数据目录，经过脱敏，只包含请求进程的特定信息，其他进程的内容都被排除在外。
+系统 trace、heap profile 和 stack sampling 从发出请求到实际开始采集可能有延迟。查启动卡顿时，先看录制窗口有没有覆盖目标阶段。再看主线程没运行的那段时间，`OtherProcesses` 轨道上是否有大量 CPU 活动。这条轨道合并了其他进程的活动，可以帮助判断设备负载，不能据此点名某个应用抢占了 CPU。
 
 Android 16 / API 36 增加 `ProfilingTrigger`。Android 17 / API 37 又增加异常行为、应用兼容问题、冷启动、因 CPU 使用过多而终止及 OOM 等触发类型。OOM 是 Out of Memory，指内存不足异常。
 
-具体常量按 [`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger) 和 [Android 17 功能说明](https://developer.android.com/about/versions/17/features) 适配；主线源码预览只能当线索，发布版本的行为以这两份文档为准。
+具体常量见 [`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger) 和 [Android 17 功能说明](https://developer.android.com/about/versions/17/features)。例如 `TRIGGER_TYPE_ANR` 表示系统已经识别到 ANR，不代表进程因此退出。要判断进程后来是否退出、为什么退出，再查 `ApplicationExitInfo`。
 
 系统触发的结果只投递给 `registerForAllProfilingResults()` 注册的全局 listener。它按 UID 生效；UID 是系统为应用分配的 Linux 用户标识。系统触发同样可能受限而没有产物，进程在采集期间被杀后，系统也可能在应用重新注册全局 listener 时尝试再次投递。
 
-遇到"请求没有结果"，我们先把它记成未知状态，可能原因包括版本不支持、参数错误、缺少有效回调组合、频率限制、系统资源状态、进程生命周期或实现问题。处理办法是记录请求类型、请求时刻、回调结果和超时状态，再在目标设备上复现。
+遇到「请求没有结果」，先核对设备版本和系统服务，再查调用时的异常。调用正常返回但一直没收到回调，才记为超时、原因未知。按请求类型和时刻核对监听器注册、进程退出和后台录制窗口，再到目标设备复现。已经拿到结果码的请求，按结果码分类；文件上传失败单独统计。
 
 API 35 以下没有 ProfilingManager，可使用适合该版本的公共指标、Android Studio、Perfetto 或 Simpleperf 完成实验室诊断。Perfetto 用于记录和查询系统 trace，Simpleperf 用于采样 CPU 性能数据。
 
@@ -1054,7 +1094,7 @@ Tinker 是热修复框架，职责是下发代码补丁，与持续采集和分�
 1. 核对事件 schema、采样、限流、队列和服务端接收，排除采集器回归。
 2. 核对应用构建、签名、split、ABI、安装来源和明确渠道，确认比较对象。
 3. 查看后台限制、standby bucket、省电、热状态、网络与任务生命周期。
-4. 在下次启动补记 `ApplicationExitInfo`，区分已知退出与未知中断。
+4. API 30 及以上的设备，在应用下次启动时补记 `ApplicationExitInfo`。没有退出记录时保留「原因未知」。
 5. 按机型、系统构建和应用版本分群，检查样本量与置信区间。
 6. 用同一设备、同一产物和受控状态复现，并保存系统 trace 或 profiler 记录。
 7. 只有在直接记录支持时，才形成厂商或系统版本级结论，并设置复验日期。
@@ -1086,7 +1126,7 @@ profiling 与退出记录始终运行在权限、配额和结果缺失的约束�
 - [特权权限许可清单](https://source.android.com/docs/core/permissions/perms-allowlist)
 - [AOSP Android 17：`StatsManagerService`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/stats/StatsManagerService.java)
 - [AOSP Android 17：`statsd` 启动入口](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/main.cpp)
-- [ProfilingManager 采集指南与 profileable 条件](https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture)
+- [ProfilingManager 采集指南](https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture)、[限流与投递](https://developer.android.com/topic/performance/tracing/profiling-manager/will-my-profile-always-be-collected)与 [Manifest 的 `<profileable>` 设置](https://developer.android.com/guide/topics/manifest/profileable-element)
 - [ProfilingManager 产物分析与 ART heap dump 格式](https://developer.android.com/topic/performance/tracing/profiling-manager/retrieve-and-analyze)
 - [AOSP Android 17：Profiling 配置中的 Java heap dump 数据源](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java)
 - [AOSP Android 17：ART Perfetto heap graph 写出实现](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/perfetto_hprof/perfetto_hprof.cc)
