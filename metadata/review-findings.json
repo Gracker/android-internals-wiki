@@ -30092,6 +30092,98 @@
       "summary": "15.15 受保护括注构成 rank 结构下限（最差 H2「窗口、Layer 与输入状态时间线」1.2 = SurfaceTexture queue 同一行两条不同解释的括注 L165 + bounds（布局边界）括注内的「边界」L147；另有 BLAST buffer child 跨 H2 双释义 L151/L685），第 5 轮 aiw-chinese-rewrite 后仍位于 rank --exclude-days 3 第 22 行（1.2，前 21 行全是 iCloud 重名副本），每次选中只换来「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
       "type": "style-gloss",
       "updated_at": "2026-12-26T07:39:23.144926+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "close_note": "对照 AwContents.java:5221–5250 与 aw_contents.cc:1292–1329，分开失败画背景与软件绘制；按 Perfetto FrameTimeline 说明 Android 12 起的 App / SF 帧关联及缺失轨迹时的证据上限。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-100557-ab28b59e",
+      "created_at": "2026-12-26T10:19:01.897023+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261226-100557-ab28b59e",
+      "details": "核对 AwContents.onDraw 的失败分支与原生 OnDrawSoftware 调用条件，区分 DOM 可绘、App 帧提交和 SF 送显；为 Android 10、11 说明替代观察入口。",
+      "id": "finding-b89685258924",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebView.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebViewClient.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/private/hwui/WebViewFunctor.h",
+        "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/android_webview/java/src/org/chromium/android_webview/AwContents.java",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "硬件绘制失败被当作软件绘制入口，且未区分 FrameTimeline 的平台范围和上屏证据。",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-26T10:25:34.384479+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "close_note": "按 WebViewClient.java:577–601、RenderProcessGoneDetail.java:23–52 和 WebView.java:2333–2366 修正未处理退出后果、被杀归因、共享实例清理及优先级。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-100557-ab28b59e",
+      "created_at": "2026-12-26T10:19:01.971538+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261226-100557-ab28b59e",
+      "details": "按 onRenderProcessGone 返回值说明后果；核对 didCrash、rendererPriorityAtExit 与共享 renderer 的优先级规则。",
+      "id": "finding-b67c303875e0",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebViewClient.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/RenderProcessGoneDetail.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebView.java"
+      ],
+      "status": "fixed",
+      "summary": "渲染进程被杀与内存不足混用，未处理退出时的宿主后果和共享优先级说明不完整。",
+      "type": "lifecycle",
+      "updated_at": "2026-12-26T10:25:34.453872+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "close_note": "核对 WebKit 1.18.0 发布源码及 AAR 签名，区分三参数启动回调、部分初始化、受限预取入口、稳定和实验预渲染重载，列出 HTTPS、线程和特性条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-100557-ab28b59e",
+      "created_at": "2026-12-26T10:19:02.040701+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261226-100557-ab28b59e",
+      "details": "按 1.18.0 AAR、源码和发布记录核对 WebViewOutcomeReceiver、特性检查、HTTPS、运行限制和迁移入口。",
+      "id": "finding-a01cf97c3574",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/jetpack/androidx/releases/webkit",
+        "https://developer.android.com/develop/ui/views/layout/webapps/optimize-webview-startup",
+        "https://developer.android.com/develop/ui/views/layout/webapps/speculative-loading",
+        "https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.18.0/webkit-1.18.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "WebKit 启动回调迁移、预渲染重载的弃用和实验边界未写明。",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-26T10:25:34.522703+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "close_note": "按 RFC 9111 §4.1、WebResourceRequest/Response、WebViewCompat.java:562–570,785–809 和 Android Bridge 指南限缩静态清单适用域，说明消息注销、迟到回调与重建注册。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-100557-ab28b59e",
+      "created_at": "2026-12-26T10:19:02.110722+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261226-100557-ab28b59e",
+      "details": "明确只匹配与请求头和账号无关的静态资源；说明 iframe、重定向与回源版本边界，区分移除消息监听器和移除 Java 接口的时机。",
+      "id": "finding-057d52f4990a",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebView.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebViewClient.java",
+        "https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.18.0/webkit-1.18.0-sources.jar",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebResourceRequest.java"
+      ],
+      "status": "fixed",
+      "summary": "离线示例只传 URL 与主框架标志，读者无法据此校验请求变体；消息监听器也会跨导航保留。",
+      "type": "security-boundary",
+      "updated_at": "2026-12-26T10:25:34.591562+08:00"
     }
   ],
   "schema_version": 1
