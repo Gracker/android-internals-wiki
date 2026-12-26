@@ -2,7 +2,7 @@
 title: ApplicationExitInfo 与版本化线上诊断
 chapter: '26.6'
 section: '26.6'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 5 (API 21) - Android 17 (API 37)
 last_verified: '2026-12-12'
 last_source_verified_at: '2026-12-12'
@@ -111,7 +111,7 @@ related_chapters:
 - '16.3'
 last_draft_polish_at: '2026-08-15T20:01:08+08:00'
 last_review_finalize_at: '2026-12-12T22:18:44+08:00'
-last_rework_at: '2026-12-12T21:35:31+08:00'
+last_rework_at: '2026-12-26T21:40:01+08:00'
 last_idle_audit_at: '2026-10-02T14:40:01+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
@@ -242,7 +242,7 @@ API 37 还增加 `ActivityManager.registerAnrWarningListener()`：应用接近 A
 
 原生崩溃事件有两类独立的原始来源：一类是 Crashpad、Breakpad 或自研 SDK 生成的小型转储（minidump）和事件封装 envelope，另一类是 `REASON_CRASH_NATIVE` 对应的 tombstone。服务端用构建 ID、ABI、操作系统信号、故障地址（fault address）、崩溃线程和符号化后的栈顶帧匹配候选。两边互为补充：SDK 现场缺失时，tombstone 可以补上系统一侧的现场；tombstone 缺失时，SDK 事件照样保留——某个附件缺席，不该连带删掉事故记录。
 
-Play Console、Crashlytics 和自研 APM 在安装来源、采样、去重和用户统计口径上各不相同，`ApplicationExitInfo` 则是系统自己的近期进程记录。同一次崩溃或 ANR 可能同时出现在多个来源里，统一报表必须先归并事件，并保留来源事件 ID 列表（`source_event_ids`）与归并置信度。
+以 Android 11 及以上版本为例，同一次崩溃或 ANR 可能同时出现在 Play Console、Crashlytics 和自研 APM 里，系统还可能留下一条 `ApplicationExitInfo` 退出记录。各平台覆盖的安装来源不同，采样、去重和统计用户的方法也有差别。做统一报表时，先把能对应到同一次故障的记录归并起来，保留来源事件 ID 列表（`source_event_ids`）和归并置信度。
 
 
 ### Android 11 以下的替代路径
@@ -272,26 +272,30 @@ API 30+ 上轻量状态机仍值得保留，用来提供业务场景和发现系
 
 图：按固定 commit 画出 fork 后两分支：父进程恢复 ART 并等待，子进程转储后退出。调用者仍会等待结果，暂停和 fork 也有成本。
 
-#### 低版本证据等级与统一事件模型
+#### 低版本退出原因的判定条件与统一事件模型 {#低版本证据等级与统一事件模型}
 
-Android 5–10 的退出推断，我们要把结论、置信度和原始证据分开保存。一个未闭合的会话标记只说明上次进程没有完成预期写入，至于 `SIGKILL`、LMK、设备重启、用户停止、包更新还是写盘失败，它区分不了。可以按下面的证据等级来分级：
+在 Android 5–10 上，假设应用下次启动时读到了上一会话的 `launch_started`，却找不到对应的 `launch_finished`。上次启动可能中途就停了，也可能已经完成，只是写标记时出了错。单凭这条记录，我们判断不出进程是否收到了 `SIGKILL`，也分不清 LMK、设备重启、用户停止和包更新。
 
-| 应用结论 | 最低证据 | 对外口径 |
+下表给出一套应用侧的判定规则。只有未闭合标记时，退出原因记为未知。如果同一会话的采样记录还显示进程退出前内存占用异常，可以标为疑似内存压力。
+
+| 应用侧分类 | 最低判定条件 | 报表里怎么写 |
 | --- | --- | --- |
 | `JAVA_CRASH_CONFIRMED` | 完整未捕获异常记录可对应上一会话 | 应用确认的 Java 崩溃 |
 | `NATIVE_CRASH_CONFIRMED` | 完整 minidump 或经校验的信号报告 | 应用确认的原生崩溃 |
-| `ANR_CONFIRMED_EXTERNAL` | Play、bugreport 或厂商系统 trace 可与会话匹配 | 外部平台确认的 ANR |
+| `ANR_CONFIRMED_EXTERNAL` | Play、bugreport 或厂商系统 trace 中的 ANR 记录能与该会话匹配 | 外部平台确认的 ANR |
 | `ANR_SUSPECTED` | watchdog 连续保存主线程与调度现场 | 应用观测到卡死，不等于系统 ANR |
-| `LOW_MEMORY_SUSPECTED` | 会话未闭合且退出前内存、线程、文件描述符（FD）或堆证据异常 | 疑似内存压力，不写成低内存终止守护进程（LMKD）已确认 |
-| `ABNORMAL_END_UNKNOWN` | 只有未闭合标记，或多类证据冲突 | 原因未知 |
+| `LOW_MEMORY_SUSPECTED` | 会话未闭合，且退出前的内存、线程、文件描述符（FD）或堆记录有异常 | 疑似内存压力，别直接归因于低内存终止守护进程（LMKD） |
+| `ABNORMAL_END_UNKNOWN` | 只有未闭合标记，或多类记录互相矛盾 | 原因未知 |
 
-统一数据域中，`system_reason_code` 只接收 API 30+ `ApplicationExitInfo` 的公开 `reason`，`legacy_reason` 只接收应用规则结论，`reason_source` 区分 `android_system`、`external_platform`、`app_confirmed` 和 `app_inferred`。
+`legacy_reason` 只存应用按规则得出的结论，`system_reason_code` 只存 API 30+ 从 `ApplicationExitInfo` 读到的公开 `reason`。用 `coalesce()`（返回第一个非空值的数据库函数）把两者合成一列，会丢掉来源信息。`reason_source` 区分系统记录（`android_system`）、外部平台确认（`external_platform`）、应用确认（`app_confirmed`）和应用推断（`app_inferred`）。
 
-用 `coalesce()`（返回第一个非空值的数据库函数）把两类原因合成一个字段，会丢掉来源信息。事件还应保留 `session_id`、`process_name`、设备启动周期、前一进程启动的单调时间、发现旧会话的时间、`confidence`、原始证据数组 `evidence[]`、附件引用、采集器与规则版本。
+结论、置信度和原始记录要分开存。比如，未闭合标记加上异常的内存采样，对应的 `legacy_reason` 是 `LOW_MEMORY_SUSPECTED`，`reason_source` 是 `app_inferred`，`system_reason_code` 留空。`confidence` 记录这次推断的置信度，`evidence[]` 数组保留标记和采样记录。
 
-低版本没有可靠的退出时间，下一次启动时间只表示何时发现旧会话未闭合；PID 还会复用。关联时用会话、进程、构建、设备启动周期和证据指纹（evidence fingerprint，由多项稳定特征生成的匹配键）。外部 ANR 或崩溃记录匹配不上唯一来源时，保留候选及分数，别为了凑一个统一事件而丢掉来源关系。
+事件还要保留 `session_id`、`process_name`、设备启动周期、前一进程启动时的单调时间、发现旧会话的时间、附件引用，以及采集器和规则的版本。低版本拿不到可靠的退出时间，下次启动的时间只能用来标记何时发现了未闭合的会话。
 
-调试环境里，`/data/anr/`、系统事件日志、`dumpsys`（导出系统服务状态的诊断命令）和 LMKD 记录都可以提供补充线索，但普通发布包把它们当稳定的生产接口是行不通的。KOOM 一类 fork-dump 方案只能在进程仍有执行机会时保存 Java 堆现场，并依赖 ART 私有实现；这类记录可以进入 `evidence[]`，但疑似内存压力要升格为系统确认，还差一步。所有 minidump、HPROF、内存映射（maps）、线程栈和日志附件都要分别控制采样、存储、加密、访问和删除。
+PID 会复用。关联外部 ANR 或崩溃记录时，要一起核对会话、进程、构建、设备启动周期和原始记录的指纹（evidence fingerprint，由多项稳定特征生成的匹配键）。找不到唯一匹配时，保留候选记录、各自的来源和匹配分数，别强行归并。
+
+调试环境里，`/data/anr/`、系统事件日志、`dumpsys`（导出系统服务状态的诊断命令）和 LMKD 记录都可以提供补充线索，但普通发布包把它们当稳定的生产接口是行不通的。KOOM 一类 fork-dump 方案只能在进程仍有执行机会时保存 Java 堆现场，并依赖 ART 私有实现。这类记录可以放进 `evidence[]`，但光看堆转储，判断不出系统是否因内存压力终止了进程。所有 minidump、HPROF、内存映射（maps）、线程栈和日志附件都要分别控制采样、存储、加密、访问和删除。
 
 
 ### 端侧存储与上报设计
@@ -344,7 +348,7 @@ Android 框架会把退出历史持久化，并在系统服务就绪（system re
 
 ### 退出原因与稳定性指标体系的映射
 
-`ApplicationExitInfo` 可以补充 26.2 的 Crash 上报和 26.3 的证据包。服务端可按下表建立内部分类，但统计前要完成跨来源去重：
+如果 26.2 的 Crash 上报和 `ApplicationExitInfo` 记录的是同一次崩溃，报表里只算一次。按 26.3 的模板整理问题单时，两份记录都留着，方便对照崩溃现场和系统给出的退出原因。服务端可以按下表分类，统计前先跨来源去重：
 
 | 层级 | 事件 | 进入指标方式 |
 | --- | --- | --- |
