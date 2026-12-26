@@ -30304,6 +30304,9 @@
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "§16.3 L173 用点击延迟的终点变化解释为何字段相同仍要按 schema 版本分开统计；L295、826 删去重复的 SurfaceFlinger 和 tombstone 释义，保留 L201、342 的首释，明确核对目标帧的 present 时间戳及 API 31+ 可空的 protobuf 流。android-17.0.0_r1：Surface.cpp:449-465,506-507,1386；SurfaceFlinger.cpp:3783-3793,3822-3823；Scheduler/FrameTimeline.cpp:1727-1743,2121-2133；ApplicationExitInfo.java:999-1039。章节转 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261226-173557-rework-060f784f",
       "created_at": "2026-12-26T13:09:42.364101+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261226-130057-cn-rewrite-060f784f69b737fe",
@@ -30312,10 +30315,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-130057-cn-rewrite-060f784f69b737fe.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "ch16-methodology/03 停在受保护括注构成的 rank 结构下限：SurfaceFlinger 两条不同解释 + schema/version 括注内「口径」（style-gloss，cn-rewrite 无法合并）",
       "type": "style-gloss",
-      "updated_at": "2026-12-26T13:09:42.364101+08:00"
+      "updated_at": "2026-12-26T17:40:22.576822+08:00"
     },
     {
       "chapter": "src/part5-app/ch26-observability/03-online-troubleshooting-diagnostic-rom.md",
