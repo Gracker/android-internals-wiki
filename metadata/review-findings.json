@@ -30530,6 +30530,21 @@
       "summary": "内存工具支持状态和可恢复报告边界缺失",
       "type": "source-mismatch",
       "updated_at": "2026-12-26T14:56:02.949739+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/02-crash-anr-monitoring.md",
+      "created_at": "2026-12-26T16:46:12.109022+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261226-163057-cn-rewrite-8fd9cd098f6831c6",
+      "details": "第 5 轮 cn-rewrite 后，worst H2「Java、Native Crash 现场与上报」的 rank 分停在 1.00 = Binder regloss 1（L203 `Binder（Android 进程间通信机制）`、L278 `Binder（Android 跨进程调用机制）`）。两处括注内容不同，style_lint compare 的删除括注检查会在去掉任一处时报错（术语仍在），cn-rewrite 车道内无法降为 0；neg / jargon / banned 已为 0，compare 唯一改善杠杆只剩「我们」+1。建议由 aiw-polish-rework 或人工在非车道提交里合并为一处解释（例如 L203 保留「Android 跨进程调用机制」，删去 L278 的第二处括注），worst H2 即可归零。另有只影响整文件 regloss（=2）、不影响单个 H2 得分的 WebView renderer 三处不同括注：L245 `WebView renderer（网页渲染进程）`、L605 `WebView renderer（WebView 渲染进程，负责解析和绘制网页内容的独立进程）`、L630 `WebView renderer（渲染进程）`。",
+      "id": "finding-62c77ec31394",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-163057-cn-rewrite-8fd9cd098f6831c6.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "受保护重复括注撑起 worst H2 下限：Binder 两处解释不同（regloss 1）",
+      "type": "style-gloss",
+      "updated_at": "2026-12-26T16:46:12.109022+08:00"
     }
   ],
   "schema_version": 1
