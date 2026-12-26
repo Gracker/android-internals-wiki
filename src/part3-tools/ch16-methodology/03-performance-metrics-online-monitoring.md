@@ -1,16 +1,26 @@
 ---
 title: 性能指标体系与线上监控
 chapter: '16.3'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
 last_verified: '2026-10-26'
 last_verified_against: AOSP android-17.0.0_r1；Android common kernel android17-6.18-2026-06_r6；当前 Android/Play Vitals 与公开 API 文档；固定 Macrobenchmark 1.4.1 与 JankStats 1.0.0 源码和制品。定点机制核查与主机示例编译，不代表设备端测量；1.4.1 不是当前 Benchmark 稳定版。
 confidence: high
 last_idle_audit_at: '2026-10-05T22:43:01+08:00'
+last_rework_at: '2026-12-26T17:39:01+08:00'
 sources:
 - type: aosp
   tag: android-17.0.0_r1
   path: frameworks/base/core/java/android/view/FrameMetrics.java
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/native/libs/gui/Surface.cpp
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/native/services/surfaceflinger/Scheduler/FrameTimeline.cpp
 - type: aosp
   tag: android-17.0.0_r1
   path: frameworks/base/core/java/android/app/ApplicationExitInfo.java
@@ -160,7 +170,7 @@ consolidated_from:
 | 数据源版本 | Android、SDK、Benchmark/Perfetto、schema（字段结构）与采集配置 |
 | 负责人 | 谁解释异常、谁维护埋点、谁批准口径变化 |
 
-这里的“合同”指一份可审查、可复现的指标定义。合同一旦改变，我们就新建一个 schema/version（字段结构及口径版本），让新旧两套定义分开累计，避免拼进同一条趋势线。
+这里的“合同”指一份可审查、可复现的指标定义。比如，把点击延迟的终点从“App 提交帧”改成“系统呈现这一帧”，即使上报字段没变，测量区间也变了。每次修改指标定义，我们都要更新 schema 版本，按新旧定义分别统计，避免把两组数据拼成一条趋势线。
 
 
 ### 指标的四种职责
@@ -282,7 +292,7 @@ TTID 与 TTFD 我们要分开看：TTID 适合观察系统启动、Application/A
 Click-to-display（点击到画面可见的延迟）是自定义的端到端指标，两端都必须写明：
 
 - 起点可选 input reader（系统从触摸设备读取输入）、input dispatch（系统把输入分发给目标窗口）、App 收到事件或业务点击回调；
-- 终点可选 App 提交帧、SurfaceFlinger（负责图层合成与呈现的系统服务） present（系统实际呈现该帧）或外部光学传感器检测到屏幕变化；
+- 终点可选 App 提交帧的时刻、SurfaceFlinger 记录的实际呈现时间（present），或外部光学传感器检测到屏幕变化的时刻。选 present 时，先核对时间戳是否有效、是否对应目标帧。
 
 软件 Trace 通常只看得到触控控制器之后、面板 scanout（逐行扫描点亮像素）之前的那一段，两头的物理延迟都在它之外。跨版本比较时，起止层级要固定：“点击回调到 App 提交帧”和“手指接触到屏幕发光”是两项指标。统一的 100 ms/200 ms 阈值，我们只在有公开依据时才写。
 
@@ -813,7 +823,7 @@ watchdog 在 API 30 以下仍有诊断价值，高版本也能捕获应用恢复
 
 `getTraceInputStream()` 需要按可空结果处理。系统维护的退出记录和 artifact（系统生成的诊断文件）都受环形缓冲区容量限制，旧内容可能被覆盖。ANR 后 App 若恢复运行，后续又因其他原因退出，该条退出记录仍可能附带早先的 ANR trace，因此我们读取 artifact 时应同时保存退出 reason、trace 类型和时间，避免只在 `REASON_ANR` 分支读取。
 
-API 31+ 的 native crash artifact 可能是 protobuf（二进制结构化格式）编码的 tombstone（native crash 系统诊断记录），别总按文本 ANR trace 去解析。上传前还要限制大小、清理敏感路径与业务 tag，并记录解析失败。
+从 API 31 起，读取 native crash 的退出记录时，`getTraceInputStream()` 可能返回用 protobuf（二进制结构化格式）编码的 tombstone。别把它当成文本格式的 ANR trace 来解析。上传前还要限制大小、清理敏感路径与业务 tag，并记录解析失败。
 
 `ApplicationExitInfo` 只描述退出历史：用户关闭 ANR 对话框、系统终止进程或 App 自行恢复，结果各不相同；它也做不到实时通知当前进程“刚刚发生了所有类型的 ANR”。Android Vitals 的用户感知 ANR 率只统计同意共享诊断数据的 Play 用户，以日活用户为分母，与本地退出记录的事件率是两回事。
 
