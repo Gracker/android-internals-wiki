@@ -369,17 +369,17 @@ class ConstrainedNetworkMonitor(
 }
 ```
 
-示例从 `NetworkRequest.Builder` 的默认条件里移除了“不受带宽约束”，所以受约束和不受约束的网络都能匹配。请求仍保留 `NET_CAPABILITY_NOT_VPN`。如果应用走 VPN，回调里这条非 VPN 网络的预算不能直接用作隧道的预算。
+示例从 `NetworkRequest.Builder` 的默认条件里移除了“不受带宽约束”，所以受约束和不受约束的网络都能匹配。请求仍保留 `NET_CAPABILITY_NOT_VPN`。如果应用走 VPN，回调里这条非 VPN 网络的预算就只能当参考，隧道自己的预算另算。
 
 Android 16 和 Android 17 上，网络初次可用时的公开回调顺序是 `onAvailable()` → `onCapabilitiesChanged()` → `onLinkPropertiesChanged()` → `onBlockedStatusChanged()`。示例不需要链路属性，所以没覆写第三个方法。别在 `onAvailable()` 里同步查询能力或链路属性，查询结果可能已经过时。
 
 `onAvailable()` 先让旧预算失效。等同一条网络的能力和阻断状态都到齐，监听器才发布快照。`blocked` 指系统是否限制当前 UID（应用的 Linux 用户标识）访问这条网络。`onLost()` 只清除当前网络，避免旧网络的丢失事件清掉新预算。
 
-`canTransfer` 只检查公网验证、暂停和阻断状态。在约束网络上，即使它返回 `true`，调度器仍要按快照里的上下行估算值限速并控制访问频率。Android 17 [用 `0` 表示首跳带宽未指定](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/NetworkCapabilities.java#1760)。这时我们建议先推迟相应方向的自动传输，别把 `0` 当成不限速。
+`canTransfer` 只检查公网验证、暂停和阻断状态。在约束网络上，即使它返回 `true`，调度器仍要按快照里的上下行估算值限速并控制访问频率。Android 17 [用 `0` 表示首跳带宽未指定](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/NetworkCapabilities.java#1760)。这时我们建议先推迟相应方向的自动传输，把 `0` 按未知处理。
 
 每个监听器只启动一次。`start()`、`close()` 和回调都在同一 `Handler` 线程上执行。`close()` 先停止处理回调，再尝试注销，即使注销失败也会清空预算。调用方应在 `onMonitorError` 中记录异常，注销失败时按配额尚未释放来处理。若调用方持有 `HandlerThread`（带消息循环的后台线程），应先注销再退出线程。
 
-排查注册失败时，别只数这个监听器。[每个 UID 最多有 100 个尚未释放的请求或回调](https://developer.android.com/reference/android/net/ConnectivityManager)。`registerBestMatchingNetworkCallback()`、`registerNetworkCallback()` 及其变体、`requestNetwork()` 和 `ConnectivityDiagnosticsManager.registerConnectivityDiagnosticsCallback()` 共享这份配额。超限会抛出 `RuntimeException`，应查找未注销的回调，避免反复注册。
+排查注册失败时，要把同一 UID 下其他没注销的请求和回调一起算进去。[每个 UID 最多有 100 个尚未释放的请求或回调](https://developer.android.com/reference/android/net/ConnectivityManager)。`registerBestMatchingNetworkCallback()`、`registerNetworkCallback()` 及其变体、`requestNetwork()` 和 `ConnectivityDiagnosticsManager.registerConnectivityDiagnosticsCallback()` 共享这份配额。超限会抛出 `RuntimeException`，应查找未注销的回调，避免反复注册。
 
 接入约束卫星网络本身没有特定的 SDK 依赖。编译 SDK 决定代码能否引用符号，设备 API 级别和 SDK 扩展版本决定运行时提供哪些能力。官方允许在较低版本上直接使用前述两个常量的整数值，但设备是否支持相应能力，要另行确认。没有跨 QPR 验证环境时，把数值留在适配层；不支持相应能力时，继续使用默认网络回调和应用实测指标。
 
@@ -417,7 +417,7 @@ NTN 是 non-terrestrial network，即非地面网络。Android 15 的 [`ServiceS
 
 “用户关键”给的是发送优先级，重试的账照样要算。怎么算？先看这次尝试走到了哪一步。复用 [HTTP/1.1 持久连接](https://www.rfc-editor.org/rfc/rfc9112#section-9.3)时，不必再算一次建连握手。客户端带着 [`Expect: 100-continue`](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1) 等待响应时，服务端可能在请求体发出前就返回 `401`。这时请求头和响应已经占了流量，请求体却一个字节也没发。
 
-按同一统计口径逐次记录握手、请求和响应各自收发的字节，传了一部分就只计那一部分。客户端还要把排队状态、最近一次错误和下一次允许尝试的时间写入持久化存储，进程重启后继续遵守同一策略。
+握手、请求和响应各自收发的字节，逐次都按同一种计算方式记录，传了一部分就只计那一部分。客户端还要把排队状态、最近一次错误和下一次允许尝试的时间写入持久化存储，进程重启后继续遵守同一策略。
 
 
 ### 超时、重试与退避
@@ -429,7 +429,7 @@ NTN 是 non-terrestrial network，即非地面网络。Android 15 的 [`ServiceS
 - 请求是幂等的，或服务端支持幂等键；
 - 失败发生在可恢复的网络阶段；
 - 本地仍有足够的数据预算；
-- 服务端给出 [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3) 时，重试时间不能早于它指定的时间。这个值可以是 HTTP 日期，也可以是从收到响应起要等的秒数；
+- 服务端给出 [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3) 时，重试时间以它指定的时间为最早时间。这个值可以是 HTTP 日期，也可以是从收到响应起要等的秒数；
 - 新尝试不会越过用户可理解的任务期限。
 
 连续失败后，我们逐步延长等待时间，这就是重试退避；再在等待时间上加一点随机偏移，让大量设备错开同一时刻再次请求，这个偏移常称为随机抖动。退避状态按主机、接口和业务队列隔离。HTTP 429 表示请求过多，503 表示服务暂时不可用，这两类要和网络不可达分别记录；TLS 证书错误、身份验证（鉴权）失败和业务校验失败则要另行处理，网络重试帮不上忙。应用从无网络恢复时也别同时启动所有队列，调度器应按优先级分批提交。
@@ -465,11 +465,11 @@ Android 后台任务框架 WorkManager 的 `UNMETERED` 约束只表示网络不�
 
 按 [FID 迁移指南](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids)，Android 客户端的 `firebase-messaging` 最低版本是 `25.1.0`，推荐 `25.1.2` 或更高版本。在清单中把 `firebase_messaging_installation_id_enabled` 设为 `true`，用 `FirebaseMessagingService.onRegistered()` 替代 `onNewToken()`。SDK 默认开启自动初始化。手动注册时，用 `register()` 替代 `getToken()`。`register()` 只触发注册，FID 从回调里取。即使回调给出的 FID 没变，也要同步到服务端，因为上一次上传可能没成功。
 
-新旧客户端并存时，建议服务端按上报的标识类型选字段，别靠字符串长度或格式猜。未迁移实例的有效旧令牌仍走 `token`，已注册的 FID 走 `fid`。暂时分不清类型时，过渡期内 `token` 可以接收两种标识。这个字段将来会移除，迁移完成后应切到 `fid`。一旦某个实例用 FID 注册成功，它原来的令牌就失效了。继续向旧令牌发送会收到 `UNREGISTERED`（HTTP `404`），这时该清理旧记录，它和弱网重试是两回事。
+新旧客户端并存时，我们建议服务端按上报的标识类型选字段，别靠字符串长度或格式猜。未迁移实例的有效旧令牌仍走 `token`，已注册的 FID 走 `fid`。暂时分不清类型时，过渡期内 `token` 可以接收两种标识。这个字段将来会移除，迁移完成后应切到 `fid`。一旦某个实例用 FID 注册成功，它原来的令牌就失效了。继续向旧令牌发送会收到 `UNREGISTERED`（HTTP `404`），这时该清理旧记录，它和弱网重试是两回事。
 
 客户端主动关闭推送时，用 `unregister()` 替代 `deleteToken()`。注销只停止接收 FCM 消息，不删除 FID。要让下次启动后仍保持注销，还要关闭自动初始化。仍用旧版 Instance ID API 管理注册的应用也要迁移：[Firebase 提醒](https://firebase.google.com/docs/cloud-messaging/android/client)，Instance ID 支持最早可能于 2027 年 9 月 29 日停止。这个日期只针对 Instance ID，`token` 字段的移除时间是另一回事。
 
-多个项目给同一个实例发消息时，实例只能在一个主项目下注册一个 FID。其他项目取得跨项目授权后，也要通过主项目的端点向这个 FID 发消息，消耗主项目的配额。非主题消息的发送方标识会变成主项目的发送方 ID。旧客户端若靠这个字段区分发送方，迁移期间要保留旧令牌对应的发送路径。新客户端别再依赖已弃用的 `RemoteMessage.getSenderId()`；确实要区分业务来源时，可在 `data` 中显式传递来源标识。
+多个项目给同一个实例发消息时，实例只能在一个主项目下注册一个 FID。其他项目取得跨项目授权后，也要通过主项目的端点向这个 FID 发消息，消耗主项目的配额。非主题消息的发送方标识会变成主项目的发送方 ID。旧客户端若靠这个字段区分发送方，迁移期间要保留旧令牌对应的发送路径。新客户端要区分业务来源时，可以在 `data` 中显式传递来源标识，别再依赖已弃用的 `RemoteMessage.getSenderId()`。
 
 只有验证过应用能在约束网络上处理消息，才给需要及时送达的轻量提示设置 `bandwidth_constrained_ok: true`。不设置时，FCM 会等到设备连上非约束网络再投递，消息仍受存活时间限制。提示里只带资源标识，客户端按当前预算决定是否获取详情。
 
@@ -615,7 +615,7 @@ Android 17 增加了流媒体数据计划速率接口和本地网络访问权限
 - `SubscriptionInfo` 的新接口描述运营商为某个订阅提供的流媒体速率上限，用于视频、音频、直播或实时音视频通信（RTC）的质量预算。
 - `ACCESS_LOCAL_NETWORK` 授予广泛的局域网访问权，涵盖设备发现、主动连接和本地服务器接收入站连接。只连接用户选中的设备时，可以走系统选择器。
 
-登录、信息流（Feed）、配置和图片列表等请求如果访问的是公网服务，仍按域名解析（DNS）、连接、重试与弱网规则处理。相同的 HTTP 请求一旦改为访问局域网地址，就得检查本地网络授权。
+登录、信息流（Feed）、配置和图片列表等请求如果访问的是公网服务，仍按域名解析（DNS）、连接、重试与弱网规则处理。相同的 HTTP 请求一旦改为访问局域网地址，我们就得检查本地网络授权。
 
 低带宽与卫星网络的处理见本文前半部分；通用请求预算见 [24.5 移动网络架构、连接生命周期与容灾策略](05-mobile-network-connection-resilience.md)，ECH 与证书透明度见 [24.6 HTTP/2、HTTP/3、gRPC 与 ECH](06-http2-http3-grpc-ech.md)。
 
@@ -716,7 +716,7 @@ fun readStreamingPlanLimit(
 
 系统可能临时选用一份辅助蜂窝订阅，也就是机会型订阅。收到 [`TelephonyCallback.ActiveDataSubscriptionIdListener`](https://developer.android.com/reference/android/telephony/TelephonyCallback.ActiveDataSubscriptionIdListener) 的通知时，先让走活动数据订阅的旧预算失效，再按新 ID 查询。注册这个回调同样需要 `READ_PHONE_STATE` 或运营商特权。
 
-Wi-Fi、虚拟专用网络（VPN）和企业专网不能直接套用活动数据订阅的上限。普通应用也不能靠 `NetworkCapabilities.getSubscriptionIds()` 反查：系统只为持有 `NETWORK_FACTORY` 特权的调用方填充这个集合。无法确认媒体走哪份订阅时，跳过这项优化，别退回默认数据卡的上限。
+Wi-Fi、虚拟专用网络（VPN）和企业专网上的媒体，活动数据订阅的上限只能当参考。想靠 `NetworkCapabilities.getSubscriptionIds()` 反查媒体走哪张卡，这条路只对持有 `NETWORK_FACTORY` 特权的调用方有效，系统只为这些调用方填充这个集合。确认不了承载媒体的是哪份订阅时，我们就先跳过这项优化，也不退回默认数据卡的上限。
 
 默认或活动数据订阅变化、飞行模式恢复以及媒体连接从 Wi-Fi 切到蜂窝时，我们都要重新计算。`subscriptionId` 只在设备本地用于匹配，当作稳定用户标识上传是靠不住的。
 
@@ -755,7 +755,7 @@ Media3 是 AndroidX 的媒体播放库，ExoPlayer 是其中的播放器实现�
 
 ## Android 17 本地网络授权
 
-在 Android 17 上，目标 API 升到 37 之后，应用访问局域网默认被阻断，要么由用户在系统选择器里点选设备，要么由应用申请运行时权限。这一节我们按范围、两条授权路径、失败归因的顺序过一遍。
+目标 API 升到 37 之后，应用访问局域网默认被阻断，要么由用户在系统选择器里点选设备，要么由应用申请运行时权限。这一节我们按范围、两条授权路径、失败归因的顺序过一遍。
 
 ### 本地网络的界定范围
 
@@ -848,7 +848,7 @@ fun showNsdServicePicker(
 
 选中服务后，把 `NsdServiceInfo` 返回的地址列表、端口和 `Network` 一起用。例如建立 TCP 连接时，可用这条网络的 [`getSocketFactory()`](https://developer.android.com/reference/android/net/Network#getSocketFactory()) 创建套接字，连接到 `getHostAddresses()` 中的地址和 `getPort()` 指定的端口。不要只存一个 IP，下次拿默认网络去连。
 
-[`getNetwork()` 可能返回 `null`](https://developer.android.com/reference/android/net/nsd/NsdServiceInfo#getNetwork())，例如服务来自没有对应 `Network` 的网络共享下游接口。依赖指定网络建连的客户端此时应暂停这条连接，提示当前没有可用路径，别把它记成用户拒绝了权限。原网络一旦断开，从它取得的套接字工厂和套接字也就不能再用了。
+[`getNetwork()` 可能返回 `null`](https://developer.android.com/reference/android/net/nsd/NsdServiceInfo#getNetwork())，例如服务来自没有对应 `Network` 的网络共享下游接口。依赖指定网络建连的客户端此时应暂停这条连接，提示当前没有可用路径，别把它记成用户拒绝了权限。原网络一旦断开，从它取得的套接字工厂和套接字也就失效了。
 
 `getHost()` 和一次性解析服务的 `resolveService()` 在 API 34 已弃用。前者只给出一个地址，后者返回的结果可能马上过期。要持续跟踪选中的服务，另建一个回调，调用 `registerServiceInfoCallback(selectedService, executor, listener)`，其中 `selectedService` 是选中的 `NsdServiceInfo`。这个重载从 API 34 / T 扩展 7 起可用。用 `onServiceUpdated()` 刷新地址和网络，服务丢失时关闭失效连接并更新界面。API 37 / T 扩展 22 的 `onServiceLost(NsdServiceInfo)` 还能区分同名服务在哪条网络上丢失。
 
@@ -983,7 +983,7 @@ Android 17 为目标 API 37 及以上应用把 ECH 默认模式设为 `enabled`�
 
 #### 区分回调延迟与网络传输延迟
 
-套接字或播放器已经收到数据后，主线程排队仍可能延迟界面更新。Android 17 为目标 API 37 及以上应用启用新的无锁 `MessageQueue` 实现，源码中称为 DeliQueue。别靠反射读取 `mMessages` 判断主线程有没有积压：[新实现里这个字段始终为 `null`](https://developer.android.com/about/versions/17/changes/messagequeue)，即使队列里还有消息。分别记录网络完成、播放器消费和界面提交的时间，再按 1.8 的回调投递方法排查，避免把排队时间算进网络耗时。
+套接字或播放器已经收到数据后，主线程排队仍可能延迟界面更新。Android 17 为目标 API 37 及以上应用启用新的无锁 `MessageQueue` 实现，源码中称为 DeliQueue。主线程有没有积压，我们靠分别记录网络完成、播放器消费和界面提交的时间来看，再按 1.8 的回调投递方法排查，避免把排队时间算进网络耗时。反射读取 `mMessages` 的办法在新实现里已经用不了：[这个字段始终为 `null`](https://developer.android.com/about/versions/17/changes/messagequeue)，即使队列里还有消息。
 
 <!-- gracker-diagram: a269-15-network-to-ui-delay -->
 ![数据到达、播放器消费与界面提交分别计时](../../assets/diagrams/ch24/a269-15-network-to-ui-delay.png)
