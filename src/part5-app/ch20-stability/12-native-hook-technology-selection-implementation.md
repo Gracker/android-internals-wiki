@@ -56,11 +56,11 @@ Native Hook 指在进程内修改本地代码（C/C++）的函数解析结果或
 
 系统没有公开的 Hook API，Hook 框架也拿不到额外权限。业务代码优先走公开 NDK（Native Development Kit） API、编译期插桩、显式代理或系统诊断工具；只有调用方改造不了、诊断收益又足以覆盖稳定性成本时，我们再评估运行时 Hook。
 
-文中沿用源码和业内常用名称：proxy 指 Hook 命中后先进入的代理函数；linker 指 bionic 动态链接器；debuggerd 指 Android 的 Native 崩溃转储组件；ART 指 Android Runtime。
+文中沿用源码和业内常用名称。proxy 指 Hook 命中后先进入的代理函数，linker 指 bionic 动态链接器，debuggerd 指 Android 的 Native 崩溃转储组件，ART 指 Android Runtime。
 
 ## 1. 先确定要改写哪一层
 
-Android Native 的可执行文件和 `.so` 都采用 ELF（Executable and Linkable Format）格式。外部函数调用经过 PLT（Procedure Linkage Table）时，PLT 通过 GOT（Global Offset Table）中相应的槽位跳到目标地址。PLT/GOT Hook 通常改写这个槽位。即使调用的是同一个函数，走其他路径的调用也可能绕开它。
+选型的第一步，是把三种方案各自改写哪一层分清。Android Native 的可执行文件和 `.so` 都采用 ELF（Executable and Linkable Format）格式。外部函数调用经过 PLT（Procedure Linkage Table）时，PLT 通过 GOT（Global Offset Table）中相应的槽位跳到目标地址。PLT/GOT Hook 通常改写这个槽位。即使调用的是同一个函数，走其他路径的调用也可能绕开它。
 
 | 方案 | 改写对象 | 能观察到什么 | 主要盲区 |
 |---|---|---|---|
@@ -68,14 +68,14 @@ Android Native 的可执行文件和 `.so` 都采用 ELF（Executable and Linkab
 | Inline Hook | 目标函数入口或函数内指令 | 所有经过该指令地址的执行流 | 无法安全搬迁的指令、已经内联的调用、未命中的其他实现 |
 | Trap/Breakpoint Hook | 指令替换为断点，借 `SIGTRAP` 改写上下文 | 命中断点的执行流和寄存器现场 | 信号冲突、调试器抢占、频繁信号带来的高成本 |
 
-PLT/GOT Hook 按调用方修改重定位槽，Inline Hook 按目标指令地址修改执行流。同样是拦 `malloc`，两者覆盖面也不同：修改 `libfoo.so` 中 `malloc` 的导入槽，只影响 `libfoo.so` 经该槽发出的调用；修改 `libc.so` 中 `malloc` 的入口，可能影响进程内更多调用者，也会放大递归和并发风险。
+PLT/GOT Hook 按调用方修改重定位槽，Inline Hook 按目标指令地址修改执行流。同样是拦 `malloc`，两者的覆盖面也不一样。我们修改 `libfoo.so` 中 `malloc` 的导入槽，只影响 `libfoo.so` 经该槽发出的调用；修改 `libc.so` 中 `malloc` 的入口，就可能影响进程内更多调用者，也会放大递归和并发风险。
 
 
-Trap Hook 接近用户态软件断点：用断点指令触发 `SIGTRAP`，再由信号处理函数改写执行现场。它与 debuggerd 之间没有扩展接口；调试器用 `ptrace` 控制目标线程，走的是另一套机制。框架要管理或正确串接 `SIGTRAP` 的 signal disposition（信号处置），识别自有断点，并通过 `ucontext_t` 读取或修改信号发生时的寄存器和 PC（Program Counter，程序计数器）。
+Trap Hook 接近用户态软件断点：用断点指令触发 `SIGTRAP`，再由信号处理函数改写执行现场。它与 debuggerd 之间没有扩展接口；调试器用 `ptrace` 控制目标线程，走的是另一套机制。写框架时，我们要管理或正确串接 `SIGTRAP` 的 signal disposition（信号处置），识别自有断点，并通过 `ucontext_t` 读取或修改信号发生时的寄存器和 PC（Program Counter，程序计数器）。
 
 ## 2. 选型从“能否命中”开始
 
-先确认目标调用经过哪个槽位或哪条指令，再看框架成本和风险。
+接到一个 Hook 需求，我们先确认目标调用经过哪个槽位或哪条指令，再看框架成本和风险。
 
 | 需求 | 建议 | 判断依据 |
 |---|---|---|
@@ -86,9 +86,9 @@ Trap Hook 接近用户态软件断点：用断点指令触发 `SIGTRAP`，再由
 | ART、linker、debuggerd 私有函数 | 原则上不用于应用线上路径 | 私有符号、结构和调用约定没有兼容性承诺 |
 | 分配器、线程同步等高频基础函数 | 优先 heapprofd、GWP-ASan、Perfetto 等平台工具 | 代理函数极易递归，故障影响整个进程 |
 
-要看哪些调用栈分配了 Native 堆内存，可以用 heapprofd 采样。它从 Android 10 起可用，在 `user` 构建上要求应用可调试（`debuggable`）或允许性能分析（`profileable`）。要查堆越界和释放后使用，目标 API 级别为 30 及以上的应用还可以用 GWP-ASan。它只给抽样选中的分配加上 guard page（不可访问的保护页），可能漏掉未抽中的错误。
+表里提到的 heapprofd、GWP-ASan 和 Perfetto，这里先说清它们各自能回答什么。要看哪些调用栈分配了 Native 堆内存，可以用 heapprofd 采样。它从 Android 10 起可用，在 `user` 构建上要求应用可调试（`debuggable`）或允许性能分析（`profileable`）。要查堆越界和释放后使用，目标 API 级别为 30 及以上的应用还可以用 GWP-ASan。它只给抽样选中的分配加上 guard page（不可访问的保护页），可能漏掉未抽中的错误。
 
-排查线程为什么迟迟没运行，可以先看 Perfetto 的调度轨迹。单凭调度事件，无法统计某个同步函数的全部调用。
+排查线程为什么迟迟没运行，可以先看 Perfetto 的调度轨迹。要统计某个同步函数的全部调用，单凭调度事件还不够。
 
 “PLT Hook 失败就换 Inline Hook”属于跳过风险判断。动手之前，我们先把这些问题过一遍：
 
@@ -103,9 +103,11 @@ Trap Hook 接近用户态软件断点：用断点指令触发 `SIGTRAP`，再由
 
 ## 3. bionic linker 的约束
 
+linker 的行为决定 Hook 能做什么、难在哪里。这一节我们依次看绑定时机、写权限、`DT_TEXTREL` 声明、库的可见范围和页大小，每一条都对应选型时要回答的一个问题。
+
 ### 3.1 立即绑定：装载时完成函数地址解析
 
-linker 装载 ELF 时，`soinfo::prelink_image()` 从 `DT_JMPREL` 和 `DT_PLTRELSZ` 取得 PLT 重定位表的位置和大小，跳过 `DT_PLTGOT`。下面节选 arm64 使用的 RELA 分支：
+这一小节先回答一个问题：函数地址在什么时机解析、写到哪里。linker 装载 ELF 时，`soinfo::prelink_image()` 从 `DT_JMPREL` 和 `DT_PLTRELSZ` 取得 PLT 重定位表的位置和大小，跳过 `DT_PLTGOT`。下面节选 arm64 使用的 RELA 分支：
 
 ```cpp
 case DT_JMPREL:
@@ -129,13 +131,13 @@ if (r_type == R_GENERIC_JUMP_SLOT) {
 }
 ```
 
-跟踪一次 `dlopen()` 时，可以从 `do_dlopen()` 进入库的查找和装载流程，再看 `relocate()` 中处理 `plt_rela_` 的分支。只看 `process_relocation_general()` 会漏掉走快路径的调用。内部函数名和模板分支都可能变动，应用选型关注的是绑定时机和重定位结果：
+读源码时，我们跟踪一次 `dlopen()`：从 `do_dlopen()` 进入库的查找和装载流程，再看 `relocate()` 中处理 `plt_rela_` 的分支。只看 `process_relocation_general()` 会漏掉走快路径的调用。内部函数名和模板分支都可能变动，应用选型关注的是绑定时机和重定位结果：
 
 1. 传入 `RTLD_LAZY` 不会启用桌面 Linux 常见的 lazy binding（首次调用时再解析地址）；Android 仍在装载期间完成相关重定位。
 2. PLT/GOT Hook 修改 linker 已写好的重定位结果，不依赖 `DT_PLTGOT` 提供延迟解析入口。
 3. 新装载的 ELF 有独立的重定位槽，必须另行扫描。已经完成解析的普通调用不会自行重新解析并覆盖 Hook。
 
-遇到 IFUNC（indirect function，运行时选择实现的函数），要区分选择实现的 resolver 和它返回的函数地址。`dlsym()` 和按符号名查找的重定位都可能走 `soinfo::resolve_symbol_address()`，遇到 `STT_GNU_IFUNC` 时调用 resolver。应用库的 `R_GENERIC_IRELATIVE` 则通过装载偏移和重定位加数定位 resolver，把它的返回值写入目标槽。校验旧值时，要按这条重定位的符号版本、解析结果和加数判断，不能直接拿 resolver 地址或另一个查找范围里 `dlsym()` 的结果来比。
+遇到 IFUNC（indirect function，运行时选择实现的函数），我们要区分选择实现的 resolver 和它返回的函数地址。`dlsym()` 和按符号名查找的重定位都可能走 `soinfo::resolve_symbol_address()`，遇到 `STT_GNU_IFUNC` 时调用 resolver。应用库的 `R_GENERIC_IRELATIVE` 则通过装载偏移和重定位加数定位 resolver，把它的返回值写入目标槽。所以校验旧值时，要按这条重定位的符号版本、解析结果和加数来判断；resolver 地址和另一个查找范围里 `dlsym()` 的结果都只能作参考。
 
 MTE（Memory Tagging Extension，内存标记扩展）globals 会给符合条件的全局对象使用地址标记。这套支持在 Android 16 已存在，Android 17 延续了同样的重定位语义。`should_tag_memtag_globals()` 返回 true 时，`R_AARCH64_RELATIVE` 会读取重定位目标位置里原有的值，用其中的位生成带标记的结果：
 
@@ -147,11 +149,11 @@ if (relocator.si->should_tag_memtag_globals()) {
 }
 ```
 
-这里读的是 `RELATIVE` 重定位前的原值，写回后不能再把槽里的地址当成这份元数据。`JUMP_SLOT` 用的是前面的符号地址和加数，没有这一步。排查地址不匹配时，先分清重定位类型，再区分槽本身的地址和槽里保存的值。
+这里读的是 `RELATIVE` 重定位前的原值；写回之后，槽里存的是带标记的新结果，和这份原值已经是两回事。`JUMP_SLOT` 用的是前面的符号地址和加数，没有这一步。排查地址不匹配时，先分清重定位类型，再区分槽本身的地址和槽里保存的值。
 
 ### 3.2 RELRO 限制写权限，同进程修改仍需显式处理
 
-RELRO（Relocation Read-Only）用于限制重定位后对 GOT 等控制数据的写入。`soinfo::link_image()` 中与权限有关的调用顺序如下（节选，简化了错误处理）：
+PLT/GOT Hook 要写 GOT 槽，所以要先弄清 linker 在什么时候把哪些页设成只读。RELRO（Relocation Read-Only）用于限制重定位后对 GOT 等控制数据的写入。`soinfo::link_image()` 中与权限有关的调用顺序如下（节选，简化了错误处理）：
 
 ```cpp
 bool soinfo::link_image(...) {
@@ -164,16 +166,16 @@ bool soinfo::link_image(...) {
 }
 ```
 
-槽位可能在 `.got.plt`、`.data` 或 `.data.rel.ro`。即使它落在 `PT_GNU_RELRO` 内，`protect_relro()` 返回成功也不能单独证明所在页只读。Android 17 的 linker 分两种情况处理：
+槽位可能在 `.got.plt`、`.data` 或 `.data.rel.ro`。即使它落在 `PT_GNU_RELRO` 内，光凭 `protect_relro()` 返回成功，也判断不了所在页是否只读。linker 分两种情况处理：
 
 - 常规装载时，`phdr_table_protect_gnu_relro()` 把 `PT_GNU_RELRO` 覆盖的页设为 `PROT_READ`。
-- 对按 16 KB 兼容模式装载的 ELF，`protect_relro()` 直接返回成功，权限由 `protect_16kib_app_compat_code()` 处理。能分开映射时，RELRO 前缀和代码一起映射为可读、可执行。布局不满足条件时，linker 会告警并回退到 RWX 兼容模式，再按段收紧权限。此时只有完全落在 RELRO 范围内的整页会在 RELRO 这一步设为只读，边界页可能仍可写。
+- 对按 16 KB 兼容模式装载的 ELF，`protect_relro()` 直接返回成功，权限由 `protect_16kib_app_compat_code()` 处理。能分开映射时，RELRO 前缀和代码一起映射为可读、可执行。布局不满足条件时，linker 会告警并回退到 RWX 兼容模式，再按段收紧权限。此时只有完全落在 RELRO 范围内的整页会在 RELRO 这一步设为只读，落在范围边缘的页可能仍可写。
 
-排查时，把目标槽地址和 `/proc/self/maps` 中对应的映射对上，按运行时页大小核对受影响的整页。如果方案需要临时调整权限，`mprotect()` 因地址、长度、映射类型或安全策略失败时，就停止写入，记录失败原因并降级。
+排查时，我们把目标槽地址和 `/proc/self/maps` 中对应的映射对上，按运行时页大小核对受影响的整页。如果方案需要临时调整权限，`mprotect()` 因地址、长度、映射类型或安全策略失败时，就停止写入，记录失败原因并降级。
 
 监听外层 `dlopen()` 只能告诉我们何时重新扫描。构造函数可以重入 linker，框架也可能通过私有回调更早看到模块。即使赶在构造函数之前，重定位和页保护也可能已经完成。重定位结束到 `protect_relro()` 之间没有公开回调，依赖 linker 私有实现还要承担版本风险。
 
-以 ByteHook `a8bd254f6e53` 为例，`bh_elf_get_protect()` 把 `PT_GNU_RELRO` 内的地址按 `PROT_READ` 处理，其他地址再查 `PT_LOAD`。它读的是 ELF 程序头，看不到兼容装载和后续权限变更的实际结果。手动模式下，如果注册了回调，框架会先通过回调交付原函数地址。随后逐槽处理：推断为不可写时申请写权限，再原子更新指针。这一版恢复权限的语句被注释掉了。验收时要核对写入前后的页权限，不能把框架推算的权限当成现场记录。
+以 ByteHook `a8bd254f6e53` 为例，`bh_elf_get_protect()` 把 `PT_GNU_RELRO` 内的地址按 `PROT_READ` 处理，其他地址再查 `PT_LOAD`。它读的是 ELF 程序头，看不到兼容装载和后续权限变更的实际结果。手动模式下，如果注册了回调，框架会先通过回调交付原函数地址。随后逐槽处理：推断为不可写时申请写权限，再原子更新指针。这一版恢复权限的语句被注释掉了。验收时要核对写入前后的页权限；框架推算的权限只是推算，和现场记录是两回事。
 
 
 ### 3.3 `DT_TEXTREL` 与 Inline Hook 受不同机制约束
@@ -208,7 +210,7 @@ case DT_TEXTREL:
 - 处理“改写跨页”以及一页内存在其他函数的情况；
 - 不把 `4096`、`PAGE_SIZE` 或 4 KB 掩码写死。
 
-ShadowHook `9b8b4407c9b0` 和 ByteHook `a8bd254f6e53` 都用 `getpagesize()` 初始化页大小，再据此计算保护区间。运行时对齐算对了，还要检查 `.so` 本身的段对齐。16 KB 设备也可以正常装载满足对齐要求的库，不能只看设备页大小就认定走了兼容路径。兼容模式只能让部分旧库运行，发布时仍应按 16 KB 对齐并在对应设备上测试。
+ShadowHook `9b8b4407c9b0` 和 ByteHook `a8bd254f6e53` 都用 `getpagesize()` 初始化页大小，再据此计算保护区间。运行时对齐算对了，还要检查 `.so` 本身的段对齐：16 KB 设备也可以正常装载满足对齐要求的库，是否走了兼容路径，单看设备页大小判断不了。兼容模式只能让部分旧库运行，发布时仍应按 16 KB 对齐并在对应设备上测试。
 
 
 ## 4. PLT/GOT Hook：改写调用方的重定位结果
@@ -241,7 +243,7 @@ runtime_slot = load_bias + relocation.r_offset
 
 ### 4.2 安装顺序
 
-把安装过程拆开看，一个可审计的序列通常包含这些步骤：
+把安装过程拆开看，一个每一步都能核对的序列通常包含这些步骤：
 
 1. 通过 `dl_iterate_phdr()` 枚举当前 ELF，在回调内复制后续需要的元数据，并按调用方路径或 Build ID 过滤。
 2. 从 `PT_DYNAMIC` 解析动态符号表、字符串表和 relocation 表。
@@ -296,7 +298,7 @@ ShadowHook `9b8b4407c9b0` 的这组装卸回调要求 Android 5.0 及以上。�
 
 ### 5.1 基本过程
 
-Inline Hook 要在覆盖目标位置之前，把原指令搬到 trampoline（一段执行原指令并跳回原函数的跳板代码），处理好依赖原 PC 的指令。AArch64 没有 Thumb 状态，省掉了指令集状态切换，仍要重新计算相对地址。
+Inline Hook 要在覆盖目标位置之前，把原指令搬到 trampoline（一段执行原指令并跳回原函数的跳板代码），处理好依赖原 PC 的指令。AArch64 没有 Thumb 状态，省掉了指令集状态切换，仍要重新计算相对地址。这一节我们先看搬迁的基本过程，再看 branch island、并发改写、控制流保护和代码页权限。
 
 | 维度 | ARM32 (AArch32/Thumb) | ARM64 (AArch64) |
 |------|----------------------|------------------|
@@ -337,7 +339,7 @@ ADRP 结果 = AlignDown(PC, 4096) + SignExtend(imm21) * 4096
 
 图：算例只展示地址计算，无真实设备故障；ADRP目标=原PC对齐4KB后加signed immediate×4096。
 
-步骤 6 和 7 同步的是两处不同的代码。只同步原入口，其他核心跳到 trampoline 时仍可能看不到刚写入的指令。Android NDK 代码中通常使用 `__builtin___clear_cache(begin, end)`。bionic 只在 32 位 `__arm__` 下声明 `cacheflush()`，头文件也建议新代码改用跨架构的 builtin。
+步骤 6 和 7 同步的是两处不同的代码。我们只同步原入口的话，其他核心跳到 trampoline 时仍可能看不到刚写入的指令。Android NDK 代码中通常使用 `__builtin___clear_cache(begin, end)`。bionic 只在 32 位 `__arm__` 下声明 `cacheflush()`，头文件也建议新代码改用跨架构的 builtin。
 
 ShadowHook 的 arm64 重写器按指令类型和是否使用 branch island 查表估算长度，再分组改写。`B`、`BL`、`B.cond` 共用一个处理函数，`ADR` 和 `ADRP` 共用另一个，literal load、`CBZ/CBNZ`、`TBZ/TBNZ` 也各有分支。排查搬迁错误时，除了看原入口改了几条指令，还要核对跳板里每条指令改写后占了多少字节。
 
@@ -355,7 +357,7 @@ arm64 代码可能同时使用几类控制流保护：
 - **BTI（Branch Target Identification，分支目标识别）**：bionic linker 会读取 ELF note 里的 GNU property（处理器特性声明）；ELF 声明兼容且硬件支持时，为可执行段加入 `PROT_BTI`。若 proxy 或 trampoline 所在映射受 BTI 保护，间接 `BR/BLR` 到达的入口必须落在匹配的 landing pad（允许间接分支落入的入口指令） 上。
 - **CFI（Control-Flow Integrity，控制流完整性）**：启用 Clang `cfi-icall` 的调用点会检查间接调用的目标类型。类型不匹配时，进程可能在进入代理函数前就终止。检查范围取决于编译和链接方式，跨 `.so` 的 CFI 支持仍属实验性功能，ABI 尚不稳定。不要把私有 CFI helper 当成兼容接口。
 
-Hook 框架要把这些能力纳入测试组合，CPU 架构只能当第一层筛选；至少覆盖启用 `-mbranch-protection`、LTO/CFI、不同链接可见性和不同系统库 Build ID 的产物。
+Hook 框架要把这些能力纳入测试组合，CPU 架构只能当第一层筛选；我们至少覆盖启用 `-mbranch-protection`、LTO/CFI、不同链接可见性和不同系统库 Build ID 的产物。
 
 
 ### 5.4 代码页权限
@@ -366,16 +368,16 @@ Inline Hook 需要修改可执行映射。ShadowHook `9b8b4407c9b0` 的 `sh_util
 
 ## 6. Trap Hook：框架必须维护完整的信号语义
 
-arm64 软件断点通常用 `BRK` 指令触发 `SIGTRAP`。信号可能来自软件断点、硬件断点、调试器或其他组件，处理函数至少要完成：
+Trap Hook 靠信号处理函数完成改写，所以我们先要把 `SIGTRAP` 的来路和去向弄清。arm64 软件断点通常用 `BRK` 指令触发 `SIGTRAP`。信号可能来自软件断点、硬件断点、调试器或其他组件，处理函数至少要完成：
 
 - 只消费 `si_code` 符合预期、且指令地址命中自有断点表的事件；
 - 从 `ucontext_t` 读取并按 ABI 修改寄存器与 PC；
 - 保证处理路径满足 async-signal-safe（异步信号安全）约束，即只调用 POSIX 明确允许在信号处理函数中使用的操作；
 - 处理嵌套信号、线程退出、unhook 和断点表并发；
-- 非本框架事件按完整 signal disposition 转发：区分 `SA_SIGINFO` 与单参数 handler、`SIG_DFL`、`SIG_IGN`，维护 mask 和重入语义；`SIG_DFL` / `SIG_IGN` 只作为处置标志处理，恢复默认处置要经过条件判断；
+- 非本框架事件按完整 signal disposition 转发：区分 `SA_SIGINFO` 与单参数 handler、`SIG_DFL`、`SIG_IGN`，维护 mask 和重入语义。`SIG_DFL` / `SIG_IGN` 只作为处置标志处理，恢复默认处置要经过条件判断；
 - 与 ptrace 调试器、采样器、崩溃 SDK 和 native bridge（跨架构 Native 转换层）一起测试。
 
-`debuggerd_init()` 准备好 `sigaction` 后，调用 `debuggerd_register_handlers()`。默认注册的致命信号包括 `SIGTRAP`。在 `ANDROID_DEBUGGABLE` 构建上，如果禁用了 debuggerd 的致命信号处理，这组注册会被跳过。下面是初始化代码的节选：
+平台这一侧，`debuggerd_init()` 准备好 `sigaction` 后，调用 `debuggerd_register_handlers()`。默认注册的致命信号包括 `SIGTRAP`。在 `ANDROID_DEBUGGABLE` 构建上，如果禁用了 debuggerd 的致命信号处理，这组注册会被跳过。下面是初始化代码的节选：
 
 ```cpp
 struct sigaction action = {.sa_sigaction = debuggerd_signal_handler,
@@ -386,15 +388,15 @@ action.sa_flags |= SA_EXPOSE_TAGBITS;   // 请求内核把 fault addr 的 tag bi
 debuggerd_register_handlers(&action);
 ```
 
-`SA_EXPOSE_TAGBITS` 请求内核在 `siginfo_t.si_addr` 中保留受支持架构的 address tag bits（地址高位标记），供 MTE 等故障分析使用。Android 16 的同一路径已经设置该 flag，这里的代码能证明的只是 Android 17 继续使用它。
+`SA_EXPOSE_TAGBITS` 请求内核在 `siginfo_t.si_addr` 中保留受支持架构的 address tag bits（地址高位标记），供 MTE 等故障分析使用。Android 16 的同一路径已经设置该 flag，到 Android 17 仍是如此。
 
-`debuggerd_signal_handler()` 处理 `SIGTRAP`、`SIGSEGV`、`SIGBUS`、`SIGFPE`、`SIGILL`、`SIGABRT` 等信号。常规转储路径会暂时允许 `crash_dump` 用 `ptrace` 读取进程，通过 `clone()` 建立共享地址空间的 pseudothread（分派崩溃转储的轻量线程），再由 `crash_dump` 暂停线程、生成 tombstone（Native 崩溃转储）。如果进程设置了 `no_new_privs`，处理函数会提前转入 `debuggerd_fallback_handler()`。排查时，没看到 `crash_dump` 进程也不能断定 debuggerd 没收到信号。
+`debuggerd_signal_handler()` 处理 `SIGTRAP`、`SIGSEGV`、`SIGBUS`、`SIGFPE`、`SIGILL`、`SIGABRT` 等信号。常规转储路径会暂时允许 `crash_dump` 用 `ptrace` 读取进程，通过 `clone()` 建立共享地址空间的 pseudothread（分派崩溃转储的轻量线程），再由 `crash_dump` 暂停线程、生成 tombstone（Native 崩溃转储）。如果进程设置了 `no_new_privs`，处理函数会提前转入 `debuggerd_fallback_handler()`。排查时，没看到 `crash_dump` 进程，还断定不了 debuggerd 没收到信号。
 
 这里容易混淆两个名字相近的函数。ART 的 sigchain（信号串接库）在转发给用户 handler 前，可以经 `android_handle_signal()` 调用 `debuggerd_handle_signal()` 判断能否恢复。这个函数只受理 `SIGSEGV`，用于可恢复 GWP-ASan 和宽松模式下的 MTE 故障。传入 `SIGTRAP` 会直接返回 `false`。如果断点信号传到了上面的 `debuggerd_signal_handler()` 并按致命信号处理，转储后会恢复默认处置并重新发出信号。
 
 Android 14 起，应用没有指定 `android:gwpAsanMode` 时，系统默认在部分启动中启用可恢复 GWP-ASan。命中这类故障的 `SIGSEGV` 不会再交给应用的自定义 handler。进程即使继续运行，内存也可能已经损坏，后续行为没有保证，仍应优先排查报告里的错误。
 
-应用消费自有 `SIGTRAP` 时未必生成 tombstone。要查清信号去了哪里，得看 `si_code`、调试器状态、平台 special handler（优先运行的特殊处理函数）和用户 handler 的先后顺序。一次 `sigaction()` 调用不能保证独占 `SIGTRAP`。Android 17 的 sigchain 会根据 `SA_NODEFER` 调整信号掩码，源码仍把 `SA_RESETHAND` 标为未实现，具体 flags 的端到端行为要逐一测试。
+应用消费自有 `SIGTRAP` 时未必生成 tombstone。要查清信号去了哪里，得看 `si_code`、调试器状态、平台 special handler（优先运行的特殊处理函数）和用户 handler 的先后顺序。一次 `sigaction()` 调用之后，`SIGTRAP` 未必只由本框架独占。sigchain 会根据 `SA_NODEFER` 调整信号掩码，源码仍把 `SA_RESETHAND` 标为未实现，具体 flags 的端到端行为要逐一测试。
 
 这条链路给我们两条硬约束：
 
@@ -460,7 +462,7 @@ DECLARED -> RESOLVING -> INSTALLING -> ACTIVE
                                       DISABLING -> DISABLED
 ```
 
-只有目标集合、原地址和 proxy 都已发布，才把任务标为 `ACTIVE`。解析或安装失败时，`FAILED` 要保留错误阶段和现场信息。它不保证所有槽都没动过。重试或关闭前，先核对哪些槽已改写、哪些页改过权限，避免重复安装或误恢复。
+只有目标集合、原地址和 proxy 都已发布，才把任务标为 `ACTIVE`。解析或安装失败时，`FAILED` 要保留错误阶段和现场信息。标成 `FAILED` 的任务，前面的槽可能已经写过。所以重试或关闭前，先核对哪些槽已改写、哪些页改过权限，避免重复安装或误恢复。
 
 <!-- gracker-diagram: a218-15-hook-state-machine -->
 ![状态显式表达解析、安装失败与安全停用](../../assets/diagrams/ch20/a218-15-hook-state-machine.png)
@@ -471,7 +473,7 @@ DECLARED -> RESOLVING -> INSTALLING -> ACTIVE
 
 恢复 GOT 指针之后，旧 proxy 可能仍有人在执行；恢复函数入口之后，线程也可能仍走在 proxy、原函数 trampoline 或被覆盖区间里，trampoline 要等这些调用都退出才能释放。
 
-风险较低的关闭方式是保留稳定入口，只用原子开关让 proxy 直接调用原函数。若必须物理 unhook，先阻止新调用进入待回收路径，再用匹配入口发布协议的活动调用跟踪、grace period（等旧调用退出的宽限期）或线程协调确认没有仍可进入或执行的线程，最后回收 trampoline。某一瞬间计数为零并不充分；还要确认目标 ELF 未卸载、槽或指令仍属于本框架。
+风险较低的关闭方式是保留稳定入口，只用原子开关让 proxy 直接调用原函数。若我们必须物理 unhook，先阻止新调用进入待回收路径，再用匹配入口发布协议的活动调用跟踪、grace period（等旧调用退出的宽限期）或线程协调确认没有仍可进入或执行的线程，最后回收 trampoline。某一瞬间计数为零并不充分；还要确认目标 ELF 未卸载、槽或指令仍属于本框架。
 
 <!-- gracker-diagram: a218-16-retire-trampoline -->
 ![物理卸载先关闭新入口，再等待旧执行退出](../../assets/diagrams/ch20/a218-16-retire-trampoline.png)
@@ -512,18 +514,18 @@ FD 即 file descriptor（文件描述符）。这类方案适合辅助定位 FD 
 
 ### 9.4 新 ELF 装载
 
-如果插件、动态特性或 SDK 在扫描后才装载，只扫描一次就会漏掉新调用方。可以订阅框架的装载回调，或在安全时点刷新模块。同一装载代次内按路径、Build ID、load bias 和目标项去重。确认实例已卸载后，让旧任务失效；再次装载时，即使路径、Build ID 和地址都没变，也要建立新代次。
+如果插件、动态特性或 SDK 在我们扫描之后才装载，只扫描一次就会漏掉新调用方。可以订阅框架的装载回调，或在安全时点刷新模块。同一装载代次内按路径、Build ID、load bias 和目标项去重。确认实例已卸载后，让旧任务失效；再次装载时，即使路径、Build ID 和地址都没变，也要建立新代次。
 
-`dlclose()` 会减少引用计数，即使计数降到零，库也未必卸载。bionic 建议尽量让库保持打开。仅凭 `dlclose()` 成功返回，既不能认定映射已经消失，也不能假定旧函数指针仍然有效。
+`dlclose()` 会减少引用计数，即使计数降到零，库也未必卸载。bionic 建议尽量让库保持打开。`dlclose()` 成功返回之后，映射是否已经消失、旧函数指针是否仍然有效，都还要另行确认。
 
-`dl_iterate_phdr()` 回调里的 `dlpi_adds` 和 `dlpi_subs` 从 API 30 起可用，兼容旧系统时要先检查回调传入的结构体大小。两者统计整个进程的装卸事件，无法指出哪一个库换了实例。单个 ELF 的装载代次仍要由框架维护。
+`dl_iterate_phdr()` 回调里的 `dlpi_adds` 和 `dlpi_subs` 从 API 30 起可用，兼容旧系统时要先检查回调传入的结构体大小。两者统计的是整个进程的装卸事件；要分辨哪一个库换了实例，单个 ELF 的装载代次仍要由框架维护。
 
 
 `soinfo::call_constructors()` 被调用，也不一定会执行构造函数。重复打开已经初始化的库时，linker 还会检查构造函数是否已调用。ShadowHook 手册说明，框架需要扫描 `soinfo` 中这个标志及其他字段的偏移，并按 Android 版本适配。依赖这些私有字段的方案，要随框架一起发布适配表、失败停用和回滚策略。
 
 ### 9.5 API level 与二进制身份校验
 
-对照 `android-16.0.0_r1` 与 `android-17.0.0_r1` 可以确认：两者都不支持 `RTLD_LAZY` 的延迟解析，debuggerd 都会设置 `SA_EXPOSE_TAGBITS`，也都包含 permissive MTE（记录 MTE 故障后允许继续执行的宽松模式） 和 MTE globals 相关路径。所以这些机制区分不了 Android 16 与 17，更当不成某个 Hook 可安装的充分条件。
+我们对照 `android-16.0.0_r1` 与 `android-17.0.0_r1` 可以确认：两者都不支持 `RTLD_LAZY` 的延迟解析，debuggerd 都会设置 `SA_EXPOSE_TAGBITS`，也都包含 permissive MTE（记录 MTE 故障后允许继续执行的宽松模式） 和 MTE globals 相关路径。所以这些机制区分不了 Android 16 与 17，更当不成某个 Hook 可安装的充分条件。
 
 API level 只适合作为第一层筛选。安装前还要检查：
 
@@ -563,7 +565,7 @@ API level 只适合作为第一层筛选。安装前还要检查：
 - [ ] 验证新 ELF 装载、卸载和重复安装
 - [ ] 验证 PAC、BTI、CFI、LTO 与不同可见性组合
 - [ ] 代理函数签名完整，保存 `errno`，具备重入保护
-- [ ] Inline patch 有并发发布和 I-cache 维护证据
+- [ ] Inline patch 有并发发布流程和 I-cache 同步记录
 - [ ] Trap handler 只消费自有断点，并正确串接其他信号处理者
 - [ ] 关闭功能不立即释放仍可能执行的 proxy 或 trampoline
 - [ ] 崩溃事件可还原目标 Build ID、偏移、原指令或 relocation
