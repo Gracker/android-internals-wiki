@@ -30013,6 +30013,9 @@
     },
     {
       "chapter": "src/part5-app/ch26-observability/03-online-troubleshooting-diagnostic-rom.md",
+      "close_note": "26.3 保留 L239、268 的首次释义。L485–487 区分堆快照、分配样本、调度与 CPU 栈采样；L591–593 用分发包内的库目录和设备支持列表核对 ABI。跨章术语、图注和文件记录边界保留，regloss 4→0。依据 android-17.0.0_r1 ProfilingManager.java:132–142,298–310，Configs.java:802–815,871–890,1004–1029，Build.java:312–318，NativeLibraryHelper.java:227–257；文档行号见 logs/rework/2026-12-26-20261226-133557-rework-d9713a40-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261226-133557-rework-d9713a40",
       "created_at": "2026-12-25T21:55:41.586611+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261225-213057-cn-rewrite-d9713a40fd3489df",
@@ -30021,10 +30024,10 @@
       "log_path": "",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "26.3 文风结构地板：regloss 4（ABI / Java heap dump / heap profile / stack sampling 各两处不同解释，96449c871 括注恢复产物）+ 术语级 jargon（证据包×3 为 26.6 / 26.9 / 26.10 引用的跨章术语、图注对应 a288-01 SVG 标签、统计口径、A—D 分级「证据等级」、文件记录「边界」）；最差 H2 地板约 1.0，每次 cooldown 后被 cn-rewrite 重选只换来「我们」+N，需人工决定合并括注对或改 SVG 标签",
       "type": "style-gloss",
-      "updated_at": "2026-12-25T21:55:41.586611+08:00"
+      "updated_at": "2026-12-26T13:42:39.136488+08:00"
     },
     {
       "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
