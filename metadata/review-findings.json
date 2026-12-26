@@ -30870,6 +30870,23 @@
       "summary": "26.6 文风结构地板：H2「退出原因、状态、Trace 与访问范围」rank 1.2 = 6 处术语名审计词（证据等级 / 最低证据表头 / 原始证据 / `evidence[]` 数组 / 证据指纹 / 26.3 证据包 / 用户统计口径），neg / regloss / banned 已为 0；每次 cooldown 后被 cn-rewrite 重选只换来「我们」+N，需人工决定是否统一改术语或豁免",
       "type": "style-jargon-floor",
       "updated_at": "2026-12-26T21:44:29.294079+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/02-app-cold-start-binder-trace.md",
+      "created_at": "2026-12-26T22:15:04.514549+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261226-220057-cn-rewrite-1292cab7390e2a38",
+      "details": "第 6 轮 aiw-chinese-rewrite（20261226-220057-cn-rewrite-1292cab7390e2a38；此前 5 轮 cn-rewrite 均 changed 并 pushed：20261011-133033 / 20261019-230020 / 20261022-233020 / 20261101-020019 / 20261212-170018，另有 96449c871 括注恢复提交）复核确认的结构下限。第 5 轮（12-12）只在 evidence / Obsidian 报告里记了地板、未开 finding，本轮按规则补开，并按快路径 close needs-human-review，不再做「我们」+1。章节字节与 12-12 的 after.md 完全一致（sha16 7ec8a0fea9cf7eda）。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块实时重算：全文 neg 0.15（2 处）、jargon 0.22（3 处）、regloss 1、banned 0、long_paras 0、我们 26 / cjk 13396，与 12-12 第 5 轮 after 值逐项相同；正文无 >80 汉字或 ≥2 分号的句子（唯一命中 L131 是导语的源码基线引用块，三个分句用分号并列，不是正文长句），无括号后多余空格，7 个表格均有 lead-in，无禁用词、无 AI 腔句式。\n最差 H2「用 Binder Trace 还原跨进程等待」score 1.15 = regloss 1 + jargon 0.15：\n1) cookie ×2：L839（2.5 节，atrace async trace）「cookie（同一异步区间的配对 ID）」/ L1241（6.5 节，`TF_UPDATE_TXN` 替换条件）「cookie（与该 node 关联的用户空间标识）」。两处是同名字段的不同对象：前者是 atrace 异步区间用来配对 begin/end 的 ID，后者是 Binder node 上返回给用户空间的标识。\n2) L976 图注「只接触边界不算相交」的「边界」：半开 startup 窗口端点的技术用法；对应 SVG（ed08-02-startup-clip-and-nesting）的标签写的也是「只在边界接触不算相交」，第 5 轮为保持图注与图一致而保留。\n次差 H2「从启动请求到首帧」score 0.88 = 2×0.35 + 0.18：\n3) L301「另有启动体验目标（入口操作到用户数据出现，不能无条件与窗口 drawn 口径视作同一指标）」：括注内文同时贡献 1 处计数否定「不能」和 1 处「口径」；compare 的删除括注检查把括注内文逐字冻结。\n4) L342「`getStartComponent()` 从 API 36 才公开，API 35 不能直接调用」：版本可用性陈述；11-01 那轮 GPT 审查否掉过它的正面写法（「还没有这个方法」扩大了否定范围），按原句保留。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留（cookie 在正文里只出现在这两处括注旁，但术语仍在），本车道一条都删不了、也合并不了。本轮 scratch 实验六组全部 pass=false：A 去掉 L1241 第二处 cookie 括注 -> 删除括注 + 文风指标没有明显改善；B 把 L1241 统一成 2.5 的释义 -> 删除括注 + 没有明显改善（且两处对象不同，统一在技术上不准确）；C 把 L1241 改成「和 cookie 相同，这里的 cookie 是与该 node 关联的用户空间标识。」-> 删除括注 + 没有明显改善；D 改写 L301 括注去掉「不能 / 口径」-> 删除括注「另有启动体验目标（…）」+ 没有明显改善（neg 0.15->0.07，不到 0.3 的改善阈值）；E 图注「边界」->「端点」-> 仅「文风指标没有明显改善」；F L342 改成「API 35 上这个方法还不存在」-> 仅「文风指标没有明显改善」（且该写法曾被 GPT 否决）。\nrank --top 80 --exclude-days 3：本章最差 H2 在原始第 22 行（1.1，与 pre-run rank_line 逐字相同），上方 21 行全是未跟踪的 iCloud 重名副本，去掉后是真实第 1 行（与 ch08/04、ch14-perfetto/13、ch15-other-tools/09、ch17-apm/07 并列 1.1）；次差 H2 在原始第 63 行 / 真实第 41 行（0.9）；真实第 20 行阈值 1.0（ch15-other-tools/02）。12-12 第 5 轮收口时本章不在 rank --top 60 里，之后随上方章节陆续改完而上浮——分数未变，是池子变干净了。因此本章每次 fire 都会被重新选中，唯一合规 compare 杠杆是「我们」+1（88 个 H2/H3/H4 里 64 个仍无「我们」，多为列表 / 表格型小节），不是一轮有效改写。\n建议人工或 rework 车道在非 cn-rewrite 提交里：\n(a) L1241 改成不挂在 cookie 术语上的写法，例如「- target node pointer（目标 node 的内核指针）和 cookie 相同，这里的 cookie 是与该 node 关联的用户空间标识。」——解释保留，regloss 归零；不要把两处 cookie 释义统一成同一句，两处是不同对象。\n(b) L301 括注改写成正文，例如「另有启动体验目标，按入口操作到用户数据出现来算，和窗口 drawn 是两个指标：冷启动低于 500 ms、…」（技术含义不变：入口操作到用户数据出现不能无条件与窗口 drawn 视作同一指标）。\n(c) 可选：L976 图注「只接触边界」->「只在端点接触」，改前同步 SVG 标签；L342 版本句按原句保留即可（一段只留一句否定式提醒，符合规则）。\n(a)(b) 完成后最差 H2 降到 0.15、次差 H2 降到 0.18，本章退出 rank 前列；在此之前下一次选中本章时直接 close needs-human-review 引用本 finding（快路径），不再做「我们」+1。",
+      "id": "finding-ee588ae0f128",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-220057-cn-rewrite-1292cab7390e2a38.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261226-220057-cn-rewrite-1292cab7390e2a38）"
+      ],
+      "status": "open",
+      "summary": "8.2 受保护括注与版本句构成 rank 结构下限（最差 H2「用 Binder Trace 还原跨进程等待」1.15 = cookie 一组同术语不同解释的括注 + 图注「只接触边界不算相交」的「边界」0.15；次差 H2「从启动请求到首帧」0.88 = 2×0.35 + 0.18，来自「启动体验目标」受保护括注内的「不能 / 口径」与「API 35 不能直接调用」版本句），第 6 轮 aiw-chinese-rewrite 入选时本章在 rank --exclude-days 3 真实第 1 行（1.1），每次 fire 都会被重新选中只换来「我们」+1；需在非车道提交里把 6.5 的 cookie 括注改成不挂在术语上的写法、把「启动体验目标」括注改写成正文",
+      "type": "style-gloss",
+      "updated_at": "2026-12-26T22:15:04.514549+08:00"
     }
   ],
   "schema_version": 1
