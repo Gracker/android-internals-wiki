@@ -30095,7 +30095,7 @@
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
-      "close_note": "对照 AwContents.java:5221–5250 与 aw_contents.cc:1292–1329，分开失败画背景与软件绘制；按 Perfetto FrameTimeline 说明 Android 12 起的 App / SF 帧关联及缺失轨迹时的证据上限。",
+      "close_note": "对照 AwContents.java:5221–5250 与 aw_contents.cc:1292–1329，分开失败画背景与软件绘制；按 Perfetto FrameTimeline 说明 Android 12 起的 App / SF 帧关联及缺失轨迹时的证据上限。 复核依据：wv-04、wv-05、wv-26、wv-27、wv-28。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261226-100557-ab28b59e",
       "created_at": "2026-12-26T10:19:01.897023+08:00",
@@ -30112,14 +30112,14 @@
         "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/android_webview/java/src/org/chromium/android_webview/AwContents.java",
         "https://perfetto.dev/docs/data-sources/frametimeline"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "硬件绘制失败被当作软件绘制入口，且未区分 FrameTimeline 的平台范围和上屏证据。",
       "type": "source-accuracy",
-      "updated_at": "2026-12-26T10:25:34.384479+08:00"
+      "updated_at": "2026-12-26T10:30:54.917744+08:00"
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
-      "close_note": "按 WebViewClient.java:577–601、RenderProcessGoneDetail.java:23–52 和 WebView.java:2333–2366 修正未处理退出后果、被杀归因、共享实例清理及优先级。",
+      "close_note": "按 WebViewClient.java:577–601、RenderProcessGoneDetail.java:23–52 和 WebView.java:2333–2366 修正未处理退出后果、被杀归因、共享实例清理及优先级。 复核依据：wv-29、wv-31、wv-32。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261226-100557-ab28b59e",
       "created_at": "2026-12-26T10:19:01.971538+08:00",
@@ -30134,14 +30134,14 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/RenderProcessGoneDetail.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebView.java"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "渲染进程被杀与内存不足混用，未处理退出时的宿主后果和共享优先级说明不完整。",
       "type": "lifecycle",
-      "updated_at": "2026-12-26T10:25:34.453872+08:00"
+      "updated_at": "2026-12-26T10:30:55.009951+08:00"
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
-      "close_note": "核对 WebKit 1.18.0 发布源码及 AAR 签名，区分三参数启动回调、部分初始化、受限预取入口、稳定和实验预渲染重载，列出 HTTPS、线程和特性条件。",
+      "close_note": "核对 WebKit 1.18.0 发布源码及 AAR 签名，区分三参数启动回调、部分初始化、受限预取入口、稳定和实验预渲染重载，列出 HTTPS、线程和特性条件。 复核依据：wv-06、wv-07、wv-17、wv-18、wv-19、wv-20。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261226-100557-ab28b59e",
       "created_at": "2026-12-26T10:19:02.040701+08:00",
@@ -30157,14 +30157,14 @@
         "https://developer.android.com/develop/ui/views/layout/webapps/speculative-loading",
         "https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.18.0/webkit-1.18.0-sources.jar"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "WebKit 启动回调迁移、预渲染重载的弃用和实验边界未写明。",
       "type": "api-lifecycle",
-      "updated_at": "2026-12-26T10:25:34.522703+08:00"
+      "updated_at": "2026-12-26T10:30:55.107554+08:00"
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
-      "close_note": "按 RFC 9111 §4.1、WebResourceRequest/Response、WebViewCompat.java:562–570,785–809 和 Android Bridge 指南限缩静态清单适用域，说明消息注销、迟到回调与重建注册。",
+      "close_note": "按 RFC 9111 §4.1、WebResourceRequest/Response、WebViewCompat.java:562–570,785–809 和 Android Bridge 指南限缩静态清单适用域，说明消息注销、迟到回调与重建注册。 复核依据：wv-11、wv-12、wv-13、wv-14、wv-21、wv-22、wv-23。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261226-100557-ab28b59e",
       "created_at": "2026-12-26T10:19:02.110722+08:00",
@@ -30180,10 +30180,10 @@
         "https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.18.0/webkit-1.18.0-sources.jar",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebResourceRequest.java"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "离线示例只传 URL 与主框架标志，读者无法据此校验请求变体；消息监听器也会跨导航保留。",
       "type": "security-boundary",
-      "updated_at": "2026-12-26T10:25:34.591562+08:00"
+      "updated_at": "2026-12-26T10:30:55.177257+08:00"
     }
   ],
   "schema_version": 1
