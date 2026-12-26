@@ -30855,6 +30855,9 @@
     },
     {
       "chapter": "src/part5-app/ch26-observability/06-application-exit-versioned-diagnostics.md",
+      "close_note": "26.6 采用方案 A。L245、275–298、351 以启动标记和内存采样区分未知、疑似及系统记录，给出字段填法和跨来源去重示例。android-17.0.0_r1 ApplicationExitInfo.java:78–115,897–949；AppExitInfoTracker.java:412–429；ActivityManager 官方参考 getHistoricalProcessExitReasons 的 API 30 声明。原 H4 锚点经 mdBook 验证保留；目标 H2 同算法复测 1.2→0.0，未增加「我们」，未改选择器。详见 logs/rework/2026-12-26-20261226-213557-rework-5265c492-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261226-213557-rework-5265c492",
       "created_at": "2026-12-26T19:11:53.153826+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261226-190057-cn-rewrite-5265c492c2cd8378",
@@ -30863,10 +30866,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-190057-cn-rewrite-5265c492c2cd8378.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "26.6 文风结构地板：H2「退出原因、状态、Trace 与访问范围」rank 1.2 = 6 处术语名审计词（证据等级 / 最低证据表头 / 原始证据 / `evidence[]` 数组 / 证据指纹 / 26.3 证据包 / 用户统计口径），neg / regloss / banned 已为 0；每次 cooldown 后被 cn-rewrite 重选只换来「我们」+N，需人工决定是否统一改术语或豁免",
       "type": "style-jargon-floor",
-      "updated_at": "2026-12-26T19:11:53.153826+08:00"
+      "updated_at": "2026-12-26T21:44:29.294079+08:00"
     }
   ],
   "schema_version": 1
