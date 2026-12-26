@@ -2,11 +2,13 @@
 title: 线上排障、诊断通道与非 Play ROM 适配
 chapter: '26.3'
 section: '26.3'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37); ProfilingManager details include Android 16 minor API version 36.1
-last_verified: '2026-11-22'
-last_source_verified_at: '2026-11-22'
-last_verified_against: Targeted source review of AOSP android-17.0.0_r1 ProfilingTrigger, ProfilingManager, Configs, ART perfetto_hprof, ApplicationExitInfo, StatsManagerService and statsd main; Android Developers profiling capture/analysis/API docs, JobScheduler, InstallSourceInfo, logging security, Google Play vitals/staged rollout and Firebase Remote Config docs checked 2026-11-22; heap-graph format, profiling availability, trigger preconditions and pre-API34 exit-reason semantics corrected; source review only, prior host-stub checks not repeated, no Android device test
+last_verified: '2026-12-26'
+last_source_verified_at: '2026-12-26'
+last_verified_against: >-
+  2026-12-26 targeted check of profiling types, capture timing and native library ABI matching against AOSP android-17.0.0_r1 ProfilingManager, Configs, ART perfetto_hprof, Build and NativeLibraryHelper, Android Developers profiling and Build references and the NDK ABI guide.
+  Targeted source review of AOSP android-17.0.0_r1 ProfilingTrigger, ProfilingManager, Configs, ART perfetto_hprof, ApplicationExitInfo, StatsManagerService and statsd main; Android Developers profiling capture/analysis/API docs, JobScheduler, InstallSourceInfo, logging security, Google Play vitals/staged rollout and Firebase Remote Config docs checked 2026-11-22; heap-graph format, profiling availability, trigger preconditions and pre-API34 exit-reason semantics corrected; source review only, prior host-stub checks not repeated, no Android device test
 last_idle_audit_at: '2026-11-22T18:37:14+08:00'
 confidence: medium
 sources:
@@ -112,6 +114,14 @@ sources:
   path: https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture
 - type: android-doc
   path: https://developer.android.com/topic/performance/tracing/profile-types-overview
+- type: android-doc
+  path: https://developer.android.com/ndk/guides/abis
+- type: android-doc
+  path: https://developer.android.com/reference/android/os/Build
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Build.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/content/NativeLibraryHelper.java
 tags:
   - troubleshooting
   - remote-logging
@@ -136,7 +146,7 @@ related_chapters:
 - '26.13'
 last_draft_polish_at: '2026-08-15T19:23:49+08:00'
 last_review_finalize_at: '2026-08-15T19:23:49+08:00'
-last_rework_at: '2026-08-15T19:23:49+08:00'
+last_rework_at: '2026-12-26T13:39:57+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part5-app/ch26-observability/05-online-troubleshooting.md
@@ -472,7 +482,9 @@ Android 不保证某个应用进程长期存活，所以各进程可以写自己
 
 Android 15 / API 35 引入 `ProfilingManager`，本节按[`ProfilingManager` 源码](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java)这一版实现来讲。
 
-`requestProfiling()` 的公开类型覆盖 system trace、Java heap dump（Java 堆对象快照）、heap profile（按采样统计内存分配）和 stack sampling（周期性采集调用栈）。它是受系统配额与脱敏规则控制的一次性 profiling 入口，不提供持续业务日志。
+`requestProfiling()` 发起一次性采集请求，受系统配额和脱敏规则约束。要持续记录业务状态，仍得靠应用自己的日志。
+
+同样是排查内存增长，想知道采集时谁还引用着某个 Java 对象，就用 Java heap dump 看堆快照里的引用链；想知道一段时间内哪些代码分配了较多内存，就用 heap profile 看分配样本。查线程调度和等待时间用 system trace，查 CPU 热点用 stack sampling 定期采集调用栈。
 
 官方当前建议多数场景优先使用 AndroidX 高层封装来构造请求，以减少参数组合错误。无论使用哪层封装，系统配额与 `ProfilingResult` 的结果语义都不变。
 
@@ -576,7 +588,9 @@ Android 的[日志安全建议](https://developer.android.com/privacy-and-securi
 
 ### Xlog、Logan、Holmes 类方案的结构对比
 
-这里我们把 Xlog、Logan、Holmes 作为三类架构原型来看。某个当前版本的具体实现、安全算法或维护状态，以选型时的实际检查为准：正在采用的版本、许可证、ABI（应用二进制接口，决定 native 库面向的 CPU 架构）兼容性（native 库面向的 CPU 架构）、加密协议、崩溃恢复和服务端组件。
+这里我们只比较 Xlog、Logan、Holmes 代表的三类架构。选型时要针对实际采用的版本，逐项核对具体实现、许可证、安全算法、加密协议、崩溃恢复机制、服务端组件和维护状态。
+
+如果方案用到了 native 库，光看设备的 CPU 架构还不够。核对 ABI 兼容性时，打开实际分发的 APK 和分包，找到存放该库的 [`lib/<abi>/` 目录](https://developer.android.com/ndk/guides/abis)，再看对应的 ABI 是否在目标设备的 [`Build.SUPPORTED_ABIS`](https://developer.android.com/reference/android/os/Build#SUPPORTED_ABIS) 列表里。
 
 | 方案类型 | 主要价值 | 工程成本 | 适用条件 |
 |---|---|---|---|
