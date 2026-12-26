@@ -450,7 +450,7 @@ Android 15 / API 35 引入公开的 `ProfilingManager`，实现位于 Mainline P
 - 请求专用的 `Executor` 与 `Consumer<ProfilingResult>`，用于当前 `requestProfiling()`。`Executor` 决定在哪个线程执行回调，`Consumer` 接收结果对象。
 - `registerForAllProfilingResults()` 注册的全局监听器，既接收应用请求结果，也接收系统 trigger 结果。
 
-发起请求时，要同时提供专用 listener / executor，或预先通过 `registerForAllProfilingResults()` 登记全局组合。若当前调用没有完整的专用组合，且该 `ProfilingManager` 实例未登记任何监听器，`requestProfiling()` 会同步抛出 `IllegalArgumentException`，不会启动采集，也不会收到这次请求的结果回调。调用方要在发起请求处记录这类配置错误，不能只等异步 `ProfilingResult`。系统触发的结果没有请求现场的 callback（回调），只能经全局监听器交付；应用若在生成结果时未运行，下次启动并重新注册监听器后仍可能收到该结果。
+发起请求时，我们要同时提供专用 listener / executor，或者预先通过 `registerForAllProfilingResults()` 登记全局组合。若当前调用没有完整的专用组合，且该 `ProfilingManager` 实例未登记任何监听器，`requestProfiling()` 会同步抛出 `IllegalArgumentException`，既不会启动采集，也不会收到这次请求的结果回调。这类配置错误要在发起请求处记录下来，单等异步 `ProfilingResult` 是等不到的。系统触发的结果没有请求现场的 callback（回调），只能经全局监听器交付；应用若在生成结果时未运行，下次启动并重新注册监听器后仍可能收到该结果。
 
 成功文件的位置必须读 `ProfilingResult#getResultFilePath()`。目录结构和文件命名属于实现细节，上传器不要自行拼接 `/data/user/0/<package>/files/profiling/...` 这样的路径。`ProfilingResult` 在 API 35 提供 error code、error message、结果路径与 tag，`getTriggerType()` 从 API 36 才加入，要单独做版本检查。只有 `ERROR_NONE` 才进入成功文件处理。tag 是调用方附加的短标识，`ProfilingResult` 也没有 `getProfilingType()`。
 
@@ -461,11 +461,11 @@ Android 15 / API 35 引入公开的 `ProfilingManager`，实现位于 Mainline P
 
 注册 trigger 表达的是应用对某类事件结果的兴趣，产物要等条件满足才会出现。需要历史 trace 快照的类型，要求事件发生时系统抽样的后台 trace 正在运行、注册有效且预算允许，它的 ring buffer 满了就覆盖旧事件。OOM heap dump 与 cold-start 新建的 trace/stack 采样各有各的机制，我们要分别对待：“已有后台 trace 正在运行”这个前提属于需要历史 trace 快照的那一类。
 
-trigger 注册会跨应用重启和系统重启保留，全局结果监听器不会。每次新进程启动后，仍要在后台 executor 上注册监听器。远程配置关闭采集、设备退出采样分组或排障结束时，要调用 `removeProfilingTriggersByType()` 或 `clearProfilingTriggers()` 撤销已有注册；仅跳过下一次 `addProfilingTriggers()`，停不掉之前注册的 trigger。
+trigger 的注册会跨应用重启和系统重启保留，全局结果监听器则不会。所以每次新进程启动后，仍要在后台 executor 上重新注册监听器。反过来，远程配置关闭采集、设备退出采样分组或排障结束时，要调用 `removeProfilingTriggersByType()` 或 `clearProfilingTriggers()` 撤销已有注册；只跳过下一次 `addProfilingTriggers()`，之前注册的 trigger 仍然生效。
 
-结果和文件也有保留期限。官方指南给出的未交付结果保留上限是 7 天；已交付文件在较新的 Profiling 模块中会在 5 天后自动清理，`android-17.0.0_r1` 的文件清理路径仍受 `oldFilesCleanup` flag 控制。收到回调后，应按预算校验并转存到应用自管的私有队列，不要把系统交付目录当作长期档案。
+结果和文件也有保留期限。官方指南给出的未交付结果保留上限是 7 天；已交付文件在较新的 Profiling 模块中会在 5 天后自动清理，`android-17.0.0_r1` 的文件清理路径仍受 `oldFilesCleanup` flag 控制。所以收到回调后，我们要按预算校验并转存到应用自管的私有队列，别把系统交付目录当作长期档案。
 
-trigger 命中冷却期、系统限流，或所需的后台 trace 没有运行时，系统可以直接跳过，不调用全局结果监听器。普通应用不能从“没有回调”区分这些原因，只能记为结果未知。主动请求已经返回的限流错误，则保留 `ERROR_FAILED_RATE_LIMIT_PROCESS` 或 `ERROR_FAILED_RATE_LIMIT_SYSTEM`；本地调试可用 `adb shell dumpsys profiling_service` 辅助检查服务状态。
+trigger 命中冷却期、系统限流，或所需的后台 trace 没有运行时，系统可以直接跳过，不调用全局结果监听器。单凭“没有回调”，普通应用区分不了这几种原因，只能把结果记为未知。主动请求已经返回的限流错误，则保留 `ERROR_FAILED_RATE_LIMIT_PROCESS` 或 `ERROR_FAILED_RATE_LIMIT_SYSTEM`；本地调试可用 `adb shell dumpsys profiling_service` 辅助检查服务状态。
 
 #### API 36
 
@@ -609,7 +609,7 @@ profiling 文件可能包含比普通日志更敏感的内容：
 
 采集设计至少要包含用户授权或适用的合规依据、数据最小化、传输与静态加密、访问审计、保留期限、删除机制和远程关闭能力。tag、caseId 和文件名中不要放用户输入、账号、URL、token 或其他敏感值。
 
-采集预算应来自设备实验和线上观测。system trace 按时长与缓冲大小评估，stack sampling 按采样频率评估，heap dump 按停顿、峰值内存和文件大小评估。配置应区分诊断案例、版本、设备和采集类型；系统 rate limiter 之外，应用仍需自己的并发控制与预算。应用主动跳过采集或收到限流错误时，上报轻量状态和已知原因；trigger 没有回调时保留未知状态，不要立即循环重试。
+采集预算应来自设备实验和线上观测。system trace 按时长与缓冲大小评估，stack sampling 按采样频率评估，heap dump 按停顿、峰值内存和文件大小评估。配置应区分诊断案例、版本、设备和采集类型。系统 rate limiter 之外，应用仍需自己的并发控制与预算。应用主动跳过采集或收到限流错误时，上报轻量状态和已知原因；trigger 没有回调时保留未知状态，不要立即循环重试。
 
 
 ### 与 26.3 证据包模板的关系
