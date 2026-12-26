@@ -2,7 +2,7 @@
 title: WebView 性能优化实战
 chapter: '22.16'
 section: '22.16'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-10-25'
 last_verified_against: AOSP android-17.0.0_r1; AndroidX WebKit 1.18.0 published AAR/sources and release notes; Android Developers docs; Chromium android_webview architecture
@@ -34,6 +34,10 @@ sources:
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebSettings.java
 - type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java
+- type: official
+  path: https://developer.android.com/tools/dumpsys
+- type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/RenderProcessGoneDetail.java
 - type: official
   path: https://developer.android.com/develop/ui/views/layout/webapps/webview
@@ -51,6 +55,10 @@ sources:
   path: https://developer.android.com/develop/ui/views/layout/webapps/optimize-webview-startup
 - type: official
   path: https://developer.android.com/develop/ui/views/layout/webapps/load-local-content
+- type: official
+  path: https://developer.android.com/reference/androidx/webkit/WebViewAssetLoader
+- type: official
+  path: https://html.spec.whatwg.org/multipage/browsers.html#origin
 - type: official
   path: https://developer.android.com/develop/ui/views/layout/webapps/speculative-loading
 - type: official
@@ -86,6 +94,7 @@ related_chapters:
 - '20.5'
 last_idle_audit_at: '2026-08-19T14:38:36+08:00'
 last_body_apply_at: '2026-12-17T21:17:58+08:00'
+last_rework_at: '2026-12-26T09:43:04+08:00'
 ---
 
 # WebView 性能优化实战
@@ -313,12 +322,12 @@ class ActivityWebViewSlot(
 
 - 同一个 Activity 或明确的容器所有者；
 - 同一账号与同一隐私范围；
-- 同一组可信 origin（协议、主机和端口共同定义的网页安全来源）、Bridge 能力和 WebSettings 策略；
+- 同一组可信 origin（网页来源，HTTP(S) 下由协议、主机和端口共同决定）、Bridge 能力和 WebSettings 策略；
 - 页面明确支持复用；
 - trace 证明复用收益仍然存在；
 - 有内存压力收缩与 renderer 退出处理。
 
-池容量没有跨设备通用值，我们要从空闲实例 PSS（按比例归属进程的物理内存）与图形内存增量、并发打开数量、低内存设备回收率和池命中率推导。支付、第三方登录、用户输入 URL、外部网页、文件上传和权限敏感页面更适合新建实例或交给 Custom Tabs。
+池容量没有跨设备通用值。我们先在池为空时记录宿主和关联渲染进程的 PSS（进程内存占用，私有页全额计入，共享页按比例分摊）和图形内存。池里保留空闲实例后，在相同负载下再测一次。根据两次测量的差值，结合并发打开数量、低内存设备回收率和池命中率确定容量。支付、第三方登录、用户输入 URL、外部网页、文件上传和权限敏感页面更适合新建实例或交给 Custom Tabs。
 
 归还实例时还要避开几类会影响共享状态的全局操作：
 
@@ -347,7 +356,7 @@ WebView 的缓存与预取，我们按谁来控制拆开看；每一层适合放
 | 动态离线包 | App 与发布系统 | 强控制业务的 HTML、CSS、JS、图片 | 签名、原子切换、同版本资源、灰度与回退 |
 | 推测加载（speculative loading） | provider 与 App | 高概率的后续导航 | 网络、CPU、内存、隐私与未命中流量 |
 
-这些缓存层要守住一条底线：命中本地内容时仍保留 HTTP 与 origin（来源）语义。把任意 URL 映射到本地文件、忽略 MIME（媒体类型）、把多个版本的 HTML 与 JS 混用，都会让“加速”转成安全或一致性问题。
+即使资源从本地加载，也要保留 HTTP 和 origin 的语义。把任意 URL 映射到本地文件、忽略 MIME（媒体类型）、把多个版本的 HTML 与 JS 混用，都会让“加速”转成安全或一致性问题。
 
 ### `shouldInterceptRequest()` 的线程与协议约束
 
@@ -408,7 +417,11 @@ class SignedOfflineClient(
 
 ### 静态本地内容与 `WebViewAssetLoader`
 
-`WebViewAssetLoader` 可以把 APK 的 assets 或 resources 映射到形如 HTTP(S) 的 URL，使页面继续遵守 Same-Origin Policy（同源策略）。协议、帮助与内置说明这类静态页面，用它比 `file://` 合适：`file://` 与 `data:` 属于 opaque origin（无法与其他来源建立同源关系的不透明来源），而开启 `setAllowFileAccessFromFileURLs(true)` 或 `setAllowUniversalAccessFromFileURLs(true)` 又会扩大文件访问风险。
+加载协议、帮助和内置说明这类静态页面，建议用 `WebViewAssetLoader` 代替 `file://`。AndroidX WebKit 从 1.1.0 起就提供了这个类。它把 APK 的 assets 或 resources 映射到 HTTP(S) URL，默认只允许 HTTPS，页面仍遵守 Same-Origin Policy（同源策略）。
+
+WebView 把 `file://` 和 `data:` 页面的来源视为 opaque origin（不透明来源，只与自身同源）。比如，`loadData()` 用的是 `data:` URL，页面读到的 `window.origin` 是字符串 `"null"`。即使两个页面都读到 `"null"`，也别据此认定它们同源或可信。
+
+用 `setAllowFileAccessFromFileURLs(true)` 或 `setAllowUniversalAccessFromFileURLs(true)` 放宽访问限制，可能让 `file://` 页面里的恶意脚本读到应用私有文件。这两个方法从 API 16 起可用，API 30 起已弃用。Android 官方建议在各个版本上都把这两项显式设为 `false`。
 
 我们使用默认的 `https://appassets.androidplatform.net/` 时，要划清资源路径与线上 origin 各自的范围；使用自有域名时，要防止本地映射和线上同域资源混在一起。动态离线包仍需自己的签名、版本与回退系统，`WebViewAssetLoader` 不负责这些发布问题。
 
@@ -644,7 +657,7 @@ fun WebView.resolveBridgeCall(
 - 宿主进程内 GPU Service 及驱动关联的纹理与图形资源（独立 GPU 进程未必存在，这部分仍算在宿主进程内）；
 - 宿主 HWUI、窗口缓冲区与可选媒体图层。
 
-只盯宿主进程的 Java 堆，会漏掉渲染进程和图形内存。所以我们排查时先把宿主及关联渲染进程的 PID（进程号）记下来：`dumpsys meminfo` 看各类内存汇总，`/proc/<pid>/smaps_rollup`（内存映射汇总）核对单进程内存映射汇总，Perfetto 的 process / memory counter（进程与内存计数器）还原时间变化，再结合 LeakCanary 和 Chrome DevTools Memory 定位对象。空闲 WebView 池也要纳入 PSS（按共享页比例折算的实际物理内存）和图形内存统计。
+只盯宿主进程的 Java 堆，会漏掉渲染进程和图形内存。所以我们排查时先把宿主及关联渲染进程的 PID（进程号）记下来：`dumpsys meminfo` 看各类内存汇总，`/proc/<pid>/smaps_rollup`（内存映射汇总）核对单进程内存映射汇总，Perfetto 的 process / memory counter（进程与内存计数器）还原时间变化，再结合 LeakCanary 和 Chrome DevTools Memory 定位对象。统计 PSS 和图形内存时，别漏掉池里的空闲 WebView。
 
 如果内存问题表现为抖动，我们再往内核侧看。在 `android17-6.18-2026-06_r6` 内核侧，可以继续检查 page fault（缺页）、direct reclaim（业务线程同步回收内存）、`kswapd`（内核后台回收线程）、PSI memory（内存压力停顿指标）、设备启用时的 zram（压缩内存交换区）、dma-buf 分配与 GPU driver wait（GPU 驱动等待）。这些内核指标能说明系统压力和等待发生在哪里；要指出页面对象由谁持有，还是要回到宿主、渲染进程与 provider 分析。
 
