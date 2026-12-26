@@ -5,8 +5,9 @@ section: '13.13'
 section_title: Android 17 / Android XR 空间 UI 与环境资产渲染性能
 status: finalized
 applicable_versions: Android XR；Compose beta02 / SceneCore、Runtime、ARCore 1.0.0；Android 17 (API 37)
-last_verified: '2026-10-24'
-last_verified_against: Android 17 / API 37 与 android-17.0.0_r1 公共图形栈 / XR Compose 1.0.0-beta02 / XR Runtime、SceneCore、ARCore 1.0.0 / XR Projected 1.0.0-alpha14 / Compose Glimmer 1.0.0-alpha22 / Unity Android XR Extensions / OpenXR 1.1 / android17-6.18-2026-06_r6
+last_verified: '2026-12-26'
+last_idle_audit_at: '2026-12-26'
+last_verified_against: Android 17 / API 37 与 android-17.0.0_r1 公共图形栈 / XR Compose 1.0.0-beta02 / XR Runtime、SceneCore、ARCore 1.0.0 / SceneCore 1.0.1 与 XR Compose 1.0.0-rc02 泄漏修复说明 / XR Projected 1.0.0-alpha14 / Compose Glimmer 1.0.0-alpha22 / Unity Android XR Extensions / OpenXR 1.1 / android17-6.18-2026-06_r6
 last_review_finalize_at: '2026-10-07'
 confidence: high
 tags:
@@ -78,8 +79,11 @@ sources:
   path: https://developer.android.com/jetpack/androidx/releases/xr-runtime
   role: XR Runtime 1.0.0 与 suspend Session.create
 - type: official
+  path: https://developer.android.com/reference/kotlin/androidx/xr/runtime/Session
+  role: Session.create 的磁盘 I/O、工作线程示例和相机权限条件
+- type: official
   path: https://developer.android.com/jetpack/androidx/releases/xr-scenecore
-  role: SceneCore 1.0.0、entity parent、AutoCloseable 资源与动画版本边界
+  role: SceneCore 1.0.0、entity parent、AutoCloseable 资源、动画版本与 1.0.1 的资源回收修复
 - type: official
   path: https://developer.android.com/jetpack/androidx/releases/xr-arcore
   role: ARCore for Jetpack XR 1.0.0 与 RenderViewpoint API
@@ -96,11 +100,26 @@ sources:
   path: https://developer.android.com/reference/kotlin/androidx/xr/scenecore/GltfModelEntity
   role: parent 默认 null 与 scene graph 可见性
 - type: official
+  path: https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialEnvironment
+  role: 应用环境偏好、生效状态和用户看到的透视不透明度
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialCapability
+  role: APP_ENVIRONMENT 与 PASSTHROUGH_CONTROL 是两项独立能力
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/xr/scenecore/ImageBasedLightingAsset
+  role: createFromZip 的预处理输入、公开重载与线程要求
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/xr/arcore/ArDevice
+  role: deviceTracking 为 DISABLED 时 getInstance 的异常条件
+- type: official
   path: https://developer.android.com/reference/kotlin/androidx/xr/arcore/RenderViewpoint
   role: left/right/mono viewpoint 的 pose、localPose 与 fieldOfView
 - type: official
   path: https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html
-  role: OpenXR 1.1 frame loop、swapchain 与 runtime 协议
+  role: OpenXR 1.1 帧循环、swapchain 等待超时、按视图查询推荐尺寸与 Android 扩展事件
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
+  role: Android 12 起的 FrameTimeline、App Actual Timeline 终点与 SurfaceView 覆盖限制
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java
   role: Android 2D panel 的应用起帧公共层
@@ -130,7 +149,7 @@ sources:
 Android XR 覆盖多种运行形态，我们先把它们摆清楚：手机或大屏应用可以作为 compatible panel（兼容 2D 面板）运行；XR differentiated app 则可以在此之上增加 Subspace、空间面板、3D 模型、环境和感知能力；Unity/OpenXR 应用由引擎向 XR runtime 提交 swapchain image；display glasses 上的 Projected Activity 则运行在 companion host device（负责计算与连接的手机等伴随设备）上。
 
 
-这些形态都跑在 Android 进程里，共享 CPU、GPU、内存、I/O 和功耗约束，但显示终点各不相同。普通 2D 内容，我们在应用侧仍能观察 `Choreographer`、HWUI RenderThread 和 Surface buffer；再往下游，XR runtime 接手空间放置、视点与姿态、可能的 reprojection（依据更新后的姿态修正已渲染图像），最后向 XR 显示设备提交。Unity/OpenXR 走的是 runtime 管理的 frame loop 和 swapchain，与普通 View 的 `doFrame → DrawFrame → queueBuffer` 分属两套机制，直接套用会看错对象。
+这些应用都受 CPU、GPU、内存、I/O 和功耗约束，但显示终点各不相同。以头显里的 2D 面板为例，我们在应用侧仍能观察 `Choreographer`、HWUI RenderThread 和 Surface buffer。XR runtime 负责空间放置和显示合成，还可能根据更新后的姿态修正已渲染的图像（reprojection）。Unity/OpenXR 则由应用或引擎驱动帧循环，通过 `xrWaitFrame` 与 runtime 同步，向 runtime 管理的 swapchain 图像写入内容。直接套用普通 View 的 `doFrame → DrawFrame → queueBuffer`，会看错对象。
 
 动手分析时，我们先回答三个问题：
 
@@ -143,27 +162,29 @@ Android XR 覆盖多种运行形态，我们先把它们摆清楚：手机或大
 
 > 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；内核研究样本 `android17-6.18-2026-06_r6`，XR 设备可能使用其他内核分支。
 
-Jetpack XR 独立于平台 tag 发布，下表按 2026-10-24 核对，每个组件的 stable、beta、alpha 要分别看待；本文未做目标设备性能实测。
+Jetpack XR 各库独立于平台 tag 发布。下表列出本文分析代码时用的版本，另列截至 2026-12-26 与排查有关的变更。它们不代表同一项目最终解析出的依赖组合。本文未做目标设备性能实测。
 
 | 组件 | 本文采用的公开版本 | 稳定性边界 |
 | --- | --- | --- |
-| Jetpack Compose for XR | `1.0.0-beta02` | beta；部分模型 API 仍 experimental；见下文 SceneCore 依赖修正 |
-| Jetpack SceneCore | `1.0.0` stable | 另有 `1.1.0-alpha01`；不要混用新动画 API |
-| ARCore for Jetpack XR | `1.0.0` stable | 另有 `1.1.0-alpha01`；姿态与 tracking 契约按采用版本核对 |
-| Jetpack XR Runtime | `1.0.0` stable | 另有 `1.1.0-alpha02`；`Session.create` 是 suspend function |
+| Jetpack Compose for XR | `1.0.0-beta02` | 部分模型 API 仍是实验性的；`1.0.0-rc02` 另修复了球面内容的资源泄漏 |
+| Jetpack SceneCore | `1.0.0` stable | `1.0.1` 修复了会话销毁后的资源泄漏；动画 API 与 `1.1.0-alpha01` 有区别 |
+| ARCore for Jetpack XR | `1.0.0` stable | `ArDevice` 的获取条件和 `RenderViewpoint` 的位姿更新规则按稳定版核对，未采用 `1.1.0-alpha01` 的接口变更 |
+| Jetpack XR Runtime | `1.0.0` stable | 公开的 `Session.create` 是挂起函数，仍有磁盘 I/O；`1.1.0-alpha02` 的会话复用变更另查发布说明 |
 | Jetpack XR Projected | `1.0.0-alpha14` | audio/display glasses 投射 API 仍是 alpha |
 | Jetpack Compose Glimmer | `1.0.0-alpha22` | 透明 display glasses UI 仍是 alpha |
-| SDK 文档入口 | 仍显示 Developer Preview 4 提示 | 这是文档入口状态；不否定上述库已分别发布 stable 或 beta |
+| SDK 文档入口 | Developer Preview | Developer Preview 4 是一次 SDK 发布，具体库的稳定性以各自的发布说明为准 |
 
 
-Compose for XR beta02 的 release notes 要求 Kotlin 2.2，实际 POM 使用 Kotlin stdlib 2.2.20，并依赖 Runtime / SceneCore `1.0.0-rc01`。官方同时指出这个 SceneCore rc01 有已知内存泄漏，可以显式覆盖到已修复的 SceneCore `1.0.0`。这项依赖修正要放在资源常驻量测试之前，免得把已知库问题算进业务资产预算。
+Compose for XR beta02 要求 Kotlin 2.2。它的 POM 依赖 Kotlin stdlib 2.2.20、Runtime `1.0.0-rc01` 和 SceneCore `1.0.0-rc01`。测资源常驻量前先查项目最终解析出的版本。如果选中了 SceneCore rc01，可以按 [beta02 的已知问题说明](https://developer.android.com/jetpack/androidx/releases/xr-compose#1.0.0-beta02) 显式改用 SceneCore `1.0.0`，排除该条目所指的泄漏。
 
 <!-- gracker-diagram: ch13-13-04-known-dependency -->
 ![测资源前先修正已知依赖问题](../../assets/diagrams/ch13/ch13-13-04-known-dependency.png)
 
-图：beta02 的 SceneCore rc01 依赖有官方已知泄漏说明。 按 release notes 显式采用 SceneCore 1.0.0，再测业务资源常驻量。
+图：SceneCore 1.0.0 修复了 rc01 的已知泄漏。测量时要记下实际加载的库版本。
 
-构建条件同样按实际 artifact 核对：alpha14 release notes 中的 compileSdk 37 / AGP 9.2.0 是历史变更记录；本次解包 beta02 AAR，其 metadata 声明 `minCompileSdk=36`、`minAndroidGradlePluginVersion=8.9.1`，manifest 为 `minSdk=24`。这组数字是该 AAR 声明的最低条件，说明的是编译与安装下限：生产时用的 compileSdk、其余传递依赖的要求，都还要另行核对。安装范围、编译要求、设备 XR runtime 与 capability 是各自独立的条件；从 minSdk 24 推不出“普通手机可运行所有空间功能”这样的结论。
+如果退出场景后内存还降不下来，先查哪些对象没释放。会话销毁后，如果 Split Engine 的渲染器连接和上下文引用仍被持有，GPU 和 DMA-BUF 分配就可能无法回收。[SceneCore 1.0.1](https://developer.android.com/jetpack/androidx/releases/xr-scenecore#1.0.1) 通过更新 `scenecore-spatial-rendering` 依赖的 `com.google.ar:impress` 修复了这处泄漏。球面或半球面视频还要查透视状态监听器：[Compose for XR 1.0.0-rc02](https://developer.android.com/jetpack/androidx/releases/xr-compose#1.0.0-rc02) 修复了 `SpatialExternalSurfaceBaseSphere` 持有 `SurfaceEntity` 的问题。只凭退出前后的内存差值，分不清是哪一处在持有资源。
+
+构建条件也要按具体依赖核对。Compose for XR alpha14 发布说明里的 compileSdk 37 / AGP 9.2.0 是当时的变更记录。beta02 AAR 声明 `minCompileSdk=36`、`minAndroidGradlePluginVersion=8.9.1`，而 Glimmer alpha22 AAR 声明的下限分别是 37 和 9.1.0。两个包的 manifest 都写着 `minSdk=24`。项目还要满足其他传递依赖的构建要求；能安装也不代表设备有对应的 XR runtime 和空间能力。
 
 
 公开 AOSP tag 可以验证 Android 的 HWUI、Surface、BufferQueue、fence 和调度公共层；未公开的 XR compositor 内部调用链没有可核对的源码，我们对 XR runtime 的描述，也就只覆盖 Jetpack、Unity/OpenXR 与质量文档公开的协议和责任划分。
@@ -182,7 +203,9 @@ Compose for XR beta02 的 release notes 要求 Kotlin 2.2，实际 POM 使用 Ko
 | Unity / OpenXR | 引擎渲染 runtime swapchain image，经 `xrEndFrame` 等边界交给 runtime | simulation、render thread、GPU、swapchain wait/release、spacewarp/late latching |
 | Projected / Compose Glimmer | Activity 在 host phone 运行，体验投射到 audio/display glasses | host CPU/GPU、projected display 状态、连接、眼镜输入与远端 present |
 
-compatible panel 仍沿用 2D 应用生产路径，不会自动变成 3D 引擎应用；更要紧的是，应用 buffer 生成完成，离 XR 显示完成还有一段。Android App FrameTimeline 可以定位应用侧 SurfaceFrame；XR runtime 的姿态更新、空间合成、reprojection 与光学显示，要靠 runtime、引擎或设备侧的专用记录来说明。用 FrameTimeline 之前先验证它覆盖了目标 Surface，独立 Surface 和外部媒体尤其如此：缺 App slice，说明不了该内容没有在生产帧。
+compatible panel 仍沿用 2D 应用的生产路径。Android 12 起，Perfetto 的 FrameTimeline 可以帮助定位应用侧的 SurfaceFrame。App 的 Actual Timeline 取 GPU 完成和应用向 SurfaceFlinger 提交帧这两个时刻中较晚的一个作为终点。XR runtime 用了哪次姿态更新、怎样合成和重投影、用户何时看到画面，还要查 runtime、引擎或设备侧的记录。
+
+分析视频时，先确认看到的 slice 属于哪个 Surface。[Perfetto 的 FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline) 明确把 `SurfaceView` 列为暂不支持。面板有 App slice，不能据此判断独立视频帧有没有按时交付；缺少对应的 slice，也不能据此判断视频停了。
 
 下面的概念图只画责任交接；具体进程、线程或 compositor 名称，公开 API 未作固定承诺：
 
@@ -236,13 +259,15 @@ Jetpack XR SDK 由一组覆盖 UI、scene、感知和 projected device 的库组
 
 图：先确认 spatialization，再分别核算面板、实体和外部 Surface。 Home Space / 非 XR 会忽略 Subspace 代码，适用的 2D 内容要先备好。
 
-Compose beta02 里 `SpatialGltfModel` / `SpatialGltfModelState` 仍标记 `ExperimentalSpatialGltfModelApi`，源码暂未重新加入模型动画 API，旧 alpha 的动画示例就此作废。动画要走 SceneCore 这条线：stable 1.0.0 的 `getAnimations()` 仍需 `ExperimentalGltfAnimationApi` opt-in，到 1.1.0-alpha01 相关动画 API 才转正，并新增 `stopAllAnimations()`。stable 1.0.0 的公开 `GltfModelEntity.create()` 仍默认 `parent = null`。
+Compose beta02 的 `SpatialGltfModel` 和 `SpatialGltfModelState` 仍标记为 `ExperimentalSpatialGltfModelApi`，源码尚未恢复模型动画 API，旧 alpha 的动画示例不能直接套用。用 SceneCore `1.0.0` 或 `1.0.1` 时，`GltfModelEntity.getAnimations()` 仍需显式选择启用 `ExperimentalGltfAnimationApi`。
+
+对照 `1.1.0-alpha01` 的源码，`getAnimations()` 已不需要这个标记，`GltfModelEntity` 也提供了 `stopAllAnimations()`。这个版本的 `loop` 写入仍是实验性的，`GltfAnimationStartOptions` 和 `start(options)` 已废弃，改用无参 `start()`。不能把这些接口照搬到 `1.0.0`。
 
 
-scene graph（用父子关系组织空间实体的场景树）里，只有挂入可见根节点的实体才会参与对应场景；要显示模型，就在创建时传入 `session.scene.activitySpace` 等 parent，或随后设置 `entity.parent`。entity 创建成功，说明的是对象存在，资源是否已挂入可见 scene graph 还要另看。我们同时核对 entity 及祖先 enabled、空间 capability、视野和实际可见结果；挂到根只是必要条件之一。
+SceneCore `1.0.0` 的公开工厂 `GltfModelEntity.create()` 默认 `parent = null`。沿用默认值时，实体创建成功也没挂入 scene graph（用父子关系组织空间实体的场景树）。要显示模型，可以在创建时传入 `session.scene.activitySpace` 等 parent，或随后设置 `entity.parent`。挂上去仍看不到模型时，再查父节点是否接入场景、实体及祖先是否启用、当前空间能力是否允许显示 3D 内容，以及模型是否在视野内。
 
 
-资源生命周期按所有者处理：`rememberSpatialGltfModelState()` 由 Compose 的 remember 生命周期持有并调用 `close()`；手工构造 state 的调用方按契约自己负责关闭。⚠️ beta02 源码里的 state `close()` 还是 reserved-for-future 的空实现，图上先别把它画成确定的 GPU 资源释放点。SceneCore `GltfModel` / `ImageBasedLightingAsset` 则各自提供主线程 `close()` 并有 GC 清理后备，宜明确唯一所有者，在全部使用结束后关闭，避免重复关闭与关闭后继续使用。
+`rememberSpatialGltfModelState()` 返回的 state 由 Compose 管理，忘记或放弃该 state 时会调用 `close()`；手工构造的 state 由调用方负责关闭。beta02 中这个 `close()` 仍是预留的空实现，不能拿它的调用时间当作 GPU 资源释放时间。SceneCore 的 `GltfModel` 和 `ImageBasedLightingAsset` 则各自提供主线程 `close()`，也有 GC 清理后备。宜明确唯一所有者，在全部使用结束后关闭，避免重复关闭与关闭后继续使用。
 
 `entity.parent = null` 只是把实体移出场景树，清理强引用和关闭资产是另一层工作；stable 1.0.0 的 `Entity.dispose()` 为 library-group 限制且已废弃，业务代码别照旧示例调用。这些操作的返回只代表调用完成；GPU 常驻内存是否随之归零，单凭 CPU 事件看不出来。
 
@@ -258,41 +283,47 @@ scene graph（用父子关系组织空间实体的场景树）里，只有挂入
 `SpatialEnvironment` 管理应用的空间环境偏好。按 SceneCore stable 1.0.0 的模型，`SpatialEnvironmentPreference` 接收一个 `ImageBasedLightingAsset` 和一个 glTF geometry，每份偏好最多提供一份 lighting asset 和一份 geometry。用户直接看到的 skybox texture（包围场景的远景纹理）放在 geometry 资产中，独立 IBL ZIP 用于 lighting、reflection 与 specular（镜面反射高光）计算。
 
 
-环境只在 Full Space 可见。设置 preference 表达的是期望，是否立即生效还取决于 `SPATIAL_CAPABILITY_APP_ENVIRONMENT` 和当前 active 状态。preference 本身为 `null` 表示系统环境；非 null preference 的 `geometry = null` 是黑色空环境，`imageBasedLightingAsset = null` 表示没有相应 IBL。
+应用环境只在 Full Space 可见。设置了 `preferredSpatialEnvironment` 却看不到背景，先查 `session.scene.spatialCapabilities` 是否包含 `SpatialCapability.APP_ENVIRONMENT`，再看 `session.scene.spatialEnvironment.isPreferredSpatialEnvironmentActive`。如果应用环境尚未启用，系统会等到允许切换背景且具备这项能力时再应用偏好。用 `addSpatialEnvironmentChangedListener` 可以跟踪生效状态的变化，回调时间不能当作画面显示时间。
 
-passthrough 是相机画面构成的现实世界视图，开到 full opacity 时会完全遮住 geometry，所以它的控制还要单独核对 passthrough capability。
+偏好本身为 `null` 时，显示系统默认环境。偏好非空时，`geometry = null` 表示黑色空环境，`imageBasedLightingAsset = null` 表示不提供 IBL。
+
+偏好已经生效，背景仍可能被 passthrough（相机拍到的现实世界画面）挡住。应用能否控制透视要另查 `SpatialCapability.PASSTHROUGH_CONTROL`。系统可以覆盖应用请求的 `preferredPassthroughOpacity`，排查遮挡要读 `currentPassthroughOpacity`。实际值为 `1.0f` 时，透视画面会完全遮住环境几何体和天空盒。
 
 <!-- gracker-diagram: ch13-13-16-environment-apply -->
 ![环境偏好、生效与遮挡](../../assets/diagrams/ch13/ch13-13-16-environment-apply.png)
 
 图：配置偏好离实际显示还有几步，空间能力、active 与 passthrough 都要核对。 null preference 与空 geometry 是两种含义；passthrough 能力另查。
 
-从 Jetpack XR alpha04 起，官方建议把可见环境与 IBL 数据拆开：
+Jetpack XR 从 alpha04 起调整了环境资产的组织方式。[环境优化指南](https://developer.android.com/develop/xr/jetpack-xr-sdk/optimize-environment-assets) 明确指出，这项变更影响兼容性。原先设置了空间环境的应用需要迁移，把用户看到的天空盒纹理和光照数据分开准备。
 
 | 资产 | 用途 | 官方建议的边界 |
 | --- | --- | --- |
-| `.glb` / `.gltf` | 环境 geometry 与用户看到的 skybox texture | geometry 文件建议控制在 80 MB 或更小；近处 mesh 更密、远处更稀；每个 geometry patch 不超过 10,000 vertices |
-| IBL ZIP | lighting、reflection、specular 计算 | 由 HDR EXR 经 `cmgen` 预处理；输入要求 2:1 且尺寸为 2 的幂，示例 1024 × 512 |
-| black PNG | IBL 生成流程中的优化纹理 | 要求 2:1；100 × 50 是示例，用户不会直接看到 |
+| 环境几何体和天空盒纹理 | 指南列出 `.glb` / `.gltf`；用 SceneCore `1.0.0` 加载时交付 `.glb` | 几何文件建议不超过 80 MB；近处网格更密、远处更稀；每个几何分块建议不超过 10,000 个顶点 |
+| IBL ZIP | 光照、反射和镜面高光计算 | 用 `cmgen` 预处理与天空盒匹配的 HDR EXR。指南要求 EXR 宽高比为 2:1、各边尺寸为 2 的幂，推荐 1024 × 512 |
+| 纯黑 PNG | 生成 IBL 时用的优化纹理，用户不会直接看到 | 宽高比须为 2:1，指南推荐 100 × 50 |
 
 
-80 MB 与 10,000 vertices 是内容制作建议，runtime parser 并没有设这道拒绝线。超出建议值，解析、内存、GPU 和功耗成本都可能上升；某帧会不会卡顿，文件大小说了不算，要看实际帧数据。
+80 MB 针对整个几何文件，10,000 个顶点针对单个分块。指南给的是制作建议，不能据此断言某个 runtime 会接受或拒绝超出建议值的资产。加载失败先查格式、路径和加载异常；能加载但有卡顿，再对照帧数据查解析、内存、GPU 和功耗开销。
 
 拆分可见 skybox 与 lighting map 后，两者可以独立选择分辨率，避免为了光照计算读取过大的可见纹理，从而降低纹理带宽和功耗。自定义环境含 3D 对象时，缺少匹配 IBL 可能导致过亮、过暗，或反射方向与环境不一致。
 
 <!-- gracker-diagram: ed13-13-visible-environment-and-ibl-build -->
 ![用户看到的 geometry 与照明 IBL 分别制作和加载](../../assets/diagrams/ch13/ed13-13-visible-environment-and-ibl-build.png)
 
-图：SceneCore stable1.0一份environmentPreference最多一份geometry和一份lightingasset；用户看到的skybox在geometry，独立IBLZIP用于lighting/reflection/specular。可见纹理与lighting分辨率可独立选择；HDR EXR经cmgen预处理成IBLZIP，blackPNG参与优化预处理用户不可见；示例cmgen未执行，旧指南EXR说法不能替代现行loader契约。preference只表达期望，FullSpace/APP_ENVIRONMENT/active与passthrough另核，缺IBL可使自定义对象光照不匹配。
+图：一份环境偏好最多指定一个几何模型和一份 IBL。可见的天空盒纹理随模型交付，光照数据单独打包成 ZIP。图中是 `cmgen` 的制作流程示意，未实跑示例命令。
 
-⚠️ 这里文档表述有出入：添加环境指南仍保留 EXR 作 skybox 的旧说法，当前环境优化指南与 `SpatialEnvironmentPreference.geometry` API 则明确把用户可见 skybox 放进 geometry、把预处理 IBL ZIP 用于光照。我们按后两者及 stable 1.0.0 源码来区分，免得加载一个 EXR 就以为可见环境与 IBL 一次到位。
+[添加环境指南](https://developer.android.com/develop/xr/jetpack-xr-sdk/add-environments) 仍提到独立的 EXR 天空盒。迁移到 SceneCore `1.0.0` 时，旧的 `ExrImage` 已退出公开 API。把可见纹理放进 `SpatialEnvironmentPreference.geometry` 所用的模型，光照则用 `ImageBasedLightingAsset.createFromZip()` 加载预处理后的 ZIP。直接传入原始 EXR 不符合这个工厂的输入要求。
 
-官方把环境 view distance 写为距用户 200 m，并建议把用户放在约 1.5 m 高的位置。这两个数的身份要摆正：200 m 是环境制作与渲染的可见距离指导，感知传感器量程是另一回事；1.5 m 用来减少较大 UI 与地面穿插，同样只是建议，平台 API 并没有设这样的上限。
+制作天空盒纹理时，要遵守指南给出的环境可视距离：从用户所在位置算起 200 m。这个距离与感知传感器的量程无关。指南另建议把用户放在约 1.5 m 高的地形上，减少较大 UI 与地面穿插。
 
 
 ## 3D 模型与纹理资源的加载预算
 
-Jetpack XR 的内容规范支持 glTF 2.0，作者工具常输出 `.gltf` 或 `.glb`；SceneCore stable 1.0.0 的 `GltfModel.create()` API 文档同时注明，当前 loader 只支持 binary glTF（`.glb`）。Compose for XR 这边用 `SpatialGltfModel`；SceneCore 路径先通过 `GltfModel.create()` 加载，再用 `GltfModelEntity.create(..., parent = session.scene.activitySpace)` 或后续设置 parent 接入 scene graph。注意 `GltfModel.create()` 是 `@MainThread` suspend API，挂起归挂起，调用仍要落在主线程；路径与 URI 重载还要遵守对应的 assets / URI 契约。
+如果首次进入空间场景很慢，先把创建会话的时间从模型加载里拆出来。XR Runtime `1.0.0` 的 `Session.create()` 虽然是挂起函数，仍会读磁盘、加载原生库。在主线程调用，启用相应 StrictMode 检查时会触发 `DiskReadViolation`。[官方示例](https://developer.android.com/reference/kotlin/androidx/xr/runtime/Session) 用 `withContext(Dispatchers.IO)` 在工作线程创建会话。若会话由 Google Play Services for AR 提供，还要确认已获 `CAMERA` 权限，否则会抛出 `SecurityException`。
+
+加载模型和光照资产时，别沿用创建会话的线程安排。SceneCore `1.0.0` 的 `GltfModel.create()` 和 `ImageBasedLightingAsset.createFromZip()` 都是 `@MainThread` 挂起函数，要在主线程调用。`Path` 重载接收相对于应用 `assets/` 的路径，`Uri` 重载接收对应资产的 URI。Jetpack XR 支持 glTF 2.0，制作工具常输出 `.gltf` 或 `.glb`，但这个版本的 `GltfModel.create()` 只支持二进制 glTF（`.glb`）。
+
+Compose for XR 可以用 `SpatialGltfModel` 显示模型。直接用 SceneCore 时，先通过 `GltfModel.create()` 加载，再用 `GltfModelEntity.create(..., parent = session.scene.activitySpace)` 或后续设置 parent 接入场景树。
 
 
 3D 内容是否可用，以当前 `SpatialCapability.SPATIAL_3D_CONTENT` 为准，并随空间模式变化处理；对象加载成功只说明资源就位，显示条件还要另行确认。Full Space 是相关空间能力的常见使用场景，设备与 session 的实际 capability 仍要核对。
@@ -323,7 +354,7 @@ Jetpack XR 的内容规范支持 glTF 2.0，作者工具常输出 `.gltf` 或 `.
 
 图：可见优先级先交互面板必要模型、再近期纹理动画、远处低概率内容分批异步预取，离场按所有者释放/降级cache。四类成本I/O、解析对象、纹理转码上传、attach首次可见是观测分类，可重叠或由runtime内部完成，不是四个串行区间。压缩GLB/KTX2文件大小不等CPU工作集或GPU resident，实际GPU转码格式、mips、双眼targets、材质与cache改变常驻；同时测启动、峰值内存、首次可见和热，不从包体换算显存。
 
-资源加载、scene attach 与首帧 present 要分别打点。`GltfModel.create()` 返回，只说明这个加载 API 本身完成了；GPU upload 是否都在返回之后、首次 shader 是否就绪、本帧是否已被 runtime 采用，都要另行确认。我们结合 CPU/GPU 和首次可见的证据，去查实际的重叠加载、延后工作和缓存。解除 parent 只改变挂载关系；资产关闭按上一节的所有者、线程和版本契约执行。
+资源加载、scene attach 与首帧 present 要分别打点。`GltfModel.create()` 返回，只说明这个加载 API 本身完成了；GPU upload 是否都在返回之后、首次 shader 是否就绪、本帧是否已被 runtime 采用，都要另行确认。我们结合 CPU/GPU 和首次可见的证据，去查实际的重叠加载、延后工作和缓存。解除 parent 只改变挂载关系。手工加载的模型不再使用时，由资源所有者在主线程调用 `close()`。
 
 <!-- gracker-diagram: ed13-13-glb-load-attach-and-visibility -->
 ![资源返回、实体挂载与首次可见分别确认](../../assets/diagrams/ch13/ed13-13-glb-load-attach-and-visibility.png)
@@ -349,9 +380,11 @@ XR 需要同时观察四条时间线：
 
 图：重投影可复用已有图像，Spacewarp 另用 motion vector / depth。 轨道只示意一种交替合成情况；刷新率、占空比或通用 reprojection 输入都不在其规定之内。
 
-ARCore 1.0.0 的 `ArDevice` state 提供 `devicePose` 与 `trackingState`；`RenderViewpoint.left(session)` / `right(session)` 仅适用于 STEREO，`mono(session)` 在 MONO 时是单视图、在 STEREO 时位于双眼显示中心。其 state 的 `pose` 是 perception space 中的视点位姿，`localPose` 是相对设备中心 tracking point 的局部偏移，`fieldOfView` 以弧度表示。
+在 ARCore for Jetpack XR `1.0.0` 中，查设备位姿前先看 `session.config.deviceTracking`。Runtime `1.0.0` 的 `Config.Builder()` 默认将它设为 `DeviceTrackingMode.DISABLED`。在这个模式下，调用 `ArDevice.getInstance(session)` 会抛出 `IllegalStateException`。取得 `ArDevice` 后，可以从它的 `state` 读取 `devicePose` 和 `trackingState`。
 
-tracking mode 为 DISABLED 时，设备 pose 不再跟随运动，可能保留原点或切换前的最后状态；这时仍能读到数值，但数值本身说明不了追踪仍在更新。
+`RenderViewpoint.left(session)` 和 `right(session)` 要求设备支持 `STEREO`，不支持时会抛出 `IllegalStateException`。`mono(session)` 在 `MONO` 下返回单视图，在 `STEREO` 下返回双眼显示中心的视点。视点状态中的 `pose` 是感知空间里的位姿，`localPose` 是视点相对设备中心追踪点的局部偏移，`fieldOfView` 以弧度表示。
+
+为什么关了追踪，`RenderViewpoint.State.pose` 还可能有值？这个视点位姿由设备位姿和 `localPose` 经过坐标变换组合而成。追踪从一开始就禁用时，参与计算的设备位姿停在原点；会话中从 `SPATIAL` 切到 `DISABLED` 时，设备位姿冻结在最后的已知状态。视点仍有数值，不能据此判断设备还在跟踪头部运动。
 
 
 这些数据为渲染提供输入，但 runtime 何时 latch（锁定并采用）这份 pose、最终 motion-to-photon（头部运动到对应光子进入眼睛）延迟是多少，它们都给不出答案。读取频率、坐标空间和使用该 pose 的 render frame，要在应用侧保持一致；没有公开时间戳，跨层 pose age 的精确值就无从谈起。
@@ -359,7 +392,7 @@ tracking mode 为 DISABLED 时，设备 pose 不再跟随运动，可能保留�
 <!-- gracker-diagram: ed13-13-viewpoint-transform-and-pose-age -->
 ![位姿空间组合与本帧姿态采用是两组问题](../../assets/diagrams/ch13/ed13-13-viewpoint-transform-and-pose-age.png)
 
-图：ARCore stable1.0 ArDevice.devicePose为perception-space设备位姿，RenderViewpoint.localPose为设备中心trackingpoint到视点偏移，变换组合得到viewpoint.pose，不能逐分量相加。left/right仅STEREO，mono在MONO单视图或STEREO双眼中心，FOV为弧度。DISABLEDtracking数值可冻结原点/旧状态，存在数值非仍更新。应用读取、render实际使用、runtime后段latch与光学输出分别取证；精确poseage/MTP需公开时间戳和有误差界限的clock映射，不由平均FPS或read数值推断。
+图：把设备位姿与视点的局部偏移做变换组合，得到感知空间（perception space）里的视点位姿，不能把各分量直接相加。要算出姿态数据有多旧、运动到显示的延迟有多长，还要核对采样、读取、渲染采用、runtime 锁定和光学输出的时刻，以及各时钟之间的映射误差。
 
 Unity Android XR Extensions 提供三类不同优化：
 
@@ -374,14 +407,14 @@ Unity Android XR Extensions 提供三类不同优化：
 
 ## Android XR 质量分级的性能检查项
 
-下表只摘取当前 immersive 指南的 differentiated 性能项，适用于 XR headset / wired XR glasses 的相应体验。audio/display glasses 要另查 augmented 指南，头显的刷新率与渲染分辨率要求对它们并不适用。
+表中的帧时间和启动目标来自 immersive 指南的 differentiated 检查项，适用于 XR headset / wired XR glasses 上的相应体验。兼容应用一栏列出对照排查项。audio/display glasses 要另查 augmented 指南，不能照搬头显的刷新率与渲染分辨率要求。
 
 | 检查项 | compatible mobile / adaptive | immersive XR-differentiated |
 | --- | --- | --- |
-| 布局 | 核心任务可完成；adaptive app 遵守适用的 Tier 2 / Tier 1 指南 | Subspace、面板、环境和 3D 内容适配 Full/Home Space |
+| 布局 | 核心任务可完成；adaptive app 遵守适用的 Tier 2 / Tier 1 指南 | Full Space 核对空间能力、面板、环境与 3D 内容；Home Space 检查替代的 2D 内容 |
 | 输入 | Android 常规输入与必要的外设路径 | natural hand input、raycast/gesture 等适用能力 |
 | 渲染 | 2D App 自身 deadline、resize 和输入响应 | 每帧 `<11.1 ms @ 90 Hz`、`<13.8 ms @ 72 Hz` |
-| 分辨率 | 由兼容面板与设备策略决定 | OpenXR / 引擎查询 `XR_ANDROID_recommended_resolution` 获取理想渲染目标 |
+| 分辨率 | 由兼容面板与设备策略决定 | OpenXR / 引擎按视图查询推荐渲染尺寸；启用 `XR_ANDROID_recommended_resolution` 后可接收变更通知 |
 | 启动 | 记录 cold/warm 与 first interaction | mean cold `<2 s`、mean warm `<1 s` |
 | 稳定性 | crash、ANR、恢复 | 长会话、tracking/runtime 异常、内存与 thermal |
 
@@ -389,7 +422,9 @@ Unity Android XR Extensions 提供三类不同优化：
 11.1 ms 与 13.8 ms 是指南给出的 App 帧目标。这个目标既非主线程独占额度，也不是 CPU 与 GPU 时长的简单求和：流水线可能重叠，等待和提交要沿真实关键路径分析。表述上我们沿用指南的 13.8 ms，严格的 `1000/72` 算术约为 13.89 ms。运行时合成、实际显示和空间感知，还要各自的依据。
 
 
-分辨率以当前设备与 runtime 的推荐值为准，不再写死“每眼至少 1856 × 2160”。每眼目标也换算不出两次完整 render pass：multiview（一次提交处理双眼视图）、foveation（中心区域高质量、外围降低质量）、subsampling 与 spacewarp 都会改变实际着色和提交工作。实际 pass、纹理与像素成本，用目标设备支持的 AGI、引擎 frame debugger 或 GPU counter 来验证。
+OpenXR 应用调用 `xrEnumerateViewConfigurationViews`，从每个视图的 `XrViewConfigurationView` 读取 `recommendedImageRectWidth` 和 `recommendedImageRectHeight`。质量指南提到的 [`XR_ANDROID_recommended_resolution`](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#XR_ANDROID_recommended_resolution) 是实例扩展。先确认 runtime 支持，再在创建实例时启用。收到 `XrEventDataRecommendedResolutionChangedANDROID` 事件后，重新调用上面的查询函数。事件本身不带新尺寸。
+
+双眼各有推荐尺寸，也推不出引擎执行了两次完整的 render pass。multiview（一次提交处理双眼视图）、foveation（中心区域高质量、外围降低质量）、subsampling 与 spacewarp 都会改变实际着色和提交工作。实际 pass、纹理与像素成本，用目标设备支持的 AGI、引擎 frame debugger 或 GPU counter 来验证。
 
 <!-- gracker-diagram: ch13-13-33-resolution-work -->
 ![推荐分辨率与实际着色量](../../assets/diagrams/ch13/ch13-13-33-resolution-work.png)
@@ -436,7 +471,7 @@ Unity for Android XR 建立在 OpenXR 之上，Android XR Extensions 又提供 s
 
 常见的单线程示例可以写成 `xrWaitFrame → xrBeginFrame → acquire / wait swapchain image → 提交渲染 → release image → xrEndFrame`；多线程流水线同样常见，引擎各有各的 CPU 调度。`xrWaitFrame` 返回 predicted display time / period 与 `shouldRender`，可由独立线程调用，但调用必须外部同步；同一应用帧的各阶段，要传递一致的目标 display time。
 
-写 image 的命令，要等成功 wait 到 image 可用后才能提交，release 同样要求先成功 wait。GPU 同步还要遵守所用 graphics binding 的规则；release 或 `xrEndFrame` 的 CPU 返回，离最终光学显示完成还有距离。
+检查 `xrWaitSwapchainImage` 时要单独看超时返回值。`XR_SUCCEEDED(XR_TIMEOUT_EXPIRED)` 为真，但图像还不能写，也不能 release。下一次 wait 仍然等同一张图像。等到图像可用后才能提交写入命令，提交完引用这张图像的命令再 release。GPU 同步还要遵守所用 graphics binding 的规则；release 或 `xrEndFrame` 在 CPU 上返回，都不能证明光学显示已完成。
 
 
 当 `shouldRender=false` 时，我们省掉不必要的重 GPU 工作，可略去相应 layers；session 仍在 running 时应继续帧循环，包含必要的 begin/end，并可提交空 layers。runtime 的 predicted display period 只是预测值，未必等于硬件刷新周期。OpenXR swapchain 是 runtime 协议对象，与 Android BufferQueue 分属两套体系；两者出现 acquire / wait / release 等同名动作时，必须按各自对象和同步契约解释。
@@ -447,7 +482,7 @@ XR 还带来姿态新鲜度和用户舒适度上的约束。Unity Profiler 的�
 <!-- gracker-diagram: ed13-13-openxr-running-and-frame-loop -->
 ![running 时继续帧同步，再按 shouldRender 选择内容路径](../../assets/diagrams/ch13/ed13-13-openxr-running-and-frame-loop.png)
 
-图：示例OpenXR frame loop在running时waitframe取得predictedtime/period/shouldRender，beginframe后按shouldRender决定重渲染。true路径acquire并成功wait后才能提交写image，release前也须成功wait并遵守graphicsbindingGPU同步，再endframe提交layers；false可避重GPU并提交空layers，但running仍继续必要begin/end。xrWaitFrame可独立线程但外部同步，多线程同帧目标displaytime一致；predicted period非硬件刷新保证。OpenXR image协议非AndroidBQslot，release/endCPU返回不代表GPU或光学完成。
+图：会话运行期间保持帧同步。`shouldRender` 为真时，先取得图像并等到可写，再提交渲染命令、释放图像，最后提交图层。等待超时仍要等同一张图像。`shouldRender` 为假时可以跳过开销大的渲染工作，调用 `xrEndFrame` 时不提交任何图层。OpenXR 图像与 Android BufferQueue 的槽位分开追踪，不能把 CPU 返回时刻当作 GPU 或显示完成时刻。
 
 ## 眼镜形态下 host device 的功耗边界
 
@@ -480,11 +515,11 @@ host 上按时生成帧，只说明第一段顺利；传输和 glasses present �
 - [ ] compatible panel、Subspace、external surface、OpenXR 与 Projected 路径已区分；
 - [ ] App SurfaceFrame 没有被当作最终 XR present；
 - [ ] App render rate、runtime/display refresh 与 spacewarp cadence 已区分；
-- [ ] 90/72 Hz 与启动目标按 immersive differentiated 指南解释；OpenXR / 引擎查询推荐分辨率，augmented 另查；
+- [ ] 90/72 Hz 与启动目标按 immersive differentiated 指南解释；OpenXR 按视图查询推荐尺寸，收到变更通知后重新查询；augmented 另查；
 - [ ] glb 80 MB、10,000 vertices 与 1.5 m 明确标为制作指导，200 m 标为环境 view distance；
 - [ ] I/O、解析、纹理转码/上传、scene attach、首次 present 分别打点；
 - [ ] entity parent、enabled 与 capability 已核对；模型/state/IBL 按所有者、线程与版本契约管理，不把 state close 当显存即时释放；
-- [ ] `RenderViewpoint` 数据没有被误写成 runtime pose latch 保证；
+- [ ] 读取 `ArDevice` 前已检查追踪模式；没有用 `RenderViewpoint` 的数值推断追踪仍在更新或 runtime 已采用该姿态；
 - [ ] emulator 数据没有替代真机 GPU、thermal、tracking 或光学延迟；
 - [ ] host phone 与 projected glasses 的性能和功耗分开记录。
 
@@ -492,12 +527,16 @@ host 上按时生成帧，只说明第一段顺利；传输和 glasses present �
 
 Android XR 把 2D panel、空间内容、姿态预测、runtime 合成和头显或眼镜显示组织成多条责任不同的路径；把它理解成“在传统 View 管线末端再多挂一个显示设备”，会漏掉大半条链路。我们分析前先确定内容形态、swapchain 或 Surface 的所有者以及最终 present 的责任方，再分别测量资源准备、应用渲染、runtime cadence、tracking 和设备端显示。这些分界摆清楚之后，资产预算、spacewarp、帧率与功耗数据才有可比性。
 
-## 本轮配图核对依据
+## 配图与 API 依据
 
 - [Immersive 质量指南](https://developer.android.com/docs/quality-guidelines/android-xr/immersive)、[Augmented 质量指南](https://developer.android.com/docs/quality-guidelines/android-xr/augmented)：适用形态、adaptive 档、当前渲染/启动目标与推荐分辨率。
 - [Compose beta02 sources](https://dl.google.com/dl/android/maven2/androidx/xr/compose/compose/1.0.0-beta02/compose-1.0.0-beta02-sources.jar)、[POM](https://dl.google.com/dl/android/maven2/androidx/xr/compose/compose/1.0.0-beta02/compose-1.0.0-beta02.pom)、[AAR](https://dl.google.com/dl/android/maven2/androidx/xr/compose/compose/1.0.0-beta02/compose-1.0.0-beta02.aar)：记忆状态生命周期、实验 API、实际依赖与构建 metadata。
+- [Glimmer alpha22 AAR](https://dl.google.com/dl/android/maven2/androidx/xr/glimmer/glimmer/1.0.0-alpha22/glimmer-1.0.0-alpha22.aar)、[Runtime 1.0.0 源码](https://dl.google.com/dl/android/maven2/androidx/xr/runtime/runtime/1.0.0/runtime-1.0.0-sources.jar)：构建要求与 `Session.create()` 的线程警告。
+- [SceneCore 1.0.1 源码](https://dl.google.com/dl/android/maven2/androidx/xr/scenecore/scenecore/1.0.1/scenecore-1.0.1-sources.jar)、[1.1.0-alpha01 源码](https://dl.google.com/dl/android/maven2/androidx/xr/scenecore/scenecore/1.1.0-alpha01/scenecore-1.1.0-alpha01-sources.jar)：`getAnimations()` 的实验标记、`stopAllAnimations()` 和动画启动参数的变化。
 - [SceneCore stable 1.0.0 sources](https://dl.google.com/dl/android/maven2/androidx/xr/scenecore/scenecore/1.0.0/scenecore-1.0.0-sources.jar)、[ARCore stable 1.0.0 sources](https://dl.google.com/dl/android/maven2/androidx/xr/arcore/arcore/1.0.0/arcore-1.0.0-sources.jar)：公开工厂的 parent、资源 close、受限 entity dispose、位姿合成与视点约束。
 - [环境偏好](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialEnvironment.SpatialEnvironmentPreference)、[RenderViewpoint.State](https://developer.android.com/reference/kotlin/androidx/xr/arcore/RenderViewpoint.State)、[ArDevice.State](https://developer.android.com/reference/kotlin/androidx/xr/arcore/ArDevice.State)：null 语义、坐标空间、FOV 与追踪状态。
+- [SpatialCapability](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialCapability)、[SpatialEnvironment](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialEnvironment)、[ImageBasedLightingAsset](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/ImageBasedLightingAsset)：设置环境和控制透视所需的空间能力、环境生效状态及预处理资产的加载条件。
+- [ArDevice](https://developer.android.com/reference/kotlin/androidx/xr/arcore/ArDevice)、[RenderViewpoint](https://developer.android.com/reference/kotlin/androidx/xr/arcore/RenderViewpoint)：追踪禁用与设备不支持双目显示时的异常条件。
 - [FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)、[时钟映射](https://perfetto.dev/docs/concepts/clock-sync)：目标 Surface 覆盖与跨工具/跨端时钟边界。
 
 ## 参考资料
