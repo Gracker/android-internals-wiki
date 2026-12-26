@@ -139,7 +139,7 @@ consolidated_from:
 
 线上应用崩溃（Crash）时，进程马上就要退出，定位要用的信息得尽量抢在退出前保存下来；归集、符号化和告警，都放到之后还有可用执行窗口的时候再做。Java Crash 指未处理的 Java/Kotlin 异常，Native Crash 指 C/C++ 等原生代码触发的致命信号，捕获机制见 20.2、20.3 和 17.9。符号化是把混淆名或二进制地址还原成可读的函数名、文件名和行号的过程。这一节我们要讲的是，本地留存、多进程归集、符号化、告警和发布门禁这一整套体系怎么搭。
 
-> 源码基线：AOSP（Android Open Source Project，Android 开源项目） `android-17.0.0_r1`，平台上界 Android 17 / API 37。Crash 与 ANR 的主路径都位于 Android 框架、ART（Android Runtime，Android 运行时）、bionic C 库与 debuggerd（系统崩溃和线程转储服务） 等用户空间组件，不依赖内核专有实现，因此不附加内核标签。
+> 源码基线：AOSP（Android Open Source Project，Android 开源项目） `android-17.0.0_r1`，平台上界 Android 17 / API 37。Crash 与 ANR 的主路径都位于 Android 框架、ART（Android Runtime，Android 运行时）、bionic C 库与 debuggerd（系统崩溃和线程转储服务）等用户空间组件，不依赖内核专有实现，因此不附加内核标签。
 
 Crash 监控依赖异常或信号处置路径，ANR 监控依赖主线程、系统超时或退出记录。两者可以共享事件模型、设备信息和上传通道，现场采集的时机和可靠性却不一样，所以后面我们把这两条线分开讲。
 
@@ -213,7 +213,7 @@ Crash 样本不宜直接复用普通业务埋点格式。它的单条价值更�
 
 #### 持久化：按捕获环境选择写入方式
 
-“临时文件→同步数据（例如`fsync`）→原子重命名”的提交协议适合健康执行环境或受约束的 Java 记录，拿它来证明完整的 Native 信号处理代码安全，还不够。POSIX 把若干相关系统调用列为异步信号安全；路径构造、缓冲区、FD、分配/锁、errno 保存和可能的阻塞仍要逐步审计。原子名称切换只管改名这一步；整条处理路径是否有界完成、掉电后数据是否还在，都不在它的保证范围内。
+“临时文件→同步数据（例如`fsync`）→原子重命名”的提交协议适合健康执行环境或受约束的 Java 记录，拿它来证明完整的 Native 信号处理代码安全，还不够。POSIX 把若干相关系统调用列为异步信号安全，但路径构造、缓冲区、FD、分配/锁、errno 保存和可能的阻塞，我们仍要逐步审计。原子名称切换只管改名这一步；整条处理路径是否有界完成、掉电后数据是否还在，都不在它的保证范围内。
 
 对 Java 路径和后续整理进程，我们可以采用以下规则：
 
@@ -262,7 +262,9 @@ SQLite 适合在进程恢复后做索引，记录“待上传、上传中、已�
 
 WebView 渲染进程由系统和 WebView 实现管理，应用没有在里面安装普通 Crash SDK 的入口。API 26 起，[`WebViewClient.onRenderProcessGone()`](https://developer.android.com/reference/android/webkit/WebViewClient#onRenderProcessGone(android.webkit.WebView,%20android.webkit.RenderProcessGoneDetail)) 会把渲染进程退出通知宿主应用，并提供 `RenderProcessGoneDetail`（包含是否崩溃及渲染进程优先级等退出信息）。
 
-回调送达时，这个 `WebView` 已经没法继续使用。宿主必须把它从视图层级移除、销毁并清理引用，再决定是否创建新实例。返回 `true` 表示应用已经处理该退出；只要任一共享该渲染进程的 `WebView` 返回 `false`，系统就会按渲染进程的退出情况终止应用，崩溃退出会表现为应用崩溃。多个 `WebView` 可能共享同一个渲染进程，所以每个受影响实例都要正确处理回调。上报字段用宿主回调提供的 `RenderProcessGoneDetail`（是否崩溃、渲染进程优先级等退出信息）、页面的脱敏标识和宿主版本就够了；渲染进程内部的 Java 栈，我们就不用指望了。
+回调送达时，这个 `WebView` 已经没法继续使用。宿主必须把它从视图层级移除、销毁并清理引用，再决定是否创建新实例。返回 `true` 表示应用已经处理该退出；只要任一共享该渲染进程的 `WebView` 返回 `false`，系统就会按渲染进程的退出情况终止应用，崩溃退出会表现为应用崩溃。多个 `WebView` 可能共享同一个渲染进程，所以每个受影响实例都要正确处理回调。
+
+上报字段用宿主回调提供的 `RenderProcessGoneDetail`（是否崩溃、渲染进程优先级等退出信息）、页面的脱敏标识和宿主版本就够了；渲染进程内部的 Java 栈，我们就不用指望了。
 
 <!-- gracker-diagram: a287-06-renderer-gone-cleanup-all-affected-webviews -->
 ![renderer 退出后清理每个受影响 WebView，再决定重建](../../assets/diagrams/ch26/a287-06-renderer-gone-cleanup-all-affected-webviews.png)
@@ -348,7 +350,7 @@ Native 样本和符号产物至少要通过以下信息匹配：
 
 [Android Vitals](https://developer.android.com/topic/performance/vitals/crash) 的 crash rate（崩溃用户率）是“每日活跃用户中至少经历一次崩溃的用户比例”；user-perceived crash rate（用户感知崩溃率）只统计应用处于活跃使用状态时发生崩溃的用户比例，并属于核心质量指标。
 
-自建平台还常用 crash-free（无崩溃率）指标，它与 Vitals 的统计口径不同：
+自建平台还常用 crash-free（无崩溃率）指标，它与 Vitals 的指标定义不同：
 
 - `Crash-free users = 1 - 发生目标致命崩溃的去重用户数 / 同口径活跃用户数`，表示无崩溃用户比例。
 - `Crash-free sessions = 1 - 包含目标致命崩溃的会话数 / 有效会话总数`，表示无崩溃会话比例。
@@ -359,7 +361,7 @@ Native 样本和符号产物至少要通过以下信息匹配：
 
 #### 告警使用暴露量、基线和严重性
 
-S0/S1/S2 在这里仅作为内部响应级别示例；Android 平台没有这套分级标准。
+我们在这里用 S0/S1/S2 作为内部响应级别示例；Android 平台没有这套分级标准。
 
 | 级别 | 触发信号示例 | 响应动作 |
 | --- | --- | --- |
@@ -394,7 +396,7 @@ Crash 附件可能包含 URL、请求参数、用户输入、文件路径、设�
 
 成本控制要在统一抽样之外再做分层保留。新问题组、稀有设备、Native Crash 与核心场景要保住代表样本；已知重复问题组可以降低附件采集率，但用于估算总体事件数的纳入概率仍要记录。看板还要呈现被丢弃事件数、配额占用、重试次数、附件大小分位数和符号化失败率——采集一旦有缺口，无崩溃率指标就会偏高。
 
-### Android 10–17 的能力边界
+### Android 10–17 的公开能力
 
 下表我们只列与 Crash 上报直接相关的公开能力。`ApplicationExitInfo` 从 Android 11 开始提供，Android 10 没有这项 API。
 
@@ -421,7 +423,7 @@ Android 17 的 `TRIGGER_TYPE_OOM` 还明确要求自定义 `Thread.UncaughtExcep
 
 ## 主线程监控、系统 ANR 与退出记录
 
-Crash 的采集发生在进程终止路径上；ANR 往往相反，它发生时进程多半还活着，现场还在变化，也就还能持续观察。所以 ANR 监控要区分三层信息：端侧预警、系统正式判定，以及事后可查的 ApplicationExitInfo 退出历史。
+Crash 的采集发生在进程终止路径上；ANR 往往相反，它发生时进程多半还活着，现场还在变化，也就还能持续观察。所以我们把 ANR 监控分成三层来看：端侧预警、系统正式判定，以及事后可查的 ApplicationExitInfo 退出历史。
 
 ### ANR 监控解决什么问题
 
@@ -429,7 +431,7 @@ ANR 监控要回答两个问题：用户遇到无响应时，我们是否统计�
 
 我们把 ANR 监控分成四层：系统 ANR 记录、Google Play Android vitals 指标、端侧卡顿预警、现场快照。系统记录确认事件，端侧快照补足现场信息，Android vitals 提供发布质量阈值。根因分析流程详见 9.2 节，治理策略详见 20.4 节，Crash / ANR 捕获实现详见 17.9 节。
 
-### 能力与证据分层
+### 部署层级与可用信息
 
 同一个“ANR 监控 SDK”，装在不同权限和系统版本的设备上，能拿到的信息差别很大。主线程哨兵是定期向 Looper 投递标记任务、再检查任务是否按期执行的端侧监控；breadcrumb 则是记录关键操作或阶段的轻量事件。每个事件都要写明信息来自哪一层，缺什么就记什么，别把缺失字段伪装成同一套数据：
 
@@ -494,7 +496,9 @@ Android 11 引入 `ApplicationExitInfo` 后，App 可以在后续进程启动时
 
 ANR 指标我们分两套用：内部治理一套，Google Play Android vitals 一套。内部指标面向排查，关注版本、场景、页面、设备和线程状态；vitals 面向分发质量，关注 user-perceived ANR rate（用户感知 ANR 率）。
 
-Play 当前把用户感知 ANR 率列为 core vital（会影响应用可发现性的核心质量指标）。按官方口径，计入用户感知 ANR 的只有 `Input dispatching timed out`，它覆盖的是应用全部 ANR 的一部分。公开的不良行为阈值是：全设备维度，至少 0.47% 的日活用户遇到用户感知 ANR；手机型号维度，至少 8%（手表型号另为 5%）。Android vitals 每日更新，Google Play 通常依据最近 28 天数据评估质量，指标突增时也可能提前采取措施。Reporting API 给出的 28 天率是按每日 distinctUsers 加权的滚动平均，先平均每日百分比、或把 28 天 distinctUsers 简单相加，都算不出它。超过阈值可能降低应用在 Google Play 的可发现性，也可能在商品详情中显示警告。
+Play 当前把用户感知 ANR 率列为 core vital（会影响应用可发现性的核心质量指标）。按官方定义，计入用户感知 ANR 的只有 `Input dispatching timed out`，它覆盖的是应用全部 ANR 的一部分。公开的不良行为阈值是：全设备维度，至少 0.47% 的日活用户遇到用户感知 ANR；手机型号维度，至少 8%（手表型号另为 5%）。
+
+Android vitals 每日更新，Google Play 通常依据最近 28 天数据评估质量，指标突增时也可能提前采取措施。Reporting API 给出的 28 天率是按每日 distinctUsers 加权的滚动平均，先平均每日百分比、或把 28 天 distinctUsers 简单相加，都算不出它。超过阈值可能降低应用在 Google Play 的可发现性，也可能在商品详情中显示警告。
 
 Play 的“用户”按设备和自然日去重：同一账号在两台设备上会计为两个日活用户，同一设备上的多个账号计为一个。Android vitals 的数据又只来自满足这些条件的设备：从 Google Play 安装、通过 Play 认证，且用户选择共享使用情况与诊断信息。内部用户 ANR 率可以用相同的分子和分母去比趋势；逐条对齐 Play Console 的数值，这个预期本身就不成立。
 
@@ -590,7 +594,7 @@ trace、breadcrumb、URL、文件路径、Intent 和线程名都可能含敏感�
 
 ### 扩展
 
-多进程和协程项目里还有两个常见场景，需要给 ANR 监控补充说明。
+多进程和协程项目里还有两个常见场景，需要我们给 ANR 监控补充说明。
 
 #### 多进程 App 的 ANR 监控
 
