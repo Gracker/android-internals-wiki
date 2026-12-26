@@ -73,20 +73,20 @@ sources:
 
 ## 1. Android 17 的 App Memory Limits
 
-Android 17 引入了 App Memory Limits（应用内存限制）。在实施该机制的设备上，它约束应用的内存用量，与应用的 `targetSdkVersion` 无关。系统会尝试回收内存，应用可能先遇到分配变慢，进程不一定退出。这样做是为了降低整体内存压力，减少关键前台进程和缓存进程因低内存而被回收的机会。
+做线上 Native 内存监控，我们得先弄清系统这一层会给进程加什么约束、在什么条件下结束进程，否则告警曲线和退出记录对不上。Android 17 引入了 App Memory Limits（应用内存限制）：在实施该机制的设备上，它约束应用的内存用量，与应用的 `targetSdkVersion` 无关。系统会尝试回收内存，这时应用可能先遇到分配变慢，进程不一定退出。这样做是为了降低整体内存压力，减少关键前台进程和缓存进程因低内存而被回收的机会。
 
-应用能查到自己的上限吗？`android-17.0.0_r1` 没有提供这样的公开 API。[AOSP 指南](https://source.android.com/docs/core/perf/memory-limiter) 按内核报告的 `MemTotal` 和进程可见性列出标准档位，具体限制要看设备上生效的配置。
+应用能查到自己的上限吗？`android-17.0.0_r1` 没有提供这样的公开 API；[AOSP 指南](https://source.android.com/docs/core/perf/memory-limiter) 按内核报告的 `MemTotal` 和进程可见性列出标准档位，具体限制要看设备上生效的配置。
 
-[Android 17 QPR2（API 37.2）](https://developer.android.com/topic/performance/memory/app-memory-budgets) 才提供 [MemoryBudgetManager](https://developer.android.com/reference/android/app/MemoryBudgetManager)。兼容旧系统时，先确认 `SDK_INT >= 36`，再用 `SDK_INT_FULL` 和 `Build.VERSION_CODES_FULL.CINNAMON_BUN_2` 比较。`getPackageBudgetBytes()` 查同一 UID 下所有进程共用的预算，`getProcessBudgetBytes()` 只查调用进程的单独预算。后者返回 `LIMIT_IS_DISABLED` 时，整个 UID 仍可能受限。预算不保证能分配到相应大小的内存，系统统计这部分用量时也不计入 Native 图形缓冲区和 DMA-BUF。按场景切换等节点查询即可，别逐帧轮询。
+要到 [Android 17 QPR2（API 37.2）](https://developer.android.com/topic/performance/memory/app-memory-budgets) 才有 [MemoryBudgetManager](https://developer.android.com/reference/android/app/MemoryBudgetManager) 可以直接查预算。兼容旧系统时，先确认 `SDK_INT >= 36`，再用 `SDK_INT_FULL` 和 `Build.VERSION_CODES_FULL.CINNAMON_BUN_2` 比较。`getPackageBudgetBytes()` 查同一 UID 下所有进程共用的预算，`getProcessBudgetBytes()` 只查调用进程的单独预算；后者返回 `LIMIT_IS_DISABLED` 时，整个 UID 仍可能受限。预算不保证能分配到相应大小的内存，系统统计这部分用量时也不计入 Native 图形缓冲区和 DMA-BUF。按场景切换等节点查询即可，别逐帧轮询。
 
-在启用该机制的构建中，`MemoryLimiter` 跟随 AMS（Activity Manager Service，活动管理服务）的进程生命周期和状态变化调整限制。`r1` 的 `updateIsReady()` 直接检查 PID、UID 和包名豁免，拒绝小于 `FIRST_APPLICATION_UID`（10000）的 UID。现行 AOSP 指南按用户内的应用 ID（`uid % 100000`）判断，低于 10000 的核心进程和指定的默认设备端沙盒推理服务包不受平台限制。多用户设备上只看完整 UID 会误判。
+在启用该机制的构建中，`MemoryLimiter` 跟随 AMS（Activity Manager Service，活动管理服务）的进程生命周期和状态变化调整限制。哪些进程会被豁免，`r1` 代码和现行文档写的判断依据不同：`r1` 的 `updateIsReady()` 直接检查 PID、UID 和包名豁免，拒绝小于 `FIRST_APPLICATION_UID`（10000）的 UID；现行 AOSP 指南则按用户内的应用 ID（`uid % 100000`）判断，低于 10000 的核心进程和指定的默认设备端沙盒推理服务包不受平台限制。所以排查多用户设备时，只看完整 UID 会误判。
 
-[Android 17 r1 源码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java) 把 `PERSISTENT`/`PERSISTENT_UI` 归为 unrestricted，`TOP`/`BOUND_TOP`/`IMPORTANT_FOREGROUND`/`TOP_SLEEPING` 归为 visible，`FOREGROUND_SERVICE`、`IMPORTANT_BACKGROUND`、`SERVICE`、`RECEIVER`、`HOME`、`LAST_ACTIVITY` 等归为 not visible。`CACHED_*` 在 `r1` 中单列为 cached，传给控制器的是 `Limits(LIMIT_IS_IGNORED, LIMIT_IS_DISABLED)`。现行 [AOSP 指南](https://source.android.com/docs/core/perf/memory-limiter) 则把缓存进程列入 not-visible 档。看到 cached 状态，不能据此推断进程已经冻结或完成回收。
+进程状态到档位的映射，[Android 17 r1 源码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java) 和现行文档也有一处差别。`r1` 把 `PERSISTENT`/`PERSISTENT_UI` 归为 unrestricted，`TOP`/`BOUND_TOP`/`IMPORTANT_FOREGROUND`/`TOP_SLEEPING` 归为 visible，`FOREGROUND_SERVICE`、`IMPORTANT_BACKGROUND`、`SERVICE`、`RECEIVER`、`HOME`、`LAST_ACTIVITY` 等归为 not visible；`CACHED_*` 在 `r1` 中单列为 cached，传给控制器的是 `Limits(LIMIT_IS_IGNORED, LIMIT_IS_DISABLED)`。现行 [AOSP 指南](https://source.android.com/docs/core/perf/memory-limiter) 则把缓存进程列入 not-visible 档。调试时看到 cached 状态，只把它当作限制档位，进程是否已经冻结或完成回收要另行确认。
 
-配置路径上有一处版本差异需要单独记下。AOSP 文档把标准配置文件写成 `/system/etc/memory-limiter-config.xml`，XML 数值单位为 MiB；首个 AOSP 标签 `android-17.0.0_r1` 的 `MemoryLimiter.CONFIG_PATH` 则硬编码 `/vendor/etc/memory-limiter-config.xml`。所以调试时我们先记录设备 build fingerprint（系统构建指纹），用设备上的 `am memory-limiter status` 和镜像里的实际文件核对，再决定以哪条路径为准——两条路径在不同构建上未必一致。[AOSP Memory Limiter 指南](https://source.android.com/docs/core/perf/memory-limiter)；[Android 17 r1 源码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java)
+配置路径上还有一处版本差异需要单独记下。AOSP 文档把标准配置文件写成 `/system/etc/memory-limiter-config.xml`，XML 数值单位为 MiB；首个 AOSP 标签 `android-17.0.0_r1` 的 `MemoryLimiter.CONFIG_PATH` 则硬编码 `/vendor/etc/memory-limiter-config.xml`。所以调试时我们先记录设备 build fingerprint（系统构建指纹），用设备上的 `am memory-limiter status` 和镜像里的实际文件核对，再决定以哪条路径为准——两条路径在不同构建上未必一致。[AOSP Memory Limiter 指南](https://source.android.com/docs/core/perf/memory-limiter)；[Android 17 r1 源码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java)
 
 
-具体执行靠 JNI（Java Native Interface，Java 与 C/C++ 的调用桥） 操纵进程所属的 cgroup v2，也就是 Linux 按进程组统计和约束 CPU、内存等资源的接口。`r1` 中可观察的 cgroup 文件名如下，调试时可以直接引用：[AOSP Memory Limiter 指南](https://source.android.com/docs/core/perf/memory-limiter)；[Android 17 r1 源码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp)
+限制具体靠 JNI（Java Native Interface，Java 与 C/C++ 的调用桥） 操纵进程所属的 cgroup v2，也就是 Linux 按进程组统计和约束 CPU、内存等资源的接口来执行。`r1` 中可观察的 cgroup 文件名如下，调试时可以直接引用：[AOSP Memory Limiter 指南](https://source.android.com/docs/core/perf/memory-limiter)；[Android 17 r1 源码](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp)
 
 - `memory.high`：设置内存高水位；越过后会触发直接回收并减慢新的内存分配，但允许用量短时超过该值；
 - `memory.swap.max`：设置 swap 用量上限；swap 是被换出的匿名页，Android 设备通常由压缩内存设备 zram 承载；
@@ -94,20 +94,20 @@ Android 17 引入了 App Memory Limits（应用内存限制）。在实施该机
 - `memory.stat`：读取 `anon`（匿名内存）与 `shmem`（共享内存）；
 - `memory.events`：观察 `memory.high` 事件。
 
-`memory.events` 里的 `high` 计数增加，表示内核因越过高水位而让进程节流、参与直接回收。内核可以回收干净的文件页、换出非活跃匿名页。越过 `memory.high` 本身不会触发内核 OOM killer，也不能证明有泄漏。
+`memory.events` 里的 `high` 计数增加，表示内核因越过高水位而让进程节流、参与直接回收；这时内核可以回收干净的文件页、换出非活跃匿名页。越过 `memory.high` 本身不会触发内核 OOM killer，它只说明进程碰到了高水位，有没有泄漏要靠后面的分配栈和生命周期记录来判断。
 
 还有一处容易踩的坑：部分 Java 注释和日志把 swap 的限制文件称作 `memory.swap.high`，JNI 开启 swap 监控后写入的却是 `memory.swap.max`。应用侧别依赖具体的 cgroup 文件名。
 
-那系统怎么判定异常？`r1` 的 native 监测代码在 `memory.high` 事件已触发、AnonSwap 尚未触发时进入 `isRed()`。它轮询 `memory.stat` 中的 `anon + shmem`，再加上 `memory.swap.current`。当组合阈值有效且合计值超过该阈值时，才向 Java 的 `onLimitExceeded()` 报告 `LIMIT_TYPE_ANON_SWAP`。这里没有要求 swap 必须先耗尽。
+系统判定异常的逻辑是这样的：`r1` 的 native 监测代码在 `memory.high` 事件已触发、AnonSwap 尚未触发时进入 `isRed()`，轮询 `memory.stat` 中的 `anon + shmem`，再加上 `memory.swap.current`；当组合阈值有效且合计值超过该阈值时，才向 Java 的 `onLimitExceeded()` 报告 `LIMIT_TYPE_ANON_SWAP`。这里没有要求 swap 必须先耗尽。
 
-这时要分开看两件事：
+触发之后，我们要分开看两件事：
 
-- **能拿到什么诊断数据？** 在相关开关开启、包名可用时，`r1` 会报告 `TRIGGER_TYPE_ANOMALY`（API 37）。[ProfilingService](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java) 对这类内存异常检查触发器注册和专用限流条件，尝试新采集一份 Java 堆转储，无需已有的后台 trace。应用要通过 `registerForAllProfilingResults()` 注册全局监听器接收结果。采集可能失败，即使成功，Java 堆转储里也没有 heapprofd 的 Native 分配栈。其他异常的采集方式见[触发式剖析指南](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)。
-- **进程会退出吗？** `r1` 在这个分支先请求解除限制，随后投递延迟约 30 秒的 `MESSAGE_KILL`，不等剖析结果。处理消息时仍要检查 `mDisableKill`。调试时看 `am memory-limiter status` 里的 `killing`，线上则要核对退出记录，不能拿触发时间当退出时间。
+- **诊断数据。** 在相关开关开启、包名可用时，`r1` 会报告 `TRIGGER_TYPE_ANOMALY`（API 37）。[ProfilingService](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java) 对这类内存异常检查触发器注册和专用限流条件，尝试新采集一份 Java 堆转储，无需已有的后台 trace；应用要通过 `registerForAllProfilingResults()` 注册全局监听器接收结果。采集可能失败，即使成功，Java 堆转储里也没有 heapprofd 的 Native 分配栈。其他异常的采集方式见[触发式剖析指南](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)。
+- **进程去向。** `r1` 在这个分支先请求解除限制，随后投递延迟约 30 秒的 `MESSAGE_KILL`，不等剖析结果；处理消息时仍要检查 `mDisableKill`。调试时看 `am memory-limiter status` 里的 `killing`，线上则要核对退出记录，把触发时间和退出时间分开记。
 
-[Android 17 的退出原因](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits) 随小版本变化。Android 17.0 和 QPR1 用 `REASON_OTHER` 加描述中的 `MemoryLimiter:AnonSwap` 识别。[`getDescription()`](https://developer.android.com/reference/android/app/ApplicationExitInfo#getDescription()) 可能返回 `null`，文本格式也没有跨设备、跨版本的稳定性保证。Android 17 QPR2（API 37.2）新增 [`REASON_MEMORY_LIMITER`](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)（值为 17），匹配该原因码就够了。
+[Android 17 的退出原因](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits) 随小版本变化：Android 17.0 和 QPR1 用 `REASON_OTHER` 加描述中的 `MemoryLimiter:AnonSwap` 识别，[`getDescription()`](https://developer.android.com/reference/android/app/ApplicationExitInfo#getDescription()) 可能返回 `null`，文本格式也没有跨设备、跨版本的稳定性保证；到了 API 37.2 的 Android 17 QPR2，新增了 [`REASON_MEMORY_LIMITER`](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)（值为 17），匹配该原因码就够了。
 
-下面的示例按时间从新到旧检查本包最多 16 条历史记录。为了能用 API 37.0 的 SDK 编译，示例用本地常量表示 API 37.2 公布的原因码。历史记录保存在环形缓冲区，没找到匹配项也不能排除更早的退出。
+下面的示例按时间从新到旧检查本包最多 16 条历史记录。为了能用 API 37.0 的 SDK 编译，示例用本地常量表示 API 37.2 公布的原因码。历史记录保存在环形缓冲区里，没找到匹配项时，更早的退出依然可能发生过。
 
 ```kotlin
 private const val MEMORY_LIMITER_REASON_37_2 = 17
@@ -130,14 +130,16 @@ fun findRecentMemoryLimiterExit(context: Context): ApplicationExitInfo? {
 }
 ```
 
-找到的第一条匹配记录未必对应上次退出。我们要按进程名、退出时间关联当时保存的应用版本和内存时间序列，持久化已上报记录，避免重启后重复上报。上报时还要带上 ABI（Application Binary Interface，用于区分 arm64-v8a 等二进制架构）、设备型号、前后台状态和运行时长。即使确认进程因内存限制退出，匿名 `mmap`、线程栈、共享内存和分配器页都可能参与增长，还不能给 `malloc` 泄漏定性。
+找到的第一条匹配记录未必对应上次退出。我们要按进程名、退出时间关联当时保存的应用版本和内存时间序列，持久化已上报记录，避免重启后重复上报。上报时还要带上 ABI（Application Binary Interface，用于区分 arm64-v8a 等二进制架构）、设备型号、前后台状态和运行时长。
+
+即使确认进程因内存限制退出，匿名 `mmap`、线程栈、共享内存和分配器页都可能参与增长；这一步只是把退出归因到了内存限制，`malloc` 泄漏的定性要等后面几节的分配栈和生命周期记录。
 
 <!-- gracker-diagram: a212-03-limiter-exit -->
 ![异常取证与延迟退出不保证都得到 profile](../../assets/diagrams/ch20/a212-03-limiter-exit.png)
 
-图：`r1` 的退出描述能辅助定位 MemoryLimiter 路径。历史记录按进程、时间和版本去重，定性 `malloc` 泄漏还需要分配栈和资源生命周期等证据。
+图：`r1` 的退出描述能辅助定位 MemoryLimiter 路径。历史记录按进程、时间和版本去重，定性 `malloc` 泄漏还需要分配栈和资源生命周期方面的信息。
 
-在 Android 17 测试设备上，先确认构建和限制状态。别把其他设备上的 `manual` 参数照搬过来：
+拿到测试设备后，先确认构建和限制状态，别把其他设备上的 `manual` 参数照搬过来：
 
 ```shell
 adb shell getprop ro.build.fingerprint
@@ -145,13 +147,15 @@ adb shell am help
 adb shell am memory-limiter status
 ```
 
-[Android 17 应用文档](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits) 把 `manual <pid> <limit>` 的整数单位写成 MB。[AOSP 的 manual 说明](https://source.android.com/docs/core/perf/memory-limiter#manual) 则按字节解释无后缀的 `512`，`512MB` 才表示 512 MiB；只有小于 20 的无后缀整数才按 MiB 兼容处理。两份文档都用 `max` 解除限制、`none` 清除手动覆盖。没有核实设备解析规则前，不要用 `512` 试探单位。
+`manual <pid> <limit>` 的单位，两份文档的说法也不一样。[Android 17 应用文档](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits) 把它的整数单位写成 MB，[AOSP 的 manual 说明](https://source.android.com/docs/core/perf/memory-limiter#manual) 则按字节解释无后缀的 `512`，`512MB` 才表示 512 MiB；只有小于 20 的无后缀整数才按 MiB 兼容处理。两份文档都用 `max` 解除限制、`none` 清除手动覆盖。没有核实设备解析规则前，不要用 `512` 试探单位。
 
-在 `r1` 镜像上，[命令解析器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java) 的帮助写的是 RAM 百分比，`setManualLimit()` 却把整数乘以 `1 MiB`（1,048,576 字节）。例如 `adb shell am memory-limiter manual <pid> 512` 把 512 MiB 分别传给内存和 swap 两个参数，不能据此认定进程用到 512 MiB 就会退出。JNI 在未开启 swap 监控时跳过 swap 上限写入。`r1` 不接受 `512MB` 或 `max`，还会把 `none` 对应的 `-1` 乘以 `1 MiB`，导致 native 层忽略更新。`status` 列出默认档位和开关，不能证明某个 PID（进程 ID）的手动值已生效。
+到了 `r1` 镜像上，[命令解析器](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java) 的帮助写的是 RAM 百分比，`setManualLimit()` 却把整数乘以 `1 MiB`（1,048,576 字节）。例如 `adb shell am memory-limiter manual <pid> 512` 把 512 MiB 分别传给内存和 swap 两个参数；这只是下发给两个参数的阈值，进程用到 512 MiB 时会不会退出，还要看系统的回收和后面的异常判定。
+
+JNI 在未开启 swap 监控时跳过 swap 上限写入。`r1` 不接受 `512MB` 或 `max`，还会把 `none` 对应的 `-1` 乘以 `1 MiB`，导致 native 层忽略更新。`status` 列出的是默认档位和开关，某个 PID（进程 ID）的手动值有没有生效，得另行确认。
 
 `adb shell am memory-limiter ignore <uid>` 用于临时忽略指定 UID（Android 用户标识符）。`r1` 处理手动配置消息时也检查 `shouldIgnore(uid)`，别在忽略该 UID 时下发手动值。用过 `ignore`，测试结束时记得执行 `adb shell am memory-limiter ignore none`，即使脚本中途失败也要清理。它只清除忽略设置。要让 `r1` 测试进程重新取得默认限制，可在清理后重启目标进程。
 
-设备未启用 MemoryLimiter 时，手动设置不会生效。测试要确认的两件事是：监控数据能在退出前解释增长，重启后能关联上退出原因。压低阈值后出现的退出，别急着归类为泄漏。
+设备未启用 MemoryLimiter 时，手动设置不会生效。测试里我们要确认两件事：监控数据能在退出前解释增长，重启后能关联上退出原因。压低阈值后出现的退出，先别急着归类为泄漏。
 
 ## 2. 先分清各类“内存”
 
@@ -180,7 +184,7 @@ adb shell am memory-limiter status
 
 ### 3.1 `mallinfo2()` 在 bionic 中的实现
 
-在 bionic（Android 的 C 标准库） 的 `<malloc.h>` 里，`struct mallinfo` 的字段已经是 `size_t`。`struct mallinfo2` 具有相同字段布局，`mallinfo2()` 通过 `__RENAME(mallinfo)` 指向同一个 `mallinfo` 符号。所以它并没有一条“Android 12 以后才提供、专门解决 64 位溢出”的独立运行时路径。
+先看 bionic（Android 的 C 标准库） 里 `<malloc.h>` 的定义：`struct mallinfo` 的字段已经是 `size_t`，`struct mallinfo2` 具有相同字段布局，`mallinfo2()` 通过 `__RENAME(mallinfo)` 指向同一个 `mallinfo` 符号。所以它并没有一条“Android 12 以后才提供、专门解决 64 位溢出”的独立运行时路径。
 
 这一点和 glibc（GNU C 标准库） 的历史不同：glibc 的 `mallinfo` 用过窄整数。移植跨平台代码时，别把 glibc 的版本规则直接套到 bionic 上。
 
@@ -221,9 +225,9 @@ NativeAllocatorSnapshot ReadNativeAllocatorSnapshot() {
 Java 层的 `Debug.getNativeHeapAllocatedSize()` 看到的是同一套统计。`android-17.0.0_r1` 的 `android_os_Debug.cpp` 直接调用 `mallinfo()` 并返回 `uordblks`；`getNativeHeapSize()` 返回 `usmblks`，`getNativeHeapFreeSize()` 返回 `fordblks`。这几个接口看到的仍是当前 malloc dispatch（当前生效的分配函数转发表）。
 
 
-### 3.2 sanitizer（内存错误检测工具） 与 hook 会改变可观测结果
+### 3.2 sanitizer（内存错误检测工具） 与 hook 下的统计来源
 
-bionic 通过 `MallocDispatch` 转发 `mallinfo`、`malloc_info` 和 `mallopt`。heapprofd（Native 堆采样器）、GWP-ASan（对少量堆分配启用保护检查的低开销工具） 或其他受支持的 malloc dispatch 一旦处于工作状态，统计就由当前 dispatch 路径提供。换到 HWASan（Hardware-assisted AddressSanitizer，硬件辅助内存错误检测工具） 路径上，`__sanitizer_malloc_info()` 会返回 `-1`，把 `errno`（C 接口保存最近一次错误原因的线程局部变量） 设为 `ENOTSUP`，相关统计可能拿不到。
+bionic 通过 `MallocDispatch` 转发 `mallinfo`、`malloc_info` 和 `mallopt`。heapprofd（Native 堆采样器）、GWP-ASan（对少量堆分配启用保护检查的低开销工具） 或其他受支持的 malloc dispatch 一旦处于工作状态，我们拿到的统计就由当前 dispatch 路径提供。换到 HWASan（Hardware-assisted AddressSanitizer，硬件辅助内存错误检测工具） 路径上，`__sanitizer_malloc_info()` 会返回 `-1`，把 `errno`（C 接口保存最近一次错误原因的线程局部变量） 设为 `ENOTSUP`，相关统计可能拿不到。
 
 所以采集端必须允许“无数据”：
 
@@ -232,11 +236,11 @@ bionic 通过 `MallocDispatch` 转发 `mallinfo`、`malloc_info` 和 `mallopt`�
 - 灰度组之间比较时保持构建类型、ABI 与 allocator 配置一致；
 - 对 `malloc_info()` 检查返回值和 `errno`。
 
-### 3.3 `malloc_info()` 的 XML 不是稳定业务协议
+### 3.3 `malloc_info()` 的 XML 输出与解析
 
 `malloc_info(int options, FILE* fp)` 在 bionic 中从 API 23 起可用，`options` 应传 0。Scudo 输出的 XML 以 `<malloc version="scudo-1">` 开头，按 `size` 和 `count` 汇总，和旧版 jemalloc 示例的 arena、bin（按尺寸组织分配块的内部类别）结构不同。
 
-要是 `uordblks` 在涨，XML 里却找不到相应的大块分配，先看 [Scudo 的计数条件](https://android.googlesource.com/platform/external/scudo/+/refs/tags/android-17.0.0_r1/standalone/wrappers_c.inc#345)。`r1` 的回调只在 `size < PrimaryT::SizeClassMap::MaxSize` 时累加计数。等于或超过这个上限的块不会出现在尺寸表里。把各行 `size × count` 相加，既不能还原全部在用字节，也算不出分配器还保留了多少空闲页。
+要是 `uordblks` 在涨，XML 里却找不到相应的大块分配，先看 [Scudo 的计数条件](https://android.googlesource.com/platform/external/scudo/+/refs/tags/android-17.0.0_r1/standalone/wrappers_c.inc#345)。`r1` 的回调只在 `size < PrimaryT::SizeClassMap::MaxSize` 时累加计数。等于或超过这个上限的块不会出现在尺寸表里。把各行 `size × count` 相加，得到的只是尺寸表覆盖到的那部分在用字节；分配器还保留了多少空闲页，这张表里没有答案。
 
 Scudo 还要为这份 XML 分配临时数组、暂停 allocator 并遍历 chunks（分配器管理的内存块）。别在信号处理器里调用 `malloc_info()`，也别把它当高频心跳。出现异常后，先评估剩余内存和暂停开销，再决定是否在安全线程采集一次。保留原始 XML，按 allocator 和版本选择解析器。
 
@@ -247,11 +251,11 @@ Scudo 还要为这份 XML 分配临时数组、暂停 allocator 并遍历 chunks
 
 ### 4.1 `smaps_rollup` 只有总览
 
-`/proc/self/smaps_rollup` 汇总进程所有 VMA 的 RSS、PSS、共享/私有页、匿名页和 swap 等数据。它输出的文本比完整 `smaps` 少，但内核统计时仍要遍历页表，所以不该放在每帧或其他高频热路径上。
+确认 allocator 计数在涨之后，我们要回答的是增长落在哪类映射上，这一步从 `smaps` 系列文件开始。`/proc/self/smaps_rollup` 汇总进程所有 VMA 的 RSS、PSS、共享/私有页、匿名页和 swap 等数据。它输出的文本比完整 `smaps` 少，但内核统计时仍要遍历页表，所以不该放在每帧或其他高频热路径上。
 
 这份 PSS 只汇总当前进程的映射，包括 Java 堆、Native allocator、线程栈、代码和文件映射。与其他进程共享的页只计入本进程分摊的份额。要算 `PSS-Native`，得先明确要统计哪些映射，再读完整 `smaps`，或者用系统已经分好类的 `dumpsys meminfo`/Perfetto 数据。
 
-### 4.2 `[heap]` 只是一小部分 Native Heap
+### 4.2 按映射语义拆分 `smaps`
 
 读完 rollup 想进一步拆分类别时，还要注意：现代 Android 上，Scudo 会创建带名称的匿名映射，例如 `[anon:scudo:*]`，GWP-ASan 也有自己的匿名映射。只累计传统 `[heap]` VMA，会漏掉大部分 allocator 区域。
 
@@ -282,7 +286,7 @@ VMA 名称会随版本和 allocator 变化。解析器要保留原始名称，�
 线上告警可以同时观察：
 
 - `allocated_bytes` 的稳态斜率；
-- 按 VMA 分别统计 allocator、线程栈、其他匿名映射和文件映射的驻留量。一个 VMA 只归一类。Java committed 是虚拟机提交的容量，RSS 统计驻留页，不能用 `RSS - Java committed` 推算 Native 驻留量；
+- 按 VMA 分别统计 allocator、线程栈、其他匿名映射和文件映射的驻留量。一个 VMA 只归一类。Java committed 是虚拟机提交的容量，RSS 统计驻留页，`RSS - Java committed` 这个差值推不出 Native 驻留量；
 - 多轮场景后的回落幅度；
 - owner counter 与 allocator 增量是否一致；
 - 相同版本、设备档位、ABI 和场景下的分位数变化。
@@ -298,7 +302,7 @@ VMA 名称会随版本和 allocator 变化。解析器要保留原始名称，�
 
 ## 5. `malloc/free` hook 的覆盖范围
 
-自建 hook 要自己回答几件事：它能拦到哪些调用，账本记得全不全，热路径怎么设计才安全。
+轮到自建 hook 时，我们要自己回答几件事：它能拦到哪些调用，账本记得全不全，热路径怎么设计才安全。
 
 ### 5.1 PLT hook 的工作方式
 
@@ -364,20 +368,20 @@ Android 8 以后，linker namespace（动态链接器的库隔离空间） 会�
 
 按事件随机采样时，一次 64 MiB 分配和一次 32 B 分配可具有相同入样概率，样本通常更容易被高频小对象主导，低频大对象的估计方差也可能很大；固定每 1000 次取一次还可能与业务周期重合。相同概率的随机样本若正确加权，字节总量未必带系统偏差。要估算字节归因，我们可以按尺寸分层，也可以用以分配字节为权重的随机采样，服务端再用每条记录的采样概率反推总体规模。
 
-低采样率还会带来配对问题。释放事件采到了、分配事件没采到时，按未匹配释放或窗口外事件记录——凭空补一条“存活分配”或计成泄漏都会制造假证据；只对分配采样时，要给入样对象建立专用追踪状态，释放时查询这一状态。任何估算都要附带样本数和采样概率。
+低采样率还会带来配对问题。释放事件采到了、分配事件没采到时，按未匹配释放或窗口外事件记录，凭空补一条“存活分配”或直接计成泄漏，等于自己造了一条并不存在的记录；只对分配采样时，要给入样对象建立专用追踪状态，释放时查询这一状态。任何估算都要附带样本数和采样概率。
 
 
 自建 PLT hook 适用于模块已知、做受控灰度（仅向小比例设备启用）和复现特定问题的场景。需要通用的 sampled allocation stack（采样分配调用栈）时，平台的 heapprofd 通常更可靠。
 
 ## 6. heapprofd：按触发采样调用栈
 
-heapprofd 是 Perfetto 的 Native 堆采样器，从 Android 10 起提供；Android 17 继续完善它的平台剖析 API、触发机制和生产部署路径。
+平台的 heapprofd 走的是另一条接入路径。它是 Perfetto 的 Native 堆采样器，从 Android 10 起提供；Android 17 继续完善它的平台剖析 API、触发机制和生产部署路径。
 
 它和自建 PLT hook 的接入点不同。PLT hook 要逐个处理目标 ELF 模块的导入项。heapprofd 在 bionic 中接入 `MallocDispatch`，`malloc_heapprofd.cpp` 会检查已安装的 hook。如果已经启用 GWP-ASan，heapprofd 可以把 GWP-ASan 作为自己的 backing allocator（负责实际分配的下层分配器），两者可以共存。
 
-一块内存在解码线程分配、在清理线程释放，heapprofd 会把释放量记到哪儿？仍然是解码时的分配栈。`r1` 的 `Client::RecordFree()` 发送地址、堆 ID 和序号，供采样器匹配原分配，没有采集 `free()` 的调用栈。
+一块内存在解码线程分配、在清理线程释放，heapprofd 会把释放量记到哪儿？仍然是解码时的分配栈：`r1` 的 `Client::RecordFree()` 发送地址、堆 ID 和序号，供采样器匹配原分配，没有采集 `free()` 的调用栈。
 
-在 Perfetto 的 [`heap_profile_allocation`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/tables/profiler_tables.py#681) 表里，按进程 `upid`、堆名 `heap_name` 和分配位置 `callsite_id` 看 `size` 与 `count`。常规采样中正值表示分配，负值表示该分配位置对应的释放量。同一份快照里的记录共用时间戳，可以和进程时间线对照，但不能据此还原每次分配的线程 ID 和准确时刻。若开启 `dump_at_max`，[快照](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/trace/profiling/profile_packet.proto#90) 记录的是堆用量达到峰值时各分配栈尚未释放的量，不再提供常规的累计分配量和释放量。
+在 Perfetto 的 [`heap_profile_allocation`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/tables/profiler_tables.py#681) 表里，按进程 `upid`、堆名 `heap_name` 和分配位置 `callsite_id` 看 `size` 与 `count`。常规采样中正值表示分配，负值表示该分配位置对应的释放量。同一份快照里的记录共用时间戳，可以和进程时间线对照；仅凭这份表，我们还原不了每次分配的线程 ID 和准确时刻。若开启 `dump_at_max`，[快照](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/trace/profiling/profile_packet.proto#90) 记录的是堆用量达到峰值时各分配栈尚未释放的量，不再提供常规的累计分配量和释放量。
 
 下面这些限制也要记牢：
 
@@ -387,22 +391,22 @@ heapprofd 是 Perfetto 的 Native 堆采样器，从 Android 10 起提供；Andr
 - `unreleased` 表示采样窗口内尚未匹配到 free 的分配，不等同于从所有业务根不可达；
 - 它没有 Java 对象到 Native 资源的所有权引用图。
 
-线上发现某个场景的稳态用量持续增长，可以在下一轮进入该场景前，对灰度命中的进程请求短窗口采样。等到 MemoryLimiter 报告异常才采，之前的分配栈就丢了。持续高频 profiling（性能剖析）会推高 CPU、内存、trace 存储和隐私成本。
+线上我们看到某个场景的稳态用量持续增长，可以在下一轮进入该场景前，对灰度命中的进程请求短窗口采样。等到 MemoryLimiter 报告异常才采，之前的分配栈就丢了。持续高频 profiling（性能剖析）会推高 CPU、内存、trace 存储和隐私成本。
 
 <!-- gracker-diagram: a212-13-heapprofd-window -->
 ![heapprofd 按窗口记录入样分配与存活变化](../../assets/diagrams/ch20/a212-13-heapprofd-window.png)
 
-图：分配位置的 allocated/freed/unreleased 归因只到分配栈；free 调用栈、窗口前存量、自研 mmap 与图形盲区要靠其他证据补齐。
+图：分配位置的 allocated/freed/unreleased 归因只到分配栈；free 调用栈、窗口前存量、自研 mmap 与图形盲区要靠其他数据来源补齐。
 
-Android 15（API 35）起，普通应用可以通过 [ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager) 主动请求 `PROFILING_TYPE_HEAP_PROFILE`。`r1` 的 [Configs](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java#872) 为它配置 `android.heapprofd` 数据源。要看 Native 堆，别切换到 Java 分配采样。官方建议优先用 AndroidX 封装；直接请求时要配好监听器和执行器，系统可能限流或延迟启动，不能把发起请求的时刻当作采样起点。
+Android 15（API 35）起，普通应用可以通过 [ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager) 主动请求 `PROFILING_TYPE_HEAP_PROFILE`。`r1` 的 [Configs](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java#872) 为它配置 `android.heapprofd` 数据源。要看 Native 堆，别切换到 Java 分配采样。官方建议优先用 AndroidX 封装；直接请求时要配好监听器和执行器，系统可能限流或延迟启动，发起请求的时刻只能当参考，采样起点要按系统实际开始采集的时间来对。
 
 在 Android 10—14 上用 shell 发起 [Perfetto 堆采样](https://perfetto.dev/docs/data-sources/native-heap-profiler) 时，量产 `user` 构建上的目标应用须为 `debuggable`，或在清单中允许 `<profileable android:shell="true"/>`。这条调试路径和应用主动请求剖析的权限条件要分开看。手写 [HeapprofdConfig](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto#37) 时，每个堆都要有非零采样间隔。Android 10 和 11 上把 `sampling_interval_bytes` 设成 0 会导致目标进程崩溃。
 
-完整配置见 [26.13 heapprofd、procfs CPU 与 Page Fault 分析](../ch26-observability/13-heapprofd-procfs-page-fault.md)。实施时直接复用该章已经验证过的权限模型、guardrail（平台为控制开销设置的采样护栏）和符号化流程，不要再维护一套私有规则。
+完整配置见 [26.13 heapprofd、procfs CPU 与 Page Fault 分析](../ch26-observability/13-heapprofd-procfs-page-fault.md)。实施时我们直接复用该章已经验证过的权限模型、guardrail（平台为控制开销设置的采样护栏）和符号化流程，不要再维护一套私有规则。
 
 ## 7. Scudo、GWP-ASan、HWASan、MTE 各自查什么
 
-选工具前先明确 Scudo 的定位：Android 11 起，Scudo 用于大多数 Android Native 分配；低内存设备仍可能使用 jemalloc。它是 hardened allocator（通过完整性检查、隔离和随机化降低堆破坏风险的分配器），但不会自动指出是哪个对象泄漏、归谁所有。
+选工具前，我们先明确 Scudo 的定位：Android 11 起，Scudo 用于大多数 Android Native 分配；低内存设备仍可能使用 jemalloc。它是 hardened allocator（通过完整性检查、隔离和随机化降低堆破坏风险的分配器），但不会自动指出是哪个对象泄漏、归谁所有。
 
 | 工具 | 适用环境 | 主要能力 | 对普通泄漏的能力 |
 | --- | --- | --- | --- |
@@ -413,17 +417,17 @@ Android 15（API 35）起，普通应用可以通过 [ProfilingManager](https://
 | ASan（AddressSanitizer，内存错误检测工具） | 其他工具都不可用的旧设备测试 | 传统地址检查 | NDK 已停止支持，不适合线上 |
 | heapprofd | 灰度或异常触发的采样窗口 | 入样分配栈、释放与存活记录 | 可定位入样分配的未释放增长，结论需结合生命周期 |
 
-- [GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan) 面向以 API 30 或更高版本为目标的应用。Android 14（API 34）起，未指定 `android:gwpAsanMode` 时默认使用可恢复模式。命中后系统会留下报告，进程可能继续运行。此时内存已损坏，后续行为没有保证，不能只查当场退出的进程。
+- [GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan) 面向以 API 30 或更高版本为目标的应用。Android 14（API 34）起，未指定 `android:gwpAsanMode` 时默认使用可恢复模式。命中后系统会留下报告，进程可能继续运行。此时内存已损坏，后续行为没有保证，所以排查时除了当场退出的进程，还要看那些命中报告后仍在运行的进程。
 - [HWASan](https://developer.android.com/ndk/guides/hwasan) 从 NDK r21 / API 29 起支持 64 位 Arm 设备。API 34 与 NDK r26 之前需要兼容的系统镜像；满足这两个版本条件后，可用 `wrap.sh` 启动 `debuggable` 应用。
 - MTE 依赖 Arm 硬件标签能力、64 位进程与设备系统配置。它和编译器插桩的 HWASan 是两条路径。
 - [NDK 指南](https://developer.android.com/ndk/guides/memory-debug#asan) 明确指出 ASan 已停止支持，已知问题也不再修复。测试时优先用 HWASan。指南给出的 ASan 开销量级约为 CPU +100%、代码 +50%、内存 +100%，各应用的开销会有差异。
 
-HWASan 官方给出的典型成本约为 CPU +100%、代码 +50%、内存 +10%—35%，仍应以应用实测为准。GWP-ASan 的生产灰度、MTE 配置与两类报告的差异统一见 [20.11 MTE 与 GWP-ASan Native 内存安全检测](11-mte-gwp-asan-native-memory-safety.md)。
+HWASan 官方给出的典型成本约为 CPU +100%、代码 +50%、内存 +10%—35%，我们仍要以应用实测为准。GWP-ASan 的生产灰度、MTE 配置与两类报告的差异统一见 [20.11 MTE 与 GWP-ASan Native 内存安全检测](11-mte-gwp-asan-native-memory-safety.md)。
 
 
 ## 8. Scudo 选项与 `mallopt` 的实际作用
 
-Scudo 支持通过 `__scudo_default_options()` 或 `SCUDO_OPTIONS` 配置部分行为，但只适用于可控的 Native 进程、测试构建或系统组件。由 Zygote（预加载公共资源并派生应用进程的父进程） 启动的普通三方应用，别把环境变量当作可远程切换的线上开关。
+Scudo 支持通过 `__scudo_default_options()` 或 `SCUDO_OPTIONS` 配置部分行为，但只适用于可控的 Native 进程、测试构建或系统组件。我们普通三方应用由 Zygote（预加载公共资源并派生应用进程的父进程） 启动，别把环境变量当作可远程切换的线上开关。
 
 Android 17 也没有公布名为 `options=scudo_options` 的 Scudo 配置语法，选项名称和默认值可能随平台构建变化，用之前以目标版本的 Scudo 文档和源码为准。
 
@@ -448,14 +452,14 @@ bool RequestFastNativeHeapPurge() {
 }
 ```
 
-这段代码需要包含 `M_PURGE_FAST` 的 API 37 头文件。`mallopt` 从 API 26 起就有，Android 17 新增的是命令值。示例先检查设备 API。`r1` 的 Scudo 在调用 `releaseToOS(ForceFast)` 后返回 1；函数返回 `true` 只表示请求成功，不能据此推算归还了多少页。
+这段代码需要包含 `M_PURGE_FAST` 的 API 37 头文件。`mallopt` 从 API 26 起就有，Android 17 新增的是命令值。示例先检查设备 API。`r1` 的 Scudo 在调用 `releaseToOS(ForceFast)` 后返回 1；函数返回 `true` 只表示请求成功，具体归还了多少页，这个返回值里没有答案。
 
 purge 只能尝试把 allocator 中已经空闲、可以归还的页交回内核。仍被引用的泄漏块不会因此消失，碎片也可能让一部分页释放不掉。所以如果每次 purge 后 RSS 暂时下降、随后又持续上升，我们该回到对象生命周期上继续查，别把周期性 purge 当作修复手段。
 
 
 ## 9. `mmap`、自研内存池与图形内存的账本
 
-malloc 之外的分配是另一块盲区：游戏引擎、数据库、媒体栈和模型推理库常用 `mmap(MAP_ANONYMOUS)` 直接创建匿名虚拟内存映射，再在内部用 arena 切分。我们用 heapprofd 和 malloc hook，最多只能看到 arena 的外层申请；外层若直接走 `mmap`，两者都看不到。
+heapprofd、malloc hook 和 `mallinfo` 计数看到的都是 `malloc` 这条路，malloc 之外的分配是另一块盲区：游戏引擎、数据库、媒体栈和模型推理库常用 `mmap(MAP_ANONYMOUS)` 直接创建匿名虚拟内存映射，再在内部用 arena 切分。我们用 heapprofd 和 malloc hook，最多只能看到 arena 的外层申请；外层若直接走 `mmap`，两者都看不到。
 
 自研组件应在资源所有者一侧记录：
 
@@ -468,13 +472,13 @@ malloc 之外的分配是另一块盲区：游戏引擎、数据库、媒体栈�
 要是在进程里无差别 hook 所有 `mmap`，运行时、linker、线程栈、JIT（运行时即时编译器）、文件映射和系统库的调用会一起进来，先要结合 flags（映射标志）、fd、VMA 名称与 owner events（业务所有者记录的申请/释放事件） 分类；没有做完这层分类，这个总量还称不上业务泄漏。
 
 
-对直接 `mmap` 的资源，先建立 owner 侧申请与释放账本，再与 `smaps`/VMA 分类、Perfetto RSS 数据和组件计数器对照。新的追踪工具只有在源码、公开接口契约和支持范围均可验证时才进入方案；观测盲区要靠已验证的证据链补，未确认的工具名称补不上它。
+对直接 `mmap` 的资源，先建立 owner 侧申请与释放账本，再与 `smaps`/VMA 分类、Perfetto RSS 数据和组件计数器对照。新的追踪工具只有在源码、公开接口契约和支持范围均可验证时才进入方案；观测盲区要靠已经验证过的数据来源来补，未确认的工具名称补不上它。
 
-## 10. 三类常见案例怎样建立证据
+## 10. 三类常见案例的排查路径
 
 ### 10.1 图片与 Bitmap
 
-Android 8 以后，Bitmap 像素数据通常由 Native 内存承载，但 Java `Bitmap`、Drawable、图片缓存和解码任务仍可能掌握所有权。排查时需要同时观察：
+Android 8 以后，Bitmap 像素数据通常由 Native 内存承载，但 Java `Bitmap`、Drawable、图片缓存和解码任务仍可能掌握所有权。排查时我们需要同时观察：
 
 - Java `Bitmap` 数量及 retaining path（从 GC Root 到该对象的强引用链）；
 - 图片缓存 current/max bytes、命中和逐出；
@@ -488,7 +492,7 @@ Android 8 以后，Bitmap 像素数据通常由 Native 内存承载，但 Java `
 
 第三方 `.so` 持续增长时，诊断包里至少要留 SDK 版本、ABI、模块 Build ID、进程、初始化次数和采样栈。heapprofd 的栈停在 SDK 导出函数上时，应让供应方用相同 Build ID 的未裁剪符号文件还原——函数地址跨版本对不上号，比较要落在同一 Build ID 的符号上。
 
-malloc hook 没有记录时，先查模块覆盖清单、采样窗口和丢弃计数，再确认 SDK 是否使用自研 allocator 或直接 `mmap`。空记录既不能证明 SDK 没有分配，也不能单凭这一点断定 hook 漏掉了某个模块。
+malloc hook 没有记录时，先查模块覆盖清单、采样窗口和丢弃计数，再确认 SDK 是否使用自研 allocator 或直接 `mmap`。空记录本身两头都证明不了：单凭它既断定不了 SDK 没有分配，也断定不了 hook 漏掉了某个模块。
 
 ### 10.3 音视频与相机
 
@@ -500,11 +504,11 @@ malloc hook 没有记录时，先查模块覆盖清单、采样窗口和丢弃�
 - allocator live bytes、graphics/dmabuf 与 mmap 哪一类在增长；
 - stop/release 后资源是否回到可复用基线。
 
-heapprofd 平稳而 graphics/dmabuf 上升时，要转向 buffer queue（生产者与消费者之间传递图形缓冲区的队列）、fence（表示 GPU/显示操作何时完成的同步对象） 和组件释放路径；继续加大 malloc 采样率不会带来新证据。
+heapprofd 平稳而 graphics/dmabuf 上升时，要转向 buffer queue（生产者与消费者之间传递图形缓冲区的队列）、fence（表示 GPU/显示操作何时完成的同步对象） 和组件释放路径；这时继续加大 malloc 采样率不会有新的收获。
 
 ## 11. 一套可运行的线上监控分层
 
-把前面这些手段组织起来，就是一套按成本分层的监控方案：L0—L3 表示采集成本和证据深度逐层增加，和事故严重等级无关。L0 常驻，L1 确认增长类别，L2 定位调用栈，L3 回到测试环境复现。
+把前面这些手段组织起来，就是我们这套按成本分层的监控方案：L0—L3 表示采集成本和能拿到的信息深度逐层增加，和事故严重等级无关。L0 常驻，L1 确认增长类别，L2 定位调用栈，L3 回到测试环境复现。
 
 ### 11.1 L0：常驻低成本指标
 
@@ -601,4 +605,4 @@ heapprofd 平稳而 graphics/dmabuf 上升时，要转向 buffer queue（生产�
 
 ## 小结
 
-这一章引用的资料在这点上是一致的：低成本计数器负责发现异常，带调用栈的采样负责定位增长来源，owner 生命周期用于证明资源是否错过释放时机，内存安全工具负责发现越界和释放后使用。四类证据分别保存，我们才能在 Scudo、mmap、图形内存和 Android 17 MemoryLimiter 同时存在时，给出经得起对照检验的结论。
+这一章引用的资料在这点上是一致的：低成本计数器负责发现异常，带调用栈的采样负责定位增长来源，owner 生命周期用于证明资源是否错过释放时机，内存安全工具负责发现越界和释放后使用。这四类记录我们分开保存，才能在 Scudo、mmap、图形内存和 Android 17 MemoryLimiter 同时存在时，给出经得起对照检验的结论。
