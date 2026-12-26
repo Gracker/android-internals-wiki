@@ -30184,6 +30184,120 @@
       "summary": "离线示例只传 URL 与主框架标志，读者无法据此校验请求变体；消息监听器也会跨导航保留。",
       "type": "security-boundary",
       "updated_at": "2026-12-26T10:30:55.177257+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/13-android-xr-spatial-ui-rendering.md",
+      "close_note": "按 1.0.0 明确 APP_ENVIRONMENT、PASSTHROUGH_CONTROL、实际遮挡和 GLB/ZIP 加载条件，去除无证据的解析器结论。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "created_at": "2026-12-26T10:56:42.530940+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "details": "原文写入非该版本公开成员 SPATIAL_CAPABILITY_APP_ENVIRONMENT，把 alpha04 的兼容性迁移当作建议，且从制作指标推出解析器无拒绝阈值。",
+      "id": "finding-53dfea8d9133",
+      "log_path": "logs/audit/2026-12-26-20261226-103557-idle-audit-b4ea0021-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialEnvironment",
+        "https://developer.android.com/develop/xr/jetpack-xr-sdk/optimize-environment-assets",
+        "https://dl.google.com/dl/android/maven2/androidx/xr/scenecore/scenecore/1.0.0/scenecore-1.0.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "SceneCore 环境能力常量与环境资产迁移条件不符",
+      "type": "api-contract",
+      "updated_at": "2026-12-26T10:56:42.615554+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/13-android-xr-spatial-ui-rendering.md",
+      "close_note": "写明默认禁用、getInstance 异常和视点计算所用设备位姿冻结的两种条件，图注和清单同步。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "created_at": "2026-12-26T10:56:42.706199+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "details": "原文称禁用追踪仍能读到数值，未区分设备对象获取异常与视点状态。",
+      "id": "finding-b228aaef6bf7",
+      "log_path": "logs/audit/2026-12-26-20261226-103557-idle-audit-b4ea0021-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/xr/arcore/arcore/1.0.0/arcore-1.0.0-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/xr/runtime/runtime/1.0.0/runtime-1.0.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "禁用追踪时混淆 ArDevice 获取与 RenderViewpoint 位姿更新",
+      "type": "api-availability",
+      "updated_at": "2026-12-26T10:56:42.787170+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/13-android-xr-spatial-ui-rendering.md",
+      "close_note": "明确会话与资产线程差异、权限前提、两项 12 月修复的对象及 1.0.x 和 1.1.0-alpha01 动画标记。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "created_at": "2026-12-26T10:56:42.875687+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "details": "原文以 10 月版本说明排查内存，只列 rc01 问题；Session.create 遗漏线程警告，动画接口稳定性概括过宽。",
+      "id": "finding-a240cb1e542c",
+      "log_path": "logs/audit/2026-12-26-20261226-103557-idle-audit-b4ea0021-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/xr/scenecore/scenecore/1.0.0/scenecore-1.0.0-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/xr/runtime/runtime/1.0.0/runtime-1.0.0-sources.jar",
+        "https://developer.android.com/jetpack/androidx/releases/xr-compose#1.0.0-beta02",
+        "https://developer.android.com/jetpack/androidx/releases/xr-scenecore#1.0.1",
+        "https://developer.android.com/jetpack/androidx/releases/xr-scenecore#1.1.0-alpha01",
+        "https://developer.android.com/develop/xr/jetpack-xr-sdk"
+      ],
+      "status": "fixed",
+      "summary": "XR 依赖泄漏修复、会话线程警告与动画适用范围不完整",
+      "type": "version-boundary",
+      "updated_at": "2026-12-26T10:56:42.960399+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/13-android-xr-spatial-ui-rendering.md",
+      "close_note": "写明枚举、支持和启用、事件后重查、超时后等待同一图像以及释放顺序。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "created_at": "2026-12-26T10:56:43.048704+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "details": "质量指南的扩展简称被当作查询入口，成功 wait 的表述未区分超时仍满足 XR_SUCCEEDED。",
+      "id": "finding-10c30c2e0cfd",
+      "log_path": "logs/audit/2026-12-26-20261226-103557-idle-audit-b4ea0021-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#XR_ANDROID_recommended_resolution",
+        "https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#xrWaitSwapchainImage",
+        "https://developer.android.com/docs/quality-guidelines/android-xr/immersive"
+      ],
+      "status": "fixed",
+      "summary": "OpenXR 推荐尺寸查询与交换链超时判定不清",
+      "type": "protocol-contract",
+      "updated_at": "2026-12-26T10:56:43.127564+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/13-android-xr-spatial-ui-rendering.md",
+      "close_note": "限定 App Actual Timeline 与 SurfaceView 覆盖，区分 Full/Home Space 和设备形态，保留可追溯引用并移除过程用语。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "created_at": "2026-12-26T10:56:43.214260+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261226-103557-idle-audit-b4ea0021",
+      "details": "原稿未写工具最低版本及 SurfaceView 限制；质量表把工程检查与官方目标并列，来源标题残留编辑过程。",
+      "id": "finding-5d688cb97cac",
+      "log_path": "logs/audit/2026-12-26-20261226-103557-idle-audit-b4ea0021-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/docs/quality-guidelines/android-xr/immersive",
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://developer.android.com/develop/xr/jetpack-xr-sdk/glasses/first-activity",
+        "https://developer.android.com/develop/xr/unity/performance/androidxr-extension-settings",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java"
+      ],
+      "status": "fixed",
+      "summary": "FrameTimeline 覆盖限制与沉浸体验检查项容易误读",
+      "type": "evidence-boundary",
+      "updated_at": "2026-12-26T10:56:43.290144+08:00"
     }
   ],
   "schema_version": 1
