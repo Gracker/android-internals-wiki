@@ -30298,6 +30298,21 @@
       "summary": "FrameTimeline 覆盖限制与沉浸体验检查项容易误读",
       "type": "evidence-boundary",
       "updated_at": "2026-12-26T10:56:43.290144+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "created_at": "2026-12-26T13:09:42.364101+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261226-130057-cn-rewrite-060f784f69b737fe",
+      "details": "worst H2「指标定义、分位数与场景基线」rank 分 1.17 = regloss 1（L191「SurfaceFlinger（负责合成图层并把画面送往显示设备的系统服务）」 / L285「SurfaceFlinger（负责图层合成与呈现的系统服务）」，两条解释不同，compare 删除括注保护）+ jargon 0.17（L163「schema/version（字段结构及口径版本）」，统计口径义，改写括注同样触发删除括注）。次要：tombstone 跨 H2 双释义（L332「tombstone（native crash 的系统诊断记录）」 / L816「tombstone（native crash 系统诊断记录）」，只差一个空格；只计入全文 regloss，不影响任一 H2 的 rank 分，可一并统一）。本轮（20261226-130057）三组 scratch 合并实验（统一为第一条解释 / 删除第二条 / 改写口径）compare 全部 pass=false（删除括注）；全文 neg 0 / banned 0 / long_paras 0，唯一 compare 杠杆是「我们」+1，不算一轮有效改写，故零改动收口 needs-human-review。合并建议：保留第一次出现的解释，把第二次出现改为不带括注的术语（或统一为同一条解释），并把 schema/version 括注改为「字段结构与版本」——只能在非 cn-rewrite 提交（rework / 人工）里完成；合并后 worst H2 预期降到 0.0，章节退出 rank 池。",
+      "id": "finding-bd653f150760",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-130057-cn-rewrite-060f784f69b737fe.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "ch16-methodology/03 停在受保护括注构成的 rank 结构下限：SurfaceFlinger 两条不同解释 + schema/version 括注内「口径」（style-gloss，cn-rewrite 无法合并）",
+      "type": "style-gloss",
+      "updated_at": "2026-12-26T13:09:42.364101+08:00"
     }
   ],
   "schema_version": 1
