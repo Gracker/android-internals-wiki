@@ -50,7 +50,7 @@ ART 负责执行 Android 字节码，也管理进程内存放 Java/Kotlin 对象
 
 > 源码基线：AOSP `android-17.0.0_r1`。
 
-App 进程从 Zygote（预先加载公共 framework 代码的系统进程） fork 出来之后，ART 会暂时放宽 Java heap 的启动期阈值，但首帧前仍可能发生 GC：分配逼近 growth limit（Java heap 允许增长的上限）、显式 GC 请求、ART 统计到的 native allocation（原生内存分配） 压力、进程状态变化，都是常见触发原因。我们排查时要找的是具体的分配点和 GC cause（触发原因）；阻塞 `HeapTaskDaemon` 只会破坏运行时调度。
+App 进程从 Zygote（预先加载公共 framework 代码的系统进程） fork 出来之后，ART 会暂时放宽 Java heap 的启动期阈值。但首帧前仍然可能发生 GC，常见的触发原因有：分配逼近 growth limit（Java heap 允许增长的上限）、显式 GC 请求、ART 统计到的 native allocation（原生内存分配）压力，以及进程状态变化。我们排查时要找的是具体的分配点和 GC cause（触发原因）；阻塞 `HeapTaskDaemon` 只会破坏运行时调度。
 
 对象分配与 GC 治理见 [23.1 Java Heap、GC 与 Compose 内存分配](../ch23-memory-practice/01-java-heap-gc-compose-allocation.md)，启动任务治理见 [21.2 启动任务编排、延迟初始化与并发调度](02-startup-task-lazy-concurrency.md)。
 
@@ -58,16 +58,16 @@ App 进程从 Zygote（预先加载公共 framework 代码的系统进程） for
 
 做启动分析时，我们关心的是 GC 从哪几条路径把成本加到启动上。现代 ART 的大部分回收工作已经可以与 mutator 并发执行；mutator 指运行 App 代码、分配或读写对象的线程。即便如此，并发 GC 仍会通过三条路径影响启动：
 
-1. **短暂停顿**：并发收集器仍有需要挂起 mutator 的阶段。这类暂停一旦落在主线程关键路径上，会直接推高 TTID（首次显示时间） 或 TTFD（主要内容完整可用时间）。
+1. **短暂停顿**：并发收集器仍有需要挂起 mutator 的阶段。这类暂停一旦落在主线程关键路径上，会直接推高 TTID（首次显示时间）或 TTFD（主要内容完整可用时间）。
 2. **分配线程等待**：分配失败，或分配线程必须等正在运行的 GC 结束时，主线程可能阻塞；`heap.cc` 用 `kGcCauseForAlloc` 标记这类“为完成分配而触发的 GC”。
 3. **共享资源竞争**：`HeapTaskDaemon` 执行标记、扫描、复制或整理时，要消耗 CPU、内存带宽和 CPU cache（处理器缓存）。主线程即使没有被挂起，也可能因资源竞争只拿到更少的运行时间。
 
-`HeapTaskDaemon` 是 ART 执行堆任务的后台守护线程。除了回收，它还负责前后台状态切换时的 collector（回收器） transition（前后台状态变化时切换回收策略）、heap trim（尝试把空闲页归还系统），以及启动完成清理。所以在 Perfetto 里看到它 Running（正在 CPU 上执行），只说明这个线程当时正在 CPU 上执行；要判断 GC 是否拖慢了启动，我们还得把具体的 ART slice（时间线上的一段事件）、主线程状态和对象分配记录放进同一时间窗里对照。
+`HeapTaskDaemon` 是 ART 执行堆任务的后台守护线程。除了回收，它还负责前后台状态切换时的 collector（回收器） transition（前后台状态变化时切换回收策略）、heap trim（尝试把空闲页归还系统），以及启动完成清理。所以在 Perfetto 里看到它 Running（正在 CPU 上执行），只说明这个线程当时占着 CPU；要判断 GC 是否拖慢了启动，我们还得把具体的 ART slice（时间线上的一段事件）、主线程状态和对象分配记录放进同一时间窗里对照。
 
 
 ## HeapTaskDaemon 的调度链
 
-我们顺着调用链，看 Java 侧的常驻后台线程和 ART native（C++ 运行时） 任务队列是怎么衔接的：
+我们顺着调用链，看 Java 侧的常驻后台线程和 ART native（C++ 运行时）任务队列是怎么衔接的：
 
 ```text
 Daemons.HeapTaskDaemon.runInternal()
@@ -79,7 +79,7 @@ Daemons.HeapTaskDaemon.runInternal()
 
 先看队列本身：`TaskProcessor` 用 `multiset` 保存任务，`multiset` 是有序容器、允许出现相同的排序键，排队就按排序键 `target_run_time` 来；这个键以 `NanoTime()` 单调时钟为基准，正是任务的目标执行时间。
 
-守护线程怎么等，由队首任务决定：队列为空时在 condition variable（条件变量） 上等待，队首任务还没到期就按目标时间定时等待。`AddTask()` 每次插入都会发一次 signal（唤醒信号） 唤醒；新任务的目标时间更早时，daemon 会重新检查队首。
+守护线程怎么等，由队首任务决定：队列为空时在 condition variable（条件变量）上等待，队首任务还没到期就按目标时间定时等待。`AddTask()` 每次插入都会发一次 signal（唤醒信号）唤醒；新任务的目标时间更早时，daemon 会重新检查队首。
 
 
 排进这个队列的常见任务包括：
@@ -102,10 +102,10 @@ Daemons.HeapTaskDaemon.runInternal()
 
 1. 把 `gcs_completed_` 计数加一，让在 Zygote 中或 fork 后极早期按旧 GC 编号排队的请求失效；这一步只改请求是否过期的判据，回收本身尚未执行。
 2. 把 `target_footprint_` 暂时提高到 `growth_limit_`，再重算 `concurrent_start_bytes_`（并发 GC 的启动阈值）。源码注释写明的目的，就是减少 App launch 期间的 GC。
-3. 若 `initial_heap_size_ < growth_limit_`，2 秒后先把 target footprint 降到 `max(growth_limit / 4, initial_heap_size)`；该值仍高于初始 heap 时，再过 8 秒降到 `initial_heap_size`，第二次降低的目标时间约为 fork 后 10 秒。这期间已经完成过 GC、或任务执行时已有 collector（实际执行的回收器类型） 在运行，降低任务就保持目标值不动。
-4. 随后安排 `TriggerPostForkCCGcTask`。它的目标时间取决于前面安排了几个降低任务：零个、一个、两个分别约为 fork 后 8—28 秒、10—30 秒和 18—38 秒；这个区间来自固定的 8 秒延迟，加上按 UID（系统分配给 App 的用户标识） 生成的 0—19,999 ms jitter（确定性的错峰伪随机量）。任务执行时如果 GC 编号仍与 fork 后相同，才请求一次后台并发 GC。
+3. 若 `initial_heap_size_ < growth_limit_`，2 秒后先把 target footprint 降到 `max(growth_limit / 4, initial_heap_size)`；该值仍高于初始 heap 时，再过 8 秒降到 `initial_heap_size`，第二次降低的目标时间约为 fork 后 10 秒。这期间已经完成过 GC、或任务执行时已有 collector（实际执行的回收器类型）在运行，降低任务就保持目标值不动。
+4. 随后安排 `TriggerPostForkCCGcTask`。它的目标时间取决于前面安排了几个降低任务：零个、一个、两个分别约为 fork 后 8—28 秒、10—30 秒和 18—38 秒；这个区间来自固定的 8 秒延迟，加上按 UID（系统分配给 App 的用户标识）生成的 0—19,999 ms jitter（确定性的错峰伪随机量）。任务执行时如果 GC 编号仍与 fork 后相同，才请求一次后台并发 GC。
 
-读到这里，容易把这两秒理解成“GC 被关掉了”。源码里实际发生的，只是放宽 target footprint、让 fork 前后的旧请求失效，collector 和 `TaskProcessor` 都照常工作：启动分配一旦触及阈值、发生 allocation failure（对象分配失败）、收到其他 GC 请求或遇到进程状态变化，GC 照样可能发生。
+读到这里，我们容易把这两秒理解成“GC 被关掉了”。源码里实际发生的，只是放宽 target footprint、让 fork 前后的旧请求失效，collector 和 `TaskProcessor` 都照常工作：启动分配一旦触及阈值、发生 allocation failure（对象分配失败）、收到其他 GC 请求或遇到进程状态变化，GC 照样可能发生。
 
 <!-- gracker-diagram: a228-04-postfork-threshold -->
 ![post-fork 放宽目标堆并按条件分阶段降低](../../assets/diagrams/ch21/a228-04-postfork-threshold.png)
@@ -121,7 +121,9 @@ Daemons.HeapTaskDaemon.runInternal()
 
 ## 用 Perfetto 建立因果证据
 
-前面两节看的是 GC 任务怎么排队、ART 在 fork 后怎么放宽阈值；要把 GC 和启动变慢连成因果，我们主要靠 Perfetto，Android 的系统级时间线追踪工具。采集配置至少要包含 scheduler 事件（`sched_switch`、`sched_wakeup`）、CPU frequency/idle（频率与空闲状态），以及 `am`、`view`、`dalvik` 等 atrace 类别，并为目标包启用 App trace。可用的 atrace 类别随系统版本变化，采集前先在 Perfetto UI 或命令行里确认设备支持哪些；官方 Perfetto UI 录制流程要求 Android 11（API 30）及更高版本，本章覆盖的 Android 8—10 要用 `record_android_trace` 等命令行流程。配置方法见 [Recording system traces](https://perfetto.dev/docs/getting-started/system-tracing) 和 [CPU scheduling events](https://perfetto.dev/docs/data-sources/cpu-scheduling)。
+前面两节看的是 GC 任务怎么排队、ART 在 fork 后怎么放宽阈值；要把 GC 和启动变慢连成因果，我们主要靠 Perfetto，Android 的系统级时间线追踪工具。采集配置至少要包含 scheduler 事件（`sched_switch`、`sched_wakeup`）、CPU frequency/idle（频率与空闲状态），以及 `am`、`view`、`dalvik` 等 atrace 类别，并为目标包启用 App trace。
+
+可用的 atrace 类别随系统版本变化，采集前先在 Perfetto UI 或命令行里确认设备支持哪些；官方 Perfetto UI 录制流程要求 Android 11（API 30）及更高版本，本章覆盖的 Android 8—10 要用 `record_android_trace` 等命令行流程。配置方法见 [Recording system traces](https://perfetto.dev/docs/getting-started/system-tracing) 和 [CPU scheduling events](https://perfetto.dev/docs/data-sources/cpu-scheduling)。
 
 拿到 trace 后，我们先标出四个时间点：进程创建、`bindApplication`（framework 绑定新 App 进程并开始初始化）、首帧显示与充分绘制报告。记录 TTID/TTFD 所用工具与版本后，再看 GC 是否与启动关键路径重叠；业务就绪报告与工具识别的显示帧结束点要分别对齐。
 
@@ -175,7 +177,7 @@ Logcat 中的 ART GC 行可以补充 cause、freed bytes（回收字节数）、
 <!-- gracker-diagram: a228-06-gc-causal-tracks -->
 ![把 GC、主线程状态与关键路径放在同一窗口](../../assets/diagrams/ch21/a228-06-gc-causal-tracks.png)
 
-图：示意暂停与竞争可能出现在同一 GC 过程的不同时段；要用对应等待证据和调度数据判断具体原因。
+图：示意暂停与竞争可能出现在同一 GC 过程的不同时段；要用对应的等待区间和调度数据判断具体原因。
 
 ## 从 GC 事件追到分配调用栈
 
@@ -186,9 +188,9 @@ Android 8（API 26）及更高版本的分配分析器还可能把部分分析�
 建议做两轮采集：
 
 - **release/profileable system trace**：用发布构建或允许性能分析的 release-like 构建复现 TTID/TTFD，确认 GC、主线程与 CPU 调度关系；
-- **debuggable allocation recording**：只截取 `ContentProvider`、`Application.onCreate()`、首个 Activity 和首屏构建窗口，按 allocated bytes（分配字节数）、allocation count（分配次数） 和 Remaining Size 排序。
+- **debuggable allocation recording**：只截取 `ContentProvider`、`Application.onCreate()`、首个 Activity 和首屏构建窗口，按 allocated bytes（分配字节数）、allocation count（分配次数）和 Remaining Size 排序。
 
-Android Studio 的 Remaining Size 是所选时间段内“分配大小减去已释放大小”，适合寻找采集结束时仍未释放的对象。整棵对象引用图的 retained size（移除某个对象后可一起释放的总大小）超出了它的范围，判断泄漏或完整保留关系，要结合 heap dump（堆快照） 和引用链。
+Android Studio 的 Remaining Size 是所选时间段内“分配大小减去已释放大小”，适合寻找采集结束时仍未释放的对象。整棵对象引用图的 retained size（移除某个对象后可一起释放的总大小）超出了它的范围，判断泄漏或完整保留关系，要结合 heap dump（堆快照）和引用链。
 
 
 具体排查时，我们把对象分成三类：
@@ -208,7 +210,7 @@ trace 和分配记录都拿到手之后，我们按下面的顺序治理：先�
 
 ### 1. 移出首帧前不需要的对象图
 
-对每个启动任务记录两件事：“首帧前是否必须完成”和“会保留多少对象”。分析、推送、广告、搜索索引、二级页面模型这类与初始显示无关的任务，应延迟到首帧后、首次使用时或后台调度。延迟初始化的生命周期与线程安全策略见 [21.2 启动任务编排、延迟初始化与并发调度](02-startup-task-lazy-concurrency.md)。
+我们对每个启动任务记录两件事：“首帧前是否必须完成”和“会保留多少对象”。分析、推送、广告、搜索索引、二级页面模型这类与初始显示无关的任务，应延迟到首帧后、首次使用时或后台调度。延迟初始化的生命周期与线程安全策略见 [21.2 启动任务编排、延迟初始化与并发调度](02-startup-task-lazy-concurrency.md)。
 
 延后的任务还要错峰：全部挤进首帧后的同一个回调，只会把 GC 和卡顿从 TTID 挪到首次交互。
 
@@ -236,9 +238,9 @@ trace 和分配记录都拿到手之后，我们按下面的顺序治理：先�
 
 ### 4. 同时检查 native 与 graphics memory
 
-native 侧的压力统计把两笔账加在一起：系统 malloc 已用字节数，加上显式登记的字节数。`Heap::GetNativeBytes()` 把 `mallinfo().uordblks` 与 `native_bytes_registered_` 相加，所以 native SDK 走系统 malloc 分配的内存即使没有逐笔登记，也可能参与 GC 压力判断。Bitmap、字体和解码器的占用，同样要按实际分配与记账路径检查；自行 `mmap` 的区域、文件页缓存和 graphics buffer（图形缓冲区） 能否纳入统计，取决于具体的分配与登记方式，从进程 PSS 推算不出结果。
+我们先看 native 侧的压力统计，它把两笔账加在一起：系统 malloc 已用字节数，加上显式登记的字节数。`Heap::GetNativeBytes()` 把 `mallinfo().uordblks` 与 `native_bytes_registered_` 相加，所以 native SDK 走系统 malloc 分配的内存即使没有逐笔登记，也可能参与 GC 压力判断。Bitmap、字体和解码器的占用，同样要按实际分配与记账路径检查；自行 `mmap` 的区域、文件页缓存和 graphics buffer（图形缓冲区）能否纳入统计，取决于具体的分配与登记方式，从进程 PSS 推算不出结果。
 
-`RegisterNativeAllocation()` 按字节补记 malloc 统计覆盖不到的非 malloc 分配，同时将登记次数计数加一；该次数触及 `kNotifyNativeInterval` 周期，或单次登记字节数超过 `kCheckImmediatelyThreshold` 时，才会调用 `CheckGCForNative()`。前者按次数检查，不是累计登记字节阈值；`NotifyNativeAllocations()` 也会触发检查。检查把原生内存计数与 Java 堆占用放在一起判断压力，满足条件时以 `kGcCauseForNativeAlloc` 请求或执行 GC。统计范围和检查时机是两回事：原生内存增长之后，回收要等检查发生、条件满足才会到来。
+`RegisterNativeAllocation()` 按字节补记 malloc 统计覆盖不到的非 malloc 分配，同时将登记次数计数加一；该次数触及 `kNotifyNativeInterval` 周期，或单次登记字节数超过 `kCheckImmediatelyThreshold` 时，才会调用 `CheckGCForNative()`。前者按次数检查，和累计登记的字节总量无关；`NotifyNativeAllocations()` 也会触发检查。检查把原生内存计数与 Java 堆占用放在一起判断压力，满足条件时以 `kGcCauseForNativeAlloc` 请求或执行 GC。统计范围和检查时机是两回事：原生内存增长之后，回收要等检查发生、条件满足才会到来。
 
 
 Java heap 看起来不大时，我们仍要查看进程 PSS（按共享比例折算的驻留内存）、native heap、graphics 分类和对应调用栈——这些数据衡量的是进程总内存压力，和 ART heap 的触发阈值是两回事。`Runtime.totalMemory() - freeMemory()` 只给出 Java heap 的一个瞬时近似值，代表不了进程总内存，跨设备统一的百分比告警也不适合用它来设。
@@ -250,32 +252,32 @@ Java heap 看起来不大时，我们仍要查看进程 PSS（按共享比例折
 
 ### 5. 保持编译状态与实验条件一致
 
-比较 GC 优化前后，先把编译状态钉死：Baseline Profile 会改变启动 CPU 时间和分配时序，Startup Profile 会改变 DEX 文件中的代码排列和读取局部性。要固定的变量是 APK、compiler filter（ART 实际采用的编译强度）、安装来源、设备温度、账号数据和启动类型，否则容易把编译差异解释成 GC 收益。Profile 与编译状态的核查方法见 [21.4 Baseline、Startup 与 Cloud Profile 编译优化](04-baseline-startup-cloud-profile.md)。
+比较 GC 优化前后，我们先把编译状态钉死：Baseline Profile 会改变启动 CPU 时间和分配时序，Startup Profile 会改变 DEX 文件中的代码排列和读取局部性。要固定的变量是 APK、compiler filter（ART 实际采用的编译强度）、安装来源、设备温度、账号数据和启动类型，否则容易把编译差异解释成 GC 收益。Profile 与编译状态的核查方法见 [21.4 Baseline、Startup 与 Cloud Profile 编译优化](04-baseline-startup-cloud-profile.md)。
 
 ## 不应采用的“GC 抑制”方案
 
-我们把三类方案逐个过一遍，说清各自的问题出在哪里。
+常见的“GC 抑制”做法归结起来是三类。我们逐个过一遍，说清各自的问题出在哪里。
 
 ### Hook `ConcurrentGCTask::Run`
 
-`libart.so` 是 ART 的 native 运行时库。替换它的 vtable（C++ 虚函数分发表）条目，或做 inline hook（改写入口跳到自定义代码），等于直接修改系统运行时实现，而 Android 对此没有兼容或正确性保证。具体风险包括：
+第一类做法是 Hook `ConcurrentGCTask::Run`。`libart.so` 是 ART 的 native 运行时库，替换它的 vtable（C++ 虚函数分发表）条目，或做 inline hook（改写入口跳到自定义代码），等于直接修改系统运行时实现，而 Android 对此没有兼容或正确性保证。具体风险包括：
 
 - `ConcurrentGCTask`、vtable 布局、符号可见性和调用约定都属于 ART 内部 ABI（二进制调用约定），系统升级可以改变它们；
 - C++ 非静态成员函数调用包含隐含的 `this` 对象指针，误按普通 `void(Thread*)` 函数调用会让寄存器或参数错位；
 - vtable 所在页可能受只读映射、RELRO（重定位后只读保护）、CFI（控制流完整性检查）和其他平台加固机制保护；
 - 在 `Run()` 中 sleep 会占住 `HeapTaskDaemon`，连 trim、transition、startup cleanup 等任务也被延迟；
-- heap 达到分配上限时，mutator 仍可能执行 blocking GC（让调用线程等待的回收），回收后仍无法分配则会遇到 OOM（OutOfMemoryError）；
-- ART 可通过 Mainline 独立于整机系统版本更新，同一 Android API 级别也不能保证内部符号和布局一致。
+- heap 达到分配上限时，mutator 仍可能执行 blocking GC（让调用线程等待的回收），回收后仍然拿不到内存，就会遇到 OOM（OutOfMemoryError）；
+- ART 可通过 Mainline 独立于整机系统版本更新，所以即使 Android API 级别相同，内部符号和布局也可能不一样。
 
-这种 Hook 不应进入生产 App，也不适合做成“失败就降级”的优化开关：它影响的是内存安全和 runtime 正确性，失败后果可能是随机崩溃、heap corruption（堆元数据或对象关系被破坏）或 OOM（OutOfMemoryError，内存不足错误）。
+把这些风险放在一起看，这种 Hook 就不要带进生产 App，也不适合做成“失败就降级”的优化开关：它影响的是内存安全和 runtime 正确性，失败后果可能是随机崩溃、heap corruption（堆元数据或对象关系被破坏）或 OOM（OutOfMemoryError，内存不足错误）。
 
 ### 反射调用 `VMRuntime`
 
-`VMRuntime.registerSensitiveThread()` 的 native 实现调用 `Thread::SetJitSensitiveThread()`，给当前线程设置 JIT（Just-In-Time，运行时即时编译） sensitive 标记；`ActivityThread.handleBindApplication()` 已为 UI 线程调用过它。这个标记与“优先分配”“提高 heap 配额”“减少 GC 阻塞”都不相干。
+第二类做法是通过反射调用 `VMRuntime`。`VMRuntime.registerSensitiveThread()` 的 native 实现调用 `Thread::SetJitSensitiveThread()`，给当前线程设置 JIT（Just-In-Time，运行时即时编译） sensitive 标记；`ActivityThread.handleBindApplication()` 已为 UI 线程调用过它。这个标记与“优先分配”“提高 heap 配额”“减少 GC 阻塞”都不相干。
 
-`requestConcurrentGC()`、`setTargetHeapUtilization()` 和 `notifyStartupCompleted()` 都是 hidden 或 module-only API，不能作为第三方 SDK 的受支持接口；反射调用还会受到非 SDK 接口限制，绕过限制也不产生兼容与正确性契约。
+`requestConcurrentGC()`、`setTargetHeapUtilization()` 和 `notifyStartupCompleted()` 都是 hidden 或 module-only API，对第三方 SDK 来说都属于未受支持的接口；反射调用还会受到非 SDK 接口限制，就算绕过限制，也换不来兼容与正确性契约。
 
-`notifyStartupCompleted()` 只是把一个立即执行的 `StartupCompletedTask` 放进 heap 任务队列。任务首次生效时释放 startup dex cache/linear alloc；只有在非 debuggable、没有 AOT（Ahead-Of-Time，提前编译） 机器码且没有可用 App Image 等条件同时满足时，它才会尝试写 runtime app image（运行时类元数据快照）。它不是供 App 自选时机的 GC 控制器。
+`notifyStartupCompleted()` 只是把一个立即执行的 `StartupCompletedTask` 放进 heap 任务队列。任务首次生效时释放 startup dex cache/linear alloc；只有在非 debuggable、没有 AOT（Ahead-Of-Time，提前编译）机器码且没有可用 App Image 等条件同时满足时，它才会尝试写 runtime app image（运行时类元数据快照）。它不是供 App 自选时机的 GC 控制器。
 
 <!-- gracker-diagram: a228-13-startup-completed -->
 ![StartupCompletedTask 按条件写 image 并释放启动元数据](../../assets/diagrams/ch21/a228-13-startup-completed.png)
@@ -284,19 +286,19 @@ Java heap 看起来不大时，我们仍要查看进程 PSS（按共享比例折
 
 ### 在首帧后主动调用 `System.gc()`
 
-`System.gc()` 向 runtime 发出显式回收请求，ART 可以忽略或调整；被执行的请求可能引入暂停以及 CPU/内存带宽竞争。只有 trace 和对照实验都证明某个无交互窗口的请求能改善后续关键路径，才有继续评估的依据；常规 App 应避免在首帧后、页面切换或滑动开始前调用它。
+第三类做法是在首帧后主动调用 `System.gc()`。这个调用向 runtime 发出显式回收请求，ART 可以忽略或调整；被执行的请求可能引入暂停以及 CPU/内存带宽竞争。要不要保留这类调用，得看 trace 和对照实验：只有它们都证明某个无交互窗口的请求能改善后续关键路径，才有继续评估的依据。常规 App 应避免在首帧后、页面切换或滑动开始前调用它。
 
 
 ## 实验设计与发布判断
 
-一项 GC 启动优化在发布前至少要回答四个问题：
+一项 GC 启动优化在发布前，我们至少要回答四个问题：
 
 1. 启动窗口是否发生了 GC，cause 和 collector 是什么？
 2. GC 与 TTID/TTFD 关键路径重叠了多少？
 3. 哪些调用栈贡献了分配量与 live set？
 4. 修复后是 GC 减少了，还是业务工作量、编译状态或缓存条件变了？
 
-建议保留下面的实验对照表：
+我们建议保留下面的实验对照表：
 
 | 组别 | 变量 | 观察 |
 |---|---|---|
@@ -316,9 +318,9 @@ Java heap 看起来不大时，我们仍要查看进程 PSS（按共享比例折
 
 ## Android 8—17 的版本差异
 
-Android Studio 官方文档说明：Android 7.1 及更低版本最多保留 65,535 条分配记录，Android 8 及更高版本没有这一实际限制。这说的是记录数量，debuggable 要求和采集开销仍然存在。ART 内部 heap 策略会随系统版本与 Mainline 模块演进，把 Android 8 的某个实现细节直接外推到 Android 17 并不可靠。
+Android Studio 官方文档说明：Android 7.1 及更低版本最多保留 65,535 条分配记录，Android 8 及更高版本没有这一实际限制。这说的是记录数量，debuggable 要求和采集开销仍然存在。ART 内部 heap 策略会随系统版本与 Mainline 模块演进，我们在 Android 8 上看到的某个实现细节，直接外推到 Android 17 并不可靠。
 
-把前面几节关于启动期 GC 的结论收拢在一起：
+我们把前面几节关于启动期 GC 的结论收拢在一起：
 
 - post-fork 阶段先放宽 heap 阈值，再分阶段降低；
 - 2 秒不是 GC 全局冻结窗口；
@@ -326,23 +328,25 @@ Android Studio 官方文档说明：Android 7.1 及更低版本最多保留 65,5
 - UI 线程已由 framework 登记为 JIT sensitive thread；
 - 普通 App 没有受支持的 ART GC 暂停 API。
 
-OEM（设备厂商） 和 ART Mainline 更新可以调整 collector、flags（运行时开关）和 heap 参数。应用侧稳定可用的策略，是控制分配量、缩小 live set、减少首帧前任务，并用 trace 验证效果。
+OEM（设备厂商）和 ART Mainline 更新可以调整 collector、flags（运行时开关）和 heap 参数。应用侧稳定可用的策略，是控制分配量、缩小 live set、减少首帧前任务，并用 trace 验证效果。
 
 ## 排查清单
 
+最后我们把前面的内容收成一份排查清单：
+
 1. 分开采集新进程冷启动与复用进程启动。
-2. 在 Perfetto 中把启动边界、GC slice、HeapTaskDaemon 和主线程状态放到同一时间窗里对照。
+2. 在 Perfetto 中把启动窗口的起止点、GC slice、HeapTaskDaemon 和主线程状态放到同一时间窗里对照。
 3. 不把 HeapTaskDaemon 的所有 Running 时间都记为 GC。
 4. 用 Allocation Recording 找对象类型和调用栈，采集期间的耗时只用于归因。
 5. 区分短命分配、live set 与大对象。
 6. 检查 Java、native、graphics 和 Bitmap，不只看 `Runtime` heap。
 7. 固定 compiler filter、安装来源和设备条件做 A/B。
-8. 禁止 libart Hook、隐藏 VMRuntime 调用和无证据的 `System.gc()`。
+8. 禁止 libart Hook、隐藏 VMRuntime 调用和没有实验支撑的 `System.gc()`。
 9. 回归首帧后首交互、低内存设备与多进程启动。
 
 ## 小结
 
-系统在进程 post-fork 阶段暂时放宽堆目标，以减少启动期 GC，同时没有向应用提供关闭回收器的契约。因此启动治理的路径是：先用 Perfetto 证明 GC 与关键路径重叠，再用分配记录找到短命对象、live set 和大对象的来源，最后通过减少首帧前对象图、降低分配率和控制缓存验证收益。Hook ART、反射隐藏接口或主动 `System.gc()`，都替代不了这条证据链。
+系统在进程 post-fork 阶段暂时放宽堆目标，以减少启动期 GC，同时没有向应用提供关闭回收器的契约。因此我们的启动治理路径是：先用 Perfetto 证明 GC 与关键路径重叠，再用分配记录找到短命对象、live set 和大对象的来源，最后通过减少首帧前对象图、降低分配率和控制缓存验证收益。Hook ART、反射隐藏接口或主动 `System.gc()`，都替代不了这条从 trace 到分配记录、再到验证收益的路径。
 
 ## 参考资料
 
