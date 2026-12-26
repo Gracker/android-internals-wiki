@@ -30551,6 +30551,9 @@
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "区分稳定性 28 天、两项内存各自适用的 API 和滚动 7 天内的逐日 P90。标明预告时间、热启动阈值的具体来源以及同日同状态最大值。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-180557-543db23d",
       "created_at": "2026-12-26T18:22:31.666112+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261226-180557-543db23d",
@@ -30566,13 +30569,16 @@
         "https://developer.android.com/google/play/vitals/bitmap-memory-usage",
         "https://support.google.com/googleplay/android-developer/answer/18852573"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "Play 稳定性窗口被推广到内存指标；客户端逐次启动与 Play 统计的差异未交代。",
       "type": "metric-contract",
-      "updated_at": "2026-12-26T18:22:31.666112+08:00"
+      "updated_at": "2026-12-26T18:33:09.393375+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "区分报告与帧、窗口预算与帧呈现、UI 时长分类与状态标签；标注 1.0.0 的 minSdk 及状态清理。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-180557-543db23d",
       "created_at": "2026-12-26T18:22:31.766839+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261226-180557-543db23d",
@@ -30589,13 +30595,16 @@
         "https://developer.android.com/topic/performance/jankstats",
         "https://perfetto.dev/docs/data-sources/frametimeline"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "帧回调报告丢失和真正的掉帧容易混淆；JankStats 依赖及分类边界不清。",
       "type": "metric-contract",
-      "updated_at": "2026-12-26T18:22:31.766839+08:00"
+      "updated_at": "2026-12-26T18:33:09.511511+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "核对 adj 扫描、队尾与同档择重分支，分开 RSS、DMA-BUF 分摊量及退出前采样；补充不支持 LMK 原因时的信号歧义。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-180557-543db23d",
       "created_at": "2026-12-26T18:22:31.861872+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261226-180557-543db23d",
@@ -30608,13 +30617,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java",
         "https://developer.android.com/reference/android/app/ActivityManager"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "将 PSS/RSS 概括为 lmkd 通用排序依据会误导退出归因。",
       "type": "source-accuracy",
-      "updated_at": "2026-12-26T18:22:31.861872+08:00"
+      "updated_at": "2026-12-26T18:33:09.618956+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "区分首帧与业务就绪、启动历史与回调；核对短服务、转前台超时和异常路径及 SignalSet::Wait。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-180557-543db23d",
       "created_at": "2026-12-26T18:22:31.961634+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261226-180557-543db23d",
@@ -30632,13 +30644,16 @@
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_catcher.cc",
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_set.h"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "缺少提前报告 fully drawn 的语义；前台服务异常和 ANR 的分支、ART 等待函数需要按 Android 17 区分。",
       "type": "source-accuracy",
-      "updated_at": "2026-12-26T18:22:31.961634+08:00"
+      "updated_at": "2026-12-26T18:33:09.727411+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "按 36、36.1、37 分组，说明快照前提与冷启动采集差异、OOM/共享 UID 限制、持久注册和每进程监听器的区别。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-180557-543db23d",
       "created_at": "2026-12-26T18:22:32.061636+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261226-180557-543db23d",
@@ -30652,13 +30667,16 @@
         "https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture",
         "https://source.android.com/docs/core/ota/modular-system/profiling"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "ProfilingTrigger 未逐项标明可用版本，缺少后台 trace、OOM 默认处理器及注销条件。",
       "type": "api-lifecycle",
-      "updated_at": "2026-12-26T18:22:32.061636+08:00"
+      "updated_at": "2026-12-26T18:33:09.831366+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "拆开普通应用、原生新代码与现有 C++ SDK，标注 C ABI 目标与系统模式权限边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-180557-543db23d",
       "created_at": "2026-12-26T18:22:32.190048+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261226-180557-543db23d",
@@ -30672,13 +30690,16 @@
         "https://developer.android.com/reference/android/os/Trace",
         "https://developer.android.com/ndk/reference/group/tracing"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "把 Perfetto Tracing SDK 一概写成 C++17 库，遗漏原生 SDK 选型与维护状态。",
       "type": "api-lifecycle",
-      "updated_at": "2026-12-26T18:22:32.190048+08:00"
+      "updated_at": "2026-12-26T18:33:09.936786+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "限定合并为同口径兼容分桶，无法精确对齐时保留分组或重算。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261226-180557-543db23d",
       "created_at": "2026-12-26T18:22:32.285429+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261226-180557-543db23d",
@@ -30689,10 +30710,10 @@
       "source_paths": [
         "https://prometheus.io/docs/practices/histograms/"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "旧直方图仅注明差异就合并会引入不可还原的分位数误差。",
       "type": "metric-contract",
-      "updated_at": "2026-12-26T18:22:32.285429+08:00"
+      "updated_at": "2026-12-26T18:33:10.045254+08:00"
     }
   ],
   "schema_version": 1
