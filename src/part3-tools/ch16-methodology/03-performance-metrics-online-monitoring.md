@@ -366,7 +366,7 @@ Android common kernel `android17-6.18-2026-06_r6` 的 PSI（Pressure Stall Infor
 - `some` 表示至少部分任务因该资源停顿；
 - `full` 表示所有非 idle 任务同时停顿；system-level CPU 不定义 `full`。
 
-PSI 描述任务因资源不足而停顿的比例和累计时间；既可读系统级 `/proc/pressure/*`，也可读 cgroup2 范围的 pressure 文件，必须记录作用域。单个 App 占了多少内存，是 PSS/RSS 这类占用指标回答的问题。我们可以把 App 占用、对应范围 PSI、reclaim 和 lmkd 事件放到同一时间轴上对照；对照给出的是相关性线索，因果结论还需要单独验证。
+PSI 描述任务因资源不足而停顿的比例和累计时间；既可读系统级 `/proc/pressure/*`，也可读 cgroup2 范围的 pressure 文件；读到哪个范围，就把作用域记成哪个范围。单个 App 占了多少内存，是 PSS/RSS 这类占用指标回答的问题。我们可以把 App 占用、对应范围 PSI、reclaim 和 lmkd 事件放到同一时间轴上对照；对照给出的是相关性线索，因果结论还需要单独验证。
 
 
 #### Java heap 与 GC
@@ -424,7 +424,7 @@ Power Rails 与 Energy Consumer 的可用项、命名和精度取决于设备硬
 
 #### Excessive partial wake locks
 
-Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CPU 可运行、避免进入 suspend；它做到的是让 CPU 保持可运行，App 的指令有没有在执行是另一回事。Android Vitals 当前把 App 位于后台或运行前台服务期间的非豁免 partial wake lock 累计时长纳入统计：
+Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CPU 可运行、避免进入 suspend。CPU 可运行是一回事，App 的指令有没有在执行是另一回事。Android Vitals 当前把 App 位于后台或运行前台服务期间的非豁免 partial wake lock 累计时长纳入统计：
 
 - 24 小时内合计达到 2 小时或更多，session 被标记为 excessive；
 - 最近 28 天内超过 5% 的 App sessions 命中时，可能影响 Play 可见度；
@@ -449,7 +449,7 @@ Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CP
 | 优势 | 因果验证能力强 | 覆盖版本与设备群 |
 | 限制 | 样本小，代表性有限 | 难以直接给出代码根因 |
 
-线上异常应生成可复现的分群：版本、设备、Android、场景、网络和状态。线下按该分群搭建实验；修复后用相同实验与线上分群共同验证。
+线上出现异常时，我们先把它归到一个可复现的分群——版本、设备、Android、场景、网络和状态——线下再按这个分群搭建实验；修复之后，用同一套实验和线上分群一起验证。
 
 ### 聚合规则
 
@@ -586,7 +586,7 @@ Perfetto（Android 系统时间线分析工具）、Macrobenchmark 和稳定的�
 | <code>sample_<wbr>probability</code> | 服务端计算抽样权重 |
 | `device`、`os`、`display_mode` | 支持机型、版本和刷新率分群 |
 
-时间字段要多留心。同一时长的起点与终点必须来自同一时间域，或先有可验证的转换。记录单调时钟是否包含深度休眠；`ApplicationStartInfo` 的时间戳为 CLOCK_MONOTONIC 纳秒，与 `elapsedRealtime()` 的 CLOCK_BOOTTIME 值分属不同时间域，直接相减得到的是错值。自然日和发布时间用 wall clock，跨设备即使用 UTC 也要计入校时误差；各自的本地单调时间戳仅在本设备内有序，跨设备排序要先完成时钟换算。
+时间字段要多留心。同一时长的起点与终点必须来自同一时间域，或先有可验证的转换。我们还要记录单调时钟是否包含深度休眠；`ApplicationStartInfo` 的时间戳为 CLOCK_MONOTONIC 纳秒，与 `elapsedRealtime()` 的 CLOCK_BOOTTIME 值分属不同时间域，直接相减得到的是错值。自然日和发布时间用 wall clock，跨设备即使用 UTC 也要计入校时误差；各自的本地单调时间戳仅在本设备内有序，跨设备排序要先完成时钟换算。
 
 
 ### 帧监控的观测对象
@@ -848,7 +848,7 @@ fun registerAnrWarning(
 
 网络请求、压缩、大范围线程遍历或同步磁盘 IO，我们都放到回调之外去做。`description` 是面向调试的非稳定字符串，拿来辅助聚类可以，长期兼容的协议不要建立在它上面。
 
-如果进程随后以 `REASON_ANR` 退出，API 37 的 `getAnrInfo()` 可提供结构化 `AnrInfo`，但仍按可空结果处理。字段包括 ANR type、ID、timeout 与 `isUserPerceptible()`；后者按该 API 语义表示是否展示 ANR 对话框，与 Play 的 user-perceived ANR 分类是两套定义。warning 与 exit 在同一设备、系统运行期和目标 App/进程语境内用 type + ID 关联；这个组合只在同一语境内成立。预警后没有退出记录，可能是恢复、未退出或记录尚未读取，报表里如实标注这一状态即可。
+如果进程随后以 `REASON_ANR` 退出，API 37 的 `getAnrInfo()` 可提供结构化 `AnrInfo`，但仍按可空结果处理。字段包括 ANR type、ID、timeout 与 `isUserPerceptible()`；后者按该 API 语义表示是否展示 ANR 对话框，与 Play 的 user-perceived ANR 分类是两套定义。warning 与 exit 要在同一设备、同一系统运行期、同一目标 App/进程的语境内，用 type + ID 关联。预警后没有退出记录，可能是恢复、未退出或记录尚未读取，报表里如实标注这一状态即可。
 
 <!-- gracker-diagram: ch16-03-19-anr-three-signals -->
 ![停顿候选、预警与退出历史](../../assets/diagrams/ch16/ch16-03-19-anr-three-signals.png)
@@ -982,7 +982,7 @@ Android 16（API 36）加入 `ProfilingTrigger`，App 可以登记关注的系�
 
 源码位于 `packages/modules/Profiling`。该能力由可通过 Google Play 系统更新独立演进的 Mainline Profiling 模块提供：主动 `requestProfiling()` 从 API 35 可用，trigger 注册从 API 36 可用。部分后续方法属于 Android 16 的 minor SDK version（次版本 SDK 号）36.1，例如 `requestRunningSystemTrace()` 和 `addAllProfilingTriggers()`。更多 trigger 类型在 API 37 加入。
 
-我们接入时按调用的方法或 trigger 检查 API level、可表达次版本的 `SDK_INT_FULL`、flag 与运行时支持，并处理错误或无结果；只看 `SDK_INT` 会看漏次版本差异。低版本无需无条件读取新字段：访问 `SDK_INT_FULL` 本身也要有对应版本保护。`addAllProfilingTriggers()` 仍受系统限制、客户端采样和本地预算约束。
+我们接入时按调用的方法或 trigger 检查 API level、可表达次版本的 `SDK_INT_FULL`、flag 与运行时支持，并处理错误或无结果；只看 `SDK_INT` 会看漏次版本差异。低版本上，我们不必无条件去读新字段：访问 `SDK_INT_FULL` 本身也要有对应版本保护。`addAllProfilingTriggers()` 仍受系统限制、客户端采样和本地预算约束。
 
 线上使用还需设定：
 
@@ -1002,7 +1002,7 @@ Perfetto Tracing SDK 是 C++17 库，用 Track Event（按时间记录的事件�
 | in-process | 只采当前进程，应用控制 session 和 trace 数据 | 受采样与隐私约束的应用内诊断 |
 | system | 连接 `traced`（Perfetto 系统守护进程），将 App 事件与调度、syscall（系统调用）等系统事件放到同一时间线 | 本地调试、实验室和受控测试 |
 
-in-process backend 不需要特殊 OS 权限，适合保存 App 自己的短窗口 trace。system backend 的 session 必须从进程外部控制；写入事件的数据 producer 也读不回包含其他进程信息的 system trace，以免信息泄露和侧信道风险（从时间或资源差异间接推断敏感信息）。所以 SDK system mode 的通用工作方式是 session 由进程外部控制，用在本地调试、实验室和受控测试；“线上远程让普通 App 自行抓取完整 system trace 并上传”并不在其中。
+in-process backend 不需要特殊 OS 权限，适合保存 App 自己的短窗口 trace。system backend 的 session 必须从进程外部控制；写入事件的数据 producer 也读不回包含其他进程信息的 system trace，以免信息泄露和侧信道风险（从时间或资源差异间接推断敏感信息）。所以 SDK system mode 的通用用法是本地调试、实验室和受控测试；“线上远程让普通 App 自行抓取完整 system trace 并上传”并不在其中。
 
 Android 侧若只需要 slice（有起止时间的区间）、async slice（可跨线程结束的区间）或随时间变化的 counter，Perfetto 官方建议继续用 `android.os.Trace` 或 NDK `ATrace_*`：这些事件同样能进 Perfetto，接入成本也低于引入完整 C++ SDK。等已有 native 子系统、需要自定义 protobuf data source 或独立 in-process session 时，再评估 Perfetto SDK。
 
