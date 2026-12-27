@@ -4,8 +4,9 @@ chapter: '21.3'
 section: '21.3'
 status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 ActivityThread/ContentProvider/ContentProviderRecord/ViewTreeObserver, current Android Developers provider/Direct Boot/manifest docs, AndroidX Startup 1.2.0 latest stable source
+last_verified: '2026-12-27'
+last_idle_audit_at: '2026-12-27'
+last_verified_against: AOSP android-17.0.0_r1 (Provider binding, StrictMode, Zygote, WebView, Binder, process start records), Android Developers API and startup guides, Perfetto FrameTimeline, AndroidX Startup 1.2.0 sources
 confidence: medium-high
 sources:
 - type: aosp
@@ -31,9 +32,31 @@ sources:
 - type: clippings-structure-ref
   path: Clippings/Android 性能优化 - CPU 优化（下）：减少 CPU 闲置时刻和等待，提升利用率.md
 - type: aosp
-  path: frameworks/base/core/java/android/app/ActivityThread.java (handleBindApplication, installContentProviders, callApplicationOnCreate)
+  path: AOSP android-17.0.0_r1 frameworks/base/core/java/android/os/StrictMode.java
 - type: aosp
-  path: frameworks/base/core/java/android/os/ZygoteProcess.java (startViaZygote)
+  path: AOSP android-17.0.0_r1 frameworks/base/core/java/android/os/ZygoteProcess.java
+- type: aosp
+  path: AOSP android-17.0.0_r1 frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java
+- type: official
+  path: https://developer.android.com/build/manage-manifests
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupTimingMetric
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
+- type: official
+  path: https://perfetto.dev/docs/data-sources/frametimeline
+- type: official
+  path: https://developer.android.com/reference/android/app/ApplicationStartInfo
+- type: official
+  path: https://developer.android.com/reference/android/app/ActivityManager
+- type: official
+  path: https://developer.android.com/reference/android/webkit/WebView
+- type: official
+  path: https://developer.android.com/reference/android/content/Context
+- type: official
+  path: https://developer.android.com/reference/android/content/ServiceConnection
+- type: official
+  path: https://developer.android.com/topic/performance/memory-management
 - type: official
   path: https://developer.android.com/guide/components/processes-and-threads
 - type: official
@@ -68,9 +91,9 @@ consolidated_from:
 
 # ContentProvider 与多进程启动治理
 
-ContentProvider 会在 Application.onCreate 之前安装，多进程组件又可能在每个进程重复执行初始化——这两件事都会把成本悄悄塞进启动路径。我们分两条线治理：Provider 一侧核对安装顺序、权限、依赖和最终 Manifest；多进程一侧为每个进程建立独立初始化清单，并把跨进程能力设计成可超时、可重连的异步接口。
+从 `Application.onCreate()` 第一行开始计时，会漏掉进程绑定时已经执行的 `ContentProvider.onCreate()`。如果几个进程都要初始化同一个 SDK，这笔开销还可能重复出现。我们分两条线治理：Provider 一侧核对安装顺序、权限、依赖和最终 Manifest；多进程一侧为每个进程建立独立初始化清单，并把跨进程能力设计成可超时、可重连的异步接口。
 
-> 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；App Startup 固定到 1.2.0，即 2026-10-25 查证时的最新稳定版。
+> 源码基线：AOSP `android-17.0.0_r1`，Android 17 / API 37；App Startup 固定到 1.2.0，即 2026-12-27 查证时的最新稳定版。
 
 ## Provider 安装顺序、依赖与延迟方案
 
@@ -128,9 +151,11 @@ Instrumentation.callApplicationOnCreate(app)
 
 #### 1.3 App 埋点为什么容易漏掉
 
-很多项目从 `Application.onCreate()` 第一行开始计时，而 Provider 已经在此之前完成。这类埋点看到的只有 Application 阶段，解释不了完整的 `bindApplication`。
+比如把一段同步初始化从 `Application.onCreate()` 搬到 Provider，前者的埋点就少算了这段时间，用户却可能还得等它执行完才能看到首帧。
 
-所以启动基线要以 Macrobenchmark 自动化基准测试测出的端到端 TTID（App 第一帧时间）/TTFD（主要内容可用时间）为主：TTID 表示首帧首次显示所需时间，TTFD 表示应用达到完整可用状态所需时间。在这个基线之上，再用 Perfetto 系统 Trace 的 Android App Startups 区间和自定义 slice 做分解；slice 是 Trace 上带开始、结束时间的命名区间，正好用来拆分自有 Provider。
+我们用 Macrobenchmark 的 `StartupTimingMetric` 对比两次构建，从系统收到启动 Intent 开始计时。TTID 看目标 Activity 的首帧，系统会自动记录。TTFD 要看主要内容何时可用，这个时点得由应用告诉系统。View 页面可在内容绘制完成且能交互时调用 `reportFullyDrawn()`；Compose 页面按加载条件用 `ReportDrawnWhen` 或 `ReportDrawnAfter`。如果在系统检测到首帧前就上报，系统记录的 TTFD 会和 TTID 相同。两组构建要用同一个可用条件，否则没法比较。
+
+Macrobenchmark 的 `timeToFullDisplayMs` 计到包含上报信号的那一帧或其后第一帧渲染完成。要找出哪段初始化影响了这个时间，再看 Perfetto 系统 Trace 的 Android App Startups 区间，用自定义 slice 拆分自有 Provider。slice 是 Trace 上带开始、结束时间的命名区间。
 
 ### 2. 启动成本从哪里来
 
@@ -241,9 +266,9 @@ class AppInitProvider : ContentProvider() {
 }
 ```
 
-这个 slice 的持续时间就是同步 `onCreate()` 时间。若 `installMinimalState()` 只提交后台任务，必须继续记录该任务的排队、运行和逻辑完成时间——Provider slice 走完，初始化未必就绪。
+这个 slice 只覆盖 `onCreate()` 里包在 `trace` 内的同步代码，不含前面的类加载、构造和 `attachInfo()` 里设置权限的时间。若 `installMinimalState()` 只提交后台任务，必须继续记录该任务的排队、运行和逻辑完成时间——Provider slice 走完，初始化未必就绪。
 
-开发阶段还可用 StrictMode 检测自有代码在主线程发生的磁盘或网络访问。它擅长抓违规操作；生产环境的耗时指标不归它管，原生代码或供应商内部的访问也未必都在覆盖之内。
+用 StrictMode 查主线程 I/O，先看检测策略是在哪儿打开的。Android 17 的 `handleBindApplication()` 在创建 `Application` 前调用 `StrictMode.allowThreadDiskWrites()`，同时放宽了磁盘读写限制。等到 `Application.onCreate()` 才开检测，就漏掉了这批 Provider。调试自有 Provider 时，可以在待查代码执行前给当前线程开启磁盘读写和网络检测，退出时在 `finally` 里恢复原策略。StrictMode 只能帮我们找违规操作，JNI 或供应商内部的访问可能漏报，线上耗时还得另测。
 
 #### 4.2 第三方 Provider
 
@@ -295,7 +320,7 @@ class AppInitProvider : ContentProvider() {
 
 #### 6.1 优先使用供应商开关
 
-供应商若提供官方的 Manifest placeholder 或 Gradle 开关，我们优先用它。placeholder 是构建时才替换成具体值的占位符；官方开关通常会同时调整 Provider、metadata 和 SDK 内部状态。
+供应商若提供官方的 Manifest placeholder 或 Gradle 开关，我们优先用它。placeholder 是构建时才替换成具体值的占位符。开关作用到哪一步，要对照 SDK 文档和合并结果，分别查 Provider、metadata 和 SDK 自己的初始化入口。
 
 没有开关时，可以在高优先级应用 Manifest 中使用合并标记，也就是 `tools:` 命名空间下控制 Manifest Merger 行为的指令。下面的规则按 Provider 类名移除下游库声明：
 
@@ -319,7 +344,7 @@ Manifest Merger 对 `<provider>` 的匹配键是 `android:name`。如果只想�
 至少验证：
 
 - release、debug、渠道和动态特性模块等相关构建变体；
-- 合并后的 Manifest 和合并报告已无目标节点；
+- 确认合并后的 Manifest 已无目标节点；在合并报告里核对移除规则和来源，报告里仍可能有该节点的处理记录；
 - SDK 显式初始化只执行一次；
 - deep link（从网页或其他应用直达指定页面）、推送、后台任务、登录、分享、支付等入口；
 - 用户同意、拒绝、撤回与无网路径；
@@ -386,22 +411,22 @@ root.doOnPreDraw {
 }
 ```
 
-`doOnPreDraw` 在本轮绘制前注册回调。硬件路径的回调表示帧已经提交到 swap chain；像素是否真的上了屏，这个回调看不到。软件渲染的备用分支则在本轮 onPreDraw 返回、且 traversal 正常继续的前提下，把工作入队到当前遍历调用栈之后，它证明不了该帧成功提交或显示——traversal 是本轮测量、布局和绘制组成的界面遍历过程。生产代码还要处理 Activity 销毁、重复注册和取消。
+硬件渲染时，`doOnPreDraw` 在绘制前注册回调。收到回调时，帧已经提交到 swap chain，像素是否上屏还不知道。软件渲染时，`root.post()` 在 `onPreDraw` 返回前就把任务放进了队列。即使另一个监听器随后取消了这次绘制，任务仍可能在当前 traversal（测量、布局和绘制组成的界面遍历）返回后执行。生产代码还要处理 Activity 销毁、重复注册和取消。
 
 <!-- gracker-diagram: a224-10-commit-and-fallback -->
 ![硬件提交信号与软件 post 兜底的证据强度不同](../../assets/diagrams/ch21/a224-10-commit-and-fallback.png)
 
-图：onPreDraw本身是绘制前；软件post不证明本轮成功绘制，硬件commit也不证明像素已经物理显示。
+图：软件渲染时，`post()` 入队后绘制仍可能取消；硬件渲染时，帧已提交也不等于像素已上屏。
 
-延后任务可能与下一帧交互争用 CPU/I/O。调度之后，我们仍要用 FrameTimeline 的逐帧期限与卡顿数据、TTID/TTFD 和真实交互场景验证。若任务是“主要内容可用”的必要条件，它属于 TTFD 图，别放进 `DEFERRED`。
+延后任务仍可能和接下来的交互争用 CPU/I/O。除了对比 TTID/TTFD，还要重放用户进页面后的第一次操作。Android 12（API 31）起可以在 Perfetto 的 FrameTimeline 上对照预期和实际帧时间；按 Perfetto 文档，这个数据源不覆盖 `SurfaceView`。Android 10、11 没有 FrameTimeline，可以对照主线程、RenderThread 和延后任务的 Trace，查它们有没有同时争用资源。若任务是“主要内容可用”的必要条件，它属于 TTFD 图，别放进 `DEFERRED`。
 
 ### 9. App Startup 1.2.0 的作用与限制
 
 #### 9.1 减少的入口与留下的成本
 
-[Jetpack App Startup](https://developer.android.com/topic/libraries/app-startup) 让多个组件共享一个 `InitializationProvider`，并用 `Initializer.dependencies()` 声明顺序。相比每个 SDK 各带一个 Provider，它减少了 Provider 类、实例和 `onCreate()` 入口，也让依赖关系集中。[1.2.0 发布说明](https://developer.android.com/jetpack/androidx/releases/startup) 显示它截至 2026-10-25 仍是最新稳定版。
+[Jetpack App Startup](https://developer.android.com/topic/libraries/app-startup) 让多个组件共享一个 `InitializationProvider`，并用 `Initializer.dependencies()` 声明顺序。相比每个 SDK 各带一个 Provider，它减少了 Provider 类、实例和 `onCreate()` 入口，也让依赖关系集中。[1.2.0 发布说明](https://developer.android.com/jetpack/androidx/releases/startup) 还列出一处和多进程有关的修复：在其他进程声明 `InitializationProvider` 时，修正了 metadata 的查找方式。
 
-App Startup 仍基于 ContentProvider。Manifest 发现过程和所有 `Initializer.create()` 在 Provider 安装阶段同步运行，不会自动进入后台线程，也不会删除 SDK 内部的磁盘、锁或网络成本。
+App Startup 仍基于 ContentProvider。自动初始化时，`InitializationProvider.onCreate()` 同步读取 Manifest 配置，执行入口及其依赖中尚未初始化的 `Initializer.create()`。这些调用不会自动切到后台线程，SDK 内部的磁盘、锁或网络成本也还在。1.2.0 有个例外：如果 Provider 拿到了 `Context`，但 `getApplicationContext()` 返回 `null`，它会跳过自动发现，留待按需初始化。
 
 1.2.0 `AppInitializer` 的核心行为是：
 
@@ -482,8 +507,10 @@ val shareClient = AppInitializer.getInstance(context)
 
 - 默认 Provider 只随应用默认进程安装；
 - `android:process=":push"` 的 Provider 在私有 `:push` 进程运行；
-- 显式把 InitializationProvider 声明到多个进程，会形成多份独立初始化结果；
+- 两个进程分别运行 App Startup，初始化结果也各自缓存；
 - 一个进程也读不到另一个进程的静态 `initialized` 布尔值。
+
+如果默认进程和 `:push` 都要自动初始化，可以保留默认的 `InitializationProvider`，再给 `:push` 声明一个继承它的 Provider，配上独立的 authority 和 `<meta-data>`。合并器按 `android:name` 匹配 Provider，跨库重复声明同一个类名，不能靠改 `android:process` 拆成两个入口。App Startup 1.2.0 用 `getClass()` 取得当前 Provider 的类，按这个组件名查配置。
 
 进程选择应尽量在 Manifest 或构图阶段完成；拖到 initializer 内部才按进程名提前返回就晚了，此前类加载和静态字段初始化已经可能发生。
 
@@ -510,9 +537,9 @@ Android 用 UID (Linux 用户身份) 隔离应用身份。Manifest 的 `android:
 性能改动收尾前，我们还要从安全角度把保留或迁移的 Provider 逐项过一遍：
 
 - authority 是否唯一且使用 applicationId 前缀；
-- `android:exported` 是否显式符合共享需求，也就是是否允许其他应用访问；
+- `android:exported` 是否显式符合共享需求。即使设为 `false`，同 UID 的应用仍可访问，其他应用也可能拿到特定 URI 的临时授权；
 - 整个 Provider 的读写权限，以及只约束部分 URI 路径的 path permission；
-- 临时 URI 访问授权的授予和撤回；
+- 哪些 URI 允许临时授权，删除对应数据时有没有调用 `Context.revokeUriPermission()` 撤回授权；
 - 组件是否只在必要用户/进程启用；
 - `call()`、`openFile()` 和批处理接口是否暴露越权操作，例如绕过查询权限读取文件或执行管理命令。
 
@@ -579,32 +606,36 @@ App 可以控制的部分包括：是否拆进程、何时启动、每个进程�
 
 WebView 在多进程模式下会把网页内容放进 renderer process（Chromium 渲染进程），多个 WebView 还可能共享同一个 renderer。把 WebView 宿主 Activity 或 Service 放进应用远程进程，新增的是宿主侧 WebView、业务代码和部分 native 状态的隔离，并没有再增加一层 renderer 隔离。
 
+如果主进程和 `:web` 都用 WebView，先查各自第一次调用 `android.webkit` 的位置。只有一个进程能用默认数据目录，其他使用 WebView 的进程要在创建 WebView 或调用 `android.webkit` 的其他方法前，用 `WebView.setDataDirectorySuffix()`（API 28 起）设置各自唯一、不含路径分隔符的后缀。如果某个 Provider 已经初始化了 WebView，等到 `Application.onCreate()` 再设就会抛出 `IllegalStateException`。目录分开后，登录 Cookie 也不会自动共享。
+
+宿主进程还在、renderer 却退出时，系统会为每个受影响的 WebView 调用 `WebViewClient.onRenderProcessGone()`（API 26 起）。要让宿主继续运行，每次只移除并销毁传入的那个实例，清掉引用，处理后返回 `true`。还要显示网页就新建实例，重新配置桥接等功能。
+
 评估拆分时，我们应同时测量主进程峰值、远程进程峰值和全应用 PSS（Proportional Set Size），只看主进程数字变小是不够的。
 
 ### 2. 应用进程的启动链路
 
-我们先看一个应用进程是怎么被拉起来的。系统需要运行一个尚无进程可用的组件时，system_server 会请求 Zygote 创建应用进程——system_server 运行着 Android 核心系统服务；Zygote 预加载了通用框架代码，靠 fork（用写时复制派生子进程，修改内存页时才生成私有副本）快速派生 App 进程。`ZygoteProcess.startViaZygote()` 负责整理参数，并通过 Zygote socket（进程间通信端点）发送创建请求。
+目标进程没在运行，Trace 里却找不到这次请求对应的 fork，怎么回事？Zygote 预加载了通用框架代码，通过 fork 派生子进程（写时复制，修改内存页时才生成私有副本）。这一步可以提前做。
 
-新进程随后进入 `ActivityThread` 的应用绑定流程；`ActivityThread` 是 App 进程接收组件与生命周期调度的核心类，上一部分讲的 Provider 安装顺序就发生在这一步。
+在 Android 17 上，`system_server` 通过 `ZygoteProcess.startViaZygote()` 整理启动参数。系统支持并启用了 USAP（Unspecialized App Process，尚未分配给具体应用的进程）池，且启动策略和命令都允许时，会先尝试通过 socket 把参数交给池里预先 fork 好的进程。条件不满足，或与进程池通信时发生 `IOException`，才走普通的 Zygote socket 请求路径。
 
-相关链路可以压缩成下面几步：
+两条路径都要进入 `ActivityThread` 的应用绑定流程。以普通绑定为例：
 
 ```text
 组件请求
   -> system_server 判断目标进程尚未运行
   -> ZygoteProcess.startViaZygote()
-  -> Zygote fork 应用进程
+  -> Zygote 按需 fork，或由预先 fork 的 USAP 接收应用参数
   -> ActivityThread.handleBindApplication()
        -> 创建 Application
-       -> 安装分配给该进程的 ContentProvider
+       -> 如有本批 Provider，逐个安装、批量发布，等待发布的客户端可获通知
        -> 调用 Application.onCreate()
-  -> 创建目标 Activity / Service / Receiver / Provider 客户端能力
+  -> 按请求创建目标 Activity / Service / Receiver
 ```
 
 这段链路里有两处容易混淆的地方，我们分开说清。
 
 
-第一，Provider 按 Manifest 声明的进程归属安装。系统不会把应用里的所有 Provider 安装到每一个进程；默认进程 Provider 属于主进程，声明了 `android:process=":worker"` 的 Provider 属于对应远程进程。一个进程只要分配到了自动初始化 Provider，系统就会在该进程的 `Application.onCreate()` 之前创建并调用它们。
+第一，系统不会把应用里的所有 Provider 安装到每一个进程。未指定进程的 Provider 默认归应用的默认进程，声明了 `android:process=":worker"` 的 Provider 归 `:worker`。在 `Application.onCreate()` 之前安装的是普通绑定时分给该进程的这一批，后续按需安装的 Provider 不在其中。
 
 第二，在 `Application.onCreate()` 中按进程名分支，只能约束分支之后的工作；已经执行的 Provider 初始化，事后撤销不回来。第三方 SDK 通过 Provider 或 AndroidX App Startup 自动初始化时，需要同时检查 Manifest 进程归属、initializer 依赖和自动初始化开关。
 
@@ -818,7 +849,9 @@ class WorkerConnection : ServiceConnection {
 }
 ```
 
-这个示例只管理连接状态，不代办 Context 的绑定资源：调用者在 Main 上调用 `markConnecting()` 并执行 bind，拒绝或异常时调用 `markBindFailed()`；结束时先 `release()`，再按 Context 契约解绑，下一次 bind 创建新实例。这里固定使用默认的 Main 回调；若选择自定义 Executor，应先把 ServiceConnection 回调串行化并相应调整线程契约。
+`WorkerConnection` 只管理连接状态，`release()` 不会替你解绑。调用方在主线程调用 `markConnecting()`，再用显式 Intent 调用 `Context.bindService(Intent, ServiceConnection, int)`。返回 `true` 只表示系统正在尝试绑定。服务创建时如果崩溃，`onServiceConnected()` 可能一直不来，所以 `awaitReady()` 要有超时。
+
+如果这个重载返回 `false` 或抛出 `SecurityException`，调用方要用 `markBindFailed()` 通知等待者，按 `Context` 文档的要求仍要调用 `unbindService()`。把清理放在一处：先 `release()`，再用原来的 `ServiceConnection` 解绑一次。下次绑定创建新实例。示例使用默认的主线程回调；若选择自定义 Executor，应先把回调串行化并相应调整线程契约。
 
 三个框架回调的处理各不相同：`onServiceDisconnected()` 后原绑定仍有效，系统可再次连接；`onBindingDied()` 不会自动恢复，必须解绑后按需重绑；`onNullBinding()` 也要解绑。更换或结束一个仍存活 Binder 时解除旧死亡监听；Binder 已死亡时无需再 unlink。
 
@@ -892,26 +925,28 @@ suspend fun transcode(
 
 ### 8. 多进程的观测方法
 
-观测多进程时，我们先接受一个事实：没有 Activity 的远程服务进程不绘制应用界面，也就没有有意义的 TTID/TTFD。所以主进程继续观察 TTID、TTFD 和首帧前同步等待；远程进程则定义自己的 `binder_ready`、`provider_ready` 或首个业务结果时间，并写清每个时点代表的可用能力。
+TTID、TTFD 跟着这次启动的 Activity 看。比如首页在主进程，就看主进程的首帧和首帧前的同步等待；目标 Activity 在 `:web`，就到 `:web` 看。只为 Service 或 Provider 拉起进程、没有启动 Activity 时，改记 `binder_ready`、`provider_ready` 或首个业务结果时间，并写清每个时点代表的可用能力。
 
 解释“为什么创建进程”，系统有现成数据。Android 15（API 35）加入 `ApplicationStartInfo`，可以读取进程名、启动原因和启动时间戳；Android 16（API 36）又加入 `getStartComponent()`，用于区分 Activity、Service、Broadcast 和 ContentProvider。`getReason()` 给出 launcher、Job、Push 等更细的触发原因，组件类型则要看 `getStartComponent()`。
 
-`ActivityManager.getHistoricalProcessStartReasons()` 从 API 35 已公开，Android 17 继续支持；它读取按时间倒序保存的近期记录，可能含未完成启动，也可能因数量上限或历史淘汰而缺失。所以候选记录要核对 PID、processName、LAUNCH 与本地启动代次，确认是本次请求后再用，排在前面的那一条未必就是它。
+`ActivityManager.getHistoricalProcessStartReasons()` 从 API 35 起可用。系统用环形缓冲区保留近期记录，按时间倒序返回，里面可能有尚未完成的启动。旧记录也可能已经淘汰，或超出了这次查询的数量上限。别直接取第一条，先拿 PID、进程名和本地记录的启动代次交叉核对。
 
-这些数据回答的是“为什么创建进程”；初始化各阶段有多耗时，仍要靠应用自己的 trace 和埋点。
+在 Android 15、16 上排查 Service 冷启动，别直接拿 `binder_ready` 减 `START_TIMESTAMP_LAUNCH`。[`getStartupTimestamps()` 的文档](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps()) 提醒，Android 16 及以下由 Service 触发的启动，`START_TIMESTAMP_LAUNCH` 可能不准。我们可以在调用进程里给每次绑定编号，用同一个时钟记下发起绑定和收到可用结果的时间，再对照两个进程的 Trace 拆分等待。
+
+字段是否齐全要看 `getStartupState()`。在 `STARTUP_STATE_STARTED` 阶段，文档只保证能读到 `START_TIMESTAMP_LAUNCH`，启动出错时也不保证有更多时间戳。到了 `STARTUP_STATE_FIRST_FRAME_DRAWN`，才保证还有应用绑定、`Application.onCreate()` 和首帧的时间戳。`START_TIMESTAMP_FULLY_DRAWN` 取决于应用上报，不能假定一定有。Android 10～14 没有这组启动记录，靠应用埋点和系统 Trace 关联请求。
 
 每次远程进程启动建议至少记录：
 
 | 维度 | 字段 | 诊断目的 |
 | --- | --- | --- |
 | 身份 | processName、pid（进程 ID）、versionName、启动代次 | 区分多次重启与版本差异 |
-| 原因 | `ApplicationStartInfo.reason`、start component、业务入口 | 找出意外 Provider、广播或后台任务拉起 |
+| 原因 | 业务入口、`getReason()`（API 35 起）、`getStartComponent()`（API 36 起） | 找出意外 Provider、广播或后台任务拉起 |
 | 阶段 | Application 入口/出口、Provider、自定义 SDK、binder ready | 找出远程冷启动的长任务 |
 | 主进程影响 | 首帧前 IPC 次数、同步等待、超时与降级 | 判断是否把远程成本传回主线程 |
 | 资源 | PSS、RSS、Java/native heap、线程、FD（文件描述符） | 衡量拆分和预热的常驻代价 |
 | 稳定性 | `binderDied`、重绑、崩溃、请求重放、失败率 | 验证进程死亡后的恢复质量 |
 
-PSS 会按共享进程数分摊共享内存页，适合估算多个进程合计对系统内存的压力。RSS（Resident Set Size）包含该进程映射的全部共享页，适合观察单进程驻留趋势，和对象分配量是两回事；直接相加多个进程的 RSS (Resident Set Size，常驻内存大小) 会重复计算共享页。
+PSS 会按共享进程数分摊共享内存页，适合估算多个进程合计对系统内存的压力。RSS（Resident Set Size，常驻内存大小）统计当前驻留在物理内存中的私有页和共享页，已映射但未驻留的页不算。它适合观察单进程驻留趋势，和对象分配量是两回事；直接相加多个进程的 RSS 会重复计算共享页。
 
 所以报告“多进程节省内存”时，要说明用的是哪一种统计口径。
 
@@ -941,13 +976,13 @@ Perfetto 是系统级时间线分析工具。分析时我们把主进程和远�
 - [ ] 远程进程可被回收，恢复路径不依赖 `onTerminate()`。
 - [ ] 预热实验同时比较命中率、TTID/TTFD、remote ready（远程能力可用时点）、PSS 和失败率。
 - [ ] PSS/RSS 的统计口径和聚合方法已在报告中说明。
-- [ ] `ApplicationStartInfo`、应用 trace 与线上埋点能解释进程启动原因和阶段。
+- [ ] 应用 Trace 与线上埋点能解释进程启动原因和阶段；API 35 起结合 `ApplicationStartInfo` 核对，注意 Service 启动时间戳的版本限制。
 
 ## 小结
 
 Provider 治理先从最终 Manifest 建立清单，再按 TTID、TTFD 与功能首用划分必要性；删除自动入口后，必须用显式状态机补齐依赖、失败、安全和回归验证——单看 Provider 数量下降，说明不了治理是否有效。
 
-多进程优化再按“确认隔离目标 → 明确组件归属 → 压缩每个进程的初始化集 → 设计可超时、可取消、可重连的异步协议”推进。源码时序把一条规则摆得很清楚：属于该进程的 Provider 先于 `Application.onCreate()` 执行，因此进程名分支和 Provider 治理都要检查。验收时我们同时观察主进程首帧、远程能力 ready、全应用内存与进程死亡恢复，才能判断这次拆分是否值得。
+多进程优化再按“确认隔离目标 → 明确组件归属 → 压缩每个进程的初始化集 → 设计可超时、可取消、可重连的异步协议”推进。普通绑定时随进程安装的那批 Provider 先于 `Application.onCreate()` 执行，只在后者按进程名分支，拦不住这批初始化。验收时我们同时观察目标页面首帧、远程能力 ready、全应用内存与进程死亡恢复，才能判断这次拆分是否值得。
 
 ## 参考资料
 
@@ -962,18 +997,22 @@ Provider 治理先从最终 Manifest 建立清单，再按 TTID、TTFD 与功能
 - [Jetpack Startup 1.2.0 源码包](https://dl.google.com/dl/android/maven2/androidx/startup/startup-runtime/1.2.0/startup-runtime-1.2.0-sources.jar)
 - [`ViewTreeObserver.registerFrameCommitCallback`](https://developer.android.com/reference/android/view/ViewTreeObserver)
 
-- [Android 17 `ActivityThread.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java)：`handleBindApplication()`、`installContentProviders()` 与 `callApplicationOnCreate()` 的调用顺序。
+- [Android 17 `StrictMode.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/StrictMode.java)：`allowThreadDiskWrites()` 对读写检测的影响。
+- [Android 17 `ContentProviderHelper.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ContentProviderHelper.java)：获取 Provider、启动承载进程与通知发布结果。
 - [Android 17 `ZygoteProcess.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/ZygoteProcess.java)：`startViaZygote()` 与 Zygote 请求路径。
-- [Android 17 `Context.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/Context.java)：`MODE_MULTI_PROCESS` 的废弃说明与跨进程限制。
+- [Android 17 `Context.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/Context.java)：`MODE_MULTI_PROCESS` 的废弃说明与 `bindService()` 失败后的解绑要求。
 - [Processes and threads overview](https://developer.android.com/guide/components/processes-and-threads)：组件进程、Binder 线程与 Provider 调用规则。
 - [`Application` API reference](https://developer.android.com/reference/android/app/Application)：`getProcessName()` 与 `onCreate()` 生命周期边界。
 - [Bound services overview](https://developer.android.com/develop/background-work/services/bound-services)：绑定生命周期与跨进程服务调用。
 - [`ServiceConnection` API reference](https://developer.android.com/reference/android/content/ServiceConnection)：断连、binding 失效和重新绑定要求。
 - [`IBinder` API reference](https://developer.android.com/reference/android/os/IBinder)：同步事务、`linkToDeath()` 与死亡通知。
 - [`ApplicationStartInfo` API reference](https://developer.android.com/reference/android/app/ApplicationStartInfo)：启动原因、进程名、组件和时间戳。
+- [`ActivityManager.getHistoricalProcessStartReasons()`](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessStartReasons(int))：历史记录的顺序、容量与未完成状态。
 - [Memory management overview](https://developer.android.com/topic/performance/memory-management)：PSS、RSS 与 Android 内存统计口径。
 - [Handle WebView termination](https://developer.android.com/develop/ui/views/layout/webapps/handle-termination)：renderer process 退出与宿主恢复边界。
-- [App Startup](https://developer.android.com/topic/libraries/app-startup)：initializer 依赖、自动初始化和手动初始化。
+- [`WebView.setDataDirectorySuffix()`](https://developer.android.com/reference/android/webkit/WebView#setDataDirectorySuffix(java.lang.String))：多进程数据目录与调用时机。
+- [`StartupTimingMetric`](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupTimingMetric) 与 [Macrobenchmark 指标](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)：首帧、完整显示与上报时机。
+- [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)：系统版本、支持范围与帧时间对照。
 - [App startup time](https://developer.android.com/topic/performance/vitals/launch-time)：TTID、TTFD 与启动测量边界。
 - [Binder threading](https://source.android.com/docs/core/architecture/ipc/binder-threading)：异步节点串行、并发与本地调用边界。
 - [Java 类初始化边界](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4)：加载与首次主动使用是两个步骤。
