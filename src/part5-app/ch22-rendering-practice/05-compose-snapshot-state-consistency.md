@@ -12,11 +12,12 @@ related_chapters:
 - '22.3'
 - '22.4'
 - '22.6'
-last_verified: '2026-10-25'
+last_verified: '2026-12-27'
 last_verified_against: Android 17 / API 37 / android-17.0.0_r1；Compose Runtime 1.12.0 源码（发行范围终点 963bf914f78b389bdddef0da7f36bee19d897274）
 confidence: high
 last_draft_polish_at: '2026-08-04T15:35:46+08:00'
 last_review_finalize_at: '2026-08-04T16:07:50+08:00'
+last_idle_audit_at: '2026-12-27T14:44:09+08:00'
 sources:
 - type: official
   path: https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.12.0
@@ -30,8 +31,18 @@ sources:
   path: https://developer.android.com/reference/kotlin/androidx/compose/runtime/snapshots/Snapshot
 - type: official
   path: https://developer.android.com/reference/kotlin/androidx/compose/runtime/snapshots/MutableSnapshot
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/compose/runtime/SnapshotMutationPolicy
+- type: official
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/compose/runtime/tooling/ComposeToolingFlags
+- type: official
+  path: https://developer.android.com/develop/ui/compose/tooling/tracing
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-util-clamp.rst
 - type: legacy
   path: https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.11.4/runtime-1.11.4-sources.jar
   availability: preserved from previous_sources during the 2026-08-24 frontmatter migration; not treated as current evidence
@@ -105,9 +116,9 @@ Snapshot 的版本坐标，最容易混的是 Android 平台版本和 Compose Ru
 - 状态记录 ID 小于或等于当前 Snapshot ID；
 - 状态记录 ID 不在当前 Snapshot 的 `invalid` 集合中。
 
-同一个 `StateObject` 可以挂接多条状态记录，读取时取满足条件且 ID 最大的一条。于是 Snapshot 创建之后，晚于它产生、又没有其他可见初始记录的版本就留在这份视图之外；创建时还未应用的其他 Snapshot，则被记进 `invalid` 集合。还有一个容易忽略的细节：普通 `MutableState` 在非全局 Snapshot 内创建时还会带一条 `PreexistingSnapshotId = 1` 的初始记录，旧视图仍能读到该初始值，后续修改则继续隔离（见 §9.3）。
+同一个 `StateObject` 可以挂接多条状态记录，读取时取满足条件且 ID 最大的一条。比当前视图更新的记录读不到；即使 ID 足够小，也要排除 `invalid` 里的版本。从全局创建 Snapshot 时，其他尚未提交的并发 Snapshot 的 ID 就在这个集合里。嵌套 Snapshot 则能读到创建时父 Snapshot 的修改。还有一个容易忽略的细节：普通 `MutableState` 在非全局 Snapshot 内创建时还会带一条 `PreexistingSnapshotId = 1` 的初始记录，旧视图仍能读到该初始值，后续修改则继续隔离（见 §9.3）。
 
-`Snapshot.current` 是线程局部状态：`snapshot.enter { ... }` 只在当前线程临时替换它，代码块执行完毕后恢复此前的 Snapshot，其他线程各用各的。
+`Snapshot.current` 先取当前线程进入的 Snapshot。线程没有进入任何 Snapshot 时，读写的是进程共享的全局 Snapshot。`snapshot.enter { ... }` 只切换当前线程的视图，退出代码块时恢复原来的视图，其他线程不跟着切换。
 
 
 ### 2.2 StateObject 管理状态记录链
@@ -120,14 +131,14 @@ Snapshot 的版本坐标，最容易混的是 Android 平台版本和 Compose Ru
 
 `StateRecord` 保存创建它的 Snapshot ID、下一条状态记录，以及复制或创建记录的方法。状态记录接入链后不能随意移动——读取线程可能正在遍历它；Runtime 会复用那些已不可能被开放 Snapshot 选中的记录，以此降低长期分配量。
 
-下面的伪代码只展示可见状态记录的选择条件，源码中还有额外的清理与重试分支。
+从 Runtime 1.8.0 起，`Snapshot.id` 已弃用，查看版本号用 `snapshotId`。下面的伪代码只展示可见记录的选择条件，省略清理与重试分支。
 
 ```text
 candidate = null
 for record in state.recordChain:
-    if record.id <= snapshot.id
-       and record.id !in snapshot.invalid
-       and record.id != INVALID_SNAPSHOT:
+    if record.snapshotId <= snapshot.snapshotId
+       and record.snapshotId !in snapshot.invalid
+       and record.snapshotId != INVALID_SNAPSHOT:
         candidate = maxBySnapshotId(candidate, record)
 return candidate
 ```
@@ -140,7 +151,7 @@ return candidate
 
 赋值方法先用 `SnapshotMutationPolicy.equivalent()` 判断新旧值：判定相等时写入直接结束；判定不等时，`overwritable` 在 `sync` 内复用或新建一条状态记录，写入新值，再通知写观察器。
 
-`sync` 里的锁只保护 Runtime 的状态记录结构。`state.value++` 是一次读取加一次写入，多个生产者同时执行仍会丢更新，这把锁帮不上忙。
+`sync` 里的锁保护 Runtime 的状态记录结构，但 `state.value++` 的读取和写入不在同一个临界区里，多个生产者同时执行仍可能丢更新。
 
 
 ### 2.4 Snapshot State 集合
@@ -193,13 +204,13 @@ try {
 
 只读视图回答“读到哪个版本”，可写视图要回答的是“修改何时对外可见”。我们用 `Snapshot.takeMutableSnapshot()` 创建可写视图：传给 `enter` 的代码块所做写入只在该 Snapshot 内可见，`apply()` 成功后才进入父 Snapshot 或全局状态。
 
-apply 的主要步骤是：
+最外层 MutableSnapshot 向全局提交时，`apply()` 的主要步骤是：
 
 1. 取得已修改的 StateObject 集合；
 2. 在锁外尝试预计算可合并冲突，缩短 `sync` 覆盖时间；
 3. 在 `sync` 内验证 Snapshot 仍开放，检查冲突并合入状态记录；
-4. 推进全局 Snapshot 或父 Snapshot；
-5. 在锁外调用 apply 观察器；
+4. 推进全局 Snapshot；
+5. 在锁外通知 apply 观察器。先前积累的全局变更和这次提交的变更分开通知，空集合跳过；
 6. 回到 `sync` 清理或复用不再需要的状态记录。
 
 apply 以已修改对象集合为入口，不会扫描进程里的全部 StateObject；但成本仍难以简写成严格的 `O(changed states)`——每个对象还可能遍历状态记录链、运行自定义合并策略、通知多个观察器，并触发状态记录清理。
@@ -207,13 +218,15 @@ apply 以已修改对象集合为入口，不会扫描进程里的全部 StateOb
 
 ### 4.1 冲突使用三方记录判断
 
-同一 StateObject 被当前全局状态和待应用 Snapshot 都改过时，Runtime 会得到三份状态记录：
+待应用的 Snapshot 和父 Snapshot（或全局状态）都改过同一个已有的 StateObject 时，Runtime 用三份记录判断冲突：
 
 - `previous`：待应用 Snapshot 修改前读到的版本；
 - `current`：父 Snapshot 或全局状态现在的版本；
 - `applied`：待应用 Snapshot 写出的版本。
 
-`StateObject.mergeRecords(previous, current, applied)` 返回合并后的状态记录时，apply 可以继续；返回 `null` 时得到 `SnapshotApplyResult.Failure`。`MutableState` 会把这一步委托给它的 `SnapshotMutationPolicy.merge()`。
+`StateObject.mergeRecords(previous, current, applied)` 返回一条记录时，apply 可以继续；在锁内确认无法合并、返回 `null` 时，apply 得到 `SnapshotApplyResult.Failure`。合并时不能直接修改传入的三条记录。
+
+`mutableStateOf` 创建的 `SnapshotMutableStateImpl` 先用 `policy.equivalent()` 比较 `current` 和 `applied` 的值。两者等价就直接保留 `current`，只有不等价时才调用 `SnapshotMutationPolicy.merge()`。
 
 三个内置变更策略的含义如下：
 
@@ -221,18 +234,20 @@ apply 以已修改对象集合为入口，不会扫描进程里的全部 StateOb
 | --- | --- | --- |
 | `structuralEqualityPolicy()` | `a == b` | 不合并两个不同值 |
 | `referentialEqualityPolicy()` | `a === b` | 不合并两个不同引用 |
-| `neverEqualPolicy()` | 永远 false | 同一状态的并行写更容易冲突 |
+| `neverEqualPolicy()` | 永远 false | 遇到同一对象的写冲突时不合并 |
 
-“两个值相等”能消除无效写或冲突；至于业务上的累加、集合并集或字段级合并，要留给自定义策略定义。
+`equivalent()` 既决定 setter 能否跳过写入，也决定冲突时要不要调用 `merge()`。自定义累加、集合并集或字段级合并策略时，这两处都要考虑。
 
 ### 4.2 自定义变更策略必须满足领域代数
 
-计数器语义可以表达成“相对旧值增加多少”。下面的变更策略展示 `merge(previous, current, applied)` 的三方合并方式，也只覆盖这一种语义。
+假设计数器初值为 10，两个独立的 MutableSnapshot 都从 10 加到 12。如果 `equivalent()` 用 `a == b`，第二次提交时 `current` 和 `applied` 都是 12，Runtime 会跳过 `merge()`。两次 `apply()` 都成功，计数却只加了一次。
+
+要把两份增量都算进去，可以让这个计数器的 `equivalent()` 始终返回 `false`，再把当前分支的增量 `applied - previous` 加到 `current` 上：
 
 ```kotlin
 fun counterPolicy(): SnapshotMutationPolicy<Int> =
     object : SnapshotMutationPolicy<Int> {
-        override fun equivalent(a: Int, b: Int): Boolean = a == b
+        override fun equivalent(a: Int, b: Int): Boolean = false
 
         override fun merge(
             previous: Int,
@@ -246,7 +261,9 @@ fun counterPolicy(): SnapshotMutationPolicy<Int> =
     }
 ```
 
-若一个 Snapshot 从 10 加 2，另一个分支已把全局值从 10 加到 15，合并结果是 17。这个策略只适合增量计数；业务若允许“把计数设置为 0”，同一公式会给出错误语义。示例用 Long 计算差量与总和，超出 Int 范围就返回 `null`，让 apply 明确冲突；普通业务更新本身也要单独检查溢出。`merge()` 必须是纯函数：结果确定、执行快速，外部副作用一概不做。
+用 `mutableStateOf(10, counterPolicy())` 创建计数器，在任一分支提交前让两个分支各加 2，再依次提交，结果是 14。如果一个分支加 5，另一个加 2，结果是 17。代价是给计数器赋相同的值也会触发写入。直接换成内置的 `neverEqualPolicy()` 也做不到累加，它没有实现增量合并。
+
+这个策略只适合增量计数。业务若允许“把计数设置为 0”，套用增量公式就会算错。示例用 `Long` 计算差量与总和，结果超出 `Int` 范围就返回 `null`；各分支更新计数时仍需单独检查溢出。锁外预计算和锁内检查都可能调用 `merge()`，所以它要算得快、结果确定，不能有外部副作用。
 
 <!-- gracker-diagram: a236-07-three-way-merge -->
 ![三方合并与计数溢出](../../assets/diagrams/ch22/a236-07-three-way-merge.png)
@@ -305,7 +322,7 @@ try {
 
 子 Snapshot 的读/写观察器会按 Runtime 规则与父 Snapshot 的观察器合并。`Snapshot.registerApplyObserver` 面向全局应用：子 Snapshot apply 不会发送这类通知，只有最外层提交时通知才带上嵌套层累计的已修改对象。实验性的工具 API `SnapshotObserver.onApplied()` 则不同，子 Snapshot apply 后也会回调，但此时修改只对父 Snapshot 可见。
 
-父 Snapshot 已 apply 或 dispose 后，仍存活的子 Snapshot 再调用 apply 会失败。父 Snapshot dispose 后，已经创建的只读子 Snapshot 仍可能按 API 契约继续有效，但它自己仍需 dispose。
+父 Snapshot 已 apply 或 dispose 后，仍存活的可写子 Snapshot 再调用 apply 会失败。父 Snapshot dispose 后，已创建且尚未释放的只读子 Snapshot 仍然有效，需要单独 dispose。
 
 我们拿嵌套做的，通常是往父事务里放一段可撤销计算；数据库保存点（savepoint）的完整行为它模拟不了，外部 I/O、Binder 调用和文件写入也留在 Snapshot 之外，不随它回滚。
 
@@ -330,17 +347,19 @@ Composition 执行时，MutableSnapshot 带有读观察器。我们跟着 `Compo
 
 ### 6.2 写入怎样传播
 
-从 setter 到重组的路径可以分成七步：
+以已经初始化、在 Composition 中读过的 `MutableState` 为例，一次赋值可能沿这条路径触发重组：
 
 1. 变更策略判断新旧值是否等价；
 2. 可写状态记录被修改，StateObject 进入当前 Snapshot 的已修改对象集合；
-3. 全局 Snapshot 推进或 MutableSnapshot apply；
-4. apply 观察器收到变更对象集合；
+3. 全局写入的通知推迟到全局 Snapshot 推进时；MutableSnapshot 内的修改要等最外层 `apply()` 成功才对全局可见；
+4. `Snapshot.registerApplyObserver` 注册的观察器收到非空的变更对象集合；
 5. Recomposer 把相关对象放入 `snapshotInvalidations`；对已知从未被 Composition 读取的 `StateObjectImpl`，当前实现会提前过滤；
 6. `recordComposerModifications()` 在 `stateLock` 外调用各 Composition 的 `recordModificationsOf()`；
 7. Composition 根据读取关系与派生状态映射使目标作用域失效，重组循环在帧时钟调度下执行重组和 `applyChanges()`。
 
-变更对象集合里只有对象身份，没有“字段为什么变化”的业务语义，也推不出重组函数列表——一个对象可以被多个作用域读取，一个作用域也可以读多个对象。
+排查“写了值，apply 观察器却没收到通知”时，先看对象在哪个 Snapshot 里创建。如果 Snapshot ID 还没变，给刚创建的 `MutableState` 赋值可以直接改当前记录，不会因此进入已修改对象集合。Compose 在组合阶段之间会调用 `Snapshot.notifyObjectsInitialized()` 推进版本，此后再改这个对象就会登记变更。
+
+再看全局通知有没有发出。Android 上，`GlobalSnapshotManager` 通过全局写观察器安排 `Snapshot.sendApplyNotifications()`，多次写入可以合在一起通知。变更集合只告诉我们哪些对象变了，推不出重组函数列表：一个对象可以被多个作用域读取，一个作用域也可以读多个对象。
 
 <!-- gracker-diagram: a236-11-recompose-notify -->
 ![从有效写入到重组调度](../../assets/diagrams/ch22/a236-11-recompose-notify.png)
@@ -414,12 +433,14 @@ AnimatedVisibility(visible = showScrollToTop) {
 | `derivedStateOf` | 计算函数读取的 Snapshot State | 把高频状态映射为较低频 State |
 | `snapshotFlow` | 代码块读取的 Snapshot State，结果按 `equals` 过滤 | 把当前状态送入冷流与副作用管线 |
 
-三者的分工里，冷流（cold Flow）在每次收集时重新执行生产逻辑；`remember` 对计算函数内的任意 State 读取不做自动观察，`derivedStateOf` 会观察；`snapshotFlow` 的代码块在只读 Snapshot 中执行，只能读 State，也可能跳过中间状态。
+例如 `remember { count.value * 2 }` 第一次计算时，Composition 可以记录对 `count` 的读取。即使 `count` 的变化触发了重组，只要这个 `remember` 没有离开组合，它仍会返回缓存的结果。要按输入重新计算，可以把 `count.value` 作为 key；这么简单的乘法也可以直接算。`derivedStateOf` 则会跟踪计算时读取的依赖。
+
+`snapshotFlow` 返回冷流（cold Flow），每次收集都会在只读 Snapshot 中执行代码块。它可能跳过中间状态。
 
 
 ## 8. withMutableSnapshot 的提交语义
 
-多数场景下，我们可以把前两节的手工流程换成 `Snapshot.withMutableSnapshot`——它是 `takeMutableSnapshot()`、`enter(block)`、`apply().check()` 与 `dispose()` 的安全封装，`block` 是调用方传入的同步代码块。代码块成功返回后尝试 apply；抛出异常时不 apply；发生冲突时抛出 `SnapshotApplyConflictException`。
+`Snapshot.withMutableSnapshot` 封装了 `takeMutableSnapshot()`、`enter(block)`、`apply().check()` 与 `dispose()`。同步代码块 `block` 成功返回后才尝试 apply，代码块抛出异常时不提交，提交冲突时抛出 `SnapshotApplyConflictException`。如果外层已经进入 MutableSnapshot，这次提交只合入父 Snapshot；在只读 Snapshot 中调用则无法创建可写子 Snapshot，会抛出 `IllegalStateException`。
 
 下面的代码用于把三个局部 State 作为一个可见性单元提交。
 
@@ -488,7 +509,7 @@ try {
 
 Runtime 1.12.0 的普通 `mutableStateOf` 在非全局 Snapshot 中构造时，会同时创建当前 Snapshot ID 的记录与 `PreexistingSnapshotId = 1` 的初始记录。因此，即使创建者尚未 apply，其他 Snapshot 也能读到该初始值；创建后在事务内写出的新值仍受隔离。判断读取会不会报错，要看有没有可见记录，单凭“State 在未应用事务中创建”这一条下不了结论。
 
-自定义 `StateObject` 若没有对读者可见的初始记录，或使用缺少这种初始化保障的旧实现，才可能在找不到可见记录时报告：
+全局 Snapshot 中创建的 `mutableStateOf` 没有这条额外记录。先用 `Snapshot.takeSnapshot()` 冻结视图，再在全局创建 `val later = mutableStateOf(0)`，回到旧视图读 `later.value`，就会因找不到可见记录而抛出 `IllegalStateException`。自定义 `StateObject` 或旧实现缺少可见的初始记录时，也可能报同样的错：
 
 `Reading a state that was created after the snapshot was taken or in a snapshot that has not yet been applied`
 
@@ -516,9 +537,13 @@ Snapshot 的主体位于 Kotlin 多平台的公共源码集（common source set�
 
 ## 10. Recomposer、ComposeView 与业务并发边界
 
-我们再看 Recomposer 这一侧。Recomposer 注册 Snapshot apply 观察器，把发生变化的 StateObject 与已知 Composition 的读取依赖相交，再把结果放进待处理集合。它的 `stateLock` 只保护 Composition、失效记录和调度状态；Runtime 在锁内取一批任务，再到锁外执行较重的 Composition 工作，所以这把锁并不覆盖所有 State 写入、重组和 `applyChanges()`。
+Recomposer 收到 apply 通知时，只用 `ReaderKind.Composition` 过滤掉没有组合读取标记的 `StateObjectImpl`，把其余对象放进 `snapshotInvalidations`。这个标记只表示某个 Composition 读过它，不能告诉我们哪个作用域现在还依赖它。
 
-帧时钟只提供调度节奏；“每次写入各重组一次”“每个显示帧只重组一次”都不成立——一个帧回调开始前的多次写入可以合并，同一次帧回调也可能继续处理新到达的失效。标准 Android `WindowRecomposer` 使用窗口 UI 线程的协程调度器和帧时钟；测试、自建 Recomposer 和多平台宿主可以不同，结论必须从重组循环的协程上下文与创建路径确认。
+`recordComposerModifications()` 在 `stateLock` 内取出这批变更和已知的 Composition，释放锁后再把同一批变更交给各个 Composition。每个 Composition 查自己的 `observations` 和 `derivedStates`，才能确定哪些作用域需要失效。`stateLock` 保护的是 Recomposer 的任务和调度状态，并不覆盖所有 State 写入、重组和 `applyChanges()`。
+
+一个帧回调开始前的多次写入可以合并，同一次帧回调也可能继续处理新到达的失效。写入次数、重组次数和显示帧数没有一一对应的关系。
+
+Android 默认的 `WindowRecomposerFactory.LifecycleAware` 使用窗口 UI 线程的协程调度器。`ON_STOP` 时，Recomposer 暂停向组合广播帧，等待 `withFrameNanos` 的动画也会暂停；`ON_START` 时恢复广播，`ON_DESTROY` 时取消 Recomposer。测试、自建 Recomposer 和多平台宿主可以不同，要看重组循环的协程上下文与创建路径。
 
 每个 `ComposeView` 有独立 Composition，却通常沿 View 树查找并共享同一窗口 Recomposer；要出现多个 Recomposer，得有不同 Window/ViewRoot、自定义父级 Composition 上下文或测试基础设施。多个 Composition 仍共享进程内 Snapshot 系统；是否共享线程和帧时钟，要从宿主创建路径确认，ComposeView 数量说明不了问题。
 
@@ -529,7 +554,7 @@ Snapshot 保证版本可见性和可应用的事务，唯一写者的选择留�
 
 把 Flow 与 Snapshot 接起来的几个 API，我们按分工排开：`collectAsState*` 把外部 Flow 写入 Compose State，`produceState` 在 Composition 生命周期内运行状态生产代码，`snapshotFlow` 则观察 Snapshot 读取并输出冷流。`produceState` 走普通提交路径，没有额外的批量提交机制；键值改变时会取消旧任务，同一个由 `remember` 保留的 State 仍保持当前值，`initialValue` 只在创建时生效。回调型数据源要用 `awaitDispose` 解除注册，阻塞 I/O 仍应由数据仓库层切到合适的协程调度器。
 
-`snapshotFlow` 在只读 Snapshot 中重新执行读取代码块，并按结果的 `equals` 过滤。它可能跳过中间状态，所以适合观察“当前状态”；要统计每次点击、传感器样本或业务事件，应直接从事件源建立 Channel 或 Flow。两个写者同时执行复合更新的竞争，同样要靠写者协议解决。
+`snapshotFlow` 可能对相同的输入多次执行读取代码块，也可能跳过中间状态。代码块在只读 Snapshot 中执行，不能修改 Snapshot State，应当幂等且没有副作用。它按结果的 `equals` 过滤后再发射，适合观察“当前状态”。要统计每次点击、传感器样本或业务事件，应直接从事件源建立 Channel 或 Flow。两个写者同时执行复合更新的竞争，同样要靠写者协议解决。
 
 Effect 的取消时机要和资源所有者的生命周期保持同步：页面内持续工作用 `LaunchedEffect(key)`，用户事件使用 `rememberCoroutineScope()`，跨页面业务请求放在 ViewModel 或生命周期更长的状态持有者中。Snapshot State 可以跨线程读写；View、Canvas、窗口、Looper 回调和线程绑定 SDK 仍按各自的线程规则使用。
 
@@ -601,16 +626,20 @@ apply 的热区来自：
 
 ### 13.2 Perfetto 中没有默认逐 State 轨道
 
-Runtime 1.12.0 中可见的 Snapshot 详细跟踪切片只有 `Compose:applyObservers`，且要 `ComposeToolingFlags.isVerboseTracingEnabled` 开启才记录；它覆盖观察器调用阶段，冲突检查、状态记录合入和清理都在视野之外。
+Runtime 1.12.0 的 `Snapshot.kt` 只给全局 apply 观察器的调用加了 `Compose:applyObservers` 详细跟踪切片。它不含冲突检查、状态记录合入和清理。一次 `apply()` 如果既要通知积累的全局变更，又要通知本次提交的变更，可以看到两个同名切片。
 
-Composition tracing 通过 `androidx.compose.runtime:runtime-tracing` 暴露可组合函数的源码位置与重组切片。它适合回答“哪个可组合函数在执行”，无法自动显示“哪个 StateObject 的哪次赋值造成这轮失效”。配置与录制见 [§22.3 Compose Runtime Tracing](03-compose-compiler-modifier-diagnostics.md)。
+要看到这些切片，需要开启 `ComposeToolingFlags.isVerboseTracingEnabled`。这个开关从 Runtime 1.11.0 起可用，默认关闭。`ComposeToolingFlags` 标有 `@ComposeToolingApi`，仅供工具使用。详细跟踪可能影响性能；需要调试时，在应用启动初期、Compose 代码加载前设置，加载后再改可能导致未定义行为。
+
+本文的 BOM 将 `androidx.compose.runtime:runtime-tracing` 约束为 1.12.0。普通 Composition tracing 能看到可组合函数的源码位置与执行切片，无法直接定位触发重组的那次 State 写入。官方录制流程的最低要求是 Android Studio Flamingo、Compose UI 1.3.0、Compose Compiler 1.3.0 和设备 API 30。跟踪字符串会增加 APK 体积；测量耗时要用 `profileable` 且不可调试的构建。配置与录制见 [§22.3 Compose Runtime Tracing](03-compose-compiler-modifier-diagnostics.md)。
+
+官方文档另列的 Recomposition tracing 可以关联 State 读写和重组，要求 `runtime-tracing` 1.13.0 及以上、设备 API 29 及以上，超出了本文固定的依赖版本。它开销较高，适合查重组原因，不宜用来测性能。
 
 固定的 `compose:snapshot-apply` 名称或固定毫秒阈值都不足为凭：跟踪名称、详细跟踪开关与可见粒度会随 Runtime 版本改变。
 
 
 ### 13.3 实验性工具观察器
 
-Runtime 提供 `Snapshot.observeSnapshots()` 与 `SnapshotObserver`，可观察 Snapshot 的创建、应用和 dispose，并为新 Snapshot 安装读/写观察器。该 API 标注了 `ExperimentalComposeRuntimeApi`，文档说明它会给全部 Snapshot 增加全局开销。
+Runtime 提供 `Snapshot.observeSnapshots()` 与 `SnapshotObserver`，可观察 Snapshot 的创建、应用和 dispose，并为新 Snapshot 安装读/写观察器。该 API 标注了 `ExperimentalComposeRuntimeApi`，会给全部 Snapshot 增加全局开销，不应用于生产环境。
 
 下面的探针只统计已应用变更集合中的对象总数，适合受控的调试构建。
 
@@ -629,7 +658,7 @@ fun installSnapshotProbe(totalChanged: AtomicLong): ObserverHandle =
     )
 ```
 
-同一 StateObject 可以出现在子 Snapshot 和外层 Snapshot 的多次 `onApplied` 回调中，所以示例统计的是各次 changed 集合大小之和，与唯一对象数、setter 次数、全局提交次数是不同的量。回调可能从任意线程到达，探针自身必须线程安全。`SnapshotObserver` 回调内不要调用任何 Snapshot API，也不要读取或写入 MutableState。结束测量后调用返回的 `ObserverHandle.dispose()`；生产构建不要常驻。
+同一 StateObject 可以出现在子 Snapshot 和外层 Snapshot 的多次 `onApplied` 回调中，所以示例统计的是各次 changed 集合大小之和，与唯一对象数、setter 次数、全局提交次数是不同的量。回调可能从任意线程到达，探针自身必须线程安全。`SnapshotObserver` 回调内不要调用任何 Snapshot API，也不要读取或写入 MutableState。结束测量后调用返回的 `ObserverHandle.dispose()`。
 
 
 ### 13.4 分层测量
@@ -676,7 +705,7 @@ fun observedReads(block: () -> Unit): Set<Any> {
 
 读观察器会在发生读取的线程同步执行。按对象身份去重的集合（identity set）避开状态对象自定义的 `equals`，不同对象也就不会被误判成同一个依赖。这个辅助函数适合测试与诊断，高频生产路径不要包它。
 
-`Snapshot.observe(readObserver = { /* 记录对象 */ }, writeObserver = null) { /* 被观察计算 */ }` 添加观察器的同时保持当前隔离版本，内部使用 `TransparentObserverSnapshot` 或可写变体；这两个类型属于内部实现，应用使用公开的 `Snapshot.observe` 即可，内部类名不进依赖。
+如果只想观察当前线程的读取，可以用 `Snapshot.observe(readObserver = { /* 记录对象 */ }, writeObserver = null) { /* 被观察计算 */ }`。在全局或可写视图中，Runtime 1.12.0 创建或复用 `TransparentObserverMutableSnapshot`，不会冻结全局版本。在普通只读视图中，它调用 `takeNestedSnapshot(readObserver)`，子视图沿用原来的可见版本。如果代码块进入的是之前就创建好的其他 Snapshot，这个观察器不会跟过去。应用只需调用公开的 `Snapshot.observe`。
 
 ## 15. Android 17 与内核边界
 
@@ -691,7 +720,9 @@ Snapshot 的责任到进程内为止：Snapshot apply 只改变应用进程内�
 
 图：Snapshot apply 完成、缓冲区提交与实际呈现是不同终点。
 
-内核侧提供的是调度与频率机制：内核调度应用主线程、RenderThread、Binder 与系统服务线程；CPU 集合控制组（cpuset）限制线程可运行在哪些 CPU 上，利用率钳制（uclamp）为调度器的任务利用率估计设置上下限，进而影响选核和频率决策，CPU 频率框架（cpufreq）负责调整处理器频率。具体设备仍须记录其实际内核、厂商补丁与调度配置。内核不识别 StateObject、状态记录链或 RecomposeScope，所以 Snapshot 锁等待在应用进程内解释，GPU 同步栅栏与呈现延迟沿显示管线解释。
+内核调度应用主线程、RenderThread、Binder 与系统服务线程。CPU 集合控制组（cpuset）限制线程可运行在哪些 CPU 上，利用率钳制（uclamp）给调度器使用的利用率设置上下限。按本文的内核版本，EAS/CAS 选核时会参考这些限制，使用 `schedutil` 调频时也会参考它们。处理器频率由 CPU 频率框架（cpufreq）调节。排查时还要核对设备的内核版本、厂商补丁与调度配置。
+
+内核不识别 StateObject、状态记录链或 RecomposeScope，所以 Snapshot 锁等待在应用进程内解释，GPU 同步栅栏与呈现延迟沿显示管线解释。
 
 ## 16. 全文小结
 
@@ -707,7 +738,7 @@ Compose Snapshot 给应用的是进程内多版本可见性、冲突检测和变
 - [ ] 同一个 MutableSnapshot 没有多个并发写者。
 - [ ] `state.value++` 没有被当作原子操作。
 - [ ] 多字段事务之外还处理了写偏差与请求排序。
-- [ ] 自定义变更策略的 `merge()` 满足领域规则，且纯、快速、可重试。
+- [ ] 自定义变更策略测过两个分支写出相同值的情况；`merge()` 满足领域规则，且纯、快速、可重试。
 - [ ] `derivedStateOf` 用于输入频率高于输出频率的映射，并由 `remember` 保留实例。
 - [ ] 读 State 的阶段符合期望的失效粒度。
 - [ ] 编译器报告没有被当作 Snapshot 运行时分析器。
@@ -721,6 +752,7 @@ Compose Snapshot 给应用的是进程内多版本可见性、冲突检测和变
 | --- | --- | --- |
 | 版本 | [AndroidX versions](https://developer.android.com/jetpack/androidx/versions)、[Runtime 1.12.0 发行说明](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.12.0)、[Compose BOM](https://developer.android.com/develop/ui/compose/bom)、[BOM 2026.08.00 POM](https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.08.00/compose-bom-2026.08.00.pom) | 固定 Runtime 1.12.0；BOM 2026.08.00 映射 Runtime 1.12.0；1.12.1 发行说明称无改动 |
 | Runtime 1.12.0 | [runtime 源码 JAR](https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.12.0/runtime-1.12.0-sources.jar)、[runtime-android 源码 JAR](https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-android/1.12.0/runtime-android-1.12.0-sources.jar) | `Snapshot.kt`、`SnapshotState.kt`、`DerivedState.kt`、`Composition.kt`、`Recomposer.kt`、`SnapshotStateObserver.kt` |
+| Compose UI 1.12.0 | [ui-android 源码 JAR](https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-android/1.12.0/ui-android-1.12.0-sources.jar) | `GlobalSnapshotManager.android.kt`、`ComposeView.android.kt`、`WindowRecomposer.android.kt` |
 | Snapshot API | [Snapshot](https://developer.android.com/reference/kotlin/androidx/compose/runtime/snapshots/Snapshot)、[MutableSnapshot](https://developer.android.com/reference/kotlin/androidx/compose/runtime/snapshots/MutableSnapshot) | 进入、创建、应用、释放、嵌套与冲突 |
 | 变更策略 | [SnapshotMutationPolicy](https://developer.android.com/reference/kotlin/androidx/compose/runtime/SnapshotMutationPolicy) | 等价判断与三方合并 |
 | State 集合 | [SnapshotStateList](https://developer.android.com/reference/kotlin/androidx/compose/runtime/snapshots/SnapshotStateList) | 持久化不可变底层结构、`toList()` 与集合语义 |
@@ -730,7 +762,7 @@ Compose Snapshot 给应用的是进程内多版本可见性、冲突检测和变
 | Composition 跟踪 | [Composition tracing](https://developer.android.com/develop/ui/compose/tooling/tracing) | runtime-tracing、Perfetto 与构建要求 |
 | Android 17 应用帧 | [`Choreographer.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java)、[`ThreadedRenderer.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ThreadedRenderer.java) | UI 帧到 HWUI 的平台边界 |
 | Android 17 窗口提交 | [`BLASTBufferQueue.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp)、[`SurfaceFlinger.cpp`](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp) | 应用窗口缓冲区到显示系统 |
-| Android 17 内核 | [`kernel/sched/core.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/core.c) | 线程调度边界 |
+| Android 17 内核 | [`kernel/sched/core.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/core.c)、[Utilization Clamping](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-util-clamp.rst) | 线程调度与 uclamp 的适用条件 |
 
 相关章节：[22.3 Compose 性能、Compiler 与 Modifier.Node 诊断](03-compose-compiler-modifier-diagnostics.md)。
 
