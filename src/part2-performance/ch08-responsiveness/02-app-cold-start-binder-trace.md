@@ -1,9 +1,11 @@
 ---
-status: finalized
+status: ready-for-review
 title: App 冷启动链路与 Binder Trace 分析
 chapter: '8.2'
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
 last_verified: '2026-10-23'
+last_source_verified_at: '2026-12-27'
+verification_scope_note: '2026-12-27：启动体验目标与 Framework TTID 的起止点、异步 trace 的配对条件、Android 17 r6 Binder 事务替换时的 ptr 与 cookie。'
 last_verified_against: AOSP android-17.0.0_r1 Framework app-start/window/process sources; Android Developers startup/vitals/measurement/Macrobenchmark/Baseline Profile/Startup Profile/App Startup/16 KB page-size docs; Perfetto atrace and android.startup stdlib docs; AndroidX Activity release notes
 confidence: medium-high
 sources:
@@ -33,7 +35,10 @@ sources:
   role: API 35 startup state, type, reason and timestamps; component getter API 36+
 - type: official
   path: https://developer.android.com/topic/performance/vitals/launch-time
-  role: TTID, TTFD, startup types, Android Vitals excessive-start thresholds, reportFullyDrawn guidance
+  role: TTID, TTFD, startup types, reportFullyDrawn guidance
+- type: official
+  path: https://developer.android.com/google/play/vitals/launch-time#av
+  role: Android vitals excessive startup thresholds for TTID
 - type: official
   path: https://developer.android.com/topic/performance/measuring-performance
   role: current startup latency goals and percentile guidance
@@ -73,6 +78,9 @@ sources:
   path: frameworks/native/libs/binder/BpBinder.cpp (transact() entry, ProcessState::strongHandleToWeak)
 - type: kernel
   path: kernel/common/drivers/android/binder.c (binder_transaction / binder_transaction_received / binder_command / binder_return tracepoints, android17-6.18 分支)
+- type: kernel
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder_internal.h#206
+  role: binder_node userspace pointer and cookie
 - type: kernel
   path: kernel/common/drivers/android/binder_trace.h (TRACE_EVENT definitions, android17-6.18 分支)
 - type: perfetto
@@ -117,7 +125,7 @@ related_chapters:
 - '1.10'
 - '9.1'
 section: '8.2'
-last_rework_at: '2026-08-18T21:35:20+08:00'
+last_rework_at: '2026-12-27T21:41:06+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part2-performance/ch08-responsiveness/02-app-launch.md
@@ -292,15 +300,17 @@ Activity 进入 resume 阶段后，DecorView 会被加入 WindowManager；应用
 
 TTID（Time to Initial Display，首帧显示时间）统计从系统收到启动请求，到目标 Activity 首帧完成所用的时间。冷启动包含进程创建、Application 和 Activity 初始化，温启动会跳过部分进程工作，热启动主要反映 Activity 恢复和重新显示。
 
-Logcat 中的 `Displayed` 行和 Android Vitals 的启动时间以 TTID 为主要指标。Android Vitals 把以下 TTID 归为 excessive startup：
+Logcat 中的 `Displayed` 行记录的是 TTID。Google Play 的 [Android Vitals 启动时间文档](https://developer.android.com/google/play/vitals/launch-time#av)也用 TTID 判断启动是否过长（excessive startup），列出的告警线如下：
 
 - 冷启动达到 5 秒；
 - 温启动达到 2 秒；
 - 热启动达到 1.5 秒。
 
-这些数值是 Google Play 判定启动过长的告警线。想追求更好的体验，[当前 Android 性能度量指南](https://developer.android.com/topic/performance/measuring-performance)另有启动体验目标（入口操作到用户数据出现，不能无条件与窗口 drawn 口径视作同一指标）：冷启动低于 500 ms、温启动低于 200 ms、热启动低于 150 ms。落到自己的产品上，我们还要结合设备档位和业务入口，定下 P50、P90、P95、P99 以及超过目标的样本占比。
+[Android 性能度量指南](https://developer.android.com/topic/performance/measuring-performance)给出的体验目标是冷启动低于 500 ms、温启动低于 200 ms、热启动低于 150 ms。这里量的是用户点击应用图标、通知等入口后，要等多久才能在屏幕上看到自己的数据。
 
-首帧可能只包含 Splash 之后的页面外壳、骨架屏或空列表，所以 TTID 变短了，页面内容也可能还没就绪；想知道内容什么时候可用，要看 TTFD。
+拿 TTID 对照这些目标前，先核对计时的起点和终点。Framework 收到启动请求时开始计时，收到目标窗口的绘制回报（drawn）时停止计时。如果 Splash 消失后的首帧只画出了页面外壳、骨架屏或空列表，即使 TTID 缩短了，用户也可能还在等数据。想知道主内容什么时候可用，还要看 TTFD。
+
+我们还要按设备档位和业务入口分组，为每组的 P50、P90、P95、P99 分别定目标，也约定允许多大比例的样本超时。测性能时，用接近线上配置的 release 构建，别用 debug 构建。
 
 
 #### TTFD：应用声明的可用状态
@@ -836,7 +846,9 @@ fun loadBookmarks(): List<Bookmark> {
 }
 ```
 
-这个 slice 反映的是同步函数从开始到结束的 wall time（墙上时钟时间），里面既有实际运行的时间，也有等待和被调度出 CPU 的时间。跨线程、跨 suspend 点或回调式的工作，应该用 async trace，并用稳定的 cookie（同一异步区间的配对 ID）把开始与结束事件关联起来。section 名要保持低基数，也就是控制不同名称的数量，别把用户 ID、URL 这类动态内容拼进名称。
+这个 slice 反映的是同步函数从开始到结束的 wall time（墙上时钟时间），里面既有实际运行的时间，也有等待和被调度出 CPU 的时间。
+
+跨线程、跨 suspend 点或回调式的工作，应该用 async trace。每个开始事件对应一个结束事件，两者要用相同的 section 名和 cookie（同一异步区间的配对 ID）。区间有重叠时，给每个区间分配不同的 cookie。section 名要保持低基数，也就是控制不同名称的数量，别把用户 ID、URL 这类动态内容拼进名称。
 
 
 ### 三、理解 `android_binder_txns` 标准表
@@ -1238,7 +1250,9 @@ Trace Processor 的 `ftrace_event` 是一张调试表，关闭原始 ftrace 事�
 - 新旧事务都带 `TF_ONE_WAY | TF_UPDATE_TXN`；
 - 目标进程、transaction code、完整 flags 相同；
 - 发送方 PID 相同；
-- target node pointer（目标 node 的内核指针）和 cookie（与该 node 关联的用户空间标识）相同。
+- 新旧事务的 `target_node->ptr` 要相同，`target_node->cookie` 也要相同。
+
+驱动在 `binder_can_update_transaction()` 里逐项比较这两个字段。目标 node 保存的 `ptr` 是用户空间指针，`cookie` 是用户空间随本地 Binder 对象传给驱动的标识。第 2.5 节用来配对异步 trace 的 cookie 不参与这项判断。
 
 这套替换只发生在满足上述条件的 oneway 之间：同步事务不参与合并，`android_binder_txns` 里也没有 `is_merged`、`frozen_reply` 或 `parent_txn_id` 这样的列。被更新的旧 oneway 不再由服务端消费，所以应用侧的发送次数，可能多于服务端实际处理的次数。
 
