@@ -31771,6 +31771,94 @@
       "summary": "换面、倍速与显示合成的条件被简化为固定行为",
       "type": "display-boundary",
       "updated_at": "2026-12-27T18:48:30.833092+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/02-app-cold-start-binder-trace.md",
+      "close_note": "2.2–2.4 改成 adb 标准输入和 /data/misc/perfetto-traces；核对 Android 10/12、SurfaceView、非 root 与本地调试限制。r1 TraceConfig 编解码和 bash -n 通过，未声称实机采集。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-220526-236fe7f5",
+      "created_at": "2026-12-27T22:14:02.395313+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-220526-236fe7f5",
+      "details": "量产机上 perfetto 域未必能访问 shell 临时目录。改用主机标准输入、系统 trace 目录，分清 Android 10、12 的边界及缺事件时的处理。",
+      "id": "finding-4a9df036547c",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-27-220526-20261227-220526-236fe7f5-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://perfetto.dev/docs/concepts/config#android",
+        "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/perfetto.te#21",
+        "https://developer.android.com/tools/perfetto"
+      ],
+      "status": "fixed",
+      "summary": "8.2 Perfetto 示例依赖 /data/local/tmp 读写，未限定 --txt 与 FrameTimeline 的适用条件",
+      "type": "capture-protocol",
+      "updated_at": "2026-12-27T22:23:41.091659+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/02-app-cold-start-binder-trace.md",
+      "close_note": "按 AMS、ActivityMetricsLogger、ActivityManagerShellCommand 和 AndroidX 文档更正 bind 取时、日志过滤、TotalTime、Partial 默认条件与 TTFD 帧端点、API 29 前可用性。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-220526-236fe7f5",
+      "created_at": "2026-12-27T22:14:02.473357+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-220526-236fe7f5",
+      "details": "r1 的 Displayed / Fully drawn 受冷温启动过滤，TotalTime 也有打印条件。Partial 默认要求可安装的 Profile，TTFD 还要匹配渲染帧。",
+      "id": "finding-13f1dce6f767",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-27-220526-20261227-220526-236fe7f5-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java#609",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#977",
+        "https://developer.android.com/reference/androidx/benchmark/macro/CompilationMode.Partial",
+        "https://developer.android.com/reference/androidx/benchmark/macro/StartupTimingMetric"
+      ],
+      "status": "fixed",
+      "summary": "8.2 启动日志与基准示例未区分输出条件、编译前提和 TTFD 的帧端点",
+      "type": "startup-measurement",
+      "updated_at": "2026-12-27T22:23:41.168826+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/02-app-cold-start-binder-trace.md",
+      "close_note": "明确 r1 计数分组和两端 slice ID，去除误导性 pid 展示。区分 oneway 零时长与冻结拒绝；EXTRACT_ARG 为空时保留 NULL，非完整数据仍需回查。v58.2 公开样本及独立命令字段测试通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-220526-236fe7f5",
+      "created_at": "2026-12-27T22:14:02.551865+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-220526-236fe7f5",
+      "details": "计数视图按进程名和 slice 名分组，不能用裸 pid 区分进程实例。需区分 slice ID 和内核 debug_id，并保留缺失的 cmd。",
+      "id": "finding-61f0bcbd9a94",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-27-220526-20261227-220526-236fe7f5-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/binder.sql#24",
+        "https://perfetto.dev/docs/analysis/sql-tables#ftrace_event"
+      ],
+      "status": "fixed",
+      "summary": "8.2 Binder 计数视图混淆同名进程，冻结返回命令缺值会显示为零",
+      "type": "binder-trace-attribution",
+      "updated_at": "2026-12-27T22:23:41.244910+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/02-app-cold-start-binder-trace.md",
+      "close_note": "按 r1 ZygoteProcess 与 Zygote 源码限定池化路径，补充 SplashScreen 迁移、AGP 布局开关、未压缩库 ZIP 对齐和 16 KB 兼容模式限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-220526-236fe7f5",
+      "created_at": "2026-12-27T22:14:02.630718+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-220526-236fe7f5",
+      "details": "区分按需 fork 和预先 fork；明确 Splash 迁移、DEX 布局启用条件、16 KB 兼容模式与未压缩库的对齐要求。",
+      "id": "finding-156557507a0a",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-27-220526-20261227-220526-236fe7f5-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/ZygoteProcess.java#416",
+        "https://developer.android.com/topic/performance/startupprofiles/dex-layout-optimizations",
+        "https://developer.android.com/guide/practices/page-sizes"
+      ],
+      "status": "fixed",
+      "summary": "8.2 冷启动模型遗漏 USAP 路径，启动优化缺少工具与兼容条件",
+      "type": "startup-version-scope",
+      "updated_at": "2026-12-27T22:23:41.320779+08:00"
     }
   ],
   "schema_version": 1
