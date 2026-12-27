@@ -30882,6 +30882,9 @@
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/02-app-cold-start-binder-trace.md",
+      "close_note": "§8.2：按 Android 性能度量指南 Startup latency 和 android-17.0.0_r1 ActivityMetricsLogger.java:516-519,1047-1075 拆开用户入口到数据出现、系统启动到窗口 drawn 两段计时；§2.5 的异步 trace 按名称与 cookie 配对（Trace.java:533-557）。§6.5 改用源字段逐项解释：android17-6.18-2026-06_r6 binder.c:2969-2980 比较 target_node->ptr 与 target_node->cookie，binder_internal.h:206-209 明确二者来自用户空间。保留 API 35/36 限制和半开区间图注。详见 logs/rework/2026-12-27-20261227-213526-rework-1292cab7-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261227-213526-rework-1292cab7",
       "created_at": "2026-12-26T22:15:04.514549+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261226-220057-cn-rewrite-1292cab7390e2a38",
@@ -30892,10 +30895,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank（run 20261226-220057-cn-rewrite-1292cab7390e2a38）"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "8.2 受保护括注与版本句构成 rank 结构下限（最差 H2「用 Binder Trace 还原跨进程等待」1.15 = cookie 一组同术语不同解释的括注 + 图注「只接触边界不算相交」的「边界」0.15；次差 H2「从启动请求到首帧」0.88 = 2×0.35 + 0.18，来自「启动体验目标」受保护括注内的「不能 / 口径」与「API 35 不能直接调用」版本句），第 6 轮 aiw-chinese-rewrite 入选时本章在 rank --exclude-days 3 真实第 1 行（1.1），每次 fire 都会被重新选中只换来「我们」+1；需在非车道提交里把 6.5 的 cookie 括注改成不挂在术语上的写法、把「启动体验目标」括注改写成正文",
       "type": "style-gloss",
-      "updated_at": "2026-12-26T22:15:04.514549+08:00"
+      "updated_at": "2026-12-27T21:43:13.490640+08:00"
     },
     {
       "chapter": "src/part5-app/ch26-observability/06-application-exit-versioned-diagnostics.md",
