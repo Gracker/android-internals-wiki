@@ -31098,6 +31098,82 @@
       "summary": "窗口按名称筛选被写成实例筛选，缺少 LMK 和 ANR 空结果判据",
       "type": "perfetto-observation-scope",
       "updated_at": "2026-12-26T22:56:19.824863+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/02-crash-anr-monitoring.md",
+      "created_at": "2026-12-27T10:12:44.118536+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-100557-aa0df227",
+      "details": "同 UID 的多个进程可能收到预警；输入派发超时可能没有 ExpiredTimer。按接收进程定责、假定总有 anrId 或用主线程状态排除异步广播 ANR 都会误判。",
+      "id": "finding-035e848b0c7b",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AnrWarningController.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java",
+        "https://developer.android.com/topic/performance/anrs/diagnose-and-fix-anrs"
+      ],
+      "status": "open",
+      "summary": "ANR 预警接收进程、退出原因与可选 AnrInfo 的归因边界不清",
+      "type": "evidence-boundary",
+      "updated_at": "2026-12-27T10:12:44.118536+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/02-crash-anr-monitoring.md",
+      "created_at": "2026-12-27T10:12:44.235413+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-100557-aa0df227",
+      "details": "SignalSet::Wait 使用 sigwaitinfo64；系统给退出记录排队保存的是有边界的首段，不是整份跨进程 trace。Java 失败后的 Native 回退还会额外耗时。",
+      "id": "finding-f419b9528f9c",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_set.h",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java"
+      ],
+      "status": "open",
+      "summary": "SIGQUIT 等待调用及应用可读的 ANR 转储范围不准确",
+      "type": "source-accuracy",
+      "updated_at": "2026-12-27T10:12:44.235413+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/02-crash-anr-monitoring.md",
+      "created_at": "2026-12-27T10:12:44.327045+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-100557-aa0df227",
+      "details": "区分日志预处理器和默认退出链。APP_FULLY_DRAWN 限冷启动；ANR 触发不表示已退出，触发式结果只投递全局监听器。",
+      "id": "finding-f1ec64d42dbb",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java",
+        "https://developer.android.com/reference/android/os/ProfilingTrigger",
+        "https://developer.android.com/reference/android/os/ProfilingManager"
+      ],
+      "status": "open",
+      "summary": "崩溃处理链和 ProfilingTrigger 缺少触发条件及结果接收边界",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-27T10:12:44.327045+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/02-crash-anr-monitoring.md",
+      "created_at": "2026-12-27T10:12:44.406087+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-100557-aa0df227",
+      "details": "APK 不会无条件产出符号包；Crashlytics 的映射与 Native 符号上传条件不同。Reporting API 的日粒度、权重舍入和不可跨维度累加会影响内部对比。",
+      "id": "finding-0d7dffe616d8",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/build/include-native-symbols",
+        "https://firebase.google.com/docs/crashlytics/ndk-reports",
+        "https://developers.google.com/play/developer/reporting/reference/rest/v1beta1/vitals.anrrate/query"
+      ],
+      "status": "open",
+      "summary": "符号产物归档和 Play 统计缺少构建配置与聚合限制",
+      "type": "tooling-and-metrics",
+      "updated_at": "2026-12-27T10:12:44.406087+08:00"
     }
   ],
   "schema_version": 1
