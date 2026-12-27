@@ -30031,6 +30031,9 @@
     },
     {
       "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "close_note": "21.2：executor 与 RSS 首次释义，分清 Perfetto Runnable 状态和 View.post 的 Runnable 回调，说明备用执行器。android-17.0.0_r1：ThreadPoolExecutor.java:796–798,1324–1338,2020–2023 核对两处拒绝及 CallerRunsPolicy 的关闭分支；View.java:21721–21730,23529–23532；AsyncTask.java:226–247；android17-6.18-2026-06_r6 proc.rst:446–455,479–486。目标章 regloss 3→0，三个可评分小节分数均为 0；章节待复审。详见 logs/rework/2026-12-27-20261227-133526-rework-dd53ab85-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261227-133526-rework-dd53ab85",
       "created_at": "2026-12-25T22:10:55.451200+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261225-220057-cn-rewrite-dd53ab858157a2eb",
@@ -30041,10 +30044,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank（run 20261225-220057-cn-rewrite-dd53ab858157a2eb）"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "21.2 受保护括注构成 rank 结构下限（最差 H2「任务依赖、关键路径与失败策略」1.28 = executor 一组同术语不同解释的括注 + rejection handler 括注内的计数否定「无法」；另一 H2「线程池容量、并发度与调度开销」1.0 = RSS 一组；另有 Runnable 一组跨 H2 双释义），第 6 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 22 行（1.3），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
       "type": "style-gloss",
-      "updated_at": "2026-12-25T22:10:55.451200+08:00"
+      "updated_at": "2026-12-27T13:44:08.539600+08:00"
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
