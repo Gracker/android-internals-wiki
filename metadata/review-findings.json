@@ -31998,6 +31998,36 @@
       "summary": "40.4% 未区分模型和 prefill、decode 两个指标",
       "type": "metric-scope",
       "updated_at": "2026-12-27T22:50:53.060552+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch02-rendering/15-edge-to-edge-inset-rendering-performance.md",
+      "created_at": "2026-12-28T03:38:13.034769+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261228-033026-cn-rewrite-c6ef9b11e1474ee6",
+      "details": "第 3 轮 aiw-chinese-rewrite（20261228-033026-cn-rewrite-c6ef9b11e1474ee6；此前 changed 轮：20261023-143019 首轮 9f49d50b→5e0fe6ca、20261209-193018 第二轮 5e0fe6ca→a6f5aa84；本轮 a6f5aa84→f1edd81f）。第 2 轮 evidence 已记「剩余 3 处 jargon 全在受保护括注内」但未开 finding，本轮按规则补开。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块按 rank 口径重算：全文（strip_for_prose）neg 0.0 / jargon 0.57（3 处）/ regloss 3 / banned [] / long_paras 0 / 我们 23→29 / cjk 5245→5296；正文无禁用词、无 AI 腔句式、无 >80 汉字或 ≥2 分号的长句（L127 一处 87 汉字已于本轮拆为两句）、无括号后多余空格；标题均为主题式。\n可进 rank 的 H2（cjk≥800）只有 H2 3（773，未达阈值）和 H2 4（959）。H2 4 score 1.04 = jargon 1.04：\n1) L264「记录结束位置和 bounds（动画边界）」——括注内的「边界」是该 H2 唯一计数审计词（4.1 onStart 阶段）。\nH2 3 jargon 1.29（cjk 773，差 27 字进阈值，后续轮次不得再给该 H2 加字）：\n2) L200「结合当前窗口 frame、bounds（边界）、可见性和窗口属性」。\nH2 1 jargon 2.14（cjk 467，不可进 rank）：\n3) L121「`WindowMetrics`（窗口边界指标）」——术语在反引号内，gloss_pairs 不跟踪该对，但窗口边界是 WindowMetrics 的技术含义，不建议改。\n全文 regloss 3（同术语不同文案，compare 删除括注锁定）：\n4) bounds：L200「bounds（边界）」/ L264「bounds（动画边界）」；术语 plain-text 还出现在 L418「Window bounds、Insets source 与 control」。两个 (bounds, 括注) 对任一消失而 bounds 仍在正文即报 删除括注。\n5) resize：L220「窗口 resize（调整大小）」/ L420「resize（调整窗口大小）」。\n6) per-layer composition type：L167 与 L503「per-layer composition type（逐图层合成类型）」同文案两处；本轮按规则去掉 L503 重复加注后 GPT 审查判第 5 类（diff 内看不到 L167 的首次加注），已按意见恢复，第二轮同样情形（20261209）。\n合并建议（需 aiw-polish-rework 或人工 non-lane 提交）：把 L264 的「bounds（动画边界）」统一成 L200 的「bounds（边界）」，或在 L264 用中文「动画范围」并同步处理 L200 / L418 的英文术语；同时把 L420「resize（调整窗口大小）」统一成 L220 的「resize（调整大小）」。合并后 bounds / resize regloss 清零，最差 H2 4 jargon 归 0，全章离开 rank 池（本轮 rank --top 80 行 25 @1.0，rows_all 前后一致）。\n在该 finding 关闭前，本车道每次 fire 只需 preflight 后 close needs-human-review（compare 唯一可用的改善杠杆是「我们」+1，不构成有效轮次）。",
+      "id": "finding-b2dba86dbf27",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261228-033026-cn-rewrite-c6ef9b11e1474ee6.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "受保护括注锁死 rank 下限：最差 H2「4. Insets Animation 的两条分发路径」jargon 1.04 全部来自 L264 bounds（动画边界）括注内的「边界」；bounds / resize / per-layer composition type 三组双释义计 regloss 3，compare 删除括注检查在术语仍在时逐字锁定，车道内无法再降",
+      "type": "style-gloss",
+      "updated_at": "2026-12-28T03:38:13.034769+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "created_at": "2026-12-28T04:38:09.653880+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261228-043026-cn-rewrite-b956c43c3eab77ee",
+      "details": "L109「CIG（Connected Isochronous Group）/CIS（连接等时组与流）」与 L115「CIS（Connected Isochronous Stream）」对同一术语 CIS 给出不同括注。style_lint compare 的删除括注检查同时保护两处（pair 缺失且 CIS 仍在正文即 fail），cn-rewrite 车道内无法合并；本轮三组 scratch 合并实验（删 L109 括注 / 统一为 L115 内文 / 合并为一个括注）全部 pass=false 删除括注。建议在非 cn-rewrite 提交里把两处合并为第一次出现处的一个括注（例如 L109 改为「CIG（Connected Isochronous Group）/CIS（Connected Isochronous Stream，连接等时组与流）」，L115 改为「CIS」不再加注），或由人工改写 L109 让 CIS 不再紧邻括注。次差「AOSP 系统路径」0.76 为保留的技术用法「JNI 边界」（L235）；5 处 NEG 全在冻结表格数据列。",
+      "id": "finding-37b2d36fdbe0",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261228-043026-cn-rewrite-b956c43c3eab77ee.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "CIS 两处括注内文不同（L109「连接等时组与流」/ L115「Connected Isochronous Stream」），构成「LE Audio 的协议模型」H2 的 regloss 结构下限（rank 1.0）",
+      "type": "style-gloss",
+      "updated_at": "2026-12-28T04:38:09.653880+08:00"
     }
   ],
   "schema_version": 1

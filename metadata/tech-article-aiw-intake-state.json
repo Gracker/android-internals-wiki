@@ -1,6 +1,84 @@
 {
   "daily_info_dir": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info",
   "files": {
+    "2026-12-27-tech-borischerny-software-singularity/We are entering the software singularity-中文翻译.md": {
+      "chapter": "ch04-memory",
+      "entry_id": "53b050602dc75b93",
+      "last_appended": "2026-12-28T05:25:26.873342+08:00",
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373938.227142,
+      "score": 10,
+      "sha256": "5556b684219a5ab555ae608928544147629986eeffdde6f2358886bfaaa414ff",
+      "size": 10984,
+      "status": "appended",
+      "title": "我们正在进入软件奇点"
+    },
+    "2026-12-27-tech-borischerny-software-singularity/We are entering the software singularity-篇首总结.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373977.2323444,
+      "sha256": "a64b622cca53cb066fef5ad41cc9a5802ac17fecb487a571b496d5b473db3468",
+      "size": 224,
+      "status": "skipped-low-score"
+    },
+    "2026-12-27-tech-borischerny-software-singularity/We are entering the software singularity.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373890.4936597,
+      "sha256": "578f78db9fbc2154ce8498c7ae01f18123475b57a14cd02a1a555b3ab006e62a",
+      "size": 12613,
+      "status": "skipped-low-score"
+    },
+    "2026-12-27-tech-lucumr-pocoo-endings-and-beginnings/Endings and Beginnings-中文翻译.md": {
+      "chapter": "待分类",
+      "entry_id": "9a639f69cfd33110",
+      "last_appended": "2026-12-28T05:25:26.873342+08:00",
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373466.2198553,
+      "score": 12,
+      "sha256": "c8ab90056ee16ff26b2e547f9e530648dcf556472342b3fdfefcfe03f46ec47c",
+      "size": 12221,
+      "status": "appended",
+      "title": "终结与开始"
+    },
+    "2026-12-27-tech-lucumr-pocoo-endings-and-beginnings/Endings and Beginnings-篇首总结.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373466.282527,
+      "sha256": "c52ea2c62d83cf9ddd71323276a0451aba9d3d4e80b81cd53e0bda7e9be5c8a4",
+      "size": 247,
+      "status": "skipped-low-score"
+    },
+    "2026-12-27-tech-lucumr-pocoo-endings-and-beginnings/Endings and Beginnings.md": {
+      "chapter": "待分类",
+      "entry_id": "bf18b6721dae627e",
+      "last_appended": "2026-12-28T05:25:26.873342+08:00",
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373417.8817778,
+      "score": 11,
+      "sha256": "78600cee1f703f99fb164935708e0ccb2cd9347d105aaa964ba42f90cac88c17",
+      "size": 14310,
+      "status": "appended",
+      "title": "Endings and Beginnings"
+    },
+    "2026-12-27-tech-seangoedecke-managers-hire-human-engineers/Managers, here's why you should still hire human engineers-中文翻译.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373617.3205101,
+      "sha256": "fef08f9049edb1be6d93d0993bdaaf0f8b44a19244a5ba470b447386e831f012",
+      "size": 6039,
+      "status": "skipped-low-score"
+    },
+    "2026-12-27-tech-seangoedecke-managers-hire-human-engineers/Managers, here's why you should still hire human engineers-篇首总结.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373643.283003,
+      "sha256": "9ea8b5c229b606bf1906a7d8d1ff77d7530926144620d4ac544ded2f963ca988",
+      "size": 205,
+      "status": "skipped-low-score"
+    },
+    "2026-12-27-tech-seangoedecke-managers-hire-human-engineers/Managers, here's why you should still hire human engineers.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798373573.2792387,
+      "sha256": "7aadbdf60c87a9e459da09076e678e5ec938e5dd142272950611d7ed6b2a303c",
+      "size": 6590,
+      "status": "skipped-low-score"
+    },
     "Android/Android-17系统层面新特性/01-MemoryLimiter-cgroup-v2-应用内存限制.md": {
       "chapter": "ch04-memory",
       "entry_id": "454c2e0b7b734362",
@@ -13761,6 +13839,173 @@
       "status": "appended",
       "title": "advent of places"
     },
+    "source/rss-snapshot/2026-12-28-AI-Videos-are-a-lot-like-Six-Seven.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398178.9916081,
+      "sha256": "fb9a97b51198de603307eb29e4dc0d359c000c98387bae1ab7ea0635cce5c754",
+      "size": 5843,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Another-Southern-Hemisphere-classic-computer-Chr.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398201.4259722,
+      "sha256": "5efa63d7eeae063f48cbde5c9ea34bacf916300a20690cfdb15c3e617a2e1d56",
+      "size": 7739,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Book-Review-The-Serviceberry-Abundance-and-Recip.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398185.8982737,
+      "sha256": "78707df46616f0874e88f8bc77960790645442cefd1829937f9586e069fc53b3",
+      "size": 7855,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Breaking-Anthropic-has-already-fallen-off-the-re.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398132.6902056,
+      "sha256": "b30b00b62e6ccffb484f2f9d5acf5823f6edf927f4ee183ab818ab5e3df818d6",
+      "size": 5883,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Datasette-Edit-Datasette-Advent-Day-23.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398207.9903154,
+      "sha256": "3c36c15137401b4b740d031eea61cbd62ffe0d3ca19a5ebe6abaa01bf64ee2c9",
+      "size": 1059,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Endings-and-Beginnings.md": {
+      "chapter": "待分类",
+      "entry_id": "fcb94bc772a9a548",
+      "last_appended": "2026-12-28T05:25:26.873342+08:00",
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398148.130839,
+      "score": 11,
+      "sha256": "3e63bcbd7168c4e1ee2550076cc68d5a9355946173378feb668d944db4955662",
+      "size": 14933,
+      "status": "appended",
+      "title": "Endings and Beginnings"
+    },
+    "source/rss-snapshot/2026-12-28-Gadget-Review-Portable-and-Flexible-10W-Solar-Pa.md": {
+      "chapter": "待分类",
+      "entry_id": "1250dd25e34814e6",
+      "last_appended": "2026-12-28T05:25:26.873342+08:00",
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398170.1681514,
+      "score": 7,
+      "sha256": "f67e24c85239057e8562b108a563d9f448f3dace69d635f7fce2aa8d39a358ad",
+      "size": 5177,
+      "status": "appended",
+      "title": "Gadget Review: Portable and Flexible 10W(?) Solar Panel"
+    },
+    "source/rss-snapshot/2026-12-28-Good-Integers.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398157.3259988,
+      "sha256": "b2a3fb135955c45564695d9a35e4ae1ed6f543d224295016f232eff269576b35",
+      "size": 1084,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Goodbye-World-A-funeral-for-coding.md": {
+      "chapter": "待分类",
+      "entry_id": "b1582910fd4bcfed",
+      "last_appended": "2026-12-28T05:25:26.873342+08:00",
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398136.4924142,
+      "score": 11,
+      "sha256": "048c35a03a015d9d7dc4978e9fa698ce60be93ba223b146185e1c5c9ae97337a",
+      "size": 8590,
+      "status": "appended",
+      "title": "\"Goodbye, World!\" A funeral for coding"
+    },
+    "source/rss-snapshot/2026-12-28-How-I-build-and-release-Datasette-plugins-Datase.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398187.8302383,
+      "sha256": "e5689c3795825d462868a17f9762d62fb8f26ff726ceb7af9b6a7198df3b9530",
+      "size": 1036,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Managers-here-s-why-you-should-still-hire-human-.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398144.9320192,
+      "sha256": "856dea3fecb98088d299843b3430b8cd62c00bbf5bbc5604b9b06655e30f8f6b",
+      "size": 7770,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Pelican-brass-band-Christmas-carols.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398183.8760078,
+      "sha256": "c1a4a45d9d67fa1c438e4d80bb9e844098c12453073cf16abdbf42facd3bdff6",
+      "size": 750,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Publishing-Git-repos-with-a-static-site-generato.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398138.8148136,
+      "sha256": "848382c3b16e4a2a1f9f172ea61546c40a2fa44575c245f23fbf1e41f52d8e53",
+      "size": 820,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Quoting-Sholto-Douglas-Anthropic.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398180.6874506,
+      "sha256": "a5ce562cc0fcf334b5b4b7a0dca6a511f74dc5eb9d663eeef0f91d413e0313cd",
+      "size": 1193,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Sharing-SQLite-databases-with-others-on-dbshare-.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398198.9967952,
+      "sha256": "8bec76cc9d878ad3f42196be0eb31ec4ff304aa16b3985853de10c996a7be04c",
+      "size": 964,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Solving-configuration-issues.md": {
+      "chapter": "ch03-input",
+      "entry_id": "aed40e198f006cbe",
+      "last_appended": "2026-12-28T05:25:26.873342+08:00",
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398165.1010556,
+      "score": 7,
+      "sha256": "69db12dfb603f84aba35bf845b6e5e32c88afc1d78529c04d6c4bbb536b996db",
+      "size": 5695,
+      "status": "appended",
+      "title": "Fixing miscellaneous monitor, keyboard, and terminal issues"
+    },
+    "source/rss-snapshot/2026-12-28-Textism-Retooled-and-Rejoiced.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398151.2290332,
+      "sha256": "58a26daf8e258944144e10e28d7f89261dba3b96bdea9125af422c148c355f79",
+      "size": 6683,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-This-Week-in-Package-Management-26-December-2026.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398174.802778,
+      "sha256": "93593ae356a29671c7dca248ef5fbe4aa9318c7d548c0e48274c0a64a529a931",
+      "size": 14562,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-This-Week-on-The-Analog-Antiquarian.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398194.4595847,
+      "sha256": "8692cbe5af831a9599eaa50592974f712c8493822f7fbb8922674d3febbb9a09",
+      "size": 870,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Top-Construction-Physics-Posts-of-2026-and-Sugge.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398163.2899296,
+      "sha256": "dc7a2600b1c685b9502b4c783861a7bf86997332148687de0aba0e0b57033ce8",
+      "size": 7781,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-28-Watch-the-watch.md": {
+      "last_seen": "2026-12-28T05:25:26.873342+08:00",
+      "mtime": 1798398205.9943082,
+      "sha256": "2640f65c84f37aa7bc1422b4984fe48a1042ca72a1877aee1f4ccae85b391a32",
+      "size": 1748,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -15568,24 +15813,24 @@
     }
   },
   "last_report": {
-    "appended": 0,
-    "considered": 0,
-    "cutoff": "2026-12-26T05:20:57.198948+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-27.md",
+    "appended": 7,
+    "considered": 34,
+    "cutoff": "2026-12-27T05:20:57.278238+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-28.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 3004,
+    "scanned": 3041,
     "skipped": {
       "existing_link": 0,
-      "low_score": 0,
-      "max_files": 0,
+      "low_score": 23,
+      "max_files": 4,
       "old_unseen": 1468,
-      "path": 37,
+      "path": 40,
       "unchanged": 1499
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-27T05:25:57.278238+08:00",
+  "last_run_at": "2026-12-28T05:25:26.873342+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
