@@ -30069,6 +30069,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/11-gpu-debug-agi-frame-analysis.md",
+      "close_note": "15.11 只在首次出现时解释 attachment、ABI、validation layer、replay payload；后文改为核对绑定、指令集、logcat 和资源请求。android-17.0.0_r1 vulkan_core.h:4260–4322、GraphicsEnvironment.java:287–293,1103–1113；AGI v3.3.3 adb.go:145–151、layers.go:53–58 支持同时配置两层，service.proto:23–43、DEVDOC.md:741–753 区分操作码、资源引用与按需传输的字节。style_lint check 重复括注 4→0，14.2 链接未改。章节回到 ready-for-review。详见 logs/rework/2026-12-27-20261227-173526-rework-ce91ce31-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261227-173526-rework-ce91ce31",
       "created_at": "2026-12-26T06:45:38.967869+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261226-063057-cn-rewrite-ce91ce318085a792",
@@ -30077,10 +30080,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-063057-cn-rewrite-ce91ce318085a792.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "15.11 同术语不同解释的 4 组重复括注构成 rank 结构下限（最差 H2 regloss=1 + 1 处被引用章节标题里的「边界」），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-26T06:45:38.967869+08:00"
+      "updated_at": "2026-12-27T17:41:53.048293+08:00"
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md",
