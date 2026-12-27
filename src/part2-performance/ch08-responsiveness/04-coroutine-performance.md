@@ -129,7 +129,7 @@ CPU 任务数量超过并行度后，新增任务排队属于预期行为。把�
 
 Default 与 IO 共享底层线程：协程当前已经在 Default worker 上时，切换到 IO 后可能用的还是同一条线程。官方把这种复用描述为 best effort（尽力而为）：线程可能保持一致，也可能随时换掉，业务代码要按“随时可能换线程”来设计。
 
-#### Unconfined：线程不受约束，结构仍可存在
+#### Unconfined：线程约束与结构化并发
 
 Unconfined 会在调用者当前调用栈中开始执行，第一次挂起后的恢复线程则由挂起函数决定。嵌套的 Unconfined 协程靠内部事件循环避免栈溢出；执行顺序没有稳定保证，写代码时以实际调用为准。
 
@@ -140,9 +140,9 @@ Unconfined 会在调用者当前调用栈中开始执行，第一次挂起后的
 
 图：两者都可从调用帧开始；Unconfined 的恢复线程取决于挂起函数，UNDISPATCHED 后续按目标 Dispatcher 恢复。仅改变这两项不会自动脱离 Job 树。
 
-### 让 suspend API 对主线程安全
+### suspend API 的 main-safe 契约
 
-下面的代码将阻塞文件读取和 CPU 解码的线程选择封装在 Repository 内部，同时允许测试替换 Dispatcher：
+main-safe 的要求是：调用方从 Main 调用 suspend 函数是安全的。下面的代码将阻塞文件读取和 CPU 解码的线程选择封装在 Repository 内部，同时允许测试替换 Dispatcher：
 
 ```kotlin
 class ThumbnailRepository(
@@ -167,10 +167,10 @@ class ThumbnailRepository(
 
 ### limitedParallelism 的执行并行预算与线程亲和
 
-`Dispatchers.Default.limitedParallelism(2)` 表示同一时刻最多有两个任务在这个视图中执行。并行度为 1 时，两次挂起之间的执行片段串行，并建立 happens-before 关系；但某个协程挂起后，其他协程仍可进入这个视图，跨挂起的临界区要另用 `Mutex`，在途操作数量用 `Semaphore` 等协议限制。片段还可能落到不同 worker，固定 TID、JNI 会话或 Looper 亲和须选择相应线程设施；仅需传播 ThreadLocal 值时，也可用 `asContextElement()`，无需仅为这一点新建线程。
+需要给一组任务单独设并行预算时，我们会用到 `limitedParallelism`。`Dispatchers.Default.limitedParallelism(2)` 表示同一时刻最多有两个任务在这个视图中执行。并行度为 1 时，两次挂起之间的执行片段串行，并建立 happens-before 关系；但某个协程挂起后，其他协程仍可进入这个视图，跨挂起的临界区要另用 `Mutex`，在途操作数量用 `Semaphore` 等协议限制。片段还可能落到不同 worker，固定 TID、JNI 会话或 Looper 亲和须选择相应线程设施；仅需传播 ThreadLocal 值时，也可用 `asContextElement()`，无需仅为这一点新建线程。
 
 <!-- gracker-diagram: ch08-04-11-limited-interleave -->
-![串行片段不等于整个挂起操作互斥](../../assets/diagrams/ch08/ch08-04-11-limited-interleave.png)
+![片段串行与整个操作互斥的区别](../../assets/diagrams/ch08/ch08-04-11-limited-interleave.png)
 
 图：同一 limitedParallelism(1) 视图中，A 挂起时 B 可以进入；跨挂起的读改写仍可产生逻辑丢更新。
 
@@ -186,7 +186,9 @@ class ThumbnailRepository(
 
 一次协程恢复可能在当前调用栈内完成，也可能先排队，并在等待期间经历多次线程调度。一次 Linux 线程切换也可能由 GC、Binder、RenderThread 或其他进程抢占触发，和协程毫无关系。至于“协程几十到几百纳秒、线程 1–10 微秒”这类固定范围，它们缺少硬件、ART、协程版本、CPU 频率和队列状态等条件；在 Android 项目里下结论，我们要用自己设备上测出的数字。
 
-### dispatch 次数取决于执行路径
+### 不同调用形态下的 dispatch 次数
+
+我们按调用形态，把协程层面的 dispatch 和是否强制线程迁移放在一起看：
 
 | 调用形态 | 协程层面的 dispatch | 强制线程迁移 |
 |---|---:|---:|
@@ -199,7 +201,7 @@ class ThumbnailRepository(
 
 表中“至少有两个线程参与”说的是执行线程的数量；`sched_switch` 记下多少次，要看等待期间发生了什么——抢占、GC 和其他任务都可能发生，内核记录的次数可以更多。
 
-### 在目标设备上测四个数
+### 目标设备上的四项指标
 
 量化时应使用 release / profileable 构建，固定设备温度和电源状态，并分别记录：
 
@@ -237,7 +239,7 @@ Android 的 `viewModelScope` 和生命周期 scope 使用 `SupervisorJob` 风格
 
 图：上半比较Job传播：普通子任务的非CancellationException失败会取消父和兄弟，监督只隔离直接子任务；owner取消或supervisorScope自身block失败仍向下取消，普通coroutineScope内采用普通规则。下半单独比较异常处理：顶层或监督子launch仍需要异常策略，async异常由await重新抛出，普通子Job的失败传播不等await。取消与清理依赖协作，两层不是同一流水线。
 
-### 生命周期取消要覆盖“不可见”状态
+### 生命周期取消与“不可见”状态
 
 `lifecycleScope` 会在 Lifecycle 销毁时取消，而页面进入 STOPPED 后它仍可能长期存在；只等 DESTROYED 的话，不可见页面可能还在继续收集热流。下面的代码让两个 Flow 只在视图至少处于 STARTED 状态时并行收集：
 
@@ -280,7 +282,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 
 ## Flow 背压：选择是否允许丢值、并发和取消
 
-### 默认 Flow 是顺序执行
+### 默认 Flow 的顺序执行
 
 排查 Flow 的延迟或丢值时，我们最先要回答的问题是：生产快、消费慢时，多出来的值放到哪、要不要丢。普通冷 Flow 的答案是顺序执行。上游、中间操作和 collector 默认跑在同一个协程里，`emit()` 顺着调用链把值交给下游 collector，处理完当前值才返回；下游实际挂起时，整条调用链才随之挂起。所以顺序路径上没有额外队列，中间值也不会被主动丢掉：多出来的值留在生产侧，靠调用链挂起形成天然背压，代价是每项串行处理的成本会相加。
 
@@ -317,7 +319,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 
 图：相邻的缓冲操作之间可能共享一个 Channel；显式容量可相加，后置非 SUSPEND 策略会覆盖前面的等待缓冲。
 
-### 按数据语义选择
+### 不同数据语义下的收集方式
 
 下面的代码对比三种数据语义：必须全部保留的事件、允许跳过中间值的 UI 状态，以及新查询到来时可以取消的旧搜索：
 
@@ -381,7 +383,7 @@ suspend fun collectPipelines(
 `flowOn(dispatcher)` 只改变它前方上游操作符的执行上下文，下游 collector 原样不动。跨 Dispatcher 时通常会加入 Channel 和额外协程，于是执行位置变了，缓冲和取消的传播也跟着变；只改变非 Dispatcher 上下文时不一定增加协程，相邻的这类操作之间还会融合。取消还有一处要留意：跨 Dispatcher 的取消可能丢弃已经发出、尚未交给下游的在途元素，这个 Channel 当不了可靠的消息存储。数据层已经提供 main-safe suspend API 时，`flowOn(IO)` 留在数据层一处就够了，我们无须在每一层重复叠加。
 
 <!-- gracker-diagram: ch08-04-28-flowon-upstream -->
-![flowOn 的上游边界与取消损失](../../assets/diagrams/ch08/ch08-04-28-flowon-upstream.png)
+![flowOn 的上游范围与取消损失](../../assets/diagrams/ch08/ch08-04-28-flowon-upstream.png)
 
 图：flowOn 改变尚未自带上下文的前方操作符；collector 上下文保留，跨 Dispatcher 的在途值可因取消而丢弃。
 
@@ -412,7 +414,7 @@ StateFlow 和 SharedFlow 是热流，页面停止显示后，共享上游仍可�
 
 ### 跨 suspend 边界使用 async trace
 
-同步的 `beginSection / endSection` 必须在同一线程上正确嵌套，不适合包住可能切换线程的 suspend block。下面的辅助函数为每次操作分配唯一 cookie，用 async section 记录跨线程、跨挂起的完整逻辑区间；cookie 须在相同 name 的并发活动区间内保持唯一，并与同名结束事件配对。下面的进程内计数器适合常规短操作，长寿命或极高吞吐场景需处理 Int 回绕及其他埋点共用编号的问题：
+同步的 `beginSection / endSection` 必须在同一线程上正确嵌套，不适合包住可能切换线程的 suspend block。下面的辅助函数为每次操作分配唯一 cookie，用 async section 记录跨线程、跨挂起的完整逻辑区间；cookie 须在相同 name 的并发活动区间内保持唯一，并与同名结束事件配对。其中的进程内计数器适合常规短操作，长寿命或极高吞吐场景需处理 Int 回绕及其他埋点共用编号的问题：
 
 ```kotlin
 private val nextTraceCookie = AtomicInteger(1)
@@ -437,7 +439,7 @@ private suspend inline fun <T> traceAsync(
 AndroidX Tracing 2.0.0 已于 2026-08-12 稳定发布；截至本次核对，官方最新稳定版为 2.0.5（2026-10-21）。新进程内 API 支持协程上下文传播，写入进程管理的 Perfetto 数据；应用配置 tracing-wire 时还要核对自动初始化、文件位置、flush / close 与容量策略。它不自动等同于 Studio 系统 trace 中已有同名事件，需要导出并按支持流程合并。既有同步 / 异步系统 trace API 仍可用于低频标记。[来源：版本发布与进程内追踪说明][coro-tracing]。
 
 
-### 用 sched 表量化 worker 运行片段
+### sched 表中的 worker 运行片段
 
 下面的 PerfettoSQL 统计选定 trace 中，每个协程 worker 获得了多少段 CPU 运行时间，以及累计运行了多久：
 
@@ -459,12 +461,12 @@ GROUP BY t.upid, t.utid, t.tid, t.name, p.name
 ORDER BY running_ms DESC;
 ```
 
-`sched` 的每一行记录线程的一段 Running 时间，所以 `scheduled_slices` 数的是调度片段，不是 coroutine resume 次数。这里按 trace 内部身份 upid / utid 分组；tid 可复用，名字也可重复或被平台截断，应先检查真实线程名，必要时调整过滤条件。`dur=-1` 等未闭合片段已排除，此查询覆盖的是 trace 边界之内的运行时间。
+`sched` 的每一行记录线程的一段 Running 时间，所以 `scheduled_slices` 数的是调度片段，不是 coroutine resume 次数。这里按 trace 内部身份 upid / utid 分组；tid 可复用，名字也可重复或被平台截断，应先检查真实线程名，必要时调整过滤条件。`dur=-1` 等未闭合片段已排除，此查询覆盖的是 trace 起止范围之内的运行时间。
 
-要看一次业务操作，先选择正确进程和 async slice，取得半开窗口 `[t0,t1)`；对相交 Running 片段按 `min(ts+dur,t1)-max(ts,t0)` 裁剪后求和——只筛选起点会漏掉从窗口前开始、仍在窗口内运行的片段，把跨窗片段的整段 dur 直接相加又会算进窗口之外的时间。同一 worker 可能交替执行多个协程，时间重叠本身说明不了因果归属。
+要看一次业务操作，我们先选择正确进程和 async slice，取得半开窗口 `[t0,t1)`；然后对相交 Running 片段按 `min(ts+dur,t1)-max(ts,t0)` 裁剪后求和——只筛选起点会漏掉从窗口前开始、仍在窗口内运行的片段，把跨窗片段的整段 dur 直接相加又会算进窗口之外的时间。同一 worker 可能交替执行多个协程，时间重叠本身说明不了因果归属。
 
 
-### 识别常见 trace 形态
+### 常见 trace 形态
 
 
 - worker 长时间 Running：可能在执行大型 CPU block；使用采样栈定位方法，并检查取消点。
@@ -496,7 +498,7 @@ Android Studio 的 Java / Kotlin 方法 instrumentation（插桩跟踪）会引�
 
 ## 自定义 Dispatcher：优先复用线程，再考虑专用线程
 
-### 执行并行度优先使用视图
+### 执行并行度的视图复用
 
 需要固定线程或独立的并发预算时，我们先看标准 Dispatcher 能否复用，再考虑专用线程：并发预算靠 `limitedParallelism` 视图就能表达，线程亲和、Looper 语义这类要求才需要专用 Executor 或 HandlerThread。
 
@@ -510,7 +512,7 @@ private val legacySdkDispatcher =
     Dispatchers.IO.limitedParallelism(4)
 ```
 
-前者最多并行执行两个 CPU 解码片段。Default 的实际计算并行度大于 2 时，它可以限制这组工作对预算的占用，独占或保留特定 worker / CPU 则超出了它的承诺范围；后者限制实际占线程执行的旧阻塞 SDK 调用，若 API 会挂起或只是提交异步请求，限制整个在途操作仍需 Semaphore 等协议。IO 弹性视图的并发量会与其他 IO 视图叠加，因此我们仍要检查整个进程中的阻塞任务总数。
+前者最多并行执行两个 CPU 解码片段。Default 的实际计算并行度大于 2 时，它可以限制这组工作对预算的占用，独占或保留特定 worker / CPU 则超出了它的承诺范围。后者限制实际占线程执行的旧阻塞 SDK 调用，若 API 会挂起或只是提交异步请求，限制整个在途操作仍需 Semaphore 等协议。IO 弹性视图的并发量会与其他 IO 视图叠加，因此我们仍要检查整个进程中的阻塞任务总数。
 
 
 ### 线程亲和与专用 Executor
@@ -551,14 +553,14 @@ class NativeSessionExecutor : Closeable {
 
 图：固定线程数不限制无界待办；Executor 拒绝时协程取消并回退 IO 清理，原线程亲和不再保证。
 
-API 明确要求 `Looper` / `Handler` 或 MessageQueue 语义时，可以使用 `HandlerThread`；仅要求固定 Java 线程而不依赖 Looper 时，单线程 Executor 也是候选。HandlerThread 包含一个常驻线程和一条串行队列，长 callback 会阻塞所有后续消息；owner 结束时先停止接单并释放线程资源，再调用 `quitSafely()`；它处理当时已到期的消息，未来的延迟消息会被丢弃，不保证所有队列任务都执行。必要时从其他线程使用带超时的 `join()` 等待退出。
+API 明确要求 `Looper` / `Handler` 或 MessageQueue 语义时，可以使用 `HandlerThread`；仅要求固定 Java 线程而不依赖 Looper 时，单线程 Executor 也是候选。HandlerThread 包含一个常驻线程和一条串行队列，长 callback 会阻塞所有后续消息。owner 结束时先停止接单并释放线程资源，再调用 `quitSafely()`。它处理当时已到期的消息，未来的延迟消息会被丢弃，不保证所有队列任务都执行。必要时从其他线程使用带超时的 `join()` 等待退出。
 
 <!-- gracker-diagram: ch08-04-38-handlerthread-shutdown -->
 ![HandlerThread 的串行队列与退出](../../assets/diagrams/ch08/ch08-04-38-handlerthread-shutdown.png)
 
 图：要求 Looper 时才选择 HandlerThread；quitSafely 只处理已到期的消息，关闭前先处理 owner 与资源。
 
-对于普通串行状态操作，可以优先比较 `limitedParallelism(1)`、Mutex、actor / Channel 和单线程 Executor。选 `limitedParallelism(1)` 时注意，固定 TID 和跨 suspension 的整个业务操作互斥，都超出它的保证范围。
+对于普通串行状态操作，我们可以优先比较 `limitedParallelism(1)`、Mutex、actor / Channel 和单线程 Executor。选 `limitedParallelism(1)` 时，固定 TID 和跨 suspension 的整个业务操作互斥，都超出它的保证范围。
 
 `Channel` 的 send / receive 在需要等待时通过挂起释放线程，条件已满足时可直接完成；`BlockingQueue.put / take` 则会阻塞调用线程。两者都可以实现有界背压，也都需要明确关闭、取消和异常协议；笼统地说 `BlockingQueue`“没有背压”，并不成立。
 
@@ -569,7 +571,7 @@ API 明确要求 `Looper` / `Handler` 或 MessageQueue 语义时，可以使用 
 
 ### 线程优先级与 ADPF 的归属
 
-`Process.setThreadPriority()` 设置 Linux nice 值，`Thread.setPriority()` 维护 Java priority 语义；二者的数值范围、继承关系和运行时行为都不同。在此之上，Android 的 task profile、cpuset（允许线程运行的 CPU 集合）、uclamp（调度利用率上下限）、进程状态、thermal 和 OEM 策略，仍会改变线程实际获得的 CPU。所以要设置 Android nice，就在目标线程入口设置并测量；内核优先级要看目标线程本身，创建者线程和 `CoroutineName` 都给不出答案。
+给线程设优先级之前，我们先分清设置入口：`Process.setThreadPriority()` 设置 Linux nice 值，`Thread.setPriority()` 维护 Java priority 语义；二者的数值范围、继承关系和运行时行为都不同。在此之上，Android 的 task profile、cpuset（允许线程运行的 CPU 集合）、uclamp（调度利用率上下限）、进程状态、thermal 和 OEM 策略，仍会改变线程实际获得的 CPU。所以要设置 Android nice，就在目标线程入口设置并测量；内核优先级要看目标线程本身，创建者线程和 `CoroutineName` 都给不出答案。
 
 
 Linux 6.18 的 EEVDF 调度器会在 runnable fair entity（可运行的普通调度实体）中，根据 eligibility（是否具备运行资格）和 virtual deadline（虚拟截止时间）选择任务。这里我们要区分两种等待：协程 continuation 还停在用户态 scheduler 队列中是一种，worker 已经 Runnable 却还没拿到 CPU 是另一种。前者的线索是提交 / 开始标记和 worker 队列压力，后者看 Perfetto `sched` / `thread_state`、频率、cgroup 和 uclamp。
@@ -659,7 +661,7 @@ ADPF（Android Dynamic Performance Framework）session 绑定一组长期存在�
 [coro-scheduler]: https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/jvm/src/scheduling/CoroutineScheduler.kt
 [coro-tracing]: https://developer.android.com/jetpack/androidx/releases/tracing
 
-- [limitedParallelism 的片段串行、互斥与弹性边界](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-dispatcher/limited-parallelism.html)
+- [limitedParallelism 的片段串行、互斥与弹性范围](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-dispatcher/limited-parallelism.html)
 - [yield 的取消检查与可能不挂起的路径](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/yield.html)
 - [supervisorScope 的 block 异常与未处理 launch 异常](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/supervisor-scope.html)
 - [SharedFlow 无订阅者时的 replay 与缓冲语义](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.flow/-shared-flow/)
