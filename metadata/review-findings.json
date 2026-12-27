@@ -31634,6 +31634,140 @@
       "summary": "15.11 把 Beginning 捕获缩成首帧、混淆 ANGLE 设置清理与恢复，且未注明 IntentService 弃用",
       "type": "capture-semantics",
       "updated_at": "2026-12-27T18:21:27.568313+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/17-media3-video-rendering.md",
+      "close_note": "核对 MediaCodec.java、公开 SDK 签名及 1.11.0 的 adapter、callback 和 tunnel renderer，区分 API 可用版本、库启用版本及异步清理与回调时间。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-183526-idle-audit-609d81db",
+      "created_at": "2026-12-27T18:41:53.918275+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-183526-idle-audit-609d81db",
+      "details": "无参 factory 已弃用；平台 flag 与库默认启用版本不同。flush 只投递回调队列清理；peek 与渲染通知不能按回调到达顺序推断上屏。",
+      "id": "finding-b23e521cd239",
+      "log_path": "logs/audit/2026-12-27-20261227-183526-idle-audit-609d81db-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/media/java/android/media/MediaCodec.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/mediacodec/DefaultMediaCodecAdapterFactory.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/mediacodec/AsynchronousMediaCodecAdapter.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/MediaCodecVideoRenderer.java"
+      ],
+      "status": "verified",
+      "summary": "异步 adapter 与 tunnel 回调缺少 API 和派发条件",
+      "type": "api-boundary",
+      "updated_at": "2026-12-27T18:48:30.431859+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/17-media3-video-rendering.md",
+      "close_note": "区分 SurfaceView 的 nanoTime 窗口与 acquireBuffer 的 expectedPresent；补足非 View Surface、target SDK 和背压条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-183526-idle-audit-609d81db",
+      "created_at": "2026-12-27T18:41:54.003276+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-183526-idle-audit-609d81db",
+      "details": "SurfaceView 以 nanoTime 为参照，consumer 以 expectedPresent 为参照。退出过量帧丢弃还受目标 SDK 与 Surface 用途限制。",
+      "id": "finding-ffb5d602742a",
+      "log_path": "logs/audit/2026-12-27-20261227-183526-idle-audit-609d81db-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/media/java/android/media/MediaCodec.java",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueConsumer.cpp",
+        "https://android.googlesource.com/platform/frameworks/av/+/android-17.0.0_r1/media/libstagefright/MediaCodec.cpp"
+      ],
+      "status": "verified",
+      "summary": "混淆 SurfaceView 定时显示与 BufferQueue 的一秒判断",
+      "type": "frame-timing",
+      "updated_at": "2026-12-27T18:48:30.512478+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/17-media3-video-rendering.md",
+      "close_note": "对照 1.10.1 与 1.11.0 的 release control 和 renderer，区分相同释放时间、关键帧追赶、joining 输入与输出统计。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-183526-idle-audit-609d81db",
+      "created_at": "2026-12-27T18:41:54.084885+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-183526-idle-audit-609d81db",
+      "details": "相同 release time 可转为 skip；追到关键帧会清掉当前输出。1.10.1 已区分部分 joining 输出，1.11.0 需单看输入统计及 join 参数。",
+      "id": "finding-02b719449a04",
+      "log_path": "logs/audit/2026-12-27-20261227-183526-idle-audit-609d81db-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/MediaCodecVideoRenderer.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/VideoFrameReleaseControl.java",
+        "https://developer.android.com/jetpack/androidx/releases/media3"
+      ],
+      "status": "verified",
+      "summary": "把 release action 直接当成输出结果，泛化 joining 统计变化",
+      "type": "counter-semantics",
+      "updated_at": "2026-12-27T18:48:30.589110+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/17-media3-video-rendering.md",
+      "close_note": "按 1.11.0 ExoPlayer.java 的接口约定移除 DRM 与效果混用建议，补齐依赖、调用顺序、尺寸通知及效果输入丢帧的计数路径。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-183526-idle-audit-609d81db",
+      "created_at": "2026-12-27T18:41:54.173644+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-183526-idle-audit-609d81db",
+      "details": "1.11.0 的 setVideoEffects 明确排除 DRM、改时间戳的效果和非默认 renderer，且首次调用有准备时序与输出尺寸要求。",
+      "id": "finding-8656aa3a1a6b",
+      "log_path": "logs/audit/2026-12-27-20261227-183526-idle-audit-609d81db-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayer.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/PlaybackVideoGraphWrapper.java"
+      ],
+      "status": "verified",
+      "summary": "把 DRM 与 ExoPlayer 视频效果列为可尝试的组合",
+      "type": "unsupported-combination",
+      "updated_at": "2026-12-27T18:48:30.671742+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/17-media3-video-rendering.md",
+      "close_note": "核对 AnalyticsListener 和 renderer 累加点，限定可计算的平均值与逐帧分位数所需数据；核实 atrace 的 video 标签和可搜索事件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-183526-idle-audit-609d81db",
+      "created_at": "2026-12-27T18:41:54.259958+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-183526-idle-audit-609d81db",
+      "details": "处理偏移还覆盖部分未显示帧；Android 17 的 MediaCodec 与 CCodecBufferChannel 使用 ATRACE_TAG_VIDEO。",
+      "id": "finding-0683b7637503",
+      "log_path": "logs/audit/2026-12-27-20261227-183526-idle-audit-609d81db-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/analytics/AnalyticsListener.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/MediaCodecVideoRenderer.java",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/cmds/atrace/atrace.cpp",
+        "https://android.googlesource.com/platform/frameworks/av/+/android-17.0.0_r1/media/libstagefright/MediaCodec.cpp"
+      ],
+      "status": "verified",
+      "summary": "批次总和与数量无法恢复逐帧 P95，codec 采集类别有误",
+      "type": "measurement",
+      "updated_at": "2026-12-27T18:48:30.752305+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/17-media3-video-rendering.md",
+      "close_note": "核对 API 23 换面、API 35 detach、API 34 alpha、HDR10+ 带外元数据、倍速与 operating rate 及 HWComposer 跳过 validate 的前提。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-183526-idle-audit-609d81db",
+      "created_at": "2026-12-27T18:41:54.347229+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-183526-idle-audit-609d81db",
+      "details": "需区分换面与 detach、API 34 的 alpha 边界、未设置的 operating rate 和允许跳过 validate 的合成路径。",
+      "id": "finding-e9bd6c2b233c",
+      "log_path": "logs/audit/2026-12-27-20261227-183526-idle-audit-609d81db-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/media/java/android/media/MediaCodec.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/MediaCodecVideoRenderer.java",
+        "https://github.com/androidx/media/blob/1.11.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/mediacodec/MediaCodecRenderer.java",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/HWComposer.cpp"
+      ],
+      "status": "verified",
+      "summary": "换面、倍速与显示合成的条件被简化为固定行为",
+      "type": "display-boundary",
+      "updated_at": "2026-12-27T18:48:30.833092+08:00"
     }
   ],
   "schema_version": 1
