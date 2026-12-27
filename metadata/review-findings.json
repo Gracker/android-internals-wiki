@@ -31438,6 +31438,132 @@
       "summary": "Android 17 虚拟线程入口的可用性和运行时分支需要分开说明",
       "type": "platform-contract",
       "updated_at": "2026-12-27T14:22:50.267480+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/05-compose-snapshot-state-consistency.md",
+      "close_note": "修正自定义计数器 equivalent 和合并前置条件。抽取原稿及修订后 Kotlin 在 Runtime Desktop 1.12.0 复测：相同增量结果 12→14，不同增量均为 17，合并溢出改为第二次提交失败。Android 与 JVM 关键 commonMain 文件逐字节相同。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "created_at": "2026-12-27T14:44:08.933308+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "details": "两个快照都从 10 写到 12，两次 apply 都成功，旧策略最终只得到 12。SnapshotState.kt:168–186 在 equivalent 为真时直接返回 current。",
+      "id": "finding-22-5-counter-equivalent",
+      "log_path": "logs/audit/2026-12-27-20261227-143526-idle-audit-f3d79cf2-idle-audit.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.12.0/runtime-1.12.0-sources.jar",
+        "https://developer.android.com/reference/kotlin/androidx/compose/runtime/SnapshotMutationPolicy"
+      ],
+      "status": "verified",
+      "summary": "§4.1–4.2 计数策略在两份快照增量相同时漏计，合并溢出检查也被跳过。",
+      "type": "incorrect-example",
+      "updated_at": "2026-12-27T14:50:50.044222+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/05-compose-snapshot-state-consistency.md",
+      "close_note": "修正线程回退和只读观察路径；JVM 1.12.0 重现旧视图读新全局 State 失败、非全局初始值可见和 NestedReadonlySnapshot。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "created_at": "2026-12-27T14:44:09.010147+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "details": "Snapshot.kt:293–294、502–540、1284、1418–1433；SnapshotState.kt:150–157 只给非全局创建的普通 State 补初始记录。",
+      "id": "finding-22-5-current-view",
+      "log_path": "logs/audit/2026-12-27-20261227-143526-idle-audit-f3d79cf2-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.12.0/runtime-1.12.0-sources.jar",
+        "https://developer.android.com/reference/kotlin/androidx/compose/runtime/snapshots/Snapshot"
+      ],
+      "status": "verified",
+      "summary": "§2.1、§9.3 和 §14.2 漏掉全局回退、旧视图读新全局对象失败及只读观察分支。",
+      "type": "snapshot-visibility",
+      "updated_at": "2026-12-27T14:50:49.665121+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/05-compose-snapshot-state-consistency.md",
+      "close_note": "区分顶层和嵌套提交、同 ID 初始化与全局通知。源码确认先按读取位过滤，锁外分发后各 Composition 匹配；补上默认窗口帧广播的生命周期。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "created_at": "2026-12-27T14:44:09.083757+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "details": "Snapshot.kt:663–690、817–910、1622–1672、2326–2344；Recomposer.kt:504–523、1053–1069；Composition.kt:1062–1086。区分初始化写入和已修改集合。",
+      "id": "finding-22-5-apply-dispatch",
+      "log_path": "logs/audit/2026-12-27-20261227-143526-idle-audit-f3d79cf2-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.12.0/runtime-1.12.0-sources.jar",
+        "https://developer.android.com/reference/kotlin/androidx/compose/runtime/snapshots/MutableSnapshot"
+      ],
+      "status": "verified",
+      "summary": "§4、§6.2 与 §10 混用了嵌套提交和全局通知，并把按作用域匹配放到了 Recomposer 入队之前。",
+      "type": "notification-order",
+      "updated_at": "2026-12-27T14:50:49.740459+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/05-compose-snapshot-state-consistency.md",
+      "close_note": "按 Composer.cache 与 Composition.recordReadOf 区分读观察和重算；注明 snapshotFlow 只读、幂等、无副作用和可能跳过中间值。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "created_at": "2026-12-27T14:44:09.157902+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "details": "Composables.kt:23–37、Composer.kt:1045–1053、Composition.kt:1111–1142、SnapshotFlow.kt:501–537。",
+      "id": "finding-22-5-read-cache",
+      "log_path": "logs/audit/2026-12-27-20261227-143526-idle-audit-f3d79cf2-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.12.0/runtime-1.12.0-sources.jar",
+        "https://developer.android.com/develop/ui/compose/side-effects"
+      ],
+      "status": "verified",
+      "summary": "§7.3 和 §11 未区分组合读观察与 remember 缓存失效，遗漏 snapshotFlow 可重复执行的约束。",
+      "type": "observation-contract",
+      "updated_at": "2026-12-27T14:50:49.815189+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/05-compose-snapshot-state-consistency.md",
+      "close_note": "按工具开关 KDoc 和官方录制说明补上加载时机、性能风险、API 下限和两种跟踪的不同依赖条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "created_at": "2026-12-27T14:44:09.232512+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "details": "ComposeToolingFlags.kt:28–65 要求在加载初期设置。区分固定 BOM 的 runtime-tracing 1.12.0 与另外的重组跟踪入口。",
+      "id": "finding-22-5-trace-conditions",
+      "log_path": "logs/audit/2026-12-27-20261227-143526-idle-audit-f3d79cf2-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.08.00/compose-bom-2026.08.00.pom",
+        "https://developer.android.com/reference/kotlin/androidx/compose/runtime/tooling/ComposeToolingFlags",
+        "https://developer.android.com/develop/ui/compose/tooling/tracing"
+      ],
+      "status": "verified",
+      "summary": "§13.2 漏写详细跟踪的启用时机与性能风险，也未区分普通组合跟踪和新版重组跟踪。",
+      "type": "tooling-boundary",
+      "updated_at": "2026-12-27T14:50:49.887546+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/05-compose-snapshot-state-consistency.md",
+      "close_note": "按 android17-6.18-2026-06_r6 文档限定 EAS/CAS 选核、schedutil 选频，保留设备配置边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "created_at": "2026-12-27T14:44:09.309139+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261227-143526-idle-audit-f3d79cf2",
+      "details": "固定内核文档 sched-util-clamp.rst:15–18、164–174 区分 EAS/CAS 选核和 schedutil 调频。",
+      "id": "finding-22-5-uclamp-config",
+      "log_path": "logs/audit/2026-12-27-20261227-143526-idle-audit-f3d79cf2-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/scheduler/sched-util-clamp.rst"
+      ],
+      "status": "verified",
+      "summary": "§15 把 uclamp 对选核和频率的影响写成无条件结果。",
+      "type": "configuration-boundary",
+      "updated_at": "2026-12-27T14:50:49.960861+08:00"
     }
   ],
   "schema_version": 1
