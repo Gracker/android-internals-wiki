@@ -2,11 +2,12 @@
 title: 启动任务编排、延迟初始化与并发调度
 chapter: '21.2'
 section: '21.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-11-23'
 last_source_verified_at: '2026-11-23'
 last_idle_audit_at: '2026-11-23T18:40:11+08:00'
+last_rework_at: '2026-12-27T13:39:53+08:00'
 last_verified_against: AOSP android-17.0.0_r1, android17-6.18-2026-06_r6, Jetpack App Startup 1.2.0 sources and guide, alibaba/alpha 04fe7f2, kotlinx.coroutines 1.11.0 API, WorkManager 2.12.0 sources and releases
 confidence: medium-high
 sources:
@@ -44,6 +45,14 @@ sources:
   path: https://developer.android.com/reference/java/util/concurrent/ThreadPoolExecutor
 - type: aosp
   path: libcore/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/View.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/ViewRootImpl.java
+- type: aosp
+  path: frameworks/base/core/java/android/os/AsyncTask.java
+- type: aosp
+  path: kernel/common/Documentation/filesystems/proc.rst (android17-6.18-2026-06_r6, smaps)
 - type: aosp
   path: art/runtime/thread.cc (FixStackSize, CreateNativeThread)
 - type: aosp
@@ -207,7 +216,7 @@ Device(12 ms) → Config(10 ms) ┘
 
 当然，这只是理论模型，真机上的完成时间还要叠加这些因素：
 
-- 就绪任务先在 executor（负责排队并用工作线程执行任务的执行器）队列里排队；
+- 即使任务已就绪，提交给 executor（执行器）后也可能要排队。等多久，跟线程池有多少工作线程、按什么顺序取任务都有关；
 - CPU 核心、频率、热状态和其他进程竞争；
 - 多个任务争用磁盘、Binder（Android 的进程间调用机制）进程间调用、类加载锁或同一连接池；
 - Main 与负责部分 UI 渲染工作的 RenderThread 被后台初始化抢占；
@@ -223,7 +232,7 @@ Device(12 ms) → Config(10 ms) ┘
 需要区分三种概念：
 
 1. **业务阶段**：TTID 前、TTFD 前、延后。
-2. **executor（限制线程数与排队方式的执行器）排队优先级**：同一队列中先取哪个任务。
+2. **executor 排队优先级**：队列按优先级排序时，工作线程先取哪个任务。
 3. **Linux 线程 nice 值**：线程被内核调度时的 CPU 权重；数值越小，CPU 调度优先级越高。
 
 把三者压成一个 `priority` 整数，“让高优任务在后台队列靠前”和“调高线程 nice”就混成了同一个操作。所以框架 API 应该把三者分开建模。
@@ -463,7 +472,7 @@ Main 线程上禁止：
 
 - 等待 worker 的 `CountDownLatch`、`Future.get()` 或阻塞式 `await`；
 - 让 worker 依赖 Main 回调后完成，形成反向等待；
-- 在 rejection handler（线程池无法接收任务时调用的拒绝处理器）中执行原本要去后台的任务；
+- 在线程池的 rejection handler（拒绝处理器）里直接执行原本要交给后台的任务；
 - 用 SplashScreen 无限覆盖尚未结束的初始化。
 
 遇到必须在 Main 调用但可拆分的 API，我们只把很短的状态切换留在 Main，准备工作在 worker 完成后通过非阻塞状态机继续。
@@ -496,9 +505,9 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 #### 8.4 队列与拒绝策略
 
-[`ThreadPoolExecutor`](https://developer.android.com/reference/java/util/concurrent/ThreadPoolExecutor) 在核心线程都忙时先尝试入队。无界 `LinkedBlockingQueue` 会让线程数停在核心线程数，`maximumPoolSize` 不再发挥扩容作用，同时允许积压无限增长。
+有界队列满了，仍在运行的 [`ThreadPoolExecutor`](https://developer.android.com/reference/java/util/concurrent/ThreadPoolExecutor) 还会尝试增加工作线程。如果线程数也到了 `maximumPoolSize`，线程池就会因饱和而拒绝新任务。换成无界 `LinkedBlockingQueue`，任务可以一直积压，调大 `maximumPoolSize` 通常也不会多建线程。
 
-有界队列便于限制资源，但我们必须让拒绝策略符合启动语义。`CallerRunsPolicy` 会让提交任务的线程直接执行被拒任务；若调用者是 Main，后台重活就会回到 UI 线程。因此：
+看到任务被拒，我们还得查线程池是否已关闭。线程池已关闭时，`CallerRunsPolicy` 直接丢弃任务；尚未关闭时，它让提交线程执行被拒的任务。要是从 Main 提交，后台重活就回到了 UI 线程。选拒绝策略时，先看谁提交了任务、任务能否丢弃：
 
 - 关键任务被拒应记录并走明确降级或失败路径；
 - 延后任务可以丢弃、合并或稍后重试；
@@ -738,7 +747,9 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 
 #### 3.1 首帧提交的判定信号
 
-`setContentView()` 后调用 `view.post { ... }`，我们只看到 Runnable（可执行任务）进入了主线程消息队列；第一帧有没有提交，要另找信号。原因在主线程队列的排布。`Traversal` 是 View 系统执行测量、布局和绘制的一帧任务；同步屏障会暂时拦住普通同步消息，让显示相关的异步消息先运行。队列中已有的消息、屏障和 Traversal 调度，都会影响这个 Runnable 的执行位置。
+`setContentView()` 后调用 `view.post { ... }`，即使返回成功，传入的 `Runnable` 回调也可能还没进主线程消息队列。已经挂到窗口上的 View 会把回调交给 UI 线程的 `Handler`。还没挂上时，View 先暂存回调，等挂到窗口上再转交。
+
+那回调开始执行时，首帧就提交了吗？View 系统在 `Traversal` 中按需测量、布局和绘制。调度 Traversal 时，`ViewRootImpl` 会插入同步屏障，暂时挡住排在屏障后的普通同步消息，异步消息可以先通过。队列里已有的消息和屏障位置会影响回调何时执行。即使回调排在 Traversal 之后，我们也得另看帧提交信号。
 
 `ViewTreeObserver.registerFrameCommitCallback()` 从 API 29 开始提供，硬件渲染窗口可以用它观察当前渲染内容是否已提交到 swap chain——等待显示的一组图形缓冲区。下面的回调只负责打开调度门，让后续任务可以开始，初始化本身不在回调里执行：
 
@@ -1132,20 +1143,13 @@ Perfetto 用时间线确认主线程、CPU、I/O、Binder 与帧的关系。Andr
 
 #### 2.1 `execute()` 的三段决策
 
-`ThreadPoolExecutor` 是 JDK 提供的通用线程池执行器，基线里的 libcore 用的就是 OpenJDK 实现。核心线程数、最大线程数、任务队列和拒绝策略共同决定它何时建线程、何时排队。我们用下面的伪代码呈现 `execute()` 的决策顺序，省略了运行状态重检和并发控制细节。
+`ThreadPoolExecutor` 是 JDK 提供的通用线程池执行器，Android 17 的 libcore 采用 OpenJDK 实现。[`execute()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java#1302) 有两处调用 `reject(command)`，其中一处就在任务成功入队之后：
 
-```text
-if workerCount < corePoolSize:
-    tryAddCoreWorker(task)
-else if workQueue.offer(task):
-    recheckPoolState()
-else if workerCount < maximumPoolSize:
-    tryAddNonCoreWorker(task)
-else:
-    reject(task)
-```
+1. 工作线程数少于 `corePoolSize` 时，先调用 `addWorker(command, true)` 尝试新建线程来执行任务。成功就返回；如果返回 `false`，就重新读取线程池状态，继续往下走。
+2. 线程池仍在运行时，调用 `workQueue.offer()` 尝试入队。入队成功后再查一次状态：如果线程池已关闭，而且成功从队列中移除了这个任务，就调用拒绝处理器。否则，若工作线程数为零，就尝试补一个线程来取任务。
+3. 如果因线程池关闭而跳过入队，或 `workQueue.offer()` 返回 `false`，`execute()` 就调用 `addWorker(command, false)`。这次尝试创建线程时，既要检查线程池状态，也要看线程数是否已达 `maximumPoolSize`。如果 `addWorker` 返回 `false`，就调用拒绝处理器。
 
-这段顺序解释了一个常见现象：核心线程都忙时，执行器先调 `workQueue.offer()`，入队失败才尝试创建非核心线程。用不限容量的 `LinkedBlockingQueue` 时，执行器几乎不会因为积压走到 `maximumPoolSize`，调大 `maximumPoolSize` 往往就没有效果。
+用无界 `LinkedBlockingQueue` 时，任务积压通常不会让入队失败，执行器也就很少走到第 3 步。这时调大 `maximumPoolSize` 往往没有效果。
 
 <!-- gracker-diagram: a223-23-executor-admission -->
 ![ThreadPoolExecutor 先入队，队列拒收后才尝试扩到最大数](../../assets/diagrams/ch21/a223-23-executor-admission.png)
@@ -1290,7 +1294,9 @@ ART（Android Runtime）在创建 Java 线程时不采用“每线程固定 1 MB
 3. 加入栈溢出保护区与运行时保留区；
 4. 满足 `PTHREAD_STACK_MIN`，并向系统页大小取整。
 
-所以，`new Thread(..., stackSize)` 的参数推不出线程最终的栈映射大小。我们要把栈地址空间的保留量、已提交页和 RSS（当前常驻物理内存）分开看：虚拟地址区间再大，也未必有同样大小的物理内存常驻下来。
+所以，单看 `new Thread(..., stackSize)` 的参数，推不出线程最终的栈映射大小。我们要分清栈预留的虚拟地址空间、已提交的页和 RSS（Resident Set Size，常驻内存大小）。
+
+排查时，如果能读取目标进程的 `/proc/<pid>/smaps`，可以对照同一段栈映射的 `Size` 和 `Rss`。前者是映射大小，后者是其中驻留在物理内存里的部分。扫描页表有开销，分次读取期间映射也可能变化，别把各次读到的数据当成同一时刻的快照。
 
 
 也别想通过 PLT hook（拦截动态链接函数调用）统一改写 `pthread_attr_setstacksize()`。Java、JNI、解释器和 sanitizer（内存、线程等错误检测插桩）构建的栈需求各不相同，过小的栈会把偶发深调用变成难复现的崩溃。线程数量过多时，先减少无所有者线程、重复线程池和空闲 worker，再评估少数明确的 native 线程要不要调整。
@@ -1410,7 +1416,7 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 - 任务异常类型，以及 executor shutdown 后的提交；
 - 启动窗口内 worker 的 Running、Runnable、Sleeping（等待定时器或事件）和 blocked 分布。
 
-固定的“线程数大于 200”或“队列超过 80%”跨应用复用不了。阈值应来自进程基线、设备档位、任务 SLO（Service Level Objective，可接受的延迟或成功率目标）和队列语义；一次版本变化若同时推高线程数、RSS（Resident Set Size，当前常驻物理内存）、Runnable 时间与 TTID 尾延迟，才算形成较强的回归依据。
+固定的“线程数大于 200”或“队列超过 80%”跨应用复用不了。阈值应来自进程基线、设备档位、任务 SLO（Service Level Objective，可接受的延迟或成功率目标）和队列语义；一次版本变化若同时推高线程数、进程 RSS、Runnable 时间与 TTID 尾延迟，才算形成较强的回归依据。
 
 ### 9. 用 Perfetto 区分排队和 CPU 竞争
 
@@ -1432,7 +1438,9 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 
 #### 10.1 `AsyncTask` 的遗留迁移
 
-`AsyncTask` 自 API 30 起废弃。源码中的默认 executor 仍是 `SERIAL_EXECUTOR`；显式 `THREAD_POOL_EXECUTOR` 使用 `corePoolSize = 1`、`maximumPoolSize = 20`、`SynchronousQueue`，拒绝后再交给 5 线程、无界队列的 backup executor（兜底执行器）。`doInBackground()` 入口还会把当前线程设成 `THREAD_PRIORITY_BACKGROUND`。
+`AsyncTask` 自 API 30 起废弃。Android 17 源码中的默认执行器仍是 `SERIAL_EXECUTOR`，它把任务逐个交给 `THREAD_POOL_EXECUTOR`。显式选择 `THREAD_POOL_EXECUTOR` 则可以并行执行。调用 `doInBackground()` 前，`AsyncTask` 会把当前线程设成 `THREAD_PRIORITY_BACKGROUND`。
+
+`THREAD_POOL_EXECUTOR` 使用 `corePoolSize = 1`、`maximumPoolSize = 20` 和 `SynchronousQueue`。线程池拒绝任务时，拒绝处理器会把任务转交给备用执行器 `sBackupExecutor`。这个备用池在第一次拒绝时才创建，使用无界队列，最多有 5 个工作线程，空闲线程可以超时退出。
 
 这些数字属于 framework 遗留实现，别当成应用线程池的模板。维护旧代码时我们应确认 `execute()` 与 `executeOnExecutor()` 的顺序差异，随后迁到有生命周期和取消语义的协程，或任务契约明确的 executor 上。
 
@@ -1516,3 +1524,6 @@ WorkManager 面向应用离开可见状态后仍需执行、需要约束或重�
 - [Kotlin withTimeout：协作取消、超时异常与资源归还](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-timeout.html)
 - [WorkManager 2.12.0 固定源码包](https://dl.google.com/dl/android/maven2/androidx/work/work-runtime/2.12.0/work-runtime-2.12.0-sources.jar)
 - [Android 17 kernel `memory.c`：匿名页、写时复制与文件缺页](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/memory.c)
+- [AOSP Android 17 `View.post()`：按窗口挂接状态分流](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/View.java#21721)
+- [AOSP Android 17 `ViewRootImpl.scheduleTraversals()`：同步屏障与遍历调度](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java#3307)
+- [Android 17 内核文档：`smaps` 中的映射大小与常驻内存](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst#446)
