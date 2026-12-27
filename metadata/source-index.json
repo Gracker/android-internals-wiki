@@ -8087,17 +8087,41 @@
       "summary": "1948 年，软件的时代开始了。从机器码起步，我们开始把虚拟指令加载进计算机的内存来编程，而不再像之前几十年那样使用物理的打孔卡和开关。然后我们造出了第一批高级语言。在接下来的几十年里，它们的复杂度不断提升：从 COBOL，到 Prolog，到 Python、Haskell、Java，以及其间的每一个语言家族。现在，我们写提示词，模型用它生成源码。 如果我们按语言画出程序...",
       "chapter": "ch04",
       "processed_at": "2026-12-28T06:20:26.698608+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
+      "status": "quarantined",
       "score": 19,
       "target_path": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
-      "route_confidence": 16,
+      "route_confidence": 0,
       "route_terms": [
         "java",
         "are",
         "the",
         "software"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 16,
+      "quarantined_at": "2026-12-28T07:17:23+08:00",
+      "quarantined_run_id": "20261228-071527-c21914ef",
+      "run_id": "20261228-071527-c21914ef",
+      "quarantine_reason": "译文讨论 AI 编程如何影响软件开发周期，没有提供 Android 渲染线程分工、硬件层缓存或版本变化的证据。",
+      "routing_finding": {
+        "id": "finding-05facce24923",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "《我们正在进入软件奇点》误分到 2.4「MainThread、RenderThread 与 Hardware Layer」",
+        "details": "译文第 5 行只在列举编程语言时提到 Java，英文文件名中的 software 泛指软件。章节第 312–325 行讲 Java 调用如何进入 HWUI，第 915–920 行讲 Software Layer 的 Bitmap 缓存。其余匹配词 are 和 the 也不能说明两者讨论的是同一问题。",
+        "chapter": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/2026-12-27-tech-borischerny-software-singularity/We are entering the software singularity-中文翻译.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261228-071527-c21914ef",
+        "created_at": "2026-12-28T07:17:23+08:00"
+      }
     },
     {
       "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-27-vLLM工具会话兼容-研究材料/05-写作质检.md",
