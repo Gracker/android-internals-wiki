@@ -2,7 +2,7 @@
 title: GPU 调试与 AGI 单帧分析
 chapter: '15.11'
 section: '15.11'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 11 (API 30) - Android 17 (API 37)（AGI 要求 Android 11+ 受支持设备；APA 在 Android 12+ 体验最佳；Sokatoa 要求 Android 13+）
 tags:
   - gpu
@@ -27,6 +27,12 @@ sources:
   path: https://developer.android.com/agi/start
 - type: official
   path: https://developer.android.com/agi/frame-trace/frame-profiler
+- type: official
+  path: https://developer.android.com/agi/frame-trace/renderpasses
+- type: official
+  path: https://developer.android.com/ndk/guides/abis
+- type: official
+  path: https://developer.android.com/ndk/guides/graphics/validation-layer
 - type: official
   path: https://perfetto.dev/docs/data-sources/gpu
 - type: official
@@ -65,19 +71,28 @@ sources:
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-fence.c
 - type: aosp
   path: frameworks/native/vulkan/libvulkan/layers_extensions.cpp @ android-17.0.0_r1
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/GraphicsEnvironment.java
+- type: aosp
+  path: https://android.googlesource.com/platform/external/vulkan-headers/+/refs/tags/android-17.0.0_r1/include/vulkan/vulkan_core.h
 - type: upstream
   path: https://github.com/google/agi/tree/v3.3.3
+- type: upstream
+  path: https://github.com/google/agi/blob/5f97b4fd99a9459320b782203ce2de5351a1e661/gapir/replay_service/service.proto
+- type: upstream
+  path: https://github.com/google/agi/blob/5f97b4fd99a9459320b782203ce2de5351a1e661/gapis/replay/builder/builder.go
 - type: official
   path: https://developer.android.com/agi/troubleshooting
 - type: local
   path: src/part2-performance/ch13-rendering-pipelines/01-android-view-pipeline-analysis.md
 - type: local
   path: src/part2-performance/ch13-rendering-pipelines/05-vulkan-hwui-multi-queue.md
-last_verified: '2026-11-23'
-last_source_verified_at: '2026-11-23'
+last_verified: '2026-12-27'
+last_source_verified_at: '2026-12-27'
+last_rework_at: '2026-12-27T17:39:01+08:00'
 last_idle_audit_at: '2026-11-23T22:39:52+08:00'
-last_verified_against: AOSP android-17.0.0_r1 GPU counter config and Vulkan loader; AGI v3.3.3 DEVDOC at 5f97b4fd99a9459320b782203ce2de5351a1e661; APA experimental canary Frame Profiler and compatibility/release notes; Sokatoa v1.2.0 README, release notes and capture modes at ad9539c46785d2d4e955eac9540eb90e2db8ed29; source spot checks 2026-11-23
-verification_scope_note: 2026-11-23 通读正文并抽查上述来源、AGI quickstart、Perfetto FrameTimeline 与 profileable 文档；其他实现细节保留 2026-10-25 的核验基线，未执行真机捕获、重放或全量厂商工具验证。
+last_verified_against: 2026-12-27 spot checks of AOSP android-17.0.0_r1 Vulkan headers and GraphicsEnvironment, AGI v3.3.3 layer setup and replay payload, AGI and NDK guides; 2026-11-23 spot checks of AOSP android-17.0.0_r1 GPU counter config and Vulkan loader; AGI v3.3.3 DEVDOC at 5f97b4fd99a9459320b782203ce2de5351a1e661; APA experimental canary Frame Profiler and compatibility/release notes; Sokatoa v1.2.0 README, release notes and capture modes at ad9539c46785d2d4e955eac9540eb90e2db8ed29
+verification_scope_note: 2026-12-27 对照 android-17.0.0_r1、AGI v3.3.3 源码和 Android Developers 文档核对 attachment、ABI、validation layer 与 replay payload。2026-11-23 通读正文并抽查 AGI quickstart、Perfetto FrameTimeline 与 profileable 等来源；其他实现细节保留 2026-10-25 的核验基线，未执行真机捕获、重放或全量厂商工具验证。
 related_chapters:
 - '2.7'
 - '14.2'
@@ -132,7 +147,7 @@ consolidated_from:
 | 多帧捕获 | 间歇性 pipeline/state 变化、连续帧资源与 shader 差异 | Sokatoa | 面向 Vulkan，要求 Android 13+；v1.2.0 的 layer 注入支持 debuggable APK、`adb shell` 启动的命令行进程或 root 设备 |
 | 微架构分析 | ALU、纹理、tile、cache、带宽、occupancy 受限在哪里 | Arm Streamline、Snapdragon Profiler、厂商工具 | 结论只能绑定对应 GPU 架构与 counter 文档 |
 
-表里这些词后文会反复出现，我们先把含义说清。在 GPU 侧，render stage（渲染执行阶段）是 GPU 工作的一个执行阶段。render pass 定义一组 attachment（渲染输入/输出图像）及其处理过程。pipeline（各渲染阶段的配置）把着色器与固定功能状态组合成一套渲染配置。shader 就是跑在 GPU 上的程序。再往微架构走一层，ALU 是算术逻辑单元，tile 是分块渲染中的小块区域，occupancy 表示执行资源被并行工作占用的程度——具体怎么算，仍由厂商定义。
+看 GPU 时间线时，render stage（渲染执行阶段）对应一段 GPU 工作。看 Vulkan 命令时，render pass 描述一组 attachment（用作渲染输入或输出的图像，如颜色或深度图像）及其处理方式。pipeline（各渲染阶段的配置）把着色器与固定功能状态组合成一套渲染配置。shader 就是跑在 GPU 上的程序。再往微架构走一层，ALU 是算术逻辑单元，tile 是分块渲染中的小块区域，occupancy 表示执行资源被并行工作占用的程度——具体怎么算，仍由厂商定义。
 
 我们通常先用系统 Trace 找到异常时间窗，再做单变量实验缩小资源类型，最后用帧捕获或厂商 counter 解释原因。要是跳过系统时间线直接抓一帧，既可能抓到正常帧，也可能把 SurfaceFlinger 或 BufferQueue 的等待误判成应用的 shader 开销。
 
@@ -268,7 +283,9 @@ AGI 有两种主要模式：
 | System Profiler | CPU/GPU/内存/电池、GPU counter、系统时间线 | 找到长时间运行中的异常窗口 |
 | Frame Profiler | Vulkan API call、framebuffer、mesh draw、内存、pipeline、state、shader、texture | 检查单帧命令与资源 |
 
-AGI quickstart 要求目标应用设置 `android:debuggable="true"`。原生 Vulkan 应用还要启用 validation layer（检查 Vulkan API 使用是否合法的验证层），先修完已有的 validation error 再采集 profile。AGI 会管理自身的捕获流程；如果我们手工配置全局 Vulkan layer，就要严格按当前 AGI 文档给出的包名、ABI（Application Binary Interface，应用二进制接口）和清理命令来，避免把验证层与捕获层写进同一项配置。
+AGI quickstart 要求目标应用设置 `android:debuggable="true"`。原生 Vulkan 应用还要启用 validation layer（检查 Vulkan API 用法的验证层），先修复它报告的问题，确认没有警告或错误后再采集。使用 beta GPU 驱动时，还要按 quickstart 的要求配置应用清单。
+
+AGI 会自行配置捕获层 GraphicsSpy。如果让 AGI 一并加载验证层，它会把两个层名写入同一个设置项。手工配置时，我们要按 AGI 文档核对包名，选择与目标进程 ABI（Application Binary Interface，应用二进制接口）匹配的 layer APK，用完后按文档清理设置。
 
 #### OpenGL ES（GLES） on ANGLE
 
@@ -299,7 +316,7 @@ Android 15+ 提供按包测试 ANGLE 的入口。Android 17 又允许 game 在 A
 
 Android 捕获通常要求 debuggable 应用、ADB 连接和受支持的 Vulkan driver，具体 API 与 extension（图形 API 扩展）能力以所用 RenderDoc 版本为准。Arm Performance Studio 提供 RenderDoc for Arm GPUs，补充部分 Arm/Android 特性、设备兼容处理、Vulkan ray tracing 与 ray query 调试；这些能力来自 Arm 的发行版，upstream RenderDoc（主项目版本）的每个版本未必都有。
 
-要判断性能开销来自哪里，我们可以先用 AGI 或厂商 profiler 找到慢 render pass，再用 RenderDoc 检查该 pass 的 attachment（render pass 绑定的颜色或深度图像）、pipeline、descriptor、texture 和 shader。要调查画面错误，就从错误帧逐个 event 检查 framebuffer 的变化。
+要判断性能开销来自哪里，我们可以先用 AGI 或厂商 profiler 找到慢 render pass，再用 RenderDoc 检查该 pass 的 attachment、pipeline、descriptor、texture 和 shader。要调查画面错误，就从错误帧逐个 event 检查 framebuffer 的变化。
 
 ### Sokatoa：Vulkan 多帧视角
 
@@ -484,7 +501,7 @@ flowchart LR
   Gapir -->|"framebuffer、计数与查询结果"| GAPIS
 ```
 
-图中 GraphicsSpy 与 `libgapii.so` 都加载在目标 App 进程内，GAPIC 和 GAPIS 位于开发机，GAPIR 在 Android 设备上执行重放。主机负责解析并生成 replay payload（重放指令及其资源引用），重放本身由目标设备的驱动执行。
+图中 GraphicsSpy 与 `libgapii.so` 都加载在目标 App 进程内。GAPIC 和 GAPIS 运行在开发机上。GAPIS 解析捕获文件，生成 replay payload（重放数据包），其中包含待执行的操作码序列、常量和资源引用。Android 设备上的 GAPIR 执行这些指令，调用设备驱动完成重放。
 
 
 ### GraphicsSpy 怎样进入目标进程
@@ -493,7 +510,7 @@ flowchart LR
 
 #### Android 的 global settings（Settings Provider 保存的全局配置项）注入路径
 
-桌面 Vulkan loader（负责发现、加载并连接 layer 与驱动）常通过环境变量 `VK_LAYER_PATH` 搜索 layer；Android 走的是另一条路。AGI `gapii/client/adb.go` 先安装与目标 ABI（应用二进制接口，这里对应进程的 CPU 架构）匹配的 gapid APK，再由 `core/os/android/layers.go` 写入四个 global settings：
+桌面 Vulkan loader（负责发现、加载并连接 layer 与驱动）常通过环境变量 `VK_LAYER_PATH` 搜索 layer。Android 在查找 layer APK 里的原生库时，会用目标进程的 CPU 指令集匹配 APK 提供的 ABI。AGI 的 `gapii/client/adb.go` 先确保设备上装有对应 ABI 的 gapid APK，再由 `core/os/android/layers.go` 写入四个 global settings：
 
 ```shell
 adb shell settings put global enable_gpu_debug_layers 1
@@ -580,7 +597,7 @@ AGI 开发文档把 Vulkan Frame Profile 的主要步骤写得很具体，我们
 
 #### 多线程捕获与 race 复现
 
-`.gfxtrace` 里可以有多线程的 API 调用，ProtoPack object group（带父子关系的消息组）也可能交错。捕获器会记录调用和内存快照，但未显式同步的 race 未必都能稳定复现。所以我们抓帧前，先让 Vulkan 应用过一遍 validation layer（验证层），资源生命周期、host memory（CPU 可访问内存）修改和 queue 同步都要符合 API 约束。
+`.gfxtrace` 里可以有多线程的 API 调用，ProtoPack object group（带父子关系的消息组）也可能交错。捕获器会记录调用和内存快照，但未显式同步的 race 未必都能稳定复现。抓帧前，我们先看 validation layer 在 logcat 里报告了哪些问题，再核对资源生命周期、host memory（CPU 可访问内存）的修改和 queue 同步是否符合 API 约束。
 
 ### `.gfxtrace` 的格式与内容
 
@@ -648,7 +665,7 @@ GAPIR 是面向图形 replay 的栈式虚拟机，操作数主要从栈中取得
 
 图：API 状态可在主机演算，framebuffer 像素等结果需要设备图形执行。 mutate 不模拟所有 GPU 像素效果；replay 的结果仍依赖目标设备与 driver。
 
-资源也不会一次性全塞进 replay payload（待执行的操作码序列）：GAPIR 按需向 GAPIS 请求 resource，并在设备端维护 cache。这样我们重复 replay 时，同一纹理和 buffer 经 adb 传输的次数更少；不过内存是否够用仍要看重放设备的预算：最终重建的图形资源、GPU allocation 和缓存都要在预算之内。
+replay payload 里的资源清单只列出每份资源的 ID 和字节数。GAPIR 按需向 GAPIS 请求资源数据，并在设备端缓存。我们再次重放同一帧时，命中缓存的纹理和 buffer 就不用再经 adb 传输。不过，重建的图形资源、GPU allocation 和缓存仍要算进重放设备的内存预算。
 
 <!-- gracker-diagram: ch15-11-19-replay-resource-budget -->
 ![按需传输与设备资源预算](../../assets/diagrams/ch15/ch15-11-19-replay-resource-budget.png)
@@ -679,7 +696,7 @@ AGI 官方 Frame Profile 入口区分：
 我们分析时可按以下顺序缩小范围：
 
 1. 在 Commands 与 frame timeline（帧内命令时间线）找到耗时 render pass 或 draw。
-2. 检查 render target 尺寸和 attachment 数量；attachment 是 render pass 绑定的颜色或深度图像。再看 load/store/resolve 如何处理 attachment 的进入、保留与多重采样解析。
+2. 在 Commands 里选中一个 draw，到 Framebuffer 里看它绑定了哪些 attachment。核对 render target 的尺寸和 attachment 数量，再看 load/store/resolve 如何处理初始内容、保存结果和解析多重采样图像。
 3. 查看 pipeline、blend、depth/stencil（深度与模板测试）、vertex input（顶点数据布局）与 descriptor；其中 depth/stencil 管深度与模板测试，vertex input 决定顶点数据布局，descriptor 是 shader 的资源绑定表。
 4. 核对 shader、纹理尺寸、采样方式和资源生命周期。
 5. 结合目标 GPU 的 counter 判断瓶颈更接近算术、纹理、带宽或几何阶段。
