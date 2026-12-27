@@ -58,9 +58,9 @@ consolidated_from:
 
 排查卡顿时，我们手里常有两条数据。FrameTimeline 判断某个 SurfaceFrame 或 DisplayFrame 是否按预测时间完成：SurfaceFrame 是某个 layer 提交的一帧，DisplayFrame 是 SurfaceFlinger 把一个或多个 SurfaceFrame 合成后送去显示的一帧。FrameTracer 则记录 buffer 从 Producer（生成并提交 buffer 的一方）持有，经过提交、可供读取，到 latch（SurfaceFlinger 选中该 buffer 用于合成）和 present（显示系统给出呈现反馈）的各个时间点。
 
-> 源码基线：AOSP `android-17.0.0_r1`，内核 `android17-6.18-2026-06_r6`（Android 17 / API 37）。FrameTracer 事件在 `frameworks/native` 的 SurfaceFlinger 里解读；追查 DMA-BUF（跨驱动共享的 buffer）、`sync_file`（把 fence 暴露为文件描述符的内核接口） 或 `dma-fence`（同步栅栏） 时以该内核版本为准。文中的 SQL 以 native Perfetto v57.2 `trace_processor_shell` 为主，并与 v58.2 对照；平台 producer、proto 与主机 importer 的版本分别固定。
+> 源码基线：AOSP `android-17.0.0_r1`，内核 `android17-6.18-2026-06_r6`（Android 17 / API 37）。FrameTracer 事件在 `frameworks/native` 的 SurfaceFlinger 里解读；追查 DMA-BUF（跨驱动共享的 buffer）、`sync_file`（把 fence 暴露为文件描述符的内核接口）或 `dma-fence`（同步栅栏）时以该内核版本为准。文中的 SQL 以 native Perfetto v57.2 `trace_processor_shell` 为主，并与 v58.2 对照；平台 producer、proto 与主机 importer 的版本分别固定。
 
-两套数据经常出现在同一条 trace 中，ID 和时间含义却各不相同，中间还隔着三种 fence：acquire fence（限制 Consumer 读取时机的同步栅栏） 约束 Consumer（读取 buffer 的一方） 何时可以读取 buffer，present fence 标记显示设备何时完成该帧的 present，release fence 通知 Producer 何时可以安全复用旧 buffer。所以一旦混用 `frame_number`、FrameTimeline token 和这三种 fence，语法正确的查询也会得出错误归因。
+两套数据经常出现在同一条 trace 中，ID 和时间含义却各不相同，中间还隔着三种 fence：acquire fence（限制 Consumer 读取时机的同步栅栏）约束 Consumer（读取 buffer 的一方）何时可以读取 buffer，present fence 标记显示设备何时完成该帧的 present，release fence 通知 Producer 何时可以安全复用旧 buffer。所以一旦混用 `frame_number`、FrameTimeline token 和这三种 fence，语法正确的查询也会得出错误归因。
 
 顺着这条线，本文先讲 FrameTracer 在系统侧怎样记录图形帧事件，再讲 FrameTimeline 怎样用 token 把应用预期、实际提交和显示结果关联起来；Expected 与 Actual timeline 的差值，要结合 layer 和线程上下文才能解释卡顿责任。
 
@@ -86,11 +86,11 @@ SurfaceFlinger（下文简称 SF）注册了两条独立的 Perfetto 数据源�
 <!-- gracker-diagram: ch14-13-01-two-source-identities -->
 ![两套数据源用不同对象和ID回答不同问题](../../assets/diagrams/ch14/ch14-13-01-two-source-identities.png)
 
-图：FrameTimeline按进程/token关联预测与实际，FrameTracer按buffer/layer事件补充阶段。 两套帧号没有直接等值关系；wire缺layer/display身份且位宽有限，需对象与时间证据。
+图：FrameTimeline按进程/token关联预测与实际，FrameTracer按buffer/layer事件补充阶段。 两套帧号没有直接等值关系；wire缺layer/display身份且位宽有限，需对象与时间依据。
 
 ### Android 17 的六个实际发射事件
 
-`graphics_frame_event.proto` 是这类 trace 数据的 Protocol Buffers（protobuf） 结构定义，一共列出 14 个枚举值（含 `UNSPECIFIED`）。枚举只表示协议允许写入哪些值，AOSP 实际并不见得会发出每一种事件。我们拿 `android-17.0.0_r1` 的 `Layer.cpp`、`FrameTracer.cpp`、`SurfaceFlinger.cpp` 和 `HWComposer.cpp` 逐一核对过，AOSP SurfaceFlinger 真正会写的只有以下六类 emit（写入 trace） 调用：
+`graphics_frame_event.proto` 是这类 trace 数据的 Protocol Buffers（protobuf）结构定义，一共列出 14 个枚举值（含 `UNSPECIFIED`）。枚举只表示协议允许写入哪些值，AOSP 实际并不见得会发出每一种事件。我们拿 `android-17.0.0_r1` 的 `Layer.cpp`、`FrameTracer.cpp`、`SurfaceFlinger.cpp` 和 `HWComposer.cpp` 逐一核对过，AOSP SurfaceFlinger 真正会写的只有以下六类 emit（写入 trace）调用：
 
 | 事件与发射位置 | 时间含义 | 判读限制 |
 |---|---|---|
@@ -108,7 +108,7 @@ SurfaceFlinger（下文简称 SF）注册了两条独立的 Perfetto 数据源�
 <!-- gracker-diagram: ed14-13-six-emits-read-dependencies-and-release-branch -->
 ![latch、实际读取与显示反馈之间保留 fence 依赖](../../assets/diagrams/ch14/ed14-13-six-emits-read-dependencies-and-release-branch.png)
 
-图：固定17常规路径示意，实际六emit为DEQUEUE/QUEUE/ACQUIRE_FENCE/LATCH/FALLBACK_COMPOSITION/PRESENT_FENCE。前两者仅在transaction带正dequeueTime块内发射；QUEUE不是GPU完成。SF可先latch尚未signal的buffer，实际读取仍须满足原acquire fence：DEVICE由HWC处理，CLIENT由RenderEngine遵守后把target及完成fence交HWC。FALLBACK只记进入CLIENT安排时间，不是GPU完成；同display可混合DEVICE与CLIENT。present反馈按display/frame，不是光学响应或旧buffer释放。release按旧buffer身份及读依赖返回，可伴drop/替换；句柄可未signal，消息与访问完成分开。release真实存在但非该AOSP六emit，不经当前帧present作为固定先决条件。
+图：常规路径示意，实际六emit为DEQUEUE/QUEUE/ACQUIRE_FENCE/LATCH/FALLBACK_COMPOSITION/PRESENT_FENCE。前两者仅在transaction带正dequeueTime块内发射；QUEUE不是GPU完成。SF可先latch尚未signal的buffer，实际读取仍须满足原acquire fence：DEVICE由HWC处理，CLIENT由RenderEngine遵守后把target及完成fence交HWC。FALLBACK只记进入CLIENT安排时间，不是GPU完成；同display可混合DEVICE与CLIENT。present反馈按display/frame，不是光学响应或旧buffer释放。release按旧buffer身份及读依赖返回，可伴drop/替换；句柄可未signal，消息与访问完成分开。release真实存在但非该AOSP六emit，不经当前帧present作为固定先决条件。
 
 
 图中的 `PRESENT_FENCE` 是 Android 显示栈的 present 参考时间，要判断面板像素是否完成光学响应，或者旧 buffer 何时可安全复用，还得分别去看光学测量和每个 layer 的 release fence。AOSP 虽然在 proto 中保留 `RELEASE_FENCE = 9`，FrameTracer 没有对应 emit 调用。
@@ -128,8 +128,8 @@ SurfaceFlinger（下文简称 SF）注册了两条独立的 Perfetto 数据源�
 
 这套实现会影响以下三种判断：
 
-1. 即使补写发生得晚，TracePacket（trace 文件中的 protobuf 记录单元）的 timestamp 仍使用原 fence signal time；Trace Processor 按时间排序后，事件会出现在原来的 signal 位置；
-2. trace 结束前没有后续同 layer/buffer 的有效检查时，尾部 pending fence 可能没有机会补写；invalid fence 的 `traceFence()` 不进入这一检查分支；
+1. 即使补写发生得晚，TracePacket（trace 文件中的 protobuf 记录单元）的 timestamp 仍使用原 fence signal time。Trace Processor 按时间排序后，事件会出现在原来的 signal 位置；
+2. trace 结束前没有后续同 layer/buffer 的有效检查时，尾部 pending fence 可能没有机会补写。invalid fence 的 `traceFence()` 不进入这一检查分支；
 3. 重检查时，已signal fence只有 `now - signalTime < 60 s` 才补写，随后从pending列表移除；仍pending的fence会继续保留。这是已signal事件的年龄过滤，不是等待60秒就强制让fence超时或signal。
 
 因此，看到某一帧缺少 `AcquireFenceSignaled` 或 `PresentFenceSignaled`，我们要结合 trace 尾部、buffer 是否继续复用、fence 有效性和数据源采集区间下判断。结论写成“这条 fence 在本段 trace 中没有留下 signal 事件”就够了；“fence 从未 signal”已经超出了这份 trace 能支撑的范围。
@@ -141,7 +141,7 @@ SurfaceFlinger（下文简称 SF）注册了两条独立的 Perfetto 数据源�
 
 ### Perfetto v57.2 怎样导入 Graphics Frame Event
 
-Perfetto 的 `GraphicsFrameEventParser` 会把一条 proto 事件导入成两种东西：raw event（单个原始事件）和 phase slice（由起止事件配对生成的阶段区间）。在 Perfetto v57.2 中，SQL 查询入口是 `gpu_track` 和 `frame_slice`，筛选条件为 `gpu_track.scope = 'graphics_frame_event'`。它的 `graphics_frame_event_parser_errors` 计数在特定的 default 分支也会增长，例如 PRESENT_FENCE / FALLBACK_COMPOSITION 仍被导入为 raw event。所以看到非零计数，要结合具体输入、raw/phase 完整性与源码来解读，trace 损坏只是可能性之一。
+Perfetto 的 `GraphicsFrameEventParser` 会把一条 proto 事件导入成两种东西：raw event（单个原始事件）和 phase slice（由起止事件配对生成的阶段区间）。在 Perfetto v57.2 中，SQL 查询入口是 `gpu_track` 和 `frame_slice`，筛选条件为 `gpu_track.scope = 'graphics_frame_event'`。它的 `graphics_frame_event_parser_errors` 计数在特定的 default 分支也会增长，例如 PRESENT_FENCE / FALLBACK_COMPOSITION 仍被导入为 raw event。所以看到非零计数时，我们要结合具体输入、raw/phase 完整性与源码来解读，trace 损坏只是可能性之一。
 
 | track name | slice 内容 | `dur` 的含义 |
 | --- | --- | --- |
@@ -151,7 +151,7 @@ Perfetto 的 `GraphicsFrameEventParser` 会把一条 proto 事件导入成两种
 | `SF_<bufferId> <layer>` | 按同buffer/layer事件配对的phase；缺事件时可能开放或缺失 | `LATCH → PRESENT_FENCE signal` |
 | `Display_<layer>` | 连续 present 之间的 phase slice | 当前 present → 同 layer 下一次 present |
 
-`APP_` phase 表示 Producer 持有 buffer 的时间，里面可能装着 CPU 准备、GPU 提交、主动 pacing（按目标帧率控制提交节奏）、锁等待或其他 Producer 行为，把它统一读成“App 绘制耗时”，会盖住这些差别。`GPU_` phase 表示从提交到 producer fence signal 的间隔；对 HWUI，它常能反映等待 GPU 完成的时间；对 Camera、Video 和其他硬件 Producer，我们要按对应设备的完成信号解释。
+`APP_` phase 表示 Producer 持有 buffer 的时间，里面可能装着 CPU 准备、GPU 提交、主动 pacing（按目标帧率控制提交节奏）、锁等待或其他 Producer 行为，把它统一读成“App 绘制耗时”，会盖住这些差别。`GPU_` phase 表示从提交到 producer fence signal 的间隔。对 HWUI，它常能反映等待 GPU 完成的时间；对 Camera、Video 和其他硬件 Producer，我们要按对应设备的完成信号解释。
 
 `SF_` phase 把 latch 到 display present feedback 合成一个区间，覆盖 SF 调度、CLIENT/DEVICE composition 和显示后段，想单独量出 HWC 或 RenderEngine 的执行时间，得去别的数据里找。`Display_` phase 表示相邻 present 的 cadence（重复出现的帧节奏），不含 buffer 从 present 到 release 的生命周期；末尾的 `Display_` slice 没有下一次 present 与它配对时，`dur` 为 `-1`，表示区间尚未闭合。
 
@@ -162,7 +162,7 @@ Perfetto 的 `GraphicsFrameEventParser` 会把一条 proto 事件导入成两种
 
 还有一个具体的 parser 分支：处理 `QUEUE` 时，若同一 buffer/layer 仍有已识别的 `DequeueInfo`，且保存的 `last_acquire_ts` 晚于该 DEQUEUE 时间，importer 会结束 APP 阶段并跳过新建 GPU 阶段。这条行为只绑定上面那组状态，把它推广成“任何先 signal 的 fence 都不建 GPU”就超出了适用范围。
 
-数据质量也要一并看。缺 QUEUE、重复 DEQUEUE 或缺尾部事件，还可能产生未闭合或占位的 phase；raw event 参数也可能来自该 key 先前保存的时间。要把它们当精确阶段值用，先核验它确实来自同一次提交。
+数据质量也要一并看。缺 QUEUE、重复 DEQUEUE 或缺尾部事件，还可能产生未闭合或占位的 phase；raw event 参数也可能来自该 key 先前保存的时间。要把它们当精确阶段值用，我们先核验它来自同一次提交。
 
 <!-- gracker-diagram: ch14-13-06-parser-state-quality -->
 ![GPU省略与异常phase由具体parser状态决定](../../assets/diagrams/ch14/ch14-13-06-parser-state-quality.png)
@@ -206,12 +206,12 @@ WHERE gt.scope = 'graphics_frame_event'
 ORDER BY fs.ts, fs.id;
 ```
 
-把包名替换为目标 layer 名称中稳定不变的片段。`Buffer:` 轨迹用于查看六类 raw event；`APP_`、`GPU_`、`SF_`、`Display_` 轨迹已经由 importer 计算好阶段时长。查询结果中 `dur = -1` 的未闭合 slice 要先剔除，再算均值、P95（第 95 百分位值）或总时长统计。
+我们把包名替换为目标 layer 名称中稳定不变的片段。`Buffer:` 轨迹用于查看六类 raw event；`APP_`、`GPU_`、`SF_`、`Display_` 轨迹已经由 importer 计算好阶段时长。查询结果中 `dur = -1` 的未闭合 slice 要先剔除，再算均值、P95（第 95 百分位值）或总时长统计。
 
 
 ### SQL 2：按轨道与 frame number 检查四类 phase
 
-下面的查询给 phase 分类，并逐条保留原始身份，不把同名 layer/frame 的不同 buffer 强行合成四列。`APP_`、`GPU_`、`SF_` 的轨道后缀携带 buffer id 与 layer 名；`Display_` 按 layer 组织相邻 present，buffer 身份是前三类轨道才有的东西。
+下面的查询给 phase 分类，并逐条保留原始身份，我们不把同名 layer/frame 的不同 buffer 强行合成四列。`APP_`、`GPU_`、`SF_` 的轨道后缀携带 buffer id 与 layer 名；`Display_` 按 layer 组织相邻 present，buffer 身份是前三类轨道才有的东西。
 
 ```sql
 WITH phase AS (
@@ -247,12 +247,12 @@ ORDER BY ts_ns, phase_slice_id;
 
 开放 phase 的 `duration_ms` 为 NULL；完全未生成的 phase 没有结果行，要和该次提交预期的阶段清单另行比对，它连 0 都算不上。`phase_slice_id`、`track_id` 和原始时间保留在结果中；phase 分类与排序只用于发现候选，归因还需当前刷新率、内容帧率、FrameTimeline、线程状态、GPU 与 composition 方面的依据。
 
-`buffer_track_suffix` 保留得再完整，协议未携带的 layer 生命周期与 display 身份也补不回来；窗口重建、同名对象、wire 位宽截断、缺 QUEUE 等异常都要检查。所以先确认是同一实例/窗口、各 phase 唯一且状态完整，再做进一步透视；不同 phase 可能重叠，端到端耗时要在这些 phase 之外另算。
+`buffer_track_suffix` 保留得再完整，协议未携带的 layer 生命周期与 display 身份也补不回来；窗口重建、同名对象、wire 位宽截断、缺 QUEUE 等异常都要检查。所以我们先确认是同一实例/窗口、各 phase 唯一且状态完整，再做进一步透视；不同 phase 可能重叠，端到端耗时要在这些 phase 之外另算。
 
 
 ### FrameTimeline 与 FrameTracer 怎样配合
 
-FrameTimeline 从 Android 12 起提供 expected/actual SurfaceFrame 与 DisplayFrame。Android 17 的 `ActualSurfaceFrameStart` 包含多组判断字段：`present_type` 表示早到、准时或晚到，`on_time_finish` 表示 App 是否按时完成，`gpu_composition` 表示是否使用 GPU 合成，`jank_type` 与 `jank_severity_type` 描述卡顿类型和严重程度，`prediction_type` 描述预测是否仍有效，`is_buffer` 区分 buffer 帧与动画状态。`present_delay_millis`（present 延迟）、`vsync_resynced_jitter_millis`（VSync 重同步抖动） 和 `jank_severity_score` 则提供延迟、VSync 重新同步抖动与评分。SQL 视图会把 jank bitmask（用不同二进制位同时表示多个原因的整数）转换成可读分类。
+FrameTimeline 从 Android 12 起提供 expected/actual SurfaceFrame 与 DisplayFrame。Android 17 的 `ActualSurfaceFrameStart` 包含多组判断字段：`present_type` 表示早到、准时或晚到，`on_time_finish` 表示 App 是否按时完成，`gpu_composition` 表示是否使用 GPU 合成，`jank_type` 与 `jank_severity_type` 描述卡顿类型和严重程度，`prediction_type` 描述预测是否仍有效，`is_buffer` 区分 buffer 帧与动画状态。`present_delay_millis`（present 延迟）、`vsync_resynced_jitter_millis`（VSync 重同步抖动）和 `jank_severity_score` 则提供延迟、VSync 重新同步抖动与评分。SQL 视图会把 jank bitmask（用不同二进制位同时表示多个原因的整数）转换成可读分类。
 
 相比 `android-16.0.0_r1`，Android 17 的 proto 增加了五个 jank 枚举值，取值和诊断含义见下文「Android 17 新增的分类」。同时新增的还有 `jank_type_experimental`、`present_type_experimental` 与 `jank_debug_metadata`，proto 明确要求 experimental 字段不得用于正式 jank 判定。这些新增项来自 Android 16 与 Android 17 固定 tag 的 proto 对比；一个字段在当前文件里出现，只说明当前版本，更早版本是否支持要回到对应 tag 确认。
 
@@ -260,7 +260,7 @@ FrameTimeline 从 Android 12 起提供 expected/actual SurfaceFrame 与 DisplayF
 
 把两条数据源对上之后我们会发现，`Layer.cpp` 在 `OutputLayer::requiresClientComposition()` 为真时记录 `FALLBACK_COMPOSITION`，并对相关 SurfaceFrame 调用 `setGpuComposition()`，所以 FrameTimeline 的 `gpu_composition` 与 FrameTracer raw event 来自同一条 client-composition 判定分支。
 
-`requiresClientComposition()` 在当前 output layer 没有 HWC state，或 HWC composition type 为 `CLIENT` 时返回真。一次 display frame 可以同时包含由 HWC 直接合成的 DEVICE layer 和由 RenderEngine 生成的 CLIENT target。某个 layer 出现 `FallbackComposition`，只说明它进入 client composition；overlay plane（显示硬件可直接合成的图层通道） 是否用完、RenderEngine 的 GPU 时长是多少，要另查——像素 format、几何 transform、alpha blend、dataspace、color transform、protected content 和 vendor HWC 策略都可能影响这一选择。
+`requiresClientComposition()` 在当前 output layer 没有 HWC state，或 HWC composition type 为 `CLIENT` 时返回真。一次 display frame 可以同时包含由 HWC 直接合成的 DEVICE layer 和由 RenderEngine 生成的 CLIENT target。某个 layer 出现 `FallbackComposition`，只说明它进入 client composition；overlay plane（显示硬件可直接合成的图层通道）是否用完、RenderEngine 的 GPU 时长是多少，要另查——像素 format、几何 transform、alpha blend、dataspace、color transform、protected content 和 vendor HWC 策略都可能影响这一选择。
 
 <!-- gracker-diagram: ch14-13-11-client-composition-observation -->
 ![CLIENT判定同时影响两种观测](../../assets/diagrams/ch14/ch14-13-11-client-composition-observation.png)
@@ -282,9 +282,11 @@ FrameTimeline 从 Android 12 起提供 expected/actual SurfaceFrame 与 DisplayF
 
 ### 四类耗时怎样读
 
+每一段偏长，对应的等待位置不同。我们按 phase 逐个看：它变长时先查什么，再到 trace 的哪个位置核实。
+
 #### `APP_` 偏长：Producer 长时间持有 buffer
 
-`DEQUEUE → QUEUE` 增长说明 Producer 拿到 buffer 后较晚提交。对标准 HWUI，我们检查 MainThread、RenderThread、`DrawFrame`、Skia/GPU submit 与 pacing；对游戏检查 Logic、Render/RHI（Rendering Hardware Interface，渲染硬件抽象层）和 swap；对 Camera/Video 检查 HAL、codec 与时间戳策略。即使 CPU 线程不忙，也可能存在主动 pacing、GPU backpressure（GPU 处理不过来导致上游放慢）或同步依赖。
+`DEQUEUE → QUEUE` 增长说明 Producer 拿到 buffer 后较晚提交。对标准 HWUI，我们检查 MainThread、RenderThread、`DrawFrame`、Skia/GPU submit 与 pacing；对游戏检查 Logic、Render/RHI（Rendering Hardware Interface，渲染硬件抽象层）和 swap。对 Camera/Video 检查 HAL、codec 与时间戳策略。即使 CPU 线程不忙，也可能存在主动 pacing、GPU backpressure（GPU 处理不过来导致上游放慢）或同步依赖。
 
 
 #### `GPU_` 偏长：producer completion fence 晚
@@ -299,14 +301,16 @@ FrameTracer importer 没有生成独立的 acquire-to-latch phase track，我们
 
 #### `SF_` 偏长：系统输出段的综合延迟
 
-`LATCH → PRESENT_FENCE signal` 同时包含 SF 调度、HWC validate/present、可选的 RenderEngine client composition、显示模式节奏和 display 后段。若出现 `FallbackComposition`，我们继续检查 RenderEngine 与 GPU；若全部目标 layer 都走 DEVICE composition，继续检查 HWC、DisplayHAL、刷新率或 mode change。present fence 仍只是显示栈中的参考时间，panel（显示面板） 扫描和光学响应需要额外测量。
+`LATCH → PRESENT_FENCE signal` 同时包含 SF 调度、HWC validate/present、可选的 RenderEngine client composition、显示模式节奏和 display 后段。若出现 `FallbackComposition`，我们继续检查 RenderEngine 与 GPU；若全部目标 layer 都走 DEVICE composition，继续检查 HWC、DisplayHAL、刷新率或 mode change。present fence 仍只是显示栈中的参考时间，panel（显示面板）扫描和光学响应需要额外测量。
 
 #### `Display_` 偏长：相邻 present 的帧节奏出现空档
 
-`Display_` 的 duration 是同一 layer 相邻两次 present feedback 的间隔，适合观察帧节奏和继续显示旧 buffer 的时段，但它量的是 present 间隔；某个 buffer 的 release latency（从 present 到允许复用的延迟）要靠其他数据。30 fps 内容在 60 Hz display 上出现约 33.3 ms 间隔可能完全符合预期，必须结合 requested frame rate、内容帧率与 FrameTimeline 判断。
+`Display_` 的 duration 是同一 layer 相邻两次 present feedback 的间隔，我们用它观察帧节奏和继续显示旧 buffer 的时段，但它量的是 present 间隔；某个 buffer 的 release latency（从 present 到允许复用的延迟）要靠其他数据。30 fps 内容在 60 Hz display 上出现约 33.3 ms 间隔可能完全符合预期，必须结合 requested frame rate、内容帧率与 FrameTimeline 判断。
 
 
 ### 按出图类型修正解释
+
+出图类型不同，FrameTracer 里要锁定的对象也不同；我们先对上场景，再逐行看哪些解释要加前提。
 
 | 出图类型 | FrameTracer 中要锁定的对象 | 不能直接套用的解释 |
 | --- | --- | --- |
@@ -324,6 +328,8 @@ FrameTracer importer 没有生成独立的 acquire-to-latch phase track，我们
 
 
 ### 不同 Android 版本的能力
+
+两条数据源随平台版本演进，能力各有差别；我们先把目标设备的版本对上，再看它对判读的影响。
 
 | 平台 | 数据能力 | 判读影响 |
 | --- | --- | --- |
@@ -345,7 +351,7 @@ FrameTracer 提供的是一组参考时间点和 importer 生成的阶段，端�
 - `FALLBACK_COMPOSITION` 表示进入 client composition，不提供 RenderEngine 完成时刻；
 - `PRESENT_FENCE` 是每个 display 的 present 反馈，不是每个 layer 的 release，也不是 panel 光学响应；
 - FrameTimeline token 与 BufferQueue frame number 属于两套不同的 ID；
-- phase 缺失、`dur = -1` 和 trace 尾部 pending fence 都要按缺失证据处理；
+- phase 缺失、`dur = -1` 和 trace 尾部 pending fence 都要按缺失数据处理；
 - 固定毫秒阈值只能作为筛选条件，帧预算应来自实际刷新率、内容帧率与 expected timeline。
 
 在这些条件下分工是清楚的：FrameTimeline 负责选“哪一帧值得查”，FrameTracer 负责判断“buffer 路径哪一段出现等待”，线程、GPU、HWC 和 display 数据再解释等待来源。
@@ -367,7 +373,7 @@ FrameTracer 提供的是一组参考时间点和 importer 生成的阶段，端�
 
 事件生产路径明确后，FrameTimeline 就可以按 token 连接 App 和 SurfaceFlinger 了。它用一组可关联的帧 ID 记录调度预测、应用出帧、SurfaceFlinger 合成和显示提交；我们拿着它回答三个问题：哪一帧偏离了预测，偏差发生在应用侧还是显示合成侧，下一步该查看哪条线程或 buffer 路径。回答它们时，deadline miss、prediction error 和 composition 结果要分别读取。FrameTimeline trace 数据源从 Android 12 / API 31 起可用；本节代码中的 API 33 指 `Choreographer.VsyncCallback`、`FrameData` 与 `FrameTimeline` 公共 API 的引入版本，平台与查询环境的版本见本章开头的源码基线。
 
-FrameTimeline 的内部对象与分类流程见 §2.12，buffer 阶段事件见本文前文，CUJ 聚合见 §14.7。这里集中处理 Expected/Actual 语义、API 33 回调、采集配置和可执行 SQL。
+FrameTimeline 的内部对象与分类流程见 §2.12，buffer 阶段事件见本文前文，CUJ 聚合见 §14.7。这里我们集中处理 Expected/Actual 语义、API 33 回调、采集配置和可执行 SQL。
 
 ### 两类帧
 
@@ -383,7 +389,7 @@ token 在这里是用于关联记录的帧 ID。一个 DisplayFrame 可以组合
 <!-- gracker-diagram: ed14-13-actual-expected-display-matching-and-quality -->
 ![每条 Actual 分别查询共享 Expected 与 DisplayFrame](../../assets/diagrams/ch14/ed14-13-actual-expected-display-matching-and-quality.png)
 
-图：示例关系是同upid和surface token下LayerA/B有独立Actual行，可共享Expected，并各自按display token关联同一DisplayFrame；不能按token去重Actual。Q1按upid+surface token LEFT查Expected，只有Expected恰1且Actual/Expected都闭合正值才算端点差，其余保留数量/raw/质量并返回NULL。Q3固定App/SF upid与machine，再按display token查surface token为NULL的DisplayFrame；候选0或>1保留App行和数量，SF详情NULL，不自动挑一行。多App/Layers共享display正常，Expected不直接生成DisplayFrame，连接分别由Actual记录的两类token发起。
+图：示例关系是同upid和surface token下LayerA/B有独立Actual行，可共享Expected，并各自按display token关联同一DisplayFrame；Actual行逐条保留，不按token去重。Q1按upid+surface token LEFT查Expected，只有Expected恰1且Actual/Expected都闭合正值才算端点差，其余保留数量/raw/质量并返回NULL。Q3固定App/SF upid与machine，再按display token查surface token为NULL的DisplayFrame；候选0或>1保留App行和数量，SF详情NULL，不自动挑一行。多App/Layers共享display正常，Expected不直接生成DisplayFrame，连接分别由Actual记录的两类token发起。
 
 DisplayFrame 的 protobuf 记录只有自己的 display token，没有 surface token。Perfetto v57.2 因此把 DisplayFrame 行的 `surface_frame_token` 保留为 `NULL`，也就是 SQL 中的空值，部分文档示例则把这一格显示为 0；查询时我们按字段是否为空区分两类帧，0 只是部分文档示例的展示写法。
 
@@ -391,7 +397,7 @@ DisplayFrame 的 protobuf 记录只有自己的 display token，没有 surface t
 
 ### Expected 与 Actual 各自量什么
 
-每个有可见帧的应用进程会得到 Expected Timeline 和 Actual Timeline，SurfaceFlinger 也有自己的一对 track。
+每个有可见帧的应用进程会得到 Expected Timeline 和 Actual Timeline，SurfaceFlinger 也有自己的一对 track；我们分两侧看。
 
 #### 应用侧
 
@@ -401,27 +407,27 @@ DisplayFrame 的 protobuf 记录只有自己的 display token，没有 surface t
 
 Android 17 的 `SurfaceFrame::traceActuals()` 在实际起点尚不可用时使用预测起点；预测过期时，改用该帧终点之前的替代时间作为起点，`trace()` 也不输出该帧的 Expected。所以遇到 `Expired Prediction` 时，Actual 的起点是替代时间，它的宽度要和实测的回调到完成时长分开看。缺少 Expected 还可能来自数据覆盖不足，我们要结合 `prediction_type` 判断。
 
-`Choreographer#doFrame` 只覆盖主线程回调区间，正常出帧路径的 Actual SurfaceFrame 还考虑异步 GPU 工作和提交时刻，所以 `doFrame` 较短只说明主线程回调占用短；判断该帧有没有赶在 ready（应当就绪） deadline（必须准备完成的时间）之前就绪，还需核对 Actual 起止点的来源与完成信号状态。
+`Choreographer#doFrame` 只覆盖主线程回调区间，正常出帧路径的 Actual SurfaceFrame 还考虑异步 GPU 工作和提交时刻，所以 `doFrame` 较短只说明主线程回调占用短。判断该帧有没有赶在 ready（应当就绪） deadline（必须准备完成的时间）之前就绪，我们还需核对 Actual 起止点的来源与完成信号状态。
 
 另外，Android 17 的 trace 名为 `Choreographer#doFrame <vsyncId>`，例如 `Choreographer#doFrame 12345`；方括号形式不符合该 tag 的源码。
 
 <!-- gracker-diagram: ch14-13-17-app-expected-actual -->
 ![App预期窗口与实际ready端点](../../assets/diagrams/ch14/ch14-13-17-app-expected-actual.png)
 
-图：Expected描述计划窗口，Actual覆盖应用提交与异步完成边界。 固定17 pending acquire可回退queue；bufferless另有路径，Actual终点不统一证明GPU完成。
+图：Expected描述计划窗口，Actual覆盖从应用提交到异步完成的时段。 pending acquire可回退queue；bufferless另有路径，Actual终点不统一证明GPU完成。
 
 #### SurfaceFlinger 侧
 
-SF Expected slice 表示当前 DisplayFrame 的预测工作窗口；SF Actual slice 从 SF 主线程开始处理该帧，覆盖 Composer 与 Display HAL（显示硬件抽象层） 相关路径，终点是 Android 显示栈报告 on-screen update 的时刻。
+SF Expected slice 表示当前 DisplayFrame 的预测工作窗口；SF Actual slice 从 SF 主线程开始处理该帧，覆盖 Composer 与 Display HAL（显示硬件抽象层）相关路径，终点是 Android 显示栈报告 on-screen update 的时刻。
 
 这个 present 时间可以用于分析 Android 显示管线，面板像素的扫描与光学响应则不在它的覆盖范围内。要测从触摸到屏幕发光的端到端延迟，我们仍要同时记录输入时间戳、显示链路，并使用外部光学设备。
 
 
 #### Expected 宽度与刷新周期的关系
 
-Expected slice 的宽度来自该回调的调度预算，即系统预计 App 或 SF 完成工作的可用时间。官方示例中应用 Expected slice 约 20.5 ms，SF Expected slice 约 10.5 ms；校验它们的基准同样是调度预算，“90 Hz 就应固定为 11.1 ms”这把尺子量错了对象。
+Expected slice 的宽度来自该回调的调度预算，即系统预计 App 或 SF 完成工作的可用时间。官方示例中应用 Expected slice 约 20.5 ms，SF Expected slice 约 10.5 ms；我们校验它们的基准同样是调度预算，“90 Hz 就应固定为 11.1 ms”这把尺子量错了对象。
 
-Android 17 的 `VSyncDispatchTimerQueueEntry::schedule()` 以预测的目标 VSYNC 为参考时间，并使用 `workDuration`、`readyDuration` 计算 wakeup（唤醒） 与 ready 时刻：
+Android 17 的 `VSyncDispatchTimerQueueEntry::schedule()` 以预测的目标 VSYNC 为参考时间，并使用 `workDuration`、`readyDuration` 计算 wakeup（唤醒）与 ready 时刻：
 
 ```text
 nextReadyTime  = nextVsyncTime - readyDuration
@@ -445,12 +451,12 @@ Actual slice 至少包含以下三组相互独立的信息：
 | `on_time_finish` | 生产该帧的工作是否按时结束 | 0 或 1 |
 | `jank_type` / `jank_tag` | FrameTimeline 检测到的原因，以及原因归在当前进程还是其他进程 | `App Deadline Missed`<br>`Buffer Stuffing`<br>`Self Jank`<br>`Other Jank` 等 |
 
-时间轴上的偏差适合发现候选帧，分类字段则说明系统怎样判断这一帧。`on_time_finish = 0` 只表示工作超出 ready deadline，拿它过滤全部 jank 会漏帧：Buffer Stuffing 常见 `on_time_finish = 1` 和 `Late Present` 同时出现，应用生产工作虽然按时结束，队列中积压的 buffer 仍会增加输入延迟。
+时间轴上的偏差适合我们发现候选帧，分类字段则说明系统怎样判断这一帧。`on_time_finish = 0` 只表示工作超出 ready deadline，拿它过滤全部 jank 会漏帧：Buffer Stuffing 常见 `on_time_finish = 1` 和 `Late Present` 同时出现，应用生产工作虽然按时结束，队列中积压的 buffer 仍会增加输入延迟。
 
 <!-- gracker-diagram: ch14-13-20-independent-frame-fields -->
 ![present、ready与jank类别分别回答不同问题](../../assets/diagrams/ch14/ch14-13-20-independent-frame-fields.png)
 
-图：present类型、按时完成和jank归属需要联合读取。 on_time_finish=1仍可能Buffer Stuffing；关键路径的因果证据要在颜色与分类之外另找。
+图：present类型、按时完成和jank归属需要联合读取。 on_time_finish=1仍可能Buffer Stuffing；关键路径上的因果关系要在颜色与分类之外另找。
 
 Perfetto UI 用颜色表示状态，以及原因归在当前进程还是其他进程：
 
@@ -565,11 +571,11 @@ adb pull /data/misc/perfetto-traces/frame_timeline.perfetto-trace
 
 ### UI 排障顺序
 
-一次可靠的帧级分析可以按下面的顺序进行：
+一次可靠的帧级分析，我们可以按下面的顺序进行：
 
 1. 在目标进程下选中红色、黄色、浅绿色或蓝色 Actual slice，记录 `surface_frame_token`、`display_frame_token`、layer、`jank_tag`、`jank_type`、`present_type` 和 `on_time_finish`。
 2. 用 `surface_frame_token` 找同进程的 Expected slice，比较计划起点、实际回调起点、ready 窗口和 Actual 终点。
-3. 沿 UI flow（跨 track 的关联线） 跟到 SurfaceFlinger 的 DisplayFrame。一个显示帧可能连接多条应用 layer，不要把同 token 的所有行当成重复数据。
+3. 沿 UI flow（跨 track 的关联线）跟到 SurfaceFlinger 的 DisplayFrame。一个显示帧可能连接多条应用 layer，不要把同 token 的所有行当成重复数据。
 4. `Self Jank` 时检查同一 VSYNC id 的 `Choreographer#doFrame <id>`、RenderThread `DrawFrame <id>`、CPU scheduling（调度状态）、GPU 与 acquire fence。
 5. `Other Jank` 时检查 SF actual track、composition type、RenderEngine、HWC/Display HAL、刷新率和 mode/power change。
 6. `Buffer Stuffing` 时检查 Producer 的提交节奏、连续 late present、dequeue 阻塞和 FrameTracer phase（阶段区间）；这类高延迟状态下 `on_time_finish = 1` 仍可能出现。
@@ -623,7 +629,7 @@ ORDER BY a.ts, a.id;
 
 #### 查询 2：按原因归属、present 与 ready 状态统计
 
-下面的查询保留 Buffer Stuffing、Dropped Frame 和 non-perceivable 状态，不使用 `on_time_finish = 0` 预先删行。
+下面的查询保留 Buffer Stuffing、Dropped Frame 和 non-perceivable 状态，我们不使用 `on_time_finish = 0` 预先删行。
 
 ```sql
 SELECT a.upid, a.layer_name,
@@ -698,12 +704,12 @@ Android 17 `frame_timeline_event.proto` 继续用 bitmask 表示原因，并在 
 
 后三项 display 状态会影响“用户是否能感知”和原因归属，把它们整批算进应用 jank rate（卡顿帧比例）会把系统状态记到应用头上。Perfetto v57.2 已把 bitmask 转换为 `jank_type`、`jank_tag`、`jank_severity_type` 和 `jank_score`；自动化报告应保存原始类型和工具版本，避免把不同 Perfetto 版本生成的字段混进同一比较基线。
 
-Buffer Stuffing、SurfaceFlinger Stuffing、Non Animating 和三项 display 状态在 Android 17 `FrameTimeline.cpp` 中都位于 non-jank bitmask。这些位单独出现时不会增加 `jank_severity_score`，却仍可能描述高延迟、不可感知或显示状态变化。性能报告应对它们分别统计：全部并入 `No Jank` 会掩盖高延迟状态，全部算作应用 jank 会把系统问题记到应用头上。
+Buffer Stuffing、SurfaceFlinger Stuffing、Non Animating 和三项 display 状态在 Android 17 `FrameTimeline.cpp` 中都位于 non-jank bitmask。这些位单独出现时不会增加 `jank_severity_score`，却仍可能描述高延迟、不可感知或显示状态变化。我们写性能报告时对它们分别统计：全部并入 `No Jank` 会掩盖高延迟状态，全部算作应用 jank 会把系统问题记到应用头上。
 
 
 ### 按出图路径选择主要记录
 
-不同渲染路径使用的 Producer、Surface、layer 和 fence 不同，分析时可按下表选择优先用于定位帧的记录：
+不同渲染路径使用的 Producer、Surface、layer 和 fence 不同，我们分析时可按下表选择优先用于定位帧的记录：
 
 | 出图路径 | 优先用于定位帧的记录 | 补充证据 |
 | --- | --- | --- |
@@ -720,6 +726,8 @@ Buffer Stuffing、SurfaceFlinger Stuffing、Non Animating 和三项 display 状�
 `queueBuffer` 返回只代表 Producer 已提交 buffer；acquire fence 决定 Consumer 何时可以安全读取。present fence 按 display/frame 生成，release fence 按 layer/frame 生成并决定旧 buffer 何时可复用。release fence 的时机与 BufferQueue frame number，都在 FrameTimeline 的 present 时间和 token 能给出的范围之外。
 
 ### 不同 Android 版本的能力
+
+FrameTimeline 的公共模型随版本演进；我们先把目标设备的版本对上，再看它对分析的影响。
 
 | 平台 | 能力 | 分析影响 |
 | --- | --- | --- |
