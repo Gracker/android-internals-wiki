@@ -1,12 +1,12 @@
 ---
-status: ready-for-review
+status: finalized
 title: App 冷启动链路与 Binder Trace 分析
 chapter: '8.2'
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-23'
+last_verified: '2026-12-27'
 last_source_verified_at: '2026-12-27'
-verification_scope_note: '2026-12-27：启动体验目标与 Framework TTID 的起止点、异步 trace 的配对条件、Android 17 r6 Binder 事务替换时的 ptr 与 cookie。'
-last_verified_against: AOSP android-17.0.0_r1 Framework app-start/window/process sources; Android Developers startup/vitals/measurement/Macrobenchmark/Baseline Profile/Startup Profile/App Startup/16 KB page-size docs; Perfetto atrace and android.startup stdlib docs; AndroidX Activity release notes
+verification_scope_note: '2026-12-27：核对进程启动、绑定与窗口时序、TTID/TTFD、AndroidX 基准条件、Profile 与 16 KB 兼容边界、Perfetto 采集与 Binder 配对、优先级及冻结语义。SQL 复查使用 API 35 公开样本，不代表 Android 17 实机性能。'
+last_verified_against: AOSP android-17.0.0_r1 frameworks/base, frameworks/native, system/sepolicy and external/perfetto; kernel/common android17-6.18-2026-06_r6; AndroidX 81a15b38f0c76e5c8f3c242ba72e4bcda1daaa32; Android Developers and Perfetto docs; Trace Processor v58.2 with android_calculator_startup.pb
 confidence: medium-high
 sources:
 - type: aosp
@@ -75,7 +75,32 @@ sources:
 - type: aosp
   path: frameworks/native/libs/binder/IPCThreadState.cpp (BC_TRANSACTION path, freeze reply, oneway spam detection)
 - type: aosp
-  path: frameworks/native/libs/binder/BpBinder.cpp (transact() entry, ProcessState::strongHandleToWeak)
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/BpBinder.cpp#394
+  role: BpBinder::transact to IPCThreadState on the kernel Binder path
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#5423
+  role: bind timestamp, preBindApplication, expedited launch and finishAttachApplication
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#977
+  role: am start -W output and conditional TotalTime
+- type: official
+  path: https://developer.android.com/reference/androidx/benchmark/macro/StartupTimingMetric
+  role: end frame and pre-API 29 availability of timeToFullDisplayMs
+- type: official
+  path: https://developer.android.com/reference/androidx/benchmark/macro/CompilationMode.Partial
+  role: default BaselineProfileMode.Require and APK requirements
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/support/+/81a15b38f0c76e5c8f3c242ba72e4bcda1daaa32/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Macrobenchmark.kt#476
+  role: AndroidX COLD setup order at this library revision
+- type: official
+  path: https://perfetto.dev/docs/concepts/config#android
+  role: stdin, Android 10 pbtxt and Android 12 config storage
+- type: perfetto
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/startup/time_to_display.sql#61
+  role: TTID and TTFD selection and DrawFrame endpoints
+- type: perfetto
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/test/data/android_calculator_startup.pb.sha256
+  role: checksum for the public API 35 calculator trace, not an Android 17 benchmark
 - type: kernel
   path: kernel/common/drivers/android/binder.c (binder_transaction / binder_transaction_received / binder_command / binder_return tracepoints, android17-6.18 分支)
 - type: kernel
@@ -134,7 +159,7 @@ consolidated_from:
 
 # App 冷启动链路与 Binder Trace 分析
 
-我们从一次冷启动的 trace 切入：总时长只有先拆开，才知道往哪里查。前半篇把启动拆成进程创建、绑定应用、组件启动和首帧，后半篇用 Binder 事务，把跨进程等待接回具体的服务端线程。
+在 Perfetto 公开的一份计算器冷启动 trace 里，主线程有一笔 `relayout` 耗时约 2.82 ms。请求在等 Binder 线程派发，还是 WindowManager 接到请求后又在等别的服务？我们先从启动请求一路看到首帧，确定该查哪段时间，再沿 Binder 事务找到服务端线程。文末用这份样本复查这笔调用。
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；内核 `android17-6.18-2026-06_r6`；Binder 部分另核对 `frameworks/native` 与 `external/perfetto`，设备也可能使用其他内核分支。文中 SDK 初始化、Zygote preload（预加载）等优化手段的收益，都要在目标设备和实际启动样本上测量。
 
@@ -142,7 +167,7 @@ consolidated_from:
 
 ### 启动性能要回答的三个问题
 
-一次应用启动要穿过 Launcher、`system_server`、Zygote、应用进程、SurfaceFlinger 和显示设备。总耗时只回答“慢不慢”；要找到能下手修的位置，我们要依次回答三个问题：
+从 Launcher 发起一次普通的冷启动，会涉及 `system_server`、Zygote、应用进程、SurfaceFlinger 和显示设备。看到总耗时后，我们还要回答三个问题：
 
 1. 本次样本属于冷启动、温启动还是热启动？
 2. 测量目标是首帧可见的 TTID，还是主内容可交互的 TTFD？
@@ -217,7 +242,7 @@ sequenceDiagram
 
 Launcher 通过 Activity API 发起启动，Binder 请求随后进入 `ActivityTaskManagerService`（ATMS）。系统解析 Intent、权限、后台启动限制，以及 Task 与 Activity 的复用关系，并为本次启动建立计时记录。
 
-冷启动期间，WindowManager 可以先显示 starting window（启动占位窗口）。从 Android 12（API 31）开始，标准路径由 SplashScreen API 统一。starting window 是系统在目标应用首帧之前显示的过渡画面，TTID 的终点仍然是目标 Activity 自己的首帧。如果再拿专门的 trampoline Activity（只负责跳转的中间 Activity）充当启动页，还会多出一次 Activity 创建和窗口转场。
+WindowManager 可以先显示 starting window（启动占位窗口）。从 Android 12（API 31）开始，系统在冷启动和温启动时提供默认启动画面。它不算目标 Activity 的首帧。旧版应用如果还用一个专门的 Activity 显示启动页，用户可能连续看到两次启动画面，还要等额外的 Activity 创建和转场。迁移到 [SplashScreen API](https://developer.android.com/develop/ui/views/launch/splash-screen/migrate) 时，要把这个中间页也一起检查。
 
 
 #### 进程选择与 Zygote fork
@@ -232,7 +257,9 @@ Launcher 通过 Activity API 发起启动，Binder 请求随后进入 `ActivityT
 
 图：已注册应用线程可复用；否则异步请求创建进程。
 
-需要创建进程时，调用会继续进入 `ProcessList.startProcessLocked()`，再到 `Process.start()` 和 `ZygoteProcess`。`ZygoteProcess` 通过本地 socket 向匹配目标 ABI 的 Zygote 发送参数。Zygote 通过 fork 复制出子进程，再为它设置 UID、GID、SELinux、运行时参数和入口类；这个过程称为 specialize（专门化）。应用入口通常是 `ActivityThread.main()`。
+需要创建进程时，普通应用走 `ProcessList.startProcessLocked()`、`Process.start()` 和 `ZygoteProcess`。在图示的按需 fork 路径上，`ZygoteProcess` 通过本地 socket 向匹配目标 ABI 的 Zygote 发送参数。Zygote fork 出子进程，再为它设置 UID、GID、SELinux 上下文和运行时参数，这一步称为 specialize（专门化）。应用入口通常是 `ActivityThread.main()`。
+
+如果设备启用了 [USAP 池](https://source.android.com/docs/core/runtime/zygote)，且本次请求符合条件，系统可以直接把一个预先 fork 好、尚未专门化的进程交给应用。这样一来，启动窗口内可能找不到对应的 fork。判断是否冷启动，得看启动前有没有可复用的目标应用进程。
 
 Zygote 已经加载好的 Framework 类、资源和部分 native 映射，子进程可以通过 Copy-on-Write（写时复制）共享：只读时多个进程用同一批物理页，发生写入时才复制。这样能减少重复加载和内存占用。不过共享机制本身回答不了“应用代码的类加载完了没有、共享页还驻留在内存里没有”，preload 的收益还取决于系统版本、厂商列表、内存压力和启动路径，具体设备上的覆盖比例，我们实测了才有数。
 
@@ -246,11 +273,11 @@ Zygote 已经加载好的 Framework 类、资源和部分 native 映射，子进
 - 建立 `LoadedApk`、Context、ClassLoader 和运行时配置；
 - 创建并 `attach()` Application；
 - 安装系统下发的 ContentProvider；
-- 初始化 Instrumentation；
+- 调用 `Instrumentation.onCreate()`；
 - 调用 `Application.onCreate()`；
 - 处理字体、网络安全和图形环境等进程级配置。
 
-`ActivityThread.handleBindApplication()` 按照以下顺序执行：先调用 `makeApplicationInner()`，再调用 `installContentProviders()`，最后由 `Instrumentation.callApplicationOnCreate()` 进入应用回调。所以 SDK 用于自动初始化的 Provider 会在 `Application.onCreate()` 之前运行；测量启动时我们要把这段也圈进来，单看 Application 回调会漏掉它。
+在普通启动路径上，`handleBindApplication()` 先调用 `makeApplicationInner()`。如果有分配给本进程的 Provider，且不处于 `restrictedBackupMode`，接下来才会调用 `installContentProviders()`。之后，`Instrumentation.callApplicationOnCreate()` 进入应用回调。所以只测 `Application.onCreate()`，会漏掉这批 Provider 里已经做完的 SDK 初始化。
 
 <!-- gracker-diagram: ch08-02-07-bind-order -->
 ![Provider 为何先于 Application.onCreate](../../assets/diagrams/ch08/ch08-02-07-bind-order.png)
@@ -259,7 +286,9 @@ Zygote 已经加载好的 Framework 类、资源和部分 native 映射，子进
 
 #### ClientTransaction 与 Activity 生命周期
 
-r1 中，`handleBindApplication()` 结束时会同步调用 `finishAttachApplication(startSeq, onCreateEntryNs)`。AMS 的常规等待分支在这之后推进待启动的 Activity；`expediteActivityLaunchOnColdStart` 这类开关则可以让服务端更早把事务投递出去。所以看 trace 时，我们要把“事务投递到 Binder”和“App 主线程真正执行生命周期”当成两个时刻。`ActivityTaskSupervisor` 会为新建的 Activity 构造 `LaunchActivityItem`，如果这个 Activity 还要进前台，就再附带一个 `ResumeActivityItem`；两者都属于 `ClientTransaction`，负责把服务端决定的生命周期操作发给应用。`LaunchActivityItem.execute()` 在应用侧调用 `handleLaunchActivity()`，随后进入 `performLaunchActivity()`。
+r1 中，`handleBindApplication()` 接近结束时会同步调用 `finishAttachApplication(mStartSeq, timestampApplicationOnCreateNs)`。常规等待分支里，AMS 收到这个调用才推进待启动的 Activity。如果 `expediteActivityLaunchOnColdStart` 开启，或者 AMS 没有启用等待，服务端可能更早投递事务。所以看 trace 时，要分开看“事务投递到 Binder”和“应用主线程开始执行生命周期”这两个时刻。
+
+`ActivityTaskSupervisor` 会为新建的 Activity 构造 `LaunchActivityItem`，如果这个 Activity 还要进前台，就再附带一个 `ResumeActivityItem`。系统通过 `ClientTransaction` 把生命周期操作发给应用。`LaunchActivityItem.execute()` 在应用侧调用 `handleLaunchActivity()`，随后进入 `performLaunchActivity()`。
 
 <!-- gracker-diagram: ch08-02-06-attach-finish-gate -->
 ![绑定应用与生命周期投递的两条时间线](../../assets/diagrams/ch08/ch08-02-06-attach-finish-gate.png)
@@ -308,7 +337,7 @@ Logcat 中的 `Displayed` 行记录的是 TTID。Google Play 的 [Android Vitals
 
 [Android 性能度量指南](https://developer.android.com/topic/performance/measuring-performance)给出的体验目标是冷启动低于 500 ms、温启动低于 200 ms、热启动低于 150 ms。这里量的是用户点击应用图标、通知等入口后，要等多久才能在屏幕上看到自己的数据。
 
-拿 TTID 对照这些目标前，先核对计时的起点和终点。Framework 收到启动请求时开始计时，收到目标窗口的绘制回报（drawn）时停止计时。如果 Splash 消失后的首帧只画出了页面外壳、骨架屏或空列表，即使 TTID 缩短了，用户也可能还在等数据。想知道主内容什么时候可用，还要看 TTFD。
+拿 TTID 对照这些目标前，先核对计时的起点和终点。r1 的 `ActivityMetricsLogger` 从创建 `LaunchingState` 时开始计时，到目标窗口报告 drawn 为止。连续跳转时还可能沿用已有的 `LaunchingState`，不能一律从最后一次 `startActivity()` 算起。如果 Splash 消失后的首帧只画出了页面外壳、骨架屏或空列表，即使 TTID 缩短了，用户也可能还在等数据。想知道主内容什么时候可用，还要看 TTFD。
 
 我们还要按设备档位和业务入口分组，为每组的 P50、P90、P95、P99 分别定目标，也约定允许多大比例的样本超时。测性能时，用接近线上配置的 release 构建，别用 debug 构建。
 
@@ -319,7 +348,7 @@ TTFD（Time to Full Display，完整显示时间）和 TTID 用同一个启动�
 
 `ActivityMetricsLogger.notifyFullyDrawn()` 会先检查窗口是否已经 drawn（完成首帧绘制）。应用如果报得太早，Framework 会把报告推迟，确保 TTFD 不早于 TTID。这道保护管的只是时间顺序，业务到底可不可用，仍然由应用自己定义；就绪条件定错了，TTFD 跟着失真。
 
-AndroidX `ComponentActivity` 中的 `FullyDrawnReporter` 可以汇总多个异步就绪条件。下面的示例在等待首屏数据期间增加一个 reporter 计数：
+从 [AndroidX Activity 1.7.0](https://developer.android.com/jetpack/androidx/releases/activity#1.7.0) 起，`ComponentActivity` 提供 `FullyDrawnReporter`，可以汇总多个异步就绪条件。下面是 Activity 中的代码片段，加载首屏数据和提交 UI 的两个挂起函数由应用实现：
 
 ```kotlin
 override fun onCreate(savedInstanceState: Bundle?) {
@@ -365,11 +394,12 @@ Android 15（API 35）引入了 `ApplicationStartInfo`，一条记录描述进�
 API 只保证部分状态下必定存在对应时间戳，读取时要按状态分开处理：
 
 - `START_TIMESTAMP_LAUNCH` 在 `STARTED` 状态可用；
-- `FIRST_FRAME_DRAWN` 状态还保证 bindApplication、Application onCreate 调用点和 first frame 时间戳存在；
+- `ERROR` 状态不保证有更多时间戳；
+- 按 API 文档，`FIRST_FRAME_DRAWN` 状态还应有 bindApplication、Application onCreate 调用点和 first frame 时间戳。实际读数时仍要逐项查 key，尤其是复用进程、没有重新执行绑定的样本；
 - `FULLY_DRAWN` 依赖应用调用 `reportFullyDrawn()`；
 - `FORK`、initial RenderThread frame 和 SurfaceFlinger composition complete 都应作为可选 key 读取。
 
-我们先从 `getHistoricalProcessStartReasons()` 的结果里核对记录身份、状态与入口，因为最新一条可能还没结束，也可能属于服务启动。下面的函数只对调用方已经选好的记录计算阶段差值，“这条记录算不算 Activity TTID”由调用方判断，函数本身不下这个结论：
+`ActivityManager.getHistoricalProcessStartReasons(maxNum)` 按从新到旧的顺序返回记录。最新一条可能还没结束，也可能属于服务启动。先核对记录身份、状态与入口，再把选好的记录传给下面的函数。它只算阶段差值，不判断这条记录能否用于统计 Activity TTID：
 
 ```kotlin
 @RequiresApi(35)
@@ -404,9 +434,9 @@ fun readStartPhases(info: ApplicationStartInfo): Map<String, Double?> {
 }
 ```
 
-`START_TIMESTAMP_APPLICATION_ONCREATE` 记录的是回调开始点，`START_TIMESTAMP_BIND_APPLICATION` 是系统发出 bindApplication 的时间点，所以两者相减得到的差值里，混着 oneway 投递、接收和主线程排队，是一段混合耗时，和纯 `handleBindApplication()` 的 CPU 时间要分开看；回调开始之前，还有 Application 创建与 Provider 安装等工作。`Application.onCreate()` 自身跑了多久，要另外测：在回调里加自定义 trace section，或者做方法级分析。
+r1 的 AMS 在 `preBindApplication()` **之前**就记下了 `START_TIMESTAMP_BIND_APPLICATION`，随后才发送 `thread.bindApplication()`。应用主线程则在 `Instrumentation.callApplicationOnCreate()` 前取 `START_TIMESTAMP_APPLICATION_ONCREATE`。两者之差包括服务端准备、oneway 投递、主线程排队、创建 Application 和安装 Provider，既不是 `handleBindApplication()` 的 CPU 时间，也不含 `Application.onCreate()` 本身。想知道回调跑了多久，要在回调里加 trace section，或者做方法级分析。
 
-同一个 `startupTimestamps` map 里的时间戳可以直接相减。要把 monotonic 时间戳叠到 Perfetto 上看，中间要先用 trace clock snapshot（时钟快照）转换时钟域，因为 API 数值和 trace 主时间轴的零点未必一致。`getHistoricalProcessStartReasons()` 可能返回尚未完成的记录，缺部分字段属于正常状态。文档还注明 Service 启动的 LAUNCH 时间戳在 Android 16（BAKLAVA）及更早版本可能不正确；这样的异常样本要单独标记，相减出来的延迟按不可信处理。
+同一条记录里的 monotonic 时间戳可以直接相减。叠到 Perfetto 时间轴上看时，先用 [ClockSnapshot](https://perfetto.dev/docs/concepts/clock-sync) 对齐时钟域。Android 上 trace 通常用 `CLOCK_BOOTTIME`，它和 `CLOCK_MONOTONIC` 对系统休眠的计时方式不同。另有一条例外要单独标记：API 文档注明，Android 16（BAKLAVA）及更早版本的 Service 启动记录中，`START_TIMESTAMP_LAUNCH` 可能不正确，以它为起点算出的延迟不可信。
 
 
 ### 四类测量工具
@@ -424,18 +454,18 @@ adb shell am start -S -W \
   -n com.example.app/.MainActivity
 ```
 
-`-S` 会在启动前停止目标应用，便于构造冷启动，代价是原有现场状态也被改变了。旧版文档示例里可能出现 `ThisTime`，但 r1 的 `ActivityManagerShellCommand` 实际打印的是 `LaunchState`、`TotalTime` 和 `WaitTime`，已经没有 `ThisTime` 这个字段，按设备输出和对应源本来解释就好。遇到 trampoline、重定向或多个 Activity 连续启动时，三个值要分别确认。这条命令适合冒烟检查，也就是快速确认功能和大致耗时；正式的耗时对比，还是要用受控的多轮基准测试。
+`-S` 会改变现场。r1 的 `ActivityManagerShellCommand` 先强停目标包，之后才开始计 `WaitTime`。`-W` 等到启动返回后，先看 `Status` 是否超时，再看 `LaunchState` 和实际启动的 `Activity`。`TotalTime` 来自启动结果，只有值非负才会打印；`WaitTime` 是命令侧的等待区间。遇到跳板页或重定向，别把这两个数都当成目标页的 TTID。旧文档里的 `ThisTime` 不在 r1 的输出中。
 
 #### Logcat
 
-`Displayed package/.Activity: +...` 对应 Framework 记录的 TTID，调用 `reportFullyDrawn()` 后则会出现 `Fully drawn ...`。有些 `Displayed` 行还带有 `total` 字段，其统计范围包含在当前 Activity 之前已经启动但尚未显示的 Activity，分析跳板页时应保留这段信息。
+r1 的 `ActivityMetricsLogger` 只为冷、温启动打印 `Displayed` 和 `Fully drawn`，后者还需要应用有效上报。`Displayed` 中的耗时取自 `windowsDrawnDelayMs`。热启动没看到这两行，不能据此认定没启动或漏报。官方文档示例中另有带 `total` 的格式，它还计入此前已启动但未显示的 Activity；r1 的 `logAppDisplayed()` 不输出这个字段。
 
 Logcat 时间可以帮助定位样本，但它只是个起点：记录日志本身会带来一定扰动，而且看不到线程调度、Binder、I/O 和渲染细节，这些要靠后面的工具。
 
 
 #### Macrobenchmark
 
-Macrobenchmark 可以固定启动类型、编译模式、迭代次数和测试入口，并自动保存 Perfetto trace。下面的测试测量冷启动 TTID；如果应用正确报告 fully drawn，也会同时产生 TTFD：
+Macrobenchmark 可以固定启动类型、编译模式、迭代次数和入口，并自动保存 Perfetto trace。被测应用用接近 release 的构建，开启 `profileable`，关闭 `debuggable`。下面的测试用 [`CompilationMode.Partial()`](https://developer.android.com/reference/androidx/benchmark/macro/CompilationMode.Partial)，默认要求安装 Baseline Profile。目标 APK 需要包含 ProfileInstaller，并用 AGP 7.0 或更高版本打包该 Profile；安装失败时测试会报错。
 
 ```kotlin
 @get:Rule
@@ -456,12 +486,14 @@ fun coldStartup() = benchmarkRule.measureRepeated(
 }
 ```
 
-`StartupMode.COLD` 会在迭代间终止进程；本文核对的 AndroidX 实现还在 COLD setup 里尝试清 shader cache 和 kernel page cache，具体的权限/平台条件和失败行为要按所用库版本核对。WARM 和 HOT 则按各自定义保留状态。所以我们手工敲 `am start -S` 时，得到的只是一个“进程冷启动”，和这套完整协议并不自动等价。比较 Baseline Profile 前后结果时，还要固定 `CompilationMode`，否则编译状态的差异可能被误认为代码优化的收益。
+[`StartupTimingMetric`](https://developer.android.com/reference/androidx/benchmark/macro/StartupTimingMetric) 用 `timeToInitialDisplayMs` 表示首帧耗时。`timeToFullDisplayMs` 还要找到包含 `reportFullyDrawn()` 信号或在信号之后的第一帧，计到这一帧渲染结束。API 29 之前可能拿不到这个指标，缺值不能填零。
+
+`StartupMode.COLD` 会在迭代间终止进程，还可能清理缓存（见 2.3）。WARM 和 HOT 则保留进程。只比较业务代码时，固定 `CompilationMode`；专门测 Baseline Profile 收益时，要写清哪组安装了 Profile、哪组没有，以及两组各自的编译设置。
 
 <!-- gracker-diagram: ch08-02-15-cold-cache-protocol -->
 ![手工强停与 Macrobenchmark COLD 的差别](../../assets/diagrams/ch08/ch08-02-15-cold-cache-protocol.png)
 
-图：本文核对的 AndroidX COLD setup 还尝试清 shader / kernel page cache；记录版本与清理结果，只写“冷启动”三个字是不够的。
+图：手工强停和 Macrobenchmark COLD 都可以重建进程，缓存状态却未必相同。对比时记录库版本与清理结果。
 
 #### Perfetto
 
@@ -495,9 +527,9 @@ WHERE s.package = 'com.example.app'
 ORDER BY s.ts;
 ```
 
-如果应用没有报告 TTFD，或者 trace 没覆盖到对应帧，`ttfd_ms` 可以为空。r1 `time_to_display.sql` 把端点取在 RenderThread `DrawFrame` 切片结束：TTID 取选中的首帧，TTFD 取包含或晚于 fully-drawn 信号的候选帧。这样得到的数，和 Framework 窗口 drawn / Logcat 的计时端点、SF present 和面板发光，是三个各有定义的数，我们记录时要分开写。
+如果应用没有报告 TTFD，或者 trace 没覆盖到对应帧，`ttfd_ms` 可以为空。r1 的 [`time_to_display.sql`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/startup/time_to_display.sql) 用选中帧的 RenderThread `DrawFrame*` 切片结束时间减去启动起点。TTID 取首帧候选，TTFD 取包含或晚于 fully-drawn 信号的候选帧。这个端点和 Framework 的窗口绘制回报、SurfaceFlinger 的 present、面板发光要分开记录。
 
-r1 的这条查询我们还要复核一遍。它靠进程和时间推导关联，遇到多次启动、同包多个进程或缺少首帧，可能选到不属于该样本的后续帧。部分选帧用 GROUP BY 搭配非聚合列，再在分组后 ORDER BY，组里选中的到底是不是最早的那一帧，从这里看不出来，要另行核对。所以拿到结果后要核对 upid、frame id、目标窗口和样本范围，哪一项缺失，就把不确定性原样保留下来。
+r1 选帧时按进程和时间关联，没有用下一次启动截断候选范围。部分查询先按 `startup_id` 分组，再按帧时间排序，不能保证组内取到最早一帧。最终输出的 `upid` 来自 `_ttid`，两张表却只按 `startup_id` 关联。同包多进程、连续启动或缺帧时，拿两个 frame ID 分别回查 `android_frames` 的进程和时间，再对照窗口轨道。若 `draw_frame_count` 大于 1，还要展开看各次绘制，表里只选了一个 `draw_frame_id`。
 
 <!-- gracker-diagram: ed08-02-display-observation-endpoints -->
 ![启动显示指标的三类观测端点](../../assets/diagrams/ch08/ed08-02-display-observation-endpoints.png)
@@ -540,7 +572,7 @@ Application 回调适合建立所有进程入口都需要、且耗时可控的�
 
 Android 8.0 到 Android 17 的 ART 原生支持多 DEX；Android 5.0 以下版本里 `MultiDex.install()` 的解压和安装问题，属于历史兼容路径，和本文的平台基线无关。
 
-多 DEX 仍然会影响现代 Android 上的启动表现：类在 DEX 文件里的布局、页缓存、校验、类加载，以及解释执行、JIT（运行时即时编译）、AOT 这些编译状态，都会改变启动开销。所以要通过 class loading slice、文件 I/O、编译过滤器和 Macrobenchmark 的 compilation mode 去验证具体原因；DEX 的开销来源，也不止“方法数超过 65536”这一种。
+单个 DEX 最多引用 65,536 个方法，这是文件格式限制。要查启动为什么慢，还得看类在 DEX 里的布局、页缓存、校验和类加载，以及代码走的是解释执行、JIT（即时编译）还是 AOT（提前编译）。可以对照 class loading slice、文件 I/O、编译过滤器和 Macrobenchmark 的编译模式逐项排查。
 
 
 ### AndroidX App Startup
@@ -561,7 +593,7 @@ class TelemetryInitializer : Initializer<Telemetry> {
 
 App Startup 会先初始化 `ConfigInitializer`，再调用 `TelemetryInitializer.create()`。无论是直接注册，还是被其他 eager Initializer 当作依赖发现，`Initializer` 仍然在 `InitializationProvider.onCreate()` 里执行，并且早于 `Application.onCreate()`。共享 Provider 只是把这些初始化集中到一处，它既不会自动把工作挪到后台线程，也不会自动推迟初始化时间。
 
-如果某个组件不需要在首帧前运行，我们就从合并后的 manifest 里移除对应 metadata，再检查它是否仍被其他 eager Initializer 的依赖图引用：只删直接注册、可达依赖还在，组件依然会自动初始化。等它真正脱离启动依赖图之后，再按需调用 `AppInitializer.initializeComponent()`；注意手动调用也是在调用线程同步执行，不会自动切到后台。尚未适配 App Startup 的第三方 Provider，框架不会自动接管，要用 SDK 提供的关闭开关，或者向供应方确认其他初始化入口。
+如果不需要提前初始化，在应用 Manifest 里给对应的 `<meta-data>` 加上 `tools:node="remove"`，再检查合并结果。比如只删掉 `ConfigInitializer` 的直接注册，`TelemetryInitializer` 仍会通过 `dependencies()` 找到它。等所有自动初始化的依赖都断开后，再按需调用 `AppInitializer.initializeComponent()`。手动调用仍在调用线程同步执行。没有接入 App Startup 的第三方 Provider，要另查 SDK 的关闭开关和初始化入口。
 
 <!-- gracker-diagram: ch08-02-20-app-startup-reachability -->
 ![App Startup 依赖图决定是否仍会提前初始化](../../assets/diagrams/ch08/ch08-02-20-app-startup-reachability.png)
@@ -574,7 +606,7 @@ App Startup 会先初始化 `ConfigInitializer`，再调用 `TelemetryInitialize
 
 XML 页面通常依次经历 inflate、measure、layout 和 draw。inflate 包括解析 XML 与主题属性、构造 View 和加载相关资源。measure / layout 的开销取决于树结构、自定义 View、约束和重复测量。draw 还可能触发 drawable 解析、文本布局、bitmap 解码或 GPU 上传。
 
-减少层级只是可以尝试的手段之一，`ConstraintLayout`、嵌套容器和自定义布局哪种更快，要由首帧 trace 与基准测试来判断。`AsyncLayoutInflater` 也受 View 线程安全限制；如果 Activity 必须等异步 inflate 完成才能显示，那工作虽然换了线程，TTID 却未必缩短。
+减少层级只是可以尝试的手段之一，`ConstraintLayout`、嵌套容器和自定义布局哪种更快，要由首帧 trace 与基准测试来判断。用 [`AsyncLayoutInflater`](https://developer.android.com/reference/androidx/asynclayoutinflater/view/AsyncLayoutInflater) 时，父容器的 `generateLayoutParams()` 要能安全地跨线程调用，View 构造时不能创建 `Handler` 或调用 `myLooper()`。后台构造失败会回到 UI 线程重试。即使异步 inflate 成功，如果首帧必须等它完成，TTID 也未必缩短。
 
 
 #### Compose 页面
@@ -603,7 +635,9 @@ Baseline Profile 随应用或库一起交付热点类和方法规则，ART 可�
 
 #### Startup Profile
 
-Startup Profile 是 Baseline Profile 中用于构建期 DEX layout（文件布局）的规则子集。R8 / D8 根据它安排启动相关类和方法，减少启动期间跨 DEX 读取和页面访问。它解决的是文件布局问题，和运行时 AOT 可以同时使用。规则太多、启动代码仍被分散到多个 DEX 时，布局收益就会下降。
+Startup Profile 是 Baseline Profile 中用于构建期 DEX layout（文件布局）的规则子集。R8 / D8 据此安排启动相关类和方法，尽量减少跨 DEX 读取和页面访问。它可以和 ART 的 AOT 编译一起用。如果启动代码仍分散在多个 DEX 中，收益可能打折。
+
+先确认 release 构建启用了 R8，再查 DEX 布局优化是否生效。AGP 8.1–8.2 需要在应用模块的 `baselineProfile {}` 里设 `dexLayoutOptimization = true`，从 AGP 8.3 起默认开启。只看到 `startup-prof.txt`，还不能确认 APK 里的布局已经变了。
 
 #### Cloud Profile
 
@@ -616,7 +650,9 @@ Cloud Profile 由 Google Play 汇总真实用户设备上的热点，再下发�
 
 ### 16 KB page size 与启动耗时
 
-从 Android 15 开始，AOSP 支持使用 16 KB page size（内存页大小）的设备。含 native library 的应用，必须确保 APK zip alignment、ELF segment alignment（压缩包和 ELF 段对齐）、预编译依赖，以及代码里对 page size 的假设都兼容；纯 Java / Kotlin 应用也应该在 16 KB 环境里做一遍回归测试。
+从 Android 15 开始，AOSP 支持页大小为 16 KB 的设备。应用或 SDK 带有 native 库时，要检查 ELF 段对齐、预编译依赖，以及代码里写死的页大小。未压缩的 `.so` 还要检查 APK 内的 ZIP 对齐。设备开启 16 KB 兼容模式后，部分未对齐的应用也能启动，别据此判定已经适配。纯 Java / Kotlin 应用也建议在 16 KB 环境里回归测试。
+
+[Google Play 的兼容要求](https://developer.android.com/guide/practices/page-sizes)针对 64 位设备上以 Android 15（API 35）及以上为目标平台的应用。文档注明，从 2027 年 2 月 1 日起，不支持 16 KB 页的这类应用将无法发布更新。
 
 Google 的初始测试显示，系统存在内存压力时，样本中的应用启动时间平均降低 3.16%，部分样本改善更多；这只是在一组受控测试里得到的结果，换一个应用或设备就要重新测。更大的页会同时改变页表、TLB（地址转换缓存）、页内空间浪费、缺页和 COW 粒度，所以从“页大小变为四倍”推不出“缺页次数减少四倍”。
 
@@ -731,7 +767,7 @@ Google 的初始测试显示，系统存在内存压力时，样本中的应用�
 
 #### 2.2 一份可复现的 Perfetto 配置
 
-下面的配置覆盖 Binder 配对、线程状态、Activity/WMS/渲染 slice、包元数据和应用自定义 `Trace`。把包名替换为被测应用。`android.surfaceflinger.frametimeline` 适用于 API 31+；更早设备删除该 data source，且逐项确认设备暴露的 tracepoint / atrace 类别。
+把下面的配置保存为 `binder-trace.pbtxt`，将 `atrace_apps` 换成目标包名。先核对设备开放的 tracepoint 和 atrace 类别，不能只凭配置判断事件已采到。[`android.surfaceflinger.frametimeline`](https://perfetto.dev/docs/data-sources/frametimeline) 要求 Android 12（API 31）及以上，旧设备删掉这一项。文档还注明不支持 `SurfaceView`，这类内容的显示时间要另查图层和 buffer。
 
 ```protobuf
 buffers {
@@ -795,16 +831,17 @@ data_sources {
 
 重启整个 Android framework 会改变系统缓存、服务状态和设备温度，普通应用的冷启动采集用不着这一步。我们手工采集时用两个终端：一个跑有限时长的 Perfetto，另一个强停并启动目标 Activity。
 
-终端 A 使用下面的命令启动采集。
+终端 A 在配置文件所在目录执行下面的命令。示例用于 Android 10（API 29）及以上设备的本地调试。`-c -` 让设备从标准输入读配置，`<` 由电脑上的 shell 处理，trace 写到设备的 `/data/misc/perfetto-traces/`。
 
 ```bash
-adb push binder-trace.pbtxt /data/local/tmp/
-adb shell perfetto --txt \
-  -c /data/local/tmp/binder-trace.pbtxt \
-  -o /data/local/tmp/cold-start-binder.pftrace
+adb shell perfetto --txt -c - \
+  -o /data/misc/perfetto-traces/cold-start-binder.pftrace \
+  < binder-trace.pbtxt
 ```
 
-该命令在配置的 15 秒结束后退出。保持终端 A 运行，再执行终端 B 的启动命令。
+为什么不把配置直接推到 `/data/local/tmp/`？[Perfetto 配置文档](https://perfetto.dev/docs/concepts/config#android)指出，Android 12 以前的非 root 设备受 SELinux 限制，配置要从标准输入传入。Android 12 起也可以用 `/data/misc/perfetto-configs/`。`--txt` 从 Android 10 才支持，且[只建议用于本地测试](https://developer.android.com/tools/perfetto)；生产采集用二进制配置。旧设备可先按 2.4 检查 atrace 类别。
+
+看到采集开始后，在 15 秒内执行终端 B 的启动命令。
 
 终端 B 用 `am start -S` 终止目标包的现有进程并启动指定 Activity。
 
@@ -813,14 +850,16 @@ adb shell am start -W -S \
   -n com.example.app/.MainActivity
 ```
 
-采集结束后再执行 `adb pull /data/local/tmp/cold-start-binder.pftrace .`。
+等终端 A 正常退出，再执行 `adb pull /data/misc/perfetto-traces/cold-start-binder.pftrace .`。打开 trace，先核对目标包的启动区间是否完整，再查 Binder 事件和调度轨道。
 
 
-手工 `am start -S` 得到的“进程冷启动”，只保证目标进程已经终止并重建，文件页缓存、shader cache 和 ART 编译产物都还可能留着。本文核对的 Macrobenchmark COLD setup 则依次尝试清 shader cache、终止进程和 `dropKernelPageCache()`；描述这套协议时，我们要按实际动作写全，压缩成“只有终止进程”会误导复测。缓存清理成不成功，取决于库版本、API、设备权限等条件，所以要记录实际结果；复测还要固定 CompilationMode、温度、动画和迭代次数。
+`am start -S` 强停后再启动，文件页缓存、shader cache 和 ART 编译产物都可能还在。用 `LaunchState` 和进程轨道确认确实换了进程。相比之下，[这版 Macrobenchmark](https://android.googlesource.com/platform/frameworks/support/+/81a15b38f0c76e5c8f3c242ba72e4bcda1daaa32/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Macrobenchmark.kt#476) 的 COLD 准备步骤依次调用 `dropShaderCache()`、`killProcess()`、`dropKernelPageCache()`，最后检查进程是否还活着。
+
+清 shader cache 可以被配置跳过，执行时还受目标应用的 ProfileInstaller 和设备权限限制。清内核页缓存时，API 31 及以上走 `perf.drop_caches`，更早的非 root 设备可能只记录失败警告。复测要保存库版本和实际清理结果，并固定编译模式、温度、动画和迭代次数。
 
 #### 2.4 用 atrace 快速查看
 
-手头只有 atrace 时，类别要作为位置参数传入，`-c` 表示 circular buffer，也就是缓冲区写满后覆盖最旧的事件。
+手头只有 atrace 时，先用 `adb shell atrace --list_categories` 确认设备支持哪些类别，再把类别作为位置参数传入。`-c` 表示缓冲区写满后覆盖最旧的事件。
 
 ```bash
 adb shell atrace --async_start -c -b 20000 -a com.example.app \
@@ -833,7 +872,7 @@ adb shell atrace --async_stop -z > cold-start.atrace
 
 #### 2.5 应用代码标记业务边界
 
-`androidx.tracing.Trace` 会通过 Android tracing API 写入应用 slice，用来标出某段业务代码从哪里开始、到哪里结束；它和 Perfetto Native SDK 是两套接入方式。同步代码要用 `try/finally` 保证区间闭合。
+`androidx.tracing.Trace` 通过 Android tracing API 写入应用 slice，和 Perfetto Native SDK 是两套接入方式。同步区间要在同一线程上成对开闭，用 `try/finally` 保证异常时也能结束。下面的 `Bookmark` 和 `bookmarkProvider` 代表应用自己的数据和查询接口。
 
 ```kotlin
 fun loadBookmarks(): List<Bookmark> {
@@ -867,14 +906,16 @@ fun loadBookmarks(): List<Bookmark> {
 
 其中 `upid` 和 `utid` 分别是 Trace Processor 为进程和线程分配的内部 ID；client/server OOM score 表示进程在内存回收时的相对被杀优先级。
 
-`aidl_name` 取自服务端的 AIDL/HIDL 插桩，HIDL 是较早用于 HAL 接口描述的一套机制；没有对应插桩时 `aidl_name` 可以为空，这时 Binder 调用照样发生了，只是没有可用的名称。`android_binder_metrics_by_process` 只有 `process_name`、`pid`、`slice_name` 和 `event_count`，是一张计数视图，想看平均延迟，还得回到配对表。
+`binder_txn_id` 和 `binder_reply_id` 是 Trace Processor 的两端 `slice.id`，不要拿它们直接匹配内核 `binder_transaction` 的 `debug_id`。同步事务的 `aidl_name` 来自服务端 AIDL/HIDL 插桩，HIDL 是较早用于描述 HAL 接口的机制。没有对应插桩时，这一列可以为空。查询里的 `<unresolved>` 可能把多个接口归在一起，不能当成一个具体方法。
 
-这张标准表通过 `flow` 关系，把客户端的 `binder transaction` slice 和服务端的 `binder reply` 或 async receive 关联起来；在 Perfetto UI 里，flow 通常显示为连接两个 slice 的因果箭头。目标死亡、frozen rejection（因目标被冻结而被拒绝）或采集丢事件时，客户端和服务端可能配不上对，这些事务也就从标准表里缺席，所以 Freezer 的问题要另找入口查（见 6.4）。r1 的同步配对还排除 client/server 的未闭合时长 `-1`，并要求 `client_dur >= server_dur`；所以手里的标准表，记的是成功配对的事务，并不是全部发送尝试的台账。
+同步事务通过 `flow` 把客户端的 `binder transaction` 连到服务端的 `binder reply`，在 Perfetto UI 里通常显示为箭头。r1 排除两端任一时长为 `-1` 的未闭合事务，还要求 `client_dur >= server_dur`。目标死亡、冻结拒绝或采集丢事件都可能让配对失败，所以这张表不能用来清点所有发送尝试（见 6.4）。
+
+oneway 则配对 `binder transaction async` 和 `binder async rcv`。r1 的 `BinderTracker` 把这两个事件记成时长为零的标记。想看服务端实际执行了多久，要继续查接收线程上的 AIDL 或业务 slice。这里的 `server_dur = 0` 既不代表处理没有成本，也不代表目标被冻结。
 
 
 #### 3.2 四段时间怎样解释
 
-对完成配对的同步事务，我们可以把耗时近似拆成下面四段：
+下面四个时间值中，第一个是客户端总时长，后三个是它的分段，不能把四个数加起来。这种拆法只适用于完成配对的同步事务：
 
 | 分段 | 计算 | 包含内容 |
 |---|---|---|
@@ -912,7 +953,7 @@ fun loadBookmarks(): List<Bookmark> {
 
 ### 四、Perfetto SQL：从启动窗口到事务原因
 
-表的来历和四段耗时的含义都对过一遍之后，我们把查询串成一条线：先锁定目标启动，再列出启动窗口内的事务，最后拆到等待原因。
+先锁定目标启动，再列出与启动窗口相交的事务，最后查线程在等什么。
 
 #### 4.1 找到目标启动
 
@@ -933,7 +974,7 @@ WHERE s.package = 'com.example.app'
 ORDER BY s.ts, p.upid;
 ```
 
-`startup_slice_ms` 是标准库识别到的启动 slice 的时长，要把它当另一个工具的 TTID 用，先核对两边的定义。我们先用包名、类型、时间和关联的 `upid` 确认样本：r1 的进程匹配依赖包元数据与 `bindApplication` / Activity 等标记，缺包元数据时还有进程名前缀回退，所以关联结果也要人工复核，身份以人工确认为准。查不到结果时，检查 `am`/`wm`、进程/包名数据和分析器版本；别改成对整条 trace 求和来代替目标窗口。
+`startup_slice_ms` 是标准库识别到的启动区间长度，不一定等于 TTID。r1 优先采用平台标出的启动类型，缺失时才用 `bindApplication`、`activityStart` 和 `activityResume` 推断。关联进程时，只有 `package_list` 为空才回退到按包名前缀匹配进程名，还要在窗口内找到主线程的 `activityResume`。所以即使有 `startup_id`，也可能没有 `upid`。这时先查 `am`/`wm`、进程和包名数据及分析器版本，别用整份 trace 的事务总和代替启动样本。
 
 
 #### 4.2 冷启动窗口内的 Top-N 同步事务
@@ -1080,14 +1121,13 @@ ORDER BY startup_reason_ms DESC;
 
 #### 4.5 查询 Binder 计数画像
 
-`android_binder_metrics_by_process` 能快速确认每个进程记录到了哪些 Binder slice，适合先检查有哪些 Binder 切片进入了分析；不过计数只够做第一步筛查，采集是否完整，还要看 trace loss、覆盖和配不上的事件。
+`android_binder_metrics_by_process` 适合先查整份 trace 里出现了哪些 Binder slice。r1 只按 `process_name` 和 `slice_name` 分组，同名进程重启前后的记录会合在一起。视图虽然有 `pid` 列，但它没参与分组，不能用它把整组计数归给某一次启动。
 
 ```sql
 INCLUDE PERFETTO MODULE android.binder;
 
 SELECT
   process_name,
-  pid,
   slice_name,
   event_count
 FROM android_binder_metrics_by_process
@@ -1097,7 +1137,7 @@ WHERE process_name = 'com.example.app'
 ORDER BY event_count DESC;
 ```
 
-结果里只有各类 slice 的事件数，启动窗口和耗时都不在其中，所以性能归因仍要回到 `android_binder_txns`。
+要区分进程实例，回到 4.2，用 `client_upid` 和启动窗口过滤配对表。判断采集是否完整，还要检查丢事件统计和配不上的事务。
 
 
 ### 五、冷启动中常见的 Binder 瓶颈模式
@@ -1123,7 +1163,7 @@ ORDER BY event_count DESC;
 
 #### 5.2 WindowManager 的必要同步事务
 
-`ViewRootImpl.setView()` 经 `IWindowSession.addToDisplayAsUser()` 注册窗口，后续 `relayout()` 获取布局和 Surface（图形缓冲区的载体）相关结果，`finishDrawing()` 在绘制完成后上报。其中 add 和需要结果的 relayout 路径是同步调用；r1 还有 `relayoutAsync` 等 oneway 变体，`finishDrawing()` 本身也是 oneway。所以绘制完成的上报不表示客户端在等 WMS 处理结束，更不证明 present 已完成。排查时，要减少这些调用之前的应用侧工作，并确认 WMS 服务端有没有出现异常长的处理或派发间隔。
+`ViewRootImpl.setView()` 经 `IWindowSession.addToDisplayAsUser()` 注册窗口。r1 中，注册窗口和需要返回布局、Surface 相关结果的 `relayout()`、`relayout2()` 都是同步调用。`relayoutAsync()`、`relayoutAsync2()` 和上报绘制的 `finishDrawing()` 则是 oneway。看到 `finishDrawing()` 返回，不能推断 WMS 已经处理完，更不能推断画面已经显示。排查同步调用时，先看派发间隔，再展开 WMS 的服务端区间。
 
 <!-- gracker-diagram: ch08-02-44-window-syncness -->
 ![WMS 各类调用的同步与 oneway 语义](../../assets/diagrams/ch08/ch08-02-44-window-syncness.png)
@@ -1134,7 +1174,7 @@ ORDER BY event_count DESC;
 
 #### 5.3 Provider 与 SDK 初始化
 
-本进程 Provider 的对象创建和 `onCreate()` 属于应用主线程工作。获取远端 Provider 会调用 AMS；Provider 初始化内部还可能访问 PKMS、Settings、账号、网络或另一 Provider。
+启动时安装本进程 Provider，创建对象和执行 `onCreate()` 都占用应用主线程。获取远端 Provider 时，`ActivityThread.acquireProvider()` 会先尝试复用已有引用，没拿到才向 AMS 调 `getContentProvider()`。Provider 初始化内部还可能访问 PKMS、Settings、账号、网络或另一 Provider。
 
 通过 manifest（应用清单）注册的 Initializer 仍会在启动阶段执行。要延后它，就移除对应 metadata，确认它不再是其他 eager Initializer 的可达依赖，再在业务允许的时点手动调用；`AppInitializer.initializeComponent()` 在调用线程同步执行（见前文「AndroidX App Startup」）。第三方 Provider 能否移除，要遵循它的文档。
 
@@ -1210,7 +1250,7 @@ r6 kernel 在选中目标 Binder 线程之后调用 `binder_transaction_priority
 | 事务类型 | r6 行为 |
 |---|---|
 | 同步事务 | 拒绝入队并向调用方返回 `BR_FROZEN_REPLY` |
-| oneway | 允许进入 async（异步）队列，并向调用方报告 `BR_TRANSACTION_PENDING_FROZEN` |
+| oneway | 允许排队，向发送线程返回 `BR_TRANSACTION_PENDING_FROZEN`，不代表服务端已处理 |
 
 libbinder 在 `waitForResponse()` 里收到 `BR_FROZEN_REPLY` 后，会根据 frozen-object error code 开关返回 `FROZEN_OBJECT`，或者为了兼容旧行为返回 `FAILED_TRANSACTION`。前台应用调用 `system_server` 时，通常碰不上 system_server 被冻结；更常见的方向反过来，是系统或前台进程去访问 cached/frozen 的应用、Provider 或 Service。
 
@@ -1228,10 +1268,9 @@ SELECT
   f.ts,
   t.tid,
   t.name AS thread_name,
-  printf(
-    '0x%x',
-    cast(EXTRACT_ARG(f.arg_set_id, 'cmd') AS int)
-  ) AS binder_return_cmd
+  CASE WHEN EXTRACT_ARG(f.arg_set_id, 'cmd') IS NOT NULL
+       THEN printf('0x%x', cast(EXTRACT_ARG(f.arg_set_id, 'cmd') AS int))
+  END AS binder_return_cmd
 FROM ftrace_event AS f
 LEFT JOIN thread AS t
   USING (utid)
@@ -1239,13 +1278,15 @@ WHERE f.name = 'binder_return'
 ORDER BY f.ts;
 ```
 
-r6 UAPI（用户空间与内核共享的接口定义）中，`BR_FROZEN_REPLY = _IO('r', 18)`，`BR_TRANSACTION_PENDING_FROZEN = _IO('r', 20)`。查询结果中的十六进制值要按该版本的 UAPI 映射回命令名。
+r6 UAPI（用户空间与内核共享的接口定义）中，`BR_FROZEN_REPLY = _IO('r', 18)`，`BR_TRANSACTION_PENDING_FROZEN = _IO('r', 20)`。按设备的 UAPI 解码，别把 pending 当成同步拒绝。`binder_return` 本身没有目标 PID 或事务 ID，遇到嵌套调用，要顺着同一线程的命令和事务顺序回查目标，不能只按时间最近配对。
+
+`CASE` 只在 `EXTRACT_ARG` 返回空值时保留 `NULL`，避免 `printf` 把它显示成 `0x0`。它检查不了原始数据是否完整。如果返回码与事务方向或进程状态矛盾，先回查原始事件，别直接计入冻结次数。
 
 Trace Processor 的 `ftrace_event` 是一张调试表，关闭原始 ftrace 事件解析后可能为空。团队要做长期统计，应该在采集端或自己的 Trace Processor metric（分析指标）里明确解析这两个命令，并保留失败事务的客户端、目标和时间窗。
 
 #### 6.5 `TF_UPDATE_TXN` 的替换条件
 
-目标进程 frozen，且同一 Binder node（驱动中代表一个 Binder 实体的对象）已有 pending async transaction（待处理的异步事务）时，新事务只有满足以下条件才可能替换旧事务：
+目标进程 frozen 时，第一笔 oneway 可以交给选中的线程或进入进程队列。同一 Binder node（驱动中代表一个 Binder 实体的对象）已有异步事务在途，后续事务才会走 `node->async_todo` 分支。r6 只在这个队列里查找可替换的旧事务，并要求：
 
 - 新旧事务都带 `TF_ONE_WAY | TF_UPDATE_TXN`；
 - 目标进程、transaction code、完整 flags 相同；
@@ -1276,7 +1317,7 @@ Trace Processor 的 `ftrace_event` 是一张调试表，关闭原始 ftrace 事�
 
 #### 7.2 自有 AIDL 的 oneway 选择
 
-公开系统 API 的同步或 oneway 属性由平台 AIDL 固定，应用在调用点没有改写的余地。对自有 AIDL，如果业务不需要同步返回结果，可以选 oneway（单向异步调用），但协议还要处理：
+系统 AIDL 接口的同步或 oneway 属性由平台定义，应用不能在调用点改写。自有接口如果已经发布，要[保持向后兼容](https://developer.android.com/develop/background-work/services/aidl)，不能直接把旧客户端依赖的同步方法改成异步。为不需要同步结果的业务设计 oneway（单向异步调用）时，还要考虑：
 
 - 无同步返回值和服务端异常回传；
 - 调用方撤销、超时、重试和幂等，也就是重复发送同一请求时避免额外副作用；
@@ -1311,7 +1352,7 @@ Macrobenchmark 是 AndroidX 提供的应用级基准测试工具，A/B 的意思
 这里的 Binder Layer，指从内核驱动事件到 Trace Processor 事务配对的整条观测链路。r1 源码里与之相关的能力有两类：
 
 - r6 kernel 的 `binder_command` / `binder_return` 让 `BinderTracker` 在失败、frozen 和 nested transaction（嵌套事务）场景中更可靠地维护事务栈；
-- Perfetto `android.binder` 表提供 sync/async、client/server、AIDL 名称、OOM score、package metadata（包版本等元数据）与 monotonic-duration（扣除系统 suspend 区间）相关字段。这些字段描述事务自身的属性；线程 Running / Runnable 的时长和 CPU time，要按前文四段分解的方式另算。
+- `android.binder` 模块的 `android_binder_txns` 表提供同步与异步标记、两端线程、AIDL 名称、OOM score、包元数据和扣除系统 suspend 的时长。线程 Running / Runnable 各占多久，仍要用事务区间和线程状态求交集。
 
 
 因目标冻结而失败的事务，这些能力也补不进 `android_binder_txns`，替代查法见 6.4。分析工具升级版本后，应该先读所用 tag（源码版本标签）的表定义，再写 SQL：网页上最新版 stdlib 的列，在按 r1 源码构建或其他版本的 Trace Processor 里未必存在。设备的 Android 版本，也不唯一决定离线分析器的版本。
@@ -1337,7 +1378,13 @@ Macrobenchmark 是 AndroidX 提供的应用级基准测试工具，A/B 的意思
 
 #### 🔸 真实案例分析
 
-一份经得起复盘的案例，除了“优化了多少毫秒”，还应保留原始 trace、采集配置、构建信息和 SQL。复盘顺序可以固定为：
+回到开头那笔 `relayout`。下载 Perfetto 的 [android_calculator_startup.pb](https://storage.googleapis.com/perfetto/test_data/android_calculator_startup.pb-c71765f5ea1588fa2ba63db86d04652b5feb3647923f85bad951163157c95718)，可用 [r1 测试数据的 SHA-256](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/test/data/android_calculator_startup.pb.sha256) 核对文件。trace 元数据标的是 API 35，这里只用它演示如何读数，不能拿来定 Android 17 的性能预算。
+
+在 Trace Processor v58.2 中，把 4.1–4.4 的包名换成 `com.google.android.calculator`。4.1 查到一次冷启动。4.2 按窗口交集排序，排在第一的是主线程发往 `system_server` 的 `IWindowSession.relayout`，整笔事务都落在启动窗口内。客户端约 2.822 ms，其中派发约 0.033 ms，服务端约 2.741 ms，reply 残差约 0.048 ms。光看这个分布，优先查服务端比先调线程池更有依据。
+
+按这笔事务的 `binder_txn_id` 看 4.4，服务端有约 1.988 ms 被归为 `Running`，约 0.618 ms 被归为 `binder`。再用 `binder_reply_id` 找到服务端 slice，展开子调用，能看到同一线程向 SurfaceFlinger 发了三笔同步 `createSurface`。这些调用已经包含在 `relayout` 里，不能再加到 2.822 ms 上。至于哪笔能省掉，这份 trace 没有给出答案。
+
+换成自己的应用做优化对比时，保留原始 trace、采集配置、构建信息和 SQL，按下面的顺序复盘：
 
 1. 用 `android_startups` 锁定目标 `startup_id`。
 2. 列出主线程 Top-N 同步事务，记录 txn ID（事务 ID）。
@@ -1346,9 +1393,6 @@ Macrobenchmark 是 AndroidX 提供的应用级基准测试工具，A/B 的意思
 5. 只改一个变量，记录代码差异。
 6. 以相同设备条件重复 Macrobenchmark。
 7. 将启动分布和 Binder 分段指标一起归档。
-
-案例拿不出原始材料时，文中的毫秒数就只能当示例看；其他应用的预算和阈值，要按自己的实测来定。
-
 
 ### 与相关章节的分工
 
@@ -1377,7 +1421,7 @@ Macrobenchmark 是 AndroidX 提供的应用级基准测试工具，A/B 的意思
 - 是否区分独立本地 I/O 与发生在 Binder 事务内部的 I/O，而非把全部 I/O 从事务 wall time 中扣掉？
 - 是否只对自有 AIDL 讨论同步/oneway 改造？
 - 是否用 Macrobenchmark 多轮验证，并固定编译、温度和数据条件？
-- 正文平台源码是否锚定 `android-17.0.0_r1`，kernel 是否锚定 `android17-6.18-2026-06_r6`？
+- 设备的 Framework、内核分支和离线 Trace Processor 版本，分别与这里的实现有哪些差异？
 
 
 ## 常见误区
@@ -1409,9 +1453,9 @@ Baseline / Startup Profile 主要帮助覆盖路径的运行前编译、代码�
 
 ## 结论
 
-本文讲的普通新进程 Activity 路径，从启动请求开始，经 Zygote fork、ActivityThread 绑定、Provider 与 Application 初始化，再执行 Activity/UI 与首帧工作；系统绘制回报、GPU 和显示合成的时间可能交叠，要按各工具的端点和真实依赖来解释。温启动与热启动复用的状态不同，所以测量前要先说清用的是哪一种定义。
+查冷启动时，先确认进程是按需 fork，还是从 USAP 池取出后再专门化。随后沿着应用绑定、Provider 和 Application 初始化、Activity 创建一路查到首帧。温启动与热启动复用的状态不同，比较前要说清各自的定义。
 
-TTID 回答“首帧何时出现”，TTFD 回答“主内容何时可用”。我们手里的工具各管一段：`am start -W` 和 Logcat 适合快速检查，Macrobenchmark 用于可重复对比，`ApplicationStartInfo` 提供结构化时间点，Perfetto 用于逐阶段归因。把这些测量的统计口径统一之后，启动优化结果才能被复测和解释。
+`am start -W` 和 Logcat 适合快速检查，`ApplicationStartInfo` 提供阶段时间戳，Perfetto 能把主线程的一笔等待追到服务端。像计算器的 `relayout`，服务端还会继续调用别的进程。改完代码，用同一套 Macrobenchmark 条件复测 TTID 和 TTFD，并确认应用上报的就绪条件没变。事务少了，用户未必更早看到能用的页面。
 
 
 ## 参考资料
