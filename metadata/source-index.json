@@ -657,11 +657,20 @@
       "chapter": "ch08",
       "path": "vault/DeepResearch/2026-07-18-android17-boot-timing-startup-performance-monitoring.md",
       "processed_at": "2026-07-18T20:43:16.552142+08:00",
-      "route_status": "unrouted-existing-chapter-needed",
-      "routed_at": "2026-07-25T13:53:24.486291+08:00",
+      "route_status": "existing-chapter-routed",
+      "routed_at": "2026-12-28T06:20:26.834692+08:00",
       "score": 17,
       "summary": "# 源码调研：Android 17 性能优化：Boot Timing 优化与 Startup 性能监控体系重构 📅 2026-07-18 | AIW · 每日源码调研 ## 盲区来源 关联章节 §3.15，重要程度：高，原始描述：Android 17 引入了新的 Boot Timing 优化框架，包括冷启动时间监控、热启动性能提升和启动失败诊断机制。研究价值在于深入理解 Android 启动性能监控体系重构，为开发者和性能工程师提供优化",
-      "title": "[DeepResearch] 源码调研：Android 17 性能优化：Boot Timing 优化与 Startup 性能监控体系重构"
+      "title": "[DeepResearch] 源码调研：Android 17 性能优化：Boot Timing 优化与 Startup 性能监控体系重构",
+      "previous_route_status": "unrouted-existing-chapter-needed",
+      "target_path": "src/part5-app/ch21-startup/03-contentprovider-multiprocess-startup.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "性能优化",
+        "boot",
+        "timing",
+        "startup"
+      ]
     },
     {
       "action": "indexed-only-chapter-freeze",
@@ -8071,6 +8080,71 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/2026-12-27-tech-borischerny-software-singularity/We are entering the software singularity-中文翻译.md",
+      "title": "[技术文章] 我们正在进入软件奇点",
+      "summary": "1948 年，软件的时代开始了。从机器码起步，我们开始把虚拟指令加载进计算机的内存来编程，而不再像之前几十年那样使用物理的打孔卡和开关。然后我们造出了第一批高级语言。在接下来的几十年里，它们的复杂度不断提升：从 COBOL，到 Prolog，到 Python、Haskell、Java，以及其间的每一个语言家族。现在，我们写提示词，模型用它生成源码。 如果我们按语言画出程序...",
+      "chapter": "ch04",
+      "processed_at": "2026-12-28T06:20:26.698608+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "java",
+        "are",
+        "the",
+        "software"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-27-vLLM工具会话兼容-研究材料/05-写作质检.md",
+      "title": "[DeepResearch] 写作质检与交付核验",
+      "summary": "# 写作质检与交付核验 ## L1：通过 主稿、详报、笔记机械词库零命中；禁止对比句、咨询壳、研究字段、路径残留均未进入读者正文。技术 URL、源码行号和标识符按原文保留。主要笔记均在前十二行出现执行摘要。关键源码主张有固定 tag 或提交定位；历史缺陷不写作当前缺陷。 ## L2：通过 开头三句说明 Messages 接入与工具中断的关系。正文顺着工具往返、新增工具、前端差异、流式、服务端搜索推进。每节有实际对象和条件，没有连续堆未解",
+      "chapter": "ch16",
+      "processed_at": "2026-12-28T06:20:26.698608+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-27-vLLM工具会话兼容-研究材料/03-contradictions.md",
+      "title": "[DeepResearch] 分歧记录",
+      "summary": "# 分歧记录 ## latest 默认 auto，固定发行版仍为 0 latest 文档与 #72769 描述 auto；固定 tag 和提交代码仍默认 0。采用固定源码描述 v0.36.0，以启动日志描述实际部署，不断言主分支文档错误。 ## Qwen4 的修复已合并，不代表发行 tag 含修复 #75205 的合并记录为真；固定 tag 仍调用 initial_tools 且忽略 developer tools。两者分别写明，禁止只",
+      "chapter": "ch08",
+      "processed_at": "2026-12-28T06:20:26.698608+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part3-tools/ch14-perfetto/02-perfetto-ui-state-tracks.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "auto",
+        "文档与",
+        "tag",
+        "tools",
+        "developer"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-27-vLLM工具会话兼容-研究材料/03-固定版本反证-dump-3.md",
+      "title": "[DeepResearch] 第三波：固定版本复核",
+      "summary": "# 第三波：固定版本复核 ## 新证据 v0.36.0 tag 指向 770a0d5eab903ce8c34f7fd24334cb190dabae94。该提交直接读取 envs.py 仍默认 0。[30,36] 本地提取发行源码中的 _use_rust_frontend 函数实际执行，未设置环境变量时返回 False；auto 返回 None；1 返回 True；0 返回 False。[04-静态核验结果] 固定 tag 中 Qwen4",
+      "chapter": "ch16",
+      "processed_at": "2026-12-28T06:20:26.698608+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part1-fundamentals/ch01-architecture/19-display-windowmanager-architecture.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "tag",
+        "use",
+        "frontend",
+        "auto"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
