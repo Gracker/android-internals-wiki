@@ -2,11 +2,11 @@
 title: Crash 与 ANR 监控体系
 chapter: '26.2'
 section: '26.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 crash/ANR paths; Android 10-17 exit-info, profiling, WebView, symbolication and Android vitals docs; Android/Kotlin coroutine suspension docs, reviewed 2026-10-25; POSIX signal safety, ART SIGQUIT, tombstoned FD ownership, Java Thread.State and asynchronous component deadlines rechecked; no crash/ANR/device injection
+last_verified: '2026-12-27'
+last_source_verified_at: '2026-12-27'
+last_verified_against: AOSP android-17.0.0_r1 crash/ANR paths; Android 10-17 exit-info, profiling, WebView, symbolication and Android vitals docs; Android/Kotlin coroutine suspension docs, reviewed 2026-10-25; POSIX signal safety, ART SIGQUIT, tombstoned FD ownership, Java Thread.State and asynchronous component deadlines rechecked; 2026-12-27 limited to Binder IPC, isolated process exit records and WebView renderer modes and callbacks against android-17.0.0_r1 and Android API docs; no crash/ANR/device injection
 last_idle_audit_at: '2026-10-19T10:40:11+08:00'
 confidence: high
 sources:
@@ -106,6 +106,14 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java
 - type: source
   path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_catcher.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/IBinder.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/IPCThreadState.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebView.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebViewRenderProcessClient.java
 tags:
   - crash-reporting
   - symbolication
@@ -127,7 +135,7 @@ related_chapters:
 - '17.11'
 last_draft_polish_at: '2026-08-15T18:25:21+08:00'
 last_review_finalize_at: '2026-08-15T18:25:21+08:00'
-last_rework_at: '2026-08-15T18:25:21+08:00'
+last_rework_at: '2026-12-27T09:39:20+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part2-performance/ch09-anr/9.11-enterprise-anr-monitoring-platform-design.md
@@ -200,7 +208,7 @@ Native Crash 这边，Android 平台的路径约束更多。debuggerd 是 Androi
 | `breadcrumbs` | 提供崩溃前的有限操作轨迹；breadcrumb 是预先记录的关键事件摘要 | 平时写入固定容量环形缓冲区，现场只读取已完成槽位 |
 | `privacy_policy_version` | 追踪脱敏与字段许可规则 | 不保存用户明文输入、认证令牌（token）或完整 URL |
 
-对 Java 路径，我们可以在受控上限内输出异常类型和堆栈；对 Native 路径，推荐让成熟 SDK 或平台机制保存寄存器、线程和内存映射。若某个字段必须通过分配、锁或 Binder（Android 进程间通信机制）调用才能获取，它就进不了 Native 信号处理器的最小字段清单。
+对 Java 路径，我们可以在受控上限内输出异常类型和堆栈；对 Native 路径，推荐让成熟 SDK 或平台机制保存寄存器、线程和内存映射。如果取一个字段要分配堆内存、加锁或发起 Binder（Android 进程间通信机制）调用，就别在 Native 信号处理器里采集它。比如，同步跨进程调用会让崩溃线程等对端返回。
 
 #### 序列化：摘要与附件分开演进
 
@@ -242,7 +250,7 @@ SQLite 适合在进程恢复后做索引，记录“待上传、上传中、已�
 
 ### 多进程 Crash 上报的可靠性保证
 
-“多进程”至少包含三类对象：应用自己声明的普通进程、isolated service（隔离服务）进程，以及 WebView renderer（网页渲染进程）。后两类由不同的系统约束管理，三者的初始化假设也要分别建立。
+多进程上报至少要区分三类进程：应用自己声明的普通进程、isolated service（隔离服务）进程，以及多进程模式下的 WebView renderer（负责解析和绘制网页的独立渲染进程）。隔离服务和渲染进程受到的系统限制不同，采集器能装在哪儿、由谁初始化，得分别看。
 
 #### 普通应用进程：各自捕获，统一归集
 
@@ -275,7 +283,7 @@ WebView 渲染进程由系统和 WebView 实现管理，应用没有在里面安
 
 清单里设置 [`android:isolatedProcess="true"`](https://developer.android.com/guide/topics/manifest/service-element#isolated) 的 Service（Android 服务组件）会在特殊隔离进程中运行。该进程没有自己的应用权限，只能通过 Service 的启动或绑定接口与应用交互。它虽然来自同一个 APK，我们设计采集与上传时仍要把它当成一个能力受限的独立进程，默认它做不了直接访问应用私有状态、发起网络上传这类事。
 
-可行的设计是：应用的管理进程通过受控 IPC（Inter-Process Communication，进程间通信）接收隔离服务平时产生的有限诊断数据；进程退出后，再用 `ApplicationExitInfo` 对照进程名、Linux 用户标识（UID）、时间和退出原因补齐记录。隔离进程崩溃后，Binder（Android 跨进程调用机制）调用能否继续执行并无保证，收尾保存所需的数据要在崩溃前就交出去。
+隔离服务在正常运行时就应通过受控 IPC（Inter-Process Communication，进程间通信）把必要的诊断摘要交给应用的管理进程。等到隔离进程崩溃，最后一次 Binder 调用未必能完成。API 30 起，管理进程还可以查本应用近期的 `ApplicationExitInfo`，按进程名、进程实际使用的 Linux 用户标识（UID）、退出时间和原因核对并补齐记录。
 
 
 #### 动态特性模块的版本记录
@@ -602,7 +610,9 @@ trace、breadcrumb、URL、文件路径、Intent 和线程名都可能含敏感�
 
 上报侧按 `process_name` 聚合，子进程的 ANR 记在子进程自己名下。主进程等待子进程 Binder 返回时，主进程记录的是等待现场，子进程记录的是执行现场，两条记录通过调用 ID、`session_id` 或时间窗口关联。
 
-WebView renderer（WebView 渲染进程，负责解析和绘制网页内容的独立进程）是另一条单独的线：应用没法在该进程内安装通用采集器。API 29 及以上可在宿主侧通过 `WebViewRenderProcessClient.onRenderProcessUnresponsive()` 观察 renderer 对某个 WebView 未响应，并用 `onRenderProcessResponsive()` 识别恢复；回调可能重复，同一 renderer 也可能被多个 WebView 共享。这条信号来自 WebView 渲染进程，system_server 确认宿主 App 发生 ANR 是另一回事。若选择终止 renderer，还必须为所有受影响的 WebView 正确处理 `WebViewClient.onRenderProcessGone()`。
+应用没法在 WebView 渲染进程里安装通用采集器。API 29 起，宿主可以通过 `WebViewRenderProcessClient.onRenderProcessUnresponsive()` 知道哪个 WebView 的渲染器未响应。渲染器持续未响应时，同一个 WebView 可能多次触发这个回调，恢复时则触发一次 `onRenderProcessResponsive()`。我们把渲染器未响应和 system_server 确认的宿主 App ANR 分开统计。
+
+单进程模式下，回调的 renderer 参数为 `null`。多进程模式下，多个 WebView 可能共享同一个渲染进程。宿主若选择终止这个进程，就必须为每个受影响的 WebView 处理 `WebViewClient.onRenderProcessGone()`，否则宿主也会退出。
 
 #### Kotlin 协程与 ANR 现场
 
@@ -627,7 +637,7 @@ Crash 与 ANR 可以共享事件信封、构建标识、附件存储、符号化
 - [Android Vitals：Crash](https://developer.android.com/topic/performance/vitals/crash)
 - [ApplicationExitInfo](https://developer.android.com/reference/android/app/ApplicationExitInfo)
 - [ActivityManager.getHistoricalProcessExitReasons](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,%20int,%20int))
-- [WebView renderer（渲染进程）退出处理](https://developer.android.com/develop/ui/views/layout/webapps/handle-termination)
+- [WebView 渲染进程退出处理](https://developer.android.com/develop/ui/views/layout/webapps/handle-termination)
 - [ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager)
 - [ProfilingTrigger](https://developer.android.com/reference/android/os/ProfilingTrigger)
 - [Android 17：profiling triggers](https://developer.android.com/about/versions/17/features#profiling-triggers)
