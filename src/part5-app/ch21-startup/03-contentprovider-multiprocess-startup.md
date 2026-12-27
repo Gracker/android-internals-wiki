@@ -135,7 +135,7 @@ Instrumentation.callApplicationOnCreate(app)
 <!-- gracker-diagram: a224-02-batch-publish -->
 ![逐个实例化与初始化，当前批次 holder 一次发布](../../assets/diagrams/ch21/a224-02-batch-publish.png)
 
-图：Provider类加载和同步入口逐个累积；publishContentProviders不是每个Provider各发一次。
+图：Provider 类加载和同步入口逐个累积；publishContentProviders 一次发布当前批次全部 holder。
 
 #### 1.2 初始化顺序
 
@@ -212,7 +212,7 @@ for provider in application.findall("provider"):
     )
 ```
 
-脚本的输入应是构建工具生成的可读 XML，APK 里编译后的二进制 XML 它解析不了。中间产物路径会随 AGP 变化，所以要从当前构建输出或 Android Studio 获取，别把某个 AGP 版本的 `intermediates` 路径写死在工具中。
+脚本的输入应是构建工具生成的可读 XML，APK 里编译后的二进制 XML 它解析不了。中间产物路径会随 AGP 变化，所以我们从当前构建输出或 Android Studio 获取，别把某个 AGP 版本的 `intermediates` 路径写死在工具中。
 
 
 #### 3.2 每个 Provider 要记录什么
@@ -229,7 +229,7 @@ for provider in application.findall("provider"):
 | 必要性 | TTID 前、TTFD 前、功能首用或未使用 |
 | 运维 | 显式初始化 API、停止/禁用、回退和供应商联系人 |
 
-如果同一 SDK 带来多个 Provider，要按业务能力归组，避免只删表面入口却留下另一个自动入口。
+如果同一 SDK 带来多个 Provider，我们要按业务能力归组，避免只删表面入口却留下另一个自动入口。
 
 ### 4. 如何测量 Provider 成本
 
@@ -268,11 +268,11 @@ class AppInitProvider : ContentProvider() {
 
 这个 slice 只覆盖 `onCreate()` 里包在 `trace` 内的同步代码，不含前面的类加载、构造和 `attachInfo()` 里设置权限的时间。若 `installMinimalState()` 只提交后台任务，必须继续记录该任务的排队、运行和逻辑完成时间——Provider slice 走完，初始化未必就绪。
 
-用 StrictMode 查主线程 I/O，先看检测策略是在哪儿打开的。Android 17 的 `handleBindApplication()` 在创建 `Application` 前调用 `StrictMode.allowThreadDiskWrites()`，同时放宽了磁盘读写限制。等到 `Application.onCreate()` 才开检测，就漏掉了这批 Provider。调试自有 Provider 时，可以在待查代码执行前给当前线程开启磁盘读写和网络检测，退出时在 `finally` 里恢复原策略。StrictMode 只能帮我们找违规操作，JNI 或供应商内部的访问可能漏报，线上耗时还得另测。
+用 StrictMode 查主线程 I/O，先看检测策略是在哪儿打开的。`handleBindApplication()` 在创建 `Application` 前调用 `StrictMode.allowThreadDiskWrites()`，同时放宽了磁盘读写限制。等到 `Application.onCreate()` 才开检测，这批 Provider 就漏掉了。调试自有 Provider 时，我们可以在待查代码执行前给当前线程开启磁盘读写和网络检测，退出时在 `finally` 里恢复原策略。StrictMode 只能帮我们找违规操作，JNI 或供应商内部的访问可能漏报，线上耗时还得另测。
 
 #### 4.2 第三方 Provider
 
-闭源 Provider 加不了切片时，我们改用组合证据：
+闭源 Provider 加不了切片时，我们改用几项观测组合起来定位：
 
 1. 从合并后的 Manifest 和合并报告锁定类与来源版本。
 2. 在 Perfetto 的 `bindApplication` 窗口看主线程栈、I/O、Binder 和类加载。
@@ -344,7 +344,7 @@ Manifest Merger 对 `<provider>` 的匹配键是 `android:name`。如果只想�
 至少验证：
 
 - release、debug、渠道和动态特性模块等相关构建变体；
-- 确认合并后的 Manifest 已无目标节点；在合并报告里核对移除规则和来源，报告里仍可能有该节点的处理记录；
+- 确认合并后的 Manifest 已无目标节点，并在合并报告里核对移除规则和来源，报告里仍可能有该节点的处理记录；
 - SDK 显式初始化只执行一次；
 - deep link（从网页或其他应用直达指定页面）、推送、后台任务、登录、分享、支付等入口；
 - 用户同意、拒绝、撤回与无网路径；
@@ -368,7 +368,7 @@ NotStarted → Initializing → Ready
 
 五个状态按字面理解即可：`NotStarted` 尚未启动，`Initializing` 正在初始化，`Ready` 能力可用，`Degraded` 只剩约定的备用能力，`Failed` 是本次初始化失败。
 
-并发调用要共享同一个 `Initializing` 结果，避免重复启动；协程调用者可以挂起等待而不占住线程，其他调用者注册回调即可；Main 线程上则要避开锁和 `Future.get()` 这类阻塞等待。
+并发调用要共享同一个 `Initializing` 结果，避免重复启动。协程调用者可以挂起等待而不占住线程，其他调用者注册回调即可。Main 线程上则要避开锁和 `Future.get()` 这类阻塞等待。
 
 <!-- gracker-diagram: a224-09-explicit-init-results -->
 ![移除 Provider 的隐式时序后，用结果状态机表达完成](../../assets/diagrams/ch21/a224-09-explicit-init-results.png)
@@ -414,11 +414,13 @@ root.doOnPreDraw {
 硬件渲染时，`doOnPreDraw` 在绘制前注册回调。收到回调时，帧已经提交到 swap chain，像素是否上屏还不知道。软件渲染时，`root.post()` 在 `onPreDraw` 返回前就把任务放进了队列。即使另一个监听器随后取消了这次绘制，任务仍可能在当前 traversal（测量、布局和绘制组成的界面遍历）返回后执行。生产代码还要处理 Activity 销毁、重复注册和取消。
 
 <!-- gracker-diagram: a224-10-commit-and-fallback -->
-![硬件提交信号与软件 post 兜底的证据强度不同](../../assets/diagrams/ch21/a224-10-commit-and-fallback.png)
+![硬件提交信号与软件 post 兜底的可靠程度不同](../../assets/diagrams/ch21/a224-10-commit-and-fallback.png)
 
-图：软件渲染时，`post()` 入队后绘制仍可能取消；硬件渲染时，帧已提交也不等于像素已上屏。
+图：软件渲染时，`post()` 入队后绘制仍可能取消；硬件渲染时，帧已提交，像素可能还没上屏。
 
-延后任务仍可能和接下来的交互争用 CPU/I/O。除了对比 TTID/TTFD，还要重放用户进页面后的第一次操作。Android 12（API 31）起可以在 Perfetto 的 FrameTimeline 上对照预期和实际帧时间；按 Perfetto 文档，这个数据源不覆盖 `SurfaceView`。Android 10、11 没有 FrameTimeline，可以对照主线程、RenderThread 和延后任务的 Trace，查它们有没有同时争用资源。若任务是“主要内容可用”的必要条件，它属于 TTFD 图，别放进 `DEFERRED`。
+延后任务仍可能和接下来的交互争用 CPU/I/O。除了对比 TTID/TTFD，还要重放用户进页面后的第一次操作。Android 12（API 31）起可以在 Perfetto 的 FrameTimeline 上对照预期和实际帧时间；按 Perfetto 文档，这个数据源不覆盖 `SurfaceView`。Android 10、11 没有 FrameTimeline，可以对照主线程、RenderThread 和延后任务的 Trace，查它们有没有同时争用资源。
+
+若任务是“主要内容可用”的必要条件，它属于 TTFD 图，别放进 `DEFERRED`。
 
 ### 9. App Startup 1.2.0 的作用与限制
 
@@ -510,7 +512,7 @@ val shareClient = AppInitializer.getInstance(context)
 - 两个进程分别运行 App Startup，初始化结果也各自缓存；
 - 一个进程也读不到另一个进程的静态 `initialized` 布尔值。
 
-如果默认进程和 `:push` 都要自动初始化，可以保留默认的 `InitializationProvider`，再给 `:push` 声明一个继承它的 Provider，配上独立的 authority 和 `<meta-data>`。合并器按 `android:name` 匹配 Provider，跨库重复声明同一个类名，不能靠改 `android:process` 拆成两个入口。App Startup 1.2.0 用 `getClass()` 取得当前 Provider 的类，按这个组件名查配置。
+如果默认进程和 `:push` 都要自动初始化，可以保留默认的 `InitializationProvider`，再给 `:push` 声明一个继承它的 Provider，配上独立的 authority 和 `<meta-data>`。合并器按 `android:name` 匹配 Provider，跨库重复声明同一个类名时，只改 `android:process` 拆不开两个入口。App Startup 1.2.0 用 `getClass()` 取得当前 Provider 的类，按这个组件名查配置。
 
 进程选择应尽量在 Manifest 或构图阶段完成；拖到 initializer 内部才按进程名提前返回就晚了，此前类加载和静态字段初始化已经可能发生。
 
@@ -525,12 +527,12 @@ val shareClient = AppInitializer.getInstance(context)
 
 Android 用 UID (Linux 用户身份) 隔离应用身份。Manifest 的 `android:multiprocess="true"` 允许系统在同一 UID（Linux 用户 ID）的其他进程中本地创建 Provider 实例，通常对应应用自己的子进程。[`ContentProviderRecord.canRunHere()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ContentProviderRecord.java) 的条件是“`multiprocess` 为真或声明进程名与当前进程相同”，并且 Provider UID 等于当前进程 UID；不同 UID 的外部应用仍通过 Binder 访问承载进程中的实例。
 
-本地实例可以省去应用自身进程间的部分 Binder 调用，代价是复制对象、缓存和连接，还要各实例自己解决状态一致性。它的适用面很窄，不该当作通用启动优化；迁移前要核对旧应用是否依赖这项少见行为，并在目标 API 37 设备上验证。
+本地实例可以省去应用自身进程间的部分 Binder 调用，代价是复制对象、缓存和连接，还要各实例自己解决状态一致性。它的适用面很窄，不该当作通用启动优化。迁移前要核对旧应用是否依赖这项少见行为，并在目标 API 37 设备上验证。
 
 <!-- gracker-diagram: a224-13-local-provider-eligibility -->
 ![canRunHere 同时检查进程条件与 UID 身份](../../assets/diagrams/ch21/a224-13-local-provider-eligibility.png)
 
-图：本地复制会增加缓存、连接和一致性成本；multiprocess=true不是跨UID共享本地实例。
+图：本地复制会增加缓存、连接和一致性成本；multiprocess=true 的本地实例仍以 Provider UID 与当前进程 UID 相同为前提。
 
 ### 11. 性能改动下的 Provider 安全
 
@@ -579,7 +581,7 @@ App 可以控制的部分包括：是否拆进程、何时启动、每个进程�
 
 ### 1. 先确认拆进程的目的
 
-在 Manifest 中给组件设置 `android:process=":worker"`，会让它运行在一个私有远程进程中，进程名由应用包名和 `:worker` 拼接而成。这个进程通常仍使用应用的 UID 和权限，但拥有独立的 ART（Android Runtime） 实例、Java/Kotlin 堆、native 堆、静态字段、线程、ClassLoader 类加载状态和 Binder 线程池——主进程里的单例不会自动出现在远程进程，远程进程修改的内存对象也不会同步回来。
+在 Manifest 中给组件设置 `android:process=":worker"`，会让它运行在一个私有远程进程中，进程名由应用包名和 `:worker` 拼接而成。这个进程通常仍使用应用的 UID 和权限，但拥有独立的 ART（Android Runtime）实例、Java/Kotlin 堆、native 堆、静态字段、线程、ClassLoader 类加载状态和 Binder 线程池。主进程里的单例不会自动出现在远程进程，远程进程修改的内存对象也不会同步回来。
 
 拆进程要有明确目标。常见的合理目标包括：
 
@@ -614,9 +616,9 @@ WebView 在多进程模式下会把网页内容放进 renderer process（Chromiu
 
 ### 2. 应用进程的启动链路
 
-目标进程没在运行，Trace 里却找不到这次请求对应的 fork，怎么回事？Zygote 预加载了通用框架代码，通过 fork 派生子进程（写时复制，修改内存页时才生成私有副本）。这一步可以提前做。
+目标进程没在运行，Trace 里却找不到这次请求对应的 fork，怎么回事？Zygote 预加载了通用框架代码，通过 fork 派生子进程（写时复制，修改内存页时才生成私有副本），这个动作可以提前完成。
 
-在 Android 17 上，`system_server` 通过 `ZygoteProcess.startViaZygote()` 整理启动参数。系统支持并启用了 USAP（Unspecialized App Process，尚未分配给具体应用的进程）池，且启动策略和命令都允许时，会先尝试通过 socket 把参数交给池里预先 fork 好的进程。条件不满足，或与进程池通信时发生 `IOException`，才走普通的 Zygote socket 请求路径。
+`system_server` 通过 `ZygoteProcess.startViaZygote()` 整理启动参数。系统支持并启用了 USAP（Unspecialized App Process，尚未分配给具体应用的进程）池，且启动策略和命令都允许时，会先尝试通过 socket 把参数交给池里预先 fork 好的进程。条件不满足，或与进程池通信时发生 `IOException`，才走普通的 Zygote socket 请求路径。
 
 两条路径都要进入 `ActivityThread` 的应用绑定流程。以普通绑定为例：
 
@@ -637,9 +639,9 @@ WebView 在多进程模式下会把网页内容放进 renderer process（Chromiu
 
 第一，系统不会把应用里的所有 Provider 安装到每一个进程。未指定进程的 Provider 默认归应用的默认进程，声明了 `android:process=":worker"` 的 Provider 归 `:worker`。在 `Application.onCreate()` 之前安装的是普通绑定时分给该进程的这一批，后续按需安装的 Provider 不在其中。
 
-第二，在 `Application.onCreate()` 中按进程名分支，只能约束分支之后的工作；已经执行的 Provider 初始化，事后撤销不回来。第三方 SDK 通过 Provider 或 AndroidX App Startup 自动初始化时，需要同时检查 Manifest 进程归属、initializer 依赖和自动初始化开关。
+第二，在 `Application.onCreate()` 中按进程名分支，只能约束分支之后的工作。已经执行的 Provider 初始化，事后撤销不回来。第三方 SDK 通过 Provider 或 AndroidX App Startup 自动初始化时，需要同时检查 Manifest 进程归属、initializer 依赖和自动初始化开关。
 
-这也解释了同步等待对首屏的影响：访问远程 Provider，或调用异步 `bindService()` 后再同步等连接，都可能触发远程进程冷启动。等待成本要分开看，先看等的是哪一步：Provider 获取可能要等进程创建、安装与发布，而这批 Provider 的发布发生在 `Application.onCreate()` 之前，所以 Provider 获取并不一定每次都要等到 `Application.onCreate()` 完成；Service 连接则还可能包含 Application 与目标 Service 的创建和绑定准备。
+这也解释了同步等待对首屏的影响：访问远程 Provider，或调用异步 `bindService()` 后再同步等连接，都可能触发远程进程冷启动。等待成本要分开看，先看等的是哪一步：Provider 获取可能要等进程创建、安装与发布，而这批 Provider 的发布发生在 `Application.onCreate()` 之前，所以 Provider 获取并不一定每次都要等到 `Application.onCreate()` 完成。Service 连接则还可能包含 Application 与目标 Service 的创建和绑定准备。
 
 ### 3. 给每个进程定义最小初始化集
 
@@ -681,7 +683,7 @@ class App : Application() {
 
 这段分支管得住日志、线程池、业务 SDK、native 库和缓存这些 `Application` 阶段的工作，Provider 阶段却管不住：每个自动初始化 Provider 仍要单独检查 `android:process`，AndroidX App Startup initializer 还要检查依赖关系，并判断是否改为手动初始化。
 
-初始化清单可以按以下原则收缩：
+初始化清单我们按以下原则收缩：
 
 
 - 主进程只保留首屏展示、路由、安全校验和首屏必需数据；
@@ -689,13 +691,13 @@ class App : Application() {
 - 上传进程只准备任务数据库、网络栈和通知能力，不创建图片 UI、页面路由或主进程业务线程池；
 - 所有进程共用的日志与崩溃采集也要有进程预算，别以“公共基础设施”为由，让每个进程都跑完整线程和周期任务。
 
-静态状态同样受进程隔离影响。Kotlin `object`、Java 静态字段和 JNI 全局状态都是每进程独立；类加载与类初始化是两个阶段，通常是首次主动使用触发静态初始化（例如 `<clinit>`），所以已经加载的类未必执行过初始化。JNI 全局状态还与相应 native 库的装载/初始化路径有关。进程分支前若已主动使用这些类，重工作就可能提前发生，应通过懒加载或显式入口控制。
+静态状态同样受进程隔离影响。Kotlin `object`、Java 静态字段和 JNI 全局状态都是每进程独立。类加载与类初始化是两个阶段，通常是首次主动使用触发静态初始化（例如 `<clinit>`），所以已经加载的类未必执行过初始化。JNI 全局状态还与相应 native 库的装载/初始化路径有关。进程分支前若已主动使用这些类，重工作就可能提前发生，应通过懒加载或显式入口控制。
 
 ### 4. 控制远程进程的拉起时机
 
-要控制拉起时机，先看系统提供了哪些入口。Android 没有面向普通应用的通用“只创建进程、暂不运行组件”接口。启动 Activity、`startService()`、`bindService()`、访问远程 Provider、接收广播或运行调度任务，都可能创建进程；每种入口同时受对应组件和后台执行规则约束。
+要控制拉起时机，先看系统提供了哪些入口。Android 没有面向普通应用的通用“只创建进程、暂不运行组件”接口。启动 Activity、`startService()`、`bindService()`、访问远程 Provider、接收广播或运行调度任务，都可能创建进程。每种入口同时受对应组件和后台执行规则约束。
 
-可以按用户路径把拉起时机分成四档：
+我们可以按用户路径把拉起时机分成四档：
 
 | 时机 | 判断标准 | 建议 |
 | --- | --- | --- |
@@ -704,7 +706,7 @@ class App : Application() {
 | 临近入口 | 已出现页面曝光、Tab 切换或点击前置动作 | 用明确的产品信号拉起，过期后取消，不做长期无条件预热 |
 | 系统调度 | 上传、同步、清理等不依赖当前页面 | 交给 WorkManager、JobScheduler 或符合规则的前台服务 |
 
-“首帧后执行”仍可能影响启动：低端设备上，新进程会与主进程竞争 CPU、存储 I/O、页缓存（内存中暂存的文件数据）和内存。预热实验至少要比较以下三组：
+“首帧后执行”仍可能影响启动：低端设备上，新进程会与主进程竞争 CPU、存储 I/O、页缓存（内存中暂存的文件数据）和内存。我们的预热实验至少要比较以下三组：
 
 1. 不预热，用户进入功能时冷启动；
 2. 首帧后立即预热；
@@ -715,9 +717,9 @@ class App : Application() {
 
 ### 5. 把 Binder ready 建模为异步能力
 
-设计跨进程调用时，我们把“远程能力 ready”建模成一个异步对象。同步 Binder 调用会阻塞客户端调用线程，直到服务端返回或调用失败；跨进程事务通常由服务端 Binder 线程池执行，多个客户端可能并发进入同一实现，所以服务端状态要满足线程安全。
+设计跨进程调用时，我们把“远程能力 ready”建模成一个异步对象。同步 Binder 调用会阻塞客户端调用线程，直到服务端返回或调用失败。跨进程事务通常由服务端 Binder 线程池执行，多个客户端可能并发进入同一实现，所以服务端状态要满足线程安全。
 
-跨进程 `oneway` 不等待服务端业务完成。同一 Binder 节点的异步事务串行分发，但多个发送线程仍须由协议定义业务顺序，不同节点也可并行。本地 AIDL 调用仍可能直接在调用线程同步执行，`oneway` 不会自动把它排到后台；“已返回”也不表示业务已经完成——结果、超时和取消仍需由协议定义。
+跨进程 `oneway` 不等待服务端业务完成。同一 Binder 节点的异步事务串行分发，但多个发送线程仍须由协议定义业务顺序，不同节点也可并行。本地 AIDL 调用仍可能直接在调用线程同步执行，`oneway` 不会自动把它排到后台。“已返回”也不表示业务已经完成，结果、超时和取消仍需由协议定义。
 
 远程服务随时可能消失，连接状态至少要区分连接中、可用、断开和失败，并处理 Binder 所在进程死亡。
 
@@ -851,14 +853,14 @@ class WorkerConnection : ServiceConnection {
 
 `WorkerConnection` 只管理连接状态，`release()` 不会替你解绑。调用方在主线程调用 `markConnecting()`，再用显式 Intent 调用 `Context.bindService(Intent, ServiceConnection, int)`。返回 `true` 只表示系统正在尝试绑定。服务创建时如果崩溃，`onServiceConnected()` 可能一直不来，所以 `awaitReady()` 要有超时。
 
-如果这个重载返回 `false` 或抛出 `SecurityException`，调用方要用 `markBindFailed()` 通知等待者，按 `Context` 文档的要求仍要调用 `unbindService()`。把清理放在一处：先 `release()`，再用原来的 `ServiceConnection` 解绑一次。下次绑定创建新实例。示例使用默认的主线程回调；若选择自定义 Executor，应先把回调串行化并相应调整线程契约。
+如果这个重载返回 `false` 或抛出 `SecurityException`，调用方要用 `markBindFailed()` 通知等待者，按 `Context` 文档的要求仍要调用 `unbindService()`。把清理放在一处：先 `release()`，再用原来的 `ServiceConnection` 解绑一次。下次绑定创建新实例。示例使用默认的主线程回调。若选择自定义 Executor，应先把回调串行化并相应调整线程契约。
 
-三个框架回调的处理各不相同：`onServiceDisconnected()` 后原绑定仍有效，系统可再次连接；`onBindingDied()` 不会自动恢复，必须解绑后按需重绑；`onNullBinding()` 也要解绑。更换或结束一个仍存活 Binder 时解除旧死亡监听；Binder 已死亡时无需再 unlink。
+三个框架回调的处理各不相同：`onServiceDisconnected()` 后原绑定仍有效，系统可再次连接；`onBindingDied()` 不会自动恢复，必须解绑后按需重绑；`onNullBinding()` 也要解绑。更换或结束一个仍存活 Binder 时解除旧死亡监听。Binder 已死亡时无需再 unlink。
 
-死亡回调可能在 Binder 线程到达。示例同时比较捕获的 generation 和 Binder 身份，发布 Ready 与死亡检查共用同一把短锁，旧 Binder 的晚到通知不会清掉新连接。锁内不执行业务 AIDL；即使 `awaitReady()` 返回，远端仍可能下一刻死亡，实际请求也要处理 RemoteException、取消和幂等重试。
+死亡回调可能在 Binder 线程到达。示例同时比较捕获的 generation 和 Binder 身份，发布 Ready 与死亡检查共用同一把短锁，旧 Binder 的晚到通知不会清掉新连接。锁内不执行业务 AIDL。即使 `awaitReady()` 返回，远端仍可能下一刻死亡，实际请求也要处理 RemoteException、取消和幂等重试。
 
 <!-- gracker-diagram: a224-19-binder-generation-race -->
-![旧 Binder 的晚到死亡通知不能覆盖新一代 Ready](../../assets/diagrams/ch21/a224-19-binder-generation-race.png)
+![旧 Binder 晚到的死亡通知按代次核对后被忽略，新一代 Ready 保留](../../assets/diagrams/ch21/a224-19-binder-generation-race.png)
 
 图：每次绑定实例有独立关闭状态；更换存活Binder先unlink旧监听，注册/Ready发布/死亡检查共用短锁。
 
@@ -876,7 +878,7 @@ suspend fun transcode(
 }
 ```
 
-这里的 1秒/3秒仅是代码示例策略，不是平台预算或性能测量。内层超时约束连接等待，外层超时为调用方协程设置业务 deadline。但同步 Binder 一旦进入阻塞，`withTimeout` 拦不下正在执行的事务，这段代码也就给不出严格的墙钟时间上限（从调用开始计算的实际耗时）。需要硬超时的耗时协议，应改成异步请求加回调，并提供请求 ID、显式 `cancel(requestId)` 和服务端 deadline；服务端还要让重复请求可安全重试。
+这里的 1秒/3秒 只是代码示例里取的策略值，和平台预算、性能测量是两回事。内层超时约束连接等待，外层超时为调用方协程设置业务 deadline。但同步 Binder 一旦进入阻塞，`withTimeout` 拦不下正在执行的事务，这段代码也就给不出严格的墙钟时间上限（从调用开始计算的实际耗时）。需要硬超时的耗时协议，应改成异步请求加回调，并提供请求 ID、显式 `cancel(requestId)` 和服务端 deadline。服务端还要让重复请求可安全重试。
 
 <!-- gracker-diagram: a224-20-blocking-binder-timeout -->
 ![协程 deadline 不会强行终止已经阻塞的同步 Binder](../../assets/diagrams/ch21/a224-20-blocking-binder-timeout.png)
@@ -897,7 +899,7 @@ suspend fun transcode(
 - 配置变更携带 `version` 或 `generation`（状态代次），客户端重连时重新拉取快照；
 - 一次性事件携带请求 ID，避免进程死亡后的重复提交产生副作用。
 
-数据库能被多个进程打开，和业务事务已经具备一致性保证是两回事。我们需要核对所用数据库库的多进程能力、WAL（Write-Ahead Logging）与锁行为、数据失效通知和迁移时序。数据库升级只能有一个受控入口；schema（数据库结构） 准备完成前，其他进程应停在带超时的等待状态，由这个入口完成迁移。
+数据库能被多个进程打开，和业务事务已经具备一致性保证是两回事。我们需要核对所用数据库类库的多进程能力、WAL（Write-Ahead Logging）与锁行为、数据失效通知和迁移时序。数据库升级只能有一个受控入口。schema（数据库结构）准备完成前，其他进程应停在带超时的等待状态，由这个入口完成迁移。
 
 <!-- gracker-diagram: a224-21-single-state-owner -->
 ![跨进程静态变量不共享，状态需要唯一写入者与版本协议](../../assets/diagrams/ch21/a224-21-single-state-owner.png)
@@ -910,7 +912,7 @@ suspend fun transcode(
 
 绑定关系、正在运行的前台服务和用户可感知组件会影响系统对进程重要性的判断；进程寿命的最终裁决权仍在系统手里。
 
-前台服务只适合用户能够感知的持续任务，并要声明正确的服务类型、权限和通知；从后台启动时还要满足对应版本的豁免条件。空 Service、循环广播、主辅进程互相启动和没有业务意义的前台服务会增加功耗与内存，也可能触发系统限制。
+前台服务只适合用户能够感知的持续任务，并要声明正确的服务类型、权限和通知。从后台启动时还要满足对应版本的豁免条件。空 Service、循环广播、主辅进程互相启动和没有业务意义的前台服务会增加功耗与内存，也可能触发系统限制。
 
 更可靠的恢复路径包含：
 
@@ -933,9 +935,9 @@ TTID、TTFD 跟着这次启动的 Activity 看。比如首页在主进程，就�
 
 在 Android 15、16 上排查 Service 冷启动，别直接拿 `binder_ready` 减 `START_TIMESTAMP_LAUNCH`。[`getStartupTimestamps()` 的文档](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps()) 提醒，Android 16 及以下由 Service 触发的启动，`START_TIMESTAMP_LAUNCH` 可能不准。我们可以在调用进程里给每次绑定编号，用同一个时钟记下发起绑定和收到可用结果的时间，再对照两个进程的 Trace 拆分等待。
 
-字段是否齐全要看 `getStartupState()`。在 `STARTUP_STATE_STARTED` 阶段，文档只保证能读到 `START_TIMESTAMP_LAUNCH`，启动出错时也不保证有更多时间戳。到了 `STARTUP_STATE_FIRST_FRAME_DRAWN`，才保证还有应用绑定、`Application.onCreate()` 和首帧的时间戳。`START_TIMESTAMP_FULLY_DRAWN` 取决于应用上报，不能假定一定有。Android 10～14 没有这组启动记录，靠应用埋点和系统 Trace 关联请求。
+字段是否齐全要看 `getStartupState()`。在 `STARTUP_STATE_STARTED` 阶段，文档只保证能读到 `START_TIMESTAMP_LAUNCH`，启动出错时也不保证有更多时间戳。到了 `STARTUP_STATE_FIRST_FRAME_DRAWN`，才保证还有应用绑定、`Application.onCreate()` 和首帧的时间戳。`START_TIMESTAMP_FULLY_DRAWN` 取决于应用上报，用之前要先确认它存在。Android 10～14 没有这组启动记录，靠应用埋点和系统 Trace 关联请求。
 
-每次远程进程启动建议至少记录：
+每次远程进程启动我们建议至少记录：
 
 | 维度 | 字段 | 诊断目的 |
 | --- | --- | --- |
@@ -946,12 +948,12 @@ TTID、TTFD 跟着这次启动的 Activity 看。比如首页在主进程，就�
 | 资源 | PSS、RSS、Java/native heap、线程、FD（文件描述符） | 衡量拆分和预热的常驻代价 |
 | 稳定性 | `binderDied`、重绑、崩溃、请求重放、失败率 | 验证进程死亡后的恢复质量 |
 
-PSS 会按共享进程数分摊共享内存页，适合估算多个进程合计对系统内存的压力。RSS（Resident Set Size，常驻内存大小）统计当前驻留在物理内存中的私有页和共享页，已映射但未驻留的页不算。它适合观察单进程驻留趋势，和对象分配量是两回事；直接相加多个进程的 RSS 会重复计算共享页。
+PSS 会按共享进程数分摊共享内存页，适合估算多个进程合计对系统内存的压力。RSS（Resident Set Size，常驻内存大小）统计当前驻留在物理内存中的私有页和共享页，已映射但未驻留的页不算。它适合观察单进程驻留趋势，和对象分配量是两回事。直接相加多个进程的 RSS 会重复计算共享页。
 
-所以报告“多进程节省内存”时，要说明用的是哪一种统计口径。
+所以报告“多进程节省内存”时，我们要说明数字是按哪种方式统计出来的。
 
 
-本地排查可以先用下面的命令确认进程、内存和长期存活情况：
+本地排查我们可以先用下面的命令确认进程、内存和长期存活情况：
 
 ```bash
 adb shell dumpsys activity processes
@@ -975,12 +977,12 @@ Perfetto 是系统级时间线分析工具。分析时我们把主进程和远�
 - [ ] 跨进程状态有唯一所有者，没有依赖 `MODE_MULTI_PROCESS`。
 - [ ] 远程进程可被回收，恢复路径不依赖 `onTerminate()`。
 - [ ] 预热实验同时比较命中率、TTID/TTFD、remote ready（远程能力可用时点）、PSS 和失败率。
-- [ ] PSS/RSS 的统计口径和聚合方法已在报告中说明。
+- [ ] PSS/RSS 的统计方式和聚合方法已在报告中说明。
 - [ ] 应用 Trace 与线上埋点能解释进程启动原因和阶段；API 35 起结合 `ApplicationStartInfo` 核对，注意 Service 启动时间戳的版本限制。
 
 ## 小结
 
-Provider 治理先从最终 Manifest 建立清单，再按 TTID、TTFD 与功能首用划分必要性；删除自动入口后，必须用显式状态机补齐依赖、失败、安全和回归验证——单看 Provider 数量下降，说明不了治理是否有效。
+Provider 治理我们先从最终 Manifest 建立清单，再按 TTID、TTFD 与功能首用划分必要性；删除自动入口后，必须用显式状态机补齐依赖、失败、安全和回归验证。单看 Provider 数量下降，说明不了治理是否有效。
 
 多进程优化再按“确认隔离目标 → 明确组件归属 → 压缩每个进程的初始化集 → 设计可超时、可取消、可重连的异步协议”推进。普通绑定时随进程安装的那批 Provider 先于 `Application.onCreate()` 执行，只在后者按进程名分支，拦不住这批初始化。验收时我们同时观察目标页面首帧、远程能力 ready、全应用内存与进程死亡恢复，才能判断这次拆分是否值得。
 
