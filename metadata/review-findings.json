@@ -30536,6 +30536,9 @@
     },
     {
       "chapter": "src/part5-app/ch26-observability/02-crash-anr-monitoring.md",
+      "close_note": "第 26.2 节 L211、286 只在首次出现时解释 Binder，说明同步跨进程等待及隔离服务为何要提前交出摘要；L253、613–615、640 合并 WebView renderer 释义，区分进程模式、重复未响应与退出回调。android-17.0.0_r1：IBinder.java L31–48、61–68，IPCThreadState.cpp L377–398、948–970，WebView.java L1740–1755、1769–1775，WebViewRenderProcessClient.java L29–30、41–60、63–79，WebViewClient.java L576–601。全文重复括注 3→0，首个 H2 得分 1→0。章节待复审。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261227-093557-rework-8fd9cd09",
       "created_at": "2026-12-26T16:46:12.109022+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261226-163057-cn-rewrite-8fd9cd098f6831c6",
@@ -30544,10 +30547,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261226-163057-cn-rewrite-8fd9cd098f6831c6.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "受保护重复括注撑起 worst H2 下限：Binder 两处解释不同（regloss 1）",
       "type": "style-gloss",
-      "updated_at": "2026-12-26T16:46:12.109022+08:00"
+      "updated_at": "2026-12-27T09:42:02.130725+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
