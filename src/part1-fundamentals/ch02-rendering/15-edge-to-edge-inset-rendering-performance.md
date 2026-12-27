@@ -118,13 +118,13 @@ Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edg
 | 三键导航栏 | 内容仍画到其后；默认可有 80% 不透明的对比度保护 | 手势导航和三键导航的颜色行为应分别处理 |
 | Display cutout（屏幕缺口） | 非浮动窗口的 `DEFAULT`、`SHORT_EDGES`、`NEVER` 按 `ALWAYS` 处理 | 用 `displayCutout()` 保护关键内容，不能依靠黑边 |
 
-同一批变化里还有 `Configuration` 尺寸。Android 15 起，target 35 及以上应用的 `screenWidthDp`、`screenHeightDp` 不再排除系统栏，尺寸与系统栏 Insets 解耦。资源限定符仍可使用这些值；运行时要拿布局几何，就改用实际容器、`WindowMetrics`（窗口边界指标）和 `WindowInsets`。
+同一批变化里还有 `Configuration` 尺寸。Android 15 起，target 35 及以上应用的 `screenWidthDp`、`screenHeightDp` 不再排除系统栏，尺寸与系统栏 Insets 解耦。资源限定符仍可使用这些值；运行时我们要拿布局几何，就改用实际容器、`WindowMetrics`（窗口边界指标）和 `WindowInsets`。
 
 ### 1.3 `enableEdgeToEdge()` 实际做了什么
 
 `WindowCompat.enableEdgeToEdge(window)` 从 AndroidX Core 1.17.0 开始提供。按 [Core 1.17.0 源码包](https://dl.google.com/dl/android/maven2/androidx/core/core/1.17.0/core-1.17.0-sources.jar) 中的 `androidx/core/view/WindowCompat.java`，它会让内容延伸到窗口边缘、请求透明系统栏颜色，并按运行平台设置 cutout 模式；API 29 及以上还会关闭状态栏与导航栏对比度保护。剩下两件事要应用自己做：系统栏图标明暗由应用根据栏后内容通过 `WindowInsetsControllerCompat` 配置，三键导航的保护背景也按需处理。
 
-它在不同系统版本上走不同的兼容路径，我们按版本拆开看。把它当成一组固定的 legacy flag（旧版窗口标志）来理解，跨版本就会出错：Android 15 及以上的强制场景中，平台自身的 `PhoneWindow` 已经决定 `decorFitsSystemWindows = false`，状态栏颜色和手势导航栏颜色的设置 API 已弃用且不再生效；三键导航的颜色设置仍要与手势导航分开判断。
+它在不同系统版本上走不同的兼容路径，我们按版本拆开看。把它当成一组固定的 legacy flag（旧版窗口标志）来理解，跨版本就会出错：Android 15 及以上的强制场景中，平台自身的 `PhoneWindow` 已经决定 `decorFitsSystemWindows = false`，状态栏颜色和手势导航栏颜色的设置 API 已弃用且不再生效。三键导航的颜色设置仍要与手势导航分开判断。
 
 ## 2. Edge-to-Edge 与标准 App Window 出图拓扑
 
@@ -421,7 +421,7 @@ ViewCompat.setOnApplyWindowInsetsListener(list) { view, windowInsets ->
 
 ## 7. Predictive Back 与 Insets 的关系
 
-Predictive Back（预测性返回）让用户在完成返回手势前预览目的地。它和 Insets 有没有关系、手势卡顿时该查哪里，是这一节要回答的两个问题。Android 15 起，back-to-home（返回桌面）、cross-task（跨任务）、cross-activity（跨 Activity）系统动画不再依赖开发者选项；Android 16 上，target SDK 36 及以上的应用默认启用这些系统动画，并提供迁移或临时退出选项。
+Predictive Back（预测性返回）让用户在完成返回手势前预览目的地。它和 Insets 有没有关系、手势卡顿时该查哪里，是这一节我们要回答的两个问题。Android 15 起，back-to-home（返回桌面）、cross-task（跨任务）、cross-activity（跨 Activity）系统动画不再依赖开发者选项；Android 16 上，target SDK 36 及以上的应用默认启用这些系统动画，并提供迁移或临时退出选项。
 
 它并不要求每个应用在同一 Window 内固定绘制返回前后的两份页面内容，系统动画和应用的进度动画分开组织：
 
@@ -466,7 +466,7 @@ WHERE s.ts BETWEEN :start_ts AND :end_ts
 GROUP BY s.name;
 ```
 
-AOSP `android-17.0.0_r1` 的 `performTraversals()` 没有同名显式系统 trace，这里统计的是 Choreographer 的 `traversal` 回调区间，结果只显示这两类区间的次数和耗时。若 `dispatchApplyInsets` 随 IME 动画逐帧出现，下一步核对窗口是否满足同步 Insets 动画条件；如果只有 `onProgress` 自定义 section 在增长，就把注意力移到动画 callback 的业务代码。随后进入每次 traversal，确认实际执行的 measure、layout、draw 子段。
+AOSP `android-17.0.0_r1` 的 `performTraversals()` 没有同名显式系统 trace，这里统计的是 Choreographer 的 `traversal` 回调区间，结果只显示这两类区间的次数和耗时。若 `dispatchApplyInsets` 随 IME 动画逐帧出现，我们下一步核对窗口是否满足同步 Insets 动画条件；如果只有 `onProgress` 自定义 section 在增长，就把注意力移到动画 callback 的业务代码。随后进入每次 traversal，确认实际执行的 measure、layout、draw 子段。
 
 ### 8.3 用 FrameTimeline 判断帧有没有错过显示时机
 
@@ -508,6 +508,8 @@ LIMIT 40;
 
 ## 9. 常见误判
 
+我们把每个现象、它容易直接推出的结论和继续检查的对象放在一起对照：
+
 | 现象 | 不能直接得出的结论 | 继续检查 |
 |---|---|---|
 | 内容画到状态栏后方 | 多了一个应用 Surface | App Window layer、SystemUI layer、DecorView color view |
@@ -521,7 +523,7 @@ LIMIT 40;
 
 ## 10. 源码入口
 
-以下平台入口按 Android 17（API 37）的 `android-17.0.0_r1` 核对：
+以下平台入口我们按 Android 17（API 37）的 `android-17.0.0_r1` 核对：
 
 - [`PhoneWindow.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/policy/PhoneWindow.java)：Edge-to-Edge compat change、opt-out 的版本条件、`decorFitsSystemWindows` 和系统栏颜色；
 - [`DecorView.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/policy/DecorView.java)：color view、三键导航 scrim、系统栏消费；
@@ -534,6 +536,8 @@ LIMIT 40;
 这章不涉及新的 kernel（内核）算法。CPU 调度、频率或 fence 分析如果要深入内核，我们仍以 `android17-6.18-2026-06_r6` 为 kernel 版本；拿旧 kernel tag（版本标签）去推断 Android 17 设备行为，得不出可靠结论。
 
 ## 11. 检查清单
+
+我们按下面的清单逐项核对：
 
 - [ ] 是否按“运行平台 + target SDK”判断 Edge-to-Edge 和退出项？
 - [ ] 是否分别处理手势导航、三键导航、status bar、caption 和 cutout？
