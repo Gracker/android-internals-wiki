@@ -31318,6 +31318,126 @@
       "summary": "受保护括注下限：APK / JNI / multidex 三对同术语不同解释的括注使本章 rank 分数停在 1.1，cn-rewrite 无法再改善",
       "type": "style-gloss",
       "updated_at": "2026-12-27T11:46:39.394912+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "close_note": "按 SplitInstallManager.startInstall 返回值契约分流：0 无新会话；非零监听并用 installedModules 复查。补回前台请求、确认、取消及重建时的处理，图注限于非零。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-140526-c86a9376",
+      "created_at": "2026-12-27T14:11:39.532852+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-140526-c86a9376",
+      "details": "等待不存在的安装会话可能让已安装模块卡在加载页。需区分 0 与非零 ID、前台请求、会话恢复和代码可见性。",
+      "id": "finding-2051f57d0117",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/com/google/android/play/core/splitinstall/SplitInstallManager"
+      ],
+      "status": "verified",
+      "summary": "按需安装忽略 startInstall 成功结果为 0 时不创建会话的分支",
+      "type": "api-contract",
+      "updated_at": "2026-12-27T14:22:49.908955+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "close_note": "核对 ThreadPoolExecutor.java:1302–1339、AppInitializer.java:146–195、StartupTimingMetric、FrameTimeline 和 ActivityManager。改为分别观测门控、提交、实际队列、任务区间和帧，避免重复累计。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-140526-c86a9376",
+      "created_at": "2026-12-27T14:11:39.604556+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-140526-c86a9376",
+      "details": "submit 到 start 可能根本没有入队，墙钟区间可能已含阻塞；需校准 App Startup 嵌套区间、TTFD 和平台观测边界。",
+      "id": "finding-941e880d2df3",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java#1302"
+      ],
+      "status": "verified",
+      "summary": "启动耗时归因混淆了任务调度等待、执行区间与实际入队时间",
+      "type": "measurement-boundary",
+      "updated_at": "2026-12-27T14:22:49.978654+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "close_note": "核对 Mutex、withTimeout、Job；从正文抽取示例在 JVM + kotlinx.coroutines 1.11.0 验证等待者取消、持锁者取消后接手、超时重试、普通失败缓存及子协程清理。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-140526-c86a9376",
+      "created_at": "2026-12-27T14:11:39.680355+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-140526-c86a9376",
+      "details": "withTimeout 位于锁内；持锁者取消不会自动取消其他作用域的等待者，超时不保证阻塞工作立即停止。",
+      "id": "finding-5ddada9b29be",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-timeout.html"
+      ],
+      "status": "verified",
+      "summary": "FeatureGate 等待者的超时范围与取消归属不清",
+      "type": "cancellation-scope",
+      "updated_at": "2026-12-27T14:22:50.049754+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "close_note": "按 2.12.0 Configuration.kt:221–242,804–805、CoroutineWorker.kt:46–67 核对四种配置；补充废弃属性、初始化、停止结果、唯一工作、配额与可用版本。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-140526-c86a9376",
+      "created_at": "2026-12-27T14:11:39.750930+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-140526-c86a9376",
+      "details": "区分默认配置、只设一项和同时设置时的两个执行入口，说明弃用属性、Direct Boot 与唯一工作边界。",
+      "id": "finding-783162c8d216",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/work/Configuration.Builder"
+      ],
+      "status": "verified",
+      "summary": "WorkManager 2.12.0 的跨配置回退与初始化限制不完整",
+      "type": "version-boundary",
+      "updated_at": "2026-12-27T14:22:50.120667+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "close_note": "对照 Alpha 04fe7f2 的 Task.start、AlphaManager.waitUntilFinish 和 Android 17 Process、ThreadPoolExecutor；补明死锁条件、拒绝时的结果处理和 nice 异常。线程工厂片段已编译。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-140526-c86a9376",
+      "created_at": "2026-12-27T14:11:39.821353+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-140526-c86a9376",
+      "details": "说明等待线程必须参与完成时的风险，补足线程工厂设置 nice 失败与拒绝策略的处理边界。",
+      "id": "finding-a29f78bcca10",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/alibaba/alpha/tree/04fe7f22c469de66fed98c341334c954dfabafb2"
+      ],
+      "status": "verified",
+      "summary": "Alpha 等待死锁与 Android 线程优先级的触发条件缺失",
+      "type": "thread-safety",
+      "updated_at": "2026-12-27T14:22:50.195283+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
+      "close_note": "对照 android-17.0.0_r1 的 API 面、Thread.java:1360、ThreadBuilders.java:403、ContinuationSupport.java:33 和 Thread 官方参考，区分 SDK 开关、ART 分支与隐藏入口。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-140526-c86a9376",
+      "created_at": "2026-12-27T14:20:01.782696+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-140526-c86a9376",
+      "details": "核对 ThreadBuilders.newVirtualThread、ContinuationSupport 和受 flag 控制的 API 面，避免把隐藏的 startVirtual 测试入口或参考文档描述等同于所有运行时行为。",
+      "id": "finding-9fe6831e490d",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadBuilders.java#403"
+      ],
+      "status": "verified",
+      "summary": "Android 17 虚拟线程入口的可用性和运行时分支需要分开说明",
+      "type": "platform-contract",
+      "updated_at": "2026-12-27T14:22:50.267480+08:00"
     }
   ],
   "schema_version": 1
