@@ -78,28 +78,28 @@ last_review_finalize_at: '2026-08-08T14:05:39+08:00'
 分析 DVFS（Dynamic Voltage and Frequency Scaling，动态电压与频率调节）时，要分清三个值：governor 提出的目标、CPUFreq 或驱动报告的频率、硬件执行时的有效频率。Perfetto 的频率轨可以来自内核事件，也可以来自 `linux.sys_stats` 对 sysfs（Linux 向用户空间暴露内核状态的虚拟文件接口）的轮询。只看这条轨道，既还原不出 governor 最初的请求，也算不出某段代码获得了多少有效执行周期。
 
 
-要核对轨道里有哪些数据，查平台侧的 Perfetto 采集实现、Trace Processor 表和 ProfilingManager 配置；解释频率和空闲事件，再看内核的 CPUFreq、CPUIdle 与 schedutil。端侧 LLM（Large Language Model，大语言模型）实验用来观察多个硬件域的 governor 如何协同，数据只适用于论文中的 Pixel 7 / Pixel 7 Pro、Android 13、Tensor G2 和特定推理栈。
+所以这篇文章的依据分两处。轨道里有哪些数据，查平台侧的 Perfetto 采集实现、Trace Processor 表和 ProfilingManager 配置；频率和空闲事件怎么解释，看内核的 CPUFreq、CPUIdle 与 schedutil。端侧 LLM（Large Language Model，大语言模型）实验用来观察多个硬件域的 governor 如何协同，数据只适用于论文中的 Pixel 7 / Pixel 7 Pro、Android 13、Tensor G2 和特定推理栈。
 
 
 ## 频率轨记录的是什么
 
-Linux CPUFreq 允许驱动自行选择性能状态，绕过通用 governor。分析使用 `schedutil` 的设备时，我们要分清 policy、governor 和 scaling driver：
+频率轨上的一个值，从 governor 到硬件中间要经过几层。Linux CPUFreq 允许驱动自行选择性能状态，绕过通用 governor；分析使用 `schedutil` 的设备时，我们先分清 policy、governor 和 scaling driver：
 
 - policy 表示一组共享硬件性能控制接口的 CPU，并维护允许的最小、最大频率与当前频率；
 - governor 根据利用率、时序约束等信息提出目标频率；
 - scaling driver 把目标提交给硬件，硬件仍可能受固件、温控或内部控制影响。
 
 
-`schedutil` 走 `get_next_freq()` 时，用利用率、CPU capacity（相对算力）和参考频率计算候选值。Android vendor hook（供厂商插入定制逻辑的钩子）给出非零值时采用厂商映射，否则走 `map_util_freq()`。不能复用缓存目标时，`cpufreq_driver_resolve_freq()` 再按 policy 上下限和驱动能力解析频点。单 CPU 的 policy 在支持快速切换、驱动提供 `adjust_perf` 且利用率具备频率不变性时，还可以直接调整性能水平，跳过这条频点映射路径。[Android 17 schedutil 源码](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/cpufreq_schedutil.c)
+`schedutil` 走 `get_next_freq()` 时，用利用率、CPU capacity（相对算力）和参考频率计算候选值。Android vendor hook（供厂商插入定制逻辑的钩子）给出非零值时采用厂商映射，否则走 `map_util_freq()`。缓存目标复用不了时，`cpufreq_driver_resolve_freq()` 再按 policy 上下限和驱动能力解析频点。单 CPU 的 policy 在支持快速切换、驱动提供 `adjust_perf` 且利用率具备频率不变性时，还可以直接调整性能水平，跳过这条频点映射路径。[schedutil 源码](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/sched/cpufreq_schedutil.c)
 
-排查升频晚，先看设备上 `rate_limit_us` 放在哪。以 `/sys/devices/system/cpu/cpufreq/` 为起点，驱动要求各 policy 独立配置时，读 `policy*/schedutil/rate_limit_us`；共用配置时，读 `schedutil/rate_limit_us`。`sugov_init()` 只在新建参数时用 `cpufreq_policy_transition_delay_us(policy)` 初始化这个值，复用全局参数的 policy 沿用已有设置。它限制常规更新的频率，policy 限制变化等情况可以跳过时间检查。两次变频事件的间隔不能直接当作这个参数的值。
+排查升频晚，先看设备上 `rate_limit_us` 放在哪。以 `/sys/devices/system/cpu/cpufreq/` 为起点，驱动要求各 policy 独立配置时，读 `policy*/schedutil/rate_limit_us`；共用配置时，读 `schedutil/rate_limit_us`。`sugov_init()` 只在新建参数时用 `cpufreq_policy_transition_delay_us(policy)` 初始化这个值，复用全局参数的 policy 沿用已有设置。它限制常规更新的频率，policy 限制变化等情况可以跳过时间检查。两次变频事件的间隔只是间接线索，参数的值以 sysfs 里读到的为准。
 
 <!-- gracker-diagram: ed14-09-cpufreq-policy-governor-hook-and-driver -->
 ![policy 约束下的 schedutil 映射与驱动解析](../../assets/diagrams/ch14/ed14-09-cpufreq-policy-governor-hook-and-driver.png)
 
 图：以各 policy 独立初始化参数、按频点调节的路径为例。图中的更新间隔指初始限速参数，硬件或固件如何响应还要看设备反馈。
 
-内核把什么值写进 `power/cpu_frequency`？普通切换在 `CPUFREQ_POSTCHANGE` 通知中记录 `freqs->new`。即使驱动报告切换失败，`cpufreq_notify_post_transition()` 也会先发这次通知，再交换新旧值，补发回到原值的通知。看到一次短促的升频紧接着降频，不能据此认定硬件在高频驻留过。快速切换则记录驱动返回的非零 `freq`，返回 0 时直接退出。两条路径都可以为同一 policy 的各个在线 CPU 分别记录事件。[Android 17 CPUFreq 切换实现](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/cpufreq/cpufreq.c#345)
+内核把什么值写进 `power/cpu_frequency`？普通切换在 `CPUFREQ_POSTCHANGE` 通知中记录 `freqs->new`。即使驱动报告切换失败，`cpufreq_notify_post_transition()` 也会先发这次通知，再交换新旧值，补发回到原值的通知。所以看到一次短促的升频紧接着降频，我们先排除切换失败后的回补，再谈硬件是否在高频驻留过。快速切换则记录驱动返回的非零 `freq`，返回 0 时直接退出。两条路径都可以为同一 policy 的各个在线 CPU 分别记录事件。[CPUFreq 切换实现](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/cpufreq/cpufreq.c#345)
 
 频率数据能回答到哪一步，可以按下面的强弱理解：
 
@@ -111,21 +111,21 @@ Linux CPUFreq 允许驱动自行选择性能状态，绕过通用 governor。分
 | `cpuinfo_cur_freq` /<br>`cpuinfo_avg_freq` | 驱动具备相应反馈能力时，更接近硬件观测 | 所有设备都实现并允许读取 |
 | PMU（Performance Monitoring Unit，性能监控单元）/ AMU（Activity Monitor Unit，活动监控单元）与硬件功耗计 | 实际执行、周期或能耗的补充证据 | 单靠 Perfetto cpufreq 轨无法替代这些数据 |
 
-Android 17 的 Perfetto 文档和 proto（Protocol Buffers 配置定义）注释写的是 `cpuinfo_cur_freq`，同版本的 `CpuFreqInfo::ReadCpuCurrFreq()` 读的却是 `scaling_cur_freq`。后者多数情况下表示 scaling driver 最近请求的 P-state（处理器性能状态）。启用 `CONFIG_CPUFREQ_ARCH_CUR_FREQ` 且架构接口返回正值时，内核优先报告该值。即便如此，也不能把快照当作整个区间的硬件频率。另读 `cpuinfo_avg_freq` 时要确认平台支持硬件反馈，ARM 上 CPU 空闲时读取还可能返回 `EAGAIN`。[Android 17 Perfetto 采集实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/common/cpu_freq_info.cc) [Android 17 CPUFreq 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/pm/cpufreq.rst)
+Perfetto 文档和 proto（Protocol Buffers 配置定义）注释写的是 `cpuinfo_cur_freq`，同一份源码里的 `CpuFreqInfo::ReadCpuCurrFreq()` 读的却是 `scaling_cur_freq`。后者多数情况下表示 scaling driver 最近请求的 P-state（处理器性能状态）。启用 `CONFIG_CPUFREQ_ARCH_CUR_FREQ` 且架构接口返回正值时，内核优先报告该值。即便如此，快照也只是读取那一刻的值，整个区间的硬件频率要另找数据。另读 `cpuinfo_avg_freq` 时要确认平台支持硬件反馈，ARM 上 CPU 空闲时读取还可能返回 `EAGAIN`。[Perfetto 采集实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/common/cpu_freq_info.cc) [CPUFreq 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/pm/cpufreq.rst)
 
 <!-- gracker-diagram: ed14-09-software-frequency-sources-and-hardware-boundary -->
 ![三种频率来源都先按软件报告解释](../../assets/diagrams/ch14/ed14-09-software-frequency-sources-and-hardware-boundary.png)
 
-图：普通切换通知、快速切换的驱动返回值和 sysfs 快照都可能出现在频率轨上。轮询读不到内容或解析失败时会填 0，先查数据是否有效，不能据此判断 CPU 已经停钟。
+图：普通切换通知、快速切换的驱动返回值和 sysfs 快照都可能出现在频率轨上。轮询读不到内容或解析失败时会填 0，所以看到 0 先查数据是否有效，CPU 是否已经停钟要另外确认。
 
 ## 采集入口：事件、轮询和系统信息
 
-以系统设置包为例，这份 TraceConfig 请求采集频率、上下限、空闲、调度、轮询快照和可用频点，同时记录进程身份、应用绘制标记与 FrameTimeline。缓冲区和 10 秒窗口要按复现过程及丢数情况调整。`500 ms` 沿用 Perfetto 官方示例，只适合补充初始快照、观察慢变化。要看一帧内的调频时序，还得保留事件采集。
+频率轨上的数据要在 TraceConfig 里明确请求。我们以系统设置包为例，这份 TraceConfig 请求采集频率、上下限、空闲、调度、轮询快照和可用频点，同时记录进程身份、应用绘制标记与 FrameTimeline。缓冲区和 10 秒窗口要按复现过程及丢数情况调整。`500 ms` 沿用 Perfetto 官方示例，只适合补充初始快照、观察慢变化。要看一帧内的调频时序，还得保留事件采集。
 
 CPU 频率与 idle 数据源从 Android 9 起可用，配置格式和帧数据另有限制：
 
 - Android 9 只接受二进制 TraceConfig。Android 10 起可用 `--txt` 传下面的文本，自动化采集仍建议用二进制，避免字段改名等变化破坏脚本。Android 12 之前的非 root 设备通过 `adb shell perfetto -c -` 从标准输入传配置。[Perfetto 配置格式与 Android 限制](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/concepts/config.md)
-- FrameTimeline 要求 Android 12 或更高版本。旧设备要移除这个数据源，改用对应版本的帧模型。Android 17 这版 [FrameTimeline 文档](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/frametimeline.md) 仍将 `SurfaceView` 列为不支持，分析这类内容时不要假定帧轨完整。
+- FrameTimeline 要求 Android 12 或更高版本。旧设备要移除这个数据源，改用对应版本的帧模型。Perfetto 的 [FrameTimeline 文档](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/frametimeline.md) 仍将 `SurfaceView` 列为不支持，分析这类内容时帧轨可能并不完整。
 
 ```protobuf
 duration_ms: 10000
@@ -176,20 +176,20 @@ data_sources {
 }
 ```
 
-`linux.ftrace` 通过内核 tracepoint（预先定义的静态事件点）记录 `power/cpu_frequency` 的上报时刻，`linux.sys_stats` 补充快照，`linux.system_info` 在采集开始时提供一次可用频点列表。按 [Android 17 Perfetto CPU frequency 文档](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/cpu-freq.md)，许多由硬件自行调频的现代 Intel 平台没有这类切换事件，也不提供上述频点列表。其他平台也要核对版本、驱动、内核配置、权限和 sysfs 导出情况。
+`linux.ftrace` 通过内核 tracepoint（预先定义的静态事件点）记录 `power/cpu_frequency` 的上报时刻，`linux.sys_stats` 补充快照，`linux.system_info` 在采集开始时提供一次可用频点列表。按 [Perfetto CPU frequency 文档](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/cpu-freq.md)，许多由硬件自行调频的现代 Intel 平台没有这类切换事件，也不提供上述频点列表。其他平台也要核对版本、驱动、内核配置、权限和 sysfs 导出情况。
 
 
-只抓切换事件时，如果 CPU 一直保持原频点，短 trace 里可能连一个样本都没有。轨道左侧空白只能说明缺少初值，CPU 当时是否在运行要看调度和 idle 轨。轮询能补快照，但会漏掉采样点之间的切换。调整 `cpufreq_period_ms` 时，[proto 注释](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/sys_stats/sys_stats_config.proto#67) 要求大于 10 ms，以免占用过多 CPU；[采集实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/sys_stats/sys_stats_data_source.cc#57) 用 0 关闭轮询，把小于 10 ms 的正值提高到 10 ms。同一份 sys_stats 配置中，各启用项调整后的周期还须是最短周期的整数倍。
+只抓切换事件时，如果 CPU 一直保持原频点，短 trace 里可能连一个样本都没有。我们看到轨道左侧空白时，它只说明缺少初值，CPU 当时是否在运行要看调度和 idle 轨。轮询能补快照，但会漏掉采样点之间的切换。调整 `cpufreq_period_ms` 时，[proto 注释](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/sys_stats/sys_stats_config.proto#67) 要求大于 10 ms，以免占用过多 CPU；[采集实现](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/sys_stats/sys_stats_data_source.cc#57) 用 0 关闭轮询，把小于 10 ms 的正值提高到 10 ms。同一份 sys_stats 配置中，各启用项调整后的周期还须是最短周期的整数倍。
 
-这份配置用 Android 17 的 protobuf 定义编译，SQL 示例用原生 Trace Processor 57.2 和 58.2 导入合成 trace 验证。验证范围是配置解析、数据导入和查询结果，不涉及 Android 设备录制、内核或 ART 构建、硬件频率反馈或功耗实测。
+这份配置按上面的源码基线编译，SQL 示例用原生 Trace Processor 57.2 和 58.2 导入合成 trace 验证。验证范围是配置解析、数据导入和查询结果，不涉及 Android 设备录制、内核或 ART 构建、硬件频率反馈或功耗实测。
 
 
-`power/cpu_frequency_limits` 值得与频率事件一起抓：内核在 policy 限制更新时记录 `min_freq`、`max_freq` 和 policy 的代表 CPU。它回答的是“当时的上限允许到多少”，governor 曾请求过什么要靠别的数据回答；看到上限偏低时，“governor 只请求了低频”和“被限频”两种解释都还成立，区分它们还得继续查。同一次 policy 设置也可能报告与前次相同的上下限，我们先比较前后数值，再讨论变化；限制来自 thermal、Power HAL、节电模式还是厂商代码，也要分别确认。[Android 17 CPU frequency tracepoint](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/trace/events/power.h) [Android 17 cpufreq core](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/cpufreq/cpufreq.c)
+`power/cpu_frequency_limits` 最好和频率事件一起抓：内核在 policy 限制更新时记录 `min_freq`、`max_freq` 和 policy 的代表 CPU。它回答的是“当时的上限允许到多少”，governor 曾请求过什么要靠别的数据回答；看到上限偏低时，“governor 只请求了低频”和“被限频”两种解释都还成立，区分它们还得继续查。同一次 policy 设置也可能报告与前次相同的上下限，我们先比较前后数值，再讨论变化；限制来自 thermal、Power HAL、节电模式还是厂商代码，也要分别确认。[CPU frequency tracepoint](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/trace/events/power.h) [cpufreq core](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/cpufreq/cpufreq.c)
 
 <!-- gracker-diagram: ch14-09-09-limits-not-request -->
 ![policy 上下限没有记录 governor 目标请求](../../assets/diagrams/ch14/ch14-09-09-limits-not-request.png)
 
-图：比较连续上下限值，判断当时是否允许更高频率。 相同限制可重复上报；只见上限时低请求与限频都有可能，来源需另查。
+图：比较连续上下限值，判断当时是否允许更高频率。相同限制可重复上报；只见上限时低请求与限频都有可能，来源需另查。
 
 ## Running、Runnable、idle 与频率
 
@@ -217,17 +217,17 @@ Running 时间也换算不成“CPU 算力已用满”：相同 wall time（墙�
 2. 统计 slice 内 Running、Runnable、Sleeping 与 D 状态。
 3. 只对 Running 子区间关联 `ucpu`、逻辑 CPU、capacity、频率和 idle 状态。
 4. 向前覆盖足够的负载建立阶段，观察唤醒、迁核、policy 限制与升频次序。观察窗应由 workload 周期决定，不套固定毫秒数。
-5. 用调用栈、thermal（温控状态）、uclamp（utilization clamp，调度器利用率约束）、Power HAL（电源硬件抽象层）或 PMU 证据验证假设。
+5. 用调用栈、thermal（温控状态）、uclamp（utilization clamp，调度器利用率约束）、Power HAL（电源硬件抽象层）或 PMU 数据验证假设。
 
 
-`cpu_idle_counters`（CPUIdle 状态区间表）把原始退出值 `4294967295` 转成 `-1`，表示回到 active。别把 `0` 也算成 active：在 [CPUIdle 入口](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/cpuidle/cpuidle.c#258)，内核先记录准备进入的状态索引，再调用驱动的 `enter()`。索引可以从 0 开始，数值越大通常表示越深的空闲状态。比较前先核对目标 CPU 的状态定义，入口事件本身不能证明硬件在该状态驻留了多久。
+`cpu_idle_counters`（CPUIdle 状态区间表）把原始退出值 `4294967295` 转成 `-1`，表示回到 active。别把 `0` 也算成 active：在 [CPUIdle 入口](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/cpuidle/cpuidle.c#258)，内核先记录准备进入的状态索引，再调用驱动的 `enter()`。索引可以从 0 开始，数值越大通常表示越深的空闲状态。比较前先核对目标 CPU 的状态定义；入口事件只记录了准备进入哪一态，硬件在该状态驻留了多久要靠别的数据。
 
 <!-- gracker-diagram: ch14-09-12-idle-normalization -->
 ![CPUIdle 原始退出值被规范为 active](../../assets/diagrams/ch14/ch14-09-12-idle-normalization.png)
 
 图：退出值规范为 `-1`，非负值按目标 CPU 的 idle state 定义解读。即使在同一台设备上，也要核对不同 CPU 的状态编号能否直接比较。
 
-CPUIdle 的两个参数经常被一起引用。target residency 回答“在这个状态停留多久才划算”：进入某个状态后至少停留多久才比浅层状态更节能，其中包含进入成本。exit latency 回答“醒来要等多久”：它是唤醒后恢复到可执行第一条指令的最坏延迟；若唤醒发生在进入状态的过程中、硬件必须先完成进入再退出，该上界还须覆盖相应进入阶段。短任务的首段延迟可能同时来自 idle 退出与升频，所以我们观察任务时，要看唤醒前后的完整区间。[Android 17 CPUIdle 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/pm/cpuidle.rst)
+CPUIdle 的两个参数经常被一起引用。target residency 回答“在这个状态停留多久才划算”：进入某个状态后至少停留多久才比浅层状态更节能，其中包含进入成本。exit latency 回答“醒来要等多久”：它是唤醒后恢复到可执行第一条指令的最坏延迟；若唤醒发生在进入状态的过程中、硬件必须先完成进入再退出，该上界还须覆盖相应进入阶段。短任务的首段延迟可能同时来自 idle 退出与升频，所以我们观察任务时，要看唤醒前后的完整区间。[CPUIdle 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/pm/cpuidle.rst)
 
 <!-- gracker-diagram: ch14-09-13-idle-exit-boundary -->
 ![target residency 与 exit latency 是不同约束](../../assets/diagrams/ch14/ch14-09-13-idle-exit-boundary.png)
@@ -236,7 +236,7 @@ CPUIdle 的两个参数经常被一起引用。target residency 回答“在这�
 
 ## policy、cluster 与 CPU 标识
 
-CPUFreq policy 是调频控制域，cluster 是处理器拓扑或容量分组。很多 Android SoC 按 cluster 调频，多个逻辑 CPU 共享一个 policy。但一个 cluster 也可能有多个 policy。看到几条轨道同步变化，先核对共享控制接口的 CPU 有哪些，再判断它们是否属于同一个 cluster。
+CPUFreq policy 是调频控制域，cluster 是处理器拓扑或容量分组。很多 Android SoC 按 cluster 调频，多个逻辑 CPU 共享一个 policy。但一个 cluster 也可能有多个 policy。我们看到几条轨道同步变化时，先核对共享控制接口的 CPU 有哪些，再判断它们是否属于同一个 cluster。
 
 <!-- gracker-diagram: ch14-09-14-policy-topology -->
 ![CPUFreq 控制域与 cluster 拓扑分别确认](../../assets/diagrams/ch14/ch14-09-14-policy-topology.png)
@@ -267,14 +267,14 @@ Trace Processor 里有三种容易混淆的标识：
 - `ucpu` 是 Trace Processor 的可连接 CPU 标识，多机或虚拟化 trace 也能保持唯一；
 - `cluster_id` 与 `capacity` 用于描述拓扑和相对容量，但要核对采集、解析和推断来源；`cluster_id` 只是默认值时先放下拓扑结论，`capacity` 也可能缺失。
 
-我们做 `sched` 与 CPU counter 的时间交集时，先把 CPU 统一成 `ucpu`：公开 prelude 的 `sched.cpu` 与 `cpu_available_frequencies.cpu` 是 `ucpu` 的兼容别名，未必是设备逻辑编号；`cpu_counter_track.cpu` 则来自轨道的逻辑 CPU 维度。Counter 要用 `(machine_id, cpu)` 连接 `cpu` 表取得 `ucpu`；最终展示逻辑编号时读 `cpu.cpu`，同名列的标识域可能不同，连接前逐个确认。[Android17 公开CPU与调度schema](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/prelude/after_eof/cpu_scheduling.sql)
+我们做 `sched` 与 CPU counter 的时间交集时，先把 CPU 统一成 `ucpu`：公开 prelude 的 `sched.cpu` 与 `cpu_available_frequencies.cpu` 是 `ucpu` 的兼容别名，未必是设备逻辑编号；`cpu_counter_track.cpu` 则来自轨道的逻辑 CPU 维度。Counter 要用 `(machine_id, cpu)` 连接 `cpu` 表取得 `ucpu`；最终展示逻辑编号时读 `cpu.cpu`，同名列的标识域可能不同，连接前逐个确认。[公开 CPU 与调度 schema](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/prelude/after_eof/cpu_scheduling.sql)
 
 <!-- gracker-diagram: ch14-09-16-cpu-identity-domains -->
 ![按字段语义统一成 ucpu 再关联](../../assets/diagrams/ch14/ch14-09-16-cpu-identity-domains.png)
 
 图：sched.cpu 是 ucpu 兼容别名，counter轨cpu是设备逻辑编号。 多机连接 counter 需 machine_id + 逻辑cpu；展示逻辑编号从cpu表读取。
 
-下面使用 Android17 公开 prelude 和主机57.2/58.2 均可核对的 `cpu_available_frequencies`，通过 `ucpu` 关联真实逻辑编号和机器身份。
+下面用公开 prelude 里、主机 57.2/58.2 都能核对的 `cpu_available_frequencies`，通过 `ucpu` 关联真实逻辑编号和机器身份。
 
 ```sql
 SELECT
@@ -285,9 +285,9 @@ JOIN cpu AS c ON cf.ucpu = c.ucpu
 ORDER BY c.machine_id, c.cpu, cf.freq;
 ```
 
-Perfetto 文档提到 `cpu_freq`，Android 17 的 [metadata_tables.py](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/tables/metadata_tables.py) 也保留了 `wrapping_sql_view=cpu_freq` 声明。但同版本的公开 SQL 定义的是 `cpu_available_frequencies`。在原生 Trace Processor 57.2、58.2 的 `sqlite_master` 里也只能查到后者。换版本时先核对可用表名。
+Perfetto 文档提到 `cpu_freq`，[metadata_tables.py](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/tables/metadata_tables.py) 也保留了 `wrapping_sql_view=cpu_freq` 声明，但同一份源码的公开 SQL 定义的是 `cpu_available_frequencies`；原生 Trace Processor 57.2、58.2 的 `sqlite_master` 里也只能查到后者。所以我们换版本时先核对可用表名。
 
-也别把 `cluster_id` 和 `capacity` 当成两份独立证据。Android 17 的 [CPU 信息导入逻辑](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/system_probes_parser.cc#1079) 在所有 CPU 都有 capacity 时按它分组；否则，如果每个 CPU 都有频点列表，就按最大频率分组。两项条件都不满足时，分组值可能全是 0。policy 成员仍以设备 sysfs 或内核源码为准。
+`cluster_id` 和 `capacity` 之间有推导关系，别把它们当成两份独立的依据。[CPU 信息导入逻辑](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/system_probes_parser.cc#1079) 在所有 CPU 都有 capacity 时按它分组；否则，如果每个 CPU 都有频点列表，就按最大频率分组。两项条件都不满足时，分组值可能全是 0。policy 成员仍以设备 sysfs 或内核源码为准。
 
 
 ## 三类 workload 的判断方法
@@ -321,7 +321,7 @@ Perfetto 文档提到 `cpu_freq`，Android 17 的 [metadata_tables.py](https://a
 
 ## 用 SQL 重建频率时间线
 
-Trace Processor 把频率和 idle 样本放在 `counter`，轨道属性放在 `cpu_counter_track`。先查原始样本，再把频率还原成区间，与同一 CPU 上目标线程的 Running 区间求交。idle 区间单独用来核对 CPU 状态。
+要做统计，我们回到 SQL。Trace Processor 把频率和 idle 样本放在 `counter`，轨道属性放在 `cpu_counter_track`；我们先查原始样本，再把频率还原成区间，与同一 CPU 上目标线程的 Running 区间求交，idle 区间单独用来核对 CPU 状态。
 
 ```sql
 SELECT
@@ -336,11 +336,11 @@ ORDER BY t.machine_id, cpu.cpu, c.ts, c.id
 LIMIT 200;
 ```
 
-`cpufreq` 的单位是 kHz，`cpuidle` 原始值 `4294967295` 代表退出 idle。`CpuFreqInfo::ReadCpuCurrFreq()` 读取失败时可能填 0。查询按 CPU 排序，只显示前 200 行；没看到目标 CPU 或某类样本时，先按机器、CPU 和轨道名过滤再查。UI 没显示频率轨也要查 SQL，Android 17 文档记录过缺少 idle 事件时 UI 不渲染频率轨的问题。
+`cpufreq` 的单位是 kHz，`cpuidle` 原始值 `4294967295` 代表退出 idle。`CpuFreqInfo::ReadCpuCurrFreq()` 读取失败时可能填 0。查询按 CPU 排序，只显示前 200 行；没看到目标 CPU 或某类样本时，我们先按机器、CPU 和轨道名过滤再查。UI 没显示频率轨也要查 SQL：Perfetto 文档记录过缺少 idle 事件时 UI 不渲染频率轨的问题。
 
-同一台机器、同一个 CPU 上，[ftrace 导入器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/ftrace_parser.cc#1868) 和 [sys_stats 导入器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/system_probes_parser.cc#384) 都用 `kCpuFrequencyBlueprint` 和 CPU 编号查找轨道。两路样本可以落在同一个 `track_id` 上。只看到一条 `cpufreq` 轨，不能把每个点都当成切换事件。要确认某次升频的上报时间，回查原始 `power/cpu_frequency` 事件。
+同一台机器、同一个 CPU 上，[ftrace 导入器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/ftrace_parser.cc#1868) 和 [sys_stats 导入器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/system_probes_parser.cc#384) 都用 `kCpuFrequencyBlueprint` 和 CPU 编号查找轨道。两路样本可以落在同一个 `track_id` 上，所以只看到一条 `cpufreq` 轨时，上面的点可能既有切换事件也有轮询快照。要确认某次升频的上报时间，我们回查原始 `power/cpu_frequency` 事件。
 
-统计前再查 `SELECT * FROM stats WHERE severity = 'data_loss' AND value != 0;`，并在 `metadata` 中查 `ftrace_setup_errors`，确认请求的事件有没有启用失败。若目标 CPU 报告 `ftrace_cpu_has_data_loss`，先排查丢数，必要时减少事件或增大 ftrace 缓冲区后重采。这个标志不告诉我们丢的是哪条事件，不能据此推算丢失时长。[Perfetto 缓冲区与丢数诊断](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/concepts/buffers.md)
+统计前再查 `SELECT * FROM stats WHERE severity = 'data_loss' AND value != 0;`，并在 `metadata` 中查 `ftrace_setup_errors`，确认请求的事件有没有启用失败。若目标 CPU 报告 `ftrace_cpu_has_data_loss`，先排查丢数，必要时减少事件或增大 ftrace 缓冲区后重采。这个标志只说明丢过数；丢的是哪条事件、丢了多长时间，得从别处找答案。[Perfetto 缓冲区与丢数诊断](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/concepts/buffers.md)
 
 
 确认有原始数据之后，我们可以直接用 Perfetto 标准库：它已经把 counter 转成带 `dur` 的区间。下面的两个查询分别读取频率区间和规范化后的 idle 区间。
@@ -365,14 +365,14 @@ ORDER BY c.machine_id, c.cpu, i.ts, i.id
 LIMIT 100;
 ```
 
-用 `trace_processor_shell query` 时，57.2 要把两个 `SELECT` 拆开，每次带上对应的 `INCLUDE`；58.2 可以一次输出两组结果。`cpu_frequency_counters` 提供 `ucpu`，`cpu_idle_counters` 只保留轨道与逻辑 `cpu`，多机时需补上机器映射。`idle=-1` 表示 active。[Android 17 frequency 标准库](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/linux/cpu/frequency.sql) [Android 17 idle 标准库](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/linux/cpu/idle.sql)
+用 `trace_processor_shell query` 时，57.2 要把两个 `SELECT` 拆开，每次带上对应的 `INCLUDE`；58.2 可以一次输出两组结果。`cpu_frequency_counters` 提供 `ucpu`，`cpu_idle_counters` 只保留轨道与逻辑 `cpu`，多机时需补上机器映射。`idle=-1` 表示 active。[frequency 标准库](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/linux/cpu/frequency.sql) [idle 标准库](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/linux/cpu/idle.sql)
 
 [`counter_leading_intervals!`](https://android.googlesource.com/platform/external/perfetto/+/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/counters/intervals.sql) 按轨道向后延续样本值，最后一个值延续到 `trace_end()`，首样本之前仍然未知。求交时用半开区间 `[ts, ts + dur)`。原始 `sched` 里 `dur=-1` 的记录没有确定的结束时间，单独计数，不计入已闭合的 Running 时间。
 
 <!-- gracker-diagram: ed14-09-collection-and-frequency-hold-model -->
 ![事件、轮询与系统信息先分源，再建立保持区间](../../assets/diagrams/ch14/ed14-09-collection-and-frequency-hold-model.png)
 
-图：ftrace 和 sys_stats 分别提供事件与快照，system_info 提供可用频点和 CPU 信息。保持区间按导入后的轨道生成，不能据此判定两个样本之间没有漏掉切换。图中时间线是示意，未使用设备实测值。
+图：ftrace 和 sys_stats 分别提供事件与快照，system_info 提供可用频点和 CPU 信息。保持区间按导入后的轨道生成，两个样本之间有没有漏掉切换，它回答不了。图中时间线是示意，未使用设备实测值。
 
 数据确认可用之后，下面的模板用 `ucpu` 对调度区间与频率区间做 `SPAN_JOIN`（按时间求区间交集），也是后面频率分布、迁核和帧窗口查询共用的准备步骤。
 
@@ -436,9 +436,9 @@ SELECT * FROM _span_input_overlaps;
 
 在同一 Trace Processor 会话中执行准备块和后续查询。每次重新启动 CLI 都要重建视图和虚拟表。用 57.2 分次执行时，先单独运行完整准备块检查重叠；检查通过后，每条依赖这些视图的查询前都要带上准备块的 `INCLUDE` 和建表、建视图语句，去掉末尾的诊断 `SELECT`。
 
-`_span_input_overlaps` 必须为空。[SPAN_JOIN 要求](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/analysis/perfetto-sql-getting-started.md) 分区键为整数，同一侧、同一分区内的区间不能重叠，否则可能静默算错。诊断返回任何一行，模板都会清空两侧输入，先回查录制、合并或输入模型。再看 `_frequency_track_quality`：同一 `ucpu` 出现多条 cpufreq 轨时，模板排除该 CPU 的频率输入。NULL 和非正频率区间也排除。
+`_span_input_overlaps` 必须为空。[SPAN_JOIN 要求](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/analysis/perfetto-sql-getting-started.md) 分区键为整数，同一侧、同一分区内的区间必须互不重叠，否则可能静默算错。诊断返回任何一行，模板都会清空两侧输入，先回查录制、合并或输入模型。再看 `_frequency_track_quality`：同一 `ucpu` 出现多条 cpufreq 轨时，模板排除该 CPU 的频率输入。NULL 和非正频率区间也排除。
 
-交集保留调度 ID、counter ID、track ID 和机器身份。首值前、无效值和多轨歧义造成的缺口不计入已知频率时间。采集中途漏掉一个事件却未必留下空白：上一个正值会继续覆盖这段时间。`frequency_coverage_pct` 衡量的是正频率保持区间覆盖了多少已闭合的 Running 时间，不能用来判断事件是否录全。
+交集保留调度 ID、counter ID、track ID 和机器身份。首值前、无效值和多轨歧义造成的缺口不计入已知频率时间。采集中途漏掉一个事件却未必留下空白：上一个正值会继续覆盖这段时间。`frequency_coverage_pct` 衡量的是正频率保持区间覆盖了多少已闭合的 Running 时间；事件是否录全，要另看丢数诊断。
 
 
 准备块通过之后，先枚举目标包的进程和主线程候选，再按问题窗口选定实际 `upid`，同名重启实例分开处理；后续 SQL 里的 `123` 是待替换的 Trace 内部 `upid`，与 PID 是两回事，主线程候选数必须恰好为1。
@@ -502,9 +502,9 @@ ORDER BY running_ms DESC;
 
 这 55 ms 里有 5 ms 在所在 CPU 的首个频率样本之前，另外 10 ms 从一次值为 0 的轮询开始，到下一条正频率事件为止。去掉这次轮询，前一个正值就多延续了 10 ms，覆盖率反而升到 90.91%。在这份去掉轮询的合成数据里再给 CPU 0 的 ftrace 事件包加上 `lost_events` 标志，`stats` 会报丢数，覆盖率仍是 90.91%。所以我们把丢数诊断和覆盖率分开报告。
 
-按帧分析时，把 UI 线程的 Running 裁到 `android_frames` 给出的窗口。这个模型按 `frame_id` 和 `upid` 聚合多个 Layer、多个 DrawFrame，保留代表性 ID 和计数，不能代替逐层的原始帧列表。
+按帧分析时，把 UI 线程的 Running 裁到 `android_frames` 给出的窗口。这个模型按 `frame_id` 和 `upid` 聚合多个 Layer、多个 DrawFrame，保留代表性 ID 和计数；逐层的原始帧列表在它之外。
 
-如果按 `upid` 查不到帧，先别急着判断 UI 线程没跑。Android 17 的 [帧模型](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/frames/timeline.sql#201) 在 `actual_frame_timeline_slice` 非空时选用 `frames_sdk_after_28` 分支。这个分支要求 doFrame 和 DrawFrame 配对，输出的 `upid` 却取自左连接的 expected 帧。没有匹配的 expected 记录时，`upid` 可能为 NULL，`WHERE upid = 123` 会滤掉这一行，而 `expected_frame_timeline_count` 仍固定为 1。先按帧号和时间回查 `actual_frame_timeline_slice`、`expected_frame_timeline_slice` 以及应用的绘制标记，再解释覆盖率。
+如果按 `upid` 查不到帧，先别急着判断 UI 线程没跑。[帧模型](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/frames/timeline.sql#201) 在 `actual_frame_timeline_slice` 非空时选用 `frames_sdk_after_28` 分支。这个分支要求 doFrame 和 DrawFrame 配对，输出的 `upid` 却取自左连接的 expected 帧。没有匹配的 expected 记录时，`upid` 可能为 NULL，`WHERE upid = 123` 会滤掉这一行，而 `expected_frame_timeline_count` 仍固定为 1。先按帧号和时间回查 `actual_frame_timeline_slice`、`expected_frame_timeline_slice` 以及应用的绘制标记，再解释覆盖率。
 
 <!-- gracker-diagram: ch14-09-27-frame-model-coverage -->
 ![帧模型保留代表ID、计数与覆盖缺口](../../assets/diagrams/ch14/ch14-09-27-frame-model-coverage.png)
@@ -556,7 +556,7 @@ ORDER BY f.ts, ui_running_ms DESC;
 <!-- gracker-diagram: ch14-09-28-frame-overlap-boundary -->
 ![逐帧覆盖直接相加得不到全局总量](../../assets/diagrams/ch14/ch14-09-28-frame-overlap-boundary.png)
 
-图：UI与RenderThread分别选utid；重叠模型窗口可能覆盖同一Running。 改RenderThread要同时改两个CTE；GPU、SF与显示仍走各自证据链。
+图：UI与RenderThread分别选utid；重叠模型窗口可能覆盖同一Running。 改RenderThread要同时改两个CTE；GPU、SF与显示仍走各自的核对路径。
 
 看完帧窗口，线程迁核同样直接从公共结果里就能观察。我们先在原始闭合 Running 区间上按 `utid` 分区、以 `(ts,sched_id)` 排序找出相邻记录的 `ucpu` 变化，再关联目标段的频率；这样识别出的变化都来自原始调度记录，频率切分点只参与关联，未知频率的迁核候选也通过查询里的 LEFT JOIN 保留下来。
 
@@ -651,26 +651,26 @@ CPU Frequency 是结果信号，我们解释它的来源时，要结合下面几
 通用内核能讲清 CPUFreq、schedutil、uclamp、EAS 与 CPUIdle 的框架；设备上的 energy model（调度器估算性能与能耗的数据表）、频点表、thermal policy、Power HAL 和 vendor hook 可能来自厂商内核或闭源组件。所以通用内核这条线到这里为止，具体设备的结论要回到它的源码、sysfs 和 trace 上。
 
 
-## 线上与工具预设的采集边界
+## 线上与工具预设的采集范围
 
 本地通过 `adb shell perfetto` 提交完整 TraceConfig，在设备允许的范围内可以显式启用分析所需的数据源。Android Studio Profiler 用的是工具自己的采集配置，版本与入口不同会得到不同字段；我们分析前先检查 `cpu_counter_track` 和 trace metadata，界面名称只当入口线索。
 
 
-[ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager) 从 API 35 起提供。应用通过 `requestProfiling()` 请求 system trace，不能直接提交任意 TraceConfig。官方建议优先用 AndroidX 封装构造请求。请求时要有配对的 executor 和 listener，未识别的参数会导致请求失败。采集可能延迟启动，还受系统限流、参数范围和设备配置约束，不保证每次都能拿到结果。交付给应用的 system trace 会经过 redaction（敏感信息裁剪）。[Android 17 ProfilingService](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java)
+[ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager) 从 API 35 起提供。应用通过 `requestProfiling()` 请求 system trace，提交的是请求参数，TraceConfig 由平台预设给出。官方建议优先用 AndroidX 封装构造请求。请求时要有配对的 executor 和 listener，未识别的参数会导致请求失败。采集可能延迟启动，还受系统限流、参数范围和设备配置约束，不保证每次都能拿到结果。交付给应用的 system trace 会经过 redaction（敏感信息裁剪）。[ProfilingService](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java)
 
-Android 17 的 [Configs](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java) 为 system trace 启用了 compact sched（压缩编码的调度事件）、进程信息、应用 atrace 分类和 SurfaceFlinger FrameTimeline，未启用 `power/cpu_frequency`、`power/cpu_frequency_limits`、`power/cpu_idle`、`linux.sys_stats` 或 `linux.system_info`。平台代码可以按 `KEY_COLLECT_STACK_SAMPLING` 附加 `linux.perf` 栈采样，前提是 `systemTraceAddStackSampling` 开关开启，且系统跟踪和栈采样均未被禁用。这个键在 [ProfilingManager 源码](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#217) 中标为 `@hide`，不属于公开 SDK。加上栈采样也补不回未录制的调频事件。
+[Configs](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java) 为 system trace 启用了 compact sched（压缩编码的调度事件）、进程信息、应用 atrace 分类和 SurfaceFlinger FrameTimeline，未启用 `power/cpu_frequency`、`power/cpu_frequency_limits`、`power/cpu_idle`、`linux.sys_stats` 或 `linux.system_info`。平台代码可以按 `KEY_COLLECT_STACK_SAMPLING` 附加 `linux.perf` 栈采样，前提是 `systemTraceAddStackSampling` 开关开启，且系统跟踪和栈采样均未被禁用。这个键在 [ProfilingManager 源码](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#217) 中标为 `@hide`，不属于公开 SDK。加上栈采样也补不回未录制的调频事件。
 
 <!-- gracker-diagram: ed14-09-local-tools-and-online-preset-capabilities -->
 ![采集入口决定可请求范围，实际产出仍要核对](../../assets/diagrams/ch14/ed14-09-local-tools-and-online-preset-capabilities.png)
 
 图：本地可通过 adb 调用设备上的 perfetto，Studio 和 ProfilingManager 各有预设。图中的 KEY 和 flag 指平台内部条件。分析前先枚举交付文件里有数据的轨道。
 
-拿到线上 trace，如果只有调度和帧数据，就只报告线程状态和帧时序。要讨论调频，至少得找到目标线程 Running 与所在 CPU 频率区间的交集。缺少 idle、policy limit、GPU 或 thermal 时，结论先停在 CPU 频率与调度状态的相关性；需要更多证据时，用完整 TraceConfig 在本地复现。
+我们拿到线上 trace，如果只有调度和帧数据，就只报告线程状态和帧时序。要讨论调频，至少得找到目标线程 Running 与所在 CPU 频率区间的交集。缺少 idle、policy limit、GPU 或 thermal 时，结论先停在 CPU 频率与调度状态的相关性；需要更多数据时，用完整 TraceConfig 在本地复现。
 
 
 ## 误判清单
 
-- **USB 改变 idle 条件**：Android 17 Perfetto 文档指出，许多 Android 设备接入 USB 时，USB driver stack 持有 wakelock（阻止系统进入休眠的锁），部分 idle state 不会出现。USB trace 的 idle 分布未必代表脱线使用。
+- **USB 改变 idle 条件**：Perfetto 文档指出，许多 Android 设备接入 USB 时，USB driver stack 持有 wakelock（阻止系统进入休眠的锁），部分 idle state 不会出现。USB trace 的 idle 分布未必代表脱线使用。
 - **轨道开头空白**：切换事件不保证提供初值。用轮询补快照，分别报告频率覆盖率和丢数情况。
 - **idle 区间的频率残留**：CPU clock-gated（关闭时钟以降低动态功耗）后，轨道可能保留进入 idle 前的频率；判断 idle 与功耗，要看各自的轨道和数据。
 - **请求频率等同硬件频率**：`cpu_frequency` 与 `scaling_cur_freq` 多数情况下更接近软件请求或驱动报告值；需要硬件反馈才能讨论有效频率。
@@ -678,7 +678,7 @@ Android 17 的 [Configs](https://android.googlesource.com/platform/packages/modu
 - **低频等同 governor 反应慢**：policy 上限、thermal、uclamp、节电模式、迁核和 vendor hook 都可能限制结果。
 - **同步变频等同 cluster**：同步轨迹只能提示共享 policy。`related_cpus` 用来查控制域，拓扑要对照设备 sysfs 和源码，`cluster_id` 可能由 capacity 或最大频率推算。
 - **频率等同功耗**：轨道没有电压、漏电、内存、GPU 和屏幕功耗。整机能耗需要硬件功耗计或可靠的设备级计量。
-- **UI 没轨等同没数据**：Android 17 文档记录过 cpuidle 缺失导致 UI 不渲染 cpufreq 的问题，SQL 查询才是数据存在性的判据。
+- **UI 没轨等同没数据**：Perfetto 文档记录过 cpuidle 缺失导致 UI 不渲染 cpufreq 的问题，SQL 查询才是数据存在性的判据。
 - **厂商策略可以互推**：高通、联发科、三星、Google Tensor 的 policy、Power HAL、thermal 与 GPU/内存调频实现不同，结论必须绑定设备、版本和 workload。
 
 
