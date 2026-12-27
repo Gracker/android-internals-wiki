@@ -31567,6 +31567,73 @@
       "summary": "§15 把 uclamp 对选核和频率的影响写成无条件结果。",
       "type": "configuration-boundary",
       "updated_at": "2026-12-27T14:50:49.960861+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/11-gpu-debug-agi-frame-analysis.md",
+      "close_note": "APA System Profiler quickstart §Testing device requirements、Frame Profiler §Verify compatibility、Perfetto FrameTimeline 开头与 RenderDoc Android §Caution：已区分 Android 11 的 Perfetto/AGI、Android 12 起的 APA 录制和 FrameTimeline，补足真机验证、Canary 版本、OpenGL ES 与已安装可调试包条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-180526-f5156a4b",
+      "created_at": "2026-12-27T18:12:15.750657+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-180526-f5156a4b",
+      "details": "按当前 Quickstart 与 Frame Profiler 兼容页拆分设备门槛、包配置和发布通道，注明 Android 11 的替代观测路径。RenderDoc 的 Android 包须已安装且可调试，支持 Vulkan 与 OpenGL ES。",
+      "id": "finding-7a43afd968f4",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-27-180526-20261227-180526-f5156a4b-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/android-performance-analyzer/quickstart",
+        "https://developer.android.com/android-performance-analyzer/frame-profiler/compatibility",
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://renderdoc.org/docs/how/how_android_capture.html"
+      ],
+      "status": "verified",
+      "summary": "15.11 把 APA 系统录制的 Android 12 下限写成体验建议，且遗漏 FrameTimeline 下限、误限 RenderDoc 的图形 API",
+      "type": "tool-availability",
+      "updated_at": "2026-12-27T18:21:27.390303+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/11-gpu-debug-agi-frame-analysis.md",
+      "close_note": "android-17.0.0_r1 的 perfetto_cmd.cc:1474–1549、gpu_renderstages_config.proto:21–31、gpu_counter_descriptor.proto:39–83；两种配置经 protoc 33.4 编解码，counter_names 反例被拒。按提交、开始、完成和呈现查等待；Layer.cpp:1450–1462 与 Scheduler/FrameTimeline.cpp:1236,1929 分清图层与整屏的合成标记。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-180526-f5156a4b",
+      "created_at": "2026-12-27T18:12:15.833072+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-180526-f5156a4b",
+      "details": "说明低开销模式覆盖 full_loadstore，区分数据源名和计数器规格。按同一帧对照提交、开始、完成与显示，不能凭 fence 晚或合批前后耗时直接归因。",
+      "id": "finding-26ba992858a4",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-27-180526-20261227-180526-f5156a4b-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/gpu/gpu_renderstages_config.proto",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/common/gpu_counter_descriptor.proto",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "verified",
+      "summary": "15.11 未说明 full_loadstore 和计数器描述符的约束，可能把排队误判为本帧 GPU 执行开销",
+      "type": "trace-interpretation",
+      "updated_at": "2026-12-27T18:21:27.479030+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/11-gpu-debug-agi-frame-analysis.md",
+      "close_note": "AGI Frame profiling overview §Start and duration options 与 DEVDOC.md:592–601 区分启动全部命令和下一帧；v3.3.3 layers.go:36–63、adb.go:162–171、commands.go:481–509 分清删除、恢复及清空；GapidService.java:35–71 与 Android IntentService API 说明补全 API 30 弃用和迁移建议。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261227-180526-f5156a4b",
+      "created_at": "2026-12-27T18:12:15.914654+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261227-180526-f5156a4b",
+      "details": "分开说明从启动到首帧结束与 Manual 下一帧。分别核对 layer、ANGLE 全局项与进程属性的退出清理，说明旧版服务适用范围。",
+      "id": "finding-c336a3b283d4",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-27-180526-20261227-180526-f5156a4b-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/agi/frame-trace/frame-profiler",
+        "https://github.com/google/agi/blob/5f97b4fd99a9459320b782203ce2de5351a1e661/core/os/android/adb/commands.go",
+        "https://developer.android.com/reference/android/app/IntentService"
+      ],
+      "status": "verified",
+      "summary": "15.11 把 Beginning 捕获缩成首帧、混淆 ANGLE 设置清理与恢复，且未注明 IntentService 弃用",
+      "type": "capture-semantics",
+      "updated_at": "2026-12-27T18:21:27.568313+08:00"
     }
   ],
   "schema_version": 1
