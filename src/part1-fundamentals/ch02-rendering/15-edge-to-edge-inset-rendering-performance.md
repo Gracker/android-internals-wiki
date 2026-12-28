@@ -2,12 +2,14 @@
 title: Android 17 Edge-to-Edge 渲染与 WindowInsets 处理性能
 chapter: '2.15'
 section: '2.15'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 15 (API 35) - Android 17 (API 37)
-last_verified: '2026-10-20'
-last_source_verified_at: '2026-10-20'
+last_verified: '2026-12-28'
+last_source_verified_at: '2026-12-28'
+verification_scope_note: '2026-12-28 核对窗口矩形与动画 Insets 上下限、窗口大小变化与浮动 IME、DisplayFrame 与逐图层合成类型。其余内容沿用 2026-10-20 的核验结果。'
+last_rework_at: '2026-12-28T13:40:51+08:00'
 last_idle_audit_at: '2026-10-20T14:37:40+08:00'
-last_verified_against: 'Android 17 / API 37 / android-17.0.0_r1: PhoneWindow.java, DecorView.java, ViewRootImpl.java, InsetsController.java, ViewRootInsetsControllerHost.java, View.java, ViewGroup.java, Choreographer.java, ActivityInfo.java, WindowState.java, WindowRelayoutResult.java, WindowManagerService.java; Android Developers 15/16/17 behavior changes; Android edge-to-edge / software keyboard / WindowInsets docs; Perfetto FrameTimeline; AndroidX Core 1.17.0 WindowCompat.java and API reference'
+last_verified_against: 'Android 17 / API 37 / android-17.0.0_r1: PhoneWindow.java, DecorView.java, ViewRootImpl.java, InsetsController.java, InsetsState.java, InsetsSource.java, WindowInsets.java, WindowInsetsAnimation.java, ViewRootInsetsControllerHost.java, View.java, ViewGroup.java, Choreographer.java, ActivityInfo.java, WindowState.java, WindowRelayoutResult.java, WindowManagerService.java, DisplayPolicy.java, FrameTimeline.cpp, OutputLayer.cpp, Composition.aidl; Android Developers 15/16/17 behavior changes; Android edge-to-edge / software keyboard / WindowInsets / WindowManager.LayoutParams docs; Perfetto FrameTimeline; AndroidX Core 1.17.0 WindowCompat.java and API reference'
 confidence: high
 sources:
 - type: official
@@ -29,6 +31,12 @@ sources:
 - type: official
   path: https://developer.android.com/reference/android/view/WindowInsetsAnimation.Callback
 - type: official
+  path: https://developer.android.com/reference/android/view/WindowInsetsAnimation.Bounds
+- type: official
+  path: https://developer.android.com/reference/android/view/WindowInsets.Type
+- type: official
+  path: https://developer.android.com/reference/android/view/WindowManager.LayoutParams#SOFT_INPUT_ADJUST_RESIZE
+- type: official
   path: https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture
 - type: official
   path: https://perfetto.dev/docs/data-sources/frametimeline
@@ -44,6 +52,22 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java
 - type: source
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/InsetsController.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/InsetsState.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/InsetsSource.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/WindowInsets.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/WindowInsetsAnimation.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/DisplayPolicy.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp
+- type: source
+  path: https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/Composition.aidl
 - type: source
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootInsetsControllerHost.java
 - type: source
@@ -164,7 +188,7 @@ SurfaceFlinger → HWC / RenderEngine → Display present
 - SystemUI、IME、transition leash（转场期间使用的临时父 Surface）、dim layer（调暗层）、多窗口和视频 layer；
 - 当前 Display mode、分辨率、色彩模式与全局 transform。
 
-透明或半透明 layer 可能影响 HWC 的选择，但从 Edge-to-Edge 配置推不出 `CLIENT` composition（由 RenderEngine 使用 GPU 合成），“某类低端 GPU 固定增加 4～8 ms”这样的跨设备常量也不存在。要下判断，就看 per-layer composition type（逐图层合成类型）、FrameTimeline 的 `GPU Composition`、HWC 与 layer trace，或与稳定复现场景对应的 dumpsys（系统诊断输出）快照。
+透明或半透明 layer 可能影响 HWC 的选择，但从 Edge-to-Edge 配置推不出 `CLIENT` composition（由 RenderEngine 使用 GPU 合成），“某类低端 GPU 固定增加 4～8 ms”这样的跨设备常量也不存在。我们先在 FrameTimeline 里看目标 DisplayFrame 的 `GPU Composition`，再用同一帧的 HWC 记录和 layer trace 核对 per-layer composition type（逐图层合成类型）。场景能稳定复现时，也可以用 dumpsys（系统诊断输出）快照辅助判断。
 
 ### 2.3 新增绘制成本由哪些因素决定
 
@@ -197,9 +221,9 @@ root.dispatchApplyWindowInsets(WindowInsets)
 View / ViewGroup hierarchy
 ```
 
-WMS（WindowManagerService，窗口管理服务）维护带类型的 `InsetsState`、Insets source（区域数据源）和 `InsetsSourceControl`（控制权信息）；到了应用进程，`InsetsController` 结合当前窗口 frame、bounds（边界）、可见性和窗口属性计算出 `WindowInsets`。读这条链要沿着 `InsetsController` 走，`WindowState.computeFrameLw()` 对不上分发时机，当不了切入点。
+WMS（WindowManagerService，窗口管理服务）维护带类型的 `InsetsState`、Insets source（区域数据源）和 `InsetsSourceControl`（控制权信息）。应用侧的 `InsetsController` 调用 `InsetsState.calculateInsets()`，结合数据源的可见性和窗口属性算出 `WindowInsets`。计算以窗口矩形 `mFrame` 为参照，附着在宿主上的 Insets 还要用到宿主矩形 `mBounds`。
 
-系统发来新的 Insets 状态时，`ViewRootImpl.notifyInsetsChanged()` 会设置 `mApplyInsetsRequested`、调用 `requestLayout()`，并在需要时安排 traversal。应用主动调用 `View.requestApplyInsets()` 则是本地动作：View 请求根节点把已有状态重新分发一遍，相当于一次本地重放；Binder（跨进程通信）请求也不会按 Insets type 各来一轮。
+状态变化需要重新分发时，`InsetsController` 通过宿主调用 `ViewRootImpl.notifyInsetsChanged()`。这个方法会设置 `mApplyInsetsRequested`、调用 `requestLayout()`，并在需要时安排 traversal。应用调用 `View.requestApplyInsets()` 则是请求根节点在本地重新分发已有状态，不会按 Insets type 分别发起 Binder（跨进程通信）请求。
 
 <!-- gracker-diagram: ch02-15-state-to-view-dispatch -->
 ![InsetsState 到 View 树：先更新状态，再安排 traversal](../../assets/diagrams/ch02/ch02-15-state-to-view-dispatch.png)
@@ -258,12 +282,14 @@ INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT
 
 ### 4.1 有动画回调：分发 `onProgress()`
 
-窗口注册了 `WindowInsetsAnimation.Callback` 之后，走的是回调这条路，动画生命周期包含四个阶段：
+平台从 API 30 起提供 `WindowInsetsAnimation.Callback`。以系统驱动、正常结束的动画为例，注册了回调的 View 会依次收到：
 
 - `onPrepare()`：布局切换前记录起始状态；
-- `onStart()`：布局已切到结束状态后记录结束位置和 bounds（动画边界）；
+- `onStart()`：布局更新后、绘制前，从 View 读取终点位置。参数 `bounds` 给出动画期间 Insets 的上下限；
 - `onProgress()`：动画进行时收到插值后的 Insets 与 running animations（当前仍在运行的动画列表）；
 - `onEnd()`：动画完成或收尾时清理临时属性。
+
+应用自行控制动画时，窗口最终显示还是隐藏，取决于传给 `WindowInsetsAnimationController.finish()` 的 `shown` 参数。在 Android 15～17 上，如果动画在 `onStart()` 前取消，View 会在 `onPrepare()` 之后直接收到 `onEnd()`。
 
 `ViewGroup` 根据 callback 的 dispatch mode（分发模式）决定是否把动画继续传给后代。这里分发的是 WindowInsets Animation 的回调树，与每帧调用普通 `onApplyWindowInsets()` 是两条路。
 
@@ -415,9 +441,13 @@ ViewCompat.setOnApplyWindowInsetsListener(list) { view, windowInsets ->
 - caption bar（窗口标题栏）即使在 immersive（沉浸式）模式下也可能保持可见；
 - 使用 `systemBars()` 时已包含 caption，也可以单独读取 `captionBar()`；
 - 自定义 header（标题区域）要结合 `WindowInsets.getBoundingRects()` 返回的系统控件矩形，避开关闭、最大化等按钮；
-- resize 期间同时核对 Window bounds、Insets source 与 control、App traversal、Shell transition leash 和 App Window buffer geometry（缓冲区几何）。
+- 调整桌面窗口大小时，在开启了 View 跟踪的 trace 里找 `handleResized`，看 `frameChanged` 的值。再对照同一帧的窗口位置和尺寸、Insets source 与 control、App traversal、Shell transition leash 和 App Window buffer geometry（缓冲区几何）。
 
-浮动 IME 场景里，`ime()` 的值按“相对于当前窗口”计算：IME 未遮挡窗口时可以为 0，与窗口相交、或系统选择 resize（调整窗口大小）或 pan（平移内容）时可以非 0。我们记录当前 windowing mode（窗口模式）、IME window 与 leash 的几何以及实际 Insets 再下判断，“桌面模式”这个标签本身给不出 `ime()` 的值。
+浮动键盘明明挡住了输入框，为什么读到的 IME 底部避让量还是 0？`insets.isVisible(WindowInsets.Type.ime())` 看的是输入法是否可见。按 `WindowInsets.Type.ime()` 的 API 说明，键盘浮动或未停靠时，`insets.getInsets(WindowInsets.Type.ime())` 返回 `Insets.NONE`，所以 `bottom` 为 0。用 `getInsetsIgnoringVisibility()` 查询 IME 会抛出 `IllegalArgumentException`。
+
+Android 17 的 `InsetsSource.calculateArbitraryInsets()` 用的是 IME 数据源矩形，它和屏幕上看得见的键盘轮廓可能不同。对可见的 IME 数据源，这个方法取它与窗口矩形的交集高度作为底部避让量，没有交集就返回 `Insets.NONE`。排查时，我们把 `InsetsState` 里的矩形和实际收到的 Insets 对上，再核对 windowing mode（窗口模式）、IME 窗口和 leash 的位置与尺寸。
+
+调整窗口大小和 pan（平移内容）是两种互斥的避让方式，单看调整模式推不出底部避让量。旧代码里，设置了 `FLAG_FULLSCREEN` 的窗口会忽略 `SOFT_INPUT_ADJUST_RESIZE`。这两个常量从 API 30 起都已弃用。强制 Edge-to-Edge 时，可在根内容 View 的 Insets 监听器里处理 `WindowInsets.Type.ime()`。
 
 ## 7. Predictive Back 与 Insets 的关系
 
@@ -500,7 +530,7 @@ LIMIT 40;
 
 1. 固定设备、Display mode、导航方式和页面内容；
 2. 对比变更前后的可见 layer tree；
-3. 对齐同一 DisplayFrame 的 per-layer composition type（逐图层合成类型）或 `GPU Composition`；
+3. 用 `display_frame_token` 找到对应的 DisplayFrame。它的 `GPU Composition` 只标明这一帧是否用了 GPU 合成。要确认目标图层有没有从 `DEVICE` 转为 `CLIENT`，还得对照变更前后对应帧里该图层的合成类型；
 4. 检查是否同时出现 IME、transition、视频、dim、HDR 或多窗口变化；
 5. 查看 RenderEngine client composition 和 present 路径，而非只看一个 `composeSurfaces` slice 的时长。
 
@@ -517,7 +547,7 @@ LIMIT 40;
 | `onProgress()` 每帧出现 | 每帧都执行普通 `onApplyWindowInsets()` | callback 路径与同步 apply 条件 |
 | `traversal` 回调区间出现 | measure、layout、draw 全部发生 | traversal 内部子段和 View 请求来源 |
 | 三键导航有半透明背景 | SurfaceFlinger 必须 CLIENT composition | DecorView scrim、layer composition type |
-| 桌面窗口出现浮动 IME | `ime()` 必为 0 | 窗口与 IME 相交、InsetsState、adjust mode |
+| IME 的底部避让量为 0 | 键盘已隐藏，输入框不会被挡住 | IME 可见性、键盘是否浮动、输入框位置和 IME 数据源矩形 |
 | Predictive Back 卡顿 | 应用固定双份渲染页面 | 系统 transition 与应用自定义 progress 分开 |
 | `doFrame` 超过 16.67 ms | 所有刷新率下都已超时 | FrameTimeline expected 与 actual deadline |
 
