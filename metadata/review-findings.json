@@ -32031,6 +32031,90 @@
       "summary": "CIS 两处括注内文不同（L109「连接等时组与流」/ L115「Connected Isochronous Stream」），构成「LE Audio 的协议模型」H2 的 regloss 结构下限（rank 1.0）",
       "type": "style-gloss",
       "updated_at": "2026-12-28T04:38:09.653880+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/03-contentprovider-multiprocess-startup.md",
+      "close_note": "对照 AMS 3607、10866、10897 与 AppStartInfoTracker 517、588、622、723，补齐隔离 UID 拒绝与不入库、同 UID 回调归属、晚注册核对历史及客户端替代计时。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-100526-111ba9cd",
+      "created_at": "2026-12-28T10:12:08.515432+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-100526-111ba9cd",
+      "details": "Android 17 拒绝隔离进程查历史和注册完成监听，且不存其记录。普通同 UID 多进程也要核对首帧记录，不能当作进程独有的就绪信号。",
+      "id": "finding-aiw-21-3-startinfo-uid",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#10866",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#588"
+      ],
+      "status": "verified",
+      "summary": "把启动记录观测建议套到所有远程进程，遗漏隔离 UID 的调用限制和同 UID 首帧通知的归属。",
+      "type": "api-availability",
+      "updated_at": "2026-12-28T10:16:59.580184+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/03-contentprovider-multiprocess-startup.md",
+      "close_note": "按 ContentProvider.call 的官方警告要求逐操作鉴权；核对 getTypeAnonymous 在 API 34 引入、默认委托 getType，给出匿名查询与旧版的返回边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-100526-111ba9cd",
+      "created_at": "2026-12-28T10:12:08.596414+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-100526-111ba9cd",
+      "details": "需要区分获取 Provider、执行自定义操作与查询类型。补齐 getTypeAnonymous 的 API 34 门槛、默认实现和旧设备处理。",
+      "id": "finding-aiw-21-3-provider-authorization",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/android/content/ContentProvider",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ContentProvider.java#2739"
+      ],
+      "status": "verified",
+      "summary": "Provider 安全清单没有说清 call() 需自行鉴权，以及 MIME 类型查询的默认可见范围。",
+      "type": "warning",
+      "updated_at": "2026-12-28T10:16:59.659228+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/03-contentprovider-multiprocess-startup.md",
+      "close_note": "对照 attachInfo、installContentProviders、acquireProvider 和发布通知，拆开同步嵌套、批量发布和 Binder 返回后的等待。对照构建只归因到整体变化，补测首次使用。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-100526-111ba9cd",
+      "created_at": "2026-12-28T10:12:08.673930+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-100526-111ba9cd",
+      "details": "给出观察点和无法归因的条件，明确 Android 17 在 Binder 返回后还可能等待发布。",
+      "id": "finding-aiw-21-3-provider-attribution",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8685",
+        "https://developer.android.com/reference/kotlin/androidx/benchmark/macro/StartupTimingMetric"
+      ],
+      "status": "verified",
+      "summary": "对照构建同时改变入口和执行时机，不能据此拆出组件固定成本；远端等待也未区分获取与发布。",
+      "type": "measurement",
+      "updated_at": "2026-12-28T10:16:59.739900+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/03-contentprovider-multiprocess-startup.md",
+      "close_note": "按 Context、ServiceConnection 和前台服务指南核清 BIND_AUTO_CREATE、连接与业务就绪、等待超时与解绑、目标 API 31/34 的限制。Kotlin 片段静态编译通过，不代表实机验证。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-100526-111ba9cd",
+      "created_at": "2026-12-28T10:12:08.751336+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-100526-111ba9cd",
+      "details": "应标示 BIND_AUTO_CREATE、等待超时后绑定的所有权，以及后台创建前台服务的目标版本和权限条件。",
+      "id": "finding-aiw-21-3-service-readiness",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/background-work/services/bound-services",
+        "https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start"
+      ],
+      "status": "verified",
+      "summary": "连接示例未区分拿到 Binder 和业务就绪，未交代尚未运行的服务如何随绑定创建。",
+      "type": "lifecycle",
+      "updated_at": "2026-12-28T10:16:59.822333+08:00"
     }
   ],
   "schema_version": 1
