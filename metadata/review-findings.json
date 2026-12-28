@@ -32436,7 +32436,7 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/15-edge-to-edge-inset-rendering-performance.md",
-      "close_note": "§4.3 起止、进度、结束都检查 IME 类型并保留原位移，补全注册、父坐标系和位移独占条件。Kotlin 2.1.21 配 Android 36 SDK stub 和 Core 1.17.0 编译通过，未做设备动画实测。",
+      "close_note": "§4.3 起止、进度、结束都检查 IME 类型并保留原位移，补全注册、父坐标系和位移独占条件。Kotlin 2.1.21 配 Android 36 SDK stub 和 Core 1.17.0 编译通过，未做设备动画实测。 另将同一函数放入 Kotlin 逻辑测试夹具，检查显示和隐藏、穿插非 IME 回调、启动前取消、原有位移恢复，断言均通过。夹具仅检验计算和状态隔离，不模拟系统时序。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261228-140526-3d6599c2",
       "created_at": "2026-12-28T14:14:26.030281+08:00",
@@ -32453,10 +32453,10 @@
         "https://dl.google.com/dl/android/maven2/androidx/core/core/1.17.0/core-1.17.0-sources.jar",
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "非 IME 动画会改写键盘位移示例的起止位置和原始位移",
       "type": "sample-correctness",
-      "updated_at": "2026-12-28T14:22:01.788642+08:00"
+      "updated_at": "2026-12-28T14:27:05.910879+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/15-edge-to-edge-inset-rendering-performance.md",
