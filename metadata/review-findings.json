@@ -32585,6 +32585,119 @@
       "summary": "受保护括注下限：while-in-use 两处括注内文不同（L254「仅使用期间允许」/ L285「WIU，仅使用期间允许」），使「机制、系统边界与排查」H2 的 rank 分数停在 1.0，cn-rewrite 车道内无法再降",
       "type": "style-gloss",
       "updated_at": "2026-12-28T16:45:30.625370+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/04-systemui-performance.md",
+      "close_note": "已核对 WMShellConcurrencyModule.java:101–146、178–210 及 RecentsView.java:1805–1837、1874–1940、2601–2615。保留完整线程与窗口列表，说明宿主复用、任务卡片打点和提前返回；Quickstep 引用改为 r1 的服务与处理器。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-180526-c7947bc6",
+      "created_at": "2026-12-28T18:15:32.473819+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-180526-c7947bc6",
+      "details": "命令搜索 ShellMain 等字样会漏掉 wmshell.*，且 Shell 主执行器可复用宿主。RecentsView.applyLoadPlan 有显式埋点，须区分延后与空列表分支；Quickstep 引用需切换到 r1。",
+      "id": "finding-f1c203922a46",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/WMShellConcurrencyModule.java#101",
+        "https://android.googlesource.com/platform/packages/apps/Launcher3/+/android-17.0.0_r1/quickstep/src/com/android/quickstep/views/RecentsView.java#1805",
+        "https://android.googlesource.com/platform/packages/apps/Launcher3/+/android-17.0.0_r1/quickstep/src/com/android/quickstep/TouchInteractionHandler.java#1006"
+      ],
+      "status": "verified",
+      "summary": "Shell 线程筛选和 Overview 追踪入口与 Android 17 r1 不符",
+      "type": "trace-anchor",
+      "updated_at": "2026-12-28T18:24:56.204741+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/04-systemui-performance.md",
+      "close_note": "已按 FrameTimeline.cpp:1213–1237、1924、1993 和 Perfetto 文档修正双 token、图层和丢弃帧判读，允许从目标图层反查。SQL 在本地 Trace Processor 合成输入上验证了筛选和单位，不代表设备结果。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-180526-c7947bc6",
+      "created_at": "2026-12-28T18:15:32.549823+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-180526-c7947bc6",
+      "details": "SurfaceFrame 和 DisplayFrame 的 token 用途不同，不能从字段名推断独立分配。需要明确关联字段、采集和呈现边界。",
+      "id": "finding-719decbb4abb",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1215",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1993",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "verified",
+      "summary": "帧关联误用命名空间解释，排查起点漏掉单层迟交或丢弃",
+      "type": "frame-correlation",
+      "updated_at": "2026-12-28T18:24:56.286124+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/04-systemui-performance.md",
+      "close_note": "已核对 DualShadeFlag.kt:36–43、SceneContainerFrameworkModule.kt:113–148、SceneTransitionBlurViewModel.kt:128–140、status_bar.xml:75–116。补入资源和临时开关条件、Idle 日志边界及按来源区分图标的方法。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-180526-c7947bc6",
+      "created_at": "2026-12-28T18:15:32.641276+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-180526-c7947bc6",
+      "details": "补全 DualShadeFlag 桌面兼容与资源条件、Idle 模糊日志条件；不能按状态栏左右位置判来源，也不能仅凭线程开关认定回调已迁移。",
+      "id": "finding-f58f09e80b90",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/shade/shared/flag/DualShadeFlag.kt#36",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/scene/SceneContainerFrameworkModule.kt#121",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/scene/ui/viewmodel/SceneTransitionBlurViewModel.kt#128",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/res/layout/status_bar.xml#92"
+      ],
+      "status": "verified",
+      "summary": "同名窗口、开关和图标位置不足以确定实际执行路径",
+      "type": "branch-observability",
+      "updated_at": "2026-12-28T18:24:56.366525+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/04-systemui-performance.md",
+      "close_note": "已区分 RemoteViews.java:8751–8828 的两段打点、通知校验与同步重试、绑定完成与实际挂接。核对 NotificationCustomContentCompat.java:34、NotificationStackScrollLayout.java:1123–1151、1486–1489 和图片预加载共享等待预算。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-180526-c7947bc6",
+      "created_at": "2026-12-28T18:15:32.725884+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-180526-c7947bc6",
+      "details": "区分准备、剩余 Action、校验和列表渲染，避免把内存告警等同异步错误或掉帧；说明 NSSL 的显式测量和重叠处理条件。",
+      "id": "finding-4eb916f8b2bf",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationRowContentBinderImpl.kt#1276",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationCustomContentMemoryVerifier.kt#73",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/coordinator/PreparationCoordinator.java#481",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/render/ShadeViewManager.kt#90",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java#1486"
+      ],
+      "status": "verified",
+      "summary": "通知完成回调、实际挂接与同步回退未区分清楚",
+      "type": "notification-binding",
+      "updated_at": "2026-12-28T18:24:56.446644+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch07-smoothness/04-systemui-performance.md",
+      "close_note": "已对照 Android Developers 的权限、Android 12 自定义通知、AsyncTask API 和 SplashScreen 迁移文档。补充新装与系统升级、目标版本、平台与兼容库、冷热温启动及重复闪屏条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-180526-c7947bc6",
+      "created_at": "2026-12-28T18:15:32.798293+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-180526-c7947bc6",
+      "details": "需区分平台代码所用的已弃用 AsyncTask 与 App 选择，说明通知展示前提、Android 12 自定义模板和 SplashScreen 冷温热启动边界与旧实现迁移风险。",
+      "id": "finding-453b13646879",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/AsyncTask",
+        "https://developer.android.com/develop/ui/views/launch/splash-screen/migrate",
+        "https://developer.android.com/about/versions/12/behavior-changes-12#custom-notifications"
+      ],
+      "status": "verified",
+      "summary": "缺少通知与系统启动画面的适用和迁移条件",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-28T18:24:56.532083+08:00"
     }
   ],
   "schema_version": 1
