@@ -79,6 +79,106 @@
       "size": 6590,
       "status": "skipped-low-score"
     },
+    "2026-12-29-tech-7680024375572021286/曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？-篇首总结.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489306.8321853,
+      "sha256": "e334ff399b73ad63f55b35175f1ad014285803644db39107348f7441e509ab55",
+      "size": 212,
+      "status": "skipped-low-score"
+    },
+    "2026-12-29-tech-7680024375572021286/曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？.md": {
+      "chapter": "待分类",
+      "entry_id": "2d7ac49b3d80a8ac",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489306.8320653,
+      "score": 9,
+      "sha256": "fb859023b01b257a222b820ed9a599790029b2d10ecd9808429c392a5dd7f6ac",
+      "size": 9041,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？"
+    },
+    "2026-12-29-tech-7680996030843125796/日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源-篇首总结.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489284.2256818,
+      "sha256": "f15d1d53e195853ab84d7b484e277a708fe6e2f4612a4a08d63eff8416aa5041",
+      "size": 214,
+      "status": "skipped-low-score"
+    },
+    "2026-12-29-tech-7680996030843125796/日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源.md": {
+      "chapter": "待分类",
+      "entry_id": "a8f4c03fda673cb9",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489284.2239351,
+      "score": 19,
+      "sha256": "8b64e1ccf1be135d268c48d0b4736f05b5b593fa6ac4b2b4bc633f6888d4ec44",
+      "size": 33654,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源"
+    },
+    "2026-12-29-tech-7694064588329320490/Android 以后可能不会再有横竖屏适配了-篇首总结.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "8f8390130adad3a5",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489297.9265177,
+      "score": 7,
+      "sha256": "afec7126d6f4023ce78fda91c791f6f6b4bff7fd13d0a71cf3ae208455cd8776",
+      "size": 195,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了-篇首总结"
+    },
+    "2026-12-29-tech-7694064588329320490/Android 以后可能不会再有横竖屏适配了.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "3eecb2cb84570700",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489297.9245837,
+      "score": 15,
+      "sha256": "bbb33e5fae6e9157e8b7576733a25c307b5a593d2cf7d5e5aa651d2e90abf8db",
+      "size": 15062,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了"
+    },
+    "2026-12-29-tech-7694866345339682854/我开源了一个 Android／iOS 加固工具，顺便聊聊加固到底能防住什么-篇首总结.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489306.834331,
+      "sha256": "d46a234a0a62bfb42e8c03dd00b242a5c79c9ab2741d4ef99e6e88aca344d9ac",
+      "size": 208,
+      "status": "skipped-low-score"
+    },
+    "2026-12-29-tech-7694866345339682854/我开源了一个 Android／iOS 加固工具，顺便聊聊加固到底能防住什么.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "7514d6327ca9e2ee",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489306.834223,
+      "score": 7,
+      "sha256": "d0652b992966213956bc8cd1b85b2a2956eb891b5e0e4766f9c80033b56bc422",
+      "size": 4852,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么"
+    },
+    "2026-12-29-tech-7708649352419852339/同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑-篇首总结.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489306.8294742,
+      "sha256": "3e10a9cfa680cd46b8012d49b75375b1e3782573215ec633b7a8b5d452c8a35a",
+      "size": 221,
+      "status": "skipped-low-score"
+    },
+    "2026-12-29-tech-7708649352419852339/同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑.md": {
+      "chapter": "待分类",
+      "entry_id": "69e3959c8562d4b2",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489306.8277402,
+      "score": 22,
+      "sha256": "8479784da69accabf729de03ca0e99ec7626c4abd0a485641aa10d7926b93ad5",
+      "size": 51583,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑"
+    },
     "Android/Android-17系统层面新特性/01-MemoryLimiter-cgroup-v2-应用内存限制.md": {
       "chapter": "ch04-memory",
       "entry_id": "454c2e0b7b734362",
@@ -10564,6 +10664,66 @@
       "status": "appended",
       "title": "Flutter Deferred Components 终于要支持 Play Feature Delivery"
     },
+    "source/juejin-android/2026-12-29-76800243-曾经安卓开发人手一个的 EventBus.md": {
+      "chapter": "待分类",
+      "entry_id": "616edc21f8ee943c",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489260.1292422,
+      "score": 9,
+      "sha256": "f05c9f2d448b6a284450c49ee2af1d5efd210a2ebf5590848d4b8a4abcc00ec1",
+      "size": 9328,
+      "status": "appended",
+      "title": "曾经安卓开发人手一个的 EventBus，为什么现在没人爱用了？EventBus 的崛起，是因为它解决了当年安卓组件通信"
+    },
+    "source/juejin-android/2026-12-29-76809960-日常修改，3秒生效：腾讯音乐 Andro.md": {
+      "chapter": "待分类",
+      "entry_id": "07174e7ccdcf700e",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489260.1265876,
+      "score": 19,
+      "sha256": "a54ef5879ad392cf924d63cc63de7380dc95f8f3692776baca0caa5912abba9a",
+      "size": 33822,
+      "status": "appended",
+      "title": "日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件"
+    },
+    "source/juejin-android/2026-12-29-76940645-Android 以后可能不会再有横竖屏适.md": {
+      "chapter": "待分类",
+      "entry_id": "965bd02357168607",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489260.1274757,
+      "score": 15,
+      "sha256": "86de3e409003d69c884376c3f63f35a06e53c2378283b6096577ad1abbaab40f",
+      "size": 15505,
+      "status": "appended",
+      "title": "Android 以后可能不会再有横竖屏适配了各位 Android 爱好者们，大家好。 多年来，几乎所有的 Android"
+    },
+    "source/juejin-android/2026-12-29-76948663-我开源了一个 Android／iOS 加.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "e68bfbed16ddc1b4",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489260.1297314,
+      "score": 7,
+      "sha256": "d8affe13bebc5cb381788d1793f7cc059dd05fdaaae4acbc6cbf6fad07ecc4a5",
+      "size": 5051,
+      "status": "appended",
+      "title": "我开源了一个 Android/iOS 加固工具，顺便聊聊加固到底能防住什么市面上的 APK 加固方案大多是黑盒：付费、上"
+    },
+    "source/juejin-android/2026-12-29-77086493-同一个 App，五种手机五种死法：202.md": {
+      "chapter": "待分类",
+      "entry_id": "84c5d313269ccd99",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798489260.1283028,
+      "score": 22,
+      "sha256": "3de31aa0b7eb49619b1d2b897345c9d9be806350b934bc7903f89911978edd9e",
+      "size": 52261,
+      "status": "appended",
+      "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -14006,6 +14166,121 @@
       "size": 1748,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-29-AI-Videos-are-a-lot-like-Six-Seven.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484629.6330426,
+      "sha256": "fb9a97b51198de603307eb29e4dc0d359c000c98387bae1ab7ea0635cce5c754",
+      "size": 5843,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Anthropic-has-lost-the-plot.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484576.112895,
+      "sha256": "53da20ebba7d116ab98c2cf98bc876d545e2091b44efb5d738df8766cc603836",
+      "size": 8802,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Book-Review-The-Serviceberry-Abundance-and-Recip.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484634.884365,
+      "sha256": "78707df46616f0874e88f8bc77960790645442cefd1829937f9586e069fc53b3",
+      "size": 7855,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Breaking-Anthropic-has-already-fallen-off-the-re.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484599.4779658,
+      "sha256": "d573e2671024d1a6cb8fdcc763c833c848aeabf06d902e2cf44176d9e56aaafe",
+      "size": 5884,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Endings-and-Beginnings.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484603.2329147,
+      "sha256": "75e18d8752fd324f4b1a23e3be4b8be104337d21f4edf6f480255a4d05eb073a",
+      "size": 1869,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Gadget-Review-EBL-s-USB-C-powered-AA-batteries.md": {
+      "chapter": "待分类",
+      "entry_id": "a664e0bff4362b55",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484570.3331664,
+      "score": 7,
+      "sha256": "834400e0f49abcfdd6b17a53df34cd895fbcfe32d4af6fe9264c89230852032e",
+      "size": 6014,
+      "status": "appended",
+      "title": "Gadget Review: EBL's USB"
+    },
+    "source/rss-snapshot/2026-12-29-Gadget-Review-Portable-and-Flexible-10W-Solar-Pa.md": {
+      "chapter": "待分类",
+      "entry_id": "4e639820841b9560",
+      "last_appended": "2026-12-29T05:25:26.866933+08:00",
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484626.8266513,
+      "score": 7,
+      "sha256": "f67e24c85239057e8562b108a563d9f448f3dace69d635f7fce2aa8d39a358ad",
+      "size": 5177,
+      "status": "appended",
+      "title": "Gadget Review: Portable and Flexible 10W(?) Solar Panel"
+    },
+    "source/rss-snapshot/2026-12-29-Good-Integers.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484616.0553136,
+      "sha256": "b2a3fb135955c45564695d9a35e4ae1ed6f543d224295016f232eff269576b35",
+      "size": 1084,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Happy-Holidays.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484607.834415,
+      "sha256": "eabbc31d1a8c6f1e9be8ae818816b4a8d7249964341f96e709ff4439d6a2b821",
+      "size": 1278,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-How-I-build-and-release-Datasette-plugins-Datase.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484638.1096246,
+      "sha256": "e5689c3795825d462868a17f9762d62fb8f26ff726ceb7af9b6a7198df3b9530",
+      "size": 1036,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-I-Already-Had-tmux.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484579.1439996,
+      "sha256": "a9214ce57b35e7e03dd6757f4fb0be3dd72305f3fb3fd880ad3ba9ca0a185b8e",
+      "size": 6045,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Making-Things-vs-Saying-Things.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484594.3846147,
+      "sha256": "544dfa8a548fffb7bbbb3cb7c6060d41995e884eb2fe1a22d4451dc2c1e203fe",
+      "size": 1985,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Nobody-Complains-About-Freedom-of-Speech.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484583.314007,
+      "sha256": "038893e10165ce7d73ab4dd264734473516a56d69b1655cf4d4d7082146265b5",
+      "size": 1699,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Pelican-brass-band-Christmas-carols.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484633.021907,
+      "sha256": "c1a4a45d9d67fa1c438e4d80bb9e844098c12453073cf16abdbf42facd3bdff6",
+      "size": 750,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-29-Publishing-Git-repos-with-a-static-site-generato.md": {
+      "last_seen": "2026-12-29T05:25:26.866933+08:00",
+      "mtime": 1798484601.6440365,
+      "sha256": "848382c3b16e4a2a1f9f172ea61546c40a2fa44575c245f23fbf1e41f52d8e53",
+      "size": 820,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -15813,24 +16088,24 @@
     }
   },
   "last_report": {
-    "appended": 7,
-    "considered": 34,
-    "cutoff": "2026-12-27T05:20:57.278238+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-28.md",
+    "appended": 13,
+    "considered": 41,
+    "cutoff": "2026-12-28T05:20:26.873342+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-29.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 3041,
+    "scanned": 3087,
     "skipped": {
       "existing_link": 0,
-      "low_score": 23,
-      "max_files": 4,
-      "old_unseen": 1468,
-      "path": 40,
-      "unchanged": 1499
+      "low_score": 17,
+      "max_files": 11,
+      "old_unseen": 1472,
+      "path": 45,
+      "unchanged": 1529
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-28T05:25:26.873342+08:00",
+  "last_run_at": "2026-12-29T05:25:26.866933+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
