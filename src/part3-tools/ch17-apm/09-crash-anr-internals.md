@@ -3,9 +3,10 @@ title: 崩溃与 ANR 捕获机制
 chapter: '17.9'
 section: '17.9'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-26'
+last_verified: '2026-12-28'
 last_verified_against: AOSP android-17.0.0_r1 RuntimeInit, Thread, ThreadGroup, ApplicationExitInfo, NativeTombstoneManager, SignalCatcher, debuggerd and GWP-ASan sources; Crashpad 32fbcb2a47991daac5954319bcdf1cb804282db7 client and POSIX signal implementation; current official API37 and POSIX Issue8 references; android17-6.18-2026-06_r6
-last_source_verified_at: '2026-10-26T08:31:50.970370+08:00'
+last_source_verified_at: '2026-12-28T10:46:30+08:00'
+last_idle_audit_at: '2026-12-28T10:46:42.976105+08:00'
 confidence: high
 tags:
 - apm
@@ -40,7 +41,31 @@ sources:
   path: https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/proto/tombstone.proto
 - type: aosp
   path: https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/include/signal.h
-verification_scope_note: 2026-10-26 全文和章节机制图复核；两段Kotlin按真实API37 SDK签名编译，读取逻辑在有限字节流与显式Android服务替身上验证；五种handler用例只在独立JVM子进程退出。未运行Android真机、Native signal、ANR、GWP故障、LMK或Profiling trigger验收。GWP always按固定Android15及17源码说明与官方指南的版本差异。
+- type: official
+  path: https://developer.android.com/reference/java/lang/Thread
+- type: official
+  path: https://developer.android.com/topic/performance/vitals/anr
+- type: official
+  path: https://developer.android.com/reference/android/os/ProfilingManager
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/runtime.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java
+- type: aosp
+  path: https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/libdebuggerd/utility.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/libdebuggerd/tombstone_proto.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/pthread_create.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/thread.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp
+- type: reference
+  path: https://pubs.opengroup.org/onlinepubs/9799919799/functions/write.html
+- type: reference
+  path: https://pubs.opengroup.org/onlinepubs/9799919799/functions/mmap.html
+verification_scope_note: 2026-12-28 复核 Android 17 源码、公开 API 与 POSIX 错误约定，核对 Crashpad 固定版本及 Android 15、17 的 GWP-ASan 行为差异。2026-10-26 全文和章节机制图复核；两段Kotlin按真实API37 SDK签名编译，读取逻辑在有限字节流与显式Android服务替身上验证；五种handler用例只在独立JVM子进程退出。未运行Android真机、Native signal、ANR、GWP故障、LMK或Profiling trigger验收。GWP always按固定Android15及17源码说明与官方指南的版本差异。
 status: finalized
 ---
 
@@ -63,7 +88,7 @@ Android 8—10 的兼容路径会保留；厂商权限、root 或旧系统上可
 | ANR | system_server 判定、ART `SignalCatcher`、<code>Application<wbr>Exit<wbr>Info</code> | 进程可能仍存活，也可能稍后被杀 | 系统 ANR trace、触发类型、同一时间窗的 Perfetto/ProfilingTrigger |
 | 资源耗尽与 LMK | 周期资源采样、lmkd、退出历史 | 临界点可能无法执行用户代码 | 预采样趋势、系统 reason、RSS/PSS、FD/线程/VMA 使用量 |
 
-表中几个名词先交代清楚。breadcrumb 是应用预先记录的轻量事件轨迹。到了 Native 现场，要采集的内容换成了另一组：`siginfo_t` 保存信号原因和 fault address（出错地址），`ucontext_t` 保存寄存器等 CPU 上下文。tombstone 是 Android 系统生成的 Native 崩溃报告，minidump 是便于跨平台处理的紧凑转储文件，ELF build id 用来唯一匹配二进制与符号。
+breadcrumb 是应用预先记录的轻量事件轨迹。到了 Native 现场，我们从 `siginfo_t` 里读信号编号和原因，从 `ucontext_t` 里取寄存器等 CPU 上下文。能不能读 `si_addr`（出错地址），还要看信号编号和 `si_code`。tombstone 是 Android 系统生成的 Native 崩溃报告，minidump 是便于跨平台处理的紧凑转储文件，ELF build id 用来匹配二进制与符号。
 
 资源指标用的是另一套词汇：RSS 是实际驻留在内存中的页，PSS 按共享比例分摊内存，FD 是 file descriptor（文件描述符），VMA 是 virtual memory area（虚拟内存区域）。后面的取证会反复用到 Perfetto 和 `ProfilingTrigger`：Perfetto 是 Android 系统跟踪工具，`ProfilingTrigger` 是由系统事件触发性能采集的公开 API。
 
@@ -87,7 +112,9 @@ Android 8—10 的兼容路径会保留；厂商权限、root 或旧系统上可
 
 图：运行时先调用 pre-handler，再按线程和线程组分派，只有转交 default 时全局代理才参与。 显式线程 handler 或线程组不转交时，默认代理可能覆盖不到。
 
-下面的代码展示 Java 层代理的最小骨架。`CrashEnvelopeStore.tryWriteBounded()` 表示项目预先初始化的有界存储；崩溃当下它只完成这次有界写入，开数据库、创建线程、等待网络都留给正常运行期。
+`CrashEnvelopeStore.tryWriteBounded()` 代表项目预先初始化的有界存储。异常发生时，代理只做这次有界写入，开数据库、创建线程、等待网络都留给正常运行期。
+
+示例里取 Java 线程 ID 的 `thread.id` 是 API 26—35 的兼容写法，对应 `Thread.getId()`。这个方法可被子类重写，从 API 36 起已弃用。兼容新旧系统时，这一行用 `threadId = if (Build.VERSION.SDK_INT >= 36) thread.threadId() else thread.id`。`threadId()` 从 API 36 起可用，子类不能重写。
 
 ```kotlin
 class ChainedCrashHandler private constructor(
@@ -139,7 +166,9 @@ class ChainedCrashHandler private constructor(
 }
 ```
 
-这段代理把系统默认 handler 保留在链上，并用 CAS（compare-and-set，原子比较并设置）阻止采集器重复进入。`previous` 自身若返回，代码才执行防御性终止；正常的 Android 路径会在系统 handler 里结束进程。示例已避免在顶层重复安装自身；`@Synchronized` 只协调这个安装入口，其他 SDK 仍可能同时覆盖全局 handler。跨 SDK 循环仍需统一接管与集成测试，并覆盖 Java exception、Java heap OOM、后台线程崩溃和多个 SDK 的安装顺序。
+`previous` 是安装代理时的默认 handler，可能已经被其他 SDK 换过。只有沿着这条链调到 `RuntimeInit` 的 `KillApplicationHandler`，系统处理器才会接手报告和终止进程。`previous` 为空、抛出异常或调用后返回时，代理都会执行 `hardTerminate()`。如果两个线程同时崩溃，或处理链绕回同一个代理，后一次调用的 CAS（compare-and-set，原子比较并设置）会失败，直接终止进程。此时第一次调用可能还没来得及上报。
+
+安装时只检查最外层是否已有同类代理。`@Synchronized` 只协调这个安装入口，其他 SDK 仍可能同时覆盖全局 handler。跨 SDK 循环仍需统一接管与集成测试，并覆盖 Java exception、Java heap OOM、后台线程崩溃和多个 SDK 的安装顺序。
 
 ### 2.2 崩溃当下的轻量记录 envelope
 
@@ -152,7 +181,7 @@ class ChainedCrashHandler private constructor(
 - 冷启动后校验 checksum（发现内容损坏的校验值）与完整标记，再补齐符号化所需字段，随后压缩、去重和上传。
 - crash store（崩溃记录存储区）用独立小文件或预分配区域，和业务数据库分开锁与事务。
 
-“立即发网络请求确保上报”成功率低，还会拉长系统崩溃处理。存储接口要在正常期设计为有限操作、非阻塞锁和有界写入；给同步函数外包一层计时，量得到耗时，中断不了已阻塞的 I/O 或锁等待——超时只决定愿意等多久，决定不了调用何时返回。队列满或采集失败时丢掉 APM 附件，尽快进入系统终止链。
+崩溃时发起网络请求，进程可能在请求完成前就退出；同步等响应又会推迟异常转交。存储接口要在正常期设计为有限操作、非阻塞锁和有界写入；给同步函数外包一层计时，量得到耗时，中断不了已阻塞的 I/O 或锁等待——超时只决定愿意等多久，决定不了调用何时返回。队列满或采集失败时丢掉 APM 附件，尽快进入系统终止链。
 
 ## 3. Native Crash：signal handler 只负责交接
 
@@ -166,6 +195,8 @@ Native 崩溃的入口是信号。signal 是操作系统通知进程发生事件
 图：Native 故障可来自同步硬件异常、主动 abort 或异步信号，交由系统采集诊断。 信号编号本身说明不了触发方式；普通应用也读不到系统 tombstone 目录。
 
 `/data/tombstones` 普通应用读不到；Android 12 / API 31 起，我们改从 `ApplicationExitInfo.REASON_CRASH_NATIVE` 的 `getTraceInputStream()` 里取对应的 tombstone protobuf。protobuf 指 Protocol Buffers 二进制编码；这份记录也可能在我们读取前，就被系统环形存储里的新记录覆盖。
+
+同样是 `SIGSEGV`，手动发送的信号和异步 MTE（内存标记扩展）错误 `SEGV_MTEAERR` 都没有可用的出错地址。Android 17 的 debuggerd 用 `signal_has_si_addr()` 判断地址是否有效。解析 tombstone 时先看 `signal_info.has_fault_address`，为 `true` 才读 `fault_address`。地址为 0 和没有地址是两种情况，单看数值分不出来。
 
 Breakpad 常由进程内 handler 生成 minidump；Crashpad 的 Linux/Android 设计将客户端与独立 handler 进程分开：预启动路径中，客户端注册通信端点，崩溃时通知 handler 读取目标进程并写 dump。库还提供崩溃时启动 handler 的路径，初始化、权限和开销各不相同，必须固定所用版本及配置验证。这种 out-of-process（进程外）设计减少了对损坏堆和锁的依赖；崩溃路径剩下的风险和开销，则要按所选启动策略、注册、权限与生命周期在正常运行期配置和验收。
 
@@ -191,19 +222,23 @@ Breakpad 常由进程内 handler 生成 minidump；Crashpad 的 Linux/Android �
 - 在未知栈状态下调用通用 libunwind，并假设它不会分配内存或加锁。
 - 直接上传网络、解析 `/proc` 大文件或遍历所有线程。
 
-handler 可以读 `siginfo_t`、`ucontext_t` 与当前 tid（thread id，线程 ID），把定长结构写入预先打开的 pipe/socket，或通知 Crashpad handler。完整的 unwind（逐层还原调用栈）、maps 读取和 minidump 生成，交给受控的外部 handler 或系统 debuggerd。
+使用 `SA_SIGINFO` 时，handler 可以读取 `siginfo_t`、`ucontext_t`，连同当前 tid（thread id，线程 ID）把必要信息交给外部进程。完整的 unwind（逐层还原调用栈）、maps 读取和 minidump 生成，交给受控的外部 handler 或系统 debuggerd。
 
-如果自研 reporter（崩溃报告器）必须与前一个 handler 共存，还有一串 POSIX 细节要处理：`SA_SIGINFO` 回调签名、`SIG_DFL`（默认动作）、`SIG_IGN`（忽略信号）、`SA_RESETHAND`（处理一次后恢复默认动作）、signal mask（信号屏蔽集合）、备用栈和重入。POSIX 把忽略非 `kill/sigqueue/raise` 产生的 `SIGFPE/SIGILL/SIGSEGV/SIGBUS` 定义为未定义行为，`SIG_IGN` 也就当不了恢复策略。库的恢复与重发还要区分会再次触发的同步故障和异步信号，并保留原始 `siginfo`。几行没经过系统版本与 ABI（application binary interface，应用二进制接口）测试的 `sigaction()` 链式代码，谈不上生产可靠性。
+自己用 pipe 通知外部进程时，预先打开 FD 还不够。`write()` 属于 async-signal-safe 函数，管道满了照样可能阻塞。我们建议预先把写端设为 `O_NONBLOCK`，单次写入的定长记录不超过 `PIPE_BUF`。读端还在但空间不足时，`write()` 返回 `-1`，`errno` 为 `EAGAIN`，这次记录就丢掉，别在 handler 里循环等。读端关闭时还要考虑 `EPIPE` 和 `SIGPIPE`。进 handler 时保存 `errno`，返回前恢复。socket 的写入规则另看，不能套用管道的原子写保证。
+
+自研 reporter（崩溃报告器）与前一个 handler 共存时，要区分 `SA_SIGINFO` 回调签名、`SIG_DFL`（默认动作）和 `SIG_IGN`（忽略信号），还要处理 signal mask（信号屏蔽集合）、备用栈和重入。比如设置了 `SA_RESETHAND`，Android 17 对应的内核在递送信号时就把处理动作重置为 `SIG_DFL`，不会等到回调返回。备用栈按线程设置，新线程继承创建者的信号掩码，但不继承它的备用栈。
+
+对非 `kill/sigqueue/raise` 产生的 `SIGFPE/SIGILL/SIGSEGV/SIGBUS`，POSIX 规定忽略信号或从处理函数正常返回都会导致未定义行为。库的恢复与重发要区分会再次触发的同步故障和异步信号，并保留原始 `siginfo`。几行没经过系统版本与 ABI（application binary interface，应用二进制接口）测试的 `sigaction()` 链式代码，谈不上生产可靠性。
 
 ### 3.3 从 fault 到上报的顺序
 
-我们按预启动 handler 的 Crashpad 路径走一遍；崩溃时启动的模式需要另行核对实现：
+Crashpad 预启动 handler 时，客户端和外部进程按以下顺序交接。崩溃时才启动 handler 的模式需要另行核对实现：
 
 1. 应用正常运行时启动并注册 handler，准备通信端点、备用栈与 annotation（随 dump 保存的注解）；异常上下文的位置按所用实现传递，不把共享内存写成必需条件。
-2. 崩溃线程收到致命信号，客户端 handler 读取 signal、fault address 与寄存器上下文。
-3. 客户端通过预建 IPC（inter-process communication，进程间通信）通知外部 handler，崩溃线程停在可被读取的状态。
+2. 崩溃线程收到致命信号，客户端的 `HandleCrash()` 记录线程 ID、`siginfo_t` 和寄存器上下文所在的地址。这里传的是两份现场数据的地址，和导致故障的访存地址是两回事。
+3. 客户端通过预建 IPC（inter-process communication，进程间通信）把异常信息结构的地址发给外部 handler。使用共享 socket 时，崩溃线程等待 `SIGCONT` 或超时。
 4. 外部 handler 读取线程、内存映射、模块与内存片段，写入 minidump。
-5. 客户端恢复或转交系统 signal 处理语义，让 debuggerd/tombstoned 继续生成系统报告并终止进程。
+5. 如果回调没有接管信号，客户端恢复旧的信号处理方式或默认动作，再重发信号。能否走到 debuggerd 生成系统报告，还取决于恢复的是哪条处理链。
 6. 正常运行期或下次启动校验完整 dump，按隐私与重试策略上传；通常由服务端按模块 build id 取符号、展开调用栈、符号化和分组，避免把完整符号及高成本处理强加给客户端。
 
 <!-- gracker-diagram: ch17-09-10-crashpad-prelaunch -->
@@ -211,19 +246,19 @@ handler 可以读 `siginfo_t`、`ucontext_t` 与当前 tid（thread id，线程 
 
 图：预启动路径先完成注册，故障时通知外部 handler，再恢复系统处理链并延后上传。 这里只描述所选启动策略，恢复系统报告与终止行为要用故障测试确认。
 
-第 5 步要按所用 Crashpad/Breakpad 版本的官方实现逐一验证。自研 handler 吞掉 signal，会同时损失系统 tombstone、Android Vitals 的原因分类和后续 SDK 的处理机会。
+第 5 步要按所用 Crashpad/Breakpad 版本的官方实现逐一验证。自研 handler 吞掉 signal，后续处理器就接不到这次信号。测试时要分别核对系统 tombstone、进程终止行为和 Android Vitals 的原因分类，不能只看 minidump 有没有生成。
 
 ## 4. ANR 取证：权限与入口的演进
 
 ### 4.1 `/data/anr` 的访问权限
 
-ANR 的系统报告放在哪里、谁能读，先从目录说起。旧版调试资料常拿 `/data/anr/traces.txt` 当入口，较新的系统则是在 `/data/anr/` 下保存独立的 trace 文件。`init.rc` 以 `0775 system system` 创建目录，但具体 trace 仍由系统侧控制：目录权限位只说明目录本身的开放范围，普通应用能读到哪些内部文件，还要过 SELinux 强制访问控制、文件 owner/mode（属主与权限位）和系统服务检查这三道限制。
+旧版调试资料常拿 `/data/anr/traces.txt` 当入口，较新的系统在 `/data/anr/` 下保存独立的 trace 文件。Android 17 的 `init.rc` 以 `0775 system system` 创建目录，`StackTracesDumpHelper.createAnrDumpFile()` 却把新建的 `anr_*` 文件权限设为 `0600`。能列目录不代表能读文件。直接读文件要看属主、权限位和 SELinux 策略；通过系统服务取记录还要满足接口的权限要求。
 
-取证入口因此分成两档：adb/bugreport、root 权限、userdebug 系统镜像或厂商系统组件在系统侧，可以直接取证；三方生产应用手里的轮询、inotify（Linux 文件变化通知）和反射调用系统服务，撑不起一个稳定方案。文件名、压缩方式和保留数量都属于实现细节，端侧协议要避开对这些细节的依赖。
+在允许 `adb root` 的调试设备或模拟器上，可以提权后用 `adb pull` 拉取原文件。普通设备可以用 `adb bugreport` 收集错误报告，能连上 adb 不代表有权直接拉取 trace。userdebug 镜像和厂商系统组件各自能读什么，要看具体授权。三方生产应用别依赖轮询、inotify（Linux 文件变化通知）或反射调用系统服务。文件名、压缩方式和保留数量也都属于实现细节。
 
 ### 4.2 SIGQUIT 与 ART（Android Runtime） SignalCatcher
 
-我们先看系统怎么收集 Java 线程 dump：向目标进程发送 `SIGQUIT`，由 ART 专门的 `SignalCatcher` 线程接收。这条线程先屏蔽该信号，再经 `SignalSet.Wait(info)` 调用 `sigwaitinfo64()` 同步等待并取得 `siginfo`；`signal_catcher.cc` 的注释仍笼统称 `sigwait()`，具体调用以 `signal_set.h` 为准。
+Android 17 的 ART 在初始化时就通过 `Runtime::BlockSignals()` 屏蔽了 `SIGQUIT`，随后创建的线程继承创建者的信号掩码。系统向目标进程发送 `SIGQUIT` 时，专门的 `SignalCatcher` 线程通过 `SignalSet::Wait()` 同步接收信号，调用 `HandleSigQuit()` 转储线程栈。`signal_catcher.cc` 的注释写的是 `sigwait()`，`signal_set.h` 里调用的是 `sigwaitinfo64()`，还能取到 `siginfo`。
 
 这就解释了一个看似矛盾的现象：ANR 取证路径在用 `SIGQUIT`，但应用自己再注册一个 `SIGQUIT` handler，未必接得到系统的 dump 信号——这条等待路径上，普通 `sigaction` handler 没有执行机会。
 
@@ -238,7 +273,9 @@ main-looper watchdog 定时检查主线程消息循环是否还能响应，可�
 
 ### 4.3 Android 11+ 的 ApplicationExitInfo
 
-系统目录和信号路径都受限之后，普通应用能拿到的官方入口是退出历史。API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 提供当前 UID（Android 为应用或隔离进程分配的用户标识）/包的历史退出记录。常用字段包括 reason、status、importance、process name、timestamp、description、PSS/RSS 和 process state summary（应用退出前主动保存的少量状态摘要）。
+API 30 起，普通应用可以用 `ActivityManager.getHistoricalProcessExitReasons()` 查询最近的退出记录。系统用环形缓冲区保存历史，旧记录可能已经被覆盖。传入包名就按包查询，传 `null` 则匹配调用方 UID（Android 为应用或隔离进程分配的用户标识）下的所有包。查询其他 UID 的包需要 `DUMP` 权限。如果应用通过 `BIND_EXTERNAL_SERVICE` 绑定了外部服务，该服务进程也会出现在这个包的记录里。
+
+常用字段包括 reason、status、importance、process name、timestamp、description、PSS/RSS 和 process state summary（应用退出前主动保存的少量状态摘要）。
 
 读取时我们要记住几件事：
 
@@ -257,7 +294,7 @@ API 37 的 `NativeTombstoneManager` 还能把没有匹配到真实退出记录�
 
 图：NativeTombstoneManager 可合成报告条目，Recoverable 故障还能在进程存续时产生报告。 status、PSS/RSS 为0和填入 GONE 都不证明真实退出现场，先保留报告来源。
 
-API 37 新增 `ApplicationExitInfo.getAnrInfo()`，只在 `reason == REASON_ANR` 时有值。从中我们可以读到 `getAnrType()`（输入分发、广播、service、content provider、job 或应用启动等类型）、`getAnrId()`、`getTimeoutMillis()`（系统等待到判定 ANR 的总时长），以及 `isUserPerceptible()`（是否向用户显示 ANR 对话框）。`getAnrId()` 只保证在同一种 ANR 类型内唯一，全局去重键要配合其他字段构造；其他退出原因调用 `getAnrInfo()` 会得到 `null`。
+API 37 新增 `ApplicationExitInfo.getAnrInfo()`。只有 `reason == REASON_ANR` 时才可能拿到 `AnrInfo`，读取前仍要判空，其他退出原因返回 `null`。有值时可以读 `getAnrType()`（输入分发、广播、service、content provider、job 或应用启动等类型）、`getAnrId()`、`getTimeoutMillis()`（系统等待到判定 ANR 的总时长），以及 `isUserPerceptible()`（是否向用户显示 ANR 对话框）。`getAnrId()` 只保证在同一种 ANR 类型内唯一，全局去重键要配合其他字段构造。
 
 下面的代码展示 API 30+ 通用路径里的启动后拉取、去重和有界读取。`ExitEnvelope` 与 `ExitKind` 是项目自己的上传 DTO（data transfer object，数据传输对象）和枚举。trace 保持原始字节前缀并显式记录是否截断。未截断也要由解析器校验格式和 schema，`traceFormatHint` 只是预期类型。应用端不把 tombstone protobuf 直接转为字符串。API 37 的生产实现可以在这份兼容基线上另行读取 `getAnrInfo()`。
 
@@ -377,18 +414,18 @@ OOM 常被理解成 Java heap 装不下新对象，但进程还可能耗尽的�
 | --- | --- | --- | --- |
 | Java heap | <code>Out<wbr>Of<wbr>Memory<wbr>Error</code>、GC thrash（频繁 GC 却回收很少） | heap used/max、GC、对象增长 | Java heap 正常不能排除 Native/graphics 增长 |
 | Native/graphics | RSS/PSS 上升、分配失败 | <code>Debug.<wbr>Memory<wbr>Info</code>、<code>/<wbr>proc/<wbr>self/<wbr>status</code>、模块计数 | RSS 上升不自动等于泄漏 |
-| FD table | <code>open/<wbr>socket/<wbr>dup</code> 返回 `EMFILE` | `/proc/self/fd` 数、`RLIMIT_NOFILE`、失败 errno | 扫目录本身也会短暂占用 FD |
+| FD table | <code>open/<wbr>socket/<wbr>dup</code> 返回 `-1`，`errno` 为 `EMFILE` | `/proc/self/fd` 数、`RLIMIT_NOFILE`、失败 errno | 扫目录本身也会短暂占用 FD |
 | 线程 | <code>pthread_<wbr>create</code> 返回 `EAGAIN`、Java 创建线程失败 | `Threads`、线程创建率、线程池活跃数/排队数 | 线程数只是一个维度，还要看 stack、地址空间和调度 |
-| VMA/地址空间 | `mmap` 返回 `ENOMEM` | <code>/<wbr>proc/<wbr>self/<wbr>maps</code> 条目、`VmSize`、ABI、映射来源 | 64 位 `VmSize` 含大块预留地址，不能单独作为内存压力 |
+| VMA/地址空间 | `mmap` 返回 `MAP_FAILED`，`errno` 为 `ENOMEM` | <code>/<wbr>proc/<wbr>self/<wbr>maps</code> 条目、`VmSize`、ABI、映射来源 | 64 位 `VmSize` 含大块预留地址，不能单独作为内存压力 |
 | 系统低内存 kill | 进程无回调地消失 | <code>Application<wbr>Exit<wbr>Info</code>、Vitals、预存资源使用量 | `SIGKILL` 还可能来自 force-stop、shell 或其他系统策略 |
 
-表中的 `errno` 是 Native 系统调用失败时的错误码：`EMFILE` 表示当前进程打开的 FD 过多，`ENOMEM` 表示没有足够内存或虚拟地址空间。
+在应用侧采集错误时，先看函数的返回值。`open()`、`socket()`、`dup()` 返回 `-1` 或 `mmap()` 返回 `MAP_FAILED` 时，先保存 `errno`，再打日志。`pthread_create()` 的约定不同：成功返回 0，失败直接返回错误码。要判断线程创建是否碰到 `EAGAIN`，就检查返回值，读 `errno` 可能读到上一次调用留下的错误。
 
-这几类资源里，我们先看 FD。FD 泄漏最先破坏的是 socket、文件、eventfd（内核事件计数器）、pipe 和 Binder 辅助资源这些创建路径。`RLIMIT_NOFILE` 是进程可打开 FD 数量的上限，预警阈值应按当前使用量与该上限的比例计算，并保留 FD 类型分布；固定写死“超过 1024”，适配不了不同设备和进程配置。
+`EMFILE` 表示当前进程没有可分配的 FD。`RLIMIT_NOFILE` 的软限制是新分配的 FD 编号上界（不含上界）。一旦耗尽，创建 socket、文件、eventfd（内核事件计数器）、pipe 和 Binder 辅助资源都可能失败。预警时我们看 FD 使用量占当前软限制的比例，并保留 FD 类型分布；固定写死“超过 1024”，适配不了不同设备和进程配置。
 
-线程这边，耗尽常由无界 executor（任务执行器）、每个请求新建线程、阻塞任务堆积或 Native 库自行建线程引起；每个线程还要占用用户栈映射、内核 task（调度实体）资源与 CPU 调度时间。Android/内核最终可能返回 `EAGAIN`（资源暂时不可用）或内存失败，把这类失败一律标成 Java heap OOM，会盖住线程、栈和调度上的线索。
+如果 `OutOfMemoryError` 的消息里有 `pthread_create`，先查线程创建。Android 17 的 Bionic 在线程栈映射失败时就可能返回 `EAGAIN`（资源暂时不可用）。ART 创建 Java 线程时，收到 `pthread_create()` 的非零返回值会抛出 `OutOfMemoryError`。这时光看 Java heap 很容易查错方向。每个线程还要占用用户栈映射、内核 task（调度实体）资源与 CPU 调度时间。可以从无界 executor（任务执行器）、每个请求新建线程、阻塞任务堆积和 Native 库自行建线程这几处查起。
 
-VMA 风险在 32 位进程暴露得更早：有限的地址空间要同时装下 `.so`、JIT（just-in-time，即时编译）代码、线程栈、ashmem（Android 匿名共享内存）、图形内存映射和碎片。64 位进程也可能碰到异常映射增长，或撞上 `vm.max_map_count`（单进程可拥有的 VMA 数量上限）这样的限制；很大的 `VmSize` 可能只是预留了地址范围，对应的物理内存未必真的驻留。
+`mmap()` 失败并报 `ENOMEM` 时，除了内存不足，还要查虚拟地址空间和映射数量。VMA 风险在 32 位进程暴露得更早：有限的地址空间要同时装下 `.so`、JIT（just-in-time，即时编译）代码、线程栈、ashmem（Android 匿名共享内存）、图形内存映射和碎片。64 位进程也可能碰到异常映射增长，或撞上 `vm.max_map_count`（单进程可拥有的 VMA 数量上限）这样的限制；很大的 `VmSize` 可能只是预留了地址范围，对应的物理内存未必真的驻留。
 
 现代设备的低内存处置，主要由用户态 lmkd 结合 PSI（Pressure Stall Information，内核压力停顿指标）、内存压力、swap（交换空间）状态和 `oom_score_adj` 来选择目标。早期 kernel lowmemorykiller 那套固定 minfree 阈值的模型，只能解释一部分现代设备的行为。`oom_score_adj` 也只是选择终止目标时的优先级输入之一，把它读成“达到该值就立即杀进程”，等于丢掉了同一决策里的其他输入。
 
@@ -429,7 +466,7 @@ API 26—29 没有 `ApplicationExitInfo`。Java crash、Native crash 仍可由 h
 | --- | --- | --- |
 | 正常运行期 | breadcrumb、资源使用量、network/UI 摘要、预先打开的存储区、模块表 | 持续抓全量 logcat 或保存敏感内容 |
 | Java crash handler | 有界异常 envelope、已有 ring buffer 序号、继续调用系统 handler | 数据库、压缩、网络、无限栈展开 |
-| Native signal handler | signal、fault address、tid、`ucontext_t` 位置、通知外部 handler | malloc、锁、JNI、通用日志、进程内复杂 unwind |
+| Native signal handler | 信号编号、`si_code`、有效时的出错地址、tid、`ucontext_t` 位置、通知外部 handler | malloc、锁、JNI、通用日志、进程内复杂 unwind |
 | 下次启动 | `ApplicationExitInfo`、trace/minidump 校验、补设备/版本、上传 | 在主线程解析大 trace |
 
 寄存器来自 `ucontext_t` 或系统 tombstone，让 Java handler 伪造寄存器没有意义。RSS/PSS、FD、线程数适合用崩溃前最近一次采样；在 signal handler 里临时扫描 `/proc`，风险很高。
@@ -483,7 +520,7 @@ Logcat 当不了稳定的私有 crash store：权限、ring buffer 覆盖和设�
 Native 冲突更难靠安装顺序解决：
 
 - 库可能拦截 `sigaction`，或通过 libsigchain（Android 用来串接多个信号处理者的内部库）与 ART/system handler 交互。
-- `SA_SIGINFO` 和单参数 handler 混调会直接二次崩溃。
+- 设置 `SA_SIGINFO` 时用三参数的 `sa_sigaction`，普通单参数回调用 `sa_handler`。按错误的签名调用，可能在处理原始故障时再次崩溃。
 - handler 可能使用同一备用栈、修改 signal mask，或在重入时覆盖静态缓冲。
 - Crashpad、GWP-ASan、MTE（Memory Tagging Extension，ARM 内存标记扩展）与系统 debuggerd 对特定 fault 有各自的处理语义。
 
@@ -500,15 +537,15 @@ GWP-ASan 是 Native 堆内存错误抽样检测器：随机挑选少量 allocati
 
 图：选中进程后仍只把少量 allocation 放入受保护区域，再记录命中的真实内存错误。 免重编译仍是抽样覆盖，抽样检测也提供不了内存安全防护。
 
-公开配置应使用 manifest：
+`android:gwpAsanMode` 从 API 30 起可在 manifest 中配置。普通应用不指定时，Android 11—13 默认关闭，Android 14 起默认使用 Recoverable 模式。Android 17 在没有额外覆写时按下表选择模式：
 
 | `android:gwpAsanMode` | Android 17 行为 | 使用建议 |
 | --- | --- | --- |
 | 未设置 / `default` | Recoverable GWP-ASan，约 1% 进程启动被选中 | 常规生产默认 |
-| `always` | 每次启动启用 Recoverable GWP-ASan，仍只抽样 allocation；默认不因该报告终止进程 | 专项诊断，单独评估覆盖与开销 |
+| `always` | 跳过进程启动抽样，初始化成功后仍只抽样 allocation；默认使用 Recoverable 模式 | 专项诊断，单独评估覆盖与开销 |
 | `never` | 按 manifest 禁用；系统属性或环境的受控覆写仍可能强制启用 | 仅在兼容故障明确且有替代诊断时使用 |
 
-这里我们要区分指南与固定版本源码：官方指南的 `always` 段落仍写命中后终止，但 [Android 17 Bionic 模式定义](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/platform/bionic/malloc.h) 明确说明，Android 15 起 `always` 默认也是 recoverable，只是不做进程启动抽样。同一版本的 wrapper 同样默认 `Recoverable=true`；系统属性和环境覆写另行核对。本表按该固定实现且无覆写解释，“always”读作“必然崩溃”就偏了。
+官方指南的 `always` 段落仍写命中后终止。按 [Android 17 Bionic 模式定义](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/platform/bionic/malloc.h)，`always` 在 Android 11—14 上使用非恢复模式，Android 15 起默认可恢复。它跳过的是进程抽样，初始化仍有条件。例如在 Android 17 上，如果 heapprofd 或 malloc_debug 已经先装好了内存分配函数表，`MaybeInitGwpAsan()` 就不会再启用 GWP-ASan。
 
 Recoverable 模式命中后会生成 Native crash report（tombstone），然后允许进程继续；此时内存已经损坏，后续行为没有保证，进程可能稍后以另一个症状崩溃。一次进程生命周期只生成一份 Recoverable 报告。官方文档还明确指出：代表 Recoverable GWP-ASan fault 的 `SIGSEGV` 全程绕开应用自定义 signal handler。所以“自己的 `SIGSEGV` handler 先判断并放行”这条路走不通；我们在这里要做的是收下报告、保留现场，进程的存续交给系统的 Recoverable 语义。
 
@@ -528,7 +565,9 @@ Recoverable 模式命中后会生成 Native crash report（tombstone），然后
 
 这些数值来自 Bionic 实现，是内部默认值，应用不宜长期依赖；`libc.debug.gwp_asan.*` 系统属性或环境变量，也不要当成线上配置去写。`SetDefaultGwpAsanOptions()` 还把 `InstallSignalHandlers` 设为 false，报告由 Android debuggerd/Bionic 的既有路径协作完成。
 
-源码中的 recoverable path 会在 fault 前后调用 GWP-ASan 的 pre/post crash hook，并通过 `recoverable_crash` 标记避免按普通致命 signal 再次发送。Permissive MTE（允许记录内存标记错误后继续运行的 MTE 模式）也走 recoverable 出口，但 fault 识别和恢复逻辑独立。APM 要保留的是系统 tombstone、GWP-ASan cause（错误类型）、模块 build id，以及 allocation/deallocation/access trace（分配、释放和非法访问调用栈）；系统 handler 的内部实现，不要复制进应用 signal handler。
+debuggerd 在生成 GWP-ASan 报告前后调用 pre/post crash hook，并通过 `recoverable_crash` 标记避免按普通致命 signal 再次发送。Permissive MTE（允许记录内存标记错误后继续运行的 MTE 模式）也走 recoverable 出口，但 fault 识别和恢复逻辑独立。应用的 signal handler 不要照搬系统内部实现。
+
+APM 要保留系统 tombstone、GWP-ASan cause（错误类型）、模块 build id 和能拿到的分配、释放、非法访问调用栈。如果只有非法访问栈，先查帧指针。GWP-ASan 记录分配和释放栈时依赖帧指针，32 位应用通常拿不到这两份栈；64 位应用要检查编译时有没有用 `-fomit-frame-pointer` 省掉帧指针。
 
 ## 9. ProfilingTrigger 提供的补充证据
 
@@ -539,13 +578,15 @@ Recoverable 模式命中后会生成 Native crash report（tombstone），然后
 | API 36 | <code>TRIGGER_<wbr>TYPE_<wbr>ANR</code> | 系统识别 ANR 后、可能杀进程前截取运行中的 system trace；触发不代表进程必然被杀 |
 | API 36.1 | <code>TRIGGER_<wbr>TYPE_<wbr>APP_<wbr>REQUEST_<wbr>RUNNING_<wbr>TRACE</code>、<code>TRIGGER_<wbr>TYPE_<wbr>KILL_<wbr>FORCE_<wbr>STOP</code>、<code>TRIGGER_<wbr>TYPE_<wbr>KILL_<wbr>RECENTS</code>、<code>TRIGGER_<wbr>TYPE_<wbr>KILL_<wbr>TASK_<wbr>MANAGER</code> | 返回正在运行的 system trace 快照，可帮助解释应用主动请求或用户终止，不能代替 crash handler |
 | API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>OOM</code> | 发生 <code>Out<wbr>Of<wbr>Memory<wbr>Error</code> 时返回 Java heap dump；自定义异常 handler 必须继续调用 default handler |
-| API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>ANOMALY</code>、<code>TRIGGER_<wbr>TYPE_<wbr>APP_<wbr>COMPAT</code> | 返回文件随异常或兼容性问题变化，<code>Profiling<wbr>Result.<wbr>get<wbr>Tag()</code> 提供类型说明；同一 UID 属于多个包时，部分异常可能没有文件 |
+| API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>ANOMALY</code>、<code>TRIGGER_<wbr>TYPE_<wbr>APP_<wbr>COMPAT</code> | 返回文件随异常或兼容性问题变化，<code>Profiling<wbr>Result.<wbr>get<wbr>Tag()</code> 提供类型说明。同一 UID 下多个包都注册了 `TRIGGER_TYPE_ANOMALY` 时，部分异常可能没有文件 |
 | API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>KILL_<wbr>EXCESSIVE_<wbr>CPU_<wbr>USAGE</code> | 因 CPU 使用过高且退出原因是 <code>REASON_<wbr>EXCESSIVE_<wbr>RESOURCE_<wbr>USAGE</code> 时，返回运行中 system trace 的快照 |
-| API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>COLD_<wbr>START</code> | 冷启动时新建 system trace，并周期抽取线程调用栈（stack sampling）；持续到 <code>report<wbr>Fully<wbr>Drawn()</code>，未调用时默认 5 秒，缓冲区满后保留最早事件 |
+| API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>COLD_<wbr>START</code> | 冷启动时新建 system trace，并周期抽取线程调用栈（stack sampling）。采集开始可能有延迟，持续到 <code>report<wbr>Fully<wbr>Drawn()</code>，未调用时默认 5 秒；缓冲区满后丢弃新事件，保留已采到的早期事件 |
 
-触发器要先注册好，并同时受应用设置与系统 rate limit（频率限制）约束。`getRateLimitingPeriodHours()` 表示同一种 trigger 再次返回结果前，系统至少应等待多少小时；实际间隔可能更长，系统还会额外限流。我们拿触发器提高“事故前后有 trace”的概率；Java handler、Native tombstone 和 `ApplicationExitInfo` 仍是基础，触发器是补充。
+用 `addProfilingTriggers()` 注册了触发器，却一直收不到结果，先查监听器。系统触发的结果只发给通过 `registerForAllProfilingResults()` 注册的全局监听器，传给某次 `requestProfiling()` 的回调收不到。注册前按设备支持的版本筛选触发器，同一批里每种类型只放一次。
 
-API 37 的 OOM trigger 有一条容易被多 SDK 破坏的前置条件：自定义 `UncaughtExceptionHandler` 必须调用 default handler。稳定性 SDK 一旦吞掉 `OutOfMemoryError`，系统 trigger 就会失效；应用只能在资源尚可时自行调用 `requestProfiling()`，crash 当下再请求通常太晚。
+即使注册正确，系统也不保证每次触发都有文件。`getRateLimitingPeriodHours()` 表示同一种 trigger 再次返回结果前，应用要求系统至少等待多少小时。设为 0 只取消应用侧的频率限制，系统仍可能限流。没有收到 trace 时，不能据此排除 ANR。
+
+API 37 的 OOM trigger 要求自定义 `UncaughtExceptionHandler` 继续调用 default handler。稳定性 SDK 吞掉 `OutOfMemoryError`，这次触发式堆快照就拿不到了。应用仍可在资源尚可时主动请求堆快照。官方建议多数场景使用 AndroidX 封装；直接调用 `requestProfiling()` 时要成对提供执行器和监听器，也可以复用已注册的全局监听器及其执行器。采集可能延迟，多进程应用要在目标进程发起堆快照请求。
 
 Profiling API 的完整请求、回调、36.1 minor SDK 判断与 rate-limit 处理见第 15.7 章；本章只把 Profiling 结果作为稳定性分析的补充来源，关联到同一个 incident id（一次故障的关联标识）。判断 36.1 API 可用性时，使用 `SDK_INT_FULL`/`VERSION_CODES_FULL.BAKLAVA_1` 或对应 minor SDK API；只检查 `SDK_INT >= 36` 是不够的。
 
@@ -568,6 +609,11 @@ Profiling API 的完整请求、回调、36.1 minor SDK 判断与 rate-limit 处
 
 ### Java Crash、ANR 与退出历史
 
+- [Thread API 参考](https://developer.android.com/reference/java/lang/Thread)：API 36 弃用 `getId()`，新增不可重写的 `threadId()`。
+- [Android 17 Thread 分派](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/Thread.java) 与 [ThreadGroup 回退](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadGroup.java)：pre-handler、线程显式 handler 与全局 default 的顺序。
+- [Android 17 NativeTombstoneManager](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/os/NativeTombstoneManager.java)：tombstone 与已有退出条目的匹配、合成报告与未知字段。
+- [Android 17 ART `runtime.cc`](https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/runtime.cc)：`Runtime::BlockSignals()` 屏蔽 `SIGQUIT`。
+- [Android 17 `StackTracesDumpHelper.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java) 与 [ANR 取证指南](https://developer.android.com/topic/performance/vitals/anr)：trace 文件权限、以 root 身份拉取文件与收集 bugreport 的区别。
 - [Android 17 `RuntimeInit.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java)：`LoggingHandler`、`KillApplicationHandler` 与默认终止链。
 - [Android 17 `ApplicationExitInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)：reason、PSS/RSS、ANR trace、API 31+ tombstone protobuf 与环形存储的容量限制。
 - [ApplicationExitInfo.AnrInfo API 参考](https://developer.android.com/reference/android/app/ApplicationExitInfo.AnrInfo)：API 37 的 ANR 类型、ID、系统等待时长与用户可感知标记。
@@ -577,6 +623,13 @@ Profiling API 的完整请求、回调、36.1 minor SDK 判断与 rate-limit 处
 
 ### Native reporter、GWP-ASan 与系统能力
 
+- [debuggerd 地址判定](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/libdebuggerd/utility.cpp)、[现场读取](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/crash_dump.cpp) 与 [tombstone 写入](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/libdebuggerd/tombstone_proto.cpp)：`si_addr` 和 `has_fault_address` 的对应关系。
+- [固定 Crashpad Linux 客户端](https://chromium.googlesource.com/crashpad/crashpad/+/32fbcb2a47991daac5954319bcdf1cb804282db7/client/crashpad_client_linux.cc) 与 [POSIX 信号恢复](https://chromium.googlesource.com/crashpad/crashpad/+/32fbcb2a47991daac5954319bcdf1cb804282db7/util/posix/signals.cc)：启动策略、重入等待、恢复与重发语义。
+- [POSIX Issue 8 信号与函数规则](https://pubs.opengroup.org/onlinepubs/9799919799/functions/V2_chap02.html) 和 [`abort()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/abort.html)：异步信号安全、忽略硬件故障的未定义行为与主动终止。
+- POSIX [`sigaction()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaction.html)、[`sigaltstack()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaltstack.html) 与 [`write()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/write.html)：回调签名、线程备用栈与管道写入条件。
+- POSIX [`open()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html)、[`socket()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/socket.html)、[`dup()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/dup.html)、[`getrlimit()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/getrlimit.html) 与 [`mmap()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/mmap.html)：FD 软限制、失败返回值和 `errno`。
+- POSIX [`pthread_create()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_create.html)、[Android 17 Bionic 线程创建](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/pthread_create.cpp) 与 [ART `thread.cc`](https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/thread.cc)：线程栈映射失败如何表现为 Java `OutOfMemoryError`。
+- [ProfilingManager API 参考](https://developer.android.com/reference/android/os/ProfilingManager)：主动请求与系统触发的监听器、采集进程和限流条件。
 - [Crashpad Overview Design](https://chromium.googlesource.com/crashpad/crashpad/+/32fbcb2a47991daac5954319bcdf1cb804282db7/doc/overview_design.md)：客户端、外部 handler、注册与 crash capture。
 - [Android 17 Bionic signal header](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/include/signal.h)：`sigaction`、`SA_SIGINFO` 与 signal 类型定义。
 - [Android 17 debuggerd handler](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)：致命 signal、GWP-ASan/MTE recoverable path 与系统报告交接。
@@ -589,11 +642,7 @@ Profiling API 的完整请求、回调、36.1 minor SDK 判断与 rate-limit 处
 
 ### `android17-6.18-2026-06_r6`
 
+- [信号递送：`kernel/signal.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/signal.c)：`SA_ONESHOT`（`SA_RESETHAND`）重置处理动作的时机。
 - [FD table：`fs/file.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/file.c)：进程 FD table 的分配与扩展。
 - [线程/进程创建：`kernel/fork.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/fork.c)：task、clone/fork 与资源失败路径。
 - [VMA：`mm/mmap.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/mmap.c)：mmap 与 VMA 管理的核心实现。
-
-- [Android 17 Thread 分派](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/Thread.java) 与 [ThreadGroup 回退](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadGroup.java)：pre-handler、线程显式 handler 与全局 default 的顺序。
-- [Android 17 NativeTombstoneManager](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/os/NativeTombstoneManager.java)：tombstone 与已有退出条目的匹配、合成报告与未知字段。
-- [固定 Crashpad Linux 客户端](https://chromium.googlesource.com/crashpad/crashpad/+/32fbcb2a47991daac5954319bcdf1cb804282db7/client/crashpad_client_linux.cc) 与 [POSIX 信号恢复](https://chromium.googlesource.com/crashpad/crashpad/+/32fbcb2a47991daac5954319bcdf1cb804282db7/util/posix/signals.cc)：启动策略、重入等待、恢复与重发语义。
-- [POSIX Issue 8 信号与函数规则](https://pubs.opengroup.org/onlinepubs/9799919799/functions/V2_chap02.html) 和 [`abort()`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/abort.html)：异步信号安全、忽略硬件故障的未定义行为与主动终止。
