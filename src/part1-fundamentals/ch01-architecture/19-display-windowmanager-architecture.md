@@ -15,6 +15,7 @@ tags:
   - surface
 last_verified: '2026-11-01'
 last_source_verified_at: '2026-11-01'
+last_body_apply_at: '2026-12-28T13:17:42+08:00'
 last_rework_at: '2026-10-28T09:41:03+08:00'
 last_deep_review_at: '2026-10-31T20:40:22+08:00'
 verification_scope_note: 已复核 Android 17 dequeueBuffer 的槽位所有权、返回 fence、安全覆写时机、分配等待与旧 EGL/弃用包装分支，以及按 Display 持有的 InputMonitor、Handler 调度和立即更新事务；WindowTracingPerfetto 默认实现与旧命令迁移、预测返回迁移边界复核一致。已核对 Android 17 的 Choreographer、ViewRootImpl traversal/relayout 与 trace 点、SurfaceAnimationRunner 提交线程、StartingData 创建、SurfaceSyncGroup 公开接口、placement/同步超时、输入传输、queueBuffer 和 Composer3 present fence 边界；Connected Display Desktop 的 Android 16 QPR3 GA 沿用既有核验。另核对 Android 12 BLAST/FrameTimeline、Android 13 AutoSingleLayer 与 Composer AIDL 的弃用及非强制迁移边界、Android 17 latch 配置、ARR 的 QPR/HAL/API 36 查询边界，以及 Android 12/13/14/15/17 固定 r1 标签的 Shell Transitions 启用逻辑。补核 Window/SurfaceView HDR headroom 的 HDR 模式前提、独立作用域、比值及输入范围、自动默认值和 Android 15/16 limited_hdr 注解到 Android 17 移除注解的边界；复核 SurfaceView 四项 API 与 alpha。WebView、Flutter、React Native 和游戏拓扑分别补核到 Chromium 140.0.7339.155、Flutter 3.35.0、React Native 0.82.0 与 Godot 4.5-stable；结论限定于相应承载与合成路径，不外推其他组件版本、插件或设备表现。另核对 HWC 验证与 present 的分支、release fence 返回粒度及客户端合成 fence 合并，以及 SyncGroup.finishNow 与 WindowContainer.finishSync 的调用边界。
@@ -146,6 +147,8 @@ sources:
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp
 - type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/
+- type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/inputflinger/dispatcher/InputDispatcher.cpp
@@ -161,8 +164,6 @@ sources:
   path: https://developer.android.com/guide/topics/resources/runtime-changes
 - type: official
   path: https://developer.android.com/reference/android/window/SurfaceSyncGroup
-- type: aosp
-  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/SurfaceSyncGroup.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityRecord.java
 - type: aosp
