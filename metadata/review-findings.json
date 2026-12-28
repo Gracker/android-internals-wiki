@@ -32571,6 +32571,9 @@
     },
     {
       "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
+      "close_note": "第 11.2 节 L255 在前台服务权限检查处首次定义 while-in-use（WIU，仅使用期间允许），L286 去掉重复括注，按 FGS 的启动时机排查后台音频。保留 target 37、闹钟豁免及后文 WIU 用法。依据 android-17.0.0_r1 ActiveServices.java:2656–2663、3028–3038、9156–9195，HardeningEnforcer.java:405–472；Android Developers「Background audio hardening」L21–27、97–107（英文 Markdown）。全文 regloss 1→0，章节待复核。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261228-213526-rework-4d6023fa",
       "created_at": "2026-12-28T16:45:30.625370+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261228-163026-cn-rewrite-4d6023fa05f33d4c",
@@ -32581,10 +32584,10 @@
       "source_paths": [
         "src/part2-performance/ch11-power/02-app-power-optimization-cases.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "受保护括注下限：while-in-use 两处括注内文不同（L254「仅使用期间允许」/ L285「WIU，仅使用期间允许」），使「机制、系统边界与排查」H2 的 rank 分数停在 1.0，cn-rewrite 车道内无法再降",
       "type": "style-gloss",
-      "updated_at": "2026-12-28T16:45:30.625370+08:00"
+      "updated_at": "2026-12-28T21:40:32.501192+08:00"
     },
     {
       "chapter": "src/part2-performance/ch07-smoothness/04-systemui-performance.md",
