@@ -32698,6 +32698,160 @@
       "summary": "缺少通知与系统启动画面的适用和迁移条件",
       "type": "api-lifecycle",
       "updated_at": "2026-12-28T18:24:56.532083+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+      "close_note": "Performance Timeline §5.1/5.3/5.4：不认识的 type 可以被忽略；takeRecords 返回并清空 buffer，disconnect 直接清空。原脚本 hidden 时只排空 LCP，补齐 FCP。示例限定首次可见的顶层文档，不合并子帧，不把恢复当新加载。 Chrome 151 提供 soft-navigation 和 interaction-contentful-paint；provider 另行检测。沿用文档时基，绘制可能早于 URL 变化，用 interactionId 关联，减去相应 startTime。恢复页面不能重用文档首次绘制值。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "created_at": "2026-12-28T18:56:11.006005+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "details": "Performance Timeline §5.1/5.3/5.4：不认识的 type 可以被忽略；takeRecords 返回并清空 buffer，disconnect 直接清空。原脚本 hidden 时只排空 LCP，补齐 FCP。示例限定首次可见的顶层文档，不合并子帧，不把恢复当新加载。 Chrome 151 提供 soft-navigation 和 interaction-contentful-paint；provider 另行检测。沿用文档时基，绘制可能早于 URL 变化，用 interactionId 关联，减去相应 startTime。恢复页面不能重用文档首次绘制值。",
+      "id": "finding-8d4bd2d0bedd",
+      "log_path": "logs/audit/2026-12-28-20261228-183526-idle-audit-f5f38ea5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+        "https://developer.chrome.com/docs/web-platform/soft-navigations?hl=en",
+        "https://www.w3.org/TR/performance-timeline/"
+      ],
+      "status": "fixed",
+      "summary": "页面隐藏时遗漏已入队的 FCP",
+      "type": "observer-lifecycle",
+      "updated_at": "2026-12-28T18:56:11.094730+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+      "close_note": "Lighthouse 10 发布说明明确 TTI 对异常网络请求和长任务敏感，权重为 0、HTML 隐藏、该版本 JSON 仍有值。TTI 按静默窗口等条件计算，不能由 loadEventEnd 直接推出。旧 audit 页未给出这项版本变化。 WebViewClient.java:112–123、138–163：onPageFinished 只针对 main frame，不能保证下一帧 DOM；API 23 起 onPageCommitVisible 后续 draw 不再画旧内容。Navigation Timing 的 loadEventEnd 是加载事件边界，FCP/LCP 不是业务 ready。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "created_at": "2026-12-28T18:56:11.192312+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "details": "Lighthouse 10 发布说明明确 TTI 对异常网络请求和长任务敏感，权重为 0、HTML 隐藏、该版本 JSON 仍有值。TTI 按静默窗口等条件计算，不能由 loadEventEnd 直接推出。旧 audit 页未给出这项版本变化。 WebViewClient.java:112–123、138–163：onPageFinished 只针对 main frame，不能保证下一帧 DOM；API 23 起 onPageCommitVisible 后续 draw 不再画旧内容。Navigation Timing 的 loadEventEnd 是加载事件边界，FCP/LCP 不是业务 ready。",
+      "id": "finding-3cc826ae1207",
+      "log_path": "logs/audit/2026-12-28-20261228-183526-idle-audit-f5f38ea5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/webkit/WebViewClient.java",
+        "https://developer.chrome.com/blog/lighthouse-10-0?hl=en"
+      ],
+      "status": "fixed",
+      "summary": "Lighthouse 10 的 TTI 仍在 JSON 输出中",
+      "type": "version-boundary",
+      "updated_at": "2026-12-28T18:56:11.280054+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+      "close_note": "WebView.java:1035–1070：API 23 起 visual state 限后续 draw，需挂树，INVISIBLE 需在回调改可见，GONE 还需固定宽高；video 不覆盖。离屏预栅格化默认关闭且有额外内存成本。API 29 frame commit 仅硬件渲染，提交到 swap chain 不等于面板已显示。 Window+Rect 重载 API 26；Request 形式 API 34。Window 需要 DecorView、有效 Surface，建议先观察 draw；PixelCopy.java:256–309 使用 root.mSurface 上最近排队的缓冲，不能推断独立 Surface 或最终合成。失败归不可判定、采样尺寸和状态转换是示例策略。 API 26。onRenderProcessGone 只处理传入对象，受影响实例逐个移除、清引用并销毁；未处理时应用可能崩溃或被终止。不立即重载导致崩溃的原页；不能覆盖整个 App 被回收。didCrash 与退出优先级不能单独证明低内存原因。 API 29。单进程参数可空；重复无响应最短间隔 5 秒，恢复通知一次，不自动终止。WebViewRenderProcess.java:24–37：未启动或已退出无效，返回能否终止，所有共享实例必须处理退出。AndroidX 1.18.0 WebViewFeature.java:452–466 两个 feature 独立检查。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "created_at": "2026-12-28T18:56:11.379200+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "details": "WebView.java:1035–1070：API 23 起 visual state 限后续 draw，需挂树，INVISIBLE 需在回调改可见，GONE 还需固定宽高；video 不覆盖。离屏预栅格化默认关闭且有额外内存成本。API 29 frame commit 仅硬件渲染，提交到 swap chain 不等于面板已显示。 Window+Rect 重载 API 26；Request 形式 API 34。Window 需要 DecorView、有效 Surface，建议先观察 draw；PixelCopy.java:256–309 使用 root.mSurface 上最近排队的缓冲，不能推断独立 Surface 或最终合成。失败归不可判定、采样尺寸和状态转换是示例策略。 API 26。onRenderProcessGone 只处理传入对象，受影响实例逐个移除、清引用并销毁；未处理时应用可能崩溃或被终止。不立即重载导致崩溃的原页；不能覆盖整个 App 被回收。didCrash 与退出优先级不能单独证明低内存原因。 API 29。单进程参数可空；重复无响应最短间隔 5 秒，恢复通知一次，不自动终止。WebViewRenderProcess.java:24–37：未启动或已退出无效，返回能否终止，所有共享实例必须处理退出。AndroidX 1.18.0 WebViewFeature.java:452–466 两个 feature 独立检查。",
+      "id": "finding-7110628f55bd",
+      "log_path": "logs/audit/2026-12-28-20261228-183526-idle-audit-f5f38ea5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/webkit/WebView.java",
+        "https://developer.android.com/reference/android/view/PixelCopy?hl=en",
+        "https://developer.android.com/reference/android/webkit/WebViewClient?hl=en",
+        "https://developer.android.com/reference/android/webkit/WebViewRenderProcessClient?hl=en"
+      ],
+      "status": "fixed",
+      "summary": "WebView 绘制与终止回调的成立条件不完整",
+      "type": "webview-lifecycle",
+      "updated_at": "2026-12-28T18:56:11.473749+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+      "close_note": "WebView.java:867–887：evaluateJavascript 异步，调用与回调均在 UI 线程；SystemClock.java:265–272 的 elapsedRealtimeNanos 包括睡眠。同文档 performance.now() 可以直接做差，跨时钟才做偏移估计。示例校验 ID 并保存 timeOrigin；半 RTT 不是整体误差界。 AndroidX WebKit 1.18.0 WebViewCompat.java:143–161、763–800：UI 回调、来源、主 frame、WEB_MESSAGE_LISTENER 和卸载语义。WebMessageCompat.java:150–176 错用 accessor 抛 IllegalStateException。WebView.java:1870–1940：旧接口注入所有 frame，调用同步，私有后台线程，targetSdk 17 注解边界，增删需再加载。不依赖 URL 判断调用者。 Executor 可在调用线程执行；ThreadPoolExecutor 拒绝策略决定抛异常、调用方执行或丢弃。文中 Kotlin 在采样 receivedNs 之后、execute 之前进行来源、类型、大小和 UTF-8 校验，差值包含入口与调度。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "created_at": "2026-12-28T18:56:11.579666+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "details": "WebView.java:867–887：evaluateJavascript 异步，调用与回调均在 UI 线程；SystemClock.java:265–272 的 elapsedRealtimeNanos 包括睡眠。同文档 performance.now() 可以直接做差，跨时钟才做偏移估计。示例校验 ID 并保存 timeOrigin；半 RTT 不是整体误差界。 AndroidX WebKit 1.18.0 WebViewCompat.java:143–161、763–800：UI 回调、来源、主 frame、WEB_MESSAGE_LISTENER 和卸载语义。WebMessageCompat.java:150–176 错用 accessor 抛 IllegalStateException。WebView.java:1870–1940：旧接口注入所有 frame，调用同步，私有后台线程，targetSdk 17 注解边界，增删需再加载。不依赖 URL 判断调用者。 Executor 可在调用线程执行；ThreadPoolExecutor 拒绝策略决定抛异常、调用方执行或丢弃。文中 Kotlin 在采样 receivedNs 之后、execute 之前进行来源、类型、大小和 UTF-8 校验，差值包含入口与调度。",
+      "id": "finding-d2b0081e3803",
+      "log_path": "logs/audit/2026-12-28-20261228-183526-idle-audit-f5f38ea5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+        "https://www.w3.org/TR/hr-time-3/",
+        "https://developer.android.com/develop/ui/views/layout/webapps/native-api-access-jsbridge?hl=en",
+        "https://developer.android.com/reference/java/util/concurrent/ThreadPoolExecutor?hl=en"
+      ],
+      "status": "fixed",
+      "summary": "Bridge 接收至执行包含入口校验，拒绝计数取决于执行器策略",
+      "type": "bridge-timing",
+      "updated_at": "2026-12-28T18:56:11.670441+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+      "close_note": "Flutter 3.47.0 frame_timings.cc:202–227 分别读取 Now 与 CurrentWallTime，time_point.cc:49–60 非 Fuchsia 分支区分 steady 与 system clock。FramePhase.rasterFinishWallTime 是墙钟例外。platform_dispatcher.dart:2257–2258 以 rasterFinish 减 vsyncStart，既非面板呈现，也不能与 Native 收包时间直接相减。 3.47.0 shell.cc:1727–1738、1757–1811：首帧或累计 >=100 上报，否则定时任务 release 1000 ms、其余 100 ms，UI runner 后续执行。SchedulerBinding 允许多回调、重复注册重复执行。示例在 shouldKeep 前检查每批上限，不能保证后面的异常帧被采到。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "created_at": "2026-12-28T18:56:11.768410+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "details": "Flutter 3.47.0 frame_timings.cc:202–227 分别读取 Now 与 CurrentWallTime，time_point.cc:49–60 非 Fuchsia 分支区分 steady 与 system clock。FramePhase.rasterFinishWallTime 是墙钟例外。platform_dispatcher.dart:2257–2258 以 rasterFinish 减 vsyncStart，既非面板呈现，也不能与 Native 收包时间直接相减。 3.47.0 shell.cc:1727–1738、1757–1811：首帧或累计 >=100 上报，否则定时任务 release 1000 ms、其余 100 ms，UI runner 后续执行。SchedulerBinding 允许多回调、重复注册重复执行。示例在 shouldKeep 前检查每批上限，不能保证后面的异常帧被采到。",
+      "id": "finding-9e6369823bda",
+      "log_path": "logs/audit/2026-12-28-20261228-183526-idle-audit-f5f38ea5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+        "https://api.flutter.dev/flutter/scheduler/SchedulerBinding/addTimingsCallback.html",
+        "https://api.flutter.dev/flutter/dart-ui/FrameTiming-class.html"
+      ],
+      "status": "fixed",
+      "summary": "Flutter 帧时间戳混用时钟且忽略批量提前交付",
+      "type": "flutter-timing",
+      "updated_at": "2026-12-28T18:56:11.856776+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+      "close_note": "Flutter 3.47.0 MethodChannel.java:68–70、182–185 默认平台线程，可传 TaskQueue；DartMessenger.java:92–97、209–217 实现后台任务队列。不能把所有插件耗时都当成主线程阻塞。 3.47.0 VsyncWaiterAndroid::AwaitVSync 按平台可用性走 NDK 或 Java Choreographer；framework 构帧，RenderView.compositeFrame 构建并提交 scene，由 engine 栅格化。 FlutterError.onError 默认 presentError，显式 null 会静默忽略，官方不推荐；框架不会捕获处理器抛出的异常。PlatformDispatcher.onError 是 root isolate 布尔回调，false 走宿主兜底，进程可能在回调之前或之后终止；child isolate 另行监听。ErrorWidget 的替换不证明已恢复。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "created_at": "2026-12-28T18:56:11.955234+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-183526-idle-audit-f5f38ea5",
+      "details": "Flutter 3.47.0 MethodChannel.java:68–70、182–185 默认平台线程，可传 TaskQueue；DartMessenger.java:92–97、209–217 实现后台任务队列。不能把所有插件耗时都当成主线程阻塞。 3.47.0 VsyncWaiterAndroid::AwaitVSync 按平台可用性走 NDK 或 Java Choreographer；framework 构帧，RenderView.compositeFrame 构建并提交 scene，由 engine 栅格化。 FlutterError.onError 默认 presentError，显式 null 会静默忽略，官方不推荐；框架不会捕获处理器抛出的异常。PlatformDispatcher.onError 是 root isolate 布尔回调，false 走宿主兜底，进程可能在回调之前或之后终止；child isolate 另行监听。ErrorWidget 的替换不证明已恢复。",
+      "id": "finding-8bf2e03fe3d9",
+      "log_path": "logs/audit/2026-12-28-20261228-183526-idle-audit-f5f38ea5-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/11-hybrid-apm.md",
+        "https://flutter.googlesource.com/mirrors/flutter/+/refs/tags/3.47.0/engine/src/flutter/shell/platform/android/io/flutter/plugin/common/MethodChannel.java",
+        "https://raw.githubusercontent.com/flutter/flutter/3.47.0/engine/src/flutter/shell/platform/android/vsync_waiter_android.cc",
+        "https://api.flutter.dev/flutter/foundation/FlutterError/onError.html"
+      ],
+      "status": "fixed",
+      "summary": "Flutter 插件线程与错误处理缺少回调配置条件",
+      "type": "flutter-callback",
+      "updated_at": "2026-12-28T18:56:12.044149+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "created_at": "2026-12-28T19:13:30.237118+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261228-190026-cn-rewrite-52708b8b4af8b4a5",
+      "details": "第六轮 cn-rewrite（20261228-190026-cn-rewrite-52708b8b4af8b4a5）确认的结构下限。第五轮（20261212-100018）已在 Obsidian 报告里记了「rank 分数下限 1.0 全部来自 provider 的两条括注」但未开 finding，本轮按规则补开。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。全文（改写后）neg 0.15（2 处都在冻结的 ⚠️ 文档与 r1 源码差异提示块 L781：「不能只凭」「不等于」）、jargon 0.07（1 处，参考资料 L991「实现锚点」为源码基线含义）、banned 0、long_paras 0。本轮 23 处句段级改写只动讲述者与衔接：「我们」38→58（20 处原本无讲述者的判断句 / 指令句），3 处分号长句断句并以「所以」接出（L334 fast fallback、L526 长连接、L327 Address 条件），2 处小节引语接到本节主题（L445 失败分类→重试决策、L643 NetworkCallback 网络侧状态），1 处预热段两句用「退一步…但」衔接（「真实请求」一说来自本章图注 L374）；技术面零变动（frontmatter / 6 代码块 / 9 表 / 30 图 / 61 标题 / 108 对括注 / 132 行内代码 / 72 链接 / 58 数字全部不变），diff +23/−23，GPT 审查 {\"ok\": true} 一轮。\nregloss 4 是全文 4 个术语各出现 2 条内容不同的括注（本轮改写后行号；行数 997 未变）：\n1) provider ×2（都在最差 H2「DNS、连接、传输与应用处理」内，构成该 H2 的全部 rank 分 1.0）：L132「provider（实现提供方）」/ L246「provider（此处指 Cronet 网络栈实现提供方）」。\n2) QUIC hint ×2（跨两个 H2）：L369「QUIC hint（提示）」/ L751「QUIC hint（提示某个主机可尝试 QUIC）」。\n3) DoH ×2（跨两个 H2）：L395「DoH（DNS over HTTPS）」/ L897「DoH（DNS over HTTPS，通过 HTTPS 加密传输的 DNS）」。\n4) SNI ×2（跨两个 H2）：L395「SNI（TLS 握手中的服务器名称）」/ L775「SNI（Server Name Indication）」；另有 L899「TLS SNI（Server Name Indication，服务器名称指示，通常包含目标主机名）」是同一术语的第三条释义（TERM_GLOSS 把它记在「TLS SNI」名下，不计入 regloss，但合并时应一并处理）。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，所以本车道一条都删不了、也合并不了；neg 已在冻结提示块上、jargon 剩源码基线含义的一处，本章对 cn-rewrite 只剩「我们 +1」一个 compare 改善杠杆。rank --top 80 --exclude-days 3（本轮改写后）：最差 H2 第 28 行（1.0）、次差 H2 第 63 行（0.8），第 20 行阈值 2.0；提交后 3 天 cooldown 到期、其他章节清出窗口后，本章仍会以 1.0 的地板分回到候选。\n建议人工或 rework 车道在非 cn-rewrite 提交里合并：provider 保留 L132 首次括注，L246 改为裸术语（「此处指 Cronet 网络栈实现提供方」的限定并入正文，或两处同文）；QUIC hint 保留 L369 并改用 L751 的完整释义「提示某个主机可尝试 QUIC」，L751 改裸术语；DoH 保留 L395 并改用 L897 的完整释义，L897 改裸术语；SNI 保留 L395（或改用 L899 的完整释义），L775 / L899 改裸术语。合并后最差 H2 的 rank 分归 0，本章退出候选。比照 finding-55c656d03293（ch25-power-size/02）与 finding-393f4560e3b1（ch02-rendering/08）的处理方式。",
+      "id": "finding-1587bedb4133",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank (run 20261228-190026-cn-rewrite-52708b8b4af8b4a5)",
+        "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261228-190026-cn-rewrite-52708b8b4af8b4a5.evidence.json"
+      ],
+      "status": "open",
+      "summary": "12.1 网络与 TLS 受保护括注构成 rank 结构下限（最差 H2「DNS、连接、传输与应用处理」1.0 = provider 一组同术语不同解释的括注；全文 regloss 4 = provider / QUIC hint / DoH / SNI 各 2 条），第 6 轮 aiw-chinese-rewrite 后该 H2 仍在 rank --top 80 第 28 行（第 20 行阈值 2.0），cooldown 到期后会以地板分重新被选中只换来「我们」+N；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-28T19:13:30.237118+08:00"
     }
   ],
   "schema_version": 1
