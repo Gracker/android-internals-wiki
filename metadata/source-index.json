@@ -8325,7 +8325,7 @@
       "summary": "# 反例与历史问题 ## 核心发现 官方Hero文档13在Pixel6、Android17、锁CPU/GPU、release/R8、全预编译的Pokedex比较中列Compose1.13 TTID147.65ms、Views152.87ms，TTFD202.79ms对180.32ms；滚动卡顿率该场景皆0.00%。同一次比较中指标方向不同。[single-source：Google] Balloon #520由OlehHaidaienk",
       "chapter": "ch05",
       "processed_at": "2026-12-29T06:20:26.807077+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
       "score": 19,
       "target_path": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
       "route_confidence": 21,
@@ -8336,7 +8336,31 @@
         "release",
         "google"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "status": "quarantined",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 21,
+      "quarantined_at": "2026-12-29T07:17:00+08:00",
+      "quarantined_run_id": "20261229-071527-cf75b39e",
+      "run_id": "20261229-071527-cf75b39e",
+      "quarantine_reason": "材料比较了 Pokedex 的 Compose 和 Views 版本，还记录了 Balloon #520 的滚动卡顿报告。两者都没有测量端侧推理，无法据此判断推理对帧时间的影响。",
+      "routing_finding": {
+        "id": "routing-8059ad45faf763ca",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "Compose 迁移材料误分到 5.5「Android 端侧 AI Runtime 与 NPU 性能边界」。",
+        "details": "Hero 测试把 CPU、GPU 锁频作为对照条件，比较的是两种 UI 实现的启动和滚动表现。Balloon #520 没有可确认根因的性能记录。5.5 讨论生成期间的掉帧，需要在同一页面对比开启和关闭推理的结果。重新分配前请核对测试对象。",
+        "chapter": "5.5",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/05-反证限制-dump-2.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261229-071527-cf75b39e",
+        "created_at": "2026-12-29T07:17:00+08:00"
+      }
     },
     {
       "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/00-local-context.md",
