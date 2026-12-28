@@ -2,9 +2,11 @@
 title: ContentProvider 与多进程启动治理
 chapter: '21.3'
 section: '21.3'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-12-27'
+last_body_apply_at: '2026-12-28'
+last_source_verified_at: '2026-12-28'
 last_idle_audit_at: '2026-12-27'
 last_verified_against: AOSP android-17.0.0_r1 (Provider binding, StrictMode, Zygote, WebView, Binder, process start records), Android Developers API and startup guides, Perfetto FrameTimeline, AndroidX Startup 1.2.0 sources
 confidence: medium-high
@@ -37,6 +39,14 @@ sources:
   path: AOSP android-17.0.0_r1 frameworks/base/core/java/android/os/ZygoteProcess.java
 - type: aosp
   path: AOSP android-17.0.0_r1 frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java
+- type: aosp
+  path: AOSP android-17.0.0_r1 frameworks/base/services/core/java/com/android/server/am/ProcessList.java
+- type: aosp
+  path: AOSP android-17.0.0_r1 frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
+- type: aosp
+  path: AOSP android-17.0.0_r1 frameworks/base/services/core/java/com/android/server/am/AppStartInfoTracker.java
+- type: aosp
+  path: AOSP android-17.0.0_r1 frameworks/base/core/java/android/app/ApplicationStartInfo.java
 - type: official
   path: https://developer.android.com/build/manage-manifests
 - type: official
@@ -620,6 +630,8 @@ WebView 在多进程模式下会把网页内容放进 renderer process（Chromiu
 
 `system_server` 通过 `ZygoteProcess.startViaZygote()` 整理启动参数。系统支持并启用了 USAP（Unspecialized App Process，尚未分配给具体应用的进程）池，且启动策略和命令都允许时，会先尝试通过 socket 把参数交给池里预先 fork 好的进程。条件不满足，或与进程池通信时发生 `IOException`，才走普通的 Zygote socket 请求路径。
 
+那启动记录里的 `ApplicationStartInfo.START_TIMESTAMP_FORK`（API 35 起）记的是什么？Android 17 的 `ProcessList.startProcess()` 在选择启动路径前就读了时钟，等启动调用返回，才尝试把这个读数写入记录。即使拿到了这个时间戳，也不能据此认定内核恰好在那一刻执行了 fork。[来源: START_TIMESTAMP_FORK](https://developer.android.com/reference/android/app/ApplicationStartInfo#START_TIMESTAMP_FORK) [来源: Android 17 ProcessList.startProcess()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java#2633)
+
 两条路径都要进入 `ActivityThread` 的应用绑定流程。以普通绑定为例：
 
 ```text
@@ -929,13 +941,27 @@ suspend fun transcode(
 
 TTID、TTFD 跟着这次启动的 Activity 看。比如首页在主进程，就看主进程的首帧和首帧前的同步等待；目标 Activity 在 `:web`，就到 `:web` 看。只为 Service 或 Provider 拉起进程、没有启动 Activity 时，改记 `binder_ready`、`provider_ready` 或首个业务结果时间，并写清每个时点代表的可用能力。
 
-解释“为什么创建进程”，系统有现成数据。Android 15（API 35）加入 `ApplicationStartInfo`，可以读取进程名、启动原因和启动时间戳；Android 16（API 36）又加入 `getStartComponent()`，用于区分 Activity、Service、Broadcast 和 ContentProvider。`getReason()` 给出 launcher、Job、Push 等更细的触发原因，组件类型则要看 `getStartComponent()`。
+<!-- material_id:2026-07-18-android17-boot-timing-startup-performance-monitoring -->
+`ActivityManager.addApplicationStartInfoCompletionListener()`（API 35 起）以首帧绘制为启动完成的条件，不等 `reportFullyDrawn()`。对于没有界面的远程进程，别用这个回调判断调用方何时拿到 Provider 或连上 Service。[来源: ActivityManager 启动完成回调](https://developer.android.com/reference/android/app/ActivityManager#addApplicationStartInfoCompletionListener(java.util.concurrent.Executor,%20java.util.function.Consumer%3Candroid.app.ApplicationStartInfo%3E))
+
+在 Trace 里看到 `ContentProvider.onCreate()`，怎么判断是访问 Provider 拉起了进程，还是启动 Activity 时顺带安装了它？Android 15（API 35）起，可以查 `ApplicationStartInfo` 里的进程名、启动原因和时间戳。`getReason()` 能告诉我们启动原因，比如桌面启动、Job、Push。返回 `START_REASON_CONTENT_PROVIDER` 时，说明是访问 Provider 触发了这次启动。不过，同一种原因可能涉及不同组件。要区分 Activity、Service、Broadcast 和 ContentProvider，Android 16（API 36）起可以直接查 `getStartComponent()`。[来源: getReason()](https://developer.android.com/reference/android/app/ApplicationStartInfo#getReason()) [来源: Android 17 的 Provider 启动记录](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#479)
 
 `ActivityManager.getHistoricalProcessStartReasons()` 从 API 35 起可用。系统用环形缓冲区保留近期记录，按时间倒序返回，里面可能有尚未完成的启动。旧记录也可能已经淘汰，或超出了这次查询的数量上限。别直接取第一条，先拿 PID、进程名和本地记录的启动代次交叉核对。
 
 在 Android 15、16 上排查 Service 冷启动，别直接拿 `binder_ready` 减 `START_TIMESTAMP_LAUNCH`。[`getStartupTimestamps()` 的文档](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps()) 提醒，Android 16 及以下由 Service 触发的启动，`START_TIMESTAMP_LAUNCH` 可能不准。我们可以在调用进程里给每次绑定编号，用同一个时钟记下发起绑定和收到可用结果的时间，再对照两个进程的 Trace 拆分等待。
 
-字段是否齐全要看 `getStartupState()`。在 `STARTUP_STATE_STARTED` 阶段，文档只保证能读到 `START_TIMESTAMP_LAUNCH`，启动出错时也不保证有更多时间戳。到了 `STARTUP_STATE_FIRST_FRAME_DRAWN`，才保证还有应用绑定、`Application.onCreate()` 和首帧的时间戳。`START_TIMESTAMP_FULLY_DRAWN` 取决于应用上报，用之前要先确认它存在。Android 10～14 没有这组启动记录，靠应用埋点和系统 Trace 关联请求。
+`getStartupTimestamps()` 返回的是单调时钟的读数，单位是纳秒。哪些时间戳能拿到，要看 `getStartupState()`。在 `STARTUP_STATE_STARTED` 阶段，文档只保证能读到 `START_TIMESTAMP_LAUNCH`，启动出错时也不保证有更多时间戳。到了 `STARTUP_STATE_FIRST_FRAME_DRAWN`，按文档还应能读到应用绑定、`Application.onCreate()` 和首帧的时间戳。`START_TIMESTAMP_FULLY_DRAWN` 取决于应用上报，用之前要先确认它存在。Android 10～14 没有这组启动记录，靠应用埋点和系统 Trace 关联请求。[来源: getStartupTimestamps()](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps())
+
+从应用绑定到 `Application.onCreate()` 这段时间里，Provider 占了多少？先看 Android 17 普通绑定时的两个计时点：
+
+- `START_TIMESTAMP_BIND_APPLICATION`：`system_server` 在调用 `thread.bindApplication()` 之前取值。这时应用主线程还没开始处理这条绑定消息。[来源: ActivityManagerService.attachApplicationLocked()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#5423)
+- `START_TIMESTAMP_APPLICATION_ONCREATE`：应用主线程在调用 `Instrumentation.callApplicationOnCreate()` 之前取值。此时本批 Provider 已经发布，`Application.onCreate()` 还没执行。[来源: ActivityThread.handleBindApplication()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8291)
+
+先检查两个键是否都在，缺一个就别算。比如 Android 17 上，`ActivityThread` 在 `Application.onCreate()` 返回后才通过 `finishAttachApplication()` 上报先前的读数。如果系统关闭了等待应用完成绑定的开关，`ActivityManagerService` 会直接忽略这次上报。[来源: finishAttachApplication()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#5739)
+
+两个值都在，也要确认它们来自同一次冷启动。Android 17 的 `AppStartInfoTracker` 补记这两个时间戳时，按包名和 UID 找到列表，只尝试写入最新一条记录，不按 PID 选记录。如果主进程和 `:worker` 同时启动，单看记录上的 PID 还不够。对不上各自的 Trace，就跳过这个样本。[来源: AppStartInfoTracker 查找列表](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#568) [来源: 选取记录](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#1213)
+
+两个时间戳的差值不能全算在 Provider 头上。除了安装和发布 Provider，这段时间还包括传递绑定消息、等待主线程处理消息、创建 `Application` 和执行 `Instrumentation.onCreate()`。如果差值变大，我们可以在 Perfetto 里找到目标进程的 `bindApplication` 区间，看看前面埋的 `startup/AppInitProvider` 切片有没有跟着变长。切片没变长，就继续查构造、其他 Provider 和主线程调度。[来源: ActivityThread 处理绑定消息](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#2754)
 
 每次远程进程启动我们建议至少记录：
 
