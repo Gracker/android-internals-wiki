@@ -32481,6 +32481,75 @@
       "summary": "Insets 统计跨进程混算，traversal 阶段与单窗口遍历、帧耗时与超期混淆",
       "type": "trace-attribution",
       "updated_at": "2026-12-28T14:22:01.861472+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/10-keystore-quota-login-stability.md",
+      "close_note": "§1.1、§6：修正 nspace 和计数、枚举路径，注明同步与读数边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-143526-idle-audit-bc9be271",
+      "created_at": "2026-12-28T14:56:06.843716+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-143526-idle-audit-bc9be271",
+      "details": "",
+      "id": "finding-0301ac941d9e",
+      "log_path": "logs/audit/2026-12-28-20261228-143526-idle-audit-bc9be271-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/hardware/interfaces/+/android-17.0.0_r1/keystore2/aidl/android/system/keystore2/KeyDescriptor.aidl",
+        "https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/service.rs",
+        "https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/utils.rs",
+        "https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/database.rs"
+      ],
+      "status": "fixed",
+      "summary": "计数字段和 size() 路径与 Android 17 实现不符",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-28T14:56:06.917986+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/10-keystore-quota-login-stability.md",
+      "close_note": "§1.2、§4、§9.1：区分生成失败清理与使用已有密钥，分版本轮换、回查公钥和绑定。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-143526-idle-audit-bc9be271",
+      "created_at": "2026-12-28T14:56:06.993375+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-143526-idle-audit-bc9be271",
+      "details": "",
+      "id": "finding-f2519a5f86e9",
+      "log_path": "logs/audit/2026-12-28-20261228-143526-idle-audit-bc9be271-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/AndroidKeyStoreKeyPairGeneratorSpi.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/AndroidKeyStoreKeyGeneratorSpi.java",
+        "https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/service.rs",
+        "https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/database.rs"
+      ],
+      "status": "fixed",
+      "summary": "同名密钥对生成失败后旧条目可能被提供程序清理",
+      "type": "recovery-boundary",
+      "updated_at": "2026-12-28T14:56:07.065463+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/10-keystore-quota-login-stability.md",
+      "close_note": "§3、§5、§8：区分同名异常、查询失败、条目缺失和认证，复核后再恢复。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-143526-idle-audit-bc9be271",
+      "created_at": "2026-12-28T14:56:07.136288+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-143526-idle-audit-bc9be271",
+      "details": "",
+      "id": "finding-f1730694a22b",
+      "log_path": "logs/audit/2026-12-28-20261228-143526-idle-audit-bc9be271-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java",
+        "https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/security/KeyStore.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/KeyStoreCryptoOperationUtils.java",
+        "https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder"
+      ],
+      "status": "fixed",
+      "summary": "条目查询失败、异常转换和初始化阶段可能误导恢复判断",
+      "type": "diagnostic-boundary",
+      "updated_at": "2026-12-28T14:56:07.208835+08:00"
     }
   ],
   "schema_version": 1
