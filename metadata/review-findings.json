@@ -31310,6 +31310,9 @@
     },
     {
       "chapter": "src/part5-app/ch25-power-size/10-apk-r8-resource-optimization.md",
+      "close_note": "25.10 L166–172 区分独立 APK 与随模块安装的配置 APK；L174、282–284 分开检查单 DEX 引用上限与全部 DEX 的字节数；L340、361–363 合并 JNI 释义，明确缩小 keep 范围后用发布包触发回调。Android Developers App Bundle format L39、47–49，Multidex L36–40、66、168，JNI keep rules L22–27、55–62、80–95；android-17.0.0_r1 ART dex_file_loader.cc L169–171、399–425，jni_internal.cc L485–504、1055–1072。style_lint check 重复括注 3→0，章节转 ready-for-review。详见 logs/rework/2026-12-28-20261228-093526-rework-0604e499-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261228-093526-rework-0604e499",
       "created_at": "2026-12-27T11:46:39.394912+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261227-112228-cn-rewrite-0604e4991ed9367b",
@@ -31320,10 +31323,10 @@
       "source_paths": [
         "src/part5-app/ch25-power-size/10-apk-r8-resource-optimization.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "受保护括注下限：APK / JNI / multidex 三对同术语不同解释的括注使本章 rank 分数停在 1.1，cn-rewrite 无法再改善",
       "type": "style-gloss",
-      "updated_at": "2026-12-27T11:46:39.394912+08:00"
+      "updated_at": "2026-12-28T09:43:12.283534+08:00"
     },
     {
       "chapter": "src/part5-app/ch21-startup/02-startup-task-lazy-concurrency.md",
