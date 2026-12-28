@@ -8187,17 +8187,41 @@
       "summary": "# 第三波：固定版本复核 ## 新证据 v0.36.0 tag 指向 770a0d5eab903ce8c34f7fd24334cb190dabae94。该提交直接读取 envs.py 仍默认 0。[30,36] 本地提取发行源码中的 _use_rust_frontend 函数实际执行，未设置环境变量时返回 False；auto 返回 None；1 返回 True；0 返回 False。[04-静态核验结果] 固定 tag 中 Qwen4",
       "chapter": "ch16",
       "processed_at": "2026-12-28T06:20:26.698608+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
       "score": 17,
       "target_path": "src/part1-fundamentals/ch01-architecture/19-display-windowmanager-architecture.md",
-      "route_confidence": 16,
+      "route_confidence": 0,
       "route_terms": [
         "tag",
         "use",
         "frontend",
         "auto"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "status": "quarantined",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 16,
+      "quarantined_at": "2026-12-28T13:17:42+08:00",
+      "quarantined_run_id": "20261228-131527-d7e8df45",
+      "run_id": "20261228-131527-d7e8df45",
+      "quarantine_reason": "材料核对的是 vLLM v0.36.0 的 Rust 前端和工具会话，不能用来判断 Android 17 的窗口管理或图层合成行为。",
+      "routing_finding": {
+        "id": "finding-b743a6582e87",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "vLLM《第三波：固定版本复核》误分到 1.19「Android 显示架构与 WindowManager」",
+        "details": "材料第 4–12 行的 _use_rust_frontend 和 auto 涉及 vLLM 的前端选择，后文讨论 Qwen4 工具列表与流式消息。章节 1.3 节的 FrontEnd 指 SurfaceFlinger 处理图层事务、生成快照的组件。两处的 tag 分属 vLLM 和 AOSP，同名词不能证明两者有关。",
+        "chapter": "src/part1-fundamentals/ch01-architecture/19-display-windowmanager-architecture.md",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-27-vLLM工具会话兼容-研究材料/03-固定版本反证-dump-3.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261228-131527-d7e8df45",
+        "created_at": "2026-12-28T13:17:42+08:00"
+      }
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
