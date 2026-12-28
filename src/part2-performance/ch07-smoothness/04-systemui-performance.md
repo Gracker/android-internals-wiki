@@ -2,7 +2,7 @@
 title: SystemUI 性能分析
 chapter: '7.4'
 section: '7.4'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - systemui
@@ -24,7 +24,7 @@ last_idle_audit_at: '2026-12-12T14:39:24+08:00'
 last_source_verified_at: '2026-12-12'
 verification_scope_note: '2026-12-12 定点复核 android-17.0.0_r1 的 Scene 分支、混合视图树、通知绑定与测量、后台/返回手势线程、图标 Flow、系统装饰策略及起始窗口执行器；核对 Scene 延迟监控和 SplashScreen 官方版本边界。补全旧强制桌面分支的 FLAG_REAR 限制；未对所有来源逐行重验，也未在设备上复现实验。'
 last_verified_against: 'AOSP android-17.0.0_r1 SystemUI/WM Shell/Launcher3 anchors: systemui.aconfig; super_notification_shade.xml / scene_window_root.xml; ShadeViewProviderModule / ShadeWindowLayoutParams / NotificationShadeWindowView; SceneContainerFlag / SceneContainerFrameworkModule / SceneWindowRootViewBinder; NotificationStackScrollLayout / NotificationRowContentBinderImpl / BigPictureIconManager / notification icon binder; StatusBarWindowControllerImpl / NavigationBar / NavigationBarView / DisplayBackGestureHandler / EdgeBackGestureHandler / SysUIConcurrencyModule / DisplayContent; Transitions / StartingWindowController / RecentsView; Android notification, SplashScreen and aconfig official docs checked 2026-08-19. Additional diagram/source audit rechecked 2026-10-23: RemoteViews/AsyncTask/SceneTransitionLatencyMonitor and SQL wall-clock boundaries.'
-last_rework_at: '2026-08-19T13:51:21+08:00'
+last_rework_at: '2026-12-28T17:40:18+08:00'
 sources:
 - type: aosp
   path: frameworks/base/packages/SystemUI/aconfig/systemui.aconfig
@@ -166,7 +166,7 @@ adb shell dumpsys window windows | grep -E 'NotificationShade|StatusBar|Navigati
 
 ### Scene shade 是 Compose 与 View 的混合树
 
-Scene flag 开启时，`ShadeViewProviderModule` 改为 inflate（从布局资源创建 View） `scene_window_root.xml`。该 XML 以 `SceneWindowRootView` 为根，内部仍通过 include 包含完整的 `super_notification_shade.xml`。接下来 `SceneWindowRootViewBinder` 做的三件事，都和性能分析直接相关：
+Scene flag 开启时，`ShadeViewProviderModule` 改为 inflate `scene_window_root.xml`。该 XML 以 `SceneWindowRootView` 为根，仍通过 include 引入完整的 `super_notification_shade.xml`。随后，`SceneWindowRootViewBinder` 会：
 
 1. 创建承载 `SceneContainer` 的 `ComposeView`。
 2. 将 `legacy_window_root`（传统窗口根节点）设为不可见。
@@ -211,7 +211,7 @@ Compose 路径的 PSS（按比例分摊的进程内存）增幅同样因配置�
 
 面板本身的容器和场景切换看完，这一节我们看通知列表。分析它的性能，至少要把四段工作分开：集合变化、通知行内容绑定、列表状态计算、窗口绘制。主要调用关系如下：
 
-1. `NotifInflaterImpl.inflateViews()` 或 `rebindViews()` 把 entry（一条通知记录）交给 `NotificationRowBinderImpl`。
+1. `NotifInflaterImpl.inflateViews()` 或 `rebindViews()` 把 entry（SystemUI 中的一条通知记录）交给 `NotificationRowBinderImpl`。
 2. `NotificationRowBinderImpl` 创建或复用 `ExpandableNotificationRow`（可展开的通知行 View），更新图标，并通过 `RowContentBindStage` 请求需要的 contracted、expanded、public、single-line（折叠、展开、隐私、单行）等内容形态。
 3. `NotificationRowContentBinderImpl` 创建 `AsyncInflationTask`；正常异步路径先在 `@NotifInflation Executor` 上恢复 Builder、生成模板与部分 View，加载所需图片并等待预加载任务。该阶段的结果经 `onPostExecute()` 回到 SystemUI 主线程，再发起 RemoteViews apply。
 4. 新建 RemoteViews 内容走 `applyAsync()`，复用现有内容走 `reapplyAsync()`，两者都显式使用同一个 `inflationExecutor`。RemoteViews 的 worker 阶段负责 inflate 与 `initActionAsync` 等准备；剩余 Action 应用及 `onViewApplied/onError` 在其 Context 的主 looper 回调。所以统计 apply 耗时，worker 只承担前半段准备，后半段要记在主 looper 上。
@@ -254,7 +254,7 @@ Compose 路径的 PSS（按比例分摊的进程内存）增幅同样因配置�
 
 图：NSSL 通常显式测量所有直接 child，包括 GONE；但抑制标志为真会提前返回。图不把一次 measureChild 调用等同于整棵子树必然重新完整计算。
 
-- entry（SystemUI 中的一条通知记录）与 row 总数；
+- entry 和 row 的数量要分开统计，因为有 entry 的通知未必有对应的 row；
 - 分组展开/折叠和 heads-up（悬浮通知）状态；
 - public、contracted、expanded、single-line 等内容变体是否已绑定；
 - OEM 增加的包装层和装饰 View；
@@ -308,7 +308,7 @@ App 侧的改进通常更直接：合并高频进度更新，保持通知 ID 与
 <!-- gracker-diagram: ch07-04-icon-store-by-display -->
 ![通知图标 View 的 per-display 选择](../../assets/diagrams/ch07/ch07-04-icon-store-by-display.png)
 
-图：同一条通知数据可以对应不同的 View 实例：默认屏复用 pipeline 中的图标，辅助屏按 display context 创建并缓存 View。绑定入口的 trace 只到绑定为止，每次通知更新的完整帧要另行跟踪。
+图：同一条通知数据可以对应不同的 View 实例：默认屏复用通知处理流程中的图标，辅助屏按 display context 创建并缓存 View。绑定入口的 trace 只到绑定为止，每次通知更新的完整帧要另行跟踪。
 
 右侧网络、电池、时钟和其他系统状态图标，仍由状态图标处理流程与 `StatusBarIconControllerImpl` 等组件管理；另有 `status_bar_system_status_icons_in_compose` 开关，目标产品可能把部分区域迁到 Compose。排查大量通知同时到达的场景时，应把两类输入分开：
 
