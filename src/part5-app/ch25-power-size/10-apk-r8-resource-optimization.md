@@ -2,7 +2,7 @@
 title: 应用体积分析与优化：DEX、Native SO 与资源
 chapter: '25.10'
 section: '25.10'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 tags:
   - dex
@@ -143,7 +143,7 @@ last_body_apply_at: '2026-09-04T07:15:57+08:00'
 last_draft_polish_at: 2026-08-15 17:19:02+08:00
 last_deep_review_at: 2026-07-31
 last_review_finalize_at: '2026-09-04T08:10:59+08:00'
-last_rework_at: 2026-08-15 17:19:02+08:00
+last_rework_at: '2026-12-28T09:40:00+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part2-performance/ch12-apk-network/01-apk-size.md
@@ -163,13 +163,15 @@ consolidated_from:
 
 ## 先统一制品与体积口径
 
-做体积治理，我们先把四件事固定下来：用户拿到的是哪组 APK（如基础 APK 和 configuration APK，即配置 APK）、下载了多少字节、安装后占了多少空间、运行时映射了哪些页。这四个结果可能朝不同方向变化，所以先记录，再谈删哪个目录。
+比较两版应用时，我们先固定设备配置，列出每一版交付的 APK。比如，Google Play 把原生库按 CPU 架构拆到配置 APK（configuration APK）里时，只看基础 APK 就会漏算这部分下载量。再分别记录下载了多少字节、安装后占了多少空间、运行时映射了哪些页。这几项可能朝不同方向变化，先看哪一项变了，再谈删哪个目录。
 
 ### APK（包括 universal APK）的 ZIP 结构与平台约束
 
-APK（包括按 ABI 单独构建的 per-ABI APK）用 ZIP 组织文件；在这套 ZIP 之上，Android 还有自己的一套安装和加载语义，看目录结构时我们要把它们一起考虑：
+在单 APK 渠道，Gradle 可以把多个 ABI 的原生库打进一个 universal APK，也可以按 ABI 分别构建 per-ABI APK。两者都能在兼容设备上单独安装。配置 APK 则随基础 APK 或功能 APK 一起安装。
 
-- `classes*.dex` 保存字节码。单个 DEX 的 `method_ids`（方法引用 ID 表）上限是 65,536 个条目，约束的是单个 DEX 的引用表，整个应用的方法总数可以随 multidex（在一个 APK 中放置多个 DEX）突破它；
+这些 APK 都用 ZIP 组织文件。看目录时，我们还要考虑 Android 在安装和加载时怎么处理各类条目：
+
+- `classes*.dex` 保存字节码。单个 DEX 的 `method_ids`（方法引用 ID 表）最多有 65,536 个条目。使用 multidex（在一个 APK 中放置多个 DEX）后，整个应用的方法引用总数可以超过这个上限；
 - `resources.arsc` 与 `res/` 组成编译资源，`assets/` 保存按原始文件接口读取的内容。asset 是否仍被使用，静态缩减器仅凭业务代码难以判断，要靠运行时引用验证；
 - `lib/<abi>/` 保存各 ABI（应用二进制接口）的 ELF 库。条目是否压缩会同时影响下载字节、安装期提取和直接映射条件；
 V1/JAR 签名会在 `META-INF/` 生成清单与签名文件，V2/V3 签名位于 APK Signing Block（APK 签名块），V4 还使用独立的 `.idsig` 文件。所以要判断制品采用了哪几种签名，`META-INF/` 之外还要看 APK Signing Block 和 `.idsig` 文件。
@@ -277,7 +279,9 @@ APK Analyzer 同时显示 Defined Methods（定义的方法）与 Referenced Met
 - Referenced Methods 统计该 DEX 的方法 ID 表，决定是否触发方法引用上限；
 - 一个定义在其他 DEX 或平台中的方法，仍可能占当前 DEX 的引用条目。
 
-这个上限就是 multidex（将代码分布到多个 DEX）需求的由来；旧版 Dalvik 的次级 DEX 安装与加载兼容只是它的一条历史路径。它管的是正确性，体积要看另一组数字：两个版本的引用数相同，方法体、字符串和调试信息的差异仍可让字节数相差很大。
+启用 multidex 后，构建工具把代码分到多个 DEX，每个 DEX 仍要满足引用上限。旧版 Dalvik 还要处理次级 DEX 的安装和加载问题。
+
+哪个 DEX 快到上限了？我们在 APK Analyzer 里逐个查看 Referenced Methods。要比较两版的体积，就分别统计每一版所有 DEX 解压后有多大、在 APK 里占多少字节。即使两版的引用数相同，方法体、字符串和调试信息占用的空间也可能相差很大。
 
 ### 从源码到发布 DEX 的构建路径
 
@@ -333,7 +337,7 @@ android {
 
 一条裸 `-keep` 会同时阻止 shrinking、obfuscation 和 optimization，`allowshrinking`、`allowobfuscation`、`allowoptimization` 则用于放开对应能力。设计规则时，我们先回答四个问题：
 
-1. 哪个类或成员通过反射、JNI（Java Native Interface，Java 与原生代码的调用接口）、序列化、WebView bridge（JavaScript 与应用代码之间的桥接对象）或框架回调访问？
+1. 反射、JNI（Java Native Interface，Java/Kotlin 与原生代码相互调用的接口）、序列化、WebView bridge（JavaScript 与应用代码之间的桥接对象）或框架回调会访问哪些类或成员？
 2. 运行时依赖的是存在性、名称、签名、注解，还是可见性？
 3. 类自身是否已有静态引用，只需保护动态访问的成员？
 4. 这项约束应放在应用规则中，还是由库的消费端规则随 AAR 提供？
@@ -354,7 +358,9 @@ android {
 -keep class com.example.** { *; }
 ```
 
-这条规则会让匹配到的代码原样进入发布包，R8 的裁剪、改名和优化对它们全部失效。要缩小它的范围，我们先补齐反射、序列化、JNI（Java Native Interface，Java/Kotlin 与 Native 代码的调用边界）、动态加载与关键业务测试；“删掉规则后能启动”只是第一关，离充分验证还有距离。
+这条规则禁止 R8 裁剪、改名或优化匹配的类和成员。要缩小规则范围，我们先补齐反射、序列化、JNI、动态加载和关键业务路径的测试。
+
+比如，原生代码通过 JNI 按名称和签名查找 Java/Kotlin 的回调方法时，R8 看不到这处引用。改完规则，要用发布包触发回调，确认原生代码还能找到并调用这个方法。只测启动，可能连这段代码都没跑到。
 
 #### `@Keep` 的适用范围
 
