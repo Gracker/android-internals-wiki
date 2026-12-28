@@ -32004,6 +32004,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch02-rendering/15-edge-to-edge-inset-rendering-performance.md",
+      "close_note": "2.15 §3.1/4.1 区分窗口及宿主矩形和动画 Insets 上下限；§3.2/6/9 区分窗口调尺寸、软键盘避让和浮动 IME 可见性；§2.2/8.4 用同一帧的逐图层记录确认 CLIENT。保留 WindowMetrics 释义。android-17.0.0_r1：InsetsController.java:1055-1063，InsetsSource.java:382-398,427-455，WindowInsetsAnimation.java:184-242,338-407，ViewRootImpl.java:2527-2572，FrameTimeline.cpp:1919-1931，Composition.aidl:19-41；Android Developers WindowInsets.Type.ime() 浮动键盘说明 L165-177。重复括注 3→0，§4 计数词 1→0，章节 ready-for-review。详见 logs/rework/2026-12-28-20261228-133526-rework-c6ef9b11-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261228-133526-rework-c6ef9b11",
       "created_at": "2026-12-28T03:38:13.034769+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261228-033026-cn-rewrite-c6ef9b11e1474ee6",
@@ -32012,10 +32015,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261228-033026-cn-rewrite-c6ef9b11e1474ee6.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "受保护括注锁死 rank 下限：最差 H2「4. Insets Animation 的两条分发路径」jargon 1.04 全部来自 L264 bounds（动画边界）括注内的「边界」；bounds / resize / per-layer composition type 三组双释义计 regloss 3，compare 删除括注检查在术语仍在时逐字锁定，车道内无法再降",
       "type": "style-gloss",
-      "updated_at": "2026-12-28T03:38:13.034769+08:00"
+      "updated_at": "2026-12-28T13:46:18.867353+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
