@@ -32873,6 +32873,111 @@
       "summary": "18.1 受保护括注构成 rank 结构下限：最差 H2「版本演进与行为迁移」1.17 = Activity 句内双释义（L366）+ stretch overscroll 括注内的「边界」（L370）；「Android 17 行为、开关与适配验证」1.0 = ELF 双释义（L648 / L975）；「从现象到源码层级和责任模块」0.58 = kernel panic 括注内的「无法」（L244）。第 4 轮改写（818a1e416，12-25）cooldown 到期即再被选中（rank --top 80 第 22 行），cn-rewrite 车道内唯一 compare 杠杆是「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
       "type": "style-gloss",
       "updated_at": "2026-12-28T21:10:08.994587+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
+      "close_note": "按 API 24、31–33、34+ 和 37 分开说明，区分 PendingIntent、listener、权限恢复与组件取消。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-220526-2aea3081",
+      "created_at": "2026-12-28T22:12:07.326081+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-220526-2aea3081",
+      "details": "对 target 31+ 的应用，旧版权限与 Android 14 起离开生命周期即移除的行为必须分开。图注和清单也需限定。",
+      "id": "finding-7749e502c24c",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-220526-20261228-220526-2aea3081-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/AlarmManager",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/AlarmManager.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/apex/jobscheduler/service/java/com/android/server/alarm/AlarmManagerService.java"
+      ],
+      "status": "fixed",
+      "summary": "listener 型 setExact 的免权限结论遗漏 Android 12–13 限制",
+      "type": "api-version",
+      "updated_at": "2026-12-28T22:25:26.438006+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
+      "close_note": "补齐 ACCESS_NETWORK_STATE 与实际抛错条件；区分入队拒绝、异步执行、停止和排空，并纠正 ClipData 使用建议。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261228-220526-2aea3081",
+      "created_at": "2026-12-28T22:12:07.400447+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-220526-2aea3081",
+      "details": "案例六只列重启和服务绑定权限，照做可能在 enqueue 时抛 SecurityException；还需交代阻塞回调的 ANR 风险和条目确认时机。",
+      "id": "finding-cde416b3b0c0",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-220526-20261228-220526-2aea3081-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/apex/jobscheduler/service/java/com/android/server/job/JobSchedulerService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobParameters.java",
+        "https://developer.android.com/about/versions/14/behavior-changes-14"
+      ],
+      "status": "fixed",
+      "summary": "带网络约束的持久化 Job 缺少 target 34+ 的网络权限说明",
+      "type": "missing-permission",
+      "updated_at": "2026-12-28T22:25:26.520865+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
+      "created_at": "2026-12-28T22:12:07.473085+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-220526-2aea3081",
+      "details": "并非每次启动都需后台豁免。Android 15 起 shortService 还会收到双参数回调；诊断需区分实际拒绝和调试日志。",
+      "id": "finding-cb846f6f823f",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-220526-20261228-220526-2aea3081-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/Service.java",
+        "https://developer.android.com/about/versions/17/changes/bg-audio",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/audio/AudioService.java"
+      ],
+      "status": "open",
+      "summary": "前台服务启动与超时回调缺少版本限定，音频排查命令缺 shell",
+      "type": "api-version",
+      "updated_at": "2026-12-28T22:12:07.473085+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
+      "created_at": "2026-12-28T22:12:07.545211+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-220526-2aea3081",
+      "details": "Doze 指南有 v1 弃用提示，Firebase v2 仍标预览。加急工作的旧平台兼容、停止原因版本和历史截断也影响排查。",
+      "id": "finding-5c1fd063c9ef",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-220526-20261228-220526-2aea3081-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/training/monitoring-device-state/doze-standby",
+        "https://firebase.google.com/docs/cloud-messaging/send/v2-api",
+        "https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work",
+        "https://developer.android.com/reference/androidx/work/WorkInfo",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java"
+      ],
+      "status": "open",
+      "summary": "恢复同步遗漏 FCM 消息模型迁移与 WorkManager 的旧平台边界",
+      "type": "lifecycle",
+      "updated_at": "2026-12-28T22:12:07.545211+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
+      "created_at": "2026-12-28T22:12:07.621857+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261228-220526-2aea3081",
+      "details": "SystemClock.sleep 不负责唤醒深睡设备；后台节流不等于请求失效，UID 字节和单路电源轨也不能直接给出整机能量。",
+      "id": "finding-f6781e6a3500",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-220526-20261228-220526-2aea3081-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/SystemClock.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/location/provider/LocationProviderManager.java",
+        "https://developer.android.com/studio/profile/power-profiler",
+        "https://developer.android.com/reference/android/net/TrafficStats"
+      ],
+      "status": "open",
+      "summary": "轮询、定位与网络案例混淆工作请求、设备唤醒和能量测量",
+      "type": "power-attribution",
+      "updated_at": "2026-12-28T22:12:07.621857+08:00"
     }
   ],
   "schema_version": 1
