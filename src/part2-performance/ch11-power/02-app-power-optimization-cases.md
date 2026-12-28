@@ -1,13 +1,14 @@
 ---
 title: App 耗电优化与案例
 chapter: '11.2'
-status: finalized
+status: ready-for-review
 section: '11.2'
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
 last_verified: '2026-10-24'
 last_verified_against: AOSP android-17.0.0_r1, android17-6.18-2026-06_r6, Android Developers Android 16 JobScheduler quota / Android 17 background audio / exact alarm / foreground service / WorkManager docs
 confidence: medium-high
 last_idle_audit_at: '2026-08-30T22:50:37+08:00'
+last_rework_at: '2026-12-28T21:39:21+08:00'
 sources:
 - type: official
   path: https://developer.android.com/topic/performance/power/power-details
@@ -251,7 +252,7 @@ allow-while-idle 会按应用限频，实际交付还受设备状态和平台配
 FGS 用持续通知表达用户知情的长任务，并提高进程重要性；Doze、Job quota（任务配额）、网络限制和硬件资源管理一样都管得到它。Android 14（target 34+）要求服务类型、类型权限和运行时前置条件同时成立：
 
 - 未声明 `android:foregroundServiceType` 可能触发 `MissingForegroundServiceTypeException`。
-- 缺少 `FOREGROUND_SERVICE_*` 权限，或 location、camera、microphone 等 while-in-use（仅使用期间允许）条件不满足，可能触发 `SecurityException`。
+- 缺少对应的 `FOREGROUND_SERVICE_*` 权限，或启动 location、camera、microphone 等类型的 FGS 时不满足 while-in-use（WIU，仅使用期间允许）权限要求，都可能触发 `SecurityException`。
 - App 已在后台且不满足 FGS 启动豁免时，可能触发 `ForegroundServiceStartNotAllowedException`。
 
 判读日志时，我们先把声明、权限、启动资格分开：三个异常各自指向不同的修复位置。
@@ -282,7 +283,7 @@ FGS 用持续通知表达用户知情的长任务，并提高进程重要性；D
 Android 17（API 37）把后台播放、音频焦点请求和音量修改纳入音频 hardening（限制强化）：
 
 - 所有运行在 Android 17 上的 App，无论 targetSdk，都要有可见 Activity，或正在运行一个类型不是 `shortService` 的 FGS，才能进行这些后台音频交互。
-- target 37 的 App 在后台还要求该 FGS 具有 while-in-use（WIU，仅使用期间允许）能力。通常由用户操作或 App 可见状态下启动的 FGS 获得。
+- target 37 的 App 在后台进行这些操作时，FGS 还要具备 while-in-use 能力。排查时，我们要看 FGS 是怎么启动的：在 App 可见时启动，或由用户操作触发，通常就能获得这项能力。
 - App 具有精确闹钟权限并操作 `USAGE_ALARM` 音频流时，WIU 要求可豁免；前一条“可见 Activity 或非 shortService FGS”仍然存在。
 
 <!-- gracker-diagram: ch11-02-14-audio-two-gates -->
