@@ -766,15 +766,16 @@
       "title": "[ClawFeed] An Empirical Study: AI Agent Rules Need Context and Layered Enforcement"
     },
     {
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-non-aiw",
       "chapter": "ch16",
       "path": "[掘金Android]",
       "processed_at": "2026-07-21T06:20:59.356819+08:00",
-      "route_status": "unrouted-existing-chapter-needed",
-      "routed_at": "2026-07-25T13:53:24.486291+08:00",
+      "route_status": "quarantined-non-aiw-or-aggregate",
+      "routed_at": "2026-12-29T06:20:27.280204+08:00",
       "score": 19,
       "summary": "这篇文章整理了 Android CLI 预览版能覆盖的项目创建、模拟器控制、官方规范接入等能力，并把它放进 Claude Code、Codex、Gemini CLI 这类 Agent 工作流里理解。适合跟踪 Android 官方工具链对 AI 编程的支持，不过落地前要以官方文档和当前 CLI 版本为准。",
-      "title": "[掘金Android]"
+      "title": "[掘金Android]",
+      "previous_route_status": "unrouted-existing-chapter-needed"
     },
     {
       "action": "indexed-only-chapter-freeze",
@@ -8222,6 +8223,340 @@
         "created_run_id": "20261228-131527-d7e8df45",
         "created_at": "2026-12-28T13:17:42+08:00"
       }
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/2026-12-29-tech-7680996030843125796/日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源.md",
+      "title": "[技术文章] 日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源",
+      "summary": "2026-09-03 3,898 阅读29分钟 Android 编译优化 > 本文首发自公众号：腾讯音乐技术团队 > 5 年研发和内部使用，累积 80 万次生产工程编译验证，让大型 Android 工程日常编译不再痛苦。 在大型 Android 工程的日常开发中，“等待编译” 往往是吞噬开发体验与效率的最大杀手。多年迭代使得工程日益臃肿，构建速度逐渐劣化 —— 有时仅改动...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 15,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/source/juejin-android/2026-12-29-76809960-日常修改，3秒生效：腾讯音乐 Andro.md",
+      "title": "[技术文章] 日常修改，3秒生效：腾讯音乐 Android 秒编方案 Jugg 开源腾讯音乐正式开源 Android 秒级增量构建插件",
+      "summary": "> 发布时间: 2026-09-03T12:51:33.000Z > 原文链接: https://juejin.cn/post/7680996030843125796 2026-09-03 3,898 阅读29分钟 Android 编译优化 > 本文首发自公众号：腾讯音乐技术团队 > 5 年研发和内部使用，累积 80 万次生产工程编译验证，让大型 Android 工程日常...",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-深度调研.md",
+      "title": "[DeepResearch] AI 把 XML 迁成 Compose，截图通过后还缺什么性能证据？",
+      "summary": "--- date: 2026-12-28 intensity: deep waves: 3 --- ## 执行摘要 - 主稿：[[Content/Drafts/2026-12-28-公众号草稿-AI迁移Compose后仍需测帧耗时]]；详报：[[DeepResearch/2026-12-28-Compose迁移与性能回归-深度调研]]；笔记：[[调研/2026-12-28-调研-Compose截图验证与帧指标源码]]。 - 截图与已有测",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part1-fundamentals/ch02-rendering/04-main-render-thread-hardware-layer.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "xml",
+        "date",
+        "deep",
+        "ch02"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/02-指标语义-dump-1.md",
+      "title": "[DeepResearch] 帧指标与源码",
+      "summary": "# 帧指标与源码 ## 核心发现 FrameTimingMetric在Metric.kt:226–249调用FrameTimingQuery，再输出两个子指标与帧数。FrameTimingQuery.kt:100–110定义CPU跨度为rtSlice.endTs-uiSlice.ts，超时为max(actualSlice.endTs,rtSlice.endTs)-expectedSlice.endTs。[源码] 这都是时间戳差值；CPU",
+      "chapter": "ch05",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/03-执行成本-dump-1.md",
+      "title": "[DeepResearch] 相同位置与不同更新成本",
+      "summary": "# 相同位置与不同更新成本 ## 核心发现 Compose三个阶段分别构建UI树、测量与放置、绘制。状态在哪个阶段读会改变哪段工作失效。[single-source：Google文档] Offset.kt:110为lambda重载，258–268在放置代码块中调用offset()；相对普通Dp值重载，读取状态可延迟到放置阶段。[源码] RecyclerView迁移文档25明确key保留身份、contentType帮助相同类型复用。Com",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/03-contradictions.md",
+      "title": "[DeepResearch] 分歧与纠正",
+      "summary": "# 分歧与纠正 ## CPU指标命名与调度时间 04文档用actively描述CPU帧耗时；15源码100–110是RenderThread结束减UI开始。采用源码公式，说明是跨度，不能相加当线程Running时间；RenderThread也不是Compose独有线程。 ## 超时与重组因果 04文档将高分位frameOverrun正值直接连到重组阻塞；15代码只做actual/expected差值。只确认错过截止点，根因另看trace",
+      "chapter": "ch05",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/appendix/analysis-checklist.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "cpu",
+        "帧耗时",
+        "renderthread",
+        "actual",
+        "expected"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/04-公平比较-dump-2.md",
+      "title": "[DeepResearch] 编译状态、首次进入与测量干扰",
+      "summary": "# 编译状态、首次进入与测量干扰 ## 核心发现 官方建议release/R8、真机、应用自定义Baseline Profile。08区分None、Partial、Full；16源码Partial:293–309明确warmupIterations为复数，官方08示例写warmupIteration为单数，属于文档与当前主分支不一致，正文不复制该示例。 11实战课用Full减少运行性能变化中的JIT波动，明确不将它作为启动优化的代表。0",
+      "chapter": "ch05",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/appendix/android-performance-learning-path.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "编译状态",
+        "baseline",
+        "profile",
+        "full"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/05-反证限制-dump-2.md",
+      "title": "[DeepResearch] 反例与历史问题",
+      "summary": "# 反例与历史问题 ## 核心发现 官方Hero文档13在Pixel6、Android17、锁CPU/GPU、release/R8、全预编译的Pokedex比较中列Compose1.13 TTID147.65ms、Views152.87ms，TTFD202.79ms对180.32ms；滚动卡顿率该场景皆0.00%。同一次比较中指标方向不同。[single-source：Google] Balloon #520由OlehHaidaienk",
+      "chapter": "ch05",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "route_confidence": 21,
+      "route_terms": [
+        "android17",
+        "cpu",
+        "gpu",
+        "release",
+        "google"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/00-local-context.md",
+      "title": "[DeepResearch] 本地扫描",
+      "summary": "# 本地扫描 已读根目录与 vault 的 AGENTS.md；已读 12 月 27 日 X Brief、种子与 12 月 28 日 Compose 观察笔记、AI 前沿日刊。相关高匹配文件为 Brief、种子、Compose 观察，共 3 份。已有结论仅为“截图不能覆盖性能”，尚缺指标语义、源码和可观察解释。 最新晨间演化日志与 LastKV 草稿均可列出文件，但 read_file 返回空文本、Python 读取返回 Errno 1",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/24-动画测试时钟.md",
+      "title": "[DeepResearch] 24-动画测试时钟",
+      "summary": "--- 来源: https://developer.android.com/develop/ui/compose/animation/testing 最终地址: https://developer.android.com/develop/ui/compose/animation/testing 标题: 动画测试时钟 抓取时间: 2026-12-28T21:07:53.635624+08:00 资料通道: 官方文档 定位: 正文标题或源码",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "route_confidence": 21,
+      "route_terms": [
+        "developer.android.com",
+        "develop",
+        "testing",
+        "官方文档",
+        "ch16"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/27-第三方组件讨论.md",
+      "title": "[DeepResearch] 27-第三方组件讨论",
+      "summary": "--- 来源: https://api.github.com/repos/skydoves/Balloon/issues/520/comments 最终地址: https://api.github.com/repos/skydoves/Balloon/issues/520/comments 标题: 第三方组件讨论 抓取时间: 2026-12-28T21:07:52.632502+08:00 资料通道: 社区 定位: 正文标题或源码行号；",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/23-第三方组件卡顿报告.md",
+      "title": "[DeepResearch] 23-第三方组件卡顿报告",
+      "summary": "--- 来源: https://api.github.com/repos/skydoves/Balloon/issues/520 最终地址: https://api.github.com/repos/skydoves/Balloon/issues/520 标题: 第三方组件卡顿报告 抓取时间: 2026-12-28T21:07:52.582973+08:00 资料通道: 社区 定位: 正文标题或源码行号；源码为抓取时androidx-m",
+      "chapter": "ch07",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/26-帧指标测试补取.md",
+      "title": "[DeepResearch] 26-帧指标测试补取",
+      "summary": "--- 来源: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/androidTest/java/androidx/benchmark/macro/FrameTimingMetricTest.kt 最终地址: https://raw.githubusercontent.com/androidx/",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "route_confidence": 21,
+      "route_terms": [
+        "benchmark",
+        "benchmark-macro",
+        "src",
+        "java",
+        "macro"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/20-系统追踪.md",
+      "title": "[DeepResearch] set app package variable, e.g. com.google.samples.apps.nowinandroid.debug",
+      "summary": "--- 来源: https://developer.android.com/develop/ui/compose/tooling/tracing 最终地址: https://developer.android.com/develop/ui/compose/tooling/tracing 标题: 系统追踪 抓取时间: 2026-12-28T21:05:13.094445+08:00 资料通道: 官方文档 定位: 正文标题或源码行号；源码为",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "route_confidence": 25,
+      "route_terms": [
+        "app",
+        "developer.android.com",
+        "develop",
+        "tooling",
+        "tracing",
+        "官方文档",
+        "references"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/15-帧查询实现.md",
+      "title": "[DeepResearch] 15-帧查询实现",
+      "summary": "--- 来源: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt 最终地址: https://raw.githubusercontent.com/androidx/and",
+      "chapter": "ch13",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "route_confidence": 28,
+      "route_terms": [
+        "benchmark",
+        "benchmark-macro",
+        "src",
+        "main",
+        "java",
+        "macro",
+        "perfetto",
+        "and"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/14-帧指标实现.md",
+      "title": "[DeepResearch] 14-帧指标实现",
+      "summary": "--- 来源: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt 最终地址: https://raw.githubusercontent.com/androidx/androidx/androidx-main",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "route_confidence": 25,
+      "route_terms": [
+        "benchmark",
+        "benchmark-macro",
+        "src",
+        "main",
+        "java",
+        "macro",
+        "metric.kt"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/17-组合生命周期实现.md",
+      "title": "[DeepResearch] 17-组合生命周期实现",
+      "summary": "--- 来源: https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/ViewCompositionStrategy.android.kt 最终地址: https://raw.githubusercontent.com/andro",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "src",
+        "kotlin",
+        "platform",
+        "andro",
+        "references"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/16-编译模式实现.md",
+      "title": "[DeepResearch] 16-编译模式实现",
+      "summary": "--- 来源: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/CompilationMode.kt 最终地址: https://raw.githubusercontent.com/androidx/androidx/andr",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "route_confidence": 25,
+      "route_terms": [
+        "benchmark",
+        "benchmark-macro",
+        "src",
+        "main",
+        "java",
+        "macro",
+        "andr"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/18-偏移实现.md",
+      "title": "[DeepResearch] 18-偏移实现",
+      "summary": "--- 来源: https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Offset.kt 最终地址: https://raw.githubusercontent.com/an",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part2-performance/ch13-rendering-pipelines/08-compose-rendering-pipeline.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "foundation",
+        "src",
+        "commonmain",
+        "kotlin",
+        "layout"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/11-性能实战课.md",
+      "title": "[DeepResearch] 11-性能实战课",
+      "summary": "--- 来源: https://developer.android.com/codelabs/jetpack-compose-performance 最终地址: https://developer.android.com/codelabs/jetpack-compose-performance 标题: 性能实战课 抓取时间: 2026-12-28T21:05:10.066490+08:00 资料通道: 官方文档 定位: 正文标题或源码行",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/07-性能总览.md",
+      "title": "[DeepResearch] 07-性能总览",
+      "summary": "--- 来源: https://developer.android.com/develop/ui/compose/performance 最终地址: https://developer.android.com/develop/ui/compose/performance 标题: 性能总览 抓取时间: 2026-12-28T21:05:10.200146+08:00 资料通道: 官方文档 定位: 正文标题或源码行号；源码为抓取时andro",
+      "chapter": "ch16",
+      "processed_at": "2026-12-29T06:20:26.807077+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "target_path": "src/part1-fundamentals/ch05-cpu-power/03-background-jobs-hibernation.md",
+      "route_confidence": 19,
+      "route_terms": [
+        "developer.android.com",
+        "develop",
+        "andro",
+        "references",
+        "ch05"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
