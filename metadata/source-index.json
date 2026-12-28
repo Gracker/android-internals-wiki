@@ -653,7 +653,12 @@
       "title": "[每日论文精读·Android] A Survey of Performance Optimization for Mobile Applications"
     },
     {
-      "action": "indexed-only-chapter-freeze",
+      "action": "body-applied",
+      "status": "body-applied",
+      "previous_action": "indexed-only-chapter-freeze",
+      "applied_at": "2026-12-28T09:22:31+08:00",
+      "applied_run_id": "20261228-091527-f105b5ec",
+      "run_id": "20261228-091527-f105b5ec",
       "chapter": "ch08",
       "path": "vault/DeepResearch/2026-07-18-android17-boot-timing-startup-performance-monitoring.md",
       "processed_at": "2026-07-18T20:43:16.552142+08:00",
