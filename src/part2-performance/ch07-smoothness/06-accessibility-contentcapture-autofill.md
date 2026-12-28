@@ -21,8 +21,9 @@ related_chapters:
 - '3.1'
 - '22.1'
 - '1.9'
-last_verified: '2026-10-23'
-last_verified_against: AOSP android-17.0.0_r1；2026-10-23 重核事件/缓存、prefetch、ContentCapture 线程与 flag、Autofill 传输及公开 API 边界
+last_verified: '2026-12-28'
+last_verified_against: AOSP android-17.0.0_r1；核对节点缓存与预取、ContentCapture 的 SDK 范围和线程、Autofill 等待与结构传输；对照 API 29、33、34 的 SDK 签名
+last_idle_audit_at: '2026-12-28'
 confidence: medium-high
 sources:
 - type: aosp
@@ -38,13 +39,29 @@ sources:
 - type: aosp
   path: frameworks/base/core/java/android/view/accessibility/AccessibilityInteractionClient.java
 - type: aosp
+  path: frameworks/base/core/java/android/view/accessibility/AccessibilityCache.java
+- type: aosp
+  path: frameworks/base/core/java/android/view/accessibility/AccessibilityRecord.java
+- type: aosp
   path: frameworks/base/core/java/android/view/contentcapture/
+- type: aosp
+  path: frameworks/base/core/java/android/service/contentcapture/ContentCaptureService.java
+- type: aosp
+  path: frameworks/base/core/java/android/service/contentcapture/ContentCaptureServiceInfo.java
+- type: official
+  path: https://developer.android.com/reference/android/view/contentcapture/ContentCaptureSession
+- type: official
+  path: https://developer.android.com/reference/android/view/contentcapture/ContentCaptureManager
 - type: aosp
   path: frameworks/base/services/contentcapture/java/com/android/server/contentcapture/
 - type: aosp
   path: frameworks/base/core/java/android/view/autofill/
 - type: aosp
   path: frameworks/base/services/autofill/java/com/android/server/autofill/
+- type: aosp
+  path: frameworks/base/core/java/android/app/assist/AssistStructure.java
+- type: official
+  path: https://developer.android.com/reference/android/view/ViewStructure
 - type: official
   path: developer.android.com/identity/autofill/autofill-optimize
 last_consolidated_at: '2026-08-24'
@@ -157,9 +174,9 @@ flowchart LR
 
 图：notificationTimeout 为正时，普通事件按类型替换待发项；内容变化事件不走这组替换，但仍应用配置的投递延迟。
 
-View 侧还有一层内容变化节流。`ViewRootImpl.SendWindowContentChangedAccessibilityEvent` 会合并可兼容的 change types（变化类型），并按照 `ViewConfiguration.getSendRecurringAccessibilityEventsInterval()` 给出的间隔安排发送。在 r1 中，`AccessibilityEvent.obtain()` 每次实际创建新对象，`recycle()` 是空方法；我们评估分配与发送量时，以这个实现为准，看节流配置与实际事务计数。
+View 侧还有一层内容变化节流。`ViewRootImpl.SendWindowContentChangedAccessibilityEvent` 会合并兼容的 change types（变化类型），并按照 `ViewConfiguration.getSendRecurringAccessibilityEventsInterval()` 给出的间隔安排发送。
 
-> ⚠️ 矛盾校正：旧文把 `obtain()` / `recycle()` 当作对象池复用证据。API 33 起相关对象池已停用，本文以 r1 实现为准。
+统计对象分配时要注意版本。API 33 起，`AccessibilityEvent` 停用对象池，`obtain()` 和 `recycle()` 已弃用。r1 的 `obtain()` 每次都创建新对象，`recycle()` 是空方法。应用在 API 33 及以上需要新建事件时，直接用构造函数。要判断节流省了多少次上报，还得数实际发出的 Binder 事务。
 
 <!-- gracker-diagram: ch07-06-viewroot-content-change-throttle -->
 ![ViewRoot 内容变化事件的合并与调度](../../assets/diagrams/ch07/ch07-06-viewroot-content-change-throttle.png)
@@ -182,7 +199,11 @@ View 侧还有一层内容变化节流。`ViewRootImpl.SendWindowContentChangedA
 
 ### 节点查询：工作落在目标应用的 ViewRoot looper
 
-再看另一条路径。`getRootInActiveWindow()`、`event.source` 等按节点 ID 查询的常规路径，以及 `findFocus()`，可先使用当前连接的 `AccessibilityCache`；按 ID 查询还要看 `bypassCache`。命中时可直接返回。`AccessibilityInteractionClient` 的按文本或 View ID 搜索走的是另一套实现，查询前没有缓存短路，`refresh()` 等也可能绕过缓存——缓存帮不帮得上忙，我们要按具体 API 分别核对。
+读 `event.source` 就可能发起一次节点查询。`AccessibilityRecord.getSource()` 拿到有效的连接、窗口和节点 ID 后，会调用 `AccessibilityInteractionClient`。客户端先用窗口 ID 和节点 ID 查当前连接的 `AccessibilityCache`，命中就返回，未命中才向系统发请求。
+
+那连续两次调用 `getRootInActiveWindow()` 呢？r1 的客户端也查缓存，但用的是 `ACTIVE_WINDOW_ID` 和 `ROOT_NODE_ID` 两个占位 ID。系统收到请求后才解析出活动窗口，目标应用再找到根 View。返回的普通 View 节点按实际窗口 ID 和来源节点 ID 存入缓存，下一次用占位 ID 查，通常命不中刚返回的根节点。看 trace 时，别因为两次查的是同一个页面，就把第二次的跨进程调用和节点构造排除掉。
+
+`findFocus()` 有单独的焦点缓存检查。按文本或 View ID 搜索没有查询前的缓存短路；无参 `refresh()` 则显式传入 `bypassCache=true`。
 
 <!-- gracker-diagram: ch07-06-node-cache-api-boundary -->
 ![节点查询的缓存适用范围](../../assets/diagrams/ch07/ch07-06-node-cache-api-boundary.png)
@@ -211,7 +232,7 @@ View 侧还有一层内容变化节流。`ViewRootImpl.SendWindowContentChangedA
 
 图：客户端可在滚动、禁用缓存或 bypass 时清除预取标志，两种返回模式的计数范围不同。PrivateHandler 只检测以自身为 target 的消息与回调，而这些消息仍位于关联 Looper 的共享队列中，PrivateHandler 看到的只是其中一部分。
 
-有这三条限制在，一次 `getRootInActiveWindow()` 查询的实际规模，要按缓存命中情况和 prefetch 实际放行的节点数来确认。我们定位成本时，要同时记录请求 API、prefetch flags、缓存是否命中、虚拟节点 provider 和实际返回的节点数。
+滚动判断也要对上窗口 ID。客户端按滚动事件的实际窗口 ID 记时间，查询时却用请求传入的窗口 ID 查表。`getRootInActiveWindow()` 传的是 `ACTIVE_WINDOW_ID`，不能只凭列表正在滚动就断定这次预取已关闭。我们定位成本时，要同时记录请求 API、窗口 ID、prefetch flags、缓存是否命中、虚拟节点 provider 和实际返回的节点数。
 
 服务侧先通过同步的 `IAccessibilityServiceConnection` 方法完成系统路由，再进入 `AccessibilityInteractionClient` 的结果等待；后一个阶段的超时常量为 5000 ms，发生在发起查询的服务线程。这个超时只管结果等待这一段；超时那一刻，应用里已经在运行的节点回调照旧继续执行。目标应用承担的是另一类风险：ViewRoot looper 上多了节点创建任务，同一条线程上的输入分发、traversal（测量、布局与绘制）或逐帧回调就可能往后排。
 
@@ -339,16 +360,16 @@ Compose 属于 AndroidX 依赖，性能行为要按项目锁定的 Compose 版�
     android:isAccessibilityTool="true" />
 ```
 
-如果服务确实需要支持所有应用，`packageNames` 就按产品功能如实填写；配置范围应与产品功能一致，只在确实读取窗口内容时请求对应的 capability（能力声明）。
+需要支持所有应用时，省略 XML 中的 `android:packageNames`，或在运行时把 `packageNames` 设为 `null`。只有需要读取窗口内容时才声明 `canRetrieveWindowContent`。注册服务时还要在 Manifest 的 `<service>` 上用 `android:permission` 要求绑定方持有 `android.permission.BIND_ACCESSIBILITY_SERVICE`。
 
 服务侧建议遵守以下约束：
 
 1. `eventTypes` 只订阅功能需要的类型，运行时场景变化可用 `setServiceInfo()` 调整。
 2. 为可合并事件设置合理的 `notificationTimeout`，同时针对 `TYPE_WINDOW_CONTENT_CHANGED` 绕开合并的特殊处理单独实测。
 3. 让 `onAccessibilityEvent()` 尽快返回；网络、磁盘、模型推理和大规模解析转到工作线程执行。
-4. 优先使用事件已有字段和明确的 source（来源节点）；缓存未命中时再发起节点查询。
+4. 优先用事件已有的类型、文本和状态。只有这些信息不够时才读 `event.source`（来源节点），把这次读取也算进查询次数。
 5. 避免每个事件都调用 `getRootInActiveWindow()`，也不要从 root 反复扫描寻找同一个节点。
-6. 跨线程只传需要的稳定字符串、ID 和业务值，或明确复制的快照，避免持有大对象和过期语义状态；不要再以 r1 中无效的对象池回收来解释这个约束。
+6. 跨线程只传需要的稳定字符串、ID 和业务值，或明确复制的快照，避免持有大对象和过期语义状态。
 7. 记录查询 API、缓存命中 / 未命中、返回节点数和业务触发原因，以便和目标应用的 trace 对照。
 
 服务主线程等待节点查询结果期间，该服务收到的其他事件也可能排队。频繁查询 root 节点既会增加目标应用的 UI 线程工作，也会延迟服务自身的反馈。
@@ -399,7 +420,9 @@ adb shell cmd accessibility stop-trace
 adb pull /data/misc/a11ytrace/a11y_trace.winscope
 ```
 
-r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 trace。停止命令会异步写入 Winscope 文件，我们拉取前要先确认文件已经生成。Tracing 会记录调用参数、线程和调用栈，本身也会增加运行开销，因此只适合短时间定位问题。
+r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 trace。要看客户端按 ID 查询是否命中缓存，可在 `-t` 的类型列表里加上 `AccessibilityInteractionClient`。命中时，客户端会在启用相应追踪的路径上记录 `findAccessibilityNodeInfoByAccessibilityId cache`。没看到这条记录时，还要核对客户端追踪是否生效，以及有没有向系统发出对应的查询。
+
+停止命令会异步写入 Winscope 文件，我们拉取前要先确认文件已经生成。Tracing 会记录调用参数、线程和调用栈，本身也会增加运行开销，因此只适合短时间定位问题。
 
 
 #### dumpsys 的用途与局限
@@ -442,7 +465,7 @@ r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 t
 - **Android 12 / API 31**：`AccessibilityServiceInfo.isAccessibilityTool()` 成为公开 API，系统可以区分面向残障用户的辅助工具和其他服务。
 - **Android 13 / API 33**：新增节点 prefetch strategy 与 `MAX_NUMBER_OF_PREFETCHED_NODES = 50`；多项 `obtain()` / `recycle()` 对象池 API 被废弃。
 - **Android 14 / API 34**：新增 `setMinDurationBetweenContentChanges()` 和 accessibility data sensitive（无障碍数据敏感）能力，为高频内容节流和敏感事件过滤提供公开接口。
-- **Android 17 / API 37**：按 `android-17.0.0_r1` 核对。事件仍通过 oneway `sendAccessibilityEvent()` 上报，服务连接仍按配置过滤/延迟。节点请求仍进入目标 ViewRoot looper，并受缓存、prefetch 策略和 50 节点上限约束。
+- **Android 17 / API 37**：事件通过 `oneway` 的 `sendAccessibilityEvent()` 上报，服务连接按配置过滤和延迟投递。需要目标应用生成节点时，工作通常落在 ViewRoot looper 上。50 个节点的上限只针对预取结果列表。
 
 平台版本代替不了 `AccessibilityService`、TalkBack、Compose、WebView 和厂商 framework 的具体版本。任何以百分比表示的性能结论都应附带设备、服务版本、页面、交互过程和 trace 条件，换一台设备就要重新验证。
 
@@ -456,6 +479,7 @@ r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 t
 - [`AccessibilityManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java)：事件安全检查、窗口更新与 bound service 分发。
 - [`AbstractAccessibilityServiceConnection.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java)：事件类型、包名、敏感数据、重要性与 `notificationTimeout` 处理。
 - [`AccessibilityInteractionClient.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/accessibility/AccessibilityInteractionClient.java) 与 [`AccessibilityInteractionController.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/AccessibilityInteractionController.java)：cache、5000 ms 等待、ViewRoot handler、节点创建和 prefetch。
+- [`AccessibilityRecord.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/accessibility/AccessibilityRecord.java)、[`AccessibilityCache.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/accessibility/AccessibilityCache.java) 与 [`AccessibilityTrace.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/accessibilityservice/AccessibilityTrace.java)：`getSource()` 的查询入口、缓存读写用的 ID 和客户端追踪类型。
 - [`ViewRootImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java) 与 [`View.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java)：事件上报、窗口内容变化合并与节点初始化。
 - [`AccessibilityNodeInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/accessibility/AccessibilityNodeInfo.java) 与 [`AccessibilityServiceInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/accessibilityservice/AccessibilityServiceInfo.java)：prefetch、最小内容变化间隔、事件订阅与服务配置。
 - [`AccessibilityTraceManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/accessibility/java/com/android/server/accessibility/AccessibilityTraceManager.java) 与 [`AccessibilityController.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/AccessibilityController.java)：trace 命令、user build 限制与输出文件。
@@ -538,7 +562,9 @@ flowchart LR
 
 #### `system_server` 负责会话，事件直送服务
 
-Activity 创建时，`ContentCaptureManager` 通过 `IContentCaptureManager.startSession()` 请求 `ContentCaptureManagerService` 建立会话。这个 AIDL 接口是 `oneway`，结果另行通过 `IResultReceiver` 返回；服务端做完权限、用户、组件和 allowlist（允许列表）检查，把 `IContentCaptureDirectManager` Binder 交给应用。
+排查时先确认 Activity 能拿到 `ContentCaptureManager`，再看 `isContentCaptureEnabled()` 和服务的 allowlist（允许列表）。服务可以只允许某个包里的部分 Activity。r1 中，主会话尚未建立时，`isContentCaptureEnabled()` 也可能返回 `true`，单看这个值还不能确认连接已经就绪。
+
+Activity 创建时，非 lite 模式的 `ContentCaptureManager` 通过主会话调用 `IContentCaptureManager.startSession()`，请求 `ContentCaptureManagerService` 建立会话。这个 AIDL 接口是 `oneway`。系统检查用户、组件和访问范围，`ContentCaptureService` 建立会话后通过 `IResultReceiver` 把状态和 `IContentCaptureDirectManager` Binder 返回给应用。
 
 有了 direct Binder，后续事件就无须逐批经过 `system_server`：`MainContentCaptureSession` 调用 direct interface（直连接口）的 `sendEvents()`，把装有一批 `ContentCaptureEvent` 的 `ParceledListSlice` 直接发往 `ContentCaptureService`，这个接口同样是 `oneway`。
 
@@ -547,11 +573,15 @@ Activity 创建时，`ContentCaptureManager` 通过 `IContentCaptureManager.star
 
 图：系统代理决定会话与连接，后续 sendEvents 由应用直达 ContentCaptureService。oneway 返回和服务 main looper 处理完成是两个不同的时点。
 
-和事件上报一样，`oneway` 免掉的只是发送方等结果这一段；应用仍要创建事件、复制文本、写入 Parcel，并把 transaction（事务）放进 Binder 队列。服务处理过慢，还会消耗异步 Binder 配额和系统 CPU。
+应用仍要创建事件、复制文本、写入 Parcel 并提交 Binder 事务。一个批次也可能对应多笔事务：如果首个 Parcel 没装下整个列表，`BaseParceledListSlice` 会附上一个 Binder，接收端在解包时通过它同步取回剩余条目。trace 里看到服务进程反向调用应用时，可以对照批次大小和调用栈，区分这段取数和后续的服务主线程回调。
 
 #### UI 线程上的初始结构生成
 
-初始结构是另一回事，它就发生在 UI 线程上。在首次满足 `performDraw()` 成功路径且初始报告标志有效时，`ViewRootImpl` 调用 `performContentCaptureInitialReport()`；这里的 draw 说的是绘制路径走通，画面此刻未必上屏，且还要通过启用状态、根节点 importance 与 session 等检查。通过后：先调用根 View 的 `dispatchInitialProvideContentCaptureStructure()`，再由 `ViewGroup.dispatchProvideContentCaptureStructure()` 遍历允许采集的子节点，每个节点通过 `onProvideContentCaptureStructure()` 填充自己的结构信息。
+`ViewRootImpl` 在 `performDraw()` 的成功路径上检查初始报告标志，标志有效才调用 `performContentCaptureInitialReport()`。此时绘制路径走通了，画面未必已经上屏。
+
+打开 `view` 追踪时，ViewRoot 确认采集已启用就开始记录 `dispatchContentCapture() for ...`，再调用根 View 的 `dispatchInitialProvideContentCaptureStructure()`。根 View 在这个方法里检查自身的 importance 和 session，任一检查不通过就返回。所以 trace 里有这段 slice，也可能没遍历子树。
+
+通过检查后，`ViewGroup.dispatchProvideContentCaptureStructure()` 才会遍历允许采集的子节点，各节点通过 `onProvideContentCaptureStructure()` 填充自己的结构信息。
 
 这段工作属于 ViewRoot 的一次 traversal 路径。自定义 View 如果在回调中访问磁盘、数据库或网络，或者临时解析大型对象，会直接延长这次主线程任务。
 
@@ -569,7 +599,7 @@ Activity 创建时，`ContentCaptureManager` 通过 `IContentCaptureManager.star
 
 #### 后续变化按 traversal 批量转交
 
-初始结构之后的变化走批量管线。View 的出现、消失和交互变化先记录在 `AttachInfo` 中，`ViewRootImpl` 在 traversal 结束阶段调用 `notifyContentCaptureEvents()`，主会话通过 `mUiHandler` 准备对应的 `ViewStructure`。r1 的这个 handler 绑定应用主 looper，普通应用窗口通常与它同线程，换成任意自建 ViewRoot，looper 归属要单独确认。读取完属性后，事件进入应用进程的 `BackgroundThread`：
+View 的出现、消失和交互变化先记录在 `AttachInfo` 中。`ViewRootImpl` 在 traversal 结束阶段调用 `notifyContentCaptureEvents()`，按队列分开处理：交互事件把 `AutofillId` 交给后台线程，消失事件也只需 ID。新出现的 View 才需要主会话通过 `mUiHandler` 准备 `ViewStructure`，随后交给应用进程的 `BackgroundThread`。r1 的 `mUiHandler` 绑定应用主 looper，普通应用窗口通常与它同线程，自建 ViewRoot 要单独确认。
 
 <!-- gracker-diagram: ch07-06-contentcapture-dynamic-thread-handoff -->
 ![动态 ContentCapture 的两类入口与线程切换](../../assets/diagrams/ch07/ch07-06-contentcapture-dynamic-thread-handoff.png)
@@ -594,29 +624,28 @@ r1 还存在按 flag 与采集条件启用的桥接路径：`newHeuristicsForImp
 
 #### 服务主线程上的回调分派
 
-批次到达服务端后，`ContentCaptureService` 的 direct Binder stub（接收 Binder 调用的服务端对象）把消息投递到服务进程的 main looper，再按事件类型分派：普通内容事件进入 `onContentCaptureEvent()`，会话创建、销毁这类时刻则交给对应的生命周期回调处理。回调里如果有大规模解析、同步 I/O 或模型推理，服务自己的事件队列就会延迟；应用侧用的是 `oneway`，照常往下执行，这种积压通常表现为服务处理滞后、异步 Binder 压力或系统 CPU 上升。
+批次到达服务端后，`ContentCaptureService` 的 direct Binder stub（接收 Binder 调用的服务端对象）把消息投递到服务进程的 main looper，再按事件类型分派：普通内容事件进入 `onContentCaptureEvent()`，会话创建、销毁则交给对应的生命周期回调。回调里如果有大规模解析、同步 I/O 或模型推理，后续消息就可能在主线程排队。要判断 Binder 是否也有积压，得另看事务的提交、接收和返回时间。
 
 <!-- gracker-diagram: ch07-06-contentcapture-service-main-queue -->
 ![ContentCaptureService 的回调队列](../../assets/diagrams/ch07/ch07-06-contentcapture-service-main-queue.png)
 
 图：内容与生命周期回调在服务主 looper 分派。服务回调慢首先影响其队列与反馈，是否进一步影响 App，仍要看传输和调度两方面的记录。
 
-ContentCapture 的结构大小和耗时没有全设备通用的阈值：节点字段、文本长度、虚拟层级、更新频率、服务配置和设备 CPU 都会影响结果，“500 个 View 固定需要 30–100 ms”这类数字只对产生它的那组条件有效。
+同样数量的 View，节点字段、文本长度和虚拟层级都可能不同。比较 ContentCapture 的结构大小和耗时时，还要记录更新频率、服务配置和设备 CPU。
 
 ### Autofill：会话等待、AssistStructure 与提供方响应
 
 #### Autofill 的触发入口
 
-标准 View 获得焦点时会间接调用 `AutofillManager.notifyViewEntered()`，自定义控件也可以在用户发起自动填充操作时调用 `requestAutofill()`。Autofill 通常就从这类焦点或显式请求开始；完整的结构采集等的是焦点或显式请求，View 树构建完成这一步本身并不附带采集。
+支持自动填充的标准 View 获得焦点、满足触发条件时，会间接调用 `AutofillManager.notifyViewEntered()`。自定义控件也可以在用户明确选择自动填充时调用 `requestAutofill()`。View 树建好并不会自动触发一次完整采集；焦点变化后是否要取新结构，还得看会话状态。
 
-`IAutoFillManager` 是 `oneway` 接口，但 `AutofillManager` 的 `addClient()` 和 `startSession()` 会附带 `SyncResultReceiver`，通过另一条结果通道等会话建立完成，超时常量 5000 ms。焦点事件通常来自 UI 线程，所以 trace 里出现 `SyncResultReceiver` 等待时，我们要沿 Binder flow（跨进程调用流）继续查 `system_server` 创建 Autofill 会话的过程。
+`IAutoFillManager` 是 `oneway` 接口，但 `AutofillManager` 在需要注册客户端或启动会话时，会分别传入 `SyncResultReceiver` 等结果。`addClient()` 等的是客户端状态标志，比如 Autofill 是否启用；`startSession()` 等的是会话 ID 等结果。两处等待各有 5000 ms 的超时预算，都不等提供方生成填充建议。
 
-
-注意 5000 ms 是异常情况下的保护上限，正常延迟以实测为准；“每次 Binder 约 5–10 ms”这类固定耗时并没有契约依据。
+焦点事件通常来自 UI 线程。看到主线程停在 `SyncResultReceiver` 时，我们先看上层调用栈，分清在等注册还是在等会话，再沿 Binder flow（跨进程调用流）查 `system_server`。正常耗时以实测为准。
 
 #### AssistStructure 在应用主线程采集
 
-会话建立后，Autofill Session 需要新响应时通过 `ActivityTaskManager.requestAutofillData()` 请求应用提供 assist data（辅助上下文数据）。应用的 `ActivityThread.handleRequestAssistContextExtras()` 在主线程创建 `AssistStructure`——描述当前窗口和可填充节点的结构快照。构造时枚举 Activity 的 ViewRoot，调用根 View 的 `dispatchProvideAutofillStructure()`：
+会话建立后，Autofill Session 需要新结构时通过 `ActivityTaskManager.getService().requestAutofillData()` 请求应用提供 assist data（辅助上下文数据）。应用的 `ActivityThread.handleRequestAssistContextExtras()` 在主线程创建 `AssistStructure`，记录窗口和可填充节点的结构快照。常规采集路径枚举 Activity 的 ViewRoot，调用根 View 的 `dispatchProvideAutofillStructure()`：
 
 1. `View.onProvideAutofillStructure()` 写入资源 ID、尺寸、可见性、autofill type、hints、value 等字段；
 2. `View.onProvideAutofillVirtualStructure()` 允许 WebView、自绘控件等暴露没有对应实体 View 的虚拟节点；
@@ -628,7 +657,9 @@ ContentCapture 的结构大小和耗时没有全设备通用的阈值：节点�
 
 图：ActivityThread 处理 Autofill 类型的 assist 请求时创建结构，枚举窗口并调用结构回调。采集时间戳结束后仍可能存在异步补齐和多轮取数。
 
-这些回调和应用 UI 工作共享线程。虚拟层级可以用 `asyncNewChild()` / `asyncCommit()` 在异步任务中补充；`AssistStructure.waitForReady()` 在传输通道开始写结构时等待异步子节点，预算为 5000 ms。普通跨进程读取中，等待落在应用处理该 Binder 取数请求的线程上，与 Activity 主线程遍历分开记；超时后传输头中的窗口数为 0。`ActivityThread` 的 acquisition start / end 早于后续惰性传输，异步补齐、全部分段传输和提供方响应的总时长要另行计量。
+这些回调和应用 UI 工作共享线程。Autofill 的虚拟子节点可以异步填充：先在父结构上调用 `setChildCount()` 或 `addChildCount()` 预留位置，再用 `asyncNewChild(index)` 创建子结构，填完后对这个子结构调用一次 `asyncCommit()`。ContentCapture 的轻量 `ViewStructure` 不支持这套异步子节点接口。
+
+传输通道开始写结构时，`AssistStructure.waitForReady()` 才等待尚未提交的子节点，预算为 5000 ms。普通跨进程读取中，等待落在应用处理取数请求的 Binder 线程上；超时后传输头中的窗口数为 0。`ActivityThread` 的 acquisition start / end 只记录前面的采集阶段，异步补齐、分段传输和提供方响应的耗时要另计。
 
 <!-- gracker-diagram: ed07-06-three-wait-budgets -->
 ![三个5000ms等待预算的调用方向与线程范围](../../assets/diagrams/ch07/ed07-06-three-wait-budgets.png)
@@ -637,9 +668,9 @@ ContentCapture 的结构大小和耗时没有全设备通用的阈值：节点�
 
 #### 大结构的分段传输
 
-`AssistStructure` 的传输按分段进行，整个对象无须装进一次 Binder transaction：`ParcelTransferWriter` 在 Parcel 达到 `IBinder.MAX_IPC_SIZE` 上限后写入 continuation token（续传令牌），接收方凭这个令牌请求下一段。`Session.AssistDataReceiver` 调用 `ensureDataForAutofill()` 取回全部数据，建立代表本次填充上下文的 `FillContext`，然后创建 `FillRequest`。
+`Session.AssistDataReceiverImpl.onHandleAssistData()` 调用 `ensureDataForAutofill()`，沿应用提供的传输通道取回结构。r1 的 `ParcelTransferWriter` 每写完一个条目才检查 `out.dataSize() > IBinder.MAX_IPC_SIZE`。超过阈值时写入续传令牌，接收方凭令牌请求下一段。单个字段或节点过大，仍可能导致传输失败。取数成功后，系统把结构放进 `FillContext`，再创建 `FillRequest`。
 
-分段传输控制常规批次体积；r1 的检查时机是写完一个 entry 之后才看 `IBinder.MAX_IPC_SIZE`，异常大的单个字段或节点仍有造成传输失败的可能。遍历、字段复制、序列化、反序列化和多次 Binder 往返仍有成本。我们写报告时，要记录这次结构包含的 window 数、node 数、文本规模、采集时长和分段次数，“中等页面 1–5 MB”这类估计要先换成当次实测的数字再用。
+排查大结构时，可以从应用进程的 `Flattened partial assist data` 和 `Flattened final assist data` 日志看每段的字节数、窗口数和 View 数。按同一次取数把各段对齐，再结合文本规模、主线程采集时长和 Binder 往返次数，区分遍历、字段复制和序列化、反序列化的开销。
 
 <!-- gracker-diagram: ch07-06-assiststructure-chunked-transfer -->
 ![AssistStructure 的惰性分段取数](../../assets/diagrams/ch07/ch07-06-assiststructure-chunked-transfer.png)
@@ -648,7 +679,7 @@ ContentCapture 的结构大小和耗时没有全设备通用的阈值：节点�
 
 #### 密码管理器、IME 与结构采集的关系
 
-用户选中的 `AutofillService` 通常由密码管理器提供，IME inline suggestions（输入法内联建议）则是展示 Autofill 数据集的一条界面路径：在 IME 与提供方支持、且当前请求启用 inline 的路径中，Autofill Session 向 IME 获取可选的 `InlineSuggestionsRequest`，随 `FillRequest` 交给提供方，再协调建议的渲染与 IME 展示。不支持或请求为空时，仍可走其他建议 UI 路径。
+用户选中的 `AutofillService` 通常由密码管理器提供。IME inline suggestions（输入法内联建议）是展示 Autofill 数据集的一条可选路径。提供方需要在服务 XML 中声明 `supportsInlineSuggestions`，IME 也要支持。当前请求允许内联展示时，Autofill Session 向 IME 获取 `InlineSuggestionsRequest`，随 `FillRequest` 交给提供方，再协调建议的渲染与 IME 展示。不支持或请求为空时，仍可走其他建议 UI 路径。
 
 这组协作会增加 `system_server`、提供方、IME 和渲染服务之间的 IPC 与等待，也可能与键盘显示动画重叠。好在这条协作建立在现成结构上：IME 无须为此单独再建一份 `AssistStructure`，主、次提供方路径也可以复用已有的 `FillContext`，提供方数量与应用 View 树的遍历次数之间没有换算关系。
 
@@ -665,14 +696,14 @@ IME 自身的启动、`InputConnection` 和窗口动画问题见 [3.5 InputMetho
 
 | 位置 | ContentCapture | Autofill | trace 中的表现 |
 |---|---|---|---|
-| 应用 UI 线程 | 初始结构遍历；动态节点的 `ViewStructure` 准备 | 等待会话结果；遍历 `AssistStructure` | frame / traversal 延长、主线程 waiting 或 Runnable |
+| 应用 UI 线程 | 初始结构遍历；动态节点的 `ViewStructure` 准备 | 按需等待注册或会话结果；遍历 View 树构建 `AssistStructure` | frame / traversal 延长、主线程 waiting 或 Runnable |
 | 应用后台线程 | 事件合并、buffer、Parcel、direct Binder | 通常不负责遍历标准 View 的 `AssistStructure` | `BackgroundThread` CPU、Binder transaction |
 | `system_server` | 会话、allowlist、服务连接 | Session、assist request、`FillContext`、IME 协调 | Autofill / ATM handler、Binder、锁与调度 |
 | <code>Content<wbr>Capture<wbr>Service</code> | 主线程逐个处理增量事件 | 无 | 服务 main looper 积压 |
 | `AutofillService` / 密码提供方 | 无 | 解析 `FillRequest`、生成 dataset、处理认证 | provider CPU / I/O、response latency |
 | IME | 无 | inline request、展示与交互 | IME main/render、窗口动画 |
 
-应用 UI 线程出现一次较长的 traversal 时，我们先确认触发者是 ContentCapture 初始报告还是 Autofill assist request。后台 `sendEvents()` 变长时，检查事件批次、Parcel 和 Binder 异步压力。
+应用 UI 线程出现长任务时，我们先看调用栈。ContentCapture 初始报告在 ViewRoot 的 traversal 里，Autofill 采集通常由 `ActivityThread` 处理另一条消息，后者也可能让下一帧的 traversal 晚开始。后台 `sendEvents()` 变长时，检查事件批次、Parcel 和 Binder 异步压力。
 
 如果建议出现得晚而 App frame 正常，我们就继续分解系统路由、提供方响应、IME 与建议渲染的时延，用分段记录锁定主要耗时方。App 帧正常只说明当前样本未观察到对应的帧异常，其他应用侧工作与跨进程等待仍要检查。端到端时延按链路分段记录，与 App 渲染卡顿分开看。
 
@@ -717,7 +748,9 @@ IME 自身的启动、`InputConnection` 和窗口动画问题见 [3.5 InputMetho
 
 只有在整块 UI 都没有可填充字段或可采集内容时，才值得考虑在容器上用 `noExcludeDescendants`：ContentCapture 会据此排除整棵子树，之后其中新增的有效内容服务也看不到了。Autofill 的同名模式表达相同意图，但请求 flags 和系统配置选项仍可能要求包含更多节点，复用组件和动态页面都要覆盖回归测试。
 
-从 Android 14 / API 34 开始，Autofill 会结合 importance、其他 View 属性、请求 flags 和系统配置选项，决定是否触发以及结构中包含哪些节点；手动请求、compat mode（兼容模式）、PCC detection（Autofill 的字段分类检测流程）或设备配置，都可能把原本标记为不重要的节点纳进来。`importantForAutofill` 的定位是语义提示，每种请求模式下结构能减多少，取决于当次的组合判断。
+Android 14 / API 34 起，`View.isImportantForAutofill()` 的文档把焦点触发和结构收录分开了：是否触发还看其他 View 属性和优化条件；结构可以包含所有 importance 取值的 View，包括 `no` 和 `noExcludeDescendants`。
+
+要确认 r1 里某个子节点为什么被收进来，先查 `AssistStructure`。手动请求、compat mode（兼容模式）或 PCC detection（Autofill 的字段分类检测流程）会设置 `AUTOFILL_FLAG_INCLUDE_NOT_IMPORTANT_VIEWS`。即使没设这个标志，`ViewGroup.populateChildrenForAutofill()` 仍会检查子节点的 importance、WebView 和字段特征以及设备配置。别把 `importantForAutofill` 当成隐私开关。
 
 <!-- gracker-diagram: ch07-06-autofill-importance-request-gates -->
 ![Autofill 结构范围的组合判断](../../assets/diagrams/ch07/ch07-06-autofill-importance-request-gates.png)
@@ -734,7 +767,12 @@ IME 自身的启动、`InputConnection` 和窗口动画问题见 [3.5 InputMetho
 - 等待锁、`Future` 或主线程之外的渲染进程；
 - 每次回调重新构造不变的 hints、资源映射和长文本。
 
-自绘控件和虚拟层级要保持 `AutofillId` 稳定，让框架在多次请求间认得出同一个节点，并且只报告当前可交互、语义完整的节点。ContentCapture 的多个虚拟节点可以用 `notifyViewsAppeared()` / `notifyViewsDisappeared()` 批量报告；Autofill 的异步虚拟节点必须在时限内调用 `asyncCommit()`。批量 API 可以减少调用次数，但节点该不该报告仍由产品语义决定。
+自绘控件要保持虚拟节点的 `AutofillId` 稳定，让框架在多次请求间认得出同一个节点。Autofill 需要能识别待填字段，ContentCapture 还可能需要页面中没有交互动作的文本。两者不要共用一条「只报可交互节点」的过滤规则。
+
+自己维护虚拟层级时，ContentCapture 的出现和消失通知有不同的版本要求：
+
+- 节点出现：Android 12、13 上按挂接顺序逐个调用 `notifyViewAppeared()`。API 34 起可按这个顺序把多个 `ViewStructure` 放进列表，一次调用 `notifyViewsAppeared()`。r1 仍会逐项生成通知，不能把一次调用算成一个事件或一笔 Binder 事务。
+- 节点消失：`notifyViewsDisappeared()` 从 API 29 就可用。传入非虚拟宿主 View 的 `AutofillId` 和非空的虚拟子节点 ID 数组。r1 会根据兼容性开关决定是否在这组通知前后加上视图树事件。应用的 target SDK 从 34 起默认启用这个开关。
 
 #### 避免重复触发
 
@@ -752,13 +790,11 @@ IME 自身的启动、`InputConnection` 和窗口动画问题见 [3.5 InputMetho
 
 ### 隐私控制与性能路径
 
-`ContentCaptureService` 需要声明 `android.permission.BIND_CONTENT_CAPTURE_SERVICE`，这项绑定权限由系统控制；面向普通应用的 `CAPTURE_CONTENT` 运行时授权流程在 Android 14 里并不存在。`RedactionRule` / `ContentCaptureContext.addRedactionRule()` API 平台上也没有，脱敏方案要落在平台真实提供的接口上。
+普通应用通过 `ContentCaptureManager` 和 `ContentCaptureSession` 报告内容。接收端 `ContentCaptureService` 是 `@SystemApi`，不在普通应用的公开 SDK 中。r1 查找非临时服务时只匹配系统应用，还会检查服务是否要求绑定方持有签名级权限 `android.permission.BIND_CONTENT_CAPTURE_SERVICE`。普通应用无须向用户申请这项权限。
 
-`ContentCaptureManager.setContentCaptureEnabled()` 已在 API 37 标记为 deprecated，在 r1 中，弃用 flag 与面向 target SDK 37+ 的 compat change 同时启用时，该调用成为 no-op（不执行任何操作）；平台文档要求敏感窗口用 `WindowManager.LayoutParams.FLAG_SECURE` 退出 content capture。但 `FLAG_SECURE` 同时会限制截图和非安全显示，是给有明确安全需求的窗口准备的，性能问题另找开关。
+`ContentCaptureManager.setContentCaptureEnabled()` 在 API 37 已弃用。r1 中，弃用 flag 和针对 target SDK 37 及以上应用的兼容性变更同时启用时，这个调用不再生效。即使调用仍然有效，设备重启后也不会保留设置。官方建议面向 SDK 37 及以上的应用改用 `WindowManager.LayoutParams.FLAG_SECURE` 让敏感窗口退出内容捕获。它同时限制截图和非安全显示，不适合当性能开关。
 
-页面内更细的控制仍可用 `importantForContentCapture`。Autofill 的敏感数据有自己独立的处理规则，信任范围以用户所选的 provider 为准。密码字段要由密码管理器填充时，保留正确的 Autofill 结构，并按字段敏感性、请求 flags、允许值和填充/保存阶段核对框架的清理规则。“会清理”要按这些规则逐项理解，它给不了“所选提供方永远接触不到密码等值”的保证。
-
-ContentCapture 的设置管好 ContentCapture 自己的采集就够了。
+r1 的 `ViewStructure` 采集路径还可用 `importantForContentCapture` 控制页面内的报告范围。Autofill 要单独看：在 `AssistStructure.WindowNode` 的 Autofill 分支里，仅有 `FLAG_SECURE` 仍可继续调用 `dispatchProvideAutofillStructure()`。密码字段需要自动填充时，应保留正确的字段语义，再按字段敏感性、请求 flags、允许值和填充或保存阶段核对框架交给所选提供方的数据。不能据此保证提供方永远接触不到密码等值。
 
 
 ### WebView 与跨框架页面
@@ -781,13 +817,13 @@ WebView 可以通过 `onProvideAutofillVirtualStructure()` 向 Autofill 暴露 H
 
 采 Perfetto trace 时打开 `view`、`am`、`wm` 这些 atrace 类别，并启用 app、`system_server`、provider 和 IME 的线程调度与 Binder 数据。源码里能直接对应到实现位置的 slice 包括：
 
-- `dispatchContentCapture() for ...`：ViewRoot 初始 ContentCapture 遍历；
+- `dispatchContentCapture() for ...`：ViewRoot 已进入初始报告路径，是否遍历子树还要核对根节点检查和结构回调；
 - `flushContentCapture for ...`：ViewRoot 焦点相关的 flush 调用范围，服务侧处理是否完成，要看服务侧的记录；
 - `sendEventAsync`：ContentCapture 后台处理 view-tree appearing / appeared 事件之间的异步标记，跨进程端到端采集时长要另行计量；
-- `notifyContentCaptureEvents`：应用 BackgroundThread 处理动态事件，不覆盖此前的主 looper 结构准备；
+- `notifyContentCaptureEvents`：应用 `BackgroundThread` 处理动态结构事件，不覆盖此前的主 looper 结构准备。交互事件另看 `notifyContentCaptureInteractionEvents`；
 - `handleRequestAssistContextExtras`：应用主线程处理 assist 请求的入口；Autofill 是其中一种 request type，同一标记还服务其他 assist 用途，归因时先确认 request type。
 
-`android.content_capture.request`、`android.content_capture.process`、`android.autofill.request` 和 `android.autofill.process` 在 AOSP 的对应类中没有定义；设备上出现同名标记，先确认是不是厂商、provider 或应用自行添加的。
+设备上出现其他标记时，先确认是 framework、厂商组件、提供方还是应用在打点，再用调用栈和 Binder flow 对照请求方向。
 
 
 #### dumpsys 确认服务与会话
@@ -821,7 +857,7 @@ adb shell dumpsys autofill
 | 现象 | 需要补充的证据 | 可能的修复位置 |
 |---|---|---|
 | 首屏 draw 后主线程出现长任务 | <code>dispatch<wbr>Content<wbr>Capture()</code>、节点数、回调栈 | App 自定义 ContentCapture structure、无关子树 |
-| 聚焦输入框时主线程处于 waiting | Autofill `startSession`、result receiver、`system_server` flow | Autofill Session、`system_server` 锁或调度 |
+| 聚焦输入框时主线程处于 waiting | `SyncResultReceiver` 上层的 `addClient` 或 `startSession` 调用、`system_server` flow | 客户端注册、会话建立、`system_server` 锁或调度 |
 | 主线程执行大量结构回调 | <code>handle<wbr>Request<wbr>Assist<wbr>Context<wbr>Extras</code>、request ID、virtual nodes | App View / WebView / custom provider |
 | 应用 BackgroundThread CPU 高 | ContentCapture queue、flush reason、batch size、文本长度 | App 事件频率、虚拟节点报告 |
 | 密码建议出现较晚但帧正常 | provider response、IME inline request、render service | `AutofillService`、IME 或 inline 渲染 |
@@ -833,9 +869,9 @@ adb shell dumpsys autofill
 ### Android 8—17 版本边界
 
 - **Android 8.0 / API 26**：Autofill Framework 和 `importantForAutofill` 进入公开 API。
-- **Android 10 / API 29**：`ContentCaptureManager`、`ContentCaptureSession` 和 `ContentCaptureService` 进入公开 API。
+- **Android 10 / API 29**：公开 SDK 提供 `ContentCaptureManager` 和 `ContentCaptureSession`，包括单个节点出现和批量消失通知。接收端 `ContentCaptureService` 属于系统 API。
 - **Android 11 / API 30**：`importantForContentCapture` 和 IME inline suggestions 相关公开 API 可用。
-- **Android 14 / API 34**：Autofill 对 importance、其他 View 属性和优化选项的组合判断发生变化，早期版本的固定包含规则就此失效。
+- **Android 14 / API 34**：`ContentCaptureSession` 新增批量出现通知 `notifyViewsAppeared()`。Autofill 结合 importance、其他 View 属性和优化条件判断焦点触发，标为不重要的 View 仍可能进入结构。
 - **Android 17 / API 37**：按 `android-17.0.0_r1` 核对。ContentCapture 使用 UI 结构准备、应用 `BackgroundThread` 缓冲和 direct `oneway` Binder；Autofill 仍通过 `ActivityThread` 构建 `AssistStructure`。`setContentCaptureEnabled()` 在 API 37 已 deprecated，目标 SDK 37 及以上版本应按照 `FLAG_SECURE` 契约处理敏感窗口。
 
 这些路径属于 framework 和应用 / 服务进程。Binder 驱动、线程调度和内存压力会影响时延，但这里讨论的调用关系没有用到内核分支专属的机制。
@@ -847,6 +883,9 @@ adb shell dumpsys autofill
 - [`ContentCaptureManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/contentcapture/ContentCaptureManager.java)、[`MainContentCaptureSession.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/contentcapture/MainContentCaptureSession.java) 与 [`IContentCaptureDirectManager.aidl`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/contentcapture/IContentCaptureDirectManager.aidl)：会话、后台队列、事件合并、flush 和 direct `oneway` Binder。
 - [`View.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java)、[`ViewGroup.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewGroup.java) 与 [`ViewRootImpl.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java)：两套 structure 回调、importance、初始报告、动态事件和 AOSP trace slice。
 - [`ContentCaptureManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/contentcapture/java/com/android/server/contentcapture/ContentCaptureManagerService.java) 与 [`ContentCaptureService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/service/contentcapture/ContentCaptureService.java)：会话代理、direct service Binder 与服务 main-looper 回调。
+- [`ContentCaptureServiceInfo.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/service/contentcapture/ContentCaptureServiceInfo.java)、[公开 SDK 签名](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/current.txt)与[系统 SDK 签名](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/api/system-current.txt)：接收端的服务选择、绑定权限和可见范围。API 29 的分类可对照 Android 10 的[公开接口](https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/api/current.txt)与[系统接口](https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/api/system-current.txt)。
+- [`ContentCaptureSession` API](https://developer.android.com/reference/android/view/contentcapture/ContentCaptureSession)、[`ContentCaptureSession.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/contentcapture/ContentCaptureSession.java) 与 [`BaseParceledListSlice.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/content/pm/BaseParceledListSlice.java)：虚拟节点批量通知的版本、顺序和跨进程取数。
+- [`ViewStructure` API](https://developer.android.com/reference/android/view/ViewStructure)、[`ViewNode.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/contentcapture/ViewNode.java) 与 [`FillRequest` API](https://developer.android.com/reference/android/service/autofill/FillRequest)：异步子节点的前置条件、ContentCapture 的接口限制和内联建议的启用条件。
 - [`AutofillManager.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/autofill/AutofillManager.java) 与 [`IAutoFillManager.aidl`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/autofill/IAutoFillManager.aidl)：焦点触发、会话状态、`oneway` 调用和结果接收器等待。
 - [`ActivityThread.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ActivityThread.java) 与 [`AssistStructure.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/assist/AssistStructure.java)：主线程采集、虚拟节点等待与分段 Binder 传输。
 - [`Session.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/autofill/java/com/android/server/autofill/Session.java) 与 [`AutofillInlineSuggestionsRequestSession.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/autofill/java/com/android/server/autofill/AutofillInlineSuggestionsRequestSession.java)：assist request、FillContext、provider 与 IME inline suggestions 协作。
