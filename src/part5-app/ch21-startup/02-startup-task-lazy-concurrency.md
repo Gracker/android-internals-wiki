@@ -267,7 +267,7 @@ Device(12 ms) → Config(10 ms) ┘
 <!-- gracker-diagram: a223-06-timeout-late-result -->
 ![等待方超时返回后，底层操作仍可能继续运行](../../assets/diagrams/ch21/a223-06-timeout-late-result.png)
 
-图：重试时给新请求分配新的代际标识。旧请求即使晚到，写入共享状态前也要核对标识，不能覆盖新结果。
+图：重试时给新请求分配新的代际标识。旧请求即使晚到，写入共享状态前也要核对标识，别覆盖新结果。
 
 - 超时后能否取消底层操作？
 - 晚到结果是否还允许写共享状态？
@@ -445,7 +445,7 @@ manager.start();
 - 默认 executor 的核心线程数和最大线程数都取 `Runtime.getRuntime().availableProcessors()`。后台任务共用无界 `LinkedBlockingQueue`，积压再多也不会突破这个上限。`AlphaConfig` 允许核心线程空闲超时退出，实际线程数可以低于上限。
 - `Task.run()` 返回后立刻标记完成并通知后继，不支持异步完成信号。
 - 用户 `run()` 外层没有 `try/finally`；异常会阻止完成通知，后继可能永远不启动。
-- 如果主线程调用 `waitUntilFinish()`，而启动图还要等排在主线程上的任务完成，双方就会互相等待。带超时的重载也会阻塞调用线程，超时不代表图已完成。
+- 如果主线程调用 `waitUntilFinish()`，而启动图还要等排在主线程上的任务完成，双方就会互相等待。带超时的重载也会阻塞调用线程。超时返回时，图可能还没完成。
 - Alpha 的 execute priority 用于后继通知列表和 Manager 的附加任务列表排序；它和全局 executor 优先队列是两回事，普通 FIFO 队列里已经提交的任务不会因此重新排序。
 - `Task` 耗时用 `System.currentTimeMillis()` 相减，可能受墙钟校时影响；新维护分支应以同一单调时基记录区间，并分别记录排队与执行阶段。
 - 状态机把非 IDLE 的重复 `start()` 报告为可能存在循环，但没有在执行前输出完整环路径。
@@ -499,7 +499,7 @@ Main 线程上禁止：
 
 #### 8.2 CPU 任务
 
-CPU 并发度没有 `availableProcessors() + 1` 这样的固定公式。Android 17 的 `availableProcessors()` 查询系统配置的处理器数量。它告诉不了我们哪些核能分给启动任务，更反映不出大小核性能、调频、温度、RenderThread 竞争和设备负载。
+CPU 并发度没有 `availableProcessors() + 1` 这样的固定公式。`availableProcessors()` 查询的是系统配置的处理器数量，它告诉不了我们哪些核能分给启动任务，更反映不出大小核性能、调频、温度、RenderThread 竞争和设备负载。
 
 CPU executor 应：
 
@@ -625,7 +625,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 <!-- gracker-diagram: a223-13-early-failure-safe-graph -->
 ![早期失败需要独立状态，下一次启动按条件切安全图](../../assets/diagrams/ch21/a223-13-early-failure-safe-graph.png)
 
-图：记录状态的代码不能依赖实验 DAG。上次没写入成功标记，也可能是正常退出、超时或记录过期，不能一律计成崩溃。
+图：记录状态的代码要独立于实验 DAG。上次没写入成功标记，也可能是正常退出、超时或记录过期，别一律计成崩溃。
 
 ### 11. 可观测性：测量排队和结果
 
@@ -651,7 +651,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 <!-- gracker-diagram: a223-14-task-time-boundaries -->
 ![依赖就绪、入队、开始和逻辑完成需要分别打点](../../assets/diagrams/ch21/a223-14-task-time-boundaries.png)
 
-图：这里画的是经过队列的任务。`start - submit` 包含排队时间，`finish - start` 包含挂起和阻塞，两段都不能直接当作 CPU 时间。
+图：这里画的是经过队列的任务。`start - submit` 包含排队时间，`finish - start` 包含挂起和阻塞，两段都是经过的时间，CPU 时间要另算。
 
 验证优化时我们使用与 21.1 相同配置的 Macrobenchmark：
 
@@ -694,7 +694,7 @@ I/O 任务会阻塞，线程数却要有个上限。启动时大量并发读会�
 - [ ] 每个任务有维护负责人（owner）、进程、阶段、线程和完成定义。
 - [ ] 硬依赖、软依赖、失败和降级语义明确。
 - [ ] 构图阶段检查缺失节点、环、phase 与进程。
-- [ ] Main 不阻塞等待 worker，尤其不能挡住 worker 完成所需的 Main 回调。
+- [ ] Main 不阻塞等待 worker，尤其要让 worker 完成所需的 Main 回调照常执行。
 - [ ] 异步 API 的逻辑完成点进入任务状态。
 - [ ] 超时不会把硬依赖伪装成成功。
 - [ ] executor 有界，并记录排队与运行时间。
@@ -773,9 +773,9 @@ StrictMode 可以帮我们发现主线程上的磁盘、网络等违规访问，
 
 #### 3.1 首帧提交的判定信号
 
-`setContentView()` 后调用 `view.post { ... }`，即使返回成功，传入的 `Runnable` 回调也可能还没进主线程消息队列。已经挂到窗口上的 View 会把回调交给 UI 线程的 `Handler`。还没挂上时，View 先暂存回调，等挂到窗口上再转交。
+`setContentView()` 后调用 `view.post { ... }`，即使返回成功，传入的 `Runnable` 回调也可能还没进主线程消息队列。View 已经挂到窗口上时，会把回调交给 UI 线程的 `Handler`；还没挂上时，它先暂存回调，等挂到窗口上再转交。
 
-那回调开始执行时，首帧就提交了吗？`ViewRootImpl` 调度 Traversal（按需测量、布局和绘制）时会插入同步屏障。此后投递到屏障后面的普通同步消息要等这次遍历，异步消息可以先通过。即使回调确实排在遍历之后，也不能据此判断渲染结果已经提交。
+那回调开始执行时，首帧就提交了吗？`ViewRootImpl` 调度 Traversal（按需测量、布局和绘制）时会插入同步屏障。此后投递到屏障后面的普通同步消息要等这次遍历，异步消息可以先通过。即使回调确实排在遍历之后，光凭这一点我们也判断不了渲染结果已经提交。
 
 `ViewTreeObserver.registerFrameCommitCallback()` 从 API 29 开始提供，硬件渲染窗口可以用它观察当前渲染内容是否已提交到 swap chain（等待显示的一组图形缓冲区）。要观察首帧，得赶在首帧绘制前注册。下面的 `startupScheduler` 和 `Trigger` 由应用定义，回调只通知调度器，不直接做初始化：
 
@@ -1005,9 +1005,9 @@ Play Feature Delivery 的按需模块不一定随基础模块一起安装。用�
 - **ID 为 `0`**：请求的拆分包已经安装，不会创建新会话。直接检查模块是否可用，别让用户等一个不会到来的安装回调。
 - **ID 非零**：用这个 ID 匹配状态更新，跟踪等待、下载和安装。遇到 `REQUIRES_USER_CONFIRMATION` 要请求用户确认，确认通过也要继续等安装结果。取消请求只是尽力而为，以实际状态为准。
 
-提交请求和安装过程中都可能出错。网络、存储、Play 能力或内部错误要有可恢复的出口。不再接收更新时注销监听器。Activity 重建或进程重启后，先重查 `installedModules`，还没装好再查询现有会话。会话状态用于跟踪进度，不能代替安装检查。
+提交请求和安装过程中都可能出错，网络、存储、Play 能力或内部错误都要有可恢复的出口。不再接收更新时注销监听器。Activity 重建或进程重启后，我们先重查 `installedModules`，还没装好再查询现有会话。会话状态用于跟踪进度，安装检查要另外做。
 
-访问代码和资源前，确认目标模块在 `installedModules` 中。这个集合不含基础模块，但会计入通过 SplitCompat 已可访问的模块。按官方接入方式为基础 `Context` 和模块里的 Activity 启用 SplitCompat。其他模块里已经创建的组件要访问新资源时，优先用应用上下文；也可以重建组件，或为它重新安装 SplitCompat。
+访问代码和资源前，我们先确认目标模块在 `installedModules` 中：这个集合不含基础模块，但会计入通过 SplitCompat 已可访问的模块。然后再按官方接入方式，为基础 `Context` 和模块里的 Activity 启用 SplitCompat。其他模块里已经创建的组件要访问新资源时，优先用应用上下文；也可以重建组件，或为它重新安装 SplitCompat。
 
 <!-- gracker-diagram: a223-20-on-demand-install -->
 ![新建安装会话后跟踪进度，访问前检查模块和上下文](../../assets/diagrams/ch21/a223-20-on-demand-install.png)
@@ -1142,7 +1142,7 @@ Perfetto 用时间线确认主线程、CPU、I/O、Binder 与帧的关系。Andr
 
 我们做并发优化，起点仍是启动任务图：节点代表工作，单向边代表依赖。完整启动指标从系统启动请求开始；应用内部 DAG 只能覆盖其中可观测的任务段。沿任务依赖走到首帧或 fully drawn 的最长路径，是这张任务图对相应指标的关键路径——首帧对应 TTID，fully drawn 表示应用声明主要内容已经可用，对应 TTFD。
 
-把任务的提交、开始和逻辑完成三个点标到同一条时间线上。提交到开始，先查任务走了队列还是直接交给新线程。开始到完成，再对照线程轨道和协程打点，看哪些时间在 CPU 上执行，哪些在等 CPU、锁或同步 Binder，哪些是协程挂起。函数入口和出口之间的耗时已经包含这期间的等待，不能把等待时长再加一遍。跨线程时也别把并行片段的 CPU 时间直接相加当作经过的时间。
+我们把任务的提交、开始和逻辑完成三个点标到同一条时间线上。提交到开始，先查任务走了队列还是直接交给新线程。开始到完成，再对照线程轨道和协程打点，看哪些时间在 CPU 上执行，哪些在等 CPU、锁或同步 Binder，哪些是协程挂起。函数入口和出口之间的耗时已经包含这期间的等待，等待时长再加一遍就算重了。跨线程时也别把并行片段的 CPU 时间直接相加当作经过的时间。
 
 最后回到首帧的消费者。任务执行期间，主线程也许一直在做别的工作。要判断它拖慢首帧多久，得看主线程何时需要这个结果、当时还有哪些依赖没完成。
 
@@ -1165,7 +1165,7 @@ Perfetto 用时间线确认主线程、CPU、I/O、Binder 与帧的关系。Andr
 
 #### 2.1 `execute()` 的三段决策
 
-`ThreadPoolExecutor` 是 JDK 提供的通用线程池执行器，Android 17 的 libcore 采用 OpenJDK 实现。[`execute()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java#1302) 有两处调用 `reject(command)`，其中一处就在任务成功入队之后：
+`ThreadPoolExecutor` 是 JDK 提供的通用线程池执行器，基线 libcore 采用 OpenJDK 实现。[`execute()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java#1302) 有两处调用 `reject(command)`，其中一处就在任务成功入队之后：
 
 1. 工作线程数少于 `corePoolSize` 时，先调用 `addWorker(command, true)` 尝试新建线程来执行任务。成功就返回；如果返回 `false`，就重新读取线程池状态，继续往下走。
 2. 线程池仍在运行时，调用 `workQueue.offer()` 尝试入队。入队成功后再查一次状态：如果线程池已关闭，而且成功从队列中移除了这个任务，就调用拒绝处理器。否则，若工作线程数为零，就尝试补一个线程来取任务。
@@ -1407,11 +1407,11 @@ App Startup 1.2.0 只负责发现和依赖顺序：它按 `dependencies()` 先�
 
 #### 7.2 WorkManager 用于需要持久执行的工作
 
-这里看 WorkManager 2.12.0（`minSdk` 已从 23 提到 24）。在本文的 Android 10～17 范围内，系统端用 JobScheduler 调度持久工作，应用进程内还有 `GreedyScheduler` 尝试执行符合条件的任务。比如要求设备空闲的任务，后者就不会接手。不能从入队时刻推算任务何时一定会开始。
+这里看 WorkManager 2.12.0（`minSdk` 已从 23 提到 24）。在本文的 Android 10～17 范围内，系统端用 JobScheduler 调度持久工作，应用进程内还有 `GreedyScheduler` 尝试执行符合条件的任务。比如要求设备空闲的任务，后者就不会接手。所以单凭入队时刻，我们推算不了任务何时一定会开始。
 
 普通 `Worker.doWork()` 同步返回结果，返回就算结束。只提交一个异步请求就返回成功，会让后继提前执行。回调式工作可用 `ListenableWorker`，挂起式工作可用 `CoroutineWorker`。普通后台 Worker 的执行上限是 10 分钟，也可能提前被停止。收到停止信号后要释放资源，WorkManager 会忽略之后返回的结果。
 
-[长时间运行的 Worker](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running) 可以超过 10 分钟，走前台服务路径，需要显示通知。目标 API 从 29 起，使用位置要声明相应的前台服务类型；从 30 起，摄像头和麦克风也有对应要求；从 34 起，所有长时间运行的 Worker 都要指定类型并满足相应权限要求。
+[长时间运行的 Worker](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running) 可以超过 10 分钟，走前台服务路径，需要显示通知。目标 API 从 29 起，使用位置要声明相应的前台服务类型。从 30 起，摄像头和麦克风也有对应要求。从 34 起，所有长时间运行的 Worker 都要指定类型并满足相应权限要求。
 
 Android 16 起，即使在运行前台服务，相关作业也可能耗尽 [JobScheduler 配额](https://developer.android.com/about/versions/16/behavior-changes-all#job-quota-opt)。遇到执行过的任务又回到 `ENQUEUED`，在 API 31 及以上可以查 `WorkInfo.getStopReason()`（WorkManager 2.9.0 起提供）。`STOP_REASON_QUOTA` 表示配额耗尽；如果是 Worker 自己返回 `Result.retry()`，这里会是 `STOP_REASON_NOT_STOPPED`。
 
@@ -1466,7 +1466,7 @@ WorkManager 从 2.6 起用 App Startup 自动初始化。要改为按需初始�
 
 我们分析启动并发问题时，按以下顺序来：
 
-1. 用 Android App Startups 轨道定位启动样本，按首帧或完整绘制信号对应的帧标出窗口终点。缺少完整绘制信号时，不拿启动切片的右边界代替 TTFD；
+1. 用 Android App Startups 轨道定位启动样本，按首帧或完整绘制信号对应的帧标出窗口终点。缺少完整绘制信号时，不拿启动切片的右端代替 TTFD；
 2. 查看主线程是 Running（正在 CPU 上执行）、Runnable、Sleeping 还是阻塞在锁/Binder 上；
 3. 按任务 ID 对齐提交、入队、出队和开始事件。没有任务切片，先查是否被拒、取消或漏了打点。确认执行线程后，再看 `sched_waking`、`sched_switch` 和线程状态，区分还在队列里等与线程已就绪却没拿到 CPU；
 4. 对齐 RenderThread、Binder、GC、磁盘与 CPU frequency（处理器当时的运行频率），判断后台任务有没有挤压首帧；
