@@ -32596,7 +32596,7 @@
       "created_run_id": "20261228-180526-c7947bc6",
       "details": "命令搜索 ShellMain 等字样会漏掉 wmshell.*，且 Shell 主执行器可复用宿主。RecentsView.applyLoadPlan 有显式埋点，须区分延后与空列表分支；Quickstep 引用需切换到 r1。",
       "id": "finding-f1c203922a46",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "log_path": "",
       "severity": "P1",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/WindowManager/Shell/src/com/android/wm/shell/dagger/WMShellConcurrencyModule.java#101",
@@ -32618,7 +32618,7 @@
       "created_run_id": "20261228-180526-c7947bc6",
       "details": "SurfaceFrame 和 DisplayFrame 的 token 用途不同，不能从字段名推断独立分配。需要明确关联字段、采集和呈现边界。",
       "id": "finding-719decbb4abb",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "log_path": "",
       "severity": "P1",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp#1215",
@@ -32640,7 +32640,7 @@
       "created_run_id": "20261228-180526-c7947bc6",
       "details": "补全 DualShadeFlag 桌面兼容与资源条件、Idle 模糊日志条件；不能按状态栏左右位置判来源，也不能仅凭线程开关认定回调已迁移。",
       "id": "finding-f58f09e80b90",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "log_path": "",
       "severity": "P2",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/shade/shared/flag/DualShadeFlag.kt#36",
@@ -32663,7 +32663,7 @@
       "created_run_id": "20261228-180526-c7947bc6",
       "details": "区分准备、剩余 Action、校验和列表渲染，避免把内存告警等同异步错误或掉帧；说明 NSSL 的显式测量和重叠处理条件。",
       "id": "finding-4eb916f8b2bf",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "log_path": "",
       "severity": "P2",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationRowContentBinderImpl.kt#1276",
@@ -32687,7 +32687,7 @@
       "created_run_id": "20261228-180526-c7947bc6",
       "details": "需区分平台代码所用的已弃用 AsyncTask 与 App 选择，说明通知展示前提、Android 12 自定义模板和 SplashScreen 冷温热启动边界与旧实现迁移风险。",
       "id": "finding-453b13646879",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-28-180526-20261228-180526-c7947bc6-aiw-review-finalize-apply.md",
+      "log_path": "",
       "severity": "P2",
       "source_paths": [
         "https://developer.android.com/reference/android/os/AsyncTask",
