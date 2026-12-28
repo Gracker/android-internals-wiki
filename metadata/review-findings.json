@@ -32553,6 +32553,9 @@
     },
     {
       "chapter": "src/part2-performance/ch07-smoothness/04-systemui-performance.md",
+      "close_note": "§7.4 L152/169、214/257：inflate 与 entry 各保留一次完整释义。NSSL 排查时分开统计通知记录和通知行；有 entry 未必有 row。AOSP android-17.0.0_r1：ShadeViewProviderModule.kt:93–115，NotifInflaterImpl.java:61–81，NotificationEntry.java:100–115、727–729，NotificationRowBinderImpl.java:130–168，NotificationStackScrollLayout.java:1123–1151。全章 regloss 从 2 降至 0，章节转 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261228-173526-rework-45990f32",
       "created_at": "2026-12-28T16:09:45.888824+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261228-160026-cn-rewrite-45990f326930e59c",
@@ -32561,10 +32564,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261228-160026-cn-rewrite-45990f326930e59c.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "entry / inflate 各有一对同术语不同文案括注，rankable H2 停在 regloss 地板",
       "type": "style-gloss",
-      "updated_at": "2026-12-28T16:09:45.888824+08:00"
+      "updated_at": "2026-12-28T17:41:56.863647+08:00"
     },
     {
       "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
