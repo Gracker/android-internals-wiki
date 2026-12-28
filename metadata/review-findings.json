@@ -32565,6 +32565,23 @@
       "summary": "entry / inflate 各有一对同术语不同文案括注，rankable H2 停在 regloss 地板",
       "type": "style-gloss",
       "updated_at": "2026-12-28T16:09:45.888824+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
+      "created_at": "2026-12-28T16:45:30.625370+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261228-163026-cn-rewrite-4d6023fa05f33d4c",
+      "details": "第 6 轮 aiw-chinese-rewrite（run 20261228-163026-cn-rewrite-4d6023fa05f33d4c；此前 changed 轮 20261011-013034 / 20261018-220020 / 20261022-013020 / 20261031-193020 / 20261215-010007 均 pushed，另有 2 轮已退役 deepseek-cn、3 次配图提交与 1 次 96449c871 括注恢复）。12-15 第 5 轮 evidence 已记 structural_floor 1.0（while-in-use 两种括注）但未开 finding，本轮按规则补开。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块按 rank 口径重算：全文（strip_for_prose）neg 0.0 / jargon 0.0 / regloss 1 / banned [] / long_paras 0 / 我们 62 / cjk 12446，与 12-15 第 5 轮 after 值逐项相同；自 12-15 收口后没有任何提交再碰本章（最后一次 c31895036 2026-12-15 05:55:31 +0800 [hermes-aiw] aiw-chinese）。\n可进 rank 的 H2（cjk≥800）只有「机制、系统边界与排查」（5666）与「案例：能量归因、修复与复测」（6619）。最差 H2 1.0 = regloss 1：\n1) L254「while-in-use（仅使用期间允许）」与 L285「while-in-use（WIU，仅使用期间允许）」——同一术语两种括注内文，compare 的删除括注检查同时保护两处；术语另以 plain 形式出现在 L351、L712。WIU 缩写在 L286 / L289（图 alt）/ L293 / L440（表格）/ L1076 继续使用，合并时必须保留缩写定义。\n次差 H2「案例：能量归因、修复与复测」0.0。分数无关残留：1 处 ≥2 分号长句（L601（73 汉字 / 2 分号）），无 >220 汉字正文长段（1 个纯列表块超 220 字，非正文段落），无括号后多余空格、无禁用词 / AI 腔句式，3 处既有填充副词（L131「确实」、L336「真正」、L892「确实」，均为既有功能性用法）；11 个表格中 10 个有 lead-in，仅 L1088 版本表直接跟在 H2「版本与实现边界」（cjk 1，不可 rank）之后；0 处双空行。唯一合规 compare 杠杆是「我们」+1（7 个 H3/H4 小节尚无「我们」，其中 3 个有正文），按车道规则不构成一轮有效改写。\n本轮三组 scratch 合并实验（A 删 L285 括注 / B 把 L285 统一为 L254 文案 / C 把 L254 改为含 WIU 的完整括注并删 L285 括注）全部 pass=false，错误均为「删除括注」，仓库文件未动。\nrank --top 80 --exclude-days 3：本章原始第 25 行（1.0），上方 22 行为未跟踪 iCloud 重名副本，真实第 3 行；12-15 收口时 top 60 已不含本篇（第 20 行 1.5），分数未变、上方章节改完后上浮回选中。\n合并建议（需 aiw-polish-rework 或人工 non-lane 提交）：把首次出现处 L254 改为「while-in-use（WIU，仅使用期间允许）」，L285 改为不再加注的「while-in-use」（WIU 缩写由 L254 定义，L286 起的用法不受影响）；或反之保留 L285 的括注、把 L254 改为 plain。合并后 regloss 归零、最差 H2 离开 rank 池。在该 finding 关闭前，本车道每次 fire 只需 preflight 后 close needs-human-review。",
+      "id": "finding-495534f37e11",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261228-163026-cn-rewrite-4d6023fa05f33d4c.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "src/part2-performance/ch11-power/02-app-power-optimization-cases.md"
+      ],
+      "status": "open",
+      "summary": "受保护括注下限：while-in-use 两处括注内文不同（L254「仅使用期间允许」/ L285「WIU，仅使用期间允许」），使「机制、系统边界与排查」H2 的 rank 分数停在 1.0，cn-rewrite 车道内无法再降",
+      "type": "style-gloss",
+      "updated_at": "2026-12-28T16:45:30.625370+08:00"
     }
   ],
   "schema_version": 1
