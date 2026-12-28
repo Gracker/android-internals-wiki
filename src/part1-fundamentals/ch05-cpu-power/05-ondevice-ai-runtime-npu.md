@@ -2,13 +2,14 @@
 title: Android 端侧 AI Runtime 与 NPU 性能边界
 chapter: '5.5'
 section: '5.5'
-status: finalized
+status: needs-review  # finding-85b523029bb8
 applicable_versions: Android 8.1 (API 27) - Android 17 (API 37)
 last_verified: '2026-11-15'
 last_verified_against: Android API reference API 37 + Android 17 release notes + AOSP android-17.0.0_r1 + LiteRT NPU/Google Tensor/Qualcomm/MediaTek + LiteRT performance measurement + ML Kit GenAI/AICore docs
 confidence: medium-low
 last_idle_audit_at: '2026-11-15T18:43:42+08:00'
 last_source_verified_at: '2026-11-15T18:43:42+08:00'
+last_body_apply_at: '2026-12-29T07:21:10+08:00'
 consolidated_from:
 - src/part1-fundamentals/ch05-cpu-power/16-gpu-npu-heterogeneous-scheduling.md
 - src/part1-fundamentals/ch05-cpu-power/5.30-android17-ondevice-intelligence-framework-performance.md
@@ -20,6 +21,10 @@ sources:
   path: developer.android.com/ndk/guides/neuralnetworks
 - type: official
   path: developer.android.com/ai/aicore
+- type: official
+  path: developers.google.com/ml-kit/genai
+- type: official
+  path: developers.google.com/ml-kit/genai/prompt/android/get-started
 - type: official
   path: ai.google.dev/edge/litert/android/gpu
 - type: official
