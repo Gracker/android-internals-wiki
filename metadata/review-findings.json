@@ -32115,6 +32115,140 @@
       "summary": "连接示例未区分拿到 Binder 和业务就绪，未交代尚未运行的服务如何随绑定创建。",
       "type": "lifecycle",
       "updated_at": "2026-12-28T10:16:59.822333+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
+      "close_note": "按示例分支说明 previous 缺失、抛出、返回及 CAS 重入的终止行为；标注 API 36 弃用 getId() 和分版本写法。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "created_at": "2026-12-28T10:42:55.932253+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "details": "§2.1 误把 previous 当成系统 handler，漏掉空值、抛出异常和重入分支；示例未交代 getId() 在 API 36 弃用。",
+      "id": "finding-17-9-handler",
+      "log_path": "logs/audit/2026-12-28-20261228-103526-idle-audit-bc6a9e95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/java/lang/Thread",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/RuntimeInit.java"
+      ],
+      "status": "fixed",
+      "summary": "默认异常代理的终止条件与线程 ID 版本边界",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-28T10:48:32.970135+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
+      "close_note": "区分 si_addr 有效性与上下文指针，解释管道阻塞、掩码与备用栈、处理器签名与重置时机，交叉检查 Crashpad 客户端与 debuggerd。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "created_at": "2026-12-28T10:42:56.015035+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "details": "§1、3、6、7 把故障地址当成必有字段，混淆 Crashpad 传递的上下文与地址提取；预开管道仍可能阻塞，回调签名混用也不能断言必然崩溃。",
+      "id": "finding-17-9-signal",
+      "log_path": "logs/audit/2026-12-28-20261228-103526-idle-audit-bc6a9e95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/libdebuggerd/utility.cpp",
+        "https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/proto/tombstone.proto",
+        "https://pubs.opengroup.org/onlinepubs/9799919799/functions/write.html",
+        "https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaction.html"
+      ],
+      "status": "fixed",
+      "summary": "Native 信号的地址有效性和交接条件",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-28T10:48:33.048453+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
+      "close_note": "核对 0600 与 adb root，明确 Runtime 屏蔽、SignalCatcher 等待、历史范围和 API 37 判空条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "created_at": "2026-12-28T10:42:56.097074+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "details": "§4 把 adb 与有权读原文件混同，误将屏蔽 SIGQUIT 归到等待线程，未明确最近记录的范围与可空字段。",
+      "id": "finding-17-9-anr",
+      "log_path": "logs/audit/2026-12-28-20261228-103526-idle-audit-bc6a9e95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/vitals/anr",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java",
+        "https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/runtime.cc",
+        "https://developer.android.com/reference/android/app/ActivityManager"
+      ],
+      "status": "fixed",
+      "summary": "ANR 文件权限、信号屏蔽与退出历史范围",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-28T10:48:33.131123+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
+      "close_note": "按 POSIX 区分失败返回值与 errno，并用 Bionic 和 ART 的创建失败路径解释线程相关 OOM。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "created_at": "2026-12-28T10:42:56.183373+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "details": "§5.1 把 EMFILE、ENOMEM 写成 open/socket/dup、mmap 的返回值，可能导致采集器漏报；pthread_create 的错误通道不同。",
+      "id": "finding-17-9-errno",
+      "log_path": "logs/audit/2026-12-28-20261228-103526-idle-audit-bc6a9e95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html",
+        "https://pubs.opengroup.org/onlinepubs/9799919799/functions/socket.html",
+        "https://pubs.opengroup.org/onlinepubs/9799919799/functions/dup.html",
+        "https://pubs.opengroup.org/onlinepubs/9799919799/functions/mmap.html",
+        "https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_create.html",
+        "https://android.googlesource.com/platform/art/+/android-17.0.0_r1/runtime/thread.cc"
+      ],
+      "status": "fixed",
+      "summary": "资源耗尽时混淆 libc 返回值和 errno",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-28T10:48:33.216140+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
+      "close_note": "区分进程抽样、初始化和 allocation 抽样，补足帧指针和 API 可用性边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "created_at": "2026-12-28T10:42:56.266193+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "details": "§8 将不做进程抽样等同于每次都成功启用，未说明已有 malloc 分派表和帧指针缺失对诊断的影响。",
+      "id": "finding-17-9-gwp",
+      "log_path": "logs/audit/2026-12-28-20261228-103526-idle-audit-bc6a9e95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp",
+        "https://developer.android.com/ndk/guides/gwp-asan"
+      ],
+      "status": "fixed",
+      "summary": "GWP-ASan always 的初始化条件与可见栈",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-28T10:48:33.301347+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
+      "close_note": "明确全局回调与结果不保证，限定 ANOMALY 多包注册条件，保留冷启动采集延迟和 OOM 转交要求。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "created_at": "2026-12-28T10:42:56.349433+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261228-103526-idle-audit-bc6a9e95",
+      "details": "§9 缺少全局监听器与冷启动采集延迟条件，把 ANOMALY 的限制扩大到同 UID 多包及 APP_COMPAT。",
+      "id": "finding-17-9-profiling",
+      "log_path": "logs/audit/2026-12-28-20261228-103526-idle-audit-bc6a9e95-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/ProfilingTrigger",
+        "https://developer.android.com/reference/android/os/ProfilingManager"
+      ],
+      "status": "fixed",
+      "summary": "ProfilingTrigger 回调条件和多包限制",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-28T10:48:33.384007+08:00"
     }
   ],
   "schema_version": 1
