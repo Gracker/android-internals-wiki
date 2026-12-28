@@ -68,8 +68,7 @@ title: 混合栈与跨平台 APM (WebView / Flutter)
 
 > 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；Flutter 实现固定到 `3.47.0` tag（官方 SDK 归档的 `release_date` 为 2026-08-12 UTC，framework ref `4cf2416`）。2026-10-26 查得 stable 已为 `3.47.8`（归档时间 2026-10-23 UTC）；下文机制仍按固定 tag 解释，不把动态 API 文档的最新版与该 tag 混为一体。
 
-只记 Android 版本还不够。WebView provider 是实际提供 WebView 内核、可独立于系统更新的软件包，要记录它的 Chromium 版本。Flutter 则要看 APK 携带的 framework 版本、engine revision（引擎源码版本）和宿主配置。排查线上数据时，两边的版本要分开记。
-
+只记 Android 版本还不够。WebView provider 是实际提供 WebView 内核、可独立于系统更新的软件包，所以我们要另外记录它的 Chromium 版本。Flutter 则要看 APK 携带的 framework 版本、engine revision（引擎源码版本）和宿主配置。排查线上数据时，两边的版本我们分开记。
 
 ## 1. WebView 加载：用事件时间线计算端到端耗时
 
@@ -85,13 +84,11 @@ title: 混合栈与跨平台 APM (WebView / Flutter)
 | 内容出现 | Window 首帧、visual-state callback | FCP、LCP candidate | 页面开始绘制和主要内容候选 |
 | 业务可用 | Bridge ready、首个可用交互 | 业务 `app_ready` | 产品定义的可操作状态 |
 
-
-表里的 Web 事件用到两个基础概念：Navigation Timing 是浏览器记录文档导航、网络和文档事件时刻的标准性能条目，DOM（Document Object Model）则是浏览器用节点树表示的当前文档结构。这张表里最容易高估的是 `onPageFinished()`：它只表示 main frame 加载完成，官方 API 明确说明下一帧未必已经包含当时的 DOM。要判断内容有没有画出来，得看绘制信号；能不能操作，还得看业务状态。
+表里的 Web 事件那一列用到两个基础概念：Navigation Timing 是浏览器记录文档导航、网络和文档事件时刻的标准性能条目，DOM（Document Object Model）则是浏览器用节点树表示的当前文档结构。这张表里我们最容易高估的是 `onPageFinished()`：它只表示 main frame 加载完成，官方 API 明确说明下一帧未必已经包含当时的 DOM。所以内容画出来没有，要去看绘制信号；能否操作，则要看业务状态。
 
 绘制侧我们主要看两个指标：FCP（First Contentful Paint）记录首个文本、图片等内容开始绘制的时刻，LCP（Largest Contentful Paint）跟踪加载期间最大的内容元素候选。业务 `app_ready` 则由产品定义，表示数据、路由和关键交互已经可用。文档生命周期、内容绘制和业务可用是三类不同的问题，我们要分开回答。
 
-TTI（Time to Interactive）估计页面何时能稳定响应输入。浏览器没有对应的 Performance Entry（标准化的性能记录对象），从 `loadEventEnd` 也推不出 TTI。这个指标对偶发网络请求和 Long Task（长时间占用网页主线程的任务）过于敏感。Lighthouse 10 把它的评分权重降到 0，在 HTML 报告中隐藏了它，但当时的 JSON 输出仍保留这个值。线上 WebView 我们用业务 `app_ready`，再按 provider 支持情况补充 LCP、Long Tasks 或 INP（Interaction to Next Paint，衡量用户交互到下一次绘制的响应延迟）。
-
+TTI（Time to Interactive）估计页面何时能稳定响应输入。这个指标对偶发网络请求和 Long Task（长时间占用网页主线程的任务）过于敏感，浏览器也没有对应的 Performance Entry（标准化的性能记录对象），从 `loadEventEnd` 推不出它；Lighthouse 10 把它的评分权重降到 0，在 HTML 报告中隐藏了它，但当时的 JSON 输出仍保留这个值。所以线上 WebView 我们用业务 `app_ready`，再按 provider 支持情况补充 LCP、Long Tasks 或 INP（Interaction to Next Paint，衡量用户交互到下一次绘制的响应延迟）。
 
 SPA（Single Page Application，单页应用）还会带来一类特殊情况：same-document navigation（不创建新文档的页面内导航）在页面内完成，因此既不会自动产生新的 Navigation Timing，也不会重置常规 document 级 LCP。H5 指 WebView 中运行的网页业务，它的路由层需要自己发出 `route_id`、route start 和 route ready。一次 document load 的 LCP 只属于这一次加载，后续每个 soft navigation（不重新加载顶层文档的软导航）我们都要单独计算。
 
@@ -315,13 +312,11 @@ fun sampleWebClock(
 
 页面隐藏或触发 `pagehide` 时，FCP 可能已经进了观察器队列，回调却还没执行。`disconnect()` 会清空队列，所以还没报过 FCP 时，我们先用 `takeRecords()` 取出待派发的条目。回调和收尾逻辑共用 `reportFcp()`，只报一次。观察器已安装但到收尾时仍没取到有效 FCP，就记 `not_observed`。
 
-LCP observer 给出的是候选序列。示例在可信的 `pointerdown`、`keydown`、页面隐藏或 `pagehide` 时先 `takeRecords()`，再上报最后一个有效候选；没有候选就记 `not_observed`。`finalizationReason` 记录采集器为什么停止观察 LCP，不能据此推断浏览器何时停止生成候选。页面持续可见且无输入时，超时快照只能叫 `lcp_candidate`。
+LCP observer 给出的是候选序列。示例在可信的 `pointerdown`、`keydown`、页面隐藏或 `pagehide` 时先 `takeRecords()`，再上报最后一个有效候选；没有候选就记 `not_observed`。`finalizationReason` 记录的是采集器这一侧为什么停止观察 LCP；浏览器何时停止生成候选，要另找依据判断。页面持续可见且无输入时，超时快照只能叫 `lcp_candidate`。
 
+采集范围上，示例只取顶层文档首次可见期间的绘制条目，不汇总 iframe 内的绘制。首次隐藏或 `pagehide` 就解除监听，此时文档可能还在。同一个 document 我们不重复安装，避免 SPA 或 bfcache 恢复后用 `buffered` 重放旧 FCP/LCP。bfcache 返回是旧文档恢复，恢复、业务 ready 与可见状态要另记，旧文档的 LCP 仍归原来那次加载。合法骨架、轮播和业务内容替换各有各的语义，我们判定页面可用时要把它们考虑进去，最大元素候选只是其中一个输入。
 
-示例只采集顶层文档首次可见期间的绘制条目，不汇总 iframe 内的绘制。首次隐藏或 `pagehide` 就解除监听，此时文档可能还在。同一个 document 不重复安装，避免 SPA 或 bfcache 恢复后用 `buffered` 重放旧 FCP/LCP。bfcache 返回是旧文档恢复，恢复、业务 ready 与可见状态要另记，旧文档的 LCP 仍归原来那次加载。合法骨架、轮播和业务内容替换各有各的语义，判定页面可用要把它们考虑进去，最大元素候选只是其中一个输入。
-
-每条样本同时记录 WebView provider 包名、`versionName`、Chromium 主版本、AndroidX WebKit 版本和 `supportedEntryTypes`（当前 provider 支持的性能条目类型）。已知缺少某项能力时记 `unsupported`。如果拿不到类型列表，`observe()` 又没抛异常，也不能据此认定支持：浏览器可能忽略不认识的类型。此时没收到条目就记 `not_observed`，改看可用的绘制指标、业务 ready、DOM 与像素信号，不给缺失值填 0。
-
+每条样本同时记录 WebView provider 包名、`versionName`、Chromium 主版本、AndroidX WebKit 版本和 `supportedEntryTypes`（当前 provider 支持的性能条目类型）。已知缺少某项能力时记 `unsupported`。如果拿不到类型列表，`observe()` 又没抛异常，支持与否还要看后面有没有条目到达：浏览器可能忽略不认识的类型。此时没收到条目就记 `not_observed`，我们改看可用的绘制指标、业务 ready、DOM 与像素信号，不给缺失值填 0。
 
 ## 2. H5 白屏：多信号判定与三态像素结论
 
@@ -333,16 +328,13 @@ LCP observer 给出的是候选序列。示例在可信的 `pointerdown`、`keyd
 | DOM / 业务 | 可见节点面积、文本/图片、`app_ready` | canvas/WebGL 的程序绘制内容、video、跨域 iframe 与仅用于占位的骨架屏 |
 | 像素 | 目标 Window 根 Surface 中可复制的区域内容 | 合法白页、主题、同窗口遮罩/骨架；独立 Surface、IME 或其他 Window 不属于这份根 Surface 拷贝 |
 
-
 先看成本最低的生命周期信号，它也最容易误读：`onPageCommitVisible()` 的官方语义是旧导航内容不会再被绘制，下一次 draw 可能只显示 WebView 背景，也可能显示新页面的一部分；单看它，我们确定不了首屏是否有效。
 
 `postVisualStateCallback()`（API 23 起）保证回调完成后的下一次 draw 包含发起请求时已有的 DOM 更新，也可能包含后续更新。要保证这第一帧能画出来，WebView 必须已挂到视图树上。如果它是 `INVISIBLE`，要在 `onComplete()` 中改成 `VISIBLE`；如果是 `GONE`，除了在回调里设为可见，还要事先给布局参数指定固定宽高。`onPageCommitVisible()` 同样受这些条件约束。
 
 如果 WebView 已挂到窗口上，正要从屏外移入，可以考虑 `setOffscreenPreRaster(true)`（API 23 起，默认关闭）减少闪烁。预栅格化会增加内存占用，官方建议只给少量可见或即将移入的 WebView 开启，尺寸不要超过设备屏幕。
 
-回调到达时，像素未必已经显示。`postOnAnimation` 是帧回调，通常早于该帧 draw，因此在里面立刻 PixelCopy，采到的未必是已提交的新像素。
-
-所以要更接近“已提交”这一步，API 29+ 且硬件渲染时可结合 `registerFrameCommitCallback()`，等帧已提交 swap chain 再复制；这一步也只到 swap chain，面板呈现还在后面。API 26—28 至少观察真实 draw，并把后续 PixelCopy 视作未严格绑定特定帧的快照。visual state 覆盖普通元素、图片、CSS animation、WebGL 和 canvas，video tag 不在其保证范围内。
+回调到达时，像素未必已经显示。`postOnAnimation` 是帧回调，通常早于该帧 draw，因此在里面立刻 PixelCopy，采到的未必是已提交的新像素。所以要更接近“已提交”这一步，API 29+ 且硬件渲染时可结合 `registerFrameCommitCallback()`，等帧已提交 swap chain 再复制；这一步也只到 swap chain，面板呈现还在后面。API 26—28 至少观察真实 draw，并把后续 PixelCopy 视作未严格绑定特定帧的快照。visual state 覆盖普通元素、图片、CSS animation、WebGL 和 canvas，video tag 不在其保证范围内。
 
 <!-- gracker-diagram: ch17-11-09-draw-commit-copy -->
 ![visual state、draw、commit 与 PixelCopy](../../assets/diagrams/ch17/ch17-11-09-draw-commit-copy.png)
@@ -485,7 +477,7 @@ fun sampleWebViewPixels(
 
 ## 3. WebView renderer：退出是直接证据，无响应是状态信号
 
-在多进程模式下，WebView 把网页代码执行与绘制放在独立的 sandboxed renderer process（受权限隔离的渲染进程）里。renderer 退出时，App 进程可能还活着。只接 Java/Kotlin crash handler（异常处理回调），我们就可能漏掉黑屏、白屏或重载前的 renderer 退出与无响应事件。反过来，如果整个 App 进程被系统回收，就不能指望靠 `onRenderProcessGone()` 记录这次进程死亡。
+在多进程模式下，WebView 把网页代码执行与绘制放在独立的 sandboxed renderer process（受权限隔离的渲染进程）里，所以 renderer 退出时，App 进程可能还活着。这时我们只接 Java/Kotlin crash handler（异常处理回调），就可能漏掉黑屏、白屏或重载前的 renderer 退出与无响应事件；反过来，如果整个 App 进程被系统回收，`onRenderProcessGone()` 也就指望不上了。
 
 ### 3.1 API 26+：处理 `onRenderProcessGone()`
 
@@ -536,7 +528,7 @@ class ApmWebViewClient(
 }
 ```
 
-这段代码没有自动重放 POST、表单和支付导航。恢复前先看重复执行会不会增加业务副作用，也就是操作是否幂等。支付或表单提交不能默认按幂等操作处理。即使请求可以安全重试，如果是加载特定页面时 renderer 崩溃，新建 WebView 后立即加载同一页也可能再次崩溃。样本还要记录 provider 版本、前后台状态、进程内存压力、容器是否仍可见，以及退出前最近一次导航和 Bridge 活动。
+这段代码没有自动重放 POST、表单和支付导航。恢复前我们先看重复执行会不会增加业务副作用，也就是操作是否幂等；支付或表单提交，默认按非幂等操作处理。即使请求可以安全重试，如果是加载特定页面时 renderer 崩溃，新建 WebView 后立即加载同一页也可能再次崩溃。样本还要记录 provider 版本、前后台状态、进程内存压力、容器是否仍可见，以及退出前最近一次导航和 Bridge 活动。
 
 <!-- gracker-diagram: ch17-11-13-renderer-cleanup -->
 ![renderer 退出后的逐实例清理](../../assets/diagrams/ch17/ch17-11-13-renderer-cleanup.png)
@@ -555,7 +547,7 @@ renderer_unresponsive_repeat
 renderer_responsive
 ```
 
-同一次无响应期间，我们只累计重复回调的次数。5 秒是连续两次回调的最短间隔，不能拿它推算卡住的起始时刻。单进程模式下 `renderer` 可以为 `null`。收到无响应通知后，WebView 不会自动终止 renderer，我们也不建议默认调用 `terminate()`。
+同一次无响应期间，我们只累计重复回调的次数。5 秒是连续两次回调的最短间隔，卡住的起始时刻要另找依据推算。单进程模式下 `renderer` 可以为 `null`。收到无响应通知后，WebView 不会自动终止 renderer，我们也不建议默认调用 `terminate()`。
 
 多进程模式下，如果业务决定调用 `WebViewRenderProcess.terminate()`（API 29 起），要把调用结果和退出事件分开记。返回 `true` 表示可以终止该 renderer，`false` 表示未能终止；对尚未启动或已经退出的 renderer 调用没有效果。确认退出看 `onRenderProcessGone()`。共享该 renderer 的每个 WebView 都要处理这个回调，漏掉任何一个，App 进程也会被终止。
 
@@ -564,7 +556,7 @@ renderer_responsive
 
 图：把连续无响应回调聚成一个状态区间，重复计数并以 responsive 结束。 重复回调最短间隔5秒，实际间隔可更长；terminate 可能影响共享 renderer 的全部实例。
 
-用 AndroidX WebKit 兼容接口时，先通过 `WebViewFeature.isFeatureSupported()` 分别检查 `WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE`（监听响应状态）和 `WEB_VIEW_RENDERER_TERMINATE`（终止 renderer）。较低 Android API 上也可能由新 provider 提供兼容功能，能监听无响应不代表能终止进程。
+用 AndroidX WebKit 兼容接口时，我们先通过 `WebViewFeature.isFeatureSupported()` 分别检查 `WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE`（监听响应状态）和 `WEB_VIEW_RENDERER_TERMINATE`（终止 renderer）。较低 Android API 上也可能由新 provider 提供兼容功能，所以两项要分开检查：能监听无响应是一回事，能终止进程是另一回事。
 
 ### 3.3 组合信号与 `suspected` 标记
 
@@ -577,7 +569,6 @@ API 26—28 没有平台 `WebViewRenderProcessClient`，provider 又不支持兼
 
 所以我们的样本要明确写 `signal_strength=direct|state|suspected` 和 `signal_source`，三档依次是直接回调、状态变化信号和间接怀疑。只有 `onRenderProcessGone()` 能把 renderer 退出写成直接事件，超时推断到 suspected 为止，冒充 crash 会把归因带偏。
 
-
 ## 4. JSBridge：先保证来源可信，再测排队和序列化
 
 JSBridge 是网页 JavaScript 与 Android 代码之间的通信接口，它的安全风险和性能问题经常一起出现：一个允许任意 frame 调用的高频接口，既可能被不可信 iframe 触发，也会让宿主承担消息解析、排队和线程切换的成本。
@@ -588,7 +579,7 @@ JSBridge 是网页 JavaScript 与 Android 代码之间的通信接口，它的�
 
 以 AndroidX WebKit `1.18.0` 为例，`onPostMessage()` 在 UI 线程执行。我们只接受受控 HTTPS 主 frame 的消息，先检查 `message.type` 再取载荷：对 ArrayBuffer 消息调用字符串 `data` getter 会抛 `IllegalStateException`。字符串长度是 UTF-16 单元数，还要检查实际 UTF-8 字节数是否超过示例设定的 64 KiB。解析、schema 与导航校验交给后台 worker。
 
-参数类型 `Executor` 本身不保证换线程。这里要求调用方提供带有界队列的后台执行器，拒绝任务时抛 `RejectedExecutionException`，例如使用 `ThreadPoolExecutor.AbortPolicy`。如果改用 `CallerRunsPolicy`，队列饱和时解析工作可能回到 UI 线程；用 `DiscardPolicy` 静默丢弃，示例的 `dropCount` 又会漏计。
+参数类型 `Executor` 本身不保证换线程。这里我们要求调用方提供带有界队列的后台执行器，拒绝任务时抛 `RejectedExecutionException`，例如使用 `ThreadPoolExecutor.AbortPolicy`。如果改用 `CallerRunsPolicy`，队列饱和时解析工作可能回到 UI 线程；用 `DiscardPolicy` 静默丢弃，示例的 `dropCount` 又会漏计。
 
 ```kotlin
 @UiThread
@@ -676,7 +667,6 @@ Native 主动向页面发送 Web message 时，同样要指定精确 `targetOrig
 
 Native 调 JavaScript 这边同样有线程纪律：`evaluateJavascript()` 必须在 WebView 的 UI 线程调用，结果回调也回到 UI 线程。它虽然是异步 API，但调用之前的 UI 排队、renderer 执行、结果序列化和回调派发，每一环都可能慢。
 
-
 ### 4.3 Bridge 调用的阶段拆解
 
 我们要让一次 Bridge 调用经得起事后解释，建议为抽样的调用记录：
@@ -713,13 +703,11 @@ Native 调 JavaScript 这边同样有线程纪律：`evaluateJavascript()` 必�
 | 3.38—3.41 | 默认合并；`FlutterLoader` 发现旧 opt-out key 为 `true` 时抛出异常 | 升级前移除旧 key，按合并模型解释主线 engine |
 | 3.44—3.47.0 | 默认合并；旧 key 移入 <code>Flutter<wbr>Engine<wbr>Flags.<wbr>DISABLED_<wbr>FLAGS</code>，`FlutterLoader` 发现该 metadata key 存在即拒绝，并非静默忽略 | 升级前删除旧 key，设成 false 也不能代替删除；Android Native 同样拒绝禁用合并 |
 
-
 task runner 是 engine 向某类线程角色投递工作的执行队列。合并后，Dart framework 的 build/layout/paint 与 Android Platform 共享宿主主线程，Raster（把图层数据转成 GPU 可绘制内容）和 IO runner 仍是独立角色。
 
-排查插件耗时，先看 Android 端创建 `MethodChannel` 时传了什么 `TaskQueue`。默认的消息处理器跑在平台主线程，合并后它执行得太久会挤占 Dart UI 时间，长 Dart build 也会推迟平台回调。若插件指定了 `makeBackgroundTaskQueue()` 创建的后台队列，就要看处理器在哪个线程执行、哪些工作又切回了主线程。旧版或定制 engine 中，Platform 和 UI 也可能分属不同的 OS 线程。
+排查插件耗时，我们先看 Android 端创建 `MethodChannel` 时传了什么 `TaskQueue`。默认的消息处理器跑在平台主线程，合并后它执行得太久会挤占 Dart UI 时间，长 Dart build 也会推迟平台回调。若插件指定了 `makeBackgroundTaskQueue()` 创建的后台队列，我们就要看处理器在哪个线程执行、哪些工作又切回了主线程。旧版或定制 engine 中，Platform 和 UI 也可能分属不同的 OS 线程。
 
 维护者 issue 在 2025-05-20 的更新中说明 3.32 stable 已默认合并，这描述的是当时的状态；首次默认合并的版本，我们要按各个 tag 的解析器与 task runner 创建逻辑核对，本表另外核对了 3.29 tag。
-
 
 这里的默认值来自完整初始化链，我们要沿整条链核对：3.27 的 `Settings` 成员虽初始为 true，Android 的命令行解析又按 enable 开关重设；3.29 则按“没有 disable 开关”得出 true。3.44/3.47 的 Java flag 表和 Native `SettingsFromCommandLine(..., true)` 共同限制旧退出方式。只搜索 `FlutterLoader` 某个字符串是否消失，或只读一个 C++ 成员初值，都会判断错。
 
@@ -733,7 +721,6 @@ task runner 是 engine 向某类线程角色投递工作的执行队列。合并
 vsync 是显示系统按刷新周期发出的垂直同步信号，Flutter 接的也是它。Flutter 3.47.0 的 Android `VsyncWaiter` 从平台信号取得帧时序：可用时走 `impeller::android::Choreographer` 封装的 NDK（Native Development Kit，Android 原生代码工具与 API） Choreographer 路径，回退实现用 Java `Choreographer.postFrameCallback()`，再经 `FlutterJNI.onVsync()` 交给 engine；engine 据此调度 Dart frame 与 raster。
 
 “使用同一个 vsync 源”和“走完整 Android View 绘制阶段”是两回事。FlutterView 完成宿主接入后，Dart framework 负责构建、布局和绘制，`RenderView.compositeFrame()` 把 layer tree（待合成的图层树）构造成 `Scene`，交给 engine 栅格化。Android 的 JankStats、FrameMetrics 和主线程消息能反映宿主侧的帧和线程症状。要区分 UI 构帧慢、raster 慢，还是从 vsync 到栅格化结束的总耗时过长，我们看 `FrameTiming`；需要逐帧关联线程时，再采 Perfetto 系统 trace。
-
 
 ### 5.3 `FrameTiming` 同时看 build、raster 与 total span
 
@@ -848,7 +835,7 @@ class FlutterFrameReporter {
 }
 ```
 
-reporter 保留同一 callback 实例来移除注册。每个实例最多一批通道调用在途，上一批还没返回时，新到的一批直接丢弃并计数。每批上限默认 60 帧，可设为 1—120。代码按时间顺序挑帧，名额用完后连 `shouldKeep` 都不再调用，排在后面的异常帧也可能丢失。`shouldKeep` 返回 `false` 的普通抽样跳过不计入 `droppedFrames`。
+我们看这份 reporter 的几处约束。它保留同一 callback 实例来移除注册；每个实例最多一批通道调用在途，上一批还没返回时，新到的一批直接丢弃并计数。每批上限默认 60 帧，可设为 1—120。代码按时间顺序挑帧，名额用完后连 `shouldKeep` 都不再调用，排在后面的异常帧也可能丢失。`shouldKeep` 返回 `false` 的普通抽样跳过不计入 `droppedFrames`。
 
 发送错误（包括 MissingPluginException）与采样器异常都不会传进业务回调；stop 不取消已发送的一批，也不承诺对端已经处理。多 engine 场景还需在 Native 汇总预算。这里直接传结构化 Map，避免先 JSON 编码再交给 MethodChannel 重复编码。
 
@@ -859,30 +846,30 @@ reporter 保留同一 callback 实例来移除注册。每个实例最多一批�
 
 ### 5.4 raw timestamp（未经跨运行时时钟映射的原始时间戳）与 Native 接收时间的时钟差异
 
-`FrameTiming.timestampInMicroseconds(phase)` 返回微秒数。要算一帧有多慢，先看取的是哪个 `phase`。示例记录的 `vsyncStart`、`buildStart`、`rasterFinish` 在同一条帧时间轴上，可以在同一 engine 内排序、做差。API 不保证这条时间轴的参考起点与 Dart `DateTime` 或 Android `elapsedRealtime` 一致，不能把微秒数除以 1000 就当成 `elapsed_realtime_ms`。
+`FrameTiming.timestampInMicroseconds(phase)` 返回微秒数。要算一帧有多慢，先看取的是哪个 `phase`。示例记录的 `vsyncStart`、`buildStart`、`rasterFinish` 在同一条帧时间轴上，我们可以在同一 engine 内排序、做差。API 不保证这条时间轴的参考起点与 Dart `DateTime` 或 Android `elapsedRealtime` 一致，所以微秒数除以 1000 得到的只是 engine 时间轴上的毫秒数，直接写进 `elapsed_realtime_ms` 就混用了两条时间轴。
 
 `FramePhase.rasterFinishWallTime` 要单独存。Flutter `3.47.0` 的 `FrameTimingsRecorder::RecordRasterEnd()` 连续读了两次时间：`rasterFinish` 取 `TimePoint::Now()`，`rasterFinishWallTime` 取 `TimePoint::CurrentWallTime()`。后者用来和系统日历时间对照，可能随校时跳变。计算 `totalSpan` 要用 `rasterFinish - vsyncStart`，换成 `rasterFinishWallTime` 就混用了两种时钟。
 
 Native 这边，我们在收到 `frameTimings` 时记录：
 
 - `batch_receive_elapsed_ns`；
-- `delivery_mode=batched`（按批传输，不代表每批都等满了定时窗口）；
+- `delivery_mode=batched`（按批传输，每批未必等满了定时窗口）；
 - 构建模式与批次大小；
 - MethodChannel 的排队时间（需另有入队和开始执行的时间戳）；
 - 每帧原始 phase timestamp 与时长。
 
-接收时间只说明这一批最迟此时已经到达。首帧可能很快送到，暂停、冻结、线程拥塞和通道排队又可能让整批晚到，既不能写成 `±1000 ms` 的校准误差，也不能说至少延迟了 1000 ms。在同一条帧时间轴上按秒聚合，用原始帧时间戳和时长就够了。要判断某一帧是否和 Native ANR、Binder 调用或 SurfaceFlinger 合成帧重叠，还要在同一次测试里检查 Perfetto 的 engine、Choreographer、gfx（图形）和 sched（线程调度）轨迹。
+接收时间只说明这一批最迟此时已经到达。首帧可能很快送到，暂停、冻结、线程拥塞和通道排队又可能让整批晚到，所以到达时刻和各帧发生时刻之间的差距，没有对称的 `±1000 ms` 可写，“至少延迟了 1000 ms”这样的下界也给不出。在同一条帧时间轴上按秒聚合时，我们用原始帧时间戳和时长就够了。要判断某一帧是否和 Native ANR、Binder 调用或 SurfaceFlinger 合成帧重叠，还要在同一次测试里检查 Perfetto 的 engine、Choreographer、gfx（图形）和 sched（线程调度）轨迹。
 
 <!-- gracker-diagram: ch17-11-25-batched-clock -->
 ![批次到达时间与每帧 raw 时间](../../assets/diagrams/ch17/ch17-11-25-batched-clock.png)
 
-图：用帧时间轴上的时间戳排序和做差，排除 `rasterFinishWallTime`。Native 另记批次接收时间；约 1 秒或 100 ms 的交付节奏不能用来估算校准误差上限。
+图：用帧时间轴上的时间戳排序和做差，排除 `rasterFinishWallTime`。Native 另记批次接收时间；约 1 秒或 100 ms 只是通常的交付节奏，校准误差上限要另找依据估算。
 
 ### 5.5 Dart 异常的“是否已处理”语义
 
-`FlutterError.onError` 接收 Flutter framework 捕获的异常，默认处理器是 `FlutterError.presentError`。监控接入时先保存原处理器，采集失败也要让原处理器照常执行。若应用显式设为 `null`，框架会静默忽略错误。Flutter 不推荐这样配置，但监控擅自补调 `presentError` 会改变应用的日志行为。上报代码自身不能抛异常，框架不会替这个处理器捕获异常。
+`FlutterError.onError` 接收 Flutter framework 捕获的异常，默认处理器是 `FlutterError.presentError`。监控接入时我们先保存原处理器，采集失败也要让原处理器照常执行。若应用显式设为 `null`，框架会静默忽略错误。Flutter 不推荐这样配置，但监控擅自补调 `presentError` 会改变应用的日志行为。上报代码自身的异常要自己捕获，框架不会替这个处理器捕获异常。
 
-isolate 是 Dart 拥有独立内存和事件循环的执行单元。`PlatformDispatcher.instance.onError` 接收 root isolate（应用入口所在 isolate）的未捕获错误。返回 `true` 表示已经处理，返回 `false` 则交给宿主的兜底机制。APM 要保留原处理器的返回语义，不能因为写入监控队列就返回 `true`。如果虚拟机或进程在回调前已终止或失去响应，这里也收不到错误；即使回调执行了，进程仍可能退出。child isolate（应用额外创建的 isolate）的错误不会直接触发这个回调，需要通过 isolate error listener 或应用已有的转发机制接入。
+isolate 是 Dart 拥有独立内存和事件循环的执行单元。`PlatformDispatcher.instance.onError` 接收 root isolate（应用入口所在 isolate）的未捕获错误。返回 `true` 表示已经处理，返回 `false` 则交给宿主的兜底机制。APM 要保留原处理器的返回语义：写入监控队列只算采集到，返回值仍沿用原处理器的结果。如果虚拟机或进程在回调前已终止或失去响应，这里也收不到错误；即使回调执行了，进程仍可能退出。child isolate（应用额外创建的 isolate）的错误不会直接触发这个回调，需要通过 isolate error listener 或应用已有的转发机制接入。
 
 <!-- gracker-diagram: ch17-11-26-dart-error-boundaries -->
 ![framework、root 与 child isolate 的错误路径](../../assets/diagrams/ch17/ch17-11-26-dart-error-boundaries.png)
@@ -891,7 +878,7 @@ isolate 是 Dart 拥有独立内存和事件循环的执行单元。`PlatformDis
 
 事件类型我们至少区分下面几种：
 
-- framework-caught error：例如构建失败时，框架可以用 `ErrorWidget` 替代出错的组件。是否恢复看业务处理，单凭错误回调不能判定 crash；
+- framework-caught error：例如构建失败时，框架可以用 `ErrorWidget` 替代出错的组件。是否恢复看业务处理，单凭错误回调还判定不了 crash；
 - root-isolate unhandled error：保留 handler 的 handled 结果；
 - child-isolate error：记录 isolate 与转发来源；
 - Android/NDK engine 或 plugin crash：进入 Native crash 管道；
@@ -899,10 +886,9 @@ isolate 是 Dart 拥有独立内存和事件循环的执行单元。`PlatformDis
 
 样本同时保留 Flutter framework 版本、engine revision、线程模型、renderer backend（实际使用的渲染后端）、GPU、route 与 `engine_id`——同一进程可以创建多个 engine，只有 `session_id` 时区分不开它们。
 
-
 ## 6. Session Timeline：共享关联键，保留各运行时语义
 
-前面各节的事件分散在 Native、WebView 和 Flutter 三边，统一时间线要把 FCP、Flutter UI 构帧和 Android first draw 各自放回正确的位置，并保留事件与观察时刻。这里的 `surface_id` 是 SDK 的逻辑容器标识（Window/WebView/FlutterView 实例），不是 Native Surface 句柄或 SurfaceFlinger Layer ID；如需同系统帧关联，还要现场对应真实对象与代次。根 ID 由 Native 容器生成：
+前面各节的事件分散在 Native、WebView 和 Flutter 三边，我们要用一条统一时间线把 FCP、Flutter UI 构帧和 Android first draw 各自放回正确的位置，并保留事件与观察时刻。这里的 `surface_id` 是 SDK 的逻辑容器标识（Window/WebView/FlutterView 实例），不是 Native Surface 句柄或 SurfaceFlinger Layer ID；如需同系统帧关联，还要现场对应真实对象与代次。根 ID 由 Native 容器生成：
 
 - `session_id`：一次业务页面访问或流程；
 - `surface_id`：Activity Window、WebView 或 FlutterView 实例；
@@ -935,7 +921,6 @@ schema 是所有运行时共同遵守的字段名称、类型和含义约定，�
 
 我们把事件时间与观察时间分开存，查询端才不会把 MethodChannel 收包时刻当作 Flutter 单帧发生时刻，或把 `onPageFinished()` 当作像素已经显示。缺失字段使用 `unsupported`、`not_observed` 或 `inconclusive`，不使用 0。
 
-
 ### 6.2 会话 ID 在复用与进程重启下的维护
 
 WebView 返回历史页时，旧 document 可能还在；bfcache、same-document route 与 main-frame navigation 的指标统计方式各不相同。FlutterView 可以 detach 后再 attach，同一个 FlutterEngine 还可能服务新的页面。ID 我们建议按下面的规则维护：
@@ -947,8 +932,7 @@ WebView 返回历史页时，旧 document 可能还在；bfcache、same-document
 - App 进程重启后另起一个单调时钟会话，服务端可用业务 trace 做弱关联，两段记录是否连续要另行确认；
 - 页面进入后台时关闭像素判断窗口，恢复后重新校准 Web 时钟与可见状态。
 
-
-同一会话里可以并排看容器创建、WebView 导航、FCP/LCP、业务 ready、白屏判定、Bridge 高耗时、Flutter 慢帧、网络与异常。各运行时保留自己的指标定义。时钟还没对齐时，不能按收包顺序推断事件先后；即使先后明确，判断因果也要核对调用关系和线程轨迹。
+同一会话里我们可以并排看容器创建、WebView 导航、FCP/LCP、业务 ready、白屏判定、Bridge 高耗时、Flutter 慢帧、网络与异常，各运行时保留自己的指标定义。时钟还没对齐时，收包顺序只能当参考，事件先后要等时钟对齐后再推断；即使先后明确，判断因果也要核对调用关系和线程轨迹。
 
 ### 6.3 上线前验证采集器本身
 
@@ -959,9 +943,7 @@ WebView 返回历史页时，旧 document 可能还在；bfcache、same-document
 3. 时钟：冷启动、长时间后台、系统时间跳变、provider/engine 更新与高负载队列；
 4. 开销：主线程时间、worker queue、Bitmap 峰值、MethodChannel bytes、CPU、drop count 和上传量。
 
-
 最后是隐私和采样预算：白屏截图不上传，Bridge 参数默认不采集，URL 去掉 query（`?` 后的查询参数）、fragment（`#` 后的页内标识）与用户标识，异常栈按现有隐私策略脱敏。采样器达到 CPU、内存或队列预算时，优先丢正常帧和重复状态，保住 renderer gone、确认白屏与异常摘要。
-
 
 ## 参考资料
 
