@@ -179,6 +179,80 @@
       "status": "appended",
       "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑"
     },
+    "2026-12-29-tech-okhttp-httpengine-alpha01/okhttp-httpengine alpha01： Catch Silent OkHttp Fallbacks-中文翻译.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "122e652b96b9a65d",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798533287.6088424,
+      "score": 8,
+      "sha256": "505b32ccea62172ac9f7e43d8f435a980d77c61e76b0f4370f4ef8354a4a7892",
+      "size": 13281,
+      "status": "appended",
+      "title": "okhttp-httpengine alpha01：抓住 OkHttp 的静默回退"
+    },
+    "2026-12-29-tech-okhttp-httpengine-alpha01/okhttp-httpengine alpha01： Catch Silent OkHttp Fallbacks-篇首总结.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798533371.2367172,
+      "sha256": "6318dfc675cecd38cc47c21fc082040b563b1fdf6b1ed7510b6985a6c6140ebf",
+      "size": 245,
+      "status": "skipped-low-score"
+    },
+    "2026-12-29-tech-okhttp-httpengine-alpha01/okhttp-httpengine alpha01： Catch Silent OkHttp Fallbacks.md": {
+      "chapter": "待分类",
+      "entry_id": "10be94bd8c0eeacb",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798533256.0588405,
+      "score": 7,
+      "sha256": "23fb7304eea5acbc0079c00511091183c27475a9c569bb1dbd9090ec2481bac2",
+      "size": 13763,
+      "status": "appended",
+      "title": "okhttp-httpengine alpha01: Catch Silent OkHttp Fallbacks"
+    },
+    "2026-12-30-tech-7711955915188240384/为什么成熟 Android 项目几乎看不到 IdleHandler？-篇首总结.md": {
+      "chapter": "待分类",
+      "entry_id": "e36fe4e38324b541",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798575475.8234344,
+      "score": 7,
+      "sha256": "4b43352d0e65f2e8677bed306b4693cad0f7b36839bd7c497882309fe8924e9b",
+      "size": 222,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？-篇首总结"
+    },
+    "2026-12-30-tech-7711955915188240384/为什么成熟 Android 项目几乎看不到 IdleHandler？.md": {
+      "chapter": "待分类",
+      "entry_id": "e752a13e7df8acd6",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798575475.8230455,
+      "score": 14,
+      "sha256": "5a430cca2919ec50b24a70bf48e55b7823e282ef02e89274eb3baf8d96b8123d",
+      "size": 8444,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
+    },
+    "2026-12-30-tech-7712535963541012490/现代 Android 屏幕适配完全指南-篇首总结.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798575475.8260684,
+      "sha256": "2566abaf54aae6aa8f7ac1be86d036eca53a15c8d00f48d2927bd415bd6f24c5",
+      "size": 180,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-7712535963541012490/现代 Android 屏幕适配完全指南.md": {
+      "chapter": "待分类",
+      "entry_id": "1a2427b1844cc8d1",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798575475.8255763,
+      "score": 14,
+      "sha256": "f936d6f80894d3287477b6efa4609731d6bd0c4b3463bc1d0ba09c78097a309c",
+      "size": 33028,
+      "status": "appended",
+      "title": "现代 Android 屏幕适配完全指南现在的Android手机屏幕也太多了吧，这篇文章正是应对这种情况。现代 Andro"
+    },
     "Android/Android-17系统层面新特性/01-MemoryLimiter-cgroup-v2-应用内存限制.md": {
       "chapter": "ch04-memory",
       "entry_id": "454c2e0b7b734362",
@@ -10724,6 +10798,30 @@
       "status": "appended",
       "title": "同一个 App，五种手机五种死法：2026 年 Android 五大 ROM 兼容的 8 个真实坑这不是一篇\"适配 ch"
     },
+    "source/juejin-android/2026-12-30-77119559-为什么成熟 Android 项目几乎看不.md": {
+      "chapter": "待分类",
+      "entry_id": "1333942ee90014cd",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798575475.8218558,
+      "score": 14,
+      "sha256": "5a430cca2919ec50b24a70bf48e55b7823e282ef02e89274eb3baf8d96b8123d",
+      "size": 8444,
+      "status": "appended",
+      "title": "为什么成熟 Android 项目几乎看不到 IdleHandler？ 很多 Android 开发者第一次接触 `Idle"
+    },
+    "source/juejin-android/2026-12-30-77125359-现代 Android 屏幕适配完全指南.md": {
+      "chapter": "待分类",
+      "entry_id": "d2fe018488ad3c1a",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798575475.8223624,
+      "score": 14,
+      "sha256": "f936d6f80894d3287477b6efa4609731d6bd0c4b3463bc1d0ba09c78097a309c",
+      "size": 33028,
+      "status": "appended",
+      "title": "现代 Android 屏幕适配完全指南现在的Android手机屏幕也太多了吧，这篇文章正是应对这种情况。现代 Andro"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -14281,6 +14379,163 @@
       "size": 820,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-30-AI-Videos-are-a-lot-like-Six-Seven.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570992.4654539,
+      "sha256": "fb9a97b51198de603307eb29e4dc0d359c000c98387bae1ab7ea0635cce5c754",
+      "size": 5843,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Breaking-Anthropic-has-already-fallen-off-the-re.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570975.2033403,
+      "sha256": "53ffd4af3f85377717ddc32f0246c12af2193d0d1e534b564ea010fd4cd3e1e6",
+      "size": 5884,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Endings-and-Beginnings.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570980.1361072,
+      "sha256": "75e18d8752fd324f4b1a23e3be4b8be104337d21f4edf6f480255a4d05eb073a",
+      "size": 1869,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Game-Review-Split-Fiction.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570951.8844044,
+      "sha256": "5e512adebe2a6fb66d9c589f403ca6584e8b379c222daaf7f516c1d09ac5b479",
+      "size": 4822,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Good-Integers.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570988.557113,
+      "sha256": "b2a3fb135955c45564695d9a35e4ae1ed6f543d224295016f232eff269576b35",
+      "size": 1084,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Happy-Holidays.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570984.869334,
+      "sha256": "eabbc31d1a8c6f1e9be8ae818816b4a8d7249964341f96e709ff4439d6a2b821",
+      "size": 1278,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-How-I-build-and-release-Datasette-plugins-Datase.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570998.3566232,
+      "sha256": "e5689c3795825d462868a17f9762d62fb8f26ff726ceb7af9b6a7198df3b9530",
+      "size": 1036,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-I-Already-Had-tmux.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570964.7237806,
+      "sha256": "a9214ce57b35e7e03dd6757f4fb0be3dd72305f3fb3fd880ad3ba9ca0a185b8e",
+      "size": 6045,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Is-Scott-Aaronson-a-raging-doofus.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570945.354053,
+      "sha256": "c4010ca045b27593aceeac8e6bf9863e0ef888014a5d3906ee90bce9b9e6eb8c",
+      "size": 13981,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Making-Things-vs-Saying-Things.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570972.8168445,
+      "sha256": "544dfa8a548fffb7bbbb3cb7c6060d41995e884eb2fe1a22d4451dc2c1e203fe",
+      "size": 1985,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Nobody-Complains-About-Freedom-of-Speech.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570968.9869578,
+      "sha256": "038893e10165ce7d73ab4dd264734473516a56d69b1655cf4d4d7082146265b5",
+      "size": 1699,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-One-liner-for-percentile-annotations.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570959.8773804,
+      "sha256": "72c3597d283a1924218311b616e73486b051b7086a8dcb44c583e113681cb16c",
+      "size": 2352,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Pelican-brass-band-Christmas-carols.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570995.932224,
+      "sha256": "c1a4a45d9d67fa1c438e4d80bb9e844098c12453073cf16abdbf42facd3bdff6",
+      "size": 750,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Publishing-Git-repos-with-a-static-site-generato.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570978.3223047,
+      "sha256": "848382c3b16e4a2a1f9f172ea61546c40a2fa44575c245f23fbf1e41f52d8e53",
+      "size": 820,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Quoting-Sholto-Douglas-Anthropic.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570994.1995103,
+      "sha256": "a5ce562cc0fcf334b5b4b7a0dca6a511f74dc5eb9d663eeef0f91d413e0313cd",
+      "size": 1193,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Simple-VM-isolation-for-agents-on-macOS.md": {
+      "chapter": "待分类",
+      "entry_id": "a5f5b3cd1ed80010",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570954.703746,
+      "score": 7,
+      "sha256": "255d1df3c98a1013114b63f26583c6ab4d01b6992ae99884582bee658838bdb8",
+      "size": 3325,
+      "status": "appended",
+      "title": "Simple VM isolation for agents on macOS"
+    },
+    "source/rss-snapshot/2026-12-30-Site-updates.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570939.5613868,
+      "sha256": "4cd49deb31823a649ab962f21ebdf57f885749703d4ad2194c391ec9a8550a75",
+      "size": 475,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Solving-configuration-issues.md": {
+      "chapter": "ch03-input",
+      "entry_id": "fbe167f7c726e320",
+      "last_appended": "2026-12-30T05:25:26.690669+08:00",
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570990.3967667,
+      "score": 7,
+      "sha256": "69db12dfb603f84aba35bf845b6e5e32c88afc1d78529c04d6c4bbb536b996db",
+      "size": 5695,
+      "status": "appended",
+      "title": "Fixing miscellaneous monitor, keyboard, and terminal issues"
+    },
+    "source/rss-snapshot/2026-12-30-Top-10-posts-of-2026.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570961.7036595,
+      "sha256": "d28c6d3dd45966c7beb350366ca79e34c5600546349a7c6bb8219f15901c863a",
+      "size": 2175,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-Widest-possible-M-bius-strip.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570986.7102008,
+      "sha256": "b9f447442b7950e4adca4de4ad5bdbf9132cad586dae780b1083da22e9e77733",
+      "size": 1305,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2026-12-30-You-Can-t-Force-People-to-Fix-Things-An-Intervie.md": {
+      "last_seen": "2026-12-30T05:25:26.690669+08:00",
+      "mtime": 1798570981.8253968,
+      "sha256": "82172a102469314a93d1ba8f656e32de1bdad2676e0a145dcbe33ef791aa71fc",
+      "size": 1095,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -16088,24 +16343,24 @@
     }
   },
   "last_report": {
-    "appended": 13,
-    "considered": 41,
-    "cutoff": "2026-12-28T05:20:26.873342+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-29.md",
+    "appended": 9,
+    "considered": 30,
+    "cutoff": "2026-12-29T05:20:26.866933+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-30.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 3087,
+    "scanned": 3120,
     "skipped": {
       "existing_link": 0,
-      "low_score": 17,
-      "max_files": 11,
-      "old_unseen": 1472,
-      "path": 45,
-      "unchanged": 1529
+      "low_score": 21,
+      "max_files": 0,
+      "old_unseen": 1483,
+      "path": 48,
+      "unchanged": 1559
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-29T05:25:26.866933+08:00",
+  "last_run_at": "2026-12-30T05:25:26.690669+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
