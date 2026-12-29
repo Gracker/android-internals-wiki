@@ -8550,7 +8550,7 @@
       "summary": "--- 来源: https://raw.githubusercontent.com/androidx/androidx/androidx-main/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/ViewCompositionStrategy.android.kt 最终地址: https://raw.githubusercontent.com/andro",
       "chapter": "ch16",
       "processed_at": "2026-12-29T06:20:26.807077+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
       "score": 19,
       "target_path": "src/part3-tools/ch17-apm/09-crash-anr-internals.md",
       "route_confidence": 19,
@@ -8561,7 +8561,31 @@
         "andro",
         "references"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "status": "quarantined",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 19,
+      "quarantined_at": "2026-12-29T19:16:59+08:00",
+      "quarantined_run_id": "20261229-191527-325678ea",
+      "run_id": "20261229-191527-325678ea",
+      "quarantine_reason": "ViewCompositionStrategy.android.kt 说明 ComposeView 何时释放 Composition，无法据此判断应用是否崩溃、发生 ANR 或因内存不足被系统终止。",
+      "routing_finding": {
+        "id": "routing-8c7b97e543bb41ed",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "《17-组合生命周期实现》误分到 17.9「崩溃与 ANR 捕获机制」。",
+        "details": "源码第 84–106、185–197 行展示了视图脱离窗口、复用容器释放视图和生命周期进入 ON_DESTROY 时，哪些策略会调用 disposeComposition()。第 36–42 行提到外部注册可能让 Composition 无法被回收，但没有提供资源耗尽或进程退出的证据。请按 Compose 与 View 互操作中的资源释放问题重新核对材料归属。",
+        "chapter": "17.9",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/17-组合生命周期实现.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261229-191527-325678ea",
+        "created_at": "2026-12-29T19:16:59+08:00"
+      }
     },
     {
       "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/16-编译模式实现.md",
