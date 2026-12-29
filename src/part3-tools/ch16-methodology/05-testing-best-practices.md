@@ -2,10 +2,10 @@
 title: 性能测试最佳实践
 chapter: '16.5'
 section: '16.5'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-12-18'
-last_verified_against: AOSP android-17.0.0_r1 温控、显示、进程管理与 ART Service；AndroidX Benchmark 1.4.1 Maven 源码及制品、UI Automator 2.3.0、Firebase Performance 23.0.2 源码；Android、Perfetto 和 Firebase 官方文档。宿主验证包括 Kotlin 片段编译及合成样本合并测试，不代表设备基准实测。
+last_verified: '2026-12-29'
+last_verified_against: AOSP android-17.0.0_r1 温控、显示、进程管理与 ART Service；AndroidX Benchmark 1.4.1 Maven 源码及制品、Compose UI Test 1.12.0-alpha03、UI Automator 2.3.0 和 Firebase Performance 23.0.2 源码；Android、Google Play、Perfetto 和 Firebase 官方文档。宿主验证包括 Kotlin 片段编译和 Benchmark 合成样本合并测试，不代表真机基准或截图实测。
 confidence: medium-high
 sources:
 - type: official
@@ -68,6 +68,20 @@ sources:
   path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.4.1/benchmark-common-1.4.1-sources.jar
 - type: source
   path: https://dl.google.com/dl/android/maven2/com/google/firebase/firebase-perf/23.0.2/firebase-perf-23.0.2-sources.jar
+- type: official
+  path: https://developer.android.com/reference/kotlin/androidx/compose/ui/test/MainTestClock
+- type: official
+  path: https://developer.android.com/jetpack/androidx/releases/compose-ui#1.12.0-alpha03
+- type: official
+  path: https://developer.android.com/develop/ui/compose/testing/interoperability#uiautomator-interop
+- type: official
+  path: https://support.google.com/googleplay/android-developer/answer/9844486?hl=en
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0-alpha03/ui-test-android-1.12.0-alpha03-sources.jar
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-junit4-android/1.12.0-alpha03/ui-test-junit4-android-1.12.0-alpha03-sources.jar
+- type: source
+  path: https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.3.0/uiautomator-2.3.0-sources.jar
 tags:
   - benchmark
 related_chapters:
@@ -77,7 +91,7 @@ related_chapters:
 - '14.1'
 - '5.2'
 last_rework_at: '2026-12-18T09:41:36+08:00'
-last_review_finalize_at: '2026-12-18T12:33:53+08:00'
+last_review_finalize_at: '2026-12-29T10:22:24+08:00'
 last_body_apply_at: '2026-12-29T09:18:04+08:00'
 last_idle_audit_at: '2026-08-06T18:35:19+08:00'
 ---
@@ -155,7 +169,9 @@ Macrobenchmark 的目标应用要尽量接近 release：
 - 进程、Activity 与 task 是否存在；
 - 测试数据是否固定并完成准备。
 
-`StartupMode.COLD` 要求正式启动前目标进程不在运行。AndroidX Benchmark 1.4.1 默认还会尝试清理 shader cache（着色器缓存）和内核页缓存。清理页缓存时，API 31 起走系统属性路径；更早的量产镜像可能没有写入权限，日志里会出现 `Failed to drop kernel page cache`。报告里要逐项列出哪些缓存已清理、哪些没清成。即使两项都成功，也推不出业务缓存为空、账号已退出或应用刚安装。
+`StartupMode.COLD` 要求正式启动前目标进程不在运行。AndroidX Benchmark 1.4.1 默认还会尝试清理 shader cache（着色器缓存）和内核页缓存。即使两项都成功，也推不出业务缓存为空、账号已退出或应用刚安装。
+
+清理页缓存失败后，用例还能跑完吗？API 31 起，库把系统属性 `perf.drop_caches` 设为 `3`，等它回到 `0`。设置失败或等到超时，库会抛出异常。更早的量产设备上，写 `/proc/sys/vm/drop_caches` 可能只留下 `Failed to drop kernel page cache` 警告，用例仍会继续。报告里要逐项记录清理结果，别把“用例通过”当成页缓存已清空的证据。
 
 编译重置发生在一次 `measureRepeated` 的测量循环之前，不会因为测了多次冷启动就每次都重装。1.4.1 在 API 34 及以上使用 `verify` 和 `pm art clear-app-profiles`；API 24～33 的 root 会话用 `compile --reset`，非 root 会话则卸载重装，不保留应用数据。要测登录后的冷启动，先确认重置走了哪条路径，再准备并检查登录状态。
 
@@ -176,7 +192,7 @@ Macrobenchmark 的目标应用要尽量接近 release：
 4. 超出门控条件时暂停并冷却，样本标记为环境无效；
 5. 保存每次运行的起止热状态与冷却时间。
 
-`cmd thermalservice override-status` 让 `ThermalManagerService` 覆盖对外报告的热状态。状态变化时，监听者会收到通知，上层策略可能随之调整。这个命令改的只是对外报告的状态，传感器读数照旧，Thermal HAL、内核和厂商的温控也都还在工作。即使报告的状态正常，设备仍可能在降频。
+在 Android 17 的设备 shell 里，`cmd thermalservice override-status STATUS` 让 `ThermalManagerService` 覆盖对外报告的热状态。`STATUS` 要换成 `android.os.Temperature` 定义的有效状态码。状态变化时，监听者会收到通知，上层策略可能随之调整。传感器读数照旧，Thermal HAL、内核和厂商的温控也都还在工作。即使报告的状态正常，设备仍可能在降频。
 
 测试回调后执行 `cmd thermalservice reset`，再看 `dumpsys thermalservice` 的 `IsStatusOverride` 是否为 `false`。这只能确认覆盖已经解除。要判断设备能否继续测，还得对照温度、频率和冷机基线；热余量（headroom）预测有独立的采样和计算路径。
 
@@ -213,11 +229,13 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 
 亮度、自动亮度、主题和显示内容同样要保持一致。OLED 上切换深浅主题既改变显示功耗，也改变被测 UI，为散热把生产场景换成另一套主题不可取。测动画或转场时保留发布配置的 animation scale（动画时长缩放）；系统动画一关，被测路径就变了。
 
-比如，Compose 里有个方块从绿色变成红色。想核对中途的颜色，我们可以把 `ComposeTestRule` 的 `mainClock.autoAdvance` 设为 `false`，触发动画后调用 `mainClock.advanceTimeBy(50L)`，再用 `onRoot().captureToImage()` 截图和预期图比对。这里我们要求测试时钟前进 50 ms，`advanceTimeBy` 默认会把这段时间向上取整到帧时长的整数倍。用例甚至可能比动画本身跑得还快。截图对上了，也不能说明真机在第 50 ms 就画出了这个颜色。[来源: Compose 动画测试](https://developer.android.com/develop/ui/compose/animation/testing)
+比如，[Compose 动画测试](https://developer.android.com/develop/ui/compose/animation/testing)里有个方块从绿色变成红色。要核对中途的颜色，我们把 `ComposeTestRule` 的 `mainClock.autoAdvance` 设为 `false`，改变目标颜色，再调用 `mainClock.advanceTimeBy(50L)`。在 Android 上，绘制由 `Choreographer` 驱动，推进测试时钟并不保证画面已经更新。先调 `waitForIdle()` 等这次绘制完成，再用 `onRoot().captureToImage()` 截图和预期图比对。关闭自动推进后，`waitForIdle()` 不会继续拨动测试时钟。
 
-手动逐帧检查动画时，如果每帧都要查好几个节点，查询就会反复触发同步。Compose 的 `ui-test` 和 `ui-test-junit4` 从 `1.12.0-alpha03` 起提供 `runWithoutImplicitWait`，可以跳过这类重复等待。保持 `mainClock.autoAdvance = false`，每次用 `mainClock.advanceTimeByFrame()` 推进一帧，调用 `waitForIdle()` 等当前帧稳定后，在 UI 线程上执行 `runWithoutImplicitWait`。块内仅限只读断言，改变状态的操作放在块外。普通 UI 测试别照搬这个做法。[来源: Optimize animation tests](https://developer.android.com/develop/ui/compose/animation/testing)
+这就是动画播放到第 50 ms 时的颜色吗？[MainTestClock](https://developer.android.com/reference/kotlin/androidx/compose/ui/test/MainTestClock) 默认把请求的时长向上取整到整帧。假设测试帧长为 16 ms，`advanceTimeBy(50L)` 就会让时钟前进 64 ms。动画也没播满这 64 ms：改变状态后的第一帧先重组，下一帧动画才拿到起始时间，播放进度从零算起。用例甚至可能比动画本身跑得还快。截图对得上，也说明不了真机在第 50 ms 显示了什么。
 
-省下的是测试用例的等待时间。要看真机上有没有超时帧，我们另用 Macrobenchmark 的 `FrameTimingMetric` 测同一段动画。API 31 起，`frameOverrunMs` 为正就表示该帧超时了。要定位这些帧，打开对应迭代的 Perfetto trace，对照目标图层的 expected 和 actual FrameTimeline。[来源: Macrobenchmark 帧指标](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) [来源: Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
+手动逐帧检查动画时，查几个节点就可能反复等待同一帧稳定。Compose 的 `ui-test` 和 `ui-test-junit4` 从 [1.12.0-alpha03](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.12.0-alpha03) 起提供 `runWithoutImplicitWait`，可以省掉节点查询时的重复等待。保持 `mainClock.autoAdvance = false`，每次用 `mainClock.advanceTimeByFrame()` 推进一帧，调 `waitForIdle()` 等当前帧稳定，再用 `runOnUiThread` 在 UI 线程上执行 `runWithoutImplicitWait`。块内仅限只读断言，改变状态的操作放在块外。在其他线程上读多个节点，可能读到不同时刻的状态。普通 UI 测试别照搬这个做法。
+
+要看真机能否按时画完，我们另用 Macrobenchmark 的 [FrameTimingMetric](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) 测同一段动画。API 31 起，`frameOverrunMs` 为正表示应用帧超时。至于这一帧最后有没有晚显示，打开对应迭代的 [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)，对照目标图层的 expected 和 actual，点开 actual 看 `On time finish`（应用是否按时完成）和 `Present Type`（画面是否按时呈现）。
 
 ### 本地路径与网络路径的测试方案
 
@@ -275,7 +293,9 @@ Gradle 任务名随模块和构建变体变化。CI 要保存命令、版本和�
 | 暂停 JobScheduler 启动 | <code>adb shell pm bg-dexopt-job --disable</code> | 取消已由 JobScheduler（系统任务调度器）启动的任务，并停止后续调度 |
 | 恢复调度 | <code>adb shell pm bg-dexopt-job --enable</code> | 请求重新调度后台 dexopt，不等于立即执行 |
 
-`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。即便没有任务在运行，`--cancel` 也可能打印 `Background dexopt job cancelled`。单凭这行回执，判断不了后台负载是否已经消失，先复查任务记录和 trace。不带选项的 `pm bg-dexopt-job` 会启动任务并等待结束，查状态时避开它。
+`cancel-bg-dexopt-job` 是 `bg-dexopt-job --cancel` 的废弃别名。即便没有任务在运行，`--cancel` 也可能打印 `Background dexopt job cancelled`。单凭这行回执，判断不了后台负载是否已经消失，先复查任务记录和 trace。
+
+别用 `pm bg-dexopt-job` 查状态。即使已经有任务在跑，它也会等现有任务结束，再启动一个新任务并等待完成。给它传包名的旧用法也已废弃；要单独编译指定的包，Android 17 的命令提示建议改用 `pm compile -r bg-dexopt PACKAGE_NAME`。
 
 `--disable` 只管 JobScheduler 调度的任务，挡不住 shell 或系统通过其他路径启动任务；`system_server` 退出后，禁用状态也会丢失。脚本要记录初态，在外层 `finally` 或 `trap` 中按初态恢复，原本应当启用才执行 `--enable`。
 
@@ -284,7 +304,7 @@ Gradle 任务名随模块和构建变体变化。CI 要保存命令、版本和�
 
 ### 锁频的适用范围
 
-Microbenchmark（在进程内测量小段代码的 Jetpack 基准测试库）可以在有 root 权限的设备上锁定 CPU 频率，减少调频带来的波动。从 Benchmark 1.4.0 起，Gradle 插件把 `lockClocks` 和 `unlockClocks` 从根项目移到了基准测试子项目。找不到任务时，先查应用了插件的模块。
+Microbenchmark（在进程内测量小段代码的 Jetpack 基准测试库）可以锁定 CPU 频率，减少调频带来的波动。在 Benchmark 1.4.1 中，锁频需要设备有 root 权限。找不到 `lockClocks` 和 `unlockClocks` 时，先查应用了插件的模块：从 1.4.0 起，这两个 Gradle 任务就移到了基准测试子项目。预览版 1.6.0-alpha01 的 `lockClocks` 在设备支持时优先使用固定性能模式，1.6.0-alpha03 又修复了非 root 设备上的任务失败问题。升级后要重新检查温控和测量噪声。
 
 Macrobenchmark 这边情况不同：它测的是完整应用路径，DVFS（动态电压频率调节）、调度和 thermal 响应本来就是用户设备行为的一部分。直接写死 CPU0 的 sysfs governor（内核频率策略）或频率，这套配置一换 SoC 就失效，还可能改变线程迁移、GPU、内存和功耗行为。真要分析硬件上限时，我们就用设备专用、可恢复的实验配置，并把结果标成实验室上限，与用户代表性基线分开存放。
 
@@ -408,7 +428,9 @@ fun coldStartupWithRequiredBaselineProfile() {
 }
 ```
 
-`home_ready` 要换成能区分成功内容、空页和错误页的稳定控件标识。直接检查 `wait` 的返回值，超时就让用例失败。如果忽略返回值再查一次，控件恰巧在两次调用之间出现，超时也会被判成成功。这里等的是业务状态；TTID 和 TTFD 的终点由启动 trace 决定，不取 `wait` 返回的时刻。
+`home_ready` 要换成能区分成功内容、空页和错误页的稳定控件标识。示例按 View 资源 ID 查找，两个参数拼出来的是 `com.example.app:id/home_ready`。如果首页用的是 `Modifier.testTag("home_ready")`，从 Compose 1.2.0-alpha08 起，可以在这棵子树的上层用 `Modifier.semantics { testTagsAsResourceId = true }` 暴露标签。此时把选择器换成 `By.res("home_ready")`。带上包名反而匹配不到这个标签，页面明明已经显示，用例却会等到超时。详见 [Compose 与 UI Automator 互操作](https://developer.android.com/develop/ui/compose/testing/interoperability#uiautomator-interop)。
+
+直接检查 `wait` 的返回值，条件未满足就让用例失败。如果忽略返回值再查一次，控件恰巧在两次调用之间出现，超时也会被判成成功。这里等的是业务状态；TTID 和 TTFD 的终点由启动 trace 决定，不取 `wait` 返回的时刻。
 
 把 `baselineProfileMode` 设为 `BaselineProfileMode.Require`，同时让 `warmupIterations` 大于 0，库就会先安装 Baseline Profile 并编译，再运行预热用例，收集运行时 profile 后再编译一次。要分清两种 profile 的作用，可以在同一测试条件下分别测 `Require` 且不预热、`Disable` 且预热，以及 `None()`。
 
@@ -487,7 +509,7 @@ fun coldStartupWithRequiredBaselineProfile() {
 
 1. 先检查数据质量和覆盖范围，确认目标动作已完成。无效样本和目标失败分别记录，数字再好看也不算通过。
 2. 按预定规则检查候选版本是否违反绝对 SLO。
-3. 在同一台设备上按同一份测试合同对照两个版本，算出变化方向、绝对差和相对差。
+3. 在同一台设备上按同一份测试合同对照两个版本，报告变化方向和绝对差。基线为正且远离零、比值有意义时，再算相对变化。比如 `frameOverrunMs` 从负变正，说明从有余量变成了超时。用负的基线作分母，算出的百分比反倒是负数，这时直接报相差多少毫秒。
 4. 用预定的区间或重复 job 评估不确定性。相对基线的劣化要达到预定的工程幅度，且超出测量噪声，才足以阻断。涉及多个指标时，事先约定如何判定和控制错误率。
 5. 分别记下两项结果，再按预定规则合并。哪一项样本不足，就把那一项留待补样后再判。
 
@@ -601,7 +623,11 @@ CI 要避免同一设备并发测试，定期用固定工作负载检查设备�
 - `metrics` 保存单值指标的 `minimum`、`maximum`、`median` 和一维 `runs`。合并时，库先取所有迭代中出现过的单值指标名的并集，再跳过指标名不全的迭代。比如只有部分启动报出了 TTFD，缺 TTFD 的那次启动即使有 TTID，它的 TTID 也不会进入 `runs`。如果所有迭代都没有 TTFD，结果里就没有这个字段。
 - `sampledMetrics` 用二维 `runs` 保留每轮的样本数组，按所有帧合并后的分布计算 `P50`、`P90`、`P95`、`P99`。某个采样指标只在部分迭代出现时，合并会报错。
 
-所以，我们先对照 `repeatIterations` 和实际样本数。如果启动次数对不上，在 logcat 里搜 `Skipping results from iter`，按迭代编号回查 trace。跳过一轮后，数值和 trace 的配对就按迭代编号来，别再按数组下标一一对应。估计不确定性时，还要区分独立任务、任务内的迭代和迭代内的帧：独立重复按前两层来数，相邻帧留在第三层里。解析器还应：
+先把 `repeatIterations` 和各指标的 `runs` 长度对照。启动次数对不上时，在 logcat 里搜 `Skipping results from iter`。合并每个单值指标时，同一轮都可能再打印一次，所以要按用例和迭代编号去重，不能数日志行。
+
+举个例子：同一用例测了三轮启动，只有中间一轮缺 TTFD。迭代编号从零开始，日志里跳过的是编号 `1`，回查这次启动要找文件名带 `iter001` 的 trace。TTID 的 `runs[1]` 已经对应 `iter002`。如果三轮还都采集了帧耗时，帧耗时的 `runs[1]` 仍对应 `iter001`。没有日志或其他记录能还原编号时，别猜哪一轮缺了数据。
+
+估计不确定性时，要区分独立任务、任务内的迭代和迭代内的帧。同一次运行里的相邻帧不能当成多次独立运行。解析器还应：
 
 - 校验 schema（字段结构及版本约定）和 Benchmark 版本；
 - 保留 `runs`，不只保存 median；
@@ -622,6 +648,8 @@ CI 自己计算 P90 或置信区间时，我们要把插值方法和 bootstrap�
 Firebase Performance Monitoring（FPM）提供线上启动、网络和 custom code trace（自定义代码区间）数据。我们用它观察真实用户的版本趋势，它与受控设备上的合入前 benchmark 各管一段。
 
 ### 当前 custom code trace 限制
+
+启用 Performance Monitoring Gradle 插件的插桩后，可以用 `@AddTrace` 测一个方法从进入到返回用了多久，里面调用其他方法的耗时也算在内。但这条 trace 不能添加自定义指标或属性。要按业务状态分组，或记录这段时间处理了多少条数据，就用 `FirebasePerformance.getInstance().newTrace(name)` 手动创建 trace，自己调用 `start()` 和 `stop()`。
 
 Firebase 的 Android 自定义代码跟踪指南给出了以下约束：
 
@@ -651,7 +679,7 @@ Android Performance Monitoring SDK 19.0.10 起（对应 Firebase Android BoM 26.
 | 数据源 | 适合回答的问题 |
 |---|---|
 | Macrobenchmark / Microbenchmark | 候选改动在固定实验条件下是否回归 |
-| Android Vitals | Play 用户的启动、渲染、ANR 等版本趋势 |
+| Android vitals | Play 用户的启动、渲染、ANR 等版本趋势。数据只来自同意共享使用情况和诊断数据的用户，覆盖部分设备和系统版本 |
 | FPM | 启动、网络与自定义 trace 的线上分群 |
 | 自建遥测 | 自定义业务终点、采样与低延迟诊断 |
 | Perfetto / ProfilingManager | 按权限和配置分析单次系统或进程现场。平台 `ProfilingManager` 从 API 35 引入，请求受限流约束，不保证每次都有结果 |
@@ -670,7 +698,7 @@ Macrobenchmark 为每个 measured iteration 生成独立 Perfetto trace，我们
 
 复核 TTID 和 TTFD，我们先找起点。1.4.1 在 API 29 起取目标 `launching` 之前最后一个 `MetricsLogger:launchObserverNotifyIntentStarted` 的起点。在更早的系统上，冷启动和温启动从 `launching` 算起，热启动用 `activityResume` 的起点估算。跨版本比较时要标明这个差别。
 
-TTID 看首个匹配帧的 RenderThread 结束时刻。TTFD 还要找到 `reportFullyDrawn()` 对应的信号，取包含该信号或在其后出现的首个匹配帧的 RenderThread 结束时刻。Compose 页面可以用 `ReportDrawnWhen` 等接口按内容状态发出信号。API 29 以前可能取不到 TTFD；即使在较新的系统上，缺少关键 slice 也可能导致指标缺失或匹配失败。缺失的指标保持缺失，页面是否可交互仍要单独断言。
+TTID 看首个匹配帧的 RenderThread 结束时刻。TTFD 还要找到 `reportFullyDrawn()` 对应的信号，取包含该信号或在其后出现的首个匹配帧的 RenderThread 结束时刻。以 Compose 为主的页面，按内容状态用 `ReportDrawnWhen` 等接口报告，别在组合时手动调用 `Activity.reportFullyDrawn()`。API 29 以前可能取不到 TTFD；即使在较新的系统上，缺少关键 slice 也可能导致指标缺失或匹配失败。缺失的指标保持缺失，页面是否可交互仍要单独断言。
 
 在 API 31 及以上，我们先看目标图层的 expected 和 actual FrameTimeline，用帧标识对照 `doFrame` 和 RenderThread，再查 GPU、同步栅栏和 SurfaceFlinger。1.4.1 会过滤未结束的 slice 和重同步记录，匹配不全的帧也可能不进样本池。Perfetto 文档还注明 FrameTimeline 不支持 `SurfaceView`，别把宿主窗口的帧当作视频或游戏画面的全部帧。
 
@@ -714,6 +742,10 @@ trace 和结果对不上时，我们按顺序检查 metric 语义、测量范围
 - [Write a Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
 - [Capture Macrobenchmark metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
 - [Compose 动画测试](https://developer.android.com/develop/ui/compose/animation/testing) <!-- material_id:24-动画测试时钟 -->
+- [MainTestClock：测试帧、重组与绘制](https://developer.android.com/reference/kotlin/androidx/compose/ui/test/MainTestClock)
+- [Compose UI 1.12.0-alpha03 发布说明](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.12.0-alpha03)
+- [Compose 与 UI Automator 互操作](https://developer.android.com/develop/ui/compose/testing/interoperability#uiautomator-interop)
+- [Android vitals 的数据来源和指标](https://support.google.com/googleplay/android-developer/answer/9844486?hl=en)
 - [Macrobenchmark instrumentation arguments](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-instrumentation-args)
 - [Microbenchmark](https://developer.android.com/topic/performance/benchmarking/microbenchmark-overview)
 - [CompilationMode](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/CompilationMode)
@@ -748,3 +780,6 @@ trace 和结果对不上时，我们按顺序检查 metric 语义、测量范围
 - `https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-junit4/1.4.1/benchmark-junit4-1.4.1-sources.jar`
 - `https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro-junit4/1.4.1/benchmark-macro-junit4-1.4.1-sources.jar`
 - `https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.4.1/benchmark-common-1.4.1-sources.jar`
+- `https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0-alpha03/ui-test-android-1.12.0-alpha03-sources.jar`
+- `https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-junit4-android/1.12.0-alpha03/ui-test-junit4-android-1.12.0-alpha03-sources.jar`
+- `https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.3.0/uiautomator-2.3.0-sources.jar`
