@@ -2,13 +2,14 @@
 title: AOSP 性能优化与 Android 版本变更
 section: '18.1'
 chapter: '18.1'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 4.1 (API 16) - Android 17 (API 37)
-last_verified: '2026-12-12'
-last_source_verified_at: '2026-12-12'
+last_verified: '2026-12-29'
+last_source_verified_at: '2026-12-29'
+last_rework_at: '2026-12-29T17:42:11+08:00'
 last_idle_audit_at: '2026-12-12'
 last_verified_against: AOSP android-17.0.0_r1 + android17-6.18-2026-06_r6; Android 17 behavior changes and API references, including the API 37.2 memory-limiter reporting boundary; current 16 KB page-size guidance
-verification_scope_note: 全文检查版本与结论一致性；重点复核 Android 17 内存限制、MessageQueue、ProfilingTrigger、JobScheduler、ART 分代门槛及 16 KB 兼容要求，未执行设备性能测试。
+verification_scope_note: 2026-12-12 全文检查版本与结论一致性，重点复核 Android 17 内存限制、MessageQueue、ProfilingTrigger、JobScheduler、ART 分代门槛及 16 KB 兼容要求。2026-12-29 对照 Android 12 行为文档、Android 17 源码、内核及 API 文档，复核通知跳板、滚动回弹、kernel panic、原生库对齐及跨版本术语的适用条件。未执行设备性能测试。
 confidence: high
 tags:
   - aosp
@@ -130,6 +131,16 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java
 - type: source
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java
+- type: kernel
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/panic.c
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/notification/NotificationManagerService.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/PendingIntent.java
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/widget/EdgeEffect.java
+- type: source
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker_phdr.cpp
 last_consolidated_at: '2026-08-24'
 ---
 
@@ -159,7 +170,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 表里的几个术语先交代一下：system service 指运行在系统进程、向 App 或其他系统组件提供能力的服务，reclaim 是内核回收内存页，freezer（系统冻结进程的机制）会暂时冻结适合的后台进程，LMKD（Low Memory Killer Daemon）则在内存压力下选择要终止的进程。platform controller 是判断后台任务何时满足运行条件（依赖何时算就绪）的控制模块。
 
-一次 trace（按时间记录线程、进程和系统事件的运行轨迹）只是一个快照，判断还要看问题会不会跟着平台变量移动。我们先找同版本、同设备上的对照 App，再比较不同版本、不同设备，并用 compatibility change（单独启停行为变化的开关）逐项启停行为。问题只有跟着这些变量稳定移动，我们才有足够依据继续往 framework、ART（Android Runtime）、native service（原生系统服务）或 kernel（内核）里查。
+一次 trace（按时间记录线程、进程和系统事件的运行轨迹）只是一个快照，判断还要看问题会不会跟着平台变量移动。我们先找同版本、同设备上的对照 App，再比较不同版本、不同设备，并用 compatibility change（单独启停行为变化的开关）逐项启停行为。问题只有跟着这些变量稳定移动，我们才有足够依据继续往 framework、ART、native service（原生系统服务）或 kernel（内核）里查。
 
 <!-- gracker-diagram: ch18-01-01-platform-triage -->
 ![从公共路径线索决定排查层级](../../assets/diagrams/ch18/ch18-01-01-platform-triage.png)
@@ -241,7 +252,7 @@ AOSP 的性能改动会改变多个 App 共用的执行路径，收益可能覆�
 
 平台改动除目标指标外，还要检查：
 
-- 稳定性：crash、ANR（Application Not Responding，应用无响应）、watchdog（系统看门狗无响应判定）、kernel panic（内核遇到无法继续运行的致命错误）；
+- 稳定性：crash、ANR（Application Not Responding，应用无响应）、watchdog（系统看门狗无响应判定）、kernel panic（内核因致命错误停止正常运行）；
 - 资源：CPU、内存、I/O、功耗和热状态；
 - 正确性：时序、状态机、数据一致性和错误回退；
 - 兼容性：旧 target、旧模块、vendor 实现和测试工具；
@@ -363,13 +374,17 @@ expedited work 是 WorkManager 中希望尽快执行、但会消耗系统配额�
 
 #### 通知跳板
 
-通知这条线也要改。对 target 31 的 App，先通过通知启动 BroadcastReceiver（广播接收器）或 Service、再由中间组件转启 Activity（界面组件）的跳板路径已经失效；通知点击应直接使用指向 Activity（界面）的 `PendingIntent`，也就是交给系统稍后代表 App 执行的封装操作。迁移后冷启动链路会少一个中间组件。我们能拿到多少收益，取决于原有实现，事先预设一个固定时延并不可靠。
+用户点击通知后，如果系统先把事件交给 BroadcastReceiver（广播接收器）或 Service，再由它启动 Activity（界面组件），中间这个组件就是通知跳板。从 Android 12 起，系统默认会拦截 target 31 及以上 App 通过通知跳板启动 Activity 的请求。
+
+在 Android 17 上排查时，可以在 Logcat 里搜索「Indirect notification activity start (trampoline)」。在 r1 的实现里，警告和拦截日志都有这段前缀，行尾带「blocked」的才是拦截记录。
+
+构建通知时，把打开目标 Activity 的操作封装成 `PendingIntent`，交给系统在用户点击时代表 App 执行。target 31 及以上的 App 创建它时要明确指定是否可变，通常选不可变。直接启动 Activity 后，冷启动链路少了一个中间组件，能省多少时间取决于原来的实现。
 
 #### Stretch Overscroll 与性能提示
 
-Android 12 为所有 App 引入 stretch overscroll（滚动到边界后拉伸内容的过度滚动效果）。自行处理边缘效果的自定义滚动容器，要检查重复拉伸、额外绘制和触摸反馈是否一致。
+从 Android 12 起，系统默认对所有 App 启用 stretch overscroll，与 target SDK 无关。比如列表已经滚到尽头，手指继续拖动，内容就会拉伸，松手后再回弹。自定义滚动容器如果也处理了边缘效果，要检查有没有重复拉伸或额外绘制，触摸反馈是否一致。
 
-`PerformanceHintManager` 也在 API 31 提供公开入口，App 可用线程组、目标工作时长和实际工作时长向系统表达持续负载。它属于 ADPF（Android Dynamic Performance Framework，应用与系统协同提示性能需求）的 CPU 性能提示路径，与 Game Mode 是两套 API：Game Mode 描述游戏偏好的性能或省电模式，替代不了每帧工作时长反馈。
+API 31 开放了 ADPF 的 CPU 性能提示接口 `PerformanceHintManager`。在支持的设备上，App 可以为一组线程设定目标工作时长，再逐轮上报实际耗时，让系统了解持续负载。Game Mode 是另一套 API，描述游戏偏好的性能或省电模式，替代不了每帧的工作时长反馈。
 
 
 ### Android 13（API 33）：权限与帧标识能力扩展
@@ -462,7 +477,7 @@ Android 16 的主题是补全诊断信息：触发式 Profiling、启动组件�
 
 `ApplicationStartInfo.getStartComponent()` 在 API 36 加入，用于标识触发进程启动的组件类型。启动性能数据我们按 Activity、Service、BroadcastReceiver、ContentProvider（数据提供组件）等入口分组，避免把不同启动原因混进同一组分位数。
 
-帧这边，`FrameMetrics.FRAME_TIMELINE_VSYNC_ID` 同样在 API 36 提供，返回当前帧 timeline 的 Vsync ID，我们用它关联应用里的帧和 HWUI（Android 的硬件加速 UI 渲染管线）、SurfaceFlinger（系统图形合成服务）和 Perfetto（Android 系统性能追踪工具）里的帧记录。设备或窗口条件不支持时，分析工具要保留缺失值。
+从 API 36 起，我们可以用 `FrameMetrics.FRAME_TIMELINE_VSYNC_ID` 查询当前帧所选时间线的 Vsync ID。在 Perfetto 里，结合这个 ID、进程和图层信息，就能把 HWUI（Android 的硬件加速 UI 渲染管线）产出的应用帧与 SurfaceFlinger 的合成记录关联起来。设备或窗口条件不支持时，分析工具要保留缺失值。
 
 后台任务这边，`JobScheduler.getPendingJobReasons()` 返回一个作业当前可能存在的多个等待原因，`getPendingJobReasonsHistory()` 返回近期的约束变化。约束包括 App 显式要求的网络、电量条件，也包括系统隐式施加的配额或待机限制。后台任务“没运行”时，我们先读约束历史，再查配额、网络、电量和待机状态，比只看一次当前状态更可靠。
 
@@ -475,7 +490,9 @@ Android 16 在 `SystemHealthManager` 提供 CPU 和 GPU headroom API，headroom 
 
 #### 大屏自适应
 
-target 36 的 App 在 smallest width（最小宽度）达到 600dp 的显示上，系统会忽略一部分方向、宽高比和可调整性限制；dp 是按屏幕密度换算的布局单位。迁移重点是窗口 resize（尺寸变化）、配置变化、状态恢复和多窗口布局。尺寸变化是否重建 Activity 取决于清单和配置处理，写成“每次 resize 都必然重建”就错了。
+对 target 36 的 App，系统按显示配置中的 smallest width（最小可用宽度）判断是否应用大屏规则。达到 600dp 时，系统默认会忽略一部分方向、宽高比和可调整性限制，游戏和用户在设备设置中明确选择保留原行为的应用除外。dp 是按屏幕密度换算的布局单位。
+
+迁移重点是窗口 resize（尺寸变化）、配置变化、状态恢复和多窗口布局。尺寸变化是否重建 Activity 取决于清单和配置处理，写成“每次 resize 都必然重建”就错了。
 
 target 36 还可以用 `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` 暂时退出该行为，但 target 37 会忽略这项临时退出配置，所以 Android 16 的迁移别停留在兼容模式上。
 
@@ -632,7 +649,7 @@ NNAPI NDK 从 Android 15 起废弃。新推理方案应评估目标运行时及�
 
 ## Android 17 行为、开关与适配验证
 
-Android 17 的变化要从四个层面核对：API 级别、AOSP tag、feature flag（平台功能开关）和 OEM 实现，我们按这四个层面分开看。这一节先按触发条件给变化分组，再逐项看具体变化和验证方法。
+核对 Android 17 的行为时，我们要分别确认 API 级别、AOSP tag、平台 feature flag 和 OEM 实现。
 
 ### 四组变化按触发条件区分
 
@@ -645,7 +662,7 @@ Android 17 的变化要从四个层面核对：API 级别、AOSP tag、feature f
 | <span style="white-space:nowrap">API 与</span><br><span style="white-space:nowrap">运行时能力</span> | API 37 或 Android 17 的系统组件提供能力 | <code>Profiling<wbr>Trigger</code>、<code>Job<wbr>Scheduler.<wbr>get<wbr>Pending<wbr>Job<wbr>Reason<wbr>Stats()</code>、ART 分代 CMC |
 | <span style="white-space:nowrap">延续性</span><br><span style="white-space:nowrap">兼容要求</span> | 早于 Android 17 已出现，升级时仍需满足 | 16KB 页面大小 |
 
-这四类变化的验证方法也不同。行为开关要做兼容性 A/B，也就是在同一应用上分别启用和关闭开关。公开 API 要检查返回值范围，ART 与图形实现要读 trace。16KB 要检查每个 ELF（Executable and Linkable Format，原生可执行文件和共享库格式）及其打包对齐。
+这四类变化的验证方法也不同。行为开关要做兼容性 A/B，也就是在同一应用上分别启用和关闭开关。公开 API 要检查返回值范围，ART 与图形实现要读 trace。适配 16 KB 页时，要分开检查每个原生库的 ELF 装载段对齐和 APK 中未压缩库的 ZIP 对齐。
 
 ### DeliQueue：重写的是消息入队争用
 
@@ -894,7 +911,7 @@ Android 17 上运行且 target SDK 37 及以上的应用，对 `static final` �
 
 #### 大屏方向、尺寸与 Activity 配置变化
 
-target SDK 37 应用运行在 smallest width（配置中的最小可用宽度）至少 600dp 的大屏上时，平台会忽略固定方向、不可调整大小和宽高比限制，包括相关 manifest 属性与 `setRequestedOrientation()` 的值。
+在 Android 17 上，如果显示配置中的 smallest width 至少为 600dp，平台会忽略 target SDK 37 应用设置的固定方向、不可调整大小和宽高比限制，包括相关 manifest 属性与 `setRequestedOrientation()` 的值。
 
 以 `android:appCategory` 识别的游戏、较小屏幕以及用户在设备设置中的显式选择属于文档列出的例外。
 
@@ -971,8 +988,8 @@ Android 15 起 AOSP 支持 16KB page-size 设备，这项能力早于 target SDK
 
 纯 Java/Kotlin 应用通常已兼容。只要 APK/AAB 直接或经 SDK 带有 `.so`，就要同时检查：
 
-- APK/AAB 内未压缩 `.so` 的 ZIP 对齐。
-- 每个 ELF（Executable and Linkable Format，`.so` 使用的二进制格式） `LOAD` segment（装载段）的对齐。
+- AAB 请求的 ZIP 对齐方式，以及最终 APK 中未压缩 `.so` 的实际 ZIP 对齐。
+- 每个 `.so` 的 ELF 程序头中各个 `LOAD` segment（装载段）的对齐值。
 - `GNU_RELRO`（重定位完成后设为只读的内存区域）尾页是否覆盖同一 `LOAD` 段内的后续可写数据。
 - 所有预编译 SDK 的 native 库版本。
 - `mmap()`（内存映射）、共享内存与自制 allocator（内存分配器）是否假定页大小固定为 4096 字节。
@@ -1006,12 +1023,12 @@ Android 17 还能把 16KB backcompat（兼容模式）设为 `fatal`，让不兼
 
 Android 17 在部分设备上按总 RAM 对应用施加保守的内存上限，面向所有应用。退出信息需要按系统小版本解析：
 
-- Android 17.0（包括本文 `android-17.0.0_r1` 基线）与 QPR1（API 37.1）：`ApplicationExitInfo.getReason()` 为 `REASON_OTHER`，还须检查 description 中的 `MemoryLimiter:AnonSwap`，避免混入其他 `REASON_OTHER`。
+- 从 Android 17.0（含本文基线 `android-17.0.0_r1`）到 API 37.1（Android 17 QPR1）：`ApplicationExitInfo.getReason()` 为 `REASON_OTHER`，还须检查 description 中的 `MemoryLimiter:AnonSwap`，避免混入其他 `REASON_OTHER`。
 - Android 17 QPR2 起：`getReason()` 直接返回 `REASON_MEMORY_LIMITER`（值为 `17`），无需再依赖 description 中的旧标记。该常量在 API 37.2 加入，接入时要检查 minor SDK 的可用性；单凭 `SDK_INT >= 37` 推不出所有 Android 17 构建都提供它。
 
 `TRIGGER_TYPE_ANOMALY` 可在触发限制时请求 heap dump，但交付仍受 trigger 规则约束。上面 QPR2 起的识别方式来自[官方行为变更说明](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)和 [ApplicationExitInfo API](https://developer.android.com/reference/android/app/ApplicationExitInfo#REASON_MEMORY_LIMITER)，不改变我们其余源码分析的 r1 基线。
 
-`adb shell am memory-limiter status` 用于查看当前设备是否启用及可见/不可见进程上限。`ignore` 与 `manual` 子命令分别用于按 UID（App 的系统用户标识）忽略限制、给指定 PID（进程号）施加测试限制，适合复现测试，写成生产规避手段就跑偏了。该退出原因和 LMKD（low-memory killer daemon，系统低内存杀进程服务）的低内存 kill 应分开统计。
+`adb shell am memory-limiter status` 用于查看当前设备是否启用及可见/不可见进程上限。`ignore` 与 `manual` 子命令分别用于按 UID（App 的系统用户标识）忽略限制、给指定 PID（进程号）施加测试限制，适合复现测试，写成生产规避手段就跑偏了。统计退出原因时，要把应用触及内存上限和 LMKD 因系统内存紧张而终止进程这两种情况分开。
 
 <!-- gracker-diagram: ch18-01-32-memory-limiter -->
 ![App 内存限制的现场识别与复现](../../assets/diagrams/ch18/ch18-01-32-memory-limiter.png)
@@ -1022,7 +1039,7 @@ Android 17 在部分设备上按总 RAM 对应用施加保守的内存上限，�
 
 所有运行在 Android 17 的应用，后台播放、audio focus 和音量修改需要可见 Activity，或运行非 `SHORT_SERVICE` 类型的前台服务。无效状态下，播放与音量 API 会静默失效，audio focus 返回 `AUDIOFOCUS_REQUEST_FAILED`。
 
-target SDK 37 应用在后台还有一层要求：foreground service（前台服务，运行时以持续通知表明正在执行用户可感知工作）需具备 while-in-use（WIU）能力。系统根据应用可见状态、明确用户交互或受信任的系统委托，判定该前台服务可以继续使用“仅在使用期间”开放的能力。持有 exact alarm 权限且操作 `USAGE_ALARM` stream 时，文档提供了对应豁免。媒体应用应覆盖通知、蓝牙控制、车机、定时闹钟、进程冻结恢复和用户主动续播。
+对 target SDK 37 的应用，后台音频操作还要求前台服务具备 while-in-use（WIU）能力。系统根据应用可见状态、明确的用户交互或受信任的系统委托，判断前台服务能否继续使用“仅在使用期间”开放的能力。应用持有 exact alarm 权限且操作 `USAGE_ALARM` 音频流时，只豁免这项 WIU 要求。媒体应用应覆盖通知、蓝牙控制、车机、定时闹钟、进程冻结恢复和用户主动续播。
 
 <!-- gracker-diagram: ch18-01-33-background-audio -->
 ![后台音频资格的基础与 target37 附加条件](../../assets/diagrams/ch18/ch18-01-33-background-audio.png)
