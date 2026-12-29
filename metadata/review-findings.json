@@ -34098,6 +34098,104 @@
       "summary": "Simpleperf 分组结果行数被当作样本量，未说明哪些样本能入表",
       "type": "metric-semantics",
       "updated_at": "2026-12-29T18:47:03.546430+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "created_at": "2026-12-29T20:16:12.890384+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-200526-52ec123c",
+      "details": "仅用清单两属性预测重建会误判带限定资源的包。核对 shouldRelaunchLocked、资源掩码及仅切换 desk 的分支。",
+      "id": "finding-c0d1ddf8acc8",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityRecord.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/AppCompatRecreateOnConfigChangePolicy.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml"
+      ],
+      "status": "open",
+      "summary": "Activity 配置变化漏掉 r1 资源限定符与 desk 条件",
+      "type": "behavior-boundary",
+      "updated_at": "2026-12-29T20:16:12.890384+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "created_at": "2026-12-29T20:16:12.965702+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-200526-52ec123c",
+      "details": "核对进程缓存、应用 flag 和 core UID，区分 PerfettoSQL 模块和表；修正取消路径以及把排队上升断言为瓶颈转移的结论。",
+      "id": "finding-3ed48f6e5235",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/CombinedMessageQueue/MessageQueue.java",
+        "https://android-developers.googleblog.com/2026/02/under-hood-android-17s-lock-free.html",
+        "https://perfetto.dev/docs/analysis/stdlib-docs"
+      ],
+      "status": "open",
+      "summary": "MessageQueue 兼容开关不保证切回旧队列，锁等待归因过强",
+      "type": "measurement",
+      "updated_at": "2026-12-29T20:16:12.965702+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "created_at": "2026-12-29T20:16:13.044167+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-200526-52ec123c",
+      "details": "区分新文件和存量文件，核对 DCL 的写入顺序、清单优先级以及 Android 17 内 ECH 的可用范围。",
+      "id": "finding-f9546fbba6b3",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/about/versions/14/behavior-changes-14",
+        "https://developer.android.com/about/versions/17/behavior-changes-17",
+        "https://developer.android.com/privacy-and-security/security-config"
+      ],
+      "status": "open",
+      "summary": "动态加载示例把只读放到写完之后，明文配置超出 Android 17 基线",
+      "type": "migration",
+      "updated_at": "2026-12-29T20:16:13.044167+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "created_at": "2026-12-29T20:16:13.118882+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-200526-52ec123c",
+      "details": "概要与 r1 的 young + mid 不一致；注册、限频、异常触发条件和历史截断影响现场诊断。",
+      "id": "finding-df220a86fc9e",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/collector/mark_compact.cc",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java"
+      ],
+      "status": "open",
+      "summary": "分代 CMC 范围、Profiling 注册和作业历史缺少运行条件",
+      "type": "api-contract",
+      "updated_at": "2026-12-29T20:16:13.118882+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "created_at": "2026-12-29T20:16:13.196198+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-200526-52ec123c",
+      "details": "核对 Android 12 至 17 的通知、闹钟、前台服务、JobService 超时、WorkDuration、WebView、NPU 和 16 KB 打包条件；去掉无对应覆盖的 API 16 下限。",
+      "id": "finding-b281a4eb304e",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/about/versions/14/behavior-changes-14",
+        "https://developer.android.com/about/versions/16/behavior-changes-16",
+        "https://developer.android.com/about/versions/13/behavior-changes-13",
+        "https://developer.android.com/reference/android/os/WorkDuration",
+        "https://developer.android.com/guide/practices/page-sizes"
+      ],
+      "status": "open",
+      "summary": "跨版本适配混淆 API 能力、target 门槛和回调超时",
+      "type": "version-boundary",
+      "updated_at": "2026-12-29T20:16:13.196198+08:00"
     }
   ],
   "schema_version": 1
