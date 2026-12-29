@@ -33095,6 +33095,89 @@
       "summary": "15.8 文风结构地板：H2「statsd 适合回答什么问题」rank 1.5 = 受保护括注 `EAGAIN`（暂时无法写入）内 1 处「无法」(L118)，neg / jargon / regloss / banned 其余全为 0；每次 cooldown 后被 cn-rewrite 重选只换来「我们」+1，需人工决定改括注措辞或豁免",
       "type": "style-negation-floor",
       "updated_at": "2026-12-29T08:10:53.427768+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "按 MainTestClock 和 Compose UI 1.12.0-alpha03 说明推进后先等绘制，区分测试时钟、动画起点和真机呈现，保留逐帧、UI 线程与只读限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-100526-df5450dd",
+      "created_at": "2026-12-29T10:13:46.753112+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-100526-df5450dd",
+      "details": "区分测试时钟、动画播放进度和真机帧时限。核对逐帧断言的版本、线程及只读限制。",
+      "id": "aiw-16-5-compose-clock-draw",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-100526-20261229-100526-df5450dd-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/ui/compose/animation/testing",
+        "https://developer.android.com/reference/kotlin/androidx/compose/ui/test/MainTestClock"
+      ],
+      "status": "fixed",
+      "summary": "Compose 动画示例在推进时钟后直接截图，漏掉 Android 绘制同步和动画计时起点。",
+      "type": "animation-clock",
+      "updated_at": "2026-12-29T10:19:29.671537+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "按 Compose 互操作指南与 UI Automator 2.3.0 BySelector 区分 View 包名:id/资源名与 Compose 原始标签，补充 1.2.0-alpha08 起的子树开关。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-100526-df5450dd",
+      "created_at": "2026-12-29T10:13:46.840393+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-100526-df5450dd",
+      "details": "要说明 testTagsAsResourceId 的生效范围和 By.res 两个重载的区别。",
+      "id": "aiw-16-5-compose-resource-id",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-100526-20261229-100526-df5450dd-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/ui/compose/testing/interoperability",
+        "https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.3.0/uiautomator-2.3.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "冷启动断言只给出了 View 资源 ID 的写法，直接套用在 Compose 标签上会匹配错名称。",
+      "type": "selector-compatibility",
+      "updated_at": "2026-12-29T10:19:29.751153+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "1.4.1 实际制品的 JVM 合并测试确认：中间一轮缺 TTFD 时单值下标 1 指向 iter002，帧采样下标 1 仍指向 iter001；按迭代去重日志。补充了跨零时的差值解释。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-100526-df5450dd",
+      "created_at": "2026-12-29T10:13:46.924631+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-100526-df5450dd",
+      "details": "补足按指标分组回查 trace 的方法，区分帧超时、呈现和跨零指标的差值判定。",
+      "id": "aiw-16-5-trace-sample-mapping",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-100526-20261229-100526-df5450dd-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "跳过单值缺测迭代后，不能把所有 runs 一起压缩，日志条数也未必等于跳过的轮数。",
+      "type": "metric-interpretation",
+      "updated_at": "2026-12-29T10:19:29.830688+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
+      "close_note": "核对 Firebase Android 自定义代码跟踪指南的提示、故障排查页和 23.0.2 源码，说明注解需插件插桩，指标和属性应改用手动创建的 trace。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-100526-df5450dd",
+      "created_at": "2026-12-29T10:13:47.006561+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-100526-df5450dd",
+      "details": "区分注解插桩和手动创建的 trace，避免把数量上限当成注解支持追加指标或属性。",
+      "id": "aiw-16-5-fpm-addtrace-scope",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-100526-20261229-100526-df5450dd-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://firebase.google.com/docs/perf-mon/custom-code-traces?platform=android"
+      ],
+      "status": "fixed",
+      "summary": "Firebase 自定义维度的说明漏掉了 @AddTrace 的限制。",
+      "type": "api-boundary",
+      "updated_at": "2026-12-29T10:19:29.909684+08:00"
     }
   ],
   "schema_version": 1
