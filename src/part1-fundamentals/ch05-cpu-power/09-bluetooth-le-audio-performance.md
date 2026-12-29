@@ -2,7 +2,7 @@
 title: Bluetooth LE Audio 延迟与功耗性能
 chapter: '5.9'
 section: '5.9'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 13 (API 33) - Android 17 (API 37)
 last_verified: '2026-10-13'
 last_source_verified_at: '2026-10-13'
@@ -18,7 +18,7 @@ sources:
 - type: spec
   path: Bluetooth Core Specification 5.4 (CIS/BIS/ISO transport)
 - type: spec
-  path: https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAP_v1.0/out/en/index-en.html (sections 7.1-7.2, presentation and total system delay)
+  path: https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAP_v1.0/out/en/index-en.html (sections 2.2.1 and 5.6, unicast CIS/CIG; sections 7.1-7.2, presentation and total system delay)
 - type: spec
   path: https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/ASCS_v1.0.1/out/en/index-en.html (sections 5.5-5.6 and 5.9, ASE stop and release)
 - type: official
@@ -29,6 +29,10 @@ sources:
   path: https://developer.android.com/reference/android/media/AudioManager (communication routing and SCO API lifecycle)
 - type: aosp
   path: packages/modules/Bluetooth/system/bta/le_audio/state_machine.cc
+- type: aosp
+  path: packages/modules/Bluetooth/system/stack/include/btm_iso_api.h
+- type: aosp
+  path: packages/modules/Bluetooth/system/stack/hcic/hciblecmds.cc
 - type: aosp
   path: packages/modules/Bluetooth/android/app/src/com/android/bluetooth/le_audio/
 - type: aosp
@@ -51,6 +55,7 @@ related_chapters:
 - '11.4'
 last_deep_review_at: '2026-08-22T15:48:00+08:00'
 last_idle_audit_at: '2026-10-13T10:47:38+08:00'
+last_rework_at: '2026-12-29T13:39:09+08:00'
 ---
 
 # Bluetooth LE Audio 延迟与功耗性能
@@ -97,22 +102,24 @@ LE Audio 的控制面位于 Generic Audio Framework（GAF，通用音频框架�
 <!-- gracker-diagram: ch05-09-ase-disable-direction-branches -->
 ![ASE 停止必须按 Sink 与 Source 分支](../../assets/diagrams/ch05/ch05-09-ase-disable-direction-branches.png)
 
-图：ASE 的 Sink/Source 指的是服务端端点的音频方向。Disable 与 Receiver Stop Ready 完成后 CIS 仍可保留，是否保留链路要看其他 ASE 和当前过程。
+图：ASE 的 Sink/Source 指的是服务端端点的音频方向。Disable 与 Receiver Stop Ready 完成后，关联的 CIS（Connected Isochronous Stream，连接等时流）仍可保留，是否终止这条流要看其他 ASE 的状态和当前过程。
 
 最后看 Release。进入 Releasing 后，释放完成时有两个去处：回到 Idle，或者保留 Codec 配置、回到 Codec Configured。Disabling 和 Releasing 这两个状态，只有走停止、释放流程时才会经过。
 
 <!-- gracker-diagram: ch05-09-ase-release-and-codec-cache -->
 ![ASE 释放与 Codec 配置缓存](../../assets/diagrams/ch05/ch05-09-ase-release-and-codec-cache.png)
 
-图：这张图画的是成功释放时的主要资源关系。如果同一个 CIS/CIG 上还有其他 ASE 处于 Enabling/Streaming，BAP 对释放有限制，仍有活动方向时要按这些限制执行。释放完成后回到哪里，由剩余配置决定，Idle 与 Codec Configured 都有可能。
+图：一个或多个 CIS 组成一个 CIG（Connected Isochronous Group，连接等时组）。在同一服务端上，如果 Sink ASE 和 Source ASE 的 `CIG_ID` 和 `CIS_ID` 都相同，它们就共用一条双向 CIS。若两个 ASE 都处于 Enabling 或 Streaming，BAP 建议客户端对要停止的 ASE 执行 Disable，避免直接发起 Release。
 
-把这几条链放在一起看，启动耗时就要分情况讨论：首次建流、复用已有配置、切换音频上下文或改变 Codec/QoS，经过的步骤可能各不相同。所以分析启动耗时之前，我们先确认测的是哪一种：首次连接、已连接后的建流，还是已有 CIG（Connected Isochronous Group）/CIS（连接等时组与流）的恢复，再到 ASCS 通知里核对 ASE 的方向和实际状态迁移。
+测启动延迟时，我们先分清是首次连接、已连接后建流，还是在已有的 CIG 中恢复音频传输。复用已有配置、切换音频上下文或改变 Codec/QoS 时，经过的步骤可能和首次建流不同。
+
+手机发起单播时，我们可以从 HCI 日志里区分组配置和建流请求：`LE Set CIG Parameters` 设置 CIG 和组内各条 CIS 的参数，`LE Create CIS` 请求建立一条或多条 CIS。再对照 ASCS 通知，分别核对 Sink ASE 和 Source ASE 的状态变化。
 
 ### CIS/CIG 与 BIS/BIG（Broadcast Isochronous Group）
 
 LE Audio 用等时传输承载必须按时送达的音频数据：
 
-- **CIS（Connected Isochronous Stream）** 用于单播，一个或多个 CIS 组成 CIG。CIS 与 ACL（设备之间的基础数据连接）关联，由 ACL 承载建立和控制过程；ACL 丢失时，关联的 CIS 也会终止。
+- **CIS** 用于单播。每条 CIS 都与 ACL（设备之间的基础数据连接）关联，由 ACL 承载建立和控制过程；ACL 丢失时，关联的 CIS 也会终止。
 - **BIS（Broadcast Isochronous Stream）** 用于广播，一个或多个 BIS 组成 BIG。广播源通过扩展广播和周期广播公布同步信息与 BASE（描述广播音频配置的数据），接收端随后同步 BIG。
 
 <!-- gracker-diagram: ch05-09-cig-cis-and-acl -->
