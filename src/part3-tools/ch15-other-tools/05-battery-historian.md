@@ -7,7 +7,7 @@ applicable_versions: Android 5.0 (API 21) – Android 17 (API 37)
 last_verified: '2026-12-29'
 last_source_verified_at: '2026-12-29'
 last_idle_audit_at: '2026-12-13T22:41:00+08:00'
-last_body_apply_at: '2026-12-29T17:22:21+08:00'
+last_body_apply_at: '2026-12-29T21:20:52+08:00'
 last_verified_against: AOSP android-17.0.0_r1 BatteryStatsService.java / BatteryStatsImpl.java / PowerMonitorReadings.java / PowerStatsService.java / IntervalRandomNoiseGenerator.java / BatteryUsageStatsQuery.java / BatteryConsumer.java / IPowerStats.aidl / android_power_data_source.cc / power_rails.sql; AndroidX Benchmark 1.3.0 and d153d87ed76372ece0c99dac837ff07ab845d495; Android Developers power documentation
 confidence: medium
 sources:
@@ -36,6 +36,12 @@ sources:
 - path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java
   type: source
 - path: https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt
+  type: source
+- path: https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro-junit4/src/main/java/androidx/benchmark/macro/junit4/MacrobenchmarkRule.kt
+  type: source
+- path: https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/CompilationMode.kt
+  type: source
+- path: https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/ProfileInstallBroadcast.kt
   type: source
 - path: https://developer.android.com/reference/androidx/benchmark/macro/PowerMetric
   type: official
@@ -336,6 +342,9 @@ ODPM 测量的是电池下游某个硬件子系统或若干硬件单元的累计
 
 下面是 Macrobenchmark 测试类节选，省略了 import。把包名换成被测应用，使用 AndroidX Benchmark 1.3.0 或更新版本。1.3.0 新增的 `deviceSupportsHighPrecisionTracking()` 用来预检设备能力。以 AndroidX [`d153d87e` 的实现](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/PowerRail.kt#45) 为例，它只检查 `dumpsys powerstats` 输出里有没有 `ChannelId:`，至于本次冷启动能否读到 CPU、Display 和 Network 三类数据，它保证不了。
 
+<!-- material_id:16-编译模式实现 -->
+运行示例前，先确认被测应用的本地数据可以清掉。在这个提交里，启用编译后，Macrobenchmark 默认会在测量前重置编译状态。API 29–33 上，如果 shell 会话没有 root 权限，它会卸载再重装被测应用，原有数据不会保留。API 34–37 上，重置改用 `verify` 编译过滤器和 `pm art clear-app-profiles`。要测已登录用户的冷启动，建议在 `setupBlock` 里检查登录状态，必要时重新登录。[来源: `CompilationMode.kt` 第 68–109、132–153 行](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/CompilationMode.kt#74)
+
 ```kotlin
 @OptIn(ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -545,11 +554,17 @@ HAL 的能量单位是 `uWs`，读数时间戳采用 `CLOCK_BOOTTIME`，单位�
 
 ### 控制环境
 
-- 同一台设备、同一系统镜像和同一应用编译类型（例如都使用 release 构建）；
+- 固定设备、系统镜像和应用的构建类型（例如两组都用 `release` 包）；
 - 固定亮度、刷新率、音量、网络类型和信号条件；
 - 记录电池温度、SoC（System on Chip，主芯片）温度、充电状态与 Thermal throttling（过热降频）；
 - 关闭自动更新、云同步和不相关账号，或在报告里保留它们的活动记录；
 - 让两组测试使用相同的预热、缓存、登录和数据集状态。
+
+拿前面的冷启动能量测试来说，两个包都是 `release`，预编译状态也可能不同。`StartupMode.COLD` 会在每次测量前结束被测进程，预编译方式则由 `compilationMode` 控制。示例没传这个参数，`measureRepeated()` 用的是 `CompilationMode.DEFAULT`。[来源: `MacrobenchmarkRule.kt` 第 63–85 行](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro-junit4/src/main/java/androidx/benchmark/macro/junit4/MacrobenchmarkRule.kt#63)
+
+在 AndroidX `d153d87e` 中，`DEFAULT` 用的是 `BaselineProfileMode.UseIfAvailable`。启用编译时，框架会尝试安装 APK 里的 Baseline Profile（指定哪些类和方法要提前编译），成功后按 `speed-profile` 编译。假如 A 包带了这份配置，B 包没带，两组测试也可能都跑完。比较能量读数前，先在 Logcat 里搜 `No baseline profile was found in the target apk.`，看看哪一组报过这条提示。[来源: `CompilationMode.kt` 第 333–351、428–429 行](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/CompilationMode.kt#428) · [来源: `ProfileInstallBroadcast.kt` 第 86–94 行](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/ProfileInstallBroadcast.kt#86)
+
+如果两组都必须用 Baseline Profile，先确认没有跳过编译，再给 `measureRepeated()` 加上 `compilationMode = CompilationMode.Partial()`。`Partial()` 默认用 `BaselineProfileMode.Require`，找不到这份配置时，框架会在编译阶段抛出异常。[来源: `CompilationMode.kt` 第 126–129、293–309、333–351 行](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/CompilationMode.kt#303)
 
 ### 处理顺序效应
 
