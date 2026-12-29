@@ -32861,6 +32861,9 @@
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "18.1 保留 Activity、ELF 首次释义，后文改读通知跳板日志和分查 AAB、APK、ELF；按拖动回弹解释 stretch overscroll，按停止正常运行解释 kernel panic。合并跨节重复释义，保留 QPR1 与 API 37.1 的映射。依据 android-17.0.0_r1 NotificationManagerService.java:620-636,16397-16425、EdgeEffect.java:65-72,459-481、linker_phdr.cpp:558-580,986-1008 及 android17-6.18-2026-06_r6 kernel/panic.c:423-429,574-583。正文 regloss 12→0，三个可排名节得分均为 0；原始 compare 仅报元数据变更与旧括注删除。章节转 ready-for-review，逐项依据见本次 rework 日志。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261229-173526-rework-9a0d1d88",
       "created_at": "2026-12-28T21:10:08.994587+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261228-210026-cn-rewrite-9a0d1d884a624159",
@@ -32872,10 +32875,10 @@
         "scripts/style_lint.py compare + rank（run 20261228-210026-cn-rewrite-9a0d1d884a624159）",
         "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "18.1 受保护括注构成 rank 结构下限：最差 H2「版本演进与行为迁移」1.17 = Activity 句内双释义（L366）+ stretch overscroll 括注内的「边界」（L370）；「Android 17 行为、开关与适配验证」1.0 = ELF 双释义（L648 / L975）；「从现象到源码层级和责任模块」0.58 = kernel panic 括注内的「无法」（L244）。第 4 轮改写（818a1e416，12-25）cooldown 到期即再被选中（rank --top 80 第 22 行），cn-rewrite 车道内唯一 compare 杠杆是「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
       "type": "style-gloss",
-      "updated_at": "2026-12-28T21:10:08.994587+08:00"
+      "updated_at": "2026-12-29T17:47:14.303798+08:00"
     },
     {
       "chapter": "src/part2-performance/ch11-power/02-app-power-optimization-cases.md",
