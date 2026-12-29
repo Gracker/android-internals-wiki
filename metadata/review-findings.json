@@ -32022,6 +32022,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "close_note": "5.9 L105、112 分别在首次出现处定义 CIS（连接等时流）和 CIG（连接等时组），L114–122 区分组配置和建流请求，去掉重复括注。BAP 1.0 §§2.2.1、5.6.2、5.6.6；AOSP android-17.0.0_r1 的 system/stack/include/btm_iso_api.h:269–270、system/stack/hcic/hciblecmds.cc:372–433。全文 regloss 1→0，章节转 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261229-133526-rework-b956c43c",
       "created_at": "2026-12-28T04:38:09.653880+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261228-043026-cn-rewrite-b956c43c3eab77ee",
@@ -32030,10 +32033,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261228-043026-cn-rewrite-b956c43c3eab77ee.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "CIS 两处括注内文不同（L109「连接等时组与流」/ L115「Connected Isochronous Stream」），构成「LE Audio 的协议模型」H2 的 regloss 结构下限（rank 1.0）",
       "type": "style-gloss",
-      "updated_at": "2026-12-28T04:38:09.653880+08:00"
+      "updated_at": "2026-12-29T13:42:32.061036+08:00"
     },
     {
       "chapter": "src/part5-app/ch21-startup/03-contentprovider-multiprocess-startup.md",
