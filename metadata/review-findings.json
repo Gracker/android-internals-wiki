@@ -33809,6 +33809,78 @@
       "summary": "更新 ADPF 线程列表的建议没有区分 API 和 session 状态",
       "type": "api-availability",
       "updated_at": "2026-12-29T14:50:48.206463+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "created_at": "2026-12-29T16:18:16.592619+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-160526-9d85f560",
+      "details": "必须按角色和 handle 区分 Command Status、各 CIS 的 Established.status 与 ISO 数据路径；区分 RTN 建议值、实际重传和声学终点。",
+      "id": "finding-leaudio-hci-cis-role-status",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-160526-20261229-160526-9d85f560-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "Bluetooth Core 5.4 Vol 4 Part E §§7.7.65.25–26, 7.8.97, 7.8.99, 7.8.109, 7.8.116",
+        "packages/modules/Bluetooth/system/stack/btm/btm_iso_impl.h"
+      ],
+      "status": "open",
+      "summary": "HCI 建流清单把 Central 请求、Peripheral 通知与广播同步串成一条时间线，缺少失败判据。",
+      "type": "diagnostic-correctness",
+      "updated_at": "2026-12-29T16:18:16.592619+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "created_at": "2026-12-29T16:18:16.716503+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-160526-9d85f560",
+      "details": "保留适配器缺失和查询错误，补齐公开 Profile 权限及 API 等级，区分路由请求、实际设备变化与首声，核对旧 SCO API 迁移。",
+      "id": "finding-leaudio-app-route-evidence",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-160526-20261229-160526-9d85f560-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/media/AudioManager",
+        "frameworks/base/services/core/java/com/android/server/audio/AudioDeviceBroker.java"
+      ],
+      "status": "open",
+      "summary": "能力示例把失败当作不支持，通信路由缺少受理与生效的区分。",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-29T16:18:16.716503+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "created_at": "2026-12-29T16:18:16.841574+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-160526-9d85f560",
+      "details": "设备空闲策略、系统挂起和单核空闲要分开验证；灭屏扫描暂停不能直接归因于音频。",
+      "id": "finding-leaudio-doze-idle-scopes",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-160526-20261229-160526-9d85f560-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/core/power/platform_mgmt",
+        "frameworks/base/apex/jobscheduler/service/java/com/android/server/DeviceIdleController.java"
+      ],
+      "status": "open",
+      "summary": "功耗分析混用了 Doze、系统 suspend 和 CPU idle 的条件与观测信号。",
+      "type": "measurement-scope",
+      "updated_at": "2026-12-29T16:18:16.841574+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "created_at": "2026-12-29T16:18:16.964935+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-160526-9d85f560",
+      "details": "广播源能力不能证明符合 PBP 的 Auracast 配置。ASHA 下行与系统输入选择分开判断；HAP 助听器上行可选。",
+      "id": "finding-leaudio-auracast-pbp-scope",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-160526-20261229-160526-9d85f560-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://www.bluetooth.com/auracast/faq/",
+        "https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/12014-HAP-html5/out/en/index-en.html"
+      ],
+      "status": "open",
+      "summary": "泛化了 Auracast 的适用范围和助听通话的麦克风选择。",
+      "type": "capability-scope",
+      "updated_at": "2026-12-29T16:18:16.964935+08:00"
     }
   ],
   "schema_version": 1
