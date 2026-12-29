@@ -33812,6 +33812,9 @@
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "close_note": "已按发起端、接收端和广播角色拆开，以同一 CIS handle 的状态和路径方向定位；增加按流核对链路计数的条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-160526-9d85f560",
       "created_at": "2026-12-29T16:18:16.592619+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-160526-9d85f560",
@@ -33823,13 +33826,16 @@
         "Bluetooth Core 5.4 Vol 4 Part E §§7.7.65.25–26, 7.8.97, 7.8.99, 7.8.109, 7.8.116",
         "packages/modules/Bluetooth/system/stack/btm/btm_iso_impl.h"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "HCI 建流清单把 Central 请求、Peripheral 通知与广播同步串成一条时间线，缺少失败判据。",
       "type": "diagnostic-correctness",
-      "updated_at": "2026-12-29T16:18:16.592619+08:00"
+      "updated_at": "2026-12-29T16:28:59.664697+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "close_note": "示例保留状态码；已补权限、查询及监听时机、拒绝与清理分支，并区分 API 34 和 37 的弃用范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-160526-9d85f560",
       "created_at": "2026-12-29T16:18:16.716503+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-160526-9d85f560",
@@ -33841,13 +33847,16 @@
         "https://developer.android.com/reference/android/media/AudioManager",
         "frameworks/base/services/core/java/com/android/server/audio/AudioDeviceBroker.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "能力示例把失败当作不支持，通信路由缺少受理与生效的区分。",
       "type": "api-lifecycle",
-      "updated_at": "2026-12-29T16:18:16.716503+08:00"
+      "updated_at": "2026-12-29T16:28:59.765295+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "close_note": "分别给出 deviceidle、SystemSuspend 和 CPU idle 证据，补充 ScanManager 的灭屏条件与可用数据源查询。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-160526-9d85f560",
       "created_at": "2026-12-29T16:18:16.841574+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-160526-9d85f560",
@@ -33859,13 +33868,16 @@
         "https://source.android.com/docs/core/power/platform_mgmt",
         "frameworks/base/apex/jobscheduler/service/java/com/android/server/DeviceIdleController.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "功耗分析混用了 Doze、系统 suspend 和 CPU idle 的条件与观测信号。",
       "type": "measurement-scope",
-      "updated_at": "2026-12-29T16:18:16.841574+08:00"
+      "updated_at": "2026-12-29T16:28:59.866894+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/09-bluetooth-le-audio-performance.md",
+      "close_note": "按 SIG FAQ 与 HAP §3.7 收窄结论；ASHA 输入按默认引擎与实际路由说明。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-160526-9d85f560",
       "created_at": "2026-12-29T16:18:16.964935+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-160526-9d85f560",
@@ -33877,10 +33889,10 @@
         "https://www.bluetooth.com/auracast/faq/",
         "https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/12014-HAP-html5/out/en/index-en.html"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "泛化了 Auracast 的适用范围和助听通话的麦克风选择。",
       "type": "capability-scope",
-      "updated_at": "2026-12-29T16:18:16.964935+08:00"
+      "updated_at": "2026-12-29T16:28:59.966915+08:00"
     }
   ],
   "schema_version": 1
