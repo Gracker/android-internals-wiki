@@ -33486,6 +33486,113 @@
       "summary": "Play 指标的报表来源与适用边界仍有缺口。",
       "type": "source-applicability",
       "updated_at": "2026-12-29T12:32:14.625512+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "用稳定版 Maven 元数据和两个 POM 区分 1.12.0 与 1.13.0；补充字符串移除、包体与生产 APK 打包限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-140526-c9325b78",
+      "created_at": "2026-12-29T14:15:50.906537+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-140526-c9325b78",
+      "details": "文档示例注释不是可解析的 Maven 坐标。区分 runtime-tracing 版本下限、实际 BOM 映射、编译器字符串和终端采集二进制。",
+      "id": "finding-c9ae17af4078",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-140526-20261229-140526-c9325b78-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/maven-metadata.xml",
+        "https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2026.11.01/compose-bom-2026.11.01.pom",
+        "https://developer.android.com/develop/ui/compose/tooling/tracing"
+      ],
+      "status": "fixed",
+      "summary": "重组跟踪引用未发布的稳定 BOM，组合跟踪缺少编译器字符串的包体说明",
+      "type": "tracing-bom-and-packaging",
+      "updated_at": "2026-12-29T14:20:26.211410+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "对照 1.12.0 两个 sources JAR 与 AAR 的 javap 注解，区分 ComposeUiTest 和 JUnit4。示例改为 v2 工厂和宿主内查询，写明排队与同步条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-140526-c9325b78",
+      "created_at": "2026-12-29T14:15:50.991475+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-140526-c9325b78",
+      "details": "核对 1.12.0 的三种接收者、旧工厂的弃用提示、默认调度器和同文案查询的实际作用域。",
+      "id": "finding-7c75352929be",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-140526-20261229-140526-c9325b78-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-android/1.12.0/ui-test-android-1.12.0-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/compose/ui/ui-test-junit4-android/1.12.0/ui-test-junit4-android-1.12.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "测试示例混淆 JUnit4 与 ComposeUiTest 的实验标记，未区分 v2 工厂",
+      "type": "compose-test-interop-scope",
+      "updated_at": "2026-12-29T14:20:26.290477+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "对照 LazyDsl、LazyLayout、AndroidView 和 AndroidViewHolder，分开列出 key、contentType、分组与非空 onReset；按实例换项验证复用。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-140526-c9325b78",
+      "created_at": "2026-12-29T14:15:51.077822+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-140526-c9325b78",
+      "details": "分开说明列表项身份、槽位兼容性、View 复用资格与暂时停用；按实例核对是否换项绑定。",
+      "id": "finding-d11a1a7360dd",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-140526-20261229-140526-c9325b78-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "Compose UI Android 1.12.0 AndroidView.android.kt:128-164, AndroidViewHolder.android.kt:240-258",
+        "Foundation 1.12.0 LazyDsl.kt:38-48, LazyLayout.kt:165-166"
+      ],
+      "status": "fixed",
+      "summary": "列表项 key 被当成 AndroidView 复用条件，重置次数容易误作复用次数",
+      "type": "androidview-reuse-identity",
+      "updated_at": "2026-12-29T14:20:26.373766+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "核对 Android 17 标签下公开签名及 Compose UI 1.12.0 的平台调用，分开发出请求与查询当前显示屏支持情况。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-140526-c9325b78",
+      "created_at": "2026-12-29T14:15:51.159232+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-140526-c9325b78",
+      "details": "核对平台方法、设备支持及 Compose 1.12.0 宿主投票路径，避免在低版本直接调用。",
+      "id": "finding-9883550ac9e5",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-140526-20261229-140526-c9325b78-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/34/public/api/android.txt",
+        "https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/35/public/api/android.txt",
+        "https://android.googlesource.com/platform/prebuilts/sdk/+/android-17.0.0_r1/36/public/api/android.txt"
+      ],
+      "status": "fixed",
+      "summary": "帧率请求与 ARR 支持查询未区分 API 35 和 36",
+      "type": "arr-api-availability",
+      "updated_at": "2026-12-29T14:20:26.450884+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/06-compose-view-interop.md",
+      "close_note": "按 Android 17 遍历与 HWUI 源码修正出图顺序，区分两类外部内容，补充 Perfetto 对 SurfaceView 的跟踪限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-140526-c9325b78",
+      "created_at": "2026-12-29T14:15:51.237418+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-140526-c9325b78",
+      "details": "区分主线程绘制记录、RenderThread 工作和独立生产者，明确 FrameTimeline 的支持范围。",
+      "id": "finding-3e95600ca353",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-140526-20261229-140526-c9325b78-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "android-17.0.0_r1 ViewRootImpl.java:3331,3924,6320; DrawFrameTask.cpp:82-145; SurfaceView.java:1822-1869; TextureView.java:434-438",
+        "https://perfetto.dev/docs/data-sources/frametimeline"
+      ],
+      "status": "fixed",
+      "summary": "固定出图箭头混淆遍历与提交顺序，缺少独立 Surface 的观测边界",
+      "type": "interop-frame-attribution",
+      "updated_at": "2026-12-29T14:20:26.618156+08:00"
     }
   ],
   "schema_version": 1
