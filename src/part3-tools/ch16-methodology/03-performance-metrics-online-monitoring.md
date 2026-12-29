@@ -1,13 +1,14 @@
 ---
 title: 性能指标体系与线上监控
 chapter: '16.3'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
 last_verified: '2026-12-26'
 last_verified_against: AOSP android-17.0.0_r1；Android common kernel android17-6.18-2026-06_r6；Android API 37、Play Vitals 与 Perfetto 公开文档；Macrobenchmark 1.4.1 源码、JankStats 1.0.0 源码与 AAR。主机编译 Java/Kotlin 示例片段，未做设备端测量；1.4.1 不是当前 Benchmark 稳定版。
 confidence: high
 last_idle_audit_at: '2026-10-05T22:43:01+08:00'
 last_rework_at: '2026-12-26T17:39:01+08:00'
+last_body_apply_at: '2026-12-29T11:17:53+08:00'
 sources:
 - type: aosp
   tag: android-17.0.0_r1
@@ -59,6 +60,9 @@ sources:
 - type: artifact
   version: Macrobenchmark 1.4.1
   path: dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar
+- type: androidx
+  version: androidx-main（2026-12-28 抓取，未固定提交）
+  path: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/androidTest/java/androidx/benchmark/macro/FrameTimingMetricTest.kt
 - type: artifact
   version: JankStats 1.0.0
   path: dl.google.com/dl/android/maven2/androidx/metrics/metrics-performance/1.0.0/metrics-performance-1.0.0-sources.jar
@@ -276,6 +280,10 @@ FPS 表示单位时间内实际呈现或生成的帧数。我们定义这个指�
 ![Macrobenchmark帧指标的固定实现](../../assets/diagrams/ch16/ch16-03-04-benchmark-frame-interval.png)
 
 图：固定 1.4.1 用 UI/RT 匹配区间计算生产时间，并结合 expected/actual 判断 overrun。frameDurationCpuMs 是经过时间，和 sched Running 之和是两个量；frameCount 只计通过该版匹配条件的帧。
+
+看板上找不到 `frameOverrunMs`，先查基准测试输出的指标名有没有后缀。以 2026-12-28 的 `androidx-main` 源码快照为例，`FrameTimingMetricTest` 的两个用例都读 `api31_scroll.perfetto-trace`，把 `CaptureInfo.apiLevel` 设为 31，再从 `getMeasurements()` 的结果里取出各项的 `name`。用默认的 `FrameTimingMetric()` 时，测试期望看到上面三个名字。指定 `processNameSuffix = ""`、`metricNameSuffix = "App"` 后，预期的名字就变成了 `frameCountApp`、`frameDurationCpuMsApp` 和 `frameOverrunMsApp`。这份测试来自开发分支，不能据此判断 1.4.1 是否支持这两个参数。[来源: FrameTimingMetricTest.kt 第 63–130、143–157 行][26-帧指标测试补取]
+
+两个用例都把这份 trace 的预期帧数设为 96。这里容易看漏的是 `assertMeasurementValues()` 里的 `take(10)`：测试只取 `frameDurationCpuMs` 和 `frameOverrunMs` 各自的前 10 个值，按顺序与对应的预期值比较。要判断整段滚动的逐帧结果是否一致，就得用同一份 trace，按两种配置下的指标名分别取出完整序列再比。[来源: FrameTimingMetricTest.kt 第 34–59、77–87、119–183 行][26-帧指标测试补取]
 
 #### Frame Time 分位数与 jank rate
 
@@ -1194,6 +1202,7 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 - [Android Developers：Splash screens](https://developer.android.com/develop/ui/views/launch/splash-screen)
 - [Android Developers：Excessive partial wake locks](https://developer.android.com/google/play/vitals/excessive-wakelock)
 - [AndroidX Benchmark：FrameTimingMetric](https://developer.android.com/reference/androidx/benchmark/macro/FrameTimingMetric)
+- [AndroidX Benchmark：FrameTimingMetricTest.kt（androidx-main，2026-12-28 读取）][26-帧指标测试补取]
 - [Android API：ApplicationExitInfo](https://developer.android.com/reference/android/app/ApplicationExitInfo)
 - [AOSP android-17.0.0_r1：FrameMetrics.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/FrameMetrics.java)
 - [AOSP android-17.0.0_r1：ApplicationExitInfo.java](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)
@@ -1218,6 +1227,8 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 - [Google SRE：基于 SLO 的告警](https://sre.google/workbook/alerting-on-slos/)
 - [固定 Macrobenchmark 1.4.1 源码包](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar)
 - [固定 JankStats 1.0.0 源码包](https://dl.google.com/dl/android/maven2/androidx/metrics/metrics-performance/1.0.0/metrics-performance-1.0.0-sources.jar)
+
+[26-帧指标测试补取]: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/androidTest/java/androidx/benchmark/macro/FrameTimingMetricTest.kt
 
 ### Android 17 源码索引
 
