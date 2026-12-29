@@ -33080,6 +33080,21 @@
       "summary": "Autofill 注册和会话等待混为一谈，取数接收类名称和分段条件与 r1 不符。",
       "type": "source-mismatch",
       "updated_at": "2026-12-28T22:55:58.208901+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/08-statsd-system-metrics.md",
+      "created_at": "2026-12-29T08:10:53.427768+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261229-080026-cn-rewrite-ff2ae96b215f2122",
+      "details": "第 6 次入选 aiw-chinese-rewrite（run 20261229-080026-cn-rewrite-ff2ae96b215f2122；此前 4 轮 changed 已 push：20261214-100007 69b2587ac / 20261223-030057 71503c78f / 20261226-060057 e6ec335ad，另有 20261029-230020（superseded）与 20261222-233057（expired，草稿由 12-23 轮恢复后提交）；期间 12-22 22:35 idle-audit b15a6d1d2 补写了 API 34 受限查询 / LogSourceHandler / 排障表内容）。12-26 第 4 轮 evidence 的 rank_after 已写明残差是受保护括注 EAGAIN（暂时无法写入），但只记在 evidence、未开 finding；本轮按规则补开。\n\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned（gloss 密度不计分）。本轮用 style_lint 模块按 rank 口径重算（split_h2 后对 strip_for_prose 结果取 metrics）：全文 cjk 5292、gloss 8.88、neg 0.19（1 处）、jargon 0、regloss 0、banned []、我们 28、long_paras 0，与 12-26 第 4 轮 after 值逐项相同；自 e6ec335ad 之后没有任何提交再碰本章（目标 sha16 b4b98ed267c3cda8 = worktree = HEAD blob = base blob = origin/master）。\n\n可进 rank 的 H2 两个，只有一个带分：\n1) 「statsd 适合回答什么问题」（cjk 1340）1.5 = 2 × neg 0.75：全文唯一计数否定在 L118「发送端可能收到 `EAGAIN`（暂时无法写入）」的括注内文里。该 H2 的 9 个括注（L82 ×2、L84、L103 ×2、L112、L116、L118、L120）都是首次出现的解释，没有可删的重复加注；jargon 0、regloss 0、banned []。\n2) 「adb / cmd stats 本地调试流程」（cjk 1175）0.0。\n\nscratch 合并实验四组（仓库文件未动，候选只在 ~/.hermes/cache/scratch）：E1 删掉 L118 括注 → H2#1 0.0；E2 括注改成「（缓冲区满，暂时写不进去）」→ 0.0；E3 去括号、原文「暂时无法写入」一字不差留在邻近句 → NEG 仍 1 处、1.48（只是 cjk +3 的分母效应）；E4 删括注并删掉 L129 图注里的裸 EAGAIN → 0.0。四组 compare 都 pass=false，但报错只有「文风指标没有明显改善」——compare 的删除括注检查对本对失明：术语 `EAGAIN` 在行内代码里，去码后括号前是空格，TERM_GLOSS / CJK_GLOSS / HALF_GLOSS 都匹配不到（gloss_pairs 34 对里没有它）。也就是说 E1 / E2 再加一句「我们」就能过脚本门禁；但改写规则把括注内文当受保护信息（第三节「括号里的解释…不要删」、第四节第 1 条「不能把解释丢掉」），为规避 NEG 正则去改解释正是规则要禁止的指标游戏，本车道不做。\n\n正文其他残渣：L306 一句 114 汉字（5 个括注堆在同一句，无分号），可按意思拆成两句，但它所在 H2 得分 0.0，且单独拆句过不了 compare 的改善门（全文 neg 只降 0.19 < 0.3），只能靠「我们」+1，不是一轮有效改写；6 处「Android 17」（L120 / L124 / L304 / L316 / L322 / L345）均为版本差、tag 名或源码入口；3 个表格都有 lead-in；无长段、无多余空格、无双空行。唯一合规 compare 杠杆是「我们」+1。\n\n实时 rank --top 80 --exclude-days 3：本章第 21 行（1.5，与 pre-run rank_line 逐字相同），上方 20 行全是 iCloud 重名副本（选择器解析不到带空格的路径，所以本章是选择器窗口里最差的真实干净章节）；下方真实章节 ch18-aosp/01 1.2（停在自己的 style-gloss 地板，finding-18dd5450112c）、ch22-rendering-practice/01 1.1、ch07-smoothness/06 1.0。\n\n处理建议（二选一，需人工或允许改括注的 rework 车道执行）：\nA) 在非 cn-rewrite 提交里把 L118 括注改成不含计数否定词的同义解释，例如「`EAGAIN`（暂时写不进去）」；若要写成「`EAGAIN`（缓冲区满，稍后再写）」则多了一个因果说明，需按 statsd_writer.cpp 的 non-blocking write 语义核对。顺手把 L306 拆成两句。改完 H2#1 即 0.0，本章退出 rank 池。\nB) 让 aiw-chinese-rewrite 选择器把本章列为地板豁免，否则每 3 天冷却后会再花一整轮只为「我们」+1。\n\nrework 队列（只读复算 aiw-polish-context.py 的 rework 打分）：本 finding 开出后本章以 100 分排第 4 / 6（前方 ch05-cpu-power/05 140、ch05-cpu-power/09 100、ch18-aosp/01 100），rework 每日 4 fire（:35 9/13/17/21），最早 12-29 21:35 轮到；rework 路由此刻 last_status=ok。下次再被 cn-rewrite 选中时请先看本 finding，走 preflight-only 的 needs-human-review 快路径，不要再做整篇改写；:30 槽位的快路径请在 :35:57 前收口，避免占住 rework 的租约。",
+      "id": "finding-c3f47219d800",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261229-080026-cn-rewrite-ff2ae96b215f2122.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "15.8 文风结构地板：H2「statsd 适合回答什么问题」rank 1.5 = 受保护括注 `EAGAIN`（暂时无法写入）内 1 处「无法」(L118)，neg / jargon / regloss / banned 其余全为 0；每次 cooldown 后被 cn-rewrite 重选只换来「我们」+1，需人工决定改括注措辞或豁免",
+      "type": "style-negation-floor",
+      "updated_at": "2026-12-29T08:10:53.427768+08:00"
     }
   ],
   "schema_version": 1
