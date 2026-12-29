@@ -33896,6 +33896,137 @@
       "summary": "泛化了 Auracast 的适用范围和助听通话的麦克风选择。",
       "type": "capability-scope",
       "updated_at": "2026-12-29T16:28:59.966915+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "close_note": "补齐 linux.ftrace、atrace_apps、linux.process_stats 和采集命令。说明共享 rail 只能结合对照分析，检查窗口缺口。按 Android 17 TraceConfig 编解码通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-180526-ec882db7",
+      "created_at": "2026-12-29T18:13:34.487755+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-180526-ec882db7",
+      "details": "仅有 android.power 时无法按文中步骤对齐线程与业务窗口；即使补齐 trace 也不能精确拆分共享 rail。",
+      "id": "finding-29183f9cbefd",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/cpu-scheduling.md#61",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/getting-started/atrace.md#460",
+        "https://developer.android.com/studio/profile/power-profiler#important-notes"
+      ],
+      "status": "fixed",
+      "summary": "Perfetto 示例未采集调度和应用标记，正文暗示可以从 rail 扣掉其他进程的能量",
+      "type": "missing-operational-boundary",
+      "updated_at": "2026-12-29T18:24:12.393120+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "close_note": "补明轨道按名聚合、极差、样本跨度及单点 NULL；区分 Uw 标签与 uWs/ms。用 Trace Processor 57.2、58.2 对合成数据执行 1.3.0 和 d153d87e 的 PowerQuery，600000 uWs / 2000 ms 均返回 300。另核对电池回升时 Diff 的口径。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-180526-ec882db7",
+      "created_at": "2026-12-29T18:13:34.568780+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-180526-ec882db7",
+      "details": "固定提交按名称求窗口内极差，分母为样本跨度的整毫秒数。Uw 后缀与 uWs/ms 的量纲不同，单点或回退时也不能按完整窗口解释。",
+      "id": "finding-0bb0036f2a8d",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/PowerQuery.kt#29",
+        "https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt#1006",
+        "https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/BatteryDischargeQuery.kt#23"
+      ],
+      "status": "fixed",
+      "summary": "PowerMetric 缺少计数器覆盖范围与功率标签的单位边界",
+      "type": "metric-interpretation",
+      "updated_at": "2026-12-29T18:24:12.471607+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "close_note": "区分 API 31 起的 JobService 停止回调和 WorkManager 2.9.0+ 上次尝试，列出未停止、主动重试的返回值，并补充 Doze 维护窗口。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-180526-ec882db7",
+      "created_at": "2026-12-29T18:13:34.649045+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-180526-ec882db7",
+      "details": "章节覆盖 API 21 起的设备，两个 getStopReason() 不能在所有设备直接调用。Job 的 onStopJob 与 Worker 的上次尝试也不能混读。",
+      "id": "finding-e0bec495c06d",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/work/WorkInfo",
+        "https://developer.android.com/reference/android/app/job/JobParameters",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobParameters.java#449"
+      ],
+      "status": "fixed",
+      "summary": "停止原因排查遗漏 API 31、WorkManager 2.9.0 与上一次尝试的限制",
+      "type": "api-availability",
+      "updated_at": "2026-12-29T18:24:12.551158+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "close_note": "按 Android 17 BatteryUsageStatsQuery 和 BatteryConsumer 两处实现说明废弃标志、两个 getPowerModel 重载固定返回 POWER_MODEL_UNDEFINED 与归因 mAh 的区别。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-180526-ec882db7",
+      "created_at": "2026-12-29T18:13:34.731161+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-180526-ec882db7",
+      "details": "两个查询开关均废弃；结果侧两个 getPowerModel 重载都只返回 POWER_MODEL_UNDEFINED。常量不能作为区分模型和实测的入口。",
+      "id": "finding-4bf37beb69c1",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/BatteryUsageStatsQuery.java#349",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/BatteryConsumer.java#582"
+      ],
+      "status": "fixed",
+      "summary": "Android 17 查询说明没有交代 BatteryConsumer 的模型标识实际返回值",
+      "type": "deprecated-api",
+      "updated_at": "2026-12-29T18:24:12.628958+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "close_note": "按 ADB 文本回退、BatteryStatsImpl 重置分支及 Docker 端口发布文档修正，给出旧版本警告，先保留现场再复测。命令只做语法检查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-180526-ec882db7",
+      "created_at": "2026-12-29T18:18:46.962189+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-180526-ec882db7",
+      "details": "旧系统不支持带 zip 目标的命令。手动清历史和自动切换统计会话需区分。默认 Docker 端口发布也不等于仅本机可见。",
+      "id": "finding-917a44a3734b",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/modules/adb/+/refs/tags/android-17.0.0_r1/client/bugreport.cpp#214",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java#11215",
+        "https://docs.docker.com/engine/network/port-publishing/"
+      ],
+      "status": "fixed",
+      "summary": "旧版 bugreport、统计重置和本地解析的边界不明",
+      "type": "missing-operational-boundary",
+      "updated_at": "2026-12-29T18:24:12.711785+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/05-battery-historian.md",
+      "close_note": "代码跳过空服务与 ENERGY_UNAVAILABLE；说明按批次最早时间戳严格判定超时、HAL 缺项和共享缓存首次有效读数。示例补齐调用环境后用 API 35 SDK 静态编译通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-180526-ec882db7",
+      "created_at": "2026-12-29T18:18:47.042685+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-180526-ec882db7",
+      "details": "ENERGY_UNAVAILABLE 不能写成有效 uWs。PowerStatsService 按一批请求中最早时间戳决定是否尝试更新，HAL 未返回的项可能仍是旧读数。",
+      "id": "finding-c6deb2c0a8c1",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/PowerMonitorReadings.java#98",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/powerstats/PowerStatsService.java#730",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/power/stats/aidl/android/hardware/power/stats/IPowerStats.aidl#106"
+      ],
+      "status": "fixed",
+      "summary": "PowerMonitor 示例把不可用值记成能量，未区分批次刷新和逐项读数",
+      "type": "missing-operational-boundary",
+      "updated_at": "2026-12-29T18:24:12.802481+08:00"
     }
   ],
   "schema_version": 1
