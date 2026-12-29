@@ -33386,6 +33386,9 @@
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "Google Maven 两版源码与 AAR 对上 .module。javap 和双参数构造编译对照确认 1.4.1 无该重载，1.5.0 为实验性重载。补明 API 31 和四切片匹配及报错路径。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-120526-3b160438",
       "created_at": "2026-12-29T12:13:43.672509+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-120526-3b160438",
@@ -33396,13 +33399,16 @@
       "source_paths": [
         "androidx/benchmark/macro/Metric.kt"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "把后缀当作缺失帧指标的首查项，没区分 1.4.1 实际构造器和开发分支测试。",
       "type": "version-boundary",
-      "updated_at": "2026-12-29T12:13:43.672509+08:00"
+      "updated_at": "2026-12-29T12:32:14.131961+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "ActivityManager.java:4660–4754、ActivityManagerService.java:10897–10913 和 AppStartInfoTracker.java:622–637,723–732,1226–1231 证实文档与注册路径有别；补查历史、按进程和启动时间去重并注销。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-120526-3b160438",
       "created_at": "2026-12-29T12:13:43.747216+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-120526-3b160438",
@@ -33413,13 +33419,16 @@
       "source_paths": [
         "frameworks/base/services/core/java/com/android/server/am/AppStartInfoTracker.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "晚注册启动监听器必然补发既有记录的说法，不能从 Android 17 的注册路径推出。",
       "type": "source-mismatch",
-      "updated_at": "2026-12-29T12:13:43.747216+08:00"
+      "updated_at": "2026-12-29T12:32:14.253729+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "已分开参数合同、Builder 的 IllegalArgumentException 和 ProfilingService.java:1572–1581,2854–2883 的逐条覆盖行为；SDK 与文档逐项核对版本。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-120526-3b160438",
       "created_at": "2026-12-29T12:13:43.820443+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-120526-3b160438",
@@ -33430,13 +33439,16 @@
       "source_paths": [
         "packages/modules/Profiling/service/java/com/android/os/profiling/ProfilingService.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "将重复或无效触发器统一描述成整批忽略，可能导致客户端误判已生效的采集配置。",
       "type": "source-mismatch",
-      "updated_at": "2026-12-29T12:13:43.820443+08:00"
+      "updated_at": "2026-12-29T12:32:14.377262+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "ProcessErrorStateRecord.java:367–375,802–809,815–831 明确缺少计时器和非静默标记的边界。保留 REASON_ANR，区分预警、弹窗与 Play 分类。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-120526-3b160438",
       "created_at": "2026-12-29T12:13:43.893360+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-120526-3b160438",
@@ -33447,13 +33459,16 @@
       "source_paths": [
         "frameworks/base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "AnrInfo 缺失原因和弹窗字段的证据范围不清，可能造成错误关联。",
       "type": "evidence-boundary",
-      "updated_at": "2026-12-29T12:13:43.893360+08:00"
+      "updated_at": "2026-12-29T12:32:14.499946+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/03-performance-metrics-online-monitoring.md",
+      "close_note": "按各报表核对热启动 TTID、稳定性评估窗口及尖峰、内存政策及设备覆盖；按唤醒锁专题页限定非豁免锁和应用会话，区别于 beta。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-120526-3b160438",
       "created_at": "2026-12-29T12:13:43.966750+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-120526-3b160438",
@@ -33464,10 +33479,10 @@
       "source_paths": [
         "https://support.google.com/googleplay/android-developer/answer/9844486"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "Play 指标的报表来源与适用边界仍有缺口。",
       "type": "source-applicability",
-      "updated_at": "2026-12-29T12:13:43.966750+08:00"
+      "updated_at": "2026-12-29T12:32:14.625512+08:00"
     }
   ],
   "schema_version": 1
