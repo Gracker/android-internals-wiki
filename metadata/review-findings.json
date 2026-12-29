@@ -34101,6 +34101,9 @@
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "按 r1 拆开清单合并、资源限定符和 desk 分支；移除只按清单得出绝对结论的图。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-200526-52ec123c",
       "created_at": "2026-12-29T20:16:12.890384+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-200526-52ec123c",
@@ -34113,13 +34116,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/AppCompatRecreateOnConfigChangePolicy.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Activity 配置变化漏掉 r1 资源限定符与 desk 条件",
       "type": "behavior-boundary",
-      "updated_at": "2026-12-29T20:16:12.890384+08:00"
+      "updated_at": "2026-12-29T20:46:15.780575+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "复核构建、进程缓存、取消与 Looper 取消息路径；补充 dump 和锁等待判读，撤下方法归属错误的图。PerfettoSQL 与配置片段通过静态检查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-200526-52ec123c",
       "created_at": "2026-12-29T20:16:12.965702+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-200526-52ec123c",
@@ -34132,13 +34138,16 @@
         "https://android-developers.googleblog.com/2026/02/under-hood-android-17s-lock-free.html",
         "https://perfetto.dev/docs/analysis/stdlib-docs"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "MessageQueue 兼容开关不保证切回旧队列，锁等待归因过强",
       "type": "measurement",
-      "updated_at": "2026-12-29T20:16:12.965702+08:00"
+      "updated_at": "2026-12-29T20:46:15.949647+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "新文件先只读再写，既有文件先验证；撤下顺序错误的图。明确明文配置优先级、ECH 默认模式和 API 37.2 限定。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-200526-52ec123c",
       "created_at": "2026-12-29T20:16:13.044167+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-200526-52ec123c",
@@ -34151,13 +34160,16 @@
         "https://developer.android.com/about/versions/17/behavior-changes-17",
         "https://developer.android.com/privacy-and-security/security-config"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "动态加载示例把只读放到写完之后，明文配置超出 Android 17 基线",
       "type": "migration",
-      "updated_at": "2026-12-29T20:16:13.044167+08:00"
+      "updated_at": "2026-12-29T20:46:16.114562+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "统一 CMC young 与 mid，说明触发开关、限频默认值差异、共享 UID 和作业统计生命周期。示例用两个 SDK 编译通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-200526-52ec123c",
       "created_at": "2026-12-29T20:16:13.118882+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-200526-52ec123c",
@@ -34171,13 +34183,16 @@
         "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "分代 CMC 范围、Profiling 注册和作业历史缺少运行条件",
       "type": "api-contract",
-      "updated_at": "2026-12-29T20:16:13.118882+08:00"
+      "updated_at": "2026-12-29T20:46:16.276163+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "按 Android 12 至 17 文档和 SDK 区分 target、系统和硬件条件；修正闹钟、前台服务、帧 ID、WebView、NPU、16 KB 与 RELRO 的适用范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-200526-52ec123c",
       "created_at": "2026-12-29T20:16:13.196198+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261229-200526-52ec123c",
@@ -34192,10 +34207,32 @@
         "https://developer.android.com/reference/android/os/WorkDuration",
         "https://developer.android.com/guide/practices/page-sizes"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "跨版本适配混淆 API 能力、target 门槛和回调超时",
       "type": "version-boundary",
-      "updated_at": "2026-12-29T20:16:13.196198+08:00"
+      "updated_at": "2026-12-29T20:46:16.440413+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
+      "close_note": "对照 shell、Java 及 JNI，标明参数单位、合计阈值、max 与 none 的 r1 差异。建议重启受测进程核对实际限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261229-200526-52ec123c",
+      "created_at": "2026-12-29T20:39:55.887078+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261229-200526-52ec123c",
+      "details": "核对 manual 接受的值、限额的单位与 none 在 Java 层传入的值。不能把清除测试设置等同于已恢复进程默认限制。",
+      "id": "finding-1853a5af4446",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/about/versions/17/behavior-changes-all",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java"
+      ],
+      "status": "fixed",
+      "summary": "内存上限测试命令的参数和恢复语义需区分 r1 与小版本文档",
+      "type": "version-boundary",
+      "updated_at": "2026-12-29T20:46:16.608349+08:00"
     }
   ],
   "schema_version": 1
