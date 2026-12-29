@@ -401,7 +401,7 @@ fun LegacyVideoRow(
 }
 ```
 
-看 1.12.0 的 `AndroidViewHolder`，`onDeactivate()` 先调用 `reset()`，再把子 View 移出承载器。Compose 还保留着这个实例，但它可能等不到下一次 `update` 就被释放。所以要在 `onReset` 里清掉旧内容，不能等下一次绑定来覆盖。收到 `onRelease` 后，这个实例就不会再复用。
+看 1.12.0 的 `AndroidViewHolder`，`onDeactivate()` 先调用 `reset()`，再把子 View 移出承载器。Compose 还保留着这个实例，但它可能等不到下一次 `update` 就被释放。所以旧内容要在 `onReset` 里就清掉，这个实例未必等得到下一次绑定来覆盖。收到 `onRelease` 后，这个实例就退出复用。
 
 
 ### 复用时应清理什么
@@ -428,7 +428,7 @@ fun LegacyVideoRow(
 - 滚动期间的对象分配量、垃圾回收次数与未释放实例；
 - UI 线程、RenderThread 与 FrameTimeline 中的帧期限错过情况。FrameTimeline 是 Perfetto 中关联应用帧、合成帧和显示期限的轨道。
 
-`onReset` 调了多少次，不能直接当作复用了多少次。调试时可以在 `factory` 里给每个实例分配一个临时编号，记录它在 `update` 里先后绑定了哪些列表项。看到同一编号从 A 项换到了 B 项，才能确认这次跨项复用。若重置后直接收到 `onRelease`，这次就没有换项绑定。
+`onReset` 调了多少次，和复用了多少次要分开记。调试时我们可以在 `factory` 里给每个实例分配一个临时编号，记录它在 `update` 里先后绑定了哪些列表项。看到同一编号从 A 项换到了 B 项，才能确认这次跨项复用；若重置后直接收到 `onRelease`，这次就没有换项绑定。
 
 比较收益时，用同一数据集和滚动脚本，分别看 `factory` 的调用次数、累计创建耗时、重置和绑定耗时，再对照错过期限的帧。创建次数少了，省下的时间也可能花在 `onReset` 和 `update` 里。如果重置再绑定比新建再绑定还贵，就要重新考虑哪些资源值得保留。
 
@@ -601,7 +601,7 @@ RecyclerView 预取与 Compose 的组合、布局各有调度成本。Compose UI
 
 Compose 1.13 的官方发布说明记录了这个方向上的速度计算修复。修复前，Compose 嵌入 `ScrollView`、`NestedScrollView` 或 `CoordinatorLayout` 等 View 滚动容器时，快速甩动可能算错交接速度，造成突然停止或滚动跳动。升级时应把原页面的这类交接纳入回归范围。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md] [已验证: [官方发布说明 — Accurate nested scroll velocity calculation](https://developer.android.com/blog/posts/jetpack-compose-november-2026-release)]
 
-对照 UI 1.12.0 和 1.13.0，`NestedScrollInteropConnection.onPreFling` 都先调用 `dispatchNestedPreFling`，父容器没消费时再调用 `dispatchNestedFling`。任一调用返回 `true`，桥就向 Compose 报告整份可用速度已消费；两次都返回 `false` 才报告 `Velocity.Zero`。反向的 `AndroidViewHolder` 在 1.13.0 仍通过协程转发，两个 fling 回调仍同步返回 `false`。这两处返回逻辑没有变，不能靠它们判断速度计算是否修好。
+对照 UI 1.12.0 和 1.13.0，`NestedScrollInteropConnection.onPreFling` 都先调用 `dispatchNestedPreFling`，父容器没消费时再调用 `dispatchNestedFling`。任一调用返回 `true`，桥就向 Compose 报告整份可用速度已消费；两次都返回 `false` 才报告 `Velocity.Zero`。反向的 `AndroidViewHolder` 在 1.13.0 仍通过协程转发，两个 fling 回调仍同步返回 `false`。这两处返回逻辑没有变，速度计算是否修好，要从升级前后的实测结果看。
 
 建议在升级前后用同一页面、同一数据和同一滚动脚本快甩，覆盖两个方向，以及子容器滚到尽头后的交接。分别记录 Compose 侧的可用与已消费速度、View 父容器的消费返回值和实际滚动位置，检查提前停止或跳动是否消失。仍有问题时，再对照两侧的衰减动画和下面的控制权清单。升级有没有效果，最终以原页面的实测结果为准。[来源: 2026-11-29-77125616-JetpackCompose1.13.0.md；速度观察入口见上述两份桥接源码，比较条件见后文“可复现的 A/B 记录”]
 
@@ -722,7 +722,7 @@ AndroidView(
 5. 有独立 Surface 时，单独跟踪对应的帧生产者、`BufferQueue`、图层事务与同步栅栏；
 6. 回到调用计数，确认问题来自创建、数据绑定、重新测量、重绘、垃圾回收，还是显示侧等待。
 
-FrameTimeline 要求 Android 12 及以上，Perfetto 文档注明它还不支持 `SurfaceView`。即使宿主窗口按时出帧，也不能据此判断视频帧按时到达。比如视频画面停住、播放按钮的动画却还很流畅，就要单独看视频生产者何时提交缓冲区。
+FrameTimeline 要求 Android 12 及以上，Perfetto 文档注明它还不支持 `SurfaceView`。宿主窗口按时出帧，和视频帧按时到达，是两回事：比如视频画面停住、播放按钮的动画却还很流畅，这时我们要单独看视频生产者何时提交缓冲区。
 
 图层事务把尺寸、位置、层级等变化提交给 SurfaceFlinger；同步栅栏（fence）表示某次缓冲区读写何时完成。
 
@@ -735,7 +735,7 @@ FrameTimeline 要求 Android 12 及以上，Perfetto 文档注明它还不支持
 
 ### PausableComposition
 
-`PausableComposition` 从 `androidx.compose.runtime` 1.8.0 起提供。Foundation 1.12.0 的 `ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled` 默认为 `true`，Lazy 预取可以把一个列表项的预组合分段执行。暂停时还不能拿这部分节点去布局，要等 `PausedComposition.isComplete` 为 `true` 并调用 `apply()` 后才能使用结果。
+`PausableComposition` 从 `androidx.compose.runtime` 1.8.0 起提供。Foundation 1.12.0 的 `ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled` 默认为 `true`，Lazy 预取可以把一个列表项的预组合分段执行。暂停时，这部分节点要等 `PausedComposition.isComplete` 为 `true` 并调用 `apply()` 之后，才能拿去布局。
 
 `ComposeFoundationFlags` 带有 `ExperimentalFoundationApi` 标记，其中的开关用于出现回归时暂时关闭新路径，后续版本可能移除。若需要切换，应按源码建议在应用初始化时尽早设置；Compose 库代码加载后再修改，可能产生未定义行为。发布构建还要核对 R8 优化后的实际路径。性能报告应记录 Compose 版本、实际开关值和相关优化规则，结论也只限定在实际验证过的 Composition 上。
 
@@ -779,12 +779,12 @@ View 侧仍会收到标准 `MotionEvent`，继续执行 `dispatchTouchEvent`、�
 `AndroidView` 只描述 UI 宿主方式，出图类型要看内嵌内容本身——包装普通 TextView 与包装视频 SurfaceView 的性能模型相差很大。另一个独立的问题是裁剪：`AndroidView` 不会自动把内容裁进 Compose 布局范围。需要时应按官方契约在子 View 设置 `clipToOutline` 并确认有效 outline，SurfaceView 子类尤其要验证实际内容是否越界。
 
 
-### 自适应刷新率的请求边界
+### 自适应刷新率的 API 下限
 
 Android 15 引入了自适应刷新率（Adaptive Refresh Rate，ARR），能否使用还取决于设备和显示屏。这里有两个容易混淆的 API 下限：
 
 - **发出请求**：从 API 35 起，View 可以设置 `requestedFrameRate`。Compose UI 从 1.9.0 起提供 `Modifier.preferredFrameRate` 的数值重载。本文使用的 1.12.0 可以传数值或帧率类别，`AndroidComposeView` 在 API 35 及以上才把投票结果交给平台。
-- **查询支持情况**：`Display.hasArrSupport()` 从 API 36 起才可用。Android 17 上用它检查当前显示屏；兼容 API 35 时，不能因为已经能请求帧率就直接调用这个查询方法。
+- **查询支持情况**：`Display.hasArrSupport()` 从 API 36 起才可用。Android 17 上用它检查当前显示屏；兼容 API 35 时，调用前先做版本判断：帧率请求从 API 35 开放，查询要等到 API 36。
 
 混合树中，请求按下面几条来发：
 
@@ -857,14 +857,14 @@ class InteropTest {
 }
 ```
 
-注意 `createAndroidComposeRule` 的导入路径。1.12.0 已将旧的 `androidx.compose.ui.test.junit4.createAndroidComposeRule` 标为弃用。`v2` 默认用 `StandardTestDispatcher` 代替 `UnconfinedTestDispatcher`，协程任务会先排队。迁移旧测试时，如果断言依赖协程立即执行，就要显式同步，不能假定点击返回时所有任务都已完成。
+注意 `createAndroidComposeRule` 的导入路径。1.12.0 已将旧的 `androidx.compose.ui.test.junit4.createAndroidComposeRule` 标为弃用。`v2` 默认用 `StandardTestDispatcher` 代替 `UnconfinedTestDispatcher`，协程任务会先排队。迁移旧测试时，如果断言依赖协程立即执行，就要显式同步：点击返回时，排队的任务可能还没跑完。
 
 `MainTestClock` 驱动重组、Compose 动画及 `LaunchedEffect` 中的协程。UI Test 1.12.0 在 Android 上推进时钟后，还会同步执行 Compose 的测量与布局；绘制由 `Choreographer` 驱动，光推进虚拟时间走不到这一步。做截图或像素断言时，推进所需时间后还要调用 `waitForIdle()`，等待待处理的布局与绘制。[已验证: Compose UI Test Android 1.12.0 sources，`MainTestClock.kt` 的 Android 平台说明，以及 `ComposeUiTest.android.kt` 的 `waitForIdle` / `waitForNextChoreographerFrame`]
 
 `autoAdvance` 默认是 `true`，`waitForIdle()` 会按需推进虚拟时钟；设为 `false` 后，它仍等待待处理的布局、绘制和已注册的空闲资源，推进重组与动画则要由测试自己来。未注册的后台请求、播放器回调等外部工作，规则识别不到，需要额外的明确空闲条件。等待 View 或外部条件时，用能表达“何时空闲”的 `IdlingResource`，或用 `waitUntil` 轮询明确条件；固定时长的休眠只会把竞态盖住。[已验证: `MainTestClock.autoAdvance` 契约；[Compose test synchronization](https://developer.android.com/develop/ui/compose/testing/synchronization)]
 
 
-### Compose 1.13 的焦点回归边界
+### Compose 1.13 升级时的焦点回归
 
 混合页面升级到 Foundation 1.13.0 时，要检查 `Modifier.onFocusedBoundsChanged` 的使用位置。它在 1.12 已弃用；1.13.0 的 `FocusedBounds.kt` 将其标为 `DeprecationLevel.ERROR`，函数体直接返回 `this`，旧回调不会再执行，压掉弃用错误也换不回这个行为。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md] [已验证: Foundation Android 1.13.0 sources，`commonMain/androidx/compose/foundation/FocusedBounds.kt`]
 
