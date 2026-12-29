@@ -2,7 +2,7 @@
 title: 性能测试最佳实践
 chapter: '16.5'
 section: '16.5'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-12-18'
 last_verified_against: AOSP android-17.0.0_r1 温控、显示、进程管理与 ART Service；AndroidX Benchmark 1.4.1 Maven 源码及制品、UI Automator 2.3.0、Firebase Performance 23.0.2 源码；Android、Perfetto 和 Firebase 官方文档。宿主验证包括 Kotlin 片段编译及合成样本合并测试，不代表设备基准实测。
@@ -16,6 +16,8 @@ sources:
   path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview
 - type: official
   path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
+- type: official
+  path: https://developer.android.com/develop/ui/compose/animation/testing
 - type: official
   path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-instrumentation-args
 - type: official
@@ -76,6 +78,7 @@ related_chapters:
 - '5.2'
 last_rework_at: '2026-12-18T09:41:36+08:00'
 last_review_finalize_at: '2026-12-18T12:33:53+08:00'
+last_body_apply_at: '2026-12-29T09:18:04+08:00'
 last_idle_audit_at: '2026-08-06T18:35:19+08:00'
 ---
 # 性能测试最佳实践
@@ -209,6 +212,12 @@ AndroidX Benchmark 可将低电量标成 `LOW-BATTERY`，正式 CI 应按固定�
 改设置前先保存原值，改完用 `dumpsys display` 核对实际显示模式。Android 12（API 31）起，还可以在 Perfetto 的 expected FrameTimeline（系统期望帧时间线）上查看应用各帧的时限。帧预算只给出时限，面板模式仍以读数为准。报告里我们同时记下请求模式和实测模式，确认符合约定后再比较。
 
 亮度、自动亮度、主题和显示内容同样要保持一致。OLED 上切换深浅主题既改变显示功耗，也改变被测 UI，为散热把生产场景换成另一套主题不可取。测动画或转场时保留发布配置的 animation scale（动画时长缩放）；系统动画一关，被测路径就变了。
+
+比如，Compose 里有个方块从绿色变成红色。想核对中途的颜色，我们可以把 `ComposeTestRule` 的 `mainClock.autoAdvance` 设为 `false`，触发动画后调用 `mainClock.advanceTimeBy(50L)`，再用 `onRoot().captureToImage()` 截图和预期图比对。这里我们要求测试时钟前进 50 ms，`advanceTimeBy` 默认会把这段时间向上取整到帧时长的整数倍。用例甚至可能比动画本身跑得还快。截图对上了，也不能说明真机在第 50 ms 就画出了这个颜色。[来源: Compose 动画测试](https://developer.android.com/develop/ui/compose/animation/testing)
+
+手动逐帧检查动画时，如果每帧都要查好几个节点，查询就会反复触发同步。Compose 的 `ui-test` 和 `ui-test-junit4` 从 `1.12.0-alpha03` 起提供 `runWithoutImplicitWait`，可以跳过这类重复等待。保持 `mainClock.autoAdvance = false`，每次用 `mainClock.advanceTimeByFrame()` 推进一帧，调用 `waitForIdle()` 等当前帧稳定后，在 UI 线程上执行 `runWithoutImplicitWait`。块内仅限只读断言，改变状态的操作放在块外。普通 UI 测试别照搬这个做法。[来源: Optimize animation tests](https://developer.android.com/develop/ui/compose/animation/testing)
+
+省下的是测试用例的等待时间。要看真机上有没有超时帧，我们另用 Macrobenchmark 的 `FrameTimingMetric` 测同一段动画。API 31 起，`frameOverrunMs` 为正就表示该帧超时了。要定位这些帧，打开对应迭代的 Perfetto trace，对照目标图层的 expected 和 actual FrameTimeline。[来源: Macrobenchmark 帧指标](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) [来源: Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline)
 
 ### 本地路径与网络路径的测试方案
 
@@ -704,6 +713,7 @@ trace 和结果对不上时，我们按顺序检查 metric 语义、测量范围
 - [Benchmark in Continuous Integration](https://developer.android.com/topic/performance/benchmarking/benchmarking-in-ci)
 - [Write a Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
 - [Capture Macrobenchmark metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
+- [Compose 动画测试](https://developer.android.com/develop/ui/compose/animation/testing) <!-- material_id:24-动画测试时钟 -->
 - [Macrobenchmark instrumentation arguments](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-instrumentation-args)
 - [Microbenchmark](https://developer.android.com/topic/performance/benchmarking/microbenchmark-overview)
 - [CompilationMode](https://developer.android.com/reference/kotlin/androidx/benchmark/macro/CompilationMode)
