@@ -932,15 +932,16 @@
       "title": "[DeepResearch] Infographic Prompt · Gracker v3"
     },
     {
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-non-aiw",
       "chapter": "ch16",
       "path": "vault/DeepResearch/2026-07-21-Graph-Engineering-Agent执行图工程/research-materials/gracker-diagrams/graph-engineering-checklist/density-review.md",
       "processed_at": "2026-07-22T06:20:47.354674+08:00",
-      "route_status": "unrouted-existing-chapter-needed",
-      "routed_at": "2026-07-25T13:53:24.486291+08:00",
+      "route_status": "quarantined-non-aiw-or-aggregate",
+      "routed_at": "2026-12-30T06:20:26.895533+08:00",
       "score": 15,
       "summary": "status: accepted information_zones: 5 visible_fact_units: 33 technical_microdiagrams: 10 multi_step_zones: 5 title_height_percent: 10 estimated_empty_area_percent: 16 reference_comparison: pass # Preflight - 五区各包含两项 cont",
-      "title": "[DeepResearch] Preflight"
+      "title": "[DeepResearch] Preflight",
+      "previous_route_status": "unrouted-existing-chapter-needed"
     },
     {
       "action": "indexed-only-chapter-freeze",
@@ -8661,6 +8662,36 @@
         "ch05"
       ],
       "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-29-DeepScrape选择器复用-研究材料/02-coverage.md",
+      "title": "[DeepResearch] 覆盖检查",
+      "summary": "# 覆盖检查 结论：PASS_WITH_GAPS；两波结束，停止联网。 查询尝试 25，成功返回 21（含空结果），工具失败 4。首选 opencli 两次另列，不拿失败凑查询下限。 合格水合页/文件 22；排除失败路由首次请求、官网 141 字符壳、空 releases 列表和同内容 Crawl4AI raw 备份。 源类型：官方文档、源码、变更与发布、社区。论文查询仅找到候选，未水合，不作证据；本题不是文献综述。 机制：源码强一手",
+      "chapter": "ch05",
+      "processed_at": "2026-12-30T06:20:26.722145+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-29-DeepScrape选择器复用-研究材料/03-contradictions.md",
+      "title": "[DeepResearch] 矛盾与适用边界",
+      "summary": "# 矛盾与适用边界 ## 自动修复与非空错值 README 自动修复宣传；源码仅按记录数和必填非空比例触发。采用源码及离线结果，写明静默错值不一定触发。 ## healthy 与完整记录 默认 0.5 是每个字段的最小非空比例，不能当成一半记录完整。交叉空值反例已实际运行。 ## 免费与总体费用 免重复模型调用不包含抓取和运维，正文不写免费抓取。 ## 近期讨论与首次发布 X 种子是近期线索，核心实现提交已在七月；正文不把昨日介绍说成新",
+      "chapter": "ch16",
+      "processed_at": "2026-12-30T06:20:26.722145+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-29-DeepScrape选择器复用-研究材料/05-cost-dump-2.md",
+      "title": "[DeepResearch] 费用和输出边界",
+      "summary": "# 费用和输出边界 成本分析是推断：首次生成+重新生成+页面获取+解析+校验+运维。规则缓存命中只消除其中重复推理。没有模型账单，不写节省比例。源码注释中的免费/可靠不作为独立性能证据。 [single-source] confidence-scorer.ts:45-58 主要检查值是否在来源中或词重合，不能确认字段归属；该模块与 extract-auto 的健康判断不是同一函数。两价都在原文中时，出现过的数仍可能指错含义。本稿不增加该",
+      "chapter": "ch16",
+      "processed_at": "2026-12-30T06:20:26.722145+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
