@@ -1,10 +1,10 @@
 ---
 title: 性能指标体系与线上监控
 chapter: '16.3'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37)
-last_verified: '2026-12-26'
-last_verified_against: AOSP android-17.0.0_r1；Android common kernel android17-6.18-2026-06_r6；Android API 37、Play Vitals 与 Perfetto 公开文档；Macrobenchmark 1.4.1 源码、JankStats 1.0.0 源码与 AAR。主机编译 Java/Kotlin 示例片段，未做设备端测量；1.4.1 不是当前 Benchmark 稳定版。
+last_verified: '2026-12-29'
+last_verified_against: AOSP android-17.0.0_r1；Android common kernel android17-6.18-2026-06_r6；Android SDK Platform 37.0 r02；Android vitals、Play Console 和 Perfetto 公开文档；Macrobenchmark 1.4.1、1.5.0 与 JankStats 1.0.0 的源码和 AAR。Java/Kotlin 示例片段在主机上编译通过，未在设备上测量或重放 trace。
 confidence: high
 last_idle_audit_at: '2026-10-05T22:43:01+08:00'
 last_rework_at: '2026-12-26T17:39:01+08:00'
@@ -60,6 +60,17 @@ sources:
 - type: artifact
   version: Macrobenchmark 1.4.1
   path: dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar
+- type: artifact
+  version: Macrobenchmark 1.4.1
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1.aar
+- type: artifact
+  version: Macrobenchmark 1.5.0
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar
+- type: artifact
+  version: Macrobenchmark 1.5.0
+  path: https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0.aar
+- type: official
+  path: https://developer.android.com/jetpack/androidx/releases/benchmark
 - type: androidx
   version: androidx-main（2026-12-28 抓取，未固定提交）
   path: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/androidTest/java/androidx/benchmark/macro/FrameTimingMetricTest.kt
@@ -150,6 +161,27 @@ sources:
 - type: aosp
   tag: android-17.0.0_r1
   path: packages/modules/Profiling/framework/java/android/os/ProfilingTrigger.java
+- type: aosp
+  tag: android-17.0.0_r1
+  path: packages/modules/Profiling/service/java/com/android/os/profiling/ProfilingService.java
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/base/core/java/android/app/ActivityManager.java
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/base/core/java/android/app/ApplicationStartInfo.java
+- type: aosp
+  tag: android-17.0.0_r1
+  path: frameworks/base/core/java/android/app/AnrWarningResult.java
+- type: official
+  path: https://developer.android.com/reference/android/os/ProfilingTrigger.Builder
+- type: official
+  path: https://developer.android.com/studio/profile/power-profiler
+- type: official
+  path: https://developer.android.com/blog/posts/raising-the-bar-on-battery-performance-excessive-partial-wake-locks-metric-is-now-out-of-beta
 tags:
   - metrics
   - monitoring
@@ -268,10 +300,10 @@ FPS 表示单位时间内实际呈现或生成的帧数。我们定义这个指�
 
 #### Macrobenchmark FrameTimingMetric
 
-下面按固定 Macrobenchmark 1.4.1 的 `FrameTimingMetric` 实现解释字段；当前官方 API 页仅作对照。1.4.1 不是当前稳定版，升级后应重新核对查询和匹配规则：
+同一段滚动，Macrobenchmark 统计的帧数也可能和窗口回调次数不同。以 `benchmark-macro:1.4.1` 的 `FrameTimingMetric` 为例，先看它从 trace 里挑了哪些帧：
 
 - `frameOverrunMs`：API 31+ 可用。`FrameTimingQuery` 取 actual 和 RenderThread 两个切片中更晚的结束时刻，减去 expected 切片的结束时刻，再把纳秒换成毫秒。正值超期，负值有余量。这个区间和窗口的 `TOTAL_DURATION - DEADLINE` 并不相同；
-- `frameDurationCpuMs`：固定 1.4.1 查询为匹配的 RenderThread slice 结束减去 UI `doFrame` slice 开始，是跨 UI/RT 生产路径的经过时间，可能包含等待。它和两线程 Running 区间之和、线程 CPU 计时器分别是不同的量；
+- `frameDurationCpuMs`：从 UI 线程的 `doFrame` 切片开始，算到匹配的 RenderThread 切片结束。这段时间可能包含等待，不能当作两个线程的 Running 时长之和，也不是线程 CPU 计时器的读数；
 - `frameCount`：满足该版本查询与帧匹配条件的帧数；窗口内全部实际呈现帧的计数要另外做。
 
 官方文档建议在可用时优先用 `frameOverrunMs` 检测回归，因为它更适合高刷和可变刷新率。`frameCount` 也要一起看：去掉大量不必要的轻量帧后，剩余帧的分位数可能变差。先检查样本构成，再用工作量和功耗数据验证收益。
@@ -281,13 +313,21 @@ FPS 表示单位时间内实际呈现或生成的帧数。我们定义这个指�
 
 图：固定 1.4.1 用 UI/RT 匹配区间计算生产时间，并结合 expected/actual 判断 overrun。frameDurationCpuMs 是经过时间，和 sched Running 之和是两个量；frameCount 只计通过该版匹配条件的帧。
 
-看板上找不到 `frameOverrunMs`，先查基准测试输出的指标名有没有后缀。以 2026-12-28 的 `androidx-main` 源码快照为例，`FrameTimingMetricTest` 的两个用例都读 `api31_scroll.perfetto-trace`，把 `CaptureInfo.apiLevel` 设为 31，再从 `getMeasurements()` 的结果里取出各项的 `name`。用默认的 `FrameTimingMetric()` 时，测试期望看到上面三个名字。指定 `processNameSuffix = ""`、`metricNameSuffix = "App"` 后，预期的名字就变成了 `frameCountApp`、`frameDurationCpuMsApp` 和 `frameOverrunMsApp`。这份测试来自开发分支，不能据此判断 1.4.1 是否支持这两个参数。[来源: FrameTimingMetricTest.kt 第 63–130、143–157 行][26-帧指标测试补取]
+看板上找不到 `frameOverrunMs`，先看采集 trace 的设备版本，再对照基准测试的原始输出。API 30 及以下不输出这一项。API 31 起，1.4.1 先按帧 ID 匹配 UI 和 RenderThread 切片，再找覆盖 UI 切片中点的 actual。它还要求 `actual.ts < ui.ts + 50_000`（单位为纳秒），最后用 actual 的帧 ID 找 expected。
+
+查询正常执行时，某一帧没配齐四个切片，就跳过这一帧，`frameCount` 也不计它。但如果已经找到了 UI 和 RenderThread 切片，目标进程的 actual 或 expected 却有一类为空，查询就会报错。切片缺少帧 ID 也会报错。先查 trace，别给看板补一个 0。
+
+如果原始输出里有值，看板却没收进来，再查指标名。`FrameTimingMetric` 的 API 参考页把双参数构造器标为 1.4.0 加入，但 1.4.1 的源码和 AAR 里都只有无参构造器，指标名不带后缀。
+
+截至 2026-12-29，稳定版 1.5.0 提供了这个重载，但它仍标有 `@ExperimentalMetricApi`，Kotlin 调用方需要显式启用。`processNameSuffix` 拼在目标包名后面，用来选进程；`metricNameSuffix` 拼在指标名后面，省略时默认把进程后缀里的 `:` 换成 `_`。从 1.4.1 升到 1.5.0 时，`benchmark-macro` AAR 的最低 API 要求也从 23 变成了 24。换版本时记得重新核对查询和帧匹配规则。
+
+以 2026-12-28 的 `androidx-main` 开发分支快照为例，`FrameTimingMetricTest` 的两个用例都读 `api31_scroll.perfetto-trace`，把 `CaptureInfo.apiLevel` 设为 31，再检查 `getMeasurements()` 返回的指标名。默认的 `FrameTimingMetric()` 输出上面三个名字。指定 `processNameSuffix = ""`、`metricNameSuffix = "App"` 时，目标进程没变，测试期望的名字变成了 `frameCountApp`、`frameDurationCpuMsApp` 和 `frameOverrunMsApp`。[来源: FrameTimingMetricTest.kt 第 63–130、143–157 行][26-帧指标测试补取]
 
 两个用例都把这份 trace 的预期帧数设为 96。这里容易看漏的是 `assertMeasurementValues()` 里的 `take(10)`：测试只取 `frameDurationCpuMs` 和 `frameOverrunMs` 各自的前 10 个值，按顺序与对应的预期值比较。要判断整段滚动的逐帧结果是否一致，就得用同一份 trace，按两种配置下的指标名分别取出完整序列再比。[来源: FrameTimingMetricTest.kt 第 34–59、77–87、119–183 行][26-帧指标测试补取]
 
 #### Frame Time 分位数与 jank rate
 
-P50、P90、P99 分别表示 50%、90%、99% 的样本不高于该值，P50 即中位数。用分位数之前，我们先确认样本来自同一份合同：
+P50（中位数）、P90、P99 分别是第 50、90、99 百分位数。很多帧耗时相同时，不高于 P90 的样本可能超过 90%。小样本的结果还取决于怎么选取或插值。比较分位数之前，先确认两边的算法一致，样本也来自同一份合同：
 
 - 同一 CUJ 与页面状态；
 - 相同刷新率或按刷新率分桶，也就是分组后分别统计；
@@ -311,13 +351,13 @@ Cold 启动从头创建进程和 Activity。Warm 启动只走 Cold 启动的一�
 
 Android Framework 自动报告 TTID。Play 统计用户触发的 Activity 启动，同一天从同一系统状态多次启动，会记录当天的最大耗时。客户端若每次启动都上报，即使起止点一致，算出的分布也可能不同。
 
-| Android vitals 启动专题页的慢启动阈值（2026-12-26） | TTID |
+| Android vitals 启动专题页的慢启动阈值（2026-12-29） | TTID |
 |---|---:|
 | Cold | ≥ 5 s |
 | Warm | ≥ 2 s |
 | Hot | ≥ 1.5 s |
 
-Play Console 帮助页和启动专题页给出的热启动阈值不一致。复核具体报表时，先确认该报表使用的阈值和统计窗口，别套用上表反推受影响会话数。项目内部预算应更严格，并绑定设备档位、构建、编译模式和分位数。
+Play Console 帮助页在启动报表的 “Impacted sessions” 下把热启动阈值写成了 ≥ 1 s，和上表的 ≥ 1.5 s 不同。复核具体报表时，先确认它采用的阈值和统计窗口，别套用上表反推受影响会话数。项目内部预算应更严格，并绑定设备档位、构建、编译模式和分位数。
 
 #### TTFD
 
@@ -344,7 +384,7 @@ Click-to-display（点击到画面可见的延迟）是自定义的端到端指�
 
 Play Console 的 ANR/crash rate 按 daily active users（每日活跃用户）归一化：一个单位表示某一天在某台设备上使用 App 的独立用户，可跨多个 session。同一用户当天用了两台设备，贡献两个单位；同一设备当天换了多个用户，Play 仍只计一个单位。次数、受影响用户比例、受影响 session 比例是三种不同的分母。
 
-下表只列 Play 手机应用的两项稳定性阈值（2026-12-26）。Wear OS 按手表型号另设阈值，partial wake lock 和内存也各有各的定义：
+下表只列 Play 手机应用的两项稳定性阈值（2026-12-29）。Wear OS 按手表型号另设阈值，partial wake lock 和内存也各有各的定义：
 
 | 手机稳定性指标 | Overall | Per phone model |
 |---|---:|---:|
@@ -353,7 +393,7 @@ Play Console 的 ANR/crash rate 按 daily active users（每日活跃用户）�
 
 Play 的 user-perceived ANR rate 当前只计入 `input dispatching timed out`。Service、Broadcast 等其他系统 ANR 仍要单独监控。前台服务故障既有 ANR，也有异常退出，按系统记录分类。Play 的总体 ANR 与内部 watchdog 候选同样要分开统计。
 
-Play 用最近 28 天的数据评估上面两项稳定性指标。样本限于同意共享使用情况和诊断数据的用户、认证设备以及通过 Google Play 安装的 App。为保护隐私，样本不足时不展示报告。
+Play 通常用最近 28 天的数据评估这两项稳定性指标，遇到异常尖峰可能提前采取措施。样本限于同意共享使用情况和诊断数据的用户、认证设备以及通过 Google Play 安装的 App。为保护隐私，样本不足时不展示报告。
 
 <!-- gracker-diagram: ch16-03-06-play-population-denominators -->
 ![Play稳定性的人群与分母](../../assets/diagrams/ch16/ch16-03-06-play-population-denominators.png)
@@ -410,14 +450,14 @@ Play Console 详情页默认展示 28 天汇总，也可切到 7 天。判定是
 - Anonymous RSS + Swap 从 Android 13（API 33）起统计，合计匿名驻留页与已换出的匿名页。按应用或游戏类别、设备 RAM 档位和进程状态查阈值。缓存状态只供诊断。总 RSS、PSS 和 Java heap 要另外看。
 - Bitmap memory usage 从 Android 16（API 36）起统计。按进程状态查阈值，各 RAM 档位的应用和游戏共用一套标准。前台只供诊断，缓存状态则有阈值。
 
-Google Play 内存政策预告列出的生效日是 2027 年 2 月 15 日。届时超标可能影响商店可见度和发布权限。内部场景预算仍由项目制定。
+上面的起始版本来自两项指标各自的 Android vitals 专题页。Google Play 内存政策预告适用于手机和平板，列出的生效日是 2027 年 2 月 15 日，届时超标可能影响商店可见度和发布权限。预告的 FAQ 把两项指标合写为 Android 16+，与匿名内存专题页的起始版本不一致。查报表时按指标核对设备覆盖，别把能看到数据直接当成政策已生效。内部场景预算仍由项目制定。
 
 #### PSI 与系统压力
 
 Android common kernel `android17-6.18-2026-06_r6` 的 PSI（Pressure Stall Information，资源压力停顿信息）文档定义了 CPU、memory、I/O 的 `some`/`full` 两类停顿：
 
 - `some` 表示至少部分任务因该资源停顿；
-- `full` 表示所有非 idle 任务同时停顿；system-level CPU 不定义 `full`。
+- `full` 表示所有非 idle 任务同时停顿。系统级 CPU 的 `full` 没有定义，为兼容旧接口才报告 0，不能用这个 0 排除 CPU 争用。
 
 PSI 描述任务因资源不足而停顿的比例和累计时间；既可读系统级 `/proc/pressure/*`，也可读 cgroup2 范围的 pressure 文件；读到哪个范围，就把作用域记成哪个范围。单个 App 占了多少内存，是 PSS/RSS 这类占用指标回答的问题。我们可以把 App 占用、对应范围 PSI、reclaim 和 lmkd 事件放到同一时间轴上对照；对照给出的是相关性线索，因果结论还需要单独验证。
 
@@ -446,7 +486,7 @@ GC 次数本身说明不了性能好坏，要结合暂停时间、分配速率�
 
 #### Battery drain rate
 
-电量百分比每小时适合长时场景的粗粒度观察，但电池曲线受充放电状态、温度、电池健康度和系统平滑算法影响。短时实验应优先用可用的能量类计数：energy counter（累计能量计数器）、Power Rails（硬件电源轨测量）、ODPM（On-Device Power Monitor，设备内功耗监测）、Energy Consumer（硬件抽象层提供的逻辑耗能单元），或外部功耗仪。
+长时观察可以看每小时电量下降了多少个百分点，但充放电状态、温度、电池健康度和系统平滑算法都会影响曲线。短时实验优先看设备提供的累计能量计数、硬件电源轨（Power Rails）或 Energy Consumer（逻辑耗能单元），也可以用外部功耗仪。ODPM（On Device Power Rails Monitor）按电源轨提供设备级读数，同一时段其他进程的活动也会算进去。
 
 若能读取累计能量，平均功率可由同一 counter（随时间变化的数值）的窗口差分计算：
 
@@ -473,17 +513,17 @@ Active 与 Idle 要由项目定义场景：前台静止、后台同步、息屏�
 - 设备/App 版本与后台进程；
 - 场景时长、预热和统计窗口。
 
-Perfetto 的电池计数器和电源轨数据源从 Android 10 起提供，还需要设备有相应硬件。Power Rails 与 Energy Consumer 的可用项、命名和精度取决于设备和 HAL（硬件抽象层）实现。CPU 频率只能提供活动背景，换算不出 App 的精确功耗。
+Perfetto 的电池计数器和电源轨数据源从 Android 10 起提供，还需要设备有相应硬件。Android Studio 的 Power Profiler 文档把 ODPM 支持范围限定在运行 Android 10 及以上版本的 Pixel 6 和后续 Pixel 机型。换设备时，先核对能读到哪些电源轨。Power Rails 与 Energy Consumer 的可用项、命名和精度取决于设备和 HAL（硬件抽象层）实现。CPU 频率只能提供活动背景，换算不出 App 的精确功耗。
 
 #### Excessive partial wake locks
 
-Partial wake lock（局部唤醒锁）使系统在屏幕可关闭时仍保持 CPU 可运行、避免进入 suspend。CPU 可运行是一回事，App 的指令有没有在执行是另一回事。Android Vitals 当前把 App 位于后台或运行前台服务期间的非豁免 partial wake lock 累计时长纳入统计：
+Partial wake lock（局部唤醒锁）允许屏幕关闭，同时让 CPU 保持可运行，避免系统进入 suspend。锁还在，App 却未必一直在执行。按 Android vitals 过量唤醒锁专题页的定义，统计的是 App 位于后台或运行前台服务期间持有的非豁免 partial wake lock：
 
 - 24 小时内合计达到 2 小时或更多，session 被标记为 excessive；
-- 最近 28 天内超过 5% 的 App sessions 命中时，可能影响 Play 可见度；
-- audio（音频播放）、location、JobScheduler user-initiated（用户主动发起的任务）等场景有官方豁免。
+- 最近 28 天内，所有设备合计超过 5% 的 App sessions 命中时，可能影响 Play 可见度；
+- 豁免针对音频、定位及 JobScheduler 用户发起任务等指定 API 创建的锁。不能只看 App 正在播放音频或定位，就把它自行申请的锁也排除掉。
 
-这是一项 Play 健康指标。我们内部的功耗目标还应记录 wake lock 名称、持有区间、调用方和是否存在更合适的调度 API。
+Play Console 帮助页仍有标着 beta 的旧版电池会话口径。Android 官方已宣布这项指标结束测试，别把旧报表的分母套到上面的规则里。排查时，从看板里的非豁免锁名入手，在 App 里记录调用方和持有区间，看看有没有更合适的调度 API。
 
 <!-- gracker-diagram: ch16-03-11-wake-lock-reporting -->
 ![唤醒锁持有、会话分类与健康率](../../assets/diagrams/ch16/ch16-03-11-wake-lock-reporting.png)
@@ -585,7 +625,7 @@ Play 阈值用于平台健康评估，且可能更新。内部预算需要绑定
 
 #### 只记录成功操作
 
-失败和超时被排除后，延迟看板会虚假改善。成功率与延迟应成对观察。
+如果最慢的一批操作超时后不再上报，剩下的样本会让延迟看起来更短。成功率与延迟应成对观察。
 
 ## 采样、聚合、告警与版本归因
 
@@ -721,7 +761,7 @@ miss_deadline = TOTAL_DURATION >= DEADLINE
 
 API 24—30 没有公开 `DEADLINE`。`1 / display.refreshRate` 只能给出当前显示模式的名义周期：它和系统给某帧的精确预算是两个量，也顾及不到刷新率切换与不同流水线深度。低版本上，我们可以保留“超过名义周期”这个独立指标，字段名里写清它是估算值。
 
-回调在注册时传入的 `Handler` 所在线程执行。系统会复用 `FrameMetrics` 对象。要异步处理，就在回调里读出必需字段，或用 `new FrameMetrics(frameMetrics)` 复制一份。序列化、压缩、落盘和网络发送留给工作线程。对照 `dropCountSinceLastInvocation` 查漏报，避免把回调积压误读为性能改善。
+回调在注册时传入的 `Handler` 所在线程执行。系统会复用 `FrameMetrics` 对象。要异步处理，就在回调里读出必需字段，或用 `new FrameMetrics(frameMetrics)` 复制一份。序列化、压缩、落盘和网络发送留给工作线程。对照 `dropCountSinceLastInvocation` 查漏报，避免把回调积压误读为性能改善。停止采集时，在原窗口调用 `removeOnFrameMetricsAvailableListener(listener)` 移除监听器。
 
 
 #### JankStats：启发式分类加 UI 状态
@@ -761,7 +801,7 @@ fun onFeedScrollStarted() {
 
 `frameDurationCpuNanos` 在 API 24—30 直接取 `TOTAL_DURATION`，API 31 起取 `TOTAL_DURATION - GPU_DURATION + SWAP_BUFFERS_DURATION`。两种算法都不能当作线程处于 Running 状态的时间总和。
 
-JankStats 的 `isJank` 属于库的启发式分类，FrameMetrics 的 duration 属于平台观测值。服务端应保留原始时长、算法版本和阈值配置，避免库升级后把分类规则变化误读为性能变化。
+两边的帧数也未必相同。API 26 起，JankStats 1.0.0 会把上一条记录的起点加上 UI 耗时，算出 `prevEnd`，再取它和当前帧 `INTENDED_VSYNC_TIMESTAMP` 中较晚的一个作为 `frameStartNanos`。如果这个起点早于监听器加入时间，或与上一条记录的起点相同，库就跳过这次报告。按时间戳对不上帧时，先核对这两步，别直接把差额算成漏报。服务端仍要保留原始时长、算法版本和阈值配置，区分平台观测值与库的启发式分类。
 
 
 #### View 渲染与游戏渲染
@@ -788,7 +828,11 @@ Android 12 起，系统 `SplashScreen` 在冷启动和温启动时先于 App 首
 
 #### API 35+：ApplicationStartInfo 是系统启动记录
 
-Android 15（API 35）加入 `ApplicationStartInfo`，它是系统保存的应用启动记录，一条记录对应一次启动，未必对应一次新进程创建。App 可通过 `ActivityManager.addApplicationStartInfoCompletionListener()` 在首帧绘制完成时收到记录，或用 `getHistoricalProcessStartReasons()` 查近期记录。完成监听器最多触发一次后自动移除；若当前启动早已完成，注册后会在指定 executor 上尽快交付已有记录，所以回调到达时间只反映交付时机，启动时刻要从记录的时间字段里读。
+Android 15（API 35）加入 `ApplicationStartInfo`。一条记录对应一次应用启动，未必创建了新进程。要观察当前启动，尽早调用 `ActivityManager.addApplicationStartInfoCompletionListener()`。首帧绘制完成后，系统通过指定的 executor 交付记录。监听器最多触发一次，触发后自动移除。启动时刻要从记录里读，别用回调到达时间代替。
+
+首帧已经画完才注册，还能拿到这次启动的记录吗？`ActivityManager` 文档说会立即回调，但在 `android-17.0.0_r1` 中，`AppStartInfoTracker.addStartInfoCompleteListener()` 只按 UID 保存监听器。通知发生在写入首帧时间戳时，注册路径没有回查已完成的记录。
+
+晚注册时，主动调用 `getHistoricalProcessStartReasons(maxNum)` 查近期记录，别一直等回调。两条路径都收到数据时，按进程和启动时间核对、去重。不再等回调时，用原来的监听器调用 `removeApplicationStartInfoCompletionListener(listener)`。
 
 `getStartupTimestamps()` 返回单调时钟下的纳秒时间戳。记录可包含：
 
@@ -866,7 +910,7 @@ watchdog 在 API 30 以下仍有诊断价值，高版本也能捕获应用恢复
 
 #### API 30+：ApplicationExitInfo 在后续进程读取退出历史
 
-进程重新启动后，可调用 `ActivityManager.getHistoricalProcessExitReasons()` 读取 `ApplicationExitInfo`。`REASON_ANR` 表示该进程因 ANR 被系统终止；记录还带时间、PID（进程 ID）、importance、PSS/RSS、description 等上下文。
+进程重新启动后，可调用 `ActivityManager.getHistoricalProcessExitReasons()` 读取 `ApplicationExitInfo`。`REASON_ANR` 表示该进程因 ANR 被系统终止。记录还带时间、PID（进程 ID）、importance 和 PSS/RSS。`getDescription()` 可能返回 `null`，文本格式也可能随设备和系统版本变化，别靠解析它来判定退出原因。
 
 `getTraceInputStream()` 需要按可空结果处理。系统维护的退出记录和 artifact（系统生成的诊断文件）都受环形缓冲区容量限制，旧内容可能被覆盖。ANR 后 App 若恢复运行，后续又因其他原因退出，该条退出记录仍可能附带早先的 ANR trace，因此我们读取 artifact 时应同时保存退出 reason、trace 类型和时间，避免只在 `REASON_ANR` 分支读取。
 
@@ -905,7 +949,9 @@ fun registerAnrWarning(
 
 `AnrWarningSample` 和两个缓冲区是示例自定义类型与对象。注销时调用 `activityManager.unregisterAnrWarningListener(listener)`。`consumedMillis` 用 `uptimeMillis()` 计时，`timeoutMillis` 是总预算。`description` 只供调试和辅助聚类，格式可能变。网络请求、压缩、线程遍历和同步磁盘 IO 都留在回调之外。
 
-如果进程随后以 `REASON_ANR` 退出，API 37 的 `getAnrInfo()` 可提供结构化 `AnrInfo`，但仍按可空结果处理。字段包括 ANR type、ID、timeout 与 `isUserPerceptible()`；后者按该 API 语义表示是否展示 ANR 对话框，与 Play 的 user-perceived ANR 分类是两套定义。warning 与 exit 要在同一设备、同一系统运行期、同一目标 App/进程的语境内，用 type + ID 关联。预警后没有退出记录，可能是恢复、未退出或记录尚未读取，报表里如实标注这一状态即可。
+即使退出原因是 `REASON_ANR`，API 37 的 `getAnrInfo()` 也可能返回 `null`。例如，Android 17 的 `ProcessErrorStateRecord.createAnrInfo()` 需要拿到已超时的计时器，输入分发超时就可能拿不到。此时把结构化信息标为缺失，这次退出仍计入 `process_exit_anr`。
+
+拿到 `AnrInfo` 后，在同一设备、同次开机、同一 App 和进程内，用 ANR 类型和 ID 关联预警与退出，再核对超时预算。API 文档用是否显示对话框解释 `isUserPerceptible()`，但 Android 17 创建记录时传入的是 `!isSilentAnr`。这个标记不能证明用户看到了弹窗，也不能代替 Play 的 user-perceived ANR 分类。只有预警、没有对应退出记录时，可能是应用恢复了、进程还没退出，或记录尚未读到。
 
 <!-- gracker-diagram: ch16-03-19-anr-three-signals -->
 ![停顿候选、预警与退出历史](../../assets/diagrams/ch16/ch16-03-19-anr-three-signals.png)
@@ -1039,9 +1085,13 @@ Android 16（API 36）起，App 也能通过 `addProfilingTriggers()` 登记系�
 
 收不到 `OOM` 转储时，检查自定义 `Thread.UncaughtExceptionHandler` 是否继续调用原来的默认处理器。截断这条调用链就用不了该触发器，只能另行主动请求。多个共享 UID 的包同时登记 `ANOMALY` 时，部分异常也可能没有产物。
 
-主动请求从 API 35 就能用，Profiling 作为可独立更新的 Mainline 模块从 Android 16 引入。先确认 `SDK_INT >= 36`，再用 `SDK_INT_FULL` 和 `Build.VERSION_CODES_FULL.BAKLAVA_1` 判断是否达到 36.1。`addAllProfilingTriggers()` 和 `requestRunningSystemTrace()` 都需要 36.1。还要检查实际模块能力和功能开关。同一批注册列表里有重复或无效类型，系统会忽略整次请求。
+主动请求从 API 35 就能用。Android 16 起，Profiling 是可以独立更新的 Mainline 模块。`addAllProfilingTriggers()` 和 `requestRunningSystemTrace()` 都需要 36.1。先确认 `SDK_INT >= 36`，再用 `SDK_INT_FULL` 和 `Build.VERSION_CODES_FULL.BAKLAVA_1` 判断是否达到 36.1，还要核对设备上的模块能力和功能开关。
 
-触发器注册能跨应用重启和设备重启保留，回调却不能。每次进程启动完成后，用后台执行器调用 `registerForAllProfilingResults()` 注册全局监听器，系统触发的结果只交给它。采集时进程退出，结果可能留到下次启动才交付。退出采样组或关闭开关时，显式调用 `removeProfilingTriggersByType()` 或 `clearProfilingTriggers()`，只跳过下次注册停不掉旧配置。应用和系统都有限流，注册成功不保证拿到结果。
+注册或按类型移除触发器前，先过滤不支持的类型，再按类型去重。`ProfilingManager` 文档说，同一批里有重复或无效类型时，系统会忽略请求。但别指望整批配置都不生效。在 `android-17.0.0_r1` 中，`ProfilingTrigger.Builder` 遇到无效类型会抛出 `IllegalArgumentException`；到了 `ProfilingService.addProfilingTriggers()`，服务会逐项登记。同一个包和 UID 下，后写入的配置会覆盖同类型的旧配置。
+
+应用或设备重启后，触发器配置还在，回调却要重新注册。每次应用启动完成后，调用 `registerForAllProfilingResults()`，传入后台执行器和全局监听器。系统触发的结果只交给全局监听器。如果采集时进程退出，结果可能留到下次启动才交付。按官方指南，未交付的结果最多保留 7 天。Android 17 的服务从采集开始时算起，重试次数达到上限也会清理结果。
+
+退出采样组或关闭开关时，显式调用 `removeProfilingTriggersByType()` 或 `clearProfilingTriggers()`，只跳过下次注册停不掉旧配置。应用可以按触发器设置冷却时间，系统也有限流，注册成功不保证拿到结果。
 
 线上使用还需设定：
 
@@ -1054,7 +1104,7 @@ Android 16（API 36）起，App 也能通过 `addProfilingTriggers()` 登记系�
 
 ### 扩展：Perfetto SDK 的适用范围
 
-普通 Android 应用给业务阶段打点，优先用 `androidx.tracing` 或 `android.os.Trace`。后者的同步区间从 API 18 可用，异步区间和计数器从 API 29 可用。已有的 NDK `ATrace_*` 埋点同样能进 Perfetto，同步区间从 API 23 可用，异步区间和计数器从 API 29 可用。
+普通 Android 应用给业务阶段打点，优先用 `androidx.tracing` 或 `android.os.Trace`。后者的同步区间从 API 18 可用，异步区间和计数器从 API 29 可用。已有的 NDK `ATrace_*` 埋点同样能进 Perfetto，同步区间从 API 23 可用，异步区间和计数器从 API 29 可用。用 `android.os.Trace` 或 `ATrace_*` 时，同步区间要在同一线程内配对结束；操作跨线程时，用异步区间，起止两端传入相同的名称和 cookie。
 
 新写的 native C/C++ 代码需要结构化 Track Event 或自定义数据源时，Perfetto 推荐 C SDK（支持 C11 和 C++17）。C ABI 稳定仍是目标，别把它当成已有的兼容性保证。原来的 C++17 SDK 已进入维护模式，不再计划新增功能。已有项目可以继续用，也可以逐步迁移。平台服务用的 `android.tracing.perfetto.DataSource` 不属于普通应用的公开接口。
 
@@ -1215,6 +1265,8 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 - [AOSP：Power Stats HAL](https://source.android.com/docs/core/power/power-stats-hal)
 - [Android Developers：Manage your app's memory](https://developer.android.com/topic/performance/memory)
 - [Android Developers：Battery Historian](https://developer.android.com/topic/performance/power/battery-historian)
+- [Android Studio：Power Profiler 的设备支持和 ODPM 归因范围](https://developer.android.com/studio/profile/power-profiler)
+- [Android Developers：Excessive partial wake locks 结束 beta 的公告](https://developer.android.com/blog/posts/raising-the-bar-on-battery-performance-excessive-partial-wake-locks-metric-is-now-out-of-beta)
 
 - [Play：手机启动 TTID 报表阈值](https://developer.android.com/google/play/vitals/launch-time)
 - [Play：匿名 RSS + Swap](https://developer.android.com/google/play/vitals/memory-usage)
@@ -1225,7 +1277,9 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 - [Penn State STAT 506 §3.3：不等概率抽样与总体计数估计](https://online.stat.psu.edu/stat506/Lesson03#the-horvitz-thompson-estimator)
 - [Android Developers：FGS 故障分类](https://developer.android.com/develop/background-work/services/fgs/troubleshooting)
 - [Google SRE：基于 SLO 的告警](https://sre.google/workbook/alerting-on-slos/)
-- [固定 Macrobenchmark 1.4.1 源码包](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar)
+- [AndroidX Benchmark 发布记录](https://developer.android.com/jetpack/androidx/releases/benchmark)
+- Macrobenchmark 1.4.1：[源码包](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar) · [AAR](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1.aar)
+- Macrobenchmark 1.5.0：[源码包](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar) · [AAR](https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0.aar)
 - [固定 JankStats 1.0.0 源码包](https://dl.google.com/dl/android/maven2/androidx/metrics/metrics-performance/1.0.0/metrics-performance-1.0.0-sources.jar)
 
 [26-帧指标测试补取]: https://raw.githubusercontent.com/androidx/androidx/androidx-main/benchmark/benchmark-macro/src/androidTest/java/androidx/benchmark/macro/FrameTimingMetricTest.kt
@@ -1234,6 +1288,10 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 
 - `frameworks/base/core/java/android/view/Choreographer.java`
 - `frameworks/base/core/java/android/view/Window.java`
+- `frameworks/base/core/java/android/app/ActivityManager.java`
+- `frameworks/base/core/java/android/app/ApplicationStartInfo.java`
+- `frameworks/base/core/java/android/app/AnrWarningResult.java`
+- `frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java`
 - `frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java`
 - `frameworks/base/services/core/java/com/android/server/am/AppStartInfoTracker.java`
 - `frameworks/base/services/core/java/com/android/server/am/ActiveServices.java`
@@ -1243,6 +1301,7 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 - `art/runtime/signal_set.h`
 - `packages/modules/Profiling/framework/java/android/os/ProfilingManager.java`
 - `packages/modules/Profiling/framework/java/android/os/ProfilingTrigger.java`
+- `packages/modules/Profiling/service/java/com/android/os/profiling/ProfilingService.java`
 
 ### 线上监控 API 与工具
 
@@ -1257,6 +1316,7 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 - [AnrWarningResult](https://developer.android.com/reference/android/app/AnrWarningResult)
 - [ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager)
 - [ProfilingTrigger](https://developer.android.com/reference/android/os/ProfilingTrigger)
+- [ProfilingTrigger.Builder](https://developer.android.com/reference/android/os/ProfilingTrigger.Builder)
 - [系统触发采集、注销与结果交付](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)
 - [AOSP：Profiling 模块](https://source.android.com/docs/core/ota/modular-system/profiling)
 - [Jetpack App Startup](https://developer.android.com/topic/libraries/app-startup)
