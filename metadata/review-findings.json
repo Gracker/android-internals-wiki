@@ -33593,6 +33593,222 @@
       "summary": "固定出图箭头混淆遍历与提交顺序，缺少独立 Surface 的观测边界",
       "type": "interop-frame-attribution",
       "updated_at": "2026-12-29T14:20:26.618156+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "改用指南目录列出的官方地址，将 1.11.0 核心模块与滚动 API 分列。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:46.449080+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "旧指南返回 404，在线总览显示 1.12.0-rc01。",
+      "id": "finding-ch08-04-source-version",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://kotlinlang.org/docs/coroutines-guide.html",
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/README.md"
+      ],
+      "status": "fixed",
+      "summary": "调度器指南地址失效，在线 API 总览未固定到 1.11.0",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-29T14:50:46.528202+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "区分 signalBlockingWork 和归还 permit 后的 signalCpuWork，说明创建条件与等待状态的区别。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:46.627498+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "blocking 计数还包括排队中的任务，无许可的 worker 也能取到阻塞任务。",
+      "id": "finding-ch08-04-io-permit",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/jvm/src/scheduling/CoroutineScheduler.kt",
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/jvm/src/scheduling/Tasks.kt"
+      ],
+      "status": "fixed",
+      "summary": "阻塞补偿漏掉入队通知，并把归还 CPU permit 写成必经步骤",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-29T14:50:46.705406+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "按 DispatchedCoroutine 的决策顺序说明早完成、先挂起与取消；将 Runnable 归到线程。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:46.809188+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "直接恢复和投递混计，Default 调 Main 的返回路径写成固定一次。",
+      "id": "finding-ch08-04-dispatch-return",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/Builders.common.kt",
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/CoroutineDispatcher.kt"
+      ],
+      "status": "fixed",
+      "summary": "跨 Dispatcher 返回投递次数没有区分调用方是否已挂起",
+      "type": "implementation-boundary",
+      "updated_at": "2026-12-29T14:50:46.892669+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "写明 API 26–27 与 28 分界、事件打点方式和受影响测试库的迁移要求。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:46.997477+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "低版本回退只处理未找到构造方法；Android 17 新队列不能通过 mMessages 判断积压。",
+      "id": "finding-ch08-04-main-queue",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/ui/kotlinx-coroutines-android/src/HandlerDispatcher.kt",
+        "https://developer.android.com/about/versions/17/changes/messagequeue"
+      ],
+      "status": "fixed",
+      "summary": "Main 的 Handler 回退条件和新队列的观测限制不完整",
+      "type": "platform-compatibility",
+      "updated_at": "2026-12-29T14:50:47.082848+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "说明异常在作用域边界重抛、懒启动等待、已取消仍启动、单次回调注销和嵌套清理。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:47.186739+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "普通子任务、词法作用域、LAZY、UNDISPATCHED 与 NonCancellable 的行为不能互推。",
+      "id": "finding-ch08-04-job-cancellation",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/CoroutineScope.kt",
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/CoroutineStart.kt",
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/NonCancellable.kt"
+      ],
+      "status": "fixed",
+      "summary": "作用域失败与调用方取消未分开，启动和清理缺少例外",
+      "type": "api-contract",
+      "updated_at": "2026-12-29T14:50:47.269151+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "改为 ON_STOP 回到 CREATED，说明串行重启、INITIALIZED 限制、默认 scope 和 Lifecycle 版本迁移。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:47.378141+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "Lifecycle.State 没有 STOPPED；再次进入 STARTED 时不能跳过上一个 block 的清理。",
+      "id": "finding-ch08-04-lifecycle-stop",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/lifecycle/Lifecycle.State",
+        "https://developer.android.com/reference/androidx/lifecycle/RepeatOnLifecycleKt",
+        "https://developer.android.com/jetpack/androidx/releases/lifecycle"
+      ],
+      "status": "fixed",
+      "summary": "将 ON_STOP 后的状态写成 STOPPED，遗漏串行重启条件",
+      "type": "api-contract",
+      "updated_at": "2026-12-29T14:50:47.458932+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "解释静态类型和融合，区分顺序 transform 与并发收集，统一冷流挂起条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:47.560823+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "StateFlow.conflate 与 SharedFlow.flowOn 是 ERROR 级弃用，flatMap 系列还有实验性和并发范围限制。",
+      "id": "finding-ch08-04-flow-overloads",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/flow/operators/Lint.kt",
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/flow/operators/Context.kt",
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/common/src/flow/operators/Merge.kt"
+      ],
+      "status": "fixed",
+      "summary": "热流专用重载的编译错误与一般 Flow 的运行语义混淆",
+      "type": "api-contract",
+      "updated_at": "2026-12-29T14:50:47.642109+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "按 API 26–28、29–30、31 起说明非调试构建的标记条件，区分进程内记录、系统采集和调试。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:47.749061+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "profileable 与平台异步接口从 API 29 才可用；Android 不支持 JVM 调试探针。",
+      "id": "finding-ch08-04-trace-availability",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/androidx/tracing/Trace",
+        "https://developer.android.com/guide/topics/manifest/profileable-element",
+        "https://kotlinlang.org/docs/coroutines-debugging.html"
+      ],
+      "status": "fixed",
+      "summary": "不同系统的应用标记与 JVM 协程探针可用性没有区分",
+      "type": "api-availability",
+      "updated_at": "2026-12-29T14:50:47.829628+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "限定 execute 抛出 RejectedExecutionException 的分支，列出策略差异和 JNI、关闭条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:47.930013+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "静默丢弃和提交线程执行不抛拒绝异常；单线程执行也不保证永久线程身份。",
+      "id": "finding-ch08-04-executor-rejection",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/Kotlin/kotlinx.coroutines/blob/1.11.0/kotlinx-coroutines-core/jvm/src/Executors.kt",
+        "https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java",
+        "https://developer.android.com/training/articles/perf-jni"
+      ],
+      "status": "fixed",
+      "summary": "把 Executor 拒绝一概写成取消 Job 并转交 IO",
+      "type": "api-contract",
+      "updated_at": "2026-12-29T14:50:48.011808+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/04-coroutine-performance.md",
+      "close_note": "补齐创建、重建和替换列表的条件，注明计时基准、同步与关闭责任。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "created_at": "2026-12-29T14:50:48.119157+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261229-143526-idle-audit-2c74af7d",
+      "details": "创建可能返回 null；API 31–33 不能调用 setThreads，API 34 起还有前台及线程归属条件。",
+      "id": "finding-ch08-04-adpf-tid",
+      "log_path": "logs/audit/2026-12-29-20261229-143526-idle-audit-2c74af7d-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/PerformanceHintManager",
+        "https://developer.android.com/reference/android/os/PerformanceHintManager.Session",
+        "https://developer.android.com/reference/android/os/SystemClock"
+      ],
+      "status": "fixed",
+      "summary": "更新 ADPF 线程列表的建议没有区分 API 和 session 状态",
+      "type": "api-availability",
+      "updated_at": "2026-12-29T14:50:48.206463+08:00"
     }
   ],
   "schema_version": 1
