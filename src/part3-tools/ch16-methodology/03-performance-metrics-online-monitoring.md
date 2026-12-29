@@ -253,7 +253,7 @@ consolidated_from:
 
 先看用户结果指标：TTFD（Time to Full Display）由 App 报告主要内容完成，click-to-display 量的是从选定的点击起点到选定的显示终点的延迟。是否可交互，还要写成可验证的业务条件。健康指标里的 user-perceived 是具体平台算法给出的分类，说的是这个算法判定出来的那类事件；ANR、slow startup 和 excessive wake lock 则各有各的事件与分母。
 
-再看另外两类。门禁指标用的 Macrobenchmark（跨进程测量完整用户流程的 Jetpack 基准测试库）在真实设备上跑完整用户流程，产出用于发布判断的分布。诊断指标负责解释为什么回退，保留 thread state（线程运行或等待状态）、frame overrun（帧超出时限的时间）、Binder（Android 跨进程调用机制） latency（跨进程调用延迟）、RSS/heap（进程驻留内存/堆内存）和 energy consumer（逻辑耗能单元）这类归因线索——线程当时处于什么状态、一次跨进程调用延迟多少、内存落在哪、耗能算到哪个单元。
+再看另外两类。门禁指标用的 Macrobenchmark（跨进程测量完整用户流程的 Jetpack 基准测试库）在真实设备上跑完整用户流程，产出用于发布判断的分布。诊断指标负责解释为什么回退，保留 thread state（线程运行或等待状态）、frame overrun（帧超出时限的时间）、Binder（Android 跨进程调用机制） latency（跨进程调用延迟）、RSS/heap（进程驻留内存/堆内存）和 energy consumer（逻辑耗能单元）这类归因线索。它们回答的是：线程当时处于什么状态、一次跨进程调用延迟多少、内存落在哪、耗能算到哪个单元。
 
 同一数值可以承担不同职责，但合同通常不同。Play 的 bad-behavior threshold（平台定义的不良行为阈值）是平台画的一条外部健康线；App 团队仍要另定更严、更贴合自身用户场景的发布目标。
 
@@ -286,24 +286,24 @@ FPS 表示单位时间内实际呈现或生成的帧数。我们定义这个指�
 
 #### FrameMetrics
 
-`FrameMetrics` 从 API 24 起提供窗口帧耗时。`TOTAL_DURATION` 从 API 24 可读，`GPU_DURATION` 和 `DEADLINE` 从 API 31 可读。API 36 新增的 `FRAME_TIMELINE_VSYNC_ID` 用来关联 HWUI 帧与合成器的时间线。Android 17 的 `getMetric()` 还会检查 `Flags.jankApi()`；字段不可用时返回 `-1`，不要拿它配对。
+`FrameMetrics` 从 API 24 起提供窗口帧耗时。`TOTAL_DURATION` 从 API 24 可读，`GPU_DURATION` 和 `DEADLINE` 从 API 31 可读。API 36 新增的 `FRAME_TIMELINE_VSYNC_ID` 用来关联 HWUI 帧与合成器的时间线。`getMetric()` 还会检查 `Flags.jankApi()`；字段不可用时返回 `-1`，不要拿它配对。
 
 使用 `Window.OnFrameMetricsAvailableListener` 时，我们要跟着记录：
 
-- `dropCountSinceLastInvocation`，即两次回调间丢失的报告数。回调太慢会漏报，不能把这个数加到掉帧数里；
+- `dropCountSinceLastInvocation`，即两次回调间丢失的报告数。回调太慢会漏报，这个数我们单独记作报告丢失量，和掉帧数分开统计；
 - `FIRST_DRAW_FRAME` 标记的窗口新布局首绘。它通常不计入动画卡顿率，要和普通交互帧分开；
 - 页面/CUJ 与刷新率；
 - API level，因为部分字段在较新版本才存在；
 - 指标对应哪个 `Window`；`SurfaceView`、独立渲染 surface（独立的图形缓冲区目标）或游戏引擎的输出需另核对。
 
-两个字段都有效时，`TOTAL_DURATION - DEADLINE` 为正表示超出预算，为负表示还有余量，等于 0 表示恰好用完。缺失或无效的样本单列，不能补成 0。这组数只描述 App 窗口，判断实际呈现还要查 SurfaceFlinger 和显示设备。
+两个字段都有效时，`TOTAL_DURATION - DEADLINE` 为正表示超出预算，为负表示还有余量，等于 0 表示恰好用完。缺失或无效的样本我们单独归为一组，按缺失处理。这组数只描述 App 窗口，判断实际呈现还要查 SurfaceFlinger 和显示设备。
 
 #### Macrobenchmark FrameTimingMetric
 
 同一段滚动，Macrobenchmark 统计的帧数也可能和窗口回调次数不同。以 `benchmark-macro:1.4.1` 的 `FrameTimingMetric` 为例，先看它从 trace 里挑了哪些帧：
 
 - `frameOverrunMs`：API 31+ 可用。`FrameTimingQuery` 取 actual 和 RenderThread 两个切片中更晚的结束时刻，减去 expected 切片的结束时刻，再把纳秒换成毫秒。正值超期，负值有余量。这个区间和窗口的 `TOTAL_DURATION - DEADLINE` 并不相同；
-- `frameDurationCpuMs`：从 UI 线程的 `doFrame` 切片开始，算到匹配的 RenderThread 切片结束。这段时间可能包含等待，不能当作两个线程的 Running 时长之和，也不是线程 CPU 计时器的读数；
+- `frameDurationCpuMs`：从 UI 线程的 `doFrame` 切片开始，算到匹配的 RenderThread 切片结束。这是一段经过时间，中间可能夹着等待；我们把它和两个线程的 Running 时长之和、线程 CPU 计时器的读数分开看；
 - `frameCount`：满足该版本查询与帧匹配条件的帧数；窗口内全部实际呈现帧的计数要另外做。
 
 官方文档建议在可用时优先用 `frameOverrunMs` 检测回归，因为它更适合高刷和可变刷新率。`frameCount` 也要一起看：去掉大量不必要的轻量帧后，剩余帧的分位数可能变差。先检查样本构成，再用工作量和功耗数据验证收益。
@@ -417,8 +417,8 @@ Crash 与 ANR 的分母必须分别记录。一次 session 发生多次同类错
 
 API 30 起，后续启动时可以调用 `ActivityManager.getHistoricalProcessExitReasons(packageName, pid, maxNum)` 查近期退出记录。包名传 `null` 会匹配调用方 UID 下的所有包，查其他 UID 的包需要 `DUMP` 权限。使用 `BIND_EXTERNAL_SERVICE` 时，外部服务进程也可能出现在记录里。归因前先核对进程名、PID 和退出时间，再看 `ApplicationExitInfo` 的退出原因、退出码或信号、进程重要级、内存采样和可选的 trace：
 
-- 先查 `ActivityManager.isLowMemoryKillReportSupported()`。在不支持 `REASON_LOW_MEMORY` 的设备上，低内存终止会记作 `REASON_SIGNALED`，`getStatus()` 返回 `SIGKILL`。反过来，单凭 `SIGKILL` 不能认定是低内存终止；
-- `getPss()` 和 `getRss()` 返回最后一次采样值，单位为 kB，来不及采样时返回 0。它们不代表退出时的峰值。`getTimestamp()` 是退出时的 Unix 时间戳，单位为毫秒，不能直接减去启动记录里的单调时钟值；
+- 先查 `ActivityManager.isLowMemoryKillReportSupported()`。在不支持 `REASON_LOW_MEMORY` 的设备上，低内存终止会记作 `REASON_SIGNALED`，`getStatus()` 返回 `SIGKILL`。反过来，单凭 `SIGKILL` 还认定不了低内存终止；
+- `getPss()` 和 `getRss()` 返回最后一次采样值，单位为 kB，来不及采样时返回 0。它们是最后一次采样的占用，退出那一刻的峰值是另一个量。`getTimestamp()` 是退出时的 Unix 时间戳，单位为毫秒，和启动记录里的单调时钟值属于两个时间域，直接相减得到的是错值；
 - `getTraceInputStream()` 只在系统保存了对应 trace 或 tombstone（native crash 的系统诊断记录）时可用。trace 位于独立的全局环形缓冲区，可能被其他 App 的新记录覆盖；
 - 历史记录本身也由环形缓冲区保留，只适合当补充诊断，而非无损事件日志；
 
@@ -441,11 +441,11 @@ API 30 起，后续启动时可以调用 `ActivityManager.getHistoricalProcessEx
 | Java heap | ART（Android Runtime）管理的对象堆 | 分配速率、GC（Garbage Collection，垃圾回收）、存活对象与 heap 趋势 | 不包含完整 native、graphics、mmap 与共享内存 |
 | Native heap | native allocator（C/C++ 内存分配器）管理的分配 | JNI（Java 与 native 代码的调用接口）/C++ 分配与泄漏诊断 | 不等同于进程所有 native、mmap（内存映射）、GPU 内存 |
 
-为什么占用更大的进程还在，另一个却被 lmkd（低内存终止守护进程）杀了？先查当时的内存压力和 `oom_score_adj`。Android 17 的 `find_and_kill_process()` 从高到低扫描符合条件的 adj 档位。到了同一档，才按策略从队尾选，或由 `proc_get_heaviest()` 选占用最大的进程。后者比较多个候选时，读 `/proc/<pid>/statm` 的 RSS 页数，能读到 `dmabuf_pss` 时再折成页数加上去。这里没有按进程总 PSS 排序，事后也不能用退出记录里的 PSS/RSS 快照还原选择顺序。
+为什么占用更大的进程还在，另一个却被 lmkd（低内存终止守护进程）杀了？先查当时的内存压力和 `oom_score_adj`。`find_and_kill_process()` 从高到低扫描符合条件的 adj 档位，到了同一档，才按策略从队尾选，或由 `proc_get_heaviest()` 选占用最大的进程。后者比较多个候选时，读 `/proc/<pid>/statm` 的 RSS 页数，能读到 `dmabuf_pss` 时再折成页数加上去。所以这条路径上参与比较的是 RSS 加上可选的 dmabuf 页数，排序依据里没有进程总 PSS；事后拿退出记录里的 PSS/RSS 快照去还原选择顺序，同样还原不出来。
 
 #### Play 的匿名内存与 Bitmap 指标
 
-Play Console 详情页默认展示 28 天汇总，也可切到 7 天。判定是否超标时，两项内存指标都看滚动 7 天内每天的 P90，不能把整周样本合起来只算一个 P90。
+Play Console 详情页默认展示 28 天汇总，也可切到 7 天。判定是否超标时，两项内存指标都看滚动 7 天内每天的 P90，一周各天分别算；把整周样本合成一个 P90 是另一种算法，和这里的判定规则不同。
 
 - Anonymous RSS + Swap 从 Android 13（API 33）起统计，合计匿名驻留页与已换出的匿名页。按应用或游戏类别、设备 RAM 档位和进程状态查阈值。缓存状态只供诊断。总 RSS、PSS 和 Java heap 要另外看。
 - Bitmap memory usage 从 Android 16（API 36）起统计。按进程状态查阈值，各 RAM 档位的应用和游戏共用一套标准。前台只供诊断，缓存状态则有阈值。
@@ -457,9 +457,9 @@ Play Console 详情页默认展示 28 天汇总，也可切到 7 天。判定是
 Android common kernel `android17-6.18-2026-06_r6` 的 PSI（Pressure Stall Information，资源压力停顿信息）文档定义了 CPU、memory、I/O 的 `some`/`full` 两类停顿：
 
 - `some` 表示至少部分任务因该资源停顿；
-- `full` 表示所有非 idle 任务同时停顿。系统级 CPU 的 `full` 没有定义，为兼容旧接口才报告 0，不能用这个 0 排除 CPU 争用。
+- `full` 表示所有非 idle 任务同时停顿。系统级 CPU 的 `full` 没有定义，为兼容旧接口才报告 0，这个 0 只是占位，CPU 争用它说明不了。
 
-PSI 描述任务因资源不足而停顿的比例和累计时间；既可读系统级 `/proc/pressure/*`，也可读 cgroup2 范围的 pressure 文件；读到哪个范围，就把作用域记成哪个范围。单个 App 占了多少内存，是 PSS/RSS 这类占用指标回答的问题。我们可以把 App 占用、对应范围 PSI、reclaim 和 lmkd 事件放到同一时间轴上对照；对照给出的是相关性线索，因果结论还需要单独验证。
+PSI 描述任务因资源不足而停顿的比例和累计时间。它既可读系统级 `/proc/pressure/*`，也可读 cgroup2 范围的 pressure 文件；读到哪个范围，就把作用域记成哪个范围。单个 App 占了多少内存，是 PSS/RSS 这类占用指标回答的问题。我们可以把 App 占用、对应范围 PSI、reclaim 和 lmkd 事件放到同一时间轴上对照；对照给出的是相关性线索，因果结论还需要单独验证。
 
 
 #### Java heap 与 GC
@@ -521,9 +521,9 @@ Partial wake lock（局部唤醒锁）允许屏幕关闭，同时让 CPU 保持�
 
 - 24 小时内合计达到 2 小时或更多，session 被标记为 excessive；
 - 最近 28 天内，所有设备合计超过 5% 的 App sessions 命中时，可能影响 Play 可见度；
-- 豁免针对音频、定位及 JobScheduler 用户发起任务等指定 API 创建的锁。不能只看 App 正在播放音频或定位，就把它自行申请的锁也排除掉。
+- 豁免针对音频、定位及 JobScheduler 用户发起任务等指定 API 创建的锁。App 正在播放音频或定位，这个事实本身不足以把它自行申请的锁算作豁免；豁免与否，还是按上面那条 API 条件来核对。
 
-Play Console 帮助页仍有标着 beta 的旧版电池会话口径。Android 官方已宣布这项指标结束测试，别把旧报表的分母套到上面的规则里。排查时，从看板里的非豁免锁名入手，在 App 里记录调用方和持有区间，看看有没有更合适的调度 API。
+Play Console 帮助页仍有标着 beta 的旧版电池会话统计规则。Android 官方已宣布这项指标结束测试，旧报表的分母和上面的规则是两套算法，复核时分开看。排查时，从看板里的非豁免锁名入手，在 App 里记录调用方和持有区间，看看有没有更合适的调度 API。
 
 <!-- gracker-diagram: ch16-03-11-wake-lock-reporting -->
 ![唤醒锁持有、会话分类与健康率](../../assets/diagrams/ch16/ch16-03-11-wake-lock-reporting.png)
@@ -603,27 +603,27 @@ Android Vitals 由系统采集，App 无需为此再集成一个监控 SDK；数
 
 ### 指标定义常见误区
 
-#### FPS 高就代表流畅
+#### “FPS 高就代表流畅”
 
 平均 FPS 会隐藏长帧；静止页面低 FPS 也可能符合设计。结合 deadline、jank 比例、分位数和 CUJ。
 
-#### TTID 快就代表启动完成
+#### “TTID 快就代表启动完成”
 
 TTID 只到首帧。主要内容和交互准备要由 TTFD 或业务指标覆盖。
 
-#### Play 阈值可以直接当门禁
+#### “Play 阈值可以直接当门禁”
 
 Play 阈值用于平台健康评估，且可能更新。内部预算需要绑定用户旅程、设备、构建和统计分布。
 
-#### PSS、RSS、Java heap 可以互换
+#### “PSS、RSS、Java heap 可以互换”
 
 三者的页分摊、覆盖范围和采集时点不同。趋势图和预算必须标明具体指标。
 
-#### P99 可以跨天求平均
+#### “P99 可以跨天求平均”
 
 要还原总体分位数，得回到原始样本或兼容的分布摘要，并保留样本量和采样权重。
 
-#### 只记录成功操作
+#### “只记录成功操作”
 
 如果最慢的一批操作超时后不再上报，剩下的样本会让延迟看起来更短。成功率与延迟应成对观察。
 
@@ -799,7 +799,7 @@ fun onFeedScrollStarted() {
 
 回到开头那一帧。API 31 起，JankStats 1.0.0 把等待 UI 线程、输入、动画、布局测量、绘制和同步这六项时长相加，得到 UI 耗时。只有它超过 `DEADLINE` 乘以 `jankHeuristicMultiplier`（默认 2）时，`isJank` 才为真。`frameOverrunNanos` 却直接取 `TOTAL_DURATION - DEADLINE`。整帧超预算，UI 耗时仍可能没到启发式阈值。
 
-`frameDurationCpuNanos` 在 API 24—30 直接取 `TOTAL_DURATION`，API 31 起取 `TOTAL_DURATION - GPU_DURATION + SWAP_BUFFERS_DURATION`。两种算法都不能当作线程处于 Running 状态的时间总和。
+`frameDurationCpuNanos` 在 API 24—30 直接取 `TOTAL_DURATION`，API 31 起取 `TOTAL_DURATION - GPU_DURATION + SWAP_BUFFERS_DURATION`。两种算法都建立在帧耗时字段上，线程处于 Running 状态的时间总和是另一个量。
 
 两边的帧数也未必相同。API 26 起，JankStats 1.0.0 会把上一条记录的起点加上 UI 耗时，算出 `prevEnd`，再取它和当前帧 `INTENDED_VSYNC_TIMESTAMP` 中较晚的一个作为 `frameStartNanos`。如果这个起点早于监听器加入时间，或与上一条记录的起点相同，库就跳过这次报告。按时间戳对不上帧时，先核对这两步，别直接把差额算成漏报。服务端仍要保留原始时长、算法版本和阈值配置，区分平台观测值与库的启发式分类。
 
@@ -853,7 +853,7 @@ first_frame_ns = START_TIMESTAMP_FIRST_FRAME - START_TIMESTAMP_LAUNCH
 fully_drawn_ns = START_TIMESTAMP_FULLY_DRAWN - START_TIMESTAMP_LAUNCH
 ```
 
-这两个差值反映启动记录中的首帧和 fully drawn 时间。遇到提前报告时，系统日志会采用首帧耗时，而启动记录用的是系统处理报告时的时间戳，不要强求两处数值相等。缺少任一端就记作“未观测到”，不要补零或拼接客户端 wall clock。Android 16（Baklava）及以下的 Service 启动可能给出不准确的 `START_TIMESTAMP_LAUNCH`。Activity 看板从 API 36 起按 `getStartComponent()` 过滤；API 35 只能结合启动原因等信息筛选，无法确认的样本单列。
+这两个差值反映启动记录中的首帧和 fully drawn 时间。遇到提前报告时，系统日志会采用首帧耗时，而启动记录用的是系统处理报告时的时间戳，所以两处数值可能对不上，核对时各按各的定义来读。缺少任一端就记作“未观测到”，保持缺失，不补零，也不拼接客户端 wall clock。Android 16（Baklava）及以下的 Service 启动可能给出不准确的 `START_TIMESTAMP_LAUNCH`。Activity 看板从 API 36 起按 `getStartComponent()` 过滤；API 35 只能结合启动原因等信息筛选，确认不了的样本单列。
 
 #### API 24—34：手动埋点的区间拆分
 
@@ -882,7 +882,7 @@ Jetpack App Startup 用单个 `InitializationProvider` 发现并运行各个 `In
 
 输入分发、Broadcast、Service 执行、JobService 和 ContentProvider 等路径各有自己的计时起点、预算和完成条件。以 JobService 回调超时为例，目标版本为 Android 13 及以下时，系统静默处理这类 ANR；目标版本为 Android 14 及以上时，系统会明确报告给 App。主线程连续数秒没有处理消息只能说明 Looper 停顿，系统是否判定 ANR 要看系统记录。
 
-前台服务尤其容易分错。Android 17 的 `ActiveServices` 里，`shortService` 超时后仍不停止可以触发 ANR。启动后没及时转前台，既有 `serviceForegroundTimeoutANR()` 路径，也有服务被拆除时通过 `serviceForegroundCrash()` 抛出 `ForegroundServiceDidNotStartInTimeException` 的路径。看到 `did not then call Service.startForeground()`，还得查 ANR 记录和崩溃栈，不能只凭这句日志归类。
+前台服务尤其容易分错。`ActiveServices` 里，`shortService` 超时后仍不停止可以触发 ANR。启动后没及时转前台，既有 `serviceForegroundTimeoutANR()` 路径，也有服务被拆除时通过 `serviceForegroundCrash()` 抛出 `ForegroundServiceDidNotStartInTimeException` 的路径。所以看到 `did not then call Service.startForeground()`，我们还得查 ANR 记录和崩溃栈，按记录里的事实归类；这句日志本身分不出是哪条路径。
 
 我们建议线上事件至少分成三类：
 
@@ -949,9 +949,9 @@ fun registerAnrWarning(
 
 `AnrWarningSample` 和两个缓冲区是示例自定义类型与对象。注销时调用 `activityManager.unregisterAnrWarningListener(listener)`。`consumedMillis` 用 `uptimeMillis()` 计时，`timeoutMillis` 是总预算。`description` 只供调试和辅助聚类，格式可能变。网络请求、压缩、线程遍历和同步磁盘 IO 都留在回调之外。
 
-即使退出原因是 `REASON_ANR`，API 37 的 `getAnrInfo()` 也可能返回 `null`。例如，Android 17 的 `ProcessErrorStateRecord.createAnrInfo()` 需要拿到已超时的计时器，输入分发超时就可能拿不到。此时把结构化信息标为缺失，这次退出仍计入 `process_exit_anr`。
+即使退出原因是 `REASON_ANR`，API 37 的 `getAnrInfo()` 也可能返回 `null`。例如，`ProcessErrorStateRecord.createAnrInfo()` 需要拿到已超时的计时器，输入分发超时就可能拿不到。此时把结构化信息标为缺失，这次退出仍计入 `process_exit_anr`。
 
-拿到 `AnrInfo` 后，在同一设备、同次开机、同一 App 和进程内，用 ANR 类型和 ID 关联预警与退出，再核对超时预算。API 文档用是否显示对话框解释 `isUserPerceptible()`，但 Android 17 创建记录时传入的是 `!isSilentAnr`。这个标记不能证明用户看到了弹窗，也不能代替 Play 的 user-perceived ANR 分类。只有预警、没有对应退出记录时，可能是应用恢复了、进程还没退出，或记录尚未读到。
+拿到 `AnrInfo` 后，在同一设备、同次开机、同一 App 和进程内，用 ANR 类型和 ID 关联预警与退出，再核对超时预算。API 文档用是否显示对话框解释 `isUserPerceptible()`，但创建记录时传入的是 `!isSilentAnr`。所以这个标记证明不了用户看到了弹窗；Play 的 user-perceived ANR 分类是另一套定义，两者分开对照。只有预警、没有对应退出记录时，可能是应用恢复了、进程还没退出，或记录尚未读到。
 
 <!-- gracker-diagram: ch16-03-19-anr-three-signals -->
 ![停顿候选、预警与退出历史](../../assets/diagrams/ch16/ch16-03-19-anr-three-signals.png)
@@ -960,7 +960,7 @@ fun registerAnrWarning(
 
 #### FileObserver 监听 traces.txt 的历史方案
 
-早期方案常监听 `/data/anr/traces.txt`。Android 17 的 AOSP 已经不用单一固定文件：`StackTracesDumpHelper` 把目录定义为 `/data/anr`，文件带 `anr_` 与 `temp_anr_` 前缀。普通第三方 App 受文件权限与 SELinux（Android 强制访问控制机制）限制，把该目录当稳定、可读的公开接口是行不通的。
+早期方案常监听 `/data/anr/traces.txt`。当前的 AOSP 已经不用单一固定文件：`StackTracesDumpHelper` 把目录定义为 `/data/anr`，文件带 `anr_` 与 `temp_anr_` 前缀。普通第三方 App 受文件权限与 SELinux（Android 强制访问控制机制）限制，把该目录当稳定、可读的公开接口是行不通的。
 
 因此：
 
@@ -973,7 +973,7 @@ fun registerAnrWarning(
 
 #### SIGQUIT 与 ART SignalCatcher 的信号归属
 
-Android 17 的 `StackTracesDumpHelper` 通过 `Debug.dumpJavaBacktraceToFileTimeout()` 请求 Java 栈。看 ART 接收 `SIGQUIT` 的一侧，`SignalCatcher` 线程在 `SignalSet::Wait()` 里调用 `sigwaitinfo64()`，收到信号后由 `HandleSigQuit()` 生成线程转储。普通 `sigaction(SIGQUIT, ...)` 没有优先收到信号的保证；修改线程信号掩码、拦截 SignalCatcher 或吞掉信号，还可能破坏系统取栈。
+`StackTracesDumpHelper` 通过 `Debug.dumpJavaBacktraceToFileTimeout()` 请求 Java 栈。看 ART 接收 `SIGQUIT` 的一侧，`SignalCatcher` 线程在 `SignalSet::Wait()` 里调用 `sigwaitinfo64()`，收到信号后由 `HandleSigQuit()` 生成线程转储。普通 `sigaction(SIGQUIT, ...)` 没有优先收到信号的保证；修改线程信号掩码、拦截 SignalCatcher 或吞掉信号，还可能破坏系统取栈。
 
 量产应用里，我们把这条路径当作平台实现细节看待，不把 signal hook 当公开 ANR API。强控制环境里的系统组件若要扩展信号采集，需在目标 Android 版本、ART 实现、ABI 与厂商改动上单独验证，并保证原有 dump 流程照常执行。
 
@@ -1081,7 +1081,7 @@ Android 16（API 36）起，App 也能通过 `addProfilingTriggers()` 登记系�
 | 37 | `ANOMALY`、`APP_COMPAT` | 系统发现异常行为或未来不再支持的行为，产物随事件而异 |
 | 37 | `COLD_START` | 冷启动时尽早开启新的系统 trace 和栈采样 |
 
-想查冷启动，先分清两种采集方式。`APP_FULLY_DRAWN` 和 `ANR` 等快照类事件只能截取正在运行的后台 trace。线上后台采集并非常开，事件发生时没有 trace，就没有快照。`COLD_START` 会另启采集，启动采集本身也可能有延迟。它持续到 `reportFullyDrawn()`，没调用时默认在 5 秒后停止。缓冲区写满后丢弃新事件，保留启动早期的记录。
+想查冷启动，先分清两种采集方式。`APP_FULLY_DRAWN` 和 `ANR` 等快照类事件只能截取正在运行的后台 trace，而线上后台采集未必一直开着；事件发生时 trace 没在跑，快照也就不存在。`COLD_START` 则会另启采集，启动采集本身也可能有延迟。它持续到 `reportFullyDrawn()`，App 没调用时默认在 5 秒后停止。缓冲区写满后丢弃新事件，保留启动早期的记录。
 
 收不到 `OOM` 转储时，检查自定义 `Thread.UncaughtExceptionHandler` 是否继续调用原来的默认处理器。截断这条调用链就用不了该触发器，只能另行主动请求。多个共享 UID 的包同时登记 `ANOMALY` 时，部分异常也可能没有产物。
 
@@ -1089,7 +1089,7 @@ Android 16（API 36）起，App 也能通过 `addProfilingTriggers()` 登记系�
 
 注册或按类型移除触发器前，先过滤不支持的类型，再按类型去重。`ProfilingManager` 文档说，同一批里有重复或无效类型时，系统会忽略请求。但别指望整批配置都不生效。在 `android-17.0.0_r1` 中，`ProfilingTrigger.Builder` 遇到无效类型会抛出 `IllegalArgumentException`；到了 `ProfilingService.addProfilingTriggers()`，服务会逐项登记。同一个包和 UID 下，后写入的配置会覆盖同类型的旧配置。
 
-应用或设备重启后，触发器配置还在，回调却要重新注册。每次应用启动完成后，调用 `registerForAllProfilingResults()`，传入后台执行器和全局监听器。系统触发的结果只交给全局监听器。如果采集时进程退出，结果可能留到下次启动才交付。按官方指南，未交付的结果最多保留 7 天。Android 17 的服务从采集开始时算起，重试次数达到上限也会清理结果。
+应用或设备重启后，触发器配置还在，回调却要重新注册。每次应用启动完成后，调用 `registerForAllProfilingResults()`，传入后台执行器和全局监听器。系统触发的结果只交给全局监听器。如果采集时进程退出，结果可能留到下次启动才交付。按官方指南，未交付的结果最多保留 7 天。服务从采集开始时算起，重试次数达到上限也会清理结果。
 
 退出采样组或关闭开关时，显式调用 `removeProfilingTriggersByType()` 或 `clearProfilingTriggers()`，只跳过下次注册停不掉旧配置。应用可以按触发器设置冷却时间，系统也有限流，注册成功不保证拿到结果。
 
@@ -1115,7 +1115,7 @@ Android 16（API 36）起，App 也能通过 `addProfilingTriggers()` 登记系�
 | in-process | 只采当前进程，应用控制 session 和 trace 数据 | 受采样与隐私约束的应用内诊断 |
 | system | 连接 `traced`（Perfetto 系统守护进程），将 App 事件与调度、syscall（系统调用）等系统事件放到同一时间线 | 本地调试、实验室和受控测试 |
 
-进程内模式不需要特殊系统权限。系统模式由 `adb shell perfetto` 等外部采集端控制。普通应用能写入自己的事件，不能借此读回其他进程的数据。前面 `ProfilingManager` 交付的是系统脱敏后的结果，也不能当作整机 trace。
+进程内模式不需要特殊系统权限。系统模式由 `adb shell perfetto` 等外部采集端控制。普通应用能写入自己的事件，读回的范围也限于自己的数据。前面 `ProfilingManager` 交付的是系统脱敏后的结果，和整机 trace 是两回事。
 
 无论我们用哪种方式，都要限制时长、buffer、类别与触发频率。trace tag 不记录账号、URL 参数、文本内容和其他敏感数据。
 
@@ -1234,7 +1234,7 @@ Vitals 的 UI Toolkit 渲染统计不覆盖直接 OpenGL/Vulkan 主画面；游�
 - 用 `onWindowFocusChanged()` 作为 TTID，或把 `attachBaseContext()` 当作系统 launch 起点。
 - 把 App Startup 描述成启动监控库。
 - 把 watchdog 的主线程停顿候选计入系统 ANR 率。
-- 在 Android 17 的普通应用中监听 `/data/anr/traces.txt`。
+- 普通应用监听 `/data/anr/traces.txt`。
 - hook SIGQUIT 后影响 ART SignalCatcher 的系统取栈。
 - 用异常触发样本计算总体发生率。
 - 改变采样率、jank 算法或分桶方式，却不升级 schema。
