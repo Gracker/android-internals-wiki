@@ -4,10 +4,11 @@ chapter: '16.7'
 section: '16.7'
 status: finalized
 applicable_versions: Android 17 (API 37)
-last_verified: '2026-10-26'
-last_source_verified_at: '2026-10-26'
-verification_scope_note: '2026-10-26 读取原文664行，按固定 android-17.0.0_r1 定点核对manifest/构建配置、四入口与trace封装和HWC fence；同日复核Code Search、Repo、环境、公开Trace与Git/Gerrit文档。源码片段匹配及宿主命令语法检查，未执行完整Repo同步、Soong/AIDEGen或平台构建、刷机和设备trace。'
-last_verified_against: AOSP android-17.0.0_r1（platform/manifest、frameworks/base、frameworks/native、system/core、system/logging、packages/modules/adb、art、hardware/libhardware、hardware/interfaces、build/envsetup.sh、build/release、build/soong、tools/asuite、device/google/cuttlefish）及 2026-10-26 获取的官方 Code Search、源码下载、构建环境和 Trace API 文档；另核对 libs/tracing_perfetto 后端选择、Cuttlefish product与aosp_current别名、Git/Gerrit官方语义。
+last_verified: '2026-12-29'
+last_source_verified_at: '2026-12-29'
+last_idle_audit_at: '2026-12-29T10:42:09+08:00'
+verification_scope_note: '2026-12-29 通读全章，定点复核启动与帧调度、Trace 和 Binder 事件、合成与 fence、构建配置、检出和版本追踪。核对源码与文档，未执行完整 Repo 同步、Soong/AIDEGen 或平台构建、刷机和设备 trace。'
+last_verified_against: 'AOSP android-17.0.0_r1（manifest、frameworks/base、frameworks/native、system/core、art、external/perfetto、hardware/libhardware、hardware/interfaces、build、build/release、build/soong、tools/asuite、device/google/cuttlefish）、Repo 16f1a021f00cb62b8cc8b46e60b4a62060a37dac 及 2026-12-29 获取的 Code Search、源码下载与环境、SDK、AIDL、Perfetto、Git 和 Gerrit 官方文档。'
 confidence: high
 sources:
 - type: official
@@ -48,6 +49,38 @@ sources:
   path: https://android.googlesource.com/platform/build/+/refs/tags/android-17.0.0_r1/envsetup.sh
 - type: source
   path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/docs/compdb.md
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemProperties.java
+- type: official
+  path: https://developer.android.com/reference/android/view/Choreographer
+- type: official
+  path: https://developer.android.com/reference/android/os/Looper
+- type: source
+  path: https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/Capability.aidl
+- type: source
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/data_source_config.proto
+- type: source
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/ftrace/ftrace_config.proto
+- type: official
+  path: https://perfetto.dev/docs/data-sources/native-heap-profiler
+- type: source
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/binder_tracker.cc
+- type: official
+  path: https://source.android.com/docs/core/architecture/ipc/binder-threading
+- type: official
+  path: https://source.android.com/docs/core/architecture/aidl/aidl-backends
+- type: source
+  path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/cc/library_headers.go
+- type: source
+  path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/bindgen.go
+- type: source
+  path: https://gerrit.googlesource.com/git-repo/+/16f1a021f00cb62b8cc8b46e60b4a62060a37dac/project.py
+- type: source
+  path: https://gerrit.googlesource.com/git-repo/+/16f1a021f00cb62b8cc8b46e60b4a62060a37dac/manifest_xml.py
+- type: official
+  path: https://git-scm.com/docs/git-blame
+- type: official
+  path: https://git-scm.com/docs/git-log
 tags:
 - aosp
 - code-reading
@@ -101,7 +134,7 @@ last_rework_at: '2026-10-21T13:37:20+08:00'
 
 ### 使用受支持的搜索过滤器
 
-Code Search 默认搜的是文件路径和内容，官方过滤器包括 `file:`、`content:`、`function:`、`symbol:`、`usage:`、`lang:`，双引号表示逐字匹配。下面几组查询分别用于搜索日志原文、方法和符号使用点：
+Code Search 默认搜索文件路径和内容，支持 `file:`、`content:`、`function:`、`symbol:`、`usage:`、`lang:` 等过滤器。双引号让搜索词按字面量匹配，不解析正则表达式；默认仍不区分大小写，需要区分时加 `case:yes`。例如：
 
 ```text
 content:"The application may be doing too much work"
@@ -243,14 +276,16 @@ I/Choreographer: Skipped 42 frames!  The application may be doing too much work 
 
 `"The application may be doing too much work"`
 
-在 `android-17.0.0_r1` 中，这段文本位于 `frameworks/base/core/java/android/view/Choreographer.java`。在已排定帧且进入相应分支时，代码以 `System.nanoTime() - 原始frameTimeNanos` 得到 jitter；帧间隔非零时用整数商 `jitterNanos / frameIntervalNanos` 计算 skippedFrames，达到 `SKIPPED_FRAME_WARNING_LIMIT` 才打印日志。
+在 `android-17.0.0_r1` 的 `frameworks/base/core/java/android/view/Choreographer.java` 里，`doFrame()` 确认有帧排定后，用 `System.nanoTime()` 减去传入的原始 `frameTimeNanos`，得到 `jitterNanos`。迟到至少一个帧间隔且间隔非零时，才用整数除法 `jitterNanos / frameIntervalNanos` 算出 `skippedFrames`。结果达到 `SKIPPED_FRAME_WARNING_LIMIT` 就打印这条日志。
 
-阈值从属性 `debug.choreographer.skipwarning` 读取，源码默认 30，设备上以属性当时的取值为准。这条日志说明的是该 Choreographer 所在线程进入帧处理时的迟到；迟到落在 CPU 执行、Runnable 等待还是 Binder 上，这 42 帧是否都已提交为坏帧，要结合 pid/tid 和 Trace 验证。
+这个阈值是 `static final` 字段。`Choreographer` 在类初始化时读取 `debug.choreographer.skipwarning`，属性缺失或无法解析为整数时取默认值 30。`doFrame()` 不会每帧重读属性，所以事后查到的属性值未必是打印日志时用的阈值。
+
+例子里的 `42` 表示算到这里时，迟到的时间里包含 42 个完整的帧间隔。单凭这条日志，算不出应用提交了多少帧，也算不出有多少坏帧。我们先按日志的 pid、tid 和时间戳找到对应线程，往前看它是一直在 CPU 上执行，还是处于 Runnable 状态等待调度，或是阻塞在 Binder 调用上，再对照 FrameTimeline 核对具体帧的表现。
 
 <!-- gracker-diagram: ch16-07-05-skipped-frame-warning -->
 ![Skipped日志是迟到区间的估算](../../assets/diagrams/ch16/ch16-07-05-skipped-frame-warning.png)
 
-图：在已排定帧的相应分支，用原始帧时刻计算jitter，非零间隔下达到阈值才打印。 设备属性值可能偏离默认阈值30；日志只标记迟到本身，坏帧计数与迟到来源要靠进一步验证。
+图：跳帧日志按完整帧间隔估算迟到程度。分母是这次回调的帧间隔，告警阈值取自类初始化时读取的属性，默认值为 30。
 
 ### 可复用的日志定位步骤
 
@@ -302,7 +337,7 @@ repo grep -n 'presentAndGetReleaseFences'
 
 ### Java trace：字符串与 tag 都要看
 
-`Choreographer.doFrame()` 会在 `TRACE_TAG_VIEW` 启用时生成带 VSync ID（帧时间线标识）的 slice。下面的节选只保留反查所需的调用形态：
+`Choreographer.doFrame()` 可能在处理缓冲区积压时推迟这一帧，直接返回。走到下面的埋点且 `TRACE_TAG_VIEW` 已启用时，才会生成带 VSync ID（帧时间线标识）的 slice。节选如下：
 
 ```java
 Trace.traceBegin(
@@ -310,12 +345,14 @@ Trace.traceBegin(
         "Choreographer#doFrame " + timeline.mVsyncId);
 ```
 
-Perfetto 中我们搜前缀 `Choreographer#doFrame`，动态 VSync ID 不写进源码查询。`ViewRootImpl.performMeasure()`、`performLayout()` 和 `performDraw()` 分别生成 `measure`、`layout` 与绘制相关 slice；这些事件都受 `TRACE_TAG_VIEW` 控制。
+在 Perfetto 里搜前缀 `Choreographer#doFrame` 时，留意同一线程上的嵌套关系。外层名字用的是校正前的 VSync ID。如果迟到后更新了帧时间线，并继续执行到回调派发前的埋点，还会看到 `Choreographer#doFrame - resynced to …`。它记录更新后的 ID。两个 slice 嵌在一起，只算一次 `doFrame()` 调用。回源码时只搜固定前缀即可。
+
+`ViewRootImpl.performMeasure()`、`performLayout()` 和 `performDraw()` 里的埋点也受 `TRACE_TAG_VIEW` 控制。前两个名字是 `measure`、`layout`，绘制区间的名字由 `draw-` 和 `mTag` 拼成。比如屏幕关闭且不需要报告下一次绘制时，`performDraw()` 会在埋点前返回。
 
 Java 层反查埋点时，要区分平台内部接口与公开 SDK：
 
 - `Trace.traceBegin()` / `traceEnd()`：Framework 内部接口，可指定 tag，普通应用走的是下面几条公开 SDK 接口；
-- `Trace.beginSection()` / `endSection()`：API 18 起可用的公开同步区间接口，必须在同一线程正确嵌套并成对调用，区间名最多 127 个 Unicode 代码单元；
+- `Trace.beginSection()` / `endSection()`：API 18 起可用的公开同步区间接口，必须在同一线程正确嵌套并成对调用。区间名最多 127 个 Unicode 代码单元，开启应用跟踪时超长会抛出 `IllegalArgumentException`。按 API 文档，名字中的 `|`、换行符和空字符在 trace 中会替换为空格，反查时要避开这些字符；
 - `Trace.beginAsyncSection()` / `endAsyncSection()`：API 29 起可用的公开异步区间接口，可在同一进程内跨线程，用相同 name 与 cookie 配对，并发事件要区分 cookie，每次 begin 对应一次 end，配对只发生在同一进程内；
 - `Trace.instant(long, String)`：平台内部瞬时事件接口，在 Android 17 源码中标为 `@hide`；
 - `Trace.setCounter(String, long)`：API 29 起可用的公开计数器接口。
@@ -362,9 +399,11 @@ Android 17 的 `SFTRACE_*` 还转到 `libs/tracing_perfetto` 封装。固定 `tr
 
 ### 按实际后端核对 atrace 类别
 
-最常见的问题场景是：预期的 slice 没有抓到。`ATRACE_TAG_GRAPHICS`、`ATRACE_TAG_INPUT`、`ATRACE_TAG_VIEW` 等 tag 的启用与否，由 atrace enable mask（启用位掩码）判断；这时我们先检查抓取配置、tag、build flag（构建开关） 和代码分支。
+预期的 slice 没抓到，先看埋点走哪个后端，再查采集配置、build flag（构建开关）和代码分支。走 atrace 时，`ATRACE_TAG_GRAPHICS`、`ATRACE_TAG_INPUT`、`ATRACE_TAG_VIEW` 等 tag 是否启用，取决于 atrace 的启用位掩码。走 Perfetto SDK 的 TrackEvent 时，还要查 `track_event` 数据源和对应类别。
 
-另外，Perfetto 还能通过 `ftrace` 采集内核调度（sched）事件，以及 Binder 事件、堆分析数据源 `heapprofd`、应用或 native 埋点 `TrackEvent` 等。某条数据源没有使用 atrace tag 时，启用或关闭 atrace 类别都控制不了它；所以分析缺失事件时，我们要先识别数据源类型。
+抓内核调度或 Binder 驱动事件，看 `linux.ftrace` 的 `ftrace_events`。有些 atrace 类别也会连带启用内核事件，例如 `sched` 和 `binder_driver`。Android 17 随附的 Perfetto 支持 `atrace_userspace_only`（Perfetto v52 引入）。设为 `true` 时，atrace 类别不再自动带上这些内核事件。此时要抓 Binder 收发，就在 `ftrace_events` 里显式指定 `binder/binder_transaction` 和 `binder/binder_transaction_received`。
+
+查堆分配则看独立的数据源 `android.heapprofd`。它从 Android 10 起可用，默认采样原生分配；Java 分配采样从 Android 12 起可用，与堆转储不同。`user` 构建只允许分析标为 `profileable` 或 `debuggable` 的应用，`userdebug` 构建也有部分关键服务受限。拿到空结果时，先核对目标进程是否允许采样。
 
 
 ## 四个源码入口
@@ -377,13 +416,13 @@ Android 17 的 `SFTRACE_*` 还转到 `libs/tracing_perfetto` 封装。固定 `tr
 
 应用进程由 zygote fork（派生）后，经 RuntimeInit（Java 运行时初始化入口）进入 `ActivityThread.main()`。`main()` 调用 `Looper.prepareMainLooper()`，创建 `ActivityThread`，执行 `attach(false, startSeq)`，随后进入 `Looper.loop()`。它是应用进程的 Java 主入口——进程创建在它之前已经经过 zygote、native runtime 和 RuntimeInit。
 
-上述调用发生在 Framework 内部；[`Looper.prepareMainLooper()` 已标记为弃用](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Looper.java#158)，应用的主 Looper 由 Android 环境创建，应用代码无需自行调用。
+这里调用 [`Looper.prepareMainLooper()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Looper.java#158) 的是 Framework。这个方法[从 API 30 起已弃用](https://developer.android.com/reference/android/os/Looper#prepareMainLooper%28%29)，应用的主 Looper 由 Android 环境创建，应用代码无需自行调用。
 
 阅读应用启动时，我们常看这几个方法：
 
 - `main()`：主 Looper 和进程 attach；
 - `attach()`：向 ActivityManager 注册应用线程；
-- `handleBindApplication()`：绑定包、创建 Context、装载 provider、创建 Application 等；
+- `handleBindApplication()`：绑定包、创建 Context。沿通常的启动路径，先通过 `makeApplicationInner()` 取得 `Application` 实例，再安装 provider（非受限备份模式且 provider 列表非空），随后才由 `Instrumentation` 调用 `Application.onCreate()`；
 - `handleLaunchActivity()`：处理客户端 launch transaction；
 - `performLaunchActivity()`：创建 Activity，并推进 attach 与生命周期；
 - `handleReceiver()`、Service 相关 handler：组件调度。
@@ -405,7 +444,7 @@ Android 17 的 `SFTRACE_*` 还转到 `libs/tracing_perfetto` 封装。固定 `tr
 
 1. `requestLayout()` 或 invalidate 路径设置状态；
 2. `scheduleTraversals()` 在尚未排定时登记 traversal 并插入同步屏障，这道屏障挡住其后的普通同步消息，异步消息可越过，线程本身仍在运行；
-3. 它通过 `Choreographer.postVsyncCallback(CALLBACK_TRAVERSAL, mTraversalCallback)` 注册 traversal；
+3. 它通过 `Choreographer.postVsyncCallback(CALLBACK_TRAVERSAL, mTraversalCallback)` 注册 traversal。这个双参数重载标为 `@hide`。API 33 起公开的 [`postVsyncCallback(callback)`](https://developer.android.com/reference/android/view/Choreographer) 只接收一个参数。Android 17 把这种回调排进 `CALLBACK_ANIMATION` 队列，执行一次后自动移除；
 4. traversal 回调执行 `doTraversal(frameTimeNanos)`，在排定状态下先清标记并移除屏障，再进入 `performTraversals(frameTimeNanos)`；
 5. `performTraversals()` 按窗口和脏状态选择 relayout、measure、layout、draw 等路径，每次未必完整走完全部阶段。
 
@@ -445,7 +484,7 @@ Android 17 的 `SFTRACE_*` 还转到 `libs/tracing_perfetto` 封装。固定 `tr
 - `postCallback*()` / `postFrameCallback*()` / `postVsyncCallback()`：注册不同回调；
 - `doCallbacks()`：取出并运行某一类到期回调。
 
-看到宽的 `Choreographer#doFrame <vsyncId>` slice 时，我们展开其子 slice，结合主线程调度状态判断等的是什么：CPU 运行、Runnable、input、animation、traversal 还是同步 Binder——外层 slice 宽只说明整个帧回调区间宽。
+`Choreographer#doFrame <vsyncId>` 的起点在获取 `mLock`、检查 `mFrameScheduled` 之前。即使没有排定帧，也可能已经写了外层 slice。看到这个区间很宽，先找 input、animation、traversal 等子区间，确认回调执行到了哪一步，再看该线程的调度状态和同步 Binder 调用，区分 CPU 执行、Runnable 等待和阻塞。
 
 ### `SurfaceFlinger`：显示合成与 present
 
@@ -467,7 +506,9 @@ Android 17 的 `SFTRACE_*` 还转到 `libs/tracing_perfetto` 封装。固定 `tr
 
 按 HWC 的 fence 契约，物理屏的 present fence 在该帧开始显示（video-mode）或开始向面板内存传输（command-mode）对应的 VSync 触发；虚拟显示则在输出缓冲写完、可安全读取时触发。release fence 表示设备已读完相应旧缓冲，可以重新写入。定义见固定 tag 的 [`hwcomposer2.h`](https://android.googlesource.com/platform/hardware/libhardware/+/refs/tags/android-17.0.0_r1/include_all/hardware/hwcomposer2.h#1767)。
 
-取得 fence 对象、CPU 提交调用返回与 fence 触发是三个不同的观察点；present fence 标记的是上面定义的 VSync 时点，和整屏扫描结束是两回事。Android 17 的 [`PresentFence.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentFence.aidl#31) 还允许特定 TV 图像处理场景返回晚于 display fence 的逐层 present fence；注释说明此行为偏离 `SurfaceControl.Transaction` 契约，仅允许用于需要这项能力的 TV 设备。
+取得 fence 对象、CPU 提交调用返回与 fence 触发是三个不同的观察点。物理屏的 present fence 对应上面说的 VSync，不能用来判断整屏何时扫描完。用它估算实际显示时间前，还要查 Composer 的能力声明。如果设备报告 [`PRESENT_FENCE_IS_NOT_RELIABLE`](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/Capability.aidl#45)，就不能把它当作精确的显示时间。[HWC2 头文件](https://android.googlesource.com/platform/hardware/libhardware/+/refs/tags/android-17.0.0_r1/include_all/hardware/hwcomposer2.h#106) 对这项能力另有限制：HWC2 设备不得设置，只有经 `HWC2On1Adapter` 适配的 HWC1 设备在无法用 retire fence 模拟时才可设置。
+
+Android 17 的 [`PresentFence.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentFence.aidl#31) 还允许特定 TV 图像处理场景返回晚于 display fence 的逐层 present fence；注释说明此行为偏离 `SurfaceControl.Transaction` 契约，仅允许用于需要这项能力的 TV 设备。
 
 
 Client composition 指 RenderEngine 使用 GPU 完成的客户端合成，device composition 则交给 HWC/HAL 与显示硬件。我们还要留意 `getDeviceCompositionChanges()` 未必每帧都单独执行 `validate()`：没有 client composition 且满足提交时序条件时，它会先尝试 `presentOrValidate()`；如果该调用已经完成 present，后续 `presentAndGetReleaseFences()` 会刷新待执行命令并使用已保存的 fences。
@@ -498,11 +539,13 @@ Client composition 指 RenderEngine 使用 GPU 完成的客户端合成，device
 
 Java 调用栈停在 Binder proxy（客户端代理对象）时，我们按以下步骤查：
 
-1. 搜索 `.aidl` 接口；
-2. Java 服务端搜索 `extends IXXX.Stub`，Native AIDL 搜索 `BnXXX`、`BpXXX` 或 NDK binder 基类；
-3. 搜索 service registration 与获取 service 的代码；
-4. 从 Perfetto 的 `binder transaction` / `binder reply` 读取客户端和服务端 pid/tid；
-5. 在服务端入口继续追同步调用、线程切换和锁。
+1. 找到 `.aidl`，看接口或方法是否标了 `oneway`。跨进程调用即便返回 `void`，没有 `oneway` 也要等回复。
+2. 找服务端实现。以 `IFoo` 为例，Java 搜 `extends IFoo.Stub`，CPP 和 NDK 后端搜继承 `BnFoo` 的类。`BpFoo` 是客户端代理。NDK 后端从 Android 10 起可用，生成的类比 CPP 后端多一层 `aidl` 命名空间。
+3. 对照服务注册和获取服务的代码，确认两端用的是同一个服务。
+4. 在 Perfetto 里沿 flow（事件之间的连线）核对两端线程及所属进程的 pid、tid 和时间窗。同步调用从 `binder transaction` 追到服务端的 `binder reply`；`oneway` 从 `binder transaction async` 追到 `binder async rcv`。
+5. 进入服务端后，继续查下游调用、线程切换和锁。`oneway` 的收发标记时长为零，标记间的时间只到接收为止。要知道业务何时完成，还得看服务端方法或后续任务的埋点。
+
+这些名字对应 `android-17.0.0_r1` 随附的 [Perfetto 解析器](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/ftrace/binder_tracker.cc#225)。`oneway` 调用方不等服务端执行完，目标进程也可能在处理前冻结或退出。即使发往同一个 Binder 节点的异步事务按顺序处理，接收线程也可能不同。只看到发送标记时，不能凭线程名猜接收方，更不能据此认定服务端已经执行。
 
 生成的 Stub/Proxy（服务端桩与客户端代理）说明 transaction 的编解码和分派方式；业务耗时通常要继续进入服务实现、HAL 或回调。
 
@@ -526,7 +569,8 @@ Java 调用栈停在 Binder proxy（客户端代理对象）时，我们按以�
 - `Android.bp` 中的 `aidl`、`proto`、`aconfig`、`sysprop`、`genrule`；
 - 实际输出目录中的 `soong/.intermediates/` 生成文件（默认位于 `out/`，自定义 `OUT_DIR` 时相应变化）；
 - Stable AIDL 的 `aidl_api/` 兼容性快照；
-- 由 header library 或 Rust bindgen 生成的绑定。
+- C/C++ 模块的 `header_libs` 依赖：沿 `cc_library_headers` 导出的头文件查声明；
+- Rust 绑定：找到 `rust_bindgen` 模块，从 `wrapper_src` 指向的入口头文件追到生成的 Rust 代码。
 
 Code Search 展示源输入和部分生成结果，本地当前产品的 `out/` 才能反映选定变体。
 
@@ -544,7 +588,7 @@ repo init --partial-clone --no-use-superproject \
 repo sync -c -j8
 ```
 
-参数含义：`-b` 接受 tag，`--partial-clone` 按需获取 Git 对象，`repo sync -c` 只从服务端获取 manifest 指定的当前分支。并发数要按网络、内存与服务端响应调整，`-j8` 只是官方文档给出的示例值。
+`-b` 可以指定分支或 tag，`--partial-clone` 按需获取 Git 对象。`repo sync -c` 按各项目在 manifest 里的 revision 限定抓取范围。这份 `default.xml` 的默认 revision 是 `refs/tags/android-17.0.0_r1`，Repo 对它按 tag 处理。`-j8` 是官方文档的并发示例，使用时按网络、内存和服务端响应调整。
 
 如果我们只做文本阅读，可以按项目路径同步：
 
@@ -556,16 +600,19 @@ repo sync -c -j8 frameworks/base frameworks/native system/core art
 
 [官方环境要求](https://source.android.com/docs/setup/start/requirements)列出 64 位 x86 Linux、glibc 2.17+、至少 64 GB 内存与 400 GB 可用磁盘空间，其中约 250 GB 用于 checkout、150 GB 用于构建输出；依赖安装按 Ubuntu 18.04 或更高版本的说明执行。官方自 Android 11 起不再支持以 macOS 作为 Android OS 开发平台。真机运行还需要与设备和版本匹配的专有二进制库，一份 AOSP checkout 只是开源代码，离可刷入任意设备的系统还差这些库。
 
-同步完成后，我们可以用这些命令确认项目与 revision：
+同步后，先按项目核对 revision。`git describe --tags --exact-match` 只显示直接指向当前提交的一个本地 tag。同一提交可能对应多个 tag。要确认 `frameworks/base` 的 `HEAD` 是否对应指定 tag，比较这个项目的两条 `rev-parse` 命令的输出：
 
 ```bash
 repo list | rg 'frameworks/base|frameworks/native|system/core|platform/art'
 git -C frameworks/base describe --tags --exact-match
+git -C frameworks/base rev-parse HEAD
+git -C frameworks/base rev-parse --verify 'refs/tags/android-17.0.0_r1^{commit}'
 git -C frameworks/native rev-parse HEAD
-repo manifest -r
 ```
 
-`repo manifest -r` 会把 manifest 中各项目 revision 固定为 commit SHA（提交哈希），适合作为复现记录。要核查 tag 签名，应在相应 Git 项目执行，例如 `git -C frameworks/base tag -v android-17.0.0_r1`；命令成功退出后，仍要按官方文档核对可信公钥，完成密钥身份验证。
+只同步了几个项目，就逐个保存它们的路径和 `HEAD`。在普通工作区里，`repo manifest -r` 要读取导出范围内各项目的 `HEAD`，有项目尚未检出时可能失败。完整同步后再用它导出固定到 commit SHA（提交哈希）的 manifest。未提交的改动要另存补丁。
+
+要核查 tag 签名，先按官方下载文档核对并导入发布公钥，再在对应项目里执行 `git -C frameworks/base tag -v android-17.0.0_r1`，核对签名者。两条 `rev-parse` 输出相同只能确认提交一致。
 
 
 ## IDE、AIDEGen 与 clangd
@@ -582,7 +629,7 @@ lunch aosp_cf_x86_64_only_phone-aosp_current-userdebug
 aidegen frameworks/base
 ```
 
-`lunch` 示例采用 product、release config、build variant 三段式兼容语法；该版也支持空格分隔，未给 release/variant 时默认 `trunk_staging`/`eng`。固定 Cuttlefish 产品表包含 `aosp_cf_x86_64_only_phone`，release map 将 `aosp_current` 别名映到 `cp2a`；这只能核对配置声明，单凭它判断不了本轮是否已经完成构建。实际 target 仍须匹配研究对象；AIDEGen 解析模块依赖，重新同步后需重跑，且可能覆盖已有 IDEA 配置，先保存本地改动。
+`lunch` 示例采用 product、release config、build variant 三段式兼容语法；该版也支持空格分隔，未给 release/variant 时默认 `trunk_staging`/`eng`。固定 Cuttlefish 产品表包含 `aosp_cf_x86_64_only_phone`，release map 将 `aosp_current` 别名映到 `cp2a`。这些声明只能用来核对配置，构建是否成功要看构建结果。实际 target 仍须匹配研究对象。AIDEGen 会解析模块依赖，`repo sync` 后需要重跑。重新生成同一个 IDEA 工程会覆盖旧工程文件，先保存本地改动。
 
 ### C/C++：AIDEGen 或 Soong compdb
 
@@ -615,7 +662,7 @@ AOSP 工作区由多个 Git 项目组成，所以运行 `git log` 前，我们�
 
 ### `git log`、`-S` 与 `-G`
 
-下面的命令分别查看文件历史、追踪某个字符串数量发生变化的提交，以及寻找 diff 中匹配正则的提交：
+下面的命令分别查看文件历史、追踪某个字符串出现次数发生变化的提交，以及寻找增删行匹配正则的提交：
 
 ```bash
 git -C frameworks/base log --follow -p -- \
@@ -628,7 +675,7 @@ git -C frameworks/native log -G'SFTRACE_(NAME|CALL)' -p -- \
   services/surfaceflinger
 ```
 
-`-S` 适合回答“哪个提交改变了这个字符串的出现次数”；`-G` 适合回答“哪个 diff 行匹配这个模式”。`--follow` 只跟一个文件的重命名历史，复杂拆分或跨项目迁移还要人工查相关提交。
+`-S` 看字符串在文件中的出现次数有没有变化，`-G` 看补丁的新增行或删除行能否匹配正则。比如同一个文件里删掉一行埋点，又在别处加回原样的一行，出现次数不变，`-S` 会漏掉它，`-G` 仍能匹配增删行。`--follow` 只跟一个文件的重命名历史，遇到分支合并、复杂拆分或跨项目迁移还要人工查相关提交。
 
 ### `git blame` 只显示最近一次逐行修改
 
@@ -639,7 +686,7 @@ git -C frameworks/base blame -L 1074,1212 \
   core/java/android/view/Choreographer.java
 ```
 
-输出首列给出 commit SHA；复制 SHA，再用 `git show --format=fuller` 查看提交。`blame` 显示的是最近一次逐行修改，未必出自最初设计者之手：格式化、移动代码或重构都会覆盖逐行归属，所以要配合 `git log -S`、`git log -G`、父提交和关联 bug 一起读。
+`blame` 默认在首列显示缩写的提交 ID。开头的 `^` 标记历史边界，复制时只取后面的十六进制部分。在源码根目录，把这个 ID 接在 `git -C frameworks/base show --format=fuller` 后面就能查看提交。`blame` 给出最近一次逐行修改，未必出自最初设计者之手。格式化、移动代码或重构都可能改变逐行归属，还要配合 `git log -S`、`git log -G`、父提交和关联 bug 一起读。
 
 ### 从 Change-Id 进入 Gerrit
 
@@ -668,7 +715,7 @@ AOSP 提交消息通常包含 `Change-Id: I...`，它是一次 Gerrit 评审在�
 
 ### 把 `main` 当作设备版本
 
-主干名和移动的最新发布分支，都对不上设备实际的 revision。当前官方 FAQ 已将 `aosp-main` 标为只读，并引导开发使用 `android-latest-release` 对应的 manifest 分支；这类移动别名仍随上游更新，本篇研究固定在 tag/commit 上。文章引用保留精确源码坐标，设备判断另核对 fingerprint、模块版本与厂商信息。
+单凭分支名无法确认设备实际使用的 revision。官方 FAQ 已将 `aosp-main` 标为只读。开发和提交改动时，Repo 用户选 `android-latest-release`，直接用 Git 的用户则看这份 manifest 的默认 revision 指向哪个分支。这个指向会更新，所以复核本文的例子仍要固定 tag 或 commit，判断设备行为还要对照 fingerprint、模块版本与厂商信息。
 
 ### 把搜索命中当作已执行的代码
 
@@ -720,3 +767,8 @@ SurfaceFlinger、WindowManager、ART 和模块划分都会变化。旧资料提�
 - [Android 17 Composer AIDL 的 TV 逐层 present fence 例外](https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/graphics/composer/aidl/android/hardware/graphics/composer3/PresentFence.aidl#31)
 - [Android 17 `envsetup.sh`](https://android.googlesource.com/platform/build/+/refs/tags/android-17.0.0_r1/envsetup.sh)
 - [Android 17 Soong 编译数据库说明](https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/docs/compdb.md)
+- [Perfetto 数据源](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/data_source_config.proto#182)、[ftrace 配置](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/ftrace/ftrace_config.proto#23)、[类别与内核事件的映射](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/traced/probes/ftrace/predefined_tracepoints.cc#398)与[堆分配采样条件](https://perfetto.dev/docs/data-sources/native-heap-profiler)
+- [Binder 同步与异步事务](https://source.android.com/docs/core/architecture/ipc/binder-threading)与 [AIDL 各后端的服务端实现](https://source.android.com/docs/core/architecture/aidl/aidl-backends)
+- Soong 的 [C/C++ 头文件库](https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/cc/library_headers.go#49)与 [Rust 绑定生成](https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/bindgen.go#365)
+- Repo 的 [tag 抓取逻辑](https://gerrit.googlesource.com/git-repo/+/16f1a021f00cb62b8cc8b46e60b4a62060a37dac/project.py#4122)与 [manifest 导出逻辑](https://gerrit.googlesource.com/git-repo/+/16f1a021f00cb62b8cc8b46e60b4a62060a37dac/manifest_xml.py#729)
+- Git 官方手册：[describe](https://git-scm.com/docs/git-describe)、[rev-parse](https://git-scm.com/docs/git-rev-parse)、[log](https://git-scm.com/docs/git-log)、[blame](https://git-scm.com/docs/git-blame)
