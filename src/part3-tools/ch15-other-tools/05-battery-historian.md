@@ -2,12 +2,12 @@
 title: Battery Historian 与功耗分析工具
 chapter: '15.5'
 section: '15.5'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 5.0 (API 21) – Android 17 (API 37)
 last_verified: '2026-12-13'
-last_source_verified_at: '2026-12-13'
+last_source_verified_at: '2026-12-29'
 last_idle_audit_at: '2026-12-13T22:41:00+08:00'
-last_body_apply_at: '2026-12-17T13:18:46+08:00'
+last_body_apply_at: '2026-12-29T17:22:21+08:00'
 last_verified_against: AOSP android-17.0.0_r1 PowerMonitorReadings.java / PowerStatsService.java / IntervalRandomNoiseGenerator.java / BatteryUsageStatsQuery.java / android_power_config.proto / power_rails.sql; AndroidX Metric.kt d153d87ed76372ece0c99dac837ff07ab845d495; Android Developers power documentation
 confidence: medium
 sources:
@@ -65,7 +65,7 @@ Battery Historian 仍能读取 bugreport（`adb bugreport` 打包的系统诊断
 | 平台按 UID、组件和进程状态归因 | `BatteryUsageStats`、statsd、bugreport | BatteryStats 与功耗模型的归因结果 | 未实现硬件计量时的绝对精度 |
 | 整机供电端的高精度功耗 | 外部电源分析仪 | 测量边界处的电压、电流和能量 | 没有额外业务标记时的线程归因 |
 
-所以一份有用的报告要先写明自己依据的是哪类数据。例如，“WLAN rail 在 20 秒窗口增加 4.2 J”是硬件计量结论，“目标 UID 被 BatteryStats 归因 0.3 mAh”则是平台归因结论。两者的原始单位不同，能量分摊遵循的规则也不同。
+写报告时，先说清楚读数从哪儿来。测试窗口内 WLAN rail 的能量增加了多少焦耳，看的是硬件计量；BatteryStats 把多少 mAh 归给了目标 UID，看的是平台归因。两者的单位和分摊规则都不同。
 
 
 ## Battery Historian 还适合做什么
@@ -329,7 +329,12 @@ class PowerBenchmark {
 }
 ```
 
-上例各类别使用 `PowerCategoryDisplayLevel.TOTAL`，请求 category（CPU、Display、Network 等大类）的汇总。需要各 component（具体计量组件）时应选 `BREAKDOWN`。Power/Energy 结果还会提供 total、unselected 和 uncategorized 等汇总，具体输出取决于配置和设备数据：unselected 是设备支持但未被选中的类别，uncategorized 是没能映射到已知类别的读数。
+<!-- material_id:14-帧指标实现 -->
+上例只选了 CPU、Display 和 Network。为什么同一次测量里，`energyTotalUws` 可能比这三项加起来还大？按 AndroidX `d153d87e` 的实现，`PowerCategoryDisplayLevel.TOTAL` 只汇总一个类别下的组件，换成 `BREAKDOWN` 就能逐个看组件。`energyTotalUws` 汇总的是这次查询返回的所有类别，已经包含了未选类别的合计 `energyUnselectedUws`。[来源: AndroidX `Metric.kt` 第 1006–1054 行](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt#1006)
+
+上例没选 `PowerCategory.UNCATEGORIZED`，所以没能归类的读数也算进了 `Unselected`。想单看这部分的合计，可以在 `mapOf` 里加上 `PowerCategory.UNCATEGORIZED to PowerCategoryDisplayLevel.TOTAL`。读结果时还要留意，Power 和 Energy 模式都会省略值为零的 `Total` 或 `Unselected` 汇总项。[来源: `getTotalAndUnselectedMetrics()` 与 `getSpecifiedMetrics()`](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt#1014)
+
+如果一项功耗指标都没拿到，先用 Perfetto 打开这次迭代的 trace，搜 `measureBlock`。`PowerMetric` 用查询返回的第一个同名时间片划定测量窗口，找不到就返回空列表。测 Power 或 Energy 时，再看窗口内的 rail 数据能否匹配所选类别。如果选中的类别都没生成指标，`PowerMetric` 也会直接返回空列表，连汇总都不算。做回归比较时，把这种情况记为缺测，别填零。[来源: `Metric.kt` 第 858、967–1003 行](https://android.googlesource.com/platform/frameworks/support/+/d153d87ed76372ece0c99dac837ff07ab845d495/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt#967)
 
 `Type.Battery` 可作为没有高精度 rail 时的较粗替代，并可用 `deviceBatteryHasMinimumCharge()` 预检电量。该模式启动时会尝试通过 `power.battery_input.suspended` 暂停充电，结束时重新允许充电。电量预检覆盖不到这项控制，测试时我们还要核对设备的充电状态。它与 Power/Energy 的统计口径不同，回归序列要分开建。
 
