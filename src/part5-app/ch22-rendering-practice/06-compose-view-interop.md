@@ -1,7 +1,7 @@
 ---
 title: Compose First 与 View/Compose 互操作性能实战
 chapter: '22.6'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
 - compose
@@ -14,9 +14,9 @@ related_chapters:
 - '22.3'
 - '22.2'
 last_draft_polish_at: '2026-08-15T01:15:55+08:00'
-last_body_apply_at: '2026-12-10T07:18:14+08:00'
-last_source_verified_at: '2026-12-10'
-verification_scope_note: 源码与官方文档核验覆盖 android-17.0.0_r1、Compose 1.12.0 的互操作、宿主上下文、复用、池化、Fragment 引用清理与显示路径，Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界，Web 1.0.0-alpha01 的运行时特性检查、状态保留、Activity Context、单 View 挂载、内容身份切换和释放契约，以及 UI Test 1.12.0 的测试时钟、同步测量布局、绘制等待和 autoAdvance。WebSurface 可用性以 2026 年 11 月发布说明为界。未执行示例编译、目标应用仪器化或性能测试。
+last_body_apply_at: '2026-12-29T13:17:52+08:00'
+last_source_verified_at: '2026-12-29'
+verification_scope_note: 2026-12-29 仅对照 2026-12-28 的 Android Developers《系统追踪》核对组合与重组跟踪的版本要求、采集方式、打包警告和计时条件。2026-12-10 的源码与官方文档核验覆盖 android-17.0.0_r1、Compose 1.12.0 的互操作、宿主上下文、复用、池化、Fragment 引用清理与显示路径，Compose 1.13.0 的构建、重组跟踪、焦点与嵌套滚动速度边界，Web 1.0.0-alpha01 的运行时特性检查、状态保留、Activity Context、单 View 挂载、内容身份切换和释放契约，以及 UI Test 1.12.0 的测试时钟、同步测量布局、绘制等待和 autoAdvance。WebSurface 可用性以 2026 年 11 月发布说明为界。未执行示例编译、目标应用仪器化或性能测试。
 last_verified: '2026-12-10'
 last_verified_against: Android android-17.0.0_r1; AndroidX Compose BOM 2026.08.00 / UI Runtime Foundation and UI Test 1.12.0; Kotlin/Compose compiler plugin 2.4.10; Compose BOM 2026.11.01 / UI and Foundation 1.13.0 for build metadata and focused-bounds behavior; UI Android 1.12.0/1.13.0 fling bridge source comparison and November 2026 official velocity-fix documentation; runtime-tracing 1.13.0 official documentation; Compose phases and Compose in Views lifecycle guidance; Compose 1.11.4 links retained for comparison; android17-6.18 kernel reference only; androidx.web web 1.0.0-alpha01 POM and sources WebContent.kt WebContentView.kt WebFeature.kt, with November 2026 official WebContent/WebSurface release snapshot checked on 2026-12-10; UI Test Android 1.12.0 MainTestClock.kt and ComposeUiTest.android.kt for synchronous measurement/layout, Choreographer draw waiting and autoAdvance behavior
 confidence: high
@@ -40,6 +40,8 @@ sources:
   path: https://dl.google.com/dl/android/maven2/androidx/web/web/1.0.0-alpha01/web-1.0.0-alpha01-sources.jar
 - type: official
   path: https://developer.android.com/blog/posts/jetpack-compose-november-2026-release
+- type: official
+  path: https://developer.android.com/develop/ui/compose/tooling/tracing
 - type: official
   path: https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing
 - type: official
@@ -120,7 +122,7 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 
 | 常见说法 | Compose UI 1.12.0 中的边界 |
 | --- | --- |
-| `ViewTreeHostingRegistry` 优化 | 公开 API 名为 `ComposeViewContext`，1.12.0 已去掉实验注解；当前源码没有名为 `ViewTreeHostingRegistry` 的通用公开 API |
+| 多个 `ComposeView` 共享宿主对象 | `ComposeViewContext` 在 1.12.0 已去掉实验注解。它能共享部分宿主对象，各个根仍有自己的 Composition 和布局树。[来源: 本文第四节与 [`ComposeViewContext` API](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/ComposeViewContext)] |
 | `PausableComposition` 让 `AndroidView` 区域变快 | 可暂停的预组合能让 Lazy 布局和 `SubcomposeLayout` 的预取分批执行 Composition；View 的 `factory` 一旦调用，创建、测量和绘制仍由 View 自己完成 |
 | `Modifier.Node` 优化 View 事件链 | 基于节点的修饰符实现能减少 Compose 一侧的对象分配与更新成本；`MotionEvent` 仍要经过 `pointerInteropFilter`，再进入 View 的事件分发链 |
 
@@ -160,7 +162,7 @@ Compose Multiplatform 属于另一项跨平台决策，Android 页面迁移成�
 3. 仍然有效的缓存 `CompositionContext`；
 4. 当前窗口的 `Recomposer`。`Recomposer` 负责接收状态变化并安排重组。
 
-同一窗口中的多个 `ComposeView` 通常会找到相同的窗口 `Recomposer`，但共享的只有 `Recomposer`；每个实例仍是独立的 Compose 根，有自己的 Composition、`AndroidComposeView`、`LayoutNode` 树、语义管理对象、状态注册和各自的 View 测量范围。
+同一窗口中的多个 `ComposeView` 通常会找到相同的窗口 `Recomposer`。每个实例仍是独立的 Compose 根，有自己的 Composition、`AndroidComposeView`、`LayoutNode` 树、语义管理对象、状态注册和 View 测量范围。
 
 <!-- gracker-diagram: a237-05-parent-context -->
 ![ComposeView 解析父级 CompositionContext](../../assets/diagrams/ch22/a237-05-parent-context.png)
@@ -293,7 +295,7 @@ Compose UI 1.12.0 还处理了绘制期间发生的 View 失效请求。`Android
 3. 监听器又写入 Compose 状态；
 4. 新状态促使 `update` 再写 View。
 
-处理方式是确定一个状态所有者，并在两边都做等值保护。我们以传统滑块为例。
+要打断这个循环，先确定由谁持有状态。下面以传统滑块为例。
 
 ```kotlin
 @Composable
@@ -665,15 +667,26 @@ AndroidView(
 )
 ```
 
-这些时间区段会出现在系统跟踪中，便于和 `Choreographer#doFrame`、View 树遍历、RenderThread 及 FrameTimeline 对齐。命名上保持稳定、避开用户数据；高频、低成本的属性设置就直接跳过，免得测量开销干扰样本。
+这些时间区段会出现在系统跟踪中，便于和 `Choreographer#doFrame`、View 树遍历、RenderThread 及 FrameTimeline 对齐。区段名称要稳定，避开用户数据。对于调用频繁、开销又小的属性设置，就不必逐次打点了，免得测量开销干扰样本。
 
-Compose 运行时跟踪能提供可组合函数级跟踪信息，但某个 `AndroidView` 中的全部 View 方法要我们自己补齐：工厂创建、数据绑定、异步结果处理和资源释放，都应加上自定义时间区段。
+### 系统跟踪里为什么看不到宿主可组合函数？
+
+时间轴上有 `LegacyMap.update`，却找不到宿主可组合函数，先别急着判断宿主跳过了重组。系统跟踪默认只记录带跟踪标记的区段，不会逐个列出可组合函数。要把两边的工作放在一起看，可以开启组合跟踪（composition tracing），保留前面标出的 View 创建、更新和释放区段。异步结果处理如果也很耗时，再单独标出来。[来源: 20-系统追踪.md] [已验证: [Android Developers《系统追踪》](https://developer.android.com/develop/ui/compose/tooling/tracing)；View 侧区段见上例]
+
+用 Android Studio 录制组合跟踪，最低要求是 Android Studio Flamingo、Compose UI 1.3.0、Compose Compiler 1.3.0，设备或模拟器需 API 30 及以上。在应用模块添加 `androidx.compose.runtime:runtime-tracing`，使用 Compose BOM 时可省略版本号。进入目标页面，在 Profiler 的 CPU 时间轴选择 `System Trace`，开始录制后触发一次重组。停止录制后，在火焰图里查找宿主函数和对应的源码行，再对照 `LegacyMap.update` 的起止时间。[来源: 20-系统追踪.md，Composition tracing setup、Take a system trace；`LegacyMap.update` 见上例]
+
+换用 Macrobenchmark 或终端录制组合跟踪时，官方示例还用到 `androidx.tracing:tracing-perfetto:1.0.0` 和 `androidx.tracing:tracing-perfetto-binary:1.0.0`。两种录制方式要把依赖加到不同的模块。[来源: 20-系统追踪.md，终端与 Macrobenchmark 采集示例]
+
+- **Macrobenchmark**：把这两个依赖加到基准测试模块，运行前设置仪器化参数 `androidx.benchmark.fullTracing.enable=true`。[来源: 20-系统追踪.md，Capture a trace with Jetpack Macrobenchmark]
+- **终端手动录制**：把这两个依赖加到用于采集的应用构建里，在 Perfetto 配置中加入 `track_event` 数据源。打开目标页面，向应用的 `androidx.tracing.perfetto.TracingReceiver` 发送 `androidx.tracing.perfetto.action.ENABLE_TRACING` 广播，再开始录制。`tracing-perfetto-binary` 会明显增大包体，不要把它打进生产 APK。[来源: 20-系统追踪.md，Capture a trace from terminal 与打包警告]
 
 ### Compose 1.13：从 State 写入追到重组
 
-采用 Compose 1.13 的构建可以引入 `androidx.compose.runtime:runtime-tracing:1.13.0`，用重组跟踪补充导致重组的 State 读写信息。设备或模拟器需 API 29 及以上；按官方示例使用 `record_recomposition_trace.py` 采集后，在 Perfetto 中选中一次 State 写入，就能查看写入调用栈，并沿关联箭头找到它触发的重组。[已验证: [Compose performance tracing — Recomposition tracing](https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing)]
+要查哪次写入触发了重组，可以用重组跟踪（recomposition tracing）。它还会记录与重组有关的 State 读写。应用模块需要 `runtime-tracing` 1.13.0 或更高版本（Compose BOM 2026.11.00 起）。官方文档对重组跟踪脚本列出的设备或模拟器下限是 API 29，前面用 Android Studio 录制组合跟踪的下限则是 API 30。[来源: 20-系统追踪.md，Composition tracing setup、Recomposition tracing setup]
 
-排查混合页面时，可以先复现滚动或旧 View 的监听器回调，再沿“状态写入 → 重组”检查读取位置，并与 `LegacyMap.update` 等自定义区段对齐。重组跟踪会额外记录状态的字符串表示与调用栈，开销高于普通组合跟踪，适合查触发关系；比较帧耗时时应关闭它，按同一操作脚本重新采样。View 创建、测量、布局和绘制的耗时仍需由前述计数器与自定义区段补齐。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md] [已验证: [重组跟踪文档的开销说明](https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing)；View 侧观察方法见本节前文]
+以前面的滑块为例，假设 `onValueChange` 会写入 Compose 状态。打开页面，运行官方脚本 `record_recomposition_trace.py`，用 `-p` 指定应用包名。开始录制后拖动滑块，按 `Ctrl+C` 停止。在 Perfetto 中打开脚本生成的 ZIP 文件，选中一次 State 写入，先看调用栈里有没有滑块的回调，再沿箭头查看它触发的重组，核对宿主在哪里读取了这个状态。仅凭回调和重组在时间上挨得近，判断不了谁触发了重组。[来源: 本文 `LegacySliderHost` 示例；20-系统追踪.md，[Capture a recomposition trace](https://developer.android.com/develop/ui/compose/tooling/tracing#recomposition-tracing)]
+
+重组跟踪会额外记录状态的字符串表示与调用栈，开销高于普通组合跟踪。查清触发关系后，关掉重组跟踪，再用同一套操作脚本比较帧耗时。计时用的应用构建要允许性能分析（`profileable`）且不可调试（`non-debuggable`）。View 创建、测量、布局和绘制各花了多久，仍要看前面的计数和自定义区段。[来源: 2026-11-24-77097780-Jetpack Compose 1.13.md；20-系统追踪.md，Accurate timing、Recomposition tracing；View 侧观察方法见本节前文]
 
 ### Perfetto 的阅读顺序
 
@@ -917,7 +930,7 @@ fun legacyButtonUpdatesComposeState() {
 - [ ] 编译器指标不代替 View 内部计时；
 - [ ] `factory`、数据绑定、`update`、`onReset`、`onRelease` 有低开销计数；
 - [ ] 自定义跟踪区段与 FrameTimeline 对齐；
-- [ ] 在发布构建、启用 R8、未连接 Layout Inspector 的环境采样；
+- [ ] 比较帧耗时时，使用启用 R8、允许性能分析且不可调试的发布构建，断开 Layout Inspector，关闭重组跟踪；[来源: 本文第六节；20-系统追踪.md，Accurate timing、Recomposition tracing]
 - [ ] 每条独立 Surface 都有对应的帧生产者、`BufferQueue` 和同步栅栏记录；
 - [ ] Android 17 平台与 Compose 1.12.0 版本线分开记录；
 - [ ] 内核标签只用于解释对应设备的内核机制。
