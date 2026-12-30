@@ -121,7 +121,7 @@ APM（Application Performance Monitoring，应用性能监控）做的是持续�
 
 BlockCanary 和 ArgusAPM 也放在本节一起讨论：两者分别完整保留了早期 Looper 长消息采样和一体化客户端 APM 的实现，发布物都停在现代 Android 之前，我们按历史样本来读它们，接入内容合并进各节的迁移讨论。
 
-读这些基线时，先要核对版本号与源码是否对应。AndroidGodEye 的 `3.4.3` tag 指向表中的固定 commit，CI（Continuous Integration，持续集成）发布时会用 `TRAVIS_TAG` 覆盖版本；同一 commit 的根 `gradle.properties` 仍写着 `VERSION_NAME=3.1.11`。3.4.3 Release 本身仍然成立，但复现旧项目构建时，我们要同时记录 tag、CI 环境和源码默认属性，只抄一个版本号是不够的。
+读这些基线时，先要核对版本号与源码是否对应。AndroidGodEye 的 `3.4.3` tag 指向表中的固定 commit，CI（Continuous Integration，持续集成）发布时会用 `TRAVIS_TAG` 覆盖版本；同一 commit 的根 `gradle.properties` 仍写着 `VERSION_NAME=3.1.11`。3.4.3 Release 本身仍然成立，但复现旧项目构建时，我们要同时记录 tag、CI 环境和源码默认属性，版本号只是其中一项。
 
 Collie 的 1.1.8 tag 指向 `a079c99d`，与本文分析的 master `bfdc6782` 不同；后文的结论都固定在 master 源码上，同版 AAR 是另一个验证对象。Rabbit 也要区分 README 的 1.0.3、根工程 AGP 3.5.3，以及插件编译依赖中的 AGP 3.5.0。
 
@@ -132,11 +132,11 @@ Collie 的 1.1.8 tag 指向 `a079c99d`，与本文分析的 master `bfdc6782` �
 
 它测到的是一次 dispatch（消息开始执行到执行结束） 的 wall time（实际经过时间）；delivery delay（消息入队后未执行的等待）和从输入处理、RenderThread、GPU 执行到画面 present（提交显示）的完整帧流水线，都在这个测量窗口之外。
 
-固定源码的 Android 版本属性仍为 1.5.0，使用 AGP 2.2.2、`compileSdk 23` 和 `targetSdk 22`。analyzer manifest 声明旧存储与电话权限，Android UI 模块的 Activity 带 intent-filter 却没有显式 `exported`；通知代码未建 channel，`PendingIntent` 只有 `FLAG_UPDATE_CURRENT`，`BlockInfo` 还尝试读取设备 ID。现代宿主要分别处理清单合并、通知、mutability、存储和标识权限；无论借用原理还是维护迁移分支，都要按 Android 17 重新验收，旧版默认路径本身给不了兼容方案。
+固定源码的 Android 版本属性仍为 1.5.0，使用 AGP 2.2.2、`compileSdk 23` 和 `targetSdk 22`。analyzer manifest 声明旧存储与电话权限，Android UI 模块的 Activity 带 intent-filter 却没有显式 `exported`；通知代码未建 channel，`PendingIntent` 只有 `FLAG_UPDATE_CURRENT`，`BlockInfo` 还尝试读取设备 ID。现代宿主要分别处理清单合并、通知、mutability、存储和标识权限；无论借用原理还是维护迁移分支，都要按 Android 17 重新验收，兼容方案要宿主自己来出。
 
 ### 真实采样窗口与盲区
 
-采样并不是从 dispatch 开始就固定每 300 ms 抓栈，节奏由两个参数决定：`threshold` 是判定长消息的耗时阈值，`dump interval` 是相邻两次栈采样的间隔：
+采样节奏由两个参数决定，而不是从 dispatch 开始就固定每 300 ms 抓栈：`threshold` 是判定长消息的耗时阈值，`dump interval` 是相邻两次栈采样的间隔：
 
 1. 原 Printer 不解析日志前缀，只在“开始/结束”布尔值之间交替；首次回调记录 `System.currentTimeMillis()` 和线程 CPU time，并启动 sampler。
 2. 首次任务按 `threshold × 0.8` 延迟入队；默认 dump interval 等于 block threshold。后续在每次抓栈完成后再延迟 interval，调度和抓栈开销会继续推迟采样。
@@ -153,7 +153,7 @@ Collie 的 1.1.8 tag 指向 `a079c99d`，与本文分析的 master `bfdc6782` �
 采样栈只说明取样瞬间主线程停在什么位置。wall time 很长、thread CPU time（该线程占用 CPU 的时间）却很短时，我们要再借 Perfetto（Android 系统 trace 分析工具） 区分 Runnable 饥饿（可运行却长期抢不到 CPU）、Binder 跨进程调用、锁等待或 I/O；两者都长，才更接近持续占用 CPU。
 
 
-还有一个问题要提前想清楚：`Looper` 只有一个 message logger 槽位，后安装的 SDK 会覆盖先安装者，BlockCanary 停止时还会把它设为 `null`。自研方案若由应用控制所有观察者，可以装一个统一分发器（hub）转发回调；另一个 SDK 之后再来覆盖，这条路也拦不住。Android 17 里还有隐藏的 `Looper.Observer` 和 slow-log 阈值，但隐藏 API 不在普通应用的稳定契约之内，反射方案当不了长期替代。
+还有一个问题要提前想清楚：`Looper` 只有一个 message logger 槽位，后安装的 SDK 会覆盖先安装者，BlockCanary 停止时还会把它设为 `null`。自研方案若由应用控制所有观察者，可以装一个统一分发器（hub）转发回调；另一个 SDK 之后再来覆盖，回调就会绕开这个分发器。系统里还有隐藏的 `Looper.Observer` 和 slow-log 阈值，但隐藏 API 不在普通应用的稳定契约之内，反射方案只适合当临时过渡。
 
 
 要写一个现代的最小实现，我们至少要满足：
@@ -166,7 +166,7 @@ Collie 的 1.1.8 tag 指向 `a079c99d`，与本文分析的 master `bfdc6782` �
 
 ## ArgusAPM：完整架构样本与迁移对象
 
-ArgusAPM 是 360 在 2018 年开源的客户端 APM。它把编译期织入、运行时 task（采集任务）、负责多进程汇总的 `ContentProvider`（可在应用启动早期创建、也能承接多进程访问的 Android 组件）、SQLite 批量缓存、云控接口（服务端远程下发采集规则）和上传接口放进一个仓库，模块划分得清楚，适合我们拿来看架构取舍。
+ArgusAPM 是 360 在 2018 年开源的客户端 APM。它把编译期织入、运行时 task（采集任务）、负责多进程汇总的 `ContentProvider`（可在应用启动早期创建、也能承接多进程访问的 Android 组件）、SQLite 批量缓存、云控接口（服务端远程下发采集规则）和上传接口放进一个仓库。模块划分得清楚，适合我们拿来看架构取舍。
 
 公开代码末次提交停在 2019 年，旧发布链使用 Bintray；README 公告明确停止新增免费服务端接入，并称已接入产品可以继续使用。这份公告反映的只是当年的服务状态，旧服务今天是否仍在线、新项目能否拿它当生产依赖，都要另行验证。
 
@@ -191,7 +191,7 @@ ArgusAPM 是 360 在 2018 年开源的客户端 APM。它把编译期织入、�
 
 运行时要移除的东西也不少：`ActivityThread.mInstrumentation` 反射、`/data/anr`、旧动态广播、`NetworkInfo`、不可重置设备标识、外部存储根目录和全局 WebView JS bridge（JavaScript 与 Java 的双向调用入口）。本轮所读核心 Java 源码没有给出 native 采集实现；即使所用核心 AAR 不带 native `.so`（原生共享库），宿主 uploader 或其他组合 SDK 仍要自己满足 16 KB page size（原生库装载对齐）要求。
 
-存储层最容易读错的是 `DbCache` 的写库节奏，它给的不是“严格每 15 秒或最多 100 条”的持久化保证：每次收数据都重置延时；距上次写库达到 15 秒或列表达到 100 条时投递写库消息，否则从最近一次收数再等 15 秒。100 只是触发阈值，Handler 队列和列表没有硬容量上限。Provider 返回成功只表示消息已入队；进程在事务提交前退出仍会丢数据，事务回滚前已从列表移除的项也缺少恢复路径。
+存储层最容易读错的是 `DbCache` 的写库节奏：15 秒和 100 条是写库的触发条件，离“严格每 15 秒或最多 100 条”的持久化保证还有距离。每次收数据都重置延时；距上次写库达到 15 秒或列表达到 100 条时投递写库消息，否则从最近一次收数再等 15 秒。100 只是触发阈值，Handler 队列和列表没有硬容量上限。Provider 返回成功只表示消息已入队；进程在事务提交前退出仍会丢数据，事务回滚前已从列表移除的项也缺少恢复路径。
 
 
 多进程写入可以借鉴 Provider 汇总，但模块表、规则、清理和上传要写明由哪个进程管理。上传侧还有一个不对称：`DataHelper.readAll()` 对满 1000 条的批次检查 `onRead()` 返回值；不足 1000 条的末批则先计入删除游标，最终忽略回调结果并清理，失败时可能丢数据。迁移后应先持久化，以明确 ACK 推进删除游标，按 `event_id` 去重，并接受未确认成功时的有界重试；这才有条件实现 at-least-once delivery。
@@ -212,7 +212,7 @@ ArgusAPM 是 360 在 2018 年开源的客户端 APM。它把编译期织入、�
 4. 按模块做旧、新 collector 对照；同一 Looper 的 Printer 等独占入口先统一分发，或按设备/时段互斥比较，避免两个 SDK 同时抢槽位。
 5. 连续两个发布周期稳定后再删除旧 AAR、Provider、权限、数据库和服务端 schema。
 
-这里的兼容性判断说的并不是“所有运行时模块在 Android 17 都会崩溃”。它只说明上游没有提供 `targetSdk 37`、API 37 与当前 AGP 的完整验证，旧版本 README 也就当不了生产准入报告。
+这里的兼容性判断说的是上游没有提供 `targetSdk 37`、API 37 与当前 AGP 的完整验证，旧版本 README 只能当参考，生产准入还要另做验证；它并没有断言“所有运行时模块在 Android 17 都会崩溃”。
 
 ## AndroidGodEye：浏览器看板式调试平台
 
@@ -226,7 +226,7 @@ AndroidGodEye 分成 Core、Debug Monitor 和 Toolbox 三层：Core 生成性能
 
 放到今天的新项目里，它就算不上能直接依赖的二进制基线了：固定版本仍使用 AGP 3.2.1，`compileSdk` 与 `targetSdk` 都是 29，发布脚本还保留着已停止更新、进入退役状态的 JCenter 仓库流程。接入这样的项目，我们要做构建迁移、依赖升级、manifest（组件与权限声明文件） 审核和模块级回归，远超改一个版本号的工作量。
 
-如果团队喜欢 AndroidGodEye 的浏览器看板，可以复用它的信息架构：保留“模块列表—实时曲线—单次事件详情”的交互，再用自己的事件协议和采集器供数，这样就不会把旧运行时依赖一起带进 Release 包。固定 `GodEyeMonitorServer` 用 HTTP 和 `/refresh` WebSocket 向浏览器发送数据；“在浏览器查看”只描述查看方式，本机限定与生产认证都要另行确认。复用 UI 时还要限制调试服务的开启范围、网络可达性与字段内容。
+如果团队喜欢 AndroidGodEye 的浏览器看板，我们可以复用它的信息架构：保留“模块列表—实时曲线—单次事件详情”的交互，再用自己的事件协议和采集器供数，这样就不会把旧运行时依赖一起带进 Release 包。固定 `GodEyeMonitorServer` 用 HTTP 和 `/refresh` WebSocket 向浏览器发送数据；“在浏览器查看”只描述查看方式，本机限定与生产认证都要另行确认。复用 UI 时还要限制调试服务的开启范围、网络可达性与字段内容。
 
 <!-- gracker-diagram: ch17-05-10-godeye-data-ui -->
 ![采集模块、观察者与浏览器看板](../../assets/diagrams/ch17/ch17-05-10-godeye-data-ui.png)
@@ -239,7 +239,7 @@ Collie 的代码量不大，很适合我们学习“一个轻量监控库如何�
 
 ### Looper 卡顿与 ANR 判定的来源
 
-“启发式”在这里的意思是：SDK 按自己的规则推断风险，这和 Android 系统对 ANR 的确认是两回事。`LooperMonitor` 调用 `Looper.setMessageLogging()` 安装 `Printer`，用 `>` / `<` 日志标记一次 message dispatch 的开始和结束；它还会反射 `Looper.mLogging` 保存原有 Printer，在队列进入 idle 时检查距上次检查是否已过 60 秒，满足才重装。检查节奏跟着队列走，独立于主线程忙闲的 60 秒定时巡检是不存在的；主线程一直忙时可能长期不检查。这里有两个工程约束：
+“启发式”在这里的意思是：SDK 按自己的规则推断风险，这和 Android 系统对 ANR 的确认是两回事。`LooperMonitor` 调用 `Looper.setMessageLogging()` 安装 `Printer`，用 `>` / `<` 日志标记一次 message dispatch 的开始和结束；它还会反射 `Looper.mLogging` 保存原有 Printer，在队列进入 idle 时检查距上次检查是否已过 60 秒，满足才重装。检查节奏只跟着队列走，60 秒只是距上次检查的间隔门槛；主线程一直忙时可能长期不检查。这里有两个工程约束：
 
 - 一个 Looper 只有一个 message logging Printer。多个监控 SDK 都想接管它时，安装顺序和恢复逻辑会影响数据，甚至导致某一方失去回调。
 - 一次主线程 message 很慢，只能解释一部分卡顿；一帧完整的 CPU/GPU 时长、系统对 ANR 的正式判定，都在这个信号之外。
@@ -255,9 +255,9 @@ Collie 在 dispatch 开始时先往 `FpsThread` 的无界队列放一个任务�
 
 ### FPS 计算的 60 Hz 假设
 
-`FpsTracker` 把 Looper dispatch 当作累计样本，并不是逐帧拿到系统完成时刻：`cost ≤16 ms` 时只累加计数与 `max(16,cost)`；较慢消息转交后台；Activity 有效且累计消息数超过 3 时才通知回调，掉帧估算为 `max(1, cost / 16 - 1)`，平均值按累计消息数和累计耗时换算并截到 60。这不是固定一秒窗口的真实 FPS，普通消息也会参与，17 ms 这样的消息就会被估成至少掉一帧。90/120 Hz 与动态刷新率还会进一步放大固定 16 ms 假设的误差。
+`FpsTracker` 把 Looper dispatch 当作累计样本，而不是逐帧拿到系统完成时刻：`cost ≤16 ms` 时只累加计数与 `max(16,cost)`；较慢消息转交后台。Activity 有效且累计消息数超过 3 时才通知回调，掉帧估算为 `max(1, cost / 16 - 1)`，平均值按累计消息数和累计耗时换算并截到 60。它给出的是按消息累计的估算值，和固定一秒窗口的真实 FPS 是两回事；普通消息也会参与，17 ms 这样的消息就会被估成至少掉一帧。90/120 Hz 与动态刷新率还会进一步放大固定 16 ms 假设的误差。
 
-源码还反射 `Choreographer.mLock`、`mCallbackQueues` 与 `addCallbackLocked()`，固定实现实际只往 input 队列加回调设置 `mInDoFrame`，并没有输出三个阶段各自耗时；代码在 `SDK_INT > P` 时直接跳过，P（API 28）仍会尝试反射；失败则标志可能一直为 false。就算只看 Android 8 到 Android 17 的覆盖范围，这些私有字段在不同系统版本上的含义也不一致。
+源码还反射 `Choreographer.mLock`、`mCallbackQueues` 与 `addCallbackLocked()`，固定实现实际只往 input 队列加回调设置 `mInDoFrame`，没有输出三个阶段各自耗时。代码在 `SDK_INT > P` 时直接跳过，P（API 28）仍会尝试反射；失败则标志可能一直为 false。就算只看 Android 8 到 Android 17 的覆盖范围，这些私有字段的含义也随系统版本变化。
 
 现代实现优先用 `JankStats`：API 24+ 时它以系统 `FrameMetrics` 帧时序为基础，低版本退回 `OnPreDrawListener`，业务侧补上页面和交互状态即可。如果我们必须自己接 `FrameMetrics`，要在回调内复制对象，并把后续聚合移到后台线程——系统会复用该对象，消费过慢还会丢报告。
 
@@ -275,7 +275,7 @@ Collie README（固定 commit） 把启动方式写成 `ContentProvider+onwindfo
 如果另一个 SDK 采用 `ContentProvider` 提前初始化，我们要记住 Provider 在 `Application.onCreate()` 之前创建。Jetpack App Startup 也通过 `InitializationProvider` 工作，让多个 initializer（初始化任务）共用一个 Provider，并显式声明依赖顺序；采集代码本身仍会计入冷启动成本。
 
 
-流量模块只读当前 UID 的 `TrafficStats.getUidRxBytes()`，没有 TX、URL 或网络阶段。它只在 Activity 创建时改全局基线，在每次 pause 时把“当前累计量减同一旧基线”加到该 Activity；resume 没有重置。反复 pause/resume 会重复累计，多个页面还会覆盖同一个基线，API 返回 `UNSUPPORTED=-1` 也没有校验。它不只是粗略页面归因，连增量算法本身都需要修复。
+流量模块只读当前 UID 的 `TrafficStats.getUidRxBytes()`，TX、URL 或网络阶段都在采集范围之外。它只在 Activity 创建时改全局基线，在每次 pause 时把“当前累计量减同一旧基线”加到该 Activity；resume 时基线保持原样。反复 pause/resume 会重复累计，多个页面还会覆盖同一个基线，API 返回 `UNSUPPORTED=-1` 的情况也没有校验。它不只是粗略页面归因，连增量算法本身都需要修复。
 
 <!-- gracker-diagram: ch17-05-14-collie-rx-counter -->
 ![共享基线与重复累计](../../assets/diagrams/ch17/ch17-05-14-collie-rx-counter.png)
@@ -286,10 +286,10 @@ Collie README（固定 commit） 把启动方式写成 `ContentProvider+onwindfo
 
 泄漏模块把已销毁 Activity 放入 `WeakHashMap`。退后台后分别安排约 1 秒和 10 秒的任务，每次分配并写触约 4 MiB 数组、请求 GC；第二次还等待 100 ms、调用 finalization，再统计仍能访问的弱键。第二次会复查后台状态，但第一任务不复查，排队也会改变实际时刻。
 
-弱键未被清除只是候选线索，既证明不了 GC 已完成，也给不出泄漏引用链；流量模块留下的强引用还会让候选持续存在。生产诊断应按环境选受控 heap dump 或 LeakCanary 的可达性分析，并把主动分配/GC 造成的扰动计入成本。
+弱键未被清除只是候选线索，既说明不了 GC 已完成，也给不出泄漏引用链；流量模块留下的强引用还会让候选持续存在。生产诊断应按环境选受控 heap dump 或 LeakCanary 的可达性分析，并把主动分配/GC 造成的扰动计入成本。
 
 
-最后看线程与停止逻辑。Collie 还用没有容量上限的 `LinkedBlockingQueue` 转交部分事件：消费速度跟不上生产速度时队列持续积压，流量高峰就这样被转成内存增长——backpressure（消费跟不上生产的背压）没有处理。这个实现适合拿来教学，原样复制到生产 SDK 就危险了。
+最后我们看线程与停止逻辑。Collie 还用没有容量上限的 `LinkedBlockingQueue` 转交部分事件：消费速度跟不上生产速度时队列持续积压，流量高峰就这样被转成内存增长——backpressure（消费跟不上生产的背压）没有处理。这个实现适合拿来教学，原样复制到生产 SDK 就危险了。
 
 `FpsThread` 是 `while(true)` 消费循环，捕获 `Exception` 后继续，连 interrupt 也不会让它退出；`FpsTracker.destroy()` 只释放 Looper 监听。`Collie.stop()` 则注销中心生命周期回调并退出共享 HandlerThread，没有逐个调用 tracker 的 destroy，也没有终止 FpsThread。关闭后的线程和直接注册的回调都需要额外验证与清理。
 
@@ -317,7 +317,7 @@ Rabbit 的 Gradle 插件直接调用 `registerTransform()`，还使用 `com.andr
 
 Rabbit 公共 README 对 Crash 的承诺是 Java 异常捕获。仓库里虽然出现了 native 和 JVMTI（Java Virtual Machine Tool Interface，虚拟机调试与分析接口）module，这离“已具备生产级 native crash 与线上 JVMTI 能力”还很远；每个 module 都要单独检查 ABI（Application Binary Interface，原生二进制接口）、API 下限、崩溃信号处理链、符号化（把崩溃地址还原为函数名）和 Android 17 行为。
 
-Java 路径本身也要先修：`RabbitExceptionMonitor` 安装全局 handler 后，处理时先 sleep 1 秒并同步保存，只在主线程异常时再 sleep 1.5 秒、调用原 handler；后台线程异常没有继续交还。`close()` 只把 `isOpen` 设为 false，没有恢复 handler，此后 handler 会提前 return。迁移时要把原有崩溃处理链完整交还，异常路径也用不着靠 Toast 等待。
+Java 路径本身也要先修：`RabbitExceptionMonitor` 安装全局 handler 后，处理时先 sleep 1 秒并同步保存，只在主线程异常时再 sleep 1.5 秒、调用原 handler；后台线程异常没有继续交还。`close()` 只把 `isOpen` 设为 false，没有恢复 handler，此后 handler 会提前 return。迁移时要把原有崩溃处理链完整交还，异常路径的 Toast 等待可以去掉。
 
 <!-- gracker-diagram: ch17-05-19-rabbit-crash-delegation -->
 ![异常捕获与默认处理链](../../assets/diagrams/ch17/ch17-05-19-rabbit-crash-delegation.png)
@@ -344,7 +344,7 @@ Matrix 上游 README 把自己描述为微信使用的 **plugin style、non-inva
 
 Matrix 的 Trace Gradle 插件在固定 commit 中仍由 `MatrixTraceInjection` 调用 `AppExtension.registerTransform()`，配套 transform 类还依赖 `com.android.build.api.transform.*`。README 声明的支持范围是 AGP 3.5.0、4.0.0 和 4.1.0；示例工程用 AGP 7.2.2，这只说明仓库示例停留在 Transform 尚未删除的年代，本轮也尚未成功运行过它。AGP 8.0 删除该 API 之后，插件就没有可调用的兼容入口了。
 
-不启用 Trace 插件时，Resource Canary、IO Canary 这些运行时模块可以分别评估；但“绕开 Gradle 插件”离“整个 Matrix 组合已兼容 Android 17”还差得远。正确的做法是按 artifact（可单独依赖或发布的构建制品）、初始化路径和设备组合出具测试结果。
+不启用 Trace 插件时，Resource Canary、IO Canary 这些运行时模块可以分别评估；但“绕开 Gradle 插件”离“整个 Matrix 组合已兼容 Android 17”还差得远。我们要按 artifact（可单独依赖或发布的构建制品）、初始化路径和设备组合出具测试结果。
 
 
 四类方案的分工如下：
@@ -360,7 +360,7 @@ Matrix 的 Trace Gradle 插件在固定 commit 中仍由 `MatrixTraceInjection` 
 
 ## Android 版本与 APM 能力演进
 
-平台实现固定到 AOSP（Android Open Source Project，Android 开源项目） `android-17.0.0_r1`，公开契约以官方 API 37 reference（官方 API 参考） 为准。版本表只记录与 APM 直接相关、能从公开 API 验证的变化。`ProcessLifecycleOwner`、`JankStats` 这些 Jetpack 库随依赖版本发布，我们把它们写成某个 Android 系统版本“新增”的平台 API 就错了。
+平台实现固定到 AOSP（Android Open Source Project，Android 开源项目） `android-17.0.0_r1`，公开契约以官方 API 37 reference（官方 API 参考） 为准。版本表只记录与 APM 直接相关、能从公开 API 验证的变化。`ProcessLifecycleOwner`、`JankStats` 这些 Jetpack 库随依赖版本发布，写成某个 Android 系统版本“新增”的平台 API 是一种误写，我们要把它们和平台 API 分开。
 
 | Android 版本 | API Level | 公开能力 | 使用边界 |
 |---|---:|---|---|
@@ -391,9 +391,9 @@ ANR 预警还有独立的关联路径：
 
 图：API37在接近超时前尽力预警，可用anrId与后续AnrInfo关联已有现场。 预警不保证执行，也不证明最终ANR或死亡；进程没有退出，就别期待对应的退出记录。
 
-Android 从 36.1 开始允许 minor SDK（次版本 SDK）增加 API。`Build.VERSION.SDK_INT` 只记录大版本；要区分 36 与 36.1，先守住 API 36 的大版本下限，再比较 `Build.VERSION.SDK_INT_FULL` 与 `Build.VERSION_CODES_FULL`。API 存在也只是入口可用，某台设备是否开启了所有 profiling 触发器还要单独确认；注册、限频与结果错误必须处理。
+Android 从 36.1 开始允许 minor SDK（次版本 SDK）增加 API。`Build.VERSION.SDK_INT` 只记录大版本；要区分 36 与 36.1，我们先守住 API 36 的大版本下限，再比较 `Build.VERSION.SDK_INT_FULL` 与 `Build.VERSION_CODES_FULL`。API 存在也只是入口可用，某台设备是否开启了所有 profiling 触发器还要单独确认；注册、限频与结果错误必须处理。
 
-这些新 API 给轻量 APM 增加了更可靠的系统信号，低版本方案依旧省不掉：`minSdk 26` 的应用仍要同时维护 API 26-29、30-34、35、36、36.1 和 37 的分层路径。
+这些新 API 给轻量 APM 增加了更可靠的系统信号，低版本方案仍然要留：`minSdk 26` 的应用仍要同时维护 API 26-29、30-34、35、36、36.1 和 37 的分层路径。
 
 
 ## 轻量方案和商业平台的切换点
@@ -406,12 +406,12 @@ Android 从 36.1 开始允许 minor SDK（次版本 SDK）增加 API。`Build.VE
 | 需要深挖内存、I/O 或启动 trace | 专项框架或按需 profiling | 重样本需要独立预算和分析工具 |
 | 私有化、删除请求和迁移成本是硬条件 | 先定义内部事件协议，再评估平台 | 数据所有权比客户端功能数量更重要 |
 
-我们先拆一个常见误区：DAU（Daily Active Users，日活跃用户数）和团队人数都不适合当唯一阈值——一天一万用户，如果每次会话产生数百个网络 span（有起止时间的请求记录），数据量可能高过百万 DAU 的低采样 Crash 系统。切换点要看事件率、retention（数据保留期）、查询延迟、告警责任和合规要求。 容量可以先按 `会话数 × 每会话事件数 × 保留比例 × 平均事件字节数` 估算，再另算附件、索引、副本和保留期；按 session 抽样与按 event 抽样的统计单位要分别记录。
+我们先拆一个常见误区：拿 DAU（Daily Active Users，日活跃用户数）和团队人数当唯一阈值——一天一万用户，如果每次会话产生数百个网络 span（有起止时间的请求记录），数据量可能高过百万 DAU 的低采样 Crash 系统。切换点要看事件率、retention（数据保留期）、查询延迟、告警责任和合规要求。 容量可以先按 `会话数 × 每会话事件数 × 保留比例 × 平均事件字节数` 估算，再另算附件、索引、副本和保留期；按 session 抽样与按 event 抽样的统计单位要分别记录。
 
 
 ## 使用建议
 
-存量项目接入旧库前，至少完成以下检查：
+存量项目接入旧库前，我们至少完成以下检查：
 
 - 在目标 AGP、Gradle、JDK、Kotlin、R8 与 configuration cache（复用 Gradle 配置阶段结果的缓存） 组合上构建。
 - 在 Android 8、11、15、16、17 以及主要厂商 ROM（厂商定制系统） 上运行核心用例。
@@ -448,7 +448,7 @@ Android 从 36.1 开始允许 minor SDK（次版本 SDK）增加 API。`Build.VE
 
 
 
-主线程路径只创建小对象并尝试写入有界队列；队列满了就按模块策略丢弃或聚合，保证业务线程不被阻塞。Crash 紧急路径别指望普通异步队列全部排空，直接写尺寸受控、可校验的最小记录。
+主线程路径我们只创建小对象并尝试写入有界队列；队列满了就按模块策略丢弃或聚合，保证业务线程不被阻塞。Crash 紧急路径别指望普通异步队列全部排空，直接写尺寸受控、可校验的最小记录。
 
 ### 统一事件协议
 
@@ -488,21 +488,21 @@ AndroidGodEye、Collie 和 Rabbit 都没有一套能直接用到现代平台的�
 }
 ```
 
-事件的时长用 monotonic clock 计算，跨设备检索靠 wall clock（可能被校时的墙上时钟）；两件事各归各的时钟。URL、用户输入、账号这些高风险字段要进通用 attributes（可扩展属性集合），必须先过字段级白名单。 `elapsed_realtime_ns` 只能在同一次启动的时钟域内比较；进程实例、设备与 boot 身份要一起保留，跨设备或重启后的数值要分开处理，直接相减没有意义。
+事件的时长用 monotonic clock 计算，跨设备检索靠 wall clock（可能被校时的墙上时钟）；两件事各归各的时钟。URL、用户输入、账号这些高风险字段，我们要放进通用 attributes（可扩展属性集合），必须先过字段级白名单。 `elapsed_realtime_ns` 只能在同一次启动的时钟域内比较；进程实例、设备与 boot 身份要一起保留，跨设备或重启后的数值要分开处理，直接相减没有意义。
 
 
 ## 轻量 APM 的线程模型
 
-轻量并不是只开一个后台线程就够了；线程模型要规定清楚生产速度、消费速度和进程退出时的行为：
+轻量方案同样需要一个线程模型：我们要把生产速度、消费速度和进程退出时的行为规定清楚，只开一个后台线程只能解决其中一部分：
 
 - 帧、Looper 和生命周期回调只写小型事件；回调里不做 JSON、压缩、DNS、文件写入或复杂栈处理。
 - 队列必须有上限，并为 Crash、ANR warning、普通性能样本设置不同优先级。
 - CPU 和内存采样使用固定节奏，但应用退到后台、进入省电状态或出现热限制时要降频。
 - 本地文件采用可恢复的分段或事务写入，单文件、总目录和保留时间都有上限。
 - 上传任务使用 exponential backoff（重试间隔指数拉长的退避）和 jitter（随机抖动），避免大量设备在配置更新后同时请求。
-- 多进程各自生成 `process_instance_id`，由服务端按 session 和时间关联；只认 PID（重启后可能复用的进程号）是不够的。
+- 多进程各自生成 `process_instance_id`，由服务端按 session 和时间关联；PID（重启后可能复用的进程号）本身只能作辅助。
 
-Collie 的无界队列提醒我们：把工作移出主线程只解决了调用延迟，没有解决背压。队列上限、丢弃计数和配置版本也要作为 SDK 自身健康指标上报。
+Collie 的无界队列提醒我们：把工作移出主线程只解决了调用延迟，背压要另外处理。队列上限、丢弃计数和配置版本也要作为 SDK 自身健康指标上报。
 
 
 ## 线上开关设计
@@ -526,11 +526,11 @@ Collie 的无界队列提醒我们：把工作移出主线程只解决了调用�
 - **Rabbit**：借研发工具统一入口，但把构建检查、Debug 诊断和 Release 采集拆成不同 artifact 与构建变体。
 - **Matrix**：借多个专项 Canary 的组织方式；对每个 module 单独做版本、开销与构建审计。
 
-大图、重复资源、APK 组成、SO 体积和敏感 API 扫描属于构建产物分析。把这些任务继续塞进运行时 SDK 会增加包体和维护成本，应放到 CI 或独立离线工具中。
+大图、重复资源、APK 组成、SO 体积和敏感 API 扫描属于构建产物分析。把这些任务继续塞进运行时 SDK 会增加包体和维护成本，我们把它们放到 CI 或独立离线工具中。
 
 ## 从旧开源工具迁移到官方 SDK / 平台的 checklist（检查清单）
 
-迁移应优先保持事件语义连续。只有彼此兼容的入口才在有限窗口内同时运行；独占入口用统一分发或互斥样本对照：
+迁移时我们优先保持事件语义连续。只有彼此兼容的入口才在有限窗口内同时运行；独占入口用统一分发或互斥样本对照：
 
 1. 导出现有事件、枚举、单位、采样规则与看板查询。
 2. 定义内部 schema，并记录每个旧字段的来源和误差。
@@ -555,7 +555,7 @@ Collie 的无界队列提醒我们：把工作移出主线程只解决了调用�
 
 `ProfilingManager` 从 API 35 才可用，触发器从 API 36 才可注册；36.1 能力要做完整 SDK 版本判断，Android 17 新触发类型还要守住 API 37 并处理不支持或注册失败。Android 14 及以下应继续使用可控的 Perfetto、profileable（允许系统分析工具读取性能数据的构建配置）或内部诊断流程。
 
-AndroidGodEye、Collie 和 Rabbit 的主要价值，是把早期移动端监控的工程取舍完整地留在源码里。到了 Android 17，系统已经提供更准确的帧、启动、退出、ANR 预警和 profiling 信号；旧项目中的模块化、限频和调试 UI 仍值得借鉴，依赖私有反射、固定帧率、主动 GC 和旧 Transform API 的实现则应替换。
+AndroidGodEye、Collie 和 Rabbit 的主要价值，是把早期移动端监控的工程取舍完整地留在源码里。到了 Android 17，系统已经提供更准确的帧、启动、退出、ANR 预警和 profiling 信号；对我们来说，旧项目中的模块化、限频和调试 UI 仍值得借鉴，依赖私有反射、固定帧率、主动 GC 和旧 Transform API 的实现则应替换。
 
 ## 参考资料
 
