@@ -99,10 +99,10 @@ last_consolidated_at: '2026-08-11'
 
 # GPU 与图形内存统计、归因与诊断
 
-图形内存有多少、是谁占的，我们手里没有单一的数字可以一次回答：`dumpsys meminfo` 按进程 PSS（按引用者比例分摊共享页）和 memtrack（厂商图形内存记账接口）分类，`dumpsys gpu --gpumem` 读取驱动上报的 GPU 地址空间总量，DMA-BUF 描述设备间共享的 buffer，Vulkan tracker 记录 API 级分配事件。这几个来源可能同时覆盖同一块资源，也可能各自漏掉一部分。
+图形内存有多少、是谁占的，我们要把几个来源放在一起才能回答：`dumpsys meminfo` 按进程 PSS（按引用者比例分摊共享页）和 memtrack（厂商图形内存记账接口）分类，`dumpsys gpu --gpumem` 读取驱动上报的 GPU 地址空间总量，DMA-BUF 描述设备间共享的 buffer，Vulkan tracker 记录 API 级分配事件。这几个来源可能同时覆盖同一块资源，也可能各自漏掉一部分。
 
 
-排查图形内存增长时，我们先给每个数字补上四项限定：采集接口、设备与系统 build（构建版本）、被归因的进程、资源是否共享。这四项里缺了任何一项，`Graphics = 120 MB` 就说不清物理内存有多少，也证明不了应用在泄漏。
+排查图形内存增长时，我们先给每个数字补上四项限定：采集接口、设备与系统 build（构建版本）、被归因的进程、资源是否共享。这四项都补上，`Graphics = 120 MB` 才说得清它对应多少物理内存，也才谈得上判断应用是否在泄漏。
 
 > 源码基线：AOSP Android 17 的 r1 源码，文中简称 r1；内核分支以参考资料中的标签为准。
 
@@ -123,7 +123,7 @@ last_consolidated_at: '2026-08-11'
 
 - 软件 Bitmap 的像素通常在 native heap，也可以放在共享内存里，例如用 `ImageDecoder.ALLOCATOR_SHARED_MEMORY`（API 28 起）解码时。首次硬件绘制还可能建立 GPU 纹理缓存；
 - `Bitmap.Config.HARDWARE` 的像素放在图形内存中，Bitmap 对象仍由 Java 引用链控制生命周期；
-- 相机或视频帧常用 Gralloc buffer。不同输出可能各有一条 BufferQueue，多个 `Surface` 对象也可能指向同一个生产端，不能按对象个数推算队列数；
+- 相机或视频帧常用 Gralloc buffer。不同输出可能各有一条 BufferQueue，多个 `Surface` 对象也可能指向同一个生产端，对象个数和队列数因此不一定对得上；
 - Vulkan 应用可显式申请 `VkDeviceMemory`，再把 image 或 buffer 绑定到该内存。
 
 所以这些资源只按 Java 对象数量去换算，两头都会出问题：一个对象可能没有独立 backing allocation（底层内存分配），多个对象也可能共享同一个 DMA-BUF。
@@ -148,27 +148,29 @@ last_consolidated_at: '2026-08-11'
 
 ## 2. `dumpsys meminfo`：Graphics 摘要由什么组成
 
+App Summary 里的 `Graphics` 是排查时最常被引用的数字。这一节我们把它拆开：先看明细表里的三个来源，再看聚合时 `SMAPS_UNACCOUNTED` 起什么作用，最后把它和 GPU 映射总量、唯一 buffer 容量放在一起，分清各自回答的问题。
+
 ### 2.1 详细行里的三个来源
 
-要查 App Summary 里的 `Graphics`，我们先按进程名保存明细：
+第一步看明细表。要查 `Graphics` 这一行，我们先按进程名保存明细：
 
 ```bash
 adb shell dumpsys meminfo com.example.gallery
 ```
 
-在 r1 上，这条命令匹配进程名 `com.example.gallery`，会漏掉 `com.example.gallery:remote` 这样的进程。要查加载了这个包的各个进程，用 `adb shell dumpsys meminfo -a --package com.example.gallery`，按 PID 分别保存。已知 PID 时，也可以直接用它代替进程名。
+这条命令在 r1 上按进程名匹配 `com.example.gallery`，像 `com.example.gallery:remote` 这样的进程会被漏掉。所以要查加载了这个包的各个进程，我们换用 `adb shell dumpsys meminfo -a --package com.example.gallery`，按 PID 分别保存。已知 PID 时，也可以直接用它代替进程名。
 
-`ActivityThread.dumpMemInfoTable()` 在 `Graphics` 这一行打印了两列。两列都用到下面三类明细，不能直接拿 memtrack 的 `GRAPHICS` 类型和摘要对比：
+`ActivityThread.dumpMemInfoTable()` 在 `Graphics` 这一行打印了两列。两列都用到下面三类明细，memtrack 的 `GRAPHICS` 类型只是其中一类，和摘要要分开读：
 
-1. `Gfx dev`：libmeminfo 从 smaps 按映射名称识别的设备项。r1 的这处分支匹配 `kgsl-3d0`，不是全部 GPU 厂商设备映射的统一总表；
+1. `Gfx dev`：libmeminfo 从 smaps 按映射名称识别的设备项。r1 的这处分支只匹配 `kgsl-3d0`，其他 GPU 厂商的设备映射未必算在这一项里；
 2. `EGL mtrack`：memtrack `GRAPHICS` 中尚未被 smaps 统计的记录；
 3. `GL mtrack`：memtrack `GL` 中尚未被 smaps 统计的记录。
 
-核对 `Pss(KB)` 时，别直接加明细表的 Pss 列。`Debug.MemoryInfo.getSummaryGraphics()` 加的是这三行各自的 `getOtherPrivate()`，也就是 private clean + private dirty。核对 `Rss(KB)` 时，`getSummaryGraphicsRss()` 加的才是这三行的 `getOtherRss()`。
+核对 `Pss(KB)` 时，我们按 `Debug.MemoryInfo.getSummaryGraphics()` 的算法来：它加的是这三行各自的 `getOtherPrivate()`，也就是 private clean + private dirty；明细表的 Pss 列直接相加，得到的是另一个数。核对 `Rss(KB)` 时，`getSummaryGraphicsRss()` 加的才是这三行的 `getOtherRss()`。
 
 为什么两列有时一样？`android_os_Debug.cpp` 把 libmemtrack 返回的 PSS 值转成 KiB，同时写进对应行的 `pss`、`privateDirty` 和 `rss`。`EGL mtrack` 的值在两列里一样，`GL mtrack` 也一样。两列有差值时，我们先对照 `Gfx dev` 的 RSS 和私有内存。
 
-mtrack 行的 `privateDirty` 也不能证明底层页全是进程私有的。r1 的 libmemtrack 只按类型和 flag 求和，共享内存的 PSS 分摊由 HAL 负责。
+mtrack 行里 `privateDirty` 这个列名，本身说明不了底层页全是进程私有的。r1 的 libmemtrack 只按类型和 flag 求和，共享内存的 PSS 分摊由 HAL 负责。
 
 详细表里还可能出现 `Other mtrack`，它来自 memtrack 的 `MULTIMEDIA`、`CAMERA` 与 `OTHER` 分类，App Summary 的 `Graphics` 项不含它。旧工具或 OEM 定制输出的标签可能不同，所以分析报告要保存原始文本。
 
@@ -187,26 +189,26 @@ mtrack 行的 `privateDirty` 也不能证明底层页全是进程私有的。r1 
 
 图：r1 的 `Graphics` 摘要。沿 `getSummaryGraphics()` 这条路径算出的是 `Pss(KB)`；`Rss(KB)` 另取同三行的 RSS。`Gfx dev` 来自 smaps，另外两行来自 memtrack。HAL 要在上报前处理共享分摊和去重，`Other mtrack` 不进这两列。
 
-`IMemtrack.aidl` 要求各类型之间不能重复记账。对单个进程，具体分类如下：
+`IMemtrack.aidl` 要求各类型之间互不重叠。对单个进程，具体分类如下：
 
 - `GRAPHICS + SMAPS_UNACCOUNTED` 报告该 PID 映射到 CPU 或 GPU 地址空间的 DMA-BUF 的 PSS。同一块 buffer 两边都映射了，只计一次；
 - `GL + SMAPS_UNACCOUNTED` 报告该 PID 未被 smaps 统计的 GPU private allocation（GPU 私有分配）；
 - `OTHER + SMAPS_UNACCOUNTED` 报告剩余的未统计设备内存；
 - `VM_PFNMAP`（按物理页帧号建立的特殊映射）在 smaps 中可能得到 0 RSS/PSS，也属于 memtrack 要补充的范围。
 
-`SMAPS_UNACCOUNTED` 只是筛选条件，发现不了驱动漏报或 HAL 分类错误。按 AIDL 约定，HAL 不支持某项操作时应返回 `EX_UNSUPPORTED_OPERATION`。在 r1 中，只要有一类查询导致 `memtrack_proc_get()` 失败，JNI 就会跳过整组 mtrack 赋值。某行明细各项全为 0 时，`ActivityThread` 还会省略这一行。看到 0 或缺行，先换个观测点查进程还持有哪些资源。跨设备比较前，记下各自的 memtrack HAL、GPU 驱动和 build，核对统计口径。
+`SMAPS_UNACCOUNTED` 只是一个筛选条件，驱动漏报或 HAL 分类错误它都发现不了。按 AIDL 约定，HAL 不支持某项操作时应返回 `EX_UNSUPPORTED_OPERATION`；在 r1 中，只要有一类查询导致 `memtrack_proc_get()` 失败，JNI 就会跳过整组 mtrack 赋值。某行明细各项全为 0 时，`ActivityThread` 还会省略这一行。所以看到 0 或缺行，我们先换个观测点查进程还持有哪些资源；跨设备比较前，再记下各自的 memtrack HAL、GPU 驱动和 build，确认两边算的是同一个范围。
 
 ### 2.3 PSS、GPU 映射总量与唯一 buffer 容量
 
-这三个数字各自回答的问题不一样：
+这三个数字各自回答的问题不一样，我们分开看：
 
 - PSS 尝试把共享资源按引用者分摊，回答进程该分到多少共享成本；
 - `gpu_mem_total` 描述驱动认为某 PID 映射到 GPU 地址空间的总量，回答该进程的 GPU 地址空间目前覆盖多少内存；
 - `/sys/kernel/dmabuf/buffers` 按 inode 列出唯一 DMA-BUF，回答系统当前存在哪些唯一共享 buffer。
 
-同一块 DMA-BUF 被两个进程导入 GPU 时，两个 PID 的上报量都可能把它算进去。要看驱动给这块 GPU 上报的全局总量，查同一 `gpu_id` 下 `pid = 0` 的 `gpu_mem_total`，别把各 PID 的值相加。
+同一块 DMA-BUF 被两个进程导入 GPU 时，两个 PID 的上报量都可能把它算进去。要看驱动给这块 GPU 上报的全局总量，查同一 `gpu_id` 下 `pid = 0` 的 `gpu_mem_total`；各 PID 的值相加的话，共享部分就可能被重复计入。
 
-memtrack 也用 PID 0，但口径更窄。按 r1 的 `IMemtrack.aidl`，`getMemory(0, GL)` 中带 `SMAPS_UNACCOUNTED` 的记录应报告全局 GPU 私有内存，其他类型对 PID 0 应报 0。这个私有内存数不能替代 `--gpumem` 的 `Global total`。
+memtrack 也用 PID 0，但统计范围更窄：按 r1 的 `IMemtrack.aidl`，`getMemory(0, GL)` 中带 `SMAPS_UNACCOUNTED` 的记录应报告全局 GPU 私有内存，其他类型对 PID 0 应报 0。它只覆盖私有内存，和 `--gpumem` 的 `Global total` 是两个量。
 
 按 inode 去重得到的是 DMA-BUF 对象的容量汇总：系统里现在有哪些对象、各有多大。至于每个字节是否真的驻留、不同对象的 backing 页有没有重叠，已经超出它的范围，所以它和 App Summary `Graphics` 之间也做不了等式校验。
 
@@ -219,7 +221,7 @@ memtrack 也用 PID 0，但口径更窄。按 r1 的 `IMemtrack.aidl`，`getMemo
 
 ### 3.1 `dumpsys gpu --gpumem`
 
-`dumpsys meminfo` 是进程视角；想看驱动自己报的 GPU 总量，要换到 GpuService 这条链上。它的事件源是 Android Common Kernel 的 `gpu_mem/gpu_mem_total` tracepoint（跟踪点），要求 GPU 驱动在 allocate、free、import、unimport（分配、释放、导入、取消导入）改变 GPU-addressable 总量时发出更新。事件字段包含 `gpu_id`、`pid` 和当前 size；`pid = 0` 表示全局总量，正 PID 表示进程总量。
+`dumpsys meminfo` 是进程视角；想看驱动自己报的 GPU 总量，我们要换到 GpuService 这条链上。它的事件源是 Android Common Kernel 的 `gpu_mem/gpu_mem_total` tracepoint（跟踪点），要求 GPU 驱动在 allocate、free、import、unimport（分配、释放、导入、取消导入）改变 GPU-addressable 总量时发出更新。事件字段包含 `gpu_id`、`pid` 和当前 size；`pid = 0` 表示全局总量，正 PID 表示进程总量。
 
 GpuService 把一个 eBPF 程序挂到这个 tracepoint 上，并维护以 `(gpu_id, pid)` 为 key 的 BPF map（内核中的键值表）。r1 的 `gpuMem.c` 最多保留 1024 个 key：收到 size 为 0 的事件就删除对应条目，非零事件则更新现有值或尝试插入。这样一来，map 里缺某个 PID 的条目，和读到一条明确的 0，就是两种状态。
 
@@ -348,9 +350,9 @@ done
 不过，进程列表、fd 和引用计数都在变，PID/inode 一旦经历释放重用就换了身份，只适合当本次观测内的临时标识。权限不足、进程退出、fd 转交和没有匹配 buffer，都可能让输出缺失，所以错误信息和采样起止时间要一起保留。
 
 
-fd 关了，进程里的映射还可能在。权限允许时，再查 `/proc/PID/maps`。r1 的 libdmabufinfo 用 `ReadDmaBufFdRefs()` 查文件引用，用 `ReadDmaBufMapRefs()` 找路径以 `/dmabuf` 开头的映射，按 inode 把两边的记录对上。同一个 inode 两边都有时，容量只算一次。只在 maps 里找到时，映射长度也未必等于整个 buffer 的容量，可以用下一节的 `size` 核对。
+fd 关了，进程里的映射还可能在。权限允许时，我们再查 `/proc/PID/maps`。r1 的 libdmabufinfo 用 `ReadDmaBufFdRefs()` 查文件引用，用 `ReadDmaBufMapRefs()` 找路径以 `/dmabuf` 开头的映射，按 inode 把两边的记录对上。同一个 inode 两边都有时，容量只算一次。只在 maps 里找到时，映射长度也未必等于整个 buffer 的容量，可以用下一节的 `size` 核对。
 
-这两处都看不到只映射在 GPU 地址空间、该进程也没保留 fd 的资源。`/proc/PID/dmabuf` 并非通用接口，厂商私有节点以目标设备为准。
+这两处都看不到只映射在 GPU 地址空间、该进程也没保留 fd 的资源。`/proc/PID/dmabuf` 算不上通用接口，厂商私有节点以目标设备为准。
 
 ### 4.2 全局 sysfs：系统里有哪些唯一 DMA-BUF
 
@@ -395,14 +397,14 @@ debugfs（内核调试文件系统）是实验室接口，只适合在实验设�
 
 ### 5.1 先辨认缓存、延迟释放与泄漏
 
-曲线往上走，先分清这是缓存、延迟释放还是泄漏。图形资源的释放常受三类延迟影响：
+曲线往上走，我们先分清这是缓存、延迟释放还是泄漏。图形资源的释放常受三类延迟影响：
 
 <!-- gracker-diagram: ch10-04-19-deferred-release -->
 ![释放请求之后还要核对异步使用与引用](../../assets/diagrams/ch10/ch10-04-19-deferred-release.png)
 
 图：示意队列任务完成与引用清理可能延后于页面退出。缓存平台、异步释放和泄漏需要多轮同状态比较，一次 System.gc 判断不了归零。
 
-- GPU 还在使用底层内存。可以通过相关 fence（同步栅栏）的完成信号判断这批命令何时执行完，信号本身不代表内存已经回收；
+- GPU 还在使用底层内存。相关 fence（同步栅栏）的完成信号可以用来判断这批命令何时执行完，它只说明命令结束，内存是否已经回收是另一回事；
 - BufferQueue 的 producer、consumer（消费者）或 SurfaceFlinger 仍持有 slot（缓冲槽位）；
 - 图片库、HWUI 或图形 API 保留高水位缓存，复用后不继续增长。
 
@@ -426,9 +428,9 @@ debugfs（内核调试文件系统）是实验室接口，只适合在实验设�
 
 要查谁还引用着 `Bitmap`、`Drawable`、`Surface`、`SurfaceTexture`、`ImageReader`、`Image`、`ImageProxy`、`HardwareBuffer` 或业务缓存，用 ART heap dump。要查 native 层的 wrapper、命令构建对象在哪儿分配，用 native heap profile 看采样到的分配栈。后者不提供完整的保留引用图。
 
-heapprofd 从 Android 10 起可用。默认的 native heap 对 `malloc` 家族、C++ `new` 等分配采样，其他 allocator 需要单独接入。Android 12 起可以选 `com.android.art` heap 看 Java 对象的创建栈，样本不记录对象何时被 GC。Gralloc DMA-BUF 和 GPU 驱动的私有分配不在普通 malloc hook 的管理之下，wrapper 的字节数也代表不了 GPU backing size。
+heapprofd 从 Android 10 起可用：默认的 native heap 对 `malloc` 家族、C++ `new` 等分配采样，其他 allocator 需要单独接入；Android 12 起可以选 `com.android.art` heap 看 Java 对象的创建栈，只是样本里没有对象何时被 GC 的信息。Gralloc DMA-BUF 和 GPU 驱动的私有分配在普通 malloc hook 的管理之外，wrapper 的字节数也就代表不了 GPU backing size。
 
-拿到空 profile 时，先查采集条件。Android `user` 构建上，目标应用需要可调试（`debuggable`）或允许 shell 分析（`profileable`）。如果有样本但 Java 栈只显示一帧 `unknown`，还要核对 ART 模块版本。Perfetto 文档列出了 Android 12 和 Android 13 的这一已知问题，Android 13 QPR1 已修复。
+拿到空 profile 时，我们先查采集条件。Android `user` 构建上，目标应用需要可调试（`debuggable`）或允许 shell 分析（`profileable`）。如果有样本但 Java 栈只显示一帧 `unknown`，还要核对 ART 模块版本。Perfetto 文档列出了 Android 12 和 Android 13 的这一已知问题，Android 13 QPR1 已修复。
 
 所以我们的顺序是：先用分配栈找到创建候选，再用 heap dump、应用所有权记录或资源表追查仍被持有的对象，最后和 GPU/DMA-BUF 指标对齐。在对齐之前，分配栈只是线索，资源是否仍然存活要走完追查和对齐这两步才定得下来。
 
@@ -449,7 +451,7 @@ heapprofd 从 Android 10 起可用。默认的 native heap 对 `malloc` 家族�
 
 ### 6.1 Hardware Bitmap
 
-定位到资源类型之后，释放方式按类型分别处理。先看 Hardware Bitmap：`Bitmap.Config.HARDWARE` 在 API 26 引入，像素存放在 graphic memory（图形内存）中，Bitmap 不可变。它能避免每次绘制都从软件像素上传纹理，但会占用图形资源，并限制像素读写和部分 Canvas 操作。
+定位到资源类型之后，我们按类型分别处理释放。先看 Hardware Bitmap：`Bitmap.Config.HARDWARE` 在 API 26 引入，像素存放在 graphic memory（图形内存）中，Bitmap 不可变。它能避免每次绘制都从软件像素上传纹理，但会占用图形资源，并限制像素读写和部分 Canvas 操作。
 
 
 在现代 Android 上，Hardware Bitmap 的 backing resource 要等 Java/native、View、Canvas、RenderThread 和缓存里的使用关系都解除，才具备回收条件。所以常规释放路径是解除引用，`Bitmap.recycle()` 当不了常规释放协议；Java 引用一消失就立即归零，系统也没有这个承诺。
@@ -470,12 +472,12 @@ heapprofd 从 Android 10 起可用。默认的 native heap 对 `malloc` 家族�
 
 ### 6.2 Surface、BufferQueue 与媒体资源
 
-应用自己创建的 `Surface`、`SurfaceTexture`、`ImageReader`、`MediaCodec` 和相机 session 都要按各自的 API 关闭。排查相机预览停顿时，先看分析代码拿到的是哪种对象：
+应用自己创建的 `Surface`、`SurfaceTexture`、`ImageReader`、`MediaCodec` 和相机 session 都要按各自的 API 关闭。排查相机预览停顿时，我们先看分析代码拿到的是哪种对象：
 
 - 直接用 `ImageReader`（API 19 起）取帧，用完每个 `Image` 就调用 `Image.close()`。`maxImages` 限制同时取出且尚未归还的图像数。占满配额后再取会抛 `IllegalStateException`，生产端也可能阻塞。实时处理通常用 `acquireLatestImage()`；调用时至少要空出两个名额，才能按预期丢弃旧帧。`acquireNextImage()` 按顺序取帧，处理跟不上时会积压，更适合批处理。
 - CameraX 的 `ImageAnalysis.Analyzer`（camera-core 1.0.0 起）收到 `ImageProxy`。应用处理完这一帧要调用 `ImageProxy.close()`，不要直接关闭它包装的 `Image`。漏关时，后续帧可能被丢弃，也可能阻塞预览，取决于背压策略。`ImageAnalysis` 解绑后，之前交给分析器的帧就失效了。
 
-`Surface.release()` 只解除本地对服务端 Surface 的引用。`TextureView` 的 `onSurfaceTextureDestroyed()` 返回 `true` 时，由 `TextureView` 释放 `SurfaceTexture`，回调后不能再向它渲染；返回 `false` 时，调用方负责释放。`SurfaceTexture.release()` 后，其他客户端或 GL 仍引用的 buffer 可能继续占用内存。
+`Surface.release()` 只解除本地对服务端 Surface 的引用。`TextureView` 的 `onSurfaceTextureDestroyed()` 返回 `true` 时，由 `TextureView` 释放 `SurfaceTexture`，所以对它的渲染要在回调返回前停掉；返回 `false` 时，调用方负责释放。`SurfaceTexture.release()` 后，其他客户端或 GL 仍引用的 buffer 可能继续占用内存。
 
 如果内存迟迟不降，我们把 codec 的 stop/release、相机 session 的 close 和 GPU counter 放在同一条时间线上，分开查谁还持有 buffer、谁还没用完它。比如显示合成这条路径，release fence 发出完成信号，表示硬件合成器用完了上一块 buffer，队列仍可留着它复用。
 
@@ -507,7 +509,7 @@ EGL Surface 走独立的 `eglDestroySurface(display, surface)` 协议；若仍�
 
 图：流程中的条件描述 EGL API 语义，不承诺所有 driver backing 或跨进程资源在调用返回时归零。
 
-Vulkan 这边要把 object 与 bound memory（绑定到对象的设备内存）分开管理。销毁应用创建的 `VkImage` 前，要等直接或通过 `VkImageView` 使用它的已提交命令执行完。销毁 image 不会自动释放 `VkDeviceMemory`。如果多个资源共用一大块内存，只把用完的 suballocation（子分配）交还给 allocator。调用 `vkFreeMemory()` 前，设备必须已经用完这块内存，仍绑定到它的资源之后也不能再用。诊断时用 validation layer（校验层）查用法，用 `vulkan.memory_tracker` 对照分配、绑定和释放事件。AGI 抓帧适合核对单帧命令用到了哪些资源。
+Vulkan 这边要把 object 与 bound memory（绑定到对象的设备内存）分开管理。销毁应用创建的 `VkImage` 前，要等直接或通过 `VkImageView` 使用它的已提交命令执行完。销毁 image 不会自动释放 `VkDeviceMemory`。如果多个资源共用一大块内存，只把用完的 suballocation（子分配）交还给 allocator。调用 `vkFreeMemory()` 前，设备必须已经用完这块内存；仍绑定到它的资源，使用也都要放在释放之前。诊断时用 validation layer（校验层）查用法，用 `vulkan.memory_tracker` 对照分配、绑定和释放事件。AGI 抓帧适合核对单帧命令用到了哪些资源。
 
 <!-- gracker-diagram: ch10-04-32-vulkan-lifetime -->
 ![Vulkan object 与 device memory 分别管理](../../assets/diagrams/ch10/ch10-04-32-vulkan-lifetime.png)
@@ -525,9 +527,9 @@ RenderScript 从 Android 12（API 31）起废弃，旧代码中的 intrinsic 可
 
 ### 6.4 SurfaceView 与 TextureView
 
-`SurfaceView` 的内容来自独立的 Surface layer，系统有机会交给 Hardware Composer（硬件合成器）；`TextureView` 则把 SurfaceTexture 的内容当作 View 层级的一部分，由 HWUI 采样，所以它需要硬件加速窗口，软件渲染时不绘制内容。这条路径可能增加采样与合成工作。一个 `TextureView` 同时只能有一个生产者，已经用于相机预览时，不能再用 `lockCanvas()` 往里面画。
+`SurfaceView` 的内容来自独立的 Surface layer，系统有机会交给 Hardware Composer（硬件合成器）；`TextureView` 则把 SurfaceTexture 的内容当作 View 层级的一部分，由 HWUI 采样，所以它需要硬件加速窗口，软件渲染时不绘制内容。这条路径可能增加采样与合成工作。一个 `TextureView` 同时只能有一个生产者，已经用于相机预览时，再想用 `lockCanvas()` 往里面画就行不通了。
 
-`TextureView` 支持 View 的 alpha、旋转和裁剪。`SurfaceView` 从 Android 14（API 34）起也支持任意 alpha 值，但要看合成顺序。顺序值非负时，alpha 直接作用于 Surface 内容；为负时，作用于窗口里露出 Surface 的那块区域。后一种情况下，多个 `SurfaceView` 重叠时可能无法正确混合。
+`TextureView` 支持 View 的 alpha、旋转和裁剪。`SurfaceView` 从 Android 14（API 34）起也支持任意 alpha 值，但要看合成顺序。顺序值非负时，alpha 直接作用于 Surface 内容；为负时，作用于窗口里露出 Surface 的那块区域。后一种情况下，多个 `SurfaceView` 重叠时可能混合出错。
 
 <!-- gracker-diagram: ch10-04-34-view-composition -->
 ![SurfaceView 与 TextureView 路径不同](../../assets/diagrams/ch10/ch10-04-34-view-composition.png)
@@ -541,7 +543,7 @@ RenderScript 从 Android 12（API 31）起废弃，旧代码中的 intrinsic 可
 做游戏、相机和 AR 的内存预算，我们先把资源类型列全。游戏的纹理、render target、depth/stencil（深度/模板缓冲）、swapchain image（交换链图像）、staging buffer（传输暂存缓冲区）与 allocator block（分配器管理的大块内存）都要纳入预算。
 
 
-引擎的 texture streaming（纹理流式加载）或 Vulkan suballocator 改变的是资源管理方式，driver fragmentation（驱动内部碎片）对 AOSP 依旧不可见。做预算时，已经计入 allocator block 的容量，就别再把块内的子分配加一遍。
+引擎的 texture streaming（纹理流式加载）或 Vulkan suballocator 改变的是资源管理方式，driver fragmentation（驱动内部碎片）对 AOSP 依旧不可见。做预算时，块内的子分配如果已经计入 allocator block 的容量，记一次就够。
 
 看游戏的系统级趋势，可以用 Perfetto 或多次采样 `--gpumem`。Android 官方现在推荐用 Android Performance Analyzer（APA）分析游戏。APA 面向游戏和基于 Vulkan 的图形应用，其他应用优先用 Android Studio Profiler。用 APA 的 System Profiler 采集时，要选受支持的设备（最低 Android 12），通过 adb 连接并完成设备验证。
 
@@ -549,7 +551,7 @@ RenderScript 从 Android 12（API 31）起废弃，旧代码中的 intrinsic 可
 
 AGI 直接跟踪 Vulkan 命令，抓 OpenGL ES 帧时则通过 ANGLE 转成 Vulkan 命令。别把这条转换路径的内存开销当成原生 GL 驱动的开销。应用用到 AGI 不支持的扩展时，回放还可能出错或崩溃。
 
-Camera2 / CameraX 的预览、录制、分析和 JPEG/RAW 输出可能各用一组 buffer。我们按实际启用的输出逐路核对分辨率、格式、plane、stride 和队列占用。直接用 `ImageReader` 时，`maxImages` 只限制同时持有的图像数，不能拿它乘单帧大小当作整条队列的容量。
+Camera2 / CameraX 的预览、录制、分析和 JPEG/RAW 输出可能各用一组 buffer。我们按实际启用的输出逐路核对分辨率、格式、plane、stride 和队列占用。直接用 `ImageReader` 时，`maxImages` 只限制同时持有的图像数；整条队列的容量要另算，它乘单帧大小给不出这个数。
 
 CameraX 的 `ImageAnalysis` 要看背压策略。默认的 `STRATEGY_KEEP_ONLY_LATEST` 忽略 `setImageQueueDepth()`；只有 `STRATEGY_BLOCK_PRODUCER` 使用这个设置，深度里包括正在分析的那一帧。调深队列要多占内存，分析速度长期跟不上时，队列填满仍可能拖住预览。先按 §6.2 核对每帧什么时候归还，再决定要不要调深度。
 
