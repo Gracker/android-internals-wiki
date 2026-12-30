@@ -2,11 +2,12 @@
 title: statsd 与系统级指标采集
 chapter: '15.8'
 section: '15.8'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 11 (API 30) - Android 17 (API 37)
 last_verified: 2026-12-22
 last_source_verified_at: 2026-12-22
 last_idle_audit_at: 2026-12-22
+last_rework_at: 2026-12-30
 last_verified_against: AOSP android-17.0.0_r1 StatsD, framework writers and pullers, atom and report schemas; android17-6.18-2026-06_r6 io_uring tree; official Statsd, Tradefed ConfigUtil, adb and ANR docs; source review and host StatsdConfig encode/decode only, no device test
 confidence: medium
 sources:
@@ -33,6 +34,10 @@ sources:
 - type: aosp
   path: packages/modules/StatsD/lib/libstatssocket/statsd_writer.cpp
 - type: aosp
+  path: packages/modules/StatsD/lib/libstatssocket/stats_buffer_writer.cpp
+- type: aosp
+  path: packages/modules/StatsD/lib/libstatssocket/stats_buffer_writer_queue.cpp
+- type: aosp
   path: packages/modules/StatsD/framework/java/android/app/StatsManager.java
 - type: aosp
   path: packages/modules/StatsD/service/java/com/android/server/stats/StatsManagerService.java
@@ -46,6 +51,10 @@ sources:
   path: frameworks/base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/am/StackTracesDumpHelper.java
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/am/LmkdStatsReporter.java
+- type: aosp
+  path: system/memory/lmkd/lmkd.cpp
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/stats/pull/StatsPullAtomService.java
 - type: aosp
@@ -115,7 +124,9 @@ Java 客户端这边，通过 `StatsManager` 调用 `system_server` 中的 `Stat
 
 pushed atom 的写入走的是第三条路，同样绕开 `StatsCompanionService`。生成的 `FrameworkStatsLog` 构造 `StatsEvent`，通过 `StatsLog.write()`、JNI 和 socket 写入库 `libstatssocket` 发送；到了 `statsd_writer.cpp` 这一层，它创建 non-blocking Unix datagram socket（不会等待缓冲区腾空的 Unix 数据报套接字），连接 `/dev/socket/statsdw`，再用 `writev()` 一次写入多个内存片段。socket 上跑的 payload 是 stats event 编码，顶层 `Atom` protobuf 则留在 schema 与报告生成的环节，两种格式各管各的层。
 
-这条 socket 路径也会碰到 statsd 过载：发送端可能收到 `EAGAIN`（暂时无法写入）。源码对此说得很清楚：写入可能丢失，但发送方不会阻塞，同时维护 drop 计数供后续上报。
+statsd 过载时，发送端的 `writev()` 可能报 `EAGAIN`（暂时写不进去），不会阻塞等待。这条记录就丢了吗？
+
+Android 17 的 `libstatssocket` 用 `should_write_via_queue()` 选择发送路径。直接写 socket 时，遇到 `EAGAIN` 就记一次丢失。如果事件已进入发送队列，工作线程会重试，只有最后一次尝试也失败才记一次丢失。后续写入时，发送端会尝试把 drop 计数报给 statsd。
 
 接收端这边，Android 17 的 native `main.cpp` 新增了一个带 API 37 门槛的分支：io_uring listener。`io_uring` 是 Linux 的异步 I/O 接口。feature flag（运行时功能开关）开启且 `IOUringSocketHandler::IsIouringSupported()` 检测通过时，statsd 使用 `StatsSocketListenerIoUring` 监听 socket，其余情况仍使用 `StatsSocketListener`；即使入口选了 io_uring，后续初始化或 buffer 注册等失败时也会回退到原 listener。
 
@@ -303,7 +314,9 @@ statsd 和 Perfetto 经常出现在同一次排障里，两者产出的记录不
 
 要查线程当时卡在哪里，有 root 权限时可在 Android 17 设备上按时间找 `/data/anr/anr_*`，旧版系统则使用单个 `/data/anr/traces.txt`。直接读目录受限时，可以用 `adb bugreport` 收集现场。拿到线程栈后，把它和 Perfetto 时间轴对上，再看主线程是 runnable（可运行）、blocked（阻塞），还是在等 Binder 调用返回。
 
-LMK 是同样的结构：`LmkKillOccurred` 记录的是“哪个进程被杀”，要回答“为什么内存压力升高”，我们还要查 `lmkd`（low memory killer daemon，低内存杀进程守护进程）日志、PSI（Pressure Stall Information，资源压力造成的停顿时间）、进程 PSS（按共享比例分摊后的内存占用）、zRAM（以内存压缩设备承载的交换空间）、adj（进程被回收的优先级分值）和前后台状态，必要时再回到 10.x 和 23.x 的内存章节。
+查 LMK 时，先看 `LmkKillOccurred` 的 `process_name` 和 `oom_adj_score`，找出被杀的进程和它当时的 adj（进程被回收的优先级分值）。`reason` 记录这次 LMK 的触发条件，也可能是 `UNKNOWN`。
+
+要查内存压力为什么升高，我们还得对照同一时段的 `lmkd`（low memory killer daemon，低内存杀进程守护进程）日志、PSI（Pressure Stall Information，资源压力造成的停顿时间）和 zRAM（以内存压缩设备承载的交换空间）使用情况。再结合各进程的前后台状态看 PSS（按共享比例分摊后的内存占用），必要时参考 10.x 和 23.x 的内存章节。
 
 ## 权限、版本与 OEM 边界
 
@@ -360,6 +373,8 @@ CTS（Compatibility Test Suite，兼容性测试套件）也依赖 statsd：AOSP
 - [Android 17 `StatsService.cpp`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/StatsService.cpp)
 - [Android 17 `statsd_config.proto`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/statsd_config.proto)
 - [Android 17 `statsd_writer.cpp`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/lib/libstatssocket/statsd_writer.cpp)
+- [A17 发送路径与丢失计数](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/lib/libstatssocket/stats_buffer_writer.cpp#109)
+- [A17 发送队列的重试与退出条件](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/lib/libstatssocket/stats_buffer_writer_queue.cpp#132)
 - [Android 17 `StatsManager.java`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/framework/java/android/app/StatsManager.java)
 - [Android 17 `StatsManagerService.java`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/stats/StatsManagerService.java)
 - [Android 17 `StatsCompanionService.java`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/stats/StatsCompanionService.java)
@@ -383,5 +398,7 @@ CTS（Compatibility Test Suite，兼容性测试套件）也依赖 statsd：AOSP
 - [A17 UprobeStats 扩展 atom](https://android.googlesource.com/platform/frameworks/proto_logging/+/refs/tags/android-17.0.0_r1/stats/atoms/uprobestats/uprobestats_extension_atoms.proto)
 - [A17 ANR 处理与 atom 写入顺序](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java)
 - [A17 ANR 转储文件的创建与权限](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java)
+- [A17 LMK 事件字段与触发原因映射](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/LmkdStatsReporter.java#67)
+- [A17 lmkd 的进程回收日志](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp#2556)
 - [Android Developers：ANR 排查与线程栈](https://developer.android.com/topic/performance/vitals/anr)
 - [Android Developers：adb 连接与命令](https://developer.android.com/tools/adb)
