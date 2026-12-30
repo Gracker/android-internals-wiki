@@ -3,11 +3,12 @@ title: Jetpack Compose 渲染管线：Composition、Layout 与 RenderNode
 chapter: '13.8'
 section: '13.8'
 section_title: Android 17 Jetpack Compose 渲染管线架构
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 last_verified: '2026-12-10'
 last_verified_against: Compose BOM 2026.06.01 / Runtime、UI、Foundation 1.11.4 at AndroidX commit 854220f44ea8ea80fee824a6c5a045f39bede289 / android-17.0.0_r1 / Writer rendering_pipelines S01、S02、S05 / android17-6.18-2026-06_r6
-last_source_verified_at: '2026-12-10'
+last_source_verified_at: '2026-12-30'
+last_body_apply_at: '2026-12-30T11:21:37+08:00'
 last_idle_audit_at: '2026-12-10'
 confidence: high
 sources:
@@ -151,7 +152,10 @@ sources:
   role: Constraints/MeasureSpec 与互操作绘制
 - type: primary
   path: https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Offset.kt
-  role: offset 在 placement 读取与 withLayer 放置
+  role: offset 两种重载的测量与放置、lambda 的读取时机以及 absoluteOffset 的方向语义
+- type: androidx
+  path: https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/layout/Placeable.kt
+  role: 带图层放置时的 RTL 镜像与移动时的内容复用
 - type: primary
   path: https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/libraryversions.toml
   role: 固定提交中的 Compose 1.11.4 版本
@@ -266,29 +270,26 @@ sequenceDiagram
 
 主线程 Choreographer 默认按 animation、traversal 等阶段处理到期 callback，所以及时安排的变更可以赶上同一 doFrame 的 traversal；晚到、被推迟或没有请求 traversal 的变更，就未必赶得上。读图时我们还要记住，Recomposer 的 frame work 与窗口 traversal 各自按需执行，图上的完整链路只描述所有步骤都有工作时的顺序。这里讨论默认窗口接入，SubcomposeLayout 在测量时创建子 composition 的情况另算。
 
-Compose 1.11.4 的 `AndroidUiFrameClock` 使用一次性回调。下面只摘出“未匹配 AndroidUiDispatcher”的直接注册分支，它只代表这一条分支，默认 dispatcher 路径的完整实现见后：
+Compose 1.11.4 的 `AndroidUiFrameClock` 使用一次性回调。帧到来时，`callback` 调用 `onFrame(frameTimeNanos)`，再通过 `co.resumeWith()` 把结果或异常交回等待的协程。下面是 `withFrameNanos()` 中注册和取消回调的两个分支。[来源: AndroidUiFrameClock.android.kt:32–55]
 
 ```kotlin
-override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =
-    suspendCancellableCoroutine { continuation ->
-        val callback = Choreographer.FrameCallback { frameTimeNanos ->
-            continuation.resumeWith(runCatching { onFrame(frameTimeNanos) })
-        }
-        choreographer.postFrameCallback(callback)
-        continuation.invokeOnCancellation {
-            choreographer.removeFrameCallback(callback)
-        }
-    }
+if (uiDispatcher != null && uiDispatcher.choreographer == choreographer) {
+    uiDispatcher.postFrameCallback(callback)
+    co.invokeOnCancellation { uiDispatcher.removeFrameCallback(callback) }
+} else {
+    choreographer.postFrameCallback(callback)
+    co.invokeOnCancellation { choreographer.removeFrameCallback(callback) }
+}
 ```
 
-完整实现会优先使用同一 Choreographer 的 `AndroidUiDispatcher.postFrameCallback()`，取消时也从对应 dispatcher 移除。Dispatcher 先清理 trampolined tasks，再执行本批帧回调，并交换待执行队列，这样连续的 `withFrameNanos` 就不会在同一帧反复立即恢复。一次调用到此结束，不会形成永久自循环；后续请求取决于新的等待者或工作。
+`AndroidUiDispatcher` 先处理排队的协程任务，再把当前帧的回调列表和备用列表交换，最后执行刚取出的这批回调。执行期间新注册的回调进了另一张列表，不会在这一批里接着执行。后续是否还要请求帧，取决于有没有新的等待者或工作。[来源: AndroidUiDispatcher.android.kt:65–123]
 
 Recomposer 默认帧内顺序是：分发 BroadcastFrameClock 时间 → 发送待处理 Snapshot apply 通知 → 记录 composition 失效 → 按需 recompose → applyChanges / late changes / changesApplied。没有动画等待者时可跳过前两步；有帧等待者时 Recomposer 会被唤起，重组本身仍按需发生。
 
 <!-- gracker-diagram: ed13-08-frameclock-registration-and-recomposer-work -->
 ![FrameClock 的一次性注册汇入按需 Recomposer 工作](../../assets/diagrams/ch13/ed13-08-frameclock-registration-and-recomposer-work.png)
 
-图：固定Compose1.11.4默认Android接入。Recomposer 有帧级工作才等 parent clock；匹配同一 Choreographer 的 AndroidUiDispatcher 时聚合回调，trampoline 后执行本批并换队列，否则直接注册一次性 FrameCallback，取消则从对应队列移除。onFrame 有等待者才分发 BroadcastFrameClock 时间并发送相应 Snapshot 通知，随后收集失效、按需重组、apply、late、changesApplied；无工作可跳过相应步骤。这一段只更新内容，窗口 draw 要等后面的 traversal。
+图：Compose 1.11.4 默认的 Android 帧调度。`Recomposer` 有帧级工作才等 parent clock。匹配同一 `Choreographer` 的 `AndroidUiDispatcher` 时，dispatcher 先换列表再执行这批回调；否则直接注册一次性 `FrameCallback`。`Recomposer` 按需分发帧时间、处理失效并应用重组结果，窗口绘制仍由 traversal 驱动。[来源: AndroidUiFrameClock.android.kt:32–55；AndroidUiDispatcher.android.kt:96–110；Recomposer.kt:618–762；ViewRootImpl.java:3307–3331、4903]
 
 ## AndroidComposeView：Compose 与 ViewRoot 的连接点
 
@@ -318,7 +319,7 @@ Composable 函数的一次执行并不直接包办 Composition、Layout、Drawin
 | draw lambda | 重录所属 layer 的绘制内容 | 可跳过 Recomposition 和 Layout |
 | `graphicsLayer {}` 属性 lambda | 更新 layer 属性 | 内容未变时可复用 display list |
 
-下面的例子把状态读取放进布局和 layer 属性 lambda，让高频位置变化从 placement 或 layer 属性开始处理，composable 函数体可以不参与：
+看 `MovingBadge` 里的两次 `offsetPx.value`。这里省略了徽标内容，只看位置和透明度分别在哪儿计算：
 
 ```kotlin
 @Composable
@@ -333,12 +334,18 @@ fun MovingBadge(offsetPx: State<Int>) {
 }
 ```
 
-本例的 `offset {}` 在 placement block 读取状态，位置变化通常只请求重新放置；固定实现用 `placeRelativeWithLayer()` / `placeWithLayer()` 放置，简单的移动就用不着重录子内容。`graphicsLayer {}` 则有独立的 layer 参数观察器，更新 alpha 等属性时可复用内部 display list。同一 `offsetPx` 建立两组观察关系；若它还被其他 composable 读取，那些 scope 仍可重组。是否更快，我们要在相同画面下用 trace / benchmark 验证。
+上例中，`OffsetPxNode` 到放置时才调用 `offset()`，这时才读 `offsetPx.value` 来计算位置。单看这次读取，偏移变化可以跳过重组和测量，直接重新放置。如果在 `MovingBadge` 函数体里先写 `val x = offsetPx.value`，再写 `.offset { IntOffset(x, 0) }` 呢？传的还是 lambda，但它拿到的 `x` 在 Composition 时就已经读出来了，偏移变化仍可能让 `MovingBadge` 重组。[来源: Compose Foundation 1.11.4，Offset.kt:110–118、258–271；Android Developers，Compose phases · Offset with lambda]
+
+`offset` 的两个重载都用原约束测量子项，向父布局报告子项测得的宽高。传 `Dp` 时，`OffsetNode` 把偏移量换算成像素，调用 `placeRelative()`。上例的 lambda 直接返回像素偏移，走的是 `placeRelativeWithLayer()`。如果只有位置变了，子项的绘制内容没有失效，就可以移动图层，复用已有的绘制记录。[来源: Offset.kt:49–61、187–212、247–272；Placeable.kt:284–305]
+
+切换布局方向后，徽标为什么反着走了？给 `offset` 传入正的水平偏移量，在从左到右（LTR）的布局中会向右移，在从右到左（RTL）的布局中会向左移。要让正值始终向右，可以改用 `.absoluteOffset { IntOffset(offsetPx.value, 0) }`，这个重载调用的是 `placeWithLayer()`。[来源: Offset.kt:91–148、262–269；Placeable.kt:300–326]
 
 <!-- gracker-diagram: ch13-08-12-moving-badge -->
 ![MovingBadge 中的两组观察关系](../../assets/diagrams/ch13/ch13-08-12-moving-badge.png)
 
-图：offset 在 placement 读取位置，graphicsLayer 在参数观察中读取 alpha。额外的 composable 读者仍可能重组；示例只用来说明这两组观察关系，性能收益要用 trace / benchmark 验证。
+图：`offset {}` 在放置时读 `offsetPx.value`，`graphicsLayer {}` 则单独观察同一个值，用它计算 `alpha`。更新图层属性时可以复用内部 display list；其他在 Composition 中读取该值的 scope 仍可能重组。[来源: Offset.kt:262–269；NodeCoordinator.kt:585–600、1596–1605；GraphicsLayerOwnerLayer.android.kt:262–275；Compose phases]
+
+要验证读取时机的影响，两组都用 `offset {}`，只把其中一组计算位置时对 `offsetPx.value` 的读取移到函数体里。给两个 `Box` 加上相同的可见内容，让偏移量在两个正值之间切换，这样 `alpha` 始终是 `1f`。先在 composition trace 里对照 `MovingBadge` 是否重组，再用同一段动画做 benchmark。重组次数少了，帧耗时未必跟着变短。[来源: 上例；Android Developers，Compose phases、Composition tracing]
 
 ### Recomposition 与重绘的关系
 
@@ -580,7 +587,7 @@ FrameTimeline 中 SurfaceFrame 关联一个 Surface 的帧交付，DisplayFrame 
 
 ### 先确认看到的是哪一帧
 
-从 FrameTimeline 的 expected/actual slice（期望帧与实际帧时间片）或目标 jank 帧出发，我们先记录 frame token（关联同一帧的标识）、时间区间和刷新率。60 Hz 的名义间隔约为 16.67 ms，120 Hz 约为 8.33 ms，但应用实际可用的预算还受回调相位、deadline、buffer 压力与系统调度影响。所以名义帧间隔只能当参考，把它机械分配成固定的 composition 5 ms、layout 8 ms、draw 3 ms 并没有依据。
+从 FrameTimeline 的 expected/actual slice（期望帧与实际帧时间片）或目标 jank 帧出发，我们先记录 frame token（关联同一帧的标识）、时间区间和刷新率。60 Hz 的名义间隔约为 16.67 ms，120 Hz 约为 8.33 ms，但应用实际可用的预算还受回调相位、deadline、buffer 压力与系统调度影响。单凭刷新率，算不出 Composition、Layout 和 Drawing 各有多少时间。[来源: Perfetto，FrameTimeline；Choreographer.java:1385–1402]
 
 ### 再沿线程和队列逐段检查
 
@@ -664,6 +671,7 @@ queue 之后仍有 SurfaceFlinger latch、合成决策、HWC/RenderEngine 工作
 | 结论 | 基线源码 |
 | --- | --- |
 | 一次性 frame callback | Compose UI 1.11.4 [`AndroidUiFrameClock.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidUiFrameClock.android.kt) |
+| 偏移的读取时机、放置与方向 | Compose Foundation Layout 1.11.4 [`Offset.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Offset.kt)；Compose UI 1.11.4 [`Placeable.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/layout/Placeable.kt)；[Compose phases](https://developer.android.com/develop/ui/compose/phases#offset-lambda) 与 [Composition tracing](https://developer.android.com/develop/ui/compose/tooling/tracing) |
 | 公开 frame deadline API 的版本与有效期 | Android API 文档 [`FrameData`](https://developer.android.com/reference/android/view/Choreographer.FrameData) 与 [`FrameTimeline`](https://developer.android.com/reference/android/view/Choreographer.FrameTimeline)：API 33 起可用；AOSP Android 17 [`Choreographer.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java)：对象只在 vsync callback 内有效 |
 | AndroidComposeView 的 measure/layout/draw 接缝 | Compose UI 1.11.4 [`AndroidComposeView.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/AndroidComposeView.android.kt) |
 | Android 17 主 graphics layer | Compose UI 1.11.4 [`GraphicsLayerOwnerLayer.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/GraphicsLayerOwnerLayer.android.kt)；UI Graphics 1.11.4 [`GraphicsLayerV29.android.kt`](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui-graphics/src/androidMain/kotlin/androidx/compose/ui/graphics/layer/GraphicsLayerV29.android.kt) |
