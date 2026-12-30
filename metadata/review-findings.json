@@ -34956,6 +34956,119 @@
       "summary": "15.15：仅凭全局设置判断 Activity 重启，遗漏按包生效、IDE 已知限制及 API 迁移",
       "type": "inspection-lifecycle",
       "updated_at": "2026-12-30T22:27:12.728365+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/08-runtime-effects-compose-canvas.md",
+      "close_note": "按 Perfetto 和 Macrobenchmark 1.5.0 分别解释应用帧完成、超期正负值、CPU 跨度和关联 DisplayFrame。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "created_at": "2026-12-30T22:56:14.391888+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "details": "按 Perfetto 和 Macrobenchmark 1.5.0 分别解释应用帧完成、超期正负值、CPU 跨度和关联 DisplayFrame。",
+      "id": "finding-22-8-frame-completion",
+      "log_path": "logs/audit/2026-12-30-20261230-223526-idle-audit-77c6cb61-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "应用 actual 终点被等同于提交，且将送显、图形内存与应用截止时间混为一谈。",
+      "type": "metric-semantics",
+      "updated_at": "2026-12-30T22:56:14.467292+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/08-runtime-effects-compose-canvas.md",
+      "close_note": "写明显式输入、跨窗口条件、快照重建和 API 37 直接着色路径。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "created_at": "2026-12-30T22:56:14.542416+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "details": "写明显式输入、跨窗口条件、快照重建和 API 37 直接着色路径。",
+      "id": "finding-22-8-effect-input",
+      "log_path": "logs/audit/2026-12-30-20261230-223526-idle-audit-77c6cb61-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/graphics/RenderEffect",
+        "https://source.android.com/docs/core/display/window-blurs",
+        "https://developer.android.com/reference/android/graphics/RuntimeShader",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/jni/RenderEffect.cpp#141",
+        "https://developer.android.com/reference/android/graphics/RuntimeColorFilter"
+      ],
+      "status": "fixed",
+      "summary": "选型表未区分直接绘制与节点滤镜的参数刷新，模糊输入和工作颜色空间的适用范围不清。",
+      "type": "api-semantics",
+      "updated_at": "2026-12-30T22:56:14.620070+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/08-runtime-effects-compose-canvas.md",
+      "close_note": "按 Compose UI 1.12.0 和 Android 17 HWUI 区分外扩、离屏请求、尺寸及重叠条件，补足状态与尺寸约束。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "created_at": "2026-12-30T22:56:14.699556+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "details": "按 Compose UI 1.12.0 和 Android 17 HWUI 区分外扩、离屏请求、尺寸及重叠条件，补足状态与尺寸约束。",
+      "id": "finding-22-8-layer-boundaries",
+      "log_path": "logs/audit/2026-12-30-20261230-223526-idle-audit-77c6cb61-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/support/+/963bf914f78b389bdddef0da7f36bee19d897274/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/Canvas.kt#42",
+        "https://developer.android.com/develop/ui/compose/phases",
+        "https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/GraphicsLayerScope#outsets",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/RenderProperties.h#545"
+      ],
+      "status": "fixed",
+      "summary": "将 renderEffect 的 API 31 限制套用到 LayerOutsets，并把透明度条件等同于必然分配纹理。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-30T22:56:14.775017+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/08-runtime-effects-compose-canvas.md",
+      "close_note": "改用显式 clipRect 说明矩形约束，注明旧重载弃用、缓冲区清理与所有权、前缓冲线程和 TextureView 窗口限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "created_at": "2026-12-30T22:56:14.854387+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "details": "改用显式 clipRect 说明矩形约束，注明旧重载弃用、缓冲区清理与所有权、前缓冲线程和 TextureView 窗口限制。",
+      "id": "finding-22-8-canvas-target",
+      "log_path": "logs/audit/2026-12-30-20261230-223526-idle-audit-77c6cb61-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/skia/+/refs/tags/android-17.0.0_r1/include/core/SkCanvas.h#610",
+        "https://developer.android.com/reference/android/graphics/HardwareBufferRenderer",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp"
+      ],
+      "status": "fixed",
+      "summary": "saveLayer 的目标隔离容易被误用为硬裁剪，部分渲染目标遗漏资源和使用条件。",
+      "type": "render-target",
+      "updated_at": "2026-12-30T22:56:14.929889+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch22-rendering-practice/08-runtime-effects-compose-canvas.md",
+      "close_note": "区分游戏与常规 UI 的工具，补充捕获风险、设备能力、GPU 余量轮询和私有内存口径。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "created_at": "2026-12-30T22:56:15.009277+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-223526-idle-audit-77c6cb61",
+      "details": "区分游戏与常规 UI 的工具，补充捕获风险、设备能力、GPU 余量轮询和私有内存口径。",
+      "id": "finding-22-8-gpu-observability",
+      "log_path": "logs/audit/2026-12-30-20261230-223526-idle-audit-77c6cb61-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/android-performance-analyzer",
+        "https://source.android.com/docs/compatibility/16/android-16-cdd",
+        "https://developer.android.com/reference/android/os/health/SystemHealthManager",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java#782"
+      ],
+      "status": "fixed",
+      "summary": "APA 的推荐范围过宽，GPU 余量查询缺少必要参数，图形内存汇总与明细可能重复计算。",
+      "type": "source-drift",
+      "updated_at": "2026-12-30T22:56:15.094667+08:00"
     }
   ],
   "schema_version": 1
