@@ -34876,6 +34876,74 @@
       "summary": "缺少 heapprofd 与图形分析工具的适用条件及官方推荐变化",
       "type": "tool-availability",
       "updated_at": "2026-12-30T18:50:19.356690+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md",
+      "created_at": "2026-12-30T22:15:57.480299+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-220526-8c7e0790",
+      "details": "区分 entry、TransactionState 和 post_time，说明按 start/finish 与合并 ID 查实际改动。",
+      "id": "finding-15c7e1810f36",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md"
+      ],
+      "status": "open",
+      "summary": "15.15：SF 提交批次与单笔事务的 vsync_id 混用，转场关联缺少合并路径",
+      "type": "trace-semantics",
+      "updated_at": "2026-12-30T22:15:57.480299+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md",
+      "created_at": "2026-12-30T22:15:57.560874+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-220526-8c7e0790",
+      "details": "区分缺失数据源、默认规则、单帧与历史，核对 Android 版本、构建条件和 GPU 工具限制。",
+      "id": "finding-4592d49feb62",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md"
+      ],
+      "status": "open",
+      "summary": "15.15：采集示例和输入、FrameTimeline 的取证范围不清",
+      "type": "capture-boundary",
+      "updated_at": "2026-12-30T22:15:57.560874+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md",
+      "created_at": "2026-12-30T22:15:57.641429+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-220526-8c7e0790",
+      "details": "按目标 Surface 找内容；核对公开 API 等级、内部入口与无新帧时的行为。",
+      "id": "finding-b868dd3d614f",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md"
+      ],
+      "status": "open",
+      "summary": "15.15：按渲染 API 推断独立 layer，未区分宿主绘制与 SurfaceView 帧同步",
+      "type": "surface-sync",
+      "updated_at": "2026-12-30T22:15:57.641429+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md",
+      "created_at": "2026-12-30T22:15:57.724063+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-220526-8c7e0790",
+      "details": "核对 ActivityThread 的状态切换、嵌入式隔离、计数与 Live Edit 条件、重绘回调和 XML 导出重载。",
+      "id": "finding-8a494901d540",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md"
+      ],
+      "status": "open",
+      "summary": "15.15：仅凭全局设置判断 Activity 重启，遗漏按包生效、IDE 已知限制及 API 迁移",
+      "type": "inspection-lifecycle",
+      "updated_at": "2026-12-30T22:15:57.724063+08:00"
     }
   ],
   "schema_version": 1
