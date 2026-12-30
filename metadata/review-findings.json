@@ -33092,6 +33092,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/08-statsd-system-metrics.md",
+      "close_note": "保留 EAGAIN 的临时写入失败释义，区分直接写入与发送队列的丢失计数时机；拆开 LMK 事件字段和内存压力排查，保留五项释义。android-17.0.0_r1：statsd_writer.cpp:172-177,229-251,276-315；stats_buffer_writer.cpp:109-143；stats_buffer_writer_queue.cpp:132-165,173-195；atoms.proto:7161-7164,7189-7193,7222-7223；LmkdStatsReporter.java:77-91,98-142；lmkd.cpp:2556-2575。目标 H2 按仓库规则复算 1.5→0.0。章节待复核，未做设备测试。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261230-173526-rework-ff2ae96b",
       "created_at": "2026-12-29T08:10:53.427768+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261229-080026-cn-rewrite-ff2ae96b215f2122",
@@ -33100,10 +33103,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261229-080026-cn-rewrite-ff2ae96b215f2122.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "15.8 文风结构地板：H2「statsd 适合回答什么问题」rank 1.5 = 受保护括注 `EAGAIN`（暂时无法写入）内 1 处「无法」(L118)，neg / jargon / regloss / banned 其余全为 0；每次 cooldown 后被 cn-rewrite 重选只换来「我们」+1，需人工决定改括注措辞或豁免",
       "type": "style-negation-floor",
-      "updated_at": "2026-12-29T08:10:53.427768+08:00"
+      "updated_at": "2026-12-30T17:42:00.168881+08:00"
     },
     {
       "chapter": "src/part3-tools/ch16-methodology/05-testing-best-practices.md",
