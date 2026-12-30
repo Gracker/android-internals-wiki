@@ -8656,7 +8656,7 @@
       "summary": "--- 来源: https://developer.android.com/develop/ui/compose/performance 最终地址: https://developer.android.com/develop/ui/compose/performance 标题: 性能总览 抓取时间: 2026-12-28T21:05:10.200146+08:00 资料通道: 官方文档 定位: 正文标题或源码行号；源码为抓取时andro",
       "chapter": "ch16",
       "processed_at": "2026-12-29T06:20:26.807077+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
       "score": 19,
       "target_path": "src/part1-fundamentals/ch05-cpu-power/03-background-jobs-hibernation.md",
       "route_confidence": 19,
@@ -8667,7 +8667,31 @@
         "references",
         "ch05"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "status": "quarantined",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 19,
+      "quarantined_at": "2026-12-30T13:17:32+08:00",
+      "quarantined_run_id": "20261230-131528-10bd0cf0",
+      "run_id": "20261230-131528-10bd0cf0",
+      "quarantine_reason": "材料比较 Compose 和 Views 的滚动卡顿，未测量后台任务对前台的影响，也未比较应用休眠前后的冷启动成本。",
+      "routing_finding": {
+        "id": "routing-ccad50617c78fadc",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "《07-性能总览》讲的是 Compose UI 性能，误分到 5.3「后台执行、任务调度与 App Hibernation」。",
+        "details": "材料第 20–106 行给出 Pokedex 两种 UI 实现的滚动卡顿率之差。第 117–143 行解释 Baseline Profile 的预编译作用，没有区分普通冷启动、用户级休眠恢复和全局休眠恢复。不能据此判断 Job 等待原因或休眠恢复开销。请按 Compose 性能测试主题重新核对归属。",
+        "chapter": "5.3",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-28-Compose迁移与性能回归-研究材料/references/07-性能总览.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20261230-131528-10bd0cf0",
+        "created_at": "2026-12-30T13:17:32+08:00"
+      }
     },
     {
       "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2026-12-29-DeepScrape选择器复用-研究材料/02-coverage.md",
