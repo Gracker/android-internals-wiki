@@ -82,7 +82,7 @@ Accessibility、ContentCapture 和 Autofill 都会读取或描述界面状态，
 
 ### 两条方向相反的性能链
 
-无障碍框架里影响性能的工作主要落在两条路径上：
+排查无障碍开销时，我们先要回答的问题是开销落在哪条路径、哪个进程。无障碍框架里影响性能的工作主要落在两条路径上：
 
 - **事件上报**：应用把点击、焦点、文本、滚动或窗口内容变化通知给系统，系统再按照各项服务配置分发事件。
 - **节点查询**：`AccessibilityService` 查询窗口或节点，目标应用在 ViewRoot 所在线程生成 `AccessibilityNodeInfo`，再通过回调返回结果。ViewRoot 连接界面树和窗口系统，普通应用里这项工作通常运行在主线程消息循环上。
@@ -176,7 +176,7 @@ flowchart LR
 
 View 侧还有一层内容变化节流。`ViewRootImpl.SendWindowContentChangedAccessibilityEvent` 会合并兼容的 change types（变化类型），并按照 `ViewConfiguration.getSendRecurringAccessibilityEventsInterval()` 给出的间隔安排发送。
 
-统计对象分配时要注意版本。API 33 起，`AccessibilityEvent` 停用对象池，`obtain()` 和 `recycle()` 已弃用。r1 的 `obtain()` 每次都创建新对象，`recycle()` 是空方法。应用在 API 33 及以上需要新建事件时，直接用构造函数。要判断节流省了多少次上报，还得数实际发出的 Binder 事务。
+统计对象分配时先看版本。API 33 起，`AccessibilityEvent` 停用了对象池，`obtain()` 和 `recycle()` 也已弃用：r1 里 `obtain()` 每次都创建新对象，`recycle()` 是空方法，所以应用在 API 33 及以上需要新建事件时，直接用构造函数就行。至于节流省了多少次上报，我们数的是实际发出的 Binder 事务。
 
 <!-- gracker-diagram: ch07-06-viewroot-content-change-throttle -->
 ![ViewRoot 内容变化事件的合并与调度](../../assets/diagrams/ch07/ch07-06-viewroot-content-change-throttle.png)
@@ -201,7 +201,7 @@ View 侧还有一层内容变化节流。`ViewRootImpl.SendWindowContentChangedA
 
 读 `event.source` 就可能发起一次节点查询。`AccessibilityRecord.getSource()` 拿到有效的连接、窗口和节点 ID 后，会调用 `AccessibilityInteractionClient`。客户端先用窗口 ID 和节点 ID 查当前连接的 `AccessibilityCache`，命中就返回，未命中才向系统发请求。
 
-那连续两次调用 `getRootInActiveWindow()` 呢？r1 的客户端也查缓存，但用的是 `ACTIVE_WINDOW_ID` 和 `ROOT_NODE_ID` 两个占位 ID。系统收到请求后才解析出活动窗口，目标应用再找到根 View。返回的普通 View 节点按实际窗口 ID 和来源节点 ID 存入缓存，下一次用占位 ID 查，通常命不中刚返回的根节点。看 trace 时，别因为两次查的是同一个页面，就把第二次的跨进程调用和节点构造排除掉。
+那连续两次调用 `getRootInActiveWindow()` 呢？r1 的客户端也查缓存，但用的是 `ACTIVE_WINDOW_ID` 和 `ROOT_NODE_ID` 两个占位 ID。系统收到请求后才解析出活动窗口，目标应用再找到根 View。返回的普通 View 节点按实际窗口 ID 和来源节点 ID 存入缓存，下一次用占位 ID 查，通常命不中刚返回的根节点。所以看 trace 时，两次查的是同一个页面，第二次照样可能带着一次跨进程调用和节点构造。
 
 `findFocus()` 有单独的焦点缓存检查。按文本或 View ID 搜索没有查询前的缓存短路；无参 `refresh()` 则显式传入 `bypassCache=true`。
 
@@ -232,7 +232,7 @@ View 侧还有一层内容变化节流。`ViewRootImpl.SendWindowContentChangedA
 
 图：客户端可在滚动、禁用缓存或 bypass 时清除预取标志，两种返回模式的计数范围不同。PrivateHandler 只检测以自身为 target 的消息与回调，而这些消息仍位于关联 Looper 的共享队列中，PrivateHandler 看到的只是其中一部分。
 
-滚动判断也要对上窗口 ID。客户端按滚动事件的实际窗口 ID 记时间，查询时却用请求传入的窗口 ID 查表。`getRootInActiveWindow()` 传的是 `ACTIVE_WINDOW_ID`，不能只凭列表正在滚动就断定这次预取已关闭。我们定位成本时，要同时记录请求 API、窗口 ID、prefetch flags、缓存是否命中、虚拟节点 provider 和实际返回的节点数。
+滚动判断也要对上窗口 ID。客户端按滚动事件的实际窗口 ID 记时间，查询时却用请求传入的窗口 ID 查表。`getRootInActiveWindow()` 传的是 `ACTIVE_WINDOW_ID`，所以列表正在滚动时，预取有没有关闭要看这次请求的窗口 ID 能否和滚动记录对上。我们定位成本时，要同时记录请求 API、窗口 ID、prefetch flags、缓存是否命中、虚拟节点 provider 和实际返回的节点数。
 
 服务侧先通过同步的 `IAccessibilityServiceConnection` 方法完成系统路由，再进入 `AccessibilityInteractionClient` 的结果等待；后一个阶段的超时常量为 5000 ms，发生在发起查询的服务线程。这个超时只管结果等待这一段；超时那一刻，应用里已经在运行的节点回调照旧继续执行。目标应用承担的是另一类风险：ViewRoot looper 上多了节点创建任务，同一条线程上的输入分发、traversal（测量、布局与绘制）或逐帧回调就可能往后排。
 
@@ -259,7 +259,7 @@ Touch exploration（触摸探索）、按键过滤、手势观察和放大还会
 
 #### `importantForAccessibility` 只处理装饰与重复语义
 
-纯装饰图片、分隔线，以及语义已经由父控件完整表达的重复子元素，适合设置 `importantForAccessibility="no"`。`no` 不会自动隐藏重要的后代，`NO_HIDE_DESCENDANTS` 则把自身及后代都标为不重要，只适用于已经保留等价语义与操作的场景。服务若请求 `FLAG_INCLUDE_NOT_IMPORTANT_VIEWS`，框架仍可能纳入这些节点；importance 与隐私隔离是两回事，也不保证所有查询都减少固定数量的节点。
+纯装饰图片、分隔线，以及语义已经由父控件完整表达的重复子元素，适合设置 `importantForAccessibility="no"`。`no` 不会自动隐藏重要的后代，`NO_HIDE_DESCENDANTS` 则把自身及后代都标为不重要，只适用于已经保留等价语义与操作的场景。服务若请求 `FLAG_INCLUDE_NOT_IMPORTANT_VIEWS`，框架仍可能纳入这些节点；importance 与隐私隔离是两回事，各次查询减少的节点数也未必一样。
 
 <!-- gracker-diagram: ch07-06-a11y-importance-scope -->
 ![Accessibility importance 的语义与范围](../../assets/diagrams/ch07/ch07-06-a11y-importance-scope.png)
@@ -420,7 +420,7 @@ adb shell cmd accessibility stop-trace
 adb pull /data/misc/a11ytrace/a11y_trace.winscope
 ```
 
-r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 trace。要看客户端按 ID 查询是否命中缓存，可在 `-t` 的类型列表里加上 `AccessibilityInteractionClient`。命中时，客户端会在启用相应追踪的路径上记录 `findAccessibilityNodeInfoByAccessibilityId cache`。没看到这条记录时，还要核对客户端追踪是否生效，以及有没有向系统发出对应的查询。
+r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 trace。要看客户端按 ID 查询是否命中缓存，我们可以在 `-t` 的类型列表里加上 `AccessibilityInteractionClient`：命中时，客户端会在启用相应追踪的路径上记录 `findAccessibilityNodeInfoByAccessibilityId cache`；没看到这条记录，就回头核对客户端追踪有没有生效、有没有向系统发出对应的查询。
 
 停止命令会异步写入 Winscope 文件，我们拉取前要先确认文件已经生成。Tracing 会记录调用参数、线程和调用栈，本身也会增加运行开销，因此只适合短时间定位问题。
 
@@ -448,7 +448,7 @@ r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 t
 
 ### 运行时上下文与隐私
 
-`AccessibilityManager.isEnabled()` 查询的是框架当前是否启用了无障碍事件发送。Javadoc 也提醒过：产品 UI 或交互行为的调整要另找依据，别挂在这个状态上。它适合作为监控上下文；节点查询、输入辅助和具体服务的完整能力，要配合其他信息一起看。专门设置的分支往往测试不足，辅助技术用户反而拿到维护较差的体验。
+`AccessibilityManager.isEnabled()` 查询的是框架当前是否启用了无障碍事件发送，适合作为监控上下文。节点查询、输入辅助和具体服务的完整能力，要配合其他信息一起看。Javadoc 也提醒过：产品 UI 或交互行为的调整要另找依据——专门设置的分支往往测试不足，辅助技术用户反而拿到维护较差的体验。
 
 性能监控可把以下信息作为受控实验上下文：
 
@@ -489,7 +489,7 @@ r1 源码明确禁止在面向普通用户发布的 user build 上启用这项 t
 
 ## 内容捕获、自动填充与视图结构传输
 
-无障碍服务面向交互辅助，ContentCapture 和 Autofill 面向内容理解与字段填充。三者都可能遍历同一棵视图树，但开关状态、触发条件和归因方法，我们要各自独立判断。
+ContentCapture 和 Autofill 的开销要先和无障碍分开看：无障碍服务面向交互辅助，ContentCapture 和 Autofill 面向内容理解与字段填充。三者都可能遍历同一棵视图树，但开关状态、触发条件和归因方法，我们要各自独立判断。
 
 入口先分清：ContentCapture 持续向系统选定的服务报告页面内容变化；Autofill 由会话、字段焦点和显式请求等条件触发，需要新结构或响应时采集快照，也可以复用上下文。遍历是否发生、发生几次都由触发条件决定：一次焦点变化可能触发遍历，也可能只是复用上下文；一个会话可能采集一次，也可能采集多次。数据模型和进程路径随之不同。
 
@@ -562,7 +562,7 @@ flowchart LR
 
 #### `system_server` 负责会话，事件直送服务
 
-排查时先确认 Activity 能拿到 `ContentCaptureManager`，再看 `isContentCaptureEnabled()` 和服务的 allowlist（允许列表）。服务可以只允许某个包里的部分 Activity。r1 中，主会话尚未建立时，`isContentCaptureEnabled()` 也可能返回 `true`，单看这个值还不能确认连接已经就绪。
+排查时先确认 Activity 能拿到 `ContentCaptureManager`，再看 `isContentCaptureEnabled()` 和服务的 allowlist（允许列表）。服务可以只允许某个包里的部分 Activity。r1 中，主会话尚未建立时，`isContentCaptureEnabled()` 也可能返回 `true`，所以连接有没有就绪，还要看主会话是否已经建立。
 
 Activity 创建时，非 lite 模式的 `ContentCaptureManager` 通过主会话调用 `IContentCaptureManager.startSession()`，请求 `ContentCaptureManagerService` 建立会话。这个 AIDL 接口是 `oneway`。系统检查用户、组件和访问范围，`ContentCaptureService` 建立会话后通过 `IResultReceiver` 把状态和 `IContentCaptureDirectManager` Binder 返回给应用。
 
@@ -599,7 +599,7 @@ Activity 创建时，非 lite 模式的 `ContentCaptureManager` 通过主会话�
 
 #### 后续变化按 traversal 批量转交
 
-View 的出现、消失和交互变化先记录在 `AttachInfo` 中。`ViewRootImpl` 在 traversal 结束阶段调用 `notifyContentCaptureEvents()`，按队列分开处理：交互事件把 `AutofillId` 交给后台线程，消失事件也只需 ID。新出现的 View 才需要主会话通过 `mUiHandler` 准备 `ViewStructure`，随后交给应用进程的 `BackgroundThread`。r1 的 `mUiHandler` 绑定应用主 looper，普通应用窗口通常与它同线程，自建 ViewRoot 要单独确认。
+初始结构之后，View 的出现、消失和交互变化先记录在 `AttachInfo` 中。`ViewRootImpl` 在 traversal 结束阶段调用 `notifyContentCaptureEvents()`，按队列分开处理：交互事件把 `AutofillId` 交给后台线程，消失事件也只需 ID。新出现的 View 才需要主会话通过 `mUiHandler` 准备 `ViewStructure`，随后交给应用进程的 `BackgroundThread`。r1 的 `mUiHandler` 绑定应用主 looper，普通应用窗口通常与它同线程，自建 ViewRoot 要单独确认。
 
 <!-- gracker-diagram: ch07-06-contentcapture-dynamic-thread-handoff -->
 ![动态 ContentCapture 的两类入口与线程切换](../../assets/diagrams/ch07/ch07-06-contentcapture-dynamic-thread-handoff.png)
@@ -750,7 +750,7 @@ IME 自身的启动、`InputConnection` 和窗口动画问题见 [3.5 InputMetho
 
 Android 14 / API 34 起，`View.isImportantForAutofill()` 的文档把焦点触发和结构收录分开了：是否触发还看其他 View 属性和优化条件；结构可以包含所有 importance 取值的 View，包括 `no` 和 `noExcludeDescendants`。
 
-要确认 r1 里某个子节点为什么被收进来，先查 `AssistStructure`。手动请求、compat mode（兼容模式）或 PCC detection（Autofill 的字段分类检测流程）会设置 `AUTOFILL_FLAG_INCLUDE_NOT_IMPORTANT_VIEWS`。即使没设这个标志，`ViewGroup.populateChildrenForAutofill()` 仍会检查子节点的 importance、WebView 和字段特征以及设备配置。别把 `importantForAutofill` 当成隐私开关。
+要确认 r1 里某个子节点为什么被收进来，先查 `AssistStructure`。手动请求、compat mode（兼容模式）或 PCC detection（Autofill 的字段分类检测流程）会设置 `AUTOFILL_FLAG_INCLUDE_NOT_IMPORTANT_VIEWS`。即使没设这个标志，`ViewGroup.populateChildrenForAutofill()` 仍会检查子节点的 importance、WebView 和字段特征以及设备配置。所以 `importantForAutofill` 的定位是语义提示，和隐私开关是两回事。
 
 <!-- gracker-diagram: ch07-06-autofill-importance-request-gates -->
 ![Autofill 结构范围的组合判断](../../assets/diagrams/ch07/ch07-06-autofill-importance-request-gates.png)
@@ -771,7 +771,7 @@ Android 14 / API 34 起，`View.isImportantForAutofill()` 的文档把焦点触�
 
 自己维护虚拟层级时，ContentCapture 的出现和消失通知有不同的版本要求：
 
-- 节点出现：Android 12、13 上按挂接顺序逐个调用 `notifyViewAppeared()`。API 34 起可按这个顺序把多个 `ViewStructure` 放进列表，一次调用 `notifyViewsAppeared()`。r1 仍会逐项生成通知，不能把一次调用算成一个事件或一笔 Binder 事务。
+- 节点出现：Android 12、13 上按挂接顺序逐个调用 `notifyViewAppeared()`。API 34 起可按这个顺序把多个 `ViewStructure` 放进列表，一次调用 `notifyViewsAppeared()`。r1 仍会逐项生成通知，所以事件数和 Binder 事务数都要按实际发生的去数，一次调用本身给不出这两个数。
 - 节点消失：`notifyViewsDisappeared()` 从 API 29 就可用。传入非虚拟宿主 View 的 `AutofillId` 和非空的虚拟子节点 ID 数组。r1 会根据兼容性开关决定是否在这组通知前后加上视图树事件。应用的 target SDK 从 34 起默认启用这个开关。
 
 #### 避免重复触发
@@ -794,7 +794,7 @@ Android 14 / API 34 起，`View.isImportantForAutofill()` 的文档把焦点触�
 
 `ContentCaptureManager.setContentCaptureEnabled()` 在 API 37 已弃用。r1 中，弃用 flag 和针对 target SDK 37 及以上应用的兼容性变更同时启用时，这个调用不再生效。即使调用仍然有效，设备重启后也不会保留设置。官方建议面向 SDK 37 及以上的应用改用 `WindowManager.LayoutParams.FLAG_SECURE` 让敏感窗口退出内容捕获。它同时限制截图和非安全显示，不适合当性能开关。
 
-r1 的 `ViewStructure` 采集路径还可用 `importantForContentCapture` 控制页面内的报告范围。Autofill 要单独看：在 `AssistStructure.WindowNode` 的 Autofill 分支里，仅有 `FLAG_SECURE` 仍可继续调用 `dispatchProvideAutofillStructure()`。密码字段需要自动填充时，应保留正确的字段语义，再按字段敏感性、请求 flags、允许值和填充或保存阶段核对框架交给所选提供方的数据。不能据此保证提供方永远接触不到密码等值。
+r1 的 `ViewStructure` 采集路径还可用 `importantForContentCapture` 控制页面内的报告范围。Autofill 要单独看：在 `AssistStructure.WindowNode` 的 Autofill 分支里，仅有 `FLAG_SECURE` 仍可继续调用 `dispatchProvideAutofillStructure()`。密码字段需要自动填充时，应保留正确的字段语义，再按字段敏感性、请求 flags、允许值和填充或保存阶段核对框架交给所选提供方的数据；这几项核对给不出“提供方永远接触不到密码等值”的保证。
 
 
 ### WebView 与跨框架页面
