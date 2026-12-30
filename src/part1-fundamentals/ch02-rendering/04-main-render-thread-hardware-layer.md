@@ -1,10 +1,10 @@
 ---
 title: MainThread、RenderThread 与 Hardware Layer
 chapter: '2.4'
-status: ready-for-review
+status: finalized
 section: '2.4'
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
-last_verified: '2026-12-17'
+last_verified: '2026-12-30'
 last_verified_against: AOSP android-17.0.0_r1 frameworks/base HWUI/View/animation/ADPF, frameworks/native BufferQueue/BLAST/SurfaceFlinger, Perfetto and public SDK; Compose UI 1.11.4 graphicsLayer; android17-6.18-2026-06_r6 scheduler and dma-buf; historical tags only for version evolution
 confidence: medium
 last_idle_audit_at: '2026-11-13T14:41:54+08:00'
@@ -19,8 +19,9 @@ verification_scope_note: >-
   Hardware Layer promotion, allocation, damage, debug overlays, TextureView and PixelCopy.
   Compose UI 1.11.4 and kernel checks are scoped to the cited code. SQL tested on synthetic
   traces only; no device benchmarks, vendor driver validation or full historical survey.
-  The 2026-12-30 checks cover only the cited Android Developers guidance and the 2026-12-28
-  androidx-main snapshots of Metric.kt, FrameTimingQuery.kt and Offset.kt, not a release tag.
+  Macrobenchmark and offset examples use the cited Android Developers guidance and the
+  2026-12-28 androidx-main snapshots of Metric.kt, FrameTimingQuery.kt and Offset.kt, not a
+  release tag. The Android 5.0 animation comparison is limited to android-5.0.0_r1.
 sources:
 - type: aosp
   path: platform/frameworks/base/libs/hwui/renderthread/RenderThread.cpp
@@ -80,6 +81,10 @@ sources:
   path: platform/frameworks/base/core/java/android/view/View.java
 - type: aosp
   path: platform/frameworks/base/graphics/java/android/graphics/Bitmap.java
+- type: aosp
+  path: platform/frameworks/base/graphics/java/android/graphics/BaseCanvas.java
+  ref: android-17.0.0_r1
+  note: drawBitmap, throwIfCannotDraw and throwIfHwBitmapInSwMode
 - type: aosp
   path: platform/frameworks/native/libs/gui/BLASTBufferQueue.cpp
 - type: aosp
@@ -142,11 +147,11 @@ sources:
 - type: aosp
   path: platform/frameworks/base/core/java/android/view/ViewPropertyAnimator.java
   ref: android-5.0.0_r1
-  note: historical RT backend only; not the Android 17 implementation
+  note: mRTBackend is checked but never assigned in this tag
 - type: aosp
   path: platform/frameworks/base/core/java/android/view/ViewPropertyAnimatorRT.java
   ref: android-5.0.0_r1
-  note: historical RT backend only; not a public SDK API
+  note: internal backend implementation; its presence does not imply use by View.animate()
 - type: aosp
   path: 'AOSP android-17.0.0_r1: frameworks/base/libs/hwui/RenderProperties.h (promotedToLayer/effectiveLayerType/fitsOnLayer)'
 - type: aosp
@@ -196,7 +201,7 @@ sources:
   note: 2026-12-28 snapshot, lines 181–205 and 226–249
 - type: official
   path: https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt
-  note: 2026-12-28 snapshot, lines 25–78, 100–107, 120–137 and 191–247
+  note: 2026-12-28 snapshot, lines 25–78, 100–107, 120–137 and 150–247
 - type: official
   path: https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Offset.kt
   note: 2026-12-28 snapshot, lines 110–113 and 258–268
@@ -384,7 +389,9 @@ RenderThread 在 `DrawFrameTask::run()` 里创建 `TreeInfo`，用它保存渲�
 5. 根据输出目标、停止状态、本次 VSync 是否已绘制、是否有可绘内容等设置 skip reason（跳过绘制的原因）。
 6. 汇总 `UIRedrawRequired`（需要 UI 重新绘制）、`FrameDropped`（本帧被放弃）等同步结果。
 
-`CanvasContext::prepareTree()` 会导入 UI 侧的 `FrameInfo`、标记 SyncStart、推进动画、遍历 RenderNode，并释放未使用的预建 layer。这里有个容易看错的调用：没有其他跳帧原因时，它会调用 `mNativeSurface->reserveNext()`，返回值不为 `OK` 时会标记 `NoBuffer`。
+`CanvasContext::prepareTree()` 导入 UI 侧的 `FrameInfo`，标记 `SyncStart`，推进动画并遍历渲染树。一个窗口如果有多个根节点，只有本次提交的目标根节点按 `MODE_FULL` 同步属性和 DisplayList，其余根节点按 `MODE_RT_ONLY` 遍历。遍历结束后，HWUI 会释放没有用到的预建 layer。
+
+这里有个容易看错的调用：普通窗口没有其他跳帧原因时，`prepareTree()` 会调用 `mNativeSurface->reserveNext()`，返回值不为 `OK` 时会标记 `NoBuffer`。
 
 但在 `android-17.0.0_r1` 的设备端实现 `ReliableSurface.cpp` 里，HWUI 把 `DISABLE_BUFFER_PREFETCH` 定为 `true`。`reserveNext()` 直接返回 `OK`，不会执行后面的 `ANativeWindow_dequeueBuffer()`，也就不会从这里触发 `NoBuffer`。要查 buffer 反压，得去找后端实际取 buffer 的位置。
 
@@ -568,11 +575,11 @@ Perfetto 里的 flush 切片名随 Skia 后端、系统版本和 atrace 配置�
 
 ### RenderThread Animations：哪些动画能离开 UI traversal
 
-判断一段动画占不占 UI 线程，先要知道 HWUI 有没有把它交给 RenderThread。Android 17 的 HWUI 可以继续执行已经交给 RenderThread 的原生动画，省去每帧由 UI 线程重新提交的过程。所以一段动画能否走这条路径，要看它由谁创建、在哪里推进。alpha、translation、scale、rotation 这些 RenderNode 属性名只是属性名，执行线程由驱动方决定。
+同样是改 `translationX`，每帧的新值由谁算？Android 17 的 HWUI 可以在 RenderThread 上继续推进已交给它的原生动画，不用 UI 线程逐帧提交。但从 alpha、translation、scale、rotation 这些属性名看不出动画跑在哪条线程，得追到创建动画和更新属性的代码。
 
-Android 5.0 的 `ViewPropertyAnimator` 曾通过 `ViewPropertyAnimatorRT` 尝试把符合条件的动画交给 RenderThread；这是一段历史，Android 17 走的是另一条路。`android-17.0.0_r1` 的 `ViewPropertyAnimator.startAnimation()` 直接创建 `ValueAnimator`，由 `AnimationHandler` 的 Choreographer 回调驱动，`onAnimationUpdate()` 再更新 View/RenderNode 属性并触发失效。普通窗口中，这些工作仍在目标 View 的 UI 线程上执行。
+在 `android-17.0.0_r1`，`ViewPropertyAnimator.startAnimation()` 直接创建 `ValueAnimator`。`AnimationHandler` 通过 Choreographer 的帧回调推进动画，`onAnimationUpdate()` 再更新 View/RenderNode 属性并触发失效。普通窗口中，这些工作仍在目标 View 的 UI 线程上执行。
 
-例如下面这段代码在 Android 17 使用的就是上面这条 UI 驱动路径，没有设置 update listener 也一样，它不会自动切到历史上的 RT 后端：
+比如下面这段动画，即使没设置 update listener，Android 17 也在 UI 线程上更新位移和透明度：
 
 ```java
 view.animate()
@@ -582,7 +589,9 @@ view.animate()
         .start();
 ```
 
-内容不变时，这类属性动画通常可以复用 DisplayList，使用 Hardware Layer 时还可能复用已栅格化的内容。不过这些复用收益只关乎绘制结果的缓存，要判断动画跑在哪条线程，还得看它的驱动方。`withLayer()` 管理的是临时 layer 的建立与恢复，动画的驱动线程也不归它管。
+内容不变时，这类属性动画通常可以复用 DisplayList，使用 Hardware Layer 时还可能复用已栅格化的内容。`withLayer()` 负责建立临时层、恢复原来的层类型，不改变动画的驱动线程。
+
+`android-5.0.0_r1` 里确实有 `ViewPropertyAnimatorRT`，但 [ViewPropertyAnimator.startAnimation()](https://android.googlesource.com/platform/frameworks/base/+/android-5.0.0_r1/core/java/android/view/ViewPropertyAnimator.java#862) 只有在 `mRTBackend` 非空时才会调用它。这个版本的 `ViewPropertyAnimator` 声明了该字段，却没有给它赋值，所以普通 `View.animate()` 仍会执行 `ValueAnimator.ofFloat()`。
 
 框架内部仍有 RT 动画入口。例如 `RippleForeground` 的硬件路径创建 `RenderNodeAnimator`，再通过 `RecordingCanvas` 设置目标并启动。Android 17 的 `android.view.RenderNodeAnimator` 及其 `android.graphics.animation` 基类都标有 `@hide`，属于平台内部接口，普通 App 可用的公开 SDK 方案里没有它们。
 
@@ -602,11 +611,18 @@ Perfetto 中可把 UI 的 animation 回调、traversal 与 RT 的 `prepareAndDra
 
 Trace 里有 ADPF（Android Dynamic Performance Framework）的性能提示，CPU 就提频了吗？要回答这个问题，先分清 HWUI 上报的工作时长和 CPU 实际运行的时间。
 
-AOSP Android 14 已经用 `HintSessionWrapper` 上报工作时长。Android 17 的 `CanvasContext::draw()` 把 `WorkloadTarget` 交给这个封装来更新会话的目标时长。`didDraw` 为真时，HWUI 从帧开始到统计点的时长里扣除本帧的 dequeue 时长和 `mIdleDuration`，再扣除同步延迟与上次 dequeue 时长中较小的一个，才把结果交给 `reportActualWorkDuration()`。这里的 `mIdleDuration` 由 RT 动画回调按帧时间计算，和 CPU 空闲状态无关。会话初始化失败或时长超出有效范围时，相应的上报会跳过。
+AOSP Android 14 已经用 `HintSessionWrapper` 上报工作时长。看 Android 17 的实现，先分清会话里的两个值：
+
+- **目标时长**：`CanvasContext::draw()` 传入 `WorkloadTarget`。`HintSessionWrapper` 按 `Properties::targetCpuTimePercentage` 缩放，只有结果在有效范围内且不同于上次的值，才更新目标。
+- **实际工作时长**：`didDraw` 为真时，HWUI 从 `FrameStartTime` 到统计点的时间里扣除本帧记入的 dequeue 时长和 `mIdleDuration`，再扣除同步延迟与上次记入的 dequeue 时长中较小的一个。结果交给 `reportActualWorkDuration()`。会话初始化失败或时长超出有效范围，就不会上报。
+
+对照 Trace 时，别把看到的每段 `dequeueBuffer` 都减掉。普通窗口里，dequeue 如果早于本帧的 `SyncStart` 开始，HWUI 就把本帧的 `DequeueBufferDuration` 记为零。`mIdleDuration` 则由 RenderThread 的 `doFrame()` 根据当前时间和帧时间计算，跟 CPU 的 idle 状态无关。
 
 提示只给调度和电源策略提供参考。温控、功耗、并发负载和设备策略都会影响结果。我们要核对线程在哪个 CPU 上运行、对应的频率和空闲状态，再看 GPU 工作和这一帧是否按时完成。
 
-Android 16（API 36）起，`SystemHealthManager.getCpuHeadroom()` 和 `getGpuHeadroom()` 可以查询估算的剩余算力；某次提示有没有生效，要另外确认。设备不支持相应查询时会抛出 `UnsupportedOperationException`；暂时取不到数据时可能返回 `Float.NaN`，别把它当成余量为零。查询涉及同步 Binder 调用，首次调用可能更慢，短于最小查询间隔还可能拿到缓存结果。不要在 UI 线程或 RenderThread 上调用或等结果。
+Android 16（API 36）起，可以在 `SystemHealthManager` 实例上调用 `getCpuHeadroom(null)` 和 `getGpuHeadroom(null)`，用默认参数查询 CPU 和 GPU 的估算余量。设备不支持相应查询时会抛出 `UnsupportedOperationException`；暂时取不到数据时可能返回 `Float.NaN`，别把它当成余量为零。
+
+查询涉及同步 Binder 调用，首次调用或更改参数后可能更慢。`getCpuHeadroomMinIntervalMillis()` 和 `getGpuHeadroomMinIntervalMillis()` 分别给出最小查询间隔，查得更勤可能拿到缓存结果。不要在 UI 线程或 RenderThread 上发起查询或等结果，也别用一次余量读数判断某次提示有没有生效。
 
 ### Perfetto：沿同一个 VSync ID 找证据
 
@@ -618,7 +634,9 @@ Android 12（API 31）起，可以用 FrameTimeline 对照 App `SurfaceFrame` �
 
 未丢弃的窗口 buffer 帧如果有对应的 expected 切片，就比较两条切片的结束时间。Android 17 的 `SurfaceFrame::setAcquireFenceTime()` 取实际入队时刻和 acquire fence 信号时间中较晚的一个；传入 `SIGNAL_TIME_PENDING` 时用入队时刻。丢弃帧的 actual 切片则结束在丢弃时刻。别拿这个时刻算 App 完成绘制花了多久。
 
-App actual 的结束时间只是 App 侧的终点，和上屏时间是两回事。高刷新率、可变刷新率和调度 offset（相对目标 VSync 的时间偏移）都会改变预算，16.67 ms 这个阈值要跟着这些条件一起看。
+如果只有 actual，先查预测是否过期。Android 17 的 `SurfaceFrame::trace()` 在预测过期时会跳过 expected，连 actual 的起点也是从结束时间往前推算的。这种切片的长度不能用来还原 `doFrame` 的起点。要查 UI 线程何时开始执行，直接看 `Choreographer#doFrame`。
+
+App actual 的结束时间和上屏时间是两回事。高刷新率、可变刷新率和调度 offset（相对目标 VSync 的时间偏移）都会影响帧预算，不能把 16.67 ms 当成每一帧的截止时间。
 
 #### 第二步：检查 UI 线程
 
@@ -691,14 +709,23 @@ ORDER BY s.ts;
 
 #### 从 Macrobenchmark 的帧耗时回到 Trace
 
-列表从 Views 迁到 Compose，滚到同一行时截图一样，滚动也一样流畅吗？我们可以在同一台真机上，用相同的编译模式、列表数据和滑动路径，对比迁移前后 `FrameTimingMetric` 给出的帧耗时分布。首次进入页面要单独测。比如在 `setupBlock` 里已经打开了页面，`measureBlock` 只做滚动，这次打开页面的耗时就没算进去。[来源: Compose 性能实战课](https://developer.android.com/codelabs/jetpack-compose-performance) [来源: Macrobenchmark 的准备与测量步骤](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
+列表从 Views 迁到 Compose，滚到同一行时截图一样，滚动也一样流畅吗？用同一台真机，给两个版本都配好接近发布版、可分析（`profileable`）且不可调试的构建。保持编译模式、列表数据和滑动路径一致，再比较 `FrameTimingMetric` 给出的帧耗时分布。[来源: Compose 性能实战课](https://developer.android.com/codelabs/jetpack-compose-performance)
+
+把首次进入页面和连续滚动分开测。比如只测滚动，可以把 `startupMode` 设为 `null`，在 `setupBlock` 打开列表并等它就绪，在 `measureBlock` 里滑动。这样测不到打开页面的成本。别把这套准备步骤原样搬到 `StartupMode.COLD`：它会在两个代码块之间杀掉应用进程。要测首次进入，就把打开页面的操作放进测量段，并记清当时进程是否已经启动。Android 14 之前，Macrobenchmark 重置编译状态时需要重装 APK，别假定上次准备的应用数据还在。[来源: Macrobenchmark 的准备与测量步骤](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
 
 在 2026-12-28 的 `androidx-main` 源码快照里，`FrameTimingMetric` 用 `FrameTimingQuery` 配对切片、计算时间差，再把纳秒换成毫秒。核对项目结果时，要看实际依赖的 `benchmark-macro` 版本。[来源: Metric.kt:226–249](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt#L226-L249)
 
 - `frameDurationCpuMs` 从进程主线程的 `Choreographer#doFrame` 开始，算到同一帧 RenderThread 上以 `DrawFrame` 开头的切片结束。比如主线程在 `postAndWait` 里等 RenderThread 处理完上一帧，这段等待也算在内。别把这个时间跨度当成两条线程的 `Running` 时间之和。[来源: FrameTimingQuery.kt:25–65、102](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L25-L102)
 - `frameOverrunMs` 从 Android 12（API 31）起可用。查询取 App 的 actual 切片和 RenderThread 绘制切片中较晚的结束时刻，减去 expected 切片的结束时刻。正值表示超时，负值表示还有余量。源码注释解释了为什么要取较晚的一个：actual 切片有时会过早结束，直接用它的结束时刻算，会低估耗时。[来源: FrameTimingQuery.kt:77–78、104–107](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L77-L107)
 
-即使迁移后 `frameOverrunMs` 的 P95、P99 从负变正，单凭这两个数也判断不了是不是重组拖慢了主线程。回到这段滚动的 Trace，找出错过截止时间的那一帧，对齐 `doFrame`、`DrawFrames` 和线程调度轨道，先分清主线程是在执行组合、布局，还是在等 CPU 或 RenderThread。[来源: 帧指标与分位数](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) [来源: FrameTimingQuery.kt:100–107](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L100-L107)
+数一遍 Trace 里的 `DrawFrames`，为什么和 `frameCount` 对不上？这个快照只统计配对成功的帧。前面 SQL 筛出的 `prepareAndDraw` 不匹配 `DrawFrame` 前缀。即使是 `DrawFrames`，也要看能不能找到同一帧的其他切片：
+
+- API 31 起，先用 RenderThread 切片的帧 ID 找主线程的 `doFrame`。再从还没用过的 actual 切片里倒着找一条，要求它覆盖 `doFrame` 的中点，且起点早于 `doFrame` 开始后 50 微秒。最后用这条 actual 的帧 ID 找 expected。四条切片缺一条，这一帧就进不了样本。如果有 UI 和 RT 切片，整段 Trace 却缺少 actual 或 expected，查询会直接报错。
+- API 31 之前，查询按时间配对，找包含 RenderThread 绘制起点的 `doFrame`，不要求有 FrameTimeline。[来源: FrameTimingQuery.kt:120–247](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L120-L247)
+
+所以看 P95、P99 时，我们也要对照 `frameCount`。比如去掉一批耗时很短的无效刷新，慢帧占比就可能升高，分位值反而变大。[来源: 帧指标与分位数](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) [来源: Metric.kt:194–202](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt#L194-L202)
+
+即使 `frameOverrunMs` 的 P95、P99 从负变正，也不能直接归因于重组。计算式只用到了几个时间戳。回到滚动的 Trace，选一帧确实超时的样本，对齐 `doFrame`、`DrawFrames` 和调度轨道，看主线程是在执行组合、布局，还是在等 CPU 或 RenderThread。[来源: FrameTimingQuery.kt:100–107](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L100-L107)
 
 要查哪次状态读写触发了重组，可以单独录一份重组追踪。按官方文档，设备需要 API 29 或以上版本，`runtime-tracing` 需要 1.13.0 或更高版本。重组追踪比普通组合追踪开销高，只用于调试。复测帧耗时前先关掉它。[来源: Compose 系统追踪文档](https://developer.android.com/develop/ui/compose/tooling/tracing)
 
@@ -780,7 +807,7 @@ GPU 与 display fence 的等待点还涉及 `dma_fence`（内核表示异步硬�
 
 | 版本 | 已核对的变化 | 对分析方法的影响 |
 |:---|:---|:---|
-| Android 5.0 / API 21 | HWUI RenderThread、`RenderNodeAnimator`、`ViewPropertyAnimatorRT` 已进入平台 | 硬件加速窗口形成 UI 记录、RT 渲染的线程分工，部分属性动画可由 RT 推进 |
+| Android 5.0 / API 21 | 已有 HWUI RenderThread、`RenderNodeAnimator` 和 `ViewPropertyAnimatorRT` | UI 录制、RT 渲染。`android-5.0.0_r1` 的 `ViewPropertyAnimator` 没有初始化 `mRTBackend`，不能据此把 `View.animate()` 算作 RT 动画 |
 | Android 7.0 / API 24 | FrameMetrics API；`Bitmap.prepareToDraw()` 文档说明从 N 起可触发 RenderThread 异步上传 | App 可观察更细帧耗时，也可提前准备即将绘制的 Bitmap |
 | Android 8.0 / API 26 | `Bitmap.Config.HARDWARE` | 适合只绘制的不可变图片；仍要考虑导入、同步、内存与软件访问限制 |
 | Android 11 / API 30 | `BLASTBufferQueue.cpp` 已进入 AOSP 主线 | 普通窗口的 buffer 与 SurfaceControl transaction 结合更紧，BufferQueue slot/fence 机制仍在 |
@@ -900,7 +927,7 @@ Hardware Layer 描述单个 RenderNode 的中间合成策略：先把该节点�
 - 窗口开启硬件加速，View 保持 `LAYER_TYPE_NONE`：现代 App 的常规路径；
 - 窗口开启硬件加速，View 使用 `LAYER_TYPE_HARDWARE`：显式要求中间 hardware layer；
 - View 使用 `LAYER_TYPE_SOFTWARE`：该 View 走软件 Bitmap cache，再进入宿主绘制；
-- 窗口没有硬件加速：`LAYER_TYPE_HARDWARE` 会表现得与 software layer 相近，拿不到 HWUI RenderThread hardware layer。
+- 窗口没有硬件加速：普通 View 即使设了 `LAYER_TYPE_HARDWARE`，绘制行为也和 `LAYER_TYPE_SOFTWARE` 一样，不会在 RenderThread 上建硬件层。
 
 `LAYER_TYPE_NONE` 只表示没有显式 View layer，它不会强制每帧 measure、layout 或重录 DisplayList。这些工作是否发生，仍由布局请求、`invalidate()`、当前帧属性和 RenderNode dirty state（内容或属性已失效、等待更新的状态）决定。
 
@@ -956,9 +983,11 @@ Software Layer 的 Bitmap 在硬件加速窗口中仍需成为 GPU 可采样资�
 
 `View.buildLayer()` 内部仍会为软件层调用 `buildDrawingCache(true)`，但公开的 `buildDrawingCache()` 和它的布尔参数重载从 API 28 起都已废弃。硬件加速窗口里手动建这份缓存，可能多做一次软件绘制并占用内存。动画需要临时层时用 `setLayerType()`。
 
-如果只想给一小块 View 做软件快照，可以用 Bitmap 创建 Canvas，再调用 `view.draw(canvas)`。这种方式可能漏掉硬件 Bitmap、实时阴影和轮廓裁剪，`TextureView` 的外部内容也画不出来。
+只想给一小块 View 做软件快照，可以用可变 Bitmap 创建 Canvas，再调用 `view.draw(canvas)`。先查子树里有没有 `Bitmap.Config.HARDWARE`。在 Android 17，普通软件 Canvas 的 `drawBitmap()` 画到这种图片时，[BaseCanvas](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/BaseCanvas.java#729) 会抛出 `IllegalArgumentException`。`TextureView` 则不会画出外部内容。即使生成了快照，实时阴影和轮廓裁剪也可能与窗口里的效果不同。
 
-要截取窗口内容，API 26 起可以用 `PixelCopy.request()` 的 Window 重载。先确认窗口有 DecorView 和有效的 Surface，至少绘制过一次再请求复制，否则可能抛出 `IllegalArgumentException` 或收到失败回调。目标 Bitmap 必须可变且未回收，前面提到的 `Bitmap.Config.HARDWARE` 不在此列。
+要截取窗口内容，API 26 起可以用 `PixelCopy.request()` 的 Window 重载。它复制的是窗口 Surface 最近入队的 buffer，不能据此判断这帧已经上屏。目标 Bitmap 必须可变且未回收，不能用 `Bitmap.Config.HARDWARE`。
+
+窗口还没有 DecorView 或有效的 Surface 时，请求会抛出 `IllegalArgumentException`。可以用 `OnDrawListener` 确认窗口至少绘制过一次再请求。若回调返回 `ERROR_SOURCE_NO_DATA`，说明还没有可复制的 buffer，等窗口产出一帧后再试。源受硬件保护或已经销毁时，可能返回 `ERROR_SOURCE_INVALID`。
 
 ### `buildLayer()`：显式预建的调用链
 
@@ -1274,7 +1303,7 @@ Compose UI 1.11.4 的核心语义是：
 
 选了 `ModulateAlpha` 也可能看到离屏绘制。先查有没有生效的 `RenderEffect`，以及是否正在做需要离屏层的越界滚动效果。再查 `GraphicsLayerScope` 的两个属性：在 Compose UI 1.11.4 中，`blendMode` 只要不是默认的 `SrcOver`（源内容覆盖目标），或者 `colorFilter` 不为 `null`，都会强制离屏，效果等同于 `Offscreen`。
 
-下面的代码显式要求 Offscreen，适合需要把 `BlendMode` 限制在当前 composable 内容范围内的场景：
+如果希望 `BlendMode.Clear` 只清除当前 composable 的内容，不影响背后已经画好的像素，可以显式指定 `Offscreen`。下面只展示图层配置，没画蒙版：
 
 ```kotlin
 Box(
@@ -1286,7 +1315,9 @@ Box(
 )
 ```
 
-用 Offscreen 时，如果一部分内容没画出来，先对照绘制坐标和 layer bounds（图层范围）。超出这个范围的内容会在离屏绘制时被裁掉。只有 rotation/translation 变化且内容不变时，复用概率较高；state 变化导致内容重新绘制时，离屏结果也要更新。优化 Compose 时，recomposition（状态变化触发的重算）、measure/layout、draw layer、宿主 RenderThread 与 GPU 要一起看，别把所有成本都归到 `graphicsLayer`。
+如果一部分内容没画出来，先对照绘制坐标和图层范围。Compose UI 1.11.4 中，`Offscreen` 会裁掉范围之外的内容。即使用默认的 `Auto`，把 alpha 调到小于 1 也可能遇到同样的裁剪，光看 `clip = false` 判断不了。
+
+如果只改旋转角度或平移距离，内容不变，已有的绘制结果就有机会复用。状态变化引起内容重绘时，离屏结果也要更新。排查时把重组（recomposition）、测量与布局、图层绘制、宿主 RenderThread 与 GPU 的工作分开看。
 
 比如，标题跟着列表滚动，截图能看出标题的位置，却看不出移动它时有没有触发重组。在组合函数里先读滚动值，再把算好的偏移量传给 `Modifier.offset(x, y)`，滚动值变化就可能触发重组。如果只需要移动标题，可以在 `Modifier.offset { ... }` 的 lambda 里读滚动值，把读取推迟到布局阶段，省去这次读取引起的重组。只把算好的值包进 lambda，读取时机没变。[来源: Compose 性能实践，推迟状态读取](https://developer.android.com/develop/ui/compose/performance/bestpractices)
 
@@ -1370,7 +1401,7 @@ Hardware Layer 是 HWUI 内部的 RenderNode 中间渲染结果。它用一次�
 | 版本 | 已核对的变化 | 当前解释 |
 |:---|:---|:---|
 | Android 3.0 / API 11 | `View.setLayerType()`、Hardware Layer 随硬件加速 View 系统进入 API | 早期 API 起点 |
-| Android 5.0 / API 21 | HWUI 引入 RenderThread 架构 | Hardware Layer 的准备与离屏绘制进入现代 UI/RT 分工 |
+| Android 5.0 / API 21 | HWUI 已有 RenderThread | 分析硬件层时要区分 UI 录制与 RT 侧的准备、离屏绘制 |
 | Android 10 / API 29 | `RenderNode` 成为公开 API，提供 `setUseCompositingLayer()` | 可在 RenderNode 级显式要求中间缓冲 |
 | Android 12 / API 31 | `View.setRenderEffect()` / RenderEffect 进入公开 API | ImageFilter/effect 需要结合自动升层与离屏成本分析 |
 | Android 17 / API 37 | 源码锚点：`promotedToLayer()`、`effectiveLayerType()`、damage queue、Skia layer render 与 `CanvasContext::buildLayer()` | 当前条件、方法名和资源生命周期按 `android-17.0.0_r1` 解读 |
@@ -1437,7 +1468,7 @@ Compose 的 `graphicsLayer`、`CompositingStrategy` 与 `rememberGraphicsLayer()
 - [android.view.RenderNodeAnimator（平台隐藏接口）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/RenderNodeAnimator.java)
 - [android.graphics.animation.RenderNodeAnimator（平台隐藏接口）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/animation/RenderNodeAnimator.java)
 - [RippleForeground.java](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/drawable/RippleForeground.java)
-- [Android 5.0 ViewPropertyAnimator.java（历史 RT 后端入口）](https://android.googlesource.com/platform/frameworks/base/+/android-5.0.0_r1/core/java/android/view/ViewPropertyAnimator.java)
+- [Android 5.0 ViewPropertyAnimator.java（检查 mRTBackend 的声明与调用条件）](https://android.googlesource.com/platform/frameworks/base/+/android-5.0.0_r1/core/java/android/view/ViewPropertyAnimator.java)
 - [Android 5.0 ViewPropertyAnimatorRT.java（历史内部实现）](https://android.googlesource.com/platform/frameworks/base/+/android-5.0.0_r1/core/java/android/view/ViewPropertyAnimatorRT.java)
 - [RenderNode.java](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/graphics/java/android/graphics/RenderNode.java)
 - [RenderProperties.h](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/libs/hwui/RenderProperties.h)
