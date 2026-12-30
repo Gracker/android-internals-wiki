@@ -136,7 +136,7 @@ consolidated_from:
 
 具体到排障，Winscope 适合回答这些问题：目标窗口是否进入可见状态，目标 layer 是否带 buffer，哪一层遮住了它，哪笔 transaction 修改了位置或透明度，转场参与者是否被合并或中止，触摸区域与焦点是否匹配。
 
-下文沿用 trace 和源码里的英文名。layer 是 SurfaceFlinger 管理的合成节点，buffer 承载 Producer 提交的像素，transaction 是一批状态修改。fence 用来协调 CPU、GPU 和显示硬件的读写，present 指显示栈的呈现动作与反馈。物理屏上的 present fence 提供系统侧的呈现时间线索，虚拟显示的 present fence 表示输出 buffer 何时可读。要知道某个像素何时点亮，还得做光学测量。
+下文沿用 trace 和源码里的英文名，我们先约定几个词：layer 是 SurfaceFlinger 管理的合成节点，buffer 承载 Producer 提交的像素，transaction 是一批状态修改。fence 用来协调 CPU、GPU 和显示硬件的读写，present 指显示栈的呈现动作与反馈。物理屏上的 present fence 提供系统侧的呈现时间线索，虚拟显示的 present fence 表示输出 buffer 何时可读。要知道某个像素何时点亮，还得做光学测量。
 
 > 源码基线：AOSP `android-17.0.0_r1`；涉及 fence 或显示驱动等待时，kernel 参考 `android17-6.18-2026-06_r6`。
 
@@ -188,7 +188,7 @@ Winscope 里各个数据源分别记录什么、能确认什么，我们列在�
 
 #### SurfaceView 与独立 Surface
 
-SurfaceView 的主体内容走独立的 buffer stream（连续提交的图像缓冲序列）。在 Android 17 的 SF 快照里展开 SurfaceView container（容器层），可以找到接收内容的 BLAST child 和按条件显示的背景 color layer。`BLASTBufferQueue` 把 buffer、fence 和 frame number 放进事务。查位置、crop（裁剪区域）、显隐和相对 Z，先看 container；查内容帧和 destination frame，选中 BLAST child。
+SurfaceView 的主体内容走独立的 buffer stream（连续提交的图像缓冲序列）。在 SF 快照里展开 SurfaceView container（容器层），可以找到接收内容的 BLAST child 和按条件显示的背景 color layer。`BLASTBufferQueue` 把 buffer、fence 和 frame number 放进事务。查位置、crop（裁剪区域）、显隐和相对 Z，先看 container；查内容帧和 destination frame，选中 BLAST child。
 
 container 移动了，只能说明这次快照里的几何变了。要判断同一帧是否换了内容，先对比前后快照中同一个 child 的 buffer 和 frame number，再核对目标 Display 的合成与 present 记录。
 
@@ -263,7 +263,7 @@ Android 15 起，各类 Winscope trace 接入 Perfetto：每种 trace 都是一�
 
 #### Android 14 及更早版本
 
-Android 14 及更早版本要按数据源查命令。例如 WM 用 `adb shell wm tracing start` 和 `adb shell wm tracing stop`，文件在 `/data/misc/wmtrace` 下。不能据此推断所有旧版数据源都走这个目录：官方旧版指南里的 SF transactions 已经用 Perfetto，userdebug/eng 的转场跟踪默认常开。具体入口和字段看目标构建。
+Android 14 及更早版本要按数据源查命令。例如 WM 用 `adb shell wm tracing start` 和 `adb shell wm tracing stop`，文件在 `/data/misc/wmtrace` 下。这只是 WM 一路的入口，其他旧版数据源要分别确认：官方旧版指南里的 SF transactions 已经用 Perfetto，userdebug/eng 的转场跟踪默认常开，具体入口和字段看目标构建。
 
 旧 trace 仍可用 Winscope 加载。Android 17 的 `RequestedLayerState` 是 SF FrontEnd 接收的请求状态，`LayerSnapshot` 是计算继承、裁剪和可见性后的快照，这套对象模型和旧版实现不一一对应。
 
@@ -350,7 +350,7 @@ adb pull /data/misc/perfetto-traces/winscope_window_debug.perfetto-trace .
 
 #### 6.1 锁定 Display 与时间点
 
-先记录异常发生的 `displayId` 和时间戳。Winscope 录屏默认选活动 Display，多显示屏选择要求设备上的 `screenrecord` 为 1.4 或更高版本，旧版只能选单屏。用录像定位现象，再点选时间轴上的 WM 或 SF 行，用左右方向键查看该数据源相邻的状态。一步对应一条采样记录，不一定是一次屏幕刷新。
+我们先记录异常发生的 `displayId` 和时间戳。Winscope 录屏默认选活动 Display，多显示屏选择要求设备上的 `screenrecord` 为 1.4 或更高版本，旧版只能选单屏。用录像定位现象，再点选时间轴上的 WM 或 SF 行，用左右方向键查看该数据源相邻的状态。一步对应一条采样记录，不一定是一次屏幕刷新。
 
 #### 6.2 在 WindowManager 找逻辑对象
 
@@ -360,7 +360,7 @@ WM 中还不可见时，继续检查 Activity/Task 状态、transition、Insets�
 
 #### 6.3 按出图类型找 SF 对象
 
-视频、相机和游戏的画面都可能走不同的 Surface。先查解码器、相机或 EGL/Vulkan 实际往哪里写。EGL 是连接 OpenGL ES 等渲染 API 与窗口 Surface 的接口。输出到 SurfaceView 时展开独立内容层；走 TextureView 时和普通 View/Compose 一样，先看宿主 App Window layer。单凭内容类型或图形 API，无法断定 SF 里一定多出一层。
+视频、相机和游戏的画面都可能走不同的 Surface，我们先查解码器、相机或 EGL/Vulkan 实际往哪里写。EGL 是连接 OpenGL ES 等渲染 API 与窗口 Surface 的接口。输出到 SurfaceView 时展开独立内容层；走 TextureView 时和普通 View/Compose 一样，先看宿主 App Window layer。SF 里到底有没有多出一层，要看像素实际写到了哪个 Surface，单凭内容类型或图形 API 还判断不了。
 
 PiP（Picture-in-Picture，画中画）、分屏和桌面窗口还要记录 task leash、transition leash、caption（窗口标题栏）、dim、wallpaper、IME 和 SystemUI layer。
 
@@ -409,7 +409,7 @@ Requested geometry/effects 是该 layer 提交的几何与效果请求，Calcula
 
 Winscope 能定位第一次观察到异常的快照。状态都对但画面卡顿时，另采包含线程调度和渲染信息的 Perfetto trace，检查 UI thread、RenderThread、Binder、SF、HWC/DisplayHAL、GPU 与 I/O。DisplayHAL 是系统访问显示硬件的接口层。
 
-Android 12 起可加 `android.surfaceflinger.frametimeline`。在 Perfetto 里选中应用的 Actual Timeline 切片，对照 Expected Timeline，再沿连线看对应的 SF 帧。先确认层名和帧标识：[Perfetto 指南](https://perfetto.dev/docs/data-sources/frametimeline)注明不支持 SurfaceView，Android 17 的 `SurfaceFrame::trace()` 也会跳过帧标识无效的记录。不能拿宿主帧代替独立内容帧，更不能从缺少切片推断 Producer 没出帧。
+Android 12 起可加 `android.surfaceflinger.frametimeline`。在 Perfetto 里选中应用的 Actual Timeline 切片，对照 Expected Timeline，再沿连线看对应的 SF 帧。先确认层名和帧标识：[Perfetto 指南](https://perfetto.dev/docs/data-sources/frametimeline)注明不支持 SurfaceView，Android 17 的 `SurfaceFrame::trace()` 也会跳过帧标识无效的记录。所以宿主帧代表不了独立内容帧，两者要分开看；切片缺失也说明不了 Producer 没出帧。
 
 若 buffer 到达、latch（SF 选取 buffer 进入本次合成）或 present 受 fence 限制，再核对指定 kernel tag 的 [`sync_file.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/sync_file.c) 和 [`dma-fence.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-fence.c) 语义，并结合设备 vendor 驱动轨迹；AOSP kernel 文件解释的是公共同步语义，具体等待来源取决于设备驱动。
 
@@ -441,8 +441,8 @@ container 已移动而 child 沿用旧 buffer，未必是异常：几何和内�
 
 如果持续错位，先问一句：这笔修改要跟宿主重绘，还是跟 SurfaceView 的下一帧？
 
-- 跟宿主重绘：`AttachedSurfaceControl.applyTransactionOnDraw()`（API 31 起）请求把事务并入下一次绘制，本身不安排重绘。没有其他变化时，可能需要调用 `View.invalidate()`。Android 17 的 `ViewRootImpl` 在窗口已移除或未启用硬件渲染时会直接 `apply()`，返回 `true` 也不能证明已经等到了宿主帧。
-- 跟 SurfaceView 内容：`SurfaceView.applyTransactionToFrame()`（API 34 起）要求底层 Surface 已存在，否则抛出 `IllegalStateException`。要精确绑定下一帧，先暂停渲染，调用后再出帧。持续出帧时无法确定绑定哪一帧；之后不再出帧，事务可能一直不生效。
+- 跟宿主重绘：`AttachedSurfaceControl.applyTransactionOnDraw()`（API 31 起）请求把事务并入下一次绘制，本身不安排重绘。没有其他变化时，可能需要调用 `View.invalidate()`。Android 17 的 `ViewRootImpl` 在窗口已移除或未启用硬件渲染时会直接 `apply()`，这时返回 `true` 只对应那次直接 `apply()`，宿主帧有没有等到还要另行核对。
+- 跟 SurfaceView 内容：`SurfaceView.applyTransactionToFrame()`（API 34 起）要求底层 Surface 已存在，否则抛出 `IllegalStateException`。要精确绑定下一帧，先暂停渲染，调用后再出帧。持续出帧时，绑到哪一帧没有定义；之后不再出帧，事务可能一直不生效。
 
 读平台源码时再跟进 `mergeWithNextTransaction()`：`SurfaceView` 的位置更新可以交给 `ViewRootImpl`，而 `applyTransactionToFrame()` 取自身 BLAST 队列最后获取的帧号加一。先核对是哪条队列，再比较帧号。这个合并方法是内部实现入口。
 
@@ -463,9 +463,9 @@ SF 中找不到独立 TextureView layer 属于正常拓扑。我们先确认宿�
 
 #### 点击无响应
 
-SF 的 `TRACE_FLAG_INPUT` 记录输入窗口属性和 touchable region，不能证明某次点击派发给了谁。要看派发记录，还要采 `android.input.inputevent`。Android 17 在 `ro.debuggable` 为假时不创建这个后端；普通 user 构建即使配了规则也拿不到这路数据。
+SF 的 `TRACE_FLAG_INPUT` 记录输入窗口属性和 touchable region，看到的是输入窗口的配置；某次点击实际派发给了谁，要看派发记录，还得采 `android.input.inputevent`。Android 17 在 `ro.debuggable` 为假时不创建这个后端；普通 user 构建即使配了规则也拿不到这路数据。
 
-在 userdebug/eng 上，`android_input_event_config` 默认走 `TRACE_MODE_USE_RULES`。检查 `trace_dispatcher_input_events`（事件）和 `trace_dispatcher_window_dispatch`（发往哪个窗口）是否按需开启，再看首条匹配规则。没有匹配规则就不记录，脱敏级别还会省去指针坐标等字段。只填数据源名，看不到记录时不能断定事件没进系统。`TRACE_MODE_TRACE_ALL` 绕过隐私过滤，仅限本地或测试，禁止用于现场采集。现场或用户发起的采集必须配置严格的过滤规则。
+在 userdebug/eng 上，`android_input_event_config` 默认走 `TRACE_MODE_USE_RULES`。检查 `trace_dispatcher_input_events`（事件）和 `trace_dispatcher_window_dispatch`（发往哪个窗口）是否按需开启，再看首条匹配规则。没有匹配规则就不记录，脱敏级别还会省去指针坐标等字段。所以只填数据源名时看不到记录，说明不了事件没进系统。`TRACE_MODE_TRACE_ALL` 绕过隐私过滤，仅限本地或测试，禁止用于现场采集。现场或用户发起的采集必须配置严格的过滤规则。
 
 先按事件类别分流。指针触摸从 Display 和坐标出发，检查 touchable region、遮挡/触摸策略、手势当前 target 与 InputDispatcher 派发，再追应用回调；按键和非指针 motion 则重点检查 focused window，IME 还需自己的焦点/输入连接。追的时候我们把触摸 target、focused window 和可见 layer 当成三个独立对象来看：它们可能各不相同，点击命中也未必经过 focus。
 
@@ -526,7 +526,7 @@ adb exec-out dumpsys window --proto > window_dump.winscope
 adb exec-out dumpsys SurfaceFlinger --proto > surfaceflinger_dump.winscope
 ```
 
-先检查命令退出状态，再用 Winscope 打开两个文件。重定向可能先创建空文件，服务端错误也可能写进文件。即使都能解析，两条命令也是先后执行的，不能把这两个快照当作同一帧的 WM 和 SF 状态。
+先检查命令退出状态，再用 Winscope 打开两个文件。重定向可能先创建空文件，服务端错误也可能写进文件。即使都能解析，两条命令也是先后执行的，两个快照各对应自己执行时的时刻，WM 和 SF 状态要按两个时间点来对照。
 
 dump 记录的只是单个时刻。闪屏、转场顺序或一帧错位这类时序问题，要靠连续 trace 才能看到，而连续 trace 又受开销和 ring buffer 容量影响；bugreport 是 Android 的综合故障报告，适合保留故障前的 ring-buffer 历史，代价是包含的系统信息更多、隐私等级更高。三种产物按问题选用。
 
@@ -536,13 +536,13 @@ dump 记录的只是单个时刻。闪屏、转场顺序或一帧错位这类时
 采集配置怎么选，要看下面这些成本、隐私和保真度的影响。
 
 - SF layer `MODE_ACTIVE` 会在 layer 状态变化时直接采集 snapshot，计算开销高；长时间性能测试应使用开销更低的模式。
-- `TRACE_FLAG_BUFFERS` 让 active 采集覆盖仅更新 buffer 的情形。Android 17 的 `doActiveLayersTracingIfNeeded()` 在可见区域未标脏且未开这个选项时跳过快照。快照数量不能当作 Producer 提交的帧数。
+- `TRACE_FLAG_BUFFERS` 让 active 采集覆盖仅更新 buffer 的情形。Android 17 的 `doActiveLayersTracingIfNeeded()` 在可见区域未标脏且未开这个选项时跳过快照。所以快照数量要和 Producer 实际提交的帧数分开统计。
 - `TRACE_FLAG_EXTRA` 与 `TRACE_FLAG_HWC` 数据量大。HWC flag 提供未结构化厂商元数据，跨设备字段一致性没有保证。
 - WindowManager transaction 频率能捕获一帧内中间状态，开销高于 frame 频率。
 - ProtoLog stacktrace 会为日志附加调用栈，采集速度慢，适合短时本地复现。
 - Input、IME、screen recording、ViewCapture、ProtoLog 和 bugreport 可能包含操作轨迹、文本、窗口标题、应用标识与画面。采集、传输、存储和分享都要按敏感诊断数据管理。
 - ring buffer 太小会覆盖故障前状态；过大又增加内存压力。短时确定性复现优先于十几分钟全量采集。
-- `FLAG_SECURE` 限制窗口截图及在非安全显示设备上的显示；protected buffer 则要求合成路径支持受保护内容。两者要分开查。录像里视频区域是黑的，不能据此断定 Producer 没出帧。
+- `FLAG_SECURE` 限制窗口截图及在非安全显示设备上的显示；protected buffer 则要求合成路径支持受保护内容。两者要分开查。录像里视频区域是黑的，说明不了 Producer 没出帧。
 
 ### 11. Winscope、Perfetto、AGI 与 dumpsys 的分工
 
@@ -554,7 +554,7 @@ dump 记录的只是单个时刻。闪屏、转场顺序或一帧错位这类时
 | AGI / RenderDoc | 在兼容设备上检查单帧的资源、绘制调用与渲染结果 | 核对图形 API、驱动、扩展和重放条件。AGI 的 GLES 路径经过 ANGLE，不能据此还原原生 GL 驱动行为 |
 | <code>dumpsys</code> | 当前时刻的文本/proto 状态 | 快速复核静态现场或脚本化取证 |
 
-游戏和 Vulkan 的系统分析，AGI 指南已推荐改用 APA。APA 要求受支持的 Android 12 或更高版本设备，能看到的轨道取决于设备和 GPU。[Frame Profiler](https://developer.android.com/android-performance-analyzer/frame-profiler) 仍是 Canary 版的实验功能，支持 Vulkan；OpenGL 需要通过 ANGLE 运行在 Vulkan 上。通过设备验证也不能保证所有游戏引擎都兼容。
+游戏和 Vulkan 的系统分析，AGI 指南已推荐改用 APA。APA 要求受支持的 Android 12 或更高版本设备，能看到的轨道取决于设备和 GPU。[Frame Profiler](https://developer.android.com/android-performance-analyzer/frame-profiler) 仍是 Canary 版的实验功能，支持 Vulkan；OpenGL 需要通过 ANGLE 运行在 Vulkan 上。设备验证通过之后，仍可能遇到不兼容的游戏引擎。
 
 用 AGI 抓帧需要受支持的 Android 11 或更高版本设备、兼容的 GPU 驱动和 debuggable 应用。原生 Vulkan 应用要先启用验证层，处理完警告和错误再采集。重放不支持的扩展可能出错甚至崩溃。查黑帧时，先在 Winscope 里排除窗口和遮挡问题，再决定要查 Producer 写出的像素，还是去 Perfetto 查哪一段迟到了。
 
@@ -594,7 +594,7 @@ Layout Inspector 是 Android Studio 中检查运行时 UI 的工具，看的是�
 - Layout Display：当前渲染结果、bounds、标签、放大视图与参考图 overlay（叠加图）；
 - Attributes：选中节点的运行时属性、Compose 参数和 semantics（供无障碍服务与测试理解 UI 含义的语义信息）。
 
-开启 Deep Inspect 后，点击镜像画面会选中组件，右键点击重叠区域可以列出候选节点。要继续操作应用，记得关闭 Deep Inspect。支持视图隔离时，可在树上右键选 Show Only Subtree 或 Show Only Parents。Android Studio 的[已知问题](https://developer.android.com/studio/known-issues#layout-inspector-isolate-view)列出嵌入模式暂时无法隔离视图的情况；遇到时直接在完整组件树里沿父链检查。
+开启 Deep Inspect 后，点击镜像画面会选中组件，右键点击重叠区域可以列出候选节点。要继续操作应用，记得关闭 Deep Inspect。支持视图隔离时，可在树上右键选 Show Only Subtree 或 Show Only Parents。Android Studio 的[已知问题](https://developer.android.com/studio/known-issues#layout-inspector-isolate-view)列出了嵌入模式下视图隔离暂时失效的情况；遇到时直接在完整组件树里沿父链检查。
 
 Layout Inspector 能直接确认什么、什么要转其它工具，见下表。
 
@@ -627,7 +627,7 @@ Android Studio Panda 2 已将 Layout Inspector 3D Mode 标为 deprecated（已�
 
 为什么刚连上 Inspector，想看的页面就变了？Views 指南说明，Inspector 启动时会自动开启 `debug_view_attributes`，前台 Activity 可能因此重启。查启动画面或只消费一次的事件时，先连好工具，再复现。
 
-在 Android 17 的 [`ActivityThread.updateDebugViewAttributeState()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java) 里，全局开关非零，或 `debug_view_attributes_application_package` 与当前包名相同，都会开启属性检查。收到设置变更后，只有这个进程的有效开关发生变化，`onCoreSettingsChange()` 才会请求重启进程内的 Activity。重复连接时开关没变，就不会因为这条路径再次重启。Activity 重建也不等于进程冷启动。
+在 Android 17 的 [`ActivityThread.updateDebugViewAttributeState()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java) 里，全局开关非零，或 `debug_view_attributes_application_package` 与当前包名相同，都会开启属性检查。收到设置变更后，只有这个进程的有效开关发生变化，`onCoreSettingsChange()` 才会请求重启进程内的 Activity。重复连接时开关没变，就不会因为这条路径再次重启。这里重建的只是进程内的 Activity，和进程冷启动是两回事。
 
 用 `adb shell settings get global debug_view_attributes_application_package` 核对按包设置。下面的 Bash 脚本只临时改全局开关，保存为脚本后在终端运行，保持同一台设备连接。
 
@@ -660,7 +660,7 @@ read -r inspector_done
 
 ### 4. 读懂坐标、变换与层级
 
-View 的 `left/top/right/bottom` 是相对父 View 的布局边界。平移不会改写这组值，但 `x = left + translationX`，`y = top + translationY`，不要再加一次平移。父 View 做触摸命中测试时也会把坐标变换到子 View 的局部空间。与整屏截图比较时，还要核对父层滚动、matrix（缩放、旋转等变换）、窗口偏移、Insets、letterbox（适配宽高比留下的边带）和 Display 变换。
+View 的 `left/top/right/bottom` 给出它相对父 View 的布局范围。平移不会改写这组值，但 `x = left + translationX`，`y = top + translationY`，不要再加一次平移。父 View 做触摸命中测试时也会把坐标变换到子 View 的局部空间。与整屏截图比较时，还要核对父层滚动、matrix（缩放、旋转等变换）、窗口偏移、Insets、letterbox（适配宽高比留下的边带）和 Display 变换。
 
 排查位置问题时，我们按以下顺序记录：
 
@@ -672,19 +672,19 @@ View 的 `left/top/right/bottom` 是相对父 View 的布局边界。平移不�
 
 即使 `visibility=VISIBLE` 且 `alpha>0`，节点仍可能被父层裁剪、被兄弟节点覆盖，或落在窗口外。应用内的层级用 Inspector 查；如果整个宿主窗口被别的窗口或系统 layer 遮住，就用 Winscope 查。
 
-点击无响应时，先查系统把事件发给了哪个窗口，再查父 View 的 `onInterceptTouchEvent()` 是否拦截、`TouchDelegate` 是否代理了触摸，以及节点的 `enabled`、`clickable`、`focusable` 和 Compose pointer input。`clickable=true` 不能证明事件已送达。若只有无障碍或自动化操作点不到，再看子节点的 semantics 是否合并到了父节点。
+点击无响应时，先查系统把事件发给了哪个窗口，再查父 View 的 `onInterceptTouchEvent()` 是否拦截、`TouchDelegate` 是否代理了触摸，以及节点的 `enabled`、`clickable`、`focusable` 和 Compose pointer input。`clickable=true` 只是节点的自身设置，事件有没有送到还要沿这条链路确认。若只有无障碍或自动化操作点不到，再看子节点的 semantics 是否合并到了父节点。
 
 
 ### 5. Compose 层级、重组计数与 semantics
 
-Component Tree 的两列计数分别记录节点参与组合和被跳过的次数。查看计数要求设备 API 29+、Compose 1.2.0+。如果有节点却没有计数列，在 View Options 里选 Show Recomposition Counts。如果整棵 Compose 子树都不见了，先检查打包时是否移除了 `META-INF/androidx.compose.*.version`。只有部分节点无法检查时，再对照 Android Studio 已知问题中记录的旧版 Compose 缺陷，该问题在 1.5.0-alpha04 修复。
+Component Tree 的两列计数分别记录节点参与组合和被跳过的次数。查看计数要求设备 API 29+、Compose 1.2.0+。如果有节点却没有计数列，在 View Options 里选 Show Recomposition Counts。如果整棵 Compose 子树都不见了，先检查打包时是否移除了 `META-INF/androidx.compose.*.version`。只有部分节点检查不了时，再对照 Android Studio 已知问题中记录的旧版 Compose 缺陷，该问题在 1.5.0-alpha04 修复。
 
 重组计数要围绕一个受控交互读取：
 
 1. 点击 Reset 清零计数；
 2. 只执行一次目标动作；
 3. 找计数上升的最小 composable 子树；
-4. 双击节点跳到源码，核对参数与状态读取。Kotlin 2.0 的 lambda 可能无法跳转，这时从调用处查；
+4. 双击节点跳到源码，核对参数与状态读取。Kotlin 2.0 的 lambda 可能跳转不了，这时从调用处查；
 5. 在包含 composition tracing 的系统 trace 里核对执行时间，看这部分工作有没有占用目标帧。
 
 次数多，单次执行可能很轻。先看状态在哪里读取、列表 key 是否稳定，再看有没有反复创建参数对象。尤其要注意 [Strong Skipping](https://developer.android.com/develop/ui/compose/performance/stability/strongskipping)：Kotlin 2.0.20 起默认开启。开启后，可重启的 composable 即使带有不稳定参数也可能跳过执行，这类参数按实例是否相同来比较。只看参数类型，解释不了计数为什么变了。
@@ -695,7 +695,7 @@ Component Tree 的两列计数分别记录节点参与组合和被跳过的次�
 
 ### 6. Layout Inspector、`ViewDebug` 与 typed inspector 的职责
 
-Layout Inspector 是 IDE 工具，`ViewDebug` 提供基于注解和反射的旧式导出能力，`android.view.inspector` 定义强类型属性读取接口。不能仅凭面板里出现了某个属性，就断定 IDE 调用了 `ViewDebug`。
+Layout Inspector 是 IDE 工具，`ViewDebug` 提供基于注解和反射的旧式导出能力，`android.view.inspector` 定义强类型属性读取接口。面板里出现了某个属性，只说明 IDE 读到了这个值；它走的是哪条读取路径，要按下面三节分别对照。
 
 #### `debug_view_attributes` 与 `View.mAttributes`
 
@@ -718,7 +718,7 @@ API 29 起的 typed inspector（强类型检查接口）使用 `InspectionCompan
 
 布局错误和绘制更新错误要分开处理。`requestLayout()` 沿父链请求新的 measure/layout（测量尺寸/确定位置）；`invalidate()` 只标记需要重绘的区域，尺寸维持原样。`requestLayout()` 之后框架也可能复用满足条件的测量结果，未必要每个节点重新 measure。`RenderNode` 是硬件加速渲染中的节点，保存绘制属性和 display list。
 
-下面是 Android 17 硬件加速窗口里，子 View 的一次有效重绘请求经过父链的典型路径。已经安排了 traversal 时，后续请求可以合并。
+下面是硬件加速窗口里，子 View 的一次有效重绘请求经过父链的典型路径。已经安排了 traversal 时，后续请求可以合并。
 
 ```text
 View.invalidate()
@@ -755,7 +755,7 @@ View.invalidate()
 Layout Inspector 展示 View/Compose 层级，SurfaceFlinger 展示参与系统合成的 layer；两棵树描述的层次不同，节点之间没有一一对应关系。
 
 - 普通 View 与纯 Compose 通常绘制进宿主 App Window buffer。Inspector 能选到内部节点，Winscope 主要看到宿主窗口 layer。
-- SurfaceView 在 Layout Inspector 里有对应的 View 节点。外部 Producer 的内容 buffer 不在宿主 View 的 display list 里，Inspector 看不到这路 buffer 有没有更新。以 Android 17 为例，先确认采集配置包含 buffer 变化，再在 Winscope 里展开 SurfaceView container，选中 BLAST buffer child，对比前后快照里这一层的 buffer 和 frame number。同级的 background layer 只在特定条件下显示，别把它当成内容层。
+- SurfaceView 在 Layout Inspector 里有对应的 View 节点。外部 Producer 的内容 buffer 不在宿主 View 的 display list 里，Inspector 看不到这路 buffer 有没有更新。先确认采集配置包含 buffer 变化，再在 Winscope 里展开 SurfaceView container，选中 BLAST buffer child，对比前后快照里这一层的 buffer 和 frame number。同级的 background layer 只在特定条件下显示，别把它当成内容层。
 - TextureView 也有 View 节点，但外部 buffer 先由 SurfaceTexture/HWUI 采样进宿主 App Window。SurfaceFlinger 通常没有独立可见的 TextureView layer；外部 queue、acquire fence 和纹理像素是否正确，Inspector 同样看不到。
 
 黑屏排查时我们先判断像素进入了哪个 Surface：SurfaceView 转到 Winscope 检查 container/BLAST child、buffer、crop 与 Z 层级；TextureView 检查 SurfaceTexture、宿主 RenderThread 与 App Window buffer；标准 View/Compose 则检查宿主 display list 和窗口 buffer。
@@ -764,7 +764,7 @@ Layout Inspector 展示 View/Compose 层级，SurfaceFlinger 展示参与系统�
 
 Layout Inspector 读取可调试应用的内部 View/Compose 结构。UI Automator 和无障碍服务看到的是应用向外暴露的 `AccessibilityNodeInfo`。在 Android 17 的 `DumpCommand` 里，`uiautomator dump` 默认从活动窗口的根节点导出，加 `--windows` 才会查询各个 Display 的窗口。对比结果前，先确认两边看的是同一个窗口。
 
-在 AndroidX 测试代码里，`UiDevice.dumpWindowHierarchy(File)` 和 `dumpWindowHierarchy(OutputStream)` 从 2.2.0 起可用，导出各窗口的 XML。接收 `String` 的重载在 2.2.0 已弃用。新测试优先看 [UI Automator 2.4 引入的现代 API](https://developer.android.com/training/testing/other-components/ui-automator)，这套 API 仍在开发中。旧版指南的 API 18 下限指的是旧框架，不能据此判断新版库的兼容性。
+在 AndroidX 测试代码里，`UiDevice.dumpWindowHierarchy(File)` 和 `dumpWindowHierarchy(OutputStream)` 从 2.2.0 起可用，导出各窗口的 XML。接收 `String` 的重载在 2.2.0 已弃用。新测试优先看 [UI Automator 2.4 引入的现代 API](https://developer.android.com/training/testing/other-components/ui-automator)，这套 API 仍在开发中。旧版指南的 API 18 下限指的是旧框架，新版库的兼容范围要另查它的文档。
 
 | 入口 | 适合的场景 | 主要限制 |
 |---|---|---|
