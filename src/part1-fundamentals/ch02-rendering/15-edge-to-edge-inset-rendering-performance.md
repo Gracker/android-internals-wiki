@@ -160,7 +160,7 @@ Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edg
 <!-- gracker-diagram: ch02-15-three-responsibility-boundaries -->
 ![Edge-to-Edge 的三层责任：几何、数据、像素](../../assets/diagrams/ch02/ch02-15-three-responsibility-boundaries.png)
 
-图：窗口是否延伸到系统栏后方属于几何策略；WindowInsets 告知各组件需要避让的区域；应用和系统窗口最终各自产生像素并参与合成。DecorView color view 画入当前 App Window buffer，透明配置本身说明不了新增 Layer 或 HWC CLIENT 回退。
+图：窗口是否延伸到系统栏后方属于几何策略；WindowInsets 告知各组件需要避让的区域。应用和系统窗口最终各自产生像素并参与合成。DecorView color view 画入当前 App Window buffer，透明配置本身说明不了新增 Layer 或 HWC CLIENT 回退。
 
 ## 1. Android 15 到 Android 17 的行为变化
 
@@ -192,7 +192,7 @@ Android 15（API 35）开始对满足版本条件的 Activity 强制 Edge-to-Edg
 
 `WindowCompat.enableEdgeToEdge(window)` 从 AndroidX Core 1.17.0 开始提供。按 [Core 1.17.0 源码包](https://dl.google.com/dl/android/maven2/androidx/core/core/1.17.0/core-1.17.0-sources.jar) 中的 `androidx/core/view/WindowCompat.java`，它会让内容延伸到窗口边缘、请求透明系统栏颜色，并按运行平台设置 cutout 模式；API 29 及以上还会关闭状态栏与导航栏对比度保护。剩下两件事要应用自己做：系统栏图标明暗由应用根据栏后内容通过 `WindowInsetsControllerCompat` 配置，三键导航的保护背景也按需处理。
 
-为什么同样调用 `setNavigationBarColor()`，切换导航模式后效果不同？从 API 35 起，`setStatusBarColor()` 和 `setNavigationBarColor()` 都已弃用。强制 Edge-to-Edge 时，前者不再改变状态栏颜色，后者对手势导航无效，但仍可能影响三键导航的保护背景。`setStatusBarContrastEnforced()` 也在 API 35 弃用，在 Android 15 上仍可生效。需要自定义背景时，把它画在对应的系统栏后方。
+为什么同样调用 `setNavigationBarColor()`，切换导航模式后效果不同？从 API 35 起，`setStatusBarColor()` 和 `setNavigationBarColor()` 都已弃用。强制 Edge-to-Edge 时，前者不再改变状态栏颜色，后者对手势导航无效，但仍可能影响三键导航的保护背景。`setStatusBarContrastEnforced()` 也在 API 35 弃用，在 Android 15 上仍可生效。需要自定义背景时，我们把它画在对应的系统栏后方。
 
 ## 2. Edge-to-Edge 与标准 App Window 出图拓扑
 
@@ -234,7 +234,7 @@ SurfaceFlinger 可以先要求某个图层走 `CLIENT`（客户端合成），�
 - SystemUI、IME、transition leash（转场期间使用的临时父 Surface）、dim layer（调暗层）、多窗口和视频 layer；
 - 当前 Display mode、分辨率、色彩模式与全局 transform。
 
-透明或半透明 layer 可能影响合成策略，但从 Edge-to-Edge 配置推不出哪个图层需要 RenderEngine 合成，也推不出固定耗时。我们先在 FrameTimeline 里看目标 DisplayFrame 的 `GPU Composition`，再用同一帧的 HWC 记录和 layer trace 核对逐图层合成类型。场景能稳定复现时，也可以用 dumpsys（系统诊断输出）快照辅助判断。
+透明或半透明 layer 可能影响合成策略；至于哪个图层交给 RenderEngine 合成、耗时多少，要从这一帧的实际记录里读。我们先在 FrameTimeline 里看目标 DisplayFrame 的 `GPU Composition`，再用同一帧的 HWC 记录和 layer trace 核对逐图层合成类型。场景能稳定复现时，也可以用 dumpsys（系统诊断输出）快照辅助判断。
 
 ### 2.3 新增绘制成本由哪些因素决定
 
@@ -245,7 +245,7 @@ SurfaceFlinger 可以先要求某个图层走 `CLIENT`（客户端合成），�
 - 如果新增的边缘区域需要重绘，渐变、模糊、大图、视频采样或持续动画都可能增加绘制开销；
 - 还要看 dirty region（需要重绘的区域）和 buffer age（缓冲区内容保留轮次）。跨设备比较时，也要考虑 GPU 分块渲染方式和驱动差异。
 
-评估 Edge-to-Edge 的 GPU 成本，对比的是同一设备、页面和导航模式下的 App GPU 与 RenderThread、SurfaceFlinger composition 和功耗；系统栏高度乘屏幕宽度代替测量并不合适。
+评估 Edge-to-Edge 的 GPU 成本，我们对比的是同一设备、页面和导航模式下的 App GPU 与 RenderThread、SurfaceFlinger composition 和功耗。系统栏高度乘屏幕宽度只能作粗估，以实测为准。
 
 ## 3. WindowInsets 分发链
 
@@ -324,7 +324,7 @@ val safe = insets.getInsets(
 INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT
 ```
 
-`InsetsController.scheduleApplyChangeInsets()` 通常把进度更新投到 `CALLBACK_INSETS_ANIMATION`，排在普通动画之后、traversal 之前。但在动画启动期间，或由应用直接控制动画时，这个方法会立即执行进度回调。没有看到 `insets_animation` 区间，不能据此判断动画没动。
+`InsetsController.scheduleApplyChangeInsets()` 通常把进度更新投到 `CALLBACK_INSETS_ANIMATION`，排在普通动画之后、traversal 之前。但在动画启动期间，或由应用直接控制动画时，这个方法会立即执行进度回调。所以 trace 里没有 `insets_animation` 区间时，动画也可能正在推进。
 
 ### 4.1 有动画回调：分发 `onProgress()`
 
@@ -339,18 +339,18 @@ INPUT → ANIMATION → INSETS_ANIMATION → TRAVERSAL → COMMIT
 
 `ViewGroup` 根据 callback 的 dispatch mode（分发模式）决定是否把动画继续传给后代。这里分发的是 WindowInsets Animation 的回调树，与每帧调用普通 `onApplyWindowInsets()` 是两条路。
 
-普通 Activity 的 View 动画回调在主线程执行。修改 `translationY`、alpha 这类渲染属性，通常不会引起 measure；修改 padding、margin、约束或列表结构则可能请求 layout。要判断开销，先看回调改了什么，单靠可见列表项数推不出耗时。
+普通 Activity 的 View 动画回调在主线程执行。修改 `translationY`、alpha 这类渲染属性，通常不会引起 measure；修改 padding、margin、约束或列表结构则可能请求 layout。要判断开销，我们先看回调改了什么；可见列表项数只能作参考。
 
 ### 4.2 同步 Insets 动画的启用条件
 
-没注册 View 动画回调，键盘滑动时也会逐帧收到普通 Insets 吗？[官方键盘指南](https://developer.android.com/develop/ui/views/layout/sw-keyboard)将默认同步动画的启用方式标为从 API 37.2 起可用，适用于采用默认窗口调整方式、没有自定义动画回调的应用。`android-17.0.0_r1` 已有相关代码，但应用不能据此假定 API 37 基线设备默认启用。读这版源码时，我们分两步看。
+没注册 View 动画回调，键盘滑动时也会逐帧收到普通 Insets 吗？[官方键盘指南](https://developer.android.com/develop/ui/views/layout/sw-keyboard)将默认同步动画的启用方式标为从 API 37.2 起可用，适用于采用默认窗口调整方式、没有自定义动画回调的应用。`android-17.0.0_r1` 已有相关代码，但代码存在和“API 37 基线设备默认启用”是两回事，后者要单独确认。读这版源码时，我们分两步看。
 
-1. **窗口是否允许同步。** 对普通应用窗口，`WindowState` 先查 Activity，再查应用的 `PROPERTY_COMPAT_ALLOW_SYNCHRONIZED_INSETS_ANIMATION` 属性。两处都没配置时，才看可覆盖的兼容性变更 `ActivityInfo.ENABLE_SYNCHRONIZED_INSETS_ANIMATION`，它从 target SDK 36 起默认启用。WMS 在添加窗口和重布局的结果中都写入 `usesSyncedInsetsAnimation`。`ViewRootImpl.setView()` 从添加窗口的结果读取这个值，不能把每次 relayout 都当成重新判定。
+1. **窗口是否允许同步。** 对普通应用窗口，`WindowState` 先查 Activity，再查应用的 `PROPERTY_COMPAT_ALLOW_SYNCHRONIZED_INSETS_ANIMATION` 属性。两处都没配置时，才看可覆盖的兼容性变更 `ActivityInfo.ENABLE_SYNCHRONIZED_INSETS_ANIMATION`，它从 target SDK 36 起默认启用。WMS 在添加窗口和重布局的结果中都写入 `usesSyncedInsetsAnimation`。`ViewRootImpl.setView()` 从添加窗口的结果读取这个值，别把每次 relayout 都当成重新判定。
 2. **这次动画走哪条路。** 对没有 View 回调的系统显隐动画，只要平台开关 `synced_insets_animation` 没开，或窗口不允许同步，`InsetsController` 就会选用独立的动画线程。显式跳过回调的动画也走这个线程。走到 `ViewRootImpl` 的进度分发时，逐帧 apply 还要求开关开启、窗口允许同步、`ActivityManager.isHighEndGfx()` 返回 `true`，且 `mHandlesWindowInsetsAnimation` 为 `false`。
 
 最后一个条件要看一起运行的动画。只要其中有应用控制的动画、调整大小的动画，或带 View 回调的动画，`mHandlesWindowInsetsAnimation` 就会置为 `true`。即使其中一个动画先结束，也要等所有动画结束才清零。这样可以避免中途切换分发方式。
 
-满足逐帧 apply 条件时，`dispatchWindowInsetsAnimationProgress()` 保存当前进度的 Insets，再调用 `notifyInsetsChanged()` 请求布局。源码注释指出这条路径可能消耗更多资源，因此排除了低端设备。排查时还要在 trace 里核对 `dispatchApplyInsets` 是否随动画反复出现，以及每次 traversal 里实际做了哪些布局工作。
+满足逐帧 apply 条件时，`dispatchWindowInsetsAnimationProgress()` 保存当前进度的 Insets，再调用 `notifyInsetsChanged()` 请求布局。源码注释指出这条路径可能消耗更多资源，因此排除了低端设备。排查时我们还要在 trace 里核对 `dispatchApplyInsets` 是否随动画反复出现，以及每次 traversal 里实际做了哪些布局工作。
 
 <!-- gracker-diagram: ch02-15-animation-dispatch-branches -->
 ![Insets 动画：回调分发与条件式逐帧 apply](../../assets/diagrams/ch02/ch02-15-animation-dispatch-branches.png)
@@ -467,7 +467,7 @@ ViewCompat.setOnApplyWindowInsetsListener(list) { view, windowInsets ->
 - FAB（悬浮操作按钮）、输入框、底部操作按钮等交互控件应避开 `systemBars()`；
 - 依赖边缘滑动的 carousel（轮播控件）、bottom sheet（底部抽屉）或游戏控制区还要考虑 `systemGestures()`；
 - 给三键导航栏画保护背景时，可以用 `tappableElement()` 取避让量。不要把导航栏的高度当成手势提示条的高度；
-- 在 View 里，拿到平台的 `WindowInsets` 后，用 `insets.getInsets(WindowInsets.Type.displayCutout())` 读取缺口安全边距。API 30 起可用 `insets.displayCutout?.waterfallInsets` 单独判断瀑布屏弯曲区域。`displayCutout` 可能已在分发途中被消费，不能只凭 `null` 判断屏幕没有缺口。圆角的位置和半径则从 API 31 起用 `insets.getRoundedCorner(position)` 查询，指定位置没有圆角时返回 `null`。
+- 在 View 里，拿到平台的 `WindowInsets` 后，用 `insets.getInsets(WindowInsets.Type.displayCutout())` 读取缺口安全边距。API 30 起可用 `insets.displayCutout?.waterfallInsets` 单独判断瀑布屏弯曲区域。`displayCutout` 可能已在分发途中被消费，读到 `null` 时屏幕也可能有缺口。圆角的位置和半径则从 API 31 起用 `insets.getRoundedCorner(position)` 查询，指定位置没有圆角时返回 `null`。
 
 ### 5.3 Compose 中的 Insets 处理
 
@@ -481,11 +481,11 @@ ViewCompat.setOnApplyWindowInsetsListener(list) { view, windowInsets ->
 - Insets modifier 是否让大范围 layout 重算；
 - drawing（绘制）是否只更新需要变化的节点。
 
-按 [Compose 的 Insets 指南](https://developer.android.com/develop/ui/compose/system/insets-ui)，Insets 在组合之后、布局之前更新。在组合阶段直接读数值，通常会晚一帧；内置的 Insets 布局修饰符把读取推迟到布局阶段。排查时记下 Compose 和 AndroidX 版本，对照重组和布局的 trace，不能只凭 `remember` 判断每帧做了多少工作。
+按 [Compose 的 Insets 指南](https://developer.android.com/develop/ui/compose/system/insets-ui)，Insets 在组合之后、布局之前更新。在组合阶段直接读数值，通常会晚一帧；内置的 Insets 布局修饰符把读取推迟到布局阶段。排查时我们记下 Compose 和 AndroidX 版本，对照重组和布局的 trace 来判断每帧做了多少工作，`remember` 只能作参考。
 
 ## 6. 多窗口、桌面窗口化与浮动 IME
 
-同一进程的 Activity 和 Dialog 可以有各自的 `ViewRootImpl`、Insets 状态、Surface 和 BLAST 队列，却共用同一个 UI Looper（界面线程的消息循环）。这时两个窗口的 traversal 在同一线程上串行执行，普通硬件加速窗口还共享进程内的 RenderThread。看到主线程忙，先分清是哪一个窗口在更新。
+同一进程的 Activity 和 Dialog 可以有各自的 `ViewRootImpl`、Insets 状态、Surface 和 BLAST 队列，却共用同一个 UI Looper（界面线程的消息循环）。这时两个窗口的 traversal 在同一线程上串行执行，普通硬件加速窗口还共享进程内的 RenderThread。看到主线程忙，我们先分清是哪一个窗口在更新。
 
 桌面窗口化还要处理 caption：
 
@@ -496,9 +496,9 @@ ViewCompat.setOnApplyWindowInsetsListener(list) { view, windowInsets ->
 
 浮动键盘明明挡住了输入框，为什么读到的 IME 底部避让量还是 0？`insets.isVisible(WindowInsets.Type.ime())` 看的是输入法是否可见。按 `WindowInsets.Type.ime()` 的 API 说明，键盘浮动或未停靠时，`insets.getInsets(WindowInsets.Type.ime())` 返回 `Insets.NONE`，所以 `bottom` 为 0。用 `getInsetsIgnoringVisibility()` 查询 IME 会抛出 `IllegalArgumentException`。
 
-Android 17 的 `InsetsSource.calculateArbitraryInsets()` 用的是 IME 数据源矩形，它和屏幕上看得见的键盘轮廓可能不同。对可见的 IME 数据源，这个方法取它与窗口矩形的交集高度作为底部避让量，没有交集就返回 `Insets.NONE`。排查时，我们把 `InsetsState` 里的矩形和实际收到的 Insets 对上，再核对 windowing mode（窗口模式）、IME 窗口和 leash 的位置与尺寸。
+r1 的 `InsetsSource.calculateArbitraryInsets()` 用的是 IME 数据源矩形，它和屏幕上看得见的键盘轮廓可能不同。对可见的 IME 数据源，这个方法取它与窗口矩形的交集高度作为底部避让量，没有交集就返回 `Insets.NONE`。排查时，我们把 `InsetsState` 里的矩形和实际收到的 Insets 对上，再核对 windowing mode（窗口模式）、IME 窗口和 leash 的位置与尺寸。
 
-软键盘的 `SOFT_INPUT_ADJUST_RESIZE` 和 `SOFT_INPUT_ADJUST_PAN` 不能同时使用，单看调整模式也推不出底部避让量。旧代码里，设置了 `FLAG_FULLSCREEN` 的窗口会忽略 `SOFT_INPUT_ADJUST_RESIZE`，这两个常量从 API 30 起都已弃用。隐藏状态栏可调用 `window.insetsController?.hide(WindowInsets.Type.statusBars())`，窗口取得控制权后请求才会生效。强制 Edge-to-Edge 时，在根内容 View 的 Insets 监听器里处理 `WindowInsets.Type.ime()`。
+软键盘的 `SOFT_INPUT_ADJUST_RESIZE` 和 `SOFT_INPUT_ADJUST_PAN` 互斥；底部避让量要看前面说的几何与可见性，调整模式本身给不了这个值。旧代码里，设置了 `FLAG_FULLSCREEN` 的窗口会忽略 `SOFT_INPUT_ADJUST_RESIZE`，这两个常量从 API 30 起都已弃用。隐藏状态栏可调用 `window.insetsController?.hide(WindowInsets.Type.statusBars())`，窗口取得控制权后请求才会生效。强制 Edge-to-Edge 时，在根内容 View 的 Insets 监听器里处理 `WindowInsets.Type.ime()`。
 
 ## 7. Predictive Back 与 Insets 的关系
 
@@ -506,16 +506,18 @@ Predictive Back（预测性返回）让用户在完成返回手势前预览目�
 
 `Activity.onBackPressed()` 从 API 33 起弃用。需要拦截返回事件时，可用 AndroidX Activity 1.6.0 及以上的 `OnBackPressedCallback` 接入预测性返回，或用 API 33 起提供的 `OnBackInvokedCallback`。消费返回事件可能阻止系统动画。若在应用或 Activity 上临时设置 `android:enableOnBackInvokedCallback="false"`，系统会关闭预测性返回动画并忽略平台回调，AndroidX 的 `OnBackPressedCallback` 仍可执行。
 
-返回手势并不要求应用在同一个窗口里绘制两份页面。排查时，先看手势在控制什么：
+返回手势并不要求应用在同一个窗口里绘制两份页面。排查时，我们先看手势在控制什么：
 
 - 返回桌面、跨任务、跨 Activity 时，系统可以基于窗口、Task 和 transition leash 组织动画；
 - Fragment、Navigation 或 Compose 的自定义进度动画可以在应用内部更新 UI；
 - 应用回调是否触发 composition、layout、draw，取决于具体导航库和页面实现；
-- 如果返回手势先收起键盘，Android 17 的 `ImeBackAnimationController` 在允许预览时会根据手势进度调用 `setInsetsAndAlpha()`，不需要逐帧调用 `requestApplyInsets()`。在 `WINDOWING_MODE_MULTI_WINDOW` 或输入法全屏模式下，这条预览路径会跳过，确认返回时仍可走普通隐藏动画。
+- 如果返回手势先收起键盘，r1 的 `ImeBackAnimationController` 在允许预览时会根据手势进度调用 `setInsetsAndAlpha()`，不需要逐帧调用 `requestApplyInsets()`。在 `WINDOWING_MODE_MULTI_WINDOW` 或输入法全屏模式下，这条预览路径会跳过，确认返回时仍可走普通隐藏动画。
 
 返回手势卡顿时，我们先把系统 transition（转场）与应用自定义动画分开。系统路径检查 WM Shell、SurfaceFlinger 的 layer 与 transaction，以及 DisplayFrame；应用路径检查返回进度回调、Compose 或 Fragment 状态变化、`doFrame` 和 App SurfaceFrame。详见 22.11。
 
 ## 8. Perfetto：定位 Insets 成本
+
+到这里，分发路径已经理清；这一节我们把它们在 Perfetto 里逐个对上。
 
 ### 8.1 应用回调的 trace 标注
 
@@ -533,9 +535,9 @@ Predictive Back（预测性返回）让用户在完成返回手势前预览目�
 
 ### 8.2 `traversal` 回调区间与实际执行的 layout
 
-同一窗口已有待执行的遍历时，`ViewRootImpl.scheduleTraversals()` 用 `mTraversalScheduled` 避免重复投递。反过来，`Choreographer` 的一个 `traversal` 区间可以执行多个到期回调，包括同一线程上不同窗口的遍历。数这个区间，既数不出单个窗口遍历了几次，也数不出实际做了几次 layout。
+同一窗口已有待执行的遍历时，`ViewRootImpl.scheduleTraversals()` 用 `mTraversalScheduled` 避免重复投递。反过来，`Choreographer` 的一个 `traversal` 区间可以执行多个到期回调，包括同一线程上不同窗口的遍历。这个区间的个数只对应到期的回调批次；单个窗口遍历了几次、实际做了几次 layout，我们要展开区间看里面的子段。
 
-先在 Perfetto 的 `process` 表里找到目标进程实例，把 `:upid` 换成它的 `upid`。把 `:start_ts` 和 `:end_ts` 换成 trace 中的纳秒时间戳。下面只统计应用主线程上起点落在这个半开区间内、已结束的切片，耗时按整个切片计算。窗口若建在其他线程上，改用该线程的 `utid` 筛选。
+我们先在 Perfetto 的 `process` 表里找到目标进程实例，把 `:upid` 换成它的 `upid`。把 `:start_ts` 和 `:end_ts` 换成 trace 中的纳秒时间戳。下面只统计应用主线程上起点落在这个半开区间内、已结束的切片，耗时按整个切片计算。窗口若建在其他线程上，改用该线程的 `utid` 筛选。
 
 ```sql
 SELECT
@@ -553,11 +555,11 @@ WHERE t.upid = :upid AND t.is_main_thread = 1
 GROUP BY s.name;
 ```
 
-`android-17.0.0_r1` 没有用名为 `performTraversals` 的切片包住整个方法。`dispatchApplyInsets` 可能嵌在 `traversal` 里，两行的 `total_ms` 不能相加。先用自定义区段找准窗口，再展开同一帧的 `measure`、`layout` 和 `draw-VRI[...]`。如果普通分发随 IME 动画逐帧出现，核对第 4.2 节的条件；如果反复出现的只有 `ImeProgress`，就检查回调里有没有修改布局属性。
+`android-17.0.0_r1` 没有用名为 `performTraversals` 的切片包住整个方法。`dispatchApplyInsets` 可能嵌在 `traversal` 里，两行的 `total_ms` 只能分开读。我们先用自定义区段找准窗口，再展开同一帧的 `measure`、`layout` 和 `draw-VRI[...]`。如果普通分发随 IME 动画逐帧出现，核对第 4.2 节的条件；如果反复出现的只有 `ImeProgress`，就检查回调里有没有修改布局属性。
 
 ### 8.3 用 FrameTimeline 判断帧有没有错过显示时机
 
-按 [Perfetto 的 FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline)，这项数据源要求 Android 12 及以上，文档注明不支持 `SurfaceView`。这里查普通应用窗口，采集时开启 `android.surfaceflinger.frametimeline`。60 Hz 下的 16.67 ms 只是刷新周期的近似值，不能代替调度器给这帧的截止时间。
+按 [Perfetto 的 FrameTimeline 文档](https://perfetto.dev/docs/data-sources/frametimeline)，这项数据源要求 Android 12 及以上，文档注明不支持 `SurfaceView`。这里查普通应用窗口，采集时开启 `android.surfaceflinger.frametimeline`。60 Hz 下的 16.67 ms 只是刷新周期的近似值，判断一帧有没有超期，以调度器给这帧的截止时间为准。
 
 沿用上面的 `:upid`。先从 `actual_frame_timeline_slice` 查出该进程的 `layer_name`，把 `:layer_name` 换成带单引号的目标图层名。同一个帧标识可能对应多个 Surface，先筛图层再按耗时排序。
 
@@ -579,7 +581,7 @@ ORDER BY a.dur DESC
 LIMIT 40;
 ```
 
-`actual_ms` 从应用开始处理帧算到 GPU 完成和帧提交两者中较晚的时刻，不是主线程耗时，也不代表已经超期。按进程和 `surface_frame_token` 对照预期时间线，先看 `on_time_finish` 判断应用是否按时完成，再看 `present_type` 判断显示时机。`jank_type` 只能缩小范围，还要把同一帧的应用回调、布局、RenderThread 和 SurfaceFlinger 的 DisplayFrame 对上。
+`actual_ms` 从应用开始处理帧算到 GPU 完成和帧提交两者中较晚的时刻，主线程耗时只是其中一段；一帧是否超期，要以它的截止时间来衡量。我们按进程和 `surface_frame_token` 对照预期时间线，先看 `on_time_finish` 判断应用是否按时完成，再看 `present_type` 判断显示时机。`jank_type` 只能缩小范围，还要把同一帧的应用回调、布局、RenderThread 和 SurfaceFlinger 的 DisplayFrame 对上。
 
 ### 8.4 整个 Display 的合成对照
 
@@ -591,7 +593,7 @@ LIMIT 40;
 4. 检查是否同时出现 IME、transition、视频、dim、HDR 或多窗口变化；
 5. 查看 RenderEngine client composition 和 present 路径，而非只看一个 `composeSurfaces` slice 的时长。
 
-仅凭透明栏出现、SF duration 变长或功耗上升中的任何一项，都不足以单独证明 HWC 回退。
+透明栏出现、SF duration 变长或功耗上升，任何一项都只是线索；HWC 回退的结论要建立在上面这组对照上。
 
 ## 9. 常见误判
 
