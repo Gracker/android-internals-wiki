@@ -34439,6 +34439,9 @@
     },
     {
       "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "close_note": "已说明先取公开主机名、空值忽略配置、平台已代验的双条件、认证失败即停止及新连接重试。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-140526-c31bdd4c",
       "created_at": "2026-12-30T14:15:28.440180+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-140526-c31bdd4c",
@@ -34449,13 +34452,16 @@
       "source_paths": [
         "https://developer.android.com/reference/android/net/ssl/EchConfigMismatchException"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "ECH 重试配置缺少公开主机名与证书验证前提",
       "type": "ech-retry",
-      "updated_at": "2026-12-30T14:15:28.440180+08:00"
+      "updated_at": "2026-12-30T14:27:19.265412+08:00"
     },
     {
       "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "close_note": "已核对 POM 与 AAR 类表，区分可编译的 hint 与实验性配置，补充安装结果、降级、版本及实际协议观测。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-140526-c31bdd4c",
       "created_at": "2026-12-30T14:15:28.515033+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-140526-c31bdd4c",
@@ -34466,13 +34472,16 @@
       "source_paths": [
         "https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-cronet/18.0.1/play-services-cronet-18.0.1.pom"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Cronet 接入示例没有区分编译期 API 与运行时 provider",
       "type": "cronet-availability",
-      "updated_at": "2026-12-30T14:15:28.515033+08:00"
+      "updated_at": "2026-12-30T14:27:19.340270+08:00"
     },
     {
       "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "close_note": "按 RFC 8470 §§4、5.2 和 RFC 9000 §9 限定早期数据、重试与路径验证的先后，分开握手确认前的重试和主动迁移。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-140526-c31bdd4c",
       "created_at": "2026-12-30T14:15:28.590209+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-140526-c31bdd4c",
@@ -34483,13 +34492,16 @@
       "source_paths": [
         "https://www.rfc-editor.org/rfc/rfc8470#section-4"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "HTTP 早期数据与 QUIC 迁移缺少协议限制",
       "type": "early-data",
-      "updated_at": "2026-12-30T14:15:28.590209+08:00"
+      "updated_at": "2026-12-30T14:27:19.414307+08:00"
     },
     {
       "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "close_note": "已按固定源码改为每次交换配对事件，限定 Cronet 累计口径和实现示例，补充 DNS、复用和未发 HTTP 请求时的诊断方式。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-140526-c31bdd4c",
       "created_at": "2026-12-30T14:15:28.668023+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-140526-c31bdd4c",
@@ -34500,13 +34512,16 @@
       "source_paths": [
         "https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "分段计时混用了调用与单次交换的观测边界",
       "type": "network-timing",
-      "updated_at": "2026-12-30T14:15:28.668023+08:00"
+      "updated_at": "2026-12-30T14:27:19.489139+08:00"
     },
     {
       "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "close_note": "已按 API 26–37 标明回调、权限、明文默认值及隐式 localhost 配置边界，补充 CT 日志表使用限制和证书固定到期风险。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-140526-c31bdd4c",
       "created_at": "2026-12-30T14:15:28.747288+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-140526-c31bdd4c",
@@ -34517,10 +34532,10 @@
       "source_paths": [
         "https://developer.android.com/privacy-and-security/local-network-permission"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "局域网权限迁移、CT 日志表与明文策略缺少适用限制",
       "type": "platform-guardrails",
-      "updated_at": "2026-12-30T14:15:28.747288+08:00"
+      "updated_at": "2026-12-30T14:27:19.568721+08:00"
     }
   ],
   "schema_version": 1
