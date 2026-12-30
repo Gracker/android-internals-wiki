@@ -35069,6 +35069,72 @@
       "summary": "APA 的推荐范围过宽，GPU 余量查询缺少必要参数，图形内存汇总与明细可能重复计算。",
       "type": "source-drift",
       "updated_at": "2026-12-30T22:56:15.094667+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/02-simpleperf-arm-topdown.md",
+      "created_at": "2026-12-31T00:41:28.558908+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-003026-cn-rewrite-439706429aacd5f3",
+      "details": "第 4 轮入选 aiw-chinese-rewrite（run 20261231-003026-cn-rewrite-439706429aacd5f3；此前 3 轮 changed 均 pushed：20261013-050033 c4d51d248 / 20261020-123020 957d144f3 / 20261211-220018 bea2b22e8；期间另有 10-06 deepseek-cn 735604438、10-19 96449c871 括注恢复、10-28 a6b19796f/703d26560 配图与遗留润色、10-31 8c3d6545e 配图清理）。12-11 第 3 轮报告已写明 regloss 2 按保真规则保留，但只记在报告、未开 finding；本轮按规则补开。\n\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned（gloss 密度不计分）。本轮改后用 style_lint 模块按 rank 口径重算（split_h2 后对 strip_for_prose 结果取 metrics）：全文 cjk 14448、gloss 5.47、neg 0.0、jargon 0.07、regloss 2、banned []、我们 60、long_paras 0。可进 rank 的 H2 三个：「采样、调用图与硬件事件基础」0.0；「Android 17 采集能力与微架构工作流」0.26（只剩 L725「缓冲到达边界时」这一技术用法，保留）；「ARM Topdown 分类与反证」1.0 = regloss 1，全部来自受保护双释义：\n1) pipeline slot：L931「pipeline slot（一个周期内的执行机会）」与 L950「pipeline slot（流水线执行机会）」，两处括注内容不同；\n2) last-level cache：L693「last-level cache（处理器缓存层级中的末级缓存）」与 L1155「last-level cache（末级缓存）」，两处括注内容不同（分属两个 H2，只计入全文 regloss，不计入单个 H2）。\n\ncompare 的删除括注检查按 (术语, 括注内容) 配对：术语仍在文中时，任一配对消失即失败。本轮 scratch 合并实验（删去每对中后一处括注）复跑 compare，报「删除括注: ['last-level cache（末级缓存）', 'pipeline slot（流水线执行机会）']」，与 12-11 报告结论一致。\n\n建议：由 aiw-polish-rework 或人工在非本车道提交中合并——保留每对首次出现的释义，删去 L950 与 L1155 的重复加注，并在该提交里放行compare 的删除括注判定（或由人工确认后直接提交）。此后最差 H2 可降到 0.0，本章才会离开 rank 榜。在此之前本章每次冷却期满都会以 1.0 分重新入选，而 compare 唯一可用杠杆只剩「我们」+1，不构成有效轮次——下一次入选请按 parked-floor 快路径直接以本 finding 关闭 needs-human-review。",
+      "id": "finding-0ae42b509905",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-003026-cn-rewrite-439706429aacd5f3.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "15.2 双释义地板：pipeline slot ×2 / last-level cache ×2 内容不同，compare 删除括注锁死，最差 H2 停在 1.0；需人工或 rework 合并",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T00:41:28.558908+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/07-profiling-manager.md",
+      "created_at": "2026-12-31T01:05:10.262226+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-010026-cn-rewrite-c7b3087fd10c09cb",
+      "details": "第 5 轮 aiw-chinese-rewrite（20261231-010026-cn-rewrite-c7b3087fd10c09cb；此前 changed 轮：20261013-203033、20261020-150020、20261101-033020、20261213-003007，另有 20261122-223519 idle-audit）复核确认的结构下限。第 4 轮（12-13）只在 evidence 里记了地板、未开 finding，本轮按规则补开，并按快路径 close needs-human-review，不再做「我们」+1。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块实时重算：全文 neg 0.0 / jargon 0.0 / banned [] / long_paras 0 / regloss 1（metadata）/ 我们 20 / cjk 5722，与 12-13 第 4 轮 after 值逐项相同；正文无 >80 汉字或 ≥2 分号的句子，无 >220 汉字的段落，无括号后多余空格，无禁用词，7 个表格均有 lead-in，无双空行；16 个 H2 中只有「结果文件、字段与隐私」cjk 1519 可排名，其余 15 个均 <800 且分数 0.0。表格列内另有 3×不能 / 1×无法 / 3×边界（L86 读数边界、L330 能力边界等），表格数据列冻结且不计入正文指标。\n最差 H2「结果文件、字段与隐私」score 1.0 = regloss 1：\n1) metadata ×2：L189「metadata（描述文件来源和状态的附加字段）」/ L212「metadata（描述这份文件来源和状态的附加字段）」——两条解释只差「这份」二字，被 style_lint 记为同术语不同解释（regloss），而 compare 的删除括注检查把两条都当作独立的受保护 (术语, 括注) 对（metadata 全文出现 7 次），本车道一条都删不了、也合并不了。\n本轮 scratch 合并实验四组全部 pass=false：A 去掉 L212 括注 -> 删除括注「metadata（描述这份文件来源和状态的附加字段）」+ 文风指标没有明显改善；B 把 L212 统一成 L189 的措辞、两处都留 -> 同上；C 统一后删掉第二处 -> 同上；E 把 L212 括注改挂到「附加字段」上 -> 同上。对照组 D 仅「我们」+1 -> pass=true，但 regloss 仍为 1、rank 分仍为 1.0，不是一轮有效改写。\nrank --top 80 --exclude-days 3：本章第 28 行（1.0，与 pre-run rank_line 逐字相同），窗口内 27 行是 iCloud 重名副本（含第 20 行的 2.0），本章之上只有 2 行真实章节；12-13 第 4 轮收口时估计「低于约 2.2 的入选线、应退出选择器视野」，但上方章节陆续改完后入选线下移到 1.0，本章分数未变而重新入选。因此本章每次 cooldown 后都会被重新选中，唯一合规 compare 杠杆是「我们」+1（H3「冷启动与 ANR」仍无「我们」），不是一轮有效改写。\n建议人工或 rework 车道在非 cn-rewrite 提交里：把 L212 改成裸术语「metadata 至少包含：」（保留 L189 的首次解释），或把两处统一为「metadata（描述文件来源和状态的附加字段）」后删掉 L212 的重复加注。合并后 regloss 1→0，唯一可排名 H2 降到 0.0，本章退出 rank 列表。在此之前下一次选中本章时直接 close needs-human-review 引用本 finding（快路径），不再做「我们」+1。",
+      "id": "finding-7daa5bfc5e89",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-010026-cn-rewrite-c7b3087fd10c09cb.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261231-010026-cn-rewrite-c7b3087fd10c09cb）"
+      ],
+      "status": "open",
+      "summary": "15.7 ProfilingManager 受保护括注构成 rank 结构下限（最差 H2「结果文件、字段与隐私」1.0 = regloss 1：metadata 一组同术语、解释只差「这份」二字的括注 L189/L212；neg / jargon / banned 均为 0），第 5 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 28 行（1.0），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并 metadata 括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T01:05:10.262226+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/05-open-source-apm-history.md",
+      "created_at": "2026-12-31T02:11:33.354540+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-020026-cn-rewrite-7e65c98de024f83f",
+      "details": "Post-edit line numbers (sha16 acae57cfded58836). (1) dispatch: L131 「dispatch（从开始执行到执行结束）」 vs L133 「dispatch（消息开始执行到执行结束）」 — same explanation in two wordings; this pair sits in the only rankable H2 with a score (BlockCanary：保留 Looper 长消息原理, cjk 903, score 1.0 = regloss 1). (2) TTL: L442 「TTL（Time To Live）」 vs L517 「TTL（配置有效期）」. (3) configuration cache: L313 「configuration cache（复用配置阶段结果的缓存）」 vs L416 「configuration cache（复用 Gradle 配置阶段结果的缓存）」. style_lint compare protects every (term, gloss) pair while the term remains in prose, so the aiw-chinese-rewrite lane cannot merge or drop either copy (scratch merge attempts on sibling chapters all fail with 删除括注). Suggested human/rework merge: keep the L131 wording and drop the L133 repeat; unify TTL to 「TTL（Time To Live，配置有效期）」 at L442 and drop L517's gloss; unify configuration cache to 「configuration cache（复用 Gradle 配置阶段结果的缓存）」 at L313 and drop L416's gloss. Until then the chapter is re-selected every cooldown at score 1.0 (rank --top 80 row 29 on 2026-12-31, 25 iCloud duplicate rows above it); the only compare lever left is 我们 +1, so the next cn-rewrite fire should close needs-human-review citing this finding.",
+      "id": "finding-4e4f7ec9bac7",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-020026-cn-rewrite-7e65c98de024f83f.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "src/part3-tools/ch17-apm/05-open-source-apm-history.md"
+      ],
+      "status": "open",
+      "summary": "Regloss floor: dispatch / TTL / configuration cache each glossed twice with different text; BlockCanary H2 stays at rank score 1.0 after the 2026-12-31 round 3 (neg 0, jargon 0, banned 0)",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T02:11:33.354540+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/08-network-apm-internals.md",
+      "created_at": "2026-12-31T02:38:11.679298+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-023026-cn-rewrite-288906d745d4b091",
+      "details": "第 4 轮有效 aiw-chinese-rewrite（run 20261231-023026-cn-rewrite-288906d745d4b091；cn-rewrite manifest 共 5 个：20261009-020033 pushed / 20261018-160020 pushed / 20261029-220020 superseded（草稿未进 git-sync）/ 20261212-130018 pushed / 本轮；另有 20261007 deepseek-cn、20261018-103520 idle-audit、96449c871 括注恢复、20261028/20261031 配图提交）。12-12 第 3 轮只在 evidence 里记了 regloss_terms [TTFB, fast fallback, schema] 与受保护 timestamp_semantics 括注，未开 finding；本轮按规则补开，并按快路径 close needs-human-review，不再做「我们」+1。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块实时重算（rank 口径）：全文 neg 0.0 / jargon 0.12 / banned [] / long_paras 0 / regloss 3（TTFB、fast fallback、schema）/ 我们 23 / cjk 8362，与 12-12 第 3 轮 after 值逐项相同；自 12-12 提交 8b6b7ea5e 后没有任何提交再碰本章（sha16 d1c528de94e0eccb == pre-run == HEAD blob == BASE blob）。正文无 >80 汉字或 ≥2 分号的句子，无 >220 汉字的正文段落（4 个超 220 字的块均为列表块），无括号后多余空格，无禁用词，5 个表格均有 lead-in，导语基线已是单行引用块，正文无「Android 17」复读（仅 frontmatter / 基线引用块 / 第 11 节参考资料标题与链接）；22 处双空行仅为空白残留，指标零影响。\n可进 rank 的 H2（cjk≥800）有三个：「2. OkHttp」（1827，0.0）、「3. 指标模型」（1227，1.0）、「6. Cronet、PLT Hook 与 eBPF」（1528，0.65）。\n最差 H2「3. 指标模型：先定义计时边界，再计算差值」score 1.0 = regloss 1：\n1) TTFB ×2，同一行 L613：「先从 TTFB（Time to First Byte）说起」与「直接叫“最终响应 TTFB（Time to First Byte，首字节时间）”会出错」——第二条括注挂在被引号为错误字段名的例子里，内文多了「，首字节时间」。compare 的删除括注检查把两条当作独立受保护 (术语, 括注) 对，而 TTFB 在 L613 / L653 / L795 / L804 / L813（图注）/ L930 / L980 继续出现，本车道一条都删不了、也合并不了。\n次差 H2「6. Cronet、PLT Hook 与 eBPF 的能力边界」0.65 = jargon 1：L808 `timestamp_semantics`（时间戳代表的事件边界）括注内的「边界」。该括注的术语在行内代码里，compare 不抽取这一对，所以改写括注内文能过门禁——但这是给读者的解释，为了指标改它属于 metric gaming，且不会改变最差 H2 的 1.0。\n分数无关的 regloss：fast fallback ×2（L681「类似 Happy Eyeballs，错开启动且可能重叠的连接竞速」/ L688「错开启动多条候选连接的竞速策略」，H2 4 cjk 507 不可排名）、schema ×2（L82「样本的字段结构」/ L808「结构化数据的字段结构」）。表格列内另有 无法 / 边界 / 禁止 / 不能 / 不要（L71–L77、L603、L670、L672、L925–L928），表格数据列冻结且不计入正文指标。\n本轮 scratch 实验七组：A 删 L613 第二条 TTFB 括注 / B 把第二条统一为「Time to First Byte」/ C 把第一条统一为「Time to First Byte，首字节时间」/ F 删 L688 fast fallback 括注 / G 删 L808 schema 括注 —— 全部 pass=false，错误均为「删除括注」；D 把 timestamp_semantics 括注内「边界」改成「时刻」只败在「文风指标没有明显改善」（若再配一处「我们」即 pass，属 metric gaming，不做）；对照 E 仅「我们」+1 -> pass=true，但 regloss 仍 3、最差 H2 仍 1.0，不是一轮有效改写。\nrank --top 80 --exclude-days 3：本章第 30 行（1.0，与 pre-run rank_line 逐字相同）与第 71 行（0.7），窗口内 27 行是未跟踪 iCloud 重名副本（含第 20 行），本章之上真实章节只有 4 行（1.1 的 ch22-rendering-practice/01 与三个同样是 1.0 的 regloss 地板章节 ch15-other-tools/02、ch15-other-tools/07、ch17-apm/05）；12-12 收口时本章已离开 rank 池，上方章节陆续改完后入选线下移到 1.0，本章分数未变而重新入选。因此本章每次 cooldown 后都会被重新选中，唯一合规 compare 杠杆是「我们」+1（H3「3.3 空字段也是结论」仍无「我们」；7.1–7.4 为规则清单、第 11 节为参考资料，按惯例保持 0），不是一轮有效改写。\n合并建议（需 aiw-polish-rework 或人工 non-lane 提交）：L613 把「最终响应 TTFB（Time to First Byte，首字节时间）」改为不再加注的「最终响应 TTFB」（保留同句首次出现的「TTFB（Time to First Byte）」），或两处统一为同一括注后删掉第二处；同理 L688 的 fast fallback 与 L808 的 schema 改为裸术语（保留 L681 / L82 的首次解释）。合并后 H2 3 regloss 归零、最差 H2 降到 0.0（H2 6 停在 0.65 的受保护括注 jargon，可一并由人工决定是否保留该解释），本章退出 rank 列表。在该 finding 关闭前，本车道每次 fire 只需 preflight 后 close needs-human-review。",
+      "id": "finding-34abe68076b5",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-023026-cn-rewrite-288906d745d4b091.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261231-023026-cn-rewrite-288906d745d4b091）"
+      ],
+      "status": "open",
+      "summary": "17.8 网络 APM 底层捕获原理 受保护括注构成 rank 结构下限（最差 H2「3. 指标模型」1.0 = regloss 1：TTFB 同一行 L613 两种括注内文「Time to First Byte」/「Time to First Byte，首字节时间」；次差 H2「6. Cronet…」0.65 = `timestamp_semantics`（时间戳代表的事件边界）括注内的「边界」；neg 0 / banned []），第 4 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 30 行（1.0），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并 TTFB / fast fallback / schema 括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T02:38:11.679298+08:00"
     }
   ],
   "schema_version": 1

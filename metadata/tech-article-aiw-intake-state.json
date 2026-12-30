@@ -253,6 +253,218 @@
       "status": "appended",
       "title": "现代 Android 屏幕适配完全指南现在的Android手机屏幕也太多了吧，这篇文章正是应对这种情况。现代 Andro"
     },
+    "2026-12-30-tech-buckshlegeris-metr-alignment-takes/My personal takes on METR’s alignment assessment of Anthropic models-中文翻译.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798633701.3097155,
+      "sha256": "b2e8efb9932300ee432bd59f03360095d4514b33132f8b6fcc0073ee9589958f",
+      "size": 27524,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-buckshlegeris-metr-alignment-takes/My personal takes on METR’s alignment assessment of Anthropic models-总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634046.1363611,
+      "sha256": "ef3350faa467ed30680ac0036bc55879d4a25197bbd6433d066d8c504ecf5b4c",
+      "size": 1831,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-buckshlegeris-metr-alignment-takes/My personal takes on METR’s alignment assessment of Anthropic models-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634046.136191,
+      "sha256": "9f9a6cd92cbe237cf27949cea722b46634c4cd7a2a542d1d4b983e074c34d13e",
+      "size": 200,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-buckshlegeris-metr-alignment-takes/My personal takes on METR’s alignment assessment of Anthropic models.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798632885.2891898,
+      "sha256": "c8ed961254cd453ab05c31c6a7351d443fff13031ef1152c19103b8f28596416",
+      "size": 30680,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-daringfireball-claude-desktop-umber-finch/Anthropic Removes Spyware Keylogger From Claude Desktop App, for Both Mac and Windows, After It Was Discovered-中文翻译.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798633578.8844345,
+      "sha256": "0cd46bf0b7c57df3a2102b86ef5fc47eda8df30246511b5572e1ea8e13c21d9c",
+      "size": 6033,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-daringfireball-claude-desktop-umber-finch/Anthropic Removes Spyware Keylogger From Claude Desktop App, for Both Mac and Windows, After It Was Discovered-总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634045.843345,
+      "sha256": "598f781dbd89dac5077e3ef3b52fc6c008f151f84e8b0fd3dd1d55576a5f02a0",
+      "size": 1667,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-daringfireball-claude-desktop-umber-finch/Anthropic Removes Spyware Keylogger From Claude Desktop App, for Both Mac and Windows, After It Was Discovered-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634045.8431776,
+      "sha256": "10e88aea84e5cbf6d27ce7a91e27b81e23f35a31bfdbf726a6e66db2c8827cdb",
+      "size": 200,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-daringfireball-claude-desktop-umber-finch/Anthropic Removes Spyware Keylogger From Claude Desktop App, for Both Mac and Windows, After It Was Discovered.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798632757.337899,
+      "sha256": "6f70215d48b48f5d4f3a09adeb081bf1045561e0a5187511e7c5ed662bb75e6e",
+      "size": 6602,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-matklad-history-of-human-condition/A Brief History of Human Condition-中文翻译.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798633840.5665545,
+      "sha256": "e312d4eef4bdf0b92b057236df08b5935f8af6b04c9ecaddc70928d8281023c0",
+      "size": 68588,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-matklad-history-of-human-condition/A Brief History of Human Condition-总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634046.2997587,
+      "sha256": "0a64158b05ec6228b025003a333161f8f1a903b16ffcfd096ebd13b96cd37709",
+      "size": 1401,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-matklad-history-of-human-condition/A Brief History of Human Condition-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634046.2995975,
+      "sha256": "a8a3a0d4aeb8b3b7db0822da3dd25331bb79b27ba1b5158d0f7c5665af6d5244",
+      "size": 233,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-matklad-history-of-human-condition/A Brief History of Human Condition.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798632754.5624866,
+      "sha256": "bf8e9b1bb639e97db94aa8fd96d537409ae97d5d87f5b242df2ebbea2fa476af",
+      "size": 80214,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-rakhim-orbstack-vm-isolation-agents/Simple VM isolation for agents on macOS-中文翻译.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "6c5c746c9a15966c",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798633578.9578595,
+      "score": 9,
+      "sha256": "27a2beede2dfdbb3f0ce7dc2b5ba1ede2da7ae35e35c883d3c1886f2df02a3b0",
+      "size": 3197,
+      "status": "appended",
+      "title": "在 macOS 上给 agent 做简单的虚拟机隔离"
+    },
+    "2026-12-30-tech-rakhim-orbstack-vm-isolation-agents/Simple VM isolation for agents on macOS-总结.md": {
+      "chapter": "待分类",
+      "entry_id": "70ea3b789bb511fa",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634045.7436516,
+      "score": 7,
+      "sha256": "3c77c4faf2d5866216f87f84e5a6642fd79ef66ae2c9685a610eae0bb125271f",
+      "size": 1462,
+      "status": "appended",
+      "title": "Simple VM isolation for agents on macOS"
+    },
+    "2026-12-30-tech-rakhim-orbstack-vm-isolation-agents/Simple VM isolation for agents on macOS-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634045.7434857,
+      "sha256": "0261052dad30722ee45fc01e7186e175edbea9ede2f4550b2f7fcf58651766fa",
+      "size": 167,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-rakhim-orbstack-vm-isolation-agents/Simple VM isolation for agents on macOS.md": {
+      "chapter": "待分类",
+      "entry_id": "7ce4c3d8dbaad524",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798632757.3388197,
+      "score": 7,
+      "sha256": "b574fb21c8656edcc074d01bbefa17a1828e9ba8ed92f0af9d6b4bce90f0ec4a",
+      "size": 3326,
+      "status": "appended",
+      "title": "Simple VM isolation for agents on macOS"
+    },
+    "2026-12-30-tech-simonwillison-datasette-advent-retrospective/Datasette video advent calendar retrospective-中文翻译.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "067c051f41b6d9c4",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798633633.4495306,
+      "score": 10,
+      "sha256": "25d7ccb212f2f4c0f1bf96e85f69be7924ae8663b1cf35d1102d3422565de4ec",
+      "size": 16803,
+      "status": "appended",
+      "title": "Datasette 视频降临节日历回顾"
+    },
+    "2026-12-30-tech-simonwillison-datasette-advent-retrospective/Datasette video advent calendar retrospective-总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634045.9555693,
+      "sha256": "e4c9f3612468a72ff8e2d4d3ec28432ca5539ddce4dd93fc7188064fbacb9551",
+      "size": 1767,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-simonwillison-datasette-advent-retrospective/Datasette video advent calendar retrospective-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798634045.9553874,
+      "sha256": "382e79df4d413000f66d01c5a4a0b229b29f3f271b902cab4bc7bb0769e49756",
+      "size": 171,
+      "status": "skipped-low-score"
+    },
+    "2026-12-30-tech-simonwillison-datasette-advent-retrospective/Datasette video advent calendar retrospective.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798632757.3365083,
+      "sha256": "ba7c31394a6f9142c78818f6ac1b5d0fb42ec5d0935fe162335532254460e6ef",
+      "size": 17900,
+      "status": "skipped-low-score"
+    },
+    "2026-12-31-tech-7641137674214375470/Android 资深岗 Kotlin 面试题：只会用协程不够，你得懂它为什么这么设计-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798662059.5562449,
+      "sha256": "5244589bff9d301223af9255b95378edf6a14ea69bf24c75ac52639707eb29a4",
+      "size": 205,
+      "status": "skipped-low-score"
+    },
+    "2026-12-31-tech-7641137674214375470/Android 资深岗 Kotlin 面试题：只会用协程不够，你得懂它为什么这么设计.md": {
+      "chapter": "待分类",
+      "entry_id": "cde723f3f5c0445c",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661966.273794,
+      "score": 9,
+      "sha256": "f4d6a311beff93deb7aa5a4b1ca88125dd0982b0a6420c4087443b669dab5005",
+      "size": 56269,
+      "status": "appended",
+      "title": "Android 资深岗 Kotlin 面试题：只会用协程不够，你得懂它为什么这么设计Android 资深岗 Kotlin"
+    },
+    "2026-12-31-tech-7694920756396621833/别再这么写协程了！Marcin Moskała 剖析的 几个常见协程误区与重构-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661965.4309292,
+      "sha256": "3db5c6b41a12f442ac03b1eb3487ddcde7bff54408296b7172a072c45d34392d",
+      "size": 193,
+      "status": "skipped-low-score"
+    },
+    "2026-12-31-tech-7694920756396621833/别再这么写协程了！Marcin Moskała 剖析的 几个常见协程误区与重构.md": {
+      "chapter": "ch05-cpu-power",
+      "entry_id": "ef7d15d2e678fabc",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661965.2698555,
+      "score": 14,
+      "sha256": "206d8a231e444d28d6afb5aae94bd3513a6aa74a80eb39c9f7d0fe7b116908fe",
+      "size": 11561,
+      "status": "appended",
+      "title": "别再这么写协程了！Marcin Moskała 剖析的 几个常见协程误区与重构在 Kotlin 协程的日常开发中，“代"
+    },
+    "2026-12-31-tech-7696029445102567478/写了这么久 Kotlin，你真的理解 in、out 和 * 吗？-篇首总结.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661964.5624316,
+      "sha256": "3eab91f04e0cf4796b9f44e49dfb916b01063c2179a3cca5d430d6f1e2e5455b",
+      "size": 163,
+      "status": "skipped-low-score"
+    },
+    "2026-12-31-tech-7696029445102567478/写了这么久 Kotlin，你真的理解 in、out 和 * 吗？.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661964.447779,
+      "sha256": "07431a67479102ca788dcd9e8666de0b99cd85f848d1634461756900d044808b",
+      "size": 27618,
+      "status": "skipped-low-score"
+    },
     "Android/Android-17系统层面新特性/01-MemoryLimiter-cgroup-v2-应用内存限制.md": {
       "chapter": "ch04-memory",
       "entry_id": "454c2e0b7b734362",
@@ -10822,6 +11034,37 @@
       "status": "appended",
       "title": "现代 Android 屏幕适配完全指南现在的Android手机屏幕也太多了吧，这篇文章正是应对这种情况。现代 Andro"
     },
+    "source/juejin-android/2026-12-31-76411376-Android 资深岗 Kotlin 面.md": {
+      "chapter": "待分类",
+      "entry_id": "55edd2db74a5e1fe",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661964.3167255,
+      "score": 9,
+      "sha256": "784542d14d0e885148675d88b07645f3563aab75dd1da67125cb7bc530a5d3eb",
+      "size": 56271,
+      "status": "appended",
+      "title": "Android 资深岗 Kotlin 面试题：只会用协程不够，你得懂它为什么这么设计Android 资深岗 Kotlin"
+    },
+    "source/juejin-android/2026-12-31-76949207-别再这么写协程了！Marcin Mosk.md": {
+      "chapter": "ch05-cpu-power",
+      "entry_id": "cc8179eb4a40b5d2",
+      "last_appended": "2026-12-31T05:25:26.786395+08:00",
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661964.1913915,
+      "score": 14,
+      "sha256": "206d8a231e444d28d6afb5aae94bd3513a6aa74a80eb39c9f7d0fe7b116908fe",
+      "size": 11561,
+      "status": "appended",
+      "title": "别再这么写协程了！Marcin Moskała 剖析的 几个常见协程误区与重构在 Kotlin 协程的日常开发中，“代"
+    },
+    "source/juejin-android/2026-12-31-76960294-写了这么久 Kotlin，你真的理解 i.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798661964.042729,
+      "sha256": "a01cb7128257f4c245e6cb47bd76e62e80825324354e22098bb620f47fae8bd5",
+      "size": 27616,
+      "status": "skipped-low-score"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -14536,6 +14779,13 @@
       "size": 1095,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2026-12-31-A-Brief-History-of-Human-Condition.md": {
+      "last_seen": "2026-12-31T05:25:26.786395+08:00",
+      "mtime": 1798657383.2245924,
+      "sha256": "dffc345dff08182e1939734496d00361c39e07883f3ad072c1a5dfc82df30cff",
+      "size": 80960,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -16343,24 +16593,24 @@
     }
   },
   "last_report": {
-    "appended": 9,
-    "considered": 30,
-    "cutoff": "2026-12-29T05:20:26.866933+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-30.md",
+    "appended": 8,
+    "considered": 55,
+    "cutoff": "2026-12-30T05:20:26.690669+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-31.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 3120,
+    "scanned": 3183,
     "skipped": {
       "existing_link": 0,
-      "low_score": 21,
-      "max_files": 0,
+      "low_score": 22,
+      "max_files": 25,
       "old_unseen": 1483,
-      "path": 48,
-      "unchanged": 1559
+      "path": 56,
+      "unchanged": 1589
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-30T05:25:26.690669+08:00",
+  "last_run_at": "2026-12-31T05:25:26.786395+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
