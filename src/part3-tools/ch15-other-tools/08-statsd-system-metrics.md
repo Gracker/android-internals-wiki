@@ -2,13 +2,13 @@
 title: statsd 与系统级指标采集
 chapter: '15.8'
 section: '15.8'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 11 (API 30) - Android 17 (API 37)
-last_verified: 2026-12-22
-last_source_verified_at: 2026-12-22
+last_verified: 2026-12-30
+last_source_verified_at: 2026-12-30
 last_idle_audit_at: 2026-12-22
 last_rework_at: 2026-12-30
-last_verified_against: AOSP android-17.0.0_r1 StatsD, framework writers and pullers, atom and report schemas; android17-6.18-2026-06_r6 io_uring tree; official Statsd, Tradefed ConfigUtil, adb and ANR docs; source review and host StatsdConfig encode/decode only, no device test
+last_verified_against: AOSP android-17.0.0_r1 StatsD, framework writers and pullers, atom and report schemas; android17-6.18-2026-06_r6 io_uring tree; official Statsd, Tradefed ConfigUtil, adb, ANR and Battery Historian docs; host protoc round trips for StatsdConfig and a synthetic ConfigMetricsReportList, no device test
 confidence: medium
 sources:
 - type: official
@@ -22,6 +22,8 @@ sources:
 - type: aosp
   path: packages/modules/StatsD/statsd/src/packages/LogSourceHandler.cpp
 - type: aosp
+  path: packages/modules/StatsD/statsd/src/matchers/matcher_util.cpp
+- type: aosp
   path: packages/modules/StatsD/statsd/src/metrics/MetricsManager.cpp
 - type: aosp
   path: packages/modules/StatsD/statsd/src/StatsLogProcessor.cpp
@@ -31,6 +33,14 @@ sources:
   path: packages/modules/StatsD/statsd/src/metrics/GaugeMetricProducer.cpp
 - type: aosp
   path: packages/modules/StatsD/statsd/src/stats_log.proto
+- type: aosp
+  path: packages/modules/StatsD/statsd/src/storage/StorageManager.cpp
+- type: aosp
+  path: packages/modules/StatsD/statsd/src/guardrail/stats_log_enums.proto
+- type: aosp
+  path: packages/modules/StatsD/statsd/src/guardrail/StatsdStats.cpp
+- type: aosp
+  path: packages/modules/StatsD/statsd/src/stats_log_util.cpp
 - type: aosp
   path: packages/modules/StatsD/lib/libstatssocket/statsd_writer.cpp
 - type: aosp
@@ -67,6 +77,8 @@ sources:
   path: https://developer.android.com/tools/adb
 - type: official
   path: https://developer.android.com/topic/performance/vitals/anr
+- type: official
+  path: https://developer.android.com/topic/performance/power/battery-historian
 tags:
 - statsd
 - observability
@@ -84,15 +96,17 @@ related_chapters:
 
 Android 平台的系统级指标，除了 Perfetto Trace 还有一条独立通道：平台会把 ANR（Application Not Responding，应用无响应）、LMK（low memory kill，低内存杀进程）、JobScheduler 状态、启动、功耗和网络统计等信号写成 atom；atom 是由 Protocol Buffers（protobuf）schema（数据结构定义）描述的结构化事件或状态记录。statsd 再按配置把 atom 聚合成 metric（指标）报告。
 
-线上遇到 ANR，手里的 Trace 又没覆盖出问题的那段时间，我们可以先查 statsd 报告里有没有对应的进程和原因，再对照 logcat 和 dumpsys（输出系统服务当前状态的命令）。查到了就是一条线索；没查到也只说明这份报告没采到，ANR 本身仍可能发生过。
+线上排查 ANR，手里的 Trace 没覆盖出问题的那段时间，怎么办？如果当时的配置收集了 ANR 明细，我们可以先查 statsd 报告里的进程和原因，再对照 logcat 和 dumpsys（输出系统服务当前状态的命令）。没查到，先别排除 ANR。即使 statsd 记下了这条事件，上一次读取报告时也可能已经把它清掉了。
 
 ## statsd 适合回答什么问题
 
-要弄清 statsd 适合回答手上的哪些问题，我们先看它在系统观测里的位置。statsd 是 Android 平台侧的指标守护进程；按 AOSP 文档的介绍，Statsd 模块里有两个服务：后台运行的 native（C++）服务 statsd，以及运行在 `system_server`（Android 核心 Java 进程）中的 Java 服务 `StatsCompanionService`。
+statsd 是 Android 平台的指标守护进程。AOSP 模块文档介绍了两个服务：后台运行的 native（C++）服务 statsd，以及运行在 `system_server`（Android 核心 Java 进程）中的 Java 服务 `StatsCompanionService`。
 
 该模块以 APEX（可独立更新的系统组件容器）形式发布，模块名为 `com.android.os.statsd`，Android 11 及以上设备可用；Android 12 起，StatsD 相关源码从 `frameworks/base/cmds/StatsD`、`frameworks/base/apex/StatsD` 和 `system/core/libstats` 迁移到 `packages/modules/StatsD`。
 
-statsd 把系统事件和状态样本按配置聚合成 metric 报告；逐线程、逐调度事件的完整时序，则由 Perfetto 负责。所以拿到一个问题，先看它问的是哪一类：Perfetto 回答“这段时间内线程和内核事件按什么顺序发生”，statsd 回答“某类事件是否发生、发生多少次、按 UID、包名或状态切分后的分布如何”。这里的 UID 是 Android 用来标识应用身份的数字，同一应用的多个进程通常共享 UID。
+要看主线程什么时候被调度、前后发生了哪些内核事件，我们查覆盖这段时间的 Perfetto Trace。要看报告里记了多少次 ANR，按 UID、包名或状态切分后分布如何，我们查 statsd 的配置和报告。UID 是 Android 用来标识应用身份的数字，同一应用的多个进程通常共享 UID。
+
+Statsd 模块可以独立于系统版本更新。下面的源码路径、命令行为和报告格式以 Android 17（`android-17.0.0_r1`）为准，排查其他构建时还要核对设备上的模块版本。
 
 几个组件的分工如下：
 
@@ -199,11 +213,13 @@ io_uring 对应的 Android 17 common kernel tag `android17-6.18-2026-06_r6` 包�
 | LMK / 低内存 | <code>Lmk<wbr>Kill<wbr>Occurred</code>、<code>Low<wbr>Mem<wbr>Reported</code>、<code>Process<wbr>Memory<wbr>Snapshot</code> | 哪个进程被杀、系统是否报告低内存、拉取时进程的内存占用 | lmkd 日志、<code>Application<wbr>Exit<wbr>Info</code>、Perfetto memory counter，详见 10.x 与 23.x 相关章节 |
 | JobScheduler | <code>Scheduled<wbr>Job<wbr>State<wbr>Changed</code>、<code>Deferred<wbr>Job<wbr>Stats<wbr>Reported</code>、<code>Device<wbr>Wide<wbr>Job<wbr>Constraint<wbr>Changed</code> | Job 状态变化、约束变化、是否存在延迟执行迹象 | <code>dumpsys jobscheduler</code>、WorkManager 日志，详见 5.3 节 |
 | 启动 | <code>App<wbr>Start<wbr>Occurred</code>、<code>App<wbr>Start<wbr>Canceled</code>、<code>App<wbr>Start<wbr>Fully<wbr>Drawn</code>、<code>App<wbr>Start<wbr>Memory<wbr>State<wbr>Captured</code> | 启动事件、fully drawn（界面已完整绘制）、启动期间内存快照 | Macrobenchmark、Perfetto app startup 切片，详见 21.x |
-| 功耗 | <code>Wakelock<wbr>State<wbr>Changed</code>、<code>Kernel<wbr>Wakelock</code>、<code>Battery<wbr>Saver<wbr>Mode<wbr>State<wbr>Changed</code>、<code>Cpu<wbr>Time<wbr>Per<wbr>Uid<wbr>Freq</code> | wakelock（阻止设备休眠的锁）、CPU 时间、节电状态变化 | Batterystats、Battery Historian、Perfetto power rail（电源轨采样），详见 25.x |
+| 功耗 | <code>Wakelock<wbr>State<wbr>Changed</code>、<code>Kernel<wbr>Wakelock</code>、<code>Battery<wbr>Saver<wbr>Mode<wbr>State<wbr>Changed</code>、<code>Cpu<wbr>Time<wbr>Per<wbr>Uid<wbr>Freq</code> | wakelock（阻止设备休眠的锁）、CPU 时间、节电状态变化 | Batterystats、Perfetto power rail（电源轨采样），详见 25.x |
 | 游戏与帧相关 | <code>Game<wbr>Mode<wbr>Changed</code>、<code>Game<wbr>Mode<wbr>Configuration<wbr>Changed</code>、<code>Input<wbr>Event<wbr>Latency<wbr>Reported</code> | 游戏模式和输入延迟相关事件是否出现 | FrameTimeline、SurfaceFlinger、GPU counter，详见 22.x |
 | UprobeStats / eBPF | <code>Uprobe<wbr>Stats<wbr>Internal<wbr>Error</code>、<code>Uprobe<wbr>Stats<wbr>Invocation</code>、<code>Uprobe<wbr>Stats<wbr>Bpf<wbr>Attached</code>、<code>Uprobe<wbr>Stats<wbr>Bpf<wbr>Map<wbr>Polled</code> | 服务是否启动、是否收到任务或报告内部错误、eBPF 程序是否挂载成功。挂载成功不代表用户态探针已命中。轮询 map（内核与用户态共享的数据结构）期间上报的事件数看 <code>events_count</code> | eBPF 程序、Perfetto trace、UprobeStats 模块日志，详见 15.16 节 |
 
-查进程内存时，我们在 `atoms.proto` 里找到 ID 之后，还要再看一步：服务有没有为它注册 puller。`StatsPullAtomService` 注册了 `ProcessMemorySnapshot`（10064），可按 PID 查看拉取时的 RSS（驻留内存）和 swap。`ProcessMemoryState`（10013）仍有定义，但这个服务没有为它注册 puller，它的字段 9、10、11 已弃用，值固定为 `-1`。要查 RSS 峰值，用 `ProcessMemoryHighWaterMark`（10042）的 `rss_high_water_mark_in_kilobytes`；注意执行这次拉取会触发所有进程的 RSS 峰值计数重置。
+查进程内存时，我们在 `atoms.proto` 里找到 ID 之后，还要再看一步：服务有没有为它注册 puller。`StatsPullAtomService` 注册了 `ProcessMemorySnapshot`（10064），可按 PID 查看拉取时的 RSS（驻留内存）和 swap。`ProcessMemoryState`（10013）仍有定义，但这个服务没有为它注册 puller，它的字段 9、10、11 已弃用，值固定为 `-1`。
+
+查 RSS 峰值用 `ProcessMemoryHighWaterMark`（10042）的 `rss_high_water_mark_in_kilobytes`，旧的 `rss_high_water_mark_in_bytes` 已弃用。这个 puller 采样后会请求重置所有进程的 RSS 峰值计数。命中缓存时，statsd 直接返回已有样本，不会再调用 puller 触发重置。
 
 `atoms.proto` 会随平台版本演进，同名 atom 的字段语义、可见范围、模块归属都有变动风险。所以把表里的字段搬进长期看板时，我们要同时记录 Android 版本、构建指纹、atom ID、字段版本，并保留配置文件的版本号。
 
@@ -211,7 +227,7 @@ io_uring 对应的 Android 17 common kernel tag `android17-6.18-2026-06_r6` 包�
 
 本地验证 statsd 采集，我们通常走四步：准备二进制 StatsdConfig、下发配置、触发场景、拉取报告。`cmd stats` 的 shell 命令入口在 `StatsService::handleShellCommand()` 中实现，只允许 root 或 shell UID 调用。
 
-下面是一份只收集 `AppStartOccurred`（atom ID 48）的最小 textproto，也就是便于人阅读和编辑的 protobuf 文本格式。matcher ID 与 metric ID 只需在该配置内唯一；这里把 config 内的 `id` 和命令行配置 ID 都设为 `123456`，便于复查。
+把下面这份只收集 `AppStartOccurred`（atom ID 48）的配置保存为 `config.textproto`。textproto 是便于阅读和编辑的 protobuf 文本格式。matcher ID 和 metric ID 只需在该配置内唯一。为了方便核对，示例把配置里的 `id` 和命令行配置 ID 都设为 `123456`。
 
 ```protobuf
 id: 123456
@@ -238,7 +254,9 @@ protoc -I packages/modules/StatsD/statsd/src \
   statsd_config.proto < config.textproto > config.pb
 ```
 
-这份配置里有三个容易混淆的身份。第一个是配置的拥有者：省略 UID 时，statsd 用 `(调用方 UID, 命令行配置 ID)` 找配置。第二个是写入者：写入 `AppStartOccurred` 的是 `system_server`（`AID_SYSTEM`）。第三个是目标：被启动的 App 由 atom 里的 `uid` 和 `pkg_name` 标识。示例只匹配 atom 48，所以会收到多个 App 的启动记录。只看测试 App 时，筛选要加在 matcher 的字段条件上；`AID_SYSTEM` 对应的是写入者，把它换成测试包名，起不到筛选作用。
+这份配置里有三个容易混淆的身份。第一个是配置的拥有者：省略 UID 时，statsd 用 `(调用方 UID, 命令行配置 ID)` 找配置。第二个是写入者：写入 `AppStartOccurred` 的是 `system_server`（`AID_SYSTEM`）。第三个是目标：被启动的 App 由 atom 里的 `uid` 和 `pkg_name` 标识。
+
+上面的 matcher 只看 atom ID，其他 App 的启动也可能匹配。只想看 `com.example`，可以在 `simple_atom_matcher` 的 `atom_id: 48` 下面加一行 `field_value_matcher { field: 2 eq_string: "com.example" }`，再重新编码。这里的 `2` 是 `AppStartOccurred.pkg_name` 的字段编号。把 `allowed_log_source` 里的 `AID_SYSTEM` 换成测试包名，筛选的仍是写入者。
 
 来源检查的规则在 `LogSourceHandler::checkLogCredentials()` 里：root 和 UID 在 `[AID_SYSTEM, AID_SHELL)` 范围内的写入者直接放行，atom ID 列在 `whitelisted_atom_ids` 中时也能通过，其余情况才比对写入者的 UID 和 `allowed_log_source` 里各个 AID 或包名对应的 UID。所以配置里只写 `AID_SYSTEM`，通过来源检查的写入者仍可能不止这一个 UID。换 atom 时，我们要一起核对 ID、实际写入者和字段含义。
 
@@ -247,32 +265,47 @@ protoc -I packages/modules/StatsD/statsd/src \
 
 图：例中 shell 拥有配置，`system_server` 写出 atom 48。要区分被启动的 App，看事件字段中的 UID 和包名。
 
-动手之前，先确认 adb 已连接到获授权的测试设备：用 USB 连接时，打开 USB 调试并在设备上确认授权；连接了多台设备时，用 `adb -s <序列号>` 选定目标。`config update` 则从 stdin（标准输入）读取 wire-encoded `StatsdConfig`（按 protobuf wire format 编码的二进制数据），并把 `NAME` 解析成 int64 配置 ID。
+先确认 adb 已连接到获授权的测试设备。用 USB 连接时，打开 USB 调试并在设备上确认授权；连接了多台设备时，用 `adb -s <序列号>` 选定目标。下发前用 `adb shell cmd stats print-stats` 查看配置列表。如果当前 UID 已经在用 `123456`，就换个 ID，避免覆盖已有配置。
+
+`config update` 从 stdin（标准输入）读取 wire-encoded `StatsdConfig`（按 protobuf wire format 编码的二进制数据），并把 `NAME` 解析成 int64 配置 ID。
 
 ```shell
 # 下发或更新配置；省略 UID 时使用调用方 UID
 adb shell cmd stats config update 123456 < config.pb
 
-# 把示例组件换成测试 App 可启动的 Activity
-adb shell am start -n com.example/.MainActivity
+# 把示例组件换成测试 App 可启动的 Activity，-W 等待启动完成
+adb shell am start -W -n com.example/.MainActivity
 
-# 等启动完成后再拉取报告，保留数据；对分桶指标也包含当前 bucket
+# 导出报告并保留数据；对分桶指标也包含当前 bucket
 adb shell cmd stats dump-report 123456 --keep_data --include_current_bucket --proto > report.pb
+```
 
-# 确认报告包含目标事件后，再清理该配置
+回到主机上的 AOSP 根目录，解码刚导出的 `report.pb`。这次要用 `stats_log.proto`，它还会导入 `atoms.proto` 和 `guardrail/stats_log_enums.proto`，所以把 `-I` 指向源码根目录，并保留同一 tag 下的依赖文件。
+
+```bash
+protoc -I . --decode=android.os.statsd.ConfigMetricsReportList \
+  packages/modules/StatsD/statsd/src/stats_log.proto < report.pb
+```
+
+先核对 `config_key.uid` 和 `config_key.id`。一次导出可能同时包含磁盘上的旧报告和当前报告。逐份看 `reports` 里的 `last_report_elapsed_nanos` 和 `current_report_elapsed_nanos`，确认哪份覆盖了测试时段。在这份报告的 `metrics` 里找 `metric_id: 2001`，再展开 `event_metrics.data`。
+
+这个示例没有按状态切分，`EventMetricProducer` 会把字段相同的事件合并到一条 `aggregated_atom_info` 里。我们按其中 `atom.app_start_occurred` 的包名和 UID 筛选，再累加 `elapsed_timestamp_nanos` 的元素个数。直接数 `data` 条目可能少算；反过来，带 `--keep_data` 连续导出的两份报告可能包含同一批事件，把两份结果相加又会多算。
+
+`am start -W` 都返回了，怎么还没看到 atom 48？`-W` 等的是启动完成，`ActivityMetricsLogger` 在启动转场结束后异步记日志，可以保留配置再导出一次。还要看 `mProcessSwitch`：目标进程尚未运行，或 `hasStartedActivity(launchedActivity)` 返回 `false` 时，才走这条写入路径。所以反复打开已经在前台的 Activity，未必每次都有记录。核对启动时间用 `activity_start_timestamp_millis`（`elapsedRealtime` 毫秒）；已弃用的 `activity_start_millis` 在这条路径上写入的是 `0`。
+
+如果怀疑丢了事件，先分清 `data_corrupted_reason` 出现在哪一层。`reports` 下的标记来自 statsd 自身的统计，单凭它不能断定 atom 48 丢了。再看 `metric_id: 2001` 这一项：`DATA_CORRUPTED_SOCKET_LOSS` 表示 statsd 收到了与这个指标相关的丢失报告，`DATA_CORRUPTED_EVENT_QUEUE_OVERFLOW` 表示接收队列溢出。前者可以再用 `print-stats` 查发送端上报的 UID、atom ID 和错误码。这些信息仍不足以认定丢的是哪个 App 的哪次启动。
+
+确认报告并保存需要的样本后，再删除测试配置。务必带上配置 ID，省略 UID 和 ID 会删除内存和磁盘中的全部配置。
+
+```shell
 adb shell cmd stats config remove 123456
 ```
 
-`am start` 返回了，报告里怎么还没有 atom 48？我们先看写入时机：`ActivityMetricsLogger` 在启动转场结束后异步记日志，只有 `mProcessSwitch` 为真才走这条写入路径。目标进程尚未运行，或 `hasStartedActivity(launchedActivity)` 返回 `false` 时，才满足这个条件，所以反复打开已经在前台的 Activity，就未必每次都有一条记录。核对启动时间用 `activity_start_timestamp_millis`（`elapsedRealtime` 毫秒）；已弃用的 `activity_start_millis` 在这条路径上写入的是 `0`。
+如果换了调用方，或者第二次读不到数据，先检查下面几个参数：
 
-解码 `report.pb` 时，我们按 `ConfigMetricsReportList` 找到 `metric_id` 为 `2001` 的 `event_metrics`。这个示例没有按状态切分，`EventMetricProducer` 会把字段相同的事件合并到一条 `aggregated_atom_info` 里，所以统计采到的启动次数，要按目标 App 筛选后累加 `elapsed_timestamp_nanos` 的元素个数，直接数 `data` 条目可能少算。另外，这里的 `EventMetric` 导出不依赖 `--include_current_bucket`，这个参数对 `CountMetric` 等分桶指标才有用。
-
-下发配置和导出报告时，参数会影响数据能否保留：
-
-- 下发的 `config.pb` 必须是二进制 proto，文本 proto 要先编码一次。命令帮助里也写明配置通过 stdin 传入 wire-encoded protobuf。
-- 省略 UID 时使用当前调用方 UID。显式传自己的 UID 允许。任意跨 UID 读取或写入通常限 eng / userdebug（工程或调试构建），固定 r1 还特许 root 代 shell。在量产 user 构建上，任意跨 UID 调试要按不可用对待。
-- `dump-report` 默认会清除已导出的数据；调试时加 `--keep_data`，否则下一次拉取可能拿不到同一批样本。固定 r1 的非 proto 文本输出尚不支持，但解析成功后仍先执行导出；省略 `--proto` 看到的提示出现时，导出多半已经完成，数据是否保留取决于有没有带 `--keep_data`。
-- 参数解析从命令尾部依次识别 `--proto`、`--include_current_bucket`、`--keep_data`，按示例顺序书写最稳妥。`config remove` 同时省略 UID 与 NAME 会删除内存和磁盘中的全部配置，清理脚本必须传入明确的配置 ID。
+- 省略 UID 时使用当前调用方 UID，也可以显式指定自己的 UID。如果用 shell 下发配置，切到 root 后省略 UID，查的就是 root 名下的配置了。Android 17 r1 允许 root 显式指定 shell 的 UID，任意跨 UID 读写则限于 eng / userdebug（工程或调试构建）。
+- `dump-report` 默认请求清除已导出的数据。Android 17 r1 先执行导出，再判断输出格式。即使屏幕上只看到不支持文本输出的提示，也可能已经清掉了样本。要重复读取，保留 `--keep_data`；要拿到二进制报告，保留 `--proto`。
+- `--include_current_bucket` 影响 `CountMetric` 等分桶指标是否导出当前未结束的 bucket。示例里的 `EventMetric` 不依赖这个参数。命令从尾部依次检查 `--proto`、`--include_current_bucket`、`--keep_data`，按示例顺序写，别随意调换。
 
 <!-- gracker-diagram: ch15-08-09-dump-flags-clear -->
 ![报告清理发生在输出格式判断之前](../../assets/diagrams/ch15/ch15-08-09-dump-flags-clear.png)
@@ -305,10 +338,12 @@ adb shell cmd stats print-logs 0
 
 statsd 和 Perfetto 经常出现在同一次排障里，两者产出的记录不同：statsd 给聚合后的指标和事件报告，Perfetto 给时间轴。我们可以按下面的顺序把它们和 logcat、dumpsys 串起来：
 
-1. 用 statsd 查找已经采到的事件线索（空报告只说明没采到，事件本身仍可能发生）：查报告中的 atom、UID、包名、reason、bucket、次数和状态持续时间。
+1. 先核对 statsd 报告覆盖的时间段，再查 atom、UID、包名、reason、bucket、次数和状态持续时间。没有目标条目时，回头查配置和读取记录。
 2. 用 Perfetto 还原事件附近的时序：查主线程、`RenderThread`（渲染线程）、Binder、调度、memory counter（内存数值轨道）、FrameTimeline（逐帧生命周期轨道）。Perfetto 采集基础设施详见 14.6 节，SQL 分析详见 14.7 节。
 3. 用 logcat 和 dumpsys 补系统状态：ActivityManager、JobScheduler、PowerManager、lmkd、SurfaceFlinger 等日志或 dump 能解释 statsd 字段背后的状态。
-4. 用专项工具复核指标定义：功耗看 Batterystats / Battery Historian，内存看 heapprofd / meminfo，渲染看 FrameTimeline / SurfaceFlinger，APM（Application Performance Monitoring，应用性能监控）上报看 26.1 节。
+4. 用专项工具复核指标定义：功耗看 Batterystats，内存看 heapprofd / meminfo，渲染看 FrameTimeline / SurfaceFlinger，APM（Application Performance Monitoring，应用性能监控）上报看 26.1 节。
+
+已有的 Batterystats 报告可以用 Battery Historian 看图表。不过 Android Developers 提醒，Battery Historian 已不再积极维护。条件允许时，可以按官方建议改用系统跟踪、Macrobenchmark 的功耗指标或 Power Profiler。
 
 以 ANR 为例，我们先从 `ANROccurred` 查进程、组件、`reason` 和前后台状态，再对照 logcat 中 ActivityManager 的判定日志。和 Perfetto 时间轴对上的时候，要留意这条 atom 的时间戳：`ProcessErrorStateRecord` 先写 `ANROccurredProcessingStarted`，调用 `dumpStackTraces()` 后才写 `ANROccurred`，所以它和 ANR 触发时刻是两回事。只看后一条记录附近的 Trace，可能错过主线程开始阻塞的那段时间。
 
@@ -324,7 +359,7 @@ statsd 和 Perfetto 经常出现在同一次排障里，两者产出的记录不
 
 `StatsManager` 是 `@SystemApi`（供系统组件和获授权应用使用的 API），各个接口要求的权限也不一样，所以排查空报告时，我们先分清 Java 客户端调用的是哪个接口：
 
-- `addConfig()`、`removeConfig()`、`getReports()` 要求 `DUMP` 和 `PACKAGE_USAGE_STATS`。跨进程调用带 `packageName` 时，服务端还检查 usage-stats AppOp（权限之外的运行时操作授权）。`getReports()` 会从 statsd 内存中清除已读取的指标。对按时间分桶的指标，它不请求当前未结束的 bucket。需要重复比对时，先保存返回的报告。
+- `addConfig()`、`removeConfig()`、`getReports()` 都可能阻塞调用线程。跨进程调用时要求 `DUMP` 和 `PACKAGE_USAGE_STATS`，传入 `packageName` 时，服务端还检查 usage-stats AppOp（权限之外的运行时操作授权）。`getReports()` 会从 statsd 内存中清除已读取的指标。对按时间分桶的指标，它不请求当前未结束的 bucket。需要重复比对时，先保存返回的报告。
 - `setPullAtomCallback()` 用于注册数据源，要求 `REGISTER_STATS_PULL_ATOM`。
 - `query()` 和 `setRestrictedMetricsChangedOperation()` 从 Android 14（API 34）起可用，都要求 `READ_RESTRICTED_STATS`。Android 17 查询时还会核对调用方 UID 是否属于配置中 `restricted_metrics_delegate_package_name` 指定的包。配置指定了受限指标的委托包后，普通 `dump-report` 路径会直接返回，带上 `--include_current_bucket` 也读不到这份数据。
 
@@ -333,7 +368,7 @@ statsd 和 Perfetto 经常出现在同一次排障里，两者产出的记录不
 - Android 11 及以上设备通过 `com.android.os.statsd` APEX 分发 StatsD 模块；Android 12 起源码结构迁移到 `packages/modules/StatsD`。
 - `atoms.proto` 的 pushed atom 从 field 2 开始，pulled atom 从 field 10000 开始，但具体 atom 是否存在、字段是否相同，要按目标版本源码确认。
 - 官方模块文档注明 Statsd APEX 不支持产品侧定制。Android 17 的 `atoms.proto` 另有扩展约定：field 100000–199999 留给 non-AOSP/OEM（设备厂商），300000–349999 用于 pushed generic vendor atom，350000–399999 用于 pulled generic vendor atom。200000–299999 和 400000 及以上保留给未来使用，不可分配。
-- 隐私相关字段可能被 hash（转换为摘要值）、截断或过滤。配置中的 `hash_strings_in_metric_report` 默认开启，`uid_fields` 则位于各 metric 子消息。写入者通过来源检查后，报告里能读到哪些字段仍要看目标 atom、metric 与实现。
+- 隐私相关字段可能被 hash（转换为摘要值）、截断或过滤。`uid_fields` 位于各 metric 子消息。配置中的 `hash_strings_in_metric_report` 默认开启，但上面 `EventMetric` 示例里的 `pkg_name` 仍按字符串写入。分享 `report.pb` 之前，先检查实际导出的字段。
 
 写进团队手册时，我们可以把 statsd 定位成“系统事件索引”，每个指标旁边写清三件事：atom ID 和字段来自哪个 Android 版本，metric 配置如何聚合，遇到异常后用哪类 trace、日志或 dump 复核。
 
@@ -390,11 +425,16 @@ CTS（Compatibility Test Suite，兼容性测试套件）也依赖 statsd：AOSP
 - [A17 pull cooldown 缓存](https://android.googlesource.com/platform/packages/modules/StatsD/+/android-17.0.0_r1/statsd/src/external/StatsPuller.cpp)
 - [A17 启动 atom 的写入者](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java)
 - [A17 写入来源检查](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/packages/LogSourceHandler.cpp)
+- [A17 字段匹配与字符串比较](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/matchers/matcher_util.cpp#558)
 - [A17 来源配置与受限指标委托校验](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/metrics/MetricsManager.cpp)
 - [A17 报告导出和受限指标查询](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/StatsLogProcessor.cpp)
 - [A17 Gauge 触发拉取](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/metrics/GaugeMetricProducer.cpp)
 - [A17 事件聚合与时间戳](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/metrics/EventMetricProducer.cpp)
 - [A17 报告结构 `stats_log.proto`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/stats_log.proto)
+- [A17 追加磁盘报告的条件](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/storage/StorageManager.cpp#556)
+- [A17 数据完整性标记 `DataCorruptedReason`](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/guardrail/stats_log_enums.proto#40)
+- [A17 statsd 自身的队列溢出与丢失统计](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/guardrail/StatsdStats.cpp#1417)
+- [A17 事件字段与完整性标记的写入](https://android.googlesource.com/platform/packages/modules/StatsD/+/refs/tags/android-17.0.0_r1/statsd/src/stats_log_util.cpp#398)
 - [A17 UprobeStats 扩展 atom](https://android.googlesource.com/platform/frameworks/proto_logging/+/refs/tags/android-17.0.0_r1/stats/atoms/uprobestats/uprobestats_extension_atoms.proto)
 - [A17 ANR 处理与 atom 写入顺序](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessErrorStateRecord.java)
 - [A17 ANR 转储文件的创建与权限](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/StackTracesDumpHelper.java)
@@ -402,3 +442,4 @@ CTS（Compatibility Test Suite，兼容性测试套件）也依赖 statsd：AOSP
 - [A17 lmkd 的进程回收日志](https://android.googlesource.com/platform/system/memory/lmkd/+/refs/tags/android-17.0.0_r1/lmkd.cpp#2556)
 - [Android Developers：ANR 排查与线程栈](https://developer.android.com/topic/performance/vitals/anr)
 - [Android Developers：adb 连接与命令](https://developer.android.com/tools/adb)
+- [Android Developers：Battery Historian 维护状态与替代工具](https://developer.android.com/topic/performance/power/battery-historian)
