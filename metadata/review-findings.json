@@ -34339,6 +34339,100 @@
       "summary": "预发布版本已变化，锁频和迁移说明需区分固定基线、稳定版与 alpha。",
       "type": "stale-source",
       "updated_at": "2026-12-30T10:50:19.416426+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/08-compose-rendering-pipeline.md",
+      "close_note": "按 android-17.0.0_r1 的 ViewRootImpl.java:3307–3352、11445–11451 和 Choreographer.java:647–681 修正时序图，区分隐藏分阶段重载与 API 33 单参回调；两幅 Mermaid 渲染通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-120526-f2aa110a",
+      "created_at": "2026-12-30T12:12:53.350916+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-120526-f2aa110a",
+      "details": "固定标签的 ViewRootImpl 使用 TraversalCallback.onVsync，Choreographer 的指定阶段重载不在公开 SDK 内。图和正文应区分窗口 traversal 与应用帧回调。",
+      "id": "finding-ch13-08-traversal-callback-android17",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-120526-20261230-120526-f2aa110a-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/Choreographer.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/api/current.txt",
+        "https://developer.android.com/reference/android/view/Choreographer"
+      ],
+      "status": "fixed",
+      "summary": "Android 17 时序图把窗口遍历入口标成 TraversalRunnable",
+      "type": "source-mismatch",
+      "updated_at": "2026-12-30T12:21:05.762844+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/08-compose-rendering-pipeline.md",
+      "close_note": "按 DrawFrameTask.cpp:90–160、CanvasContext.cpp:885–909 和 Scheduler/FrameTimeline.cpp:476–487、1249–1263 校准 DrawFrames、提前唤醒和完成时刻。补充按 Layer Name、Is Buffer? 与 flow 排除同 token 混帧，明确无 GPU 时长证据时的边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-120526-f2aa110a",
+      "created_at": "2026-12-30T12:12:53.434096+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-120526-f2aa110a",
+      "details": "DrawFrame 与固定源码的 DrawFrames 标记不符；同 token 可跨 Surface，单个完成点或 fence 不给出执行时长，需说明 App Actual 的终点及回退。",
+      "id": "finding-ch13-08-trace-frame-attribution",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-120526-20261230-120526-f2aa110a-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/renderthread/CanvasContext.cpp",
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/services/surfaceflinger/Scheduler/FrameTimeline.cpp",
+        "https://developer.android.com/develop/ui/compose/tooling/tracing"
+      ],
+      "status": "fixed",
+      "summary": "Perfetto 排查未区分 RenderThread 区间、GPU 完成点与显示反馈",
+      "type": "trace-interpretation",
+      "updated_at": "2026-12-30T12:21:05.859097+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/08-compose-rendering-pipeline.md",
+      "close_note": "按 PrefetchScheduler.kt:43–49、LazyLayoutPrefetchState.kt:62–67、646–679 及 SubcomposeLayout.kt:641–655、1285–1296 说明弃用迁移、临时开关、回调后投递和未完成预取进入可见布局的分支。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-120526-f2aa110a",
+      "created_at": "2026-12-30T12:12:53.519896+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-120526-f2aa110a",
+      "details": "需要说明 1.11.4 不支持定制 PrefetchScheduler、临时开关的使用限制以及 SubcomposeLayout 对相同内容和变化内容的处理，不能把预算估算当作主线程保护。",
+      "id": "finding-ch13-08-prefetch-api-contract",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-120526-20261230-120526-f2aa110a-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/layout/PrefetchScheduler.kt",
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/layout/LazyLayoutPrefetchState.kt",
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation/src/androidMain/kotlin/androidx/compose/foundation/lazy/layout/PrefetchScheduler.android.kt",
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/layout/SubcomposeLayout.kt",
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/ComposeFoundationFlags.kt",
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/runtime/runtime/src/commonMain/kotlin/androidx/compose/runtime/PausableComposition.kt"
+      ],
+      "status": "fixed",
+      "summary": "Lazy 预取缺少弃用边界以及未完成预取赶上可见布局时的处理",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-30T12:21:05.945619+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/08-compose-rendering-pipeline.md",
+      "close_note": "固定版本 Offset.kt:262–269 与 Placeable.kt:430–444、535–542 确认镜像公式和零宽例外；示例要求用相同可见内容对照，并区分属性重算和重组。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261230-120526-f2aa110a",
+      "created_at": "2026-12-30T12:12:53.601275+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-120526-f2aa110a",
+      "details": "示例省略内容，Box 可能没有宽度。固定源码的 placeAutoMirrored 在 parentWidth == 0 时不镜像，应交代方向对照所需的非零宽度。",
+      "id": "finding-ch13-08-offset-zero-width-rtl",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-120526-20261230-120526-f2aa110a-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Offset.kt",
+        "https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/layout/Placeable.kt",
+        "https://developer.android.com/develop/ui/compose/phases"
+      ],
+      "status": "fixed",
+      "summary": "偏移示例未说明零宽放置范围不执行 RTL 镜像",
+      "type": "source-boundary",
+      "updated_at": "2026-12-30T12:21:06.031691+08:00"
     }
   ],
   "schema_version": 1
