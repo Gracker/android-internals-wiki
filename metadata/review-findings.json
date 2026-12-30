@@ -34104,135 +34104,156 @@
       "close_note": "按 r1 拆开清单合并、资源限定符和 desk 分支；移除只按清单得出绝对结论的图。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261229-200526-52ec123c",
-      "created_at": "2026-12-29T20:16:12.890384+08:00",
+      "created_at": "2026-12-30T10:15:32.214915+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261229-200526-52ec123c",
+      "created_run_id": "20261230-100526-0e1fa257",
       "details": "仅用清单两属性预测重建会误判带限定资源的包。核对 shouldRelaunchLocked、资源掩码及仅切换 desk 的分支。",
       "id": "finding-c0d1ddf8acc8",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-100526-20261230-100526-0e1fa257-aiw-review-finalize-apply.md",
       "severity": "P1",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityRecord.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/AppCompatRecreateOnConfigChangePolicy.java",
-        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml"
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/res/res/values/attrs_manifest.xml",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/pm/pkg/component/ParsedActivityUtils.java",
+        "https://developer.android.com/guide/topics/resources/runtime-changes"
       ],
-      "status": "fixed",
+      "status": "open",
       "summary": "Activity 配置变化漏掉 r1 资源限定符与 desk 条件",
       "type": "behavior-boundary",
-      "updated_at": "2026-12-29T20:46:15.780575+08:00"
+      "updated_at": "2026-12-30T10:15:32.214915+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
       "close_note": "复核构建、进程缓存、取消与 Looper 取消息路径；补充 dump 和锁等待判读，撤下方法归属错误的图。PerfettoSQL 与配置片段通过静态检查。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261229-200526-52ec123c",
-      "created_at": "2026-12-29T20:16:12.965702+08:00",
+      "created_at": "2026-12-30T10:15:32.039181+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261229-200526-52ec123c",
+      "created_run_id": "20261230-100526-0e1fa257",
       "details": "核对进程缓存、应用 flag 和 core UID，区分 PerfettoSQL 模块和表；修正取消路径以及把排队上升断言为瓶颈转移的结论。",
       "id": "finding-3ed48f6e5235",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-100526-20261230-100526-0e1fa257-aiw-review-finalize-apply.md",
       "severity": "P1",
       "source_paths": [
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/CombinedMessageQueue/MessageQueue.java",
         "https://android-developers.googleblog.com/2026/02/under-hood-android-17s-lock-free.html",
-        "https://perfetto.dev/docs/analysis/stdlib-docs"
+        "https://perfetto.dev/docs/analysis/stdlib-docs",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/Android.bp",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Looper.java",
+        "https://developer.android.com/about/versions/17/changes/messagequeue"
       ],
-      "status": "fixed",
+      "status": "open",
       "summary": "MessageQueue 兼容开关不保证切回旧队列，锁等待归因过强",
       "type": "measurement",
-      "updated_at": "2026-12-29T20:46:15.949647+08:00"
+      "updated_at": "2026-12-30T10:15:32.039181+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
       "close_note": "新文件先只读再写，既有文件先验证；撤下顺序错误的图。明确明文配置优先级、ECH 默认模式和 API 37.2 限定。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261229-200526-52ec123c",
-      "created_at": "2026-12-29T20:16:13.044167+08:00",
+      "created_at": "2026-12-30T10:15:32.298800+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261229-200526-52ec123c",
+      "created_run_id": "20261230-100526-0e1fa257",
       "details": "区分新文件和存量文件，核对 DCL 的写入顺序、清单优先级以及 Android 17 内 ECH 的可用范围。",
       "id": "finding-f9546fbba6b3",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-100526-20261230-100526-0e1fa257-aiw-review-finalize-apply.md",
       "severity": "P1",
       "source_paths": [
         "https://developer.android.com/about/versions/14/behavior-changes-14",
         "https://developer.android.com/about/versions/17/behavior-changes-17",
-        "https://developer.android.com/privacy-and-security/security-config"
+        "https://developer.android.com/privacy-and-security/security-config",
+        "https://developer.android.com/guide/topics/manifest/application-element",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/NetworkSecurityPolicy.java"
       ],
-      "status": "fixed",
+      "status": "open",
       "summary": "动态加载示例把只读放到写完之后，明文配置超出 Android 17 基线",
       "type": "migration",
-      "updated_at": "2026-12-29T20:46:16.114562+08:00"
+      "updated_at": "2026-12-30T10:15:32.298800+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
       "close_note": "统一 CMC young 与 mid，说明触发开关、限频默认值差异、共享 UID 和作业统计生命周期。示例用两个 SDK 编译通过。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261229-200526-52ec123c",
-      "created_at": "2026-12-29T20:16:13.118882+08:00",
+      "created_at": "2026-12-30T10:15:32.383977+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261229-200526-52ec123c",
+      "created_run_id": "20261230-100526-0e1fa257",
       "details": "概要与 r1 的 young + mid 不一致；注册、限频、异常触发条件和历史截断影响现场诊断。",
       "id": "finding-df220a86fc9e",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-100526-20261230-100526-0e1fa257-aiw-review-finalize-apply.md",
       "severity": "P2",
       "source_paths": [
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/collector/mark_compact.cc",
         "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java",
         "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java",
-        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java"
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/apex/jobscheduler/framework/java/android/app/job/JobScheduler.java",
+        "https://developer.android.com/reference/android/os/ProfilingManager",
+        "https://developer.android.com/reference/android/os/ProfilingTrigger.Builder",
+        "https://developer.android.com/reference/android/app/job/JobScheduler"
       ],
-      "status": "fixed",
+      "status": "open",
       "summary": "分代 CMC 范围、Profiling 注册和作业历史缺少运行条件",
       "type": "api-contract",
-      "updated_at": "2026-12-29T20:46:16.276163+08:00"
+      "updated_at": "2026-12-30T10:15:32.383977+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
       "close_note": "按 Android 12 至 17 文档和 SDK 区分 target、系统和硬件条件；修正闹钟、前台服务、帧 ID、WebView、NPU、16 KB 与 RELRO 的适用范围。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261229-200526-52ec123c",
-      "created_at": "2026-12-29T20:16:13.196198+08:00",
+      "created_at": "2026-12-30T10:15:32.470697+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261229-200526-52ec123c",
+      "created_run_id": "20261230-100526-0e1fa257",
       "details": "核对 Android 12 至 17 的通知、闹钟、前台服务、JobService 超时、WorkDuration、WebView、NPU 和 16 KB 打包条件；去掉无对应覆盖的 API 16 下限。",
       "id": "finding-b281a4eb304e",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-100526-20261230-100526-0e1fa257-aiw-review-finalize-apply.md",
       "severity": "P2",
       "source_paths": [
         "https://developer.android.com/about/versions/14/behavior-changes-14",
         "https://developer.android.com/about/versions/16/behavior-changes-16",
         "https://developer.android.com/about/versions/13/behavior-changes-13",
         "https://developer.android.com/reference/android/os/WorkDuration",
-        "https://developer.android.com/guide/practices/page-sizes"
+        "https://developer.android.com/guide/practices/page-sizes",
+        "https://developer.android.com/about/versions/12/behavior-changes-12",
+        "https://developer.android.com/reference/android/app/AlarmManager",
+        "https://developer.android.com/develop/ui/views/notifications/notification-permission",
+        "https://developer.android.com/reference/android/app/Service",
+        "https://developer.android.com/reference/android/os/PerformanceHintManager.Session",
+        "https://developer.android.com/reference/android/view/FrameMetrics",
+        "https://developer.android.com/reference/android/content/pm/PackageManager",
+        "https://developer.android.com/ndk/guides/neuralnetworks"
       ],
-      "status": "fixed",
+      "status": "open",
       "summary": "跨版本适配混淆 API 能力、target 门槛和回调超时",
       "type": "version-boundary",
-      "updated_at": "2026-12-29T20:46:16.440413+08:00"
+      "updated_at": "2026-12-30T10:15:32.470697+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
       "close_note": "对照 shell、Java 及 JNI，标明参数单位、合计阈值、max 与 none 的 r1 差异。建议重启受测进程核对实际限制。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261229-200526-52ec123c",
-      "created_at": "2026-12-29T20:39:55.887078+08:00",
+      "created_at": "2026-12-30T10:15:32.554426+08:00",
       "created_by": "aiw-review-finalize-apply",
-      "created_run_id": "20261229-200526-52ec123c",
+      "created_run_id": "20261230-100526-0e1fa257",
       "details": "核对 manual 接受的值、限额的单位与 none 在 Java 层传入的值。不能把清除测试设置等同于已恢复进程默认限制。",
       "id": "finding-1853a5af4446",
-      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-29-200526-20261229-200526-52ec123c-aiw-review-finalize-apply.md",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-100526-20261230-100526-0e1fa257-aiw-review-finalize-apply.md",
       "severity": "P2",
       "source_paths": [
         "https://developer.android.com/about/versions/17/behavior-changes-all",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java",
-        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java"
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java",
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp"
       ],
-      "status": "fixed",
+      "status": "open",
       "summary": "内存上限测试命令的参数和恢复语义需区分 r1 与小版本文档",
       "type": "version-boundary",
-      "updated_at": "2026-12-29T20:46:16.608349+08:00"
+      "updated_at": "2026-12-30T10:15:32.554426+08:00"
     }
   ],
   "schema_version": 1
