@@ -185,19 +185,19 @@ consolidated_from:
 
 ## 先统一制品与体积口径
 
-比较两版应用时，我们先固定设备配置，列出每一版交付的 APK。比如，Google Play 把原生库按 CPU 架构拆到配置 APK（configuration APK）里时，只看基础 APK 就会漏算这部分下载量。再分别记录下载了多少字节、安装后占了多少空间、运行时映射了哪些页。这几项可能朝不同方向变化，先看哪一项变了，再谈删哪个目录。
+两版应用摆在一起，我们先固定设备配置，把每一版实际交付的 APK 列全。Google Play 会把原生库按 CPU 架构拆进配置 APK（configuration APK），这时只盯着基础 APK，这部分下载量就漏掉了。列全之后，再分别记录三组数字：下载了多少字节、安装后占了多少空间、运行时映射了哪些页。这几项可能朝不同方向变化，先弄清变的是哪一项，再决定删哪个目录。
 
 ### APK（包括 universal APK）的 ZIP 结构与平台约束
 
-在单 APK 渠道，Gradle 可以把多个 ABI 的原生库打进一个 universal APK，也可以按 ABI 分别构建 per-ABI APK。两者都能在兼容设备上单独安装。配置 APK 则随基础 APK 或功能 APK 一起安装。
+先看单 APK 渠道。Gradle 可以把多个 ABI 的原生库打进一个 universal APK，也可以按 ABI 分别构建 per-ABI APK，两者在兼容设备上都能单独安装。配置 APK 则是另一类：它随基础 APK 或功能 APK 一起安装。
 
-这些 APK 都用 ZIP 组织文件。看目录时，我们还要考虑 Android 在安装和加载时怎么处理各类条目：
+这些 APK 都用 ZIP 组织文件。看目录时，我们除了看文件放在哪，还要看 Android 在安装和加载时怎么处理每一类条目：
 
 - `classes*.dex` 保存字节码。单个 DEX 的 `method_ids`（方法引用 ID 表）最多有 65,536 个条目。使用 multidex（在一个 APK 中放置多个 DEX）后，整个应用的方法引用总数可以超过这个上限；
 - `resources.arsc` 与 `res/` 组成编译资源，`assets/` 保存按原始文件接口读取的内容。asset 是否仍被使用，静态缩减器仅凭业务代码难以判断，要靠运行时引用验证；
 - `lib/<abi>/` 保存各 ABI（应用二进制接口）的 ELF 库。条目是否压缩会同时影响下载字节、安装期提取和直接映射条件。
 
-在 Android 11 及以上系统上，`targetSdk >= 30` 的应用如果把 `resources.arsc` 压缩了，或让它的数据起点偏离 4 字节边界，APK 就[无法安装](https://developer.android.com/about/versions/11/behavior-changes-11#compressed-resource-file)。这个要求和原生库的页对齐要分开检查。
+这里还有一条硬性约束：在 Android 11 及以上系统上，`targetSdk >= 30` 的应用要让 `resources.arsc` 保持不压缩，并且数据起点按 4 字节对齐；压缩了或没对齐，APK 都会被系统[拒绝安装](https://developer.android.com/about/versions/11/behavior-changes-11#compressed-resource-file)。这条约束和原生库的页对齐是两件事，要分开检查。
 
 V1/JAR 签名会在 `META-INF/` 生成清单与签名文件，V2/V3 签名位于 APK Signing Block（APK 签名块），V4 还使用独立的 `.idsig` 文件。所以要判断制品采用了哪几种签名，`META-INF/` 之外还要看 APK Signing Block 和 `.idsig` 文件。
 
@@ -212,7 +212,7 @@ V1/JAR 签名会在 `META-INF/` 生成清单与签名文件，V2/V3 签名位于
 | 安装占用 | 已安装 APK、提取的原生库、ART 编译产物、应用数据与缓存共占多少 | 认为下载量和安装占用一定等量减少 |
 | 运行时映射 | DEX、SO、资源的文件页、私有脏页和共享页如何进入进程 | 用磁盘文件大小直接推导 PSS（按共享比例分摊的物理内存） |
 
-Google Play 根据上传的 AAB 生成基础 APK、按 ABI、语言或密度拆分的配置 APK，以及承载动态功能的 Dynamic Feature APK（动态功能模块包）。比较两版的下载量时，除了设备规格（device spec），还要固定模块集合，别拿一版的首装包和另一版装完按需功能后的全部 APK 比。
+换到 Google Play 渠道，上传的 AAB 会被 Play 拆成基础 APK、按 ABI、语言或密度划分的配置 APK，以及承载动态功能的 Dynamic Feature APK（动态功能模块包）。所以比较两版的下载量时，除了固定设备规格（device spec），还要固定模块集合：两版都取首装包，或者都取装完按需功能后的全部 APK，数字才有可比性。
 
 <!-- gracker-diagram: a283-01-four-size-boundaries -->
 ![同一应用的四种体积，要按上传、交付、安装、运行分别统计再比较](../../assets/diagrams/ch25/a283-01-four-size-boundaries.png)
@@ -221,14 +221,14 @@ Google Play 根据上传的 AAB 生成基础 APK、按 ABI、语言或密度拆�
 
 ### 先做整包归因，再进入专项
 
-进入专项之前，我们先用 [APK Analyzer](https://developer.android.com/studio/debug/apk-analyzer) 做一次整包归因：它可以查看 APK/AAB 的文件构成、DEX 包结构、资源和编译后的 manifest（应用清单），也能比较两版制品。界面里的两个尺寸要分开解释：
+进入专项之前，我们先用 [APK Analyzer](https://developer.android.com/studio/debug/apk-analyzer) 做一次整包归因：它可以查看 APK/AAB 的文件构成、DEX 包结构、资源和编译后的 manifest（应用清单），也能比较两版制品。界面里有两个尺寸，它们回答的是不同的问题：
 
 - **Raw File Size** 表示条目在当前 APK 中占多少字节。对压缩条目，看的是压缩后的大小；对未压缩条目，看的是原文件大小；
-- **Download Size** 是工具对 Google Play 压缩传输大小的估算。比较两版时，用同一设备规格生成 APK 集，再对照 Play Console 的下载大小估算。两者都不能代替设备实际传输的流量记录。
+- **Download Size** 是工具对 Google Play 压缩传输大小的估算。比较两版时，用同一设备规格生成 APK 集，再对照 Play Console 的下载大小估算。设备实际传输了多少字节，以流量记录为准。
 
-我们先按增长目录选择后续路径：`classes*.dex` 看依赖、生成代码和 R8；`resources.arsc`、`res/` 与 `assets/` 看引用图、替代资源和素材；`lib/<abi>/` 看 ABI、符号、链接与页对齐。
+归因结果出来后，我们按增长的目录选接下来的路径：`classes*.dex` 看依赖、生成代码和 R8；`resources.arsc`、`res/` 与 `assets/` 看引用图、替代资源和素材；`lib/<abi>/` 看 ABI、符号、链接与页对齐。
 
-签名、压缩、加固和渠道重签也会改变产物，基线与候选必须使用同一发布变体（release variant）、构建工具、签名流程和设备规格。每次只改一类变量，再重新生成 release（发布）制品，我们才能把收益归到具体机制。
+还有一类变量容易漏掉：签名、压缩、加固和渠道重签也会改变产物。所以基线与候选要用同一发布变体（release variant）、构建工具、签名流程和设备规格；每次只改一类变量，再重新生成 release（发布）制品，收益才能归到具体机制。
 
 后文依次进入 DEX、Native SO 与资源三类专项；App Bundle 与按需分发的完整机制见 [25.11 App Bundle 与按需分发](11-app-bundle-delivery.md)。
 
@@ -432,11 +432,11 @@ AGP 9.2 及更早版本没有这个独立任务。可以按官方示例临时换
 
 看 HTML 时，打开 **Keep Rule Analysis**，按受限的类、字段和方法数量找影响范围大的规则，再看来源。优先改应用自己的规则。遇到第三方库的规则，带着命中明细找库作者确认；不要把 AGP 的平台默认规则当作冗余规则删掉。
 
-要批量分析影响范围（Blast Radius），可以参照 [Google 的解析代码](https://github.com/android/skills/blob/3b770596f1a15865d5203713b4b1c936c0a8c318/performance/r8-analyzer/scripts/analyze.py#L442-L522)。`keep_rule_blast_radius_table` 中每条规则的 `blast_radius` 分别列出 `class_blast_radius`、`field_blast_radius` 和 `method_blast_radius`。反过来，从 `kept_class_info_table`、`kept_field_info_table` 或 `kept_method_info_table` 的 `kept_by` 可以查到规则 ID，再查约束、文件和 Maven 坐标。一个方法可能命中多条规则，不能把各行数量相加当作可删除的方法数。
+要批量分析影响范围（Blast Radius），可以参照 [Google 的解析代码](https://github.com/android/skills/blob/3b770596f1a15865d5203713b4b1c936c0a8c318/performance/r8-analyzer/scripts/analyze.py#L442-L522)。`keep_rule_blast_radius_table` 中每条规则的 `blast_radius` 分别列出 `class_blast_radius`、`field_blast_radius` 和 `method_blast_radius`。反过来，从 `kept_class_info_table`、`kept_field_info_table` 或 `kept_method_info_table` 的 `kept_by` 可以查到规则 ID，再查约束、文件和 Maven 坐标。一个方法可能命中多条规则，各行数量之间就可能有重叠，直接相加会高估可删除的方法数。
 
 比如 `-keep class com.example.model.** { *; }` 已经覆盖了单独保留 `com.example.model.User` 的窄规则。报告把后者列为 subsumed rule，删掉它也不会放开前者的限制。我们要查的是：除 `User` 外，谁还会被 `Class.forName()`、`getDeclaredField()`、JNI、序列化、注解扫描或 WebView bridge 访问？服务端下发的类名和动态加载路径也要算进去。
 
-确认窄规则覆盖实际调用后，再收窄包级规则。重新生成报告，对照 `configuration.txt`、`seeds.txt`、`usage.txt` 和发布 APK，用发布包跑到对应的动态入口，分批发布并跟踪崩溃。如果工具链暂时不支持分析器，仍可用这些文件、APK Analyzer 和 `-whyareyoukeeping` 排查保留原因，但不能据此推算三项分数。
+确认窄规则覆盖实际调用后，再收窄包级规则。重新生成报告，对照 `configuration.txt`、`seeds.txt`、`usage.txt` 和发布 APK，用发布包跑到对应的动态入口，分批发布并跟踪崩溃。如果工具链暂时不支持分析器，仍可用这些文件、APK Analyzer 和 `-whyareyoukeeping` 排查保留原因；三项分数则以分析器的输出为准。
 
 ### 依赖与生成代码：先看发布贡献
 
@@ -725,7 +725,7 @@ ART 的 [`standard_dex_file.cc`](https://android.googlesource.com/platform/art/+
 
 Android Framework 的 [`DexPathList.java`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/dalvik/src/main/java/dalvik/system/DexPathList.java) 管理类加载器（class loader）的 DEX 元素和原生库元素。至于“DEX 越少越快”或“并行加载 N 个 DEX”，这份源码里没有任何对应的性能契约。
 
-在 Android 17 / API 37 上，dexopt（DEX 验证和编译优化）会改变设备上的编译产物。要减少下载的 DEX 字节，仍要查依赖、R8 配置、D8/R8 输出和 App Bundle 交付集合。
+设备上的 dexopt（DEX 验证和编译优化）会生成自己的编译产物，这部分和下载的 DEX 字节分开算。要减少下载的 DEX 字节，仍要查依赖、R8 配置、D8/R8 输出和 App Bundle 交付集合。
 
 DEX 这条线的结论都落在应用与工具链层面，与内核专有机制、特定 Linux 内核源码标签无关。`.dex`、`.vdex`、`.oat` 和 `.art` 的读取最终依赖文件映射与页面缓存；应用侧体积策略的前提全在上面的构建与交付环节，具体的内核调节器或文件系统实现不在前提之列。
 
@@ -986,7 +986,7 @@ AAB 把模块内的 `lib/<abi>/` 交给 Play 生成配置 APK。交付时，设�
 
 #### 安装期如何选择 ABI
 
-`android-17.0.0_r1` 的 [`PackageAbiHelperImpl.derivePackageAbi()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/pm/PackageAbiHelperImpl.java) 会读取包的 `multiArch` 标志、设备支持的 ABI 顺序和覆盖参数，再决定走哪条路径。APK 同时带有两种位宽的库，不能据此断定清单设置了 `android:multiArch="true"`。
+`android-17.0.0_r1` 的 [`PackageAbiHelperImpl.derivePackageAbi()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/pm/PackageAbiHelperImpl.java) 会读取包的 `multiArch` 标志、设备支持的 ABI 顺序和覆盖参数，再决定走哪条路径。APK 同时带有两种位宽的库，光凭这一点还断定不了清单有没有设置 `android:multiArch="true"`，要以清单本身为准。
 
 - 需要提取时，`NativeLibraryHelper.copyNativeBinariesForSupportedAbi()` 先用 `findSupportedAbi()` 找到候选列表里最靠前的匹配项。普通安装再创建目录并复制，增量安装另有处理分支；
 - 不需要提取时，这里仍调用 `findSupportedAbi()` 选择 ABI；
@@ -1118,7 +1118,7 @@ C++ 模板、仅由头文件提供实现的库（header-only）、虚函数、�
 
 ### 16 KB page size：兼容要求与体积代价
 
-Android 15 开始支持采用 16 KB 内存页的设备。Google Play 要求面向 Android 15/API 35 及更高版本的应用在 64 位设备上支持 16 KB 页。自 2027 年 2 月 1 日起，不满足这项要求的应用更新将无法发布。除了自己编译的库，还要检查 SDK 带入的 `arm64-v8a`、`x86_64` 预编译库。前面说的 Play 64 位要求只涉及提供哪些 ABI，不能用来判断页对齐。产品仍支持的 32 位 ABI 要单独验证。
+Android 15 开始支持采用 16 KB 内存页的设备。Google Play 要求面向 Android 15/API 35 及更高版本的应用在 64 位设备上支持 16 KB 页；自 2027 年 2 月 1 日起，只有满足这项要求的应用更新才能发布。除了自己编译的库，还要检查 SDK 带入的 `arm64-v8a`、`x86_64` 预编译库。前面说的 Play 64 位要求只涉及提供哪些 ABI，页对齐要另外检查。产品仍支持的 32 位 ABI 也要单独验证。
 
 发布库有两层独立对齐：
 
@@ -1127,7 +1127,7 @@ Android 15 开始支持采用 16 KB 内存页的设备。Google Play 要求面�
 
 NDK r28 起默认生成 16 KB 对齐的 ELF。r27 及更早版本按官方指南给链接器传 `-Wl,-z,max-page-size=16384` 和 `-Wl,-z,common-page-size=16384`。预编译库必须逐个检查，尤其是旧 NDK 自带的 `libc++_shared.so`。升级应用的 NDK 不会重新链接供应商交付的 `.so`。
 
-未压缩库的 ZIP 对齐建议使用 AGP 8.5.1 及以上版本。AGP 8.3 到 8.5 有个容易漏掉的问题：本地 APK 对齐了，Play 从 AAB 生成的 APK 仍可能装不上。暂时不能升级时，可以用 `jniLibs.useLegacyPackaging = true` 改为压缩打包；AGP 8.0 及以下构建 AAB 还需设置 `android.bundle.enableUncompressedNativeLibs=false`。安装时提取库会多占磁盘，空间不足时可能安装失败。压缩打包也解决不了 ELF 本身的对齐问题。
+未压缩库的 ZIP 对齐建议使用 AGP 8.5.1 及以上版本。AGP 8.3 到 8.5 有个容易漏掉的问题：本地 APK 对齐了，Play 从 AAB 生成的 APK 仍可能装不上。还停在旧版本上的项目，可以先用 `jniLibs.useLegacyPackaging = true` 改为压缩打包；AGP 8.0 及以下构建 AAB 还需设置 `android.bundle.enableUncompressedNativeLibs=false`。安装时提取库会多占磁盘，空间不足时可能安装失败。压缩打包也解决不了 ELF 本身的对齐问题。
 
 #### 对齐为什么可能增大文件
 
@@ -1152,7 +1152,7 @@ bundletool dump config --bundle=app-release.aab | grep alignment
 
 先查每个 `LOAD` 的 `align` 是否至少为 `2**14`。再看 `llvm-readelf` 的 `GNU_RELRO` 行。动态链接器完成重定位后，会按页把这段内存设为只读。如果同一个可写 `LOAD` 里，`GNU_RELRO` 后面还有 `.data` 或 `.bss` 等可写数据，检查 `(VirtAddr + MemSiz) % 0x4000` 是否为零。这里用的是 `GNU_RELRO` 的虚拟地址和内存大小。末尾没对齐，紧接着的数据也可能变成只读，写入时就会崩溃。
 
-如果 `GNU_RELRO` 正好延伸到所在 `LOAD` 末尾，后面没有同段可写数据，就没有这个共页问题。没有 `GNU_RELRO` 也不涉及这项检查，但不要靠关闭 RELRO 来解决对齐问题。最后看 `zipalign` 是否通过。AAB 里的 `PAGE_ALIGNMENT_16K` 只是打包声明，不能替代对交付 APK 的检查。
+如果 `GNU_RELRO` 正好延伸到所在 `LOAD` 末尾，后面没有同段可写数据，就没有这个共页问题。没有 `GNU_RELRO` 也不涉及这项检查，但不要靠关闭 RELRO 来解决对齐问题。最后看 `zipalign` 是否通过。AAB 里的 `PAGE_ALIGNMENT_16K` 只是打包声明，对齐是否真的合格，以交付 APK 的检查结果为准。
 
 <!-- gracker-diagram: a283-16-elf-and-zip-independent-16kb-alignment -->
 ![16KB 兼容要同时检查 ELF 布局与 APK ZIP 偏移](../../assets/diagrams/ch25/a283-16-elf-and-zip-independent-16kb-alignment.png)
@@ -1212,7 +1212,7 @@ find "$SCAN_DIR/lib" -type f -name '*.so' -print0 \
 
 #### Android 17 的 Safer Native DCL
 
-在 Android 17 上，面向 API 37 的应用通过 `System.load()` 按绝对路径加载原生库时，文件必须事先设为只读。按平台公开的动态代码加载（Dynamic Code Loading，DCL）规则，加载可写文件会抛出 `UnsatisfiedLinkError`。`Runtime.load0()` 的实际抛错分支还会检查调用方、文件可写性和兼容性开关。某台测试机上只看到警告，不代表发布时可以依赖这个行为。
+在 Android 17 上，面向 API 37 的应用通过 `System.load()` 按绝对路径加载原生库时，文件必须事先设为只读。按平台公开的动态代码加载（Dynamic Code Loading，DCL）规则，加载可写文件会抛出 `UnsatisfiedLinkError`。`Runtime.load0()` 的实际抛错分支还会检查调用方、文件可写性和兼容性开关。某台测试机上只看到警告，只是那台设备在当前开关下的表现；发布时的行为要按公开规则预期。
 
 安全写入流程是：在应用私有目录排他创建临时文件并打开唯一的写入文件描述符（FD），随即撤销路径的写权限。再通过已打开的 FD 写入，调用 `fsync` 请求内核同步文件数据，然后校验、关闭并原子重命名，之后才加载。
 
@@ -1498,7 +1498,7 @@ r8 ... --no-data-resources \
 - 稀疏编码（sparse encoding）用更紧凑的方式保存稀疏条目偏移，代价是单次查找可能略慢；
 - `resources.cfg` 可对特殊资源声明 `no_collapse` 等指令。
 
-能直接写 `R.drawable.hero` 时，优先用资源 ID。Android 17 的 [`Resources.getIdentifier()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/res/Resources.java#2325) 标有 `@Discouraged`，按名称查找会妨碍构建优化和编译期检查。若插件、WebView 或服务端仍按名称指定资源，要分别验证资源有没有被删、名字有没有被折叠。先检查 `getIdentifier()` 的返回值：`0` 表示没有找到，不能再拿它去加载图片。
+能直接写 `R.drawable.hero` 时，优先用资源 ID。Android 17 的 [`Resources.getIdentifier()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/res/Resources.java#2325) 标有 `@Discouraged`，按名称查找会妨碍构建优化和编译期检查。若插件、WebView 或服务端仍按名称指定资源，要分别验证资源有没有被删、名字有没有被折叠。先检查 `getIdentifier()` 的返回值：`0` 表示没有找到，后面的加载要据此跳过。
 
 #### 用 AAPT2 查看发布资源
 
@@ -1530,7 +1530,7 @@ APK_PATH="app/build/outputs/apk/release/app-release.apk"
   app-release.apk
 ```
 
-`aapt2 diff` 比较的是两个 APK 的资源表。即使没有输出，也不能据此断定 DEX、图片或签名相同。它报告资源差异和读取 APK 失败时都可能返回 `1`，CI 要保留诊断输出。`apkanalyzer apk compare` 列出文件大小变化；若怀疑等长替换，继续比较对应文件的内容摘要。
+`aapt2 diff` 比较的是两个 APK 的资源表。没有输出只说明资源表没有差异，DEX、图片和签名要各自另外比较。它报告资源差异和读取 APK 失败时都可能返回 `1`，CI 要保留诊断输出。`apkanalyzer apk compare` 列出文件大小变化；若怀疑等长替换，继续比较对应文件的内容摘要。
 
 ### 资源缩减：先让代码引用图可靠
 
@@ -1691,7 +1691,7 @@ AGP 8.8 起，`defaultConfig.resourceConfigurations` 已弃用，后续会移除
 
 Google Play 根据设备语言交付语言配置 APK。用户切换系统语言时，设备可从 Play 补装对应的拆分 APK。若应用提供独立于系统的语言选择器，有两种策略：
 
-- 保持语言拆分，通过 [Play Feature Delivery 库](https://developer.android.com/guide/playcore/feature-delivery/on-demand#lang_resources) 的 `SplitInstallRequest.Builder.addLanguage()` 请求语言资源，等安装成功再切换。该请求忽略国家或地区代码，不能用它只下载某一种地区变体。旧版单体 Play Core 的[迁移指南](https://developer.android.com/guide/playcore#playcore-migration) 列出了依赖调整；
+- 保持语言拆分，通过 [Play Feature Delivery 库](https://developer.android.com/guide/playcore/feature-delivery/on-demand#lang_resources) 的 `SplitInstallRequest.Builder.addLanguage()` 请求语言资源，等安装成功再切换。该请求忽略国家或地区代码，请求的最小粒度是语言。旧版单体 Play Core 的[迁移指南](https://developer.android.com/guide/playcore#playcore-migration) 列出了依赖调整；
 - 禁用语言拆分，让所有支持语言随基础模块（base）或特性模块（feature）安装。
 
 这段 AAB 配置关闭语言拆分，但保留屏幕密度和 ABI 拆分：
@@ -1793,7 +1793,7 @@ AAPT2 自身已有资源名折叠、路径缩短和稀疏编码能力。我们�
 
 这里沿用前面的 `AAPT2` 路径。先用 `"$AAPT2" optimize -h` 核对选项。旧的 `--resource-path-shortening-map` 已弃用，`--save-obfuscation-map` 写出的是包含资源名和路径映射的 protobuf 文件。原来读取路径文本的脚本也要换解析方式。
 
-传了 `--enable-sparse-encoding`，表项也不一定会用稀疏编码。以 `android-17.0.0_r1` 的 [`TableFlattener.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/tools/aapt2/format/binary/TableFlattener.cpp#200) 为例，这个开关要求 `minSdk >= 32`，还要检查偏移能否编码、条目是否足够稀疏。独立安装的 Build Tools 可能有不同条件，不能按测试手机的系统版本判断开关是否生效。
+传了 `--enable-sparse-encoding`，表项也不一定会用稀疏编码。以 `android-17.0.0_r1` 的 [`TableFlattener.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/tools/aapt2/format/binary/TableFlattener.cpp#200) 为例，这个开关要求 `minSdk >= 32`，还要检查偏移能否编码、条目是否足够稀疏。独立安装的 Build Tools 可能有不同条件，开关是否生效，以构建所用工具版本为准。
 
 输出仍是未签名中间 APK。归档映射，按 `zipalign`、`apksigner` 的顺序处理，再做安装和动态资源查找测试。不要拿已经签名的发布包再做一次资源改写。
 
@@ -1801,7 +1801,7 @@ AAPT2 自身已有资源名折叠、路径缩短和稀疏编码能力。我们�
 
 动态特性模块可以包含代码、资源和 Native `.so` 库。把低频页面移过去时，基础模块保留入口和共享接口，等模块安装成功再访问实现。页面大图和文案可以一起移动，但模块标题若没有被基础模块代码引用，要用 `tools:keep` 显式保护，避免资源缩减误删。
 
-Play Asset Delivery（PAD）用资产包交付游戏纹理、声音等素材，不能包含可执行代码。三种模式分别是：
+Play Asset Delivery（PAD）用资产包交付游戏纹理、声音等素材，资产包只放数据，不放可执行代码。三种模式分别是：
 
 | 模式 | 交付时机 | 应用假设 |
 |---|---|---|
@@ -1863,7 +1863,7 @@ PAD、Dynamic Feature 和 CDN 是交付策略，资源缩减处理的是可达�
 
 AAPT2 的 [`ResourceTable.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/tools/aapt2/ResourceTable.cpp) 管理资源包、类型、资源项和按配置区分的值。它属于构建期工具源码，设备上的 `AssetManager2` 读取编译结果；AAPT2 的增量编译优化属于构建期，和设备上的运行时行为变化是两回事。
 
-在 Android 17 / API 37 上，切换语言或夜间模式会改变资源选择。要确认哪些文件真正从交付包里消失了，仍要对比两版设备 APK 集。
+切换语言或夜间模式会改变资源选择。要确认哪些文件真正从交付包里消失了，仍要对比两版设备 APK 集。
 
 这些结论都落在 Android 工具链和框架层，与 Linux 内核专有机制、文件系统压缩或某个 CPU 调频策略（governor）无关。资源文件读取会经过虚拟文件系统（VFS）和页缓存（page cache），而资源格式、限定符与缩减结果由工具链和框架层决定。
 
@@ -1950,6 +1950,6 @@ ZIP 条目发生变化会破坏签名和对齐。所有转换必须进入受支�
 
 ## 全文小结
 
-回到开头的按需功能。用同一套发布配置，给同一台代表设备分别估算首装和装完该功能后的下载量。如果只有首装变小，报告里就写清哪些内容推迟了下载。
+回到开头的按需功能。我们用同一套发布配置，给同一台代表设备分别估算首装和装完该功能后的下载量。如果只有首装变小，报告里就写清哪些内容推迟了下载。
 
-要找出真正少了哪些字节，先比较两版设备 APK 集。DEX 看哪些类和方法还可达、哪些规则保留了它们；原生库按 ABI 比较发布 ELF，另查符号制品和页对齐；资源要对照资源表、文件内容、限定符和拆分策略。保留两版制品和差异报告，再核对安装占用、运行时映射和功能兼容性。
+要找出真正少了哪些字节，我们先比较两版设备 APK 集。DEX 看哪些类和方法还可达、哪些规则保留了它们；原生库按 ABI 比较发布 ELF，另查符号制品和页对齐；资源要对照资源表、文件内容、限定符和拆分策略。最后保留两版制品和差异报告，再核对安装占用、运行时映射和功能兼容性。
