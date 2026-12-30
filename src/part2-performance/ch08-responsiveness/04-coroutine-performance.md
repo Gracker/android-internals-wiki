@@ -84,7 +84,7 @@ related_chapters:
 
 #### Main：Handler、Looper 与队列延迟
 
-Android 上的 Main Dispatcher 由 kotlinx-coroutines-android 提供。1.11.0 的 `AndroidDispatcherFactory` 用主 Looper 创建 async Handler：API 28 起通过反射调用公开的 `Handler.createAsync()`；API 26–27 反射查找带 async 参数的构造方法，找不到时才回退到普通 Handler。`HandlerContext.dispatch()` 再调用 `handler.post(block)`。异步消息可以越过 MessageQueue 的同步屏障，但仍要等主线程当前的回调和排在前面的其他可执行消息。我们量一次 Main dispatch 的开销时，要把协程路径上的 Job、continuation、取消检查和上下文元素一起算进去；只拿一次普通方法调用当参照，会漏掉这些环节。
+Android 上的 Main Dispatcher 由 kotlinx-coroutines-android 提供。我们先看它怎么拿到 Handler：1.11.0 的 `AndroidDispatcherFactory` 用主 Looper 创建 async Handler，API 28 起通过反射调用公开的 `Handler.createAsync()`；API 26–27 反射查找带 async 参数的构造方法，找不到时才回退到普通 Handler。`HandlerContext.dispatch()` 再调用 `handler.post(block)`。异步消息可以越过 MessageQueue 的同步屏障，但仍要等主线程当前的回调和排在前面的其他可执行消息。所以我们量一次 Main dispatch 的开销时，要把协程路径上的 Job、continuation、取消检查和上下文元素一起算进去；只拿一次普通方法调用当参照，会漏掉这些环节。
 
 <!-- gracker-diagram: ch08-04-04-main-handler -->
 ![Main 从协程恢复到主 Looper](../../assets/diagrams/ch08/ch08-04-04-main-handler.png)
@@ -100,7 +100,7 @@ Android 上的 Main Dispatcher 由 kotlinx-coroutines-android 提供。1.11.0 �
 
 Android 17 为 target API 37+ 的应用默认启用新的无全局队列锁 MessageQueue（兼容开关和设备实现仍须核对），减少了一类入队和队列管理竞争；但主线程仍然一次只执行一个回调，前面的长消息、其他 async message、帧回调和 Binder 返回照样造成队列延迟。
 
-排查主线程排队时，别靠反射读 `MessageQueue.mMessages`。新实现里这个字段始终为 `null`，即使队列里还有消息。可以分别记录投递和回调开始的时刻，再对照主线程的 trace。依赖旧队列行为的测试也要检查：官方建议 Espresso 升到 3.7.0 或更高版本，Robolectric 升到 4.17 或更高版本，并把 `@LooperMode(LEGACY)` 迁到 `@LooperMode(PAUSED)`。
+排查主线程排队时，我们分别记录投递和回调开始的时刻，再对照主线程的 trace。反射读 `MessageQueue.mMessages` 的办法在新实现里已经失效：这个字段始终为 `null`，即使队列里还有消息。依赖旧队列行为的测试也要检查：官方建议 Espresso 升到 3.7.0 或更高版本，Robolectric 升到 4.17 或更高版本，并把 `@LooperMode(LEGACY)` 迁到 `@LooperMode(PAUSED)`。
 
 
 #### Default：CPU 并行度与阻塞补偿
@@ -121,7 +121,7 @@ CPU 任务数量超过并行度后，新增任务排队属于预期行为。把�
 
 图：`TaskContext` 表示调度器如何对待任务。要判断 worker 是否在等 I/O，还得看线程状态和调用栈。
 
-在 1.11.0 里，任务还没开始执行，worker 数就可能增加。`CoroutineScheduler.dispatch()` 在发布 blocking 任务前先增加计数，入队后调用 `signalBlockingWork()`。它先尝试唤醒已有 worker，唤醒不成功才尝试创建。这里的 `blocking` 包括排队中和执行中的任务，不能拿它当作正在等 I/O 的线程数。
+在 1.11.0 里，任务还没开始执行，worker 数就可能增加。`CoroutineScheduler.dispatch()` 在发布 blocking 任务前先增加计数，入队后调用 `signalBlockingWork()`。它先尝试唤醒已有 worker，唤醒不成功才尝试创建。这里的 `blocking` 包括排队中和执行中的任务；正在等 I/O 的线程有多少，要结合线程状态另外判断。
 
 等 worker 取到 blocking 任务，`tryReleaseCpu(WorkerState.BLOCKING)` 会把它切到 `BLOCKING` 状态。只有原先持有 CPU permit（执行 CPU 任务的许可）的 worker 才会归还许可并调用 `signalCpuWork()`。没有许可的 worker 也能取到 blocking 任务，这时就跳过这次通知。两条通知路径都可能走到 `tryCreateWorker()`：调度器用 `max(created - blocking, 0)` 估算可执行 CPU 任务的 worker 数，低于 `corePoolSize` 且总数未到 `maxPoolSize` 时才可能创建新 worker。
 
@@ -176,7 +176,7 @@ class ThumbnailRepository(
 
 需要给一组任务单独设并行预算时，我们会用到 `limitedParallelism`。`Dispatchers.Default.limitedParallelism(2)` 表示同一时刻最多有两个任务在这个视图中执行。并行度为 1 时，两次挂起之间的执行片段串行，并建立 happens-before 关系；但某个协程挂起后，其他协程仍可进入这个视图，跨挂起的临界区要另用 `Mutex`，在途操作数量用 `Semaphore` 等协议限制。
 
-片段还可能落到不同 worker，固定 TID、JNI 会话或 Looper 亲和须选择相应线程设施。仅需传播一个给定的 ThreadLocal 值时，可以用 `asContextElement()`，无须新建线程。它不会跟踪协程内对 ThreadLocal 的修改，别指望一次 `set()` 写入的新值在下次恢复时还在。
+片段还可能落到不同 worker，固定 TID、JNI 会话或 Looper 亲和须选择相应线程设施。仅需传播一个给定的 ThreadLocal 值时，可以用 `asContextElement()`，无须新建线程。它传播的是给定的那个值，协程内对 ThreadLocal 的修改不在跟踪范围内，所以一次 `set()` 写入的新值，到下次恢复时未必还在。
 
 <!-- gracker-diagram: ch08-04-11-limited-interleave -->
 ![片段串行与整个操作互斥的区别](../../assets/diagrams/ch08/ch08-04-11-limited-interleave.png)
@@ -208,11 +208,11 @@ class ThumbnailRepository(
 | `yield()` | 检查取消并给其他任务执行机会；可能不挂起 | 不保证迁移，也不保证其他任务已完成 |
 | I/O 回调恢复 continuation | 可能直接恢复，也可能入队；完成早于挂起时也可立即返回 | 取决于 continuation、Dispatcher 和回调时机 |
 
-表中假定任务正常启动。以 Default 调 Main 为例，主线程可能在 Default 上的调用方挂起前就做完了。1.11.0 的 `DispatchedCoroutine.getResult()` 此时直接取结果，省掉返回投递。如果调用方先挂起，返回就要按原上下文恢复；恢复执行前原 Job 已取消时，成功结果也可能被丢弃。两个线程都执行过代码，仍然推不出 `sched_switch` 的次数，抢占、GC 和其他任务也会产生内核切换。
+表中假定任务正常启动。以 Default 调 Main 为例，主线程可能在 Default 上的调用方挂起前就做完了。1.11.0 的 `DispatchedCoroutine.getResult()` 此时直接取结果，省掉返回投递。如果调用方先挂起，返回就要按原上下文恢复；恢复执行前原 Job 已取消时，成功结果也可能被丢弃。两个线程都执行过代码，`sched_switch` 的次数还得另外数，因为抢占、GC 和其他任务也会产生内核切换。
 
 ### 目标设备上的四项指标
 
-量化时用 release 构建，固定设备温度和电源状态。`<profileable>` 从 API 29 开始可用，API 26–28 上别把它当成开启采集的办法。我们分别记录：
+量化时用 release 构建，固定设备温度和电源状态。`<profileable>` 从 API 29 开始可用；API 26–28 上它还起不到开启采集的作用。我们分别记录：
 
 | 指标 | 回答的问题 |
 |---|---|
@@ -241,7 +241,7 @@ class ThumbnailRepository(
 
 Android 的 `lifecycleScope` 和默认的 `viewModelScope` 使用 `SupervisorJob`，一个直接子任务失败，兄弟任务可以继续运行。Lifecycle 2.8.0 起可以通过 `ViewModel` 构造函数传入自己的 scope，这时要看传入的 Job。
 
-假设在 `viewModelScope.launch` 里调用 `coroutineScope`，再启动两个 `async`。一个子任务以非 `CancellationException` 失败，另一个会被取消，即使还没人调用 `await()`。`coroutineScope` 等子任务结束后把异常抛给调用方。调用方可以在 `coroutineScope` 外捕获并处理这次失败，自己的 Job 不会仅因这个作用域失败就自动取消。
+假设在 `viewModelScope.launch` 里调用 `coroutineScope`，再启动两个 `async`。一个子任务以非 `CancellationException` 失败，另一个会被取消，即使还没人调用 `await()`。`coroutineScope` 等子任务结束后把异常抛给调用方。调用方可以在 `coroutineScope` 外捕获并处理这次失败；单凭这次作用域失败，调用方自己的 Job 会继续运行。
 
 监督只规定 Job 传播这一层，异常要另行处理：顶层 `launch` 的未捕获异常仍可能交给 Android 的未捕获异常处理链并导致进程崩溃，需要显式捕获或配置合适的 `CoroutineExceptionHandler`。`async` 的异常在 `await()` 处重新抛出，调用方也要决定怎样处理。
 
@@ -263,9 +263,9 @@ viewLifecycleOwner.lifecycleScope.launch {
 }
 ```
 
-两条流都要长期收集，所以各用一个 `launch`，否则第一个 `collect` 不返回，第二个就没机会执行。收到 `ON_STOP` 时，`repeatOnLifecycle` 取消当前 block 及其子协程。再次收到 `ON_START` 时，新 block 要等上一个完全退出才能执行。页面回来后迟迟不刷新，可以先查上一次收集是否还卡在阻塞调用或清理代码里。这里用 `viewLifecycleOwner`，避免 View 销毁后仍更新旧视图。
+两条流都要长期收集，所以各用一个 `launch`，否则第一个 `collect` 不返回，第二个就没机会执行。收到 `ON_STOP` 时，`repeatOnLifecycle` 取消当前 block 及其子协程。再次收到 `ON_START` 时，新 block 要等上一个完全退出才能执行。页面回来后迟迟不刷新，我们可以先查上一次收集是否还卡在阻塞调用或清理代码里。这里用 `viewLifecycleOwner`，避免 View 销毁后仍更新旧视图。
 
-重新订阅能补回哪些事件，要看流的配置。如果 `effects` 是 `replay = 0` 的 `SharedFlow`，它在没有订阅者时发出的值不会留给后来者。关键事件还需要持久化或确认协议。`repeatOnLifecycle` 的门槛不能设成 `INITIALIZED`，否则会抛出 `IllegalArgumentException`。
+重新订阅能补回哪些事件，要看流的配置。如果 `effects` 是 `replay = 0` 的 `SharedFlow`，它在没有订阅者时发出的值不会留给后来者。关键事件还需要持久化或确认协议。`repeatOnLifecycle` 的门槛写成 `INITIALIZED` 会抛出 `IllegalArgumentException`。
 
 <!-- gracker-diagram: ch08-04-16-lifecycle-restart -->
 ![可见性收集与 View 所有权](../../assets/diagrams/ch08/ch08-04-16-lifecycle-restart.png)
@@ -274,7 +274,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 
 ### 结构化并发与并发上限
 
-在同一个 scope 中启动一万个子协程，队列、内存和取消开销照样可能堆积：生命周期正确只说明这些任务有共同所有者，并发度是否合理还要另行约束。需要分别限制执行并行度、在途业务操作数和等待队列：`limitedParallelism` 约束执行片段，`Semaphore.withPermit` 可覆盖整个挂起操作，有界 Channel 配合固定消费者可限制待办。若先 launch 一万个协程再抢许可，等待者和内存仍已创建；背压还须在生产 / 接单处生效。
+在同一个 scope 中启动一万个子协程，队列、内存和取消开销照样可能堆积。生命周期正确只说明这些任务有共同所有者，并发度是否合理还要另行约束，所以我们把三样东西分开限制：执行并行度交给 `limitedParallelism`，它约束的是执行片段；在途业务操作数用 `Semaphore.withPermit`，它能覆盖整个挂起操作；等待队列则用有界 Channel 配合固定消费者来限制待办。顺序也要留意：若先 launch 一万个协程再抢许可，等待者和内存已经创建出来了，背压要放到生产 / 接单处才生效。
 
 <!-- gracker-diagram: ch08-04-17-three-budgets -->
 ![生命周期、执行并行与待办数量分开限](../../assets/diagrams/ch08/ch08-04-17-three-budgets.png)
@@ -285,6 +285,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 
 ### 常见的脱离结构路径
 
+下面这些写法会让协程脱离结构化并发的管理，我们逐条看它们各自丢掉了什么：
 
 - `GlobalScope` 没有业务生命周期所有者，属于 delicate API（需要谨慎使用的 API）。它既不为进程保活，也不随页面退出而取消。
 - 手动创建 `CoroutineScope(Job() + dispatcher)` 后未在 owner 结束时调用 `cancel()`。
@@ -330,7 +331,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 <!-- gracker-diagram: ch08-04-23-channel-fusion -->
 ![相邻缓冲操作要按融合规则推导](../../assets/diagrams/ch08/ch08-04-23-channel-fusion.png)
 
-图：融合后要按顺序看容量和溢出策略，不能按操作符个数计算队列数。
+图：融合后按顺序看容量和溢出策略，队列数要从融合结果推导。
 
 ### 不同数据语义下的收集方式
 
@@ -379,23 +380,25 @@ suspend fun collectPipelines(
 
 图：StateFlow 是状态容器；equals 相同值可早退，慢订阅者可跳过快速更新；订阅者读到的是当前值。
 
-`SharedFlow` 是广播流，`replay`（为新订阅者重放的值数量）、`extraBufferCapacity` 和 `onBufferOverflow` 共同决定慢订阅者如何影响 emitter。上游归谁管，要看它从哪来：通过 `shareIn` / `stateIn` 从其他 Flow 共享而来的，上游运行由相应 scope 和 `SharingStarted` 控制；直接构造 MutableStateFlow / MutableSharedFlow 的，生产者寿命由调用方自己管理。缓冲的行为则要看有没有订阅者：没有订阅者时，SharedFlow 只保留 replay 个值，extraBufferCapacity 在这一阶段闲置，emit 也没有 SUSPEND 策略意义上的等待对象；SUSPEND 这类策略约束的是已经在收听的慢订阅者。
+`SharedFlow` 是广播流，`replay`（为新订阅者重放的值数量）、`extraBufferCapacity` 和 `onBufferOverflow` 共同决定慢订阅者如何影响 emitter。上游归谁管，要看它从哪来：通过 `shareIn` / `stateIn` 从其他 Flow 共享而来的，上游运行由相应 scope 和 `SharingStarted` 控制；直接构造 MutableStateFlow / MutableSharedFlow 的，生产者寿命由调用方自己管理。
+
+缓冲的行为则要看有没有订阅者：没有订阅者时，SharedFlow 只保留 replay 个值，extraBufferCapacity 在这一阶段闲置，emit 也没有 SUSPEND 策略意义上的等待对象；SUSPEND 这类策略约束的是已经在收听的慢订阅者。
 
 <!-- gracker-diagram: ch08-04-25-sharedflow-subscribers -->
 ![SharedFlow 缓冲要分有无订阅者](../../assets/diagrams/ch08/ch08-04-25-sharedflow-subscribers.png)
 
 图：有慢订阅者时才讨论溢出；无订阅者仅存 replay，默认 replay=0 的事件可直接消失。
 
-`flatMapConcat` 依次收集内层流，`flatMapLatest` 在新值到来时取消旧内层流。`flatMapMerge(concurrency)` 仍按顺序调用 `transform`，`concurrency` 限制同时收集多少条内层流，设为 1 时依次收集。要是把耗时请求写在 `transform` 里，等请求完成才返回 Flow，调高 `concurrency` 也不能让这些请求并发。并发上限要按数据库连接数、HTTP client、文件描述符和内存预算来定。
+`flatMapConcat` 依次收集内层流，`flatMapLatest` 在新值到来时取消旧内层流。`flatMapMerge(concurrency)` 仍按顺序调用 `transform`，`concurrency` 限制同时收集多少条内层流，设为 1 时依次收集。要是把耗时请求写在 `transform` 里，等请求完成才返回 Flow，那么不管 `concurrency` 调到多高，这些请求仍是一个接一个完成的，因为 `concurrency` 限制的只是同时收集的内层流数量。所以并发上限我们按数据库连接数、HTTP client、文件描述符和内存预算来定。
 
 在 1.11.0 中，这三个操作符都标了 `@ExperimentalCoroutinesApi`。如果每个输入只需要一次挂起调用就能得到结果，先考虑 `map`，不必为了返回一个值再建一条流。
 
 
-取消要及时生效，前提是内层操作支持协作取消。操作符链不会为每一级都创建 Job。排查取消延迟时，先看 `buffer`、跨 Dispatcher 的 `flowOn`、`channelFlow` 和并发 flatten（将内层流合并回外层）在哪些位置引入了额外的协程或 Channel。
+取消要及时生效，前提是内层操作支持协作取消。操作符链不会为每一级都创建 Job，所以我们排查取消延迟时，只盯 `buffer`、跨 Dispatcher 的 `flowOn`、`channelFlow` 和并发 flatten（将内层流合并回外层）这几处，看它们在哪个位置引入了额外的协程或 Channel。
 
-### flowOn 只改变上游
+### flowOn 的上游范围
 
-`flowOn` 只影响前面还没有指定执行上下文的操作符，不改变下游 collector 的上下文。相邻的 `flowOn` 会融合，同一个键以靠近上游的设置为准。上下文里不能包含 Job。跨 Dispatcher 时通常会增加协程和 Channel，取消时可能丢掉已经发出、尚未交给下游的值。只改其他上下文元素则不一定增加协程。
+`flowOn` 只影响前面还没有指定执行上下文的操作符，下游 collector 的上下文保持原样。相邻的 `flowOn` 会融合，同一个键以靠近上游的设置为准。传给它的上下文要排除 Job。跨 Dispatcher 时通常会增加协程和 Channel，取消时可能丢掉已经发出、尚未交给下游的值。只改其他上下文元素则不一定增加协程。
 
 如果要给共享前的上游换 Dispatcher，把 `flowOn` 放在 `shareIn` 或 `stateIn` 之前。`SharedFlow` 本身没有可供切换的执行上下文，直接对静态类型为 `SharedFlow` 的接收者调用 `flowOn`，在 1.11.0 同样会报编译错误。数据层的挂起调用已经 main-safe 时，先检查还有哪些上游操作会阻塞或占用 CPU，再决定是否需要 `flowOn`。
 
@@ -480,7 +483,7 @@ GROUP BY t.upid, t.utid, t.tid, t.name, p.name
 ORDER BY running_ms DESC;
 ```
 
-`sched` 的每一行记录线程的一段 Running 时间，所以 `scheduled_slices` 数的是调度片段，不是 coroutine resume 次数。这里按 trace 内部身份 upid / utid 分组；tid 可复用，名字也可重复或被平台截断，应先检查真实线程名，必要时调整过滤条件。`dur=-1` 等未闭合片段已排除，此查询覆盖的是 trace 起止范围之内的运行时间。
+`sched` 的每一行记录线程的一段 Running 时间，所以 `scheduled_slices` 数的是调度片段，和 coroutine resume 次数是两个量。这里按 trace 内部身份 upid / utid 分组；tid 可复用，名字也可重复或被平台截断，应先检查真实线程名，必要时调整过滤条件。`dur=-1` 等未闭合片段已排除，此查询覆盖的是 trace 起止范围之内的运行时间。
 
 要看一次业务操作，我们先选择正确进程和 async slice，取得半开窗口 `[t0,t1)`；然后对相交 Running 片段按 `min(ts+dur,t1)-max(ts,t0)` 裁剪后求和——只筛选起点会漏掉从窗口前开始、仍在窗口内运行的片段，把跨窗片段的整段 dur 直接相加又会算进窗口之外的时间。同一 worker 可能交替执行多个协程，时间重叠本身说明不了因果归属。
 
@@ -492,9 +495,9 @@ ORDER BY running_ms DESC;
 - worker 长时间处于不可中断睡眠或 I/O：检查阻塞 API、存储与内核路径。
 - worker 出现大量短 Running slice：可能是细粒度任务，也可能来自 profiler 或其他运行时活动；加入业务 trace 后再归因。
 - Main 上的 async 操作很长，但 Running 时间很短：大部分时间可能在等待队列、I/O、锁或其他线程，这部分墙钟时间要和主线程 CPU 分开记。
-- Default 的 worker 线程长时间处于 Runnable：检查各核心负载、频率、线程优先级和竞争进程。如果只有任务提交到开始之间的间隔很长，还得查用户态队列，不能据此判断线程一直在等 CPU。
+- Default 的 worker 线程长时间处于 Runnable：检查各核心负载、频率、线程优先级和竞争进程。如果只有任务提交到开始之间的间隔很长，就还得查用户态队列，才能判断线程是否一直在等 CPU。
 
-Android Studio 的 Java / Kotlin 方法 instrumentation（插桩跟踪）会引入额外开销，高频短协程尤其容易被放大。确认方法热点时我们优先用采样；只有需要精确调用次数时再上 instrumentation，并注明这类数字不可当作生产环境延迟。
+Android Studio 的 Java / Kotlin 方法 instrumentation（插桩跟踪）会引入额外开销，高频短协程尤其容易被放大。确认方法热点时我们优先用采样；只有需要精确调用次数时再上 instrumentation，并注明这类数字和生产环境延迟是两回事。
 
 ### kotlinx-coroutines-debug 的适用范围
 
@@ -521,7 +524,7 @@ Android Studio 的 Java / Kotlin 方法 instrumentation（插桩跟踪）会引�
 
 需要固定线程或独立的并发预算时，我们先看标准 Dispatcher 能否复用，再考虑专用线程：并发预算靠 `limitedParallelism` 视图就能表达，线程亲和、Looper 语义这类要求才需要专用 Executor 或 HandlerThread。
 
-下面的代码复用标准 Dispatcher，分别限制图片解码和旧 SDK 的并发量，不创建新的线程池：
+下面的代码复用标准 Dispatcher，分别限制图片解码和旧 SDK 的并发量，线程池沿用现成的：
 
 ```kotlin
 private val imageDecodeDispatcher =
@@ -536,7 +539,7 @@ private val legacySdkDispatcher =
 
 ### 线程亲和与专用 Executor
 
-下面的代码用单线程 Executor 串行执行 native 调用。它允许替换异常退出的 worker；如果 native 会话依赖线程身份，owner 还得处理线程更换。`close()` 发起关闭，不会等所有任务执行完：
+下面的代码用单线程 Executor 串行执行 native 调用。它允许替换异常退出的 worker；如果 native 会话依赖线程身份，owner 还得处理线程更换。`close()` 只发起关闭，剩下的任务要另行等它们执行完：
 
 ```kotlin
 class NativeSessionExecutor : Closeable {
@@ -554,7 +557,7 @@ class NativeSessionExecutor : Closeable {
 }
 ```
 
-这里按需启动的 Java worker 已经关联到虚拟机，无须手动执行 JNI attach / detach，也没有自带的 Looper。由 native 代码另建并通过 JNI 附加的线程，才需要在退出前自行分离。`JNIEnv` 不能在线程之间共享，worker 被替换时，依赖原线程的资源要重建。示例只封装同步调用的执行位置，owner 仍须先停止接单，等待或取消在途操作并确认它们已经退出，在规定线程销毁 native 会话，最后关闭 Dispatcher。
+这里按需启动的 Java worker 已经关联到虚拟机，无须手动执行 JNI attach / detach，也没有自带的 Looper。由 native 代码另建并通过 JNI 附加的线程，才需要在退出前自行分离。`JNIEnv` 绑定单个线程，worker 被替换时，依赖原线程的资源要重建。示例只封装同步调用的执行位置，owner 仍须先停止接单，等待或取消在途操作并确认它们已经退出，在规定线程销毁 native 会话，最后关闭 Dispatcher。
 
 线程创建和销毁都有开销，所以我们让 Application 级服务、Repository 或其他明确的 owner 持有并复用它，在 owner 生命周期结束时关闭。按请求新建 Executor 会白白付这笔开销；线程优先级要按 Android 的方式配置并实测负载，Java 的 `Thread.MAX_PRIORITY` 顶替不了这两件事。
 
@@ -565,9 +568,9 @@ class NativeSessionExecutor : Closeable {
 
 ### Executor、HandlerThread 与队列所有权
 
-自定义 `ExecutorCoroutineDispatcher` 的 owner 还要定义队列（queue）、拒绝新任务的策略（rejection）、停止接单、关闭超时（shutdown timeout）和未完成任务的处理方式。`Executors.newFixedThreadPool()` 使用无界队列，线程数固定并不限制待办数量。要限制队列容量，可以显式构造 `ThreadPoolExecutor`，并为拒绝提交定义业务失败或降级策略。
+自定义 `ExecutorCoroutineDispatcher` 的 owner 还要定义队列（queue）、拒绝新任务的策略（rejection）、停止接单、关闭超时（shutdown timeout）和未完成任务的处理方式。`Executors.newFixedThreadPool()` 用的是无界队列，线程数固定只管住了并行度，待办数量照样可以一直涨。要限制队列容量，可以显式构造 `ThreadPoolExecutor`，并为拒绝提交定义业务失败或降级策略。
 
-队列满了，先看 `RejectedExecutionHandler`。通过 `asCoroutineDispatcher()` 提交时，只有 `execute()` 抛出 `RejectedExecutionException`，协程库才会走拒绝处理分支：取消相应 Job，把任务转交 `Dispatchers.IO` 做清理。此时不能假定 `finally` 还在原线程上执行。默认的 `AbortPolicy` 会抛这个异常；`DiscardPolicy` 静默丢弃任务，协程可能一直等不到恢复。`CallerRunsPolicy` 在池未关闭时让提交线程执行任务，提交方若是主线程，阻塞工作就可能落到 Main 上；池已关闭时它也会丢弃任务。
+队列满了，先看 `RejectedExecutionHandler`。通过 `asCoroutineDispatcher()` 提交时，只有 `execute()` 抛出 `RejectedExecutionException`，协程库才会走拒绝处理分支：取消相应 Job，把任务转交 `Dispatchers.IO` 做清理。此时 `finally` 块的执行线程可能已经换了，清理代码要按换过线程来写。默认的 `AbortPolicy` 会抛这个异常；`DiscardPolicy` 静默丢弃任务，协程可能一直等不到恢复。`CallerRunsPolicy` 在池未关闭时让提交线程执行任务，提交方若是主线程，阻塞工作就可能落到 Main 上；池已关闭时它也会丢弃任务。
 
 <!-- gracker-diagram: ch08-04-37-executor-rejection -->
 ![Executor 队列与拒绝后的清理线程](../../assets/diagrams/ch08/ch08-04-37-executor-rejection.png)
@@ -600,7 +603,7 @@ Linux 6.18 的 EEVDF 调度器会在 runnable fair entity（可运行的普通�
 
 ADPF（Android Dynamic Performance Framework）的 `PerformanceHintManager.Session` 绑定一组长期工作的线程 ID（TID）。周期性渲染、音视频或稳定计算需要性能提示时，用同一组 worker 复用 session，每个工作周期上报线程组完成任务的实际耗时。计时用不含深度睡眠的 uptime 时间基准，时长以纳秒为单位；`SystemClock.uptimeNanos()` 从 API 35 才可用。由 owner 协调对 session 的访问，避免并发调用，结束时调用 `close()`。
 
-API 31 起可以调用 `createHintSession()`。TID 列表不能为空，线程要属于当前进程，目标时长必须为正。设备不支持或 TID 不属于应用时可能返回 `null`，业务要能在没有提示的情况下继续运行。worker 被替换后，API 31–33 需要关闭旧 session，再用新的线程列表创建；API 34 起可在 session 处于前台时用 `setThreads()` 替换整份列表。传空列表、传入不属于应用的 TID 或在后台更新都可能抛出异常。
+API 31 起可以调用 `createHintSession()`。TID 列表要非空，线程要属于当前进程，目标时长必须为正。设备不支持或 TID 不属于应用时可能返回 `null`，业务要能在没有提示的情况下继续运行。worker 被替换后，API 31–33 需要关闭旧 session，再用新的线程列表创建；API 34 起可在 session 处于前台时用 `setThreads()` 替换整份列表。传空列表、传入不属于应用的 TID 或在后台更新都可能抛出异常。
 
 
 ## Android 17 与内核 6.18 下的边界
