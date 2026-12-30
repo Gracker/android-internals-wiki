@@ -34101,9 +34101,9 @@
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
-      "close_note": "按 r1 拆开清单合并、资源限定符和 desk 分支；移除只按清单得出绝对结论的图。",
+      "close_note": "分开清单合并、包内资源和 desk 分支。用配置差异和生命周期验证，去掉绝对化的图。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261229-200526-52ec123c",
+      "closed_run_id": "20261230-100526-0e1fa257",
       "created_at": "2026-12-30T10:15:32.214915+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-100526-0e1fa257",
@@ -34118,16 +34118,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/pm/pkg/component/ParsedActivityUtils.java",
         "https://developer.android.com/guide/topics/resources/runtime-changes"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "Activity 配置变化漏掉 r1 资源限定符与 desk 条件",
       "type": "behavior-boundary",
-      "updated_at": "2026-12-30T10:15:32.214915+08:00"
+      "updated_at": "2026-12-30T10:33:27.261550+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
-      "close_note": "复核构建、进程缓存、取消与 Looper 取消息路径；补充 dump 和锁等待判读，撤下方法归属错误的图。PerfettoSQL 与配置片段通过静态检查。",
+      "close_note": "补回构建选择、进程缓存及分支核对。分清栈与跳表删除，按实际队列和主线程等待记录归因。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261229-200526-52ec123c",
+      "closed_run_id": "20261230-100526-0e1fa257",
       "created_at": "2026-12-30T10:15:32.039181+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-100526-0e1fa257",
@@ -34143,16 +34143,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Looper.java",
         "https://developer.android.com/about/versions/17/changes/messagequeue"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "MessageQueue 兼容开关不保证切回旧队列，锁等待归因过强",
       "type": "measurement",
-      "updated_at": "2026-12-30T10:15:32.039181+08:00"
+      "updated_at": "2026-12-30T10:33:27.179621+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
-      "close_note": "新文件先只读再写，既有文件先验证；撤下顺序错误的图。明确明文配置优先级、ECH 默认模式和 API 37.2 限定。",
+      "close_note": "区分新文件与存量文件的只读时机，移除顺序错误图；按 r1 及 37.2 分列网络策略，删去基线外结论。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261229-200526-52ec123c",
+      "closed_run_id": "20261230-100526-0e1fa257",
       "created_at": "2026-12-30T10:15:32.298800+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-100526-0e1fa257",
@@ -34168,16 +34168,16 @@
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/net/config/NetworkSecurityConfig.java",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/NetworkSecurityConfig/platform/src/android/security/NetworkSecurityPolicy.java"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "动态加载示例把只读放到写完之后，明文配置超出 Android 17 基线",
       "type": "migration",
-      "updated_at": "2026-12-30T10:15:32.298800+08:00"
+      "updated_at": "2026-12-30T10:33:27.344755+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
-      "close_note": "统一 CMC young 与 mid，说明触发开关、限频默认值差异、共享 UID 和作业统计生命周期。示例用两个 SDK 编译通过。",
+      "close_note": "统一 young 与 mid，核对限频默认值、触发条件、结果交付、历史截断及统计清除。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261229-200526-52ec123c",
+      "closed_run_id": "20261230-100526-0e1fa257",
       "created_at": "2026-12-30T10:15:32.383977+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-100526-0e1fa257",
@@ -34194,16 +34194,16 @@
         "https://developer.android.com/reference/android/os/ProfilingTrigger.Builder",
         "https://developer.android.com/reference/android/app/job/JobScheduler"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "分代 CMC 范围、Profiling 注册和作业历史缺少运行条件",
       "type": "api-contract",
-      "updated_at": "2026-12-30T10:15:32.383977+08:00"
+      "updated_at": "2026-12-30T10:33:27.429708+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
-      "close_note": "按 Android 12 至 17 文档和 SDK 区分 target、系统和硬件条件；修正闹钟、前台服务、帧 ID、WebView、NPU、16 KB 与 RELRO 的适用范围。",
+      "close_note": "明确系统、target 和能力项，校正跨版本回调、帧关联、NPU 声明与原生库打包验收。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261229-200526-52ec123c",
+      "closed_run_id": "20261230-100526-0e1fa257",
       "created_at": "2026-12-30T10:15:32.470697+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-100526-0e1fa257",
@@ -34226,16 +34226,16 @@
         "https://developer.android.com/reference/android/content/pm/PackageManager",
         "https://developer.android.com/ndk/guides/neuralnetworks"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "跨版本适配混淆 API 能力、target 门槛和回调超时",
       "type": "version-boundary",
-      "updated_at": "2026-12-30T10:15:32.470697+08:00"
+      "updated_at": "2026-12-30T10:33:27.517938+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/01-aosp-performance-version-changes.md",
-      "close_note": "对照 shell、Java 及 JNI，标明参数单位、合计阈值、max 与 none 的 r1 差异。建议重启受测进程核对实际限制。",
+      "close_note": "区分文档与 r1 实现，核对手动限额的单位、合计方式及恢复限制，分开 37.0/37.1 和 37.2 的记录。",
       "closed_by": "aiw-review-finalize-apply",
-      "closed_run_id": "20261229-200526-52ec123c",
+      "closed_run_id": "20261230-100526-0e1fa257",
       "created_at": "2026-12-30T10:15:32.554426+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20261230-100526-0e1fa257",
@@ -34250,10 +34250,95 @@
         "https://developer.android.com/reference/android/app/ApplicationExitInfo",
         "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/jni/com_android_server_am_MemoryLimiter.cpp"
       ],
-      "status": "open",
+      "status": "verified",
       "summary": "内存上限测试命令的参数和恢复语义需区分 r1 与小版本文档",
       "type": "version-boundary",
-      "updated_at": "2026-12-30T10:15:32.554426+08:00"
+      "updated_at": "2026-12-30T10:33:27.602477+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/06-jetpack-benchmark-baseline-profiles.md",
+      "close_note": "区分两库的热状态记录和 Power/Energy、Battery 检查；核对两份 AAR 的字节码。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "created_at": "2026-12-30T10:50:18.615214+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "details": "Macrobenchmark.kt:364 固定写 0；MicrobenchmarkPhase.kt:143–164 累计等待；Metric.kt:896–901 按类型分支。",
+      "id": "finding-17-6-macro-thermal-power",
+      "log_path": "logs/audit/2026-12-30-20261230-103526-idle-audit-b26a3db8-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.4.1/benchmark-common-1.4.1-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "Macrobenchmark 等待字段被误当作温控记录，功耗检查混用了不同采集类型。",
+      "type": "metric-semantics",
+      "updated_at": "2026-12-30T10:50:18.750322+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/06-jetpack-benchmark-baseline-profiles.md",
+      "close_note": "补足 API 29 前的起点、帧终点和 CI 两段检查，宿主 JVM 验证三组输入；补充手势返回值边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "created_at": "2026-12-30T10:50:18.830134+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "details": "StartupTimingQuery.kt:154–235 与 MetricResultExtensions.kt:121–145；UiObject2.fling 还要区分事件缺失。",
+      "id": "finding-17-6-startup-samples",
+      "log_path": "logs/audit/2026-12-30-20261230-103526-idle-audit-b26a3db8-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/test/uiautomator/uiautomator/2.3.0/uiautomator-2.3.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "启动计时起点遗漏旧平台分支，只查已有字段的 runs 会漏掉整项缺失。",
+      "type": "measurement-boundary",
+      "updated_at": "2026-12-30T10:50:18.973750+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/06-jetpack-benchmark-baseline-profiles.md",
+      "close_note": "分开采集与收益对照，注明试跑、关闭编译、shell 权限和多进程依赖限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "created_at": "2026-12-30T10:50:19.056626+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "details": "BaselineProfiles.kt:65,128；Arguments.kt:249–251；CompilationMode.kt:69–136；ProfileInstaller 1.4.0/1.4.1 修复。",
+      "id": "finding-17-6-profile-gates",
+      "log_path": "logs/audit/2026-12-30-20261230-103526-idle-audit-b26a3db8-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.4.1/benchmark-macro-1.4.1-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-common/1.4.1/benchmark-common-1.4.1-sources.jar",
+        "https://developer.android.com/jetpack/androidx/releases/profileinstaller"
+      ],
+      "status": "fixed",
+      "summary": "Profile 稳定性与安装检查缺少试跑和编译开关条件，ProfileInstaller 1.3+ 的适用范围过宽。",
+      "type": "version-boundary",
+      "updated_at": "2026-12-30T10:50:19.200680+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/06-jetpack-benchmark-baseline-profiles.md",
+      "close_note": "以发布页和 Maven 核对 1.5.0 与 1.6.0-alpha04，限定锁频变化与迁移条件，修正测量暂停 API 的源码归属。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "created_at": "2026-12-30T10:50:19.281433+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-103526-idle-audit-b26a3db8",
+      "details": "AndroidX Benchmark Stable Release 和 Alpha Release 与 Maven release 字段语义不同。",
+      "id": "finding-17-6-release-scope",
+      "log_path": "logs/audit/2026-12-30-20261230-103526-idle-audit-b26a3db8-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/jetpack/androidx/releases/benchmark",
+        "https://dl.google.com/android/maven2/androidx/benchmark/benchmark-common/maven-metadata.xml"
+      ],
+      "status": "fixed",
+      "summary": "预发布版本已变化，锁频和迁移说明需区分固定基线、稳定版与 alpha。",
+      "type": "stale-source",
+      "updated_at": "2026-12-30T10:50:19.416426+08:00"
     }
   ],
   "schema_version": 1
