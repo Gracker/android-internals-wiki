@@ -7,6 +7,7 @@ applicable_versions: Android 6.0 (API 23) - Android 17 (API 37)
 last_verified: '2026-11-12'
 last_source_verified_at: '2026-11-12'
 last_idle_audit_at: '2026-11-12T22:42:32+08:00'
+last_body_apply_at: '2026-12-30T13:17:32+08:00'
 last_verified_against: Android 17 JobScheduler/ProfilingTrigger/bg-audio references + Android 15 FGS startup/timeout docs + WorkManager 2.12.0 release notes + App Hibernation/IntentCompat/Activity Result docs + android-17.0.0_r1 JobScheduler/Profiling/Hibernation sources + cached apps freezer docs
 confidence: medium
 consolidated_from:
@@ -89,7 +90,7 @@ sources:
 - type: official
   path: https://perfetto.dev/docs/analysis/stdlib-docs
 - type: aosp
-  path: frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobSchedulerService.java
+  path: frameworks/base/apex/jobscheduler/service/java/com/android/server/job/controllers/QuotaController.java
 - type: aosp
   path: frameworks/base/apex/jobscheduler/service/java/com/android/server/job/JobStore.java
 - type: aosp
