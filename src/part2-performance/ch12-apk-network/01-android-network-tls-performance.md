@@ -2,11 +2,11 @@
 title: Android 网络与 TLS 性能优化
 chapter: '12.1'
 section: '12.1'
-status: ready-for-review
+status: finalized
 last_rework_at: '2026-12-30T13:40:12+08:00'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-24'
-last_verified_against: AOSP android-17.0.0_r1；Android 公开 API 文档；OkHttp 5.3.0 提交0960b47ec28a02e893499d2a7e53bf462a62875e；Cronet Play services 18.0.1 接入文档；HTTP/TLS/QUIC RFC；当前文档与固定r1的ECH默认值分别披露
+last_verified: '2026-12-30'
+last_verified_against: AOSP android-17.0.0_r1；Android 公开 API 与 CT 政策；OkHttp 5.3.0 提交 0960b47ec28a02e893499d2a7e53bf462a62875e 及 Android/JVM 源码包；Play services Cronet 18.0.1 POM 和 cronet-api 72.3626.96 AAR；Chromium 139.0.7258.66 计时实现示例；HTTP、TLS、QUIC 与 ECH RFC
 confidence: high
 sources:
 - type: official
@@ -66,7 +66,15 @@ sources:
 - type: official
   path: https://developer.android.com/privacy-and-security/certificate-transparency-policy
 - type: official
-  path: https://developer.android.com/about/versions/10/features#tls-1.3
+  path: https://developer.android.com/about/versions/10/behavior-changes-all#tls-1.3
+- type: official
+  path: https://developer.android.com/about/versions/15/behavior-changes-15
+- type: official
+  path: https://developer.android.com/privacy-and-security/security-ssl
+- type: official
+  path: https://developer.android.com/reference/android/net/ssl/EchConfigMismatchException
+- type: official
+  path: https://developer.android.com/reference/android/net/LinkProperties
 - type: official
   path: https://developer.android.com/reference/android/crypto/hpke/package-summary
 - type: official
@@ -85,12 +93,34 @@ sources:
   path: https://www.rfc-editor.org/rfc/rfc9180
 - type: official
   path: https://www.rfc-editor.org/rfc/rfc9849
+- type: source
+  path: https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/CallServerInterceptor.kt
+- type: source
+  path: https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/RetryAndFollowUpInterceptor.kt
+- type: source
+  path: https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealConnection.kt
 - type: official
-  path: https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/ConnectionPool.kt
+  path: https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/QuicOptions.Builder
 - type: official
-  path: https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt
+  path: https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo.Metrics
 - type: official
-  path: https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/QuicOptions.Builder.html
+  path: https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo
+- type: source
+  path: https://chromium.googlesource.com/chromium/src/+/refs/tags/139.0.7258.66/components/cronet/android/java/src/org/chromium/net/impl/CronetMetrics.java
+- type: official
+  path: https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-cronet/18.0.1/play-services-cronet-18.0.1.pom
+- type: official
+  path: https://dl.google.com/dl/android/maven2/org/chromium/net/cronet-api/72.3626.96/cronet-api-72.3626.96.aar
+- type: aosp
+  path: external/conscrypt/nsc/src/android/security/net/config/NetworkSecurityConfig.java
+- type: aosp
+  path: external/conscrypt/nsc/src/android/security/net/config/XmlConfigSource.java
+- type: aosp
+  path: external/conscrypt/platform/src/main/java/org/conscrypt/ct/PolicyImpl.java
+- type: rfc
+  path: https://www.rfc-editor.org/rfc/rfc8470
+- type: rfc
+  path: https://www.rfc-editor.org/rfc/rfc9848
 tags:
   - network
   - okhttp
@@ -120,7 +150,7 @@ consolidated_from:
 
 移动网络持续变化，但客户端能控制的始终是请求时机、复用、总期限、缓存、重试和内容降级这几件事。所以优化工作的第一步是把计时方式统一起来，再按协议、请求组织和网络状态选择策略——这也是全篇的展开顺序。
 
-> 源码基线：Android 17 / API 37、AOSP `android-17.0.0_r1`、OkHttp 5.3.0、Play services Cronet 18.0.1；设备的内核、Conscrypt/Mainline 模块和网络 provider 都可能与该源码快照不同。OkHttp tag 对应提交 `0960b47ec28a02e893499d2a7e53bf462a62875e`；旧 square 仓库链接现重定向到 lysine-dev，不将重定向后的 main 分支当成 5.3.0。
+> 版本基线：Android 17 / API 37、AOSP `android-17.0.0_r1`、OkHttp 5.3.0（`parent-5.3.0` 对应提交 `0960b47ec28a02e893499d2a7e53bf462a62875e`）。旧 square 仓库链接现重定向到 lysine-dev。Play services Cronet 18.0.1 是接入依赖，不代表设备实际加载的网络实现。内核、Conscrypt 等模块也可能与源码快照不同。
 
 `netd`（Android 网络管理守护进程） 与 DNS Resolver（解析器） 的内部细节见 12.2，系统选网与 `NetworkAgent` 见 1.22。
 
@@ -128,7 +158,7 @@ consolidated_from:
 
 ### 应用网络栈和主线程边界
 
-动手优化之前，我们先弄清应用的 HTTP 请求走哪条路径——不同路径的落点各不相同：OkHttp 自己管理连接池，TCP 通常经 `java.net.Socket`，TLS 走平台 JSSE/Conscrypt（Java 与 Android 的 TLS 实现）；Cronet 使用 Chromium native（原生代码） 网络栈；API 34 起的 `HttpEngine` 则交给设备提供的实现。这条路径决定了哪些环节在我们手里，也是后面讨论主线程问题的前提。
+先看应用用哪个库发请求。OkHttp 自己管理连接池，TCP 通常经 `java.net.Socket`，TLS 默认走平台 JSSE 接口及其 Conscrypt 实现。原生 Cronet 使用 Chromium 网络栈，`HttpEngine`（API 34 或 S Extensions 7 起）则由设备提供实现。排查连接复用和协议协商时，要找实际管理连接的那一层。
 
 路径不同，HTTP/3 的位置也不同：HTTP/3/QUIC 的状态机跑在 Cronet/HttpEngine 的用户空间 provider（实现提供方） 里，内核只看到 UDP/IP/socket。OkHttp 5.3.0 的内置实现不支持 QUIC/HTTP/3：源码里虽有 `Protocol.HTTP_3` 和 `QUIC` 枚举，枚举本身却不提供相应传输实现。
 
@@ -139,7 +169,7 @@ consolidated_from:
 
 主线程的网络限制要区分“直接发起网络”与“等待后台网络”两种情况。先看前一种。`Inet6AddressImpl` 在 DNS 缓存检查前调用 `BlockGuard.getThreadPolicy().onNetwork()`，BlockGuard 就靠这类钩子检测线程违规 I/O；`BlockGuardOs` 会在非 UDP 的 connect、超时不为 0 的 poll、recvmsg 等入口触发相应检查。UDP connect 是这里的明确例外，所以主线程“没抛异常”也说明不了网络风险已经排除。JNI 直接 I/O 也可能避开部分 Java 检测。
 
-再看后一种：`Future.get()`、`CountDownLatch.await()` 或 `runBlocking` 虽不会抛 `NetworkOnMainThreadException`，仍会让 UI 等待后台请求，带来卡顿甚至 ANR（应用无响应）。所以判断主线程问题时，我们先分清卡顿属于哪一种，再往下定位。
+再看后一种。主线程用 `Future.get()`、`CountDownLatch.await()` 或 `runBlocking` 等后台请求完成，等待本身不会触发 `NetworkOnMainThreadException`，却仍可能造成卡顿甚至 ANR（应用无响应）。如果 `runBlocking` 里的代码直接在主线程做网络 I/O，就要按前一种情况查。
 
 
 ### 一次请求应当怎样计时
@@ -171,31 +201,31 @@ enqueue / execute
 |---|---|---|
 | Call 总耗时 | `callStart` 到 `callEnd` / `callFailed` | 用户发起的单次 `Call` 在网络库内停留多久 |
 | Dispatcher 异步排队 | 对应 `dispatcherQueueStart` 到 `dispatcherQueueEnd` | `maxRequests` / `maxRequestsPerHost` 是否造成等待；自定义 Executor 内部排队需另测 |
-| DNS | 每组 `dnsStart` 到 `dnsEnd` | 域名解析、缓存和重定向域名是否消耗时间 |
+| DNS | 同一次 `dnsStart` 到 `dnsEnd` | `Dns.lookup()` 花了多久；仅凭时长不能判断是否命中解析缓存。解析失败可能没有 `dnsEnd`，不要补成 0 |
 | 建连前置阶段 | HTTPS 的 `connectStart` 到 `secureConnectStart`；明文到 `connectEnd` | 新路由、TCP 及可能的代理 CONNECT 隧道准备，不能一律命名为纯 TCP RTT |
 | TLS | `secureConnectStart` 到 `secureConnectEnd` | 加密握手与证书处理消耗多少时间 |
 | 请求发送 | `requestHeadersStart` 到 `requestBodyEnd`，无请求体时到 `requestHeadersEnd` | 上传或请求体生产是否缓慢 |
-| 响应头等待近似值 | 普通顺序请求发送结束到首个 `responseHeadersStart`；若要最终头部就绪，另看 `responseHeadersEnd` | 事件发生在库读到响应头后，并非精确的线上首字节；100-continue/1xx 需另分组 |
+| 响应头等待近似值 | 普通顺序请求发送结束到同一次交换的 `responseHeadersStart`；另记 `responseHeadersEnd` | 前者在库读到头后触发，不是线上首字节。遇到 1xx 或提前响应时不能直接相减 |
 | 响应体交付 / 消费 | `responseBodyStart` 到 `responseBodyEnd`，同时保存字节数与关闭方式 | 包含应用读取节奏；空体或提前关闭也可能触发事件，不能等同完整资源下载成功 |
 | 内容可用时间 | 业务发起到数据可展示 | 网络、解析、数据库和 UI 的整体结果 |
 
 <!-- gracker-diagram: ed12-01-call-consumption-and-content -->
 ![Call 终态、响应消费和内容可展示分别计时](../../assets/diagrams/ch12/ed12-01-call-consumption-and-content.png)
 
-图：普通顺序HTTP路径的职责与数据依赖合图：业务发起、Call事件、响应消费、解析/存储和UI可展示分别计时。execute返回响应头不等callEnd；读取可受消费背压影响，提前关闭也能结束这次调用，完整下载与业务成功要另行确认。流式解析可与读取重叠，两轨无测量时长含义，Call终态与UI可见不强制固定先后。HTTP状态/解析成功只凭failed布尔值识别不出来；过期业务取消传到Call，响应体或升级流仍由owner关闭，cancel不替代关闭。双工、100continue、升级需另存实际交错事件。
+图：`execute()` 返回响应时，`Call` 不一定已经结束。应用读得慢，响应体交付也会变慢；提前关闭则可能在下载完成前结束调用。流式解析可以和读取重叠，`callEnd` 与界面可见没有固定的先后顺序。两条轨道只表示依赖关系，双工、`100-continue` 和协议升级要看实际事件序列。
 
 OkHttp 5.3.0 的 `callStart` 在调用 `enqueue()` 或 `execute()` 后触发。表里这对 queue 事件只对应异步 Dispatcher 的资源等待：立即获准执行的调用没有这对事件，同步 `execute()` 也不受它的并发上限约束。至于 HTTP/2 stream 容量、连接分配和自定义 Executor 里的等待，要另行测量，别都算进这对事件。相关约束写在同版本的 [`EventListener.kt`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt) 中。
 
 #### TTFB 的两种起点
 
-TTFB（Time to First Byte）严格指首字节时间；EventListener 提供的是库事件近似值。所以计时之前，我们先明确起点，再明确响应事件：
+我们常把下面两段都叫 TTFB（Time to First Byte），但它们回答的问题不同。以先收到 302、跟随重定向再收到 200 为例：
 
-- 从 `callStart` 到首个 `responseHeadersStart`：包含排队、DNS、建连、握手、上传与等待；普通顺序路径下接近等待响应头的时间，与精确的线上首字节仍有距离。
-- 从请求发送结束到响应头事件：排除前置阶段，仍包含往返、代理、CDN 与服务端等待。存在 100-continue 或提前响应时，事件可能发生在上传结束之前，直接相减会算错；最终响应头就绪单独用 `responseHeadersEnd`。
+- 从 `callStart` 到首个 `responseHeadersStart`，算上了此前的排队、DNS、建连、握手和上传，但只等到了第一跳的响应头。要看用户等了多久才拿到 200 的响应头，就要量到第二跳的 `responseHeadersEnd`。
+- 从请求发送结束到 `responseHeadersStart`，要在每次 HTTP 交换内配对。普通顺序请求这样算，排除了前置阶段，仍包含往返、代理、CDN 和服务端等待。要定位慢在哪一侧，还得对照 `Server-Timing`、CDN 缓存状态和服务端 trace（性能跟踪）。
 
-只看一个高的 TTFB，我们还归因不到服务端：要缩小范围，得把服务端 trace（性能跟踪）、`Server-Timing`、CDN cache（节点/缓存） 状态和客户端分段计时放在一起用，统计时固定响应头与响应体的分段方式。
+OkHttp 5.3.0 的 [`CallServerInterceptor`](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/CallServerInterceptor.kt) 在 `readResponseHeaders()` 返回后才触发 `responseHeadersStart`，不像 4.3 之前在准备读取时就触发。这个时间点离线上首字节仍有距离。比如 `Expect: 100-continue` 可能让它早于上传结束。一次交换中，库可以继续读过中间响应，直到拿到该次交换的最终响应才触发 `responseHeadersEnd`；不能指望每个 1xx 都有一对回调。
 
-回到事件时序上。固定 5.3.0 中，`responseHeadersStart` 在 `readResponseHeaders()` 返回后触发；“开始读取前就触发”是 4.3 之前的旧行为。它离内核看到的精确首字节也还有距离：`Expect: 100-continue` 或其他 1xx 时可能早于请求体发送结束。最终响应头就绪可另取 `responseHeadersEnd`，并单列中间响应。Cronet 的 `getTtfbMs()` 与 `getResponseStart()` 也不相同：前者描述首字节耗时，后者是响应头接收结束时间，跨库合并要按定义对齐字段。
+Cronet 的 [`getMetrics()`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo) 把重定向算在内，起点是原始请求，终点看最后一次响应。[`getTtfbMs()`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo.Metrics) 的文档写的是到响应头首字节的毫秒数，未采集时为 `null`；`getResponseStart()` 则是收完响应头的时间点。但在 [Chromium 139.0.7258.66 的 `CronetMetrics`](https://chromium.googlesource.com/chromium/src/+/refs/tags/139.0.7258.66/components/cronet/android/java/src/org/chromium/net/impl/CronetMetrics.java) 中，接收各阶段时间戳的构造函数直接用 `responseStartMs - requestStartMs` 计算 TTFB。这是一个实现示例，不能据此推断设备上的版本。跨库比较前，先核对实际实现和重定向口径，不要把这个数跟 OkHttp 第一跳的等待时间放进同一组。
 
 <!-- gracker-diagram: ch12-01-05-ttfb-endpoints -->
 ![TTFB 起点、响应事件与中间响应](../../assets/diagrams/ch12/ch12-01-05-ttfb-endpoints.png)
@@ -242,18 +272,22 @@ HTTP/3 把 HTTP 映射到 QUIC stream，某个请求流的缺失数据不再迫�
 QUIC 恢复连接时可能发送 TLS early data（握手完成前的早期数据），把一次往返省下来，这个过程称为 0-RTT。它需要已有会话状态、客户端允许、服务端接受并保留相应配置。服务端也可以拒绝 early data，客户端随后按正常握手继续。所以我们按 0-RTT 失败的路径设计功能正确性，把它当成可能落空的一次往返节省。
 
 
-Early data 可能被重放——同一份请求数据可能被攻击者再发一遍，安全属性弱于新握手后的 1-RTT 数据。所以业务能发送的，是那些能够容忍重放的操作：支付、发帖、创建订单这类要等握手完成，或者靠服务端幂等键、去重记录和明确的重放策略兜底。HTTP 方法名只能当线索，判断依据还是业务语义。
+Early data 可能被重放。同一笔订单即使带了幂等键，也得确认服务端确实会去重。按 [RFC 8470 §4](https://www.rfc-editor.org/rfc/rfc8470#section-4)，没有其他安全依据时，客户端只能考虑 HTTP 语义安全的方法，不得提前发送不安全或安全性未知的方法。支付、发帖和创建订单等写操作默认等握手完成。
 
-Cronet 的实验性选项 `QuicOptions.Builder.enableTlsZeroRtt()` 用来配置 TLS 0-RTT，前提是已启用 QUIC。要确认当前 Cronet 网络栈是否支持这项配置，得核对实际加载的 provider 及其版本，单看 Play services 的依赖版本号判断不出来。`addAllowedQuicHost()` 只配置允许使用 QUIC 的 host（目标主机） allowlist（主机允许列表）。跨进程恢复会话还要看磁盘缓存、Cronet provider 和服务端的状态。
+还要区分两种拒绝。TLS 层拒绝 early data 时，原先发出的请求不能算已交付。如果仍要执行，就在握手后按实际协商的协议重新发送。若服务端已经返回 [HTTP 425（Too Early）](https://www.rfc-editor.org/rfc/rfc8470#section-5.2)，使用了早期数据的客户端必须重试，且这次不得再用早期数据。业务层先查网络库有没有重发，别再发一份。
+
+在提供 `QuicOptions` 的 Cronet API 中，实验性选项 `QuicOptions.Builder.enableTlsZeroRtt()` 只在启用 QUIC 时有意义。`addAllowedQuicHost()` 限制哪些主机可以使用 QUIC，不控制某条业务请求能否提前发送。下文的 Play services 依赖单独使用时没有这组接口。
 
 #### QUIC 连接迁移的条件
 
-QUIC 的 Connection ID 允许连接在 IP 或端口变化后从新路径继续，Cronet 还提供 `ConnectionMigrationOptions`。迁移能否成功，要看 provider 配置、服务器支持、路径验证、NAT（网络地址转换）、VPN 和中间网络，切换 Wi‑Fi 与蜂窝时仍可能出现请求失败。允许使用非默认网络或握手前跨网重试，还可能消耗用户原本未选择的计费网络；应同时约束 metered 使用、迁移次数和驻留时间。所以我们在业务层保留取消、重试和幂等处理，把连接迁移当成有条件的优化——切换是否无感知，取决于上面这些条件是否同时满足。
+QUIC 靠 Connection ID 在 IP 或端口变化后识别原连接。[RFC 9000 §9](https://www.rfc-editor.org/rfc/rfc9000#section-9) 要求握手确认后才能发起主动迁移，还要遵守对端的迁移限制。客户端换了本地地址，可以先向原来的服务端地址发包。对端接受迁移后，如果还没开始验证新地址，就必须发起路径验证。切换 Wi‑Fi 和蜂窝网络时，provider 配置、服务端支持、NAT（网络地址转换）、VPN 和中间网络都可能影响结果，业务仍要处理取消、重试和幂等。
+
+支持 [`ConnectionMigrationOptions`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/ConnectionMigrationOptions.Builder) 的 Cronet 实现还可配置非默认网络的使用。握手确认前出错后换网重试，和迁移已有连接是两件事。两者都可能用到计费网络，启用这些实验性选项前，要限制计费流量、迁移次数和驻留时间。配置迁移时不要同时启用 `closeSessionsOnIpChange` 或 `goawaySessionsOnIpChange`。
 
 <!-- gracker-diagram: ch12-01-10-quic-migration -->
 ![QUIC 切网迁移与业务恢复](../../assets/diagrams/ch12/ch12-01-10-quic-migration.png)
 
-图：网络变化后先验证新路径，迁移失败仍由业务恢复保证正确性。 CID只是机制前提；provider、服务端、NAT/VPN及计费网络规则均影响结果。轨道无真实时长。
+图：路径验证用来确认新路径可达，并不要求验证结束后才能发出第一个包。轨道只示意迁移与业务恢复的关系，不表示实际时长。
 
 #### Android 上怎样使用 HTTP/3
 
@@ -265,14 +299,18 @@ dependencies {
 }
 ```
 
-构造 `CronetEngine` 前要调用 `CronetProviderInstaller.installProvider(Context)`，并处理 Play services 缺失、需要更新或安装失败。官方 `cronet-fallback` 是能力较弱的 Java fallback（备用实现） 实现，它的 HTTP/3、性能和连接迁移表现要按 fallback 本身单独验证，再决定能否沿用 native（C/C++ 层） Cronet 的结论。
+这行依赖能用哪些 API？[18.0.1 的 POM](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-cronet/18.0.1/play-services-cronet-18.0.1.pom) 引入 `org.chromium.net:cronet-api:72.3626.96`。如果项目没有另外引入或解析到其他版本，这个 AAR 里有 `CronetEngine.Builder.enableQuic()` 和 `addQuicHint()`，没有 `QuicOptions` 和 `ConnectionMigrationOptions`。遇到找不到类，先查 Gradle 最终解析的 `cronet-api`，更新设备上的 Play services 解决不了编译问题。
+
+运行时，先调用 [`CronetProviderInstaller.installProvider(Context)`](https://developers.google.com/android/reference/com/google/android/gms/net/CronetProviderInstaller)，等返回的 `Task` 成功后再用这个 provider 构造 `CronetEngine`。需要用户更新 Play services 和设备不支持该 provider，要分开处理。若另外打包了 `cronet-fallback`，可以显式选择 Java 实现；不要把它当成原生 Cronet 来统计 HTTP/3、连接迁移或性能。
+
+记录 `CronetEngine.getVersionString()`，再从 `UrlResponseInfo.getNegotiatedProtocol()` 看请求实际协商的协议。返回空字符串时单列为协议未确定，不能据此断言发生了 HTTP/2 回退。按 `addQuicHint()` 的文档，跨会话利用 0-RTT 还需要启用 `HTTP_CACHE_DISK`；有磁盘缓存和提示，也不保证服务端接受早期数据。
 
 一个进程通常只创建一个 `CronetEngine`，多个 engine 避免并发使用同一个 storage directory（存储目录）。若应用打包 native Cronet provider，还要按 [25.10 应用体积分析与优化：DEX、Native SO 与资源](../../part5-app/ch25-power-size/10-apk-r8-resource-optimization.md) 验证 ABI（应用二进制接口）、符号和 16 KB page size（内存页大小） 兼容性；页大小变化对初始化耗时没有通用收益比例。
 
 <!-- gracker-diagram: ch12-01-11-cronet-provider -->
 ![Cronet provider 安装与运行时能力](../../assets/diagrams/ch12/ch12-01-11-cronet-provider.png)
 
-图：先确认 provider 可加载，再复用 engine 并观察实际协商协议。 Play services18.0.1只是接入坐标，设备内provider版本与HTTP/3成败要看运行时；Java fallback的能力要先单独验证，再决定是否沿用native结论。
+图：先查编译时能用哪些接口，再确认设备加载了哪个 provider。多个请求复用同一个 engine，按实际协商的协议分组，Java 备用实现单独统计。
 
 #### 协议选择的线上分组
 
@@ -325,7 +363,7 @@ fun clientFor(
 OkHttp 5.3.0 默认最多保留 5 条**空闲**连接 5 分钟——这条默认值只描述空闲连接的回收；这不是总连接数上限或每域名 5 条限制。正在承载 HTTP/2 stream 的连接不算空闲；异步请求还受 Dispatcher 限制，同步 `execute()` 的并发要由应用另控，其余限制来自服务端 stream 配置、socket 与系统资源。所以要判断池子够不够用，我们先统计新建连接率、空闲回收和服务端 keep-alive（保持连接） 策略，再决定是否调整默认数字。
 
 
-连接能否复用还受 scheme（协议）、port、代理、DNS、socket/TLS 配置、hostname verifier（主机名校验器） 和 certificate pinner（证书固定器） 等完整 `Address` 条件约束。固定 5.3.0 的 HTTP/2 跨主机合并还要求双方都是 DIRECT 路由、socket 地址匹配、端口一致、使用内置主机名校验器、证书覆盖新主机、pin 检查通过且连接仍允许接收新流；代理连接在这套条件之外，走的是另一条路径。两个域名是否共享连接，要按这些条件逐项核对。
+OkHttp 5.3.0 的 `RealConnection.isEligible()` 先看连接还能不能接收新请求，再用 `Address.equalsNonHost()` 比较 DNS、代理及其认证器和选择器、协议列表、连接规格、`sslSocketFactory`、主机名校验器、证书固定器和端口。普通 `socketFactory` 不在这组比较里。同主机通过这些检查就具备复用资格；跨主机还要求 HTTP/2、双方直连且 socket 地址匹配、使用内置主机名校验器、证书覆盖新主机、pin 检查通过，并且连接没有禁止跨主机合并。代理连接不能走这条跨主机合并路径。
 
 <!-- gracker-diagram: ch12-01-15-connection-eligibility -->
 ![连接复用与跨主机合并的筛选](../../assets/diagrams/ch12/ch12-01-15-connection-eligibility.png)
@@ -357,7 +395,7 @@ OkHttp 5 默认启用 fast fallback（快速回退），并行尝试可用路由
 
 #### 预连接的真实成本
 
-OkHttp 并不保证任意业务请求都能通过公开的 `preconnect()` API 预建连接。发送 HEAD 或空 GET 做成 warmup（预热），会产生 DNS、连接、TLS、服务器、流量和电量成本；后续请求还可能因网络切换、不同 authority（URL 中的主机与端口部分）、证书条件、连接空闲回收或服务端关闭而错过复用。
+OkHttp 5.3.0 的 `OkHttpClient` 没有公开的 `preconnect()` 方法。用 HEAD 或请求空响应的 GET 预热，仍会产生 DNS、建连、TLS、服务端处理、流量和电量成本。网络切换、不同的 authority（这里指主机和端口）、证书条件、空闲连接回收或服务端关闭连接，都可能让后续请求用不上这条连接。
 
 若冷启动指标证明预热有收益，我们可以设置无副作用、低成本、允许失败的专用 endpoint（服务端接口），并满足这些条件：
 
@@ -402,7 +440,12 @@ CDN 会改变 DNS 答案、边缘节点距离、TLS 会话、协议协商、缓�
 
 图：解析结果决定连接地址，原始URL域名继续用于HTTP与TLS身份语义。 仅把URL改成裸IP再补Host头，SNI和主机名验证是否保持原样要单独核对；专门设计的IP证书服务须单独处理。
 
-自定义解析可能不使用 Android Private DNS、VPN 或企业 split DNS 提供的解析命名空间与策略，也可能破坏局域网域名和 captive portal 流程；而流量走不走 VPN 数据隧道，仍由 socket、Network 绑定和系统路由决定。所以采用前，我们要确认解析治理与数据路径两类要求。如果怀疑系统 DNS 慢，判断依据应来自按网络分组的事件数据，个别超时不足以支撑全量切换。
+自定义 DNS 前先查当前网络的 [`LinkProperties`](https://developer.android.com/reference/android/net/LinkProperties)。从 API 28 起，`isPrivateDnsActive()` 为 `true` 时，应用不得发送未加密的 DNS 查询。接下来要看 `getPrivateDnsServerName()`：
+
+- 返回指定主机名，表示严格模式。先确认证书对该主机名有效，再把加密查询发给指定服务器。换成另一个 DoH 服务也不符合这个要求。
+- 返回 `null`，表示机会模式。此时应把加密查询发给 `getDnsServers()` 列出的服务器。系统解析器会处理这两种情况，自定义解析也要遵循同样的规则。
+
+自定义解析还可能绕开 VPN 或企业分域解析策略，影响局域网域名和门户认证。业务流量走不走 VPN 隧道，则要另查 socket、`Network` 绑定和系统路由。怀疑系统 DNS 慢时，先按网络分组看解析事件，别因为个别超时就全量切换。
 
 
 #### 图片网络优化
@@ -459,12 +502,14 @@ OkHttp 5.3.0 的默认 connect、read、write timeout 都是 10 秒，默认没�
 
 指数退避要加入随机抖动（随机延迟），并受尝试次数、总期限、前后台状态和用户取消约束。服务端给出 `Retry-After`（建议的重试时间） 时优先遵守；恢复网络时，挂起请求要避免同时齐发。
 
-OkHttp 的 `retryOnConnectionFailure` 默认开启，处理部分路由和连接层恢复；重定向、认证与某些响应也会在一个 `Call` 内产生 follow-up（后续请求） 请求。应用层重试叠加在其上时，我们要分别记录网络库 attempt 与业务 attempt，避免重试次数相乘。在 Interceptor（拦截器） 内阻塞等待退避会占用执行资源，重试调度更适合放在请求编排层或 WorkManager。
+OkHttp 5.3.0 默认开启 `retryOnConnectionFailure`，会尝试从部分路由和连接错误中恢复。一次 `Call` 还可能因重定向、认证或特定响应发出后续请求。例如，满足其他重试条件时，408 没有 `Retry-After` 也可能重试；503 需要明确的零秒延迟，429 没有对应的自动重试分支。`RetryAndFollowUpInterceptor.retryAfter()` 只解析十进制秒数，不会替应用按 HTTP 日期安排定时重试。
+
+业务层另做重试时，分别统计业务尝试次数和每个 `Call` 里的实际请求次数。退避交给请求编排层或 WorkManager 调度，别在 Interceptor（拦截器）里阻塞执行线程。
 
 <!-- gracker-diagram: ed12-01-retry-classification-and-attempts -->
 ![失败先分类，库内尝试与业务重试分别计数](../../assets/diagrams/ch12/ed12-01-retry-classification-and-attempts.png)
 
-图：概念重试编排合图，不是OkHttp内部完整状态机。每次业务attempt中的Call可已有多个route/认证/重定向followup，内外分别计数。按失败位置与业务语义处理：安全校验不盲重试，发送后断链先查结果或服务端幂等；发送前连接失败和408/429/503也需按契约判断。仅确需恢复且允许时，在次数/总期限/幂等/前后台/用户取消约束下遵守RetryAfter并抖动，再发新的Call；不在Interceptor阻塞退避。双轨仅示分层，非时长或次数上限；其他4xx/响应体中断仍按上表恢复。
+图：上层决定是否再发一个 `Call`，下层记录这个 `Call` 已经尝试过哪些路由、认证和重定向。写请求发出后断链，先查执行结果或确认服务端能去重，再按 `Retry-After` 和剩余期限安排重试。轨道不表示耗时或次数上限。
 
 HTTP 方法的规范语义只是初筛线索：一个声明为 PUT 或 DELETE 的接口，仍可能包含审计、通知或外部系统副作用。支付、订单和发帖等写操作，应由服务端提供幂等键和可查询结果。
 
@@ -521,7 +566,9 @@ fun offlineRequest(
 
 ### 平台提供的策略输入
 
-策略输入里还有两项来自平台。第一项是 `SubscriptionInfo.getStreamingAppMaxDownlinkKbps()` / `getStreamingAppMaxUplinkKbps()`，它们表示运营商为流媒体应用分配的速率上限，未知时返回 `SubscriptionPlan.BITRATE_UNKNOWN`；返回的只是分配值，拿来当链路测速会误判。第二项是 targetSdk 37 的局域网功能：它要适配 `ACCESS_LOCAL_NETWORK` 或系统 picker（由系统展示的设备选择器），权限被拒时按权限问题处理，归入普通弱网会走错方向。局域网权限与网络切换的完整规则见 [1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)。
+Android 17（API 37）新增的 `SubscriptionInfo.getStreamingAppMaxDownlinkKbps()` 和 `getStreamingAppMaxUplinkKbps()` 返回运营商为该订阅的流媒体应用分配的速率上限。未知或不适用时返回 `SubscriptionPlan.BITRATE_UNKNOWN`。选初始画质时可以参考这个值，播放中还得测实际吞吐。
+
+连接局域网设备时，TCP 超时也可能是缺少授权。应用运行在 Android 17 且 targetSdk ≥ 37 时，先看系统选择器授予的访问范围能否覆盖目标设备；需要更广泛的局域网访问时，声明并按需申请 `ACCESS_LOCAL_NETWORK` 运行时权限。targetSdk ≤ 36 且持有 `INTERNET` 的应用暂时获得隐式授权，不要提前申请新权限。Android 16 用 `RESTRICT_LOCAL_NETWORK` 和 `NEARBY_WIFI_DEVICES` 做选择性测试的旧指引已弃用。详见[局域网权限迁移说明](https://developer.android.com/privacy-and-security/local-network-permission)和 [1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)。
 
 
 ### 长连接、解析与后台流量
@@ -643,14 +690,16 @@ Perfetto 不会自动把 OkHttp `Call` 展成 DNS、TLS 和 TTFB。我们可以�
 
 #### NetworkCallback 的职责范围
 
-`NetworkCallback` 测不了业务 host 的 DNS、TLS 或响应延迟。`INTERNET` 是网络能力声明，`VALIDATED` 是系统公网探测结果，业务请求成功仍取决于目标域名、路由、证书、CDN 和服务端。应用只需把 capability（网络能力）、metered、blocked（是否被系统阻止）、VPN 与网络切换作为请求策略输入；回调顺序、每 UID 100 个共享 request/callback 配额、注册生命周期、FullScore（系统内部用于选网的完整评分） 和 linger（旧网络短暂保留期） 统一见 [1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)。
+`NetworkCallback` 测不了业务域名的 DNS、TLS 或响应延迟。`INTERNET` 是网络能力声明，`VALIDATED` 是系统对连通性的验证结果。即使两者都有，请求仍可能因路由、证书、CDN 或服务端问题失败。
+
+从 API 26 起，收到 `onAvailable()` 后，等紧接着的 `onCapabilitiesChanged()` 和 `onLinkPropertiesChanged()` 提供对应快照。别在 `onAvailable()` 里同步回查，拿到的状态可能已经变了。计费状态、VPN 和网络切换可用来调整策略；`onBlockedStatusChanged(Network, boolean)` 到 API 29 才提供。相关网络请求和回调共享每 UID 100 个未释放名额，不再使用就注销。配额范围、FullScore（系统选网评分）和 linger（旧网络保留期）见 [1.22 Connectivity 服务、网络选择与回调](../../part1-fundamentals/ch01-architecture/22-connectivity-service.md)。
 
 后台任务若只关心“有网”或“非计费网络”，优先使用 WorkManager/JobScheduler constraint（约束条件）。网络切换后不要统一清空连接池或立即重放全部失败请求；先让网络库处理连接状态，再由业务幂等和退避策略决定恢复。
 
 <!-- gracker-diagram: ed12-01-platform-inputs-and-request-quality -->
 ![平台状态、速率字段、局域网授权与实际请求质量分开](../../assets/diagrams/ch12/ed12-01-platform-inputs-and-request-quality.png)
 
-图：三类平台输入与实际请求结果合图：NetworkCallback只报告能力/计费/blocked/VPN/切网等状态，INTERNET和VALIDATED不保证目标host成功；第一跳带宽是估计，carrier cap是运营商分配，BITRATEUNKNOWN保留未知，均非请求实时吞吐。仅局域网业务检查target37权限或picker限定范围，拒权按授权问题处理。业务用DNS/TLS/等待与所选层有效字节/明确时间窗验证质量，另记编码/缓存/背压/续传/重试。注册按生命周期注销；切网先由库处理连接，业务恢复再核幂等/期限/抖动，不统一清池或齐发全部失败请求。
+图：第一跳带宽是估计值，运营商分配的流媒体速率是上限，`BITRATE_UNKNOWN` 要保留为未知。两者都代替不了实际请求的吞吐。局域网请求超时时，先排除权限或系统选择器的访问范围问题，再查 DNS、TLS 和传输耗时。
 
 ### 排查清单
 
@@ -703,11 +752,11 @@ RTT（Round-Trip Time）表示报文往返一次的时间。网络制式、无�
 | DNS | A/AAAA 查询，分别获取 IPv4/IPv6 地址；ECH 场景还可能读取 DNS HTTPS 资源记录 | 缓存命中、解析器类型、查询并发 |
 | 传输层 | TCP 三次握手；QUIC 则把传输参数协商与 TLS 1.3 握手结合 | 新连接比例、IPv4/IPv6 竞速、丢包 |
 | TLS | ClientHello（客户端提出的能力与参数）、密钥协商、证书和 Finished（握手完整性确认）消息 | TLS 版本、完整握手或恢复、ECH |
-| 证书验证 | 信任链、主机名、有效期、CT 等检查 | 失败类型、证书链、SCT（证书透明度时间戳） |
+| 证书验证 | 信任链、主机名、有效期、CT 等检查 | 失败类型、证书链、SCT（签名证书时间戳） |
 | HTTP | 发送请求并等待响应头与响应体 | 协议、连接复用、服务端处理 |
 
 
-HTTP/2 或 HTTP/3 可以让多个请求复用一条连接。复用命中时前四段不会为每个请求重新执行，收益通常大于调整加密算法参数——这也是后面反复出现的主线：先争取复用，再谈参数。
+HTTP/2 和 HTTP/3 都可以让多个请求复用一条连接，省去新建传输层连接和重新握手的等待。不过，看到 DNS 事件不能就认定没复用。比如 OkHttp 合并跨主机的 HTTP/2 连接时，可能先解析新域名、核对路由，再检查已有连接的证书和 pin。排查时把 `dnsEnd`、`connectionAcquired`、连接标识和新建连接事件放在一起看。
 
 ### TLS 1.3 减少了哪些等待
 
@@ -720,7 +769,7 @@ HTTP/2 或 HTTP/3 可以让多个请求复用一条连接。复用命中时前�
 
 图：比较完整握手中客户端何时能够发送应用数据。 仅常见协议路径：TLS1.2约2个TLS往返、1.3约1个；不含TCP、HRR、丢包或业务处理，固定性能百分比推不出来。
 
-Android 10（API 29）起，平台 TLS 实现默认启用 TLS 1.3；同一版本的 Android 文档也明确，基于 socket 的平台 TLS 1.3 API 不支持 0-RTT。到了 Android 17，应用通过 `SSLSocket`、`SSLEngine` 或依赖平台 provider 的网络库使用 TLS 1.3，仍要以网络库公开的能力和服务端协商结果为准。
+Android 10（API 29）起，平台 TLS 实现默认启用 TLS 1.3。[Android 10 行为变更](https://developer.android.com/about/versions/10/behavior-changes-all#tls-1.3)明确该实现不支持 0-RTT，启用 TLS 1.3 时也不能通过 `setEnabledCipherSuites()` 单独关掉它的加密套件。Android 17 上仍要看具体网络库和服务端的协商结果。直接用 `SSLSocket` 时还要注意，默认不会替应用验证主机名；若自行调用 `HostnameVerifier.verify()`，必须检查返回值，不能把没有抛异常当成验证通过。
 
 #### 连接复用和会话恢复
 
@@ -744,14 +793,14 @@ Android 10（API 29）起，平台 TLS 实现默认启用 TLS 1.3；同一版本
 
 #### 0-RTT 与可重放风险
 
-前面已经说过 early data 可能被重放，这里我们从安全条件再往前推一步。RFC 8446 要求应用协议评估重复执行的后果，HTTP 方法名只能作为初筛条件：一个 GET 请求也可能消费一次性令牌、改变计数器或读取带时序约束的敏感资源；某些 POST 请求在业务上则可能带有幂等键，用于识别并去重同一次业务操作。所以安全条件应写成“该请求被重复执行也不会产生不可接受后果”，只列一份 GET/HEAD 白名单是不够的。
+即使是 GET，请求也可能消费一次性令牌、改变计数器或读取带时序约束的敏感资源。所以只列一份 GET/HEAD 白名单还不够。反过来，给 POST 加一个幂等键也不能自动取得发送早期数据的资格。服务端能否跨节点识别重复请求、鉴权材料能否提前发送，都要按实际协议约定判断。
 
 <!-- gracker-diagram: ed12-01-zero-rtt-eligibility-and-rejection -->
 ![0-RTT 先审业务资格，再记录接受或拒绝后的恢复](../../assets/diagrams/ch12/ed12-01-zero-rtt-eligibility-and-rejection.png)
 
-图：恢复机制与安全门槛合图：需具体provider/协议/服务端支持及可用PSK/恢复状态，且重复执行后果、鉴权材料和服务器保护允许，才发送earlydata。不满足则等正常握手；发送后服务端仍可接受或拒绝，接受不等握手已完成或业务成功，拒绝后按栈/业务语义恢复并受总期限约束。GET/HEAD或客户端幂等键不是重放安全证明，去重须服务端实现；仅PSK保护的0RTT无前向保密，后续握手的安全保证要在握好后另算。
+图：只有网络栈和服务端都支持恢复、请求也能承受重放时，才考虑发送早期数据。0-RTT 数据只受 PSK 保护，不具备前向保密性。服务端接受这批数据，并不表示握手已经完成或业务已经成功；拒绝后重发仍要计入总期限。
 
-OkHttp 5.3 的稳定公开协议配置没有 HTTP/3 或 TLS early-data 开关。平台 `HttpEngine` 从 API 34 起支持 QUIC hint，S Extensions 7 也提供这项能力。单看这项配置，判断不出某个请求是否发送了 early data。Cronet 的 `QuicOptions.Builder.enableTlsZeroRtt()` 和跨进程会话恢复条件见前文「0-RTT 早期数据」。启用前应确认以下事项：
+OkHttp 5.3.0 的稳定公开协议配置没有 HTTP/3 或 TLS early-data 开关。平台 `HttpEngine` 从 API 34 起支持 QUIC hint，S Extensions 7 也提供这项能力。单看提示，判断不出某个请求是否发送了早期数据。Cronet 的实验性开关与编译依赖限制见前文「0-RTT 早期数据」和「Android 上怎样使用 HTTP/3」。启用前应确认以下事项：
 
 - 网络库版本和具体传输协议支持 0-RTT；
 - 服务端具备重放（replay）防护，并能区分 early data；
@@ -766,7 +815,7 @@ OkHttp 5.3 的稳定公开协议配置没有 HTTP/3 或 TLS early-data 开关。
 | Android 7.0 / API 24 | Network Security Configuration（网络安全配置）上线 | 可按域名配置明文、信任锚（证书验证的信任起点）、调试证书和证书固定 |
 | Android 9 / API 28 | targetSdk 28 及以上默认不允许明文流量 | 旧应用升级 targetSdk 时要检查 HTTP 端点 |
 | Android 10 / API 29 | 平台 TLS 1.3 默认启用；平台 TLS socket 不支持 0-RTT | TLS 版本与 early data 能力要分别判断 |
-| Android 15 / API 35 | 新增 `android.crypto.hpke.HpkeSpi` | provider 实现层获得标准 SPI（Service Provider Interface，服务提供者接口） |
+| Android 15 / API 35 | 新增 `android.crypto.hpke.HpkeSpi`；平台不再允许面向 Android 15 的应用使用 TLS 1.0 和 1.1 | SPI 供安全服务提供者实现；升级 targetSdk 前检查只支持旧版 TLS 的端点 |
 | Android 16 / API 36 | 应用可在 Network Security Configuration 中选择启用 CT | 升级 targetSdk 37 前可先做兼容性验证 |
 | Android 17 / API 37 | ECH 进入平台网络安全配置；targetSdk 37 及以上默认启用 CT；新增应用层 HPKE API | 同时核对运行系统、targetSdk、网络库和服务端 |
 
@@ -779,16 +828,16 @@ Android 的 Java TLS 路径由 Conscrypt 等安全 provider 实现，底层使�
 
 #### 四个生效条件
 
-当前官方文档公开的 `<domainEncryption>` 模式为 `enabled` / `disabled`，并把 Android 17 上 targetSdk≥37 的默认值写成 `enabled`。但固定源码存在必须披露的差异：
+Android 17 上，应用的 targetSdk 升到 37，没拿到 ECHConfig 时就一定会发 GREASE 吗？[行为变更说明](https://developer.android.com/about/versions/17/behavior-changes-17)和[网络安全配置文档](https://developer.android.com/privacy-and-security/security-config#EncryptedClientHelloSummary)描述的默认行为是 `enabled`。但排查固定版本 `android-17.0.0_r1` 时，还要区分默认策略和显式配置。
 
-> ⚠️ 文档与 r1 源码差异：`NetworkSecurityConfig.defaultDomainEncryptionMode()` 在对应兼容性变更和 flag 开启时返回内部 `OPPORTUNISTIC`，否则返回 `DISABLED`；`SSLParametersImpl` 对 `OPPORTUNISTIC` 设置 `enableGrease=false`。显式 XML `mode="enabled"` 则映射为 `ENABLED`，允许无 ECHConfig 时发送 GREASE。因此不能只凭“Android 17 + target 37”承诺设备默认一定发送 GREASE；要核实实际 Conscrypt 模块、策略与连接日志。内部枚举也不等于应用公开 XML 模式。[来源：固定 r1 默认策略](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/NetworkSecurityConfig.java)、[当前配置文档](https://developer.android.com/privacy-and-security/security-config)。
+在 [r1 的 `NetworkSecurityConfig`](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/NetworkSecurityConfig.java) 中，兼容性变更和功能开关都开启时，`defaultDomainEncryptionMode()` 返回 `OPPORTUNISTIC`，否则返回 `DISABLED`。前者在 `SSLParametersImpl` 中对应 `enableGrease=false`。显式写 `<domainEncryption mode="enabled"/>` 才会映射到 `ENABLED`，允许在没有配置时发送 GREASE。要判断某台设备实际走了哪条路径，先查域名策略、Conscrypt 模块版本和连接日志。
 
 <!-- gracker-diagram: ch12-01-42-ech-default-version-difference -->
 ![ECH 当前文档与固定 r1 默认策略差异](../../assets/diagrams/ch12/ch12-01-42-ech-default-version-difference.png)
 
-图：明确记录文档默认enabled与r1内部OPPORTUNISTIC的不同分支。 固定源码默认需兼容性变更和flag开启；OPPORTUNISTIC不发GREASE，显式XML enabled才映射ENABLED，两者要分开承诺。
+图：同样没有 ECHConfig，r1 默认策略走到 `OPPORTUNISTIC` 时不会发 GREASE，显式配置 `enabled` 则允许发送。只看 targetSdk 区分不了这两种情况。
 
-一次连接真正使用 ECH，还要同时满足：
+要让 Android 的这项配置在一次连接中真正保护 SNI，还要同时满足：
 
 1. 应用使用的网络库已经接入 Android ECH 能力；
 2. DNS 或网络库获得了服务端可用的 ECHConfig，即包含服务端公钥和算法参数的 ECH 配置；
@@ -802,12 +851,16 @@ Android 的 Java TLS 路径由 Conscrypt 等安全 provider 实现，底层使�
 
 官方文档对 `enabled` 的定义很具体：存在 ECHConfig 时要求使用 ECH；没有配置时发送 ECH GREASE——占位扩展，让中间设备习惯 ECH 报文格式，避免其把现有格式写死、阻碍协议升级。`disabled` 既不启用 ECH，也不发送 GREASE。GREASE 只是占位扩展，证明不了真实 SNI 已被 ECH 加密；无可用配置时，“有 ECH 扩展”要单独归类，别统计成 ECH 成功。应用通常无需自行解析和安装 ECHConfig，交给已经调用平台 ECH 能力的网络库处理即可。
 
-AOSP `android-17.0.0_r1` 中，Conscrypt 的接法是：`SSLParametersImpl.getEchOptions()` 根据网络安全策略生成 ECH 选项，`Platform` 把配置不匹配包装为 `android.net.ssl.EchConfigMismatchException`，其中可携带服务端返回的重试配置。所以 ECH 失败后会不会静默改用普通 TLS 并没有统一答案：网络库可能按重试配置重连，也可能把失败交给调用者。
+在 r1 中，`SSLParametersImpl.getEchOptions()` 按域名策略生成选项。服务端拒绝 ECH 配置时，`Platform.wrapEchRejectedException()` 会把错误包装为 [`EchConfigMismatchException`](https://developer.android.com/reference/android/net/ssl/EchConfigMismatchException)（API 37 或 C Extensions 22 起）。如果由网络库处理重试，排查时重点看它有没有按以下顺序验证：
+
+1. 先取 `getPublicHostname()`。它返回的是要验证的公开主机名；若为 `null`，必须忽略重试配置。
+2. 确认证书对这个公开主机名有效。只有启用了 `HTTPS` 端点识别且使用平台默认 `TrustManager` 时，才可以依赖握手已完成这项校验。其他情况下客户端要自行核验。认证或握手失败就报错，不得使用重试配置，也不能据此关闭 ECH。
+3. 验证通过后再读 `getRetryConfigList()`，结果仍可能为 `null`。有受支持的配置时，按 [RFC 9849 §6.1.6](https://www.rfc-editor.org/rfc/rfc9849#section-6.1.6) 用新的传输连接重试。被拒绝的外层连接不能继续发送业务数据。没有可用配置也不意味着网络库一定会静默回退。
 
 <!-- gracker-diagram: ch12-01-43-ech-grease-and-retry -->
 ![ECH、GREASE 与配置不匹配后的处理](../../assets/diagrams/ch12/ch12-01-43-ech-grease-and-retry.png)
 
-图：区分真实ECH、无配置占位与失败后的库层处理。 图以显式enabled语义为例；GREASE不加密真实SNI，异常可能携带retry配置，但不承诺静默普通TLS回退。
+图：显式启用 ECH 后，没有配置时发出的 GREASE 不保护真实 SNI。服务端拒绝配置时，先验证公开主机名，再决定是否另建连接重试。
 
 #### ECH 性能的分段测量
 
@@ -852,7 +905,11 @@ Network Security Configuration 的规则还包含一个容易遗漏的分支：
 | OCSP stapling（服务端在握手中附带证书状态响应）或 TLS 扩展 | 至少 2 个 SCT 来自检查时合格的不同日志，并覆盖至少 2 个日志运营者 |
 
 
-日志状态和 Android CT log list 会变化。当前 Android CT Policy 还规定：设备没有可用日志表，或表的时间戳距今超过 70 天时，暂停 CT 强制执行。因此离线设备当下有没有执行验证要单独确认，“配置要求 CT”只是前提；证书链和主机名验证照常执行。日志运营者按 SCT 签发时的归属判断，当前名称作不得准。证书部署流程应以当前 Android CT Policy 和预发布设备测试为准，不要把表中的数字固化成多年不变的服务端规则。
+两种交付方式只要有一组满足条件即可，不能把两组中各自不足的 SCT 简单相加。按 Android CT Policy，运营者按 SCT 签发时的归属判断；检查日志退休时间时，Android 会参考所提交 SCT 中最早的时间戳。部署证书前应按当时的政策和预发布设备复测。
+
+配置要求 CT，设备也未必正在强制执行。设备没有可用日志表，或日志表时间戳距今超过 70 天时，平台暂停强制执行 CT；证书链和主机名仍须验证。排查离线设备时，要同时查配置和日志表状态。
+
+应用应使用平台提供的 CT 机制。[Android CT 日志表](https://developer.android.com/privacy-and-security/certificate-transparency-policy#log-list)没有稳定 API 或可用性保证。未经 Android CT 团队明确书面许可，不得用这份表在 Android 平台以外的 TLS 客户端强制执行 CT。
 
 <!-- gracker-diagram: ch12-01-46-ct-enforcement-loglist -->
 ![CT 配置要求与实际强制执行](../../assets/diagrams/ch12/ch12-01-46-ct-enforcement-loglist.png)
@@ -865,7 +922,9 @@ CT 检查通常用握手携带的证书、OCSP 响应或 TLS 扩展在本地完�
 
 #### 明文默认值
 
-Android 7.0 及以上可使用 Network Security Configuration 按域名管理明文和信任锚。应用 targetSdk 28 及以上时，`cleartextTrafficPermitted` 的默认值为 `false`；targetSdk 27 及以下默认为 `true`。这段描述普通远端目标的 targetSdk 默认值；Android 17 对未显式配置的 localhost / loopback 还提供独立的隐式配置，默认允许明文、不执行 CT/pinning，信任锚继承 base-config，固定 r1 中受相关实现 flag 约束。这条隐式配置的范围就到 localhost / loopback 为止，换到其他局域网主机要另行判断。第三方或 native 网络实现也未必遵守平台明文策略：网络库是否查询 `NetworkSecurityPolicy`，需要核对对应代码。
+Android 7.0（API 24）起，可以用 Network Security Configuration 按域名管理明文流量和信任锚。配置了它，系统就忽略清单里的 `android:usesCleartextTraffic`。对普通安装应用的远端请求，Android 8.0/8.1 默认允许明文；从 Android 9 起，targetSdk ≥ 28 默认不允许，targetSdk ≤ 27 默认允许。这个策略依赖网络栈配合，排查第三方或原生实现时要看它是否遵守 `NetworkSecurityPolicy`。
+
+Android 17 对未显式配置的 `localhost`、`ip6-localhost` 和回环 IP 地址另有隐式配置：允许明文，不强制 CT 或证书固定，信任锚按配置文档继承自 `<base-config>`。在 r1 的 `XmlConfigSource` 中，这条分支还受 `networkSecurityConfigLocalhost()` 开关控制。局域网里另一台设备的 IP 不属于回环地址。
 
 从 HTTP 迁移时，客户端应直接配置 HTTPS URL。先访问 HTTP 再跟随 301/302 会多一次明文请求、一次服务端响应和一条新的 HTTPS 连接路径，还会在重定向前暴露请求元数据。WebView 的 mixed content（HTTPS 页面加载 HTTP 资源） 策略是另一组配置，不要拿普通 API 客户端的明文策略去推 WebView 行为。
 
@@ -874,7 +933,7 @@ Android 7.0 及以上可使用 Network Security Configuration 按域名管理明
 
 TLS 服务端应发送叶子证书（直接签发给目标域名的证书）和客户端建立信任链所需的中间证书，通常不发送根证书，也不发送无关中间证书。证书数据会进入握手字节数；在带宽低、丢包高的网络上，过大的握手更容易跨越多个传输包并触发重传。判断“过长”要看实际链路字节和兼容性，没有固定的层数标准。
 
-Network Security Configuration 支持 certificate pinning（证书公钥固定），但 Android 官方文档不建议一般应用把 pinning 当作默认方案：服务端证书或 CA 轮换处理不当会使应用失联。如果威胁模型（需要防范的攻击和采用的信任假设）要求使用 pinning，就要准备 backup pin（备用公钥摘要）、合理的失效时间、证书轮换演练和可用的轮换与恢复渠道；如果恢复配置也只能从已经被错误 pin 拦住的同一入口下载，远端开关就救不回来。删除证书校验、信任所有证书或放宽主机名校验，都不属于性能优化。
+[Android 官方不建议应用使用证书公钥固定](https://developer.android.com/privacy-and-security/security-ssl)。服务端换证或更换 CA 后，旧版本应用可能再也连不上。如果威胁模型确实要求固定公钥，应准备多个备用 pin（公钥摘要），其中至少一个对应自己完全掌控的密钥。设置较短的有效期可以降低旧客户端长期失联的风险，但到期后就不再执行这组 pin 校验。轮换前要演练恢复流程；如果恢复配置只能从已被错误 pin 拦住的入口下载，远端开关也救不回来。不能为了降低耗时而信任所有证书或放宽主机名校验。
 
 
 ### API 35 与 API 37 的 HPKE 位于不同接口层
@@ -916,24 +975,24 @@ DoH 首次查询的成本取决于已有 HTTP/2/HTTP/3 连接、DNS 缓存、连
 
 OkHttp `EventListener` 可记录 `dnsStart`/`dnsEnd`、`connectStart`、`secureConnectStart`/`secureConnectEnd`、`connectionAcquired`、库读到响应头后触发的 `responseHeadersStart` 和失败回调。这些时间点能回答“时间花在哪一段”；至于会话有没有恢复、ECH 有没有被接受、CT 的某条规则有没有命中，还要靠更多信号。
 
-前文已经说明 Perfetto 不会自动生成 OkHttp 的阶段轨道。要把网络阶段与线程、CPU、蜂窝 radio 和进程状态对齐，仍应在网络回调中加入应用 trace slice（表示一段持续时间的追踪区间）；协议层的情况要靠 Cronet NetLog（Cronet 网络事件日志）、平台网络日志和服务端 TLS 指标补齐。生产日志不要记录会话密钥、完整证书、鉴权头或用户请求内容。
+用应用 trace slice 把网络事件与线程、CPU、蜂窝基带和进程状态对齐，再对照平台网络日志和服务端 TLS 指标。调试 Cronet 时要注意，[NetLog](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/CronetEngine) 会收集所有活跃 engine 的事件。`logAll=true` 连 Cookie、凭证和传输的全部字节都会写入，只能在用户同意、日志不会公开的受控场景使用。生产日志不要记录会话密钥、完整证书、鉴权头或用户请求内容。
 
 #### 服务端指标
 
-服务端至少应能按应用版本和灰度发布批次（分批放量的用户组）观察：
+在实际终止 TLS 的节点记录连接指标。能关联到应用版本和灰度发布批次时，再按这些维度分组：
 
 - TLS 版本、cipher suite（加密套件）、ALPN（Application-Layer Protocol Negotiation，应用层协议协商）与完整/恢复握手比例；
 - HTTP/2、HTTP/3 连接比例和 0-RTT 接受/拒绝情况；
-- ECH 接受、GREASE、配置不匹配和重试；
+- ECH 是否被接受；仅凭扩展存在但未解密，区分不了 GREASE 和配置不匹配，重试还要对照客户端记录；
 - 证书链版本、SCT 交付方式与 TLS alert（TLS 协议错误通知）；
 - 新连接率、连接寿命、空闲超时和负载均衡节点切换。
 
-客户端和服务端的时间基准可能不同。分析单次请求时，我们用贯穿两端的 request ID 关联两端事件；比较分布时，使用同一网络类型、同一设备组和同一发布阶段，避免把用户构成变化误判为协议收益。
+HTTP 请求已经送达时，用双方都记录的 request ID 关联事件。握手在发送 HTTP 请求前就失败时，服务端收不到请求头里的 ID。此时先对照客户端错误、TLS 终止节点的握手日志和时间窗口，证据不足就只比较分布，不强行配成同一次请求。跨端时钟不能直接相减；比较分布时固定网络类型、设备组和发布阶段，避免把用户构成变化误判为协议收益。
 
 <!-- gracker-diagram: ed12-01-cdn-protocol-joint-evidence -->
 ![把客户端、CDN 与服务端三处的记录关联起来再解释性能](../../assets/diagrams/ch12/ed12-01-cdn-protocol-joint-evidence.png)
 
-图：CDN与TLS协议诊断共用同一关联方法：客户端单调事件、CDN白名单POP/cache/回源与服务端trace/协议日志按requestID关联，再在同网络/地区/设备/发布组比较延迟和失败分布。单个TTFB分摊不了CDN与源站，secureConnect耗时也证明不了会话恢复、ECH或CT结果；跨端不同墙钟不直接相减。字段保持低基数和白名单，不记录完整URLquery、凭证、正文、密钥或用户标识。
+图：对已送达的请求，用 request ID 对照客户端事件、CDN 节点的缓存与回源记录和服务端 trace。单个 TTFB 拆不出 CDN 和源站各花了多久，`secureConnect` 耗时也证明不了会话恢复、ECH 或 CT 的结果。关联用的 ID 不作为指标分组标签。
 
 #### 排查对照表
 
@@ -942,7 +1001,7 @@ OkHttp `EventListener` 可记录 `dnsStart`/`dnsEnd`、`connectStart`、`secureC
 | 同一域名频繁出现 `secureConnectStart` | 客户端实例是否复用、服务端 keep-alive、网络切换、连接失败 | 直接增大空闲连接上限 |
 | 首次请求慢，后续请求正常 | DNS 缓存、新连接、完整 TLS 握手，以及首次访问触发的服务端初始化或缓存未命中 | 把整段都归为证书验证 |
 | targetSdk 37 分批发布后 TLS 失败增加 | Android 17 设备占比、CT Policy、SCT 与自定义信任锚 | 关闭全部证书校验 |
-| Android 17 上 ECH 连接失败 | 网络库是否接入、HTTPS 记录、ECHConfig 更新、`EchConfigMismatchException` | 假定平台总会静默降级 |
+| Android 17 上 ECH 连接失败 | 网络库是否接入、HTTPS 记录、ECHConfig 更新；遇到 `EchConfigMismatchException` 先核对公开主机名和证书验证结果 | 未验证就使用重试配置，或假定平台总会静默降级 |
 | 开启 DoH 后解析变慢 | DoH 连接复用、缓存、解析器地域、网络切换 | 固定认为多一个 RTT |
 | HPKE 解密失败 | suite（算法组合）、info（上下文信息）、AAD（参与认证但不加密的附加数据）、密钥格式和 base mode 边界 | 把 HPKE 当作 TLS 会话 |
 
@@ -955,7 +1014,7 @@ OkHttp `EventListener` 可记录 `dnsStart`/`dnsEnd`、`connectStart`、`secureC
 | Android 11 / API 30 | 平台改进 5G 场景的带宽估计；返回值仍是第一跳估计 |
 | Android 17 / API 37 | `SubscriptionInfo` 增加流媒体分配速率；target 37 的局域网访问受 `ACCESS_LOCAL_NETWORK` 约束 |
 | OkHttp 5.3.0 | 客户端锚点；共享 client、fast fallback、EventListener 排队事件与默认 timeout（超时）口径以此版本为准 |
-| Cronet 18.0.1 | Play services Cronet 接入锚点；provider 可用性和协议协商需要在运行时观测 |
+| `play-services-cronet:18.0.1` | 声明依赖 `cronet-api:72.3626.96`；编译时查最终解析版本，运行时查 provider 和协商协议 |
 
 
 ## 与其他部分的关联
@@ -988,13 +1047,14 @@ OkHttp `EventListener` 可记录 `dnsStart`/`dnsEnd`、`connectStart`、`secureC
 - [Android 17 behavior changes](https://developer.android.com/about/versions/17/behavior-changes-17)：ECH 与 targetSdk 37 的 CT 默认行为。
 - [Network Security Configuration](https://developer.android.com/privacy-and-security/security-config)：明文、信任锚、CT、ECH 和证书固定配置。
 - [Android Certificate Transparency Policy](https://developer.android.com/privacy-and-security/certificate-transparency-policy)：SCT 数量、日志状态和运营者要求。
-- [Android 10 TLS 1.3](https://developer.android.com/about/versions/10/features#tls-1.3)：TLS 1.3 默认启用及平台对 0-RTT 的限制。
+- [Android 10 TLS 1.3](https://developer.android.com/about/versions/10/behavior-changes-all#tls-1.3)、[Android 15 行为变更](https://developer.android.com/about/versions/15/behavior-changes-15)：平台 TLS 默认值、0-RTT 限制与旧版 TLS 迁移。
 - [Android HPKE package](https://developer.android.com/reference/android/crypto/hpke/package-summary)、[Hpke](https://developer.android.com/reference/android/crypto/hpke/Hpke) 与 [HpkeSpi](https://developer.android.com/reference/android/crypto/hpke/HpkeSpi)：API 35/37 的接口层次与 base mode 限制。
 - [AOSP Conscrypt `SSLParametersImpl.java`](https://android.googlesource.com/platform/external/conscrypt/+/android-17.0.0_r1/common/src/main/java/org/conscrypt/SSLParametersImpl.java) 与 [`Platform.java`](https://android.googlesource.com/platform/external/conscrypt/+/android-17.0.0_r1/platform/src/main/java/org/conscrypt/Platform.java)：Android 17 ECH 策略映射与配置不匹配异常。
 - [AOSP DnsResolver `PrivateDnsConfiguration.cpp`](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/android-17.0.0_r1/PrivateDnsConfiguration.cpp)：Android 17 DoT/DoH 实现锚点。
 - [RFC 8446: TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446)、[RFC 9180: HPKE](https://www.rfc-editor.org/rfc/rfc9180)、[RFC 9849: ECH](https://www.rfc-editor.org/rfc/rfc9849)。
 - [OkHttp 5.3 `ConnectionPool.kt`](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/ConnectionPool.kt) 与 [`EventListener.kt`](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt)：连接池默认值和客户端事件的起止点。
 - [Cronet `QuicOptions.Builder`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/QuicOptions.Builder.html)：QUIC/TLS 0-RTT 的实验性配置面。
-- [固定5.3.0 RealCall](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealCall.kt)、[Dispatcher](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Dispatcher.kt)、[Cache](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Cache.kt)：[来源] 异步超时起点、排队与缓存目录所有权。
-- [固定r1 NetworkSecurityConfig](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/NetworkSecurityConfig.java)、[XmlConfigSource](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/XmlConfigSource.java)：[来源] ECH默认值差异和CT配置优先级。
-- [RFC 9204：QPACK](https://www.rfc-editor.org/rfc/rfc9204)、[RFC 9111：HTTP缓存](https://www.rfc-editor.org/rfc/rfc9111)：[来源] 跨流头部阻塞与缓存验证规则。
+- OkHttp 5.3.0 的 [RealCall](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealCall.kt)、[Dispatcher](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Dispatcher.kt)、[Cache](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Cache.kt)：异步超时起点、排队与缓存目录所有权。
+- OkHttp 5.3.0 的 [RealConnection](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealConnection.kt)、[RetryAndFollowUpInterceptor](https://github.com/lysine-dev/okhttp/blob/0960b47ec28a02e893499d2a7e53bf462a62875e/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/RetryAndFollowUpInterceptor.kt)：连接合并与库内重试条件。
+- AOSP r1 的 [NetworkSecurityConfig](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/NetworkSecurityConfig.java)、[XmlConfigSource](https://android.googlesource.com/platform/external/conscrypt/+/refs/tags/android-17.0.0_r1/nsc/src/android/security/net/config/XmlConfigSource.java)：ECH 默认策略和 CT 配置优先级。
+- [RFC 9204：QPACK](https://www.rfc-editor.org/rfc/rfc9204)、[RFC 9111：HTTP 缓存](https://www.rfc-editor.org/rfc/rfc9111)、[RFC 9848：通过 SVCB 和 HTTPS 记录发布 ECH 配置](https://www.rfc-editor.org/rfc/rfc9848)。
