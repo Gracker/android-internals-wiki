@@ -226,7 +226,7 @@ Compose 改变了 UI 的声明方式、状态追踪和节点更新。普通 Comp
 
 ## 复核基线与阅读边界
 
-本文固定使用下表的 Compose 1.11.4 与 Android 17 源码基线，不代表当前最新版。平台、Jetpack Compose、Kotlin 编译器与内核版本各自记录，Compose 版本以应用依赖为准。
+本文固定使用下表的 Compose 1.11.4 与 Android 17 源码基线，正文描述的是这组版本的行为。平台、Jetpack Compose、Kotlin 编译器与内核版本各自记录，Compose 版本以应用依赖为准。
 
 | 层级 | 基线 | 说明 |
 | --- | --- | --- |
@@ -264,7 +264,7 @@ Compose 与 View traversal 都跑在主线程上，也都用 `Choreographer`，�
 1. `Recomposer` 有帧级工作时等待 parent frame clock；Android 默认接到 `AndroidUiFrameClock`，通常经 `AndroidUiDispatcher` 排入 Choreographer 帧回调。它先向 composition 的 BroadcastFrameClock 等待者分发帧时间，再处理本轮失效、recomposition 与变更应用。多个动画等待者可以共用这一个平台回调。
 2. Android 17 的 `ViewRootImpl.scheduleTraversals()` 把 `mTraversalCallback` 排入 `CALLBACK_TRAVERSAL` 阶段。`TraversalCallback.onVsync()` 从 `FrameData` 取出帧时间，交给 `doTraversal()`。如果遍历请求仍有效，`performTraversals()` 才会按需测量、布局和绘制窗口。[来源: ViewRootImpl.java:3307–3352、11445–11451]
 
-这里有个容易混淆的重载。`ViewRootImpl` 用的是框架内部的 `postVsyncCallback(int, VsyncCallback)`。应用从 API 33 起能调用的 `postVsyncCallback(VsyncCallback)` 只接收回调，在 Android 17 上排入 animation 阶段，不能用它指定 traversal 阶段。[来源: Choreographer.java:647–681；[Choreographer API](https://developer.android.com/reference/android/view/Choreographer#postVsyncCallback(android.view.Choreographer.VsyncCallback))]
+这里有个容易混淆的重载。`ViewRootImpl` 用的是框架内部的 `postVsyncCallback(int, VsyncCallback)`。应用从 API 33 起能调用的是 `postVsyncCallback(VsyncCallback)`，只接收回调，在 Android 17 上排入 animation 阶段；指定 traversal 阶段的重载只在框架内部使用。[来源: Choreographer.java:647–681；[Choreographer API](https://developer.android.com/reference/android/view/Choreographer#postVsyncCallback(android.view.Choreographer.VsyncCallback))]
 
 两类回调各自落在哪个阶段，我们画在下面的时序图里：
 
@@ -314,7 +314,7 @@ if (uiDispatcher != null && uiDispatcher.choreographer == choreographer) {
 
 `AndroidUiDispatcher` 先处理排队的协程任务，再把当前帧的回调列表和备用列表交换，最后执行刚取出的这批回调。执行期间新注册的回调进了另一张列表，不会在这一批里接着执行。后续是否还要请求帧，取决于有没有新的等待者或工作。[来源: AndroidUiDispatcher.android.kt:65–123]
 
-`Recomposer` 在帧回调中先看 `BroadcastFrameClock` 有没有等待者。有才分发帧时间并调用 `Snapshot.sendApplyNotifications()`，让动画等工作刚写入的状态有机会在同一帧生效。接着收集失效，按需重组，再依次处理 `applyChanges()`、`applyLateChanges()` 和 `changesApplied()`。收到帧回调并不意味着一定发生重组。[来源: Recomposer.kt:626–655、733–762]
+`Recomposer` 在帧回调中先看 `BroadcastFrameClock` 有没有等待者。有才分发帧时间并调用 `Snapshot.sendApplyNotifications()`，让动画等工作刚写入的状态有机会在同一帧生效。接着收集失效，按需重组，再依次处理 `applyChanges()`、`applyLateChanges()` 和 `changesApplied()`。所以收到帧回调只是进入了这一轮检查，重组要等确有失效才发生。[来源: Recomposer.kt:626–655、733–762]
 
 <!-- gracker-diagram: ed13-08-frameclock-registration-and-recomposer-work -->
 ![FrameClock 的一次性注册汇入按需 Recomposer 工作](../../assets/diagrams/ch13/ed13-08-frameclock-registration-and-recomposer-work.png)
@@ -333,7 +333,7 @@ Compose 1.11.4 的三个入口各有明确职责：
 | `onLayout()` | 调用 `MeasureAndLayoutDelegate.measureAndLayout()`，完成待处理测量/放置并更新根边界 | Layout 不在 `AndroidUiFrameClock` 回调里直接完成 |
 | `dispatchDraw()` | 再执行一次 `measureAndLayout()` 检查，调用 `root.draw()`，更新标记为 dirty、等待重录的 `OwnedLayer` | draw 前仍可完成刚产生的布局请求 |
 
-硬件加速窗口需要绘制时，`ViewRootImpl.performDraw()` 沿绘制路径进入 `ThreadedRenderer.draw()`。后者先调用 `updateRootDisplayList()`，再执行 `syncAndDrawFrame()`。只有需要重录宿主绘制内容时，更新 display list 才会进入 `AndroidComposeView.dispatchDraw()`。所以在 trace 里看到 `Record View#draw()`，还要展开看有没有 `AndroidOwner:draw`，不能把整段时间都算给 Compose。[来源: ThreadedRenderer.java:721–732、827–848；View.java:24306–24368；AndroidComposeView.android.kt:2191–2215]
+硬件加速窗口需要绘制时，`ViewRootImpl.performDraw()` 沿绘制路径进入 `ThreadedRenderer.draw()`。后者先调用 `updateRootDisplayList()`，再执行 `syncAndDrawFrame()`。只有需要重录宿主绘制内容时，更新 display list 才会进入 `AndroidComposeView.dispatchDraw()`。所以在 trace 里看到 `Record View#draw()`，我们还要展开看里面有没有 `AndroidOwner:draw`，算 Compose 的时间时以这一段为准。[来源: ThreadedRenderer.java:721–732、827–848；View.java:24306–24368；AndroidComposeView.android.kt:2191–2215]
 
 这条宿主 draw 路径上，UI 线程录制 Compose 的 RenderNode display list，RenderThread 同步节点状态、准备目标并提交 Skia/GPU 工作。树、内容和 layer 属性可独立复用，所以一次 draw 入口只重录需要更新的部分。RenderThread 还可处理自身的渲染动画，“Compose 内容在 Main 录制”说的只是录制这一步，其余图形工作另有归属。
 
@@ -495,7 +495,7 @@ RenderThread 主要完成：
 - 让 Skia 构建/提交 GLES 或 Vulkan GPU 工作；
 - 完成 swap/queue，并把 producer completion fence 随 buffer 提交。
 
-`syncAndDrawFrame()` 返回时，RenderThread 可能还没开始画。在 Android 17 的 `DrawFrameTask` 中，如果 `syncFrameState()` 允许提前唤醒 UI 线程，`unblockUiThread()` 就在 `context->draw()` 之前执行。不能拿 UI 线程结束等待的时间当作 GPU 完成或窗口显示的时间。[来源: DrawFrameTask.cpp:82–160]
+`syncAndDrawFrame()` 返回时，RenderThread 可能还没开始画。在 Android 17 的 `DrawFrameTask` 中，如果 `syncFrameState()` 允许提前唤醒 UI 线程，`unblockUiThread()` 就在 `context->draw()` 之前执行。UI 线程结束等待，对应的是 `syncAndDrawFrame()` 返回；GPU 完成和窗口显示各有自己的时间点，我们要分开看。[来源: DrawFrameTask.cpp:82–160]
 
 RenderThread 的 slice 记录从开始到结束经过了多久，线程等 buffer、等 fence 或被调度出去的时间都可能算在里面。即使拿到了 GPU 完成时间，也只知道一个时间点。比如 `CanvasContext` 在需要交换缓冲区却不等待 Surface 统计回调的分支里，直接把 `FrameCompleted` 写入 `GpuCompleted`。要估算 GPU 实际忙了多久，还得看设备提供的 GPU 执行区间或忙碌度计数器。[来源: CanvasContext.cpp:885–909、1055–1061]
 
@@ -530,7 +530,7 @@ Runtime 内部的锁与字段会随 Compose 版本调整；我们要依赖的是
 
 Lazy 容器会提前为可能进入视口的 item 做准备，而每帧留给这份准备的时间有限。`PausableComposition` 可以分段执行尚未投入使用的子 composition：当前空闲时间不足时请求暂停，后续再调用 `resume()` 继续。只有 `isComplete` 为真并完成 `apply()` 后，结果才能加入布局树。
 
-它的适用范围要划清：这一预取用途调整的是尚未使用的子 composition 的准备时机，当前可见页面的常规 recomposition 并不会被它切成多帧，用普通 setContent / setContentWithReuse 也拿不到暂停语义。至于 draw、GPU 或 SurfaceFlinger 的工作量，从这一点推不出变化。取消后必须丢弃相应 composition，可见布局只接收完整并 apply 过的结果。
+这里我们要划清它的适用范围：这一预取用途调整的是尚未使用的子 composition 的准备时机，当前可见页面的常规 recomposition 并不会被它切成多帧，用普通 setContent / setContentWithReuse 也拿不到暂停语义。至于 draw、GPU 或 SurfaceFlinger 的工作量，从这一点推不出变化。取消后必须丢弃相应 composition，可见布局只接收完整并 apply 过的结果。
 
 ### API 与暂停语义
 
@@ -540,11 +540,11 @@ Compose 1.11.4 的关键 API 是：
 - 调用方反复执行 `resume(shouldPause)`；
 - `shouldPause` 返回 `true` 表示请求暂停；执行只会在支持暂停的位置停下，未必立即停止；
 - `resume()` 返回 `true` 表示已完成，此时再调 `resume()` 会抛异常。若没有立即同步调用 `apply()`，之前读过的状态可能发生变化，`isComplete` 也可能变回 `false`。因此应用结果前要再检查，未完成就继续 `resume()`；
-- 已经 `apply()` 的结果不能重复应用。若在应用前放弃，调用 `cancel()`，并丢弃状态不再确定的 composition。还有未应用的 `PausedComposition` 时，不能改用普通 `setContent()` 或 `setContentWithReuse()` 接着做。[来源: PausableComposition.kt:54–64、115–177、270–326]
+- `apply()` 过的结果只应用一次。若在应用前放弃，调用 `cancel()`，并丢弃状态不再确定的 composition。还有未应用的 `PausedComposition` 时，普通 `setContent()` 或 `setContentWithReuse()` 要等它处理完之后再调用。[来源: PausableComposition.kt:54–64、115–177、270–326]
 
 ### 1.11.4 的默认预取路径
 
-Runtime `1.8.0-alpha02` 首次加入 `PausableComposition` 时，暂停所需的编译器支持还在开发，`1.8.0-alpha06` 又有不兼容的 API 调整。不能照搬早期示例，也不能把它算作 Compose 1.7 的稳定特性。Lazy 预取是否默认使用它，还要看 Foundation 版本：
+Runtime `1.8.0-alpha02` 首次加入 `PausableComposition` 时，暂停所需的编译器支持还在开发，`1.8.0-alpha06` 又有不兼容的 API 调整。早期示例只能对照当时的 API 来读，Compose 1.7 的稳定特性里也没有它。Lazy 预取是否默认使用它，还要看 Foundation 版本：
 
 - Foundation 1.10.6 因稳定性考虑把 `isPausableCompositionInPrefetchEnabled` 设为 `false`；
 - Foundation 1.11.4 源码中的该 flag 为 `true`；
@@ -557,11 +557,11 @@ Runtime `1.8.0-alpha02` 首次加入 `PausableComposition` 时，暂停所需的
 
 图：预取没做完，列表已经滚到这一项了，怎么办？常规布局请求同一个 slot 时，`SubcomposeLayout` 会检查内容。若还是同一个内容函数，就用 `resume { false }` 把剩下的工作做完，再 `apply()`；换了内容函数，就取消旧的预组合。因此即使前几帧做过预取，这一帧的测量里仍可能有组合开销。[来源: SubcomposeLayout.kt:641–655、1285–1296]
 
-默认 Android 调度器用 `view.post(this)` 把预取工作排到主线程。时间不够或请求还有工作时，它注册一次 `FrameCallback`，下一帧的 `doFrame()` 记下帧时间，再用 `view.post(this)` 排队。找预取耗时时，别只展开 `Choreographer#doFrame`，还要看后面的主线程消息。[来源: PrefetchScheduler.android.kt:152–211]
+默认 Android 调度器用 `view.post(this)` 把预取工作排到主线程。时间不够或请求还有工作时，它注册一次 `FrameCallback`，下一帧的 `doFrame()` 记下帧时间，再用 `view.post(this)` 排队。我们找预取耗时时，别只展开 `Choreographer#doFrame`，还要看后面的主线程消息。[来源: PrefetchScheduler.android.kt:152–211]
 
 调度器第一次估算 `frameIntervalNs` 时，只有在非编辑模式、能拿到 `Display` 且刷新率至少为 30 Hz 时才采用 `display.refreshRate`，否则按 60 Hz 算。算出的间隔静态缓存，不随刷新率逐帧更新。普通预算是 `max(0, max(frameStartTimeNanos, viewDrawTimeNanos) + frameIntervalNs - now)`。距上次 draw 超过两个缓存帧间隔时，首个请求可按 idle 处理，可用时间取 `Long.MAX_VALUE`；执行一个请求后就重置 idle 状态。[来源: PrefetchScheduler.android.kt:149–187、246–275]
 
-普通请求按 item 的 `contentType` 查历史耗时。继续组合时，剩余时间要大于 `resume` 和 `pause` 两项平均耗时之和；`apply` 和预测量则各看自己的平均耗时。紧急请求（urgent）在这项比较中只要求剩余时间大于零。通过检查只说明可以开始这一步，不能保证到点就停。[来源: LazyLayoutPrefetchState.kt:572–578、638–679、711–724、765–785]
+普通请求按 item 的 `contentType` 查历史耗时。继续组合时，剩余时间要大于 `resume` 和 `pause` 两项平均耗时之和；`apply` 和预测量则各看自己的平均耗时。紧急请求（urgent）在这项比较中只要求剩余时间大于零。通过检查只说明可以开始这一步，到点能否停下仍取决于支持暂停的位置。[来源: LazyLayoutPrefetchState.kt:572–578、638–679、711–724、765–785]
 
 <!-- gracker-diagram: ed13-08-prefetch-budget-and-thresholds -->
 ![缓存帧间隔估算预算，再按请求类型决定是否执行](../../assets/diagrams/ch13/ed13-08-prefetch-budget-and-thresholds.png)
@@ -570,7 +570,7 @@ Runtime `1.8.0-alpha02` 首次加入 `PausableComposition` 时，暂停所需的
 
 这套调度没有直接读取 `Choreographer.FrameData.getPreferredFrameTimeline().getDeadlineNanos()`。`availableTimeNanos()` 只是 Compose Foundation 当前对剩余时间的估算，和平台提供的 frame deadline 是两个来源。
 
-上述公开 Java API 从 Android 13（API 33）起可用；Android 12 起可采集系统 FrameTimeline，两者的版本起点不同。`FrameData` 与 `FrameTimeline` 对象只在 `VsyncCallback.onVsync()` 回调内有效。要留存 deadline，就在回调里复制数值。它是与 `System.nanoTime()` 同一时基的时间点，不能直接当作剩余时长。
+上述公开 Java API 从 Android 13（API 33）起可用；Android 12 起可采集系统 FrameTimeline，两者的版本起点不同。`FrameData` 与 `FrameTimeline` 对象只在 `VsyncCallback.onVsync()` 回调内有效。要留存 deadline，就在回调里复制数值。它是与 `System.nanoTime()` 同一时基的时间点，剩余时长要另外算。
 
 ## 互操作：按 Surface 拓扑分类
 
@@ -597,7 +597,7 @@ Runtime `1.8.0-alpha02` 首次加入 `PausableComposition` 时，暂停所需的
 
 每个已创建内容的 `ComposeView` 都有自己的 composition root 与 `AndroidComposeView` 宿主，但 state 的所有权由应用决定。未显式指定 parent context 时，宿主先查 View 树，再尝试复用仍有效的缓存，最后才取可共享的 window Recomposer。不同 root 可以共享同一个 Recomposer，也可以显式共享状态，各自的挂载和销毁策略仍要单独看。[来源: ComposeView.android.kt:318–357、421]
 
-如果动画在页面退到后台后停了，先查窗口的生命周期。默认的 `createLifecycleAwareWindowRecomposer()` 在 `ON_STOP` 暂停向 composition 分发帧时间，在 `ON_START` 恢复。创建它的 View 脱离窗口或生命周期到达 `ON_DESTROY` 时，Recomposer 会被取消。这个行为不能直接套到应用自己提供的 parent context 上。[来源: [WindowRecomposer.android.kt:300–317、388–405](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/WindowRecomposer.android.kt#300)]
+如果动画在页面退到后台后停了，先查窗口的生命周期。默认的 `createLifecycleAwareWindowRecomposer()` 在 `ON_STOP` 暂停向 composition 分发帧时间，在 `ON_START` 恢复。创建它的 View 脱离窗口或生命周期到达 `ON_DESTROY` 时，Recomposer 会被取消。这是默认 window Recomposer 的行为；应用自己提供 parent context 时，暂停、恢复和取消的时机要按那个 context 的实现来看。[来源: [WindowRecomposer.android.kt:300–317、388–405](https://android.googlesource.com/platform/frameworks/support/+/854220f44ea8ea80fee824a6c5a045f39bede289/compose/ui/ui/src/androidMain/kotlin/androidx/compose/ui/platform/WindowRecomposer.android.kt#300)]
 
 <!-- gracker-diagram: ed13-08-composeview-hosts-and-shared-context -->
 ![独立 composition root 与可共享 context / state 分别建模](../../assets/diagrams/ch13/ed13-08-composeview-hosts-and-shared-context.png)
@@ -626,7 +626,7 @@ FrameTimeline 中 SurfaceFrame 关联一个 Surface 的帧交付，DisplayFrame 
 
 在 Perfetto 的 App Actual Timeline 里选中慢帧，先看 `Layer Name` 和 `Is Buffer?`。一个进程同一帧可能更新多个 Surface，几个 slice 可以共用一个 token。确认是目标窗口的 buffer 帧后，再用 token 对照 Expected Timeline、主线程的 `Choreographer#doFrame` 和 RenderThread 的 `DrawFrames`，沿 flow 找对应的 SurfaceFlinger DisplayFrame。[来源: [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline) · Selecting an actual timeline slice、Flow events；Choreographer.java:1110；DrawFrameTask.cpp:90–91]
 
-App 的 Actual slice 到底在哪儿结束？对 Android 17 采纳的普通 buffer 帧，`SurfaceFrame` 取记录的 queue 时间与 acquire fence 信号时间中较晚的一个。若信号时间仍是 `SIGNAL_TIME_PENDING`，这里用 queue 时间；丢弃帧另记 drop 时间。所以 App slice 结束既不能单独证明 GPU 已完成，也不表示已经显示。对照 `On time finish` 和 `Present Type`：如果应用按时完成、显示却晚了，就沿 flow 继续查对应的 DisplayFrame 和 present 反馈。[来源: Layer.cpp:454–466、494–506；FrameTimeline.cpp:476–487、1249–1263]
+App 的 Actual slice 到底在哪儿结束？对 Android 17 采纳的普通 buffer 帧，`SurfaceFrame` 取记录的 queue 时间与 acquire fence 信号时间中较晚的一个。若信号时间仍是 `SIGNAL_TIME_PENDING`，这里用 queue 时间；丢弃帧另记 drop 时间。所以 App slice 结束只是 App 侧的一个时点，GPU 完成和实际显示我们都要另找记录。对照 `On time finish` 和 `Present Type`：如果应用按时完成、显示却晚了，就沿 flow 继续查对应的 DisplayFrame 和 present 反馈。[来源: Layer.cpp:454–466、494–506；FrameTimeline.cpp:476–487、1249–1263]
 
 同时记下时间区间和刷新率。60 Hz 的名义间隔约为 16.67 ms，120 Hz 约为 8.33 ms，但应用实际可用的预算还受回调相位、deadline、buffer 压力与系统调度影响。单凭刷新率，算不出 Composition、Layout 和 Drawing 各有多少时间。
 
@@ -637,7 +637,7 @@ App 的 Actual slice 到底在哪儿结束？对 Android 17 采纳的普通 buff
 1. **Main thread**：如果 `Choreographer#doFrame` 开始就晚了，先看前一条消息、GC、Binder 和线程调度。进入回调后，对照 `Recomposer:recompose`、`AndroidOwner:onMeasure`、`AndroidOwner:onLayout`、`AndroidOwner:draw`，区分重组、布局和绘制记录，再看 Snapshot 通知和业务代码占了多少时间。
 2. **Compose scope**：系统 trace 默认不展示每个 composable。官方的 composition tracing 要求设备至少为 API 30，Compose UI 和 Compiler 至少为 1.3.0，使用 Android Studio 时至少为 Flamingo。本文的 BOM 对应 `androidx.compose.runtime:runtime-tracing:1.11.4`，依赖仍要显式添加。它能帮我们看函数何时执行，不会直接列出引发重组的状态读写。
 
-   用终端采集时，按[官方步骤](https://developer.android.com/develop/ui/compose/tooling/tracing#terminal)添加 `tracing-perfetto` 和 `tracing-perfetto-binary`，配置 `track_event`。启动应用后，先发送广播启用 tracing，再开始录制。性能对比要用 `profileable` 且 `non-debuggable` 的构建，并确认构建规则没移除追踪调用。缺少 slice 不能证明没有重组。
+   用终端采集时，按[官方步骤](https://developer.android.com/develop/ui/compose/tooling/tracing#terminal)添加 `tracing-perfetto` 和 `tracing-perfetto-binary`，配置 `track_event`。启动应用后，先发送广播启用 tracing，再开始录制。性能对比要用 `profileable` 且 `non-debuggable` 的构建，并确认构建规则没移除追踪调用。trace 里缺少 slice 时，重组是否发生仍要另找依据。
 
 3. **RenderThread**：展开同一 vsync ID 的 `DrawFrames`，对照线程状态，分清同步节点树、等待 `dequeueBuffer` 和已经 runnable 却没拿到 CPU 的时间。
 4. **GPU / fences**：先用同一 buffer 的 fence 核对读写依赖，再结合 GPU 执行轨迹和计数器排查复杂 path、离屏合成、像素填充、纹理上传或频率限制。只有完成时间点时，不推算 GPU 忙碌时长。
@@ -666,6 +666,8 @@ App 的 Actual slice 到底在哪儿结束？对 Android 17 采纳的普通 buff
 
 ## 版本演进：平台与 Compose 分开记
 
+Compose 与平台各自发布，下面把两边的版本变化分开列出：
+
 | 时间/版本 | 相关变化 |
 | --- | --- |
 | Compose 1.0（2021） | AndroidComposeView、LayoutNode、Snapshot 与基础硬件加速接入进入稳定版 |
@@ -676,9 +678,9 @@ App 的 Actual slice 到底在哪儿结束？对 Android 17 采纳的普通 buff
 | Compose 1.11.4 / BOM 2026.06.01 | Jetpack 基线；Foundation 源码中 Lazy PausableComposition 预取 flag 为 `true` |
 | Android 17 / API 37 | 平台上限；标准 App Window 仍走 ViewRoot/HWUI/RenderThread/SurfaceFlinger |
 
-排查 SlotTable 实现差异时，注意 Runtime 1.11.4 的 `isLinkBufferComposerEnabled` 必须在首次 `setContent()` 前确定，之后不能切换。用 R8 优化的发布构建以 ProGuard 规则为准，不能只看代码里的赋值。[来源: ComposeRuntimeFlags.kt:21–60]
+排查 SlotTable 实现差异时，注意 Runtime 1.11.4 的 `isLinkBufferComposerEnabled` 必须在首次 `setContent()` 前确定，首次 `setContent()` 之后就固定了。用 R8 优化的发布构建以 ProGuard 规则为准，代码里的赋值只能作参考。[来源: ComposeRuntimeFlags.kt:21–60]
 
-同一台 Android 17 设备上的应用可以使用不同的 Compose 版本。BOM 不会自动引入库，也不决定 Compose 编译器版本。应用还可以覆盖 BOM 中的库版本，排查时以实际解析出的依赖为准。
+同一台 Android 17 设备上的应用可以使用不同的 Compose 版本。BOM 不会自动引入库，也不决定 Compose 编译器版本。应用还可以覆盖 BOM 中的库版本，我们排查时以实际解析出的依赖为准。
 
 ## 常见误区
 
@@ -696,7 +698,7 @@ graphicsLayer 建立的是 layer 本身。平移、缩放、旋转等属性通�
 
 ### “RenderThread slice 就是 GPU 时长”
 
-RenderThread 负责准备和提交 GPU 工作，也可能等待 buffer 或 fence。GPU 可以在提交返回后继续执行。线程 slice 包含等待，单个完成信号又没有起点，两者都不能单独给出 GPU 执行时长。
+RenderThread 负责准备和提交 GPU 工作，也可能等待 buffer 或 fence。GPU 可以在提交返回后继续执行。线程 slice 包含等待，单个完成信号又没有起点，GPU 执行时长要靠设备提供的执行区间或忙碌度计数器来估算。
 
 ### “queueBuffer 代表已经上屏”
 
