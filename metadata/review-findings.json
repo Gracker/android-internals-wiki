@@ -34436,6 +34436,91 @@
       "summary": "偏移示例未说明零宽放置范围不执行 RTL 镜像",
       "type": "source-boundary",
       "updated_at": "2026-12-30T12:21:06.031691+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "created_at": "2026-12-30T14:15:28.440180+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-140526-c31bdd4c",
+      "details": "原文提到可按重试配置重连，未交代空主机名、已完成端点验证的条件及外层握手失败的处理。",
+      "id": "finding-87d990d56fe8",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-140526-20261230-140526-c31bdd4c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/android/net/ssl/EchConfigMismatchException"
+      ],
+      "status": "open",
+      "summary": "ECH 重试配置缺少公开主机名与证书验证前提",
+      "type": "ech-retry",
+      "updated_at": "2026-12-30T14:15:28.440180+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "created_at": "2026-12-30T14:15:28.515033+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-140526-c31bdd4c",
+      "details": "18.0.1 的 POM 传递依赖 cronet-api 72.3626.96；该 AAR 缺少 QuicOptions 和 ConnectionMigrationOptions。仅检查设备版本不能让调用通过编译。",
+      "id": "finding-7ad654c84504",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-140526-20261230-140526-c31bdd4c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-cronet/18.0.1/play-services-cronet-18.0.1.pom"
+      ],
+      "status": "open",
+      "summary": "Cronet 接入示例没有区分编译期 API 与运行时 provider",
+      "type": "cronet-availability",
+      "updated_at": "2026-12-30T14:15:28.515033+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "created_at": "2026-12-30T14:15:28.590209+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-140526-c31bdd4c",
+      "details": "需补足无其他安全依据时的方法限制、425 与 TLS 拒绝的区别，纠正切换前必须先验证新路径的说法。",
+      "id": "finding-07bd8c4577a2",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-140526-20261230-140526-c31bdd4c-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://www.rfc-editor.org/rfc/rfc8470#section-4"
+      ],
+      "status": "open",
+      "summary": "HTTP 早期数据与 QUIC 迁移缺少协议限制",
+      "type": "early-data",
+      "updated_at": "2026-12-30T14:15:28.590209+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "created_at": "2026-12-30T14:15:28.668023+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-140526-c31bdd4c",
+      "details": "区分中间响应、重定向、Cronet 指标实现、连接合并仍有 DNS 及握手失败时的关联边界。",
+      "id": "finding-33144bdc65c1",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-140526-20261230-140526-c31bdd4c-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo"
+      ],
+      "status": "open",
+      "summary": "分段计时混用了调用与单次交换的观测边界",
+      "type": "network-timing",
+      "updated_at": "2026-12-30T14:15:28.668023+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch12-apk-network/01-android-network-tls-performance.md",
+      "created_at": "2026-12-30T14:15:28.747288+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261230-140526-c31bdd4c",
+      "details": "补足 Android 16 旧测试指引的弃用、target 迁移、CT 日志表使用警告、明文策略运行系统和 pin 到期边界。",
+      "id": "finding-f8b628c8b035",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-30-140526-20261230-140526-c31bdd4c-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/privacy-and-security/local-network-permission"
+      ],
+      "status": "open",
+      "summary": "局域网权限迁移、CT 日志表与明文策略缺少适用限制",
+      "type": "platform-guardrails",
+      "updated_at": "2026-12-30T14:15:28.747288+08:00"
     }
   ],
   "schema_version": 1
