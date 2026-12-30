@@ -34737,6 +34737,142 @@
       "summary": "功耗排障两处推荐 Battery Historian，遗漏官方不再积极维护的警告。",
       "type": "api-availability",
       "updated_at": "2026-12-30T18:22:31.711911+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/04-gpu-graphics-memory-tracking.md",
+      "close_note": "§2.1、§4.1 以进程名和带后缀进程为例，按包用 -a --package 枚举明细，按 PID 对齐 fdinfo。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "created_at": "2026-12-30T18:44:30.711194+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "details": "§2.1、§4.1：默认 meminfo 与示例 pidof 均可能漏掉进程名带后缀的 PID。",
+      "id": "finding-10-04-meminfo-process-scope",
+      "log_path": "logs/audit/2026-12-30-20261230-183526-idle-audit-69f69dc4-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java",
+        "https://android.googlesource.com/platform/external/toybox/+/refs/tags/android-17.0.0_r1/lib/lib.c"
+      ],
+      "status": "fixed",
+      "summary": "按进程名查询被当成包内多进程明细",
+      "type": "process-scope",
+      "updated_at": "2026-12-30T18:50:18.921510+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/04-gpu-graphics-memory-tracking.md",
+      "close_note": "§2.1–2.3 与 §8 分列核对 private clean + dirty 和 RSS，指出重叠只计一次、mtrack 失败路径和两种 PID 0 口径。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "created_at": "2026-12-30T18:44:30.787318+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "details": "§2.1–2.3：没有区分 Pss(KB) 和 Rss(KB)；去掉交集可能被理解为两侧都不计，缺行也不一定只影响一种类型。",
+      "id": "finding-10-04-graphics-summary-columns",
+      "log_path": "logs/audit/2026-12-30-20261230-183526-idle-audit-69f69dc4-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/refs/tags/android-17.0.0_r1/memtrack/aidl/android/hardware/memtrack/IMemtrack.aidl"
+      ],
+      "status": "fixed",
+      "summary": "Graphics 两列套用了同一条 private 求和公式",
+      "type": "metric-scope",
+      "updated_at": "2026-12-30T18:50:19.007119+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/04-gpu-graphics-memory-tracking.md",
+      "close_note": "§4.1 与 §8 增加 maps、按 inode 合并及映射长度的适用边界；保留权限和 GPU 独占路径限制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "created_at": "2026-12-30T18:44:30.864010+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "details": "§4.1：只查 fd 会漏掉仍映射到进程地址空间的对象。",
+      "id": "finding-10-04-dmabuf-map-refs",
+      "log_path": "logs/audit/2026-12-30-20261230-183526-idle-audit-69f69dc4-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/libdmabufinfo/dmabufinfo.cpp",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/dma-buf/dma-buf-sysfs-stats.c"
+      ],
+      "status": "fixed",
+      "summary": "把 fdinfo 当成进程侧 DMA-BUF 的唯一通用入口",
+      "type": "observation-scope",
+      "updated_at": "2026-12-30T18:50:19.092230+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/04-gpu-graphics-memory-tracking.md",
+      "close_note": "§1.1、§5.1、§6.2、§6.4 区分共享像素、生产端和包装对象，分开检查资源引用与同步完成，并限定 SurfaceView alpha 的作用位置。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "created_at": "2026-12-30T18:44:30.941503+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "details": "§1.1、§5.1、§6.2、§6.4：遗漏共享像素路径，按 Surface 个数推断队列数，把 fence 当成持有者，未交代 SurfaceView 混合条件。",
+      "id": "finding-10-04-bitmap-surface-backing",
+      "log_path": "logs/audit/2026-12-30-20261230-183526-idle-audit-69f69dc4-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/jni/ImageDecoder.cpp",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_view_Surface.cpp",
+        "https://source.android.com/docs/core/graphics/sync",
+        "https://developer.android.com/reference/android/view/SurfaceView"
+      ],
+      "status": "fixed",
+      "summary": "软件 Bitmap、Surface 包装对象与底层分配不能一一对应",
+      "type": "resource-attribution",
+      "updated_at": "2026-12-30T18:50:19.177290+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/04-gpu-graphics-memory-tracking.md",
+      "close_note": "§6.2、§7、§8 区分 Image.close 与 ImageProxy.close，分别解释 maxImages、剩余名额和 CameraX 队列深度的适用条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "created_at": "2026-12-30T18:44:31.019959+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "details": "§6.2、§7：分析线程统一关闭 Image 的说法容易让 CameraX 用户绕过 ImageProxy，并把 maxImages 用作每路队列深度。",
+      "id": "finding-10-04-camera-analysis-release",
+      "log_path": "logs/audit/2026-12-30-20261230-183526-idle-audit-69f69dc4-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/media/ImageReader",
+        "https://developer.android.com/reference/androidx/camera/core/ImageAnalysis.Analyzer",
+        "https://developer.android.com/reference/androidx/camera/core/ImageProxy",
+        "https://developer.android.com/reference/androidx/camera/core/ImageAnalysis.Builder"
+      ],
+      "status": "fixed",
+      "summary": "直接使用 ImageReader 和 CameraX 分析帧的关闭责任混用",
+      "type": "api-lifecycle",
+      "updated_at": "2026-12-30T18:50:19.266685+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/04-gpu-graphics-memory-tracking.md",
+      "close_note": "§5.3、§6.3、§7 补充 user 构建采样条件、ART 展栈限制、APA 推荐范围及 AGI 的验证和 ANGLE 限制；区分 Vulkan 对象与内存释放，标明 RenderScript 迁移。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "created_at": "2026-12-30T18:44:31.095322+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-183526-idle-audit-69f69dc4",
+      "details": "§5.3、§6.3、§7：空 profile 可能来自采集限制；AGI 单帧与系统跟踪范围不同，游戏分析工具推荐已更新。",
+      "id": "finding-10-04-profiling-availability",
+      "log_path": "logs/audit/2026-12-30-20261230-183526-idle-audit-69f69dc4-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/native-heap-profiler",
+        "https://developer.android.com/agi",
+        "https://developer.android.com/agi/start",
+        "https://developer.android.com/agi/frame-trace/frame-profiler",
+        "https://developer.android.com/android-performance-analyzer/quickstart"
+      ],
+      "status": "fixed",
+      "summary": "缺少 heapprofd 与图形分析工具的适用条件及官方推荐变化",
+      "type": "tool-availability",
+      "updated_at": "2026-12-30T18:50:19.356690+08:00"
     }
   ],
   "schema_version": 1
