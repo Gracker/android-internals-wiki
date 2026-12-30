@@ -944,15 +944,16 @@
       "previous_route_status": "unrouted-existing-chapter-needed"
     },
     {
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-non-aiw",
       "chapter": "ch03",
       "path": "vault/DeepResearch/2026-07-21-Graph-Engineering-Agent执行图工程/research-materials/gracker-diagrams/graph-engineering-checklist/structured-content.md",
       "processed_at": "2026-07-22T06:20:47.354674+08:00",
-      "route_status": "unrouted-existing-chapter-needed",
-      "routed_at": "2026-07-25T13:53:24.486291+08:00",
+      "route_status": "quarantined-non-aiw-or-aggregate",
+      "routed_at": "2026-12-31T06:20:26.722003+08:00",
       "score": 15,
       "summary": "# Structured Content · Gracker v3 ## 标题区 - 系列：GRAPH ENGINEERING · 02 - 主标题：一张执行图，十项运行契约 - 副标题：节点与边只是起点：状态、恢复、终止与观测共同决定正确性 - 红色边注：Topology ≠ Durability ## 1 · Node + Edge - Node contract：输入 · 输出 · 错误 · Owner · Timeout - E",
-      "title": "[DeepResearch] Structured Content · Gracker v3"
+      "title": "[DeepResearch] Structured Content · Gracker v3",
+      "previous_route_status": "unrouted-existing-chapter-needed"
     },
     {
       "action": "indexed-only-chapter-freeze",
