@@ -34536,6 +34536,82 @@
       "summary": "局域网权限迁移、CT 日志表与明文策略缺少适用限制",
       "type": "platform-guardrails",
       "updated_at": "2026-12-30T14:27:19.568721+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/06-push-notification-pipeline-performance.md",
+      "close_note": "按发送配置、SDK 和入口分别核对代理、EAP 回退与折叠默认值；明确 TTL 为零与入队后超时设零的不同效果。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-143526-idle-audit-7bafa94c",
+      "created_at": "2026-12-30T14:56:27.693869+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-143526-idle-audit-7bafa94c",
+      "details": "离线、折叠及缺少业务回调不能直接归为延迟。旧 notification 忽略自定义折叠键，v2 还可能转换给旧客户端。",
+      "id": "finding-e349f6df9e30",
+      "log_path": "logs/audit/2026-12-30-20261230-143526-idle-audit-7bafa94c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://firebase.google.com/docs/cloud-messaging/android/receive-messages",
+        "https://firebase.google.com/docs/cloud-messaging/android-message-priority",
+        "https://firebase.google.com/docs/cloud-messaging/send/v2-api",
+        "https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages",
+        "https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types",
+        "https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/notification/TimeToLiveHelper.java"
+      ],
+      "status": "fixed",
+      "summary": "旧配置与 v2 的折叠、代理和回退条件不完整，离线消息也可能不暂存",
+      "type": "fcm-routing-boundary",
+      "updated_at": "2026-12-30T14:56:27.774590+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/06-push-notification-pipeline-performance.md",
+      "close_note": "给出 appId/date/analyticsLabel、两种计数基数、代理上报与 BigQuery 导出前提，并区分发送时间和设备单调时钟。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-143526-idle-audit-7bafa94c",
+      "created_at": "2026-12-30T14:56:27.856386+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-143526-idle-audit-7bafa94c",
+      "details": "原表未分开单条回调、SDK 交付、聚合趋势与展示事件的采集条件。",
+      "id": "finding-752d28aeb1db",
+      "log_path": "logs/audit/2026-12-30-20261230-143526-idle-audit-7bafa94c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://firebase.google.com/docs/cloud-messaging/understand-delivery",
+        "https://firebase.google.com/docs/reference/fcmdata/rest/v1beta1/projects.androidApps.deliveryData/list",
+        "https://firebase.google.com/docs/cloud-messaging/android-message-priority",
+        "https://github.com/firebase/firebase-android-sdk/blob/dc0ce88130e7f9621506471af919054cb2453aae/firebase-messaging/src/main/java/com/google/firebase/messaging/RemoteMessage.java",
+        "https://developer.android.com/reference/android/os/SystemClock"
+      ],
+      "status": "fixed",
+      "summary": "服务端批次号不能直接给 FCM Data API 分组，代理与降级比例也不能共用分母",
+      "type": "fcm-observability",
+      "updated_at": "2026-12-30T14:56:27.936081+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/06-push-notification-pipeline-performance.md",
+      "close_note": "按 Android 16/17 区分资格与模板，给出渠道检查、兼容布局和语义样式限制；按 r1 补充按 key 查旧项、按包更新速率的顺序。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261230-143526-idle-audit-7bafa94c",
+      "created_at": "2026-12-30T14:56:28.018714+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261230-143526-idle-audit-7bafa94c",
+      "details": "仅写 API 37 上的调用容易漏掉 Android 16；同 key 识别更新也容易被当作按 ID 限速。",
+      "id": "finding-80e6c7f395d5",
+      "log_path": "logs/audit/2026-12-30-20261230-143526-idle-audit-7bafa94c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/service/notification/RateEstimator.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/notification/NotificationUsageStats.java",
+        "https://developer.android.com/develop/ui/views/notifications/live-update",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/Notification.java",
+        "https://developer.android.com/develop/ui/views/notifications/metric-style",
+        "https://developer.android.com/reference/androidx/core/app/NotificationCompat.MetricStyle",
+        "https://developer.android.com/about/versions/17/features#live-update"
+      ],
+      "status": "fixed",
+      "summary": "Live Update 检查入口与 MetricStyle 的 API 起点容易混淆，渠道筛选和限速统计范围不清",
+      "type": "notification-version-scope",
+      "updated_at": "2026-12-30T14:56:28.106003+08:00"
     }
   ],
   "schema_version": 1
