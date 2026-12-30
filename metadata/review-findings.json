@@ -35135,6 +35135,21 @@
       "summary": "17.8 网络 APM 底层捕获原理 受保护括注构成 rank 结构下限（最差 H2「3. 指标模型」1.0 = regloss 1：TTFB 同一行 L613 两种括注内文「Time to First Byte」/「Time to First Byte，首字节时间」；次差 H2「6. Cronet…」0.65 = `timestamp_semantics`（时间戳代表的事件边界）括注内的「边界」；neg 0 / banned []），第 4 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 30 行（1.0），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并 TTFB / fast fallback / schema 括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-31T02:38:11.679298+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "created_at": "2026-12-31T07:09:04.382257+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-070026-cn-rewrite-09a3b1c3c58227e9",
+      "details": "第五轮 cn-rewrite（20261231-070026-cn-rewrite-09a3b1c3c58227e9）确认的结构下限；第四轮（20261228-040026）只在 evidence observations 里记录过，本轮按车道规则登记到问题池。最差 H2「模型执行、委托与数据搬运」score 1.00 = regloss 1，neg 0、jargon 0、banned 0；compare 的删除括注检查要求旧 (术语, 括注) 对在术语仍出现时逐字保留，所以同一术语的两条不同解释在本车道一条都删不了、也合并不了。位置（本轮改写后行号）：RenderThread: L151「RenderThread（渲染线程）」（H2#1，CPU 小节）/ L161「RenderThread（负责提交渲染工作的线程）」（H2#1，GPU 小节）；该术语另在 L1161、L1277 以裸术语出现，L1290 为指向 2.4 章的链接文字。另一 rankable H2「系统托管 GenAI 与资源竞争」0.44 = L1140「统计口径」（确指统计方式，按规则保留）+ L1286 链接文字「5.6 移动端 LLM 推理的 DVFS 与能效边界」（对方章节标题，保留）；「ML Runtime、驱动与 NPU 能力」0.0。rank --top 80 --exclude-days 3：改写后第 27 行（1.0），其上 25 行全是 iCloud 重复文件（… 2.md / … 3.md），唯一真实章节是 ch22-rendering-practice/01（1.1）；因此本章每次 3 天 cooldown 后都会再被选中。本轮 compare 通过的改善只来自讲述者「我们」40→89（53 处编辑，numstat +52/-53），regloss 1→1。建议人工或 rework 车道处理：L161 改为裸术语 RenderThread（保留 L151 首次括注「渲染线程」），或反之；合并后 H2#1 地板降到 0.0，本章退出 rank 列表。在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，不再做「我们」+1 轮。",
+      "id": "finding-e0d9897c664e",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-070026-cn-rewrite-09a3b1c3c58227e9.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "5.5 受保护括注构成 rank 结构下限（最差 H2「模型执行、委托与数据搬运」1.0 = RenderThread 两条不同措辞括注 regloss 1），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T07:09:04.382257+08:00"
     }
   ],
   "schema_version": 1
