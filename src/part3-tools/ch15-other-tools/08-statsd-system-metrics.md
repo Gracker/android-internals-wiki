@@ -219,13 +219,13 @@ io_uring 对应的 Android 17 common kernel tag `android17-6.18-2026-06_r6` 包�
 
 查进程内存时，我们在 `atoms.proto` 里找到 ID 之后，还要再看一步：服务有没有为它注册 puller。`StatsPullAtomService` 注册了 `ProcessMemorySnapshot`（10064），可按 PID 查看拉取时的 RSS（驻留内存）和 swap。`ProcessMemoryState`（10013）仍有定义，但这个服务没有为它注册 puller，它的字段 9、10、11 已弃用，值固定为 `-1`。
 
-查 RSS 峰值用 `ProcessMemoryHighWaterMark`（10042）的 `rss_high_water_mark_in_kilobytes`，旧的 `rss_high_water_mark_in_bytes` 已弃用。这个 puller 采样后会请求重置所有进程的 RSS 峰值计数。命中缓存时，statsd 直接返回已有样本，不会再调用 puller 触发重置。
+查 RSS 峰值，我们用 `ProcessMemoryHighWaterMark`（10042）的 `rss_high_water_mark_in_kilobytes`，旧的 `rss_high_water_mark_in_bytes` 已弃用。这个 puller 采样后会请求重置所有进程的 RSS 峰值计数。命中缓存时则不同：statsd 直接返回已有样本，不会再调用 puller 触发重置。
 
 `atoms.proto` 会随平台版本演进，同名 atom 的字段语义、可见范围、模块归属都有变动风险。所以把表里的字段搬进长期看板时，我们要同时记录 Android 版本、构建指纹、atom ID、字段版本，并保留配置文件的版本号。
 
 ## adb / cmd stats 本地调试流程
 
-本地验证 statsd 采集，我们通常走四步：准备二进制 StatsdConfig、下发配置、触发场景、拉取报告。`cmd stats` 的 shell 命令入口在 `StatsService::handleShellCommand()` 中实现，只允许 root 或 shell UID 调用。
+本地验证 statsd 采集，我们通常走四步：准备二进制 StatsdConfig、下发配置、触发场景、拉取报告。下发和拉取用的 `cmd stats`，shell 命令入口在 `StatsService::handleShellCommand()` 中实现，只允许 root 或 shell UID 调用。
 
 把下面这份只收集 `AppStartOccurred`（atom ID 48）的配置保存为 `config.textproto`。textproto 是便于阅读和编辑的 protobuf 文本格式。matcher ID 和 metric ID 只需在该配置内唯一。为了方便核对，示例把配置里的 `id` 和命令行配置 ID 都设为 `123456`。
 
@@ -256,7 +256,7 @@ protoc -I packages/modules/StatsD/statsd/src \
 
 这份配置里有三个容易混淆的身份。第一个是配置的拥有者：省略 UID 时，statsd 用 `(调用方 UID, 命令行配置 ID)` 找配置。第二个是写入者：写入 `AppStartOccurred` 的是 `system_server`（`AID_SYSTEM`）。第三个是目标：被启动的 App 由 atom 里的 `uid` 和 `pkg_name` 标识。
 
-上面的 matcher 只看 atom ID，其他 App 的启动也可能匹配。只想看 `com.example`，可以在 `simple_atom_matcher` 的 `atom_id: 48` 下面加一行 `field_value_matcher { field: 2 eq_string: "com.example" }`，再重新编码。这里的 `2` 是 `AppStartOccurred.pkg_name` 的字段编号。把 `allowed_log_source` 里的 `AID_SYSTEM` 换成测试包名，筛选的仍是写入者。
+上面的 matcher 只看 atom ID，其他 App 的启动也可能匹配。只想看 `com.example`，可以在 `simple_atom_matcher` 的 `atom_id: 48` 下面加一行 `field_value_matcher { field: 2 eq_string: "com.example" }`，再重新编码。这里的 `2` 是 `AppStartOccurred.pkg_name` 的字段编号。顺带一提，把 `allowed_log_source` 里的 `AID_SYSTEM` 换成测试包名，筛选的仍是写入者。
 
 来源检查的规则在 `LogSourceHandler::checkLogCredentials()` 里：root 和 UID 在 `[AID_SYSTEM, AID_SHELL)` 范围内的写入者直接放行，atom ID 列在 `whitelisted_atom_ids` 中时也能通过，其余情况才比对写入者的 UID 和 `allowed_log_source` 里各个 AID 或包名对应的 UID。所以配置里只写 `AID_SYSTEM`，通过来源检查的写入者仍可能不止这一个 UID。换 atom 时，我们要一起核对 ID、实际写入者和字段含义。
 
@@ -293,7 +293,7 @@ protoc -I . --decode=android.os.statsd.ConfigMetricsReportList \
 
 `am start -W` 都返回了，怎么还没看到 atom 48？`-W` 等的是启动完成，`ActivityMetricsLogger` 在启动转场结束后异步记日志，可以保留配置再导出一次。还要看 `mProcessSwitch`：目标进程尚未运行，或 `hasStartedActivity(launchedActivity)` 返回 `false` 时，才走这条写入路径。所以反复打开已经在前台的 Activity，未必每次都有记录。核对启动时间用 `activity_start_timestamp_millis`（`elapsedRealtime` 毫秒）；已弃用的 `activity_start_millis` 在这条路径上写入的是 `0`。
 
-如果怀疑丢了事件，先分清 `data_corrupted_reason` 出现在哪一层。`reports` 下的标记来自 statsd 自身的统计，单凭它不能断定 atom 48 丢了。再看 `metric_id: 2001` 这一项：`DATA_CORRUPTED_SOCKET_LOSS` 表示 statsd 收到了与这个指标相关的丢失报告，`DATA_CORRUPTED_EVENT_QUEUE_OVERFLOW` 表示接收队列溢出。前者可以再用 `print-stats` 查发送端上报的 UID、atom ID 和错误码。这些信息仍不足以认定丢的是哪个 App 的哪次启动。
+怀疑丢了事件时，我们先看 `data_corrupted_reason` 落在哪一层。`reports` 下的标记来自 statsd 自身的统计，单凭它断定不了 atom 48 丢了。再看 `metric_id: 2001` 这一项：`DATA_CORRUPTED_SOCKET_LOSS` 表示 statsd 收到了与这个指标相关的丢失报告，`DATA_CORRUPTED_EVENT_QUEUE_OVERFLOW` 表示接收队列溢出。前者还可以用 `print-stats` 查发送端上报的 UID、atom ID 和错误码。至于丢的是哪个 App 的哪次启动，凭这些信息还认定不了。
 
 确认报告并保存需要的样本后，再删除测试配置。务必带上配置 ID，省略 UID 和 ID 会删除内存和磁盘中的全部配置。
 
@@ -330,7 +330,7 @@ adb shell cmd stats print-logs
 adb shell cmd stats print-logs 0
 ```
 
-`10009` 在 `atoms.proto` 中对应 `CpuTimePerUid`，`pull-source` 省略来源时默认向 `AID_SYSTEM` 请求数据。结果可能来自 cooldown 缓存，单凭它认定不了本次调用重新采了样，周期性 metric 报告的检查也要另外做。`print-logs` 这边要注意开销：它需要 root 权限，开启后还会关闭 pushed event 的解析过滤和 socket logging control，以便打印完整事件；它会改变采集开销，开着它采到的数据，我们解读时要把这份影响算进去。
+`10009` 在 `atoms.proto` 中对应 `CpuTimePerUid`，`pull-source` 省略来源时默认向 `AID_SYSTEM` 请求数据。结果可能来自 cooldown 缓存，单凭它认定不了本次调用重新采了样，周期性 metric 报告的检查也要另外做。`print-logs` 这边要注意开销：它需要 root 权限，开启后还会关闭 pushed event 的解析过滤和 socket logging control，以便打印完整事件，采集开销也会随之改变。开着它采到的数据，我们解读时要把这份影响算进去。
 
 这些命令适合做本地验证，放进量产自动化之前要先过一道确认。原因在权限：量产环境的 statsd 配置、隐私约束、上报路径通常由系统镜像、GMS（Google Mobile Services）、厂商平台或内部分发机制控制，普通 App 也拿不到平台级配置的下发权。
 
@@ -343,13 +343,13 @@ statsd 和 Perfetto 经常出现在同一次排障里，两者产出的记录不
 3. 用 logcat 和 dumpsys 补系统状态：ActivityManager、JobScheduler、PowerManager、lmkd、SurfaceFlinger 等日志或 dump 能解释 statsd 字段背后的状态。
 4. 用专项工具复核指标定义：功耗看 Batterystats，内存看 heapprofd / meminfo，渲染看 FrameTimeline / SurfaceFlinger，APM（Application Performance Monitoring，应用性能监控）上报看 26.1 节。
 
-已有的 Batterystats 报告可以用 Battery Historian 看图表。不过 Android Developers 提醒，Battery Historian 已不再积极维护。条件允许时，可以按官方建议改用系统跟踪、Macrobenchmark 的功耗指标或 Power Profiler。
+已有的 Batterystats 报告可以用 Battery Historian 看图表。不过 Android Developers 提醒，Battery Historian 已不再积极维护。条件允许时，我们可以按官方建议改用系统跟踪、Macrobenchmark 的功耗指标或 Power Profiler。
 
 以 ANR 为例，我们先从 `ANROccurred` 查进程、组件、`reason` 和前后台状态，再对照 logcat 中 ActivityManager 的判定日志。和 Perfetto 时间轴对上的时候，要留意这条 atom 的时间戳：`ProcessErrorStateRecord` 先写 `ANROccurredProcessingStarted`，调用 `dumpStackTraces()` 后才写 `ANROccurred`，所以它和 ANR 触发时刻是两回事。只看后一条记录附近的 Trace，可能错过主线程开始阻塞的那段时间。
 
-要查线程当时卡在哪里，有 root 权限时可在 Android 17 设备上按时间找 `/data/anr/anr_*`，旧版系统则使用单个 `/data/anr/traces.txt`。直接读目录受限时，可以用 `adb bugreport` 收集现场。拿到线程栈后，把它和 Perfetto 时间轴对上，再看主线程是 runnable（可运行）、blocked（阻塞），还是在等 Binder 调用返回。
+要查线程当时卡在哪里，有 root 权限时，我们可以在 Android 17 设备上按时间找 `/data/anr/anr_*`，旧版系统则使用单个 `/data/anr/traces.txt`。直接读目录受限时，可以用 `adb bugreport` 收集现场。拿到线程栈后，把它和 Perfetto 时间轴对上，再看主线程是 runnable（可运行）、blocked（阻塞），还是在等 Binder 调用返回。
 
-查 LMK 时，先看 `LmkKillOccurred` 的 `process_name` 和 `oom_adj_score`，找出被杀的进程和它当时的 adj（进程被回收的优先级分值）。`reason` 记录这次 LMK 的触发条件，也可能是 `UNKNOWN`。
+查 LMK 时，我们先看 `LmkKillOccurred` 的 `process_name` 和 `oom_adj_score`，找出被杀的进程和它当时的 adj（进程被回收的优先级分值）。`reason` 记录这次 LMK 的触发条件，也可能是 `UNKNOWN`。
 
 要查内存压力为什么升高，我们还得对照同一时段的 `lmkd`（low memory killer daemon，低内存杀进程守护进程）日志、PSI（Pressure Stall Information，资源压力造成的停顿时间）和 zRAM（以内存压缩设备承载的交换空间）使用情况。再结合各进程的前后台状态看 PSS（按共享比例分摊后的内存占用），必要时参考 10.x 和 23.x 的内存章节。
 
@@ -368,7 +368,7 @@ statsd 和 Perfetto 经常出现在同一次排障里，两者产出的记录不
 - Android 11 及以上设备通过 `com.android.os.statsd` APEX 分发 StatsD 模块；Android 12 起源码结构迁移到 `packages/modules/StatsD`。
 - `atoms.proto` 的 pushed atom 从 field 2 开始，pulled atom 从 field 10000 开始，但具体 atom 是否存在、字段是否相同，要按目标版本源码确认。
 - 官方模块文档注明 Statsd APEX 不支持产品侧定制。Android 17 的 `atoms.proto` 另有扩展约定：field 100000–199999 留给 non-AOSP/OEM（设备厂商），300000–349999 用于 pushed generic vendor atom，350000–399999 用于 pulled generic vendor atom。200000–299999 和 400000 及以上保留给未来使用，不可分配。
-- 隐私相关字段可能被 hash（转换为摘要值）、截断或过滤。`uid_fields` 位于各 metric 子消息。配置中的 `hash_strings_in_metric_report` 默认开启，但上面 `EventMetric` 示例里的 `pkg_name` 仍按字符串写入。分享 `report.pb` 之前，先检查实际导出的字段。
+- 隐私相关字段可能被 hash（转换为摘要值）、截断或过滤。`uid_fields` 位于各 metric 子消息。配置中的 `hash_strings_in_metric_report` 默认开启，但上面 `EventMetric` 示例里的 `pkg_name` 仍按字符串写入。分享 `report.pb` 之前，我们先检查实际导出的字段。
 
 写进团队手册时，我们可以把 statsd 定位成“系统事件索引”，每个指标旁边写清三件事：atom ID 和字段来自哪个 Android 版本，metric 配置如何聚合，遇到异常后用哪类 trace、日志或 dump 复核。
 
@@ -384,7 +384,7 @@ CTS（Compatibility Test Suite，兼容性测试套件）也依赖 statsd：AOSP
 
 把 statsd 接进 App 性能平台时，我们先把分工说清楚。线上 APM 负责 App 内部事件：页面、用户操作、业务 trace、网络请求、缓存命中、实验分组。statsd 负责系统侧事件和状态样本：进程生命周期、ANR、LMK、Job、wakelock、CPU 时间、电量状态。两者粒度和权限不同，各守各的维度。
 
-分工是 APM 负责用户会话和业务维度，statsd 或系统指标负责平台事件维度。有合法系统侧数据来源时，后端按时间窗口、版本、设备及事件发生时的 UID / 包名映射关联，并保留原始来源字段。粒度上则要留意：bucket 聚合或时间截断的数据只支持对应粒度的关联，逐请求的因果链要靠逐请求粒度的数据来回答。这样既能知道“用户这次页面卡了”，也能知道“同一窗口系统侧有没有 LMK、CPU 限频、输入延迟或 Job 约束变化”。
+落到具体维度上，APM 负责用户会话和业务维度，statsd 或系统指标负责平台事件维度。有合法系统侧数据来源时，后端按时间窗口、版本、设备及事件发生时的 UID / 包名映射关联，并保留原始来源字段。粒度上则要留意：bucket 聚合或时间截断的数据只支持对应粒度的关联，逐请求的因果链要靠逐请求粒度的数据来回答。这样既能知道“用户这次页面卡了”，也能知道“同一窗口系统侧有没有 LMK、CPU 限频、输入延迟或 Job 约束变化”。
 
 26.1 节已经讲过性能指标定义和上报规则，这里补一条工程约束：APM 能稳定采到的数据，我们继续交给 APM；只有系统侧才知道、App 无权限拿到、或者需要跨进程统一定义的事件，才值得引入 statsd。
 
