@@ -306,7 +306,7 @@ class AppInitProvider : ContentProvider() {
 2. 在 Perfetto 的 `bindApplication` 窗口看主线程栈、I/O、Binder 和类加载。
 3. 固定设备、启动入口和 SDK 版本。一个 release 构建保留自动入口，另一个按供应商说明移除入口，改为显式初始化同一 SDK。
 4. 在显式调用前后埋点。若 SDK 异步准备，再记下业务真正可用的时刻。两组都要走到同一个功能可用的状态。
-5. 重复冷启动，对照 TTID、TTFD 和首次使用时的等待。如果初始化时机也变了，两组差值反映的是整套改动的效果。没有构造、`attachInfo()` 和 `onCreate()` 各自的耗时证据，就别把差值当作组件固定成本。
+5. 重复冷启动，对照 TTID、TTFD 和首次使用时的等待。如果初始化时机也变了，两组差值反映的是整套改动的效果。要把这个差值当作组件固定成本，得先分别量出构造、`attachInfo()` 和 `onCreate()` 各自的耗时。
 
 如果供应商不允许关闭自动初始化，应要求其提供诊断构建、Trace 或源码说明。通过反射跳过私有方法，依赖的是未公开实现，SDK 升级后很容易失效——这种风险要挡在启动关键路径之外。
 
@@ -315,7 +315,7 @@ class AppInitProvider : ContentProvider() {
 
 主进程通过 `ContentResolver` 访问远端 Provider，Trace 上的 `getContentProvider()` 已经返回，调用线程为什么还在等？
 
-Android 17 的 [`ActivityThread.acquireProvider()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8685) 先查本进程能否复用已有的 Provider，没找到才向 `system_server` 请求。如果返回的 holder 指向远端，里面却还没有 Provider 接口，调用线程就会检查发布通知是否已到。还没收到，就调用带超时的 `key.mLock.wait(...)`。[通知到达时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#2442)，框架按 authority 和用户 ID 找到等待者。线程醒来后仍要检查有没有拿到接口。
+[`ActivityThread.acquireProvider()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8685) 先查本进程能否复用已有的 Provider，没找到才向 `system_server` 请求。如果返回的 holder 指向远端，里面却还没有 Provider 接口，调用线程就会检查发布通知是否已到。还没收到，就调用带超时的 `key.mLock.wait(...)`。[通知到达时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#2442)，框架按 authority 和用户 ID 找到等待者。线程醒来后仍要检查有没有拿到接口。
 
 所以只量这次 Binder 调用可能少算一段。我们把下面几个位置对到同一条时间轴上：
 
@@ -333,7 +333,7 @@ Android 17 的 [`ActivityThread.acquireProvider()`](https://android.googlesource
 
 ### 5. 按用户可见时机分类
 
-每个 Provider 能用多少时间，得看这类设备、这个启动入口的 TTID 和 TTFD 离团队的服务目标（SLO）还有多少余量。比如团队考核冷启动 P95，就看 95% 的样本能在多长时间内完成启动，别给所有 Provider 规定同一个耗时上限。
+每个 Provider 能用多少时间，我们得看这类设备、这个启动入口的 TTID 和 TTFD 离团队的服务目标（SLO）还有多少余量。比如团队考核冷启动 P95，就看 95% 的样本能在多长时间内完成启动，别给所有 Provider 规定同一个耗时上限。
 
 | 类别 | 判断 | 处理 |
 | --- | --- | --- |
@@ -577,7 +577,7 @@ val shareClient = AppInitializer.getInstance(context)
 - 组件是否只在必要用户/进程启用；
 - `openFile()` 和批处理接口是否允许调用方读写超出授权范围的数据。
 
-还有两个入口容易漏查。按 [`ContentProvider` 的 API 说明](https://developer.android.com/reference/android/content/ContentProvider#call(java.lang.String,%20java.lang.String,%20java.lang.String,%20android.os.Bundle))，框架只检查调用方能否访问 Provider，无法从 `call()` 的自定义方法名判断它要读还是写。实现 `call()` 时，每个操作都要自行校验调用权限。回归时可以用只有读权限的客户端，确认它不能通过 `call()` 执行写操作。
+还有两个入口容易漏查。按 [`ContentProvider` 的 API 说明](https://developer.android.com/reference/android/content/ContentProvider#call(java.lang.String,%20java.lang.String,%20java.lang.String,%20android.os.Bundle))，框架只检查调用方能否访问 Provider。到了 `call()` 这一层，自定义方法名要读还是要写，框架分辨不出来。实现 `call()` 时，每个操作都要自行校验调用权限。回归时可以用只有读权限的客户端，确认它经 `call()` 发起的写操作被拒绝。
 
 即使设了 `exported="false"`，也别把 `getType()` 返回的 MIME 类型当成私密信息。API 34 起，若类型会透露受保护的数据，可以重写 [`getTypeAnonymous()`](https://developer.android.com/reference/android/content/ContentProvider#getTypeAnonymous(android.net.Uri))，只返回可公开的类型。它的默认实现仍会调用 `getType()`。在 API 29～33 上，没有这个回调，`getType()` 本身就要避免泄露信息。
 
@@ -605,7 +605,7 @@ val shareClient = AppInitializer.getInstance(context)
 4. 失败、超时和进程死亡如何降级？
 5. SDK 升级新增 Provider 时如何被发现？
 
-Provider 数量减少只是实现层面的变化；用户可见启动、功能正确性和安全性都要能重复验证，验收才算过关。
+Provider 数量减少只是实现层面的变化。用户可见启动、功能正确性和安全性都要能重复验证，验收才算过关。
 
 ## 进程拓扑、重复初始化与共享状态
 
@@ -656,7 +656,7 @@ WebView 在多进程模式下会把网页内容放进 renderer process（Chromiu
 
 `system_server` 通过 `ZygoteProcess.startViaZygote()` 整理启动参数。系统支持并启用了 USAP（Unspecialized App Process，尚未分配给具体应用的进程）池，且启动策略和命令都允许时，会先尝试通过 socket 把参数交给池里预先 fork 好的进程。条件不满足，或与进程池通信时发生 `IOException`，才走普通的 Zygote socket 请求路径。
 
-那启动记录里的 `ApplicationStartInfo.START_TIMESTAMP_FORK`（API 35 起）记的是什么？Android 17 的 `ProcessList.startProcess()` 在选择启动路径前就读了时钟，等启动调用返回，才尝试把这个读数写入记录。即使拿到了这个时间戳，也不能据此认定内核恰好在那一刻执行了 fork。[来源: START_TIMESTAMP_FORK](https://developer.android.com/reference/android/app/ApplicationStartInfo#START_TIMESTAMP_FORK) [来源: Android 17 ProcessList.startProcess()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java#2633)
+启动记录里的 `ApplicationStartInfo.START_TIMESTAMP_FORK`（API 35 起）记的则是系统侧的读数：`ProcessList.startProcess()` 在选择启动路径前就读了时钟，等启动调用返回，才尝试把这个读数写入记录。即使拿到了这个时间戳，它定位的也只是系统开始启动进程的时刻，内核实际执行 fork 的时刻是另一回事。[来源: START_TIMESTAMP_FORK](https://developer.android.com/reference/android/app/ApplicationStartInfo#START_TIMESTAMP_FORK) [来源: Android 17 ProcessList.startProcess()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java#2633)
 
 两条路径都要进入 `ActivityThread` 的应用绑定流程。以普通绑定为例：
 
@@ -679,7 +679,7 @@ WebView 在多进程模式下会把网页内容放进 renderer process（Chromiu
 
 第二，在 `Application.onCreate()` 中按进程名分支，只能约束分支之后的工作。已经执行的 Provider 初始化，事后撤销不回来。第三方 SDK 通过 Provider 或 AndroidX App Startup 自动初始化时，需要同时检查 Manifest 进程归属、initializer 依赖和自动初始化开关。
 
-这也解释了同步等待对首屏的影响：访问远程 Provider，或调用异步 `bindService()` 后再同步等连接，都可能触发远程进程冷启动。等待成本要分开看，先看等的是哪一步：Provider 获取可能要等进程创建、安装与发布，而这批 Provider 的发布发生在 `Application.onCreate()` 之前，所以 Provider 获取并不一定每次都要等到 `Application.onCreate()` 完成。Service 连接则还可能包含 Application 与目标 Service 的创建和绑定准备。
+这也解释了同步等待对首屏的影响：访问远程 Provider，或调用异步 `bindService()` 后再同步等连接，都可能触发远程进程冷启动。等待成本要分开看，先看等的是哪一步。Provider 获取可能要等进程创建、安装与发布，而这批 Provider 的发布发生在 `Application.onCreate()` 之前，所以 Provider 获取并不一定每次都要等到 `Application.onCreate()` 完成。Service 连接则还可能包含 Application 与目标 Service 的创建和绑定准备。
 
 ### 3. 给每个进程定义最小初始化集
 
@@ -889,13 +889,13 @@ class WorkerConnection : ServiceConnection {
 }
 ```
 
-调用方在主线程调用 `markConnecting()`，再用显式 Intent 调用 `Context.bindService(Intent, ServiceConnection, int)`。要让系统在服务尚未运行时创建它，就传 `Context.BIND_AUTO_CREATE`。单靠绑定不会触发 `Service.onStartCommand()`。在 Manifest 声明的 `BroadcastReceiver` 里，不能用 `onReceive()` 收到的 `Context` 绑定服务。
+调用方在主线程调用 `markConnecting()`，再用显式 Intent 调用 `Context.bindService(Intent, ServiceConnection, int)`。要让系统在服务尚未运行时创建它，就传 `Context.BIND_AUTO_CREATE`。单靠绑定不会触发 `Service.onStartCommand()`。在 Manifest 声明的 `BroadcastReceiver` 里，拿 `onReceive()` 收到的 `Context` 是绑定不了服务的。
 
 `bindService()` 返回 `true` 只表示系统正在尝试绑定。如果服务在创建时崩溃，`onServiceConnected()` 可能一直不来。`awaitReady()` 超时只结束这次等待。还有其他调用方在用，就保留共享连接。没人再用时，由发起绑定的一方负责解绑，`release()` 不会代劳。
 
 如果这个重载返回 `false` 或抛出 `SecurityException`，调用方要用 `markBindFailed()` 通知等待者，按 `Context` 文档的要求仍要调用 `unbindService()`。把清理放在一处：先 `release()`，再用原来的 `ServiceConnection` 解绑一次。下次绑定创建新实例。示例使用默认的主线程回调。若选择自定义 Executor，应先把回调串行化并相应调整线程契约。
 
-三个框架回调的处理各不相同：`onServiceDisconnected()` 后原绑定仍有效，系统可再次连接；`onBindingDied()` 不会自动恢复，必须解绑后按需重绑；`onNullBinding()` 也要解绑。更换或结束一个仍存活 Binder 时解除旧死亡监听。Binder 已死亡时无需再 unlink。
+三个框架回调的处理各不相同：`onServiceDisconnected()` 后原绑定仍有效，系统可再次连接。`onBindingDied()` 不会自动恢复，必须解绑后按需重绑。`onNullBinding()` 也要解绑。更换或结束一个仍存活 Binder 时解除旧死亡监听。Binder 已死亡时无需再 unlink。
 
 死亡回调可能在 Binder 线程到达。示例同时比较捕获的 generation 和 Binder 身份，发布 Ready 与死亡检查共用同一把短锁，旧 Binder 的晚到通知不会清掉新连接。锁内不执行业务 AIDL。即使 `awaitReady()` 返回，远端仍可能下一刻死亡，实际请求也要处理 RemoteException、取消和幂等重试。
 
@@ -904,7 +904,7 @@ class WorkerConnection : ServiceConnection {
 
 图：每次绑定实例有独立关闭状态；更换存活Binder先unlink旧监听，注册/Ready发布/死亡检查共用短锁。
 
-状态更新之外，重工作要切到受控协程或执行器上，因为远程事务可能包含磁盘、网络或重计算。AIDL（Android Interface Definition Language）用于声明跨进程接口；客户端应把同步 AIDL 调用放到允许阻塞的调度器，并给业务请求单独设置超时：
+状态更新之外，重工作要切到受控协程或执行器上，因为远程事务可能包含磁盘、网络或重计算。AIDL（Android Interface Definition Language）用于声明跨进程接口。客户端应把同步 AIDL 调用放到允许阻塞的调度器，并给业务请求单独设置超时：
 
 ```kotlin
 suspend fun transcode(
@@ -918,7 +918,9 @@ suspend fun transcode(
 }
 ```
 
-示例给连接等待留了 1 秒，整个请求的协程超时设为 3 秒，前者算在后者之内。这两个数都是示例策略，不是平台预算或测量结果。协程取消需要代码配合，`withTimeout` 终止不了已经阻塞的同步 Binder 事务，调用方实际等的时间可能超过 3 秒。要让调用方到期就能放弃等待，可以改用异步请求和回调。服务端还要按请求 ID 处理 `cancel(requestId)`、执行期限和重试，不能把客户端超时当成任务已停止。
+示例给连接等待留了 1 秒，整个请求的协程超时设为 3 秒，前者算在后者之内。这两个数都是示例策略，不是平台预算或测量结果。
+
+协程取消需要代码配合，`withTimeout` 终止不了已经阻塞的同步 Binder 事务，调用方实际等的时间可能超过 3 秒。要让调用方到期就能放弃等待，可以改用异步请求和回调。客户端超时和任务已停止是两回事，所以服务端还要按请求 ID 处理 `cancel(requestId)`、执行期限和重试。
 
 <!-- gracker-diagram: a224-20-blocking-binder-timeout -->
 ![协程 deadline 不会强行终止已经阻塞的同步 Binder](../../assets/diagrams/ch21/a224-20-blocking-binder-timeout.png)
@@ -971,35 +973,35 @@ Android 14 起，目标 API 34 及以上的应用还要在 Manifest 里声明[�
 
 ### 8. 多进程的观测方法
 
-TTID、TTFD 跟着这次启动的 Activity 看。比如首页在主进程，就看主进程的首帧和首帧前的同步等待；目标 Activity 在 `:web`，就到 `:web` 看。只为 Service 或 Provider 拉起进程、没有启动 Activity 时，改记 `binder_ready`、`provider_ready` 或首个业务结果时间，并写清每个时点代表的可用能力。
+观测多进程时，TTID、TTFD 跟着这次启动的 Activity 看。比如首页在主进程，我们就看主进程的首帧和首帧前的同步等待；目标 Activity 在 `:web`，就到 `:web` 看。只为 Service 或 Provider 拉起进程、没有启动 Activity 时，改记 `binder_ready`、`provider_ready` 或首个业务结果时间，并写清每个时点代表的可用能力。
 
 <!-- material_id:2026-07-18-android17-boot-timing-startup-performance-monitoring -->
-[`ActivityManager.addApplicationStartInfoCompletionListener()`](https://developer.android.com/reference/android/app/ActivityManager#addApplicationStartInfoCompletionListener(java.util.concurrent.Executor,%20java.util.function.Consumer%3Candroid.app.ApplicationStartInfo%3E))（API 35 起）以首帧绘制为启动完成的条件，不等 `reportFullyDrawn()`。建议用后台 Executor 接收异步回调。监听器最多触发一次，触发后自动移除。API 文档还写明，如果注册时启动已经完成，系统会立即把已有记录交给指定的 Executor。
+想知道启动何时完成，可以用 [`ActivityManager.addApplicationStartInfoCompletionListener()`](https://developer.android.com/reference/android/app/ActivityManager#addApplicationStartInfoCompletionListener(java.util.concurrent.Executor,%20java.util.function.Consumer%3Candroid.app.ApplicationStartInfo%3E))（API 35 起）。它以首帧绘制为启动完成的条件，不等 `reportFullyDrawn()`。回调建议用后台 Executor 接收。监听器最多触发一次，触发后自动移除。API 文档还写明，如果注册时启动已经完成，系统会立即把已有记录交给指定的 Executor。
 
-但在 Android 17 的 [`AppStartInfoTracker`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#723) 里，注册时只把监听器加到 UID 对应的列表，并不查询已有记录。等到[分发首帧通知](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#622)时，系统也是按 UID 找监听器。主进程和 `:worker` 共用 UID，即便在 `:worker` 注册，收到的也可能是主进程的记录。要查已经结束的启动，直接查历史；要知道无界面的 `:worker` 何时能接单，就在调用方记录连接和业务就绪的时刻。
+但 [`AppStartInfoTracker`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#723) 在注册时只把监听器加到 UID 对应的列表，并不查询已有记录。等到[分发首帧通知](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#622)时，系统也是按 UID 找监听器。主进程和 `:worker` 共用 UID，即便在 `:worker` 注册，收到的也可能是主进程的记录。要查已经结束的启动，直接查历史；要知道无界面的 `:worker` 何时能接单，就在调用方记录连接和业务就绪的时刻。
 
 在 Trace 里看到 `ContentProvider.onCreate()`，怎么判断是访问 Provider 拉起了进程，还是启动 Activity 时顺带安装了它？Android 15（API 35）起，可以查 `ApplicationStartInfo` 里的进程名、启动原因和时间戳。`getReason()` 能告诉我们启动原因，比如桌面启动、Job、Push。返回 `START_REASON_CONTENT_PROVIDER` 时，说明是访问 Provider 触发了这次启动。不过，同一种原因可能涉及不同组件。要区分 Activity、Service、Broadcast 和 ContentProvider，Android 16（API 36）起可以直接查 `getStartComponent()`。[来源: getReason()](https://developer.android.com/reference/android/app/ApplicationStartInfo#getReason()) [来源: Android 17 的 Provider 启动记录](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#479)
 
-`ActivityManager.getHistoricalProcessStartReasons()` 从 API 35 起可用。系统用环形缓冲区保留近期记录，按时间倒序返回，里面可能有尚未完成的启动。旧记录也可能已经淘汰，或超出了这次查询的数量上限。别直接取第一条，先拿 PID（进程 ID）、进程名和本地记录的启动代次交叉核对。
+`ActivityManager.getHistoricalProcessStartReasons()` 从 API 35 起可用。系统用环形缓冲区保留近期记录，按时间倒序返回，里面可能有尚未完成的启动。旧记录也可能已经淘汰，或超出了这次查询的数量上限。所以别直接取第一条，先拿 PID（进程 ID）、进程名和本地记录的启动代次交叉核对。
 
-如果 Service 声明了 `android:isolatedProcess="true"`，这两个观测入口都用不上。Android 17 的 [`ActivityManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#10866) 会拒绝隔离进程查历史或注册启动完成监听，抛出 `SecurityException`。[`AppStartInfoTracker.addStartInfoLocked()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#588) 也不保存隔离 UID 的启动记录，换到主进程查历史同样找不到。可以在客户端给请求编号，分别记录发起绑定、收到 `onServiceConnected()` 和拿到首个业务结果的时间，再对照服务端 Trace。
+如果 Service 声明了 `android:isolatedProcess="true"`，这两个观测入口都用不上。[`ActivityManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#10866) 会拒绝隔离进程查历史或注册启动完成监听，抛出 `SecurityException`。[`AppStartInfoTracker.addStartInfoLocked()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#588) 也不保存隔离 UID 的启动记录，换到主进程查历史同样找不到。这时我们可以在客户端给请求编号，分别记录发起绑定、收到 `onServiceConnected()` 和拿到首个业务结果的时间，再对照服务端 Trace。
 
 在 Android 15、16 上排查普通 Service 冷启动，也建议用客户端的同一个时钟记录这几个时点，别直接拿 `binder_ready` 减 `START_TIMESTAMP_LAUNCH`。[`getStartupTimestamps()` 的文档](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps()) 提醒，Android 16 及以下由 Service 触发的启动，`START_TIMESTAMP_LAUNCH` 可能不准。
 
-`getStartupTimestamps()` 返回的是单调时钟的读数，单位是纳秒。哪些时间戳能拿到，要看 `getStartupState()`。在 `STARTUP_STATE_STARTED` 阶段，文档只保证能读到 `START_TIMESTAMP_LAUNCH`，启动出错时也不保证有更多时间戳。到了 `STARTUP_STATE_FIRST_FRAME_DRAWN`，按文档还应能读到应用绑定、`Application.onCreate()` 和首帧的时间戳。`START_TIMESTAMP_FULLY_DRAWN` 取决于应用上报，用之前要先确认它存在。Android 10～14 没有这组启动记录，靠应用埋点和系统 Trace 关联请求。[来源: getStartupTimestamps()](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps())
+`getStartupTimestamps()` 返回的是单调时钟的读数，单位是纳秒。能拿到哪些时间戳，要看 `getStartupState()`。在 `STARTUP_STATE_STARTED` 阶段，文档只保证能读到 `START_TIMESTAMP_LAUNCH`，启动出错时也不保证有更多时间戳。到了 `STARTUP_STATE_FIRST_FRAME_DRAWN`，按文档则还应能读到应用绑定、`Application.onCreate()` 和首帧的时间戳。`START_TIMESTAMP_FULLY_DRAWN` 取决于应用上报，用之前我们先确认它存在。Android 10～14 没有这组启动记录，靠应用埋点和系统 Trace 关联请求。[来源: getStartupTimestamps()](https://developer.android.com/reference/android/app/ApplicationStartInfo#getStartupTimestamps())
 
-从应用绑定到 `Application.onCreate()` 这段时间里，Provider 占了多少？先看 Android 17 普通绑定时的两个计时点：
+接着看从应用绑定到 `Application.onCreate()` 这段时间里 Provider 占了多少。先看普通绑定时的两个计时点：
 
 - `START_TIMESTAMP_BIND_APPLICATION`：`system_server` 在调用 `thread.bindApplication()` 之前取值。这时应用主线程还没开始处理这条绑定消息。[来源: ActivityManagerService.attachApplicationLocked()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#5423)
 - `START_TIMESTAMP_APPLICATION_ONCREATE`：应用主线程在调用 `Instrumentation.callApplicationOnCreate()` 之前取值。此时本批 Provider 已经发布，`Application.onCreate()` 还没执行。[来源: ActivityThread.handleBindApplication()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#8291)
 
-先检查两个键是否都在，缺一个就别算。比如 Android 17 上，`ActivityThread` 在 `Application.onCreate()` 返回后才通过 `finishAttachApplication()` 上报先前的读数。如果系统关闭了等待应用完成绑定的开关，`ActivityManagerService` 会直接忽略这次上报。[来源: finishAttachApplication()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#5739)
+先检查两个键是否都在，缺一个就别算。比如 `ActivityThread` 在 `Application.onCreate()` 返回后才通过 `finishAttachApplication()` 上报先前的读数。如果系统关闭了等待应用完成绑定的开关，`ActivityManagerService` 会直接忽略这次上报。[来源: finishAttachApplication()](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#5739)
 
-两个值都在，也要确认它们来自同一次冷启动。Android 17 的 `AppStartInfoTracker` 补记这两个时间戳时，按包名和 UID 找到列表，只尝试写入最新一条记录，不按 PID 选记录。如果主进程和 `:worker` 同时启动，单看记录上的 PID 还不够。对不上各自的 Trace，就跳过这个样本。[来源: AppStartInfoTracker 查找列表](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#568) [来源: 选取记录](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#1213)
+两个值都在，也要确认它们来自同一次冷启动。`AppStartInfoTracker` 补记这两个时间戳时，按包名和 UID 找到列表，只尝试写入最新一条记录，不按 PID 选记录。如果主进程和 `:worker` 同时启动，单看记录上的 PID 还不够。对不上各自的 Trace，就跳过这个样本。[来源: AppStartInfoTracker 查找列表](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#568) [来源: 选取记录](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java#1213)
 
-两个时间戳的差值不能全算在 Provider 头上。除了安装和发布 Provider，这段时间还包括传递绑定消息、等待主线程处理消息、创建 `Application` 和执行 `Instrumentation.onCreate()`。如果差值变大，我们可以在 Perfetto 里找到目标进程的 `bindApplication` 区间，看看前面埋的 `startup/AppInitProvider` 切片有没有跟着变长。切片没变长，就继续查构造、其他 Provider 和主线程调度。[来源: ActivityThread 处理绑定消息](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#2754)
+两个时间戳的差值里，Provider 只占一部分。除了安装和发布 Provider，这段时间还包括传递绑定消息、等待主线程处理消息、创建 `Application` 和执行 `Instrumentation.onCreate()`。所以差值变大时，我们可以在 Perfetto 里找到目标进程的 `bindApplication` 区间，看看前面埋的 `startup/AppInitProvider` 切片有没有跟着变长。切片没变长，就继续查构造、其他 Provider 和主线程调度。[来源: ActivityThread 处理绑定消息](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#2754)
 
-每次远程进程启动我们建议至少记录：
+每次远程进程启动，我们建议至少记录：
 
 | 维度 | 字段 | 诊断目的 |
 | --- | --- | --- |
@@ -1010,7 +1012,7 @@ TTID、TTFD 跟着这次启动的 Activity 看。比如首页在主进程，就�
 | 资源 | PSS、RSS、Java/native heap、线程、FD（文件描述符） | 衡量拆分和预热的常驻代价 |
 | 稳定性 | `binderDied`、重绑、崩溃、请求重放、失败率 | 验证进程死亡后的恢复质量 |
 
-PSS 会按共享进程数分摊共享内存页，适合估算多个进程合计对系统内存的压力。RSS（Resident Set Size，常驻内存大小）统计当前驻留在物理内存中的私有页和共享页，已映射但未驻留的页不算。它适合观察单进程驻留趋势，和对象分配量是两回事。直接相加多个进程的 RSS 会重复计算共享页。
+PSS 会按共享进程数分摊共享内存页，适合估算多个进程合计对系统内存的压力。RSS（Resident Set Size，常驻内存大小）统计当前驻留在物理内存中的私有页和共享页，已映射但未驻留的页不算。RSS 适合观察单进程驻留趋势，和对象分配量是两回事。直接相加多个进程的 RSS 会重复计算共享页。
 
 所以报告“多进程节省内存”时，我们要说明数字是按哪种方式统计出来的。
 
@@ -1044,7 +1046,7 @@ Perfetto 是系统级时间线分析工具。分析时我们把主进程和远�
 
 ## 小结
 
-Provider 治理我们先从最终 Manifest 建立清单，再按 TTID、TTFD 与功能首用划分必要性；删除自动入口后，必须用显式状态机补齐依赖、失败、安全和回归验证。单看 Provider 数量下降，说明不了治理是否有效。
+Provider 治理我们先从最终 Manifest 建立清单，再按 TTID、TTFD 与功能首用划分必要性。删除自动入口后，必须用显式状态机补齐依赖、失败、安全和回归验证。单看 Provider 数量下降，说明不了治理是否有效。
 
 多进程优化再按“确认隔离目标 → 明确组件归属 → 压缩每个进程的初始化集 → 设计可超时、可取消、可重连的异步协议”推进。普通绑定时随进程安装的那批 Provider 先于 `Application.onCreate()` 执行，只在后者按进程名分支，拦不住这批初始化。验收时我们同时观察目标页面首帧、远程能力 ready、全应用内存与进程死亡恢复，才能判断这次拆分是否值得。
 
