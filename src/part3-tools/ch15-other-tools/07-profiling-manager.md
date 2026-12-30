@@ -141,9 +141,9 @@ Profiling.requestProfiling(context, request, executor, result -> {
 });
 ```
 
-类名归属先分清：`Profiling`、`ProfilingRequest`、`SystemTraceRequestBuilder` 和 `BufferFillPolicy` 来自 `androidx.core.os`，`CancellationSignal` 与 `ProfilingResult` 来自 `android.os`。请求是异步执行的：方法返回那一刻，采集可能还没开始，最终成败也还悬着，这两件事都要等回调；服务还可能因配置、并发或配额拒绝。加上 API 并没有“已经开始录制”回调，如果目标是某段业务代码，启动就要留出余量，并用 `androidx.tracing.Trace` 打上可搜索的 slice（带开始、结束时间的时间线区段），业务段结束后再调 `stopSignal.cancel()` 请求停止。
+类名归属先分清：`Profiling`、`ProfilingRequest`、`SystemTraceRequestBuilder` 和 `BufferFillPolicy` 来自 `androidx.core.os`，`CancellationSignal` 与 `ProfilingResult` 来自 `android.os`。请求是异步执行的：方法返回那一刻，采集可能还没开始，最终成败也还悬着，这两件事都要等回调；服务还可能因配置、并发或配额拒绝。而 API 这边只有结束时的结果回调，“开始录制”那一刻没有通知，所以如果目标是某段业务代码，启动就要留出余量，并用 `androidx.tracing.Trace` 打上可搜索的 slice（带开始、结束时间的时间线区段），业务段结束后再调 `stopSignal.cancel()` 请求停止。
 
-显式请求可以只提供 request-specific listener，也可以只使用已注册的全局 listener，或同时使用两者。使用专用回调时，`executor`（回调执行器）和 listener 必须成对提供；仅依赖全局回调时，要在发请求前完成注册。固定 r1 在未传入完整的专用回调组合、且该 manager 的回调列表为空时，会在调用点同步抛出 `IllegalArgumentException`，不会通过失败回调报告；显式请求推荐传入完整组合，并在调用点处理同步异常。回调线程里只做轻量处理，文件压缩、网络上传这类活交给受约束的后台任务。
+显式请求可以只提供 request-specific listener，也可以只用已注册的全局 listener，或者两者同时用。走专用回调时，`executor`（回调执行器）和 listener 必须成对提供；只靠全局回调时，要在发请求前完成注册。固定 r1 遇到“专用回调组合不完整、且该 manager 的回调列表为空”的情况，会在调用点同步抛出 `IllegalArgumentException`，这类错误走同步异常，失败回调里见不到。所以显式请求推荐传入完整组合，并在调用点处理同步异常。回调线程里只做轻量处理，文件压缩、网络上传这类活交给受约束的后台任务。
 
 ## `BufferFillPolicy` 的取值与选择
 
@@ -163,24 +163,28 @@ Profiling.requestProfiling(context, request, executor, result -> {
 
 ## 两类 listener 与结果再次投递
 
-结果从哪收？平台有两条通道：request-specific listener 和 global listener（接收当前 UID 下全部 profiling 结果的全局监听器），后者由 AndroidX 的 `Profiling.registerForAllProfilingResults()` 注册，能收到当前 UID 下全部 profiling 结果（UID 即 Android 标识应用沙箱的 Linux 用户 ID）。两条通道的分工如下：
+结果从哪收？平台有两条通道：request-specific listener，以及 global listener（接收当前 UID 下全部 profiling 结果的全局监听器）。后者由 AndroidX 的 `Profiling.registerForAllProfilingResults()` 注册，注册后能收到当前 UID 下全部 profiling 结果（UID 即 Android 标识应用沙箱的 Linux 用户 ID）。两条通道的分工如下：
 
 | 请求来源 | request-specific listener | global listener | `getTriggerType()` |
 |---|---|---|---|
 | 显式 `requestProfiling()` | 完整配置后收到 | 注册后也可收到同一结果 | API 36+ 为 `TRIGGER_TYPE_NONE`；API 35 不调用该 getter |
 | system-triggered profiling | 没有此通道 | 收到 | 对应的 trigger 常量 |
 
-两条通道一起用时，我们让 request-specific listener 负责更新本次交互状态，global listener 负责持久化结果文件。成功结果用平台返回的完整 `resultFilePath` 字符串去重即可。失败结果要先按非成功 `errorCode` 处理，路径放到一边：API 合同规定失败路径为 `null`，而固定 r1 的部分服务结果回调直接拼接 `getAppFileDir() + resultFile`，可能形成以 `null` 结尾的字符串，所以路径非空推不出成功。`ProfilingResult` 也没有唯一结果 ID，直接拿 `triggerType + tag + errorCode` 当唯一键，会把两次独立失败误合并成一条。失败也要入库的话，固定一个写入通道，并把显式请求的内部 request ID 记在应用自己的请求记录里。
+两条通道一起用时，我们让 request-specific listener 负责更新本次交互状态，global listener 负责持久化结果文件。成功结果用平台返回的完整 `resultFilePath` 字符串去重即可。
 
-还有一类延迟到达的结果：采集完成前进程退出了，平台可在应用下次启动并注册全局 listener 后再次投递。所以全局 listener 要在进程启动早期注册，并在整个进程生命周期内保持可用。trigger 配置倒不用每次都加——系统服务 `ProfilingService` 会把它写入磁盘恢复；listener 属于进程内回调，每次都要重新注册。另外相同 trigger type 只保留一份配置，后添加的会替换旧的。
+失败结果则先按 `errorCode` 分流，路径放到一边。API 合同规定失败路径为 `null`，而固定 r1 的部分服务结果回调直接拼接 `getAppFileDir() + resultFile`，可能拼出以 `null` 结尾的字符串，所以判断成败只认 `errorCode`。`ProfilingResult` 还有一个限制：它没有唯一结果 ID，直接拿 `triggerType + tag + errorCode` 当唯一键，会把两次独立失败合并成一条；失败也要入库的话，就固定一个写入通道，并把显式请求的内部 request ID 记在应用自己的请求记录里。
+
+还有一类延迟到达的结果：采集完成前进程退出了，平台可在应用下次启动并注册全局 listener 后再次投递。所以全局 listener 要在进程启动早期注册，并在整个进程生命周期内保持可用。trigger 配置则省了这一步——系统服务 `ProfilingService` 会把它写入磁盘恢复；listener 属于进程内回调，每次都要重新注册。另外相同 trigger type 只保留一份配置，后添加的会替换旧的。
 
 ## 结果文件、字段与隐私
 
 结果拿到手了，我们先看文件本身。成功时，文件位置只认 `ProfilingResult.getResultFilePath()` 返回的这一条路径，读取、上传完成后删除、重试和留存超时都围绕它实现；外部存储权限也一并省掉，`files/profiling` 之类的目录无需写进代码。
 
-字段方面，`ProfilingResult` 在 API 35 提供 `errorCode`、`errorMessage`、`resultFilePath` 和 `tag`，`triggerType` getter 从 API 36 加入，`profilingType` getter 则一直缺席。所以显式请求的采集类型，要在提交请求时就写进应用自己的记录；trigger 结果按 trigger 与产物的对应规则映射。文件扩展名只能区分一部分类型，剩下的靠记录补齐——多个 profile 都可能装在 Perfetto trace 容器里。
+再看字段。`ProfilingResult` 在 API 35 提供 `errorCode`、`errorMessage`、`resultFilePath` 和 `tag`，`triggerType` getter 从 API 36 加入；采集类型这边，`profilingType` getter 从未提供。所以我们把显式请求的采集类型在提交请求时就写进应用自己的记录，trigger 结果则按 trigger 与产物的对应规则映射。文件扩展名只能区分一部分类型，剩下的靠记录补齐——多个 profile 都可能装在 Perfetto trace 容器里。
 
-上传之前，隐私这关必须过。system trace 会移除其他应用和进程的信息，所以 PerfettoSQL（Perfetto 的 SQL 查询接口）能查到的数据范围比本地完整 trace 小；但系统的 redaction 针对的是无关进程，我们自己应用的线程名、trace slice、Surface 名或业务 tag 依旧可能原样留在文件里。Perfetto HeapGraph 主要保留对象身份、类型、大小和引用关系，和普通 HPROF 的完整字段值 / 字符串转储语义是两回事：它仍可暴露类型名、字段名、代码位置和对象结构，特定对象还有 NAR 大小、Bitmap 尺寸等专门元数据。heap profile 与 stack sampling 同样可能带出类名、方法名及调用路径。所以上传前，我们按数据类型把授权、加密、访问控制、保留期限和删除策略各过一遍。
+上传之前，隐私这关必须过。system trace 会移除其他应用和进程的信息，所以 PerfettoSQL（Perfetto 的 SQL 查询接口）能查到的数据范围比本地完整 trace 小；不过系统的 redaction 针对的是无关进程，我们自己应用的线程名、trace slice、Surface 名或业务 tag 依旧可能原样留在文件里。
+
+再看 heap 这边。Perfetto HeapGraph 主要保留对象身份、类型、大小和引用关系，语义上和普通 HPROF 的完整字段值 / 字符串转储不同，但它仍可暴露类型名、字段名、代码位置和对象结构，特定对象还有 NAR 大小、Bitmap 尺寸等专门元数据；heap profile 与 stack sampling 同样可能带出类名、方法名及调用路径。所以上传前，我们按数据类型把授权、加密、访问控制、保留期限和删除策略各过一遍。
 
 同理，`tag` 里只放不含用户含义的场景码，由服务端受控映射到内部工单；手机号、订单号、账号、Token、URL 查询参数、地理位置、明文会话标识，这些统统留在服务端那侧。
 
@@ -217,7 +221,7 @@ metadata（描述这份文件来源和状态的附加字段）至少包含：
 - 页面、前后台状态、实验分组、触发原因
 - `result_file_path`、文件大小、内容摘要（用于校验完整性）、上传状态和清理时间
 
-系统侧也会做一点清理。固定 `android-17.0.0_r1` 里，`oldFilesCleanup` 功能开关启用时，`ProfilingManager` 会借用应用提供的 executor，尝试删除文件系统最后修改时间早于 5 天阈值的旧文件。清理频率由该 manager 实例内的 `mLastCleanupMs` 控制，通常每天至多一次，新实例会重置这项状态，而且触发点依赖相关 API 调用，服务侧另有结果重投与过期处理。
+系统侧也会做一点清理。固定 `android-17.0.0_r1` 里，`oldFilesCleanup` 功能开关启用时，`ProfilingManager` 会借用应用提供的 executor，尝试删除文件系统最后修改时间早于 5 天阈值的旧文件。这项清理的频率由该 manager 实例内的 `mLastCleanupMs` 控制，通常每天至多一次；新实例会重置这项状态，触发点又依赖相关 API 调用，服务侧另有结果重投与过期处理。
 
 所以这层清理我们只当后备：调用时机、系统配置、Profiling Mainline 模块或 OEM（设备厂商）配置都可能变，空间预算、容量上限和保留期要握在应用自己手里——上传成功后立即删除，磁盘不足时按年龄淘汰。
 
@@ -225,11 +229,11 @@ metadata（描述这份文件来源和状态的附加字段）至少包含：
 
 ### Java Heap Dump 的敏感数据风险
 
-我们先辨认格式：本节 `JavaHeapDumpRequestBuilder` 在固定 r1 使用 `android.java_hprof`，由 ART 的 Perfetto 写出器生成 HeapGraph，和 `Debug.dumpHprofData()` 或传统 HPROF 是两种东西。常规对象记录的是类型、大小和引用；登录 Token、字符串正文、密钥字节或所有 primitive 字段值，并不保证原样写出。特殊类型可以额外带 NAR 大小、Bitmap 尺寸等有限元数据，具体以 protobuf 和设备实现为准。
+我们先辨认格式：本节 `JavaHeapDumpRequestBuilder` 在固定 r1 使用 `android.java_hprof`，由 ART 的 Perfetto 写出器生成 HeapGraph；它和 `Debug.dumpHprofData()` 或传统 HPROF 走的是两条路。常规对象记录的是类型、大小和引用；登录 Token、字符串正文、密钥字节或所有 primitive 字段值是否原样写出，并没有保证。特殊类型可以额外带 NAR 大小、Bitmap 尺寸等有限元数据，具体以 protobuf 和设备实现为准。
 
 对象图仍能暴露内部类名、引用字段名、代码位置及结构关系，与同文件中的其他数据一起可能揭示业务实现。若另行接入原始 HPROF，字段、数组和字符串内容的风险要另外评估——两种格式各配一套脱敏规则与分析器，使用时分开。
 
-system trace 的 redactor 与覆盖所有产物的数据审查是两回事，HeapGraph 与其他 heap 数据仍按真实字段和用途评估。方案按分析方式选：
+system trace 的 redactor 覆盖的是 trace 这一种产物，HeapGraph 与其他 heap 数据仍要按真实字段和用途单独评估。方案按分析方式选：
 
 1. **优先在设备上提取**：若问题能由对象计数、Retained Size（对象及其支配对象占用的内存）、类分布或少量调用栈回答，可在设备上提取诊断摘要，只上传摘要。
 2. **受控后端分析**：必须上传原始 heap dump 时，使用 TLS 加密传输、服务端加密存储、独立 KMS（密钥管理系统）、最小权限、访问审计和短保留期。后端要分析文件，就必然存在受控的解密路径；“端到端加密、服务端读不到原文”和服务端直接分析，两者只能取其一。
@@ -264,9 +268,9 @@ trigger 按版本分层，下表同时列出逐项的产物与触发语义：
 | API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>COLD_<wbr>START</code> | 为本次冷启动新开的 system trace 与 stack sampling |
 | API 37 | <code>TRIGGER_<wbr>TYPE_<wbr>APP_<wbr>COMPAT</code> | 产物随兼容性问题类型变化，<code>tag</code> 携带问题信息 |
 
-`ANR` trigger 在系统识别 ANR 后、尝试因此杀进程前触发，收到这类结果时，进程未必已被杀。`ANOMALY` 还有限制：同一 UID 下多个包都注册该 trigger 时，部分异常可能不提供产物；排查这类“无文件”时，要同时核对共享 UID 下各包的注册情况。
+`ANR` trigger 在系统识别 ANR 后、尝试因此杀进程前触发，所以收到这类结果时，进程可能还没被杀。`ANOMALY` 还有一层前提：同一 UID 下多个包都注册该 trigger 时，部分异常可能没有产物；排查这类“无文件”时，要同时核对共享 UID 下各包的注册情况。
 
-注册入口也有版本分层：`addProfilingTriggers()` 从 API 36 可用，`addAllProfilingTriggers()` 与 `requestRunningSystemTrace()` 属于 version 36.1。trigger 结果由全局 listener 接收；普通 trigger 的 `rateLimitingPeriodHours` 是额外最小间隔，一般还受整机 / UID 配额限制。固定 r1 对 anomaly 另有分支：多数 anomaly 绕过这套通用限流，memory-limit anomaly 使用专用限流——做预算和写文档时，把触发器按配额规则分组描述。
+注册入口也有版本分层：`addProfilingTriggers()` 从 API 36 可用，`addAllProfilingTriggers()` 与 `requestRunningSystemTrace()` 属于 version 36.1。trigger 结果由全局 listener 接收；普通 trigger 的 `rateLimitingPeriodHours` 是额外最小间隔，一般还受整机 / UID 配额限制。固定 r1 对 anomaly 另有分支：多数 anomaly 绕过这套通用限流，memory-limit anomaly 使用专用限流——做预算和写文档时，我们把触发器按配额规则分组描述。
 
 ## 两个启动 trigger 的时间窗口
 
@@ -285,11 +289,11 @@ trigger 按版本分层，下表同时列出逐项的产物与触发语义：
 
 ### 交互卡顿
 
-落到具体场景。滑动掉帧、输入延迟和动画停顿，可以采 3～5 秒 system trace；若用户操作结束时取消采集，`RING_BUFFER` 有利于留下结束点之前的线程活动。Perfetto 里我们检查主线程、`RenderThread`（渲染线程）、Frame Timeline（逐帧生命周期与卡顿标记）、Binder（Android 的跨进程通信机制）、CPU 调度与自定义业务 slice，把掉帧时刻与调用栈或锁等待对上。
+落到具体场景，先看交互卡顿。滑动掉帧、输入延迟和动画停顿，可以采 3～5 秒 system trace；若用户操作结束时取消采集，`RING_BUFFER` 有利于留下结束点之前的线程活动。Perfetto 里我们检查主线程、`RenderThread`（渲染线程）、Frame Timeline（逐帧生命周期与卡顿标记）、Binder（Android 的跨进程通信机制）、CPU 调度与自定义业务 slice，把掉帧时刻与调用栈或锁等待对上。
 
 ### 冷启动与 ANR
 
-冷启动回归可以把 `COLD_START`、`APP_FULLY_DRAWN` 与手动 system trace 结合起来，样本必须按 trigger type 分组。ANR trigger 用于补充现场，完整的事件记录仍要靠 Play Console、`ApplicationExitInfo`、ANR trace 与业务日志，它自己则受后台 trace 和限流约束；延迟到达和进程重启后再次投递的文件，由全局 listener 接住。
+冷启动回归则把 `COLD_START`、`APP_FULLY_DRAWN` 与手动 system trace 结合起来，样本要按 trigger type 分组。ANR trigger 用于补充现场：完整的事件记录仍要靠 Play Console、`ApplicationExitInfo`、ANR trace 与业务日志，它自己则受后台 trace 和限流约束。延迟到达和进程重启后再次投递的文件，由全局 listener 接住。
 
 ### 内存持续增长
 
@@ -310,11 +314,13 @@ trigger 按版本分层，下表同时列出逐项的产物与触发语义：
 | `ERROR_FAILED_INVALID_REQUEST` | 参数组合或请求内容无效 | 停止重试，修正 builder 参数或版本分支 |
 | `ERROR_UNKNOWN` | 未归入以上类别的失败 | 保存 `errorMessage` 与运行环境，限制重试次数 |
 
-失败日志至少保存应用自己的 request ID、profile 类型、`triggerType`、`tag`、`errorCode`、`errorMessage` 和平台版本。判断顺序是先看 `errorCode == ERROR_NONE`，再检查文件路径及可读性；失败路径即使非空，也不拿来读文件。系统触发的前提是注册、后台窗口、限流这些条件都过关，哪一项没过，应用可能连结果回调都收不到——这张表对应的是有回调的那部分失败。
+失败日志至少保存应用自己的 request ID、profile 类型、`triggerType`、`tag`、`errorCode`、`errorMessage` 和平台版本。判断顺序上，我们先看 `errorCode == ERROR_NONE`，再检查文件路径及可读性；失败路径即使非空也放一边，读文件只认成功结果。系统触发的前提是注册、后台窗口、限流这些条件都过关，哪一项没过，应用可能连结果回调都收不到——这张表对应的是有回调的那部分失败。
 
-关于限流，再多说两句。次数、时长上限和缓冲区上限来自可更新模块与 `DeviceConfig`；这些服务端配置并不是普通应用可以依赖读取的公开能力，产品侧用保守的本地策略，并准备好应对实际的拒绝或裁剪。
+关于限流，再多说两句。次数、时长上限和缓冲区上限来自可更新模块与 `DeviceConfig`；这些服务端配置并不是普通应用可以依赖读取的公开能力，产品侧就用保守的本地策略，并准备好应对实际的拒绝或裁剪。
 
-实验设备上，`adb shell device_config list profiling` 可以看当前配置。`adb shell device_config put profiling_testing rate_limiter.disabled true` 在通用 RateLimiter 中只为显式请求绕过限流；系统 trigger 的测试包开关 `system_triggered_profiling.testing_package_name` 会强制该包的后台 trace，并对该包绕过通用系统限流——普通 trigger 的应用自定间隔仍另行检查，memory-limit anomaly 还有特殊分支。设置时用实际包名。改前记录相关 key 的原值及是否存在，结束后按原值恢复：原本存在的 key 写回原值，原本不存在的 key 删除即可，一律置 false 并不算恢复。
+实验设备上，`adb shell device_config list profiling` 可以看当前配置。`adb shell device_config put profiling_testing rate_limiter.disabled true` 在通用 RateLimiter 中只为显式请求绕过限流；系统 trigger 的测试包开关 `system_triggered_profiling.testing_package_name` 会强制该包的后台 trace，并对该包绕过通用系统限流——普通 trigger 的应用自定间隔仍另行检查，memory-limit anomaly 还有特殊分支。设置时用实际包名。
+
+这些开关改前先记录相关 key 的原值及是否存在，结束后按原值恢复：原本存在的 key 写回原值，原本不存在的 key 删除即可。把所有 key 统一置 false 只是关掉功能，谈不上恢复原值。
 
 限流比“每小时几次”这个印象细得多：通用限流对显式请求按 profiling 类型计成本，对 system-triggered 请求使用触发式成本；再检查小时、天、周窗口以及应用 UID 与整机预算，任何一项预算见底都可能拒绝请求。应用侧的对策是设更保守的本地冷却时间、保证同类采集串行——额度花完只能等窗口重置，循环重试刷不回来。
 
@@ -342,7 +348,9 @@ trigger 按版本分层，下表同时列出逐项的产物与触发语义：
 
 测试设备上，官方 `profiling_testing` DeviceConfig 开关可以维持目标包的后台 trace、关闭 rate limiter（限流器）或保留临时未裁剪结果——它们只服务隔离测试，实验结束必须恢复，生产代码对这些开关零依赖。分析量产环境的 redacted（已脱敏）system trace 时记得标记来源：跨进程表或 SQL 为空，可能是采集窗口没覆盖到，也可能是 redactor（脱敏器）删掉了无关进程。
 
-低版本怎么办？Android 8—14 没有等价的线上 profile API，降级的目标是保住可比较指标和复现线索：启动/帧耗时用应用计时、FrameMetrics/JankStats 与 Android vitals，业务慢操作用名称稳定、低基数的 Trace slice，API 30+ 的崩溃/ANR 可用 `ApplicationExitInfo` 配合诊断平台。Android 8—10 需保留应用自有记录与其他可用诊断线索，本地重现再上 Perfetto、Profiler、heap dump 或 Macrobenchmark。注意 `Trace.beginSection()` 只写事件，本身不会启动或保存 system trace。
+低版本怎么办？Android 8—14 没有等价的线上 profile API，降级的目标是保住可比较指标和复现线索：启动/帧耗时用应用计时、FrameMetrics/JankStats 与 Android vitals，业务慢操作用名称稳定、低基数的 Trace slice，API 30+ 的崩溃/ANR 可用 `ApplicationExitInfo` 配合诊断平台。Android 8—10 需保留应用自有记录与其他可用诊断线索，本地重现再上 Perfetto、Profiler、heap dump 或 Macrobenchmark。
+
+还有一处要留意：`Trace.beginSection()` 只写事件，本身既不启动也不保存 system trace。
 
 ### 源码调用链核对
 
@@ -358,7 +366,7 @@ trigger 按版本分层，下表同时列出逐项的产物与触发语义：
 
 我们把调用链串一遍：应用侧 request 经 Binder 进入 `ProfilingService`，服务依次检查并发状态、限流与参数，再启动 Perfetto。
 
-采集完成后，system trace 与受开关控制的 stack sampling 按路径经过 redaction（删除或合并其他进程的信息）；服务请求应用进程创建目标文件，并取得可写文件描述符，复制临时结果后发送 `ProfilingResult`。可回传的失败映射为错误码，但同步异常、未命中的 trigger 或部分拒绝未必伴随结果回调，调用返回与采集成功也是两回事。
+采集完成后，system trace 与受开关控制的 stack sampling 按路径经过 redaction（删除或合并其他进程的信息）；服务请求应用进程创建目标文件，并取得可写文件描述符，复制临时结果后发送 `ProfilingResult`。可回传的失败映射为错误码；同步异常、未命中的 trigger 或部分拒绝则可能没有结果回调，调用返回和采集成功要分开看。
 
 <!-- gracker-diagram: ch15-07-17-service-pipeline -->
 ![请求检查、采集、脱敏与 FD 交付](../../assets/diagrams/ch15/ch15-07-17-service-pipeline.png)
