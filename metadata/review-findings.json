@@ -30087,6 +30087,9 @@
     },
     {
       "chapter": "src/part3-tools/ch15-other-tools/15-winscope-layout-inspector-ui-debugging.md",
+      "close_note": "15.15：用整窗与按钮错位区分 bounds 的检查对象；SurfaceTexture queue 和 BLAST buffer child 各保留首次释义。宿主帧号不能单独证明纹理更新；SurfaceView 应查内容子层的 buffer 和帧号。android-17.0.0_r1：View.java:20104-20112,20228-20236；LayerSnapshotBuilder.cpp:1387-1406；TextureView.java:45-46,428-439,472-481,927-931；DeferredLayerUpdater.cpp:157-180；SurfaceView.java:1175-1185,1819-1870；BLASTBufferQueue.cpp:667-668；LayerSnapshot.cpp:513-521。按当前基线复算 regloss 2→0，最高 H2 分 1.2→0.0。章节交回 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261230-213526-rework-371e8f38",
       "created_at": "2026-12-26T07:39:23.144926+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261226-073057-cn-rewrite-371e8f387661b6b2",
@@ -30097,10 +30100,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank (run 20261226-073057-cn-rewrite-371e8f387661b6b2)"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "15.15 受保护括注构成 rank 结构下限（最差 H2「窗口、Layer 与输入状态时间线」1.2 = SurfaceTexture queue 同一行两条不同解释的括注 L165 + bounds（布局边界）括注内的「边界」L147；另有 BLAST buffer child 跨 H2 双释义 L151/L685），第 5 轮 aiw-chinese-rewrite 后仍位于 rank --exclude-days 3 第 22 行（1.2，前 21 行全是 iCloud 重名副本），每次选中只换来「我们」+1；需在非车道提交里合并括注对 / 改括注措辞",
       "type": "style-gloss",
-      "updated_at": "2026-12-26T07:39:23.144926+08:00"
+      "updated_at": "2026-12-30T21:42:55.857948+08:00"
     },
     {
       "chapter": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
