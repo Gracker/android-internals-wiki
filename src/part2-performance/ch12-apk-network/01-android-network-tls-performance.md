@@ -2,7 +2,8 @@
 title: Android 网络与 TLS 性能优化
 chapter: '12.1'
 section: '12.1'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-30T13:40:12+08:00'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_verified: '2026-10-24'
 last_verified_against: AOSP android-17.0.0_r1；Android 公开 API 文档；OkHttp 5.3.0 提交0960b47ec28a02e893499d2a7e53bf462a62875e；Cronet Play services 18.0.1 接入文档；HTTP/TLS/QUIC RFC；当前文档与固定r1的ECH默认值分别披露
@@ -243,7 +244,7 @@ QUIC 恢复连接时可能发送 TLS early data（握手完成前的早期数据
 
 Early data 可能被重放——同一份请求数据可能被攻击者再发一遍，安全属性弱于新握手后的 1-RTT 数据。所以业务能发送的，是那些能够容忍重放的操作：支付、发帖、创建订单这类要等握手完成，或者靠服务端幂等键、去重记录和明确的重放策略兜底。HTTP 方法名只能当线索，判断依据还是业务语义。
 
-Cronet 的实验性 `QuicOptions.Builder.enableTlsZeroRtt()` 提供 TLS 0-RTT 配置。还须确认当前 provider 版本支持该选项：Play services 接入依赖号只是接入坐标，实现能力以 provider 为准。`addAllowedQuicHost()` 只配置允许使用 QUIC 的 host（目标主机） allowlist（主机允许列表）。跨进程会话恢复还与磁盘 cache、provider（此处指 Cronet 网络栈实现提供方） 和服务端状态有关。
+Cronet 的实验性选项 `QuicOptions.Builder.enableTlsZeroRtt()` 用来配置 TLS 0-RTT，前提是已启用 QUIC。要确认当前 Cronet 网络栈是否支持这项配置，得核对实际加载的 provider 及其版本，单看 Play services 的依赖版本号判断不出来。`addAllowedQuicHost()` 只配置允许使用 QUIC 的 host（目标主机） allowlist（主机允许列表）。跨进程恢复会话还要看磁盘缓存、Cronet provider 和服务端的状态。
 
 #### QUIC 连接迁移的条件
 
@@ -366,7 +367,7 @@ OkHttp 并不保证任意业务请求都能通过公开的 `preconnect()` API �
 - 不阻塞首屏，也不把失败展示给用户；
 - 记录复用命中率、额外字节和电量变化。
 
-DNS 预解析只减少 resolver（解析器） 阶段，TCP、TLS 或 QUIC 握手仍在它的工作范围之外；Cronet 的 QUIC hint（提示） 与会话元数据也只用于提示和状态复用，建连结果仍以运行时为准。
+DNS 预解析只能节省 resolver（解析器）阶段的时间，省不掉 TCP、TLS 或 QUIC 握手。即使给 Cronet 配了 QUIC hint（提示客户端可尝试用 QUIC 连接指定主机），又有可复用的会话元数据，也得看运行时的协商结果，才知道这次连接有没有用上 QUIC。
 
 <!-- gracker-diagram: ch12-01-18-warmup-costs -->
 ![预热的复用机会与真实代价](../../assets/diagrams/ch12/ch12-01-18-warmup-costs.png)
@@ -392,7 +393,9 @@ CDN 会改变 DNS 答案、边缘节点距离、TLS 会话、协议协商、缓�
 
 #### 自定义 DNS 与系统边界
 
-OkHttp 的 `Dns` 接口允许自定义解析：HTTPDNS（通过 HTTP 查询的业务 DNS） 通过 HTTP 查询域名，DoH（DNS over HTTPS）则把 DNS 查询放进 HTTPS 通道。接入这类业务 DNS 服务时，我们要处理 TTL（解析结果有效期）、IPv6、多个地址、负缓存（缓存解析失败结果）、取消、故障回退和缓存隔离。URL 仍应保留域名，让 Host、SNI（TLS 握手中的服务器名称） 和证书校验使用域名；把 HTTPS URL 改成裸 IP 会破坏这些语义——这一条在后面证书小节还会再遇到。
+我们可以通过 OkHttp 的 `Dns` 接口接入 HTTPDNS（通过 HTTP 查询的业务 DNS）或 DoH（DNS over HTTPS，通过 HTTPS 加密传输 DNS 查询和响应）。自定义解析时，要处理 TTL（解析结果有效期）、IPv6、多个地址、负缓存（缓存解析失败结果）、取消、故障回退和缓存隔离。
+
+直连 HTTPS 服务时，解析得到的 IP 用来建连，URL 里仍应保留原域名。OkHttp 默认用这个域名生成 Host，校验证书时也用它核对主机名。TLS 握手中的 SNI（Server Name Indication，服务器名称指示）通常也携带这个主机名。把 URL 里的域名换成裸 IP，再补上 Host 头，恢复不了 TLS 握手和证书校验所用的域名。
 
 <!-- gracker-diagram: ch12-01-21-domain-and-ip -->
 ![连接地址与 HTTPS 域名身份分开处理](../../assets/diagrams/ch12/ch12-01-21-domain-and-ip.png)
@@ -748,7 +751,7 @@ Android 10（API 29）起，平台 TLS 实现默认启用 TLS 1.3；同一版本
 
 图：恢复机制与安全门槛合图：需具体provider/协议/服务端支持及可用PSK/恢复状态，且重复执行后果、鉴权材料和服务器保护允许，才发送earlydata。不满足则等正常握手；发送后服务端仍可接受或拒绝，接受不等握手已完成或业务成功，拒绝后按栈/业务语义恢复并受总期限约束。GET/HEAD或客户端幂等键不是重放安全证明，去重须服务端实现；仅PSK保护的0RTT无前向保密，后续握手的安全保证要在握好后另算。
 
-OkHttp 5.3 的稳定公开协议配置没有 HTTP/3 或 TLS early-data 开关；平台 `HttpEngine` 的 QUIC hint（提示某个主机可尝试 QUIC） 也证明不了某个请求已经用上 early data。Cronet 侧 `QuicOptions.Builder.enableTlsZeroRtt()` 与跨进程会话恢复的配置面，已在前文「0-RTT 早期数据」列出。启用前应确认以下事项：
+OkHttp 5.3 的稳定公开协议配置没有 HTTP/3 或 TLS early-data 开关。平台 `HttpEngine` 从 API 34 起支持 QUIC hint，S Extensions 7 也提供这项能力。单看这项配置，判断不出某个请求是否发送了 early data。Cronet 的 `QuicOptions.Builder.enableTlsZeroRtt()` 和跨进程会话恢复条件见前文「0-RTT 早期数据」。启用前应确认以下事项：
 
 - 网络库版本和具体传输协议支持 0-RTT；
 - 服务端具备重放（replay）防护，并能区分 early data；
@@ -772,7 +775,7 @@ Android 的 Java TLS 路径由 Conscrypt 等安全 provider 实现，底层使�
 
 ### Android 17 的 Encrypted Client Hello（ECH，加密客户端问候）
 
-普通 TLS ClientHello 会暴露 SNI（Server Name Indication）等元数据——SNI 通常就包含目标主机名。ECH（RFC 9849）把敏感内容放入加密的 inner ClientHello（承载真实连接参数的内层 ClientHello），真实连接参数就此不可见，外层仍保留完成路由和兼容协商所需的信息。这并不对完成 TLS 的服务端隐藏真实参数；网络观察者仍可能依据 IP、流量形态和 DNS 看到部分元数据——ECH 隐藏的只是 ClientHello 里的内容，访问行为本身还在那里。
+普通 TLS 握手中，ClientHello 会暴露 SNI 等元数据，链路上的观察者通常能从 SNI 读出目标主机名。ECH（RFC 9849）把真实的 SNI 等敏感内容放进加密的 inner ClientHello（承载真实连接参数的内层 ClientHello），外层仍保留路由和兼容协商所需的信息。ECH 协商成功后，完成 TLS 握手的服务端仍能看到内层参数。链路上的观察者即使读不到真实的 SNI，仍可能从 IP、流量形态和 DNS 推断访问目标。
 
 #### 四个生效条件
 
@@ -894,9 +897,9 @@ ECH 协议内部也使用 HPKE 加密 inner ClientHello，但应用不需要调�
 
 ### 加密 DNS 与 ECH 的关系
 
-Android 9 引入 Private DNS 的 DNS over TLS（DoT）设置。AOSP `android-17.0.0_r1` 的 DnsResolver `PrivateDnsConfiguration.cpp` 同时包含 DoT 与 DoH（DNS over HTTPS，通过 HTTPS 加密传输的 DNS）的配置和查询路径。DoT/DoH 保护客户端到解析器之间的 DNS 传输，ECH 保护 TLS ClientHello 中的敏感字段，两者处理的是不同的泄露面：
+Android 9 引入 Private DNS 的 DNS over TLS（DoT）设置。AOSP `android-17.0.0_r1` 的 DnsResolver 在 `PrivateDnsConfiguration.cpp` 中配置 DoT 和 DoH。要判断一次查询走哪条路径，还得看当前网络的 Private DNS 模式和服务器验证结果。DoT/DoH 保护客户端到解析器之间的 DNS 传输，ECH 保护 TLS ClientHello 中的敏感字段：
 
-- 只有 DoT/DoH：能够观察链路流量的第三方不易读取 DNS 查询内容，但普通 TLS SNI（Server Name Indication，服务器名称指示，通常包含目标主机名） 仍可能暴露目标域名；
+- 只有 DoT/DoH：链路上的第三方不易读到 DNS 查询内容，但普通 TLS 握手中的明文 SNI 仍可能暴露目标域名；
 - 只有 ECH：ClientHello 的敏感字段被保护，但明文 DNS 仍可能暴露查询；
 - 两者均启用：目标 IP、包长、时序和连接频率仍然可见。
 
