@@ -2,7 +2,8 @@
 title: Winscope、Layout Inspector 与 UI 状态调试
 chapter: '15.15'
 section: '15.15'
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-30T21:40:16+08:00'
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-10-25'
 last_source_verified_at: '2026-10-25'
@@ -144,7 +145,9 @@ Winscope 里各个数据源分别记录什么、能确认什么，我们列在�
 
 #### 标准 View / Compose 窗口
 
-普通 View 与纯 Compose 内容由宿主 ViewRoot/HWUI 生成 App Window buffer。HWUI 是 Android 的硬件加速 UI 渲染器：UI 线程在 traversal/draw 中更新 View 的 RenderNode display list，RenderThread 再处理渲染和 GPU 提交，具体耗时仍按 trace 中的线程和阶段区分。因此 SurfaceFlinger 通常只看到宿主窗口一个 layer，某个按钮、Compose node 或 TextureView 子区域都不会各自成为可见的 SF layer。我们用 Winscope 验证的是窗口与宿主 layer 的 bounds（布局边界）、buffer 和遮挡关系；宿主内部每个 UI 节点长什么样，要靠后文的 Layout Inspector。
+普通 View 与纯 Compose 内容由宿主 ViewRoot/HWUI 生成 App Window buffer。HWUI 是 Android 的硬件加速 UI 渲染器：UI 线程在 traversal/draw 中更新 View 的 RenderNode display list，RenderThread 再处理渲染和 GPU 提交，具体耗时仍按 trace 中的线程和阶段区分。因此 SurfaceFlinger 通常只看到宿主窗口一个 layer，某个按钮、Compose node 或 TextureView 子区域都不会各自成为可见的 SF layer。
+
+如果整个窗口都偏了，我们在 Winscope 里分别核对窗口和宿主 layer 的 bounds（位置和尺寸），再看宿主 layer 有没有 buffer、是否被遮挡。如果只有一个按钮偏了，就在 Layout Inspector 里选中它，查看它相对父布局的位置。
 
 #### SurfaceView 与独立 Surface
 
@@ -162,7 +165,9 @@ container 的状态进入 SF snapshot，说明的只是几何或层级已经生�
 
 #### TextureView
 
-TextureView 的外部 buffer 先交给应用进程内的 SurfaceTexture queue（纹理缓冲队列），由 HWUI 采样进宿主 App Window buffer，所以 SurfaceFlinger 通常看不到独立的 TextureView 可见 layer。碰到 TextureView 黑屏，Winscope 最多能证明宿主窗口有没有提交和显示；外部 SurfaceTexture queue（缓冲队列）、宿主 RenderThread 采样和纹理内容，我们要换到应用、Perfetto 或对应图形 API 采集工具那侧去找线索。如果用的是 AGI，要注意它的 GLES 帧捕获需要明确的 ANGLE 转译路径，能覆盖哪些原生 GLES 调用，以这条转译路径为准。
+TextureView 需要窗口开启硬件加速，软件渲染时不会绘制内容。外部 buffer 先进入应用进程内的 SurfaceTexture queue（纹理缓冲队列），HWUI 再把纹理采样到宿主 App Window buffer 中。SurfaceFlinger 通常看不到独立的 TextureView layer。
+
+碰到 TextureView 黑屏，我们先在 Winscope 里看宿主 layer 是否可见、有没有新 buffer。宿主的 frame number 只对应窗口这一路 buffer，单看这个序号，判断不了纹理有没有更新。再结合应用日志、Perfetto 或对应图形 API 的采集工具，查 SurfaceTexture 有没有发出新帧通知、宿主 RenderThread 有没有取到新帧、纹理内容对不对。如果用的是 AGI，要注意它的 GLES 帧捕获需要明确的 ANGLE 转译路径，能覆盖哪些原生 GLES 调用，以这条转译路径为准。
 
 
 #### 多窗口、PiP、分屏与多 Display
@@ -684,7 +689,7 @@ View.invalidate()
 Layout Inspector 展示 View/Compose 层级，SurfaceFlinger 展示参与系统合成的 layer；两棵树描述的层次不同，节点之间没有一一对应关系。
 
 - 普通 View 与纯 Compose 通常绘制进宿主 App Window buffer。Inspector 能选到内部节点，Winscope 主要看到宿主窗口 layer。
-- SurfaceView 在 View 树中有宿主节点，同时维护 container、BLAST buffer child（接收独立内容 buffer 的子层）和按条件显示的 background layer，三者含义见前文。外部 Producer 的内容 buffer 不在宿主 View display list 中，Inspector 看不到 BLAST child 有没有收到新 buffer。
+- SurfaceView 在 Layout Inspector 里有对应的 View 节点。外部 Producer 的内容 buffer 不在宿主 View 的 display list 里，Inspector 看不到这路 buffer 有没有更新。以 Android 17 为例，先确认采集配置包含 buffer 变化，再在 Winscope 里展开 SurfaceView container，选中 BLAST buffer child，对比前后快照里这一层的 buffer 和 frame number。同级的 background layer 只在特定条件下显示，别把它当成内容层。
 - TextureView 也有 View 节点，但外部 buffer 先由 SurfaceTexture/HWUI 采样进宿主 App Window。SurfaceFlinger 通常没有独立可见的 TextureView layer；外部 queue、acquire fence 和纹理像素是否正确，Inspector 同样看不到。
 
 黑屏排查时我们先判断像素进入了哪个 Surface：SurfaceView 转到 Winscope 检查 container/BLAST child、buffer、crop 与 Z 层级；TextureView 检查 SurfaceTexture、宿主 RenderThread 与 App Window buffer；标准 View/Compose 则检查宿主 display list 和窗口 buffer。
