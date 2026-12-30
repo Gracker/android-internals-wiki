@@ -4,14 +4,19 @@ chapter: '8.6'
 section: '8.6'
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-10-23'
-last_verified_against: AOSP android-17.0.0_r1 frameworks/base NotificationManagerService / NotificationManager / Notification / RemoteViews / SystemUI notification row; Android common kernel android17-6.18-2026-06_r6 binder.c; Firebase Cloud Messaging receive / priority / delivery docs; Android notification, FGS and Live Update docs checked 2026-10-23; Firebase AndroidConfigV2 EAP separately checked; fixed open Firebase SDK main/EAP commits archived
+last_verified: '2026-12-30'
+last_verified_against: AOSP android-17.0.0_r1 frameworks/base NotificationManager / INotificationManager / NotificationManagerService / NotificationUsageStats / RateEstimator / TimeToLiveHelper / Notification / RemoteViews / SystemUI notification row; Android common kernel android17-6.18-2026-06_r6 binder.c; Firebase receive, priority, message lifespan, collapse, delivery, HTTP v1 and FCM Data API v1beta1; AndroidConfigV2 EAP; Firebase Messaging dc0ce88130e7f9621506471af919054cb2453aae and EAP 4f7b092e70f9f58eed51d0c4b135fe269ed9ca86; Android notification, FGS, MetricStyle and Live Update docs
+last_idle_audit_at: '2026-12-30T14:48:45+08:00'
 confidence: medium-high
 sources:
 - type: aosp
   path: frameworks/base/services/core/java/com/android/server/notification/NotificationManagerService.java
 - type: aosp
   path: frameworks/base/core/java/android/app/NotificationManager.java
+- type: aosp
+  path: frameworks/base/core/java/android/app/INotificationManager.aidl
+- type: aosp
+  path: frameworks/base/services/core/java/com/android/server/notification/NotificationUsageStats.java
 - type: aosp
   path: frameworks/base/core/java/android/app/Notification.java
 - type: aosp
@@ -31,6 +36,16 @@ sources:
 - type: official
   path: https://firebase.google.com/docs/cloud-messaging/understand-delivery
 - type: official
+  path: https://firebase.google.com/docs/cloud-messaging/send/v2-api
+- type: official
+  path: https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages
+- type: official
+  path: https://firebase.google.com/docs/reference/fcmdata/rest/v1beta1/projects.androidApps.deliveryData/list
+- type: official
+  path: https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan
+- type: official
+  path: https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types
+- type: official
   path: https://developer.android.com/develop/ui/views/notifications/channels
 - type: official
   path: https://developer.android.com/develop/ui/views/notifications/notification-permission
@@ -39,7 +54,11 @@ sources:
 - type: official
   path: https://developer.android.com/develop/ui/views/notifications/metric-style
 - type: official
+  path: https://developer.android.com/reference/androidx/core/app/NotificationCompat.MetricStyle
+- type: official
   path: https://developer.android.com/develop/ui/views/notifications/live-update
+- type: official
+  path: https://developer.android.com/about/versions/17/features#live-update
 tags:
   - fcm
   - 通知
@@ -58,8 +77,6 @@ last_deep_review_at: '2026-08-19T16:43:11+08:00'
 # 推送通知管线性能：FCM 投递、NMS 入队与 SystemUI 渲染
 
 “推送慢”至少可能指五件事：业务服务端发出请求晚、FCM 传输晚、设备收到回调晚、应用发布通知晚，或 SystemUI 显示晚。FCM（Firebase Cloud Messaging）是消息传输服务，SystemUI 则负责通知抽屉、锁屏通知等系统界面。我们排查时面对的，就是这样一条横跨云端、Google Play services、应用进程、`system_server` 和 SystemUI 的链路，而公开 API 里没有一个能用同一时钟记录全部阶段，所以每个阶段都要用自己的时钟来观测。
-
-> ⚠️ 校勘（2026-10-23）：旧 FCM 前后台表限定为 AndroidConfig；AndroidConfigV2 当前为 EAP，另列规则。固定 r1 的通知超时同到期值问题、异步执行与返回边界均按源码保留，不当作设备性能承诺。
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17，API 37）；内核 `android17-6.18-2026-06_r6`。
 
@@ -106,7 +123,7 @@ flowchart LR
 | `notify_start/end` | 应用进入和离开同步 `notify()` 调用 | 否 |
 | `nms_posted` | 平台已接受并分发 notification record（通知记录） | 否；普通应用没有直接回调 |
 | `systemui_applied` | SystemUI 已 apply / reapply，即创建或复用通知视图 | 接近显示准备完成，仍受界面状态影响 |
-| `impression` | Firebase 或产品定义的展示事件 | 取决于消息形态和采集能力 |
+| `impression` | Firebase 报表只统计 Android 应用在后台时展示的 notification message；产品自定义事件需另定口径 | 记录了展示，无法判断用户是否看过 |
 
 ## FCM 消息形态与应用的参与方式
 
@@ -121,7 +138,7 @@ flowchart LR
 | notification + data，前台 | 两部分都交给 `onMessageReceived()` | 由应用决定 UI 和数据处理 |
 
 
-“后台 notification message 更快”是排查推送延迟时的常见直觉，我们把它放回链路里检验：这种消息确实跳过了应用的业务 callback，但展示仍要经过 FCM 设备端组件、NMS 和 SystemUI，代理展示、权限和设备状态都会改变实际路径。旧 data message 把处理和展示的控制权交给应用，代价是进程启动、`Application.onCreate()` 与通知构造的耗时可能计入等待；固定开源 SDK 的自动展示路径也可能下载并等待远端图片。所以单看“有没有执行业务 callback”，判断不了哪条更快。[源码](https://github.com/firebase/firebase-android-sdk/blob/dc0ce88130e7f9621506471af919054cb2453aae/firebase-messaging/src/main/java/com/google/firebase/messaging/DisplayNotification.java)
+后台 notification message 跳过了业务回调，就一定更快吗？展示仍要经过 FCM 设备端组件、NMS 和 SystemUI，代理展示、权限和设备状态都会改变实际路径。旧 data message 由应用处理，等待时间可能包括进程启动、`Application.onCreate()` 和通知构造。走 SDK 自动展示路径时，[`DisplayNotification`](https://github.com/firebase/firebase-android-sdk/blob/dc0ce88130e7f9621506471af919054cb2453aae/firebase-messaging/src/main/java/com/google/firebase/messaging/DisplayNotification.java) 也可能先等远端图片下载。单看有没有执行业务回调，判断不了哪条路径更快。
 
 再看进程这一侧。消息需要进入应用组件而进程还不存在时，Android 才会启动进程，并在相应进程中执行 `Application.onCreate()`、创建 `FirebaseMessagingService`；代理展示可以不启动 App。这里还要区分两种状态：进程被系统回收与用户 force-stop 不同，从“进程不存在”推不出这次推送必定会拉起进程。进程若处于 cached/frozen（缓存或冻结）状态，系统可能先将它解冻再继续工作。
 
@@ -134,26 +151,30 @@ Android 没有为这些状态规定固定延迟，线上分析套用“缓存进
 
 ### AndroidConfigV2：EAP 另设路径
 
-v2 的处理路径是另设的，我们先看它的前提。当前 [v2 迁移指南](https://firebase.google.com/docs/cloud-messaging/send/v2-api) 标为 EAP，客户端示例依赖 `firebase-messaging:26.1.0-eap01`，还需相应 Play services 支持，仅凭设备运行 Android 17 还断定不了它可用。请求仍可使用 `messages:send`，但消息中的配置改为 `android_v2`，这与 HTTP v1 接口名称是两个维度。
+[v2 迁移指南](https://firebase.google.com/docs/cloud-messaging/send/v2-api) 目前标为预览版。服务端仍调用 HTTP v1 的 `messages:send`，把 `message.android` 换成 `message.android_v2`。[两者同时发送会被拒绝](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages)。客户端示例使用本地 Maven 仓库分发的 `firebase-messaging:26.1.0-eap01`，即使用了 Firebase BoM 也要显式指定这个版本。能否进入新回调还取决于 SDK、Google Play services 和应用实现，光看 Android 版本判断不了。
 
 
 | 配置 | 处理入口与默认行为 |
 |---|---|
 | 旧 `AndroidConfig` | 沿用上表前后台分流及 normal / high |
 | v2 `RemoteNotification` | 按通知意图及时调度；默认由 GMS Core 展示，前后台均不沿用旧表；`mutable_content=true` 才进入应用的 `onNotificationReceived()` 生成响应 |
-| v2 `BackgroundSync` | 进入 `onBackgroundSyncReceived()`，面向可延迟的静默同步 |
+| v2 `BackgroundSync` | 进入 `onBackgroundSyncReceived()`，可批量或延迟交付，用于静默同步，不用于发布可见通知 |
 
 <!-- gracker-diagram: ch08-06-06-eap-intents -->
 ![v2 按通知或同步意图选择处理路径](../../assets/diagrams/ch08/ch08-06-06-eap-intents.png)
 
 图：RemoteNotification 默认自动展示，mutable 才让应用生成响应；BackgroundSync 面向可延迟同步，不沿用旧前后台表。
 
-v2 不再用显式 priority 选择紧急程度，改按消息意图调度。mutable 回调返回 `NotificationResponse`；需要逐条发布时，`FcmNotificationManager` 只在本次回调内有效，完成后调用 `finished()`。当前预览文档给出的 20 秒处理超时、超时 fallback 与后台 suppress 限制都可能在 GA 前变化。应用未实现 v2 callback 时，迁移指南另有旧回调降级路径；埋点要记录配置类型、SDK 版本及实际入口，旧 `onMessageReceived()` 示例直接移名套用行不通。
+设了 `mutable_content=true`，服务端仍要提供 `remote_notification.notification` 作为备用内容。按当前预览规则，`onNotificationReceived()` 要在 20 秒内返回 `NotificationResponse`。回调超时或应用在后台抑制展示的比例超过 25% 时，GMS Core 会发布备用通知。前台抑制不计入这个比例，获准在后台不受限制运行的应用也不受该比例约束。超时和比例在正式发布前都可能变化。
+
+一次回调内要逐条发布或取消通知，可以用 [`FcmNotificationManager`](https://github.com/firebase/firebase-android-sdk/blob/4f7b092e70f9f58eed51d0c4b135fe269ed9ca86/firebase-messaging/src/main/java/com/google/firebase/messaging/FcmNotificationManager.java)，结束时返回 `manager.finished()`。回调返回后，不能再从后台线程调用 `postNow()` 或 `cancelNow()`。
 
 <!-- gracker-diagram: ch08-06-07-eap-manager-lifetime -->
 ![EAP 通知 manager 只在当前回调有效](../../assets/diagrams/ch08/ch08-06-07-eap-manager-lifetime.png)
 
 图：FcmNotificationManager 的 postNow/cancelNow 有寿命和 deadline 检查，finished 或回调结束后即不再有效。
+
+迁移时，服务端发了 v2 消息，客户端却可能还在走旧路径。FCM 会为旧 SDK 转换消息：`RemoteNotification` 默认转为旧 notification message；只有从旧 data message 迁移、希望旧客户端仍收到纯数据时，才设 `use_as_v1_data_message=true`。应用没实现相应的新回调时，GMS Core 还可能回退到 `onMessageReceived()`。排查时要同时记录发送配置、客户端 SDK 版本和实际回调入口。
 
 ## high priority 的传输语义与降级
 
@@ -167,9 +188,9 @@ v2 不再用显式 priority 选择紧急程度，改按消息意图调度。muta
 [FCM priority 文档](https://firebase.google.com/docs/cloud-messaging/android-message-priority) 对高优先级还给出一组可验证规则：
 
 - high 应用于时间敏感、面向用户的通知；
-- FCM 会根据每个 App 实例最近 7 天的行为，决定是否把 high 降为 normal，或交给 Google Play services 代理展示；
+- FCM 会根据每个 App 实例最近 7 天的行为，决定是否把 high 降为 normal，或将符合条件的 notification message 交给 Google Play services 代理展示；
 - 单条消息可比较 `RemoteMessage.getOriginalPriority()` 与 `getPriority()`；
-- 项目级趋势可从 FCM Aggregate Delivery Data API（聚合交付数据接口）读取 deprioritized（降级）和 proxy（代理展示）相关比例；
+- 降级和代理展示的整体趋势可查 FCM Aggregate Delivery Data API（聚合交付数据接口），两项比例的分母不同；
 - 通知权限被关闭后，高优先级消息失去了形成用户可见通知的前提，也会增加降级风险。
 
 <!-- gracker-diagram: ch08-06-09-priority-feedback -->
@@ -177,17 +198,19 @@ v2 不再用显式 priority 选择紧急程度，改按消息意图调度。muta
 
 图：单消息比较原始与交付优先级；7 天行为、代理和聚合趋势不是 dumpsys deviceidle 能直接给出的判断。
 
-`dumpsys deviceidle` 能确认设备是否处于 idle（空闲节电）状态、是否在白名单或临时豁免中，但它看到的范围到节电状态为止，单条消息的原始与交付优先级要从消息自身读取。实例级反馈与代理情况仍要结合相应聚合数据。所以我们排查高优先级降级时，先比较消息的原始优先级和交付优先级，再结合 FCM Data API 分析。
+`dumpsys deviceidle` 能查设备的 idle（空闲节电）状态、白名单和临时豁免，查不到单条消息有没有降级。进入回调后，原始优先级为 high、交付优先级为 normal，才能据此判定这条消息被降级。任一值为 `PRIORITY_UNKNOWN` 时，保留为未知。
+
+没有回调，先核对发送入口。旧配置的通知代理仍标为 Beta：在 Android 10 及以上、Google Play services 版本不低于 `19054000` 时默认启用，符合条件的 HTTP v1 通知可以走代理。Firebase 控制台和旧版 API 发出的消息不走这条代理路径。应用或单条消息也可以禁用代理。
 
 
-下列因素要分开统计：
+对照 [FCM Data API 的交付数据](https://firebase.google.com/docs/reference/fcmdata/rest/v1beta1/projects.androidApps.deliveryData/list) 时，按 `America/Los_Angeles` 时区划分发送日，把下面几类情况分开统计：
 
 | 因素 | 影响 | 可用证据 |
 |---|---|---|
-| 设备离线 | 消息留在 FCM，受 TTL 约束 | FCM Data API 的 delayed（延迟）/ dropped（丢弃）原因 |
-| normal + Doze | 可能等到维护窗口或退出 Doze | 发送优先级、设备 idle 状态、聚合交付数据 |
-| collapse key | 多条可折叠消息只保留一条代表项 | 服务端 payload 与 BigQuery 导出 |
-| TTL 到期 | 过期消息不再投递 | 服务端 TTL 与 FCM 交付结果 |
+| 设备离线 | FCM 可暂存消息；`ttl` 为 `"0s"` 时，无法立即投递就丢弃 | `delayedDeviceOffline` 只统计离线后又成功交付的消息；`pending` 统计发送日结束时仍因离线而待投递的消息 |
+| normal + Doze | 可能等到维护窗口或退出 Doze | 交付优先级、设备 idle 状态、`delayedDeviceDoze` |
+| collapse key | 发往同一应用实例、折叠键相同的可折叠消息，新消息会替换尚未交付的旧消息 | 对照服务端配置和 BigQuery 的 `collapse_key`，用 `collapsed` 看整体比例 |
+| TTL 到期 | 过期消息不再投递 | 核对服务端 TTL；跨日才过期的消息不计入发送日的 `droppedTtlExpired` |
 | high 被降级 | 交付行为按 normal 处理 | original priority 与 delivered priority |
 | Play services 代理 | notification 可由代理路径显示 | Proxy Notification Insights；普通 GA（Google Analytics）指标可能出现缺口 |
 | 权限或 channel 被阻止 | 消息到设备但通知不可见 | `areNotificationsEnabled()`、channel importance、权限状态 |
@@ -195,7 +218,9 @@ v2 不再用显式 priority 选择紧急程度，改按消息意图调度。muta
 <!-- gracker-diagram: ch08-06-10-offline-collapse-ttl -->
 ![传输有效期和折叠只作用于待交付消息](../../assets/diagrams/ch08/ch08-06-10-offline-collapse-ttl.png)
 
-图：离线、normal+Doze、collapse 与 TTL 解释不同的传输行为；同一 key 的新消息可替换尚未交付旧消息。
+图：离线和 Doze 可能延迟投递。折叠和 TTL 到期都可能让旧消息不再投递，但原因不同。
+
+排查“只收到最后一条”时，要看发送配置。[旧 `AndroidConfig` 的 notification message](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types) 总是可折叠，并忽略自定义 `collapse_key`；旧 data message 默认不可折叠。按 v2 迁移指南，`RemoteNotification` 和 `BackgroundSync` 默认都不可折叠，可以显式配置。FCM 不保证交付顺序，不能只凭到达先后判断消息被折叠。
 
 ## 旧回调的时间预算与后续工作
 
@@ -251,7 +276,7 @@ override fun onMessageReceived(message: RemoteMessage) {
 }
 ```
 
-这段骨架有几个细节要说明。`trace()` 指 AndroidX Tracing 的同名函数，用来在 Perfetto 中生成应用自定义区间。`buildNotificationFromPayload()` 内部不要发起网络请求，也不要从磁盘解码大图；`failureFamily()` 要把异常归入数量有限的类别。比较 `message.originalPriority` 和 `message.priority`，就能判断单条 high 消息是否被降级；三个 trace section 分别覆盖 callback 主体、通知构造，以及 Framework 预处理加同步 Binder 调用。`recordCallback()` 在外层 trace 结束后执行，整次方法因此还包含这段埋点开销——它必须短小且不抛异常。
+`trace()` 指 AndroidX Tracing 的同名函数，用来在 Perfetto 中生成应用自定义区间。`buildNotificationFromPayload()` 内部不要发起网络请求，也不要从磁盘解码大图；`failureFamily()` 要把异常归入数量有限的类别。埋点保留原始和交付优先级，方便事后区分降级和未知。三个 trace section 分别覆盖 callback 主体、通知构造，以及 Framework 预处理加同步 Binder 调用。`recordCallback()` 在外层 trace 结束后执行，整次方法因此还包含这段埋点开销——它必须短小且不抛异常。
 
 <!-- gracker-diagram: ch08-06-12-callback-spans -->
 ![短回调内的计时区间与埋点尾部](../../assets/diagrams/ch08/ch08-06-12-callback-spans.png)
@@ -295,7 +320,9 @@ override fun onMessageReceived(message: RemoteMessage) {
 
 图：固定 r1 用 α=0.7 平滑到达间隔，再取倒数；默认阈值 5f 不表示简单每秒允许五次调用。
 
-这项限速也不是每次 `notify()` 都会触发，我们要看它何时介入：`checkDisqualifyingFeatures()` 只对非系统、非已注册通知 listener 的包，在同时满足这些条件时检查 enqueue rate——已发布或待发布列表中有相同 key、前后 `progressState` 相同，且通知属于自动分组之外。
+`checkDisqualifyingFeatures()` 对非系统、非通知 listener 的包检查更新速率。它先按 key 倒查待发布列表，找不到再查已发布记录。只有存在旧记录、前后 `progressState` 相同且不属于自动分组时，才比较速率和阈值。
+
+NMS 按通知 key 找旧记录，按包名估算速率。通过上述检查后，NMS 才调用 [`registerEnqueuedByAppAndAccepted()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/notification/NotificationUsageStats.java) 更新到达间隔。同一个包刚发的一批新通知，哪怕 key 各不相同，只要被接受，也会影响下一次更新的速率估计。只数某个 ID 调了几次 `notify()`，复现不了这个判断。
 
 <!-- gracker-diagram: ch08-06-19-rate-gating -->
 ![更新限速按 previous 和底层进度状态分支](../../assets/diagrams/ch08/ch08-06-19-rate-gating.png)
@@ -325,9 +352,9 @@ override fun onMessageReceived(message: RemoteMessage) {
 
 ### `timeoutAfter` 由 AlarmManager 驱动
 
-我们再看 `timeoutAfter` 的实现：[`TimeToLiveHelper.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/notification/TimeToLiveHelper.java) 以 elapsed realtime（不受墙钟调整影响的设备运行时间）保存超时项，并用 `AlarmManager.setExactAndAllowWhileIdle()` 安排最近一次到期处理。到期点在 NMS Handler 处理入队时计算；更新相同 key 会重新安排，timeout 为 0 会清除原超时项，主动取消也会移除。真正的 timeout 取消还有 FGS、UIJ 等标志豁免，把它当成“所有通知强制在精确时刻消失”的承诺靠不住。
+同样设为 0，[FCM TTL](https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan) 表示不暂存消息；用 `setTimeoutAfter(0)` 更新通知，NMS 处理入队时会清除同一 key 原有的超时项。前者管投递前的等待，后者管通知入队后的超时取消。内容过期就失去展示价值时，要分别设置和记录这两个值。
 
-`setTimeoutAfter()` 适合内容过时后就没有展示价值的通知，它和 FCM TTL 管的是两个阶段：FCM TTL 控制消息可以在传输层保留多久，notification timeout 控制已进入 NMS 的通知保留多久。两项配置位于不同阶段，要分别记录。
+NMS Handler 处理入队时，[`TimeToLiveHelper`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/notification/TimeToLiveHelper.java) 用 elapsed realtime（不受墙钟调整影响的设备运行时间）加上正的超时间隔，算出到期点，再用 `AlarmManager.setExactAndAllowWhileIdle()` 安排最近一次到期处理。更新相同 key 会重新安排，主动取消会移除超时项。计时从入队处理开始，用户看到通知时可能已经过去一段时间。NMS 到期取消时还会排除带 FGS、UIJ 等标志的通知，不能据此承诺通知在屏幕上停留多久。
 
 
 固定 r1 还有一个实现缺口：`TimeToLiveHelper` 的 `TreeSet` 比较器只比较到期毫秒，两个不同 key 若到期值完全相同，第二项可能加入集合失败，同一批通知未必都成功安排了超时；批量场景要核对设备版本和实际取消结果。
@@ -368,7 +395,11 @@ SystemUI 侧的 [`NotificationRowContentBinderImpl.kt`](https://android.googleso
 
 ### ProgressStyle、MetricStyle 与 Live Update
 
-Android 16（API 36）的 `Notification.ProgressStyle` 和 Android 17（API 37）的 [`Notification.MetricStyle`](https://developer.android.com/develop/ui/views/notifications/metric-style) 都是系统模板。`MetricStyle` 最多展示三个 metric（数值指标），适合健身、计时和出行；普通业务数值变化仍需按需更新通知，NMS 限速继续适用。计时有一个重要例外：`Metric.TimeDifference` 可把零点交给系统 Chronometer 连续计时，App 无需每秒调用 `notify()`；暂停、继续或基准变化时再更新描述即可，metric 不必都按固定数字频繁重发。
+Android 16（API 36）引入了 `Notification.ProgressStyle`，Android 17（API 37）新增 [`Notification.MetricStyle`](https://developer.android.com/develop/ui/views/notifications/metric-style)，适合健身、计时和出行。`MetricStyle` 至少要有一个指标，最多展示三个。折叠时第二、第三个指标只有能完整放下才显示。
+
+[`NotificationCompat.MetricStyle`](https://developer.android.com/reference/androidx/core/app/NotificationCompat.MetricStyle) 从 `androidx.core:core` 1.19.0 开始提供，构造器标有 `@RequiresApi(37)`。建议按 API 级别分支：在 API 37 上构造指标模板，低版本把关键信息放进普通通知正文。兼容库文档说明，低版本回退到标准布局时不显示指标。
+
+如果用户说“计时没更新”，先分清应用发的是固定数值还是计时基准。普通业务数值变化要由应用更新通知，仍受 NMS 限速。`Metric.TimeDifference` 可以把计时基准交给系统 Chronometer，应用无需每秒调用 `notify()`，暂停、继续或基准变化时再更新即可。
 
 <!-- gracker-diagram: ch08-06-28-metric-style -->
 ![MetricStyle 的数值更新与计时特例](../../assets/diagrams/ch08/ch08-06-28-metric-style.png)
@@ -377,15 +408,11 @@ Android 16（API 36）的 `Notification.ProgressStyle` 和 Android 17（API 37�
 
 Live Update 是一种获得系统突出展示的资格，与具体某个 notification style 是两回事。当前 [Live Update 文档](https://developer.android.com/develop/ui/views/notifications/live-update) 要求通知使用标准 style、`BigTextStyle`、`CallStyle`、`ProgressStyle` 或 `MetricStyle`，声明 `POST_PROMOTED_NOTIFICATIONS`，请求 promoted ongoing（提升展示的持续通知），并满足 ongoing、content title、channel 等通用条件。
 
-自定义内容 View、group summary（通知组摘要）、colorized=true 和 `IMPORTANCE_MIN` 不符合通用资格；用户和 OEM 还可以把这些通知降级，或者加上额外条件。
+自定义内容 View、group summary（通知组摘要）和 `colorized=true` 都不符合通用资格。标题检查要看 style：固定 r1 的 `hasTitle()` 对 `CallStyle` 检查通话对象 `Person` 的名称是否非空；开启 `apiMetricStyle` 时，`MetricStyle` 可以不设 `contentTitle`，提升展示后可用指标或应用名补位。
 
-`MetricStyle` 文档允许 promoted 状态下用 metric / App 名补位标题；通用资格页则要求 content title。固定 r1 的 `hasTitle()` 对开启相应 flag 的 MetricStyle 有特殊分支，所以这里的例外有实现依据，不必判定为文档矛盾。
+从 API 36 起，`Notification.hasPromotableCharacteristics()` 可查通知本身是否符合要求，`NotificationManager.canPostPromotedNotifications()` 可查应用是否获准发布提升展示的通知。两项都返回 `true`，通知仍可能没被提升。例如在固定 r1 中，[NMS 的 `isPromotable()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/notification/NotificationManagerService.java#9855) 还会排除 importance 小于等于 `IMPORTANCE_MIN` 的渠道，以及系统内部用 `isBundleChannel()` 识别的聚合渠道。用户可以降级通知，OEM 也能附加条件。判断结果要看系统处理后的 `FLAG_PROMOTED_ONGOING`。
 
-
-在 API 37 上，我们应同时调用 `Notification.hasPromotableCharacteristics()` 和 `NotificationManager.canPostPromotedNotifications()`，分别核对内容特征与应用提升权限；两项都通过，也还不保证每次都被提升——最终 `FLAG_PROMOTED_ONGOING`、channel、用户与 OEM 条件要单独核对，只凭 style 推测不出来。
-
-
-Android 17 的 Semantic Coloring API 为安全、警示、危险和中性信息提供系统定义的语义色。它让不同系统界面上的颜色含义保持一致，但降低更新频率、控制图片成本这些事，还是要另外自己做。
+Android 17 的 [Semantic Coloring API](https://developer.android.com/about/versions/17/features#live-update) 为安全、警示、危险和中性信息提供语义色。[文字样式可能被移除](https://developer.android.com/reference/android/app/Notification#createSemanticStyleAnnotation%28int%29)，即使没有颜色，文案也要能表达原意。语义色不改变通知更新频率和图片处理成本的排查方法。
 
 
 ## channel importance 与传输优先级分别控制
@@ -414,21 +441,22 @@ Android 13（API 33）起，普通通知需要 `POST_NOTIFICATIONS` 运行时权
 
 ## 端到端观测：每段使用自己的时钟
 
-做端到端关联时，我们用同一个 `message_trace_id`（单条消息的关联 ID）把服务端和设备事件串起来；registration token（设备注册令牌）、完整 payload 和用户消息正文不要上传。发送 FCM 请求时可额外设置不含个人信息的 analytics label 或服务端批次字段，与 BigQuery 导出或 Aggregate Delivery Data（聚合交付数据）的分组维度对齐。analytics label 要用受控的低基数值，每条消息的 trace ID 各自当成一个新 label 的做法要避免。
+查单条消息时，用同一个 `message_trace_id` 关联业务服务端和设备上能采到的事件。埋点不要上传 registration token（设备注册令牌）、Firebase Installation ID（FID）、完整 payload 或消息正文。[HTTP v1 的 `Message` 定义](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages) 已将目标字段 `token` 标为弃用，建议改用 `fid`。两者都不要拿来做 trace ID。
 
-
-聚合交付数据的粒度停在批次和维度这一级，单条 `message_trace_id` 的设备链路在它里面查不到。
+查一批消息时，[FCM Data API](https://firebase.google.com/docs/reference/fcmdata/rest/v1beta1/projects.androidApps.deliveryData/list) 按应用、日期和 analytics label 分组。没有 label 的消息在同一应用、同一天归到一起。自定义批次号只留在服务端，FCM 就无法按它分组。需要对齐两边的数据时，选少量不含个人信息的 label，别给每条消息分配一个新 label。使用 analytics label 需集成 Analytics SDK 并开启与 Firebase 的数据共享。
 
 | 阶段 | 推荐字段 | 时钟说明 |
 |---|---|---|
 | 服务端发送 | `fcm_request_start/end`、priority、TTL、collapse key、analytics label、FCM 响应 message ID | 服务端单调时钟计算请求耗时，墙钟用于跨系统粗略关联 |
-| FCM 传输 | delivered、pending、dropped、delay reason、proxy / deprioritized ratio；启用 BigQuery 导出时的消息事件 | FCM 侧数据使用 Firebase / Google Play services 口径；聚合数据按批次或维度对齐，不是单条端侧 trace |
-| SDK callback | `RemoteMessage.sentTime`、original / delivered priority、callback wall time | 只覆盖会进入 callback 的消息 |
+| FCM 传输 | 交付、等待、丢弃、延迟原因、代理和降级比例；启用 BigQuery 导出时的消息事件 | FCM Data API 按应用、日期和 label 聚合，查不到单条设备 trace |
+| SDK callback | `RemoteMessage.sentTime`、original / delivered priority、callback wall time | 只覆盖进入回调的消息；`sentTime` 是发送时的 Unix 时间戳（毫秒），不能与设备的 `elapsedRealtime` 直接相减 |
 | App 发布 | build、notify duration、process state bucket、permission / channel state | 设备内阶段使用 `elapsedRealtime` 单调时钟 |
 | SystemUI | apply / reapply、row inflation、主线程和 inflation executor 状态 | 需要 Perfetto、平台日志或 userdebug 调试版本能力 |
 | 用户行为 | impression、tap、dismiss | 必须说明事件来源和适用消息形态 |
 
-读这些数据时先分清各自说明什么。FCM BigQuery 中的 `MESSAGE_DELIVERED` 表示消息已交给设备上的 FCM SDK，离“通知已经显示”还差后半程。Aggregate Delivery Data 经过抽样和聚合，并且延迟提供，适合观察比例和趋势，单设备 trace 还得单独做。代理 notification 在普通 FCM / GA 指标中可能形成缺口，要结合 Proxy Notification Insights 查看。
+BigQuery 中的 `MESSAGE_DELIVERED` 只表示设备上的 FCM SDK 收到消息。查不到这个事件，先核对[导出设置](https://firebase.google.com/docs/cloud-messaging/understand-delivery)：BigQuery 导出需要 Google Analytics，Android FCM SDK 从 20.1.0 起支持导出设备交付数据，应用级默认关闭，实例级设置优先。代理通知的分析数据需要 FCM SDK 24.0.0 及以上，等应用启动后才会上报，应用没打开就可能一直缺失。
+
+FCM Data API 不依赖 Google Analytics，数据有抽样、舍入和延迟。按 `v1beta1` 字段定义，降级比例 `messageInsightPercents.priorityLowered` 的分母是已接受的消息数 `countMessagesAccepted`，代理展示比例 `proxyNotificationInsightPercents.proxied` 的分母是已接受的通知数 `countNotificationsAccepted`。不能把两个百分比相加，当成高优先级消息中受影响的比例。
 
 
 旧 AndroidConfig 的后台 notification message 不进入业务 `onMessageReceived()`，应用也就无法在消息到达时写入自定义 callback 埋点。若产品必须取得应用处理和自定义展示的记录，可以选择 data message，但应用要自行满足进程生命周期与后台执行约束；这项选择会同时影响可靠性、功耗和用户体验。
@@ -501,7 +529,7 @@ common kernel 的 Binder 代码能解释的，是 App、NMS 与 SystemUI 之间�
 
 | Android 版本 | 相关变化 |
 |---|---|
-| Android 12 / API 31 | 后台启动 FGS 受限；交付后仍为 high 的 FCM 消息是短暂豁免之一 |
+| Android 12 / API 31 | target 31+ 的应用在后台启动 FGS 受限；交付后仍为 high 的 FCM 消息是短暂豁免之一 |
 | Android 13 / API 33 | `POST_NOTIFICATIONS` 运行时权限影响普通通知可见性 |
 | Android 14 / API 34 | target 34+ 的 FGS 需要声明适用类型和对应权限 |
 | Android 16 / API 36 | `Notification.ProgressStyle` 与 promoted ongoing / Live Update 能力 |
@@ -512,7 +540,7 @@ FCM SDK、Google Play services 和 Android 平台版本要分别记录。即使�
 
 ## 小结
 
-回头看整条链路，推送性能要按各段的责任来分析。FCM 负责在云端接受消息并向设备传输，应用在 data message 或前台路径中处理 callback。NMS 同步完成校验和入队前工作，SystemUI 随后异步创建或复用通知内容。`notify()` 返回、FCM 记录 `MESSAGE_DELIVERED` 和用户看到通知，是三个不同事件。
+`MESSAGE_DELIVERED`、`notify()` 返回和用户看到通知，是三个不同事件。FCM 负责接受和传输消息。旧 `AndroidConfig` 的 data message 和前台消息走业务回调；v2 要看消息意图和客户端实际入口。通知发布时，NMS 同步完成校验和入队前工作，SystemUI 异步创建或复用通知内容。
 
 NMS 用可配置的 EWMA 限制更新速率，SystemUI 支持异步 apply / reapply `RemoteViews`，`MetricStyle` 与 Live Update 则增加了系统模板和突出展示资格。要让推送稳定及时，需要发送用户可见内容、合理设置 priority、缩短 callback、合并高频更新，并按阶段留下记录；固定毫秒常量和未公开的 Play services 内部行为，都当不成可靠依据。
 
