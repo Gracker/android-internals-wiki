@@ -1,7 +1,7 @@
 ---
 title: MainThread、RenderThread 与 Hardware Layer
 chapter: '2.4'
-status: finalized
+status: ready-for-review
 section: '2.4'
 applicable_versions: Android 5.0 (API 21) - Android 17 (API 37)
 last_verified: '2026-12-17'
@@ -10,7 +10,8 @@ confidence: medium
 last_idle_audit_at: '2026-11-13T14:41:54+08:00'
 last_rework_at: '2026-12-17T13:43:03+08:00'
 last_deep_review_at: '2026-12-17T16:49:06+08:00'
-last_source_verified_at: '2026-12-17'
+last_body_apply_at: '2026-12-30T15:18:50+08:00'
+last_source_verified_at: '2026-12-30'
 verification_scope_note: >-
   Android 17 source checks cover View recording and animation drivers, DrawFrameTask wakeups,
   image pinning and Bitmap uploads, GL/Vulkan submission, slot reuse, unsignaled latching,
@@ -18,6 +19,8 @@ verification_scope_note: >-
   Hardware Layer promotion, allocation, damage, debug overlays, TextureView and PixelCopy.
   Compose UI 1.11.4 and kernel checks are scoped to the cited code. SQL tested on synthetic
   traces only; no device benchmarks, vendor driver validation or full historical survey.
+  The 2026-12-30 checks cover only the cited Android Developers guidance and the 2026-12-28
+  androidx-main snapshots of Metric.kt, FrameTimingQuery.kt and Offset.kt, not a release tag.
 sources:
 - type: aosp
   path: platform/frameworks/base/libs/hwui/renderthread/RenderThread.cpp
@@ -176,6 +179,27 @@ sources:
   path: Writer/rendering_pipelines/S04_textureview_type.md
 - type: obsidian
   path: Writer/rendering_pipelines/S07_software_offscreen_type.md
+- type: obsidian
+  path: DeepResearch/2026-12-28-Compose迁移与性能回归-深度调研.md
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics
+- type: official
+  path: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview
+- type: official
+  path: https://developer.android.com/codelabs/jetpack-compose-performance
+- type: official
+  path: https://developer.android.com/develop/ui/compose/performance/bestpractices
+- type: official
+  path: https://developer.android.com/develop/ui/compose/tooling/tracing
+- type: official
+  path: https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt
+  note: 2026-12-28 snapshot, lines 181–205 and 226–249
+- type: official
+  path: https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt
+  note: 2026-12-28 snapshot, lines 25–78, 100–107, 120–137 and 191–247
+- type: official
+  path: https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Offset.kt
+  note: 2026-12-28 snapshot, lines 110–113 and 258–268
 tags:
   - renderthread
   - mainthread
@@ -664,6 +688,19 @@ ORDER BY s.ts;
 ```
 
 `s.dur` 是切片起止之间的时间，包含线程睡眠和等 CPU 的时间。筛出长切片后，还要看调度轨道、GPU 工作、fence 和 FrameTimeline。
+
+#### 从 Macrobenchmark 的帧耗时回到 Trace
+
+列表从 Views 迁到 Compose，滚到同一行时截图一样，滚动也一样流畅吗？我们可以在同一台真机上，用相同的编译模式、列表数据和滑动路径，对比迁移前后 `FrameTimingMetric` 给出的帧耗时分布。首次进入页面要单独测。比如在 `setupBlock` 里已经打开了页面，`measureBlock` 只做滚动，这次打开页面的耗时就没算进去。[来源: Compose 性能实战课](https://developer.android.com/codelabs/jetpack-compose-performance) [来源: Macrobenchmark 的准备与测量步骤](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
+
+在 2026-12-28 的 `androidx-main` 源码快照里，`FrameTimingMetric` 用 `FrameTimingQuery` 配对切片、计算时间差，再把纳秒换成毫秒。核对项目结果时，要看实际依赖的 `benchmark-macro` 版本。[来源: Metric.kt:226–249](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/Metric.kt#L226-L249)
+
+- `frameDurationCpuMs` 从进程主线程的 `Choreographer#doFrame` 开始，算到同一帧 RenderThread 上以 `DrawFrame` 开头的切片结束。比如主线程在 `postAndWait` 里等 RenderThread 处理完上一帧，这段等待也算在内。别把这个时间跨度当成两条线程的 `Running` 时间之和。[来源: FrameTimingQuery.kt:25–65、102](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L25-L102)
+- `frameOverrunMs` 从 Android 12（API 31）起可用。查询取 App 的 actual 切片和 RenderThread 绘制切片中较晚的结束时刻，减去 expected 切片的结束时刻。正值表示超时，负值表示还有余量。源码注释解释了为什么要取较晚的一个：actual 切片有时会过早结束，直接用它的结束时刻算，会低估耗时。[来源: FrameTimingQuery.kt:77–78、104–107](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L77-L107)
+
+即使迁移后 `frameOverrunMs` 的 P95、P99 从负变正，单凭这两个数也判断不了是不是重组拖慢了主线程。回到这段滚动的 Trace，找出错过截止时间的那一帧，对齐 `doFrame`、`DrawFrames` 和线程调度轨道，先分清主线程是在执行组合、布局，还是在等 CPU 或 RenderThread。[来源: 帧指标与分位数](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) [来源: FrameTimingQuery.kt:100–107](https://github.com/androidx/androidx/blob/androidx-main/benchmark/benchmark-macro/src/main/java/androidx/benchmark/macro/perfetto/FrameTimingQuery.kt#L100-L107)
+
+要查哪次状态读写触发了重组，可以单独录一份重组追踪。按官方文档，设备需要 API 29 或以上版本，`runtime-tracing` 需要 1.13.0 或更高版本。重组追踪比普通组合追踪开销高，只用于调试。复测帧耗时前先关掉它。[来源: Compose 系统追踪文档](https://developer.android.com/develop/ui/compose/tooling/tracing)
 
 ### 六种常见 Trace 组合
 
@@ -1250,6 +1287,10 @@ Box(
 ```
 
 用 Offscreen 时，如果一部分内容没画出来，先对照绘制坐标和 layer bounds（图层范围）。超出这个范围的内容会在离屏绘制时被裁掉。只有 rotation/translation 变化且内容不变时，复用概率较高；state 变化导致内容重新绘制时，离屏结果也要更新。优化 Compose 时，recomposition（状态变化触发的重算）、measure/layout、draw layer、宿主 RenderThread 与 GPU 要一起看，别把所有成本都归到 `graphicsLayer`。
+
+比如，标题跟着列表滚动，截图能看出标题的位置，却看不出移动它时有没有触发重组。在组合函数里先读滚动值，再把算好的偏移量传给 `Modifier.offset(x, y)`，滚动值变化就可能触发重组。如果只需要移动标题，可以在 `Modifier.offset { ... }` 的 lambda 里读滚动值，把读取推迟到布局阶段，省去这次读取引起的重组。只把算好的值包进 lambda，读取时机没变。[来源: Compose 性能实践，推迟状态读取](https://developer.android.com/develop/ui/compose/performance/bestpractices)
+
+具体推迟到什么时候？看 Compose Foundation 的 `Offset.kt`（2026-12-28 的 `androidx-main` 快照），`OffsetPxNode.measure()` 先测量子元素，到了布局的放置阶段才调用 `offset()` 取偏移量。对比两种写法时，先看滚动期间主线程上的组合和布局切片，再看同一段滚动的帧耗时。[来源: Offset.kt:258–268](https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation-layout/src/commonMain/kotlin/androidx/compose/foundation/layout/Offset.kt#L258-L268)
 
 ### 与 TextureView、SurfaceFlinger Layer 的区别
 
