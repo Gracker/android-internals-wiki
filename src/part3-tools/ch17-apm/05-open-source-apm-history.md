@@ -2,7 +2,7 @@
 title: 历史开源 APM：BlockCanary、ArgusAPM、AndroidGodEye、Collie 与 Rabbit
 chapter: '17.5'
 section: '17.5'
-status: finalized
+status: ready-for-review
 consolidated_from:
 - src/part3-tools/ch17-apm/06-blockcanary.md
 - src/part3-tools/ch17-apm/08-argusapm.md
@@ -91,6 +91,7 @@ sources:
 last_verified: '2026-10-26'
 last_verified_against: 六个上游默认分支 HEAD、对应固定源码与 GitHub Release / tag；Collie 1.1.8 tag 与 master 分开；AOSP android-17.0.0_r1、API 37 SDK 和 Android Developers 帧指标 / AGP 契约；未运行旧项目的 Android 17 App
 last_idle_audit_at: '2026-10-07T22:35:34+08:00'
+last_rework_at: '2026-12-31T13:40:39+08:00'
 verification_scope_note: 版本范围覆盖第三方 APM 工具的 Android 兼容性窗口，并非逐个 Android 版本复跑全部模块。AOSP 源码固定验证 android-17.0.0_r1；旧工具的实现结论固定到各自 commit，当前状态另以默认分支 HEAD、README 与 GitHub Release 复核。
 ---
 
@@ -128,9 +129,9 @@ Collie 的 1.1.8 tag 指向 `a079c99d`，与本文分析的 master `bfdc6782` �
 
 ## BlockCanary：保留 Looper 长消息原理
 
-我们从 BlockCanary 1.5.0 看起：它用公开的 `Looper.setMessageLogging()` 安装 `Printer` 回调，拿到主线程每次 `Message` dispatch（从开始执行到执行结束）的起止时刻，再由后台线程采样主线程 Java 栈。
+我们从 BlockCanary 1.5.0 看起。它用公开的 `Looper.setMessageLogging()` 注册 `Printer` 回调，在主线程每次 `Message` dispatch（从开始执行到执行结束）前后记录时间，后台线程则在这期间采样主线程的 Java 栈。消息日志默认关闭，开启后会增加开销。
 
-它测到的是一次 dispatch（消息开始执行到执行结束） 的 wall time（实际经过时间）；delivery delay（消息入队后未执行的等待）和从输入处理、RenderThread、GPU 执行到画面 present（提交显示）的完整帧流水线，都在这个测量窗口之外。
+BlockCanary 把两次回调之间的 wall time（实际经过时间）记作一次 dispatch 的耗时。消息出队后才有第一次回调，所以排队时间不算在内，delivery delay（从预定投递时刻到开始分发的延迟）也测不到。只看这两个时间点，还原不了从输入处理、RenderThread、GPU 执行到画面 present（提交显示）的完整帧流水线。
 
 固定源码的 Android 版本属性仍为 1.5.0，使用 AGP 2.2.2、`compileSdk 23` 和 `targetSdk 22`。analyzer manifest 声明旧存储与电话权限，Android UI 模块的 Activity 带 intent-filter 却没有显式 `exported`；通知代码未建 channel，`PendingIntent` 只有 `FLAG_UPDATE_CURRENT`，`BlockInfo` 还尝试读取设备 ID。现代宿主要分别处理清单合并、通知、mutability、存储和标识权限；无论借用原理还是维护迁移分支，都要按 Android 17 重新验收，兼容方案要宿主自己来出。
 
@@ -148,7 +149,7 @@ Collie 的 1.1.8 tag 指向 `a079c99d`，与本文分析的 master `bfdc6782` �
 <!-- gracker-diagram: ch17-05-03-block-sampling-window -->
 ![dispatch窗口内的延迟采样](../../assets/diagrams/ch17/ch17-05-03-block-sampling-window.png)
 
-图：阈值1000ms、间隔300ms的示例，名义采样约在800ms和1100ms，结束时还需区间内有栈。 非实测时间轴；任务排队和抓栈耗时会推迟采样，默认间隔其实是1000ms。
+图：阈值为 1000 ms，采样间隔从默认的 1000 ms 改为 300 ms。约 800 ms 和 1100 ms 是推算的采样时刻，未经实测，任务排队和抓栈会推迟采样。要生成报告，还得在这次 dispatch 期间采到栈。
 
 采样栈只说明取样瞬间主线程停在什么位置。wall time 很长、thread CPU time（该线程占用 CPU 的时间）却很短时，我们要再借 Perfetto（Android 系统 trace 分析工具） 区分 Runnable 饥饿（可运行却长期抢不到 CPU）、Binder 跨进程调用、锁等待或 I/O；两者都长，才更接近持续占用 CPU。
 
@@ -189,7 +190,7 @@ ArgusAPM 是 360 在 2018 年开源的客户端 APM。它把编译期织入、�
 
 构建期的问题集中在插件一侧：旧 Gradle 插件依赖 `AppExtension`、`registerTransform()` 与旧 AGP 内部类型，consumer rules（随 AAR 传给宿主的 R8 规则）还包含无参数 `-dontwarn`、`-dontoptimize` 和宽泛 keep；R8 负责压缩、优化和混淆 Java/Kotlin 字节码。迁移时我们改用按 variant（构建变体） 工作的 Android Components Instrumentation/Artifacts API，并重新验证 Kotlin、协程、lambda、R8、增量构建与插桩失败行为。替换一个类名，离完成迁移还差得远。
 
-运行时要移除的东西也不少：`ActivityThread.mInstrumentation` 反射、`/data/anr`、旧动态广播、`NetworkInfo`、不可重置设备标识、外部存储根目录和全局 WebView JS bridge（JavaScript 与 Java 的双向调用入口）。本轮所读核心 Java 源码没有给出 native 采集实现；即使所用核心 AAR 不带 native `.so`（原生共享库），宿主 uploader 或其他组合 SDK 仍要自己满足 16 KB page size（原生库装载对齐）要求。
+运行时要移除的东西也不少：`ActivityThread.mInstrumentation` 反射、`/data/anr`、旧动态广播、`NetworkInfo`、不可重置设备标识、外部存储根目录和全局 WebView JS bridge（JavaScript 与 Java 的双向调用入口）。我们查过的核心 Java 源码没有给出 native 采集实现；即使所用核心 AAR 不带 native `.so`（原生共享库），宿主 uploader 或其他组合 SDK 仍要自己满足 16 KB page size（原生库装载对齐）要求。
 
 存储层最容易读错的是 `DbCache` 的写库节奏：15 秒和 100 条是写库的触发条件，离“严格每 15 秒或最多 100 条”的持久化保证还有距离。每次收数据都重置延时；距上次写库达到 15 秒或列表达到 100 条时投递写库消息，否则从最近一次收数再等 15 秒。100 只是触发阈值，Handler 队列和列表没有硬容量上限。Provider 返回成功只表示消息已入队；进程在事务提交前退出仍会丢数据，事务回滚前已从列表移除的项也缺少恢复路径。
 
@@ -310,7 +311,7 @@ Rabbit 的 Gradle 插件直接调用 `registerTransform()`，还使用 `com.andr
 迁移工作远不止把父类名称换成 `AsmClassVisitorFactory`：逐类修改字节码适合 Instrumentation API；要读全工程 class 或改整体构建产物时，我们再评估 `ScopedArtifacts`。迁完还要验证：
 
 - 插桩范围是当前 module、整个 project，还是包含外部依赖。
-- 增量构建、configuration cache（复用配置阶段结果的缓存）和并行构建是否稳定。
+- 增量构建、configuration cache（复用 Gradle 配置阶段结果的缓存）和并行构建是否稳定。
 - R8 前后类名、方法签名与 mapping（混淆前后名称对照表）的关联是否正确。
 - Kotlin、协程、Compose 生成代码及 desugaring（改写为低版本可运行字节码）后的结构是否符合假设。
 
@@ -342,7 +343,7 @@ Matrix 上游 README 把自己描述为微信使用的 **plugin style、non-inva
 
 “non-invasive”说的是接入形态；运行时有没有 Hook（拦截并转接原调用）、字节码插桩或额外开销，这三个字保证不了，每个 Canary 的采集原理和预算我们仍要单独审查。
 
-Matrix 的 Trace Gradle 插件在固定 commit 中仍由 `MatrixTraceInjection` 调用 `AppExtension.registerTransform()`，配套 transform 类还依赖 `com.android.build.api.transform.*`。README 声明的支持范围是 AGP 3.5.0、4.0.0 和 4.1.0；示例工程用 AGP 7.2.2，这只说明仓库示例停留在 Transform 尚未删除的年代，本轮也尚未成功运行过它。AGP 8.0 删除该 API 之后，插件就没有可调用的兼容入口了。
+Matrix 的 Trace Gradle 插件在固定 commit 中仍由 `MatrixTraceInjection` 调用 `AppExtension.registerTransform()`，配套 transform 类还依赖 `com.android.build.api.transform.*`。README 声明的支持范围是 AGP 3.5.0、4.0.0 和 4.1.0；示例工程用 AGP 7.2.2，这只说明仓库示例停留在 Transform 尚未删除的年代，我们也尚未成功运行过它。AGP 8.0 删除该 API 之后，插件就没有可调用的兼容入口了。
 
 不启用 Trace 插件时，Resource Canary、IO Canary 这些运行时模块可以分别评估；但“绕开 Gradle 插件”离“整个 Matrix 组合已兼容 Android 17”还差得远。我们要按 artifact（可单独依赖或发布的构建制品）、初始化路径和设备组合出具测试结果。
 
@@ -413,7 +414,7 @@ Android 从 36.1 开始允许 minor SDK（次版本 SDK）增加 API。`Build.VE
 
 存量项目接入旧库前，我们至少完成以下检查：
 
-- 在目标 AGP、Gradle、JDK、Kotlin、R8 与 configuration cache（复用 Gradle 配置阶段结果的缓存） 组合上构建。
+- 用目标版本的 AGP、Gradle、JDK、Kotlin 和 R8 构建，configuration cache 的开关设置与目标工程保持一致。
 - 在 Android 8、11、15、16、17 以及主要厂商 ROM（厂商定制系统） 上运行核心用例。
 - 检查 library manifest 合并结果，包括权限、Provider、Receiver、Service 和 `exported` 属性。
 - 测量空闲、正常交互、异常高峰三种场景的 CPU、内存、线程、I/O、网络与包体增量。
@@ -439,7 +440,7 @@ Android 从 36.1 开始允许 minor SDK（次版本 SDK）增加 API。`Build.VE
 
 `ApplicationExitInfo` 是进程退出后留下的历史信息，常在后续启动读取；同一应用的主进程仍活着时，也可查询已经退出的其他进程。一次 ANR 没有走到进程退出，就别指望马上出现对应退出记录。崩溃现场的最小持久化仍要自己做；profiling 也可能被限频、拒绝或产物缺失，所以采集链必须允许“只有事件、没有附件”的样本。
 
-下面这张图展示最小 SDK 中各线程和存储层的职责；TTL（Time To Live）表示本地记录的到期清理规则：
+图中的 TTL（Time To Live，有效期）指本地记录的保留时长，存储层据此清理过期记录。
 
 <!-- gracker-diagram: ch17-05-27-minimal-sdk-data-flow -->
 ![最小SDK的线程与持久化职责](../../assets/diagrams/ch17/ch17-05-27-minimal-sdk-data-flow.png)
@@ -514,7 +515,7 @@ Collie 的无界队列提醒我们：把工作移出主线程只解决了调用�
 - **采样规则**：按 stable hash（同输入同输出的哈希）选择用户或设备，再叠加版本、页面、异常类型和时间窗口。
 - **预算限制**：约束单位时间事件数、附件字节数、CPU 时间、磁盘占用和单次上传大小。
 
-配置要有递增的配置发布版本号（回滚旧内容也发布新版本）、签名或可信传输、TTL（配置有效期） 和本地默认值。客户端事件必须携带生效的 `config_version` 、采样单位与 `sample_rate`，否则服务端解释不了版本之间的数量变化。
+远程配置也要设 TTL，并准备好本地默认值。配置发布版本号要递增（回滚旧内容也发布新版本），下发时要有签名或采用可信传输。客户端事件必须携带生效的 `config_version`、采样单位与 `sample_rate`，否则服务端解释不了版本之间的数量变化。
 
 对 Crash 和 Android 17 的 ANR warning 来说，等回调到来再去读复杂远程配置就晚了：关键阈值和脱敏规则要提前解析成内存快照（只读配置），异常路径只读这份快照。
 
