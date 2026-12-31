@@ -4,9 +4,10 @@ chapter: '26.7'
 section: '26.7'
 status: finalized
 applicable_versions: Android 15 (API 35) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: Current Android Developers ApplicationStartInfo and ActivityManager docs reviewed 2026-10-25, current startup/Macrobenchmark/ProfilingTrigger/SystemClock docs, and AOSP android-17.0.0_r1 start tracker/ActivityThread/ActivityMetricsLogger sources; clock, listener implementation and source-event37.2 boundaries checked; host stubs only
+last_verified: '2026-12-31'
+last_source_verified_at: '2026-12-31'
+last_verified_against: Android Developers startup, exit, SystemClock, profiling and Macrobenchmark references; android-17.0.0_r1 tracker, AMS, ActivityManager, ActivityThread, ProcessList, ActiveServices, ActivityMetricsLogger and ProfilingTrigger; 37.2 source event excluded from 37.0; Kotlin compiled against API 36 stubs, no device test
+last_idle_audit_at: '2026-12-31T10:43:10+08:00'
 confidence: high
 sources:
 - type: legacy-reference-preserved
@@ -24,11 +25,21 @@ sources:
 - type: official
   path: https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessStartReasons(int)
 - type: official
+  path: https://developer.android.com/reference/android/app/ApplicationExitInfo
+- type: official
+  path: https://developer.android.com/reference/android/os/SystemClock
+- type: official
+  path: https://developer.android.com/reference/android/os/ProfilingManager
+- type: official
+  path: https://developer.android.com/reference/android/os/ProfilingResult
+- type: official
   path: https://developer.android.com/reference/android/os/ProfilingTrigger
 - type: official
   path: https://developer.android.com/about/versions/17/features
 - type: official
   path: https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/will-my-profile-always-be-collected
 - type: legacy-reference-preserved
   path: frameworks/base/core/java/android/app/ApplicationStartInfo.java
 - type: legacy-reference-preserved
@@ -39,6 +50,18 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationStartInfo.java
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityManager.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActiveServices.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
 - type: aosp
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java
 - type: official
@@ -65,7 +88,7 @@ last_rework_at: '2026-08-15T20:39:58+08:00'
 
 启动耗时要结合启动类型、启动原因和前一次进程状态解释。桌面图标触发的冷启动、最近任务恢复、广播拉起和低内存后的状态恢复，即使首帧耗时相同，优化方向也可能完全不同。
 
-Android 15 / API 35 引入 `ApplicationStartInfo`，为应用提供系统侧的启动记录：进程身份、启动原因、冷/温/热类型、启动状态和单调时钟时间戳。冷启动从创建进程开始，温启动会复用部分已保存状态，热启动把仍在运行的应用带回前台。
+Android 15 / API 35 引入 `ApplicationStartInfo`，为应用提供系统侧的启动记录：进程身份、启动原因、冷/温/热类型、启动状态和单调时钟时间戳。冷启动需要创建进程，温启动的常见场景是在已有进程中重建 Activity，热启动则把已有 Activity 带回前台。
 
 业务侧仍需记录首页何时可用、页面路由、异步数据完成和产品场景；Perfetto 与 `ProfilingManager` 继续用于还原线程、调度、输入输出（I/O）和 Binder 进程间通信等运行时现场。
 
@@ -81,9 +104,9 @@ Android 15 / API 35 引入 `ApplicationStartInfo`，为应用提供系统侧的�
 | 业务体验记录 | 用户从哪个入口进入，何时看到主内容并可交互 | route（页面路由）、scene（入口场景）、home ready（首页可用）、业务阶段 |
 | 重型诊断附件 | 慢在主线程、I/O、锁、Binder、渲染还是类加载 | Perfetto system trace、stack sampling（定期抽取调用栈） |
 
-`ApplicationStartInfo` 不能单独定位慢代码，也不能替代 TTID / TTFD 的平台指标。TTID（time to initial display）表示从系统收到启动 Intent 到首帧显示的时间；TTFD（time to full display）表示从同一起点到应用达到可用状态并调用 `reportFullyDrawn()` 的时间。
+`ApplicationStartInfo` 不能单独定位慢代码，也不能替代 TTID / TTFD 的平台指标。TTID（time to initial display）表示从系统收到启动 Intent 到首帧显示的时间。TTFD（time to full display）从同一起点算到应用可用，需要应用通过 `reportFullyDrawn()` 通知系统。没有这个信号，系统就不会报告 TTFD。
 
-它给每条启动样本补上系统归因，并为业务时间戳和诊断附件提供共同的进程、启动类型与时间基准。
+把系统记录和业务样本关联起来时，先核对进程身份和启动时间。即使是同一进程，前后两次打开页面也可能对应不同的启动记录。
 
 <!-- gracker-diagram: a292-01-three-start-evidence-layers -->
 ![启动归因由系统、业务和重型附件共同建立](../../assets/diagrams/ch26/a292-01-three-start-evidence-layers.png)
@@ -96,31 +119,34 @@ Android 15 / API 35 引入 `ApplicationStartInfo`，为应用提供系统侧的�
 
 `ActivityManager#getHistoricalProcessStartReasons(maxNum)` 返回调用应用最近的启动记录，按时间从近到远排序。系统使用环形缓冲区保存记录：空间有限，新记录会逐步替换较早记录。`maxNum = 0` 表示不额外限制返回条数，但结果仍受系统缓冲区容量限制。
 
+在 `android-17.0.0_r1` 中，公开查询按调用方 UID 汇总记录，不按当前 PID 筛选。多进程应用只查一条，拿到的可能是另一个进程的启动记录。需要定位本次启动时，结合 `processName`、PID 和 `START_TIMESTAMP_LAUNCH` 核对，不能只取列表第一项。
+
 历史查询可能包含尚未完成的启动记录。startup state 表示系统收集这条记录的进度，start type 才表示冷、温或热启动。读取后先看 `getStartupState()`，再决定哪些字段可用：
 
-| startup state | 保证的内容 | 处理方式 |
+| startup state | API 文档列出的可用字段 | 处理方式 |
 |---|---|---|
 | `STARTUP_STATE_STARTED` | `START_TIMESTAMP_LAUNCH` 和始终可用的身份/原因字段 | 可用于提前判断启动原因；不要强行读取启动类型 |
 | `STARTUP_STATE_ERROR` | 不保证新增阶段时间戳 | 记录错误状态和已有字段，不计算完整启动耗时 |
-| `STARTUP_STATE_FIRST_FRAME_DRAWN` | 额外保证 `APPLICATION_ONCREATE`、`BIND_APPLICATION`、`FIRST_FRAME` | 可以进入首帧分析；其他 timestamp 仍逐项判空 |
+| `STARTUP_STATE_FIRST_FRAME_DRAWN` | 另列出 `APPLICATION_ONCREATE`、`BIND_APPLICATION`、`FIRST_FRAME` | 可以分析首帧；计算每段耗时前仍要检查起止字段 |
+
+为什么到了首帧还要查字段？`android-17.0.0_r1` 的 `AppStartInfoTracker` 收到并写入 `FIRST_FRAME` 就更新状态，不检查 `BIND_APPLICATION` 和 `APPLICATION_ONCREATE`。例如，在已有进程里重建 Activity，应用不需要再执行一次 `Application.onCreate()`。这次启动缺少进程初始化时间戳时，保留缺失值，别从上一次冷启动借用。
 
 `getStartType()` 只在 `STARTUP_STATE_FIRST_FRAME_DRAWN` 时有保证。尚未完成的记录可能返回 `START_TYPE_UNSET`，也可能已经带有部分值；线上协议应使用 nullable 或 `unavailable`，不能把未设置值当成热启动。
 
 <!-- gracker-diagram: a292-02-startup-state-controls-available-fields -->
 ![先看 startupState，再解释类型与阶段字段](../../assets/diagrams/ch26/a292-02-startup-state-controls-available-fields.png)
 
-图：成功冷启动耗时分布不包含失败样本，但ERROR/未完成必须进入失败率、完成率和采集健康护栏。
+图：`STARTED` 只表示读到记录时尚未完成。后续读到同一次启动的首帧或错误状态时，更新原样本，避免把一次启动算成两次。
 
 ### 首帧完成回调
 
-`addApplicationStartInfoCompletionListener(executor, listener)` 在当前启动首帧绘制完成时通知应用。`Executor` 决定在哪个线程执行，listener 接收完成记录。回调不等待 `Activity.reportFullyDrawn()`；当前启动若已经完成，系统会立即把记录投递到指定 executor。每个listener至多回调一次，之后移除。要区分公开说明和版本实现：`android-17.0.0_r1`的ActivityManager用列表保存不同listener，同一`equals`对象重复添加被忽略，经单一Binder回调分发后清空；源码/公开注释仍有“replace existing”措辞。接入层宜统一管理注册和移除，不依赖新listener会覆盖所有旧项。回调是异步的，注册和处理都应避免阻塞主线程。
+`addApplicationStartInfoCompletionListener(executor, listener)` 监听首帧绘制完成，不等 `Activity.reportFullyDrawn()`。每次注册至多回调一次，触发后自动移除。按 API 文档的建议，在后台线程注册，用后台 `Executor` 处理记录。
 
-需要 `START_TIMESTAMP_FULLY_DRAWN` 时，应在调用 `reportFullyDrawn()` 后重新查询记录，或重新注册 listener 取得已经完成的记录。首帧回调拿到的是当时副本，之后不会自行更新。`reportFullyDrawn()`之后立即重读也不应强制要求该key出现；允许系统处理/记录延迟，按有界策略后续upsert，仍缺失则保留未就绪状态，不忙等或补零。
+如果注册时首帧已经画完，还能收到这次启动的记录吗？`ActivityManager` 文档写的是立即投递已完成的记录。但在 `android-17.0.0_r1` 中，`ActivityManagerService` 把注册请求交给 `AppStartInfoTracker.addStartInfoCompleteListener()`，这里只按 UID 保存回调，不查历史。写入 `FIRST_FRAME` 时才会按 UID 分发并移除回调。注册晚了，不能靠重新注册来补取这次启动；收到回调也要核对它属于哪次启动。
 
-<!-- gracker-diagram: a292-03-completion-listener-and-late-fully-drawn -->
-![首帧 listener 不等待 fully-drawn，副本不会自动更新](../../assets/diagrams/ch26/a292-03-completion-listener-and-late-fully-drawn.png)
+首帧回调拿到的副本不会自动更新。需要 `START_TIMESTAMP_FULLY_DRAWN` 时，在 `reportFullyDrawn()` 后调用 `getHistoricalProcessStartReasons(maxNum)`，按进程身份和启动时间匹配原记录。第一次重读可能还没有这个字段，可以限制重试次数，读到后更新原样本；仍然缺失就留空，不忙等、不补零。
 
-图：公开注释仍有replace措辞；接入用单一owner管理注册/移除，不依赖新listener替换全部旧项。
+文档还写到新 listener 会替换旧 listener。这个版本的 `ActivityManager` 会保留不同的 listener，忽略按 `equals()` 判断为重复的注册，通过同一个 Binder 回调分发后清空列表。应用宜统一管理注册，停止监听时显式调用 `removeApplicationStartInfoCompletionListener(listener)`。
 
 ## 字段边界
 
@@ -135,7 +161,7 @@ Android 15 / API 35 引入 `ApplicationStartInfo`，为应用提供系统侧的�
 | `getLaunchMode()` | 启动 Activity 的 launch mode（实例复用模式） | 非 Activity 启动不要过度解释 |
 | `wasForceStopped()` | 是否为应用被 force-stop（强行停止）后的首次进程启动 | 可用于重新注册此前被清理的 alarm（定时任务）、job（调度任务）等 |
 
-external service 指应用绑定后以调用方身份运行、但代码由另一个包提供的服务；这类场景下 UID 字段尤其需要分别保存。
+external service 的代码由另一个包提供。以 `BIND_EXTERNAL_SERVICE` 绑定且服务启用 `android:useAppZygote` 时，`getDefiningUid()` 指向服务提供方。区分 UID 字段的含义，也要看记录能否查到：`android-17.0.0_r1` 的 `AppStartInfoTracker.addStartInfoLocked()` 不保存隔离 UID 的启动记录，隔离进程本身也不能调用上述历史查询。
 
 公开的 start reason 包括 alarm、backup、boot complete、broadcast、content provider、job、launcher、launcher recents、push、service、start activity 和 other。reason 描述启动诱因，同一个原因可能覆盖多种组件，组件类型无法从 reason 推出。
 
@@ -146,23 +172,27 @@ Android 16 / API 36 增加的 `getStartComponent()` 用于区分 Activity、Serv
 `getStartType()` 的公开语义如下：
 
 - `START_TYPE_COLD`：进程从头启动。
-- `START_TYPE_WARM`：系统保留了最少的 `SavedInstanceState`（Activity 状态保存数据）。
+- `START_TYPE_WARM`：按 API 文档的描述，至少保留了 `SavedInstanceState`（Activity 状态保存数据）。
 - `START_TYPE_HOT`：已有应用状态被带回前台。
 - `START_TYPE_UNSET`：启动类型尚未设置。
 
-冷启动耗时分布只纳入满足该指标定义、已完成且`START_TYPE_COLD`的样本；ERROR、未完成和未上报项仍进入启动失败/完成率与数据健康护栏，不能从用户影响分母静默删除。warm 和 hot 分桶统计，不与 cold 聚合。后台 Service、Broadcast、ContentProvider 等进程启动也不进入“首页冷启动”指标；它们属于后台拉起健康度或组件初始化成本。
+拿到 `savedInstanceState` 能断定这次是温启动吗？启动性能指南把进程重启后复用保存状态也列作温启动的例子，但 `android-17.0.0_r1` 的 `ActivityMetricsLogger.TransitionInfo.create()` 先看进程是否在运行。进程不在时，即使任务还在，也按冷启动处理。进程在运行时，只有未新建 Activity 且原 Activity 仍关联进程，才按热启动处理，否则按温启动处理。线上统计保留系统返回的类型，另记业务是否恢复了状态。
+
+首页冷启动耗时只统计符合首页入口定义、已完成首帧且类型为 `START_TYPE_COLD` 的样本。warm 和 hot 分开统计。后台 Service、Broadcast、ContentProvider 启动可能没有界面，不能用缺少首帧来判定首页启动失败。它们单独统计后台拉起情况或组件初始化成本。
+
+看首页启动失败率和完成率时，分母要来自能独立计数的首页启动尝试。保留 `ERROR`、观察窗口结束时仍未完成、未上报这几类样本，分别看失败和采集缺口。仅凭有界的系统历史，数不出从未留下记录的启动，也不能把缺报一律算成失败。
 
 用户入口还要结合 reason 和业务 route：
 
 | 系统字段 | 建议指标分组 |
 |---|---|
-| component 为 Activity，reason 为 `LAUNCHER` 或 `LAUNCHER_RECENTS` | 用户显式启动；cold/warm/hot 分开 |
+| component 为 Activity，reason 为 `LAUNCHER` 或 `LAUNCHER_RECENTS` | 用户显式启动候选；结合业务入口确认，cold/warm/hot 分开 |
 | component 为 Activity，reason 为 `START_ACTIVITY` | 外部跳转、通知或 deep link（深层链接）候选；由业务 entry scene 细分 |
 | component 为 Service/Broadcast/ContentProvider | 后台或组件启动，不进入首页 SLA |
 | reason 为 `PUSH` | 推送拉起与推送点击路径分开，依赖业务事件确认 |
 | reason 为 `OTHER` | 保留原始字段，进入待分类样本 |
 
-Android 15 缺少 start component 时，不要仅凭 reason 把样本永久定类。服务端可以标记 `component_source = unavailable`，并让业务入口补充候选分类。
+Android 15 缺少 start component 时，不要仅凭 reason 把样本永久定类。服务端可以标记 `component_source = unavailable`，并让业务入口补充候选分类。即使有组件字段，也不能指望每个公开常量都在具体路径上出现。例如 `android-17.0.0_r1` 的 `onActivityIntentStarted()` 按 Intent 是否含 `CATEGORY_LAUNCHER` 设置 `LAUNCHER` 或 `START_ACTIVITY`，这条路径不单独标记 `LAUNCHER_RECENTS`。
 
 <!-- gracker-diagram: a292-04-component-reason-and-start-type -->
 ![组件、原因、冷温热是三个独立维度](../../assets/diagrams/ch26/a292-04-component-reason-and-start-type.png)
@@ -171,30 +201,30 @@ Android 15 缺少 start component 时，不要仅凭 reason 把样本永久定�
 
 ## 时间戳协议
 
-`getStartupTimestamps()` 返回非空的 `Map<Integer, Long>`。Map的value是CLOCK_MONOTONIC时基的纳秒数。该tag的ActivityMetricsLogger与ActivityThread用`SystemClock.uptimeNanos()`记录首帧和Application.onCreate等点，不计深睡；`elapsedRealtimeNanos()`计深睡，不能因都叫单调时钟就混算。详见[SystemClock契约](https://developer.android.com/reference/android/os/SystemClock)及[实际取时点](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java)。它不是Unix epoch时间。Map 对象本身非空，但各个 key 仍可能缺失。
+`getStartupTimestamps()` 返回的 `Map<Integer, Long>` 不为 null，具体的 key 可能缺失。时间戳按 `CLOCK_MONOTONIC` 时基记录，单位是纳秒，起点不是 Unix epoch。`android-17.0.0_r1` 的 [ActivityMetricsLogger](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java) 和 `ActivityThread` 分别用 `SystemClock.uptimeNanos()` 记录首帧和 `Application.onCreate()` 的调用时间。这个时钟不计深睡，`elapsedRealtimeNanos()` 则计入深睡。两者不能直接相减，详见 [SystemClock 契约](https://developer.android.com/reference/android/os/SystemClock)。
 
 系统公开的主要 key 包括：
 
 | key | 事件 |
 |---|---|
 | `START_TIMESTAMP_LAUNCH` | 系统开始启动 |
-| `START_TIMESTAMP_FORK` | 系统 fork（复制进程模板）创建应用进程 |
+| `START_TIMESTAMP_FORK` | 系统准备通过 fork（复制进程模板）创建应用进程；`android-17.0.0_r1` 的 `ProcessList` 在发起创建前取时，不能当成进程创建完成时间 |
 | `START_TIMESTAMP_BIND_APPLICATION` | 系统调用 `bindApplication`，把应用信息交给新进程 |
 | `START_TIMESTAMP_APPLICATION_ONCREATE` | `Application.onCreate()` 调用 |
 | `START_TIMESTAMP_FIRST_FRAME` | 首帧绘制 |
-| `START_TIMESTAMP_FULLY_DRAWN` | 应用调用 `reportFullyDrawn()` |
+| `START_TIMESTAMP_FULLY_DRAWN` | 系统处理应用的 `reportFullyDrawn()` 信号时记录的时间 |
 | `START_TIMESTAMP_INITIAL_RENDERTHREAD_FRAME` | RenderThread（渲染线程）开始处理初始帧 |
 | `START_TIMESTAMP_SURFACEFLINGER_COMPOSITION_COMPLETE` | SurfaceFlinger（系统合成服务）完成画面合成 |
 
-可用性由启动状态、启动组件和系统采集情况共同决定。`FULLY_DRAWN` 只有应用调用 `reportFullyDrawn()` 后才可能出现。Android 官方文档还标明：Service 启动的 `START_TIMESTAMP_LAUNCH` 在 Android 16 及更早版本可能不正确。API 35 / 36 上不要用该值给 Service 启动设置耗时门禁；Android 17 再按修复后的平台语义处理。
+可用性由启动状态、启动组件和系统采集情况共同决定。`FULLY_DRAWN` 只有应用调用 `reportFullyDrawn()` 后才可能出现。Android 官方文档还标明：Service 启动的 `START_TIMESTAMP_LAUNCH` 在 Android 16 及更早版本可能不正确。API 35 / 36 上不要用该值给 Service 启动设置耗时门禁。在 `android-17.0.0_r1` 中，`ActiveServices` 通过 `SystemClock.uptimeNanos()` 取时，再把这个值传给 `handleProcessServiceStart()`。跨版本比较时要保留系统版本和原始值。
 
-截至本轮核对，在线API reference已将`START_TIMESTAMP_SOURCE_EVENT`标为Android17次要版本37.2，并明确使用`SystemClock.uptimeNanos()`时基、仅Activity组件设置；它不在`android-17.0.0_r1`源码中。本章API37.0基线仍不把它设为必填key。后续适配按正式完整SDK版本和实际字段可用性扩展，不再沿用“API10000预览”的旧标签。
+`START_TIMESTAMP_SOURCE_EVENT` 记录触发启动的源事件时间。API 文档标注它从 Android 17 的次要版本 37.2 起提供，只用于 Activity，时基为 `SystemClock.uptimeNanos()`。`android-17.0.0_r1`（API 37.0）没有这个常量。接入时要核对完整 SDK 版本和记录里实际存在的 key，不能只判断 `SDK_INT >= 37`。
 
 阶段耗时只在同一记录、两个 key 均存在时相减。例如：
 
 - `FIRST_FRAME - LAUNCH` 可保存为系统首帧原始区间，前提是 Activity 启动且 launch 时间可信。
 - `APPLICATION_ONCREATE - BIND_APPLICATION` 表示从 bindApplication 记录点到 `Application.onCreate()` 被调用的区间，其中还包含框架在两点之间执行的工作，不能当作 `Application.onCreate()` 自身耗时。
-- `FULLY_DRAWN - LAUNCH`只在key齐全、非负且业务报告语义稳定时比较，并保留为系统原始阶段区间。Macrobenchmark的TTFD还以包含/紧随reportFullyDrawn的那一帧完成渲染为终点，不能不核对测量端点就把两个数直接混用。
+- `FULLY_DRAWN - LAUNCH` 保留为系统原始区间，只在字段齐全、差值非负且业务上报时机一致时比较。如果应用在首帧之前就调用 `reportFullyDrawn()`，系统会推迟处理，平台报告的 TTFD 与 TTID 相同。Macrobenchmark 的 `timeToFullDisplayMs` 则算到包含该信号或紧随其后的第一帧渲染完成。不要把这几种结果混在同一个耗时分布里。
 
 系统时间戳不应与 `System.currentTimeMillis()` 直接相减。若要给记录增加可读的 wall-clock（日历时钟）时间，应在采集瞬间同时保存wall-clock与同一uptime时基的校准点；已有elapsedRealtime数据需另记录uptime/elapsed对应关系并保留换算误差，再在同一 boot session（一次开机周期）内近似换算。设备重启或系统时间变化后，关联置信度需要降低。
 
@@ -205,9 +235,13 @@ Android 15 缺少 start component 时，不要仅凭 reason 把样本永久定�
 
 ### 把业务 ready 写入同一 Map
 
-API 35 还提供 `ActivityManager#addStartInfoTimestamp(key, timestampNs)`。开发者 key 的保留范围是 `START_TIMESTAMP_RESERVED_RANGE_DEVELOPER_START` 到 `START_TIMESTAMP_RESERVED_RANGE_DEVELOPER`，即 21 到 30。重复使用同一个 key 会覆盖旧值；在 `reportFullyDrawn()` 之后添加的 timestamp 会被丢弃。
+API 35 的 `ActivityManager#addStartInfoTimestamp(key, timestampNs)` 向应用最近一条启动记录写入时间戳。开发者 key 从 `START_TIMESTAMP_RESERVED_RANGE_DEVELOPER_START` 到 `START_TIMESTAMP_RESERVED_RANGE_DEVELOPER`，即 21 到 30，越界会抛出 `IllegalArgumentException`。接口返回 `void`，调用方不能据此确认系统已经保存了这个值。
 
-下面的代码演示两件事：如何安全读取未完成记录，以及如何在调用 `reportFullyDrawn()` 前，通过应用数据协议固定分配的 key 写入首页 ready 时间戳。
+API 文档说同一个 key 可以覆盖旧值，`reportFullyDrawn()` 后添加的时间戳会被丢弃。在 `android-17.0.0_r1` 中，写入还要经过 `AppStartInfoTracker` 的检查。它选中包名和 UID 对应的最新记录后，先调用 `AppStartInfoContainer.isAddTimestampAllowed()`。只要记录处于 `ERROR`、已经写入首帧，或该 key 已有值，检查就会拒绝这次写入，不会执行 Map 的 `put()`。
+
+例如，首页先画出骨架屏，等数据返回才可用。这时即使还没调用 `reportFullyDrawn()`，系统记录也可能已进入 `FIRST_FRAME_DRAWN`。应用应在首页可用时自己记下 `home_ready_ns`，再尝试写入系统记录。不要提前上报 ready 来迁就写入时机，也不要先写占位值再尝试覆盖。
+
+示例使用 API 36 的 `getStartComponent()` 和 `BAKLAVA`，编译需要 `compileSdk` 至少为 36，并依赖 AndroidX Annotation。调用方在 API 35 及以上使用这两个函数，API 35 上的 `startComponent` 留空。
 
 ```kotlin
 import android.app.ActivityManager
@@ -251,21 +285,20 @@ fun readRecentStarts(context: Context, maxRecords: Int = 0): List<StartEvidence>
 }
 
 @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
-fun markHomeReadyBeforeFullyDrawn(context: Context) {
+fun markHomeReadyBeforeFullyDrawn(context: Context, rememberLocally: (Long) -> Unit) {
+    val homeReadyNs = SystemClock.uptimeNanos()
+    rememberLocally(homeReadyNs)
     val am = requireNotNull(context.getSystemService(ActivityManager::class.java))
     am.addStartInfoTimestamp(
         ApplicationStartInfo.START_TIMESTAMP_RESERVED_RANGE_DEVELOPER_START,
-        SystemClock.uptimeNanos(),
+        homeReadyNs,
     )
 }
 ```
 
-`START_TIMESTAMP_RESERVED_RANGE_DEVELOPER_START` 在这个示例的数据协议中固定表示 `HOME_READY`。生产实现要维护 key 注册表，避免不同模块复用 21–30 的同一位置。标记函数须在业务定义的ready点、`reportFullyDrawn()`之前调用；写入失败与查询失败分别记状态。调用方先做API35+分支，在后台处理服务缺失/远端异常；不可把异常转为空列表。之后按有界策略重读并upsert完成记录，不把缺失补0。
+示例把 key 21 固定分配给 `HOME_READY`，各模块共用一份分配表。在业务定义的 ready 点、`reportFullyDrawn()` 之前调用标记函数，`rememberLocally` 只把原值记入本次启动的业务样本。若 ready 晚于上报，只记业务时间。
 
-<!-- gracker-diagram: a292-06-developer-home-ready-and-fully-drawn-order -->
-![业务 HOME_READY 使用固定 key，并在 fully-drawn 前写入](../../assets/diagrams/ch26/a292-06-developer-home-ready-and-fully-drawn-order.png)
-
-图：markHomeReady函数不替调用者保证顺序；跨模块维护key注册表，不在同一个位置互相覆盖。
+后台查询时，先匹配同一次启动，再核对 key 21 和本地保存的值。服务不可用、写入或查询抛出异常、查询成功但缺少 key 要分开记录。查询失败不能当成空列表，缺少 key 也不要用 0 或业务值填充系统字段。
 
 ## 启动证据记录（envelope）
 
@@ -284,13 +317,15 @@ fun markHomeReadyBeforeFullyDrawn(context: Context) {
 
 广告、引导页或登录流程是否纳入产品体验指标的口径调整，应由版本化协议定义。研发回归始终保留原始时长，否则一次产品流程变化可能被误判为系统启动性能改善。
 
-业务 `home_ready` 可以早于或晚于其他页面条件，但不能冒充 TTFD。应用应在主内容可见且可用后调用 `reportFullyDrawn()`，并让该语义跨版本稳定。
+业务 `home_ready` 可以早于或晚于其他页面条件，但不能冒充 TTFD。主内容可见且可用时再报告 fully drawn，跨版本保持同一口径。以 Compose 为主的页面按 Macrobenchmark 指南使用 `ReportDrawn`、`ReportDrawnWhen` 或 `ReportDrawnAfter`，避免在组合过程中手动调用 `Activity.reportFullyDrawn()`。
 
 ## Android 17 冷启动 trigger
 
-trigger 是系统事件满足条件后启动或保存 profiling 结果的触发器。Android 17 / API 37 的 `TRIGGER_TYPE_COLD_START` 在系统判断 `ApplicationStartInfo#getStartType()` 为 `START_TYPE_COLD` 时尽早触发。系统为该 trigger 新启动 system trace 和 stack sampling profile，并持续到应用调用 `reportFullyDrawn()`；未调用时，公开 API 给出的默认停止时间为 5 秒。
+trigger 是系统事件满足条件后启动或保存 profiling 结果的触发器。Android 17 / API 37 的 `TRIGGER_TYPE_COLD_START` 用于尽早采集冷启动。在 `android-17.0.0_r1` 中，`ActivityManagerService` 的启动观察器在 `onActivityLaunched()` 里判断启动类型。相关开关开启、包名非空且类型为 `START_TYPE_COLD` 时，系统会尝试异步通知 profiling 服务。后台 Service 启动也可能标为 cold，不能据此推断它触发了这次采集。
 
-该 trigger 使用 discard buffer（满后丢弃新事件的缓冲区），以保留启动早期内容。profiling 本身仍可能延迟开始，结果也受系统采样、设备状态和 rate limiter（频率限制器）影响，所以它不能替代每次启动的轻量证据记录。
+采集获准后，系统新建 system trace 和 stack sampling profile，持续到应用调用 `reportFullyDrawn()`；未调用时，公开 API 给出的默认停止时间为 5 秒。
+
+该 trigger 使用 discard buffer（满后丢弃新事件的缓冲区），以保留启动早期内容。采集本身可能延迟开始，也可能因服务尚未就绪或[进程、系统两级限流](https://developer.android.com/topic/performance/tracing/profiling-manager/will-my-profile-always-be-collected)而拿不到结果。启动趋势仍要靠轻量记录统计。
 
 | 数据 | 采集频率 | 主要用途 |
 |---|---|---|
@@ -298,9 +333,11 @@ trigger 是系统事件满足条件后启动或保存 profiling 结果的触发�
 | 业务 ready 与 route | 按业务指标策略 | 用户体验和页面归因 |
 | cold-start system trace + stack sampling | 低频、问题版本或指定 case（诊断案例） | 定位线程、I/O、Binder、调度与调用栈 |
 
-系统触发结果只能通过 `ProfilingManager#registerForAllProfilingResults()` 的全局监听器接收。文件路径读取 `ProfilingResult#getResultFilePath()`；回调缺失或无文件属于预期降级路径。
+触发器和结果监听器的生命周期不同。API 36 起，通过 `addProfilingTriggers(triggers)` 注册的触发器在应用重启和设备重启后仍然有效。已注册的同类型配置会被替换，但一次提交的列表里有重复或无效的类型，整个请求就会被忽略。停采时用 `removeProfilingTriggersByType(types)` 移除指定类型，或用 `clearProfilingTriggers()` 清空全部触发器。下次启动时跳过注册，之前的配置仍会生效。
 
-`TRIGGER_TYPE_APP_FULLY_DRAWN` 是 API 36 trigger，它在冷启动调用 `reportFullyDrawn()` 后保存正在运行的后台 system trace 快照，与 API 37 新启动采集的 cold-start trigger 语义不同。
+系统触发的结果只交给全局监听器。进程重启后，用 `ProfilingManager#registerForAllProfilingResults(executor, listener)` 重新注册，指定后台 `Executor`。如果应用在采集结束前退出，结果可能在下次启动才送达。检查 `ProfilingResult` 的 `getTriggerType()` 和 `getErrorCode()`，成功后再读 `getResultFilePath()`。错误码非 `ERROR_NONE` 时路径为空。不能按回调到达时间把附件直接归给当前启动，也不要把没收到文件当成启动失败。
+
+API 36 的 `TRIGGER_TYPE_APP_FULLY_DRAWN` 在 Activity 冷启动调用 `reportFullyDrawn()` 后尝试保存后台 system trace 快照，要求当时有正在运行的后台 trace 且限流配额可用。API 37 的 `TRIGGER_TYPE_COLD_START` 不依赖这条后台 trace。
 
 <!-- gracker-diagram: a292-07-cold-start-new-profile-versus-fully-drawn-snapshot -->
 ![Cold-start 新建采集与 fully-drawn 保存快照不同](../../assets/diagrams/ch26/a292-07-cold-start-new-profile-versus-fully-drawn-snapshot.png)
@@ -309,7 +346,7 @@ trigger 是系统事件满足条件后启动或保存 profiling 结果的触发�
 
 ## 与 ApplicationExitInfo 联合归因
 
-`ApplicationExitInfo` 记录前一次进程退出，`ApplicationStartInfo` 记录本次进程启动。两者的时钟和进程身份不同：
+`ApplicationExitInfo` 记录进程退出，`ApplicationStartInfo` 记录启动。把已有 Activity 带回前台并不需要进程先退出再重启。排查进程重启时，也要先核对两份记录的时间和进程身份：
 
 - exit timestamp 是 Unix epoch 毫秒。
 - start timestamp 是单调时钟纳秒。
@@ -322,11 +359,13 @@ trigger 是系统事件满足条件后启动或保存 profiling 结果的触发�
 |---|---|---|
 | `REASON_CRASH` / `REASON_CRASH_NATIVE` | 短时间后 cold start | 崩溃后重启或崩溃循环；关联 Crash SDK 样本 |
 | `REASON_ANR` | cold start 且回到相同 route | ANR 后用户重进；关联 ANR trace 和 profiling |
-| `REASON_LOW_MEMORY` 或受支持设备上的 LMK（低内存终止）证据 | cold start，业务请求恢复状态 | 状态重建、缓存回填和恢复耗时 |
+| `REASON_LOW_MEMORY`（设备支持上报 LMK，即低内存终止） | cold start，业务请求恢复状态 | 状态重建、缓存回填和恢复耗时 |
 | `REASON_PACKAGE_UPDATED` | 新版本首次启动 | 升级首启分桶；旧进程和新进程版本不同 |
 | 用户请求终止 | `wasForceStopped()` 或用户再次显式启动 | 不计为 crash 恢复；检查 alarm/job 是否需重新注册 |
 
-`wasForceStopped()` 是本次启动记录上的直接信号，优先于从模糊 exit reason 推断。匹配失败时保留“无可确认前序退出”，不要把最近的一条退出记录强制关联给当前启动。
+先用 `ActivityManager.isLowMemoryKillReportSupported()` 检查设备能否上报 LMK。不支持时，内存压力导致的退出会记作 `REASON_SIGNALED`，`getStatus()` 为 `SIGKILL`。反过来，仅凭 `SIGKILL` 无法确认是 LMK。
+
+`REASON_USER_REQUESTED` 既可能来自强行停止，也可能来自用户移除最近任务。判断是否为强行停止后的首次进程启动，优先看本次记录的 `wasForceStopped()`。匹配失败时保留“无可确认前序退出”，不要把最近的一条退出记录强制关联给当前启动。
 
 <!-- gracker-diagram: a292-08-previous-exit-current-start-confidence-edge -->
 ![前序退出和本次启动保留两份记录，再建立关联边](../../assets/diagrams/ch26/a292-08-previous-exit-current-start-confidence-edge.png)
@@ -372,7 +411,7 @@ Macrobenchmark 的 `StartupMode.COLD/WARM/HOT` 控制测试前置状态；`Appli
 |---|---|---|---|
 | Android 15 / API 35 | `ApplicationStartInfo`、历史查询、首帧 completion listener、developer timestamps、`wasForceStopped()` | App-driven `ProfilingManager` | 处理未完成记录；reason 与业务入口联合分桶 |
 | Android 16 / API 36 | 增加 `getStartComponent()` | 增加 `APP_FULLY_DRAWN`、`ANR` trigger | 组件分类改用 start component；Service launch timestamp 避免用于门禁 |
-| Android 17 / API 37 | 延续并修正版本边界 | 增加 `COLD_START` 等 trigger | cold-start trace 与 stack sampling 只做抽样诊断 |
+| Android 17 / API 37 | 37.0 不含 `START_TIMESTAMP_SOURCE_EVENT` | 增加 `COLD_START` 等 trigger | 不依赖首帧后补写业务时间戳；冷启动 trace 与 stack sampling 只做抽样诊断 |
 
 Android 15 以下继续使用 Application/Activity 生命周期、首帧、`reportFullyDrawn()` 和业务 ready 埋点。系统字段不可用时填 `unavailable`，不能用业务推断值伪装成 `ApplicationStartInfo`。
 
@@ -392,11 +431,17 @@ ProfilingManager 的四类主动采集、结果字段、限流和 trigger 全表
 
 - [ApplicationStartInfo.java（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationStartInfo.java)
 - [ActivityManager.java（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityManager.java)
+- [AppStartInfoTracker.java：历史、回调与写入条件](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java)
+- [ActivityManagerService.java：启动观察器、查询与回调注册](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java)
+- [ProcessList.java：fork 取时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java)、[ActiveServices.java：Service 启动取时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActiveServices.java)
+- [ActivityThread.java：Application.onCreate 取时](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java)、[ActivityMetricsLogger.java：首帧与 fully drawn](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java)
 - [ProfilingTrigger.java（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java)
 - [ApplicationStartInfo API reference](https://developer.android.com/reference/android/app/ApplicationStartInfo)
 - [ActivityManager API reference](https://developer.android.com/reference/android/app/ActivityManager)
+- [ApplicationExitInfo API reference](https://developer.android.com/reference/android/app/ApplicationExitInfo)
 - [App startup time：TTID 与 TTFD](https://developer.android.com/topic/performance/vitals/launch-time)
 - [ProfilingTrigger API reference](https://developer.android.com/reference/android/os/ProfilingTrigger)
+- [ProfilingManager API reference](https://developer.android.com/reference/android/os/ProfilingManager)、[ProfilingResult API reference](https://developer.android.com/reference/android/os/ProfilingResult)
 - [Trigger-based profiling](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)
 - [Macrobenchmark StartupMode](https://developer.android.com/reference/androidx/benchmark/macro/StartupMode)
 - [Macrobenchmark startup metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
