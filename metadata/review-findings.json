@@ -35983,7 +35983,7 @@
     },
     {
       "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
-      "close_note": "§1.2、§2.2 和误判表区分 C ABI 与 CXX；核对查询编码、应答复制及 DNS proxy 逐项解析。",
+      "close_note": "§1.2、§2.2、§8 已交叉验证：PrivateDnsConfiguration.cpp:691 → doh/ffi.rs:269–315 为 C ABI 编码和应答复制；dns_proxy/ffi.rs:32–65、87–100 才是 CXX 回调及 Vec<IpAddr> 解析。源码锚点和全文一致性检查通过。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261231-220526-ecea3719",
       "created_at": "2026-12-31T22:13:41.914337+08:00",
@@ -35997,14 +35997,14 @@
         "https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/doh/ffi.rs#269",
         "https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/dns_proxy/ffi.rs#32"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "DnsResolver 组件表把 DoH 查询和 DNS proxy 都归到 CXX",
       "type": "ffi-boundary",
-      "updated_at": "2026-12-31T22:25:20.380453+08:00"
+      "updated_at": "2026-12-31T22:27:48.319795+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
-      "close_note": "§4.1、§6.6 和误判表说明强制策略下 keystore 域不允许 heapprofd 采样，给出可采样测试进程示例及空结果边界。",
+      "close_note": "§4.1、§6.6、§8 已交叉验证：keystore2.rc:9 → file_contexts:313 → keystore.te:3 → te_macros:163–165、814–819 → heapprofd.te:51–58；区分 SELinux 强制策略下不可采样与未发生分配。对照 Perfetto 文档及全文检查通过。",
       "closed_by": "aiw-review-finalize-apply",
       "closed_run_id": "20261231-220526-ecea3719",
       "created_at": "2026-12-31T22:13:41.994895+08:00",
@@ -36019,10 +36019,10 @@
         "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/file_contexts#313",
         "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/keystore.te#3"
       ],
-      "status": "fixed",
+      "status": "verified",
       "summary": "Keystore2 的观测示例未交代 heapprofd 排除 keystore 域",
       "type": "profiling-availability",
-      "updated_at": "2026-12-31T22:25:20.458157+08:00"
+      "updated_at": "2026-12-31T22:27:48.395880+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
@@ -36102,6 +36102,23 @@
       "summary": "21.4 受保护括注构成 rank 结构下限（最差 H2「应用构建侧：生成、打包与基准验证」1.0 = AOT 两条不同措辞括注 regloss 1；PGO / reference profile 各一对同理），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-31T22:14:46.895648+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
+      "created_at": "2026-12-31T22:38:04.682663+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-223026-cn-rewrite-dc01caa95fab3019",
+      "details": "第 5 轮 aiw-chinese-rewrite（run 20261231-223026-cn-rewrite-dc01caa95fab3019；此前 changed 轮 20261012-050033 / 20261021-013020 / 20261210-090018 / 20261215-060007 均已 push，另有 20260901-223515 / 20261108-223519 两次 idle-audit 补技术材料）复核确认的结构下限。12-15 第 4 轮 evidence 的 rank_after.structural_floor 已写明残差是受保护的 listener 双注，但只记在 evidence、未开 finding；本轮按规则补开，并按快路径 close needs-human-review，不再做「我们」+1。\n\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned。本轮用 style_lint 模块按 rank 口径重算（split_h2 后对 strip_for_prose 结果取 metrics）：全文 cjk 7203、gloss 7.5、neg 0.0、jargon 0.0、regloss 1（listener）、banned []、我们 48、long_paras 0，与 12-15 第 4 轮 after 值逐项相同；自 75b988324 之后没有任何提交再碰本章（目标 sha16 49256f6f021bd577 = worktree = HEAD blob = base blob = origin/master）。\n\n可进 rank 的 H2 两个，只有一个带分：「2. Android 常见泄漏路径」（cjk 1850）1.0 = regloss 1：L268「外部系统中的 listener（监听器）要由 `DisposableEffect` 的 `onDispose` 定义释放点」/ L290「回调式 API 转为 `callbackFlow` 时，listener（结果监听器）的移除写进 `awaitClose`」——同一术语 listener 两条不同解释，被 style_lint 记为 regloss；compare 的删除括注检查把两条都当作独立的受保护 (术语, 括注) 对（listener 在正文另出现 10 次无注），本车道一条都删不了、也合并不了。「6. Android 17：用 `ProfilingManager` 捕获线上证据」（cjk 1078）0.0；其余 11 个 H2 均 <800 且 0.0。\n\n本轮 scratch 合并实验四组全部 pass=false：A 去掉 L290 括注 -> 删除括注「listener（结果监听器）」+ 文风指标没有明显改善；B 把 L290 统一成 L268 的「监听器」、两处都留 -> 同上；C 把 L268 统一成「结果监听器」 -> 删除括注「listener（监听器）」；E 把 L290 的术语改成裸词「结果监听器」 -> 同 A。对照组 D 仅在 H3 2.4 加一句「我们」 -> pass=true，但 regloss 仍为 1、rank 分仍为 1.0，不是一轮有效改写。\n\n正文其他残渣为空：无 >80 汉字或 ≥2 分号的句子，无 >220 汉字段落，无括号后多余空格，无禁用词，无填充词，3 个表格均有 lead-in，无双空行；4 处「不是」（L71 疑问式「是不是在泄漏」、L481「产物不是先落盘的完整 .hprof」、L485「并不是每段的上限」、L652「stack trace 常常不是增长源」）均非「不是…而是」对比框、不在 NEG 计数内。冻结面另有 4 处：L85 表格「GC 不能回收它」、L140 表头「优先证据」、L342 / L461 两个 H2 标题里的「证据」（H2 不在本车道可改名范围）。10 行「Android 17」均为版本指认 / 历史 / 对比句或 frontmatter 与参考链接，按规则保留。无「我们」的小节：H3 2.2 / 2.4 / 2.8、H2#6 导语与 H3 6.1、H2#10 及其三个清单 H3、参考资料——这是唯一的 compare 杠杆「我们」+1，不是一轮有效改写。\n\n实时 rank --top 80 --exclude-days 3：本章第 27 行（1.0，与 pre-run rank_line 逐字相同），第 1–25 行全是 iCloud 重名副本（第 20 行的 2.0 即为副本），本章之上只有 1 行真实章节（ch22-rendering-practice/01 1.1）；12-15 第 4 轮收口时估计「入选线约 1.4、应退出选择器视野」，上方章节陆续改完后入选线下移到 1.0，本章分数未变而重新入选。因此本章每次 cooldown 后都会被重新选中。\n\n处理建议（需人工或允许改括注的 rework 车道在非 cn-rewrite 提交里执行，二选一）：\nA) L290 改成裸词「结果监听器的移除写进 `awaitClose`」——listener 的概念已在 2.5（L268）解释过，2.7 直接用中文即可；\nB) 先把 L290 统一成「listener（监听器）」、再删掉这条同术语同解释的重复加注（规则允许删同一术语的后文重复加注；单独做 B 的第一步会因「listener（结果监听器）」这对消失而 fail compare，所以必须在非车道提交里一次完成）。\n合并后 regloss 1→0，唯一带分 H2 降到 0.0，本章退出 rank 列表。在此之前每次选中本章都走快路径 close needs-human-review 引用本 finding。",
+      "id": "finding-e4363c3af169",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-223026-cn-rewrite-dc01caa95fab3019.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20261231-223026-cn-rewrite-dc01caa95fab3019）"
+      ],
+      "status": "open",
+      "summary": "23.2 内存泄漏检测与治理受保护括注构成 rank 结构下限（最差 H2「2. Android 常见泄漏路径」1.0 = regloss 1：listener 一组同术语、解释不同的括注 L268「listener（监听器）」/ L290「listener（结果监听器）」；neg / jargon / banned 均为 0），第 5 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 27 行（1.0），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并 listener 括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T22:38:04.682663+08:00"
     }
   ],
   "schema_version": 1
