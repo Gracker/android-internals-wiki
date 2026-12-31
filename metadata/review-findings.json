@@ -35980,6 +35980,128 @@
       "summary": "21.1 受保护括注构成 rank 结构下限（最差 H2「进程创建、初始化与首帧阶段」1.0 = system_server 同一术语两条不同解释的括注 L123「system_server（承载主要系统服务的进程）」/ L393「system_server（承载 Android 核心系统服务的进程）」），第 4 轮 aiw-chinese-rewrite 后全文 neg / jargon / banned 均为 0、无 ≥2 分号长句与 >220 汉字长段，rank --exclude-days 3 第 27 行（1.0，前 26 行中 25 行是 iCloud 重名副本），每次选中只换来「我们」+1；需在非车道提交里合并括注对 / 统一措辞",
       "type": "style-gloss",
       "updated_at": "2026-12-31T21:43:53.475314+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "close_note": "§1.2、§2.2 和误判表区分 C ABI 与 CXX；核对查询编码、应答复制及 DNS proxy 逐项解析。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-220526-ecea3719",
+      "created_at": "2026-12-31T22:13:41.914337+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-220526-ecea3719",
+      "details": "r1 的 doh_query 经 C ABI 接收缓冲区，函数内编码并复制成功应答。DNS proxy 另有 cxx::bridge。",
+      "id": "finding-18-7-dns-ffi-split",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-31-220526-20261231-220526-ecea3719-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/doh/ffi.rs#269",
+        "https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/dns_proxy/ffi.rs#32"
+      ],
+      "status": "fixed",
+      "summary": "DnsResolver 组件表把 DoH 查询和 DNS proxy 都归到 CXX",
+      "type": "ffi-boundary",
+      "updated_at": "2026-12-31T22:25:20.380453+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "close_note": "§4.1、§6.6 和误判表说明强制策略下 keystore 域不允许 heapprofd 采样，给出可采样测试进程示例及空结果边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-220526-ecea3719",
+      "created_at": "2026-12-31T22:13:41.994895+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-220526-ecea3719",
+      "details": "同为 userdebug，能否采集 CPU 事件和能否采集 native heap 取决于不同条件。需给出进程域与空结果的解释。",
+      "id": "finding-18-7-heapprofd-keystore",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-31-220526-20261231-220526-ecea3719-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/heapprofd.te#51",
+        "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/file_contexts#313",
+        "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/keystore.te#3"
+      ],
+      "status": "fixed",
+      "summary": "Keystore2 的观测示例未交代 heapprofd 排除 keystore 域",
+      "type": "profiling-availability",
+      "updated_at": "2026-12-31T22:25:20.458157+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "close_note": "§4.1 对照 Rust 1.93.1 文档与实现，区分库的保证、可执行程序的实际路径与 bionic 产品配置。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-220526-ecea3719",
+      "created_at": "2026-12-31T22:13:42.071461+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-220526-ecea3719",
+      "details": "未声明全局分配器不能单独证明可执行文件的分配路径；还需区分 System 保证和 bionic 构建分支。",
+      "id": "finding-18-7-rust-system-contract",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-31-220526-20261231-220526-ecea3719-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://doc.rust-lang.org/1.93.1/std/alloc/struct.System.html",
+        "https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/Android.bp#187"
+      ],
+      "status": "fixed",
+      "summary": "将 System 默认分配器保证扩大到了所有 Rust 标准库程序",
+      "type": "allocator-contract",
+      "updated_at": "2026-12-31T22:25:20.535275+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "close_note": "§5.3 沿 CLI 进入 managed_crate.rs，说明 out/ 存在时仍执行 cargo_embargo。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-220526-ecea3719",
+      "created_at": "2026-12-31T22:13:42.150397+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-220526-ecea3719",
+      "details": "命令行设置与最终执行条件不同，现有 crate 目录下的 out/ 会影响分支。",
+      "id": "finding-18-7-crate-tool-out",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-31-220526-20261231-220526-ecea3719-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/development/+/refs/tags/android-17.0.0_r1/tools/external_crates/crate_tool/src/main.rs#185",
+        "https://android.googlesource.com/platform/development/+/refs/tags/android-17.0.0_r1/tools/external_crates/crate_tool/src/managed_crate.rs#398"
+      ],
+      "status": "fixed",
+      "summary": "把 regenerate --metadata-only 写成无条件跳过 cargo_embargo",
+      "type": "build-conditional",
+      "updated_at": "2026-12-31T22:25:20.612000+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "close_note": "§1.2–2.1 与 §6.3 区分框架包内类、常规和 early VM、单笔事务和业务多次调用；限定 RKPD 条件并验证事务 SQL 字段。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-220526-ecea3719",
+      "created_at": "2026-12-31T22:13:42.232782+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-220526-ecea3719",
+      "details": "区分单次 proxy 调用、业务操作与可选证明密钥路径，核对 AVF Java 类可见性和 early 构建。",
+      "id": "finding-18-7-binder-call-scope",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2026-12-31-220526-20261231-220526-ecea3719-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/keystore/java/android/security/KeyStoreSecurityLevel.java#97",
+        "https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/tags/android-17.0.0_r1/libs/framework-virtualization/src/android/system/virtualmachine/VirtualizationService.java#32",
+        "https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/tags/android-17.0.0_r1/android/virtmgr/src/virtualmachine.rs#118"
+      ],
+      "status": "fixed",
+      "summary": "Keystore2 单笔事务和完整业务请求的计时范围不清，AVF 包内类被称作公开包装层",
+      "type": "measurement-scope",
+      "updated_at": "2026-12-31T22:25:20.694835+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/04-baseline-startup-cloud-profile.md",
+      "created_at": "2026-12-31T22:14:46.895648+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-220026-cn-rewrite-6cf6ba1a0764a6a6",
+      "details": "第 4 轮 cn-rewrite（20261231-220026-cn-rewrite-6cf6ba1a0764a6a6）确认并登记的结构下限。此前三轮 changed 已 push：20261011-000033（46f88f2a1）、20261020-130020（784d9cbf1）、20261211-010018（c3684376f，neg 1.19→0、我们 13→31）；96449c871 restore 括注 与 317a4c7b0 idle-audit（2026-11-09）之后正文未再变动，改写前 sha16 2a328f41b7d79c57 = 12-11 轮 after.md。第 3 轮 evidence 已写明 regloss 3「均受保护」，但只记在 evidence、未开 finding；本轮按车道规则补开。\n\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned（gloss 密度不计分）。本轮用 style_lint 模块按 rank 口径重算（split_h2 后对 strip_for_prose 结果取 metrics）：改写前全文 cjk 9737、gloss 6.06、neg 0、jargon 0、regloss 3、banned []、我们 31、long_paras 0；改写后 cjk 9831、neg 0、jargon 0、regloss 3、banned []、我们 47。可进 rank 的 H2 两个：「应用构建侧：生成、打包与基准验证」（cjk 5774）1.0 = regloss 1；「分发与设备侧：Cloud Profile、DM 与 dexopt」（cjk 3840）0.0。\n\n三对受保护括注（本轮改写后行号，术语在正文他处仍以裸术语出现）：\n1) AOT：L87「AOT（Ahead-Of-Time）」（范围小节，首次解释）/ L114「AOT（Ahead-Of-Time，运行前预编译）」（1.2 speed-profile 核对清单）；这一对落在最差 H2 内，构成 1.0 地板。\n2) PGO：L154「PGO（Profile-Guided Optimization）」（2. 四种 profile）/ L580「PGO（Profile-Guided Optimization，按真实运行特征优化）」（云端 Profile 在启动优化里的位置）；两条分别落在两个 H2，只计入全文 regloss，不进任一 H2 的分。\n3) reference profile：L139「reference profile（作为编译基准安装的 profile）」（1.3 构建到设备的链路）/ L730「reference profile（已合并、供后续编译参考的记录）」（第二道检查）；同样只计全文。\n另有 deep link 两条不同措辞括注（L256 / L791），第二条在表格行内，strip 后不计。\n\nscratch 合并实验七组（仓库文件未动，候选只在 ~/.hermes/cache/scratch/aiw-cn-exp-*-20261231-220026.md）：A 删 L114 括注、B 删 L87 括注、C 把 L114 统一成 L87 措辞、D 删 L580 括注、E 删 L730 括注、F 删 L139 括注、G 把 L580 统一成 L154 措辞——七组 compare 全部 pass=false 且报「删除括注」：compare 的括注保护按旧 (术语, 括注) 对逐字比对，术语仍出现时一条都删不掉、也合并不了。本车道对 regloss 唯一合规的 compare 杠杆是「我们」+1。\n\n本轮实际改动（numstat +22/-18，汉字比例 1.0097）：20 处句子级编辑 = 16 处讲述者「我们」落在原本 0 个「我们」的 H3/H4 正文小节的指令句 / 判断句上（1.3、2、4.2、4.3、4.4、6、7.3、8.2、9.1、9.2、DM 文件、dex2oat 与空闲编译、第三道检查、ProfileVerifier 与 Macrobenchmark、灰度发布），每小节 1 处；2 处表前引导句（「2. 四种 profile 的分工」「三组实验与观测字段」原本标题下直接是表格）；3 处分号拆句用词不变（L463 列表项、L742 --reset 语义句、L825 编号项）。纯清单 / 常见失效模式 / 小结 / 参考资料 与 H2-2 开场段保持 0 个「我们」。GPT 审查（gpt-6.1-sol）一轮 {\"ok\": true}。\n\n其余残留：L819「可变因素分三类：…；…；…。」是三类并列枚举，分号是列表分隔符，拆开会改结构，保留；14 处「Android 17」全部是基线引用块、版本对比句（Android 13 及更早 vs 17、Android 14—17）、源码版本钉定（固定到 Android 17 r1 / Android 17 的 ArtShellCommand）、图注 alt 文字与参考资料链接文字，没有无对比对象的复读；5 个「图：」图注无 NEG / jargon 命中，字节未动；无 >220 汉字段落、无 >80 汉字单句、无尾随空格。\n\n实时 rank --top 80 --exclude-days 3（改写后）：本章第 27 行（1.0），其上 25 行全是 iCloud 重复文件（… 2.md / … 3.md），唯一真实章节是 ch22-rendering-practice/01（1.1）；同分 1.0 的真实章节还有 12 个（ch23-memory-practice/02、/03、/06、ch24-io-network/04、/08、ch25-power-size/04、/08、ch26-observability/04、/09、/12、/13），多数停在各章的 style-gloss 地板。因此本章每次 3 天 cooldown 后都会再被选中。\n\n处理建议（需人工或允许改括注的 rework 车道执行）：把三对里各一条改成裸术语、保留首次括注——L114「是否都已 AOT」、L580「Cloud Profile 属于 PGO，」、L730「和 reference profile，」。三对合并后全文 regloss 3→0，最差 H2 地板降到 0.0，本章退出 rank 列表。在此之前下一次选中本章时请直接 close needs-human-review 引用本 finding，不再做「我们」+1 轮。",
+      "id": "finding-728d8c282b79",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-220026-cn-rewrite-6cf6ba1a0764a6a6.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "21.4 受保护括注构成 rank 结构下限（最差 H2「应用构建侧：生成、打包与基准验证」1.0 = AOT 两条不同措辞括注 regloss 1；PGO / reference profile 各一对同理），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T22:14:46.895648+08:00"
     }
   ],
   "schema_version": 1
