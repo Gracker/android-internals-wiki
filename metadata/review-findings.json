@@ -35943,6 +35943,23 @@
       "summary": "25.1 受保护括注构成 rank 结构下限（最差 H2「后台限制、豁免与厂商差异」1.0 = AppOp 两条不同措辞括注 regloss 1；neg 0 / jargon 0 / banned 0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-31T19:43:10.699151+08:00"
+    },
+    {
+      "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "created_at": "2026-12-31T21:10:01.668194+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-210026-cn-rewrite-19eeca01c18d341f",
+      "details": "第八轮 cn-rewrite（20261231-210026-cn-rewrite-19eeca01c18d341f）确认的结构下限；此前 20261008 / 10-10 / 10-13 / 10-18 / 10-21 / 12-09 / 12-12 七轮已推送，12-13 的 idle-audit 提交 350c4d298 又写回 1 处计数否定（本轮已改正向）。\n最差 H2「2. 三类边界」score 1.00 = regloss 1，neg 0、jargon 0、banned 0。\ncompare 的删除括注检查要求旧 (术语, 括注) 对在术语仍出现时逐字保留，所以同一术语的两条不同解释在本车道一条都删不了、也合并不了。\n位置（本轮改写后行号，sha16 de77a7885afbaee9）：Rust crate: L178「Rust crate（Rust 的编译与依赖单元）」/ L203「Rust crate（Rust 编译与依赖单元）」（只差一个「的」）。\n全文口径另有两组同类受保护对，不在 rankable H2 的逐 H2 指标里：ThinLTO L107「（链接期轻量全程序优化）」/ L203「（链接期的轻量级全程序优化）」；PSS L371「（按比例分摊共享页的进程内存指标）」/ L440「（Proportional Set Size）」。\n其余保留项：H2「7. 优化顺序」剩余 jargon 2.28 来自 L546 受保护括注「ownership transfer（跨边界移交对象所有权）」；「相关章节」L645 对方章节标题链接文字「…pKVM 隔离性能边界」×2 按规则保留（非 rankable）。\nrank --top 80 --exclude-days 3（改写后）：本章第 27 行（1.0），其上 25 行是 iCloud 重复文件（… 2.md / … 3.md）、1 行真实章节；每次 3 天 cooldown 后本章仍会被重新选中。\n建议人工或 rework 车道处理：L203 改为裸术语 Rust crate（保留 L178 首次括注），或把两处统一成同一措辞；合并后 H2#2 地板降到 0.0，本章退出 rank 列表。ThinLTO / PSS 两组同理。\n在此之前下一次选中本章时建议直接 close needs-human-review 引用本 finding，不再做「我们」+1 轮。\nidle-audit 写回观察：2026-12-13 10:55 的 aiw-polish-idle-audit 提交 350c4d298（+18/−3）在第七轮之后写回 1 处计数否定「这套转换不能直接当作平台默认的错误返回方式」（修复 finding-f075fdc77f8e 时新增的 CXX Result 段落）；该车道提示词不带正向陈述规则，记为观察，不在车道内改其提示词。",
+      "id": "finding-8e651c0141c1",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-210026-cn-rewrite-19eeca01c18d341f.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "src/part4-system/ch18-aosp/07-rust-system-services-performance.md"
+      ],
+      "status": "open",
+      "summary": "18.7 受保护括注构成 rank 结构下限（最差 H2「2. 三类边界」1.0 = Rust crate 两条不同措辞括注 regloss 1；neg 0 / jargon 0 / banned 0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T21:10:01.668194+08:00"
     }
   ],
   "schema_version": 1
