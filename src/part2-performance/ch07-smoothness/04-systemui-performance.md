@@ -158,7 +158,7 @@ sources:
 
 ## 版本、flag、窗口和线程
 
-AOSP tag（源码版本标签）能告诉我们有哪些分支。比如 `status_bar_ui_thread` 和 `notification_shade_ui_thread` 分别描述状态栏和通知抽屉的线程配置，`edge_back_gesture_handler_thread` 则控制边缘返回的线程选择。前两个开关的声明本身不能证明窗口已迁到专用线程，更不能证明通知回调也跟着迁了。
+先看版本和 flag。AOSP tag（源码版本标签）能告诉我们有哪些分支。比如 `status_bar_ui_thread` 和 `notification_shade_ui_thread` 分别描述状态栏和通知抽屉的线程配置，`edge_back_gesture_handler_thread` 则控制边缘返回的线程选择。前两个开关的声明只是配置本身；窗口有没有真的迁到专用线程、通知回调有没有跟着迁，我们要分别到窗口记录和线程轨道上确认。
 
 我们先用下面这组只读命令，把设备身份、aconfig（Android 平台功能开关系统）状态、线程名和窗口名保存下来：
 
@@ -169,9 +169,9 @@ adb shell ps -A -T
 adb shell dumpsys window windows
 ```
 
-把输出和 Perfetto trace（系统跟踪）一起保存。先从完整窗口记录里找 `NotificationShade`、`StatusBar` 和 `NavigationBar`，记下所属进程和 display id，再按 PID 查线程，别只留下匹配窗口名或线程名的那一行。线程存在只能说明它已创建；要确认哪条线程在画这个窗口，还得对照该帧的 ViewRoot traversal（视图树遍历）。
+把输出和 Perfetto trace（系统跟踪）一起保存。我们先从完整窗口记录里找 `NotificationShade`、`StatusBar` 和 `NavigationBar`，记下所属进程和 display id，再按 PID 查线程，别只留下匹配窗口名或线程名的那一行。线程存在只能说明它已创建；要确认哪条线程在画这个窗口，还得对照该帧的 ViewRoot traversal（视图树遍历）。
 
-`aflags list` 用于读取当前设置。旧版本或量产构建若不提供该命令或不显示某个 flag，不能按关闭处理，可查产品配置，或在对应的 userdebug（可调试系统构建）上补查。工程机若按 aconfig 文档更改可写开关，需重启后复查设置和实际分支。
+`aflags list` 用于读取当前设置。旧版本或量产构建若不提供该命令或不显示某个 flag，这项开关的状态就还没读到，可查产品配置，或在对应的 userdebug（可调试系统构建）上补查。工程机若按 aconfig 文档更改可写开关，需重启后复查设置和实际分支。
 
 ### 组件归属
 
@@ -201,7 +201,6 @@ adb shell dumpsys window windows
 | 三按钮导航栏 | <code>TYPE_<wbr>NAVIGATION_<wbr>BAR</code> | <code>Navigation<wbr>Bar<wbr>N</code> | <code>Navigation<wbr>Bar.<wbr>get<wbr>Bar<wbr>Layout<wbr>Params()</code> |
 
 窗口名和 Layer（图层）也未必一一对应：一个窗口可以在 SurfaceFlinger 中产生多个图层。窗口由谁创建，用 `dumpsys window` 确认；到了合成阶段，再按名称和时间在 SurfaceFlinger Layers 里找对应图层。
-
 
 ### Legacy shade 的树
 
@@ -241,7 +240,7 @@ Scene flag 开启时，`ShadeViewProviderModule` 改为 inflate `scene_window_ro
 
 Scene 开启后，`SceneContainerFrameworkModule` 的基础场景有 `Gone`、`Communal`、`Dream`、`Occluded`、`Lockscreen`。overlay（覆盖层）包括通知 Shade、QS Shade 和 Bouncer，Quick Actions 只在 `StatusBarPopupChips.isEnabled` 时加入。
 
-要找 `Shade` 和 `QuickSettings` 两个场景，还得看 Dual Shade（通知和快捷设置分成两个面板）。在这个 tag 中，`DualShadeFlag.isEnabled` 的条件是 `(dualShade() || isDesktopDevice) && SceneContainerFlag.isEnabled`。这里的 `isDesktopDevice` 暂用 `statusBarPopupChips()` 的值，不能只查 `dual_shade`，也不能据此判定设备形态。只有 Dual Shade 生效且资源 `config_includeQSAndShadeScenes` 为假时，才省去这两个场景。此时展开面板要跟踪对应的 overlay 过渡。
+要找 `Shade` 和 `QuickSettings` 两个场景，我们还得看 Dual Shade（通知和快捷设置分成两个面板）。在这个 tag 中，`DualShadeFlag.isEnabled` 的条件是 `(dualShade() || isDesktopDevice) && SceneContainerFlag.isEnabled`。这里的 `isDesktopDevice` 暂用 `statusBarPopupChips()` 的值，所以只查 `dual_shade` 一项会漏掉条件里的另一半；这个值只服务于开关判定，设备形态要另找依据。只有 Dual Shade 生效且资源 `config_includeQSAndShadeScenes` 为假时，才省去这两个场景。此时展开面板要跟踪对应的 overlay 过渡。
 
 <!-- gracker-diagram: ch07-04-scene-configuration-branches -->
 ![Scene 内容集合的条件分支](../../assets/diagrams/ch07/ch07-04-scene-configuration-branches.png)
@@ -253,17 +252,17 @@ Scene 开启后，`SceneContainerFrameworkModule` 的基础场景有 `Gone`、`C
 - `SceneWindowRootViewBinder` 是传给 `view.viewModel()` 的 `traceName`，跟踪根节点挂接时的绑定。它不标记单次转场的起止。
 - `SceneJankMonitor` 将特定 scene transition（场景过渡）映射到 `InteractionJankMonitor` 的 CUJ（Critical User Journey，关键用户操作流程）。
 - `SceneTransitionLatencyMonitor.onTransitionStart()` 在目标为 Shade/QS scene 或相应 overlay 时启动 `ACTION_EXPAND_PANEL`，再向 `@Main Handler` 的队首投递结束回调。源码注释把它限定为首帧相关区间：以符合条件的转场开始通知启动，主线程队首回调结束；它不等待整段转场完成，也不以 present fence 为结束条件。
-- `SceneTransitionBlurViewModel.requestWindowBackgroundBlur()` 根据过渡状态和进度计算模糊半径。这里仅在算出半径且状态为 `Idle` 时，才通过 `logRequestWindowBackgroundBlur()` 把请求值和支持状态记入 `WindowBackgroundBlur` 日志缓冲区。不能用这条日志还原动画逐帧的模糊半径。
+- `SceneTransitionBlurViewModel.requestWindowBackgroundBlur()` 根据过渡状态和进度计算模糊半径。这里仅在算出半径且状态为 `Idle` 时，才通过 `logRequestWindowBackgroundBlur()` 把请求值和支持状态记入 `WindowBackgroundBlur` 日志缓冲区。这条日志只到请求值这一层，动画逐帧的模糊半径要另外去量。
 - `status_bar_root_modernization` 与 `status_bar_system_status_icons_in_compose` 是分别控制状态栏迁移的开关；只凭 `scene_container` 一个值推不出它们各自的状态，我们要到目标构建配置里逐项核对。
 
 <!-- gracker-diagram: ch07-04-scene-monitor-boundaries -->
 ![Scene 监控的区间与呈现时点](../../assets/diagrams/ch07/ch07-04-scene-monitor-boundaries.png)
 
-图：要量整段转场，找 `SceneContainer` 的转场起止回调和对应的 CUJ；要确认哪一帧显示出来，查 FrameTimeline 和呈现信号。`ACTION_EXPAND_PANEL` 的结束回调不能代替这两个终点。
+图：要量整段转场，找 `SceneContainer` 的转场起止回调和对应的 CUJ；要确认哪一帧显示出来，查 FrameTimeline 和呈现信号。`ACTION_EXPAND_PANEL` 的结束回调只覆盖它自己那段计时，这两个终点各按上面的对象去找。
 
 要测模糊的成本，可以在可控分支中把模糊半径设为零，在同一设备、同一场景和相近热状态下与原配置对照，比较目标帧的 RenderThread、GPU 和 SurfaceFlinger 数据。
 
-比较 PSS（按比例分摊的进程内存）时，还要记下场景数量和 `alwaysCompose` 配置。设为 `true` 的场景即使不可见也会保持组合。我们可以按 flag 组合分别记录冷启动后、稳定待机、展开 Shade、通知集中到达后的内存，再查状态对象、缓存、OEM 内容和 native/GPU（原生/GPU）分配，不能预设切换到 Compose 后 PSS 一定增加。
+比较 PSS（按比例分摊的进程内存）时，还要记下场景数量和 `alwaysCompose` 配置。设为 `true` 的场景即使不可见也会保持组合。我们可以按 flag 组合分别记录冷启动后、稳定待机、展开 Shade、通知集中到达后的内存，再查状态对象、缓存、OEM 内容和 native/GPU（原生/GPU）分配；切换到 Compose 后 PSS 是涨是跌，要由这些对照数据来回答。
 
 ## 通知从入库到显示的路径
 
@@ -281,7 +280,7 @@ Scene 开启后，`SceneContainerFrameworkModule` 的基础场景有 `Gone`、`C
 
 图：限定 Android 17 r1 的正常异步内容绑定：entry/row 请求所需形态，模板与图片准备、RemoteViews 准备共用同一 NotifInflation 执行器，中间经 SystemUI 主 looper 发起 apply，剩余 Action 与结果回调回到 RemoteViews Context 的主 looper。1000 ms 仅为该批 URI 预加载等待的共享预算，无 cache 或目标 URI 时可跳过。其他阶段另计。reapply 可在整批完成前修改已有 View。实际 ViewRoot 线程及窗口呈现仍须另查，异步失败的同步回退见下文。
 
-在 Android 17 r1 的 trace 里搜到 `NotificationContentInflater.AsyncInflationTask#doInBackground`，要去 `NotificationRowContentBinderImpl.kt` 找实现。`doInBackground()` 仍用这个旧名字打点。这里的平台代码还在用 `AsyncTask`，该类从 API 30 起已弃用，App 新代码应使用 `java.util.concurrent` 或 Kotlin 并发工具。
+在 r1 的 trace 里搜到 `NotificationContentInflater.AsyncInflationTask#doInBackground`，要去 `NotificationRowContentBinderImpl.kt` 找实现。`doInBackground()` 仍用这个旧名字打点。这里的平台代码还在用 `AsyncTask`，该类从 API 30 起已弃用，App 新代码应使用 `java.util.concurrent` 或 Kotlin 并发工具。
 
 ### 异步绑定后的线程分工
 
@@ -295,7 +294,7 @@ Scene 开启后，`SceneContainerFrameworkModule` 的基础场景有 `Gone`、`C
 - NSSL 与状态栏图标容器在随后几帧反复更新；
 - RenderThread 或 SurfaceFlinger 在同一时间段承接更大的绘制与合成负载。
 
-同步 fallback（后备路径）要单独标记。如果日志里出现 `Async Inflation failed but normal inflation finished normally.`，说明异步调用报错后，同步重试返回了结果。前面的异步准备已经花了时间，UI 回调又多做了一次同步处理。降低更新频率可能减少触发次数，失败原因还得沿原异常去查自定义 `RemoteViews`、资源、URI 权限或厂商控件。
+同步 fallback（后备路径）我们要单独标记。如果日志里出现 `Async Inflation failed but normal inflation finished normally.`，说明异步调用报错后，同步重试返回了结果。前面的异步准备已经花了时间，UI 回调又多做了一次同步处理。降低更新频率可能减少触发次数，失败原因还得沿原异常去查自定义 `RemoteViews`、资源、URI 权限或厂商控件。
 
 <!-- gracker-diagram: ch07-04-async-apply-fallback -->
 ![异步 apply 失败后的同步回退](../../assets/diagrams/ch07/ch07-04-async-apply-fallback.png)
@@ -304,7 +303,7 @@ Scene 开启后，`SceneContainerFrameworkModule` 的基础场景有 `Gone`、`C
 
 ### NSSL 的测量成本由什么决定
 
-`NotificationStackScrollLayout#onMeasure` 先调用父类测量并更新侧边距，再检查 `mSuppressChildrenMeasureAndLayout`。若为真，就跳过后面的显式遍历；否则对全部直接 child（子 View）调用 `measureChild()`，连 `GONE` 的也算，因为算法要用这些高度估算面板能容纳多少条通知。`View.measure()` 还会检查布局请求、测量规格和缓存，所以只数屏幕上看得见的通知行，既算不出遍历次数，也算不出有多少子树重新测量。
+`NotificationStackScrollLayout#onMeasure` 先调用父类测量并更新侧边距，再检查 `mSuppressChildrenMeasureAndLayout`。若为真，就跳过后面的显式遍历；否则对全部直接 child（子 View）调用 `measureChild()`，连 `GONE` 的也算，因为算法要用这些高度估算面板能容纳多少条通知。`View.measure()` 还会检查布局请求、测量规格和缓存，所以只数屏幕上看得见的通知行，我们既算不出遍历次数，也算不出有多少子树重新测量。
 
 <!-- gracker-diagram: ch07-04-nssl-measure-branches -->
 ![NSSL 显式测量的抑制与 GONE 分支](../../assets/diagrams/ch07/ch07-04-nssl-measure-branches.png)
@@ -335,9 +334,9 @@ legacy 通过 pre-draw listener（绘制前监听器）调用 `updateChildren()`
 | 大图通知 | 解码与缩放、像素常驻、异步预加载等待、纹理上传 | worker CPU、bitmap/native（位图/原生）内存、RenderThread 与 GPU |
 | 分组通知 | summary/child（摘要/子通知）内容形态、展开状态与动画、更多 row 参与测量 | group 状态变化、NSSL measure/updateChildren |
 
-从 Android 12（API 31）起，系统会为 `targetSdk >= 31` 的 App 套用标准通知模板，自定义内容不能再占满整个通知区域。复现时要记录 `targetSdk`，分别检查折叠、展开和悬浮布局。
+从 Android 12（API 31）起，系统会为 `targetSdk >= 31` 的 App 套用标准通知模板，自定义内容只能占模板内的那块区域。复现时要记录 `targetSdk`，分别检查折叠、展开和悬浮布局。
 
-Android 17 r1 还有一层独立的检查。开启 `notificationCustomViewUriRestriction()` 且通知含自定义 View 时，`NotificationCustomContentMemoryVerifier` 会检查图片内存。即使超过移除阈值，也要看该 UID 的 `CHECK_SIZE_OF_INFLATED_CUSTOM_VIEWS` 是否生效。这个兼容性变更默认对 `targetSdk > 36` 的应用启用，未启用时可以只告警。`onViewApplied()` 中的校验失败与 `onError()` 触发的同步重试要分开查。
+Android 17 r1 还有一层独立的检查。开启 `notificationCustomViewUriRestriction()` 且通知含自定义 View 时，`NotificationCustomContentMemoryVerifier` 会检查图片内存。即使超过移除阈值，也要看该 UID 的 `CHECK_SIZE_OF_INFLATED_CUSTOM_VIEWS` 是否生效。这个兼容性变更默认对 `targetSdk > 36` 的应用启用，未启用时可以只告警。`onViewApplied()` 中的校验失败与 `onError()` 触发的同步重试，我们要分开查。
 
 `BigPictureLayoutInflaterFactory` 只给展开布局中的 `BigPictureNotificationImageView` 接入 `BigPictureIconManager`。View 已显示时直接加载；尚未显示时，部分 URI/resource（资源）类型可先用占位图，取不到占位图就直接加载。bitmap（位图）、adaptive bitmap（自适应位图）和 data 类型会跳过这套延迟策略，因为图标本身已持有位图或数据。
 
@@ -348,12 +347,11 @@ Android 17 r1 还有一层独立的检查。开启 `notificationCustomViewUriRes
 
 `NotificationRowContentBinderImpl` 的正常异步任务为 `waitForPreloadedImages()` 传入 1000 ms。resolver 为这一批目标 URI 共用一个截止时间，并逐张递减剩余等待预算。也就是说，这一秒由整批图片共用，它只约束预加载等待这一段，整个绑定任务的总耗时要在其他阶段另行测量。该等待发生在 worker 中，UI 线程未必跟着卡一秒，但队列延迟、完成回调集中到达和后续纹理上传，仍可能影响可见帧。
 
-
-App 更新同一条仍有效的通知时，沿用相同的 `(tag, id)`；未指定 tag 时按 `null` 处理。原通知已被清除，再调 `notify()` 就会新建通知。可以合并进度更新，内容未变时少调 `notify()`，保持模板稳定，避免频繁替换大图，控制自定义 RemoteViews 的层级。多条相关通知可以分组，但分组后仍要数实际参与测量的 row。SystemUI 侧则要保留异步路径，修复触发 fallback 的原因，并用同场景对照验证合并更新或增加缓存的效果。
+App 更新同一条仍有效的通知时，沿用相同的 `(tag, id)`；未指定 tag 时按 `null` 处理。原通知已被清除，再调 `notify()` 就会新建通知。我们可以合并进度更新，内容未变时少调 `notify()`，保持模板稳定，避免频繁替换大图，控制自定义 RemoteViews 的层级。多条相关通知可以分组，但分组后仍要数实际参与测量的 row。SystemUI 侧则要保留异步路径，修复触发 fallback 的原因，并用同场景对照验证合并更新或增加缓存的效果。
 
 ## 状态栏图标：通知图标与系统状态图标分开看
 
-不能按左右位置给状态栏图标归类。以 `status_bar.xml` 为例，时钟和通知图标区都在起始侧，但时钟更新不走通知集合。要追通知图标，从 `statusbar/notification/icon/ui` 的数据流看起：
+状态栏图标在左右哪一侧，和它归哪一类是两回事。以 `status_bar.xml` 为例，时钟和通知图标区都在起始侧，但时钟更新不走通知集合。要追通知图标，我们从 `statusbar/notification/icon/ui` 的数据流看起：
 
 - `NotificationIconContainerStatusBarViewModel.icons` 从 `iconsInteractor.statusBarNotifs` 生成 `NotificationIconsViewData`。map 在后台 context（协程执行上下文）中执行，更新再经过 `conflate()` 与 `distinctUntilChanged()` 控制：前者在下游来不及处理时保留最新值，后者过滤相邻相等结果。至于更新是否被压到“每帧最多更新一次”，要到实际帧里统计确认。
 - `NotificationIconContainerStatusBarViewBinder.bindWhileAttached()` 按 `displayId` 选择图标 View store，再绑定到 `NotificationIconContainer`。
@@ -372,7 +370,6 @@ App 更新同一条仍有效的通知时，沿用相同的 `(tag, id)`；未指�
 图：同一条通知数据可以对应不同的 View 实例：默认屏复用通知处理流程中的图标，辅助屏按 display context 创建并缓存 View。绑定入口的 trace 只到绑定为止，每次通知更新的完整帧要另行跟踪。
 
 系统状态图标要按数据来源查。例如热点图标可以从 `PhoneStatusBarPolicy` 追到 `StatusBarIconControllerImpl`，网络、电话、电池、时钟、隐私指示和 OEM 扩展则分别找对应的状态源与绑定位置。产品若开启 `status_bar_system_status_icons_in_compose`，还要看迁入 Compose 的区域。通知图标增删和系统状态更新可能落在同一帧，合并通知更新并不会减少热点状态变化。
-
 
 ## 导航输入的两条路径
 
@@ -410,11 +407,11 @@ App 更新同一条仍有效的通知时，沿用相同的 `(tag, id)`；未指�
 
 ## 多显示、折叠屏与桌面窗口模式
 
-折叠屏或外接屏设备上有几个状态栏，要按 display 查。`StatusBarWindowControllerImpl` 持有 `mDisplayId`，辅助屏窗口标题带 display id（显示屏标识）。`MultiDisplayStatusBarWindowControllerStore` 按 display 提供 controller；通知图标 binder（绑定器）也接受 `displayId`。这些接口支持多屏，不代表每块屏都建了状态栏。
+折叠屏或外接屏设备上有几个状态栏，我们按 display 查。`StatusBarWindowControllerImpl` 持有 `mDisplayId`，辅助屏窗口标题带 display id（显示屏标识）。`MultiDisplayStatusBarWindowControllerStore` 按 display 提供 controller；通知图标 binder（绑定器）也接受 `displayId`。这些接口支持多屏；每块屏上有没有真的建起状态栏，我们回到窗口列表确认。
 
 `DisplayContent.isSystemDecorationsSupported()` 先排除 VR 2D display 和不可信 display，再检查显示窗口设置与 `FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS`。任一显式允许就返回支持。
 
-两者都没放行时，只有 `ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT` 关闭才会检查旧的强制桌面分支。它要求打开强制桌面选项，目标是非私有的辅助屏，支持自由窗口模式，且不能靠这条分支为虚拟屏打开系统装饰。这里还会排除带 `FLAG_REAR` 的背面显示屏。该限制不影响前面显式放行的情况。
+两者都没放行时，只有 `ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT` 关闭才会检查旧的强制桌面分支。它要求打开强制桌面选项，目标是非私有的辅助屏，支持自由窗口模式，虚拟屏则不在它的目标之内。这里还会排除带 `FLAG_REAR` 的背面显示屏。该限制不影响前面显式放行的情况。
 
 <!-- gracker-diagram: ch07-04-display-decor-policy -->
 ![Display 系统装饰的策略判断](../../assets/diagrams/ch07/ch07-04-display-decor-policy.png)
@@ -427,14 +424,13 @@ App 更新同一条仍有效的通知时，沿用相同的 `(tag, id)`；未指�
 - AOSP Shade 是 display-aware（能够识别不同显示屏）的单例主窗口，可以在 display 之间移动，或在 display 移除时重新挂到默认屏；“每块屏都有一套 NotificationShade”的说法，要从窗口列表单独验证。
 - 桌面任务布局、窗口装饰与转场主要属于 WM Shell desktop mode。任务应用的 View、Shell 的窗口装饰与输入系统的光标应按实际宿主分别分析；三者分开归因，desktop mode 渲染只覆盖其中一部分。
 
-
 多显示性能，我们至少要分别记录：单屏折叠态、单屏展开态、外屏连接但休眠、双屏点亮、桌面窗口模式，以及导航栏与 Taskbar 两种界面形态。实验记录还要包含分辨率、刷新率、Layer 数、状态栏实例数和通知 Shade 所在 display。CPU、GPU、显存或 PSS 的增幅，只能根据同一设备上的对照数据得出。
 
 ## App 启动与 Overview 的参与者
 
-从桌面或 Overview 启动 App，先分清启动类型。Android 12（API 31）起，系统在冷启动和需要创建 Activity 的温启动时提供启动画面，热启动不显示系统 SplashScreen。从最近任务恢复时，还要看 Shell 选的是任务快照、启动画面，还是无需起始窗口。
+从桌面或 Overview 启动 App，我们先分清启动类型。Android 12（API 31）起，系统在冷启动和需要创建 Activity 的温启动时提供启动画面，热启动不显示系统 SplashScreen。从最近任务恢复时，还要看 Shell 选的是任务快照、启动画面，还是无需起始窗口。
 
-如果看到了两段连续的启动画面，先查 App 是否还保留独立的闪屏 Activity。旧方案若只覆盖 `android:windowBackground`，Android 12 起系统会用默认启动画面替代它。官方建议迁移到 `SplashScreen` API，优先使用 AndroidX 兼容库。平台 API 从 Android 12 起提供，兼容库可覆盖到 API 23。
+如果看到了两段连续的启动画面，我们先查 App 是否还保留独立的闪屏 Activity。旧方案若只覆盖 `android:windowBackground`，Android 12 起系统会用默认启动画面替代它。官方建议迁移到 `SplashScreen` API，优先使用 AndroidX 兼容库。平台 API 从 Android 12 起提供，兼容库可覆盖到 API 23。
 
 下面按职责列出参与者。起始窗口、目标 App 生产 buffer、系统栏更新和转场可以交叠，不必按编号串行：
 
@@ -458,10 +454,9 @@ App 更新同一条仍有效的通知时，沿用相同的 `(tag, id)`；未指�
 
 图：添加请求分别提交 Shell main 状态协调与 splashscreen 创建工作；类型选择含 windowless/none。移除请求先协调，再派发实际移除。
 
-Overview 卡顿时，在 Launcher 进程里搜 `RecentsView.applyLoadPlan`。Android 17 r1 的 Quickstep 用 `TRACE_TAG_APP` 显式标记这个区间。展开它，能分别查 `RecentsView.applyLoadPlan.removeAllViews`、`RecentsView.applyLoadPlan.forLoop.bind` 和 `RecentsView.applyLoadPlan.forLoop.addTaskView`。其中 `forLoop.createTaskView` 包住的是从池里取任务卡片的操作，不能按这个名字统计新建次数。
+Overview 卡顿时，在 Launcher 进程里搜 `RecentsView.applyLoadPlan`。r1 的 Quickstep 用 `TRACE_TAG_APP` 显式标记这个区间。展开它，能分别查 `RecentsView.applyLoadPlan.removeAllViews`、`RecentsView.applyLoadPlan.forLoop.bind` 和 `RecentsView.applyLoadPlan.forLoop.addTaskView`。其中 `forLoop.createTaskView` 包住的是从池里取任务卡片的操作，按这个名字数出的次数也就说明不了新建次数。
 
 没有这条 slice 时，先确认是否采集了 Launcher 的应用打点。`mPendingAnimation` 非空时，方法会注册动画结束回调后返回，推迟处理；任务列表为 `null` 或为空时，它会清理卡片后返回。这两个分支都在 `traceBegin()` 之前。
-
 
 Launcher 的包名和进程名受产品实现影响：AOSP 的参考实现是 Launcher3 Quickstep，Pixel 或 OEM 构建可能用不同包名。我们通过默认 HOME activity、进程 `cmdline` 和窗口 owner（所有者）找到当前宿主，固定的 `com.android.launcher3` 只是其中一个候选。
 
@@ -484,12 +479,11 @@ SystemUI 特殊在窗口数量多、状态来源多，还能通过开关选择�
 - `requestLayout` instant event 只说明请求已经发出，当场是否完成 layout 要看后续的 measure/layout。
 - 在 `actual_frame_timeline_slice` 中，一条 `SurfaceFrame` 记录同时带有 `surface_frame_token` 和 `display_frame_token`。前者标识生产端的帧，后者用于关联 SurfaceFlinger 的 `DisplayFrame`。不要把前者与后者直接判等。同一进程可能用同一个 `surface_frame_token` 更新多个图层，还要核对 `layer_name` 和进程身份。
 
-
 ### Perfetto 中的观察顺序
 
-FrameTimeline 从 Android 12（API 31）起可用，采集时要启用 `android.surfaceflinger.frametimeline`。Perfetto 文档注明 `SurfaceView` 暂不受支持；遇到这类独立 Surface，不能用宿主窗口的帧代替它，需另查图层、buffer 和 fence。下文的线程 slice 依赖目标进程的应用打点，要拆分 CPU 执行和等待时间还需采集调度事件。
+FrameTimeline 从 Android 12（API 31）起可用，我们采集时要启用 `android.surfaceflinger.frametimeline`。Perfetto 文档注明 `SurfaceView` 暂不受支持；遇到这类独立 Surface，要把它和宿主窗口的帧分开看，图层、buffer 和 fence 另查。下文的线程 slice 依赖目标进程的应用打点，要拆分 CPU 执行和等待时间还需采集调度事件。
 
-先在用户操作对应的时间段比较 Expected 和 Actual。点选一条 `DisplayFrame`，沿连线找这次合成涉及的图层；如果只有通知抽屉停了一下，也可以反过来从 `NotificationShade` 查起。显示帧按时呈现，不代表目标图层按时交了新内容。看 `present_type` 时要把丢弃和迟到分开，标为丢弃的帧不能算作已经显示。
+先在用户操作对应的时间段比较 Expected 和 Actual。点选一条 `DisplayFrame`，沿连线找这次合成涉及的图层；如果只有通知抽屉停了一下，也可以反过来从 `NotificationShade` 查起。显示帧按时呈现是一回事，目标图层有没有按时交新内容是另一回事。看 `present_type` 时要把丢弃和迟到分开；标为丢弃的帧归丢弃一类，与已显示的帧分开统计。
 
 | 步骤 | 要回答的问题 | 主要轨道或证据 |
 | --- | --- | --- |
@@ -531,7 +525,6 @@ ORDER BY s.ts;
 
 查询结果给出已完成 slice 的墙钟时长，包含运行、调度等待或阻塞，与线程 CPU 时间是两个量。进程名和三个 slice 名只适用于相应实现及采集覆盖。空结果也可能来自 OEM 改名、未采集或未完成区间。接下来用实际进程/线程身份、Surface 与逐帧关联，核对同一时间范围内的 `SurfaceFrame`、`DisplayFrame`、RenderThread、SurfaceFlinger 和调度状态。时间重叠只能筛出候选，要认定用户可见卡顿，我们还得逐帧去看。
 
-
 ## 四类常见现场
 
 下面把前面的窗口、线程和绑定知识用到四类现场上：Shade 展开、通知集中到达、返回手势、启动动画。每一类都从用户可见的异常帧入手，再回到对应的生产者线程。
@@ -547,18 +540,15 @@ ORDER BY s.ts;
 
 如果 NSSL 测量区间随通知总数增长，先用 sched 分清 CPU 执行和等待，再对照直接子项数、内容形态和层级。确认重测拖延了目标帧，再从减少重测入手。`NSSL#updateChildren` 变长，就检查分组、heads-up、动画状态与同一帧中的更新次数。UI 与 RenderThread 都没有异常而显示帧仍迟到，继续检查 SurfaceFlinger/HWC、其他图层或显示模式切换。
 
-
 ### 通知集中到达
 
 我们分别检查三组信号：`NotifInflation` worker、SystemUI 窗口 UI 线程，以及状态栏/NotificationShade 的 FrameTimeline。常见原因包括 worker 排队、图片预加载、异步 apply fallback、完成回调集中到达、row 批量挂接、图标批量变化和 NSSL 连续重新计算。
 
 主线程里没看到 `RemoteViews.apply()`，也要查 `RemoteViews#applyActionsAsync` 和后续列表更新。比如，worker 排队可能让新通知晚出现，但抽屉仍然滚动流畅。此时要量的是通知从进入集合到首次显示的延迟；要解释滚动掉帧，还得证明哪一步拖延了滚动中的目标帧。
 
-
 ### 返回手势反馈迟缓
 
 我们以 input event 到达 `edge-swipe` receiver 为起点，以 Back Panel 首帧或目标窗口 transition 为终点。若 `BackPanelUiThread` 存在，主线程上的通知工作未必会直接阻塞箭头绘制；两条线程仍可能通过共享状态、WM 调用和合成资源相互影响。若 input receiver 很快、Back Panel 也按时出帧，只有窗口切换阶段变慢，就应检查 WM Shell 和目标 App。
-
 
 ### 启动动画不连贯
 
@@ -582,7 +572,6 @@ ORDER BY s.ts;
 - 目标设备的窗口、线程、Layer、Perfetto 和日志。
 
 我们写结论时也要带上适用条件。例如，“Scene path 的 NSSL 仍参与通知行布局”有 AOSP 源码直接支持。“某机型在 120 Hz 下展开通知面板时 blur 是瓶颈”需要该机型的对照 trace。“连接显示器后会创建第二个 StatusBar”还需要 display policy（显示策略）与运行时窗口列表证明。
-
 
 ## 实战检查清单
 
