@@ -35153,6 +35153,140 @@
       "summary": "5.5 受保护括注构成 rank 结构下限（最差 H2「模型执行、委托与数据搬运」1.0 = RenderThread 两条不同措辞括注 regloss 1），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2026-12-31T09:39:35.596789+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "close_note": "按 1.0.0 入门页与 GenerativeModel.getTokenLimit() 修正输入和输出总预算、适用条件，示例现在下载后重新检查 AVAILABLE。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-100526-8c39e0b9",
+      "created_at": "2026-12-31T10:14:23.491074+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-100526-8c39e0b9",
+      "details": "总预算需包含 maxOutputTokens；补齐 API、Kotlin、设备条件和下载后复查。",
+      "id": "finding-f888d8e0cb34",
+      "log_path": "/Users/gracker/.hermes/state/aiw-review-finalize-apply/20261231-100526-8c39e0b9.evidence.json",
+      "severity": "P1",
+      "source_paths": [
+        "https://developers.google.com/ml-kit/genai/prompt/android/get-started",
+        "https://developers.google.com/android/reference/kotlin/com/google/mlkit/genai/prompt/GenerativeModel",
+        "https://developers.google.com/ml-kit/release-notes"
+      ],
+      "status": "fixed",
+      "summary": "直接生成把上下文窗口写成固定输入上限，下载完成后未按图示复查状态",
+      "type": "genai-context",
+      "updated_at": "2026-12-31T10:21:27.217153+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "close_note": "按 Background usage、Quota per application 与 Embeddings 预览前提分别修正文中、清单和误区表；区分 BUSY、长期配额和后台拒绝。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-100526-8c39e0b9",
+      "created_at": "2026-12-31T10:14:23.575123+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-100526-8c39e0b9",
+      "details": "正文及误区表须区分交互生成与预览版批量索引；短时繁忙和长期配额不能用同一种循环重试。",
+      "id": "finding-fb6d368f9c27",
+      "log_path": "/Users/gracker/.hermes/state/aiw-review-finalize-apply/20261231-100526-8c39e0b9.evidence.json",
+      "severity": "P1",
+      "source_paths": [
+        "https://developers.google.com/ml-kit/genai",
+        "https://developers.google.com/android/reference/com/google/mlkit/genai/common/GenAiException",
+        "https://developers.google.com/ml-kit/genai/embedding/android"
+      ],
+      "status": "fixed",
+      "summary": "将 ML Kit 后台限制一概写成必然失败，遗漏 Embeddings 例外和 retryDelay",
+      "type": "genai-background",
+      "updated_at": "2026-12-31T10:21:27.299967+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "close_note": "核对 LiteRT Android 版本表、NPU 页 Beta 与 Note 和 Play AI Pack 交付要求；补足版本、ABI、厂商和预编译库边界。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-100526-8c39e0b9",
+      "created_at": "2026-12-31T10:14:23.658186+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-100526-8c39e0b9",
+      "details": "按 Android 版本表、NPU 厂商说明与 Play 交付限制核对；分清支持编译、能取得库和可以执行。",
+      "id": "finding-f49a3f45def5",
+      "log_path": "/Users/gracker/.hermes/state/aiw-review-finalize-apply/20261231-100526-8c39e0b9.evidence.json",
+      "severity": "P1",
+      "source_paths": [
+        "https://developers.google.com/edge/litert/android",
+        "https://developers.google.com/edge/litert/next/npu",
+        "https://developers.google.com/edge/litert/android/play_services",
+        "https://developer.android.com/google/play/on-device-ai"
+      ],
+      "status": "fixed",
+      "summary": "LiteRT 后端选择缺少版本、ABI、Tensor JIT 和 Samsung 预编译库限制",
+      "type": "litert-deployment",
+      "updated_at": "2026-12-31T10:21:27.380147+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "close_note": "对照 Trace、FrameTimeline、Perfetto 及 LiteRT 回退语义，分开同步调用、异步完成、编译计划和执行证据；去掉无依据的固定性能数值。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-100526-8c39e0b9",
+      "created_at": "2026-12-31T10:14:23.740487+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-100526-8c39e0b9",
+      "details": "复核执行记录、平台跟踪版本及等待区间，去掉无依据的延迟和热衰减数值。",
+      "id": "finding-f00d4d1b5afd",
+      "log_path": "/Users/gracker/.hermes/state/aiw-review-finalize-apply/20261231-100526-8c39e0b9.evidence.json",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/Trace",
+        "https://developers.google.com/edge/litert/models/measurement",
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://developer.android.com/reference/android/os/PowerManager",
+        "https://developers.google.com/edge/litert/next/npu"
+      ],
+      "status": "fixed",
+      "summary": "把编译或分区成功当成实际执行证据，异步计时缺少线程和完成边界",
+      "type": "observation-boundary",
+      "updated_at": "2026-12-31T10:21:27.460304+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "close_note": "对照 Android 17 AppFunctionManager.java:355–374 和官方预览说明，分清同包、跨包、功能启用与 Gemini 测试准入。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-100526-8c39e0b9",
+      "created_at": "2026-12-31T10:14:23.826059+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-100526-8c39e0b9",
+      "details": "核对同包执行、跨包鉴权、功能启用检查与 Connected Apps Platform 开发者预览。",
+      "id": "finding-56549b8db17b",
+      "log_path": "/Users/gracker/.hermes/state/aiw-review-finalize-apply/20261231-100526-8c39e0b9.evidence.json",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/ai/appfunctions"
+      ],
+      "status": "fixed",
+      "summary": "AppFunctions 权限未区分同包和跨包，Gemini 接入仍按旧预览说明",
+      "type": "appfunctions-permissions",
+      "updated_at": "2026-12-31T10:21:27.540273+08:00"
+    },
+    {
+      "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
+      "close_note": "对照 NNAPI Migration Guide、Error management and CPU fallback 和量化弃用提示，保留 CPU 后端警告，区分预定分区和回退，明确转换与量化步骤。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-100526-8c39e0b9",
+      "created_at": "2026-12-31T10:14:23.911932+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-100526-8c39e0b9",
+      "details": "明确 NNAPI 官方迁移目标与 CPU 分区、失败回退的区别；标明弃用的是转换阶段的训练后量化入口。",
+      "id": "finding-6e808a618683",
+      "log_path": "/Users/gracker/.hermes/state/aiw-review-finalize-apply/20261231-100526-8c39e0b9.evidence.json",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/ndk/guides/neuralnetworks/migration-guide",
+        "https://developer.android.com/ndk/guides/neuralnetworks/",
+        "https://developers.google.com/edge/litert/performance/model_optimization",
+        "https://developers.google.com/edge/litert/quantization/tflq_to_litertq_migration"
+      ],
+      "status": "fixed",
+      "summary": "迁移说明混淆 NNAPI 指南与部署建议，缺少转换时量化的弃用边界",
+      "type": "migration-scope",
+      "updated_at": "2026-12-31T10:21:27.621019+08:00"
     }
   ],
   "schema_version": 1
