@@ -1,24 +1,34 @@
 ---
-status: ready-for-review
+status: finalized
 last_rework_at: '2026-12-31T17:40:38+08:00'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 chapter: '17.8'
 confidence: high
-last_verified: '2026-10-26'
-last_source_verified_at: '2026-10-26T08:06:46.256273+08:00'
+last_verified: '2026-12-31'
+last_source_verified_at: '2026-12-31T18:19:03+08:00'
 last_idle_audit_at: '2026-10-18'
-last_verified_against: Published OkHttp 5.3.0, 5.4.0 and 5.5.1 JVM artifacts and source archives; EventListener, Exchange, BridgeInterceptor, CacheInterceptor, retry and fast-fallback implementation; Cronet API at fe8f6a81fa141754b36db3e0bf47540a67c4c428; AGP Instrumentation API and AOSP android-17.0.0_r1 anchors
-verification_scope_note: 2026-10-26 全文和34张章节配图复核；固定5.3.0、5.4.0、5.5.1发布物在JVM验证缓存、压缩、预读和HTTP1临时响应；route、TLS、预算及异常路径为人工驱动回调。注册片段和ASM改写经JVM编译与执行；AGP DSL仅按官方API静态核对。未运行完整Android构建、真机、真实TLS、HTTP2或HTTP3、PLT Hook与特权BPF验收。
+last_verified_against: OkHttp JVM 5.3.0, 5.4.0, 5.5.1 and published sources; Chromium fe8f6a81fa141754b36db3e0bf47540a67c4c428 Android Cronet native UrlRequest, JNI and Java; AGP 8.6 API; AOSP android-17.0.0_r1; android17-6.18-2026-06_r6; RFC 9000, 9001 and 9114
+verification_scope_note: 三个 OkHttp 版本均在 JVM 编译并执行采集器与注册片段，本地 HTTP/1.1 验证缓存、重定向、分段响应头及 103 后接 200。重复键、空协议、截断与迟到取消为手动回调。ASM 9.8 核对改写后的指令；AGP 配置、代理隧道、Cronet、系统和内核路径为静态核对。未做 Android 构建、真机、真实 TLS、HTTP/2、HTTP/3、PLT Hook 或特权 BPF 验收。
 related_chapters:
 - '17.0'
 - '15.7'
 - '17.1'
 section: '17.8'
 sources:
+- type: official
+  path: https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/net/URL.java
+- type: official
+  path: https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework-t/src/android/net/TrafficStats.java
+- type: official
+  path: https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/bpfloader.te
+- type: official
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/trace/events/tcp.h
 - type: reference
-  path: https://square.github.io/okhttp/features/events/
+  path: https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt
 - type: reference
-  path: https://square.github.io/okhttp/features/interceptors/
+  path: https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/ConnectPlan.kt
+- type: reference
+  path: https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/cache/CacheInterceptor.kt
 - type: reference
   path: https://lysine.dev/okhttp/features/events/
 - type: reference
@@ -40,7 +50,11 @@ sources:
 - type: official
   path: https://developer.android.com/build/releases/gradle-plugin-api-updates
 - type: official
-  path: https://developer.android.com/build/releases/gradle-plugin-roadmap
+  path: https://developer.android.com/reference/tools/gradle-api/8.6/com/android/build/api/instrumentation/InstrumentationScope
+- type: official
+  path: https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/cronet_url_request.cc
+- type: official
+  path: https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/java/src/org/chromium/net/impl/CronetMetrics.java
 - type: official
   path: https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/UrlRequest.Callback
 - type: official
@@ -58,12 +72,16 @@ title: 网络 APM 底层捕获原理
 
 # 网络 APM 底层捕获原理
 
-网络 APM（Application Performance Monitoring，应用性能监控）难在采样这一步。一条请求可能经过业务封装、HTTP 客户端、DNS（域名解析）、socket（网络通信端点）、TLS（传输加密协议）和内核网络栈。缓存命中、连接复用与明文 HTTP 会跳过其中部分阶段，WebView、Cronet（Chromium 提供的网络库）或 C/C++ SDK 还会绕开应用熟悉的 Java 入口。我们在监控图表上看到的一条“请求耗时”，要先把这一路上发生的事件正确配对，才有诊断价值。
+网络 APM（Application Performance Monitoring，应用性能监控）里，同一次调用，网络拦截器看到 `304`，应用拦截器却看到 `200`。哪一个该上报？如果客户端拿网络响应更新了缓存，再把缓存里的内容交给业务，这两个状态码都要留，分别记在网络交换和应用响应上。
+
+一条请求可能经过业务封装、HTTP 客户端、DNS（域名解析）、socket（网络通信端点）、TLS（传输加密协议）和内核网络栈。缓存命中、连接复用与明文 HTTP 会跳过其中部分阶段，WebView、Cronet（Chromium 提供的网络库）或 C/C++ SDK 还会绕开应用熟悉的 Java 入口。看板上那条“请求耗时”到底量了哪一段，取决于我们在哪一层采集、怎么给事件配对。
 
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；内核 `android17-6.18-2026-06_r6`。
 
-OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立发布，版本要用各自渠道核对，从 Android API 级别推不出来。截至 2026 年 10 月 26 日，OkHttp 当前仓库为 `lysine-dev/okhttp`，Maven Central 的最新稳定发布为 2026 年 10 月 22 日的 5.5.1。本文示例固定使用 5.3.0。对照 5.4.0 与 5.5.1 的发布源码及接口，三个版本都保留了本文使用的 `retryDecision`、`followUpDecision` 与响应事件签名。接口相同不保证全部内部行为相同，升级后仍要重跑临界场景的测试。
+OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立发布，从 Android API 级别推不出它们的版本。本文用 OkHttp 5.3.0 复现事件顺序。5.4.0 和 5.5.1 保留了示例用到的 `retryDecision`、`followUpDecision` 与响应事件签名，但 5.5.0 已扩展 DNS API，升级后仍要重测解析与连接事件。
+
+示例版本只用来定位源码。OkHttp 5.5.1 于 2026 年 10 月 22 日发布，补充了对受影响的 eMudhra 中间证书的拦截。按发布说明，带 Google Play 服务的 Android 设备已获自动更新；部署在 AOSP 设备或 JVM 上的项目要单独核对这项修复。
 
 ## 1. “无侵入”指业务入口免埋点
 
@@ -75,14 +93,14 @@ OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立�
 | 客户端事件层 | OkHttp `EventListener`、Cronet metrics（测量结果） | DNS、route/connect、TLS、请求和响应事件 | 未经过该客户端的请求 |
 | 构建期插桩层 | AGP Instrumentation API + ASM（修改 class 字节码的访问器库） | `HttpURLConnection` 调用点、封装在依赖中的 Java 请求入口 | Native 静态链接、自定义协议栈、反射或动态加载代码 |
 | Native 动态链接层 | 库回调、PLT/GOT Hook（通过动态符号入口拦截函数调用） | libc（C 标准库实现）或动态 TLS 库的调用、返回值和 `errno`（系统调用错误码） | 静态链接、隐藏符号、直接系统调用、HTTP 业务语义 |
-| 系统与内核层 | TrafficStats、系统 BPF（在内核中运行受限程序的机制）、受控测试工具 | UID（应用在 Linux 中的身份编号）/socket 流量、RTT（Round-Trip Time，网络往返时延）、重传和内核错误 | TLS 内的 URL、header（请求或响应元数据）和业务请求边界 |
+| 系统与内核层 | TrafficStats、系统 BPF（在内核中运行受限程序的机制）、受控测试工具 | TrafficStats 可查自身 UID（应用在 Linux 中的身份编号）的流量；有权限的探针可看 socket、RTT（网络往返时延）、重传和内核错误 | TLS 内的 URL、header（请求或响应元数据）和业务请求边界 |
 
 
 这些层看到的对象并不重合：HTTP 请求、DNS 查询、建连尝试和 socket 之间，没有一一对应关系。一次调用可能复用现成连接，也可能解析一次域名后并行尝试多个地址。HTTP/2 和 HTTP/3 还允许不同请求通过各自的 stream（连接内的独立逻辑数据流）共享连接；HTTP/3 用的 QUIC 则是基于 UDP、内置加密与多路复用的传输协议。
 
 对应关系这么松，我们设计采集 schema（样本的字段结构）时就要多留一层结构：只放一个 `attempt` 数组撑不住，重试和多路复用很快会让它失真；trace（跨服务串起同一次请求的调用轨迹）id 也要记清它对应 HTTP 的哪一层。
 
-更稳妥的结构包含四条相互关联的记录：
+我们把它拆成四类相互关联的记录：
 
 - `call`：业务发起的一次客户端调用，是最外层生命周期。
 - `dns_span`：一次域名解析区间，可出现零次或多次。
@@ -98,11 +116,11 @@ OkHttp 主通道上，我们把 `EventListener`（按阶段通知网络事件的
 
 - `EventListener` 记录代理选择、DNS、连接、TLS、请求写入、响应读取、缓存与失败事件。
 - 应用拦截器适合读取 request id（请求关联标识）、业务路由和最终响应语义；正常执行到拦截器链的 `Call` 会经过它，缓存命中也会经过它。需要 listener factory 读取的 id 必须在 `newCall()` 前写入原始请求。
-- 网络拦截器按网络 exchange 执行，可看到发往网络的 request、连接和中间 response；纯缓存命中不会经过它。
+- 普通 HTTP 调用的网络拦截器能看到每轮网络请求、连接和中间响应。纯缓存命中会跳过它，5.3.0 的 `RealCall` 为 WebSocket 组装拦截器链时也不加入网络拦截器。
 
 Interceptor 一侧没有 `dnsStart`、`connectStart` 或 `secureConnectStart` 这类阶段事件；网络拦截器离传输层更近，看到的仍是一整段 exchange，拆不出 DNS、TCP 和 TLS。原始 request 用回调参数 `call` 的 `request()` 取；重定向或鉴权后发到网络上的 wire request，则要从 `requestHeadersEnd(call, request)` 取。
 
-request id 的传递还要更早一步：我们在 `newCall()` 前把 `NetworkRequestId` 写入 `Request.tag()`，由 factory 从原始 `call.request()` 读取，应用拦截器读取同一 tag。id 本身不含用户信息或业务内容。在拦截器里临时创建的 tag，传不到已经创建好的 listener。
+在 `newCall()` 前把不含用户信息的 `NetworkRequestId` 写入 `Request.Builder.tag()`，factory 和应用拦截器就能从原始请求读到同一个标识。在拦截器里才加 tag，listener 已经创建了。还有个容易踩的坑：两次 `newCall(request)` 或 `Call.clone()` 可以共用原始请求，tag 也跟着复用。我们保留它关联业务请求，另外为每个 `Call` 生成 `callId`。
 
 <!-- gracker-diagram: ch17-08-04-listeners-interceptors -->
 ![三种 OkHttp 采集入口的分工](../../assets/diagrams/ch17/ch17-08-04-listeners-interceptors.png)
@@ -114,12 +132,12 @@ request id 的传递还要更早一步：我们在 `newCall()` 前把 `NetworkRe
 OkHttp 5.3.0 的 `EventListener` 源码把事件顺序写得很明确，我们先把四个例外记牢：
 
 1. 连接复用时，代理选择、DNS 和 connect 事件可能全部缺席。
-2. retry 与 follow-up（重定向、鉴权等后续请求）——前者是连接故障后的再次尝试，后者是重定向、鉴权等触发的后续请求——会重复产生事件序列。`requestFailed`、`responseFailed` 和 `connectFailed` 出现后，整个 `Call` 仍可能继续。
+2. 连接故障后的重试（retry）和重定向、鉴权等触发的后续请求（follow-up）都可能重复一段事件序列。`requestFailed`、`responseFailed` 和 `connectFailed` 出现后，整个 `Call` 仍可能继续。
 3. `Expect: 100-continue` 会先等服务端允许再发送 request body，因此 body 事件可能落在 response headers 事件之间；duplex body（请求和响应可同时传输的双工 body）还允许两边交错传输。
 4. `canceled` 可以与其他回调并发，甚至晚于 `callEnd`。5.3.0 的 fast fallback 已会错开并发执行 TCP 连接尝试；多个 route 的 connect 回调可能交错到达，先后顺序没有保证。当前实现选出成功的 TCP plan 后再进行 TLS，但公开 TLS 回调不携带地址，采集器别按数组末项补出确定的 route 归属。
 
 
-还有一个容易遗漏的版本点：OkHttp 4.3 以前，`responseHeadersStart` 在“客户端准备读取 header”时就过早触发；4.3 起调整了触发位置。按本文使用的 5.3.0 与 5.4.0 实现，它在 `readResponseHeaders()` 返回后触发，HTTP/1.1 此时已读完一个 header block。这个回调给不出精确的首字节时间；遇到临时响应时，最终响应的起点单凭这一次回调定不下来。后文按这一触发位置计算观测值。`requestHeadersEnd(call, request)` 的签名从 OkHttp 3.9 就存在，但不同版本的响应回调语义要按各自源码核对。
+`requestHeadersEnd(call, request)` 在 3.9 已有这个签名，当时 `EventListener` 还是不稳定的预览 API，3.11 才正式公开。4.3 以前，客户端准备读取响应头时就会触发 `responseHeadersStart`。4.3 调整了触发位置，读取失败时也可能直接收到 `responseFailed`，没有对应的 headers 或 body start。5.3.0 与 5.4.0 要等 `readResponseHeaders()` 返回才触发 `responseHeadersStart`。对 HTTP/1.1 来说，这时已经读完一个 header block（状态行和一组响应头）。
 
 <!-- gracker-diagram: ch17-08-06-headers-boundary -->
 ![响应回调在读取 Header block 之后](../../assets/diagrams/ch17/ch17-08-06-headers-boundary.png)
@@ -163,7 +181,7 @@ data class HttpExchange(
     var route: String? = null,
     var statusCode: Int? = null,
     var protocol: String? = null,
-    var requestIsDuplex: Boolean = false,
+    var bodyMode: ExchangeBodyMode? = null,
     var hasExpectContinue: Boolean = false,
     var requestFailure: String? = null,
     var responseFailure: String? = null,
@@ -185,8 +203,11 @@ data class ConnectionEvent(
 
 data class NetworkRequestId(val value: String)
 
+enum class ExchangeBodyMode { NONE, REGULAR, DUPLEX }
+
 data class CallMetric(
     val callId: String,
+    val requestId: String?,
     val callStartNs: Long,
     val callEndNs: Long,
     val terminalFailure: String?,
@@ -223,8 +244,8 @@ class NetworkMetricEventListenerFactory(
     override fun create(call: Call): EventListener =
         NetworkMetricEventListener(
             sink, dimensions, clock,
-            call.request().tag(NetworkRequestId::class.java)?.value
-                ?: UUID.randomUUID().toString(),
+            callId = UUID.randomUUID().toString(),
+            requestId = call.request().tag(NetworkRequestId::class.java)?.value,
         )
 }
 
@@ -233,6 +254,7 @@ private class NetworkMetricEventListener(
     private val dimensions: NetworkDimensions,
     private val clock: () -> Long,
     private val callId: String,
+    private val requestId: String?,
 ) : EventListener() {
     private val lock = Any()
     private var callStartNs = 0L
@@ -279,8 +301,12 @@ private class NetworkMetricEventListener(
         }
 
     private fun takeRoute(address: InetSocketAddress, proxy: Proxy): RouteAttempt? {
-        val i = pendingRoutes.indexOfLast { it.address == address && it.proxy == proxy }
-        return if (i < 0) null else pendingRoutes.removeAt(i).metric
+        // 同键尝试重叠时，保留未配对的起点，不能猜测哪一次先结束。
+        val pending = pendingRoutes.singleOrNull {
+            it.address == address && it.proxy == proxy
+        } ?: return null
+        pendingRoutes.remove(pending)
+        return pending.metric
     }
 
     override fun callStart(call: Call) {
@@ -302,8 +328,9 @@ private class NetworkMetricEventListener(
         inetAddressList: List<InetAddress>,
     ) {
         record {
-            val i = pendingDns.indexOfLast { it.first == domainName }
-            if (i >= 0) pendingDns.removeAt(i).second.apply {
+            val pending = pendingDns.singleOrNull { it.first == domainName } ?: return@record
+            pendingDns.remove(pending)
+            pending.second.apply {
                 endNs = clock()
                 addressCount = inetAddressList.size
             }
@@ -388,14 +415,14 @@ private class NetworkMetricEventListener(
 
     override fun requestHeadersEnd(call: Call, request: Request) {
         val route = dimension { dimensions.route(request.url) }
-        val requestIsDuplex = request.body?.isDuplex() == true
+        val mode = request.tag(ExchangeBodyMode::class.java)
         val hasExpectContinue =
             request.header("Expect").equals("100-continue", ignoreCase = true)
         record {
             currentExchange()?.apply {
                 requestHeadersEndNs = clock()
                 this.route = route
-                this.requestIsDuplex = requestIsDuplex
+                bodyMode = mode
                 this.hasExpectContinue = hasExpectContinue
             }
         }
@@ -501,6 +528,7 @@ private class NetworkMetricEventListener(
             pendingRoutes.clear()
             CallMetric(
                 callId = callId,
+                requestId = requestId,
                 callStartNs = callStartNs,
                 callEndNs = clock(),
                 terminalFailure = terminalFailure,
@@ -525,7 +553,9 @@ private class NetworkMetricEventListener(
 }
 ```
 
-这份实现只在 `requestHeadersStart` 新建 exchange；建连前的 retry 与纯缓存命中的 follow-up 决定单独存入 `decisions`，exchange 列表因此只含真实发生过的网络请求。DNS 和 route 使用当前 call 内的原始参数配对，脱敏值只作为展示维度；原始键不进入快照，并在终止时清除。TLS 回调独立保留，免得被附会到“最近一个 route”上；`connectionAcquired` 保存实际 connection 的 route 与 protocol。确需区分新建与复用时，再补充连接对象生命周期的记录。
+`Exchange.writeRequestHeaders()` 先通知 `requestHeadersStart`，再调用 codec 写请求头。即使写入失败，列表里也会有这次尝试，不能据此断言服务端收到了请求。建连前的 retry 与纯缓存命中的 follow-up 决定只记入 `decisions`。
+
+DNS 和 route 用当前 `Call` 内的原始参数配对，脱敏值只用来展示。如果同一个键有多个起点尚未结束，示例宁可让这个键后续的结束时间留空，也不猜配对顺序。终止时清除原始键。TLS 事件单列；`connectionAcquired` 记录实际取得的连接，不能凭最近一次 `connectEnd` 判断是否复用。
 
 <!-- gracker-diagram: ch17-08-07-collector-state -->
 ![有界采集与终止快照](../../assets/diagrams/ch17/ch17-08-07-collector-state.png)
@@ -542,10 +572,21 @@ private class NetworkMetricEventListener(
 `NetworkDimensions` 的方法必须有明确时间上限、无 I/O 与外部副作用。示例把普通异常转为 `unknown`，只挡住了异常返回，耗时预算仍要单独设定。host 采用允许清单，address/proxy 输出合规前缀或有密钥的摘要；这些可能碰撞的维度只作展示，原始配对仍要用回调参数。sink 这一端，`NetworkMetricSink.enqueue()` 必须使用有界、非阻塞队列，满时丢弃并计数；示例接口本身不实现队列。
 
 
-注册必须使用 `eventListenerFactory(...)`：
+`EventListener` 明确禁止在 `requestHeadersEnd` 和 `responseHeadersEnd` 里访问对应的 body。我们在最后一个网络拦截器里判断本次请求有没有 body、是否双工，只把模式写进本地 tag。这样重定向改了请求方法，也会重新判断。网络拦截器要保留主机和端口，且只调用一次 `proceed()`。
 
 ```kotlin
 val client = OkHttpClient.Builder()
+    .addNetworkInterceptor { chain ->
+        val wire = chain.request()
+        val body = wire.body
+        val mode = when {
+            body == null -> ExchangeBodyMode.NONE
+            body.isDuplex() -> ExchangeBodyMode.DUPLEX
+            else -> ExchangeBodyMode.REGULAR
+        }
+        val tagged = wire.newBuilder().tag(ExchangeBodyMode::class.java, mode).build()
+        chain.proceed(tagged)
+    }
     .eventListenerFactory(
         NetworkMetricEventListenerFactory(
             sink = metricSink,
@@ -571,7 +612,9 @@ val call = client.newCall(request)
 
 ### 2.3 Interceptor 的采集范围
 
-两类拦截器分工不同。应用拦截器适合建立 request sample 外壳：
+开头的 `304` 和 `200` 就在两类拦截器之间分了岔。假设本地有一份过期的 `200` 响应，`CacheInterceptor` 先发出 `cacheConditionalHit`，再向服务端校验。服务端返回 `304`，网络拦截器和 `responseHeadersEnd` 看到的都是 `304`。OkHttp 合并响应头，沿用缓存里的状态码和内容，发出 `cacheHit`，应用拦截器拿到 `200`。所以单看 `cacheHit`，还不能断定这次调用没走网络。
+
+我们在应用拦截器里记录业务侧看到的结果：
 
 - 从业务路由注册表取得 low-cardinality route name，也就是取值数量有限、不会把每个动态 URL 都变成新维度的路由名。
 - 读取在 `newCall()` 前设置的 request id；只有服务端需要时才放入 header。若由应用拦截器生成新的子请求标识，应另存其来源，并注明 factory 读不到它。
@@ -591,22 +634,22 @@ val call = client.newCall(request)
 
 ## 3. 指标模型：先定义计时边界，再计算差值
 
-事件采上来之后，还要变成能比较的指标。这一节我们先把每条记录的字段与计时位置定义清楚，再计算差值——计时位置定错，差值就会跟着错。
+同一份缓存可以直接返回，也可以先去服务端校验。前一种没有网络响应头耗时，后一种有，但量到的是校验请求。计算差值前，先确认这对事件属于哪条记录。
 
 ### 3.1 call、DNS、route 与 exchange 字段
 
-我们先看四条记录各自的关键字段：
+下面是把监听器和拦截器数据关联后的字段建议，第 2.2 节的监听器只负责其中的事件部分：
 
 | 记录 | 关键字段 | 说明 |
 | --- | --- | --- |
 | `call` | `call_id`、route、method、start/end、terminal error、cache events | 生命周期受 body 读取或关闭影响；不是业务处理完成标记 |
 | `dns_span` | host pattern、start/end、address count | 自定义 DNS、缓存或重定向可能产生不同序列 |
 | `route_attempt` | 脱敏地址、proxy、connect 时间与 failure | 原始键短暂配对；TLS 单列，禁止根据数组末项归属 |
-| `exchange` | wire route、request/response 时间、status、protocol、failure、follow-up | 重定向和鉴权 response 也要保留 |
+| `exchange` | wire route、request/response 时间、status、protocol、failure | 保留重定向和鉴权响应；follow-up 决策另存，能配对时再关联 |
 
 `attempt_count` 这个名字过于含糊，我们把它拆成 `route_attempt_count`、`exchange_count`、`retry_decision_count` 和 `follow_up_count`。连接复用的请求可以有 exchange，却没有 route attempt；一次 DNS 结果也可能对应多个地址尝试。
 
-`network_type` 同样要按会变化的量来存。蜂窝与 Wi‑Fi 切换、VPN 或 QUIC connection migration（地址或网络改变后继续沿用连接）都可能发生在一次请求期间。至少记录 call 开始和结束时的 network handle/type（Android 网络对象标识与网络类型）；能监听默认网络变化时，再追加 transition（切换事件）事件。VPN 下看不到底层网络，就写 `unknown`，别靠猜。
+`network_type` 也会变。蜂窝与 Wi‑Fi 切换、VPN 或 QUIC 连接迁移都可能发生在一次请求期间。有 `ACCESS_NETWORK_STATE` 权限时，可以用 `registerDefaultNetworkCallback()` 维护应用默认网络的状态，在调用开始和结束时记录网络标识和传输类型。多个请求共用监听器，不再使用时及时注销，避免耗尽同一 UID 共享的回调与请求配额。默认网络变化不能证明某个 socket 跟着切换了。默认网络不可用、被阻止，或 VPN 下看不到底层网络时，相应字段记 `unknown`。
 
 
 ### 3.2 OkHttp 阶段差值
@@ -620,9 +663,9 @@ val call = client.newCall(request)
 | 指标 | 算法 | 正确解释 |
 | --- | --- | --- |
 | DNS | `dnsEnd - dnsStart` | 客户端 DNS 实现的阻塞区间；可能来自缓存或自定义 DNS |
-| Transport connect | `connectEnd - connectStart` | Socket 建立到协议可用的总区间；HTTPS 下包含 TLS |
+| Transport connect | `connectEnd - connectStart` | 仅算配对明确且 `protocol != null` 的成功建连，从开始尝试到协议可用；HTTPS 下包含 TLS |
 | Pre-TLS transport | `secureConnectStart - connectStart` | 直连时接近 TCP connect；有 HTTP proxy 时还可能包含隧道协商 |
-| TLS | `secureConnectEnd - secureConnectStart` | TLS 握手区间 |
+| TLS | `secureConnectEnd - secureConnectStart` | 客户端建立安全连接的区间，含创建和配置 TLS socket、握手、主机名与证书校验等工作 |
 | Request headers | `requestHeadersEnd - requestHeadersStart` | 客户端写 request header 的区间；数据仍可能在缓冲区中 |
 | Request body | `requestBodyEnd - requestBodyStart` | 客户端写 body 的区间；没有 body 时为空 |
 | Exchange response-header wait | `responseHeadersStart - requestHeadersStart` | 从开始写 request 到首次 header block 可用回调；包含发送、等待与该 block 的读取处理 |
@@ -632,23 +675,27 @@ val call = client.newCall(request)
 
 TLS 事件只有在能唯一配对、并且能证明属于同一 route 时，才计算或组合相关差值；本文采集器保留原始 TLS 事件，不自动做这种归属。失败或有歧义的区间保持 `null`，并写明原因。
 
-HTTPS 下 `connectEnd` 发生在 `secureConnectEnd` 之后，`connectStart → connectEnd` 已经含了 TLS，再当 TCP 握手用、再与 TLS 相加都会算错。直连 HTTPS 时，我们可把 `connectStart → secureConnectStart` 当作 TCP 近似；经过 HTTP proxy 时，这段还混着 CONNECT 隧道协商——代理先为客户端和 HTTPS 目标建立字节通道——所以只能叫 pre-TLS transport。
+有一种 `connectEnd` 很容易算错。用 HTTP 代理访问 HTTPS 时，客户端先发 `CONNECT` 请求建立隧道。假如代理返回 `407` 并要求关闭连接，认证器给出了下一份请求，而且还允许重试，5.3.0 的 `ConnectPlan.connectTunnel()` 会先发出 `connectEnd(..., protocol = null)`。这次连接已经关了，TLS 还没开始。保留这个结束事件，但别把它计入成功建连耗时。
+
+下图只看成功建立的 HTTPS 连接。`connectEnd` 在 `secureConnectEnd` 之后，整个区间已经包含 TLS。直连时可以用 `connectStart → secureConnectStart` 近似 TCP 建连耗时；经过 HTTP 代理时，这段还包含隧道协商。
 
 <!-- gracker-diagram: ch17-08-13-connect-tls-overlap -->
 ![Transport connect 已包含 TLS](../../assets/diagrams/ch17/ch17-08-13-connect-tls-overlap.png)
 
 图：同一条 HTTPS route 的 transport 总区间包含 TLS，代理隧道还会影响 pre-TLS。 仅在事件可唯一配对且确属同一路由时计算；connect 与 TLS 别重复相加。
 
-`sendEnd` 有 body 时取 `requestBodyEnd`，无 body 时取 `requestHeadersEnd`。post-write response wait estimate 要满足三个条件：
+按第 2.2 节的 `bodyMode` 选 `sendEnd`：`REGULAR` 取 `requestBodyEnd`，`NONE` 取 `requestHeadersEnd`。`DUPLEX` 或模式未知就不算。普通请求也要满足三个条件：
 
 - 已核对依赖版本的回调实现；本文的计时位置对应 5.3.0 与 5.4.0，4.3 以前的过早触发行为要另行核对。
-- `sendEnd` 存在，且 `responseHeadersStart >= sendEnd`。
-- request 不是 duplex，也没有 `Expect: 100-continue` 导致的事件交错。
+- 样本没有截断，两个回调属于同一次 exchange，且 `responseHeadersStart >= sendEnd`。
+- 写入没有失败，也没有 `Expect: 100-continue` 导致的事件交错。缺少 `requestBodyEnd` 时，不能拿 `requestHeadersEnd` 补位。
 
 条件不满足时，`post_write_response_wait_ms` 记 `null` 并写明缺失或交错原因；把负数取绝对值或强行归零，都会掩盖协议行为。条件满足时，我们拿到的也只是上述回调差值，把它当精确的“发完请求到响应首字节”还缺依据。
 
 
-临时响应还要单独说：同一 exchange 可能先收到 `100 Continue` 或 `103 Early Hints`。这两个版本在内部跳过 `100` 和 `102..199` 后，才用最终响应调用一次 `responseHeadersEnd`；`101 Switching Protocols` 则保留为协议升级响应。所以示例里 `responseHeadersEnd` 只计数最终响应，`responseHeadersStart` 也不重标为最终响应起点。仅靠这些公开回调，临时响应数量与最终响应首字节时间都应留空；需要逐个 header block 时，要增加能观察该阶段的客户端探针并验证其版本行为。
+在这两个版本里，`CallServerInterceptor` 跳过 `100` 和 `102..199`，读到不再跳过的响应才调用 `responseHeadersEnd`。`101 Switching Protocols` 不在跳过列表里：HTTP/1.1 可以用它升级协议；HTTP/2 收到 `101`，OkHttp 在这次回调后会抛出 `ProtocolException`。收到 `responseHeadersEnd` 还不能断定调用成功。
+
+只靠这两个回调，临时响应数量和最终响应首字节时间都应留空。需要逐个观察 header block 时，得在客户端读取响应头的位置另设探针，并核对所用版本的实现。
 
 
 “Server Wait”这个名称也罩不住这些端侧差值：写入、缓冲、网络 RTT（往返时延）、服务端排队与执行和 header 处理都可能包含其中。要拆出后端耗时，就要借助服务端自报的 `Server-Timing`（服务端通过响应 header 报告的耗时）、记录跨服务调用轨迹的分布式 trace，或服务端日志，并校验时钟与 request id。
@@ -672,7 +719,7 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 | 一个连接服务多个 call | HTTP/2 或 HTTP/3 多路复用 | socket 指标保留连接维度，禁止复制到每个请求后求和 |
 | body 回调区间很长 | 读取间隔、网络等待、流式处理或 backpressure | 保留内部回调窗口和对应计数字节，不能直接命名下载时间 |
 | `callEnd` 很晚或早于业务处理结束 | 内部 body 完成或关闭影响调用结束；缓冲可先读完数据 | 与 headers、业务消费完成和处理完成分别记录 |
-| DNS 为 0 ms | 客户端或系统缓存快速返回 | 保留 0；不要改为空 |
+| DNS 为 0 ms | 解析很快，换算成整毫秒后不足 1 ms；仅凭这个值判断不了是否命中缓存 | 保留 0；不要改为空 |
 
 
 持续流、WebSocket upgrade（把 HTTP 连接升级为 WebSocket）和 duplex RPC（请求与响应可同时传输的远程调用）是另一类：一次性 HTTP 下载模型套不上它们，应改用 stream 生命周期、首消息、消息间隔、backpressure 和关闭原因这类字段。
@@ -682,26 +729,26 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 弱网分析的要领是保留失败路径，并把重复事件区分开来，别都叫重试：
 
 - 多次 `connectStart` 表示多个 route attempt，可能来自地址回退，也可能来自 fast fallback（类似 Happy Eyeballs，错开启动且可能重叠的连接竞速）。
-- `connectFailed` 只说明该 route 失败；只要还有 route，整个 `Call` 可以继续。
+- `connectFailed` 只说明这次建连尝试失败。其他地址可能同时在连接，竞速中被取消的尝试也可能报错。判断整个 `Call` 的结果要看 `callEnd` 或 `callFailed`。
 - `retryDecision(retry = true)` 是 OkHttp 5.3 及 5.4 连接故障恢复决定的直接依据。
-- `followUpDecision(nextRequest != null)` 表示即将处理重定向、401/407 鉴权、408 或 503 等 follow-up。
+- `followUpDecision` 的 `nextRequest` 非空，表示客户端决定发起后续请求。重定向、401/407 鉴权和满足条件的 408、503 等都可能触发它。只统计非空决定，不能把每次回调都算成一次 follow-up。
 - 多次 `requestHeadersStart` 表示多个 wire exchange，原因还要结合 retry/follow-up 决定和中间状态码。
 - `requestFailed` 与 `responseFailed` 都可能被恢复，见到它们时先别把 call 标成失败。
 
 客户端可能依次尝试同一域名的 IPv6 和 IPv4 地址。启用 fast fallback 后，两次尝试也可能重叠。比如，IPv6 还没连上，IPv4 的连接尝试就开始了。假如这时 IPv6 建连失败，按数组最后一项配对，就会把失败记到 IPv4 头上。
 
-给同一次调用里的 route 事件配对时，先核对回调参数中的地址、端口和代理。凭现有 API 仍分不清是哪次尝试，就只上传事件的原始顺序、`pairing_confidence = low（配对可信度低）` 和有限字段。
+给同一次调用里的 route 事件配对时，先核对回调参数中的地址、端口和代理。仍分不清是哪次尝试，就像示例那样让结束时间留空。需要还原交错过程时，可另存脱敏事件的到达顺序，标记 `pairing_confidence = low`（配对可信度低）。
 
 
 看板至少分开展示：
 
-- `call_total_ms`：用户看到的整次调用生命周期。
-- `route_failure_overhead_ms`：失败 route 覆盖的时间并集。并发 attempt 的时间有重叠，直接相加会重复计时。
+- `call_total_ms`：从 `callStart` 到 `callEnd` 或 `callFailed`。异步请求可能包含排队时间；用户等到页面可用的时间要在业务侧另测。
+- `route_failure_overhead_ms`：只算能配对的失败尝试所覆盖的时间并集。它可能与成功尝试重叠，不能据此断言失败让用户多等了这么久。
 - 每个 exchange 的 response-header wait 与 post-write response wait estimate。
-- `final_exchange_header_wait_ms`：最终应用响应对应的 exchange 的 header 回调等待值；仍不表示该响应的精确首字节时间。
+- `final_exchange_header_wait_ms`：只在能关联到最终响应的网络交换时记录。纯缓存命中留空；条件校验返回 `304` 时，标明量到的是校验请求。两者都不能用上一次 exchange 的耗时填补。
 - `redirect_or_auth_overhead_ms`：follow-up 前的中间 exchange 时间。
 
-“只取最终 attempt 的 server wait”会丢掉连接复用、重定向和请求写入后重试等情况。最终 response 属于 exchange；route attempt 可能早已结束，当前 call 也可能没有发生建连。所以定位原因时，要用同一层级的事件。
+例如，第一跳从网络拿到重定向响应，第二跳直接命中缓存。列表里最后一次 exchange 对应的是重定向，拿它当最终响应的等待时间，就把第一跳的耗时记到了第二跳。
 
 
 排查时我们按下面的顺序找线索：
@@ -716,7 +763,7 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 
 `java.net.URL` 与 `HttpURLConnection` 的 API 定义在 libcore（Android 的 Java 核心库实现）里，又在 boot classpath（系统启动时加载的核心 class 路径）上，应用改不动它。我们让构建插件改写应用或依赖的 class 字节码，把这些 API 的调用导向采集桥接层。
 
-AGP 8.0 已移除旧 Transform API。按 AGP 官方迁移指南，修改或检查字节码可用 `androidComponents` 下的 Instrumentation API 与 `AsmClassVisitorFactory`。下面的代码按每个 build variant（构建变体，例如 debug 或 release）注册 ASM visitor：
+AGP 7.2 弃用了 Transform API，8.0 将其移除。逐个 class 改写字节码用 Instrumentation API。旧的 `Component.transformClassesWith()` 和 `Component.setAsmFramesComputationMode()` 也从 7.2 起弃用，对应方法移到了 `Component.instrumentation` 下。下面按 AGP 8.6 的接口，为每个 build variant（构建变体）注册 ASM visitor：
 
 ```kotlin
 androidComponents {
@@ -736,6 +783,8 @@ androidComponents {
 
 ASM visitor 会逐条访问 class 中的方法指令；AGP 随后为受影响方法重算 stack map frame（JVM 验证字节码时使用的栈与局部变量类型信息）。默认用 `PROJECT`，只处理当前项目的 class。官方 API 限定库模块只能插桩本地项目类；应用与测试模块才可选择 `ALL`，把依赖类纳入范围。启用 `ALL` 时，通过 `isInstrumentable()` 的精确包名前缀排除 APM runtime（采集器运行时代码）、生成代码和不兼容依赖。
 
+
+这两段代码是插件节选。`UrlConnectionVisitorFactory` 要实现 `AsmClassVisitorFactory`（AGP 4.2.0 起提供），写成有空构造器的抽象类，`parameters` 和 `instrumentationContext` 留给 AGP 实现。`includePrefixes` 是自定义参数，`Hook` 只保存桥接方法名和描述符。`isInstrumentable()` 和 `createClassVisitor()` 要能处理异步调用；`ClassContext` 反映的是插桩前的类结构，visitor 要把调用传给 `nextClassVisitor`。
 
 下面的 visitor 把实例调用替换成静态桥接调用。`URL` receiver（实例方法的接收对象）原本在 operand stack（执行字节码时暂存操作数的栈）上，替换后成为静态方法的第一个参数，因此无需额外插入 `DUP` 或局部变量。
 
@@ -789,6 +838,8 @@ override fun visitMethodInsn(
 桥接层可包装 `URLConnection`、input stream 与 output stream，记录公开 API 能证明的时刻和字节数。`connect()` 返回并不等价于“纯 TCP 完成”，`getInputStream()` 又可能同时触发建连、写请求和读 response header。`HttpURLConnection` 没有 OkHttp 那样的 DNS/TLS 回调，几个 Java 方法的时间点拼不出完整的协议阶段；需要 DNS、TLS 或重试细节时，只能结合实现可用的回调、受控 Native 观测或服务端 trace。
 
 
+`URL.openStream()` 在 Android 17 上直接调用 `openConnection().getInputStream()`。这里的内部调用在系统类里，只改应用的 `openConnection()` 调用点捕获不到它。桥接层还要保留调用方依赖的类型：如果原代码会强转成 `HttpURLConnection` 或 `HttpsURLConnection`，返回一个普通 `URLConnection` 包装器就会让强转失败。对非 HTTP 协议，直接交还原实现。
+
 依赖 class 能否被 `InstrumentationScope.ALL` 处理，还受打包形式、动态加载、混淆和插件版本影响。构建时要输出“扫描 class 数、命中调用点数、排除原因”，再用 fixture（固定输入的测试样例）覆盖 AAR/JAR（Android/Java 依赖包格式）、Proxy 重载、异常和 R8（Android 代码压缩与优化工具）构建。
 
 ## 6. Cronet、PLT Hook 与 eBPF 的能力边界
@@ -797,25 +848,25 @@ OkHttp 和 `HttpURLConnection` 之外，请求还可能走 Cronet、Native 库�
 
 ### 6.1 Cronet 官方 metrics 的字段语义
 
-Cronet 支持 HTTP/1.1、HTTP/2 和 HTTP/3 over QUIC。请求完成后，`RequestFinishedInfo.Metrics` 可提供 DNS、connect、SSL、sending、response start、request end、socket reuse、transport 字节数，以及直接计算的 TTFB 与总耗时，我们优先从这里取数。通过 `UrlRequest.Builder.addRequestAnnotation()` 放入不含敏感信息的 request id，再从 `getAnnotations()` 取回，可以避免按 URL 和时间窗口猜测关联关系。
+Cronet 支持 HTTP/1.1、HTTP/2 和 HTTP/3 over QUIC，实际可用的协议和指标要看 provider（提供实现的组件）及其版本。使用 Google Play 服务时，先等 `CronetProviderInstaller.installProvider(context)` 成功再建 `CronetEngine`。设备加载不了这个实现时，可以显式引入 `cronet-fallback`，但不能假定后备实现有相同的协议和指标。
 
-Cronet 的字段也要按文档解释：
+在支持完成监听的实现上，用 `CronetEngine.addRequestFinishedListener()` 注册监听器。创建请求时用 `UrlRequest.Builder.addRequestAnnotation()` 附上不含敏感信息的 request id，完成后在 `onRequestFinished()` 里从 `getAnnotations()` 取回，再读 `getMetrics()`。监听器用自己的执行器，回调到达的时间不能代替 `getRequestEnd()`。
 
-- `connectEnd` 位于 TCP 与 SSL 完成之后；QUIC 0-RTT 下，它甚至可能晚于 `sendingStart`。
-- QUIC 的 `sslStart/sslEnd` 与 `connectStart/connectEnd` 指同一段时间，分别记录即可，相加会重复计时。
-- socket reuse 为 true 时，DNS、connect 与 SSL 时间为空。
-- metrics 不可用或请求未走到该阶段时，时间为 `null`。
-- `getTtfbMs()` 表示从请求发起到响应 header 首字节的毫秒数；`getTotalTimeMs()` 包括成功、失败或取消前的完整请求时间。Cronet provider（实际提供实现的组件）没有采集时，两者都可能为 `null`。
-- `getResponseStart()` 是最终 response headers 收完的时刻，应与 Cronet 自己的 `getTtfbMs()` 区分。OkHttp 的 header 回调又受第 3.2 节所述触发位置的限制，名称相近的字段要先核对采样点再对齐；直接 TTFB 字段为空时，用 header 收完时间算出的值要另起字段名。
-- `getMetrics()` 的总说明称时间和字节覆盖全部 redirect，但 `getReceivedByteCount()` 的字段说明又明确排除先前 redirect，源码也保留了返回完整 metrics 链的 TODO。redirect 字节数是否累计，以实际 Cronet provider/version 的 contract test（用固定输入验证字段行为的契约测试）结果为准，先测再定。
-- 单个 `Metrics` 精确还原不了每一跳；每个 redirect 要结合 `onRedirectReceived()` 另存语义事件。
+`getTtfbMs()` 能直接拿来和别的客户端比首字节时间吗？在 Chromium `fe8f6a81` 的 Android 原生 `UrlRequest` 路径上，不能。API 注释写的是响应头首字节，实际传到 Java 的却是响应头读完的时间。重定向还会改变计时起点：
 
-Cronet 的 Google Play services 实现、作为后备的 fallback 与独立发布的 Chromium artifact（发布的依赖包）之间可能存在 API 或实现差异。OkHttp 和 Cronet 共用一套 schema 时，要保留 `metric_source = okhttp | cronet`、provider/version 与 `timestamp_semantics`（时间戳代表的事件边界）。上线前用编译依赖对应的 API 和真机契约测试核对空字段、redirect 与字节计算规则；字段名相同，采样点未必相同，跨客户端汇总前先统一定义。
+| 字段 | 这个版本如何取值 | 看板怎么用 |
+| --- | --- | --- |
+| `getResponseStart()`、`getTtfbMs()` | `MaybeReportMetrics()` 传入 `receive_headers_end`。`CronetMetrics` 用它生成 `getResponseStart()` 的时间戳，也用它减去 `request_start`，再把微秒差换算成毫秒返回给 `getTtfbMs()` | 两者共用响应头结束点，不能拆出首字节时刻，也不能和 OkHttp 首个 header block 的回调差值混算 |
+| `getTotalTimeMs()` | 用请求结束时间减去 `request_start`，包括失败或取消的情形。跟随重定向时，`URLRequest::Redirect()` 会重置起点 | 跨跳总耗时另记。可以从调用 `start()` 计到终止回调，标明包含回调调度时间 |
+| `getReceivedByteCount()` | `getMetrics()` 的总说明包含重定向，字段注释却排除了先前的重定向。这里的原生实现把先前重定向收到的字节加到当前接收量上 | 保留传输层计数，不再叠加每跳字节，也不把它当业务 body 大小 |
 
-<!-- gracker-diagram: ch17-08-24-cronet-metrics -->
-![Cronet 首字节字段与 Header 完成](../../assets/diagrams/ch17/ch17-08-24-cronet-metrics.png)
+源码注释提到将来移除这两个毫秒接口，但该版本没有标记弃用，也还没提供逐跳指标链。要观察每一跳，可以在 `onRedirectReceived()` 里记状态码和脱敏路由；决定继续时还要调用 `followRedirect()`。
 
-图：Cronet 保留自身 provider、版本与时间语义，再映射到共有字段。 TTFB 与 responseStart 取的不是同一时刻，redirect 字节契约需在实际 provider 上验证。
+采集器别替业务多读一次。每次 `onResponseStarted()` 或 `onReadCompleted()` 最多对应一次 `read()`，不取消又不继续读，请求就会停在这里。`read()` 要用直接分配的 `ByteBuffer`，下次回调前不要读写交给 Cronet 的数据，也不要改动缓冲区的位置或上限。
+
+按 `Metrics` 文档，除推送外，阶段起点表示请求开始等待该事件的时刻。没有等待时，起止时间可以相同；没采到、没走到或不适用的时间留 `null`。复用 socket 时，DNS、connect 和 SSL 时间为空。TCP 上的 HTTPS 要等 TLS 完成才到 `connectEnd`；QUIC 的 SSL 与 connect 区间重合，0-RTT 下 `connectEnd` 还可能晚于 `sendingStart`。
+
+上表只对应这份源码。对实际安装的 provider，可以让测试服务分段发送响应头，再加一跳可控延迟的重定向，分别看首段到达、响应头结束和前一跳延迟会影响哪些字段。两个毫秒值和传输字节数都可能为 `null`。和 OkHttp 共用一套 schema 时，保留 `metric_source`、provider、版本与 `timestamp_semantics`（时间戳代表的事件边界），确认采样点一致再汇总。
 
 ### 6.2 PLT/GOT Hook 的覆盖范围
 
@@ -824,7 +875,7 @@ PLT（Procedure Linkage Table）和 GOT（Global Offset Table）是 ELF（Androi
 Native 兜底常见目标包括：
 
 - `getaddrinfo`：观察 libc 中的域名解析调用区间、返回码和结果数量。
-- `connect`：观察目标地址、耗时、返回值与 `errno`（线程局部保存的系统调用错误码）。
+- `connect`：记录脱敏目标地址、调用耗时和返回值，出错时再看 `errno`。非阻塞 TCP 的 `connect()` 返回 `-1` 且 `errno` 为 `EINPROGRESS`，表示建连还在进行。等 socket 可写后，要结合调用方取得的 `SO_ERROR` 判断结果。只看到这次 `connect()` 返回，算不出完整建连时间。
 - `send` / `recv`：观察 socket 调用的字节数和错误；HTTPS 下通常是 TLS record 或其他密文。
 - `SSL_write` / `SSL_read`：动态 TLS 库导出且经 PLT/GOT 调用时，可观察输入或输出的明文字节数与 TLS 错误。
 
@@ -832,7 +883,7 @@ Native 兜底常见目标包括：
 
 1. `SSL_write` 的输入长度对应不上链路发送字节：TLS record 分帧、缓冲和重试都会改变数量；`SSL_read` 的输出也可能混着 HTTP/2 frame（协议帧）等数据，未必就是业务 body。
 2. `send/recv` 看不到 TCP 重传：重传发生在内核 TCP 栈，用户态 QUIC 的重传又属于协议库。socket 调用失败和“发生重传”是两回事。
-3. Cronet 常把 BoringSSL（Chromium 使用的 TLS 实现）与网络栈静态链接，Mars 或自研库也可能隐藏符号、内联调用或直接执行 syscall（系统调用）。这时 PLT Hook 对 `SSL_*` 或 libc wrapper（封装函数）的覆盖率可能很低。
+3. 如果目标产物把 TLS 实现静态链接进网络库，或隐藏符号、内联调用、直接执行 syscall（系统调用），对应调用就可能不经过动态符号入口。要按实际交付的二进制文件确认覆盖范围。
 
 
 Bionic（Android 的 C 标准库）的 `socket()` 仍通过 `NetdClientDispatch` 分派，dynamic linker（动态链接器）负责 ELF 装载与符号解析。这个源码事实只说明存在潜在调用路径，离“所有网络请求都能 Hook 到”还差得远。Hook 实现还要处理线程局部的递归调用保护、原始函数解析、`errno` 保存恢复、fork（从当前进程创建子进程）与动态加载、ABI（Application Binary Interface，应用二进制接口）和 16 KiB page size（内存页大小）兼容，并在故障时自动关闭采集。
@@ -840,23 +891,29 @@ Bionic（Android 的 C 标准库）的 `socket()` 仍通过 `NetdClientDispatch`
 <!-- gracker-diagram: ch17-08-26-hook-guard -->
 ![Native 代理的故障隔离](../../assets/diagrams/ch17/ch17-08-26-hook-guard.png)
 
-图：Native 代理需要递归保护、原函数调用与错误状态保护，并在异常时关闭采集。 源码里存在分派路径，还证明不了全覆盖；ABI 与16KiB页兼容需在目标产物和设备验证。
+图：Native 代理要防止递归，保留原函数的返回值和错误状态，采集出错时及时停用。
+
+Android 15 起，AOSP 支持 16 KiB 内存页。检查原生库时，既要看 ELF 段对齐，也要看未压缩 `.so` 在 APK 中的 ZIP 对齐。官方建议用 AGP 8.5.1 或更高版本打包未压缩库；暂时不能升级时，可改用压缩库，但仍要检查 ELF 对齐。NDK r28 起默认按 16 KiB 对齐编译。预编译依赖仍要逐个检查，运行时不能假定页大小固定为 4 KiB。
+
+按 Google Play 的发布要求，面向 64 位设备且目标 API 为 35 或更高的应用须支持 16 KiB 页。官方兼容指南注明，从 2027 年 2 月 1 日起，不符合要求的更新将无法发布。
 
 所以只要网络库提供稳定回调，我们就优先接回调；PLT Hook 更适合当作覆盖范围已验证、先向少量设备开放并随时可撤回的后备观测，补回调盖不到的部分。
 
 ### 6.3 eBPF 的适用环境
 
-eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事件上运行。`platform/system/bpf` 仍由系统 loader（加载器）管理 BPF 程序；量产三方应用通常拿不到加载、pin（在 BPF 文件系统中保留对象引用）并 attach（绑定到事件）BPF 程序所需的 Linux capability（细分的特权权限）、SELinux（Android 强制访问控制机制）安全域与文件访问权限。我们能用的场景主要是：
+普通应用要先看自己的流量，可以读 `TrafficStats.getUidRxBytes()` 和 `getUidTxBytes()`。这是自设备启动以来、跨网络接口的网络层累计值，包含 TCP 和 UDP。Android 7.0（API 24）起，这两个方法只对调用方自己的 UID 返回统计，查询其他 UID 返回 `UNSUPPORTED`。前后取差能看这段时间的流量，分不出其中哪条请求用了多少。
+
+eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事件上运行。Android 17 的 `bpfloader.te` 用 `neverallow` 将 `prog_load` 限定在 `bpfloader` 域。能读某张统计表不代表能加载新程序；还要分别核对内核权限、SELinux 安全域，以及保留对象引用和绑定探针所需的权限。适用场景包括：
 
 - ROM（设备系统镜像）或系统组件。
 - 具有所需系统特权的企业专管设备或设备代理；设备管理权限或用户授权本身不授予 BPF 加载权限。
-- root（取得系统最高权限）/工程机上的诊断工具。
+- 具备相应权限的工程机诊断工具；仅有 root 身份也不能推断 SELinux 允许加载程序。
 - CI（持续集成）实验室或线下复现环境。
 
 
-在这些环境中，先按实际设备的内核、配置和可用探针核对支持范围：本文对照的内核源码是 `android17-6.18-2026-06_r6`，它只代表这一条内核线，设备实际运行的内核未必是 6.18。可借 BPF、tracepoint（内核跟踪点）或 socket 统计观察 UID 流量、TCP RTT、重传和连接错误。但它看到的仍是密文与字节数：URL、header、HTTP/2 stream 或 QUIC stream 都恢复不出来，UID 字节数也没法直接摊到单个业务请求上。
+本文对照的内核是 `android17-6.18-2026-06_r6`，设备实际运行的内核未必是 6.18。在有权限的环境里，先查设备配置与可用的 tracepoint（内核跟踪点）。例如，这条内核线的 `tcp_probe` 带有平滑 RTT 字段 `srtt`，`tcp_retransmit_skb` 记录 TCP 重传事件。结合 socket 错误和 UID 统计能定位到连接，但从这些计数和传输层事件里读不出加密请求的 URL、header 或 stream 归属。
 
-内核 TCP 重传指标盖不住用户态 QUIC 的协议重传。分析 HTTP/3 时，优先用 Cronet/QUIC 栈暴露的 NetLog（Chromium 网络事件日志）或 metrics，再拿内核 UDP/socket 事件补连接级的线索。
+内核 TCP 重传指标覆盖不了用户态 QUIC 的协议重传。分析 HTTP/3 时优先看协议栈的 metrics，再拿 UDP/socket 事件补充连接级线索。线下排查若要开 NetLog（Chromium 网络事件日志），注意它会收集所有活跃 Cronet 引擎的事件。`logAll = true` 还会写入 Cookie、凭证和传输内容，官方要求取得用户同意且日志不得公开。线上 APM 不启用全量记录。
 
 <!-- gracker-diagram: ch17-08-28-tcp-quic-boundary -->
 ![内核 TCP 与用户态 QUIC 的观测分工](../../assets/diagrams/ch17/ch17-08-28-tcp-quic-boundary.png)
@@ -902,10 +959,10 @@ eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事
 
 ## 8. 开销控制与自监控
 
-EventListener 回调在请求的关键路径上，我们要给采集器定性能预算——每次回调允许占用的时间、内存和流量上限——超出时能自动减量或关闭：
+`EventListener` 要求回调快速返回，不获取外部锁，不修改事件参数，不抛异常，也不能重入客户端。除了第 2.2 节的事件数上限，我们还要给回调耗时、内存和上报流量设预算：
 
 - 回调只读取时间、枚举和计数，写入固定大小结构或有界 ring buffer（写满后按既定策略处理的环形缓冲区）。
-- `System.nanoTime()` 只在同一进程内算时长，持久化后拿去和 wall clock（表示日期时间的系统时钟）比较会出错。
+- 示例用同一进程内的 `System.nanoTime()` 算差值，不和日期时间相减。Android 上它不计深度睡眠；若要把休眠也算进等待时间，创建 factory 时把 `clock` 换成 `SystemClock::elapsedRealtimeNanos`，起止两端用同一个时钟。
 - URL 归一化要避免正则表达式出现灾难性回溯，也要避免复制大字符串；规则在后台预编译。
 - 不在回调中序列化 JSON、写文件、查数据库、打印日志或发请求。
 - body 内容默认关闭；字节计数用 forwarding source/sink，不复制整包。
@@ -918,7 +975,7 @@ EventListener 回调在请求的关键路径上，我们要给采集器定性能
 
 ## 9. HTTP/3 / QUIC 的字段要显式区分
 
-QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合，支持连接复用、0-RTT 和连接迁移——0-RTT 指恢复既有连接时不等完整往返就先发送早期数据。把 TCP 字段原样搬过来填 0，等于把“不适用”伪装成“瞬间完成”。
+QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合。复用一条已建立的 HTTP/3 连接时，每个请求仍用独立的请求流。0-RTT 则发生在新连接上：客户端可以借助之前的会话信息，在握手确认前发送早期数据。服务端可能拒绝早期数据，应用也要考虑重放风险。看到发送早于握手确认，不能据此判定复用了旧连接。
 
 我们的做法是保留协议无关的上层字段，同时补充传输语义：
 
@@ -927,9 +984,9 @@ QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合，支持连接复用、0-
 | `transport` | `tcp` | `quic` |
 | `transport_connect_ms` | TCP、代理和 TLS 到协议可用的总区间 | QUIC 库定义的 handshake/confirmation（握手与确认）区间 |
 | `tcp_connect_estimate_ms` | 有条件计算 | `null` / not applicable |
-| `tls_ms` | 独立 TLS 区间 | 与 QUIC connect 重叠，禁止重复相加 |
-| `connection_reused` | 连接池复用 | QUIC connection/stream 复用 |
-| `migration_count` | 通常为 0 | 由 QUIC 栈提供；没有证据时为空 |
+| `tls_ms` | 成功 HTTPS 建连区间中的安全连接阶段 | 与 QUIC connect 重叠，禁止重复相加 |
+| `connection_reused` | 连接池复用 | 复用 QUIC 连接，每个 HTTP/3 请求单独开流 |
+| `migration_count` | 不适用时为空 | 由 QUIC 栈提供；没有证据时为空 |
 | `retransmission_source` | 内核 TCP | QUIC 库；内核 UDP 无法给出同等语义 |
 
 0-RTT 下请求发送可能早于握手确认，各阶段也就不再严格按“前一个结束、下一个才开始”的顺序发生。`connectEnd - connectStart` 仍可作为库定义的 transport 区间，只是别强行把它放到 sending 之前。跨 HTTP/2 与 HTTP/3 比较时，优先看定义一致的请求耗时、成功率和吞吐，再按 transport 分组看连接指标。TTFB 只在有首字节观测依据时比较，OkHttp 的 header 回调差值单列。
@@ -943,7 +1000,7 @@ QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合，支持连接复用、0-
 2. 建立 call、DNS、route、exchange 四条时间线，先在线下验证缓存、连接复用、重定向、401、失败恢复、`Expect: 100-continue` 和 duplex。
 3. 对仍在使用 `HttpURLConnection` 的自有代码启用 `InstrumentationScope.PROJECT`，用构建报告确认调用点覆盖。
 4. 只对明确列出的少量三方 Java SDK 做 `ALL` 范围实验；Native SDK 优先接官方 callback。
-5. Cronet 用 annotation（创建请求时附加、完成后原样取回的对象）关联 `RequestFinishedInfo`并保留其字段语义与 redirect 累计规则。
+5. Cronet 用 annotation（创建请求时附加、完成后取回的对象）关联 `RequestFinishedInfo`，逐个 provider 核对响应头采样点和重定向后的计时、计数规则。
 6. PLT Hook 与 eBPF 只在权限、覆盖率和回滚条件明确的环境启用；回滚指关闭采集并恢复到上一套已验证配置。
 7. 端侧在样本生成前执行 route、header、body 和标识符规则，后台只接收已裁剪结构。
 8. 用可控 DNS 延迟、代理故障、TLS 失败、限速/丢包和 HTTP/3 测试服务校验每个字段；事件证明不了的字段保留为空。
@@ -961,31 +1018,36 @@ QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合，支持连接复用、0-
 - [Android 17 Bionic linker](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/linker/linker.cpp)：核对 Android 动态链接与符号解析实现。
 - [Android 17 system BPF](https://android.googlesource.com/platform/system/bpf/+/refs/tags/android-17.0.0_r1/)：核对系统 BPF loader 与目录结构。
 - [Android 17 Connectivity BPF](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/bpf/)：核对网络 BPF loader、netd 集成、program 与 syscall wrapper。
+- [TrafficStats](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework-t/src/android/net/TrafficStats.java#1051)、[ConnectivityManager](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/ConnectivityManager.java#5388) 与 [BPF 加载策略](https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/bpfloader.te#72)：UID 统计、默认网络回调与加载权限。
+- [SystemClock](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/SystemClock.java#58)：计时是否包括深度睡眠。
+- [16 KiB 页兼容指南](https://developer.android.com/guide/practices/page-sizes) 与 [Linux connect(2)](https://man7.org/linux/man-pages/man2/connect.2.html)：原生库对齐与非阻塞建连。
 
 ### Android 17 common kernel
 
 - [`android17-6.18-2026-06_r6` BPF core](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/bpf/)：BPF syscall、map、program 与 verifier 的内核实现。
 - [`android17-6.18-2026-06_r6` network BPF](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/bpf/)：网络 BPF 相关实现。
 - [`android17-6.18-2026-06_r6` socket filter](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/net/core/filter.c)：socket filter 与 BPF helper 的关键实现。
+- [TCP 跟踪点](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/trace/events/tcp.h)：`tcp_probe` 与 `tcp_retransmit_skb`。
 
 ### 客户端与构建工具
 
 - [OkHttp 当前仓库](https://github.com/lysine-dev/okhttp)：核对当前维护位置；稳定发布再由 changelog 与 Maven Central 发布元数据交叉确认。
-- [OkHttp 当前 Events 文档](https://lysine.dev/okhttp/features/events/)：核对事件模型与监听器使用方式；元数据中的 `square.github.io` 同名 URL 是迁移前旧址，现已返回 404，仅为保留历史来源。
+- [OkHttp Events](https://lysine.dev/okhttp/features/events/)、[3.9 预览接口](https://github.com/lysine-dev/okhttp/blob/parent-3.9.0/okhttp/src/main/java/okhttp3/EventListener.java) 与 [4.3.0 变更说明](https://github.com/lysine-dev/okhttp/blob/parent-4.12.0/CHANGELOG.md#version-430)：事件模型与响应回调的版本差异。
 - [OkHttp 当前 Interceptors 文档](https://lysine.dev/okhttp/features/interceptors/)：核对应用拦截器与网络拦截器的职责划分。
 - [OkHttp 5.4.0 changelog](https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/CHANGELOG.md)：核对 2026-06-08 版本及变更范围。
 - [OkHttp 5.4.0 `EventListener` 源码](https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt)：核对当前回调签名与并发说明。
 - [OkHttp 5.3.0 `CallServerInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/CallServerInterceptor.kt) 与 [5.4.0 对应实现](https://github.com/lysine-dev/okhttp/blob/parent-5.4.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/CallServerInterceptor.kt)：核对 header 读取后触发 start、跳过临时响应后触发 end 的顺序。
 - [OkHttp 5.3.0 `Http1ExchangeCodec`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http1/Http1ExchangeCodec.kt)：核对 `readResponseHeaders()` 读取完整状态行与 header block 的行为。
-- [OkHttp 5.3.0 `EventListener` 源码](https://github.com/square/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt)：本文示例使用的事件顺序、恢复与并发说明。
-- [OkHttp 5.3.0 Interceptors](https://github.com/square/okhttp/blob/parent-5.3.0/docs/features/interceptors.md)：应用拦截器与网络拦截器的差异。
+- [OkHttp 5.3.0 `EventListener`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt) 与 [`RealCall`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealCall.kt)：回调约束、监听器创建和拦截器顺序。
+- [OkHttp 5.3.0 `ConnectPlan`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/ConnectPlan.kt)：核对 `connectTlsEtc()`、`connectTunnel()` 和 `handleSuccess()`，区分隧道重试、协议就绪与最终取得连接。
 - [AGP Instrumentation API 迁移说明](https://developer.android.com/build/releases/gradle-plugin-api-updates)：核对 Transform 移除与 Instrumentation API 注册方式。
-- [AGP 9.x/10.0 API 迁移路线](https://developer.android.com/build/releases/gradle-plugin-roadmap)：核对当前 Variant 与 Instrumentation API 方向。
-- [AGP `InstrumentationScope`](https://developer.android.com/reference/tools/gradle-api/current/com/android/build/api/instrumentation/InstrumentationScope)：核对 `PROJECT` 与 `ALL` 的处理范围。
-- [Cronet `RequestFinishedInfo.Metrics`](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo.Metrics)：核对直接 TTFB、总耗时、阶段时间与字节字段。
+- AGP 8.6 的 [AsmClassVisitorFactory](https://developer.android.com/reference/tools/gradle-api/8.6/com/android/build/api/instrumentation/AsmClassVisitorFactory)、[InstrumentationScope](https://developer.android.com/reference/tools/gradle-api/8.6/com/android/build/api/instrumentation/InstrumentationScope) 和 [FramesComputationMode](https://developer.android.com/reference/tools/gradle-api/8.6/com/android/build/api/instrumentation/FramesComputationMode)：工厂约束、模块范围与帧重算。
+- [Cronet 接入](https://developer.android.com/develop/connectivity/cronet/start)、[UrlRequest.Callback](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/UrlRequest.Callback) 与 [RequestFinishedInfo.Metrics](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/RequestFinishedInfo.Metrics)：provider、读取流程与字段的文档定义。
 - [Cronet `RequestFinishedInfo` 源码](https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/api/src/org/chromium/net/RequestFinishedInfo.java)：核对 metrics、redirect 累计、annotation 与空字段语义。
-- [Cronet request lifecycle](https://developer.android.com/develop/connectivity/cronet/lifecycle)：核对 callback 状态转换与终止条件。
+- Chromium `fe8f6a81` 的 [原生取值](https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/cronet_url_request.cc#452)、[JNI 传参](https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/cronet_url_request_adapter.cc#315) 和 [CronetMetrics](https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/java/src/org/chromium/net/impl/CronetMetrics.java#126)：追踪 `receive_headers_end` 如何进入两个字段。
+- [URLRequest 重定向](https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/net/url_request/url_request.cc#1061)与 [CronetEngine](https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/api/src/org/chromium/net/CronetEngine.java#779)：计时起点重置与 NetLog 隐私警告。
+- [RFC 9000 §9](https://www.rfc-editor.org/rfc/rfc9000#section-9)、[RFC 9001 §4.6](https://www.rfc-editor.org/rfc/rfc9001#section-4.6) 与 [RFC 9114 §4](https://www.rfc-editor.org/rfc/rfc9114#section-4)：QUIC 连接迁移、0-RTT 和 HTTP/3 请求流。
 
-- [OkHttp 5.5.1 changelog](https://github.com/lysine-dev/okhttp/blob/parent-5.5.1/CHANGELOG.md) 与 [Maven Central 发布元数据](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-jvm/maven-metadata.xml)：核对截至 2026 年 10 月 26 日的最新稳定版及其发布日期。
+- [OkHttp 5.5.1 changelog](https://github.com/lysine-dev/okhttp/blob/parent-5.5.1/CHANGELOG.md) 与 [Maven Central 发布目录](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-jvm/)：核对版本、发布日期与安全修复范围。
 - [OkHttp 5.3.0 `Exchange`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/Exchange.kt) 与 [`BridgeInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/BridgeInterceptor.kt)：核对 body 计数、预读、完成与透明 gzip 层次。
 - [OkHttp 5.3.0 `RetryAndFollowUpInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/RetryAndFollowUpInterceptor.kt)、[`CacheInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/cache/CacheInterceptor.kt) 与 [`FastFallbackExchangeFinder`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/FastFallbackExchangeFinder.kt)：核对决策与网络 exchange 的区分、条件缓存序列与并发 TCP 竞速。
