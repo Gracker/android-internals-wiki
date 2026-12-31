@@ -35421,6 +35421,106 @@
       "summary": "26.7 剩余 lint 否定 3 处全在图注 / 图片 alt，rank 3.8 为文风地板",
       "type": "style-negation-floor",
       "updated_at": "2026-12-31T11:19:12.088429+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/05-open-source-apm-history.md",
+      "close_note": "核对 API 37 双方 getAnrType/getAnrId 的唯一性范围、AnrInfo 可空与退出历史环形缓冲；补上组合匹配并区分 trace 和死因。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-140526-20fa9613",
+      "created_at": "2026-12-31T14:15:08.850866+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-140526-20fa9613",
+      "details": "getAnrId() 仅在同一 ANR 类型内唯一。仅 REASON_ANR 可能带 AnrInfo，不能直接链式取值或凭 trace 认定死因。",
+      "id": "AIW-17.5-anr-correlation",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/AnrWarningResult#getAnrId()"
+      ],
+      "status": "verified",
+      "summary": "ANR 预警只按 ID 关联，缺少类型、退出原因与空值检查",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-31T14:24:02.468500+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/05-open-source-apm-history.md",
+      "close_note": "区分 URI、投递、事务和 ACK，定位 DataHelper.java:54-116。用 JShell 执行原方法，单表 999/1000 及跨表失败结果已核对；未跑真实数据库或网络。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-140526-20fa9613",
+      "created_at": "2026-12-31T14:15:08.937285+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-140526-20fa9613",
+      "details": "DbCache 忽略 sendMessage 返回值；DataHelper 用同一 dataMap 携带多表的不足整批数据，不能把游标当服务端确认。",
+      "id": "AIW-17.5-argus-ack",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://github.com/Qihoo360/ArgusAPM/blob/75ead19ca98a8a1f776688e9df5b572f20c80b12/argus-apm/argus-apm-main/src/main/java/com/argusapm/android/core/storage/DataHelper.java#L54-L116"
+      ],
+      "status": "verified",
+      "summary": "ArgusAPM 把尝试发送当成已入队，末批清理还缺少跨表边界",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-31T14:24:02.544535+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/05-open-source-apm-history.md",
+      "close_note": "按 API 35、36、36.1、37 补齐监听器、触发注册、次版本守卫、限频、参数与结果错误，区分主动与系统触发。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-140526-20fa9613",
+      "created_at": "2026-12-31T14:15:09.022205+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-140526-20fa9613",
+      "details": "手动请求、注册触发器和请求运行中 trace 用不同入口。需说明全局监听、重复类型、失败与缺附件处理。",
+      "id": "AIW-17.5-profiling-delivery",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/ProfilingManager"
+      ],
+      "status": "verified",
+      "summary": "系统触发采集缺少接收条件与次版本判断示例",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-31T14:24:02.622570+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/05-open-source-apm-history.md",
+      "close_note": "按 bfdc6782 区分两级队列、帧回调和面板、UID 统计与销毁路径，说明启动和帧测量的缺失及复用条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-140526-20fa9613",
+      "created_at": "2026-12-31T14:15:09.106989+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-140526-20fa9613",
+      "details": "README 实际为 ContentProvier+onwindforcus；快慢消息都先入 FpsThread。区分 UID 累计量、帧报告丢失与启动记录不全。",
+      "id": "AIW-17.5-collie-observation",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/happylishang/Collie/blob/bfdc6782d568bfcefef01e846e81ccfd5a7e3470/collie/src/main/java/com/snail/collie/fps/FpsTracker.java#L123-L184"
+      ],
+      "status": "verified",
+      "summary": "Collie 的启动说明、采集线程和 UID 流量边界有误差",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-31T14:24:02.697712+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/05-open-source-apm-history.md",
+      "close_note": "核对 Matrix 两个提交的注册顺序、AGP 7.2/7.4/8.0 迁移节点及平台接口下限，补齐权限、异常分发和日志缺失分支。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-140526-20fa9613",
+      "created_at": "2026-12-31T14:15:09.199357+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-140526-20fa9613",
+      "details": "区分 Matrix tag 与固定源码；明确注册 Transform 与启用 Trace 的先后、AGP 弃用及替代入口；修正旧库权限、profileable 与日志回调边界。",
+      "id": "AIW-17.5-apm-migration-boundaries",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/build/releases/gradle-plugin-api-updates#transform-removed"
+      ],
+      "status": "verified",
+      "summary": "构建迁移与运行时回退未说明适用范围",
+      "type": "technical-accuracy",
+      "updated_at": "2026-12-31T14:24:02.777140+08:00"
     }
   ],
   "schema_version": 1
