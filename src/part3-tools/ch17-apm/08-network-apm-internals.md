@@ -1,5 +1,6 @@
 ---
-status: finalized
+status: ready-for-review
+last_rework_at: '2026-12-31T17:40:38+08:00'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 chapter: '17.8'
 confidence: high
@@ -62,7 +63,7 @@ title: 网络 APM 底层捕获原理
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；内核 `android17-6.18-2026-06_r6`。
 
-OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立发布，版本要用各自渠道核对，从 Android API 级别推不出来。截至 2026 年 10 月 26 日，OkHttp 当前仓库为 `lysine-dev/okhttp`，Maven Central 的最新稳定发布为 2026 年 10 月 22 日的 5.5.1。本文示例固定使用 5.3.0；本轮同时核对了 5.4.0 与 5.5.1 的发布源码及接口，三者保留本文使用的 `retryDecision`、`followUpDecision` 与响应事件签名。接口相同不保证全部内部行为相同，升级后仍要重跑临界场景的测试。
+OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立发布，版本要用各自渠道核对，从 Android API 级别推不出来。截至 2026 年 10 月 26 日，OkHttp 当前仓库为 `lysine-dev/okhttp`，Maven Central 的最新稳定发布为 2026 年 10 月 22 日的 5.5.1。本文示例固定使用 5.3.0。对照 5.4.0 与 5.5.1 的发布源码及接口，三个版本都保留了本文使用的 `retryDecision`、`followUpDecision` 与响应事件签名。接口相同不保证全部内部行为相同，升级后仍要重跑临界场景的测试。
 
 ## 1. “无侵入”指业务入口免埋点
 
@@ -610,7 +611,9 @@ val call = client.newCall(request)
 
 ### 3.2 OkHttp 阶段差值
 
-先从 TTFB（Time to First Byte）说起：它要的是“首字节到达”这个时刻，而 `EventListener` 的响应回调给的是另一个时刻——在 OkHttp 5.3.0 与 5.4.0 的 `CallServerInterceptor` 中，`responseHeadersStart` 在一次 `readResponseHeaders()` 返回后触发，此时 HTTP/1.1 已读完状态行和一个 header block。这次回调对应的可能是 `100 Continue`、`103 Early Hints` 或最终响应，字段命名要体现这一点，直接叫“最终响应 TTFB（Time to First Byte，首字节时间）”会出错。
+测 TTFB（Time to First Byte，首字节时间），收到响应首字节时就该停表。可 `EventListener` 收到回调时，客户端读到哪儿了？在 OkHttp 5.3.0 和 5.4.0 的 `CallServerInterceptor` 里，`responseHeadersStart` 要等一次 `readResponseHeaders()` 返回才触发。对 HTTP/1.1 来说，此时客户端已经读完了状态行和一个 header block。
+
+如果读到的就是最终响应，等回调触发才停表，连读取响应头的时间也算进去了。如果先读到 `100 Continue` 或 `103 Early Hints`，回调触发时最终响应可能还没到。两种情况下，用这次回调算出的耗时都不适合叫“最终响应 TTFB”。
 
 下表保留回调能证明的区间。`responseHeadersStart` 与 `responseHeadersEnd` 均指采集器收到回调的时刻：
 
@@ -685,7 +688,9 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 - 多次 `requestHeadersStart` 表示多个 wire exchange，原因还要结合 retry/follow-up 决定和中间状态码。
 - `requestFailed` 与 `responseFailed` 都可能被恢复，见到它们时先别把 call 标成失败。
 
-同一域名的 IPv6 与 IPv4 地址可能被依次尝试，fast fallback（错开启动多条候选连接的竞速策略）还可能让连接尝试重叠。route 配对要用 address、port、proxy 和事件参数去对，靠数组末项猜会配错；已有 API 定不下唯一配对时，上传原始顺序、`pairing_confidence = low（配对可信度低）` 和有限字段即可。
+客户端可能依次尝试同一域名的 IPv6 和 IPv4 地址。启用 fast fallback 后，两次尝试也可能重叠。比如，IPv6 还没连上，IPv4 的连接尝试就开始了。假如这时 IPv6 建连失败，按数组最后一项配对，就会把失败记到 IPv4 头上。
+
+给同一次调用里的 route 事件配对时，先核对回调参数中的地址、端口和代理。凭现有 API 仍分不清是哪次尝试，就只上传事件的原始顺序、`pairing_confidence = low（配对可信度低）` 和有限字段。
 
 
 看板至少分开展示：
@@ -711,7 +716,7 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 
 `java.net.URL` 与 `HttpURLConnection` 的 API 定义在 libcore（Android 的 Java 核心库实现）里，又在 boot classpath（系统启动时加载的核心 class 路径）上，应用改不动它。我们让构建插件改写应用或依赖的 class 字节码，把这些 API 的调用导向采集桥接层。
 
-AGP 8.0 已移除旧 Transform API。本轮核对的 AGP 官方 API 与迁移路线仍通过 `androidComponents` 下的 Instrumentation API 与 `AsmClassVisitorFactory` 修改或检查字节码。下面的代码按每个 build variant（构建变体，例如 debug 或 release）注册 ASM visitor：
+AGP 8.0 已移除旧 Transform API。按 AGP 官方迁移指南，修改或检查字节码可用 `androidComponents` 下的 Instrumentation API 与 `AsmClassVisitorFactory`。下面的代码按每个 build variant（构建变体，例如 debug 或 release）注册 ASM visitor：
 
 ```kotlin
 androidComponents {
@@ -805,7 +810,7 @@ Cronet 的字段也要按文档解释：
 - `getMetrics()` 的总说明称时间和字节覆盖全部 redirect，但 `getReceivedByteCount()` 的字段说明又明确排除先前 redirect，源码也保留了返回完整 metrics 链的 TODO。redirect 字节数是否累计，以实际 Cronet provider/version 的 contract test（用固定输入验证字段行为的契约测试）结果为准，先测再定。
 - 单个 `Metrics` 精确还原不了每一跳；每个 redirect 要结合 `onRedirectReceived()` 另存语义事件。
 
-Cronet 的 Google Play services 实现、作为后备的 fallback 与独立发布的 Chromium artifact（发布的依赖包）之间可能存在 API 或实现差异。统一 schema（结构化数据的字段结构）要保留 `metric_source = okhttp | cronet`、provider/version 与 `timestamp_semantics`（时间戳代表的事件边界）。上线前用编译依赖对应的 API 和真机契约测试核对空字段、redirect 与字节计算规则；字段名相同，采样点未必相同，跨客户端汇总前先统一定义。
+Cronet 的 Google Play services 实现、作为后备的 fallback 与独立发布的 Chromium artifact（发布的依赖包）之间可能存在 API 或实现差异。OkHttp 和 Cronet 共用一套 schema 时，要保留 `metric_source = okhttp | cronet`、provider/version 与 `timestamp_semantics`（时间戳代表的事件边界）。上线前用编译依赖对应的 API 和真机契约测试核对空字段、redirect 与字节计算规则；字段名相同，采样点未必相同，跨客户端汇总前先统一定义。
 
 <!-- gracker-diagram: ch17-08-24-cronet-metrics -->
 ![Cronet 首字节字段与 Header 完成](../../assets/diagrams/ch17/ch17-08-24-cronet-metrics.png)
@@ -981,6 +986,6 @@ QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合，支持连接复用、0-
 - [Cronet `RequestFinishedInfo` 源码](https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/api/src/org/chromium/net/RequestFinishedInfo.java)：核对 metrics、redirect 累计、annotation 与空字段语义。
 - [Cronet request lifecycle](https://developer.android.com/develop/connectivity/cronet/lifecycle)：核对 callback 状态转换与终止条件。
 
-- [OkHttp 5.5.1 changelog](https://github.com/lysine-dev/okhttp/blob/parent-5.5.1/CHANGELOG.md) 与 [Maven Central 发布元数据](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-jvm/maven-metadata.xml)：核对本轮最新稳定发布与日期。
+- [OkHttp 5.5.1 changelog](https://github.com/lysine-dev/okhttp/blob/parent-5.5.1/CHANGELOG.md) 与 [Maven Central 发布元数据](https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-jvm/maven-metadata.xml)：核对截至 2026 年 10 月 26 日的最新稳定版及其发布日期。
 - [OkHttp 5.3.0 `Exchange`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/Exchange.kt) 与 [`BridgeInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/BridgeInterceptor.kt)：核对 body 计数、预读、完成与透明 gzip 层次。
 - [OkHttp 5.3.0 `RetryAndFollowUpInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/RetryAndFollowUpInterceptor.kt)、[`CacheInterceptor`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/cache/CacheInterceptor.kt) 与 [`FastFallbackExchangeFinder`](https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/FastFallbackExchangeFinder.kt)：核对决策与网络 exchange 的区分、条件缓存序列与并发 TCP 竞速。
