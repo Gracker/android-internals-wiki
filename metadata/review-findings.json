@@ -35664,6 +35664,94 @@
       "summary": "发布构建工具表缺少 profileable、heapprofd、分配录制及退出原因的版本与权限边界。",
       "type": "api-boundary",
       "updated_at": "2026-12-31T14:48:46.123086+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/08-network-apm-internals.md",
+      "close_note": "§6.1 对照 Chromium fe8f6a81 原生采集、JNI、CronetMetrics 与 URLRequest 重定向。把与实现冲突的图文替换为字段表，区分响应头末端、计时重置和字节累计，不外推其他 provider。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-180526-0d82606c",
+      "created_at": "2026-12-31T18:11:40.024344+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-180526-0d82606c",
+      "details": "§6.1：fe8f6a81 原生实现传入 receive_headers_end；重定向会重置 request_start，接收字节另行累加。需同步修正图文与跨端口径。",
+      "id": "finding-efb59ba41ac6",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/api/src/org/chromium/net/RequestFinishedInfo.java",
+        "https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/cronet_url_request.cc",
+        "https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/java/src/org/chromium/net/impl/CronetMetrics.java",
+        "https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/net/url_request/url_request.cc"
+      ],
+      "status": "verified",
+      "summary": "Cronet 文案和图把 getTtfbMs 当成独立的首字节观测，重定向也一概按整次计时",
+      "type": "cronet-timing-contract",
+      "updated_at": "2026-12-31T18:23:40.222355+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/08-network-apm-internals.md",
+      "close_note": "§2.2 按 EventListener 约束改用最后一个网络拦截器传递 body 模式，分开 callId 与 requestId，同键歧义不强行配对。三个版本的 JVM 代码及本地缓存、克隆、303 与手动回调测试通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-180526-0d82606c",
+      "created_at": "2026-12-31T18:11:40.104945+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-180526-0d82606c",
+      "details": "§2.2：KDoc 禁止在 headers 回调访问 body；原示例按最后一个同键候选归属，且把可复用的 Request tag 直接当 callId。",
+      "id": "finding-4a535704fe9e",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt",
+        "https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealCall.kt"
+      ],
+      "status": "verified",
+      "summary": "OkHttp 监听器在 requestHeadersEnd 访问 body，重复配对键和重用请求可能误关联",
+      "type": "okhttp-listener-contract",
+      "updated_at": "2026-12-31T18:23:40.304795+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/08-network-apm-internals.md",
+      "close_note": "§2.3–4 对照 ConnectPlan、CacheInterceptor。协议为空的代理重试与成功建连分开；本地 HTTP/1.1 复现纯缓存零交换和网络 304、应用 200。协议为空仅做源码与手动回调检查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-180526-0d82606c",
+      "created_at": "2026-12-31T18:11:40.186555+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-180526-0d82606c",
+      "details": "§3–4：代理隧道可能在 TLS 前结束一次尝试；纯缓存可能没有 exchange，条件缓存合并后应用状态与网络状态也可能不同。",
+      "id": "finding-9b54f7dbb2a1",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/ConnectPlan.kt",
+        "https://github.com/lysine-dev/okhttp/blob/parent-5.3.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/cache/CacheInterceptor.kt"
+      ],
+      "status": "verified",
+      "summary": "空协议 connectEnd 被计作传输就绪，缓存响应与最后一次网络交换混用",
+      "type": "okhttp-transport-and-cache-boundary",
+      "updated_at": "2026-12-31T18:23:40.388155+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/08-network-apm-internals.md",
+      "close_note": "§5–9 按 AGP 8.6 和迁移文档、Android 17 源码、CronetEngine 与 RFC 9001/9114 补齐适用范围。ASM 9.8 验证三种 descriptor 与一个不命中的调用；未运行 Android 构建或特权探针。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20261231-180526-0d82606c",
+      "created_at": "2026-12-31T18:11:40.268655+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20261231-180526-0d82606c",
+      "details": "§5–9：补齐 AGP 7.2 弃用点、NetLog 风险及 BPF 与 UID 权限，区分 QUIC 会话恢复、连接复用和请求流。",
+      "id": "finding-f3b540217411",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/build/releases/gradle-plugin-api-updates",
+        "https://chromium.googlesource.com/chromium/src/+/fe8f6a81fa141754b36db3e0bf47540a67c4c428/components/cronet/android/api/src/org/chromium/net/CronetEngine.java",
+        "https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/bpfloader.te",
+        "https://www.rfc-editor.org/rfc/rfc9114.txt"
+      ],
+      "status": "verified",
+      "summary": "插桩迁移、NetLog 隐私与系统观测权限缺少关键限制，HTTP/3 表误称可复用请求流",
+      "type": "monitoring-api-lifecycle",
+      "updated_at": "2026-12-31T18:23:40.472956+08:00"
     }
   ],
   "schema_version": 1
