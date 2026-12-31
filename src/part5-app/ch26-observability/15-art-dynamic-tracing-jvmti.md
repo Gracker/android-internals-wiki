@@ -20,14 +20,19 @@ related_chapters:
 - '26.12'
 - '26.14'
 - '15.1'
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: fixed arXiv:2512.21555v1 and ICSE2026 SEIP official program reviewed 2026-10-25; fixed android-17.0.0_r1 ART tracing/instrumentation/JVMTI sources and current official API docs audited; published GC agent compiled with host JBR21 headers and fake-VM failure/concurrency tests only; no Android device/NDK validation
+last_verified: '2026-12-31'
+last_source_verified_at: '2026-12-31'
+last_idle_audit_at: '2026-12-31T14:47:22+08:00'
+last_verified_against: XTrace arXiv:2512.21555v1 and ICSE 2026 SEIP program; android-17.0.0_r1 tracing, attach paths and ART TI; JVMTI 21 callback contracts; Android profiling APIs through API 37 and Perfetto docs. Prior GC sample validation limited to host JBR21 headers and fake-VM failure/concurrency tests; no Android device/NDK validation.
 confidence: medium
 sources:
 - type: paper
   path: https://arxiv.org/abs/2512.21555
-  note: 'XTrace arXiv v1 submitted 2025-12-25; ICSE2026 official SEIP program lists 2026-04-15 talk; reviewed 2026-10-25; method and numeric discussion pinned to v1'
+  note: 'XTrace arXiv v1 submitted 2025-12-25; ICSE2026 official SEIP program lists 2026-04-15 talk; reviewed 2026-12-31; method and numeric discussion pinned to v1'
+- type: paper
+  path: https://arxiv.org/html/2512.21555v1
+- type: official
+  path: https://conf.researchr.org/details/icse-2026/icse-2026-software-engineering-in-practice/74/XTrace-A-Non-Invasive-Dynamic-Tracing-Framework-for-Android-Applications-in-Producti
 - type: legacy-reference-preserved
   path: DeepResearch/XTrace：字节跳动生产级 Android 动态追踪系统深度解析.md
 - type: legacy-reference-preserved
@@ -46,12 +51,34 @@ sources:
   path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/arch/arm64/quick_entrypoints_arm64.S
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerShellCommand.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java
+- type: aosp
+  path: https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/dalvik/src/main/java/dalvik/system/VMDebug.java
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/native/dalvik_system_VMDebug.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/runtime.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/debugger.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/OpenjdkJvmTi.cc
 - type: official
   path: https://developer.android.com/reference/android/os/Debug
 - type: official
   path: https://developer.android.com/studio/profile/record-java-kotlin-methods
 - type: official
   path: https://developer.android.com/reference/android/os/ProfilingManager
+- type: official
+  path: https://developer.android.com/reference/android/os/ProfilingTrigger
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture
+- type: official
+  path: https://developer.android.com/reference/android/app/ApplicationExitInfo
 - type: official
   path: https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture
 - type: official
@@ -102,25 +129,17 @@ consolidated_from:
 
 # ART 动态方法追踪与 JVMTI 边界
 
-动态方法追踪会在程序运行时记录指定方法的进入、退出或异常事件。XTrace 论文针对的是生产诊断里的一个难题：事故发生后才知道要观察哪个方法，希望无需重新发版就能下发目标，同时避免全量方法追踪拖慢用户设备。我们先看论文公开了哪些机制，再对照 ART 源码，看普通应用实际能用上哪些能力。
+动态方法追踪会在程序运行时记录方法的进入、退出或异常事件。XTrace 论文针对的是生产诊断里的一个难题：事故发生后才知道要观察哪个方法，能不能在下次复现前下发目标，既不用重新发版，也能避免全量方法追踪拖慢用户设备？
 
 > 资料基线：论文机制与实验数字取公开的 arXiv v1，ICSE2026 官方 SEIP 议程已列出该报告；源码对照取 AOSP `android-17.0.0_r1`。
 
-所核论文和会议页面没有附可下载 SDK、源码或可复现实验脚本，要独立复现内部实现，这些材料还不够。所以我们分开回答三个问题：
-
-- 论文公开了哪些机制和实验结果；
-- 这些机制与 `android-17.0.0_r1` 的 ART 源码是否一致；
-- 普通应用可以采用哪些受支持的方案，哪些能力只能由自研基础设施或系统镜像提供。
-
-从实现上看，ART 的动态方法追踪有两条路：运行时插桩，或者 JVMTI 事件，两者都能拿到方法级信号。XTrace 研究的是生产环境里怎样动态选择目标。对普通 App 来说，JVMTI 的运行期 attach 要求 debuggable，profileable 开放的是另一组有限能力，这项授权只跟着 debuggable 走；事件怎么选，还决定了去优化的范围。
+XTrace 依赖 ART 内部插桩接口。普通应用可以通过 JVMTI 接收方法事件，Android 17 上这些事件也会用到 ART 的 Instrumentation 机制。运行中附加 JVMTI 工具要求应用可调试（`debuggable`），仅开启 `profileable` 拿不到这项权限。启用哪些事件，还会影响 ART 去优化的范围。
 
 ## 动态选择、插桩与生产开销
 
 ### 公开资料与结论来源
 
-读一篇没有公开源码的系统论文，先要弄清哪些材料是公开的。截至2026-10-25，arXiv 提交历史里仍列着 2025-12-25 的[固定v1手稿](https://arxiv.org/html/2512.21555v1)，页面也只列了 arXiv DOI。不过[ICSE2026官方议程](https://conf.researchr.org/details/icse-2026/icse-2026-software-engineering-in-practice/74/XTrace-A-Non-Invasive-Dynamic-Tracing-Framework-for-Android-Applications-in-Producti)已经明确列出 2026-04-15 的 SEIP 报告。所以早先“没有公开会议记录”的判断应当撤回；本篇继续把 v1 里的机制和数字，与会议议程的存在分开引用，旧稿模板页眉不当作正式出版信息。
-
-论文同样没有附带 XTrace 源码、SDK、符号表或可复现实验脚本。所以我们把文中的结论按来源分成三类：
+XTrace 的机制、案例和实验数字取自 2025-12-25 提交的 [arXiv v1 手稿](https://arxiv.org/html/2512.21555v1)。[arXiv 页面](https://arxiv.org/abs/2512.21555)列的是预印本 DOI；[ICSE 2026 官方议程](https://conf.researchr.org/details/icse-2026/icse-2026-software-engineering-in-practice/74/XTrace-A-Non-Invasive-Dynamic-Tracing-Framework-for-Android-Applications-in-Producti)列出了 2026-04-15 的 SEIP 报告。两处材料都没附上可下载的 XTrace 源码、SDK、符号表或实验脚本，单靠这些资料还无法独立复现。
 
 | 标记 | 含义 |
 |---|---|
@@ -146,12 +165,12 @@ consolidated_from:
 | `Debug.startMethodTracing()` | 一段时间内的 Java/Kotlin 方法进入与退出 | 追踪开销高，Android 文档建议缩短录制时长 |
 | 编译期 ASM 插桩 | 用 ASM 字节码库在构建时改写自有代码与 APK 内字节码 | 无法修改设备 boot class path 中的系统框架类；事故前必须已有插桩 |
 | JVMTI / ART TI | 通过原生 agent 接收虚拟机事件并执行调试、分析操作 | Android 仅允许向 `debuggable` 应用附加 agent |
-| XTrace 论文方案 | 线上按配置选择目标方法，并记录精确调用事件 | 私有实现、未开源，依赖 ART 内部 C++ 设施 |
+| XTrace 论文方案 | 线上按配置选择目标方法，并记录精确调用事件 | 依赖 ART 内部 C++ 接口，论文未附实现源码 |
 
 <!-- gracker-diagram: a300-02-async-producer-consumer-gap -->
 ![异步故障栈缺少更早的写入者，需在下一次发生前布置观察](../../assets/diagrams/ch26/a300-02-async-producer-consumer-gap.png)
 
-图：观察注册/写入/投递时的调用者，关联稍后读取或执行的对象；记录只在事件发生的那一刻产生，观察要在下一次发生之前布置好。
+图：要把注册、写入或投递时的调用者与稍后使用的对象关联起来，得在下一次注册、写入或投递前布置好观察点。事后抓栈找不回已经返回的调用。
 
 这张表里还有几个名词要交代。Binder IPC 是 Android 的跨进程调用机制，boot class path 是系统启动时提供给应用的核心 Java 类路径。JVMTI（Java Virtual Machine Tool Interface）是虚拟机向调试器和性能分析工具提供事件的 Native 工具接口，ART TI 是 Android 运行时（ART）对这套接口的部分实现；agent 则是加载进目标进程、通过 JVMTI 接口接收回调的 Native 共享库。`debuggable` 表示应用在清单中明确允许调试和插桩，量产发布包通常关闭该标记。
 
@@ -161,9 +180,9 @@ Perfetto 支持动态 trace config（追踪配置），也支持 Java/Kotlin 调
 
 #### ART 内部的事件监听器
 
-ART 负责执行应用代码，Instrumentation 是它内部向调试器和分析工具分发事件的设施，我们先从这里看起。[`runtime/instrumentation.h`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/instrumentation.h) 定义了 `InstrumentationListener`，监听器可以接收方法进入、正常退出、异常展开、字段访问和异常等事件。`ArtMethod` 是 ART 在原生层描述一个已加载方法的对象，`MethodEntered` 会收到当前线程和该对象；正常退出回调还可以接收返回值。
+ART 负责执行应用代码，通过内部的 Instrumentation 机制向调试器和分析工具分发事件。[`runtime/instrumentation.h`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/instrumentation.h) 定义了 `InstrumentationListener`，监听器可以接收方法进入、正常退出、异常展开、字段访问和异常等事件。`ArtMethod` 是 ART 在原生层描述一个已加载方法的对象，`MethodEntered` 会收到当前线程和该对象；正常退出回调还可以接收返回值。
 
-下面的源码摘录能确认两件事：Android 17 仍有三种插桩级别，以及方法进入事件前有一道快速检查。
+Android 17 定义了三种插桩级别。分发方法进入事件前，ART 会先检查有没有监听器（摘录省略注释和锁注解）：
 
 ```cpp
 enum class InstrumentationLevel {
@@ -179,7 +198,7 @@ void MethodEnterEvent(Thread* thread, ArtMethod* method) const {
 }
 ```
 
-没有方法进入监听器时，这个快速分支会直接跳过事件分发；但追踪一旦启用，安装入口/出口 hook、切换 ART 调试状态、遍历已加载类、写入事件并执行监听器这些步骤都会发生。所以对“非目标方法零开销”这类说法，我们要拿完整路径做实验验证。
+没有方法进入监听器时，`MethodEnterEvent()` 会跳过分发。这个检查只管当前事件。要验证“非目标方法零开销”，还得分别测启用追踪时的状态切换和入口更新，以及运行时的回调与事件写入。
 
 
 #### `EXPORT` 与 Android 公共 API 的距离
@@ -194,15 +213,17 @@ void MethodEnterEvent(Thread* thread, ArtMethod* method) const {
 
 `kDeoptimizeForAccurateMethodEntryExitListeners = true`
 
-这个默认参数在 Android 17 源码中仍然存在，不过实际行为由调用方传的值决定：[`Trace::Start()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/trace.cc) 就显式传入了 `false`，把默认值覆盖掉：
+Android 17 的 `EnableMethodTracing()` 仍用它作 `needs_interpreter` 的默认值。但在 [`Trace::Start()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/trace.cc) 的普通方法追踪分支里，调用方显式传了 `false`。采样和内部 low-overhead 模式走其他分支。
 
 ```cpp
 runtime->GetInstrumentation()->AddListener(
     the_trace_,
-    Instrumentation::kMethodEntered |
-        Instrumentation::kMethodExited |
-        Instrumentation::kMethodUnwind,
-    listener_type);
+    instrumentation::Instrumentation::kMethodEntered |
+        instrumentation::Instrumentation::kMethodExited |
+        instrumentation::Instrumentation::kMethodUnwind,
+    UseFastTraceListeners(the_trace_->GetClockSource())
+        ? instrumentation::Instrumentation::ListenerType::kFastTraceListener
+        : instrumentation::Instrumentation::ListenerType::kSlowTraceListener);
 
 runtime->GetInstrumentation()->EnableMethodTracing(
     kTracerInstrumentationKey,
@@ -210,16 +231,15 @@ runtime->GetInstrumentation()->EnableMethodTracing(
     /*needs_interpreter=*/false);
 ```
 
-`EnableMethodTracing()` 因而选择 `kInstrumentWithEntryExitHooks`，跳过了 `kInstrumentWithInterpreter`。普通 method tracing 由此优先使用方法进入/退出 hook，把所有方法统一交给解释器执行的做法留在了过去。
+`false` 只决定这次追踪请求的插桩级别。要判断哪些方法会转入解释器，还得看启用前的状态和其他工具提出的请求：
 
-Trace::Start 内部还分 sampling、low-overhead 等分支。下面只描述普通 tracing 这一条路径，也就是非 sampling、未走内部 low-overhead 分支的情况。对原本非 Java-debuggable 的进程，启用时会切换运行时状态，并执行相应的代码失效和 boot image 处理；已经处于该状态的进程则跳过这段条件分支。之后它还会配置已加载方法并记录事件：
+- 注册监听器前，只有运行时尚未处于 Java-debuggable 状态，`Trace::Start()` 才会切换状态、更新方法入口并对 boot image（预加载核心类及编译结果的运行时镜像）做去优化。有 JIT 时，这条分支还会使 JIT 缓存中的编译代码失效。这里变的是 ART 内部状态，不会给应用授予 JVMTI attach 权限。
+- `EnableMethodTracing()` 通过 `ConfigureStubs()` 请求 `kInstrumentWithEntryExitHooks`。[`UpdateStubs()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/instrumentation.cc#1063) 取所有请求中的最高级别。若其他工具仍要求 `kInstrumentWithInterpreter`，ART 就保留这个更高的级别。级别没变时，`UpdateStubs()` 直接返回，跳过它自己的 `VisitClasses()`。切换调试状态、用 V2 格式记录方法信息时仍可能各自遍历已加载类。
+- 安装 entry/exit hook 时，如果现有代码不支持 hook，ART 会把非 native 方法的入口改到解释器桥，转为解释执行字节码；native 方法则改用通用 JNI 入口。
 
-- 若此前非 Java-debuggable，切换状态、使 JIT code cache 失效并反优化 boot image（预加载核心类及编译结果的运行时镜像）；
-- `ConfigureStubs()` 进入 `UpdateStubs()` 后，通过 `ClassLinker::VisitClasses()` 检查已加载方法；
-- 现有代码不支持 entry/exit hook 时，把非 native 方法入口改到解释器桥，解释器桥会从已编译入口转入字节码解释执行；
-- 为每次方法进入、退出或异常展开记录事件。
+读 trace 时要留意录制的起点。`EnableMethodTracing()` 会调用 `ReportMethodEntryForOnStackMethods()`，给当时还在栈上、符合条件的栈帧补发进入事件。假设录制开始时 `A()` 已经在执行，开头那条 `A()` 的进入记录就不能当作它最初被调用的时间。随后 ART 记录方法进入、正常退出和异常展开。非流式录制还要检查 `data-file-overflow`：缓冲区溢出后，后面的事件可能没写进去。
 
-JIT（Just-In-Time）会在应用运行时编译热点方法，AOT（Ahead-Of-Time）则提前生成机器码。上述状态切换和事件写入都会改变执行条件。Android Studio 官方文档仍建议把 Java/Kotlin 精确方法追踪控制在五秒以内，并提醒插桩会改变被测程序的时间表现。
+JIT（Just-In-Time）在应用运行时编译热点方法，AOT（Ahead-Of-Time）则提前生成机器码。插桩会改变被测程序的时序。[Android Studio](https://developer.android.com/studio/profile/record-java-kotlin-methods) 建议把 Java/Kotlin 精确方法录制控制在五秒以内。`Debug.startMethodTracing()` 的计时只宜做相对比较，别拿它比较同一方法的解释执行版和 native 版。只想找热点时，可以考虑 API 21 起提供的 `Debug.startMethodTracingSampling()`。
 
 <!-- gracker-diagram: a300-04-ordinary-trace-start-conditional-costs -->
 ![Android 17 普通方法追踪：保留分支条件再解释成本](../../assets/diagrams/ch26/a300-04-ordinary-trace-start-conditional-costs.png)
@@ -228,7 +248,9 @@ JIT（Just-In-Time）会在应用运行时编译热点方法，AOT（Ahead-Of-Ti
 
 #### ARM64 的 instrumentation 入口
 
-论文展示的 ARM64 快速入口名为 `art_quick_instrumentation_entry`，这个名字在 `android-17.0.0_r1` 的 [`quick_entrypoints_arm64.S`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/arch/arm64/quick_entrypoints_arm64.S) 里已经找不到；源码里是 `art_quick_method_entry_hook`，再通过 `artMethodEntryHook` 进入 C++。`Trace::Start()` 还会根据时钟源选择 fast 或 slow listener：fast 路径要求 JIT 代码读取线程 CPU 时钟时无需进入内核，32 位 Arm 因时间戳条件固定使用 slow 路径。fast / slow 是 ART 内部的分类，fast 路径同样带着追踪成本。
+论文展示的 ARM64 快速入口名为 `art_quick_instrumentation_entry`，这个名字在 `android-17.0.0_r1` 的 [`quick_entrypoints_arm64.S`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/arch/arm64/quick_entrypoints_arm64.S) 里已经找不到；源码里是 `art_quick_method_entry_hook`，再通过 `artMethodEntryHook` 进入 C++。
+
+普通追踪用哪个 listener，还取决于时钟源。Android 17 的 `UseFastTraceListeners()` 在 `kThreadCpu` 和 `kDual` 下都返回 `false`，因为读取线程 CPU 时钟需要进入内核。ARM64 只用 `kWall` 时走 fast 路径；32 位 Arm 在用户态不一定能读到时间戳计数器，固定走 slow 路径。fast 路径同样有追踪开销。
 
 所以从 Android 15 换到 Android 17，私有符号映射要重新核对：入口协议、寄存器保存、JIT/AOT code header（编译代码头）、线程挂起条件、失败恢复路径和厂商 ART 版本，每个目标版本都要过一遍。
 
@@ -261,7 +283,7 @@ MethodEntryProxy 只处理配置命中的方法
 <!-- gracker-diagram: a300-05-targeted-entry-and-proxy-dispatch -->
 ![XTrace v1：选择目标入口，再由事件代理处理命中方法](../../assets/diagrams/ch26/a300-05-targeted-entry-and-proxy-dispatch.png)
 
-图：机制描述来自论文，没有可运行的 SDK；同步、JIT 重编译、挂起、卸载和失败恢复都缺公开实现。
+图：论文描述了目标选择和事件分发，没附可运行的 SDK，也没给出同步、JIT 重编译、挂起、卸载和失败恢复的实现代码。
 
 #### “不侵入”的适用范围
 
@@ -307,7 +329,7 @@ Frida 是支持动态插桩和函数拦截的通用工具。论文还报告 XTra
 | CPU 增量 | < 1.0% | 约 37.1% | 约 1.5% |
 | 单次调用延迟 | < 0.01 ms | 约 0.03 ms | 约 0.13 ms |
 
-这组数据支持两个局部结论：缩小目标集合主要改善启动与全局 CPU 成本，保留编译代码主要改善高频调用的事件成本。不过实验设备运行的是 Android 15，这组数据也就停在 Android 15。Android 17 原生 tracing 是否仍沿用论文描述的旧路径，要另行验证。
+在这台 Android 15 设备上，缩小目标集合主要降低了启动和全局 CPU 开销，保留编译代码主要降低了高频调用的事件开销。Android 17 的普通方法追踪请求 entry/exit hook，不能拿强制解释执行的 `XTrace-Interpreter` 数据估算它的开销。
 
 #### 兼容性
 
@@ -328,7 +350,7 @@ ROM 在这里指设备厂商交付的 Android 系统构建。论文报告的范�
 
 论文案例中，异常发生在 `WindowLayoutComponentImpl.onDisplayFeaturesChanged()` 读取监听器关联的 `Context` 时，每天影响超过 4 万名用户。异常栈里只有系统与库代码，业务侧想知道的却是：谁更早调用了 `addWindowLayoutInfoListener()`。
 
-XTrace 配置命中该注册方法并记录调用栈。论文展示的调用路径从 `SparkFragment.onCreateView()` 经混合容器和 `WebView.evaluateJavascript()`，到 Chromium 的 device-posture 逻辑，再进入 `addWindowLayoutInfoListener()`。团队据此修正传入的 `Context`，报告称三小时内完成定位和修复，发布后小时崩溃数降为零。
+XTrace 配置命中该注册方法并记录调用栈。论文展示的调用路径从 `SparkFragment.onCreateView()` 经混合容器和 `WebView.evaluateJavascript()`，到 Chromium 的 device-posture 逻辑，再进入 `addWindowLayoutInfoListener()`。团队据此修正传入的 `Context`。论文称，定位和修复用时不到三小时，部署修复后，这个问题的每小时崩溃率降为零。
 
 这个案例通过记录监听器注册时的调用者，补回了异步消费栈中缺失的来源。以后我们遇到异步消费、监听器注册、缓存写入和任务投递，可以先观察“谁写入或投递”，再看稍后“谁读取或执行”。
 
@@ -393,10 +415,24 @@ XTrace 配置命中该注册方法并记录调用栈。论文展示的调用路�
 | 精确观察自有方法 | 编译期 ASM 插桩，并让采集开关可远程控制 | 行为可测试，版本和代码范围由应用掌握 |
 | 本地或实验室中的精确方法事件 | Android Studio method tracing、`Debug.startMethodTracing()` | 平台支持，但录制要短 |
 | 对调试包做运行时 agent 分析 | JVMTI / ART TI | agent ABI 受 CTS（Compatibility Test Suite，兼容性测试套件）验证，但只允许 `debuggable` 应用 |
-| 普通线上应用动态拦截任意 Framework 方法 | 没有等价的公共 Android API | XTrace 属于未开源的私有基础设施 |
+| 普通线上应用动态拦截任意 Framework 方法 | 没有等价的公共 Android API | XTrace 依赖 ART 私有接口和作者的配套设施 |
 | 自有系统镜像或设备产品 | 基于对应 ART tag 开发并纳入系统验证 | 可以使用内部接口，但要由平台团队维护 ABI 与升级 |
 
-[`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager) 从 API 35 提供 system trace、stack sampling、heap profile 和 Java heap dump 请求。heap profile 会在分配发生时采样并保留代码位置，Java heap dump 则保存某一时刻的 Java 对象及引用关系。API 36 加入系统触发 profiling，Android 17 又增加冷启动、OOM、过度 CPU 使用和系统异常等触发类型，不同触发器会返回系统 trace、调用栈样本或堆转储。请求受限流约束，也不保证每次执行。返回结果经过脱敏，只包含请求应用相关信息。
+[`ProfilingManager`](https://developer.android.com/reference/android/os/ProfilingManager) 从 API 35 起支持应用主动请求 system trace、stack sampling、heap profile 和 Java heap dump。heap profile 在分配时采样并保留代码位置，Java heap dump 保存某一时刻的 Java 对象及引用关系。多进程应用尤其要注意：调用栈采样、堆采样和 Java 堆转储针对发起请求的进程，不会默认采集主进程。
+
+官方建议多数场景用 AndroidX 封装。直接调用 `requestProfiling()` 时，要在同一次调用中提供执行器和回调，也可以事先成对注册全局监听器和执行器。采集可能延迟开始。要录一段操作的系统 trace 或采样数据，可以提前请求，操作结束后立即停止；要抓某个时刻的堆转储，先在本地验证抓取时机。
+
+API 36 起还可以用 `addProfilingTriggers()` 注册系统触发器。排查“触发了却没收到结果”时，先区分两种情况：有些触发器截取已经在录的后台 trace，有些会启动新采集。以 [`ProfilingTrigger`](https://developer.android.com/reference/android/os/ProfilingTrigger) 中的几项为例：
+
+| 触发条件 | 起始 API | 能拿到什么、容易漏在哪里 |
+|---|---|---|
+| `TRIGGER_TYPE_ANR` | 36 | 系统识别到 ANR 时截取后台系统 trace。当时没有后台 trace 就没有快照；触发也不能证明进程已被杀 |
+| `TRIGGER_TYPE_KILL_EXCESSIVE_CPU_USAGE` | 37 | 进程因过度使用 CPU 被系统杀掉时，截取正在录制的后台 trace。仅仅是 CPU 占用高不会触发，没有后台 trace 也拿不到快照 |
+| `TRIGGER_TYPE_COLD_START` | 37 | 新录系统 trace 和调用栈采样。采集可能晚于冷启动起点，调用 `reportFullyDrawn()` 时结束，未调用时默认录 5 秒；缓冲区满后丢弃新事件 |
+| `TRIGGER_TYPE_OOM` | 37 | 应用因 `OutOfMemoryError` 崩溃时采集 Java 堆转储。自定义未捕获异常处理器必须继续调用默认处理器，否则这个触发器不可用，只能另行主动请求转储 |
+| `TRIGGER_TYPE_ANOMALY` | 37 | 按异常类型采集，例如 Binder 调用过多时采样调用栈，内存超限时采集堆转储。同一 UID 下多个包都注册时，部分异常可能拿不到结果 |
+
+主动请求和系统触发都有限流，不保证每次都能采到。返回给应用的结果经过脱敏，只含请求进程相关信息。应用或设备重启后，[触发器配置](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)还在，回调却要重新注册。系统触发的结果只交给 `registerForAllProfilingResults()` 注册的全局监听器。实验结束后要显式移除触发器，光是不再注册，之前的配置仍然有效。
 
 采样适合回答“哪条路径最热”，自有代码插桩适合记录业务状态的写入者，两者都比修改 ART 私有入口更容易验证和维护。只有目标位于设备 Framework、事件短到采样难以命中、并且必须记录每次调用时，XTrace 这类方案才有独特价值。此时工作范围已经属于运行时平台工程，超出常规应用监控 SDK。
 
@@ -412,7 +448,7 @@ XTrace 配置命中该注册方法并记录调用栈。论文展示的调用路�
 
 ## JVMTI 事件、Attach 与去优化边界
 
-生产方案的目标和开销明确之后，我们再来看 JVMTI 这条标准路径：它能验证方法事件、类重定义和线程状态，量产可用性则取决于应用属性和系统授权。
+用 JVMTI 观察方法事件、检查线程状态或重定义类，先要确认目标进程允许附加，再确认当前虚拟机提供了所需能力。
 
 ### JVMTI 的适用范围
 
@@ -432,15 +468,18 @@ ART TI 属于 AOSP（Android Open Source Project，Android 开源项目），设
 
 `libopenjdkjvmti` 是 ART 按需加载的 plugin（可由宿主动态装入的功能组件），该组件加载之后，JVMTI 接口才对 agent 可见。agent 文件是 `.so` 共享库，也就是 Android 上常见的 ELF 动态库格式；ELF（Executable and Linkable Format）规定可执行文件与共享库的二进制布局。agent 加载进目标进程后，通过 `jvmtiEnv` 这个 JVMTI 环境的接口指针发起调用，ART 再通过已登记的 callback（回调函数）通知事件。
 
-宿主一侧的发起者可以是 adb（Android Debug Bridge，用于从开发机向设备发送调试命令）或 Android Studio，下面这张图区分了宿主、plugin 和 agent：
+在开发机上可以用 Android Studio 或 adb（Android Debug Bridge）发起调试。对照 Android 17 源码，adb 的 `attach-agent` 命令和应用调用 `Debug.attachJvmtiAgent()` 有两个不同的入口：
 
 ```text
-adb / Android Studio / debuggable 应用
-                 │ attach 请求
-                 ▼
-        ActivityManager + ART 权限检查
-                 │
-                 ▼
+adb shell cmd activity attach-agent
+    └─ ActivityManagerService → 目标进程的 ActivityThread ─┐
+应用进程内调用 Debug.attachJvmtiAgent() ──────────────────┤
+                                                        ▼
+                                           VMDebug.attachAgent()
+                                                        │ ART 检查调试权限
+                                                        ▼
+                                            Runtime::AttachAgent()
+
 应用进程 ┌─────────────────────────────────────┐
          │ ART runtime                         │
          │   └─ libopenjdkjvmti plugin         │
@@ -451,16 +490,18 @@ adb / Android Studio / debuggable 应用
          └─────────────────────────────────────┘
 ```
 
-agent 与应用处于同一地址空间，共享同一块进程内存，agent 的越界访问、死锁、ABI 不匹配或回调阻塞，都会直接落在目标进程上。
+从 shell 发起时，[`ActivityManagerService.attachAgent()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java#19960) 查找目标进程并调用 `enforceDebuggable()`，再由目标进程的 [`ActivityThread`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#1719) 投递消息。命令返回成功时，应用可能还没处理这条消息。要确认是否附加成功，得看目标进程的加载日志和 `Agent_OnAttach` 的初始化结果。
 
-“标准接口”约束的只是 JVMTI 调用语义，agent 自身的 Native 缺陷仍要靠 agent 自己兜住。
+应用给自己附加时，[`Debug.attachJvmtiAgent()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java#2839) 直接调用 `VMDebug.attachAgent()`，不经 ActivityManager 转发。两条路径都会在进程内经过 [`VMDebug_nativeAttachAgent()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/native/dalvik_system_VMDebug.cc#686) 的 `Dbg::IsJdwpAllowed()` 检查。通过后，ART 才会按需加载插件并尝试附加 agent。
+
+JVMTI 规定了调用语义，没把 agent 和应用隔离开。两者在同一地址空间里，agent 的越界访问、死锁、ABI 不匹配或回调阻塞都会影响目标进程。
 
 
 ### 两种加载时机
 
 #### 独立 ART 进程的启动参数
 
-手动启动 `dalvikvm` 或 `app_process` 时，可以同时指定 `-Xplugin:libopenjdkjvmti.so` 和 `-agentpath`。这条路径主要服务 ART 自测。
+手动启动 `dalvikvm` 或 `app_process` 时，可以同时指定 `-Xplugin:libopenjdkjvmti.so` 和 `-agentpath`。ART TI 文档提醒，这样加载的 agent 可以修改运行时，不受运行中附加那套安全检查的约束。这条路径主要用于受控的 ART 自测，Zygote 本身不允许加载 agent。
 
 Zygote 是预加载常用框架代码、再通过 fork（从现有进程复制出子进程）派生应用进程的系统进程。普通应用都由已经运行的 Zygote 派生，所以 manifest（APK 中声明组件和运行属性的配置文件）里塞不进 `-agentpath` 这样的启动选项。`system_server` 这类承载核心 Android 系统服务的进程，同样在普通应用可用的范围之外。
 
@@ -493,7 +534,7 @@ fun attachGcCounterAgent() {
 }
 ```
 
-`classLoader` 决定 Native library 的搜索路径，`options` 由 agent 自行解析。不可调试进程会收到 `SecurityException`，其他附加失败通过 `IOException` 报告。实验记录里我们保留异常类型，失败的 attach 在记录里也照实记为失败。
+`BuildConfig.DEBUG` 是示例自己的开关，不替代 ART 的权限检查。`classLoader` 决定 Native library 的搜索路径。和 shell 命令不同，Java API 要把库名和 `options` 分开传；`library` 不能为空引用，也不能含 `=`。参数合法时，应用不可调试会抛出 `SecurityException`，库加载或附加失败会抛出 `IOException`。排查时要保留具体异常。
 
 ### Agent_OnLoad、Agent_OnAttach 与 Agent_OnUnload
 
@@ -503,11 +544,13 @@ fun attachGcCounterAgent() {
 |---|---|---|
 | `Agent_OnLoad` | 独立 ART 运行时通过启动参数加载 agent | 普通应用通常不用这条路径 |
 | `Agent_OnAttach` | 运行中的进程接受 attach | Android 应用调试最常见 |
-| `Agent_OnUnload` | ART 运行时关闭时清理 agent | 日常运行中没有与 attach 对称的 detach 回调 |
+| `Agent_OnUnload` | ART 正常关闭时调用，前提是库导出了该符号 | 日常运行中没有与 attach 对称的 detach 回调 |
 
 detach 指在进程继续运行时解除 agent，而 JVMTI 没有与 attach 对称的通用卸载接口。
 
-ART 运行时关闭时会调用 `Agent_OnUnload`，这份源码明确不执行 `dlclose()`，因为已有 agent 可能假设库不会在运行中卸载。agent 可以先停用事件、停止工作线程，再用 DisposeEnvironment 释放环境。但它不等待已经运行的 callback 结束，也不自动恢复该环境挂起的线程、Deallocate 内存或销毁 raw monitor，这些都要自行处理。固定 Android 17 的 .so 仍留在地址空间；需要无 agent 的干净基线时，重启目标进程即可。
+Android 17 的 `Agent::Unload()` 不主动关闭共享库，因为有些 agent 假定库会一直留在进程里。进程被杀时也不能指望 `Agent_OnUnload` 执行。需要无 agent 的干净基线时，重启目标进程，别再加载该库。
+
+进程还要继续运行时，先停用事件，等已有回调和工作线程结束，再释放它们使用的资源。`DisposeEnvironment()` 会让环境失效，但不会等正在执行的回调返回，也不会自动恢复该环境挂起的线程、释放通过 JVMTI 分配的内存或销毁 raw monitor。需要恢复线程、调用 `Deallocate()` 或 `DestroyRawMonitor()` 的，都要在释放环境前处理。
 
 
 ### 最小 agent：只统计 GC 事件
@@ -609,9 +652,9 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char*, void*) {
 
 工具还要保存 agent 状态机（对“未初始化、运行、停用、释放”等合法状态及转换条件的明确记录），并保证停用时没有 callback 与销毁操作并发。原子计数则保证多个线程更新同一计数器时不产生数据竞争。
 
-[JVMTI 规范](https://docs.oracle.com/en/java/javase/21/docs/specs/jvmti.html) 规定，`GarbageCollectionStart` 与 `GarbageCollectionFinish` 只报告 stop-the-world GC 暂停。stop-the-world 表示相关应用线程暂时停止修改虚拟机状态。这两项计数统计的是暂停对，并发回收阶段和全部 GC CPU 工作要另外度量。
+[JVMTI 规范](https://docs.oracle.com/en/java/javase/21/docs/specs/jvmti.html#GarbageCollectionStart)规定，`GarbageCollectionStart` 与 `GarbageCollectionFinish` 只报告 stop-the-world 暂停，即各线程都停止修改虚拟机状态的区间。有些收集器可能完全不产生这类事件。两种通知都启用时，开始和结束事件才保证配对。示例分两次启用通知，两个原子计数器各自统计收到的回调，没有把它们配成完整的暂停区间。要算暂停时长还得记录时间，并发回收阶段和 GC 消耗的全部 CPU 时间要另外度量。
 
-这两个回调发生时虚拟机仍处于暂停期，大多数 JNI 与 JVMTI 调用都不可用。所以示例只做原子加法，需要解析、分配内存或写文件时，应通知 agent 工作线程稍后处理。
+即使收到 `GarbageCollectionFinish`，虚拟机此时仍处于暂停期。两个回调都禁止调用 JNI，只能使用规范明确允许的 JVMTI 函数。示例只做原子加法，解析、分配内存和写文件等工作留给工作线程稍后处理。
 
 <!-- gracker-diagram: a300-15-gc-pauses-not-whole-cycle -->
 ![GC Start / Finish 报告 STW 暂停区间，完整回收过程还含并发阶段](../../assets/diagrams/ch26/a300-15-gc-pauses-not-whole-cycle.png)
@@ -620,7 +663,9 @@ extern "C" JNIEXPORT jint JNICALL Agent_OnLoad(JavaVM* vm, char*, void*) {
 
 #### 为什么要先查 capability
 
-先查再申请的理由很直接：官方文档说明 ART TI 只实现部分 JVMTI，capability 还可能随 Android 版本变化。`GetPotentialCapabilities()` 返回当前 ART 运行时可申请的功能位，`AddCapabilities()` 再为这个 `jvmtiEnv` 申请所需部分。
+如果示例在 `GetEnv()` 就返回失败，还没到申请 GC 事件的阶段。Android 17 的 [`GetEnvHandler()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/OpenjdkJvmTi.cc#1422) 只有在 `IsFullJvmtiAvailable()` 成立且版本受支持时，才接受示例使用的标准 JVMTI 版本号。能加载插件不保证能拿到这个环境。
+
+拿到环境后，ART TI 支持的 capability 仍可能随 Android 版本变化。`GetPotentialCapabilities()` 查询当前环境可申请的功能位，`AddCapabilities()` 再为这个 `jvmtiEnv` 申请所需部分。
 
 HotSpot 是 OpenJDK 在桌面和服务器环境中常用的虚拟机实现，它声明的能力与 ART 要分开看。若把另一个虚拟机或 Android 版本的 capability 写死，初始化失败后就难以区分是平台缺少能力还是 agent 自身出错。
 
@@ -638,7 +683,7 @@ phase 是 JVMTI 对虚拟机生命周期阶段的划分，例如加载、启动�
 
 ### 启用事件会怎样影响 ART
 
-去优化是让已经编译或优化的代码退出当前执行形态，好让 ART 拿到调试事件所需的可观测语义。影响范围可能是单个方法、指定线程或全部方法与线程，也有的事件根本用不上这一步。
+为了让调试器观察到所需的事件，ART 有时会让已编译的代码退回解释执行。去优化可能涉及单个方法、指定线程或全部方法与线程，也有些事件启用时不需要去优化。
 
 JVMTI 的开销取决于启用了哪些事件，一句“一次额外回调”概括不了。反过来说，加载任意 agent 也不会自动让全进程进入永久解释执行。[`openjdkjvmti/events.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/events.cc) 把事件启用所需的去优化分成 `kNone`、`kLimited`、`kThread` 和 `kFull`：
 
@@ -662,7 +707,7 @@ JVMTI 的开销取决于启用了哪些事件，一句“一次额外回调”�
 
 ART TI 的类定义输入是只包含一个类定义的 DEX，桌面 JVM 通常接收 class file。
 
-[`ti_redefine.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/ti_redefine.cc) 为普通 `RedefineClasses()` 和结构性扩展维护了不同模式，后面分两种模式看。
+同一份 DEX 能否用于重定义，还取决于调用入口。[`ti_redefine.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/ti_redefine.cc) 对普通 `RedefineClasses()` 和结构性扩展采用不同的检查规则。
 
 #### 普通 RedefineClasses
 
@@ -678,7 +723,7 @@ ART TI 的类定义输入是只包含一个类定义的 DEX，桌面 JVM 通常�
 
 `GetExtensionFunctions()` 用于枚举当前实现提供的非标准扩展。结构性重定义函数是否存在要靠运行时查询，标准 `RedefineClasses()` 的默认语义也不因它改变。
 
-扩展支持的动作限于增量添加方法或字段，删除成员、改父类、改已实现接口都做不了。这份实现会暂停类加载与对象分配、执行 GC、重建受影响的类和实例、更新子类关系，并调用 `InvalidateAllCompiledCode()` 使现有 JIT 编译代码失效。这样的代价适合 IDE 的受控开发操作，线上热修复要走别的路。
+结构变更限于添加方法或字段，不能删除成员、改父类或改已实现的接口。发生结构性重定义时，ART 会暂停类定义与对象分配、执行 GC、重建受影响的类和实例、更新子类关系。如果运行时有 JIT，还会调用 `InvalidateAllCompiledCode()` 使已有的 JIT 编译代码失效。这样的代价适合 IDE 的受控开发操作，线上热修复要走别的路。
 
 Android Studio Apply Changes 具体走普通重定义、结构性扩展还是其他部署机制，取决于修改内容和工具版本，界面提示本身给不出答案。
 
@@ -687,24 +732,24 @@ Android Studio Apply Changes 具体走普通重定义、结构性扩展还是其
 
 heap（堆）是 ART 管理 Java/Kotlin 对象的内存区域，堆遍历会访问其中满足条件的对象。tag 是 agent 与某个对象关联的 64 位整数元数据，应用类的字段里找不到它。`SetTag()` / `GetTag()` 依赖 `can_tag_objects`。
 
-[`ti_heap.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/ti_heap.cc) 为每个 `jvmtiEnv` 维护 object tag table，堆遍历、引用遍历和 `GetObjectsWithTags()` 都从这张表读取。
+[`OpenjdkJvmTi.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/OpenjdkJvmTi.cc) 为每个 `jvmtiEnv` 建立独立的 object tag table。`GetObjectsWithTags()` 和 [`ti_heap.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvmti/ti_heap.cc) 中的堆遍历、引用遍历都使用当前环境的表。把 tag 设为 0 就是取消标记。
 
-`ObjectFree` 还需要 `can_generate_object_free_events`，而且只通知带非零 tag 的已回收对象，全部对象的释放情况要另外设计统计。回调只给出已释放对象的 tag，原对象引用此时已经不可用。
+`ObjectFree` 还需要 `can_generate_object_free_events`，只报告带非零 tag 的对象被回收，不能用它统计所有对象的释放。回调拿到的是 tag，拿不到原对象引用。[规范](https://docs.oracle.com/en/java/javase/21/docs/specs/jvmti.html#ObjectFree)同样禁止在这个回调里调用 JNI，JVMTI 函数也只限明确允许的那部分。
 
 `jlong` 是有符号 64 位整数，tag 的业务含义属于 agent 自身协议。设计 tag 时要处理数值复用、溢出、多个 `jvmtiEnv` 之间的隔离和上传隐私。还要记住，对整个堆做遍历或引用追踪本身就可能明显扰动目标进程，这类结果要对照无遍历的基线再下结论。
 
-allocation 指为对象或 Native 缓冲区申请内存。观察 Native 内存分配时，Perfetto 的 Native 堆采样器 [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler) 更贴近问题，它会按采样规则记录分配调用栈。
+allocation 指为对象或 Native 缓冲区申请内存。想知道哪些调用栈分配了 Native 内存，Android 10 起可以用 Perfetto 的 [heapprofd](https://perfetto.dev/docs/data-sources/native-heap-profiler) 采样。在 `user` 系统构建上从 shell 采集普通应用时，应用必须可调试或允许 shell 做性能分析。拿到空 profile，先检查这两项权限。Android 10 和 11 的 64 位设备还不支持用它采集 32 位进程。
 
-观察 Java/Kotlin allocation 时，[Android Studio Memory Profiler](https://developer.android.com/studio/profile/record-java-kotlin-allocations) 已提供受支持的调试路径，自定义 agent 更适合去回答标准工具覆盖不到的窄问题。
+用 [Android Studio Memory Profiler](https://developer.android.com/studio/profile/record-java-kotlin-allocations) 录制 Java/Kotlin 分配需要 `debuggable` 应用。默认的 Full 模式记录所有分配，分配频繁时可能明显拖慢应用，可以切到 Sampled 模式。标准工具回答不了的问题，再考虑自定义 agent。
 
 
 ### attach 前提与发布构建的选择
 
 运行中附加 JVMTI agent，前提是应用为 debuggable。即使应用不通过 Google Play 分发，把 debuggable 构建发给终端用户也会扩大被调试、注入和修改的攻击面。
 
-[profileable manifest 元素](https://developer.android.com/guide/topics/manifest/profileable-element) 的正确形式是 `<profileable android:shell="true" />`。它允许 shell 侧受支持的 profiler 在发布构建上做有限的本地性能采集，仍不会开放 JVMTI attach。
+API 29 起，可以在 `<application>` 内写入 [`<profileable android:shell="true" />`](https://developer.android.com/guide/topics/manifest/profileable-element)，允许受支持的 shell 工具在发布构建上做有限的本地性能采集。它不授予 JVMTI attach 权限。要测时序，尽量用这样的发布构建；开启 `debuggable` 本身就可能明显改变性能。
 
-该元素写在 `<application>` 内部，`android:enabled="false"` 会关闭系统服务和 shell 工具的性能采集权限。
+`<profileable>` 的 `android:enabled` 属性从 API 30 起才有，默认为 `true`。设为 `false` 会同时关闭系统服务和 shell 工具的分析权限；保留默认值也不会替发布构建打开 `android:shell`。
 
 profile 指一次性能采样产生的分析文件或采集过程。
 
@@ -714,9 +759,9 @@ profile 指一次性能采样产生的分析文件或采集过程。
 |---|---|
 | 业务方法与阶段耗时 | 编译期字节码插桩、`android.os.Trace`、AndroidX Tracing |
 | 系统调度、Binder、频率和渲染因果 | Perfetto system trace，受权限与 profileable 约束 |
-| Native 分配 | heapprofd / Android Studio Memory Profiler |
+| Native 分配 | Android 10 起可用 heapprofd，注意系统构建、进程位数和采集权限；也可用 Android Studio Memory Profiler |
 | API 35 及以上的应用 profile 请求 | [ProfilingManager](https://developer.android.com/reference/android/os/ProfilingManager)，接受限流和不保证执行的契约 |
-| Java 崩溃、ANR、进程退出 | 应用稳定性采集与 `ApplicationExitInfo` |
+| Java 崩溃、ANR、进程退出 | 应用稳定性采集；API 30 起可用 [`ApplicationExitInfo`](https://developer.android.com/reference/android/app/ApplicationExitInfo) 查退出原因。`REASON_ANR` 只覆盖因无响应被杀的进程 |
 | ART 私有 hook 实验 | 仅在固定版本和受控设备验证，边界见本文前半篇 |
 
 JVMTI 与 [26.12 编译期字节码插桩与监控自动化](12-bytecode-instrumentation-monitoring-automation.md) 的编译期插桩适用范围不同。编译期插桩能进入发布构建，但只能观察构建时选定的点。JVMTI 能在运行中选择事件和类，却要求 debuggable，并可能改变 ART 执行形态。
@@ -751,11 +796,11 @@ XTrace 的主要贡献是把“只选择少量目标方法”和“尽量保留�
 
 - XTrace 依赖 ART 私有 C++ 实现，Android 公共 API 中没有等价入口；
 - 论文只报告 Android 5.0–15+，Android 17 兼容性仍待设备验证；
-- Android 17 的普通 method tracing 已显式选择 entry/exit hooks，统一强制解释执行不再符合源码；
+- Android 17 的普通 method tracing 请求 entry/exit hook，最终生效的插桩级别取决于所有请求中的最高级别；
 - 论文展示的 ARM64 instrumentation 入口已经变化，适配工作远多于替换符号名；
 - Perfetto、调用栈采样、`ProfilingManager` 和编译期插桩各有可覆盖的生产场景。
 
-按本篇核到的公开输入，XTrace 仍是一项系统设计研究：内部实现只有公开描述，没有可供独立复现的材料，ICSE2026 SEIP 官方议程已有记录。目标注入、自适应入口和生产控制流程可为诊断设施设计提供参考；源码、设备覆盖和失败恢复验证齐备后，才具备进入线上进程的工程前提。
+XTrace 的目标注入、自适应入口和生产控制流程可供诊断工具设计参考。仅凭 v1 手稿和会议议程还无法独立复现。要把类似工具放进线上进程，还得审查实现源码，在目标设备上验证兼容性和失败恢复。
 
 JVMTI/ART TI 提供标准的运行时实验入口，可以验证方法事件、GC、对象 tag 和类重定义，但 attach 只对 `debuggable` 应用开放，事件启用还可能触发有限、线程级或全量去优化。它适合 IDE、实验室与专用调试构建。XTrace 那种生产能力依旧要靠私有基础设施，线上应用仍应优先选择 `ProfilingManager`、Perfetto、调用栈采样或编译期插桩。
 
