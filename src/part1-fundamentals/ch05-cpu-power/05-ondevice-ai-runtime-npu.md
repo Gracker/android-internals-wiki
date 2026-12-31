@@ -2,7 +2,7 @@
 title: Android 端侧 AI Runtime 与 NPU 性能边界
 chapter: '5.5'
 section: '5.5'
-status: needs-review  # finding-85b523029bb8
+status: ready-for-review  # finding-85b523029bb8
 applicable_versions: Android 8.1 (API 27) - Android 17 (API 37)
 last_verified: '2026-11-15'
 last_verified_against: Android API reference API 37 + Android 17 release notes + AOSP android-17.0.0_r1 + LiteRT NPU/Google Tensor/Qualcomm/MediaTek + LiteRT performance measurement + ML Kit GenAI/AICore docs
@@ -10,6 +10,7 @@ confidence: medium-low
 last_idle_audit_at: '2026-11-15T18:43:42+08:00'
 last_source_verified_at: '2026-11-15T18:43:42+08:00'
 last_body_apply_at: '2026-12-29T07:21:10+08:00'
+last_rework_at: '2026-12-31T09:38:24+08:00'
 consolidated_from:
 - src/part1-fundamentals/ch05-cpu-power/16-gpu-npu-heterogeneous-scheduling.md
 - src/part1-fundamentals/ch05-cpu-power/5.30-android17-ondevice-intelligence-framework-performance.md
@@ -158,7 +159,7 @@ LiteRT 在 Android 上公开的 GPU 路径主要使用 OpenCL 和 OpenGL 两类�
 
 - 旧式 `Interpreter` GPU delegate 对创建线程与调用线程有约束，跨线程调用要按文档来；
 - `TensorBuffer`、OpenGL buffer 或 `AHardwareBuffer` 只有在格式、布局、生命周期和后端均兼容时，才可能减少复制；
-- GPU 与 RenderThread（负责提交渲染工作的线程）、SurfaceFlinger、相机和视频管线共享资源，GPU 推理耗时下降，页面未必跟着更流畅。
+- GPU 推理可能与 RenderThread 提交的绘制任务、SurfaceFlinger 的合成任务以及相机和视频管线争用资源。推理耗时下降，页面未必跟着更流畅。
 
 GPU 频率变化只说明设备切换了频率点；要判断利用率有没有提高、模型有没有完整交给 GPU，我们还要结合 GPU work period、驱动 slice、帧时间、delegate 日志和 CPU 等待状态。
 
