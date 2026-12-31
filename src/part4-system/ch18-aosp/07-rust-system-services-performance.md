@@ -100,7 +100,8 @@ Rust 进入 Android 平台，主要目标是减少新增 native（编译为设�
 
 下面这些结论，都能在 AOSP `android-17.0.0_r1` 里直接核对：
 
-- Keystore2 与全局 VirtualizationServiceInternal 都有 Rust AIDL 服务入口，借助 libbinder_rs/libbinder_ndk 分发，业务层直接落在 Rust 上。AVF 另有客户端拉起的 virtmgr：公开 Java 包装层与它通过 Unix 域套接字上的 RpcBinder 通信；所以 AVF 的传输要按这两段分别核对，按同一条内核 Binder 路径去读会看错方向。
+- Keystore2 与全局 VirtualizationServiceInternal 都有 Rust AIDL 服务入口，借助 libbinder_rs/libbinder_ndk 分发，业务层直接落在 Rust 上。
+- AVF 另有客户端拉起的 virtmgr：公开 Java 包装层与它通过 Unix 域套接字上的 RpcBinder 通信；所以 AVF 的传输要按这两段分别核对，按同一条内核 Binder 路径去读会看错方向。
 - DnsResolver 仍是 C++ 与 Rust 的混合模块：Rust 以 `libresolvrs_ffi` 静态 FFI（Foreign Function Interface，跨语言调用接口）库参与 DoH（DNS over HTTPS）、HTTP/3 和 DNS proxy 等部分，整个 resolver 离全部换成 Rust 还有一段距离。
 - UWB 包含 Rust 实现的 UCI（UWB Command Interface）core、packet 与 HAL adapter（硬件抽象层适配器）；Bluetooth 在 `system/rust` 下提供 `libbluetooth_rs`，通过 `cxx` 生成的 CXX bridge（由 `cxx` 生成的 Rust/C++ 桥接层）接入现有 C++ 代码。两者都走渐进式替换。
 - 设备端 Rust 全局启用 `panic=abort`、整数溢出检查、强栈保护与 unwind table，ThinLTO（链接期轻量全程序优化）默认开启。解释平台上 Rust 的表现时，这些构建配置比通用 Rust 项目的经验数字更合适。
@@ -269,7 +270,9 @@ JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_f
 
 所以我们在设计 FFI API 时，要把可预期的失败编码成 `Result`、错误码、AIDL `Status` 或明确的 nullable/optional 返回值，panic 只留给违反内部不变量这类不可恢复错误。
 
-CXX bridge 中声明的 `Result<T>` 默认使用 C++ 异常协议：受支持的 C++ exception 转为 Rust `Err`，Rust `Err` 则在 C++ 包装层转为 `rust::Error` 异常。这要求 C++ 侧具备相应的异常支持。r1 的 `build/soong/cc/config/global.go` 默认传入 `-fno-exceptions`，`external/rust/cxx/Android.bp` 也用 `-DRUST_CXX_NO_EXCEPTIONS` 构建 `libcxxbridge05`，因此这套转换不能直接当作平台默认的错误返回方式。无异常接口应在 bridge 中显式传递状态码或结果结构，由 Rust wrapper 再整理成 `Result`；检查生成的 C++ 与最终编译选项，避免可预期的失败落到自动生成的 `throw` 路径。任意 C++ exception 或 Rust panic 穿透 ABI 都超出了这套显式协议的范围。
+CXX bridge 中声明的 `Result<T>` 默认使用 C++ 异常协议：受支持的 C++ exception 转为 Rust `Err`，Rust `Err` 则在 C++ 包装层转为 `rust::Error` 异常。这要求 C++ 侧具备相应的异常支持。我们对照 r1 的构建配置：`build/soong/cc/config/global.go` 默认传入 `-fno-exceptions`，`external/rust/cxx/Android.bp` 也用 `-DRUST_CXX_NO_EXCEPTIONS` 构建 `libcxxbridge05`。所以在这套默认配置下，这套转换算不上平台默认的错误返回方式。
+
+无异常接口应在 bridge 中显式传递状态码或结果结构，由 Rust wrapper 再整理成 `Result`。我们检查生成的 C++ 与最终编译选项，为的是让可预期的失败避开自动生成的 `throw` 路径。任意 C++ exception 或 Rust panic 穿透 ABI 都超出了这套显式协议的范围。
 
 `panic=abort` 也没有让 r1 去掉全部 unwind metadata（栈回溯所需的元数据）：Soong 同时设置 `-C force-unwind-tables=yes`，服务于栈回溯、采样和诊断。二进制会因此缩小多少，要从产物测量，panic 策略本身推算不出来。
 
@@ -287,11 +290,11 @@ CXX bridge 中声明的 `Result<T>` 默认使用 C++ 异常协议：受支持的
 即便 Rust 与 C++ 最终都走同一份 Scudo，`Vec`、`String`、`std::vector` 和 C++ class 的析构规则仍然不同。所以常见做法是让创建对象的一侧导出配套的 destroy 函数，或者用 CXX 的 `Box`/`UniquePtr` 把所有权约束住。
 
 <!-- gracker-diagram: ch18-07-11-ownership -->
-![跨边界对象沿约定的创建、借用和销毁路径](../../assets/diagrams/ch18/ch18-07-11-ownership.png)
+![跨 FFI 的对象沿约定的创建、借用和销毁路径](../../assets/diagrams/ch18/ch18-07-11-ownership.png)
 
 图：创建对象的一侧或指定 wrapper 管理析构，调用方遵守句柄与借用有效期。共享同一个 native allocator 不会统一 Vec、String 与 C++ 对象的析构规则；提前返回、重入和失败路径也要覆盖。
 
-### 3.3 `unsafe` 的审核边界
+### 3.3 `unsafe` 的审核要点
 
 Rust 编译器证明不了裸指针、C ABI、设备寄存器与外部库满足安全条件。每个 `unsafe` block、每个承诺类型可跨线程传递或共享的 `unsafe impl Send/Sync`（由开发者承诺类型可跨线程传递或共享），都应写明：
 
@@ -410,14 +413,14 @@ Soong 的 Rust 模块类型不少，我们先把 r1 里实际注册的那些摆�
 
 `lto` 是一个属性组，合法形式是 `lto: { thin: true }` 或 `lto: { thin: false }`。r1 默认值已经是 `true`，常规生产模块无须重复声明；写成 `lto: "thin"` 反而与该 tag 的属性类型不符。
 
-Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要关闭需要清楚的理由。sanitizer（运行时错误检测）、fuzz（模糊测试）、构建时间或工具兼容性可能要求例外；这类例外要通过最终的 rustc command 和产物指标来确认，只读一段 Blueprint（`Android.bp` 使用的描述语言）是不够的。
+Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要关闭需要清楚的理由。sanitizer（运行时错误检测）、fuzz（模糊测试）、构建时间或工具兼容性可能要求例外；这类例外我们要通过最终的 rustc command 和产物指标来确认，只读一段 Blueprint（`Android.bp` 使用的描述语言）是不够的。
 
 
 ### 5.3 第三方 crate 管理
 
 大量平台 crates.io 依赖由 external/rust/android-crates-io 管理，位于 crates/<name>/，Rust 代码还有别的落点：这里用到的 CXX 就在 r1 的 external/rust/cxx 独立仓库，Cargo.toml 标注版本 1.0.189。每个目录可包含 `cargo_embargo.json`、Android 补丁、许可证元数据和生成的 `Android.bp`。
 
-仓库根目录的 `crate_tool` 是入口脚本：它通过 AOSP 预置 Cargo 调用 `development/tools/external_crates` 中的 Rust CLI。正常 import/regenerate 路径从受控 vendor 输入再生源码、应用补丁、核实许可证并调用 cargo_embargo 生成 Android.bp；regenerate --metadata-only 会跳过 cargo_embargo。再生成功和产品构建、测试通过是两回事，目标模块、APEX 与产品集成仍需检查。
+仓库根目录的 `crate_tool` 是入口脚本：它通过 AOSP 预置 Cargo 调用 `development/tools/external_crates` 中的 Rust CLI。正常 import/regenerate 路径从受控 vendor 输入再生源码、应用补丁、核实许可证并调用 cargo_embargo 生成 Android.bp；regenerate --metadata-only 会跳过 cargo_embargo。再生成功和产品构建、测试通过是两回事，我们仍要检查目标模块、APEX 与产品集成。
 
 
 这套流程不使用 `external/upstream` 与 `development/tools/regex_gen_cargo2android.py`。平台开发要把 crate 版本、license、patch、Soong rule、APEX 可用性和测试都纳入 AOSP 管理，所以 `cargo build` 的依赖解析结果照搬不进系统镜像。
@@ -441,7 +444,7 @@ Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要�
 
 ### 6.2 同进程 FFI microbenchmark
 
-为 C++→Rust 与纯 C++/纯 Rust 各写语义相同的 benchmark，至少覆盖：
+我们为 C++→Rust 与纯 C++/纯 Rust 各写语义相同的 benchmark，至少覆盖：
 
 - 标量空调用；
 - 借用 slice；
@@ -466,7 +469,7 @@ Perfetto 中建议同时抓：
 - 服务内部自定义 trace slice；
 - 文件系统或硬件调用。
 
-Binder 测试要记录五段时间：client 发起请求、driver 排队、server 进入 runnable（可运行但未必已上 CPU）、server 执行，以及 reply 返回。计时范围要覆盖全程，只取服务函数入口的话，调用方阻塞和调度延迟就留在视野外了。
+做 Binder 测试时，我们要记录五段时间：client 发起请求、driver 排队、server 进入 runnable（可运行但未必已上 CPU）、server 执行，以及 reply 返回。计时范围要覆盖全程，只取服务函数入口的话，调用方阻塞和调度延迟就留在视野外了。
 
 <!-- gracker-diagram: ch18-07-23-binder-timing -->
 ![同步 Binder 的调用方等待与服务执行一起计时](../../assets/diagrams/ch18/ch18-07-23-binder-timing.png)
@@ -499,7 +502,7 @@ Soong 使用 Rust v0 symbol mangling（把函数签名编码进链接符号名�
 
 ### 6.5 文件体积、链接与 PSS
 
-下面的主机和设备命令分别检查 ELF section（代码、数据等分段）、动态依赖与进程映射：
+我们用下面的主机和设备命令分别检查 ELF section（代码、数据等分段）、动态依赖与进程映射：
 
 ```bash
 : "${ANDROID_PRODUCT_OUT:?请先设置目标产品输出目录}"
@@ -527,7 +530,7 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 
 ## 7. 优化顺序
 
-测出成本落在哪之后，这一节给出动手的顺序：先处理架构级成本，再看接口怎么设计，最后是构建配置与观测的配套。
+测出成本落在哪之后，我们按下面的顺序动手：先处理架构级成本，再看接口怎么设计，最后是构建配置与观测的配套。
 
 ### 7.1 先处理架构级成本
 
@@ -545,7 +548,9 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 
 ### 7.2 接口设计
 
-- 用稳定的 C ABI、AIDL 或 CXX 明确边界，不暴露 Rust 私有布局。
+接口这一层，我们要做的是下面这些。
+
+- 用稳定的 C ABI、AIDL 或 CXX 划清接口，不暴露 Rust 私有布局。
 - 对 buffer 使用 pointer+length 或受支持的 slice wrapper，并写清生命周期。
 - 让创建对象的一侧负责销毁，导出显式 destroy API。
 - 批量 API 要设置大小上限、取消语义和背压策略。
@@ -554,6 +559,8 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 - 为所有 `unsafe` 前置条件写测试、fuzz case 与注释。
 
 ### 7.3 构建与观测
+
+构建和观测这边，我们按下面的清单来。
 
 - 保留 Soong 默认 ThinLTO，除非构建或测量证明需要关闭。
 - 用 `rustlibs` 让 Soong 选择 linkage；`prefer_rlib` 应带组件级体积/PSS 依据。
@@ -621,16 +628,16 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 - [Memory Safe Languages in Android 13](https://security.googleblog.com/2022/12/memory-safe-languages-in-android-13.html)
 - [android-crates-io 与 crate_tool](https://android.googlesource.com/platform/external/rust/android-crates-io/+/refs/tags/android-17.0.0_r1/README.md)
 - [crate_tool 子命令与调度入口](https://android.googlesource.com/platform/development/+/refs/tags/android-17.0.0_r1/tools/external_crates/crate_tool/src/main.rs)
-- [边界核对：main.rs](https://android.googlesource.com/platform/packages/modules/Virtualization/+/android-17.0.0_r1/android/virtualizationservice/src/main.rs)
-- [边界核对：VirtualizationService.java](https://android.googlesource.com/platform/packages/modules/Virtualization/+/android-17.0.0_r1/libs/framework-virtualization/src/android/system/virtualmachine/VirtualizationService.java)
-- [边界核对：Cargo.toml](https://android.googlesource.com/platform/external/rust/cxx/+/android-17.0.0_r1/Cargo.toml)
-- [边界核对：slice.html](https://cxx.rs/binding/slice.html)
-- [边界核对：result.html](https://cxx.rs/binding/result.html)
+- [virtualizationservice main.rs：全局 lazy Binder 服务所在的 binary](https://android.googlesource.com/platform/packages/modules/Virtualization/+/android-17.0.0_r1/android/virtualizationservice/src/main.rs)
+- [VirtualizationService.java：公开 Java 包装层经 Unix 域套接字 RpcBinder 连接 virtmgr](https://android.googlesource.com/platform/packages/modules/Virtualization/+/android-17.0.0_r1/libs/framework-virtualization/src/android/system/virtualmachine/VirtualizationService.java)
+- [CXX Cargo.toml：crate 版本标注](https://android.googlesource.com/platform/external/rust/cxx/+/android-17.0.0_r1/Cargo.toml)
+- [CXX slice 文档：借用 slice 的表示转换](https://cxx.rs/binding/slice.html)
+- [CXX Result 文档：Rust Result 与 C++ 异常的转换](https://cxx.rs/binding/result.html)
 - [Soong C++ 默认关闭异常](https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/cc/config/global.go)
 - [CXX Android.bp：libcxxbridge05 的无异常构建](https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/Android.bp)
 - [CXX 生成代码：Rust Result 的 C++ throw 路径](https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/gen/src/write.rs)
-- [边界核对：flags.inc](https://android.googlesource.com/platform/external/scudo/+/android-17.0.0_r1/standalone/flags.inc)
-- [边界核对：struct.System.html](https://doc.rust-lang.org/1.93.1/std/alloc/struct.System.html)
+- [Scudo flags.inc：quarantine_size_kb 的默认值](https://android.googlesource.com/platform/external/scudo/+/android-17.0.0_r1/standalone/flags.inc)
+- [Rust std 文档：默认 System allocator](https://doc.rust-lang.org/1.93.1/std/alloc/struct.System.html)
 
 ## 相关章节
 
