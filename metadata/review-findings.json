@@ -35104,6 +35104,9 @@
     },
     {
       "chapter": "src/part3-tools/ch17-apm/05-open-source-apm-history.md",
+      "close_note": "17.5 L132–134、314/417、443/518：dispatch、configuration cache、TTL 各保留一次释义；分清出队前等待与单次分发、本地记录保留期与远程配置有效期。依据 android-17.0.0_r1 Looper.java L232、255–259、296、320–344，Message.java L479–484，Gradle v8.10.2 configuration_cache.adoc L27–42、65–67，Android GenericDocument.Builder#setTtlMillis 文档快照 L610–624。全文 regloss 3→0，原 ID 关闭，章节交回复审。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261231-133526-rework-7e65c98d",
       "created_at": "2026-12-31T02:11:33.354540+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261231-020026-cn-rewrite-7e65c98de024f83f",
@@ -35114,10 +35117,10 @@
       "source_paths": [
         "src/part3-tools/ch17-apm/05-open-source-apm-history.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Regloss floor: dispatch / TTL / configuration cache each glossed twice with different text; BlockCanary H2 stays at rank score 1.0 after the 2026-12-31 round 3 (neg 0, jargon 0, banned 0)",
       "type": "style-gloss",
-      "updated_at": "2026-12-31T02:11:33.354540+08:00"
+      "updated_at": "2026-12-31T13:42:42.157358+08:00"
     },
     {
       "chapter": "src/part3-tools/ch17-apm/08-network-apm-internals.md",
