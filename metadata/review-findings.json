@@ -35287,6 +35287,120 @@
       "summary": "迁移说明混淆 NNAPI 指南与部署建议，缺少转换时量化的弃用边界",
       "type": "migration-scope",
       "updated_at": "2026-12-31T10:21:27.621019+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/07-application-start-info.md",
+      "close_note": "区分 UID 历史与当前进程、首帧状态与各阶段字段、业务恢复与系统温度分类。失败、未完成、缺报按独立入口计数处理；补充隔离进程和 LMK 归因边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261231-103526-idle-audit-7da8226c",
+      "created_at": "2026-12-31T10:40:59.700834+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261231-103526-idle-audit-7da8226c",
+      "details": "历史按 UID 查询，记录有界且可能缺失；无界面启动不必经历首帧。首帧状态切换没有校验 BIND_APPLICATION 和 APPLICATION_ONCREATE。",
+      "id": "finding-856fb6137b5f",
+      "log_path": "logs/audit/2026-12-31-20261231-103526-idle-audit-7da8226c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ApplicationStartInfo",
+        "https://developer.android.com/reference/android/app/ActivityManager",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java"
+      ],
+      "status": "fixed",
+      "summary": "历史记录和首帧状态不能单独确定启动分母或进程初始化字段",
+      "type": "start-history-coverage",
+      "updated_at": "2026-12-31T10:47:50.814833+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/07-application-start-info.md",
+      "close_note": "核对注册及分发路径，删除依赖晚注册回放的接法和不带版本条件的示意图。补取 FULLY_DRAWN 改用有限次重读并匹配原记录。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261231-103526-idle-audit-7da8226c",
+      "created_at": "2026-12-31T10:40:59.786492+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261231-103526-idle-audit-7da8226c",
+      "details": "公开说明描述立即回放；17 r1 的服务端注册只入队，派发路径由 FIRST_FRAME 驱动。",
+      "id": "finding-010f8f9ba21e",
+      "log_path": "logs/audit/2026-12-31-20261231-103526-idle-audit-7da8226c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ActivityManager",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java"
+      ],
+      "status": "fixed",
+      "summary": "首帧后重新注册 listener 不能作为补取 FULLY_DRAWN 的可靠途径",
+      "type": "start-listener-replay",
+      "updated_at": "2026-12-31T10:47:50.896694+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/07-application-start-info.md",
+      "close_note": "标出最新记录与首帧、重复 key 检查，移除无条件覆盖图，Kotlin 示例先留业务原值再尝试系统写入；API 36 桩编译通过。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261231-103526-idle-audit-7da8226c",
+      "created_at": "2026-12-31T10:40:59.871642+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261231-103526-idle-audit-7da8226c",
+      "details": "公开说明中的重复覆盖与 17 r1 接收条件不同。原示例只向系统传值，未给业务侧留下独立时间戳。",
+      "id": "finding-03dbebfefd03",
+      "log_path": "logs/audit/2026-12-31-20261231-103526-idle-audit-7da8226c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ActivityManager",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/AppStartInfoTracker.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java"
+      ],
+      "status": "fixed",
+      "summary": "首帧后写入或重复写入 HOME_READY 可能无效",
+      "type": "start-developer-timestamp",
+      "updated_at": "2026-12-31T10:47:50.981894+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/07-application-start-info.md",
+      "close_note": "明确 fork 前取时、首帧前报告的处理、平台和 Macrobenchmark 终点；保留 Service 警告与 37.2 可用性。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261231-103526-idle-audit-7da8226c",
+      "created_at": "2026-12-31T10:40:59.955492+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261231-103526-idle-audit-7da8226c",
+      "details": "FORK 在发起创建前取时；过早的 fully drawn 信号可能延迟处理。需区分平台 TTFD、Map 记录点与 Macrobenchmark 终点。",
+      "id": "finding-9e17f8b0ea27",
+      "log_path": "logs/audit/2026-12-31-20261231-103526-idle-audit-7da8226c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java",
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/ActivityMetricsLogger.java",
+        "https://developer.android.com/topic/performance/vitals/launch-time",
+        "https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics"
+      ],
+      "status": "fixed",
+      "summary": "启动阶段时间戳与应用调用时刻、渲染终点容易混用",
+      "type": "start-time-endpoints",
+      "updated_at": "2026-12-31T10:47:51.066544+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/07-application-start-info.md",
+      "close_note": "区分 Activity 冷启动触发与后台启动、快照与新采集；补充持久注册、限流、重注册结果回调及延迟送达。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20261231-103526-idle-audit-7da8226c",
+      "created_at": "2026-12-31T10:41:00.039691+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20261231-103526-idle-audit-7da8226c",
+      "details": "17 r1 从 Activity 启动观察器发出冷启动 trigger，已登记的触发器与回调生命周期不同，结果可能延后送达。",
+      "id": "finding-954f12573f0a",
+      "log_path": "logs/audit/2026-12-31-20261231-103526-idle-audit-7da8226c-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ActivityManagerService.java",
+        "https://developer.android.com/reference/android/os/ProfilingTrigger",
+        "https://developer.android.com/reference/android/os/ProfilingManager",
+        "https://developer.android.com/reference/android/os/ProfilingResult",
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture"
+      ],
+      "status": "fixed",
+      "summary": "冷启动类型无法单独判断采集范围或回调归属",
+      "type": "start-trigger-delivery",
+      "updated_at": "2026-12-31T10:47:51.152605+08:00"
     }
   ],
   "schema_version": 1
