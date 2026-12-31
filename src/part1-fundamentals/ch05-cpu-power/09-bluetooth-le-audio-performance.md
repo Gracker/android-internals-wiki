@@ -194,7 +194,7 @@ LC3 与 SBC 的 CPU 占用、主观音质 MOS（Mean Opinion Score，主观音�
 
 ## 延迟的测量与拆解
 
-“蓝牙延迟”这个词下面有好几种指标，起点和终点各不相同。谈它之前，我们先从里面选定至少一种：
+排查“蓝牙延迟”时，我们先选定至少一种指标。“蓝牙延迟”这个词下面有好几种指标，起点和终点各不相同，下表列出每一种的起止和适用问题：
 
 | 指标 | 起点与终点 | 适用问题 |
 |---|---|---|
@@ -214,9 +214,9 @@ BAP 第 7 节规定，Transport_Latency 是设备间传输音频负载的延迟�
 <!-- gracker-diagram: ch05-09-bap-total-delay-boundaries -->
 ![BAP 总延迟的三段划分](../../assets/diagrams/ch05/ch05-09-bap-total-delay-boundaries.png)
 
-图：底部各段的宽度不代表实测时长。手机收到 HCI 建流通知时，耳机还不一定出声。测稳态延迟要在源端和耳机端找到同一段音频，不能拿建流通知当作声学终点。
+图：底部各段的宽度只作示意。手机收到 HCI 建流通知时，耳机还不一定出声。测稳态延迟要在源端和耳机端找到同一段音频，声学终点取耳机出声的那一刻。
 
-这三段都可能跨越多个音频周期。为了给接收端缓冲和多设备同步留余量，Presentation Delay 还可能加大。即使用的是同一种帧长，两端缓冲和传输参数不同，测出来的总延迟也可能不同。
+回到实测，这三段都可能跨越多个音频周期。为了给接收端缓冲和多设备同步留余量，Presentation Delay 还可能加大。所以即使用的是同一种帧长，两端缓冲和传输参数不同，测出来的总延迟也可能不同。
 
 以下以手机向耳机播放为例，区分软件与 offload 的媒体数据路径。实线表示媒体数据，虚线表示路由、session 或建流控制：
 
@@ -225,7 +225,7 @@ BAP 第 7 节规定，Transport_Latency 是设备间传输音频负载的延迟�
 
 图：手机向耳机播放时，共同的音频入口分成 Host 软件编码和平台 offload 两路，再到 Controller 及耳机。实线表示本例媒体，虚线表示路由、session 和建流控制；offload 媒体可走厂商 ISO 通道，不必经过 Host HCI 数据接口，内部连接与执行位置以设备为准。上行软件解码方向相反，编码/解码 session 要分别跟踪；HARDWARE_OFFLOAD 这个名称本身并不保证全部处理都在硬件。
 
-对照上图，我们把分工再看一遍：ASCS/PACS 负责能力协商与状态管理；软件 session 的 PCM（未压缩音频采样）交给 Host 编解码；offload session 主要承载控制，媒体数据走平台实现的数据路径，厂商内部连接要按设备实现确认。排障时我们先区分建流控制耗时与 Streaming 之后的数据传输，再根据当前 session 判断能在哪一层看到媒体数据。
+对照上图，我们把分工再看一遍：ASCS/PACS 负责能力协商与状态管理。软件 session 的 PCM（未压缩音频采样）交给 Host 编解码。offload session 主要承载控制，媒体数据走平台实现的数据路径，厂商内部连接要按设备实现确认。排障时我们先区分建流控制耗时与 Streaming 之后的数据传输，再根据当前 session 判断能在哪一层看到媒体数据。
 
 ### Codec 与 QoS 参数怎样改变结果
 
@@ -242,7 +242,7 @@ BAP 第 7 节规定，Transport_Latency 是设备间传输音频负载的延迟�
 | Presentation Delay | 接收端何时播放 | 增大可换取同步与抗抖动余量 |
 | CIS/BIS 数量与方向 | 多声道、左右耳和双向语音 | 增加调度、编码和空口资源 |
 
-以单播为例，`RTN=2` 是给 Controller 的建议，不能据此给每个 PDU（协议数据单元）算出固定的重传次数或额外延迟。实际能安排哪些重传，还取决于 BN、NSE、FT、PHY、分段和 Controller 调度。
+以单播为例，`RTN=2` 是给 Controller 的建议，单凭它算不出每个 PDU（协议数据单元）固定的重传次数或额外延迟。实际能安排哪些重传，还取决于 BN、NSE、FT、PHY、分段和 Controller 调度。
 
 建流成功后，在 `LE CIS Established` 里核对 NSE 和各方向的 BN、FT、PHY。算下行延迟时尤其要看单位：手机作为 Central，`LE Set CIG Parameters` 中的 `Max_Transport_Latency_C_To_P` 是以毫秒计的上限，`LE CIS Established` 中的 `Transport_Latency_C_To_P` 才是以微秒计的实际传输延迟。把后者换算成与其他两段相同的单位再相加。
 
@@ -255,7 +255,7 @@ LE Audio transport 提供了 `SetLatencyMode()`：它接收 `FREE`、`LOW_LATENC
 
 图：r1 的 LeAudioTransport::SetLatencyMode 按以上关系设置 DsaMode；模式变化且存在缓存源元数据时，会触发元数据更新。这张图谈的是模式映射，LC3 帧长与端到端毫秒数要另行核对。
 
-普通应用设置 `AudioAttributes` 或游戏 `usage` 后，Audio Policy、Bluetooth 栈和设备能力仍会共同决定路由与配置；耳机厂商提供的 Gaming Mode 也可能改变私有缓冲、Codec 配置或射频策略。测试报告里我们记录最终协商参数；产品模式名称留作背景说明，协议参数以协商结果为准。
+普通应用设置 `AudioAttributes` 或游戏 `usage` 后，Audio Policy、Bluetooth 栈和设备能力仍会共同决定路由与配置，耳机厂商提供的 Gaming Mode 也可能改变私有缓冲、Codec 配置或射频策略。测试报告里我们记录最终协商参数，产品模式名称留作背景说明，协议参数以协商结果为准。
 
 ## AOSP 系统路径
 
@@ -290,12 +290,12 @@ LE Audio transport 提供了 `SetLatencyMode()`：它接收 `FREE`、`LOW_LATENC
 - LE Audio 广播软件编码与硬件 offload 编码；
 - 广播解码和 peripheral offload（把部分数据处理放到外设侧）等路径。
 
-软件路径中，Bluetooth 栈负责相应的编解码和媒体数据处理；硬件 offload session 主要承载控制，数据和 Codec 工作由平台卸载实现负责，部分名为 HARDWARE_OFFLOAD 的编码 session 按接口注释也允许软件卸载。AOSP `codec_manager.cc` 还区分 `CodecLocation::HOST` 与 `CodecLocation::ADSP`（音频 DSP），检查设备属性和 HAL 能力之后才启用 offload。源码里还留着“offload 不支持某项配置时如何切换”的待完善点。所以我们确认一条音频流是否已经 offload，看的是 session 类型与数据路径，“设备有 DSP”本身说明不了这件事。
+软件路径中，Bluetooth 栈负责相应的编解码和媒体数据处理。硬件 offload session 主要承载控制，数据和 Codec 工作由平台卸载实现负责，部分名为 HARDWARE_OFFLOAD 的编码 session 按接口注释也允许软件卸载。AOSP `codec_manager.cc` 还区分 `CodecLocation::HOST` 与 `CodecLocation::ADSP`（音频 DSP），检查设备属性和 HAL 能力之后才启用 offload。源码里还留着“offload 不支持某项配置时如何切换”的待完善点。所以我们确认一条音频流是否已经 offload，看的是 session 类型与数据路径，“设备有 DSP”本身说明不了这件事。
 
 <!-- gracker-diagram: ch05-09-codec-location-offload-preconditions -->
 ![CodecLocation 与 offload 的前置检查](../../assets/diagrams/ch05/ch05-09-codec-location-offload-preconditions.png)
 
-图：r1 检查 `ro.bluetooth.leaudio_offload.supported`、`persist.bluetooth.leaudio_offload.disabled` 和 HAL 能力，再决定是否配置平台数据路径并设置 `ADSP`。`codec_manager.cc` 在单播配置选择处留有 TODO：offload 不支持所需配置时，不能假定这里会自动切回软件 session。
+图：r1 检查 `ro.bluetooth.leaudio_offload.supported`、`persist.bluetooth.leaudio_offload.disabled` 和 HAL 能力，再决定是否配置平台数据路径并设置 `ADSP`。`codec_manager.cc` 在单播配置选择处留有 TODO：offload 不支持所需配置时，先别指望这里会自动切回软件 session。
 
 ### 音频设备类型
 
@@ -321,7 +321,7 @@ val broadcastSourceStatus: Int? = adapter?.isLeAudioBroadcastSourceSupported()
 
 这里的 `null` 表示没拿到适配器。拿到状态码后，按 `BluetoothStatusCodes` 分支处理：`FEATURE_SUPPORTED` 和 `FEATURE_NOT_SUPPORTED` 才是明确的能力结论；`ERROR_BLUETOOTH_NOT_ENABLED` 要等蓝牙启用后再查，`ERROR_UNKNOWN` 则保留为未知。手机支持某个角色，也要看耳机、区域配置和产品 UI 是否支持目标场景。
 
-再查耳机。`BluetoothLeAudio` 是系统 Profile 服务的代理。`getConnectedDevices()` 和 `getConnectionState()` 从 API 31 起公开；`getGroupId()` 和 `getConnectedGroupLeadDevice()` 从 API 33 起公开。应用以 API 31 或更高版本为目标时，调用这些查询接口要声明并取得 `BLUETOOTH_CONNECT` 运行时权限。组内代表设备可能为空，查到它也不能证明该组正在播放。r1 中的 `getActiveDevices()`、`connect()`、`disconnect()` 和 `setCodecConfigPreference()` 都不属于普通应用的公开 SDK，设置 Codec 偏好还要求 `BLUETOOTH_PRIVILEGED`。
+再查耳机。`BluetoothLeAudio` 是系统 Profile 服务的代理。`getConnectedDevices()` 和 `getConnectionState()` 从 API 31 起公开；`getGroupId()` 和 `getConnectedGroupLeadDevice()` 从 API 33 起公开。应用以 API 31 或更高版本为目标时，调用这些查询接口要声明并取得 `BLUETOOTH_CONNECT` 运行时权限。组内代表设备可能为空，查到了也还证明不了该组正在播放。r1 中的 `getActiveDevices()`、`connect()`、`disconnect()` 和 `setCodecConfigPreference()` 都不属于普通应用的公开 SDK，设置 Codec 偏好还要求 `BLUETOOTH_PRIVILEGED`。
 
 最后看通信路由。API 31 起，先从 `AudioManager.getAvailableCommunicationDevices()` 选一个输出设备，匹配的输入由系统选择。调用 `setCommunicationDevice()` 时，设备已不可用会返回 `false`，传入无效设备可能抛出 `IllegalArgumentException`。返回 `true` 只表示请求已受理：在 r1 的 `AudioDeviceBroker` 中，请求投递后就可以返回。多个应用同时请求时，当前控制音频模式的应用优先。
 
@@ -330,11 +330,11 @@ val broadcastSourceStatus: Int? = adapter?.isLeAudioBroadcastSourceSupported()
 <!-- gracker-diagram: ch05-09-app-capability-and-communication-route -->
 ![应用能力检查与通信路由请求](../../assets/diagrams/ch05/ch05-09-app-capability-and-communication-route.png)
 
-图：路由分支只适用于通信。`startBluetoothSco()` 和 `stopBluetoothSco()` 从 API 34 起弃用，自管通话应分别迁移到 `setCommunicationDevice()` 和 `clearCommunicationDevice()`。SCO 是 HFP 使用的 Classic 语音链路，不能拿它切换 LE Audio 或 Auracast。
+图：路由分支只适用于通信。`startBluetoothSco()` 和 `stopBluetoothSco()` 从 API 34 起弃用，自管通话应分别迁移到 `setCommunicationDevice()` 和 `clearCommunicationDevice()`。SCO 是 HFP 使用的 Classic 语音链路，切换 LE Audio 或 Auracast 要靠另外的接口。
 
 ### 路由与切换延迟
 
-A2DP 与 LE Audio 都可用时，要结合设备能力、用户选择、音频策略和 Profile 状态判断活跃路由。应用交给 AudioFlinger 的 PCM 与蓝牙空口使用的 Codec 属于两个层次。单凭媒体文件格式或 Android 版本，推不出系统会选哪条路，也推不出何时会回退到 A2DP。
+A2DP 与 LE Audio 都可用时，要结合设备能力、用户选择、音频策略和 Profile 状态判断活跃路由。应用交给 AudioFlinger 的 PCM 与蓝牙空口使用的 Codec 属于两个层次。单凭媒体文件格式或 Android 版本，判断不了系统会选哪条路，也判断不了何时会回退到 A2DP。
 
 一次切换间隙可能包含：
 
@@ -371,7 +371,7 @@ A2DP 与 LE Audio 都可用时，要结合设备能力、用户选择、音频�
 5. **是否命中共存问题**：2.4 GHz Wi-Fi、人体遮挡、手机握持和左右耳位置都可能改变丢包与功耗。
 6. **耳机功能是否相同**：如果两组测试的 ANC、头部跟踪、麦克风或后处理状态不同，就很难把功耗差异归到协议上。
 
-Classic TWS（真无线立体声）常采用主副耳中继，LE Audio 多流则允许手机分别向左右设备发送音频。多流消除了某些中继拓扑的限制，代价是手机要调度多条 CIS。整机省不省电，取决于手机与耳机两端的实现；拓扑本身给不出答案，要靠下面的实验来回答。
+Classic TWS（真无线立体声）常采用主副耳中继，LE Audio 多流则允许手机分别向左右设备发送音频。多流消除了某些中继拓扑的限制，代价是手机要调度多条 CIS。整机省不省电，取决于手机与耳机两端的实现；拓扑本身给不出答案，我们要靠下面的实验来回答。
 
 ### ISO 与系统 idle（空闲）
 
@@ -379,8 +379,8 @@ Controller 具备独立的定时与射频调度能力，CIS/BIS event 的执行�
 
 灭屏播放时，先分清我们在问哪种“空闲”：
 
-- **设备是否进入 Doze**：用 `adb shell dumpsys deviceidle` 看 `mState` 和 `mLightState`。完整 Doze 要看设备是否支持、是否脱离充电、灭屏一段时间且保持静止。轻量 Doze 不要求静止。接着 USB 充电测不到完整 Doze 时，先查 `mCharging`。
-- **系统有没有挂起**：查系统 suspend/resume 记录和唤醒来源。`SystemSuspend` 还要等阻止挂起的唤醒锁释放。只看 Doze 状态，不能判断系统在某个时刻是否真的挂起。
+- **设备是否进入 Doze**：用 `adb shell dumpsys deviceidle` 看 `mState` 和 `mLightState`。完整 Doze 要看设备是否支持、是否脱离充电、灭屏一段时间且保持静止。轻量 Doze 不要求静止。设备接着 USB 线充电时测不到完整 Doze，先查 `mCharging`。
+- **系统有没有挂起**：查系统 suspend/resume 记录和唤醒来源。`SystemSuspend` 还要等阻止挂起的唤醒锁释放。单看 Doze 状态，判断不了系统在某个时刻是否真的挂起。
 - **某个 CPU 核心空闲了多久**：在 Perfetto 里看 `power/cpu_idle`，再对照线程调度、唤醒事件和 AudioFlinger 周期。单核进入 idle 时，其他核心仍可能在工作。
 
 <!-- gracker-diagram: ch05-09-iso-timing-versus-ap-idle -->
@@ -388,7 +388,7 @@ Controller 具备独立的定时与射频调度能力，CIS/BIS event 的执行�
 
 图：Controller 重传主要消耗 Controller 和射频资源，也可能通过数据短缺或状态事件间接改变 AP 负载。只看 CPU 频率会漏掉这些开销。
 
-如果灭屏后 LE 扫描变少，先看 `ScanManager.handleScreenOff()`。r1 的 `handleSuspendScans()` 会逐个检查常规扫描任务是否要求亮屏或开启定位，不满足条件就暂停相应任务。这里暂停的是扫描任务。排查时还要核对扫描发起方、硬件过滤能力和活跃音频组，不能据此认定系统已挂起或 LC3 降低了功耗。
+如果灭屏后 LE 扫描变少，先看 `ScanManager.handleScreenOff()`。r1 的 `handleSuspendScans()` 会逐个检查常规扫描任务是否要求亮屏或开启定位，不满足条件就暂停相应任务。这里暂停的是扫描任务。排查时还要核对扫描发起方、硬件过滤能力和活跃音频组；系统是否已挂起、LC3 是否降低了功耗，都要另外核实。
 
 ### 如何做可比较的功耗实验
 
@@ -405,7 +405,7 @@ Controller 具备独立的定时与射频调度能力，CIS/BIS event 的执行�
 
 ## 广播音频与 Auracast
 
-Auracast 对应 Public Broadcast Profile（PBP，公共广播配置文件）规定的一组广播音频配置。手机报告支持 LE Audio 广播源，还不能据此认定它支持 Auracast。测加入耗时时，要记录 Broadcast Sink（广播接收设备）是自行扫描，还是由 Broadcast Assistant（广播助手）代为发现来源、协助同步。
+Auracast 对应 Public Broadcast Profile（PBP，公共广播配置文件）规定的一组广播音频配置。手机报告支持 LE Audio 广播源，是否支持 Auracast 还要另行确认。测加入耗时时，要记录 Broadcast Sink（广播接收设备）是自行扫描，还是由 Broadcast Assistant（广播助手）代为发现来源、协助同步。
 
 性能分析时，我们关注：
 
@@ -418,7 +418,7 @@ Auracast 对应 Public Broadcast Profile（PBP，公共广播配置文件）规�
 
 BIS 没有面向每个接收端的 ACK（确认响应），可以靠重复和预传输提高抗干扰能力。PTO 等配置也可能拉高延迟。同一套空口计划可以供多个接收端收听，手机上的扫描、UI 和控制活动却可能随场景变化，测整机功耗时也要记录。
 
-在 r1 中，`BluetoothLeBroadcast` 与 `BluetoothLeBroadcastAssistant` 都标有 `@SystemApi` 和 `@Hide`。普通第三方应用不能通过公开 SDK 直接调用这两个代理控制广播，用户能否发起或加入广播要看设备支持的角色和系统 UI。
+在 r1 中，`BluetoothLeBroadcast` 与 `BluetoothLeBroadcastAssistant` 都标有 `@SystemApi` 和 `@Hide`。这两个代理都在公开 SDK 之外，普通第三方应用通过公开 SDK 直接调用不到它们；用户能否发起或加入广播，要看设备支持的角色和系统 UI。
 
 <!-- gracker-diagram: ch05-09-broadcast-discovery-to-render -->
 ![广播音频从发现到呈现](../../assets/diagrams/ch05/ch05-09-broadcast-discovery-to-render.png)
@@ -429,7 +429,7 @@ BIS 没有面向每个接收端的 ACK（确认响应），可以靠重复和预
 
 ASHA（Audio Streaming for Hearing Aids）早于标准 LE Audio，本身就运行在 BLE 上。Android 的 ASHA 设计使用 GATT 控制，通过 LE L2CAP CoC（面向连接的逻辑信道）向助听器发送音频。弹性缓冲能缓解部分丢包的影响，也会增加延迟。ASHA 没有从助听器回传麦克风音频的通道，通话上行要另选输入设备。
 
-HAP（Hearing Access Profile）属于标准 LE Audio/GAF，单播音频走 CIS。按 HAP 1.0 第 3.7 节，助听器必须支持 BAP Audio Sink，Audio Source 则是可选的。支持 Audio Source 的助听器还要能同时收发音频，并支持建立双向 CIS。排查通话或 VoIP 上行时，先确认助听器有没有发送能力，再查系统实际选了哪个麦克风。
+HAP（Hearing Access Profile）属于标准 LE Audio/GAF，单播音频走 CIS。按 HAP 1.0 第 3.7 节，助听器必须支持 BAP Audio Sink，Audio Source 则是可选的。支持 Audio Source 的助听器还要能同时收发音频，并支持建立双向 CIS。排查通话或 VoIP 上行时，我们先确认助听器有没有发送能力，再查系统实际选了哪个麦克风。
 
 <!-- gracker-diagram: ch05-09-asha-versus-hap-audio-and-mic -->
 ![ASHA 与 HAP 的传输路径与麦克风来源](../../assets/diagrams/ch05/ch05-09-asha-versus-hap-audio-and-mic.png)
@@ -447,7 +447,7 @@ HAP（Hearing Access Profile）属于标准 LE Audio/GAF，单播音频走 CIS�
 | Android 15–16 | 中间版本不能单凭系统版本推断广播角色、低延迟配置或 HAP 能力，仍须查询设备能力和对应版本 API |
 | Android 17 / API 37 | AOSP 同时存在单播/广播的软件、硬件 offload 与 peripheral 数据路径 |
 
-Android 17 的 Audio Managed SCO（AMSCO）把 SCO 启停交给音频框架和 Audio HAL，按音频活动管理。新路径要求系统属性启用，且 Audio HAL 与 Bluetooth Audio HAL 兼容。属性关闭或 HAL 版本过旧时，官方兼容方案允许保留旧路径，最长六年。这是 HFP/SCO 的变化，统计 HFP 活跃设备切换耗时时，要与 LE Audio 路由切换分开。
+Android 17 的 Audio Managed SCO（AMSCO）把 SCO 启停交给音频框架和 Audio HAL，按音频活动管理。新路径要求系统属性启用，且 Audio HAL 与 Bluetooth Audio HAL 兼容。属性关闭或 HAL 版本过旧时，官方兼容方案允许保留旧路径，最长六年。这是 HFP/SCO 的变化，统计切换耗时时，我们把 HFP 活跃设备和 LE Audio 路由切换分开算。
 
 应用侧的 `AudioManager.setBluetoothScoOn()` 在 API 37 弃用。官方文档明确指出，它此前已有多个版本对普通应用不执行实际操作。自管通话用 API 31 起提供的 `setCommunicationDevice()`，不要用 SCO 开关控制广播。
 
@@ -491,7 +491,7 @@ HCI snoop 记录 Host 与 Controller 之间的命令、事件和数据包。软�
 
 假设手机向左右耳各建一条 CIS。手机是 Central，耳机是 Peripheral。打开手机侧日志，先用 PACS/ASCS 的 GATT 读写和通知确认能力、ASE 方向和状态，再按下面的方法跟踪每条流：
 
-1. **确认每条 CIS 对应哪只耳机。** 在 `LE Set CIG Parameters` 成功返回的结果里找 CIS handle（连接标识）。`LE Create CIS` 把每个 CIS handle 与对应的 ACL handle 配成一对。沿 ACL 找到对端设备，再对照声道分配区分左右耳。`LE CIS Request` 是对端 Peripheral 收到的事件，不能因为手机这边没看到它就判定丢包。
+1. **确认每条 CIS 对应哪只耳机。** 在 `LE Set CIG Parameters` 成功返回的结果里找 CIS handle（连接标识）。`LE Create CIS` 把每个 CIS handle 与对应的 ACL handle 配成一对。沿 ACL 找到对端设备，再对照声道分配区分左右耳。`LE CIS Request` 是对端 Peripheral 收到的事件，手机这边没看到它，也不一定就是丢包。
 2. **逐条查建流结果。** 先看 `LE Create CIS` 的 `Command Status`。如果命令被拒绝，先查命令错误码。命令被接受后，再按 CIS handle 查各自的 `LE CIS Established`。只有 `Status` 为零才表示这条 CIS 建立成功。左耳成功、右耳失败时，先追右耳那条 CIS 的错误码。
 3. **核对数据路径。** 检查当前生效的 `LE Setup ISO Data Path` 配置和返回状态，不要求每次恢复都重新配置。方向以 Controller 为准，Input 是 Host 到 Controller。`Data_Path_ID` 为 `0x00` 时走 HCI，`0x01` 到 `0xFE` 表示厂商接口。只有走 HCI 且日志记录了媒体包时，才按 handle、方向、序号和可见的包状态追数据。
 
@@ -518,12 +518,12 @@ adb shell atrace --list_categories
 - CPU frequency/idle 和电源轨；
 - vendor 提供且已确认存在的 Bluetooth trace。
 
-找一次两边都能辨认的建流或断流操作，核对时钟基准和记录点之间的偏差，再对照应用供数、Audio HAL 缓冲和 Bluetooth 建流。无法对齐时，只在各自的时间线内算耗时。判断射频异常还要结合 Controller 遥测或空口抓包。
+找一次两边都能辨认的建流或断流操作，核对时钟基准和记录点之间的偏差，再对照应用供数、Audio HAL 缓冲和 Bluetooth 建流。两边对不齐时，就只在各自的时间线内算耗时。判断射频异常还要结合 Controller 遥测或空口抓包。
 
 <!-- gracker-diagram: ch05-09-diagnostic-evidence-scopes -->
 ![四类观测手段各自覆盖的范围](../../assets/diagrams/ch05/ch05-09-diagnostic-evidence-scopes.png)
 
-图：Perfetto 可以看到 Host 侧活动，HCI snoop 记录 Host 与 Controller 之间的交互。两者都替代不了空口抓包。跨次采集的记录要分别标注，不能直接相减。
+图：Perfetto 可以看到 Host 侧活动，HCI snoop 记录 Host 与 Controller 之间的交互。两者都替代不了空口抓包。跨次采集的记录要分别标注，别直接相减。
 
 ### 第四步：用声学标记测端到端
 
