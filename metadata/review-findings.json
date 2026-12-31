@@ -35946,6 +35946,9 @@
     },
     {
       "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
+      "close_note": "18.7 L122、193、386 首次解释 ThinLTO、Rust crate、PSS；L218 区分 Rust 最终链接与跨语言内联，L386–388、457 保留共享页分摊和链接方式对照。android-17.0.0_r1: build/soong/rust/compiler.go:274–281,323–326、builder.go:168–175,286–299；system/tools/aidl/build/aidl_interface_backends.go:372–389；system/memory/libmeminfo/procmeminfo.cpp:538–548,565–567。全文 regloss 3→0，§2 得分 1.0→0.0。章节转 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261231-213526-rework-19eeca01",
       "created_at": "2026-12-31T21:10:01.668194+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261231-210026-cn-rewrite-19eeca01c18d341f",
@@ -35956,10 +35959,27 @@
       "source_paths": [
         "src/part4-system/ch18-aosp/07-rust-system-services-performance.md"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "18.7 受保护括注构成 rank 结构下限（最差 H2「2. 三类边界」1.0 = Rust crate 两条不同措辞括注 regloss 1；neg 0 / jargon 0 / banned 0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非车道提交里合并括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-31T21:10:01.668194+08:00"
+      "updated_at": "2026-12-31T21:42:23.845549+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/01-app-startup-path-monitoring.md",
+      "created_at": "2026-12-31T21:43:53.475314+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-213026-cn-rewrite-653f8d6647ad0b5f",
+      "details": "compare 的删除括注检查按 (术语, 括注) 对比对：术语 system_server 仍在时删任一条都报「删除括注」，两条均保留，regloss 1 无法在 aiw-chinese-rewrite 车道内降低。建议 aiw-polish-rework 或人工把 L393 第二条改成裸术语（6.2 列表项里 system_server 在 2.1 L123 已解释过）或统一两条措辞；合并后最差 H2 降到 0.0，本章退出 rank 列表。本轮（20261231-213026）其余可做项已清：jargon 0.34→0.0（L870 直方图区间边界→区间划分、L1013/L1047 证据→数据、L1088 首帧边界→首帧时点），我们 25→53，7 行 ≥2 分号长句拆句，4 段按意思拆成两段。",
+      "id": "finding-023a6fd6b234",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20261231-213026-cn-rewrite-653f8d6647ad0b5f.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "style_lint.py compare (pass=true, regloss 1→1, regloss_terms [system_server]); style_lint.py rank --top 80 --exclude-days 3 row 27 score 1.0"
+      ],
+      "status": "open",
+      "summary": "21.1 受保护括注构成 rank 结构下限（最差 H2「进程创建、初始化与首帧阶段」1.0 = system_server 同一术语两条不同解释的括注 L123「system_server（承载主要系统服务的进程）」/ L393「system_server（承载 Android 核心系统服务的进程）」），第 4 轮 aiw-chinese-rewrite 后全文 neg / jargon / banned 均为 0、无 ≥2 分号长句与 >220 汉字长段，rank --exclude-days 3 第 27 行（1.0，前 26 行中 25 行是 iCloud 重名副本），每次选中只换来「我们」+1；需在非车道提交里合并括注对 / 统一措辞",
+      "type": "style-gloss",
+      "updated_at": "2026-12-31T21:43:53.475314+08:00"
     }
   ],
   "schema_version": 1
