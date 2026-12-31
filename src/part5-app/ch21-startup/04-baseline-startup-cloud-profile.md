@@ -138,9 +138,11 @@ ART profile-guided 编译产物
 
 这张图表达的是分层关系，具体时间线因渠道而异。Google Play 或支持 DexMetadata 的安装器可以提供 reference profile（作为编译基准安装的 profile），并以 `install-dm` 等原因触发编译；ProfileInstaller 则把包内规则写入设备可持续更新的 current profile，等待后台 `dexopt`（DEX 优化/编译流程）。`dexopt` 是系统对 DEX 做验证、编译和优化的过程。
 
-图中的每一层都需要单独验证：源码里有 `baseline-prof.txt`，release 包未必带着它；包里有 `baseline.prof`，设备也未必已完成由 profile 指导的编译。
+图中的每一层我们都要单独验证：源码里有 `baseline-prof.txt`，release 包未必带着它；包里有 `baseline.prof`，设备也未必已完成由 profile 指导的编译。
 
 ### 2. 四种 profile 的分工
+
+各类 profile 的生产者、主要用途和可用范围，我们先放在下表里对照，再分别看它们的来源和版本要求。
 
 | 类型 | 生产者 | 主要用途 | 可用边界 |
 | --- | --- | --- | --- |
@@ -153,7 +155,7 @@ ART profile-guided 编译产物
 
 Startup Profile 是 Baseline Profile 的启动子集，消费方却不同：Baseline Profile 给 ART，Startup Profile 给构建工具做 DEX 布局。两者可以来自同一生成脚本，验证方法各有各的一套。
 
-再看版本。Android 7 / API 24 已经具备混合执行、JIT、本地 profile 与后台 profile-guided dexopt 的协作；Google Play Cloud Profile 则要到 Android 9 / API 28 才出现。所以 Android 7～8.1 的包内 Baseline Profile 通常要由 ProfileInstaller 写入 current profile 后等待后台编译。Play 用户也一样，仅凭安装完成，还断定不了 Cloud/Baseline Profile 已变成 `speed-profile` 产物，要另查编译状态。
+再看版本。Android 7 / API 24 已经具备混合执行、JIT、本地 profile 与后台 profile-guided dexopt 的协作；Google Play Cloud Profile 则要到 Android 9 / API 28 才出现。所以 Android 7～8.1 的包内 Baseline Profile 通常要由 ProfileInstaller 写入 current profile 后等待后台编译。Play 用户也一样，仅凭安装完成，我们还断定不了 Cloud/Baseline Profile 已变成 `speed-profile` 产物，要另查编译状态。
 
 
 ### 3. 可能受益的场景
@@ -209,7 +211,7 @@ producer 的生成变体应保持 `debuggable=false`、`profileable=true`、不�
 
 #### 4.2 显式加入 Startup Profile 的启动场景
 
-下面的 generator 覆盖从桌面图标进入首页的路径，并明确把该场景加入 Startup Profile：
+我们先看下面的 generator，它覆盖从桌面图标进入首页的路径，并明确把该场景加入 Startup Profile：
 
 ```kotlin
 @LargeTest
@@ -248,7 +250,7 @@ class BaselineProfileGenerator {
 
 图：生成稳定性与页面正确性分别检查；非启动 CUJ 仍可贡献 Baseline Profile。
 
-如果只覆盖从桌面图标（launcher）启动的场景，还应补充下面这些独立且确定的场景：
+如果我们只覆盖从桌面图标（launcher）启动的场景，还应补充下面这些独立且确定的场景：
 
 - 已登录与未登录；
 - deep link（从网页或其他应用直达指定页面）到高频页面；
@@ -262,7 +264,7 @@ class BaselineProfileGenerator {
 
 #### 4.4 启动之外的 CUJ
 
-启动之外，高频滚动、导航和交互可以用另一条 `collect` 场景生成 Baseline Profile 规则，并保持 `includeInStartupProfile = false`。这样 ART 仍可编译相关方法，R8 那边则不会把它们当成启动布局依据。
+启动之外，高频滚动、导航和交互我们可以用另一条 `collect` 场景生成 Baseline Profile 规则，并保持 `includeInStartupProfile = false`。这样 ART 仍可编译相关方法，R8 那边则不会把它们当成启动布局依据。
 
 库可以随 AAR（Android Library Archive，Android 库包）提供 Baseline Profile，应用构建时合并这些规则。最终的规则和包体仍要由应用侧检查：库作者并不知道宿主的启动入口，Startup Profile 也只能由宿主自己贡献。
 
@@ -303,7 +305,7 @@ unzip -l app-release.aab \
   | rg 'BUNDLE-METADATA/com\.android\.tools\.build\.profiles/baseline\.prof$'
 ```
 
-没有输出时，依次检查构建变体、source set、generator 依赖和 AGP 任务。有输出也要看大小：编译后的 `baseline.prof` 必须小于 1.5 MB；这个限制不适用于通常更大的 HRF 文本规则。工具链还可能打包 `baseline.profm`，它保存 profile 格式转换所需的元数据，以便 ProfileInstaller 适配不同 ART 版本。验收时仍要以当前 AGP 与目标设备格式为准，扩展名本身只是一个线索。
+没有输出时，我们依次检查构建变体、source set、generator 依赖和 AGP 任务。有输出也要看大小：编译后的 `baseline.prof` 必须小于 1.5 MB；这个限制不适用于通常更大的 HRF 文本规则。工具链还可能打包 `baseline.profm`，它保存 profile 格式转换所需的元数据，以便 ProfileInstaller 适配不同 ART 版本。验收时仍要以当前 AGP 与目标设备格式为准，扩展名本身只是一个线索。
 
 库 profile 也要在最终应用产物中验证：AAR 自身有规则只完成了一半，宿主所用 AGP 有没有正确消费这些规则，要看最终包。
 
@@ -352,7 +354,7 @@ adb shell dumpsys package dexopt \
 
 `status=speed-profile` 表示存在由 profile 指导的编译产物；`reason=install-dm`、`bg-dexopt` 或 `cmdline` 分别表示安装期 DexMetadata、后台优化或命令行触发。至于哪条规则命中，这个命令给不出逐方法的答案。
 
-需要手工验证编译器能否消费已经安装的 profile 时，可使用：
+需要手工验证编译器能否消费已经安装的 profile 时，我们可以使用：
 
 ```bash
 adb shell cmd package compile \
@@ -405,7 +407,7 @@ class BaselineProfileStartupBenchmark {
 
 #### 8.2 `None` 与 `Partial` 的含义
 
-`CompilationMode.None()` 构造的是无预编译的受控状态，适合测量 profile 能提供的本地差值；运行期间它仍然允许 JIT，和“禁用 JIT 的纯解释执行”是两回事。线上“未配置 Baseline Profile”的用户可能还有 Cloud Profile、本地 JIT profile 或后台 dexopt，这种受控状态只能覆盖他们的一部分情况。
+`CompilationMode.None()` 构造的是无预编译的受控状态，适合我们测量 profile 能提供的本地差值；运行期间它仍然允许 JIT，和“禁用 JIT 的纯解释执行”是两回事。线上“未配置 Baseline Profile”的用户可能还有 Cloud Profile、本地 JIT profile 或后台 dexopt，这种受控状态只能覆盖他们的一部分情况。
 
 `CompilationMode.Partial(...Require)` 测量的是 Baseline Profile 已准备并参与部分编译的状态。`CompilationMode.Full()` 可作为全面方法 AOT 编译的对照，但它不保证耗时最短，也不预先执行类的静态初始化；这种全面编译的状态，和生产安装的常态是两回事。
 
@@ -434,7 +436,7 @@ class BaselineProfileStartupBenchmark {
 
 [Startup Profile](https://developer.android.com/topic/performance/startupprofiles/dex-layout-optimizations) 让 R8/D8 调整类和方法在 DEX 文件中的顺序与分布，把初始显示所需代码优先放进启动 DEX 或相邻区域。这样可以提高加载局部性，也就是一次文件映射或读取更容易覆盖接下来要执行的代码。它影响的是代码排布；ART 编译状态仍由 Baseline Profile 那条链路负责。
 
-使用上要注意几点：
+使用上我们要注意几点：
 
 - 启动 generator 设置 `includeInStartupProfile = true`；
 - release 开启 R8 与优化；
@@ -454,11 +456,11 @@ AGP 8.2 不支持为各 variant 使用独立的 Startup Profile；留在该版�
 
 图：这是文件布局示意；启动类未必只占一个 DEX，CPU cache 是否命中也不在其保证之列。
 
-Startup Profile 在构建时应用，APK/AAB 里没有供 ART 使用的独立 `startup.prof`，所以验证要从构建产物入手：
+Startup Profile 在构建时应用，APK/AAB 里没有供 ART 使用的独立 `startup.prof`，所以我们的验证要从构建产物入手：
 
 - AGP 8.8+检查 AAB 中 `r8.json` 的 startup DEX 标记；
 - 用 APK Analyzer 检查 `classes.dex` 是否包含主要启动类；
-- 比较 DEX 数量、布局和 page fault；文件映射的 page fault 表示当前访问需要建立或补齐页映射，其中 minor fault 可能直接使用已有页缓存，并不一定触发存储 I/O；
+- 比较 DEX 数量、布局和 page fault。文件映射的 page fault 表示当前访问需要建立或补齐页映射，其中 minor fault 可能直接使用已有页缓存，并不一定触发存储 I/O；
 - 用同编译模式 Macrobenchmark 比较 TTID/TTFD。
 
 所以“类靠近就一定命中 CPU cache”这样的收益表述并不成立：这里优化的是 DEX 文件布局和读取局部性，运行时结果仍受设备、文件映射、编译状态与代码路径影响。
@@ -584,7 +586,7 @@ Google 的 Baseline Profiles 文档给出了两条重要事实：
 
 `.dm` 是 Dex Metadata 容器，与某个 APK 一一对应。framework 的 `android.content.pm.dex.DexMetadataHelper` 把 `base.apk` 映射为同目录下的 `base.dm`；split APK（App Bundle 拆出的功能或配置 APK）也按各自文件名匹配，base 的 `.dm` 顶替不了 split 的 metadata。
 
-关于 `.dm`，先澄清三件事：
+关于 `.dm`，我们先澄清三件事：
 
 1. `.dm` 和 Cloud Profile 是两回事。它是 ZIP 容器，可以带 profile，也可以带 VDEX（ART 使用的 DEX 校验相关数据）和配置；是否来自 Play、包含什么内容，要结合安装来源和文件内容判断。
 2. `.dm` 未必每次安装都在。APK 内嵌 Baseline Profile、相邻的 `base.apk.prof` 和相邻的 `base.dm` 都可能成为 ART Service 的外部输入。
@@ -664,7 +666,7 @@ ART Service 的标准默认值包括：
 
 固定到 Android 17 r1 的 [`Dexopter`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libartservice/service/java/com/android/server/art/Dexopter.java)，profile-guided 编译先尝试外部 profile，以便生成可共享产物；没有可用外部输入时，仍可使用本地 profile，但优化产物只供本 App 使用，公开的 VDEX 可让其他 App 走 `verify`。最终连本地 profile 也没有，才退为 `verify`。
 
-还有一处要留意：当前 ART Service 配置文档还描述 `pm.dexopt.shared` 的历史回退策略，那条概述是否对得上本版本的实现分支，要另行核对；设备实际 filter 和文件权限仍应实测。
+还有一处我们要留意：当前 ART Service 配置文档还描述 `pm.dexopt.shared` 的历史回退策略，那条概述是否对得上本版本的实现分支，要另行核对；设备实际 filter 和文件权限仍应实测。
 
 Android 14 及更高版本中，后台 dexopt 默认每天在设备空闲且充电时运行。设备退出 idle（无人操作的空闲状态），或温度达到取消阈值时，任务会取消；官方文档给出的默认温度阈值为 `THERMAL_STATUS_MODERATE`，系统配置可以调整。ART Service 没有旧 Package Manager 的 post-boot（开机后）dexopt job，旧版本那套开机后的前台资源竞争，也就直接套不到 Android 17 上。
 
@@ -731,13 +733,13 @@ adb shell pm compile -m speed-profile -f -v com.example.app
 
 #### 第三道检查：构造无 AOT 编译基线
 
-下面的命令用于把包恢复到近似“新安装但未编译”的状态，适合在 Android 14—17 的命令行测试中建立基准组。
+下面的命令用于把包恢复到近似“新安装但未编译”的状态，适合我们在 Android 14—17 的命令行测试中建立基准组。
 
 ```bash
 adb shell pm compile --reset com.example.app
 ```
 
-Android 17 的 `ArtShellCommand` 对该命令有精确定义。它清除 current/reference profile；external profile 会保留给以后的 dexopt，但这次 reset（重置）不读取它们；主 DEX 当前等价于 `verify`，secondary DEX（运行期发现的附加 DEX）的 dexopt 产物则会被删除。该命令与“卸载并从某个商店重新安装”并不等价，因为安装来源、数据状态和交付文件都没有重建。
+Android 17 的 `ArtShellCommand` 对该命令有精确定义。它清除 current/reference profile；external profile 会保留给以后的 dexopt，但这次 reset（重置）不读取它们。主 DEX 当前等价于 `verify`，secondary DEX（运行期发现的附加 DEX）的 dexopt 产物则会被删除。该命令与“卸载并从某个商店重新安装”并不等价，因为安装来源、数据状态和交付文件都没有重建。
 
 若只想生成不含 AOT 代码的产物而不清 profile，可以使用下面的命令。
 
@@ -753,9 +755,11 @@ adb shell pm compile -m verify -f -v com.example.app
 
 `ProfileVerifier` 是 AndroidX 提供的 profile 状态检查器，报告范围限于单个 App 的 profile 安装与编译状态。ART 用的是 Baseline Profile 还是 Cloud Profile，它判断不了；方法覆盖率与启动耗时也另有专门的测量要做。
 
-Macrobenchmark 的 `CompilationMode.None` 与 `Partial` 用来评估 Baseline Profile 的可控收益，更适合在本地复现。官方文档把这类本地结果视为 profile 可用时的理想场景，并明确指出它不包含生产设备上的 Cloud Profile 影响。验证 Cloud Profile 需要 Play 安装来源、同版本样本分组和足够的观察周期；一次本地 `pm compile`，撑不起 Cloud Profile A/B 实验的结论。
+Macrobenchmark 的 `CompilationMode.None` 与 `Partial` 用来评估 Baseline Profile 的可控收益，更适合在本地复现。官方文档把这类本地结果视为 profile 可用时的理想场景，并明确指出它不包含生产设备上的 Cloud Profile 影响。验证 Cloud Profile 时，我们需要 Play 安装来源、同版本样本分组和足够的观察周期；一次本地 `pm compile`，撑不起 Cloud Profile A/B 实验的结论。
 
 #### 三组实验与观测字段
+
+每组实验的起始状态和它要回答的问题见下表。
 
 | 组别 | 建议状态 | 回答的问题 |
 |---|---|---|
@@ -779,7 +783,7 @@ Macrobenchmark 的 `CompilationMode.None` 与 `Partial` 用来评估 Baseline Pr
 
 Profile 是编译输入，覆盖不足会损失收益，覆盖过宽会增加编译时间和产物体积。分批放量（灰度）阶段需要同时看启动、安装/升级与稳定性。
 
-Profile 与 APK 紧密绑定，同一版本里的运行时开关拿不掉已经打包或编译的 profile。需要线上对照时，应使用只改变 profile 的小流量受控版本或专项小版本，并在 Cloud Profile 尚未充分传播的发布早期按安装来源、安装时间和编译状态分组。代码、资源、服务端配置与用户入口必须保持一致；否则变化说不清是不是 profile 带来的。
+Profile 与 APK 紧密绑定，同一版本里的运行时开关拿不掉已经打包或编译的 profile。我们需要线上对照时，应使用只改变 profile 的小流量受控版本或专项小版本，并在 Cloud Profile 尚未充分传播的发布早期按安装来源、安装时间和编译状态分组。代码、资源、服务端配置与用户入口必须保持一致；否则变化说不清是不是 profile 带来的。
 
 | 风险 | 触发条件 | 可能表现 | 核查方法 |
 |---|---|---|---|
@@ -818,7 +822,7 @@ ART 编译原理可回看 1.5，冷/温/热启动路径可回看 8.2。若问题
 
 1. 设备 build fingerprint（唯一标识系统构建的字符串）、ART 模块版本、ABI 与安装来源；
 2. 安装后立即读取的 per-APK filter/reason；
-3. 同一自动化脚本采集的启动 trace；固定“启动三次”保证不了样本条件一致；
+3. 同一自动化脚本采集的启动 trace。固定“启动三次”保证不了样本条件一致；
 4. idle/charging 维护窗口前后的 filter/reason；
 5. 设备温度、低电量与低存储状态；
 6. ROM 的 `pm.dexopt` 与 `dex2oat` 系统属性快照。
