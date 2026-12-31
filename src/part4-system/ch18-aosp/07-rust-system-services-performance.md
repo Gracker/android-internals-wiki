@@ -2,7 +2,7 @@
 title: Android 17 平台 Rust 性能边界：Binder、CXX 与 Soong
 chapter: '18.7'
 section: '18.7'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
   - rust
@@ -22,9 +22,10 @@ related_chapters:
 - '20.10'
 last_verified: '2026-12-31'
 last_verified_against: >-
+  2026-12-31: AOSP android-17.0.0_r1 (DnsResolver C ABI and CXX, AVF, Keystore2, Rust Binder, AIDL backend defaults, Soong, crate_tool, bionic, Scudo, SELinux heap profiling policy, Perfetto and Simpleperf); Rust 1.93.1 std and Android platform documentation.
   2026-12-31 (scoped): AOSP android-17.0.0_r1 (Rust AIDL crate, Soong Rust ThinLTO, libmeminfo PSS), rustc 1.93.1 LTO and Android memory overview.
   2026-12-13: AOSP android-17.0.0_r1 (Keystore2 / DnsResolver / UWB / Bluetooth / VirtualizationService / libbinder_rs / Soong Rust / Soong C++ exception defaults / CXX 1.0.189 Result code generation / android-crates-io / crate_tool); official Android Rust, AIDL backend, Scudo, and CXX Result documentation
-last_source_verified_at: '2026-12-31T21:39:45+08:00'
+last_source_verified_at: '2026-12-31T22:33:42+08:00'
 last_rework_at: '2026-12-31T21:41:27+08:00'
 last_idle_audit_at: '2026-12-13T10:40:32+08:00'
 confidence: high
@@ -101,32 +102,74 @@ sources:
   path: https://security.googleblog.com/2021/04/rust-in-android-platform.html
 - type: official
   path: https://security.googleblog.com/2022/12/memory-safe-languages-in-android-13.html
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/PrivateDnsConfiguration.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/doh/ffi.rs
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/dns_proxy/ffi.rs
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/tags/android-17.0.0_r1/android/virtmgr/src/virtualmachine.rs
+- type: aosp
+  path: https://android.googlesource.com/platform/system/security/+/refs/tags/android-17.0.0_r1/keystore2/src/security_level.rs
+- type: aosp
+  path: https://android.googlesource.com/platform/system/security/+/refs/tags/android-17.0.0_r1/keystore2/src/attestation_key_utils.rs
+- type: aosp
+  path: https://android.googlesource.com/platform/system/security/+/refs/tags/android-17.0.0_r1/keystore2/src/remote_provisioning.rs
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/rust/src/service.rs
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/ndk/include_platform/android/binder_manager.h
+- type: aosp
+  path: https://android.googlesource.com/platform/system/tools/aidl/+/refs/tags/android-17.0.0_r1/build/aidl_interface.go
+- type: official
+  path: https://source.android.com/docs/core/architecture/aidl/stable-aidl
+- type: official
+  path: https://source.android.com/docs/setup/build/rust/building-rust-modules/android-rust-patterns
+- type: aosp
+  path: https://android.googlesource.com/platform/development/+/refs/tags/android-17.0.0_r1/tools/external_crates/crate_tool/src/managed_crate.rs
+- type: official
+  path: https://doc.rust-lang.org/1.93.1/std/alloc/struct.System.html
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/Android.bp
+- type: aosp
+  path: https://android.googlesource.com/platform/external/scudo/+/android-17.0.0_r1/standalone/flags.inc
+- type: aosp
+  path: https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/file_contexts
+- type: aosp
+  path: https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/keystore.te
+- type: aosp
+  path: https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/heapprofd.te
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/native-heap-profiler.md
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/binder.sql
+- type: aosp
+  path: https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/cmd_record.cpp
 ---
 
 # Android 17 平台 Rust 性能边界：Binder、CXX 与 Soong
 
-平台引入 Rust，降下来的是一部分内存安全风险；Binder、FFI、分配与调度这些成本，换语言之后还在原地。所以我们评估一个平台 Rust 服务时，把语言运行时、CXX 桥接、错误处理和 Soong 构建配置拆开来看，再按目标进程的实际调用路径逐项验证。
+同一个 DnsResolver 里，DNS proxy 用 CXX 桥接，DoH 查询却从 C 接口进入 Rust。要是只测一次 CXX 空调用，连 `doh_query` 里的编码和应答复制都没测到。我们评估 Android 平台的 Rust 服务，先从调用方跟到实际入口，再看数据怎么传、线程在等什么、最终产物怎么编译。
 
 > 源码基线：AOSP `android-17.0.0_r1`（下文简称 r1）；内核 `android17-6.18-2026-06_r6`。
 
 ## 结论
 
-Rust 进入 Android 平台，主要目标是减少新增 native（编译为设备机器码）代码里的内存安全缺陷；性能是快是慢，要看具体路径。同样叫“跨语言”，同进程跨一次 C ABI（C 二进制调用约定），可能只多出一次普通函数调用；换成一笔跨进程 Binder 调用，就要经过 Parcel 序列化、内核事务和线程调度。字符串复制、所有权转换、锁竞争、分配器和代码体积，每一项都可能把结果拉向另一边。
+Rust 进入 Android 平台，主要目标是减少新增 native（编译为设备机器码）代码里的内存安全缺陷。性能是快是慢，要看具体路径。同进程跨一次 C ABI（C 二进制调用约定），可能只多出一次普通函数调用；跨进程走内核 Binder，还要经过 Parcel 序列化、内核事务和线程调度。字符串复制、所有权转换、锁竞争、分配器和代码体积也会影响结果。
 
 下面这些结论，都能在 AOSP `android-17.0.0_r1` 里直接核对：
 
 - Keystore2 与全局 VirtualizationServiceInternal 都有 Rust AIDL 服务入口，借助 libbinder_rs/libbinder_ndk 分发，业务层直接落在 Rust 上。
-- AVF 另有客户端拉起的 virtmgr：公开 Java 包装层与它通过 Unix 域套接字上的 RpcBinder 通信；所以 AVF 的传输要按这两段分别核对，按同一条内核 Binder 路径去读会看错方向。
-- DnsResolver 仍是 C++ 与 Rust 的混合模块：Rust 以 `libresolvrs_ffi` 静态 FFI（Foreign Function Interface，跨语言调用接口）库参与 DoH（DNS over HTTPS）、HTTP/3 和 DNS proxy 等部分，整个 resolver 离全部换成 Rust 还有一段距离。
-- UWB 包含 Rust 实现的 UCI（UWB Command Interface）core、packet 与 HAL adapter（硬件抽象层适配器）；Bluetooth 在 `system/rust` 下提供 `libbluetooth_rs`，通过 `cxx` 生成的 CXX bridge（由 `cxx` 生成的 Rust/C++ 桥接层）接入现有 C++ 代码。两者都走渐进式替换。
+- AVF 客户端通过 Unix 域套接字上的 RpcBinder 连接它拉起的 `virtmgr`。常规 `virtmgr` 向全局服务申请 VM 上下文时，走的是内核 Binder。
+- DnsResolver 通过静态 FFI（Foreign Function Interface，跨语言调用接口）库 `libresolvrs_ffi` 接入 Rust 的 DoH（DNS over HTTPS）、HTTP/3 和 DNS proxy 代码。定位开销时，还要分清 C ABI 和 CXX 两个入口。
+- UWB 的 UCI（UWB Command Interface）core、packet 与 HAL adapter（硬件抽象层适配器）有 Rust 实现。Bluetooth 的 `libbluetooth_rs` 通过 `cxx` 生成的 CXX bridge（Rust/C++ 桥接层）把 LE Audio 代码接入现有 C++ 协议栈。
 - 设备端 Rust 全局启用 `panic=abort`、整数溢出检查、强栈保护与 unwind table，ThinLTO（链接期轻量全程序优化）默认开启。解释平台上 Rust 的表现时，这些构建配置比通用 Rust 项目的经验数字更合适。
-- 未自定义全局 allocator（内存分配器）的 Rust 标准库代码，通常经 libc `malloc/free` 进入设备配置的 native allocator：常规 Android 设备这里是 Scudo，低内存产品可能换用其他实现。所以换到 Rust，分配器这层的安全成本依然在。
+- 走 Rust `System` 分配器的请求会进入 libc。r1 的 bionic 默认选用 Scudo，`malloc_low_memory` 构建分支改用 jemalloc。要判断某个进程走哪条路，得同时看 Rust 的分配器和产品的 libc 配置。
 
-所以这一篇我们不给 “FFI 固定几十纳秒”“Rust 比 C++ 快或慢 5%”“二进制必然大 20%” 这类数字，只给把它们测出来的方法。这些数字取决于 CPU、工具链、优化级别、参数形态、调用频率、是否跨进程和负载，要引用其中任何一个，先拿可复现实验测一遍。
+要比较 FFI 时延、Rust 与 C++ 的执行速度或二进制大小，先固定 CPU、工具链、优化级别、参数形态、调用频率、进程边界和负载。第 6 节分别讲怎么测。
 
 ## 1. Android 平台怎样采用 Rust
-
-我们先把平台采用 Rust 的动机和 r1 里可核对的代表组件摆清楚，再看成本落在哪几类调用上、又该怎样测量。
 
 ### 1.1 版本目标
 
@@ -145,19 +188,19 @@ r1 里可以直接核对的代表组件有五个，下表先列出它们在源�
 | 组件 | r1 形态 | 主要边界 |
 |---|---|---|
 | Keystore2 | <code>system/<wbr>security/<wbr>keystore2</code> 下的 `rust_binary` | Java/Native 客户端经 Binder 到 Rust AIDL 服务；Rust 再经 Binder 调 KeyMint 等 HAL |
-| Virtualization<wbr>Service<wbr>Internal | virtualization<wbr>service Rust binary 中的全局 lazy Binder 服务 | 管理 CID 等全局资源；客户端拉起的独立 virtmgr 管理 VM/crosvm，公开包装层经 UDS RpcBinder 连接 virtmgr |
-| DnsResolver | C++ resolver + `rust_ffi_static` 的 `libresolvrs_ffi` | CXX bridge 连接 C++ resolver 与 Rust DoH/HTTP3、DNS proxy 代码 |
+| Virtualization<wbr>Service<wbr>Internal | virtualization<wbr>service Rust binary 中的全局 lazy Binder 服务 | 管理 CID 等全局资源；常规 `virtmgr` 管理 VM/crosvm，Java 客户端经套接字上的 RpcBinder 连接 `virtmgr` |
+| DnsResolver | C++ resolver + `rust_ffi_static` 的 `libresolvrs_ffi` | DoH 查询经 C ABI 进入 Rust，HTTP/3 连接使用 quiche；DNS proxy 另有 CXX bridge |
 | UWB | <code>packages/<wbr>modules/<wbr>Uwb/<wbr>libuwb-uci</code> 中的 Rust packet、core 与 HAL adapter | Rust AIDL、Binder、JNI（Java Native Interface）与厂商 UCI HAL |
 | Bluetooth | <code>packages/<wbr>modules/<wbr>Bluetooth/<wbr>system/<wbr>rust</code> 中的 `rust_ffi_static` | CXX bridge 连接 Rust LE Audio（低功耗蓝牙音频）/协议模块与既有 C++ stack |
 
-这张表描述的是源码形态。要判断一项功能是否真的全部改成了 Rust，我们直接看它在源码树里的实际路径：比如 DnsResolver 根目录仍有 `DnsResolverService.cpp`、`ResolverController.cpp`、`res_send.cpp` 等大量 C++，Bluetooth 的 Rust 库也是作为现有 stack 的静态 FFI 组件构建的。
+拿 DnsResolver 来说，根目录的 `Android.bp` 同时列出了 `DnsResolverService.cpp`、`ResolverController.cpp`、`res_send.cpp` 和 `libresolvrs_ffi_defaults`。再往下看，`rust/Android.bp` 把 `rust/src/dns_proxy/ffi.rs` 交给 `cxxbridge`，而 `PrivateDnsConfiguration.cpp` 调用的 `doh_query` 在 `rust/src/doh/ffi.rs` 里声明为 `extern "C"`。只看库名，分不出这两条路径。
 
-UWB 位于 packages/modules/Uwb，Bluetooth Rust 模块位于 packages/modules/Bluetooth/system/rust。我们核对过的 DnsResolver 根目录、Rust FFI defaults 和 Bluetooth 静态桥，说明它们仍是混合模块；所以判断一个组件的形态时，以当前目录与构建规则为准，旧路径或历史迁移说法只当背景。至于其他 HTTP engine、bpfloader 或整个仓库有没有重写，要另找对应模块的源码和构建依据，这几处目录的存在或缺失只能回答这几处。
+Bluetooth 也要读到具体模块。`libbluetooth_rs_defaults` 在 r1 声明了 `min_sdk_version: "36"`，允许用于平台和 `com.android.bt`。这个下限既不能用来推断功能首次上线的版本，也不能证明整个协议栈都改成了 Rust。
 
 <!-- gracker-diagram: ch18-07-04-avf-two-levels -->
-![AVF 的公开 RpcBinder 与全局 kernel Binder 分层](../../assets/diagrams/ch18/ch18-07-04-avf-two-levels.png)
+![AVF 客户端的 RpcBinder 与全局服务的内核 Binder](../../assets/diagrams/ch18/ch18-07-04-avf-two-levels.png)
 
-图：公开 Java 包装层连到独立 virtmgr 的 socket RpcBinder，全局内部服务再管理共享资源。这些 Rust 服务位于不同进程且使用不同传输；整条 AVF 路径要按两级分别画，Java 经一次 driver 直达全局服务的画法与源码不符。
+图：`VirtualizationService` 是框架包内的 Java 类，构造时通过 `nativeSpawn()` 拉起 `virtmgr`，再用 `nativeConnect()` 连接它的 RpcBinder 服务。图中的客户端接口不代表应用可以直接调用这个类。常规 `virtmgr` 在 `create_vm_context()` 中经内核 Binder 调用全局服务的 `allocateVmContext()`，取得 CID（虚拟机上下文标识）等资源。`early_virtmgr` 的 `global_service()` 返回 `None`，不走这条申请路径。
 
 ### 1.3 Keystore2 的 Binder 入口
 
@@ -172,11 +215,13 @@ binder::add_service(KS2_SERVICE_NAME, ks_service.as_binder()).unwrap_or_else(|e|
 });
 ```
 
-这段保留 r1 的创建与注册错误策略：失败时调用 panic!，在设备 panic=abort 配置下终止进程。片段里的创建依赖外围的类型、状态和已经启动的线程池，所以它是源码节选，不是独立的 main 程序。调用发生时，Java framework 侧的 AIDL proxy（客户端代理）发出一笔 Binder transaction，服务端由 Rust AIDL stub（服务端分发代码）接收。
+这是 `keystore2_main.rs` 的节选。执行到这里时，Binder 线程池已经启动，`id_rotation_state` 也已准备好。创建或注册失败会调用 `panic!`，在设备端的 `panic=abort` 配置下终止进程。收到请求时，Java 框架侧的 AIDL proxy（客户端代理）对应的是服务端生成的 Rust AIDL stub（服务端分发代码）。
 
-`libbinder_rs` 构建在 `libbinder_ndk` 上，内部虽然要经过 C ABI，但从 proxy 到 stub 只有一笔 Binder IPC，业务层也用不着再经过 C++ stub。
+`libbinder_rs` 通过 `libbinder_ndk` 收发事务。对一次没有重试的远端方法调用，从 proxy 到 Rust stub 是一笔 Binder 事务。服务进程内跨过 C ABI 不会多发一笔 IPC，也不需要再写一层 C++ 业务 stub。
 
-生成密钥或签名请求的端到端时延，常见来源是 Binder 排队、数据库事务、SELinux 权限检查、KeyMint HAL、TEE（可信执行环境）/StrongBox 和远程密钥供应；这笔时延要按这些环节逐项拆解，一个空 FFI 函数的纳秒值覆盖不了它。
+一次业务操作可能包含多笔事务。比如框架先用 `KeyStore2.getSecurityLevel()` 取得接口，再由 `KeyStoreSecurityLevel.generateKey()` 发起密钥生成。签名则要看 `createOperation()` 和操作对象上的 `finish()`，中间还可能有 `update()`。计时时把这些调用与服务端的 SELinux 权限检查、数据库事务、KeyMint HAL 调用对上，再区分 TEE（可信执行环境）和 StrongBox 等硬件路径。
+
+远程密钥供应也有条件。生成密钥时，`Domain::BLOB` 跳过证明密钥选择。其他域中，如果没有指定证明密钥、带有证明挑战且未请求设备唯一证明，`get_attest_key_info()` 才进入远程供应分支。接下来还要满足 `Domain::APP`、受支持的非对称密钥类型和已启用远程供应等条件，才会尝试向 RKPD 取证明密钥。不能把这段时间算到每次签名上。
 
 <!-- gracker-diagram: ch18-07-03-keystore -->
 ![Keystore2 直接注册 Rust Binder 服务入口](../../assets/diagrams/ch18/ch18-07-03-keystore.png)
@@ -185,12 +230,15 @@ binder::add_service(KS2_SERVICE_NAME, ks_service.as_binder()).unwrap_or_else(|e|
 
 ## 2. 三类边界
 
-评估一个 Rust 服务的耗时，先要弄清请求穿过了哪一类语言之间的调用：AIDL/Binder 的跨进程调用、与 C/C++ 的同进程 FFI，还是暴露给 Java/Kotlin 的 JNI。三者的成本结构差别很大，我们一类一类看。
-
+同样是从 Java 调用 Rust，客户端同步调用远端 Keystore2 时要等 Binder 回包，直接通过 JNI 调用同进程的 Rust 函数则省去了这趟 IPC。Rust 服务内部还可能通过 FFI 调用 C/C++ 库。计时时，先把这几段分开。
 
 ### 2.1 Rust AIDL 与 Binder
 
-Rust AIDL backend 会生成包含 proxy/stub 的 Rust crate（Rust 的编译与依赖单元），再通过 `libbinder_rs` 使用稳定的 NDK Binder API。典型调用路径如下：
+Android 12 引入 Rust AIDL backend。启用它时，平台的 `aidl_interface` 生成包含 proxy/stub 的 Rust crate（Rust 的编译与依赖单元），服务模块通过 `rustlibs` 引用它。`libbinder_rs` 依赖稳定的 NDK Binder 接口，但这里用到的服务注册接口仍限平台内部使用。
+
+Keystore2 用 `add_service`，全局 AVF 服务用 `register_lazy_service`。两者对应的 NDK 接口分别从 API 29 和 API 31 起可用。按需启动的服务需要 `init` 配置，服务管理器控制的是整个进程的生命周期，同一进程不应混用这两种注册方式。跨 APEX 使用注册和查询接口时，不能依赖不稳定的 AIDL 服务。
+
+测首次调用时，把查找服务和调用方法分开计时。r1 的 Rust `get_service`、`get_interface` 会轮询，已弃用。只查当前是否可用，用 `check_service` 或 `check_interface`，没查到也可能是服务还在启动。需要等服务就绪时，用 `wait_for_service` 或 `wait_for_interface`。底层的 `AServiceManager_waitForService` 从 API 31 起可用，要求服务端启动 Binder 线程池。服务如果始终没有注册，调用方会一直等下去。
 
 跨进程 kernel Binder 示例：Java/native client → AIDL proxy → Binder driver → Rust AIDL stub → Rust service
 
@@ -203,12 +251,12 @@ Rust AIDL backend 会生成包含 proxy/stub 的 Rust crate（Rust 的编译与�
 - 服务端锁、数据库、文件系统或硬件调用；
 - 回包与调用方重新调度。
 
-上面列的是跨进程 kernel Binder 这一种情况。相同进程中的本地 Binder 可走直接调用，RpcBinder 可经 socket 传输，oneway 调用则没有这种同步 reply 等待。Rust backend 保留类型与所有权模型并遵守 AIDL wire format；一次实际调用有没有经过 driver、等不等回包，我们按目标对象和传输来核实。所以先测 transaction 的排队与执行，再看生成代码和对象转换是不是高占比路径。
+同进程的本地 Binder 可以直接调用，RpcBinder 可以走套接字。跨进程内核 Binder 的 `oneway` 调用不等服务端执行完；没有标 `oneway` 的方法即使返回 `void`，调用方也要等回包。Rust backend 遵守 AIDL 的传输格式，单看方法签名或实现语言，判断不了请求是否经过 Binder 驱动。
 
 
 ### 2.2 Rust 与 C/C++ 的同进程 FFI
 
-extern "C" 声明的是 C 调用约定；结构体还要配上相应的 repr(C) 布局和 C ABI 兼容字段，默认 Rust 布局照原样暴露没有兼容保证。函数本身可以很轻，内联、免复制与指针安全却各有各的条件；所以成本风险主要落在调用两侧的工作上：
+`extern "C"` 声明的是 C 调用约定。要把结构体按 C 布局传递，还要用 `#[repr(C)]`，并确保字段本身兼容 C ABI。函数本身可以很轻，调用两侧却可能有不少工作：
 
 - 所有权、生命周期与异常约束要人工设计；
 - 字符串、容器、trait object（动态分派调用的对象）和 C++ 对象要做表示转换；
@@ -218,7 +266,9 @@ extern "C" 声明的是 C 调用约定；结构体还要配上相应的 repr(C) 
 Rust 和 C++ 分开编译时，跨语言调用通常不会被内联。r1 默认开启的 ThinLTO 可以跨 Rust crate 优化代码。按 Soong `compiler.go` 里的注释，`lto` 属性只控制 Rust 最终链接时是否做 LTO，不控制 cross-language LTO（跨语言链接期优化）。要判断某次 Rust/C++ 调用有没有被内联，先核对两侧的编译选项和最终链接命令，再看调用处的反汇编。
 
 
-数据是否复制取决于接口形态。下面的 CXX bridge 例子用借用 slice 传递指针和长度：
+回到开头的 `doh_query`。C++ 传入查询和应答缓冲区的地址与长度。Rust 用 `slice::from_raw_parts_mut` 借用查询数据，接着把查询编码成 Base64，发给调度器并等待结果。成功收到应答并检查长度后，`response.copy_from_slice(&answer)` 才把字节复制到调用方的缓冲区。要定位耗时，可以给编码、发送命令、收到结果和复制完成分别打点。这里构造的是可变切片，借用期间 C++ 侧不能另用原指针读写同一段内存。
+
+下面换一个 CXX 接口，只看借用 slice 怎么传。示例只列桥接声明，省略了 `checksum` 的实现：
 
 ```rust
 #[cxx::bridge]
@@ -229,9 +279,9 @@ mod ffi {
 }
 ```
 
-这种接口可以避免为 payload（实际传入的数据）建立第二份字节数组，前提是调用期间元素对齐、内存范围和生命周期有效，共享借用期间不发生违反 Rust 别名规则的写入；C++ 侧也必须遵守这些约束。
+这里 `&[u8]` 对应 C++ 的 `rust::Slice<const uint8_t>`。桥可以传地址和元素个数，不必另建一份字节数组。非空数据须来自同一块分配，调用期间保持有效、已初始化且符合对齐要求，C++ 侧也不能在共享借用期间改写这些字节。若绕过 CXX 手工调用 `slice::from_raw_parts`，即使长度是 0，指针也必须非空且对齐。切片的总字节数不能超过 `isize::MAX`，起始地址加上这个长度也不能回绕。
 
-再看持有所有权的那一类。CXX 的 Rust String/Vec 与 C++ CxxString/CxxVector 是两种所有权表示：CxxString 和 CxxVector 在 Rust 一侧要按桥支持的引用、Pin 或 UniquePtr 使用，桥里没有按值持有这一种写法；具体 wrapper 的复制、移动、分配和析构要逐接口确认。需要 NUL 结尾的 CString 还要检查内部 NUL；所以跨语言字符串的复制路径要按接口逐个看，统一推导成一次 malloc+memcpy 会出错。
+再看 DNS proxy 的 `get_name_servers`。它在桥里返回 `UniquePtr<CxxVector<CxxString>>`。Rust 不能按值持有 C++ 的 `CxxVector` 或 `CxxString`，要用桥支持的引用、`Pin` 或智能指针。拿到结果后，`ResolverCallbacks` 逐项读取字符串，解析 IP 地址，跳过无效项，最后收集成 `Vec<IpAddr>`。如果只测智能指针交接，就漏掉了这段逐项解析的成本。
 
 <!-- gracker-diagram: ch18-07-07-borrowed-slice -->
 ![CXX 借用 slice 传递地址和长度，所有者仍须有效](../../assets/diagrams/ch18/ch18-07-07-borrowed-slice.png)
@@ -249,7 +299,9 @@ mod ffi {
 | Rust/C++ 容器 | bridge wrapper、逐项转换或转移所有权 | 循环调用、重复分配和异常语义 |
 | opaque object（调用方看不到内部布局的对象） | `Box`、`UniquePtr` 或 handle | 析构方、线程安全与 use-after-free |
 
-所以“字符串一定执行一次 malloc + memcpy”要按接口分开看：借用已有的 `CStr` 可以做到零复制，`CString::new` 处理拥有的数据时则要检查内部 NUL，还可能产生新的分配。
+借用已有的 NUL 结尾字符串可以不复制。裸 C 接口传 `const char *`，在 Rust 包装层检查前置条件后借用为 `&CStr`，不要把 `CStr` 本身当成有稳定布局的 FFI 参数。
+
+`CString::new` 要检查内部 NUL，还可能分配内存。用 `CString::into_raw` 交出指针后，要把原指针交回 Rust，由 `CString::from_raw` 恢复所有权，不能直接调用 C 的 `free`。对同一个指针只能收回一次。`from_raw` 会重新计算长度，结果必须与交出时一致。C 函数如果会改变字符串长度，就不能用这套接口。
 
 
 ### 2.3 Rust 与 Java 的 JNI
@@ -266,7 +318,7 @@ JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_f
 - Rust 函数自身的工作。
 
 大 payload 可以评估 direct `ByteBuffer`（Java 与 native 共享的直接缓冲区）、共享内存、文件描述符或批量接口。
-用 direct ByteBuffer 时，我们要核对容量、偏移、实际所有者和 Java/native 双方的有效期，释放和跨 Binder 数据交付仍要调用方另行处理。纯 JNI 接口要限制对象生存期、单次延迟和取消粒度；数据还要继续跨 Binder 传输时，才需要额外考虑 Binder transaction 的大小上限。
+用 direct ByteBuffer 时，我们要核对容量、偏移、实际所有者和 Java/native 双方的有效期，释放和跨进程交付仍要另行处理。纯 JNI 接口要限制对象生存期、单次延迟和取消粒度。数据如果还要写进 Parcel，就得考虑进程内并发事务共享的 Binder 缓冲区，不能把整个缓冲区的容量当成单次请求的可用上限。
 
 <!-- gracker-diagram: ch18-07-09-jni-path -->
 ![JNI 的线程状态、引用和 buffer 生命周期逐项核对](../../assets/diagrams/ch18/ch18-07-09-jni-path.png)
@@ -285,9 +337,9 @@ JNI 适合把同进程的 Rust library 暴露给 Java/Kotlin：Soong 用 `rust_f
 
 所以我们在设计 FFI API 时，要把可预期的失败编码成 `Result`、错误码、AIDL `Status` 或明确的 nullable/optional 返回值，panic 只留给违反内部不变量这类不可恢复错误。
 
-CXX bridge 中声明的 `Result<T>` 默认使用 C++ 异常协议：受支持的 C++ exception 转为 Rust `Err`，Rust `Err` 则在 C++ 包装层转为 `rust::Error` 异常。这要求 C++ 侧具备相应的异常支持。我们对照 r1 的构建配置：`build/soong/cc/config/global.go` 默认传入 `-fno-exceptions`，`external/rust/cxx/Android.bp` 也用 `-DRUST_CXX_NO_EXCEPTIONS` 构建 `libcxxbridge05`。所以在这套默认配置下，这套转换算不上平台默认的错误返回方式。
+Rust 函数内部用 `Result` 和在 CXX bridge 中声明 `Result<T>`，对 C++ 的要求不同。CXX 1.0.189 为后者生成异常处理代码：`extern "C++"` 方向默认捕获 `std::exception` 并转成 Rust 的 `Err`；`extern "Rust"` 方向收到 `Err` 时，C++ 包装函数会抛出 `rust::Error`。这套机制不捕获 Rust panic。未声明 `Result` 的 `extern "C++"` 函数若让异常逸出，会触发 `std::terminate`。
 
-无异常接口应在 bridge 中显式传递状态码或结果结构，由 Rust wrapper 再整理成 `Result`。我们检查生成的 C++ 与最终编译选项，为的是让可预期的失败避开自动生成的 `throw` 路径。任意 C++ exception 或 Rust panic 穿透 ABI 都超出了这套显式协议的范围。
+r1 的 Soong 默认给 C++ 传 `-fno-exceptions`，`libcxxbridge05` 也用 `-DRUST_CXX_NO_EXCEPTIONS` 构建。这个宏不会把生成代码里的 `throw` 改成错误码。先看桥接源文件的实际编译选项；不支持异常时，像 DNS proxy 的 `ffi_configure_forwarding` 那样显式返回状态码，或者传递结果结构，在 Rust 一侧再整理成 `Result`。
 
 `panic=abort` 也没有让 r1 去掉全部 unwind metadata（栈回溯所需的元数据）：Soong 同时设置 `-C force-unwind-tables=yes`，服务于栈回溯、采样和诊断。二进制会因此缩小多少，要从产物测量，panic 策略本身推算不出来。
 
@@ -311,7 +363,7 @@ CXX bridge 中声明的 `Result<T>` 默认使用 C++ 异常协议：受支持的
 
 ### 3.3 `unsafe` 的审核要点
 
-Rust 编译器证明不了裸指针、C ABI、设备寄存器与外部库满足安全条件。每个 `unsafe` block、每个承诺类型可跨线程传递或共享的 `unsafe impl Send/Sync`（由开发者承诺类型可跨线程传递或共享），都应写明：
+Rust 编译器无法替我们验证裸指针、C ABI、设备寄存器和外部库的全部约束。写 `unsafe` 块，或用 `unsafe impl Send`、`unsafe impl Sync` 承诺类型可以跨线程传递或共享时，要说明相关的安全条件：
 
 - 指针非空、对齐和长度的来源；
 - 别名规则；
@@ -329,18 +381,21 @@ Rust 编译器证明不了裸指针、C ABI、设备寄存器与外部库满足�
 
 ### 4.1 分配器与 Scudo
 
-没有设置 `#[global_allocator]` 的 Android Rust 标准库代码，默认 System allocator 通过 libc 分配接口工作；正常、清零、重分配或高对齐请求可能分别进入 malloc、calloc、realloc 或对齐分配，释放走相应系统路径。
-Android 官方 Scudo 文档的说法是：Android 11 起常规设备的 native 分配由 Scudo 提供，low-memory 设备仍使用 jemalloc；落到具体产品，要以进程映射和设备构建为准。
+Rust 1.93.1 的标准库文档没有为所有程序指定默认全局分配器，明确保证默认使用 `System` 的产物包括 `cdylib` 和 `staticlib`。看一个 `rust_binary`，要核对最终链接进来的 `#[global_allocator]` 和工具链实现。这个版本的标准库默认分配入口 `__rdl_alloc` 调用 `System.alloc`，这是实现依据，不是跨版本保证。
+
+`System` 在 Android 上按请求选择 libc 接口。普通分配、清零分配和重分配满足对齐条件时分别走 `malloc`、`calloc` 和 `realloc`；高对齐分配可走 `posix_memalign`。即使底层都用 libc，也不能随意用 C 的 `free` 代替 Rust 约定的释放操作。
+
+Android 官方文档说明，从 Android 11 起，常规设备使用 Scudo，低内存设备仍可用 jemalloc。看 r1 产品时，查 `bionic/libc/Android.bp` 的 `libc_native_allocator_defaults`：默认静态并入 `libscudo`，`malloc_low_memory` 分支排除它，改用 `libjemalloc5` 和对应的 wrapper。仅凭进程映射里没有独立的 Scudo 动态库，判断不了分配器。
 
 <!-- gracker-diagram: ch18-07-13-allocator-path -->
 ![默认 System allocator 与自定义路径分开](../../assets/diagrams/ch18/ch18-07-13-allocator-path.png)
 
-图：默认 System allocator 通过 libc 分配接口进入设备 native allocator，特殊 allocator 路径另查。常规设备可为 Scudo，低内存或产品配置可能不同；malloc/calloc/realloc/对齐分配各有路径，按同一个调用看待会失真。
+图：以标准库走 `System` 的路径为例。Rust 侧先决定调用哪种分配接口，设备的 libc 再决定由哪个 native 分配器处理。自定义分配器要另查。
 
-Scudo 是强化堆分配器，使用 chunk metadata 校验、分区与随机化等机制，部分能力按平台配置启用。r1 flags.inc 的普通 heap quarantine_size_kb 与 thread_local_quarantine_size_kb 默认都是 0，“所有 free 都付一笔固定 quarantine 延迟”在这里没有依据；secondary cache 和 MTE 相关隔离另看配置。它的定位是减轻破坏风险；ASan 式的完整检测、逐个小对象的独立 guard page，要靠 Scudo 之外的工具。具体产品有没有覆盖默认选项，要核对构建和运行时设置。
+Scudo 通过块头校验、分区和随机化等机制减轻堆破坏风险，不能替代 ASan，也不会给每个小对象都配独立的保护页。查释放开销时，注意官方网页的选项表和 r1 源码有差别：`standalone/flags.inc` 中普通堆隔离队列的 `quarantine_size_kb` 和 `thread_local_quarantine_size_kb` 默认都是 0。再查构建选项、`__scudo_default_options` 和 `SCUDO_OPTIONS` 有没有覆盖默认值。大块分配的 secondary cache 和 MTE 相关隔离另看配置，不能给每次 `free` 都算一笔固定的隔离延迟。
 
 
-Rust 和 C++ 共用 native allocator 时，malloc 热点可以用 heapprofd 统一观察。下面这些情况需要单独处理：
+进程允许 heapprofd 采样、Rust 和 C++ 又共用 libc 分配路径时，可以在同一份堆剖析里看两边的分配栈。Keystore2 有额外限制，见第 6.6 节。下面这些情况也要单独处理：
 
 - crate 使用自定义 `#[global_allocator]`；
 - `no_std` 组件使用静态 arena（预留内存池）或专用 allocator；
@@ -360,7 +415,7 @@ Rust slice 索引可能生成 bounds check（越界检查），Android device bu
 - 用 benchmark 和反汇编确认检查是否留在热点；
 - 不用 unchecked 访问替代尚未量化的检查成本。
 
-`get_unchecked` 可以移除 bounds check，也把越界责任交给调用者。所以我们要等 profiler 和反汇编都证明检查位于高占比热点、且不变量能被测试与审核覆盖，再来评估它。
+调用 `get_unchecked` 时，只要索引越界就已经是未定义行为，哪怕没有使用返回的引用。先用采样和反汇编确认检查确实留在热点里。只有能证明所有调用都满足索引约束，才考虑这种写法；测试通过不能代替证明。
 
 
 ### 4.3 锁、原子与 async
@@ -376,7 +431,7 @@ Rust slice 索引可能生成 bounds check（越界检查），Android device bu
 - atomic refcount（原子引用计数）是否在跨核高频路径中反复争用同一 cache line；
 - channel（任务间消息队列）是否积压并造成内存增长。
 
-safe Rust 的类型规则能挡住数据 race（多个线程无同步地读写同一内存）；业务层的死锁、队头阻塞和优先级反转，还是要我们在分析里自己去找。
+在 `unsafe` 和外部代码遵守安全约束的前提下，safe Rust 能防止数据竞争。死锁、队头阻塞和优先级反转仍要结合线程调度和持锁区间来查。
 
 
 ### 4.4 代码体积与 i-cache（指令缓存）
@@ -387,7 +442,7 @@ safe Rust 的类型规则能挡住数据 race（多个线程无同步地读写�
 
 rlib 是静态依赖归档。代码去重、删除和跨 crate 优化都受可见性、链接方式和 LTO 配置影响。静态链接后，同一段代码保留了几份、未用代码有没有被删掉，要看最终产物。比较两种链接方式时，文件体积、PSS、启动 relocation（动态重定位）和 i-cache 的行为要分开测。
 
-Soong 在 r1 默认开启 Rust ThinLTO；Keystore2 又显式设置 `prefer_rlib: true`。该注释回顾的是历史：Android S 时 keystore2 是 /system 上唯一使用动态 Rust 的进程，因此保留 prefer_rlib。所以这段注释说的是 Android S 当时按组件算出来的取舍；Android 17 全系统是否仍只有一个 Rust 进程、收益是否重测过，都要另找依据，推广到所有 Rust 服务也缺少依据。
+Keystore2 在 r1 仍显式设置 `prefer_rlib: true`。旁边的注释说的是 Android S：当时只有 `keystore2` 使用 `/system` 中的动态 Rust 库，没有其他进程来分摊代码页。今天要判断这个选择是否合算，得找出同一产品上能共享这些页的进程，比较两种构建下的总 PSS。注释没有给出 Android 17 的测量结果。
 
 
 r1 的几个全局编译选项可从 `build/soong/rust/config/global.go` 直接核对。下面只列与本节相关的四项：
@@ -403,12 +458,12 @@ r1 的几个全局编译选项可从 `build/soong/rust/config/global.go` 直接�
 
 ## 5. Soong 中容易写错的部分
 
-r1 global.go 默认选择 Rust 1.93.1 与 edition 2021，RUST_PREBUILTS_VERSION/BASE 等环境可覆盖工具链。下面是该 tag 的默认规则；落到某个模块、sanitizer、fuzz 或产品配置上，我们仍从最终 rustc/link 命令验证，主机上任意 Rust 版本的 release 默认值只当参考。
+r1 的 `rust/config/global.go` 默认选择 Rust 1.93.1 和 edition 2021。`RUST_PREBUILTS_VERSION`、`RUST_PREBUILTS_BASE` 可以改变工具链版本或位置。比较产物时还要检查 `SOONG_RUSTC_INCREMENTAL`：官方文档提醒，开启增量构建后，函数或数据地址可能与构建服务器的产物不同。要复现标准构建，保留这个环境变量的未设置状态。
 
 
 ### 5.1 模块类型
 
-Soong 的 Rust 模块类型不少，我们先把 r1 里实际注册的那些摆出来，再说两个容易写错的点：
+下表列的是平台用户态常用的模块和产物。Android Rust modules 文档对 vendor、vendor ramdisk 和快照只承诺有限支持，特别指出 vendor 快照不包含过程宏。文档把 Product、VNDK 和 Recovery 镜像列为不支持，但 r1 的 `rust/image.go` 已有 Product 和 Recovery 的变体判断。要确认某个模块能否用于目标分区或 APEX，还得查它的属性、依赖和产品构建结果。
 
 | 模块 | 产物与用途 |
 |---|---|
@@ -421,7 +476,9 @@ Soong 的 Rust 模块类型不少，我们先把 r1 里实际注册的那些摆�
 | `rust_proc_macro` | 过程宏 |
 | `aidl_interface` 的 Rust backend | 生成 Rust AIDL crate，供 `rustlibs` 引用 |
 
-`rust_ffi_static` 并不直接产出通用的 Rust `staticlib`：r1 的 `library.go` 把它注册到 `RustLibraryRlibFactory`，注释也写明这个 rlib 会留到最终 C/C++ 静态链接步骤处理。这是 Soong 的实现约定。
+`rust_ffi_static` 在 `library.go` 中注册到 `RustLibraryRlibFactory`，先产出 `rlib`。要找 C/C++ 链接用的 `staticlib`，沿 `builder.go` 的 `TransformRlibstoStaticlib` 看后续归档步骤。
+
+Android Rust patterns 示例显式开启了 AIDL 的 Rust backend。Stable AIDL 文档说明，Android 15 之前它默认关闭；r1 的 `shouldGenerateRustBackend()` 在 `backend.rust.enabled` 未指定时返回 `true`。排查缺失的 Rust 依赖时，先核对接口及其导入项是否禁用了 Rust backend，再看接口版本、生成的模块名和 `rustlibs`。
 
 
 `rust_dylib` 不是 r1 注册的 Soong 模块类型，需要强制使用 Rust dylib variant 时可以用 `rust_library_dylib`；一般 Rust 依赖优先写入 `rustlibs`，由构建系统选择兼容的静态或动态 linkage（静态或动态链接方式）。
@@ -430,17 +487,19 @@ Soong 的 Rust 模块类型不少，我们先把 r1 里实际注册的那些摆�
 
 `lto` 是一个属性组，合法形式是 `lto: { thin: true }` 或 `lto: { thin: false }`。r1 默认值已经是 `true`，常规生产模块无须重复声明；写成 `lto: "thin"` 反而与该 tag 的属性类型不符。
 
-Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要关闭需要清楚的理由。sanitizer（运行时错误检测）、fuzz（模糊测试）、构建时间或工具兼容性可能要求例外；这类例外我们要通过最终的 rustc command 和产物指标来确认，只读一段 Blueprint（`Android.bp` 使用的描述语言）是不够的。
+这个开关要对照链接步骤看。`TransformSrcToBinary` 和 `TransformSrctoShared` 按 `Thinlto()` 决定是否追加 `-C lto=thin`，`TransformSrctoRlib` 不在这里追加；而 `TransformRlibstoStaticlib` 会单独加上该参数。因此，在一个 `rust_ffi_static` 模块里写 `thin: false`，不能据此断言后续归档也关掉了 ThinLTO。要看最后那条 `rustc` 命令。
+
+Soong 注释建议生产构建保留 ThinLTO，以减小代码体积。若为了 sanitizer、fuzz、构建时间或工具兼容性调整配置，用实际产物比较效果。即使某一步没有传 `-C lto`，rustc 仍可能在同一 crate 的多个代码生成单元之间做本地 ThinLTO，具体取决于优化级别和代码生成单元数。
 
 
 ### 5.3 第三方 crate 管理
 
-大量平台 crates.io 依赖由 external/rust/android-crates-io 管理，位于 crates/<name>/，Rust 代码还有别的落点：这里用到的 CXX 就在 r1 的 external/rust/cxx 独立仓库，Cargo.toml 标注版本 1.0.189。每个目录可包含 `cargo_embargo.json`、Android 补丁、许可证元数据和生成的 `Android.bp`。
+许多来自 crates.io 的平台依赖放在 `external/rust/android-crates-io` 的 `crates/<name>/` 下。每个目录可包含 `cargo_embargo.json`、Android 补丁、许可证元数据和生成的 `Android.bp`。也有例外，比如 CXX 在独立仓库 `external/rust/cxx`，r1 的 `Cargo.toml` 标注版本为 1.0.189。
 
-仓库根目录的 `crate_tool` 是入口脚本：它通过 AOSP 预置 Cargo 调用 `development/tools/external_crates` 中的 Rust CLI。正常 import/regenerate 路径从受控 vendor 输入再生源码、应用补丁、核实许可证并调用 cargo_embargo 生成 Android.bp；regenerate --metadata-only 会跳过 cargo_embargo。再生成功和产品构建、测试通过是两回事，我们仍要检查目标模块、APEX 与产品集成。
+要改 `android-crates-io` 里生成的构建规则，按 README 修改 `cargo_embargo.json`，再执行 `./crate_tool regenerate <crate name>`，不要直接改生成的 `Android.bp`。更新版本也用 `crate_tool`，不用 `external_updater`。入口脚本通过 AOSP 预置 Cargo 调用 `development/tools/external_crates` 中的 Rust 工具。重新生成时，工具从 vendor 目录取源码，应用补丁、检查许可证，再按条件调用 `cargo_embargo`。
 
 
-这套流程不使用 `external/upstream` 与 `development/tools/regex_gen_cargo2android.py`。平台开发要把 crate 版本、license、patch、Soong rule、APEX 可用性和测试都纳入 AOSP 管理，所以 `cargo build` 的依赖解析结果照搬不进系统镜像。
+`regenerate --metadata-only` 有个例外。`main.rs` 把 `run_cargo_embargo` 设为 `false`，但 `managed_crate.rs` 还会检查这个 crate 的目录里有没有 `out/`。有的话，工具仍要运行 `cargo_embargo`，保留构建脚本生成的中间文件。遇到和预期不符的构建文件变更，先查这个目录。重新生成后，还要验证目标模块、APEX 和产品集成，不能只看 `cargo build` 的结果。
 
 ## 6. 怎样测 Rust 边界
 
@@ -451,7 +510,7 @@ Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要�
 一个有效实验只回答一个主要问题，例如：
 
 - 一次 CXX bridge 的固定成本是多少？
-- 1 KiB、64 KiB、1 MiB payload 的转换是否复制？
+- 同进程 FFI 分别传入 1 KiB、64 KiB、1 MiB 的数据时，哪一步发生了复制？
 - Java→Rust Binder 与 Java→C++ Binder 在等价空服务中的差异是多少？
 - Rust 服务的 CPU 时间花在 bridge、锁、allocator、Binder 或业务代码中的哪一项？
 - Rust 标准库分别采用静态链接和动态链接时，文件体积、PSS 和启动时的重定位开销有什么差别？
@@ -471,22 +530,34 @@ Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要�
 - 单线程与并发；
 - 多种 payload 大小。
 
-统计每次调用的 cycles（CPU 周期）、instructions、branch misses（分支预测失败）、allocation count 和复制字节：空调用用来估计每次调用的固定开销，业务 payload 用来判断这笔固定开销在总耗时里的占比。
+空调用最容易测错。先让输入和返回值都参与测试，Rust 侧可以用 `std::hint::black_box` 降低编译器消掉测试代码的机会。它不保证调用一定保留，仍要检查最终反汇编。如果空函数已经被内联或整个循环被删掉，这组数据就回答不了「跨一次边界要多久」。
 
-两侧产物要使用相同优化级别；一侧保留断言或日志、另一侧关闭，比较就失真了。
+对照组用相同的循环、输入和结果消费方式，对齐两侧的优化、断言和日志配置。分别报告每次调用的 CPU 周期、指令数、分支预测失败次数、分配次数和复制字节数。先比较空调用与同语言基线，再换成业务数据，看转换和复制占了多少。
 
 ### 6.3 Binder 端到端
 
 Perfetto 中建议同时抓：
 
-- `sched_switch` 与 thread state（线程运行、可运行与睡眠状态）；
-- Binder transaction 与目标线程；
+- `sched/sched_waking`、`sched/sched_switch` 与线程状态；
+- `binder/binder_transaction`、`binder/binder_transaction_received` 与目标线程；
 - CPU frequency、idle 与 thermal；
 - process/thread runtime；
 - 服务内部自定义 trace slice；
 - 文件系统或硬件调用。
 
-做 Binder 测试时，我们要记录五段时间：client 发起请求、driver 排队、server 进入 runnable（可运行但未必已上 CPU）、server 执行，以及 reply 返回。计时范围要覆盖全程，只取服务函数入口的话，调用方阻塞和调度延迟就留在视野外了。
+测一次同步内核 Binder 调用，先在客户端给整个方法打点，再在这个时间窗里找对应事务。用带有 `android.binder` 模块的 Trace Processor 打开 trace，下面的 SQL 按客户端事务耗时列出同步调用。先按 `server_process`、`client_tid` 和时间确认目标，别把全机最慢的事务当成自己的请求。
+
+```sql
+INCLUDE PERFETTO MODULE android.binder;
+
+SELECT binder_txn_id, client_tid, client_ts, client_dur,
+       server_process, server_tid, server_ts, server_dur
+FROM android_binder_txns
+WHERE is_sync = 1
+ORDER BY client_dur DESC;
+```
+
+`client_dur` 和 `server_dur` 是同一笔事务两侧的墙钟时长，不能相加。两者的差还可能包含请求送达和回包后客户端重新获得 CPU 的时间，不能直接当成驱动排队时间。沿 `server_tid` 找到服务线程，结合唤醒、切换和服务内打点，区分可运行但没上 CPU、正在执行和阻塞等待。线程原本就在运行时，不一定有对应的唤醒事件。若查不到目标事务，先看原始事件是否成对、事务是否完整。r1 的查询会过滤掉两侧时长不完整的同步记录。
 
 <!-- gracker-diagram: ch18-07-23-binder-timing -->
 ![同步 Binder 的调用方等待与服务执行一起计时](../../assets/diagrams/ch18/ch18-07-23-binder-timing.png)
@@ -510,11 +581,11 @@ adb shell su root simpleperf record -p "$keystore_pid" \
 ```
 
 `keystore_pid` 保存在主机 shell 中，再作为 `simpleperf` 参数传入设备。
-命令以支持 su root 的测试设备为例；系统服务附加权限还受 build type、SELinux、PMU 可用性与 simpleperf 策略限制，user build 上附加失败，说明的是权限或构建条件不满足。
+上例需要支持 `su root` 的测试设备。系统服务能否附加，还受构建类型、SELinux、硬件性能计数器（PMU）和 Simpleperf 策略限制。`stat` 和 `record` 是两个采集窗口，要分别重放同一负载。若 `stat` 提示计数器复用，先减少同批采集的硬件事件，再比较计数。
 
 栈这一侧也有几个变量要记录。DWARF 的 16 KiB 栈转储限制可能截断深栈，它和展开成功率、采样频率及开销要一起记录；若采用 fp，必须先验证整条调用链保留了 frame pointer，单有 unwind table 不够。两次采集之间服务可能重启，PID 与进程代际也要重新核对。
 
-Soong 使用 Rust v0 symbol mangling（把函数签名编码进链接符号名），并保留 unwind table；不过 Simpleperf/Perfetto 报告仍要核对是否成功加载了对应符号。看见大量十六进制地址，我们先修正 symbol path 和 build ID（唯一标识该 ELF 构建的值），等采样归到具体函数再比较语言；采样还归在“unknown”里就去比较语言，结论也就没了依据。
+Soong 使用 Rust v0 符号编码并保留回溯表。能展开调用栈，不等于能把每个地址还原成函数名。Simpleperf 或 Perfetto 报告里如果有大量 `unknown`，先用 ELF 的 build ID 匹配符号文件，检查加载路径和 Rust 符号能否正确还原，再比较各函数的采样占比。
 
 
 ### 6.5 文件体积、链接与 PSS
@@ -533,16 +604,18 @@ esac
 adb shell su root showmap "$keystore_pid"
 ```
 
-llvm-size 统计 ELF section；readelf -d 列出动态依赖，每个 Rust crate 的静态来源还要结合链接命令、依赖图和 unstripped 符号来判定，DT_NEEDED 中没有某库，可能是静态并入、未使用或已删除。showmap 读取当前进程映射，先核对本机 ELF 与设备 build ID 一致，再把文件大小和运行时内存关联。
+`llvm-size -A` 统计各个 ELF section 的大小，`llvm-readelf -d` 显示动态表。某个库没有出现在 `DT_NEEDED` 中，可能是静态并入了，也可能没有用到或已被裁掉。要追到具体 crate，再看链接命令、依赖图和未剥离符号的产物。`showmap` 读取设备上 `/proc/<pid>/smaps` 的映射数据；关联两边的结果前，用 `llvm-readelf -n` 核对本地和设备上对应 ELF 的 build ID。
 
 三者各有分工：磁盘文件更大不等同于私有 RSS 更大，动态库页也可能在多个进程间共享；PSS 会按比例分摊共享页，更适合与 RSS 一起报告。另外，读取系统服务映射可能需要 userdebug/eng、root 或额外调试权限。
 
 
 ### 6.6 native heap
 
-heapprofd 能观察经过 malloc/free 的 Rust 分配。配置采样时要记录 interval（采样覆盖的分配字节间隔）、持续时间、进程启动阶段和符号版本，并确认目标没有使用自定义 allocator。
+前面用 Simpleperf 看 Keystore2，换成 heapprofd 就要换个例子。r1 的 `file_contexts` 把 `/system/bin/keystore2` 标为 `keystore_exec`，`keystore.te` 用 `init_daemon_domain(keystore)` 指定服务域，`heapprofd.te` 又把 `keystore` 列入 `never_profile_heap`。在这套 SELinux 策略强制执行时，即使是 userdebug 设备，heapprofd 也不能采集 Keystore2 的堆。空结果不能说明它没有分配内存。
 
-heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时要从别的途径拿。对小且频繁的对象，我们可加源码计数或专门 benchmark，并分析采样统计的方差；没采到的对象仍然可能分配过。
+heapprofd 从 Android 10 起支持 native 堆采样。常规 `user` 构建只允许采集声明为 `debuggable` 或 `profileable` 的应用；`userdebug` 也要检查目标进程域。对允许采样的进程，先确认分配确实经过 `malloc/free` 等可观测接口，记录按字节设置的采样间隔、采集时长、启动或中途附加的时点和符号版本。
+
+例如，在允许采样的测试进程里重复调用同一个字符串转换接口。比较同一调用栈的 `Total malloc size` 和 `Unreleased malloc size`，看采样窗口内累计分配了多少、其中还有多少没释放。中途附加看不到之前的分配，采样生效前的短时突发也可能漏掉。这两个统计量都不表示单次 `malloc` 的耗时。小对象可用计数或微基准交叉检查，结果只代表这段逻辑，不能当作服务整进程的堆数据。
 
 
 ## 7. 优化顺序
@@ -565,25 +638,21 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 
 ### 7.2 接口设计
 
-接口这一层，我们要做的是下面这些。
-
 - 用稳定的 C ABI、AIDL 或 CXX 划清接口，不暴露 Rust 私有布局。
 - 对 buffer 使用 pointer+length 或受支持的 slice wrapper，并写清生命周期。
 - 让创建对象的一侧负责销毁，导出显式 destroy API。
 - 批量 API 要设置大小上限、取消语义和背压策略。
-- callback 中避免持有外层锁。
-- 预期错误使用 `Result`/Status，panic 留给内部不变量破坏。
+- 发起 Binder 调用前释放外层锁，防止嵌套回调重入同一线程时再次取锁；普通 callback 也要检查重入条件。
+- Rust 内部用 `Result`，AIDL 按接口返回 `Status`，无异常的 CXX 桥显式传递错误；panic 留给不可恢复的内部错误。
 - 为所有 `unsafe` 前置条件写测试、fuzz case 与注释。
 
 ### 7.3 构建与观测
-
-构建和观测这边，我们按下面的清单来。
 
 - 保留 Soong 默认 ThinLTO，除非构建或测量证明需要关闭。
 - 用 `rustlibs` 让 Soong 选择 linkage；`prefer_rlib` 应带组件级体积/PSS 依据。
 - 保留 build ID 和对应符号文件，验证 Rust v0 符号能正确 demangle。
 - 将二进制体积、PSS、启动时延、CPU、allocator 与 Binder 指标分开。
-- 对版本升级重新测量，rustc、LLVM、Scudo 与 crate 更新都会改变结果。
+- 升级 rustc、LLVM、Scudo 或依赖的 crate 后重新测量，确认结果有没有变化。
 
 ## 8. 常见误判
 
@@ -592,12 +661,13 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 | 说法 | r1 证据下的修正 |
 |---|---|
 | Rust FFI 是零成本 | C ABI 调用可很轻，跨语言内联、转换、析构和 callback 仍有成本 |
-| Keystore2 每次调用经过 JNI→C++ AIDL→Rust | Java AIDL proxy 经一笔 Binder IPC 到 Rust AIDL 服务；业务层没有固定 C++ stub |
-| DnsResolver 已由 Rust 完整重写 | r1 是 C++ resolver 与 `libresolvrs_ffi` 混合 |
+| Keystore2 每次调用经过 JNI→C++ AIDL→Rust | 单次远端方法调用可由 Java AIDL proxy 直达 Rust stub；完整业务操作可能涉及多笔事务 |
+| DnsResolver 已由 Rust 完整重写 | C++ resolver 仍在；Rust 的 DoH 查询走 C ABI，DNS proxy 另用 CXX |
 | 所有字符串跨 FFI 都 malloc + memcpy | 借用 view 可以零复制，owned/NUL-terminated 转换按接口决定 |
 | panic 可以在 FFI 入口用 `catch_unwind` 恢复 | device Rust 全局 `panic=abort`，panic 会终止进程 |
 | `panic=abort` 会删除 unwind table | r1 同时强制生成 unwind table |
-| Rust 分配不受 Scudo 影响 | 默认 System allocator 经 libc 分配接口，仍由设备 native allocator 服务 |
+| Rust 分配不受 Scudo 影响 | 走 `System` 的分配经 libc，是否使用 Scudo 取决于产品配置 |
+| 能用 Simpleperf 采样，就能用 heapprofd 看堆 | r1 的 `never_profile_heap` 明确排除了 `keystore` 域 |
 | Scudo 给每个对象放 guard page | Scudo 使用多种 hardened heap 机制，不等于逐对象 guard page |
 | ThinLTO 需要写 `lto: "thin"` 才开启 | r1 默认开启，属性结构为 `lto: { thin: ... }` |
 | Rust 服务性能可用固定百分比概括 | 需要按 IPC、FFI、分配、锁、代码体积和业务 I/O 分项测量 |
@@ -610,8 +680,8 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 |---|---|
 | Android 12 / API 31 | AOSP 正式支持平台 Rust；Rust AIDL backend 引入；Keystore2 成为代表组件 |
 | Android 13 / API 33 | 官方当时报告约 21% 的新增 native 代码使用 Rust，AOSP Rust 约 150 万行；案例包括 Keystore2、UWB、DNS-over-HTTP/3 与 AVF |
-| Android 14～16 / API 34～36 | Rust 在 Mainline（可独立更新的系统模块）、虚拟化、连接与底层组件中继续扩展，混合语言边界仍然存在 |
-| Android 17 / API 37 | `android-17.0.0_r1` 中可核对 Rust Binder 服务、CXX 混合模块、默认 ThinLTO、panic/overflow/unwind 配置与新 Bluetooth Rust 组件 |
+| Android 14～16 / API 34～36 | AIDL 文档以 Android 15 的 `rust_type` 说明自定义 Rust parcelable 的声明方式。模块的最低版本另看构建规则，例如 r1 的 `libbluetooth_rs_defaults` 指定 API 36 |
+| Android 17 / API 37 | `android-17.0.0_r1` 是本文核对 Rust Binder 服务、CXX 混合模块、Bluetooth Rust 组件及 ThinLTO、panic、溢出检查和回溯配置的基线 |
 
 这一篇只覆盖平台用户态模块，内核 Rust 配置或驱动留给内核侧；平台用户态模块也说明不了 `android17-6.18-2026-06_r6` 的内核能力——要分析 Rust for Linux，需要另行核对该 kernel tag 的 Kconfig（内核配置）、toolchain、bindings 和具体驱动。
 
@@ -646,7 +716,7 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 - [android-crates-io 与 crate_tool](https://android.googlesource.com/platform/external/rust/android-crates-io/+/refs/tags/android-17.0.0_r1/README.md)
 - [crate_tool 子命令与调度入口](https://android.googlesource.com/platform/development/+/refs/tags/android-17.0.0_r1/tools/external_crates/crate_tool/src/main.rs)
 - [virtualizationservice main.rs：全局 lazy Binder 服务所在的 binary](https://android.googlesource.com/platform/packages/modules/Virtualization/+/android-17.0.0_r1/android/virtualizationservice/src/main.rs)
-- [VirtualizationService.java：公开 Java 包装层经 Unix 域套接字 RpcBinder 连接 virtmgr](https://android.googlesource.com/platform/packages/modules/Virtualization/+/android-17.0.0_r1/libs/framework-virtualization/src/android/system/virtualmachine/VirtualizationService.java)
+- [VirtualizationService.java：框架包内的 Java 类经 Unix 域套接字连接 virtmgr](https://android.googlesource.com/platform/packages/modules/Virtualization/+/android-17.0.0_r1/libs/framework-virtualization/src/android/system/virtualmachine/VirtualizationService.java)
 - [CXX Cargo.toml：crate 版本标注](https://android.googlesource.com/platform/external/rust/cxx/+/android-17.0.0_r1/Cargo.toml)
 - [CXX slice 文档：借用 slice 的表示转换](https://cxx.rs/binding/slice.html)
 - [CXX Result 文档：Rust Result 与 C++ 异常的转换](https://cxx.rs/binding/result.html)
@@ -654,7 +724,21 @@ heapprofd 主要观测分配来源和存活量，每次 malloc 的调用耗时�
 - [CXX Android.bp：libcxxbridge05 的无异常构建](https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/Android.bp)
 - [CXX 生成代码：Rust Result 的 C++ throw 路径](https://android.googlesource.com/platform/external/rust/cxx/+/refs/tags/android-17.0.0_r1/gen/src/write.rs)
 - [Scudo flags.inc：quarantine_size_kb 的默认值](https://android.googlesource.com/platform/external/scudo/+/android-17.0.0_r1/standalone/flags.inc)
-- [Rust std 文档：默认 System allocator](https://doc.rust-lang.org/1.93.1/std/alloc/struct.System.html)
+- [Rust 1.93.1：System 的默认使用范围与释放约束](https://doc.rust-lang.org/1.93.1/std/alloc/struct.System.html)
+
+按调用路径查实现：
+
+- FFI：[裸指针构造切片的条件](https://doc.rust-lang.org/1.93.1/std/slice/fn.from_raw_parts.html)、[可变切片的独占访问要求](https://doc.rust-lang.org/1.93.1/std/slice/fn.from_raw_parts_mut.html)、[`CString::from_raw` 的所有权和长度约束](https://doc.rust-lang.org/1.93.1/std/ffi/struct.CString.html#method.from_raw)。
+- 镜像变体：[Soong Rust 的 Product 和 Recovery 分支](https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/image.go#219)。
+- DnsResolver：[C++ 调用点](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/PrivateDnsConfiguration.cpp#691)、[DoH 的 C 接口与应答复制](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/doh/ffi.rs#269)、[DNS proxy 的 CXX 回调与地址解析](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/refs/tags/android-17.0.0_r1/rust/src/dns_proxy/ffi.rs#32)。
+- AVF：[virtmgr 的两种传输](https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/tags/android-17.0.0_r1/android/virtmgr/src/main.rs#109)、[常规与 early VM 的上下文分支](https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/tags/android-17.0.0_r1/android/virtmgr/src/virtualmachine.rs#662)。
+- Keystore2：[框架侧调用](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/keystore/java/android/security/KeyStoreSecurityLevel.java#97)、[密钥生成](https://android.googlesource.com/platform/system/security/+/refs/tags/android-17.0.0_r1/keystore2/src/security_level.rs#713)、[选择证明密钥](https://android.googlesource.com/platform/system/security/+/refs/tags/android-17.0.0_r1/keystore2/src/attestation_key_utils.rs#62)、[访问 RKPD 的条件](https://android.googlesource.com/platform/system/security/+/refs/tags/android-17.0.0_r1/keystore2/src/remote_provisioning.rs#94)。
+- Binder：[Rust 服务注册与查询](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/rust/src/service.rs#54)、[平台接口的版本和生命周期限制](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-17.0.0_r1/libs/binder/ndk/include_platform/android/binder_manager.h#75)、[同步调用与重入](https://source.android.com/docs/core/architecture/ipc/binder-threading)。
+- AIDL：[Stable AIDL 版本边界](https://source.android.com/docs/core/architecture/aidl/stable-aidl)、[Android Rust patterns](https://source.android.com/docs/setup/build/rust/building-rust-modules/android-rust-patterns)、[r1 默认开关](https://android.googlesource.com/platform/system/tools/aidl/+/refs/tags/android-17.0.0_r1/build/aidl_interface.go#608)、[版本化 Rust 模块的生成](https://android.googlesource.com/platform/system/tools/aidl/+/refs/tags/android-17.0.0_r1/build/aidl_interface_backends.go#338)。
+- 构建：[Soong 各链接步骤](https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/builder.go#168)、[rustc LTO](https://doc.rust-lang.org/1.93.1/rustc/codegen-options/index.html#lto)、[跨语言 LTO](https://doc.rust-lang.org/1.93.1/rustc/linker-plugin-lto.html)、[crate_tool 对 out/ 的检查](https://android.googlesource.com/platform/development/+/refs/tags/android-17.0.0_r1/tools/external_crates/crate_tool/src/managed_crate.rs#398)。
+- 分配器：[Rust 1.93.1 默认分配入口](https://github.com/rust-lang/rust/blob/1.93.1/library/std/src/alloc.rs#L461)、[System 的 Unix 实现](https://github.com/rust-lang/rust/blob/1.93.1/library/std/src/sys/alloc/unix.rs#L6)、[bionic 分配器选择](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/Android.bp#187)。
+- 性能分析：[Perfetto 的 Binder 事务表](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/perfetto_sql/stdlib/android/binder.sql#471)、[调度事件](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/cpu-scheduling.md)、[Simpleperf 命令](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/doc/executable_commands_reference.md)、[showmap](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/tools/showmap.cpp#109)。
+- 堆采样：[heapprofd 采样和权限](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/docs/data-sources/native-heap-profiler.md)、[可执行文件标签](https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/file_contexts#313)、[keystore 域](https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/keystore.te#3)、[禁止采样的域](https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/heapprofd.te#51)。
 
 ## 相关章节
 
