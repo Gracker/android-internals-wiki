@@ -35124,6 +35124,9 @@
     },
     {
       "chapter": "src/part3-tools/ch17-apm/08-network-apm-internals.md",
+      "close_note": "17.8 §3.2 合并 TTFB 的中英文解释，区分已读完响应头与先收到临时响应；§4 用 IPv6/IPv4 交错事件解释 fast fallback 下的配对，§6.1 沿用 §1 的 schema 释义，保留 timestamp_semantics 的解释。OkHttp 5.3.0/5.4.0 CallServerInterceptor.kt:51–55,95–127,194–205 与 JVM HTTP/1.1 分段 200、103→200 一致；5.3.0 FastFallbackExchangeFinder.kt:54–79、EventListener.kt:161–229；Cronet fe8f6a81 RequestFinishedInfo.java:205–212,233–261,295–309。重复括注 3→0。详见 logs/rework/2026-12-31-20261231-173526-rework-288906d7-rework.md；章节待复核。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20261231-173526-rework-288906d7",
       "created_at": "2026-12-31T02:38:11.679298+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261231-023026-cn-rewrite-288906d745d4b091",
@@ -35134,10 +35137,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank（run 20261231-023026-cn-rewrite-288906d745d4b091）"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "17.8 网络 APM 底层捕获原理 受保护括注构成 rank 结构下限（最差 H2「3. 指标模型」1.0 = regloss 1：TTFB 同一行 L613 两种括注内文「Time to First Byte」/「Time to First Byte，首字节时间」；次差 H2「6. Cronet…」0.65 = `timestamp_semantics`（时间戳代表的事件边界）括注内的「边界」；neg 0 / banned []），第 4 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 30 行（1.0），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并 TTFB / fast fallback / schema 括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-31T02:38:11.679298+08:00"
+      "updated_at": "2026-12-31T17:45:45.302476+08:00"
     },
     {
       "chapter": "src/part1-fundamentals/ch05-cpu-power/05-ondevice-ai-runtime-npu.md",
