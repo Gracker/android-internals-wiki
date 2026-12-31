@@ -465,6 +465,44 @@
       "size": 27618,
       "status": "skipped-low-score"
     },
+    "2027-01-01-tech-7682628131855728675/AI时代下，Android的边界正在消失-篇首总结.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798748675.2196305,
+      "sha256": "fdd23d77886e562f04c49d3c252b008aac058e43c4aea85afeb9f40222f70895",
+      "size": 159,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-7682628131855728675/AI时代下，Android的边界正在消失.md": {
+      "chapter": "待分类",
+      "entry_id": "7c5c85bf01f0b90a",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798748659.624324,
+      "score": 16,
+      "sha256": "477873ee15545c33f6ff9fc2f373f57578207ea2b0b489a5f69fa302e68fe210",
+      "size": 20240,
+      "status": "appended",
+      "title": "AI时代下，Android的边界正在消失"
+    },
+    "2027-01-01-tech-7700592903408533546/不想开会员，我写了一个记账 App-篇首总结.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798748659.636553,
+      "sha256": "c9c034bee338113d5cc630d4cd8b09054a05e2e67a18a2f64df022504a7b0c02",
+      "size": 182,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-7700592903408533546/不想开会员，我写了一个记账 App.md": {
+      "chapter": "待分类",
+      "entry_id": "e6570245a7ff7534",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798748659.6357393,
+      "score": 7,
+      "sha256": "1e7d2a5e8ec41c1896774ac76692a16535ff6a0a11683fbfe7e403b0d0aff0b0",
+      "size": 11447,
+      "status": "appended",
+      "title": "不想开会员，我写了一个记账 App"
+    },
     "Android/Android-17系统层面新特性/01-MemoryLimiter-cgroup-v2-应用内存限制.md": {
       "chapter": "ch04-memory",
       "entry_id": "454c2e0b7b734362",
@@ -11065,6 +11103,30 @@
       "size": 27616,
       "status": "skipped-low-score"
     },
+    "source/juejin-android/2027-01-01-76826281-AI时代下，Android的边界正在消失.md": {
+      "chapter": "待分类",
+      "entry_id": "4465070dcaadeedb",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798748659.4333596,
+      "score": 16,
+      "sha256": "fd27bdd0b79870bc70de15a6a33b84c4959a1748f1dde1982f83c0a988ae8e77",
+      "size": 21452,
+      "status": "appended",
+      "title": "AI时代下，Android的边界正在消失写在前面 好久没发文章了，难得有空闲时间，那就坐下来好好和各位小伙伴聊聊天，聊聊"
+    },
+    "source/juejin-android/2027-01-01-77005929-不想开会员，我写了一个记账 App.md": {
+      "chapter": "待分类",
+      "entry_id": "79020a3b3d55d1fc",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798748659.6324813,
+      "score": 7,
+      "sha256": "593a4122a708b0287c5267951707b0fef42ecaf640a15a169271052a498901e2",
+      "size": 12155,
+      "status": "appended",
+      "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -14786,6 +14848,204 @@
       "size": 80960,
       "status": "skipped-low-score"
     },
+    "source/rss-snapshot/2027-01-01-2026-is-ending-with-a-fizzle-rather-than-a-bang.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743706.3125143,
+      "sha256": "23a02a70ac84c2a129c7347f21bd4d2dd379ccc9064e8dd64547762c42717cec",
+      "size": 1683,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-A-metaverse-for-the-rest-of-us.md": {
+      "chapter": "待分类",
+      "entry_id": "cdcb13ace28b91c9",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743743.377787,
+      "score": 8,
+      "sha256": "a8795d9c8da484b0e01294c99dedc1f1e20ea96ba51117cfe9f31e15c6a2d339",
+      "size": 26508,
+      "status": "appended",
+      "title": "A metaverse for the rest of us"
+    },
+    "source/rss-snapshot/2027-01-01-Building-a-tiny-proof-checker.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743804.910611,
+      "sha256": "90048d89854ce32a085fd3e69a4df9a03e4b4bb65f889fad46a62f6aa31f92c8",
+      "size": 29629,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Clear-and-Present-Danger-The-AI-Broligarchy.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743754.2754738,
+      "sha256": "197246be60f680da8468b5cb12bf8249abbc227935b490ec51fb3b74548a562e",
+      "size": 8128,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-David-Ortiz-Red-Sox-Legend-Embroiled-in-Usury-Pa.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743762.0516896,
+      "sha256": "364f3a10df63999abeebb4e1501585ae5f94ef484fa6ff9526749f9a48956fe2",
+      "size": 35179,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Dec-26-Notes.md": {
+      "chapter": "待分类",
+      "entry_id": "b0c178901eaad98e",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743799.5281954,
+      "score": 8,
+      "sha256": "c46e22858a85984021fbe8b60882f1ef86636858c5fdbe2a0da8c3a5d11ff635",
+      "size": 9097,
+      "status": "appended",
+      "title": "Dec '26 Notes"
+    },
+    "source/rss-snapshot/2027-01-01-How-They-Stuff-The-Animals.md": {
+      "chapter": "待分类",
+      "entry_id": "be9d18244408729f",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743796.3762298,
+      "score": 9,
+      "sha256": "fd3910defeab68bd1750e771b2ae6959e513738bb65cc6076ff946c73041f2cc",
+      "size": 28424,
+      "status": "appended",
+      "title": "How They Stuff The Animals"
+    },
+    "source/rss-snapshot/2027-01-01-How-software-development-lost-its-way-and-how-we.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743711.282854,
+      "sha256": "74a4f3a83d94a808f98f69251a4468a8a8db8ae7415bb2c00bf42f6e81447dea",
+      "size": 21584,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-I-Agree-With-This-Part-Humans-Are-So-Stupid.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743788.4591975,
+      "sha256": "06a957af6df6d2f06ea41b8101f975a5d8713cd3843c68d547b30b1f26481893",
+      "size": 3305,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-I-was-about-to-delete-Ladybird-but-they-added-ex.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743732.8029158,
+      "sha256": "d9ac8de494a1801df41168ceed2a554796f186d5766e1a1783d75996776e11d7",
+      "size": 2028,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Jarvis.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743780.3155355,
+      "sha256": "1f1126d58bb87e27083f1c41e3c5e1e837725718bb46349dda30f415afb5926e",
+      "size": 705,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Kieran-Healy-Cars-and-Income-in-New-York-City.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743715.8658113,
+      "sha256": "aef05f9d3d1c0b84d1f3adb8fe26d1db192417c63fb360bbd83c5e1fcd40eb79",
+      "size": 9113,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-LLM-vs-MP3-Player.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743747.341983,
+      "sha256": "61992cca6e6ed9a7055f64941d7cf8b83962e4a3b06caa8fd67a9661498952be",
+      "size": 4020,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Notes-from-December-2026.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743728.1608398,
+      "sha256": "62295bcdad6616b1583f01c50baf50846fe50956797627f7664be6a2fc713398",
+      "size": 2890,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Power-and-ir-responsibility-versus-results.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743765.7336679,
+      "sha256": "45e3231e46f7669dec0a43f51063b97d26db7a946a5ae6985fe735703579d4b2",
+      "size": 8259,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Quoting-Amos-Wenger.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743781.995812,
+      "sha256": "7d743667270b905bf72d8744e858da1de08acfc9d71b77a5d42134a4542e42d6",
+      "size": 722,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Quoting-Helen-Toner.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743768.0066664,
+      "sha256": "68fff44afc2e5baddd7d81aea0e90af3c0b32de7031525453c23cf8e1597c5d7",
+      "size": 786,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-The-Federal-Government-Should-Do-Cost-Benefit-An.md": {
+      "chapter": "待分类",
+      "entry_id": "8c5fc7977c6bebb7",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743722.469041,
+      "score": 8,
+      "sha256": "e44202b740d3449a127ce1ad9f446ecdaf8afc2b8ae3ed06e06e38407328a453",
+      "size": 15894,
+      "status": "appended",
+      "title": "The Federal Government Should Do Cost-Benefit Analysis of Building Codes"
+    },
+    "source/rss-snapshot/2027-01-01-The-New-York-Times-on-SpaceX-Distilling-Claude-t.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743740.6151748,
+      "sha256": "43e0cc597b29cbee48522d4e882d23b5ec2db9dec7ac810374ff1a48a53824b8",
+      "size": 3369,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-This-Week-in-Source-Control-30-December-2026.md": {
+      "chapter": "待分类",
+      "entry_id": "de9feca609eab8dc",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743778.6370413,
+      "score": 12,
+      "sha256": "bbf4c906c75f734470c98d8ece659689466682234c51314269964b2b1e68f392",
+      "size": 16012,
+      "status": "appended",
+      "title": "This Week in Source Control: 30 December 2026"
+    },
+    "source/rss-snapshot/2027-01-01-Upgrading-an-old-TV-to-Bluetooth-with-the-ES-BT3.md": {
+      "chapter": "待分类",
+      "entry_id": "e7d95395b7bb48f7",
+      "last_appended": "2027-01-01T05:25:26.774282+08:00",
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743725.7337387,
+      "score": 8,
+      "sha256": "9d5c37081e5018ec81a0f6e1ce9aca0031e88947860cb6a5a1cad509f11f716f",
+      "size": 5055,
+      "status": "appended",
+      "title": "Upgrading an old TV to Bluetooth with the ES"
+    },
+    "source/rss-snapshot/2027-01-01-Wake-on-LAN-on-a-Raspberry-Pi-5-macOS-only.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743701.7028084,
+      "sha256": "0bc8561dd1f7ebdb0f55324805f976c73c9541a23e44107cd35de1615a38d59f",
+      "size": 5501,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Weekly-Update-536-live-with-Scott-Helme-from-a-c.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743695.5175574,
+      "sha256": "3c5470a87874a0329304fd8969fa56557cf5e70d78336d96d82f9697e72c684d",
+      "size": 1933,
+      "status": "skipped-low-score"
+    },
+    "source/rss-snapshot/2027-01-01-Why-can-t-you-buy-eBooks-with-National-Book-Toke.md": {
+      "last_seen": "2027-01-01T05:25:26.774282+08:00",
+      "mtime": 1798743774.1440144,
+      "sha256": "a99f3aa01a4dff19b5b92666b005eb3ef02c44845265cde6c563a47891a0d030",
+      "size": 4823,
+      "status": "skipped-low-score"
+    },
     "source/zhihu-cited-2026-07-15-2060461467506365061/00-PATMC2性能衔接/PATMC2性能衔接.md": {
       "chapter": "ch05-cpu-power",
       "entry_id": "c2d8e9513d97d093",
@@ -16593,24 +16853,24 @@
     }
   },
   "last_report": {
-    "appended": 8,
-    "considered": 55,
-    "cutoff": "2026-12-30T05:20:26.690669+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2026-12-31.md",
+    "appended": 10,
+    "considered": 31,
+    "cutoff": "2026-12-31T05:20:26.786395+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2027-01-01.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 3183,
+    "scanned": 3216,
     "skipped": {
       "existing_link": 0,
-      "low_score": 22,
-      "max_files": 25,
-      "old_unseen": 1483,
-      "path": 56,
-      "unchanged": 1589
+      "low_score": 20,
+      "max_files": 1,
+      "old_unseen": 1508,
+      "path": 58,
+      "unchanged": 1619
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2026-12-31T05:25:26.786395+08:00",
+  "last_run_at": "2027-01-01T05:25:26.774282+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }
