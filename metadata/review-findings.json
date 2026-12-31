@@ -35401,6 +35401,23 @@
       "summary": "冷启动类型无法单独判断采集范围或回调归属",
       "type": "start-trigger-delivery",
       "updated_at": "2026-12-31T10:47:51.152605+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/07-application-start-info.md",
+      "created_at": "2026-12-31T11:19:12.088429+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20261231-110026-cn-rewrite-7da8226c89e3f0b5",
+      "details": "rank 分 = 2×neg_per_1k + jargon + regloss + 3×banned。2026-12-31 11:00 轮（idle-audit acc517d4a 之后的生产车道第 1 轮）把正文 24 处「不能 / 无法 / 不应 / 不能据此」全部改成正面陈述，全文 neg 5.81→0.59/1k，我们 0→21；剩余 3 处 lint NEG 都在图示文字：L232 图片 alt「都是纳秒单调时钟，也不能混用深睡规则」、L234 图注「纳秒单位相同不能证明时基相同」（时间戳协议 H2，cjk≈1050 → neg 1.9 → 3.8）、L345 图注「不能替代每次启动的轻量记录」（Android 17 冷启动 trigger H2）。本轮按图示文字规格未动图注 / alt。处理建议（需人工或允许改图注的车道执行）：A) 把三句改成正面陈述，例如「阶段差只在同一记录、同一时基且 key 齐全时计算；纳秒单位相同，时基仍要分别核对」「高成本附件只做抽样诊断，每次启动的轻量记录照常保留」，alt 改为「都是纳秒单调时钟，深睡规则不同」；B) 让 aiw-chinese-rewrite 选择器把本章列为地板豁免。注意：本轮后正文汉字比例 1.094 已接近 compare 的 110% 上限，下一轮不要再加导语。下次选中本章应直接 close needs-human-review 引用本 finding。",
+      "id": "finding-777d7acde083",
+      "log_path": "",
+      "severity": "P3",
+      "source_paths": [
+        "agent-run"
+      ],
+      "status": "open",
+      "summary": "26.7 剩余 lint 否定 3 处全在图注 / 图片 alt，rank 3.8 为文风地板",
+      "type": "style-negation-floor",
+      "updated_at": "2026-12-31T11:19:12.088429+08:00"
     }
   ],
   "schema_version": 1
