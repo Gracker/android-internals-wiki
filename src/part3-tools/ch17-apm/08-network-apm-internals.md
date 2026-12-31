@@ -76,7 +76,6 @@ title: 网络 APM 底层捕获原理
 
 一条请求可能经过业务封装、HTTP 客户端、DNS（域名解析）、socket（网络通信端点）、TLS（传输加密协议）和内核网络栈。缓存命中、连接复用与明文 HTTP 会跳过其中部分阶段，WebView、Cronet（Chromium 提供的网络库）或 C/C++ SDK 还会绕开应用熟悉的 Java 入口。看板上那条“请求耗时”到底量了哪一段，取决于我们在哪一层采集、怎么给事件配对。
 
-
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17 / API 37）；内核 `android17-6.18-2026-06_r6`。
 
 OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立发布，从 Android API 级别推不出它们的版本。本文用 OkHttp 5.3.0 复现事件顺序。5.4.0 和 5.5.1 保留了示例用到的 `retryDecision`、`followUpDecision` 与响应事件签名，但 5.5.0 已扩展 DNS API，升级后仍要重测解析与连接事件。
@@ -95,7 +94,6 @@ OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立�
 | Native 动态链接层 | 库回调、PLT/GOT Hook（通过动态符号入口拦截函数调用） | libc（C 标准库实现）或动态 TLS 库的调用、返回值和 `errno`（系统调用错误码） | 静态链接、隐藏符号、直接系统调用、HTTP 业务语义 |
 | 系统与内核层 | TrafficStats、系统 BPF（在内核中运行受限程序的机制）、受控测试工具 | TrafficStats 可查自身 UID（应用在 Linux 中的身份编号）的流量；有权限的探针可看 socket、RTT（网络往返时延）、重传和内核错误 | TLS 内的 URL、header（请求或响应元数据）和业务请求边界 |
 
-
 这些层看到的对象并不重合：HTTP 请求、DNS 查询、建连尝试和 socket 之间，没有一一对应关系。一次调用可能复用现成连接，也可能解析一次域名后并行尝试多个地址。HTTP/2 和 HTTP/3 还允许不同请求通过各自的 stream（连接内的独立逻辑数据流）共享连接；HTTP/3 用的 QUIC 则是基于 UDP、内置加密与多路复用的传输协议。
 
 对应关系这么松，我们设计采集 schema（样本的字段结构）时就要多留一层结构：只放一个 `attempt` 数组撑不住，重试和多路复用很快会让它失真；trace（跨服务串起同一次请求的调用轨迹）id 也要记清它对应 HTTP 的哪一层。
@@ -107,12 +105,11 @@ OkHttp、Cronet 和 Android Gradle Plugin（AGP，Android 构建插件）独立�
 - `route_attempt`：对某个 IP、端口和 proxy（代理服务器）的一次连接尝试。
 - `exchange`：一轮开始写入 request 的 HTTP 交换尝试。`requestHeadersStart` 不保证数据已发上网络，写入或读取失败时也可能没有 response；重定向、鉴权挑战和部分故障恢复可产生新 exchange。
 
-
 所以关联键要从同一客户端实例内的事件里取；按时间窗口猜，容易把并发请求配错。底层 socket 数据还原不出可靠的 HTTP/2 stream 或 QUIC stream 时，就只保留连接维度的关联，并把可信度写进样本。
 
 ## 2. OkHttp：事件时间线与请求语义分开采
 
-OkHttp 主通道上，我们把 `EventListener`（按阶段通知网络事件的监听器）和两类 `Interceptor` 组合起来用：
+先看 OkHttp。它同时给了我们事件回调和拦截器两套入口，主通道上把 `EventListener`（按阶段通知网络事件的监听器）和两类 `Interceptor` 组合起来用，事件时间线和请求语义分开采：
 
 - `EventListener` 记录代理选择、DNS、连接、TLS、请求写入、响应读取、缓存与失败事件。
 - 应用拦截器适合读取 request id（请求关联标识）、业务路由和最终响应语义；正常执行到拦截器链的 `Call` 会经过它，缓存命中也会经过它。需要 listener factory 读取的 id 必须在 `newCall()` 前写入原始请求。
@@ -135,7 +132,6 @@ OkHttp 5.3.0 的 `EventListener` 源码把事件顺序写得很明确，我们�
 2. 连接故障后的重试（retry）和重定向、鉴权等触发的后续请求（follow-up）都可能重复一段事件序列。`requestFailed`、`responseFailed` 和 `connectFailed` 出现后，整个 `Call` 仍可能继续。
 3. `Expect: 100-continue` 会先等服务端允许再发送 request body，因此 body 事件可能落在 response headers 事件之间；duplex body（请求和响应可同时传输的双工 body）还允许两边交错传输。
 4. `canceled` 可以与其他回调并发，甚至晚于 `callEnd`。5.3.0 的 fast fallback 已会错开并发执行 TCP 连接尝试；多个 route 的 connect 回调可能交错到达，先后顺序没有保证。当前实现选出成功的 TCP plan 后再进行 TLS，但公开 TLS 回调不携带地址，采集器别按数组末项补出确定的 route 归属。
-
 
 `requestHeadersEnd(call, request)` 在 3.9 已有这个签名，当时 `EventListener` 还是不稳定的预览 API，3.11 才正式公开。4.3 以前，客户端准备读取响应头时就会触发 `responseHeadersStart`。4.3 调整了触发位置，读取失败时也可能直接收到 `responseFailed`，没有对应的 headers 或 body start。5.3.0 与 5.4.0 要等 `readResponseHeaders()` 返回才触发 `responseHeadersStart`。对 HTTP/1.1 来说，这时已经读完一个 header block（状态行和一组响应头）。
 
@@ -553,9 +549,9 @@ private class NetworkMetricEventListener(
 }
 ```
 
-`Exchange.writeRequestHeaders()` 先通知 `requestHeadersStart`，再调用 codec 写请求头。即使写入失败，列表里也会有这次尝试，不能据此断言服务端收到了请求。建连前的 retry 与纯缓存命中的 follow-up 决定只记入 `decisions`。
+`Exchange.writeRequestHeaders()` 先通知 `requestHeadersStart`，再调用 codec 写请求头。所以即使写入失败，列表里也会留下这次尝试；它只证明客户端开始写了，要确认服务端收到了请求，还得看后面的响应事件。建连前的 retry 与纯缓存命中的 follow-up 决定只记入 `decisions`。
 
-DNS 和 route 用当前 `Call` 内的原始参数配对，脱敏值只用来展示。如果同一个键有多个起点尚未结束，示例宁可让这个键后续的结束时间留空，也不猜配对顺序。终止时清除原始键。TLS 事件单列；`connectionAcquired` 记录实际取得的连接，不能凭最近一次 `connectEnd` 判断是否复用。
+DNS 和 route 用当前 `Call` 内的原始参数配对，脱敏值只用来展示。如果同一个键有多个起点尚未结束，示例宁可让这个键后续的结束时间留空，也不猜配对顺序。终止时清除原始键。TLS 事件单列；判断连接是否复用，要看 `connectionAcquired` 记录的那条实际连接，最近一次 `connectEnd` 只能作参考。
 
 <!-- gracker-diagram: ch17-08-07-collector-state -->
 ![有界采集与终止快照](../../assets/diagrams/ch17/ch17-08-07-collector-state.png)
@@ -570,7 +566,6 @@ DNS 和 route 用当前 `Call` 内的原始参数配对，脱敏值只用来展�
 图：普通事件共享有限预算，耗尽后冻结字段，终止仍生成一次快照。 丢弃计数影响统计可信度；已入队 DTO 按约定不再修改。
 
 `NetworkDimensions` 的方法必须有明确时间上限、无 I/O 与外部副作用。示例把普通异常转为 `unknown`，只挡住了异常返回，耗时预算仍要单独设定。host 采用允许清单，address/proxy 输出合规前缀或有密钥的摘要；这些可能碰撞的维度只作展示，原始配对仍要用回调参数。sink 这一端，`NetworkMetricSink.enqueue()` 必须使用有界、非阻塞队列，满时丢弃并计数；示例接口本身不实现队列。
-
 
 `EventListener` 明确禁止在 `requestHeadersEnd` 和 `responseHeadersEnd` 里访问对应的 body。我们在最后一个网络拦截器里判断本次请求有没有 body、是否双工，只把模式写进本地 tag。这样重定向改了请求方法，也会重新判断。网络拦截器要保留主机和端口，且只调用一次 `proceed()`。
 
@@ -612,7 +607,7 @@ val call = client.newCall(request)
 
 ### 2.3 Interceptor 的采集范围
 
-开头的 `304` 和 `200` 就在两类拦截器之间分了岔。假设本地有一份过期的 `200` 响应，`CacheInterceptor` 先发出 `cacheConditionalHit`，再向服务端校验。服务端返回 `304`，网络拦截器和 `responseHeadersEnd` 看到的都是 `304`。OkHttp 合并响应头，沿用缓存里的状态码和内容，发出 `cacheHit`，应用拦截器拿到 `200`。所以单看 `cacheHit`，还不能断定这次调用没走网络。
+开头的 `304` 和 `200` 就在两类拦截器之间分了岔。假设本地有一份过期的 `200` 响应，`CacheInterceptor` 先发出 `cacheConditionalHit`，再向服务端校验。服务端返回 `304`，网络拦截器和 `responseHeadersEnd` 看到的都是 `304`。OkHttp 合并响应头，沿用缓存里的状态码和内容，发出 `cacheHit`，应用拦截器拿到 `200`。所以单看 `cacheHit`，我们只知道业务侧拿到的是缓存内容；这次调用走没走网络，要看它前面有没有 `cacheConditionalHit` 和网络事件。
 
 我们在应用拦截器里记录业务侧看到的结果：
 
@@ -634,7 +629,7 @@ val call = client.newCall(request)
 
 ## 3. 指标模型：先定义计时边界，再计算差值
 
-同一份缓存可以直接返回，也可以先去服务端校验。前一种没有网络响应头耗时，后一种有，但量到的是校验请求。计算差值前，先确认这对事件属于哪条记录。
+事件配好对之后，我们要把它们变成看板上的指标，一上来就会碰到缓存的问题：同一份缓存可以直接返回，也可以先去服务端校验。前一种没有网络响应头耗时，后一种有，但量到的是校验请求。所以计算差值前，先确认这对事件属于哪条记录。
 
 ### 3.1 call、DNS、route 与 exchange 字段
 
@@ -649,8 +644,7 @@ val call = client.newCall(request)
 
 `attempt_count` 这个名字过于含糊，我们把它拆成 `route_attempt_count`、`exchange_count`、`retry_decision_count` 和 `follow_up_count`。连接复用的请求可以有 exchange，却没有 route attempt；一次 DNS 结果也可能对应多个地址尝试。
 
-`network_type` 也会变。蜂窝与 Wi‑Fi 切换、VPN 或 QUIC 连接迁移都可能发生在一次请求期间。有 `ACCESS_NETWORK_STATE` 权限时，可以用 `registerDefaultNetworkCallback()` 维护应用默认网络的状态，在调用开始和结束时记录网络标识和传输类型。多个请求共用监听器，不再使用时及时注销，避免耗尽同一 UID 共享的回调与请求配额。默认网络变化不能证明某个 socket 跟着切换了。默认网络不可用、被阻止，或 VPN 下看不到底层网络时，相应字段记 `unknown`。
-
+`network_type` 也会变。蜂窝与 Wi‑Fi 切换、VPN 或 QUIC 连接迁移都可能发生在一次请求期间。有 `ACCESS_NETWORK_STATE` 权限时，可以用 `registerDefaultNetworkCallback()` 维护应用默认网络的状态，在调用开始和结束时记录网络标识和传输类型。多个请求共用监听器，不再使用时及时注销，避免耗尽同一 UID 共享的回调与请求配额。默认网络变了，某个 socket 却未必跟着切换，这两件事要分开记。默认网络不可用、被阻止，或 VPN 下看不到底层网络时，相应字段记 `unknown`。
 
 ### 3.2 OkHttp 阶段差值
 
@@ -688,15 +682,13 @@ TLS 事件只有在能唯一配对、并且能证明属于同一 route 时，才
 
 - 已核对依赖版本的回调实现；本文的计时位置对应 5.3.0 与 5.4.0，4.3 以前的过早触发行为要另行核对。
 - 样本没有截断，两个回调属于同一次 exchange，且 `responseHeadersStart >= sendEnd`。
-- 写入没有失败，也没有 `Expect: 100-continue` 导致的事件交错。缺少 `requestBodyEnd` 时，不能拿 `requestHeadersEnd` 补位。
+- 写入没有失败，也没有 `Expect: 100-continue` 导致的事件交错。缺少 `requestBodyEnd` 时，这个差值留空；`requestHeadersEnd` 留给 `NONE` 模式当 `sendEnd`。
 
 条件不满足时，`post_write_response_wait_ms` 记 `null` 并写明缺失或交错原因；把负数取绝对值或强行归零，都会掩盖协议行为。条件满足时，我们拿到的也只是上述回调差值，把它当精确的“发完请求到响应首字节”还缺依据。
 
-
-在这两个版本里，`CallServerInterceptor` 跳过 `100` 和 `102..199`，读到不再跳过的响应才调用 `responseHeadersEnd`。`101 Switching Protocols` 不在跳过列表里：HTTP/1.1 可以用它升级协议；HTTP/2 收到 `101`，OkHttp 在这次回调后会抛出 `ProtocolException`。收到 `responseHeadersEnd` 还不能断定调用成功。
+在这两个版本里，`CallServerInterceptor` 跳过 `100` 和 `102..199`，读到不再跳过的响应才调用 `responseHeadersEnd`。`101 Switching Protocols` 不在跳过列表里：HTTP/1.1 可以用它升级协议；HTTP/2 收到 `101`，OkHttp 在这次回调后会抛出 `ProtocolException`。所以收到 `responseHeadersEnd` 只代表响应头读完，调用成功与否要看后面的回调。
 
 只靠这两个回调，临时响应数量和最终响应首字节时间都应留空。需要逐个观察 header block 时，得在客户端读取响应头的位置另设探针，并核对所用版本的实现。
-
 
 “Server Wait”这个名称也罩不住这些端侧差值：写入、缓冲、网络 RTT（往返时延）、服务端排队与执行和 header 处理都可能包含其中。要拆出后端耗时，就要借助服务端自报的 `Server-Timing`（服务端通过响应 header 报告的耗时）、记录跨服务调用轨迹的分布式 trace，或服务端日志，并校验时钟与 request id。
 
@@ -721,17 +713,16 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 | `callEnd` 很晚或早于业务处理结束 | 内部 body 完成或关闭影响调用结束；缓冲可先读完数据 | 与 headers、业务消费完成和处理完成分别记录 |
 | DNS 为 0 ms | 解析很快，换算成整毫秒后不足 1 ms；仅凭这个值判断不了是否命中缓存 | 保留 0；不要改为空 |
 
-
 持续流、WebSocket upgrade（把 HTTP 连接升级为 WebSocket）和 duplex RPC（请求与响应可同时传输的远程调用）是另一类：一次性 HTTP 下载模型套不上它们，应改用 stream 生命周期、首消息、消息间隔、backpressure 和关闭原因这类字段。
 
 ## 4. 弱网、重试与 follow-up 的识别
 
-弱网分析的要领是保留失败路径，并把重复事件区分开来，别都叫重试：
+排查弱网问题时，我们先把失败路径保留下来，再把重复事件区分开，别都叫重试：
 
 - 多次 `connectStart` 表示多个 route attempt，可能来自地址回退，也可能来自 fast fallback（类似 Happy Eyeballs，错开启动且可能重叠的连接竞速）。
 - `connectFailed` 只说明这次建连尝试失败。其他地址可能同时在连接，竞速中被取消的尝试也可能报错。判断整个 `Call` 的结果要看 `callEnd` 或 `callFailed`。
 - `retryDecision(retry = true)` 是 OkHttp 5.3 及 5.4 连接故障恢复决定的直接依据。
-- `followUpDecision` 的 `nextRequest` 非空，表示客户端决定发起后续请求。重定向、401/407 鉴权和满足条件的 408、503 等都可能触发它。只统计非空决定，不能把每次回调都算成一次 follow-up。
+- `followUpDecision` 的 `nextRequest` 非空，表示客户端决定发起后续请求。重定向、401/407 鉴权和满足条件的 408、503 等都可能触发它。统计时只数 `nextRequest` 非空的决定；回调次数和 follow-up 次数是两个量。
 - 多次 `requestHeadersStart` 表示多个 wire exchange，原因还要结合 retry/follow-up 决定和中间状态码。
 - `requestFailed` 与 `responseFailed` 都可能被恢复，见到它们时先别把 call 标成失败。
 
@@ -739,17 +730,15 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 
 给同一次调用里的 route 事件配对时，先核对回调参数中的地址、端口和代理。仍分不清是哪次尝试，就像示例那样让结束时间留空。需要还原交错过程时，可另存脱敏事件的到达顺序，标记 `pairing_confidence = low`（配对可信度低）。
 
-
 看板至少分开展示：
 
 - `call_total_ms`：从 `callStart` 到 `callEnd` 或 `callFailed`。异步请求可能包含排队时间；用户等到页面可用的时间要在业务侧另测。
-- `route_failure_overhead_ms`：只算能配对的失败尝试所覆盖的时间并集。它可能与成功尝试重叠，不能据此断言失败让用户多等了这么久。
+- `route_failure_overhead_ms`：只算能配对的失败尝试所覆盖的时间并集。它可能与成功尝试重叠，所以它只描述失败尝试覆盖的时间；用户是否因此多等、多等了多久，要另行判断。
 - 每个 exchange 的 response-header wait 与 post-write response wait estimate。
-- `final_exchange_header_wait_ms`：只在能关联到最终响应的网络交换时记录。纯缓存命中留空；条件校验返回 `304` 时，标明量到的是校验请求。两者都不能用上一次 exchange 的耗时填补。
+- `final_exchange_header_wait_ms`：只在能关联到最终响应的网络交换时记录。纯缓存命中留空；条件校验返回 `304` 时，标明量到的是校验请求。两种情况都按上面的规则记；上一次 exchange 的耗时，归上一次 exchange。
 - `redirect_or_auth_overhead_ms`：follow-up 前的中间 exchange 时间。
 
 例如，第一跳从网络拿到重定向响应，第二跳直接命中缓存。列表里最后一次 exchange 对应的是重定向，拿它当最终响应的等待时间，就把第一跳的耗时记到了第二跳。
-
 
 排查时我们按下面的顺序找线索：
 
@@ -757,7 +746,6 @@ body 回调还要单独按内部 source 解释：正常读取时，首个 `read(
 - route attempt 失败、IP 或 proxy 切换：看地址可达性、TCP/代理/TLS 错误。
 - post-write response wait estimate 高：先核对 header block 与缓冲语义，再结合 RTT 与服务端 trace 判断等待来自哪里。
 - body 回调区间长：结合具体计数层、吞吐、上层读取间隔和下行丢包判断；需要完整下载区间时另取明确的起止时刻。
-
 
 ## 5. `HttpURLConnection` 与三方 SDK：在调用点插桩
 
@@ -782,7 +770,6 @@ androidComponents {
 ```
 
 ASM visitor 会逐条访问 class 中的方法指令；AGP 随后为受影响方法重算 stack map frame（JVM 验证字节码时使用的栈与局部变量类型信息）。默认用 `PROJECT`，只处理当前项目的 class。官方 API 限定库模块只能插桩本地项目类；应用与测试模块才可选择 `ALL`，把依赖类纳入范围。启用 `ALL` 时，通过 `isInstrumentable()` 的精确包名前缀排除 APM runtime（采集器运行时代码）、生成代码和不兼容依赖。
-
 
 这两段代码是插件节选。`UrlConnectionVisitorFactory` 要实现 `AsmClassVisitorFactory`（AGP 4.2.0 起提供），写成有空构造器的抽象类，`parameters` 和 `instrumentationContext` 留给 AGP 实现。`includePrefixes` 是自定义参数，`Hook` 只保存桥接方法名和描述符。`isInstrumentable()` 和 `createClassVisitor()` 要能处理异步调用；`ClassContext` 反映的是插桩前的类结构，visitor 要把调用传给 `nextClassVisitor`。
 
@@ -837,22 +824,21 @@ override fun visitMethodInsn(
 
 桥接层可包装 `URLConnection`、input stream 与 output stream，记录公开 API 能证明的时刻和字节数。`connect()` 返回并不等价于“纯 TCP 完成”，`getInputStream()` 又可能同时触发建连、写请求和读 response header。`HttpURLConnection` 没有 OkHttp 那样的 DNS/TLS 回调，几个 Java 方法的时间点拼不出完整的协议阶段；需要 DNS、TLS 或重试细节时，只能结合实现可用的回调、受控 Native 观测或服务端 trace。
 
-
-`URL.openStream()` 在 Android 17 上直接调用 `openConnection().getInputStream()`。这里的内部调用在系统类里，只改应用的 `openConnection()` 调用点捕获不到它。桥接层还要保留调用方依赖的类型：如果原代码会强转成 `HttpURLConnection` 或 `HttpsURLConnection`，返回一个普通 `URLConnection` 包装器就会让强转失败。对非 HTTP 协议，直接交还原实现。
+`URL.openStream()` 直接调用 `openConnection().getInputStream()`。这里的内部调用在系统类里，只改应用的 `openConnection()` 调用点捕获不到它。桥接层还要保留调用方依赖的类型：如果原代码会强转成 `HttpURLConnection` 或 `HttpsURLConnection`，返回一个普通 `URLConnection` 包装器就会让强转失败。对非 HTTP 协议，直接交还原实现。
 
 依赖 class 能否被 `InstrumentationScope.ALL` 处理，还受打包形式、动态加载、混淆和插件版本影响。构建时要输出“扫描 class 数、命中调用点数、排除原因”，再用 fixture（固定输入的测试样例）覆盖 AAR/JAR（Android/Java 依赖包格式）、Proxy 重载、异常和 R8（Android 代码压缩与优化工具）构建。
 
 ## 6. Cronet、PLT Hook 与 eBPF 的能力边界
 
-OkHttp 和 `HttpURLConnection` 之外，请求还可能走 Cronet、Native 库或系统层。这三类入口的取数手段各不相同：官方 metrics、PLT/GOT Hook 与 eBPF 各覆盖一段，能力范围也各有前提。
+OkHttp 和 `HttpURLConnection` 之外，请求还可能走 Cronet、Native 库或系统层。到了这三类入口，我们要换取数手段：官方 metrics、PLT/GOT Hook 与 eBPF 各覆盖一段，能力范围也各有前提。
 
 ### 6.1 Cronet 官方 metrics 的字段语义
 
-Cronet 支持 HTTP/1.1、HTTP/2 和 HTTP/3 over QUIC，实际可用的协议和指标要看 provider（提供实现的组件）及其版本。使用 Google Play 服务时，先等 `CronetProviderInstaller.installProvider(context)` 成功再建 `CronetEngine`。设备加载不了这个实现时，可以显式引入 `cronet-fallback`，但不能假定后备实现有相同的协议和指标。
+Cronet 支持 HTTP/1.1、HTTP/2 和 HTTP/3 over QUIC，实际可用的协议和指标要看 provider（提供实现的组件）及其版本。使用 Google Play 服务时，先等 `CronetProviderInstaller.installProvider(context)` 成功再建 `CronetEngine`。设备加载不了这个实现时，可以显式引入 `cronet-fallback`，后备实现的协议和指标要按它自己的版本重新核对。
 
-在支持完成监听的实现上，用 `CronetEngine.addRequestFinishedListener()` 注册监听器。创建请求时用 `UrlRequest.Builder.addRequestAnnotation()` 附上不含敏感信息的 request id，完成后在 `onRequestFinished()` 里从 `getAnnotations()` 取回，再读 `getMetrics()`。监听器用自己的执行器，回调到达的时间不能代替 `getRequestEnd()`。
+在支持完成监听的实现上，用 `CronetEngine.addRequestFinishedListener()` 注册监听器。创建请求时用 `UrlRequest.Builder.addRequestAnnotation()` 附上不含敏感信息的 request id，完成后在 `onRequestFinished()` 里从 `getAnnotations()` 取回，再读 `getMetrics()`。监听器用自己的执行器，回调到达的时刻要和 `getRequestEnd()` 分开看。
 
-`getTtfbMs()` 能直接拿来和别的客户端比首字节时间吗？在 Chromium `fe8f6a81` 的 Android 原生 `UrlRequest` 路径上，不能。API 注释写的是响应头首字节，实际传到 Java 的却是响应头读完的时间。重定向还会改变计时起点：
+`getTtfbMs()` 能直接拿来和别的客户端比首字节时间吗？在 Chromium `fe8f6a81` 的 Android 原生 `UrlRequest` 路径上，它量的是另一回事：API 注释写的是响应头首字节，实际传到 Java 的却是响应头读完的时间。重定向还会改变计时起点：
 
 | 字段 | 这个版本如何取值 | 看板怎么用 |
 | --- | --- | --- |
@@ -862,11 +848,11 @@ Cronet 支持 HTTP/1.1、HTTP/2 和 HTTP/3 over QUIC，实际可用的协议和�
 
 源码注释提到将来移除这两个毫秒接口，但该版本没有标记弃用，也还没提供逐跳指标链。要观察每一跳，可以在 `onRedirectReceived()` 里记状态码和脱敏路由；决定继续时还要调用 `followRedirect()`。
 
-采集器别替业务多读一次。每次 `onResponseStarted()` 或 `onReadCompleted()` 最多对应一次 `read()`，不取消又不继续读，请求就会停在这里。`read()` 要用直接分配的 `ByteBuffer`，下次回调前不要读写交给 Cronet 的数据，也不要改动缓冲区的位置或上限。
+读取的节奏交给业务，采集器只旁观。每次 `onResponseStarted()` 或 `onReadCompleted()` 最多对应一次 `read()`，不取消又不继续读，请求就会停在这里。`read()` 要用直接分配的 `ByteBuffer`，下次回调前交给 Cronet 的数据保持原样：既不读写，也不改动缓冲区的位置或上限。
 
 按 `Metrics` 文档，除推送外，阶段起点表示请求开始等待该事件的时刻。没有等待时，起止时间可以相同；没采到、没走到或不适用的时间留 `null`。复用 socket 时，DNS、connect 和 SSL 时间为空。TCP 上的 HTTPS 要等 TLS 完成才到 `connectEnd`；QUIC 的 SSL 与 connect 区间重合，0-RTT 下 `connectEnd` 还可能晚于 `sendingStart`。
 
-上表只对应这份源码。对实际安装的 provider，可以让测试服务分段发送响应头，再加一跳可控延迟的重定向，分别看首段到达、响应头结束和前一跳延迟会影响哪些字段。两个毫秒值和传输字节数都可能为 `null`。和 OkHttp 共用一套 schema 时，保留 `metric_source`、provider、版本与 `timestamp_semantics`（时间戳代表的事件边界），确认采样点一致再汇总。
+上表只对应这份源码。对实际安装的 provider，可以让测试服务分段发送响应头，再加一跳可控延迟的重定向，分别看首段到达、响应头结束和前一跳延迟会影响哪些字段。两个毫秒值和传输字节数都可能为 `null`。和 OkHttp 共用一套 schema 时，保留 `metric_source`、provider、版本与 `timestamp_semantics`（时间戳对应的是哪个事件的时刻），确认采样点一致再汇总。
 
 ### 6.2 PLT/GOT Hook 的覆盖范围
 
@@ -885,7 +871,6 @@ Native 兜底常见目标包括：
 2. `send/recv` 看不到 TCP 重传：重传发生在内核 TCP 栈，用户态 QUIC 的重传又属于协议库。socket 调用失败和“发生重传”是两回事。
 3. 如果目标产物把 TLS 实现静态链接进网络库，或隐藏符号、内联调用、直接执行 syscall（系统调用），对应调用就可能不经过动态符号入口。要按实际交付的二进制文件确认覆盖范围。
 
-
 Bionic（Android 的 C 标准库）的 `socket()` 仍通过 `NetdClientDispatch` 分派，dynamic linker（动态链接器）负责 ELF 装载与符号解析。这个源码事实只说明存在潜在调用路径，离“所有网络请求都能 Hook 到”还差得远。Hook 实现还要处理线程局部的递归调用保护、原始函数解析、`errno` 保存恢复、fork（从当前进程创建子进程）与动态加载、ABI（Application Binary Interface，应用二进制接口）和 16 KiB page size（内存页大小）兼容，并在故障时自动关闭采集。
 
 <!-- gracker-diagram: ch17-08-26-hook-guard -->
@@ -893,23 +878,22 @@ Bionic（Android 的 C 标准库）的 `socket()` 仍通过 `NetdClientDispatch`
 
 图：Native 代理要防止递归，保留原函数的返回值和错误状态，采集出错时及时停用。
 
-Android 15 起，AOSP 支持 16 KiB 内存页。检查原生库时，既要看 ELF 段对齐，也要看未压缩 `.so` 在 APK 中的 ZIP 对齐。官方建议用 AGP 8.5.1 或更高版本打包未压缩库；暂时不能升级时，可改用压缩库，但仍要检查 ELF 对齐。NDK r28 起默认按 16 KiB 对齐编译。预编译依赖仍要逐个检查，运行时不能假定页大小固定为 4 KiB。
+Android 15 起，AOSP 支持 16 KiB 内存页。检查原生库时，既要看 ELF 段对齐，也要看未压缩 `.so` 在 APK 中的 ZIP 对齐。官方建议用 AGP 8.5.1 或更高版本打包未压缩库；暂时升级不了的团队，可改用压缩库，但仍要检查 ELF 对齐。NDK r28 起默认按 16 KiB 对齐编译。预编译依赖仍要逐个检查，运行时的页大小也以设备实际值为准，4 KiB 只是其中一种配置。
 
-按 Google Play 的发布要求，面向 64 位设备且目标 API 为 35 或更高的应用须支持 16 KiB 页。官方兼容指南注明，从 2027 年 2 月 1 日起，不符合要求的更新将无法发布。
+按 Google Play 的发布要求，面向 64 位设备且目标 API 为 35 或更高的应用须支持 16 KiB 页。官方兼容指南注明，从 2027 年 2 月 1 日起，只有符合要求的更新才能发布。
 
 所以只要网络库提供稳定回调，我们就优先接回调；PLT Hook 更适合当作覆盖范围已验证、先向少量设备开放并随时可撤回的后备观测，补回调盖不到的部分。
 
 ### 6.3 eBPF 的适用环境
 
-普通应用要先看自己的流量，可以读 `TrafficStats.getUidRxBytes()` 和 `getUidTxBytes()`。这是自设备启动以来、跨网络接口的网络层累计值，包含 TCP 和 UDP。Android 7.0（API 24）起，这两个方法只对调用方自己的 UID 返回统计，查询其他 UID 返回 `UNSUPPORTED`。前后取差能看这段时间的流量，分不出其中哪条请求用了多少。
+普通应用想先看自己的流量时，我们可以读 `TrafficStats.getUidRxBytes()` 和 `getUidTxBytes()`。这是自设备启动以来、跨网络接口的网络层累计值，包含 TCP 和 UDP。Android 7.0（API 24）起，这两个方法只对调用方自己的 UID 返回统计，查询其他 UID 返回 `UNSUPPORTED`。前后取差能看这段时间的流量，分不出其中哪条请求用了多少。
 
-eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事件上运行。Android 17 的 `bpfloader.te` 用 `neverallow` 将 `prog_load` 限定在 `bpfloader` 域。能读某张统计表不代表能加载新程序；还要分别核对内核权限、SELinux 安全域，以及保留对象引用和绑定探针所需的权限。适用场景包括：
+eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事件上运行。`bpfloader.te` 用 `neverallow` 将 `prog_load` 限定在 `bpfloader` 域。读统计表的权限和加载新程序的权限要分开看：后者还要分别核对内核权限、SELinux 安全域，以及保留对象引用和绑定探针所需的权限。适用场景包括：
 
 - ROM（设备系统镜像）或系统组件。
 - 具有所需系统特权的企业专管设备或设备代理；设备管理权限或用户授权本身不授予 BPF 加载权限。
-- 具备相应权限的工程机诊断工具；仅有 root 身份也不能推断 SELinux 允许加载程序。
+- 具备相应权限的工程机诊断工具；仅有 root 身份时，SELinux 是否放行加载程序仍要单独确认。
 - CI（持续集成）实验室或线下复现环境。
-
 
 本文对照的内核是 `android17-6.18-2026-06_r6`，设备实际运行的内核未必是 6.18。在有权限的环境里，先查设备配置与可用的 tracepoint（内核跟踪点）。例如，这条内核线的 `tcp_probe` 带有平滑 RTT 字段 `srtt`，`tcp_retransmit_skb` 记录 TCP 重传事件。结合 socket 错误和 UID 统计能定位到连接，但从这些计数和传输层事件里读不出加密请求的 URL、header 或 stream 归属。
 
@@ -932,7 +916,6 @@ eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事
 - Query（URL 中 `?` 后的参数），value 默认全部丢弃；key 也可能带业务含义，只保留允许清单中的名称。
 - Fragment（URL 中 `#` 后的片段）本就不发给 HTTP 服务端，APM 也不采集。
 
-
 ### 7.2 Header
 
 - 默认允许清单可包含 `content-type`、受控的 `content-length` 与专用 trace id。
@@ -951,15 +934,13 @@ eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事
 
 满足这些条件后才可以截取 body。对未知文本、二进制、multipart（一个 body 中容纳多个部分的格式）和文件上传，只记录类型、长度区间和成功/失败；文件名与本地路径留在样本之外。
 
-
 ### 7.4 标识符与删除
 
 普通 hash 只是可关联的假名：手机号或邮箱的可能取值有限，攻击者仍可枚举原文并比对结果。优先不采用户标识；确需关联时，改用服务端管理、定期轮换的 HMAC key（计算带密钥摘要所用的密钥），并把用途限制在约定窗口内。request sample 与身份映射放进相互隔离的存储系统，支持按用户删除、到期清理、按法规要求限定数据存储地区和权限审计。
 
-
 ## 8. 开销控制与自监控
 
-`EventListener` 要求回调快速返回，不获取外部锁，不修改事件参数，不抛异常，也不能重入客户端。除了第 2.2 节的事件数上限，我们还要给回调耗时、内存和上报流量设预算：
+`EventListener` 要求回调快速返回，并与客户端保持隔离：获取外部锁、修改事件参数、抛异常和重入客户端都在禁止之列。除了第 2.2 节的事件数上限，我们还要给回调耗时、内存和上报流量设预算：
 
 - 回调只读取时间、枚举和计数，写入固定大小结构或有界 ring buffer（写满后按既定策略处理的环形缓冲区）。
 - 示例用同一进程内的 `System.nanoTime()` 算差值，不和日期时间相减。Android 上它不计深度睡眠；若要把休眠也算进等待时间，创建 factory 时把 `clock` 换成 `SystemClock::elapsedRealtimeNanos`，起止两端用同一个时钟。
@@ -972,10 +953,9 @@ eBPF（extended Berkeley Packet Filter）允许受验证的小程序在内核事
 
 对象池不一定比小型 DTO（Data Transfer Object，只承载字段的数据对象）更省：池本身会带来锁、生命周期和残留数据风险，先用基准测试证明对象分配真是瓶颈再上池。采集器至少自报 callback p50/p95/p99（第 50、95、99 百分位回调耗时），以及分配量、队列深度、丢弃率和上报字节。超出预算时依次停 body 采集、降成功样本率、再降失败样本率，让诊断价值更高的失败样本留得更久。
 
-
 ## 9. HTTP/3 / QUIC 的字段要显式区分
 
-QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合。复用一条已建立的 HTTP/3 连接时，每个请求仍用独立的请求流。0-RTT 则发生在新连接上：客户端可以借助之前的会话信息，在握手确认前发送早期数据。服务端可能拒绝早期数据，应用也要考虑重放风险。看到发送早于握手确认，不能据此判定复用了旧连接。
+HTTP/3 的字段要单独区分，原因就在 QUIC：它基于 UDP，传输握手与 TLS 1.3 紧密结合。复用一条已建立的 HTTP/3 连接时，每个请求仍用独立的请求流。0-RTT 则发生在新连接上：客户端可以借助之前的会话信息，在握手确认前发送早期数据。服务端可能拒绝早期数据，应用也要考虑重放风险。看到发送早于握手确认，我们先想到 0-RTT，连接是否复用要另找依据。
 
 我们的做法是保留协议无关的上层字段，同时补充传输语义：
 
@@ -991,7 +971,6 @@ QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合。复用一条已建立�
 
 0-RTT 下请求发送可能早于握手确认，各阶段也就不再严格按“前一个结束、下一个才开始”的顺序发生。`connectEnd - connectStart` 仍可作为库定义的 transport 区间，只是别强行把它放到 sending 之前。跨 HTTP/2 与 HTTP/3 比较时，优先看定义一致的请求耗时、成功率和吞吐，再按 transport 分组看连接指标。TTFB 只在有首字节观测依据时比较，OkHttp 的 header 回调差值单列。
 
-
 ## 10. 一套可维护的接入顺序
 
 工程接入上，我们按覆盖率与风险逐步推进：
@@ -1006,7 +985,6 @@ QUIC 基于 UDP，传输握手与 TLS 1.3 紧密结合。复用一条已建立�
 8. 用可控 DNS 延迟、代理故障、TLS 失败、限速/丢包和 HTTP/3 测试服务校验每个字段；事件证明不了的字段保留为空。
 
 扩展到 WebView、gRPC（基于 RPC 与 HTTP/2 等协议的调用框架）或自研 RPC 时，不必把它们伪装成 OkHttp：各客户端先保留原生事件，再映射到共有的 call、route 和 exchange 概念；对不齐的阶段用 `metric_source` 和 `timestamp_semantics` 明示差异。
-
 
 ## 11. 源码锚点与参考资料
 
