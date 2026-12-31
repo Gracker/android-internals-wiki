@@ -2,7 +2,7 @@
 title: Android 17 平台 Rust 性能边界：Binder、CXX 与 Soong
 chapter: '18.7'
 section: '18.7'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
 tags:
   - rust
@@ -20,9 +20,12 @@ related_chapters:
 - '3.6'
 - '15.2'
 - '20.10'
-last_verified: '2026-12-13'
-last_verified_against: AOSP android-17.0.0_r1 (Keystore2 / DnsResolver / UWB / Bluetooth / VirtualizationService / libbinder_rs / Soong Rust / Soong C++ exception defaults / CXX 1.0.189 Result code generation / android-crates-io / crate_tool); official Android Rust, AIDL backend, Scudo, and CXX Result documentation
-last_source_verified_at: '2026-12-13T10:40:32+08:00'
+last_verified: '2026-12-31'
+last_verified_against: >-
+  2026-12-31 (scoped): AOSP android-17.0.0_r1 (Rust AIDL crate, Soong Rust ThinLTO, libmeminfo PSS), rustc 1.93.1 LTO and Android memory overview.
+  2026-12-13: AOSP android-17.0.0_r1 (Keystore2 / DnsResolver / UWB / Bluetooth / VirtualizationService / libbinder_rs / Soong Rust / Soong C++ exception defaults / CXX 1.0.189 Result code generation / android-crates-io / crate_tool); official Android Rust, AIDL backend, Scudo, and CXX Result documentation
+last_source_verified_at: '2026-12-31T21:39:45+08:00'
+last_rework_at: '2026-12-31T21:41:27+08:00'
 last_idle_audit_at: '2026-12-13T10:40:32+08:00'
 confidence: high
 sources:
@@ -68,6 +71,18 @@ sources:
   path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/config/global.go
 - type: aosp
   path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/compiler.go
+- type: aosp
+  path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/builder.go
+- type: aosp
+  path: https://android.googlesource.com/platform/system/tools/aidl/+/refs/tags/android-17.0.0_r1/build/aidl_interface_backends.go
+- type: aosp
+  path: https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/procmeminfo.cpp
+- type: official
+  path: https://developer.android.com/topic/performance/memory-overview?hl=en
+- type: official
+  path: https://doc.rust-lang.org/1.93.1/rustc/codegen-options/index.html#lto
+- type: official
+  path: https://doc.rust-lang.org/1.93.1/rustc/linker-plugin-lto.html
 - type: aosp
   path: https://android.googlesource.com/platform/build/soong/+/refs/tags/android-17.0.0_r1/rust/library.go
 - type: aosp
@@ -200,7 +215,7 @@ extern "C" 声明的是 C 调用约定；结构体还要配上相应的 repr(C) 
 - 生成的桥接代码可能做分支、长度校验、分配或析构；
 - 回调频率过高会放大每次固定成本。
 
-跨 Rust/C++ 编译单元的调用通常互不内联，这和 LTO 配置直接相关。Soong `compiler.go` 对 `lto` 属性的注释写得很清楚：它控制的是最终 Rust 链接的 LTO，cross-language LTO（跨语言链接期优化）在它管辖之外。所以 r1 默认的 ThinLTO（链接期的轻量级全程序优化）能优化的是 Rust crate（Rust 编译与依赖单元）依赖图；至于 Rust/C++ 之间的调用会不会被跨语言内联，这个默认值本身给不出答案。
+Rust 和 C++ 分开编译时，跨语言调用通常不会被内联。r1 默认开启的 ThinLTO 可以跨 Rust crate 优化代码。按 Soong `compiler.go` 里的注释，`lto` 属性只控制 Rust 最终链接时是否做 LTO，不控制 cross-language LTO（跨语言链接期优化）。要判断某次 Rust/C++ 调用有没有被内联，先核对两侧的编译选项和最终链接命令，再看调用处的反汇编。
 
 
 数据是否复制取决于接口形态。下面的 CXX bridge 例子用借用 slice 传递指针和长度：
@@ -368,7 +383,9 @@ safe Rust 的类型规则能挡住数据 race（多个线程无同步地读写�
 
 先看体积从哪来：泛型单态化（按具体类型各生成一份代码）、内联、async state machine、格式化和错误上下文，都可能扩大 ELF 的 `.text` 代码段。
 
-动态链接可能共享文件代码页；rlib 是静态依赖归档，最终去重、删除与跨 crate 优化仍受可见性、链接和 LTO 配置影响。静态链接下，每份代码是否被复制、未用代码是否消失，同样要看具体产物。所以两种策略下，文件体积、PSS（按比例分摊共享页的进程内存指标）、启动 relocation（动态重定位）和 i-cache 的行为要分别测量。
+动态链接时，多个进程可以共享同一份代码页。统计进程内存占用时，共享页按比例计入各进程的 PSS（Proportional Set Size）。
+
+rlib 是静态依赖归档。代码去重、删除和跨 crate 优化都受可见性、链接方式和 LTO 配置影响。静态链接后，同一段代码保留了几份、未用代码有没有被删掉，要看最终产物。比较两种链接方式时，文件体积、PSS、启动 relocation（动态重定位）和 i-cache 的行为要分开测。
 
 Soong 在 r1 默认开启 Rust ThinLTO；Keystore2 又显式设置 `prefer_rlib: true`。该注释回顾的是历史：Android S 时 keystore2 是 /system 上唯一使用动态 Rust 的进程，因此保留 prefer_rlib。所以这段注释说的是 Android S 当时按组件算出来的取舍；Android 17 全系统是否仍只有一个 Rust 进程、收益是否重测过，都要另找依据，推广到所有 Rust 服务也缺少依据。
 
@@ -437,7 +454,7 @@ Soong 注释指出 ThinLTO 对 Rust code size 收益很大，生产构建若要�
 - 1 KiB、64 KiB、1 MiB payload 的转换是否复制？
 - Java→Rust Binder 与 Java→C++ Binder 在等价空服务中的差异是多少？
 - Rust 服务的 CPU 时间花在 bridge、锁、allocator、Binder 或业务代码中的哪一项？
-- static Rust std 与 dynamic linkage 对文件体积、PSS（Proportional Set Size）和启动 relocation 有什么影响？
+- Rust 标准库分别采用静态链接和动态链接时，文件体积、PSS 和启动时的重定位开销有什么差别？
 
 “Rust 服务快不快”这种问法要先落到可测的对象上；我们把业务语义、输入、线程数、CPU affinity（把线程限制到指定 CPU）、编译配置和设备温度固定下来，再决定用什么工具。
 
