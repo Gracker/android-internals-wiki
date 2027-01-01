@@ -36492,6 +36492,106 @@
       "summary": "第 4 轮 cn-rewrite 确认的结构下限：5 行 [源码锚点: …] 来源标记与 pinning 括注内的「无法」让两个 H2 停在 1.0 / 0.3，compare 只剩「我们」+1",
       "type": "style-jargon-floor",
       "updated_at": "2027-01-01T14:08:20.172044+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
+      "close_note": "依 ApplicationExitInfo#getTraceInputStream、MemoryLimiter.onLimitExceeded 与 Android 17 行为文档，区分 ANR、API 31 原生 tombstone、堆图回调及 37.0/37.1 和 37.2 退出原因；补全 status 与 SIGKILL 的解释。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-140526-bb6ff1f0",
+      "created_at": "2027-01-01T14:27:00.065578+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-140526-bb6ff1f0",
+      "details": "§7 正文和图注误导读者从 REASON_LOW_MEMORY 取堆图；系统限额和低内存终止须分辨。",
+      "id": "AIW-23.2-exit-trace-vs-heapgraph",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-01-140526-20270101-140526-bb6ff1f0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md"
+      ],
+      "status": "fixed",
+      "summary": "退出记录把低内存终止与堆转储交付混为一谈，示例未保存 status",
+      "type": "api-contract",
+      "updated_at": "2027-01-01T14:27:00.141115+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
+      "close_note": "核对 ProfilingService 的专用限频分支、异常标签及队列期限；样例按 triggerType 分流，保留 tag，将监听与配置启停分开。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-140526-bb6ff1f0",
+      "created_at": "2027-01-01T14:27:00.216440+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-140526-bb6ff1f0",
+      "details": "§6.1、§6.3 同一 UID 的其他结果不能全归到内存事件；内存超限采用专用限频。",
+      "id": "AIW-23.2-profiling-anomaly-routing",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-01-140526-20270101-140526-bb6ff1f0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md"
+      ],
+      "status": "fixed",
+      "summary": "全局结果未分流，且将通用冷却期套用于所有 anomaly",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-01T14:27:00.291091+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
+      "close_note": "依 ART Hprof::Dump、DumpToDdmsDirect、Configs 和 ProfilingService 区分文件、DDMS、HeapGraph 与内存超限 ZIP。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-140526-bb6ff1f0",
+      "created_at": "2027-01-01T14:27:00.371183+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-140526-bb6ff1f0",
+      "details": "§6.2 DDMS 持有完整缓冲区；ProfilingManager 交付的堆图不能按 HPROF 解析。",
+      "id": "AIW-23.2-hprof-ddms-output",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-01-140526-20270101-140526-bb6ff1f0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md"
+      ],
+      "status": "fixed",
+      "summary": "将 HPROF 文件写出方式泛化到 DDMS，未交代系统堆图的文件格式",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-01T14:27:00.449411+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
+      "close_note": "据 Sensors Overview 与 SensorManager API 限定 API 28 起的后台行为、一次性触发器和按传感器注销，补入前台服务启动限制。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-140526-bb6ff1f0",
+      "created_at": "2027-01-01T14:27:00.531139+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-140526-bb6ff1f0",
+      "details": "§2.2 生命周期所有权与后台收取传感器事件的资格不同。",
+      "id": "AIW-23.2-sensor-background-ownership",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-01-140526-20270101-140526-bb6ff1f0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md"
+      ],
+      "status": "fixed",
+      "summary": "普通 Service 或进程组件不能保证后台传感器采集",
+      "type": "version-boundary",
+      "updated_at": "2027-01-01T14:27:00.609012+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
+      "close_note": "核对 v2.14 ObjectWatcher 与 HeapDumpTrigger，改用 expectWeaklyReachable 并区分首次标记和 GC 后复查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-140526-bb6ff1f0",
+      "created_at": "2027-01-01T14:27:00.686972+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-140526-bb6ff1f0",
+      "details": "§4 版本化代码与通用指南的简化步骤不同。",
+      "id": "AIW-23.2-leakcanary-214-retained-order",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-01-140526-20270101-140526-bb6ff1f0-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md"
+      ],
+      "status": "fixed",
+      "summary": "LeakCanary 自定义观察沿用已弃用的 watch，并把 retained 标记放在 GC 之后",
+      "type": "deprecated-api",
+      "updated_at": "2027-01-01T14:27:00.762846+08:00"
     }
   ],
   "schema_version": 1
