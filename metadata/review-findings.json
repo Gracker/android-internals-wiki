@@ -36592,6 +36592,143 @@
       "summary": "LeakCanary 自定义观察沿用已弃用的 watch，并把 retained 标记放在 GC 之后",
       "type": "deprecated-api",
       "updated_at": "2027-01-01T14:27:00.762846+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/12-apm-client-architecture.md",
+      "close_note": "§3：Chromium WebView 使用宿主上下文，按受影响的 WebView 回调。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-143526-idle-audit-16b745ac",
+      "created_at": "2027-01-01T14:55:59.171773+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-143526-idle-audit-16b745ac",
+      "details": "§3：Chromium WebView 使用宿主上下文，按受影响的 WebView 回调。",
+      "id": "finding-fe5d8c44cc18",
+      "log_path": "logs/audit/2027-01-01-20270101-143526-idle-audit-16b745ac-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://chromium.googlesource.com/chromium/src/+/main/android_webview/renderer/README.md"
+      ],
+      "status": "fixed",
+      "summary": "渲染进程名不能证明 WebView 沙箱运行在 provider 上下文",
+      "type": "process-scope",
+      "updated_at": "2027-01-01T14:55:59.249130+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/12-apm-client-architecture.md",
+      "close_note": "§3.2、§8：同时修正退出诊断与断路条件，分开记录缺失和失败。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-143526-idle-audit-16b745ac",
+      "created_at": "2027-01-01T14:55:59.326624+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-143526-idle-audit-16b745ac",
+      "details": "§3.2、§8：同时修正退出诊断与断路条件，分开记录缺失和失败。",
+      "id": "finding-092504fb3635",
+      "log_path": "logs/audit/2027-01-01-20270101-143526-idle-audit-16b745ac-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#1000",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/os/NativeTombstoneManager.java#314",
+        "https://developer.android.com/reference/android/content/ComponentCallbacks2"
+      ],
+      "status": "fixed",
+      "summary": "区分系统低内存终止、Java OOM 和退出记录中的 trace",
+      "type": "exit-attribution",
+      "updated_at": "2027-01-01T14:55:59.412768+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/12-apm-client-architecture.md",
+      "close_note": "§4、§7、§10：限定 force 和 CRC 的承诺，区分 SEALED、ACKED、过期和占用状态。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-143526-idle-audit-16b745ac",
+      "created_at": "2027-01-01T14:55:59.492755+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-143526-idle-audit-16b745ac",
+      "details": "§4、§7、§10：限定 force 和 CRC 的承诺，区分 SEALED、ACKED、过期和占用状态。",
+      "id": "finding-35cfb39168fc",
+      "log_path": "logs/audit/2027-01-01-20270101-143526-idle-audit-16b745ac-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/java/nio/MappedByteBuffer",
+        "https://man7.org/linux/man-pages/man2/fsync.2.html",
+        "https://www.rfc-editor.org/rfc/rfc3385.html",
+        "https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3",
+        "https://developer.android.com/identity/data/autobackup"
+      ],
+      "status": "fixed",
+      "summary": "校验通过和分片封口均不足以确认数据可删除或必达",
+      "type": "persistence-boundary",
+      "updated_at": "2027-01-01T14:55:59.568770+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/12-apm-client-architecture.md",
+      "close_note": "§5、§10：区分二进制和 JSON、临时授权和导出副本，按系统与 target SDK 检查两套备份规则。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-143526-idle-audit-16b745ac",
+      "created_at": "2027-01-01T14:55:59.644376+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-143526-idle-audit-16b745ac",
+      "details": "§5、§10：区分二进制和 JSON、临时授权和导出副本，按系统与 target SDK 检查两套备份规则。",
+      "id": "finding-93821a48bcf1",
+      "log_path": "logs/audit/2027-01-01-20270101-143526-idle-audit-16b745ac-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://protobuf.dev/programming-guides/proto3/",
+        "https://developer.android.com/identity/data/autobackup",
+        "https://developer.android.com/reference/androidx/core/content/FileProvider"
+      ],
+      "status": "fixed",
+      "summary": "未知字段保留与诊断文件清理取决于数据转换和存储路径",
+      "type": "data-lifecycle",
+      "updated_at": "2027-01-01T14:55:59.721433+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/12-apm-client-architecture.md",
+      "close_note": "§3、§6、§7、§10：标出 API 边界、采集条件和文件生命周期，区分主动采集与系统触发、调度与配额。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-143526-idle-audit-16b745ac",
+      "created_at": "2027-01-01T14:55:59.801142+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-143526-idle-audit-16b745ac",
+      "details": "§3、§6、§7、§10：标出 API 边界、采集条件和文件生命周期，区分主动采集与系统触发、调度与配额。",
+      "id": "finding-46d90b32743e",
+      "log_path": "logs/audit/2027-01-01-20270101-143526-idle-audit-16b745ac-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/Trace",
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture",
+        "https://developer.android.com/reference/android/os/ProfilingTrigger",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/android-17.0.0_r1/framework/java/android/os/ProfilingServiceHelper.java#159",
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture",
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/upload-worker",
+        "https://developer.android.com/develop/background-work/background-tasks/persistent",
+        "https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running"
+      ],
+      "status": "fixed",
+      "summary": "端侧 Trace、ProfilingManager 与 WorkManager 的版本和交付条件不完整",
+      "type": "api-availability",
+      "updated_at": "2027-01-01T14:55:59.880528+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/12-apm-client-architecture.md",
+      "close_note": "§9：Java/Kotlin 分配录制需 debuggable；CPU 同线程取差并跳过 -1，发布比例按示例理解。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-143526-idle-audit-16b745ac",
+      "created_at": "2027-01-01T14:55:59.960183+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-143526-idle-audit-16b745ac",
+      "details": "§9：Java/Kotlin 分配录制需 debuggable；CPU 同线程取差并跳过 -1，发布比例按示例理解。",
+      "id": "finding-4f00654de715",
+      "log_path": "logs/audit/2027-01-01-20270101-143526-idle-audit-16b745ac-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/Debug",
+        "https://developer.android.com/studio/profile/record-java-kotlin-allocations"
+      ],
+      "status": "fixed",
+      "summary": "Java 分配校准的构建条件与线程 CPU 计数口径有误",
+      "type": "metric-scope",
+      "updated_at": "2027-01-01T14:56:00.038113+08:00"
     }
   ],
   "schema_version": 1
