@@ -1,7 +1,7 @@
 ---
 title: 内存泄漏检测与治理
 chapter: '23.2'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 8.0 (API 26) - Android 17 (API 37); ProfilingManager-specific sections require API 35/37 as noted
 tags:
   - memory-leak
@@ -17,12 +17,17 @@ last_source_verified_at: '2026-11-08T22:40:43+08:00'
 last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；ProfilingManager、ProfilingTrigger 与 ProfilingService 基线源码；MemoryLimiter、ApplicationExitInfo 与 ActivityManager 官方文档；LeakCanary 工作原理文档；KOOM v2.2.3 发布说明与 tag README；Perfetto heapprofd 与 ART HPROF / HeapGraph 源码
 last_review_finalize_at: '2026-08-15T06:44:28+08:00'
 last_idle_audit_at: '2026-11-08T22:40:43+08:00'
+last_rework_at: '2027-01-01T13:37:26+08:00'
 verification_scope_note: 来源核验不包含目标 Android 设备实测；货拉拉案例数字沿用原始复盘，未重新测量。
 confidence: high
 last_draft_polish_at: '2026-08-15T06:44:28+08:00'
 sources:
 - type: aosp
   path: https://android.googlesource.com/platform/manifest/+/refs/tags/android-17.0.0_r1/
+- type: aosp
+  path: https://android.googlesource.com/platform/external/kotlinx.coroutines/+/refs/tags/android-17.0.0_r1/kotlinx-coroutines-core/common/src/flow/Builders.kt#253
+- type: aosp
+  path: https://android.googlesource.com/platform/external/kotlinx.coroutines/+/refs/tags/android-17.0.0_r1/kotlinx-coroutines-core/common/src/channels/Produce.kt#22
 - type: aosp
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java
 - type: aosp
@@ -287,7 +292,7 @@ fun NetworkState(source: NetworkStateSource) {
 
 ### 2.7 Kotlin Coroutine 与 Flow 的生命周期
 
-协程泄漏的根源仍是生命周期长短不匹配。我们先看 scope 放在哪：scope 决定协程的父子关系与取消的传播范围，页面任务放进 `GlobalScope` 或其他进程级 scope，就等于放弃了随页面取消的时机。Fragment View 相关的收集任务应绑定 `viewLifecycleOwner`，回调式 API 转为 `callbackFlow` 时，listener（结果监听器）的移除写进 `awaitClose`。
+协程泄漏的根源仍是生命周期长短不匹配。我们先看 scope 放在哪：scope 决定协程的父子关系与取消的传播范围，页面任务放进 `GlobalScope` 或其他进程级 scope，就等于放弃了随页面取消的时机。Fragment View 相关的收集任务应绑定 `viewLifecycleOwner`。
 
 ```kotlin
 class FeedFragment : Fragment(R.layout.feed) {
@@ -304,6 +309,8 @@ class FeedFragment : Fragment(R.layout.feed) {
 ```
 
 这段写法让收集任务随 View 生命周期停止和重启。Fragment 本体仍在 back stack、但 View 已销毁时，不会继续把旧 View 树留在收集回调里。Compose 场景对应使用 `LaunchedEffect`、`DisposableEffect`、`collectAsStateWithLifecycle` 等与组合生命周期绑定的入口。
+
+用 `callbackFlow` 封装会多次回调的 API 时，在 `awaitClose` 里注销先前注册的结果监听器。取消收集或关闭通道时，协程会执行这段清理代码。注销和回调可能同时发生，外部 API 的注册和注销方法都要保证线程安全。
 
 ### 2.8 JNI 引用与显式关闭资源
 
