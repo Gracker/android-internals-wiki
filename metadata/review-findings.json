@@ -36729,6 +36729,23 @@
       "summary": "Java 分配校准的构建条件与线程 CPU 计数口径有误",
       "type": "metric-scope",
       "updated_at": "2027-01-01T14:56:00.038113+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/04-mediastore-photo-picker-transcoding.md",
+      "created_at": "2027-01-01T16:10:27.581222+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20270101-160026-cn-rewrite-2f7948aecadc3106",
+      "details": "第 4 轮 aiw-chinese-rewrite（run 20270101-160026-cn-rewrite-2f7948aecadc3106；此前 changed 轮 20261019-040020 / 20261213-143007 / 20261224-020057 均已 push，另有 20261219-103557 idle-audit 补技术材料与已退役 deepseek-cn 20260924-110036 / 20261002-070034）复核确认的结构下限。12-24 第 3 轮 evidence 的 rank_after.structural_floor 已写明残差是 AVC 双注，但只记在 evidence / Obsidian 报告、未开 finding（12-13 第 2 轮同样未开）；本轮按规则补开，并按快路径 close needs-human-review，不再做「我们」+1。\n\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned。本轮用 style_lint 模块按 rank 口径重算（split_h2 后对 strip_for_prose 结果取 metrics）：全文 cjk 14223、gloss 1.34、neg 0.0、jargon 0.0、regloss 1（AVC）、banned []、我们 30、long_paras 0，与 12-24 第 3 轮 after 值逐项相同；自 432a5a77e 之后没有任何提交再碰本章（目标 sha16 8b662f2e6d6c31ef = worktree = HEAD blob = base blob = origin/master）。\n\n可进 rank 的 H2 两个，只有一个带分：「Photo Picker 选择授权、转码与缓存生命周期」（cjk 6636）1.0 = regloss 1：L976 同一句「标准转换包含 HEVC 8-bit→AVC（H.264），以及设备具备色调映射插件时的 HDR10+ 10-bit→AVC（H.264，高级视频编码） SDR」——同一术语 AVC 两条不同解释，被 style_lint 记为 regloss；compare 的删除括注检查把两条都当作独立的受保护 (术语, 括注) 对（AVC 正文 3 处（含注 2）；表格 L929 / L990 的 AVC/SDR 不计入 prose），本车道一条都删不了、也合并不了。「MediaStore 索引、查询、写入与 Provider 路径」（cjk 7191）0.0；导语 / 全文小结 / 参考资料 均 <800 且 0.0。\n\n本轮 scratch 合并实验三组全部 pass=false：A 去掉 L976 第二处括注 -> [\"删除括注: ['AVC（H.264，高级视频编码）']\", '文风指标没有明显改善（视为无效润色，不应提交）']；B 把第一处统一成「AVC（H.264，高级视频编码）」 -> [\"删除括注: ['AVC（H.264）']\", '文风指标没有明显改善（视为无效润色，不应提交）']；C 把第二处统一成「AVC（H.264）」 -> [\"删除括注: ['AVC（H.264，高级视频编码）']\", '文风指标没有明显改善（视为无效润色，不应提交）']。对照组 D 仅在 H3「视频转码的时间与存储成本」首句加「我们」 -> pass=True，但 regloss 仍为 1、rank 分仍为 1.0，不是一轮有效改写。\n\n正文其他残渣：无 >80 汉字或 ≥2 分号的句子，无 >220 汉字段落（最长 152），无括号后多余空格，无禁用词，无「不是…而是 / 这意味着 / 真正的问题在于 / 的核心是」句式；7 个表格中 1 个（L1193「Photo Picker 与 Android 版本适配表」）直接跟在标题后、无 lead-in 句（零指标影响）；10 处连续双空行（纯空白）。冻结面：L162 表头「必须处理的边界」、L165 表格行「打开操作可能包含权限检查、重定向或转码，不能在列表绑定阶段批量执行」、L489 表格行「先读边界再采样，仍需控制流和 `Bitmap` 生命周期」、L749 表头「授权与内容边界」、L926 表头「Android 17 边界」、L990 表格行「不能依赖路径、存活时间或命中」、L991 表格行「只能依赖仍有效的 URI 授权，不能依赖缓存文件持续存在」、L1153 表格行「包含用户浏览，还可能含云端预加载和 Picker 转码，不能当成启动耗时」、L1193 表头「平台边界」、L1197 表格行「`ACTION_OPEN_DOCUMENT` 会忽略多选最大数量；按文档 URI」（表格列不在本车道可改范围）；H3 标题 L158「MediaStore 访问模型与性能边界」/ L741「Photo Picker 的性能边界」含「边界」（标题不计入 prose 指标，零 rank 影响）。18 处「Android 17」均为导语基线引用块、版本差 / 历史句（L931 Pixel 3 对比、L974 延续 Android 12）、回归矩阵 / 检查清单条目或参考资料链接文字，按规则保留。无「我们」的小节 18 个（其中正文小节 15 个，其余为检查清单 / 参考资料列表）——这是唯一的 compare 杠杆「我们」+1，不是一轮有效改写。\n\n实时 rank --top 80 --exclude-days 3：本章第 27 行（1.0，与 pre-run rank_line 逐字相同），第 20 行阈值 2.0（src/part5-app/ch20-stability/05-oom-webview-renderer-recovery）；本章之上 26 行中 25 行是 iCloud 重名副本、1 行真实章节；12-24 第 3 轮收口时本章在第 80 行（同为 1.0，当时第 20 行阈值 2.0）——分数未变，是上方章节陆续改完后上浮。因此本章每次 cooldown 后都会被重新选中。\n\n处理建议（需人工或允许改括注的 rework 车道在非 cn-rewrite 提交里执行，二选一）：A) L976 第一处改为完整释义「AVC（H.264，高级视频编码）」，第二处改为裸「AVC」；B) 两处统一为同一条释义后，按规则删去同一术语的后文重复加注（单独做 B 的第一步会因其中一对消失而 fail cn-rewrite compare，所以要在 rework / 人工提交里一步完成）。顺手可给 L1193 的表加一句不含数量的 lead-in（如「各能力在平台版本上的可用范围与回退方式如下：」）。合并后最差 H2 1.0→0.0，本章退出 rank 列表；在此之前下一次选中本章时直接 close needs-human-review 引用本 finding（快路径），不再做「我们」+1。",
+      "id": "finding-f0c4d6aecf93",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270101-160026-cn-rewrite-2f7948aecadc3106.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20270101-160026-cn-rewrite-2f7948aecadc3106）；style_lint metrics / split_h2 / strip_for_prose 按 rank 口径实时重算；scratch 合并实验 A/B/C/D"
+      ],
+      "status": "open",
+      "summary": "24.4 AVC 同术语两条不同括注（L976「AVC（H.264）」/「AVC（H.264，高级视频编码）」）构成 rank 结构下限：最差 H2「Photo Picker 选择授权、转码与缓存生命周期」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0，停在 rank --top 80 第 27 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非 cn-rewrite 提交里合并括注对",
+      "type": "style-gloss",
+      "updated_at": "2027-01-01T16:10:27.581222+08:00"
     }
   ],
   "schema_version": 1
