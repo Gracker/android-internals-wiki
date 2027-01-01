@@ -503,6 +503,242 @@
       "status": "appended",
       "title": "不想开会员，我写了一个记账 App"
     },
+    "2027-01-01-tech-bernsteinbear-tiny-proof-checker/Building a tiny proof checker-中文翻译.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805884.0546708,
+      "sha256": "da75fff21be59c52140255e7b374cf7244778e819e0a1b8088fc78919de2121b",
+      "size": 27432,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-bernsteinbear-tiny-proof-checker/Building a tiny proof checker-总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.9085553,
+      "sha256": "95983b0d007ebc104786b0034bb86361838c0c4451b74abdab9304fcae81a7dc",
+      "size": 1359,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-bernsteinbear-tiny-proof-checker/Building a tiny proof checker-篇首总结.md": {
+      "chapter": "待分类",
+      "entry_id": "31fec7eb14ec62fe",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.9084704,
+      "score": 7,
+      "sha256": "d0343f1ce9928df39bf6876c9ffd8ce3d99319b83cee163f5742b6a7f6d4938b",
+      "size": 187,
+      "status": "appended",
+      "title": "Building a tiny proof checker-篇首总结"
+    },
+    "2027-01-01-tech-bernsteinbear-tiny-proof-checker/Building a tiny proof checker.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805436.0154715,
+      "sha256": "f2990e66ae38932878dc6efcd8a5384adc13c50676cb8aaabee8bccef7b08657",
+      "size": 28872,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-berthub-software-development-lost-its-way/How software development lost its way, and how we can continue to make serious software-中文翻译.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805841.8869388,
+      "sha256": "f9ee562b3b5e68716a38f1f7408503cd424d301ca4c83d3208a66af8d98ede87",
+      "size": 19052,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-berthub-software-development-lost-its-way/How software development lost its way, and how we can continue to make serious software-总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.8893867,
+      "sha256": "e755d2522379db5c70cf4a96799a57fd91d36fdf4b828cd5e46729ccdca26ee0",
+      "size": 1995,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-berthub-software-development-lost-its-way/How software development lost its way, and how we can continue to make serious software-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.8892891,
+      "sha256": "f51bf21d4b7f969f06e1a60390a7055b051ab5d1073388b1e047a95dddfee10b",
+      "size": 194,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-berthub-software-development-lost-its-way/How software development lost its way, and how we can continue to make serious software.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805447.2543077,
+      "sha256": "19cb5addb14a28a4f493f6c27324a7bf0f7b19fedb5dc72891c2e6c992d6da6a",
+      "size": 21370,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-claude-sift-beacon/Raw Claude Desktop Cache Evidence：Sift Science（s-cdn.anthropic.com）-中文翻译.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798792493.8753493,
+      "sha256": "24037218c37304246a4e0a096cb2141d0b00dea3d8d42d9e0e682882a0dd737f",
+      "size": 3149,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-claude-sift-beacon/Raw Claude Desktop Cache Evidence：Sift Science（s-cdn.anthropic.com）-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798792504.3848164,
+      "sha256": "465dbb4ccdaf8d68aaa874439cc3fc2bd8341dbba4ab6d439793c30907eaec9a",
+      "size": 158,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-claude-sift-beacon/Raw Claude Desktop Cache Evidence：Sift Science（s-cdn.anthropic.com）.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798792483.5785346,
+      "sha256": "51fb4725ee4f1172e4029453e0425f61b28a38b3ebe43de1e3e504b570af8978",
+      "size": 3071,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-codex-diff-analytics/Codex Desktop sends raw Git diffs to analytics with analytics disabled, including credential-shaped content-中文翻译.md": {
+      "chapter": "ch01-architecture",
+      "entry_id": "581e292400afb043",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798792379.5113153,
+      "score": 13,
+      "sha256": "465cd5b768c6bcc89d1bf98463340ea4a93d42864efc13ba3d3569b19c4820f2",
+      "size": 8893,
+      "status": "appended",
+      "title": "Codex Desktop 在关闭分析上报的情况下仍把原始 Git diff 发给分析端（含密钥形状内容）"
+    },
+    "2027-01-01-tech-codex-diff-analytics/Codex Desktop sends raw Git diffs to analytics with analytics disabled, including credential-shaped content-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798792472.3208926,
+      "sha256": "c28d8cc02ffc66d2ebde1618df58af33ec4c5eafd8b7445df5dd3d46b18b0ae9",
+      "size": 132,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-codex-diff-analytics/Codex Desktop sends raw Git diffs to analytics with analytics disabled, including credential-shaped content.md": {
+      "chapter": "待分类",
+      "entry_id": "c4f2ccb95a33d00b",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798792464.1822212,
+      "score": 7,
+      "sha256": "102a587552b67fc90a4f926a610f36dfe8cda422329af2906db1fa02e083304b",
+      "size": 9651,
+      "status": "appended",
+      "title": "Codex Desktop sends raw Git diffs to analytics with analytics disabled, including credential-shaped content"
+    },
+    "2027-01-01-tech-gilesthomas-world-wide-wad/A metaverse for the rest of us-中文翻译.md": {
+      "chapter": "待分类",
+      "entry_id": "5ad784b58022b4c8",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805874.1494563,
+      "score": 7,
+      "sha256": "28e2bb94f000dba44db26175a79717ce4fdae6edb7bc1fd2bf61545a21b34ddf",
+      "size": 13299,
+      "status": "appended",
+      "title": "给我们其他人的元宇宙"
+    },
+    "2027-01-01-tech-gilesthomas-world-wide-wad/A metaverse for the rest of us-总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.9072628,
+      "sha256": "0c6f70e07af8b6af03b880f6972a84e2960a178a551346030a8061671fb5935c",
+      "size": 1758,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-gilesthomas-world-wide-wad/A metaverse for the rest of us-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.907149,
+      "sha256": "781d8d74c976af1bdd281b7176573da403bb336df938b3aba9577d1d7f7bc93b",
+      "size": 190,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-gilesthomas-world-wide-wad/A metaverse for the rest of us.md": {
+      "chapter": "待分类",
+      "entry_id": "60aafc3284c9e80a",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805874.0554423,
+      "score": 8,
+      "sha256": "dde3e77de6edf9a6b5d238d894cb3a9d2af0537a0ece9bb05f7c25dceff586a4",
+      "size": 14487,
+      "status": "appended",
+      "title": "A metaverse for the rest of us"
+    },
+    "2027-01-01-tech-seangoedecke-moral-mazes/Moral mazes in big tech companies-中文翻译.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805841.853563,
+      "sha256": "fc6c3b863ebc116a28e0229bc011cd26283af4e6c104fec8c9ae281234c382e4",
+      "size": 13140,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-seangoedecke-moral-mazes/Moral mazes in big tech companies-总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.8885524,
+      "sha256": "5f4e3c4d6166e5e3d3f4fef35db4dae5829c4e1c5ca2ea3a3dc6099309baf330",
+      "size": 1897,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-seangoedecke-moral-mazes/Moral mazes in big tech companies-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798806017.888432,
+      "sha256": "20ed81a87632362f38bbb00ceafcff5a77e93cfff8005539797b0da13413cacc",
+      "size": 212,
+      "status": "skipped-low-score"
+    },
+    "2027-01-01-tech-seangoedecke-moral-mazes/Moral mazes in big tech companies.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798805447.2540555,
+      "sha256": "2eb1bbaecdc0b9f0782bb4fb02bc8f70f2ee8e0faf830662e21624482079876d",
+      "size": 14476,
+      "status": "skipped-low-score"
+    },
+    "2027-01-02-tech-7684573646438301706/Kotlin 2026：裁员、AI、Rust——黄金时代结束了吗？Jake Wharton 为你解答-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.0277784,
+      "sha256": "cd20fac620660d0b2e93efbdeda8662818f109495f7283c1ae13bffbc2503ab3",
+      "size": 210,
+      "status": "skipped-low-score"
+    },
+    "2027-01-02-tech-7684573646438301706/Kotlin 2026：裁员、AI、Rust——黄金时代结束了吗？Jake Wharton 为你解答.md": {
+      "chapter": "待分类",
+      "entry_id": "f3182c9bfe2ae8a1",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.0276513,
+      "score": 8,
+      "sha256": "221444386d2d24f8ab7c85bebe447c10f570f3d2e721a8d13d0ac9816da5a046",
+      "size": 7712,
+      "status": "appended",
+      "title": "Kotlin 2026：裁员、AI、Rust——黄金时代结束了吗？Jake Wharton 为你解答"
+    },
+    "2027-01-02-tech-7695732727549526056/记账 App 我装了删、删了装，最后自己写了一个：本地语音识别 + R8 踩坑复盘-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.0266144,
+      "sha256": "766e9902c1672020a0e5c60907897f17e356515246d284de74520af9c3492228",
+      "size": 223,
+      "status": "skipped-low-score"
+    },
+    "2027-01-02-tech-7695732727549526056/记账 App 我装了删、删了装，最后自己写了一个：本地语音识别 + R8 踩坑复盘.md": {
+      "chapter": "待分类",
+      "entry_id": "8a320ad885bb0a9c",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.0264482,
+      "score": 17,
+      "sha256": "dccaf00e832785321a8b9c9499269794658ad7acbef1ed05e1e96becaabd17a9",
+      "size": 13721,
+      "status": "appended",
+      "title": "记账 App 我装了删、删了装，最后自己写了一个：本地语音识别 + R8 踩坑复盘"
+    },
+    "2027-01-02-tech-7713572230265700379/移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码-篇首总结.md": {
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.0290523,
+      "sha256": "afcbf6b4f612d225a48faabd0b737973e07aeb3688afcdce04e1dc2034344903",
+      "size": 153,
+      "status": "skipped-low-score"
+    },
+    "2027-01-02-tech-7713572230265700379/移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码.md": {
+      "chapter": "ch14-other-tools",
+      "entry_id": "704d0c0042fa761c",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.0288632,
+      "score": 17,
+      "sha256": "df9fb1ea83bf45bc3535b1ddae1f727a6bc5f143b2da1df911b857ce9aee2821",
+      "size": 9056,
+      "status": "appended",
+      "title": "移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码"
+    },
     "Android/Android-17系统层面新特性/01-MemoryLimiter-cgroup-v2-应用内存限制.md": {
       "chapter": "ch04-memory",
       "entry_id": "454c2e0b7b734362",
@@ -11127,6 +11363,30 @@
       "status": "appended",
       "title": "不想开会员，我写了一个记账 App一个没有账号、广告和云同步的 Android 记账 App，我写了三个月。1300 多"
     },
+    "source/juejin-android/2027-01-02-76845736-Kotlin 2026：裁员、AI、Ru.md": {
+      "chapter": "待分类",
+      "entry_id": "4db38d681bb60bfa",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.0274813,
+      "score": 8,
+      "sha256": "f789b547505f5b7548109de84efbdb7ca0d4f46c6b3e16c9c90b2c7dc1b5f6ce",
+      "size": 7834,
+      "status": "appended",
+      "title": "Kotlin 2026：裁员、AI、Rust——黄金时代结束了吗？Jake Wharton 为你解答 > **前言：**"
+    },
+    "source/juejin-android/2027-01-02-76957327-记账 App 我装了删、删了装，最后自己.md": {
+      "chapter": "待分类",
+      "entry_id": "fac87403187742da",
+      "last_appended": "2027-01-02T05:25:26.710030+08:00",
+      "last_seen": "2027-01-02T05:25:26.710030+08:00",
+      "mtime": 1798834996.026195,
+      "score": 17,
+      "sha256": "2701cf92e65c595cdcfaf4dff447d56c626180d689e84341db076b6e475138d0",
+      "size": 13870,
+      "status": "appended",
+      "title": "记账 App 我装了删、删了装，最后自己写了一个：本地语音识别 + R8 踩坑复盘记账 App 我装了删、删了装，最后自"
+    },
     "source/rss-snapshot/2026-09-28-A-SKILL-md-for-commenting-on-Hacker-News.md": {
       "last_seen": "2026-09-28T05:25:49.875545+08:00",
       "mtime": 1790536682.1143188,
@@ -16854,23 +17114,23 @@
   },
   "last_report": {
     "appended": 10,
-    "considered": 31,
-    "cutoff": "2026-12-31T05:20:26.786395+08:00",
-    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2027-01-01.md",
+    "considered": 56,
+    "cutoff": "2027-01-01T05:20:26.774282+08:00",
+    "daily_info": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/intake/daily-info/2027-01-02.md",
     "dry_run": false,
     "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
-    "scanned": 3216,
+    "scanned": 3282,
     "skipped": {
       "existing_link": 0,
       "low_score": 20,
-      "max_files": 1,
-      "old_unseen": 1508,
-      "path": 58,
-      "unchanged": 1619
+      "max_files": 26,
+      "old_unseen": 1509,
+      "path": 68,
+      "unchanged": 1649
     },
     "state": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/Android-Internal-Wiki/metadata/tech-article-aiw-intake-state.json"
   },
-  "last_run_at": "2027-01-01T05:25:26.774282+08:00",
+  "last_run_at": "2027-01-02T05:25:26.710030+08:00",
   "root": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章",
   "version": 1
 }

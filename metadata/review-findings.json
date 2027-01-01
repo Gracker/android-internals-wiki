@@ -37122,6 +37122,23 @@
       "summary": "15.2 PMU 复用时 stat 的原始读数被误写为按启用时间缩放后的总量",
       "type": "simpleperf-stat-multiplex",
       "updated_at": "2027-01-01T22:49:06.255966+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/08-wifi-connectivity-selection.md",
+      "created_at": "2027-01-02T00:12:42.116919+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20270102-000026-cn-rewrite-5cc4f4d0e1aa8baf",
+      "details": "第 6 次入选、第 4 个有效轮 aiw-chinese-rewrite（run 20270102-000026-cn-rewrite-5cc4f4d0e1aa8baf；此前 changed 轮 20261013-070033 / 20261211-033018 / 20261215-063007 均已 push，对应提交 8f3d1c1ed / a91d93445 / 4a268c1bc；其间 96449c871 曾恢复第 1 轮被剥的括注；01-01 17:30 / 18:30 两次入选以 expired 过期、无任何产物，该 job 当晚最后一次失败记录是 19:30 的 HTTP 429 限流）复核确认的结构下限。12-15 第 3 轮 evidence 的 human_decisions / rank.note 已写明残差是 BSSID 双注、「最差 H2 的结构下限是 1.0」，但只记在 evidence / Obsidian 报告、未开 finding；本轮按规则补开，并按快路径 close needs-human-review，不做「我们」+1。\n\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned。本轮用 style_lint 模块按 rank 口径重算（split_h2 后对 strip_for_prose 结果取 metrics）：全文 cjk 5678、gloss 4.76、neg 0.0、jargon 0.0、regloss 1（BSSID）、banned []、我们 28、long_paras 0，与 12-15 第 3 轮 after 值逐项相同；自 4a268c1bc 之后没有任何提交再碰本章（目标 sha16 d8893f5a7484f4bf = worktree = HEAD blob = base blob = origin/master）。\n\n可进 rank 的 H2 只有一个：「系统怎样选出默认网络」（cjk 4350、gloss 4.83、neg 0.0、jargon 0.0、regloss 1（BSSID）、banned []、我们 25、long_paras 0）1.0 = regloss 1：L99「读图之前先认识两个对象：BSSID（基本服务集标识）标识一个基本服务集，通常对应 AP 的一个无线电接口」与 L113「Wi-Fi 模块回答“连接哪个 Wi-Fi 网络或 BSSID（basic service set identifier）”」——同一术语 BSSID 两条不同解释，被 style_lint 记为 regloss；compare 的删除括注检查把两条都当作独立的受保护 (术语, 括注) 对（BSSID 全文 10 处，表格 / 代码里的不计入 prose），本车道一条都删不了、也合并不了。其余 H2（OEM 差异与 HTTP/3 切网边界 778、工程检查清单 153、全文小结 152、导语 245）均 <800 且 0.0。\n\n本轮 scratch 合并实验四种全部 pass=false：A_drop_second_gloss -> [\"删除括注: ['BSSID（basic service set identifier）']\", '文风指标没有明显改善（视为无效润色，不应提交）']；B_unify_to_cn -> [\"删除括注: ['BSSID（basic service set identifier）']\", '文风指标没有明显改善（视为无效润色，不应提交）']；C_unify_to_en -> [\"删除括注: ['BSSID（基本服务集标识）']\", '文风指标没有明显改善（视为无效润色，不应提交）']；E_merge_first_drop_second -> [\"删除括注: ['BSSID（basic service set identifier）', 'BSSID（基本服务集标识）']\", '文风指标没有明显改善（视为无效润色，不应提交）']。对照组 D0（改一个词、不加「我们」）pass=false「文风指标没有明显改善」；D（H3「怎样度量连接切换」里监听器示例后那段首句 L322 加「我们」）pass=true，但 regloss 仍为 1、rank 分仍为 1.0，不是一轮有效改写。\n\n正文其他残渣：>80 汉字单句 1 处（L91，82 汉字，导语四个信号的并列句；单独拆成两句的实验 F 被 compare 判为无明显改善），无 ≥2 分号的行，无 >220 汉字段落（最长 165），无括号后多余空格，无禁用词，无「不是…而是 / 这意味着 / 真正的问题在于 / 的核心是」句式，无 真正/实际上/其实/根本/彻底/确实 类填充词。「Android 17」正文 0 处无对比复读：L89 导语基线引用块、L177「Android 10 到 Android 17」版本史句、表格 L143 / L608（冻结面）。冻结面（表格 / 标题，不计入 prose 指标，本车道不可改）：7 处含 不能/无法/边界/证据——L141 table「| RSSI、频率和信道宽度 | 参与 RSSI 分和频段奖励 | 信号格数不能…」[不能]；L145 table「| 已保存、Suggestion、可信与安全属性 | 决定候选所在的优先级区间；…」[不能]；L163 table「| 1 | `POLICY_IS_INVINCIBLE` | 带系统内部“不可替…」[不能]；L179 table「| 版本 | Connectivity 选择机制 | 边界 |…」[边界]；L195 table「| DNS、连接尝试、TLS | 同一解析或尝试对应的 `start` | 对应…」[不能]；L587 heading「## OEM 差异与 HTTP/3 切网边界…」[边界]；L606 table「| 层级 | 可验证材料 | 判断边界 |…」[边界]。无「我们」的小节 2 个：「工程检查清单」（cjk 153）；「全文小结」（cjk 152）——这两个都是清单 / 小结体，正文各节已各有 1～4 个「我们」，再加只是 compare 杠杆，不是一轮有效改写。\n\n实时 rank --top 80 --exclude-days 3：本章第 27 行（1.0，与 pre-run rank_line 逐字相同），第 20 行阈值 2.0（iCloud 重名副本 src/part5-app/ch20-stability/05-oom-webview-renderer-recovery 2.md）；本章之上 26 行中 25 行是 iCloud 重名副本、1 行真实章节；12-15 第 3 轮收口时本章在第 67 行（同为 1.0，当时第 20 行阈值 1.4）——分数未变，是上方章节陆续改完后阈值下滑到 1.0。因此本章每次 cooldown 后都会被重新选中。\n\n处理建议（需人工或允许改括注的 rework 车道在非 cn-rewrite 提交里执行，二选一）：A) L99 第一处改为完整释义「BSSID（basic service set identifier，基本服务集标识）」，L113 第二处改为裸「BSSID」；B) 两处统一为同一条释义后，按规则删去同一术语的后文重复加注。任一做法都让 regloss 归零、最差 H2 降到 0.0、本章退出 rank 池。在此之前每次选中本章都走快路径 close needs-human-review 并引用本 finding。",
+      "id": "finding-767d8eee4be7",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270102-000026-cn-rewrite-5cc4f4d0e1aa8baf.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20270102-000026-cn-rewrite-5cc4f4d0e1aa8baf）；style_lint metrics / split_h2 / strip_for_prose 按 rank 口径实时重算；scratch 合并实验 A/B/C/E + 对照 D0/D"
+      ],
+      "status": "open",
+      "summary": "24.8 BSSID 同术语两条不同括注（L99「BSSID（基本服务集标识）」/ L113「BSSID（basic service set identifier）」）构成 rank 结构下限：最差 H2「系统怎样选出默认网络」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0；compare 把两条都当受保护括注，四种合并实验全部「删除括注」，需在非 cn-rewrite 提交里人工合并",
+      "type": "style-gloss",
+      "updated_at": "2027-01-02T00:12:42.116919+08:00"
     }
   ],
   "schema_version": 1
