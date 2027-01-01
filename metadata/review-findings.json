@@ -36957,6 +36957,73 @@
       "summary": "日志过滤标签有误，dumpsys 与命令帮助缺少状态及权限条件",
       "type": "diagnostics",
       "updated_at": "2027-01-01T18:56:12.235240+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/07-profiling-manager.md",
+      "close_note": "按 Trigger lifecycle / Callback lifecycle 修正接收时机、启动期专用回调和显式撤销；ProfilingService.java:1584–1619、2684–2705 验证单项删除后仍可回退至全量注册。正文和上线清单一致。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-220526-ba78f9eb",
+      "created_at": "2027-01-01T22:11:24.831475+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-220526-ba78f9eb",
+      "details": "按官方回调与注册生命周期区分两者，补充全量注册回退与按类型撤销的差别，避免远程开关关闭后继续采集。",
+      "id": "finding-646d102e06c2",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture",
+        "https://developer.android.com/reference/android/os/ProfilingManager",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java"
+      ],
+      "status": "verified",
+      "summary": "ProfilingManager 把全局回调注册挤入冷启动，未说明持久 trigger 的停用和全量注册回退",
+      "type": "trigger-lifecycle",
+      "updated_at": "2027-01-01T22:17:41.760137+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/07-profiling-manager.md",
+      "close_note": "ProfilingResult.java:152–185 不提供录制起止时间。按 Configs.java:1047–1105、ProfilingService.java:2300–2329、2463–2549、4236–4252 改为检查实际 slice，分开快照、新采集与联合采栈。核实各档 SDK，以及官方冷却默认值和 r1 初值差异。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-220526-ba78f9eb",
+      "created_at": "2027-01-01T22:11:24.915531+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-220526-ba78f9eb",
+      "details": "开头笼统承诺留样，取消段用回调判断实际覆盖，失败和验证段把后台 trace 当通用前提。需区分结果可用与时间线覆盖，并核对普通 trace 和联合采栈、触发限流的条件。",
+      "id": "finding-c5178af8b9a9",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/ProfilingResult",
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java"
+      ],
+      "status": "verified",
+      "summary": "ProfilingManager 把回调当作窗口证明，遗漏新采集不依赖后台 trace 的限制",
+      "type": "capture-window",
+      "updated_at": "2027-01-01T22:17:41.843053+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch15-other-tools/07-profiling-manager.md",
+      "close_note": "对照 ProfilingManager.requestProfiling、Configs.java:804/876/1015、ProfilingService.java:1958–1971、3866 和官方 Visualize profiles、Debug commands，区分进程匹配、同一交付与样本去重、合并轨道和堆字段，补充备份与测试条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-220526-ba78f9eb",
+      "created_at": "2027-01-01T22:11:25.002742+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-220526-ba78f9eb",
+      "details": "路径只适合合并同一份交付，不能充当全局样本标识；核对多进程目标、OtherProcesses、HeapGraph 与临时文件的版本边界。",
+      "id": "finding-99f8a2748d4d",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/os/ProfilingManager",
+        "https://developer.android.com/topic/performance/tracing/profiling-manager/retrieve-and-analyze",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java"
+      ],
+      "status": "verified",
+      "summary": "ProfilingManager 对文件去重、跨进程归属和脱敏范围说明过强",
+      "type": "result-handling",
+      "updated_at": "2027-01-01T22:17:41.925250+08:00"
     }
   ],
   "schema_version": 1
