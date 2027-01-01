@@ -2,7 +2,7 @@
 title: App 启动路径、监控与度量
 chapter: '21.1'
 section: '21.1'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-10-25'
 last_verified_against: AOSP android-17.0.0_r1 / Android 17 (API 37); ActivityThread/ViewRootImpl/ApplicationStartInfo/ActivityManager/AppStartInfoTracker timestamp boundaries; Android Developers launch-time, StartupTimingMetric, ApplicationStartInfo, ActivityManager and FullyDrawnReporter docs; PerfettoSQL standard library checked 2026-10-25; no Android 18/API 38+ conclusions
@@ -14,6 +14,10 @@ sources:
   path: https://developer.android.com/topic/performance/vitals/launch-time
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/java/com/android/server/SystemServer.java#1292
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/ProcessList.java#2510
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/view/ViewRootImpl.java
 - type: official
@@ -74,6 +78,7 @@ related_chapters:
 - '26.1'
 - '16.3'
 last_idle_audit_at: '2026-09-01T14:41:39+08:00'
+last_rework_at: '2027-01-01T09:39:14+08:00'
 last_consolidated_at: '2026-08-24'
 consolidated_from:
 - src/part5-app/ch21-startup/17-startup-insights-api-observability.md
@@ -390,7 +395,7 @@ data_sources {
 
 随后按这条顺序阅读：
 
-1. **system_server（承载 Android 核心系统服务的进程）**：启动请求、进程创建、任务和窗口事件。
+1. **system_server**：核对启动请求、任务和窗口事件。分析 Android 17 的冷启动时，可以搜索 `Start proc:`，再按进程名找到对应的进程创建切片。
 2. **应用主线程**：`bindApplication`、Provider/Application、自定义切片、Activity lifecycle。
 3. **线程状态**：Running、Runnable、Sleeping、Blocked 以及对应唤醒者。
 4. **RenderThread 与 FrameTimeline**：首帧的 CPU/GPU 工作和 deadline。
