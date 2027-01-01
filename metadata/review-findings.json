@@ -36108,6 +36108,9 @@
     },
     {
       "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
+      "close_note": "23.2 §2.5 L273 保留 listener（监听器）；§2.7 L313 直接用「结果监听器」，把 callbackFlow 的注销说明与收集端示例分开，明确 awaitClose 的两个触发条件和并发要求。android-17.0.0_r1 external/kotlinx.coroutines：Builders.kt L253–261、270–271、289–303；Produce.kt L22–35、60–71。style_lint 实测全文 regloss 1→0，第 2 节得分 1.0→0.0。章节转为 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20270101-133526-rework-dc01caa9",
       "created_at": "2026-12-31T22:38:04.682663+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261231-223026-cn-rewrite-dc01caa95fab3019",
@@ -36118,10 +36121,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank（run 20261231-223026-cn-rewrite-dc01caa95fab3019）"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "23.2 内存泄漏检测与治理受保护括注构成 rank 结构下限（最差 H2「2. Android 常见泄漏路径」1.0 = regloss 1：listener 一组同术语、解释不同的括注 L268「listener（监听器）」/ L290「listener（结果监听器）」；neg / jargon / banned 均为 0），第 5 轮 aiw-chinese-rewrite 后仍在 rank --exclude-days 3 第 27 行（1.0），每次 cooldown 后被重新选中只换来「我们」+1；需在非车道提交里合并 listener 括注对",
       "type": "style-gloss",
-      "updated_at": "2026-12-31T22:38:04.682663+08:00"
+      "updated_at": "2027-01-01T13:39:14.133204+08:00"
     },
     {
       "chapter": "24.7",
