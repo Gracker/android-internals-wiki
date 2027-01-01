@@ -199,12 +199,12 @@ flowchart TD
     Pure --> NoDisplay["没有 display present<br/>除非后续消费者再提交"]
 ```
 
-从图上看，三条分支的去向各不相同：纯离屏分支停在编码、算法或缓存消费者手里，到这一步还没有产生 SF layer；走宿主窗口采样的，显示链上的记录要到宿主 App Window 上找；走 `Transaction#setBuffer()` 提交的，我们接着跟踪目标 `SurfaceControl` layer 的 transaction、latch、composition、present 与 release。
+从图上看，三条分支的去向各不相同。纯离屏分支停在编码、算法或缓存消费者手里，到这一步还没有产生 SF layer。走宿主窗口采样的，显示链上的记录要到宿主 App Window 上找。走 `Transaction#setBuffer()` 提交的，我们接着跟踪目标 `SurfaceControl` layer 的 transaction、latch、composition、present 与 release。
 
 
 #### 整窗口软件绘制
 
-这一类对应表格第一行：应用或 Activity 关闭硬件加速时，普通 View 树改由 `ViewRootImpl.drawSoftware()` 绘制——锁住窗口 `Surface`，取得 software Canvas，调用 `mView.draw(canvas)`，最后执行 `unlockCanvasAndPost()`。
+这一类对应表格第一行：应用或 Activity 关闭硬件加速时，普通 View 树改由 `ViewRootImpl.drawSoftware()` 绘制。我们沿调用顺序看：锁住窗口 `Surface`，取得 software Canvas，调用 `mView.draw(canvas)`，最后执行 `unlockCanvasAndPost()`。
 
 这条路径通常仍由 `ViewRootImpl` 的测量、布局、绘制遍历和 `Choreographer#doFrame()` 驱动，变的只是窗口 buffer 改由 CPU Canvas 生成：HWUI RenderThread 的 GPU 绘制不参与，VSync 调度则照旧可能起作用。所以 trace 里少了 RenderThread slice，单凭这一点还断定不了在走软件路径，判定要靠后文 Trace 视角列出的那组组合特征。
 
@@ -227,13 +227,13 @@ flowchart TD
 <!-- gracker-diagram: ch13-02-04-surface-canvas -->
 ![软件与硬件 Canvas 的目标和执行者](../../assets/diagrams/ch13/ch13-02-04-surface-canvas.png)
 
-图：同样的 lock/post 外形可以对应 CPU 写入或 HWUI/GPU 绘制。 Surface.lockHardwareCanvas 使用该 Surface 自己的上下文，我们把它和宿主窗口绘制树分开看。
+图：同样的 lock/post 外形可以对应 CPU 写入或 HWUI/GPU 绘制。Surface.lockHardwareCanvas 使用该 Surface 自己的上下文，我们把它和宿主窗口绘制树分开看。
 
 #### 单个 View 的 software layer
 
 `View#setLayerType(LAYER_TYPE_SOFTWARE, paint)` 只改变该 View 子树的绘制方式。`View.buildLayer()` 的 software 分支调用 `buildDrawingCache(true)`，由 CPU 把子树画到 Bitmap。宿主窗口若开启硬件加速，后续仍有 RenderThread、窗口 BufferQueue、BLAST transaction 和 SurfaceFlinger layer。
 
-如果开启 software layer 后整块内容消失，先看缓存有没有建成。Android 17 的 [`View.buildDrawingCacheImpl()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#24650) 在宽或高不大于零、预估大小超过 `getScaledMaximumDrawingCacheSize()` 或分配 Bitmap 遇到 `OutOfMemoryError` 时会标记 `mCachingFailed` 并返回。硬件宿主录制这棵子树时，[`updateDisplayListIfDirty()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#24342) 只有拿到非空缓存才会录制 `drawBitmap()`。尺寸超限时，可以在日志里找 `too large to fit into a software layer`，对比所需字节数和上限。
+如果开启 software layer 后整块内容消失，我们先看缓存有没有建成。[`View.buildDrawingCacheImpl()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#24650) 在宽或高不大于零、预估大小超过 `getScaledMaximumDrawingCacheSize()` 或分配 Bitmap 遇到 `OutOfMemoryError` 时会标记 `mCachingFailed` 并返回。硬件宿主录制这棵子树时，[`updateDisplayListIfDirty()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java#24342) 只有拿到非空缓存才会录制 `drawBitmap()`。尺寸超限时，我们可以在日志里找 `too large to fit into a software layer`，对比所需字节数和上限。
 
 缓存可用时，这块 Bitmap 和其他 View 内容在应用侧一起画进宿主窗口 buffer。SurfaceFlinger 看到的是 App Window，不会为这棵子树单独建一个 layer。
 
@@ -285,11 +285,11 @@ ViewRootImpl.drawSoftware(...)
 
 还没有 CPU 连接时，`Surface::lock()` 先以 `NATIVE_WINDOW_API_CPU` 连接 Surface。随后通过 `dequeueBuffer()` 取得候选 `GraphicBuffer` 和 fence fd（承载同步 fence 的文件描述符），按需补回旧像素，再调用 `GraphicBuffer::lockAsync()`。这一步可能撞上三类成本：
 
-- 没有满足约束的 FREE slot 时，可能按阻塞/超时配置等待或失败；达到 max-dequeued 上限等情况也可直接报错；
+- 没有满足约束的 FREE slot 时，可能按阻塞/超时配置等待或失败。达到 max-dequeued 上限等情况也可直接报错；
 - slot 已返回，但 release fence 尚未允许 CPU 写入；
 - buffer 首次映射、page fault（访问页尚未映射）或 reclaim（内存回收）拖慢了映射路径。
 
-`lockCanvas()` 的耗时没有跨设备通用的正常值：它除了可能执行 mmap（把 buffer 映射到进程地址空间），还要先经过 dequeue、fence 等步骤。16KB page size（内存页大小）可能改变页表和 fault 行为，但判断某次 GraphicBuffer 映射的快慢，要把 gralloc（图形 buffer 分配器）、buffer 复用、访问模式和内存压力一起放进测量，页大小只是其中一个变量。
+`lockCanvas()` 的耗时没有跨设备通用的正常值：它除了可能执行 mmap（把 buffer 映射到进程地址空间），还要先经过 dequeue、fence 等步骤。16KB page size（内存页大小）可能改变页表和 fault 行为，但判断某次 GraphicBuffer 映射的快慢，我们要把 gralloc（图形 buffer 分配器）、buffer 复用、访问模式和内存压力一起放进测量，页大小只是其中一个变量。
 
 
 #### Draw：CPU 生成像素
@@ -364,7 +364,7 @@ sequenceDiagram
 software Canvas 支持 dirty region（需要重画的区域），也就是只重画需要更新的部分；不过分析要往下再走一步，看看保留的旧像素是怎么补回来的。`Surface::lock()` 比较的是本轮的 back buffer（待写入的后备 buffer）与上一块已提交的 `mPostedBuffer`：
 
 - 上次 `mPostedBuffer` 存在且尺寸、format 兼容时，按内部记录的 `mDirtyRegion.subtract(newDirtyRegion)` 计算需要补回的区域，经 `copyBlt()` 从上一块 buffer 复制到当前 back buffer；
-- 没有兼容的 `mPostedBuffer` 时，把新脏区扩成整个 bounds，并清理 slot 的 dirty-region 记录；至于 `copyBlt()` 运行失败，源码里推不出“任意失败都会自动全量重绘”这样的行为；
+- 没有兼容的 `mPostedBuffer` 时，把新脏区扩成整个 bounds，并清理 slot 的 dirty-region 记录。至于 `copyBlt()` 运行失败，源码里推不出“任意失败都会自动全量重绘”这样的行为；
 - `Surface::lock()` 先把最终 dirty bounds 写回传入的矩形（如果有），再用这组 bounds 执行 `lockAsync()`。成功拿到 Canvas 后，调用方必须覆盖这个可能扩大的范围。
 
 
@@ -381,7 +381,7 @@ software Canvas 支持 dirty region（需要重画的区域），也就是只重
 
 `View 子树 → CPU Bitmap 栅格化/缓存 → 宿主 RenderNode/DisplayList 引用 → RenderThread/GPU 采样 → App Window buffer`
 
-这条路径 CPU 和 GPU 成本并存。缓存有效时可以直接复用 Bitmap；频繁失效或尺寸变化可能让 CPU 反复栅格化。开启 View 跟踪时可以找以 `buildDrawingCache/SW Layer for` 开头的 slice，再对照宿主 RenderThread 的同一帧。缓存重建耗时不能直接算成纹理上传耗时，上传还要查渲染后端的记录。
+这条路径 CPU 和 GPU 成本并存。缓存有效时可以直接复用 Bitmap；频繁失效或尺寸变化可能让 CPU 反复栅格化。开启 View 跟踪时，我们可以找以 `buildDrawingCache/SW Layer for` 开头的 slice，再对照宿主 RenderThread 的同一帧。缓存重建耗时和纹理上传耗时要分开算，上传另查渲染后端的记录。
 
 <!-- gracker-diagram: ed13-02-software-cache-and-host-sampling -->
 ![software layer 的缓存分支汇入宿主硬件帧](../../assets/diagrams/ch13/ed13-02-software-cache-and-host-sampling.png)
@@ -397,7 +397,7 @@ software Canvas 支持 dirty region（需要重画的区域），也就是只重
 
 `Transaction#setBuffer()` 可以绕过该 layer 的常规 `dequeueBuffer()` / `queueBuffer()` 循环，直接把 buffer 交给 SurfaceFlinger。Java `setBuffer()` 要求 `HardwareBuffer` 同时带有 `HardwareBuffer.USAGE_COMPOSER_OVERLAY` 和 `HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE`，以支持显示硬件或 GPU 消费。像素还没写完时要传入有效的 production/acquire fence，传 `null` 或无效 fence 等同于没有提供这项依赖。
 
-Java 的 release callback 是可选参数。[`setBuffer()` 文档](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceControl.java#5060) 建议连续绘制时注册它，跟踪每块 buffer 何时能再写。回调带回有效的 `SyncFence` 时，要等它发出信号，或把这项等待交给下游。省略回调也得另行确认旧 buffer 已可复用，不能拿新帧的 present 时间代替。
+Java 的 release callback 是可选参数。[`setBuffer()` 文档](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceControl.java#5060) 建议连续绘制时注册它，跟踪每块 buffer 何时能再写。回调带回有效的 `SyncFence` 时，我们要等它发出信号，或把这项等待交给下游。省略回调时，旧 buffer 已可复用这件事要另行确认，新帧的 present 时间是另一回事。
 
 NDK 从 API 36 起推荐用 [`ASurfaceTransaction_setBufferWithRelease()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/include/android/surface_control.h#391)。输入 buffer 需要 `AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE`，传入的 acquire fence fd 由框架接管。回调返回的 release fence fd 则归接收方：`-1` 表示已释放，非负时要等信号再复用，用完关闭 fd。注册了这个回调，就不要再从 `ASurfaceTransaction_OnComplete` 重复释放同一块 buffer。
 
@@ -406,7 +406,7 @@ usage（buffer 的允许用途标志）声明的只是 buffer 允许的用途，
 <!-- gracker-diagram: ch13-02-17-direct-buffer-reuse -->
 ![直接 setBuffer 的提交与回收协议](../../assets/diagrams/ch13/ch13-02-17-direct-buffer-reuse.png)
 
-图：直接 buffer transaction 可以替代该 Layer 的普通生产队列循环。 production fence 约束读取，release 通知携带的有效 fence 仍须满足后才能复用。
+图：直接 buffer transaction 可以替代该 Layer 的普通生产队列循环。production fence 约束读取，release 通知携带的有效 fence 仍须满足后才能复用。
 
 ### 与硬件加速路径的核心差异
 
@@ -437,7 +437,7 @@ usage（buffer 的允许用途标志）声明的只是 buffer 允许的用途，
 <!-- gracker-diagram: ed13-02-cpu-unlock-and-three-fences -->
 ![CPU unlock 的完成信号，与 present、release 分开跟踪](../../assets/diagrams/ch13/ed13-02-cpu-unlock-and-three-fences.png)
 
-图：`GraphicBuffer::unlockAsync()` 可能返回有效 fd，也可能没有 fence。queue 时传递的依赖约束像素读取，取到队列项时未必已经满足。Producer 再写旧 buffer 前要等对应的有效 release fence；收到通知、fd 或对象不等于信号已到。纯离屏结果没有对应的 display present，显示链上的 present 也不能替代 release 或面板光学测量。
+图：`GraphicBuffer::unlockAsync()` 可能返回有效 fd，也可能没有 fence。queue 时传递的依赖约束像素读取，取到队列项时未必已经满足。Producer 再写旧 buffer 前要等对应的有效 release fence；收到通知、fd 或对象，和信号已到是两回事。纯离屏结果没有对应的 display present；显示链上的 present 与 release、面板光学测量要分别核对。
 
 进入内核后，共享图形 buffer 通常由 dma-buf 表示，生产与消费依赖 dma-fence，sync_file 把 fence 暴露为 fd。上层的 `SyncFence`、native fence fd 和内核 dma-fence 是同一条同步路径上的不同接口层；各自保护哪个生命周期阶段，我们按调用上下文来判断。
 
@@ -452,7 +452,7 @@ usage（buffer 的允许用途标志）声明的只是 buffer 允许的用途，
 
 #### 识别整窗口软件路径
 
-下面几条同时出现时，依据就比较强：
+下面几条同时出现时，我们手里的依据就比较强：
 
 - 窗口配置关闭硬件加速，或调用栈进入 `ViewRootImpl.drawSoftware()`；
 - MainThread traversal（测量、布局和绘制遍历）内出现 `Surface.lockCanvas()`、`mView.draw()`、`unlockCanvasAndPost()`；
@@ -503,7 +503,7 @@ slice 名会随渲染后端、vendor 和 trace 配置变化。找不到固定的
 
 #### 连续帧量化
 
-连续跟踪几帧，记录请求、拿到可写 buffer、生产完成和提交的时间。进入显示链的帧再对齐 latch 和 present，回收时单独核对旧 buffer 的 release。同一块 buffer 会反复使用，[`BufferQueueProducer::queueBuffer()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#1087) 每次成功入队都会分配新的 frame number。走 BufferQueue 时，先按队列和 frame number 区分提交，再用 buffer id、SurfaceFrame token 或 transaction id 对照上下游，区分下面四种情况：
+我们连续跟踪几帧，记录请求、拿到可写 buffer、生产完成和提交的时间。进入显示链的帧再对齐 latch 和 present，回收时单独核对旧 buffer 的 release。同一块 buffer 会反复使用，[`BufferQueueProducer::queueBuffer()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp#1087) 每次成功入队都会分配新的 frame number。走 BufferQueue 时，先按队列和 frame number 区分提交，再用 buffer id、SurfaceFrame token 或 transaction id 对照上下游，区分下面四种情况：
 
 
 - Producer 工作变慢；
@@ -517,7 +517,7 @@ FrameTimeline 只覆盖进入相应可见 SurfaceFrame/DisplayFrame 的部分。
 
 #### 像素存储估算
 
-RGBA_8888 的红、绿、蓝、透明度通道各占 8 bit，每个像素占 4 byte。对尺寸相同、像素紧密排列的 buffer，像素存储总量（字节）为：
+估算成本时，我们先从像素存储入手。RGBA_8888 的红、绿、蓝、透明度通道各占 8 bit，每个像素占 4 byte。对尺寸相同、像素紧密排列的 buffer，像素存储总量（字节）为：
 
 `width × height × 4 × 同时存活的 buffer 数`
 
@@ -532,10 +532,10 @@ RGBA_8888 的红、绿、蓝、透明度通道各占 8 bit，每个像素占 4 b
 - copyback：小脏区减少重画时，也可能产生旧 buffer 到新 buffer 的内存复制；
 - software layer 失效：重复生成 Bitmap、CPU draw、上传，以及 GC 或 native 分配带来的回收与分配开销；
 - GPU 离屏 pass：中间 render target 过大、渲染次数过多或 completion fence 较晚；
-- buffer 池过深：更多实际分配会占内存，实际积压增加才会拉长排队延迟；仅提高池上限不保证两者同时增加；
+- buffer 池过深：更多实际分配会占内存，实际积压增加才会拉长排队延迟。仅提高池上限不保证两者同时增加；
 - format/transform/alpha 不匹配：可能增加 RenderEngine CLIENT（SurfaceFlinger 使用 GPU 合成） composition。
 
-另外，要写 thermal throttling（温控降频）结论，光有 CPU 高占用还不够，应同时看到温度/thermal event、频率上限变化、调度状态和持续负载；单帧 CPU raster 只证明该帧存在 CPU 绘制工作。
+另外，要写 thermal throttling（温控降频）结论，光有 CPU 高占用还不够，我们应同时看到温度/thermal event、频率上限变化、调度状态和持续负载；单帧 CPU raster 只证明该帧存在 CPU 绘制工作。
 
 
 #### CPU 与离屏路径的适用场景
@@ -591,7 +591,7 @@ RGBA_8888 的红、绿、蓝、透明度通道各占 8 bit，每个像素占 4 b
 
 #### 小结
 
-CPU `lockCanvas()` 可以直接生成可见 Surface buffer；`LAYER_TYPE_SOFTWARE` 只把 View 子树栅格化成 Bitmap；硬件 Canvas 可直接生成目标 Surface 内容，也可产生中间目标；`HardwareBufferRenderer` 与 EGL/Vulkan 离屏路径可生成 GPU 中间结果；`Transaction#setBuffer()` 把 `HardwareBuffer` 接入独立 layer。
+CPU `lockCanvas()` 可以直接生成可见 Surface buffer。`LAYER_TYPE_SOFTWARE` 只把 View 子树栅格化成 Bitmap。硬件 Canvas 可直接生成目标 Surface 内容，也可产生中间目标。`HardwareBufferRenderer` 与 EGL/Vulkan 离屏路径可生成 GPU 中间结果。`Transaction#setBuffer()` 把 `HardwareBuffer` 接入独立 layer。
 
 定位问题时，我们按 Producer、中间 buffer、Consumer、可见 layer 的顺序逐项确认，再分别核对 production fence、display present fence 和 layer release fence 各自约束的是哪一段，这样才能区分像素生成、buffer 等待、Consumer 处理与 SF/HWC/display 后段延迟。
 
@@ -670,7 +670,7 @@ flowchart TD
 5. 宿主 BLAST 把 host buffer transaction 交给 SurfaceFlinger；
 6. 视频 Producer 按自己的 cadence（输出间隔）向 SurfaceView BLAST child 提交独立 buffer 和 acquire fence；
 7. SurfaceView container（控制位置和层级的容器 layer）的 position、crop、alpha、visibility 与 relative Z（相对其他 layer 的叠放顺序）都由相应 Transaction 更新；
-8. SurfaceFlinger FrontEnd 处理各路状态和 buffer readiness（buffer 是否具备处理条件）；没有选中新 buffer 的 layer 可以沿用此前已选中的内容；
+8. SurfaceFlinger FrontEnd 处理各路状态和 buffer readiness（buffer 是否具备处理条件）。没有选中新 buffer 的 layer 可以沿用此前已选中的内容；
 9. SurfaceFlinger/CompositionEngine 与 HWC 针对目标 display 参与输出的 layer 协商 DEVICE 合成还是 CLIENT 合成，前者交给显示硬件，后者在必要时由 SurfaceFlinger 用 RenderEngine 生成 client target；
 10. present 路径分别收集 display 的 present fence 和可用的 layer release fence。后者可能对应被替换的旧 buffer，HWC 也可能没有为某个 layer 返回有效 fence。
 
@@ -688,13 +688,13 @@ flowchart TD
 | `SurfaceControlViewHost` 嵌入 | 宿主 hierarchy 下有跨进程 child | `SurfacePackage`（跨进程传递 Surface 层级的对象）、`AttachedSurfaceControl`（宿主提供的附着点）、sync group、可见性 |
 | WebView / Flutter / 游戏 + 原生 Surface | 取决于引擎承载模式 | 先恢复真实 layer/BufferQueue 拓扑，再分析引擎线程 |
 
-拿框架名去定拓扑是常见误区：同一个播放器可能在不同模式下使用 `TextureView` 或 `SurfaceView`，同一个 Camera 页面也可能输出到预览 Surface、ImageReader 和编码 Surface，所以拓扑要以实际配置为准。
+拿框架名去定拓扑是常见误区：同一个播放器可能在不同模式下使用 `TextureView` 或 `SurfaceView`，同一个 Camera 页面也可能输出到预览 Surface、ImageReader 和编码 Surface，所以拓扑我们以实际配置为准。
 
 #### 生命周期变化与拓扑
 
-播放器切换承载模式、Camera 重建 output 或 WebView 进入全屏视频时，先对比切换前后的 layer id 和 BufferQueue，确认哪一路换了对象。仅凭父子关系变化（reparent）不能断定旧 layer 或队列已失效。
+播放器切换承载模式、Camera 重建 output 或 WebView 进入全屏视频时，我们先对比切换前后的 layer id 和 BufferQueue，确认哪一路换了对象。父子关系变化（reparent）这件事本身，说明不了旧 layer 或队列已失效。
 
-例如，视频 layer 的 id 没变，画面却在换父节点后被裁掉了。先沿新父链检查变换、裁剪、可见性和 Z-order。API 29 起公开的 [`Transaction.reparent()`](https://developer.android.com/reference/android/view/SurfaceControl.Transaction#reparent(android.view.SurfaceControl,%20android.view.SurfaceControl)) 会改变子层继承这些属性的来源。Android 17 的 [`RequestedLayerState`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/RequestedLayerState.cpp#309) 在 `eReparent` 分支更新 `parentId`，另行判断 layer 能否销毁。
+例如，视频 layer 的 id 没变，画面却在换父节点后被裁掉了。先沿新父链检查变换、裁剪、可见性和 Z-order。API 29 起公开的 [`Transaction.reparent()`](https://developer.android.com/reference/android/view/SurfaceControl.Transaction#reparent(android.view.SurfaceControl,%20android.view.SurfaceControl)) 会改变子层继承这些属性的来源。源码里的 [`RequestedLayerState`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/RequestedLayerState.cpp#309) 在 `eReparent` 分支更新 `parentId`，另行判断 layer 能否销毁。
 
 | 对象 | 生命周期信号 | 常见失败 |
 |---|---|---|
@@ -735,7 +735,7 @@ flowchart TD
 
 #### 独立 Surface
 
-视频、Camera、游戏或嵌入式 UI 可以向独立 Surface 提交 buffer。它可能由应用线程、codec、provider/HAL（服务提供进程或硬件抽象层）、引擎或远端进程生产，未必统一经过 App UI Thread、HWUI RenderThread 或同一个 BLAST adapter（适配层）。
+视频、Camera、游戏或嵌入式 UI 可以向独立 Surface 提交 buffer。它可能由应用线程、codec、provider/HAL（服务提供进程或硬件抽象层）、引擎或远端进程生产，未必统一经过 App UI Thread、HWUI RenderThread 或同一个 BLAST adapter（适配层），我们得逐路确认它的生产线程。
 
 内容节奏可以是 24/30/60 fps、sensor（传感器）节奏或引擎 VSync，与宿主 `vsync-app` 不同，但几路内容仍共享：
 
@@ -768,10 +768,12 @@ layer tree 中还包含不承载 buffer 的节点：container layer 本身不渲
 | fence | acquire/release 属于哪块 buffer 和哪条队列 | fence fd、sync wait、release callback、driver trace |
 | 同步约束 | 同一 Transaction、SurfaceSyncGroup、frame number、desired present | API 调用、transaction id、sync trace |
 
-Producer 进程没有一张固定名单可查。可靠的做法是从目标 BufferQueue connection、queue 调用和 completion fence 反向查找，进程名只能帮助缩小范围。
+Producer 进程没有一张固定名单可查。可靠的做法是我们从目标 BufferQueue connection、queue 调用和 completion fence 反向查找，进程名只能帮助缩小范围。
 
 
 ### 宿主透明区域与合成
+
+多路内容叠在同一屏上时，我们先看宿主窗口要给下方的 SurfaceView 让出哪块透明区域，再看 SurfaceFlinger 和 HWC 怎样把这些 layer 合成到一起。
 
 #### SurfaceView 的 hole-punch
 
@@ -782,7 +784,7 @@ Producer 进程没有一张固定名单可查。可靠的做法是从目标 Buff
 <!-- gracker-diagram: ch13-02-38-hole-punch -->
 ![SurfaceView 在宿主下方时的透明区域](../../assets/diagrams/ch13/ch13-02-38-hole-punch.png)
 
-图：宿主下方的内容要透过宿主里的透明区域才能被看到。 mDrawFinished 表示 redraw 回调阶段结束，不证明首 buffer 已提交、latch 或 present。
+图：宿主下方的内容要透过宿主里的透明区域才能被看到。mDrawFinished 表示 redraw 回调阶段结束，不证明首 buffer 已提交、latch 或 present。
 
 看 SurfaceView 时，我们还要分清它内部的三个对象：
 
@@ -795,7 +797,7 @@ container 的 position 更新了，content child 未必就用上了新 buffer—
 <!-- gracker-diagram: ch13-02-39-surfaceview-objects -->
 ![SurfaceView container、content 与背景分工](../../assets/diagrams/ch13/ch13-02-39-surfaceview-objects.png)
 
-图：几何容器、Producer 内容和可选背景 Layer 分开对应。 几何更新不证明 child 用上了新 buffer；背景显隐取决于格式、Z-order 和配置。
+图：几何容器、Producer 内容和可选背景 Layer 分开对应。几何更新不证明 child 用上了新 buffer；背景显隐取决于格式、Z-order 和配置。
 
 SurfaceView 位于宿主上方时无需对宿主打洞。API 34 起，Z-above 的 alpha 直接作用于 Surface，Z-below 的 alpha 则作用于 hole-punch；由于后者没有直接调制 Surface 内容，宿主下方多个 SurfaceView 重叠时，混合结果就可能偏离预期。`TextureView` 没有独立可见的 SurfaceView child：它的内容被宿主 GPU 采样，也就没有这套打洞问题。
 
@@ -906,7 +908,7 @@ external producer
   remains a separate BufferQueue event
 ```
 
-`surfaceB` 的 alpha 属于 Transaction T，外部 Producer 之后提交的 buffer 仍是另一项事件。若业务要求新 alpha、新几何和新内容出现在同一逻辑帧，还要把对应 buffer transaction 纳入控制，或使用能够等待目标 Surface 的同步机制。
+`surfaceB` 的 alpha 属于 Transaction T，外部 Producer 之后提交的 buffer 仍是另一项事件。若业务要求新 alpha、新几何和新内容出现在同一逻辑帧，我们还要把对应 buffer transaction 纳入控制，或使用能够等待目标 Surface 的同步机制。
 
 原子性只覆盖已经加入 Transaction 的状态：Camera、codec 或游戏 Producer 之后向另一个 BufferQueue queue 的“下一帧”会留在 Transaction 外。所以两个 container 几何同帧生效、某个 child 仍沿用旧 buffer，还说明不了 Transaction 丢了状态。
 
@@ -918,11 +920,11 @@ API 34 的 `SurfaceSyncGroup` 可收集成功加入的 `AttachedSurfaceControl`�
 <!-- gracker-diagram: ch13-02-45-sync-group-branches -->
 ![SurfaceSyncGroup 的正常与超时分支](../../assets/diagrams/ch13/ch13-02-45-sync-group-branches.png)
 
-图：正常路径下，组等待已注册 child 的结果；故障超时则主动结束等待。 组完成只说明等待已结束，全部 Producer 是否成功返回、GPU 是否完成，仍要检查成员注册与超时记录。
+图：正常路径下，组等待已注册 child 的结果；故障超时则主动结束等待。组完成只说明等待已结束，全部 Producer 是否成功返回、GPU 是否完成，仍要检查成员注册与超时记录。
 
-按[公开契约](https://developer.android.com/reference/android/window/SurfaceSyncGroup)，`add(AttachedSurfaceControl, Runnable)` 要在创建该 UI 元素的线程上调用，通常是主线程。检查每次 `add(...)` 的返回值，把成员和附加事务都加完再调用 `markSyncReady()`，此后不能再追加数据。Android 17 对已完成的组另有处理：此时调用 `addTransaction()` 会直接 apply 这笔事务，不会并入原组。
+按[公开契约](https://developer.android.com/reference/android/window/SurfaceSyncGroup)，`add(AttachedSurfaceControl, Runnable)` 要在创建该 UI 元素的线程上调用，通常是主线程。我们要检查每次 `add(...)` 的返回值，把成员和附加事务都加完再调用 `markSyncReady()`，此后组不再接受追加的数据。Android 17 对已完成的组另有处理：此时调用 `addTransaction()` 会直接 apply 这笔事务，不会并入原组。
 
-MediaCodec、Camera HAL 或引擎 Producer 若没有通过受控 Surface 参与，同步组不会等待它们的下一逻辑帧。Android 17 源码中的 `add(SurfaceView, …)` 标有 `@hide`，应用不能把它当作公开重载。
+MediaCodec、Camera HAL 或引擎 Producer 若没有通过受控 Surface 参与，同步组不会等待它们的下一逻辑帧。源码中的 `add(SurfaceView, …)` 标有 `@hide`，应用侧只把它当作内部实现。
 
 
 #### committed、completed 与 release
@@ -934,10 +936,12 @@ MediaCodec、Camera HAL 或引擎 Producer 若没有通过受控 Surface 参与�
 | buffer release callback/fence | 收到归还通知，并满足有效 release fence 后，才可安全复用目标 buffer | 新内容已在目标时间显示 |
 | display present fence | 本轮 display 到达 Android 显示栈 present 边界 | panel 扫描/像素响应完成 |
 
-`TransactionStats` 中的 latch 时间和 present fence 各有语义；completed listener 返回后，该 stats 持有的资源会被关闭。如需在回调外使用，应在回调内取得独立 `getPresentFence()` 结果并自行关闭；设备不支持 present fence 时可能返回空 fence，精确呈现时刻也就无从谈起。
+`TransactionStats` 中的 latch 时间和 present fence 各有语义；completed listener 返回后，该 stats 持有的资源会被关闭。如需在回调外使用，我们应在回调内取得独立 `getPresentFence()` 结果并自行关闭；设备不支持 present fence 时可能返回空 fence，精确呈现时刻也就无从谈起。
 
 
 #### desired present 与 FrameTimeline
+
+这两个 API 表达的是我们希望 transaction 在什么时候显示；能否按时显示，还要看 fence 和事务顺序。
 
 API 35 的 `setDesiredPresentTimeNanos()` 请求 transaction 在指定 monotonic clock（不受系统时间校准影响的单调时钟）时间或之后显示；`setFrameTimeline(vsyncId)` 把 Choreographer 提供的 VSync id 交给 SurfaceFlinger，选择对应的 expected presentation timeline（预期呈现时间线）。
 
@@ -946,7 +950,7 @@ API 35 的 `setDesiredPresentTimeNanos()` 请求 transaction 在指定 monotonic
 <!-- gracker-diagram: ch13-02-48-schedule-not-production -->
 ![desired present 与 FrameTimeline 是调度目标](../../assets/diagrams/ch13/ch13-02-48-schedule-not-production.png)
 
-图：请求目标时刻或 VSync timeline 不会代替生产与同步。 相关 flag 关闭时可直接返回；过期 id 被忽略，早目标抢占不了前面较晚的事务。
+图：请求目标时刻或 VSync timeline 不会代替生产与同步。相关 flag 关闭时可直接返回；过期 id 被忽略，早目标抢占不了前面较晚的事务。
 
 #### 三类 fence
 
@@ -961,22 +965,24 @@ TextureView 回流多一套 SurfaceTexture acquire/release，宿主窗口还有 
 <!-- gracker-diagram: ch13-02-49-nested-fence-queues -->
 ![Texture 与宿主窗口有两套 buffer 同步](../../assets/diagrams/ch13/ch13-02-49-nested-fence-queues.png)
 
-图：Texture 输入的周转和宿主窗口输出的周转分别对应 buffer 与 fence。 每个 fence 写清队列、Layer、buffer 和方向，句柄或回调到达还谈不上完成。
+图：Texture 输入的周转和宿主窗口输出的周转分别对应 buffer 与 fence。每个 fence 写清队列、Layer、buffer 和方向，句柄或回调到达还谈不上完成。
 
 #### AutoSingleLayer 的适用范围
 
 Android 13 的 `AutoSingleLayer` latch-unsignaled 模式只适用于满足条件的单 layer 简单 buffer update，跨 layer、几何变化和 sync transaction 恰好是它的限制所在。
 
-它可以把某次 acquire-fence wait 后移到内容读取阶段，但多个 Producer 的逻辑帧不会因此自动一致，跨 Surface 同步仍要靠 Transaction 或 SurfaceSyncGroup。
+它可以把某次 acquire-fence wait 后移到内容读取阶段，但多个 Producer 的逻辑帧不会因此自动一致，我们做跨 Surface 同步仍要靠 Transaction 或 SurfaceSyncGroup。
 
 
 ### SurfaceFlinger 在多 Layer 时的 latch 行为
 
+这一节我们看 SurfaceFlinger 在一轮 display frame 里采纳哪些更新、沿用哪些旧内容，以及 HWC 的 present 路径怎样走。
+
 #### FrontEnd 的对象模型
 
-在 Android 17 的 [`SurfaceFlinger::updateLayerSnapshots()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp#2807) 里，事务先过就绪检查，选中的更新才进入快照。[`TransactionHandler::flushTransactions()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/TransactionHandler.cpp#50) 按时间线、buffer 和 barrier 等条件筛选待处理事务。符合 latch-unsignaled 条件时，选中的 buffer 仍可能带着尚未发出信号的 acquire fence。
+在 [`SurfaceFlinger::updateLayerSnapshots()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp#2807) 里，事务先过就绪检查，选中的更新才进入快照。[`TransactionHandler::flushTransactions()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/TransactionHandler.cpp#50) 按时间线、buffer 和 barrier 等条件筛选待处理事务。符合 latch-unsignaled 条件时，选中的 buffer 仍可能带着尚未发出信号的 acquire fence。
 
-`LayerLifecycleManager` 把选中的更新合入各层的 `RequestedLayerState`，并管理 layer 生命周期。`LayerHierarchyBuilder` 更新父子层级，`LayerSnapshotBuilder` 再更新可见性、几何和效果快照。后续处理有新内容的 layer 时还会走到 `latchBufferImpl()`。如果目标更新没出现在快照里，先查它有没有通过筛选；快照已有新位置时，再查对应的 content child 换没换 buffer。
+`LayerLifecycleManager` 把选中的更新合入各层的 `RequestedLayerState`，并管理 layer 生命周期。`LayerHierarchyBuilder` 更新父子层级，`LayerSnapshotBuilder` 再更新可见性、几何和效果快照。后续处理有新内容的 layer 时还会走到 `latchBufferImpl()`。如果目标更新没出现在快照里，我们先查它有没有通过筛选；快照已有新位置时，再查对应的 content child 换没换 buffer。
 
 
 #### 旧内容的沿用
@@ -998,7 +1004,7 @@ SurfaceFlinger 并未要求每个可见 layer 在每个 display frame 都有新 
 4. 宿主内部的 TextureView 采到了哪个输入 buffer；
 5. 哪些 layer 为 DEVICE，哪些进入 CLIENT。
 
-`BufferTX - <layerName>` 是 SurfaceFlinger 侧待处理 buffer 更新的计数器，不能当作 transaction id。SF 采纳新 buffer 时计数可能下降，[尚未呈现的 buffer 被后一次提交替换](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp#853)时也会下降。后一种情况下，提交方仍可能收到被替换那块 buffer 的 release 回调。要确认目标帧显示了什么，还得核对 layer 的 frame number、latch 和 display present。
+`BufferTX - <layerName>` 是 SurfaceFlinger 侧待处理 buffer 更新的计数器，和 transaction id 是两回事。SF 采纳新 buffer 时计数可能下降，[尚未呈现的 buffer 被后一次提交替换](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp#853)时也会下降。后一种情况下，提交方仍可能收到被替换那块 buffer 的 release 回调。要确认目标帧显示了什么，还得核对 layer 的 frame number、latch 和 display present。
 
 
 #### transaction ready 与 fence 的先后
@@ -1020,14 +1026,14 @@ SurfaceFlinger 并未要求每个可见 layer 在每个 display frame 都有新 
 - Validated：validate 已完成，随后读取 changed composition types/requests 并 `acceptChanges()`；
 - 不满足 skip 条件：走普通 `validate()`，再处理 changes 与 `acceptChanges()`。
 
-看到 CLIENT layer，不能直接给这一帧记一笔 GPU 重绘。Android 17 的 [`Output::composeSurfaces()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1430) 会在启用缓存时核对目标 buffer id 和合成请求。命中 `ClientCompositionCacheHit` 时可以复用已有结果，跳过这次 RenderEngine 绘制。排查 GPU 耗时时，把缓存记录和 `drawLayers()` 对起来看。
+看到 CLIENT layer，这一帧有没有发生 GPU 重绘，我们还要往下查。[`Output::composeSurfaces()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1430) 会在启用缓存时核对目标 buffer id 和合成请求。命中 `ClientCompositionCacheHit` 时可以复用已有结果，跳过这次 RenderEngine 绘制。排查 GPU 耗时时，把缓存记录和 `drawLayers()` 对起来看。
 
-提交 client target 时，`setClientTarget()` 携带对应的 acquire fence。`presentAndGetReleaseFences()` 走 fast path（前一步已完成 present 的快速路径）时只需提交积累的 commands；其他路径调用 present 并取得可用的 release fences。[`Output::presentFrameAndReleaseLayers()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1749) 还可能把 client target 的 GPU 依赖合入旧 buffer 的 release fence。查复用阻塞时，要跟到返回给 Producer 的那条 fence。
+提交 client target 时，`setClientTarget()` 携带对应的 acquire fence。`presentAndGetReleaseFences()` 走 fast path（前一步已完成 present 的快速路径）时只需提交积累的 commands；其他路径调用 present 并取得可用的 release fences。[`Output::presentFrameAndReleaseLayers()`](https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp#1749) 还可能把 client target 的 GPU 依赖合入旧 buffer 的 release fence。我们查复用阻塞时，要跟到返回给 Producer 的那条 fence。
 
 <!-- gracker-diagram: ch13-02-55-hwc-fast-present -->
 ![HWC 的 fast present 与后续合成路径](../../assets/diagrams/ch13/ch13-02-55-hwc-fast-present.png)
 
-图：无 CLIENT 且时间条件允许时，组合调用可能直接完成 HAL present。 fast-present 成功和重新生成 CLIENT target/再 present 是互斥路径；HAL 返回时面板未必扫描完。
+图：无 CLIENT 且时间条件允许时，组合调用可能直接完成 HAL present。fast-present 成功和重新生成 CLIENT target/再 present 是互斥路径；HAL 返回时面板未必扫描完。
 
 ### 性能特征与陷阱
 
@@ -1035,7 +1041,7 @@ SurfaceFlinger 并未要求每个可见 layer 在每个 display frame 都有新 
 
 独立 Producer 的价值是内容生产可以不跟随宿主 MainThread：主线程短暂卡顿时，如果 Surface 已建立且几何状态稳定，视频仍可能继续更新；反过来，视频解码迟到，也未必会拖住宿主按钮动画。
 
-但几路内容共享显示和硬件资源，container 状态通常仍由宿主控制。所以“视频帧率稳定”推不出“主线程问题与视频无关”，“UI 帧率稳定”同样推不出独立 layer 已按时 present。
+但我们面对的几路内容共享显示和硬件资源，container 状态通常仍由宿主控制。所以“视频帧率稳定”推不出“主线程问题与视频无关”，“UI 帧率稳定”同样推不出独立 layer 已按时 present。
 
 #### 常见故障
 
