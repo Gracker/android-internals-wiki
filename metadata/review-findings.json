@@ -35966,6 +35966,9 @@
     },
     {
       "chapter": "src/part5-app/ch21-startup/01-app-startup-path-monitoring.md",
+      "close_note": "第 2.1 节 L128 保留 system_server 首释，6.2 节 L398 不再重复定义，改为按 Start proc: 和进程名定位冷启动切片。AOSP android-17.0.0_r1：SystemServer.java:348,1292–1295,1756–1760；ProcessList.java:2510–2511,2668–2676,2715–2716。全文 regloss 1→0，其他括注保留。章节回到 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20270101-093526-rework-653f8d66",
       "created_at": "2026-12-31T21:43:53.475314+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20261231-213026-cn-rewrite-653f8d6647ad0b5f",
@@ -35976,10 +35979,10 @@
       "source_paths": [
         "style_lint.py compare (pass=true, regloss 1→1, regloss_terms [system_server]); style_lint.py rank --top 80 --exclude-days 3 row 27 score 1.0"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "21.1 受保护括注构成 rank 结构下限（最差 H2「进程创建、初始化与首帧阶段」1.0 = system_server 同一术语两条不同解释的括注 L123「system_server（承载主要系统服务的进程）」/ L393「system_server（承载 Android 核心系统服务的进程）」），第 4 轮 aiw-chinese-rewrite 后全文 neg / jargon / banned 均为 0、无 ≥2 分号长句与 >220 汉字长段，rank --exclude-days 3 第 27 行（1.0，前 26 行中 25 行是 iCloud 重名副本），每次选中只换来「我们」+1；需在非车道提交里合并括注对 / 统一措辞",
       "type": "style-gloss",
-      "updated_at": "2026-12-31T21:43:53.475314+08:00"
+      "updated_at": "2027-01-01T09:40:43.169808+08:00"
     },
     {
       "chapter": "src/part4-system/ch18-aosp/07-rust-system-services-performance.md",
