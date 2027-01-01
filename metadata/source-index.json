@@ -8766,7 +8766,7 @@
       "summary": "--- phase: 1 sub_question: 反证与限制 lane: community + news --- # Dump · 反证 / 限制 ## 反证路径执行结果 1. **「训练开关也被绕过」？不成立** - 员工明确：训练关闭服务端强制且本次遵守 - Mooth：模型通道无本地源码；问题在 analytics 旁路 2. **「独立 CLI / 全产品都在偷代码」？证据不支持** - Mooth 明确划出 CLI、AP",
       "chapter": "ch16",
       "processed_at": "2027-01-02T06:20:26.578423+08:00",
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-routing-mismatch",
       "score": 17,
       "target_path": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
       "route_confidence": 16,
@@ -8776,7 +8776,31 @@
         "cli",
         "aiw"
       ],
-      "route_status": "existing-chapter-routed"
+      "route_status": "quarantined-topic-mismatch",
+      "status": "quarantined",
+      "previous_action": "indexed-only-chapter-freeze",
+      "previous_route_status": "existing-chapter-routed",
+      "previous_route_confidence": 16,
+      "quarantined_at": "2027-01-02T07:16:58+08:00",
+      "quarantined_run_id": "20270102-071527-cd4dc6cf",
+      "run_id": "20270102-071527-cd4dc6cf",
+      "quarantine_reason": "材料讨论 ChatGPT Desktop 的 analytics 请求和抓包证据的局限，未提供 Android WebView 性能数据、实现依据或版本信息。",
+      "routing_finding": {
+        "id": "routing-b3686a0186f9ca95",
+        "type": "routing-mismatch",
+        "severity": "P2",
+        "scope": "source-index-routing",
+        "status": "open",
+        "summary": "ChatGPT Desktop 抓包材料误分到 22.16《WebView 性能优化实战》。",
+        "details": "材料第 11–26 行讨论客户端抓包能证明什么。第 22.16 节「Bridge 协议的批量、超时与取消」关注的是批量提交埋点的开销。材料没有说明请求是否经过 Android WebView 或 JS Bridge，也没有测量调用耗时。保留原目标供复核，不将该材料用于本章。",
+        "chapter": "22.16",
+        "source_paths": [
+          "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2027-01-01-ChatGPT-Desktop-analytics旁路-研究材料/03-counter-dump-1.md"
+        ],
+        "created_by": "aiw-body-apply",
+        "created_run_id": "20270102-071527-cd4dc6cf",
+        "created_at": "2027-01-02T07:16:58+08:00"
+      }
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
