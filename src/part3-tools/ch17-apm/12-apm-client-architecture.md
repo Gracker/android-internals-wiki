@@ -4,8 +4,9 @@ title: 千万级 DAU 的 APM 端侧架构
 chapter: '17.12'
 section: '17.12'
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
-last_verified: '2026-10-26'
-last_verified_against: Android 17 ApplicationExitInfo, ProfilingManager/ProfilingTrigger, ComponentCallbacks2, storage and WorkManager documentation; kotlinx.coroutines 1.11.0 Channel contract; current Java mmap APIs; pinned Mars and Logan source revisions
+last_verified: '2027-01-01'
+last_idle_audit_at: '2027-01-01T14:35:26+08:00'
+last_verified_against: AOSP android-17.0.0_r1 exit records, Debug, Trace, Profiling, memory callbacks and libcore; android17-6.18-2026-06_r6; Android Studio Profiler, storage and WorkManager documentation; kotlinx.coroutines 1.11.0; pinned Mars and Logan revisions
 confidence: medium
 tags:
 - apm
@@ -38,9 +39,27 @@ sources:
 - type: official
   path: https://developer.android.com/reference/android/app/ApplicationExitInfo
 - type: official
+  path: https://developer.android.com/reference/android/app/ActivityManager
+- type: source
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/os/NativeTombstoneManager.java
+- type: official
+  path: https://developer.android.com/reference/android/os/Trace
+- type: official
+  path: https://developer.android.com/reference/android/os/Debug
+- type: official
+  path: https://developer.android.com/studio/profile/record-java-kotlin-allocations
+- type: official
+  path: https://developer.android.com/guide/topics/manifest/profileable-element
+- type: official
   path: https://developer.android.com/studio/profile/capture-heap-dump
 - type: official
   path: https://developer.android.com/reference/android/os/ProfilingTrigger
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/upload-worker
 - type: official
   path: https://developer.android.com/reference/android/content/ComponentCallbacks2
 - type: official
@@ -205,7 +224,9 @@ IN_MEMORY -> ACTIVE -> SEALED -> UPLOADING -> ACKED -> DELETED
 
 ## 3. 多进程与进程退出
 
-进程一多，“谁来写、谁来传”要单独回答。App 自己声明的组件进程分别初始化 SDK；WebView sandboxed renderer 是隔离的 provider 进程，不会因为宿主启用了多进程就自动运行同一 SDK，需通过宿主回调和受控 Bridge 观察。每个 SDK 进程实例生成新的 `process_instance_id`，另记 process name、PID、启动 elapsed 与 App 版本；PID 会重用，持久身份认的是实例 ID。
+进程一多，“谁来写、谁来传”要单独回答。App 自己声明的组件进程分别初始化 SDK。每个 SDK 进程实例生成新的 `process_instance_id`，另记 process name、PID、启动 elapsed 与 App 版本；PID 会重用，持久身份认的是实例 ID。
+
+WebView 的进程名容易让人误判。Chromium WebView 的独立渲染进程名可以带 provider 的包名，沙箱却运行在宿主 App 的上下文中，不会自动初始化宿主 SDK。API 26—29 的部分低内存 32 位设备还可能在宿主进程内渲染，API 30 起使用独立渲染进程。通过宿主回调和受控 Bridge 观察时，注意多个 WebView 可能共用一个渲染进程。它退出后，每个受影响的 WebView 都会收到 `onRenderProcessGone()` 回调，统计进程退出次数时不能直接累加回调数。
 
 我们推荐每个进程使用自己的 active queue、worker 和 spool 目录：
 
@@ -213,7 +234,7 @@ IN_MEMORY -> ACTIVE -> SEALED -> UPLOADING -> ACKED -> DELETED
 noBackupFilesDir/apm/spool/<process-name-hash>/<process-instance-id>/
 ```
 
-上传协调者固定在主进程或专用诊断进程，负责扫描其他进程的 sealed 文件；其他进程只做 seal 和轻量 IPC（Inter-Process Communication，进程间通信）通知，通知丢失时由下次扫描补上。需要从多个进程安全地提交 WorkManager 请求时，显式接入 `androidx.work.multiprocess.RemoteWorkManager`，每个进程各自初始化一套未验证调度器的做法要避开。
+上传协调者固定在主进程或专用诊断进程，负责扫描其他进程的 sealed 文件；其他进程只做 seal 和轻量 IPC（Inter-Process Communication，进程间通信）通知，通知丢失时由下次扫描补上。多个进程都要提交任务时，可用 WorkManager 2.5.0 起提供的 `Configuration.Builder.setDefaultProcessName()` 指定调度进程，其他进程通过 `androidx.work.multiprocess.RemoteWorkManager` 提交。它只提供 WorkManager 的部分 API。
 
 同一个 mmap（memory-mapped file） active file 也只能有一个写进程：Java/Kotlin 的进程内锁只覆盖本进程，文件锁只提供互斥，记录何时算完整提交要靠 record commit protocol（记录何时算完整提交的协议）自己约定。Mars xLog 的接入文档同样是这个要求：多进程各用独立日志文件。
 
@@ -235,11 +256,15 @@ Java 未捕获异常、native signal、OOM（Out of Memory，内存耗尽）和�
 
 ### 3.2 下次启动补系统退出原因
 
-crash 现场自己留下的信息有限，系统那边还有一份记录可查：API 30 起可以通过 `ActivityManager.getHistoricalProcessExitReasons()` 读取 `ApplicationExitInfo`。它能补充 reason、status、importance、timestamp，以及某些 ANR/native crash 的 trace stream（系统保存的诊断数据流）。
+API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 可以查到系统最近保留的 `ApplicationExitInfo`，包括 reason、status、importance 和 timestamp。系统只保留有限条记录。SDK 通常在下次启动时查询，同一 App 的其他存活进程也可以在目标进程退出后查，不必等整个 App 重启。匹配本地实例时要一起核对进程名、PID 和时间窗口。
 
-RSS 是进程当时驻留在物理内存中的页面总量，PSS 会按共享比例分摊共享页面；两者都取自系统最近一次采样，不是死亡瞬间的精确值。trace 也可能因系统循环缓冲被后续记录覆盖而返回 `null`。
+排查内存问题时，先查 `ActivityManager.isLowMemoryKillReportSupported()`。`REASON_LOW_MEMORY` 表示系统因内存压力杀掉了进程，不能据此判定应用抛出了 `OutOfMemoryError`。设备不支持报告低内存终止时，这类退出会记为 `REASON_SIGNALED`，`getStatus()` 返回 `SIGKILL`。反过来，单凭 `SIGKILL` 无法判断系统是否因内存压力杀了进程。要确认 Java OOM，还得看异常类型等证据。
 
-SDK 常在下次启动扫描系统记录，按 process name、PID、时间窗口与本地实例记录谨慎匹配；同 App 的其他存活进程也可能在目标退出后查询，API 并不要求整个 App 重启。NativeTombstoneManager 还可能从非致命 tombstone 合成 `REASON_CRASH_NATIVE` 记录，所以单凭 reason 宣布不了进程已死，判断要回到记录来源和完整材料上。幂等标记在有限读取并成功持久化摘要之后提交；trace 缺失或截断要另记状态。
+`getRss()` 给出驻留在物理内存中的页面总量，`getPss()` 按比例分摊共享页面，两者单位都是 kB。系统给的是最近一次采样值，来不及采样就返回 0。算退出前内存分布时，把这种 0 记为缺失，别当成进程退出瞬间的内存占用。
+
+`getTraceInputStream()` 从 API 30 起可读系统保存的 ANR trace。进程从 ANR 恢复后又因别的原因退出，记录里仍可能带着先前的 trace。到 API 31，`REASON_CRASH_NATIVE` 才可能带有 protobuf 格式的 tombstone，不能按 ANR 文本解析。Android 17 的 `NativeTombstoneManager` 还可能从非致命 tombstone 合成 `REASON_CRASH_NATIVE` 记录，判断进程是否退出仍要核对本地实例记录。
+
+trace 单独存在全局循环缓冲里，被后续记录覆盖后，读取可能返回 `null`。我们限制读取长度，分开记录缺失、截断和 I/O 失败，等摘要成功持久化后再提交幂等标记。
 
 ## 4. `mmap` 的收益与代价
 
@@ -249,7 +274,7 @@ SDK 常在下次启动扫描系统记录，按 process name、PID、时间窗口
 
 我们先看它省掉了什么：已经驻留内存的热页可省掉逐条 `write()` syscall，但首次访问和被回收后再次访问仍可能 page fault；dirty page 仍经 file cache 与 writeback 回写。本文用固定内核 tag 核查这条路径，目标设备仍须另记实际 kernel/build。内存回收、存储拥塞与显式同步都可能让访问变慢，入口耗时上限 mmap 给不出来。
 
-Java `MappedByteBuffer.force()` 会把 read/write mapping 的修改强制写到本地存储设备：调用成功，即代表数据已提交到本地设备，我们由此拿到一个明确的持久化提交点。它也可能执行同步 I/O，所以要放在 spool worker 上按批调用；`FileChannel.force()` 不保证替代 mapped buffer 自己的 `force()`。
+文件在本地存储设备上、映射模式为 `READ_WRITE` 时，`MappedByteBuffer.force()` 正常返回才给我们一个明确的提交点：对这块映射的修改已写入设备。只读和私有映射调用它没有效果，非本地存储也没有这项保证。`force()` 可能执行同步 I/O，放在 spool worker 上按批调用；`FileChannel.force()` 不保证替代 mapped buffer 自己的 `force()`。
 
 要先定义允许丢失的窗口：
 
@@ -287,7 +312,7 @@ record:
 <!-- gracker-diagram: ch17-12-12-ab-commit -->
 ![A/B superblock 的提交与恢复](../../assets/diagrams/ch17/ch17-12-12-ab-commit.png)
 
-图：记录数据先同步，再提交下一代 A/B 元数据，恢复只接受校验完整的已提交前缀。 checksum 正确只说明内容未损坏，来源可信与否另看认证；提交点之外的完整字节也不会自动算作已提交记录。
+图：记录数据先同步，再提交下一代 A/B 元数据。恢复时只接受通过校验的已提交前缀。CRC 一致表示没检出损坏，仍有漏检的可能，也不能证明来源可信。提交点之外的完整字节不算已提交记录。
 
 ### 4.3 预分配、磁盘满与 `SIGBUS`
 
@@ -301,7 +326,7 @@ record:
 - active mapping 存续期间禁止其他线程/进程 truncate 或按同一路径重建/复用文件，清理遵守文件身份与代次协议；
 - Java I/O/force 失败与初始 mmap 失败要停止当前提交，受控回退有限 buffer 或普通追加写。已建立映射后发生的 SIGBUS 不是一个可统一依赖普通 Java catch 恢复的 I/O 异常；
 - 对 ENOSPC（设备无剩余空间）、只读文件系统、权限、checksum 失败分别计数；
-- 清理器只删除 sealed/expired 文件，跳过当前正在写入的 active generation（正在写入的文件代次）；
+- 清理器跳过正在写入的文件代次和上传器占用的分片。`SEALED` 只表示封口；分片已确认或已过期，且无人占用时才能删除；
 - 轮转前关闭旧 writer，再把分片标记为 sealed。
 
 <!-- gracker-diagram: ch17-12-13-preallocation-failures -->
@@ -327,13 +352,13 @@ record:
 | 方案 | 适用位置 | 优点 | 需要付出的成本 |
 | --- | --- | --- | --- |
 | JSON | 本地 debug、人工导出、小流量兼容接口 | 可读、工具普遍 | UTF-8 字符串与对象分配，字段名重复 |
-| Protobuf Lite | 默认事件 schema 与网络批次 | 小 runtime、未知字段兼容、跨语言成熟 | 生成代码、schema 演进、对象构造 |
+| Protobuf Lite | 默认事件 schema 与网络批次 | 小 runtime、二进制往返可保留未知字段、跨语言成熟 | 生成代码、schema 演进、对象构造 |
 | FlatBuffers | 读取路径很热、希望直接访问 buffer | 不必 unpack 到第二份对象图 | builder 与随机访问模式不同，buffer 生命周期和 schema 约束更强 |
 | 自定义定长记录 | 极少数超高频固定事件 | 可精确控制 slot 与文件格式 | 兼容、工具、安全审计全部自建 |
 
 runtime 在这里指随 App 一起运行的协议支持库。Protobuf Lite 适合资源受限设备，但 schema 规则照样要执行：线上 field number 不改、不复用，删除字段后标记 `reserved`，enum 保留对 unknown value（新值未被旧客户端识别）的处理，批次大小设上限。
 
-Lite runtime 没有 full runtime 那种能在运行时读取消息结构、按字段动态访问的 descriptor/reflection（运行时读取消息结构并按字段动态访问）能力，服务端工具要按“端侧没有完整描述信息”来设计。
+旧客户端收到新字段后，直接把 proto3 消息重新序列化为二进制，可以保留未知字段。中途转成 JSON，或只把认识的字段逐个抄到新消息里，未知字段就丢了。Lite runtime 不支持 full runtime 的 descriptor/reflection（运行时读取消息结构并按字段动态访问），服务端工具不能依赖端侧提供完整的描述信息。
 
 FlatBuffers 的“直接访问”指读取时无需先 unpack（展开）成第二份对象表示；写入侧照样有成本，遍历快慢也要看具体访问模式。APM 多数场景是“写一次、服务端读一次”，值不值得引入，由写入成本、APK 体积、服务端生态和 schema 维护共同决定。
 
@@ -388,21 +413,27 @@ block envelope:
 
 | 能力 | 普通发布 App | 版本与限制 |
 | --- | --- | --- |
-| `android.os.Trace` marker | 可写本进程 section/counter | 只有 trace session 正在采集时才形成可分析材料 |
+| `android.os.Trace` marker | 可标记本进程的执行区间和计数值 | `beginSection()` / `endSection()` 从 API 18 起可用；`setCounter()` 和 `isEnabled()` 从 API 29 起可用 |
 | Perfetto SDK in-process | 可由 App 自己启停并写 `.pftrace` | 只含 App 自定义 data source，不含 sched/ftrace 等系统事件 |
-| `ProfilingManager` app-driven | 普通 App 可请求受控 system trace、Java heap dump、heap profile、stack sample | API 35+；平台脱敏、限流并把结果放入 App 私有目录 |
-| `ProfilingManager` system-triggered | App 登记 trigger，系统决定是否采集 | API 36、36.1、API 37 能力不同；Android 17 增加冷启动、OOM 等 trigger |
+| `ProfilingManager` app-driven | App 可请求受控 system trace、Java heap dump、heap profile、stack sample | API 35 起；后三项要求发布包允许系统分析。平台限流，成功后把脱敏结果放入 App 私有目录 |
+| `ProfilingManager` system-triggered | App 登记触发条件，系统决定是否采集 | API 36 支持 ANR 和冷启动后报告绘制完成；36.1 增加主动请求运行中的 trace 快照等条件；API 37 增加冷启动时发起采集和 OOM 等条件 |
 | `Debug.dumpHprofData()` | 可 dump 自身进程，可能触发 GC，可能失败 | API 3+；高内存/停顿/敏感数据风险，不适合静默大范围开启 |
 | 自有日志回捞 | 只能回捞 SDK 自己持久化且获准采集的日志 | 普通 App 无权读取全设备 logcat |
 | 自由控制完整系统采集 / 任意读取其他进程 Hprof | 普通 App 不具备这种不受限能力 | adb/测试或系统权限另论；受控 ProfilingManager 结果不等于拥有全系统采集权限 |
 
-我们先把表里的几个词展开。Trace marker 是写进 trace 时间线的区间或计数标记，只有采集会话开启时才会进入结果。Perfetto 的 data source 是向 trace 提供某类事件的数据生产者；in-process mode 下服务和 App 自定义 data source 都在当前进程内，所以看不到 sched/ftrace（内核调度等系统事件）。Hprof 是 Java heap dump 的文件格式，包含进程内对象及引用关系；至于全设备 logcat，普通发布 App 拿不到 `READ_LOGS` 特权。
+Trace marker 只有在采集会话启用了 App 事件时才会进入时间线。同步区间要在同一线程配对、正确嵌套。`beginSection()` 的名字最多 127 个 UTF-16 码元，超长可能抛出 `IllegalArgumentException`。Android 11 及以下用本地工具看不到标记时，先检查构建是否为 `debuggable`。从 API 29 起，非调试包也可以用 `<profileable android:shell="true" />` 允许本地分析。
 
-重取证优先复用 [15.7 ProfilingManager](../ch15-other-tools/07-profiling-manager.md) 已定义的两类流程：app-driven（App 主动请求）和 system-triggered（App 登记条件、系统决定是否采集）。系统会限流，请求也未必被满足，所以客户端要另设更低的本地预算。Perfetto SDK 的 system mode 适合 adb/lab 场景；in-process mode 无需特权，覆盖范围就是上面说的进程内事件。
+Perfetto 的 data source 是向 trace 提供某类事件的数据生产者。in-process mode 无需特权，服务和 App 自定义 data source 都在当前进程内，所以看不到 sched/ftrace（内核调度等系统事件）。system mode 由外部采集端控制会话，适合 adb/lab 场景。至于全设备 logcat，普通发布 App 拿不到 `READ_LOGS` 特权。
 
-Android 17 的 OOM system trigger 还有一个容易遗漏的前提：App 安装了自定义 uncaught exception handler 时，处理结束后必须继续调用系统默认 handler，这类 OOM 触发采集才能由平台完成。远程指令在执行前应把该接入条件也算入 capability（平台能力）检查。
+重取证优先复用 [15.7 ProfilingManager](../ch15-other-tools/07-profiling-manager.md) 的两类流程。App 主动请求时，官方建议优先用 AndroidX 封装来构造请求。发布包默认允许系统分析，但 `<profileable android:enabled="false" />` 会关闭这项能力。系统会限流，请求也未必被满足，所以客户端要另设更低的本地预算。
 
-Java heap dump 可能包含 token（访问凭据）、会话、地址、订单和密钥材料。普通用户设备上，只放行有明确数据用途、可审计授权和严格人群范围的方案；端侧类计数或摘要能回答的问题，就让原始 heap 留在端侧。内部 build 与用户支持场景也要设置文件上限、加密、访问审计和短保留期。
+排查冷启动时，先看登记了哪种 trigger。API 36 的 `TRIGGER_TYPE_APP_FULLY_DRAWN` 在 `Activity.reportFullyDrawn()` 后截取当时的后台 trace，没在录就没有快照。API 37 的 `TRIGGER_TYPE_COLD_START` 会尽早新开 system trace 和栈采样，开始时间仍可能有延迟。缓冲区满后丢弃新事件，调用 `reportFullyDrawn()` 时结束，未调用则默认 5 秒后结束。
+
+Android 17 的 `TRIGGER_TYPE_OOM` 针对 `OutOfMemoryError` 崩溃，采集的是 Java 堆快照。App 装了自定义 uncaught exception handler 时，处理结束后必须继续调用系统默认 handler，否则用不了这个触发器。远程指令执行前要把这一点纳入能力检查。App 仍可另行主动请求采集，不要在崩溃回调里临时做 dump。
+
+同样叫 Java heap dump，`Debug.dumpHprofData()` 写出的 HPROF 可能含有 token（访问凭据）、会话、地址、订单和密钥材料。`ProfilingManager` 的 Java 堆快照采用 Perfetto protobuf 格式，保留类、对象大小、引用关系和 GC roots，省去基本类型的值、字符串内容和数组载荷。
+
+普通用户设备上，只放行有明确数据用途、可审计授权和严格人群范围的方案；端侧类计数或摘要能回答的问题，就让原始 heap 留在端侧。内部 build 与用户支持场景也要设置文件上限、加密、访问审计和短保留期。
 
 ### 6.2 指令字段与验签顺序
 
@@ -440,7 +471,7 @@ wall clock 可能被用户修改，数字签名管不到设备现在的时间。
 
 ### 6.3 指令的执行状态机
 
-落到执行侧，指令按以下状态运行：
+对于 SDK 能主动启动和停止的采集任务，我们用下面的状态记录执行进度：
 
 ```text
 RECEIVED -> VERIFIED -> ARMED -> RUNNING -> SEALED -> UPLOAD_PENDING
@@ -449,6 +480,10 @@ VERIFIED / ARMED / RUNNING -> EXPIRED / BUDGET_EXHAUSTED
 ```
 
 进入 `RUNNING` 前持久化触发次数与预算预留，防止进程在写计数前被杀而反复执行。启动恢复时清理半成品，归还能够安全归还的预算，并产生一条固定大小的 command result。
+
+`ProfilingManager` 的系统触发器由平台决定何时采集。App 进程或设备重启后，系统仍保留已登记的触发器，但不会保留进程里的回调。App 启动后要用 `registerForAllProfilingResults()` 重新注册全局监听器，系统触发的结果只交给这类监听器。
+
+指令到期、设备退出采样范围或远程开关关闭时，要用 `removeProfilingTriggersByType()` 撤掉不再需要的触发器。只在下次启动时跳过登记，旧触发器仍会生效。若要求到期后绝不再采集，而客户端无法保证及时撤销，就不要用持久触发器。收到延迟交付的结果时，再核对授权、有效期和预算，别直接排队上传。
 
 crash loop 是 App 启动后很快再次崩溃并反复重启的循环；重取证请求在这种循环里要受触发次数约束，避免每次启动都跑一遍。
 
@@ -466,9 +501,13 @@ crash loop 是 App 启动后很快再次崩溃并反复重启的循环；重取�
 
 WorkManager 是持久、可延迟后台任务的推荐 API：工作状态会被持久化，进程退出或设备重启后仍可由系统重新调度。它支持网络、电量、充电和存储约束，执行时刻则听系统调度。普通 worker 通常有约 10 分钟执行窗口；大 trace/Hprof 应切块和续传，每次都在窗口内收尾。
 
-long-running worker 借助 foreground service 继续执行，并按要求显示用户可见通知。Android16起它仍通过 JobScheduler 调度，可能耗尽 App 的 job quota；提升为 foreground 并不自动获得无限执行额度。直接启动前台服务还受启动条件、服务类型和权限限制，用户真正发起的数据传输则另核对 user-initiated data transfer 的适用条件。APM 大附件默认分块、限量和续传。
+long-running worker 借助前台服务继续执行，并提供通知。target SDK 为 34 及以上时，所有这类 worker 都要在清单中声明前台服务类型，并在调用 `setForeground()` 或 `setForegroundAsync()` 时指定类型。Android 14 起系统会按类型检查所需权限等条件。
 
-上传使用 unique work 合并持久调度入口，输入只放 batch ID，实际字节留在 spool。合并的只是调度入口，foreground fast path 的文件锁、多进程之间的互斥，都要另靠同一套机制解决：两条上传路径通过同一持久索引原子 claim 批次，记录 owner/attempt 和可恢复租约，仅 owner 能推进状态；中断后重新确认归属再重试。事件上行整体按至少一次投递设计，重复的业务效果由服务端幂等 batch ID 消除；“网络只发一次”这样的宣称，我们给不了。worker 执行：
+在 Android 8—17 上，WorkManager 依赖 JobScheduler 调度持久任务。Android 16 起，即使用了前台服务，长任务也可能耗尽 App 的 job quota。直接启动前台服务仍受启动条件、类型和权限限制。API 34 起，用户主动发起的长时间传输可考虑 user-initiated data transfer job，需要提供通知，并在 App 可见或满足系统例外条件时调度。APM 自动上传不符合“用户主动发起”这一条件，大附件默认分块、限量和续传。
+
+上传使用 unique work 合并持久调度入口，输入只放 batch ID，实际字节留在 spool。合并的只是调度入口，foreground fast path 的文件锁、多进程之间的互斥，都要另靠同一套机制解决：两条上传路径通过同一持久索引原子 claim 批次，记录 owner/attempt 和可恢复租约，仅 owner 能推进状态；中断后重新确认归属再重试。
+
+对仍在保留期内、允许重试的批次，我们按至少一次投递设计。服务端已提交、客户端没收到确认时，同一批次可能重发，服务端按 batch ID 去重。过期、文件丢失或重试预算耗尽的批次仍可能一次都没送达。
 
 <!-- gracker-diagram: ch17-12-24-upload-two-paths -->
 ![前台快路径和 WorkManager 共享批次 claim](../../assets/diagrams/ch17/ch17-12-24-upload-two-paths.png)
@@ -528,9 +567,9 @@ Crash/ANR 先传小摘要，等 unmetered（非按流量计费网络）、batter
 | <span style="white-space:nowrap">存储不足</span> | 预分配/force 失败或 storage-not-low 不满足 | 停止新大文件，按优先级过期 sealed 批次 |
 | <span style="white-space:nowrap">上传失败</span> | 429/5xx/timeout 持续 | 打开网络断路器，延长带 jitter 的冷却 |
 | <span style="white-space:nowrap">模块故障</span> | writer/codec 连续捕获可恢复异常 | 禁用该模块，切到最小 breadcrumb 路径 |
-| <span style="white-space:nowrap">上次异常退出</span> | `ApplicationExitInfo` 显示 OOM/资源异常且 SDK 队列或内存峰值异常 | 下次启动使用更低本地配置，不自动执行重指令 |
+| <span style="white-space:nowrap">上次异常退出</span> | `ApplicationExitInfo` 报告 `REASON_LOW_MEMORY` 或 `REASON_EXCESSIVE_RESOURCE_USAGE`，同时 SDK 队列或内存峰值异常 | 下次启动使用更低本地配置，不自动执行重指令；不据此归因于 SDK |
 
-Android 14 / API 34 起不会再向 App 发送 `TRIM_MEMORY_RUNNING_MODERATE/LOW/CRITICAL`，这些常量又在 API 35 标记 deprecated，仅靠旧 low-memory callback 已经不够了。SDK 应以自己的已知字节预算、Runtime heap headroom、固定窗口内的队列最大占用、文件配额和系统可用空间为主；`TRIM_MEMORY_UI_HIDDEN` 等仍有效的 callback 只作为附加信号。
+Android 14（API 34）起，系统不再调用 `onLowMemory()`，也不再发送 `TRIM_MEMORY_RUNNING_MODERATE/LOW/CRITICAL`。该回调和这三个常量在 API 35 标记为 deprecated。SDK 应以自己的已知字节预算、Runtime heap headroom、固定窗口内的队列最大占用、文件配额和系统可用空间为主。`onTrimMemory()` 收到 `TRIM_MEMORY_UI_HIDDEN` 时可以释放只供界面使用的资源，界面不可见本身不代表内存告急。
 
 Runtime heap headroom 指 Java heap 当前占用距离运行时上限还剩多少空间；队列峰值则是固定测量窗口内出现过的最大占用。我们要盯的这两个量都来自 SDK 可观测数据，与系统还能提供多少内存是两回事。
 
@@ -556,7 +595,7 @@ Runtime heap headroom 指 Java heap 当前占用距离运行时上限还剩多�
 | 指标 | 可行测法 | 不能声称的内容 |
 | --- | --- | --- |
 | <code>ingress_<wbr>wall_<wbr>ns</code> | 抽样测入口 `elapsedRealtimeNanos` 差值；`ns` 表示纳秒 | 未抽样调用的精确分位数 |
-| <code>worker_<wbr>cpu_<wbr>ns</code> | worker 任务前后读取 `Debug.threadCpuTimeNanos()`，得到当前线程消耗的 CPU 时间 | 整个 SDK 的 CPU，除非覆盖所有 SDK 线程 |
+| <code>worker_<wbr>cpu_<wbr>ns</code> | 在同一线程上对一段连续执行的代码前后读取 `Debug.threadCpuTimeNanos()` 并取差值；不支持时返回 `-1`，跳过该样本 | 跨线程恢复的协程整段耗时，或未覆盖的其他 SDK 线程的 CPU 时间 |
 | <code>codec_<wbr>input/<wbr>output_<wbr>bytes</code> | codec（编码/压缩模块）自己的输入输出计数 | 文件系统实际物理写放大 |
 | <code>mapped_<wbr>dirty_<wbr>bytes</code> | writer 已修改范围的逻辑计数 | 已持久化字节，除非 force 成功 |
 | <code>force_<wbr>wall_<wbr>ns</code> / failure | force 周期与结果 | 设备内部 FTL 的完整物理写入行为 |
@@ -568,13 +607,13 @@ Runtime heap headroom 指 Java heap 当前占用距离运行时上限还剩多�
 
 FTL（Flash Translation Layer）负责闪存逻辑地址到物理页的映射。SDK 的逻辑写入与 force 计数覆盖不到设备内部的全部物理写入与写放大。
 
-公开 API 里找不到低开销又精确的“某个 Java SDK 分配字节数”。我们可以按已知 event/buffer 大小估算，或在内部/profileable build 中用 allocation profiler（对象分配分析器）校准；估算字段要标记 `estimated` 和版本。
+进程级 ART 统计把宿主 App 和其他库的分配也算在内。线上要估算某个 Java SDK 分配了多少字节，我们按已知 event/buffer 大小计数，字段标记 `estimated`，并记下估算版本。
 
-profileable build 是清单允许性能分析工具附加、但区别于 debuggable 的构建。进程级 ART 统计把宿主 App 和其他库都算在内，直接当作 APM 自身开销会高估。
+在 Android Studio Profiler 里录制 Java/Kotlin 分配要用 `debuggable` 构建，仅开启 `profileable` 不够。校准时按分配调用栈核对 SDK 创建的对象和大小。分配频繁时，全量录制可能拖慢 App，可切到 `Sampled` 抽样。别把录制时测到的耗时当成发布包的性能数据。
 
 自监控计数器走独立的固定结构；每次 drop 若再投递成一条普通 event，queue 一满就会递归放大。每个窗口只生成一份摘要；摘要也发送失败时覆盖旧摘要并保留累计计数。
 
-我们的发布策略从 0.01%/内部设备开始，按 Android 版本、RAM 档位（设备物理内存分组）、ABI（如 `arm64-v8a`）、厂商和 App 进程分别统计成本分布。
+以分批发布为例，我们可以先在内部设备上试，或从 0.01% 的设备开始，按 Android 版本、RAM 档位（设备物理内存分组）、ABI（如 `arm64-v8a`）、厂商和 App 进程分别统计成本分布。
 
 入口耗时、ANR/crash、OOM、耗电、流量、storage repair（存储启动修复）都稳定，且目标样本中成功产出有效数据的比例没有下降后，才扩大发布比例。
 
@@ -588,13 +627,15 @@ Scoped storage（分区存储）限制的是 shared/external storage，即多个
 | --- | --- | --- |
 | 可丢普通批次 | `cacheDir/apm/` | 系统可在低空间时删除；读取前接受文件消失 |
 | 未上传故障摘要/可靠 spool | `noBackupFilesDir/apm/` 或已排除备份的 `filesDir` | SDK 自己做配额、过期与删除 |
-| `ProfilingManager` 结果 | 平台的 `files/profiling/` | 登记路径、限制大小、排除 cloud backup/device transfer |
+| `ProfilingManager` 结果 | 以 `ProfilingResult.getResultFilePath()` 为准 | 成功后登记路径，上传前检查文件是否还在，限制大小并排除 cloud backup/device transfer |
 | 临时 Hprof/trace | 专用私有目录 | 与普通日志分开权限、配额、上传和保留 |
-| 用户导出诊断包 | 私有源文件 + FileProvider/SAF | 用户明确触发，授予短期 URI 权限 |
+| 用户导出诊断包 | 私有源文件 + FileProvider/SAF | 用户明确触发，区分临时分享与另存副本 |
 
-FileProvider 通过 `content://` URI（统一资源标识符）临时分享 App 私有文件；SAF（Storage Access Framework，存储访问框架）让用户通过系统选择器决定导出位置。两者都只授予本次操作需要的读写权限，并在使用结束后撤销或让权限自然失效。
+用 FileProvider 分享时，App 通过 `content://` URI（统一资源标识符）给接收方临时访问权限，只授予本次操作需要的权限。用 SAF（Storage Access Framework，存储访问框架）的 `ACTION_CREATE_DOCUMENT` 导出时，用户通过系统选择器决定保存位置，App 向返回的 URI 写入副本。清理私有目录里的源文件不会删除用户另存的副本。
 
-`cacheDir` 可在上传前被系统删除，故障摘要选择受控可靠 spool。`noBackupFilesDir` 默认排除备份，卸载、清数据和文件系统故障仍会丢失；若用 filesDir 或平台 files/profiling，按 target/系统版本分别验证 cloud backup 与 device transfer 排除规则。仅凭 allowBackup=false 就认定所有OEM都禁用了设备迁移，是靠不住的。私有存储隔离之外，服务端访问控制和敏感文件加密仍有各自职责。
+`ProfilingManager` 返回错误时，`getResultFilePath()` 为 `null`。Android 17 源码把结果放在 `files/profiling/`，目录和文件名格式都可能变，不要自己拼路径。启用了旧文件清理的 Profiling 模块会在交付新结果时尝试清理旧文件；如果不再接收结果，文件也可能一直留着。上传确认后主动删除，不能靠自动清理落实保留期。
+
+`cacheDir` 中的文件在上传前就可能被系统删除，故障摘要选择受控可靠 spool。`noBackupFilesDir` 排除在自动备份之外，卸载、清数据和文件系统故障仍会丢失。使用 `filesDir` 时，Android 12 起且 target SDK 至少为 31 的 App 用 `data-extraction-rules` 分别排除云备份和设备迁移；运行在 Android 11 及以下或 target SDK 不高于 30 时仍要配旧版备份规则。对 target SDK 至少为 31 的 App，部分厂商设备上 `allowBackup=false` 只禁用云备份和恢复，仍允许设备迁移。私有存储隔离之外，服务端访问控制和敏感文件加密仍有各自职责。
 
 采集层执行数据最小化：
 
@@ -634,9 +675,17 @@ FileProvider 通过 `content://` URI（统一资源标识符）临时分享 App 
 ### Android 17 / Linux 6.18
 
 - [AOSP `ApplicationExitInfo.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java)
+- [AOSP `NativeTombstoneManager.java`：匹配与补建退出记录](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/os/NativeTombstoneManager.java)
+- [AOSP `tombstone.proto`：native 诊断流格式](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/proto/tombstone.proto)
 - [AOSP `Debug.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/os/Debug.java)
+- [`Trace`：区间标记与计数器](https://developer.android.com/reference/android/os/Trace)
+- [`<profileable>`：系统分析与本地工具的开关](https://developer.android.com/guide/topics/manifest/profileable-element)
+- [Android Studio Profiler：录制 Java/Kotlin 分配](https://developer.android.com/studio/profile/record-java-kotlin-allocations)
 - [AOSP `ProfilingManager.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/packages/modules/Profiling/+/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java)
 - [ProfilingTrigger API reference](https://developer.android.com/reference/android/os/ProfilingTrigger)
+- [ProfilingManager：主动采集与 Java 堆快照格式](https://developer.android.com/topic/performance/tracing/profiling-manager/how-to-capture)
+- [系统触发采集：注册、撤销与回调生命周期](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)
+- [ProfilingResult 文件定位、上传与清理](https://developer.android.com/topic/performance/tracing/profiling-manager/upload-worker)
 - [libcore `MappedByteBuffer.java`（android-17.0.0_r1）](https://android.googlesource.com/platform/libcore/+/android-17.0.0_r1/ojluni/src/main/java/java/nio/MappedByteBuffer.java)
 - [Linux `mm/mmap.c`（android17-6.18-2026-06_r6）](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/mmap.c)
 - [Linux `mm/filemap.c`（android17-6.18-2026-06_r6）](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/filemap.c)
@@ -650,11 +699,19 @@ FileProvider 通过 `content://` URI（统一资源标识符）临时分享 App 
 - [MappedByteBuffer API reference](https://developer.android.com/reference/java/nio/MappedByteBuffer)
 - [FileChannel API reference](https://developer.android.com/reference/java/nio/channels/FileChannel)
 - [ApplicationExitInfo API reference](https://developer.android.com/reference/android/app/ApplicationExitInfo)
+- [ActivityManager：历史退出记录与低内存终止报告能力](https://developer.android.com/reference/android/app/ActivityManager)
+- [Chromium WebView：渲染进程与沙箱的运行上下文](https://chromium.googlesource.com/chromium/src/+/main/android_webview/renderer/README.md)
+- [WebViewClient：渲染进程退出回调](https://developer.android.com/reference/android/webkit/WebViewClient)
+- [ComponentCallbacks：`onLowMemory()` 的停发与弃用](https://developer.android.com/reference/android/content/ComponentCallbacks)
 - [ComponentCallbacks2 / memory trim API](https://developer.android.com/reference/android/content/ComponentCallbacks2)
 - [App-specific storage](https://developer.android.com/training/data-storage/app-specific)
+- [FileProvider 临时 URI 授权](https://developer.android.com/reference/androidx/core/content/FileProvider)
+- [SAF：由用户选择文档保存位置](https://developer.android.com/training/data-storage/shared/documents-files)
 - [Android background task scheduling](https://developer.android.com/develop/background-work/background-tasks/persistent)
 - [WorkManager work constraints](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
 - [Long-running WorkManager 与 Android 16+ job quota](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)
+- [用户发起的数据传输任务](https://developer.android.com/develop/background-work/background-tasks/uidt)
+- [WorkManager 调度进程配置](https://developer.android.com/reference/androidx/work/Configuration.Builder)
 - [RemoteWorkManager 多进程 API](https://developer.android.com/reference/androidx/work/multiprocess/RemoteWorkManager)
 - [Manifest.permission.READ_LOGS](https://developer.android.com/reference/android/Manifest.permission#READ_LOGS)
 
@@ -666,6 +723,7 @@ FileProvider 通过 `content://` URI（统一资源标识符）临时分享 App 
 - [Protocol Buffers Java generated code / Lite runtime](https://protobuf.dev/reference/java/java-generated/)
 - [Protocol Buffers proto3 schema evolution](https://protobuf.dev/programming-guides/proto3/)
 - [FlatBuffers documentation](https://flatbuffers.dev/)
+- [RFC 3385：CRC 未检出错误的概率](https://www.rfc-editor.org/rfc/rfc3385.html)
 - [Mars xLog `appender.cc`](https://github.com/Tencent/mars/blob/6aa5b567afada93936252bac2f271c4b43eccd1f/mars/xlog/src/appender.cc)
 - [Mars `mmap_util.cc`](https://github.com/Tencent/mars/blob/6aa5b567afada93936252bac2f271c4b43eccd1f/mars/comm/mmap_util.cc)
 - [Mars Android README：多进程文件与 SIGBUS 提示](https://github.com/Tencent/mars/tree/6aa5b567afada93936252bac2f271c4b43eccd1f#android)
