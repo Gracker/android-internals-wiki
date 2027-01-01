@@ -788,7 +788,7 @@ fun chooseVideo() {
   → 业务数据准备完成
 ```
 
-这张阶段图用来定位等待发生在哪一段。标准 Picker 运行在系统 Activity 里，“系统网格首张缩略图出现”的时间，普通应用在线上拿不到准确的观测值。点击到回调的时长里还混着用户浏览和选择的时间。实验室里可用 UiAutomator 驱动系统界面，用 Macrobenchmark 执行跨进程性能测试，再用 Perfetto 系统跟踪分析调度与 I/O。线上会话时长反推不出 Picker 的启动或缩略图性能。
+这张阶段图用来定位等待发生在哪一段。标准 Picker 运行在系统 Activity 里，“系统网格首张缩略图出现”的时间，普通应用在线上拿不到准确的观测值；点击到回调的时长里还混着用户浏览和选择的时间。Picker 自身的启动和缩略图性能，线上会话时长里看不出来，要到实验室里测：用 UiAutomator 驱动系统界面，用 Macrobenchmark 执行跨进程性能测试，再用 Perfetto 系统跟踪分析调度与 I/O。
 
 用户点了确认，应用为什么还收不到 `Uri`？看 `android-17.0.0_r1` 的 `MainActivity.kt`：如果启用了媒体准备功能，`onMediaSelectionConfirmed()` 会等准备完成再返回选择结果。预加载云媒体和 Picker 的 HDR 转码都可能发生在回调之前。
 
@@ -803,7 +803,7 @@ fun chooseVideo() {
 
 #### API 36 及以上优先使用 `MediaStore.open*`
 
-Android 16 / API 36 起，`MediaStore.openFileDescriptor()`、`openAssetFileDescriptor()` 和 `openTypedAssetFileDescriptor()` 可用于打开 `ACTION_PICK_IMAGES` 返回的 MediaStore URI；同组入口也通过 Android 11 R 的 SDK Extension 15 提供。官方 API 文档建议优先使用这些入口，以增强系统稳定性。这些方法只接受 scheme 为 `content`、authority 为 `media` 的 URI。AndroidX 回退到 SAF 时，按文档 URI 使用 `ContentResolver`。
+Android 16 / API 36 起，我们可以用 `MediaStore.openFileDescriptor()`、`openAssetFileDescriptor()` 和 `openTypedAssetFileDescriptor()` 打开 `ACTION_PICK_IMAGES` 返回的 MediaStore URI；Android 11 R 的 SDK Extension 15 也提供同组入口。官方 API 文档建议优先走这些入口，以增强系统稳定性，不过它们只接受 scheme 为 `content`、authority 为 `media` 的 URI。AndroidX 回退到 SAF 时，按文档 URI 使用 `ContentResolver`。
 
 下面的函数检查平台版本、scheme 和 authority，并把取消信号传给 Provider：
 
@@ -825,7 +825,7 @@ fun openSelectedMedia(
 }
 ```
 
-示例只在 `SDK_INT >= 36` 时进入新 API 分支，便于展示平台版本判断。若产品还要在 Android 11–15 上使用 R Extension 15 提供的同名 API，需要额外检查 R 扩展版本，并把调用隔离在受 `@RequiresExtension` 约束的函数中。只检查 `SDK_INT` 不够。
+示例只在 `SDK_INT >= 36` 时进入新 API 分支，便于展示平台版本判断。如果产品还要在 Android 11–15 上使用 R Extension 15 提供的同名 API，我们就要在 `SDK_INT` 之外额外检查 R 扩展版本，并把调用隔离在受 `@RequiresExtension` 约束的函数里。
 
 返回的描述符归我们所有，使用后必须关闭。用户取消任务、页面退出或新选择替代旧选择时调用 `signal.cancel()`。云端失败、权限取消、Provider 崩溃和媒体被删除都应作为可恢复的读取失败处理。
 
@@ -887,7 +887,7 @@ fun createConstrainedVideoPicker(
 }
 ```
 
-`@RequiresApi(37)` 标的是这段代码的平台分支。Android 14 的 U Extension 22 也提供 `PhotoPickerSelectionParams` 和 Builder。`MediaStore.EXTRA_PICK_IMAGES_SELECTION_PARAMS` 在 API 参考中标为 API 37，只用于 `ACTION_PICK_IMAGES`。能构造参数是一回事，接收端会执行哪些约束是另一回事。所以走扩展分支要检查 U 扩展版本，用 `@RequiresExtension` 隔离调用。不支持时在选择后校验，云媒体能否下载、文件能否打开还要在读取时确认。
+`@RequiresApi(37)` 标的是这段代码的平台分支；Android 14 的 U Extension 22 也提供 `PhotoPickerSelectionParams` 和 Builder。`MediaStore.EXTRA_PICK_IMAGES_SELECTION_PARAMS` 在 API 参考中标为 API 37，只用于 `ACTION_PICK_IMAGES`。这里要分清两件事：参数能构造出来，接收端执行哪些约束还要另行确认。所以走扩展分支时，我们先检查 U 扩展版本，用 `@RequiresExtension` 隔离调用；不支持时在选择后校验，云媒体能否下载、文件能否打开则留到读取时确认。
 
 ### 嵌入式 Photo Picker 的接入成本
 
@@ -928,14 +928,14 @@ HDR 能保留更大的亮度与色彩范围，SDR 的兼容面通常更广。Pho
 | Photo Picker HDR→SDR | 启动 Picker 时通过 AndroidX `MediaCapabilities` 声明支持的 HDR 类型 | 发生转换时，Picker 返回转码结果 URI | Android 13 及以上；只处理不超过 1 分钟的视频；结果缓存会在设备空闲维护时清理 |
 | MediaProvider 兼容转码 | 打开媒体时传入 `ApplicationMediaCapabilities`，或使用资源声明 | 支持源格式时返回原内容；不支持时可能返回 AVC/SDR 或缓存结果 | Android 12 及以上；设备、格式、来源、片长和系统资源都影响是否转换 |
 
-两条路径都不会只因应用“可能不支持”就无条件转换，应用必须准确声明能力，并在接收端检查最终媒体能否处理。旧 Pixel 3 的测量值直接拿来当 Android 17 的耗时目标会出偏差。片长、分辨率、源格式、编解码器、存储、温度和并发负载都会改变等待时间。
+两条路径都不会因为应用“可能不支持”就无条件转换，所以我们必须准确声明能力，并在接收端检查最终媒体能否处理。旧 Pixel 3 的测量值直接拿来当 Android 17 的耗时目标会出偏差：片长、分辨率、源格式、编解码器、存储、温度和并发负载都会改变等待时间。
 
 
 #### Photo Picker HDR→SDR
 
 HDR 视频默认不会自动转成 SDR，需要请求时显式开启转换。这里的 `MediaCapabilities` 指 AndroidX 选择器的请求类型，与平台的 `ApplicationMediaCapabilities` 是两个不同的类型。
 
-AndroidX Activity 的 `PickVisualMediaRequest.Builder.setMediaCapabilitiesForTranscoding()` 接收 `MediaCapabilities`。列出的 HDR 类型表示应用支持；未列出的类型视为不支持。传入 `null` 会关闭该请求的转码。
+我们在 AndroidX Activity 的 `PickVisualMediaRequest.Builder.setMediaCapabilitiesForTranscoding()` 里传入 `MediaCapabilities`：列出的 HDR 类型表示应用支持，未列出的类型视为不支持；传入 `null` 则关闭该请求的转码。
 
 这里用的是 `ActivityResultContracts.PickVisualMedia.MediaCapabilities`。下面的请求表示应用能处理 HLG10，其他 HDR 类型可由 Picker 按平台能力转换：
 
@@ -1132,7 +1132,7 @@ AndroidX 回退到 SAF 时，使用 `ContentResolver.getType()` 与 `OpenableCol
 
 #### 云媒体路径
 
-系统 Picker 可以预加载已选云媒体。基线的 `PhotoPickerActivity.java` 会先用 `shouldPreloadSelectedItems()` 判断是否预加载。在这条预加载路径上，设备离线且云媒体未缓存时，选择器会提示错误，并从选择中移除不可用项。这是当前源码行为，不表示返回 URI 后内容会持续可用。应用打开时仍可能遇到网络变化、云账号变化或缓存清理。
+系统 Picker 可以预加载已选云媒体，基线的 `PhotoPickerActivity.java` 会先用 `shouldPreloadSelectedItems()` 判断是否预加载。在这条预加载路径上，设备离线且云媒体未缓存时，选择器会提示错误，并从选择中移除不可用项。这是当前源码行为，只说明选择那一刻的状态；返回 URI 后内容是否持续可用，要等我们打开时才知道，那时仍可能遇到网络变化、云账号变化或缓存清理。
 
 界面至少区分：
 
@@ -1141,7 +1141,7 @@ AndroidX 回退到 SAF 时，使用 `ContentResolver.getType()` 与 `OpenableCol
 - 可发送：业务已经取得可读流或验证完成的本地副本。
 - 失败：可以重试、重新选择或移除。
 
-URI 打开和顺序复制主要消耗 I/O。图片缩放、编码和哈希摘要计算主要消耗 CPU。上传由网络调度器管理。三个队列分别限流，选择数量增加时不按相同比例增加线程。用户取消某项时，取消该项尚未完成的打开、解码、转换和上传请求。
+URI 打开和顺序复制主要消耗 I/O，图片缩放、编码和哈希摘要计算主要消耗 CPU，上传则交给网络调度器。所以我们给这三个队列分别限流，选择数量增加时不按相同比例增加线程；用户取消某项时，就取消该项尚未完成的打开、解码、转换和上传请求。
 
 
 ### 监控与回归测试
@@ -1206,7 +1206,7 @@ Android 11/12 的模块更新与 Android 4.4–10 的 Google Play services backp
 
 ### 与隐私权限、应用锁和 OEM 相册能力的关系
 
-Photo Picker 适合“用户明确选择少量媒体”的流程，可以减少 `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` 整库权限申请。相册管理、备份、文件管理和云图库同步仍需依据功能选择 `MediaStore`、部分媒体访问、SAF 或特殊合规权限；全库同步要靠这些入口完成，Picker 替代不了。
+Photo Picker 适合“用户明确选择少量媒体”的流程，可以减少 `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` 整库权限申请。相册管理、备份、文件管理和云图库同步则仍要依据功能选择 `MediaStore`、部分媒体访问、SAF 或特殊合规权限，全库同步靠的是这些入口。
 
 系统认证、厂商私密相册、工作资料、云媒体账号和离线状态都可能改变可见内容或让读取失败。应用只应依赖公开回调与 URI 授权：
 
