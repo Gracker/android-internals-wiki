@@ -67,6 +67,10 @@ sources:
 - type: official
   path: https://developer.android.com/reference/androidx/webkit/WebViewCompat
 - type: official
+  path: https://developer.android.com/reference/androidx/webkit/WebViewCompat#startUpWebView(android.content.Context,androidx.webkit.WebViewStartUpConfig,androidx.webkit.WebViewOutcomeReceiver%3Candroidx.webkit.WebViewStartUpResult,androidx.webkit.WebViewStartupException%3E)
+- type: official
+  path: https://developer.android.com/reference/androidx/webkit/WebViewCompat#addWebMessageListener(android.webkit.WebView,java.lang.String,java.util.Set%3Cjava.lang.String%3E,androidx.webkit.WebViewCompat.WebMessageListener)
+- type: official
   path: https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.18.0/webkit-1.18.0-sources.jar
 - type: aosp
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/libs/hwui/private/hwui/WebViewFunctor.h
@@ -138,7 +142,7 @@ related_chapters:
 - '26.2'
 - '20.5'
 last_idle_audit_at: '2026-08-19T14:38:36+08:00'
-last_body_apply_at: '2026-12-17T21:17:58+08:00'
+last_body_apply_at: '2027-01-02T07:19:34+08:00'
 last_rework_at: '2026-12-26T09:43:04+08:00'
 ---
 
