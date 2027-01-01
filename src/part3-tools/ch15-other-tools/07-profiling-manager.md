@@ -3,7 +3,7 @@ title: ProfilingManager
 chapter: '15.7'
 section: '15.7'
 section_title: ProfilingManager
-status: finalized
+status: ready-for-review
 applicable_versions: Android 15 (API 35) - Android 17 (API 37); system-triggered 触发器覆盖 Android 16 / version 36.1 / Android 17
 sources:
 - type: official
@@ -71,6 +71,7 @@ consolidated_from:
 - src/part3-tools/ch17-apm/08-profiling-manager.md
 last_deep_review_at: '2026-07-30T20:35:18+08:00'
 last_review_finalize_at: '2026-07-31T12:07:10+08:00'
+last_rework_at: '2027-01-01T21:37:41+08:00'
 ---
 
 # ProfilingManager
@@ -213,7 +214,7 @@ sequenceDiagram
 
 注意三个入口——回调重复、进程重启、上传重试——都应写入同一条幂等记录；只有后端确认完整接收后才删除本地文件，上传失败的保留到应用自己的过期时间或容量上限。
 
-metadata（描述这份文件来源和状态的附加字段）至少包含：
+应用保存的 metadata 至少包含以下字段：
 
 - `case_id` / `session_id`
 - `request_type` / `trigger_type`
