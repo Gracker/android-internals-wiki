@@ -79,17 +79,17 @@ sources:
 
 # Android 17 NFC 性能：标签读取、HCE 与无接触支付
 
-NFC（Near Field Communication，近场通信）既能读标签，也能反过来让手机当一张卡用。排查手机一侧的延迟，先看数据经过哪个进程。读标签时，应用可以接收系统分发的 `Intent`，也可以用 Reader Mode。手机当卡用时，主机卡模拟（Host Card Emulation，HCE）要等 Android 选中并绑定应用服务；走 off-host 路径时，交易命令由安全元件（Secure Element，SE）处理。
+NFC（Near Field Communication，近场通信）既能读标签，也能反过来让手机当一张卡用。排查手机一侧的延迟，先看数据经过哪个进程。读标签时，应用可以接收系统分发的 `Intent`，也可以用 Reader Mode。手机当卡用时，主机卡模拟（Host Card Emulation，HCE）要等 Android 选中并绑定应用服务。走 off-host 路径时，交易命令由安全元件（Secure Element，SE）处理。
 
 > 源码基线：AOSP `android-17.0.0_r1`（Android 17，API 37）；内核 `android17-6.18-2026-06_r6`。
 
 NFC 框架和系统服务的源码在 `packages/modules/Nfc`；旧路径 `frameworks/base/core/java/android/nfc/` 与 `packages/apps/Nfc/` 里已经没有完整实现，我们查代码时以新路径为准。
 
-支付终端通过射频与手机的 NFC 控制器（NFC Controller）通信。走 HCE 时，Android NFC 服务把命令转给钱包应用；走 off-host 时，控制器直接把交易数据交给 SE。收单系统和支付网络的处理时间要另算。Android 文档与 AOSP 源码能解释手机一侧的分发、路由、服务绑定和数据传递，不能给出统一的响应时间、成功率或离线额度。性能目标要在目标设备、终端和协议的组合上测量。
+支付终端通过射频与手机的 NFC 控制器（NFC Controller）通信。走 HCE 时，Android NFC 服务把命令转给钱包应用。走 off-host 时，控制器直接把交易数据交给 SE。收单系统和支付网络的处理时间要另算。Android 文档与 AOSP 源码能解释手机一侧的分发、路由、服务绑定和数据传递。响应时间、成功率和离线额度则要另行测量，测的是目标设备、终端和协议的组合。
 
 ## 1. 三条 NFC 路径
 
-标签分发（tag dispatch）由系统解析标签，再向匹配的 Activity 发 `Intent`；Reader Mode 则让前台 Activity 通过回调直接拿到 `Tag`。NDEF（NFC Data Exchange Format）是 NFC Forum 定义的消息格式。有些标签没有 NDEF 消息，有些消息的首条记录无法映射到 MIME 类型或 URI。这两种情况下，系统可以按标签支持的技术匹配 `ACTION_TECH_DISCOVERED`。
+三条路径的区别，我们先把入口摆清楚：标签分发（tag dispatch）由系统解析标签，再向匹配的 Activity 发 `Intent`。Reader Mode 则让前台 Activity 通过回调直接拿到 `Tag`。NDEF（NFC Data Exchange Format）是 NFC Forum 定义的消息格式。有些标签没有 NDEF 消息，有些消息的首条记录没有对应的 MIME 类型或 URI。这两种情况下，系统可以按标签支持的技术匹配 `ACTION_TECH_DISCOVERED`。
 
 卡模拟换了一套语言：应用协议数据单元（Application Protocol Data Unit，APDU）承载命令与响应，应用标识符（Application Identifier，AID）用来选中卡应用。
 
@@ -110,7 +110,7 @@ Host 路径经过 Android 服务和应用；off-host 路径在安全元件里处
 
 图：交易 APDU 是否经过应用，是区分两条路径的关键；off-host 的声明服务并不参与逐条交易处理。
 
-顺着图看路由：NFCC 路由表先把用于选择应用的 `SELECT AID` 命令指向 host 或 SE。走 host 的一路进入 `NfcService`，由 `RegisteredAidCache` 与 `HostEmulationManager` 从已注册的 HCE 服务里挑出目标组件；走 off-host 的一路直接把 APDU 交给 SE。off-host 省掉了应用处理这一环，但端到端延迟仍由终端、射频、SE 中的卡应用和支付协议共同决定。
+顺着图看路由：NFCC 路由表先把用于选择应用的 `SELECT AID` 命令指向 host 或 SE。走 host 的一路进入 `NfcService`，由 `RegisteredAidCache` 与 `HostEmulationManager` 从已注册的 HCE 服务里挑出目标组件。走 off-host 的一路直接把 APDU 交给 SE。off-host 省掉了应用处理这一环，但端到端延迟仍由终端、射频、SE 中的卡应用和支付协议共同决定。
 
 ## 2. HCE 交易的延迟来自哪些阶段
 
@@ -126,7 +126,7 @@ Host 路径经过 Android 服务和应用；off-host 路径在安全元件里处
 `HostEmulationManager` 处理 `SELECT AID` 时，能否确定目标服务、服务是否已绑定，决定了下一步：
 
 - 激活前，手机可能处于空闲状态 `STATE_IDLE`，也可能正在处理轮询帧（`STATE_POLLING_LOOP`）。激活后进入 `STATE_W4_SELECT`，等待选择命令。
-- 若多个服务匹配且无法选定目标，系统进入 `STATE_W4_DEACTIVATE`，提示用户选择。这时等的是本次链路停用，应用还没收到命令。
+- 若多个服务匹配、需要用户来挑，系统进入 `STATE_W4_DEACTIVATE`，提示用户选择。这时等的是本次链路停用，应用还没收到命令。
 - 选定服务后，已有连接就立即转发；需要临时绑定时，系统保存 `SELECT AID`，进入 `STATE_W4_SERVICE`，等 `onServiceConnected()` 再转发。
 - APDU 转发时进入传输状态 `STATE_XFER`；只有当前活动服务返回的非空响应才会交给 `NfcService.sendData()`。
 - 射频链路断开，或新 `SELECT AID` 被解析为另一服务时，系统调用 `onDeactivated()` 并清理活动服务状态。同一服务承接另一 AID 时未必触发停用，所以划分协议交易时，这个回调只能当其中一个依据。
@@ -147,7 +147,7 @@ Host 路径经过 Android 服务和应用；off-host 路径在安全元件里处
 
 “服务就绪”这一段，首选支付服务和普通 HCE 服务的绑定时机不一样，我们看 `HostEmulationManager` 分别怎么绑定。
 
-`HostEmulationManager.bindPaymentServiceLocked()` 用 `BIND_AUTO_CREATE` 预绑定当前首选支付服务，并保留独立的 `mPaymentService` 连接；普通服务则可能要等 AID 命中后才临时绑定。服务死亡后系统会尝试重新绑定，但进程重建、内存状态丢失和支付令牌（token，用来代替真实卡号的受限凭据）失效这些事，仍要应用自己处理。
+`HostEmulationManager.bindPaymentServiceLocked()` 用 `BIND_AUTO_CREATE` 预绑定当前首选支付服务，并保留独立的 `mPaymentService` 连接。普通服务则可能要等 AID 命中后才临时绑定。服务死亡后系统会尝试重新绑定，但进程重建、内存状态丢失和支付令牌（token，用来代替真实卡号的受限凭据）失效这些事，仍要应用自己处理。
 
 从 Android 15 开始，`CATEGORY_PAYMENT` 类别（category）通常由默认钱包角色持有者（Wallet role holder）处理。前台 Activity 也可以在 `onResume()` 里调用 `CardEmulation.setPreferredService()`。检查返回值确认设置成功，在 `onPause()` 里调用 `unsetPreferredService()` 撤销偏好。系统不保存这个偏好。
 
@@ -157,7 +157,7 @@ Host 路径经过 Android 服务和应用；off-host 路径在安全元件里处
 
 ## 3. Android 17 / API 37 的 NFC 变化
 
-API 37 的 `android.nfc` 差异页列出了 `NfcAdapter`、`NfcAdapter.ReaderCallback` 和 `NfcAntennaInfo` 的变化。标签 `Intent` 的分发还受应用目标 SDK 影响：
+这一节我们按 `android.nfc` 差异页过一遍 API 37 的变化：`NfcAdapter`、`NfcAdapter.ReaderCallback` 和 `NfcAntennaInfo` 都有改动。标签 `Intent` 的分发还受应用目标 SDK 影响，一起列在下表：
 
 | 变化 | 适用对象 | 工程含义 |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ API 37 的 `android.nfc` 差异页列出了 `NfcAdapter`、`NfcAdapter.ReaderCal
 | NFC 节电模式查询与设置 | 系统或特权集成 | 设置接口需要 `NFC_SET_CONTROLLER_ALWAYS_ON`；普通应用不能用它控制省电 |
 | `NfcAntennaInfo.isDeviceFoldable()` 废弃 | 展示天线位置的界面 | 不再根据该布尔值推断设备形态 |
 
-SDK 里有方法，不代表设备具备相应能力。Observe Mode 让手机先监听终端轮询、暂缓进入交易。使用前先查 `isObserveModeSupported()`。退出帧和 Reader Mode 注释帧还依赖 NFCC 固件，各有独立的能力查询接口。
+SDK 里有方法，只说明接口就绪；设备有没有对应能力，以能力查询的结果为准。Observe Mode 让手机先监听终端轮询、暂缓进入交易，使用前先查 `isObserveModeSupported()`。退出帧和 Reader Mode 注释帧还依赖 NFCC 固件，各有独立的能力查询接口。
 
 官方差异页还列出 `getGestureExchangeAid()`：它需要 `PERFORM_GESTURE_EXCHANGE` 权限，只服务于 Tap to Share 的手势交换。
 
@@ -177,7 +177,7 @@ SDK 里有方法，不代表设备具备相应能力。Observe Mode 让手机先
 
 ### 3.1 目标 SDK 37 的 NFC `Intent` 适配
 
-适配从 Manifest 开始。这个片段接收一种明确 MIME 类型的 NDEF 标签：
+适配从 Manifest 开始。我们先看这个接收一种明确 MIME 类型 NDEF 标签的片段：
 
 ```xml
 <uses-permission android:name="android.permission.NFC" />
@@ -199,15 +199,15 @@ SDK 里有方法，不代表设备具备相应能力。Observe Mode 让手机先
 </application>
 ```
 
-`DISPATCH_NFC_MESSAGE` 写在 Activity 的 `android:permission` 上，限制谁能从外部启动它。Android 17 的平台 Manifest 将这项权限声明为 `signature|privileged`。NFC 系统服务持有它，接收标签的普通应用无需申请，也不能通过运行时授权获得它。
+`DISPATCH_NFC_MESSAGE` 写在 Activity 的 `android:permission` 上，限制谁能从外部启动它。平台 Manifest 把这项权限声明为 `signature|privileged`。NFC 系统服务持有它，接收标签的普通应用无需申请，通过运行时授权也拿不到它。
 
-`NfcDispatcher.isMatchAdditionalActivityFilters()` 会检查目标 SDK、应用的 stopped 标志和 Activity 声明。尚未被用户启动过、或被强行停止（force-stop）的应用处于 stopped 状态；对上述目标 API 37 及以上的附加过滤，系统拒绝向其分发 NFC `Intent`。用户手动启动可解除 stopped 状态；这段门控只管上面说的目标版本，旧目标应用按各自的目标版本另行判断。
+`NfcDispatcher.isMatchAdditionalActivityFilters()` 会检查目标 SDK、应用的 stopped 标志和 Activity 声明。尚未被用户启动过、或被强行停止（force-stop）的应用处于 stopped 状态。对上述目标 API 37 及以上的附加过滤，系统拒绝向其分发 NFC `Intent`。用户手动启动可解除 stopped 状态。这段门控只管上面说的目标版本，旧目标应用按各自的目标版本另行判断。
 
 `ACTION_TAG_DISCOVERED` 是前两种分发都未命中时的后备入口，API 37 已将它废弃。应用优先匹配具体的 NDEF MIME 类型、URI 或标签技术列表。如果要监听所有类型的标签，改用 `ACTION_TECH_DISCOVERED`，把每种可用技术分别写进独立的 `tech-list`。同一列表里的技术要全部匹配，多个列表则命中一个就够了。
 
-过滤器匹配了，Activity 仍没启动？从 Android 16（API 36）起，在支持 NFC 的设备上还可以用 `NfcAdapter.isTagIntentAllowed()` 查用户是否禁止该应用接收标签 `Intent`。设备不支持这项偏好设置时也会返回 `true`，所以这个结果不能证明分发成功。
+过滤器匹配了，Activity 仍没启动？从 Android 16（API 36）起，在支持 NFC 的设备上还可以用 `NfcAdapter.isTagIntentAllowed()` 查用户是否禁止该应用接收标签 `Intent`。设备不支持这项偏好设置时也会返回 `true`，所以这个结果只回答“用户允不允许”这一个问题，分发结果要另外确认。
 
-Android 16 起，含 HTTP/HTTPS 链接的 NFC 标签改走 `ACTION_VIEW`；Android 17 会先显示打开链接通知，用户确认后才触发 `ACTION_VIEW`。需要接收自有域名的应用应配置 Android App Links，不再等待 `ACTION_NDEF_DISCOVERED`。
+Android 16 起，含 HTTP/HTTPS 链接的 NFC 标签改走 `ACTION_VIEW`。Android 17 会先显示打开链接通知，用户确认后才触发 `ACTION_VIEW`。需要接收自有域名的应用应配置 Android App Links，走 `ACTION_VIEW` 这条入口。
 
 <!-- gracker-diagram: a272-04-intent-target-and-url -->
 ![目标37的标签Intent保护与URL入口分别处理](../../assets/diagrams/ch24/a272-04-intent-target-and-url.png)
@@ -247,13 +247,13 @@ class ReaderActivity : AppCompatActivity(), NfcAdapter.ReaderCallback {
 }
 ```
 
-Reader Mode 只在 Activity 位于前台时有效。启用期间，这台设备只做读写器，卡模拟也会停用。`ReaderCallback` 不保证在主线程执行，界面更新要切回主线程。
+Reader Mode 只在 Activity 位于前台时有效。启用期间，这台设备只做读写器，卡模拟也会停用。`ReaderCallback` 未必在主线程执行，界面更新要切回主线程。
 
-`TagTechnology` 提供 `connect()` 和 `close()`，没有通用的 `transceive()`。以 ISO-DEP 为例，先调 `IsoDep.get(tag)`。如果 `tag.getTechList()` 里没有这项技术，返回值就是 `null`。拿到 `IsoDep` 后，在工作线程连接，再调用它的 `transceive()` 收发数据。对同一个 `Tag`，一次只能连接一个技术对象。
+`TagTechnology` 提供 `connect()` 和 `close()`，没有通用的 `transceive()`。以 ISO-DEP 为例，我们先调 `IsoDep.get(tag)`。如果 `tag.getTechList()` 里没有这项技术，返回值就是 `null`。拿到 `IsoDep` 后，在工作线程连接，再调用它的 `transceive()` 收发数据。对同一个 `Tag`，一次只能连接一个技术对象。
 
-示例只展示回调注册。生产代码还要在 `onPause()`、标签离场或任务结束时取消相应任务并调用 `close()`，不能只靠 `disableReaderMode()`。从另一线程关闭连接会让阻塞的 I/O 抛出 `IOException`。标签离场、手机移动和射频噪声也可能让读写失败，即使实现了 `onTagLost()`，每次 I/O 仍要处理异常。
+示例只展示回调注册。生产代码除了 `disableReaderMode()`，还要在 `onPause()`、标签离场或任务结束时取消相应任务并调用 `close()`。从另一线程关闭连接会让阻塞的 I/O 抛出 `IOException`。标签离场、手机移动和射频噪声也可能让读写失败，所以即使实现了 `onTagLost()`，每次 I/O 仍要处理异常。
 
-发现和离场是两次 Binder 回调，别用两个 `Tag` 对象的引用是否相同来关联任务。标签再次进场时，用新回调里的 `Tag` 重新建立连接；复用已经离场的旧对象可能抛出 `SecurityException`。
+发现和离场是两次 Binder 回调，两个 `Tag` 对象的引用是否相同并不可靠，关联任务时要另找依据。标签再次进场时，用新回调里的 `Tag` 重新建立连接。复用已经离场的旧对象可能抛出 `SecurityException`。
 
 明确不需要 NDEF 解析时再用 `FLAG_READER_SKIP_NDEF_CHECK`。启用后平台会跳过 NDEF 检查，`getTechList()` 里不会有 `Ndef`，依赖 NDEF 的分发也会失效。
 
@@ -296,7 +296,7 @@ HCE 交易慢在应用这一侧时，要看服务有没有被系统认下、命�
 </host-apdu-service>
 ```
 
-示例把 AID 注册在 `other` 类别下，还要求设备已解锁。接入支付网络时，要使用按规范分配的 AID 和 `payment` 类别，并核对默认钱包角色或前台偏好。服务已注册也不代表终端的 `SELECT AID` 一定会发给它。
+示例把 AID 注册在 `other` 类别下，还要求设备已解锁。接入支付网络时，要使用按规范分配的 AID 和 `payment` 类别，并核对默认钱包角色或前台偏好。服务注册好了只是第一步，终端的 `SELECT AID` 会不会发给它，还要看默认钱包角色和前台偏好。
 
 ### 4.2 `processCommandApdu()` 的线程模型
 
@@ -352,7 +352,7 @@ class DemoApduService : HostApduService() {
 这只是应用提交前的失效检查。在 `android-17.0.0_r1` 中，`sendResponseApdu()` 会把响应排入服务自己的 `Handler`。公开接口不携带交易 ID，也没有撤回已入队响应的操作。系统检查活动服务、`Messenger`、响应是否为空以及当前传输状态。新交易复用同一服务时，这些检查区分不了响应属于哪笔交易。生产协议仍须关联当前命令与交易，拒绝迟到或重放的结果。
 
 <!-- gracker-diagram: a272-06-async-apdu-submission-boundary -->
-![异步APDU发送前失效检查与框架排队边界](../../assets/diagrams/ch24/a272-06-async-apdu-submission-boundary.png)
+![异步APDU发送前的失效检查与框架入队](../../assets/diagrams/ch24/a272-06-async-apdu-submission-boundary.png)
 
 图：停用递增交易代次并取消工作；应用发送前的检查之外，协议仍要验证迟到响应、当前命令和交易。
 
@@ -360,7 +360,7 @@ class DemoApduService : HostApduService() {
 
 ### 4.3 APDU 路径的优化顺序
 
-APDU 是半双工交换，同一时刻只有一方在发，终端发出一条命令后就等响应；Android HCE 又只有一个逻辑通道，一段耗时任务会拖住同一交易里的后续命令。所以排查 APDU 路径时，我们按这个顺序来：
+APDU 是半双工交换，同一时刻只有一方在发，终端发出一条命令后就等响应。Android HCE 又只有一个逻辑通道，一段耗时任务会拖住同一交易里的后续命令。所以排查 APDU 路径时，我们按这个顺序来：
 
 1. **确认路由**：核对 AID、类别、钱包角色、前台偏好、解锁要求和亮屏要求。错误路由的典型表现，是服务迟迟收不到首条命令。
 2. **减少主线程工作**：解析固定头部时避免反复创建十六进制字符串、JSON 对象和临时集合；不要在回调中访问数据库、文件或网络。
@@ -386,11 +386,11 @@ override fun processCommandApdu(commandApdu: ByteArray, extras: Bundle?): ByteAr
 }
 ```
 
-这个 slice 记录的是 `responseEngine.build()` 从开始到返回的耗时。线程在这段时间里等锁或等调度，也会算进去。要看 CPU 执行了多久，得对照线程的调度轨迹。此前的射频激活、AID 解析和服务绑定，以及响应离开应用后的 NCI 与终端处理，都在这个区间之外。异步生成响应时，另记后台任务的起止时间，别把回调返回 `null` 的时刻当成响应就绪。
+这个 slice 记录的是 `responseEngine.build()` 从开始到返回的耗时。线程在这段时间里等锁或等调度，也会算进去。要看 CPU 执行了多久，得对照线程的调度轨迹。此前的射频激活、AID 解析和服务绑定，以及响应离开应用后的 NCI 与终端处理，都在这个区间之外。异步生成响应时，我们另记后台任务的起止时间。回调返回 `null` 只是交接给后台，响应就绪要等工作完成。
 
 ## 5. Observe Mode 与 API 37 的单次交易
 
-NFC 终端会循环发送轮询帧（polling frames），找附近可用的卡。观察模式（Observe Mode）让手机先只听这些帧，暂缓应答，也暂缓进入卡交易。它从 Android 15（API 35）开始提供。退出帧能力查询在 API 36.1 已提供，API 37 新增单次交易放行和 Reader Mode 注释帧支持。
+路由之外还有一层：手机什么时候进入交易。NFC 终端会循环发送轮询帧（polling frames），找附近可用的卡。观察模式（Observe Mode）让手机先只听这些帧，暂缓应答，也暂缓进入卡交易。它从 Android 15（API 35）开始提供。退出帧能力查询在 API 36.1 已提供，API 37 新增单次交易放行和 Reader Mode 注释帧支持。
 
 ### `allowOneTransaction()` 的调用条件
 
@@ -401,24 +401,24 @@ NFC 终端会循环发送轮询帧（polling frames），找附近可用的卡�
 - 非特权调用方需要 `NFC` 权限。系统按调用用户和 UID 对应的包名检查资格；没有合格的包会抛出 `SecurityException`。
 - 已有 HCE 交易处于激活状态时，方法直接返回，不再放行另一笔交易。
 
-默认钱包为什么也可能被拒绝？`RegisteredAidCache.isPreferredServicePackageNameForUser()` 先查前台首选服务。只要有前台首选服务，就只匹配它的包名和用户。没有前台偏好时，启用了钱包角色的设备才查默认钱包；若同时启用了 `nfcAssociatedRoleServices()`，还会匹配获准共享角色优先级的关联包。未启用钱包角色时，系统查首选支付服务。
+默认钱包为什么也可能被拒绝？`RegisteredAidCache.isPreferredServicePackageNameForUser()` 先查前台首选服务。只要有前台首选服务，就只匹配它的包名和用户。没有前台偏好时，启用了钱包角色的设备才查默认钱包。若同时启用了 `nfcAssociatedRoleServices()`，还会匹配获准共享角色优先级的关联包。未启用钱包角色时，系统查首选支付服务。
 
-`allowOneTransaction()` 不会提高 NFC 调度优先级。钱包应先确认轮询序列符合自己的过滤规则，再决定是否放行。交易结束后，`HostEmulationManager` 会安排恢复 Observe Mode。若射频场在交易开始前消失，系统也会安排恢复；交易激活后则等交易结束。
+`allowOneTransaction()` 只放行这一笔交易，NFC 调度优先级保持原样。钱包应先确认轮询序列符合自己的过滤规则，再决定是否放行。交易结束后，`HostEmulationManager` 会安排恢复 Observe Mode。若射频场在交易开始前消失，系统也会安排恢复。交易激活后则等交易结束。
 
 
 ### 退出帧与注释帧的能力查询
 
-退出帧让 NFCC 固件在特定的自动交易轮询过滤器命中时离开 Observe Mode。系统优先使用默认钱包设置的过滤器。只有固件支持且控制器报告的退出帧数量大于零，`isExitFramesSupported()` 才返回 `true`。
+退出帧让 NFCC 固件在特定的自动交易轮询过滤器命中时离开 Observe Mode。系统优先使用默认钱包设置的过滤器。我们判断它可用与否，看 `isExitFramesSupported()`：只有固件支持且控制器报告的退出帧数量大于零，它才返回 `true`。
 
 `isReaderModeAnnotationSupported()` 同样来自设备能力。`NfcProprietaryCaps` 解析控制器上报的厂商能力数据，里面就有节电模式、自动交易过滤器、退出帧数量和 Reader Mode 注释帧支持。
 
 读卡端可以在 `enableReaderMode()` 的 `extras` 里用 `EXTRA_READER_TECH_A_POLLING_LOOP_ANNOTATION` 指定 NFC-A 轮询序列中的注释字节。支持这项能力时，不传该字段会使用默认注释，传空字节数组才会停发注释。不支持时别传这个字段：`android-17.0.0_r1` 的 `NfcService.setReaderMode()` 检测到它会直接返回，连 Reader Mode 也不会启用。
 
-另一台处于 Observe Mode 的 Android 设备可以通过 `HostApduService.processPollingFrames()` 收到未知类型的注释帧。POS（Point of Sale，销售点支付终端）并不保证识别这种 Android 扩展。AID 选择、终端支付内核和支付协议协商仍按各自的流程走。
+另一台处于 Observe Mode 的 Android 设备可以通过 `HostApduService.processPollingFrames()` 收到未知类型的注释帧。POS（Point of Sale，销售点支付终端）未必识别这种 Android 扩展。AID 选择、终端支付内核和支付协议协商仍按各自的流程走。
 
 ## 6. NFC 节电模式
 
-节电模式面向系统待机和硬件集成。
+节电模式面向系统待机和硬件集成，这一节我们看它的三个接口、生效方式，以及系统集成时要留意的地方。
 
 API 37 SDK 提供三个接口：
 
@@ -426,13 +426,13 @@ API 37 SDK 提供三个接口：
 - `isPowerSavingModeEnabled()`
 - `setPowerSavingMode(boolean)`
 
-`setPowerSavingMode()` 需要签名或特权级的 `NFC_SET_CONTROLLER_ALWAYS_ON` 权限。按 API 文档，它设置的是 NFC 下次关闭时是否进入节电模式；NFC 已关闭时调用则立即生效。生效后芯片保持极低功耗而非完全断电，NFCC 与主处理器的通信受限，其他 NFC API 也一并停用。
+`setPowerSavingMode()` 需要签名或特权级的 `NFC_SET_CONTROLLER_ALWAYS_ON` 权限。按 API 文档，它设置的是 NFC 下次关闭时是否进入节电模式。NFC 已关闭时调用则立即生效。生效后芯片保持极低功耗而非完全断电，NFCC 与主处理器的通信受限，其他 NFC API 也一并停用。
 
-在 `android-17.0.0_r1` 中，`NfcService.setPowerSavingModeInternal()` 先检查硬件支持情况，不支持时抛出 `UnsupportedOperationException`。如果要在 NFC 已关闭时开启节电模式，服务会临时启用芯片，失败时抛出 `IllegalStateException`。设备实现接受开启节电模式的请求后，服务会调用 `disableInternal()`。系统集成时要观察适配器状态变化，别假定调用只保存配置。
+在 `android-17.0.0_r1` 中，`NfcService.setPowerSavingModeInternal()` 先检查硬件支持情况，不支持时抛出 `UnsupportedOperationException`。如果要在 NFC 已关闭时开启节电模式，服务会临时启用芯片，失败时抛出 `IllegalStateException`。设备实现接受开启节电模式的请求后，服务会调用 `disableInternal()`。所以系统集成时我们要观察适配器状态变化，这个调用可能连带启停芯片，保存配置只是其中一步。
 
-节电模式还影响首选支付服务变更通知。系统查询哪些应用有权接收 SE 事件时，`getNfcPreferredPaymentChangedSEAccessAllowedPackages()` 会直接返回 `null`。这个返回值只针对 SE 授权名单，不能据此判断所有通知都停了。
+节电模式还影响首选支付服务变更通知。系统查询哪些应用有权接收 SE 事件时，`getNfcPreferredPaymentChangedSEAccessAllowedPackages()` 会直接返回 `null`。这个返回值只针对 SE 授权名单，首选支付服务变更通知的整体情况要另行确认。
 
-`NfcService.isPowerSavingModeSupported()` 在 NFC 适配器未开启时直接返回 `false`，开启后才向设备抽象层 `DeviceHost` 查询能力。所以 NFC 关着时拿到的 `false` 只说明当下没开；系统集成代码要等开启后再查，把它长期缓存成“硬件不支持”是要误判的。
+`NfcService.isPowerSavingModeSupported()` 在 NFC 适配器未开启时直接返回 `false`，开启后才向设备抽象层 `DeviceHost` 查询能力。所以 NFC 关着时拿到的 `false` 只说明当下没开。我们写系统集成代码时要等开启后再查，把它长期缓存成“硬件不支持”是要误判的。
 
 
 系统集成方评估这个模式，要分开测这几项：
@@ -447,7 +447,7 @@ API 37 SDK 提供三个接口：
 
 ## 7. HCE 与 off-host 的职责划分
 
-HCE 和 off-host 各自管到哪一层，下面按 AID 注册、APDU 执行、服务绑定、密钥位置和可观测点对照。
+HCE 和 off-host 各自管到哪一层，我们按 AID 注册、APDU 执行、服务绑定、密钥位置和可观测点对照。
 
 | 层 | Android HCE | Off-host Secure Element |
 | --- | --- | --- |
@@ -457,15 +457,15 @@ HCE 和 off-host 各自管到哪一层，下面按 AID 注册、APDU 执行、�
 | 密钥位置 | 由钱包方案决定，可能结合 Android Keystore、可信执行环境（TEE）或服务端 | 通常由 SE 安全域与 applet 管理 |
 | Android 可观测点 | 服务绑定、Binder、应用 Trace、NFC 服务日志 | 路由和交易事件可见，applet 内部耗时一般不可见 |
 
-`OffHostApduService` 让应用声明 SE 上已有的 AID。系统不会为交易启动或绑定这个 Android 服务，应用也不能通过它干预 SE 处理的每条 APDU。交易结束后，具备访问权限的应用可以另行查询交易状态。
+`OffHostApduService` 让应用声明 SE 上已有的 AID，作用也止于声明：系统不会为交易启动或绑定这个 Android 服务，应用通过它也干预不了 SE 处理的每条 APDU。交易结束后，具备访问权限的应用可以另行查询交易状态。
 
 OMAPI（Open Mobile API）是应用访问 SE 的另一套接口，访问规则独立，与 NFC 终端侧的 APDU 通道各走各的。
 
-支付令牌化（tokenization，用受限令牌替代真实卡号）、动态密码、持卡人验证、离线额度、风险控制、收单结果和终端认证，都由具体支付方案决定；AOSP 没有提供统一配置这些策略的公开 NFC API，这些规则因此留在支付方案一侧，写不进 Android 平台能力。
+支付令牌化（tokenization，用受限令牌替代真实卡号）、动态密码、持卡人验证、离线额度、风险控制、收单结果和终端认证，都由具体支付方案决定。AOSP 没有提供统一配置这些策略的公开 NFC API，这些规则因此留在支付方案一侧，写不进 Android 平台能力。
 
 ## 8. 可复现的性能测量
 
-测 HCE 延迟，先定时间点从哪里来，再看 Android 侧怎么只读取证、指标怎么分组保存。
+测 HCE 延迟，我们先定时间点从哪里来，再看 Android 侧怎么只读取证、指标怎么分组保存。
 
 ### 8.1 读卡器与应用两端的时间点
 
@@ -482,7 +482,7 @@ OMAPI（Open Mobile API）是应用访问 SE 的另一套接口，访问规则�
 
 `DEACTIVATION_DESELECTED` 表示当前服务被取消选择，射频链路可能还在。即使收到 `DEACTIVATION_LINK_LOSS`，应用记下的也是回调到达时间。要确定射频链路何时断开，得看读卡器或协议分析仪的记录。
 
-先用外部读卡器自己的时钟计算 `T_response_rx - T_select_tx`，用应用同一单调时钟计算 `T_response_ready - T_apdu_in`。只有建立并校准两端时钟映射后，才可用 `T_apdu_in - T_select_tx` 估算包含射频入站、NFCC、Android 路由与可能绑定的区间；用 `T_response_rx - T_response_ready` 估算包含应用/系统排队、Binder、NCI、NFCC 与射频的回传区间。
+先用外部读卡器自己的时钟计算 `T_response_rx - T_select_tx`，用应用同一单调时钟计算 `T_response_ready - T_apdu_in`。只有建立并校准两端时钟映射后，才可用 `T_apdu_in - T_select_tx` 估算包含射频入站、NFCC、Android 路由与可能绑定的区间。用 `T_response_rx - T_response_ready` 估算包含应用/系统排队、Binder、NCI、NFCC 与射频的回传区间。
 
 未建立映射时，同一测试序号只能用来关联事件和各端的相对间隔，单向分段要等映射建立后再算。时间精度应报告工具、时间戳位置与同步误差，某个亚毫秒精度是否可达，就看这些具体条件。
 
@@ -506,20 +506,20 @@ adb logcat -v threadtime \
 启用 `nfcHceLatencyEvents()` 功能开关（feature flag）后，系统会为激活、服务绑定和轮询帧记录 `hce_active`、`hce_bind_payment_service`、`hce_bind_service` 和 `hce_polling_frames`。另外两个异步 Trace 要看确认消息（ACK）在哪一端收到：
 
 - `hce_command_apdu` 从 `HostEmulationManager` 准备转发命令开始，到它收到应用的命令 ACK 为止。应用在 `processCommandApdu()` 返回后就发 ACK。若回调返回 `null`，ACK 不会等后台工作完成。
-- `hce_response_apdu` 在应用侧开始和结束。异步调用 `sendResponseApdu()` 时，计时从响应在本地入队前开始，到应用处理系统发回的响应 ACK 为止。这个 ACK 不能证明终端收到了响应。
+- `hce_response_apdu` 在应用侧开始和结束。异步调用 `sendResponseApdu()` 时，计时从响应在本地入队前开始，到应用处理系统发回的响应 ACK 为止。这个 ACK 只覆盖到系统这一端，终端何时收到响应，要靠读卡器的时间戳。
 
-同步返回响应时还要核对 Trace 的配对标识（cookie）。`android-17.0.0_r1` 的 `HostApduService.MsgHandler` 把 cookie 写进了收到的命令 `msg.arg1`，发给系统的却是另一个 `responseMsg`。系统按响应消息的 `arg1` 回传 ACK，起止事件的 cookie 因而可能对不上。统计同步响应耗时前，先确认事件能配对；测终端往返仍用读卡器的时间戳。
+同步返回响应时还要核对 Trace 的配对标识（cookie）。`android-17.0.0_r1` 的 `HostApduService.MsgHandler` 把 cookie 写进了收到的命令 `msg.arg1`，发给系统的却是另一个 `responseMsg`。系统按响应消息的 `arg1` 回传 ACK，起止事件的 cookie 因而可能对不上。统计同步响应耗时前，先确认事件能配对。测终端往返仍用读卡器的时间戳。
 
 <!-- gracker-diagram: a272-07-trace-command-versus-response -->
 ![命令ACK、应用异步工作和响应ACK分别测量](../../assets/diagrams/ch24/a272-07-trace-command-versus-response.png)
 
 图：命令 ACK 不等待异步结果。应用生成响应、收到响应 ACK、读卡器收到响应，要分别计时。
 
-这些 slice 要在设备构建启用相应功能开关后才会产生；slice 缺席，说明不了 NFC 是不是在正常工作。
+这些 slice 要在设备构建启用相应功能开关后才会产生。slice 缺席，说明不了 NFC 是不是在正常工作。
 
 ### 8.3 指标按场景分组
 
-保存分位数与错误分类，别只报平均值：
+分位数与错误分类要一起保存，平均值只是其中一项：
 
 - 两端时钟已校准时，记录首个 `SELECT AID` 到应用的 P50、P95 和 P99，即 50%、95% 和 99% 样本不超过的耗时；
 - 各类命令 APDU（C-APDU）的应用处理与端到端往返分布；
@@ -550,7 +550,7 @@ adb logcat -v threadtime \
 
 ## 10. 内核与厂商实现
 
-内核这一层，我们从导语里的 `android17-6.18-2026-06_r6` 查起，但这个 Android common kernel 标签只是共用内核的分析起点。NFC 控制器可能挂在 I²C、SPI、UART 等芯片间总线或厂商专用通道上；驱动、设备树、时钟、电源域、IRQ 和挂起/恢复的行为，还可能出自 SoC 或 OEM 的私有分支。某款设备用的是哪个 NFC 驱动，从这个标签上面看不出来。
+内核这一层，我们从导语里的 `android17-6.18-2026-06_r6` 查起，但这个 Android common kernel 标签只是共用内核的分析起点。NFC 控制器可能挂在 I²C、SPI、UART 等芯片间总线或厂商专用通道上。驱动、设备树、时钟、电源域、IRQ 和挂起/恢复的行为，还可能出自 SoC 或 OEM 的私有分支。某款设备用的是哪个 NFC 驱动，从这个标签上面看不出来。
 
 拿到下面这些线索，我们再去查内核与厂商实现：
 
@@ -565,9 +565,9 @@ AID 选择、HCE 服务绑定、`processCommandApdu()` 主线程和钱包角色�
 
 ## 11. 性能改动的安全约束
 
-HCE 的性能改动会碰到权限、日志、缓存和服务导出，先看权限这一层。HCE 服务由 `BIND_NFC_SERVICE` 保护，只有 Android 系统能绑定，APDU 因此经由 NFC 系统进入应用。这项权限只管到“谁能绑定”；支付协议认证、密钥保护、支付令牌生命周期和重放防护，仍要应用自己完成。
+HCE 的性能改动会碰到权限、日志、缓存和服务导出，先看权限这一层。HCE 服务由 `BIND_NFC_SERVICE` 保护，只有 Android 系统能绑定，APDU 因此经由 NFC 系统进入应用。这项权限只管到“谁能绑定”。支付协议认证、密钥保护、支付令牌生命周期和重放防护，仍要应用自己完成。
 
-做性能改动时，至少要守住下面这些约束：
+做性能改动时，我们至少要守住下面这些约束：
 
 - 不把密钥、PAN、完整 APDU、动态密码或可关联账户的支付令牌写入日志；
 - 不为减少一次 I/O 而延长支付令牌有效期、复用计数器或跳过状态校验；
@@ -578,7 +578,7 @@ HCE 的性能改动会碰到权限、日志、缓存和服务导出，先看权�
 
 ## 12. Android 17 迁移与评审清单
 
-迁移到 Android 17 或评审 NFC 相关改动时，可以按这份清单逐条核对：
+迁移到 Android 17 或评审 NFC 相关改动时，我们可以按这份清单逐条核对：
 
 - [ ] 源码以 `packages/modules/Nfc` 的 `android-17.0.0_r1` 为准。
 - [ ] 目标 SDK 为 37 的 NFC `Intent` Activity 使用 `DISPATCH_NFC_MESSAGE` 保护。
@@ -596,7 +596,7 @@ HCE 的性能改动会碰到权限、日志、缓存和服务导出，先看权�
 
 标签分发、Reader Mode、HCE 与 off-host 卡模拟走不同的路由，数据经过的进程也不同；Android 17 的 Intent 保护、标签离场回调、Observe Mode 和控制器能力变化也各对各的入口。先把模式、目标 SDK、钱包角色和硬件能力确认清楚，再谈性能。
 
-HCE 延迟要拆成射频激活、AID 路由、服务绑定、应用处理、响应回传和外部支付协议，其中只有应用处理这一段能由 `HostApduService` 直接优化。可靠测量靠外部读卡器与 Android Trace 的关联；缓存、日志和异步执行的任何调整，都不得削弱密钥、令牌、重放防护和交易生命周期方面的安全约束。
+HCE 延迟要拆成射频激活、AID 路由、服务绑定、应用处理、响应回传和外部支付协议，其中只有应用处理这一段能由 `HostApduService` 直接优化。可靠测量靠外部读卡器与 Android Trace 的关联。缓存、日志和异步执行的任何调整，都不得削弱密钥、令牌、重放防护和交易生命周期方面的安全约束。
 
 ## 参考资料
 
