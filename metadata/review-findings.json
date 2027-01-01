@@ -36477,6 +36477,21 @@
       "summary": "将 Android 17 Composer 限于 AIDL，且由 CLIENT 推断逐帧重绘",
       "type": "source-mismatch",
       "updated_at": "2027-01-01T10:48:09.936877+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch23-memory-practice/03-native-virtual-memory-optimization.md",
+      "created_at": "2027-01-01T14:08:20.172044+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20270101-140026-cn-rewrite-9186348384205d63",
+      "details": "第 4 轮 aiw-chinese-rewrite（20270101-140026-cn-rewrite-9186348384205d63）按 rank 口径重算的结构下限；第 3 轮（20261212-143018）只在 evidence 里记录过，本轮按车道规则登记到问题池。\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned。\nH2「分配器、所有权与资源生命周期」1.00 = jargon 1.03，全部来自 5 行来源标记 [源码锚点: …]（改写后行号 L153 / L193 / L223 / L236 / L376）。这些标记与 [来源:] / [已验证:] / [待验证:] 同属来源标注，本车道不改标记文字；仓库里只有 3 篇文章用这种行首标记写法（本章、ch23-memory-practice/07 等），scripts/ 与 .github/ 没有脚本依赖它。\nH2「mmap、页驻留、缺页与回收」0.34（rank 显示 0.3，已跌出 rank --top 80）= neg 0.17，唯一一处是 L641 括注 pinning（虚拟线程因特定阻塞或同步操作而无法暂时脱离承载线程）里的「无法」；compare 的删除括注检查要求术语仍在时括注逐字保留，本车道改不了括注内文。\n本轮可做的都已做：3 处正文「边界」改成普通说法（maps 显示的地址起止 / VMA 的起止地址 / 故障影响范围），我们 32→50，两张无引语的表各补一句引语，Multi-Gen LRU 句删掉与括注重复的解释，H3「10. 虚拟内存源码锚点」改成「10. 虚拟内存相关源码」。全文 neg 0.09、jargon 0.46、regloss 1、banned []。\nrank --top 80 --exclude-days 3：改写后第 27 行（1.0），其上 25 行是 iCloud 重复文件（… 2.md / … 3.md）、1 行真实章节（ch22-rendering-practice/01，1.1）；RANK_TOP=20 的选择窗含本章，所以每次 3 天 cooldown 后都会再被选中，而 compare 剩下的唯一杠杆是「我们」+1。\n建议人工或 rework 车道处理（二选一或都做）：(a) 把 5 行标记改成不含审计词的写法（例如 [源码位置: …]，或并入文末「参考资料」），并统一另外 2 篇文章的同一标记；(b) 把 L641 pinning 括注里的「无法暂时脱离承载线程」改成不含「无法」的同义解释（例如「……而暂时留在承载线程上」）。两项都动之后两个 H2 可归零；在此之前 cn-rewrite 命中本章应走 needs-human-review 快路径，不再做「我们」+1 的整轮改写。",
+      "id": "finding-5faabf9ef8bc",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270101-140026-cn-rewrite-9186348384205d63.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "第 4 轮 cn-rewrite 确认的结构下限：5 行 [源码锚点: …] 来源标记与 pinning 括注内的「无法」让两个 H2 停在 1.0 / 0.3，compare 只剩「我们」+1",
+      "type": "style-jargon-floor",
+      "updated_at": "2027-01-01T14:08:20.172044+08:00"
     }
   ],
   "schema_version": 1
