@@ -979,15 +979,16 @@
       "previous_route_status": "unrouted-existing-chapter-needed"
     },
     {
-      "action": "indexed-only-chapter-freeze",
+      "action": "quarantined-non-aiw",
       "chapter": "ch16",
       "path": "vault/DeepResearch/2026-07-21-Graph-Engineering-Agent执行图工程/gracker-diagrams/graph-engineering-checklist/density-review.md",
       "processed_at": "2026-07-22T06:20:47.354674+08:00",
-      "route_status": "unrouted-existing-chapter-needed",
-      "routed_at": "2026-07-25T13:53:24.486291+08:00",
+      "route_status": "quarantined-non-aiw-or-aggregate",
+      "routed_at": "2027-01-02T06:20:26.799790+08:00",
       "score": 15,
       "summary": "status: accepted information_zones: 5 visible_fact_units: 33 technical_microdiagrams: 10 multi_step_zones: 5 title_height_percent: 10 estimated_empty_area_percent: 16 reference_comparison: pass # Preflight - 五区各包含两项 cont",
-      "title": "[DeepResearch] Preflight"
+      "title": "[DeepResearch] Preflight",
+      "previous_route_status": "unrouted-existing-chapter-needed"
     },
     {
       "action": "indexed-only-chapter-freeze",
@@ -8730,6 +8731,52 @@
       "action": "indexed-only-chapter-freeze",
       "score": 19,
       "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/技术文章/2027-01-02-tech-7713572230265700379/移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码.md",
+      "title": "[技术文章] 移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码",
+      "summary": "Carson带你学Android 2026-11-30 1,455 阅读6分钟 这周 Android AI 圈刷屏最🔥的 5 条新闻，我都给你挑出来啦！ 你用自然语言描述一个 App，AI Studio 直接给你出一个 **Kotlin + Jetpack Compose** 的生产级项目。 自动接 Firestore，自动配 Google Sign-In，自动调 Gem...",
+      "chapter": "ch16",
+      "processed_at": "2027-01-02T06:20:26.578423+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 15,
+      "target_path": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "app",
+        "gemini",
+        "studio",
+        "google"
+      ],
+      "route_status": "existing-chapter-routed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2027-01-01-ChatGPT-Desktop-analytics旁路-研究材料/03-contradictions.md",
+      "title": "[DeepResearch] Contradictions",
+      "summary": "# Contradictions ## 「训练也被绕过」vs「只是 analytics 旁路」 - A: 部分标题/转述写成隐私开关全失效 — 社区二手 - B: 员工称训练关闭服务端强制且遵守；Mooth 见模型通道无源码 — news + source report - 源阶梯: B 更高 - 写作处理: 采用 B；明确禁止「训练开关也被绕过」表述 ## 「全家 Desktop 都在偷代码」vs「模式划界」 - A: 情绪化标题把",
+      "chapter": "ch16",
+      "processed_at": "2027-01-02T06:20:26.578423+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 19,
+      "route_status": "unrouted-existing-chapter-needed"
+    },
+    {
+      "path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/DeepResearch/2027-01-01-ChatGPT-Desktop-analytics旁路-研究材料/03-counter-dump-1.md",
+      "title": "[DeepResearch] Dump · 反证 / 限制",
+      "summary": "--- phase: 1 sub_question: 反证与限制 lane: community + news --- # Dump · 反证 / 限制 ## 反证路径执行结果 1. **「训练开关也被绕过」？不成立** - 员工明确：训练关闭服务端强制且本次遵守 - Mooth：模型通道无本地源码；问题在 analytics 旁路 2. **「独立 CLI / 全产品都在偷代码」？证据不支持** - Mooth 明确划出 CLI、AP",
+      "chapter": "ch16",
+      "processed_at": "2027-01-02T06:20:26.578423+08:00",
+      "action": "indexed-only-chapter-freeze",
+      "score": 17,
+      "target_path": "src/part5-app/ch22-rendering-practice/16-webview-optimization.md",
+      "route_confidence": 16,
+      "route_terms": [
+        "dump",
+        "mooth",
+        "cli",
+        "aiw"
+      ],
+      "route_status": "existing-chapter-routed"
     }
   ],
   "mapping_note": "chapter/chapters retain the route label recorded at ingestion; canonical_target_chapter is authoritative when target_path exists",
