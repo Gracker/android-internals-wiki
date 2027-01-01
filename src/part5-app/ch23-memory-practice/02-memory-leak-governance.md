@@ -1,8 +1,8 @@
 ---
 title: 内存泄漏检测与治理
 chapter: '23.2'
-status: ready-for-review
-applicable_versions: Android 8.0 (API 26) - Android 17 (API 37); ProfilingManager-specific sections require API 35/37 as noted
+status: finalized
+applicable_versions: Android 8.0 (API 26) - Android 17 (API 37); ProfilingManager requests API 35, triggers API 36, OOM/anomaly API 37; Android 17 QPR exit-reason differences noted separately
 tags:
   - memory-leak
   - optimization
@@ -12,13 +12,13 @@ related_chapters:
 - '10.1'
 - '23.3'
 - '23.7'
-last_verified: '2026-11-08'
-last_source_verified_at: '2026-11-08T22:40:43+08:00'
-last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；ProfilingManager、ProfilingTrigger 与 ProfilingService 基线源码；MemoryLimiter、ApplicationExitInfo 与 ActivityManager 官方文档；LeakCanary 工作原理文档；KOOM v2.2.3 发布说明与 tag README；Perfetto heapprofd 与 ART HPROF / HeapGraph 源码
-last_review_finalize_at: '2026-08-15T06:44:28+08:00'
+last_verified: '2027-01-01'
+last_source_verified_at: '2027-01-01T14:27:30+08:00'
+last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；Profiling 模块、MemoryLimiter、ApplicationExitInfo、ART HPROF 与 Perfetto 源码；Android 17 行为变更与 API 文档；AndroidX 生命周期、传感器与 JNI 文档；LeakCanary v2.14 源码；KOOM v2.2.3 发布说明与 tag README
+last_review_finalize_at: '2027-01-01T14:30:54+08:00'
 last_idle_audit_at: '2026-11-08T22:40:43+08:00'
 last_rework_at: '2027-01-01T13:37:26+08:00'
-verification_scope_note: 来源核验不包含目标 Android 设备实测；货拉拉案例数字沿用原始复盘，未重新测量。
+verification_scope_note: 源码基线为 Android 17.0，17 QPR 的退出原因差异依据官方文档。部分 Kotlin 片段做了静态编译检查，未在目标设备实测；货拉拉案例数字来自原始复盘，未重新测量。
 confidence: high
 last_draft_polish_at: '2026-08-15T06:44:28+08:00'
 sources:
@@ -34,12 +34,36 @@ sources:
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java
 - type: aosp
   path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingServiceHelper.java#150
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java#772
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#810
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ApplicationExitInfo.java#999
 - type: official
   path: https://developer.android.com/about/versions/17/features
 - type: official
   path: https://developer.android.com/about/versions/17/behavior-changes-all
 - type: official
   path: https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/retrieve-and-analyze
+- type: official
+  path: https://developer.android.com/topic/performance/tracing/profiling-manager/upload-worker
+- type: official
+  path: https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview
+- type: official
+  path: https://developer.android.com/reference/android/hardware/SensorManager
+- type: official
+  path: https://developer.android.com/guide/fragments/lifecycle
+- type: official
+  path: https://developer.android.com/develop/ui/compose/side-effects
+- type: official
+  path: https://developer.android.com/reference/androidx/lifecycle/RepeatOnLifecycleKt
+- type: official
+  path: https://developer.android.com/training/articles/perf-jni
 - type: official
   path: https://developer.android.com/reference/android/app/ApplicationExitInfo
 - type: official
@@ -53,6 +77,10 @@ sources:
 - type: reference
   path: https://square.github.io/leakcanary/shark/
 - type: reference
+  path: https://github.com/square/leakcanary/blob/v2.14/leakcanary-object-watcher/src/main/java/leakcanary/ObjectWatcher.kt#L115-L191
+- type: reference
+  path: https://github.com/square/leakcanary/blob/v2.14/leakcanary-android-core/src/main/java/leakcanary/internal/HeapDumpTrigger.kt#L134-L159
+- type: reference
   path: https://github.com/KwaiAppTeam/KOOM
 - type: reference
   path: https://api.github.com/repos/KwaiAppTeam/KOOM/releases/latest
@@ -60,6 +88,10 @@ sources:
   path: https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3
 - type: official
   path: https://perfetto.dev/docs/data-sources/native-heap-profiler
+- type: official
+  path: https://perfetto.dev/docs/data-sources/java-heap-profiler
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/heapprofd_producer.cc#71
 - type: aosp
   path: 'android-17.0.0_r1: art/runtime/hprof/hprof.cc; art/runtime/signal_catcher.cc; art/perfetto_hprof/perfetto_hprof.cc; external/perfetto/src/profiling/memory/java_hprof_producer.{h,cc}'
 - type: clipping
@@ -73,7 +105,9 @@ consolidated_from:
 
 # 内存泄漏检测与治理
 
-排查内存问题时，我们最先要分开两个判断：占用是不是在泄漏，以及一条泄漏结论需要什么依据。内存上涨说明占用在变，离泄漏结论还有一段距离；OOM（内存耗尽）报错的位置，和增长源可能是两回事。反过来，一个对象仍然可达，也说明不了它有没有越过业务生命周期，所以这篇文章从“泄漏”的定义讲起。Android 应用的内存由 ART（Android 运行时）托管堆（managed heap）、原生堆（native heap）、线程栈、代码与文件映射、图形缓冲区等部分组成，增长可能落在其中任何一段。
+反复在首页打开、关闭弹窗，内存一直涨。我们在 heap dump 里看到首页 Activity，能说它泄漏了吗？首页还在用。更值得查的是，弹窗已经 `dismiss` 了，谁还在引用它？
+
+遇到 OOM（内存耗尽）也一样，分配失败的位置未必是内存增长的源头。先看增长落在哪儿：ART（Android 运行时）托管堆（managed heap）、原生堆（native heap）、线程栈、代码与文件映射，还是图形缓冲区？
 
 > 源码基线：Android 17 / API 37 / `android-17.0.0_r1`。
 
@@ -96,11 +130,11 @@ consolidated_from:
 | RSS / PSS | RSS 是进程驻留页总量；PSS 会按共享者数量分摊共享页。它们是进程内存统计，不是某一个堆的大小。 |
 | fork / COW | fork 创建子进程；COW（Copy-on-Write，写时复制）让父子进程先共享物理页，任一方写入时才复制对应页。 |
 
-工具选择跟随增长所在的内存分区：对象图用于判断 Java 引用，原生分配调用栈用于判断 C/C++ 增长，退出记录用于还原进程如何结束。`ApplicationExitInfo`、LeakCanary 和 KOOM 各自回答不同的问题——退出记录、对象保留和泄漏结论，排查时我们按问题选工具，让它们各管一段。线上取证则多了系统入口：Android 17 起，`ProfilingManager` 增加了 OOM 与 anomaly 两类系统事件 trigger。
+查 Java 对象被谁持有，可以用 LeakCanary 看引用路径；查 C/C++ 在哪里分配内存，要看原生分配调用栈。`ApplicationExitInfo` 记录进程如何退出。线上除了 KOOM 这类工具，Android 17 还为 `ProfilingManager` 增加了 OOM 和 anomaly 两种与内存排查有关的系统触发器（trigger）。
 
 ## 1. 先定义“泄漏”
 
-动手取证之前，我们先把“泄漏”两个字说清楚：它同时包含“对象已越过业务生命周期”和“仍被不必要的强引用保留”两个条件，两条都要成立。
+判断托管堆里的对象是否泄漏，要同时确认两件事：业务已经用完这个对象，仍有不必要的强引用让 GC 无法回收它。原生分配和需要显式关闭的资源则要查谁负责释放、释放动作有没有执行，未必能找到 Java 引用链。
 
 ### 1.1 GC 可达性
 
@@ -116,15 +150,11 @@ consolidated_from:
 
 静态字段通常位于“类对象 → static field → 业务对象”的路径上。把每个 static 字段都当成独立 GC Root，会漏掉类对象这一层，也容易把合法的进程级状态误判成泄漏。
 
-所以可达性之外，泄漏判断还要加上业务语义：
-
-> 对象已经越过应有生命周期，却仍被一条不必要的强引用路径保留。
-
-“GC Root 到对象有路径”只是必要条件之一：单例、进程级缓存、当前显示的 Activity 都有 Root 路径，我们还要确认它们是否仍在合法生命周期内。
+单例、进程级缓存、当前显示的 Activity 都有从 GC Root 出发的强引用路径。读到这条路径时，接着问一句：业务上应该在哪个时刻断开它？
 
 ### 1.2 retained object 的核查
 
-页面收到 `onDestroy()`、Fragment view 收到 `onDestroyView()` 或 ViewModel 收到 `onCleared()` 后，我们让工具延迟观察对应对象是否仍存在。对象经过一个观察窗口仍未回收，先记作 retained object。到这一步它还只是候选，我们要先排除四种常见解释：
+Activity 执行 `onDestroy()` 后看旧 Activity，Fragment 执行 `onDestroyView()` 后看旧 View，ViewModel 执行 `onCleared()` 后看对应的 ViewModel。观察窗口结束时仍未回收的对象，先记作 retained object。要把问题定位到应用代码，还得逐一核对：
 
 - GC 可能尚未发生；
 - 测试框架、调试器或系统组件可能暂时持有对象；
@@ -140,7 +170,7 @@ consolidated_from:
 
 ### 1.3 OOM 的来源
 
-应用层 OOM 的托管堆上限随设备配置和应用属性浮动，跨设备并没有固定的 256 MB 或 512 MB 阈值；原生分配、线程创建、地址空间、图形缓冲区和 `mmap` 文件/匿名映射也可能触发不同形式的内存失败。排查 OOM 时，我们至少要区分下面几类现象：
+托管堆上限随设备配置和应用属性变化，没有跨设备通用的固定阈值。原生分配、线程创建、地址空间、图形缓冲区和 `mmap` 文件或匿名映射也可能出现内存不足。排查时，我们先区分下面几类现象：
 
 | 现象 | 优先证据 | 常见方向 |
 | --- | --- | --- |
@@ -179,7 +209,7 @@ class ImageRepository(context: Context) {
 
 监听器泄漏常见的引用链是 `进程级单例 -> 监听器集合 -> Activity/Fragment/View`。注册和注销要落在同一个生命周期上，泄漏就出在只做了前一半。
 
-下面用 `DefaultLifecycleObserver` 把回调注册限定在可见生命周期内：
+以页面可见时才需要的连续型传感器为例。先确认设备有这个传感器，再用 `owner.lifecycle.addObserver(binding)` 把下面的 `SensorBinding` 实例注册到页面的 `LifecycleOwner`。如果只为 Fragment 的 View 服务，`owner` 就用 `viewLifecycleOwner`。
 
 ```kotlin
 class SensorBinding(
@@ -197,12 +227,14 @@ class SensorBinding(
     }
 
     override fun onStop(owner: LifecycleOwner) {
-        sensorManager.unregisterListener(listener)
+        sensorManager.unregisterListener(listener, sensor)
     }
 }
 ```
 
-这段代码把所有权交待清楚了：`LifecycleOwner` 进入 `STARTED` 时注册，离开时注销。若业务要求后台继续采集，正确的做法是把所有者提升到 Service 或进程组件——注销这一步在任何方案里都要有人负责。
+`onStart()` 注册，`onStop()` 用同一对 `listener` 和 `sensor` 注销。只传 `listener` 会连它订阅的其他传感器一起注销。如果页面暂停后就不需要数据，把这对操作放在 `onResume()` / `onPause()`。一次性触发传感器要用 `requestTriggerSensor()`，提前取消用 `cancelTriggerSensor()`。
+
+Android 9（API 28）起，后台应用收不到连续型、变化时上报和一次性触发传感器的事件。把监听器挪到普通 Service 或进程单例里也没用。确需持续采集时，要核对[前台服务的启动限制](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)。在相应系统上，目标版本达到 API 31 的应用通常不能从后台启动前台服务，只有特定情形例外；目标版本达到 API 34 时，系统还会在创建服务时检查对应类型的权限。采集结束仍要注销监听器。
 
 <!-- gracker-diagram: a254-02-listener-ownership -->
 ![注销要切断外部长生命周期持有](../../assets/diagrams/ch23/a254-02-listener-ownership.png)
@@ -236,7 +268,7 @@ class ResultFragment : Fragment(R.layout.result) {
 }
 ```
 
-在 `onDestroyView()` 里移除回调，同时也避免了任务去操作已销毁的 view。协程场景我们优先选 `viewLifecycleOwner.lifecycleScope`、`repeatOnLifecycle()` 或结构化并发，让取消关系由作用域表达。
+这里的 `view` 在任务执行时才从 Fragment 取。旧任务如果留在队列里，等 View 重建后再执行，反而可能把新页面的加载提示隐藏。`removeCallbacks()` 只能移除尚未执行的任务，最坏要扫描整个队列，不适合拿来做高频轮询。用协程时，可以通过 `viewLifecycleOwner.lifecycleScope` 和 `repeatOnLifecycle()` 表达取消时机。
 
 ### 2.4 Fragment 的两个生命周期
 
@@ -253,7 +285,7 @@ Fragment 有两个生命周期：本体可以留在 back stack（返回栈）中
 
 `DisposableEffect` 适合管理必须显式注册和注销的非 Compose 资源。
 
-下面的 composable（可组合函数）会在 key（依赖键）变化或离开 composition（Compose 组合树）时移除监听器：
+下面的 composable（可组合函数）会在 key（依赖键）变化或离开 composition（Compose 组合树）时移除监听器。`NetworkStateSource` 和 `NetworkStateListener` 是示例中的业务接口，假设注册监听时会回调当前状态，否则从 `isConnected()` 到注册完成之间的变化可能漏掉。
 
 ```kotlin
 @Composable
@@ -275,7 +307,7 @@ fun NetworkState(source: NetworkStateSource) {
 <!-- gracker-diagram: a254-04-compose-subscription -->
 ![DisposableEffect 的 key 与注销时机](../../assets/diagrams/ch23/a254-04-compose-subscription.png)
 
-图：source 身份变化时，remember(source) 重新读取初始状态；DisposableEffect(source) 管理旧 listener 的注销和新 listener 的注册，两种职责各管一段，要一起核对。
+图：Compose 按 `equals()` 判断 `source` 这个键是否变化。键变了，`remember(source)` 重新读取初始状态，`DisposableEffect(source)` 注销旧监听器、注册新监听器。
 
 ### 2.6 `observeForever()`、静态集合与无界缓存
 
@@ -292,7 +324,9 @@ fun NetworkState(source: NetworkStateSource) {
 
 ### 2.7 Kotlin Coroutine 与 Flow 的生命周期
 
-协程泄漏的根源仍是生命周期长短不匹配。我们先看 scope 放在哪：scope 决定协程的父子关系与取消的传播范围，页面任务放进 `GlobalScope` 或其他进程级 scope，就等于放弃了随页面取消的时机。Fragment View 相关的收集任务应绑定 `viewLifecycleOwner`。
+排查协程泄漏时，先看页面任务挂在哪个作用域下。`GlobalScope` 标有 `@DelicateCoroutinesApi`，没有随页面销毁而取消的父任务。把页面任务交给其他进程级作用域也有同样的问题。收集结果只供 Fragment 的 View 使用时，把任务绑定到 `viewLifecycleOwner`。
+
+下面按 [AndroidX Lifecycle 的 Views 用法](https://developer.android.com/topic/libraries/architecture/views/coroutines-views) 展示收集逻辑，依赖 `androidx.lifecycle:lifecycle-runtime-ktx:2.4.0` 或更高版本，省略项目里的 `viewModel` 声明和 `render()` 实现。
 
 ```kotlin
 class FeedFragment : Fragment(R.layout.feed) {
@@ -308,7 +342,9 @@ class FeedFragment : Fragment(R.layout.feed) {
 }
 ```
 
-这段写法让收集任务随 View 生命周期停止和重启。Fragment 本体仍在 back stack、但 View 已销毁时，不会继续把旧 View 树留在收集回调里。Compose 场景对应使用 `LaunchedEffect`、`DisposableEffect`、`collectAsStateWithLifecycle` 等与组合生命周期绑定的入口。
+在 `onViewCreated()` 里为每代 View 启动一次外层协程。View 的生命周期低于 `STARTED` 时，`repeatOnLifecycle()` 取消收集；再次达到 `STARTED` 时重新收集。不要传 `INITIALIZED`，这个状态会触发 `IllegalArgumentException`。View 销毁时，外层的 `lifecycleScope` 也会取消，即使 Fragment 还留在返回栈里。
+
+在 Compose 里，`LaunchedEffect` 和 `DisposableEffect` 跟随组合和键的变化。收集界面状态用 `collectAsStateWithLifecycle()` 时，还要看 `LifecycleOwner` 的状态，默认至少达到 `STARTED` 才收集。
 
 用 `callbackFlow` 封装会多次回调的 API 时，在 `awaitClose` 里注销先前注册的结果监听器。取消收集或关闭通道时，协程会执行这段清理代码。注销和回调可能同时发生，外部 API 的注册和注销方法都要保证线程安全。
 
@@ -318,7 +354,7 @@ class FeedFragment : Fragment(R.layout.feed) {
 
 local reference 则是另一套规则。从 Java 进入的一次 JNI 方法调用中，local reference 通常在返回时自动释放，有效范围就是这一次调用。自行 `AttachCurrentThread()` 的原生线程没有同样的逐次方法返回清理点，local reference 需用 `DeleteLocalRef()` 或 `PushLocalFrame()` / `PopLocalFrame()` 控制，并在退出前 `DetachCurrentThread()`。跨线程或跨调用持有对象时，应按业务所有权选择 global 或 weak global reference。
 
-`Cursor`、`ParcelFileDescriptor`、`MediaCodec`、`Image`、`Surface` 等对象还带有显式关闭协议。Java wrapper（包装对象）本身可能很小，背后连着的却是原生分配、图形缓冲区或内核对象。持有者应按各自 API 在业务生命周期终点显式释放：`Cursor`、`ParcelFileDescriptor`、`Image` 使用 `close()`，支持 `Closeable` / `AutoCloseable` 的对象可配合 `use` 或 try-with-resources；[`MediaCodec.release()`](https://developer.android.com/reference/android/media/MediaCodec#release()) 与 [`Surface.release()`](https://developer.android.com/reference/android/view/Surface#release()) 则调用各自的释放方法。finalizer 或 Cleaner 只能当延迟兜底，资源的及时归还靠显式关闭。
+Java wrapper（包装对象）本身可能很小，背后连着的却是原生分配、图形缓冲区或内核对象。用完自己负责的资源时，`Cursor`、`ParcelFileDescriptor`、`Image` 调用 `close()`，支持 `Closeable` / `AutoCloseable` 的对象可配合 `use` 或 try-with-resources。`Image` 关闭后不要再读写之前从 `Plane` 取得的缓冲区。`MediaCodec` 和 `Surface` 分别调用 [`MediaCodec.release()`](https://developer.android.com/reference/android/media/MediaCodec#release()) 和 [`Surface.release()`](https://developer.android.com/reference/android/view/Surface#release())。不要等 finalizer 或 Cleaner 来归还资源。
 
 <!-- gracker-diagram: a254-05-jni-resource-ownership -->
 ![JNI 引用和底层资源有各自的释放协议](../../assets/diagrams/ch23/a254-05-jni-resource-ownership.png)
@@ -327,15 +363,15 @@ local reference 则是另一套规则。从 Java 进入的一次 JNI 方法调�
 
 ### 2.9 案例：常驻 Activity 如何保留已关闭弹窗
 
-我们拿货拉拉司机端公开复盘过的首页弹窗问题收尾：它正好完整走了一遍“业务事件—对象增长—引用链—生命周期缺口”的链路。
+开头提到的弹窗就出在货拉拉司机端。团队抽查了几例首页 OOM 前的离线日志，发现这些用户都看过大量新单推送弹窗。
 
 [原始复盘](https://mp.weixin.qq.com/s?__biz=MzI0MjIxNjE0OQ==&mid=2247490141&idx=1&sn=645139e24e5424bc0acdb6209d329360)中，测试人员每两秒触发一次弹窗，约八分钟、约 240 次展示后，观察到内存上涨约 50 MB；线上 OOM 样本中的弹窗展示次数超过 2000 次。这些数字描述的是当时版本和当时的测试条件，要坐实泄漏，还得往下看引用链。
 
-heap dump 进一步显示 `SolverVariable[]`、`SolverVariable`、`ArrayRow` 等布局对象持续增加，原图的 References 面板从弹窗 `mView` 等子对象向 `LifecycleRegistry.mObserverMap`、常驻 `MainActivity` 回溯持有者。按强引用方向应读作：`MainActivity → LifecycleRegistry → mObserverMap → Dialog（观察者）→ mView → 布局对象`。
+对比测试前后的 heap dump，团队发现 `SolverVariable[]`、`SolverVariable`、`ArrayRow` 等布局对象明显增多。从 `SolverVariable[]` 沿 References 面板往回查，经过弹窗的 `mView`，一路找到 `LifecycleRegistry.mObserverMap` 和常驻的 `MainActivity`。按强引用方向读，顺序正好反过来：`MainActivity → LifecycleRegistry → mObserverMap → Dialog（观察者）→ mView → 布局对象`。
 
 > 原图中更靠近 Root 的路径另含系统单例，本文链路为简化表示。
 
-代码审查确认：Dialog 初始化时注册了 Activity 生命周期观察者，`dismiss` 时却没有移除。
+对照代码就能看到该改哪儿：Dialog 初始化时把自己注册成 Activity 的生命周期观察者，`dismiss` 时却没有移除。首页还要继续使用，应该在弹窗关闭时从首页的观察者表里移除这个 Dialog。
 
 修复后应使用同一事件序列复测，确认观察者、旧 Dialog/View 和布局对象不再随展示次数累积。
 
@@ -352,7 +388,7 @@ heap dump 进一步显示 `SolverVariable[]`、`SolverVariable`、`ArrayRow` 等
 
 ### 3.1 固定复现场景
 
-一次首页启动，和连续执行二十轮页面进出，两组数据没有可比性。比较之前，我们先固定条件：
+只启动一次首页，和连续进出页面多次，得到的快照不能直接比较。要复现同一个问题，先固定条件：
 
 - 相同设备、系统 build（构建版本）、CPU ABI（应用二进制接口）与应用版本；
 - 相同账号和数据规模；
@@ -360,7 +396,7 @@ heap dump 进一步显示 `SolverVariable[]`、`SolverVariable`、`ArrayRow` 等
 - 相同前后台状态；
 - 采集前是否执行 GC、是否连接调试器。
 
-轮次不设通用门槛，应按页面应有对象数、噪声和问题增长速度确定，修复前后沿用同一协议。
+轮次取决于页面正常应有的对象数、噪声和增长速度。对比修复前后的两个应用版本时，记录各自的构建标识，其余条件和采样时机保持一致。
 
 ### 3.2 按内存分区选工具
 
@@ -374,15 +410,15 @@ adb shell pidof com.example.app
 adb shell ls /proc/<pid>/task | wc -l
 ```
 
-把 `<pid>` 替换为 `pidof` 返回值。`dumpsys meminfo` 是采样视图，PSS 会受共享页和系统环境影响；我们解读线程数时，同样要结合业务并发阶段。
+把 `<pid>` 替换为目标进程的一个 PID。多进程应用要对准发生增长的进程，可以直接用 `adb shell dumpsys meminfo <pid>`。如果 shell 没有权限读取 `/proc/<pid>/task`，就不能把管道末尾的 `0` 当作线程数。比较时还要对齐业务并发阶段，PSS 则会受共享页和系统环境影响。
 
 ### 3.3 用 heap dump 看对象图
 
-Android Studio Heap Dump 能显示类实例、shallow size、retained size、dominator（支配）和引用关系，我们的分析顺序是：
+用 Android Studio 的 **Analyze Memory Usage (Heap Dump)** 采集可调试应用的堆快照。选中实例后，`Depth` 是它距最近 GC Root 的跳数，`Shallow Size` 是自身大小，`Retained Size` 按支配关系计算。接下来我们这样查：
 
 1. 找到按业务应已销毁的对象实例；
-2. 查看它到 GC Root 的 shortest path（最短引用路径）；
-3. 在路径上找到第一个本应已释放的引用；
+2. 在 `References` 中逆着引用方向回溯到 GC Root；
+3. 再从 Root 往下读，找到第一条本应断开的强引用；
 4. 判断这条引用属于应用代码、第三方库还是系统框架；
 5. 修改所有权或注销时机后重复同一场景。
 
@@ -401,7 +437,7 @@ heap dump 文件还可能包含账号、页面文本与业务对象，采集、�
 
 ### 3.4 原生增长与分配调用栈
 
-Java heap 稳定而 Native Heap 上升时，我们先换工具再看数据：Perfetto `heapprofd` 是原生堆分析器，能记录 native allocation/free（分配/释放）与调用栈；ART allocation profiling 则面向 Java/Kotlin 分配，这个场景里继续抓 Java HPROF 往往帮不上忙。
+Java Heap 稳定而 Native Heap 上升时，用 Perfetto `heapprofd` 采样原生分配调用栈。对照同一操作前后的 `Unreleased malloc size`，看哪些调用栈分配的内存在操作结束后仍未释放。累计分配量很大、未释放量却能回落，优先查分配频率；分配器也可能保留已经释放的页，所以进程 RSS 不一定同步回落。
 
 `heapprofd` 要求 Android 10（API 29）及以上；在量产 `user` 构建中，目标应用还需设置 `debuggable` 或 `profileable` 标志。Perfetto 的 ART allocation profiling 则要求 Android 12（API 31）及以上。
 
@@ -409,11 +445,11 @@ Java heap 稳定而 Native Heap 上升时，我们先换工具再看数据：Per
 
 ## 4. LeakCanary：开发期 retained-object 检测
 
-开发期排查，我们先把 LeakCanary 接进来，让它自动盯着已越过生命周期的对象。它的检测过程可以概括为：
+以 LeakCanary 2.14 的自动检测为例：
 
 1. `ObjectWatcher` 用弱引用观察已越过生命周期的对象；
-2. 对象在等待和 GC 后仍存在时，标记为 retained；
-3. retained object 达到当前配置条件后生成 HPROF；
+2. 延迟检查时，`ObjectWatcher` 清理已入队的弱引用，把仍在观察表里的对象标记为 retained；
+3. `HeapDumpTrigger` 检查到有 retained 对象时，会请求 GC，再数一次。复查后仍满足当前采集条件，才生成 HPROF；
 4. Shark 分析对象图并计算 leak trace（泄漏引用路径）；
 5. 相同可疑引用路径按 signature（路径特征签名）归组。
 
@@ -426,11 +462,11 @@ leak signature（泄漏签名）按可疑路径归组，适合统计同类缺陷
 <!-- gracker-diagram: a254-07-leakcanary-pipeline -->
 ![LeakCanary 从观察到泄漏签名的流程](../../assets/diagrams/ch23/a254-07-leakcanary-pipeline.png)
 
-图：leak trace 为定位入口。先核验目标对象的生命周期，再沿 Root 到对象阅读可疑字段；Library Leak 同样需要核对依赖版本与上游修复。
+图：这里的 retained 指请求 GC 后复查仍在的候选对象。读 leak trace 时先确认对象的业务生命周期，再从 Root 沿引用路径查可疑字段。
 
 `Library Leak` 表示路径匹配已知库或 Framework 模式，这类泄漏我们照样要处理：核对依赖版本和上游修复，评估发生频率与 retained bytes；应用侧消除不掉的，记录受影响版本、规避方案和验收条件。
 
-Activity、Fragment、Fragment view 和 ViewModel 等常见类型可以自动观察。业务自定义对象我们也可以在确认其生命周期结束后交给 `AppWatcher.objectWatcher.watch()`。
+Activity、Fragment、Fragment 的 View 和 ViewModel 可以自动观察。对业务自定义对象，在确认业务已用完它时调用 `AppWatcher.objectWatcher.expectWeaklyReachable(obj, description)`，用 `description` 写清为什么现在应该回收。旧示例里的 `watch()` 在 [2.14 的 `ObjectWatcher`](https://github.com/square/leakcanary/blob/v2.14/leakcanary-object-watcher/src/main/java/leakcanary/ObjectWatcher.kt#L115-L142) 中已标为弃用。
 
 依赖通常只加进 debug variant（调试构建变体），避免把本地分析界面和自动 heap dump 带进生产包：
 
@@ -451,11 +487,11 @@ LeakCanary 给出的 leak trace 是定位入口，我们修复前还要确认：
 
 ## 5. KOOM 与生产环境方案
 
-到生产环境，我们再看 KOOM 这类线上方案。KOOM 官方仓库提供 Java Heap、Native Heap 和 Thread 三类监控模块。Java leak 模块包含基于 fork/COW 的 heap dump 方案；native 模块和 thread 模块则通过 hook（拦截目标函数以记录事件）来记录事件，各有自己的分析路径。
+KOOM 的三个模块采集不同的证据。Java Heap 模块利用 fork 和 COW 在子进程中转储堆；Native Heap 模块拦截 `malloc`、`free` 等调用，记录分配信息；Thread 模块则跟踪线程生命周期函数。
 
-截至 2026-11-08，KOOM 仓库未归档，最新正式版为 2026-11-03 发布的 [v2.2.3](https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3)。发布说明列出 Android 15、16、17 的 ForkDump 支持，以及原生库的 16 KB 页大小支持。选型时我们核对这些变更，固定依赖版本或提交，并在目标 Android 版本、ABI、页大小和厂商设备上实测；兼容性结论以应用自己的实测结果为准。
+截至 2027-01-01，KOOM 仓库未归档，最新正式版为 2026-11-03 发布的 [v2.2.3](https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3)。发布说明列出 Android 15、16、17 的 ForkDump 支持，以及原生库的 16 KB 页大小支持。接入时应固定版本或提交，多个模块不要混用 `c++_shared` 和 `c++_static`。兼容性仍要在目标系统、ABI、页大小和厂商设备上实测。
 
-选型时我们逐项核对下面的条件；把 KOOM 简化成“计数器推断泄漏”，或者用一张固定的“精度高低”表格给 KOOM 和 LeakCanary 排名，都跳过了这一步。是否接入取决于：
+把 KOOM 和 LeakCanary 按“精度高低”排个名，回答不了线上能否接入的问题。我们还要逐项核对：
 
 - 目标 Android 版本、ABI 与厂商设备兼容性；
 - native hook、fork/dump 策略对稳定性和时延的影响；
@@ -463,35 +499,39 @@ LeakCanary 给出的 leak trace 是定位入口，我们修复前还要确认：
 - 符号、混淆映射和服务端分析能力；
 - 项目维护状态以及本地验证结果。
 
-自建方案里，周期性 `System.gc()` 加弱引用产出的只是低成本趋势信号，适合筛选样本；泄漏结论仍要由系统或工具生成的 heap/native profile（堆或原生分配分析产物）支持。
+自建方案可以用弱引用筛选疑似保留的对象，但不要把周期性调用 `System.gc()` 当作低成本采样。它不保证回收目标对象，还可能干扰性能。查托管堆要回到对象图，查原生分配要对照分配栈和释放情况。
 
 ## 6. Android 17：用 `ProfilingManager` 捕获线上证据
 
-开发期排查有 LeakCanary，线上取证则要用系统提供的入口：`ProfilingManager` 让应用在 OOM、内存异常这类事件发生时，拿到系统侧采集的产物。
+线上进程因 OOM 退出，下一次启动才收到堆图。这张图是什么时候拍的？系统在收到崩溃报告时就尝试采集，可能等到应用重启才交付。别把收到文件的时间当成拍快照的时间。
 
 ### 6.1 ProfilingManager 的能力与版本
 
-`ProfilingManager` 在 Android 15、API 35 加入平台，能请求 system trace（系统轨迹）、Java heap dump、heap profile（堆分配采样）和 stack sampling（调用栈采样）；系统 trigger 能力在后续版本继续扩展。
+Android 15（API 35）加入 `ProfilingManager`，应用可以主动请求 system trace（系统轨迹）、Java heap dump、heap profile（堆分配采样）和 stack sampling（调用栈采样）。Android 16（API 36）起可以用 `addProfilingTriggers()` 注册系统事件触发器。
 
 Android 17 / API 37 新增了与内存诊断直接相关的 trigger：
 
-- `ProfilingTrigger.TRIGGER_TYPE_OOM`：应用抛出 `OutOfMemoryError` 时采集 Java heap dump。若应用设置了自定义 `Thread.UncaughtExceptionHandler`，该处理器必须继续调用系统默认处理器，否则这个 trigger 不会生效；
-- `ProfilingTrigger.TRIGGER_TYPE_ANOMALY`：系统检测到过量内存使用等异常时，可在系统采取处置前提供相应 profile；MemoryLimiter 达到上限时，可通过该 trigger 获取 Java heap dump。同一 UID（用户标识）下多个包都注册该 trigger 时，部分异常可能不提供产物。
+- `ProfilingTrigger.TRIGGER_TYPE_OOM`：系统收到 `OutOfMemoryError` 崩溃报告时，尝试采集 Java 堆图。应用自己捕获并处理了异常，就不会走这条崩溃上报路径。自定义 `Thread.UncaughtExceptionHandler` 必须把异常继续交给原来的系统默认处理器，否则触发器不会生效。
+- `ProfilingTrigger.TRIGGER_TYPE_ANOMALY`：产物取决于异常类型。进程触及 MemoryLimiter 限额时，系统可在终止进程前尝试采集 Java 堆图；Binder 调用过于频繁时，拿到的可能是调用栈采样。同一 UID 下多个包都注册这个触发器时，部分异常可能没有产物。
 
-请求受系统 rate limiter（采集频率限制器）、设备状态和采集条件约束，结果交付按“尽力而为”预期：OOM 发生时原进程通常已难以继续可靠工作。如果结果生成时应用不在运行，系统会等到应用下次启动并注册 listener 后再交付。
+注册成功不保证每次事件都有文件。以 `android-17.0.0_r1` 的 `ProfilingService.performTriggerRegistrationCheckAndRateLimiting()` 为例，单独注册的 OOM 触发器会检查应用设置的冷却时间和系统配额。单独注册的 anomaly 触发器提前走了另一个分支：内存超限由专用限频器判断，不能指望 `setRateLimitingPeriodHours()` 也能限制这类样本。
 
 ### 6.2 区分完整 HPROF 与 Perfetto HeapGraph
 
-取证时我们还要留意信号触发的版本变化：Android 17 上 `kill -10 <pid>` 已经触发不了 HPROF，数字 10 对应 SIGUSR1 信号，`SignalCatcher::HandleSigUsr1()` 的现行语义是强制 GC 和保存运行时 profile，源码日志明确标注 `no HPROF`。内存取证因此要区分两条管线：
+收到 Java heap dump 时，先看采集入口，再选解析器。Android 17 的 `SignalCatcher::HandleSigUsr1()` 收到 SIGUSR1（`kill -10 <pid>`）会强制 GC 并保存运行时 profile，日志明确写着 `no HPROF`。要拿堆快照，常用的是下面两条路径：
 
 - **完整 HPROF 文件**：应用显式调用 `Debug.dumpHprofData(path)`，或由具备权限的 `am dumpheap` / Android Studio 进入 ART `Hprof::Dump()`；适合交给成熟解析器做离线 dominator 和引用链分析。
 - **Perfetto ART HeapGraph**：配置 `android.java_hprof` 数据源，由 Perfetto producer（数据生产组件）使用 `__SIGRTMIN + 6` 通知目标进程，ART 插件 fork 后把 `HeapGraph` packet（轨迹数据包）写入 trace；适合和时间线关联，但产物不是先落盘的完整 `.hprof`。
 
-Native heapprofd 走另一条数据源和 `__SIGRTMIN + 4`；Java HeapGraph 能采集，native profile 的权限和运行条件我们仍要单独确认。
+Perfetto 的 ART 堆图从 Android 11（API 30）起可用。在 `user` 构建上通过 Perfetto UI 或命令行直接采集时，目标应用需要声明 `profileable` 或 `debuggable`。线上通过 `ProfilingManager` 请求 Java heap dump 时，`Configs.generateJavaHeapDumpConfig()` 选择的也是 `android.java_hprof`。
+
+用 Perfetto UI 的 **Heapdump Explorer** 打开 `.perfetto-java-heap-dump`，可以查类、实例大小、GC Root、引用和支配关系，但看不到字符串正文或原始数组内容。内存超限的结果还可能和异常元数据一起打成 ZIP，接收端应按回调给出的实际文件处理，不能把它改名为 `.hprof` 交给 Shark。
+
+Native heapprofd 用的是 `android.heapprofd` 数据源，向已运行的目标进程发送的信号是 `__SIGRTMIN + 4`。Java HeapGraph 能采集，不代表原生分配采样的权限和运行条件也满足。
 
 完整 HPROF 的写出分两遍：先遍历堆计算输出长度，第二遍才写出。segment（输出分段）的切分由 `CheckHeapSegmentConstraints()` 检查决定：当前对象数达到 128 或当前输出长度达到 4096 字节时开启新段。这个阈值只在对象记录之间检查，大数组这类单条记录照样整条写出，所以 4 KiB 只是开新段的触发点，并不是每段的上限。
 
-两条管线的开销我们也要算进去。HPROF 直接流式写入，省掉了为整个 dump 再持有一份大缓冲区，但 dump 仍会暂停、遍历并输出大量数据。Perfetto HeapGraph 这边同样有 fork、页表、COW、trace buffer（轨迹缓冲区）和子进程序列化的成本。
+估算峰值内存时要看输出去向。`DumpToFile()` 通过 `FileEndianOutput` 分批写文件；`DumpToDdmsDirect()` 虽然名字里有 Direct，却先把各段追加到同一个 `vector`，再一次性交给 `DdmPublishChunk()`。这两条 HPROF 路径都要暂停线程、遍历堆。Perfetto HeapGraph 则要考虑 fork、页表、COW、trace buffer（轨迹缓冲区）和子进程序列化的成本。
 
 两类产物的采集限定在调试、灰度或系统受控触发下；常规高频监控交给轻量信号。
 
@@ -502,29 +542,39 @@ Native heapprofd 走另一条数据源和 `__SIGRTMIN + 4`；Java HeapGraph 能�
 
 ### 6.3 注册 trigger 和结果监听
 
-分清两条管线之后，我们把 trigger 接进应用。下面的 Kotlin 示例只在 API 37 及以上注册 OOM 与 anomaly trigger（系统事件触发器），并在采集成功时把系统生成的文件路径交给应用自己的上传调度器：
+全局监听器还可能收到同一 UID 的其他采集结果。下面的 Kotlin 示例先检查错误码，再按 `triggerType` 分流，把类型、`tag` 和文件一起交给业务回调。示例使用 `compileSdk = 37`。调用方要在 `Build.VERSION.SDK_INT >= 37` 时才创建和使用这个类，`@RequiresApi` 本身不做运行时检查。
 
 ```kotlin
 @RequiresApi(37)
 class MemoryProfileRegistrar(
     context: Context,
     private val executor: Executor,
-    private val onProfileReady: (File) -> Unit,
+    private val onProfileReady: (Int, String?, File) -> Unit,
 ) {
     private val manager =
-        context.getSystemService(ProfilingManager::class.java)
+        context.applicationContext.getSystemService(ProfilingManager::class.java)
 
     private val callback = Consumer<ProfilingResult> { result ->
-        if (result.errorCode == ProfilingResult.ERROR_NONE) {
-            result.resultFilePath?.let { onProfileReady(File(it)) }
-        } else {
+        if (result.errorCode != ProfilingResult.ERROR_NONE) {
             Log.w(TAG, "Profiling failed: ${result.errorCode}")
+            return@Consumer
         }
+        val type = result.triggerType
+        if (type != ProfilingTrigger.TRIGGER_TYPE_OOM &&
+            type != ProfilingTrigger.TRIGGER_TYPE_ANOMALY
+        ) {
+            return@Consumer
+        }
+        val path = result.resultFilePath ?: return@Consumer
+        onProfileReady(type, result.tag, File(path))
     }
 
-    fun register() {
-        manager.registerForAllProfilingResults(executor, callback)
-        manager.addProfilingTriggers(
+    fun listen() {
+        manager?.registerForAllProfilingResults(executor, callback)
+    }
+
+    fun enableTriggers() {
+        manager?.addProfilingTriggers(
             listOf(
                 ProfilingTrigger.Builder(
                     ProfilingTrigger.TRIGGER_TYPE_OOM,
@@ -536,8 +586,17 @@ class MemoryProfileRegistrar(
         )
     }
 
-    fun unregister() {
-        manager.unregisterForAllProfilingResults(callback)
+    fun disableTriggers() {
+        manager?.removeProfilingTriggersByType(
+            intArrayOf(
+                ProfilingTrigger.TRIGGER_TYPE_OOM,
+                ProfilingTrigger.TRIGGER_TYPE_ANOMALY,
+            ),
+        )
+    }
+
+    fun stopListening() {
+        manager?.unregisterForAllProfilingResults(callback)
     }
 
     private companion object {
@@ -546,11 +605,14 @@ class MemoryProfileRegistrar(
 }
 ```
 
-trigger 配置会跨应用重启和设备重启保留，结果 listener 则需要在每个新进程中重新注册，所以应用应在稳定的进程入口尽早注册全局 listener，以接收先前事件的结果。示例的 `unregister()` 只解除结果 listener，触发配置会留下来；设备退出抽样范围或采集开关关闭时，停掉 `register()` 之后旧配置仍在，要调用 `removeProfilingTriggersByType(intArrayOf(...))` 显式移除相应 trigger。
+这里有两个独立的生命周期：
 
-拿到文件路径之后，我们的上传任务还要检查文件存在性、网络与电量条件、用户同意和服务端去重；大型产物交给独立调度上传。
+- **结果监听器跟着进程走。** 为回调提供后台 `Executor`，在负责接收结果的进程启动完成后调用一次 `listen()`。进程重建后要重新监听。原进程退出时，已采集但未交付的结果可以排队等下次注册，最多保留 7 天。`stopListening()` 只移除这个回调。
+- **触发配置跨应用和设备重启保留。** 设备进入采样范围时调用 `enableTriggers()`，同类型新配置会覆盖旧配置。退出采样范围或关闭开关时调用 `disableTriggers()`。只停监听或下次启动时跳过注册，都不会删除旧配置。
 
-同一种 trigger 只能保留一个注册项；重复添加会覆盖先前配置。业务若设置 `setRateLimitingPeriodHours()`，该限制会叠加在系统 rate limiter 之上，数值应由样本预算和事件频率确定。
+`onProfileReady` 不要把所有 anomaly 都算成内存问题。这个源码版本的 `ProfilingService` 给内存超限事件打上 `memory_limit` 标签；这个字符串是实现细节，不能当成跨版本契约。无法识别的样本单独归类。
+
+待交付队列的 7 天期限不适用于已经交到应用目录的文件。上传任务要检查文件是否还在、用户是否同意、网络和电量是否合适。大文件交给独立任务上传，服务端去重，确认上传成功后及时删除本地文件，不要依赖系统自动清理。
 
 <!-- gracker-diagram: a254-09-trigger-delivery -->
 ![系统 trigger 的采集与延后结果交付](../../assets/diagrams/ch23/a254-09-trigger-delivery.png)
@@ -561,15 +623,19 @@ trigger 配置会跨应用重启和设备重启保留，结果 listener 则需�
 
 采集之外，退出记录是另一条常用线索：`ApplicationExitInfo` 从 API 30 起记录历史进程退出信息。它回答的是“进程为何退出、退出前系统最近采样到多少 PSS/RSS”；“哪条引用造成泄漏”要靠前文的 heap dump 与引用路径分析来回答。
 
-退出记录里我们还要认得 MemoryLimiter。它目前只在部分设备启用。按 Android 17 行为变更文档，受限进程的 `reason` 是 `REASON_OTHER`，`description` 包含 `MemoryLimiter:AnonSwap`；同一页还建议注册 `TRIGGER_TYPE_ANOMALY` 获取达到上限时的 heap dump。API 参考中 `REASON_MEMORY_LIMITER` 标为 37.2 版本加入；在 Android 17 上识别受限进程时，以这份行为变更文档的规则为准。
+先分清两种退出：系统整体内存紧张时，低内存回收机制可能终止进程；启用 MemoryLimiter 的设备还可能因为单个进程超限而终止它。后者可以用 `adb shell am memory-limiter status` 查看设备的限制与监控状态。识别退出记录时，注意 [Android 17 行为变更文档](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits) 中的小版本差异：
 
-我们在生产记录里同时保存 reason、status 和 description。`getDescription()` 仅供人阅读，格式可能随设备或 Android 版本变化；`MemoryLimiter:AnonSwap` 的识别规则应限定在核验过的系统构建上，并保留原始字段供复查。
+- Android 17.0（API 37.0，本文源码基线）和 Android 17 QPR1（37.1）：确认 `reason` 是 `REASON_OTHER`，并且 `description` 包含 `MemoryLimiter:AnonSwap`。只看 `REASON_OTHER` 会把其他原因也算进去。
+- Android 17 QPR2（37.2）起：直接匹配 `REASON_MEMORY_LIMITER`，不再要求描述里出现这段字符串。这个常量不在 `android-17.0.0_r1` 的公开 API 里。
 
-下面的代码读取最近退出记录，并提取内存诊断需要的基础字段：
+`getDescription()` 可能为空，格式也没有跨设备、跨版本的稳定性保证。只在核对过的系统构建上使用上面的文本规则，保留 `reason`、`status` 和原始 `description` 供复查。
+
+下面读取本包最近的退出记录。`pid` 和 `maxNum` 都传 `0`，表示不按 PID 过滤，也不另设条数上限。系统只保留环形缓冲区里的近期记录；通过 `BIND_EXTERNAL_SERVICE` 绑定的外部服务进程也可能在其中，分析前先核对进程名和退出时间。
 
 ```kotlin
 data class ExitSnapshot(
     val reason: Int,
+    val status: Int,
     val timestampMs: Long,
     val pssKb: Long,
     val rssKb: Long,
@@ -581,13 +647,14 @@ fun readRecentExits(context: Context): List<ExitSnapshot> {
     if (Build.VERSION.SDK_INT < 30) return emptyList()
 
     val activityManager =
-        context.getSystemService(ActivityManager::class.java)
+        context.getSystemService(ActivityManager::class.java) ?: return emptyList()
 
     return activityManager
         .getHistoricalProcessExitReasons(context.packageName, 0, 0)
         .map { info ->
             ExitSnapshot(
                 reason = info.reason,
+                status = info.status,
                 timestampMs = info.timestamp,
                 pssKb = info.pss,
                 rssKb = info.rss,
@@ -598,12 +665,16 @@ fun readRecentExits(context: Context): List<ExitSnapshot> {
 }
 ```
 
-我们读 `getPss()` 和 `getRss()` 时，要知道它们是系统退出前最近一次采样值：可能为零，也未必等于死亡瞬间。`REASON_LOW_MEMORY` 说明系统在低内存情境下终止了进程，具体判断还要结合设备压力、进程重要性和内存分区；部分设备不支持该原因码，可用 `ActivityManager.isLowMemoryKillReportSupported()` 查询。`getTraceInputStream()` 主要用于 ANR（应用无响应） trace 和 API 31 起的 native tombstone（原生崩溃转储）；低内存记录可能附带 heap dump，也可能没有。
+`getPss()` 和 `getRss()` 返回系统最近一次采样值，单位是 KB。系统还没来得及采样，读到的就是 `0`。不要把它们当成退出瞬间的内存占用。
+
+`REASON_LOW_MEMORY` 说明进程被系统的低内存回收机制终止。排查时还要看设备压力、进程重要性和内存分区。用 `ActivityManager.isLowMemoryKillReportSupported()` 查询设备能否报告这个原因。不支持时，低内存回收会记为 `REASON_SIGNALED`，`status` 为 `OsConstants.SIGKILL`。反过来，单凭 `SIGKILL` 不能判定是低内存回收。
+
+`getTraceInputStream()` 不是读取堆图的接口。它通常提供 ANR（应用无响应）轨迹；进程从 ANR 恢复、后来因别的原因退出，记录里仍可能带着先前的轨迹。API 31 起，`REASON_CRASH_NATIVE` 还可能返回 protobuf 格式的原生崩溃转储（tombstone）。轨迹可能已被覆盖，调用方要处理空结果和 `IOException`。要查内存超限时的对象图，走第 6 节的 `TRIGGER_TYPE_ANOMALY` 和全局结果回调。
 
 <!-- gracker-diagram: a254-10-exitinfo-boundaries -->
 ![退出原因、内存采样与泄漏结论的区分](../../assets/diagrams/ch23/a254-10-exitinfo-boundaries.png)
 
-图：退出记录用于还原终止背景，哪条引用导致增长要回到 heap dump 与引用路径。REASON_LOW_MEMORY 记录可能附带 heap dump，也可能没有；getTraceInputStream 的产物类型要按退出场景核对。
+图：退出记录说明进程如何结束，最近一次 PSS/RSS 采样说明当时的内存规模。要定位谁还在持有对象，得另查堆图里的强引用路径。
 
 ## 8. 生产治理：信号、采集与验证分层
 
@@ -614,7 +685,7 @@ fun readRecentExits(context: Context): List<ExitSnapshot> {
 生产环境可以长期保留：
 
 - Java/native/graphics 等内存分区的轻量采样；
-- 进程 RSS/PSS 与线程数；
+- 进程 RSS 与线程数；PSS 要分摊共享页，计算成本更高，可降低采样频率；
 - OOM、LMK（系统低内存回收进程）、native allocation failure（原生分配失败）和历史退出原因；
 - 当前页面或关键用户流程、设备档位、系统版本、应用 build；
 - 采集器自身耗时、内存和失败率。
@@ -642,7 +713,7 @@ heap dump、native allocation profile（原生分配分析产物）和长时间 
 2. 同一 leak signature 不再出现；
 3. 相同轮次下 retained size 或分区增长斜率下降；
 4. 页面行为、异步任务和缓存命中没有被错误破坏；
-5. OOM/LMK 等线上指标按版本和设备分层改善。
+5. 按版本和设备分层，对比 OOM/LMK 等线上指标是否改善。指标没有变化时，单独核对这条泄漏路径对线上样本的影响。
 
 修复后一次 heap dump 里看不到目标对象，只说明这一次快照恰好没抓到它；要压住偶然 GC、采样时机与数据规模带来的误判，靠的是稳定的复现协议和版本对照。
 
@@ -684,26 +755,36 @@ heap dump、native allocation profile（原生分配分析产物）和长时间 
 
 ## 11. 全文小结
 
-内存泄漏治理要凑齐三样东西：已结束的业务生命周期、不必要的强引用路径、可重复的保留现象。OOM、PSS 上涨、retained object 和 `REASON_LOW_MEMORY` 都是线索，泄漏定性要等三样东西同时成立。
+回到首页弹窗的例子。按原来的操作顺序复测，`MainActivity` 的观察者表里还有没有已关闭的 Dialog？布局对象是否继续累积？首页 Activity 仍然可达很正常。只看 PSS 有没有下降，回答不了这两个问题。
 
-本地开发我们优先用 LeakCanary 与 Android Studio heap dump 找对象路径，原生增长交给 heapprofd 等 allocation profile；生产环境先用低成本趋势筛选样本，再用 `ProfilingManager` 的 OOM/anomaly trigger 或经过验证的生产工具采集产物。修复点要回到所有权和生命周期本身，GC、弱引用和固定阈值都到不了这一层。
+本地用 LeakCanary 和 Android Studio 堆快照找强引用路径。原生堆增长则用 heapprofd 对照分配栈和释放情况。线上先用趋势和退出记录筛选样本，再按系统版本和事件类型选择 `ProfilingManager` 或经过验证的生产工具。OOM、retained object 和 `REASON_LOW_MEMORY` 都值得追查，单凭其中任何一项都不能认定泄漏。
 
 ## 参考资料
 
 - [AOSP `android-17.0.0_r1` manifest tag](https://android.googlesource.com/platform/manifest/+/refs/tags/android-17.0.0_r1/)
 - [AOSP `ProfilingManager.java` at `android-17.0.0_r1`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java)
 - [AOSP `ProfilingTrigger.java` at `android-17.0.0_r1`](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingTrigger.java)
+- [AOSP `ProfilingService`：触发器与限频分支](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java#2727)
+- [AOSP `MemoryLimiter.onLimitExceeded()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/am/MemoryLimiter.java#810)
 - [Android 17 features and APIs: new ProfilingManager triggers](https://developer.android.com/about/versions/17/features)
 - [Android 17 应用内存限制与 MemoryLimiter](https://developer.android.com/about/versions/17/behavior-changes-all)
 - [ProfilingManager API reference](https://developer.android.com/reference/android/os/ProfilingManager)
 - [ProfilingTrigger API reference](https://developer.android.com/reference/android/os/ProfilingTrigger)
 - [Trigger-based profiling](https://developer.android.com/topic/performance/tracing/profiling-manager/trigger-based-capture)
+- [用 Perfetto 查看 ProfilingManager 采集的堆图](https://developer.android.com/topic/performance/tracing/profiling-manager/retrieve-and-analyze#visualize-java-heap-dumps)
+- [ProfilingManager 文件交付与清理](https://developer.android.com/topic/performance/tracing/profiling-manager/upload-worker#storage-and-cleanup)
 - [ApplicationExitInfo API reference](https://developer.android.com/reference/android/app/ApplicationExitInfo)
+- [Sensors Overview：后台限制与注销](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview)
+- [Fragment lifecycle](https://developer.android.com/guide/fragments/lifecycle)
+- [Side-effects in Compose](https://developer.android.com/develop/ui/compose/side-effects)
+- [JNI tips：局部与全局引用](https://developer.android.com/training/articles/perf-jni)
 - [Capture a heap dump with Android Studio](https://developer.android.com/studio/profile/capture-heap-dump)
 - [LeakCanary: How LeakCanary works](https://square.github.io/leakcanary/fundamentals-how-leakcanary-works/)
+- [LeakCanary 2.14：`HeapDumpTrigger` 请求 GC 后复查](https://github.com/square/leakcanary/blob/v2.14/leakcanary-android-core/src/main/java/leakcanary/internal/HeapDumpTrigger.kt#L134-L159)
 - [KOOM official repository](https://github.com/KwaiAppTeam/KOOM)
 - [KOOM v2.2.3 release](https://github.com/KwaiAppTeam/KOOM/releases/tag/v2.2.3)
 - [Perfetto heapprofd documentation](https://perfetto.dev/docs/data-sources/native-heap-profiler)
+- [Perfetto ART Heap Dumps](https://perfetto.dev/docs/data-sources/java-heap-profiler)
 - [ART `SignalCatcher::HandleSigUsr1()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/signal_catcher.cc)
 - [ART HPROF 实现](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/hprof/hprof.cc)
 - [Perfetto ART HeapGraph 实现](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/perfetto_hprof/perfetto_hprof.cc)
