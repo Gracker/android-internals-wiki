@@ -226,7 +226,7 @@ IN_MEMORY -> ACTIVE -> SEALED -> UPLOADING -> ACKED -> DELETED
 
 进程一多，“谁来写、谁来传”要单独回答。App 自己声明的组件进程分别初始化 SDK。每个 SDK 进程实例生成新的 `process_instance_id`，另记 process name、PID、启动 elapsed 与 App 版本；PID 会重用，持久身份认的是实例 ID。
 
-WebView 的进程名容易让人误判。Chromium WebView 的独立渲染进程名可以带 provider 的包名，沙箱却运行在宿主 App 的上下文中，不会自动初始化宿主 SDK。API 26—29 的部分低内存 32 位设备还可能在宿主进程内渲染，API 30 起使用独立渲染进程。通过宿主回调和受控 Bridge 观察时，注意多个 WebView 可能共用一个渲染进程。它退出后，每个受影响的 WebView 都会收到 `onRenderProcessGone()` 回调，统计进程退出次数时不能直接累加回调数。
+WebView 的进程名容易让人误判，我们要看的是沙箱的运行上下文。Chromium WebView 的独立渲染进程名可以带 provider 的包名，沙箱却运行在宿主 App 的上下文中，不会自动初始化宿主 SDK。API 26—29 的部分低内存 32 位设备还可能在宿主进程内渲染，API 30 起使用独立渲染进程。我们通过宿主回调和受控 Bridge 观察它，这时注意多个 WebView 可能共用一个渲染进程。它退出后，每个受影响的 WebView 都会收到 `onRenderProcessGone()` 回调；统计进程退出次数时，我们先把同一渲染进程的回调归并，再计数。
 
 我们推荐每个进程使用自己的 active queue、worker 和 spool 目录：
 
@@ -256,13 +256,13 @@ Java 未捕获异常、native signal、OOM（Out of Memory，内存耗尽）和�
 
 ### 3.2 下次启动补系统退出原因
 
-API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 可以查到系统最近保留的 `ApplicationExitInfo`，包括 reason、status、importance 和 timestamp。系统只保留有限条记录。SDK 通常在下次启动时查询，同一 App 的其他存活进程也可以在目标进程退出后查，不必等整个 App 重启。匹配本地实例时要一起核对进程名、PID 和时间窗口。
+crash 现场能留下的信息有限，好在系统那边还保留着一份退出记录。API 30 起，`ActivityManager.getHistoricalProcessExitReasons()` 可以查到系统最近保留的 `ApplicationExitInfo`，包括 reason、status、importance 和 timestamp，系统只保留有限条记录。我们通常在下次启动时查询，同一 App 的其他存活进程也可以在目标进程退出后查，不必等整个 App 重启。匹配本地实例时，要一起核对进程名、PID 和时间窗口。
 
-排查内存问题时，先查 `ActivityManager.isLowMemoryKillReportSupported()`。`REASON_LOW_MEMORY` 表示系统因内存压力杀掉了进程，不能据此判定应用抛出了 `OutOfMemoryError`。设备不支持报告低内存终止时，这类退出会记为 `REASON_SIGNALED`，`getStatus()` 返回 `SIGKILL`。反过来，单凭 `SIGKILL` 无法判断系统是否因内存压力杀了进程。要确认 Java OOM，还得看异常类型等证据。
+排查内存问题时，我们先查 `ActivityManager.isLowMemoryKillReportSupported()`。`REASON_LOW_MEMORY` 说明的是系统因内存压力杀掉了进程；应用有没有抛出 `OutOfMemoryError` 是另一回事，要确认 Java OOM，还得看异常类型等记录。设备不支持报告低内存终止时，这类退出会记为 `REASON_SIGNALED`，`getStatus()` 返回 `SIGKILL`。反过来，单凭 `SIGKILL` 也还说明不了系统是否因内存压力杀了进程。
 
-`getRss()` 给出驻留在物理内存中的页面总量，`getPss()` 按比例分摊共享页面，两者单位都是 kB。系统给的是最近一次采样值，来不及采样就返回 0。算退出前内存分布时，把这种 0 记为缺失，别当成进程退出瞬间的内存占用。
+再看记录里的内存数字。`getRss()` 给出驻留在物理内存中的页面总量，`getPss()` 按比例分摊共享页面，两者单位都是 kB。系统给的是最近一次采样值，来不及采样就返回 0。算退出前内存分布时，我们把这种 0 记为缺失；读到的数值反映的是最近一次采样，退出瞬间的占用它给不出来。
 
-`getTraceInputStream()` 从 API 30 起可读系统保存的 ANR trace。进程从 ANR 恢复后又因别的原因退出，记录里仍可能带着先前的 trace。到 API 31，`REASON_CRASH_NATIVE` 才可能带有 protobuf 格式的 tombstone，不能按 ANR 文本解析。Android 17 的 `NativeTombstoneManager` 还可能从非致命 tombstone 合成 `REASON_CRASH_NATIVE` 记录，判断进程是否退出仍要核对本地实例记录。
+再看 trace。`getTraceInputStream()` 从 API 30 起可读系统保存的 ANR trace。进程从 ANR 恢复后又因别的原因退出，记录里仍可能带着先前的 trace。到 API 31，`REASON_CRASH_NATIVE` 才可能带有 protobuf 格式的 tombstone，要按 protobuf 解析，ANR 文本的读法在这里套不上。`NativeTombstoneManager` 还可能从非致命 tombstone 合成 `REASON_CRASH_NATIVE` 记录，所以判断进程是否退出，仍要回到本地实例记录核对。
 
 trace 单独存在全局循环缓冲里，被后续记录覆盖后，读取可能返回 `null`。我们限制读取长度，分开记录缺失、截断和 I/O 失败，等摘要成功持久化后再提交幂等标记。
 
@@ -312,7 +312,7 @@ record:
 <!-- gracker-diagram: ch17-12-12-ab-commit -->
 ![A/B superblock 的提交与恢复](../../assets/diagrams/ch17/ch17-12-12-ab-commit.png)
 
-图：记录数据先同步，再提交下一代 A/B 元数据。恢复时只接受通过校验的已提交前缀。CRC 一致表示没检出损坏，仍有漏检的可能，也不能证明来源可信。提交点之外的完整字节不算已提交记录。
+图：记录数据先同步，再提交下一代 A/B 元数据。恢复时只接受通过校验的已提交前缀。CRC 一致表示没检出损坏，仍有漏检的可能；来源可信与否另看认证。提交点之外的完整字节不算已提交记录。
 
 ### 4.3 预分配、磁盘满与 `SIGBUS`
 
@@ -326,7 +326,7 @@ record:
 - active mapping 存续期间禁止其他线程/进程 truncate 或按同一路径重建/复用文件，清理遵守文件身份与代次协议；
 - Java I/O/force 失败与初始 mmap 失败要停止当前提交，受控回退有限 buffer 或普通追加写。已建立映射后发生的 SIGBUS 不是一个可统一依赖普通 Java catch 恢复的 I/O 异常；
 - 对 ENOSPC（设备无剩余空间）、只读文件系统、权限、checksum 失败分别计数；
-- 清理器跳过正在写入的文件代次和上传器占用的分片。`SEALED` 只表示封口；分片已确认或已过期，且无人占用时才能删除；
+- 清理器跳过正在写入的文件代次和上传器占用的分片。`SEALED` 只表示封口，分片要等已确认或已过期、且无人占用时才能删除；
 - 轮转前关闭旧 writer，再把分片标记为 sealed。
 
 <!-- gracker-diagram: ch17-12-13-preallocation-failures -->
@@ -358,7 +358,7 @@ record:
 
 runtime 在这里指随 App 一起运行的协议支持库。Protobuf Lite 适合资源受限设备，但 schema 规则照样要执行：线上 field number 不改、不复用，删除字段后标记 `reserved`，enum 保留对 unknown value（新值未被旧客户端识别）的处理，批次大小设上限。
 
-旧客户端收到新字段后，直接把 proto3 消息重新序列化为二进制，可以保留未知字段。中途转成 JSON，或只把认识的字段逐个抄到新消息里，未知字段就丢了。Lite runtime 不支持 full runtime 的 descriptor/reflection（运行时读取消息结构并按字段动态访问），服务端工具不能依赖端侧提供完整的描述信息。
+旧客户端收到新字段后，直接把 proto3 消息重新序列化为二进制，可以保留未知字段；中途转成 JSON，或只把认识的字段逐个抄到新消息里，未知字段就丢了。Lite runtime 不支持 full runtime 的 descriptor/reflection（运行时读取消息结构并按字段动态访问），所以服务端工具要按“端侧没有完整描述信息”来设计。
 
 FlatBuffers 的“直接访问”指读取时无需先 unpack（展开）成第二份对象表示；写入侧照样有成本，遍历快慢也要看具体访问模式。APM 多数场景是“写一次、服务端读一次”，值不值得引入，由写入成本、APK 体积、服务端生态和 schema 维护共同决定。
 
@@ -421,13 +421,13 @@ block envelope:
 | 自有日志回捞 | 只能回捞 SDK 自己持久化且获准采集的日志 | 普通 App 无权读取全设备 logcat |
 | 自由控制完整系统采集 / 任意读取其他进程 Hprof | 普通 App 不具备这种不受限能力 | adb/测试或系统权限另论；受控 ProfilingManager 结果不等于拥有全系统采集权限 |
 
-Trace marker 只有在采集会话启用了 App 事件时才会进入时间线。同步区间要在同一线程配对、正确嵌套。`beginSection()` 的名字最多 127 个 UTF-16 码元，超长可能抛出 `IllegalArgumentException`。Android 11 及以下用本地工具看不到标记时，先检查构建是否为 `debuggable`。从 API 29 起，非调试包也可以用 `<profileable android:shell="true" />` 允许本地分析。
+先看 Trace marker。它只有在采集会话启用了 App 事件时才会进入时间线，同步区间要在同一线程配对、正确嵌套。`beginSection()` 的名字最多 127 个 UTF-16 码元，超长可能抛出 `IllegalArgumentException`。Android 11 及以下用本地工具看不到标记时，先检查构建是否为 `debuggable`。从 API 29 起，非调试包也可以用 `<profileable android:shell="true" />` 允许本地分析。
 
 Perfetto 的 data source 是向 trace 提供某类事件的数据生产者。in-process mode 无需特权，服务和 App 自定义 data source 都在当前进程内，所以看不到 sched/ftrace（内核调度等系统事件）。system mode 由外部采集端控制会话，适合 adb/lab 场景。至于全设备 logcat，普通发布 App 拿不到 `READ_LOGS` 特权。
 
-重取证优先复用 [15.7 ProfilingManager](../ch15-other-tools/07-profiling-manager.md) 的两类流程。App 主动请求时，官方建议优先用 AndroidX 封装来构造请求。发布包默认允许系统分析，但 `<profileable android:enabled="false" />` 会关闭这项能力。系统会限流，请求也未必被满足，所以客户端要另设更低的本地预算。
+重取证时，我们优先复用 [15.7 ProfilingManager](../ch15-other-tools/07-profiling-manager.md) 里的两类流程。App 主动请求时，官方建议优先用 AndroidX 封装来构造请求。发布包默认允许系统分析，但 `<profileable android:enabled="false" />` 会关闭这项能力。系统会限流，请求也未必被满足，所以客户端要另设更低的本地预算。
 
-排查冷启动时，先看登记了哪种 trigger。API 36 的 `TRIGGER_TYPE_APP_FULLY_DRAWN` 在 `Activity.reportFullyDrawn()` 后截取当时的后台 trace，没在录就没有快照。API 37 的 `TRIGGER_TYPE_COLD_START` 会尽早新开 system trace 和栈采样，开始时间仍可能有延迟。缓冲区满后丢弃新事件，调用 `reportFullyDrawn()` 时结束，未调用则默认 5 秒后结束。
+排查冷启动问题时，我们先看登记了哪种 trigger。API 36 的 `TRIGGER_TYPE_APP_FULLY_DRAWN` 在 `Activity.reportFullyDrawn()` 后截取当时的后台 trace，没在录就没有快照。API 37 的 `TRIGGER_TYPE_COLD_START` 会尽早新开 system trace 和栈采样，开始时间仍可能有延迟。缓冲区满后丢弃新事件，调用 `reportFullyDrawn()` 时结束，未调用则默认 5 秒后结束。
 
 Android 17 的 `TRIGGER_TYPE_OOM` 针对 `OutOfMemoryError` 崩溃，采集的是 Java 堆快照。App 装了自定义 uncaught exception handler 时，处理结束后必须继续调用系统默认 handler，否则用不了这个触发器。远程指令执行前要把这一点纳入能力检查。App 仍可另行主动请求采集，不要在崩溃回调里临时做 dump。
 
@@ -481,9 +481,9 @@ VERIFIED / ARMED / RUNNING -> EXPIRED / BUDGET_EXHAUSTED
 
 进入 `RUNNING` 前持久化触发次数与预算预留，防止进程在写计数前被杀而反复执行。启动恢复时清理半成品，归还能够安全归还的预算，并产生一条固定大小的 command result。
 
-`ProfilingManager` 的系统触发器由平台决定何时采集。App 进程或设备重启后，系统仍保留已登记的触发器，但不会保留进程里的回调。App 启动后要用 `registerForAllProfilingResults()` 重新注册全局监听器，系统触发的结果只交给这类监听器。
+至于 `ProfilingManager` 的系统触发器，何时采集由平台决定。App 进程或设备重启后，系统仍保留已登记的触发器，但不会保留进程里的回调。App 启动后要用 `registerForAllProfilingResults()` 重新注册全局监听器，系统触发的结果只交给这类监听器。
 
-指令到期、设备退出采样范围或远程开关关闭时，要用 `removeProfilingTriggersByType()` 撤掉不再需要的触发器。只在下次启动时跳过登记，旧触发器仍会生效。若要求到期后绝不再采集，而客户端无法保证及时撤销，就不要用持久触发器。收到延迟交付的结果时，再核对授权、有效期和预算，别直接排队上传。
+指令到期、设备退出采样范围或远程开关关闭时，我们要用 `removeProfilingTriggersByType()` 撤掉不再需要的触发器；只在下次启动时跳过登记，旧触发器仍会生效。若要求到期后绝不再采集，就只在能保证及时撤销时使用持久触发器。收到延迟交付的结果时，再核对授权、有效期和预算，确认后再排队上传。
 
 crash loop 是 App 启动后很快再次崩溃并反复重启的循环；重取证请求在这种循环里要受触发次数约束，避免每次启动都跑一遍。
 
@@ -569,7 +569,7 @@ Crash/ANR 先传小摘要，等 unmetered（非按流量计费网络）、batter
 | <span style="white-space:nowrap">模块故障</span> | writer/codec 连续捕获可恢复异常 | 禁用该模块，切到最小 breadcrumb 路径 |
 | <span style="white-space:nowrap">上次异常退出</span> | `ApplicationExitInfo` 报告 `REASON_LOW_MEMORY` 或 `REASON_EXCESSIVE_RESOURCE_USAGE`，同时 SDK 队列或内存峰值异常 | 下次启动使用更低本地配置，不自动执行重指令；不据此归因于 SDK |
 
-Android 14（API 34）起，系统不再调用 `onLowMemory()`，也不再发送 `TRIM_MEMORY_RUNNING_MODERATE/LOW/CRITICAL`。该回调和这三个常量在 API 35 标记为 deprecated。SDK 应以自己的已知字节预算、Runtime heap headroom、固定窗口内的队列最大占用、文件配额和系统可用空间为主。`onTrimMemory()` 收到 `TRIM_MEMORY_UI_HIDDEN` 时可以释放只供界面使用的资源，界面不可见本身不代表内存告急。
+Android 14（API 34）起，系统不再调用 `onLowMemory()`，也不再发送 `TRIM_MEMORY_RUNNING_MODERATE/LOW/CRITICAL`。该回调和这三个常量在 API 35 标记为 deprecated。SDK 应以自己的已知字节预算、Runtime heap headroom、固定窗口内的队列最大占用、文件配额和系统可用空间为主。`onTrimMemory()` 收到 `TRIM_MEMORY_UI_HIDDEN` 时可以释放只供界面使用的资源；这个回调说的是界面不可见，内存是否告急要从上面那些量来看。
 
 Runtime heap headroom 指 Java heap 当前占用距离运行时上限还剩多少空间；队列峰值则是固定测量窗口内出现过的最大占用。我们要盯的这两个量都来自 SDK 可观测数据，与系统还能提供多少内存是两回事。
 
@@ -633,7 +633,7 @@ Scoped storage（分区存储）限制的是 shared/external storage，即多个
 
 用 FileProvider 分享时，App 通过 `content://` URI（统一资源标识符）给接收方临时访问权限，只授予本次操作需要的权限。用 SAF（Storage Access Framework，存储访问框架）的 `ACTION_CREATE_DOCUMENT` 导出时，用户通过系统选择器决定保存位置，App 向返回的 URI 写入副本。清理私有目录里的源文件不会删除用户另存的副本。
 
-`ProfilingManager` 返回错误时，`getResultFilePath()` 为 `null`。Android 17 源码把结果放在 `files/profiling/`，目录和文件名格式都可能变，不要自己拼路径。启用了旧文件清理的 Profiling 模块会在交付新结果时尝试清理旧文件；如果不再接收结果，文件也可能一直留着。上传确认后主动删除，不能靠自动清理落实保留期。
+`ProfilingManager` 返回错误时，`getResultFilePath()` 为 `null`。Android 17 源码把结果放在 `files/profiling/`，目录和文件名格式都可能变，不要自己拼路径。启用了旧文件清理的 Profiling 模块会在交付新结果时尝试清理旧文件；如果不再接收结果，文件也可能一直留着。所以上传确认后我们主动删除，保留期靠这一步来落实。
 
 `cacheDir` 中的文件在上传前就可能被系统删除，故障摘要选择受控可靠 spool。`noBackupFilesDir` 排除在自动备份之外，卸载、清数据和文件系统故障仍会丢失。使用 `filesDir` 时，Android 12 起且 target SDK 至少为 31 的 App 用 `data-extraction-rules` 分别排除云备份和设备迁移；运行在 Android 11 及以下或 target SDK 不高于 30 时仍要配旧版备份规则。对 target SDK 至少为 31 的 App，部分厂商设备上 `allowBackup=false` 只禁用云备份和恢复，仍允许设备迁移。私有存储隔离之外，服务端访问控制和敏感文件加密仍有各自职责。
 
