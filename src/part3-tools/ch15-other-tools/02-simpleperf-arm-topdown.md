@@ -5,8 +5,9 @@ section: '15.2'
 status: finalized
 applicable_versions: Android 5.0 (API 21) – Android 17 (API 37)
 version_boundary: '[已验证] API 21–37；工具行为按 NDK r29 与 android-17.0.0_r1，内核示例按 android17-6.18-2026-06_r6'
-last_verified: '2026-10-25'
-last_verified_against: NDK r29（固定参考版本）+ AOSP system/extras/simpleperf（android-17.0.0_r1）+ Perfetto android-17.0.0_r1 导入器与 linux.perf 源码
+last_verified: '2027-01-01'
+last_idle_audit_at: '2027-01-01T22:42:10+08:00'
+last_verified_against: NDK r29（固定参考版本）；源码抽检 AOSP Simpleperf 与 Perfetto（android-17.0.0_r1）、内核 android17-6.18-2026-06_r6；公式核对 Arm Neoverse V1 r1p2
 confidence: medium
 sources:
 - type: official
@@ -24,6 +25,20 @@ sources:
   path: system/extras/simpleperf/cmd_record.cpp
 - type: aosp
   path: system/extras/simpleperf/cmd_stat.cpp
+- type: aosp
+  path: system/extras/simpleperf/cmd_stat_impl.h
+- type: aosp
+  path: system/extras/simpleperf/cmd_stat_test.cpp
+- type: aosp
+  path: system/extras/simpleperf/cmd_report.cpp
+- type: aosp
+  path: system/extras/simpleperf/report_lib_interface.cpp
+- type: aosp
+  path: system/extras/simpleperf/environment.cpp
+- type: aosp
+  path: system/extras/simpleperf/scripts/app_profiler.py
+- type: official
+  path: https://developer.android.com/guide/topics/manifest/profileable-element
 - type: aosp
   path: system/extras/simpleperf/cmd_inject.cpp
 - type: kernel
@@ -95,7 +110,7 @@ consolidated_from:
 这套模型决定了我们读报告时怎么看三个数字：
 
 - `record` 产生的是离散样本，函数每被调用一次并不会记一条。两个条目占比接近，只说明它们占所选事件的权重接近；要比较调用次数，得另想办法。
-- `cpu-cycles`、`instructions`、`task-clock` 衡量的量不同。报告里的 `Overhead` 是某条目占所选事件总权重的比例，要换算成墙钟时间再比较，先把两边换算到同一种单位。
+- `cpu-cycles`、`instructions`、`task-clock` 分别衡量周期数、指令数和 CPU 运行时间。普通采样报告里的 `Overhead` 是该条目的 `period` 之和占筛选后同一事件总 `period` 的比例。即便选了 `task-clock`，线程等待和多线程并行也会让 CPU 时间与墙钟时间不同。要比较用户等了多久，得另测同一段业务的起止时间。
 - 函数地址要配上 build ID 匹配的符号文件才能还原名称；build ID 是写在 ELF（Executable and Linkable Format，Android 原生二进制格式）二进制中的构建标识。采样本身完整而符号缺失时，报告里仍会出现大量 `[unknown]`。
 
 内核实现入口可从 [`kernel/events/core.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/events/core.c) 和 [`include/uapi/linux/perf_event.h`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/uapi/linux/perf_event.h) 查看。实际能打开哪些事件，还要看产品内核配置、SELinux 强制访问控制策略、PMU 型号和厂商限制，源码标签替代不了在目标设备上探测。
@@ -134,7 +149,9 @@ consolidated_from:
 </manifest>
 ```
 
-`android:shell="true"` 允许 shell 通过 Simpleperf、Perfetto 等预装工具执行受控分析，授权范围仅限于此，任意读取进程内存、接入调试器都不在其中；Perfetto 的原生堆、Java 堆和 CPU profiler 仍各自执行权限检查并只返回规定的分析结果。具体限制见 [`<profileable>` 官方说明](https://developer.android.com/guide/topics/manifest/profileable-element)。
+`android:shell="true"` 允许 shell 通过 Simpleperf、Perfetto 等预装工具执行受控分析。Android 11（API 30）起，还要检查 `<profileable>` 的 `android:enabled` 属性。它默认为 `true`；显式设为 `false` 会关闭这项分析权限，即使同时设了 `android:shell="true"` 也一样。
+
+这项授权不允许任意读取进程内存或接入调试器；Perfetto 的原生堆、Java 堆和 CPU profiler 仍各自执行权限检查并只返回规定的分析结果。具体限制见 [`<profileable>` 官方说明](https://developer.android.com/guide/topics/manifest/profileable-element)。
 
 还有一个开关我们容易搞混：`adb shell am set-debug-app` 只影响调试器附加，改不了 APK 的 `debuggable` 或 `profileable` 属性，更当不成发布包的采样授权。应用内授权走的是系统属性 `persist.simpleperf.profile_app_uid`，它记录被临时授权的应用 UID（Android 用于隔离应用的数字身份）；Android 13 起，`api_profiler.py prepare --days` 可为这项授权设置有效天数。常规外部采样交给 `app_profiler.py` 处理。
 
@@ -146,21 +163,21 @@ NDK 发行包把设备端程序、主机端程序和 Python 脚本放在顶层 `
 - `simpleperf/bin/${host}/${arch}/simpleperf`：主机端报告程序。
 - `simpleperf/*.py`：`app_profiler.py`、`report.py`、`report_html.py` 等脚本。
 
-进入 NDK 的 `simpleperf/` 目录后，我们先让工具自查设备功能——应用运行器、调用栈、离开 CPU 采样等能力，以及设备接受的事件名，都在这份输出里。
+进入 NDK 的 `simpleperf/` 目录后，我们先检查采样能力和事件名。`run_simpleperf_on_device.py` 把 NDK 中的设备端程序推到 `/data/local/tmp` 再运行，测到的是这个程序在当前设备上的能力。
 
 ```bash
 ./run_simpleperf_on_device.py list --show-features
 ./run_simpleperf_on_device.py list
 ```
 
-这份输出才是当前设备的能力清单。事件名列在里面，只代表工具认识它，当前 UID 未必有权打开；采集时报的 `permission denied`、`not supported` 和 `event not found` 分别指向权限、内核或硬件支持、事件名称三类问题。
+在 `android-17.0.0_r1` 中，`list --show-features` 检查 DWARF 调用栈、`trace-offcpu` 和 `set-clockid`，不显示应用运行器的选择。`list` 列出事件，实际采集时还要看目标和 UID 是否获准打开该事件。遇到 `permission denied`、`not supported` 和 `event not found`，分别从权限、内核或硬件支持、事件名查起。
 
 Android 16/17 上，我们把主机采集与报告脚本保持在同一套 NDK，并单独记录设备内置 Simpleperf 的版本。应用采样入口在这两个版本上优先选择 `simpleperf_app_runner`，由它在受控应用上下文中启动设备内置程序，而升级 NDK 并不会同时升级设备上的这个程序。源码里侧载程序获取内核态样本的权限是受限的，“二进制可执行”只说明程序能跑，目标事件能否采集，最终仍以运行器、当前 UID 与事件打开结果为准。
 
 
 ### 一条可靠的应用采样路径
 
-下面以 `profileable` 发布应用为例，记录十秒用户态 CPU 时间和 DWARF 调用栈；“用户态”只统计 App 等普通进程执行的部分，不含内核态。命令从环境变量读取真实包名和未剥离原生库目录，缺少输入时会立即退出。
+下面以 `profileable` 发布应用为例，在十秒窗口内用 `task-clock:u` 采集用户态样本和 DWARF 调用栈。线程没在 CPU 上运行，或采样时正在执行内核代码，都不会产生这里要看的用户态样本。命令从环境变量读取真实包名和未剥离原生库目录，缺少输入时会立即退出。
 
 ```bash
 : "${PACKAGE_NAME:?请先设置目标应用的 PACKAGE_NAME}"
@@ -176,7 +193,7 @@ Android 16/17 上，我们把主机采集与报告脚本保持在同一套 NDK�
 
 这组记录参数与 `app_profiler.py` 的默认值一致，显式写出是为了便于复现实验。脚本在当前目录生成 `perf.data`，再用 `UNSTRIPPED_LIB_DIR` 中未删除调试信息的库准备 `binary_cache/` 符号缓存，`report_html.py` 读取两者并生成 `report.html`。采样窗口内要记得操作目标功能，否则报告只反映空闲或启动状态。
 
-若要从 Activity 启动前开始采样，可把真实 Activity 名交给脚本。下面的命令要求三个环境变量均已设置。
+若要分析 Activity 启动过程，可把真实 Activity 名交给脚本。下面的命令要求三个环境变量均已设置。
 
 ```bash
 : "${PACKAGE_NAME:?请先设置目标应用的 PACKAGE_NAME}"
@@ -190,12 +207,16 @@ Android 16/17 上，我们把主机采集与报告脚本保持在同一套 NDK�
   -lib "${UNSTRIPPED_LIB_DIR}"
 ```
 
-脚本会先结束目标进程、布置采样，再启动 Activity。这里的“从启动前采样”保证的是覆盖进程与 Activity 启动；应用数据和系统文件缓存要靠实验自己控制，所以比较冷启动结果时，应固定应用数据、ART 编译状态、存储状态和业务输入。
+脚本先结束目标进程，异步发出 `record --app` 命令，随后启动 Activity。设备端的 [`WaitForAppProcesses()`](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/environment.cpp#518) 要找到进程名匹配、已打开 APK 的进程，`record` 才会为它打开采样事件。报告里没看到某个初始化函数时，要考虑它可能在采样开始前就执行完了。
+
+结束进程也不会替我们重置应用数据和系统文件缓存。比较冷启动结果时，应固定应用数据、ART 编译状态、存储状态和业务输入。
 
 
 #### 采样开销与频率校准
 
-设备端 `simpleperf record` 的默认事件是 `cpu-cycles`，默认频率是每个运行中线程每秒约 4000 个样本；`app_profiler.py` 则把应用采样默认值降为 `task-clock:u`、1000 Hz、DWARF 调用栈和十秒窗口。混合 Java/原生应用，我们可以从脚本默认值开始，再根据样本数、丢失记录、截断栈和业务扰动调低频率或缩短窗口。
+设备端 `simpleperf record` 默认选 `cpu-cycles`，目标频率是每个运行中线程每秒约 4000 个样本。未指定事件时，`android-17.0.0_r1` 在 x86、x86_64 和 RISC-V 64 上若检测到硬件事件不可用，会改用 `cpu-clock`。各架构上，如果内核态采样不可用，工具还会给默认事件加上 `:u`。比较报告前先核对实际事件名。
+
+`app_profiler.py` 默认用 `task-clock:u`、1000 Hz、DWARF 调用栈和十秒窗口。混合 Java/原生应用，我们可以从脚本默认值开始，再根据样本数、丢失记录、截断栈和业务扰动调低频率或缩短窗口。
 
 采样开销受事件类型、频率、线程数、CPU 型号、栈展开方式和符号处理影响，给不出一个固定的百分比。稳妥的做法是在同一设备上比较“未采样”和“采样”两组的业务指标，并把采样频率当作实验变量来对待。
 
@@ -232,7 +253,7 @@ simpleperf record \
   -o perf.data
 ```
 
-`-f 1000` 表示线程处于运行态时每秒约采样 1000 次。线程一秒只运行 200 ms 时，样本量约为 200 个。`-c` 则按事件累计值指定采样周期，例如 `-c 100000` 表示每累计十万个所选事件产生一个样本。
+`-f 1000` 表示线程处于运行态时每秒约采样 1000 次。假设线程在一秒内只运行了 200 ms，且都在用户态，预计能采到约 200 个样本。上例用了 `:u`，如果这段时间还包含内核态执行，样本可能更少。`-c` 则按事件累计值指定采样周期，例如 `-c 100000` 表示每累计十万个所选事件产生一个样本。
 
 #### `report`：回答“样本如何归属”
 
@@ -245,7 +266,9 @@ simpleperf report \
   --sort comm,pid,tid,dso,symbol
 ```
 
-默认报告的主要维度已经包含 `comm,pid,tid,dso,symbol`：`comm` 是进程或线程名，PID（Process ID，进程编号）和 TID 分别是进程 ID 与线程 ID，DSO（Dynamic Shared Object）是动态共享库，`symbol` 是函数符号。显式写出排序字段有助于团队保存可复现命令；需要缩小范围时，用 `--comms`、`--pids`、`--tids` 或 `--dsos`。
+`-g` 会把表头里的 `Overhead` 换成 `Children` 和 `Self`。`Self` 只算函数自身，`Children` 还包含它调用的函数。沿同一条调用链向上看，多个函数的 `Children` 可能包含同一份样本，逐行相加会重复计算。
+
+默认报告的主要维度已经包含 `comm,pid,tid,dso,symbol`：`comm` 是线程名，PID（Process ID，进程编号）和 TID 分别是进程 ID 与线程 ID，DSO（Dynamic Shared Object）是动态共享库，`symbol` 是函数符号。显式写出排序字段有助于团队保存可复现命令；需要缩小范围时，用 `--comms`、`--pids`、`--tids` 或 `--dsos`。
 
 <!-- gracker-diagram: ch15-02-04-stat-record-report -->
 ![计数、位置采样与聚合归属的差别](../../assets/diagrams/ch15/ch15-02-04-stat-record-report.png)
@@ -266,7 +289,7 @@ simpleperf report \
 - `cache-references`、`cache-misses`：通用缓存事件，但映射到哪级缓存、是否支持以及权限条件由 PMU 驱动决定。
 - `raw-*`：平台专用原始事件。事件编码与 CPU 型号绑定，把一台设备的命令复制到另一种 SoC（System on Chip，片上系统）上直接比较是行不通的。
 
-并发采集的硬件事件超过可用 PMU 计数器时，内核可能对计数器做 multiplex（分时复用），再按启用时间缩放结果，误差随负载和调度变化。我们可以把工程分析分成两步：
+并发采集的硬件事件超过可用 PMU 计数器时，内核可能让不同事件轮流占用计数器，这叫 multiplex（分时复用）。`android-17.0.0_r1` 的 `simpleperf stat` 汇总的是事件实际计到的次数，不会自动把它放大到整个启用时段。要减少复用对判断的影响，我们可以分两步查：
 
 1. 用 `task-clock` 和调用栈找出热点函数。
 2. 围绕同一稳定负载，分组采集少量 PMU 事件验证瓶颈类型。
@@ -379,7 +402,7 @@ simpleperf record -a --duration 10
 
 #### 离开 CPU 时间的采样
 
-普通 CPU 采样只在线程运行时产生样本，这段时间称为 on-CPU；线程因抢占、锁、I/O 或其他等待而未在 CPU 上执行时处于 off-CPU。`--trace-offcpu` 额外记录 `sched:sched_switch` 调度切换样本和上下文切换记录，用相邻时间戳估算线程离开 CPU 后停留在哪条调用路径。
+普通 CPU 采样只在线程运行时产生样本，这段时间称为 on-CPU；线程因抢占、锁、I/O 或其他等待而未在 CPU 上执行时处于 off-CPU。`--trace-offcpu` 用 `sched:sched_switch` 样本记录线程切出时的调用路径。只有内核支持上下文切换记录时，Simpleperf 才会额外启用这类记录。
 
 使用前先探测内核支持。下面的命令用于确认 `trace-offcpu`，再以 `task-clock` 记录线程在 CPU 和离开 CPU 的数据。
 
@@ -395,7 +418,9 @@ simpleperf record -a --duration 10
 ./report_html.py --trace-offcpu on-off-cpu
 ```
 
-`--trace-offcpu` 要求整次记录只选择 `cpu-clock` 或 `task-clock` 中的一个事件。`on-off-cpu` 报告模式会把两类权重分开显示；离开 CPU 的权重来自调度时间戳，丢失样本或切换记录都会降低精度。问题一旦涉及可运行队列等待、线程唤醒者、Binder（Android 进程间通信机制）对端或 CPU 频率，我们再换 Perfetto System Trace，它的时间上下文更完整。
+使用 `--trace-offcpu` 时，只能在 `cpu-clock` 和 `task-clock` 中选一个事件，设备还要支持采集 `sched:sched_switch`。上面的 HTML 报告用 `on-off-cpu` 分开显示两类权重。对同一线程，[报告库](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/report_lib_interface.cpp#515)从切出样本算到下一条切入记录或下一个样本，哪个先到就用哪个。缺少切入记录时，线程恢复运行到下一个样本之间的时间也可能算进 off-CPU，丢样也会影响精度。
+
+问题一旦涉及可运行队列等待、线程唤醒者、Binder（Android 进程间通信机制）对端或 CPU 频率，我们再换 Perfetto System Trace，它的时间上下文更完整。
 
 <!-- gracker-diagram: ch15-02-08-on-off-cpu -->
 ![on-CPU 样本与 off-CPU 时间的覆盖范围](../../assets/diagrams/ch15/ch15-02-08-on-off-cpu.png)
@@ -607,7 +632,7 @@ bool prefer_simpleperf_app_runner = GetAndroidVersion() >= kAndroidVersion16;
 
 ## Android 17 采集能力与微架构工作流
 
-基础采样回答“热点在哪里”；要进一步确认缓存、分支和流水线的瓶颈，就要动用 Android 17 新加入的这批能力。
+基础采样能找到热点函数。要查缓存和分支，先看目标 CPU 支持哪些 PMU 事件；如果还想知道哪些指令常伴随缓存未命中，再看设备能否采集 SPE 样本。
 
 前文的 PMU 采样是基础，Android 17 在这之上加入了 SPE（Statistical Profiling Extension，统计分析扩展）的采集与解码，并改进后台采集、应用进程跟踪和 ETM profile（性能数据）转换。这里的“微架构”指缓存、地址转换和分支预测等处理器内部行为。我们讨论的范围限于已经进入 `android-17.0.0_r1` 的实现；某台设备用不用得上这些能力，由 SoC、内核配置和权限共同决定。
 
@@ -647,11 +672,12 @@ Android 16 与 Android 17 的差异需要分开看：
 
 #### 从 sysfs 事件到 AUX 数据
 
-`SPETypeFinder` 会扫描 `/sys/bus/event_source/devices/arm_spe*`（`sysfs` 是内核把设备属性暴露给用户空间的虚拟文件系统）。发现逻辑从中读取 PMU 数字类型 `type` 和 `format/*` 配置位，并把 `arm_spe` 作为默认设备 `arm_spe_0` 的别名。`SPERecorder` 还会读取：
+[`SPETypeFinder`](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/event_type.cpp#319) 会扫描 `/sys/bus/event_source/devices/arm_spe*`，按目录读取 `format/*` 配置位。`sysfs` 是内核把设备属性暴露给用户空间的虚拟文件系统。`arm_spe` 是默认设备 `arm_spe_0` 的别名。即使列出了多个设备，`android-17.0.0_r1` 的 `SPERecorder` 仍从 `arm_spe_0` 读取以下两项：
 
-- `caps/min_interval`：CPU 建议的最小采样间隔，属建议值而非硬件强制下限；读取失败时，Simpleperf 把采样周期设为 4096。
-- 每个在线 CPU 的 MIDR（Main ID Register，处理器型号与版本标识）：解码时据此判断 SPE 版本和 CPU 型号。
 - PMU `type`：交给 `perf_event_open()` 创建使用 AUX 缓冲的性能事件。
+- `caps/min_interval`：CPU 建议的最小采样间隔，硬件不强制执行这个下限。未显式指定采样参数时，读不到该值或读到 0，Simpleperf 就用 4096。
+
+`SPERecorder` 还会尝试读取各在线 CPU 的 MIDR（Main ID Register，处理器型号与版本标识），把读到的值和对应 CPU 的 SPE 启用标记写进 AUX 元数据。`report` 解码时用的是 `SPEDecoder` 内置的事件掩码和名称表，不会按 MIDR 自动判断 SPE 版本。
 
 一次 `record` 命令只能选择一个 SPE 设备。带配置的事件名采用 sysfs 暴露的字段，例如 `arm_spe_0/<field>=<value>/`；字段名称以本机 sysfs 为准，别从其他芯片照搬。
 
@@ -676,7 +702,7 @@ adb shell su root simpleperf report \
   -i /data/local/tmp/spe.data
 ```
 
-`pidof -s` 只取一个匹配进程的 PID。`record` 把原始 SPE packet 写入 perf AUX 数据，`report` 再调用 `SPEDecoder` 生成可聚合的 sample。示例之所以用 root，是因为量产设备通常不允许 shell 任意分析其他进程；可调试应用还可以按前文的 `run-as` 流程操作。
+`pidof -s` 只取一个匹配进程的 PID。`record` 把原始 SPE packet 写入 perf AUX 数据，`report` 再调用 `SPEDecoder` 生成可聚合的 sample。示例之所以用 root，是因为量产设备通常不允许 shell 任意分析其他进程。可调试应用可以尝试前面的 `--app` 入口，运行器如何选择取决于系统版本。能分析应用和能打开 SPE 事件要分别确认。
 
 #### 当前解码器能给出什么
 
@@ -688,9 +714,11 @@ adb shell su root simpleperf report \
 - branch condition not taken / branch mispredicted；
 - LLC access / miss；
 - remote access、misalignment；
-- SPE 新版本提供的 L2 access / miss 等事件。
+- 需要 `FEAT_SPEv1p4` 的 L2 data cache access / miss 等事件。
 
-这些名称来自 decoder 的事件表；LLC 指 last-level cache（处理器缓存层级中的末级缓存），实际事件集合还受 CPU 所实现 SPE 版本的约束。报告中的地址能帮助定位关联指令或数据访问，不过“被采样到”是统计结果，想拿到每一次 load/store（内存读写）的完整记录，SPE 给不了。
+这些名称来自 decoder 的事件表；LLC 指 last-level cache（处理器缓存层级中的末级缓存），实际事件集合还受 CPU 所实现 SPE 版本的约束。SPE 只抽样，想拿到每一次 load/store（内存读写）的完整记录，SPE 给不了。
+
+读报告时最容易混淆的是两个地址。解码器能把指令地址和访存的数据地址分别写进样本，但 [`report` 解析符号](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/cmd_report.cpp#178) 用的是指令地址。给上面的 `report` 命令加上 `--sort dso,symbol,vaddr_in_file`，就能在各事件下按库、函数和库内指令地址查看热点。`vaddr_in_file` 不指向这条指令访问的数据，报告也没有按数据虚拟地址分组的选项。
 
 decoder 没有把以下 packet 信息转换成 perf sample 字段：
 
@@ -703,7 +731,7 @@ decoder 没有把以下 packet 信息转换成 perf sample 字段：
 | latency counter / `PERF_SAMPLE_WEIGHT` | 不能报告 issue 到完成的周期数 |
 | timestamp | 当前生成的 sample 时间为 0，不能用它与其他 trace 做逐样本时间对齐 |
 
-所以 `simpleperf report --spe-cache-miss` 在这版源码里还只是一条无效命令，固定的“缓存延迟链”和“TLB walk 深度”同样要等 decoder 实现。我们需要这些字段时，先查后续平台版本是否已经支持，再决定分析方案。
+要查缓存未命中，可以在 `report` 的 LLC miss 等事件下找热点指令。`android-17.0.0_r1` 没有 `--spe-cache-miss` 选项。逐级缓存延迟和 TLB walk 深度，单靠这些事件位也推算不出来。
 
 #### SPE 采样事件的多个视图
 
@@ -803,9 +831,9 @@ adb shell ls -l /data/local/tmp/app-perf.data
 `--app <package>` 在 Android 16 已经存在。它让 Simpleperf 等待包对应的初始进程；非 root 场景通过 `RunInAppContext()` 选择受控运行器，目标可为 debuggable 或获准由 shell 分析的 profileable App。帮助文本仍保留“必须 debuggable，因为使用 run-as”的旧描述，这里按 `environment.cpp` 的实际分支解释。Android 16 的 `NewThreadMonitor` 已能扫描初始 PID 集合中的新线程。Android 17 的增量是让 `stat` 在 `--app` 场景继续发现同包名进程：
 
 - 只有启用 `--monitor-new-thread` 时才持续扫描新进程与线程。
-- 扫描器遍历 `/proc` 进程信息，读取进程对应的应用包名，把新出现且包名匹配的进程加入监控。
-- 新进程加入后，它的现有线程和随后创建的线程都可以成为统计目标。
-- 帮助文本要求把该选项与 `--per-thread --no-inherit` 配合使用。
+- 扫描器遍历 `/proc`，取进程名中第一个 `:` 之前的部分与包名比较。比如 `com.example.app:remote` 能匹配 `com.example.app`。如果某个进程用了完全不同的名字，按包名扫描就可能漏掉它。
+- 新进程加入后，扫描器会为新发现的线程打开事件。短命线程可能在两次扫描之间就已退出，也可能在打开事件前退出，统计结果不保证覆盖所有线程。
+- 必须同时传入 `--per-thread --no-inherit`，缺少任一选项，`stat` 都会报错退出。
 
 我们用下面的命令观察应用冷启动期间出现的同包名进程和线程。先停止旧进程，再让第一条 adb 在主机后台等待，随后启动应用：
 
@@ -893,9 +921,9 @@ simpleperf inject \
 
 | 现象 | 优先工具 | 原因 |
 |---|---|---|
-| 不清楚 CPU 时间消耗在哪些函数 | PMU `cpu-cycles` 采样 | 覆盖面广，调用栈和符号工作流成熟 |
-| 怀疑访存、TLB 或分支事件集中在少量指令 | SPE | 可按采样 IP、数据地址和事件位聚合 |
-| 需要完整控制流或生成 AutoFDO profile | ETM/ETE | 提供可解码的分支路径 |
+| 不清楚 CPU 时间消耗在哪些函数 | `task-clock` 采样 | 按 CPU 运行时间找热点；关心周期数时改用 `cpu-cycles` |
+| 怀疑访存、TLB 或分支事件集中在少量指令 | SPE | `report` 按事件位区分样本，用采样 IP 定位指令 |
+| 需要跟踪控制流或生成 AutoFDO profile | ETM/ETE | 提供可解码的分支路径，先检查 trace 是否有缺口 |
 | 需要调度、Binder 进程间通信、频率和帧时序上下文 | Perfetto | 提供系统时间线；SPE 报告当前不能逐样本时间对齐 |
 
 稳妥的调查顺序是：我们先用 Perfetto 或常规 PMU 缩小问题范围，再按问题类型选择 SPE 或 ETM。SPE 和 ETM 都可能增加数据量与系统负载，所以先做短时预检，再记录同一设备、同一负载下的对照基线，并检查丢失记录。
@@ -1014,12 +1042,13 @@ AOSP 的 `simpleperf/event_table.json` 收录了 Arm64 架构事件定义，也�
 
 `simpleperf stat` 通过 Linux `perf_event_open()` 读取事件计数，相关选项有：
 
-- `simpleperf list raw`：列出当前设备可用的 Arm CPU PMU 原始事件；
+- `simpleperf list raw`：列出工具判断为支持或可能支持的 CPU PMU 原始事件；
 - `--group`：让一组事件同时调度和退出调度；
 - `--print-hw-counter`：探测每个 CPU 可用的硬件计数器数量；
 - `--per-core`：按 CPU 输出计数；
-- `--cpu`：选择在哪些 CPU 上监控后续事件；
-- `--csv`：输出便于脚本解析的结果。
+- `--cpu`：指定监控的 CPU，也会作用于前面尚未指定 CPU 的事件组；
+- `--csv`：输出便于脚本解析的结果；
+- `--verbose`：在汇总前逐条列出计数器读数和时间，便于检查事件实际计了多久。
 
 `--cpu` 只限制监控哪些 CPU，线程的 affinity（CPU 亲和性，即允许运行的 CPU 集合）并不受它影响。需要固定线程时，我们应在测试程序中调用 `sched_setaffinity()`，或对独立 native benchmark 使用 `taskset`；给线上 App 强行绑核会改变调度行为，测出的结果只代表该实验条件。
 
@@ -1027,7 +1056,7 @@ AOSP 的 `simpleperf/event_table.json` 收录了 Arm64 架构事件定义，也�
 
 `record` 周期性记录样本，`report` 按 DSO、函数、线程或调用栈聚合，回答“热点在哪”。DSO 是 Simpleperf 对被分析二进制的对象抽象，也用于表示内核和内核模块。读数时我们把事件计数与样本数分开：
 
-- `stat` 输出某段时间内累计发生多少次事件；
+- `stat` 输出计数器实际运行期间累计的事件数；
 - `record` 输出抽样位置，样本还会受采样周期、skid（采样地址相对真实触发指令的偏移）和调用栈质量影响。
 
 `record` 配合 `report --raw-period` 可以让聚合结果显示各样本 `period` 字段的累计值，而非 period percentage，但离 Topdown 四类占比还差一步。`android-17.0.0_r1` 没有 `report --print-sample-period` 这个选项。
@@ -1048,9 +1077,9 @@ simpleperf 还提供 `sample_filter_for_perfetto_trace.py`：脚本读取一份�
 
 #### Arm SPE：可选的归因来源
 
-simpleperf 源码包含 `SPERecorder` 与 `SPEDecoder`，`simpleperf list arm_spe` 会检查内核是否暴露 SPE PMU。该版本解码器会输出采样指令虚拟地址（也称 IP，Instruction Pointer）、数据虚拟地址、线程 ID 和事件位，却不会输出 operation type（操作类型）、`PERF_SAMPLE_DATA_SRC`、latency weight（延迟权重）或可用于逐样本对齐的时间戳。因此，它能按事件位定位热点指令或地址；读写类型、逐级数据来源和访问延迟，还得另想办法。
+`simpleperf list arm_spe` 可以查看工具识别出的 SPE 事件。`SPERecorder` 采集的记录里如果有采样指令虚拟地址（也称 IP，Instruction Pointer）、数据虚拟地址、线程 ID 和事件位，`SPEDecoder` 能提取这些信息。它不会输出 operation type（操作类型）、`PERF_SAMPLE_DATA_SRC`、latency weight（延迟权重）或可用于逐样本对齐的时间戳。
 
-SPE 也顶替不了一级 Topdown 公式；它的位置是在 Backend Bound 已由计数确认后，帮忙定位延迟落在哪些指令或地址。另外，这版源码中没有名为 `brbe` 的 simpleperf 后端，把 BRBE（Branch Record Buffer Extension，分支记录扩展）写成通用可用的采集选项，是没有依据的。
+假设计数显示 Backend Bound 偏高，我们可以用 SPE 看哪些指令经常伴随 L1 refill 或 TLB walk。`report` 能按事件找出这些指令，给不出它们各自等了多少周期，也算不出一级 Topdown 占比。另外，这版源码中没有名为 `brbe` 的 simpleperf 后端，把 BRBE（Branch Record Buffer Extension，分支记录扩展）写成通用可用的采集选项，是没有依据的。
 
 ### 一套可复现的 Android 工作流
 
@@ -1080,7 +1109,11 @@ adb shell simpleperf stat --print-hw-counter
 adb shell simpleperf list arm_spe
 ```
 
-输出里凑不齐 `raw-stall-slot-backend`、`raw-stall-slot-frontend`、`raw-stall-slot`、`raw-op-retired`、`raw-op-spec` 这五个事件时，我们先别构造完整的一级 Topdown。`list raw` 还可能按 CPU 标出支持范围，异构 SoC 应逐簇核对。
+先拿目标 CPU 的公式逐项核对事件。以 Neoverse V1 r1p2 为例，除了三个 `STALL_SLOT` 类事件和 `OP_RETIRED`、`OP_SPEC`，还需要 `CPU_CYCLES` 和 `BR_MIS_PRED`。其他核以各自的公式为准。
+
+异构 SoC 要逐簇看 `list raw` 的输出。遇到 `may supported on cpu`，表示探测时内核允许打开事件，但测试没计到事件。先在目标核上用能触发该事件的负载复查，别把这行提示当成支持证明。
+
+事件能计数也可能少计。比如 [`stat` 会提醒](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/cmd_stat.cpp#1252)，A510 上的 `L3D_CACHE_LMISS_RD` 可能少计，建议改用 `L3D_CACHE_REFILL_RD`。前者统计长延迟读未命中，后者统计读访问引起的缓存回填，换事件后要重新建立基线。
 
 #### 步骤三：用通用事件建立基线
 
@@ -1095,19 +1128,21 @@ adb shell simpleperf stat \
   --csv
 ```
 
-这组数据够我们计算 IPC、分支错误的相对变化和 cache miss 的相对变化，但 Arm Topdown 四类还生成不了。`--app` 会优先使用设备内置 `simpleperf_app_runner`；非 root 设备上的 App 通常需要声明 `debuggable`，或通过 `<profileable android:shell="true">` 允许 shell profiling。系统范围 `-a` 采集通常需要 root。
+上面的 `-e` 允许各事件独立调度。先确认 `instructions` 和 `cpu-cycles` 在同一颗核上同时计数，且周期数非零，再算 IPC。比较不同轮次的分支错误和 cache miss 时，也要核对工作量与计数时段。这组事件还不足以算出 Arm Topdown 四类占比。
+
+在 Android 16/17 上，非 root 的 `--app` 采集优先使用设备内置 `simpleperf_app_runner`。目标 App 通常需要声明 `debuggable`，或通过 `<profileable android:shell="true">` 允许 shell profiling。系统范围 `stat -a` 需要 root。
 
 基线至少回答这些问题：
 
 - workload 是否运行在预期 CPU 簇；
 - 每轮 CPU cycles 与 instructions 是否稳定；
-- 目标线程是否频繁迁核；
+- 目标线程是否频繁迁核（`--per-core` 只给各核总量，迁移顺序和次数要查调度时间线）；
 - 分支或 cache 指标是否随回归同步变化；
 - 内核态是否应该计入。只看用户态时可给事件加 `:u` 修饰符。
 
 #### 步骤四：只在完整支持时采集一级事件
 
-若设备列出了全部事件，并且目标 CPU 公式要求它们在同一窗口计数，我们可以尝试把七个事件放进一个 group。group 同时调度不了时，下面的命令会把它暴露出来。
+以 Neoverse V1 r1p2 为例，确认目标核支持所需的七个事件后，可以尝试用 `--group` 让它们同时计数。即使命令成功返回，也要检查整组事件有没有运行。
 
 ```bash
 adb shell simpleperf stat \
@@ -1118,7 +1153,9 @@ adb shell simpleperf stat \
   --csv
 ```
 
-group 所需的计数器超过硬件能力时，内核可能直接拒绝调度；普通非 group 采集则可能发生 multiplexing（分时复用）。simpleperf 文档明确提醒：复用时各事件只在部分时间内计数，彼此甚至可能不在相同时段运行——看到警告还照常计算比例，结果就靠不住了。
+`--group` 让组内事件一起调入、一起调出，不保证整组一直占用计数器。计数器不够时，内核可能拒绝调度整组。分开采集的事件则可能因 multiplexing（分时复用）在不同时间运行。看到复用警告，先查计数时段，再决定哪些比值还能算。
+
+给上面的命令加上 [`--verbose`](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/cmd_stat.cpp#1194)，在 CSV 汇总前找同一 CPU、同一 TID 的计数器明细。`time_enabled` 是事件启用时长，`time running` 是实际计数时长。后者小于前者，表示只计了部分时间；后者为零，表示没有计数机会。`--per-core` 会跳过实际计数总时长为零的汇总行，算指标时别把缺行填成零。
 
 若完整 group 放不下，应按 CPU 公式所需事件拆分：
 
@@ -1134,7 +1171,7 @@ group 所需的计数器超过硬件能力时，内核可能直接拒绝调度�
 <!-- gracker-diagram: ch15-02-20-counter-scheduling -->
 ![同时计数、复用与跨轮拼接的区别](../../assets/diagrams/ch15/ch15-02-20-counter-scheduling.png)
 
-图：多个事件的比值先要求可信的时间对应，计数器不足时应显式处理调度与跨轮差异。 group 放不下时调度可能被拒绝；缩放后的计数只能估计总量，各事件在同一时段同时发生的关系已经找不回来。
+图：同组事件一起调度，整组放不下时可能一次也没计数。分开采集的事件如果错开了时段，即使事后按时间比例估算总量，也还原不出同一时段内的事件比值。
 
 #### 步骤五：用 CPU 专属定义计算
 
@@ -1180,7 +1217,7 @@ adb shell simpleperf report \
   --sort dso,symbol
 ```
 
-调用栈质量取决于 unwind（栈展开）信息、帧指针和运行时；硬件事件采样还可能发生 skid，也就是记录到的 PC 落在真正触发事件的指令之后。归因到源码行时，应保留未剥离符号与匹配 build ID。Simpleperf 的 SPE 解码器可辅助定位带特定事件位的指令或数据虚拟地址，延迟字段它不输出。
+调用栈质量取决于 unwind（栈展开）信息、帧指针和运行时。硬件事件采样还可能发生 skid，记录到的 PC 会偏离触发事件的指令。归因到源码行时，应保留未剥离符号与匹配 build ID。用 SPE 交叉检查时，我们能看到哪些指令常伴随特定事件，访存延迟有多少个周期则要另测。
 
 #### 步骤七：用 Perfetto 解释运行环境
 
@@ -1233,7 +1270,7 @@ Android SoC 常有多种 CPU 核，不同簇的事件支持、流水线宽度和
 
 #### 计数器复用
 
-事件数超过 PMU 可用计数器后，内核会做时间复用。缩放计数可以估计总量，事件间完全同步的关系却恢复不了；Topdown 公式依赖多个事件的比值，group 和可重复 workload 因此很重要。
+`simpleperf stat` 内部算了 `scale`，为什么还要查复用？看 [`CounterSummaryBuilder::AddSummary()`](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/cmd_stat_impl.h#227)：它把计数之和 `sum.value` 和缩放因子 `scale` 分开保存。输出的硬件事件计数没有乘这个因子。两次测试的实际计数时长不同，读数变小可能只是计数器运行得更短。把公式需要的事件放进同一组，在相同负载下重测，再比较结果。
 
 #### 调度、DVFS 与热状态
 
@@ -1241,7 +1278,9 @@ DVFS（Dynamic Voltage and Frequency Scaling）动态调整电压与频率。线
 
 #### 用户态与内核态的统计范围
 
-`:u` 只统计用户态，`:k` 只统计内核态。App 的系统调用、缺页和驱动等待可能落在内核态或睡眠时间里，所以我们的报告要说明统计范围，用户态 PMU 百分比代表不了端到端的耗时分解。
+对支持权限级过滤的 PMU 事件，`:u` 只统计用户态，`:k` 只统计内核态。App 的系统调用、缺页和驱动等待还可能涉及内核执行或睡眠，用户态 PMU 百分比代表不了端到端耗时。
+
+`task-clock` 和 `cpu-clock` 这两个软件事件要区分采样和计数。前面的 `record -e task-clock:u` 会[过滤内核态采样点](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/kernel/events/core.c#11811)。换成 `stat`，给这两个事件单独加 `:u` 或 `:k` 都会在[检查事件参数](https://android.googlesource.com/platform/system/extras/+/android-17.0.0_r1/simpleperf/event_selection_set.cpp#224)时报错。要统计线程的 CPU 运行时间，用 `stat -e task-clock`，这里的计数包含用户态和内核态。
 
 #### 样本与计数混淆
 
@@ -1264,7 +1303,7 @@ DVFS（Dynamic Voltage and Frequency Scaling）动态调整电压与频率。线
 1. 用 `simpleperf list raw` 识别目标 CPU 暴露的事件；
 2. 用 `simpleperf stat` 取得按核、同窗口的计数；
 3. 只采用目标 CPU telemetry specification 中的公式；
-4. 用 `record/report` 或 SPE 把方向定位到代码与数据访问；
+4. 用 `record/report` 找到热点代码，设备支持 SPE 时再核对哪些指令伴随访存等事件；
 5. 用 Perfetto 核对调度、频率、idle、热状态和业务窗口；
 6. 每次修改后复测端到端耗时、绝对计数与派生指标。
 
@@ -1299,6 +1338,8 @@ DVFS（Dynamic Voltage and Frequency Scaling）动态调整电压与频率。线
 - [AOSP android-17.0.0_r1：simpleperf](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/)
 - [AOSP android-17.0.0_r1：simpleperf 命令参考](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/doc/executable_commands_reference.md)
 - [AOSP android-17.0.0_r1：cmd_stat.cpp](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/cmd_stat.cpp)
+- [AOSP android-17.0.0_r1：计数器汇总与缩放因子](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/cmd_stat_impl.h#227)
+- [AOSP android-17.0.0_r1：按核汇总测试](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/cmd_stat_test.cpp#620)
 - [AOSP android-17.0.0_r1：cmd_list.cpp](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/cmd_list.cpp)
 - [AOSP android-17.0.0_r1：Arm64 PMU 事件表](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/event_table.json)
 - [AOSP android-17.0.0_r1：raw event 名称生成规则](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/event_table_generator.py)
