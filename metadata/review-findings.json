@@ -36752,6 +36752,9 @@
     },
     {
       "chapter": "src/part5-app/ch21-startup/04-baseline-startup-cloud-profile.md",
+      "close_note": "§6–7 对照 ProfileInstaller 1.4.1、artd.cc:443–508 和 Utils.java:479–545，分清两处 APK 条目、压缩与转码条件、外部初始化顺序及检查器的报告范围。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-180526-9e9b7944",
       "created_at": "2027-01-01T18:13:15.708305+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20270101-180526-9e9b7944",
@@ -36763,13 +36766,16 @@
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/artd/artd.cc#464",
         "https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.4.1/profileinstaller-1.4.1-sources.jar"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "APK 内的 AndroidX 规则与 Android 17 artd 直读条目混为一谈",
       "type": "source-accuracy",
-      "updated_at": "2027-01-01T18:13:15.708305+08:00"
+      "updated_at": "2027-01-01T18:30:05.675812+08:00"
     },
     {
       "chapter": "src/part5-app/ch21-startup/04-baseline-startup-cloud-profile.md",
+      "close_note": "按 Android 17 r1 的 PackageInstallerSession、Dexopter:625、DumpHelper、DexoptResult 和 ArtManagerLocal:447 区分 DM 校验、触发原因、实际 filter 和执行结果，写明回退、保留现场与重置副作用。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-180526-9e9b7944",
       "created_at": "2027-01-01T18:13:15.791171+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20270101-180526-9e9b7944",
@@ -36781,13 +36787,16 @@
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libartservice/service/java/com/android/server/art/ArtManagedInstallFileHelper.java#264",
         "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libartservice/service/java/com/android/server/art/Dexopter.java#625"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "安装期 DM 校验、install-dm 与实际编译结果未区分",
       "type": "source-accuracy",
-      "updated_at": "2027-01-01T18:13:15.791171+08:00"
+      "updated_at": "2027-01-01T18:30:05.758187+08:00"
     },
     {
       "chapter": "src/part5-app/ch21-startup/04-baseline-startup-cloud-profile.md",
+      "close_note": "§4、§8、§9.4 对照 Macrobenchmark 1.5.0 AAR 与源码，校正 Partial 和 DEFAULT、安装失败分支、API 34 前后重置与数据风险、COLD 清缓存和 TTFD 的条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270101-180526-9e9b7944",
       "created_at": "2027-01-01T18:13:15.873156+08:00",
       "created_by": "aiw-review-finalize-apply",
       "created_run_id": "20270101-180526-9e9b7944",
@@ -36799,10 +36808,10 @@
         "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar",
         "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro-junit4/1.5.0/benchmark-macro-junit4-1.5.0-sources.jar"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "Macrobenchmark 默认模式、编译检查和 TTFD 采集条件不完整",
       "type": "version-boundary",
-      "updated_at": "2027-01-01T18:13:15.873156+08:00"
+      "updated_at": "2027-01-01T18:30:05.841942+08:00"
     }
   ],
   "schema_version": 1
