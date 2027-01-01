@@ -36339,6 +36339,141 @@
       "summary": "不等概率抽样的权重方向不清，MAD 漏了绝对值。",
       "type": "incorrect-technical-claim",
       "updated_at": "2027-01-01T10:20:45.081008+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/02-android-software-offscreen-mixed-rendering.md",
+      "close_note": "补充缓存尺寸和分配失败分支，区分 Bitmap 重建与上传，并把像素存储公式限定为多块合计。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "created_at": "2027-01-01T10:42:24.415019+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "details": "硬件宿主只在缓存非空时录制 Bitmap；尺寸超限和分配失败可直接返回。存储公式也需区分单块和合计。",
+      "id": "finding-8e4c39b368da",
+      "log_path": "logs/audit/2027-01-01-20270101-103526-idle-audit-fc6999b9-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/View.java",
+        "https://developer.android.com/reference/android/view/View#buildDrawingCache(boolean)"
+      ],
+      "status": "fixed",
+      "summary": "单 View 软件层默认缓存一定可用，失效又被写成必然上传",
+      "type": "diagnostic-boundary",
+      "updated_at": "2027-01-01T10:48:09.512428+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/02-android-software-offscreen-mixed-rendering.md",
+      "close_note": "按调用链修正 CPU Canvas 提交和 BLAST 取队列项时机；两张时序图区分 present 与前一块 buffer 归还，按队列与 frame number 区分提交，解释未呈现也可归还。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "created_at": "2027-01-01T10:42:24.508789+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "details": "BLAST 可不等 fence 先取队列项，旧 buffer 还可在丢帧时归还。BufferTX 是计数，buffer id 也不能单独标识一帧。",
+      "id": "finding-cd1ceca03f71",
+      "log_path": "logs/audit/2027-01-01-20270101-103526-idle-audit-fc6999b9-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BLASTBufferQueue.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferItemConsumer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/libs/gui/BufferQueueProducer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/Layer.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp"
+      ],
+      "status": "fixed",
+      "summary": "把取到 buffer、可读、present 和旧 buffer 归还画成固定顺序",
+      "type": "trace-attribution",
+      "updated_at": "2027-01-01T10:48:09.594541+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/02-android-software-offscreen-mixed-rendering.md",
+      "close_note": "区分 Java 推荐回调与强制同步，标明 NDK fd 所有权和 API 33/35 两类 listener。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "created_at": "2027-01-01T10:42:24.597675+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "details": "Java setBuffer 允许省略回调，但复用仍需同步。NDK 回收 fd 与 acquire fd 所有者不同。",
+      "id": "finding-c82ea053582b",
+      "log_path": "logs/audit/2027-01-01-20270101-103526-idle-audit-fc6999b9-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/view/SurfaceControl.java",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/include/android/surface_control.h",
+        "https://developer.android.com/reference/android/view/SurfaceControl.Transaction"
+      ],
+      "status": "fixed",
+      "summary": "直接提交把推荐的回收回调写成必选，版本表未区分 committed 和 completed",
+      "type": "api-contract",
+      "updated_at": "2027-01-01T10:48:09.676288+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/02-android-software-offscreen-mixed-rendering.md",
+      "close_note": "改为对比 layer id、队列及新父链的变换、裁剪和可见性，补充 SurfaceView 层级接口的版本及迁移条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "created_at": "2027-01-01T10:42:24.688115+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "details": "改挂父节点可沿用原 layer，需同时查继承的几何和可见性、独立的队列重建证据。",
+      "id": "finding-fea9949d8883",
+      "log_path": "logs/audit/2027-01-01-20270101-103526-idle-audit-fc6999b9-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/view/SurfaceControl.Transaction",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/RequestedLayerState.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp"
+      ],
+      "status": "fixed",
+      "summary": "将 reparent 一概视为原 layer 和队列失效",
+      "type": "lifecycle",
+      "updated_at": "2027-01-01T10:48:09.756918+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/02-android-software-offscreen-mixed-rendering.md",
+      "close_note": "区分同步组提交前等待、SF 队列筛选和 snapshot/latch，补充公开 add 的线程要求和 markSyncReady 的截止边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "created_at": "2027-01-01T10:42:24.778952+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "details": "核对 markSyncReady 的公开边界、add 的线程条件与 flushTransactions 筛选顺序。",
+      "id": "finding-eca3d1f8689f",
+      "log_path": "logs/audit/2027-01-01-20270101-103526-idle-audit-fc6999b9-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/window/SurfaceSyncGroup",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/window/SurfaceSyncGroup.java",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/FrontEnd/TransactionHandler.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/SurfaceFlinger.cpp"
+      ],
+      "status": "fixed",
+      "summary": "把 SF 事务就绪筛选放在 snapshot 之后，混淆同步组等待与 SF 排队",
+      "type": "execution-order",
+      "updated_at": "2027-01-01T10:48:09.849886+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch13-rendering-pipelines/02-android-software-offscreen-mixed-rendering.md",
+      "close_note": "区分 Composer 服务选择和逐帧合成协商，注明 CLIENT 命中缓存可跳过 GPU 绘制。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "created_at": "2027-01-01T10:42:24.872662+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270101-103526-idle-audit-fc6999b9",
+      "details": "Composer 工厂保留 HIDL 分支，Output 可命中 client composition 缓存。",
+      "id": "finding-8cc52f3d4401",
+      "log_path": "logs/audit/2027-01-01-20270101-103526-idle-audit-fc6999b9-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/core/graphics/aidl-hwc",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/ComposerHal.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp",
+        "https://android.googlesource.com/platform/frameworks/native/+/android-17.0.0_r1/services/surfaceflinger/CompositionEngine/src/Output.cpp"
+      ],
+      "status": "fixed",
+      "summary": "将 Android 17 Composer 限于 AIDL，且由 CLIENT 推断逐帧重绘",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-01T10:48:09.936877+08:00"
     }
   ],
   "schema_version": 1
