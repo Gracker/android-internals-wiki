@@ -2,11 +2,12 @@
 title: Baseline、Startup 与 Cloud Profile 编译优化
 chapter: '21.4'
 section: '21.4'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 7 (API 24) - Android 17 (API 37)
 last_verified: '2026-11-09'
 last_source_verified_at: '2026-11-09'
 last_idle_audit_at: '2026-11-09'
+last_rework_at: '2027-01-01'
 last_verified_against: Android Developers Baseline/Startup Profile and ProfileVerifier docs verified 2026-11-09; AOSP android-17.0.0_r1 ART Service sources; Macrobenchmark 1.5.0 and ProfileInstaller 1.4.1 sources
 confidence: medium-high
 sources:
@@ -111,7 +112,7 @@ ART 这一侧的分工是：[`profman`](https://android.googlesource.com/platfor
 
 `speed-profile` 表示由 profile 指定热点、按需编译。看到这个 filter，我们不妨把它当成一组待核对的问题：
 
-- 整个应用是否都已 AOT（Ahead-Of-Time，运行前预编译）；
+- 应用中的所有方法是否都已完成 AOT 编译；
 - 每条规则是否仍与当前 DEX 匹配；
 - 静态初始化代码是否还要执行；
 - 类加载、验证和页面创建成本是否消失；
@@ -577,7 +578,7 @@ Profile 能减少的是解释器逐条执行、JIT 预热和部分 DEX 读取的
 
 Google 的 Baseline Profiles 文档给出了两条重要事实：
 
-- Cloud Profile 属于 PGO（Profile-Guided Optimization，按真实运行特征优化），需要 Android 9（API 28）或更高版本、足够的用户样本以及聚合时间；新版本发布后的数小时到数天内，要按尚未可用来安排验证。
+- Cloud Profile 属于 PGO，需要 Android 9（API 28）或更高版本和足够的用户样本。新版本发布后，Google Play 聚合并分发 Cloud Profile 需要数小时到数天。安排这段时间的验证时，先假定它还不可用。
 - Baseline Profile 随当前版本发布，可以覆盖 Day-0，也就是用户安装或升级这个版本后的首次使用阶段，Cloud Profile 赶不上这个时点，替代不了它。
 
 因此我们要把 Baseline/Cloud Profile 与 Startup Profile 分开评估。前两者主要影响哪些方法被 AOT 编译；Startup Profile 由 D8/R8 在构建期使用，主要改变 DEX 布局，目标是减少启动阶段分散读取文件和触发内存缺页的成本。一次构建可以同时使用两类规则，但 A/B 实验（把条件相同的用户随机分组对比）需要明确改变的是编译状态、DEX 布局，还是两者一起改变。
@@ -727,9 +728,11 @@ adb shell pm art clear-app-profiles com.example.app
 adb shell pm compile -m speed-profile -f -v com.example.app
 ```
 
-第一条命令清除 current profile（ART 当前采集的运行记录）和 reference profile（已合并、供后续编译参考的记录），但保留 Cloud Profile 等 external profile（由 APK 或安装器从外部提供的 profile），已有编译产物也会原样保留。第二条命令看的是输出：`actualCompilerFilter=speed-profile` 表示找到了有效 profile；`actualCompilerFilter=verify` 表示没有可用 profile。典型原因包括文件名错误、格式错误和 DEX checksum 不匹配。
+第一条命令同时清除 current profile（ART 当前采集的运行记录）和 reference profile，因为前者的记录可能已经合并到后者。已有编译产物和 Cloud Profile 等 external profile（由 APK 或安装器从外部提供的 profile）都会保留。
 
-这个测试区分不了 APK 内嵌 Baseline Profile、相邻 `.prof` 与 `.dm` 中的 profile——它们对 ART 都是可选的外部输入。要区分来源，我们就必须控制安装产物；`actualCompilerFilter` 只回答“有没有可用 profile”，“它从哪来”要靠安装产物来回答。
+执行第二条命令时，ART 仍可用外部输入初始化 reference profile。编译成功后，`actualCompilerFilter=speed-profile` 表示这次用上了有效的 profile。若结果是 `actualCompilerFilter=verify`，则没有按 profile 编译，先检查文件名、格式和 DEX checksum 是否匹配。
+
+这个测试区分不了 APK 内嵌 Baseline Profile、相邻 `.prof` 与 `.dm` 中的 profile——它们对 ART 都是可选的外部输入。`actualCompilerFilter` 只回答“这次有没有用上 profile”。要区分来源，我们还得控制安装产物。
 
 #### 第三道检查：构造无 AOT 编译基线
 
