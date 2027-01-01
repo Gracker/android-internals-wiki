@@ -36749,6 +36749,60 @@
       "summary": "24.4 AVC 同术语两条不同括注（L976「AVC（H.264）」/「AVC（H.264，高级视频编码）」）构成 rank 结构下限：最差 H2「Photo Picker 选择授权、转码与缓存生命周期」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0，停在 rank --top 80 第 27 行（第 20 行阈值 2.0），每次 cooldown 后被 cn-rewrite 重新选中只换来「我们」+1；需在非 cn-rewrite 提交里合并括注对",
       "type": "style-gloss",
       "updated_at": "2027-01-01T16:10:27.581222+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/04-baseline-startup-cloud-profile.md",
+      "created_at": "2027-01-01T18:13:15.708305+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-180526-9e9b7944",
+      "details": "只查 assets/dexopt/baseline.prof 不能证明 artd 能读；ProfileVerifier 的无嵌入规则结果也不能排除另一条路径。需分清读取者、压缩与转码要求、外部初始化顺序。",
+      "id": "aiw-21-4-artd-embedded-entry",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/artd/artd.cc#464",
+        "https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.4.1/profileinstaller-1.4.1-sources.jar"
+      ],
+      "status": "open",
+      "summary": "APK 内的 AndroidX 规则与 Android 17 artd 直读条目混为一谈",
+      "type": "source-accuracy",
+      "updated_at": "2027-01-01T18:13:15.708305+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/04-baseline-startup-cloud-profile.md",
+      "created_at": "2027-01-01T18:13:15.791171+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-180526-9e9b7944",
+      "details": "缺 ART 管理安装文件的条件分支；install-dm 不保证使用 DM 内容。需分清 dump 和 compile -v 的 status、无效输入回退、reset 的版本边界和副作用。",
+      "id": "aiw-21-4-dm-install-and-filter",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libartservice/service/java/com/android/server/art/ArtManagedInstallFileHelper.java#264",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/libartservice/service/java/com/android/server/art/Dexopter.java#625"
+      ],
+      "status": "open",
+      "summary": "安装期 DM 校验、install-dm 与实际编译结果未区分",
+      "type": "source-accuracy",
+      "updated_at": "2027-01-01T18:13:15.791171+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch21-startup/04-baseline-startup-cloud-profile.md",
+      "created_at": "2027-01-01T18:13:15.873156+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270101-180526-9e9b7944",
+      "details": "Partial() 与省略 compilationMode 默认值不同；Require 不能替代实际 filter，旧版本可能重装丢数据。需注明首帧等待、TTFD、清缓存以及 App 采集变体边界。",
+      "id": "aiw-21-4-benchmark-defaults",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar",
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro-junit4/1.5.0/benchmark-macro-junit4-1.5.0-sources.jar"
+      ],
+      "status": "open",
+      "summary": "Macrobenchmark 默认模式、编译检查和 TTFD 采集条件不完整",
+      "type": "version-boundary",
+      "updated_at": "2027-01-01T18:13:15.873156+08:00"
     }
   ],
   "schema_version": 1
