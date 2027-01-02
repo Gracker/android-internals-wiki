@@ -38106,6 +38106,140 @@
       "summary": "JNI 规范所允许的副本路径与 ART 普通入口混为一谈",
       "type": "源码准确性",
       "updated_at": "2027-01-02T22:24:14.896409+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/11-mte-gwp-asan-native-memory-safety.md",
+      "close_note": "对照 Zygote.java、公开 malloc.h 和 SetHeapTaggingLevel，区分两级 default、启动时选择、SYNC 与 ASYNC 互切、NONE 单向及 TBI 限制，统一检查表与结论。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "created_at": "2027-01-02T22:41:14.382985+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "details": "进程级 default 要继续看应用设置。已启用 MTE 的 Scudo 进程可以切换 SYNC 和 ASYNC；NONE、TBI 另有限制。分批启用、检查表和小结都需保留该区别。",
+      "id": "RF-20-11-mte-level",
+      "log_path": "logs/audit/2027-01-02-20270102-223526-idle-audit-6dbfdcdb-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/com/android/internal/os/Zygote.java",
+        "https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/include/malloc.h",
+        "https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/heap_tagging.cpp",
+        "https://source.android.com/docs/security/test/memory-safety/arm-mte"
+      ],
+      "status": "fixed",
+      "summary": "MTE 启动请求与运行期堆检查级别混为一谈",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T22:49:03.131672+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/11-mte-gwp-asan-native-memory-safety.md",
+      "close_note": "按 NDK 原页警告补齐 Stack MTE 的 Android 14 QPR3 起点、仅调试、设备与测试要求，分开生产 manifest 请求和逐核偏好。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "created_at": "2027-01-02T22:41:14.463834+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "details": "未写明栈插桩包仅供调试；开发者选项与设备出厂支持混淆；普通应用的发布建议要和关键系统进程、设备逐核配置分开。",
+      "id": "RF-20-11-mte-release",
+      "log_path": "logs/audit/2027-01-02-20270102-223526-idle-audit-6dbfdcdb-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/ndk/guides/arm-mte",
+        "https://source.android.com/docs/security/test/memory-safety/mte-configuration",
+        "https://source.android.com/docs/security/test/memory-safety/arm-mte"
+      ],
+      "status": "fixed",
+      "summary": "栈插桩、实验性启动和生产配置缺少适用条件",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T22:49:03.212748+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/11-mte-gwp-asan-native-memory-safety.md",
+      "close_note": "按内核 ABI 和 AOSP 报告样例注明异步 si_addr=0 代表无地址，同步 Cause 需核实候选；校正上报字段和验收口径。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "created_at": "2027-01-02T22:41:14.544790+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "details": "SEGV_MTEAERR 不提供故障地址，SEGV_MTESERR 的 Cause 可能有多个候选；聚合和修复判断需保留证据限制。",
+      "id": "RF-20-11-mte-report",
+      "log_path": "logs/audit/2027-01-02-20270102-223526-idle-audit-6dbfdcdb-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://source.android.com/docs/security/test/memory-safety/mte-reports",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/arch/arm64/memory-tagging-extension.rst"
+      ],
+      "status": "fixed",
+      "summary": "把异步报告地址当成可能存在的误差值，未区分同步候选原因和已确认根因",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T22:49:03.290330+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/11-mte-gwp-asan-native-memory-safety.md",
+      "close_note": "按 Perfetto、dumpsys、内核 proc 文档分开分配调用栈与占用快照，补齐 user 系统对应用的采样条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "created_at": "2027-01-02T22:41:14.626232+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "details": "区分 heapprofd 的抽样归因、dumpsys meminfo 的进程快照与 smaps 的逐映射统计。",
+      "id": "RF-20-11-heap-attribution",
+      "log_path": "logs/audit/2027-01-02-20270102-223526-idle-audit-6dbfdcdb-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/native-heap-profiler",
+        "https://developer.android.com/tools/dumpsys",
+        "https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst"
+      ],
+      "status": "fixed",
+      "summary": "进程与映射内存统计被并列为分配调用栈定位工具",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T22:49:03.367367+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/11-mte-gwp-asan-native-memory-safety.md",
+      "close_note": "核对 14、15、17 Bionic，修正抽样入口全称断言、分派安装条件和 always 恢复默认值；核对 17 的默认值 128、2500、32。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "created_at": "2027-01-02T22:41:14.704444+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "details": "并非所有分配入口都调用 shouldSample；always 不保证分派表安装成功，default 要看进程继承与设备策略。需按平台版本区分 always 的默认恢复行为。",
+      "id": "RF-20-11-gwp-dispatch",
+      "log_path": "logs/audit/2027-01-02-20270102-223526-idle-audit-6dbfdcdb-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp",
+        "https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/platform/bionic/malloc.h",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/jni/com_android_internal_os_Zygote.cpp",
+        "https://developer.android.com/ndk/guides/gwp-asan"
+      ],
+      "status": "fixed",
+      "summary": "GWP-ASan 的启动请求、分派安装与分配抽样被写成无条件生效",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T22:49:03.445094+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch20-stability/11-mte-gwp-asan-native-memory-safety.md",
+      "close_note": "按 debuggerd、AppExitInfoTracker 和 API 参考，区分首次可恢复报告、Native 历史记录和实际退出，补充 API 30/31 与流可能为空的边界。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "created_at": "2027-01-02T22:41:14.781375+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-223526-idle-audit-6dbfdcdb",
+      "details": "首次完整报告限制针对可恢复路径；系统能写入 REASON_CRASH_NATIVE 而不终止进程。对照取证入口、记录保留和重试条件。",
+      "id": "RF-20-11-gwp-history",
+      "log_path": "logs/audit/2027-01-02-20270102-223526-idle-audit-6dbfdcdb-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/ndk/guides/gwp-asan",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java",
+        "https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp",
+        "https://developer.android.com/reference/android/app/ApplicationExitInfo"
+      ],
+      "status": "fixed",
+      "summary": "可恢复 GWP-ASan 的首次报告和退出记录缺少判读条件",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T22:49:03.521779+08:00"
     }
   ],
   "schema_version": 1
