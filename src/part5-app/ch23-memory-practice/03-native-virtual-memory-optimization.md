@@ -2,14 +2,14 @@
 title: Native 与虚拟内存管理优化
 chapter: '23.3'
 section: '23.3'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-29'
-last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；Perfetto heapprofd；Android NDK 内存调试、MTE、GWP-ASan、Scudo 与 16 KiB 官方文档；ART/Bionic 线程退出与栈回收、ThreadLocal 和线程池生命周期
-last_source_verified_at: '2026-10-29T18:40:00+08:00'
+last_verified: '2027-01-02'
+last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；内核 android17-6.18-2026-06_r6；meminfo、Perfetto、Scudo、ART、Bionic、libcore、WebView 源码；NDK 内存调试、16 KiB、mmd 与 JNI 规范
+last_source_verified_at: '2027-01-02T22:23:57+08:00'
 last_rework_at: '2027-01-02T21:40:26+08:00'
 last_idle_audit_at: '2026-10-29T18:40:00+08:00'
-last_review_finalize_at: '2026-08-15T07:14:34+08:00'
+last_review_finalize_at: '2027-01-02T22:24:14+08:00'
 confidence: high
 sources:
 - type: official
@@ -71,7 +71,25 @@ sources:
 - type: aosp
   path: art/runtime/gc/heap.cc @ android-17.0.0_r1 (PerformHomogeneousSpaceCompact)
 - type: aosp
-  path: frameworks/base/core/jni/android_os_Debug.cpp @ android-17.0.0_r1 (load_maps)
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/pthread_create.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc
+- type: aosp
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/memory.c
+- type: official
+  path: https://developer.android.com/reference/java/lang/Thread
+- type: official
+  path: https://developer.android.com/ndk/guides/asan
+- type: official
+  path: https://developer.android.com/ndk/guides/hwasan
+- type: official
+  path: https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html#getprimitivearraycritical-releaseprimitivearraycritical
 - type: official
   path: https://source.android.com/docs/core/perf/mmd
 - type: official
@@ -117,9 +135,9 @@ last_consolidated_at: '2026-08-24'
 
 # Native 与虚拟内存管理优化
 
-Native 内存治理分两步：先把分配器、对象所有者和释放路径找清楚，再进入虚拟地址映射、页驻留、缺页和回收。malloc 数字、RSS 和 PSS 描述的是不同层面的事，我们先分清它们各自回答什么问题，后面每一节都建立在这个区分上。
+调用 `free()` 后，分配器记录的已分配量降了，为什么进程的 RSS 还没降？对象已经交还给分配器，所在的页却可能还在内存里。排查时我们先看增长落在哪类映射上，再查谁分配、谁释放，最后看哪些页仍然驻留。
 
-> 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。旧版本只用于说明能力的引入时间，不作为当前实现依据。
+> 源码基线：Android 17 / API 37 / AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。旧版本只用于说明功能的引入时间和兼容限制。
 
 ## 分配器、所有权与资源生命周期
 
@@ -134,7 +152,7 @@ Java 堆没有持续增长，进程的内存占用也可能在涨。只要应用
 | 术语 | 本文含义 |
 |---|---|
 | JNI / `.so` / ELF | JNI 是 Java/Kotlin 与 C/C++ 代码之间的调用接口；ELF 是 Android 原生二进制文件采用的格式，`.so` 是其中的共享库文件。 |
-| RSS / PSS / Private Dirty | RSS 是驻留物理页总量；PSS 按共享者数量分摊共享页；Private Dirty 是当前进程独占且已写入的页面。`Shared Clean` 是未被写脏的共享页，`Private Clean` 是未被写脏的私有页。 |
+| RSS / PSS / Private Dirty | 在 `smaps` 中，RSS 统计驻留页，PSS 按映射分摊共享页。`Private Dirty` 表示内核计为私有的脏页；`Shared Clean` 和 `Private Clean` 分别表示共享和私有的干净页。 |
 | VMA / `mmap` | VMA（虚拟内存区域）描述一段连续地址范围及其权限和来源；`mmap` 用于建立匿名或文件映射。 |
 | allocator / arena / chunk / quarantine | allocator（内存分配器）管理申请与释放；arena 是其成组管理的内存区域；chunk 是单个分配块；quarantine（隔离区）会延迟复用已释放块。 |
 | memtrack / `dma-buf` | memtrack 是 Android 汇总图形等设备内存的接口；`dma-buf` 是内核中供设备和进程共享缓冲区的机制。 |
@@ -147,18 +165,16 @@ Java 堆没有持续增长，进程的内存占用也可能在涨。只要应用
 | HPROF | Java 堆快照的数据格式和分析路径，用于查看 Java 对象，不等同于 heapprofd 记录的原生堆分配。 |
 | producer / client | 在 heapprofd 中，producer 是写入 Perfetto 数据的组件，client 是目标进程内接收配置并记录分配的组件。 |
 
-术语按上表理解，全文的操作主线就是这两步：先按系统统计分区，再选工具。
-
 ### 原生内存包含哪些部分
 
-把所有非 Java 堆的增长都归到 `malloc`，是讨论原生内存时的常见误区。我们排查时至少区分四类：
+排查非 Java 堆的增长时，我们通常从下面四处找线索。它们有重叠：分配器也会用 `mmap` 取得内存，同一块内存不能按分配量和映射大小算两遍。
 
 - **原生堆**：C/C++ 代码通过 `malloc`、`calloc`、`realloc`、`new` 申请的堆内存，常见来源是 JNI 层业务代码、第三方 `.so`、音视频编解码、图片库和加密库。
 - **匿名 `mmap` 区域**：代码直接用 `mmap` 申请的私有匿名映射，或者分配器向内核申请的大块 arena。`/proc/<pid>/smaps` 中可能显示为 `[anon:libc_malloc]`、`[anon:scudo:*]` 或业务自定义名称。
 - **`.so` / ELF 映射**：`.so` 文件被动态链接器映射到进程地址空间后，会产生代码段、只读数据、可写数据和重定位相关页面。共享只读页面通常按 PSS 分摊，可写脏页计入当前进程。
 - **图形与硬件缓冲**：Bitmap 像素、OpenGL/Vulkan 纹理、Surface buffer（界面缓冲）、`dma-buf` 等资源可能出现在原生堆、Graphics、GL 或 memtrack 统计中。统计位置受分配方式、驱动和厂商实现影响；确认资源类型时要结合分配路径，VMA（virtual memory area，虚拟内存区域）名称只是线索。图片内存见 [23.4 Bitmap 与图片内存优化](04-bitmap-optimization.md)。
 
-`android_os_Debug.cpp` 的 [`android_os_Debug_getDirtyPagesPid()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#192) 调用 libmeminfo 的 `ExtractAndroidHeapStats()` 取得按 VMA 分类的统计，再把 memtrack 返回的图形数据计入相应字段。VMA 分类规则位于 [`androidprocheaps.cpp`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/androidprocheaps.cpp#56)：`[heap]`、`[anon:libc_malloc]`、`[anon:scudo:]` 和 `[anon:GWP-ASan]` 等名称归入原生堆，`.so` 归入共享库，`.jar`、`.apk` 等归入对应的代码分类。Graphics 数值还可能来自 memtrack，所以 `dma-buf` 的归类要以具体实现为准。
+[`android_os_Debug_getDirtyPagesPid()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#192) 调用 libmeminfo 的 `ExtractAndroidHeapStats()` 取得按 VMA 分类的统计，再把 memtrack 返回的图形数据计入相应字段。[`androidprocheaps.cpp`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/androidprocheaps.cpp#56) 按名称前缀把 `[heap]`、`[anon:libc_malloc]`、`[anon:scudo:` 和 `[anon:GWP-ASan` 等映射归入原生堆，按 `.so`、`.jar`、`.apk` 等后缀区分文件映射。图形驱动的上报可能有偏差，不能只凭 Graphics 数值判断某个 `dma-buf` 归谁。
 
 另外，VMA 分类和总量统计走的是两条读取路径。`androidprocheaps.cpp` 必须扫描详细的 `/proc/<pid>/smaps`，因为分类依赖每个 VMA 的名字；[`ProcMemInfo::SmapsOrRollup()`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/procmeminfo.cpp#334) 则用于计算 PSS、RSS 等聚合值，内核提供 `smaps_rollup` 时读取汇总文件，否则改读 `smaps`。汇总文件里不带逐 VMA 名称，两条路径因此各有各的用途。
 
@@ -173,21 +189,25 @@ Java 堆没有持续增长，进程的内存占用也可能在涨。只要应用
 
 ```bash
 # 大写名称是符号占位符，使用前替换为目标包名、数字PID或进程名。
-# 1. 看系统口径的进程内存分类
-adb shell dumpsys meminfo PACKAGE_OR_PID
+# 1. 看指定进程的内存分类
+adb shell dumpsys meminfo PROCESS_NAME_OR_PID
 
 # 2. 在权限允许时保存 VMA 级明细
 adb shell cat /proc/PID/smaps > smaps.txt
 
-# 3. 从系统分类中单独观察 Native Heap
-adb shell dumpsys meminfo PID | grep -A 20 "Native Heap"
+# 3. 保留表头，区分明细中的 Native Heap 和 App Summary 中的 Native Heap:
+adb shell dumpsys meminfo PID | grep -E 'Pss|Dirty|Alloc|Native Heap|App Summary|TOTAL'
 ```
 
-这类快照回答的是“哪一类在变”；要进一步定位，就要在相同设备、相同构建和相同操作序列下，对比进入场景前、场景稳定后、退出并等待回收后的数据。走向也随分类而变：原生堆持续增长就采 heapprofd，Graphics、GL 或 memtrack 相关值增长就转到图片和渲染资源路径，`.so` 的私有脏页异常再去查动态库装载、初始化写入和重定位。
+同一份 `meminfo` 里可能有两行 `Native Heap`。在 Android 17 的[进程明细](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#3793)里，`Pss Total` 和 `Rss Total` 取自 `nativePss` 和 `nativeRss`，`Heap Alloc` 才是分配器记录的已分配量。[App Summary](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/app/ActivityThread.java#3939) 里同名行的 `Pss(KB)` 取的却是 [`nativePrivateDirty`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java#747)，`Rss(KB)` 仍取 `nativeRss`。做趋势图时要固定表和列，别只按行名取数。
+
+在同一台设备上，用相同构建重复同一组操作，对比进入场景前、场景稳定后、退出并等待回收后的数据。原生堆持续增长就采 heapprofd，Graphics、GL 或 memtrack 相关值增长就查图片和渲染资源，`.so` 的私有脏页异常再查动态库装载、初始化写入和重定位。
 
 ### heapprofd：原生堆分配的首选分析入口
 
-heapprofd 是 Perfetto 的原生堆采样分析器，从 Android 10 开始可用。我们主要用它回答两个问题：哪条调用栈的累计分配量高，哪条调用栈在快照时仍有较多存活分配。在 user 构建上，它能分析的是满足系统权限规则的 debuggable 或 profileable 应用；系统进程和更深的诊断通常需要 userdebug 或 eng 环境。
+heapprofd 从 Android 10 开始可用。我们主要用它回答两个问题：哪条调用栈的累计分配量高，哪条调用栈在快照时仍有较多存活分配。在 user 构建上，目标应用需要可调试，或通过 `<profileable android:shell="true"/>` 等方式允许分析。权限不够时结果可能为空。分析系统进程通常需要 userdebug 或 eng 环境。
+
+排查旧设备还要看 [Perfetto 的已知问题](https://perfetto.dev/docs/data-sources/native-heap-profiler#known-issues)。Android 10 不支持 x86 与 x86_64；Android 10、11 在 64 位设备上不能采集 32 位进程，启动时可能缺少栈帧名称，小共享缓冲区与 `block_client` 组合还可能卡住目标进程。Android 12、13 的部分 ART 版本可能只把 Java 栈显示成一个 `unknown` 帧，这个问题在 Android 13 QPR1 已修复。
 
 #### 中央服务默认禁用，由采集请求按需启动
 
@@ -201,7 +221,7 @@ heapprofd 是 Perfetto 的原生堆采样分析器，从 Android 10 开始可用
 
 #### 采集配置与采样语义
 
-这段配置演示如何采集一个指定进程。`size_kb` 和 `dump_interval_ms` 是诊断示例值，需要根据复现时长和设备负载调整；`sampling_interval_bytes` 决定采样密度。
+下面是单进程采集配置。把 `process_cmdline` 换成目标进程名，按复现时长和设备负载调整缓冲区大小 `size_kb` 和快照间隔 `dump_interval_ms`。Perfetto 文档把 `4096` 字节列为默认采样间隔，但自己写 [TraceConfig](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto#47) 时，每个目标堆都要有明确的非零间隔。下面的配置不能省略 `sampling_interval_bytes`：[Android 17 的 producer](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/heapprofd_producer.cc#157) 会拒绝零间隔，Android 10、11 上填 `0` 还会导致目标进程崩溃。
 
 ```protobuf
 buffers: {
@@ -221,9 +241,9 @@ data_sources: {
 }
 ```
 
-Perfetto 官方文档给出的默认采样间隔是 `4096` 字节。把间隔设为 N 字节后，[`Sampler::SampleSize()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.h#56) 对小于 N 字节的分配按字节做概率采样，长期平均每 N 字节产生一个样本。相邻两个采样点之间隔多少字节，由 [`NextSampleInterval()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.h#65) 调用 [`sampler.cc` 中的随机数引擎](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.cc#22) 来决定。单次分配大于或等于 N 字节时，直接记录这次分配的原始大小。
+间隔设为 N 字节后，[`Sampler::SampleSize()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.h#56) 对小于 N 字节的分配按字节做概率采样，平均约每 N 字节命中一次。[`NextSampleInterval()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.h#65) 用 [`sampler.cc` 中的随机数引擎](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.cc#22) 生成下一段间隔。一次小分配可能没命中，也可能跨过多个采样点，归到调用栈上的字节数是 N 乘以命中次数。单次分配大于或等于 N 时，直接按原始大小记录。
 
-估算“某个对象被记了几次”要回到这套采样语义上按概率算，没有固定的换算比例。CPU 开销也一样，要放回设备、调用栈展开成本和负载里去测，才谈得上具体的百分比。
+如果复现时明明有分配，图里却找不到，先检查录制窗口。按进程名提前采集，仍可能漏掉 Zygote 派生应用时最早的分配；对已运行的进程发起采集，从请求发出到采样生效也有延迟。可以先让采集生效，再重复触发业务操作。如果采集中途因缓冲区溢出而结束，检查进程和 heapprofd 之间的共享缓冲区 `shmem_size_bytes`，别把它和上面的 trace 缓冲区 `size_kb` 混淆。
 
 采集完成后，我们到 Perfetto UI 的 Heap Profile（堆分配视图）中看结果，火焰图按调用栈层级汇总分配。分析泄漏时，比较多个时间点仍然存活的分配及其调用栈；分析频繁申请和释放造成的分配抖动时，看累计分配量与分配频率。采样间隔越小，小分配的细节越多，事件量与运行开销也越高，所以先在目标设备上把开销测出来，再定复现窗口和采样间隔。
 
@@ -244,7 +264,7 @@ Perfetto 官方文档给出的默认采样间隔是 `4096` 字节。把间隔设
 
 `libmemunreachable` 在请求发生时扫描原生分配器，找出从可达根走不到的分配块。默认模式跳过逐次分配的回溯记录，运行期开销低，代价是报告只给出地址、大小上界和部分内容；启用 `malloc_debug` backtrace（分配回溯栈）后，报告可以附带分配栈，代价换成明显的运行时开销。
 
-在这个源码基线里，面向应用的流程位于独立仓库 `platform/system/memory/libmemunreachable`；`malloc_debug` 实现则从旧目录 `libc/malloc_debug` 移到了 Bionic 的 `libc/memory/malloc_debug`。下面这组命令用于 userdebug 设备上的单个应用：PROCESS_NAME 替换为进程名，PACKAGE_OR_PID 替换为包名或 PID，路径中的 PID 替换为数字 PID。设置属性后必须终止并重新启动进程。
+Android 17 的[应用操作示例](https://android.googlesource.com/platform/system/memory/libmemunreachable/+/refs/tags/android-17.0.0_r1/README.md#15) 位于独立仓库 `platform/system/memory/libmemunreachable`；`malloc_debug` 实现已从旧目录 `libc/malloc_debug` 移到 Bionic 的 `libc/memory/malloc_debug`。下面这组命令用于 userdebug 设备上的单个应用。先记下相关属性的原值，用目标进程名替换 `PROCESS_NAME`，设置属性后终止并重新启动进程。
 
 ```bash
 # 大写名称是符号占位符，使用前替换为目标包名、数字PID或进程名。
@@ -262,7 +282,7 @@ adb shell dumpsys -t 600 meminfo --unreachable PROCESS_NAME
 
 Bionic README 还记录了 Android 12 起的一个 `wrap.<APP>` 问题。属性未生效时，可在受控测试设备上按 README 设置 `dalvik.vm.force-java-zygote-fork-loop=true`，再重启 Zygote（应用进程的模板进程）。这会影响设备进程启动方式，量产设备上保持原样。
 
-完成诊断后要清除三个属性并重启进程，避免后续测试继续承受 backtrace 开销：
+完成诊断后恢复属性原值，重启目标进程，避免后续测试继续承受 backtrace 开销。如果下面三个属性原先都为空，可以这样清除：
 
 ```bash
 # 大写名称是符号占位符，使用前替换为目标包名、数字PID或进程名。
@@ -271,7 +291,7 @@ adb shell setprop libc.debug.malloc.program "''"
 adb shell setprop wrap.PROCESS_NAME "''"
 ```
 
-收尾的清理命令只撤销本次 malloc_debug 配置，应用数据原样保留。量产 user 设备通常不具备这套流程所需的 root、属性和 SELinux 权限，所以它只适合在可控环境里复现问题。
+这些命令不会清除应用数据，也不会恢复 Zygote 配置。如果改过 `dalvik.vm.force-java-zygote-fork-loop`，还要单独恢复原值并重启 Zygote。量产 user 设备通常不具备这套流程所需的 root、属性和 SELinux 权限。
 
 ### 怎样选择 ASan、HWASan、GWP-ASan 与 MTE
 
@@ -279,14 +299,14 @@ adb shell setprop wrap.PROCESS_NAME "''"
 
 | 工具 | 适合场景 | 代价与边界 |
 | --- | --- | --- |
-| ASan | HWASan 无法使用时，调试旧设备上的越界访问和 use-after-free | 已弃用且不再积极维护；需要重新编译插桩，内存和运行时开销高 |
-| HWASan | 测试阶段检测 64 位 Arm 设备上的内存错误 | 当前 NDK 文档推荐的测试期首选；需要支持的系统镜像和编译配置 |
-| GWP-ASan | 在较低开销下抽样捕获原生堆 use-after-free（释放后使用）和 heap-buffer-overflow（堆缓冲区越界） | 抽样检测，不保证每次问题都命中 |
-| MTE | Arm Memory Tagging Extension（内存标记扩展），用硬件标签检测越界和释放后访问 | 依赖硬件、系统版本、应用清单与系统配置；模式不同会影响性能与报错时机 |
+| [ASan](https://developer.android.com/ndk/guides/asan) | 仅在旧设备无法用 HWASan 时考虑 | NDK 从 API 27 支持，已弃用，2023 年起不再受支持。需要重新编译插桩，开销高；使用 `libc++_static` 时与 C++ 异常处理不兼容 |
+| [HWASan](https://developer.android.com/ndk/guides/hwasan) | 测试阶段首选，检测越界、释放后访问等错误 | 从 Android 10（API 29）、NDK r21 起支持，仅限 64 位 Arm。需要编译插桩，使用 C++ 时要动态链接标准库 |
+| [GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan) | 在线上抽样捕获原生堆释放后访问和缓冲区越界 | 应用主动启用的目标版本要求为 API 30 或更高，无需重新编译原生库。只查堆，不查栈；32 位进程通常拿不到分配和释放栈 |
+| [MTE](https://developer.android.com/ndk/guides/arm-mte) | 用 Arm 内存标记扩展检测标签不匹配的访问 | Android 13 起部分设备支持，仅限 64 位应用。堆检测无需重新编译；栈标记从 Android 14 QPR3 起可用，须重新插桩，产物仅供在支持 MTE 的设备上调试 |
 
-HWASan 适合测试构建，ASan 只在 HWASan 不可用时作为兼容方案，GWP-ASan 和 MTE 则在较低开销下扩大检测样本。这些工具和 heapprofd 是分工关系：heapprofd 说明哪些调用栈分配得多，sanitizer 说明哪次访问越界或访问了已释放内存。前者管容量，后者管安全错误，各管一段。
+测试包能不能直接跑 HWASan，先看系统镜像。Android 10 至 13 需要 HWASan 镜像；Android 14 起，用 NDK r26 或更高版本构建的 debuggable 应用可以通过 `wrap.sh` 启动。这条路径与 `android:useAppZygote` 不兼容，测试时要么移除该配置，要么改用专用镜像。
 
-应用清单可请求的启用模式是 `sync` 和 `async`，`asymm` 不是 `android:memtagMode` 的取值；ASYMM 是 Arm v8.7-A 提供的平台模式，读取按同步方式检查，写入按异步方式检查。设备可以通过每个 CPU 的 `mte_tcf_preferred`，把应用请求的 ASYNC 静默升级为 ASYMM 或 SYNC，所以应用记录的只是请求模式，设备的有效模式还要看平台配置。
+MTE 按进程启用。清单里的 `android:memtagMode` 可请求 `sync` 或 `async`，没有 `asymm`。SYNC 在出错的访问处报告地址，ASYNC 可能延迟到进入内核时才终止进程，不提供出错地址。Arm v8.7-A 的 ASYMM 读时同步、写时异步。平台可通过每个 CPU 的 `mte_tcf_preferred` 把 ASYNC 升为 ASYMM 或 SYNC；即使升为 SYNC，也不等于进程从启动时就记录了分配和释放栈。启用 MTE 的应用上架前要在支持它的设备上充分测试。
 
 ### `.so` 库内存优化从三个维度入手
 
@@ -307,7 +327,7 @@ HWASan 适合测试构建，ASan 只在 HWASan 不可用时作为兼容方案，
 
 第三方 `.so` 分配异常时，单靠 `dumpsys meminfo` 只能看到原生堆变大，要把分配归到调用栈，还得靠 heapprofd 或 malloc 拦截；符号文件保留完整的话，还能还原到函数名和源码行。
 
-工程上可以为可控的原生大对象建立统一分配入口，例如模型缓冲、音视频帧缓冲、解码输出池和压缩临时缓冲。封装层记录大小、用途、生命周期与调用位置：生产环境只上报有界的聚合数据，本地再使用 heapprofd 或 `malloc_debug` 取得完整分配栈。遇到我们改不动的第三方库，归因以分析工具的输出为准，库名只能当线索。
+模型缓冲、音视频帧缓冲、解码输出池和压缩临时缓冲可以共用一个分配入口，记录大小、用途、生命周期与调用位置。生产环境只上报有界的聚合数据，本地再用 heapprofd 看采样栈，或用 `malloc_debug` 按配置记录分配回溯。能还原多少帧还取决于栈展开和符号文件，库名只能当线索。
 
 #### 可写脏页：少改共享映射，少做启动期全量初始化
 
@@ -328,7 +348,9 @@ HWASan 适合测试构建，ASan 只在 HWASan 不可用时作为兼容方案，
 - **异常判定层**：在同一会话内观察增长斜率，例如进入页面前后、按确定脚本重复操作后、播放或上传结束后。之所以看斜率，是因为单点阈值容易把合理的高占用当成异常。
 - **诊断触发层**：命中抽样诊断规则后，对少量 debuggable 或 profileable 包触发 heapprofd、系统 meminfo 快照或业务侧原生分配摘要。普通发布包只上报聚合指标和场景标签。
 
-指标上报要区分“占用高”和“泄漏”。缓存命中带来的短时原生堆增长不一定是问题；退出场景、收到 `onTrimMemory()` 或完成任务后仍不回落，也只是进一步分析的信号，要坐实原因还得靠分配栈与对象生命周期。反过来，分配器可能保留空闲页，PSS 没有立刻下降，说明不了对象仍然存活。
+缓存填充会短时推高原生堆占用。退出场景或完成任务后占用仍不回落，再结合分配栈和对象生命周期查原因。分配器可能保留空闲页，PSS 没有立刻下降，说明不了对象仍然存活。
+
+不要等 `onTrimMemory()` 才释放业务资源。Android 14（API 34）起，应用不再收到 `TRIM_MEMORY_RUNNING_*`、`TRIM_MEMORY_MODERATE` 和 `TRIM_MEMORY_COMPLETE`，[这些常量在 API 35 弃用](https://developer.android.com/reference/android/content/ComponentCallbacks2)。可以把 [`TRIM_MEMORY_UI_HIDDEN` 和 `TRIM_MEMORY_BACKGROUND`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/content/ComponentCallbacks2.java#111) 当作清理可重建缓存的时机。
 
 ### Scudo 与原生堆的统计边界
 
@@ -341,7 +363,7 @@ Android 应用的系统分配器通常由平台决定，应用自己很少去选
 | 口径 | 数据来源 | 适合回答的问题 | 覆盖不到的部分 |
 | --- | --- | --- | --- |
 | `Debug.getNativeHeapAllocatedSize()` | `mallinfo().uordblks` | 分配器当前记为已分配的字节 | 任意 `mmap()`、线程栈、共享库、Graphics |
-| `dumpsys meminfo` 的 Native Heap | 原生堆 VMA 的 PSS/RSS 分类 | 原生堆对物理内存的贡献 | 具体分配调用栈 |
+| `dumpsys meminfo` 明细表的 Native Heap 行 | 原生堆 VMA 的 `Pss Total`、`Rss Total` | 原生堆映射的分摊量和驻留量 | 具体分配调用栈 |
 | `/proc/$pid/smaps` / `showmap` | 内核 VMA 与页统计 | 匿名映射、文件映射、栈和 `.so` 分别占多少 | 每次 `malloc()` 的调用者 |
 | heapprofd / `Native Allocations` | 录制窗口内的分配、释放与栈 | 哪些路径分配、哪些样本仍存活 | 录制前分配和绕过分配器的映射 |
 
@@ -368,13 +390,18 @@ Scudo 发现 `corrupted chunk header`、`invalid chunk state`、`misaligned poin
 
 比如线程 B 在 `free()` 时发现 header 已损坏，越界写可能早已发生在线程 A。所以排查时我们要保留完整 tombstone、错误文本、fault address、Build ID、ABI、相关线程和匹配的未剥离符号，再借助 GWP-ASan、MTE 或 HWASan 补上分配、释放与访问位置的信息。
 
-GWP-ASan 是抽样检测；Recoverable（可恢复上报）模式写出 tombstone 后继续运行，但进程是否已回到正确状态，还要另外确认。MTE 的 SYNC、ASYNC 和平台 ASYMM 模式在定位精度与成本上各有取舍，应用清单请求还受设备硬件和系统配置约束。
+未指定 `android:gwpAsanMode` 时，普通应用在 Android 13 及以前默认关闭 GWP-ASan，Android 14（API 34）起默认采用 Recoverable 模式。它只在部分启动中启用，再抽样检查堆分配。命中后写出 tombstone，随后关闭检测，每次启动最多报告一次；应用自己的信号处理器收不到这次 `SIGSEGV`。进程虽然继续运行，内存损坏并没有恢复，后续行为未定义。显式选择 `always` 仍只抽样检查分配，但命中时会终止进程。
 
 #### 16 KiB 页与三方 so
 
-16 KiB 页改变的是 ELF 加载段对齐、APK 中未压缩 `.so` 的 ZIP 起始位置对齐、`mmap()（建立内存映射的系统调用）`参数约束以及分配器管理区域的页面粒度。16 KiB 页并不会让每个小对象都占一个独立 16 KiB；PSS 增量与 `malloc()` 对象数之间，同样换算不出直接的对应关系。含原生代码的应用应检查所有 ABI，运行时通过 `getconf PAGE_SIZE` 获取实际页大小，清理动态链接器和第三方库中写死的 4096 字节假设。
+Android 15 起支持 16 KiB 页。页大小影响 `mmap()` 等接口的对齐要求和分配器管理页的粒度，但小对象仍可共用一页。用 `adb shell getconf PAGE_SIZE` 确认设备页大小，再检查自研代码和三方库是否把页大小写死为 4096 字节。
 
-Android 15 起支持 16 KiB 页面设备。按 2026-08-15 的 Google Play 规则，面向 Android 15（API 35）及以上的应用更新需要在 64 位设备上支持 16 KiB 页面；从 2027-02-01 起，不兼容的更新会被拒绝发布。兼容性检查要 ELF 加载段和 APK 内未压缩 `.so` 的 ZIP 对齐两边都做，光在 4 KiB 设备上运行一次就判定通过，是不够的。
+按 [Google Play 的要求](https://developer.android.com/guide/practices/page-sizes)，面向 Android 15（API 35）及以上的应用须在 64 位设备上支持 16 KiB 页；从 2027-02-01 起，不兼容的更新将无法发布。验收时分开查两处：
+
+- 用 APK Analyzer 逐个检查各 ABI 下 `.so` 的 ELF `LOAD` 段对齐。NDK r28 起默认按 16 KiB 对齐，但升级本地 NDK 不会改变预编译的 SDK，仍要更新或重编不兼容的库。
+- 检查实际分发的 APK 中未压缩 `.so` 的 ZIP 对齐，例如 `zipalign -c -P 16 -v 4 APK_NAME.apk`。建议用 AGP 8.5.1 或更高版本；AGP 8.3 至 8.5 生成的本地 APK 即使能装，从 App Bundle 生成的 APK 也可能无法安装。改用压缩库会增加解压后的安装占用。
+
+最后在 16 KiB 设备上关闭页大小兼容模式，重跑加载和使用这些库的场景。兼容模式能让部分未对齐的应用启动，清单设置 `android:pageSizeCompat` 还可能让启动警告消失。只看应用能否打开，容易漏掉问题。
 
 我们给第三方 `.so` 提报告时，至少保存 SDK 版本、`.so` Build ID、ABI、输入与并发、设备页大小、heapprofd 样本和相同场景的 `meminfo`。Build ID 缺失时，同名 `.so` 可能来自不同二进制，聚合出来的调用栈没有可比性。
 
@@ -390,7 +417,7 @@ Android 15 起支持 16 KiB 页面设备。按 2026-08-15 的 Google Play 规则
 
 ### 分配器与原生堆小结
 
-到这里我们把第一部分收个尾。原生内存调查先用系统分类确认增长属于分配器、映射、代码还是图形缓冲，再用 heapprofd 或本地检测工具拿到对应的信息。容量增长、内存安全错误和 `free` 后 RSS 暂未下降是三类不同的问题，各有各的结论，共用一个“泄漏”就把区别抹平了。
+回到开头的问题：如果 `Heap Alloc` 降了，原生堆映射的 RSS 却没动，先查空闲块能否复用、所在的页还有没有其他存活对象。反复进出同一场景后，若已分配量和同一调用栈的存活样本一起涨，再沿着对象的释放路径查。遇到非法访问，则要从崩溃现场查起，不能等内存曲线给出答案。
 
 
 ## mmap、页驻留、缺页与回收
@@ -405,26 +432,28 @@ Android 10—16 的历史行为只用于解释存量设备，实际诊断仍以�
 
 ### 1. VSS 先看语义，再看数值
 
-这一节我们先看四个指标的分工：同一个进程，VSS、RSS、PSS 各自回答的是不同问题，先分清它们，后面的判断才有依据。
-
 #### 1.1 四个指标回答不同问题
 
-这几项指标的常见来源和各自回答的问题，我们先对照一遍：
+下面先按 Linux `/proc` 的口径读数：
 
 | 指标 | 常见来源 | 回答的问题 | 不能单独证明什么 |
 |---|---|---|---|
 | VSS（Virtual Set Size）/ `VmSize` | `/proc/<pid>/status` | 所有 VMA 长度之和，也就是进程映射了多少虚拟地址 | 已消耗多少 RAM、是否正在泄漏 |
-| RSS（Resident Set Size）/ `VmRSS` | `/proc/<pid>/status`、`smaps_rollup` | 当前驻留在 RAM 的页有多少 | 共享页应全部归属于该进程 |
-| PSS（Proportional Set Size） | `dumpsys meminfo`、`smaps` | 共享页按使用进程数分摊后的物理内存 | 地址空间是否碎片化 |
-| Private Dirty / Private Clean | `dumpsys meminfo`、`smaps` | 进程独占页按当前 dirty / clean 状态分类；能否从文件恢复还要看映射来源 | 单次快照中的增长原因 |
+| RSS（Resident Set Size）/ `VmRSS` | `status`、`smaps_rollup` | 当前驻留在 RAM 的页有多少，`status` 计数可能有偏差 | 共享页应全部归属于该进程 |
+| PSS（Proportional Set Size） | `smaps`、`smaps_rollup` | 按映射分摊共享页后的驻留量 | 地址空间是否碎片化 |
+| Private Dirty / Private Clean | `smaps` | 计为私有的页中，脏页和干净页各有多少 | 页面能否直接从文件恢复、为什么增长 |
+
+同一进程也可能把同一页映射多次。常规页按映射次数分摊，`Private`、`Shared` 不能直接从 `maps` 里的 `p`、`s` 推出；大页的映射次数在某些内核配置下还可能是估算值，见 [内核 `smaps` 说明](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst#495)。
+
+拿 `smaps_rollup` 的 `Pss` 对比 `dumpsys meminfo` 的 `TOTAL PSS` 时，别把差额当成漏算。Android 17 的 [`Debug.MemoryInfo.getTotalPss()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/Debug.java#425) 还会加上 `getTotalSwappedOutPss()`，其他分类中也可能含有 memtrack 上报的内存。看换出量时可以对照 `TOTAL SWAP PSS`，但不要再把它加到 `TOTAL PSS` 上。
 
 地址空间预留会先占用一段虚拟地址，常用 `PROT_NONE` 禁止访问，等后续加载或提交时再改变映射。它与文件映射、尚未访问的匿名页都会计入 VSS，其中一部分还没有对应的物理页。所以 64 位进程出现数 GiB VSS 很常见，这个数字要结合 ABI、地址空间空洞、线程数、VMA 数量和失败现场才参与判断。
 
 #### 1.2 32 位与 64 位的风险差异
 
-32 位进程的用户态地址空间小于 4 GiB，具体布局受内核、ABI、ASLR（地址空间布局随机化）、链接器和厂商配置影响，“3 GiB 用户态 + 1 GiB 内核态”的写法只对一部分设备成立。真正卡住分配的往往是连续空洞：未映射地址的总量看起来还够，大块 `mmap()` 仍可能因找不到连续区间而返回 `ENOMEM`（内核拒绝了这次内存或地址空间请求）。
+32 位地址能表示 4 GiB 的范围，进程实际可用于新映射的空间还受内核、ABI、ASLR（地址空间布局随机化）、链接器和已有映射影响。即使未映射的地址加起来够用，大块 `mmap()` 仍可能因找不到连续区间而返回 `ENOMEM`。
 
-64 位进程的可用用户态地址范围由架构和内核配置决定，128 GiB、256 GiB、256 TiB 这些常见数字都只是特定配置的结果，具体以目标设备 `maps` 显示的地址起止和内核配置为准。64 位地址耗尽很少见，但 VMA 数量、物理内存、commit charge（内核对匿名内存可兑现容量的提交记账）、资源限制和错误的超大地址空间预留仍可能让映射失败。
+64 位进程的用户态地址范围由架构和内核配置决定。`maps` 只列已有映射，首尾两行不是可用地址空间的上下界。即使地址很充裕，VMA 数量、物理内存压力、内核的内存提交限制、进程资源上限和超大预留仍可能让映射失败。
 
 常见故障信号如下：
 
@@ -445,9 +474,11 @@ Android 10—16 的历史行为只用于解释存量设备，实际诊断仍以�
 
 #### 1.3 `VmSwap` 的记账语义
 
-内核 `proc.rst` 把 `VmSwap` 定义为匿名私有数据使用的 swap（换出空间），不包含 shared（共享映射）memory（共享内存）的换出量。页被换出后，原虚拟地址仍在 VMA 中，所以该页仍计入 `VmSize`；`VmSwap` 是记账量，换出页的地址已经算在 VSS 里，两个数字并列来看就好。
+`VmSwap` 统计私有匿名数据使用的换出空间，不含共享内存（shmem）的换出量。只要映射还在，换出页对应的地址范围就已经算进 `VmSize`，不要再把 `VmSwap` 加到 VSS 上。
 
-Android 17 及以上还支持内存管理守护进程 `mmd`：`mmd_setup` 负责配置 ZRAM（在 RAM 中保存压缩换出页的块设备），`mmd` 再执行重压缩和可选的 writeback（把冷页写到后备存储）。应用从 `VmSwap` 只能看到按页核算的换出量，ZRAM 里压缩后占多少字节、页面此刻在 ZRAM 还是后备存储，光靠 `VmSwap` 推不出来。所以分析卡顿时，我们把 `VmSwap` 增长、major fault（需要存储 I/O 才能完成的主缺页）、PSI（Pressure Stall Information，资源压力导致的任务停顿统计）、`lmkd` 事件和业务时间线放在一起看。
+Android 17 支持用内存管理守护进程 [`mmd`](https://source.android.com/docs/core/perf/mmd) 管理 ZRAM（在 RAM 中保存压缩换出页的块设备）。官方推荐从 `swapon_all` 迁移，但旧方式仍可用。启用 `mmd.zram.enabled` 后，`mmd_setup` 在开机完成时尝试配置 ZRAM，`swapon_all` 不再配置 ZRAM，旧的 `config_zramWriteback` 和 `ro.zram.*` 回写配置也会被忽略。是否重压缩、是否回写到后备存储还要分别看 `mmd.zram.recompression.enabled` 和 `mmd.zram.writeback.enabled`。这三个开关的文档默认值都是 `false`，实际以设备配置为准。
+
+`VmSwap` 看不出压缩后占了多少 RAM，也看不出页在 ZRAM 还是后备存储。主缺页（major fault）增加同样不能证明读了磁盘：[这个内核](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/memory.c#6427) 把带 `VM_FAULT_MAJOR` 的成功缺页和经过重试才完成的缺页都计为主缺页。排查卡顿时，把缺页增量、`VmSwap`、实际 I/O、PSI（资源压力导致的任务停顿统计）和 `lmkd` 事件对齐到业务时间线上。
 
 
 这套内核还包含 Multi-Gen LRU（按访问时间把可回收页划分为多代的 LRU 实现），它参与页回收选择，VSS、RSS、PSS 的定义保持原样。目标设备是否启用仍取决于内核与产品配置。应用侧要做的是减少实际工作集、改善访问局部性；某个 VMA 能否手动解除仍取决于它自身的来源，Multi-Gen LRU 改变不了这一点。
@@ -457,33 +488,32 @@ Android 17 及以上还支持内存管理守护进程 `mmd`：`mmd_setup` 负责
 
 #### 2.1 设备侧基础采集
 
-判断地址空间问题要靠可复现的快照，我们先在同一轮里采集页大小、VSS、RSS、线程数和 `maps`。调用时显式传入包名与输出目录，避免把示例包名误用于现场：
+下面的 Bash 脚本在电脑上运行，传入目标进程名和一个新的输出目录。主进程通常用包名，子进程要带上 `:web` 等实际后缀。先确认 `adb shell` 能读取目标进程的 `status`、`task` 和 `maps`；权限不足时不要把缺失数据记成零。
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
 if (( $# != 2 )); then
-  echo "usage: $0 <package-name> <output-directory>" >&2
+  echo "usage: $0 <process-name> <output-directory>" >&2
   exit 2
 fi
 
-package_name="$1"
+process_name="$1"
 output_directory="$2"
-pid="$(adb shell pidof -s "$package_name" | tr -d '\r')"
-
-if [[ -z "$pid" ]]; then
-  echo "process not found: $package_name" >&2
+if ! pid="$(adb shell pidof "$process_name" | tr -d '\r')" || [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+  echo "expected one PID for $process_name, got: $pid" >&2
   exit 1
 fi
 
-mkdir -p "$output_directory"
+mkdir "$output_directory"
+printf '%s\n' "$pid" > "$output_directory/pid.txt"
 adb shell getconf PAGE_SIZE | tr -d '\r' > "$output_directory/page-size.txt"
 adb shell cat "/proc/$pid/status" > "$output_directory/status.txt"
-adb shell "ls /proc/$pid/task | wc -l" > "$output_directory/task-count.txt"
-adb shell "wc -l /proc/$pid/maps" > "$output_directory/vma-count.txt"
+adb shell ls -1 "/proc/$pid/task" | wc -l > "$output_directory/task-count.txt"
 adb shell cat "/proc/$pid/maps" > "$output_directory/maps.txt"
-adb shell dumpsys meminfo "$package_name" > "$output_directory/meminfo.txt"
+wc -l < "$output_directory/maps.txt" > "$output_directory/vma-count.txt"
+adb shell dumpsys meminfo "$pid" > "$output_directory/meminfo.txt"
 
 grep -E '^(Name|VmPeak|VmSize|VmRSS|RssAnon|RssFile|VmSwap|Threads):' \
   "$output_directory/status.txt"
@@ -491,7 +521,7 @@ grep -E '^(Name|VmPeak|VmSize|VmRSS|RssAnon|RssFile|VmSwap|Threads):' \
 
 拿到输出后先做两个校验：`VmSize` 应与 `maps` 中各 VMA 长度之和接近，它算的是各段长度之和，两段 VMA 之间的空洞不计入；`Threads` 应与 `/proc/<pid>/task` 数量一致。
 
-脚本中的命令按顺序执行，各条命令之间有时间差，得到的是跨越一段时间的快照；进程变化较快时要缩短采集间隔或连续采两轮验证。`pidof -s` 只选择一个 PID，多进程应用要对每个目标进程分别采集。
+脚本要求进程名只匹配一个 PID，`meminfo` 和 `/proc` 都用它，VMA 数量直接从保存的 `maps.txt` 统计。几条命令不是同时执行的，线程增减就可能让两次计数不一致。进程重启、采集报错或 `meminfo` 中的进程身份不符时，丢弃这组数据，换个目录重采。
 
 我们同时用 `dumpsys meminfo` 补充 PSS、RSS 和堆分类。部分量产设备会限制 `showmap` 或 `smaps`，权限失败要记录下来，作为这次观测的缺口。
 
@@ -505,10 +535,10 @@ grep -E '^(Name|VmPeak|VmSize|VmRSS|RssAnon|RssFile|VmSwap|Threads):' \
 
 #### 2.2 `/proc/<pid>/maps` 怎样读
 
-这一行展示 `maps` 的字段布局：
+下面用一行示例说明 `maps` 的字段布局，地址仅作示意：
 
 ```text
-70000000-78000000 ---p 00000000 00:00 0  [anon:libwebview reservation]
+70000000-78200000 ---p 00000000 00:00 0  [anon:libwebview reservation]
 ```
 
 一行 `maps` 从左到右依次是：地址范围给出 VMA 起止位置，`rwx` 是读、写、执行权限，第四个字符 `p` 或 `s` 表示私有映射或共享映射，再往后是文件偏移、设备号、inode（文件系统中的对象编号）与可选名称。`---p` 只是说明当前没有读、写、执行权限；这块区域是否归应用释放，是另一个问题。
@@ -548,7 +578,7 @@ for name, stat in sorted(
 
 #### 2.3 16 KiB 页设备
 
-`getconf PAGE_SIZE` 返回 `16384` 时，VMA 的起止地址、guard page（用于捕获越界访问的不可访问保护页）和 ART 对齐都以 16 KiB 页大小计算。小对象仍可由分配器在页内切分，`maps` 只展示页级映射。
+`getconf PAGE_SIZE` 返回 `16384` 时，普通 VMA 边界和线程栈的保护页按 16 KiB 页对齐。这个粒度不适用于每个 ART 对象。`maps` 只展示映射，看不到分配器在页内怎样切分小对象。
 
 自研 native 组件需要遵守运行时页大小，[Android 的 16 KiB 页适配指南](https://developer.android.com/guide/practices/page-sizes) 要求清理写死的 `4096`、`0x1000` 或 4 KiB 对齐。解析 `start/end` 的十六进制差值不受页大小影响；调用 `mmap()`、`mprotect()`、`munmap()` 时，则要分别遵守接口对地址、offset（偏移量）和 length（长度）的约束。
 
@@ -556,7 +586,7 @@ for name, stat in sorted(
 
 ### 3. 线程栈：先控制线程数量
 
-每个线程都要占用一段栈地址空间，线程一多，VSS 和 VMA 数量跟着涨。这一节我们先把栈的预留大小算清楚，再谈控制数量。
+每个原生线程都需要栈空间。下面先看 ART 为 Java 平台线程创建 pthread 时怎么计算栈大小，再看哪些工作线程会一直占着这段地址。
 
 #### 3.1 Java 线程栈的预留大小计算
 
@@ -609,12 +639,12 @@ static ThreadPoolExecutor newBoundedExecutor(
 }
 ```
 
-固定上限的价值在于挡住突发任务把线程数无限顶上去。`workerCount` 要结合 CPU/I/O 比例和任务驻留内存确定，`queueCapacity` 要结合可接受的排队时延确定。拒绝策略也由调用方显式选择：`CallerRunsPolicy` 会让提交线程执行任务，提交方可能是主线程时，就换成合并、拒绝或异步重试这些符合业务语义的处理。
+`workerCount` 限制池内工作线程数，要结合 CPU/I/O 比例和任务驻留内存确定。`queueCapacity` 则取决于能接受多长的排队时间。线程都忙、队列也满时，`CallerRunsPolicy` 会让提交线程执行任务；线程池已关闭时，它直接丢弃任务。如果主线程也会提交任务，就要按业务选择合并、拒绝或异步重试。
 
 
 线程数量常从这些位置失控：
 
-- `Executors.newCachedThreadPool()` 的无限最大线程数；
+- `Executors.newCachedThreadPool()` 的最大线程数设为 `Integer.MAX_VALUE`，空闲线程不够时可以继续创建线程；
 - 每个 SDK 各建一套线程池；
 - 定时任务每次创建新线程；
 - 协程调度器或 RxJava Scheduler 配置不当；
@@ -627,7 +657,7 @@ ART 为 Java 平台线程创建的是 detached（分离状态、退出后自动�
 
 底层回收路径见 [`Thread::CreateNativeThread()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/thread.cc) 和 [`pthread_exit()`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/pthread_exit.cpp)；工作线程与线程局部值的生命周期见 [`ThreadPoolExecutor`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java) 和 [`ThreadLocal`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadLocal.java)。
 
-CPU 密集任务的并发度可以从 CPU 核数起步；I/O 任务没有通用的“64—128 线程”答案，要看服务端并发限制、文件描述符、尾延迟和内存预算再定。
+CPU 密集任务的并发度可以从 CPU 核数起步；I/O 任务要看服务端并发限制、文件描述符、尾延迟和内存预算再定。
 
 #### 3.3 栈大小的建议值与函数拦截的范围
 
@@ -639,7 +669,9 @@ CPU 密集任务的并发度可以从 CPU 核数起步；I/O 任务没有通用�
 
 #### 3.4 虚拟线程的可用条件
 
-`android-17.0.0_r1` 的 libcore 已包含 `Thread.ofVirtual()`、`startVirtualThread()` 和 `VirtualThread` 实现，但 [`api/current.txt`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/api/current.txt) 给创建入口标记了 `com.android.libcore.virtual_thread_api_v1` `FlaggedApi`，表示公开可用性受功能标志控制。[`ThreadBuilders.newVirtualThread()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadBuilders.java) 会检查 `ContinuationSupport.isSupported()`：支持时创建由 continuation（可暂停并恢复执行状态的运行时机制）驱动的 `VirtualThread`；不支持且调用方没有指定自定义 scheduler（任务调度器）时，创建一对一绑定平台线程的 `BoundVirtualThread`。
+应用能否直接用 `Thread.ofVirtual()`？[Android 的 `Thread` 公开文档](https://developer.android.com/reference/java/lang/Thread) 没有列出 `ofVirtual()` 和 `startVirtualThread()`，还注明 API 36 引入的 `isVirtual()` 在 Android 上始终返回 `false`，供跨平台库使用。不能把这两个创建入口当成 API 37 的通用能力。
+
+在 `android-17.0.0_r1` 的 libcore 中能看到这两个入口，但 [`api/current.txt`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/api/current.txt#4604) 给它们标了 `@FlaggedApi("com.android.libcore.virtual_thread_api_v1")`。运行时能否暂停和恢复执行状态（continuation），还取决于[另一个标志 `virtualThreadImplV1()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/jdk/internal/vm/ContinuationSupport.java#33)。[`ThreadBuilders.newVirtualThread()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadBuilders.java#403) 在支持 continuation 时创建 `VirtualThread`；不支持时，默认路径创建一对一绑定平台线程的 `BoundVirtualThread`，传入自定义调度器则抛出 `UnsupportedOperationException`。
 
 运行时支持 continuation，虚拟线程等待时就一定能让出承载线程吗？以 [`VirtualThread.park()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/VirtualThread.java#629) 为例，发生 pinning（虚拟线程暂时被固定在承载线程上）时，`yieldContinuation()` 返回 `false`，代码转到 [`parkOnCarrierThread()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/VirtualThread.java#704)。如果此时还需要等待，承载线程也会阻塞。
 
@@ -654,11 +686,11 @@ CPU 密集任务的并发度可以从 CPU 核数起步；I/O 任务没有通用�
 
 ### 4. WebView 地址空间预留
 
-在 `maps` 里看到名为 `[anon:libwebview reservation]` 的大块区域时，先弄清它是怎么来的，再决定怎么对待，这一节我们就讲这两件事。
+即使应用还没打开过 WebView，`maps` 里也可能已经有一大段 `[anon:libwebview reservation]`。这段地址可以从 Zygote 继承下来。
 
 #### 4.1 按 ABI 选择的预留大小
 
-[`WebViewLibraryLoader.reserveAddressSpaceInZygote()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebViewLibraryLoader.java)按进程 ABI 选择以下地址空间预留大小：
+[`WebViewLibraryLoader.reserveAddressSpaceInZygote()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebViewLibraryLoader.java#187) 按进程 ABI 选择以下地址空间预留大小：
 
 | 进程 ABI | 地址空间预留 |
 |---|---:|
@@ -666,9 +698,9 @@ CPU 密集任务的并发度可以从 CPU 核数起步；I/O 任务没有通用�
 | 32 位 ARM | 130 MiB |
 | 其他 32 位 ABI | 190 MiB |
 
-[`loader.cpp::DoReserveAddressSpace()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/native/webview/loader/loader.cpp) 使用 `mmap(PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS)` 创建地址空间预留，并让全局变量 `gReservedAddress`、`gReservedSize` 记录其地址和大小。`maps` 中的名称是 `[anon:libwebview reservation]`。
+[`DoReserveAddressSpace()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/native/webview/loader/loader.cpp#52) 调用 `mmap(NULL, vsize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)` 预留地址空间，成功后用 `gReservedAddress`、`gReservedSize` 记录地址和大小。`maps` 中的名称是 `[anon:libwebview reservation]`。
 
-这块预留会增加 VSS，但未访问的 `PROT_NONE` 地址不会按预留大小消耗 RSS。64 位进程看到 1 GiB VSS 增量时，我们如实写成“WebView 预留了 1 GiB 地址空间”就好。表中的常量解释的是 Android 17 固定标签源码，其他系统版本仍应按对应标签核对。
+上面 `maps` 示例的结束地址减去起始地址是 130 MiB，对应表中的 32 位 ARM。预留会增加 VSS，但尚未使用的 `PROT_NONE` 区域不会按预留大小消耗 RSS。反过来，64 位进程的 VSS 恰好涨了 1 GiB，也得核对映射名称、地址和权限才能归因。表中的大小只对应这个 Android 17 标签。
 
 #### 4.2 这块预留为什么归加载器管
 
@@ -681,12 +713,12 @@ WebView 加载器随后把 `gReservedAddress` 和 `gReservedSize` 交给 `androi
 
 图：未提交的预留不按完整大小消耗 RSS；私自 munmap 会使加载器全局状态与真实映射不一致，后续 provider 初始化可能失败或破坏地址空间。
 
-我们能选的安全策略只有两类：
+应用侧可以从两个方向评估：
 
 - 业务不需要 WebView 时，避免初始化 provider 和相关 SDK，接受从 Zygote（用于孵化应用进程的模板进程）继承的预留仍计入 VSS；
 - 需要隔离 WebView 时，按产品架构放入受控进程，管理该进程生命周期，并测量总 PSS、启动时延和 Binder（Android 进程间通信机制）代价。
 
-把 WebView Activity 放到子进程不会自动移除主进程继承的预留；子进程方案的收益主要来自已提交页、WebView 对象与故障影响范围的隔离。
+把 WebView Activity 放到子进程不会移除主进程继承的预留。尽量让依赖 WebView 的组件留在同一进程。如果多个进程确实都要用 WebView，只有一个能用默认数据目录。其他进程要在创建 WebView 或调用其他 `android.webkit` 方法之前，用 [`WebView.setDataDirectorySuffix()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/webkit/WebView.java#2036)（API 28 起）分别指定不含路径分隔符的唯一后缀。各目录的数据不会自动共享。
 
 ### 5. ART 托管堆：运行时内存区域归谁管
 
@@ -696,20 +728,22 @@ WebView 加载器随后把 `gReservedAddress` 和 `gReservedSize` 交给 `androi
 
 HSC（Homogeneous Space Compact，同构空间压缩）把主分配空间中的存活对象复制到备用空间，以整理碎片。[`Heap::SupportHomogeneousSpaceCompactAndCollectorTransitions()`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/heap.cc) 要求同时存在 `main_space_backup_`、`main_space_`，且前台垃圾回收器为 CMS（Concurrent Mark Sweep，并发标记清扫）；`PerformHomogeneousSpaceCompact()` 还会在 moving GC（会移动存活对象的垃圾回收）已被禁用、当前回收器本身会移动对象，或主空间不允许移动对象时拒绝执行。
 
-同一文件的 Heap 构造路径会对 CC（Concurrent Copying，并发复制）和 CMC（Concurrent Mark Compact，并发标记压缩）关闭 `use_homogeneous_space_compaction_for_oom_`。所以 HSC 是受回收器与 Space 布局约束的兼容路径，只有满足上面这些条件的进程才会走到。“每个应用都有两块固定 512 MiB MainSpace”的说法我们也可以放下了：ART 实际会按回收器、heap growth limit（托管堆允许增长到的上限）、设备配置和进程类型建立不同 Space。
+同一文件的 Heap 构造路径会对 CC（Concurrent Copying，并发复制）和 CMC（Concurrent Mark Compact，并发标记压缩）关闭 `use_homogeneous_space_compaction_for_oom_`。是否存在备用空间、预留多大，取决于回收器、堆增长上限、设备配置和进程类型。
 
 这些 Space 各管一摊：RegionSpace 用分区支持移动回收，zygote space 保存进程孵化前已有的对象，large object space 管理大对象，image space 映射启动镜像，JIT 代码映射保存即时编译生成的机器码，用途和生命周期互不相同。
 
 <!-- gracker-diagram: a255-15-hsc-eligibility -->
 ![HSC 是受 Space 和收集器约束的兼容路径](../../assets/diagrams/ch23/a255-15-hsc-eligibility.png)
 
-图：只有匹配配置才可能执行 HSC，CC/CMC 构造路径会关闭相应 OOM 压缩选项。源码里有这个函数，应用也未必能释放“备用 512 MiB 空间”。
+图：只有匹配配置才可能执行 HSC，CC/CMC 构造路径会关闭相应 OOM 压缩选项。即使存在备用空间，也由 ART 管理。
 
 #### 5.2 JNI 临界区的进入与释放
 
-[Android JNI tips](https://developer.android.com/training/articles/perf-jni) 对 `GetPrimitiveArrayCritical()` 的约束是：ART 可以返回指向数组的直接指针，也可以返回副本。取得指针到执行 `ReleasePrimitiveArrayCritical()` 之间称为 JNI 临界区；期间 native 代码要避免长时间阻塞和任意调用 JNI，完成访问后必须成对释放。
+`GetPrimitiveArrayCritical()` 返回 `NULL` 时不能访问数组。成功后要尽快用 `ReleasePrimitiveArrayCritical()` 成对释放。按 [JNI 规范](https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html#getprimitivearraycritical-releaseprimitivearraycritical)，临界区可以嵌套获取和释放数组，但不能调用其他 JNI 函数，也不能执行可能阻塞当前线程、等待另一条 Java 线程的系统调用。比如读一个要等 Java 线程写入的流，就应放在临界区外。
 
-长期保留临界区指针可能延迟或限制 GC，具体影响取决于 ART 返回直接指针还是副本，以及当前垃圾回收器的实现；两种路径都要求临界区尽快结束，否则可能增加分配等待和线程停顿。对任一 `dalvik-*` 区域调用 `munmap()` 还会破坏 ART 的分配器、card table（记录哪些堆区域可能包含跨区引用的表）、对象位图和引用关系。所以“禁用 moving GC 后释放备用 Space”这条路走不通，它不属于应用能安全使用的方案。
+[JNI 接口允许返回副本](https://developer.android.com/training/articles/perf-jni)。在 Android 17 的 [ART 常规入口](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc#2501)，成功时返回数组数据的直接指针，提供了 `isCopy` 时会写入 `JNI_FALSE`。[CheckJNI](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/check_jni.cc#2736) 开启强制复制时则可以返回带保护的副本。
+
+对可移动数组，ART 会限制移动回收，或限制 CC、CMC 在回收时切换线程所用的对象引用（thread flip）。长期持有指针会拖住相应步骤。[释放路径](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/jni/jni_internal.cc#3172) 在 `mode` 为 `JNI_COMMIT` 时不会解除这些限制，不能把它当作最后一次释放。无论哪条路径，应用都没有取得 ART 堆空间的所有权，不能根据 `dalvik-*` 名称自行 `munmap()`。
 
 应用侧我们能控制的是对象生命周期和分配形态：
 
@@ -721,7 +755,7 @@ HSC（Homogeneous Space Compact，同构空间压缩）把主分配空间中的�
 
 ### 6. 多进程：改变故障边界，也增加固定成本
 
-每个 Android 进程都有独立的虚拟地址空间、ART 运行时、Binder 状态和原生内存分配器。把模块移入子进程，主进程中的已提交页与对象数量会降下来，但整个应用的总 PSS 可能上升。进程隔离的完整取舍可参阅 [23.5 大内存与多进程策略](05-large-heap-multiprocess.md)。
+从 Zygote 派生的应用进程各有自己的虚拟地址空间、ART 运行时状态、Binder 状态和原生内存分配器，部分物理页仍可共享。把模块移入子进程后，主进程可能少持有一批对象，也可能因重复初始化而省不下多少内存。整个应用的总 PSS 还可能上升。进程隔离的完整取舍可参阅 [23.5 大内存与多进程策略](05-large-heap-multiprocess.md)。
 
 这段 `AndroidManifest.xml` 配置展示私有进程声明：
 
@@ -760,15 +794,15 @@ HSC（Homogeneous Space Compact，同构空间压缩）把主分配空间中的�
 - 时间、业务场景、进程名、PID、ABI 和页大小；
 - `VmSize`、`VmPeak`、`VmRSS`、`RssAnon`、`RssFile`、`VmSwap`；
 - 线程数、VMA 数量和 FD 数量；
-- `Java Heap`、`Native Heap`、`Graphics`、`Code` 与 `Stack` 等 `dumpsys meminfo` 分类的 PSS；
+- `dumpsys meminfo` 明细表的 `Native Heap` 数据，以及 `App Summary` 的 `Java Heap`、`Native Heap`、`Graphics`、`Code` 与 `Stack` 等分类值，分别记录表名和列名；
 - 占用较大的 VSS 分类及其 VMA 数量，按报告容量保留排名靠前的若干类别；
 - 最近一次 `mmap`、`pthread_create` 或内存分配器失败信息。
 
-采样频率我们按风险控制：`/proc/self/status` 成本较低，可在切换场景时采样；读取并解析 `maps`、读取记录每个 VMA 物理页明细的 `smaps`，或抓取堆转储，都交给异常触发，避免高频磁盘读取和主线程阻塞。
+切换场景时可以先读 `/proc/self/status`。出现异常再按权限解析 `maps`、读取 `smaps` 的逐 VMA 汇总或抓取堆转储，避免在主线程上频繁遍历映射、统计页面和解析文本。普通发布包拿不到的调试字段应标为缺失。
 
 #### 7.2 阈值按设备分组
 
-“五分钟增长 100 MiB”或“接近 2 GiB 就报警”这样的固定阈值，缺少 ABI、业务和基线条件。我们按以下维度分别统计分位数：
+同一个 VSS 阈值用在不同 ABI 和业务场景上，很容易误报。我们按以下维度分别统计分位数：
 
 - 32/64 位 ABI；
 - Android 版本与页大小；
@@ -783,7 +817,7 @@ HSC（Homogeneous Space Compact，同构空间压缩）把主分配空间中的�
 
 #### 8.1 `pthread_create` 失败
 
-1. 保存 ART 错误中的 `requested stack size`（请求的栈大小）和 `errno`（native 调用返回的错误号）；
+1. 保存 [ART](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/thread.cc#1049) 报错 `pthread_create (... stack) failed: ...` 里的栈大小和错误描述。这里是 `FixStackSize()` 调整后的大小。原生代码直接调用 [`pthread_create()`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/pthread_create.cpp#431) 时，记录非零返回值并用 `strerror()` 解读，不要读 `errno`；
 2. 记录 `/proc/<pid>/status` 的 `Threads`、`VmSize` 和 `VmRSS`；
 3. 按线程名、创建调用栈和持有者聚合；
 4. 检查缓存线程池、HandlerThread、SDK 与 native 线程；
@@ -793,7 +827,7 @@ HSC（Homogeneous Space Compact，同构空间压缩）把主分配空间中的�
 
 1. 记录申请长度、`flags`（映射标志）、`errno` 和调用栈；
 2. 保存完整 maps；
-3. 计算最大连续空洞——地址总范围减 VSS 是不够的；
+3. 把申请长度按页向上取整，按地址顺序用下一段的起点减上一段的终点，找出映射之间最大的空洞；首段之前、末段之后能否使用，还要核对用户态地址边界和映射标志；
 4. 检查大块地址空间预留、重复库、线程栈和 VMA 数量；
 5. 优先提供 64 位 ABI，并减少不必要映射的创建来源。
 
@@ -821,7 +855,7 @@ HSC（Homogeneous Space Compact，同构空间压缩）把主分配空间中的�
 | 禁止 | 永久持有 JNI 临界区指针来阻止 moving GC | 高 |
 | 禁止 | 用负数栈大小依赖无符号回绕 | 高 |
 
-最后把虚拟内存这部分收个尾。虚拟内存优化要让每段地址空间都能对应到创建来源和生命周期：32 位进程优先检查连续空洞、线程栈和 VMA 数量；64 位进程优先区分地址空间预留与物理页，并把 PSS/RSS、线程和失败信号放在同一份报告中。评价一项改动时，我们看总 PSS 和故障数据有没有改善；只有主进程 VSS 下降，还不够。
+32 位进程分配失败时，优先检查连续空洞、线程栈和 VMA 数量。64 位进程的 VSS 偏大时，先分清地址预留和物理页，再对照 PSS、RSS、线程数与失败现场。
 
 ### 10. 虚拟内存相关源码
 
@@ -842,7 +876,7 @@ HSC（Homogeneous Space Compact，同构空间压缩）把主分配空间中的�
 
 ## 全文小结
 
-Native 与虚拟内存优化，我们要把逻辑对象、分配器记录、VMA 和驻留页分开观察。先按故障类型和系统内存分区选定要看的信息，再修复所有权、线程或映射来源；固定 VSS 阈值换成按设备分组的分位数，手动解除系统预留或 ART 空间制造出来的“下降”，和真正的优化是两回事。最终效果应同时体现在 PSS/RSS、失败信号和业务场景稳定性上。
+改完再跑同一组操作。修泄漏，看对象到期后有没有释放、同一分配栈的存活量还涨不涨；修地址空间不足，看原来失败的映射或线程创建能否成功；拆进程，把所有相关进程的 PSS 和业务时延放在一起比较。只看主进程的 VSS 降了多少，回答不了这些问题。
 
 
 ## 参考资料
