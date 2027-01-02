@@ -37142,6 +37142,21 @@
       "summary": "24.8 BSSID 同术语两条不同括注（L99「BSSID（基本服务集标识）」/ L113「BSSID（basic service set identifier）」）构成 rank 结构下限：最差 H2「系统怎样选出默认网络」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0；compare 把两条都当受保护括注，四种合并实验全部「删除括注」，需在非 cn-rewrite 提交里人工合并",
       "type": "style-gloss",
       "updated_at": "2027-01-02T09:39:40.492220+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/02-app-cold-start-binder-trace.md",
+      "created_at": "2027-01-02T10:10:08.879362+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20270102-100026-cn-rewrite-1292cab7390e2a38",
+      "details": "第 7 轮 changed 改写（20261230-083026-cn-rewrite-1292cab7390e2a38，neg 1.43→0.0、我们 28→42，commit 50b0c0699）只在 evidence remaining_floor 里记了地板、未开 finding；本轮（20270102-100026，本章第 27 个 cn-rewrite manifest、第 19 次 needs-human-review 收口）复核确认并补开，零仓库写入。章节字节与 12-30 after.md 一致（sha16 a900c8c5f041917e），HEAD = origin/master = pre-run base 847267227。\nrank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned。本轮用 style_lint 模块实时重算（rank 口径：split_h2 后对 strip_for_prose 结果取 metrics）：全文 neg 0.0 / jargon 0.07 / regloss 1 / banned [] / long_paras 0 / 我们 42 / cjk 14864，与 12-30 after 值逐项相同。正文无 >80 汉字或 ≥2 分号的句子（唯一命中 L164 是导语源码基线引用块）、无 >220 汉字段落、无括号后多余空格、7 个表格均有 lead-in、无禁用词、无 AI 腔句式。\n最差 H2「从启动请求到首帧」score 1.00 = regloss 1：\nAOT ×2：L577（多 DEX 与 ART）「…代码走的是解释执行、JIT（即时编译）还是 AOT（提前编译）」/ L628（Baseline Profile）「ART 可以对覆盖到的路径做 AOT（运行前）编译」。两处释义不同（提前编译 / 运行前）；AOT 另在 L642 以裸词出现「它可以和 ART 的 AOT 编译一起用」。\n次差 H2「用 Binder Trace 还原跨进程等待」0.13 = L1033 图注「只接触边界不算相交」的「边界」：半开 startup 窗口端点的技术用法，与 SVG ed08-02-startup-clip-and-nesting 的标签一致（finding-ee588ae0f128 close_note 明确保留）。\n表格数据列内 3 处「不能 / 无法 / 不代表」（L392 / L929 / L1259）：表格冻结，不计入正文指标。\ncompare 的删除括注检查要求每个旧 (术语, 括注) 对在术语仍出现时逐字保留，而 AOT 在 L577 / L642 仍在正文。本轮 scratch 实验六组：A 去掉 L628 括注 → 删除括注 AOT（运行前）；B 把 L628 统一成 L577 措辞 → 删除括注 AOT（运行前）；C 把 L577 统一成 L628 措辞 → 删除括注 AOT（提前编译）；E 把 L628 改成「做运行前编译」（去掉术语）→ 删除括注 AOT（运行前）；F 去掉 L577 括注 → 删除括注 AOT（提前编译）。五组全部 pass=false，本车道删不了也合并不了。对照 D（L960 加一处「我们」）pass=true，但 regloss 仍 1、最差 H2 仍 1.0，按车道规则不是一轮有效改写。\n实时 rank --top 80 --exclude-days 3：本章原始第 27 行（1.0，与 pre-run rank_line 逐字相同），上方 25 行是未跟踪的 iCloud 重名副本，真实第 2 行（唯一真实行是 ch22-rendering-practice/01 的 1.1）；第 20 行阈值 2.0（副本）。章节每次 3 天冷却后都会被重新选中，直到 AOT 两处括注合并。\n建议（rework 或人工提交，不受 style_lint compare 约束）：把两处统一成同一释义，例如 L577 与 L628 都写「AOT（提前编译）」，或只在 L577 保留括注、L628 写「做 AOT 编译」；合并后最差 H2 → 0.0，本章退出 rank 池。44 / 87 个 H2–H4 小节没有「我们」（多为工具、SQL、参考与清单小节，已是稳定的非人称口吻），再补「我们」只是刷指标，不作为改写方向。",
+      "id": "finding-ec38483f6e37",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270102-100026-cn-rewrite-1292cab7390e2a38.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "8.2 AOT 两处不同释义的括注构成 rank 结构下限：最差 H2「从启动请求到首帧」1.0 = regloss 1（L577「AOT（提前编译）」/ L628「AOT（运行前）」），cn-rewrite compare 的删除括注检查冻结、无法合并",
+      "type": "style-gloss",
+      "updated_at": "2027-01-02T10:10:08.879362+08:00"
     }
   ],
   "schema_version": 1
