@@ -37378,6 +37378,116 @@
       "summary": "26.3 文风结构地板（第 8 轮登记）：最差 H2「影响面、假设、证据与止损」1.0 的 5 处 jargon 全是受保护用法——证据包 ×3（26.6 / 26.9 / 26.10 / 20.7 / 14.11 按名引用的跨章术语）、图注「证据缺口」（a288-01 SVG 标签）、统计口径（统计义）；另两个 H2 的 8 处同类（记录边界 ×3、证据包、A–D 级证据 ×2、证据等级 ×2）。neg / regloss / banned 已为 0，compare 只剩「我们」+1；需人工决定术语白名单 / 选择器豁免 / 跨章改名",
       "type": "style-jargon-floor",
       "updated_at": "2027-01-02T12:09:24.401526+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/08-wifi-connectivity-selection.md",
+      "close_note": "改正流程与正文，移除顺序相反的旧图引用，按空 SSID、当前 BSSID 例外、缺失保护、偏好与候选评分解释日志。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-120526-d4417bc0",
+      "created_at": "2027-01-02T12:26:47.009855+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-120526-d4417bc0",
+      "details": "WifiConnectivityManager.java:2375–2396 与 WifiNetworkSelector.java:1101–1151 属于两处判断。MLO 吞吐是连接前预测。",
+      "id": "finding-24-8-wifi-scan-order",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-02-120526-20270102-120526-d4417bc0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/WifiConnectivityManager.java#2375",
+        "https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/WifiNetworkSelector.java#1123",
+        "https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/ThroughputScorer.java#253"
+      ],
+      "status": "fixed",
+      "summary": "24.8 将扫描前决策与扫描后的选网判断混为一谈，图文把结果过滤放在充分性检查之后",
+      "type": "source-order",
+      "updated_at": "2027-01-02T12:26:47.111690+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/08-wifi-connectivity-selection.md",
+      "close_note": "区分 offer 与实际满足者，明确单候选短路、同传输集合主网络与未计费 TODO，补上验证先于传输偏好的例子。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-120526-d4417bc0",
+      "created_at": "2027-01-02T12:26:47.210050+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-120526-d4417bc0",
+      "details": "FullScore 对已连接网络传 false；对 prospective score 则检查旧整数的上界。",
+      "id": "finding-24-8-network-offer-ranking",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-02-120526-20270102-120526-d4417bc0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/connectivity/FullScore.java#167",
+        "https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/connectivity/NetworkRanker.java#113"
+      ],
+      "status": "fixed",
+      "summary": "24.8 将仅供 offer 的不可替代标志套到了已连接网络，忽略旧整数在预估中的用途",
+      "type": "source-scope",
+      "updated_at": "2027-01-02T12:26:47.313923+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/08-wifi-connectivity-selection.md",
+      "close_note": "重新界定观察起点、阻塞和验证状态，补足回调权限与生命周期；停止时清空追踪状态。追踪器补导入后在 API 29 与 35 编译通过。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-120526-d4417bc0",
+      "created_at": "2027-01-02T12:26:47.419269+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-120526-d4417bc0",
+      "details": "区分首次通知、直接替换、默认网络空档和应用受阻；网络验证可以跳过或同时返回部分连通，注销时旧代次不能沿用。",
+      "id": "finding-24-8-callback-validation-lifecycle",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-02-120526-20270102-120526-d4417bc0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback",
+        "https://android.googlesource.com/platform/packages/modules/NetworkStack/+/refs/tags/android-17.0.0_r1/src/com/android/server/connectivity/NetworkMonitor.java#1312",
+        "https://developer.android.com/reference/android/net/ConnectivityManager"
+      ],
+      "status": "fixed",
+      "summary": "24.8 可能将首次回调计作切网，并把验证标记等同完整公网探测",
+      "type": "measurement-boundary",
+      "updated_at": "2027-01-02T12:26:47.520853+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/08-wifi-connectivity-selection.md",
+      "close_note": "保留两次查池、非终态取消与 Expect/双工边界。分开计算等待、重试和业务结果，核对 16 个回调的 Kotlin 参数。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-120526-d4417bc0",
+      "created_at": "2027-01-02T12:26:47.622687+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-120526-d4417bc0",
+      "details": "RealRoutePlanner 在规划路由后再次查池。取消可以与其他事件并发，也可在 Call 结束后送达。",
+      "id": "finding-24-8-okhttp-event-correlation",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-02-120526-20270102-120526-d4417bc0-aiw-review-finalize-apply.md",
+      "severity": "P1",
+      "source_paths": [
+        "https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt#L420",
+        "https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealRoutePlanner.kt#L65",
+        "https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/CallServerInterceptor.kt#L48"
+      ],
+      "status": "fixed",
+      "summary": "24.8 将连接复用等同无 DNS，且把取消通知当作调用终点",
+      "type": "event-semantics",
+      "updated_at": "2027-01-02T12:26:47.721508+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch24-io-network/08-wifi-connectivity-selection.md",
+      "close_note": "分开默认网络变更与路径退化，标明扩展、实验性、提供方与流量成本；补全 scorer 权限和迁移入口，按 DnsManager 修复 DNS 排查路径。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-120526-d4417bc0",
+      "created_at": "2027-01-02T12:26:47.823176+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-120526-d4417bc0",
+      "details": "遗漏 API 34 或 S 扩展 7、独立 Cronet 实验性及非默认网络费用警告，需区分系统评分接口与应用 API、DNS Resolver 与 netd。",
+      "id": "finding-24-8-migration-api-scope",
+      "log_path": "/Users/gracker/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian/OpenClaw定时任务/AIW自动化流水线/2027-01-02-120526-20270102-120526-d4417bc0-aiw-review-finalize-apply.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/reference/android/net/http/ConnectionMigrationOptions.Builder",
+        "https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/CronetEngine.Builder",
+        "https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/framework/java/android/net/wifi/WifiManager.java#11167",
+        "https://source.android.com/docs/core/architecture/modular-system/dns-resolver"
+      ],
+      "status": "fixed",
+      "summary": "24.8 缺少平台和 Cronet 迁移条件、厂商评分器弃用边界，DNS 配置归属过时",
+      "type": "api-lifecycle",
+      "updated_at": "2027-01-02T12:26:47.925343+08:00"
     }
   ],
   "schema_version": 1
