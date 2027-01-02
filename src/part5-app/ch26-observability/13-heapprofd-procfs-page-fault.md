@@ -270,7 +270,7 @@ heapprofd 是 Perfetto 的 native heap 采样器：allocator（内存分配器�
 
 装到这一步，Bionic 还要处理 heapprofd 与 GWP-ASan、malloc debug 等分配器 dispatch 的兼容关系：已有 malloc hook 与之冲突时，heapprofd 可能拒绝安装。GWP-ASan 抽样保护少量分配，用来发现越界或释放后使用；malloc debug 则是 Bionic 自带的分配检查机制。
 
-针对启动期目标，heapprofd 在会话开始时设置按进程名匹配的系统属性，Bionic 在新进程初始化期间接入客户端。由 Zygote 派生的应用仍可能漏掉进程特化早期的分配。Android 11 起，`no_startup` 可以关闭启动期接入，`no_running` 可以跳过已经运行的进程，两项不能同时开启。
+启动期目标走的是另一条入口：heapprofd 在会话开始时设置按进程名匹配的系统属性，Bionic 在新进程初始化期间接入客户端。由 Zygote 派生的应用仍可能漏掉进程特化早期的分配。Android 11 起，我们可以用 `no_startup` 关闭启动期接入，用 `no_running` 跳过已经运行的进程；两项互斥。
 
 <!-- gracker-diagram: a298-03-running-process-attach-and-buffer -->
 ![运行期 attach：信号触发安装，分配事件进入共享缓冲](../../assets/diagrams/ch26/a298-03-running-process-attach-and-buffer.png)
@@ -292,7 +292,7 @@ heapprofd 是 Perfetto 的 native heap 采样器：allocator（内存分配器�
 | shell / `SESSION_INITIATOR_UNSPECIFIED` | `profileable_from_shell` 或 `debuggable` |
 | `SESSION_INITIATOR_TRUSTED_SYSTEM` | `profileable` 或 `debuggable` |
 
-`profileable_from_shell` 对应 Manifest 中生效的 `android:shell="true"`，允许 shell 调试工具分析该应用。`profileable` 表示允许系统服务分析，默认开启。普通 release 应用即使没有显式声明 `<profileable>`，也可能通过 trusted-system 的检查；是否允许 shell 采集要另看。
+`profileable_from_shell` 对应 Manifest 中生效的 `android:shell="true"`，允许 shell 调试工具分析该应用。`profileable` 表示允许系统服务分析，默认开启。普通 release 应用即使没有显式声明 `<profileable>`，也可能通过 trusted-system 的检查；shell 能否采集则是另一回事。
 
 `SESSION_INITIATOR_TRUSTED_SYSTEM` 是 `traced` 赋予受信系统会话的身份；普通 App 在自己的 textproto 里写上这个字段，也换不来这项身份。
 
@@ -311,7 +311,7 @@ heapprofd 是 Perfetto 的 native heap 采样器：allocator（内存分配器�
 
 installer 是把目标 APK 安装到设备上的包或系统来源。`target_installed_by` 是 `HeapprofdConfig` 的可选过滤项，支持普通 installer 包名以及 `@system`、`@product`、`@null`，其中 `@null` 表示没有 installer 包记录的侧载安装；配置未填写该字段时，`CanProfileAndroid()` 不检查 installer。
 
-在 user build 上，普通应用和映射回应用 UID 的 SDK sandbox 会走 installer 检查。平台 UID 和 isolated UID 在各自的分支里直接返回，不能靠这个字段限制它们的来源。下面的配置把参与检查的应用限定在 system 或 product 分区，应用仍要通过相应的 profileable 判定：
+在 user build 上，普通应用和映射回应用 UID 的 SDK sandbox 会走 installer 检查；平台 UID 和 isolated UID 在各自的分支里直接返回，我们别指望靠这个字段限制它们的来源。下面的配置把参与检查的应用限定在 system 或 product 分区，应用仍要通过相应的 profileable 判定：
 
 ```textproto
 target_installed_by: "@system"
@@ -346,13 +346,13 @@ adb shell dumpsys package com.example.app |
 
 输出字段会随系统版本和 OEM 改动而变化，所以是否可采，最终要用一次短会话来验证；单个 `dumpsys` 字段只是完整权限判定中的一环。
 
-### daemon、SELinux 与能力边界
+### daemon、SELinux 与能力范围
 
 `heapprofd.rc` 把服务定义为 disabled，由 `traced.lazy.heapprofd=1` 或持久属性按需启动。服务以 `nobody` 用户运行，加入 `nobody` 和 `readproc` 组，并声明 `KILL`、`DAC_READ_SEARCH` capability——capability 是 Linux 把 root 权限拆成较小能力单元的机制。
 
 不过 capability 只是声明，实际能否使用取决于 SELinux——它按安全策略限制进程可执行的操作。同一份 rc 文件写得很清楚：SELinux 在 user build 上拒绝 `DAC_READ_SEARCH` 对应权限，userdebug/eng 才允许这部分访问。所以 rc 里写了 capability，生产设备上能否读取 `/proc/<pid>/mem`，最终还是 SELinux 说了算。
 
-`/dev/socket/heapprofd` 的 socket mode 只控制文件系统层面的连接条件。连接建立后，集中式 heapprofd 把 peer UID（连接对端的 UID）、会话配置和 installer 条件交给 `CanProfile()`，再按 UID 类型决定是否查 `packages.list`。能连上 socket 不代表有权采集目标进程。
+`/dev/socket/heapprofd` 的 socket mode 只控制文件系统层面的连接条件。连接建立后，集中式 heapprofd 把 peer UID（连接对端的 UID）、会话配置和 installer 条件交给 `CanProfile()`，再按 UID 类型决定是否查 `packages.list`。所以连上 socket 只说明过了文件系统这一关，是否有权采集目标进程，要看后面 `CanProfile()` 的判定结果。
 
 ### native 目标的进程名匹配
 
@@ -409,7 +409,7 @@ fun requestNativeHeapProfile(
 }
 ```
 
-在场景开始前发起请求，场景结束后调用 `stopSignal.cancel()` 请求提前结束并保留已采到的数据。函数返回时，采样器可能还没接入。系统生成的 heap profile 配置没有开启周期 dump，`heap_profile_allocation.ts` 对应 dump 所代表的进程状态时间。即使查到了首尾两行，也无法据此确认第一笔和最后一笔分配发生在什么时候，或采集是否覆盖了整个场景。
+在场景开始前发起请求，场景结束后调用 `stopSignal.cancel()` 请求提前结束并保留已采到的数据。函数返回时，采样器可能还没接入。系统生成的 heap profile 配置没有开启周期 dump，`heap_profile_allocation.ts` 记录的又是 dump 所代表的进程状态时间，所以就算查到了首尾两行，第一笔和最后一笔分配发生在什么时候、采集是否覆盖了整个场景，都还要另行确认。
 
 收到回调先看 `getErrorCode()`。成功时，`ProfilingResult.getResultFilePath()` 指向应用 files 目录下的结果文件；失败时同时记录 `getErrorMessage()`，区分参数错误、并发冲突和限流。
 
@@ -516,7 +516,7 @@ adb pull /data/misc/perfetto-traces/heapprofd.pftrace
 
 采样间隔要显式设为正值。Android 10、11 上把 `sampling_interval_bytes` 设为 0 会导致目标进程崩溃；Android 17 的 producer 会拒绝采样间隔为 0 的默认 heap 配置。Android 12 起可以用 `heap_sampling_intervals` 为 `heaps` 逐项指定正值，两组长度必须一致。`all_heaps` 选择目标进程注册的所有堆，别把它写成选择所有进程的 `all`：按 proto 的警告，后者在未修改的 userdebug 系统上会导致 Zygote 启动新进程时崩溃。
 
-调整共享 buffer 时，`tools/heap_profile` 要求字节数至少为 8192、是 4096 的倍数且为 2 的幂。设备端还要按系统页大小对齐。producer 会把超过 500 MiB 的值截到 500 MiB，但 500 MiB 本身不满足环形缓冲区的 2 的幂检查，不能拿它当可用配置。Android 10、11 上，小 buffer 配合 `block_client` 还可能卡住目标进程。
+调整共享 buffer 时，`tools/heap_profile` 要求字节数至少为 8192、是 4096 的倍数且为 2 的幂。设备端还要按系统页大小对齐。producer 会把超过 500 MiB 的值截到 500 MiB，但 500 MiB 本身过不了环形缓冲区的 2 的幂检查，可用的取值还得落在 2 的幂上。Android 10、11 上，小 buffer 配合 `block_client` 还可能卡住目标进程。
 
 `min_anonymous_memory_kb` 和两项 daemon 资源上限从 Android 11 开始可用。`RssAnon` 是匿名内存中驻留在 RAM 的部分，`VmSwap` 是被换出的内存；两者相加用于约束 heapprofd 自身内存。
 
@@ -569,7 +569,7 @@ Android 12–14 的普通 App 没有 `ProfilingManager`，也没有公开 API �
 
 ### 如何判断 native heap 是否持续增长
 
-常规 native dump 按分配栈给出累计分配量和释放量，两者相减才能估计该时刻仍未释放的量。要在同一会话里看它是否持续增长，需要开启周期 dump，重复同一组操作，并在场景结束后留出观察回落的时间。单次 `ProfilingManager` 请求没有周期 dump，不能直接拿它做这种趋势对照。
+常规 native dump 按分配栈给出累计分配量和释放量，两者相减才能估计该时刻仍未释放的量。要在同一会话里看它是否持续增长，需要开启周期 dump，重复同一组操作，并在场景结束后留出观察回落的时间。单次 `ProfilingManager` 请求没有周期 dump，这种趋势对照要靠开启了周期 dump 的会话来完成。
 
 推荐记录这些关联信息：
 
@@ -584,7 +584,7 @@ anon RSS 是匿名映射当前驻留在 RAM 的大小，swap（交换）则是�
 
 下面的查询把每个已出现的 dump 时间与截至该时刻的行关联起来，没有新事件的旧 callsite 也保留。结果按 `upid`、heap、callsite 分组，排除只有 allocation 的 `com.android.art`。查询只适用于已确认带 alloc/free 语义的单一连续会话。
 
-`HeapprofdConfig` 把 `dump_at_max` 标为 Android 11 引入的选项。它输出采样堆达到峰值时的 `self_max`，不提供常规的 `self_allocated` 和 `self_freed`，不能套用这个查询。分析旧 trace 时还要注意，Perfetto 在 Android 10、11 的已知问题中都列出了峰值对象计数可能不准的情况。
+`HeapprofdConfig` 把 `dump_at_max` 标为 Android 11 引入的选项。它输出采样堆达到峰值时的 `self_max`，不提供常规的 `self_allocated` 和 `self_freed`，下面的查询套不到它身上，`dump_at_max` 的 trace 要按它自己的语义单独分析。分析旧 trace 时还要注意，Perfetto 在 Android 10、11 的已知问题中都列出了峰值对象计数可能不准的情况。
 
 ```sql
 -- Analyze one continuous, complete heap-profiling session.
@@ -638,9 +638,9 @@ heapprofd 与 PSS，我们要并排解释。两者趋势一致时，可以把调
 从 API 35 起，收到失败回调先看 `ProfilingResult` 的错误码。以 `android-17.0.0_r1` 的应用主动请求为例：
 
 - `ERROR_FAILED_RATE_LIMIT_PROCESS`：加上这次请求的成本后，调用 UID 会超出小时、天或周窗口中至少一项预算。同一 UID 下的进程共用这份预算；
-- `ERROR_FAILED_RATE_LIMIT_SYSTEM`：本次请求会超出全机预算，或系统还没加载完限流记录、加载失败。单看错误码无法断定全机预算已耗尽；
+- `ERROR_FAILED_RATE_LIMIT_SYSTEM`：本次请求会超出全机预算，或系统还没加载完限流记录、加载失败。单看错误码，还断定不了全机预算已经耗尽；
 - `ERROR_FAILED_PROFILING_IN_PROGRESS` 表示已有不兼容的 profiling 会话；
-- `ERROR_FAILED_INVALID_REQUEST`：检查请求类型是否有效、heap profile 是否被关闭，以及是否传入了不支持的参数。已识别的采样间隔、时长和缓冲区大小超出范围时，`Configs` 会取最近的边界值，缓冲区大小还会向上对齐到 4 KiB 的倍数。
+- `ERROR_FAILED_INVALID_REQUEST`：检查请求类型是否有效、heap profile 是否被关闭，以及是否传入了不支持的参数。已识别的采样间隔、时长和缓冲区大小超出范围时，`Configs` 会取范围内离它最近的值，缓冲区大小还会向上对齐到 4 KiB 的倍数。
 
 命中限流后立即重试通常仍会失败，应用应记录错误分类，等待下一次有诊断价值的场景。若进程在采集期间退出，服务会尝试停止采集。已有结果未能送达时，应用下次通过 `registerForAllProfilingResults()` 注册全局回调，才有机会收到补发的结果。
 
@@ -664,7 +664,7 @@ memory 或 CPU guardrail 命中也会关闭 data source。检查阈值时要区�
 
 #### 栈缺帧或符号缺失
 
-先查 [Perfetto 已知问题](https://perfetto.dev/docs/data-sources/native-heap-profiler#known-issues)。Android 10、11 的 64 位设备不能用 heapprofd 采 32 位进程，启动期采样也可能缺少部分帧名。Android 10 上的 heapprofd 还不支持 x86 和 x86_64。Android 12、13 上如果 Java 栈顶只剩一个 `unknown`，要核对 ART 模块版本；Android 13 QPR1 已修复这个问题。
+先查 [Perfetto 已知问题](https://perfetto.dev/docs/data-sources/native-heap-profiler#known-issues)。Android 10、11 的 64 位设备上，heapprofd 采不到 32 位进程，启动期采样也可能缺少部分帧名。Android 10 上的 heapprofd 还不支持 x86 和 x86_64。Android 12、13 上如果 Java 栈顶只剩一个 `unknown`，要核对 ART 模块版本；Android 13 QPR1 已修复这个问题。
 
 其他常见原因包括缺少 Build ID 对应符号、栈展开信息被裁剪、JIT/AOT frame 缺少可用元数据、相同代码折叠，以及 trace 与符号包版本不一致。其中相同代码折叠指编译器或链接器把内容相同的函数实现合并到同一地址，会让一个地址对应多个候选符号。
 
@@ -755,9 +755,9 @@ heapprofd 不会把 heap payload（堆中对象或缓冲区的原始内容）复
 
 内核接口与挂载选项可在 [`Documentation/filesystems/proc.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst) 中核对。
 
-### 普通应用的访问边界
+### 普通应用的访问范围
 
-#### 普通应用读不到全局 CPU 节点
+#### 全局 CPU 节点的访问限制
 
 普通应用读不到全局节点，是策略写死的结果。`app_neverallows.te` 使用 neverallow 规则，明确禁止所有普通应用域读取 `proc_stat` 和 `proc_loadavg`。neverallow 是 SELinux 在策略编译阶段强制检查的禁止项。该规则覆盖不同 `targetSdk` 对应的 `untrusted_app_*` 域，降低 `targetSdk` 也换不回 `/proc/stat`。
 
@@ -765,7 +765,7 @@ heapprofd 不会把 heap payload（堆中对象或缓冲区的原始内容）复
 
 进程目录层面还有一道隔离。Android 的 `/proc` 使用 `hidepid=2` 隐藏其他 UID 的进程目录；系统启动最早的 first-stage init 阶段就以 `gid=AID_READPROC` 挂载 procfs。获得 `AID_READPROC` 组的受信进程可按策略读取更多目录。
 
-普通应用能否看到其他 UID 的进程目录，要看 procfs 挂载选项和平台策略。Android 10 对 `/proc/net` 的限制适用于设备上的所有应用，与 `targetSdk` 无关，也不能用来解释 `/proc/<pid>` 为什么不可见。需要网络状态或统计数据时，按用途选用 `ConnectivityManager` 或 `NetworkStatsManager`。
+普通应用能否看到其他 UID 的进程目录，要看 procfs 挂载选项和平台策略。Android 10 对 `/proc/net` 的限制适用于设备上的所有应用，与 `targetSdk` 无关；`/proc/<pid>` 为什么不可见，要用上一段的挂载选项和平台策略来解释，和这条限制是两回事。需要网络状态或统计数据时，按用途选用 `ConnectivityManager` 或 `NetworkStatsManager`。
 
 按调用方分开看，各自适合依赖和不该依赖的数据如下：
 
@@ -784,7 +784,7 @@ heapprofd 不会把 heap payload（堆中对象或缓冲区的原始内容）复
 - [`first_stage_init.cpp` 的 procfs 挂载参数](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/init/first_stage_init.cpp)
 - [Android 10 对 `/proc/net` 的公开说明](https://developer.android.com/about/versions/10/privacy/changes#proc-net-filesystem)
 
-### `/proc/stat`：全机 CPU 容量口径
+### `/proc/stat`：全机 CPU 容量的统计方式
 
 possible CPU 是内核可能管理的逻辑 CPU 集合，其中可以包含当前离线成员；online CPU 则是此刻参与调度的子集。平台进程读取 `/proc/stat` 时，首行汇总所有 possible CPU 的累计值，后续 `cpu0`、`cpu1` 等行只列出 online CPU。首行字段顺序为：
 
@@ -975,7 +975,7 @@ TID 是系统为线程分配的数字 ID，`/proc/<pid>/task/<tid>/stat` 与进�
 
 ### `ProcessCpuTracker` 的准确模型
 
-`ProcessCpuTracker` 位于 `com.android.internal.os`，是系统框架内部类，不属于 SDK API。Android 17 源码直接声明 `public class ProcessCpuTracker`；该目录没有它继承的 `CpuTracker` 基类。
+`ProcessCpuTracker` 位于 `com.android.internal.os`，是系统框架内部类，不属于 SDK API。源码里直接声明 `public class ProcessCpuTracker`；该目录没有它继承的 `CpuTracker` 基类。
 
 我们把它的主要入口与数据结构概括如下：
 
@@ -998,9 +998,9 @@ Stats
   active, working, added, removed
 ```
 
-`base_*` 保存累计基线，`rel_*` 保存相对基线的变化。读系统 CPU dump 时要注意，`rel_minfaults` 和 `rel_majfaults` 的统计窗口可能跨过几次 `update()`，也不能从 major 次数直接推算存储 I/O 次数。
+`base_*` 保存累计基线，`rel_*` 保存相对基线的变化。读系统 CPU dump 时要注意，`rel_minfaults` 和 `rel_majfaults` 的统计窗口可能跨过几次 `update()`；也别把 major 次数直接当成存储 I/O 次数。
 
-`update()` 的返回类型为 `void`。Android 17 r1 的类也没有声明 `addCpuTime()`、`getProcessStats()` 或 `getIdleCpuTime()`；完整定义见 [`ProcessCpuTracker.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java)。
+`update()` 的返回类型为 `void`。r1 的类也没有声明 `addCpuTime()`、`getProcessStats()` 或 `getIdleCpuTime()`；完整定义见 [`ProcessCpuTracker.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java)。
 
 一次 `update()` 的流程是：
 
@@ -1013,7 +1013,7 @@ Stats
 
 对成功读到计数的已有进程，`Stats.active` 表示 CPU 累计值发生了变化。`Stats.working` 决定进程是否进入工作集合，新发现的进程也可能被标为 working。退出项会短暂设置 `removed` 后从活动列表移除。
 
-一个容易误传的细节：源码里保留了对累计计数回退的检查条件，但 Android 17 r1 把它写成 `if (true || ...)`，该分支实际总会接受读数。自建采样器遇到负差值时应丢弃样本，这与 `ProcessCpuTracker` 当前行为不同。
+一个容易误传的细节：源码里保留了对累计计数回退的检查条件，但 r1 把它写成 `if (true || ...)`，该分支实际总会接受读数。自建采样器遇到负差值时应丢弃样本，这与 `ProcessCpuTracker` 当前行为不同。
 
 #### 同一个类中也存在不同百分比定义
 
@@ -1219,7 +1219,7 @@ Linux 6.18 在 [`include/linux/mm_types.h`](https://android.googlesource.com/ker
 
 看到 `VM_FAULT_RETRY`，怎么判断这次缺页最终算哪一类？得看 arm64 的 `do_page_fault()` 从哪条路径重试。走 `mmap_lock` 路径时，重试前会设置 `FAULT_FLAG_TRIED`。只锁住单个 VMA 的快速路径则有个区别：返回 `VM_FAULT_RETRY` 时，只有同时带 `VM_FAULT_MAJOR` 才会设置 `FAULT_FLAG_TRIED`。
 
-例如，快速路径只返回 `VM_FAULT_RETRY`，退回 `mmap_lock` 路径后一次成功，返回值也不带 `VM_FAULT_MAJOR`，这次就计为 minor。反过来，带着 `FAULT_FLAG_TRIED` 成功返回就会计为 major，即使最后一步没有读页。单看 major 次数，无法判断是否发生了闪存 I/O。
+例如，快速路径只返回 `VM_FAULT_RETRY`，退回 `mmap_lock` 路径后一次成功，返回值也不带 `VM_FAULT_MAJOR`，这次就计为 minor。反过来，带着 `FAULT_FLAG_TRIED` 成功返回就会计为 major，即使最后一步没有读页。单看 major 次数，还证明不了闪存 I/O 已经发生。
 
 Android 上常见的来源有：
 
@@ -1365,7 +1365,7 @@ Perfetto 可以把 fault 增长与启动阶段、线程调度、文件 I/O、内
 adb shell 'su 0 grep -E "sched:|page_fault|vmscan|filemap|kmem|block" /sys/kernel/tracing/available_events'
 ```
 
-这条命令适用于提供 AOSP `su` 的调试设备。外层单引号让设备端 shell 收到完整命令，内层双引号把含 `|` 的正则作为一个参数交给 `grep`。先区分权限不足、文件不可读和没有匹配事件。缺少目标 tracepoint 时，可改用 Simpleperf 计数和设备支持的 Perfetto 调度或 I/O 数据。
+这条命令适用于提供 AOSP `su` 的调试设备。外层单引号让设备端 shell 收到完整命令，内层双引号把含 `|` 的正则作为一个参数交给 `grep`。结果为空时，先分清是权限不足、文件不可读，还是没有匹配的事件。缺少目标 tracepoint 时，可改用 Simpleperf 计数和设备支持的 Perfetto 调度或 I/O 数据。
 
 eBPF 程序也只能挂到设备已有且安全策略允许的位置。`kprobe` 会在内核函数或指令位置安装动态探针，BTF 描述内核类型信息，ABI 规定函数调用约定；内核升级可能改变三者依赖的符号、类型或参数布局。这些方案适合受控的系统调试环境，不适合作为普通应用的通用监控接口。
 
