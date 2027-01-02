@@ -37611,6 +37611,121 @@
       "summary": "GNSS 指标读取会重置统计，原始测量还有版本限制",
       "type": "diagnostic-side-effects",
       "updated_at": "2027-01-02T14:25:28.164136+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/03-memory-churn.md",
+      "close_note": "两条命令均用 --print-config 复现；对照 --no-block-client，区分阻塞与提前断开，补充生效时间、已知限制和关掉采样复测的办法。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-143526-idle-audit-61bd63da",
+      "created_at": "2027-01-02T14:56:10.372309+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-143526-idle-audit-61bd63da",
+      "details": "两条命令均用 --print-config 复现；对照 --no-block-client，区分阻塞与提前断开，补充生效时间、已知限制和关掉采样复测的办法。",
+      "id": "aiw-10-3-heapprofd-buffer-attribution",
+      "log_path": "logs/audit/2027-01-02-20270102-143526-idle-audit-61bd63da-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/tools/heap_profile",
+        "https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/profiling/heapprofd_config.proto",
+        "https://perfetto.dev/docs/data-sources/native-heap-profiler"
+      ],
+      "status": "fixed",
+      "summary": "r1 的 heap_profile 默认会让客户端等缓冲区，原文只写提前结束，可能把分析工具引入的等待算成 GC。",
+      "type": "tool-semantics",
+      "updated_at": "2027-01-02T14:56:10.457161+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/03-memory-churn.md",
+      "close_note": "限定 Android 12 起的帧轨道与 SurfaceView 限制，补齐旧版 View 取证、Studio 统计和 API 35 请求条件，分别说明缺失记录与无分配。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-143526-idle-audit-61bd63da",
+      "created_at": "2027-01-02T14:56:10.544129+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-143526-idle-audit-61bd63da",
+      "details": "限定 Android 12 起的帧轨道与 SurfaceView 限制，补齐旧版 View 取证、Studio 统计和 API 35 请求条件，分别说明缺失记录与无分配。",
+      "id": "aiw-10-3-frame-and-heap-coverage",
+      "log_path": "logs/audit/2027-01-02-20270102-143526-idle-audit-61bd63da-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://perfetto.dev/docs/data-sources/frametimeline",
+        "https://developer.android.com/topic/performance/tracing",
+        "https://developer.android.com/studio/profile/record-java-kotlin-allocations",
+        "https://developer.android.com/studio/profile/capture-heap-dump",
+        "https://developer.android.com/reference/android/os/ProfilingManager"
+      ],
+      "status": "fixed",
+      "summary": "把 FrameTimeline 列为所有版本必需轨道，未区分分配累计、堆占用、快照覆盖和线上分析接口门槛。",
+      "type": "availability",
+      "updated_at": "2027-01-02T14:56:10.630414+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/03-memory-churn.md",
+      "close_note": "核对 System.gc 到 JVM_GC 的传递和跳过条件，以及 CMC 的自动选择、迟到的 SIGBUS、根翻转暂停与进程日志。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-143526-idle-audit-61bd63da",
+      "created_at": "2027-01-02T14:56:10.716592+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-143526-idle-audit-61bd63da",
+      "details": "核对 System.gc 到 JVM_GC 的传递和跳过条件，以及 CMC 的自动选择、迟到的 SIGBUS、根翻转暂停与进程日志。",
+      "id": "aiw-10-3-art-request-and-phase-guards",
+      "log_path": "logs/audit/2027-01-02-20270102-143526-idle-audit-61bd63da-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/System.java",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/openjdkjvm/OpenjdkJvm.cc",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/heap.cc",
+        "https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/collector/mark_compact.cc"
+      ],
+      "status": "fixed",
+      "summary": "显式 GC 请求、收集器选择与暂停阶段缺少条件，调用次数和相同平台 API 都不能确定实际 GC 行为。",
+      "type": "source-branch",
+      "updated_at": "2027-01-02T14:56:10.801427+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/03-memory-churn.md",
+      "close_note": "按实际重绘、StringBuilder 内容及 Bitmap 的存储与所有权判断分配。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-143526-idle-audit-61bd63da",
+      "created_at": "2027-01-02T14:56:10.883661+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-143526-idle-audit-61bd63da",
+      "details": "按实际重绘、StringBuilder 内容及 Bitmap 的存储与所有权判断分配。",
+      "id": "aiw-10-3-allocation-example-bounds",
+      "log_path": "logs/audit/2027-01-02-20270102-143526-idle-audit-61bd63da-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/develop/ui/views/layout/custom-views/optimizing-view",
+        "https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/StringBuilder.java",
+        "https://developer.android.com/topic/performance/graphics/manage-memory"
+      ],
+      "status": "fixed",
+      "summary": "示例把绘制回调次数等同帧数、把空结果也算作新字符串，并泛化了图片池归还规则。",
+      "type": "example-scope",
+      "updated_at": "2027-01-02T14:56:10.967155+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch10-memory-perf/03-memory-churn.md",
+      "close_note": "指明两种 SlotTable、Stable 三项约束、1.5.0 原始状态入口及 forward write 保留条件，区分 alpha 说明和 RC 的 AAR 元数据。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-143526-idle-audit-61bd63da",
+      "created_at": "2027-01-02T14:56:11.050014+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-143526-idle-audit-61bd63da",
+      "details": "指明两种 SlotTable、Stable 三项约束、1.5.0 原始状态入口及 forward write 保留条件，区分 alpha 说明和 RC 的 AAR 元数据。",
+      "id": "aiw-10-3-compose-runtime-contracts",
+      "log_path": "logs/audit/2027-01-02-20270102-143526-idle-audit-61bd63da-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-android/1.12.0-rc01/runtime-android-1.12.0-rc01-sources.jar",
+        "https://developer.android.com/jetpack/androidx/releases/compose-runtime",
+        "https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime-android/1.12.0-rc01/runtime-android-1.12.0-rc01.module",
+        "https://developer.android.com/develop/ui/compose/performance/stability/strongskipping",
+        "https://dl.google.com/dl/android/maven2/androidx/compose/runtime/runtime/1.5.0/runtime-1.5.0-sources.jar"
+      ],
+      "status": "fixed",
+      "summary": "Compose 源码类名与发布说明术语、Stable 约束、原始状态版本和派生状态保留条件需要分开。",
+      "type": "library-version",
+      "updated_at": "2027-01-02T14:56:11.137805+08:00"
     }
   ],
   "schema_version": 1
