@@ -36486,6 +36486,9 @@
     },
     {
       "chapter": "src/part5-app/ch23-memory-practice/03-native-virtual-memory-optimization.md",
+      "close_note": "23.3 把五处独立标记改成对应函数和分支的行号链接；用 VirtualThread.park() 解释 pinning 时何时会阻塞承载线程。核对 android-17.0.0_r1：androidprocheaps.cpp:56–76、heapprofd.rc:43–53、sampler.h:56–85、heapprofd_producer.cc:948–956、java_hprof_producer.cc:67–95、Scudo combined.h:1380–1452、VirtualThread.java:629–653、704–729。目标两节按 style_lint 原算法复算均为 0。章节转 ready-for-review，未修改其他章节。详见 logs/rework/2027-01-02-20270102-213526-rework-91863483-rework.md。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20270102-213526-rework-91863483",
       "created_at": "2027-01-01T14:08:20.172044+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20270101-140026-cn-rewrite-9186348384205d63",
@@ -36494,10 +36497,10 @@
       "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270101-140026-cn-rewrite-9186348384205d63.evidence.json",
       "severity": "P3",
       "source_paths": [],
-      "status": "open",
+      "status": "fixed",
       "summary": "第 4 轮 cn-rewrite 确认的结构下限：5 行 [源码锚点: …] 来源标记与 pinning 括注内的「无法」让两个 H2 停在 1.0 / 0.3，compare 只剩「我们」+1",
       "type": "style-jargon-floor",
-      "updated_at": "2027-01-01T14:08:20.172044+08:00"
+      "updated_at": "2027-01-02T21:44:37.009503+08:00"
     },
     {
       "chapter": "src/part5-app/ch23-memory-practice/02-memory-leak-governance.md",
