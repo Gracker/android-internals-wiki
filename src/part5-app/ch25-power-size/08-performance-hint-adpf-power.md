@@ -134,7 +134,6 @@ Java 侧的一次调用要穿过大半个系统：先经 Android framework（系
 
 对照这张表，我们把三件事依次过一遍：这段工作能否定义周期、周期是否留有余量、线程身份是否稳定。三项全部成立，还要确认当前 UID 状态允许 Session 生效，再考虑 Power Efficiency Mode。r1 的 `isUidForeground()` 以 `procState <= PROCESS_STATE_IMPORTANT_FOREGROUND` 判断，进程进入更低重要级，Session 就会暂停。所以表里的“后台批处理”说的是业务任务的性质；普通的缓存/后台进程想用上提示，先得过进程状态这一关，WorkManager 也不会因此获得额外后台额度。
 
-
 落到具体场景：游戏帧循环通常先保证帧 deadline，Power Efficiency Mode 只适合已经确认有稳定余量的子线程，例如资源准备、后台 AI、低优先级物理预计算。后台计算更关注吞吐与能耗的平衡，较长目标耗时、固定处理批次加上能效提示，是比较典型的配置。
 
 ## ADPF Session 的线程集合与生命周期
@@ -220,7 +219,6 @@ class PowerEfficientBatchWorker(
 
 长期循环仍须自行检查取消并拆成有界周期，别把工作转交到其他线程后提前返回。`finally` 仅上报正的已耗时。上报失败时，原业务异常保留为主异常；失败、取消和上报失败三种情况，都需要业务侧记录。
 
-
 多线程批处理可以登记多个 TID，前提是线程身份已经稳定。`Dispatchers.IO` 这类弹性线程池会在不同 TID 之间迁移协程，直接登记进 Session，系统收到的线程集合就会与真实负载脱节。协程迁移的细节展开在下一小节。
 
 ### 协程迁移与 TID 所有权
@@ -266,8 +264,7 @@ AOSP `android-17.0.0_r1` 里，`SystemHealthManager.getSupportedPowerMonitors()`
 
 `PowerMonitorReadings.getConsumedEnergy(powerMonitor)` 返回本次开机以来的累计能耗，单位是微瓦秒（μWs，数值上等于微焦耳 μJ）；读数从开机重新累计，包含电池供电和插电状态下的总能耗。`getTimestampMillis(powerMonitor)` 返回快照时刻，时间基准采用包含深度睡眠时间的 `SystemClock.elapsedRealtime()`。找不到对应监测项时，r1 的 `getConsumedEnergy()` 返回 `ENERGY_UNAVAILABLE = -1`，`getTimestampMillis()` 则返回 `0`；这两个哨兵值含义不同，读代码时要分开处理。
 
-
-拿到读数之后还有新鲜度问题。Android 17 r1 的内部实现给读数规定了新鲜度和精度上限：普通调用方拿到的是 `MAX_POWER_MONITOR_AGE_MILLIS = 20_000` 的缓存；持有隐藏系统权限 `ACCESS_FINE_POWER_MONITORS` 的调用方走另一组状态缓存，最大年龄 `250 ms`。这个权限只面向系统签名、特权或开发场景，普通第三方应用拿不到。20 秒和 250 ms 都是 r1 的实现细节，公开 API 对其他版本与设备没有这样的承诺。
+拿到读数之后还有新鲜度问题。r1 的内部实现给读数规定了新鲜度和精度上限：普通调用方拿到的是 `MAX_POWER_MONITOR_AGE_MILLIS = 20_000` 的缓存；持有隐藏系统权限 `ACCESS_FINE_POWER_MONITORS` 的调用方走另一组状态缓存，最大年龄 `250 ms`。这个权限只面向系统签名、特权或开发场景，普通第三方应用拿不到。20 秒和 250 ms 都是 r1 的实现细节，公开 API 对其他版本与设备没有这样的承诺。
 
 <!-- gracker-diagram: a281-07-coarse-cache-versus-fine-cache -->
 ![高频调用PowerMonitor通常只是重复取缓存](../../assets/diagrams/ch25/a281-07-coarse-cache-versus-fine-cache.png)
@@ -275,7 +272,6 @@ AOSP `android-17.0.0_r1` 里，`SystemHealthManager.getSupportedPowerMonitors()`
 图：以返回时间戳判定是否新快照，首次/过期才刷新；不要靠高频轮询提高能量精度。
 
 普通路径与精细路径在返回累计值前都会经过 `IntervalRandomNoiseGenerator`，以降低公开读数在时间和数值上的精度。在 r1 中，下界为 `max(上一次原始读数, 当前原始读数 - 10_000_000 μWs)`，系统在该下界与当前读数之间返回按 UID 稳定的随机值；`10_000_000 μWs` 等于 `10 J`。下一次底层刷新前，同一 UID 会得到同一个扰动样本。公开读数适合较长实验窗口和重复对照，一次短任务的前后差值达不到精密能量计的精度。
-
 
 两次快照要来自同一次开机、同一组监测项，这一步得由调用方先保证；跨重启拼出来的组合，这个纯函数只能识别出一部分。它负责的是后一半：检查采样时刻、有效值和单调性后计算累计值差；同一缓存快照、不可用读数或累计值回退都会返回空结果。
 
@@ -397,7 +393,6 @@ data_sources: {
 - 热状态进入 thermal throttling 的时间点不早于对照组；长时任务至少运行到温度进入稳定区间后再判断。
 - 按设备型号、SoC、系统版本、刷新率、充电状态和温度起点分别统计结果，不把 Pixel 上的电源轨名称或收益外推到其他厂商设备。
 
-
 如果只能拿到 `PowerMonitor` 空列表，实验仍可继续，结论范围相应收窄：用 Perfetto 电源轨、Android Studio Power Profiler、系统电量统计 `BatteryStats`、CPU 时间和任务耗时互相验证，`PowerMonitor` 读数带来的收益就先不写。
 
 ## 小流量发布与指标设计
@@ -443,12 +438,11 @@ Power Efficiency Mode 的开关同样要按设备型号来。小流量实验中�
 
 热状态进入高档位前主动降低批处理并发，通常比等系统开始 thermal throttling 后再恢复更可控。阈值和收益必须来自具体设备实验，固定温度不具备跨设备意义。
 
-
 ## 常见误区
 
 ### 误区一：`setPreferPowerEfficiency(true)` 等于省电收益
 
-它只表达调度偏好。只有 `PowerMonitor`、Perfetto、`BatteryStats` 或 Power Profiler 的数据能证明收益，而且结论必须限定为“启用后，在某设备、某场景、某测试窗口内，单位任务能耗下降”。
+它只表达调度偏好。只有 `PowerMonitor`、Perfetto、`BatteryStats` 或 Power Profiler 的数据能证明收益，所以我们的结论必须限定为“启用后，在某设备、某场景、某测试窗口内，单位任务能耗下降”。
 
 ### 误区二：把输入和渲染线程也标成节能优先
 
@@ -456,11 +450,11 @@ Power Efficiency Mode 的开关同样要按设备型号来。小流量实验中�
 
 ### 误区三：PowerMonitor 的电源轨名称能跨设备对比
 
-`POWER_MONITOR_TYPE_MEASUREMENT` 的电源轨由设备厂商定义，同名电源轨对应的硬件范围未必相同。跨设备比较只看同一业务指标，按同类设备分别统计；电源轨绝对值留在各自设备的语境里，放进同一份排名没有意义。
+`POWER_MONITOR_TYPE_MEASUREMENT` 的电源轨由设备厂商定义，同名电源轨对应的硬件范围未必相同。跨设备比较时我们只看同一业务指标，按同类设备分别统计；电源轨绝对值留在各自设备的语境里，放进同一份排名没有意义。
 
 ### 误区四：插电测试不影响结论
 
-Perfetto 文档说明，电池计数器在 USB 插电时会反映充电电流，实验室功耗测试要隔离充电状态。电源轨计数器位于电池下游，不直接受充放电方向影响，但测试仍要记录 USB、电量、屏幕亮度和温度起点。
+Perfetto 文档说明，电池计数器在 USB 插电时会反映充电电流，实验室功耗测试要隔离充电状态。电源轨计数器位于电池下游，不直接受充放电方向影响，但我们的测试仍要记录 USB、电量、屏幕亮度和温度起点。
 
 ## 源码追踪：系统服务与 Power HAL 的协作
 
@@ -475,10 +469,10 @@ Perfetto 文档说明，电池计数器在 USB 插电时会反映充电电流，
 系统通过 `HintManagerService` 统一管理所有 ADPF 会话，职责有三：
 
 - **会话生命周期管理**：维护 UID → Binder token（会话句柄）→ Session 的映射，处理会话的创建、更新和清理。
-- **CPU/GPU headroom 查询**：headroom 表示当前还可分配的计算能力余量。`SystemHealthManager` 通过 `IHintManager` 转发到 Power HAL 的 `getCpuHeadroom()` / `getGpuHeadroom()`。Java API 在支持时返回 0–100 的有效值，暂时无数据可返回 `Float.NaN`，0 表示没有更多可分配资源；设备不支持则抛 `UnsupportedOperationException`，CPU 参数、TID 归属或亲和性不符合契约也各有对应的异常，读的时候要把这些异常和 `Float.NaN` 分开看。HAL 的 `CpuHeadroomResult` / `GpuHeadroomResult` 也只暴露 `globalHeadroom`，负载、温度或频率明细一概没有。
+- **CPU/GPU headroom 查询**：headroom 表示当前还可分配的计算能力余量。`SystemHealthManager` 通过 `IHintManager` 转发到 Power HAL 的 `getCpuHeadroom()` / `getGpuHeadroom()`。Java API 在支持时返回 0–100 的有效值，暂时无数据可返回 `Float.NaN`，0 表示没有更多可分配资源；设备不支持则抛 `UnsupportedOperationException`，CPU 参数、TID 归属或亲和性不符合契约也各有对应的异常，我们读的时候要把这些异常和 `Float.NaN` 分开看。HAL 的 `CpuHeadroomResult` / `GpuHeadroomResult` 也只暴露 `globalHeadroom`，负载、温度或频率明细一概没有。
 - **按版本选择能力**：根据 Power HAL 版本调整可用提示和调度策略。
 
-`HintManagerService` 的内部实现细节（如状态映射结构、清理间隔）会随版本变化，应以对应源码版本标签为准；引用范围不包含主开发分支特有的内部代码。
+`HintManagerService` 的内部实现细节（如状态映射结构、清理间隔）会随版本变化，所以我们引用时应以对应源码版本标签为准；引用范围不包含主开发分支特有的内部代码。
 
 **Power HAL 版本差异**：
 
@@ -501,7 +495,7 @@ Perfetto 文档说明，电池计数器在 USB 插电时会反映充电电流，
 ML_ACC,
 ```
 
-源文件没有给 `ML_ACC` 写显式整数。HAL 与系统代码引用生成的 `Boost.ML_ACC`，从排列位置推导数值是靠不住的。应用公开 API 也不直接发送这个 boost，所以别把它当成应用侧通用的 NPU（Neural Processing Unit，神经网络处理器）加速开关。
+源文件没有给 `ML_ACC` 写显式整数。HAL 与系统代码引用生成的 `Boost.ML_ACC`，从排列位置推导数值是靠不住的。应用公开 API 也不直接发送这个 boost，所以我们别把它当成应用侧通用的 NPU（Neural Processing Unit，神经网络处理器）加速开关。
 
 厂商可以在自己的受控路径中决定是否实现该类型以及如何映射到芯片策略，但 AOSP 枚举本身不承诺 CPU、GPU、NPU 频率或持续时间。
 
@@ -540,12 +534,11 @@ enum SessionMode {
 }
 ```
 
-`GRAPHICS_PIPELINE` 属于 `SessionMode`，`SessionTag` 里找不到它。应用这边走的是另一层接口：Java SDK 的 `PerformanceHintManager.createHintSession(int[], long)` 不接受 HAL tag 或 mode，`setPreferPowerEfficiency(true)` 由系统映射为能效模式；Android 16 起的 NDK `ASessionCreationConfig` 提供 `setGraphicsPipeline()`、`setUseAutoTiming()` 和 `setPreferPowerEfficiency()` 等高层开关，HAL 枚举整数交给编译器处理。公开 NDK 接口里也没有任意挑选 `SessionTag` 或 `AUDIO_PERFORMANCE` 的入口。
-
+`GRAPHICS_PIPELINE` 属于 `SessionMode`，`SessionTag` 里找不到它。我们写应用时走的是另一层接口：Java SDK 的 `PerformanceHintManager.createHintSession(int[], long)` 不接受 HAL tag 或 mode，`setPreferPowerEfficiency(true)` 由系统映射为能效模式；Android 16 起的 NDK `ASessionCreationConfig` 提供 `setGraphicsPipeline()`、`setUseAutoTiming()` 和 `setPreferPowerEfficiency()` 等高层开关，HAL 枚举整数交给编译器处理。公开 NDK 接口里也没有任意挑选 `SessionTag` 或 `AUDIO_PERFORMANCE` 的入口。
 
 ### 电源状态跟踪与统计
 
-`HintManagerService` 还注册了 `ADPF_SYSTEM_COMPONENT_INFO`、`ADPF_SESSION_SNAPSHOT` 和 `ADPF_SUPPORT_INFO` 等 statsd pull atom（由 statsd 主动拉取的结构化统计记录）。会话快照按 UID 与 `SessionTag` 记录最大并发会话数、最大线程数、能效会话数、目标耗时分布和图形管线会话数；支持信息还包含 Power HAL 版本，以及可用的 Session 提示、模式、FMQ、CPU/GPU headroom 能力。这些都是系统统计接口，不是应用的公开诊断 API。
+`HintManagerService` 还注册了 `ADPF_SYSTEM_COMPONENT_INFO`、`ADPF_SESSION_SNAPSHOT` 和 `ADPF_SUPPORT_INFO` 等 statsd pull atom（由 statsd 主动拉取的结构化统计记录）。会话快照按 UID 与 `SessionTag` 记录最大并发会话数、最大线程数、能效会话数、目标耗时分布和图形管线会话数；支持信息还包含 Power HAL 版本，以及可用的 Session 提示、模式、FMQ、CPU/GPU headroom 能力。这些都是系统统计接口，留给系统统计用。
 
 ### FMQ 与系统组件开关
 
@@ -554,20 +547,20 @@ enum SessionMode {
 - `debug.sf.enable_adpf_cpu_hint`：SurfaceFlinger CPU hint 开关
 - `debug.hwui.use_hint_manager`：HWUI hint manager 开关
 
-Power HAL V5 开始提供 `getSessionChannel()`，服务端可以通过 FMQ 传递会话数据并记录是否使用。上述属性和 HAL 通道归系统组件与厂商适配管，普通应用拿它们当运行时开关是用错了方向。
+Power HAL V5 开始提供 `getSessionChannel()`，服务端可以通过 FMQ 传递会话数据并记录是否使用。上述属性和 HAL 通道归系统组件与厂商适配管；我们在普通应用里把它们当运行时开关，是用错了方向。
 
 ### PowerStatsService 完整数据通路（系统服务 → IPowerStats HAL → statsd）
 
-`SystemHealthManager.getPowerMonitorReadings()` 最终进入 `IPowerStatsService.Stub`。Binder 入口记下调用方 UID 后，把工作投递给 `PowerStatsService` 的 Handler（消息队列执行器），避免在 Binder 线程中直接访问 HAL。服务根据监测项类型分别调用：
+我们跟着一次读数往里看：`SystemHealthManager.getPowerMonitorReadings()` 最终进入 `IPowerStatsService.Stub`。Binder 入口记下调用方 UID 后，把工作投递给 `PowerStatsService` 的 Handler（消息队列执行器），避免在 Binder 线程中直接访问 HAL。服务根据监测项类型分别调用：
 
 - `IPowerStats.getEnergyConsumed()`：读取建模能耗消费者；
 - `IPowerStats.readEnergyMeter()`：读取直接测量的 ODPM 通道。
 
-读数从哪来？Android 17 r1 为普通读数和精细读数维护两组 `PowerMonitorState`：普通调用方的最大缓存年龄是 `20_000 ms`，持有隐藏系统权限 `ACCESS_FINE_POWER_MONITORS` 的调用方用 `250 ms`。当所选监测项中最早的时间戳为 0，或其年龄超过对应阈值，服务才更新能耗消费者与能量测量值；调用频率高于阈值，只会反复拿到缓存，底层采样频率不随之变化。
+读数从哪来？r1 为普通读数和精细读数维护两组 `PowerMonitorState`：普通调用方的最大缓存年龄是 `20_000 ms`，持有隐藏系统权限 `ACCESS_FINE_POWER_MONITORS` 的调用方用 `250 ms`。当所选监测项中最早的时间戳为 0，或其年龄超过对应阈值，服务才更新能耗消费者与能量测量值；调用频率高于阈值，只会反复拿到缓存，底层采样频率不随之变化。
 
 读数更新后，服务在上一次原始累计值与当前原始累计值之间生成按 UID 稳定的随机返回值。下界不会低于 `current - 10_000_000 μWs`，也不会低于 `prevEnergyUws`；上界是当前原始值。因为 `1 μWs = 1 μJ`，该常量对应 `10 J`，不是 `10 MJ`。这段逻辑降低了公开读数在时间与数值上的精度，也解释了相邻窗口为何可能出现零差值或波动。
 
-`LocalService` 另有 `getEnergyConsumedAsync()`、`getStateResidencyAsync()` 和 `readEnergyMeterAsync()` 三个系统内部入口，返回 `CompletableFuture`（稍后完成的异步结果）。`getEnergyConsumedAsync()` 发现 HAL 返回的消费者数量少于请求时，会记录严重级别日志 `Slog.wtf`，随后仍用已有数组完成异步结果。应用 `getPowerMonitorReadings()` 的错误语义要看 `IPowerStatsService` 的结果码和 `OutcomeReceiver` 约定，这条内部路径要分开读。
+`LocalService` 另有 `getEnergyConsumedAsync()`、`getStateResidencyAsync()` 和 `readEnergyMeterAsync()` 三个系统内部入口，返回 `CompletableFuture`（稍后完成的异步结果）。`getEnergyConsumedAsync()` 发现 HAL 返回的消费者数量少于请求时，会记录严重级别日志 `Slog.wtf`，随后仍用已有数组完成异步结果。应用 `getPowerMonitorReadings()` 的错误语义要看 `IPowerStatsService` 的结果码和 `OutcomeReceiver` 约定，这条内部路径我们要分开读。
 
 `StatsPullAtomCallbackImpl` 根据 HAL 提供的信息注册两个 statsd 拉取记录：
 
@@ -576,13 +569,11 @@ Power HAL V5 开始提供 `getSessionChannel()`，服务端可以通过 FMQ 传�
 
 回调通过 `ConcurrentUtils.DIRECT_EXECUTOR` 执行，再等待 Handler 侧的异步结果，超时上限为 `2_000 ms`；异常、超时或空结果一律返回 `PULL_SKIP`。`ON_DEVICE_POWER_MEASUREMENT` 只接收 `durationMs == timestampMs` 的样本，表示能量累计区间从开机开始；缩写成“两个字段为 0”会丢掉“从开机开始”这层含义。
 
-
 `PowerStatsLogger` 使用三个 Handler 消息，分别采集 meter 直接测量值、model 建模值（model）和 residency 状态驻留时间，存入 `/data/system/powerstats/`；日志前缀是 `log.powerstats.meter.0`、`log.powerstats.model.0` 与 `log.powerstats.residency.0`。`PowerStatsDataStorage` 通过 `FileRotator` 每 4 小时轮转并保留 48 小时，并不固定写成六个 `.pb` 文件。
 
 `meterCache`、`modelCache`、`residencyCache` 保存 HAL 元信息的序列化快照（例如 Channel、EnergyConsumer、PowerEntity 的 proto bytes）用于识别元信息是否变化；元信息一变，对应旧日志随之删除。这些缓存经 `AtomicFile` 更新，临时文件名属于实现细节，别拿它当稳定存储格式。
 
-写入前，`adjustTimeSinceBootToEpoch()` 用服务启动时记录的墙钟时间基准，把 HAL 的开机时间戳换算到墙钟时间线，方便事件报告排序。不过 HAL 的能量和状态驻留时间（residency）都以本次开机为起点，累计能量跨重启直接相减，得到的差值没有意义。
-
+写入前，`adjustTimeSinceBootToEpoch()` 用服务启动时记录的墙钟时间基准，把 HAL 的开机时间戳换算到墙钟时间线，方便事件报告排序。不过 HAL 的能量和状态驻留时间（residency）都以本次开机为起点，我们把跨重启的累计能量直接相减，得到的差值没有意义。
 
 再往 HAL 看，`IPowerStats.aidl` 是带 `@VintfStability` 的接口，定义六个方法：`getPowerEntityInfo()`、`getStateResidency()`、`getEnergyConsumerInfo()`、`getEnergyConsumed()`、`getEnergyMeterInfo()` 与 `readEnergyMeter()`。`Channel` 包含 `id`、`name`、`subsystem`；framework 只透传后两个厂商自定义字符串，不解释其含义。`EnergyMeasurement` 包含 `id`、`timestampMs`、`durationMs`、`energyUWs`，其中时间使用 `CLOCK_BOOTTIME`，能量单位是 μWs。
 
@@ -598,6 +589,8 @@ DeviceConfig（系统动态配置）里的 `battery_stats/power_monitor_api_enab
 > 源码锚点覆盖 `PowerStatsService.java`、`IntervalRandomNoiseGenerator.java`、`StatsPullAtomCallbackImpl.java`、`PowerStatsLogger.java`、`PowerStatsDataStorage.java`、`IPowerStatsService.aidl`、`PowerMonitor.java`、`PowerMonitorReadings.java`、`IPowerStats.aidl`、`Channel.aidl` 与 `EnergyMeasurement.aidl`，均以 `android-17.0.0_r1` 为准。
 
 ### 版本演进总结
+
+到这里，我们按 Android 版本把系统层能力和硬件协同增强对一遍：
 
 | Android 版本 | 系统层能力 | 硬件协同增强 |
 |-------------|----------|-------------|
