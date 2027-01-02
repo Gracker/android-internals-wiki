@@ -2,11 +2,12 @@
 title: Native 与虚拟内存管理优化
 chapter: '23.3'
 section: '23.3'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-10-29'
 last_verified_against: Android 17 / API 37 / AOSP android-17.0.0_r1；Perfetto heapprofd；Android NDK 内存调试、MTE、GWP-ASan、Scudo 与 16 KiB 官方文档；ART/Bionic 线程退出与栈回收、ThreadLocal 和线程池生命周期
 last_source_verified_at: '2026-10-29T18:40:00+08:00'
+last_rework_at: '2027-01-02T21:40:26+08:00'
 last_idle_audit_at: '2026-10-29T18:40:00+08:00'
 last_review_finalize_at: '2026-08-15T07:14:34+08:00'
 confidence: high
@@ -32,6 +33,14 @@ sources:
 - type: aosp
   path: https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/procmeminfo.cpp
 - type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/malloc_common.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/external/scudo/+/refs/tags/android-17.0.0_r1/standalone/combined.h
+- type: aosp
+  path: https://android.googlesource.com/platform/external/scudo/+/refs/tags/android-17.0.0_r1/standalone/flags.inc
+- type: aosp
   path: https://android.googlesource.com/platform/system/memory/libmemunreachable/+/refs/tags/android-17.0.0_r1/README.md
 - type: official
   path: https://source.android.com/docs/security/test/scudo
@@ -47,6 +56,10 @@ sources:
   path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/pthread_exit.cpp
 - type: aosp
   path: https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadLocal.java
+- type: aosp
+  path: https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/VirtualThread.java
+- type: aosp
+  path: https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/virtual_thread_common.cc
 - type: aosp
   path: https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/util/concurrent/ThreadPoolExecutor.java
 - type: aosp
@@ -145,12 +158,9 @@ Java 堆没有持续增长，进程的内存占用也可能在涨。只要应用
 - **`.so` / ELF 映射**：`.so` 文件被动态链接器映射到进程地址空间后，会产生代码段、只读数据、可写数据和重定位相关页面。共享只读页面通常按 PSS 分摊，可写脏页计入当前进程。
 - **图形与硬件缓冲**：Bitmap 像素、OpenGL/Vulkan 纹理、Surface buffer（界面缓冲）、`dma-buf` 等资源可能出现在原生堆、Graphics、GL 或 memtrack 统计中。统计位置受分配方式、驱动和厂商实现影响；确认资源类型时要结合分配路径，VMA（virtual memory area，虚拟内存区域）名称只是线索。图片内存见 [23.4 Bitmap 与图片内存优化](04-bitmap-optimization.md)。
 
-这些分类在系统侧有明确的实现位置：`android_os_Debug.cpp` 的 `android_os_Debug_getDirtyPagesPid()` 调用 libmeminfo 的 `ExtractAndroidHeapStats()` 取得按 VMA 分类的统计，再把 memtrack 返回的图形数据计入相应字段。VMA 分类规则位于 `androidprocheaps.cpp`：`[heap]`、`[anon:libc_malloc]`、`[anon:scudo:]` 和 `[anon:GWP-ASan]` 等名称归入原生堆，`.so` 归入共享库，`.jar`、`.apk` 等归入对应的代码分类。Graphics 数值还可能来自 memtrack，所以 `dma-buf` 的归类要以具体实现为准。
+`android_os_Debug.cpp` 的 [`android_os_Debug_getDirtyPagesPid()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#192) 调用 libmeminfo 的 `ExtractAndroidHeapStats()` 取得按 VMA 分类的统计，再把 memtrack 返回的图形数据计入相应字段。VMA 分类规则位于 [`androidprocheaps.cpp`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/androidprocheaps.cpp#56)：`[heap]`、`[anon:libc_malloc]`、`[anon:scudo:]` 和 `[anon:GWP-ASan]` 等名称归入原生堆，`.so` 归入共享库，`.jar`、`.apk` 等归入对应的代码分类。Graphics 数值还可能来自 memtrack，所以 `dma-buf` 的归类要以具体实现为准。
 
-另外，VMA 分类和总量统计走的是两条读取路径。`androidprocheaps.cpp` 必须扫描详细的 `/proc/<pid>/smaps`，因为分类依赖每个 VMA 的名字；`ProcMemInfo::SmapsOrRollup()` 则用于计算 PSS、RSS 等聚合值，内核提供 `smaps_rollup` 时读取汇总文件，否则改读 `smaps`。汇总文件里不带逐 VMA 名称，两条路径因此各有各的用途。
-
-
-[源码锚点: AOSP `android-17.0.0_r1`, `frameworks/base/core/jni/android_os_Debug.cpp`, `system/memory/libmeminfo/androidprocheaps.cpp`, `system/memory/libmeminfo/procmeminfo.cpp`]
+另外，VMA 分类和总量统计走的是两条读取路径。`androidprocheaps.cpp` 必须扫描详细的 `/proc/<pid>/smaps`，因为分类依赖每个 VMA 的名字；[`ProcMemInfo::SmapsOrRollup()`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/procmeminfo.cpp#334) 则用于计算 PSS、RSS 等聚合值，内核提供 `smaps_rollup` 时读取汇总文件，否则改读 `smaps`。汇总文件里不带逐 VMA 名称，两条路径因此各有各的用途。
 
 四类内存对应的诊断动作也各不相同。原生堆看分配栈，`.so` 映射看装载范围、重定位和脏页，图形缓冲看图像、渲染资源与 memtrack，匿名 `mmap` 则要追踪调用方或业务设置的 VMA 名称。把它们合成一个“原生内存”数字固然省事，定位要用的线索也就跟着丢了。
 
@@ -181,16 +191,13 @@ heapprofd 是 Perfetto 的原生堆采样分析器，从 Android 10 开始可用
 
 #### 中央服务默认禁用，由采集请求按需启动
 
-`heapprofd.rc` 把 `heapprofd` 服务声明为 `disabled`：`persist.heapprofd.enable=1` 或 `traced.lazy.heapprofd=1` 时，init（Android 启动后负责管理系统服务的进程）才启动服务；两个属性都清空后，服务随之停止。
+[`heapprofd.rc`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/heapprofd.rc#43) 把 `heapprofd` 服务声明为 `disabled`：`persist.heapprofd.enable=1` 或 `traced.lazy.heapprofd=1` 时，init（Android 启动后负责管理系统服务的进程）才启动服务；两个属性都清空后，服务随之停止。
 
 默认配置支持按需拉起。我们读这段配置时留意两点。第一，`persist.heapprofd.enable=1` 也能独立启动并保持服务，所以只凭 `disabled`，证明不了任意一台设备上的服务都没在运行。第二，服务在运行，和正在持续采集也是两回事。
 
-服务启动后，`heapprofd.cc::StartCentralHeapprofd()` 从 init 进程传入的 socket（本地通信端点）取得监听端，建立 `HeapprofdProducer`，接收目标进程中分析 client 的连接。切到应用进程这一侧，`malloc_interceptor_bionic_hooks.cc` 中的 Bionic（Android 的 C 标准库与系统基础库）`MallocDispatch` 拦截 `malloc`、`free`、`calloc`、`realloc` 等入口，并通过 `AHeapProfile_registerHeap` 注册要分析的堆；这条路径不依赖 `LD_PRELOAD`。
+服务启动后，[`heapprofd.cc` 中的 `StartCentralHeapprofd()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/heapprofd.cc#61) 创建 `HeapprofdProducer`，再通过 init 传入的 socket（本地通信端点）监听目标进程中分析 client 的连接。应用进程里的 [`malloc_interceptor_bionic_hooks.cc`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/malloc_interceptor_bionic_hooks.cc#99) 通过 `AHeapProfile_registerHeap` 注册要分析的堆，借助 Bionic（Android 的 C 标准库与系统基础库）的 `MallocDispatch` 拦截 `malloc`、`free`、`calloc`、`realloc` 等入口。这条路径不依赖 `LD_PRELOAD`。
 
 这套接口属于 heapprofd 与系统分配器的内部协作面，应用 SDK 在这里找不到公共的 malloc 拦截 API。源码里的 `heapprofd_get_malloc_leak_info` 和 `heapprofd_write_malloc_leak_info` 就是显式的空实现，做 LeakCanary 或其他原生泄漏 SDK 的基础接口，指望不上它们。
-
-
-[源码锚点: Perfetto `android-17.0.0_r1`, `heapprofd.rc`, `src/profiling/memory/heapprofd.cc`, `src/profiling/memory/malloc_interceptor_bionic_hooks.cc`]
 
 #### 采集配置与采样语义
 
@@ -214,13 +221,11 @@ data_sources: {
 }
 ```
 
-Perfetto 官方文档把 `4096` 字节作为默认采样间隔。`Sampler::SampleSize()` 对小于间隔的分配使用按字节推进的概率采样，含义是长期期望每 N 字节产生一个样本；单次分配大于或等于间隔时绕过该概率路径，记录这次分配的原始大小。
+Perfetto 官方文档给出的默认采样间隔是 `4096` 字节。把间隔设为 N 字节后，[`Sampler::SampleSize()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.h#56) 对小于 N 字节的分配按字节做概率采样，长期平均每 N 字节产生一个样本。相邻两个采样点之间隔多少字节，由 [`NextSampleInterval()`](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.h#65) 调用 [`sampler.cc` 中的随机数引擎](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/sampler.cc#22) 来决定。单次分配大于或等于 N 字节时，直接记录这次分配的原始大小。
 
 估算“某个对象被记了几次”要回到这套采样语义上按概率算，没有固定的换算比例。CPU 开销也一样，要放回设备、调用栈展开成本和负载里去测，才谈得上具体的百分比。
 
 采集完成后，我们到 Perfetto UI 的 Heap Profile（堆分配视图）中看结果，火焰图按调用栈层级汇总分配。分析泄漏时，比较多个时间点仍然存活的分配及其调用栈；分析频繁申请和释放造成的分配抖动时，看累计分配量与分配频率。采样间隔越小，小分配的细节越多，事件量与运行开销也越高，所以先在目标设备上把开销测出来，再定复现窗口和采样间隔。
-
-[源码锚点: Perfetto `android-17.0.0_r1`, `src/profiling/memory/sampler.h`, `src/profiling/memory/sampler.cc`]
 
 <!-- gracker-diagram: a255-04-sampling-semantics -->
 ![按字节采样：小分配逐步推进字节间隔，可跨多个间隔](../../assets/diagrams/ch23/a255-04-sampling-semantics.png)
@@ -229,11 +234,11 @@ Perfetto 官方文档把 `4096` 字节作为默认采样间隔。`Sampler::Sampl
 
 #### 原生堆与 Java HPROF 是两条独立路径
 
-Perfetto 源码为原生 heapprofd 使用 `__SIGRTMIN + 4`，为 Java HPROF 使用 `__SIGRTMIN + 6`；Java HPROF producer 在发送信号前还会通过 `CanProfile()` 检查目标进程是否允许分析。这里的 Java HPROF 指 Perfetto 的 `android.java_hprof` / `JavaHprofProducer` 路径，其 ART 插件把 HeapGraph 直接输出在 trace 内，独立、完整的 `.hprof` 文件则由别的入口生成：`Debug.dumpHprofData()`、有权限的 `am dumpheap` 或 Studio 等入口，详见 [23.2 的产物区分](02-memory-leak-governance.md)。
+在 Perfetto 中，原生 heapprofd 使用信号 `__SIGRTMIN + 4`，Java HPROF 使用 `__SIGRTMIN + 6`。两边调用 `CanProfile()` 检查目标进程是否允许分析的时机也不同：[heapprofd 中央服务](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/heapprofd_producer.cc#948) 在处理客户端连接时检查，[Java HPROF producer](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/java_hprof_producer.cc#82) 在发送信号前检查。
+
+这里的 Java HPROF 指 Perfetto 的 `android.java_hprof` / `JavaHprofProducer` 路径，其 ART 插件把 HeapGraph 直接输出在 trace 内，独立、完整的 `.hprof` 文件则由 `Debug.dumpHprofData()`、有权限的 `am dumpheap` 或 Studio 等入口生成，详见 [23.2 的产物区分](02-memory-leak-governance.md)。
 
 原生 heapprofd 与 Java HeapGraph 使用不同的数据源、信号与权限路径，所以一条转储命令跑通了，另一条路径我们仍然单独验证。
-
-[源码锚点: Perfetto `android-17.0.0_r1`, `src/profiling/memory/heapprofd_producer.cc`, `src/profiling/memory/java_hprof_producer.cc`]
 
 ### libmemunreachable 与 malloc_debug：本地复现时补充泄漏证据
 
@@ -340,13 +345,13 @@ Android 应用的系统分配器通常由平台决定，应用自己很少去选
 | `/proc/$pid/smaps` / `showmap` | 内核 VMA 与页统计 | 匿名映射、文件映射、栈和 `.so` 分别占多少 | 每次 `malloc()` 的调用者 |
 | heapprofd / `Native Allocations` | 录制窗口内的分配、释放与栈 | 哪些路径分配、哪些样本仍存活 | 录制前分配和绕过分配器的映射 |
 
-`android_os_Debug.cpp` 直接把 `mallinfo().uordblks` 返回为 `getNativeHeapAllocatedSize()`；`libmeminfo` 则把 `[heap]`、`[anon:libc_malloc]`、`[anon:scudo:*]` 和 `[anon:GWP-ASan*]` 等 VMA 归到 Native Heap，并按页面计算 PSS/RSS。两条统计路径不同，所以分配器记录的已分配量降下来之后，原生堆 PSS 未必要同步下降。
+[`android_os_Debug.cpp`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_os_Debug.cpp#118) 直接把 `mallinfo().uordblks` 返回为 `getNativeHeapAllocatedSize()`；[`libmeminfo`](https://android.googlesource.com/platform/system/memory/libmeminfo/+/refs/tags/android-17.0.0_r1/androidprocheaps.cpp#191) 则把 `[heap]`、`[anon:libc_malloc]`、`[anon:scudo:*]` 和 `[anon:GWP-ASan*]` 等 VMA 归到 Native Heap，并按页面计算 PSS/RSS。两条统计路径不同，所以分配器记录的已分配量降下来之后，原生堆 PSS 未必要同步下降。
 
 #### `free()` 后的 RSS 回落时机
 
-业务调用 `free()` 后，这块 chunk 就交还给分配器了；分配器可以把它放进 quarantine、线程缓存或空闲结构，等待复用或批量归还操作系统。启用 quarantine 时，隔离策略会延迟复用已释放块，小块隔离和 secondary 映射缓存各有一套配置。
+业务调用 Bionic 的 [`free()`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/malloc_common.cpp#79) 后，这块 chunk 就交还给分配器了。分配器可以先把它放进线程缓存或空闲结构，留待复用或批量归还空闲页。以 Scudo 为例，[`quarantineOrDeallocateChunk()`](https://android.googlesource.com/platform/external/scudo/+/refs/tags/android-17.0.0_r1/standalone/combined.h#1380) 还会根据配置和块的大小等条件，决定是否先把它放进 quarantine，延迟复用。小块隔离和 secondary 映射缓存各有一套配置。
 
-本源码基线的 standalone `flags.inc` 把小块隔离相关默认值设为 0，是否生效仍须结合构建选项与目标进程配置。release interval 用于限制或调节向系统归还空闲页的尝试，它管的是尝试的节奏；到点之后归还是否完成、RSS 是否下降，并没有保证。
+本源码基线的 standalone [`flags.inc`](https://android.googlesource.com/platform/external/scudo/+/refs/tags/android-17.0.0_r1/standalone/flags.inc#13) 把小块隔离相关默认值设为 0，是否生效仍须结合构建选项与目标进程配置。release interval 用于限制或调节向系统归还空闲页的尝试，它管的是尝试的节奏；到点之后归还是否完成、RSS 是否下降，并没有保证。
 
 两者会影响安全检查、锁竞争、复用速度与 RSS 回落，所以这类系统配置交由平台管理就好，应用侧不要通过 `SCUDO_OPTIONS` 或 `__scudo_default_options` 把它当常规省内存开关。
 
@@ -372,8 +377,6 @@ GWP-ASan 是抽样检测；Recoverable（可恢复上报）模式写出 tombston
 Android 15 起支持 16 KiB 页面设备。按 2026-08-15 的 Google Play 规则，面向 Android 15（API 35）及以上的应用更新需要在 64 位设备上支持 16 KiB 页面；从 2027-02-01 起，不兼容的更新会被拒绝发布。兼容性检查要 ELF 加载段和 APK 内未压缩 `.so` 的 ZIP 对齐两边都做，光在 4 KiB 设备上运行一次就判定通过，是不够的。
 
 我们给第三方 `.so` 提报告时，至少保存 SDK 版本、`.so` Build ID、ABI、输入与并发、设备页大小、heapprofd 样本和相同场景的 `meminfo`。Build ID 缺失时，同名 `.so` 可能来自不同二进制，聚合出来的调用栈没有可比性。
-
-[源码锚点: AOSP `android-17.0.0_r1`, `frameworks/base/core/jni/android_os_Debug.cpp`, `system/memory/libmeminfo/androidprocheaps.cpp`, `platform/bionic/libc/bionic/malloc_common.cpp`, `platform/external/scudo`]
 
 ### 排查清单
 
@@ -638,7 +641,9 @@ CPU 密集任务的并发度可以从 CPU 核数起步；I/O 任务没有通用�
 
 `android-17.0.0_r1` 的 libcore 已包含 `Thread.ofVirtual()`、`startVirtualThread()` 和 `VirtualThread` 实现，但 [`api/current.txt`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/api/current.txt) 给创建入口标记了 `com.android.libcore.virtual_thread_api_v1` `FlaggedApi`，表示公开可用性受功能标志控制。[`ThreadBuilders.newVirtualThread()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/ThreadBuilders.java) 会检查 `ContinuationSupport.isSupported()`：支持时创建由 continuation（可暂停并恢复执行状态的运行时机制）驱动的 `VirtualThread`；不支持且调用方没有指定自定义 scheduler（任务调度器）时，创建一对一绑定平台线程的 `BoundVirtualThread`。
 
-所以“虚拟线程一定不创建 pthread、每个任务都省下 1 MiB”当不了通用结论。产品采用前，我们要确认目标镜像是否开放该 API、运行时是否支持 continuation，以及 pinning（虚拟线程因特定阻塞或同步操作而无法暂时脱离承载线程）的行为、调试工具和关键库兼容性。面向 Android 10—17 的通用实现，仍应以协程、有界线程池和结构化取消为主。
+运行时支持 continuation，虚拟线程等待时就一定能让出承载线程吗？以 [`VirtualThread.park()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/VirtualThread.java#629) 为例，发生 pinning（虚拟线程暂时被固定在承载线程上）时，`yieldContinuation()` 返回 `false`，代码转到 [`parkOnCarrierThread()`](https://android.googlesource.com/platform/libcore/+/refs/tags/android-17.0.0_r1/ojluni/src/main/java/java/lang/VirtualThread.java#704)。如果此时还需要等待，承载线程也会阻塞。
+
+所以，“虚拟线程一定不创建 pthread、每个任务都省下 1 MiB”当不了通用结论。采用前，我们要确认目标镜像是否开放该 API、运行时是否支持 continuation，再检查业务里的阻塞和同步操作是否会触发 pinning，以及调试工具和关键库是否兼容。面向 Android 10—17 的通用实现，仍应以协程、有界线程池和结构化取消为主。
 
 <!-- gracker-diagram: a255-13-virtual-thread-fallback -->
 ![虚拟线程创建入口按镜像与 continuation 支持情况分流](../../assets/diagrams/ch23/a255-13-virtual-thread-fallback.png)
