@@ -37125,6 +37125,9 @@
     },
     {
       "chapter": "src/part5-app/ch24-io-network/08-wifi-connectivity-selection.md",
+      "close_note": "24.8 L100 在流程图前合并 BSSID 的英文全称和中文释义，说明 Wi-Fi 模块如何用它匹配当前连接；L114 只用缩写。AOSP android-17.0.0_r1：WifiInfo.java:911–924、WifiNetworkSelector.java:482–485,508–521。正文与「系统怎样选出默认网络」的 regloss 均由 1 降到 0，章节转为 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20270102-093526-rework-5cc4f4d0",
       "created_at": "2027-01-02T00:12:42.116919+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20270102-000026-cn-rewrite-5cc4f4d0e1aa8baf",
@@ -37135,10 +37138,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank（run 20270102-000026-cn-rewrite-5cc4f4d0e1aa8baf）；style_lint metrics / split_h2 / strip_for_prose 按 rank 口径实时重算；scratch 合并实验 A/B/C/E + 对照 D0/D"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "24.8 BSSID 同术语两条不同括注（L99「BSSID（基本服务集标识）」/ L113「BSSID（basic service set identifier）」）构成 rank 结构下限：最差 H2「系统怎样选出默认网络」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0；compare 把两条都当受保护括注，四种合并实验全部「删除括注」，需在非 cn-rewrite 提交里人工合并",
       "type": "style-gloss",
-      "updated_at": "2027-01-02T00:12:42.116919+08:00"
+      "updated_at": "2027-01-02T09:39:40.492220+08:00"
     }
   ],
   "schema_version": 1
