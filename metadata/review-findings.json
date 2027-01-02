@@ -37726,6 +37726,27 @@
       "summary": "Compose 源码类名与发布说明术语、Stable 约束、原始状态版本和派生状态保留条件需要分开。",
       "type": "library-version",
       "updated_at": "2027-01-02T14:56:11.137805+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/03-online-troubleshooting-diagnostic-rom.md",
+      "close_note": "已按 android-17.0.0_r1 Configs.java:673–682、724–740、765–769、1064–1086 和 ProfilingService.java:1928–1944 区分时长调整、参数键与缓冲区策略校验失败；正文分别说明调用时异常、错误回调与结果投递。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-180526-0da9b53b",
+      "created_at": "2027-01-02T18:13:39.017704+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-180526-0da9b53b",
+      "details": "Android 17 的 Configs 仅对有上下限的数值按范围调整。getBufferFillPolicy 不接受未知枚举；confirmEmptyOrThrow 拒绝剩余键。ProfilingService 在配置阶段将 IllegalArgumentException 记为 ERROR_FAILED_INVALID_REQUEST。需区分参数校验失败、调用当场异常和采集后无文件。",
+      "id": "finding-4897be7b5c6e",
+      "log_path": "/Users/gracker/.hermes/state/aiw-review-finalize-apply/20270102-180526-0da9b53b.evidence.json",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java",
+        "https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java"
+      ],
+      "status": "fixed",
+      "summary": "26.3 把 ProfilingManager 参数越界统一写成自动调整，无法解释无效缓冲区策略为何导致请求失败。",
+      "type": "profiling-request-validation",
+      "updated_at": "2027-01-02T18:17:05.072411+08:00"
     }
   ],
   "schema_version": 1
