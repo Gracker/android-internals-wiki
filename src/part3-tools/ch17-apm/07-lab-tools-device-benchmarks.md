@@ -2,14 +2,14 @@
 title: 实验室测试工具与设备 Benchmark
 chapter: '17.7'
 section: '17.7'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 8 (API 26) - Android 17 (API 37)
 last_body_apply_at: '2027-01-02T09:20:20+08:00'
-last_verified: '2026-12-20'
-last_verified_against: PerfDog client, Service, network, deep analysis and Android prerequisites; Android 17 android-17.0.0_r1 SurfaceFlinger, Layer, Scheduler/FrameTimeline, ThermalManagerService, IThermal, PowerStats, ActivityThread, BatteryManager, MediaProjection and Build; android17-6.18-2026-06_r6; Perfetto FrameTimeline; Android Studio and Macrobenchmark; SoloPi v1.0.3 (47d12f4904488b9c4bab5db3b0d164a83df36519), SoloPiHarness 2.0.1 (a1c49b43d7788bb5e418594d534d69192aaf1011), Emmagee V2.5.1; Geekbench 6 Internals and 7 release; UL 3DMark 2.7.5130, PCMark 3.1.4119 and workload requirements; AnTuTu V12.0.4 and V11; Speedometer 3.1, Vellamo, AndroBench preview and CPDT; Google ML Kit AICore Developer Preview, model selection, GenerativeModel and GenAI APIs
-last_source_verified_at: '2027-01-02T09:20:20+08:00'
+last_verified: '2027-01-02'
+last_verified_against: PerfDog client, Service, network, deep analysis and Android prerequisites; Android 17 android-17.0.0_r1 SurfaceFlinger, Layer, Scheduler/FrameTimeline, ThermalManagerService, IThermal, PowerStats, ActivityThread, BatteryManager, MediaProjection and Build; android17-6.18-2026-06_r6; Perfetto FrameTimeline; Android Studio and AndroidX Benchmark 1.2.0 and 1.5.0; SoloPi v1.0.3 (47d12f4904488b9c4bab5db3b0d164a83df36519), SoloPiHarness 2.0.1 (a1c49b43d7788bb5e418594d534d69192aaf1011), Emmagee V2.5.1; Geekbench 6 Internals and Primate Labs Geekbench 7 announcement; UL 3DMark 2.7.5130, PCMark 3.1.4119 and workload requirements; AnTuTu V12.0.5, V12.0.4 and V11; Speedometer 3.1, Vellamo, AndroBench preview and CPDT; Google ML Kit AICore Developer Preview, direct model access 1.0.0, GenerateContentRequest, Candidate, GenerativeModel and GenAI APIs
+last_source_verified_at: '2027-01-02T10:31:19+08:00'
 last_deep_review_at: '2026-12-20T08:46:11+08:00'
-verification_scope_note: 2027-01-02 仅对照 Google ML Kit 文档和界面示例核对 AICore 开发者预览的启停、模型选择、首次推理与显式预热，未做真机测速。2026-12-20 对照 AndroidX Benchmark 1.2.0、1.5.0 和 android-17.0.0_r1 源码，核对被测包的 profileable 配置、启动状态、温控与能耗服务就绪条件、SQLite 事件归属。核对 SoloPi 视频差分和记录缺口、UL 测试版本及 ML Kit 模型可用性与配额限制。对照 Android 17、Android 官方文档和 SoloPi v1.0.3 源码，复核完整绘制上报时机、录屏前台服务、帧率估算、电流异常返回和平均功率算法。2026-12-18 全文、表格、图注及示例复核。按 Android 17 固定源码和工具官方资料核对图层选择、帧统计、温控与能耗范围、旧版采集失败路径、录屏授权、基准版本与设备要求。SoloPi 字段以 v1.0.3 为准，不能外推到 SoloPiHarness。Gemini Nano 的首次推理、首个 token 和应用首字上屏分别记录。仅核对文档、源码和示例语法，未安装 APK、实测设备性能或比较模型速度。
+verification_scope_note: 2027-01-02 复核全文、表格、图注和示例。对照 Google ML Kit 文档、界面示例和直接模型访问库 1.0.0 的清单与公开签名，核对设备准入、预览启停、旧版 Beta 迁移、模型选择、首次推理、预热与无可见文本的结束条件。按 Android 17 固定源码、AndroidX Benchmark、SoloPi 和工具手册抽查帧统计、温控、启动预热、功率去重、录屏及跑分版本。安兔兔下载页核至 V12.0.5。Geekbench 7 复核厂商公告，下载门槛与多核子项沿用此前核验，未重新取得详情页。2026-12-20 对照 AndroidX Benchmark 1.2.0、1.5.0 和 android-17.0.0_r1 源码，核对被测包的 profileable 配置、启动状态、温控与能耗服务就绪条件、SQLite 事件归属。核对 SoloPi 视频差分和记录缺口、UL 测试版本及 ML Kit 模型可用性与配额限制。对照 Android 17、Android 官方文档和 SoloPi v1.0.3 源码，复核完整绘制上报时机、录屏前台服务、帧率估算、电流异常返回和平均功率算法。2026-12-18 全文、表格、图注及示例复核。按 Android 17 固定源码和工具官方资料核对图层选择、帧统计、温控与能耗范围、旧版采集失败路径、录屏授权、基准版本与设备要求。SoloPi 字段以 v1.0.3 为准，不能外推到 SoloPiHarness。Gemini Nano 的首次推理、首个 token 和应用首字上屏分别记录。仅核对文档、源码、库接口和示例语法，未安装 APK、实测设备性能或比较模型速度。
 last_rework_at: '2026-12-19T13:38:01+08:00'
 confidence: medium
 tags:
@@ -251,7 +251,17 @@ sources:
   path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/os/StrictMode.java
 - type: official
   path: https://github.com/Tencent/matrix/blob/3b8293bd65d47eeea7caf1f32a3a5d4d5eab60e7/README.md
-last_review_finalize_at: '2026-12-20T12:26:08+08:00'
+- type: official
+  path: https://developers.google.com/ml-kit/release-notes#december_8_2026
+- type: official
+  path: https://dl.google.com/dl/android/maven2/com/google/mlkit/genai-prompt/1.0.0/genai-prompt-1.0.0.aar
+- type: official
+  path: https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerateContentRequest
+- type: official
+  path: https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/Candidate
+- type: official
+  path: https://www.primatelabs.com/blog/2026/07/geekbench-7/
+last_review_finalize_at: '2027-01-02T10:31:19+08:00'
 last_idle_audit_at: '2026-08-21T18:42:54+08:00'
 last_consolidated_at: '2026-08-24'
 ---
@@ -355,7 +365,7 @@ GPU 是最容易出现“设备已连接但字段缺失”的一组数据。Perf
 
 #### 目标窗口的确认
 
-视频在播，PerfDog 的 FPS 却很低，先看看选的是哪一层。`SurfaceView` 有独立的绘制 Surface，视频画面一直在更新，Activity 主窗口里的播放控件却可能没动。`TextureView` 则像普通 View 一样参与所在窗口的绘制，不单独创建窗口。一个包还可能有多个 Activity 和子进程，测试前我们至少确认：
+视频在播，PerfDog 的 FPS 却很低，先看看选的是哪一层。`SurfaceView` 有独立的绘制 Surface，视频画面一直在更新，Activity 主窗口里的播放控件却可能没动。`TextureView` 则像普通 View 一样参与所在窗口的绘制，不单独创建窗口。它要求窗口开启硬件加速，软件渲染时不会画出内容。一个包还可能有多个 Activity 和子进程，测试前我们至少确认：
 
 - 包名、进程名和前台 Activity。
 - PerfDog 当前选择的窗口或 Surface 名称。
@@ -446,7 +456,7 @@ PerfDog 的 Android Battery Power 统计的是整机，屏幕、基带（蜂窝�
 | Android Studio 的 App Inspection → Network Inspector | 查看 `HttpsURLConnection` 和 `OkHttp` 的请求、响应和调用栈 | 看不到请求不代表其他网络库没有流量 |
 | Macrobenchmark（Jetpack 宏基准测试框架） | 在受控启动和交互场景中重复测量启动与帧时序 | 第三方 App 的完整系统侧观测 |
 
-PerfDog 的深度分析也能看调度、线程状态和调用栈，但接入条件和常规采集是两套，要按深度分析自己的说明来准备。按 Android 接入说明，普通 App 用 Systrace 模式要准备 debug 包并通过 USB 连接。引擎分析另有版本和构建要求：手册列出 UE 4.24～5.4 和 Unity 5.6～2023，分别要求 development/test 包和 development 包。既然跑的是调试包，它的耗时就别并进发版基线。
+PerfDog 的深度分析也能看调度、线程状态和调用栈。普通 Android App 用 Systrace 模式要准备 debug 包，通过 USB 连接。按手册要求，上传的 Systrace 数据最多覆盖 10 分钟。长测时先用常规指标找到异常区间，再重放这段操作，只上传异常前后的片段。引擎分析另有版本和构建要求：手册列出 UE 4.24～5.4 和 Unity 5.6～2023，分别要求 development/test 包和 development 包。这些构建的耗时别并进发版基线。
 
 我们常用的流程是这样的：
 
@@ -468,6 +478,8 @@ PerfDog 的 `StartupTiming` 会重新拉起 App。要保留当前运行状态，
 如果系统报出的 TTFD 和 TTID 一样，先查 `reportFullyDrawn()` 调早了没有。`ActivityMetricsLogger.notifyFullyDrawn()` 收到上报时，如果窗口还没画完，就等窗口画完再记，取的也是首帧耗时。首页先显示占位图、再异步加载内容时，我们要对照主要内容上屏和页面可交互的时间，单凭两个数相等，判断不了首帧是否已经可用。上报过早或过晚还可能影响系统对启动过程的优化。
 
 用 Macrobenchmark 测启动，先确认要保留什么。冷启动（`COLD`）要新建进程和 Activity，温启动（`WARM`）在已有进程里新建 Activity，热启动（`HOT`）把已有 Activity 带回前台。以 1.5.0 为例，冷启动会在执行 `setupBlock` 后结束被测进程。准备阶段只放在内存里的数据，测量时已经没了。
+
+选了 `WARM` 或 `HOT`，为什么日志里比报告多启动了一次？1.5.0 在第一次正式测量前会先执行一次 `setupBlock` 和 `measureBlock` 来预热，这次不计入结果，接着还会再执行 `setupBlock`。如果脚本每次都会改账号数据，先核对预热后留下的状态，再比较第一轮耗时。
 
 编译状态也要单独记录。默认模式会在可用时安装基准配置文件（Baseline Profile），被测包需要带上这份文件和 `ProfileInstaller` 库。Android 14 以前，普通 `user` 系统上重置编译状态可能要重装 APK，别假定测试账号还在。用真机测，避开低电量；模拟器和低电量都可能触发框架报错。
 
@@ -598,7 +610,7 @@ adb shell dumpsys meminfo com.example.app
 
 - `--latency` 只返回一行时，这一行是周期，单位为纳秒，查找 layer 之前就已输出；它和 0 FPS 是两回事。先用 `--list` 核对全名；旋转或 Surface 重建后再查一次。
 - 名称对了也可能没有帧记录。`FrameTimeline::generateFrameStats()` 只遍历有限的显示帧历史，跳过实际呈现时间不大于 0 的显示帧，再按 layer ID 选取记录。让目标画面动起来，随即重采，别拿静止一段时间后的输出推算整场 FPS。
-- `gfxinfo framestats` 主要反映 Android UI 工具包的近期帧。游戏直接用 OpenGL ES 或 Vulkan 绘制时，窗口里有 UI 帧记录，但它们只是 UI 工具包那部分帧，游戏画面的呈现节奏还得另找来源。
+- `gfxinfo framestats` 主要反映 Android UI 工具包的近期帧。游戏直接用 OpenGL ES 或 Vulkan 绘制时，即使窗口里有 UI 帧记录，也不能拿它们推算游戏画面的呈现节奏。
 - Android 12（API 31）起，可在 Perfetto 的 FrameTimeline 里对照预期和实际时间线，查哪一帧错过了截止时间。Perfetto 文档明确提示暂不支持 `SurfaceView`。遇到独立视频层或游戏层，用目标 layer 的呈现记录和应用自己的帧标记交叉检查，别拿主窗口的轨道代替。
 
 `FrameTracer` 是 SurfaceFlinger 内记录部分帧时间戳和 fence（协调 GPU 与显示完成时序的同步对象）事件的模块；`--latency` 走的是上面这条 dumpStats 路径，和“直接读取 FrameTracer”是两回事。
@@ -719,7 +731,7 @@ Android 15 QPR1 起，锁屏会自动停止投影，用户也可以从状态栏�
 - **记录缺口**：`FpsUtil` 返回 0 时，`FpsTools.getCurrentInfo()` 显示 `-`。`record()` 只在 FPS 大于 0 时追加帧率和卡顿数据，所以记录里可能少一段样本。`BatteryInfo.record()` 却会把电流和功率的异常返回值也写进去。对齐时间轴时要分别检查缺口和异常值。
 - **电流和功率都为 0**：设备不支持 `BATTERY_PROPERTY_CURRENT_NOW` 时，`getLongProperty()` 返回 `Long.MIN_VALUE`。这个值会触发 `BatteryInfo` 的越界判断，当次返回 `{0, 0}`，后续才返回 `{-1, -1}`。如果连 `BatteryManager` 都没拿到，当次就返回 `{-1, -1}`。先核对原始返回值和 `BatteryInfo` 日志，确认是采集失败再标为不可用。
 - **电流单位**：系统返回的是微安，放电为负。`BatteryInfo` 先反转符号，直到有效电流的绝对值超过 100000 微安，才把 `needProcess` 设为 `true`，从这次起除以 1000 换算成毫安。点“清零”也不会重置这个开关。对比两轮数据前，先用原始电流和充放电状态核对方向与单位。
-- **平均功率**：`BatteryInfo` 分别统计电流和功率，只在读数变化时才把新值计入各自的平均值。功率连续多次相同，后面的样本就不会增加这段时间的权重。要估算整段操作的平均功率，先核对瞬时功率的单位，再根据时间戳按持续时间加权。
+- **平均功率**：`BatteryInfo` 分别统计电流和功率，只在读数变化时才把新值计入各自的平均值。`startRecord()` 调用 `trigger()` 清零了累计值和计数，却保留了上次的读数。如果新一轮的首个功率值和上次相同，原始记录里能看到它，平均功率却可能一直显示 0，直到读数发生变化。要估算整段操作的平均功率，先核对瞬时功率的单位和异常值，再按时间戳给每段读数加权。
 
 每个字段分别标注 `verified`（已核验）、`degraded`（降级）、`unavailable`（不可用）或 `unknown`（未知）。视觉响应可以补充说明用户等了多久，启动的 TTID、TTFD 和完整绘制上报时机另记。
 
@@ -786,7 +798,7 @@ Benchmark 用统一任务测量设备在特定条件下的表现；本文所说�
 | Geekbench 6 | 保留其公开 Benchmark Internals 作为可审计的工作负载样本 | 同一大版本也要保存精确应用版本；没有官方兼容声明时，按精确版本比较 | 用于维护既有 GB6 设备库，不再向 GB7 字段写入 |
 | 3DMark Android | 2026-12-18 查发布说明：2.7.5130（2026-11-26）修复了 Android 12 以前系统上的界面崩溃；2.7.5086 已将目标 API 升至 36 | 应用版本和 Wild Life、Steel Nomad Light 等测试版本是两套编号 | 从设置页记录应用版本、测试名、测试版本和模式，按相同测试版本和模式比较 |
 | PCMark Android | 2026-12-18 查发布说明：3.1.4119（2026-10-26），目标 SDK 36 | 3.1 与 3.0 总分大致可比，子项可能有差异；Work 3.0、Storage 2.0 不可与旧测试混比 | 新报告固定 Work 3.0 或 Storage 2.0，记录测试版本和系统 WebView 版本 |
-| 安兔兔 | 2026-12-18 查下载页：Android 应用和 3D 资源包均为 V12.0.4，发布日期不同 | V11 和 V10 因测试项变化不可比；V12 另建字段，没有官方兼容声明就不跨大版本合并；跨系统分数不用于工程回归 | 分别记录应用、资源包版本、模式和分项，标准包与精简包分开比较 |
+| 安兔兔 | 2027-01-02 查下载页：Android 应用和标准、精简、x86 三种 3D 资源包均为 V12.0.5（2026-12-25） | V11 和 V10 因测试项变化不可比；V12 另建字段，没有官方兼容声明就不跨大版本合并；跨系统分数不用于工程回归 | 分别记录应用、资源包版本、模式和分项，标准包与精简包分开比较 |
 | Speedometer | 本章固定使用 3.1 | 3.1 修正了测量框架；不要把 3.0 和 3.1 混在一组 | 固定 Speedometer、浏览器或 WebView、系统和电源状态 |
 | Vellamo | 本章采用 Qualcomm 2012 年套件介绍解释历史字段，不据此声明当前版本可用 | 历史报告只能在原工具、原版本和相近环境内阅读 | 冻结旧数据，不再补录 Android 17 新设备 |
 
@@ -994,7 +1006,9 @@ SQLite 分数也使用工具自己的表、索引、journal（事务日志）和
 
 既有安兔兔 V11 基线包含 CPU、GPU、MEM（内存）和 UX（用户交互体验）等组合测试。官方 V11 公测说明明确写出，V11 因测试项调整与 V10 不可比，并给出 27℃±1℃、电量 80% 以上、亮度 300 nit 的示例测试条件；nit 是屏幕亮度常用单位，1 nit 等于 1 cd/m²。这些条件说明跑分对环境敏感；各团队采用什么电量，按自己的测试规范定即可。
 
-2026 年 12 月 18 日，官方下载页列出的 Android 应用和 3D 资源包都是 V12.0.4，但应用发布于 12 月 11 日，资源包发布于 11 月 26 日。完整测试需要配套的 3D 资源包。标准包基于 UE5，要求 Android 10 及以上且内存至少 8 GB；精简包面向 Android 10 以下设备，另有 x86 包。
+完整测试要装配套的 3D 资源包。V12.0.5 的应用和资源包同日发布，但两者并不总是同步更新。比如 2026 年 12 月 18 日下载页上的 V12.0.4，应用发布于 12 月 11 日，资源包却发布于 11 月 26 日。别只查应用版本就替资源包填上相同的版本号。
+
+V12.0.5 标准包基于 UE5，要求 Android 10 及以上且内存至少 8 GB；精简包用 OpenGL ES，面向 Android 10 以下设备，另有 x86 包。
 
 遇到 Android 10 及以上、内存不足 8 GB 的设备，标准包和精简包的官方条件都要对照一遍，仅凭内存大小定不了精简包是否适用。报告分别记下实际安装的两个版本，标准、精简和 x86 模式分开评分。保留旧 V11 字段，V12 另建字段，分档线也重新算。
 
@@ -1085,29 +1099,39 @@ adb shell dumpsys webviewupdate
 
 #### Gemini Nano 第一次响应慢，预热那轮怎么算？
 
-如果用第一条请求预热，查首次响应时就得把这条请求留下来。AICore 的 `Test` 页选定模型后，第一次推理可能还要把模型加载到内存里。我们把下载和首次推理的耗时分开记，只用后续请求算预热后的中位数。[来源: AICore 首次推理](https://developers.google.com/ml-kit/genai/aicore-dev-preview#download-test)
+如果用第一条请求预热，就把这条请求单独留下来。AICore 的 `Test` 页选定模型后，第一次推理可能还要把模型加载到内存里。我们分开记下载和首次推理的耗时，只用后续条件相同的成功请求算预热后的中位数。`Test` 页每次都独立处理输入，不保留上一条请求的内容。要测 App 里的多轮对话，还得固定每次传入的对话历史。[AICore 首次推理与会话](https://developers.google.com/ml-kit/genai/aicore-dev-preview#download-test) · [ML Kit 多轮对话](https://developers.google.com/ml-kit/genai/prompt/android/get-started#multi-turn)
 
-在 App 里，预热和第一次推理还可能是两次调用。以 ML Kit 的直接模型访问库 1.0.0 为例，App 可以先调 `GenerativeModel.warmup()` 加载模型、初始化运行环境。比如，打开对话页就开始预热，用户点发送前预热已经结束，从点击开始计时就看不到这段开销。我们把预热的起止时间和首个请求的发送时间记下来，区分发送时已经预热完、还在预热和没有调过 `warmup()` 的情况。[来源: ML Kit 预热说明](https://developers.google.com/ml-kit/genai/prompt/android/get-started#latency-optimization)
+在 App 里，预热和第一次推理还可能是两次调用。以 ML Kit 的直接模型访问库 1.0.0 为例，App 可以先调 `GenerativeModel.warmup()` 加载模型、初始化运行环境。比如，打开对话页就开始预热，用户点发送前预热已经结束，从点击开始计时就看不到这段开销。记下预热的起止时间、结果和首个请求的发送时间。发送时已经预热成功、还在预热、预热失败和没调过 `warmup()` 的样本分开算。没调过这个方法，也不能据此断定模型不在内存里。[ML Kit 预热说明](https://developers.google.com/ml-kit/genai/prompt/android/get-started#latency-optimization) · [预热失败时的异常](https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerativeModel#warmup())
 
-选测试机不能只看手机能不能打开 Gemini App。要在自己的 App 里测 Gemini Nano，先查 ML Kit 的自定义生成设备列表。即使 Android 版本相同，内存配置和 AICore 更新状态也可能影响可用的模型和版本。[来源: ML Kit 设备支持条件](https://developers.google.com/ml-kit/genai#prompt-device)
+**选测试机。** 能打开 Gemini App，不等于自己的 App 能调用 Gemini Nano。直接访问模型要求 API 26 及以上，还要查 [ML Kit 的设备支持列表](https://developers.google.com/ml-kit/genai#prompt-device)。即使 Android 版本相同，内存配置和 AICore 更新状态也可能影响模型和版本。这个接口不支持已解锁引导加载程序（bootloader）的设备。
 
-要用 `Test` 页，先在支持的设备上把 AICore 更新到最新版，再到开发者选项的 `AICore Settings` 里打开 `Enable AICore Developer Preview`，阅读并接受条款。按这个流程启用预览，无需加入 Beta 测试计划或 Google 群组。预览模型可能更慢、准确率更低，还可能影响系统稳定性、存储占用和设备性能。[来源: AICore 预览开关与条款](https://developers.google.com/ml-kit/genai/aicore-dev-preview#opt-in)
+遇到 `606-FEATURE_NOT_FOUND`，先查 bootloader 是否已解锁。如果没解锁，设备或 AICore 又刚重置过，可能是配置还没下载完。保持联网，等配置更新后再调 `checkStatus()`。准备失败的请求没有推理耗时，别给它填 0。[ML Kit 初始化问题](https://developers.google.com/ml-kit/genai/prompt/android/get-started#common-setup-issues)
 
-在 `Test` 页选好模型，需要下载时先等下载完成。固定输入和生成参数，每次回答后点 `Debug info`，记下所选模型、配置、`Time to first token`（首个 token 的等待时间）和 `Total inference time`（整次推理耗时）。如果首个 token 的等待时间差不多，总耗时却变长了，再对照两次的 `Output rate`（输出速率）和 `Output tokens`（输出的 token 数），看看这次回答是不是更长。[来源: AICore 调试指标](https://developers.google.com/ml-kit/genai/aicore-dev-preview#download-test)
+**核对测试包。** ML Kit 直接模型访问库 1.0.0 要求 Kotlin 项目使用 Kotlin 2.0 及以上版本，搭配 `androidx.appfunctions` 时需要 2.1.20 及以上。从 1.0.0-beta5 升级时要留意，前缀缓存、会话缓存、结构化输出和函数调用仍是实验功能，使用时要显式加上 `@OptIn(ExperimentalGenAiApi::class)`。比较同一输入的重复请求时，也要记下是否用了缓存。[ML Kit 发布说明](https://developers.google.com/ml-kit/release-notes#december_8_2026)
 
-首个 token 出来时，用户未必已经看到第一个字。`Test` 页流式显示回答，App 用 ML Kit 的非流式接口却要等整段回答生成完才拿到结果。即使用了流式接口，收到第一段内容和把它画到屏幕上也有时间差。要测用户的等待时间，就在 App 里从点击发送计到回答的第一个字上屏，同时记下响应方式和实际模型版本。[来源: ML Kit 流式与非流式响应](https://developers.google.com/ml-kit/genai#streaming-vs-non)
+**用 AICore 的 `Test` 页看模型耗时。** 先在支持的设备上更新 AICore，再到开发者选项的 `AICore Settings` 里打开 `Enable AICore Developer Preview`，阅读并接受条款。按官方示例，使用者须年满 18 岁，预览应用仅供内部开发和测试。预览模型可能更慢、准确率更低，还可能影响系统稳定性、存储占用和设备性能。这个流程不要求加入 Beta 测试计划或 Google 群组。测试账号已加入 `aicore-experimental` 群组的，可以跳过启用步骤。[AICore 前提条件与预览条款](https://developers.google.com/ml-kit/genai/aicore-dev-preview#prerequisites)
 
-别假定 App 用的就是 `Test` 页选中的模型。在 App 里按指定配置创建 `GenerativeModel`，调用 `checkStatus()` 查这个配置能不能用。返回 `FeatureStatus.DOWNLOADABLE` 时先下载模型，`DOWNLOADING` 表示正在下载，等到 `AVAILABLE` 再测推理。预览或 `FAST` 配置返回 `UNAVAILABLE` 时，用 `ModelConfig.DEFAULT` 重新创建客户端，再查一次状态。回退到默认稳定配置的结果另记。[来源: ML Kit 模型可用性与回退](https://developers.google.com/ml-kit/genai/prompt/android/select-model#check_model_availability)
+选好模型后，如果提示下载，等它通过 Wi-Fi 下载完成。固定输入和生成参数，每次回答后点 `Debug info`，记下所选模型、配置、`Time to first token`（首个 token 的等待时间）和 `Total inference time`（整次推理耗时）。如果首个 token 的等待时间差不多，总耗时却变长了，再对照两次的 `Output rate`（输出速率）和 `Output tokens`（输出的 token 数），看看这次回答是不是更长。[AICore 调试指标](https://developers.google.com/ml-kit/genai/aicore-dev-preview#download-test)
 
-请求成功也要用 `GenerativeModel.getBaseModelName()` 核对基础模型名。比如，有些设备只提供 Fast 预览模型，选 `PREVIEW` + `FULL` 也会用 Fast。两组都跑了 Fast，就没法拿它们比较 Full 和 Fast 的速度。切换版本时也要核对预览配置和稳定配置用的是不是同一版模型。ML Kit 建议开发和内部测试用预览模型，公开发布用稳定模型，别把预览读数当成线上基线。[来源: ML Kit 模型选择规则](https://developers.google.com/ml-kit/genai/prompt/android/select-model#device_routing_behavior)
+**回到 App 测首字上屏。** `Test` 页流式显示回答，App 用 ML Kit 的非流式接口却要等整段回答生成完才拿到结果。即使用了流式接口，收到第一段内容和把它画到屏幕上也有时间差。我们从点击发送开始计时，分别记下收到第一段可显示的回答文本、回答首字上屏和收到最终结果的时间，同时记录响应方式和实际模型。用户等了多久，看点击到首字上屏这一段。[ML Kit 流式与非流式响应](https://developers.google.com/ml-kit/genai#streaming-vs-non)
 
-部分设备上的预览模型不支持一次生成多个候选答案。用 `generateContentStream(request)` 做流式测试时，接口本身也只接受 `candidateCount` 为 1 的请求，传入大于 1 的值会抛出 `IllegalArgumentException`。遇到这个异常，先查请求参数。[来源: ML Kit 已知限制](https://developers.google.com/ml-kit/genai/prompt/android/select-model#known_issues)、[来源: GenerativeModel 接口](https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerativeModel)
+如果收到了最终结果，屏幕上却一个字都没有，先看对应 `Candidate` 的 `finishReason`。开启 `enableThinking` 后，模型内部推理和可见回答的 token 都算在 `maxOutputTokens` 里。上限设得太小，光是推理就可能用完。遇到 `MAX_TOKENS` 且没有可见回答的样本，记下结束原因，首字耗时留空。流式响应中途的 `finishReason` 为 `null`，别把第一段响应当成最终结果。[生成上限](https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerateContentRequest#getMaxOutputTokens()) · [结束原因](https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/Candidate#getFinishReason())
 
-在 App 里测交互式生成时，让界面留在前台。即使开了前台服务，界面退到后台后，请求仍可能被拒绝。ML Kit 返回 `BUSY` 时，先查是否有多个请求争用 AICore，或短时间内请求过多。异常里的 `retryDelay` 大于零就按它指定的时长等待，否则逐次加倍等待时间，并限制重试次数。失败和重试等待单独记，别把等待算成推理耗时。
+调整上限前，先用 `countTokens(request)` 数一下输入 token，再用 `getTokenLimit()` 查当前模型的上下文窗口。输入和预留的输出合起来要放得下。把 `maxOutputTokens` 设为 0 表示使用模型默认上限，并非不限制输出。要查模型是否支持思考模式，看 `getAvailableFeatures()` 返回的列表里有没有 `Feature.THINKING_MODE`。旧接口 `isThinkingModeAvailable()` 已弃用。[输入和输出限制](https://developers.google.com/ml-kit/genai/prompt/android/get-started#supported-features) · [模型能力查询](https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerativeModel#getAvailableFeatures())
 
-`PER_APP_BATTERY_USE_QUOTA_EXCEEDED` 表示用完了较长周期的配额，别循环重试。暂停非必要请求，等 `retryDelay` 过去；如果它是零，按 ML Kit 的建议暂停一小时，期间改用备用方案。
+**核对实际用的模型。** 别假定 App 用的就是 `Test` 页选中的模型。在 App 里按指定配置创建 `GenerativeModel`，调用 `checkStatus()` 查这个配置能不能用。返回 `FeatureStatus.DOWNLOADABLE` 时先下载模型，`DOWNLOADING` 表示正在下载，等到 `AVAILABLE` 再测推理。预览或 `FAST` 配置返回 `UNAVAILABLE` 时，把 `ModelConfig.DEFAULT` 设为新客户端的模型配置，再查一次状态。回退到默认稳定配置的结果另记。客户端不再使用时调用 `close()` 释放资源。[ML Kit 模型可用性与回退](https://developers.google.com/ml-kit/genai/prompt/android/select-model#check_model_availability)
 
-如果测试时临时关闭了配额限制，结束后记得先恢复，这个开关会影响设备上所有使用 AICore 的 App。要退出开发者预览，关掉 `Enable AICore Developer Preview` 即可。设备上的 App 随之失去预览模型的访问权，正式版功能仍可用，无需卸载 AICore 更新或重新下载正式版模型。[来源: AICore 退出预览说明](https://developers.google.com/ml-kit/genai/aicore-dev-preview#opt-out)
+如果只指定发布阶段，`ModelConfig.Builder` 在 `STABLE` 下默认选 `FULL`，在 `PREVIEW` 下默认选 `FAST`。显式指定了偏好，也要看设备提供什么。只有一种稳定模型的设备可能不支持 `STABLE` + `FAST`。只提供 Fast 预览模型的设备，即使选 `PREVIEW` + `FULL` 也会用 Fast。用 `GenerativeModel.getBaseModelName()` 核对实际模型名。两组都跑了 Fast，就没法拿它们比较 Full 和 Fast 的速度。版本切换期间，预览和稳定配置还可能指向同一版模型。ML Kit 建议开发和内部测试用预览模型，公开发布用稳定模型，别把预览读数当成线上基线。[ML Kit 模型选择规则](https://developers.google.com/ml-kit/genai/prompt/android/select-model#device_routing_behavior)
+
+部分设备上的预览模型不支持一次生成多个候选答案。`generateContentStream(request)` 只接受 `candidateCount` 为 1 的请求，大于 1 会抛出 `IllegalArgumentException`。如果已经收到部分文本，随后又抛出 `GenAiException`，保留已观测到的首字时间，另记中断原因，别把中断时刻当成整次生成的终点。[ML Kit 已知限制](https://developers.google.com/ml-kit/genai/prompt/android/select-model#known_issues) · [GenerativeModel 接口](https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerativeModel)
+
+在 App 里测交互式生成时，让界面留在前台。即使开了前台服务，界面退到后台后，请求仍可能报 `BACKGROUND_USE_BLOCKED`。返回 `BUSY` 时，先查是否有多个请求争用 AICore，或短时间内请求过多。异常里的 `retryDelay` 大于零就按它指定的时长等待，否则逐次加倍等待时间，并限制重试次数。失败和重试等待单独记，别把等待算成推理耗时。[后台调用限制](https://developers.google.com/ml-kit/genai#background-usage)
+
+`PER_APP_BATTERY_USE_QUOTA_EXCEEDED` 表示用完了较长周期的配额，别循环重试。暂停非必要请求，等 `retryDelay` 过去；如果它是零，按 ML Kit 的建议暂停一小时，期间改用备用方案。[应用配额与重试](https://developers.google.com/ml-kit/genai#quota-per)
+
+**测完恢复设备。** 如果临时打开了 `Bypass quota limits`，先关掉它。这个开关影响设备上所有使用 AICore 的 App。按开发者选项启用的预览，关掉 `Enable AICore Developer Preview` 即可退出。设备上的 App 随之失去预览模型的访问权，正式版功能仍可用，无需卸载更新或重新下载正式版模型。
+
+如果以前参加过 Google Play 测试计划，系统服务里还显示 `Android AICore (Beta)`，切回正式版要多做几步：先在 Android AICore 测试计划页选 `Leave the program`，再到系统服务里的 Android AICore 依次点 `Remove updates` 和 `Update`。[AICore 退出预览与旧版 Beta 迁移](https://developers.google.com/ml-kit/genai/aicore-dev-preview#opt-out)
 
 ### 用分项能力建立机型分层
 
@@ -1259,7 +1283,7 @@ conclusion:
 
 ### 源码与官方资料
 
-- [Geekbench 7 发布说明](https://www.geekbench.com/blog/2026/07/geekbench-7/)
+- [Primate Labs 发布公告](https://www.primatelabs.com/blog/2026/07/geekbench-7/)与 [Geekbench 7 发布说明](https://www.geekbench.com/blog/2026/07/geekbench-7/)
 - [Geekbench 当前下载要求](https://www.geekbench.com/download/)
 - [Geekbench 6 Benchmark Internals](https://www.geekbench.com/doc/geekbench6-benchmark-internals.pdf)
 - [3DMark for Android](https://benchmarks.ul.com/3dmark-android)
@@ -1365,6 +1389,6 @@ conclusion:
 - [Android 14 录屏授权、旋转与回调要求](https://developer.android.com/about/versions/14/behavior-changes-14)
 - [SoloPi v1.0.3 录屏服务声明](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/app/src/main/AndroidManifest.xml#L142-L145)
 - [SoloPi v1.0.3 FpsUtil：帧统计窗口和刷新周期](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/util/FpsUtil.java#L540-L594)
-- [SoloPi v1.0.3 BatteryInfo：电流换算、异常返回和平均值](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/BatteryInfo.java#L209-L307)
+- SoloPi v1.0.3 BatteryInfo：[开始记录与原始样本](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/BatteryInfo.java#L132-L149)、[电流换算、异常返回和平均值](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/BatteryInfo.java#L188-L307)、[清零范围](https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/BatteryInfo.java#L332-L337)
 - [Android 公共内核 6.18 的 drop_caches 说明](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/admin-guide/sysctl/vm.rst)
 - [Carson 带你学 Android《移动开发周报 ：一句话出 App、低端机跑 Gemini、手机写代码》](https://juejin.cn/post/7713572230265700379)：快讯 2 提出的模型加载与首字等待问题，测试方法见上面的 ML Kit 文档。
