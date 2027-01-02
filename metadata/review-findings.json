@@ -37157,6 +37157,107 @@
       "summary": "8.2 AOT 两处不同释义的括注构成 rank 结构下限：最差 H2「从启动请求到首帧」1.0 = regloss 1（L577「AOT（提前编译）」/ L628「AOT（运行前）」），cn-rewrite compare 的删除括注检查冻结、无法合并",
       "type": "style-gloss",
       "updated_at": "2027-01-02T10:10:08.879362+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "核对 Google ML Kit 的前置条件、初始化问题、旧版 Beta 迁移与 1.0.0 清单。补充 API 和 Kotlin 条件、解锁限制，按原先加入渠道恢复。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-100526-6146c573",
+      "created_at": "2027-01-02T10:26:36.700951+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-100526-6146c573",
+      "details": "已解锁的设备不支持直接访问；刚重置的设备也可能报 606。系统服务仍显示 Beta 时，关预览开关不能代替退出旧测试计划。",
+      "id": "aiw-17-7-aicore-eligibility-and-beta",
+      "log_path": "",
+      "severity": "P1",
+      "source_paths": [
+        "https://developers.google.com/ml-kit/genai/prompt/android/get-started#common-setup-issues",
+        "https://developers.google.com/ml-kit/genai/aicore-dev-preview#opt-out",
+        "https://developers.google.com/ml-kit/release-notes#december_8_2026"
+      ],
+      "status": "verified",
+      "summary": "AICore 测试机准入漏掉引导加载程序限制，退出预览的说明没有区分原 Google Play Beta 用户。",
+      "type": "availability",
+      "updated_at": "2027-01-02T10:28:26.582265+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "按 GenAI 1.0.0 公开签名、GenerateContentRequest 和 Candidate 文档区分预热失败、首字上屏、流中断及无可见文本的终止结果。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-100526-6146c573",
+      "created_at": "2027-01-02T10:26:36.801013+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-100526-6146c573",
+      "details": "需分开记录首段可见文本、上屏和最终结果，核对思考模式下的 token 上限与候选结束原因。",
+      "id": "aiw-17-7-nano-first-visible-text",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerateContentRequest#getMaxOutputTokens()",
+        "https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/Candidate#getFinishReason()",
+        "https://developers.google.com/android/reference/com/google/mlkit/genai/prompt/GenerativeModel"
+      ],
+      "status": "verified",
+      "summary": "首字统计没覆盖生成已结束却没有可见文本、流式中断和显式预热失败的样本。",
+      "type": "measurement",
+      "updated_at": "2027-01-02T10:28:26.680196+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "已核对 AndroidX Benchmark 1.5.0 Macrobenchmark.kt:447–483，说明 WARM/HOT 的额外预热调用与状态复查。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-100526-6146c573",
+      "created_at": "2027-01-02T10:26:36.903603+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-100526-6146c573",
+      "details": "AndroidX Benchmark 1.5.0 在首轮测量前会额外运行两段代码；按日志计数可能多算一轮。",
+      "id": "aiw-17-7-warm-hot-unmeasured-start",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://dl.google.com/dl/android/maven2/androidx/benchmark/benchmark-macro/1.5.0/benchmark-macro-1.5.0-sources.jar"
+      ],
+      "status": "verified",
+      "summary": "温、热启动没有说明报告外的预热调用会改变首次测量前的数据。",
+      "type": "measurement",
+      "updated_at": "2027-01-02T10:28:26.777594+08:00"
+    },
+    {
+      "chapter": "src/part3-tools/ch17-apm/07-lab-tools-device-benchmarks.md",
+      "close_note": "已核对 v1.0.3 BatteryInfo.java:132–149、188–189、293–306、332–337，补充原始读数非零但平均值可能为零的条件。",
+      "closed_by": "aiw-review-finalize-apply",
+      "closed_run_id": "20270102-100526-6146c573",
+      "created_at": "2027-01-02T10:26:37.009768+08:00",
+      "created_by": "aiw-review-finalize-apply",
+      "created_run_id": "20270102-100526-6146c573",
+      "details": "startRecord 触发计数清零，但不会重置 lastWCurrent，首样本可能未计入均值。",
+      "id": "aiw-17-7-solopi103-first-power-sample",
+      "log_path": "",
+      "severity": "P2",
+      "source_paths": [
+        "https://github.com/alipay/SoloPi/blob/47d12f4904488b9c4bab5db3b0d164a83df36519/solopi-app/shared/src/main/java/com/alipay/hulu/shared/display/items/BatteryInfo.java#L332-L337"
+      ],
+      "status": "verified",
+      "summary": "SoloPi 新一轮原始功率非零但平均功率为零时，缺少对跨轮读数去重的说明。",
+      "type": "measurement",
+      "updated_at": "2027-01-02T10:28:26.874784+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/04-location-sensor.md",
+      "created_at": "2027-01-02T10:40:52.776441+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20270102-103026-cn-rewrite-f770225da5314581",
+      "details": "第 4 轮 cn-rewrite（run 20270102-103026-cn-rewrite-f770225da5314581；此前 20261011-230033 / 20261021-223020 / 20261211-223019 三轮 changed 已 push，对应提交 de15f8723 / 6e2c5706b / e51fde819；其间 96449c871 恢复过第 1 轮被剥的括注，005be9fd0 idle-audit 修了 3 条 P2；本章无 expired 入选）确认的结构下限。12-11 第 3 轮 evidence 已写明「regloss 2→2：FIFO、sensor hub 各两处内容不同的注按保真规则都保留」但未开 finding；本轮清完可达残渣（8 处编辑）后按车道规则补开。\n\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned。改写前按 rank 口径复算：全文 cjk 6604、gloss 7.57、neg 0.0、jargon 0.0、regloss 2（FIFO、sensor hub）、banned []、我们 25、long_paras 0。可进 rank 的 H2 两个：「传感器批处理与采样率控制」（cjk 1930、neg 0.0、jargon 0.0、regloss 1（sensor hub）、banned []）1.0；「Fused Location Provider（FLP，融合位置提供器） 最佳实践」（cjk 819）0.0；其余 H2 <800 且 0.0。\n\n地板 = L274 同一句里的两条 sensor hub 括注：「传感器本身、sensor hub（传感器协处理器）、硬件 FIFO（先进先出硬件缓冲区）…都在列」与「批处理的目标是让 sensor hub（负责低功耗采集的传感器协处理器） 或 FIFO 暂存事件」——同一术语两条不同解释，被 style_lint 记为 regloss 1；compare 的删除括注检查把两条都当作独立的受保护 (术语, 括注) 对，本车道一条都删不了、也合并不了。FIFO 的两条括注分别在 L75（功耗边界）与 L274（传感器 H2），不在同一 H2，不计入 rank 分。\n\n本轮 scratch 合并实验四种全部 pass=false：A_drop_first_gloss -> [\"删除括注: ['sensor hub（传感器协处理器）']\", '文风指标没有明显改善']；B_unify_second_to_first -> [\"删除括注: ['sensor hub（负责低功耗采集的传感器协处理器）']\", '文风指标没有明显改善']；C_unify_first_to_second -> [\"删除括注: ['sensor hub（传感器协处理器）']\", '文风指标没有明显改善']；E_merge_keep_second_drop_first -> [\"删除括注: ['sensor hub（传感器协处理器）']\", '文风指标没有明显改善']（统一措辞后两条括注内容相同，regloss 仍计 2，因为 TERM_GLOSS 只数带括注的术语次数）。对照 D0（改一词、不加我们）无明显改善；D（加一处我们）pass=true 但 regloss 仍 1、rank 分仍 1.0。\n\n本轮可达残渣与处理：8 处编辑（numstat +8/-8，cjk 6604→6622）——L77 81 汉字长句逗号拆句；L317 flush 等待句 90 汉字 / 2 分号拆成三句并补「我们要等」；L134「别默认走高精度」→「高精度留给确有需要的场景」；L422「别让定位结束后扫描还在跑」→「定位结束时扫描也要随之停止」并补「我们都要记录」；L258 / L333 / L360 / L414 四处指令句 / 小节开场补讲述者「我们」；我们 25→31。保留未动：非计数否定「别为一次查询留下长期注册的回调」(L92)、「不要从后台事件直接展示 Activity」(L231)、「不要静默失败后无限重试」(L446 清单项) 为各段唯一的操作守则句；正文「Android 17」7 处均为版本延续 / 对比或源码分支标记（L352 标题 / L360 / L367 标题 / L374 / L397 / L417 / L418），L265 的 `android-17.0.0_r1` 为源码分支 token；H2 标题「功耗边界」与 H3「Android 17 源码锚点」为冻结面；两处 FIFO 括注分属不同 H2。\n\nrank --top 80 --exclude-days 3（改写前）：本章第 28 行（1.0，与 pre-run rank_line 逐字相同），第 20 行阈值 2.0（iCloud 重名副本 ch20-stability/05… 2.md）；本章之上 27 行中 25 行是 iCloud 重名副本、2 行真实章节（ 1.1 src/part5-app/ch22-rendering-practice/01-view-layout-custom-drawi、 1.0 src/part2-performance/ch08-responsiveness/02-app-cold-start-binde）。因此本章每次 3 天 cooldown 后都会被重新选中。\n\n处理建议（需人工或允许改括注的 rework 车道在非 cn-rewrite 提交里执行，二选一）：A) L274 第一处保留「sensor hub（传感器协处理器）」，第二处改为裸术语 sensor hub；B) 第一处改为完整释义「sensor hub（负责低功耗采集的传感器协处理器）」，第二处改为裸术语。任一做法都让 regloss 归零、最差 H2 降到 0.0、本章退出 rank 池。在此之前每次选中本章都走快路径 close needs-human-review 并引用本 finding。",
+      "id": "finding-2b838b880339",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270102-103026-cn-rewrite-f770225da5314581.evidence.json",
+      "severity": "P3",
+      "source_paths": [
+        "scripts/style_lint.py compare + rank（run 20270102-103026-cn-rewrite-f770225da5314581）；style_lint metrics / split_h2 / strip_for_prose 按 rank 口径实时重算；scratch 合并实验 A/B/C/E + 对照 D0/D"
+      ],
+      "status": "open",
+      "summary": "25.4 sensor hub 同一句两条不同括注（L274「sensor hub（传感器协处理器）」/「sensor hub（负责低功耗采集的传感器协处理器）」）构成 rank 结构下限：最差 H2「传感器批处理与采样率控制」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0；compare 把两条都当受保护括注，四种合并实验全部「删除括注」，需在非 cn-rewrite 提交里人工合并",
+      "type": "style-gloss",
+      "updated_at": "2027-01-02T10:40:52.776441+08:00"
     }
   ],
   "schema_version": 1
