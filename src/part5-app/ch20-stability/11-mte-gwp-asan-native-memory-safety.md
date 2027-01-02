@@ -4,8 +4,9 @@ chapter: '20.11'
 section: '20.11'
 status: finalized
 applicable_versions: Android 12 (API 31) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 framework, Bionic, linker, debuggerd, and android17-6.18-2026-06_r6 kernel sources; current Android Developers and AOSP memory-safety docs through 2026-10-25
+last_verified: '2027-01-02'
+last_verified_against: AOSP android-17.0.0_r1 framework, Bionic, Scudo, GWP-ASan, linker, debuggerd and Perfetto; android17-6.18-2026-06_r6 kernel; Android Developers, AOSP and Perfetto docs; android-14.0.0_r1 and android-15.0.0_r1 GWP-ASan defaults
+last_idle_audit_at: '2027-01-02T22:41:33+08:00'
 confidence: medium-high
 tags:
 - mte
@@ -64,6 +65,42 @@ sources:
   path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/malloc_common_dynamic.cpp
 - type: aosp
   path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/private/bionic_globals.h
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/include/malloc.h
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/platform/bionic/malloc.h
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/android_mallopt.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/external/scudo/+/android-17.0.0_r1/standalone/combined.h
+- type: aosp
+  path: https://android.googlesource.com/platform/external/gwp_asan/+/android-17.0.0_r1/gwp_asan/guarded_pool_allocator.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-14.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/refs/tags/android-15.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp
+- type: aosp-kernel
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/arch/arm64/memory-tagging-extension.rst
+- type: aosp-kernel
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/arch/arm64/tagged-pointers.rst
+- type: aosp-kernel
+  path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst
+- type: official
+  path: https://source.android.com/docs/security/test/scudo
+- type: official
+  path: https://perfetto.dev/docs/data-sources/native-heap-profiler
+- type: official
+  path: https://developer.android.com/tools/dumpsys
+- type: official
+  path: https://developer.android.com/ndk/guides/hwasan
+- type: official
+  path: https://developer.android.com/reference/android/app/ActivityManager
+- type: aosp
+  path: https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/linker/linker_debuggerd_android.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/crash_dump.cpp
 last_review_finalize_at: '2026-08-26T08:59:48+08:00'
 last_body_apply_at: '2026-08-26T07:15:59+08:00'
 note: 'Consolidated-source availability: source page not present in the current vault as of 2026-08-14; its retained content is consolidated here'
@@ -75,22 +112,18 @@ MTE（Memory Tagging Extension，内存标记扩展）会把一部分 Native 内
 
 > 源码基线：平台与用户空间（内核之外运行的系统库和应用代码） Android 17 / API 37 / `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`。
 
-版本方面，Android 12 提供了内核和用户空间堆分配器支持，当前应用文档把“部分设备可用”的起点写为 Android 13。本文从 Android 12 讲起，说的是平台能力出现的版本；某台 Android 12 商用设备能否为应用启用 MTE，仍要以该设备的实测为准。
+Android 12 的内核和用户空间堆分配器已经支持 MTE，NDK 应用指南则从 Android 13 起列出“部分设备可用”。某台 Android 12 商用设备能否为应用启用 MTE，仍要以该设备的实测为准。
 
 MTE 要跑起来，得靠 Arm64 硬件、内核、进程配置、内存映射属性和分配器几方协作，manifest 里的一行配置只是这条链路的起点。
 
-本文前半章讲 MTE，覆盖检查对象、检查模式、进程生效路径、崩溃报告阅读和分批启用；后半章讲抽样式检测器 GWP-ASan，覆盖两层抽样、受保护槽位、可恢复模式和发布取舍。
-
 ## MTE 检查的对象与盲区
-
-我们先弄清楚 MTE 在检查什么，再看它管不到的地方。
 
 MTE 以 16 字节为一个 allocation granule（分配标记粒度），每个粒度保存一个 4-bit allocation tag（内存标签），指针则携带 logical tag（指针标签）。CPU 读写启用了 MTE 的内存映射时比较这两种标签，对不上就按当前检查模式报告错误。
 
-Android 的标准 Native heap 由 Scudo（Android 默认的加固型 Native 分配器）管理标签，可以在这里发现两类高价值缺陷：
+Android 默认使用 Scudo（加固型 Native 分配器），部分低内存设备仍使用 jemalloc。在由 Scudo 管理并启用了 MTE 的标准 Native heap 上，可以发现两类缺陷：
 
 - heap buffer overflow / underflow（堆缓冲区上溢 / 下溢）跨越到不同标签的粒度；
-- use-after-free（释放后继续访问）在旧指针标签与新分配标签不匹配时被捕获。
+- use-after-free（释放后继续访问）：Scudo 可以在释放时更换内存标签。只要旧指针的标签与当前内存标签不匹配，即使这块内存还没重新分配，访问也能触发检查。
 
 覆盖范围按存储类型分三类，启用条件各不相同：
 
@@ -101,25 +134,26 @@ Android 的标准 Native heap 由 Scudo（Android 默认的加固型 Native 分�
 
 | 存储 | 只设置 `android:memtagMode` 是否足够 | 补充条件 |
 | --- | --- | --- |
-| 标准 Native heap（原生堆） | 对支持 MTE 的 64 位进程生效 | 由 Bionic/Scudo 管理 |
-| 自定义 allocator（内存分配器）/ 自建映射 | 不足 | 映射需要 `PROT_MTE`，分配器负责指针标签与内存标签 |
+| 标准 Native heap（原生堆） | 支持 MTE 的 arm64 进程可以请求 `sync` 或 `async`，无需重新编译堆访问代码 | 走 Bionic/Scudo 的堆标记路径 |
+| 自定义 allocator（内存分配器）/ 自建映射 | 不足 | 映射需要 `PROT_MTE`，带标签的分配按 16 字节对齐，分配器负责设置指针和内存标签；旧 CPU 不支持 MTE 指令，只在启用 MTE 时执行这些指令 |
 | Native stack / globals（原生栈 / 全局变量） | 不足 | 需要编译器插桩、ELF（Native 二进制文件格式）标记，以及动态链接器和运行时库支持 |
 
-这三类之外，Java/Kotlin 对象仍由 ART（Android 运行时）管理；保护范围之外的是 32 位进程、未启用 MTE 的映射、落在同一标记粒度内的越界，以及不配合的自定义分配器。栈走的是面向应用的 Stack MTE（原生栈标记），从 Android 14 QPR3（第三次季度平台更新）开始提供，插桩后的应用只能运行在支持 MTE 的设备上。
+Java/Kotlin 对象仍由 ART（Android 运行时）管理。32 位进程、未启用 MTE 的映射和不配合的自定义分配器不在上述堆检查范围内。
 
+应用从 Android 14 QPR3（第三次季度平台更新）起可以使用 Stack MTE（原生栈标记）。除了为应用启用 MTE，还要用新版 NDK 重新编译并插桩。NDK 指南明确要求这类插桩包仅用于调试，而且只能在支持 MTE 的设备上运行。正式包只开启堆检查时，不需要这套插桩。
 
-标签只有 4 位，最多编码 16 种标签，所以检测带有概率性：释放后重新分配可能碰巧拿到相同标签，越界落在同一个 16 字节粒度内时也跨不过标签边界。工具对比中的约 1/16 只对应标签碰撞这一类随机漏检；同粒度越界与未启用标签的映射属于额外盲区，所有越界、全部缺陷或一次运行的统一漏检率是另一个量。MTE 提高的是发现概率；报告里没有 MTE 错误，只说明这一次没有发现，离“代码没有内存缺陷”的结论还有距离。
+标签只有 4 位，最多能表示 16 个值。释放后重新分配可能碰巧拿到相同标签；越界如果还在同一个 16 字节粒度内，CPU 比较的也仍是原来的标签。NDK 工具对比里约 1/16 的漏检率可以用标签碰撞来理解，具体概率还取决于分配器的标签策略。不能把这个数套到同粒度越界、未启用 MTE 的映射或一次运行中的全部缺陷上。报告里没有 MTE 错误，只说明这次没有发现。
 
-MTE 回答的只是某次访问是否违反标签约束，Native heap 的大小统计不在其中。要定位“哪些调用栈分配最多”，我们用 heapprofd（低开销的抽样堆分析器）、`dumpsys meminfo`、`/proc/<pid>/smaps` 这些工具。
+MTE 检查访问是否违反标签约束，不统计堆大小。想知道“哪些调用栈分配得最多”，我们用 heapprofd（低开销的抽样堆分析器），分开看采样期间的总分配量和仍未释放的字节数。它从 Android 10 起可用，在 `user` 系统上，目标应用需要允许性能分析（`profileable`）或调试（`debuggable`）。`dumpsys meminfo` 看进程在某一刻的内存占用，输出字段可能随系统版本变化；有读取权限时，`/proc/<pid>/smaps` 可以细看每段映射的占用。后两者都不提供分配调用栈。
 
 ## `android:memtagMode` 的四个值
 
-设置入口在 manifest：应用可在 `<application>` 或 `<process>` 上写 `android:memtagMode`，进程级值覆盖应用级值。
+应用可在 manifest 的 `<application>` 或 `<process>` 上写 `android:memtagMode`。进程级的 `off`、`sync`、`async` 覆盖应用级设置；进程级写 `default` 或不填，会继续读应用级设置。例如，应用请求 `sync`，子进程写 `default`，这个子进程继承的仍是 `sync`。
 
 | 值 | 请求语义 | 建议用途 |
 | --- | --- | --- |
 | `off` | 不请求 MTE 访问检查 | 尚未完成 MTE 测试或明确不启用的进程 |
-| `default` | 交给兼容性开关、平台默认和设备策略继续决定 | 事件记录中不能直接写成 off |
+| `default` | 进程级先继承应用级；两级都没有明确请求时再看兼容性开关和平台默认值 | 事件记录中不能直接写成 off |
 | `sync` | 请求同步检查 | 调试包、实验室和小范围诊断包 |
 | `async` | 请求异步检查，并允许设备按 CPU 首选模式增强 | 充分测试后的正式发布候选 |
 
@@ -135,14 +169,13 @@ MTE 回答的只是某次访问是否违反标签约束，Native heap 的大小�
 </manifest>
 ```
 
-最终生效的是 merged manifest（构建工具合并后的 manifest）；依赖库 manifest、构建类型和产品变体都可能改变合并结果，所以我们确认配置时以它为准。
+确认应用请求时以 merged manifest（构建工具合并后的 manifest）为准。依赖库 manifest、构建类型和产品变体都可能改变合并结果。
 
-
-写在这里的只是应用的请求；设备有没有 MTE，由 Zygote 在进程创建时按硬件能力决定。设备缺少 MTE 时，会降级到 TBI（Top Byte Ignore，CPU 忽略指针最高字节）或 NONE（不启用标签）。降到 TBI 时，Bionic 仍可以在释放时检查标签，逐次的内存访问检查就没有了。即使硬件支持，最终检查模式也可能受兼容性开关、系统属性和设备的逐 CPU 策略影响。
+创建进程时，`Zygote.decideTaggingLevel()` 还要检查硬件和系统能力。设备缺少 MTE 时，SYNC 或 ASYNC 请求会降级到 TBI（Top Byte Ignore，CPU 忽略指针最高字节）或 NONE（不启用标签）。降到 TBI 时，Bionic 仍可以在释放时检查标签，但 CPU 不再逐次检查内存访问。即使硬件支持，最终检查模式也可能受系统属性和逐 CPU 策略影响。
 
 ## SYNC、ASYNC 与 ASYMM
 
-三种模式的差别，我们先抓住主线：标签不匹配何时报告，以及现场能定位到什么程度。下面描述的是常规的终止配置；平台用于诊断的 Permissive MTE 是可恢复的例外，留到后文。这种可恢复由平台提供，应用侧照常让信号走默认流程。
+三种模式的区别在于何时报告标签不匹配、报告能否定位到出错的指令。常规配置下进程会终止。平台诊断用的 Permissive MTE 是可恢复的例外，恢复由平台处理，应用仍应保留系统信号处理流程。
 
 ### SYNC
 
@@ -152,9 +185,9 @@ SYNC（同步检查）会在发生标签不匹配的内存读写指令处终止�
 signal 11 (SIGSEGV), code 9 (SEGV_MTESERR)
 ```
 
-这时 PC（Program Counter，程序计数器）和 fault address（触发信号的地址）通常就是错误访问现场。进程被配置为 SYNC 时，Android 分配器还会记录每次分配与释放的调用栈，释放后访问、上溢或下溢都靠这些记录来解释。代价是同步检查和分配栈记录都要花成本，而且 Scudo 用的是有界的 ring buffer / stack depot，旧记录可能被覆盖，能查到的只是一段有限的历史。所以 SYNC 更适合测试与定向诊断。
+这时 PC（Program Counter，程序计数器）通常指向出错的指令，fault address（触发信号的地址）指向访问的内存。进程配置为 SYNC 时，Scudo 还会开启分配和释放调用栈记录，帮助判断是释放后访问、上溢还是下溢。同步检查和记录调用栈都有开销，Scudo 的 ring buffer 和 stack depot 容量也有限，旧记录可能被覆盖。所以 SYNC 更适合测试与定向诊断。
 
-AOSP 的设备配置指南要求普通正式版本在构建配置和 manifest 中请求 `async`，`sync` 留给有明确理由的场合：若某个会处理大量外部不可信输入的进程确有更强安全需求，就由安全、性能和业务团队基于实测共同决定，调试包结论在这里只作参考。
+AOSP 的设备配置指南明确要求，生产设备上的 `Android.bp` 和 `AndroidManifest.xml` 不要写 `sync`。发布时请求 `async`，设备可以通过逐 CPU 首选模式加强检查。AOSP 的平台指南也提到，安全优先的关键系统进程可以考虑 SYNC。对处理大量不可信输入的进程，安全、性能和业务团队要结合实测评估开销，不能把调试包的结果直接套到正式包上。
 
 ### ASYNC
 
@@ -164,7 +197,7 @@ ASYNC（异步检查）发现标签不匹配后允许程序暂时继续执行，
 signal 11 (SIGSEGV), code 8 (SEGV_MTEAERR)
 ```
 
-所以报告落点可能是后续的系统调用、定时器中断或某个无关的 Native 调用，错误地址通常也拿不到。它更适合作为低开销的正式版本检测与缓解：报告能证明发生过 MTE 错误，最初的错误访问点则往往要靠后续排查。
+一次 `SEGV_MTEAERR` 可以对应一次或多次标签不匹配。内核把 `si_addr` 置为 0，tombstone 的 `fault addr` 显示为 `-------`，这里的 0 不能当成空指针访问。报告里的栈可能落在后续的系统调用、定时器中断或无关的 Native 调用上。ASYNC 适合在充分测试后用于正式版本，开销较低，能报告发生过 MTE 错误，但往往还得用 SYNC 复现才能定位。
 
 <!-- gracker-diagram: a217-04-sync-async-timing -->
 ![SYNC 的访问现场与 ASYNC 的报告点不同](../../assets/diagrams/ch20/a217-04-sync-async-timing.png)
@@ -187,7 +220,7 @@ ASYMM（非对称检查）对读访问做同步检查，对写访问做异步报
 
 ## 从 manifest 到 Scudo 的生效路径
 
-我们把这条链路从头到尾过一遍，Java 应用的路径可以简化为：
+Java 应用创建进程时，标准堆的初始检查级别由这条路径决定：
 
 ```text
 merged AndroidManifest.xml
@@ -208,7 +241,9 @@ merged AndroidManifest.xml
 Native `SpecializeCommon()` 把运行时标志映射到 `M_HEAP_TAGGING_LEVEL_TBI`、`ASYNC`、`SYNC` 或 `NONE`，再调用 `mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, ...)`。Bionic 的 `malloc_common.cpp` 在锁保护下调用 `SetHeapTaggingLevel()`，标准分配器随后按该级别管理堆标签。
 
 
-这条路径也说明了一项发布限制：manifest 配置在进程创建阶段生效。一个已经以 off 启动的进程，业务远程配置切不到 async；新发布的 manifest，也要等进程重新创建才起作用。
+manifest 决定的是启动请求。新版本改了 manifest，要等进程重新创建才会按新配置启动。进程已经在运行，能不能调整标准堆的检查级别，要看它当前处在哪一级。
+
+从 Android 12（API 31）起，Scudo 支持 `mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, ...)`。已经启用 MTE 的进程可以在 ASYNC 和 SYNC 之间来回切换；切到 NONE 后，本进程内不能重新开启。TBI 也不能和 ASYNC、SYNC 互转。`mallopt()` 返回 1 表示成功，0 表示失败。做定向诊断时要记录返回值，再核对线程状态。切到 SYNC 只会开启后续的栈记录，补不回之前没采集的分配栈。
 
 ## 怎样确认支持与请求状态
 
@@ -218,7 +253,7 @@ Native `SpecializeCommon()` 把运行时标志映射到 `M_HEAP_TAGGING_LEVEL_TB
 adb shell grep -w mte /proc/cpuinfo
 ```
 
-出现 `mte` 说明当前内核向用户空间公布了对应 CPU 能力。有些设备默认未启用，但开发者选项允许重启到 MTE 配置；没有该选项时，硬件和系统这一层应用侧补不上。
+出现 `mte` 说明当前内核向用户空间公布了对应 CPU 能力。有些设备默认未启用，但允许在开发者选项里打开 MTE 后重启。这是实验性配置，可能影响性能或稳定性，不建议日常使用。没有这个选项，只表示设备不支持这种开启方式。
 
 对正在运行的测试进程，可用 debuggerd（Android 的 Native 崩溃转储服务）查看 `tagged_addr_ctrl`：
 
@@ -235,7 +270,7 @@ adb shell debuggerd 12345 | grep tagged_addr_ctrl
 
 ## 分批启用：按发布版本和进程控制
 
-MTE 对标准 Native heap 是进程级属性，普通应用拿不到安全的远程启停开关，所以我们分批启用要靠发布节奏：
+要让原来以 NONE 或 TBI 启动的进程用上 MTE，我们按版本和进程分批发布。提交到 Google Play 之前，先在支持 MTE 的设备上充分测试，否则有些严重问题可能到用户启用 MTE 后才暴露。
 
 1. debug 与内部测试包使用 SYNC，覆盖 Native 代码的单测、集成测试和长稳场景；
 2. 单独制作 canary build（只交给少量用户验证的候选包），或通过 Play 分阶段发布请求 ASYNC；
@@ -243,7 +278,7 @@ MTE 对标准 Native heap 是进程级属性，普通应用拿不到安全的远
 4. 观察稳定性、安全收益和性能后再扩大版本覆盖；
 5. 出现不可接受的回归时停止扩大发布。已经装出去的版本，暂停分发回退不了；这时要发布更高 `versionCode` 的修正版，在其中关闭目标进程 MTE 或回退相关代码，并等待进程重新创建。
 
-远程配置仍有用途：它可以关闭高风险 Native 功能、降低并发、展示原生错误页或阻止问题页面进入；Zygote 已经创建出的进程，检查模式改不动。
+远程配置可以关闭高风险 Native 功能、降低并发、展示原生错误页或阻止用户进入问题页面。应用如果接入了 `mallopt()`，可以按需让已启用 MTE 的进程从 ASYNC 切到 SYNC 做诊断。下发配置本身改不了 manifest，也不能把 NONE 切到 ASYNC。
 
 
 发布前要具备：
@@ -259,25 +294,27 @@ SYNC 测试除了“正常路径”，还要覆盖不可信输入解析、跨语
 
 ## 怎样阅读崩溃报告
 
-拿到报告，我们先分清 SYNC 还是 ASYNC，两者的排查权重完全不同。
+拿到报告，先按 `si_code` 区分这次错误是同步还是异步上报。仅凭 manifest 里的 `async` 不能判断当前 PC 有没有定位价值。
 
 | 证据 | SYNC / `SEGV_MTESERR` | ASYNC / `SEGV_MTEAERR` |
 | --- | --- | --- |
 | 当前 PC | 接近错误访问指令 | 常是延迟报告点 |
-| fault address（错误地址） | 通常可用于定位 | 通常缺失或不精确 |
+| fault address（错误地址） | 通常可用于定位 | 不提供，按地址缺失记录 |
 | access type（读或写） | 可从指令和报告分析 | 通常未知 |
-| allocation/free stack（分配 / 释放栈） | 进程配置为 SYNC 时可用 | 通常没有 |
+| allocation/free stack（分配 / 释放栈） | 取决于分配器是否记录、历史是否保留以及错误类型 | 通常没有 |
 | 栈顶 fingerprint（聚合特征） | 可结合 Build ID 使用 | 不适合作为根因特征 |
 
 SYNC 报告优先读取：
 
-1. `Cause: [MTE]` 的错误类型；
+1. `Cause: [MTE]` 列出的候选原因和错误类型；
 2. 错误地址、指针标签与内存标签；
 3. faulting PC 的 Build ID、relative PC（模块内相对地址）和反汇编；
 4. 分配 / 释放调用栈；
 5. 涉及对象的线程与所有权关系。
 
-ASYNC 报告先用于确认受影响版本、进程、设备与业务入口；归并时当前 PC 只作参考。下一步是制作相同版本、相同测试负载的 SYNC 诊断包，或在后续小范围候选包中把目标进程改为 SYNC。
+同步报告可以定位到出错指令，但 CPU 不知道指针原来属于哪次分配。Android 会根据地址、标签、近期释放记录和附近仍存活的分配推断 `Cause`。同一地址反复复用后，报告有时会列出多个候选，最可能的排在前面。我们从第一项查起，用调用栈和对象生命周期逐一核对。释放后访问可能同时有分配栈和释放栈；仍存活的缓冲区发生上溢或下溢时，没有释放栈是正常的。
+
+ASYNC 报告先用于确认受影响版本、进程、设备与业务入口；归并时当前 PC 只作参考。可以在已启用 MTE 的受控进程中切到 SYNC 后重跑相同负载，或用同一版本的 SYNC 诊断包复现。
 
 
 ## APM 事件字段
@@ -286,8 +323,8 @@ APM（Application Performance Monitoring，应用性能监控）里的每个 MTE
 
 | 字段组 | 内容 |
 | --- | --- |
-| 信号 | signal、`si_code`、错误地址是否存在、原始带标签地址 |
-| 模式 | manifest / 应用兼容性开关请求值、`tagged_addr_ctrl`、由报告推断的错误模式、推断置信度 |
+| 信号 | signal、`si_code`、错误地址是否存在、有地址时保留原始值与可用标签位 |
+| 模式 | manifest / 应用兼容性开关请求值、运行期切换记录（如有）、`tagged_addr_ctrl`、由报告推断的错误模式、推断置信度 |
 | 二进制 | ABI、`.so` 动态库、Build ID、relative PC、符号版本 |
 | MTE 报告 | `Cause: [MTE]`、访问类型、分配 / 释放调用栈是否存在 |
 | 进程 | 进程名、线程名、前后台、进程存活时长 |
@@ -297,16 +334,16 @@ APM（Application Performance Monitoring，应用性能监控）里的每个 MTE
 
 聚合时我们按报告质量分层：
 
-- SYNC：优先用错误类型、faulting Build ID + relative PC、分配 / 释放栈生成稳定的聚合键；
+- SYNC：优先用 faulting Build ID + relative PC 归组，再结合已核实的错误类型和分配 / 释放栈细分；保留尚未排除的其他候选原因；
 - ASYNC：按应用版本、进程、Native 模块、设备族、业务入口和时间相关性归为候选组，并保留低置信度标记；
 - 未符号化：先把 Build ID 匹配做完，聚合时避开库内绝对地址；
 - 同一事件多来源：以稳定事件 ID 去重，保留 tombstone 与应用采集结果的差异。
 
-最后是分母：MTE 崩溃率必须同时报告用户、会话或进程启动分母。启用初期崩溃增加，可能是以前隐藏的缺陷被暴露；修复之后，同一版本和测试负载下的 MTE 事件下降，才说明缺陷得到处理。
+报告 MTE 崩溃率时要写清分母用的是用户数、会话数还是进程启动次数。启用初期崩溃增加，可能是以前隐藏的缺陷暴露了。验证修复时，在相同负载下对比修复前后的版本，核对设备分组、检查模式和采集覆盖，再看同一组错误的发生率。仅凭报告数下降，不能判断缺陷已经修复。
 
 ## 与 Native 崩溃采集器协作
 
-MTE 错误仍以 `SIGSEGV` 进入 Native 崩溃采集体系。debuggerd 的信号处理器使用 `SA_SIGINFO | SA_ONSTACK | SA_EXPOSE_TAGBITS` 等标志：前两项让处理器收到完整信号上下文并使用备用信号栈，`SA_EXPOSE_TAGBITS` 则保留 arm64 错误地址中的标签位。
+MTE 错误以 `SIGSEGV` 进入 Native 崩溃采集体系。debuggerd 使用 `SA_SIGINFO` 接收信号信息和上下文，设置 `SA_ONSTACK` 以便在有备用信号栈时使用它。`SA_EXPOSE_TAGBITS` 请求内核保留错误地址中支持的标签位。它不保证整个高字节都有效，也不能补回异步报告缺失的地址。
 
 应用侧要守住几条规矩：
 
@@ -317,7 +354,7 @@ MTE 错误仍以 `SIGSEGV` 进入 Native 崩溃采集体系。debuggerd 的信�
 - 保留系统默认终止和 debuggerd/tombstone 生成路径；
 - ASYNC 报告里，信号处理函数看到的当前 PC 应记为延迟报告点，而非“内存破坏发生点”。
 
-第三方采集器必须用受控故障验证，我们要把这几类都跑一遍：SYNC 释放后访问、SYNC 越界、ASYNC 错误、栈溢出和多线程同时崩溃。每个用例都要确认应用报告、系统 tombstone、Build ID、MTE `si_code` 和上传结果。
+第三方采集器必须用受控故障验证，我们要把这几类都跑一遍：SYNC 释放后访问、SYNC 越界、ASYNC 错误、栈溢出和多线程同时崩溃。每个用例都要核对应用报告、系统 tombstone、Build ID 和上传结果。对 MTE 用例，另查 `si_code` 和地址是否符合对应的上报方式。
 
 
 ## 性能、兼容性与“误报”
@@ -356,35 +393,34 @@ MTE 用硬件标签检查受保护内存映射的访问；GWP-ASan（名称来�
 
 ### 两层抽样与覆盖面
 
-GWP-ASan 的覆盖面由两层抽样决定：先决定这次进程启动是否启用，再从该进程的内存分配中抽样。`always` 模式把第一层命中率设为 100%，其他模式交给平台策略。一个对象要同时通过两层选择，才会进入 guarded slot（受保护池中的对象槽位）；所以“应用启用了 GWP-ASan”说的只是第一层，离“所有 `malloc` 都受保护”中间还隔着第二层，固定的 `1/N` 是抽样比例，某个缺陷的准确发现率是另一回事。
+要判断一个对象是否受到 GWP-ASan 保护，得分两步看：这次进程启动有没有启用 GWP-ASan？这次分配有没有拿到 guarded slot（受保护池中的对象槽位）？`always` 默认让每次启动都通过进程抽样，后面还得成功安装分派表、抽中具体分配并拿到空槽。
 
-Bionic 适配层里，我们先认清几个默认值：`Recoverable=true`；`SampleRate=2500` 是被选中进程内的分配级抽样分母，`MaxSimultaneousAllocations=32` 是同一进程同时可占用的保护槽上限；`SYSTEM_PROCESS_OR_SYSTEM_APP` 与 `APP_MANIFEST_DEFAULT` 分支默认 `process_sample_rate=128`。默认覆盖因此要先过进程启动这一层。
+Android 17 Bionic 中，`SYSTEM_PROCESS_OR_SYSTEM_APP` 和 `APP_MANIFEST_DEFAULT` 的进程抽样分母默认为 128，`APP_MANIFEST_ALWAYS` 默认为 1。进程启用后，`SampleRate=2500` 是分配级抽样分母，`MaxSimultaneousAllocations=32` 是每个进程同时可占用的保护槽上限。`Recoverable` 默认是 `true`。这些默认值都可能被系统配置覆盖。
 
 <!-- gracker-diagram: a217-12-gwp-two-sampling -->
 ![GWP-ASan 先选进程启动，再选少量分配](../../assets/diagrams/ch20/a217-12-gwp-two-sampling.png)
 
-图：Bionic 默认值：进程分母 128、分配分母 2500、最多 32 槽，属性可覆盖；这些是抽样设置，某个 bug 的准确发现概率是另一回事。
+图：Android 17 普通应用走 `default` 分支时，进程抽样分母默认为 128，分配抽样分母为 2500，最多 32 个槽位。系统属性可以覆盖这些设置。抽样比例不能直接当作某个缺陷的发现概率。
 
-进程被选中后，每个分配入口都会先过一遍 `GuardedAlloc.shouldSample()`；未命中，或者 guarded pool 已经满了，这次分配就委派给下一层原生分配器。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)）
+看 Android 17 的 `gwp_asan_dispatch`，`malloc` 和 `calloc` 的包装函数会调用 `GuardedAlloc.shouldSample()`。没抽中，或抽中了但请求太大、池里没有空槽，就交给下一层分配器。`realloc` 先判断旧指针是否属于受保护池，`posix_memalign` 和 `aligned_alloc` 在这张表里直接指向原生分配器。估算覆盖面时，不能把所有分配调用都算作抽样机会。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)）
 
-GWP-ASan 可用于 `targetSdkVersion >= 30`（面向 Android 11 / API 30 或更高版本）的应用。`android:gwpAsanMode` 支持三种请求：
+NDK 指南列出的应用条件是 `targetSdkVersion >= 30`（面向 Android 11 / API 30 或更高版本）。`<process>` 上的 `always` 或 `never` 优先于 `<application>`；进程级写 `default` 或不填，仍要看应用级设置。没有其他配置覆盖时，普通应用的 `android:gwpAsanMode` 有三种请求：
 
 | 值 | 语义 | 适用范围 |
 |---|---|---|
 | `never` | 对该应用或进程关闭 GWP-ASan | 已有明确兼容问题时使用 |
 | `default` 或未填写 | Android 13 及以下对普通应用关闭；Android 14+ 使用约 1% 启动命中的 Recoverable GWP-ASan | Android 14+ 的正式版本基线 |
-| `always` | 每次进程启动都启用，但仍只抽样部分内存分配；Android 17 中命中故障后的终止 / 可恢复行为还受 Bionic `Recoverable` 配置控制 | 测试包、内部日常使用包或小范围候选包 |
+| `always` | 每次进程启动都请求启用，仍只抽样部分分配；Android 14 及以下默认不可恢复，Android 15 起默认可恢复 | 测试包、内部日常使用包或小范围候选包 |
 
-`always` 取消的只是进程启动这一层抽样，每次内存分配仍要过第二层抽样才进入受保护池。进程级配置可以覆盖 application 级配置，最终以合并后的 manifest 为准。
+[NDK 指南](https://developer.android.com/ndk/guides/gwp-asan)把 `always` 下检测到错误的结果写成进程终止。判断具体版本时还得看 [Bionic 的模式定义](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/platform/bionic/malloc.h#155)：[Android 14](https://android.googlesource.com/platform/bionic/+/refs/tags/android-14.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp#253) 只给应用的可恢复抽样分支打开 `Recoverable`，[Android 15](https://android.googlesource.com/platform/bionic/+/refs/tags/android-15.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp#253) 起 `always` 也默认打开。排查时把启动请求和故障后是否退出分开记录。
 
+Android 17 的 Bionic 在 `app_process` 启动时跳过 GWP-ASan 初始化，避免 Zygote 的一次抽样影响所有子进程。应用进程创建时，`Zygote.decideGwpAsanLevel()` 根据进程、应用和平台策略计算标志。普通应用走默认分支时，`SpecializeCommon()` 还会检查 `persist.device_config.memory_safety_native.gwp_asan_recoverable_apps`。这个开关默认开启，关闭时传入 `APP_MANIFEST_NEVER`。
 
-开发者文档仍把 `always` 下命中受保护池错误描述为进程终止；我们核对 Android 17 源码时，要同时记下 Bionic 的 `Recoverable` 配置，因为 `SetDefaultGwpAsanOptions()` 默认把 `Recoverable` 设为 `true`，系统属性可以改变这一行为。无论进程是否继续运行，GWP-ASan 报告都代表真实内存破坏，所以支付、写入这类有副作用的操作都不要自动重试。（来源：[Android NDK GWP-ASan](https://developer.android.com/ndk/guides/gwp-asan)；[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)）
+随后，`android_mallopt(M_INITIALIZE_GWP_ASAN, ...)` 通过 `EnableGwpAsan()` 进入 `MaybeInitGwpAsan()`。Bionic 还会读取系统属性和环境变量，连 `never` 请求也可能被覆盖。所以我们用合并后的 manifest 确认请求，再看进程里实际装了哪张分派表。
 
-启用的大致路径是：Zygote/AndroidRuntime 从应用配置和平台策略得到 GWP-ASan mode，每个 fork 出来的子进程在分配器初始化阶段调用 Bionic 的 `MaybeInitGwpAsan()`；Zygote 自身的 `app_process` 初始化会被显式跳过，避免一次采样影响所有子进程。
+进程抽样通过后，Bionic 还要检查默认分派表是否已被占用。安装成功时，`gwp_asan_dispatch` 成为默认分派表，`prev_dispatch` 指向下一层原生分配器，不需要改写 ELF 的导入跳转项。应用如果装了自己的 `malloc` 拦截器，还要检查安装顺序和实际的分派链。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)；[malloc_common_dynamic.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/malloc_common_dynamic.cpp)）
 
-命中进程抽样后，Bionic 把 `gwp_asan_dispatch` 放到 malloc dispatch chain 的第一站，`prev_dispatch` 指向下一层原生分配器，ELF 的导入跳转项保持原样。应用如果装了自己的 `malloc` 拦截器，它和 GWP-ASan 能否共存取决于安装顺序和 Bionic 分派链，单看 manifest 配置回答不了这个问题。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)；[malloc_common_dynamic.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/malloc_common_dynamic.cpp)）
-
-还有一层互斥要留意：如果这次启动已经由 `malloc_debug`、`malloc_hooks` 或 heapprofd 占用了 default dispatch，`MaybeInitGwpAsan()` 会直接返回未启用。这个互斥取决于安装先后：固定源码允许先安装 GWP-ASan、再安装 heapprofd / malloc_debug / malloc_hooks 的兼容顺序；反过来则可能让 GWP-ASan 初始化直接退出。做实验时要把安装先后和实际 dispatch 状态记下来，必要时分开复现。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)）
+例如，`malloc_debug`、`malloc_hooks` 或 heapprofd 如果已经占用默认分派表，`MaybeInitGwpAsan()` 就会返回 `false`，即使应用请求了 `always`。先装 GWP-ASan 再装这些工具则可以共存。做实验时记下安装顺序和分派表状态，必要时分开复现。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)）
 
 <!-- gracker-diagram: a217-14-dispatch-order -->
 ![GWP-ASan 是否装入分派链取决于抽样与安装先后](../../assets/diagrams/ch20/a217-14-dispatch-order.png)
@@ -393,7 +429,7 @@ GWP-ASan 可用于 `targetSdkVersion >= 30`（面向 Android 11 / API 30 或更�
 
 ### 受保护槽位怎样暴露错误
 
-每个被抽中的内存分配占用一个槽位，邻近的 guard page（权限设为不可访问的保护页）负责拦住跨页越界。对象释放后，槽位进入隔离状态，旧指针再次访问同样会触发错误。metadata（分配器保存的诊断元数据）记录分配 / 释放线程和调用栈，debuggerd 会把这些信息写入 Native 崩溃报告。
+每次成功进入受保护池的分配占用一个槽位。越界访问落到邻近的 guard page（权限设为不可访问的保护页）时会触发错误。对象正常释放后，槽位的页面恢复为不可访问，直到槽位被复用。在这段时间内，旧指针再访问这块内存也会触发错误。debuggerd 从 metadata（分配器保存的诊断元数据）中读取分配 / 释放线程和可用的调用栈，写入 Native 崩溃报告。
 
 它也有明确的盲区：
 
@@ -412,11 +448,11 @@ GWP-ASan 可用于 `targetSdkVersion >= 30`（面向 Android 11 / API 30 或更�
 
 ### Recoverable 模式下的事件处置
 
-Android 14 / API 34 及以上，manifest 未填写 `android:gwpAsanMode`，或者写的是 `default`，普通应用走的就是 Recoverable GWP-ASan：约 1% 的进程启动会启用它。Bionic 这边默认把 GWP-ASan 设为 `Recoverable=true`。
+从 Android 14（API 34）起，按平台默认策略，普通应用约有 1% 的进程启动会启用 Recoverable GWP-ASan。这个比例描述的是启动时的抽样，不能用来推算有多少次错误会被报告。
 
-受保护池里出了错误，debuggerd 会先调用 Bionic 注入的 pre-crash hook，生成首份完整报告；到 handler 出口再调用 post-crash hook，让分配器处理对应的故障槽，进程得以继续运行。
+首次出现可恢复错误时，debuggerd 先调用 Bionic 提供的 pre-crash hook，再生成报告。退出信号处理函数前，debuggerd 调用 post-crash hook，让分配器处理对应的故障槽，进程可以继续运行。
 
-同一个进程里，只有第一次 GWP-ASan 错误会走完整的 tombstone / DropBoxManager 流程，这是 `debuggerd_handle_gwp_asan_signal()` 用 `first_crash_mutex` 和 `static bool first_crash` 限制的；后续的 GWP-ASan 错误只执行 pre/post hook，完整 reporter 输出不再重复。应用自己注册的 `SIGSEGV` 处理函数收不到这种可恢复错误，恢复与否的判断由平台来做。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)；[debuggerd_handler.cpp](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)）
+在 Android 17 应用的可恢复路径上，`debuggerd_handle_gwp_asan_signal()` 用 `first_crash_mutex` 和 `static bool first_crash` 限制完整报告的次数。同一进程只有首次可恢复的 GWP-ASan 错误走完整的 tombstone / DropBoxManager 流程。后续再进入这条路径时，只执行 pre/post hook。应用自己注册的 `SIGSEGV` 处理函数收不到这类信号。（来源：[gwp_asan_wrappers.cpp](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)；[debuggerd_handler.cpp](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)）
 
 “进程没有立刻退出”只是表象。发生释放后访问或越界之后，官方把后续行为定义为不确定，所以 Recoverable GWP-ASan 事件仍应进入稳定性指标、去重、告警和高优先级修复队列；支付、写入等有副作用的操作，都不要因为进程继续运行就自动重试。
 
@@ -432,7 +468,7 @@ Recoverable GWP-ASan 与 Permissive MTE 最后都会把 `process_info.recoverabl
 
 读一份 GWP-ASan 报告，先看错误类型、错误地址与槽位范围、分配 / 释放栈、访问线程、模块 Build ID 和 relative PC。分配与释放栈是靠 frame pointer（栈帧指针）低成本记下来的，所以 64 位应用要保留 frame pointer，避开 `-fomit-frame-pointer`；32 位报告则通常缺少这两类调用栈。采样、元数据生命周期、栈回溯或符号缺失也会让字段不完整，遇到缺失值就按缺失原样记录。
 
-平台还会把 `gwp_asan_state` 与 `gwp_asan_metadata` 指针放进 `libc_shared_globals`，debuggerd 通过发送给 `crash_dump` 的结构偏移读取这些信息。如果报告里缺少 GWP-ASan metadata，我们按顺序排查：先确认本进程是否被抽样，再看是否安装了 GWP-ASan dispatch，最后看 tombstone / 符号收集是否完整；在这之前，缺失的字段就按缺失处理。（来源：[debuggerd_handler.cpp](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)；[bionic_globals.h](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/private/bionic_globals.h)）
+Bionic 把 `gwp_asan_state` 和 `gwp_asan_metadata` 指针放进 `libc_shared_globals`。动态链接器把这两个地址交给 debuggerd，信号处理器随进程信息一起发给 `crash_dump`。如果报告里缺少 GWP-ASan 元数据，我们先确认这次启动是否被抽中、分派表是否安装成功，再核对出错的分配是否进入受保护池以及 tombstone 是否完整。只有地址没有函数名时，还要检查符号归档。（来源：[debuggerd_handler.cpp](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/handler/debuggerd_handler.cpp)；[bionic_globals.h](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/private/bionic_globals.h)）
 
 
 聚合键可以使用：
@@ -447,9 +483,11 @@ error type
 
 绝对地址、线程 ID 和完整错误文本都不适合充当长期聚合特征。同一个事件可能在应用 SDK、tombstone、退出记录或 Play 平台各留下一份不同的记录，要按启动 ID、时间、信号、Build ID 与关键栈帧把它们关联起来，并保留来源之间的差异。
 
-读数字的时候还有两点会影响我们：可恢复错误不一定导致退出，也不保证能从 `ApplicationExitInfo` 找到对应记录；固定系统 reporter 只完整报告进程内第一次 GWP-ASan 错误，所以报告数和内存错误的实际次数是两个量。Android 12 / API 31 起，`ApplicationExitInfo.getTraceInputStream()` 可为 Native 崩溃返回 tombstone protobuf（二进制结构化数据），不过全局环形缓冲区里的记录可能被覆盖，返回值也可能为空。
+应用可以通过 `ActivityManager.getHistoricalProcessExitReasons()`（API 30 起）查自己的近期记录。Android 17 的 [AppExitInfoTracker](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/core/java/com/android/server/am/AppExitInfoTracker.java#333) 也可能把可恢复的 Native 错误记为 `REASON_CRASH_NATIVE`。看到这个值，不能直接给进程退出次数加一。要结合同一次启动的进程记录和 tombstone，区分可恢复事件与致命崩溃。每个进程最多一份完整的可恢复 GWP-ASan 报告，也不能拿报告数代替错误次数。
 
-修复时我们仍要回答对象所有权问题：谁分配、谁释放，异步任务或容器为何在释放后继续持有地址。先在相同 Build ID 上用报告定位，再用 `always`、HWASan 或 MTE SYNC 的受控构建提高复现概率；抽样率提得再高，最后要修的仍然是生命周期。
+`ApplicationExitInfo.getTraceInputStream()` 从 API 30 起可用，从 Android 12（API 31）起才支持为 `REASON_CRASH_NATIVE` 返回 tombstone protobuf（二进制结构化数据）。历史记录只保留最近一批，tombstone 还可能被其他应用的新报告覆盖。即使查到了记录，流也可能是 `null`。
+
+先用 Build ID 匹配符号，再用 `always`、HWASan 或 MTE SYNC 的受控构建尝试复现。释放后访问要查谁分配、谁释放，异步任务或容器为什么还持有旧地址。遇到越界，则要对照分配大小、访问偏移和读写长度检查边界。
 
 
 ### MTE、GWP-ASan 与其他工具的分工
@@ -458,23 +496,25 @@ error type
 |---|---|---|
 | GWP-ASan | 低成本地在正式版本概率捕获堆释放后访问 / 越界 | 普通泄漏、全部内存分配 |
 | MTE | 硬件标签检查与安全缓解，支持受控的正式版本策略 | 精确引用关系、保证检测同一标记粒度内的越界 |
-| HWASan（Hardware-assisted AddressSanitizer，编译期插桩检测器） | 在测试或内部日常使用包中高覆盖检测堆、栈与全局变量错误 | 低开销地长期运行在全部正式版本 |
+| HWASan（Hardware-assisted AddressSanitizer，编译期插桩检测器） | 在 64 位 Arm 测试或内部日常使用包中检测堆、栈与全局变量错误 | 低开销地长期运行在全部正式版本 |
 | heapprofd | 按分配调用栈统计抽样分配、释放与尚未释放的字节；不采集 free 的调用栈 | 判定释放后访问或越界 |
 | Scudo | 加固系统分配器并检查部分分配器一致性错误 | 判断业务对象由谁持有，或给出泄漏根因 |
+
+用 HWASan 复现时，Android 13 及以下需要专用系统镜像。Android 14 起，`debuggable` 应用可以用 `wrap.sh`，但不能同时使用 `android:useAppZygote`。需要保留这个设置时仍走专用镜像方案。构建时使用新版 NDK，使用 libc++ 时选择共享库。具体要求见 [NDK 的 HWASan 指南](https://developer.android.com/ndk/guides/hwasan)。
 
 Android 14+ 的正式版本通常保留 `default`，用分阶段发布观察命中率、进程启动分母、致命 / 可恢复事件、符号完整率和业务影响；Android 13 及以下的 `default` 对普通应用仍是关闭状态。`always` 只用于能承受额外虚拟地址、内存成本、进程终止或可恢复后状态不确定风险的范围。发布报告则必须同时写清进程启动覆盖与内存分配抽样，“没有命中”和“没有缺陷”是两回事。
 
 ## 发布检查表
 
 - [ ] 合并后的 manifest 中每个进程的 `memtagMode` 已确认
-- [ ] 只在 64 位、实测支持 MTE 的设备上执行诊断
+- [ ] MTE 诊断使用 arm64 进程，设备已实测支持 MTE；GWP-ASan 也可用于 32 位进程
 - [ ] 标准堆、自定义分配器、栈与全局变量的覆盖范围没有混写
 - [ ] 调试包的 SYNC 已覆盖高风险 Native 场景
-- [ ] 正式发布配置未把 SYNC 当作普通默认值
-- [ ] 分批启用依赖分阶段发布或构建变体，没有假设远程动态切换
+- [ ] 启用 MTE 的正式包请求 `async`，不包含仅供调试的栈插桩版本
+- [ ] 初次启用按版本和进程分批发布；运行期切换 SYNC / ASYNC 只用于已启用 MTE 的进程
 - [ ] Build ID、符号、tombstone 与事件去重可用
 - [ ] SYNC 和 ASYNC 使用不同聚合规则
-- [ ] 致命信号采集器不会破坏 debuggerd 语义
+- [ ] 致命信号采集器不会破坏 debuggerd 语义，可恢复的 GWP-ASan 事件与进程退出分开统计
 - [ ] 性能、功耗、应用崩溃与业务恢复都完成对照
 - [ ] 更高 versionCode 修正版的交付、进程重建与关键状态恢复已经演练
 
@@ -499,6 +539,12 @@ Android 14+ 的正式版本通常保留 `default`，用分阶段发布观察命�
 - [Android 17 Bionic GWP-ASan allocator](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/gwp_asan_wrappers.cpp)
 - [Android 17 Bionic malloc 初始化](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/bionic/malloc_common_dynamic.cpp)
 - [Android 17 Bionic `libc_shared_globals`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-17.0.0_r1/libc/private/bionic_globals.h)
+- [Bionic 堆标记级别与 API 版本](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/include/malloc.h#336)、[Scudo 适用范围](https://source.android.com/docs/security/test/scudo)与[分配历史](https://android.googlesource.com/platform/external/scudo/+/android-17.0.0_r1/standalone/combined.h)
+- [arm64 MTE 信号语义](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/arch/arm64/memory-tagging-extension.rst)与[地址标签保留条件](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/arch/arm64/tagged-pointers.rst)
+- [heapprofd 分配调用栈](https://perfetto.dev/docs/data-sources/native-heap-profiler)、[dumpsys meminfo](https://developer.android.com/tools/dumpsys#meminfo) 与 [smaps](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst)
+- [Android 17 `android_mallopt`](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/libc/bionic/android_mallopt.cpp) 与 [GuardedPoolAllocator](https://android.googlesource.com/platform/external/gwp_asan/+/android-17.0.0_r1/gwp_asan/guarded_pool_allocator.cpp)
+- [动态链接器传递诊断信息](https://android.googlesource.com/platform/bionic/+/android-17.0.0_r1/linker/linker_debuggerd_android.cpp#41) 与 [`crash_dump` 读取进程信息](https://android.googlesource.com/platform/system/core/+/android-17.0.0_r1/debuggerd/crash_dump.cpp#346)
+- [ActivityManager 进程历史查询](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(java.lang.String,int,int))
 
 ## 小结
 
@@ -507,8 +553,8 @@ Android 14+ 的正式版本通常保留 `default`，用分阶段发布观察命�
 1. manifest 记录的是应用请求，CPU 的最终检查模式要另行确认；
 2. 堆、自定义分配器、栈与全局变量需要不同的启用条件；
 3. SYNC 报告适合定位，ASYNC 报告更适合发现问题和用于正式版本缓解；
-4. 进程创建时的配置，业务远程开关换不动。
+4. 修改 manifest 要等进程重建；已经启用 MTE 的 Scudo 进程可以在 SYNC 和 ASYNC 之间切换，切到 NONE 后本进程内不能重新开启。
 
-当 Build ID、tombstone、模式记录、设备实测 MTE 能力和业务入口能够互相校验时，新增的 MTE `SIGSEGV` 才能转化为可修复的 Native 内存缺陷。
+排查新增的 MTE `SIGSEGV` 时，用 Build ID 匹配符号，再把 tombstone、模式记录、设备实测能力和业务入口对起来。异步报告里的栈顶不能直接当成错误访问点。
 
-GWP-ASan 还要额外记录两层抽样：这次进程启动是否启用，以及具体内存分配是否进入受保护池。Android 14+ 的 `default` 会在少量启动中使用可恢复模式；`always` 每次启动启用，命中后的终止 / 可恢复行为仍要对照 Android 17 Bionic 的 `Recoverable` 配置记录。两种模式下，“没有报告”和“没有缺陷”也是两回事。
+GWP-ASan 要分开记录这次进程启动是否启用、具体分配是否进入受保护池。Android 14 起，普通应用按默认策略只在少量启动中使用可恢复模式。`always` 每次启动都请求启用，仍只抽样部分分配；从 Android 15 起它也默认可恢复。统计时要核对设备配置和进程是否退出。没有报告，不能据此排除内存缺陷。
