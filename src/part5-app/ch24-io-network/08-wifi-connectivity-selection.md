@@ -2,7 +2,7 @@
 title: Wi-Fi 评分、网络选择与连接切换性能
 chapter: '24.8'
 section: '24.8'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-10-25'
 last_verified_against: AOSP android-17.0.0_r1 (Wifi, Connectivity and NetworkStack); Android Developers connectivity and Cronet docs reviewed 2026-10-25; OkHttp 5.5.0 source and fixed parent-5.5.1 changelog
@@ -80,6 +80,7 @@ related_chapters:
 last_review_finalize_at: '2026-08-15T11:11:04+08:00'
 last_draft_polish_at: '2026-08-15T11:11:04+08:00'
 last_idle_audit_at: '2026-10-02T18:35:34+08:00'
+last_rework_at: '2027-01-02T09:38:24+08:00'
 ---
 
 # Wi-Fi 评分、网络选择与连接切换性能
@@ -96,7 +97,7 @@ last_idle_audit_at: '2026-10-02T18:35:34+08:00'
 
 ### ConnectivityService 与 Wi-Fi 模块各管一层
 
-我们先看整体的控制关系，下面这张流程图只画出主要控制关系。具体到某一次扫描会走到哪一步，取决于当时的连接状态，所以未必每次都会触发重选或重新关联。读图之前先认识两个对象：BSSID（基本服务集标识）标识一个基本服务集，通常对应 AP 的一个无线电接口。`NetworkAgent` 则是各网络模块向 Connectivity 报告网络及其能力的系统对象：
+我们先看整体的控制关系，下面这张流程图只画出主要控制关系。具体到某一次扫描会走到哪一步，取决于当时的连接状态，所以未必每次都会触发重选或重新关联。BSSID（basic service set identifier，基本服务集标识）通常对应 AP 的一个无线电接口。Wi-Fi 模块用它在扫描结果中查找与当前连接匹配的记录。`NetworkAgent` 则是各网络模块向 Connectivity 报告网络及其能力的系统对象：
 
 ```text
 Wi-Fi 扫描结果
@@ -110,7 +111,7 @@ Wi-Fi 扫描结果
   → App 通过 ConnectivityManager 观察默认网络变化
 ```
 
-顺着这张图看，两层的分工很清楚：Wi-Fi 模块回答“连接哪个 Wi-Fi 网络或 BSSID（basic service set identifier）”，Connectivity 模块回答“哪个 `Network` 满足某个 `NetworkRequest`”。`Network` 是 Android 对一条可用网络路径的句柄，`NetworkRequest` 则是传输类型与网络能力等条件的集合。我们平时说的默认网络，只是系统请求中的一类。VPN 还可能让不同 UID（user identifier，Android 中标识应用身份的整数）看到不同的应用默认网络。
+顺着这张图看，两层的分工很清楚：Wi-Fi 模块回答“连接哪个 Wi-Fi 网络或 BSSID”，Connectivity 模块回答“哪个 `Network` 满足某个 `NetworkRequest`”。`Network` 是 Android 对一条可用网络路径的句柄，`NetworkRequest` 则是传输类型与网络能力等条件的集合。我们平时说的默认网络，只是系统请求中的一类。VPN 还可能让不同 UID（user identifier，Android 中标识应用身份的整数）看到不同的应用默认网络。
 
 
 ### Wi-Fi 模块怎样决定连哪个网络
