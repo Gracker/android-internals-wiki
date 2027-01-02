@@ -2,12 +2,21 @@
 title: Wi-Fi 评分、网络选择与连接切换性能
 chapter: '24.8'
 section: '24.8'
-status: ready-for-review
+status: finalized
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
-last_verified: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 (Wifi, Connectivity and NetworkStack); Android Developers connectivity and Cronet docs reviewed 2026-10-25; OkHttp 5.5.0 source and fixed parent-5.5.1 changelog
+last_verified: '2027-01-02'
+last_source_verified_at: '2027-01-02T12:27:06+08:00'
+last_verified_against: AOSP android-17.0.0_r1 (Wifi, Connectivity, NetworkStack and frameworks/base); Android Developers connectivity, HttpEngine and Cronet API docs; OkHttp parent-5.5.0 source and parent-5.5.1 changelog; RFC 9000 and RFC 9114
 confidence: high
 sources:
+- type: aosp
+  path: packages/modules/Wifi/service/java/com/android/server/wifi/WifiConnectivityManager.java
+- type: aosp
+  path: packages/modules/Wifi/service/java/com/android/server/wifi/WifiScoreReport.java
+- type: aosp
+  path: packages/modules/Connectivity/service/src/com/android/server/ConnectivityService.java
+- type: aosp
+  path: packages/modules/Connectivity/service/src/com/android/server/NetIdManager.java
 - type: aosp
   path: packages/modules/Wifi/service/java/com/android/server/wifi/WifiNetworkSelector.java
 - type: aosp
@@ -45,13 +54,23 @@ sources:
 - type: upstream
   path: https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt
 - type: upstream
-  path: https://github.com/lysine-dev/okhttp/blob/main/CHANGELOG.md
+  path: https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealRoutePlanner.kt
+- type: upstream
+  path: https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/RetryAndFollowUpInterceptor.kt
 - type: upstream
   path: https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.5.1/CHANGELOG.md
 - type: official
   path: https://developer.android.com/privacy-and-security/risks/bad-dns
 - type: official
   path: https://security.googleblog.com/2022/07/dns-over-http3-in-android.html
+- type: official
+  path: https://developer.android.com/reference/android/net/http/HttpEngine.Builder
+- type: official
+  path: https://developer.android.com/reference/android/net/http/ConnectionMigrationOptions.Builder
+- type: official
+  path: https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/CronetEngine.Builder
+- type: official
+  path: https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/ConnectionMigrationOptions.Builder
 - type: blog
   path: DeepResearch/2026-05-14-android-wifi-scoring-connectivity-service.md
 - type: book_structure
@@ -77,7 +96,7 @@ related_chapters:
 - '24.5'
 - '24.6'
 - '16.3'
-last_review_finalize_at: '2026-08-15T11:11:04+08:00'
+last_review_finalize_at: '2027-01-02T12:29:41+08:00'
 last_draft_polish_at: '2026-08-15T11:11:04+08:00'
 last_idle_audit_at: '2026-10-02T18:35:34+08:00'
 last_rework_at: '2027-01-02T09:38:24+08:00'
@@ -85,68 +104,66 @@ last_rework_at: '2027-01-02T09:38:24+08:00'
 
 # Wi-Fi 评分、网络选择与连接切换性能
 
-应用看到的“网络可用”，背后是系统的两层选择：Wi-Fi 模块先在可连接的 AP（access point，无线接入点）里挑出要连的网络，Connectivity 模块再在 Wi-Fi、蜂窝、以太网、VPN 等并存网络中，为应用或系统提出的网络请求选出满足条件的那一个。两层决策用的输入不一样，这篇文章把它们拆开讲清楚。
+Wi-Fi 信号越来越弱，为什么应用还没切到蜂窝网络？这里有两层选择。Wi-Fi 模块决定要不要换一个 AP（access point，无线接入点），Connectivity 模块则在 Wi-Fi、蜂窝、以太网、VPN 等网络中，为应用或系统的请求选择合适的网络。即使 Wi-Fi 一直连着同一个 AP，应用的默认网络也可能改变。
 
 > 源码基线：AOSP `android-17.0.0_r1`；平台 Android 17，API 37。
 
-排查连接切换时，我们先要认清一件事：Wi-Fi 图标、RSSI（received signal strength indicator，接收信号强度）、`NET_CAPABILITY_VALIDATED` 和业务接口成功，分别对应无线关联、无线信号、系统探测到公网可达，以及目标服务可用这四件事，同一个时刻它们完全可能给出不同的结果。所以系统选择事件、HTTP 请求过程和业务恢复时刻要分开记录。连接池、TLS 与 HTTP 协议细节见 [12.1 网络请求](../../part2-performance/ch12-apk-network/01-android-network-tls-performance.md)、[24.5 移动网络架构、连接生命周期与容灾策略](05-mobile-network-connection-resilience.md) 和 [24.6 HTTP/2、HTTP/3、gRPC 与 ECH](06-http2-http3-grpc-ech.md)。
+Wi-Fi 图标反映的是界面显示的连接状态，RSSI（received signal strength indicator，接收信号强度）描述无线信号，`NET_CAPABILITY_VALIDATED` 表示系统把这条网络标记为已验证。至于目标服务能不能用，还得看业务请求的结果。排查时，我们把默认网络通知、HTTP 请求过程和业务恢复时刻分开记录。连接池、TLS 与 HTTP 协议细节见 [12.1 网络请求](../../part2-performance/ch12-apk-network/01-android-network-tls-performance.md)、[24.5 移动网络架构、连接生命周期与容灾策略](05-mobile-network-connection-resilience.md) 和 [24.6 HTTP/2、HTTP/3、gRPC 与 ECH](06-http2-http3-grpc-ech.md)。
 
 ## 系统怎样选出默认网络
 
-这一节要回答的问题是：Wi-Fi、蜂窝、以太网、VPN 等网络并存时，系统凭什么把其中一个选成默认网络，应用又能在哪一步观察到这个结果。我们顺着系统的动作往下走，先看两层分工，再拆开每一层内部的规则，最后回到应用侧能观测什么、能做什么。
-
 ### ConnectivityService 与 Wi-Fi 模块各管一层
 
-我们先看整体的控制关系，下面这张流程图只画出主要控制关系。具体到某一次扫描会走到哪一步，取决于当时的连接状态，所以未必每次都会触发重选或重新关联。BSSID（basic service set identifier，基本服务集标识）通常对应 AP 的一个无线电接口。Wi-Fi 模块用它在扫描结果中查找与当前连接匹配的记录。`NetworkAgent` 则是各网络模块向 Connectivity 报告网络及其能力的系统对象：
+同名的 Wi-Fi 可能来自不同的 AP。Wi-Fi 模块用 BSSID（basic service set identifier，基本服务集标识）在扫描结果中查找当前连接。各网络模块通过 `NetworkAgent` 向 Connectivity 报告网络及其能力。下面以一次扫描后需要重选、随后连上新 Wi-Fi 的情况为例：
 
 ```text
-Wi-Fi 扫描结果
-  → WifiNetworkSelector 判断当前连接是否足够好
-  → 过滤不合格的非当前 BSSID
-  → NetworkNominator 生成候选网络
-  → ThroughputScorer 对候选网络和 BSSID 评分
-  → WifiNetworkAgent 把已连接网络作为 NetworkAgent 上报
-  → ConnectivityService 为 NetworkRequest 筛出满足能力的 NetworkAgent
-  → NetworkRanker 按策略选择当前满足者
-  → App 通过 ConnectivityManager 观察默认网络变化
+Wi-Fi 扫描结果进入 WifiNetworkSelector.getCandidatesFromScan()
+  → 更新扫描缓存与提名器，调用 filterScanResults() 过滤结果
+  → 判断是否需要选网（已连接时可能检查当前连接是否足够好）
+  → NetworkNominator 提名，活动评分器比较候选
+  → 建立连接的过程中，Wi-Fi 模块通过 WifiNetworkAgent 上报网络状态
+
+ConnectivityService 重新匹配网络与请求
+  → NetworkRanker 筛出满足 NetworkRequest 的网络，有多个才按策略比较
+  → 应用默认网络变化时，ConnectivityManager 通知已注册的应用
 ```
 
-顺着这张图看，两层的分工很清楚：Wi-Fi 模块回答“连接哪个 Wi-Fi 网络或 BSSID”，Connectivity 模块回答“哪个 `Network` 满足某个 `NetworkRequest`”。`Network` 是 Android 对一条可用网络路径的句柄，`NetworkRequest` 则是传输类型与网络能力等条件的集合。我们平时说的默认网络，只是系统请求中的一类。VPN 还可能让不同 UID（user identifier，Android 中标识应用身份的整数）看到不同的应用默认网络。
-
+`Network` 是 Android 提供的网络句柄。`NetworkRequest` 描述请求条件：要求的能力要全部满足，指定了多种允许的传输类型时，匹配其中一种即可。默认网络请求只是其中一类。VPN 还可能让不同 UID（user identifier，Android 中标识应用身份的整数）看到不同的应用默认网络。
 
 ### Wi-Fi 模块怎样决定连哪个网络
 
 #### 当前连接是否需要重选
 
-选网的入口，是判断当前连接还要不要留。我们看 `WifiNetworkSelector.isNetworkSufficient()` 依次检查的内容：连接状态、用户近期选择、OSU（Online Sign-Up）、外部评分器给出的可用性、连接分数、OEM 标记、计费属性、历史无互联网状态、IP 配置以及无线质量。其中 OSU 是 Hotspot 2.0 的在线注册流程。OEM paid/private 表示设备厂商或运营商标记的付费网络、专用网络。
+看日志时，先分清“这次要不要扫”和“扫完要不要选”。以周期性扫描为例，设备已连接 Wi-Fi，且没有同时使用多条互联网连接的请求时，`WifiConnectivityManager.startPeriodicSingleScan()` 会检查当前连接是否足够好。如果足够好，支持固件漫游的设备可以跳过这次扫描，其他设备可以缩小扫描范围。别的来源触发的扫描仍可能进入选网流程。
 
-只有 RSSI 不足且收发流量也不活跃时，无线质量这一项才判为不足。这段逻辑使用 Wi-Fi 子系统内部状态和设备配置可覆盖的资源值，我们在应用侧光靠 RSSI 还原不出这项判断。官方《Wi-Fi 网络选择》页面主要描述 Android 12 行为，并提示后续版本应以对应版本的 AOSP 源码为准。
+`WifiNetworkSelector.isNetworkSufficient()` 会提前返回。例如，连接刚由用户选定、还在保护期内，或正在进行 Hotspot 2.0 的 OSU（Online Sign-Up，在线注册），就可以判为足够好。走到后续分支时，外部评分器报告不可用、未启用外部评分器时主连接得分过低、OEM paid/private 标记（厂商付费或专用网络）、按量计费、非预期的无互联网记录、关闭充分性检查或 IP 配置超时，都可能让它返回 `false`。
+
+只有走到最后的无线质量判断，才看 RSSI 是否达标、收发流量是否活跃。RSSI 不达标且成功发送、接收的包速率都没超过活跃阈值，这一项才判为不足。光看信号格数还原不出前面的判断。官方《Wi-Fi 网络选择》描述的是 Android 12；这里的执行顺序以 Android 17 源码为准。
 
 #### 扫描结果怎样过滤、候选怎样提名
 
-当前连接足够好的判断过后，才轮到扫描结果。`WifiNetworkSelector.filterScanResults()` 先排除空 SSID，再把低于入网 RSSI 阈值、命中 BSSID 阻止列表、被 MBO（Multi Band Operation）/OCE（Optimized Connectivity Experience）拒绝关联、不满足设备管理策略或使用已弃用安全类型的结果挡在候选之外。MBO 与 OCE 是 Wi-Fi 联盟定义的接入管理和连接优化能力。在这些过滤条件生效之前，已连接的当前 BSSID 会先被保留下来。还有一种情况：当前 BSSID 没有出现在某一次扫描结果里时，源码可能放弃本轮选择，这样一次不完整的扫描就不会触发不必要的切换。
+非空扫描结果进入 `getCandidatesFromScan()` 后，`filterScanResults()` 先排除空 SSID，再直接保留当前 BSSID。其余结果才检查 BSSID 阻止列表、入网 RSSI 阈值、MBO/OCE 的禁止关联指示、设备管理策略、已启用的安全类型弃用规则和自动加入限制。MBO（Multi Band Operation）与 OCE（Optimized Connectivity Experience）是 Wi-Fi 联盟定义的接入管理和连接优化能力。
 
-过滤之后是提名和评分两步。`getCandidatesFromScan()` 调用已注册的 nominator（候选提名器）产生候选，包括已保存网络、应用通过 `WifiNetworkSuggestion` 提交的 Suggestion 网络等，并把当前连接留在候选集合中。`selectNetwork()` 再把候选交给当时活动的 `CandidateScorer`（候选评分器）选出结果，并应用兼容旧版用户选择的逻辑。系统预设的评分器是 `ThroughputScorer`，下一小节我们就看它怎样打分。
+如果一次扫描没覆盖当前 AP 的信道，扫描列表里可能只有别的 AP。只要有一个已连接接口的分数不低于 `WIFI_POOR_SCORE`、当前 BSSID 缺失且充分性检查已启用，过滤器就会清空结果。此时 `getCandidatesFromScan()` 直接返回，连评分器都没跑。排查“明明扫到了更强的 AP，为什么没切”时，先查 `dumpsys wifi` 中有没有 `is not in the scan results. Skip network selection`，再去找候选分数。
 
-<!-- gracker-diagram: a268-02-sufficiency-before-filter -->
-![足够好判断先于扫描候选筛选](../../assets/diagrams/ch24/a268-02-sufficiency-before-filter.png)
+过滤后还有结果，才轮到 `skipSufficiencyCheck || isNetworkSelectionNeeded(cmmStates)`。没有跳过检查时，已连接接口还要看是否允许切换、距上次选网是否足够久，再判断当前连接是否足够好。即使常规重选条件不成立，若允许关联时选网且能找到用户偏好的配置，仍可只比较当前网络和用户偏好的网络。
 
-图：切换判断的输入包括当前连接、用户选择、IP 配置和活跃流量，信号格数只是其中之一。
+当前网络的配置、BSSID 和上次使用的安全参数齐全时，系统先把它放进候选集合。已注册的 `NetworkNominator`（候选提名器）再从过滤结果中提名已保存网络、应用建议的网络等。Android 10（API 29）起，应用可以通过 `WifiNetworkSuggestion` 提交建议，最终连哪个 AP 仍由系统决定。应用首次提交时，Android 10 通过通知提示用户；从 Android 11 起，前台应用用对话框，后台应用用通知。
 
 #### 候选如何评分
 
-评分用了哪些输入，我们可以从 `WifiCandidates.Candidate` 和 `ThroughputScorer` 的源码里确认，整理成下面这张表：
+`selectNetwork()` 使用当前启用的 `CandidateScorer`（候选评分器），预设为 `ThroughputScorer`。它先用候选属性划分优先级区间，再用 RSSI、预测吞吐和当前网络等奖励在区间内比较。区间内的加分有上限。评分后，如果允许用户偏好覆盖结果，系统还会检查用户以前的连接选择。
 
 | 输入 | 系统侧含义 | 应用侧判断方式 |
 | --- | --- | --- |
 | RSSI、频率和信道宽度 | 参与 RSSI 分和频段奖励 | 信号格数不能替代吞吐、时延和丢包观测 |
 | 单链路预测吞吐 | 由制式、信道、RSSI、空间流等估算 | 它是系统估算，不是业务下载测速 |
-| MLO 能力与多链路预测吞吐 | MLO（Multi-Link Operation，多链路操作）可同时使用多条 Wi-Fi 链路；Android 17 在预测值更高时采用多链路值 | 只在设备、AP 与协商结果均支持时出现 |
-| 当前网络 | 得到可配置的“当前网络奖励”（current-network bonus），降低当前连接被轻易替换的概率 | 可解释边缘信号下为何暂不切换 |
-| 已保存、Suggestion、可信与安全属性 | 决定候选所在的优先级区间；Suggestion 指应用提交的 `WifiNetworkSuggestion` | 应用不能读取内部最终分数 |
+| MLO 能力与多链路预测吞吐 | MLO（Multi-Link Operation，多链路操作）允许使用多条 Wi-Fi 链路。选网前，系统按芯片支持的并发频段组合和候选链路估算吞吐；候选支持 MLO 且多链路预测更高时才用该值 | 预测值不能证明连接后实际协商或启用了几条链路 |
+| 当前网络 | 没有非预期的无互联网记录时，可获得“当前网络奖励”（current-network bonus） | 可解释边缘信号下为何暂不切换 |
+| 是否已保存、是否可信、安全属性和 OEM 标记 | 参与划分优先级区间；受限或不可信的候选会失去已保存和未计费奖励 | 应用提交建议后不能读取内部最终分数 |
 | 计费属性 | Wi-Fi 候选评分器可奖励未计费网络 | 业务仍以 `NET_CAPABILITY_NOT_METERED` 判断 |
 | 历史无互联网、IP 配置超时 | 降低或清除部分奖励 | 与当前回调中的 `VALIDATED` 不是同一项状态 |
-| 近期用户选择 | 在配置窗口内获得显著奖励 | 保护时间与强度可被设备配置改变 |
+| 近期用户选择 | 最近一次选择的权重仍为正，且候选类型和配置允许时，可把候选提到最高优先级 | 计费和未计费网络的时间窗口可分别配置；这与 `isNetworkSufficient()` 里的保护期是两处判断 |
 
 评分里的这些参数由 `ScoringParams` 和资源覆盖（设备厂商对 AOSP 默认资源值的替换）控制，两者一起决定入网阈值、足够 RSSI、吞吐奖励和多个优先级参数。所以旧资料里的固定阈值只说明特定版本的 AOSP 默认配置。跨版本、跨厂商参考时，我们以目标设备的实际配置为准。
 
@@ -157,32 +174,33 @@ Wi-Fi 扫描结果
 
 ### ConnectivityService 与 NetworkRanker 怎样排序请求
 
-Wi-Fi 模块选出自己的网络之后，轮到 Connectivity 排序：先保留能满足请求能力的网络，再执行 `NetworkRanker.getBestNetworkByPolicy()`，主要规则按源码顺序如下：
+`ConnectivityService` 逐个处理需要重新匹配的请求。`NetworkRanker.getBestNetwork()` 先筛出满足该请求的网络。没有候选就返回 `null`，只有一个就直接选它，剩下多个才进入 `getBestNetworkByPolicy()`。比较的是同一请求下的候选网络，Wi-Fi 的候选分数不会拿来跟蜂窝网络比大小。
 
 | 顺序 | 优先保留的候选 | 说明 |
 | --- | --- | --- |
-| 1 | `POLICY_IS_INVINCIBLE` | 带系统内部“不可替代”标记、不能被普通候选取代的网络 |
+| 1 | `POLICY_IS_INVINCIBLE` | 只用于评估网络提供方提出的连接方案（offer）。已连接网络的 `FullScore` 不设置这一位 |
 | 2 | 已连接 VPN | 应用默认网络可能是 VPN，物理承载网络位于其下层 |
 | 3 | 用户选择且接受未验证 | 保留用户明确接受的无互联网网络 |
 | 4 | 已验证或允许未验证 | 同时处理蜂窝向“较差 Wi-Fi”让路的策略 |
 | 5 | 未进入退出状态 | 避开即将断开的网络 |
-| 6 | 同传输类型中的 primary | 优先保留该传输类型的主网络，例如双 SIM 中的主数据网络 |
+| 6 | 组内主网络（primary） | 按传输类型集合分组。例如双 SIM 优先保留主数据网络，没有主网络的组仍保留全部候选 |
 | 7 | 传输类型偏好 | 源码顺序为以太网、Wi-Fi、蓝牙、蜂窝 |
 | 8 | VCN、未销毁网络、当前满足者 | VCN（Virtual Carrier Network，虚拟运营商网络）供运营商组织底层网络；其余规则处理等价候选并减少无意义切换 |
 
-这张表描述的是逐轮筛选：按顺序一轮一轮比下来，每一轮优先保留符合该条规则的候选，属性之间不做加总。Connectivity 把验证状态、VPN 和销毁状态等运行时信息整理成 `FullScore`。网络模块用 `NetworkScore` 携带 `POLICY_TRANSPORT_PRIMARY`、`POLICY_EXITING` 等策略属性。顺带一提，“所有网络一律未计费优先”这条规则在通用排序代码里尚未实现，对应位置还留着表示“待实现”的 TODO 注释。
+各项策略不相加。某一步没有候选符合偏好，就保留原来的候选继续比较；只剩一个就结束。网络模块用 `NetworkScore` 携带 `POLICY_TRANSPORT_PRIMARY`、`POLICY_EXITING` 等属性，Connectivity 再把验证状态、VPN 和销毁状态等信息合入 `FullScore`。
 
+比如蜂窝已经验证，Wi-Fi 尚未验证，也没有用户接受未验证网络或蜂窝让路等例外。如果前面的规则没分出胜负，蜂窝在第 4 步就胜出，根本轮不到第 7 步的 Wi-Fi 偏好。
 
-`NET_CAPABILITY_NOT_METERED` 能决定带有该能力要求的请求是否得到满足，Wi-Fi 候选评分也会奖励未计费网络。这两件事各自作用于自己那一层；所有默认网络共用的未计费优先公式，源码里还停留在上一段说的那条 TODO。
+计费也要分层看：请求明确要求 `NET_CAPABILITY_NOT_METERED` 时，计费网络过不了第一道筛选；Wi-Fi 评分器也可以奖励未计费候选。但在 Android 17 的 `NetworkRanker` 里，“未计费一律优先”仍是 TODO，对应代码被注释掉了。
 
-这套机制是演进来的：Android 10 到 Android 17，Connectivity 先后用过两套选择机制。
+如果看到旧日志里有一个网络分数，先确认系统版本：
 
 | 版本 | Connectivity 选择机制 | 边界 |
 | --- | --- | --- |
 | Android 10 / 11（API 29–30） | `NetworkAgent` 整数分数，加上验证状态、VPN 等奖励或惩罚 | 同分行为未定义 |
-| Android 12–17（API 31–37） | `NetworkScore` 与 `FullScore` 策略，由 `NetworkRanker` 逐项筛选 | 旧整数只用于日志和兼容观测，不再参与网络间排序 |
+| Android 12–17（API 31–37） | 网络模块改用 `NetworkScore` 表达策略，`NetworkRanker` 按策略比较 | 已连接网络之间不再比较旧整数分数。Android 17 的 `FullScore.makeProspectiveScore()` 仍读取 offer 的旧整数，判断是否设置第 1 步的标记 |
 
-把上面几条规则放在一起，我们就能解释 Wi-Fi RSSI 下降后应用看到的现象：默认网络变化未必马上到来。原因有三条：当前 Wi-Fi 仍可能被判定为足够好。连接新候选并验证公网可达也需要时间。策略结果相同时，`NetworkRanker` 还会保留正在满足请求的网络。
+回到开头的问题。RSSI 下降时，Wi-Fi 可能仍判定当前连接足够好。即便开始重选，建立新连接和验证网络也需要时间。Connectivity 这边，如果通过各项筛选后仍有多个候选，当前满足请求的网络也在其中，`NetworkRanker` 会继续用它。
 
 ### 怎样度量连接切换
 
@@ -190,23 +208,28 @@ Wi-Fi 模块选出自己的网络之后，轮到 Connectivity 排序：先保留
 
 | 指标 | 起点 | 终点 | 适合回答的问题 |
 | --- | --- | --- | --- |
-| 新默认网络通知 | `onAvailable(new)` | 紧随其后的 `onCapabilitiesChanged(new)` | 应用收到选择结果后，何时拿到完整的能力记录 |
-| 验证状态变化 | 新网络第一次能力记录 | 同一网络取得或失去 `VALIDATED` | 系统公网探测状态如何变化 |
-| 异步排队 | `dispatcherQueueStart` | `dispatcherQueueEnd` | 请求是否在 OkHttp 异步调度器中等待 |
+| 初始能力通知间隔 | `onAvailable(new)` | 紧随其后的 `onCapabilitiesChanged(new)` | 应用多久后收到首份能力快照，间隔也包含前一个回调自身的工作 |
+| 验证状态变化 | 新网络第一次能力记录 | 同一网络取得或失去 `VALIDATED` | 首份快照已验证时，无法倒推出验证花了多久 |
+| 异步排队 | `dispatcherQueueStart` | `dispatcherQueueEnd` | OkHttp 异步调度器中等了多久；立即调度的请求没有这对事件 |
 | DNS、连接尝试、TLS | 同一解析或尝试对应的 `start` | 对应的 `end`，或该阶段可观测的失败事件 | HTTPS 的 connect 阶段包含 TLS；DNS 失败可能只表现为 Call 失败，缺失 end 不能记零 |
-| 响应头等待 | 同一次交换的请求结束事件 | `responseHeadersStart` | 上传、网络往返、网关和服务端共同等待 |
+| 响应头等待 | 普通非双工请求有请求体时取 `requestBodyEnd`，无请求体时取 `requestHeadersEnd` | 同一交换的 `responseHeadersStart` | 包含网络和服务端等开销，不能单独归因于服务端。双工或 `Expect: 100-continue` 另分析 |
 | 业务恢复 | 业务操作进入等待或失败 | 首次满足业务语义的成功结果 | 用户可感知的中断时间 |
 
-默认网络切换的起点，我们记在 `onAvailable(new)` 上。对默认网络回调（default callback）而言，它表示回调已经开始跟踪新的最佳网络，之后旧网络的事件就不再送给它。`onLost()` 的含义不同：它只在正在跟踪的默认网络丢失且没有替代网络时，才表示应用失去默认网络，所以拿 `onLost(old)` 当切换起点会错位。
+刚注册默认网络回调时，第一次 `onAvailable(A)` 可能只是告诉我们当前默认网络是 A，不能算一次切换。继续观察，同一个回调可能收到两种不同的序列：
+
+- `onAvailable(A) → onAvailable(B)`：省略中间的能力等通知。收到 B 时，回调改为跟踪 B，不再报告 A 的事件。A 可能还连着。把收到 B 的时刻记作应用观察到替换的时刻，不要等 `onLost(A)`。
+- `onAvailable(A) → onLost(A) → onAvailable(B)`：丢失 A 时没有替代网络。后两个通知之间是应用观察到的默认网络空档。业务若更晚才恢复，还要继续查请求时间线。
+
+这些判断只针对默认网络回调。`registerNetworkCallback()` 可以同时跟踪多个匹配的网络，不能照搬这个计数方法。
 
 <!-- gracker-diagram: a268-05-default-callback-order -->
 ![默认网络回调在新选择后跟踪新网络](../../assets/diagrams/ch24/a268-05-default-callback-order.png)
 
-图：默认回调的切网起点记新 onAvailable；能力变化不一定伴随新的默认网络。
+图：默认网络直接替换时看新网络的 `onAvailable()`；能力变化也可能发生在同一个 `Network` 上。
 
-OkHttp 的事件序列要整段保留，压成“每种事件只留一个时间戳”会丢掉中间过程。重试、重定向和认证会在同一个 `Call` 中产生多组 DNS、连接、请求和响应事件。复用既有连接时没有 DNS 与 `connect` 事件；双工请求的收发事件还可能交错。
+OkHttp 的重试、重定向和认证可能让一个 `Call` 包含多次交换。直接命中连接池时，可以没有 DNS 和建连事件；但 `RealRoutePlanner.plan()` 在拿到地址列表后还会再查一次连接池。所以看到 `dnsEnd` 后紧接着 `connectionAcquired`，中间没有 `connectStart`，也可能是复用了连接。双工请求的收发事件还可能交错。
 
-下面这段监听器按 OkHttp 5.5.0 的接口签名编写，示范保留部分事件的原始单调时钟时间线：单调时钟只随设备运行时间前进，不受用户改时间或系统校时影响。`defaultGeneration` 是我们为每次默认网络变化分配的递增序号，用来关联一次切网期间的事件：
+下面的 Kotlin 片段省略了导入和客户端装配，按 OkHttp 5.5.0 的接口记录部分事件。`SystemClock.elapsedRealtimeNanos()` 从开机起单调计时，包含深度睡眠，不受用户改时间或系统校时影响。`defaultGeneration` 用来读取下文追踪器最近一次观察到的默认网络序号。
 
 ```kotlin
 data class CallMark(
@@ -320,13 +343,15 @@ class TimelineEventListener(
 }
 ```
 
-示例固定使用 OkHttp 5.5.0 的 `dispatcherQueueStart(call, dispatcher)` 和 `dispatcherQueueEnd(call, dispatcher)` 签名；截至 2026-10-25，已发布 5.5.1（2026-10-22），这里不随最新版本自动改写示例。升级依赖后，以对应版本的 `EventListener` 源码为准。
+示例用 5.5.0 对照回调签名，不建议为了复现埋点而降级。5.5.1（2026-10-22）加入了对一批受影响的中间证书的拦截。该版变更记录说明，带 Google Play 服务的 Android 设备已由 Google 自动更新，AOSP 设备和 JVM 则要留意这项修复。升级依赖后，以对应版本的 `EventListener` 源码为准。
 
-监听器由 `EventListener.Factory` 为每个 `Call` 单独创建。一次 `Call` 可能因重试或重定向包含多次 HTTP 交换，也就是多轮请求与响应，所以我们在分析端要按完整事件序列分组。末次 `dnsEnd` 与第一次 `dnsStart` 直接相减，会把中间几轮都算进去。
+用 `EventListener.Factory` 为每个 `Call` 单独创建监听器。分析时按每次解析、连接尝试和 HTTP 交换分组。拿末次 `dnsEnd` 减第一次 `dnsStart`，会把中间几轮请求也算进 DNS 耗时。
 
-上面的名称与时间戳，用来精确配对并行连接尝试还不够。生产埋点还应记录地址、代理、连接与交换标识，补齐 `connectFailed`、`requestFailed`、`responseFailed` 等失败事件及所需的起止回调。取消事件可能发生在 Call 起止范围外，`canceled` 因此只能当作可能的终点之一，是否唯一要结合完整事件序列判断。
+仅凭名称与时间戳，无法精确配对并行连接尝试。生产埋点还应记录地址、代理、连接与交换标识，补齐 `connectFailed`、`requestFailed`、`responseFailed` 等失败事件及所需的起止回调。`canceled` 只表示发起过取消，可能与其他回调并发，甚至早于 `callStart` 或晚于 `callEnd`。单独记录它，整次调用仍以 `callEnd` 或 `callFailed` 收尾。
 
-`defaultGenerationAtStart` 只说明请求开始时的默认网络是哪一个：复用连接可能建立在更早的默认网络上，显式绑定的客户端还可能使用其他 `Network`。要确认套接字实际经过哪条网络，还要结合绑定配置、系统追踪数据或网络数据包捕获结果。
+`EventListener` 在触发事件的线程上运行。示例里的 `defaultGeneration` 和 `report` 都必须快速返回，不抛异常、不重入客户端，也不要等外部锁。`report` 只把快照放入队列，文件和网络 I/O 留给其他线程。
+
+`defaultGenerationAtStart` 记录的是 `callStart` 时应用已收到的通知。回调可能还在排队，复用连接可能建立在更早的默认网络上，显式绑定的客户端也可能使用其他 `Network`。要确认套接字实际经过哪条网络，还要结合绑定配置、系统追踪数据或网络数据包捕获结果。
 
 <!-- gracker-diagram: a268-06-call-and-network-timelines -->
 ![请求时间线与默认网络时间线只作关联](../../assets/diagrams/ch24/a268-06-call-and-network-timelines.png)
@@ -340,23 +365,24 @@ class TimelineEventListener(
 | 能力或传输 | 表示什么 | 不表示什么 |
 | --- | --- | --- |
 | `NET_CAPABILITY_INTERNET` | 网络配置为可访问互联网 | 已经通过公网探测 |
-| `NET_CAPABILITY_VALIDATED` | 系统探测确认公网可达 | 业务域名、账号和服务端一定可用 |
+| `NET_CAPABILITY_VALIDATED` | 系统已将该网络标记为验证通过；对正常探测的互联网网络，表示探测时公网可达 | 每次都执行了完整探测，或业务域名、账号和服务端一定可用 |
 | `NET_CAPABILITY_CAPTIVE_PORTAL` | 系统探测识别到登录门户 | 所有 HTTP 请求都会失败 |
-| `NET_CAPABILITY_NOT_METERED` | 系统认为用户不敏感于该网络的数据消耗 | 传输类型必定是 Wi-Fi |
-| `TRANSPORT_VPN` | 应用默认网络经过 VPN | 物理承载只有一种；VPN 网络可同时带有 Wi-Fi 或蜂窝传输 |
+| `NET_CAPABILITY_NOT_METERED` | 系统将该网络归为未计费网络 | 传输类型必定是 Wi-Fi |
+| `TRANSPORT_VPN` | 这条 `Network` 是 VPN；若来自默认网络回调，它就是应用当前的默认网络 | 物理承载只有一种；VPN 网络可同时带有 Wi-Fi 或蜂窝传输 |
 
-这张表帮我们把结论限定在正确的层级：能力字段描述系统掌握的网络属性，业务到底可不可用，要靠一次真实请求回答。
+通常，`NetworkMonitor` 在目标 `Network` 上执行 DNS 和 HTTP/HTTPS 探测，把成功、登录门户或部分连通等结果报告给 Connectivity。探测 URL、代理、Private DNS（系统级加密解析配置）和设备配置都会影响探测过程。Android 17 还有例外：不要求验证的网络可能跳过探测；用户接受部分连通且 HTTPS 探测已关闭时，系统可以同时报告验证通过和部分连通。只凭一个 `VALIDATED` 位，无法还原具体探测过程。
 
+排查 Private DNS 时也别只查 DNS-over-TLS。按 Google 公布的更新范围，Android 11 起以及部分较早接入 Google Play 系统更新的 Android 10 设备，在收到相应更新、使用受支持的已知解析服务时，还可能走 DNS-over-HTTP/3。
 
-验证状态由探测结果决定。`NetworkMonitor` 会在目标 `Network` 上执行 DNS 与 HTTP/HTTPS 探测，并根据成功、登录门户、部分连通等结果更新 Connectivity。探测 URL、代理、Private DNS（系统级加密解析配置）与设备配置都可能影响结果。Private DNS 的含义比 DNS-over-TLS 宽：受支持的系统更新与解析服务组合下，它还可能使用 DNS-over-HTTP/3。据此有一组处理原则：
+应用侧可以按下面的情况处理：
 
-- 没有应用默认网络时，普通默认绑定请求建不了新连接；显式请求的其他网络要单独判断。
+- 没有应用默认网络时，依赖默认路由的公网请求无法新建连接；显式请求的其他网络要单独判断。
 - 有 `INTERNET` 但没有 `VALIDATED` 时，可展示离线数据并降低后台重试，把可用的操作留给用户。
 - 有 `CAPTIVE_PORTAL` 时，可引导用户完成系统登录流程。
 - 已有 `VALIDATED` 时，业务请求仍需处理 DNS、路由、TLS、服务端和账号错误。
 - VPN 的传输集合会随承载网络改变；诊断时同时记录 VPN、Wi-Fi 与蜂窝标记。
 
-网络能力是动态变化的，单次 `activeNetwork` 查询只代表查询那一刻的状态；持续观测要依靠回调。
+`activeNetwork` 只是一份快照。没有默认网络、默认网络对当前应用被阻止，都可能返回 `null`。持续观测时要把网络丢失和应用访问受阻分开记录。
 
 ### 应用侧能做什么
 
@@ -364,9 +390,7 @@ class TimelineEventListener(
 
 #### 1. 用 NetworkCallback 维护网络状态记录
 
-`registerDefaultNetworkCallback()` 的当前 API 文档和 AOSP 源码都要求 `ACCESS_NETWORK_STATE`。
-
-Android 开发者指南在机制概述中说明，使用 `NetworkCallback` 等方式观察连接状态没有统一的额外权限；同一段也要求按具体方法文档检查权限，`registerDefaultNetworkCallback()` 所需的声明，仍以该方法自己的文档为准。
+`registerDefaultNetworkCallback()` 从 API 24 提供，下面使用的 `Handler` 重载从 API 26 提供。两者都要求在清单中声明 `ACCESS_NETWORK_STATE`。实际发起网络请求、打开套接字还需要 `INTERNET` 权限。
 
 从 Android 8.0、API 26 起，新默认网络触发 `onAvailable()` 后，系统会紧接着按序发送 `onCapabilitiesChanged()`、`onLinkPropertiesChanged()` 的初始状态。`onBlockedStatusChanged()` 是 API 29 新增的公开回调，在本文适用的 API 29–37 范围还会紧随其后提供初始阻塞状态。这些回调里，我们避开同步查询 `getNetworkCapabilities()` 或 `getLinkProperties()`：网络状态可能在收到回调与发起查询之间变化，查询结果会过期或为 `null`。这段追踪器把回调放到调用方提供的 `Handler` 消息队列，并为每次新默认网络分配递增序号：
 
@@ -409,7 +433,7 @@ class DefaultNetworkTracker(
     private val callbackHandler: Handler,
     private val onEvent: (DefaultNetworkEvent) -> Unit,
 ) : ConnectivityManager.NetworkCallback() {
-    private val cm = context.getSystemService(ConnectivityManager::class.java)
+    private val cm = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
     private var current: Network? = null
     private var nextGeneration = 0L
 
@@ -423,6 +447,8 @@ class DefaultNetworkTracker(
 
     fun stop() {
         cm.unregisterNetworkCallback(this)
+        current = null
+        currentGeneration = null
     }
 
     override fun onAvailable(network: Network) {
@@ -489,22 +515,27 @@ class DefaultNetworkTracker(
 }
 ```
 
-用这段追踪器时，我们要注意几件事。`network.toString()` 只适合关联同一次设备运行中的事件，跨重启后要重新建立关联。`linkDownstreamBandwidthKbps` 是系统估计值，应用的实测吞吐量要另外测。`onEvent` 回调应只把事件快速放入队列，数据库写入、上传等耗时工作交给其他线程。追踪器还要与进程生命周期一致，并确保只注册一次。系统为每个 UID 合计限制 100 个未释放的网络回调与请求。
+这段代码只采集选中、能力、阻塞和丢失事件，省略了导入和 `onLinkPropertiesChanged()` 的记录。需要核对 DNS、路由或代理时，用该回调传入的 `LinkProperties`。Android 12 起，回调默认剔除位置敏感信息；确实需要时才考虑 `FLAG_INCLUDE_LOCATION_INFO`，系统还会检查定位权限和位置开关，并可能记录位置访问。
 
+在 `callbackHandler` 所在线程成对调用 `start()` 和 `stop()`，不要重复注册。`stop()` 清掉当前序号，停止观测期间不能沿用旧状态。`onEvent` 只负责快速入队。
+
+按 UID 计算，默认网络回调与 `requestNetwork()` 等共用 100 个未释放名额，超限会抛出异常。API 30 起，`ConnectivityDiagnosticsManager` 的诊断回调也计入这个上限。诊断回调只面向提供网络连接的应用，如符合条件的运营商应用、活动 VPN 和 Wi-Fi 建议提供方，还要求定位权限，不能当作普通应用的通用监听入口。
+
+Android 17 的 `network.toString()` 输出内部 `netId`，网络释放后编号可以复用。日志要按追踪器实例和 `generation` 关联，不能把这个字符串当作永久标识。`linkDownstreamBandwidthKbps` 也只估计第一跳的下行带宽，业务吞吐量要另外测。
 
 #### 2. 在连接层附近区分失败原因
 
-切网之后，我们要在连接层附近把失败原因分开。官方文档说明，新连接在默认网络变化后使用新网络，旧默认网络上的既有连接稍后会被系统终止。所以共享 `OkHttpClient` 和连接池可以照常保留，每次 `onAvailable()` 时销毁客户端或清空整个连接池，还会破坏仍可复用的健康连接。
+默认网络变化后，按默认路由新建的连接会使用新网络，旧网络上剩余的连接稍后会被系统终止。新发起的 `Call` 却可能复用旧连接。先查它有没有建连、有没有重试，再看失败在哪一步。共享 `OkHttpClient` 和连接池可以保留，没必要每次收到 `onAvailable()` 就清空整个池。
 
 - DNS 返回多个地址时保留全部结果，让 OkHttp 的路由重试与 `fast fallback`（错开尝试备用地址，以较快成功的连接继续）有选择空间。
-- HTTPS URL 始终保留原主机名；把 URL 改成 IP 会破坏 SNI（Server Name Indication，TLS 握手中携带目标主机名的扩展）、证书校验和虚拟主机路由，这不是只替换 HTTP Host 请求头就能补救的。
-- GET 等可安全重试的操作由网络库按配置恢复。OkHttp 的自动恢复并不统一按 HTTP 方法幂等性禁止重放，可重放的 POST 请求也在可能被重试的范围内。支付和提交操作仍需服务端幂等键或查询结果接口。幂等键让服务端把相同标识的重复提交识别为同一次操作。
+- 自定义解析时，HTTPS URL 保留原主机名。把域名换成 IP 会改变证书校验的目标，还可能影响 SNI（Server Name Indication，TLS 握手中携带目标主机名的扩展）和虚拟主机路由。改 HTTP `Host` 请求头改变不了此前的 TLS 握手。
+- GET 等可安全重试的操作可以交给网络库按配置恢复。OkHttp 5.5.0 的 `RetryAndFollowUpInterceptor.recover()` 会检查重试开关、请求体能否重发、异常类型和剩余路由，并不按 HTTP 方法一律排除 POST。如果重复提交会产生副作用，要评估关闭 `retryOnConnectionFailure`，由业务决定如何恢复。支付或下单结果未知时，先查询结果，或用服务端认可的同一个幂等键重试，让服务端识别重复提交。
 - WebSocket、流式响应和上传任务保存应用层进度，在一次调用明确失败后按协议重连。
-- 可延后的后台任务使用 WorkManager（持久后台任务调度库）的网络约束，避免常驻监听器自行轮询。
+- 可延后的后台任务可以交给 WorkManager（持久后台任务调度库），按需设置未计费等网络约束。运行中约束不再满足时，WorkManager 会停止工作，等约束重新满足后再试，所以任务要能从持久化进度恢复。
 
 显式使用非默认网络只适合少数场景，把套接字绑定到后台网络还要求 `CHANGE_NETWORK_STATE` 权限。
 
-获取目标 `Network` 后，要同时使用 `network.socketFactory` 建立套接字，并用 `network.getAllByName()` 在同一网络上解析域名。否则套接字和 DNS 可能经过不同网络。目标网络丢失后，应取消相关请求。若需要单独清理连接，该绑定客户端应使用专用连接池。大多数应用应继续使用系统默认网络。
+用 OkHttp 指定网络时，给客户端配置 `network.socketFactory`，并让 DNS 实现通过同一个 `network.getAllByName()` 解析域名。否则套接字和 DNS 可能经过不同网络。目标网络一旦断开，原来的工厂和它创建的套接字就不再可用。此时取消相关请求，重新取得可用的 `Network` 后再建连接。需要单独清理连接时，给绑定客户端配置专用连接池；仅调用 `newBuilder()` 仍会共享原来的池。
 
 <!-- gracker-diagram: a268-09-recover-by-operation -->
 ![切网后的恢复按连接和业务语义推进](../../assets/diagrams/ch24/a268-09-recover-by-operation.png)
@@ -537,7 +568,7 @@ class DefaultNetworkTracker(
 adb shell dumpsys connectivity > connectivity.txt
 ```
 
-输出用于检查 `NetworkAgent`、网络能力、`LinkProperties`、验证状态和请求满足关系。`LinkProperties` 记录接口、地址、路由、DNS、代理等链路配置。受 VPN 策略影响时，某个应用的默认网络不一定等于系统默认网络，判断时要结合目标 UID。
+先按目标 UID 找到对应的请求和满足它的网络，再核对网络能力与 `LinkProperties`（接口、地址、路由、DNS、代理等链路配置）。VPN 可能让应用默认网络与系统默认网络不同。单份快照只能说明采集时的状态，要判断切换顺序，还得对照故障前后的快照、日志和回调时间线。
 
 检查以下信息：
 
@@ -571,15 +602,17 @@ adb shell dumpsys wifi > wifi.txt
 adb bugreport bugreport-wifi-switch.zip
 ```
 
-`bugreport` 可包含 Connectivity、Wi-Fi、`netd`、NetworkStack、系统日志和设备配置。`netd` 是 Android 负责路由、DNS 解析器配置和防火墙等工作的原生网络守护进程。NetworkStack 是承载网络验证等组件的系统模块。采集时记录操作步骤、单调时钟时间、应用请求编号和预期结果。文件可能含网络标识、地址与用户数据，应限制访问，并按隐私策略及时删除。
+`bugreport` 可包含 Connectivity、Wi-Fi、`netd`、NetworkStack、系统日志和设备配置。路由和防火墙问题可以查原生网络守护进程 `netd`，网络验证看 NetworkStack 里的 `NetworkMonitor`。DNS 配置不要只查 `netd`：从 Android 10 起，解析器配置的 Binder 接口已移到 DNS Resolver 模块。Android 17 的 `DnsManager` 直接调用 `mDnsResolver.setResolverConfiguration()`。
+
+采集时记下操作步骤、单调时钟时间、应用请求编号和预期结果。文件可能含网络标识、地址与用户数据，应限制访问，并按隐私策略及时删除。
 
 #### Perfetto
 
 Perfetto 是 Android 的系统追踪工具，适合判断网络回调之后是否又被线程调度、主线程工作或存储 I/O 延迟：
 
-- 调度事件用于检查回调线程、网络线程和主线程是否长期不可运行；
+- 结合 `sched_waking` 和 `sched_switch`，区分回调线程、网络线程和主线程是在阻塞等待，还是已可运行却迟迟没上 CPU；
 - `android.log` 数据源在设备允许时保存 Connectivity、NetworkMonitor、Wi-Fi 与 netd 日志；
-- 应用追踪事件（写入系统追踪时间线的自定义记录）标记 `onAvailable`、能力变化、OkHttp 事件和业务恢复；
+- 用应用自定义追踪事件标记 `onAvailable`、能力变化、OkHttp 事件和业务恢复。`Trace.beginSection()` 与 `endSection()` 必须在同一线程配对，跨线程操作可以在 API 29 起使用异步区间并用相同的名称和标识配对；
 - 流量字节使用应用或系统中已经核对过定义和单位的统计源，不假设每台设备都提供某个 Perfetto 网络计数器。
 
 应用事件、系统追踪与服务端日志至少要共享请求编号，并记录单调时钟与墙上时钟的对应关系。这种关联是定位的前提：缺少它时，我们最多知道“切网和超时发生在相近时间”。不过时间接近或共享编号只是定位的起点，确认因果还要结合实际失败阶段、系统状态和可控复现。
@@ -589,15 +622,15 @@ Perfetto 是 Android 的系统追踪工具，适合判断网络回调之后是�
 
 ### OEM Wi-Fi 评分为何不同
 
-同一份 AOSP，落到不同设备上，Wi-Fi 行为可能差很多。AOSP 的 Connectivity 选择逻辑位于 Mainline 模块，也就是一类可独立于整机系统版本更新的模块化系统组件。设备厂商能通过 `NetworkScore` 属性表达网络策略，也能通过 Wi-Fi 资源覆盖、HAL（hardware abstraction layer，连接系统框架与厂商实现的硬件抽象层）、芯片固件、内核驱动、漫游策略、双 STA 和厂商服务改变 Wi-Fi 行为。
+从 Android 12 起，通用选网策略位于可独立更新的 Connectivity Mainline 模块。按 AOSP 的升级要求，厂商应让 `NetworkAgent` 通过 `NetworkScore` 的策略标记表达偏好，不能直接定制模块内的排序代码。Wi-Fi 侧的资源覆盖、HAL（hardware abstraction layer，连接系统框架与厂商实现的硬件抽象层）、芯片固件、内核驱动、漫游策略、双 STA 和厂商服务仍可能造成设备差异。
 
-`WifiManager.WifiConnectedNetworkScorer` 是只向特定系统组件开放的 `@SystemApi`，并要求签名级权限 `WIFI_UPDATE_USABILITY_STATS_SCORE`，普通第三方应用在这里没有扩展入口。`ScoreUpdateObserver` 对各回传值的用途有明确限定：
+Android 17 的 `WifiManager.WifiConnectedNetworkScorer` 是 `@SystemApi`。注册方法要求 `WIFI_UPDATE_USABILITY_STATS_SCORE`（`signature|privileged`），一次只能设置一个评分器，普通第三方应用不能注册。系统组件应使用 `onStart(WifiConnectedSessionInfo)`，旧的 `onStart(int)` 已弃用。看 `ScoreUpdateObserver` 时，要区分分数和可用性：
 
 - `notifyScoreUpdate()` 的数值只用于 Wi-Fi 统计，不直接驱动网络选择；
-- `notifyStatusUpdate()` 可报告当前连接是否可用；
-- `requestNudOperation()` 请求一次 NUD（neighbor unreachability detection，邻居不可达检测），用来确认同一链路上的网关等邻居是否仍可达；
+- `notifyStatusUpdate()` 报告当前连接是否可用。会话有效、相关开关开启时，`WifiScoreReport` 可把不可用状态反映到 `NetworkScore` 的退出标记上，影响前面第 5 步的选择；
+- `requestNudOperation()` 请求一次 NUD（neighbor unreachability detection，邻居不可达检测），用来检查同一链路上的网关等邻居是否仍可达。系统会限频，不保证立即执行；
 - `blocklistCurrentBssid()` 建议暂时阻止当前 BSSID；
-- 受功能标志控制的 `setPreEvaluationEnabled()` 可让下一次连接先进入受限预评估，再决定是否向其他应用开放。功能标志是系统构建或运行时用来开关一项行为的配置。
+- `setPreEvaluationEnabled()` 受功能标志控制，针对当前网络的下一次连接。启用后先在受限状态下评估，评分器用 `notifyStatusUpdate()` 报告结果，通过后向其他应用开放，失败则触发断开。
 
 外部评分器的输入可来自 `WifiUsabilityStatsEntry`，包括 RSSI、链路速率、频率和数据包统计。接口存在只说明平台提供了这条通道；具体设备有没有安装外部评分器、有没有启用由功能标志控制的行为，要逐台确认。
 
@@ -614,10 +647,16 @@ Perfetto 是 Android 的系统追踪工具，适合判断网络回调之后是�
 
 ### HTTP/3、QUIC 与网络切换
 
-本文的 `EventListener` 示例与正文一致，都以 OkHttp 5.5.0 为准。OkHttp 自带的传输实现支持 HTTP/1.1 与 HTTP/2，要 HTTP/3 需要另外的方案：HTTP/3 运行在 QUIC 传输协议之上，可选路径包括 Android `HttpEngine`（平台网络引擎 API）、Cronet（Chromium 网络栈的 Android 库）或官方提供的 Cronet Transport for OkHttp 集成。
+OkHttp 5.5.0 自带的传输实现支持 HTTP/1.1 和 HTTP/2。要用基于 QUIC 的 HTTP/3，可以选平台的 `HttpEngine`、Cronet（Chromium 网络栈的 Android 库），或用 Cronet Transport for OkHttp 替换传输层。换了传输层，不能再靠上面的 OkHttp 建连事件判断 QUIC 是否迁移。
 
-QUIC 用连接 ID 标识一条逻辑连接，连接身份没有完全绑在原来的 IP 地址和端口上，这是连接迁移的协议基础。不过用了 HTTP/3 之后，迁移还要满足条件：`HttpEngine` 和 Cronet 都提供连接迁移选项，只有启用默认网络迁移、请求使用 QUIC 且服务端支持迁移时，活动连接才有机会在网络变化后继续。允许迁往非默认网络还可能用到按量计费的流量。
+平台的 `HttpEngine.Builder.setConnectionMigrationOptions()` 从 API 34 或 S 扩展版本 7 起提供。API 31–33 上要先判断 `SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7`。API 29–30 没有这条平台路径。
 
+独立 Cronet 库有自己的 `CronetEngine.Builder.setConnectionMigrationOptions()`，文档标为 `@ConnectionMigrationOptions.Experimental`。如果通过 Google Play 服务加载 Cronet，创建引擎前先调用 `CronetProviderInstaller.installProvider(context)`，等安装成功，并为加载失败准备回退方案。两边的迁移设置都只在启用 QUIC 时有意义。
+
+QUIC 用连接 ID 识别连接，IP 地址或端口改变后仍可能沿用原连接。主动迁移要等握手确认，还受对端迁移限制和新路径验证的约束。排查时，区分两个触发条件：
+
+- 默认网络改变：平台用 `setDefaultNetworkMigration()`，Cronet 用 `enableDefaultNetworkMigration()`。启用后，活动 QUIC 连接才有机会随默认网络迁移。看到 HTTP/3 协商成功不能证明发生了迁移。
+- 当前路径变差：平台的 `setAllowNonDefaultNetworkUsage()` 只有在 `setPathDegradationMigration()` 启用后才生效。继续使用非默认网络可能消耗用户的计费流量，开启前要评估成本。
 
 我们分批启用 HTTP/3 时，至少分别记录：
 
@@ -633,7 +672,7 @@ QUIC 用连接 ID 标识一条逻辑连接，连接身份没有完全绑在原�
 
 - 默认网络由 `registerDefaultNetworkCallback()` 持续观测，回调与进程生命周期一致。
 - `INTERNET`、`VALIDATED`、`CAPTIVE_PORTAL`、`NOT_METERED` 和传输集合分别记录。
-- 新默认网络用 `onAvailable()` 识别，没有等待旧网络 `onLost()`。
+- 首次通知、直接替换和失去默认网络后的恢复分别计数。直接替换时用新网络的 `onAvailable()`，不等旧网络的 `onLost()`。
 - OkHttp 保存完整事件序列，多次交换不会覆盖前一组时间戳。
 - 请求编号、默认网络序号、系统追踪与服务端日志能够关联。
 - 大文件任务依据计费能力、用户意图与持久任务状态执行。
@@ -642,17 +681,19 @@ QUIC 用连接 ID 标识一条逻辑连接，连接身份没有完全绑在原�
 
 ## 全文小结
 
-Wi-Fi 模块负责在候选 AP 与 BSSID 中做无线侧选择，Connectivity 模块再依据 `NetworkRequest`、能力与系统策略选择默认 `Network`。RSSI、Wi-Fi 图标、`VALIDATED` 和业务可用性分属不同层，想在应用侧用一个自定义分数复刻系统决策，输入本身就拿不齐。
-
-工程观测的主线，是把默认网络序号、`NetworkCapabilities`、OkHttp 完整事件序列、系统侧记录和服务端请求编号关联起来。OEM 评分、双 STA、MLO 与 HTTP/3 连接迁移都必须用目标设备验证。传输连续性与业务幂等、恢复协议是两件事，后者要单独设计。
+遇到“Wi-Fi 变弱后请求超时”，先看系统有没有重选 AP，再看应用的默认 `Network` 有没有变。两者都没变，就别从信号格数推算切网耗时。默认网络确实换了，也要把网络序号、能力变化、OkHttp 事件和服务端请求编号对起来，才能继续判断请求是在等新连接、复用了旧连接，还是已经到了服务端。最后用业务结果标记恢复，尤其别把连接恢复当作支付成功或失败的依据。
 
 ## 参考资料
 
+- [AOSP android-17.0.0_r1 · WifiConnectivityManager.java](https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/WifiConnectivityManager.java)
 - [AOSP android-17.0.0_r1 · WifiNetworkSelector.java](https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/WifiNetworkSelector.java)
 - [AOSP android-17.0.0_r1 · WifiCandidates.java](https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/WifiCandidates.java)
 - [AOSP android-17.0.0_r1 · ThroughputScorer.java](https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/ThroughputScorer.java)
 - [AOSP android-17.0.0_r1 · ScoringParams.java](https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/ScoringParams.java)
 - [AOSP android-17.0.0_r1 · WifiManager.java](https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/framework/java/android/net/wifi/WifiManager.java)
+- [AOSP android-17.0.0_r1 · WifiScoreReport.java](https://android.googlesource.com/platform/packages/modules/Wifi/+/refs/tags/android-17.0.0_r1/service/java/com/android/server/wifi/WifiScoreReport.java)
+- [AOSP android-17.0.0_r1 · ConnectivityService.java](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/ConnectivityService.java)
+- [AOSP android-17.0.0_r1 · NetIdManager.java](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/NetIdManager.java)
 - [AOSP android-17.0.0_r1 · NetworkScore.java](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/NetworkScore.java)
 - [AOSP android-17.0.0_r1 · ConnectivityManager.java](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/framework/src/android/net/ConnectivityManager.java)
 - [AOSP android-17.0.0_r1 · NetworkRanker.java](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/connectivity/NetworkRanker.java)
@@ -660,16 +701,26 @@ Wi-Fi 模块负责在候选 AP 与 BSSID 中做无线侧选择，Connectivity �
 - [AOSP android-17.0.0_r1 · NetworkMonitor.java](https://android.googlesource.com/platform/packages/modules/NetworkStack/+/refs/tags/android-17.0.0_r1/src/com/android/server/connectivity/NetworkMonitor.java)
 - [Android Open Source Project · Wi-Fi network selection](https://source.android.com/docs/core/connect/wifi-network-selection)
 - [Android Open Source Project · Network selection](https://source.android.com/docs/core/connect/network-selection)
+- [Android Open Source Project · DNS Resolver](https://source.android.com/docs/core/architecture/modular-system/dns-resolver) 与 [Android 17 · DnsManager.java](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/tags/android-17.0.0_r1/service/src/com/android/server/connectivity/DnsManager.java)
+- [Android Developers · Wi-Fi suggestion API](https://developer.android.com/develop/connectivity/wifi/wifi-suggest)
 - [Android Developers · Read network state](https://developer.android.com/develop/connectivity/network-ops/reading-network-state)
 - [Android Developers · ConnectivityManager](https://developer.android.com/reference/android/net/ConnectivityManager)
 - [Android Developers · ConnectivityManager.NetworkCallback](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback)
+- [Android Developers · ConnectivityDiagnosticsManager](https://developer.android.com/reference/android/net/ConnectivityDiagnosticsManager)
 - [Android Developers · Network](https://developer.android.com/reference/android/net/Network)
 - [Android Developers · NetworkCapabilities](https://developer.android.com/reference/android/net/NetworkCapabilities)
+- [Android Developers · NetworkRequest.Builder](https://developer.android.com/reference/android/net/NetworkRequest.Builder)
+- [Google Security Blog · DNS-over-HTTP/3 in Android](https://security.googleblog.com/2022/07/dns-over-http3-in-android.html)
+- [Perfetto · CPU Scheduling events](https://perfetto.dev/docs/data-sources/cpu-scheduling) 与 [Android Log](https://perfetto.dev/docs/data-sources/android-log)
 - [Android Developers · Define work requests](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
+- [Android Developers · SDK Extensions](https://developer.android.com/guide/sdk-extensions)
 - [Android Developers · HttpEngine.Builder](https://developer.android.com/reference/android/net/http/HttpEngine.Builder)
 - [Android Developers · ConnectionMigrationOptions.Builder](https://developer.android.com/reference/android/net/http/ConnectionMigrationOptions.Builder)
 - [Android Developers · Network stacks](https://developer.android.com/media/media3/exoplayer/network-stacks)
 - [Android Developers · Use Cronet with other libraries](https://developer.android.com/develop/connectivity/cronet/integration)
+- [Android Developers · Cronet 初始化](https://developer.android.com/develop/connectivity/cronet/start)、[CronetEngine.Builder](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/CronetEngine.Builder) 与 [Cronet ConnectionMigrationOptions.Builder](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/ConnectionMigrationOptions.Builder)
+- [RFC 9000 §9 · Connection Migration](https://www.rfc-editor.org/rfc/rfc9000.txt) 与 [RFC 9114 §2 · HTTP/3 Protocol Overview](https://www.rfc-editor.org/rfc/rfc9114.txt)
 - [OkHttp · Connections](https://lysine.dev/okhttp/features/connections/)
 - [OkHttp 5.5.0 · EventListener.kt](https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/EventListener.kt)
-- [OkHttp · Changelog](https://github.com/lysine-dev/okhttp/blob/main/CHANGELOG.md)
+- [OkHttp 5.5.0 · RealRoutePlanner.kt](https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/connection/RealRoutePlanner.kt) 与 [RetryAndFollowUpInterceptor.kt](https://github.com/lysine-dev/okhttp/blob/parent-5.5.0/okhttp/src/commonJvmAndroid/kotlin/okhttp3/internal/http/RetryAndFollowUpInterceptor.kt)
+- [OkHttp 5.5.1 · Changelog](https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.5.1/CHANGELOG.md)
