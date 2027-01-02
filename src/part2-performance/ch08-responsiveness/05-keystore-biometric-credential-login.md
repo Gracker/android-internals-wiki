@@ -116,21 +116,21 @@ consolidated_from:
 
 # Keystore、Biometric 与 Credential 登录性能
 
-登录流程中的一次签名或解密，可能依次经过 App、`keystore2`、KeyMint HAL（硬件抽象层），随后进入 TEE（Trusted Execution Environment，可信执行环境）或 StrongBox 安全硬件。若密钥绑定了用户认证，链路上还会出现系统认证 UI、传感器、Gatekeeper 或运行在安全环境里的 biometric TA（处理生物识别的可信应用；只有满足相应强度要求的认证才能参与密钥授权），以及用于证明认证结果的 Hardware Auth Token。
+登录流程里的一次签名或解密，可能依次经过 App、`keystore2`、KeyMint HAL（硬件抽象层），再进入 TEE（Trusted Execution Environment，可信执行环境）或 StrongBox 安全硬件。密钥若绑定了用户认证，链路上还会多出系统认证 UI、传感器、Gatekeeper 或运行在安全环境里的 biometric TA（处理生物识别的可信应用；只有满足相应强度要求的认证才能参与密钥授权），以及用来证明认证结果的 Hardware Auth Token。
 
 登录链路可能同时访问 Keystore/KeyMint、BiometricPrompt 和 Credential Manager。排查登录耗时时，我们先做一件事：把链路拆开，密钥操作、硬件认证、系统 UI 与网络请求分段计时，看清时间落在哪一段。一句“Keystore 很慢”既定位不了瓶颈，也可能让性能改动破坏原有安全约束。
 
 > 源码基线：AOSP `android-17.0.0_r1`；内核 `android17-6.18-2026-06_r6`；设备可能使用其他内核分支。应用 API 以 Android Developers 文档为准。
 
-以需要用户逐次授权的签名登录为例，系统认证成功、签名完成、业务会话就绪是三个不同的时间点。即使认证已经成功，后两步仍可能失败。文中的 operation 指一次有状态的密码操作会话。`begin()` 成功后，后端会保留这次操作的状态，直到操作结束或被回收。
+文中的 operation 指一次有状态的密码操作会话：`begin()` 成功后，后端会保留这次操作的状态，直到操作结束或被回收。以需要用户逐次授权的签名登录为例，系统认证成功、签名完成、业务会话就绪是三个不同的时间点，认证成功之后，后两步仍可能失败。
 
 ## 密钥生成、访问与 KeyMint 延迟
 
 ### 调用路径：App、Keystore2、KeyMint 与安全环境
 
-Android Keystore 以 JCA/JCE Provider（Java 密码体系的算法提供方）的形式接入 Java 密码 API。`KeyStore`、`KeyGenerator`、`KeyPairGenerator`、`Cipher`、`Signature` 和 `Mac` 这些对象都在 App 进程中创建。还没开始签名，`KeyStore.getKey()` 查找密钥时就可能通过 Binder 调用 `keystore2`。
+排查登录耗时时，我们先看密钥这一段从哪里进入系统。Android Keystore 以 JCA/JCE Provider（Java 密码体系的算法提供方）的形式接入 Java 密码 API，`KeyStore`、`KeyGenerator`、`KeyPairGenerator`、`Cipher`、`Signature` 和 `Mac` 这些对象都在 App 进程中创建；但还没开始签名，`KeyStore.getKey()` 查找密钥时就可能已经通过 Binder 调用 `keystore2`。
 
-下面的图同时展示密码操作和用户认证两条路径，说明认证结果怎样参与密钥授权；两条路径的执行阶段并不完全重合。
+下面的图把密码操作和用户认证两条路径画在一起，用来说明认证结果怎样参与密钥授权；两条路径经过的执行阶段不完全重合。
 
 <!-- gracker-diagram: ch08-05-01-key-and-auth-path -->
 ![密码操作与认证 token 在授权处汇合](../../assets/diagrams/ch08/ch08-05-01-key-and-auth-path.png)
@@ -158,12 +158,12 @@ flowchart LR
 
 </details>
 
-图中的 `keystore2` 保存 KeyMint 返回的加密 key blob（由安全环境封装的不透明密钥数据）和元数据。硬件内生成且不可导出的密钥，其明文密钥材料不由 Keystore 导出到 App。若是应用先持有明文再导入，导入前的暴露面必须另算。实际保护级别以该密钥的 KeyInfo / 证明结果为准。不过这只覆盖密钥材料本身：待签名消息、待加密明文或密文，仍会从 App 传到系统进程，再交给 KeyMint 处理，所以“业务数据从未离开 App”这句话在这里站不住。
+图中的 `keystore2` 保存 KeyMint 返回的加密 key blob（由安全环境封装的不透明密钥数据）和元数据。在硬件内生成且不可导出的密钥，明文密钥材料不会经 Keystore 交到 App 手里；若应用是自己先持有明文再导入，导入前的暴露面必须另算。这把密钥实际处在哪个保护级别，以它的 KeyInfo / 证明结果为准。不过保护只覆盖密钥材料本身：待签名消息、待加密明文或密文，仍会从 App 传到系统进程，再交给 KeyMint 处理，所以“业务数据从未离开 App”这句话在这里站不住。
 
 
 #### 登录时可分别计时的五类操作
 
-用已有密钥签名时，不必重新生成密钥。限时授权仍有效时，也不必再展示认证界面。我们只给走到的步骤加 App trace marker（应用写入时间线的自定义起止标记）。
+用已有密钥签名时，密钥生成这一步可以省掉；限时授权仍有效时，认证界面也可以跳过。所以我们只给实际走到的步骤加 App trace marker（应用写入时间线的自定义起止标记）。
 
 | 阶段 | 入口示例 | 主要成本 | 可观测性 |
 |---|---|---|---|
@@ -173,7 +173,7 @@ flowchart LR
 | 数据处理与结束 | `update()`、`doFinal()`、`sign()` | 数据传输、硬件计算、认证 token 校验 | payload 大小、端到端耗时 |
 | 用户认证 | `BiometricPrompt.authenticate()` | 系统 UI、用户操作、传感器、认证 TA | 认证回调与错误码 |
 
-以 r1 中按 alias 查找的普通应用密钥为例，[`get_key_entry()`](https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/service.rs#138) 用 `KeyEntryLoadBits::PUBLIC` 读取条目。到 [`create_operation()`](https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/security_level.rs#285) 才用 `BOTH` 加载包含 key blob 的数据。即使 `getKey()` 很快，`initSign()` 仍有可能在等数据库读取。
+我们以 r1 中按 alias 查找的普通应用密钥为例：[`get_key_entry()`](https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/service.rs#138) 用 `KeyEntryLoadBits::PUBLIC` 读取条目。到 [`create_operation()`](https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/security_level.rs#285) 才用 `BOTH` 加载包含 key blob 的数据。所以即使 `getKey()` 很快，`initSign()` 仍有可能在等数据库读取。
 
 分段时我们先定好切分点：认证 UI 的等待时间归认证阶段，密码算法耗时另算；网络换会话 token、由服务端校验 attestation 的时间，都记到网络和服务端段。指标沿这些切点记录，各段耗时才有归因的意义。这些切点是观测用的，各段之间可能重叠；重叠的 span 直接相加会重复计时，总耗时要单独测量。
 
@@ -184,7 +184,7 @@ flowchart LR
 
 ### `init()` 阶段创建的 operation
 
-只测 `doFinal()` 或 `sign()`，可能漏掉读取 key blob、调用 `begin()` 和分配 slot（可同时存在的操作名额）的耗时。以 Keystore 密钥解密为例，`AndroidKeyStoreCipherSpiBase.engineInit()` 会调用 `ensureKeystoreOperationInitialized()`，再进入 `KeyStoreSecurityLevel.createOperation()`。私钥签名的 `Signature.initSign()`、HMAC 的 `Mac.init()` 也可以在初始化时创建 operation。公钥加密则可转给默认 Provider，不能仅凭一次 `Cipher.init()` 就断定占用了硬件 slot。
+计时如果只盯 `doFinal()` 或 `sign()`，就可能漏掉前面读取 key blob、调用 `begin()` 和分配 slot（可同时存在的操作名额）的耗时：以 Keystore 密钥解密为例，`AndroidKeyStoreCipherSpiBase.engineInit()` 会调用 `ensureKeystoreOperationInitialized()`，再进入 `KeyStoreSecurityLevel.createOperation()`，这些事都发生在 `init()` 里。私钥签名的 `Signature.initSign()`、HMAC 的 `Mac.init()` 同样可以在初始化时创建 operation。公钥加密则可能转给默认 Provider，所以单看一次 `Cipher.init()`，还断定不了它占用了硬件 slot。
 
 <!-- gracker-diagram: ch08-05-04-init-creates-operation -->
 ![硬件 operation 可在 init 阶段创建](../../assets/diagrams/ch08/ch08-05-04-init-creates-operation.png)
@@ -194,7 +194,7 @@ flowchart LR
 源码还给出两个工程约束：
 
 - `engineGenerateKey()` 和多处 `engineInit()` 会调用 `StrictMode.noteSlowCall()`，或标记磁盘读写，表明这些路径可能阻塞调用线程。
-- 在 Keystore 路径上，`Cipher.doFinal()` 成功时，`finish()` 已经结束了 operation。随后 reset 仍会尝试 `abort()`，此时遇到失效句柄属于预期的清理行为。初始化失败时 reset 也会尝试中止已创建的操作。finalizer 只做兜底清理，别指望 GC 及时释放硬件 slot。
+- 在 Keystore 路径上，`Cipher.doFinal()` 成功时，`finish()` 已经结束了 operation。随后 reset 仍会尝试 `abort()`，此时遇到失效句柄属于预期的清理行为。初始化失败时 reset 也会尝试中止已创建的操作。finalizer 只负责兜底清理，GC 释放硬件 slot 的时机靠不住。
 
 所以 `Cipher`、`Signature`、`Mac` 在 `init` 之后要尽快用完：提前几分钟把对象建好、再等用户操作，等于白白延长 operation 和 slot 的占用时间。
 
@@ -208,7 +208,7 @@ flowchart LR
 - Binder 对象释放后，Keystore2 在丢掉最后一个 operation 引用时，会尝试中止仍活跃的操作；
 - slot 紧张时，Keystore2 还可能执行 prune，选中并回收一项 operation。
 
-如果两个线程同时调用同一项 operation，Keystore2 的 `with_locked_operation()` 可能在进入 KeyMint 之前就返回 `OPERATION_BUSY`。这次抢锁失败不会结束另一个线程正在执行的操作。r1 的 [`KeyStoreOperation`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/KeyStoreOperation.java#73) 把它映射为 `IllegalThreadStateException`。遇到这个异常，先查同一个 `Cipher` 或 `Signature` 是否被并发使用。
+如果两个线程同时调用同一项 operation，Keystore2 的 `with_locked_operation()` 可能在进入 KeyMint 之前就返回 `OPERATION_BUSY`。这次抢锁失败不会结束另一个线程正在执行的操作。r1 的 [`KeyStoreOperation`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/KeyStoreOperation.java#73) 把它映射为 `IllegalThreadStateException`。遇到这个异常，我们先查同一个 `Cipher` 或 `Signature` 是否被并发使用。
 
 <!-- gracker-diagram: ch08-05-05-operation-lifecycle -->
 ![operation 结束与对象回收不同步](../../assets/diagrams/ch08/ch08-05-05-operation-lifecycle.png)
@@ -219,7 +219,7 @@ flowchart LR
 
 #### 密钥生成（key generation）
 
-生成密钥通常比读取已有密钥更耗时。除了生成安全随机数、创建 key blob、检查硬件能力和持久化，生成非对称密钥对还涉及证书。API 24 起，可以用 `setAttestationChallenge()` 为密钥对请求证明。传入非空引用时，公钥证书带有 attestation extension（密钥证明扩展）。AES、HMAC 等对称密钥没有公钥证书，不能这样请求证明。
+生成密钥通常比读取已有密钥更耗时：除了生成安全随机数、创建 key blob、检查硬件能力和持久化，生成非对称密钥对还涉及证书。API 24 起，我们可以用 `setAttestationChallenge()` 为密钥对请求证明，传入非空引用时，公钥证书带有 attestation extension（密钥证明扩展）。能这样请求的是带公钥证书的密钥对；AES、HMAC 等对称密钥没有公钥证书，这一步就走不到。
 
 生成动作适合放在：
 
@@ -227,7 +227,7 @@ flowchart LR
 - 用户启用支付、设备绑定或安全登录的设置流程；
 - 注册完成后、进入高频登录之前的准备阶段。
 
-同一用途的密钥，没必要在每次 App 冷启动、每次登录点击或每个网络请求里重复生成。检查密钥是否存在时，还要考虑它可能已被删除，或按密钥策略因锁屏重置、biometric enrollment 变化而失效。OTA 本身给不出让所有 key 失效或重建的理由；升级后遇到错误，仍须区分暂时不可用、可升级 key blob 与永久失效。
+同一用途的密钥，没必要在每次 App 冷启动、每次登录点击或每个网络请求里重复生成，那只是把这笔开销重复付一遍。检查密钥是否存在时，我们还要考虑它可能已被删除，或按密钥策略因锁屏重置、biometric enrollment 变化而失效。OTA 本身不是让所有 key 失效或重建的理由；升级后遇到错误，仍要区分暂时不可用、可升级 key blob 与永久失效。
 
 
 #### begin/update/finish
@@ -246,14 +246,14 @@ flowchart LR
 
 #### 密钥证明（attestation）
 
-App 调用 `KeyPairGenerator.generateKeyPair()` 拿到的是 `KeyPair`。生成调用可能已经包含出具证明的开销，单靠外层计时分不开，要继续拆分就得在服务或 HAL 插桩。再用 `KeyStore.getCertificateChain(alias)` 读取证书链时，单独记录读取时间，别把它当成出具证明的时间。上传和服务端验证也分别计时。
+App 调用 `KeyPairGenerator.generateKeyPair()` 拿到的是 `KeyPair`。生成调用可能已经包含出具证明的开销，单靠外层计时分不开，要继续拆分就得在服务或 HAL 插桩。我们再用 `KeyStore.getCertificateChain(alias)` 读取证书链时，单独记录读取时间，出具证明的时间另算。上传和服务端验证也分别计时。
 
-拿到证书链不代表硬件证明可信。按[密钥证明指南](https://developer.android.com/privacy-and-security/security-key-attestation)，应在独立的可信服务端校验证书链的信任根、签名和吊销状态，从根向下查找首次出现的密钥证明扩展，不能假定它在叶证书里。服务端还要核对本次发出的 challenge（随机质询）和要求的安全级别。日志只记录长度、结果类别和版本，不保存证书链、challenge 或应用标识原文。
+拿到证书链，离“硬件证明可信”还差一步。按[密钥证明指南](https://developer.android.com/privacy-and-security/security-key-attestation)，我们要在独立的可信服务端校验证书链的信任根、签名和吊销状态，从根向下查找首次出现的密钥证明扩展——它未必在叶证书里。服务端还要核对本次发出的 challenge（随机质询）和要求的安全级别。日志只记录长度、结果类别和版本，证书链、challenge 和应用标识原文都留在日志之外。
 
 
 ### 认证绑定密钥：per-use 与 time-based 两套流程
 
-从 API 23 开始，`setUserAuthenticationRequired(true)` 要求使用对称密钥或私钥前取得用户授权，公钥操作不受这个开关限制。生成这类密钥前，设备要先设置安全锁屏。
+密钥这一段的另一类等待来自用户认证。从 API 23 开始，`setUserAuthenticationRequired(true)` 要求使用对称密钥或私钥前取得用户授权，公钥操作不受这个开关限制。生成这类密钥前，设备要先设置安全锁屏。
 
 下表的 `timeout` 对应 API 30 起的 `setUserAuthenticationParameters(timeoutSeconds, authTypes)`。旧接口 `setUserAuthenticationValidityDurationSeconds()` 在 API 30 弃用。迁移时注意，每次使用都要认证，在旧接口里写 `-1`，新接口里写 `0`，还要显式指定允许的认证类型。
 
@@ -282,25 +282,25 @@ val spec = KeyGenParameterSpec.Builder(
     .build()
 ```
 
-生成密钥后，每次使用都新建一个 `Signature` 并调用 `initSign()`，再把它包装成 `BiometricPrompt.CryptoObject`。认证成功的回调会带回已经获得本次授权的 operation，我们在同一对象上完成签名即可；若在回调前另建了一个 `Signature`，那个对象对应另一项 operation，刚才的 per-use 认证盖不住另一项 operation。回调成功也不保证后续 sign / doFinal 必定成功：等待期间的 prune、密钥状态变化或后端错误仍须处理。KeyMint operation challenge 与服务端要求签名的业务 challenge 是两个值，别混用。
+密钥生成后，每次使用都新建一个 `Signature` 并调用 `initSign()`，再把它包装成 `BiometricPrompt.CryptoObject` 交给认证框。认证成功的回调会带回已经获得本次授权的 operation，我们在同一对象上完成签名即可。这里要守住的是同一个对象：若在回调前另建了一个 `Signature`，那个对象对应的是另一项 operation，刚才的 per-use 认证盖不住它。回调成功之后，sign / doFinal 仍可能因为等待期间的 prune、密钥状态变化或后端错误而失败，这些都要处理。另外，KeyMint operation challenge 与服务端要求签名的业务 challenge 是两个值，签名时各用各的。
 
 
 #### time-based 密钥
 
-限时授权仍有效时，可以直接初始化并使用密钥。如果初始化抛出 `UserNotAuthenticatedException`，先检查当前认证条件。授权过期时，按密钥策略发起不带 `CryptoObject` 的认证；认证成功后，换一个 `Cipher` 或 `Signature` 重新初始化。别把这类异常全算成授权过期：r1 的 [`getInvalidKeyException()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/KeyStoreCryptoOperationUtils.java#110) 也会把 `LOCKED`、`UNINITIALIZED` 映射到同一个异常。
+限时授权仍有效时，我们可以直接初始化并使用密钥。初始化若抛出 `UserNotAuthenticatedException`，先检查当前认证条件；确认是授权过期，就按密钥策略发起不带 `CryptoObject` 的认证，认证成功后换一个 `Cipher` 或 `Signature` 重新初始化。这个异常背后有几种不同的原因：r1 的 [`getInvalidKeyException()`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/KeyStoreCryptoOperationUtils.java#110) 也会把 `LOCKED`、`UNINITIALIZED` 映射到同一个异常。
 
 <!-- gracker-diagram: ed08-05-auth-operation-order -->
 ![per-use 复用同一 operation，限时授权后新建 operation](../../assets/diagrams/ch08/ed08-05-auth-operation-order.png)
 
-图：左侧的 per-use 签名在认证前创建 operation，授权后用同一个 `Signature` 签名。operation challenge 与服务端的业务 challenge 不同。右侧只画限时授权过期后的恢复：认证时不传 `CryptoObject`，成功后新建对象再初始化。两条路径各自表示调用顺序，不能据此比较耗时。两者都要满足版本和密钥策略要求，并处理授权后的回收、密钥状态变化和后端错误。
+图：左侧的 per-use 签名在认证前创建 operation，授权后用同一个 `Signature` 签名。operation challenge 与服务端的业务 challenge 不同。右侧只画限时授权过期后的恢复：认证时不传 `CryptoObject`，成功后新建对象再初始化。两条路径各自表示调用顺序，图里没有耗时的信息。两者都要满足版本和密钥策略要求，并处理授权后的回收、密钥状态变化和后端错误。
 
-BiometricPrompt 等待阶段需要单独记录：
+BiometricPrompt 等待阶段我们要单独记录：
 
 - 从 `prompt_requested` 到 `onAuthenticationSucceeded()` 或 `onAuthenticationError()`，调用方发出取消请求的时间另记；
 - 认证成功后的密码操作完成时间；
 - 登录网络请求及服务端响应。
 
-认证等待包含用户思考和操作、系统 UI 动画及传感器重试。per-use 的 operation 在等待期间可能一直占着 slot。它的存活时间包含等待，和 KeyMint 执行密码运算的时间要分开看。
+认证等待包含用户思考和操作、系统 UI 动画及传感器重试。per-use 的 operation 在等待期间可能一直占着 slot。所以它的存活时间包含等待，和 KeyMint 执行密码运算的时间要分开看。
 
 #### 密钥永久失效（invalidation）
 
@@ -327,7 +327,7 @@ Android 9（API 28）引入了可选的 StrongBox 支持，当时使用 Keymaste
 
 #### 设备能力与业务策略
 
-我们先从设备能力查起。`FEATURE_STRONGBOX_KEYSTORE` 只说明设备声明了 StrongBox 能力，具体到算法、key size（密钥长度）、digest（摘要算法）、padding（填充方式）或 attestation 的参数组合，仍可能不受支持。`setIsStrongBoxBacked(true)` 只是生成参数；生成时相应硬件不可用等错误可映射为 `StrongBoxUnavailableException`，其他参数或 Provider 错误也可能以其他异常返回。平台不会因此自动改去生成 TEE 密钥；哪些异常允许降级，要由应用按预定义策略判断，见到任意异常就降级，会把其他错误一起吞掉。
+我们先从设备能力查起。`FEATURE_STRONGBOX_KEYSTORE` 只说明设备声明了 StrongBox 能力，具体到算法、key size（密钥长度）、digest（摘要算法）、padding（填充方式）或 attestation 的参数组合，仍可能不受支持。`setIsStrongBoxBacked(true)` 只是生成参数；生成时相应硬件不可用等错误可映射为 `StrongBoxUnavailableException`，其他参数或 Provider 错误也可能以其他异常返回。平台不会替我们自动改去生成 TEE 密钥，所以哪些异常允许降级，要由应用按预定义策略判断；见到任意异常就降级，会把其他错误一起吞掉。
 
 <!-- gracker-diagram: ch08-05-14-strongbox-fallback -->
 ![请求 StrongBox 与实际成功生成是两步](../../assets/diagrams/ch08/ch08-05-14-strongbox-fallback.png)
@@ -351,20 +351,20 @@ preferred fallback（首选方案不可用时的后备流程）意味着由应�
 - `SECURITY_LEVEL_STRONGBOX`；
 - `SECURITY_LEVEL_TRUSTED_ENVIRONMENT`；
 - `SECURITY_LEVEL_SOFTWARE`；
-- `SECURITY_LEVEL_UNKNOWN_SECURE`：受调用方目标 API 级别限制，只能确定保护级别至少相当于 TEE，不能归为 StrongBox；
-- `SECURITY_LEVEL_UNKNOWN`：无法判断保护级别，不能归为软件实现。
+- `SECURITY_LEVEL_UNKNOWN_SECURE`：受调用方目标 API 级别限制，只能确定保护级别至少相当于 TEE，再往上分辨不出 StrongBox；
+- `SECURITY_LEVEL_UNKNOWN`：保护级别判断不出来，软件实现只是其中一种可能。
 
 我们埋点时把三件事记全：`strongbox_requested`、密钥生成后的实际 security level、fallback 原因。三者齐全，才能比较不同安全级别的延迟，也才能数清请求 StrongBox 之后发生了多少次降级。
 
 
 ### operation slot 与 prune 策略
 
-[`android-12.0.0_r1`](https://android.googlesource.com/platform/hardware/interfaces/+/android-12.0.0_r1/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl#549) 和 [`android-17.0.0_r1`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl#610) 的 `IKeyMintDevice.begin()` 注释都要求 KeyMint 实现至少支持 32 项并发操作。[实现指南](https://source.android.com/docs/security/features/keystore/implementer-ref) 仍写着 16。看这两个版本的接口要求，以对应的 AIDL 为准；排查设备上的等待，还要看当时有多少操作在途。
+[`android-12.0.0_r1`](https://android.googlesource.com/platform/hardware/interfaces/+/android-12.0.0_r1/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl#549) 和 [`android-17.0.0_r1`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl#610) 的 `IKeyMintDevice.begin()` 注释都要求 KeyMint 实现至少支持 32 项并发操作。[实现指南](https://source.android.com/docs/security/features/keystore/implementer-ref) 仍写着 16。所以看这两个版本的接口要求，我们以对应的 AIDL 为准；排查设备上的等待，还要看当时有多少操作在途。
 
-`vold` 是 Android 的卷管理守护进程，会使用 KeyMint 支撑存储加密。r1 的 Keystore2 在创建 operation 时没有按指南中的“15+1”为它预留固定名额。32 也不代表单个 App 能独占 32 个 slot，更不能用来预测第几个请求会失败。压测时要同时观察回收和实际错误。
+`vold` 是 Android 的卷管理守护进程，会使用 KeyMint 支撑存储加密。r1 的 Keystore2 在创建 operation 时没有按指南中的“15+1”为它预留固定名额。所以 32 只是设备要满足的并发底线，拿它推算单个 App 能独占几个 slot、第几个请求会失败，都推不出来；压测时我们要同时观察回收和实际错误。
 
 
-达到设备实际容量后，新 begin 不保证按 FIFO 等待；源码的压力处理是：
+达到设备实际容量后，新 begin 的等待次序没有 FIFO 保证；源码里的处理流程是：
 
 <!-- gracker-diagram: ch08-05-17-prune-score -->
 ![prune 同时比较 owner 负载与闲置时间](../../assets/diagrams/ch08/ch08-05-17-prune-score.png)
@@ -376,10 +376,10 @@ preferred fallback（首选方案不可用时的后备流程）意味着由应�
 3. 普通请求先比较 malus：`1 + 同 owner 的其他 operation 数 + floor(log6(距上次使用秒数 + 1))`。候选分数须严格高于调用者分数；同分候选优先回收更久未使用者。找不到普通候选时，还可回收调用者自己最久未用的 operation。forced 请求 / operation 有单独的权限与权重分支，不适合套入普通 App 配额估算。
 4. 找不到可回收项时，服务端可返回 `BACKEND_BUSY`。候选使用状态在并发中改变时会重试或再次 begin；被 prune 的旧 operation 后续使用可返回 invalid handle。客户端是否立即看到 busy，还取决于下一段的兼容分支。
 
-应用侧按请求记录发生错误的阶段和可见异常。`INVALID_OPERATION_HANDLE` 不能直接用来统计 prune 次数：r1 的 `KeyStoreOperation` 也会把 `RemoteException` 映射到这个错误。要确认是否发生了回收，需要 `keystore2` 的日志或插桩证据。这里的句柄与 Credential Manager 的预取 handle 无关。
+应用侧我们按请求记录发生错误的阶段和可见异常。`INVALID_OPERATION_HANDLE` 的来源不止一种：r1 的 `KeyStoreOperation` 也会把 `RemoteException` 映射到这个错误，所以这个错误码只适合标记“出错了”，有没有发生回收、发生了几次，要靠 `keystore2` 的日志或插桩记录来确认。这里的句柄与 Credential Manager 的预取 handle 无关。
 
 
-创建 operation 时的 `BACKEND_BUSY` 可能表现为长时间等待。r1 的 [`KeyStoreSecurityLevel.createOperation()`][login-client-busy] 检查兼容变更 `KEYSTORE_OPERATION_CREATION_MAY_FAIL`。开启时抛出带退避提示的 `BackendBusyException`，关闭时随机退避后重试。退避提示按 `(long) (Math.random() * 80 + 20)` 计算，单位是毫秒，取值从 20 到 99。这个范围只约束单次退避提示，不能当成整个调用的超时上限。该变更在 r1 声明为 `@Disabled`，还要核对设备兼容配置，不能只看 target API 是否达到 31。中断 Java 线程也未必能退出重试。
+创建 operation 时的 `BACKEND_BUSY` 可能表现为长时间等待。r1 的 [`KeyStoreSecurityLevel.createOperation()`][login-client-busy] 检查兼容变更 `KEYSTORE_OPERATION_CREATION_MAY_FAIL`。开启时抛出带退避提示的 `BackendBusyException`，关闭时随机退避后重试。退避提示按 `(long) (Math.random() * 80 + 20)` 计算，单位是毫秒，取值从 20 到 99。这个范围只约束单次退避提示，整个调用的超时上限要另算。该变更在 r1 声明为 `@Disabled`，核对时要以设备的兼容配置为准，只看 target API 是否达到 31 是不够的。中断 Java 线程也未必能退出重试。
 
 <!-- gracker-diagram: ed08-05-backend-busy-and-client-retry -->
 ![容量压力先经服务端 prune，再按客户端兼容配置处理 busy](../../assets/diagrams/ch08/ed08-05-backend-busy-and-client-retry.png)
@@ -462,7 +462,7 @@ class ChallengeSigner : Closeable {
 }
 ```
 
-示例适用于无需通过 `CryptoObject` 单独授权的密钥。per-use 密钥应先在后台初始化 `Signature`，再回到主线程将它交给 BiometricPrompt；认证成功后，把回调返回的同一对象转移到后台完成签名，整个过程中这个对象始终单线程使用。owner 结束时先停止接单，按策略取消或等待在途工作，再关闭 signer；close 不强制打断已进入的 Binder / KeyMint 调用。`asCoroutineDispatcher()` 遇到 Executor 拒绝会取消相应 Job 并回退 IO 推进取消清理，业务要识别拥塞 / 拒绝；拒绝后的 finally 未必还带着原线程亲和性。
+示例适用于无需通过 `CryptoObject` 单独授权的密钥。per-use 密钥应先在后台初始化 `Signature`，再回到主线程将它交给 BiometricPrompt；认证成功后，把回调返回的同一对象转移到后台完成签名，整个过程中这个对象始终单线程使用。owner 结束时我们先停止接单，按策略取消或等待在途工作，再关闭 signer；close 不强制打断已进入的 Binder / KeyMint 调用。`asCoroutineDispatcher()` 遇到 Executor 拒绝会取消相应 Job 并回退 IO 推进取消清理，业务要识别拥塞 / 拒绝；拒绝后的 finally 未必还带着原线程亲和性。
 
 #### 超时与取消
 
@@ -477,7 +477,7 @@ JCA Keystore API 没有统一的 per-operation deadline，超时语义要我们�
 
 - 旧 worker（工作线程）尚未结束时，不复用同一个密码对象；
 - 将晚到结果标记为过期，不写入当前会话；
-- 调用 `BiometricPrompt.cancelAuthentication()` 时记录取消请求，收到终态回调时再记认证结束。API 29 之前，用户若已转到独立的设备凭据确认页，AndroidX 无法用这个方法关闭该页。取消认证也不保证中断独立的 JCA / KeyMint 调用；
+- 调用 `BiometricPrompt.cancelAuthentication()` 时记录取消请求，收到终态回调时再记认证结束。API 29 之前，用户若已转到独立的设备凭据确认页，AndroidX 的这个方法就管不到那一页。取消认证也不保证中断独立的 JCA / KeyMint 调用；
 - 正常路径尽快完成 finish，失败后按 Provider 契约清理并弃用旧对象；JCA 没有统一的公开 abort / close 接口，单纯丢弃引用不保证 slot 立即释放；
 - 连续超时后进入退避等待或备用登录，不做没有并发上限的重试。
 
@@ -507,7 +507,7 @@ key alias（密钥别名）、明文、密文、签名原文、认证 token、at
 
 #### Perfetto 能看到什么
 
-在能稳定复现问题的设备上，先确认采集配置能捕获[应用自定义标记](https://developer.android.com/topic/performance/tracing/custom-events)。API 29 起可以用 [`<profileable>`](https://developer.android.com/guide/topics/manifest/profileable-element) 为发布构建开启本地分析。调试构建会引入额外开销，不宜直接拿来估算线上耗时。结合设备允许采集的 sched（线程调度）、Binder、CPU frequency（CPU 频率）和磁盘 I/O，检查：
+我们先在能稳定复现问题的设备上，确认采集配置能捕获[应用自定义标记](https://developer.android.com/topic/performance/tracing/custom-events)。API 29 起可以用 [`<profileable>`](https://developer.android.com/guide/topics/manifest/profileable-element) 为发布构建开启本地分析。调试构建会引入额外开销，不宜直接拿来估算线上耗时。结合设备允许采集的 sched（线程调度）、Binder、CPU frequency（CPU 频率）和磁盘 I/O，检查：
 
 - App 主线程是否同步等待；
 - Binder 调用发往 `keystore2` 的起止和调度延迟；
@@ -515,7 +515,7 @@ key alias（密钥别名）、明文、密文、签名原文、认证 token、at
 - 已定位的密钥数据库访问时段内是否伴随 I/O；
 - 多个请求的 operation 是否在时间上重叠。要判断有没有争抢 slot，再对照 `begin()` 的返回码和回收记录。
 
-TEE/StrongBox 内部阶段在普通 Perfetto trace 里通常看不到。时间线只到 `keystore2` 进入 KeyMint 为止、安全环境内部没有细分轨道时，结论就写到“耗时位于 KeyMint/HAL/安全环境区间”为止，再往下要结合厂商日志或 HAL 内部插桩定位。时间线上的空白只说明“看不到”；某个密码算法本身慢不慢，要靠厂商日志和插桩来回答。
+TEE/StrongBox 内部阶段在普通 Perfetto trace 里通常看不到。所以当时间线只到 `keystore2` 进入 KeyMint 为止、安全环境内部没有细分轨道时，我们的结论就写到“耗时位于 KeyMint/HAL/安全环境区间”为止，再往下要结合厂商日志或 HAL 内部插桩定位。时间线上的空白只说明“看不到”；某个密码算法本身慢不慢，要靠厂商日志和插桩来回答。
 
 
 #### 测试组合
@@ -552,10 +552,10 @@ TEE/StrongBox 内部阶段在普通 Perfetto trace 里通常看不到。时间�
 
 ### Passkey / Credential Manager 的角色
 
-Credential Manager 可用于初始登录和后续的重新授权。它从 Android 9（API 28）起支持 [passkey（通行密钥）](https://developer.android.com/identity/passkeys)，不必等到 Android 14 的平台服务上线。普通依赖方 App（relying party）请求 passkey 时，私钥由 credential provider（凭据提供方）管理。用户创建 passkey，并不会给业务 App 自己的 `AndroidKeyStore` 新增一个 alias。
+Credential Manager 可用于初始登录和后续的重新授权。它从 Android 9（API 28）起支持 [passkey（通行密钥）](https://developer.android.com/identity/passkeys)，不必等到 Android 14 的平台服务上线。普通依赖方 App（relying party）请求 passkey 时，私钥由 credential provider（凭据提供方）管理，所以用户创建 passkey，业务 App 自己的 `AndroidKeyStore` 里并不会多出一个 alias。
 
 
-性能指标应分开：
+性能指标我们要分开记：
 
 - 常规 App 记录 Credential Manager 请求到结果；只有实验室或平台补上界面实际显示时间的记录后，才进一步拆出 provider UI 出现时刻；
 - 用户选择/认证；
@@ -590,14 +590,14 @@ Credential Manager 可用于初始登录和后续的重新授权。它从 Androi
 - Keystore2 [`operation.rs`](https://android.googlesource.com/platform/system/security/+/android-17.0.0_r1/keystore2/src/operation.rs)：operation 生命周期、并发保护和 pruning 算法。
 - [`IKeyMintDevice.aidl`](https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl)：KeyMint HAL 的 generate/import/begin 接口。
 
-App 到 `keystore2`、`keystore2` 到 Binderized KeyMint HAL（通过 Binder 暴露的 KeyMint 服务），这两段都经过 Binder。内核侧按 `android17-6.18-2026-06_r6` 固定查看 [`drivers/android/binder.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder.c)。TEE / StrongBox 的具体 transport 和集成依设备实现；common kernel 可包含 OP-TEE 等通用驱动，别把“相关 driver 都不在 common kernel”当成默认结论。要把现场归到具体通道，仍需实际设备的内核、HAL 与固件方面的依据；手头没有设备内核与 HAL 源码时，归因到这里为止，剩余部分明确记为厂商实现内部。
+App 到 `keystore2`、`keystore2` 到 Binderized KeyMint HAL（通过 Binder 暴露的 KeyMint 服务），这两段都经过 Binder。内核侧按 `android17-6.18-2026-06_r6` 固定查看 [`drivers/android/binder.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/drivers/android/binder.c)。TEE / StrongBox 的具体 transport 和集成依设备实现；common kernel 可包含 OP-TEE 等通用驱动，所以“相关 driver 都不在 common kernel”只能算一个待核对的假设。要把现场归到具体通道，仍需实际设备的内核、HAL 与固件方面的依据；手头没有设备内核与 HAL 源码时，归因到这里为止，剩余部分明确记为厂商实现内部。
 
 
 ## 生物认证、凭据选择与登录完成
 
 密钥可用之后，登录流程还没走完：认证 UI 和凭据提供方会继续引入 Binder、硬件和用户交互的等待，所以最终的登录完成时间，我们要和密钥阶段分开归因。
 
-如果登录页只记录一个 `login_cost_ms`（登录总耗时），慢登录出现时，时间花在哪里，这个数字回答不了。我们把一次凭据登录拆开看，环节可能有：Credential Provider（凭据提供方）查询、系统凭据选择器、用户操作、传感器认证、passkey assertion（通行密钥生成的认证断言）、服务端验证和会话初始化。会话内的重新授权则可能只经过 `BiometricPrompt`、Keystore 与业务操作。两个流程都会显示系统认证界面，但调用者、各自碰到的数据和可观测信号都不一样。
+如果登录页只记录一个 `login_cost_ms`（登录总耗时），慢登录出现时，这个数字说得清慢了多久，说不清慢在哪一段。所以我们把一次凭据登录拆开看，环节可能有：Credential Provider（凭据提供方）查询、系统凭据选择器、用户操作、传感器认证、passkey assertion（通行密钥生成的认证断言）、服务端验证和会话初始化。会话内的重新授权则可能只经过 `BiometricPrompt`、Keystore 与业务操作。两个流程都会显示系统认证界面，但调用者、各自碰到的数据和可观测信号都不一样，归因时要分开。
 
 分工上，应用初次登录优先使用 Credential Manager；已登录会话内确认敏感操作时，Credential Manager 或 AndroidX `BiometricPrompt` 都可以。这一分工来自当前 [Android 生物认证指南](https://developer.android.com/identity/sign-in/biometric-auth)，也省去了应用自行实现账号选择与认证界面的工作。
 
@@ -634,9 +634,9 @@ flowchart LR
 
 </details>
 
-Credential Manager 返回的 Credential 仍需按其类型完成业务及服务端验证；passkey assertion 由服务端按 WebAuthn 协议验证。会话内 BiometricPrompt 成功只说明本次平台认证通过，后续可能是本地敏感动作，也可能是签名后交服务端校验；passkey assertion 与新登录会话，都要由后续业务步骤自己完成。
+Credential Manager 返回的 Credential 仍需按其类型完成业务及服务端验证；passkey assertion 由服务端按 WebAuthn 协议验证。会话内 BiometricPrompt 成功只说明本次平台认证通过，后面的事——本地敏感动作，或签名后交服务端校验——仍由业务自己接着做；passkey assertion 与新登录会话，同样要由后续业务步骤完成。
 
-性能拆分建议按下表划分：
+性能拆分我们建议按下表划分：
 
 | 阶段 | 应用入口或完成点 | 应用能直接观测什么 | 不应从该阶段推断什么 |
 |---|---|---|---|
@@ -646,7 +646,7 @@ Credential Manager 返回的 Credential 仍需按其类型完成业务及服务�
 | 凭据验证 | Credential 返回到服务端响应 | 网络耗时、HTTP 类别、验证或风控结果 | SystemUI 或传感器性能 |
 | 会话就绪 | 服务端通过到目标页面首帧 | 本地写入、数据加载、首帧时间 | 前面认证阶段的耗时 |
 
-`CredentialManager.getCredential()` 的等待时间，包含用户在系统 UI 上查看和选择凭据的时间；`BiometricPrompt` 从发起请求到收到回调的区间，同样包含用户操作。没有平台专用观测能力时，我们只能把这类指标命名为“请求到结果”——整段时间标成“provider 查询耗时”或“传感器识别耗时”，都超出了实际观测的范围。
+`CredentialManager.getCredential()` 的等待时间，包含用户在系统 UI 上查看和选择凭据的时间；`BiometricPrompt` 从发起请求到收到回调的区间，同样包含用户操作。没有平台专用观测能力时，我们就把这类指标命名为“请求到结果”——整段时间标成“provider 查询耗时”或“传感器识别耗时”，都超出了实际观测的范围。
 
 
 ### BiometricPrompt：从应用调用到系统回调
@@ -666,7 +666,7 @@ AndroidX `BiometricPrompt` 是应用侧推荐使用的封装：Android 9（API 2
 
 图：BiometricScheduler 维护单个 sensor 的当前操作和待处理队列；它不是全系统所有 sensor 共享的一个 FIFO。
 
-这条路径跨越 App、`system_server`、SystemUI 和厂商 HAL；AuthService、BiometricService、AuthSession 及常见传感器系统服务都在 `system_server` 进程之内，画链路图时共用一个进程框。应用主线程 trace 覆盖的是调用方看到的这一段，再往下，各系统组件各自的耗时就分不出来了。
+这条路径跨越 App、`system_server`、SystemUI 和厂商 HAL；AuthService、BiometricService、AuthSession 及常见传感器系统服务都在 `system_server` 进程之内，画链路图时我们让它们共用一个进程框。应用主线程 trace 覆盖的是调用方看到的这一段，再往下，各系统组件各自的耗时就分不出来了。
 
 <!-- gracker-diagram: ch08-05-32-biometric-processes -->
 ![认证组件按真实进程归属展开](../../assets/diagrams/ch08/ch08-05-32-biometric-processes.png)
@@ -748,7 +748,7 @@ class LoginActivity : FragmentActivity() {
 }
 ```
 
-重建后的 Activity 会注册新的 callback，正在显示的认证会话继续运行。`beginAttempt()` 负责拒绝重复点击；`onAuthenticationFailed()` 只记录一次样本未识别，不结束业务状态。成功或错误回调结束本次 attempt；同步启动失败也必须清理。业务 ViewModel 应只允许一个活动或正在取消的 attempt。取消时先记原因，旧会话结束前不要发起新认证。页面已经退出或账号已经切换时，即使稍后收到成功回调，也不能继续原来的业务操作。
+重建后的 Activity 会注册新的 callback，正在显示的认证会话继续运行。`beginAttempt()` 负责拒绝重复点击；`onAuthenticationFailed()` 只记录一次样本未识别，业务状态并不因此结束。成功或错误回调结束本次 attempt；同步启动失败也要走一遍清理。业务 ViewModel 里同一时刻只放一个 attempt，活动中的或者正在取消的。取消时先记原因，等旧会话结束再发起新认证。页面已经退出或账号已经切换时，即使稍后收到成功回调，也按过期结果丢弃，原来的业务操作就停在这里。
 
 <!-- gracker-diagram: ed08-05-single-biometric-attempt -->
 ![一个认证 attempt 覆盖活动、取消中与一次性收尾](../../assets/diagrams/ch08/ed08-05-single-biometric-attempt.png)
@@ -765,20 +765,20 @@ class LoginActivity : FragmentActivity() {
 | `onAuthenticationSucceeded()` | 终态；当前会话不会再有事件 | 读取 `authenticationType`，进入加密操作或业务验证 |
 | `onAuthenticationError()` | 终态；当前会话不会再有事件 | 按 error code 分类，释放一次性业务状态 |
 
-`ERROR_USER_CANCELED` 表示用户主动关闭认证界面。用示例里的 `AuthenticationCallback` 时，用户点击应用配置的负按钮会收到 `ERROR_NEGATIVE_BUTTON`。改用 AndroidX Biometric 1.4.0 引入的 `androidx.biometric.AuthenticationResult` 时，这个动作通过 [`CustomFallbackSelected`](https://developer.android.com/reference/androidx/biometric/AuthenticationResult.CustomFallbackSelected) 上报，不走 `Error`。`ERROR_CANCELED` 则可能来自用户切换、设备锁定、传感器不可用或另一个请求。把这些事件合并成“用户取消”会丢掉关键信息。
+`ERROR_USER_CANCELED` 表示用户主动关闭认证界面。用示例里的 `AuthenticationCallback` 时，用户点击应用配置的负按钮会收到 `ERROR_NEGATIVE_BUTTON`。改用 AndroidX Biometric 1.4.0 引入的 `androidx.biometric.AuthenticationResult` 时，这个动作通过 [`CustomFallbackSelected`](https://developer.android.com/reference/androidx/biometric/AuthenticationResult.CustomFallbackSelected) 上报，不走 `Error`。`ERROR_CANCELED` 则可能来自用户切换、设备锁定、传感器不可用或另一个请求。所以这些事件我们分别归类，合并成一个“用户取消”会丢掉关键信息。
 
-`ERROR_LOCKOUT`、`ERROR_LOCKOUT_PERMANENT`、`ERROR_HW_UNAVAILABLE` 和 `ERROR_SECURITY_UPDATE_REQUIRED` 也要分别归类。线上可按公开的 `errorCode`（包括 `ERROR_VENDOR`）与设备分组聚合。普通 AndroidX callback 没有独立的 `vendorCode` 参数，错误文本又会随设备和版本变化，不要从中推造稳定的厂商扩展码。
+`ERROR_LOCKOUT`、`ERROR_LOCKOUT_PERMANENT`、`ERROR_HW_UNAVAILABLE` 和 `ERROR_SECURITY_UPDATE_REQUIRED` 也要分别归类。线上可按公开的 `errorCode`（包括 `ERROR_VENDOR`）与设备分组聚合。普通 AndroidX callback 没有独立的 `vendorCode` 参数，错误文本又会随设备和版本变化，从这两处都推不出稳定的厂商扩展码。
 
 #### 认证类型与传感器形态
 
-`AuthenticationResult.getAuthenticationType()` 能区分 biometric、device credential（设备 PIN、图案或密码）和部分旧版本上的 unknown，分辨力到认证类型为止。我们想再往下问“本次用的是指纹、人脸还是虹膜、用的是哪一颗传感器”，接口层面已经没有公开信息；普通应用要读到本次认证的 modality（传感器形态），同样没有可靠的 API。
+`AuthenticationResult.getAuthenticationType()` 能区分 biometric、device credential（设备 PIN、图案或密码）和部分旧版本上的 unknown，分辨力到认证类型为止。我们想再往下问“本次用的是指纹、人脸还是虹膜、用的是哪一颗传感器”，接口层面就没有公开信息了；普通应用要读到本次认证的 modality（传感器形态），同样找不到可靠的 API。
 
 
 实验室的设备清单可以标注 UDFPS（屏下指纹传感器）、侧边指纹、后置指纹、2D face 或 3D face，用来解释设备组差异；线上事件则没有依据声称记录到了本次使用的 sensor 类型——设备同时支持多种 modality 时，按机型猜测尤其容易失真。
 
-先核对 AndroidX [`PromptInfo.Builder.setAllowedAuthenticators()`](https://developer.android.com/reference/androidx/biometric/BiometricPrompt.PromptInfo.Builder) 的版本限制。API 30 之前不能单独指定 `DEVICE_CREDENTIAL`；API 28–29 也不支持 `BIOMETRIC_STRONG | DEVICE_CREDENTIAL`，用不支持的组合调用 `build()` 会报错。绑定密码操作时限制更严：API 30 之前不能搭配设备凭据，任何版本都不能使用弱生物识别。
+先核对 AndroidX [`PromptInfo.Builder.setAllowedAuthenticators()`](https://developer.android.com/reference/androidx/biometric/BiometricPrompt.PromptInfo.Builder) 的版本限制：`DEVICE_CREDENTIAL` 要到 API 30 才能单独指定，`BIOMETRIC_STRONG | DEVICE_CREDENTIAL` 的组合 API 28–29 也还不支持，用不支持的组合调用 `build()` 会报错。绑定密码操作时限制更严：API 30 之前设备凭据和密码操作搭配不了，任何版本都把弱生物识别排除在外。
 
-把选定的组合原样传给 [`BiometricManager.canAuthenticate(int)`](https://developer.android.com/reference/androidx/biometric/BiometricManager)。结果只是当时的能力快照，仍要处理终态错误。旧系统上若只想检查是否设置了 PIN、图案或密码，用 `KeyguardManager.isDeviceSecure()`。允许 `DEVICE_CREDENTIAL` 时，系统会用设备凭据入口替代负按钮，不能同时设置 `setNegativeButtonText()`。
+我们把选定的组合原样传给 [`BiometricManager.canAuthenticate(int)`](https://developer.android.com/reference/androidx/biometric/BiometricManager)。结果只是当时的能力快照，终态错误仍要处理。旧系统上若只想检查是否设置了 PIN、图案或密码，用 `KeyguardManager.isDeviceSecure()`。允许 `DEVICE_CREDENTIAL` 时，系统会用设备凭据入口替代负按钮，`setNegativeButtonText()` 和它二者只能取一。
 
 旧代码中的 `createConfirmDeviceCredentialIntent()` 在 API 29 弃用，AndroidX 的 `setDeviceCredentialAllowed()` 和无参 `canAuthenticate()` 在 Biometric 1.1.0 弃用。迁移时用 `setAllowedAuthenticators()` 配置认证器，再用带参数的 `canAuthenticate()` 做同一项检查。
 
@@ -795,9 +795,9 @@ Credential Manager 这套体系包含 Jetpack API、平台服务、系统 UI 和
 | Credential Provider | `CredentialProviderService`、entry、`PendingIntent` | 自己查询到的凭据、自己生成的 entry（供系统展示的候选项）、provider 内部耗时 |
 | 服务端 | WebAuthn / 密码 / 联合身份验证 | challenge、assertion、账号和风控结果 |
 
-我们把两边的视野放在一起看：业务 App 通常站在依赖方一侧，调用 `getCredential()`，拿得到最终结果，却读不到系统选择器里的候选总数，也不知道每个 provider 的查询耗时。凭据提供方可以统计自己返回的候选和内部时延，但它看不到其他 provider，自己的数量也就代表不了系统候选总数。
+我们把两边的视野放在一起看：业务 App 通常站在依赖方一侧，调用 `getCredential()`，拿得到最终结果，但视野到最终结果为止，系统选择器里的候选总数、每个 provider 的查询耗时，都在它的视野之外。凭据提供方可以统计自己返回的候选和内部时延，但它的视野只有自己这一个 provider，自己的数量也就代表不了系统候选总数。
 
-在 [`CredentialManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/credentials/java/com/android/server/credentials/CredentialManagerService.java) 中，`executeGetCredential()` 创建 `GetRequestSession`，`executePrepareGetCredential()` 创建 `PrepareGetRequestSession`，两者都为相应的 provider 准备子会话。预取方法同步返回的是 `ICancellationSignal`。预取结果另走回调，框架在 [`PrepareGetCredentialResponse`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/credentials/PrepareGetCredentialResponse.java#176) 中构造后续要用的 handle。看 Binder 时间线时，别把同步调用返回记成预取完成。
+在 [`CredentialManagerService.java`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/services/credentials/java/com/android/server/credentials/CredentialManagerService.java) 中，`executeGetCredential()` 创建 `GetRequestSession`，`executePrepareGetCredential()` 创建 `PrepareGetRequestSession`，两者都为相应的 provider 准备子会话。预取方法同步返回的是 `ICancellationSignal`。预取结果另走回调，框架在 [`PrepareGetCredentialResponse`](https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/credentials/PrepareGetCredentialResponse.java#176) 中构造后续要用的 handle。看 Binder 时间线时，同步调用返回和预取完成是两个时刻，要分开记。
 
 一次 API 调用可以包含多个 provider session，而依赖方应用只能收到最终 response 或 exception。
 
@@ -817,16 +817,16 @@ AndroidX [`prepareGetCredential()`](https://developer.android.com/reference/kotl
 - 页面退出、账号切换或请求失效时能够取消或丢弃旧 handle；
 - 完成阶段使用前台 Activity 的 context，使系统 UI 依附于当前任务栈。
 
-[passkey 登录指南](https://developer.android.com/identity/passkeys/sign-in-with-passkeys) 建议用 `MutableContextWrapper` 包装前台 Activity 的 context，避免跨配置变更持有旧 Activity。协程挂起期间自动切换 context 的支持见 [AndroidX Credentials 1.7.0-alpha03 发布说明](https://developer.android.com/jetpack/androidx/releases/credentials#1.7.0-alpha03)。不能假定旧版库也会自动切换。应用仍须判断结果是否属于当前账号和请求，不能只靠 `viewModelScope` 延长协程寿命。
+[passkey 登录指南](https://developer.android.com/identity/passkeys/sign-in-with-passkeys) 建议用 `MutableContextWrapper` 包装前台 Activity 的 context，避免跨配置变更持有旧 Activity。协程挂起期间自动切换 context 的支持见 [AndroidX Credentials 1.7.0-alpha03 发布说明](https://developer.android.com/jetpack/androidx/releases/credentials#1.7.0-alpha03)。旧版库有没有同样的行为，要单独确认。应用仍须判断结果是否属于当前账号和请求，光靠 `viewModelScope` 延长协程寿命是不够的。
 
-挂起版 `getCredential()` 和 `prepareGetCredential()` 会把协程取消传给 `CancellationSignal`，取消后到达的回调不会恢复已取消的协程。回调版要显式管理取消信号。两种方式都不能证明所有 provider 已经停止工作，页面退出、切换账号或请求过期后仍要丢弃旧结果。
+挂起版 `getCredential()` 和 `prepareGetCredential()` 会把协程取消传给 `CancellationSignal`，取消后到达的回调不会恢复已取消的协程。回调版要显式管理取消信号。两种方式都给不出“所有 provider 已经停止工作”的保证，页面退出、切换账号或请求过期后仍要丢弃旧结果。
 
 <!-- gracker-diagram: ed08-05-credential-handle-lifecycle -->
 ![预取 handle 只在当前请求有效时进入完成阶段](../../assets/diagrams/ch08/ed08-05-credential-handle-lifecycle.png)
 
 图：API34+的prepare只预取，不显示UI，也不返回最终Credential。有效handle结合当前账号、generation和challenge，交给合适Activity context/task的get完成选择与授权；配置变化依所用库契约接续。请求失效时取消旧请求或丢弃旧handle/代次；协程取消传播到CancellationSignal，取消后的callback不恢复已取消协程。丢弃与取消均须隔离晚结果，在途工作仍需有界，信号不证明provider底层已停止。
 
-预取事件可以记录 `prepare_start`、`prepare_result`、`resume_start` 和 `get_result`，分别统计准备和完成阶段。拿到 handle 不保证有匹配的凭据。例如，r1 的平台实现中，如果没有可用的 `PendingIntent`，用这个 handle 继续请求时会返回 `TYPE_NO_CREDENTIAL`。预取也不会告诉依赖方应用认证界面何时出现，或各 provider 分别查了多久。
+预取事件可以记录 `prepare_start`、`prepare_result`、`resume_start` 和 `get_result`，分别统计准备和完成阶段。拿到 handle 只说明预取这一步完成了，匹配的凭据可能仍然没有：例如，r1 的平台实现中，如果没有可用的 `PendingIntent`，用这个 handle 继续请求时会返回 `TYPE_NO_CREDENTIAL`。认证界面何时出现、各 provider 分别查了多久，预取阶段也不提供这些信息。
 
 ### Android 15 single tap：provider 侧的集成能力
 
@@ -835,7 +835,7 @@ Android 15（API 35）起，Credential Manager 的 [single tap](https://develope
 <!-- gracker-diagram: ch08-05-43-single-tap-eligibility -->
 ![single tap 是 provider 侧的有条件能力](../../assets/diagrams/ch08/ch08-05-43-single-tap-eligibility.png)
 
-图：API 35+ 的单账号可以有多种凭据。还要看生物识别设置和 provider 支持情况，依赖方不能只凭耗时短就判定使用了 single tap。
+图：API 35+ 的单账号可以有多种凭据。还要看生物识别设置和 provider 支持情况，耗时短这个现象本身说明不了用了 single tap。
 
 `BiometricPromptData` 是 AndroidX Credentials 1.5.0 增加的 provider 侧 API。凭据提供方把它放入 `CreateEntry` 或 `PublicKeyCredentialEntry` 后，系统才获得内嵌认证所需的信息。普通依赖方应用不构造这个对象，也拿不到 provider 侧的 `biometricPromptResult`。
 
@@ -847,16 +847,16 @@ provider 集成时有四条硬约束：
 图：BiometricPromptData 的 crypto 非空时只接受精确 BIOMETRIC_STRONG，组合规则要与普通 App 分开查；固定实现部分组合未拒绝，也当不成已受支持的证明。
 
 1. 显式设置 `allowedAuthenticators`。[`BiometricPromptData` API 参考](https://developer.android.com/reference/androidx/credentials/provider/BiometricPromptData) 和文末所列 AndroidX 源码中的默认值都是 `BIOMETRIC_WEAK`。single tap 指南创建部分的默认值描述与两者不一致。
-2. `cryptoObject` 非空时，按公开契约只能指定 `BIOMETRIC_STRONG`。这个接口不支持用 `presentationSession` 或 `operationHandle` 构造的 `CryptoObject`。固定版本的源码只检查生物强度掩码，部分带设备凭据的组合也能通过构造校验，不能据此认定这些组合受支持。
-3. 如果设备配置要求这次认证必须使用 PIN、图案或密码，即使已启用生物识别，系统也会走标准 Credential Manager 流程，provider 收到的 `biometricPromptResult` 为 `null`。仅仅设置过锁屏凭据，不等于这次必须用它认证。
-4. 在创建或获取凭据的回调中读取 `biometricPromptResult`。有结果时区分成功与错误；为 `null` 时只知道没有拿到内嵌认证结果，不能判定认证成功或失败。业务仍要求认证时，由 provider 完成必要的认证流程。
+2. `cryptoObject` 非空时，按公开契约只能指定 `BIOMETRIC_STRONG`。这个接口不支持用 `presentationSession` 或 `operationHandle` 构造的 `CryptoObject`。固定版本的源码只检查生物强度掩码，部分带设备凭据的组合也能通过构造校验；通过校验只说明构造成功，离“受支持”还差公开契约这一关。
+3. 如果设备配置要求这次认证必须使用 PIN、图案或密码，即使已启用生物识别，系统也会走标准 Credential Manager 流程，provider 收到的 `biometricPromptResult` 为 `null`。触发这条的是“设备配置要求必须用 PIN、图案或密码”，仅仅设置过锁屏凭据还到不了这个条件。
+4. 在创建或获取凭据的回调中读取 `biometricPromptResult`。有结果时区分成功与错误；为 `null` 时我们只知道没有拿到内嵌认证结果，认证成功还是失败，这个 `null` 都说明不了。业务仍要求认证时，就由 provider 完成必要的认证流程。
 
 <!-- gracker-diagram: ch08-05-45-provider-result -->
 ![provider 要处理成功、错误与 null](../../assets/diagrams/ch08/ch08-05-45-provider-result.png)
 
 图：null 只表示没有此次内嵌认证结果；provider 仍须完成必要授权，把它当绕过认证的捷径就错了。
 
-因此，依赖方应用只能稳定记录本次返回的 credential 类型、总耗时和 exception 类型。只有平台或 provider 提供了直接信号时，才能上报 `single_tap_used`；仅因总耗时较短就推测使用了 single tap，会让指标失真。
+因此，依赖方应用能稳定记录的是本次返回的 credential 类型、总耗时和 exception 类型；`single_tap_used` 要等平台或 provider 给出直接信号才上报，仅因总耗时较短就推测使用了 single tap，会让指标失真。
 
 ### CryptoObject 的形态与约束
 
@@ -872,14 +872,14 @@ provider 集成时有四条硬约束：
 
 当前 [Android 生物认证指南的 auth-per-use 章节](https://developer.android.com/identity/sign-in/biometric-auth#auth-per-use-keys) 给出的密钥策略允许 `AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL`；AndroidX `BiometricPrompt.authenticate(info, crypto)` 参考文档还说明了 Android 11 之前的兼容限制。指南中“不带 `CryptoObject`”的说明只覆盖 time-based key 流程，Android 11+ 的 auth-per-use key 按上表第二行处理。
 
-密钥授权条件还要和认证框策略保持一致。`KeyProperties.AUTH_*` 与 `BiometricManager.Authenticators.*` 是不同的常量空间，同一个整数位掩码直接传进另一种 API，含义就对不上，两边要分别构造配置。若密钥只允许 strong biometric，认证框就算同时提供 device credential，PIN 也过不了这把密钥的授权检查。密钥允许两种认证器时，调用方仍需处理密钥失效、认证 token 不匹配和安全级别差异。完整的初始化顺序、KeyMint operation 与异常分类见前文 [「密钥生成、访问与 KeyMint 延迟」](05-keystore-biometric-credential-login.md) 一节。
+密钥授权条件还要和认证框策略保持一致。`KeyProperties.AUTH_*` 与 `BiometricManager.Authenticators.*` 是不同的常量空间，同一个整数位掩码直接传进另一种 API，含义就对不上，所以两边我们分别构造配置。密钥若只允许 strong biometric，认证框就算同时提供 device credential，PIN 也在密钥的授权检查这一关被挡下。密钥允许两种认证器时，调用方仍需处理密钥失效、认证 token 不匹配和安全级别差异。完整的初始化顺序、KeyMint operation 与异常分类见前文 [「密钥生成、访问与 KeyMint 延迟」](05-keystore-biometric-credential-login.md) 一节。
 
 <!-- gracker-diagram: ch08-05-47-auth-constant-spaces -->
 ![密钥策略与认证框使用不同的位掩码](../../assets/diagrams/ch08/ch08-05-47-auth-constant-spaces.png)
 
 图：KeyProperties.AUTH_* 与 BiometricManager.Authenticators.* 值域不同；语义一致也必须分别构造正确配置。
 
-性能埋点至少拆成这些时间段：
+性能埋点我们至少拆成这些时间段：
 
 | 字段 | 起止点 | 解释 |
 |---|---|---|
@@ -889,7 +889,7 @@ provider 集成时有四条硬约束：
 | `credential_request_ms` | `getCredential()` 到 response / exception | 包含 provider 查询、系统 UI 与用户操作 |
 | `server_verify_ms` | 发出验证请求到服务端响应 | 反映网络、后端验证与风控 |
 
-`onAuthenticationSucceeded()` 的时间和 `sign()` 返回时间要分别记录；把两者合称“指纹耗时”，StrongBox、TEE 或 KeyMint 队列延迟就会被错误归因给传感器。
+`onAuthenticationSucceeded()` 的时间和 `sign()` 返回时间我们要分别记录；把两者合称“指纹耗时”，StrongBox、TEE 或 KeyMint 队列延迟就会被错误归因给传感器。
 
 
 ### 取消、失败与回退
@@ -940,7 +940,7 @@ stateDiagram-v2
 
 应用主动取消时，在调用取消 API 前记录 `cancel_source`，例如页面关闭、账号切换、请求过期或新请求替换旧请求。系统错误码不会告诉我们是哪一个业务动作发起了取消。
 
-`GetCredentialCancellationException` 增多时，别直接下结论说用户放弃了登录。按 [Credential Manager 排错指南](https://developer.android.com/identity/sign-in/credential-manager-troubleshooting-guide)，请求参数、授权范围或依赖方配置有误也可能让授权无法完成。先按凭据类型和发布版本分组，再核对这些配置。同样，[`NoCredentialException`](https://developer.android.com/reference/androidx/credentials/exceptions/NoCredentialException) 也不能用来统计有多少用户从未保存过凭据。
+`GetCredentialCancellationException` 增多时，我们先别把它读成用户放弃登录。按 [Credential Manager 排错指南](https://developer.android.com/identity/sign-in/credential-manager-troubleshooting-guide)，请求参数、授权范围或依赖方配置有误也可能让授权走不完。先按凭据类型和发布版本分组，再核对这些配置。同样，[`NoCredentialException`](https://developer.android.com/reference/androidx/credentials/exceptions/NoCredentialException) 也数不出有多少用户从未保存过凭据。
 
 
 ### 线上事件的字段设计
@@ -959,7 +959,7 @@ stateDiagram-v2
 | `server_verify_end` | 服务端响应 | `duration_ms`、`network_class`、`http_family`、`decision_family` |
 | `login_ready` | 目标页面首帧 | `final_method`、`fallback_reason`、`total_ms` |
 
-依赖方应用拿不到直接信号，就不上报 `candidate_count`、`provider_query_ms`、`prompt_shown_ms` 或 biometric modality。设备型号可以在满足合规要求的前提下映射为受控的设备分组——自由文本会产生大量不同取值，也就是高基数字段。
+依赖方应用拿不到直接信号，`candidate_count`、`provider_query_ms`、`prompt_shown_ms` 和 biometric modality 这几项我们就不上报。设备型号可以在满足合规要求的前提下映射为受控的设备分组——自由文本会产生大量不同取值，也就是高基数字段。
 
 认证数据的采集要求更严。生物样本、PIN、图案、密码、passkey assertion 原文、challenge、credential ID、AAGUID（认证器型号标识）原值、RP ID（依赖方域名标识）、明文账号，一律不上传；关联排查用短期 `flow_id`、凭据类型、错误家族和账号匿名分组。任何能长期识别账号或凭据的摘要都要过安全与隐私评审——哈希处理后的值仍可能被关联，自动当作匿名数据并不合适。
 
@@ -978,12 +978,12 @@ stateDiagram-v2
 - 正常识别、连续 reject、临时锁定、永久锁定、硬件不可用；
 - 单账号、多账号、多 provider、无可用凭据和 passkey challenge 过期。
 
-实验室可以根据设备硬件清单解释 UDFPS 或人脸认证的差异；线上则按设备组和公开 error code 统计 P50、P90、P99。固定规定“超过 800 ms 就是 sensor 异常”，会把用户操作时间和 SystemUI 调度也算进传感器问题；观察耗时分位数时，还要同时看切换到其他登录方式后的完成率。
+实验室可以根据设备硬件清单解释 UDFPS 或人脸认证的差异；线上则按设备组和公开 error code 统计 P50、P90、P99。“超过 800 ms 就是 sensor 异常”这样的固定线，我们不用它下结论，因为它会把用户操作时间和 SystemUI 调度也算进传感器问题；观察耗时分位数时，还要同时看切换到其他登录方式后的完成率。
 
 
 ### 源码分层与内核入口
 
-源码排查按责任范围分层：
+源码排查我们按责任范围分层：
 
 | 层级 | Android 17 固定入口 | 能回答的问题 |
 |---|---|---|
@@ -1001,13 +1001,13 @@ stateDiagram-v2
 
 ### 与稳定性和观测章节的分工
 
-[§20.10 Keystore 配额与登录稳定性](../../part5-app/ch20-stability/10-keystore-quota-login-stability.md) 负责密钥生命周期、配额、失效与恢复。这里我们仅将这些结果视为登录阶段的一类终态。
+[§20.10 Keystore 配额与登录稳定性](../../part5-app/ch20-stability/10-keystore-quota-login-stability.md) 负责密钥生命周期、配额、失效与恢复。这里我们只把这些结果当作登录阶段的一类终态。
 
 [§26.6 版本化诊断](../../part5-app/ch26-observability/06-application-exit-versioned-diagnostics.md) 负责系统 trace、`ApplicationExitInfo`、`ProfilingManager` 与诊断权限。[§26.8 Android Vitals 与 Play Console](../../part5-app/ch26-observability/08-android-vitals-play-console-quality.md) 负责 ANR、Crash、LMK、启动和功耗等外部质量指标。Vitals 没有“生物识别登录慢”专用指标，内部 `flow_id`、版本与页面信息要能和发布批次对应。
 
 ## 版本与实现边界
 
-各版本的相关变化与限制按版本顺序列出：
+各版本的相关变化与限制，我们按版本顺序列出：
 
 | 版本 | 相关变化或限制 |
 |---|---|
@@ -1023,9 +1023,9 @@ Jetpack 库版本和平台 API level 要分别记录。`BiometricPromptData` 来
 
 ## 小结
 
-排查登录慢，先分开看密钥查找、生成、初始化、数据处理、认证等待、密钥证明和网络验证。`Cipher.init()` 就可能占用 KeyMint slot。per-use 密钥要在授权后继续用同一项 operation；限时授权仍有效时可以直接初始化，需要重新认证时再换新对象。是否允许从 StrongBox 回退由安全策略决定，不能为缩短耗时静默降级。
+排查登录慢，我们先分开看密钥查找、生成、初始化、数据处理、认证等待、密钥证明和网络验证。`Cipher.init()` 就可能占用 KeyMint slot。per-use 密钥要在授权后继续用同一项 operation；限时授权仍有效时可以直接初始化，需要重新认证时再换新对象。是否允许从 StrongBox 回退由安全策略决定，为了缩短耗时而静默降级，就绕过了这条策略。
 
-Credential Manager 登录和 `BiometricPrompt` 重新授权是两条不同的调用路径。依赖方应用可以观测请求、回调、异常、密码操作、服务端响应和页面就绪。认证界面出现时间、各 provider 查询时间、候选总数和本次使用的传感器类型，都不能从请求总耗时或普通回调中推出来。
+Credential Manager 登录和 `BiometricPrompt` 重新授权是两条不同的调用路径。依赖方应用可以观测请求、回调、异常、密码操作、服务端响应和页面就绪；认证界面出现时间、各 provider 查询时间、候选总数和本次使用的传感器类型，则要从请求总耗时和普通回调之外去找依据。
 
 生物认证慢，可以沿 `AuthService`、`BiometricService`、`AuthSession`、SystemUI 和每个传感器的 `BiometricScheduler` 排查。凭据查询慢，则要看一次请求涉及哪些 provider。判断设备凭据能否与 `CryptoObject` 搭配时，先分清调用方用的是应用侧 `BiometricPrompt` 还是 provider 侧 `BiometricPromptData`，再核对密钥策略和版本。
 
