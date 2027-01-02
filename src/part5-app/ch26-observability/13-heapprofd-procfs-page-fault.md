@@ -40,9 +40,11 @@ related_chapters:
 - '4.9'
 - '15.2'
 - '4.5'
-last_verified: '2026-10-25'
-last_source_verified_at: '2026-10-25'
-last_verified_against: AOSP android-17.0.0_r1 heapprofd, Bionic, Perfetto Profiling module, and init sources; current Perfetto native heap profiler and SQL docs; current Android Developers profileable, ProfilingManager, ProfilingResult, and AndroidX HeapProfileRequestBuilder references, reviewed 2026-10-25; fixed trace-processor delta import/ART allocation-only semantics, native process CPU clock and safe parsers additionally audited; host Kotlin/synthetic SQL verification only
+last_verified: '2027-01-02'
+last_source_verified_at: '2027-01-02'
+last_idle_audit_at: '2027-01-02T18:41:58+08:00'
+
+last_verified_against: AOSP android-17.0.0_r1 Bionic, Perfetto producer and trace processor, Profiling, framework CPU accounting, SELinux, init, ART and adb; Android Common Kernel android17-6.18-2026-06_r39 procfs and arm64 fault accounting; AndroidX Core 1.15.0 sources, Android Developers, Perfetto and MMD documentation. Source and host checks only; no device measurements.
 confidence: high
 sources:
 - type: legacy-reference-preserved
@@ -146,7 +148,7 @@ sources:
 - type: kernel
   path: https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/kernel/sched/loadavg.c
 - type: official
-  path: https://developer.android.com/about/versions/10/privacy/changes#restriction-access-proc-net
+  path: https://developer.android.com/about/versions/10/privacy/changes#proc-net-filesystem
 - type: official
   path: https://perfetto.dev/docs/data-sources/cpu-scheduling
 - type: official
@@ -185,6 +187,30 @@ sources:
   path: https://source.android.com/docs/core/architecture/16kb-page-size/getting-page-size
 - type: official
   path: https://source.android.com/docs/core/tests/debug/native-crash
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/trace/profiling/profile_packet.proto
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/bookkeeping.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/shared_ring_buffer.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/profile_module.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/profile_packet_sequence_state.cc
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/RateLimiter.java
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/util/src/com/android/profiling/utils/RateLimiterBase.java
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_util_Process.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/packages/modules/adb/+/refs/tags/android-17.0.0_r1/client/commandline.cpp
+- type: aosp
+  path: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/pm/parsing/pkg/PackageImpl.java
+- type: aosp
+  path: https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/process_stats/process_stats_config.proto
 last_draft_polish_at: '2026-08-15T22:54:40+08:00'
 last_review_finalize_at: '2026-08-15T22:54:40+08:00'
 last_rework_at: '2026-08-15T22:54:40+08:00'
@@ -207,7 +233,7 @@ native heap 是 App 通过 `malloc`、C++ `new` 等接口，在 ART（Android Ru
 
 ## Native 分配采样、权限与开销
 
-线上内存上涨，最终都要回答同一个问题：这些 native 分配从哪条调用栈来、采集窗口结束后还剩多少没释放。这一节我们沿着 heapprofd 的采集流程往下走：它记录什么、权限怎么判、开销怎么控，以及结果怎样和其他工具配合。
+线上内存上涨，先看涨的是哪类内存。怀疑是 native heap 时，我们用 heapprofd 查两件事：哪些调用栈分配了内存，到采集窗口结束时还有多少没释放。
 
 ### heapprofd 记录什么
 
@@ -215,11 +241,11 @@ heapprofd 是 Perfetto 的 native heap 采样器：allocator（内存分配器�
 
 默认 heap 是 `libc.malloc`，覆盖 Bionic 的 malloc/free/calloc/realloc，以及最终经过这些入口的 C++ new/delete。自定义 allocator 或重载的 new 如果绕过这层 dispatch，就落在默认 heap 之外。
 
-一次 allocation 就是一次内存分配。heapprofd 记录的是采集期间抽样到的分配和释放事件；完整的进程堆快照扫描和对象内容保存都不在它的输出里。它能直接回答哪些问题、哪些要换工具，我们按内存对象逐类看：
+一次 allocation 就是一次内存分配。heapprofd 对分配采样，释放时按地址找到原分配，把已释放的字节数记回**分配时的调用栈**。例如，工作线程分配的内存由主线程释放，火焰图里减少的仍是工作线程那条分配栈上的未释放量。常规 dump 查不到谁调用了 `free()`，也不包含完整的堆快照或对象内容。
 
 | 对象 | heapprofd 可见性 | 补充数据源 |
 |---|---|---|
-| 会话期间的 `malloc` / `free` | 可采样并归因到调用栈 | Perfetto heap flamegraph（按调用栈聚合大小的火焰图） |
+| 会话期间的 `malloc` / `free` | 按分配栈汇总采样分配和匹配到的释放 | Perfetto heap flamegraph（按调用栈聚合大小的火焰图） |
 | 会话开始前已有的分配 | 缺少历史分配事件，无法还原来源 | 更早启动采集或做基线对照 |
 | 直接用 `mmap` / `munmap` 建立或解除虚拟内存映射 | 默认不经过 `libc.malloc` heap | Perfetto ftrace 系统调用事件、`/proc/<pid>/maps` |
 | DMA-BUF（供驱动或进程共享的内核缓冲区）、图形 buffer | 缺少分配器调用栈语义 | 图形内存统计工具 memtrack、`dmabuf_dump`、GpuMem |
@@ -240,11 +266,11 @@ heapprofd 是 Perfetto 的 native heap 采样器：allocator（内存分配器�
 6. heapprofd 的 unwinder（栈回溯器）读取事件，根据采样现场还原调用层级，并维护仍未释放的分配账目；
 7. 会话停止或到达 continuous dump 时间点时，producer 写出 `ProfilePacket` 数据包；continuous dump 会在同一会话中周期性输出当前分配账目。
 
-第 3 步里，信号处理函数只负责触发安装；动态加载、连接 daemon（常驻后台的系统进程）和 hook 初始化都交给专用线程继续执行。hook 的作用是拦截原有函数入口，这样每一次调用都能被观察到。
+收到信号时，Bionic 先用临时 hook 拦截 `malloc()`。下一次调用进入 `MallocInitHeapprofdHook()`，才会创建专用线程，加载客户端并连接 daemon（常驻后台的系统进程）。触发初始化的这次分配仍由原来的分配器处理。进程一直空闲，随后突然分配一批内存，采样器就可能错过这批分配的开头。
 
 装到这一步，Bionic 还要处理 heapprofd 与 GWP-ASan、malloc debug 等分配器 dispatch 的兼容关系：已有 malloc hook 与之冲突时，heapprofd 可能拒绝安装。GWP-ASan 抽样保护少量分配，用来发现越界或释放后使用；malloc debug 则是 Bionic 自带的分配检查机制。
 
-针对启动期目标，heapprofd 走另一条入口：会话开始时设置按进程名匹配的系统属性，Bionic 随后在新进程初始化期间接入客户端。配置中的 `no_startup` 会关闭启动期接入，`no_running` 会跳过已经运行的进程。
+针对启动期目标，heapprofd 在会话开始时设置按进程名匹配的系统属性，Bionic 在新进程初始化期间接入客户端。由 Zygote 派生的应用仍可能漏掉进程特化早期的分配。Android 11 起，`no_startup` 可以关闭启动期接入，`no_running` 可以跳过已经运行的进程，两项不能同时开启。
 
 <!-- gracker-diagram: a298-03-running-process-attach-and-buffer -->
 ![运行期 attach：信号触发安装，分配事件进入共享缓冲](../../assets/diagrams/ch26/a298-03-running-process-attach-and-buffer.png)
@@ -266,26 +292,26 @@ heapprofd 是 Perfetto 的 native heap 采样器：allocator（内存分配器�
 | shell / `SESSION_INITIATOR_UNSPECIFIED` | `profileable_from_shell` 或 `debuggable` |
 | `SESSION_INITIATOR_TRUSTED_SYSTEM` | `profileable` 或 `debuggable` |
 
-表中各属性的含义是：`profileable_from_shell` 对应 Manifest 中的 `android:shell="true"`，表示 shell 调试工具可以分析该应用；`profileable` 对应 `<profileable>` 处于 enabled 状态。trusted-system 允许系统服务采集未向 shell 开放的应用，但目标仍要声明 profileable 或 debuggable。
+`profileable_from_shell` 对应 Manifest 中生效的 `android:shell="true"`，允许 shell 调试工具分析该应用。`profileable` 表示允许系统服务分析，默认开启。普通 release 应用即使没有显式声明 `<profileable>`，也可能通过 trusted-system 的检查；是否允许 shell 采集要另看。
 
 `SESSION_INITIATOR_TRUSTED_SYSTEM` 是 `traced` 赋予受信系统会话的身份；普通 App 在自己的 textproto 里写上这个字段，也换不来这项身份。
 
 #### 其他 UID
 
-`AID_APP_START` 是平台 UID 与普通应用 UID 的起始分界。平台 UID、isolated UID 和普通应用的处理不同：
+`CanProfileAndroid()` 先对 UID 取模（`uid % AID_USER_OFFSET`），去掉 Android 多用户偏移，再按下面的范围判断。`AID_APP_START` 是普通应用 UID 的起点：
 
 - 平台 UID 小于 `AID_APP_START` 时，user build 只允许 trusted-system 发起者；
 - SDK sandbox 是替 SDK 隔离运行代码的进程，其 UID 会映射回所属 App UID，再读取该包的 profileable 属性；
 - isolated process 使用临时隔离 UID，没有直接的来源包映射，只在 trusted-system 会话且 `packages.list` 中所有包都允许 trusted initiator 采集时放行；
 - 其余 UID 范围在 user build 上拒绝。
 
-isolated process 的判定有意从严：目标应用即使声明了 `<profileable>`，它的 isolated service 仍可能得不到 profile。所以排查时，我们要同时看 trace 中的拒绝信息和 heapprofd 日志，主进程 Manifest 只是权限判定的其中一环。
+即使主进程能采，isolated service 也可能采不到。排查时要分清两个信号：集中式 heapprofd 的权限检查失败会在日志里写 `not profileable`；trace 里的 `rejected_concurrent` 表示另一个会话正在采这个进程，改 Manifest 解决不了会话冲突。
 
 #### installer 过滤
 
 installer 是把目标 APK 安装到设备上的包或系统来源。`target_installed_by` 是 `HeapprofdConfig` 的可选过滤项，支持普通 installer 包名以及 `@system`、`@product`、`@null`，其中 `@null` 表示没有 installer 包记录的侧载安装；配置未填写该字段时，`CanProfileAndroid()` 不检查 installer。
 
-installer 过滤只缩小候选集合，权限另算：下面这组约束要求目标来自 system 或 product 分区，目标仍要通过相应的 profileable 判定——
+在 user build 上，普通应用和映射回应用 UID 的 SDK sandbox 会走 installer 检查。平台 UID 和 isolated UID 在各自的分支里直接返回，不能靠这个字段限制它们的来源。下面的配置把参与检查的应用限定在 system 或 product 分区，应用仍要通过相应的 profileable 判定：
 
 ```textproto
 target_installed_by: "@system"
@@ -305,11 +331,11 @@ target_installed_by: "@product"
 </application>
 ```
 
-`android:enabled` 默认是 `true`，通常不用重复写。设为 `false` 会禁止系统服务和 shell profiler。`android:shell="true"` 允许 shell 工具读取 profiling 所需的调用栈信息，不会把任意堆字节开放给第三方 App。
+对非调试版应用，`android:enabled` 默认是 `true`，通常不用重复写。从 API 30 起把它设为 `false`，系统服务和 shell 的 profileable 许可都会关闭。`android:shell="true"` 允许 shell 工具读取 profiling 所需的调用栈信息，不会把任意堆字节开放给第三方 App。
 
 发布策略则要看产品的威胁模型——需要保护哪些数据、可能的攻击者是谁、允许哪些访问方式。调用栈、模块路径、Build ID（二进制文件的唯一构建标识）、线程名和进程名仍可能暴露实现信息。应用若不接受终端用户通过本地调试工具采集 release 版本，应保留 `android:shell="false"`，由受信系统组件执行线上采集。
 
-`ProfilingManager` 是另一条路：不要求 `android:shell="true"`，平台服务 profiling 默认允许；应用也可以通过 `<profileable android:enabled="false" />` 明确退出，退出后 shell 与平台服务都采不了它。Android 15–17 的普通应用若要采自己的生产 profile，应优先使用 `ProfilingManager`，不必为了远程采集把 release APK 向设备 shell 开放。
+Android 15–17 的普通应用要采自己的生产 profile，优先使用 `ProfilingManager`，不必把 release APK 向设备 shell 开放。非调试版应用可以通过 `<profileable android:enabled="false" />` 退出。验证退出效果时别拿调试包代替发布包，`CanProfileAndroid()` 还会单独判断 `debuggable`。
 
 我们可以通过包管理器输出核对最终 APK 的合并结果。这组命令查看设备侧 package 信息：
 
@@ -326,7 +352,7 @@ adb shell dumpsys package com.example.app |
 
 不过 capability 只是声明，实际能否使用取决于 SELinux——它按安全策略限制进程可执行的操作。同一份 rc 文件写得很清楚：SELinux 在 user build 上拒绝 `DAC_READ_SEARCH` 对应权限，userdebug/eng 才允许这部分访问。所以 rc 里写了 capability，生产设备上能否读取 `/proc/<pid>/mem`，最终还是 SELinux 说了算。
 
-`/dev/socket/heapprofd` 的 socket mode 只控制文件系统层面的连接条件，授权判定发生在连接建立之后：producer 读取对端的 peer UID（连接对端的 UID）、目标 UID 和 `packages.list`，再执行 `CanProfile()`。到这里我们把整条权限链收拢一下：文件 mode、Linux capability、SELinux 和 Perfetto 会话身份，四层共同决定一次采集能否通过。
+`/dev/socket/heapprofd` 的 socket mode 只控制文件系统层面的连接条件。连接建立后，集中式 heapprofd 把 peer UID（连接对端的 UID）、会话配置和 installer 条件交给 `CanProfile()`，再按 UID 类型决定是否查 `packages.list`。能连上 socket 不代表有权采集目标进程。
 
 ### native 目标的进程名匹配
 
@@ -353,7 +379,7 @@ heapprofd 会分别为匹配到的 PID 建立记录。`upid` 是 trace processor
 
 API 35 起，普通应用可以请求自己的 native heap profile——按调用栈抽样记录 native 分配与释放。Android 官方建议通过 AndroidX `HeapProfileRequestBuilder` 构造参数。系统会限制时长、buffer、采样间隔和请求频率；请求被接受只表示系统开始尝试采集，不保证一定生成结果文件。
 
-下面这段 Kotlin 示例带完整 import，请求的是 native allocation profile；调用方可以用 `CancellationSignal` 请求提前结束。系统侧的最大时长、限流与异步启动照样有效，所以函数返回时，采集器可能还没有接入。AndroidX core1.15.0 已提供 setTrackJavaAllocations，false 可用于 API 35，不必根据新版平台常量推断它不可用。
+AndroidX Core 1.15.0 已提供 `setTrackJavaAllocations(false)`，在 API 35 上就能用它请求 native allocation profile。示例把 `executor` 和 `listener` 一起传入。请求时要提供这对参数，或预先注册全局回调和执行器。`android-17.0.0_r1` 的 `requestProfiling()` 在没有收到完整参数对且回调列表为空时，会直接抛出 `IllegalArgumentException`，调用方等不到失败回调。
 
 ```kotlin
 import android.content.Context
@@ -383,7 +409,9 @@ fun requestNativeHeapProfile(
 }
 ```
 
-调用方应在场景开始前发起请求，场景结束后调用 stopSignal.cancel() 请求提前结束。公开入口没有“已安装采样器”的同步保证，所以从请求返回到 cancel 之间的这一段，要经过实际结果和首尾样本的核对，才能当作完整的场景采样。`CancellationSignal` 在这里用于提前结束采集。成功结果的 `ProfilingResult.getResultFilePath()` 指向应用 files 目录；失败时则同时记录 `getErrorCode()` 和 `getErrorMessage()`，用来区分参数错误、并发冲突、进程级限流和系统级限流。
+在场景开始前发起请求，场景结束后调用 `stopSignal.cancel()` 请求提前结束并保留已采到的数据。函数返回时，采样器可能还没接入。系统生成的 heap profile 配置没有开启周期 dump，`heap_profile_allocation.ts` 对应 dump 所代表的进程状态时间。即使查到了首尾两行，也无法据此确认第一笔和最后一笔分配发生在什么时候，或采集是否覆盖了整个场景。
+
+收到回调先看 `getErrorCode()`。成功时，`ProfilingResult.getResultFilePath()` 指向应用 files 目录下的结果文件；失败时同时记录 `getErrorMessage()`，区分参数错误、并发冲突和限流。
 
 服务端可从 Binder 请求中取得真实调用 UID；Profiling 模块校验该 UID 与包名后，把包名写入 `HeapprofdConfig.process_cmdline`。
 
@@ -415,7 +443,7 @@ python3 tools/heap_profile android \
 
 textproto 是 Protocol Buffers 的可读文本格式。我们要把 heap profile 与调度、进程内存或业务 marker（标记操作起止位置的 trace 事件）放进同一会话时，直接配置 `android.heapprofd` 即可。
 
-这个两分钟示例沿用官方脚本的采样间隔、dump 周期和共享 buffer 默认值，并附带 process stats：
+这个两分钟示例沿用上条命令的采样间隔、dump 周期和默认共享 buffer 大小，并附带 process stats。两处差异会影响对照：脚本传入 `-c 30000` 后把 `dump_phase_ms` 设为 0，下面的配置把首次 dump 推迟到 30 秒后；脚本默认开启 `block_client`，这里省略该字段，缓冲区满时不阻塞目标进程。
 
 ```textproto
 buffers {
@@ -478,7 +506,7 @@ adb pull /data/misc/perfetto-traces/heapprofd.pftrace
 | 参数 | Android 17 语义 | 调整方向 |
 |---|---|---|
 | `sampling_interval_bytes` | 平均每分配 N bytes 记录一个样本；1 表示逐次记录 | 数值增大可降低开销，也更容易漏掉小分配 |
-| `shmem_size_bytes` | 目标进程与 daemon 之间的共享 buffer；默认 8 MiB，最大 500 MiB | 突发分配多时可增大 |
+| `shmem_size_bytes` | 目标进程与 daemon 之间的共享 buffer，默认 8 MiB | 突发分配多时可增大，大小须符合下述约束 |
 | `block_client` | buffer 满时是否让目标进程等待 | 线上测量通常关闭，复现实验可按数据完整性决定 |
 | `max_heapprofd_memory_kb` | heapprofd 的 `RssAnon + VmSwap` 上限 | 防止 daemon 自身占用失控 |
 | `max_heapprofd_cpu_secs` | 当前 data source 启动后 daemon 累计 CPU 秒上限 | 限制 unwinding 消耗 |
@@ -486,7 +514,11 @@ adb pull /data/misc/perfetto-traces/heapprofd.pftrace
 | `min_anonymous_memory_kb` | 过滤匿名 RSS 与 swap 低于阈值的进程 | 全局或多目标采集时减少噪声 |
 | `no_running` / `no_startup` | 只采新进程或只采已运行进程 | 按启动问题或运行期问题选择 |
 
-`RssAnon` 是匿名内存中驻留在 RAM 的部分，`VmSwap` 是被换出的内存；两者相加用于约束 heapprofd 自身内存。
+采样间隔要显式设为正值。Android 10、11 上把 `sampling_interval_bytes` 设为 0 会导致目标进程崩溃；Android 17 的 producer 会拒绝采样间隔为 0 的默认 heap 配置。Android 12 起可以用 `heap_sampling_intervals` 为 `heaps` 逐项指定正值，两组长度必须一致。`all_heaps` 选择目标进程注册的所有堆，别把它写成选择所有进程的 `all`：按 proto 的警告，后者在未修改的 userdebug 系统上会导致 Zygote 启动新进程时崩溃。
+
+调整共享 buffer 时，`tools/heap_profile` 要求字节数至少为 8192、是 4096 的倍数且为 2 的幂。设备端还要按系统页大小对齐。producer 会把超过 500 MiB 的值截到 500 MiB，但 500 MiB 本身不满足环形缓冲区的 2 的幂检查，不能拿它当可用配置。Android 10、11 上，小 buffer 配合 `block_client` 还可能卡住目标进程。
+
+`min_anonymous_memory_kb` 和两项 daemon 资源上限从 Android 11 开始可用。`RssAnon` 是匿名内存中驻留在 RAM 的部分，`VmSwap` 是被换出的内存；两者相加用于约束 heapprofd 自身内存。
 
 memory 和 CPU guardrail 每 30 秒检查一次。阈值触发后，producer 会关闭对应 data source，不会自动增大 sampling interval；需要自适应采样时，应显式使用 `adaptive_sampling_shmem_threshold` 和 `adaptive_sampling_max_sampling_interval_bytes`。
 
@@ -537,7 +569,7 @@ Android 12–14 的普通 App 没有 `ProfilingManager`，也没有公开 API �
 
 ### 如何判断 native heap 是否持续增长
 
-单个 dump 只是某一时刻的采样账目，展示此前记录且尚未释放的分配。判断泄漏至少需要两个连续 dump、可重复的操作序列，以及场景结束后用于观察是否回落的稳定窗口。
+常规 native dump 按分配栈给出累计分配量和释放量，两者相减才能估计该时刻仍未释放的量。要在同一会话里看它是否持续增长，需要开启周期 dump，重复同一组操作，并在场景结束后留出观察回落的时间。单次 `ProfilingManager` 请求没有周期 dump，不能直接拿它做这种趋势对照。
 
 推荐记录这些关联信息：
 
@@ -550,7 +582,9 @@ Android 12–14 的普通 App 没有 `ProfilingManager`，也没有公开 API �
 
 anon RSS 是匿名映射当前驻留在 RAM 的大小，swap（交换）则是已换出到交换空间的大小。再看 `heap_profile_allocation` 表：正、负行分别是该 dump 相对上一 dump 新增的分配和释放 delta，按单个 ts 求和，得到的只是这一段的净变化。所以要估计截至某个 dump 仍未释放的本次会话分配，得从完整的会话前缀开始累计。
 
-下面的查询把每个已出现的 dump 时间与它之前的行关联起来，没有新事件的旧 callsite 也保留；结果按 `upid`、heap、callsite 隔离，并排除只有 allocation 的 `com.android.art`。它只适用于已确认带 alloc/free 语义的单一连续会话；dump_at_max 要按它自己的语义单独分析。
+下面的查询把每个已出现的 dump 时间与截至该时刻的行关联起来，没有新事件的旧 callsite 也保留。结果按 `upid`、heap、callsite 分组，排除只有 allocation 的 `com.android.art`。查询只适用于已确认带 alloc/free 语义的单一连续会话。
+
+`HeapprofdConfig` 把 `dump_at_max` 标为 Android 11 引入的选项。它输出采样堆达到峰值时的 `self_max`，不提供常规的 `self_allocated` 和 `self_freed`，不能套用这个查询。分析旧 trace 时还要注意，Perfetto 在 Android 10、11 的已知问题中都列出了峰值对象计数可能不准的情况。
 
 ```sql
 -- Analyze one continuous, complete heap-profiling session.
@@ -601,14 +635,14 @@ heapprofd 与 PSS，我们要并排解释。两者趋势一致时，可以把调
 
 #### `ProfilingManager` 请求被拒绝
 
-API 35 以上的应用应先检查 `ProfilingResult` 的错误码：
+从 API 35 起，收到失败回调先看 `ProfilingResult` 的错误码。以 `android-17.0.0_r1` 的应用主动请求为例：
 
-- `ERROR_FAILED_RATE_LIMIT_PROCESS` 表示调用应用的小时、天或周预算已经用完；
-- `ERROR_FAILED_RATE_LIMIT_SYSTEM` 表示整台设备的共享预算已经用完；
+- `ERROR_FAILED_RATE_LIMIT_PROCESS`：加上这次请求的成本后，调用 UID 会超出小时、天或周窗口中至少一项预算。同一 UID 下的进程共用这份预算；
+- `ERROR_FAILED_RATE_LIMIT_SYSTEM`：本次请求会超出全机预算，或系统还没加载完限流记录、加载失败。单看错误码无法断定全机预算已耗尽；
 - `ERROR_FAILED_PROFILING_IN_PROGRESS` 表示已有不兼容的 profiling 会话；
-- `ERROR_FAILED_INVALID_REQUEST` 常见于参数越界、未知参数或 profile 类型被关闭。
+- `ERROR_FAILED_INVALID_REQUEST`：检查请求类型是否有效、heap profile 是否被关闭，以及是否传入了不支持的参数。已识别的采样间隔、时长和缓冲区大小超出范围时，`Configs` 会取最近的边界值，缓冲区大小还会向上对齐到 4 KiB 的倍数。
 
-命中限流后立即重试通常仍会失败，应用应记录错误分类，等待下一次有诊断价值的场景。listener 是接收异步结果的回调；若进程在采集期间退出，系统会停止并保存已有结果，应用下次启动并注册全局 listener 后才有机会收到补发通知。
+命中限流后立即重试通常仍会失败，应用应记录错误分类，等待下一次有诊断价值的场景。若进程在采集期间退出，服务会尝试停止采集。已有结果未能送达时，应用下次通过 `registerForAllProfilingResults()` 注册全局回调，才有机会收到补发的结果。
 
 #### 手写 Perfetto 会话没有生成 profile
 
@@ -616,7 +650,7 @@ API 35 以上的应用应先检查 `ProfilingResult` 的错误码：
 
 1. 设备是否为 Android 10 或更新版本；
 2. 最终 APK 是否 debuggable，或 `<profileable android:shell="true">` 是否生效；
-3. `process_cmdline` 是否与 `adb shell ps -A` 的 NAME 精确一致；
+3. 用 `adb shell ps -A` 找到 PID，再核对 `/proc/<pid>/cmdline` 的第一个参数与 `process_cmdline` 规范化后是否一致；
 4. 目标是普通 App、SDK sandbox、isolated process 还是平台 UID；
 5. 配置是否误用了 `no_running` 或 `no_startup`；
 6. `sampling_interval_bytes` 是否为非零值；
@@ -630,7 +664,9 @@ memory 或 CPU guardrail 命中也会关闭 data source。检查阈值时要区�
 
 #### 栈缺帧或符号缺失
 
-栈缺帧或符号缺失时，常见原因包括缺少 Build ID 对应符号、栈展开信息被裁剪、JIT/AOT frame 缺少可用元数据、相同代码折叠，以及 trace 与符号包版本不一致。其中相同代码折叠指编译器或链接器把内容相同的函数实现合并到同一地址，会让一个地址对应多个候选符号。
+先查 [Perfetto 已知问题](https://perfetto.dev/docs/data-sources/native-heap-profiler#known-issues)。Android 10、11 的 64 位设备不能用 heapprofd 采 32 位进程，启动期采样也可能缺少部分帧名。Android 10 上的 heapprofd 还不支持 x86 和 x86_64。Android 12、13 上如果 Java 栈顶只剩一个 `unknown`，要核对 ART 模块版本；Android 13 QPR1 已修复这个问题。
+
+其他常见原因包括缺少 Build ID 对应符号、栈展开信息被裁剪、JIT/AOT frame 缺少可用元数据、相同代码折叠，以及 trace 与符号包版本不一致。其中相同代码折叠指编译器或链接器把内容相同的函数实现合并到同一地址，会让一个地址对应多个候选符号。
 
 查符号要用对索引。符号化是把程序地址还原成函数名和源码位置；build fingerprint 是标识一套系统构建的字符串。符号服务应以 APK version、ABI、Build ID 和系统 build fingerprint 定位文件，只按 so 文件名匹配容易拿错版本。
 
@@ -640,7 +676,7 @@ memory 或 CPU guardrail 命中也会关闭 data source。检查阈值时要区�
 
 | 工具 | 主要证据 | 适用问题 | 主要限制 |
 |---|---|---|---|
-| heapprofd | 采样的分配/释放调用栈 | native heap 增长来源 | 不覆盖全部 mmap、图形内存和会话前存量 |
+| heapprofd | 分配调用栈及各栈对应的分配量和释放量 | native heap 增长来源 | 不提供 `free()` 调用栈，不覆盖全部 mmap、图形内存和会话前存量 |
 | Perfetto process stats / meminfo | RSS、PSS、内存类别 | 进程总量和类别变化 | 没有 malloc callsite |
 | GWP-ASan | 被采样分配的 UAF、double free、越界 | native 内存安全错误 | 不负责统计泄漏增长 |
 | `libmemunreachable` | 某时刻的不可达 native 分配 | 平台调试中的 reachability 快照 | 平台内部接口、暂停与权限成本 |
@@ -715,7 +751,7 @@ heapprofd 不会把 heap payload（堆中对象或缓冲区的原始内容）复
 - 进程可能在 `open()`、`read()` 之间退出，PID 还可能被复用。跨时刻跟踪进程时，应同时校验 `/proc/<pid>/stat` 的 `starttime`。
 - `seq_file` 是内核逐段生成较长文本节点的辅助接口；节点是否支持 `lseek()` 定位由具体实现决定，业务代码逐个确认就好。
 
-按这些约束写采样器，可靠的做法是：给每次样本附加单调时钟时间戳，允许单个节点读取失败，并在计数回退、进程实例变化或字段不足时丢弃本轮差值。
+采样时给每个样本附上单调时钟时间戳。单个节点读取失败、计数回退、进程实例变化或字段不足时，丢弃该节点在这个区间的差值。
 
 内核接口与挂载选项可在 [`Documentation/filesystems/proc.rst`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/Documentation/filesystems/proc.rst) 中核对。
 
@@ -729,7 +765,7 @@ heapprofd 不会把 heap payload（堆中对象或缓冲区的原始内容）复
 
 进程目录层面还有一道隔离。Android 的 `/proc` 使用 `hidepid=2` 隐藏其他 UID 的进程目录；系统启动最早的 first-stage init 阶段就以 `gid=AID_READPROC` 挂载 procfs。获得 `AID_READPROC` 组的受信进程可按策略读取更多目录。
 
-所以普通应用能稳定依赖的只有自身数据，其他 PID 是否可见属于平台策略而非 SDK 保证。Android 10 的公开隐私变更针对 `/proc/net`，并影响设备上的所有应用；整个 `/proc/<pid>` 的隔离与那条按 `targetSdk` 新增的开关是两回事，归因时要把两者分开。
+普通应用能否看到其他 UID 的进程目录，要看 procfs 挂载选项和平台策略。Android 10 对 `/proc/net` 的限制适用于设备上的所有应用，与 `targetSdk` 无关，也不能用来解释 `/proc/<pid>` 为什么不可见。需要网络状态或统计数据时，按用途选用 `ConnectivityManager` 或 `NetworkStatsManager`。
 
 按调用方分开看，各自适合依赖和不该依赖的数据如下：
 
@@ -746,7 +782,7 @@ heapprofd 不会把 heap payload（堆中对象或缓冲区的原始内容）复
 - [`app_neverallows.te` 的 procfs 禁止规则](https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/app_neverallows.te)
 - [`untrusted_app_all.te` 的历史兼容说明](https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-17.0.0_r1/private/untrusted_app_all.te)
 - [`first_stage_init.cpp` 的 procfs 挂载参数](https://android.googlesource.com/platform/system/core/+/refs/tags/android-17.0.0_r1/init/first_stage_init.cpp)
-- [Android 10 对 `/proc/net` 的公开说明](https://developer.android.com/about/versions/10/privacy/changes#restriction-access-proc-net)
+- [Android 10 对 `/proc/net` 的公开说明](https://developer.android.com/about/versions/10/privacy/changes#proc-net-filesystem)
 
 ### `/proc/stat`：全机 CPU 容量口径
 
@@ -875,7 +911,7 @@ CPU 采集常用字段如下，索引从 1 开始：
 |---:|---|---|
 | 1 | `pid` | 进程或线程 ID |
 | 2 | `comm` | 括号包围的任务名，可包含空格和右括号 |
-| 3 | `state` | `R` 为运行或可运行，`S` 为可中断睡眠，`D` 为不可中断睡眠，`Z` 为僵尸，`T` 为停止或被跟踪 |
+| 3 | `state` | `R` 为运行或可运行，`S` 为可中断睡眠，`D` 为不可中断睡眠，`Z` 为僵尸，`T` 为停止，`t` 为跟踪停止（tracing stop） |
 | 14 | `utime` | 用户态累计 CPU 时间，单位为 `USER_HZ` |
 | 15 | `stime` | 内核态累计 CPU 时间，单位为 `USER_HZ` |
 | 16 | `cutime` | 已等待子进程累计的用户态 CPU 时间 |
@@ -920,7 +956,7 @@ fun clockTicksPerSecond(): Long? = runCatching {
 }.getOrNull()
 ```
 
-解析失败、读取失败或 CLK_TCK 不可用时，这几个函数都返回 null，调用方分别记录原因并丢弃该区间；拿到正的 CLK_TCK 之后才把 tick 换算成时间。这里别返回 `-1` 后接着算差值——一次权限拒绝或进程退出，就会算出很大的伪 CPU 峰值。跟踪任意 PID 时，还要在两次样本之间比较 `startTicks`；数值一变，说明这个 PID 已经对应另一个进程了。
+`readSelfCpuTicks()` 读取或解析失败都会返回 `null`，调用方应丢弃该区间。要区分两种失败，得在读取和解析处分别记录原因。拿到正的 `CLK_TCK` 后再把 tick 换算成时间。这里别返回 `-1` 后接着算差值——一次权限拒绝或进程退出，就会算出很大的伪 CPU 峰值。跟踪任意 PID 时，还要在两次样本之间比较 `startTicks`；数值一变，就得重建基线。
 
 内核可能在末尾追加字段，所以我们别把 `/proc/<pid>/stat` 写死成 44 个字段；按需要解析稳定前缀，比校验总字段数更兼容。生成这些字段的代码位于 [`fs/proc/array.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/fs/proc/array.c)。
 
@@ -962,7 +998,7 @@ Stats
   active, working, added, removed
 ```
 
-`base_*` 保存累计基线，`rel_*` 保存本轮与基线的差值；minor fault 是无需从存储读取页面即可处理的缺页，major fault 通常需要存储 I/O，`rel_minfaults` 和 `rel_majfaults` 分别记录两类缺页增量。
+`base_*` 保存累计基线，`rel_*` 保存相对基线的变化。读系统 CPU dump 时要注意，`rel_minfaults` 和 `rel_majfaults` 的统计窗口可能跨过几次 `update()`，也不能从 major 次数直接推算存储 I/O 次数。
 
 `update()` 的返回类型为 `void`。Android 17 r1 的类也没有声明 `addCpuTime()`、`getProcessStats()` 或 `getIdleCpuTime()`；完整定义见 [`ProcessCpuTracker.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java)。
 
@@ -970,12 +1006,12 @@ Stats
 
 1. 用 `Process.readProcFile()` 读取 `/proc/stat` 的 `user` 到 `softirq` 七个字段，并按 `_SC_CLK_TCK` 换算为毫秒。
 2. 用 `Process.getPids("/proc", ...)` 枚举全部可见进程；它不会只更新预先注册的 PID。
-3. 对已有 PID 读取 `/proc/<pid>/stat`，计算 CPU 时间和缺页次数增量。
+3. 对已有 PID 读取 `/proc/<pid>/stat`。若 `utime` 和 `stime` 都没变，CPU 和缺页增量都置零，保留原基线；否则计算增量并更新基线。
 4. 新 PID 还会读取任务名与 `vsize`；退出的 PID 标记为 `removed` 后从活动列表移除。
-5. `includeThreads` 为 `true` 时，在进程 CPU 发生变化后继续扫描其 `task` 目录。
+5. `includeThreads` 为 `true` 时，为新进程建立线程基线；对已有进程，只在 CPU 计数变化后继续扫描 `task` 目录。
 6. 读取 `/proc/loadavg`，在数值变化时调用 `onLoadChanged()`。
 
-`Stats.active` 表示本次 CPU 累计值发生变化；`Stats.working` 表示本轮需要进入工作集合，新发现的进程也可能被标为 working。退出项会短暂设置 `removed` 后从活动列表移除。三个标志各自表达不同的状态，用时要分清。
+对成功读到计数的已有进程，`Stats.active` 表示 CPU 累计值发生了变化。`Stats.working` 决定进程是否进入工作集合，新发现的进程也可能被标为 working。退出项会短暂设置 `removed` 后从活动列表移除。
 
 一个容易误传的细节：源码里保留了对累计计数回退的检查条件，但 Android 17 r1 把它写成 `if (true || ...)`，该分支实际总会接受读数。自建采样器遇到负差值时应丢弃样本，这与 `ProcessCpuTracker` 当前行为不同。
 
@@ -1119,8 +1155,8 @@ Linux 的统计结果分为两类成功计数和一类失败结果：
 
 | 指标或结果 | Android 17 / Linux 6.18 中的含义 | 常见原因 |
 |---|---|---|
-| Minor Fault | 内核成功完成 fault，最终未带 `VM_FAULT_MAJOR`，处理过程也未发生重试 | 匿名页按需分配、写时复制（COW）、页缓存已有数据但进程页表项（PTE）尚未建立 |
-| Major Fault | 内核成功完成 fault，最终带 `VM_FAULT_MAJOR`，或处理过程发生过重试 | 文件页需要读入、交换页需要从 zRAM（内存压缩块设备）或后备存储取回 |
+| Minor Fault | 处理成功，返回值不含 `VM_FAULT_MAJOR`，本次调用的 flags 也不含 `FAULT_FLAG_TRIED` | 匿名页按需分配、写时复制（COW）、页缓存已有数据但进程页表项（PTE）尚未建立 |
+| Major Fault | 处理成功，返回值含 `VM_FAULT_MAJOR`，或本次调用的 flags 含 `FAULT_FLAG_TRIED` | 文件页需要读入、交换页需要从 zRAM（内存压缩块设备）或后备存储取回，也可能是带标志的重试 |
 | 失败访问 | 内核不能为该访问建立合法映射，通常向线程发送 SIGSEGV 或 SIGBUS | 地址未映射、权限不符、文件映射越过 EOF、硬件内存错误 |
 
 “Invalid Page Fault”可以用于口头描述失败访问；不过 `/proc/<pid>/stat` 里与 minor、major 并列的第三个同名计数器并不存在，`min_flt + maj_flt` 只覆盖成功完成的 fault，native crash 要另行统计。
@@ -1129,9 +1165,7 @@ Linux 的统计结果分为两类成功计数和一类失败结果：
 
 ### arm64 的处理路径
 
-arm64 的入口在 [`arch/arm64/mm/fault.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/arch/arm64/mm/fault.c)，通用内存管理在 [`mm/memory.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/mm/memory.c)，两处文件按 `android17-6.18-2026-06_r6` 核验。
-
-截至 2026-08-15，同系列最新标签是 `android17-6.18-2026-06_r39`。两版的 `fault.c` 字节一致；`mm/memory.c` 其他位置虽有改动，`mm_account_fault()` 的函数体保持一致。图中的 ESR（Exception Syndrome Register，异常综合寄存器）记录异常原因，VMA（Virtual Memory Area，虚拟内存区域）记录一段连续地址的权限和后备对象。调用关系只用于定位职责，每次 fault 会按原因选择其中一条分支。
+沿 `android17-6.18-2026-06_r39` 的源码看，arm64 在 [`arch/arm64/mm/fault.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/arch/arm64/mm/fault.c#647) 里分派异常、决定是否重试，通用内存管理代码在 [`mm/memory.c`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/mm/memory.c#6402) 里记账。图中的 ESR（Exception Syndrome Register，异常综合寄存器）记录异常原因，VMA（Virtual Memory Area，虚拟内存区域）记录一段连续地址的权限和后备对象。每次 fault 会按原因选择其中一条分支。
 
 ```text
 do_mem_abort()
@@ -1162,14 +1196,14 @@ do_mem_abort()
 三处计数时机决定了各指标的统计范围：
 
 - arm64 在校验 VMA 之前调用 `perf_sw_event(PERF_COUNT_SW_PAGE_FAULTS, ...)`。perf software event 是由内核代码递增、供性能工具读取的软件计数器；Simpleperf 的 `page-faults` 会包含这条主处理路径中后来失败的访问。
-- `handle_mm_fault()` 返回前调用 `mm_account_fault()`。`PGFAULT` 是内核虚拟内存事件，系统级结果可在 `/proc/vmstat` 的 `pgfault` 字段看到。它计入已经到达 `handle_mm_fault()` 的成功与失败结果；`VM_FAULT_RETRY` 表示退出本轮处理并稍后重试，未完成的 retry 会先返回，待处理完成时再计数。VMA 查找或权限检查阶段提前失败的访问不会到达这里。
+- `handle_mm_fault()` 返回前调用 `mm_account_fault()`。返回值带 `VM_FAULT_RETRY` 时，缺页处理还没完成，先不记账。其余到达这里的结果，无论成功还是失败，都计入虚拟内存事件 `PGFAULT`，可在 `/proc/vmstat` 的 `pgfault` 字段查看。arm64 在查找 VMA 或检查权限时就拒绝的访问走不到这里。
 - `mm_account_fault()` 遇到 `VM_FAULT_ERROR` 时，不更新 `current->min_flt`、`current->maj_flt` 及对应的 perf minor/major 事件。成功结果最终带 `VM_FAULT_MAJOR`，或之前设置过 `FAULT_FLAG_TRIED`，都会记作 major；其余记作 minor。
 
 所以 `page-faults` 与 `minor-faults + major-faults` 出现差值是有源码依据的，解释差值时需要同时检查失败访问、统计区间和工具权限。
 
 ### Minor Fault：能在内存中完成的映射修复
 
-Minor Fault 的记账条件是成功完成、最终未带 `VM_FAULT_MAJOR`，并且处理过程没有 retry。它通常能用内存中已有的数据完成映射，我们常见的来源包括：
+成功完成的 fault 如果两个 major 判定标志都没置位，就计为 minor。这类缺页通常能用内存中已有的数据完成映射，常见的来源包括：
 
 - **匿名页按需分配**：`MAP_ANONYMOUS` 表示映射没有文件作为后备对象。`mmap(MAP_ANONYMOUS)` 或堆扩展先建立 VMA，线程首次访问时再建立物理页和 PTE；读取可能先映射共享零页，写入时再获得私有页。
 - **写时复制（Copy-on-Write，COW）**：Zygote 是预加载框架代码并 `fork` 出应用进程的系统进程。父子进程先共享只读页，某一方写入时，`do_wp_page()` 才为它准备私有副本。
@@ -1183,14 +1217,16 @@ Minor 只表示“成功处理且未归为 major”，至于页面此前是否�
 
 Linux 6.18 在 [`include/linux/mm_types.h`](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r6/include/linux/mm_types.h) 中把 `VM_FAULT_MAJOR` 注释为 “Page read from storage”。`do_swap_page()` 需要从交换区读页时会设置该标志，文件映射的 fault handler 需要读页时也会返回 major。
 
-记账规则还把发生过 retry 的成功 fault 归入 major。retry 表示这一轮没能立即完成，处理程序需要释放条件、等待或重新进入；触发它的可能是 I/O，也可能是别的等待。因此 major 只能作为“需要读页或重试”的调查线索，单凭该计数还证明不了闪存 I/O 已经发生。
+看到 `VM_FAULT_RETRY`，怎么判断这次缺页最终算哪一类？得看 arm64 的 `do_page_fault()` 从哪条路径重试。走 `mmap_lock` 路径时，重试前会设置 `FAULT_FLAG_TRIED`。只锁住单个 VMA 的快速路径则有个区别：返回 `VM_FAULT_RETRY` 时，只有同时带 `VM_FAULT_MAJOR` 才会设置 `FAULT_FLAG_TRIED`。
+
+例如，快速路径只返回 `VM_FAULT_RETRY`，退回 `mmap_lock` 路径后一次成功，返回值也不带 `VM_FAULT_MAJOR`，这次就计为 minor。反过来，带着 `FAULT_FLAG_TRIED` 成功返回就会计为 major，即使最后一步没有读页。单看 major 次数，无法判断是否发生了闪存 I/O。
 
 Android 上常见的来源有：
 
 - 冷启动访问尚未进入页缓存的 APK、DEX、OAT/VDEX、共享库或资源文件页面；
 - 后台进程的匿名页进入交换区，进程恢复后从 zRAM 读取并解压；
 - 设备启用 zRAM writeback 后，交换页已写入后备存储，恢复访问需要从闪存取回；
-- fault handler 等待页面 I/O 或发生 retry，最终按 major 计数。
+- fault handler 带着 `FAULT_FLAG_TRIED` 重试成功，等待原因还要结合时间线判断。
 
 把 major 和存储画上等号之前，还要先理清数量关系。一次 fault 可能触发 readahead（内核预读后续文件页）；一次 I/O 也可能满足多个后续 fault。folio 大小、页缓存命中和 I/O 合并都会改变“fault 次数”与“读取字节数”的关系。UFS（Universal Flash Storage，移动设备常用闪存接口）、I/O 调度器、文件系统和当前负载还会影响时延。只有 major 增长与关键线程等待存储在同一时间段出现，才能支持“存储影响用户体验”的判断。
 
@@ -1198,7 +1234,9 @@ Android 上常见的来源有：
 
 swap 是把匿名页内容写入交换设备、释放原物理页，并在再次访问时读回的机制。zRAM 是位于内存中的压缩块设备，Android 通常把它用作交换设备。一次 swap-in 如果实际需要从 zRAM 读回并解压、并且成功完成，就按相应的 major/retry 规则记账；如果页已经在 swap cache 里、也没有发生重试，那它可能是 minor。所以看到 major 时，别直接把它等同于“闪存读了一页”。
 
-Android 17 起，[Memory Management Daemon（MMD）](https://source.android.com/docs/core/perf/mmd) 统一管理 zRAM 配置和维护任务。recompression 会用压缩率更高的算法重新压缩冷页。writeback 会把符合条件的 zRAM 页移到 `/data` 上的后备存储。prefetch 则在应用按需访问前先把指定进程的交换页取回。应用从缓存冻结状态恢复时，`system_server` 可以请求 MMD 异步执行按进程预取，以减少主界面初始化期间等待后备存储的概率。
+Android 17 支持用 [Memory Management Daemon（MMD）](https://source.android.com/docs/core/perf/mmd) 管理 zRAM。排查设备配置时先看 `mmd.zram.enabled`，官方文档列出的默认值是 `false`。Android 17 仍支持 `swapon_all`，但启用 MMD 的 zRAM 配置后，`swapon_all` 会跳过 zRAM 设置，旧的 `config_zramWriteback` 和 `ro.zram.*` 回写配置也不再生效。
+
+再看 `mmd.zram.recompression.enabled` 和 `mmd.zram.writeback.enabled`，这两项默认也关闭。recompression 用压缩率更高的算法重新压缩冷页，writeback 把符合条件的 zRAM 页移到 `/data` 上的后备存储。应用从缓存冻结状态恢复时，`system_server` 可以请求 MMD 异步预取该进程的交换页，减少主界面初始化期间等待后备存储的机会。
 
 MMD 由系统策略调用，普通应用没有可移植的直接控制接口；zRAM 大小、压缩算法、writeback 开关、后备设备和预取策略都由产品配置决定。设备分析时我们应读取实际配置和内核统计，而不是假定某套默认值。
 
@@ -1232,7 +1270,7 @@ clock tick 是内核用于表示时间的离散单位，频率由系统的 `CLK_
 
 读取 `/proc/<pid>/stat` 时，`minflt` 和 `majflt` 是整个线程组的聚合值；读取 `/proc/<pid>/task/<tid>/stat` 时，得到指定线程的值。`cminflt`、`cmajflt` 累计已经由父进程等待回收的子进程 fault，不包含当前进程的其他线程。
 
-[`ProcessCpuTracker`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java) 读取字段 10 和 12，保存 `base_minfaults`、`base_majfaults`，下一次采样计算 `rel_minfaults`、`rel_majfaults`。这也是系统 CPU dump 中 fault 增量的来源。
+[`ProcessCpuTracker.collectStats()`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/os/ProcessCpuTracker.java#477) 读取字段 10 和 12，保存 `base_minfaults`、`base_majfaults`。假设两次采样之间 `minflt` 增加了，但 `utime` 和 `stime` 都没跳到下一个 tick，系统 CPU dump 里就看不到这段增量。等 CPU 计数变化后，`rel_minfaults` 会把这段也算进去。要对齐一次短操作，直接在操作前后读取同一进程的 `stat` 做差。
 
 #### 应用内安全解析自身计数
 
@@ -1313,7 +1351,9 @@ adb shell simpleperf stat \
   --duration 10
 ```
 
-`simpleperf list` 的实际输出就是这台设备的能力清单。应用还要满足 [Android application profiling](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/doc/android_application_profiling.md) 的权限条件：面向发布的 release 包通常需要 `profileableFromShell`，调试用 debug 包可依赖 `debuggable`，root 设备另有更宽权限。预装工具版本和厂商策略仍可能缩小 user build 上的可用范围。统计结果里的 page-faults、proc 的 min/maj 与 perf 的 minor/major 并不保证机械相等：除了统计区间和失败路径带来的差异，`android-17.0.0_r1` 的 mm_account_fault 在 regs 为 null 的 GUP 场景下，会先更新 task 计数，然后跳过 perf 事件。解释差值时，要按具体入口和计数时机来看。
+`simpleperf list` 列出了设备支持的事件，能否采到目标应用还要看 [Android application profiling](https://android.googlesource.com/platform/system/extras/+/refs/tags/android-17.0.0_r1/simpleperf/doc/android_application_profiling.md) 的权限条件。Android 10 起，预装工具可采允许 `profileableFromShell` 的 release 包，调试包可依赖 `debuggable`，root 设备另有更宽权限。预装工具版本和厂商策略仍可能缩小 user build 上的可用范围。
+
+对比 `page-faults`、proc 的 min/maj 与 perf 的 minor/major 时，除了统计区间和失败路径，还要看 `regs`。在 Android Common Kernel `android17-6.18-2026-06_r39` 的 `mm_account_fault()` 中，GUP（内核获取用户页）触发的缺页若成功完成且 `regs` 为空，内核会更新任务计数，但跳过 perf 的 minor/major 事件。
 
 #### 用 Perfetto 定位等待发生在哪一段
 
@@ -1322,12 +1362,10 @@ Perfetto 可以把 fault 增长与启动阶段、线程调度、文件 I/O、内
 系统侧调试应先查询 tracefs，再从目标设备已经暴露的 `sched`、`vmscan`、`filemap`、`kmem` 和 `block` 事件中选择配置。
 
 ```shell
-adb shell su 0 sh -c \
-  "grep -E 'page_fault|vmscan|filemap|kmem|block' \
-  /sys/kernel/tracing/available_events"
+adb shell 'su 0 grep -E "sched:|page_fault|vmscan|filemap|kmem|block" /sys/kernel/tracing/available_events'
 ```
 
-这条命令需要 root 或等价系统调试权限。结果为空时，我们改用 Simpleperf 计数和常规 Perfetto 调度/I/O 数据，不要假定 tracepoint 名称跨内核版本稳定。
+这条命令适用于提供 AOSP `su` 的调试设备。外层单引号让设备端 shell 收到完整命令，内层双引号把含 `|` 的正则作为一个参数交给 `grep`。先区分权限不足、文件不可读和没有匹配事件。缺少目标 tracepoint 时，可改用 Simpleperf 计数和设备支持的 Perfetto 调度或 I/O 数据。
 
 eBPF 程序也只能挂到设备已有且安全策略允许的位置。`kprobe` 会在内核函数或指令位置安装动态探针，BTF 描述内核类型信息，ABI 规定函数调用约定；内核升级可能改变三者依赖的符号、类型或参数布局。这些方案适合受控的系统调试环境，不适合作为普通应用的通用监控接口。
 
@@ -1336,7 +1374,7 @@ eBPF 程序也只能挂到设备已有且安全策略允许的位置。`kprobe` 
 我们建议按以下顺序收集数据：
 
 1. 给冷启动、页面切换、滚动或后台恢复添加时间标记，按阶段计算 fault 增量和持续时间。
-2. 读取 `/proc/<pid>/maps`，或使用 Perfetto 文件系统事件、采样调用栈，确认相关 VMA 对应 DEX/OAT、共享库、资源、匿名堆还是 swap。
+2. 有缺页地址时，用同期 `/proc/<pid>/maps` 定位所属 VMA，再结合文件系统事件和调用栈区分 DEX/OAT、共享库、资源或匿名堆。仅凭映射名称看不出页面是否换出，怀疑 swap-in 时还得查交换活动。
 3. 同时观察线程状态、内存回收和块设备 I/O。major 增长并且关键线程同期等待存储，才支持 I/O 影响关键路径的判断。
 4. 在同一设备、同一安装状态和相近内存压力下做基线对照，分别记录冷页缓存与热页缓存场景。
 
@@ -1377,7 +1415,9 @@ MMD prefetch 是系统策略能力，普通应用复制不了它的内核机制�
 
 Android 17 已有生产用例。ART 的 Concurrent Mark-Compact GC 在 [`mark_compact.cc`](https://android.googlesource.com/platform/art/+/refs/tags/android-17.0.0_r1/runtime/gc/collector/mark_compact.cc) 中调用 `userfaultfd(..., UFFD_USER_MODE_ONLY)`。Concurrent Mark-Compact 会标记存活对象并移动它们以压缩堆；moving space 是这次移动涉及的 ART 堆区域。
 
-ART 先通过 `UFFDIO_API` 查询可用 feature，完成能力协商，并检查所需内核能力和 `UFFD_FEATURE_SIGBUS`。创建失败或条件不满足时，`uffd_` 进入 fallback mode，改用 stop-the-world compaction——暂停应用线程再完成压缩。
+`KernelSupportsUffd()` 通过 `UFFDIO_API` 探测内核能力，检查 `UFFD_FEATURE_SIGBUS`。启用这条路径后，ART 请求由 `SIGBUS` 通知缺页，交给信号处理函数处理。排查崩溃时，要区分 ART 已处理的通知和导致进程退出的信号。
+
+初始化时，如果配置强制使用 stop-the-world compaction（暂停应用线程再压缩）、缺少 `MREMAP_DONTUNMAP` 支持或创建 `userfaultfd` 失败，ART 会把 `uffd_` 设为 `kFallbackMode`，在暂停期间完成压缩。创建成功后，ART 用 `CHECK_EQ` 检查所需的 SIGBUS 能力和 `UFFDIO_API` 调用结果，检查失败不会走同一条回退路径。
 
 这个实现也提示了两条使用约束：
 
@@ -1420,6 +1460,9 @@ heapprofd、procfs CPU 与 Page Fault 分别提供分配调用栈、累计运行
 - [AndroidX：`HeapProfileRequestBuilder`](https://developer.android.com/reference/androidx/core/os/HeapProfileRequestBuilder)
 - [AOSP android-17.0.0_r1：Profiling heap profile 配置](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/Configs.java)
 - [AOSP android-17.0.0_r1：ProfilingService 权限、限流与结果处理](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/ProfilingService.java)
+- [Perfetto：分配栈与 dump 时间戳](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/trace/profiling/profile_packet.proto#92)、[释放记账](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/bookkeeping.cc#117)、[共享缓冲区校验](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/profiling/memory/shared_ring_buffer.cc#145)
+- [Trace processor：导入 dump 时间戳](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/profile_module.cc#376)、[计算增量与排除 ART free](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/src/trace_processor/importers/proto/profile_packet_sequence_state.cc#243)
+- [AOSP：profileable 默认值](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/com/android/internal/pm/parsing/pkg/PackageImpl.java#1774)、[回调检查](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/framework/java/android/os/ProfilingManager.java#348)、[限流窗口](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/service/java/com/android/os/profiling/RateLimiter.java#108)、[系统及 UID 预算](https://android.googlesource.com/platform/packages/modules/Profiling/+/refs/tags/android-17.0.0_r1/util/src/com/android/profiling/utils/RateLimiterBase.java#625)
 
 - [Android Common Kernel r39：procfs 文档](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/Documentation/filesystems/proc.rst)
 - [Android Common Kernel r39：`/proc/stat` 实现](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/fs/proc/stat.c)
@@ -1429,6 +1472,7 @@ heapprofd、procfs CPU 与 Page Fault 分别提供分配调用栈、累计运行
 - [Android Common Kernel r39：load average 算法](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/kernel/sched/loadavg.c)
 - [Android Developers：`Process.getElapsedCpuTime()`](https://developer.android.com/reference/android/os/Process#getElapsedCpuTime())
 - [Android Developers：`SystemClock`](https://developer.android.com/reference/android/os/SystemClock)
+- [AOSP：进程 CPU 时钟的 JNI 实现](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/jni/android_util_Process.cpp#1162)、[Perfetto 进程运行时间配置](https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-17.0.0_r1/protos/perfetto/config/process_stats/process_stats_config.proto#76)、[adb shell 的参数拼接](https://android.googlesource.com/platform/packages/modules/adb/+/refs/tags/android-17.0.0_r1/client/commandline.cpp#791)
 
 - [Android Common Kernel r39：arm64 fault 入口](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/arch/arm64/mm/fault.c)
 - [Android Common Kernel r39：通用 fault 处理与计数](https://android.googlesource.com/kernel/common/+/refs/tags/android17-6.18-2026-06_r39/mm/memory.c)
