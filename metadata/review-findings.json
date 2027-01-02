@@ -37950,6 +37950,21 @@
       "summary": "tracefs 示例中 sh -c 可能只接到 grep 命令名",
       "type": "source-mismatch",
       "updated_at": "2027-01-02T18:50:29.549618+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch26-observability/13-heapprofd-procfs-page-fault.md",
+      "created_at": "2027-01-02T19:10:57.161319+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20270102-190026-cn-rewrite-b3de61a6806c300a",
+      "details": "第 6 轮 cn-rewrite 整篇改写（run 20270102-190026-cn-rewrite-b3de61a6806c300a）把 lint 否定 12→0、jargon 1→0 后确认的结构地板。rank 分 = 2×neg/1k + jargon/1k + regloss + 3×banned；改后按 rank 口径（split_h2 后对 strip_for_prose 结果取 metrics）全文 neg 0.0 / jargon 0.0 / regloss 1 / banned [] / 我们 49 / cjk 16902；可排名 H2 三个：「Native 分配采样、权限与开销」cjk 6444、regloss 1（swap）= 1.00；「procfs CPU 计数器与采样窗口」0.00；「Minor、Major Fault 与页面来源」0.00。地板 = 改后 L580「- 同期 RSS、PSS、anon RSS、swap（交换页）和 mmap 变化；」与 L583「anon RSS 是匿名映射当前驻留在 RAM 的大小，swap（交换）则是已换出到交换空间的大小。」——同一术语两条不同解释，两行都由 idle-audit 提交 4ea72fd70（run 20270102-183526-idle-audit-b3de61a6，18:55）写入。compare 的删除括注检查把两条都当作独立的受保护 (术语, 括注) 对：scratch 合并实验 A 去掉 L580 括注 → 删除括注 swap（交换页）；B 把 L583 统一成「交换页」→ 删除括注 swap（交换）；C 把 L580 统一成「交换」→ 删除括注 swap（交换页）；D 去掉 L583 括注 → 删除括注 swap（交换）；四组全部 pass=false。处理建议（人工或 aiw-polish-rework，非本车道）：保留首次出现 L580 的「swap（交换页）」，删掉 L583 的重复括注「（交换）」，术语本身保留；这样 regloss 1→0，最差 H2 1.00→0.00，本章彻底退出 rank 池。实时 rank --top 80 --exclude-days 3：本章第 31 行（1.0），第 20 行截止 2.0，上方 27 行是 iCloud 副本。记录：首次经 argv 调用 add 时，长中文参数在 argv 解码中产生代理字符，save() 以 UnicodeEncodeError 失败、池文件未被改写（磁盘文件 UTF-8 完整，0 个非法序列）；本条由 importlib 直调 add() 写入。",
+      "id": "finding-d7d8d41631f6",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270102-190026-cn-rewrite-b3de61a6806c300a.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "swap 在同一 H2 内有两条不同括注（交换页 / 交换），style_lint regloss 地板 1，cn-rewrite 车道删不了也合并不了",
+      "type": "style-gloss",
+      "updated_at": "2027-01-02T19:10:57.161319+08:00"
     }
   ],
   "schema_version": 1
