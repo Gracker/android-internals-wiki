@@ -37244,6 +37244,9 @@
     },
     {
       "chapter": "src/part5-app/ch25-power-size/04-location-sensor.md",
+      "close_note": "§25.4 原 L274（现 L275）：首次出现时保留 sensor hub（负责低功耗采集的传感器协处理器），后文直接用 sensor hub。说明硬件可选，批处理调整交付时机，samplingPeriodUs 表达期望周期。AOSP Sensor stack L109–117、Batching L34–40、53–71（2027-01-02 英文快照），android-17.0.0_r1 SensorManager.java L773–798、805–824。传感器小节 regloss 1→0，全文仅余跨节 FIFO。章节转 ready-for-review。",
+      "closed_by": "aiw-polish-rework",
+      "closed_run_id": "20270102-133526-rework-f770225d",
       "created_at": "2027-01-02T10:40:52.776441+08:00",
       "created_by": "aiw-chinese-rewrite",
       "created_run_id": "20270102-103026-cn-rewrite-f770225da5314581",
@@ -37254,10 +37257,10 @@
       "source_paths": [
         "scripts/style_lint.py compare + rank（run 20270102-103026-cn-rewrite-f770225da5314581）；style_lint metrics / split_h2 / strip_for_prose 按 rank 口径实时重算；scratch 合并实验 A/B/C/E + 对照 D0/D"
       ],
-      "status": "open",
+      "status": "fixed",
       "summary": "25.4 sensor hub 同一句两条不同括注（L274「sensor hub（传感器协处理器）」/「sensor hub（负责低功耗采集的传感器协处理器）」）构成 rank 结构下限：最差 H2「传感器批处理与采样率控制」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0；compare 把两条都当受保护括注，四种合并实验全部「删除括注」，需在非 cn-rewrite 提交里人工合并",
       "type": "style-gloss",
-      "updated_at": "2027-01-02T10:40:52.776441+08:00"
+      "updated_at": "2027-01-02T13:38:48.692848+08:00"
     },
     {
       "chapter": "src/part2-performance/ch08-responsiveness/05-keystore-biometric-credential-login.md",
