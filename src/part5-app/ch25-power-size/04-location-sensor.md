@@ -74,7 +74,7 @@ last_idle_audit_at: '2026-11-16T22:44:00+08:00'
 
 做定位与传感器的功耗评审时，我们先把耗电拆到具体的硬件活动和数据流上。定位请求可能启用 GNSS（全球卫星导航系统）、Wi-Fi 扫描、蜂窝测位和传感器融合；传感器监听又牵出采样、FIFO（先进先出缓冲区）交付、应用处理器唤醒和后续计算。所以评审要从 API 名称往下追，顺着数据走一遍：它从哪里产生、多久产生一次、何时交付，应用收到后又做了多少 CPU（中央处理器）、存储和网络工作。
 
-顺着这条数据流看请求参数：定位与传感器 API 表达的大多是期望条件或上限，实际的到达周期则要看其他客户端请求、权限精度、设备硬件、传感器 HAL（硬件抽象层）、待机状态和省电策略，这些都会改变结果。我们先把业务可接受的精度、新鲜度、交付延迟、持续时间和退出条件定义清楚，再从一次性定位、连续 FLP（融合位置提供器）、Geofencing（地理围栏）、被动定位或传感器批处理里选合适的形态。诊断工具见 §25.1，后台限制见 §25.2。
+顺着这条数据流看请求参数：定位与传感器 API 表达的大多是期望条件或上限。实际的到达周期则要看其他客户端请求、权限精度、设备硬件、传感器 HAL（硬件抽象层）、待机状态和省电策略，这些都会改变结果。我们先把业务可接受的精度、新鲜度、交付延迟、持续时间和退出条件定义清楚，再从一次性定位、连续 FLP（融合位置提供器）、Geofencing（地理围栏）、被动定位或传感器批处理里选合适的形态。诊断工具见 §25.1，后台限制见 §25.2。
 
 ## 定位精度与功耗的权衡
 
@@ -131,7 +131,7 @@ fun buildVisibleTrackingRequest(
 }
 ```
 
-构造器里的参数我们逐个过一遍：`GRANULARITY_PERMISSION_LEVEL` 让请求遵守当前授权精度；`minUpdateIntervalMillis` 定的是允许的最快回调间隔，回调仍可能比它来得慢；`durationMillis` 到期后位置服务会移除请求，所以业务结束时仍应主动停止。优先级档位同样按需选：balanced accuracy（均衡功耗精度）已满足需求时，应改为 `PRIORITY_BALANCED_POWER_ACCURACY`，别默认走高精度。
+构造器里的参数我们逐个过一遍：`GRANULARITY_PERMISSION_LEVEL` 让请求遵守当前授权精度；`minUpdateIntervalMillis` 定的是允许的最快回调间隔，回调仍可能比它来得慢；`durationMillis` 到期后位置服务会移除请求，所以业务结束时仍应主动停止。优先级档位同样按需选：balanced accuracy（均衡功耗精度）已满足需求时，就改用 `PRIORITY_BALANCED_POWER_ACCURACY`，高精度留给确有需要的场景。
 
 注册与注销围绕同一个 `locationCallback` 实例进行：`startVisibleTracking()` 和 `stopVisibleTracking()` 操作的都是它，注销时不用重新构造回调。两处都假定调用方已经检查过 coarse（粗略）/fine（精确） 权限，并分别在可见生命周期的开始和结束调用。
 
@@ -255,7 +255,7 @@ fun buildPassiveLocationRequest(
 }
 ```
 
-这里的间隔只控制回调资格：我们把它调小，放宽的只是应用处理数据的频率上限，位置仍然只在其他客户端请求时才有。没有其他客户端计算位置时，它可以一直没有结果，所以安全告警、导航和完整运动轨迹要走主动定位。收到数据后还要按事件时间去重，把多条写库与上报合并处理。
+这里的间隔只控制回调资格：我们把它调小，放宽的只是应用处理数据的频率上限，位置仍然只在其他客户端请求时才有。没有其他客户端计算位置时，它可以一直没有结果，所以安全告警、导航和完整运动轨迹要走主动定位。收到数据后我们还要按事件时间去重，把多条写库与上报合并处理。
 
 <!-- gracker-diagram: a277-04-geofence-versus-passive -->
 ![围栏事件与被动位置都不是秒级交付承诺](../../assets/diagrams/ch25/a277-04-geofence-versus-passive.png)
@@ -314,7 +314,7 @@ fun registerBatchedSensor(
 
 返回 `false` 表示传感器不受支持或启用失败，注册之后要检查返回值。one-shot（触发一次后自动停用） 传感器要走 `requestTriggerSensor()`。如果 `fifoMaxEventCount` 为零，应用可以继续接收事件，只是 `maxReportLatencyUs` 提供不了硬件批处理能力。
 
-flush 的作用是把缓冲里的事件取出来：`SensorManager.flush(listener)` 是异步操作，调用后，FIFO 中已有事件按正常回调送达，随后才调用 `SensorEventListener2.onFlushCompleted()`。要保存尾部事件时，我们先固定本次需要 flush 的已注册传感器集合；同一个 listener 注册多个传感器时，`onFlushCompleted(sensor)` 按传感器分别到达，要等目标集合全部完成再注销整个 listener；失败/超时路径则按已定义的数据丢弃策略清理，所有路径最终注销监听。`flush()` 返回 `false` 表示该监听器没有已注册传感器，或至少一个 flush 请求失败。硬件没有原生 flush 支持时，框架仍可以发送一个简单的完成事件。
+flush 的作用是把缓冲里的事件取出来：`SensorManager.flush(listener)` 是异步操作，调用后，FIFO 中已有事件按正常回调送达，随后才调用 `SensorEventListener2.onFlushCompleted()`。要保存尾部事件时，我们先固定本次需要 flush 的已注册传感器集合。同一个 listener 注册多个传感器时，`onFlushCompleted(sensor)` 按传感器分别到达，我们要等目标集合全部完成再注销整个 listener。失败/超时路径则按已定义的数据丢弃策略清理，所有路径最终注销监听。`flush()` 返回 `false` 表示该监听器没有已注册传感器，或至少一个 flush 请求失败。硬件没有原生 flush 支持时，框架仍可以发送一个简单的完成事件。
 
 <!-- gracker-diagram: a277-07-flush-per-sensor-completion -->
 ![同一listener的flush必须逐传感器等待](../../assets/diagrams/ch25/a277-07-flush-per-sensor-completion.png)
@@ -330,7 +330,7 @@ wake-up sensor 在 FIFO 填满或最大报告延迟到期时可以唤醒应用�
 
 图：共享FIFO的其他传感器可能让事件提前交付；请求最大延迟不是每批固定间隔。
 
-Android 9（API 28）及以上设备不会向后台应用交付 continuous、on-change 或 one-shot 传感器事件，长时间运动采集需要用户可见的前台服务，并在服务停止时解除注册。`SensorEventConnection::hasSensorAccess()` 还会检查 UID（系统分配的应用身份） 是否活跃、进程是否被冻结以及传感器隐私开关，所以保留监听器换不来后台进程持续收到数据。
+Android 9（API 28）及以上设备不会向后台应用交付 continuous、on-change 或 one-shot 传感器事件，长时间运动采集需要用户可见的前台服务，我们要在服务停止时解除注册。`SensorEventConnection::hasSensorAccess()` 还会检查 UID（系统分配的应用身份） 是否活跃、进程是否被冻结以及传感器隐私开关，所以保留监听器换不来后台进程持续收到数据。
 
 ### Android 12 的 200 Hz（赫兹，即每秒 200 个事件） 限制
 
@@ -357,7 +357,7 @@ Android 9（API 28）及以上设备不会向后台应用交付 continuous、on-
 - 在 Android 16（API 36）及以上系统中，目标版本 36 及以上的应用改用 `READ_HEART_RATE`、`READ_SKIN_TEMPERATURE`、`READ_OXYGEN_SATURATION` 等细分权限；后台读取对应健康数据需要 `READ_HEALTH_DATA_IN_BACKGROUND`。
 - `ACTIVITY_RECOGNITION` 或清单中的 `HIGH_SAMPLING_RATE_SENSORS` 也可以满足 health FGS 的一种启动先决条件，但只能访问各自授权范围内的数据。
 
-这套规则延续到 Android 17（API 37）。手机应用迁移到细分健康权限时，还要按 Android 16 官方要求声明展示隐私政策/权限说明的 Activity，缺少说明可能导致权限撤销。前台服务解决的是长时运行的合规问题；最低采样率、允许批处理、持续通知，以及用户停止会话后及时结束服务，这些优化动作仍然要做。
+这套规则延续到 Android 17（API 37）。手机应用迁移到细分健康权限时，还要按 Android 16 官方要求声明展示隐私政策/权限说明的 Activity，缺少说明可能导致权限撤销。前台服务解决的是长时运行的合规问题；最低采样率、允许批处理、持续通知，以及用户停止会话后及时结束服务，这些优化动作我们仍然要做。
 
 <!-- gracker-diagram: a277-09-location-health-resource-gates -->
 ![运行身份、资源权限与生命周期共同决定采样](../../assets/diagrams/ch25/a277-09-location-health-resource-gates.png)
@@ -411,7 +411,7 @@ adb shell dumpsys powerstats
 
 ## GNSS 原始测量、Wi-Fi RTT 与 BLE 测距
 
-最后看三类更底层的测量 API。它们采集的是测量值，定位本身仍交给普通定位流程；精度和功耗也没有跨设备固定的值。Wi-Fi RTT 指 round-trip time（往返时间）测距；BLE 指 Bluetooth Low Energy（低功耗蓝牙）。
+最后我们看三类更底层的测量 API。它们采集的是测量值，定位本身仍交给普通定位流程；精度和功耗也没有跨设备固定的值。Wi-Fi RTT 指 round-trip time（往返时间）测距；BLE 指 Bluetooth Low Energy（低功耗蓝牙）。
 
 - GNSS 原始测量需要 `ACCESS_FINE_LOCATION`。API 31 新增的 [full tracking](https://developer.android.com/reference/android/location/GnssMeasurementRequest.Builder) 会要求芯片关闭占空比，也就是停止周期性休眠，只在算法确需连续载波相位时开启。看到某个载波频率只说明本次观测包含该信号，说明不了定位解算用没用双频。
 - Wi-Fi RTT 从扫描得到的真实 `ScanResult` 构建请求。目标版本 33 及以上使用 `NEARBY_WIFI_DEVICES`；测距需应用可见或运行 FGS，并核对设备RTT能力、位置/Wi-Fi扫描开关与权限。若应用从 Wi-Fi API 推导实际位置，`neverForLocation` 这一声明与实际用途不符，精确位置功能仍要按用途保留相应授权。回调按 MAC（媒体访问控制）地址关联；Android 17 的 [`STATUS_BUSY_TRY_LATER`](https://developer.android.com/reference/android/net/wifi/rtt/RangingResult) 表示对端忙，要等 `getRetryAfterDurationMillis()` 给出的时间再重试。
@@ -419,7 +419,7 @@ adb shell dumpsys powerstats
 
   所有扫描都要设置结束条件，并按注册方式停止：回调扫描用原 `ScanCallback` 调用 `stopScan(callback)`；`PendingIntent` 扫描用启动时的凭据调用 `stopScan(callbackIntent)`，这个重载自 API 26 提供。停止前保持启动时那份 `PendingIntent` 原样可用：用 `FLAG_CANCEL_CURRENT` 重建过的话，停止可能无效。目标版本为 31 及以上时，开始和停止扫描都需要 `BLUETOOTH_SCAN`；用扫描结果推导位置还需 `ACCESS_FINE_LOCATION`，这时的 `neverForLocation` 声明同样与实际用途不符。重载和权限条件见 [`BluetoothLeScanner`](https://developer.android.com/reference/android/bluetooth/le/BluetoothLeScanner)。
 
-门店场景我们可以先用地理围栏缩小候选区域，再在用户进入相关功能或满足后台条件时启动有界 RTT 或 BLE 会话。每个测量会话都要记录能力检查、权限、开始、停止、样本数、失败和重试，别让定位结束后扫描还在跑。
+门店场景我们可以先用地理围栏缩小候选区域，再在用户进入相关功能或满足后台条件时启动有界 RTT 或 BLE 会话。每个测量会话我们都要记录能力检查、权限、开始、停止、样本数、失败和重试，定位结束时扫描也要随之停止。
 
 <!-- gracker-diagram: a277-10-gnss-rtt-ble-measurement-bounds -->
 ![GNSS、RTT与BLE测量分别设置能力与结束条件](../../assets/diagrams/ch25/a277-10-gnss-rtt-ble-measurement-bounds.png)
