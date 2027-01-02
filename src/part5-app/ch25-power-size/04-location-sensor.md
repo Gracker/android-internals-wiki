@@ -2,7 +2,7 @@
 title: 定位与传感器功耗优化
 chapter: '25.4'
 section: '25.4'
-status: finalized
+status: ready-for-review
 applicable_versions: Android 10 (API 29) - Android 17 (API 37)
 last_verified: '2026-11-16'
 last_source_verified_at: '2026-11-16'
@@ -64,6 +64,7 @@ related_chapters:
 last_draft_polish_at: '2026-08-15T14:39:53+08:00'
 last_review_finalize_at: '2026-08-15T14:39:53+08:00'
 last_idle_audit_at: '2026-11-16T22:44:00+08:00'
+last_rework_at: '2027-01-02T13:37:15+08:00'
 ---
 
 # 定位与传感器功耗优化
@@ -271,7 +272,7 @@ fun buildPassiveLocationRequest(
 
 ## 传感器批处理与采样率控制
 
-我们再看传感器，这条链路上的功耗点比定位更多：传感器本身、sensor hub（传感器协处理器）、硬件 FIFO（先进先出硬件缓冲区）、应用处理器唤醒、事件分发和应用计算都在列。批处理的目标是让 sensor hub（负责低功耗采集的传感器协处理器） 或 FIFO 暂存事件，减少应用处理器从 suspend（系统挂起） 状态醒来的次数；它改变的是交付时机，采样频率仍由 `samplingPeriodUs` 决定。
+我们估算传感器功耗时，除了传感器本身，还要算上应用处理器唤醒、事件分发和应用计算的开销。设备用到 sensor hub（负责低功耗采集的传感器协处理器）或硬件 FIFO（先进先出硬件缓冲区）时，也要计入它们的功耗。启用批处理后，sensor hub 或 FIFO 可以先暂存事件，攒一批再交付，减少应用处理器从 suspend（系统挂起）状态醒来的次数。批处理改变的是交付时机，应用仍用 `samplingPeriodUs` 指定期望的采样周期。
 
 下面的流程图给出传感器事件从硬件到应用的主要层次。事件先在 HAL 之前的 sensor hub 或硬件 FIFO 里暂存，再经 HAL 交给 `SensorService`，由它负责连接、权限、速率调整和事件分发。
 
