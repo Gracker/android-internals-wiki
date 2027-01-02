@@ -37258,6 +37258,111 @@
       "summary": "25.4 sensor hub 同一句两条不同括注（L274「sensor hub（传感器协处理器）」/「sensor hub（负责低功耗采集的传感器协处理器）」）构成 rank 结构下限：最差 H2「传感器批处理与采样率控制」1.0 = regloss 1，全文 neg 0 / jargon 0 / banned 0 / long_paras 0；compare 把两条都当受保护括注，四种合并实验全部「删除括注」，需在非 cn-rewrite 提交里人工合并",
       "type": "style-gloss",
       "updated_at": "2027-01-02T10:40:52.776441+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/05-keystore-biometric-credential-login.md",
+      "close_note": "按 PUBLIC/BOTH、KeyPair 返回值及 finish/abort 契约改正计时，区分并发、回收与错误映射。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-103526-idle-audit-0021b853",
+      "created_at": "2027-01-02T10:58:02.613506+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-103526-idle-audit-0021b853",
+      "details": "按 PUBLIC/BOTH、KeyPair 返回值及 finish/abort 契约改正计时，区分并发、回收与错误映射。",
+      "id": "finding-8-5-ks-boundaries",
+      "log_path": "logs/audit/2027-01-02-20270102-103526-idle-audit-0021b853-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/android-17.0.0_r1/security/keymint/aidl/android/hardware/security/keymint/IKeyMintOperation.aidl",
+        "https://android.googlesource.com/platform/hardware/interfaces/+/android-12.0.0_r1/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl",
+        "https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder"
+      ],
+      "status": "verified",
+      "summary": "Keystore 的查找、初始化、证明读取和结束阶段有混淆",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T10:58:02.697159+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/05-keystore-biometric-credential-login.md",
+      "close_note": "区分安全级别未知值、限时授权和永久失效，补全旧接口迁移及模板变更条件。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-103526-idle-audit-0021b853",
+      "created_at": "2027-01-02T10:58:02.780379+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-103526-idle-audit-0021b853",
+      "details": "区分安全级别未知值、限时授权和永久失效，补全旧接口迁移及模板变更条件。",
+      "id": "finding-8-5-key-auth",
+      "log_path": "logs/audit/2027-01-02-20270102-103526-idle-audit-0021b853-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/privacy-and-security/keystore",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/keystore/java/android/security/keystore2/AndroidKeyStoreKeyGeneratorSpi.java",
+        "https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder"
+      ],
+      "status": "verified",
+      "summary": "安全级别和密钥授权的兼容、失效边界不完整",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T10:58:02.865096+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/05-keystore-biometric-credential-login.md",
+      "close_note": "核对取消监听归属、认证器组合、设备凭据确认页限制和光学分支。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-103526-idle-audit-0021b853",
+      "created_at": "2027-01-02T10:58:02.952303+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-103526-idle-audit-0021b853",
+      "details": "核对取消监听归属、认证器组合、设备凭据确认页限制和光学分支。",
+      "id": "finding-8-5-biometric-signals",
+      "log_path": "logs/audit/2027-01-02-20270102-103526-idle-audit-0021b853-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/identity/sign-in/biometric-auth",
+        "https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/core/java/android/hardware/biometrics/BiometricPrompt.java",
+        "https://developer.android.com/reference/androidx/biometric/BiometricPrompt.AuthenticationCallback"
+      ],
+      "status": "verified",
+      "summary": "设备凭据取消、认证回调和屏下指纹观测条件写得过宽",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T10:58:03.036953+08:00"
+    },
+    {
+      "chapter": "src/part2-performance/ch08-responsiveness/05-keystore-biometric-credential-login.md",
+      "close_note": "分开取消通道和预取响应，补上版本、账号及生物识别条件，区分授权失败和无可用凭据。",
+      "closed_by": "aiw-polish-idle-audit",
+      "closed_run_id": "20270102-103526-idle-audit-0021b853",
+      "created_at": "2027-01-02T10:58:03.126393+08:00",
+      "created_by": "aiw-polish-idle-audit",
+      "created_run_id": "20270102-103526-idle-audit-0021b853",
+      "details": "分开取消通道和预取响应，补上版本、账号及生物识别条件，区分授权失败和无可用凭据。",
+      "id": "finding-8-5-credential-events",
+      "log_path": "logs/audit/2027-01-02-20270102-103526-idle-audit-0021b853-idle-audit.md",
+      "severity": "P2",
+      "source_paths": [
+        "https://developer.android.com/identity/credential-manager",
+        "https://developer.android.com/reference/kotlin/androidx/credentials/CredentialManager",
+        "https://developer.android.com/identity/sign-in/single-tap-biometric",
+        "https://developer.android.com/reference/androidx/credentials/exceptions/GetCredentialCancellationException"
+      ],
+      "status": "verified",
+      "summary": "预取返回值、单击条件及取消异常可能误导登录耗时归因",
+      "type": "source-mismatch",
+      "updated_at": "2027-01-02T10:58:03.213865+08:00"
+    },
+    {
+      "chapter": "src/part5-app/ch25-power-size/08-performance-hint-adpf-power.md",
+      "created_at": "2027-01-02T11:11:32.685467+08:00",
+      "created_by": "aiw-chinese-rewrite",
+      "created_run_id": "20270102-110026-cn-rewrite-f99d4baecfbed20f",
+      "details": "第 4 轮 aiw-chinese-rewrite（run 20270102-110026-cn-rewrite-f99d4baecfbed20f；此前 3 轮 changed 均 pushed：2026-10-12 76626e471 / 2026-12-09 098ad154c / 2026-12-12 74c8b05ed；期间另有 10-19 96449c871 括注恢复、10-28 配图与遗留润色提交、356d2047f ADPF 配图修订）。12-12 第 3 轮 evidence 的 actions 已写明「源码追踪」剩余 2 处「源码锚点」构成 1.0 分结构下限，但只记在 evidence / 报告、未开 finding；本轮按车道规则登记到问题池。\n\nrank 分 = 2×neg_per_1k + jargon_per_1k + regloss + 3×banned（gloss 密度不计分）。本轮用 style_lint 模块按 rank 口径重算（split_h2 后对 strip_for_prose 结果取 metrics）：改前全文 cjk 7426、gloss 4.85、neg 0、jargon 0.27（2 处）、regloss 0、banned []、我们 22、long_paras 0；目标 sha16 2d27c3d563685451 = worktree = HEAD blob = base blob。\n\n唯一带分的可排名 H2（cjk≥800）是「源码追踪：系统服务与 Power HAL 的协作」：改前 0.98 → 改后 0.96（rank 显示 1.0 → 0.9，变化只是 cjk 分母 2038→2094），全部来自 2 处 jargon「锚点」，行号为改后文件：\n1) L463「> **版本限定**：源码锚点统一使用 `android-17.0.0_r1`；公开 API 只核对到 Android 17/API 37。后续主开发分支的变更不作为本文结论。」\n2) L589「> 源码锚点覆盖 `PowerStatsService.java`、`IntervalRandomNoiseGenerator.java`、`StatsPullAtomCallbackImpl.java`、`PowerStatsLogger.java`、`PowerStatsDataStorage.java`、`IPowerStatsService.aidl`、`PowerMonitor.java`、`PowerMonitorReadings.java`、`IPowerStats.aidl`、`Channel.aidl` 与 `EnergyMeasurement.aidl`，均以 `android-17.0.0_r1` 为准。」\n两行都是引用块（callout），本车道规则禁止修改提示块；而且两处「锚点」都是源码基线义（指向 android-17.0.0_r1 的源码引用），按车道规则「锚点只在源码基线义保留」也应保留，所以 compare 的改善杠杆碰不到它。其余 3 个可排名 H2（ADPF Session 0.0 / PowerMonitor 0.0 等）早已是 0。\n\n本轮可做的都已做（15 处编辑，+16/−23）：讲述者 我们 22→34（源码追踪 H2 1→10：HintManagerService 2、ML_ACC 1、SessionTag/SessionMode 1、FMQ 1、PowerStatsService 3、版本演进总结表前补一句引语 1；常见误区 1→4，四个误区 H3 各 1 处）；删 2 处没有对比意义的「Android 17 r1 的 X」（PowerMonitor 新鲜度段、PowerStatsService 两组 PowerMonitorState 句）；「这些都是系统统计接口，不是应用的公开诊断 API」改成正面陈述「留给系统统计用」；合并 9 处连续空行。全文 neg 0→0、jargon 0.27→0.27、regloss 0、banned []、long_paras 0；无 >80 汉字或 ≥2 分号的句子，无括号后多余空格，无重复括注。GPT 审查 1 轮：1 条第 4 类意见（改写句里补了本段没有的 `adb shell dumpsys performance_hint` 用法），已按意见删去补入的半句。\n\nrank --top 80 --exclude-days 3：改后本章在原始第 43 行（0.9），其上 42 行里 26 行是 iCloud 重复文件（… 2.md / … 3.md）；可解析的真实章节里本章排第 16，其上依次是 ch08-responsiveness/05 两行（5.4 / 5.1，他车道 idle-audit 处理中）、ch22-rendering-practice/01（1.1）、6 行停在 1.0（含 ch08-responsiveness/02 的活动租约）、7 行同分 0.9。\n\n处理建议（二选一，需人工或允许改引用块的非车道提交执行）：A) 把两行引用块里的「源码锚点」换成「源码基线 / 源码引用」这类普通说法（例如「> **版本限定**：源码基线统一使用 `android-17.0.0_r1`；……」「> 以上源码引用覆盖 `PowerStatsService.java`、……，均以 `android-17.0.0_r1` 为准。」），之后该 H2 可降到 0.0；B) 让 aiw-chinese-rewrite 选择器把本章列为地板豁免。在此之前，下次选中本章应直接 close needs-human-review 引用本 finding，不要再花一整轮只换「我们」+N。",
+      "id": "finding-329777a5a91c",
+      "log_path": "/Users/gracker/.hermes/state/aiw-chinese-rewrite/20270102-110026-cn-rewrite-f99d4baecfbed20f.evidence.json",
+      "severity": "P3",
+      "source_paths": [],
+      "status": "open",
+      "summary": "25.8 文风结构地板：H2「源码追踪：系统服务与 Power HAL 的协作」rank 1.0→0.9 全部来自 2 处「源码锚点」，都在本车道不改的引用块里（L463 版本限定、L589 源码锚点覆盖），neg / regloss / banned 已为 0；每次 cooldown 后被 cn-rewrite 重选只换来「我们」+N，需人工决定改引用块措辞或豁免",
+      "type": "style-jargon-floor",
+      "updated_at": "2027-01-02T11:11:32.685467+08:00"
     }
   ],
   "schema_version": 1
